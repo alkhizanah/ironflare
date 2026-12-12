@@ -1,0 +1,11 @@
+Model Information:
+* title:	suzuki gsx-r750
+* source:	https://sketchfab.com/3d-models/suzuki-gsx-r750-e8249b65dec044dfaba32926bb90cd7b
+* author:	amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "suzuki gsx-r750" (https://sketchfab.com/3d-models/suzuki-gsx-r750-e8249b65dec044dfaba32926bb90cd7b) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

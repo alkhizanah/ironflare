@@ -1,0 +1,209 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, 'stable-release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows, android, server]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-key: ${{ matrix.target }}
+          cache-size-limit: 4096
+
+      - uses: awalsh128/cache-apt-pkgs-action@v1
+        if: matrix.target == 'linux'
+        with:
+          packages: libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
+          version: 1
+
+      - uses: actions/setup-python@v5
+        if: matrix.target == 'android'
+        with:
+          python-version: '3.12'
+
+      - name: Install texture tools
+        if: matrix.target == 'android'
+        run: python3 -m pip install -r tools/etcgen-requirements.txt
+
+      - name: Check preinstalled Android SDK
+        if: matrix.target == 'android'
+        id: sdk
+        run: |
+          for component in ndk/27.3.13750724 build-tools/35.0.1 platforms/android-35; do
+            if [ ! -d "$ANDROID_HOME/$component" ]; then
+              echo "needs_cache=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
+      - uses: actions/cache@v4
+        if: matrix.target == 'android' && steps.sdk.outputs.needs_cache == 'true'
+        with:
+          path: ${{ runner.temp }}/android-sdk-cache
+          key: android-sdk-v2-${{ runner.os }}-${{ runner.arch }}-ndk27.3.13750724-bt35.0.1-api35
+
+      - name: Prepare Android SDK and signing
+        if: matrix.target == 'android'
+        env:
+          ANDROID_KEY_PEM: ${{ secrets.ANDROID_KEY_PEM }}
+          ANDROID_CERT_DER: ${{ secrets.ANDROID_CERT_DER }}
+        run: |
+          sdk="$ANDROID_HOME"
+          cached="$RUNNER_TEMP/android-sdk-cache"
+          out="$RUNNER_TEMP/android"
+          components=(ndk/27.3.13750724 build-tools/35.0.1 platforms/android-35)
+          packages=('ndk;27.3.13750724' 'build-tools;35.0.1' 'platforms;android-35')
+          names=(ndk build-tools platform)
+          missing=()
+          for i in "${!components[@]}"; do
+            component="${components[i]}"
+            if [ ! -d "$sdk/$component" ] && [ ! -d "$cached/$component" ]; then
+              missing+=("${packages[i]}")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            mkdir -p "$cached"
+            if [ -d "$sdk/licenses" ]; then
+              cp -R "$sdk/licenses" "$cached/"
+            fi
+            (
+              set +o pipefail
+              yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$cached" "${missing[@]}" > /dev/null
+            )
+          fi
+          mkdir -p "$out"
+          for i in "${!components[@]}"; do
+            component="${components[i]}"
+            source="$sdk/$component"
+            if [ ! -d "$source" ]; then
+              source="$cached/$component"
+            fi
+            test -d "$source"
+            ln -s "$source" "$out/${names[i]}"
+          done
+          if [ -n "$ANDROID_KEY_PEM" ]; then
+            printf '%s' "$ANDROID_KEY_PEM" | base64 -d > "$out/debug-key.pem"
+            printf '%s' "$ANDROID_CERT_DER" | base64 -d > "$out/debug-cert.der"
+          fi
+          echo "ANDROID_SDK_DIR=$out" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            linux)   zig build -Drelease -Dcpu=x86_64_v2 -Drelease-number="$GITHUB_RUN_NUMBER" -p zig-out ;;
+            windows) zig build -Drelease -Dtarget=x86_64-windows-gnu -Dcpu=x86_64_v2 -Drelease-number="$GITHUB_RUN_NUMBER" -p zig-out ;;
+            android) zig build -Dandroid -Drelease -Dandroid_sdk="$ANDROID_SDK_DIR" -Drelease-number="$GITHUB_RUN_NUMBER" -p zig-out ;;
+            server)  zig build server -Drelease -p zig-out ;;
+          esac
+
+      - name: Package ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          case "$TARGET" in
+            linux)
+              tar -I 'gzip -1' -cf dist/ironflare-linux-x86_64.tar.gz -C zig-out bin share
+              ;;
+            windows)
+              mkdir -p win
+              mv zig-out win/ironflare
+              (cd win && zip -1 -qr ../dist/ironflare-windows-x86_64.zip ironflare)
+              ;;
+            android)
+              cp zig-out/ironflare.apk dist/
+              ;;
+            server)  cp zig-out/server/battle-server dist/ ;;
+          esac
+
+      - name: Generate incremental updates
+        if: matrix.target != 'server'
+        env:
+          TARGET: ${{ matrix.target }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$TARGET" in
+            linux)   bash tools/update_release.sh linux "$GITHUB_RUN_NUMBER" dist/ironflare-linux-x86_64.tar.gz zig-out ;;
+            windows) bash tools/update_release.sh windows "$GITHUB_RUN_NUMBER" dist/ironflare-windows-x86_64.zip win/ironflare ;;
+            android) bash tools/update_release.sh android "$GITHUB_RUN_NUMBER" dist/ironflare.apk ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: [build, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ironflare-macos-arm64
+          path: dist
+
+      - name: Deploy server to Oracle
+        env:
+          DEPLOY_KEY: ${{ secrets.ORACLE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes alpine@144.24.200.37 < dist/battle-server
+          rm -f ~/.ssh/deploy
+
+      - name: Publish
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          tag="v$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
+          notes="${COMMIT_MESSAGE%%$'\n'*}"
+          rm -f dist/battle-server
+          gh release create "$tag" dist/* --title "Ironflare $tag" --notes "$notes" --target "$GITHUB_SHA"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  macos:
+    if: contains(github.event.head_commit.message, 'stable-release')
+    uses: ./.github/workflows/macos.yml
+    with:
+      release-number: ${{ github.run_number }}

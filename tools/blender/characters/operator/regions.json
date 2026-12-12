@@ -1,0 +1,15 @@
+{
+ "uniform": {"boxes": [[200, 580, 265, 610], [190, 730, 240, 780], [120, 310, 145, 350]], "parts": ["body_low"]},
+ "plate carrier": {"boxes": [[245, 275, 355, 310]], "parts": ["plate", "cummer", "magp0", "magp1", "magp2", "bpouch", "sideL", "sideR"]},
+ "magazine tops": {"boxes": [[240, 322, 260, 335], [285, 322, 305, 335], [332, 322, 352, 335]], "parts": ["magp0_flap", "magp1_flap", "magp2_flap"]},
+ "buckles": {"boxes": [[242, 200, 260, 220], [340, 200, 358, 220]], "parts": ["strapbuckle", "buckle", "legbuckle", "strappad"]},
+ "helmet": {"boxes": [[250, 60, 350, 90]], "parts": ["helmet", "rail", "shroud"]},
+ "mask": {"boxes": [[280, 150, 320, 180]], "parts": ["head"]},
+ "goggle": {"boxes": [[265, 117, 335, 140]], "parts": ["visor"]},
+ "id panel": {"boxes": [[280, 255, 320, 270]], "parts": ["idpanel"]},
+ "tan webbing": {"boxes": [[200, 550, 275, 565]], "parts": ["legstrap", "hanger"]},
+ "belt": {"boxes": [[225, 420, 275, 435]], "parts": ["belt"]},
+ "knee pads": {"boxes": [[200, 635, 245, 685]], "parts": ["kneecap"]},
+ "boots": {"boxes": [[175, 840, 225, 890]], "parts": ["boot", "shaft", "bootcollar", "boottongue"]},
+ "gloves": {"boxes": [[100, 475, 130, 520]], "parts": ["palm", "finger", "thumb", "knuckle", "gcuff", "thenar"]}
+}

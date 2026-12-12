@@ -1,0 +1,14 @@
+Aircraft credits. All textures, panel lines, markings and weathering were painted procedurally for Ironflare.
+No source texture, photograph, national insignia or brand is used.
+
+"Kestrel" (rafale): our own model, built for Ironflare in Blender, no third-party assets.
+
+"Gyrfalcon" (gyrfalcon) is based on "Shenyang J31 "Gyrfalcon"" by andertan (https://sketchfab.com/andertan), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/shenyang-j31-gyrfalcon-23dbff530e21491299ac67bbab42b553. Textures painted for Ironflare; source textures not used.
+"Foxhound" (foxhound) is based on "Lowpoly MIG-31 Foxhound" by SIpriv (https://sketchfab.com/S1Priv), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/lowpoly-mig-31-foxhound-f5d302a7f85a4693b12b60dc251d991c. Repainted for Ironflare; source textures and national star not used.
+"Raptor" (raptor) is based on "F22 Raptor FREE" by NLM (https://sketchfab.com/NLM-Group), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/f22-raptor-free-2a64abf0866a405c865466c7642ca689. Repainted for Ironflare; landing gear modelled for Ironflare; source textures not used.
+"Typhoon" (typhoon) is based on "Eurofighter Typhoon Game Prop" by robnewman76 (https://sketchfab.com/robnewman76), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/eurofighter-typhoon-game-prop-01d9a26a89dc4a17a9fa4c4c1f7ac39f. Repainted for Ironflare; landing gear modelled for Ironflare; source textures not used.
+"Falcon" (falcon) is based on "Lockheed Martin F-16e/f "Fighting Falcon"" by andertan (https://sketchfab.com/andertan), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/lockheed-martin-f-16ef-fighting-falcon-d54c72e055a647ad9173e01548e50db3. Mesh reduced and repainted for Ironflare; landing gear modelled for Ironflare; source textures and national markings not used.
+"Stingray" (stingray) is based on "Boeing F/A-18E Super Hornet" by Spark_Customs (https://sketchfab.com/Spark_Customs), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/boeing-fa-18e-super-hornet-4824be73a90843e3af050a9794b341d2. Mesh reduced, cockpit added and painted for Ironflare.
+"Wasp" (wasp) is based on "F/A18 C Hornet - fighter jet" by waelXcm (https://sketchfab.com/waelXcm), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/fa18-c-hornet-fighter-jet-78b3c419829b489e9c6789d3b4bb41f9. Mesh reduced, canopy closed and repainted for Ironflare; source textures not used.
+"Vortex" (vortex) is based on "Sukhoi SU-35" by DerpDude (https://sketchfab.com/mansoorsajidp), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/sukhoi-su-35-f8ec86c97c934ad6990fbdb74b017d7f. Mesh reduced and repainted for Ironflare; source textures not used.
+"Duskwing" (duskwing) is based on "B-2 spirit" by hilos run (https://sketchfab.com/josue.santiagorm22), licensed under CC-BY-4.0, https://sketchfab.com/3d-models/b-2-spirit-9f7e360e2c074db1b9ccabd5dc4b8302. Mesh reduced and repainted for Ironflare; source textures not used.

@@ -1,0 +1,22 @@
+{
+ "ground_y": 950,
+ "height_px": 900,
+ "views": {
+  "front": {
+   "source_scale": 0.5964214711729622,
+   "width_px": 424
+  },
+  "back": {
+   "source_scale": 0.6028131279303416,
+   "width_px": 412
+  },
+  "left": {
+   "source_scale": 0.52417006406523,
+   "width_px": 197
+  },
+  "right": {
+   "source_scale": 0.6056527590847914,
+   "width_px": 363
+  }
+ }
+}

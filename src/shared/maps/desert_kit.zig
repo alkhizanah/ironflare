@@ -1,0 +1,125 @@
+const api = @import("api.zig");
+
+pub const K = enum {
+    house_0,
+    house_1,
+    house_3,
+    house_4,
+    house_6,
+    house_7,
+    house_8,
+    house_10,
+    house_11,
+    barrel,
+    crate,
+    box,
+    chest,
+    bench,
+    fence,
+    lantern,
+    pole,
+    watertower,
+    headframe,
+    orebin,
+    windmill,
+    rock_0,
+    rock_1,
+    rock_2,
+    rock_3,
+    rock_4,
+    pillar,
+    mesa_0,
+    mesa_1,
+    mesa_2,
+    saguaro,
+    deadtree,
+    cactus,
+    pear,
+    sage,
+    tumbleweed,
+    gravel,
+    walk,
+    drift,
+    spoil,
+};
+
+pub const kit = api.Kit(K);
+
+pub const table = [_]api.Info{
+    .{ .file = "frontier/house_0.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.690, -0.970, -5.870 }, .max = .{ 4.690, 7.400, 6.150 } },
+    .{ .file = "frontier/house_1.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.334, -0.970, -5.620 }, .max = .{ 4.334, 6.207, 5.670 } },
+    .{ .file = "frontier/house_3.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.369, -0.970, -5.620 }, .max = .{ 4.369, 7.528, 5.720 } },
+    .{ .file = "frontier/house_4.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -3.870, -0.970, -5.100 }, .max = .{ 3.870, 5.530, 5.389 } },
+    .{ .file = "frontier/house_6.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -3.939, -0.970, -5.640 }, .max = .{ 3.944, 6.320, 5.620 } },
+    .{ .file = "frontier/house_7.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.280, -0.970, -4.470 }, .max = .{ 3.957, 8.060, 4.620 } },
+    .{ .file = "frontier/house_8.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -3.736, -0.970, -3.820 }, .max = .{ 3.736, 7.700, 3.441 } },
+    .{ .file = "frontier/house_10.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.324, -0.970, -5.590 }, .max = .{ 4.324, 9.870, 5.545 } },
+    .{ .file = "frontier/house_11.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.977, -0.970, -2.990 }, .max = .{ 2.999, 5.180, 2.982 } },
+    .{ .file = "frontier/barrel.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.285, 0.000, -0.285 }, .max = .{ 0.285, 0.800, 0.285 } },
+    .{ .file = "frontier/crate.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.790, 0.000, -0.480 }, .max = .{ 0.825, 0.990, 0.480 } },
+    .{ .file = "frontier/box.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.975, 0.000, -0.614 }, .max = .{ 0.970, 1.220, 0.604 } },
+    .{ .file = "frontier/chest.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.542, 0.010, -0.270 }, .max = .{ 0.542, 1.390, 0.285 } },
+    .{ .file = "frontier/bench.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.100, 0.015, -0.230 }, .max = .{ 1.100, 1.475, 0.230 } },
+    .{ .file = "frontier/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.205, -0.430, -0.095 }, .max = .{ 1.205, 1.430, 0.085 } },
+    .{ .file = "frontier/lantern.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.364, -0.400, -0.420 }, .max = .{ 0.364, 3.200, 0.420 } },
+    .{ .file = "frontier/pole.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.277, -0.600, -0.277 }, .max = .{ 0.670, 6.820, 0.277 } },
+    .{ .file = "frontier/watertower.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -1.420, -0.650, -1.430 }, .max = .{ 1.420, 10.590, 1.460 } },
+    .{ .file = "frontier/headframe.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -2.170, -0.850, -2.240 }, .max = .{ 2.170, 11.300, 2.170 } },
+    .{ .file = "frontier/orebin.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -1.703, -0.660, -1.703 }, .max = .{ 1.703, 4.500, 1.716 } },
+    .{ .file = "frontier/windmill.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -1.420, -0.660, -1.900 }, .max = .{ 1.420, 7.950, 1.645 } },
+    .{ .file = "frontier/rock_0.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -0.787, 0.000, -0.685 }, .max = .{ 0.923, 1.550, 0.680 } },
+    .{ .file = "frontier/rock_1.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -0.917, 0.000, -0.828 }, .max = .{ 1.164, 2.160, 0.947 } },
+    .{ .file = "frontier/rock_2.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.110, 0.000, -1.230 }, .max = .{ 1.026, 2.780, 1.166 } },
+    .{ .file = "frontier/rock_3.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.007, 0.000, -0.767 }, .max = .{ 0.844, 4.421, 1.150 } },
+    .{ .file = "frontier/rock_4.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -0.388, 0.000, -0.583 }, .max = .{ 0.380, 1.185, 0.471 } },
+    .{ .file = "frontier/pillar.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -0.854, 0.000, -0.815 }, .max = .{ 0.812, 4.244, 0.815 } },
+    .{ .file = "frontier/mesa_0.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -6.838, -6.000, -6.191 }, .max = .{ 7.402, 34.748, 6.137 } },
+    .{ .file = "frontier/mesa_1.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -15.960, -5.000, -9.083 }, .max = .{ 15.408, 26.335, 9.239 } },
+    .{ .file = "frontier/mesa_2.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -12.459, -5.000, -8.891 }, .max = .{ 13.160, 32.354, 9.454 } },
+    .{ .file = "frontier/saguaro.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.597, -0.050, -0.319 }, .max = .{ 0.674, 4.455, 0.559 } },
+    .{ .file = "frontier/deadtree.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -3.462, -0.145, -1.329 }, .max = .{ 3.807, 8.353, 1.417 } },
+    .{ .file = "frontier/cactus.glb", .scale = 1.00, .collide = .cylinder, .group = .bush, .foliage = false, .min = .{ -0.386, -0.050, -0.260 }, .max = .{ 0.478, 3.265, 0.201 } },
+    .{ .file = "frontier/pear.glb", .scale = 1.00, .collide = .cylinder, .group = .bush, .foliage = false, .min = .{ -0.862, -0.000, -0.173 }, .max = .{ 0.951, 1.340, 0.219 } },
+    .{ .file = "frontier/sage.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.426, -0.034, -0.305 }, .max = .{ 0.469, 0.519, 0.324 } },
+    .{ .file = "frontier/tumbleweed.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.407, -0.001, -0.370 }, .max = .{ 0.376, 0.748, 0.373 } },
+    .{ .file = "frontier/gravel.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -1.115, -0.020, -0.990 }, .max = .{ 1.031, 0.200, 1.161 } },
+    .{ .file = "frontier/walk.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -1.000, -0.230, -0.500 }, .max = .{ 1.000, 0.300, 0.549 } },
+    .{ .file = "frontier/drift.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -3.133, -0.080, -1.681 }, .max = .{ 4.260, 0.558, 1.868 } },
+    .{ .file = "frontier/spoil.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -2.620, 0.000, -1.289 }, .max = .{ 2.615, 1.900, 1.305 } },
+};
+
+pub fn blocks(e: K) []const [5]f32 {
+    return switch (e) {
+        .house_0 => &.{ .{ -4.45, -5.55, 4.45, 5.20, 6.40 }, .{ -4.08, 5.39, -3.16, 6.05, 0.62 } },
+        .house_1 => &.{ .{ -4.20, 3.85, 4.20, 5.40, 0.10 }, .{ -4.15, -5.30, 4.15, 3.85, 3.60 } },
+        .house_3 => &.{ .{ -4.20, 3.80, 4.20, 5.45, 0.10 }, .{ -4.20, -5.30, 4.20, 3.80, 5.85 } },
+        .house_4 => &.{ .{ -2.00, 4.05, 2.00, 5.25, 0.00 }, .{ -3.62, -4.85, 3.62, 4.05, 4.45 } },
+        .house_6 => &.{ .{ -3.63, 3.95, 3.63, 5.35, 0.10 }, .{ -3.58, -5.30, 3.58, 3.95, 3.45 } },
+        .house_7 => &.{ .{ -3.60, 2.95, 3.60, 4.35, 0.10 }, .{ -4.28, -2.43, -3.53, -1.05, 0.52 }, .{ -3.55, -4.15, 3.55, 2.95, 5.65 } },
+        .house_8 => &.{ .{ -3.55, -3.62, 3.55, 1.35, 3.35 }, .{ 1.12, 1.49, 2.68, 2.45, 0.85 }, .{ -3.20, 1.60, -2.50, 2.30, 0.75 }, .{ -0.70, 2.35, 0.00, 2.75, 0.75 } },
+        .house_10 => &.{.{ -3.90, -5.05, 3.90, 4.85, 5.00 }},
+        .house_11 => &.{.{ -2.65, -2.75, 2.65, 1.95, 2.70 }},
+        else => &.{},
+    };
+}
+
+pub const PitchedRoof = struct {
+    z_min: f32,
+    z_max: f32,
+    // One side of the Blender roof profile, from the eave to the ridge.
+    profile: []const [2]f32,
+};
+
+pub fn pitchedRoof(e: K) ?PitchedRoof {
+    // Match fr_buildings.py, including roof_y overhangs and the exported Z axis.
+    return switch (e) {
+        .house_1 => .{ .z_min = -5.48, .z_max = 3.48, .profile = &.{ .{ 4.30, 3.68 }, .{ 0, 5.25 } } },
+        .house_3 => .{ .z_min = -5.46, .z_max = 3.46, .profile = &.{ .{ 4.35, 5.93 }, .{ 0, 6.75 } } },
+        .house_6 => .{ .z_min = -5.58, .z_max = 4.23, .profile = &.{ .{ 3.70, 3.52 }, .{ 0, 6.15 } } },
+        .house_7 => .{ .z_min = -4.35, .z_max = 2.65, .profile = &.{ .{ 3.70, 5.73 }, .{ 0, 6.75 } } },
+        .house_8 => .{ .z_min = -3.76, .z_max = 1.49, .profile = &.{ .{ 3.69, 3.43 }, .{ 0, 5.35 } } },
+        .house_10 => .{ .z_min = -5.53, .z_max = 5.33, .profile = &.{ .{ 4.23, 4.24 }, .{ 2.85, 7.90 }, .{ 0, 9.75 } } },
+        .house_11 => .{ .z_min = -2.93, .z_max = 2.13, .profile = &.{ .{ 2.83, 2.76 }, .{ 0, 4.15 } } },
+        else => null,
+    };
+}

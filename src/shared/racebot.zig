@@ -1,0 +1,812 @@
+const std = @import("std");
+const math = @import("math.zig");
+const vehicle = @import("vehicle.zig");
+const race = @import("race.zig");
+const route = race.route;
+const terrain = @import("terrain.zig");
+const world = @import("world.zig");
+const registry = @import("maps/registry.zig");
+
+const Vec3 = math.Vec3;
+
+const lat_grip: f32 = 22 * 1.05;
+const brake_decel: f32 = 15;
+const crest_g: f32 = 22 * 0.8;
+const bike_loose_grip: f32 = 14;
+
+pub fn routeSteer(car: *const vehicle.Vehicle, distance: f32, lateral: f32) f32 {
+    const speed = @abs(car.speed);
+    const look = std.math.clamp(5 + speed * 0.38, 6, 26);
+    const goal = route.track.point(distance + look, lateral);
+    const to = goal.sub(car.pos);
+    const lx = to.dot(car.right());
+    const lz = to.dot(car.forward());
+
+    if (lz < 0) return if (lx >= 0) 1 else -1;
+
+    const d2 = @max(lx * lx + lz * lz, 1);
+    const curvature = 2 * lx / d2;
+
+    return std.math.clamp(speed * curvature / @max(car.yawLimit(), 0.05), -1, 1);
+}
+
+pub const Tune = struct {
+    grip: f32,
+    brake: f32,
+    pace_lo: f32,
+    pace_hi: f32,
+    margin: f32,
+    react: u8,
+    boost: f32,
+    aggro: f32,
+    decide: f32,
+    dodge: f32,
+};
+
+pub fn tune(d: race.Difficulty) Tune {
+    return switch (d) {
+        .easy => .{ .grip = 0.58, .brake = 0.6, .pace_lo = 0.88, .pace_hi = 0.93, .margin = 1.6, .react = 8, .boost = 2, .aggro = 0.35, .decide = 0.6, .dodge = 0.15 },
+        .normal => .{ .grip = 0.75, .brake = 0.72, .pace_lo = 0.95, .pace_hi = 0.99, .margin = 1.25, .react = 4, .boost = 0.6, .aggro = 0.6, .decide = 0.35, .dodge = 0.4 },
+        .hard => .{ .grip = 0.9, .brake = 0.85, .pace_lo = 0.99, .pace_hi = 1.02, .margin = 1.0, .react = 2, .boost = 0.25, .aggro = 0.85, .decide = 0.2, .dodge = 0.7 },
+    };
+}
+
+pub const Bot = struct {
+    steer: f32 = 0,
+    offset: f32 = 0,
+    want: f32 = 0,
+    home: f32 = 0,
+    hold: f32 = 0,
+    pace: f32 = 1,
+    stuck: f32 = 0,
+    reverse: f32 = 0,
+    reverse_steer: f32 = 0,
+    attempts: u8 = 0,
+    best_progress: f32 = -1e9,
+    idle: f32 = 0,
+    wrong: f32 = 0,
+    blocked: bool = false,
+    block_lat: f32 = 0,
+    block_room: f32 = 0,
+    dodge_time: f32 = 0,
+    dodge_side: f32 = 0,
+    decide: f32 = 0,
+    hunting: bool = false,
+    target: u8 = no_target,
+    target_side: f32 = 0,
+    rolls: u32 = 0,
+};
+
+pub const no_target: u8 = 255;
+
+pub const Attack = struct { slot: u8, side: f32 };
+
+pub const Field = struct {
+    bots: [race.racer_count]Bot = @splat(.{}),
+    speed: [route.max_samples]f32 = undefined,
+    curve: [route.max_samples]f32 = undefined,
+    tuning: Tune = tune(.normal),
+    tick: u32 = 0,
+    seed: u32 = 0,
+
+    pub fn init(f: *Field, config: race.Config) void {
+        const t = &route.track;
+        const k = tune(config.difficulty);
+        var rng = std.Random.DefaultPrng.init(0x5eed_0000 + @as(u64, @backingInt(config.difficulty)) * 977 + config.laps);
+        const r = rng.random();
+
+        f.* = .{ .tuning = k, .seed = 0x5eed + @as(u32, @backingInt(config.difficulty)) * 977 + config.laps };
+
+        for (&f.bots, 0..) |*b, slot| {
+            const side: f32 = if (slot % 2 == 0) -1 else 1;
+
+            b.* = .{
+                .pace = k.pace_lo + (k.pace_hi - k.pace_lo) * r.float(f32),
+                .home = side * (0.4 + r.float(f32) * 0.9),
+            };
+            const g = route.track.grid[slot];
+            const pr = route.track.locate(.{ .x = g.x, .z = g.z });
+
+            b.offset = pr.lateral;
+            b.want = pr.lateral;
+            b.hold = 2.5 + @as(f32, @floatFromInt(slot)) * 0.15;
+        }
+
+        const n = t.count;
+        const crest_span: f32 = 4 * t.spacing;
+
+        for (0..n) |i| {
+            var sum: f32 = 0;
+
+            for (0..5) |w| sum += @abs(t.samples[(i + n + w - 2) % n].curve);
+
+            const curve = @max(@max(sum / 5, @abs(t.samples[i].curve) * 0.85), 1e-4);
+            const lo = t.samples[(i + n - 4) % n].pos.y;
+            const mid = t.samples[i].pos.y;
+            const hi = t.samples[(i + 4) % n].pos.y;
+            const bend = (2 * mid - lo - hi) / (crest_span * crest_span);
+
+            f.curve[i] = curve;
+            f.speed[i] = @min(80, @sqrt(lat_grip * k.grip / curve));
+
+            if (bend > 1e-3) f.speed[i] = @min(f.speed[i], @sqrt(crest_g / bend));
+        }
+
+        const decel = brake_decel * k.brake;
+
+        for (0..2) |_| {
+            var i: usize = t.count;
+
+            while (i > 0) {
+                i -= 1;
+
+                const next = f.speed[(i + 1) % t.count];
+                const reach = @sqrt(next * next + 2 * decel * t.spacing);
+
+                f.speed[i] = @min(f.speed[i], reach);
+            }
+        }
+    }
+
+    pub fn drive(f: *Field, state: *race.State, cars: []const vehicle.Vehicle, slot: usize, dt: f32) vehicle.Input {
+        const b = &f.bots[slot];
+        const racer = state.racers[slot];
+        const car = cars[slot];
+        const t = &route.track;
+        const k = f.tuning;
+
+        if (!state.canDrive(slot)) return .{};
+
+        if (car.down > 0 or car.righting > 0) {
+            b.stuck = 0;
+            b.idle = 0;
+            b.reverse = 0;
+            b.dodge_time = 0;
+
+            return .{};
+        }
+
+        if (racer.finish_place > 0) return f.cruise(slot, car, racer);
+
+        const s = car.spec();
+        const v = car.speed;
+        const bike = s.class == .bike;
+        const avg_w = s.width + 0.6;
+
+        b.hold = @max(0, b.hold - dt);
+
+        if ((f.tick + @as(u32, @intCast(slot))) % k.react == 0) f.plan(state, cars, slot);
+
+        var limit: f32 = 1e9;
+        var ahead_gap: f32 = 1e9;
+        var block_speed: f32 = 1e9;
+
+        for (cars[0..race.racer_count], 0..) |other, j| {
+            if (j == slot) continue;
+
+            const o = state.racers[j];
+            const delta = wrapped(o.route_distance - racer.route_distance, t.length);
+
+            if (delta <= 0 or delta > 30) continue;
+
+            const lat = @abs(o.lateral - (racer.lateral + (b.offset - racer.lateral) * @min(1, delta / 20)));
+
+            if (lat > (avg_w + other.spec().width) * 0.5 + 0.3) continue;
+
+            const gap = delta - (s.length + other.spec().length) * 0.5;
+
+            if (gap < ahead_gap) {
+                ahead_gap = gap;
+                block_speed = other.speed;
+                b.block_lat = o.lateral;
+                b.block_room = (s.width + other.spec().width) * 0.5 + 0.8;
+            }
+
+            const closing = v - other.speed;
+            const room = (s.width + other.spec().width) * 0.5 + 0.5;
+            const crawl: f32 = if (@abs(other.speed) < 2 and @abs(b.want - o.lateral) >= room) 4 else 0;
+
+            if (gap < 2) {
+                limit = @min(limit, @max(crawl, other.speed - 2));
+            } else if (closing > 0 and gap / closing < 1.3 * k.margin) {
+                limit = @min(limit, @max(crawl, other.speed + gap * 0.4 - 1));
+            }
+        }
+
+        b.blocked = limit < 1e8;
+
+        if (b.blocked and ahead_gap < 18 and block_speed < @max(6, v * 0.6) and b.hold > 0.3) {
+            b.hold = 0;
+            f.plan(state, cars, slot);
+        }
+
+        f.hunt(state, cars, slot, dt);
+
+        if (b.dodge_time > 0) {
+            b.dodge_time -= dt;
+            b.want = racer.lateral + b.dodge_side * 2.5;
+            b.hold = @max(b.hold, b.dodge_time);
+        }
+
+        b.offset = math.approach(b.offset, b.want, dt * (if (b.dodge_time > 0) @as(f32, 5) else 2.2));
+
+        const left = t.at(racer.hint).left - 1.4;
+        const right = t.at(racer.hint).width_right - 1.4;
+
+        b.offset = std.math.clamp(b.offset, -left, right);
+
+        const steer = routeSteer(&car, racer.route_distance, b.offset);
+
+        const ahead_i = t.indexAt(racer.route_distance + @max(0, v) * 0.3 + 2);
+        var target = f.speed[ahead_i] * b.pace;
+
+        const hold = car.handling().grip * car.handling().turn_cap * 22 * 0.9;
+
+        target = @min(target, @max(6, @sqrt(hold / f.curve[ahead_i])));
+        if (!car.paved) target *= @sqrt(offroadGrip());
+        if (bike and !car.paved and offroadGrip() < 0.9) target = @min(target, @sqrt(bike_loose_grip / @max(f.curve[ahead_i], 1e-4)));
+        if (b.dodge_time > 0) target *= 0.9;
+
+        target = @min(target, limit);
+
+        if (@abs(racer.lateral) > @max(t.at(racer.hint).left, t.at(racer.hint).width_right) + 2) target = @min(target, 14);
+
+        var throttle: f32 = 0;
+        const err = target - v;
+
+        if (err > 0) {
+            throttle = std.math.clamp(err * 0.5 + 0.35, 0, 1);
+        } else if (err < -0.8) {
+            throttle = std.math.clamp(err * 0.4, -1, 0);
+        }
+
+        const boost = k.boost < 1.5 and car.nitro > k.boost and v > 14 and ahead_gap > 25 and @abs(steer) < 0.25 and f.speed[t.indexAt(racer.route_distance + 50)] > v * 1.25;
+
+        b.steer = math.approach(b.steer, steer, dt * 8);
+
+        var input: vehicle.Input = .{ .throttle = throttle, .steer = b.steer, .boost = boost };
+
+        f.recover(state, slot, car, racer, &input, dt);
+
+        return input;
+    }
+
+    fn cruise(f: *Field, slot: usize, car: vehicle.Vehicle, racer: race.Racer) vehicle.Input {
+        const b = &f.bots[slot];
+        const t = &route.track;
+        const goal = t.point(racer.route_distance + 10, b.home);
+        const to = goal.sub(car.pos);
+        const lx = to.dot(car.right());
+        const steer = std.math.clamp(lx * 0.2, -1, 1);
+
+        return .{ .throttle = if (car.speed > 12) -0.3 else if (car.speed < 9) 0.4 else 0, .steer = steer };
+    }
+
+    fn plan(f: *Field, state: *const race.State, cars: []const vehicle.Vehicle, slot: usize) void {
+        const b = &f.bots[slot];
+        const racer = state.racers[slot];
+        const t = &route.track;
+        const sample = t.at(racer.hint);
+        const lo = -(sample.left - 1.4);
+        const hi = sample.width_right - 1.4;
+        const width = cars[slot].spec().width;
+
+        if (b.hold > 0) return;
+
+        const candidates = [_]f32{ b.home, racer.lateral, racer.lateral - 3.2, racer.lateral + 3.2, lo + 0.6, hi - 0.6, b.block_lat - b.block_room, b.block_lat + b.block_room };
+        var best = b.want;
+        var best_score: f32 = -1e9;
+
+        for (candidates, 0..) |c0, ci| {
+            const c = std.math.clamp(c0, lo, hi);
+            var score: f32 = -@abs(c - racer.lateral) * 0.4 - @abs(c - b.home) * 0.15;
+
+            if (ci == 0) score += 0.5;
+            if (ci >= 6 and !b.blocked) continue;
+
+            for (cars[0..race.racer_count], 0..) |other, j| {
+                if (j == slot) continue;
+
+                const o = state.racers[j];
+                const delta = wrapped(o.route_distance - racer.route_distance, t.length);
+
+                if (delta < -6 or delta > 35) continue;
+
+                const room = (width + other.spec().width) * 0.5 + 0.7;
+                const lat = @abs(o.lateral - c);
+
+                if (lat < room) score -= if (delta > 0) 8 - delta * 0.15 else 6;
+            }
+
+            if (score > best_score) {
+                best_score = score;
+                best = c;
+            }
+        }
+
+        if (@abs(best - b.want) > 0.6) {
+            b.want = best;
+            b.hold = if (best == b.home) 0.5 else 1.8;
+        }
+    }
+
+    fn recover(f: *Field, state: *race.State, slot: usize, car: vehicle.Vehicle, racer: race.Racer, input: *vehicle.Input, dt: f32) void {
+        const b = &f.bots[slot];
+
+        if (racer.progress > b.best_progress + 2.5) {
+            b.best_progress = racer.progress;
+            b.idle = 0;
+            b.attempts = 0;
+        } else {
+            b.idle += dt;
+        }
+
+        b.wrong = if (racer.wrong_way) b.wrong + dt else 0;
+
+        if (b.reverse > 0) {
+            b.reverse -= dt;
+            input.* = .{ .throttle = -1, .steer = b.reverse_steer };
+
+            return;
+        }
+
+        if (@abs(car.speed) < 1.5 and (input.throttle > 0.2 or b.blocked)) b.stuck += dt else b.stuck = @max(0, b.stuck - dt * 2);
+
+        if (b.idle > 8 or b.wrong > 2.5) {
+            state.requestResetSlot(slot);
+            b.idle = 0;
+            b.wrong = 0;
+            b.stuck = 0;
+            b.attempts = 0;
+            b.best_progress = racer.progress;
+            b.offset = b.home;
+
+            return;
+        }
+
+        if (b.stuck > 1.2) {
+            b.stuck = 0;
+            b.attempts += 1;
+            b.reverse = 1.1;
+            b.hold = 2.5;
+
+            if (b.blocked) {
+                b.reverse_steer = if (b.want > racer.lateral) -1 else 1;
+            } else {
+                b.reverse_steer = if (input.steer >= 0) -1 else 1;
+                b.want = std.math.clamp(racer.lateral - @as(f32, if (racer.lateral >= 0) 2.5 else -2.5), -4, 4);
+            }
+        }
+    }
+
+    fn roll(f: *Field, slot: usize) f32 {
+        const b = &f.bots[slot];
+        var x: u32 = @as(u32, @intCast(slot)) *% 0x9e3779b1 +% b.rolls *% 0x85ebca6b +% f.seed;
+
+        b.rolls +%= 1;
+        x ^= x >> 16;
+        x *%= 0x7feb352d;
+        x ^= x >> 15;
+        x *%= 0x846ca68b;
+        x ^= x >> 16;
+
+        return @as(f32, @floatFromInt(x >> 8)) / 16777216.0;
+    }
+
+    fn straightAhead(f: *const Field, distance: f32) bool {
+        const t = &route.track;
+        var d: f32 = 0;
+
+        while (d <= 60) : (d += 10) {
+            if (f.curve[t.indexAt(distance + d)] > 0.012) return false;
+        }
+
+        return true;
+    }
+
+    fn fits(f: *const Field, state: *const race.State, cars: []const vehicle.Vehicle, slot: usize, j: usize) ?f32 {
+        const car = cars[slot];
+        const other = cars[j];
+
+        if (j == slot or !other.alive() or other.down > 0 or state.crashed(j)) return null;
+
+        const rel = other.pos.sub(car.pos);
+        const fz = rel.dot(car.forward());
+        const fx = rel.dot(car.right());
+        const side: f32 = if (fx >= 0) 1 else -1;
+
+        if (car.spec().class == .bike) {
+            if (@abs(fz) < 1.4 and @abs(fx) < 2.4 and @abs(rel.y) < 1.5) return side;
+
+            return null;
+        }
+
+        const d2 = fz * fz + fx * fx;
+
+        if (d2 > 25 * 25 or car.speed < 12 or !f.straightAhead(state.racers[slot].route_distance)) return null;
+
+        const angle = std.math.atan2(@abs(fx), fz);
+
+        if (angle < std.math.degreesToRadians(30) or angle > std.math.degreesToRadians(110)) return null;
+
+        return side;
+    }
+
+    fn hunt(f: *Field, state: *const race.State, cars: []const vehicle.Vehicle, slot: usize, dt: f32) void {
+        const b = &f.bots[slot];
+        const racer = state.racers[slot];
+        const t = &route.track;
+
+        if (b.target != no_target) {
+            if (f.fits(state, cars, slot, b.target)) |side| b.target_side = side else b.target = no_target;
+        }
+
+        b.decide -= dt;
+
+        if (b.decide > 0) return;
+
+        b.decide = f.tuning.decide;
+        b.hunting = f.roll(slot) < f.tuning.aggro;
+
+        if (!b.hunting or state.crashed(slot) or cars[slot].down > 0) {
+            b.target = no_target;
+
+            return;
+        }
+
+        const mine = state.position(slot);
+        var best: u8 = no_target;
+        var best_score: f32 = 1e9;
+        var chase: u8 = no_target;
+        var chase_gap: f32 = 1e9;
+
+        for (0..race.racer_count) |j| {
+            if (j == slot) continue;
+
+            if (f.fits(state, cars, slot, j) != null) {
+                const theirs = state.position(j);
+                const score: f32 = if (theirs < mine) @as(f32, @floatFromInt(mine - theirs)) else 20 + @as(f32, @floatFromInt(theirs - mine));
+
+                if (score < best_score) {
+                    best_score = score;
+                    best = @intCast(j);
+                }
+            }
+
+            const delta = wrapped(state.racers[j].route_distance - racer.route_distance, t.length);
+
+            if (delta > -4 and delta < 14 and @abs(delta) < chase_gap and !state.crashed(j)) {
+                chase_gap = @abs(delta);
+                chase = @intCast(j);
+            }
+        }
+
+        b.target = best;
+
+        if (best != no_target) b.target_side = f.fits(state, cars, slot, best).?;
+
+        if (cars[slot].spec().class != .bike or chase == no_target or b.blocked or b.dodge_time > 0) return;
+
+        const o = state.racers[chase];
+        const side: f32 = if (racer.lateral >= o.lateral) 1 else -1;
+        const sample = t.at(racer.hint);
+
+        b.want = std.math.clamp(o.lateral + side * 1.6, -(sample.left - 1.4), sample.width_right - 1.4);
+        b.hold = @max(b.hold, f.tuning.decide);
+    }
+
+    pub fn attackWant(f: *const Field, state: *const race.State, cars: []const vehicle.Vehicle, slot: usize) ?Attack {
+        const b = f.bots[slot];
+
+        if (slot == race.player_slot or b.target == no_target or !state.racing(slot) or state.crashed(slot) or cars[slot].down > 0) return null;
+        if (f.fits(state, cars, slot, b.target) == null) return null;
+
+        return .{ .slot = b.target, .side = b.target_side };
+    }
+
+    pub fn aim(f: *const Field, slot: usize) f32 {
+        const b = f.bots[slot];
+
+        return if (b.target == no_target) 0 else b.target_side;
+    }
+
+    pub fn dodge(f: *Field, slot: usize, side: f32, seconds: f32) void {
+        if (slot == race.player_slot or f.bots[slot].dodge_time > 0) return;
+        if (f.roll(slot) >= f.tuning.dodge) return;
+
+        f.bots[slot].dodge_time = seconds;
+        f.bots[slot].dodge_side = if (side >= 0) 1 else -1;
+    }
+
+    pub fn seek(f: *Field, slot: usize, lateral: f32, seconds: f32) void {
+        const b = &f.bots[slot];
+
+        if (slot == race.player_slot or b.blocked or b.dodge_time > 0) return;
+
+        b.want = lateral;
+        b.hold = @max(b.hold, seconds);
+    }
+
+    pub fn step(f: *Field) void {
+        f.tick +%= 1;
+    }
+};
+
+fn offroadGrip() f32 {
+    if (registry.current()) |d| return d.grip;
+
+    return 0.84;
+}
+
+fn wrapped(d: f32, length: f32) f32 {
+    var x = d;
+
+    if (x > length / 2) x -= length;
+    if (x < -length / 2) x += length;
+
+    return x;
+}
+
+pub const Soak = struct { finished: u8, resets: u32, worst_lap: f32, best_lap: f32 };
+
+pub fn soak(difficulty: race.Difficulty, laps: u8, max_time: f32) Soak {
+    terrain.current = .racing;
+
+    var state = race.State.init(.{ .laps = laps, .difficulty = difficulty });
+    var field: Field = .{};
+    var cars: [race.racer_count]vehicle.Vehicle = undefined;
+    const dt: f32 = 1.0 / 60.0;
+
+    field.init(state.config);
+
+    for (&cars, 0..) |*car, i| {
+        const pose = race.gridPose(i);
+
+        car.* = vehicle.spawn(race.carKind((i * 5 + 2) % race.car_count), pose.pos, pose.yaw);
+        car.occupied = true;
+        car.racing = true;
+    }
+
+    var time: f32 = 0;
+
+    while (time < max_time) : (time += dt) {
+        for (&cars, 0..) |*car, slot| {
+            const input = field.drive(&state, &cars, slot, dt);
+
+            vehicle.step(car, input, world.pieces, dt);
+        }
+
+        field.step();
+        state.step(&cars, dt);
+
+        var done = true;
+
+        for (state.racers) |r| {
+            if (r.finish_place == 0) done = false;
+        }
+
+        if (done) break;
+    }
+
+    var out: Soak = .{ .finished = 0, .resets = 0, .worst_lap = 0, .best_lap = 1e9 };
+
+    for (state.racers) |r| {
+        if (r.finish_place > 0) out.finished += 1;
+
+        out.resets += r.resets;
+
+        if (r.best_lap > 0) {
+            out.best_lap = @min(out.best_lap, r.best_lap);
+            out.worst_lap = @max(out.worst_lap, r.best_lap);
+        }
+    }
+
+    return out;
+}
+
+pub fn soloLap(map: terrain.Map, kind: u8) !f32 {
+    terrain.current = map;
+    terrain.configure();
+    terrain.bakeHeights(std.heap.page_allocator);
+    world.build(std.heap.page_allocator);
+
+    var state = race.State.init(.{ .laps = 2, .difficulty = .hard });
+    var field: Field = .{};
+    var cars: [race.racer_count]vehicle.Vehicle = undefined;
+    const dt: f32 = 1.0 / 60.0;
+
+    field.init(state.config);
+
+    for (&cars, 0..) |*car, i| {
+        const pose = race.gridPose(i);
+
+        car.* = vehicle.spawn(kind, pose.pos, pose.yaw);
+        car.occupied = true;
+        car.racing = true;
+    }
+
+    for (cars[1..], 1..) |*car, i| {
+        car.pos = .{ .x = 4000 + @as(f32, @floatFromInt(i)) * 20, .z = 4000 };
+        car.prev = car.pos;
+    }
+
+    var time: f32 = 0;
+
+    while (time < 600 and state.racers[0].finish_place == 0) : (time += dt) {
+        for (state.racers[1..]) |*other| other.route_distance = state.racers[0].route_distance - 100;
+
+        const input = field.drive(&state, &cars, 0, dt);
+
+        vehicle.step(&cars[0], input, world.pieces, dt);
+        field.step();
+        state.step(&cars, dt);
+    }
+
+    if (state.racers[0].finish_place == 0 or state.racers[0].resets > 0) return error.LapFailed;
+
+    return state.racers[0].best_lap;
+}
+
+fn speedAfter(kind: u8, map: terrain.Map, x: f32, input: vehicle.Input) f32 {
+    terrain.current = map;
+    terrain.configure();
+
+    var car = vehicle.spawn(kind, .{ .x = x, .y = terrain.height(x, -20), .z = -20 }, 0);
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = vehicle.racing_handling.top;
+
+    for (0..90) |_| vehicle.step(&car, input, &.{}, 1.0 / 60.0);
+
+    return car.speed;
+}
+
+test "racing speed is lost only through handling, the same for cars and bikes" {
+    const top = vehicle.racing_handling.top;
+    const car = race.carKind(0);
+    const bike = race.botKind(4, 0);
+    const clean = speedAfter(car, .facility, 0, .{ .throttle = 1 });
+    const drift = speedAfter(car, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true });
+    const hard = speedAfter(car, .facility, 0, .{ .throttle = 1, .steer = 1 });
+    const grass = speedAfter(car, .desert, 60, .{ .throttle = 1 });
+
+    try std.testing.expect(clean > top * 0.97);
+    try std.testing.expect(drift < top * 0.85);
+    try std.testing.expect(hard < clean - 1);
+    try std.testing.expect(grass < top * 0.75);
+    try std.testing.expectApproxEqAbs(clean, speedAfter(bike, .facility, 0, .{ .throttle = 1 }), 0.3);
+    try std.testing.expectApproxEqAbs(drift, speedAfter(bike, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true }), 0.8);
+    try std.testing.expectApproxEqAbs(grass, speedAfter(bike, .desert, 60, .{ .throttle = 1 }), 0.8);
+}
+
+const Spin = struct { worst: f32, after: f32 };
+
+fn spinRun(kind: u8, dial: f32, input: vehicle.Input, flip: f32) Spin {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var car = vehicle.spawn(kind, .{ .z = -20 }, 0);
+    var out: Spin = .{ .worst = 0, .after = 0 };
+    var t: f32 = 0;
+    const dt: f32 = 1.0 / 60.0;
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = dial / 5.76;
+    car.nitro = 1;
+
+    while (t < 3.5) : (t += dt) {
+        var in: vehicle.Input = if (t < 2) input else .{ .throttle = 1 };
+
+        if (flip > 0 and t < 2 and @mod(t, flip * 2) >= flip) in.steer = -in.steer;
+
+        vehicle.step(&car, in, &.{}, dt);
+
+        const slip = std.math.atan2(@abs(car.side), car.speed);
+
+        if (@sqrt(car.speed * car.speed + car.side * car.side) > 8) out.worst = @max(out.worst, slip);
+
+        out.after = slip;
+    }
+
+    return out;
+}
+
+test "no spin outs: full lock, drift and nitro stay under fifty degrees and straighten after release" {
+    const limit = std.math.degreesToRadians(@as(f32, 50));
+    const straight = std.math.degreesToRadians(@as(f32, 10));
+
+    for ([_]u8{ race.carKind(0), race.botKind(4, 0) }) |kind| {
+        for ([_]f32{ 100, 180, 230 }) |dial| {
+            for ([_]vehicle.Input{
+                .{ .throttle = 1, .steer = 1 },
+                .{ .throttle = 1, .steer = 1, .brake = true },
+                .{ .throttle = 0, .steer = 1, .brake = true },
+                .{ .throttle = 1, .steer = 1, .boost = true },
+                .{ .throttle = 1, .steer = 1, .boost = true, .brake = true },
+            }) |input| {
+                for ([_]f32{ 0, 0.5 }) |flip| {
+                    const r = spinRun(kind, dial, input, flip);
+
+                    try std.testing.expect(r.worst < limit);
+                    try std.testing.expect(r.after < straight);
+                }
+            }
+        }
+    }
+}
+
+test "bike lean eases and stays under its limit at full lock" {
+    terrain.current = .facility;
+    terrain.configure();
+
+    const dt: f32 = 1.0 / 60.0;
+
+    for (vehicle.specs, 0..) |s, kind| {
+        if (s.class != .bike) continue;
+
+        try std.testing.expect(s.tilt <= vehicle.lean_cap);
+
+        for ([_]f32{ 3, 10, 20, 34 }) |pace| {
+            var bike = vehicle.spawn(@intCast(kind), .{ .z = -20 }, 0);
+            var deepest: f32 = 0;
+
+            bike.racing = true;
+            bike.occupied = true;
+            vehicle.settle(&bike, &.{});
+
+            for (0..150) |tick| {
+                const before = bike.lean;
+
+                bike.speed = pace;
+                vehicle.step(&bike, .{ .steer = if (tick / 50 == 1) -1 else 1 }, &.{}, dt);
+                deepest = @max(deepest, @abs(bike.lean));
+
+                try std.testing.expect(bike.down <= 0);
+                try std.testing.expect(@abs(bike.lean - before) <= vehicle.lean_rate * dt + 1e-4);
+                try std.testing.expect(@abs(bike.lean) <= vehicle.leanLimit(s, pace + 0.5) + 1e-3);
+            }
+
+            try std.testing.expect(deepest > 0.05);
+            try std.testing.expect(bike.lean > 0);
+
+            if (pace < 5) try std.testing.expect(deepest < 0.3);
+        }
+    }
+}
+
+test "bots finish a race on every difficulty without cutting gates" {
+    for ([_]race.Difficulty{ .easy, .normal, .hard }) |d| {
+        const r = soak(d, 2, 400);
+
+        try std.testing.expectEqual(@as(u8, race.racer_count), r.finished);
+    }
+}
+
+test "bot races are deterministic" {
+    const a = soak(.normal, 1, 200);
+    const b = soak(.normal, 1, 200);
+
+    try std.testing.expectEqual(a.best_lap, b.best_lap);
+    try std.testing.expectEqual(a.worst_lap, b.worst_lap);
+}
+
+test "route steering corrects back toward the road center" {
+    terrain.current = .racing;
+    route.load(route.current());
+
+    const t = &route.track;
+    const sample = t.at(t.indexAt(10));
+    var car = vehicle.spawn(race.carKind(0), sample.pos, t.yawAt(t.indexAt(sample.distance)));
+    car.racing = true;
+    car.speed = 10;
+
+    car.pos = sample.pos.add(sample.right.scale(4));
+    try std.testing.expect(routeSteer(&car, sample.distance, 0) < 0);
+
+    car.pos = sample.pos.add(sample.right.scale(-4));
+    try std.testing.expect(routeSteer(&car, sample.distance, 0) > 0);
+}

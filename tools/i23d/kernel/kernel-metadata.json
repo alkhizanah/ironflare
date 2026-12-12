@@ -1,0 +1,1 @@
+{"id": "sidhanthrathod/df-i23d-pipeline", "title": "df i23d pipeline", "code_file": "gen.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true, "dataset_sources": ["sidhanthrathod/df-i23d-refs"], "competition_sources": [], "kernel_sources": [], "machine_shape": "NvidiaTeslaT4"}

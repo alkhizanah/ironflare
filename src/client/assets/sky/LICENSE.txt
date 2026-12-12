@@ -1,0 +1,5 @@
+sky.hdr: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
+alpine_day: rustig_koppie_puresky by Poly Haven (polyhaven.com), CC0
+desert_dusk: qwantani_late_afternoon_puresky by Poly Haven (polyhaven.com), CC0
+tropic_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
+Baked from the tonemapped JPG panoramas with tools/tracks/sky.py.

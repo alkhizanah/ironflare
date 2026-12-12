@@ -1,0 +1,45 @@
+{
+ "views": {
+  "front": 0,
+  "back": 180,
+  "left": 270,
+  "right": 90
+ },
+ "width": 600,
+ "height": 1000,
+ "ground_row": 950,
+ "axis_col": 300,
+ "ref_height_px": 900,
+ "pose": {
+  "DEF-upper_arm.L": [
+   0,
+   0,
+   -64
+  ],
+  "DEF-upper_arm.R": [
+   0,
+   0,
+   64
+  ],
+  "DEF-forearm.L": [
+   0,
+   0,
+   -14
+  ],
+  "DEF-forearm.R": [
+   0,
+   0,
+   14
+  ],
+  "DEF-thigh.L": [
+   0,
+   0,
+   -9
+  ],
+  "DEF-thigh.R": [
+   0,
+   0,
+   9
+  ]
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "character": {"tris": 12000, "lod1": 0.4, "lod2": 0.12, "height": [1.6, 2.1], "skinned": true, "albedo": 4096, "etc": 2048, "normal": 2048, "normal_etc": 1024, "gpu_kb": 4500, "size": 1.85},
+ "vehicle": {"tris": 30000, "lod1": 0.4, "lod2": 0.12, "height": [0.8, 4.0], "skinned": false, "albedo": 4096, "etc": 2048, "normal": 2048, "normal_etc": 1024, "gpu_kb": 4500, "size": 4.5},
+ "weapon": {"tris": 5000, "lod1": 0.4, "lod2": 0.15, "height": [0.03, 0.6], "skinned": false, "albedo": 2048, "etc": 1024, "normal": 1024, "normal_etc": 512, "gpu_kb": 1200, "size": 0.9},
+ "prop": {"tris": 3000, "lod1": 0.4, "lod2": 0.15, "height": [0.05, 12.0], "skinned": false, "albedo": 2048, "etc": 1024, "normal": 1024, "normal_etc": 512, "gpu_kb": 1200, "size": 1.0}
+}

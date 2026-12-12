@@ -1,0 +1,2120 @@
+const std = @import("std");
+const pvs = @import("pvs.zig");
+const track = @import("track.zig");
+const trackside = @import("trackside.zig");
+const occlude = @import("occlude.zig");
+const rl = @import("raylib");
+const shared = @import("shared");
+const gfx = @import("gfx.zig");
+const mesh = @import("mesh.zig");
+const ui = @import("ui.zig");
+const game_mod = @import("game.zig");
+const models_mod = @import("models.zig");
+const gunart = @import("gunart.zig");
+const propart = @import("propart.zig");
+const cover = @import("cover.zig");
+const soldier = @import("soldier.zig");
+const fx_mod = @import("fx.zig");
+const brawl = @import("brawl.zig");
+const brawlart = @import("brawlart.zig");
+const nitrofx = @import("nitrofx.zig");
+const startlights = @import("startlights.zig");
+const nitro = @import("nitro.zig");
+const assets = @import("assets.zig");
+
+var fx_state: ?fx_mod.Fx = null;
+const vehicleart = @import("vehicleart.zig");
+const driving = @import("driving.zig");
+const air = @import("air.zig");
+const feel = @import("feel.zig");
+const reload = @import("reload.zig");
+const sniper = @import("sniper.zig");
+const brawlpose = @import("brawlpose.zig");
+const settings = @import("settings.zig");
+const profile = @import("profile.zig");
+const vmhands = @import("vmhands.zig");
+const vmkick = @import("kick.zig");
+const aimdebug = @import("aimdebug.zig");
+const thirdcam = @import("thirdcam.zig");
+const jumppadart = @import("jumppadart.zig");
+
+const math = shared.math;
+const map = shared.map;
+const movement = shared.movement;
+const weapons = shared.weapons;
+const Vec3 = math.Vec3;
+const Basis = mesh.Basis;
+const Game = game_mod.Game;
+const View = game_mod.View;
+const Models = models_mod.Models;
+
+pub var base_fov: f32 = 80;
+pub var third_orbit: ?f32 = null;
+pub var self_turn: f32 = 0;
+
+fn thirdView(v: View) View {
+    var out = v;
+
+    out.eye = v.eye.add(v.shoulder);
+
+    return out;
+}
+
+pub fn camera(g: Game, v: View) rl.Camera3D {
+    const riding = driving.driving() or air.flying();
+    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
+    const away = v.shoulder_distance;
+    const eye = v.eye.add(if (away > 0) v.shoulder else v.up.scale(c.y));
+    const close: f32 = if (g.racing) brawl.push else 0;
+    const car = g.vehicles[shared.race.player_slot];
+    const spot = brawl.focus.add(car.forward().scale(-1.9)).add(.{ .y = 1.85 }).add(brawl.outer.scale(0.55));
+    var from = if (close > 0.001) eye.lerp(spot, close * 0.9) else eye;
+    var at = if (close > 0.001) eye.add(v.forward.scale(brawl.focus.distance(eye))).lerp(brawl.focus, close * 0.9) else eye.add(v.forward);
+
+    if (third_orbit) |turn| {
+        if (away > 0) {
+            const swung = rotate(v.shoulder.normalize(), v.up, turn);
+
+            from = v.eye.add(swung.scale(3.4));
+            at = v.eye.add(.{ .y = -0.6 });
+        }
+    }
+
+    return .{
+        .position = v3(from),
+        .target = v3(at),
+        .up = v3(rotate(v.up, v.forward, c.roll * (if (away > 0) @as(f32, 0.35) else 1))),
+        .fovy = (base_fov + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
+        .projection = rl.CAMERA_PERSPECTIVE,
+    };
+}
+
+fn v3(a: Vec3) rl.Vector3 {
+    return .{ .x = a.x, .y = a.y, .z = a.z };
+}
+
+fn rotate(v: Vec3, axis: Vec3, angle: f32) Vec3 {
+    const c = @cos(angle);
+    const s = @sin(angle);
+
+    return v.scale(c).add(axis.cross(v).scale(s)).add(axis.scale(axis.dot(v) * (1 - c)));
+}
+
+fn rotateBasis(b: Basis, axis: Vec3, angle: f32) Basis {
+    return .{ .x = rotate(b.x, axis, angle), .y = rotate(b.y, axis, angle), .z = rotate(b.z, axis, angle) };
+}
+
+const Pose = struct {
+    origin: Vec3,
+    basis: Basis,
+};
+
+fn sightHeight(spec: weapons.Spec) f32 {
+    return switch (spec.look.optic) {
+        .iron => 0.012,
+        .dot, .holo => 0.05,
+        .scope2 => 0.06,
+        .scope4, .scope8, .scope12 => 0.07,
+    };
+}
+
+fn adsDrop(spec: weapons.Spec, top: ?f32) f32 {
+    const sight = sightHeight(spec);
+
+    if (top) |t| return -(t + sight) + ads_lift;
+
+    return -(0.035 + sight);
+}
+
+const SwordPose = struct {
+    yaw: f32,
+    pitch: f32,
+    roll: f32,
+    x: f32,
+    y: f32,
+};
+
+const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.2, .x = 0.2, .y = -0.155 };
+const sword_block: SwordPose = .{ .yaw = 0.05, .pitch = 0.3, .roll = -1.45, .x = 0.06, .y = -0.17 };
+const sword_staggered: SwordPose = .{ .yaw = 0.6, .pitch = 1.6, .roll = 0.3, .x = 0.3, .y = -0.1 };
+
+const sword_arcs = [4][2]SwordPose{
+    .{ .{ .yaw = 1.1, .pitch = 0.15, .roll = -1.45, .x = 0.28, .y = -0.14 }, .{ .yaw = -1.15, .pitch = 0.05, .roll = -1.5, .x = -0.16, .y = -0.2 } },
+    .{ .{ .yaw = -0.85, .pitch = 0.7, .roll = 0.9, .x = -0.08, .y = -0.05 }, .{ .yaw = 0.95, .pitch = -0.35, .roll = 1.2, .x = 0.26, .y = -0.33 } },
+    .{ .{ .yaw = 0.05, .pitch = 2.1, .roll = -0.1, .x = 0.12, .y = 0.02 }, .{ .yaw = -0.05, .pitch = -0.7, .roll = -0.1, .x = 0.05, .y = -0.38 } },
+    .{ .{ .yaw = 0.7, .pitch = 1.9, .roll = -0.6, .x = 0.3, .y = 0.0 }, .{ .yaw = -1.1, .pitch = -0.6, .roll = -0.9, .x = -0.2, .y = -0.36 } },
+};
+
+fn easeInOut(t: f32) f32 {
+    const k = math.clamp01(t);
+
+    return k * k * (3 - 2 * k);
+}
+
+fn mixPose(a: SwordPose, b: SwordPose, t: f32) SwordPose {
+    return .{
+        .yaw = a.yaw + (b.yaw - a.yaw) * t,
+        .pitch = a.pitch + (b.pitch - a.pitch) * t,
+        .roll = a.roll + (b.roll - a.roll) * t,
+        .x = a.x + (b.x - a.x) * t,
+        .y = a.y + (b.y - a.y) * t,
+    };
+}
+
+fn swordPose(g: Game, v: View) Pose {
+    const m = g.melee_state;
+    var p = sword_idle;
+    var reach: f32 = 0.42;
+
+    if (m.kind != .none) {
+        const arc = sword_arcs[@min(m.arc, 3)];
+        const t = m.progress();
+
+        if (t < 0.3) {
+            p = mixPose(sword_idle, arc[0], easeInOut(t / 0.3));
+        } else if (t < 0.47) {
+            const k = easeInOut((t - 0.3) / 0.17);
+
+            p = mixPose(arc[0], arc[1], k);
+            reach += @sin(k * std.math.pi) * 0.12;
+        } else {
+            p = mixPose(arc[1], sword_idle, easeInOut((t - 0.47) / 0.53));
+        }
+    } else if (m.stagger > 0) {
+        p = mixPose(sword_idle, sword_staggered, math.clamp01(m.stagger / 0.3));
+    } else if (m.block >= 0) {
+        p = mixPose(sword_idle, sword_block, easeInOut(m.block / 0.09));
+    } else if (m.holding) {
+        const c = m.charging();
+
+        p = mixPose(sword_idle, sword_arcs[3][0], easeInOut(math.clamp01(m.hold / 0.25)) * (0.55 + 0.45 * c));
+
+        if (c >= 1) p.x += @sin(g.time * 70) * 0.004;
+    }
+
+    if (g.arsenal.switching > 0) p.y -= g.arsenal.switching * 0.8;
+
+    var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
+
+    basis = rotateBasis(basis, v.up, p.yaw);
+    basis = rotateBasis(basis, basis.x, p.pitch);
+    basis = rotateBasis(basis, basis.z, p.roll);
+
+    return .{
+        .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)),
+        .basis = basis,
+    };
+}
+
+fn gunPose(g: Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
+    if (g.dead > 0) return null;
+
+    const spec = g.arsenal.spec();
+    const hold = if (art.stock != null) vmhands.adjusted(g.arsenal.current().weapon) else null;
+    const grip = if (hold) |h| h.grip else gripOf(art, spec);
+    const hip = if (spec.class == .special) 1 else 1 - g.ads;
+    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
+    var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob), animation_intensity);
+
+    // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
+    off.rise += vm_rotation.x * hip;
+    off.tip += vm_rotation.y * hip;
+    off.cant += vm_rotation.z * hip;
+
+    if (rp) |p| off = off.add(p.gun);
+
+    return moved(rest, v, off, local(rest, grip));
+}
+
+pub const converge_at: f32 = 30;
+
+fn kv(a: Vec3) vmkick.V3 {
+    return .{ a.x, a.y, a.z };
+}
+
+fn vk(a: vmkick.V3) Vec3 {
+    return .{ .x = a[0], .y = a[1], .z = a[2] };
+}
+
+fn aimTarget(v: View) Vec3 {
+    const at = vmkick.aimPoint(gfx.vmLens(), converge_at);
+
+    return v.eye.add(v.right.scale(at[0])).add(v.up.scale(at[1])).add(v.forward.scale(at[2]));
+}
+
+pub var toe_in = true;
+
+fn converge(p: Pose, v: View, grip: Vec3, muzzle: Vec3, weight: f32) Pose {
+    if (weight <= 0.001 or !toe_in) return p;
+
+    const target = kv(aimTarget(v));
+    const pivot = local(p, grip);
+    var full = p;
+
+    for (0..vmkick.toe_passes) |_| {
+        const turn = vmkick.toeIn(kv(local(full, muzzle)), kv(full.basis.z.neg()), target);
+
+        full = spin(full, pivot, vk(turn.axis), turn.angle);
+    }
+
+    if (weight >= 0.999) return full;
+
+    const turn = vmkick.toeIn(.{ 0, 0, 0 }, kv(p.basis.z.neg()), kv(full.basis.z.neg()));
+
+    return spin(p, pivot, vk(turn.axis), turn.angle * weight);
+}
+
+fn muzzleOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
+    const box = gunBox(art, spec);
+
+    if (spec.class == .launcher) {
+        if (art.mag) |m| return .{ .y = m.seat.y, .z = m.seat.z };
+    }
+
+    return art.muzzle orelse .{ .y = (box.min.y + box.max.y) * 0.5, .z = box.min.z };
+}
+
+fn barrelDebug(v: View, pose: Pose, muzzle: Vec3) void {
+    const lens = gfx.vmLens();
+    const at = local(pose, muzzle);
+    const far = at.add(pose.basis.z.neg().scale(converge_at));
+    const a = at.sub(v.eye);
+    const b = far.sub(v.eye);
+
+    aimdebug.barrel(vmkick.screen(lens, .{ a.dot(v.right), a.dot(v.up), a.dot(v.forward) }), vmkick.screen(lens, .{ b.dot(v.right), b.dot(v.up), b.dot(v.forward) }));
+}
+
+fn moved(p: Pose, v: View, o: feel.Offset, pivot: Vec3) Pose {
+    var out = p;
+
+    out = spin(out, pivot, out.basis.z, o.cant);
+    out = spin(out, pivot, out.basis.y, o.tip);
+    out = spin(out, pivot, out.basis.x, o.rise);
+    out = spin(out, v.eye, v.right, o.pitch);
+    out = spin(out, v.eye, v.up, o.yaw);
+    out = spin(out, v.eye, v.forward, o.roll);
+    out.origin = out.origin.add(v.right.scale(o.x)).add(v.up.scale(o.y)).add(v.forward.scale(o.z));
+
+    return out;
+}
+
+fn spin(p: Pose, pivot: Vec3, axis: Vec3, angle: f32) Pose {
+    if (angle == 0) return p;
+
+    return .{ .origin = pivot.add(rotate(p.origin.sub(pivot), axis, angle)), .basis = rotateBasis(p.basis, axis, angle) };
+}
+
+fn local(p: Pose, at: Vec3) Vec3 {
+    return p.origin.add(p.basis.x.scale(at.x)).add(p.basis.y.scale(at.y)).add(p.basis.z.scale(at.z));
+}
+
+fn gunBox(art: gunart.Art, spec: weapons.Spec) rl.BoundingBox {
+    return art.box orelse .{ .min = .{ .x = -0.02, .y = art.bottom, .z = -spec.reach() }, .max = .{ .x = 0.02, .y = art.top, .z = 0.05 } };
+}
+
+fn gripOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
+    if (art.hand) |h| return h;
+
+    const box = gunBox(art, spec);
+    const len = box.max.z - box.min.z;
+
+    return switch (spec.class) {
+        .pistol => .{ .y = box.min.y * 0.4, .z = box.max.z - len * 0.25 },
+        .melee => .{},
+        else => .{ .y = box.min.y * 0.28, .z = box.max.z - len * 0.3 },
+    };
+}
+
+pub const Held = struct { origin: Vec3, basis: Basis, muzzle: Vec3 };
+
+pub fn raceScale(weapon: u8) f32 {
+    return if (weapons.specs[weapon].fire == .rocket) 1.25 else 1;
+}
+
+pub fn heldGun(arts: *const [weapons.count]gunart.Art, weapon: u8, hand: Vec3, dir: Vec3) Held {
+    const spec = weapons.specs[weapon];
+    const art = arts[weapon];
+    const box = gunBox(art, spec);
+    var grip = gripOf(art, spec);
+
+    if (spec.class == .launcher) grip.y = box.min.y * 0.92;
+
+    const basis = Basis.facing(dir);
+    const size = raceScale(weapon);
+    const origin = hand.sub(basis.y.scale(grip.y * size)).sub(basis.z.scale(grip.z * size));
+    var mouth: Vec3 = .{ .y = (box.min.y + box.max.y) * 0.5, .z = box.min.z };
+
+    if (spec.class == .launcher) {
+        if (art.mag) |m| mouth = .{ .y = m.seat.y, .z = m.seat.z };
+    }
+
+    return .{ .origin = origin, .basis = basis, .muzzle = local(.{ .origin = origin, .basis = basis }, mouth.scale(size)) };
+}
+
+pub const Mounted = struct { held: Held, grip: Vec3, support: Vec3 };
+
+const launcher_grip_at: f32 = 0.44;
+const launcher_support_at: f32 = 0.55;
+const launcher_grip_drop: f32 = 0.09;
+const shoulder_lift = [_]f32{ 0.038, 0.064, 0.054, 0.048, 0.048, 0.048, 0.064, 0.048, 0.062, 0.064 };
+const shoulder_out: f32 = 0.08;
+const shoulder_rest: f32 = 0.31;
+
+pub fn shoulderGun(arts: *const [weapons.count]gunart.Art, weapon: u8, look: usize, shoulder: Vec3, outward: Vec3, dir: Vec3) Mounted {
+    const spec = weapons.specs[weapon];
+    const art = arts[weapon];
+    const box = gunBox(art, spec);
+    const size = raceScale(weapon);
+    const bore: f32 = if (art.mag) |m| m.seat.y else (box.min.y + box.max.y) * 0.5;
+    const mouth: f32 = if (art.mag) |m| m.seat.z else box.min.z;
+    const grip: Vec3 = .{ .y = bore - launcher_grip_drop, .z = box.max.z - (box.max.z - box.min.z) * launcher_grip_at };
+    const basis = Basis.facing(dir);
+    const rest = shoulder.add(basis.y.scale(shoulder_lift[look % shoulder_lift.len])).add(outward.scale(shoulder_out));
+    const origin = rest.sub(basis.y.scale(bore * size)).sub(basis.z.scale((box.max.z - (box.max.z - box.min.z) * shoulder_rest) * size));
+    const pose: Pose = .{ .origin = origin, .basis = basis };
+
+    return .{ .held = .{ .origin = origin, .basis = basis, .muzzle = local(pose, (Vec3{ .y = bore, .z = mouth }).scale(size)) }, .grip = local(pose, grip.scale(size)), .support = local(pose, (Vec3{ .y = grip.y + 0.02, .z = box.max.z - (box.max.z - box.min.z) * launcher_support_at }).scale(size)) };
+}
+
+pub fn foregripLocal(arts: *const [weapons.count]gunart.Art, weapon: u8) Vec3 {
+    const spec = weapons.specs[weapon];
+    const box = gunBox(arts[weapon], spec);
+    const len = box.max.z - box.min.z;
+    const low = box.min.y;
+    return switch (spec.class) {
+        .pistol => .{ .x = -0.025, .y = low * 0.55, .z = box.max.z - len * 0.32 },
+        else => .{ .x = -0.01, .y = low * 0.04, .z = box.min.z + len * 0.3 },
+    };
+}
+
+pub fn gripLocal(arts: *const [weapons.count]gunart.Art, weapon: u8) Vec3 {
+    const spec = weapons.specs[weapon];
+    const art = arts[weapon];
+    var grip = gripOf(art, spec);
+
+    if (spec.class == .launcher) grip.y = gunBox(art, spec).min.y * 0.92;
+
+    return grip;
+}
+
+pub const CarrySockets = struct {
+    right: Vec3,
+    left: Vec3,
+    right_palm: vmhands.Palm,
+    left_palm: vmhands.Palm,
+    upright: bool,
+    stock: ?Vec3,
+};
+
+fn carryPalm(hand: vmhands.Pose, rake: f32) vmhands.Palm {
+    const palm = vmhands.palm(hand);
+    return .{ .fingers = rotate(palm.fingers, Basis.world.x, rake), .thumb = rotate(palm.thumb, Basis.world.x, rake) };
+}
+
+pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySockets {
+    const class = weapons.specs[weapon].class;
+    const hold = vmhands.adjusted(weapon);
+    const tweak = vmhands.adjustments[weapon];
+    const grip = if (hold) |h| h.grip else gripLocal(arts, weapon).add(tweak.grip);
+    const fore = if (hold) |h| h.fore else foregripLocal(arts, weapon).add(tweak.fore);
+    const h = hold orelse vmhands.Hold{ .grip = grip, .fore = fore, .rake = vmhands.model_rake + tweak.rake, .fore_rake = vmhands.model_rake + tweak.fore_rake };
+    const right: vmhands.Pose = switch (class) {
+        .melee => .fist_r,
+        .launcher => .grip_low_r,
+        else => .grip_r,
+    };
+    const left: vmhands.Pose = switch (class) {
+        .pistol => .cup_l,
+        .launcher => .guard_l,
+        else => if (h.vertical) .vgrip_l else h.support,
+    };
+    const rake = vmhands.model_rake - h.rake;
+    const fore_rake = if (class == .pistol) rake else vmhands.model_rake - h.fore_rake;
+    const front = switch (class) {
+        .pistol => grip,
+        .launcher => fore.add(.{ .x = -0.015, .y = -0.025 }),
+        else => fore,
+    };
+    const clearance: Vec3 = if (left == .guard_l or left == .guard_liner) .{ .x = -0.003, .y = -0.005 } else .{};
+
+    return .{
+        .right = grip.add(rotate(vmhands.wrist(right), Basis.world.x, rake)),
+        .left = front.add(rotate(vmhands.wrist(left).add(clearance), Basis.world.x, fore_rake)),
+        .right_palm = carryPalm(right, rake),
+        .left_palm = carryPalm(left, fore_rake),
+        .upright = h.vertical or class == .pistol,
+        .stock = arts[weapon].stock,
+    };
+}
+
+pub const CarryReload = struct { hand: Vec3, weight: f32 };
+
+pub fn carryReload(g: Game, art: gunart.Art) ?CarryReload {
+    const a = g.arsenal;
+    const t = g.feel.reloadPhase(a.reloading) orelse return null;
+    const spec = a.spec();
+    const kind = reload.kind(spec, art.mag != null);
+    const p = reload.sample(kind, t, g.feel.reload_empty, spec.mag -| a.current().mag);
+    const hand = reloadAnchor(kind, art, spec).add(p.item).add(.{ .x = -0.047, .y = -0.039, .z = 0.026 });
+
+    return .{ .hand = hand, .weight = p.hand };
+}
+
+pub fn seatedGun(arts: *const [weapons.count]gunart.Art, weapon: u8, hand: Vec3, basis: Basis) Held {
+    const grip = gripLocal(arts, weapon).scale(raceScale(weapon));
+
+    return .{ .origin = hand.sub(basis.y.scale(grip.y)).sub(basis.z.scale(grip.z)), .basis = basis, .muzzle = hand };
+}
+
+pub fn seatedOffset(o: feel.Offset, shouldered: bool) feel.Offset {
+    var out = o;
+
+    if (shouldered) {
+        out.x = 0;
+        out.y *= 0.15;
+        out.z *= 0.25;
+        out.tip = 0.3 * std.math.clamp(o.rise / 0.38, 0, 1);
+        out.rise *= 0.55;
+
+        return out;
+    }
+
+    out.x *= 0.7;
+    out.y *= 0.7;
+    out.z *= 0.7;
+
+    return out;
+}
+
+pub fn offsetGun(held: Held, pivot: Vec3, forward: Vec3, o: feel.Offset) Held {
+    const ahead = forward.normalize();
+    const right = ahead.cross(.{ .y = 1 }).normalize();
+    const view: View = .{ .eye = pivot.sub(ahead.scale(0.3)), .forward = ahead, .right = right, .up = right.cross(ahead), .muzzle = .{} };
+    const out = moved(.{ .origin = held.origin, .basis = held.basis }, view, o, pivot);
+
+    return .{ .origin = out.origin, .basis = out.basis, .muzzle = held.muzzle };
+}
+
+pub fn reloadSpot(arts: *const [weapons.count]gunart.Art, weapon: u8, held: Held, kind: reload.Kind, p: reload.Pose) Vec3 {
+    const art = arts[weapon];
+
+    return local(.{ .origin = held.origin, .basis = held.basis }, reloadAnchor(kind, art, weapons.specs[weapon]).add(p.item).scale(raceScale(weapon)));
+}
+
+pub fn reloadPalm(arts: *const [weapons.count]gunart.Art, weapon: u8, held: Held, kind: reload.Kind, p: reload.Pose) Vec3 {
+    const item = reloadSpot(arts, weapon, held, kind, p);
+
+    return switch (kind) {
+        .rocket => if (arts[weapon].mag != null) item.add(held.basis.z.scale(0.06)).add(held.basis.y.scale(-0.035)) else item.add(held.basis.z.scale(0.2 * rocket_scale)).add(held.basis.y.scale(-0.035)),
+        .bolt, .single => item,
+        else => item.add(held.basis.y.scale(-0.045)),
+    };
+}
+
+pub fn drawReloadGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, held: Held, kind: reload.Kind, p: reload.Pose, near: bool) void {
+    const art = arts[weapon];
+    const size = raceScale(weapon);
+
+    if (!near) return drawGunBare(r, models, arts, weapon, held.origin, held.basis, size, false);
+
+    const pose: Pose = .{ .origin = held.origin, .basis = held.basis };
+    const split = if (kind == .single) art.bolt else if (kind == .mag or kind == .pistol or kind == .rocket) art.mag else null;
+    const seated = kind == .rocket and reload.rocketSeated(p);
+
+    if (split == null or seated) {
+        drawArt(r, models, art, art.body, weapon, held.origin, held.basis, size);
+    } else if (split) |part| {
+        const moved_by: Vec3 = if (kind == .single) .{ .z = p.slide } else p.item;
+
+        drawArt(r, models, art, part.frame, weapon, held.origin, held.basis, size);
+
+        if (kind != .rocket or p.hand > 0.35) r.drawModel(part.part, mesh.transform(local(pose, moved_by.scale(size)), held.basis, size));
+    }
+
+    const item = reloadSpot(arts, weapon, held, kind, p);
+
+    if (kind == .rocket and art.mag == null and p.hand > 0.35) r.draw(models.rocket, mesh.transform(item, held.basis, rocket_scale), false);
+
+    if (kind == .shells and p.hand > 0.5) r.draw(models.rocket, mesh.transform(item, held.basis, shell_scale), false);
+
+    if (kind == .single and p.round > 0.5) r.draw(models.rocket, mesh.transform(item.add(held.basis.z.scale(-0.06)).add(held.basis.y.scale(0.012)), held.basis, round_scale), false);
+}
+
+pub fn drawLoaded(r: *gfx.Renderer, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32) void {
+    if (weapons.specs[weapon].fire != .rocket) return;
+
+    if (arts[weapon].mag) |m| r.drawModel(m.part, mesh.transform(origin, basis, s));
+}
+
+fn shownScale(weapon: u8) f32 {
+    return switch (weapons.specs[weapon].class) {
+        .pistol, .melee => 1,
+        else => 0.7,
+    };
+}
+
+pub fn gripDepth(arts: *const [weapons.count]gunart.Art, weapon: u8) f32 {
+    const spec = weapons.specs[weapon];
+
+    return -gripOf(arts[weapon], spec).z;
+}
+
+fn reloadPose(g: Game, art: gunart.Art) ?reload.Pose {
+    const a = g.arsenal;
+    const spec = a.spec();
+
+    const long = spec.class == .sniper;
+
+    if (force_reload) |t| return if (long) reload.tilted(t) else reload.sample(reload.kind(spec, art.mag != null), t, false, spec.mag);
+
+    if (g.feel.reloadPhase(a.reloading)) |t| {
+        if (long) return reload.tilted(t);
+
+        const missing = spec.mag -| a.current().mag;
+
+        return reload.sample(reload.kind(spec, art.mag != null), t, g.feel.reload_empty, missing);
+    }
+
+    if (!reload.boltAction(spec) or weapons.singleShot(spec) or a.reloading > 0) return null;
+
+    const since = g.sinceShot() orelse return null;
+    var p = reload.sample(.bolt, sniper.boltPhase(since) orelse return null, false, 0);
+
+    p.gun = feel.Offset.mix(.{}, p.gun, 1 - g.ads);
+    p.hand *= 1 - g.ads;
+
+    return p;
+}
+
+const fps_shoulder: Vec3 = .{ .x = 0.146, .y = -0.186, .z = 0.054 };
+
+fn fromView(v: View, p: Vec3) Vec3 {
+    return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
+}
+
+fn shoulderRest(g: Game, v: View, top: ?f32, stock: Vec3) Pose {
+    const a = g.arsenal;
+    // The recoil pad sits at the firing shoulder. The bore rises from that
+    // contact toward the cheek line, with a slight inward angle across the view.
+    var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
+    basis = rotateBasis(basis, v.up, 0.034);
+    basis = rotateBasis(basis, basis.x, 0.047);
+    basis = rotateBasis(basis, basis.z, -0.035);
+    const shoulder = fps_shoulder.add(vm_position).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
+    const pose: Pose = .{ .origin = v.eye.add(fromView(v, shoulder)).sub(local(.{ .origin = .{}, .basis = basis }, stock)), .basis = basis };
+    if (g.ads <= 0.001) return pose;
+    if (ads_irons) |sights| return downSights(pose, v, sights, g.ads, a.switching);
+
+    return mixGunPose(pose, restPose(g, v, top, 1), g.ads);
+}
+
+fn restPose(g: Game, v: View, top: ?f32, ads_amount: f32) Pose {
+    const a = g.arsenal;
+    const spec = a.spec();
+    const ads = if (spec.class == .special or ads_irons != null) 0 else ads_amount;
+    const hip = 1 - ads;
+    var down = -0.165 + (0.165 + adsDrop(spec, top)) * ads;
+    const launcher = spec.class == .launcher;
+    var reach: f32 = 0.27;
+
+    if (scope_eyepiece) |ez| reach += (scope_relief + ez - reach) * ads;
+
+    if (spec.class != .pistol) reach += vm_reach * hip;
+    if (spec.class != .pistol) down -= vm_down * hip;
+    const hip_offset = if (vmhands.holds[a.current().weapon]) |hold| hold.hip_offset.scale(hip) else Vec3{};
+    // Frame the receiver from a little farther back in the lens. Grip and
+    // forearm geometry remain in the weapon's original model space.
+    const mount: Vec3 = switch (spec.class) {
+        .launcher => .{ .y = -0.025, .z = 0.035 },
+        .pistol => .{ .x = -0.025, .y = -0.025, .z = 0.035 },
+        else => .{ .x = -0.012, .y = -0.088, .z = 0.105 },
+    };
+    reach += (mount.z + vm_position.z) * hip;
+    down += (mount.y + vm_position.y) * hip;
+    reach += hip_offset.z;
+    down += hip_offset.y;
+    if (spec.class == .shotgun) reach += shotgun_ads_reach * ads;
+    reach += ads_back * ads;
+
+    if (spec.class == .pistol) {
+        reach += pistol_reach * (1 - ads) + pistol_ads_reach * ads;
+        down += pistol_down * (1 - ads);
+    }
+
+    if (launcher) {
+        reach += launcher_reach * (1 - ads);
+        down += launcher_lift * (1 - ads);
+    }
+
+    if (a.switching > 0) down -= a.switching * 0.8;
+    down -= 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from);
+
+    var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
+
+    if (spec.class != .melee) {
+        basis = rotateBasis(basis, v.up, (if (launcher) launcher_yaw else yaw_side - 0.15) * hip);
+        basis = rotateBasis(basis, v.forward, (if (launcher) launcher_roll else roll_side) * hip);
+        if (launcher) basis = rotateBasis(basis, v.right, launcher_pitch * hip);
+    }
+
+    if (a.swing > 0) {
+        const t = a.swing / 0.28;
+        const s = @sin(t * std.math.pi);
+
+        basis = rotateBasis(basis, v.up, s * 0.9);
+        basis = rotateBasis(basis, v.right, -s * 0.4);
+        reach += s * 0.1;
+    }
+
+    const side = ((if (launcher) launcher_side else 0.19) + mount.x + vm_position.x) * hip + hip_offset.x;
+
+    const pose: Pose = .{
+        .origin = v.eye.add(v.right.scale(side)).add(v.up.scale(down)).add(v.forward.scale(reach)),
+        .basis = basis,
+    };
+
+    if (ads_irons) |sights| return downSights(pose, v, sights, ads_amount, a.switching);
+
+    return pose;
+}
+
+fn downSights(hip: Pose, v: View, sights: gunart.Irons, t: f32, switching: f32) Pose {
+    const line = sights.front.sub(sights.rear).normalize();
+    const level = line.cross(.{ .y = 1 }).normalize();
+    const flat = level.add(level.cross(line).scale(@tan(sights.roll))).normalize();
+    const high = flat.cross(line);
+    const aim: Basis = .{
+        .x = v.right.scale(flat.x).add(v.up.scale(high.x)).add(v.forward.scale(line.x)),
+        .y = v.right.scale(flat.y).add(v.up.scale(high.y)).add(v.forward.scale(line.y)),
+        .z = v.right.scale(flat.z).add(v.up.scale(high.z)).add(v.forward.scale(line.z)),
+    };
+    const rear = local(.{ .origin = .{}, .basis = aim }, sights.rear);
+    const origin = v.eye.add(v.forward.scale(sights.relief)).sub(rear).add(v.up.scale(-switching * 0.8));
+    return mixGunPose(hip, .{ .origin = origin, .basis = aim }, t);
+}
+
+fn mixGunPose(a: Pose, b: Pose, t: f32) Pose {
+    const z = a.basis.z.lerp(b.basis.z, t).normalize();
+    const lean = a.basis.x.lerp(b.basis.x, t);
+    const x = lean.sub(z.scale(lean.dot(z))).normalize();
+
+    return .{ .origin = a.origin.lerp(b.origin, t), .basis = .{ .x = x, .y = z.cross(x), .z = z } };
+}
+
+pub fn drawGunBare(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32, near: bool) void {
+    const art = arts[weapon];
+    const length = if (art.box) |box| box.max.z - box.min.z else 0.5;
+    const size = gfx.pixelSize(origin, length * s);
+    const lod = if (near and size >= gunart.near_pixels) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
+    const transform = mesh.transform(origin, basis, s);
+
+    if (lod orelse art.bare orelse art.body) |body| r.drawAuthoredModel(body, transform) else r.draw(models.guns[weapon], transform, true);
+
+    if (size >= gunart.optic_pixels) drawBotOptic(r, art, near and size >= gunart.full_pixels, origin, basis, s);
+}
+
+fn drawBotOptic(r: *gfx.Renderer, art: gunart.Art, near: bool, origin: Vec3, basis: Basis, s: f32) void {
+    const o = art.optic orelse return;
+
+    if (o.kind == gunart.none) return;
+
+    const far = if (near) null else gunart.optic_lods[o.kind][0];
+    const model = far orelse gunart.optic_bare[o.kind] orelse return;
+    const at = origin.add(basis.y.scale(o.y * s)).add(basis.z.scale(o.z * s));
+    const turned: Basis = .{ .x = basis.x.neg(), .y = basis.y, .z = basis.z.neg() };
+
+    r.drawAuthoredModel(model, mesh.transform(at, turned, o.scale * s));
+}
+
+pub var skin: weapons.Rarity = .common;
+var cosmetic_finish: ?shared.economy.Skin = null;
+pub var yaw_side: f32 = 0.26;
+pub var vm_position: Vec3 = .{};
+pub var vm_rotation: Vec3 = .{};
+pub var animation_intensity: f32 = 1;
+pub var show_hands = true;
+pub var force_reload: ?f32 = null;
+pub var blocky_hands = true;
+pub var arm_scale: f32 = 0.85;
+pub var r_off: Vec3 = .{};
+pub var l_off: Vec3 = .{};
+pub var vm_reach: f32 = -0.12;
+pub var scope_eyepiece: ?f32 = null;
+var optic_see_through = false;
+var aim_optic: ?gunart.Mount = null;
+pub var scope_relief: f32 = 0.1;
+pub var ads_back: f32 = 0;
+var ads_slide: f32 = 0;
+var ads_irons: ?gunart.Irons = null;
+pub var vm_down: f32 = -0.015;
+pub var l_roll: f32 = 0;
+pub var melee_tilt: f32 = -1.57;
+pub var l_roll_far: f32 = 0;
+pub var pistol_reach: f32 = 0.1;
+const pistol_ads_reach: f32 = 0.34;
+const pistol_ads_slide: f32 = 0.048;
+const shotgun_ads_reach: f32 = 0.1;
+pub var pistol_down: f32 = 0.03;
+pub var roll_side: f32 = -0.05;
+pub var ads_lift: f32 = 0;
+pub var launcher_reach: f32 = -0.12;
+pub var launcher_lift: f32 = 0.07;
+pub var launcher_side: f32 = 0.2;
+pub var launcher_yaw: f32 = 0.12;
+pub var launcher_roll: f32 = -0.03;
+pub var launcher_pitch: f32 = -0.18;
+pub var grab_ahead: f32 = 0.1;
+pub var grab_below: f32 = 0.03;
+var left_busy = false;
+var rocket_grab: ?Grab = null;
+const Grab = struct { at: Vec3, k: f32 };
+const rocket_scale: f32 = 0.55;
+const shell_scale: f32 = 0.13;
+const round_scale: f32 = 0.11;
+
+fn reloadAnchor(kind: reload.Kind, art: gunart.Art, spec: weapons.Spec) Vec3 {
+    const box = gunBox(art, spec);
+    const len = box.max.z - box.min.z;
+
+    return switch (kind) {
+        .mag => if (art.mag) |m| m.seat else .{ .y = box.min.y * 0.6, .z = box.max.z - len * 0.45 },
+        .pistol => if (art.mag) |m| m.seat else .{ .y = box.min.y * 0.7, .z = box.max.z - len * 0.25 },
+        .rocket => if (art.mag) |m| m.seat else .{ .y = (box.min.y + box.max.y) * 0.5, .z = box.min.z },
+        .shells => .{ .y = box.min.y * 0.5, .z = box.max.z - len * 0.42 },
+        .bolt => .{ .x = 0.03, .y = box.max.y * 0.45, .z = box.max.z - len * 0.32 },
+        .single => if (art.bolt) |b| .{ .x = b.hi.x, .y = b.lo.y + (b.hi.y - b.lo.y) * 0.3, .z = b.hi.z - (b.hi.z - b.lo.z) * 0.12 } else .{ .x = 0.03, .y = box.max.y * 0.45, .z = box.max.z - len * 0.32 },
+        .simple => .{},
+    };
+}
+
+fn rocketRound(pose: Pose, seat: Vec3, p: reload.Pose) Pose {
+    const carried: Pose = .{ .origin = local(pose, p.item), .basis = pose.basis };
+
+    return spin(carried, local(carried, seat), pose.basis.x, p.item_pitch);
+}
+
+fn rocketGrab(pose: Pose, art: gunart.Art, spec: weapons.Spec, rp: ?reload.Pose) ?Grab {
+    const p = rp orelse return null;
+    const seat = reloadAnchor(.rocket, art, spec);
+    const item = rocketRound(pose, seat, p);
+    const k = p.hand * p.hand * (3 - 2 * p.hand);
+
+    return .{ .at = local(item, seat.add(.{ .z = -grab_ahead, .y = -grab_below })), .k = k };
+}
+
+fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art: gunart.Art, weapon: u8, rp: ?reload.Pose, kind: reload.Kind) void {
+    const p = rp orelse reload.Pose{};
+    const spec = weapons.specs[weapon];
+    const item = local(pose, reloadAnchor(kind, art, spec).add(p.item));
+    const carried = rp != null and p.hand > 0.05;
+
+    r.setSurface(.{ .roughness = 0.6 });
+
+    if (kind == .rocket and carried and art.mag == null) r.draw(models.rocket, mesh.transform(item, pose.basis, rocket_scale), false);
+
+    if (kind == .shells and p.hand > 0.5) r.draw(models.rocket, mesh.transform(item, pose.basis, shell_scale), false);
+
+    if (kind == .single and p.round > 0.5) r.draw(models.rocket, mesh.transform(item.add(pose.basis.z.scale(-0.06)).add(pose.basis.y.scale(0.012)), pose.basis, round_scale), false);
+
+    if (rp == null or p.hand < 0.01 or !show_hands or rocket_grab != null) return;
+
+    const down = v.up.neg();
+    const hold = switch (kind) {
+        .rocket => if (art.mag != null) item.add(pose.basis.z.scale(0.05)).add(down.scale(0.03)).add(v.right.scale(-0.012)) else item.add(pose.basis.z.scale(0.2 * rocket_scale)).add(down.scale(0.035)),
+        .bolt, .single => item,
+        else => item.add(down.scale(0.045)),
+    };
+    const h = vmhands.adjusted(weapon);
+    const rest = if (h) |mount| local(pose, if (spec.class == .pistol) mount.grip else mount.fore) else pose.origin.add(v.right.scale(-0.3)).add(down.scale(0.5));
+    const k = p.hand * p.hand * (3 - 2 * p.hand);
+    const hand = rest.lerp(hold, k);
+    const elbow = if (kind == .rocket) hand.add(down.scale(0.26)).add(v.right.scale(-0.14)).add(v.forward.scale(-0.3)) else hand.add(down.scale(0.4)).add(v.right.scale(-0.2)).add(v.forward.scale(-0.15));
+
+    r.setSurface(.{ .roughness = 0.9 });
+
+    const vm_hold = if (kind == .rocket) hold else item.add(down.scale(0.012));
+
+    if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
+
+    if (!blocky_hands) {
+        if (armModels()) |am| r.drawModel(am[1], mesh.transform(hand, pose.basis, arm_scale));
+
+        return;
+    }
+
+    limb(r, models.block_sleeve, hand.add(elbow.sub(hand).normalize().scale(0.05)), elbow, 0.045);
+    r.draw(models.block_glove, mesh.transform(hand, pose.basis, 1.1), false);
+}
+
+const skin_colors = [_][3]rl.Color{
+    .{ .{ .r = 232, .g = 234, .b = 236, .a = 255 }, .{ .r = 52, .g = 58, .b = 66, .a = 255 }, .{ .r = 255, .g = 40, .b = 170, .a = 255 } },
+    .{ .{ .r = 236, .g = 232, .b = 224, .a = 255 }, .{ .r = 48, .g = 52, .b = 58, .a = 255 }, .{ .r = 255, .g = 120, .b = 20, .a = 255 } },
+    .{ .{ .r = 225, .g = 232, .b = 238, .a = 255 }, .{ .r = 30, .g = 62, .b = 120, .a = 255 }, .{ .r = 40, .g = 220, .b = 255, .a = 255 } },
+    .{ .{ .r = 70, .g = 62, .b = 160, .a = 255 }, .{ .r = 40, .g = 42, .b = 50, .a = 255 }, .{ .r = 150, .g = 255, .b = 40, .a = 255 } },
+    .{ .{ .r = 60, .g = 150, .b = 160, .a = 255 }, .{ .r = 44, .g = 48, .b = 54, .a = 255 }, .{ .r = 255, .g = 90, .b = 40, .a = 255 } },
+};
+
+fn drawSkinned(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, weapon: u8) void {
+    const tier = @backingInt(skin);
+
+    if (r.phase == .main) if (cosmetic_finish) |finish| {
+        if (finish.weapon == weapon) {
+            const tint = gunart.finishTint(finish);
+            const materials = model.materials[0..@intCast(model.materialCount)];
+            var saved: [24]rl.Color = undefined;
+            const n = @min(materials.len, saved.len);
+            for (materials[0..n], 0..) |*m, i| {
+                saved[i] = m.maps[0].color;
+                m.maps[0].color = rl.ColorTint(saved[i], tint);
+            }
+            r.drawAuthoredModel(model, transform);
+            for (materials[0..n], 0..) |*m, i| m.maps[0].color = saved[i];
+            return;
+        }
+    };
+
+    if (tier < 9 or r.phase != .main) return r.drawAuthoredModel(model, transform);
+
+    for (model.materials[0..@intCast(model.materialCount)]) |m| {
+        if (m.maps[0].texture.id > 1) return r.drawAuthoredModel(model, transform);
+    }
+
+    const set = skin_colors[(@as(usize, weapon) + tier) % skin_colors.len];
+    const mats = model.materials[0..@intCast(model.materialCount)];
+    var saved: [24]rl.Color = undefined;
+    const n = @min(mats.len, saved.len);
+
+    for (mats[0..n], 0..) |*m, i| {
+        saved[i] = m.maps[0].color;
+
+        m.maps[0].color = switch (i % 3) {
+            0 => set[0],
+            1 => set[1],
+            else => set[2],
+        };
+    }
+
+    r.drawAuthoredModel(model, transform);
+
+    for (mats[0..n], 0..) |*m, i| m.maps[0].color = saved[i];
+}
+
+pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32) void {
+    const art = arts[weapon];
+    const length = if (art.box) |box| box.max.z - box.min.z else 0.5;
+    const size = gfx.pixelSize(origin, length * s);
+    const lod = if (size >= gunart.near_pixels * 2) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
+
+    drawArt(r, models, art, lod orelse art.bare orelse art.body, weapon, origin, basis, s);
+}
+
+fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, pose: Pose, rp: ?reload.Pose, kind: reload.Kind, loaded: bool) void {
+    if (kind == .single) {
+        const b = art.bolt orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+        const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+
+        drawArt(r, models, art, b.frame, weapon, pose.origin, pose.basis, 1);
+        drawSkinned(r, b.part, mesh.transform(local(pose, .{ .z = p.slide }), pose.basis, 1), weapon);
+
+        return;
+    }
+
+    const mag = art.mag orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+    if (kind == .rocket) {
+        const p = rp orelse return drawArt(r, models, art, if (loaded) art.body else mag.frame, weapon, pose.origin, pose.basis, 1);
+        if (reload.rocketSeated(p)) return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+
+        drawArt(r, models, art, mag.frame, weapon, pose.origin, pose.basis, 1);
+        if (p.hand > 0.10) {
+            const item = rocketRound(pose, mag.seat, p);
+            drawSkinned(r, mag.part, mesh.transform(item.origin, item.basis, 1), weapon);
+        }
+
+        return;
+    }
+
+    const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+    if (kind != .mag and kind != .pistol) return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+
+    drawArt(r, models, art, mag.frame, weapon, pose.origin, pose.basis, 1);
+    drawSkinned(r, mag.part, mesh.transform(local(pose, p.item), pose.basis, 1), weapon);
+}
+
+const grenade_scale = 1.8;
+
+fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis) void {
+    const near = gfx.pixelSize(at, 0.1 * grenade_scale) >= 40;
+    const model = (if (near) gunart.grenade[0] else gunart.grenade[1] orelse gunart.grenade[0]) orelse return r.draw(models.grenade, mesh.transform(at, basis, 1), true);
+    const seated = at.sub(.{ .y = 0.12 - 0.045 * grenade_scale });
+
+    r.drawModel(model, mesh.transform(seated, basis, grenade_scale));
+}
+
+fn drawRocket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, p: game_mod.Projectile) void {
+    drawRocketAt(r, models, arts, p.shown(), p.heading, p.spin);
+}
+
+pub fn drawRocketAt(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, at: Vec3, heading: Vec3, spin_angle: f32) void {
+    const facing = Basis.facing(heading);
+    const basis = rotateBasis(facing, facing.z, spin_angle);
+    const mag = arts[comptime weapons.indexOf("Bazooka")].mag orelse return r.draw(models.rocket, mesh.transform(at, facing, 1), true);
+    const seat = mag.seat;
+    const head = at.sub(basis.x.scale(seat.x)).sub(basis.y.scale(seat.y)).sub(basis.z.scale(seat.z));
+
+    if (!gfx.sphereVisible(at, 0.6)) return;
+
+    r.drawModel(mag.part, mesh.transform(head, basis, 1));
+    r.draw(models.rocket_motor, mesh.transform(at, basis, 1), false);
+}
+
+fn drawArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, shown: ?rl.Model, weapon: u8, origin: Vec3, basis: Basis, s: f32) void {
+    const body = shown orelse {
+        r.draw(models.guns[weapon], mesh.transform(origin, basis, s), true);
+
+        return;
+    };
+
+    drawSkinned(r, body, mesh.transform(origin, basis, s), weapon);
+
+    if (art.extra) |extra| {
+        const at = origin.add(basis.x.scale(extra.offset.x * s)).add(basis.y.scale(extra.offset.y * s)).add(basis.z.scale(extra.offset.z * s));
+
+        r.drawAuthoredModel(extra.model, mesh.transform(at, basis, s));
+    }
+    drawOptic(r, art, origin, basis, s);
+}
+
+fn scopeSetup(art: gunart.Art) void {
+    scope_eyepiece = null;
+
+    const o = art.optic orelse return;
+
+    if (o.kind == gunart.none) return;
+
+    scope_eyepiece = gunart.eyepiece(o);
+    scope_relief = gunart.relief(o);
+}
+
+fn drawOptic(r: *gfx.Renderer, art: gunart.Art, origin: Vec3, basis: Basis, s: f32) void {
+    const o = aim_optic orelse art.optic orelse return;
+
+    if (o.kind == gunart.none) return;
+
+    const model = (if (optic_see_through) gunart.optic_open[o.kind] else gunart.optic_models[o.kind]) orelse return;
+    const at = origin.add(basis.y.scale(o.y * s)).add(basis.z.scale(o.z * s));
+    const turned: Basis = .{ .x = basis.x.neg(), .y = basis.y, .z = basis.z.neg() };
+
+    r.drawAuthoredModel(model, mesh.transform(at, turned, o.scale * s));
+}
+
+fn limb(r: *gfx.Renderer, m: rl.Mesh, a: Vec3, b: Vec3, radius: f32) void {
+    const d = b.sub(a);
+    const len = d.length();
+
+    if (len < 1e-4) return;
+
+    const y = d.scale(1 / len);
+    const ref: Vec3 = if (@abs(y.y) > 0.9) .{ .x = 1 } else .{ .y = 1 };
+    const x = ref.cross(y).normalize();
+    const z = x.cross(y);
+    const t: rl.Matrix = .{
+        .m0 = x.x * radius,
+        .m1 = x.y * radius,
+        .m2 = x.z * radius,
+        .m4 = d.x,
+        .m5 = d.y,
+        .m6 = d.z,
+        .m8 = z.x * radius,
+        .m9 = z.y * radius,
+        .m10 = z.z * radius,
+        .m12 = a.x,
+        .m13 = a.y,
+        .m14 = a.z,
+        .m15 = 1,
+    };
+
+    r.draw(m, t, false);
+}
+
+var hand_models: ?[2]rl.Model = null;
+var arm_models: ?[2]rl.Model = null;
+var arm_tried = false;
+
+fn armModels() ?[2]rl.Model {
+    if (arm_models) |h| return h;
+
+    if (arm_tried) return null;
+
+    arm_tried = true;
+
+    var a: [512]u8 = undefined;
+    var b: [512]u8 = undefined;
+    const right = rl.LoadModel(assets.file(&a, "characters/arm_r.glb").ptr);
+    const left = rl.LoadModel(assets.file(&b, "characters/arm_l.glb").ptr);
+
+    if (right.meshCount == 0 or left.meshCount == 0) return null;
+
+    arm_models = .{ right, left };
+
+    return arm_models;
+}
+
+fn handModels() ?[2]rl.Model {
+    if (hand_models) |h| return h;
+
+    var a: [512]u8 = undefined;
+    var b: [512]u8 = undefined;
+    const right = rl.LoadModel(assets.file(&a, "characters/hand_r.glb").ptr);
+    const left = rl.LoadModel(assets.file(&b, "characters/hand_l.glb").ptr);
+
+    if (right.meshCount == 0 or left.meshCount == 0) return null;
+
+    hand_models = .{ right, left };
+
+    return hand_models;
+}
+
+fn arm(r: *gfx.Renderer, models: *const Models, shoulder: Vec3, hand: Vec3, out: Vec3, down: Vec3, glove_basis: Basis) void {
+    _ = shoulder;
+    _ = out;
+    _ = down;
+    r.draw(models.glove, mesh.transform(hand, glove_basis, 0.85), false);
+}
+
+fn basisPoint(basis: Basis, delta: Vec3) Vec3 {
+    return .{ .x = delta.dot(basis.x), .y = delta.dot(basis.y), .z = delta.dot(basis.z) };
+}
+
+fn viewHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
+    return viewHandWithStance(r, v, hand, origin, basis, 0, 0);
+}
+
+fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis, stocked: f32, fore_setback: f32) bool {
+    const left = vmhands.left(hand);
+    const side: f32 = if (left) -1 else 1;
+    const neutral: Vec3 = .{ .x = side * 0.168, .y = -0.305, .z = 0.145 };
+    // The support shoulder leads the firing shoulder by the turn of the
+    // chest. Its pivot stays near the chest so the elbow can open naturally.
+    const brace: Vec3 = if (left) .{ .x = -0.118, .y = -0.253, .z = 0.115 } else .{ .x = 0.181, .y = -0.252, .z = -0.095 };
+    // As the support hand draws back on the guard, the shoulder draws
+    // back with it to maintain a comfortable elbow bend.
+    const shoulder = v.eye.add(fromView(v, neutral.lerp(brace, stocked).sub(.{ .z = 0.84 * fore_setback })));
+    const tucked: Vec3 = if (left) .{ .x = -0.31, .y = -1, .z = 0.12 } else .{ .x = 0.52, .y = -0.84, .z = -0.18 };
+    const elbow_pole = fromView(v, (Vec3{ .x = side * 0.18, .y = -1 }).lerp(tucked, stocked));
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked);
+}
+
+fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
+    r.setSurface(.{ .roughness = 0.9 });
+    const tweak = vmhands.adjustments[weapon];
+
+    if (spec.class == .melee) {
+        return viewHand(r, v, .fist_r, local(pose, grip_local.add(tweak.grip)), rotateBasis(pose.basis, pose.basis.x, -tweak.rake));
+    }
+
+    const h = vmhands.adjusted(weapon) orelse vmhands.Hold{
+        .grip = grip_local.add(tweak.grip),
+        .fore = fore_local.add(tweak.fore),
+        .rake = vmhands.model_rake + tweak.rake,
+        .fore_rake = vmhands.model_rake + tweak.fore_rake,
+    };
+
+    if (spec.class == .launcher) {
+        const grip = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
+        if (!viewHand(r, v, .grip_low_r, local(pose, h.grip), grip)) return false;
+
+        const rest = local(pose, h.fore.add(.{ .x = -0.015, .y = -0.025 }));
+        const hand = if (rocket_grab) |gb| rest.lerp(gb.at, gb.k) else rest;
+        if (!left_busy) _ = viewHand(r, v, .guard_l, hand, rotateBasis(pose.basis, pose.basis.x, -h.fore_rake + vmhands.model_rake));
+
+        return true;
+    }
+
+    const slid = h.grip.add(.{ .y = -ads_slide, .z = ads_slide * @tan(h.rake) });
+    const grip = local(pose, slid);
+    const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
+
+    if (!viewHandWithStance(r, v, .grip_r, grip, grip_basis, stocked, 0)) return false;
+
+    if (left_busy) return true;
+
+    if (spec.class == .pistol) {
+        _ = viewHand(r, v, .cup_l, grip, grip_basis);
+
+        return true;
+    }
+
+    if (h.vertical) {
+        _ = viewHandWithStance(r, v, .vgrip_l, local(pose, h.fore), rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, 0);
+
+        return true;
+    }
+
+    const hand = local(pose, h.fore.add(.{ .z = h.fps_fore_setback }));
+    _ = viewHandWithStance(r, v, h.support, hand, rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, h.fps_fore_setback);
+
+    return true;
+}
+
+fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View, pose: Pose) void {
+    const held = g.arsenal.current();
+    const spec = held.spec();
+    const art = arts[held.weapon];
+    const down = v.up.neg();
+    const box: rl.BoundingBox = art.box orelse .{ .min = .{ .x = -0.02, .y = art.bottom, .z = -spec.reach() }, .max = .{ .x = 0.02, .y = art.top, .z = 0.05 } };
+    const len = box.max.z - box.min.z;
+    const low = box.min.y;
+    const grip_local: Vec3 = switch (spec.class) {
+        .pistol => .{ .x = -0.008, .y = low * 0.4, .z = box.max.z - len * 0.25 },
+        .melee => .{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) },
+        else => .{ .x = -0.012, .y = low * 0.28, .z = box.max.z - len * 0.3 },
+    };
+    const fore_local: Vec3 = switch (spec.class) {
+        .pistol => .{ .x = -0.025, .y = low * 0.55, .z = box.max.z - len * 0.32 },
+        else => .{ .x = -0.01, .y = low * 0.04, .z = box.min.z + len * 0.3 },
+    };
+    const at = struct {
+        fn p(o: Vec3, b: Basis, l: Vec3) Vec3 {
+            return o.add(b.x.scale(l.x)).add(b.y.scale(l.y)).add(b.z.scale(l.z));
+        }
+    }.p;
+    const right_hand = at(pose.origin, pose.basis, grip_local);
+    const left_hand = at(pose.origin, pose.basis, fore_local);
+    const right_shoulder = v.eye.add(v.right.scale(0.26)).add(down.scale(0.4)).add(v.forward.scale(-0.04));
+    const left_shoulder = v.eye.add(v.right.scale(-0.2)).add(down.scale(0.4)).add(v.forward.scale(0.02));
+    const glove_r: Basis = .{ .x = pose.basis.x, .y = pose.basis.y, .z = pose.basis.z };
+    const glove_l = Basis{ .x = pose.basis.y.neg(), .y = pose.basis.x, .z = pose.basis.z };
+
+    if (vmArms(r, v, spec, held.weapon, pose, grip_local, fore_local, if (art.stock != null) 1 - g.ads else 0)) return;
+
+    if (blocky_hands) {
+        const kb: f32 = if (spec.class == .pistol) 0.85 else 1;
+        const gr = at(right_hand, pose.basis, .{ .y = -0.015, .z = 0.015 }).add(down.scale(0.03 * g.ads));
+        const er = gr.add(down.scale(0.4)).add(pose.basis.z.scale(0.35)).add(v.right.scale(0.3));
+
+        r.setSurface(.{ .roughness = 0.9 });
+
+        limb(r, models.block_sleeve, gr.add(er.sub(gr).normalize().scale(0.05)), er, 0.06);
+        r.draw(models.block_glove, mesh.transform(gr, pose.basis, kb * 1.2), false);
+
+        return;
+    }
+
+    if (armModels()) |am| {
+        r.setSurface(.{ .roughness = 0.9 });
+        const ro: Vec3 = switch (spec.class) {
+            .pistol => .{ .y = 0.05 - 0.03 * g.ads, .z = 0.04 },
+            .melee => .{ .y = -0.02, .z = -0.03 - 0.07 * math.clamp01((len - 0.35) / 0.6) },
+            else => .{ .y = 0.018, .z = 0.058 },
+        };
+        const lo: Vec3 = .{ .y = 0.005 - 0.035 * g.ads, .z = -0.02 * g.ads };
+
+        const rs: f32 = if (spec.class == .pistol) arm_scale * (0.92 - 0.12 * g.ads) else arm_scale;
+
+        const rb = if (spec.class == .melee) rotateBasis(pose.basis, pose.basis.x, melee_tilt) else pose.basis;
+
+        r.drawModel(am[0], mesh.transform(at(right_hand, pose.basis, ro.add(r_off)), rb, rs));
+
+        if (spec.class != .melee and spec.class != .pistol and !left_busy) {
+            const reach_fwd = math.clamp01((-fore_local.z - 0.25) / 0.35);
+            const lb = rotateBasis(pose.basis, pose.basis.z, (l_roll + l_roll_far * reach_fwd) * (1 - g.ads));
+
+            r.drawModel(am[1], mesh.transform(at(left_hand, pose.basis, lo.add(l_off)), lb, arm_scale));
+        }
+
+        return;
+    }
+
+    if (handModels()) |hands| {
+        const k: f32 = if (spec.class == .pistol) 0.9 else std.math.clamp((box.max.y - box.min.y) / 0.19, 0.7, 1.0) * 1.05;
+
+        const cuff_r = at(right_hand, pose.basis, .{ .x = 0.004 * k, .y = -0.062 * k, .z = 0.05 * k });
+        const end_r = cuff_r.add(down.scale(0.5)).add(pose.basis.z.scale(0.22)).add(v.right.scale(0.06));
+
+        const sleeves = spec.class != .melee and g.ads < 0.3;
+
+        r.setSurface(.{ .roughness = 0.9 });
+
+        if (sleeves) limb(r, models.sleeve, cuff_r, end_r, 0.045);
+
+        r.drawModel(hands[0], mesh.transform(right_hand, pose.basis, k));
+
+        if (spec.class != .melee and spec.class != .pistol) {
+            const cuff_l = at(left_hand, pose.basis, .{ .x = -0.015 * k, .y = -0.075 * k, .z = 0.065 * k });
+            const end_l = cuff_l.add(down.scale(0.6)).add(pose.basis.z.scale(0.18)).add(v.right.scale(-0.05));
+
+            r.setSurface(.{ .roughness = 0.9 });
+
+            if (sleeves) limb(r, models.sleeve, cuff_l, end_l, 0.043);
+
+            r.drawModel(hands[1], mesh.transform(left_hand, pose.basis, k));
+        }
+
+        return;
+    }
+
+    arm(r, models, right_shoulder, right_hand, v.right, down, glove_r);
+
+    if (spec.class != .melee) arm(r, models, left_shoulder, left_hand, v.right.neg(), down, glove_l);
+}
+
+fn drawChunks(r: *gfx.Renderer, v: View) void {
+    if (track.active()) return track.draw(r, v.eye);
+
+    const fwd = Vec3{ .x = v.forward.x, .z = v.forward.z };
+    const flen = fwd.length();
+    const f = if (flen > 0.01) fwd.scale(1 / flen) else Vec3{ .z = 1 };
+    const shadow = r.phase == .shadow;
+    const visibility = pvs.fromEye(v.eye);
+
+    var order: [512]u16 = undefined;
+    var keys: [512]f32 = undefined;
+    var distances: [512]f32 = undefined;
+    var n: usize = 0;
+
+    for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |c, i| {
+        const d = Vec3{ .x = c.cx - v.eye.x, .z = c.cz - v.eye.z };
+        const dist = d.length();
+
+        if (dist > 760) continue;
+        if (shadow) {
+            if (dist > 200 + c.r) continue;
+        } else {
+            if (dist > c.r * 1.2 and d.scale(1 / dist).dot(f) < -0.35) continue;
+            if (!gfx.sphereVisible(.{ .x = c.cx, .y = 20, .z = c.cz }, c.r + 45)) continue;
+            if (!visibility.visible(.{ .x = c.cx, .z = c.cz }, c.r)) continue;
+        }
+
+        order[n] = @intCast(i);
+        keys[i] = d.x * d.x + d.z * d.z;
+        distances[i] = dist;
+        n += 1;
+    }
+
+    std.mem.sort(u16, order[0..n], &keys, struct {
+        fn less(k: *[512]f32, a: u16, b: u16) bool {
+            return k[a] < k[b];
+        }
+    }.less);
+
+    for (order[0..n]) |ci| {
+        const c = &models_mod.chunks[ci];
+        const dist = distances[ci];
+        const near = dist < chunk_near + c.r;
+
+        const ground = if (near) c.hi else c.lo;
+
+        if (ground.triangleCount > 0) {
+            r.setChunkGround(true, c.wet or !dry_skip);
+            r.draw(ground, mesh.identity, near);
+            r.setChunkGround(false, false);
+        }
+
+        if (c.things_n > 0 and dist < chunk_things + c.r) {
+            r.setDeco(true);
+
+            for (c.things[0..c.things_n]) |m| r.draw(m, mesh.identity, dist < 220 + c.r);
+
+            r.setDeco(false);
+        }
+    }
+}
+
+fn dust(eye: Vec3, t: f32) void {
+    const cur = shared.terrain.current;
+
+    if (cur != .facility and cur != .conquest) return;
+
+    const inside = indoors(eye);
+    const span: f32 = if (inside) 18 else 26;
+    const col: rl.Color = if (inside) .{ .r = 236, .g = 228, .b = 204, .a = 150 } else .{ .r = 214, .g = 198, .b = 160, .a = 130 };
+
+    for (0..70) |i| {
+        const f: f32 = @floatFromInt(i);
+        const hx = @abs(@mod(@sin(f * 12.9898) * 43758.5453, 1.0));
+        const hz = @abs(@mod(@sin(f * 78.233) * 24634.634, 1.0));
+        const hy = @abs(@mod(@sin(f * 39.425) * 14325.159, 1.0));
+        const x = eye.x - span / 2 + @mod(hx * span + t * (0.35 + hy * 0.4) - eye.x, span);
+        const z = eye.z - span / 2 + @mod(hz * span + t * 0.15 - eye.z, span);
+        const y = eye.y - 1.2 + @mod(hy * 5 + @sin(t * 0.6 + f) * 0.3, 5);
+        const sz: f32 = 0.025 + hy * 0.02;
+
+        rl.DrawCubeV(.{ .x = x, .y = y, .z = z }, .{ .x = sz, .y = sz, .z = sz }, col);
+    }
+}
+
+fn indoors(eye: Vec3) bool {
+    for (shared.world.hangar_zones[0..shared.world.hangar_count]) |h| {
+        if (@abs(eye.x - h[0]) < 13.6 and @abs(eye.z - h[1]) < 9.4 and eye.y < h[2] + 9.5) return true;
+    }
+
+    return shared.terrain.current == .facility and @abs(eye.x) < 56 and @abs(eye.z) < 44 and eye.y < 17;
+}
+
+pub const Panorama = View;
+
+pub fn statics(r: *gfx.Renderer, models: *const Models, scenery: *propart.Props, v: View) void {
+    scenery.draw(r, v.eye, v.forward);
+    r.setDeco(true);
+    r.draw(models.world, mesh.identity, true);
+
+    for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+
+    r.setDeco(false);
+
+    if (shared.terrain.current != .courtyard) drawChunks(r, v);
+}
+
+pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Props, v: View) void {
+    r.ambientBoost(1);
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+    r.setPropDetail(true);
+
+    if (on(4)) scenery.draw(r, v.eye, v.forward);
+
+    r.setPropDetail(false);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setDeco(true);
+
+    if (on(16)) {
+        r.draw(set.world, mesh.identity, true);
+
+        for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    }
+
+    r.setDeco(false);
+
+    if (on(2)) drawChunks(r, v);
+
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+    r.setPropDetail(true);
+
+    if (on(4)) scenery.drawFootings(r, v.eye, v.forward);
+
+    r.setPropDetail(false);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setSea(true);
+
+    if (on(256)) r.draw(set.backdrop, mesh.identity, false);
+
+    r.setSea(false);
+
+    if (on(1)) r.drawSky();
+
+    if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
+}
+
+pub var clean_shot = false;
+pub var chunk_near: f32 = 140;
+pub var dry_skip = false;
+pub var chunk_things: f32 = 480;
+
+pub var part_ms: [7]f32 = @splat(0);
+pub var test_models: [6]?rl.Model = @splat(null);
+pub var test_spots: [6]rl.Matrix = undefined;
+pub var skip: u32 = 0;
+
+const race_gun = weapons.indexOf("Nine");
+var race_tracks: [shared.race.racer_count]soldier.Track = @splat(.{ .clip = .drive, .prev = .drive });
+var race_aim: [shared.race.racer_count][3]f32 = @splat(.{ 0, 0, 0 });
+
+const Leaner = struct { seat: Vec3, body: Basis, brace: f32 };
+
+fn leanOut(cars: *const vehicleart.Art, car: shared.vehicle.Vehicle, basis: Basis, seat: Vec3, slot: u8, amount: f32, dir: Vec3) Leaner {
+    const k = amount * amount * (3 - 2 * amount);
+    const s = car.spec();
+    const side = driving.windowSide(slot);
+    const turn = std.math.atan2(dir.dot(basis.x), dir.dot(basis.z));
+    const sill = @import("carwindows.zig").sillHeight(car.kind, slot) orelse s.height * 0.7;
+    const edge = if (cars.models[car.kind]) |art| art.windows.sillEdge(slot) else null;
+    // Keep the hip joint inside by about half a pelvis so the outer hip rests against the door.
+    const out = (edge orelse s.width * 0.42) - 0.14 - 0.36;
+    const rise = sill + 0.04 - s.seat;
+
+    // Lift onto the sill before rotating the torso through the open window.
+    const reach = k * k * (2 - k);
+    var body = rotateBasis(basis, basis.z, -side * 0.68 * reach);
+    body = rotateBasis(body, basis.y, (side * 0.18 - @sin(turn) * 0.3) * k);
+
+    return .{
+        .seat = seat.add(basis.x.scale(side * out * reach)).add(basis.y.scale(rise * k)).add(basis.z.scale(0.04 * reach)),
+        .body = body,
+        .brace = side * easeInOut((reach - 0.42) / 0.58),
+    };
+}
+
+fn windowOpening(g: *const Game, slot: usize) vehicleart.Opening {
+    if (driving.seat == slot) return .{ .seat = driving.place, .amount = driving.lean };
+    if (g.racing and slot < shared.race.racer_count and !g.race.crashed(slot)) return .{ .amount = brawl.riderLean(slot, g.accumulator / movement.dt) };
+    return .{};
+}
+
+fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *const Models, arts: *const [weapons.count]gunart.Art, cars: *const vehicleart.Art, g: *const Game, eye: Vec3, dt: f32) void {
+    const alpha = g.accumulator / movement.dt;
+    const keep_track = rig.rider;
+    const keep = .{ rig.aim_w, rig.aim_yaw, rig.aim_pitch };
+
+    for (g.vehicles[0..shared.race.racer_count], 0..) |raw, i| {
+        const car = raw.eased(alpha);
+        const two = car.twoWheeled();
+
+        if (two and brawl.tumbles[i].active) {
+            const t = brawl.tumbles[i];
+            const at = t.prev.lerp(t.pos, alpha);
+            const gap = at.sub(eye).length();
+            const limit: f32 = if (r.phase == .shadow) 30 else 90;
+
+            const visible = if (r.phase == .shadow) gfx.inDynamic(at, 3) else gap < 4 or gfx.sphereVisible(at, 1.4);
+            if (gap < limit and visible) {
+                const flat = Basis.yawed(t.yaw);
+                const look = if (driving.seat == i) settings.character else soldier.lookOf(g.bots.items[i], i);
+                const colors = if (driving.seat == i) settings.outfit() else soldier.colorsOf(g.bots.items[i], i);
+
+                soldier.drawThrown(r, rig, kit, look, colors, at, rotateBasis(flat, flat.x, t.flip()), t.pose(), t.roll);
+
+                if (r.phase == .main) vehicleart.riderShadow(at, t.yaw);
+            }
+        }
+
+        if (driving.seat == i or !car.alive() or g.race.crashed(i) or (two and brawl.tumbles[i].active)) continue;
+
+        const f = brawl.fighter(i);
+        const lean = brawl.riderLean(i, alpha);
+        const gap = car.pos.sub(eye).length();
+        const limit: f32 = if (r.phase == .shadow) 30 else if (two or lean > 0.05) 90 else 30;
+
+        if (gap > limit or (r.phase == .shadow and !gfx.inDynamic(car.pos, 4))) continue;
+
+        if (gap > 4 and r.phase != .shadow and !gfx.sphereVisible(car.pos.add(.{ .y = 1 }), 2)) continue;
+
+        const basis = vehicleart.bodyBasis(car);
+        var seat_at = driving.riderPoint(car, alpha, 0, basis);
+        var body = basis;
+        var brace: f32 = 0;
+        var aim: ?Vec3 = null;
+
+        if (!two and lean > 0.01) {
+            const dir = shared.math.lookDir(car.yaw + f.aim_yaw, f.aim_pitch);
+            const pose = leanOut(cars, car, basis, seat_at, 0, lean, dir);
+
+            seat_at = pose.seat;
+            body = pose.body;
+            brace = pose.brace;
+
+            if (lean > 0.3) aim = dir;
+        }
+
+        nitro.pose(car, alpha, &seat_at, &body);
+
+        rig.rider = race_tracks[i];
+        rig.aim_w = race_aim[i][0];
+        rig.aim_yaw = race_aim[i][1];
+        rig.aim_pitch = race_aim[i][2];
+        const carried: u8 = if (f.tool.gun()) f.tool.weapon() else race_gun;
+
+        brawlart.loaded = f.rounds() > 0;
+        brawlart.job = if (two) null else brawlpose.reloadJob(f);
+        brawlart.racing = true;
+        defer brawlart.racing = false;
+
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(g.bots.items[i], i), soldier.colorsOf(g.bots.items[i], i), seat_at.sub(.{ .y = vehicleart.sag(car) }), body, driving.riderDrop(car), driving.riderPose(g, i, 0), carried, aim, f.shot / 0.16, brace, dt);
+        race_tracks[i] = rig.rider;
+        race_aim[i] = .{ rig.aim_w, rig.aim_yaw, rig.aim_pitch };
+
+        if (two) brawlart.draw(r, i, rig.grips, body);
+    }
+
+    if (r.phase == .main) vehicleart.flushShadows(r);
+
+    rig.rider = keep_track;
+    rig.aim_w = keep[0];
+    rig.aim_yaw = keep[1];
+    rig.aim_pitch = keep[2];
+}
+
+fn drawSoldiers(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, eye: Vec3, me: ?game_mod.Bot, show_self: bool, weapon_aim: ?Vec3) void {
+    @call(.never_inline, soldier.draw, .{ r, rig, kit, models, arts, g, eye, me, show_self, weapon_aim, g.accumulator / movement.dt });
+
+    vehicleart.eye = eye;
+
+    if (r.phase == .main) vehicleart.flushShadows(r);
+}
+
+pub fn updateGaits(rig: *soldier.Rig, g: *const Game, dt: f32) void {
+    if (on(32)) soldier.updateGaits(rig, g, selfOf(g), dt);
+}
+
+fn selfOf(g: *const Game) ?game_mod.Bot {
+    if (g.racing or driving.driving() or air.flying() or g.dead > 0) return null;
+
+    const a = g.arsenal;
+
+    return .{
+        .active = true,
+        .body = g.player,
+        .human = true,
+        .prev = g.prev_pos,
+        .yaw = g.yaw + self_turn,
+        .pitch = g.pitch + g.recoil,
+        .weapon = a.current().weapon,
+        .reload = if (a.reloading > 0) a.reloading else 0,
+        .shot = a.flash,
+        .seen = if (g.shoulder_aim) 1 else 0,
+        .look = settings.character,
+        .colors = settings.outfit(),
+    };
+}
+
+fn on(bit: u32) bool {
+    return skip & bit == 0;
+}
+var part_t: f64 = 0;
+pub var part_tris: [7]u64 = @splat(0);
+pub var rider_tris: u64 = 0;
+pub var car_tris: u64 = 0;
+var part_tris_at: u64 = 0;
+
+fn mark(i: usize) void {
+    const now = rl.GetTime();
+
+    if (i > 0) {
+        part_ms[i - 1] += @floatCast(now - part_t);
+        part_tris[i - 1] += gfx.draw_tris -| part_tris_at;
+    }
+
+    part_t = now;
+    part_tris_at = gfx.draw_tris;
+}
+
+pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, view: View, rider_aim: Vec3, dt: f32) void {
+    mark(0);
+
+    const third = view.thirdPerson();
+    const v = if (view.shoulder_distance > 0) thirdView(view) else view;
+
+    const casting = r.phase == .shadow;
+
+    r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+    r.setPropDetail(true);
+    if (on(4) and !casting) scenery.draw(r, v.eye, v.forward);
+
+    for (test_models, test_spots) |m, at| {
+        if (m) |model| r.drawModel(model, at);
+    }
+    mark(2);
+    if (on(8)) cover.draw(r, v.eye);
+    mark(3);
+    r.setPropDetail(false);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setDeco(true);
+
+    if (on(16) and !casting) r.draw(models.world, mesh.identity, true);
+
+    if (!casting) {
+        for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    }
+
+    r.setDeco(false);
+
+    if (shared.terrain.current != .courtyard and on(2) and !casting) drawChunks(r, v);
+
+    if (casting and on(2)) trackside.drawShadow(r);
+
+    if (on(4) and !casting) {
+        r.setDetailMode(0);
+        r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+        r.setPropDetail(true);
+        scenery.drawFootings(r, v.eye, v.forward);
+        r.setPropDetail(false);
+    }
+
+    mark(1);
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 0.5 });
+
+    for (g.drops.items) |d| {
+        if (!d.active) continue;
+
+        const gap = d.pos.sub(v.eye).length();
+
+        if (casting and !gfx.inDynamic(d.pos, 1)) continue;
+
+        if (gap > 90 or (gap > 3 and !casting and (!gfx.sphereVisible(d.pos, 1.5) or !pvs.visible(v.eye, d.pos, 1)))) continue;
+
+        if (r.phase == .main and gap > 3 and occlude.around(d.pos, 2.5, 1.5, 6)) continue;
+
+        const bob: Vec3 = .{ .y = @sin(d.phase * 1.3) * 0.08 };
+
+        const near = gap < 40;
+
+        skin = if (near) d.held.rarity else .common;
+        drawGun(r, models, arts, d.held.weapon, d.pos.add(bob), Basis.yawed(d.phase), 1.6 * shownScale(d.held.weapon));
+        skin = .common;
+
+        if (near) r.draw(models.beams[@backingInt(d.held.rarity)], mesh.transform(d.pos, Basis.world, 1), false);
+    }
+
+    if (!g.racing) jumppadart.solid(r, v.eye);
+
+    if (g.racing and !brawl.disabled) {
+        brawlart.pickups(r, models, arts, v.eye, g.time);
+        brawlart.rockets(r, models, arts, g.accumulator, g.time);
+    }
+
+    r.setSheen(0.75);
+
+    vehicleart.eye = v.eye;
+    vehicleart.soft_on = on(2048);
+
+    if (r.phase == .main) vehicleart.rank(&g.vehicles);
+
+    const cars_from = gfx.draw_tris;
+
+    if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
+
+    air.view_eye = v.eye;
+
+    for (g.vehicles, 0..) |car, car_i| {
+        if (!on(1024)) break;
+
+        if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
+
+        if (nitrofx.pass == .world and r.phase == .main and car_i == driving.seat) continue;
+
+        const to = car.pos.sub(v.eye);
+        const dist = to.length();
+        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
+
+        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
+
+        if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
+
+        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
+
+        vehicleart.draw_slot = car_i;
+        const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
+        vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(&g, car_i));
+    }
+
+    if (r.phase == .main) vehicleart.flushShadows(r);
+
+    if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
+
+    if (g.racing) nitrofx.solid(r, cars, &g, v.eye);
+
+    air.draw(r, models, g.accumulator / movement.dt);
+    r.setSheen(0);
+
+    if (driving.current(&g)) |raw| {
+        const alpha = g.accumulator / movement.dt;
+        const car = raw.eased(alpha);
+        const basis = vehicleart.bodyBasis(car);
+        const aiming = g.ads > 0.3 or g.arsenal.flash > 0 or driving.lean > 0.3;
+        const s = car.spec();
+        const drop = driving.riderDrop(car);
+        var seat_at = driving.riderPoint(car, alpha, driving.place, basis);
+        var body = basis;
+        var brace: f32 = 0;
+
+        if (g.racing and driving.lean > 0.01 and !car.twoWheeled()) {
+            const pose = leanOut(cars, car, basis, seat_at, driving.place, driving.lean, rider_aim);
+
+            seat_at = pose.seat;
+            body = pose.body;
+            brace = pose.brace;
+        } else if (driving.lean > 0.01 and !car.twoWheeled()) {
+            const k = driving.lean;
+            const k2 = k * k * (3 - 2 * k);
+            const side = driving.windowSide(driving.place);
+            const out = side * (s.width * 0.5 + 0.05) - 0.36 * side;
+            const flat = Vec3{ .x = rider_aim.x, .z = rider_aim.z };
+            const turn = std.math.atan2(flat.dot(basis.x), flat.dot(basis.z));
+
+            seat_at = seat_at.add(basis.x.scale(out * k2)).add(basis.y.scale(@max(0.42, s.height * 0.3) * k2));
+            body = rotateBasis(body, basis.z, -side * 0.55 * k2);
+            body = rotateBasis(body, basis.y, -turn * 0.7 * k2);
+        }
+
+        if (g.racing) nitro.pose(car, alpha, &seat_at, &body);
+
+        const thrown = g.racing and car.twoWheeled() and (g.race.crashed(driving.seat.?) or brawl.tumbles[driving.seat.?].active);
+        const show_rider = !thrown and !car.rush.wrecked() and !(g.racing and driving.place == 0 and driving.camera == .hood);
+
+        const mine = brawl.fighter(driving.seat.?);
+        const held_gun = if (!g.racing) g.arsenal.current().weapon else if (mine.tool.gun()) mine.tool.weapon() else race_gun;
+        const kick = if (g.racing) mine.shot / 0.16 else g.arsenal.flash / 0.05;
+
+        brawlart.loaded = g.racing and mine.rounds() > 0;
+        brawlart.job = if (g.racing and !car.twoWheeled()) brawlpose.reloadJob(mine) else null;
+        brawlart.racing = g.racing;
+        defer brawlart.racing = false;
+
+        if (show_rider and std.c.getenv("DF_NORIDER") == null) {
+            soldier.drawRider(r, rig, kit, models, arts, settings.character, settings.outfit(), seat_at, body, drop, driving.riderPose(&g, driving.seat.?, driving.place), held_gun, if (aiming) rider_aim else null, kick, brace, dt);
+
+            if (g.racing and car.twoWheeled()) brawlart.draw(r, driving.seat.?, rig.grips, body);
+        }
+    }
+
+    const riders_from = gfx.draw_tris;
+
+    if (g.racing and !brawl.disabled) raceRiders(r, rig, kit, models, arts, cars, &g, v.eye, dt);
+
+    if (r.phase == .main) rider_tris += gfx.draw_tris -| riders_from;
+
+    const aim_w = rig.aim_w;
+    const aim_yaw = rig.aim_yaw;
+    const aim_pitch = rig.aim_pitch;
+
+    for (g.bots.items, 0..) |b, i| {
+        if (!b.active or !b.riding) continue;
+
+        const k = b.seat orelse continue;
+
+        if (k >= g.vehicles.len) continue;
+
+        const car = g.vehicles[k];
+
+        const basis = vehicleart.bodyBasis(car);
+
+        rig.aim_w = 0;
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(&g, k, b.place), b.weapon, null, 0, 0, 0);
+    }
+
+    rig.aim_w = aim_w;
+    rig.aim_yaw = aim_yaw;
+    rig.aim_pitch = aim_pitch;
+
+    r.setSurface(.{ .roughness = 0.7 });
+    mark(4);
+    if (r.phase == .main) fx_mod.resetJetpacks();
+    const show_self = thirdcam.visible(view.shoulder_distance);
+    if (on(32)) drawSoldiers(r, rig, kit, models, arts, &g, v.eye, selfOf(&g), show_self, view.shoulderWeaponAim());
+    mark(5);
+    r.setSurface(.{ .roughness = 0.5 });
+
+    for (g.projectiles.items) |p| {
+        if (!p.active) continue;
+
+        switch (p.kind) {
+            .rocket => drawRocket(r, models, arts, p),
+            .grenade => drawGrenade(r, models, p.pos, Basis.yawed(p.spin)),
+            .orb => r.draw(models.orb, mesh.transform(p.pos, Basis.world, 1), true),
+            .fireball => {},
+            .gun => if (p.item) |item| drawGun(r, models, arts, item.weapon, p.pos, rotateBasis(Basis.facing(p.heading), Basis.facing(p.heading).x, p.spin * 1.5), 1.4 * shownScale(item.weapon)),
+        }
+    }
+
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+
+    r.setSea(true);
+
+    if (on(256)) r.draw(models.backdrop, mesh.identity, false);
+
+    r.setSea(false);
+
+    if (casting) return;
+
+    if (on(1)) r.drawSky();
+    scenery.drawGlass(r, v.eye, v.forward);
+
+    if (fx_state == null) fx_state = fx_mod.Fx.init();
+
+    r.blend(true);
+    fx_mod.rocket_smoke = on(1024);
+    fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
+
+    if (r.phase != .shadow) dust(v.eye, g.time);
+    r.blend(false);
+
+    if (g.racing) startlights.gantry(r, &g.race, v.eye);
+
+    if (g.racing) nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+    mark(6);
+
+    if (r.phase == .main) feel.muzzle_seen = null;
+
+    gfx.vm_hip = 0;
+
+    if (g.racing and on(64) and !clean_shot and r.phase != .shadow) leanGun(r, models, arts, g, v);
+
+    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1 or third) return;
+
+    gfx.vm_hip = 1 - g.ads;
+    r.clearDepth();
+    r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
+    r.setSurface(.{ .roughness = 0.53, .metallic = 0.10 });
+
+    const held_art = arts[g.arsenal.current().weapon];
+    var aim_art = held_art;
+
+    if (held_art.optic) |o| aim_art.optic = gunart.aimed(o, g.currentZoom(), g.magnified());
+
+    const sight_top: ?f32 = if (aim_art.optic) |o| o.eye - sightHeight(g.arsenal.spec()) else if (held_art.body != null) held_art.top else null;
+
+    scopeSetup(aim_art);
+    ads_back = held_art.back;
+    ads_irons = held_art.irons;
+    ads_slide = if (g.arsenal.spec().class == .pistol) pistol_ads_slide * g.ads else 0;
+
+    if (g.arsenal.spec().class == .special) scope_eyepiece = null;
+
+    gfx.vm_near = if (scope_eyepiece != null) 0.02 + @max(0, scope_relief - 0.05) * math.clamp01((g.ads - 0.4) / 0.4) else 0.02;
+    r.viewmodelProjection();
+
+    const rp = reloadPose(g, held_art);
+    const shown = gunPose(g, v, sight_top, held_art, rp);
+
+    if (shown) |pose| {
+        const a = g.arsenal;
+        const held = a.current();
+        const spec = held.spec();
+        const kind = if (rp != null and a.reloading <= 0 and force_reload == null) reload.Kind.bolt else reload.kind(spec, held_art.mag != null);
+
+        skin = held.rarity;
+        r.setSheen(0.64);
+        optic_see_through = g.ads > 0.5;
+        aim_optic = if (g.ads > 0.5) aim_art.optic else null;
+        cosmetic_finish = profile.equippedFinish(held.weapon);
+        drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
+        cosmetic_finish = null;
+        aim_optic = null;
+        optic_see_through = false;
+        skin = .common;
+        r.setSurface(.{ .roughness = 0.85 });
+        r.setSheen(0.20);
+        rocket_grab = if (kind == .rocket and held_art.mag != null) rocketGrab(pose, held_art, spec, rp) else null;
+        left_busy = if (rp) |p| p.hand >= 0.01 and rocket_grab == null else false;
+        if (show_hands) arms(r, models, arts, g, v, pose);
+        reloadItems(r, models, v, pose, held_art, held.weapon, rp, kind);
+        r.setSheen(0);
+
+        if (r.phase == .main) {
+            const muzzle_at = muzzleOf(held_art, spec);
+            const muzzle = local(pose, muzzle_at);
+            const e = muzzle.sub(v.eye);
+            const seen = vmkick.reproject(gfx.vmLens(), gfx.sceneLens(r.cam_fovy), .{ e.dot(v.right), e.dot(v.up), e.dot(v.forward) });
+
+            if (spec.class != .melee) feel.muzzle_seen = vk(seen);
+
+            if (aimdebug.on) barrelDebug(v, pose, muzzle_at);
+
+            r.blend(true);
+            fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = muzzle }, g);
+            r.blend(false);
+        }
+
+        r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
+
+        if (spec.class != .melee and arts[held.weapon].body == null) {
+            const band_at = pose.origin.add(pose.basis.x.scale(0.022)).add(pose.basis.y.scale(-0.004));
+
+            r.draw(models.bands[@backingInt(held.rarity)], mesh.transform(band_at, pose.basis, 1), false);
+        }
+    }
+}
+
+fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View) void {
+    if (driving.camera != .hood or driving.place != 0 or driving.lean <= 0.05) return;
+
+    const car = driving.current(&g) orelse return;
+    const slot = shared.race.player_slot;
+
+    if (car.twoWheeled() or g.race.crashed(slot) or g.race.phase == .results) return;
+
+    const f = brawl.fighter(slot);
+
+    if (!f.tool.gun()) return;
+
+    const weapon = f.tool.weapon();
+    const spec = weapons.specs[weapon];
+    const stats = shared.brawl.gunSpec(f.tool);
+    const art = arts[weapon];
+    const pistol = spec.class == .pistol;
+    const launcher = spec.class == .launcher;
+    const k = driving.lean * driving.lean * (3 - 2 * driving.lean);
+    const kick = math.clamp01(f.shot / @min(stats.interval, 0.3)) * (if (stats.burst > 1 or stats.interval > 0.3) @as(f32, if (stats.interval - f.shot < 0.3) 1 else 0) else 1);
+    const job = brawlpose.reloadJob(f);
+    const heft = std.math.clamp(0.6 + stats.wobble * 5, 0.7, 2.2);
+    var down: f32 = -0.165 - (1 - k) * 0.3;
+    var reach: f32 = 0.27 - kick * 0.04 * heft;
+    var side: f32 = 0.17;
+
+    if (pistol) {
+        down += pistol_down;
+        reach += pistol_reach;
+        side = 0.15;
+    } else {
+        down -= vm_down;
+        reach += vm_reach;
+    }
+
+    if (launcher) {
+        down += launcher_lift;
+        reach += launcher_reach;
+        side = launcher_side;
+    }
+
+    var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
+
+    basis = rotateBasis(basis, v.right, kick * 0.12 * heft);
+    basis = rotateBasis(basis, v.up, if (launcher) launcher_yaw else yaw_side * 0.5);
+    basis = rotateBasis(basis, v.forward, if (launcher) launcher_roll else roll_side);
+
+    if (launcher) basis = rotateBasis(basis, v.right, launcher_pitch);
+
+    const rest: Pose = .{ .origin = v.eye.add(v.right.scale(side)).add(v.up.scale(down)).add(v.forward.scale(reach)), .basis = basis };
+    const box = gunBox(art, spec);
+    var grip: Vec3 = gripOf(art, spec);
+
+    if (pistol) grip.x = -0.008;
+
+    const rp: ?reload.Pose = if (job) |j| j.pose else null;
+    const kind = if (job) |j| j.kind else reload.kind(spec, art.mag != null);
+    const pose = if (rp) |p| moved(rest, v, p.gun, local(rest, grip)) else rest;
+
+    r.clearDepth();
+    gfx.vm_near = 0.02;
+    r.viewmodelProjection();
+    r.ambientBoost(1.35);
+    r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
+    r.setSheen(0.64);
+    skin = .common;
+    ads_slide = 0;
+    rocket_grab = if (kind == .rocket and art.mag != null) rocketGrab(pose, art, spec, rp) else null;
+    left_busy = if (rp) |p| p.hand >= 0.01 and rocket_grab == null else false;
+    drawViewGun(r, models, art, weapon, pose, rp, kind, f.mags[weapon] > 0);
+
+    r.setSurface(.{ .roughness = 0.85 });
+    r.setSheen(0.20);
+
+    if (show_hands) _ = vmArms(r, v, spec, weapon, pose, grip, foregripLocal(arts, weapon), 0);
+
+    reloadItems(r, models, v, pose, art, weapon, rp, kind);
+    rocket_grab = null;
+    left_busy = false;
+    r.setSheen(0);
+
+    if (r.phase == .main and kick > 0.6) {
+        r.blend(true);
+
+        const tip = local(pose, .{ .y = (box.min.y + box.max.y) * 0.5 + 0.02, .z = box.min.z - 0.02 });
+
+        r.draw(models.orb, mesh.transform(tip, pose.basis, 0.22 * (kick - 0.5)), false);
+        r.blend(false);
+    }
+}
+
+const Projector = struct {
+    cam: rl.Camera3D,
+    eye: Vec3,
+    forward: Vec3,
+    focal: f32,
+
+    fn init(cam: rl.Camera3D, v: View) Projector {
+        const h: f32 = @floatFromInt(rl.GetScreenHeight());
+
+        return .{
+            .cam = cam,
+            .eye = v.eye,
+            .forward = v.forward,
+            .focal = h * 0.5 / @tan(cam.fovy * 0.5 * std.math.pi / 180),
+        };
+    }
+
+    fn depth(p: Projector, at: Vec3) f32 {
+        return at.sub(p.eye).dot(p.forward);
+    }
+
+    fn point(p: Projector, at: Vec3) ?rl.Vector2 {
+        if (p.depth(at) < 0.1) return null;
+
+        return rl.GetWorldToScreen(v3(at), p.cam);
+    }
+
+    fn visible(p: Projector, at: Vec3) ?rl.Vector2 {
+        const screen = p.point(at) orelse return null;
+        const to = at.sub(p.eye);
+        const dist = to.length();
+
+        if (dist > 0.4) {
+            if (movement.raycast(shared.world.pieces, p.eye, to.scale(1 / dist), dist - 0.35) != null) return null;
+        }
+
+        return screen;
+    }
+
+    fn pixels(p: Projector, at: Vec3, size: f32) f32 {
+        return size * p.focal / @max(0.1, p.depth(at));
+    }
+};
+
+pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
+    const pr = Projector.init(cam, v);
+    const u: f32 = @as(f32, @floatFromInt(rl.GetScreenHeight())) / 900;
+
+    for (g.vehicles, 0..) |car, i| {
+        if (!car.alive() or car.hp >= car.spec().hp or driving.seat == i) continue;
+
+        const p = pr.visible(car.pos.add(.{ .y = car.spec().height + 0.6 })) orelse continue;
+        const w = 80 * u;
+
+        ui.bar(p.x - w / 2, p.y, w, 8 * u, math.clamp01(car.hp / car.spec().hp), ui.rgba(255, 196, 90, 255));
+    }
+
+    var buf: [16]u8 = undefined;
+
+    for (g.popups.items) |pop| {
+        if (!pop.active) continue;
+
+        const p = pr.visible(pop.pos) orelse continue;
+        const str = std.mem.printSentinel(&buf, "{d}", .{pop.value}, 0) catch continue;
+        const size = 30 * u;
+
+        ui.outlined(font, str, p.x - ui.width(font, str, size) / 2, p.y, size, ui.fade(ui.white, pop.life * 2));
+    }
+}
+
+pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game) void {
+    const alpha = g.accumulator / movement.dt;
+
+    vehicleart.body_only = true;
+
+    defer vehicleart.body_only = false;
+
+    for (g.vehicles, 0..) |car, car_i| {
+        if (!gfx.inCarBox(car.pos, 3)) continue;
+
+        vehicleart.draw_slot = car_i;
+        vehicleart.draw(r, cars, car, alpha);
+    }
+}
+
+pub fn forestRaceShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
+    const alpha = g.accumulator / movement.dt;
+    vehicleart.body_only = true;
+    defer vehicleart.body_only = false;
+
+    for (g.vehicles[0..shared.race.racer_count], 0..) |car, i| {
+        if (!gfx.inDynamic(car.pos, 3)) continue;
+        if (driving.camera == .hood and driving.place == 0 and driving.seat == i) continue;
+
+        vehicleart.draw_slot = i;
+        vehicleart.draw(r, cars, car, alpha);
+    }
+}
+
+pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game, v: View) void {
+    const seat = driving.seat orelse return;
+
+    vehicleart.draw_slot = seat;
+    vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(&g, seat));
+    vehicleart.flushShadows(r);
+    nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+}

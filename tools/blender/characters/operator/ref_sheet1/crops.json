@@ -1,0 +1,22 @@
+{
+ "scale_px_per_sheet_px": 1.859504132231405,
+ "ground_y": 950,
+ "views": {
+  "front": {
+   "height_px": 890,
+   "width_px": 386
+  },
+  "back": {
+   "height_px": 890,
+   "width_px": 383
+  },
+  "left": {
+   "height_px": 900,
+   "width_px": 206
+  },
+  "right": {
+   "height_px": 896,
+   "width_px": 210
+  }
+ }
+}

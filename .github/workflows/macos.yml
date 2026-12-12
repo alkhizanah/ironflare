@@ -1,0 +1,82 @@
+name: macos
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-number:
+        type: string
+        default: "0"
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          cache-size-limit: 4096
+
+      - name: Install zstd
+        run: brew install zstd
+
+      - name: Build
+        env:
+          RELEASE_NUMBER: ${{ inputs.release-number || 0 }}
+        run: |
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export SDKROOT
+          raylib_url="$(sed -n 's/^[[:space:]]*\.url = "\(git+https:\/\/github.com\/raysan5\/raylib[^"]*\)",$/\1/p' build.zig.zon)"
+          raylib_src="$RUNNER_TEMP/raylib"
+          raylib_repo="${raylib_url#git+}"
+          git init --quiet "$raylib_src"
+          git -C "$raylib_src" fetch --depth=1 "${raylib_repo%%\?*}" "${raylib_url##*#}"
+          git -C "$raylib_src" checkout --quiet --detach FETCH_HEAD
+          python3 - "$raylib_src/build.zig" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          sdk = Path(os.environ["SDKROOT"])
+          build = path.read_text()
+          start = build.index('    // Include xcode_frameworks for cross compilation')
+          end = build.index('    mod.linkFramework(', start)
+          paths = {
+              "addSystemFrameworkPath": sdk / "System/Library/Frameworks",
+              "addSystemIncludePath": sdk / "usr/include",
+              "addLibraryPath": sdk / "usr/lib",
+          }
+          replacement = "    _ = b;\n" + "".join(
+              f"    mod.{method}(.{{ .cwd_relative = {json.dumps(str(directory))} }});\n"
+              for method, directory in paths.items()
+          )
+          path.write_text(build[:start] + replacement + "\n" + build[end:])
+          PY
+          zig build --fork "$raylib_src" -Dmacos-sdk="$SDKROOT" -Drelease -Dcpu=apple_m1 -Drelease-number="$RELEASE_NUMBER" -p zig-out
+
+      - name: Package app
+        run: tools/macos/package.sh
+
+      - name: Generate incremental updates
+        env:
+          RELEASE_NUMBER: ${{ inputs.release-number || 0 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          mv ironflare-macos-arm64.dmg dist/
+          bash tools/update_release.sh macos "$RELEASE_NUMBER" dist/ironflare-macos-arm64.dmg ironflare.app
+
+      - name: Show minimum macOS version
+        run: otool -l ironflare.app/Contents/MacOS/ironflare | grep -A4 LC_BUILD_VERSION
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ironflare-macos-arm64
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error

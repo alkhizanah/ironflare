@@ -1,0 +1,282 @@
+const std = @import("std");
+const shared = @import("shared");
+
+const kick_mod = @import("kick.zig");
+
+const math = shared.math;
+const movement = shared.movement;
+const weapons = shared.weapons;
+const Vec3 = math.Vec3;
+
+pub var muzzle_seen: ?Vec3 = null;
+
+pub const Tuning = struct {
+    bob_side: f32 = 0.008,
+    bob_up: f32 = 0.005,
+    bob_roll: f32 = 0.015,
+    bob_yaw: f32 = 0.012,
+    sprint_bob: f32 = 1.45,
+    sway_gain: f32 = 0.03,
+    sway_max: f32 = 0.1,
+    sway_hz: f32 = 3.2,
+    sway_damping: f32 = 0.5,
+    strafe_roll: f32 = 0.075,
+    strafe_shift: f32 = 0.014,
+    move_hz: f32 = 4,
+    sprint_drop: f32 = 0.025,
+    sprint_in: f32 = 0.02,
+    sprint_pitch: f32 = -0.05,
+    sprint_tip: f32 = 0.25,
+    sprint_cant: f32 = 0.21,
+    sprint_rate: f32 = 7,
+    sprint_out_rate: f32 = 10,
+    sprint_fire_hold: f32 = 0.15,
+    air_lag: f32 = 0.0045,
+    air_max: f32 = 0.03,
+    land_dip: f32 = 0.006,
+    land_max: f32 = 0.06,
+    land_hz: f32 = 4.5,
+    land_damping: f32 = 0.45,
+    camera_land: f32 = 0.003,
+    camera_land_max: f32 = 0.035,
+    camera_hz: f32 = 3.5,
+    head_bob_up: f32 = 0.012,
+    head_bob_roll: f32 = 0.0035,
+    breath_up: f32 = 0.0022,
+    breath_pitch: f32 = 0.004,
+    breath_rate: f32 = 1.7,
+    ads_keep: f32 = 0.07,
+    camera_kick: f32 = 0.02,
+};
+
+pub const tuning: Tuning = .{};
+
+pub const Spring = struct {
+    x: f32 = 0,
+    v: f32 = 0,
+
+    pub fn step(s: *Spring, target: f32, hz: f32, damping: f32, dt: f32) void {
+        const w = hz * std.math.tau;
+        const steps: u32 = @intFromFloat(@ceil(dt * 240));
+        const h = dt / @as(f32, @floatFromInt(@max(steps, 1)));
+
+        for (0..steps) |_| {
+            s.v += (-(w * w) * (s.x - target) - 2 * damping * w * s.v) * h;
+            s.x += s.v * h;
+        }
+    }
+
+    pub fn kick(s: *Spring, peak: f32, hz: f32) void {
+        s.v += peak * hz * std.math.tau * std.math.e;
+    }
+};
+
+pub const Input = struct {
+    yaw: f32,
+    pitch: f32,
+    vel: Vec3,
+    grounded: bool,
+    ads: f32,
+    reloading: f32,
+    mag: u16,
+};
+
+pub const State = struct {
+    sway_yaw: Spring = .{},
+    sway_pitch: Spring = .{},
+    roll: Spring = .{},
+    shift: Spring = .{},
+    lift: Spring = .{},
+    camera_dip: Spring = .{},
+    recoil: kick_mod.State = .{},
+    stride: f32 = 0,
+    sprint: f32 = 0,
+    dash: f32 = 0,
+    ads: f32 = 0,
+    time: f32 = 0,
+    last_yaw: f32 = 0,
+    last_pitch: f32 = 0,
+    fall: f32 = 0,
+    grounded: bool = true,
+    started: bool = false,
+    reload_total: f32 = 1,
+    reload_empty: bool = false,
+    was_reloading: bool = false,
+
+    pub fn update(s: *State, in: Input, dt: f32) void {
+        if (dt <= 0) return;
+
+        const t = tuning;
+
+        if (!s.started) {
+            s.started = true;
+            s.last_yaw = in.yaw;
+            s.last_pitch = in.pitch;
+        }
+
+        const turn_yaw = std.math.clamp(wrap(in.yaw - s.last_yaw) / dt, -12, 12);
+        const turn_pitch = std.math.clamp((in.pitch - s.last_pitch) / dt, -12, 12);
+        const forward = math.flatDir(in.yaw);
+        const right: Vec3 = .{ .x = -forward.z, .z = forward.x };
+        const ahead = in.vel.x * forward.x + in.vel.z * forward.z;
+        const side = in.vel.x * right.x + in.vel.z * right.z;
+        const speed = in.vel.flatLength();
+        const ground: f32 = if (in.grounded) 1 else 0;
+        const running = math.clamp01((speed - movement.combat_walk_speed - 0.3) / 1.5) * math.clamp01(ahead / @max(speed, 0.01) * 1.5) * ground * (1 - in.ads);
+        const air = std.math.clamp(-in.vel.y * t.air_lag * (1 - ground), -t.air_max, t.air_max);
+
+        s.last_yaw = in.yaw;
+        s.last_pitch = in.pitch;
+        s.time += dt;
+        s.ads = in.ads;
+        s.stride += (math.clamp01(speed / movement.combat_walk_speed) * ground - s.stride) * (1 - @exp(-dt * 10));
+        const firing = s.recoil.idle < s.recoil.last.hold + t.sprint_fire_hold;
+        const goal = if (firing) 0 else running;
+        const rate = if (goal < s.sprint) t.sprint_out_rate else t.sprint_rate;
+
+        s.sprint += (goal - s.sprint) * (1 - @exp(-dt * rate));
+        s.dash += (running - s.dash) * (1 - @exp(-dt * t.sprint_rate));
+
+        s.sway_yaw.step(std.math.clamp(turn_yaw * t.sway_gain, -t.sway_max, t.sway_max), t.sway_hz, t.sway_damping, dt);
+        s.sway_pitch.step(std.math.clamp(turn_pitch * t.sway_gain, -t.sway_max, t.sway_max), t.sway_hz, t.sway_damping, dt);
+        s.roll.step(std.math.clamp(side / movement.combat_walk_speed, -1, 1) * t.strafe_roll, t.move_hz, 0.7, dt);
+        s.shift.step(std.math.clamp(side / movement.combat_walk_speed, -1, 1) * t.strafe_shift, t.move_hz, 0.7, dt);
+
+        if (in.grounded and !s.grounded) {
+            const hit = std.math.clamp(-s.fall, 0, 30);
+
+            s.lift.kick(-@min(hit * t.land_dip, t.land_max), t.land_hz);
+            s.camera_dip.kick(-@min(hit * t.camera_land, t.camera_land_max), t.camera_hz);
+        }
+
+        s.lift.step(air, t.land_hz, t.land_damping, dt);
+        s.camera_dip.step(0, t.camera_hz, 1, dt);
+        s.recoil.update(dt);
+        s.grounded = in.grounded;
+        s.fall = in.vel.y;
+
+        const reloading = in.reloading > 0;
+
+        if (reloading and !s.was_reloading) {
+            s.reload_total = @max(in.reloading, 0.05);
+            s.reload_empty = in.mag == 0;
+        }
+
+        s.was_reloading = reloading;
+    }
+
+    pub fn fire(s: *State, strength: f32) void {
+        s.camera_dip.kick(-tuning.camera_kick * strength, tuning.camera_hz);
+    }
+
+    pub fn shot(s: *State, spec: weapons.Spec) void {
+        s.recoil.fire(kickProfile(spec));
+    }
+
+    pub fn reloadPhase(s: State, reloading: f32) ?f32 {
+        if (reloading <= 0) return null;
+
+        return math.clamp01(1 - reloading / s.reload_total);
+    }
+};
+
+pub const Offset = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    z: f32 = 0,
+    pitch: f32 = 0,
+    yaw: f32 = 0,
+    roll: f32 = 0,
+    cant: f32 = 0,
+    tip: f32 = 0,
+    rise: f32 = 0,
+
+    pub fn add(a: Offset, b: Offset) Offset {
+        return .{
+            .x = a.x + b.x,
+            .y = a.y + b.y,
+            .z = a.z + b.z,
+            .pitch = a.pitch + b.pitch,
+            .yaw = a.yaw + b.yaw,
+            .roll = a.roll + b.roll,
+            .cant = a.cant + b.cant,
+            .tip = a.tip + b.tip,
+            .rise = a.rise + b.rise,
+        };
+    }
+
+    pub fn mix(a: Offset, b: Offset, k: f32) Offset {
+        return .{
+            .x = a.x + (b.x - a.x) * k,
+            .y = a.y + (b.y - a.y) * k,
+            .z = a.z + (b.z - a.z) * k,
+            .pitch = a.pitch + (b.pitch - a.pitch) * k,
+            .yaw = a.yaw + (b.yaw - a.yaw) * k,
+            .roll = a.roll + (b.roll - a.roll) * k,
+            .cant = a.cant + (b.cant - a.cant) * k,
+            .tip = a.tip + (b.tip - a.tip) * k,
+            .rise = a.rise + (b.rise - a.rise) * k,
+        };
+    }
+};
+
+pub fn heft(class: weapons.Class) kick_mod.Heft {
+    return switch (class) {
+        .pistol => .pistol,
+        .smg => .smg,
+        .rifle => .rifle,
+        .dmr => .dmr,
+        .lmg => .lmg,
+        .special => .light,
+        .shotgun => .shotgun,
+        .sniper => .sniper,
+        .launcher => .launcher,
+        .melee => .none,
+    };
+}
+
+pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
+    return kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
+}
+
+pub fn gun(s: State, phase: f32) Offset {
+    const t = tuning;
+    const k = s.recoil.out(s.ads);
+    const calm = 1 - (1 - t.ads_keep) * s.ads;
+    const swing = s.stride * (1 + (t.sprint_bob - 1) * s.dash) * calm;
+    const idle = (1 - s.stride) * calm;
+    const breath = @sin(s.time * t.breath_rate);
+    const across = @cos(phase);
+    const bounce = -@cos(2 * phase);
+
+    return .{
+        .x = across * t.bob_side * swing - s.shift.x * calm - t.sprint_in * s.sprint,
+        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
+        .z = -k.back,
+        .rise = k.rise,
+        .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
+        .yaw = -s.sway_yaw.x * calm + across * t.bob_yaw * swing,
+        .roll = across * t.bob_roll * swing + s.roll.x * calm,
+        .cant = t.sprint_cant * s.sprint + k.roll,
+        .tip = t.sprint_tip * s.sprint + k.yaw,
+    };
+}
+
+pub const Camera = struct {
+    y: f32 = 0,
+    roll: f32 = 0,
+};
+
+pub fn camera(s: State, phase: f32, head_bob: bool) Camera {
+    const t = tuning;
+    const on: f32 = if (head_bob) s.stride * (1 - s.ads) else 0;
+
+    return .{
+        .y = s.camera_dip.x - @cos(2 * phase) * t.head_bob_up * on,
+        .roll = @cos(phase) * t.head_bob_roll * on,
+    };
+}
+
+fn wrap(a: f32) f32 {
+    return std.math.atan2(@sin(a), @cos(a));
+}

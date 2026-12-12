@@ -1,0 +1,11 @@
+Model Information:
+* title:	Rimac Nevera
+* source:	https://sketchfab.com/3d-models/rimac-nevera-a56cbbb94174426c8011031ca6ca24ac
+* author:	3dblender_1 (https://sketchfab.com/3dblenderlol)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Rimac Nevera" (https://sketchfab.com/3d-models/rimac-nevera-a56cbbb94174426c8011031ca6ca24ac) by 3dblender_1 (https://sketchfab.com/3dblenderlol) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

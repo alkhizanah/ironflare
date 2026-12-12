@@ -1,0 +1,1660 @@
+const std = @import("std");
+const grid = @import("grid.zig");
+const math = @import("math.zig");
+const map = @import("map.zig");
+const terrain = @import("terrain.zig");
+const rush = @import("rush.zig");
+const ramps = @import("ramps.zig");
+const floor = @import("floor.zig");
+const world = @import("world.zig");
+const props = @import("props.zig");
+const race_route = @import("race_route.zig");
+
+const Vec3 = math.Vec3;
+
+pub const racephys = struct {
+    pub const drive: f32 = 3.4;
+    pub const launch: f32 = 6.5;
+    pub const launch_end: f32 = 24;
+    pub const drift_tau: f32 = 1.6;
+    pub const drift_rest: f32 = 0.85;
+    pub const drift_rest_steer: f32 = 0.35;
+    pub const drift_range: f32 = 0.1;
+    pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
+    pub const nitro_force = [4]f32{ 9, 10.8, 12, 17 };
+    pub const nitro_burn = [4]f32{ 10.5, 7.5, 5.5, 4 };
+    pub const nitro_knee: f32 = 1.2;
+    pub const over_bleed: f32 = 8;
+    pub const wall_floor: f32 = 0.06;
+    pub const grip_peak: f32 = 0.052;
+    pub const grip_slide: f32 = 0.35;
+    pub const grip_slid: f32 = 0.83;
+    pub const ellipse_floor: f32 = 0.5;
+    pub const regrip_time: f32 = 1;
+    pub const regrip_depth: f32 = 0.5;
+    pub const drift_charge: f32 = 0.28;
+    pub const bike_drift_angle: f32 = 0.3;
+    pub const bike_drift_lean: f32 = 0.1;
+    pub const lean_hz: f32 = 10;
+    pub const lean_turn_floor: f32 = 0.95;
+    pub const lean_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
+    pub const air_charge: f32 = 0.14;
+    pub const guard_speed: f32 = 12;
+    pub const yaw_cap: f32 = 2.6;
+    pub const slip_soft: f32 = 0.8;
+    pub const slip_hard: f32 = 0.87;
+    pub const align_rate: f32 = 6;
+    pub const land_k: f32 = 289;
+    pub const land_c: f32 = 10.9;
+    pub const land_kick: f32 = 0.22;
+    pub const land_kick_cap: f32 = 2.6;
+    pub const land_dip: f32 = 0.02;
+
+    pub fn slipGuard(gap: f32, dt: f32) f32 {
+        const off = std.math.atan2(@sin(gap), @cos(gap));
+        const excess = @abs(off) - slip_soft;
+
+        if (excess <= 0) return 0;
+
+        return std.math.sign(off) * @max(@min(excess, align_rate * dt), excess + slip_soft - slip_hard);
+    }
+
+    pub fn slipGrip(slip: f32) f32 {
+        return 1 - (1 - grip_slid) * math.clamp01((@abs(slip) - grip_peak) / (grip_slide - grip_peak));
+    }
+
+    pub fn regrip(left: f32) f32 {
+        const x = math.clamp01(left / regrip_time);
+
+        return 1 - regrip_depth * x * x * x * (x * (x * 6 - 15) + 10);
+    }
+};
+
+pub const Class = enum { car, bike };
+
+pub const Pose = struct {
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    ground_pitch: f32 = 0,
+    ground_roll: f32 = 0,
+    body_pitch: f32 = 0,
+    body_roll: f32 = 0,
+    steer: f32 = 0,
+    spin: f32 = 0,
+    lean: f32 = 0,
+    wheelie: f32 = 0,
+    set: bool = false,
+};
+
+const pose_jump: f32 = 0.5;
+
+pub const Spec = struct {
+    name: [:0]const u8,
+    class: Class = .car,
+    length: f32,
+    width: f32,
+    height: f32,
+    seat: f32,
+    wheel: f32,
+    top_speed: f32,
+    accel: f32,
+    steer: f32 = 0.55,
+    grip: f32 = 8,
+    hp: f32,
+    cab: ?f32 = null,
+    tilt: f32 = lean_cap,
+
+    pub fn seatZ(s: Spec) f32 {
+        return s.cab orelse -s.length * 0.06;
+    }
+};
+
+pub const specs = [_]Spec{
+    .{ .name = "Trevita", .length = 4.29, .width = 2.06, .height = 1.13, .seat = 0.33, .wheel = 0.334, .top_speed = 46.8, .accel = 15.4, .steer = 0.5, .grip = 10.1, .hp = 620 },
+    .{ .name = "Vayanne", .length = 4.40, .width = 1.92, .height = 1.16, .seat = 0.33, .wheel = 0.334, .top_speed = 47.2, .accel = 15.8, .steer = 0.5, .grip = 10.4, .hp = 660 },
+    .{ .name = "Supercar GT", .length = 4.64, .width = 2.08, .height = 1.12, .seat = 0.33, .wheel = 0.335, .top_speed = 46.2, .accel = 15.0, .steer = 0.5, .grip = 10.4, .hp = 680 },
+    .{ .name = "One-77", .length = 4.60, .width = 2.02, .height = 1.24, .seat = 0.34, .wheel = 0.348, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 700 },
+    .{ .name = "Zerouno", .length = 4.84, .width = 1.97, .height = 1.20, .seat = 0.33, .wheel = 0.338, .top_speed = 45.8, .accel = 15.0, .steer = 0.5, .grip = 10.4, .hp = 610 },
+    .{ .name = "488 Challenge", .length = 4.57, .width = 1.95, .height = 1.21, .seat = 0.33, .wheel = 0.344, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.7, .hp = 670 },
+    .{ .name = "Veneno", .length = 5.02, .width = 2.07, .height = 1.15, .seat = 0.33, .wheel = 0.334, .top_speed = 46.6, .accel = 15.2, .steer = 0.5, .grip = 10.4, .hp = 750 },
+    .{ .name = "Zonda R", .length = 4.89, .width = 2.06, .height = 1.19, .seat = 0.33, .wheel = 0.339, .top_speed = 46.6, .accel = 15.3, .steer = 0.5, .grip = 10.6, .hp = 750 },
+    .{ .name = "918 Spyder", .length = 4.64, .width = 2.06, .height = 1.15, .seat = 0.33, .wheel = 0.301, .top_speed = 46.0, .accel = 15.6, .steer = 0.5, .grip = 10.4, .hp = 700 },
+    .{ .name = "Chiron", .length = 4.54, .width = 2.04, .height = 1.21, .seat = 0.33, .wheel = 0.367, .top_speed = 47.5, .accel = 15.6, .steer = 0.5, .grip = 10.0, .hp = 700 },
+    .{ .name = "Huayra", .length = 4.61, .width = 2.04, .height = 1.17, .seat = 0.33, .wheel = 0.330, .top_speed = 46.4, .accel = 15.3, .steer = 0.5, .grip = 10.2, .hp = 730 },
+    .{ .name = "Veyron SS", .length = 4.46, .width = 2.00, .height = 1.19, .seat = 0.33, .wheel = 0.339, .top_speed = 47.5, .accel = 15.3, .steer = 0.5, .grip = 10.4, .hp = 760 },
+    .{ .name = "Nevera", .length = 4.75, .width = 2.01, .height = 1.26, .seat = 0.34, .wheel = 0.363, .top_speed = 48.5, .accel = 16.5, .steer = 0.5, .grip = 10.4, .hp = 720 },
+    .{ .name = "CSL Hommage", .length = 4.65, .width = 1.88, .height = 1.24, .seat = 0.35, .wheel = 0.337, .top_speed = 42.0, .accel = 13.6, .steer = 0.5, .grip = 10.6, .hp = 640 },
+    .{ .name = "Evo X", .length = 4.60, .width = 2.08, .height = 1.33, .seat = 0.38, .wheel = 0.328, .top_speed = 42.0, .accel = 13.8, .steer = 0.5, .grip = 10.5, .hp = 680 },
+    .{ .name = "W1", .length = 4.64, .width = 2.06, .height = 1.17, .seat = 0.33, .wheel = 0.351, .top_speed = 48.5, .accel = 16.2, .steer = 0.5, .grip = 10.5, .hp = 720 },
+    .{ .name = "Venom F5", .length = 4.72, .width = 1.98, .height = 1.13, .seat = 0.33, .wheel = 0.337, .top_speed = 49.0, .accel = 16.0, .steer = 0.5, .grip = 10.3, .hp = 760 },
+    .{ .name = "Carry", .length = 3.40, .width = 1.45, .height = 1.66, .seat = 0.80, .cab = 0.95, .wheel = 0.254, .top_speed = 25.0, .accel = 8.0, .steer = 0.56, .grip = 8.0, .hp = 400 },
+    .{ .name = "GSX-R750", .class = .bike, .length = 2.04, .width = 0.78, .height = 1.15, .seat = 0.83, .wheel = 0.302, .top_speed = 56.0, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
+    .{ .name = "GSX-R 750", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 55.5, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
+    .{ .name = "XDiavel S", .class = .bike, .length = 2.27, .width = 0.95, .height = 1.27, .seat = 0.76, .wheel = 0.310, .top_speed = 46.0, .accel = 16.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
+    .{ .name = "Iron 883", .class = .bike, .length = 2.185, .width = 0.89, .height = 1.19, .seat = 0.74, .wheel = 0.319, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
+    .{ .name = "Motocompo", .class = .bike, .length = 1.185, .width = 0.49, .height = 0.93, .seat = 0.61, .wheel = 0.166, .top_speed = 30.0, .accel = 10.0, .steer = 0.55, .grip = 8.0, .hp = 260, .tilt = 0.5 },
+    .{ .name = "DT 125", .class = .bike, .length = 2.10, .width = 0.82, .height = 1.39, .seat = 0.95, .wheel = 0.347, .top_speed = 40.0, .accel = 15.0, .steer = 0.5, .grip = 8.4, .hp = 260 },
+    .{ .name = "Fat Boy", .class = .bike, .length = 2.38, .width = 1.01, .height = 1.35, .seat = 0.70, .wheel = 0.355, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
+    .{ .name = "SX 125", .class = .bike, .length = 2.15, .width = 0.74, .height = 1.28, .seat = 1.05, .wheel = 0.3545, .top_speed = 54.0, .accel = 19.0, .steer = 0.5, .grip = 7.6, .hp = 300, .tilt = 0.5 },
+    .{ .name = "FZ 16", .class = .bike, .length = 2.0, .width = 0.66, .height = 1.23, .seat = 0.79, .wheel = 0.298, .top_speed = 46.0, .accel = 17.0, .steer = 0.5, .grip = 7.6, .hp = 260 },
+    .{ .name = "Night Rod", .class = .bike, .length = 2.38, .width = 0.81, .height = 1.08, .seat = 0.66, .wheel = 0.326, .top_speed = 45.0, .accel = 15.0, .steer = 0.5, .grip = 8.0, .hp = 300, .tilt = 0.54 },
+};
+
+pub const Handling = struct {
+    top: f32,
+    reverse: f32,
+    accel: f32,
+    steer: f32,
+    grip: f32,
+    bike_grip: f32,
+    wheelbase: f32,
+    response: f32,
+    turn_cap: f32,
+    climb: f32,
+    mass: f32,
+    offroad_top: ?f32,
+    offroad_drag: f32,
+    corner_scrub: f32,
+    slide_scrub: f32,
+    handbrake_decel: f32,
+    drift: bool,
+    quicken: f32 = 0,
+    unwind: f32 = 0,
+};
+
+pub const racing_handling: Handling = .{
+    .top = 40,
+    .reverse = 9.5,
+    .accel = 15,
+    .steer = 0.5,
+    .grip = 1.05,
+    .bike_grip = 1,
+    .wheelbase = 2.2,
+    .response = 10,
+    .turn_cap = 1.15,
+    .climb = 0.36,
+    .mass = 1,
+    .offroad_top = 0.6,
+    .offroad_drag = 12,
+    .corner_scrub = 3,
+    .slide_scrub = 0.35,
+    .handbrake_decel = 1.2,
+    .drift = true,
+    .quicken = 4,
+    .unwind = 6,
+};
+
+pub const racing_bike_handling: Handling = blk: {
+    var h = racing_handling;
+
+    h.response = 10;
+    h.quicken = 5;
+    h.unwind = 6;
+    break :blk h;
+};
+
+fn roaming(s: Spec) Handling {
+    const two = s.class == .bike;
+
+    return .{
+        .top = @min(s.top_speed, if (two) terrain.car_top * bike_cap else terrain.car_top),
+        .reverse = s.top_speed * 0.28,
+        .accel = s.accel,
+        .steer = s.steer,
+        .grip = if (two) 0.95 else 1.05,
+        .bike_grip = if (two) 1.5 else 1,
+        .wheelbase = @max(s.length * 0.6, 0.9),
+        .response = if (two) 7 else 9,
+        .turn_cap = 1.25,
+        .climb = if (two) @max(0.26, s.wheel) else @max(0.32, s.wheel * 1.15),
+        .mass = if (two) 0.45 else 1.5,
+        .offroad_top = null,
+        .offroad_drag = 0,
+        .corner_scrub = 0,
+        .slide_scrub = 0.35,
+        .handbrake_decel = if (two) rear_brake else 3.5,
+        .drift = !two,
+    };
+}
+
+pub const bike_cap: f32 = 1.2;
+pub const lean_cap: f32 = 0.59;
+const lean_slow: f32 = 0.2;
+pub const lean_rate: f32 = 2.8;
+const roam_lean_rate: f32 = 2.2;
+
+pub fn leanLimit(s: Spec, speed: f32) f32 {
+    return @min(s.tilt, lean_slow + (s.tilt - lean_slow) * math.clamp01((@abs(speed) - 2) / 14));
+}
+pub const stand_lean: f32 = 0.1;
+pub const fall_time: f32 = 2.4;
+
+pub const regen_delay: f32 = 5;
+pub const regen_rate: f32 = 0.08;
+pub const wreck_time: f32 = 14;
+
+pub const count = specs.len;
+
+pub const axles = [_][2]Vec3{
+    .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
+    .{ .{ .x = -0.798, .y = 0.334, .z = 1.214 }, .{ .x = -0.798, .y = 0.334, .z = -1.440 } },
+    .{ .{ .x = -0.819, .y = 0.335, .z = 1.227 }, .{ .x = -0.844, .y = 0.350, .z = -1.473 } },
+    .{ .{ .x = -0.862, .y = 0.348, .z = 1.437 }, .{ .x = -0.862, .y = 0.348, .z = -1.370 } },
+    .{ .{ .x = -0.838, .y = 0.338, .z = 1.258 }, .{ .x = -0.828, .y = 0.338, .z = -1.399 } },
+    .{ .{ .x = -0.796, .y = 0.344, .z = 1.157 }, .{ .x = -0.805, .y = 0.344, .z = -1.400 } },
+    .{ .{ .x = -0.863, .y = 0.334, .z = 1.246 }, .{ .x = -0.879, .y = 0.360, .z = -1.452 } },
+    .{ .{ .x = -0.817, .y = 0.339, .z = 1.307 }, .{ .x = -0.817, .y = 0.357, .z = -1.466 } },
+    .{ .{ .x = -0.837, .y = 0.301, .z = 1.280 }, .{ .x = -0.809, .y = 0.301, .z = -1.456 } },
+    .{ .{ .x = -0.862, .y = 0.367, .z = 1.335 }, .{ .x = -0.846, .y = 0.385, .z = -1.375 } },
+    .{ .{ .x = -0.822, .y = 0.330, .z = 1.259 }, .{ .x = -0.841, .y = 0.355, .z = -1.532 } },
+    .{ .{ .x = -0.867, .y = 0.340, .z = 1.311 }, .{ .x = -0.812, .y = 0.354, .z = -1.404 } },
+    .{ .{ .x = -0.917, .y = 0.363, .z = 1.267 }, .{ .x = -0.902, .y = 0.363, .z = -1.553 } },
+    .{ .{ .x = -0.783, .y = 0.336, .z = 1.331 }, .{ .x = -0.785, .y = 0.337, .z = -1.325 } },
+    .{ .{ .x = -0.905, .y = 0.328, .z = 1.160 }, .{ .x = -0.946, .y = 0.328, .z = -1.384 } },
+    .{ .{ .x = -0.833, .y = 0.351, .z = 1.251 }, .{ .x = -0.833, .y = 0.351, .z = -1.519 } },
+    .{ .{ .x = -0.787, .y = 0.337, .z = 1.311 }, .{ .x = -0.821, .y = 0.358, .z = -1.526 } },
+    .{ .{ .x = -0.610, .y = 0.252, .z = 0.886 }, .{ .x = -0.610, .y = 0.252, .z = -0.935 } },
+    .{ .{ .x = 0, .y = 0.3032, .z = 0.7182 }, .{ .x = 0, .y = 0.3184, .z = -0.6855 } },
+    .{ .{ .x = 0, .y = 0.3047, .z = 0.7217 }, .{ .x = 0, .y = 0.3199, .z = -0.6889 } },
+    .{ .{ .x = 0, .y = 0.3000, .z = 0.8362 }, .{ .x = 0, .y = 0.3237, .z = -0.7792 } },
+    .{ .{ .x = 0, .y = 0.3187, .z = 0.7740 }, .{ .x = 0, .y = 0.3187, .z = -0.7110 } },
+    .{ .{ .x = 0, .y = 0.1689, .z = 0.4261 }, .{ .x = 0, .y = 0.1662, .z = -0.4105 } },
+    .{ .{ .x = 0, .y = 0.3468, .z = 0.7024 }, .{ .x = 0, .y = 0.3075, .z = -0.6142 } },
+    .{ .{ .x = 0, .y = 0.360, .z = 0.840 }, .{ .x = 0, .y = 0.345, .z = -0.812 } },
+    .{ .{ .x = 0, .y = 0.3545, .z = 0.7205 }, .{ .x = 0, .y = 0.3545, .z = -0.7205 } },
+    .{ .{ .x = 0, .y = 0.298, .z = 0.702 }, .{ .x = 0, .y = 0.3135, .z = -0.6475 } },
+    .{ .{ .x = 0, .y = 0.3319, .z = 0.8638 }, .{ .x = 0, .y = 0.3303, .z = -0.8264 } },
+};
+
+pub const flat_time: f32 = 3;
+const flat_settle: f32 = 0.3;
+
+pub const Input = struct {
+    throttle: f32 = 0,
+    steer: f32 = 0,
+    brake: bool = false,
+    boost: bool = false,
+    trick: bool = false,
+    shock: bool = false,
+    assist: f32 = 0,
+};
+
+pub const race_settle: f32 = 0.6;
+
+pub fn raceDrive(speed: f32, top: f32) f32 {
+    const pace = @max(speed, 0) / @max(top, 1);
+    const pace4 = pace * pace * pace * pace;
+
+    return @max(0, racephys.drive * (1 - pace4)) + racephys.launch * math.clamp01(1 - speed / racephys.launch_end);
+}
+
+pub fn nitroDrive(speed: f32, top: f32, force: f32) f32 {
+    return force * math.clamp01((top - speed) / racephys.nitro_knee);
+}
+
+pub const nitro_burn: f32 = 3.2;
+pub const nitro_refill: f32 = 8;
+pub const nitro_delay: f32 = 1.2;
+
+pub const Vehicle = struct {
+    kind: u8,
+    pos: Vec3,
+    prev: Vec3,
+    yaw: f32,
+    before: Pose = .{},
+    speed: f32 = 0,
+    side: f32 = 0,
+    vy: f32 = 0,
+    steer: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    spin: f32 = 0,
+    grounded: bool = true,
+    occupied: bool = false,
+    hp: f32 = 0,
+    since_hurt: f32 = 99,
+    wreck: f32 = 0,
+    home: Vec3 = .{},
+    home_yaw: f32 = 0,
+    yaw_kick: f32 = 0,
+    jolt: f32 = 0,
+    jolt_roll: f32 = 0,
+    impact: f32 = 0,
+    scrape: f32 = 0,
+    pinned: f32 = 0,
+    nitro: f32 = 1,
+    nitro_idle: f32 = 0,
+    boosting: bool = false,
+    boost_start: f32 = 0,
+    yaw_rate: f32 = 0,
+    ground_pitch: f32 = 0,
+    ground_roll: f32 = 0,
+    body_pitch: f32 = 0,
+    body_pitch_v: f32 = 0,
+    body_roll: f32 = 0,
+    body_roll_v: f32 = 0,
+    paved: bool = true,
+    tilt_time: f32 = 0,
+    righting: f32 = 0,
+    remote: bool = false,
+    lean: f32 = 0,
+    lean_v: f32 = 0,
+    loose: f32 = 0,
+    wheelie: f32 = 0,
+    down: f32 = 0,
+    down_side: f32 = 1,
+    slip: f32 = 0,
+    thrown: bool = false,
+    racing: bool = false,
+    drift_dir: f32 = 0,
+    drift_time: f32 = 0,
+    show_roll: f32 = 0,
+    rush: rush.State = .{},
+    flat: [4]f32 = @splat(0),
+
+    pub fn wheelCount(v: Vehicle) usize {
+        return if (v.twoWheeled()) 2 else 4;
+    }
+
+    pub fn wheelAt(v: Vehicle, w: usize) Vec3 {
+        const two = v.twoWheeled();
+        const axle = axles[v.kind][if (two) w else w / 2];
+        const out: f32 = if (two) 0 else if (w % 2 == 0) -@abs(axle.x) else @abs(axle.x);
+
+        return v.pos.add(v.right().scale(out)).add(.{ .y = axle.y }).add(v.forward().scale(axle.z));
+    }
+
+    pub fn puncture(v: *Vehicle, w: usize) bool {
+        if (v.flat[w] > flat_time - flat_settle) return false;
+
+        v.flat[w] = flat_time;
+
+        return true;
+    }
+
+    pub fn remember(v: *Vehicle) void {
+        v.prev = v.pos;
+        v.before = .{ .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll, .ground_pitch = v.ground_pitch, .ground_roll = v.ground_roll, .body_pitch = v.body_pitch, .body_roll = v.body_roll, .steer = v.steer, .spin = v.spin, .lean = v.lean, .wheelie = v.wheelie, .set = true };
+    }
+
+    pub fn eased(v: Vehicle, alpha: f32) Vehicle {
+        var out = v;
+
+        out.pos = v.prev.lerp(v.pos, alpha);
+        out.prev = out.pos;
+
+        if (!v.before.set or v.remote) return out;
+
+        const b = v.before;
+        const turn = std.math.atan2(@sin(v.yaw - b.yaw), @cos(v.yaw - b.yaw));
+
+        if (@abs(turn) > pose_jump or v.prev.distance(v.pos) > 3) return out;
+
+        out.yaw = b.yaw + turn * alpha;
+        out.pitch = b.pitch + (v.pitch - b.pitch) * alpha;
+        out.roll = b.roll + (v.roll - b.roll) * alpha;
+        out.ground_pitch = b.ground_pitch + (v.ground_pitch - b.ground_pitch) * alpha;
+        out.ground_roll = b.ground_roll + (v.ground_roll - b.ground_roll) * alpha;
+        out.body_pitch = b.body_pitch + (v.body_pitch - b.body_pitch) * alpha;
+        out.body_roll = b.body_roll + (v.body_roll - b.body_roll) * alpha;
+        out.steer = b.steer + (v.steer - b.steer) * alpha;
+        out.spin = b.spin + (v.spin - b.spin) * alpha;
+        out.lean = b.lean + (v.lean - b.lean) * alpha;
+        out.wheelie = b.wheelie + (v.wheelie - b.wheelie) * alpha;
+
+        return out;
+    }
+
+    pub fn bank(v: Vehicle) f32 {
+        if (v.down > 0 or v.righting > 0) return v.roll + v.lean;
+
+        const limit = @min(lean_cap, v.spec().tilt) + 0.04;
+
+        return v.roll + std.math.clamp(v.lean + v.show_roll, -limit, limit);
+    }
+
+    pub fn yawLimit(v: Vehicle) f32 {
+        const h = v.handling();
+        const pace = @abs(v.speed);
+        const turn_pace = if (v.racing and !v.twoWheeled()) pace - @max(0, pace - h.top) * 0.35 else pace;
+        const grip = surfaceGrip(v.paved) * gravity * h.grip * limp(v).grip;
+        const tilt: f32 = if (v.racing and v.twoWheeled()) @max(racephys.lean_turn_floor, @tan(v.spec().tilt) / @tan(lean_cap)) else 1;
+
+        return @min(pace * @tan(h.steer) / h.wheelbase, grip * h.turn_cap * tilt / @max(turn_pace, 1));
+    }
+
+    pub fn handling(v: Vehicle) Handling {
+        if (!v.racing) return roaming(v.spec());
+
+        return if (v.twoWheeled()) racing_bike_handling else racing_handling;
+    }
+
+    pub fn topSpeed(v: Vehicle) f32 {
+        return if (v.racing) racing_handling.top else v.spec().top_speed;
+    }
+
+    pub fn alive(v: Vehicle) bool {
+        return v.wreck <= 0;
+    }
+
+    pub fn twoWheeled(v: Vehicle) bool {
+        return v.spec().class == .bike;
+    }
+
+    pub fn spec(v: Vehicle) Spec {
+        return specs[v.kind];
+    }
+
+    pub fn forward(v: Vehicle) Vec3 {
+        return math.flatDir(v.yaw);
+    }
+
+    pub fn right(v: Vehicle) Vec3 {
+        return v.forward().cross(math.up);
+    }
+
+    pub fn radius(v: Vehicle) f32 {
+        return @max(v.spec().width * 0.45, 0.35);
+    }
+
+    pub fn reach(v: Vehicle) f32 {
+        return v.spec().length * 0.5;
+    }
+
+    pub fn center(v: Vehicle) Vec3 {
+        return v.pos.add(.{ .y = v.spec().height * 0.45 });
+    }
+
+    pub fn seat(v: Vehicle) Vec3 {
+        const s = v.spec();
+
+        return v.pos.add(v.forward().scale(s.seatZ())).add(.{ .y = s.seat });
+    }
+};
+
+const gravity: f32 = 22;
+
+const Ground = struct {
+    y: f32,
+    piece: bool,
+};
+
+fn groundAt(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32) Ground {
+    var best = terrain.height(p.x, p.z);
+    var piece = false;
+    const box: @import("geom.zig").Rect = .{ .min_x = p.x - r, .max_x = p.x + r, .min_z = p.z - r, .max_z = p.z + r };
+
+    var near = grid.rect(pieces, box);
+
+    while (near.next()) |pc| {
+        const top = pc.shape.topOver(box) orelse continue;
+
+        if (top <= p.y + climb and top > best) {
+            best = top;
+            piece = true;
+        }
+    }
+
+    if (floor.height(p.x, p.z, p.y + climb)) |top| best = @max(best, top);
+
+    if (ramps.height(p.x, p.z, p.y)) |top| {
+        if (top > best) {
+            best = top;
+            piece = true;
+        }
+    }
+
+    return .{ .y = best, .piece = piece };
+}
+
+fn blocked(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32, height: f32) bool {
+    const box: @import("geom.zig").Rect = .{ .min_x = p.x - r, .max_x = p.x + r, .min_z = p.z - r, .max_z = p.z + r };
+
+    var near = grid.rect(pieces, box);
+
+    while (near.next()) |pc| {
+        const top = pc.shape.topOver(box) orelse continue;
+
+        if (top > p.y + climb and pc.shape.bottom() < p.y + height) return true;
+    }
+
+    return false;
+}
+
+const Contact = struct {
+    y: f32,
+    pitch: f32,
+    roll: f32,
+    paved: bool,
+};
+
+fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32) f32 {
+    const side = v.right().scale(0.45);
+    const left = groundAt(pieces, base.sub(side), 0.05, climb);
+    const right = groundAt(pieces, base.add(side), 0.05, climb);
+
+    if (left.piece != right.piece) return 0;
+
+    return std.math.clamp(std.math.atan2(right.y - left.y, 0.9), -0.3, 0.3);
+}
+
+fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
+    const s = v.spec();
+    const climb = v.handling().climb;
+    const two = s.class == .bike;
+    const half_l = s.length * 0.34;
+    const half_w: f32 = if (two) 0 else s.width * 0.4;
+    const f = v.forward().scale(half_l);
+    const r = v.right().scale(half_w);
+    const pr: f32 = if (two) 0.12 else 0.18;
+    const bank = if (two) bankAt(pieces, v, base, climb) else 0;
+    const fl = groundAt(pieces, base.add(f).sub(r), pr, climb);
+    const fr = groundAt(pieces, base.add(f).add(r), pr, climb);
+    const bl = groundAt(pieces, base.sub(f).sub(r), pr, climb);
+    const br = groundAt(pieces, base.sub(f).add(r), pr, climb);
+    const front = (fl.y + fr.y) * 0.5;
+    const back = (bl.y + br.y) * 0.5;
+    const left = (fl.y + bl.y) * 0.5;
+    const right_y = (fr.y + br.y) * 0.5;
+    const mean = (front + back) * 0.5;
+    const pitch = std.math.clamp(std.math.atan2(front - back, half_l * 2), -0.6, 0.6);
+    const roll = if (two) bank else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -0.5, 0.5);
+    const rise = @tan(pitch) * half_l;
+    const tilt = if (two) 0 else @tan(roll) * half_w;
+    const lift = @max(@max(fl.y - (mean + rise - tilt), fr.y - (mean + rise + tilt)), @max(bl.y - (mean - rise - tilt), br.y - (mean - rise + tilt)));
+    const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
+
+    return .{
+        .y = mean + @max(lift, 0),
+        .pitch = pitch,
+        .roll = roll,
+        .paved = fl.piece or br.piece or road or terrain.current == .facility or terrain.current == .prism,
+    };
+}
+
+fn surfaceGrip(paved: bool) f32 {
+    if (paved) return 1;
+
+    if (@import("maps/registry.zig").current()) |d| return d.grip;
+
+    return switch (terrain.current) {
+        .desert => 0.72,
+        .valley, .islands, .conquest => 0.84,
+        else => 0.95,
+    };
+}
+
+pub fn massOf(v: Vehicle) f32 {
+    return v.handling().mass;
+}
+
+fn massive(file: []const u8) bool {
+    return std.mem.indexOf(u8, file, "mesa") != null;
+}
+
+const Massive = struct {
+    x: f32,
+    z: f32,
+    top: f32,
+    c: f32,
+    sn: f32,
+    lo_x: f32,
+    hi_x: f32,
+    lo_z: f32,
+    hi_z: f32,
+    ex: f32,
+    ez: f32,
+};
+
+const massive_cap: usize = 512;
+var massive_list: [massive_cap]Massive = undefined;
+var massive_count: usize = 0;
+var massive_ptr: usize = 0;
+var massive_len: usize = std.math.maxInt(usize);
+var massive_over = false;
+
+fn gatherMassive() void {
+    var n: usize = 0;
+    var over = false;
+
+    for (world.placements) |pl| {
+        const info = props.info(pl.kind);
+
+        if (info.collide != .none or !massive(info.file)) continue;
+
+        if (n == massive_cap) {
+            over = true;
+            break;
+        }
+
+        const s = pl.scale * 0.85;
+
+        massive_list[n] = .{
+            .x = pl.pos.x,
+            .z = pl.pos.z,
+            .top = pl.pos.y + info.max[1] * pl.scale * 0.5,
+            .c = @cos(pl.yaw),
+            .sn = @sin(pl.yaw),
+            .lo_x = info.min[0] * s,
+            .hi_x = info.max[0] * s,
+            .lo_z = info.min[2] * s,
+            .hi_z = info.max[2] * s,
+            .ex = @max(@abs(info.min[0]), @abs(info.max[0])) * s,
+            .ez = @max(@abs(info.min[2]), @abs(info.max[2])) * s,
+        };
+        n += 1;
+    }
+
+    massive_count = n;
+    massive_over = over;
+    massive_ptr = @intFromPtr(world.placements.ptr);
+    massive_len = world.placements.len;
+}
+
+fn insideMassiveSlow(p: Vec3, r: f32) bool {
+    for (world.placements) |pl| {
+        const info = props.info(pl.kind);
+
+        if (info.collide != .none or !massive(info.file)) continue;
+
+        const s = pl.scale * 0.85;
+        const ex = @max(@abs(info.min[0]), @abs(info.max[0])) * s + r;
+        const ez = @max(@abs(info.min[2]), @abs(info.max[2])) * s + r;
+        const dx = p.x - pl.pos.x;
+        const dz = p.z - pl.pos.z;
+
+        if (dx * dx + dz * dz > ex * ex + ez * ez) continue;
+
+        if (p.y > pl.pos.y + info.max[1] * pl.scale * 0.5) continue;
+
+        const c = @cos(pl.yaw);
+        const sn = @sin(pl.yaw);
+        const lx = dx * c - dz * sn;
+        const lz = dx * sn + dz * c;
+
+        if (lx > info.min[0] * s - r and lx < info.max[0] * s + r and lz > info.min[2] * s - r and lz < info.max[2] * s + r) return true;
+    }
+
+    return false;
+}
+
+fn insideMassive(p: Vec3, r: f32) bool {
+    if (@intFromPtr(world.placements.ptr) != massive_ptr or world.placements.len != massive_len) gatherMassive();
+
+    if (massive_over) return insideMassiveSlow(p, r);
+
+    for (massive_list[0..massive_count]) |m| {
+        const ex = m.ex + r;
+        const ez = m.ez + r;
+        const dx = p.x - m.x;
+        const dz = p.z - m.z;
+
+        if (dx * dx + dz * dz > ex * ex + ez * ez) continue;
+
+        if (p.y > m.top) continue;
+
+        const lx = dx * m.c - dz * m.sn;
+        const lz = dx * m.sn + dz * m.c;
+
+        if (lx > m.lo_x - r and lx < m.hi_x + r and lz > m.lo_z - r and lz < m.hi_z + r) return true;
+    }
+
+    return false;
+}
+
+fn seaward(pieces: []const map.Piece, from: Vec3, to: Vec3) bool {
+    const adrift = @import("movement.zig").adrift;
+
+    return adrift(pieces, to) and !adrift(pieces, from);
+}
+
+fn railNormal(x: f32, z: f32) Vec3 {
+    const e: f32 = 0.25;
+    const n = Vec3{ .x = terrain.rail(x + e, z) - terrain.rail(x - e, z), .z = terrain.rail(x, z + e) - terrain.rail(x, z - e) };
+    const len = n.length();
+
+    return if (len > 1e-4) n.scale(1 / len) else .{};
+}
+
+const wall_loss: f32 = 0.012;
+const wall_loss_cap: f32 = 0.35;
+const wall_turn: f32 = 0.05;
+
+fn wallLoss(into: f32) f32 {
+    const floor_loss: f32 = if (into > 2) racephys.wall_floor else 0;
+
+    return std.math.clamp(floor_loss + (into - 2) * wall_loss, 0, wall_loss_cap);
+}
+
+fn scrapeWall(v: *Vehicle, vel: Vec3, n: Vec3, into: f32) f32 {
+    const fresh = v.scrape <= 0;
+    const flat = Vec3{ .x = vel.x, .z = vel.z };
+    const along = flat.add(n.scale(into));
+    const keep = if (fresh) 1 - wallLoss(into) else 0.997;
+    const out = along.scale(keep).add(n.scale(@min(into * 0.12, 1.5)));
+
+    turnToward(v, along, if (fresh) 0.75 else 0.2, wall_turn);
+
+    v.speed = out.dot(v.forward());
+    v.side = out.dot(v.right());
+    v.yaw_rate *= 0.4;
+    v.scrape = 0.25;
+
+    return if (fresh) into else 0;
+}
+
+fn pry(v: *Vehicle, pieces: []const map.Piece, throttle: f32, dt: f32) void {
+    const stuck = @abs(v.speed) < unstick_speed and throttle > 0.5 and (v.scrape > 0 or hull(pieces, v.*, v.pos.add(v.forward().scale(0.15)), 1));
+
+    v.pinned = if (stuck) v.pinned + dt else @max(0, v.pinned - dt * 2);
+
+    if (v.pinned < unstick_wait) return;
+
+    const n = railNormal(v.pos.x, v.pos.z);
+    const out = if (n.x != 0 or n.z != 0) n else v.forward().scale(-1);
+    const to = v.pos.add(out.scale(unstick_push * dt));
+
+    if (!hull(pieces, v.*, to, -1)) v.pos = to;
+
+    const along = Vec3{ .x = -out.z, .z = out.x };
+    const f = v.forward();
+    const way = (if (along.x * f.x + along.z * f.z < 0) along.scale(-1) else along).add(out.scale(0.6));
+    const want = std.math.atan2(way.x, way.z);
+    const diff = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
+
+    v.yaw += std.math.clamp(diff, -unstick_turn * dt, unstick_turn * dt);
+}
+
+fn turnToward(v: *Vehicle, course: Vec3, share: f32, cap: f32) void {
+    if (course.flatLength() < 2) return;
+
+    const way = if (v.speed < 0) course.scale(-1) else course;
+    const want = std.math.atan2(way.x, way.z);
+    const diff = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
+
+    if (@abs(diff) >= 1.4) return;
+
+    const limit = if (v.grounded and v.rush.air == .none and v.rush.tier == .off) cap else std.math.inf(f32);
+
+    v.yaw += std.math.clamp(diff * share, -limit, limit);
+}
+
+fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bool {
+    const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+
+    for ([_]f32{ 0.12, -0.12, 0.24, -0.24, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05 }) |angle| {
+        const c = @cos(angle);
+        const sn = @sin(angle);
+        const bent = Vec3{ .x = part.x * c - part.z * sn, .z = part.x * sn + part.z * c };
+        const to = Vec3{ .x = v.pos.x + bent.x * c, .y = v.pos.y, .z = v.pos.z + bent.z * c };
+
+        if (hull(pieces, v.*, to, dir_sign)) continue;
+
+        const fresh = v.scrape <= 0;
+        const into = vel.flatLength() * @abs(sn);
+        const keep = c * (if (fresh) 1 - wallLoss(into) * 0.5 else 1);
+        const out = Vec3{ .x = (vel.x * c - vel.z * sn) * keep, .z = (vel.x * sn + vel.z * c) * keep };
+
+        v.pos.x = to.x;
+        v.pos.z = to.z;
+        turnToward(v, out, 0.6, wall_turn);
+        v.speed = out.dot(v.forward());
+        v.side = out.dot(v.right());
+        v.yaw_rate *= 0.4;
+        v.scrape = 0.25;
+
+        if (fresh) thud(v, into);
+
+        return true;
+    }
+
+    return false;
+}
+
+fn thud(v: *Vehicle, into: f32) void {
+    if (into < 2.5) return;
+
+    const k = @min(1, into / 30);
+
+    v.impact = @max(v.impact, k);
+    v.jolt = -k * 0.08;
+
+    if (v.twoWheeled() and into > wall_fall and !v.rush.immune()) fall(v);
+}
+
+const wall_fall: f32 = 25;
+const guard_time: f32 = 0.6;
+const unstick_speed: f32 = 3;
+const unstick_wait: f32 = 0.5;
+const unstick_push: f32 = 3;
+const unstick_turn: f32 = 2.2;
+const drift_angle: f32 = 0.44;
+const drift_gain: f32 = 2.4;
+const drift_spin: f32 = 1.8;
+const drift_catch: f32 = 0.12;
+const drift_hold: f32 = 4;
+const drift_swap: f32 = 0.1;
+const drift_done: f32 = 0.05;
+const align_dead: f32 = 0.04;
+const align_gain: f32 = 2.5;
+const align_cap: f32 = 1.4;
+
+const Turn = struct { rate: f32, grip: ?f32 = null };
+
+fn yawResponse(v: Vehicle, h: Handling, target: f32) f32 {
+    const pace = math.clamp01((@abs(v.speed) - 10) / 22);
+    const unwinding = @abs(target) < @abs(v.yaw_rate) or target * v.yaw_rate < 0;
+
+    return h.response + pace * (if (unwinding) h.unwind else h.quicken);
+}
+
+fn latchDrift(v: *Vehicle, steer: f32, handbrake: bool) void {
+    const slip = std.math.atan2(v.side, @max(@abs(v.speed), 4));
+
+    if (handbrake and v.speed > 8) {
+        if (v.drift_dir == 0) {
+            v.drift_dir = if (@abs(v.side) > 1.5) -std.math.sign(v.side) else std.math.sign(steer);
+        } else if (steer * v.drift_dir < -0.5 and @abs(slip) < drift_swap) {
+            v.drift_dir = -v.drift_dir;
+        }
+    } else if (@abs(slip) < drift_done or v.speed < 4) {
+        v.drift_dir = 0;
+    }
+}
+
+fn raceTurn(v: Vehicle, input: Input, handbrake: bool, lat_max: f32) Turn {
+    const limit = v.yawLimit();
+    const steer = std.math.clamp(std.math.clamp(input.steer, -1, 1) + guard(v, input.assist), -1, 1);
+    const slip = std.math.atan2(v.side, @max(@abs(v.speed), 4));
+
+    if (handbrake and v.speed > 8 and v.drift_dir != 0) {
+        const into = v.drift_dir;
+        const lean = steer * into;
+        const angle = if (v.twoWheeled()) racephys.bike_drift_angle else drift_angle;
+        const want = -into * (angle + racephys.drift_range * lean);
+        const glide = lat_max * 1.2 / @max(@sqrt(v.speed * v.speed + v.side * v.side), 4);
+        const course = into * @min(limit, glide) * (1.05 + 0.45 * lean);
+        const over = math.clamp01((@abs(slip) - @abs(want)) / drift_catch);
+        const gain = drift_gain + drift_hold * math.clamp01((@abs(slip) - @abs(want) * 0.8) / drift_catch);
+        const rate = std.math.clamp(course + (slip - want) * gain, -drift_spin, drift_spin);
+        const held = into * std.math.clamp(rate * into, -drift_spin, @abs(course) * 0.7);
+        const grip = @min(@abs(v.speed * course), lat_max * 1.2) * (0.5 + 0.5 * math.clamp01((@abs(slip) / @abs(want) - 0.5) / 0.4));
+
+        return .{ .rate = rate + (held - rate) * over, .grip = grip + (lat_max * 1.2 - grip) * over };
+    }
+
+    var rate = std.math.sign(v.speed) * steer * limit;
+    const loose = @abs(slip) - align_dead;
+
+    if (loose > 0 and v.speed > 4) {
+        const square = std.math.sign(slip) * @min(loose * align_gain, align_cap);
+
+        rate = if (rate * square > 0) std.math.sign(square) * @max(@abs(rate), @abs(square)) else rate + square;
+    }
+
+    return .{ .rate = rate };
+}
+
+fn guard(v: Vehicle, strength: f32) f32 {
+    if (strength <= 0 or v.speed < 6) return 0;
+
+    const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+    const margin = v.spec().width * 0.5 + 3;
+    const near = v.pos.add(vel.scale(guard_time * 0.5));
+    const far = v.pos.add(vel.scale(guard_time));
+    const gap = @min(terrain.rail(near.x, near.z), terrain.rail(far.x, far.z));
+
+    if (gap >= margin or gap > 50) return 0;
+
+    const swing = v.right().scale(vel.flatLength() * guard_time * 0.5);
+    const base = v.pos.add(vel.scale(guard_time * 0.85));
+    const right = base.add(swing);
+    const left = base.sub(swing);
+    const room = terrain.rail(right.x, right.z) - terrain.rail(left.x, left.z);
+
+    if (@abs(room) < 0.2) return 0;
+
+    return std.math.sign(room) * strength * math.clamp01((margin - gap) / margin);
+}
+
+fn straighten(v: *Vehicle) void {
+    if (v.speed < 6) return;
+
+    const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+
+    turnToward(v, vel, 0.75, std.math.inf(f32));
+    v.speed = vel.dot(v.forward());
+    v.side = vel.dot(v.right());
+    v.yaw_rate *= 0.3;
+}
+
+fn roadward(pos: Vec3, half_width: f32) ?Vec3 {
+    const t = &race_route.track;
+
+    if (t.count == 0) return null;
+
+    const p = t.locate(pos);
+    const wall = race_route.wallAt(t, p);
+
+    if (wall <= 0 or @abs(p.lateral) < wall - half_width - 1) return null;
+
+    return t.at(p.index).right.scale(-std.math.sign(p.lateral));
+}
+
+fn railPush(v: *Vehicle) f32 {
+    const s = v.spec();
+    const hl = s.length * 0.5;
+    const hw = s.width * 0.5;
+    const offsets = [_][2]f32{ .{ hl, hw }, .{ hl, -hw }, .{ -hl, hw }, .{ -hl, -hw }, .{ hl, 0 }, .{ -hl, 0 }, .{ 0, hw }, .{ 0, -hw } };
+    const margin: f32 = 0.04;
+    var hit_speed: f32 = 0;
+    var inward: ?Vec3 = null;
+
+    if (terrain.rail(v.pos.x, v.pos.z) > hl + hw + 2) return 0;
+
+    for (0..6) |_| {
+        const fwd = v.forward();
+        const right = v.right();
+        var deepest: f32 = 0;
+        var at = Vec3{};
+
+        for (offsets) |o| {
+            const p = v.pos.add(fwd.scale(o[0])).add(right.scale(o[1]));
+            const sd = terrain.rail(p.x, p.z);
+            const pen = margin - sd;
+
+            if (sd < 50 and pen > deepest) {
+                deepest = pen;
+                at = p;
+            }
+        }
+
+        if (deepest <= 0) break;
+
+        var n = railNormal(at.x, at.z);
+
+        if (v.racing) {
+            if (inward == null) inward = roadward(v.pos, hw);
+
+            if (inward) |w| {
+                if (n.x * w.x + n.z * w.z < 0) n = w;
+            }
+        }
+
+        if (n.x == 0 and n.z == 0) break;
+
+        v.pos.x += n.x * deepest;
+        v.pos.z += n.z * deepest;
+
+        const vel = fwd.scale(v.speed).add(right.scale(v.side));
+        const into = vel.x * n.x + vel.z * n.z;
+
+        if (into < 0 and v.racing) {
+            hit_speed = @max(hit_speed, scrapeWall(v, vel, n, -into));
+        } else if (into < 0) {
+            const kept = Vec3{ .x = vel.x - n.x * into * 1.1, .z = vel.z - n.z * into * 1.1 };
+            const scrub = 1 - @min(0.35, -into * 0.03);
+
+            v.speed = (kept.x * fwd.x + kept.z * fwd.z) * scrub;
+            v.side = kept.x * right.x + kept.z * right.z;
+            v.yaw_rate *= 0.7;
+            hit_speed = @max(hit_speed, -into);
+        }
+    }
+
+    return hit_speed;
+}
+
+fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
+    const s = v.spec();
+    const climb = v.handling().climb;
+    const h = @max(1.0, s.height * 0.9);
+    const fwd = v.forward();
+    const side = v.right();
+    const r = @max(s.width * 0.42, 0.3);
+    const half = @max(s.length * 0.5 - r, 0);
+
+    if (blocked(pieces, at, r, climb, h)) return true;
+
+    if (ramps.blocked(v.pos, at, s.width * 0.5)) return true;
+
+    if (insideMassive(at, r) and !insideMassive(v.pos, r)) return true;
+
+    const lead = at.add(fwd.scale(half * dir_sign));
+
+    if (blocked(pieces, lead, r, climb, h)) return true;
+
+    if (seaward(pieces, v.pos, at) or seaward(pieces, v.pos.add(fwd.scale(half * dir_sign)), lead)) return true;
+
+    if (s.class == .bike) return false;
+
+    const w = side.scale(s.width * 0.28);
+
+    if (blocked(pieces, lead.add(w), r * 0.6, climb, h) or blocked(pieces, lead.sub(w), r * 0.6, climb, h)) return true;
+
+    return false;
+}
+
+pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
+    const input: Input = if (v.rush.wrecked() or v.rush.stunned()) .{} else raw;
+
+    for (&v.flat) |*t| t.* = @max(0, t.* - dt);
+
+    v.scrape = @max(0, v.scrape - dt);
+
+    if (rightingStep(v, pieces, dt)) return;
+
+    if (fallenStep(v, pieces, dt)) return;
+
+    const s = v.spec();
+    const two = s.class == .bike;
+    const throttle = std.math.clamp(input.throttle, -1, 1);
+
+    v.remember();
+
+    if (v.racing) {
+        rush.control(v, input, dt);
+
+        if (v.rush.wrecked()) v.speed = math.approach(v.speed, 0, 16 * dt);
+    } else {
+        const was = v.boosting;
+
+        v.boosting = input.boost and v.nitro > 0.02 and v.speed > -0.5;
+
+        if (v.boosting) {
+            v.nitro = @max(0, v.nitro - dt / nitro_burn);
+            v.nitro_idle = 0;
+        } else {
+            v.nitro_idle += dt;
+
+            if (v.nitro_idle > nitro_delay) v.nitro = @min(1, v.nitro + dt / nitro_refill);
+        }
+
+        if (v.boosting and !was) v.boost_start = 0.35;
+
+        v.boost_start = @max(0, v.boost_start - dt);
+    }
+
+    const h = v.handling();
+    const mu = surfaceGrip(v.paved);
+    const soft = 1 - mu;
+    const surface = if (h.offroad_top) |k| (if (v.paved) @as(f32, 1) else k) else 1 - soft * 0.5;
+    const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
+    const ease = math.clamp01(v.rush.since / 0.18);
+    const swell: f32 = if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1;
+    const top = (if (v.boosting) h.top * boost_top else h.top) * surface;
+    const before = v.speed;
+    var long_accel: f32 = 0;
+
+    v.loose = @max(0, v.loose - dt);
+
+    if (v.grounded) {
+        const ratio = math.clamp01(v.speed / top);
+        const curve = std.math.pow(f32, 1 - ratio, 0.7);
+
+        if (v.boosting and v.racing) {
+            v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force) * swell * dt;
+        } else if (v.boosting) {
+            v.speed += h.accel * 1.6 * dt * curve;
+        }
+
+        if (throttle > 0) {
+            if (v.speed < -0.5) {
+                v.speed = math.approach(v.speed, 0, brake_decel * throttle * dt);
+            } else if (v.racing) {
+                v.speed += throttle * raceDrive(v.speed, h.top * surface) * dt;
+            } else {
+                v.speed += throttle * h.accel * dt * curve;
+            }
+        } else if (throttle < 0) {
+            if (v.speed > 0.5) {
+                v.speed = math.approach(v.speed, 0, brake_decel * -throttle * dt);
+            } else {
+                v.speed = @max(v.speed + throttle * h.accel * 0.55 * dt, -h.reverse);
+            }
+        } else {
+            v.speed = math.approach(v.speed, 0, (2.2 + soft * 4) * dt);
+        }
+
+        if (input.brake) v.speed = math.approach(v.speed, 0, h.handbrake_decel * dt);
+
+        const air: f32 = if (v.racing) 1 - math.clamp01(throttle) else 1;
+
+        v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004 * air) * dt);
+
+        if (v.speed > top) {
+            const ease_down = if (v.racing and v.paved) racephys.over_bleed else if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
+
+            v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
+        }
+    } else if (v.racing and v.speed > 0) {
+        if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force) * swell * dt;
+
+        if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface) * dt;
+    }
+
+    const spin_slip = if (v.grounded and v.rush.spinning()) @abs(@sin(v.rush.spin)) else 0;
+    v.speed = math.approach(v.speed, 0, spin_slip * 3.2 * dt);
+
+    const pull = @abs(v.speed - before) / dt;
+    const steer_limit = h.steer / (1 + @abs(v.speed) / 16);
+    const steer_target = std.math.clamp(input.steer, -1, 1) * @max(steer_limit, h.steer * 0.18);
+    const toward_center = @abs(steer_target) < @abs(v.steer);
+
+    const quick = v.racing and !two;
+    const wheel_in: f32 = if (quick) 10 else 3.5;
+    const wheel_back: f32 = if (quick) 14 else 6;
+
+    v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) wheel_back else wheel_in));
+
+    const handbrake = input.brake and h.drift and @abs(v.speed) > 4;
+    const hurt = limp(v.*);
+    const lat_max = mu * gravity * h.grip * hurt.grip;
+    var target_rate: f32 = 0;
+    var drift_grip: ?f32 = null;
+
+    if (v.racing) latchDrift(v, input.steer, handbrake);
+
+    v.drift_time = if (v.drift_dir != 0 and handbrake) v.drift_time + dt else 0;
+
+    if (v.grounded) {
+        if (v.racing) {
+            const turn = raceTurn(v.*, input, handbrake, lat_max);
+
+            target_rate = turn.rate;
+            drift_grip = turn.grip;
+        } else {
+            target_rate = v.speed * @tan(v.steer) / h.wheelbase;
+
+            const cap = lat_max * h.turn_cap / @max(@abs(v.speed), 1);
+
+            target_rate = std.math.clamp(target_rate, -cap, cap);
+
+            if (handbrake) target_rate *= 1.7;
+        }
+
+        target_rate += (hurt.turn + hurt.shimmy) * math.clamp01(@abs(v.speed) / 15) * std.math.sign(v.speed);
+    }
+
+    target_rate *= 1 - 0.7 * spin_slip;
+
+    const yaw_response: f32 = if (!v.grounded) 3 else if (!handbrake) yawResponse(v.*, h, target_rate) else if (v.racing) 8 else 3;
+
+    v.yaw_rate += (target_rate - v.yaw_rate) * @min(1, dt * yaw_response);
+
+    const fwd0 = v.forward();
+    const right0 = v.right();
+    const world_vel = fwd0.scale(v.speed).add(right0.scale(v.side));
+    const guarded = v.racing and v.grounded and world_vel.flatLength() > racephys.guard_speed;
+
+    if (guarded) v.yaw_rate = std.math.clamp(v.yaw_rate, -racephys.yaw_cap, racephys.yaw_cap);
+
+    v.yaw -= v.yaw_rate * dt + v.yaw_kick * dt;
+
+    if (guarded) v.yaw += racephys.slipGuard(std.math.atan2(world_vel.x, world_vel.z) - v.yaw, dt);
+    v.yaw_kick = math.approach(v.yaw_kick, 0, dt * (3 + @abs(v.yaw_kick) * 2));
+
+    const fwd = v.forward();
+    const right = v.right();
+
+    v.speed = world_vel.dot(fwd);
+    v.side = world_vel.dot(right);
+
+    if (v.grounded) {
+        const counter = v.side * v.steer < 0;
+        const base_grip = lat_max * h.bike_grip;
+        const slide = @abs(v.side);
+        const ellipse = @sqrt(@max(racephys.ellipse_floor, 1 - (pull * pull) / (lat_max * lat_max)));
+        const shaped = if (v.racing) base_grip * racephys.slipGrip(std.math.atan2(slide, @max(@abs(v.speed), 4))) * ellipse * racephys.regrip(v.loose) else base_grip;
+        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) shaped * 1.3 else shaped;
+        const drifting = handbrake and v.racing;
+        const mag = @sqrt(v.speed * v.speed + v.side * v.side);
+
+        v.side = math.approach(v.side, 0, lat_grip * dt);
+
+        if (drifting and v.drift_dir != 0) {
+            const rest = h.top * (racephys.drift_rest - racephys.drift_rest_steer * @min(1, @abs(input.steer)));
+            const keep = mag - @max(0, mag - rest) / racephys.drift_tau * dt;
+            const now = @sqrt(v.speed * v.speed + v.side * v.side);
+
+            if (now > 0.01) {
+                v.speed *= keep / now;
+                v.side *= keep / now;
+            }
+        } else if (slide > 1) {
+            v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * (if (drifting) @as(f32, 0.4) else 1) * dt);
+        }
+
+        const overdrive = math.clamp01((@abs(v.speed * v.yaw_rate) / lat_max - (if (v.racing) @as(f32, 1.0) else 0.95)) / 0.2);
+
+        if (overdrive > 0) v.speed = math.approach(v.speed, 0, h.corner_scrub * overdrive * dt);
+    }
+
+    const travel = fwd.scale(v.speed * dt).add(right.scale(v.side * dt));
+    const dist = @sqrt(travel.x * travel.x + travel.z * travel.z);
+    const steps: usize = @intFromFloat(@min(8, @ceil(dist / 0.35) + 1));
+    const part = travel.scale(1 / @as(f32, @floatFromInt(steps)));
+    const dir_sign: f32 = if (v.speed < -0.2) -1 else 1;
+    var stopped = false;
+    var normal_speed: f32 = 0;
+
+    for (0..steps) |_| {
+        const full = Vec3{ .x = v.pos.x + part.x, .y = v.pos.y, .z = v.pos.z + part.z };
+
+        if (!hull(pieces, v.*, full, dir_sign)) {
+            v.pos.x = full.x;
+            v.pos.z = full.z;
+
+            if (!v.rush.soaring(v.pos)) {
+                const wall = railPush(v);
+
+                if (v.racing) thud(v, wall) else normal_speed = @max(normal_speed, wall * 0.6);
+            }
+
+            continue;
+        }
+
+        if (v.racing and deflect(v, pieces, part, dir_sign)) break;
+
+        const only_x = Vec3{ .x = v.pos.x + part.x, .y = v.pos.y, .z = v.pos.z };
+        const only_z = Vec3{ .x = v.pos.x, .y = v.pos.y, .z = v.pos.z + part.z };
+        const vel = fwd.scale(v.speed).add(right.scale(v.side));
+
+        if (@abs(part.x) > 1e-5 and !hull(pieces, v.*, only_x, dir_sign)) {
+            v.pos.x = only_x.x;
+            normal_speed = @max(normal_speed, @abs(vel.z));
+            slideAlong(v, .{ .x = vel.x }, fwd, right, dt);
+        } else if (@abs(part.z) > 1e-5 and !hull(pieces, v.*, only_z, dir_sign)) {
+            v.pos.z = only_z.z;
+            normal_speed = @max(normal_speed, @abs(vel.x));
+            slideAlong(v, .{ .z = vel.z }, fwd, right, dt);
+        } else {
+            normal_speed = @max(normal_speed, vel.length());
+            stopped = true;
+        }
+
+        break;
+    }
+
+    if (stopped) {
+        if (v.racing) thud(v, normal_speed) else hit(v, if (normal_speed > 0) normal_speed * dir_sign else 0, v.side);
+        v.speed *= -0.15;
+        v.side *= -0.15;
+        v.yaw_rate *= 0.3;
+    } else if (normal_speed > 3) {
+        hit(v, normal_speed * dir_sign * (if (two) @as(f32, 1) else 0.6), v.side);
+    }
+
+    if (v.grounded and !stopped) long_accel = (v.speed - before) / dt;
+
+    if (v.racing) pry(v, pieces, throttle, dt);
+
+    const lat_accel = v.speed * v.yaw_rate;
+    const bound = terrain.play - 2;
+
+    v.pos.x = std.math.clamp(v.pos.x, -bound, bound);
+    v.pos.z = std.math.clamp(v.pos.z, -bound, bound);
+
+    const touch = contact(pieces, v.*, v.pos);
+    const ground = if (v.rush.clearing()) @min(touch.y, terrain.height(v.pos.x, v.pos.z)) else touch.y;
+
+    v.paved = touch.paved or v.rush.air != .none;
+
+    if (v.grounded) {
+        if (ground >= v.pos.y - 0.02) {
+            const rise = ground - v.pos.y;
+
+            v.pos.y = ground;
+            v.vy = 0;
+
+            if (rise > 0.05) v.body_pitch_v += @min(rise, 0.3) * 1.5 * std.math.sign(v.speed);
+        } else if (v.pos.y - ground < 0.08 + @abs(v.speed) * 0.006) {
+            v.pos.y = ground;
+            v.vy = 0;
+        } else {
+            v.grounded = false;
+            v.vy = @min(v.vy, 0);
+        }
+    }
+
+    if (!v.grounded) {
+        v.vy -= (if (v.racing) rush.air_gravity else gravity) * dt;
+        v.pos.y += v.vy * dt;
+
+        if (v.pos.y <= ground) {
+            const landing = -v.vy;
+
+            v.pos.y = ground;
+            v.grounded = true;
+            v.vy = 0;
+
+            if (v.racing) v.loose = racephys.regrip_time;
+
+            if (two and landing > 13 and v.rush.air == .none) fall(v);
+
+            if (v.racing and v.rush.air == .none) straighten(v);
+
+            if (v.racing and v.rush.air == .none) {
+                v.rush.squash_v = @min(v.rush.squash_v, -rush.landingSquash(landing));
+                v.body_pitch_v -= @min(landing, 14) * racephys.land_dip;
+            } else if (landing > 3 and v.rush.air == .none) {
+                v.body_pitch_v -= landing * 0.05;
+                v.speed *= 1 - @min(0.25, landing * 0.015);
+                v.impact = @max(v.impact, @min(1, landing / 14));
+            }
+        }
+    }
+
+    if (v.grounded) {
+        v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * 12);
+        v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * 12);
+    } else {
+        const glide = std.math.clamp(std.math.atan2(v.vy, @max(@abs(v.speed), 4)) * 0.8, -0.45, 0.45);
+
+        v.ground_pitch += (glide - v.ground_pitch) * @min(1, dt * 3);
+        v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 3);
+    }
+
+    const soft_body: f32 = 0.012;
+    const pitch_target = if (v.grounded and !two) std.math.clamp(long_accel * soft_body, -0.09, 0.07) else 0;
+    const roll_target = if (v.grounded and !two) std.math.clamp(lat_accel * soft_body * 0.55, -0.08, 0.08) else 0;
+    const k: f32 = 90;
+    const c: f32 = 13;
+
+    v.body_pitch_v += ((pitch_target - v.body_pitch) * k - v.body_pitch_v * c) * dt;
+    v.body_pitch += v.body_pitch_v * dt;
+    v.body_roll_v += ((roll_target - v.body_roll) * k - v.body_roll_v * c) * dt;
+    v.body_roll += v.body_roll_v * dt;
+    v.body_pitch = std.math.clamp(v.body_pitch, -0.15, 0.15);
+    v.body_roll = std.math.clamp(v.body_roll, -0.12, 0.12);
+
+    v.jolt = math.approach(v.jolt, 0, dt * 2.2) * (1 - @min(1, dt * 3));
+    v.jolt_roll = math.approach(v.jolt_roll, 0, dt * 2.2) * (1 - @min(1, dt * 3));
+    v.impact = @max(0, v.impact - dt * 2.5);
+
+    const wobble = @sin(v.impact * 38) * v.impact * 0.5;
+
+    v.pitch = std.math.clamp(v.ground_pitch + v.body_pitch + v.jolt * (1 + wobble), -0.75, 0.75);
+    v.roll = v.ground_roll + v.body_roll + v.jolt_roll * (1 - wobble);
+
+    if (two) bikeLean(v, input, lat_accel, mu, dt);
+
+    const tilted = @abs(v.pitch) > 0.45 or @abs(v.roll) > 0.6;
+    const slow = @abs(v.speed) < 0.6 and @abs(v.side) < 0.6;
+
+    v.tilt_time = if (tilted and slow and v.grounded) v.tilt_time + dt else 0;
+
+    if (v.tilt_time > 2) reset(v);
+    v.spin += v.speed * dt / @max(s.wheel, 0.1);
+
+    if (v.racing) rush.after(v, dt);
+}
+
+const Limp = struct { turn: f32 = 0, shimmy: f32 = 0, grip: f32 = 1 };
+
+fn limp(v: Vehicle) Limp {
+    var out: Limp = .{};
+    const two = v.twoWheeled();
+
+    for (0..v.wheelCount()) |w| {
+        const left = v.flat[w];
+
+        if (left <= 0) continue;
+
+        const age = flat_time - left;
+        const k = math.clamp01(age / 0.2) * math.clamp01(left / 0.35);
+        const front = if (two) w == 0 else w < 2;
+        const side: f32 = if (two) 0 else if (w % 2 == 0) -1 else 1;
+        const shake: f32 = if (two) (if (front) 0.17 else 0.11) else if (front) 0.07 else 0.05;
+
+        out.turn += side * k * (if (front) @as(f32, 0.17) else 0.1);
+        out.shimmy += @sin(age * (if (front) @as(f32, 27) else 17) + @as(f32, @floatFromInt(w))) * k * shake;
+        out.grip *= 1 - k * (if (front) @as(f32, 0.14) else 0.26);
+    }
+
+    return out;
+}
+
+const brake_decel: f32 = 15;
+const rear_brake: f32 = 9;
+
+fn bikeLean(v: *Vehicle, input: Input, lat_accel: f32, mu: f32, dt: f32) void {
+    const moving = @abs(v.speed) > 1.5;
+    const rest: f32 = if (v.occupied or v.remote) 0 else stand_lean;
+    const demand = std.math.atan2(lat_accel, gravity);
+    const limit = leanLimit(v.spec(), v.speed);
+
+    if (v.racing and moving) {
+        const sliding = input.brake and v.drift_dir != 0;
+        const want = std.math.atan2(lat_accel, racephys.lean_g) + (if (sliding) std.math.sign(lat_accel) * racephys.bike_drift_lean else 0);
+        const target = std.math.clamp(want, -limit, limit);
+        const w = racephys.lean_hz;
+
+        v.lean_v = std.math.clamp(v.lean_v + (w * w * (target - v.lean) - 2 * w * v.lean_v) * dt, -lean_rate, lean_rate);
+        v.lean += v.lean_v * dt;
+
+        if (@abs(v.lean) > limit) {
+            v.lean = std.math.clamp(v.lean, -limit, limit);
+            v.lean_v = 0;
+        }
+    } else {
+        const target = if (moving) std.math.clamp(demand, -limit, limit) else rest;
+        const rate: f32 = if (!moving) 3 else if (v.racing) 9 else 6;
+        const cap = if (v.racing) lean_rate else roam_lean_rate;
+        const change = (target - v.lean) * @min(1, dt * rate);
+
+        v.lean += std.math.clamp(change, -cap * dt, cap * dt);
+        v.lean_v = 0;
+    }
+
+    const lift_target: f32 = if (v.boosting and v.grounded and v.speed > 2 and v.speed < 22 and input.throttle > 0.5) 0.32 * (1 - v.speed / 22) + 0.06 else 0;
+
+    v.wheelie += (lift_target - v.wheelie) * @min(1, dt * (if (lift_target > v.wheelie) @as(f32, 3) else 5));
+
+    if (!v.grounded) v.wheelie *= 1 - @min(1, dt * 2);
+
+    if (v.racing) {
+        const slide = std.math.atan2(@abs(v.side), @max(@abs(v.speed), 4));
+        const edge = if (mu < 0.9) bike_slide else bike_spin;
+        const loose = math.clamp01((slide - edge) / bike_slide);
+
+        v.slip = if (loose > 0 and @abs(v.speed) > 8 and v.grounded) v.slip + dt * (0.3 + loose) else @max(0, v.slip - dt * 2);
+    } else {
+        const loose = mu < 0.9 and @abs(demand) > 0.68 and @abs(v.speed) > 10;
+
+        v.slip = if (loose) v.slip + dt else @max(0, v.slip - dt * 2);
+    }
+
+    if (v.slip > 0.6 or @abs(v.pitch + v.wheelie) > 0.62) fall(v);
+}
+
+const bike_slide: f32 = 0.3;
+const bike_spin: f32 = 1.0;
+
+pub fn fall(v: *Vehicle) void {
+    if (!v.twoWheeled() or v.down > 0 or v.righting > 0) return;
+
+    v.down = fall_time;
+    v.down_side = if (v.lean > 0.05) 1 else if (v.lean < -0.05) -1 else if (@sin(v.pos.x * 5.3 + v.pos.z * 2.9) > 0) 1 else -1;
+    v.thrown = true;
+    v.boosting = false;
+    v.wheelie = 0;
+    v.slip = 0;
+}
+
+fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
+    if (v.down <= 0) return false;
+
+    v.remember();
+    v.down = @max(0, v.down - dt);
+    v.lean += (v.down_side * 1.4 - v.lean) * @min(1, dt * 7);
+    v.wheelie = 0;
+    v.steer = 0;
+    v.yaw_rate *= 1 - @min(1, dt * 3);
+    v.speed = math.approach(v.speed, 0, 11 * dt);
+    v.side = math.approach(v.side, 0, 11 * dt);
+
+    const travel = v.forward().scale(v.speed * dt).add(v.right().scale(v.side * dt));
+    const next = Vec3{ .x = v.pos.x + travel.x, .y = v.pos.y, .z = v.pos.z + travel.z };
+    const rail_to = terrain.rail(next.x, next.z);
+    const into_rail = rail_to < 0.4 and rail_to < terrain.rail(v.pos.x, v.pos.z);
+
+    if (!into_rail and !hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
+        v.pos.x = next.x;
+        v.pos.z = next.z;
+    } else {
+        v.speed = 0;
+        v.side = 0;
+    }
+
+    const touch = contact(pieces, v.*, v.pos);
+
+    if (v.pos.y > touch.y + 0.05) {
+        v.vy -= gravity * dt;
+        v.pos.y = @max(touch.y, v.pos.y + v.vy * dt);
+    } else {
+        v.pos.y = touch.y;
+        v.vy = 0;
+    }
+
+    v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * 8);
+    v.pitch = v.ground_pitch;
+    v.roll = 0;
+    v.grounded = true;
+
+    if (v.down <= 0) reset(v);
+
+    return true;
+}
+
+fn slideAlong(v: *Vehicle, kept: Vec3, fwd: Vec3, right: Vec3, dt: f32) void {
+    const scrub = 1 - dt * 1.5;
+    const mag = @sqrt(kept.x * kept.x + kept.z * kept.z);
+
+    v.speed = kept.dot(fwd) * scrub;
+    v.side = kept.dot(right) * scrub;
+    v.yaw_rate *= 1 - dt * 6;
+
+    if (mag > 1.5) {
+        const dir = if (kept.dot(fwd) >= 0) kept else kept.scale(-1);
+        const want = std.math.atan2(dir.x, dir.z);
+        const diff = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
+
+        v.yaw += diff * @min(1, dt * 4);
+    }
+}
+
+pub fn hit(v: *Vehicle, speed: f32, side: f32) void {
+    const force = @abs(speed);
+
+    if (force < 2.5) return;
+
+    const k = @min(1, force / 30);
+    const glance = std.math.clamp(side / @max(force, 1) + @sin(v.pos.x * 3.1 + v.pos.z * 1.7) * 0.35, -1, 1);
+    const two = v.twoWheeled();
+
+    v.jolt = -std.math.sign(speed) * k * (if (two) @as(f32, 0.3) else 0.16);
+    v.jolt_roll = if (two) 0 else glance * k * 0.2;
+    v.yaw_kick += glance * k * (if (v.racing) @as(f32, 1.2) else 2.5);
+    v.impact = @max(v.impact, k);
+
+    if (two and force > 13 and !v.rush.immune()) {
+        v.lean += glance * 0.4;
+        fall(v);
+    }
+
+    if (force > 16 and v.grounded) v.vy = 0.6 + k * 1.6;
+}
+
+pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
+    v.pos.y = terrain.height(v.pos.x, v.pos.z);
+
+    const touch = contact(pieces, v.*, v.pos);
+
+    v.pos.y = touch.y;
+    v.ground_pitch = touch.pitch;
+    v.ground_roll = touch.roll;
+    v.pitch = touch.pitch;
+    v.roll = touch.roll;
+    v.body_pitch = 0;
+    v.body_roll = 0;
+    v.body_pitch_v = 0;
+    v.body_roll_v = 0;
+    v.yaw_rate = 0;
+    v.paved = touch.paved;
+    v.grounded = true;
+    v.vy = 0;
+    v.remember();
+    v.lean = if (v.twoWheeled() and !v.occupied) stand_lean else 0;
+    v.wheelie = 0;
+    v.down = 0;
+}
+
+pub fn reset(v: *Vehicle) void {
+    if (v.righting > 0) return;
+
+    v.righting = 0.6;
+    v.speed = 0;
+    v.side = 0;
+    v.yaw_rate = 0;
+    v.vy = 0;
+    v.tilt_time = 0;
+}
+
+fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
+    if (v.righting <= 0) return false;
+
+    v.righting = @max(0, v.righting - dt);
+
+    const k = @min(1, dt * 9);
+
+    v.remember();
+    v.speed = 0;
+    v.side = 0;
+    v.yaw_rate = 0;
+    v.ground_pitch += (0 - v.ground_pitch) * k;
+    v.ground_roll += (0 - v.ground_roll) * k;
+    v.body_pitch = 0;
+    v.body_roll = 0;
+    v.body_pitch_v = 0;
+    v.body_roll_v = 0;
+    v.jolt = 0;
+    v.jolt_roll = 0;
+    v.pitch = v.ground_pitch;
+    v.roll = v.ground_roll;
+    v.lean += (0 - v.lean) * k;
+    v.wheelie = 0;
+    v.down = 0;
+
+    const touch = contact(pieces, v.*, v.pos);
+
+    v.pos.y += (touch.y + 0.6 * (v.righting / 0.6) - v.pos.y) * k;
+
+    if (v.righting <= 0) {
+        v.grounded = false;
+        v.vy = 0;
+    }
+
+    return true;
+}
+
+pub fn spawn(kind: u8, pos: Vec3, yaw: f32) Vehicle {
+    return .{ .kind = kind, .pos = pos, .prev = pos, .yaw = yaw, .hp = specs[kind].hp, .home = pos, .home_yaw = yaw };
+}
+
+pub fn usableBy(pos: Vec3, v: Vehicle) bool {
+    return pos.distance(v.pos) < v.spec().length * 0.5 + 1.8;
+}
+
+pub fn inView(pos: Vec3, yaw: f32, v: Vehicle) bool {
+    const dx = v.pos.x - pos.x;
+    const dz = v.pos.z - pos.z;
+    const d = @sqrt(dx * dx + dz * dz);
+
+    if (d < v.spec().width * 0.5 + 0.6) return true;
+
+    const f = math.flatDir(yaw);
+
+    return (dx * f.x + dz * f.z) / d > 0.5;
+}

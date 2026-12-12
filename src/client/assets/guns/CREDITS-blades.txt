@@ -1,0 +1,6 @@
+Sword models (converted: grip at origin, blade forward, textures 256 px).
+
+Blade_Scimitar.glb   "Scimitar" by yudhamfr, CC BY 4.0
+                     https://sketchfab.com/3d-models/e5708384238340c9a21b21c9de99d3e7
+Blade_Machete.glb    "Classic Machete" by junglebird, CC BY 4.0
+                     https://sketchfab.com/3d-models/175bb0580dee4890800ce56a6c83b831

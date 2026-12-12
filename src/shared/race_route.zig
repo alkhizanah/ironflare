@@ -1,0 +1,386 @@
+const std = @import("std");
+const math = @import("math.zig");
+const terrain = @import("terrain.zig");
+const api = @import("maps/api.zig");
+const registry = @import("maps/registry.zig");
+const highway = @import("maps/racing_route.zig");
+
+const Vec3 = math.Vec3;
+
+pub const max_samples = 4096;
+pub const max_gates = 24;
+
+pub const Sample = struct {
+    pos: Vec3,
+    tangent: Vec3,
+    right: Vec3,
+    left: f32,
+    width_right: f32,
+    distance: f32,
+    curve: f32,
+    wall_left: f32 = 0,
+    wall_right: f32 = 0,
+    reach_left: f32 = 0,
+    reach_right: f32 = 0,
+};
+
+pub const Projection = struct {
+    index: u16,
+    distance: f32,
+    lateral: f32,
+    gap: f32,
+};
+
+pub const Gate = struct {
+    index: u16,
+    pos: Vec3,
+    tangent: Vec3,
+    distance: f32,
+    half_width: f32,
+};
+
+pub const Track = struct {
+    samples: [max_samples]Sample = undefined,
+    count: usize = 0,
+    spacing: f32 = 2,
+    length: f32 = 0,
+    grid: [11]api.GridSlot = undefined,
+    gates: [max_gates]Gate = undefined,
+    gate_count: usize = 0,
+
+    pub fn at(t: *const Track, i: usize) *const Sample {
+        return &t.samples[i % t.count];
+    }
+
+    pub fn wrap(t: *const Track, i: isize) usize {
+        const n: isize = @intCast(t.count);
+
+        return @intCast(@mod(i, n));
+    }
+
+    pub fn indexAt(t: *const Track, distance: f32) usize {
+        const d = @mod(distance, t.length);
+
+        return @min(t.count - 1, @as(usize, @intFromFloat(d / t.spacing)));
+    }
+
+    pub fn point(t: *const Track, distance: f32, lateral: f32) Vec3 {
+        const d = @mod(distance, t.length);
+        const fi = d / t.spacing;
+        const i = @min(t.count - 1, @as(usize, @intFromFloat(fi)));
+        const k = fi - @as(f32, @floatFromInt(i));
+        const a = t.samples[i];
+        const b = t.samples[(i + 1) % t.count];
+        const centre = a.pos.lerp(b.pos, k);
+        const right = a.right.lerp(b.right, k);
+
+        return centre.add(right.scale(lateral));
+    }
+
+    pub fn project(t: *const Track, pos: Vec3, hint: usize, window: usize) Projection {
+        var best: Projection = .{ .index = 0, .distance = 0, .lateral = 0, .gap = std.math.inf(f32) };
+        const start: isize = @as(isize, @intCast(hint)) - @as(isize, @intCast(window));
+        var k: usize = 0;
+
+        while (k <= window * 2) : (k += 1) {
+            consider(t, pos, t.wrap(start + @as(isize, @intCast(k))), &best);
+        }
+
+        return best;
+    }
+
+    pub fn locate(t: *const Track, pos: Vec3) Projection {
+        var best_i: usize = 0;
+        var best_d: f32 = std.math.inf(f32);
+        var i: usize = 0;
+
+        while (i < t.count) : (i += 4) {
+            const d = t.samples[i].pos.sub(pos).flatLength();
+
+            if (d < best_d) {
+                best_d = d;
+                best_i = i;
+            }
+        }
+
+        return t.project(pos, best_i, 6);
+    }
+
+    fn consider(t: *const Track, pos: Vec3, i: usize, best: *Projection) void {
+        const a = t.samples[i];
+        const b = t.samples[(i + 1) % t.count];
+        const seg = b.pos.sub(a.pos);
+        const len2 = seg.x * seg.x + seg.z * seg.z;
+        const rel = pos.sub(a.pos);
+        const k = if (len2 > 1e-4) std.math.clamp((rel.x * seg.x + rel.z * seg.z) / len2, 0, 1) else 0;
+        const on = a.pos.add(seg.scale(k));
+        const off = pos.sub(on);
+        const gap = off.x * off.x + off.z * off.z;
+
+        if (gap >= best.gap) return;
+
+        best.* = .{
+            .index = @intCast(i),
+            .distance = a.distance + t.spacing * k,
+            .lateral = off.dot(a.right),
+            .gap = gap,
+        };
+    }
+
+    pub fn yawAt(t: *const Track, i: usize) f32 {
+        const tan = t.at(i).tangent;
+
+        return std.math.atan2(tan.x, tan.z);
+    }
+};
+
+pub var track: Track = .{};
+
+var highway_samples: [512]api.RouteSample = undefined;
+var highway_route: api.Route = undefined;
+
+pub fn highwayRoute() *const api.Route {
+    const spacing: f32 = 2;
+    const total = highway.length();
+    const n: usize = @intFromFloat(@round(total / spacing));
+    const step = total / @as(f32, @floatFromInt(n));
+    const start = highway.hx - highway.corner;
+
+    for (highway_samples[0..n], 0..) |*s, i| {
+        const p = highway.point(start + step * @as(f32, @floatFromInt(i)));
+
+        s.* = .{ .x = p[0], .z = p[1], .left = 7, .right = 7 };
+    }
+
+    for (&highway_route.grid, 0..) |*slot, i| {
+        const row: f32 = @floatFromInt(i / 2);
+        const side: f32 = if (i % 2 == 0) -3.5 else 3.5;
+
+        slot.* = .{ .x = -8 - row * 7, .z = -highway.hz + side, .yaw = std.math.pi / 2.0 };
+    }
+
+    highway_route.samples = highway_samples[0..n];
+    highway_route.spacing = step;
+    highway_route.gates = &.{};
+
+    return &highway_route;
+}
+
+pub fn current() *const api.Route {
+    if (registry.current()) |d| {
+        if (d.route) |r| return r;
+    }
+
+    return highwayRoute();
+}
+
+pub fn load(route: *const api.Route) void {
+    const t = &track;
+    const n = @min(route.samples.len, max_samples);
+
+    t.count = n;
+    t.spacing = route.spacing;
+    t.length = route.spacing * @as(f32, @floatFromInt(n));
+    t.grid = route.grid;
+
+    for (route.samples[0..n], 0..) |src, i| {
+        t.samples[i] = .{
+            .pos = .{ .x = src.x, .y = terrain.height(src.x, src.z), .z = src.z },
+            .tangent = .{},
+            .right = .{},
+            .left = src.left,
+            .width_right = src.right,
+            .distance = route.spacing * @as(f32, @floatFromInt(i)),
+            .curve = 0,
+        };
+    }
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        const prev = t.samples[(i + n - 1) % n].pos;
+        const next = t.samples[(i + 1) % n].pos;
+        const d = next.sub(prev);
+        const len = @max(@sqrt(d.x * d.x + d.z * d.z), 1e-4);
+
+        s.tangent = .{ .x = d.x / len, .z = d.z / len };
+        s.right = s.tangent.cross(math.up);
+    }
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        const a = t.samples[(i + n - 2) % n].tangent;
+        const b = t.samples[(i + 2) % n].tangent;
+        const turn = std.math.atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z);
+
+        s.curve = turn / (4 * route.spacing);
+    }
+
+    findWalls(t);
+
+    t.gate_count = 0;
+
+    if (route.gates.len > 0) {
+        for (route.gates) |g| {
+            if (g == 0 or g >= n or t.gate_count + 1 >= max_gates) continue;
+
+            addGate(g);
+        }
+    } else {
+        const even: usize = @max(4, @min(max_gates - 1, @as(usize, @intFromFloat(t.length / 60))));
+
+        for (1..even) |k| addGate(@intCast(n * k / even));
+    }
+
+    addGate(0);
+    t.gates[t.gate_count - 1].distance = t.length;
+}
+
+const wall_reach: f32 = 60;
+const wall_probe: f32 = 0.2;
+
+fn wallAlong(s: Sample, sign: f32) f32 {
+    var e: f32 = 0;
+
+    while (e < wall_reach) : (e += wall_probe) {
+        const p = s.pos.add(s.right.scale(sign * e));
+        const sd = terrain.rail(p.x, p.z);
+
+        if (sd <= 0) return e;
+    }
+
+    return 0;
+}
+
+fn findWalls(t: *Track) void {
+    const n = t.count;
+
+    for (t.samples[0..n]) |*s| {
+        s.wall_left = wallAlong(s.*, -1);
+        s.wall_right = wallAlong(s.*, 1);
+    }
+
+    for (0..2) |side| {
+        for (t.samples[0..n], 0..) |*s, i| {
+            const own = if (side == 0) s.wall_left else s.wall_right;
+
+            if (own > 0) continue;
+
+            var k: usize = 1;
+
+            while (k < 30) : (k += 1) {
+                const a = t.samples[(i + k) % n];
+                const b = t.samples[(i + n - k % n) % n];
+                const wa = if (side == 0) a.wall_left else a.wall_right;
+                const wb = if (side == 0) b.wall_left else b.wall_right;
+                const got = @max(wa, wb);
+
+                if (got > 0) {
+                    if (side == 0) s.wall_left = -got else s.wall_right = -got;
+
+                    break;
+                }
+            }
+        }
+
+        for (t.samples[0..n]) |*s| {
+            if (side == 0) s.wall_left = @abs(s.wall_left) else s.wall_right = @abs(s.wall_right);
+        }
+    }
+
+    var raw: [max_samples][2]f32 = undefined;
+
+    for (t.samples[0..n], 0..) |s, i| raw[i] = .{ s.wall_left, s.wall_right };
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        for (0..2) |side| {
+            var window: [wall_window * 2 + 1]f32 = undefined;
+
+            for (&window, 0..) |*w, k| w.* = raw[(i + n + k - wall_window) % n][side];
+
+            std.mem.sort(f32, &window, {}, std.sort.asc(f32));
+
+            const mid = window[wall_window];
+
+            if (side == 0) s.wall_left = @min(s.wall_left, mid) else s.wall_right = @min(s.wall_right, mid);
+        }
+    }
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        var far_left: f32 = 0;
+        var far_right: f32 = 0;
+        var bend_left: f32 = 0;
+        var bend_right: f32 = 0;
+
+        for (0..reach_window * 2 + 1) |k| {
+            const j = (i + n + k - reach_window) % n;
+            const c = t.samples[j].curve;
+
+            far_left = @max(far_left, raw[j][0]);
+            far_right = @max(far_right, raw[j][1]);
+
+            if (k + bend_window >= reach_window and k <= reach_window + bend_window) {
+                bend_left = @max(bend_left, -c);
+                bend_right = @max(bend_right, c);
+            }
+        }
+
+        s.reach_left = far_left;
+        s.reach_right = far_right;
+
+        if (s.wall_left * bend_left > wall_bend) s.wall_left = 0;
+        if (s.wall_right * bend_right > wall_bend) s.wall_right = 0;
+    }
+}
+
+const reach_window = 8;
+const bend_window = 4;
+const wall_bend = 0.7;
+
+pub fn reachAt(t: *const Track, p: Projection) f32 {
+    const s = t.at(p.index);
+
+    return if (p.lateral < 0) s.reach_left else s.reach_right;
+}
+
+const wall_window = 3;
+
+pub fn wallAt(t: *const Track, p: Projection) f32 {
+    const a = t.at(p.index);
+    const b = t.at(p.index + 1);
+    const k = std.math.clamp((p.distance - a.distance) / t.spacing, 0, 1);
+    const wa = if (p.lateral < 0) a.wall_left else a.wall_right;
+    const wb = if (p.lateral < 0) b.wall_left else b.wall_right;
+
+    if (wa <= 0 or wb <= 0) return 0;
+
+    return wa + (wb - wa) * k;
+}
+
+fn addGate(i: u16) void {
+    const t = &track;
+    const s = t.samples[i];
+
+    t.gates[t.gate_count] = .{
+        .index = i,
+        .pos = s.pos,
+        .tangent = s.tangent,
+        .distance = s.distance,
+        .half_width = @max(s.left, s.width_right) + 3,
+    };
+    t.gate_count += 1;
+}
+
+test "highway route loads and projects" {
+    terrain.current = .racing;
+    load(highwayRoute());
+
+    const t = &track;
+
+    try std.testing.expect(t.count > 150);
+    try std.testing.expect(t.gate_count >= 5);
+    try std.testing.expect(@abs(t.length - highway.length()) < 1);
+
+    const p = t.point(40, 0);
+    const pr = t.locate(p.add(t.at(t.indexAt(40)).right.scale(2)));
+
+    try std.testing.expect(@abs(pr.distance - 40) < 1.5);
+    try std.testing.expect(@abs(pr.lateral - 2) < 0.2);
+}

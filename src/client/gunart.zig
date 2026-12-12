@@ -1,0 +1,754 @@
+const std = @import("std");
+
+pub var tick: ?*const fn () void = null;
+pub var optics_loaded = false;
+pub var grenade: [2]?rl.Model = .{ null, null };
+const rl = @import("raylib");
+const mesh = @import("mesh.zig");
+const shared = @import("shared");
+const assets = @import("assets.zig");
+const etc = @import("etc.zig");
+const merge = @import("merge.zig");
+const gunmag = @import("gunmag.zig");
+const vmhands = @import("vmhands.zig");
+
+const weapons = shared.weapons;
+const Vec3 = shared.math.Vec3;
+
+pub fn finishTint(finish: shared.economy.Skin) rl.Color {
+    return .{ .r = finish.tint[0], .g = finish.tint[1], .b = finish.tint[2], .a = 255 };
+}
+
+pub const Part = struct {
+    model: rl.Model,
+    offset: Vec3 = .{},
+};
+
+pub const Art = struct {
+    body: ?rl.Model = null,
+    bare: ?rl.Model = null,
+    lods: [2]?rl.Model = .{ null, null },
+    extra: ?Part = null,
+    top: f32 = 0.03,
+    bottom: f32 = -0.03,
+    blade: bool = false,
+    box: ?rl.BoundingBox = null,
+    optic: ?Mount = null,
+    mag: ?gunmag.Mag = null,
+    bolt: ?gunmag.Mag = null,
+    back: f32 = 0,
+    irons: ?Irons = null,
+    hand: ?Vec3 = null,
+    muzzle: ?Vec3 = null,
+    stock: ?Vec3 = null,
+};
+
+pub const Irons = struct {
+    rear: Vec3,
+    front: Vec3,
+    relief: f32,
+    roll: f32 = 0,
+};
+
+pub const Mount = struct {
+    kind: usize,
+    y: f32,
+    z: f32,
+    scale: f32,
+    eye: f32,
+    risers: [4]f32 = @splat(0),
+};
+
+const OpticInfo = struct {
+    file: []const u8,
+    length: f32,
+    eye: f32,
+};
+
+const optic_info = [_]OpticInfo{
+    .{ .file = "Optic_Dot", .length = 0.026, .eye = 0.034 },
+    .{ .file = "Optic_Holo", .length = 0.06, .eye = 0.0337 },
+    .{ .file = "Optic_Scope2", .length = 0.12, .eye = 0.034 },
+    .{ .file = "Optic_Scope4", .length = 0.18, .eye = 0.036 },
+    .{ .file = "Optic_Scope8", .length = 0.25, .eye = 0.0384 },
+    .{ .file = "Sight_X2", .length = 0.04, .eye = 0.028 },
+    .{ .file = "Sight_X4", .length = 0.046, .eye = 0.041 },
+    .{ .file = "Sight_X8", .length = 0.056, .eye = 0.054 },
+};
+
+pub var optic_models: [optic_info.len]?rl.Model = @splat(null);
+pub var optic_open: [optic_info.len]?rl.Model = @splat(null);
+pub var optic_bare: [optic_info.len]?rl.Model = @splat(null);
+pub var optic_lods: [optic_info.len][2]?rl.Model = @splat(.{ null, null });
+
+pub var full_pixels: f32 = 32;
+pub var optic_pixels: f32 = 16;
+pub var near_pixels: f32 = 150;
+pub var middle_pixels: f32 = 56;
+var open_meshes: [optic_info.len][48]rl.Mesh = undefined;
+var open_mats: [optic_info.len][48]c_int = undefined;
+
+fn lensFree(i: usize, m: rl.Model) rl.Model {
+    var out = m;
+    var n: usize = 0;
+
+    for (0..@intCast(m.meshCount)) |k| {
+        const mi: usize = @intCast(m.meshMaterial[k]);
+        const c = m.materials[mi].maps[0].color;
+        const lens = @as(i32, c.b) > @as(i32, c.r) + 40 and @as(i32, c.g) > @as(i32, c.r) + 30;
+
+        if (lens or n >= 48) continue;
+
+        open_meshes[i][n] = m.meshes[k];
+        open_mats[i][n] = m.meshMaterial[k];
+        n += 1;
+    }
+
+    out.meshes = &open_meshes[i];
+    out.meshMaterial = &open_mats[i];
+    out.meshCount = @intCast(n);
+
+    return out;
+}
+
+const reliefs = [_]f32{ 0.15, 0.16, 0.11, 0.095, 0.085, 0.12, 0.11, 0.1 };
+const lenses = [_]f32{ 0.127, 0.176, 0.262, 0.09 };
+const first_sight = 5;
+
+pub fn aimed(o: Mount, zoom: f32, magnified: bool) Mount {
+    const step: usize = if (!magnified) 3 else if (zoom < 3) 0 else if (zoom < 5) 1 else 2;
+    const y = o.y + o.risers[step];
+    const kind = if (magnified) first_sight + step else o.kind;
+
+    return .{ .kind = kind, .y = y, .z = o.z, .scale = o.scale, .eye = y + optic_info[kind].eye * o.scale };
+}
+
+fn riser(body: rl.Model, o: Mount, step: usize) f32 {
+    const kind = if (step == 3) o.kind else first_sight + step;
+    const eye = o.y + optic_info[kind].eye * o.scale;
+    const near = (reliefs[kind] + optic_info[kind].length / 2) * o.scale;
+    var lift: f32 = 0;
+
+    for (body.meshes[0..@intCast(body.meshCount)]) |m| {
+        if (m.vertices == null) continue;
+
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            const d = near + o.z - v[i + 2];
+
+            if (d < 0.03) continue;
+
+            const open = lenses[step] * d;
+
+            if (@abs(v[i]) > open * 0.7) continue;
+
+            lift = @max(lift, v[i + 1] + open * 0.45 - eye);
+        }
+    }
+
+    return @min(lift, 0.075);
+}
+
+pub fn eyepiece(o: Mount) f32 {
+    return o.z + optic_info[o.kind].length * o.scale / 2;
+}
+
+pub fn relief(o: Mount) f32 {
+    return reliefs[o.kind] * o.scale;
+}
+
+pub const none: usize = 255;
+
+fn opticKind(o: weapons.Optic) usize {
+    return switch (o) {
+        .iron, .dot => 0,
+        .holo => 1,
+        .scope2 => 2,
+        .scope4 => 3,
+        .scope8, .scope12 => 4,
+    };
+}
+
+fn fitOptic(body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, rail_at: ?f32) ?Mount {
+    const slices = 32;
+    const len = box.max.z - box.min.z;
+
+    if (len < 0.05) return null;
+
+    var tops: [slices]f32 = @splat(-1e9);
+
+    for (body.meshes[0..@intCast(body.meshCount)]) |m| {
+        if (m.vertices == null) return null;
+
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            if (@abs(v[i]) > 0.012) continue;
+
+            const t = (v[i + 2] - box.min.z) / len;
+            const k: usize = @intFromFloat(std.math.clamp(t * slices, 0, slices - 1));
+
+            tops[k] = @max(tops[k], v[i + 1]);
+        }
+    }
+
+    const pistol = spec.class == .pistol;
+    const lo: usize = if (pistol) slices * 3 / 10 else slices * 35 / 100;
+    const hi: usize = if (pistol) slices * 9 / 10 else slices * 8 / 10;
+    var sorted: [slices]f32 = undefined;
+    var n: usize = 0;
+    var peak: f32 = -1e9;
+
+    for (tops[lo..hi]) |t| {
+        if (t < -1e8) continue;
+
+        sorted[n] = t;
+        n += 1;
+    }
+
+    for (tops[lo .. slices * 19 / 20]) |t| peak = @max(peak, t);
+
+    if (n < 3) return null;
+
+    std.mem.sort(f32, sorted[0..n], {}, std.sort.asc(f32));
+
+    const rail = sorted[n * 3 / 10];
+    _ = &peak;
+
+    const kind = opticKind(spec.look.optic);
+    const info = optic_info[kind];
+    const scale: f32 = if (pistol) 0.6 else std.math.clamp(len / 0.72, 0.55, 1.15);
+    const half = info.length * scale / 2;
+    var best: usize = lo;
+    var run: usize = 0;
+    var best_run: usize = 0;
+
+    for (lo..hi) |k| {
+        if (tops[k] < rail + 0.008 and tops[k] > -1e8) {
+            run += 1;
+
+            if (run > best_run) {
+                best_run = run;
+                best = k;
+            }
+        } else run = 0;
+    }
+
+    const mid_slice = @as(f32, @floatFromInt(best)) + 0.5 - @as(f32, @floatFromInt(best_run)) / 2;
+    var z = if (rail_at) |t| box.min.z + t * len else box.min.z + mid_slice / slices * len;
+
+    z = std.math.clamp(z, box.min.z + half + len * 0.15, box.max.z - half);
+
+    var base: f32 = rail;
+
+    for (0..slices) |k| {
+        const zc = box.min.z + (@as(f32, @floatFromInt(k)) + 0.5) / slices * len;
+
+        if (@abs(zc - z) < half and tops[k] > -1e8) base = @max(base, tops[k]);
+    }
+
+    return .{ .kind = kind, .y = base - 0.002, .z = z, .scale = scale, .eye = base - 0.002 + info.eye * scale };
+}
+
+fn endOf(body: rl.Model, box: rl.BoundingBox, rear: bool) ?Vec3 {
+    const slice = @max(0.012, (box.max.z - box.min.z) * 0.025);
+    const depth = if (rear) box.max.z else box.min.z;
+    var lo: Vec3 = .{ .x = 1e9, .y = 1e9 };
+    var hi: Vec3 = .{ .x = -1e9, .y = -1e9 };
+
+    for (body.meshes[0..@intCast(body.meshCount)]) |m| {
+        if (m.vertices == null) return null;
+
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            if (@abs(v[i + 2] - depth) > slice) continue;
+
+            lo = .{ .x = @min(lo.x, v[i]), .y = @min(lo.y, v[i + 1]) };
+            hi = .{ .x = @max(hi.x, v[i]), .y = @max(hi.y, v[i + 1]) };
+        }
+    }
+
+    if (hi.x < lo.x) return null;
+
+    return .{ .x = (lo.x + hi.x) * 0.5, .y = lo.y + (hi.y - lo.y) * (if (rear) @as(f32, 0.64) else 0.5), .z = depth };
+}
+
+fn fallbackOptic(box: rl.BoundingBox, spec: weapons.Spec) Mount {
+    const len = box.max.z - box.min.z;
+    const kind = opticKind(spec.look.optic);
+    const scale: f32 = std.math.clamp(len / 0.72, 0.55, 1.15);
+    const y = box.max.y - (box.max.y - box.min.y) * 0.08;
+
+    return .{ .kind = kind, .y = y, .z = box.min.z + len * 0.55, .scale = scale, .eye = y + optic_info[kind].eye * scale };
+}
+
+const Plan = struct {
+    weapon: []const u8,
+    file: []const u8,
+    extra: ?[]const u8 = null,
+    flip: bool = false,
+    rail: ?f32 = null,
+    axis: ?f32 = null,
+    length: ?f32 = null,
+    lift: f32 = 0,
+    ahead: f32 = 0,
+    sight: ?[2]f32 = null,
+    back: f32 = 0,
+    irons: ?Irons = null,
+    hand: ?Vec3 = null,
+};
+
+const plans = [_]Plan{
+    .{ .weapon = "Nine", .file = "Mid_Nine", .sight = .{ 0.0675, -0.045 } },
+    .{ .weapon = "Hand Cannon", .file = "Mid_HandCannon", .sight = .{ 0.061, -0.048 } },
+    .{ .weapon = "Buzz", .file = "Mid_Buzz", .sight = .{ 0.092, -0.34 } },
+    .{ .weapon = "Hornet", .file = "Mid_Hornet", .length = 0.5, .sight = .{ 0.095, -0.19 }, .back = 0.3 },
+    .{ .weapon = "Whip", .file = "Mid_Whip" },
+    .{ .weapon = "Liner", .file = "Mid_Liner" },
+    .{ .weapon = "Brick", .file = "Mid_Brick", .irons = .{ .rear = .{ .x = -0.0077, .y = 0.1355, .z = -0.47 }, .front = .{ .x = -0.0111, .y = 0.14025, .z = -0.855 }, .relief = 0.3 } },
+    .{ .weapon = "Tri-Shot", .file = "Mid_TriShot" },
+    .{ .weapon = "Scout Carbine", .file = "Mid_ScoutCarbine" },
+    .{ .weapon = "Bruiser", .file = "Mid_Bruiser" },
+    .{ .weapon = "Marksman", .file = "Mid_Marksman", .sight = .{ 0.041, -0.3 } },
+    .{ .weapon = "Tapper", .file = "Mid_Tapper", .sight = .{ 0.091, -0.33 } },
+    .{ .weapon = "Hunter", .file = "Mid_Hunter" },
+    .{ .weapon = "Longshot", .file = "Mid_Longshot", .sight = .{ 0.099, -0.4 } },
+    .{ .weapon = "Scatter", .file = "Mid_Scatter", .sight = .{ 0.075, -0.36 } },
+    .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll", .sight = .{ 0.127, -0.45 } },
+    .{ .weapon = "Chatter", .file = "Mid_Chatter" },
+    .{ .weapon = "Anchor", .file = "Mid_Anchor" },
+    .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22 },
+    .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
+    .{ .weapon = "Edge", .file = "Bayonet" },
+    .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
+    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.24 } },
+    .{ .weapon = "Relic", .file = "Mid_Sturm", .irons = .{ .rear = .{ .x = -0.007, .y = 0.1567, .z = -0.465 }, .front = .{ .x = 0.0058, .y = 0.1567, .z = -0.855 }, .relief = 0.23, .roll = 0.099 } },
+    .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
+    .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
+    .{ .weapon = "Breacher", .file = "Mid_Breacher", .sight = .{ 0.08, -0.4 } },
+    .{ .weapon = "Static", .file = "Mid_Static", .length = 0.5, .sight = .{ 0.1245, -0.07 }, .hand = .{ .y = -0.04, .z = -0.19 } },
+};
+
+const blades = [_]Plan{
+    .{ .weapon = "Scimitar", .file = "Blade_Scimitar" },
+    .{ .weapon = "Machete", .file = "Blade_Machete" },
+};
+
+fn targetLength(class: weapons.Class) f32 {
+    return switch (class) {
+        .pistol => 0.24,
+        .smg => 0.68,
+        .rifle => 1.04,
+        .dmr => 1.12,
+        .sniper => 1.3,
+        .shotgun => 1.1,
+        .lmg => 1.15,
+        .melee => 0.3,
+        else => 1.15,
+    };
+}
+
+fn toDisplay(c: u8) u8 {
+    const linear = @as(f32, @floatFromInt(c)) / 255;
+    const gamma = std.math.pow(f32, linear, 1.0 / 2.2);
+
+    return @intFromFloat(@min(255, gamma * 255 * 1.1));
+}
+
+const Fit = struct {
+    center: Vec3,
+    sign: f32,
+    scale: f32,
+    shift: f32,
+    top: f32,
+    bottom: f32,
+};
+
+fn normalize(model: *rl.Model, length: f32, forward_shift: f32) Fit {
+    return normalizeEx(model, length, forward_shift, true, null);
+}
+
+fn normalizeEx(model: *rl.Model, length: f32, forward_shift: f32, regamma: bool, force_sign: ?f32) Fit {
+    const fit = measure(model.*, length, forward_shift, force_sign);
+
+    place(model.*, fit);
+
+    if (regamma) {
+        for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
+            const c = mat.maps[0].color;
+
+            mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
+        }
+    }
+
+    return fit;
+}
+
+fn measure(model: rl.Model, length: f32, forward_shift: f32, force_sign: ?f32) Fit {
+    var min: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 };
+    var max: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 };
+    const meshes = model.meshes[0..@intCast(model.meshCount)];
+
+    for (meshes) |m| {
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            min = .{ .x = @min(min.x, v[i]), .y = @min(min.y, v[i + 1]), .z = @min(min.z, v[i + 2]) };
+            max = .{ .x = @max(max.x, v[i]), .y = @max(max.y, v[i + 1]), .z = @max(max.z, v[i + 2]) };
+        }
+    }
+
+    const span = max.x - min.x;
+    const slice = span * 0.12;
+    var lo_min: f32 = 1e9;
+    var lo_max: f32 = -1e9;
+    var hi_min: f32 = 1e9;
+    var hi_max: f32 = -1e9;
+
+    for (meshes) |m| {
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            if (v[i] < min.x + slice) {
+                lo_min = @min(lo_min, v[i + 1]);
+                lo_max = @max(lo_max, v[i + 1]);
+            }
+
+            if (v[i] > max.x - slice) {
+                hi_min = @min(hi_min, v[i + 1]);
+                hi_max = @max(hi_max, v[i + 1]);
+            }
+        }
+    }
+
+    const muzzle_high = (hi_max - hi_min) < (lo_max - lo_min);
+    const sign: f32 = force_sign orelse if (muzzle_high) 1 else -1;
+    const center = min.add(max).scale(0.5);
+    const s = length / @max(span, 1e-4);
+
+    return .{ .center = center, .sign = sign, .scale = s, .shift = forward_shift, .top = (max.y - center.y) * s, .bottom = (min.y - center.y) * s };
+}
+
+fn place(model: rl.Model, fit: Fit) void {
+    const center = fit.center;
+    const sign = fit.sign;
+    const s = fit.scale;
+    const forward_shift = fit.shift;
+
+    for (model.meshes[0..@intCast(model.meshCount)]) |*m| {
+        const count: usize = @intCast(m.vertexCount);
+        const v = m.vertices[0 .. count * 3];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            const dx = v[i] - center.x;
+            const dy = v[i + 1] - center.y;
+            const dz = v[i + 2] - center.z;
+
+            v[i] = dz * sign * s;
+            v[i + 1] = dy * s;
+            v[i + 2] = -dx * sign * s - forward_shift;
+        }
+
+        rl.UpdateMeshBuffer(m.*, 0, m.vertices, @intCast(count * 3 * @sizeOf(f32)), 0);
+
+        if (m.normals != null) {
+            const n = m.normals[0 .. count * 3];
+            var j: usize = 0;
+
+            while (j < n.len) : (j += 3) {
+                const nx = n[j];
+                const nz = n[j + 2];
+
+                n[j] = nz * sign;
+                n[j + 2] = -nx * sign;
+            }
+
+            rl.UpdateMeshBuffer(m.*, 2, m.normals, @intCast(count * 3 * @sizeOf(f32)), 0);
+        }
+    }
+}
+
+fn load(dir: []const u8, file: []const u8) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return null;
+    const model = rl.LoadModel(path.ptr);
+
+    if (model.meshCount == 0) return null;
+
+    etc.apply(model, path);
+
+    return model;
+}
+
+fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+
+    if (model.meshCount == 0) return null;
+
+    etc.apply(model, path);
+
+    return model;
+}
+
+fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
+    var lods: [2]?rl.Model = .{ null, null };
+
+    for (&lods, 1..) |*lod, k| {
+        var buf: [256]u8 = undefined;
+        const name = std.fmt.bufPrint(&buf, "{s}.lod{d}", .{ file, k }) catch continue;
+        const model = loadGlb(dir, name) orelse continue;
+
+        if (fit) |f| place(model, f);
+
+        mesh.dropCpu(model);
+        lod.* = model;
+    }
+
+    return lods;
+}
+
+fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.near.glb", .{ dir, file }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+
+    if (model.meshCount == 0) return null;
+
+    if (model.materialCount != body.materialCount) {
+        rl.UnloadModel(model);
+
+        return null;
+    }
+
+    for (1..@intCast(model.materialCount)) |j| model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture = body.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+    place(model, fit);
+    mesh.smoothModel(model, 38);
+
+    return model;
+}
+
+fn addBare(art: *Art, dir: []const u8, file: []const u8, fit: ?Fit) void {
+    const body = art.body orelse return;
+    var buf: [512]u8 = undefined;
+    const stem = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, file }) catch return;
+
+    mesh.smoothModel(body, 38);
+
+    const near = if (fit) |f| loadNear(body, dir, file, f) else null;
+    const bare = merge.one(near orelse body, stem);
+
+    art.bare = bare;
+
+    if (near) |model| {
+        if (bare.meshes != model.meshes) rl.UnloadModel(model);
+    }
+}
+
+pub fn loadAll(dir: []const u8) [weapons.count]Art {
+    var arts: [weapons.count]Art = @splat(.{});
+
+    vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
+
+    for (plans) |plan| {
+        if (tick) |t| t();
+
+        loadPlan(dir, &arts, plan);
+    }
+
+    for (blades) |plan| loadBlade(dir, &arts, plan);
+
+    loadOptics(dir);
+
+    for (0..weapons.count) |wi| finishArt(&arts, wi);
+
+    return arts;
+}
+
+pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void {
+    if (arts[index].body != null) return;
+
+    vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
+
+    for (plans) |plan| {
+        if (indexOf(plan.weapon) == index) loadPlan(dir, arts, plan);
+    }
+
+    for (blades) |plan| {
+        if (indexOf(plan.weapon) == index) loadBlade(dir, arts, plan);
+    }
+
+    finishArt(arts, index);
+}
+
+pub fn loadOptics(dir: []const u8) void {
+    if (optics_loaded) return;
+
+    optics_loaded = true;
+    grenade = .{ load(dir, "Grenade"), loadGlb(dir, "Grenade.lod1") };
+
+    for (grenade) |model| if (model) |m| mesh.dropCpu(m);
+
+    for (optic_info, 0..) |info, i| {
+        if (load(dir, info.file)) |m| {
+            const bare = merge.one(m, "");
+
+            mesh.dropCpu(m);
+            mesh.dropCpu(bare);
+            optic_models[i] = m;
+            optic_open[i] = lensFree(i, m);
+            optic_bare[i] = bare;
+            optic_lods[i] = loadLods(dir, info.file, null);
+        }
+    }
+}
+
+fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
+    const index = indexOf(plan.weapon) orelse return;
+    const spec = weapons.specs[index];
+    var model = load(dir, plan.file) orelse return;
+
+    const length = plan.length orelse targetLength(spec.class);
+    const mid = std.mem.startsWith(u8, plan.file, "Mid_");
+    const shape = if (mid) midFit(model, length, plan) else normalize(&model, length * 0.85, length * 0.42);
+
+    arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
+    arts[index].back = plan.back;
+    arts[index].irons = plan.irons;
+    arts[index].hand = plan.hand;
+    arts[index].mag = gunmag.split(model, dir, plan.file, index);
+
+    if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, dir, plan.file, index);
+
+    addBare(&arts[index], dir, plan.file, if (mid) shape else null);
+
+    const extra_file = plan.extra orelse return;
+    var extra = load(dir, extra_file) orelse return;
+    const is_bipod = std.mem.eql(u8, extra_file, "Bipod");
+    const extra_len: f32 = if (is_bipod) 0.16 else length * 0.32;
+
+    _ = normalize(&extra, extra_len, 0);
+
+    arts[index].extra = .{
+        .model = extra,
+        .offset = if (is_bipod) .{ .y = shape.bottom * 0.4, .z = -length * 0.38 } else .{ .y = shape.top + 0.02, .z = -length * 0.08 },
+    };
+}
+
+fn loadBlade(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
+    const index = indexOf(plan.weapon) orelse return;
+
+    if (loadGlb(dir, plan.file)) |model| {
+        arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+        addBare(&arts[index], dir, plan.file, null);
+
+        return;
+    }
+
+    const model = load(dir, plan.file) orelse return;
+
+    for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
+        const c = mat.maps[0].color;
+
+        mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
+    }
+
+    arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+    addBare(&arts[index], dir, plan.file, null);
+}
+
+fn finishArt(arts: *[weapons.count]Art, wi: usize) void {
+    const art = &arts[wi];
+
+    if (art.body) |body| {
+        art.box = rl.GetModelBoundingBox(body);
+
+        const spec = weapons.specs[wi];
+        const skip = art.blade or spec.class == .melee;
+
+        if (!skip and !spec.look.irons and art.box != null) art.optic = fitOptic(body, art.box.?, spec, railOf(spec.name)) orelse fallbackOptic(art.box.?, spec);
+
+        if (!skip and art.box != null) vmhands.measure(wi, body, art.box.?, spec, art.mag);
+
+        if (!skip and art.box != null) {
+            art.muzzle = endOf(body, art.box.?, false);
+            switch (spec.class) {
+                .smg, .rifle, .dmr, .sniper, .shotgun, .lmg => art.stock = endOf(body, art.box.?, true),
+                else => {},
+            }
+        }
+
+        if (art.optic) |*o| {
+            if (sightOf(spec.name)) |at| seat(o, at);
+
+            for (&o.risers, 0..) |*lift, step| lift.* = riser(body, o.*, step);
+        }
+
+        mesh.dropCpu(body);
+
+        if (art.bare) |bare| mesh.dropCpu(bare);
+    }
+
+    if (art.extra) |extra| mesh.dropCpu(extra.model);
+}
+
+fn midFit(model: rl.Model, length: f32, plan: Plan) Fit {
+    var fit = measure(model, length * 0.85, length * 0.42, if (plan.flip) -1 else 1);
+
+    if (plan.axis) |z| fit.center.z = z;
+
+    fit.center.y -= plan.lift / fit.scale;
+    fit.shift += plan.ahead;
+    fit.top += plan.lift;
+    fit.bottom += plan.lift;
+
+    place(model, fit);
+
+    return fit;
+}
+
+fn seat(o: *Mount, at: [2]f32) void {
+    o.eye = at[0] + o.eye - o.y;
+    o.y = at[0];
+    o.z = at[1];
+}
+
+fn sightOf(name: []const u8) ?[2]f32 {
+    for (plans) |plan| {
+        if (std.mem.eql(u8, plan.weapon, name)) return plan.sight;
+    }
+
+    return null;
+}
+
+fn railOf(name: []const u8) ?f32 {
+    for (plans) |plan| {
+        if (std.mem.eql(u8, plan.weapon, name)) return plan.rail;
+    }
+
+    return null;
+}
+
+fn indexOf(name: []const u8) ?usize {
+    for (weapons.specs, 0..) |s, i| {
+        if (std.mem.eql(u8, s.name, name)) return i;
+    }
+
+    return null;
+}

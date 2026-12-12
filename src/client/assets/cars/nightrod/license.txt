@@ -1,0 +1,11 @@
+Model Information:
+* title:	night rod
+* source:	https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204
+* author:	e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "night rod" (https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204) by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

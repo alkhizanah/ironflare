@@ -1,0 +1,58 @@
+{
+ "high_agree": 0.95,
+ "high_full": 0.995,
+ "paint_gain": 1.0,
+ "paint_ao": 0.45,
+ "paint_rough": 0.08,
+ "paint_metal": 0.2,
+ "tow": 0.008,
+ "twill": 0.0,
+ "carbon_gain": 1.0,
+ "carbon_rough": 0.06,
+ "src_rough": 0.55,
+ "glass": [
+  0.006,
+  0.006,
+  0.007
+ ],
+ "glass_rough": 0.012,
+ "head_pct": 97,
+ "head_gain": 0.8,
+ "head_cap": 1.0,
+ "head_desat": 0.5,
+ "lamp_void": [
+  0.03,
+  0.03,
+  0.032
+ ],
+ "rim_gain": 1.2,
+ "rim_rough": 0.22,
+ "rim_metal": 0.55,
+ "tyre_gain": 1.0,
+ "calm": 1.6,
+ "twill_metal": 0.0,
+ "paint_srgb": [
+  30,
+  140,
+  220
+ ],
+ "accent_srgb": [
+  58,
+  63,
+  78
+ ],
+ "carbon_srgb": [
+  22,
+  24,
+  28
+ ],
+ "accent_rough": 0.058,
+ "accent_metal": 0.7,
+ "chrome_rough": 0.15,
+ "chrome_metal": 0.85,
+ "chrome_gain": 1.0,
+ "tone_cap": 1.8,
+ "scoop_gain": 0.3,
+ "carbon_metal": 0.08,
+ "dark_occ": 0.84
+}

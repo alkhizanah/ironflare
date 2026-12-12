@@ -1,0 +1,7 @@
+Racing physics ideas
+
+Bike lean spring and lean-limited turning follow the approach of
+JoltPhysics MotorcycleController. Copyright 2021 Jorrit Rouwe. MIT License.
+
+Slip-angle grip shape follows the JoltPhysics WheeledVehicleController tyre curve.
+The landing regrip window follows SergeyMakeev ArcadeCarPhysics. Copyright (c) 2018 Sergey Makeev. MIT License.

@@ -1,0 +1,62 @@
+{
+ "ground_y": 950,
+ "height_px": 900,
+ "views": {
+  "front": {
+   "source_scale": 0.5960264900662252,
+   "width_px": 424,
+   "ox": -5,
+   "oy": 43,
+   "down": 2,
+   "box": [
+    0,
+    0,
+    1024,
+    1536
+   ],
+   "file": "~/.cache/df-patches/operator/refsrc/01_Front.png"
+  },
+  "back": {
+   "source_scale": 0.6024096385542169,
+   "width_px": 412,
+   "ox": -8,
+   "oy": 42,
+   "down": 2,
+   "box": [
+    0,
+    0,
+    1024,
+    1536
+   ],
+   "file": "~/.cache/df-patches/operator/refsrc/02_Back.png"
+  },
+  "left": {
+   "source_scale": 0.6048387096774194,
+   "width_px": 214,
+   "ox": 5,
+   "oy": 40,
+   "down": 2,
+   "box": [
+    0,
+    0,
+    1024,
+    1536
+   ],
+   "file": "~/.cache/df-patches/operator/refsrc/03_Side_Profile.png"
+  },
+  "right": {
+   "source_scale": 0.6048387096774194,
+   "width_px": 198,
+   "ox": 81,
+   "oy": 43,
+   "down": 2,
+   "box": [
+    0,
+    0,
+    768,
+    1536
+   ],
+   "file": "~/.cache/df-patches/operator/refsrc/04_Alternate_Side_Profile.png"
+  }
+ }
+}

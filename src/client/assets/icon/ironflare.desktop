@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ironflare
+Comment=Drone and supercar FPS
+Exec=ironflare
+Icon=ironflare
+Terminal=false
+Categories=Game;ActionGame;

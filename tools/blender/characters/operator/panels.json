@@ -1,0 +1,37 @@
+{
+ "threshold": 14,
+ "close": 5,
+ "hole": 2500,
+ "keep_frac": 0.02,
+ "floor_threshold": 7,
+ "toe": 91,
+ "out_height": 900,
+ "out_width": 600,
+ "pad": 50,
+ "views": {
+  "front": {
+   "file": "~/.cache/df-patches/operator/refsrc/01_Front.png",
+   "down": 2,
+   "ground": 1521,
+   "floor_top": 1522
+  },
+  "back": {
+   "file": "~/.cache/df-patches/operator/refsrc/02_Back.png",
+   "down": 2,
+   "ground": 1508,
+   "floor_top": 1509
+  },
+  "left": {
+   "file": "~/.cache/df-patches/operator/refsrc/03_Side_Profile.png",
+   "down": 2,
+   "ground": 1503,
+   "floor_top": 1486
+  },
+  "right": {
+   "file": "~/.cache/df-patches/operator/refsrc/04_Alternate_Side_Profile.png",
+   "down": 2,
+   "ground": 1500,
+   "floor_top": 1501
+  }
+ }
+}

@@ -1,0 +1,1954 @@
+const std = @import("std");
+const rl = @import("raylib");
+const shared = @import("shared");
+const gfx = @import("gfx.zig");
+const vehicleart = @import("vehicleart.zig");
+const ride = @import("ride.zig");
+const brawlart = @import("brawlart.zig");
+const brawlpose = @import("brawlpose.zig");
+const pvs = @import("pvs.zig");
+const occlude = @import("occlude.zig");
+const mesh = @import("mesh.zig");
+const game_mod = @import("game.zig");
+const render = @import("render.zig");
+const models_mod = @import("models.zig");
+const gunart = @import("gunart.zig");
+const jobs = @import("jobs.zig");
+const gait = @import("gait.zig");
+const assets = @import("assets.zig");
+const etc = @import("etc.zig");
+const settings = @import("settings.zig");
+const mips = @import("mips.zig");
+const fx = @import("fx.zig");
+const feel = @import("feel.zig");
+
+const Vec3 = shared.math.Vec3;
+const Basis = mesh.Basis;
+const movement = shared.movement;
+
+pub const Clip = enum(u8) {
+    idle,
+    run,
+    aim,
+    shoot,
+    reload,
+    death,
+    drive,
+    walk,
+    sprint,
+    jump_start,
+    jump_loop,
+    jump_land,
+
+    fn single(c: Clip) bool {
+        return c == .death or c == .shoot or c == .jump_start or c == .jump_land;
+    }
+};
+
+const clip_names = [_][]const u8{ "Pistol_Idle_Loop", "Jog_Fwd_Loop", "Pistol_Aim_Neutral", "Pistol_Shoot", "Pistol_Reload", "Death01", "Driving_Loop", "Walk_Loop", "Sprint_Loop", "Jump_Start", "Jump_Loop", "Jump_Land" };
+const fps: f32 = 60;
+pub const scale: f32 = 0.95;
+
+pub const looks: [settings.character_count][]const u8 = .{ "swat", "hazmat", "storm", "helm", "crimson_ronin", "diver", "ember_nomad", "ironclad", "neon_gunslinger", "neon_revenant", "signal", "vanguard" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Hazmat", "Storm", "Helm", "Crimson Ronin", "Diver", "Ember Nomad", "Ironclad", "Neon Gunslinger", "Neon Revenant", "Signal", "Vanguard" };
+pub const auto_look: u8 = 255;
+
+const bot_colors = [_]u16{ 0x000, 0x112, 0x043, 0x011 };
+
+pub var near_pixels: f32 = 240;
+pub var mid_pixels: f32 = 120;
+pub var far_pixels: f32 = 56;
+pub var card_pixels: f32 = 24;
+pub var near_cap: usize = 4;
+pub var hysteresis: f32 = 0.15;
+pub var old_soldiers = false;
+pub var test_colors: u16 = 0;
+pub var show_clip: ?Clip = null;
+pub var show_time: f32 = 0;
+
+pub const Swatch = struct {
+    name: [:0]const u8,
+    rgb: [3]f32,
+};
+
+pub const swatches = [_]Swatch{
+    .{ .name = "Black", .rgb = .{ 0.09, 0.09, 0.1 } },
+    .{ .name = "Navy", .rgb = .{ 0.15, 0.2, 0.31 } },
+    .{ .name = "Olive", .rgb = .{ 0.36, 0.37, 0.22 } },
+    .{ .name = "Ranger green", .rgb = .{ 0.25, 0.29, 0.21 } },
+    .{ .name = "Coyote", .rgb = .{ 0.52, 0.42, 0.29 } },
+    .{ .name = "Khaki", .rgb = .{ 0.7, 0.63, 0.47 } },
+    .{ .name = "Urban grey", .rgb = .{ 0.43, 0.45, 0.47 } },
+    .{ .name = "Snow white", .rgb = .{ 0.85, 0.86, 0.87 } },
+    .{ .name = "Signal red", .rgb = .{ 0.58, 0.14, 0.11 } },
+    .{ .name = "Royal blue", .rgb = .{ 0.13, 0.3, 0.64 } },
+};
+
+pub const part_names = [_][:0]const u8{ "Uniform", "Gear", "Gloves and boots" };
+
+pub fn swatchOf(colors: u16, p: usize) u8 {
+    return @intCast((colors >> @intCast(p * 4)) & 15);
+}
+
+pub fn withSwatch(colors: u16, p: usize, swatch: u8) u16 {
+    const shift: u4 = @intCast(p * 4);
+
+    return (colors & ~(@as(u16, 15) << shift)) | (@as(u16, swatch) << shift);
+}
+
+pub fn tints(colors: u16) [3][4]f32 {
+    var out: [3][4]f32 = @splat(.{ 0, 0, 0, -1 });
+
+    for (&out, 0..) |*t, p| {
+        const k = swatchOf(colors, p);
+
+        if (k == 0 or k > swatches.len) continue;
+
+        const c = swatches[k - 1].rgb;
+
+        // Reserve diffuse highlight headroom for bright dyes. Negative alpha selects the authored colour.
+        const peak = @max(c[0], c[1], c[2]);
+        const shoulder = std.math.clamp((peak - 0.55) * 1.9, 0, 0.72);
+        t.* = .{ c[0], c[1], c[2], shoulder };
+    }
+
+    return out;
+}
+
+pub const Look = struct {
+    lods: [4]rl.Model = undefined,
+    count: usize = 0,
+    card: ?Card = null,
+    mask: ?rl.Texture2D = null,
+    mean: [3]f32 = .{ 0.5, 0.5, 0.5 },
+    ok: bool = false,
+
+    fn slot(l: Look, level: usize) usize {
+        if (l.count >= 4) return @min(level, 3);
+
+        return switch (level) {
+            0 => 0,
+            1, 2 => 1,
+            else => 2,
+        };
+    }
+};
+
+const card_frames = 8;
+
+pub const Card = struct {
+    quads: [card_frames]rl.Mesh,
+    material: rl.Material,
+    mask: ?rl.Texture2D,
+    mean: [3]f32,
+};
+
+pub const Track = struct {
+    clip: Clip = .idle,
+    time: f32 = 0,
+    prev: Clip = .idle,
+    prev_time: f32 = 0,
+    blend: f32 = 1,
+    level: u8 = 255,
+};
+
+pub const Bones = struct {
+    head: usize = 0,
+    chest: usize = 0,
+    hand: usize = 0,
+};
+
+pub const Rig = struct {
+    model: rl.Model,
+    anims: [*c]rl.ModelAnimation,
+    clips: [clip_names.len]usize,
+    bones: Bones,
+    gaits: [17]gait.Gait = @splat(.{}),
+    gear: bool = false,
+    rider: Track = .{ .clip = .drive, .prev = .drive },
+    spine1: usize = 0,
+    spine2: usize = 0,
+    sit: ride.Skeleton = .{},
+    grips: [2]Vec3 = @splat(.{}),
+    grip_dirs: [2]Vec3 = @splat(.{ .z = 1 }),
+    tier: []u8 = &.{},
+    pose: []rl.Transform = &.{},
+    aim_pose: []rl.Transform = &.{},
+    pose_ptr: [1][*c]rl.Transform = .{null},
+    aim_w: f32 = 0,
+    aim_yaw: f32 = 0,
+    aim_pitch: f32 = 0,
+    looks: [looks.len]Look = @splat(.{}),
+    looks_loaded: u32 = 0,
+    shown: [17]u8 = @splat(255),
+    warmed: bool = false,
+    ok: bool,
+
+    pub fn load(path: [:0]const u8) Rig {
+        return loadOnly(path, null);
+    }
+
+    pub fn loadOnly(path: [:0]const u8, only: ?usize) Rig {
+        var rig: Rig = .{ .model = rl.LoadModel(path.ptr), .anims = null, .clips = @splat(0), .bones = .{}, .ok = false };
+        var count: c_int = 0;
+
+        if (rig.model.meshCount == 0) return rig;
+
+        assets.pace();
+
+        if (assets.tick != null) prefetchAnims(path);
+
+        if (prefetch) |t| {
+            while (assets.tick != null and !animsReady()) {
+                assets.pace();
+                rl.WaitTime(0.001);
+            }
+
+            t.join();
+            prefetch = null;
+            rig.anims = prefetched;
+            count = prefetched_count;
+        } else {
+            rig.anims = rl.LoadModelAnimations(path.ptr, &count);
+        }
+
+        assets.pace();
+
+        if (rig.anims == null or count == 0) return rig;
+
+        for (clip_names, 0..) |name, i| {
+            var k: usize = 0;
+
+            while (k < @as(usize, @intCast(count))) : (k += 1) {
+                const clip = rig.anims[k];
+
+                if (std.mem.eql(u8, std.mem.sliceTo(&clip.name, 0), name)) rig.clips[i] = k;
+            }
+        }
+
+        const bones = rig.model.skeleton.bones[0..rig.model.skeleton.boneCount];
+        var neck: ?usize = null;
+
+        for (bones, 0..) |b, i| {
+            const bone = b;
+            const name = std.mem.sliceTo(&bone.name, 0);
+
+            if (std.mem.eql(u8, name, "DEF-neck")) neck = i;
+            if (std.mem.eql(u8, name, "DEF-head")) rig.bones.head = i;
+            if (std.mem.eql(u8, name, "DEF-spine.003")) rig.bones.chest = i;
+            if (std.mem.eql(u8, name, "DEF-spine.001")) rig.spine1 = i;
+            if (std.mem.eql(u8, name, "DEF-spine.002")) rig.spine2 = i;
+            if (std.mem.eql(u8, name, "DEF-hand.R")) rig.bones.hand = i;
+        }
+
+        rig.sit = ride.Skeleton.init(bones, rig.model.skeleton.bindPose[0..bones.len]);
+        if (rig.sit.ok) {
+            settleStride(&rig, .run, 0.55, 0.77);
+            settleStride(&rig, .sprint, 0.73, 0.72);
+        }
+        rig.tier = std.heap.page_allocator.alloc(u8, bones.len) catch &.{};
+        rig.pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
+        rig.aim_pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
+
+        for (rig.tier, 0..) |*t, i| {
+            var b: c_int = @intCast(i);
+
+            t.* = 0;
+
+            while (b >= 0) : (b = bones[@intCast(b)].parent) {
+                const at: usize = @intCast(b);
+
+                if (at == rig.bones.chest) {
+                    t.* = if (at == i) 3 else 4;
+                    break;
+                }
+
+                if (at == rig.spine2) {
+                    t.* = 2;
+                    break;
+                }
+
+                if (at == rig.spine1) {
+                    t.* = 1;
+                    break;
+                }
+            }
+        }
+
+        const styled = rig.model.meshCount > 0 and rig.model.meshes[0].colors != null;
+
+        if (!styled) inflate(&rig.model, 0.032);
+
+        if (neck != null and !styled) {
+            const n = neck.?;
+            const bind = rig.model.skeleton.bindPose;
+            const low = bind[n].translation.y - 0.02;
+            const high = bind[rig.bones.head].translation.y + 0.035;
+
+            cutNeck(&rig.model, n, low, high);
+        }
+
+        rig.gear = styled or rig.model.materialCount > 4;
+
+        if (!rig.gear) {
+            for (rig.model.materials[0..@intCast(rig.model.materialCount)], 0..) |*m, i| {
+                m.maps[0].color = switch (i) {
+                    1 => .{ .r = 128, .g = 122, .b = 86, .a = 255 },
+                    else => .{ .r = 70, .g = 70, .b = 66, .a = 255 },
+                };
+            }
+        }
+
+        const dir = std.fs.path.dirname(path) orelse ".";
+
+        if (!oldWanted()) {
+            for (&rig.looks, looks, 0..) |*look, name, i| {
+                if (only != null and only.? != i) continue;
+
+                look.* = loadLook(dir, name);
+                rig.looks_loaded |= @as(u32, 1) << @intCast(i);
+            }
+        }
+
+        rig.ok = true;
+
+        return rig;
+    }
+
+    pub fn loadLookAt(rig: *Rig, path: [:0]const u8, i: usize) void {
+        const bit = @as(u32, 1) << @intCast(i);
+
+        if (rig.looks_loaded & bit != 0 or oldWanted()) return;
+
+        rig.looks[i] = loadLook(std.fs.path.dirname(path) orelse ".", looks[i]);
+        rig.looks_loaded |= bit;
+    }
+
+    pub fn loadMoreLooks(rig: *Rig, path: [:0]const u8) bool {
+        for (0..looks.len) |i| {
+            if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) != 0) continue;
+
+            rig.loadLookAt(path, i);
+
+            return rig.looks_loaded & (@as(u32, 1) << @intCast(i)) != 0;
+        }
+
+        return false;
+    }
+
+    pub fn finishLooks(rig: *Rig, path: [:0]const u8) void {
+        while (rig.loadMoreLooks(path)) {}
+    }
+
+    pub fn wear(rig: *const Rig, look: usize, level: usize, bones: [*c]rl.Matrix) rl.Model {
+        const l = rig.looks[@min(look, looks.len - 1)];
+
+        if (old_soldiers or !l.ok) {
+            var model = rig.model;
+
+            model.boneMatrices = bones;
+
+            return model;
+        }
+
+        var model = l.lods[l.slot(level)];
+
+        model.boneMatrices = bones;
+
+        return model;
+    }
+
+    fn frame(rig: Rig, clip: Clip, time: f32) f32 {
+        const a = rig.anims[rig.clips[@backingInt(clip)]];
+        const count: f32 = @floatFromInt(@max(a.keyframeCount, 1));
+        const f = time * fps;
+
+        if (clip.single()) return @min(f, count - 1);
+
+        return @mod(f, count);
+    }
+
+    fn anim(rig: Rig, clip: Clip) rl.ModelAnimation {
+        return rig.anims[rig.clips[@backingInt(clip)]];
+    }
+
+    fn posed(rig: Rig, track: Track, bone: usize) Vec3 {
+        const from = rig.bonePos(track.prev, track.prev_time, bone);
+        const to = rig.bonePos(track.clip, track.time, bone);
+
+        return from.lerp(to, track.blend);
+    }
+
+    fn bonePos(rig: Rig, clip: Clip, time: f32, bone: usize) Vec3 {
+        const a = rig.anim(clip);
+        const last: usize = @intCast(@max(a.keyframeCount - 1, 0));
+        const f = rig.frame(clip, time);
+        const k0: usize = @min(@as(usize, @intFromFloat(@floor(f))), last);
+        const k1: usize = if (clip.single()) @min(k0 + 1, last) else (k0 + 1) % (last + 1);
+        const k = f - @floor(f);
+        const p0 = a.keyframePoses[k0][bone].translation;
+        const p1 = a.keyframePoses[k1][bone].translation;
+
+        return .{ .x = p0.x + (p1.x - p0.x) * k, .y = p0.y + (p1.y - p0.y) * k, .z = p0.z + (p1.z - p0.z) * k };
+    }
+};
+
+extern fn __system_property_get(name: [*:0]const u8, value: *[92]u8) callconv(.c) c_int;
+
+fn oldWanted() bool {
+    if (!assets.mobile) return std.c.getenv("DF_OLDCHAR") != null;
+
+    var prop: [92]u8 = @splat(0);
+
+    return __system_property_get("debug.df.oldchar", &prop) > 0 and prop[0] == '1';
+}
+
+var prefetch: ?std.Thread = null;
+var prefetched: [*c]rl.ModelAnimation = null;
+var prefetched_count: c_int = 0;
+var prefetch_done = std.atomic.Value(bool).init(false);
+
+pub fn prefetchAnims(path: [:0]const u8) void {
+    if (prefetch != null) return;
+
+    prefetch_done.store(false, .release);
+    prefetch = std.Thread.spawn(.{}, bakeAnims, .{path}) catch null;
+}
+
+pub fn animsReady() bool {
+    return prefetch == null or prefetch_done.load(.acquire);
+}
+
+fn bakeAnims(path: [:0]const u8) void {
+    prefetched = rl.LoadModelAnimations(path.ptr, &prefetched_count);
+    prefetch_done.store(true, .release);
+}
+
+fn loadLook(dir: []const u8, name: []const u8) Look {
+    var look: Look = .{};
+
+    for (&look.lods, 0..) |*lod, k| {
+        var buf: [512]u8 = undefined;
+        const path = (if (k == 0)
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, name }, 0)
+        else
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lod{d}.glb", .{ dir, name, k }, 0)) catch return look;
+
+        if (!assets.exists(path)) {
+            if (k == 3) break;
+
+            return look;
+        }
+
+        assets.pace();
+
+        const model = rl.LoadModel(path.ptr);
+
+        if (model.meshCount == 0 or model.materialCount < 2 or model.boneMatrices == null) {
+            if (k == 3) break;
+
+            return look;
+        }
+
+        lod.* = model;
+        look.count = k + 1;
+    }
+
+    const own = &look.lods[0].materials[1].maps[rl.MATERIAL_MAP_ALBEDO];
+    var path_buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, name }, 0) catch return look;
+
+    etc.apply(look.lods[0], path);
+
+    if (!assets.mobile and own.texture.id != 0 and own.texture.mipmaps <= 1) {
+        rl.GenTextureMipmaps(&own.texture);
+        rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_TRILINEAR);
+    }
+
+    for (look.lods[1..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
+
+    for (look.lods[0..look.count]) |lod| mesh.dropCpu(lod);
+
+    look.card = loadCard(dir, name);
+    look.mask = loadMask(dir, name);
+    look.mean = loadMeans(dir, name);
+    look.ok = true;
+
+    return look;
+}
+
+pub fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
+    var buf: [512]u8 = undefined;
+
+    if (assets.mobile) {
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.mask.etc", .{ dir, name }, 0) catch return null;
+
+        if (!assets.exists(path)) return null;
+
+        return etc.load(path);
+    }
+
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.mask.png", .{ dir, name }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const texture = mips.load(path.ptr);
+
+    if (texture.id == 0) return null;
+
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    return texture;
+}
+
+var card_index: [6]u16 = .{ 0, 1, 2, 0, 2, 3 };
+
+fn loadCard(dir: []const u8, name: []const u8) ?Card {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.card.{s}", .{ dir, name, if (assets.mobile) "etc" else "png" }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const texture = if (assets.mobile) etc.load(path) orelse return null else mips.load(path.ptr);
+
+    if (texture.id == 0) return null;
+
+    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    const stem = std.fmt.bufPrint(&buf, "{s}.card", .{name}) catch return null;
+    var card: Card = .{
+        .quads = undefined,
+        .material = rl.LoadMaterialDefault(),
+        .mask = loadMask(dir, stem),
+        .mean = loadMeans(dir, stem),
+    };
+
+    card.material.maps[rl.MATERIAL_MAP_ALBEDO].texture = texture;
+
+    for (&card.quads, 0..) |*q, k| {
+        const left: f32 = @as(f32, @floatFromInt(k)) / card_frames;
+        const right: f32 = @as(f32, @floatFromInt(k + 1)) / card_frames;
+        var pos = [12]f32{ -0.5, 0, 0, 0.5, 0, 0, 0.5, 2, 0, -0.5, 2, 0 };
+        var nrm = [12]f32{ 0, 0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8 };
+        var uv = [8]f32{ left, 1, right, 1, right, 0, left, 0 };
+        var idx = card_index;
+
+        q.* = std.mem.zeroes(rl.Mesh);
+        q.vertexCount = 4;
+        q.triangleCount = 2;
+        q.vertices = &pos;
+        q.normals = &nrm;
+        q.texcoords = &uv;
+        q.indices = &idx;
+        rl.UploadMesh(q, false);
+        q.vertices = null;
+        q.normals = null;
+        q.texcoords = null;
+        q.indices = &card_index;
+    }
+
+    return card;
+}
+
+fn drawCard(r: *gfx.Renderer, card: *const Card, colors: u16, pos: Vec3, basis: Basis, eye: Vec3) void {
+    const to: Vec3 = .{ .x = eye.x - pos.x, .z = eye.z - pos.z };
+
+    if (to.length() < 0.01) return;
+
+    const face = to.normalize();
+    const up: Vec3 = .{ .y = 1 };
+    const step = std.math.tau / @as(f32, card_frames);
+    const frame: i32 = @intFromFloat(@round(std.math.atan2(face.dot(basis.x), face.dot(basis.z)) / step));
+    var material = card.material;
+
+    const tinted = colors != 0 and card.mask != null;
+    material.shader = r.lit;
+    if (tinted) r.setParts(r.lit, card.mask, tints(colors), card.mean);
+    defer if (tinted) r.setParts(r.lit, null, undefined, undefined);
+
+    rl.DrawMesh(card.quads[@intCast(@mod(frame, card_frames))], material, mesh.transform(pos, .{ .x = up.cross(face), .y = up, .z = face }, scale));
+}
+
+pub fn loadMeans(dir: []const u8, name: []const u8) [3]f32 {
+    var buf: [512]u8 = undefined;
+    const fallback: [3]f32 = .{ 0.5, 0.5, 0.5 };
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.parts", .{ dir, name }, 0) catch return fallback;
+    var size: c_int = 0;
+    const raw = rl.LoadFileData(path.ptr, &size) orelse return fallback;
+
+    defer rl.UnloadFileData(raw);
+
+    if (size < 12) return fallback;
+
+    var out: [3]f32 = undefined;
+
+    for (&out, 0..) |*m, k| m.* = @bitCast(std.mem.readInt(u32, raw[k * 4 ..][0..4], .little));
+
+    return out;
+}
+
+pub fn dress(r: *gfx.Renderer, rig: *const Rig, look: usize, colors: u16) bool {
+    const l = rig.looks[@min(look, looks.len - 1)];
+
+    if (colors == 0 or old_soldiers or !l.ok or l.mask == null) return false;
+
+    r.setParts(r.lit_open, l.mask, tints(colors), l.mean);
+
+    return true;
+}
+
+pub fn undress(r: *gfx.Renderer) void {
+    r.setParts(r.lit_open, null, undefined, undefined);
+}
+
+pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
+    if (b.look == auto_look) return slot % looks.len;
+    if (b.look < looks.len) return b.look;
+
+    return 0;
+}
+
+pub fn colorsOf(b: game_mod.Bot, slot: usize) u16 {
+    if (b.look != auto_look or b.colors != 0) return b.colors;
+
+    return bot_colors[(slot / looks.len) % bot_colors.len];
+}
+
+fn levelFor(px: f32, last: u8) u8 {
+    const edges = [4]f32{ near_pixels, mid_pixels, far_pixels, card_pixels };
+    var want: u8 = 0;
+
+    for (edges) |e| {
+        if (px < e) want += 1;
+    }
+
+    if (last > 4 or want == last) return want;
+
+    const edge = edges[@min(want, last)];
+
+    if (want + 1 == last or want == last + 1) {
+        if (@abs(px - edge) < edge * hysteresis) return last;
+    }
+
+    return want;
+}
+
+fn inflate(model: *rl.Model, amount: f32) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |*m| {
+        if (m.vertices == null or m.normals == null) continue;
+
+        const n: usize = @intCast(m.vertexCount);
+        var i: usize = 0;
+
+        while (i < n) : (i += 1) {
+            const y = m.vertices[i * 3 + 1];
+            const k: f32 = if (y > 1.55) 0.3 else 1;
+
+            m.vertices[i * 3] += m.normals[i * 3] * amount * k;
+            m.vertices[i * 3 + 1] += m.normals[i * 3 + 1] * amount * k;
+            m.vertices[i * 3 + 2] += m.normals[i * 3 + 2] * amount * k;
+        }
+
+        rl.UpdateMeshBuffer(m.*, 0, m.vertices, @intCast(n * 3 * @sizeOf(f32)), 0);
+    }
+}
+
+fn cutNeck(model: *rl.Model, neck: usize, low: f32, high: f32) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |*m| {
+        if (m.indices == null or m.boneIndices == null or m.boneWeights == null) continue;
+
+        const tris: usize = @intCast(m.triangleCount);
+        const idx = m.indices[0 .. tris * 3];
+        var t: usize = 0;
+
+        while (t < tris) : (t += 1) {
+            var hit = false;
+
+            var in_band: u8 = 0;
+
+            for (idx[t * 3 .. t * 3 + 3]) |v| {
+                const y = m.vertices[@as(usize, v) * 3 + 1];
+                const x = m.vertices[@as(usize, v) * 3];
+
+                if (y > low and y < high and @abs(x) < 0.14) in_band += 1;
+            }
+
+            if (in_band == 3) hit = true;
+
+            for (idx[t * 3 .. t * 3 + 3]) |v| {
+                const base = @as(usize, v) * 4;
+                var best: usize = 0;
+
+                for (1..4) |k| {
+                    if (m.boneWeights[base + k] > m.boneWeights[base + best]) best = k;
+                }
+
+                if (m.boneIndices[base + best] == neck) hit = true;
+            }
+
+            if (hit) {
+                idx[t * 3 + 1] = idx[t * 3];
+                idx[t * 3 + 2] = idx[t * 3];
+            }
+        }
+
+        rl.UpdateMeshBuffer(m.*, 6, m.indices, @intCast(tris * 3 * @sizeOf(c_ushort)), 0);
+    }
+}
+
+pub const Kit = struct {
+    helmet: rl.Mesh,
+    rig: rl.Mesh,
+    pack: rl.Mesh,
+    jetpack: ?rl.Model,
+    jetpack_lod: ?rl.Model,
+
+    pub fn build() Kit {
+        var h: mesh.Builder = .{};
+
+        h.style = .{ .color = .{ 150, 144, 100 } };
+        h.sphere(.{ .y = 0.1, .z = -0.01 }, 0.16, 7, 10);
+        h.cylinder(.{ .y = 0.045, .z = -0.01 }, .{ .y = 0.065, .z = -0.01 }, 0.175, 10, true);
+        h.style = .{ .color = .{ 44, 46, 50 } };
+        h.slab(0, &.{ .{ 0.06, -0.07 }, .{ 0.15, -0.05 }, .{ 0.16, 0.03 }, .{ 0.1, 0.05 }, .{ 0.05, 0.0 } }, 0.105, 0.015);
+        h.style = .{ .color = .{ 30, 32, 36 } };
+        h.box(.{ .y = 0.035, .z = 0.15 }, Basis.world, .{ .x = 0.1, .y = 0.028, .z = 0.025 });
+        h.style = .{ .color = .{ 70, 80, 90 } };
+        h.box(.{ .x = 0.045, .y = 0.035, .z = 0.172 }, Basis.world, .{ .x = 0.035, .y = 0.02, .z = 0.006 });
+        h.box(.{ .x = -0.045, .y = 0.035, .z = 0.172 }, Basis.world, .{ .x = 0.035, .y = 0.02, .z = 0.006 });
+
+        const helmet = h.finish();
+        var c: mesh.Builder = .{};
+
+        c.style = .{ .color = .{ 58, 60, 62 } };
+        c.slab(0, &.{ .{ -0.17, -0.26 }, .{ 0.17, -0.28 }, .{ 0.2, 0.1 }, .{ 0.13, 0.2 }, .{ -0.13, 0.2 }, .{ -0.2, 0.1 } }, 0.22, 0.04);
+        c.style = .{ .color = .{ 48, 50, 52 } };
+        c.box(.{ .x = -0.09, .y = -0.15, .z = 0.2 }, Basis.world, .{ .x = 0.055, .y = 0.075, .z = 0.04 });
+        c.box(.{ .x = 0.0, .y = -0.15, .z = 0.2 }, Basis.world, .{ .x = 0.055, .y = 0.075, .z = 0.04 });
+        c.box(.{ .x = 0.09, .y = -0.15, .z = 0.2 }, Basis.world, .{ .x = 0.055, .y = 0.075, .z = 0.04 });
+
+        const vest = c.finish();
+        var p: mesh.Builder = .{};
+
+        p.style = .{ .color = .{ 62, 64, 58 } };
+        p.slab(0, &.{ .{ -0.27, -0.2 }, .{ -0.17, -0.22 }, .{ -0.15, 0.12 }, .{ -0.27, 0.14 } }, 0.14, 0.03);
+
+        const jetpack = loadJetpack("characters/jetpack.glb");
+        const lod = if (jetpack != null) loadJetpack("characters/jetpack.lod.glb") else null;
+        if (jetpack != null and lod != null) jetpackMaterial(lod.?).maps[rl.MATERIAL_MAP_ALBEDO].texture =
+            jetpackMaterial(jetpack.?).maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+        return .{ .helmet = helmet, .rig = vest, .pack = p.finish(), .jetpack = jetpack, .jetpack_lod = lod };
+    }
+
+    fn loadJetpack(file: []const u8) ?rl.Model {
+        var buf: [512]u8 = undefined;
+        const path = assets.file(&buf, file);
+        if (!assets.exists(path)) return null;
+
+        const model = rl.LoadModel(path.ptr);
+        if (model.meshCount != 1) {
+            rl.UnloadModel(model);
+            return null;
+        }
+
+        etc.apply(model, path);
+        mesh.dropCpu(model);
+        return model;
+    }
+
+    fn jetpackMaterial(model: rl.Model) *allowzero rl.Material {
+        return &model.materials[@intCast(model.meshMaterial[0])];
+    }
+};
+
+fn turn(b: Basis, axis: Vec3, angle: f32) Basis {
+    const c = @cos(angle);
+    const s = @sin(angle);
+    const spin = struct {
+        fn by(v: Vec3, k: Vec3, cs: f32, sn: f32) Vec3 {
+            return v.scale(cs).add(k.cross(v).scale(sn)).add(k.scale(k.dot(v) * (1 - cs)));
+        }
+    }.by;
+
+    return .{ .x = spin(b.x, axis, c, s), .y = spin(b.y, axis, c, s), .z = spin(b.z, axis, c, s) };
+}
+
+fn swordBasis(b: game_mod.Bot, base: Basis) Basis {
+    var pitch: f32 = 0.9;
+    var roll: f32 = 0;
+
+    if (b.stagger > 0) {
+        pitch = 1.8;
+        roll = 0.4;
+    } else if (b.swing >= 0) {
+        const wind: f32 = 0.33;
+        const hit: f32 = 0.5;
+
+        pitch = if (b.swing < wind)
+            0.9 + (b.swing / wind) * 1.4
+        else if (b.swing < hit)
+            2.3 - ((b.swing - wind) / (hit - wind)) * 3.0
+        else
+            -0.7 + @min(1, (b.swing - hit) / 0.35) * 1.6;
+    } else if (b.guard >= 0) {
+        pitch = 0.25;
+        roll = 1.45;
+    }
+
+    return turn(turn(base, base.x, pitch), base.z, roll);
+}
+
+const max_bones = 56;
+
+const max_joints = 64;
+
+const Pose = struct {
+    bones: [max_bones]rl.Matrix,
+    current: [max_bones]rl.Transform,
+    joints: [max_joints]rl.Transform,
+    frame: [1][*c]rl.Transform,
+};
+
+var poses: [17]Pose = undefined;
+
+fn settleStride(rig: *const Rig, clip: Clip, hip_height: f32, heel_height: f32) void {
+    const anim = rig.anim(clip);
+    const frames = anim.keyframePoses[0..@intCast(anim.keyframeCount)];
+    const sk = &rig.sit;
+    var hip_bottom = std.math.inf(f32);
+    var foot_bottom: [2]f32 = @splat(std.math.inf(f32));
+
+    for (frames) |frame| {
+        hip_bottom = @min(hip_bottom, frame[sk.hips].translation.y);
+        for (sk.legs, &foot_bottom) |leg, *bottom| bottom.* = @min(bottom.*, frame[leg.end].translation.y);
+    }
+
+    // Keep the original horizontal foot tracks and joint lengths while reducing bounce.
+    for (frames) |frame| {
+        const joints = frame[0..@intCast(rig.model.skeleton.boneCount)];
+        const drop = (joints[sk.hips].translation.y - hip_bottom) * (1 - hip_height);
+
+        for (joints) |*joint| joint.translation.y -= drop;
+
+        for (sk.legs, foot_bottom, 0..) |leg, bottom, i| {
+            var target = joints[leg.end].translation;
+            target.y = bottom + (target.y + drop - bottom) * heel_height;
+
+            // These forward clips extend the leg almost straight at contact. A
+            // pole derived from that frame can cross the hip-to-ankle line
+            // after the height adjustment and flip the knee and thigh twist.
+            ride.placeFoot(sk, joints, i, target, .{ .x = 0, .y = 0, .z = 1 }, false);
+        }
+    }
+}
+
+const Posing = struct {
+    rig: *const Rig,
+    shown: []const usize,
+    holds: []const ?Vec3,
+    pitches: []const f32,
+    skin: bool,
+    local: ?LocalCarry,
+};
+
+const carry_tip: f32 = -0.52;
+const carry_cant: f32 = 0.22;
+const carry_pitch: f32 = -0.22;
+const run_lean: f32 = 0.20;
+const sprint_pitch: f32 = 1.0;
+const carry_pole: rl.Vector3 = .{ .x = 0.6, .y = -1, .z = -0.1 };
+
+fn carryAim(b: game_mod.Bot, walk: *const gait.Gait) Vec3 {
+    const low_ready = walk.low_ready * (1 - walk.sprint_carry);
+    const yaw = b.yaw + carry_tip * (walk.carry - walk.sprint_carry) - 0.38 * low_ready * (1 - walk.carry);
+    const low = b.pitch + carry_pitch * walk.carry - 0.27 * low_ready;
+
+    return shared.math.lookDir(yaw, low + (sprint_pitch - low) * walk.sprint_carry);
+}
+
+fn carryBasis(b: game_mod.Bot, walk: *const gait.Gait, weapon_aim: ?Vec3) Basis {
+    var aim = carryAim(b, walk);
+    if (weapon_aim) |target| {
+        const steady = Basis.facing(aim);
+        const weight = (1 - walk.carry) * (1 - walk.low_ready);
+        const yaw = std.math.clamp(target.dot(steady.x), -0.32, 0.32) * weight;
+        const pitch = std.math.clamp(target.dot(steady.y), -0.25, 0.25) * weight;
+
+        aim = aim.add(steady.x.scale(yaw)).add(steady.y.scale(pitch)).normalize();
+    }
+    const level = Basis.facing(aim);
+
+    return turn(level, level.z, carry_cant * walk.carry);
+}
+
+fn twoHanded(class: shared.weapons.Class) bool {
+    return switch (class) {
+        .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher => true,
+        else => false,
+    };
+}
+
+fn weaponOffset(basis: Basis, point: Vec3) Vec3 {
+    return basis.x.scale(point.x).add(basis.y.scale(point.y)).add(basis.z.scale(point.z));
+}
+
+const LocalCarry = struct {
+    index: usize,
+    basis: Basis,
+    sockets: render.CarrySockets,
+    reload: ?render.CarryReload,
+    offset: Vec3,
+};
+
+fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3) Basis {
+    const ready = 1 - walk.low_ready;
+    const running = walk.sprint_carry;
+    const pitch = b.pitch * (0.64 + 0.36 * ready) - 0.16 * (1 - ready);
+    const low_yaw = -0.52 * walk.low_ready;
+    const yaw = b.yaw + low_yaw + (-0.48 - low_yaw) * running;
+    const relaxed = shared.math.lookDir(yaw, pitch + (0.52 - pitch) * running);
+    const dir = if (aim) |target| relaxed.lerp(target, ready * (1 - running)).normalize() else relaxed;
+    const body = Basis.yawed(b.yaw);
+    const gun = Basis.facing(dir);
+    const level: Basis = .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) };
+
+    return turn(level, level.z, 0.11 * walk.low_ready + 0.16 * running);
+}
+
+fn bodyLocal(basis: Basis, world: Vec3) Vec3 {
+    return .{ .x = world.dot(basis.x), .y = world.dot(basis.y), .z = world.dot(basis.z) };
+}
+
+fn reachLimit(joints: []const rl.Transform, a: usize, b: usize, c: usize) f32 {
+    const elbow = jointAt(&joints[b]);
+    return elbow.distance(jointAt(&joints[a])) + elbow.distance(jointAt(&joints[c])) - 0.025;
+}
+
+fn inReach(p: Vec3, center: Vec3, radius: f32) Vec3 {
+    const delta = p.sub(center);
+    const length = delta.length();
+    return if (length > radius) center.add(delta.scale(radius / length)) else p;
+}
+
+fn fitGrip(target: Vec3, right: Vec3, right_len: f32, left: Vec3, left_len: f32) Vec3 {
+    const r = inReach(target, right, right_len);
+    if (r.distance(left) <= left_len) return r;
+    const l = inReach(target, left, left_len);
+    if (l.distance(right) <= right_len) return l;
+
+    // When both elbows are at their reach limits, the common wrist targets
+    // lie on the intersection of the two reach spheres.
+    const span = left.sub(right);
+    const d = span.length();
+    const axis = span.scale(1 / d);
+    if (d >= right_len + left_len) return right.add(axis.scale(right_len));
+    const along = (right_len * right_len - left_len * left_len + d * d) / (2 * d);
+    const center = right.add(axis.scale(along));
+    const off = target.sub(center);
+    const cross = off.sub(axis.scale(off.dot(axis))).normalize();
+    return center.add(cross.scale(@sqrt(@max(0, right_len * right_len - along * along))));
+}
+
+fn vector3(p: Vec3) rl.Vector3 {
+    return .{ .x = p.x, .y = p.y, .z = p.z };
+}
+
+fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, carry: LocalCarry) void {
+    const sk = &rig.sit;
+    const left = sk.arms[0];
+    const right = sk.arms[1];
+    const low = walk.low_ready * (1 - walk.sprint_carry);
+    if (carry.sockets.stock != null and low > 0.001) {
+        // The base clip already turns the torso. Use the shoulder line to
+        // set the rifle stance, then counter-turn the head toward the look ray.
+        const across = jointAt(&joints[left.root]).sub(jointAt(&joints[right.root]));
+        const turn_to_stance = (-0.26 - std.math.atan2(-across.z, across.x)) * low;
+        ride.turn(sk, joints, sk.spine2, qaxis(0, 1, 0, turn_to_stance * 0.55));
+        ride.turn(sk, joints, sk.chest, qaxis(0, 1, 0, turn_to_stance * 0.45));
+        ride.turn(sk, joints, sk.neck, qaxis(0, 1, 0, -turn_to_stance));
+
+        if (walk.legs.clip == .idle and walk.grounded) {
+            const bind = rig.model.skeleton.bindPose;
+            const weight = low * eased(walk.legs_blend);
+            ride.plantFoot(sk, joints, 0, bind[sk.legs[0].end], 0.164, 0.12, 0.11, weight);
+            ride.plantFoot(sk, joints, 1, bind[sk.legs[1].end], -0.150, -0.17, -0.22, weight);
+        }
+    }
+    const a = jointAt(&joints[right.root]);
+    const b = jointAt(&joints[left.root]);
+    const load = carry.reload;
+    const reload_weight = if (load) |p| eased(shared.math.clamp01(p.weight)) else 0;
+    const socket = if (load) |p| carry.sockets.left.lerp(p.hand, reload_weight) else carry.sockets.left;
+    const delta = weaponOffset(carry.basis, socket.sub(carry.sockets.right)).scale(1 / scale);
+    const animated = jointAt(&joints[right.end]);
+    const ready = if (carry.sockets.stock) |stock| ready: {
+        const toward_chest = b.sub(a).normalize();
+        const pad = a.add(toward_chest.scale(0.038)).add(.{ .y = -0.048, .z = 0.047 });
+        break :ready pad.add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(1 / scale));
+    } else a.add(.{ .x = -0.082, .y = -0.067, .z = 0.31 });
+    const target = animated.lerp(ready, low).add(carry.offset).add(.{ .y = -0.04 * walk.sprint_carry });
+    solveCarry(rig, joints, carry.basis, carry.sockets, target, delta, false, false);
+}
+
+fn solveCarry(rig: *const Rig, joints: []rl.Transform, basis: Basis, sockets: render.CarrySockets, target: Vec3, delta: Vec3, lobby: bool, one_handed: bool) void {
+    const sk = &rig.sit;
+    const left = sk.arms[0];
+    const right = sk.arms[1];
+    const a = jointAt(&joints[right.root]);
+    const b = jointAt(&joints[left.root]);
+    const right_limit = reachLimit(joints, right.root, right.mid, right.end);
+    const grip = if (one_handed) inReach(target, a, right_limit) else fitGrip(target, a, right_limit, b.sub(delta), reachLimit(joints, left.root, left.mid, left.end));
+    const right_pole: rl.Vector3 = if (lobby) .{ .x = -0.16, .y = -1, .z = -0.34 } else .{ .x = -0.18, .y = -1, .z = -0.18 };
+    const left_pole: rl.Vector3 = if (lobby) .{ .x = 0.20, .y = -1, .z = -0.30 } else .{ .x = 0.28, .y = -1, .z = -0.08 };
+    ride.weaponHand(sk, joints, 1, vector3(grip), right_pole, vector3(weaponOffset(basis, sockets.right_palm.fingers)), vector3(weaponOffset(basis, sockets.right_palm.thumb)), .firing);
+    if (one_handed) return;
+
+    ride.weaponHand(sk, joints, 0, vector3(grip.add(delta)), left_pole, vector3(weaponOffset(basis, sockets.left_palm.fingers)), vector3(weaponOffset(basis, sockets.left_palm.thumb)), if (sockets.upright) .vertical else .support);
+}
+
+fn carryOf(rig: *const Rig, arts: *const [shared.weapons.count]gunart.Art, b: game_mod.Bot, clip: Clip, gun_basis: Basis, grip: Vec3) ?Vec3 {
+    if (!rig.sit.ok or b.dead >= 0 or b.riding) return null;
+
+    if (clip == .reload or clip == .death) return null;
+
+    const spec = shared.weapons.specs[b.weapon];
+    const aimed = clip == .aim or clip == .shoot;
+
+    if (!twoHanded(spec.class) and !(spec.class == .pistol and aimed)) return null;
+
+    const support = render.foregripLocal(arts, b.weapon);
+    const rel = weaponOffset(gun_basis, support.sub(grip));
+    const basis = Basis.yawed(b.yaw);
+
+    return .{ .x = rel.dot(basis.x) / scale, .y = rel.dot(basis.y) / scale, .z = rel.dot(basis.z) / scale };
+}
+
+fn holdFore(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, rel: Vec3) void {
+    const hand = joints[rig.bones.hand].translation;
+    var target: rl.Vector3 = .{ .x = hand.x + rel.x, .y = hand.y + rel.y, .z = hand.z + rel.z };
+
+    if (walk.sprint_carry > 0.01 and walk.legs.clip == .sprint) {
+        const a = rig.anim(.sprint);
+        const frame = rig.frame(.sprint, walk.legs.time);
+        const first: usize = @min(@as(usize, @intFromFloat(frame)), @as(usize, @intCast(a.keyframeCount - 1)));
+        const next = (first + 1) % @as(usize, @intCast(a.keyframeCount));
+        const left = rig.sit.arms[0];
+        const from = vsub(a.keyframePoses[first][left.end].translation, a.keyframePoses[first][left.root].translation);
+        const to = vsub(a.keyframePoses[next][left.end].translation, a.keyframePoses[next][left.root].translation);
+        const swing = vadd(joints[left.root].translation, vlerp(from, to, frame - @floor(frame)));
+
+        target = vlerp(target, swing, walk.sprint_carry);
+    }
+
+    ride.hold(&rig.sit, joints, 0, target, carry_pole);
+}
+
+fn gpuSkinned(rig: *const Rig) bool {
+    if (rig.model.skeleton.boneCount > max_bones) return false;
+
+    for (rig.model.materials[0..@intCast(rig.model.materialCount)]) |m| {
+        if (m.shader.locs == null or m.shader.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] == -1) return false;
+    }
+
+    return true;
+}
+
+fn posedModel(rig: *const Rig, n: usize) rl.Model {
+    var model = rig.model;
+
+    model.boneMatrices = &poses[n].bones;
+    model.currentPose = &poses[n].current;
+
+    return model;
+}
+
+fn pitchUp(rig: *const Rig, joints: []rl.Transform, pitch: f32) void {
+    const stages = [_]struct { tier: u8, bone: usize, share: f32 }{
+        .{ .tier = 1, .bone = rig.spine1, .share = 0.3 },
+        .{ .tier = 2, .bone = rig.spine2, .share = 0.3 },
+        .{ .tier = 3, .bone = rig.bones.chest, .share = 0.4 },
+    };
+
+    for (stages) |s| twistStage(joints, rig.tier, s.tier, s.bone, qaxis(1, 0, 0, -pitch * s.share));
+}
+
+fn pose(job: *const Posing, n: usize) void {
+    const rig = job.rig;
+    const walk = &rig.gaits[job.shown[n] % rig.gaits.len];
+
+    if (show_clip) |clip| {
+        sample(rig, clip, show_time, poses[n].joints[0..rig.tier.len]);
+    } else {
+        compose(rig, walk, poses[n].joints[0..rig.tier.len]);
+    }
+
+    if (job.pitches[n] != 0) pitchUp(rig, poses[n].joints[0..rig.tier.len], job.pitches[n]);
+
+    if (job.local) |carry| {
+        if (carry.index == n) applyLocalCarry(rig, poses[n].joints[0..rig.tier.len], walk, carry);
+    }
+
+    if (job.holds[n]) |rel| {
+        const joints = poses[n].joints[0..rig.tier.len];
+        if (walk.low_ready > 0.01) {
+            const hand = joints[rig.bones.hand].translation;
+            const lower: rl.Vector3 = .{ .x = 0.035 * walk.low_ready, .y = -0.19 * walk.low_ready, .z = 0.055 * walk.low_ready };
+            ride.hold(&rig.sit, joints, 1, vadd(hand, lower), .{ .x = -0.7, .y = -1, .z = -0.1 });
+        }
+
+        holdFore(rig, joints, walk, rel);
+    }
+
+    if (job.skin) skin(rig, posedModel(rig, n), n);
+}
+
+fn skin(rig: *const Rig, model: rl.Model, n: usize) void {
+    var tmp = rig.anim(.idle);
+
+    poses[n].frame[0] = &poses[n].joints;
+    tmp.keyframeCount = 1;
+    tmp.keyframePoses = @ptrCast(&poses[n].frame);
+    rl.UpdateModelAnimationEx(model, tmp, 0, tmp, 0, 0);
+}
+
+fn jointAt(t: *const rl.Transform) Vec3 {
+    return .{ .x = t.translation.x, .y = t.translation.y, .z = t.translation.z };
+}
+
+fn eased(k: f32) f32 {
+    return k * k * (3 - 2 * k);
+}
+
+const Span = struct { low: u8 = 0, high: u8 = 4 };
+
+fn blendLayers(rig: *const Rig, from: gait.Layer, to: gait.Layer, k: f32, out: []rl.Transform, span: Span) void {
+    sampleSpan(rig, to.clip, to.time, out, span);
+
+    if (k >= 1) return;
+
+    var old: [max_joints]rl.Transform = undefined;
+    var new: [max_joints]rl.Transform = undefined;
+
+    sampleSpan(rig, from.clip, from.time, old[0..out.len], span);
+    @memcpy(new[0..out.len], out);
+
+    const bones = rig.model.skeleton.bones[0..out.len];
+    const w = eased(k);
+
+    for (out, bones, rig.tier, 0..) |*o, bone, t, i| {
+        if (t < span.low or t > span.high) continue;
+
+        o.rotation = qnlerp(old[i].rotation, new[i].rotation, w);
+
+        if (bone.parent < 0 or rig.tier[@intCast(bone.parent)] < span.low) {
+            o.translation = vlerp(old[i].translation, new[i].translation, w);
+
+            continue;
+        }
+
+        const up: usize = @intCast(bone.parent);
+        const a = qrot(qconj(old[up].rotation), vsub(old[i].translation, old[up].translation));
+        const b = qrot(qconj(new[up].rotation), vsub(new[i].translation, new[up].translation));
+
+        o.translation = vadd(out[up].translation, qrot(out[up].rotation, vlerp(a, b, w)));
+    }
+}
+
+fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform) void {
+    const split = g.top.clip != g.legs.clip or g.top_blend < 1 or g.legs_blend < 1;
+    var upper: [max_joints]rl.Transform = undefined;
+
+    blendLayers(rig, g.old_legs, g.legs, g.legs_blend, out, .{ .high = if (split) 1 else 4 });
+
+    if (split) blendLayers(rig, g.old_top, g.top, g.top_blend, upper[0..out.len], .{ .low = 1 }) else @memcpy(upper[0..out.len], out);
+
+    const yaw = if (g.legs_blend >= 1) g.legs.yaw else g.old_legs.yaw + (g.legs.yaw - g.old_legs.yaw) * eased(g.legs_blend);
+    const heading = qaxis(0, 1, 0, yaw);
+
+    for (out, rig.tier) |*p, t| {
+        if (t > 1) continue;
+
+        p.translation = qrot(heading, p.translation);
+        p.rotation = qmul(heading, p.rotation);
+    }
+
+    const root = out[rig.spine1].translation;
+    const from = upper[rig.spine1].translation;
+
+    for (out, upper[0..out.len], rig.tier) |*p, u, t| {
+        if (t == 0) continue;
+
+        p.translation = vadd(root, vsub(u.translation, from));
+        p.rotation = u.rotation;
+        p.scale = u.scale;
+    }
+
+    if (@abs(yaw) < 0.001) return;
+
+    twistStage(out, rig.tier, 1, rig.spine1, qaxis(0, 1, 0, yaw * 0.6));
+    twistStage(out, rig.tier, 2, rig.spine2, qaxis(0, 1, 0, yaw * -0.3));
+    twistStage(out, rig.tier, 3, rig.bones.chest, qaxis(0, 1, 0, yaw * -0.3));
+}
+
+fn lengthsOf(rig: *const Rig) gait.Lengths {
+    var out: gait.Lengths = undefined;
+
+    for (&out, 0..) |*l, i| l.* = @as(f32, @floatFromInt(@max(rig.anims[rig.clips[i]].keyframeCount, 1))) / fps;
+
+    return out;
+}
+
+fn slotBot(g: *const game_mod.Game, me: ?game_mod.Bot, i: usize) game_mod.Bot {
+    if (i < g.bots.items.len) return g.bots.items[i];
+
+    return me orelse .{};
+}
+
+fn sightOf(b: game_mod.Bot, pos: Vec3, local: bool) gait.Sight {
+    return .{
+        .pos = pos,
+        .yaw = b.yaw,
+        .dead = b.dead >= 0,
+        .reloading = b.reload > 0,
+        .shooting = b.shot > 0,
+        .alert = b.seen > 0,
+        .gun = !shared.weapons.isMelee(shared.weapons.specs[b.weapon]),
+        .local_weapon = local and !shared.weapons.isMelee(shared.weapons.specs[b.weapon]),
+        .grounded = b.body.grounded,
+        .vertical_speed = b.body.vel.y,
+        .flying = b.body.jetpack,
+    };
+}
+
+const dynamic_reach: f32 = 20;
+
+pub fn updateGaits(rig: *Rig, g: *const game_mod.Game, me: ?game_mod.Bot, dt: f32) void {
+    if (!rig.ok or rig.tier.len == 0 or rig.tier.len > max_joints) return;
+
+    const lengths = lengthsOf(rig);
+    const alpha = g.accumulator / movement.dt;
+    for (0..g.bots.items.len + 1) |i| {
+        const b = slotBot(g, me, i);
+        const walk = &rig.gaits[i % rig.gaits.len];
+        if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha), i == g.bots.items.len), &lengths, dt);
+    }
+}
+
+pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const game_mod.Game, eye: Vec3, me: ?game_mod.Bot, show_self: bool, weapon_aim: ?Vec3, alpha: f32) void {
+    if (!rig.ok or rig.tier.len == 0 or rig.tier.len > max_joints) return;
+    if (r.phase == .main and !rig.warmed) warm(r, rig, eye);
+
+    const slots = g.bots.items.len + 1;
+    var shown: [poses.len]usize = undefined;
+    var levels: [poses.len]u8 = undefined;
+    var sizes: [poses.len]f32 = undefined;
+    var count: usize = 0;
+
+    for (0..if (show_self) slots else slots - 1) |i| {
+        const b = slotBot(g, me, i);
+
+        if (!b.active or b.riding or count == poses.len) continue;
+
+        if (r.phase == .shadow and (!gfx.inDynamic(b.body.pos, 2) or (i < g.bots.items.len and b.body.pos.sub(eye).length() > dynamic_reach))) continue;
+
+        if (r.phase == .main and b.body.pos.sub(eye).length() > 4) {
+            const mid = b.body.pos.add(.{ .y = 1 });
+
+            if (!gfx.sphereVisible(mid, 1.5) or !pvs.visible(eye, mid, 1) or occlude.around(mid, 2, 1.5, 2)) continue;
+        }
+
+        shown[count] = i;
+        sizes[count] = gfx.pixelSize(b.body.pos.add(.{ .y = 0.9 }), 1.8);
+        levels[count] = if (r.phase == .main) levelFor(sizes[count], rig.shown[i % rig.shown.len]) else 3;
+        count += 1;
+    }
+
+    if (r.phase == .main) {
+        var near: usize = 0;
+
+        for (levels[0..count]) |l| {
+            if (l == 0) near += 1;
+        }
+
+        while (near > near_cap) : (near -= 1) {
+            var smallest: usize = 0;
+            var least: f32 = std.math.floatMax(f32);
+
+            for (levels[0..count], sizes[0..count], shown[0..count], 0..) |l, px, i, n| {
+                const kept = if (rig.shown[i % rig.shown.len] == 0) px * (1 + hysteresis) else px;
+
+                if (l == 0 and kept < least) {
+                    least = kept;
+                    smallest = n;
+                }
+            }
+
+            levels[smallest] = 1;
+        }
+
+        for (shown[0..count], levels[0..count]) |i, l| rig.shown[i % rig.shown.len] = l;
+    }
+
+    for (1..@max(count, 1)) |a| {
+        var k = a;
+
+        while (k > 0 and sizes[k] > sizes[k - 1]) : (k -= 1) {
+            std.mem.swap(usize, &shown[k], &shown[k - 1]);
+            std.mem.swap(u8, &levels[k], &levels[k - 1]);
+            std.mem.swap(f32, &sizes[k], &sizes[k - 1]);
+        }
+    }
+
+    const parallel = gpuSkinned(rig);
+    var holds: [poses.len]?Vec3 = @splat(null);
+    var pitches: [poses.len]f32 = @splat(0);
+    var gun_bases: [poses.len]Basis = undefined;
+    var grips: [poses.len]Vec3 = undefined;
+    var player_carry: ?LocalCarry = null;
+
+    for (shown[0..count], 0..) |i, n| {
+        const who = slotBot(g, me, i);
+        const walk = &rig.gaits[i % rig.gaits.len];
+
+        if (who.dead >= 0 or shared.weapons.isMelee(shared.weapons.specs[who.weapon])) continue;
+
+        if (i == g.bots.items.len and rig.sit.ok and show_clip == null) {
+            const motion = feel.gun(g.feel, g.bob);
+            const shift: Vec3 = .{ .x = -motion.x * 0.28, .y = motion.y * 0.30, .z = motion.z * 0.44 };
+            player_carry = .{
+                .index = n,
+                .basis = localCarry(who, walk, if (who.reload > 0) null else weapon_aim),
+                .sockets = render.carrySockets(arts, who.weapon),
+                .reload = render.carryReload(g.*, arts[who.weapon]),
+                .offset = shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }),
+            };
+            pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.42 - 0.10 * walk.carry;
+            continue;
+        }
+
+        gun_bases[n] = carryBasis(who, walk, if (i == g.bots.items.len and walk.top.clip != .reload) weapon_aim else null);
+        grips[n] = render.gripLocal(arts, who.weapon);
+        holds[n] = carryOf(rig, arts, who, walk.top.clip, gun_bases[n], grips[n]);
+
+        if (holds[n] != null) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.6 - run_lean * walk.carry;
+    }
+
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .pitches = pitches[0..count], .skin = parallel, .local = player_carry }, pose);
+
+    for (shown[0..count], levels[0..count], 0..) |i, level, n| {
+        const b = slotBot(g, me, i);
+        const walk = &rig.gaits[i % rig.gaits.len];
+        const drop = if (b.dead > 4) (b.dead - 4) * 0.6 else 0;
+        const pos = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
+        const flat = Basis.yawed(b.yaw);
+        var basis = flat;
+
+        if (walk.thrust > 0.005) {
+            const velocity: Vec3 = .{ .x = walk.vx, .z = walk.vz };
+            const pitch = std.math.clamp(velocity.dot(flat.z) * 0.020, -0.14, 0.14);
+            const roll = std.math.clamp(velocity.dot(flat.x) * 0.023, -0.16, 0.16);
+            basis = turn(turn(flat, flat.x, pitch * walk.thrust), flat.z, -roll * walk.thrust);
+        }
+
+        const world = mesh.transform(pos, basis, scale);
+        const look = lookOf(b, i);
+
+        if (r.phase == .main and i < g.bots.items.len and pos.sub(eye).length() > dynamic_reach) vehicleart.footShadow(pos, b.yaw);
+
+        const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;
+
+        const colors = if (test_colors != 0) test_colors else colorsOf(b, i);
+        if (card) |*c| {
+            drawCard(r, c, colors, pos, basis, eye);
+        } else {
+            const dressed = dress(r, rig, look, colors);
+
+            if (parallel) {
+                r.drawModel(rig.wear(look, level, &poses[n].bones), world);
+            } else {
+                skin(rig, rig.model, n);
+                r.drawModel(rig.wear(look, level, rig.model.boneMatrices), world);
+            }
+
+            if (dressed) undress(r);
+        }
+
+        const place = struct {
+            fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+                return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+            }
+        }.at;
+        const head = place(pos, basis, jointAt(&poses[n].joints[rig.bones.head]));
+        const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]));
+        const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]));
+
+        const has_jetpack = !g.racing and b.dead < 0 and (b.human or b.body.jetpack) and kit.jetpack != null;
+        if (!rig.gear) {
+            r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
+            r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);
+            if (!has_jetpack) r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
+        }
+
+        if (has_jetpack) {
+            const spine = place(pos, basis, jointAt(&poses[n].joints[rig.spine1]));
+            const up = chest.sub(spine).normalize();
+            var across = up.cross(basis.z).normalize();
+            if (player_carry) |carry| {
+                if (carry.index == n and carry.sockets.stock != null) {
+                    const joints = &poses[n].joints;
+                    const line = jointAt(&joints[rig.sit.arms[0].root]).sub(jointAt(&joints[rig.sit.arms[1].root]));
+                    const shoulder_axis = weaponOffset(basis, line);
+                    across = shoulder_axis.sub(up.scale(shoulder_axis.dot(up))).normalize();
+                }
+            }
+            const harness: Basis = .{ .x = across, .y = up, .z = across.cross(up) };
+            const mount = chest.sub(harness.z.scale(0.105)).add(harness.y.scale(0.026));
+
+            if (r.phase == .main and sizes[n] >= 48) {
+                const pack = if (level == 0) kit.jetpack.? else kit.jetpack_lod orelse kit.jetpack.?;
+                r.drawModelLit(pack, mesh.transform(mount, harness, 1));
+                r.setSurface(.{ .roughness = 0.7 });
+            }
+
+            if (r.phase == .main and walk.thrust > 0.015 and mount.sub(eye).length() < 55) {
+                fx.jetpack(mount, harness, walk.thrust);
+            }
+        }
+
+        if (b.dead < 0) {
+            if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
+                render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw))), 1, level == 0);
+
+                continue;
+            }
+
+            if (player_carry) |carry| {
+                if (carry.index == n) {
+                    const gun: Basis = .{ .x = weaponOffset(basis, carry.basis.x), .y = weaponOffset(basis, carry.basis.y), .z = weaponOffset(basis, carry.basis.z) };
+                    render.drawGunBare(r, models, arts, b.weapon, hand.sub(weaponOffset(gun, carry.sockets.right)), gun, 1, level == 0);
+                    continue;
+                }
+            }
+
+            const gun_basis = gun_bases[n];
+
+            render.drawGunBare(r, models, arts, b.weapon, hand.sub(weaponOffset(gun_basis, grips[n])), gun_basis, 1, level == 0);
+        }
+    }
+}
+
+pub fn drawStill(r: *gfx.Renderer, rig: *Rig, kit: Kit, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, clip: Clip, time: f32, weapon: u8, aim: Vec3) Vec3 {
+    if (!rig.ok) return pos;
+
+    const basis = Basis.yawed(yaw);
+    const a = rig.anim(clip);
+    const f = rig.frame(clip, time);
+    const track: Track = .{ .clip = clip, .time = time, .prev = clip, .prev_time = time, .blend = 1 };
+    const place = struct {
+        fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+            return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+        }
+    }.at;
+
+    rl.UpdateModelAnimationEx(rig.model, a, f, a, f, 1);
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, 0, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
+
+    if (dressed) undress(r);
+
+    const head = place(pos, basis, rig.posed(track, rig.bones.head));
+    const chest = place(pos, basis, rig.posed(track, rig.bones.chest));
+    const hand = place(pos, basis, rig.posed(track, rig.bones.hand));
+
+    if (!rig.gear) {
+        r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
+        r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);
+        r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
+    }
+
+    const art = arts[weapon];
+
+    if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(hand.sub(aim.scale(render.gripDepth(arts, weapon))), Basis.facing(aim), 1));
+
+    return head;
+}
+
+pub fn drawThrown(r: *gfx.Renderer, rig: *Rig, kit: Kit, look: usize, colors: u16, hips: Vec3, basis: Basis, time: f32, roll: f32) void {
+    if (!rig.ok or !rig.sit.ok) return;
+
+    const f = rig.frame(.death, time);
+    const a = rig.anim(.death);
+    const low = rig.bonePos(.death, time, rig.sit.hips);
+    const high = rig.bonePos(.death, time, rig.bones.head);
+    const along = basis.x.scale(high.x - low.x).add(basis.y.scale(high.y - low.y)).add(basis.z.scale(high.z - low.z)).normalize();
+    const turned: Basis = .{ .x = spun(basis.x, along, roll), .y = spun(basis.y, along, roll), .z = spun(basis.z, along, roll) };
+    const pos = hips.sub(turned.x.scale(low.x * scale)).sub(turned.y.scale(low.y * scale)).sub(turned.z.scale(low.z * scale));
+
+    const flail = std.math.clamp(1 - (time - 0.75) * 1.1, 0, 1);
+
+    if (flail > 0.01 and rig.pose.len > 0 and rig.pose.len == rig.tier.len) {
+        sample(rig, .death, time, rig.pose);
+
+        const beat = time * 19 + roll * 2;
+
+        for (0..2) |k| {
+            const side: f32 = if (k == 0) 1 else -1;
+            const step = @as(f32, @floatFromInt(k)) * 2.4;
+
+            ride.turn(&rig.sit, rig.pose, rig.sit.arms[k].root, qmul(qaxis(0, 0, 1, side * (0.7 + @sin(beat + step) * 0.9) * flail), qaxis(1, 0, 0, @sin(beat * 1.3 + step) * 0.9 * flail)));
+            ride.turn(&rig.sit, rig.pose, rig.sit.arms[k].mid, qaxis(1, 0, 0, -(0.4 + @sin(beat * 0.8 + step) * 0.5) * flail));
+            ride.turn(&rig.sit, rig.pose, rig.sit.legs[k].root, qmul(qaxis(1, 0, 0, @sin(beat * 0.9 + step * 1.3) * 0.75 * flail), qaxis(0, 0, 1, side * 0.35 * flail)));
+        }
+
+        var tmp = a;
+
+        rig.pose_ptr[0] = rig.pose.ptr;
+        tmp.keyframeCount = 1;
+        tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
+        rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
+    } else {
+        rl.UpdateModelAnimationEx(rig.model, a, f, a, f, 1);
+    }
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, riderLevel(hips, null), rig.model.boneMatrices), mesh.transform(pos, turned, scale));
+
+    if (dressed) undress(r);
+
+    if (rig.gear) return;
+
+    const place = struct {
+        fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+            return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+        }
+    }.at;
+
+    r.draw(kit.helmet, mesh.transform(place(pos, turned, high).add(turned.y.scale(0.06)), turned, 1), true);
+}
+
+fn spun(v: Vec3, axis: Vec3, angle: f32) Vec3 {
+    const c = @cos(angle);
+
+    return v.scale(c).add(axis.cross(v).scale(@sin(angle))).add(axis.scale(axis.dot(v) * (1 - c)));
+}
+
+pub fn chestAt(rig: *const Rig, time: f32) rl.Vector3 {
+    const p = rig.bonePos(.idle, time, rig.bones.chest);
+
+    return .{ .x = p.x, .y = p.y, .z = p.z };
+}
+
+pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, time: f32, stance: ride.Ready, weapon: u8, grip: Vec3, aim: Vec3) void {
+    if (!rig.ok or !rig.sit.ok or rig.pose.len != rig.tier.len) return;
+
+    sample(rig, .idle, time, rig.pose);
+    ride.ready(&rig.sit, rig.model.skeleton.bindPose[0..rig.pose.len], rig.pose, stance);
+    const gun = Basis.facing(aim);
+    const sockets = render.carrySockets(arts, weapon);
+    const delta = weaponOffset(gun, sockets.left.sub(sockets.right)).scale(1 / scale);
+    solveCarry(rig, rig.pose, gun, sockets, grip, delta, true, shared.weapons.isMelee(shared.weapons.specs[weapon]));
+
+    var tmp = rig.anim(.idle);
+
+    rig.pose_ptr[0] = rig.pose.ptr;
+    tmp.keyframeCount = 1;
+    tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
+    rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
+
+    const basis = Basis.yawed(yaw);
+    const dressed = dress(r, rig, look, colors);
+    r.drawModel(rig.wear(look, 0, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
+    if (dressed) undress(r);
+
+    const wrist = jointAt(&rig.pose[rig.sit.arms[1].end]);
+    const origin = wrist.scale(scale).sub(weaponOffset(gun, sockets.right));
+    const world_gun: Basis = .{ .x = weaponOffset(basis, gun.x), .y = weaponOffset(basis, gun.y), .z = weaponOffset(basis, gun.z) };
+    const art = arts[weapon];
+
+    if (art.bare orelse art.body) |model| r.drawModel(model, mesh.transform(pos.add(weaponOffset(basis, origin)), world_gun, 1));
+}
+
+const Quat = rl.Quaternion;
+
+fn qmul(a: Quat, b: Quat) Quat {
+    return .{
+        .x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        .y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        .z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        .w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    };
+}
+
+fn qaxis(x: f32, y: f32, z: f32, angle: f32) Quat {
+    const s = @sin(angle * 0.5);
+
+    return .{ .x = x * s, .y = y * s, .z = z * s, .w = @cos(angle * 0.5) };
+}
+
+fn qconj(q: Quat) Quat {
+    return .{ .x = -q.x, .y = -q.y, .z = -q.z, .w = q.w };
+}
+
+fn qrot(q: Quat, v: rl.Vector3) rl.Vector3 {
+    const p = qmul(qmul(q, .{ .x = v.x, .y = v.y, .z = v.z, .w = 0 }), qconj(q));
+
+    return .{ .x = p.x, .y = p.y, .z = p.z };
+}
+
+fn qnlerp(a: Quat, b: Quat, t: f32) Quat {
+    const d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    const s: f32 = if (d < 0) -1 else 1;
+    const q: Quat = .{ .x = a.x + (b.x * s - a.x) * t, .y = a.y + (b.y * s - a.y) * t, .z = a.z + (b.z * s - a.z) * t, .w = a.w + (b.w * s - a.w) * t };
+    const n = @sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+
+    return .{ .x = q.x / n, .y = q.y / n, .z = q.z / n, .w = q.w / n };
+}
+
+fn vlerp(a: rl.Vector3, b: rl.Vector3, t: f32) rl.Vector3 {
+    return .{ .x = a.x + (b.x - a.x) * t, .y = a.y + (b.y - a.y) * t, .z = a.z + (b.z - a.z) * t };
+}
+
+fn vsub(a: rl.Vector3, b: rl.Vector3) rl.Vector3 {
+    return .{ .x = a.x - b.x, .y = a.y - b.y, .z = a.z - b.z };
+}
+
+fn vadd(a: rl.Vector3, b: rl.Vector3) rl.Vector3 {
+    return .{ .x = a.x + b.x, .y = a.y + b.y, .z = a.z + b.z };
+}
+
+fn sample(rig: *const Rig, clip: Clip, time: f32, out: []rl.Transform) void {
+    sampleSpan(rig, clip, time, out, .{});
+}
+
+fn sampleSpan(rig: *const Rig, clip: Clip, time: f32, out: []rl.Transform, span: Span) void {
+    const a = rig.anim(clip);
+    const last: usize = @intCast(@max(a.keyframeCount - 1, 0));
+    const f = rig.frame(clip, time);
+    const k0: usize = @min(@as(usize, @intFromFloat(@floor(f))), last);
+    const k1: usize = if (clip.single()) @min(k0 + 1, last) else (k0 + 1) % (last + 1);
+    const k = f - @floor(f);
+
+    for (out, 0..) |*o, i| {
+        if (i < rig.tier.len and (rig.tier[i] < span.low or rig.tier[i] > span.high)) continue;
+
+        const p0 = a.keyframePoses[k0][i];
+        const p1 = a.keyframePoses[k1][i];
+
+        o.translation = vlerp(p0.translation, p1.translation, k);
+        o.rotation = qnlerp(p0.rotation, p1.rotation, k);
+        o.scale = vlerp(p0.scale, p1.scale, k);
+    }
+}
+
+fn twistStage(pose_out: []rl.Transform, tiers: []const u8, tier: u8, pivot_bone: usize, q: Quat) void {
+    const pivot = pose_out[pivot_bone].translation;
+
+    for (pose_out, tiers) |*p, t| {
+        if (t < tier) continue;
+
+        p.translation = vadd(pivot, qrot(q, vsub(p.translation, pivot)));
+        p.rotation = qmul(q, p.rotation);
+    }
+}
+
+fn warm(r: *gfx.Renderer, rig: *Rig, eye: Vec3) void {
+    rig.warmed = true;
+
+    const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
+
+    for (0..looks.len) |look| {
+        for (0..4) |level| r.drawModel(rig.wear(look, level, rig.model.boneMatrices), t);
+    }
+}
+
+var rider_old = false;
+var rider_reads: u32 = 0;
+
+fn riderLevel(seat: Vec3, track: ?*Track) u8 {
+    const px = gfx.pixelSize(seat, 1.8);
+
+    if (assets.mobile and rider_reads % 512 == 0) {
+        var prop: [92]u8 = @splat(0);
+
+        rider_old = __system_property_get("debug.df.riderold", &prop) > 0 and prop[0] == '1';
+    }
+
+    rider_reads +%= 1;
+
+    if (rider_old) return if (px >= far_pixels) 0 else 1;
+
+    const t = track orelse return levelFor(px, 255);
+    const level = levelFor(px, t.level);
+
+    t.level = level;
+
+    return level;
+}
+
+const twist_yaw_limit: f32 = std.math.pi;
+const twist_pitch_limit: f32 = shared.brawl.aim_pitch_limit;
+
+fn seatInCar(rig: *Rig, floor: f32, tucked: f32) void {
+    for (rig.pose) |*p| p.translation.y += @max(0, floor - p.translation.y) * tucked;
+
+    if (!rig.sit.ok) return;
+
+    const bones = rig.model.skeleton.bones;
+
+    for (rig.pose, 0..) |*p, i| {
+        var k: i32 = @intCast(i);
+
+        while (k >= 0) : (k = bones[@intCast(k)].parent) {
+            if (k != rig.sit.legs[0].root and k != rig.sit.legs[1].root) continue;
+
+            p.translation = vlerp(p.translation, rig.pose[@intCast(k)].translation, tucked);
+            p.scale = vlerp(p.scale, .{}, tucked);
+
+            break;
+        }
+    }
+}
+
+fn reloadSeated(rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, weapon: u8, job: brawlpose.Job, mounted: ?render.Mounted, pos: Vec3, basis: Basis) render.Held {
+    const right = rig.sit.arms[1];
+    const left = rig.sit.arms[0];
+    const wrist = worldOf(pos, basis, rig.pose[right.end].translation);
+    const resting = worldOf(pos, basis, rig.pose[left.end].translation);
+    const sight = worldOf(.{}, basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
+    const base = if (mounted) |m| m.held else render.seatedGun(arts, weapon, wrist, Basis.facing(sight));
+    const pivot = if (mounted) |m| m.grip else wrist;
+    const held = render.offsetGun(base, pivot, sight, render.seatedOffset(job.pose.gun, mounted != null));
+    const moved = pivot.sub(base.origin);
+    const grip = held.origin.add(held.basis.x.scale(moved.dot(base.basis.x))).add(held.basis.y.scale(moved.dot(base.basis.y))).add(held.basis.z.scale(moved.dot(base.basis.z)));
+    const reach = job.pose.hand * job.pose.hand * (3 - 2 * job.pose.hand);
+    const other = if (mounted) |m| m.support else resting;
+    const palm = render.reloadPalm(arts, weapon, held, job.kind, job.pose);
+    const free = other.lerp(palm.sub(sight.scale(0.05)), reach);
+
+    ride.hold(&rig.sit, rig.pose, 1, modelPoint(pos, basis, if (mounted != null) grip.sub(sight.scale(0.06)) else grip), .{ .x = -0.5, .y = -1, .z = -0.1 });
+    ride.hold(&rig.sit, rig.pose, 0, modelPoint(pos, basis, free), .{ .x = 0.6, .y = -1, .z = -0.1 });
+
+    return held;
+}
+
+fn modelPoint(pos: Vec3, basis: Basis, at: Vec3) rl.Vector3 {
+    const off = at.sub(pos);
+
+    return .{ .x = off.dot(basis.x) / scale, .y = off.dot(basis.y) / scale, .z = off.dot(basis.z) / scale };
+}
+
+fn worldOf(pos: Vec3, basis: Basis, at: rl.Vector3) Vec3 {
+    return pos.add(basis.x.scale(at.x * scale)).add(basis.y.scale(at.y * scale)).add(basis.z.scale(at.z * scale));
+}
+
+pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, seat: Vec3, basis: Basis, drop: f32, sit: ?ride.Targets, weapon: u8, aim: ?Vec3, kick: f32, brace: f32, dt: f32) void {
+    if (!rig.ok) return;
+
+    const track = &rig.rider;
+
+    if (r.phase == .main) {
+        track.time += dt;
+        track.prev_time += dt;
+    }
+
+    const pos = seat.sub(basis.y.scale(drop));
+    const world = mesh.transform(pos, basis, scale);
+    const place = struct {
+        fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+            return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+        }
+    }.at;
+    const toWorld = struct {
+        fn at(bs: Basis, v: rl.Vector3) Vec3 {
+            return bs.x.scale(v.x).add(bs.y.scale(v.y)).add(bs.z.scale(v.z));
+        }
+    }.at;
+
+    if (rig.pose.len == 0 or rig.pose.len != rig.tier.len) {
+        rl.UpdateModelAnimationEx(rig.model, rig.anim(.drive), rig.frame(.drive, track.time), rig.anim(.drive), rig.frame(.drive, track.time), 1);
+
+        const dressed = dress(r, rig, look, colors);
+
+        r.drawModel(rig.wear(look, riderLevel(seat, track), rig.model.boneMatrices), world);
+
+        if (dressed) undress(r);
+
+        return;
+    }
+
+    if (r.phase == .main) {
+        const want: f32 = if (aim != null) 1 else 0;
+
+        rig.aim_w += (want - rig.aim_w) * @min(1, dt * (if (aim != null) @as(f32, 10) else 5));
+
+        if (aim) |d| {
+            const lx = d.dot(basis.x);
+            const ly = d.dot(basis.y);
+            const lz = d.dot(basis.z);
+            const yaw = std.math.clamp(std.math.atan2(lx, lz), -twist_yaw_limit, twist_yaw_limit);
+            const pitch = std.math.clamp(std.math.asin(std.math.clamp(ly, -1, 1)), -twist_pitch_limit, twist_pitch_limit);
+            const k = @min(1, dt * 16);
+
+            const gap = std.math.atan2(@sin(yaw - rig.aim_yaw), @cos(yaw - rig.aim_yaw));
+
+            rig.aim_yaw = std.math.atan2(@sin(rig.aim_yaw + gap * k), @cos(rig.aim_yaw + gap * k));
+            rig.aim_pitch += (pitch - rig.aim_pitch) * k;
+        }
+    }
+
+    sample(rig, .drive, track.time, rig.pose);
+
+    if (sit) |targets| {
+        if (rig.sit.ok) ride.apply(&rig.sit, rig.model.skeleton.bindPose[0..rig.pose.len], rig.pose, targets, scale, rig.aim_w);
+    }
+
+    const w = rig.aim_w;
+    const chest_bone = rig.bones.chest;
+
+    if (w > 0.001) {
+        sample(rig, .aim, 0, rig.aim_pose);
+
+        const cd = rig.pose[chest_bone];
+        const ca = rig.aim_pose[chest_bone];
+        const rel = qmul(cd.rotation, qconj(ca.rotation));
+
+        for (rig.pose, rig.aim_pose, rig.tier) |*p, a, t| {
+            if (t != 4) continue;
+
+            const tr = vadd(cd.translation, qrot(rel, vsub(a.translation, ca.translation)));
+            const rot = qmul(rel, a.rotation);
+
+            p.translation = vlerp(p.translation, tr, w);
+            p.rotation = qnlerp(p.rotation, rot, w);
+        }
+
+        const yaw = rig.aim_yaw * w;
+        const pitch = rig.aim_pitch * w - std.math.clamp(kick, 0, 1) * 0.12;
+        const stages = [_]struct { tier: u8, bone: usize, share: f32 }{
+            .{ .tier = 1, .bone = rig.spine1, .share = 0.3 },
+            .{ .tier = 2, .bone = rig.spine2, .share = 0.3 },
+            .{ .tier = 3, .bone = chest_bone, .share = 0.4 },
+        };
+
+        for (stages) |s| twistStage(rig.pose, rig.tier, s.tier, s.bone, qmul(qaxis(0, 1, 0, yaw * s.share), qaxis(1, 0, 0, -pitch * s.share)));
+    }
+
+    if (brace != 0 and rig.sit.ok) {
+        const hips = rig.pose[rig.sit.hips].translation;
+        const inward: f32 = if (brace > 0) -1 else 1;
+        const weight = @abs(brace);
+        const anchor = vlerp(hips, .{ .x = 0, .y = drop / scale, .z = 0 }, weight);
+        const shift = vsub(anchor, hips);
+
+        for (rig.pose) |*bone| bone.translation = vadd(bone.translation, shift);
+
+        for (rig.sit.legs, [_]f32{ -0.07, 0.07 }, 0..) |leg, spacing, i| {
+            const target = vadd(anchor, .{ .x = (inward * 0.46 + spacing) / scale, .y = -0.46 / scale, .z = 0.15 / scale });
+            const start = vsub(rig.pose[leg.mid].translation, rig.pose[leg.root].translation);
+            const knee = vlerp(start, .{ .x = inward * 0.82, .y = 0.15, .z = 0.42 }, weight);
+            ride.placeFoot(&rig.sit, rig.pose, i, vlerp(rig.pose[leg.end].translation, target, weight), knee, true);
+        }
+    }
+
+    if (drop > 0 and @abs(brace) < 1) seatInCar(rig, (drop - 0.06) / scale, 1 - @abs(brace));
+
+    var mounted: ?render.Mounted = null;
+    var working: ?render.Held = null;
+    const job = if (brawlart.racing and w >= 0.35 and rig.sit.ok) brawlart.job else null;
+
+    if (brawlart.racing and w >= 0.35 and rig.sit.ok and shared.weapons.specs[weapon].fire == .rocket) {
+        const right = rig.sit.arms[1];
+        const sight = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
+        const launch = render.shoulderGun(arts, weapon, look, place(pos, basis, .{ .x = rig.pose[right.root].translation.x, .y = rig.pose[right.root].translation.y, .z = rig.pose[right.root].translation.z }), basis.x.neg(), sight);
+        for ([_]Vec3{ launch.support, launch.grip }, [_]f32{ 0.6, -0.5 }, 0..) |at, side, arm| {
+            const off = at.sub(sight.scale(0.06)).sub(pos);
+
+            ride.hold(&rig.sit, rig.pose, arm, .{ .x = off.dot(basis.x) / scale, .y = off.dot(basis.y) / scale, .z = off.dot(basis.z) / scale }, .{ .x = side, .y = -1, .z = -0.1 });
+        }
+
+        mounted = launch;
+    }
+
+    if (job) |j| working = reloadSeated(rig, arts, weapon, j, mounted, pos, basis);
+
+    var tmp = rig.anim(.drive);
+
+    rig.pose_ptr[0] = rig.pose.ptr;
+    tmp.keyframeCount = 1;
+    tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
+    rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, riderLevel(seat, track), rig.model.boneMatrices), world);
+
+    if (dressed) undress(r);
+
+    const head = place(pos, basis, Vec3{ .x = rig.pose[rig.bones.head].translation.x, .y = rig.pose[rig.bones.head].translation.y, .z = rig.pose[rig.bones.head].translation.z });
+    const chest = place(pos, basis, Vec3{ .x = rig.pose[chest_bone].translation.x, .y = rig.pose[chest_bone].translation.y, .z = rig.pose[chest_bone].translation.z });
+    const hand = place(pos, basis, Vec3{ .x = rig.pose[rig.bones.hand].translation.x, .y = rig.pose[rig.bones.hand].translation.y, .z = rig.pose[rig.bones.hand].translation.z });
+    if (rig.sit.ok) {
+        for (0..2) |k| {
+            const arm = rig.sit.arms[k];
+            const fingers = rig.sit.hands[k];
+            const wrist = rig.pose[arm.end].translation;
+            const knuckle = rig.pose[fingers.middle].translation;
+
+            rig.grips[k] = place(pos, basis, .{ .x = (wrist.x + knuckle.x) * 0.5, .y = (wrist.y + knuckle.y) * 0.5, .z = (wrist.z + knuckle.z) * 0.5 });
+            rig.grip_dirs[k] = toWorld(basis, .{ .x = knuckle.x - wrist.x, .y = knuckle.y - wrist.y, .z = knuckle.z - wrist.z }).normalize();
+        }
+    }
+
+    brawlart.look = look;
+    brawlart.back_at = chest;
+    brawlart.origin_at = pos;
+
+    if (rig.sit.ok) {
+        const joints = [_]usize{ rig.sit.arms[0].root, rig.sit.arms[0].mid, rig.sit.arms[0].end, rig.sit.hands[0].middle, rig.sit.arms[1].root, rig.sit.arms[1].mid, rig.sit.arms[1].end, rig.sit.hands[1].middle, rig.sit.spine1, rig.sit.neck, rig.bones.head };
+
+        for (joints, &brawlart.joints_at) |bone, *at| {
+            const t = rig.pose[bone].translation;
+
+            at.* = place(pos, basis, .{ .x = t.x, .y = t.y, .z = t.z });
+        }
+    }
+    brawlart.guns = .{ .models = models, .arts = arts };
+
+    const body_q = qaxis(0, 1, 0, rig.aim_yaw * w);
+    const gear: Basis = .{
+        .x = toWorld(basis, qrot(body_q, .{ .x = 1, .y = 0, .z = 0 })),
+        .y = toWorld(basis, qrot(body_q, .{ .x = 0, .y = 1, .z = 0 })),
+        .z = toWorld(basis, qrot(body_q, .{ .x = 0, .y = 0, .z = 1 })),
+    };
+
+    if (!rig.gear) {
+        r.draw(kit.helmet, mesh.transform(head.add(gear.y.scale(0.06)), gear, 1), true);
+        r.draw(kit.rig, mesh.transform(chest.sub(gear.y.scale(0.05)), gear, 1), true);
+        r.draw(kit.pack, mesh.transform(chest.add(gear.z.scale(-0.04)).sub(gear.y.scale(0.02)), gear, 1), true);
+    }
+
+    if (w < 0.35) return;
+
+    const point = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
+
+    if (!brawlart.racing) return render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1, false);
+
+    const held = if (mounted) |m| m.held else render.heldGun(arts, weapon, hand, point);
+    const size = render.raceScale(weapon);
+
+    if (job) |j| {
+        if (working) |at| {
+            const shown = if (mounted != null) at else render.seatedGun(arts, weapon, hand, at.basis);
+
+            return render.drawReloadGun(r, models, arts, weapon, shown, j.kind, j.pose, true);
+        }
+    }
+
+    render.drawGunBare(r, models, arts, weapon, held.origin, held.basis, size, false);
+
+    if (brawlart.loaded) render.drawLoaded(r, arts, weapon, held.origin, held.basis, size);
+}

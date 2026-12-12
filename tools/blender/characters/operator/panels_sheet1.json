@@ -1,0 +1,64 @@
+{
+ "ground": 606,
+ "threshold": 12,
+ "out_height": 900,
+ "out_width": 600,
+ "pad": 50,
+ "views": {
+  "front": {
+   "box": [
+    526,
+    112,
+    786,
+    612
+   ],
+   "erase": [
+    [
+     526,
+     250,
+     553,
+     340
+    ]
+   ]
+  },
+  "back": {
+   "box": [
+    770,
+    112,
+    1014,
+    612
+   ]
+  },
+  "left": {
+   "box": [
+    1010,
+    112,
+    1190,
+    612
+   ]
+  },
+  "right": {
+   "box": [
+    1190,
+    112,
+    1370,
+    612
+   ],
+   "erase": [
+    [
+     1340,
+     112,
+     1370,
+     260
+    ]
+   ]
+  }
+ },
+ "edge": 2.4,
+ "close": 5,
+ "hole": 350,
+ "floor_top": 578,
+ "floor_threshold": 7,
+ "toe": 71,
+ "sheet": "~/Downloads/Dronefire Battle Operator Turnaround.png"
+}

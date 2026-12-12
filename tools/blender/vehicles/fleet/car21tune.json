@@ -1,0 +1,52 @@
+{
+ "high_agree": 0.95,
+ "high_full": 0.995,
+ "paint_gain": 1.2,
+ "paint_ao": 0.45,
+ "paint_rough": 0.058,
+ "paint_metal": 0.1,
+ "tow": 0.008,
+ "twill": 0.0,
+ "carbon_gain": 1.0,
+ "carbon_rough": 0.2,
+ "src_rough": 0.55,
+ "glass": [
+  0.006,
+  0.006,
+  0.007
+ ],
+ "glass_rough": 0.012,
+ "head_pct": 97,
+ "head_gain": 0.8,
+ "head_cap": 1.0,
+ "head_desat": 0.5,
+ "lamp_void": [
+  0.03,
+  0.03,
+  0.032
+ ],
+ "rim_gain": 1.2,
+ "rim_rough": 0.22,
+ "rim_metal": 0.55,
+ "tyre_gain": 1.0,
+ "calm": 1.6,
+ "twill_metal": 0.0,
+ "chrome_rough": 0.12,
+ "paint_flat": 0.85,
+ "flat_lo": 0.5,
+ "flat_hi": 0.8,
+ "paint_base": [
+  0.007,
+  0.235,
+  0.61
+ ],
+ "paint_rough_var": 0.008,
+ "paint_spec_floor": 0.8,
+ "src_tint": {
+  "wheelBL_W_logo__0": [
+   0.62,
+   0.2,
+   0.035
+  ]
+ }
+}

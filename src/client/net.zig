@@ -1,0 +1,2083 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const rl = @import("raylib");
+const shared = @import("shared");
+const game_mod = @import("game.zig");
+const ui = @import("ui.zig");
+const theme = @import("theme.zig");
+const settings = @import("settings.zig");
+const touch = @import("touch.zig");
+const driving = @import("driving.zig");
+const air = @import("air.zig");
+const profile = @import("profile.zig");
+const leaderboard = @import("leaderboard.zig");
+const haptics = @import("haptics.zig");
+const hud = @import("hud.zig");
+const kit = @import("kit.zig");
+const creds = @import("creds.zig");
+const netblock = @import("netblock.zig");
+const matchboard = @import("matchboard.zig");
+const raceonline = @import("raceonline.zig");
+
+const c = std.c;
+const net = shared.net;
+const login = shared.login;
+const math = shared.math;
+const Vec3 = math.Vec3;
+const Game = game_mod.Game;
+const windows = builtin.os.tag == .windows;
+const Addr = if (windows) extern struct { family: u16 = 2, port: u16, addr: u32, zero: [8]u8 = @splat(0) } else c.sockaddr.in;
+const Sock = if (windows) usize else c_int;
+const no_sock: Sock = if (windows) ~@as(usize, 0) else -1;
+
+extern "c" fn recv(fd: c_int, buf: [*]u8, len: usize, flags: c_int) isize;
+extern "c" fn inet_addr(cp: [*:0]const u8) u32;
+
+const win = struct {
+    extern "ws2_32" fn WSAStartup(version: u16, data: *[512]u8) callconv(.winapi) c_int;
+    extern "ws2_32" fn socket(af: c_int, kind: c_int, proto: c_int) callconv(.winapi) usize;
+    extern "ws2_32" fn sendto(s: usize, buf: [*]const u8, len: c_int, flags: c_int, to: *const anyopaque, tolen: c_int) callconv(.winapi) c_int;
+    extern "ws2_32" fn recv(s: usize, buf: [*]u8, len: c_int, flags: c_int) callconv(.winapi) c_int;
+    extern "ws2_32" fn ioctlsocket(s: usize, cmd: c_long, arg: *c_ulong) callconv(.winapi) c_int;
+    extern "ws2_32" fn inet_addr(cp: [*:0]const u8) callconv(.winapi) u32;
+    extern "kernel32" fn QueryPerformanceCounter(out: *i64) callconv(.winapi) c_int;
+    extern "kernel32" fn QueryPerformanceFrequency(out: *i64) callconv(.winapi) c_int;
+};
+
+fn openSocket() Sock {
+    if (!windows) return c.socket(c.AF.INET, c.SOCK.DGRAM, 0);
+
+    var data: [512]u8 = undefined;
+
+    if (win.WSAStartup(0x0202, &data) != 0) return no_sock;
+
+    const s = win.socket(2, 2, 0);
+    var nonblocking: c_ulong = 1;
+
+    if (s != no_sock) _ = win.ioctlsocket(s, @bitCast(@as(u32, 0x8004667E)), &nonblocking);
+
+    return s;
+}
+
+fn recvBytes(buf: []u8) isize {
+    if (windows) return win.recv(fd, buf.ptr, @intCast(buf.len), 0);
+
+    return recv(fd, buf.ptr, buf.len, c.MSG.DONTWAIT);
+}
+
+pub const default_server = "144.24.200.37";
+const send_every: f64 = 1.0 / 30.0;
+const resend_every: f64 = 0.3;
+const give_up: f64 = 6;
+const lost_after: f64 = 4;
+const away_gap: f64 = 1;
+const resume_window: f64 = 10;
+const create_after: f64 = 9;
+const rejoin_give_up: f64 = 30;
+const ring = 32;
+const settle_after_exit: f64 = 3;
+const event_repeats: u8 = 4;
+
+pub const Status = enum { idle, waiting, joined, rejected, timeout };
+
+const Ask = enum { create, join };
+
+const Phase = enum { hello, login };
+
+const Claim = struct {
+    hit: net.Hit,
+    sent: u8 = 0,
+};
+
+const Outgoing = struct {
+    ev: net.Event,
+    sent: u8 = 0,
+};
+
+const Kill = struct {
+    killer: [net.name_len]u8,
+    victim: [net.name_len]u8,
+    mine: bool,
+    life: f32,
+};
+
+pub var active = false;
+pub var status: Status = .idle;
+pub var reason: net.Reason = .no_room;
+pub var code: u16 = 0;
+pub var map: u8 = 0;
+pub var slot: u8 = 0;
+pub var ping_ms: f32 = 0;
+pub var lost = false;
+pub var resuming = false;
+pub var gave_up = false;
+pub var length: u8 = net.default_minutes;
+pub var bots: u8 = 0;
+pub var sniper_want = false;
+pub var sniper_only = false;
+pub var clock: net.Clock = .{};
+pub var race_room = false;
+pub var race_rules: u8 = 0;
+pub var race_want = false;
+
+var token: u32 = 0;
+var fd: Sock = no_sock;
+var server: Addr = undefined;
+var nonce: u32 = 0;
+var ask: Ask = .create;
+var ask_map: u8 = 0;
+var asked_at: f64 = 0;
+var first_ask: f64 = 0;
+var my_name: [net.name_len]u8 = @splat(0);
+var pass: [login.pass_max]u8 = @splat(0);
+var pass_len: usize = 0;
+var tried: creds.Login = .{};
+var phase: Phase = .hello;
+var keys: std.crypto.dh.X25519.KeyPair = undefined;
+var sealed: [login.sealed_len]u8 = undefined;
+var epoch: f64 = 0;
+var last_recv: f64 = 0;
+var send_at: f64 = 0;
+var keep_at: f64 = 0;
+var offset: f64 = 0;
+var interp: net.Interp = .{};
+var have_offset = false;
+var snaps: [ring]net.Snapshot = undefined;
+var snap_count: usize = 0;
+var snap_head: usize = 0;
+var claims: [32]Claim = undefined;
+var claim_count: usize = 0;
+var next_hit: u16 = 1;
+var names: [net.max_slots][net.name_len]u8 = @splat(@splat(0));
+var is_bot: [net.max_slots]bool = @splat(false);
+var looks: [net.max_slots]u8 = @splat(net.none);
+var outfits: [net.max_slots]u16 = @splat(0);
+var seen_shots: [net.max_slots]u8 = @splat(0);
+var seen_deaths: [net.max_slots]u8 = @splat(0);
+var known: [net.max_slots]bool = @splat(false);
+var my_deaths: u8 = 0;
+var my_warp: u8 = 0;
+var my_known = false;
+var kills: [5]Kill = undefined;
+var kill_count: usize = 0;
+var prng = std.Random.DefaultPrng.init(0x5eed);
+var rejoin_at: f64 = 0;
+var lost_since: f64 = 0;
+var prev_frame: f64 = 0;
+var resume_until: f64 = 0;
+var creator = false;
+var in_match = false;
+var outbox: [24]Outgoing = undefined;
+var outbox_count: usize = 0;
+var next_event: u16 = 1;
+var inbox: [32]net.Event = undefined;
+var inbox_count: usize = 0;
+var ev_last: u16 = 0;
+var ev_known = false;
+var parked: [net.max_parked]net.Ride = undefined;
+var parked_count: usize = 0;
+var parked_fresh = false;
+var ground_was: [net.max_ground]bool = @splat(false);
+var air_was: [net.max_air]bool = @splat(false);
+var last_ride: net.Ride = .{};
+var left_at: f64 = -100;
+var clock_known = false;
+var clock_left: f64 = 0;
+var clock_at: f64 = 0;
+var round_fresh = false;
+pub var board_open = false;
+pub var local = false;
+var local_awarded = false;
+var local_board: net.Snapshot = .{};
+pub var board_rect: ?rl.Rectangle = null;
+pub var board_dialog: ?rl.Rectangle = null;
+
+fn now() f64 {
+    if (windows) {
+        var count: i64 = 0;
+        var freq: i64 = 1;
+
+        _ = win.QueryPerformanceCounter(&count);
+        _ = win.QueryPerformanceFrequency(&freq);
+
+        return @as(f64, @floatFromInt(count)) / @as(f64, @floatFromInt(freq));
+    }
+
+    var ts: c.timespec = undefined;
+
+    _ = c.clock_gettime(c.CLOCK.MONOTONIC, &ts);
+
+    return @as(f64, @floatFromInt(ts.sec)) + @as(f64, @floatFromInt(ts.nsec)) / 1e9;
+}
+
+fn ms() u32 {
+    return @intFromFloat((now() - epoch) * 1000);
+}
+
+fn resolve() void {
+    var host_buf: [64:0]u8 = @splat(0);
+    var port: u16 = net.port;
+    var host: []const u8 = default_server;
+
+    if (c.getenv("DF_SERVER")) |env| {
+        const text = std.mem.sliceTo(env, 0);
+        var it = std.mem.splitScalar(u8, text, ':');
+
+        host = it.next() orelse default_server;
+
+        if (it.next()) |p| port = std.fmt.parseInt(u16, p, 10) catch port;
+    }
+
+    @memcpy(host_buf[0..@min(host.len, 63)], host[0..@min(host.len, 63)]);
+    server = .{ .port = std.mem.nativeToBig(u16, port), .addr = if (windows) win.inet_addr(&host_buf) else inet_addr(&host_buf) };
+}
+
+pub fn savedName() []const u8 {
+    return std.mem.sliceTo(&settings.player_name, 0);
+}
+
+pub fn defaultName() [net.name_len]u8 {
+    if (c.getenv("DF_NAME")) |n| return login.lowerName(net.nameOf(std.mem.sliceTo(n, 0)));
+
+    if (savedName().len > 0) return login.lowerName(net.nameOf(savedName()));
+
+    return net.nameOf("Player");
+}
+
+pub fn setName(text: []const u8) void {
+    my_name = login.lowerName(net.nameOf(std.mem.trim(u8, text, " ")));
+
+    if (my_name[0] == 0) my_name = net.nameOf("player");
+
+    settings.player_name = @splat(0);
+    @memcpy(settings.player_name[0..net.name_len], &my_name);
+    named = true;
+    settings.save();
+}
+
+var named = false;
+
+pub fn nameText() []const u8 {
+    if (my_name[0] == 0) pickName();
+
+    return net.nameSlice(&my_name);
+}
+
+fn pickName() void {
+    if (named) return;
+
+    my_name = defaultName();
+}
+
+pub fn open() bool {
+    if (fd != no_sock) return true;
+
+    fd = openSocket();
+
+    if (fd == no_sock) return false;
+
+    epoch = now() - 1;
+    prng = std.Random.DefaultPrng.init(@intFromFloat(now() * 1e6));
+    resolve();
+    pickName();
+
+    if (pass_len == 0) {
+        if (c.getenv("DF_PASS")) |p| setPassword(std.mem.sliceTo(p, 0));
+    }
+
+    return true;
+}
+
+pub fn sendRaw(data: []const u8) void {
+    sendBytes(data);
+}
+
+fn sendBytes(data: []const u8) void {
+    if (fd == no_sock) return;
+
+    if (windows) {
+        _ = win.sendto(fd, data.ptr, @intCast(data.len), 0, &server, @sizeOf(Addr));
+
+        return;
+    }
+
+    netblock.sent(c.sendto(fd, data.ptr, data.len, 0, @ptrCast(&server), @sizeOf(Addr)));
+}
+
+pub fn loginFailure(why: net.Reason) bool {
+    return switch (why) {
+        .bad_login, .locked, .bad_name, .bad_pass, .no_login => true,
+        else => false,
+    };
+}
+
+pub fn setPassword(text: []const u8) void {
+    std.crypto.secureZero(u8, &pass);
+
+    pass_len = @min(text.len, pass.len);
+    @memcpy(pass[0..pass_len], text[0..pass_len]);
+}
+
+pub fn passwordText() []const u8 {
+    return pass[0..pass_len];
+}
+
+pub fn restoreLogin() void {
+    var saved = creds.load() orelse return;
+
+    defer saved.wipe();
+
+    my_name = saved.name;
+    named = true;
+    settings.player_name = @splat(0);
+
+    @memcpy(settings.player_name[0..net.name_len], &saved.name);
+    setPassword(saved.password());
+}
+
+fn current(l: *const creds.Login) bool {
+    var held = creds.Login.of(my_name, passwordText());
+
+    defer held.wipe();
+
+    return held.same(l);
+}
+
+pub fn confirmLogin(l: *const creds.Login) void {
+    if (current(l)) creds.save(l);
+}
+
+pub fn denyLogin(l: *const creds.Login) void {
+    if (creds.forget(l) and current(l)) setPassword("");
+}
+
+pub fn logout() void {
+    creds.drop();
+    setPassword("");
+    tried.wipe();
+}
+
+fn sendAsk() void {
+    var w: net.Writer = .{};
+
+    asked_at = now();
+
+    switch (phase) {
+        .hello => {
+            w.start(.{ .kind = .hello });
+            w.u32v(nonce);
+            w.name(my_name);
+
+            for (keys.public_key) |b| w.u8v(b);
+        },
+        .login => {
+            w.start(.{ .kind = .login });
+            w.u32v(nonce);
+
+            for (sealed) |b| w.u8v(b);
+
+            if (ask == .create and (bots > 0 or sniper_want)) w.u8v(bots | if (sniper_want) net.sniper_only_bit else 0);
+        },
+    }
+
+    sendBytes(w.bytes());
+}
+
+fn onChallenge(r: *net.Reader) void {
+    const n = r.u32v();
+    var spub: [login.key_len]u8 = undefined;
+    var chal: [login.challenge_len]u8 = undefined;
+
+    for (&spub) |*b| b.* = r.u8v();
+
+    for (&chal) |*b| b.* = r.u8v();
+
+    if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
+
+    var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
+
+    @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
+
+    sealed = login.seal(session, nonce, my_name, req);
+    tried = creds.Login.of(my_name, req.password());
+    req.wipe();
+    session.wipe();
+    std.crypto.secureZero(u8, &keys.secret_key);
+    phase = .login;
+    sendAsk();
+}
+
+fn begin(kind: Ask) void {
+    if (!open()) {
+        status = .timeout;
+
+        return;
+    }
+
+    ask = kind;
+
+    if (!login.validPassword(passwordText())) {
+        status = .rejected;
+        reason = .bad_pass;
+
+        return;
+    }
+
+    nonce = prng.random().int(u32) | 1;
+    keys = login.newKeyPair();
+    phase = .hello;
+    status = .waiting;
+    first_ask = now();
+    sendAsk();
+}
+
+pub fn create(m: u8) void {
+    ask_map = m;
+    creator = true;
+    gave_up = false;
+    begin(.create);
+}
+
+pub fn join(room: u16) void {
+    code = room;
+    creator = false;
+    gave_up = false;
+    begin(.join);
+}
+
+fn rejoin(room: u16) void {
+    code = room;
+    begin(.join);
+}
+
+fn awayBetween(prev: f64, t: f64) bool {
+    return prev > 0 and t - prev > away_gap;
+}
+
+fn rejoinAction(is_creator: bool, waited: f64) enum { retry, create, give_up } {
+    if (waited > rejoin_give_up) return .give_up;
+
+    if (is_creator and waited > create_after) return .create;
+
+    return .retry;
+}
+
+pub fn cancel() void {
+    if (status == .joined) leave();
+
+    status = .idle;
+    sniper_only = false;
+    game_mod.sniper_only = false;
+}
+
+pub fn leave() void {
+    if (fd == no_sock or token == 0) return;
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .leave, .code = code, .token = token });
+
+    for (0..3) |_| sendBytes(w.bytes());
+
+    token = 0;
+}
+
+pub fn reset() void {
+    leave();
+    status = .idle;
+    sniper_only = false;
+    game_mod.sniper_only = false;
+    active = false;
+    lost = false;
+    in_match = false;
+    board_open = false;
+    kill_count = 0;
+    drive_mode = .unset;
+    placed = false;
+    race_room = false;
+    race_want = false;
+    raceonline.reset();
+    resetMatch();
+}
+
+fn resetMatch() void {
+    snap_count = 0;
+    snap_head = 0;
+    have_offset = false;
+    interp.reset();
+    claim_count = 0;
+    my_known = false;
+    known = @splat(false);
+    ev_known = false;
+    inbox_count = 0;
+    parked_count = 0;
+    clock_known = false;
+    round_fresh = false;
+}
+
+fn newRound() void {
+    my_known = false;
+    known = @splat(false);
+    kill_count = 0;
+    round_fresh = true;
+}
+
+fn syncClock(k: net.Clock) void {
+    const before = timeLeft();
+    const target: f64 = k.seconds();
+    const fresh = !clock_known or k.phase != clock.phase or k.round != clock.round;
+
+    if (clock_known and k.round != clock.round) newRound();
+
+    clock_left = if (fresh or @abs(target - before) > 0.5) target else before + (target - before) * 0.1;
+    clock_at = now();
+    clock = k;
+    clock_known = true;
+}
+
+pub fn clockKnown() bool {
+    return clock_known;
+}
+
+pub fn timeLeft() f64 {
+    if (!clock_known) return 0;
+
+    if (clock.phase == .waiting) return clock_left;
+
+    return @max(0, clock_left - (now() - clock_at));
+}
+
+pub fn localStart(you: u8, minutes: u8) void {
+    slot = you;
+    kill_count = 0;
+    my_deaths = 0;
+    board_open = false;
+    local_awarded = false;
+    names = @splat(@splat(0));
+    is_bot = @splat(false);
+    names[you] = my_name;
+
+    if (names[you][0] == 0) names[you] = defaultName();
+
+    localClock(.live, @as(f64, @floatFromInt(minutes)) * 60, minutes);
+}
+
+pub fn localName(i: usize, name: []const u8) void {
+    names[i] = net.nameOf(name);
+    is_bot[i] = true;
+}
+
+pub fn localClock(at: net.Phase, left: f64, minutes: u8) void {
+    clock = .{ .phase = at, .minutes = minutes, .left_ds = @intFromFloat(@min(65535, @max(0, left * 10))) };
+    clock_left = left;
+    clock_at = now();
+    clock_known = true;
+}
+
+pub fn localBoard(board: net.Snapshot, deaths: u8) void {
+    local_board = board;
+    my_deaths = deaths;
+}
+
+pub fn localSync(g: *const Game, fresh: bool) void {
+    const you = game_mod.you;
+
+    if (fresh) {
+        local = true;
+        localStart(you, net.default_minutes);
+
+        for (0..g.bots.items.len) |i| {
+            if (i < you) localName(i, net.callsigns[i]);
+        }
+    }
+
+    var board: net.Snapshot = .{};
+
+    for (g.bots.items, 0..) |b, i| {
+        if (!b.active or i >= you) continue;
+
+        board.ents[board.count] = .{ .slot = @intCast(i), .kills = b.kills, .deaths = b.deaths };
+        board.count += 1;
+    }
+
+    board.ents[board.count] = .{ .slot = you, .kills = @intCast(@min(255, g.kills)), .deaths = g.deaths };
+    board.count += 1;
+    localBoard(board, g.deaths);
+    localClock(g.match_phase, g.match_left, net.default_minutes);
+
+    if (g.match_phase != .results) {
+        local_awarded = false;
+    } else if (!local_awarded) {
+        local_awarded = true;
+        if (game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
+
+        const mine: shared.economy.Score = .{ .kills = g.kills, .deaths = g.deaths, .slot = you };
+        var place: u8 = 1;
+        for (board.ents[0..board.count]) |e| {
+            const score: shared.economy.Score = .{ .kills = e.kills, .deaths = e.deaths, .slot = e.slot };
+            if (score.slot != you and score.ahead(mine)) place += 1;
+        }
+        if (place <= 3) {
+            settings.offline_podiums +|= 1;
+            settings.save();
+        }
+    }
+}
+
+pub fn localKill(killer: u8, victim: u8) void {
+    feedKill(killer, victim);
+}
+
+pub fn localTick(dt: f32) void {
+    for (kills[0..kill_count]) |*k| k.life -= dt;
+
+    while (kill_count > 0 and kills[0].life <= 0) {
+        std.mem.copyForwards(Kill, kills[0 .. kill_count - 1], kills[1..kill_count]);
+        kill_count -= 1;
+    }
+}
+
+pub fn over() bool {
+    if (local and !active) return clock_known and (clock.phase == .results or (clock.phase == .live and timeLeft() <= 0));
+
+    if (!active or status != .joined or !clock_known or lost) return false;
+
+    return clock.phase == .results or (clock.phase == .live and timeLeft() <= 0);
+}
+
+pub fn dialogUp() bool {
+    if (!active and !local) return false;
+
+    return lost or over();
+}
+
+pub fn clockText(buf: []u8, seconds: f64) [:0]const u8 {
+    const whole: u32 = @intFromFloat(@ceil(@max(0, seconds)));
+
+    return print(buf, "{d}:{d:0>2}", .{ whole / 60, whole % 60 });
+}
+
+fn onJoined(r: *net.Reader, h: net.Header) void {
+    const s = r.u8v();
+    const m = r.u8v();
+    const n = r.u32v();
+    const k = net.Clock.read(r);
+    const complete = r.ok;
+    const rules = r.u8v();
+    const race_byte = r.u8v();
+
+    if (!complete or status != .waiting or n != nonce) return;
+
+    race_room = rules & 2 != 0;
+
+    if (race_room) race_rules = race_byte;
+
+    code = h.code;
+    token = h.token;
+    slot = s;
+    map = m;
+    sniper_only = rules & 1 != 0;
+    game_mod.sniper_only = sniper_only;
+    status = .joined;
+    confirmLogin(&tried);
+    last_recv = now();
+    lost = false;
+    resetMatch();
+    syncClock(k);
+}
+
+fn onReject(r: *net.Reader) void {
+    const why: net.Reason = @fromBackingInt(@intCast(r.u8v()));
+    const n = r.u32v();
+
+    if (status == .waiting and (n == nonce or n == 0)) {
+        status = .rejected;
+        reason = why;
+
+        if (phase == .login and n == nonce) switch (why) {
+            .bad_login => denyLogin(&tried),
+            .no_room, .full, .bad_map => confirmLogin(&tried),
+            else => {},
+        };
+
+        return;
+    }
+
+    if (status == .joined and why == .no_room and n == 0) {
+        lost = true;
+        last_recv = 0;
+    }
+}
+
+fn store(s: net.Snapshot) void {
+    if (snap_count > 0) {
+        const last = snaps[(snap_head + ring - 1) % ring];
+
+        if (s.time <= last.time) return;
+    }
+
+    snaps[snap_head] = s;
+    snap_head = (snap_head + 1) % ring;
+    snap_count = @min(snap_count + 1, ring);
+    interp.snapshot((now() - epoch) * 1000, @floatFromInt(s.time));
+    syncClock(s.clock);
+
+    const sample = @as(f64, @floatFromInt(s.time)) - (now() - epoch) * 1000;
+
+    if (!have_offset or @abs(sample - offset) > 400) {
+        offset = sample;
+        have_offset = true;
+    } else {
+        offset += (sample - offset) * 0.08;
+    }
+}
+
+fn onSnapshot(r: *net.Reader, h: net.Header) void {
+    if (h.token != token or status != .joined) return;
+
+    const s = net.Snapshot.read(r);
+
+    if (!r.ok) return;
+
+    last_recv = now();
+    lost = false;
+
+    if (s.echo != 0) {
+        const rtt = @as(f32, @floatFromInt(ms() -% s.echo)) - @as(f32, @floatFromInt(s.held));
+
+        if (rtt >= 0 and rtt < 5000) ping_ms = if (ping_ms == 0) rtt else ping_ms + (rtt - ping_ms) * 0.2;
+    }
+
+    var keep: usize = 0;
+
+    for (claims[0..claim_count]) |cl| {
+        if (net.newer(cl.hit.id, s.hit_ack)) {
+            claims[keep] = cl;
+            keep += 1;
+        }
+    }
+
+    claim_count = keep;
+    store(s);
+
+    for (s.events[0..s.event_count]) |e| {
+        if (ev_known and !net.newer(e.seq, ev_last)) continue;
+
+        const first = !ev_known;
+
+        ev_last = e.seq;
+        ev_known = true;
+
+        if (first or e.slot == slot or !e.valid()) continue;
+
+        if (inbox_count == inbox.len) {
+            std.mem.copyForwards(net.Event, inbox[0 .. inbox.len - 1], inbox[1..]);
+            inbox_count -= 1;
+        }
+
+        inbox[inbox_count] = e;
+        inbox_count += 1;
+    }
+}
+
+fn onRaceState(r: *net.Reader, h: net.Header) void {
+    if (h.token != token or status != .joined) return;
+
+    const s = shared.raceroom.State.read(r);
+
+    if (!r.ok) return;
+
+    last_recv = now();
+    lost = false;
+    raceonline.onState(s, now());
+}
+
+pub fn wallNow() f64 {
+    return now();
+}
+
+pub fn clockMs() u32 {
+    return ms();
+}
+
+pub fn sendRace(in: shared.raceroom.Input) void {
+    if (token == 0) return;
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .race_input, .code = code, .token = token });
+    in.write(&w);
+    sendBytes(w.bytes());
+}
+
+fn onRoster(r: *net.Reader, h: net.Header) void {
+    if (h.token != token) return;
+
+    const count = @min(r.u8v(), net.max_slots);
+
+    for (0..count) |_| {
+        const s = r.u8v();
+        const bot = r.u8v() != 0;
+        const n = r.name();
+        const look = r.u8v();
+        const colors = r.u16v();
+
+        if (!r.ok or s >= net.max_slots) return;
+
+        names[s] = n;
+        is_bot[s] = bot;
+        looks[s] = look;
+        outfits[s] = colors;
+    }
+
+    const n = @min(r.u8v(), net.max_parked);
+    var got: usize = 0;
+
+    for (0..n) |_| {
+        const d = net.Ride.read(r);
+
+        if (!r.ok) break;
+
+        if (!d.valid()) continue;
+
+        parked[got] = d;
+        got += 1;
+    }
+
+    parked_count = got;
+    parked_fresh = true;
+}
+
+fn retryBlocked() void {
+    if (status == .timeout) begin(ask);
+
+    if (profile.state == .failed) profile.retry();
+
+    if (leaderboard.state == .failed) leaderboard.fetch(leaderboard.sort, true);
+}
+
+pub fn pump() void {
+    if (fd == no_sock) return;
+
+    if (netblock.cameBack()) retryBlocked();
+
+    var count: u32 = 0;
+
+    while (count < 256) : (count += 1) {
+        var buf: [net.max_packet]u8 = undefined;
+        const n = recvBytes(&buf);
+
+        if (n <= 0) break;
+
+        var r: net.Reader = .{ .data = buf[0..@intCast(n)] };
+        const h = r.header() orelse continue;
+
+        if (profile.claim(h.kind, r) or leaderboard.claim(h.kind, r)) continue;
+
+        switch (h.kind) {
+            .joined => onJoined(&r, h),
+            .reject => onReject(&r),
+            .challenge => onChallenge(&r),
+            .snapshot => onSnapshot(&r, h),
+            .roster => onRoster(&r, h),
+            .race_state => onRaceState(&r, h),
+            .race_roster => if (h.token == token and status == .joined) raceonline.onRoster(shared.raceroom.Roster.read(&r)),
+            else => {},
+        }
+    }
+
+    const t = now();
+
+    profile.tick();
+    leaderboard.tick();
+
+    if (status == .waiting) {
+        if (t - first_ask > give_up) {
+            status = .timeout;
+        } else if (t - asked_at > resend_every) {
+            sendAsk();
+        }
+    }
+
+    if (status == .joined and !in_match and t - keep_at > 0.5) {
+        keep_at = t;
+        sendInput(.{ .time = ms(), .flags = net.InFlag.loading });
+    }
+}
+
+fn sendInput(in: net.Input) void {
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .input, .code = code, .token = token });
+    in.write(&w);
+    sendBytes(w.bytes());
+}
+
+fn serverNow() f64 {
+    return (now() - epoch) * 1000 + offset;
+}
+
+fn renderTime() u32 {
+    return @intFromFloat(@max(0, interp.playback orelse (serverNow() - interp.ms)));
+}
+
+pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
+    if (index >= net.max_slots or amount <= 0) return;
+
+    const target: u8 = @intCast(index);
+
+    if (claim_count > 0) {
+        const last = &claims[claim_count - 1];
+
+        if (last.sent == 0 and last.hit.target == target and last.hit.splash == splash) {
+            last.hit.amount += amount;
+            last.hit.head = last.hit.head or head;
+
+            return;
+        }
+    }
+
+    if (claim_count == claims.len) {
+        std.mem.copyForwards(Claim, claims[0 .. claims.len - 1], claims[1..]);
+        claim_count -= 1;
+    }
+
+    claims[claim_count] = .{ .hit = .{ .id = next_hit, .target = target, .amount = amount, .at = at, .head = head, .splash = splash, .view = renderTime() } };
+    claim_count += 1;
+    next_hit +%= 1;
+}
+
+fn shotOf(kind: game_mod.ProjectileKind) u8 {
+    return switch (kind) {
+        .grenade => net.Shot.grenade,
+        .fireball => net.Shot.fireball,
+        else => net.Shot.rocket,
+    };
+}
+
+fn kindOf(what: u8) game_mod.ProjectileKind {
+    return switch (what) {
+        net.Shot.grenade => .grenade,
+        net.Shot.fireball => .fireball,
+        else => .rocket,
+    };
+}
+
+fn queue(e: net.Event) void {
+    if (status != .joined) return;
+
+    var ev = e;
+
+    ev.seq = next_event;
+    next_event +%= 1;
+
+    if (outbox_count == outbox.len) {
+        std.mem.copyForwards(Outgoing, outbox[0 .. outbox.len - 1], outbox[1..]);
+        outbox_count -= 1;
+    }
+
+    outbox[outbox_count] = .{ .ev = ev };
+    outbox_count += 1;
+}
+
+pub fn fire(p: game_mod.Projectile) void {
+    queue(.{ .kind = .fire, .id = p.net_id, .what = shotOf(p.kind), .pos = p.pos, .vel = p.vel, .radius = p.splash, .gravity = p.gravity, .life = p.life, .damage = p.damage, .knockback = p.knockback });
+}
+
+pub fn boom(p: game_mod.Projectile, at: Vec3) void {
+    queue(.{ .kind = .boom, .id = p.net_id, .what = shotOf(p.kind), .pos = at, .radius = p.splash, .damage = p.damage, .knockback = p.knockback });
+}
+
+fn deliver(g: *Game) void {
+    for (inbox[0..inbox_count]) |e| {
+        const kind = kindOf(e.what);
+
+        switch (e.kind) {
+            .fire => g.remoteFire(.{
+                .kind = kind,
+                .pos = e.pos,
+                .vel = e.vel,
+                .life = @max(0.1, e.life),
+                .damage = e.damage,
+                .splash = e.radius,
+                .knockback = e.knockback,
+                .gravity = e.gravity,
+                .heading = e.vel.normalize(),
+                .owner = e.slot,
+                .net_id = e.id,
+            }),
+            .boom => g.remoteBoom(e.slot, e.id, kind, e.pos, e.radius, e.damage, e.knockback),
+            _ => {},
+        }
+    }
+
+    inbox_count = 0;
+}
+
+fn rideOf(e: net.Ent) ?net.Ride {
+    if (e.flags & net.EntFlag.riding == 0 or !e.ride.valid()) return null;
+
+    return e.ride;
+}
+
+fn blendRide(a: ?net.Ride, z: ?net.Ride, k: f32) ?net.Ride {
+    const to = z orelse return a;
+    const from = a orelse return to;
+
+    if (from.kind != to.kind or from.index != to.index or from.pos.distance(to.pos) > 40) return to;
+
+    var out = to;
+
+    out.pos = from.pos.lerp(to.pos, k);
+    out.yaw = lerpAngle(from.yaw, to.yaw, k);
+    out.pitch = lerpAngle(from.pitch, to.pitch, k);
+    out.roll = lerpAngle(from.roll, to.roll, k);
+    out.speed = from.speed + (to.speed - from.speed) * k;
+    out.steer = from.steer + (to.steer - from.steer) * k;
+    out.gun = from.gun + (to.gun - from.gun) * k;
+
+    return out;
+}
+
+fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
+    switch (d.kind) {
+        net.RideKind.ground => {
+            if (d.index >= g.vehicles.len or driving.drives(d.index)) return;
+
+            const v = &g.vehicles[d.index];
+
+            if (d.flags & net.RideFlag.wrecked != 0) {
+                if (v.alive()) driving.wreckRemote(g, d.index);
+
+                return;
+            }
+
+            if (v.wreck > 1e8) return;
+
+            if (!v.alive()) {
+                v.wreck = 0;
+                v.hp = v.spec().hp;
+            }
+
+            v.remote = true;
+            v.pos = d.pos;
+            v.prev = d.pos;
+            v.yaw = d.yaw;
+            v.pitch = d.pitch;
+            v.roll = if (v.twoWheeled()) 0 else d.roll;
+            v.lean = if (v.twoWheeled()) d.roll else 0;
+            v.wheelie = if (v.twoWheeled()) d.gun else 0;
+            v.speed = d.speed;
+            v.side = 0;
+            v.vy = 0;
+            v.steer = d.steer;
+            v.occupied = d.flags & net.RideFlag.occupied != 0;
+            v.boosting = d.flags & net.RideFlag.boosting != 0;
+            v.grounded = d.flags & net.RideFlag.grounded != 0;
+            driving.honking[d.index] = d.flags & net.RideFlag.horn != 0;
+            v.spin += d.speed * dt / @max(v.spec().wheel, 0.1);
+            ground_was[d.index] = true;
+        },
+        net.RideKind.air => {
+            if (d.index >= air.crafts.len or air.seat == d.index) return;
+
+            const a = &air.crafts[d.index];
+
+            if (!a.active) return;
+
+            if (d.flags & net.RideFlag.wrecked != 0) {
+                if (a.alive()) air.wreckRemote(g, d.index);
+
+                return;
+            }
+
+            if (a.hp <= 0) {
+                a.hp = a.spec().hp;
+                a.wreck = 0;
+            }
+
+            a.remote = true;
+            a.pos = d.pos;
+            a.prev = d.pos;
+            a.yaw = d.yaw;
+            a.pitch = d.pitch;
+            a.roll = d.roll;
+            a.speed = d.speed;
+            a.vel = math.lookDir(d.yaw, d.pitch).scale(d.speed);
+            a.lift = d.steer;
+            a.throttle = math.clamp01(d.gun * 2);
+            a.grounded = d.flags & net.RideFlag.grounded != 0;
+            air_was[d.index] = true;
+        },
+        else => {},
+    }
+}
+
+fn applyParked(g: *Game) void {
+    if (!parked_fresh) return;
+
+    parked_fresh = false;
+
+    for (parked[0..parked_count]) |d| {
+        if (d.kind == last_ride.kind and d.index == last_ride.index and now() - left_at < settle_after_exit * 2) continue;
+
+        switch (d.kind) {
+            net.RideKind.ground => {
+                if (d.index >= g.vehicles.len or driving.seat == d.index) continue;
+
+                const v = &g.vehicles[d.index];
+
+                if (v.remote or !v.alive()) continue;
+
+                if (v.pos.distance(d.pos) < 1 and @abs(lerpAngle(v.yaw, d.yaw, 1) - v.yaw) < 0.2) continue;
+
+                v.pos = d.pos;
+                v.prev = d.pos;
+                v.yaw = d.yaw;
+                v.pitch = d.pitch;
+                v.roll = if (v.twoWheeled()) 0 else d.roll;
+                v.lean = if (v.twoWheeled()) d.roll else 0;
+                v.wheelie = 0;
+                v.speed = 0;
+                v.side = 0;
+                v.vy = 0;
+            },
+            net.RideKind.air => {
+                if (d.index >= air.crafts.len or air.seat == d.index) continue;
+
+                const a = &air.crafts[d.index];
+
+                if (a.remote or !a.alive()) continue;
+
+                if (a.pos.distance(d.pos) < 1) continue;
+
+                a.pos = d.pos;
+                a.prev = d.pos;
+                a.yaw = d.yaw;
+                a.pitch = d.pitch;
+                a.roll = d.roll;
+                a.speed = 0;
+                a.vel = .{};
+                a.grounded = d.flags & net.RideFlag.grounded != 0;
+            },
+            else => {},
+        }
+    }
+}
+
+fn releaseRides(g: *Game) void {
+    for (&g.vehicles, 0..) |*v, i| {
+        if (i >= ground_was.len) break;
+
+        if (v.remote and !ground_was[i] and !driving.drives(i)) {
+            v.remote = false;
+            v.occupied = false;
+            driving.honking[i] = false;
+            v.speed = 0;
+            v.side = 0;
+            v.vy = 0;
+        }
+    }
+
+    for (&air.crafts, 0..) |*a, i| {
+        if (i >= air_was.len) break;
+
+        if (a.remote and !air_was[i]) {
+            a.remote = false;
+
+            if (a.grounded) {
+                a.speed = 0;
+                a.vel = .{};
+            }
+        }
+    }
+}
+
+fn ownRide(g: *Game) net.Ride {
+    var d: net.Ride = .{};
+
+    if (driving.seat) |i| {
+        d = groundRide(g, i);
+
+        if (driving.place == 0 or g.vehicles[i].remote) d.flags |= net.RideFlag.occupied;
+
+        if (driving.drives(i) and driving.honking[i]) d.flags |= net.RideFlag.horn;
+
+        d.sitIn(driving.place);
+    } else if (air.seat) |i| {
+        d = airRide(i);
+        d.flags |= net.RideFlag.occupied;
+    } else if (last_ride.kind != net.RideKind.none and now() - left_at < settle_after_exit and !stolen(g, last_ride)) {
+        d = if (last_ride.kind == net.RideKind.ground) groundRide(g, last_ride.index) else airRide(last_ride.index);
+    }
+
+    if (d.kind != net.RideKind.none and d.carriesCar() and (driving.seat != null or air.seat != null)) {
+        last_ride = d;
+        left_at = now();
+    }
+
+    return d;
+}
+
+fn stolen(g: *Game, d: net.Ride) bool {
+    if (d.kind != net.RideKind.ground or d.index >= g.vehicles.len) return false;
+
+    return g.vehicles[d.index].remote;
+}
+
+fn groundRide(g: *Game, i: usize) net.Ride {
+    if (i >= g.vehicles.len or i >= net.max_ground) return .{};
+
+    const v = g.vehicles[i];
+    var d: net.Ride = .{ .kind = net.RideKind.ground, .index = @intCast(i), .pos = v.pos, .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll + v.lean, .speed = v.speed, .steer = v.steer, .gun = v.wheelie };
+
+    if (v.grounded) d.flags |= net.RideFlag.grounded;
+    if (v.boosting) d.flags |= net.RideFlag.boosting;
+    if (!v.alive()) d.flags |= net.RideFlag.wrecked;
+
+    return d;
+}
+
+fn airRide(i: usize) net.Ride {
+    if (i >= air.crafts.len or i >= net.max_air) return .{};
+
+    const a = air.crafts[i];
+    var d: net.Ride = .{ .kind = net.RideKind.air, .index = @intCast(i), .pos = a.pos, .yaw = a.yaw, .pitch = a.pitch, .roll = a.roll, .speed = a.speed, .steer = a.lift, .gun = a.throttle * 0.5 };
+
+    if (a.grounded) d.flags |= net.RideFlag.grounded;
+    if (!a.alive()) d.flags |= net.RideFlag.wrecked;
+
+    return d;
+}
+
+fn findEnt(s: *const net.Snapshot, which: u8) ?net.Ent {
+    for (s.ents[0..s.count]) |e| {
+        if (e.slot == which) return e;
+    }
+
+    return null;
+}
+
+fn newest() ?*const net.Snapshot {
+    if (local and !active) return &local_board;
+
+    if (snap_count == 0) return null;
+
+    return &snaps[(snap_head + ring - 1) % ring];
+}
+
+fn bracket(t: f64) struct { a: *const net.Snapshot, b: *const net.Snapshot, k: f32 } {
+    const last = newest().?;
+    var first = last;
+    var i: usize = 0;
+
+    while (i + 1 < snap_count) : (i += 1) {
+        const older = &snaps[(snap_head + ring * 2 - 2 - i) % ring];
+        const newer_s = &snaps[(snap_head + ring * 2 - 1 - i) % ring];
+        const ta: f64 = @floatFromInt(older.time);
+        const tb: f64 = @floatFromInt(newer_s.time);
+
+        if (ta <= t and t <= tb) return .{ .a = older, .b = newer_s, .k = @floatCast((t - ta) / @max(1, tb - ta)) };
+        first = older;
+    }
+
+    const edge = if (t < @as(f64, @floatFromInt(first.time))) first else last;
+    return .{ .a = edge, .b = edge, .k = 0 };
+}
+
+fn lerpAngle(a: f32, b: f32, k: f32) f32 {
+    const tau = std.math.pi * 2;
+    const d = @mod(b - a + std.math.pi, tau) - std.math.pi;
+
+    return a + d * k;
+}
+
+pub fn slotName(i: usize) []const u8 {
+    return net.nameSlice(&names[i]);
+}
+
+pub fn slotBot(i: usize) bool {
+    return is_bot[i];
+}
+
+fn feedName(who: u8) [net.name_len]u8 {
+    return if (who == slot) net.nameOf("You") else names[who];
+}
+
+fn feedKill(killer: u8, victim: u8) void {
+    var k: Kill = .{ .killer = @splat(0), .victim = feedName(victim), .mine = killer == slot or victim == slot, .life = 5 };
+
+    if (killer < net.max_slots and killer != victim) k.killer = feedName(killer);
+
+    if (kill_count == kills.len) {
+        std.mem.copyForwards(Kill, kills[0 .. kills.len - 1], kills[1..]);
+        kill_count -= 1;
+    }
+
+    kills[kill_count] = k;
+    kill_count += 1;
+}
+
+fn faceSpawn(g: *Game, pos: Vec3) void {
+    for (shared.world.spawns, 0..) |at, i| {
+        if (at.distance(pos) < 1 and i < shared.world.spawn_yaws.len) g.yaw = shared.world.spawn_yaws[i];
+    }
+}
+
+fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
+    if (!my_known) {
+        my_known = true;
+        my_deaths = me.deaths;
+        my_warp = me.warp;
+
+        if (me.pos.distance(g.player.pos) > 3) {
+            g.player.pos = me.pos;
+            g.prev_pos = me.pos;
+            g.player.vel = .{};
+            faceSpawn(g, me.pos);
+        }
+    }
+
+    if (me.warp != my_warp) {
+        my_warp = me.warp;
+        g.player.pos = me.pos;
+        g.prev_pos = me.pos;
+        g.player.vel = .{};
+    }
+
+    g.kills = me.kills;
+
+    if (me.deaths != my_deaths) {
+        my_deaths = me.deaths;
+        feedKill(me.attacker, slot);
+
+        if (g.dead <= 0) {
+            g.hp = 0;
+            g.dead = net.respawn_s;
+            g.banner = net.respawn_s;
+            g.banner_kind = .erased;
+            haptics.play(.death, 1);
+        }
+
+        return;
+    }
+
+    if (me.flags & net.EntFlag.alive == 0 or g.dead > 0) return;
+
+    const hp: f32 = @floatFromInt(me.hp);
+
+    if (hp < g.hp - 0.5) {
+        var from = g.player.center().add(math.flatDir(g.yaw).scale(5));
+
+        if (me.attacker < net.max_slots) {
+            if (findEnt(latest, me.attacker)) |a| from = a.pos.add(.{ .y = 1.4 });
+        }
+
+        const to = from.sub(g.player.center());
+        const amount = g.hp - hp;
+
+        g.since_hurt = 0;
+        g.hurt_flash = 0.45;
+        g.hurt_dir = std.math.atan2(to.x, to.z) - g.yaw;
+        haptics.hurt(amount, haptics.bearing(to.x, to.z, g.yaw));
+    }
+
+    g.hp = hp;
+}
+
+fn applyOthers(g: *Game, dt: f32) void {
+    const latest = newest() orelse return;
+    const span = bracket(@as(f64, @floatFromInt(renderTime())));
+
+    ground_was = @splat(false);
+    air_was = @splat(false);
+
+    for (&g.bots.items, 0..) |*b, i| {
+        const s: u8 = @intCast(i);
+
+        b.riding = false;
+        b.seat = null;
+        b.place = 0;
+
+        if (s == slot or s >= net.max_slots) {
+            b.active = false;
+
+            continue;
+        }
+
+        const now_e = findEnt(latest, s) orelse {
+            b.active = false;
+            known[i] = false;
+
+            continue;
+        };
+        const a = findEnt(span.a, s) orelse now_e;
+        const z = findEnt(span.b, s) orelse a;
+        var pos = a.pos.lerp(z.pos, span.k);
+        const jetpack = a.flags & net.EntFlag.jetpack != 0;
+        const flight = jetpack and z.flags & net.EntFlag.jetpack != 0 and a.warp == z.warp;
+        const seconds = @as(f32, @floatFromInt(span.b.time - span.a.time)) / 1000;
+        const have_flight_velocity = span.a.flight_velocity and span.b.flight_velocity;
+        if (flight and have_flight_velocity and seconds > 0 and seconds <= 0.12) {
+            pos.y = net.flightHeight(a.pos.y, z.pos.y, a.vel.y, z.vel.y, seconds, span.k);
+        } else if ((jetpack or z.flags & net.EntFlag.jetpack != 0) and a.warp != z.warp) {
+            pos = if (span.k < 1) a.pos else z.pos;
+        }
+
+        if (blendRide(rideOf(a), rideOf(z), span.k)) |d| {
+            if (d.carriesCar()) applyRide(g, d, dt);
+
+            if ((d.drives() or d.seat() > 0) and d.flags & net.RideFlag.wrecked == 0) {
+                b.riding = true;
+                b.place = d.seat();
+
+                if (d.kind == net.RideKind.ground) b.seat = d.index;
+            }
+        }
+
+        if (!known[i]) {
+            known[i] = true;
+            seen_shots[i] = now_e.shots;
+            seen_deaths[i] = now_e.deaths;
+            b.* = .{ .remote = true, .active = true, .anim = @floatFromInt(i) };
+        }
+
+        if (now_e.deaths != seen_deaths[i]) {
+            seen_deaths[i] = now_e.deaths;
+            feedKill(now_e.attacker, s);
+
+            if (now_e.attacker == slot) {
+                g.feed.spawn(.{ .kind = .eliminated, .name = names[s], .life = game_mod.eliminated_life });
+                g.confirmKill();
+            }
+        }
+
+        b.active = true;
+        b.remote = true;
+        b.body.pos = pos;
+        b.prev = pos;
+        b.body.vel = .{ .x = a.vel.x + (z.vel.x - a.vel.x) * span.k, .z = a.vel.z + (z.vel.z - a.vel.z) * span.k };
+        if (flight and have_flight_velocity) {
+            b.body.vel.y = std.math.lerp(a.vel.y, z.vel.y, span.k);
+        } else if (flight and seconds > 0) {
+            b.body.vel.y = std.math.clamp((z.pos.y - a.pos.y) / seconds, -32, 32);
+        }
+        b.body.grounded = a.flags & net.EntFlag.grounded != 0;
+        b.body.jetpack = jetpack and !b.riding;
+        b.human = a.flags & net.EntFlag.bot == 0;
+        b.look = looks[i];
+        b.colors = outfits[i];
+        b.yaw = lerpAngle(a.yaw, z.yaw, span.k);
+        b.pitch = a.pitch + (z.pitch - a.pitch) * span.k;
+        b.weapon = if (a.weapon < shared.weapons.specs.len) a.weapon else 0;
+        b.hp = @floatFromInt(a.hp);
+        b.max_hp = 100;
+        b.anim += dt;
+        b.flash = @max(0, b.flash - dt);
+        b.shot = @max(0, b.shot - dt);
+
+        if (a.flags & net.EntFlag.alive == 0) {
+            b.dead = if (b.dead < 0) 0 else @min(3.5, b.dead + dt);
+        } else {
+            if (b.dead >= 0) b.anim = 0;
+
+            b.dead = -1;
+        }
+
+        if (a.shots != seen_shots[i]) {
+            seen_shots[i] = a.shots;
+
+            if (b.dead < 0) {
+                const aim = math.lookDir(b.yaw, b.pitch);
+                const eye = pos.add(.{ .y = shared.movement.eye_height });
+                const muzzle = eye.add(aim.scale(0.6)).add(.{ .y = -0.15 });
+                const wall = shared.movement.raycast(shared.world.pieces, muzzle, aim, 120);
+                const reach = if (wall) |w| w.t else 120;
+
+                b.shot = 0.12;
+                g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = 0.07 });
+            }
+        }
+    }
+
+    releaseRides(g);
+    applyParked(g);
+}
+
+pub fn frame(g: *Game, dt: f32) void {
+    if (!active) {
+        if (local) localTick(dt);
+
+        return;
+    }
+
+    in_match = true;
+    pump();
+
+    const t = now();
+    const elapsed = if (prev_frame > 0) t - prev_frame else dt;
+
+    if (awayBetween(prev_frame, t)) {
+        last_recv = t;
+        lost = false;
+        interp.reset();
+        resume_until = t + resume_window;
+        send_at = 0;
+    }
+
+    prev_frame = t;
+    resuming = t < resume_until;
+
+    for (kills[0..kill_count]) |*k| k.life -= dt;
+
+    while (kill_count > 0 and kills[0].life <= 0) {
+        std.mem.copyForwards(Kill, kills[0 .. kill_count - 1], kills[1..kill_count]);
+        kill_count -= 1;
+    }
+
+    if (status == .joined and t - last_recv > lost_after) lost = true;
+
+    if (!lost) lost_since = 0 else if (lost_since == 0) lost_since = t;
+
+    if (lost) {
+        reconnect(t);
+
+        for (&g.bots.items) |*b| {
+            if (b.remote) b.active = false;
+        }
+
+        return;
+    }
+
+    if (status != .joined) return;
+
+    if (race_room) return raceonline.frame(g, dt);
+
+    if (round_fresh) {
+        round_fresh = false;
+        driving.exit(g);
+        air.exit(g);
+        g.respawn();
+        g.kills = 0;
+
+        if (newest()) |latest| {
+            if (findEnt(latest, slot)) |me| {
+                g.player.pos = me.pos;
+                g.prev_pos = me.pos;
+                faceSpawn(g, me.pos);
+            }
+        }
+    }
+
+    if (newest()) |latest| {
+        if (findEnt(latest, slot)) |me| applySelf(g, me, latest);
+    }
+
+    deliver(g);
+
+    if (newest()) |latest| {
+        const server_ms = serverNow();
+        interp.step(elapsed, server_ms - @as(f64, @floatFromInt(latest.time)));
+        interp.advanceView(elapsed, server_ms - interp.ms);
+    }
+
+    applyOthers(g, dt);
+
+    if (t - send_at < send_every) return;
+
+    send_at = t;
+
+    var in: net.Input = .{
+        .time = ms(),
+        .view = renderTime(),
+        .pos = g.player.pos,
+        .vel = g.player.vel,
+        .yaw = g.yaw,
+        .pitch = g.pitch,
+        .weapon = g.arsenal.current().weapon,
+        .shots = g.shots,
+    };
+
+    if (g.dead <= 0) in.flags |= net.InFlag.alive;
+    if (g.ads > 0.5) in.flags |= net.InFlag.aiming;
+    if (g.player.grounded) in.flags |= net.InFlag.grounded;
+
+    in.look = settings.character;
+    in.colors = settings.outfit();
+
+    in.ride = ownRide(g);
+    if (g.canJetpack() and in.ride.kind == net.RideKind.none) {
+        if (g.player.jetpack) in.flags |= net.InFlag.jetpack;
+    }
+
+    var keep: usize = 0;
+
+    for (outbox[0..outbox_count]) |*o| {
+        if (in.event_count < net.max_out_events) {
+            in.events[in.event_count] = o.ev;
+            in.event_count += 1;
+            o.sent += 1;
+        }
+
+        if (o.sent < event_repeats) {
+            outbox[keep] = o.*;
+            keep += 1;
+        }
+    }
+
+    outbox_count = keep;
+
+    for (claims[0..claim_count]) |*cl| {
+        if (in.hit_count >= net.max_hits) break;
+
+        in.hits[in.hit_count] = cl.hit;
+        in.hit_count += 1;
+        cl.sent +|= 1;
+    }
+
+    sendInput(in);
+}
+
+fn reconnect(t: f64) void {
+    const action = rejoinAction(creator, t - lost_since);
+
+    if (action == .give_up) {
+        gave_up = true;
+
+        return;
+    }
+
+    if (status == .waiting) return;
+
+    if (t < rejoin_at) return;
+
+    rejoin_at = t + 1;
+
+    if (status == .rejected and loginFailure(reason)) return;
+
+    if (status == .rejected and reason == .no_room and action == .create) {
+        create(map);
+
+        return;
+    }
+
+    rejoin(code);
+}
+
+const Drive = enum { unset, off, shoot, walk, watch, rocket, nade, cruise };
+
+var drive_mode: Drive = .unset;
+var drive_t: f32 = 0;
+var placed = false;
+
+fn humanTarget(g: *Game) ?Vec3 {
+    const eye = g.player.eye();
+    var best: ?Vec3 = null;
+    var best_d: f32 = 1e9;
+
+    for (g.bots.items, 0..) |b, i| {
+        if (!b.remote or !b.active or b.dead >= 0 or is_bot[i]) continue;
+
+        var at = b.chest();
+
+        if (b.seat) |k| at = g.vehicles[k].center();
+
+        const d = at.distance(eye);
+
+        if (d < best_d) {
+            best_d = d;
+            best = at;
+        }
+    }
+
+    return best;
+}
+
+fn placeNear(g: *Game) void {
+    if (placed) return;
+
+    placed = true;
+
+    var at: ?Vec3 = null;
+    var face: f32 = 0;
+
+    if (c.getenv("DF_WATCHCAR")) |t| {
+        const i = std.fmt.parseInt(usize, std.mem.sliceTo(t, 0), 10) catch 0;
+
+        if (i < g.vehicles.len) {
+            const v = g.vehicles[i];
+
+            at = v.pos.add(v.right().scale(-9)).add(v.forward().scale(-6));
+            face = v.yaw;
+        }
+    }
+
+    if (c.getenv("DF_WATCHAIR")) |t| {
+        const kind = std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0;
+
+        for (air.crafts) |a| {
+            if (a.active and a.kind == kind) {
+                at = a.pos.add(math.flatDir(a.yaw + 1.3).scale(a.spec().radius + 14));
+                face = a.yaw;
+            }
+        }
+    }
+
+    if (c.getenv("DF_WATCHRUNWAY")) |t| {
+        const r = shared.terrain.runway;
+        const along = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 30;
+
+        at = .{ .x = r[0] + along, .y = 0, .z = r[1] + 9 };
+        face = std.math.pi;
+    }
+
+    const p = at orelse return;
+    const ground = shared.terrain.height(p.x, p.z);
+
+    g.player = shared.movement.Player.spawn(.{ .x = p.x, .y = @max(p.y, ground) + 0.5, .z = p.z });
+    g.prev_pos = g.player.pos;
+    g.yaw = face;
+}
+
+pub fn drive(g: *Game, controls: *game_mod.Controls) void {
+    if (drive_mode == .unset) {
+        const env = std.mem.sliceTo(c.getenv("DF_NETTEST") orelse "off", 0);
+
+        drive_mode = std.meta.stringToEnum(Drive, env) orelse .off;
+    }
+
+    if (drive_mode == .off or !active or g.dead > 0) return;
+
+    drive_t += rl.GetFrameTime();
+
+    if (drive_mode == .walk) {
+        controls.forward = if (@mod(drive_t, 6) < 3) 1 else -1;
+        controls.right = @sin(drive_t * 1.3);
+
+        return;
+    }
+
+    if (drive_mode == .cruise) {
+        if (!placed) {
+            placed = true;
+
+            if (driving.seat) |i| {
+                const r = shared.terrain.runway;
+                const v = &g.vehicles[i];
+
+                v.pos = .{ .x = r[0], .y = shared.terrain.height(r[0], r[1]), .z = r[1] };
+                v.yaw = std.math.pi * 0.5;
+                shared.vehicle.settle(v, shared.world.pieces);
+                g.yaw = v.yaw;
+            }
+        }
+
+        if (humanTarget(g) == null) return;
+
+        controls.forward = if (@mod(drive_t, 12) < 6) 0.3 else -0.3;
+
+        return;
+    }
+
+    if (drive_mode == .watch or drive_mode == .rocket or drive_mode == .nade) {
+        placeNear(g);
+
+        if (drive_mode == .rocket) {
+            g.gunEquip("Bazooka");
+            g.arsenal.held().reserve = 12;
+        }
+
+        const seen = humanTarget(g) orelse return;
+        const eye = g.player.eye();
+        const side = seen.sub(eye).cross(math.up).normalize().scale(12);
+        const aim = switch (drive_mode) {
+            .rocket => seen.add(side).add(.{ .y = -1.4 }),
+            .nade => eye.lerp(seen.add(side), 0.6),
+            else => if (c.getenv("DF_WATCHSIDE") != null) seen.lerp(eye.sub(side), 0.5) else seen,
+        };
+        const to = aim.sub(g.player.eye()).normalize();
+
+        g.yaw = std.math.atan2(to.x, to.z);
+        g.pitch = std.math.asin(std.math.clamp(to.y, -1, 1));
+
+        if (drive_mode == .rocket) {
+            controls.fire_down = @mod(drive_t, 2.5) < 0.6;
+            controls.fire_pressed = controls.fire_down;
+        }
+
+        if (drive_mode == .nade) {
+            g.pitch += 0.25;
+            g.arsenal.grenades = 3;
+            controls.grenade = @mod(drive_t, 3) < 0.5;
+        }
+
+        return;
+    }
+
+    placeNear(g);
+
+    const eye = g.player.eye();
+    var best: ?Vec3 = null;
+    var best_d: f32 = 1e9;
+
+    for (g.bots.items) |b| {
+        if (!b.remote or !b.alive()) continue;
+
+        const d = b.chest().distance(eye);
+
+        if (d < best_d) {
+            best_d = d;
+            best = b.chest();
+        }
+    }
+
+    const target = best orelse return;
+    const to = target.sub(eye).normalize();
+
+    g.yaw = std.math.atan2(to.x, to.z);
+    g.pitch = std.math.asin(std.math.clamp(to.y, -1, 1));
+    controls.fire_down = true;
+    controls.fire_pressed = @mod(drive_t, 0.2) < 0.1;
+}
+
+fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch "";
+}
+
+fn pingColor() rl.Color {
+    if (ping_ms < 90) return ui.green;
+
+    if (ping_ms < 170) return ui.yellow;
+
+    return ui.red;
+}
+
+pub fn scoreboardHeld(pad: ?c_int) bool {
+    if (rl.IsKeyDown(rl.KEY_TAB)) return true;
+
+    if (pad) |id| return rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT);
+
+    return false;
+}
+
+pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+    if (!active and !local) return &.{};
+
+    if (lost) {
+        cells[0] = .{ .text = if (resuming) "Reconnecting" else "Connection lost, reconnecting", .color = kit.red, .dot = kit.red };
+
+        return cells[0..1];
+    }
+
+    const room = print(text[0..24], "ROOM {d:0>3}", .{code});
+    const ping = print(text[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))});
+    const score = print(text[48..96], "{d} K   {d} D", .{ g.kills, my_deaths });
+    const ending = clock.phase == .results or timeLeft() <= 0;
+    const remaining = if (clock.phase == .results) 0 else timeLeft();
+    const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
+    const blink = urgent and @mod(timeLeft(), 1) > 0.5;
+    const time_text = clockText(text[96..112], remaining);
+
+    cells[0] = .{ .text = time_text, .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
+
+    if (!active) {
+        cells[1] = .{ .text = score, .color = kit.muted };
+
+        return cells[0..2];
+    }
+
+    cells[1] = .{ .text = room };
+    cells[2] = .{ .text = ping, .dot = pingColor() };
+    cells[3] = .{ .text = score, .color = kit.muted };
+
+    return cells[0..4];
+}
+
+pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
+    board_rect = null;
+    board_dialog = null;
+
+    if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
+    if (std.c.getenv("DF_ROUNDVIEW") != null) drawRoundPreview();
+    if (std.c.getenv("DF_BOARDVIEW") != null) drawBoardPreview();
+
+    if ((!active and !local) or paused) return;
+
+    if (race_room) {
+        if (lost) drawLost();
+
+        return;
+    }
+
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const u = @min(h / 900, w / 1500);
+    const y = @round(22 * u);
+
+    if (!over() and !lost and !board_open and hud.scopeFilled(&g) and !scoreboardHeld(pad)) return;
+
+    if (!over() and !lost) {
+        var text: [112]u8 = undefined;
+        var held: [4]kit.Cell = undefined;
+        const cells = matchCells(g, &text, &held);
+        const total = kit.infoWidth(u, cells);
+
+        kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
+
+        if (active and netstatOn()) drawNetStat(w, y + 40 * u, u);
+
+        if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
+
+        const kill_left = if (touch_ui and !board_open) hud.touchHealthLeft(w, h, u) else if (touch_ui) touch.feedLeft(w, h) else 36 * u;
+        const kill_top = if (touch_ui and !board_open) @max(76 * u, hud.touchHealthBase(u) + 18 * u) else 76 * u;
+        drawKills(font, u, hud.left_edge orelse kill_left, kill_top);
+    }
+
+    if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
+
+    if (lost) drawLost();
+}
+
+fn netstatOn() bool {
+    return c.getenv("DF_NETSTAT") != null;
+}
+
+fn drawNetStat(w: f32, y: f32, u: f32) void {
+    var text: [4][32]u8 = undefined;
+    const cells = [_]kit.Cell{
+        .{ .text = print(&text[0], "JITTER {d:.1} MS", .{interp.jitter}) },
+        .{ .text = print(&text[1], "BUFFER {d:.0} MS", .{interp.ms}), .dot = if (interp.degraded) kit.red else null },
+        .{ .text = print(&text[2], "{d:.0} SNAP/S", .{interp.rate}) },
+        .{ .text = print(&text[3], "{d} STARVED", .{interp.starved}) },
+    };
+
+    kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
+}
+
+fn drawKills(font: rl.Font, u: f32, x: f32, top: f32) void {
+    var row: f32 = 0;
+    var buf: [64]u8 = undefined;
+
+    for (kills[0..kill_count]) |k| {
+        const size = 15 * u;
+        const line = if (k.killer[0] == 0)
+            print(&buf, "{s} fell", .{net.nameSlice(&k.victim)})
+        else
+            print(&buf, "{s}  >  {s}", .{ net.nameSlice(&k.killer), net.nameSlice(&k.victim) });
+        const tw = ui.width(font, line, size);
+        const alpha = @min(1, k.life * 2);
+        const yy = top + row * 34 * u;
+        const color = if (k.mine) ui.accent else ui.red;
+
+        ui.card(x, yy, tw + 30 * u, 28 * u, alpha);
+        rl.DrawRectangleRec(.{ .x = x, .y = yy + 6 * u, .width = 2 * u, .height = 16 * u }, ui.fade(color, alpha));
+        ui.text(font, line, x + 16 * u, yy + 6 * u, size, ui.fade(ui.white, alpha * 0.92));
+        row += 1;
+    }
+}
+
+fn ranked(order: *[net.max_slots]net.Ent) usize {
+    const latest = newest() orelse return 0;
+    var n: usize = 0;
+
+    for (latest.ents[0..latest.count]) |e| {
+        order[n] = e;
+        n += 1;
+    }
+
+    std.mem.sort(net.Ent, order[0..n], {}, struct {
+        fn more(_: void, a: net.Ent, b: net.Ent) bool {
+            const left: shared.economy.Score = .{ .kills = a.kills, .deaths = a.deaths, .slot = a.slot };
+            return left.ahead(.{ .kills = b.kills, .deaths = b.deaths, .slot = b.slot });
+        }
+    }.more);
+
+    return n;
+}
+
+fn boardRows(order: []const net.Ent, text: *[net.max_slots][24]u8, out: *[net.max_slots]matchboard.Row) []const matchboard.Row {
+    for (order, 0..) |e, i| {
+        out[i] = .{ .name = print(&text[i], "{s}", .{net.nameSlice(&names[e.slot])}), .kills = e.kills, .deaths = e.deaths, .you = e.slot == slot };
+    }
+
+    return out[0..order.len];
+}
+
+fn drawResults(pad: ?c_int) void {
+    var order: [net.max_slots]net.Ent = undefined;
+    const n = ranked(&order);
+
+    if (n == 0) return;
+
+    var text: [net.max_slots][24]u8 = undefined;
+    var list: [net.max_slots]matchboard.Row = undefined;
+    var buf: [128]u8 = undefined;
+    var shout: [net.name_len]u8 = undefined;
+    const top = order[0];
+    const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
+    const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
+    const winner = if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
+    const score = print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
+    var room_buf: [48]u8 = undefined;
+    const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";
+    const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";
+
+    matchboard.roundOver(boardRows(order[0..n], &text, &list), .{ .winner = winner, .score = score, .next = next, .room = room, .key = key });
+}
+
+fn drawBoard(under: f32) void {
+    var order: [net.max_slots]net.Ent = undefined;
+    const n = ranked(&order);
+
+    if (n == 0) return;
+
+    var text: [net.max_slots][24]u8 = undefined;
+    var list: [net.max_slots]matchboard.Row = undefined;
+
+    board_dialog = matchboard.board(boardRows(order[0..n], &text, &list), under);
+}
+
+fn drawBoardPreview() void {
+    const sample = [_][:0]const u8{ "You", "Falcon", "Moss", "Ridge", "Talon", "Nova", "Quinn", "Onyx", "Cruz", "Kilo", "Jett", "Rook", "Vex", "Zane", "Ace", "Bolt" };
+    const count = if (std.c.getenv("DF_BOARDVIEW")) |t| std.math.clamp(std.fmt.parseInt(usize, std.mem.sliceTo(t, 0), 10) catch 6, 1, sample.len) else 6;
+    var rows: [sample.len]matchboard.Row = undefined;
+
+    for (0..count) |i| rows[i] = .{ .name = sample[i], .kills = @intCast(20 - i), .deaths = @intCast(2 + i), .you = i == 0 };
+
+    _ = matchboard.board(rows[0..count], 90 * theme.layoutScale());
+}
+
+fn drawRoundPreview() void {
+    const rows = [_]matchboard.Row{
+        .{ .name = "You", .kills = 14, .deaths = 3, .you = true },
+        .{ .name = "Falcon", .kills = 11, .deaths = 5, .you = false },
+        .{ .name = "Moss", .kills = 8, .deaths = 7, .you = false },
+        .{ .name = "Ridge", .kills = 4, .deaths = 9, .you = false },
+    };
+    const key: ?[:0]const u8 = if (theme.screenView().keyed()) "Esc" else null;
+
+    matchboard.roundOver(&rows, .{ .winner = "YOU WIN", .score = "14 kills", .next = "Next round 0:12", .room = "ROOM 042   38 MS", .key = key });
+}
+
+fn drawLost() void {
+    const closed = status == .rejected and reason == .no_room;
+    const note: [:0]const u8 = if (closed and creator and lost_since > 0) "Room closed, opening a new one" else if (closed) "Looking for your room" else "Reconnecting to the server";
+
+    matchboard.lost(note, resuming);
+}
+
+test "a long gap between frames counts as a suspend, a short one does not" {
+    try std.testing.expect(awayBetween(10, 25));
+    try std.testing.expect(!awayBetween(10, 10.05));
+    try std.testing.expect(!awayBetween(0, 500));
+}
+
+test "a lost room is only recreated by its creator after the grace" {
+    try std.testing.expectEqual(.retry, rejoinAction(false, 12));
+    try std.testing.expectEqual(.retry, rejoinAction(true, 3));
+    try std.testing.expectEqual(.create, rejoinAction(true, 12));
+    try std.testing.expectEqual(.retry, rejoinAction(false, 29));
+    try std.testing.expectEqual(.give_up, rejoinAction(false, 31));
+    try std.testing.expectEqual(.give_up, rejoinAction(true, 31));
+}

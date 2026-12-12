@@ -1,0 +1,815 @@
+const std = @import("std");
+const math = @import("math.zig");
+const terrain = @import("terrain.zig");
+const vehicle = @import("vehicle.zig");
+const world = @import("world.zig");
+pub const route = @import("race_route.zig");
+
+const Vec3 = math.Vec3;
+
+pub const racer_count = 11;
+pub const player_slot = 10;
+
+pub const car_count = blk: {
+    var n = 0;
+
+    for (vehicle.specs) |spec| {
+        if (spec.class == .car) n += 1;
+    }
+
+    break :blk n;
+};
+
+pub const Difficulty = enum { easy, normal, hard };
+pub const Phase = enum { countdown, running, results };
+
+pub const Config = struct {
+    player_car: u8 = 0,
+    laps: u8 = 3,
+    difficulty: Difficulty = .normal,
+};
+
+pub const Racer = struct {
+    lap: u8 = 0,
+    next_gate: u8 = 0,
+    hint: u16 = 0,
+    progress: f32 = 0,
+    route_distance: f32 = 0,
+    lateral: f32 = 0,
+    current_lap: f32 = 0,
+    last_lap: f32 = 0,
+    best_lap: f32 = 0,
+    total: f32 = 0,
+    finish_time: f32 = 0,
+    finish_place: u8 = 0,
+    reset_pos: Vec3 = .{},
+    reset_yaw: f32 = 0,
+    reset_cooldown: f32 = 0,
+    pinned: f32 = 0,
+    lock: f32 = 0,
+    wrong_time: f32 = 0,
+    wrong_way: bool = false,
+    resets: u16 = 0,
+    out: f32 = 0,
+    crashes: u16 = 0,
+    astray: f32 = 0,
+    airborne: f32 = 0,
+};
+
+pub const respawn_time: f32 = 2.5;
+pub const astray_time: f32 = 1;
+pub const astray_margin: f32 = 4;
+pub const sunk_depth: f32 = 1.5;
+pub const flight_limit: f32 = 4;
+pub const wall_give: f32 = 0.25;
+pub const escape_margin: f32 = 1.5;
+pub const escape_fade: f32 = 1;
+pub const far_off: f32 = 40;
+
+pub const State = struct {
+    config: Config = .{},
+    phase: Phase = .countdown,
+    countdown: f32 = 3,
+    go_timer: f32 = 0,
+    clock: f32 = 0,
+    racers: [racer_count]Racer = @splat(.{}),
+    finish_order: u8 = 0,
+    reset_requested: [racer_count]bool = @splat(false),
+    reset_notice: bool = false,
+    online: bool = false,
+    referee: bool = false,
+    ignored: [racer_count]bool = @splat(false),
+    external: [racer_count]bool = @splat(false),
+    escapes: u16 = 0,
+    fade: f32 = 0,
+
+    pub fn init(config: Config) State {
+        var state: State = .{ .config = config };
+
+        route.load(route.current());
+
+        for (&state.racers, 0..) |*racer, i| {
+            const pose = gridPose(i);
+            const pr = route.track.locate(pose.pos);
+
+            racer.reset_pos = pose.pos;
+            racer.reset_yaw = pose.yaw;
+            racer.hint = pr.index;
+            racer.progress = -@as(f32, @floatFromInt(i + 1));
+        }
+
+        return state;
+    }
+
+    pub fn gateCount(s: *const State) usize {
+        _ = s;
+
+        return route.track.gate_count;
+    }
+
+    pub fn gate(s: *const State, i: usize) route.Gate {
+        _ = s;
+
+        return route.track.gates[i];
+    }
+
+    pub fn driving(s: *const State) bool {
+        return s.racing(player_slot);
+    }
+
+    pub fn racing(s: *const State, slot: usize) bool {
+        return s.phase == .running and s.racers[slot].finish_place == 0;
+    }
+
+    pub fn canDrive(s: *const State, slot: usize) bool {
+        return s.phase != .countdown and s.racers[slot].lock <= 0 and s.racers[slot].out <= 0;
+    }
+
+    pub fn crash(s: *State, slot: usize) void {
+        const racer = &s.racers[slot];
+
+        if (!s.racing(slot) or racer.out > 0) return;
+
+        racer.out = respawn_time;
+        racer.crashes += 1;
+        racer.wrong_time = 0;
+        racer.wrong_way = false;
+    }
+
+    pub fn crashed(s: *const State, slot: usize) bool {
+        return s.racers[slot].out > 0;
+    }
+
+    pub fn requestReset(s: *State) void {
+        s.requestResetSlot(player_slot);
+    }
+
+    pub fn requestResetSlot(s: *State, slot: usize) void {
+        if (s.racing(slot) and s.racers[slot].reset_cooldown <= 0) s.reset_requested[slot] = true;
+    }
+
+    fn fence(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
+        const t = &route.track;
+
+        if (t.count == 0) return;
+
+        var pr = t.project(car.pos, racer.hint, 6);
+
+        if (pr.gap > 144) pr = t.locate(car.pos);
+
+        const wall = route.wallAt(t, pr);
+        const reach = route.reachAt(t, pr);
+        const side = @abs(pr.lateral);
+
+        if (reach <= 0 or side > reach + far_off) return;
+
+        if (side > reach + escape_margin) {
+            s.escapes += 1;
+            std.log.warn("race wall escape: slot {d} at {d:.0} m, {d:.1} m past the wall, pos {d:.1} {d:.1} {d:.1}", .{ slot, pr.distance, side - reach, car.pos.x, car.pos.y, car.pos.z });
+            s.putBack(racer, car, slot, pr);
+
+            return;
+        }
+
+        if (wall <= 0) return;
+
+        const out = t.at(pr.index).right.scale(std.math.sign(pr.lateral));
+        const fwd = car.forward();
+        const right = car.right();
+        const spec = car.spec();
+        const along = @abs(fwd.x * out.x + fwd.z * out.z) * spec.length * 0.5;
+        const across = @abs(right.x * out.x + right.z * out.z) * spec.width * 0.5;
+        const push = side + along + across - wall - wall_give;
+
+        if (push <= 0) return;
+
+        var vel = fwd.scale(car.speed).add(right.scale(car.side));
+        const away = vel.x * out.x + vel.z * out.z;
+
+        car.pos.x -= out.x * push;
+        car.pos.z -= out.z * push;
+
+        if (away > 0) vel = vel.sub(Vec3{ .x = out.x * away, .z = out.z * away });
+
+        car.speed = vel.dot(fwd);
+        car.side = vel.dot(right);
+    }
+
+    fn putBack(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize, pr: route.Projection) void {
+        const t = &route.track;
+        const keep_pos = racer.reset_pos;
+        const keep_yaw = racer.reset_yaw;
+
+        racer.reset_pos = t.point(pr.distance, 0);
+        racer.reset_yaw = t.yawAt(pr.index);
+        racer.hint = pr.index;
+        resetCar(racer, car, slot);
+        racer.reset_pos = keep_pos;
+        racer.reset_yaw = keep_yaw;
+        racer.astray = 0;
+        racer.airborne = 0;
+
+        if (slot == player_slot) {
+            s.reset_notice = true;
+            s.fade = escape_fade;
+        }
+    }
+
+    pub fn takeResetNotice(s: *State) bool {
+        const noticed = s.reset_notice;
+
+        s.reset_notice = false;
+
+        return noticed;
+    }
+
+    pub fn position(s: *const State, slot: usize) u8 {
+        const racer = s.racers[slot];
+        var place: u8 = 1;
+
+        if (racer.finish_place > 0) return racer.finish_place;
+
+        for (s.racers, 0..) |other, i| {
+            if (i == slot) continue;
+            if (other.finish_place > 0 or other.progress > racer.progress or (other.progress == racer.progress and i < slot)) place += 1;
+        }
+
+        return place;
+    }
+
+    pub fn currentLap(s: *const State, slot: usize) u8 {
+        return @min(s.config.laps, s.racers[slot].lap + 1);
+    }
+
+    pub fn lapsDown(s: *const State, slot: usize, other: usize) u8 {
+        if (!s.racing(slot) or s.racers[other].finish_place > 0) return 0;
+
+        return nearbyLapsDown(s.racers[slot].progress, s.racers[other].progress);
+    }
+
+    pub fn previewResults(s: *State) void {
+        const length = route.track.length;
+
+        s.phase = .results;
+        s.countdown = 0;
+        s.go_timer = 0;
+        s.finish_order = 4;
+
+        for (&s.racers, 0..) |*racer, i| {
+            racer.lap = s.config.laps;
+            racer.current_lap = 0;
+            racer.best_lap = 36.8 + @as(f32, @floatFromInt(i)) * 0.17;
+
+            if (i < 3) {
+                racer.finish_place = @intCast(i + 1);
+                racer.finish_time = 111.2 + @as(f32, @floatFromInt(i)) * 0.9;
+                racer.total = racer.finish_time;
+                racer.last_lap = racer.best_lap + 0.4;
+            } else {
+                racer.lap = s.config.laps - 1;
+                racer.progress = length * (@as(f32, @floatFromInt(s.config.laps)) - 0.38 - @as(f32, @floatFromInt(i)) * 0.02);
+            }
+        }
+
+        const player = &s.racers[player_slot];
+
+        player.lap = s.config.laps;
+        player.progress = length * @as(f32, @floatFromInt(s.config.laps));
+        player.current_lap = 0;
+        player.last_lap = 38.1;
+        player.best_lap = 37.8;
+        player.total = 114.4;
+        player.finish_time = 114.4;
+        player.finish_place = 4;
+    }
+
+    pub fn step(s: *State, vehicles: []vehicle.Vehicle, dt: f32) void {
+        if (s.phase == .countdown) {
+            s.countdown -= dt;
+
+            if (s.countdown <= 0) {
+                s.phase = .running;
+                s.countdown = 0;
+                s.go_timer = 1;
+            }
+
+            return;
+        }
+
+        s.go_timer = @max(0, s.go_timer - dt);
+        s.fade = @max(0, s.fade - dt);
+        s.clock += dt;
+
+        const n = @min(racer_count, vehicles.len);
+
+        for (s.racers[0..n], vehicles[0..n], 0..) |*racer, *car, slot| {
+            if (s.ignored[slot]) continue;
+
+            if (!s.external[slot]) s.fence(racer, car, slot);
+
+            racer.reset_cooldown = @max(0, racer.reset_cooldown - dt);
+            racer.lock = @max(0, racer.lock - dt);
+
+            if (racer.finish_place > 0) {
+                _ = track(racer, car);
+
+                continue;
+            }
+
+            racer.current_lap += dt;
+            racer.total += dt;
+
+            if (s.external[slot]) {
+                s.updateProgress(racer, car, slot, dt);
+
+                continue;
+            }
+
+            if (racer.out > 0) {
+                racer.out -= dt;
+
+                if (racer.out <= 0) {
+                    racer.out = 0;
+                    resetCar(racer, car, slot);
+
+                    if (slot == player_slot) s.reset_notice = true;
+                }
+
+                continue;
+            }
+
+            const pinned = (@abs(car.speed) < 1 and terrain.rail(car.pos.x, car.pos.z) < 1.5 + car.spec().length * 0.5) or (terrain.rail(car.pos.x, car.pos.z) < -0.5 and terrain.roadDistance(car.pos.x, car.pos.z) > 9);
+
+            racer.pinned = if (pinned) racer.pinned + dt else 0;
+
+            if (racer.pinned > 3 and racer.reset_cooldown <= 0) {
+                racer.pinned = 0;
+                s.reset_requested[slot] = true;
+            }
+
+            racer.airborne = if (car.grounded) 0 else racer.airborne + dt;
+            racer.astray = if (astray(racer, car)) racer.astray + dt else 0;
+
+            if (racer.astray > astray_time) {
+                racer.astray = 0;
+                racer.airborne = 0;
+                rescue(racer, car, slot);
+
+                if (slot == player_slot) s.reset_notice = true;
+
+                s.updateProgress(racer, car, slot, dt);
+
+                continue;
+            }
+
+            if (s.reset_requested[slot]) {
+                resetCar(racer, car, slot);
+
+                if (slot == player_slot) s.reset_notice = true;
+            }
+
+            s.updateProgress(racer, car, slot, dt);
+        }
+
+        s.reset_requested = @splat(false);
+    }
+
+    fn updateProgress(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize, dt: f32) void {
+        const t = &route.track;
+        const next = racer.next_gate;
+        const g = t.gates[next];
+        const base: f32 = if (next == 0) 0 else t.gates[next - 1].distance;
+        const sample = track(racer, car);
+        var d = racer.route_distance;
+
+        if (d < base - t.length / 2) d += t.length;
+        if (d > g.distance + t.length / 2) d -= t.length;
+
+        racer.progress = @as(f32, @floatFromInt(racer.lap)) * t.length + std.math.clamp(d, base - 60, g.distance);
+
+        const travel = car.pos.sub(car.prev);
+        const along = if (dt > 0) travel.dot(sample.tangent) / dt else 0;
+
+        if (@abs(car.speed) > 2 and along < -1.5) {
+            racer.wrong_time += dt;
+        } else {
+            racer.wrong_time = @max(0, racer.wrong_time - dt * 3);
+        }
+
+        racer.wrong_way = racer.wrong_time > 1.25;
+
+        if (!crossed(car.prev, car.pos, g)) return;
+
+        racer.reset_pos = g.pos;
+        racer.reset_yaw = std.math.atan2(g.tangent.x, g.tangent.z);
+
+        if (next + 1 < t.gate_count) {
+            racer.next_gate += 1;
+            racer.progress = @as(f32, @floatFromInt(racer.lap)) * t.length + g.distance;
+
+            return;
+        }
+
+        racer.lap += 1;
+        racer.last_lap = racer.current_lap;
+        racer.current_lap = 0;
+
+        if (racer.best_lap == 0 or racer.last_lap < racer.best_lap) racer.best_lap = racer.last_lap;
+
+        racer.next_gate = 0;
+        racer.progress = @as(f32, @floatFromInt(racer.lap)) * t.length;
+
+        if (racer.lap < s.config.laps or s.online) return;
+
+        s.finish_order += 1;
+        racer.finish_place = s.finish_order;
+        racer.finish_time = racer.total;
+        racer.progress = @as(f32, @floatFromInt(s.config.laps)) * t.length + @as(f32, @floatFromInt(racer_count - racer.finish_place));
+
+        if (slot == player_slot and !s.referee) s.phase = .results;
+    }
+};
+
+pub fn nearbyLapsDown(progress: f32, other_progress: f32) u8 {
+    const gap = (progress - other_progress) / route.track.length;
+    const laps = @round(gap);
+
+    return if (laps >= 1 and laps <= 255 and @abs(gap - laps) <= 0.1) @intFromFloat(laps) else 0;
+}
+
+fn track(racer: *Racer, car: *const vehicle.Vehicle) *const route.Sample {
+    const t = &route.track;
+    var pr = t.project(car.pos, racer.hint, 6);
+
+    if (pr.gap > 144) pr = t.locate(car.pos);
+
+    racer.hint = pr.index;
+    racer.route_distance = pr.distance;
+    racer.lateral = pr.lateral;
+
+    return t.at(pr.index);
+}
+
+pub const GridPose = struct { pos: Vec3, yaw: f32 };
+
+pub fn gridPose(slot: usize) GridPose {
+    const g = route.track.grid[slot];
+
+    return .{ .pos = .{ .x = g.x, .y = terrain.height(g.x, g.z), .z = g.z }, .yaw = g.yaw };
+}
+
+pub fn kindCount(class: vehicle.Class) usize {
+    var n: usize = 0;
+
+    for (vehicle.specs) |spec| {
+        if (spec.class == class) n += 1;
+    }
+
+    return n;
+}
+
+pub fn kindOf(class: vehicle.Class, index: usize) u8 {
+    var seen: usize = 0;
+    const wrap = index % @max(1, kindCount(class));
+
+    for (vehicle.specs, 0..) |spec, i| {
+        if (spec.class != class) continue;
+        if (seen == wrap) return @intCast(i);
+
+        seen += 1;
+    }
+
+    return 0;
+}
+
+pub fn botKind(player_kind: u8, slot: usize) u8 {
+    const class = vehicle.specs[player_kind].class;
+    const others = @max(1, kindCount(class) - 1);
+    var mine: usize = 0;
+
+    for (vehicle.specs[0..player_kind]) |spec| {
+        if (spec.class == class) mine += 1;
+    }
+
+    return kindOf(class, mine + 1 + slot % others);
+}
+
+test "bots ride as many different models as the grid allows" {
+    for (0..vehicle.count) |player| {
+        const class = vehicle.specs[player].class;
+        var seen: [vehicle.count]bool = @splat(false);
+        var distinct: usize = 0;
+
+        for (0..racer_count) |slot| {
+            if (slot == player_slot) continue;
+
+            const kind = botKind(@intCast(player), slot);
+
+            try std.testing.expect(kind != player and vehicle.specs[kind].class == class);
+
+            if (!seen[kind]) distinct += 1;
+
+            seen[kind] = true;
+        }
+
+        try std.testing.expectEqual(@min(racer_count - 1, kindCount(class) - 1), distinct);
+    }
+}
+
+pub fn carKind(index: usize) u8 {
+    var seen: usize = 0;
+
+    for (vehicle.specs, 0..) |spec, i| {
+        if (spec.class != .car) continue;
+        if (seen == index) return @intCast(i);
+
+        seen += 1;
+    }
+
+    return 0;
+}
+
+fn crossed(prev: Vec3, now: Vec3, g: route.Gate) bool {
+    const a = prev.sub(g.pos).dot(g.tangent);
+    const b = now.sub(g.pos).dot(g.tangent);
+
+    if (a >= 0 or b < 0 or b <= a) return false;
+
+    const at = prev.lerp(now, -a / (b - a));
+    const right = g.tangent.cross(math.up);
+
+    return @abs(at.sub(g.pos).dot(right)) <= g.half_width;
+}
+
+fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
+    if (car.righting > 0) return false;
+
+    if (car.pos.y < terrain.height(car.pos.x, car.pos.z) - sunk_depth) return true;
+
+    if (racer.airborne > flight_limit) return true;
+
+    if (!car.grounded or car.rush.air != .none) return false;
+
+    const t = &route.track;
+    const near = t.at(racer.hint);
+
+    if (@max(-racer.lateral - near.left, racer.lateral - near.width_right) <= astray_margin) return false;
+
+    const p = t.locate(car.pos);
+    const o = t.at(p.index);
+
+    return @max(-p.lateral - o.left, p.lateral - o.width_right) > astray_margin;
+}
+
+fn rescue(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
+    const t = &route.track;
+    const next = racer.next_gate;
+    const base: f32 = if (next == 0) 0 else t.gates[next - 1].distance;
+    const end = t.gates[next].distance;
+    var d = racer.route_distance;
+
+    if (d < base - t.length / 2) d += t.length;
+    if (d > end + t.length / 2) d -= t.length;
+
+    d = std.math.clamp(d, base + 1, @max(base + 1, end - 2));
+
+    const i = t.indexAt(d);
+    const keep_pos = racer.reset_pos;
+    const keep_yaw = racer.reset_yaw;
+
+    racer.reset_pos = t.point(d, 0);
+    racer.reset_yaw = t.yawAt(i);
+    racer.hint = @intCast(i);
+    resetCar(racer, car, slot);
+    racer.reset_pos = keep_pos;
+    racer.reset_yaw = keep_yaw;
+}
+
+fn resetCar(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
+    const occupied = car.occupied;
+    const tangent = math.flatDir(racer.reset_yaw);
+    const right = tangent.cross(math.up);
+    const offset: f32 = (@as(f32, @floatFromInt(slot % 3)) - 1) * 3;
+    var pos = racer.reset_pos.add(right.scale(offset));
+
+    pos.y = terrain.height(pos.x, pos.z);
+    car.* = vehicle.spawn(car.kind, pos, racer.reset_yaw);
+    car.occupied = occupied;
+    car.racing = true;
+    vehicle.settle(car, world.pieces);
+    racer.reset_cooldown = 2;
+    racer.lock = 0.6;
+    racer.wrong_time = 0;
+    racer.wrong_way = false;
+    racer.resets += 1;
+}
+
+fn testCars(cars: *[racer_count]vehicle.Vehicle) void {
+    for (cars, 0..) |*car, i| car.* = vehicle.spawn(0, gridPose(i).pos, gridPose(i).yaw);
+}
+
+fn cross(state: *State, cars: []vehicle.Vehicle, g: route.Gate, sign: f32) void {
+    const car = &cars[player_slot];
+
+    car.prev = g.pos.sub(g.tangent.scale(sign));
+    car.pos = g.pos.add(g.tangent.scale(sign));
+    state.step(cars, 1.0 / 60.0);
+}
+
+test "ordered gates reject shortcuts and reverse crossings" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 1 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+    cross(&state, &cars, state.gate(1), 1);
+
+    try std.testing.expectEqual(@as(u8, 0), state.racers[player_slot].next_gate);
+
+    cross(&state, &cars, state.gate(0), -1);
+
+    try std.testing.expectEqual(@as(u8, 0), state.racers[player_slot].next_gate);
+
+    cross(&state, &cars, state.gate(0), 1);
+
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
+
+    cross(&state, &cars, state.gate(0), 1);
+
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
+}
+
+test "manual reset keeps the last valid gate" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    const g = state.gate(0);
+
+    cross(&state, &cars, g, 1);
+    state.requestReset();
+    state.step(&cars, 1.0 / 60.0);
+
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
+    try std.testing.expect(cars[player_slot].pos.sub(g.pos).flatLength() < 3.5);
+    try std.testing.expect(state.takeResetNotice());
+}
+
+test "sustained reverse travel raises wrong way" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    const car = &cars[player_slot];
+    const back = math.flatDir(car.yaw).scale(-0.2);
+
+    car.speed = -5;
+
+    for (0..90) |_| {
+        car.prev = car.pos;
+        car.pos = car.pos.add(back);
+        state.step(&cars, 1.0 / 60.0);
+    }
+
+    try std.testing.expect(state.racers[player_slot].wrong_way);
+}
+
+test "all gates complete a lap and finish the player" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 1 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    for (0..state.gateCount()) |i| cross(&state, &cars, state.gate(i), 1);
+
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].lap);
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].finish_place);
+    try std.testing.expectEqual(Phase.results, state.phase);
+    try std.testing.expect(state.racers[player_slot].best_lap > 0);
+    try std.testing.expectEqual(@as(u8, 1), state.position(player_slot));
+}
+
+test "a crash respawns at the last gate after the respawn time" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    const g = state.gate(0);
+
+    cross(&state, &cars, g, 1);
+    state.crash(player_slot);
+
+    try std.testing.expect(!state.canDrive(player_slot));
+
+    var t: f32 = 0;
+
+    while (t < respawn_time + 0.1) : (t += 1.0 / 60.0) state.step(&cars, 1.0 / 60.0);
+
+    try std.testing.expect(!state.crashed(player_slot));
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
+    try std.testing.expect(cars[player_slot].pos.sub(g.pos).flatLength() < 3.5);
+}
+
+test "grid starts behind the line with the player last" {
+    terrain.current = .racing;
+
+    const state = State.init(.{});
+
+    try std.testing.expectEqual(@as(u8, 11), state.position(player_slot));
+    try std.testing.expectEqual(@as(u8, 1), state.position(0));
+}
+
+test "a lapped car ahead on the road does not lead the race" {
+    terrain.current = .racing;
+
+    var state = State.init(.{});
+    state.phase = .running;
+
+    const length = route.track.length;
+    state.racers[player_slot].progress = 2 * length + 12;
+    state.racers[0].progress = length + 18;
+
+    try std.testing.expectEqual(@as(u8, 1), state.position(player_slot));
+    try std.testing.expectEqual(@as(u8, 1), state.lapsDown(player_slot, 0));
+
+    state.racers[0].progress = 2 * length + 18;
+
+    try std.testing.expectEqual(@as(u8, 2), state.position(player_slot));
+    try std.testing.expectEqual(@as(u8, 0), state.lapsDown(player_slot, 0));
+
+    state.racers[player_slot].progress = 2 * length + 3;
+    state.racers[0].progress = 2 * length - 3;
+
+    try std.testing.expectEqual(@as(u8, 1), state.position(player_slot));
+    try std.testing.expectEqual(@as(u8, 0), state.lapsDown(player_slot, 0));
+}
+
+test {
+    _ = route;
+    _ = @import("racebot.zig");
+    _ = @import("rush.zig");
+    _ = @import("ramps.zig");
+    _ = @import("raceroom.zig");
+}
+
+test "a car stranded off the track is put back on it facing forward" {
+    terrain.current = .racing;
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    const g = state.gate(0);
+
+    cross(&state, &cars, g, 1);
+
+    const car = &cars[player_slot];
+    const right = g.tangent.cross(math.up);
+
+    car.pos = g.pos.add(g.tangent.scale(6)).add(right.scale(g.half_width + 20));
+    car.prev = car.pos;
+    car.grounded = true;
+    car.racing = true;
+
+    var t: f32 = 0;
+
+    while (t < astray_time * 0.8) : (t += 1.0 / 60.0) {
+        car.prev = car.pos;
+        state.step(&cars, 1.0 / 60.0);
+    }
+
+    try std.testing.expect(car.pos.sub(g.pos).flatLength() > g.half_width);
+
+    while (t < astray_time + 0.2) : (t += 1.0 / 60.0) {
+        car.prev = car.pos;
+        state.step(&cars, 1.0 / 60.0);
+    }
+
+    const at = route.track.locate(car.pos);
+    const yaw = route.track.yawAt(at.index);
+
+    try std.testing.expect(@abs(at.lateral) < 4);
+    try std.testing.expect(at.distance > g.distance and at.distance < state.gate(1).distance);
+    try std.testing.expect(@abs(std.math.atan2(@sin(car.yaw - yaw), @cos(car.yaw - yaw))) < 0.3);
+    try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
+    try std.testing.expect(state.takeResetNotice());
+}

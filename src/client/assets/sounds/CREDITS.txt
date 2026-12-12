@@ -1,0 +1,113 @@
+Sound credits
+
+Gunshots (gun_*.ogg and the *_far versions)
+  The Free Firearm Sound Library, prepared library
+  by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney (Still North Media)
+  Licence: CC0 1.0 (public domain)
+  https://opengameart.org/content/the-free-firearm-sound-library
+  Download: https://opengameart.org/sites/default/files/Prepared%20SFX%20Library.7z
+  The code in brackets is the recording inside that archive.
+
+  gun_nine           Walther PPQ 9mm (X_39P)
+  gun_hand_cannon    Colt 1911 .45 (A_42P)
+  gun_wheelgun       Smith & Wesson 642 revolver .38 (V_27P)
+  gun_buzz           Carl Gustav M45 9mm (G_31P)
+  gun_hornet         Bersa .380 (F_47P)
+  gun_whip           Colt 1911 .45, second take (A_42P)
+  gun_liner          AR-15 5.56 (D_32P)
+  gun_brick          AK-47 7.62x39 (C_28P)
+  gun_tri_shot       AR-15 5.56, second take (D_32P)
+  gun_scout_carbine  Savage Model 10 .300 Blackout (T_27P)
+  gun_bruiser        Norinco SKS 7.62x39 (U_14P)
+  gun_relic          Winchester Model 1894 .32 (L_23P)
+  gun_marksman       Mosin Nagant 7.62x54 (M_21P)
+  gun_tapper         Norinco SKS, second take (U_14P)
+  gun_hunter         Marlin 336 .30-30 (I_22P)
+  gun_hush           Ruger Mark III .22, pitched down and low-passed (R_35P)
+  gun_longshot       Tikka T3 .30-06 (W_29P)
+  gun_ranger         Arisaka (E_25P)
+  gun_farsight       Springfield 1917 .30-06 (B_24P)
+  gun_scatter        Winchester Model 12 12 ga (K_22P)
+  gun_breacher       Benelli Nova 12 ga (O_21P)
+  gun_barrel_roll    Mossberg 190 12 ga (N_30P)
+  gun_chatter        AK-47, third take (C_28P)
+  gun_anchor         Springfield 1917, second take (B_24P)
+  gun_spinner        Mosin Nagant, fourth take (M_21P)
+  pistol_far         Walther PPQ, mid (X_31P)
+  magnum_far         Colt 1911, mid (A_34P)
+  revolver_far       Smith & Wesson 642, mid (V_22P)
+  smg_far            Carl Gustav M45, mid (G_20P)
+  rifle_far          AR-15, mid (D_24P)
+  dmr_far            Norinco SKS, mid (U_19P)
+  hush_far           Ruger Mark III, mid, low-passed (R_30P)
+  sniper_far         Mosin Nagant, mid (M_26P)
+  shotgun_far        Winchester Model 12, mid (K_17P)
+  lmg_far            AK-47, mid (C_31P)
+  spinner_far        PPSh 7.62x25, mid (P_16P)
+
+Rocket launcher (gun_boomer, rocket_far)
+  RPG-7 launches from "U.S. Paratroopers Fire Polish RPGs", video by Lloyd Harger,
+  U.S. Army (DVIDS 355172). Public domain, work of the U.S. federal government.
+  Use of U.S. DoD material does not imply endorsement.
+  https://commons.wikimedia.org/wiki/File:U.S._Paratroopers_Fire_Polish_RPGs.ogv
+  The blast layer in gun_boomer is bang_06 from "25 CC0 bang / firework SFX" by
+  rubberduck, CC0 1.0
+  https://opengameart.org/content/25-cc0-bang-firework-sfx
+
+Spinner motor (spin_up, spin_down)
+  "drill long" from "68 Workshop Sounds" by bart, CC0 1.0
+  https://opengameart.org/content/68-workshop-sounds
+
+Blades and chain (swing_*, hit_*)
+  swing_edge, swing_machete, swing_scimitar, swing_chain: swishes 10, 7, 1, 3 and 8
+    "Swishes Sound Pack" by artisticdude, CC0 1.0
+    https://opengameart.org/content/swishes-sound-pack
+  swing_scimitar, hit_edge, hit_scimitar: sword.3 and sword.6
+    "20 Sword Sound Effects (Attacks and Clashes)" by StarNinjas, CC0 1.0
+    https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
+  swing_edge, hit_edge: knife-unsheathe-02 and 03
+    "Fantasy Weapons and Apparel SFX Library" by Jan Schupke, CC0 1.0
+    https://opengameart.org/content/fantasy-weapons-and-apparel-sfx-library
+  hit_machete, hit_scimitar: machete_vs_spatula 5 and 10
+    "Machete vs. Spatula" by CYBERDEViL, CC0 1.0
+    https://opengameart.org/content/machete-vs-spatula
+  swing_chain, hit_chain: chain_01, 02 and 03
+    "80 CC0 RPG SFX" by rubberduck, CC0 1.0
+    https://opengameart.org/content/80-cc0-rpg-sfx
+  The hit sounds also layer punch and thwack, listed under race combat sounds.
+
+Reload sounds
+  mag_out, mag_in, charge
+    "Gun Reload Sounds" by springyspringo, CC0 1.0
+    https://opengameart.org/content/gun-reload-sounds
+  mag_slap, rocket_seat (pitched down)
+    "Gun Reload Sound Effects" by bmaczero, CC0 1.0
+    https://opengameart.org/content/gun-reload-sound-effects
+  pistol_out
+    "Gun Reload Sounds" by springyspringo (gunreload1.wav), CC0 1.0
+  pistol_in, slide
+    "Handgun Reload Sound Effect" by zer0sol, CC0 1.0
+    https://opengameart.org/content/handgun-reload-sound-effect
+  shell, pump, rocket_in (pitched down)
+    "Shotgun Reload Sound Effects" by zer0sol, CC0 1.0
+    https://opengameart.org/content/shotgun-reload-sound-effects
+  bolt_open, bolt_close
+    "2 Gun Reloads" by starninjas, CC0 1.0
+    https://opengameart.org/content/2-gun-reloads
+
+Revolver reload (rev_open, rev_load, rev_close, rev_cock)
+  Layered, filtered and pitched from the CC0 reload sounds listed above:
+  rev_open (bolt_open, shell), rev_load (shell, pistol_in),
+  rev_close (bolt_close, mag_slap), rev_cock (bolt_open, bolt_close)
+
+Race combat sounds
+  punch (hit26), kick (hit07, pitched down), thwack (hit34), grab (hit02, low-passed)
+    "37 hits/punches" by Independent.nu, CC0 1.0
+    https://opengameart.org/content/37-hitspunches
+
+All other sounds were in the game before this file was written; they were only re-levelled.
+
+Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
+Mono Ogg Vorbis, 44.1 kHz for guns, blades and reloads, 22.05 kHz for the rest.
+
+tyre_hiss and tyre_pop are generated for this game with ffmpeg tone and noise sources.

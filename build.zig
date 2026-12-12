@@ -1,0 +1,466 @@
+const std = @import("std");
+
+fn buildInfo(b: *std.Build, release_number: u32) *std.Build.Module {
+    const options = b.addOptions();
+    const commit = switch (b.runFallible(&.{ "git", "describe", "--always", "--dirty" }, .{ .stderr_behavior = .ignore })) {
+        .success => |out| std.mem.trim(u8, out, " \n"),
+        else => "unknown",
+    };
+
+    options.addOption([]const u8, "commit", commit);
+    options.addOption(u32, "release_number", release_number);
+    options.addOption(bool, "fx_switches", b.option(bool, "fx-switches", "Compile the debug.df.fx shader switches into the lit shaders") orelse false);
+    options.addOption(bool, "matte_cars", b.option(bool, "matte-cars", "Disable car paint reflections and the dedicated car shadow map for comparison") orelse false);
+    options.addOption(bool, "threads", b.option(bool, "threads", "Run culling, soldier poses and bot movement on worker threads (false: everything on the main thread)") orelse true);
+
+    return options.createModule();
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseFast });
+
+    const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
+
+    addServer(b, if (optimize == .debug) .debug else .safe);
+
+    if (b.option(bool, "android", "Build a signed arm64 Android APK into zig-out/ironflare.apk") orelse false) {
+        buildAndroid(b, optimize, release_number);
+
+        return;
+    }
+
+    const shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const raylib_dep = b.dependency("raylib", .{
+        .target = target,
+        .optimize = optimize,
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1"),
+    });
+
+    const client = b.createModule(.{
+        .root_source_file = b.path("src/client/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = optimize != .debug,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "shared", .module = shared },
+            .{ .name = "raylib", .module = raylib_dep.module("raylib") },
+            .{ .name = "rlgl", .module = raylib_dep.module("rlgl") },
+            .{ .name = "raymath", .module = raylib_dep.module("raymath") },
+            .{ .name = "build_info", .module = buildInfo(b, release_number) },
+        },
+    });
+
+    addZstd(b, client);
+
+    const exe = b.addExecutable(.{
+        .name = "ironflare",
+        .root_module = client,
+    });
+
+    switch (target.result.os.tag) {
+        .windows => client.addWin32ResourceFile(.{ .file = b.path("src/client/assets/icon/ironflare.rc") }),
+        .linux => {
+            b.installFile("src/client/assets/icon/ironflare.desktop", "share/applications/ironflare.desktop");
+            b.installFile("src/client/assets/icon/icon-256.png", "share/icons/hicolor/256x256/apps/ironflare.png");
+            b.installFile("src/client/assets/icon/icon-512.png", "share/icons/hicolor/512x512/apps/ironflare.png");
+        },
+        .macos => {
+            if (b.option([]const u8, "macos-sdk", "Path to the macOS SDK")) |sdk| {
+                client.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+                client.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+            }
+            for ([_][]const u8{ "Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "OpenGL" }) |name| client.linkFramework(name, .{});
+        },
+        else => {},
+    }
+
+    b.installArtifact(exe);
+
+    const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
+    const mode = packMode(b, true);
+    const clean = assetTool(b);
+
+    clean.addArg("clean");
+    clean.addDirectoryArg(b.graph.path(.install_prefix, "share/ironflare"));
+    clean.has_side_effects = true;
+
+    const install_assets = b.addInstallDirectory(.{
+        .source_dir = packAssets(b, "desktop", mode),
+        .install_dir = .prefix,
+        .install_subdir = "share/ironflare",
+    });
+
+    install_assets.step.dependOn(&clean.step);
+
+    if (with_assets) b.getInstallStep().dependOn(&install_assets.step);
+
+    const run = b.addRunArtifact(exe);
+
+    run.step.dependOn(b.getInstallStep());
+    b.step("run", "Run the game").dependOn(&run.step);
+}
+
+fn serverExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const exe = b.addExecutable(.{
+        .name = "battle-server",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/server/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .strip = optimize != .debug,
+            .link_libc = true,
+            .imports = &.{.{ .name = "shared", .module = shared }},
+        }),
+        .linkage = .static,
+    });
+
+    addSqlite(b, exe.root_module);
+
+    return exe;
+}
+
+fn addSqlite(b: *std.Build, m: *std.Build.Module) void {
+    m.addIncludePath(b.path("third_party/sqlite"));
+    m.addCSourceFile(.{
+        .file = b.path("third_party/sqlite/sqlite3.c"),
+        .flags = &.{ "-O2", "-fno-sanitize=undefined", "-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DQS=0", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_OMIT_DEPRECATED", "-DSQLITE_OMIT_SHARED_CACHE", "-DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1", "-DSQLITE_USE_URI=0" },
+    });
+}
+
+fn addZstd(b: *std.Build, m: *std.Build.Module) void {
+    m.addIncludePath(b.path("third_party/zstd"));
+    m.addCSourceFiles(.{
+        .root = b.path("third_party/zstd"),
+        .files = &.{ "common/debug.c", "common/entropy_common.c", "common/error_private.c", "common/fse_decompress.c", "common/xxhash.c", "common/zstd_common.c", "decompress/huf_decompress.c", "decompress/zstd_ddict.c", "decompress/zstd_decompress.c", "decompress/zstd_decompress_block.c" },
+        .flags = &.{ "-O3", "-fno-sanitize=undefined", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_TRACE=0", "-DXXH_NAMESPACE=ZSTD_" },
+    });
+}
+
+fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
+    const arm = serverExe(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl }), optimize);
+    const local = serverExe(b, b.resolveTargetQuery(.{ .abi = .musl }), optimize);
+
+    b.step("server", "Build the static aarch64 battle-server into zig-out/server/").dependOn(&b.addInstallArtifact(arm, .{ .dest_dir = .{ .override = .{ .custom = "server" } } }).step);
+    b.step("server-local", "Build battle-server for this machine into zig-out/bin/").dependOn(&b.addInstallArtifact(local, .{}).step);
+
+    const shared_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/net.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const login_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/login.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const profile_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/profile.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const race_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/race.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const brawl_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/brawl.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const botmind_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/botmind.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const raceroom_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/raceroom.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows" } });
+
+    const shared_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
+
+    const server_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/tests.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = shared_mod }},
+    });
+
+    addSqlite(b, server_mod);
+
+    const server_tests = b.addTest(.{ .root_module = server_mod });
+    const room_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/raceroom.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = shared_mod }},
+    });
+
+    addSqlite(b, room_mod);
+
+    const room_tests = b.addTest(.{ .root_module = room_mod, .filters = &.{ "race room", "racer", "host can start", "laps count only", "room's class", "bots push off" } });
+
+    const test_room = b.step("test-room", "Run the race room tests (shared and server)");
+
+    test_room.dependOn(&b.addRunArtifact(room_tests).step);
+    test_room.dependOn(&b.addRunArtifact(raceroom_tests).step);
+    const sim_shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+    });
+    const sim_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/tests.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = sim_shared }},
+    });
+
+    addSqlite(b, sim_mod);
+
+    const sim_tests = b.addTest(.{ .root_module = sim_mod, .filters = &.{"bot sim"} });
+
+    b.step("botsim", "Run the headless bot match simulation (set DF_BOTSIM to seconds per map)").dependOn(&b.addRunArtifact(sim_tests).step);
+    const test_net = b.step("test-net", "Run netcode tests");
+
+    test_net.dependOn(&b.addRunArtifact(shared_tests).step);
+    test_net.dependOn(&b.addRunArtifact(login_tests).step);
+    test_net.dependOn(&b.addRunArtifact(profile_tests).step);
+    test_net.dependOn(&b.addRunArtifact(race_tests).step);
+    test_net.dependOn(&b.addRunArtifact(brawl_tests).step);
+    test_net.dependOn(&b.addRunArtifact(botmind_tests).step);
+    test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
+    test_net.dependOn(&b.addRunArtifact(server_tests).step);
+
+    const test_input = b.step("test-input", "Run gamepad and haptics tests");
+
+    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig", "src/client/enginemodel.zig", "src/client/thirdcam.zig" }) |path| {
+        const tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(path),
+            .target = b.graph.host,
+            .optimize = .debug,
+        }) });
+
+        test_input.dependOn(&b.addRunArtifact(tests).step);
+    }
+}
+
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" };
+
+fn packMode(b: *std.Build, default: bool) []const u8 {
+    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse default;
+
+    return if (pack) "pack" else "loose";
+}
+
+fn assetTool(b: *std.Build) *std.Build.Step.Run {
+    const tool = b.addExecutable(.{
+        .name = "assetpack",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/assetpack/main.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseFast,
+        }),
+    });
+
+    return b.addRunArtifact(tool);
+}
+
+fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8) std.Build.LazyPath {
+    const staged = b.addWriteFiles();
+
+    for (game_assets) |name| {
+        _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
+    }
+
+    const run = assetTool(b);
+    var source = staged.getDirectory();
+
+    if (std.mem.eql(u8, platform, "android")) {
+        const python = b.option([]const u8, "python", "Python 3 with etcpak, Pillow and numpy, used to generate the Android .etc textures") orelse "python3";
+        const generate = b.addSystemCommand(&.{python});
+
+        generate.addFileArg(b.path("tools/etcgen.py"));
+        generate.addDirectoryArg(staged.getDirectory());
+
+        const generated = generate.addOutputDirectoryArg("etc");
+        const merged = b.addWriteFiles();
+
+        _ = merged.addCopyDirectory(staged.getDirectory(), ".", .{});
+        _ = merged.addCopyDirectory(generated, ".", .{});
+        source = merged.getDirectory();
+    }
+
+    run.addArg(platform);
+    run.addDirectoryArg(source);
+
+    const out = run.addOutputDirectoryArg("assets");
+
+    run.addArg(mode);
+
+    return out;
+}
+
+const manifest_xml =
+    \\<?xml version="1.0" encoding="utf-8"?>
+    \\<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dronefire.game" android:versionCode="@VERSION_CODE@" android:versionName="0.1">
+    \\    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35"/>
+    \\    <uses-permission android:name="android.permission.INTERNET"/>
+    \\    <uses-permission android:name="android.permission.VIBRATE"/>
+    \\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    \\    <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+    \\    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    \\    <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
+    \\    <application android:label="Ironflare" android:allowBackup="false" android:fullBackupContent="false" android:icon="@mipmap/ic_launcher" android:extractNativeLibs="true" android:isGame="true" android:appCategory="game">
+    \\        <profileable android:shell="true" />
+    \\        <provider android:name=".UpdateProvider" android:authorities="com.dronefire.game.update" android:exported="false">
+    \\            <grant-uri-permission android:path="/ironflare-update.apk"/>
+    \\        </provider>
+    \\        <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:resizeableActivity="false" android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|navigation|uiMode|density">
+    \\            <meta-data android:name="android.app.lib_name" android:value="main"/>
+    \\            <intent-filter>
+    \\                <action android:name="android.intent.action.MAIN"/>
+    \\                <category android:name="android.intent.category.LAUNCHER"/>
+    \\            </intent-filter>
+    \\        </activity>
+    \\    </application>
+    \\</manifest>
+    \\
+;
+
+fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_number: u32) void {
+    const home = b.graph.environ_map.get("HOME") orelse "";
+    const sdk = b.option([]const u8, "android_sdk", "Folder with ndk/, build-tools/ and platform/") orelse b.fmt("{s}/.local/opt/android", .{home});
+    const ndk = b.fmt("{s}/ndk", .{sdk});
+    const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
+    const libs = b.fmt("{s}/usr/lib/aarch64-linux-android/24", .{sysroot});
+    const glue = b.fmt("{s}/sources/android/native_app_glue", .{ndk});
+    const target = b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .android, .android_api_level = 24 });
+
+    const shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const raylib_dep = b.dependency("raylib", .{
+        .target = target,
+        .optimize = optimize,
+        .platform = .android,
+        .android_ndk = ndk,
+        .android_api_version = @as([]const u8, "24"),
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DGRAPHICS_API_OPENGL_ES3"),
+    });
+
+    const headers = [_][]const u8{ "raylib", "rlgl", "raymath" };
+    var bindings: [headers.len]*std.Build.Module = undefined;
+
+    for (headers, 0..) |name, i| {
+        const translate = b.addTranslateC(.{
+            .root_source_file = raylib_dep.path(b.fmt("src/{s}.h", .{name})),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = false,
+        });
+
+        translate.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sysroot}) });
+        translate.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/aarch64-linux-android", .{sysroot}) });
+        bindings[i] = translate.createModule();
+        bindings[i].linkLibrary(raylib_dep.artifact("raylib"));
+    }
+
+    const client = b.createModule(.{
+        .root_source_file = b.path("src/client/android_main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .strip = b.option(bool, "keep-symbols", "Keep symbols in the Android library") == null,
+        .imports = &.{
+            .{ .name = "shared", .module = shared },
+            .{ .name = "raylib", .module = bindings[0] },
+            .{ .name = "rlgl", .module = bindings[1] },
+            .{ .name = "raymath", .module = bindings[2] },
+            .{ .name = "build_info", .module = buildInfo(b, release_number) },
+        },
+    });
+
+    client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sysroot}) });
+    client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/aarch64-linux-android", .{sysroot}) });
+    client.addSystemIncludePath(.{ .cwd_relative = glue });
+    addZstd(b, client);
+    client.addCSourceFile(.{ .file = .{ .cwd_relative = b.fmt("{s}/android_native_app_glue.c", .{glue}) }, .flags = &.{"-Dpthread_attr_setdetachstate=df_glue_attr"} });
+    client.addLibraryPath(.{ .cwd_relative = libs });
+
+    for ([_][]const u8{ "android", "log", "EGL", "GLESv3", "m", "dl" }) |name| client.linkSystemLibrary(name, .{});
+
+    const lib = b.addLibrary(.{
+        .name = "main",
+        .linkage = .dynamic,
+        .root_module = client,
+    });
+
+    const libc_txt = b.addWriteFiles().add("android-libc.txt", b.fmt(
+        \\include_dir={0s}/usr/include
+        \\sys_include_dir={0s}/usr/include/aarch64-linux-android
+        \\cc_dir={1s}
+        \\crt_dir={1s}
+        \\msvc_lib_dir=
+        \\kernel32_lib_dir=
+        \\darwin_sdk_dir=
+        \\
+    , .{ sysroot, libs }));
+
+    lib.setLibCFile(libc_txt);
+    raylib_dep.artifact("raylib").setLibCFile(libc_txt);
+
+    const xml = std.mem.replaceOwned(u8, b.allocator, manifest_xml, "@VERSION_CODE@", b.fmt("{d}", .{@max(1, release_number)})) catch @panic("out of memory");
+    const manifest = b.addWriteFiles().add("AndroidManifest.xml", xml);
+    const tool = b.addExecutable(.{
+        .name = "apk",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/apk.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const pack = b.addRunArtifact(tool);
+
+    pack.addArg(sdk);
+    pack.addFileArg(manifest);
+    pack.addArtifactArg(lib);
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true)));
+    pack.addDirectoryArg(b.path("src/client/android/res"));
+    pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
+
+    const apk = pack.addOutputFileArg("ironflare.apk");
+
+    b.getInstallStep().dependOn(&b.addInstallFile(apk, "ironflare.apk").step);
+}
