@@ -110,11 +110,6 @@ def coachwork(name, slot, p, normal):
     if name == "venomf5" and slot in (4, 5, 6):
         # Recess the rear vents around the roadster's raised central spine.
         return within(z, -1.96, -0.56) * within(x, 0.18, 0.54) * ramp(0.64, 0.81, y) * up, (0.43, 0.54, 0.59)
-    if name == "carry" and slot in (0, 1, 2):
-        # Dark zinc inside the bed, burnished rails and road dirt at the lower tailgate.
-        bed = within(z, -1.61, 0.24) * within(x, 0, 0.66) * within(y, 0.42, 0.68) * up
-        tail = ramp(-1.46, -1.62, z) * within(y, 0.42, 0.55) * end
-        return np.maximum(bed, tail), (0.64, 0.64, 0.58)
     if name == "gsxr" and slot in (0, 2):
         # A sweeping graphite belly panel below the bright fairing.
         return within(z, -0.35, 0.72) * ramp(0.09, 0.18, x) * within(
@@ -247,7 +242,6 @@ PAINT = {
     "evox": (3, 4),
     "w1": (0,),
     "venomf5": (5,),
-    "carry": (0, 2),
     "gsxr": (2,),
     "gsxr750": (1,),
     "xdiavel": (2,),
@@ -385,22 +379,6 @@ TYRE_ATLAS = {
     "veyron": (10, [(0.50, 0.508, 0.475)]),
     "w1": (23, [(0.50, 0.50, 0.484)]),
     "sx125": (2, [(0.243, 0.49, 0.234), (0.748, 0.49, 0.234)]),
-    "carry": (
-        3,
-        [
-            (x, y, 0.077)
-            for x, y in [
-                (0.096, 0.088),
-                (0.274, 0.088),
-                (0.450, 0.088),
-                (0.096, 0.251),
-                (0.274, 0.251),
-                (0.450, 0.251),
-                (0.096, 0.421),
-                (0.274, 0.421),
-            ]
-        ],
-    ),
 }
 
 
@@ -491,7 +469,6 @@ def etc_image(image, reference, output):
 
 
 DETAIL_SLOT = {
-    "carry": 1,
     "chiron": 4,
     "cslhommage": 4,
     "gsxr": 2,
@@ -506,12 +483,6 @@ DETAIL_SLOT = {
 def surface_mark(name, point):
     x, y, z = point.T
     x = abs(x)
-    if name == "carry":
-        # Longitudinal pressed ribs and a transverse lap joint inside the pickup bed.
-        area = within(z, -1.56, 0.24, 0.025) * within(x, 0, 0.64, 0.018) * within(y, 0.48, 0.66, 0.02)
-        phase = (x / 0.082) % 1
-        stamp = area * (0.29 * within(phase, 0.08, 0.21, 0.04) + 0.33 * within(z, -0.79, -0.775, 0.006))
-        return stamp, (49, 55, 60)
     if name == "chiron":
         # Mesh insert frames the two engine banks, with alternating louvers.
         area = within(z, -1.47, -0.56, 0.025) * within(x, 0.21, 0.42, 0.014) * ramp(0.78, 0.88, y)

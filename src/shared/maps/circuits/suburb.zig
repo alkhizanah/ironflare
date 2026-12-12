@@ -21,20 +21,46 @@ pub fn pavement(x: f32, z: f32, across: f32) api.Rgb {
     return api.shade(clay, 0.86 + repairs * 0.24 + t.smooth(0.48, 1, @abs(across)) * 0.11);
 }
 
-pub fn rail(segment: usize) api.Rgb {
-    // Shop avenue powder-coated teal, residential galvanized beams, ochre park timber.
-    if (segment < 78 or segment >= 452) return .{ 79, 125, 123 };
-    if (segment < 190) return .{ 154, 158, 151 };
-    if (segment < 344) return .{ 133, 103, 74 };
-    return .{ 98, 116, 106 };
+pub fn rail(zone: api.Zone) api.Rgb {
+    return switch (zone) {
+        .town, .yard => .{ 178, 182, 176 },
+        else => .{ 148, 153, 149 },
+    };
 }
 
-pub fn shoulder(segment: usize, taper: bool) api.Rgb {
-    if (taper) return if (segment % 4 < 2) .{ 165, 79, 57 } else .{ 203, 191, 160 };
-    if (segment < 78 or segment >= 452) return .{ 138, 139, 132 };
-    if (segment < 190) return .{ 143, 126, 115 };
-    if (segment < 344) return .{ 160, 151, 126 };
-    return .{ 126, 129, 110 };
+pub fn railLayer(zone: api.Zone) u8 {
+    return switch (zone) {
+        .town, .yard => 15,
+        else => 3,
+    };
+}
+
+pub fn shoulder(zone: api.Zone, taper: bool) api.Rgb {
+    if (taper) return .{ 165, 79, 57 };
+    return switch (zone) {
+        .town => .{ 132, 131, 125 },
+        .yard => .{ 108, 106, 100 },
+        else => .{ 80, 78, 74 },
+    };
+}
+
+pub fn ground(distance: f32, height: f32, grade: f32, patch: f32, grain: f32, contours: f32, gravel: [3]f32) api.Rgb {
+    const town = 1 - t.smooth(9.5, 13, height + (patch - 0.5) * 3);
+    const meadow = api.mix3(.{ 118, 136, 84 }, .{ 82, 108, 66 }, t.smooth(0.3, 0.72, contours + (patch - 0.5) * 0.5));
+    const litter = api.mix3(meadow, .{ 98, 90, 66 }, t.smooth(0.5, 0.78, grain + (contours - 0.5) * 0.4) * 0.55);
+    const earth = api.mix3(.{ 128, 112, 86 }, .{ 104, 100, 92 }, t.smooth(0.3, 0.7, grain));
+    const scrub = api.mix3(.{ 74, 96, 58 }, .{ 96, 112, 70 }, t.smooth(0.35, 0.65, patch));
+    const steep = api.mix3(scrub, earth, t.smooth(0.42, 0.72, grain + (contours - 0.5) * 0.5) * 0.7);
+    const hill = api.mix3(litter, steep, t.smooth(0.3, 0.75, grade + (grain - 0.5) * 0.2));
+    const canopy = t.smooth(14, 22, height) * t.smooth(14, 36, distance) * t.smooth(0.3, 0.6, contours + (patch - 0.5) * 0.6);
+    const wooded = api.mix3(hill, .{ 62, 84, 52 }, canopy * 0.75);
+    const slab = api.mix3(.{ 158, 155, 147 }, .{ 130, 129, 124 }, t.smooth(0.35, 0.7, grain));
+    const lot = api.mix3(.{ 114, 112, 106 }, .{ 122, 132, 92 }, t.smooth(0.45, 0.75, patch) * 0.8);
+    const street = api.mix3(slab, lot, t.smooth(7, 13, distance + (patch - 0.5) * 4));
+    const urban = api.mix3(street, hill, t.smooth(0.18, 0.4, grade));
+    const cover = api.mix3(wooded, urban, town);
+    const kerb = api.mix3(gravel, cover, t.smooth(1, 2.5, distance));
+    return api.shade(kerb, 0.9 + patch * 0.12 + grain * 0.06);
 }
 
 pub fn verge(x: f32, z: f32, distance: f32, patch: f32, surface: [3]f32) [3]f32 {

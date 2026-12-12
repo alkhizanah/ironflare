@@ -1681,35 +1681,7 @@ const Finish = struct {
 // Match the exposure and chroma of the credited viewer scenes. Bake the lookup
 // by asset directory so roster changes do not move a finish to another car.
 pub const finishes = blk: {
-    const by_name = std.StaticStringMap(Finish).initComptime(.{
-        .{ "trevita", Finish{ .exposure = 1.32 } },
-        .{ "vayanne", Finish{ .reflection = 0.82, .softbox = true } },
-        .{ "supercargt", Finish{ .exposure = 1.35, .saturation = 0.94 } },
-        .{ "one77", Finish{ .exposure = 1.22 } },
-        .{ "zerouno", Finish{ .exposure = 1.32 } },
-        .{ "f488", Finish{ .exposure = 0.88, .saturation = 1.01 } },
-        .{ "veneno", Finish{ .exposure = 0.83 } },
-        .{ "zonda", Finish{ .exposure = 0.83, .saturation = 0.7 } },
-        .{ "p918", Finish{ .exposure = 0.91, .reflection = 1.34, .softbox = true } },
-        .{ "chiron", Finish{ .exposure = 1.16, .saturation = 0.96 } },
-        .{ "huayra", Finish{ .exposure = 1.52 } },
-        .{ "veyron", Finish{ .exposure = 0.78 } },
-        .{ "nevera", Finish{ .exposure = 0.72, .reflection = 0.62, .saturation = 0.99, .softbox = true } },
-        .{ "cslhommage", Finish{ .exposure = 1.15, .saturation = 1.08 } },
-        .{ "evox", Finish{ .exposure = 0.94, .saturation = 0.88 } },
-        .{ "w1", Finish{ .exposure = 1.04, .saturation = 1.2 } },
-        .{ "venomf5", Finish{ .exposure = 0.92, .saturation = 0.96 } },
-        .{ "carry", Finish{ .exposure = 1.5 } },
-        .{ "gsxr", Finish{ .exposure = 1.45, .saturation = 0.82 } },
-        .{ "xdiavel", Finish{ .exposure = 1.45 } },
-        .{ "iron883", Finish{ .exposure = 1.2 } },
-        .{ "motocompo", Finish{ .exposure = 1.44, .saturation = 0.95 } },
-        .{ "dt125", Finish{ .exposure = 0.9 } },
-        .{ "fatboy", Finish{ .exposure = 0.82 } },
-        .{ "sx125", Finish{ .exposure = 1.26, .saturation = 0.73 } },
-        .{ "fz16", Finish{ .exposure = 0.71, .saturation = 0.9 } },
-        .{ "nightrod", Finish{ .exposure = 0.94 } },
-    });
+    const by_name = std.StaticStringMap(Finish).initComptime(.{});
     var table: [heroes.len][4]f32 = undefined;
     for (heroes, 0..) |hero, i| {
         const f = by_name.get(hero.dir) orelse Finish{};
@@ -1827,7 +1799,7 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
         return;
     }
 
-    soften(base, ground, s.width * 0.64, s.length * 0.63, 160 * fade, false);
+    soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
 
     for ([_]Vec3{ h.front, h.rear }) |axle| {
         for ([_]f32{ 1, -1 }) |side| {

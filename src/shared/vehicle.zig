@@ -16,10 +16,19 @@ pub const racephys = struct {
     pub const drive: f32 = 3.4;
     pub const launch: f32 = 6.5;
     pub const launch_end: f32 = 24;
-    pub const drift_tau: f32 = 1.6;
-    pub const drift_rest: f32 = 0.85;
-    pub const drift_rest_steer: f32 = 0.35;
+    pub const drift_drag: f32 = 2.2;
+    pub const drift_grip: f32 = 1.75;
+    pub const drift_entry: f32 = 12;
+    pub const drift_steer: f32 = 0.15;
+    pub const drift_keep: f32 = 0.25;
+    pub const drift_slack: f32 = 0.12;
     pub const drift_range: f32 = 0.1;
+    pub const drift_fill: f32 = 0.2;
+    pub const drift_fill_wait: f32 = 0.25;
+    pub const drift_clean: f32 = 0.8;
+    pub const drift_kick: f32 = 3;
+    pub const drift_bonus: f32 = 0.06;
+    pub const drift_recover: f32 = 0.45;
     pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
     pub const nitro_force = [4]f32{ 9, 10.8, 12, 17 };
     pub const nitro_burn = [4]f32{ 10.5, 7.5, 5.5, 4 };
@@ -128,7 +137,6 @@ pub const specs = [_]Spec{
     .{ .name = "Evo X", .length = 4.60, .width = 2.08, .height = 1.33, .seat = 0.38, .wheel = 0.328, .top_speed = 42.0, .accel = 13.8, .steer = 0.5, .grip = 10.5, .hp = 680 },
     .{ .name = "W1", .length = 4.64, .width = 2.06, .height = 1.17, .seat = 0.33, .wheel = 0.351, .top_speed = 48.5, .accel = 16.2, .steer = 0.5, .grip = 10.5, .hp = 720 },
     .{ .name = "Venom F5", .length = 4.72, .width = 1.98, .height = 1.13, .seat = 0.33, .wheel = 0.337, .top_speed = 49.0, .accel = 16.0, .steer = 0.5, .grip = 10.3, .hp = 760 },
-    .{ .name = "Carry", .length = 3.40, .width = 1.45, .height = 1.66, .seat = 0.80, .cab = 0.95, .wheel = 0.254, .top_speed = 25.0, .accel = 8.0, .steer = 0.56, .grip = 8.0, .hp = 400 },
     .{ .name = "GSX-R750", .class = .bike, .length = 2.04, .width = 0.78, .height = 1.15, .seat = 0.83, .wheel = 0.302, .top_speed = 56.0, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
     .{ .name = "GSX-R 750", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 55.5, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
     .{ .name = "XDiavel S", .class = .bike, .length = 2.27, .width = 0.95, .height = 1.27, .seat = 0.76, .wheel = 0.310, .top_speed = 46.0, .accel = 16.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
@@ -254,7 +262,6 @@ pub const axles = [_][2]Vec3{
     .{ .{ .x = -0.905, .y = 0.328, .z = 1.160 }, .{ .x = -0.946, .y = 0.328, .z = -1.384 } },
     .{ .{ .x = -0.833, .y = 0.351, .z = 1.251 }, .{ .x = -0.833, .y = 0.351, .z = -1.519 } },
     .{ .{ .x = -0.787, .y = 0.337, .z = 1.311 }, .{ .x = -0.821, .y = 0.358, .z = -1.526 } },
-    .{ .{ .x = -0.610, .y = 0.252, .z = 0.886 }, .{ .x = -0.610, .y = 0.252, .z = -0.935 } },
     .{ .{ .x = 0, .y = 0.3032, .z = 0.7182 }, .{ .x = 0, .y = 0.3184, .z = -0.6855 } },
     .{ .{ .x = 0, .y = 0.3047, .z = 0.7217 }, .{ .x = 0, .y = 0.3199, .z = -0.6889 } },
     .{ .{ .x = 0, .y = 0.3000, .z = 0.8362 }, .{ .x = 0, .y = 0.3237, .z = -0.7792 } },
@@ -349,6 +356,12 @@ pub const Vehicle = struct {
     racing: bool = false,
     drift_dir: f32 = 0,
     drift_time: f32 = 0,
+    drift_slack: f32 = 0,
+    drift_hit: bool = false,
+    drifts: u8 = 0,
+    drift_last: f32 = 0,
+    drift_clean: bool = false,
+    drift_out: f32 = 0,
     show_roll: f32 = 0,
     rush: rush.State = .{},
     flat: [4]f32 = @splat(0),
@@ -830,8 +843,8 @@ const unstick_wait: f32 = 0.5;
 const unstick_push: f32 = 3;
 const unstick_turn: f32 = 2.2;
 const drift_angle: f32 = 0.44;
-const drift_gain: f32 = 2.4;
-const drift_spin: f32 = 1.8;
+const drift_gain: f32 = 3.6;
+const drift_spin: f32 = 2.4;
 const drift_catch: f32 = 0.12;
 const drift_hold: f32 = 4;
 const drift_swap: f32 = 0.1;
@@ -849,39 +862,88 @@ fn yawResponse(v: Vehicle, h: Handling, target: f32) f32 {
     return h.response + pace * (if (unwinding) h.unwind else h.quicken);
 }
 
-fn latchDrift(v: *Vehicle, steer: f32, handbrake: bool) void {
+fn latchDrift(v: *Vehicle, steer: f32, handbrake: bool, dt: f32) void {
     const slip = std.math.atan2(v.side, @max(@abs(v.speed), 4));
+    const p = racephys;
 
-    if (handbrake and v.speed > 8) {
-        if (v.drift_dir == 0) {
-            v.drift_dir = if (@abs(v.side) > 1.5) -std.math.sign(v.side) else std.math.sign(steer);
-        } else if (steer * v.drift_dir < -0.5 and @abs(slip) < drift_swap) {
-            v.drift_dir = -v.drift_dir;
+    if (v.drift_dir == 0) {
+        if (!handbrake or v.speed < p.drift_entry) return;
+
+        if (@abs(steer) > p.drift_steer) {
+            v.drift_dir = std.math.sign(steer);
+        } else if (@abs(v.side) > 1.5) {
+            v.drift_dir = -std.math.sign(v.side);
         }
-    } else if (@abs(slip) < drift_done or v.speed < 4) {
-        v.drift_dir = 0;
+
+        v.drift_slack = 0;
+        v.drift_hit = false;
+
+        return;
+    }
+
+    if (v.speed < 8 or (!v.grounded and v.rush.air != .none)) return endDrift(v);
+
+    if (handbrake) {
+        v.drift_slack = 0;
+
+        if (steer * v.drift_dir < -0.5 and @abs(slip) < drift_swap) v.drift_dir = -v.drift_dir;
+
+        return;
+    }
+
+    if (steer * v.drift_dir > p.drift_keep) {
+        v.drift_slack = 0;
+
+        return;
+    }
+
+    v.drift_slack += dt;
+
+    if (steer * v.drift_dir < -p.drift_keep or v.drift_slack > p.drift_slack) endDrift(v);
+}
+
+fn endDrift(v: *Vehicle) void {
+    const p = racephys;
+    const clean = v.drift_time >= p.drift_clean and !v.drift_hit and v.grounded;
+
+    v.drift_dir = 0;
+    v.drift_slack = 0;
+    v.drift_last = v.drift_time;
+    v.drift_clean = clean;
+    v.drifts +%= 1;
+    v.drift_out = p.drift_recover;
+
+    if (clean) {
+        const top = v.handling().top * (if (v.boosting) rush.tune(v.rush.tier).top else 1);
+        const mag = @sqrt(v.speed * v.speed + v.side * v.side);
+        const gain = @min(p.drift_kick, @max(0, top - mag));
+
+        if (mag > 1) {
+            v.speed += v.speed / mag * gain;
+            v.side += v.side / mag * gain;
+        }
     }
 }
 
-fn raceTurn(v: Vehicle, input: Input, handbrake: bool, lat_max: f32) Turn {
+fn raceTurn(v: Vehicle, input: Input, lat_max: f32) Turn {
     const limit = v.yawLimit();
     const steer = std.math.clamp(std.math.clamp(input.steer, -1, 1) + guard(v, input.assist), -1, 1);
     const slip = std.math.atan2(v.side, @max(@abs(v.speed), 4));
 
-    if (handbrake and v.speed > 8 and v.drift_dir != 0) {
+    if (v.speed > 8 and v.drift_dir != 0) {
         const into = v.drift_dir;
         const lean = steer * into;
         const angle = if (v.twoWheeled()) racephys.bike_drift_angle else drift_angle;
         const want = -into * (angle + racephys.drift_range * lean);
-        const glide = lat_max * 1.2 / @max(@sqrt(v.speed * v.speed + v.side * v.side), 4);
+        const glide = lat_max * racephys.drift_grip / @max(@sqrt(v.speed * v.speed + v.side * v.side), 4);
         const course = into * @min(limit, glide) * (1.05 + 0.45 * lean);
         const over = math.clamp01((@abs(slip) - @abs(want)) / drift_catch);
         const gain = drift_gain + drift_hold * math.clamp01((@abs(slip) - @abs(want) * 0.8) / drift_catch);
         const rate = std.math.clamp(course + (slip - want) * gain, -drift_spin, drift_spin);
         const held = into * std.math.clamp(rate * into, -drift_spin, @abs(course) * 0.7);
-        const grip = @min(@abs(v.speed * course), lat_max * 1.2) * (0.5 + 0.5 * math.clamp01((@abs(slip) / @abs(want) - 0.5) / 0.4));
+        const grip = @min(@abs(v.speed * course), lat_max * racephys.drift_grip) * (0.5 + 0.5 * math.clamp01((@abs(slip) / @abs(want) - 0.5) / 0.4));
 
-        return .{ .rate = rate + (held - rate) * over, .grip = grip + (lat_max * 1.2 - grip) * over };
+        return .{ .rate = rate + (held - rate) * over, .grip = grip + (lat_max * racephys.drift_grip - grip) * over };
     }
 
     var rate = std.math.sign(v.speed) * steer * limit;
@@ -1117,7 +1179,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             v.speed = math.approach(v.speed, 0, (2.2 + soft * 4) * dt);
         }
 
-        if (input.brake) v.speed = math.approach(v.speed, 0, h.handbrake_decel * dt);
+        if (input.brake and !(v.racing and v.drift_dir != 0)) v.speed = math.approach(v.speed, 0, h.handbrake_decel * dt);
 
         const air: f32 = if (v.racing) 1 - math.clamp01(throttle) else 1;
 
@@ -1154,13 +1216,17 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     var target_rate: f32 = 0;
     var drift_grip: ?f32 = null;
 
-    if (v.racing) latchDrift(v, input.steer, handbrake);
+    if (v.racing) latchDrift(v, input.steer, handbrake, dt);
 
-    v.drift_time = if (v.drift_dir != 0 and handbrake) v.drift_time + dt else 0;
+    const drifting = v.racing and v.drift_dir != 0;
+    const recovering = v.racing and !drifting and v.drift_out > 0;
+
+    v.drift_out = if (drifting) 0 else @max(0, v.drift_out - dt);
+    v.drift_time = if (drifting) v.drift_time + dt else 0;
 
     if (v.grounded) {
         if (v.racing) {
-            const turn = raceTurn(v.*, input, handbrake, lat_max);
+            const turn = raceTurn(v.*, input, lat_max);
 
             target_rate = turn.rate;
             drift_grip = turn.grip;
@@ -1179,7 +1245,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     target_rate *= 1 - 0.7 * spin_slip;
 
-    const yaw_response: f32 = if (!v.grounded) 3 else if (!handbrake) yawResponse(v.*, h, target_rate) else if (v.racing) 8 else 3;
+    const yaw_response: f32 = if (!v.grounded) 3 else if (drifting) 8 else if (!handbrake or v.racing) yawResponse(v.*, h, target_rate) else 3;
 
     v.yaw_rate += (target_rate - v.yaw_rate) * @min(1, dt * yaw_response);
 
@@ -1207,15 +1273,13 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const slide = @abs(v.side);
         const ellipse = @sqrt(@max(racephys.ellipse_floor, 1 - (pull * pull) / (lat_max * lat_max)));
         const shaped = if (v.racing) base_grip * racephys.slipGrip(std.math.atan2(slide, @max(@abs(v.speed), 4))) * ellipse * racephys.regrip(v.loose) else base_grip;
-        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) shaped * 1.3 else shaped;
-        const drifting = handbrake and v.racing;
+        const lat_grip: f32 = drift_grip orelse if (handbrake and !v.racing) lat_max * 0.22 else if (counter) shaped * 1.3 else shaped;
         const mag = @sqrt(v.speed * v.speed + v.side * v.side);
 
         v.side = math.approach(v.side, 0, lat_grip * dt);
 
-        if (drifting and v.drift_dir != 0) {
-            const rest = h.top * (racephys.drift_rest - racephys.drift_rest_steer * @min(1, @abs(input.steer)));
-            const keep = mag - @max(0, mag - rest) / racephys.drift_tau * dt;
+        if (drifting or recovering) {
+            const keep = @max(0, mag - racephys.drift_drag * dt);
             const now = @sqrt(v.speed * v.speed + v.side * v.side);
 
             if (now > 0.01) {
@@ -1228,7 +1292,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
         const overdrive = math.clamp01((@abs(v.speed * v.yaw_rate) / lat_max - (if (v.racing) @as(f32, 1.0) else 0.95)) / 0.2);
 
-        if (overdrive > 0) v.speed = math.approach(v.speed, 0, h.corner_scrub * overdrive * dt);
+        if (overdrive > 0 and !drifting and !recovering) v.speed = math.approach(v.speed, 0, h.corner_scrub * overdrive * dt);
     }
 
     const travel = fwd.scale(v.speed * dt).add(right.scale(v.side * dt));
@@ -1287,6 +1351,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     }
 
     if (v.grounded and !stopped) long_accel = (v.speed - before) / dt;
+
+    if (drifting and (stopped or v.scrape > 0.24)) v.drift_hit = true;
 
     if (v.racing) pry(v, pieces, throttle, dt);
 
@@ -1426,7 +1492,7 @@ fn bikeLean(v: *Vehicle, input: Input, lat_accel: f32, mu: f32, dt: f32) void {
     const limit = leanLimit(v.spec(), v.speed);
 
     if (v.racing and moving) {
-        const sliding = input.brake and v.drift_dir != 0;
+        const sliding = v.drift_dir != 0;
         const want = std.math.atan2(lat_accel, racephys.lean_g) + (if (sliding) std.math.sign(lat_accel) * racephys.bike_drift_lean else 0);
         const target = std.math.clamp(want, -limit, limit);
         const w = racephys.lean_hz;

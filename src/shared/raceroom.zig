@@ -27,8 +27,6 @@ pub const roster_every: u64 = net.tick_hz / 2;
 pub const Phase = enum(u8) { lobby, countdown, running, results, _ };
 
 pub fn isRaceMap(m: terrain.Map) bool {
-    if (m == .racing) return true;
-
     const d = maps.get(m) orelse return false;
 
     return d.mode == .racing;

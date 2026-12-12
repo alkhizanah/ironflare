@@ -617,7 +617,7 @@ fn cross(state: *State, cars: []vehicle.Vehicle, g: route.Gate, sign: f32) void 
 }
 
 test "ordered gates reject shortcuts and reverse crossings" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 1 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -642,7 +642,7 @@ test "ordered gates reject shortcuts and reverse crossings" {
 }
 
 test "manual reset keeps the last valid gate" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -662,7 +662,7 @@ test "manual reset keeps the last valid gate" {
 }
 
 test "sustained reverse travel raises wrong way" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -685,7 +685,7 @@ test "sustained reverse travel raises wrong way" {
 }
 
 test "all gates complete a lap and finish the player" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 1 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -703,7 +703,7 @@ test "all gates complete a lap and finish the player" {
 }
 
 test "a crash respawns at the last gate after the respawn time" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -728,7 +728,7 @@ test "a crash respawns at the last gate after the respawn time" {
 }
 
 test "grid starts behind the line with the player last" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     const state = State.init(.{});
 
@@ -737,7 +737,7 @@ test "grid starts behind the line with the player last" {
 }
 
 test "a lapped car ahead on the road does not lead the race" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{});
     state.phase = .running;
@@ -770,7 +770,7 @@ test {
 }
 
 test "a car stranded off the track is put back on it facing forward" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;

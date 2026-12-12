@@ -32,6 +32,10 @@ const soldier = @import("soldier.zig");
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
+const dronematch = @import("dronematch.zig");
+const dronehud = @import("dronehud.zig");
+const dronemissions = @import("dronemissions.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
 const pack = @import("pack.zig");
@@ -58,6 +62,7 @@ const net = @import("net.zig");
 const bench = @import("bench.zig");
 const jobs = @import("jobs.zig");
 const skyao = @import("skyao.zig");
+const lightbake = @import("lightbake.zig");
 const menustage = @import("menustage.zig");
 const kit_ui = @import("kit.zig");
 const walkcam = @import("walkcam.zig");
@@ -1045,6 +1050,8 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
 
         if (model.meshCount == 0) continue;
 
+        if (std.c.getenv("DF_ASSET_AUTHORED") != null) gunart.surface(model, z);
+
         const box = rl.GetModelBoundingBox(model);
 
         render.test_models[count] = model;
@@ -1069,6 +1076,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
         render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground + lift, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
     }
 
+    render.test_authored = std.c.getenv("DF_ASSET_AUTHORED") != null;
     g.bots_off = true;
 }
 
@@ -1279,6 +1287,104 @@ fn raceCheck(game: *const Game) void {
     std.log.err("race selfcheck: floor {d:.1} car {d:.1} {d:.1} {d:.1} ground {d:.1} eye {d:.1} {d:.1} {d:.1} road {} tris {d}", .{ models_mod.floor_level, car.pos.x, car.pos.y, car.pos.z, ground, eye.x, eye.y, eye.z, track.active(), trackside.drawn_tris });
 
     if (std.c.getenv("DF_TEST") != null) std.c.exit(3);
+}
+
+var timed_taken: usize = 0;
+var tris_frames: u32 = 0;
+var logged_laps: [shared.race.racer_count]u8 = @splat(0);
+
+fn raceLog(game: *const Game) void {
+    if (std.c.getenv("DF_RACELOG") == null) return;
+
+    for (game.race.racers, 0..) |r, i| {
+        if (r.lap == logged_laps[i]) continue;
+
+        logged_laps[i] = r.lap;
+        std.debug.print("racelap racer {d} lap {d} last {d:.2} total {d:.2} length {d:.0}\n", .{ i, r.lap, r.last_lap, r.total, shared.race.route.track.length });
+    }
+}
+
+var mask_step: u8 = 0;
+var mask_keep: u32 = 0;
+
+fn timedShots(time: f32) void {
+    const prefix = std.c.getenv("DF_SNAPS") orelse return;
+
+    if (mask_step > 0) {
+        var name: [512]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&name, "{s}_{d}{s}.png", .{ std.mem.sliceTo(prefix, 0), timed_taken - 1, if (mask_step == 1) "a" else "b" }, 0) catch return;
+
+        rlgl.rlDrawRenderBatchActive();
+        theme.screenshot(file.ptr);
+        mask_step = if (mask_step == 1) 2 else 0;
+        render.skip = if (mask_step == 2) mask_keep | 1 | 256 else mask_keep;
+
+        return;
+    }
+
+    var it = std.mem.splitScalar(u8, std.mem.sliceTo(std.c.getenv("DF_SNAPAT") orelse "10", 0), ',');
+    var i: usize = 0;
+
+    while (it.next()) |text| : (i += 1) {
+        if (i < timed_taken) continue;
+
+        const at = std.fmt.parseFloat(f32, text) catch return;
+
+        if (time < at) return;
+
+        var name: [512]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&name, "{s}_{d}.png", .{ std.mem.sliceTo(prefix, 0), i }, 0) catch return;
+
+        rlgl.rlDrawRenderBatchActive();
+        theme.screenshot(file.ptr);
+        std.debug.print("snap {d} at {d:.1}\n", .{ i, time });
+        timed_taken = i + 1;
+
+        if (std.c.getenv("DF_SNAPMASK") != null) {
+            mask_keep = render.skip;
+            mask_step = 1;
+            render.skip = mask_keep | 1 | 256 | 4096;
+        }
+
+        return;
+    }
+}
+
+var drone_taken: usize = 0;
+
+fn droneShots() void {
+    const prefix = std.c.getenv("DF_DRONESNAPS") orelse return;
+
+    if (!dronemode.active) return;
+
+    var it = std.mem.splitScalar(u8, std.mem.sliceTo(std.c.getenv("DF_DRONESNAPAT") orelse "10", 0), ',');
+    var i: usize = 0;
+    var left: usize = 0;
+
+    while (it.next()) |text| : (i += 1) {
+        if (i < drone_taken) continue;
+
+        left += 1;
+
+        const at = std.fmt.parseFloat(f32, text) catch return;
+
+        if (dronematch.clock < at or left > 1) continue;
+
+        var name: [512]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&name, "{s}_{d}.png", .{ std.mem.sliceTo(prefix, 0), i }, 0) catch return;
+
+        rlgl.rlDrawRenderBatchActive();
+        theme.screenshot(file.ptr);
+        drone_taken += 1;
+    }
+
+    if (left == 0) std.c.exit(0);
+}
+
+fn droneWarp() f32 {
+    const raw = std.c.getenv("DF_DRONE_WARP") orelse return 1;
+
+    return std.math.clamp(std.fmt.parseFloat(f32, std.mem.sliceTo(raw, 0)) catch 1, 1, 8);
 }
 
 fn shotFrame() u32 {
@@ -1639,6 +1745,8 @@ fn session(ui_dir: []const u8) bool {
 
         brawl.disabled = std.c.getenv("DF_NOBRAWL") != null;
 
+        if (std.c.getenv("DF_DRONE")) |d| dronemode.pending = std.meta.stringToEnum(dronemode.Mode, std.mem.sliceTo(d, 0)) orelse .free;
+
         if (race.active) {
             if (std.c.getenv("DF_RACE_CAR")) |pick| race.config.player_car = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
             if (std.c.getenv("DF_RACE_LAPS")) |count| race.config.laps = std.fmt.parseInt(u8, std.mem.sliceTo(count, 0), 10) catch 3;
@@ -1675,6 +1783,11 @@ fn session(ui_dir: []const u8) bool {
         if (net.active and net.race_room) {
             raceonline.configure(net.race_rules);
             race.active = true;
+        }
+
+        if (net.active and net.drone_room) {
+            dronemode.pending = net.drone_mode;
+            dronemissions.picked = net.drone_pick;
         }
         show_loading = true;
     }
@@ -1718,6 +1831,7 @@ fn session(ui_dir: []const u8) bool {
         driving.fov_extra = 0;
         driving.boost_view = false;
         driving.lean = 0;
+        dronemode.stop();
         race.active = false;
         shared.world.reset(std.heap.page_allocator);
         mesh_mod.releaseScratch();
@@ -1762,11 +1876,9 @@ fn session(ui_dir: []const u8) bool {
 
     const ground_file: ?[:0]const u8 = switch (shared.terrain.current) {
         .alpine => if (assets.mobile) "textures/alpine_ground.etc" else "textures/alpine_ground.png",
-        .coast => if (assets.mobile) "textures/boardwalk_ground.etc" else "textures/boardwalk_ground.png",
         .construction => if (assets.mobile) "textures/construction_ground.etc" else "textures/construction_ground.png",
         .desert => if (assets.mobile) "textures/frontier_ground.etc" else "textures/frontier_ground.png",
         .islands => if (assets.mobile) "textures/islands_ground.etc" else "textures/islands_ground.png",
-        .racing => if (assets.mobile) "textures/racing_ground.etc" else "textures/racing_ground.png",
         .japan => if (assets.mobile) "textures/japan_ground.etc" else "textures/japan_ground.png",
         .lab => if (assets.mobile) "textures/lab_ground.etc" else "textures/lab_ground.png",
         else => null,
@@ -1872,7 +1984,7 @@ fn session(ui_dir: []const u8) bool {
         renderer.zenith = .{ 0.08, 0.32, 0.74 };
     }
 
-    if (shared.maps.currentPalette(race.active)) |p| renderer.applyPalette(p);
+    if (shared.maps.currentPalette()) |p| renderer.applyPalette(p);
 
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");
@@ -2150,6 +2262,10 @@ fn session(ui_dir: []const u8) bool {
 
     if (vehicle_art) if (std.c.getenv("DF_JETSHOW")) |pick| air.showcase(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0, if (std.c.getenv("DF_CARDIST")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 14 else 14, if (std.c.getenv("DF_CARTURN")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 2.4 else 2.4);
 
+    dronemode.autopilot = std.c.getenv("DF_DRONE_AUTO") != null;
+
+    if (dronemode.pending != null and !race.active) dronemode.start(&game);
+
     driving.autodrive = std.c.getenv("DF_AUTODRIVE") != null;
     air.autofly = std.c.getenv("DF_AUTOFLY") != null;
     air.autofire = std.c.getenv("DF_AUTOFIRE") != null;
@@ -2174,6 +2290,10 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_BLAST")) |pick| driving.blast_test = std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch null;
     var playing = true;
     var race_results_open = false;
+
+    if (!net.active) {
+        if (std.c.getenv("DF_TDM")) |v| game_mod.team_mode = if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3;
+    }
 
     net.local = false;
     game_mod.on_kill = net.localKill;
@@ -2234,6 +2354,13 @@ fn session(ui_dir: []const u8) bool {
         loadStep("Lighting the map", 0.98);
         bakeStatic(&renderer, &models, scenery, game.view());
         loadStep("Lighting the map", 0.99);
+    }
+
+    lightbake.loadProbes();
+
+    if (std.c.getenv("DF_PROBEBAKE")) |dir| {
+        lightbake.bakeProbes(&renderer, models.world, models.backdrop, scenery, std.mem.sliceTo(dir, 0));
+        std.process.exit(0);
     }
 
     if ((!game.racing or net.active) and !render.clean_shot and render.skip & 128 == 0) {
@@ -2331,7 +2458,7 @@ fn session(ui_dir: []const u8) bool {
             loadout.open = false;
         }
 
-        const showing_results = game.racing and game.race.phase == .results;
+        const showing_results = (game.racing and game.race.phase == .results) or (dronemode.active and dronematch.over());
         const race_lobby = game.racing and raceonline.lobbyUp();
         const free_cursor = showing_results or race_lobby;
 
@@ -2415,7 +2542,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (!game.racing and !dronemode.active and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
@@ -2592,6 +2719,8 @@ fn session(ui_dir: []const u8) bool {
             const screen_h: f32 = @floatFromInt(rl.GetScreenHeight());
             touch_mod.context(&game, nearUsable(&game));
 
+            if (cliprec.aimTap()) touch.aiming = !touch.aiming;
+
             const tap = touch.read(screen_w, screen_h);
 
             if (tap.pause) {
@@ -2624,7 +2753,7 @@ fn session(ui_dir: []const u8) bool {
             const ads_k = 1 + (settings.touch_ads - 1) * game.ads;
 
             if (!round_over) game.look(tap.look_x, tap.look_y * flip, touch_mod.lookScale() * settings.touch_look * ads_k * slow);
-        } else _ = touch.trigger.drop();
+        }
 
         gyro.frame(&game, playing and touch_mod.active() and !showing_results and !round_over and !pad.active, controls.aim);
 
@@ -2643,6 +2772,11 @@ fn session(ui_dir: []const u8) bool {
 
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 
+        if (dronemode.active) {
+            dronemode.read(controls, captured, if (playing and !round_over and !frozen_now) pad.id else null);
+            controls = .{};
+        }
+
         const sim_start = rl.GetTime();
 
         const sim_dt: f32 = if (frozen_now) 0 else if (bench.screen) 0 else if (bench.active and !bench.bazooka_round) bench.step else freeze.dtAfter(frame_dt, resumed_now);
@@ -2655,7 +2789,7 @@ fn session(ui_dir: []const u8) bool {
 
         bench.hold = game.racing and game.race.phase == .countdown;
 
-        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) else sim_dt;
+        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) else if (dronemode.active and !net.active) sim_dt * droneWarp() else sim_dt;
 
         game.simulate(step_dt, controls);
 
@@ -2702,7 +2836,7 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const now = cliprec.view(if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) driving.smooth(player_view, frame_dt) else player_view);
+        const now = cliprec.view(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) driving.smooth(player_view, frame_dt) else player_view);
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -2748,6 +2882,8 @@ fn session(ui_dir: []const u8) bool {
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
         if (staticWanted()) bakeStatic(&renderer, &models, scenery, now);
+
+        lightbake.loadProbes();
 
         if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility) renderer.static_shadow = false;
 
@@ -2833,8 +2969,8 @@ fn session(ui_dir: []const u8) bool {
             if (render.skip & 128 == 0 and uncovered) tags.draw(&game, cam, frame_dt);
 
             if (!game.racing and uncovered) render.overlay(game, now, cam, font);
-            if (!showing_results and uncovered) hud.vehicleStatus(game, font, pad.active and pad.id != null);
-            if (uncovered) air.hud(game, font, cam);
+            if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(game, font, pad.active and pad.id != null);
+            if (uncovered and !dronemode.active) air.hud(game, font, cam);
             if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(game, player_view, font, &icons, playing, pad.active and pad.id != null);
             if (aimdebug.on) aimdebug.draw(cam);
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
@@ -2842,7 +2978,13 @@ fn session(ui_dir: []const u8) bool {
 
             if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
 
-            if (showing_results and raceonline.active) {
+            if (showing_results and dronemode.active) {
+                switch (dronehud.results(pad.active and pad.id != null)) {
+                    .none => {},
+                    .again => dronemode.restart(&game),
+                    .menu => go_home = true,
+                }
+            } else if (showing_results and raceonline.active) {
                 if (raceonline.results(&game, pad.active and pad.id != null) == .leave) go_home = true;
             } else if (showing_results) {
                 switch (hud.raceResults(game, font, pad.active and pad.id != null)) {
@@ -2871,7 +3013,7 @@ fn session(ui_dir: []const u8) bool {
                     menu_mod.pauseButton(5, .signal, "HORN", "H", menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
-            } else {
+            } else if (!dronemode.active) {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);
             }
         }
@@ -2914,12 +3056,19 @@ fn session(ui_dir: []const u8) bool {
                 }
 
                 if (shot_frames + 1 >= shotFrame() + n) std.c.exit(0);
-            } else if (if (std.c.getenv("DF_SHOTSIM")) |at| game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 10) else shot_frames == shotFrame()) {
+            } else if (if (std.c.getenv("DF_SHOTEND") != null and dronemode.active and dronematch.over_for > 1.5) true else if (std.c.getenv("DF_SHOTSIM")) |at| game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 10) else shot_frames == shotFrame()) {
                 rlgl.rlDrawRenderBatchActive();
                 if (track.active()) std.debug.print("track chunks {d} tris {d} lods {any} draws {d} all_tris {d}\n", .{ track.visible_chunks, track.visible_tris, track.lod_hist, gfx.draw_calls, gfx.draw_tris });
                 theme.screenshot(shot_path);
                 std.c.exit(0);
             }
+        }
+
+        timedShots(game.time);
+        droneShots();
+
+        if (std.c.getenv("DF_GOHOME")) |at| {
+            if (game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 60)) go_home = true;
         }
 
         gputime.mark(2);
@@ -2939,9 +3088,11 @@ fn session(ui_dir: []const u8) bool {
             gfx.draw_calls = 0;
         }
         if (std.c.getenv("DF_TRIS") != null and !bench.active) {
-            if (@mod(rl.GetTime(), 5) < frame_dt) {
+            tris_frames += 1;
+
+            if (tris_frames % 300 == 0) {
                 propart.dumpTris();
-                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any} shadow draws {d} tris {d}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris, shadow_draws, shadow_tris });
+                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any} shadow draws {d} tris {d} ms {d:.1} t {d:.1}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris, shadow_draws, shadow_tris, rl.GetFrameTime() * 1000, game.time });
             }
 
             gfx.draw_calls = 0;
@@ -2950,6 +3101,7 @@ fn session(ui_dir: []const u8) bool {
             render.part_tris = @splat(0);
         }
         if (game.racing and @mod(rl.GetTime(), 1) < frame_dt) raceCheck(&game);
+        if (game.racing) raceLog(&game);
 
         frameStats(frame_dt, @floatCast(cpu_end - frame_start), @floatCast(rl.GetTime() - cpu_end));
     }
@@ -3007,5 +3159,5 @@ fn camLog(game: *const Game, cam: rl.Camera3D) void {
     const ground = shared.terrain.height(at.x, at.z);
     const dial = car.speed * 3.6 * 1.6;
 
-    std.debug.print("CAM dial={d:.0} dist={d:.2} height={d:.2} pitch={d:.1} fov={d:.1} box={d:.3},{d:.3},{d:.3},{d:.3} cx={d:.3} cy={d:.3} w={d:.3} h={d:.3} horizon={d:.3} air={} carh={d:.2} roll={d:.1}\n", .{ dial, eye.distance(at), eye.y - ground, pitch, cam.fovy, x0, y0, x1, y1, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1 - x0, y1 - y0, horizon, !car.grounded, car.pos.y - ground, std.math.asin(std.math.clamp(basis.x.y, -1, 1)) * 180 / std.math.pi });
+    std.debug.print("CAM dial={d:.0} dist={d:.2} height={d:.2} pitch={d:.1} fov={d:.1} box={d:.3},{d:.3},{d:.3},{d:.3} cx={d:.3} cy={d:.3} w={d:.3} h={d:.3} horizon={d:.3} air={} carh={d:.2} roll={d:.1} eye={d:.1},{d:.1},{d:.1} fwd={d:.3},{d:.3} car={d:.1},{d:.1}\n", .{ dial, eye.distance(at), eye.y - ground, pitch, cam.fovy, x0, y0, x1, y1, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1 - x0, y1 - y0, horizon, !car.grounded, car.pos.y - ground, std.math.asin(std.math.clamp(basis.x.y, -1, 1)) * 180 / std.math.pi, eye.x, eye.y, eye.z, fwd.x, fwd.z, at.x, at.z });
 }

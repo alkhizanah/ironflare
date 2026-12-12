@@ -228,7 +228,7 @@ fn loadBiome() ?rl.Image {
 
     // Stock arena cover uses its original biomes regardless of later material edits.
     const png: []const u8 = switch (terrain.current) {
-        inline .alpine, .coast, .construction, .desert, .forest, .islands, .japan, .lab, .racing => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
+        inline .alpine, .construction, .desert, .forest, .islands, .japan, .lab => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
         else => return null,
     };
     const image = rl.LoadImageFromMemory(".png", png.ptr, @intCast(png.len));
@@ -316,14 +316,6 @@ fn buildMask() void {
         const r = if (info.group == .tree) 0.6 else @min(12, @max(@max(@abs(info.min[0]), info.max[0]), @max(@abs(info.min[2]), info.max[2])) * pl.scale * 0.85);
 
         markBox(pl.pos.x - r, pl.pos.z - r, pl.pos.x + r, pl.pos.z + r);
-    }
-
-    if (terrain.current == .racing and shared.maps.stage == null) {
-        // The removed Badlands billboards still define the original scatter boundaries.
-        const r: f32 = 4.15 * 0.85;
-        for ([_][2]f32{ .{ -54, -66.5 }, .{ 54, -66.5 }, .{ 44, -24 }, .{ -62, 60 }, .{ 62, 60 } }) |p| {
-            markBox(p[0] - r, p[1] - r, p[0] + r, p[1] + r);
-        }
     }
 }
 

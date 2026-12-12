@@ -1050,7 +1050,7 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int) void {
 const test_addr: Addr = .{ .port = 4000, .addr = 0x0100007f };
 
 fn testRoom(rules: rr.Rules) !*Room {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     return newRoom(42, rules, 0, 7) orelse error.OutOfMemory;
 }

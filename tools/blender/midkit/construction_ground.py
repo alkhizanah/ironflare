@@ -1,4 +1,6 @@
 """Bake the Construction site's 2.38 m repeating ground-detail tile."""
+import io
+import subprocess
 import sys
 from pathlib import Path
 
@@ -8,7 +10,10 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "islandkit"))
 from harbour import etc_mips
 
-N = 256
+N = 1024
+K = N / 256
+ROOT = Path(__file__).resolve().parents[3]
+PHOTO = {3: "92294604686384a4b883c43b25f786e17aaa6ddf", 4: "e64407412454f291e8c27bcfcce0472ff0451715"}
 rng = np.random.default_rng(435)
 yy, xx = np.mgrid[:N, :N]
 
@@ -39,17 +44,32 @@ def chips(count, scale):
     return np.asarray(im, float)-128
 
 
+def photo(sheet, band):
+    blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", PHOTO[sheet]], capture_output=True, check=True).stdout
+    a = np.asarray(Image.open(io.BytesIO(blob)).getchannel(band).resize((N, N), Image.Resampling.LANCZOS), float)
+
+    return (a - a.mean()) / a.std()
+
+
+def norm(v, spread):
+    return (v - v.mean()) / v.std() * spread
+
+
 def channel(v):
     return Image.fromarray(np.rint(np.clip(128 + v - v.mean(), 0, 255)).astype('uint8'))
 
 
 def bake(out):
-    grain, fines = field(.6, .6), field(3, 3)
-    spoil = 13*fines + 15*grain + chips(500, 3.2)
-    roadbase = 11*fines + 12*grain + chips(720, 4.9)
-    dust = 12*fines + 11*grain + chips(170, 3.5)
+    grain, fines = field(.6*K, .6*K), field(3*K, 3*K)
+    spoil = 13*fines + 15*grain + chips(500, 3.2*K)
+    roadbase = 11*fines + 12*grain + chips(720, 4.9*K)
+    dust = 12*fines + 11*grain + chips(170, 3.5*K)
     # A light broom drag interrupted by pinholes and exposed aggregate.
-    slab = 6*field(13, .5) + 6*fines + 7*grain + chips(400, 2)
+    slab = 6*field(13*K, .5*K) + 6*fines + 7*grain + chips(400, 2*K)
+    spoil = norm(0.6*norm(spoil, 1) + 0.8*photo(4, 0), 25)
+    roadbase = norm(0.7*norm(roadbase, 1) + 0.7*photo(4, 1), 27)
+    dust = norm(0.6*norm(dust, 1) + 0.8*photo(3, 2), 19)
+    slab = norm(0.5*norm(slab, 1) + 0.9*photo(3, 0), 17)
     tile = Image.merge("RGBA", tuple(map(channel, (spoil, roadbase, dust, slab))))
     tile.save(out / "construction_ground.png", optimize=True)
     etc_mips(out / "construction_ground.etc", tile, True)

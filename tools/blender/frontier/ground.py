@@ -119,6 +119,23 @@ base = mix(base, np.array([151, 134, 104]), 1 - band(-2.4, -.5, margin))
 # The outermost terrain shares the horizon's sandy foot colour.
 base = mix(base, np.array([199, 170, 130]), band(86, 104, np.maximum(abs(x), abs(z))) * .78)
 
+crowns = [(-76, 91, 1.12), (-47, 89, 1.08), (-20, 92, 1.0), (36, 90, 1.14), (64, 92, 1.06), (91, 54, 1.1),
+          (90, 23, 1.04), (92, -9, .96), (90, -42, 1.14), (73, -91, 1.1), (44, -90, 1.04), (17, -92, .98),
+          (-35, -90, 1.12), (-64, -92, 1.06), (-91, -47, 1.1), (-89, -17, 1.02), (-92, 16, .96), (-90, 47, 1.08)]
+scree = np.zeros_like(x)
+for cx, cz, s in crowns:
+    reach = 12 + 14 * s
+    d = np.hypot(x - cx, z - cz) / reach + macro * .06 + mid * .05
+    scree = np.maximum(scree, 1 - band(.18, .72, d))
+streaks = band(-.4, 1.2, veins * .8 + macro * .5)
+talus = np.array([158, 116, 86]) + (macro * 6)[:, :, None]
+base = mix(base, talus, scree * (.45 + .3 * streaks))
+base = mix(base, np.array([132, 98, 76]), band(.62, 1, scree) * .5)
+edge = np.maximum(abs(x), abs(z))
+along = np.where(abs(x) > abs(z), z * np.sign(x), -x * np.sign(z))
+rills = band(.35, .85, np.sin(along * .42 + macro * 2.2 + veins * .8) * .5 + .5) * band(77, 88, edge)
+base = mix(base, np.array([170, 128, 94]), rills * (.28 + .22 * band(-.5, 1, macro)))
+
 # Shallow rainwater collects in compacted ruts and hollows around the main street.
 # The margins stay irregular when the field is sampled by the ground bake.
 puddles = np.zeros_like(x)
@@ -137,9 +154,9 @@ for cx, cz, rx, rz in (
     puddles = np.maximum(puddles, 1 - band(.56, 1.08, broken))
 
 damp = band(.06, .75, puddles)
-base *= (1 - .30 * damp)[:, :, None]
-reflection = np.array([149, 167, 186]) + (veins * 4.2 + mid * 2.2)[:, :, None]
-base = mix(base, reflection, band(.68, .95, puddles) * .83)
+base *= (1 - .16 * damp)[:, :, None]
+crust = np.array([150, 118, 90]) + (grit * 5.5 + mid * 3.0)[:, :, None]
+base = mix(base, crust, band(.55, .95, puddles) * .42)
 # Keep the field lossless. The green plane and its colour differences compress
 # more efficiently after predicting each row from the row above it.
 rgb = np.uint8(np.clip(np.rint(base), 0, 255))

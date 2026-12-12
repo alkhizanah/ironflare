@@ -1,0 +1,11 @@
+Model Information:
+* title:	D-30 howitzer
+* source:	https://sketchfab.com/3d-models/d-30-howitzer-0f37641766054d9c9ff0666158b26426
+* author:	42manako (https://sketchfab.com/42manako)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "D-30 howitzer" (https://sketchfab.com/3d-models/d-30-howitzer-0f37641766054d9c9ff0666158b26426) by 42manako (https://sketchfab.com/42manako) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

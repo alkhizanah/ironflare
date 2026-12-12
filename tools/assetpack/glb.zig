@@ -821,6 +821,15 @@ fn remapTextures(v: *Value, map: []const ?usize) void {
     }
 }
 
+const EtcSlot = struct { pbr: bool, key: []const u8, suffix: []const u8, shares_mr: bool = false };
+
+const etc_slots = [_]EtcSlot{
+    .{ .pbr = true, .key = "baseColorTexture", .suffix = "" },
+    .{ .pbr = false, .key = "normalTexture", .suffix = "n" },
+    .{ .pbr = true, .key = "metallicRoughnessTexture", .suffix = "r" },
+    .{ .pbr = false, .key = "occlusionTexture", .suffix = "r", .shares_mr = true },
+};
+
 fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const u8) !bool {
     const materials = items(root.*, "materials");
     const textures = items(root.*, "textures");
@@ -837,21 +846,31 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
     for (materials) |m| textureRefs(m, refs);
 
     const stem = rel[0 .. rel.len - 4];
-    const has_etc = try arena.alloc(?usize, materials.len);
+    const guns = std.mem.startsWith(u8, rel, "guns/");
+    const has_etc = try arena.alloc([etc_slots.len]?usize, materials.len);
 
     for (materials, 0..) |m, i| {
-        has_etc[i] = null;
+        has_etc[i] = @splat(null);
 
-        const pbr = field(m, "pbrMetallicRoughness") orelse continue;
-        const base = field(pbr, "baseColorTexture") orelse continue;
-        const ti = int(base, "index") orelse continue;
-        const path = try std.fmt.allocPrint(arena, "{s}.m{d}.etc", .{ stem, i + 1 });
+        const mr = if (field(m, "pbrMetallicRoughness")) |pbr| (if (field(pbr, "metallicRoughnessTexture")) |t| int(t, "index") else null) else null;
 
-        options.src.access(options.io, path, .{}) catch continue;
+        for (etc_slots, 0..) |slot, k| {
+            if (k > 0 and !guns) continue;
 
-        if (ti >= 0 and ti < textures.len) {
-            covered[@intCast(ti)] += 1;
-            has_etc[i] = @intCast(ti);
+            const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
+            const ref = field(holder, slot.key) orelse continue;
+            const ti = int(ref, "index") orelse continue;
+
+            if (slot.shares_mr and (mr == null or ti != mr.?)) continue;
+
+            const path = try std.fmt.allocPrint(arena, "{s}.m{d}{s}.etc", .{ stem, i + 1, slot.suffix });
+
+            options.src.access(options.io, path, .{}) catch continue;
+
+            if (ti >= 0 and ti < textures.len) {
+                covered[@intCast(ti)] += 1;
+                has_etc[i][k] = @intCast(ti);
+            }
         }
     }
 
@@ -866,13 +885,15 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
     if (!any) return false;
 
     for (materials, has_etc) |*m, h| {
-        const ti = h orelse continue;
+        for (etc_slots, h) |slot, maybe| {
+            const ti = maybe orelse continue;
 
-        if (!drop_tex[ti]) continue;
+            if (!drop_tex[ti]) continue;
 
-        const pbr = m.object.getPtr("pbrMetallicRoughness") orelse continue;
+            const holder = if (slot.pbr) m.object.getPtr("pbrMetallicRoughness") orelse continue else m;
 
-        _ = pbr.object.orderedRemove("baseColorTexture");
+            _ = holder.object.orderedRemove(slot.key);
+        }
     }
 
     const image_refs = try arena.alloc(usize, images.len);

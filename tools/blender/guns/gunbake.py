@@ -22,6 +22,7 @@ src_root, out_dir = args[0], args[1]
 SIZE = 1024
 SUPER = 2
 BUDGET = int(os.environ.get("GUN_TRIS", "20000"))
+ALBEDO = os.environ.get("GUN_ALBEDO") == "1"
 YAW = {"+X": 0, "+Y": -90, "-X": 180, "-Y": 90}
 PARTS = ("body", "magazine", "bolt")
 
@@ -544,6 +545,8 @@ def bake(cfg, path, doc, chunks):
     ao_v = occlusion(pos, nrm)
     sharp = sharp_edges(pos)
     out = np.zeros((res * res, 3), np.float32)
+    rough_out = np.zeros(res * res, np.float32)
+    metal_out = np.zeros(res * res, np.float32)
     filled = np.nonzero(hit >= 0)[0]
     e1 = pos[:, 1] - pos[:, 0]
     e2 = pos[:, 2] - pos[:, 0]
@@ -641,6 +644,12 @@ def bake(cfg, path, doc, chunks):
             smooth = unit((nrm[t[sel]] * w[sel][:, :, None]).sum(1))
             n[sel] = unit(n[sel] * (1 - blend) + smooth * blend)
 
+        if ALBEDO:
+            out[at] = srgb(base)
+            rough_out[at] = rough
+            metal_out[at] = metal
+            continue
+
         side = np.clip(n[:, 1] * 3, -1, 1)
         view = unit(np.stack([np.full(len(at), -0.45), side * 0.8, np.full(len(at), 0.4)], 1))
         nv = np.clip((n * view).sum(1), 0, 1)
@@ -689,6 +698,10 @@ def bake(cfg, path, doc, chunks):
 
     img[~have] = img[have].mean(0)
 
+    if ALBEDO:
+        lit = hit >= 0
+        print("SURFACE rough", round(float(rough_out[lit].mean()), 3), "metal", round(float(metal_out[lit].mean()), 3), flush=True)
+
     return pos, nrm, new_uv, parts, img.astype(np.float32)
 
 
@@ -727,6 +740,10 @@ def build(gid):
     image.filepath_raw = png
     image.file_format = "PNG"
     image.save()
+
+    if ALBEDO:
+        print("ALBEDO", name, png, flush=True)
+        return
     mat = bpy.data.materials.new("gun")
     mat.use_nodes = True
     nt = mat.node_tree

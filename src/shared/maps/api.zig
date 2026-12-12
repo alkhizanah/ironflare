@@ -16,7 +16,8 @@ pub const Info = props.Info;
 pub const Tone = world.Tone;
 pub const Rgb = [3]u8;
 pub const Mode = enum { combat, racing };
-pub const RouteSample = struct { x: f32, z: f32, left: f32, right: f32 };
+pub const Zone = enum(u8) { open, town, cut, shelf, yard, grove, crest, water };
+pub const RouteSample = struct { x: f32, z: f32, left: f32, right: f32, zone: Zone = .open };
 pub const GridSlot = struct { x: f32, z: f32, yaw: f32 };
 
 pub const Route = struct {
@@ -62,6 +63,7 @@ pub fn arenaEdge(x: f32, z: f32) f32 {
 
 pub const Palette = struct {
     sun_dir: [3]f32 = .{ 0.55, 0.64, 0.53 },
+    sun_elevation: ?f32 = null,
     sun_tint: [3]f32 = .{ 1.15, 1.0, 0.86 },
     grade_tint: [3]f32 = .{ 1.03, 1.0, 0.96 },
     grade_sat: f32 = 1.12,

@@ -70,7 +70,7 @@ const atlas_h = 512;
 const icon_cap = 320;
 const art_slots = 128;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off, gamepad, gamepad_solid, joystick, monitor, volume, volume_solid, pointer, rotate, mouse, locate, swap, palette, expand, camera, gauge, map, bulb, scan, magnet, zoom, vibrate, activity, dashed, spline, dotted, curve, zap, sparkles, shadow, scaling, telescope, wand, grid, maximize, timer, waves, click, blend, car, ruler, tilt, axis, flip, pencil, bot };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off, gamepad, gamepad_solid, joystick, monitor, volume, volume_solid, pointer, rotate, mouse, locate, swap, palette, expand, camera, gauge, map, bulb, scan, magnet, zoom, vibrate, activity, dashed, spline, dotted, curve, zap, sparkles, shadow, scaling, telescope, wand, grid, maximize, timer, waves, click, blend, car, ruler, tilt, axis, flip, pencil, bot, drone };
 
 pub var hidpi: f32 = 1;
 pub var look_comp: f32 = 1;

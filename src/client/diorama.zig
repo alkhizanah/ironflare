@@ -37,7 +37,7 @@ var stage: Stage = .idle;
 var job: ?std.Thread = null;
 var done = std.atomic.Value(bool).init(false);
 var baked = false;
-var previous: terrain.Map = .coast;
+var previous: terrain.Map = .desert;
 var set: ?models.Scenery = null;
 var chunking = false;
 var scenery: propart.Props = .{};
@@ -104,7 +104,6 @@ pub fn step() void {
 
 fn preset(m: terrain.Map) Spot {
     return switch (m) {
-        .coast => .{ .x = -1.5, .z = -34, .heading = 0.5, .y = 3.2 },
         .japan => .{ .x = -8, .z = -30, .heading = 0.2, .y = null },
         .forest => .{ .x = -82, .z = -14, .heading = 0.4, .y = null },
         else => .{ .x = 0, .z = 0, .heading = 0 },

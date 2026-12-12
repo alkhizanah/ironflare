@@ -3,7 +3,7 @@ const math = @import("math.zig");
 const terrain = @import("terrain.zig");
 const api = @import("maps/api.zig");
 const registry = @import("maps/registry.zig");
-const highway = @import("maps/racing_route.zig");
+const oval = @import("maps/oval_route.zig");
 
 const Vec3 = math.Vec3;
 
@@ -136,34 +136,34 @@ pub const Track = struct {
 
 pub var track: Track = .{};
 
-var highway_samples: [512]api.RouteSample = undefined;
-var highway_route: api.Route = undefined;
+var oval_samples: [512]api.RouteSample = undefined;
+var oval_route: api.Route = undefined;
 
-pub fn highwayRoute() *const api.Route {
+pub fn ovalRoute() *const api.Route {
     const spacing: f32 = 2;
-    const total = highway.length();
+    const total = oval.length();
     const n: usize = @intFromFloat(@round(total / spacing));
     const step = total / @as(f32, @floatFromInt(n));
-    const start = highway.hx - highway.corner;
+    const start = oval.hx - oval.corner;
 
-    for (highway_samples[0..n], 0..) |*s, i| {
-        const p = highway.point(start + step * @as(f32, @floatFromInt(i)));
+    for (oval_samples[0..n], 0..) |*s, i| {
+        const p = oval.point(start + step * @as(f32, @floatFromInt(i)));
 
         s.* = .{ .x = p[0], .z = p[1], .left = 7, .right = 7 };
     }
 
-    for (&highway_route.grid, 0..) |*slot, i| {
+    for (&oval_route.grid, 0..) |*slot, i| {
         const row: f32 = @floatFromInt(i / 2);
         const side: f32 = if (i % 2 == 0) -3.5 else 3.5;
 
-        slot.* = .{ .x = -8 - row * 7, .z = -highway.hz + side, .yaw = std.math.pi / 2.0 };
+        slot.* = .{ .x = -8 - row * 7, .z = -oval.hz + side, .yaw = std.math.pi / 2.0 };
     }
 
-    highway_route.samples = highway_samples[0..n];
-    highway_route.spacing = step;
-    highway_route.gates = &.{};
+    oval_route.samples = oval_samples[0..n];
+    oval_route.spacing = step;
+    oval_route.gates = &.{};
 
-    return &highway_route;
+    return &oval_route;
 }
 
 pub fn current() *const api.Route {
@@ -171,7 +171,7 @@ pub fn current() *const api.Route {
         if (d.route) |r| return r;
     }
 
-    return highwayRoute();
+    return ovalRoute();
 }
 
 pub fn load(route: *const api.Route) void {
@@ -368,15 +368,15 @@ fn addGate(i: u16) void {
     t.gate_count += 1;
 }
 
-test "highway route loads and projects" {
-    terrain.current = .racing;
-    load(highwayRoute());
+test "oval route loads and projects" {
+    terrain.current = .courtyard;
+    load(ovalRoute());
 
     const t = &track;
 
     try std.testing.expect(t.count > 150);
     try std.testing.expect(t.gate_count >= 5);
-    try std.testing.expect(@abs(t.length - highway.length()) < 1);
+    try std.testing.expect(@abs(t.length - oval.length()) < 1);
 
     const p = t.point(40, 0);
     const pr = t.locate(p.add(t.at(t.indexAt(40)).right.scale(2)));

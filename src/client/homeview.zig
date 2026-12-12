@@ -35,16 +35,17 @@ fn pt(x: f32, y: f32) Point {
     return .{ .x = x, .y = y };
 }
 
-pub const Choice = enum { play, offline, racing, garage, leaderboard, store, settings, coins, profile, loadout };
+pub const Choice = enum { play, offline, drone, racing, garage, leaderboard, store, settings, coins, profile, loadout };
 
 pub fn step(sel: Choice, dx: i32, dy: i32) Choice {
     if (dy != 0) {
         return switch (sel) {
             .leaderboard, .store => if (dy < 0) .profile else .play,
-            .settings, .coins => if (dy < 0) .profile else .racing,
+            .settings, .coins => if (dy < 0) .profile else .drone,
             .play => if (dy > 0) .profile else .loadout,
             .offline => if (dy > 0) .profile else .store,
-            .racing => if (dy > 0) .garage else .settings,
+            .drone => if (dy > 0) .racing else .settings,
+            .racing => if (dy > 0) .garage else .drone,
             .garage => if (dy > 0) .loadout else .racing,
             .loadout => if (dy > 0) .play else .garage,
             .profile => if (dy > 0) .loadout else .leaderboard,
@@ -55,7 +56,7 @@ pub fn step(sel: Choice, dx: i32, dy: i32) Choice {
     return switch (sel) {
         .play => if (dx < 0) .offline else .play,
         .offline => if (dx < 0) .profile else .play,
-        .racing, .garage, .loadout => if (dx < 0) .leaderboard else sel,
+        .drone, .racing, .garage, .loadout => if (dx < 0) .leaderboard else sel,
         .profile => if (dx < 0) .profile else .offline,
         .leaderboard => if (dx < 0) .profile else .store,
         .store => if (dx < 0) .leaderboard else .settings,
@@ -776,7 +777,9 @@ pub fn draw(sel: *Choice) ?Choice {
     const race_slot = l.at(.{ .x = 819, .y = 192, .width = 179, .height = 42 }, true);
     const garage_slot = theme.offset(race_slot, 0, 53 * l.scale);
     const loadout_slot = theme.offset(race_slot, 0, 106 * l.scale);
+    const drone_slot = theme.offset(race_slot, 0, -53 * l.scale);
     rankMark(l, &p, a);
+    shortcut(l, &p, .drone, .drone, "DRONES", drone_slot, a);
     shortcut(l, &p, .racing, .flag, "RACING", race_slot, a);
     shortcut(l, &p, .garage, .car, "GARAGE", garage_slot, a);
     shortcut(l, &p, .loadout, .blaster, "LOADOUT", loadout_slot, a);

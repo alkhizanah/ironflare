@@ -9,6 +9,7 @@ const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
 const speedfx = @import("speedfx.zig");
+const dronemodels = @import("dronemodels.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -195,6 +196,23 @@ pub const Fx = struct {
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();
     }
+
+    pub fn droneParts(fx: Fx, r: *gfx.Renderer, v: View) void {
+        if (r.phase == .shadow) return;
+
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlDisableDepthMask();
+        rlgl.rlDisableBackfaceCulling();
+        rl.BeginBlendMode(rl.BLEND_ALPHA);
+        propDiscs(fx, v);
+        rl.EndBlendMode();
+        rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+        armGlow(fx, v);
+        rl.EndBlendMode();
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlEnableDepthMask();
+        rlgl.rlEnableBackfaceCulling();
+    }
 };
 
 fn plume(fx: Fx, v: View, jet: Jet, time: f32) void {
@@ -332,6 +350,52 @@ fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     rlgl.rlSetTexture(0);
 }
 
+fn propDiscs(fx: Fx, v: View) void {
+    for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
+        var discs: [4]dronemodels.Prop = undefined;
+        const n = dronemodels.props(d, &discs);
+        const rx = d.b.x;
+        const rz = d.b.z;
+
+        for (discs[0..n]) |p| {
+            const a = p.at.sub(rx.scale(p.r)).sub(rz.scale(p.r));
+            const b = p.at.add(rx.scale(p.r)).sub(rz.scale(p.r));
+            const c = p.at.add(rx.scale(p.r)).add(rz.scale(p.r));
+            const e = p.at.sub(rx.scale(p.r)).add(rz.scale(p.r));
+
+            rlgl.rlSetTexture(fx.soft.id);
+            rlgl.rlBegin(rlgl.RL_QUADS);
+            rlgl.rlColor4ub(52, 54, 58, 60);
+            rlgl.rlTexCoord2f(0, 1);
+            rlgl.rlVertex3f(a.x, a.y, a.z);
+            rlgl.rlTexCoord2f(1, 1);
+            rlgl.rlVertex3f(b.x, b.y, b.z);
+            rlgl.rlTexCoord2f(1, 0);
+            rlgl.rlVertex3f(c.x, c.y, c.z);
+            rlgl.rlTexCoord2f(0, 0);
+            rlgl.rlVertex3f(e.x, e.y, e.z);
+            rlgl.rlEnd();
+            rlgl.rlSetTexture(0);
+        }
+    }
+
+    _ = v;
+}
+
+fn armGlow(fx: Fx, v: View) void {
+    for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
+        var spots: [4]Vec3 = undefined;
+        const n = dronemodels.strips(d, &spots);
+        var k: usize = 0;
+
+        while (k + 1 < n) : (k += 2) {
+            streak(fx, v, spots[k], spots[k + 1], 0.03, .{ 60, 225, 255 }, 0.85);
+        }
+    }
+
+    dronemodels.drawn_count = 0;
+}
+
 fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor: f32) void {
     const reach = size * 0.5 * v.up.y;
 
@@ -435,11 +499,9 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
 pub fn dustColor() [3]f32 {
     return switch (shared.terrain.current) {
         .alpine, .alpine_race => .{ 201, 211, 218 },
-        .islands, .islands_race, .coast, .coast_race => .{ 195, 184, 160 },
+        .islands, .islands_race => .{ 195, 184, 160 },
         .forest, .forest_race, .japan, .japan_race => .{ 146, 138, 113 },
         .lab, .lab_race, .construction, .construction_race => .{ 172, 167, 153 },
-        .scifi => .{ 111, 117, 127 },
-        .racing, .highway_race => .{ 152, 150, 140 },
         else => .{ 191, 164, 131 },
     };
 }

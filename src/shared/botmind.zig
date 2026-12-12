@@ -150,6 +150,7 @@ pub const Me = struct {
     reloading: bool,
     ease: f32 = 1,
     hubs: []const Vec3 = &.{},
+    mates: []const Other = &.{},
 };
 
 pub const Mind = struct {
@@ -174,6 +175,7 @@ pub const Mind = struct {
     hop: bool = false,
     loud: f32 = 9,
     roam_slot: u8 = none,
+    escort_slot: u8 = none,
     roam_t: f32 = 0,
     want_reload: bool = false,
     aim: bool = false,
@@ -253,6 +255,7 @@ pub const Mind = struct {
         m.skip_hub = m.hub;
         m.hub = none;
         m.roam_slot = none;
+        m.escort_slot = none;
         m.tally.replans += 1;
     }
 
@@ -289,6 +292,10 @@ pub const Mind = struct {
 
     pub fn sees(m: Mind, slot: u8) bool {
         return slot < slots and m.visible & (@as(u32, 1) << @intCast(slot)) != 0;
+    }
+
+    pub fn escort(m: Mind) ?u8 {
+        return if (m.mode == .roam and m.roam_slot == none and m.escort_slot != none) m.escort_slot else null;
     }
 
     pub fn chase(m: Mind) ?u8 {
@@ -955,6 +962,7 @@ pub const Mind = struct {
         var freshest: f32 = 6;
 
         m.roam_slot = none;
+        m.escort_slot = none;
         m.hub = none;
 
         for (others) |o| {
@@ -979,6 +987,8 @@ pub const Mind = struct {
 
             return;
         }
+
+        if (m.stayWithMates(me, rng, ang)) return;
 
         var best: f32 = -1;
 
@@ -1012,6 +1022,37 @@ pub const Mind = struct {
 
         m.goal = me.pos.add(.{ .x = @sin(ang) * spread, .z = @cos(ang) * spread });
         m.roam_t = 5 + rng.float(f32) * 3;
+    }
+
+    fn stayWithMates(m: *Mind, me: Me, rng: std.Random, ang: f32) bool {
+        var pick: ?Other = null;
+        var nearest: f32 = 1e9;
+
+        for (me.mates) |o| {
+            if (o.slot == me.slot or o.hp <= 0) continue;
+
+            const d = o.center.sub(me.pos).flatLength();
+
+            if (d < nearest) {
+                nearest = d;
+                pick = o;
+            }
+        }
+
+        const mate = pick orelse return false;
+        const stay: f32 = if (m.persona.trait == .careful) 0.9 else if (m.persona.trait == .balanced) 0.7 else 0.45;
+
+        if (nearest < 12 and rng.float(f32) > 0.25) return false;
+
+        if (rng.float(f32) > stay) return false;
+
+        const reach: f32 = 4 + rng.float(f32) * 5;
+
+        m.escort_slot = mate.slot;
+        m.goal = mate.center.add(.{ .x = @sin(ang) * reach, .z = @cos(ang) * reach });
+        m.roam_t = 4 + rng.float(f32) * 3;
+
+        return true;
     }
 
     pub fn steer(m: *Mind, me: Me, yaw: *f32, pitch: *f32, sight_at: ?Vec3, route: ?Vec3, dt: f32, rng: std.Random) movement.Input {

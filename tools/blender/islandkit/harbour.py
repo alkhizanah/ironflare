@@ -117,6 +117,81 @@ def quilt_edge(texture, overlap):
     return output
 
 
+def min_cut(error):
+    total = error.copy()
+    for y in range(1, len(total)):
+        left = np.r_[np.inf, total[y - 1, :-1]]
+        right = np.r_[total[y - 1, 1:], np.inf]
+        total[y] += np.minimum(np.minimum(left, total[y - 1]), right)
+    path = np.empty(len(total), dtype=int)
+    path[-1] = np.argmin(total[-1])
+    for y in range(len(total) - 2, -1, -1):
+        x = path[y + 1]
+        lo, hi = max(x - 1, 0), min(x + 2, total.shape[1])
+        path[y] = lo + np.argmin(total[y, lo:hi])
+    return (np.arange(total.shape[1])[None, :] >= path[:, None]).astype(float)
+
+
+def synthesize(source, size, block, overlap, seed):
+    rng = np.random.default_rng(seed)
+    src = np.asarray(source, float)
+    variants = [src, np.rot90(src, 1), np.rot90(src, 2), np.rot90(src, 3)]
+    step = block - overlap
+    count = (size - overlap + step - 1) // step
+    side = count * step + overlap
+    out = np.zeros((side, side, 3))
+    for row in range(count):
+        for col in range(count):
+            y, x = row * step, col * step
+            best = None
+            for _ in range(160):
+                v = variants[rng.integers(4)]
+                sy = rng.integers(0, v.shape[0] - block)
+                sx = rng.integers(0, v.shape[1] - block)
+                patch = v[sy : sy + block, sx : sx + block]
+                cost = 0.0
+                if col:
+                    cost += ((patch[:, :overlap] - out[y : y + block, x : x + overlap]) ** 2).mean()
+                if row:
+                    cost += ((patch[:overlap] - out[y : y + overlap, x : x + block]) ** 2).mean()
+                if best is None or cost < best[0]:
+                    best = (cost, patch)
+            patch = best[1]
+            mask = np.ones((block, block))
+            if col:
+                err = ((patch[:, :overlap] - out[y : y + block, x : x + overlap]) ** 2).sum(axis=2)
+                mask[:, :overlap] *= min_cut(err)
+            if row:
+                err = ((patch[:overlap] - out[y : y + overlap, x : x + block]) ** 2).sum(axis=2)
+                mask[:overlap] *= min_cut(err.T).T
+            region = out[y : y + block, x : x + block]
+            out[y : y + block, x : x + block] = region * (1 - mask[..., None]) + patch * mask[..., None]
+    return out[:size, :size]
+
+
+def limestone_slabs(pave, seed=23):
+    small = pave.resize((318, 318), Image.Resampling.LANCZOS)
+    field = synthesize(small, 600, 150, 34, seed)
+    field = quilt_edge(field, 44)
+    field = quilt_edge(field.transpose(1, 0, 2), 44).transpose(1, 0, 2)
+    field = np.asarray(raster(field).resize((SIZE, SIZE), Image.Resampling.LANCZOS), float)
+    grey = field.mean(axis=2, keepdims=True)
+    field = grey + (field - grey) * 0.5
+    field = (field - field.mean(axis=(0, 1))) * 1.02 + [167, 161, 150]
+    return raster(field)
+
+
+def lime_white(texture, tint=(0.995, 0.995, 0.985), chroma=0.32):
+    rgb = np.asarray(texture, float)
+    luma = (rgb @ np.array([0.3, 0.59, 0.11]))[..., None]
+    hi = rgb.max(axis=2)
+    lo = rgb.min(axis=2)
+    sat = ((hi - lo) / np.maximum(hi, 1))[..., None]
+    keep = np.clip((sat - 0.2) / 0.25, 0, 1) * 0.16 + chroma
+    out = luma * np.array(tint) + (rgb - luma) * keep
+    return raster(out)
+
+
 def painted(base, pigment):
     texture = np.asarray(base, float)
     luminance = texture.mean(axis=2)
@@ -131,12 +206,15 @@ def periodic(tile):
 def ground_atlas(out, meadow, path, rock):
     # The terrain shader already blends grass, soil, sand and rock at each pixel.
     # Encode the local Mediterranean equivalents in those same four channels.
-    def relief(tile, gain):
+    def relief(tile, gain, knee=None):
         image = periodic(tile).resize((384, 384), Image.Resampling.LANCZOS).convert("L")
         luma = np.asarray(image, float)
-        return raster(128 + (luma - luma.mean()) * gain)
+        offset = (luma - luma.mean()) * gain
+        if knee is not None:
+            offset = knee * np.tanh(offset / knee)
+        return raster(128 + offset)
 
-    grass, soil, stone = relief(meadow, 2.25), relief(path, 2.35), relief(rock, 1.9)
+    grass, soil, stone = relief(meadow, 1.5, 34), relief(path, 2.35), relief(rock, 1.9)
     # Sandier tracks still expose pale inclusions in the packed earth.
     sand = Image.blend(soil, stone, 0.2)
     packed = Image.merge("RGBA", (grass, soil, sand, stone))
@@ -167,14 +245,13 @@ def atlas(out):
         tile_crop(sheet, x, y) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))
     )
     # Broad cool slabs and irregular pale joints survive the mip levels on the A21s.
-    p = quilt_edge(pave, 44)
-    p = quilt_edge(p.transpose(1, 0, 2), 44).transpose(1, 0, 2)
-    pavement = raster((p - 158) * 1.08 + [150, 154, 158])
-    wall = raster(np.asarray(lime, float) * [0.97, 0.99, 1.025])
+    pavement = limestone_slabs(pave)
+    wall = lime_white(lime)
     detail_sheet = Image.open(HERE / "harbour_details.jpg").convert("RGB")
     door, louver, fresh_lime, vine = (
         tile_crop(detail_sheet, x, y) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))
     )
+    fresh_lime = lime_white(fresh_lime)
     dado = wall.copy()
     pigment = painted(wall, (65, 111, 135))
     # The protective wash stops at a hand-painted line near the foundation.
@@ -201,7 +278,7 @@ def atlas(out):
             at,
         )
     canvas = little
-    trim = painted(lime, (213, 199, 170))
+    trim = painted(lime, (214, 208, 194))
     # Pack the folds of a small flowering cluster in the unused middle of the
     # coping chart. Its brightness modulates each vine's own vertex pigment.
     petals = np.asarray(vine.crop((4, 4, 164, 164)).convert("L"), float)
@@ -233,7 +310,9 @@ def atlas(out):
     olive_patch = raster((olive_color - olive_color.mean(axis=(0, 1))) * 0.75 + [105, 119, 87])
     olive_patch = olive_patch.resize((256, 256), Image.Resampling.LANCZOS)
     olive = Image.fromarray(np.tile(np.asarray(olive_patch), (2, 2, 1)))
-    needle = raster(np.asarray(needle, float) * 0.81 + [20, 28, 20])
+    needle = np.asarray(needle, float)
+    needle_grey = needle.mean(axis=2, keepdims=True)
+    needle = raster((needle_grey + (needle - needle_grey) * 0.78) * 0.81 + [24, 26, 19])
     bark = raster(np.asarray(bark, float) * 0.82 + [20, 24, 22])
     sail = raster(np.asarray(sail, float) * 0.73 + [62, 66, 70])
     tiles = dict(
@@ -351,7 +430,7 @@ def surface(name, pts, n, color, layer):
         return "clay" if layer == 18 else "neutral"
     if name == "sack":
         return "sail"
-    if name in ("kafe", "taverna", "chair", "barrel"):
+    if name in ("kafe", "taverna", "chair", "barrel", "crates"):
         if layer == 4:
             return "bark" if name == "barrel" else "timber"
         return "sail" if name != "barrel" and layer == 3 and min(color) > 150 else "neutral"

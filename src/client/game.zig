@@ -18,6 +18,7 @@ const driving = @import("driving.zig");
 const thirdcam = @import("thirdcam.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const jobs = @import("jobs.zig");
 const feel = @import("feel.zig");
 const settings = @import("settings.zig");
@@ -87,6 +88,8 @@ pub var bots_passive = false;
 pub const Difficulty = enum { easy, normal, hard };
 
 pub var difficulty: Difficulty = .normal;
+pub var team_mode: shared.team.Mode = .ffa;
+pub var my_slot: u8 = you;
 pub var online = false;
 pub var on_kill: ?*const fn (killer: u8, victim: u8) void = null;
 pub var on_match: ?*const fn (g: *const Game, fresh: bool) void = null;
@@ -115,6 +118,33 @@ fn botSpread() f32 {
         .normal => 1,
         .hard => 0.72,
     };
+}
+
+const team = shared.team;
+var side_map: ?terrain.Map = null;
+var side_cache: team.Sides = .{};
+
+fn sideLists() *const team.Sides {
+    if (side_map == null or side_map.? != terrain.current) {
+        side_cache = team.Sides.build(world.spawns);
+        side_map = terrain.current;
+    }
+
+    return &side_cache;
+}
+
+pub fn friendly(slot: usize) bool {
+    return team_mode.active() and slot < shared.net.max_slots and team.allied(team_mode, my_slot, @intCast(slot));
+}
+
+pub fn hostileSlot(a: usize, b: usize) bool {
+    return a < shared.net.max_slots and b < shared.net.max_slots and team.hostile(team_mode, @intCast(a), @intCast(b));
+}
+
+pub fn winScore() u16 {
+    if (std.c.getenv("DF_TDMWIN")) |v| return std.fmt.parseInt(u16, std.mem.sliceTo(v, 0), 10) catch team_mode.winScore();
+
+    return team_mode.winScore();
 }
 
 fn killed(killer: u8, victim: u8) void {
@@ -705,6 +735,7 @@ pub const Game = struct {
     feed: Pool(Feed, 5) = .{},
     near_drop: ?usize = null,
     bots_off: bool = false,
+    score: [2]u16 = .{ 0, 0 },
     match_phase: shared.net.Phase = .waiting,
     match_left: f32 = 0,
     match_sync: f32 = 0,
@@ -988,7 +1019,7 @@ pub const Game = struct {
                     haptics.play(.launch, 0.45);
                 }
 
-                if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
+                if (dronemode.active) dronemode.tick(g) else if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
 
                 input.jump = alive and c.jump;
                 g.jump_latch = false;
@@ -1068,15 +1099,89 @@ pub const Game = struct {
         v.deaths +|= 1;
         g.bots.items[from].kills +|= 1;
 
-        if (g.match_phase == .live) killed(@intCast(from), @intCast(vi));
+        if (g.match_phase == .live) {
+            killed(@intCast(from), @intCast(vi));
+            g.scoreKill(@intCast(from), @intCast(vi));
+        }
+    }
+
+    fn scoreKill(g: *Game, killer: u8, victim: u8) void {
+        if (!team_mode.active() or online or !hostileSlot(killer, victim)) return;
+
+        g.score[team.of(killer)] += 1;
+
+        if (g.score[team.of(killer)] >= winScore() and g.match_phase == .live) {
+            g.match_phase = .results;
+            g.match_left = shared.net.results_s;
+            g.match_sync = 0;
+        }
+    }
+
+    fn sideSpawn(g: *Game, side: u8) Vec3 {
+        const list = sideLists().list(side);
+
+        if (list.len == 0) return g.spawnSpot();
+
+        var best: usize = 0;
+        var best_score: f32 = -1e9;
+
+        for (list, 0..) |si, k| {
+            const at = world.spawns[si];
+            var nearest: f32 = 1e9;
+            var crowd: f32 = 1e9;
+
+            for (g.bots.items, 0..) |o, j| {
+                if (!o.alive()) continue;
+
+                crowd = @min(crowd, o.body.pos.distance(at));
+
+                if (team.of(@intCast(j)) != side) nearest = @min(nearest, o.body.pos.distance(at));
+            }
+
+            if (g.dead <= 0) {
+                crowd = @min(crowd, g.player.pos.distance(at));
+
+                if (team.of(my_slot) != side) nearest = @min(nearest, g.player.pos.distance(at));
+            }
+
+            const blocked: f32 = if (crowd < 3) 200 else 0;
+            const score = @min(nearest, 80) + g.rand() * 14 - blocked;
+
+            if (score > best_score) {
+                best_score = score;
+                best = k;
+            }
+        }
+
+        return world.spawns[list[best]];
+    }
+
+    fn faceFoes(side: u8, at: Vec3) f32 {
+        const list = sideLists().list(1 - side);
+
+        if (list.len == 0) return 0;
+
+        var x: f32 = 0;
+        var z: f32 = 0;
+
+        for (list) |si| {
+            x += world.spawns[si].x;
+            z += world.spawns[si].z;
+        }
+
+        const n: f32 = @floatFromInt(list.len);
+
+        return std.math.atan2(x / n - at.x, z / n - at.z);
     }
 
     fn respawnBot(g: *Game, b: *Bot) void {
-        const at = g.spawnSpot();
+        const side = team.of(@intCast(bot_index(g, b)));
+        const at = if (team_mode.active()) g.sideSpawn(side) else g.spawnSpot();
         const weapon = g.botWeapon();
 
         b.body = movement.Player.spawn(at);
         b.prev = at;
+        if (team_mode.active()) b.yaw = faceFoes(side, at);
         b.hp = b.max_hp;
         b.dead = -1;
         b.weapon = weapon;
@@ -1118,6 +1223,8 @@ pub const Game = struct {
     }
 
     pub fn view(g: Game) View {
+        if (dronemode.view(g)) |v| return v;
+
         if (air.view(g)) |v| return v;
 
         if (driving.view(g)) |v| return v;
@@ -1205,6 +1312,8 @@ pub const Game = struct {
 
             return;
         }
+
+        if (dronemode.active) return dronemode.update(g, dt);
 
         g.time += dt;
 
@@ -2218,7 +2327,7 @@ pub const Game = struct {
         var reach = limit;
 
         for (g.bots.items, 0..) |b, i| {
-            if (!b.alive()) continue;
+            if (!b.alive() or friendly(i)) continue;
 
             const base = b.body.pos;
             const parts = [_]struct { y: f32, r: f32, zone: weapons.Zone }{
@@ -2242,6 +2351,17 @@ pub const Game = struct {
         const b = &g.bots.items[index];
 
         if (!b.alive()) return;
+
+        if (friendly(index)) {
+            if (amount < 1e5) return;
+
+            b.hp = 0;
+            b.dead = 0;
+            b.anim = 0;
+            b.deaths +|= 1;
+
+            return;
+        }
 
         if (b.remote) {
             if (net_hit) |send| send(index, amount, at, head, splash_hit);
@@ -2272,7 +2392,10 @@ pub const Game = struct {
         g.hit_kill = true;
         haptics.play(.kill, 1);
 
-        if (g.match_phase == .live) killed(you, @intCast(index));
+        if (g.match_phase == .live) {
+            killed(you, @intCast(index));
+            g.scoreKill(you, @intCast(index));
+        }
     }
 
     fn hurt(g: *Game, amount: f32, from: Vec3) void {
@@ -2304,6 +2427,7 @@ pub const Game = struct {
             if (g.hit_by < g.bots.items.len) {
                 g.bots.items[g.hit_by].kills +|= 1;
                 killed(g.hit_by, you);
+                g.scoreKill(g.hit_by, you);
             } else {
                 killed(nobody, you);
             }
@@ -2944,6 +3068,18 @@ pub const Game = struct {
             count += 1;
         }
 
+        var by_team: [2][shared.net.max_slots]shared.botmind.Other = undefined;
+        var n_team: [2]usize = .{ 0, 0 };
+
+        if (team_mode.active()) {
+            for (others[0..count]) |o| {
+                const side = team.of(o.slot);
+
+                by_team[side][n_team[side]] = o;
+                n_team[side] += 1;
+            }
+        }
+
         for (&g.bots.items, 0..) |*b, bot_i| {
             if (!b.active) continue;
 
@@ -3018,7 +3154,7 @@ pub const Game = struct {
             if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
-            const me: shared.botmind.Me = .{
+            var me: shared.botmind.Me = .{
                 .slot = @intCast(bot_i),
                 .pos = b.body.pos,
                 .eye = b.body.eye(),
@@ -3033,7 +3169,17 @@ pub const Game = struct {
                 .hubs = hubs[0..hub_count],
             };
 
-            b.mind.update(me, others[0..count], pieces, g.prng.random(), dt);
+            const side = team.of(@intCast(bot_i));
+            var sight_list: []const shared.botmind.Other = others[0..count];
+            var mate_list: []const shared.botmind.Other = &.{};
+
+            if (team_mode.active()) {
+                sight_list = by_team[1 - side][0..n_team[1 - side]];
+                mate_list = by_team[side][0..n_team[side]];
+            }
+
+            me.mates = mate_list;
+            b.mind.update(me, sight_list, pieces, g.prng.random(), dt);
             b.foe = b.mind.foe;
 
             const target = g.foeAt(b.foe);
@@ -3047,7 +3193,7 @@ pub const Game = struct {
             var input: movement.Input = .{};
             const chase = b.mind.chase();
             const chase_at = if (chase) |c| g.foeAt(c) else null;
-            const field = if (chase_at != null and (!los or dist > 24) and b.mind.trusts(chase.?, chase_at.?)) chases.get(chase.?, shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
+            const field = if (chase_at != null and (!los or dist > 24) and b.mind.trusts(chase.?, chase_at.?)) chases.get(chase.?, shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (b.mind.escort()) |mate| (if (g.foeAt(mate)) |at| chases.get(mate, shared.nav.goalFor(at.sub(.{ .y = movement.height / 2 })), nav_frame) else null) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
             const route = if (field) |f| f.toward(b.body.pos, 2) else null;
 
             b.mark_t += dt;
@@ -3077,7 +3223,7 @@ pub const Game = struct {
                 if (g.playerSees(b.body.center())) {
                     b.mark_t -= 1;
                 } else {
-                    const spot = g.spawnSpot();
+                    const spot = if (team_mode.active()) g.sideSpawn(team.of(@intCast(bot_i))) else g.spawnSpot();
 
                     b.body = movement.Player.spawn(spot);
                     b.prev = spot;
@@ -3516,6 +3662,26 @@ pub const Game = struct {
         return d < 90 and movement.raycast(pieces, eye, to.scale(1 / @max(d, 0.01)), d - 0.5) == null;
     }
 
+    fn spawnTeamBot(g: *Game, index: usize) void {
+        const side = team.of(@intCast(index));
+        const at = g.sideSpawn(side);
+        const weapon = g.botWeapon();
+        const hp = 100 * botToughness();
+
+        g.bots.items[index] = .{
+            .active = true,
+            .body = movement.Player.spawn(at),
+            .prev = at,
+            .yaw = faceFoes(side, at),
+            .hp = hp,
+            .max_hp = hp,
+            .weapon = weapon,
+            .mag = weapons.specs[weapon].mag,
+            .fire_cd = 1 + g.rand(),
+            .anim = g.rand() * 3,
+        };
+    }
+
     fn spawnBot(g: *Game) void {
         const at = g.spawnSpot();
         const weapon = g.botWeapon();
@@ -3572,7 +3738,7 @@ pub const Game = struct {
         g.match_sync -= dt;
 
         if (g.match_phase == .live) {
-            if (g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
+            if (!team_mode.active() and g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
 
             if (g.match_left <= 0) {
                 g.match_phase = .results;
@@ -3602,7 +3768,21 @@ pub const Game = struct {
         g.banner = 0;
         g.banner_kind = .none;
 
-        for (0..shared.net.offline_bots) |_| g.spawnBot();
+        g.score = .{ 0, 0 };
+        my_slot = you;
+
+        if (team_mode.active()) {
+            const size: usize = team_mode.size();
+            const mine = team.of(you);
+
+            for (0..2) |side| {
+                const count = if (side == mine) size - 1 else size;
+
+                for (0..count) |k| g.spawnTeamBot(k * 2 + side);
+            }
+        } else {
+            for (0..shared.net.offline_bots) |_| g.spawnBot();
+        }
 
         g.respawn();
 
@@ -3611,9 +3791,32 @@ pub const Game = struct {
 
     pub fn respawn(g: *Game) void {
         var best: usize = 0;
-        var best_score: f32 = -1;
+        var best_score: f32 = -1e9;
+        const mine = team.of(my_slot);
+        const list = if (team_mode.active()) sideLists().list(mine) else &[_]u16{};
 
-        for (world.spawns, 0..) |s, i| {
+        if (list.len > 0) {
+            for (list) |i| {
+                var nearest: f32 = 1e9;
+
+                var crowd: f32 = 1e9;
+
+                for (g.bots.items, 0..) |d, j| {
+                    if (!d.alive()) continue;
+
+                    crowd = @min(crowd, d.body.pos.distance(world.spawns[i]));
+
+                    if (team.of(@intCast(j)) != mine) nearest = @min(nearest, d.body.pos.distance(world.spawns[i]));
+                }
+
+                nearest = @min(nearest, 80) + g.rand() * 14 - @as(f32, if (crowd < 3) 200 else 0);
+
+                if (nearest > best_score) {
+                    best_score = nearest;
+                    best = i;
+                }
+            }
+        } else for (world.spawns, 0..) |s, i| {
             var nearest: f32 = 1e9;
 
             for (g.bots.items) |d| {

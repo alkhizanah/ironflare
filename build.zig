@@ -178,12 +178,14 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/race.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const brawl_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/brawl.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const botmind_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -196,6 +198,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/raceroom.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows" } });
 
     const shared_mod = b.createModule(.{

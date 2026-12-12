@@ -550,7 +550,7 @@ fn wrapped(d: f32, length: f32) f32 {
 pub const Soak = struct { finished: u8, resets: u32, worst_lap: f32, best_lap: f32 };
 
 pub fn soak(difficulty: race.Difficulty, laps: u8, max_time: f32) Soak {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = race.State.init(.{ .laps = laps, .difficulty = difficulty });
     var field: Field = .{};
@@ -660,7 +660,7 @@ fn speedAfter(kind: u8, map: terrain.Map, x: f32, input: vehicle.Input) f32 {
 
     for (0..90) |_| vehicle.step(&car, input, &.{}, 1.0 / 60.0);
 
-    return car.speed;
+    return @sqrt(car.speed * car.speed + car.side * car.side);
 }
 
 test "racing speed is lost only through handling, the same for cars and bikes" {
@@ -673,7 +673,7 @@ test "racing speed is lost only through handling, the same for cars and bikes" {
     const grass = speedAfter(car, .desert, 60, .{ .throttle = 1 });
 
     try std.testing.expect(clean > top * 0.97);
-    try std.testing.expect(drift < top * 0.85);
+    try std.testing.expect(drift > top * 0.85 and drift < clean);
     try std.testing.expect(hard < clean - 1);
     try std.testing.expect(grass < top * 0.75);
     try std.testing.expectApproxEqAbs(clean, speedAfter(bike, .facility, 0, .{ .throttle = 1 }), 0.3);
@@ -739,6 +739,148 @@ test "no spin outs: full lock, drift and nitro stay under fifty degrees and stra
     }
 }
 
+const Corner = struct { entry: f32 = 0, low: f32 = 1e9, exit: f32 = 0, peak: f32 = 0, turned: f32 = 0, took: f32 = 0, fill: f32 = 0, settled: f32 = 0 };
+
+const DriftHand = enum { hold, tap };
+
+fn wrapAngle(a: f32) f32 {
+    return std.math.atan2(@sin(a), @cos(a));
+}
+
+fn driftCorner(kind: u8, entry: f32, tier: @import("rush.zig").Tier, hand: DriftHand, log: bool) Corner {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var car = vehicle.spawn(kind, .{ .z = -200 }, 0);
+    var out: Corner = .{};
+    var t: f32 = 0;
+    var drift_at: f32 = -1;
+    var exit_at: f32 = -1;
+    var sample: f32 = 0;
+    const dt: f32 = 1.0 / 60.0;
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = entry;
+    car.nitro = 0.5;
+    car.rush.tier = tier;
+
+    const course0 = car.yaw;
+    const goal = car.yaw - std.math.pi / 2.0;
+
+    out.entry = entry;
+
+    while (t < 7) : (t += dt) {
+        const vel = car.forward().scale(car.speed).add(car.right().scale(car.side));
+        const course = std.math.atan2(vel.x, vel.z);
+        const turned = wrapAngle(course0 - course);
+        const mag = @sqrt(car.speed * car.speed + car.side * car.side);
+        const slip = std.math.atan2(@abs(car.side), @max(@abs(car.speed), 4));
+        var in: vehicle.Input = .{ .throttle = 1 };
+
+        if (t >= 0.4 and drift_at < 0) drift_at = t;
+
+        if (drift_at >= 0 and exit_at < 0 and turned >= std.math.degreesToRadians(@as(f32, 78))) exit_at = t;
+
+        if (drift_at >= 0 and exit_at < 0) {
+            in.steer = 1;
+            in.brake = hand == .hold or t - drift_at < 0.25;
+        } else if (exit_at >= 0) {
+            in.steer = std.math.clamp(wrapAngle(car.yaw - goal) * 2.5, -1, 1);
+        }
+
+        if (tier != .off) car.nitro = @max(car.nitro, 0.5);
+
+        vehicle.step(&car, in, &.{}, dt);
+
+        out.fill += dt * @import("rush.zig").slideCharge(car);
+
+        if (drift_at >= 0) {
+            out.low = @min(out.low, mag);
+            out.peak = @max(out.peak, slip);
+            out.turned = turned;
+        }
+
+        if (out.took == 0 and turned >= std.math.pi / 2.0 - 0.02) out.took = t - drift_at;
+
+        if (exit_at >= 0 and out.settled == 0 and slip < 0.05 and t > exit_at + 0.1) out.settled = t - exit_at;
+
+        sample += dt;
+
+        if (log and sample >= 0.1 - 1e-4) {
+            sample = 0;
+            std.debug.print("DRIFT t={d:.2} speed={d:.1} slip={d:.3} turned={d:.1} drifting={} held={d:.2} ends={d} clean={}\n", .{ t, mag, slip, std.math.radiansToDegrees(turned), car.drift_dir != 0, car.drift_time, car.drifts, car.drift_clean });
+        }
+
+        if (exit_at >= 0 and t > exit_at + 1.5) break;
+    }
+
+    out.exit = @sqrt(car.speed * car.speed + car.side * car.side);
+
+    return out;
+}
+
+test "drift corner report" {
+    const log = std.c.getenv("DF_DRIFTLOG") != null;
+    const car = race.carKind(0);
+    const runs = [_]struct { name: []const u8, entry: f32, tier: @import("rush.zig").Tier, hand: DriftHand }{
+        .{ .name = "50 m/s orange nitro, hold", .entry = 50, .tier = .orange, .hand = .hold },
+        .{ .name = "50 m/s orange nitro, tap", .entry = 50, .tier = .orange, .hand = .tap },
+        .{ .name = "50 m/s no nitro, hold", .entry = 50, .tier = .off, .hand = .hold },
+        .{ .name = "40 m/s no nitro, hold", .entry = 40, .tier = .off, .hand = .hold },
+        .{ .name = "40 m/s no nitro, tap", .entry = 40, .tier = .off, .hand = .tap },
+    };
+
+    for (runs) |r| {
+        if (log) std.debug.print("DRIFT run {s}\n", .{r.name});
+
+        const c = driftCorner(car, r.entry, r.tier, r.hand, log);
+
+        const top = vehicle.racing_handling.top * @import("rush.zig").tune(r.tier).top;
+
+        try std.testing.expect(c.low > @min(c.entry, top) * 0.85);
+        try std.testing.expect(c.peak < 0.8 and c.peak > 0.4);
+        try std.testing.expect(c.took > 0 and c.took < 3.5);
+        try std.testing.expect(c.settled > 0 and c.settled < 1);
+
+        if (r.tier == .off) try std.testing.expect(c.fill > 0.2);
+
+        if (log) std.debug.print("DRIFT sum {s}: entry={d:.1} min={d:.1} exit={d:.1} loss={d:.1}% peak_slip={d:.2} turned={d:.0}deg reach90={d:.2}s settle={d:.2}s nitro_fill={d:.2}\n", .{ r.name, c.entry, c.low, c.exit, (1 - c.low / c.entry) * 100, c.peak, std.math.radiansToDegrees(c.turned), c.took, c.settled, c.fill });
+    }
+}
+
+test "letting go of the steering ends a tapped drift and the car straightens" {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var car = vehicle.spawn(race.carKind(0), .{ .z = -200 }, 0);
+    const dt: f32 = 1.0 / 60.0;
+    var t: f32 = 0;
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = 38;
+
+    while (t < 1.2) : (t += dt) vehicle.step(&car, .{ .throttle = 1, .steer = 1, .brake = t < 0.2 }, &.{}, dt);
+
+    try std.testing.expect(car.drift_dir != 0);
+    try std.testing.expect(std.math.atan2(@abs(car.side), car.speed) > 0.4);
+
+    t = 0;
+
+    while (t < 0.25) : (t += dt) vehicle.step(&car, .{ .throttle = 1 }, &.{}, dt);
+
+    try std.testing.expect(car.drift_dir == 0);
+    try std.testing.expect(car.drift_clean);
+
+    while (t < 1.2) : (t += dt) vehicle.step(&car, .{ .throttle = 1 }, &.{}, dt);
+
+    try std.testing.expect(std.math.atan2(@abs(car.side), car.speed) < 0.05);
+    try std.testing.expect(car.speed > 34);
+}
+
 test "bike lean eases and stays under its limit at full lock" {
     terrain.current = .facility;
     terrain.configure();
@@ -795,7 +937,7 @@ test "bot races are deterministic" {
 }
 
 test "route steering corrects back toward the road center" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
     route.load(route.current());
 
     const t = &route.track;

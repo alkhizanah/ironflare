@@ -12,7 +12,7 @@ const garage = @import("garage.zig");
 
 const Map = shared.terrain.Map;
 
-const Entry = struct {
+pub const Entry = struct {
     map: Map,
     name: [:0]const u8,
     note: [:0]const u8,
@@ -30,7 +30,7 @@ var dir_buf: [512]u8 = undefined;
 var dir_len: usize = 0;
 var picked: usize = 0;
 
-fn collect(mode: shared.maps.Mode) []const Entry {
+pub fn collect(mode: shared.maps.Mode) []const Entry {
     var n: usize = 0;
 
     inline for (@typeInfo(Map).@"enum".field_names) |tag| {

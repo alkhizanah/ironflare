@@ -40,13 +40,10 @@ COMBAT_MAPS = {
     "desert": camera(-35, -6, 1.41, 0.005),
     "islands": camera(46, -64, -0.55, 0.14, 1.3),
     "alpine": camera(-40, -54, 1.48, 0.025),
-    "coast": {},
     "construction": {},
     "japan": {},
     "forest": {},
-    "racing": camera(-36, 54, 1.67, 0.025),
     "lab": {},
-    "scifi": {},
 }
 
 RACE_MAPS = {
@@ -54,10 +51,8 @@ RACE_MAPS = {
     "desert_race": {},
     "islands_race": {},
     "alpine_race": {},
-    "coast_race": {"DF_RACE_AUTO": "1", "DF_SHOTAT": "270"},
     "construction_race": {},
     "japan_race": {},
-    "highway_race": {},
     "lab_race": {},
 }
 
@@ -73,7 +68,7 @@ SCENES = {
         "DF_MAP": "islands", "DF_LINEUP": "", **camera(-8, 3.2, 3.04, -0.14, 17.8),
     },
     "car-coachwork": {
-        "DF_MAP": "coast_race", **RACE, "DF_RCAM": "4.3",
+        "DF_MAP": "desert_race", **RACE, "DF_RCAM": "4.3",
         "DF_RFWD": "-2.4", "DF_RUP": "0.20",
     },
     "bike-rider": {

@@ -29,6 +29,7 @@ const face_edge = 4;
 const face_cols = 5;
 const hostile: rl.Color = .{ .r = 255, .g = 62, .b = 50, .a = 255 };
 const empty: rl.Color = .{ .r = 38, .g = 20, .b = 24, .a = 255 };
+const friend_empty: rl.Color = .{ .r = 18, .g = 28, .b = 46, .a = 255 };
 
 const Spot = struct {
     anchor: Vec3,
@@ -248,7 +249,11 @@ pub fn loadPortraits() void {
 fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.Layout) void {
     const v = theme.screenView();
     const worn = soldier.lookOf(b, slot);
-    const raw = if (net.active) net.slotName(slot) else soldier.look_names[worn];
+    const named = if (net.active or game_mod.team_mode.active()) net.slotName(slot) else "";
+    const raw = if (named.len > 0) named else soldier.look_names[worn];
+    const friend = game_mod.friendly(slot);
+    const tint = if (friend) kit.ally else hostile;
+    const dark = if (friend) friend_empty else empty;
     var buf: [shared.net.name_len + 1]u8 = undefined;
     const len = @min(raw.len, shared.net.name_len);
 
@@ -279,7 +284,7 @@ fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.L
     const frame: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = side, .height = side };
     const inner = theme.grow(frame, -line);
     theme.round(theme.offset(frame, line, line), side / 4, shade);
-    theme.round(frame, side / 4, theme.fade(hostile, a));
+    theme.round(frame, side / 4, theme.fade(tint, a));
 
     if (faces) |sheet| {
         const src: rl.Rectangle = .{
@@ -302,7 +307,7 @@ fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.L
     const frac = std.math.clamp(b.hp / @max(1, b.max_hp), 0, 1);
 
     theme.round(theme.grow(track, line), bar_h / 2 + line, theme.fade(kit.navy, a * 0.9));
-    theme.round(track, bar_h / 2, theme.fade(empty, a * 0.85));
+    theme.round(track, bar_h / 2, theme.fade(dark, a * 0.85));
 
-    if (frac > 0) theme.round(.{ .x = track.x, .y = track.y, .width = @max(bar_h, @round(track.width * frac)), .height = track.height }, bar_h / 2, theme.fade(hostile, a));
+    if (frac > 0) theme.round(.{ .x = track.x, .y = track.y, .width = @max(bar_h, @round(track.width * frac)), .height = track.height }, bar_h / 2, theme.fade(tint, a));
 }

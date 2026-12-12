@@ -2,6 +2,9 @@ const std = @import("std");
 const rl = @import("raylib");
 const assets = @import("assets.zig");
 
+extern fn glBindTexture(target: c_uint, texture: c_uint) void;
+extern fn glTexParameterf(target: c_uint, pname: c_uint, param: f32) void;
+
 fn channels(format: c_int) usize {
     return switch (format) {
         rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE => 1,
@@ -105,6 +108,9 @@ pub fn font(data: []const u8, px: c_int, points: [*c]c_int, count: c_int) rl.Fon
     if (!assets.mobile) {
         out.texture = rl.LoadTextureFromImage(atlas);
         rl.GenTextureMipmaps(&out.texture);
+        glBindTexture(0x0DE1, out.texture.id);
+        glTexParameterf(0x0DE1, 0x8501, -0.75);
+        glBindTexture(0x0DE1, 0);
 
         return out;
     }

@@ -1,0 +1,22 @@
+Trees and bushes made from these Sketchfab models (tools/foliage/foliage.py):
+
+* title:	Gravel Rally tree pack (27 trees, 3 seasons)
+* source:	https://sketchfab.com/3d-models/gravel-rally-tree-pack-27-trees-3-seasons-65da19fc1a4449a988f8dbaf2513ae59
+* author:	deni_spa
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
+* used for:	oak (Oak (summer)), birch (Birch (summer)), maple (Hornbeam (autumn)), young (Sapling (summer)), dead (Dead pine (summer)), bush (Hazel (summer))
+
+* title:	Pine trees pack (lowpoly, game ready, LODs)
+* source:	https://sketchfab.com/3d-models/pine-trees-pack-lowpoly-game-ready-lods-e1e9c07b8e2e445c943fec660beefba2
+* author:	lolipop_1707
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
+* used for:	pine (Pine_big_2_LOD1)
+
+* title:	Realistic fir trees pack (LODS, gameready)
+* source:	https://sketchfab.com/3d-models/realistic-fir-trees-pack-lods-gameready-f58e8b6d733e4b0586e5b7db847b89e7
+* author:	lolipop_1707
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
+* used for:	pines (Christmas tree_2_LOD1)

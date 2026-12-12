@@ -1,5 +1,6 @@
 const std = @import("std");
 const api = @import("api.zig");
+const jumppads = @import("../jumppads.zig");
 const lk = @import("lab_kit.zig");
 
 const t = api.terrain;
@@ -40,7 +41,7 @@ pub const def: api.Def = .{
         .fog_start = 40,
         .cloud_horizon = 0.20,
     },
-    .backdrop = .{ 92, 122, 84 },
+    .backdrop = .{ 98, 112, 88 },
     .floor_y = -3,
     .grip = 0.86,
     .scatter = .{ .flowers = 0, .litter = 0.2, .pebbles = 0.5 },
@@ -138,42 +139,57 @@ fn mixc(a: [3]f32, b: [3]f32, q: f32) [3]f32 {
 }
 
 fn paving(x: f32, z: f32, fine: f32) [3]f32 {
-    const jx = @mod(x, 3);
-    const jz = @mod(z, 3);
-    const seam_dist = @min(@min(jx, 3 - jx), @min(jz, 3 - jz));
-    const joint = 1 - t.smooth(0.08, 0.26, seam_dist);
     const slab = t.fbm(@floor(x / 3) + 13, @floor(z / 3) - 7);
-    // A mid-value limestone keeps the existing stone detail visible in sunlight.
-    const limestone = mixc(mixc(.{ 184, 181, 174 }, .{ 162, 169, 169 }, slab), .{ 151, 155, 151 }, fine * 0.4);
+    const stain = t.smooth(0.55, 0.75, t.fbm(x * 0.11 - 4, z * 0.11 + 9));
+    const limestone = mixc(mixc(.{ 156, 153, 145 }, .{ 144, 144, 139 }, slab), .{ 136, 135, 128 }, fine * 0.35);
 
-    return mixc(limestone, .{ 124, 132, 130 }, joint * 0.76);
+    return mixc(limestone, .{ 138, 134, 122 }, stain * 0.35);
+}
+
+fn granite(x: f32, z: f32, fine: f32) [3]f32 {
+    const slab = t.fbm(@floor(x / 2) - 3, @floor(z / 2) + 5);
+
+    return mixc(mixc(.{ 128, 127, 123 }, .{ 116, 117, 115 }, slab), .{ 108, 108, 104 }, fine * 0.4);
 }
 
 fn concrete(x: f32, z: f32, fine: f32) [3]f32 {
-    const jx = @mod(x, 6);
-    const jz = @mod(z, 6);
-    const joint = @min(@min(jx, 6 - jx), @min(jz, 6 - jz)) < 0.12;
+    const wear = t.smooth(0.5, 0.72, t.fbm(x * 0.09 + 2, z * 0.09 - 3));
+    const oil = t.smooth(0.66, 0.74, t.fbm(x * 0.32 - 9, z * 0.32 + 4));
+    const jx = @mod(x, 4);
+    const jz = @mod(z, 4);
+    const joint = 1 - t.smooth(0.1, 0.35, @min(@min(jx, 4 - jx), @min(jz, 4 - jz)));
+    var c = mixc(.{ 150, 151, 147 }, .{ 138, 140, 137 }, fine);
 
-    if (joint) return .{ 124, 130, 132 };
+    c = mixc(c, .{ 126, 124, 116 }, wear * 0.4);
+    c = mixc(c, .{ 92, 90, 86 }, oil * 0.65);
 
-    return mixc(.{ 162, 167, 167 }, .{ 146, 151, 152 }, fine);
+    return mixc(c, .{ 112, 112, 108 }, joint * 0.5);
+}
+
+fn worn(x: f32, z: f32) f32 {
+    const ridge = @abs(t.fbm(x * 0.035 + 21, z * 0.035 - 13) - 0.5);
+    const keep = t.smooth(0.5, 0.6, t.fbm(x * 0.02 - 5, z * 0.02 + 17));
+
+    return (1 - t.smooth(0.008, 0.02, ridge)) * keep;
 }
 
 fn lawn(x: f32, z: f32, fine: f32) [3]f32 {
-    var c: [3]f32 = mixc(.{ 93, 119, 83 }, .{ 75, 111, 81 }, fine);
-    const dry = t.smooth(0.5, 0.68, t.fbm(x * 0.035 + 3, z * 0.035 - 6));
-    const lush = t.smooth(0.52, 0.7, t.fbm(x * 0.06 - 11, z * 0.06 + 2));
+    var c: [3]f32 = mixc(.{ 86, 100, 64 }, .{ 76, 93, 60 }, fine);
+    const dry = t.smooth(0.52, 0.7, t.fbm(x * 0.035 + 3, z * 0.035 - 6));
+    const lush = t.smooth(0.5, 0.68, t.fbm(x * 0.06 - 11, z * 0.06 + 2));
+    const clover = t.smooth(0.58, 0.72, t.fbm(x * 0.21 + 7, z * 0.21 - 1));
 
-    c = mixc(c, .{ 147, 145, 98 }, dry * 0.55);
-    c = mixc(c, .{ 73, 108, 77 }, lush * 0.6);
+    c = mixc(c, .{ 112, 111, 76 }, dry * 0.5);
+    c = mixc(c, .{ 64, 82, 54 }, lush * 0.55);
+    c = mixc(c, .{ 94, 106, 66 }, clover * 0.3);
 
     const box = @max(@abs(x), @abs(z));
 
     if (box < 38 and box > 10) {
-        const stripe = t.smooth(0.23, 0.40, @abs(@mod(x + 400, 8) / 8 - 0.5));
-        const mow = t.smooth(10, 15, box) * (1 - t.smooth(32, 38, box));
+        const stripe = t.smooth(0.2, 0.3, @abs(@mod(x + 400, 6) / 6 - 0.5));
+        const mow = t.smooth(10, 14, box) * (1 - t.smooth(34, 38, box));
 
-        c = mixc(c, mixc(.{ 81, 116, 82 }, .{ 111, 138, 91 }, stripe), mow * 0.45);
+        c = api.mix3(c, mixc(.{ 70, 88, 58 }, .{ 90, 104, 66 }, stripe), mow * 0.45);
     }
 
     return c;
@@ -182,13 +198,27 @@ fn lawn(x: f32, z: f32, fine: f32) [3]f32 {
 fn gravel(x: f32, z: f32, fine: f32) [3]f32 {
     const grit = t.fbm(x * 0.9, z * 0.9);
 
-    return mixc(mixc(.{ 150, 146, 136 }, .{ 124, 122, 116 }, fine), .{ 168, 162, 150 }, t.smooth(0.55, 0.7, grit) * 0.6);
+    return mixc(mixc(.{ 138, 133, 122 }, .{ 116, 112, 104 }, fine), .{ 152, 146, 132 }, t.smooth(0.55, 0.7, grit) * 0.5);
 }
 
 fn beds(z: f32, fine: f32) [3]f32 {
     const row = @mod(z + 400, 2.4) < 1.2;
 
-    return if (row) mixc(.{ 96, 76, 58 }, .{ 82, 66, 52 }, fine) else mixc(.{ 92, 120, 66 }, .{ 110, 132, 72 }, fine);
+    return if (row) mixc(.{ 86, 68, 50 }, .{ 74, 58, 44 }, fine) else mixc(.{ 70, 98, 50 }, .{ 84, 108, 56 }, fine);
+}
+
+fn meadow(x: f32, z: f32, fine: f32, n: api.Vec3) [3]f32 {
+    const broad = t.fbm(x * 0.022 + 5, z * 0.022 - 8);
+    const patch = t.smooth(0.45, 0.7, t.fbm(x * 0.07 - 2, z * 0.07 + 6));
+    var c = mixc(.{ 86, 98, 62 }, .{ 96, 102, 66 }, fine);
+
+    c = mixc(c, .{ 112, 112, 70 }, t.smooth(0.5, 0.72, broad) * 0.6);
+    c = mixc(c, .{ 68, 82, 54 }, patch * 0.45);
+
+    const slope = 1 - n.y;
+    const rock = t.smooth(0.1, 0.3, slope + (t.fbm(x * 0.09, z * 0.09) - 0.5) * 0.25);
+
+    return mixc(c, mixc(.{ 120, 114, 100 }, .{ 96, 92, 84 }, fine), rock * 0.8);
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
@@ -208,46 +238,48 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     if (x > 43 and x < 71 and z < -45 and z > -71) c = gravel(x, z, fine);
 
-    if (x < -43 and x > -69 and z > 41 and z < 71 and rectDist(footprint(sites[2]), x, z) > 3 and rectDist(footprint(sites[3]), x, z) > 3 and rectDist(footprint(sites[4]), x, z) > 3) c = mixc(c, beds(z, fine), 0.85);
+    if (x < -43 and x > -69 and z > 41 and z < 71 and rectDist(footprint(sites[2]), x, z) > 3 and rectDist(footprint(sites[3]), x, z) > 3 and rectDist(footprint(sites[4]), x, z) > 3) c = beds(z, fine);
 
-    if (x < -45 and x > -69 and z < -45 and z > -71 and rectDist(footprint(sites[6]), x, z) > 3) c = mixc(c, gravel(x, z, fine), 0.7);
+    if (x < -45 and x > -69 and z < -45 and z > -71 and rectDist(footprint(sites[6]), x, z) > 3) c = gravel(x, z, fine);
 
     const pd = pathDist(x, z);
+    const cross = @min(@abs(x), @abs(z));
 
-    if (pd < 2.8) {
-        const path = mixc(paving(x, z, fine), .{ 135, 141, 138 }, t.smooth(1.8, 2.3, pd));
+    if (pd < 2.5) c = if (cross < 2.5 and box > 10 and box < 76) granite(x, z, fine) else paving(x, z, fine);
 
-        c = mixc(c, path, 1 - t.smooth(2.4, 2.8, pd));
-    }
+    if (pd > 1.95 and pd < 2.5 and box > 10) c = mixc(.{ 108, 107, 102 }, .{ 98, 98, 94 }, fine);
 
     if (box < 10) c = paving(x, z, fine);
 
-    // Terracotta aggregate bands follow the approaches to the quadrant buildings.
-    const cross = @min(@abs(x), @abs(z));
-    if (box > 11 and box < 44 and pd < 2.4) {
-        const border = 1 - t.smooth(0.12, 0.5, @abs(cross - 1.8));
-        c = mixc(c, .{ 150, 112, 83 }, border * 0.9);
-    }
+    const inlay = t.smooth(8.8, 9.2, box) * (1 - t.smooth(9.8, 10.2, box));
 
-    const inlay = t.smooth(8.8, 9.45, box) * (1 - t.smooth(9.75, 10.3, box));
-
-    c = mixc(c, mixc(.{ 70, 116, 121 }, .{ 105, 148, 148 }, fine), inlay);
+    c = mixc(c, granite(x, z, fine), inlay);
 
     if (box > ring + 1.5 and box < edge) c = paving(x, z, fine);
 
-    if (box > edge + 1) {
-        const shelter = t.fbm(x * 0.03, z * 0.03);
-        const meadow = mixc(.{ 94, 119, 93 }, .{ 124, 135, 101 }, fine);
-        const outcrop = t.smooth(0.46, 0.68, shelter + (1 - n.y) * 0.45);
+    if (box > edge + 1) c = meadow(x, z, fine, n);
 
-        c = mixc(meadow, .{ 148, 145, 120 }, outcrop * 0.74);
-    }
+    const lawned = pd > 2.6 and box > 10 and box < ring and !nearBuilding(x, z, 5.5);
+
+    if (lawned) c = mixc(c, mixc(.{ 116, 106, 80 }, .{ 100, 94, 74 }, fine), worn(x, z) * 0.75);
 
     var occ: f32 = 1;
+    var foot: f32 = 100;
 
-    for (labs) |l| occ = @min(occ, 0.66 + 0.34 * t.smooth(0, 4, rectDist(footprint(l), x, z)));
+    for (labs) |l| foot = @min(foot, rectDist(footprint(l), x, z));
 
-    for (sites) |s| occ = @min(occ, 0.74 + 0.26 * t.smooth(0, 3, rectDist(footprint(s), x, z)));
+    if (foot < 5) {
+        const grime = 1 - t.smooth(0.2, 1.1, foot);
+        const along = @mod(x + z + 400, 7);
+        const drain = (1 - t.smooth(0.35, 0.6, @abs(along - 3.5))) * (1 - t.smooth(0.15, 0.45, @abs(foot - 1.6)));
+
+        c = mixc(c, .{ 104, 100, 92 }, grime * 0.7);
+        c = mixc(c, .{ 66, 66, 64 }, drain * 0.8);
+    }
+
+    occ = @min(occ, 0.6 + 0.4 * t.smooth(0, 1.6, foot));
+
+    for (sites) |s| occ = @min(occ, 0.8 + 0.2 * t.smooth(0, 1.4, rectDist(footprint(s), x, z)));
 
     return api.shade(c, vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
 }
@@ -300,11 +332,23 @@ fn roomsOf(kind: K) []const [6]f32 {
     };
 }
 
+fn onPad(x: f32, z: f32) bool {
+    for (jumppads.forMap(.lab)) |pad| {
+        if (vec(x, 0, z).sub(pad.pos()).flatLength() < 4.5) return true;
+    }
+
+    return false;
+}
+
 fn put(b: *Builder, kind: K, x: f32, z: f32, yaw: f32) void {
+    if (onPad(x, z)) return;
+
     b.put(kit.of(kind), x, z, yaw, 1);
 }
 
 fn putS(b: *Builder, kind: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    if (onPad(x, z)) return;
+
     b.put(kit.of(kind), x, z, yaw, s);
 }
 
@@ -508,37 +552,117 @@ fn roof(b: *Builder, l: Bld) void {
 
 fn labSite(b: *Builder, l: Bld, i: usize) void {
     roof(b, l);
+    roofDress(b, l);
+    dress(b, l);
     structure(b, l.kind, solidsOf(l.kind), l.x, 0, l.z, l.yaw);
     furnish(b, l);
 
-    const fp = footprint(l);
-    const quarter = @abs(@sin(l.yaw)) > 0.7;
+    if (i % 2 == 0) {
+        const c = rot(-l.yaw, -l.x, -l.z);
+        const fs: f32 = if (c[1] > 0) 1 else -1;
+        const hz = halfOf(l.kind)[1];
 
-    if (quarter) {
-        put(b, .hvac, fp.x0 - 1.2, fp.z0 + 3, 0);
-        put(b, .battery, fp.x0 - 1.2, fp.z1 - 4, half_pi);
-        put(b, .canister, fp.x0 - 1.0, fp.z1 - 6, 0);
-        put(b, .shrub, fp.x1 + 1.2, l.z - 5, 0);
-        put(b, .planter, fp.x1 + 1.4, l.z + 3, 0);
-        put(b, .mapboard, fp.x1 + 3.2, l.z + 7, half_pi);
-        put(b, .crate, fp.x0 - 1.5, fp.z0 + 9, 0.3);
-    } else {
-        const front = if (l.yaw > 1) fp.z1 else fp.z0;
-        const back = if (l.yaw > 1) fp.z0 else fp.z1;
-        const fs: f32 = if (l.yaw > 1) 1 else -1;
-
-        put(b, .hvac, fp.x0 + 3, back - fs * 1.2, 0);
-        put(b, .htank, fp.x1 - 4, back - fs * 1.5, 0);
-        put(b, .cylinder, fp.x1 - 7, back - fs * 0.6, 0);
-        put(b, .crate, fp.x0 + 7, back - fs * 1.4, 0.2);
-        put(b, .pallet, fp.x0 + 8.6, back - fs * 1.4, 0);
-        put(b, .planter, l.x - 4, front + fs * 1.4, 0);
-        put(b, .planter, l.x + 4, front + fs * 1.4, 0);
-        put(b, .shrub, l.x - 7, front + fs * 1.2, 0);
-        put(b, .mapboard, l.x + 10, front + fs * 2.6, if (fs > 0) pi else 0);
-
-        if (i % 2 == 0) put(b, .banner, l.x - 10, front + fs * 2.6, 0) else put(b, .radiator, fp.x0 - 1.4, l.z, half_pi);
+        local(b, l, .banner, -10, fs * (hz + 2.6), 0);
     }
+}
+
+fn halfOf(kind: K) [2]f32 {
+    return switch (kind) {
+        .lab_big => .{ 20.4, 10.4 },
+        .lab_mid => .{ 16.4, 8.4 },
+        else => .{ 12.4, 8.4 },
+    };
+}
+
+fn local(b: *Builder, l: Bld, kind: K, lx: f32, lz: f32, lyaw: f32) void {
+    const p = rot(l.yaw, lx, lz);
+
+    put(b, kind, l.x + p[0], l.z + p[1], l.yaw + lyaw);
+}
+
+fn dress(b: *Builder, l: Bld) void {
+    const h = halfOf(l.kind);
+    const hx = h[0];
+    const hz = h[1];
+    const c = rot(-l.yaw, -l.x, -l.z);
+    const fs: f32 = if (c[1] > 0) 1 else -1;
+    const front = fs * (hz + 0.9);
+    const back = -fs * (hz + 0.75);
+    const face_out: f32 = if (fs > 0) 0 else pi;
+    const face_back: f32 = face_out + pi;
+
+    if (@abs(@sin(l.yaw)) > 0.7) {
+        local(b, l, .hvac, -hx + 1.6, front, face_out);
+        local(b, l, .battery, -hx + 3.6, fs * (hz + 0.7), face_out);
+        local(b, l, .battery, -hx + 5.2, fs * (hz + 0.7), face_out);
+        local(b, l, .canister, -hx + 6.6, fs * (hz + 0.5), 0);
+        local(b, l, .cylinder, -4.4, fs * (hz + 0.35), 0);
+        local(b, l, .crate, 6.0, fs * (hz + 0.9), 0.2);
+        local(b, l, .crate, 6.3, fs * (hz + 0.9), 1.4);
+        local(b, l, .pallet, hx - 3.2, fs * (hz + 0.8), 0);
+        local(b, l, .hvac, hx - 1.4, front, face_out);
+    } else {
+        local(b, l, .planter, -hx + 1.6, front, 0);
+        local(b, l, .shrub, -hx + 1.6, front + fs * 1.3, 0);
+        local(b, l, .bench, -hx + 4.0, front + fs * 0.2, face_out);
+        local(b, l, .lamp, -hx + 5.8, front + fs * 0.9, 0);
+        local(b, l, .flowers, -hx + 7.4, front + fs * 0.4, 0);
+        local(b, l, .planter, -3.4, front + fs * 0.5, 0);
+        local(b, l, .planter, 6.2, front + fs * 0.5, 0);
+        local(b, l, .planter, hx - 1.6, front, 0);
+        local(b, l, .shrub, hx - 1.6, front + fs * 1.3, 0);
+        local(b, l, .bench, hx - 4.0, front + fs * 0.2, face_out);
+        local(b, l, .lamp, hx - 5.8, front + fs * 0.9, 0);
+        local(b, l, .mapboard, hx - 7.4, front + fs * 1.6, face_out);
+    }
+
+    local(b, l, .hvac, -hx + 1.4, back, face_back);
+    local(b, l, .hvac, -hx + 2.9, back, face_back);
+    local(b, l, .pipe, -hx + 6.4, -fs * (hz + 0.8), 0);
+    local(b, l, .battery, -2.0, -fs * (hz + 0.65), face_back);
+    local(b, l, .cylinder, 4.0, -fs * (hz + 0.35), 0);
+    local(b, l, .cylinder, 4.6, -fs * (hz + 0.45), 0.6);
+    local(b, l, .radiator, 7.6, -fs * (hz + 0.3), 0);
+    local(b, l, .crate, hx - 1.8, -fs * (hz + 0.9), 0.15);
+    local(b, l, .pallet, hx - 1.7, -fs * (hz + 2.4), 0.1);
+
+    for ([_]f32{ -1, 1 }) |sx| {
+        const turn = sx * half_pi;
+
+        if (sx > 0) local(b, l, .pipe, sx * (hx + 0.75), -5.2, turn);
+        local(b, l, .hvac, sx * (hx + 0.8), 4.6, turn);
+        local(b, l, .canister, sx * (hx + 0.55), 6.4, 0);
+    }
+}
+
+fn roofDress(b: *Builder, l: Bld) void {
+    const h = halfOf(l.kind);
+    const nf: f32 = switch (l.kind) {
+        .lab_low => 1,
+        .lab_tall => 3,
+        else => 2,
+    };
+    const r: Room = .{ .b = b, .ox = l.x, .oz = l.z, .yaw = l.yaw, .y = 0.3 + 4 * nf };
+    const hx = h[0];
+
+    roofAt(r, .hvac, -hx + 3, -3.2, 0);
+    roofAt(r, .hvac, -hx + 4.6, -3.2, 0);
+    roofAt(r, .hvac, -hx + 6.2, -3.2, 0);
+    roofAt(r, .pipe, -hx + 5, -5.4, 0);
+    roofAt(r, .pipe, -hx + 9, -5.4, 0);
+    roofAt(r, .hvac, hx - 3.5, -4.5, half_pi);
+    roofAt(r, .mast, hx - 2.4, -h[1] + 2.4, 0);
+}
+
+fn roofAt(r: Room, kind: K, lx: f32, lz: f32, lyaw: f32) void {
+    const p = rot(r.yaw, lx, lz);
+    const at = vec(r.ox + p[0], r.y, r.oz + p[1]);
+
+    for (jumppads.forMap(.lab)) |pad| {
+        if (at.sub(pad.landing()).flatLength() < 4.5) return;
+    }
+
+    r.at(kind, lx, lz, lyaw);
 }
 
 fn qput(b: *Builder, kind: K, x: f32, z: f32, yaw: f32) void {
@@ -796,11 +920,95 @@ fn greenery(b: *Builder) void {
     }
 }
 
+fn seating(b: *Builder, x: f32, z: f32, yaw: f32) void {
+    const c = @cos(yaw);
+    const sn = @sin(yaw);
+
+    put(b, .bench, x + sn * 1.3, z + c * 1.3, yaw + pi);
+    put(b, .bench, x - sn * 1.3, z - c * 1.3, yaw);
+    put(b, .planter, x + c * 1.9, z - sn * 1.9, 0);
+    put(b, .lamp, x - c * 1.9, z + sn * 1.9, 0);
+}
+
+fn grove(b: *Builder, x: f32, z: f32, k: f32) void {
+    putS(b, .tree, x, z, k * 3, 0.95 + k * 0.2);
+    put(b, .hedge, x + 1.2, z - 3.1, k);
+    put(b, .hedge, x - 1.0, z - 3.3, k);
+    put(b, .flowers, x - 2.4, z + 1.6, 0);
+    put(b, .planter, x + 2.6, z + 1.2, 0);
+}
+
+fn bed(b: *Builder, x: f32, z: f32, k: f32) void {
+    put(b, .hedge, x, z, k);
+    put(b, .hedge, x + @cos(k) * 2, z - @sin(k) * 2, k);
+    put(b, .flowers, x + @cos(k) * 1, z - @sin(k) * 1 + 1.3, 0);
+    put(b, .planter, x - @cos(k) * 1.8, z + @sin(k) * 1.8 + 1.2, 0);
+}
+
+fn pathLamps(b: *Builder) void {
+    var d: f32 = 16;
+
+    while (d < 37) : (d += 14) {
+        for ([_]f32{ -1, 1 }) |sx| {
+            for ([_]f32{ -1, 1 }) |sz| {
+                const off = 2.9 / std.math.sqrt2;
+
+                const x = sx * (d / std.math.sqrt2 + off);
+                const z = sz * (d / std.math.sqrt2 - off);
+
+                if (lane(x, z) > 4.5) put(b, .lamp, x, z, 0);
+            }
+        }
+    }
+
+    var e: f32 = -27;
+
+    while (e <= 27) : (e += 18) {
+        if (@abs(e) < 8) continue;
+
+        for ([_]f32{ -1, 1 }) |sd| {
+            if (lane(e, sd * 37.1) > 4.5) put(b, .lamp, e, sd * 37.1, 0);
+
+            if (lane(sd * 37.1, e) > 4.5) put(b, .lamp, sd * 37.1, e, 0);
+        }
+    }
+}
+
+fn quadClusters(b: *Builder) void {
+    for ([_]f32{ -1, 1 }) |sx| {
+        for ([_]f32{ -1, 1 }) |sz| {
+            const k = hash(sx * 5, sz * 11);
+
+            if (pathDist(sx * 30, sz * 19) > 4 and lane(sx * 30, sz * 19) > 5) grove(b, sx * 30, sz * 19, k);
+
+            if (pathDist(sx * 17, sz * 29) > 4 and lane(sx * 17, sz * 29) > 5) seating(b, sx * 17, sz * 29, sx * 0.6);
+        }
+    }
+
+    const outer = [_][3]f32{ .{ 47, 25, 0.2 }, .{ 47, -27, 0.7 }, .{ -47, 26, 0.4 }, .{ -47, -25, 0.9 }, .{ 25, -47, 0.3 }, .{ -26, -47, 0.6 } };
+
+    for (outer) |o| {
+        if (busy(o[0], o[1], 4)) continue;
+
+        bed(b, o[0], o[1], o[2]);
+        seating(b, o[0] - std.math.copysign(@as(f32, 5.5), o[0]), o[1] - std.math.copysign(@as(f32, 6), o[1]), o[2] * 2);
+    }
+
+    for ([_]f32{ -1, 1 }) |sd| {
+        for ([_]f32{ -1, 1 }) |se| {
+            const a = std.math.atan2(se, sd) + 0.4;
+
+            put(b, .flowers, @cos(a) * 13.5, @sin(a) * 13.5, a);
+            put(b, .shrub, @cos(a + 0.12) * 13.8, @sin(a + 0.12) * 13.8, 0);
+        }
+    }
+}
+
 fn campusFill(b: *Builder) void {
     var i: u32 = 0;
     var placed: u32 = 0;
 
-    while (i < 1400 and placed < 14) : (i += 1) {
+    while (i < 4000 and placed < 34) : (i += 1) {
         const x = b.rng.range(-ring, ring);
         const z = b.rng.range(-ring, ring);
         const box = @max(@abs(x), @abs(z));
@@ -860,6 +1068,8 @@ fn build(b: *Builder) void {
     innerRing(b);
     grounds(b);
     greenery(b);
+    pathLamps(b);
+    quadClusters(b);
     campusFill(b);
 }
 

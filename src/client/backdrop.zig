@@ -17,7 +17,7 @@ const memlog = @import("memlog.zig");
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
 
-const map: Map = .coast;
+const map: Map = .desert;
 
 const Stage = enum { idle, renderer, ground, operator, ready };
 

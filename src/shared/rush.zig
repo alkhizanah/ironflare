@@ -216,7 +216,8 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
 
     const tapped = input.boost and !s.held;
     const tricked = input.trick and !s.trick_held;
-    const braking = input.brake or input.throttle < -0.3;
+    const handbrake = input.brake and v.drift_dir == 0 and (@abs(input.steer) <= vehicle.racephys.drift_steer or v.speed < vehicle.racephys.drift_entry);
+    const braking = handbrake or input.throttle < -0.3;
 
     s.held = input.boost;
     s.trick_held = input.trick;
@@ -247,6 +248,14 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
     v.boosting = s.tier != .off;
 
     if (tricked) s.trick(v, input.steer);
+}
+
+pub fn slideCharge(v: Vehicle) f32 {
+    const p = vehicle.racephys;
+
+    if (v.drift_dir != 0) return if (v.rush.tier == .off and v.drift_time > p.drift_fill_wait) p.drift_fill else 0;
+
+    return if (v.drift_out <= 0 and v.grounded and @abs(v.side) > 2.2 and v.speed > 10) p.drift_charge else 0;
 }
 
 fn predict(v: Vehicle) f32 {
@@ -519,7 +528,7 @@ fn surfaceSlope(r: ramps.Ramp, u: f32) f32 {
     return terrain.height(lip.x, lip.z) - terrain.height(before.x, before.z);
 }
 
-pub const EventKind = enum(u8) { boost, wreck, pickup, near, launch, land, spin, stray, knock };
+pub const EventKind = enum(u8) { boost, wreck, pickup, near, launch, land, spin, stray, knock, drift };
 pub const Cause = enum(u8) { shock, spin, ram, shot };
 
 fn destroy(state: *race.State, v: *Vehicle, slot: usize) bool {
@@ -583,6 +592,7 @@ const Seen = struct {
     launches: u8 = 0,
     lands: u8 = 0,
     spins: u8 = 0,
+    drifts: u8 = 0,
     resets: u16 = 0,
     out: bool = false,
     fill: f32 = start_fill,
@@ -679,6 +689,7 @@ pub const Field = struct {
                 seen.launches = 0;
                 seen.lands = 0;
                 seen.spins = 0;
+                seen.drifts = v.drifts;
             }
 
             if (state.phase == .countdown) v.rush.guard = guard_time;
@@ -704,7 +715,7 @@ pub const Field = struct {
             seen.near_wait = @max(0, seen.near_wait - dt);
 
             if (!s.wrecked()) {
-                if (v.grounded and @abs(v.side) > 2.2 and v.speed > 10) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.drift_charge);
+                v.nitro = @min(1, v.nitro + dt * slideCharge(v.*));
 
                 if (s.air != .none and !v.grounded) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.air_charge);
 
@@ -751,6 +762,14 @@ pub const Field = struct {
             seen.lands = s.lands;
             v.nitro = @min(1, v.nitro + 0.1 * @as(f32, @floatFromInt(s.turns)));
             f.emit(.{ .kind = .land, .from = from, .at = v.pos, .value = s.flown, .to = s.turns });
+        }
+
+        if (v.drifts != seen.drifts) {
+            seen.drifts = v.drifts;
+
+            if (v.drift_clean) v.nitro = @min(1, v.nitro + vehicle.racephys.drift_bonus);
+
+            f.emit(.{ .kind = .drift, .from = from, .at = v.center(), .value = v.drift_last, .tier = if (v.drift_clean) .blue else .off });
         }
 
         if (s.spins != seen.spins) {

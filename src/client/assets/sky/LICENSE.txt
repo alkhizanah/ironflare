@@ -3,3 +3,14 @@ alpine_day: rustig_koppie_puresky by Poly Haven (polyhaven.com), CC0
 desert_dusk: qwantani_late_afternoon_puresky by Poly Haven (polyhaven.com), CC0
 tropic_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
 Baked from the tonemapped JPG panoramas with tools/tracks/sky.py.
+frontier_clear: drakensberg_solitary_mountain_puresky by Poly Haven (polyhaven.com), CC0
+islands_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
+alpine_crisp: pizzo_pernice_puresky by Poly Haven (polyhaven.com), CC0
+industrial_haze: kloofendal_28d_misty_puresky by Poly Haven (polyhaven.com), CC0
+humid_cirrus: kloofendal_38d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
+forest_overcast: kloppenheim_03_puresky by Poly Haven (polyhaven.com), CC0
+lab_partly: sunflowers_puresky by Poly Haven (polyhaven.com), CC0
+desert_mesa: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, with painted mountains from tools/tracks/skyline.py
+alpine_eagle: pizzo_pernice_puresky by Poly Haven (polyhaven.com), CC0, with painted mountains from tools/tracks/skyline.py
+forest_range: sunflowers_puresky by Poly Haven (polyhaven.com), CC0, with painted mountains from tools/tracks/skyline.py
+The seven skies above are baked from the 4k HDRIs with tools/tracks/sky.py (ACES with a log highlight shoulder, 4096x1024 strip, ETC2 with mips).

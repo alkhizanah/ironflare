@@ -131,6 +131,15 @@ def timber_and_stone(tiles):
     tiles["lantern"] = Image.fromarray(np.uint8(np.clip(glass, 0, 255)))
 
 
+def level_bedding(tile):
+    turned = tile.rotate(-14, resample=Image.Resampling.BICUBIC)
+    inner = turned.crop((32, 32, tile.width - 32, tile.height - 32)).resize(tile.size, Image.Resampling.LANCZOS)
+    rgb = np.asarray(inner, float)
+    grey = (rgb @ WEIGHTS)[:, :, None]
+    muted = grey * np.array([1.15, .93, .7]) * .6 + rgb * .4
+    return Image.fromarray(np.uint8(np.clip(muted * .97 + 6, 0, 255)))
+
+
 def shingles(wood):
     # The mesh already supplies the overlapping courses. The Blender bake
     # supplies the small bevels and split ends within a course.
@@ -177,6 +186,7 @@ def atlas(directory):
         gain = 1 + (shade - np.median(shade)) * strength
         colour = np.asarray(tile, dtype=float) * gain[:, :, None]
         tiles[name] = Image.fromarray(np.uint8(np.clip(colour, 0, 255)))
+    tiles["strata"] = level_bedding(tiles["strata"])
     tiles["pane"] = storefront_glass(tiles["pane"])
     tiles["shake"] = shingles(tiles["wood"])
     for i, (name, (_, _, _, _, pigment)) in enumerate(FASCIA.items()):

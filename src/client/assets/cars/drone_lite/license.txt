@@ -1,0 +1,4 @@
+title: Racing drone (Lite Graphics Version)
+source: https://sketchfab.com/3d-models/racing-drone-lite-graphics-version-370fa7dd443c409789c9b0a2794a61ac
+author: BlueMesh (https://sketchfab.com/BlueMesh)
+license: CC Attribution

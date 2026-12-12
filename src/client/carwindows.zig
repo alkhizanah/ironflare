@@ -122,13 +122,6 @@ const glazing = [_]?Glass{
         },
     },
     null, // The Venom F5 mesh already has both door windows rolled down.
-    .{
-        .faces = 104,
-        .seats = &.{ // Carry
-            .{ .sill = 1.0994, .center_z = 0.983, .faces = &.{.{ 24, 64 }} },
-            .{ .sill = 1.0994, .center_z = 0.983, .faces = &.{.{ 64, 104 }} },
-        },
-    },
 };
 
 fn seatShape(kind: u8, seat: u8) ?Shape {

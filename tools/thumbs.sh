@@ -23,13 +23,10 @@ views="
 desert 45 118 44 -0.28
 islands 0 128 44 -0.27
 alpine 180 100 74 -0.54
-coast -40 118 44 -0.28
 construction 45 112 42 -0.28
 japan 45 112 46 -0.30
 forest 0 100 74 -0.54
-racing 45 118 44 -0.28
 lab 45 112 42 -0.28
-scifi 35 112 44 -0.30
 "
 
 xvfb_log=$work/display

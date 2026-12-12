@@ -4,7 +4,7 @@ pub const size: usize = 256;
 pub const layers: usize = 39;
 // Baked environment textures follow the procedural prop layer IDs.
 pub const forest_floor_slice: usize = layers;
-pub const harbour_water_slice: usize = layers + 1;
+pub const water_slope_slice: usize = layers + 1;
 pub const slices: usize = layers + 2;
 pub const asphalt_layer: u8 = 37;
 pub const road_wear_layer: u8 = 38;
@@ -903,43 +903,82 @@ fn asphalt(u: f32, v: f32, ix: usize, iy: usize) f32 {
     const patches = soft(0.38, 0.66, fbm(u, v, 7, 3, 419));
     const repair = 1 - soft(0.06, 0.26, @abs(patches - 0.5));
 
-    return 0.5 + wear * 0.17 + aggregate * 0.065 + speckle * 0.03 - cracks * 0.16 - repair * 0.027;
+    return 0.5 + wear * 0.13 + aggregate * 0.11 + speckle * 0.055 - cracks * 0.06 - repair * 0.027;
 }
 
 // U crosses the pavement once, while V repeats along the circuit. The scan
 // supplies aggregate separately, so this layer keeps wear visible in its lower mips.
 fn roadWear(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var rubber: f32 = 0;
-    for ([_]f32{ 0.225, 0.391, 0.604, 0.769 }, 0..) |lane, i| {
-        const seed = 571 + @as(u32, @intCast(i)) * 11;
-        const drift = (noise2(0.25, v, 2, 8, seed) - 0.5) * 0.031;
-        const width = 0.024 + 0.019 * noise2(u, v, 8, 6, seed + 1);
-        const track = 1 - soft(width * 0.16, width, @abs(u - lane - drift));
-        const length = 0.40 + 0.60 * noise2(u, v, 10, 11, seed + 2);
-        rubber += track * length;
+    var polish: f32 = 0;
+    var dust: f32 = 0;
+
+    for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }, 0..) |lane, l| {
+        const seed = 571 + @as(u32, @intCast(l)) * 11;
+        const drift = (noise2(0.25, v, 2, 6, seed) - 0.5) * 0.016;
+        const centre = lane + drift;
+
+        for ([_]f32{ -0.058, 0.058 }, 0..) |track, k| {
+            const s = seed + @as(u32, @intCast(k)) * 3;
+            const reach = 0.026 + 0.01 * noise2(0.5, v, 2, 9, s + 1);
+            const along = 1 - soft(reach * 0.3, reach, @abs(u - centre - track));
+            const strength = 0.7 + 0.3 * noise2(u, v, 3, 7, s + 2);
+            const tyres = 0.75 + 0.5 * soft(0.45, 0.7, noise2(u, v, 96, 2, s + 3));
+
+            polish += along * strength * tyres;
+        }
+
+        dust += (1 - soft(0.012, 0.032, @abs(u - centre))) * (0.7 + 0.3 * noise2(u, v, 9, 14, seed + 4));
     }
 
-    const faded_seal = soft(0.44, 0.71, noise2(u, v, 5, 12, 631));
-    const patch = (noise2(u, v, 4, 9, 633) - 0.5) * 0.13;
-    const crawl = (noise2(u, v, 6, 29, 645) - 0.5) * 0.038;
-    const seam_v = v + (noise2(u, v, 8, 12, 653) - 0.5) * 0.047;
-    const joints = cellular((u + crawl) * 0.72, seam_v, 7, 661);
-    const chips = 0.5 + grain(ix, iy, 673);
-    const cracks = (1 - soft(0.005, 0.026, joints.d2 - joints.d1)) *
-        soft(0.53, 0.72, noise2(u, v, 5, 14, 667) + 0.045 * chips);
-    const shoulder = 1 - soft(0.01, 0.12, @min(u, 1 - u));
+    const edge_reach = 0.045 + 0.04 * noise2(0.5, v, 2, 13, 601);
+    const verge = 1 - soft(0.008, edge_reach, @min(u, 1 - u));
+    const drifts = verge * (0.55 + 0.45 * noise2(u, v, 22, 9, 607));
+    const lengthwise = noise2(u, v, 34, 3, 613) - 0.5;
+    const mottle = fbm(u, v, 4, 3, 619) - 0.5;
+    const chips = grain(ix, iy, 673);
+    const line = 1 - soft(0.005, 0.02, @abs(u - 0.5));
 
-    // A cold joint between two paving passes wanders a few centimetres across
-    // the centre. The short shoulder repair has saw-cut ends and a fresh binder.
-    const joint_u = 0.514 + (noise2(u, v, 4, 18, 677) - 0.5) * 0.010;
-    const paving_joint = 1 - soft(0.0012, 0.0048, @abs(u - joint_u));
-    const edge = (noise2(u, v, 17, 31, 683) - 0.5) * 0.008;
-    const cut_u = soft(0.067, 0.074, u + edge) * (1 - soft(0.284, 0.289, u + edge));
-    const cut_v = soft(0.414, 0.420, v - u * 0.03 + edge) * (1 - soft(0.607, 0.613, v - u * 0.045 + edge));
-    const repair = cut_u * cut_v;
-    const binder = 0.046 + 0.022 * noise2(u, v, 18, 19, 687);
-    return 0.53 + patch * 0.76 + 0.038 * shoulder - rubber * 0.092 - faded_seal * 0.029 -
-        cracks * (0.085 + 0.026 * chips) * (1 - repair) - paving_joint * 0.055 - repair * binder;
+    var seams: f32 = 0;
+
+    for ([_]f32{ 0.248, 0.506, 0.752 }, 0..) |at, i| {
+        const seed = 631 + @as(u32, @intCast(i)) * 7;
+        const wander = (noise2(0.5, v, 2, 14, seed) - 0.5) * 0.012 + (noise2(0.5, v, 2, 61, seed + 1) - 0.5) * 0.004;
+        const present = soft(0.2, 0.32, noise2(0.5, v, 2, 5, seed + 2));
+
+        seams += (1 - soft(0.004, 0.011, @abs(u - at - wander))) * present;
+    }
+
+    var sealed: f32 = 0;
+
+    for ([_]f32{ 0.137, 0.452, 0.713, 0.906 }, 0..) |row, i| {
+        const seed = 653 + @as(u32, @intCast(i)) * 5;
+        const wander = (noise2(u, 0.5, 9, 2, seed) - 0.5) * 0.026 + (noise2(u, 0.5, 41, 2, seed + 1) - 0.5) * 0.006;
+        const from = 0.04 + 0.5 * hash(@intCast(i), 3, seed);
+        const span = soft(from, from + 0.03, u) * (1 - soft(from + 0.34, from + 0.4, u));
+
+        sealed += (1 - soft(0.0025, 0.0075, @abs(v - row - wander))) * span;
+    }
+
+    const web = cellular(u + (noise2(u, v, 7, 7, 691) - 0.5) * 0.03, v, 12, 693);
+    const cracks = (1 - soft(0.015, 0.045, web.d2 - web.d1)) * soft(0.55, 0.72, noise2(u, v, 3, 5, 697)) * (1 - line);
+
+    var oil: f32 = 0;
+
+    for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }, 0..) |lane, i| {
+        const seed = 701 + @as(u32, @intCast(i)) * 13;
+        const drip = soft(0.58, 0.72, fbm(u, v, 12, 3, seed)) * (1 - soft(0.012, 0.03, @abs(u - lane - (noise2(0.5, v, 2, 11, seed + 1) - 0.5) * 0.02)));
+
+        oil += drip * (0.6 + 0.4 * noise2(u, v, 40, 40, seed + 2));
+    }
+
+    const edge = (noise2(u, v, 19, 33, 683) - 0.5) * 0.006;
+    const first = soft(0.56, 0.566, u + edge) * (1 - soft(0.93, 0.936, u + edge)) * soft(0.21, 0.214, v + edge) * (1 - soft(0.39, 0.394, v + edge));
+    const second = soft(0.05, 0.056, u + edge) * (1 - soft(0.44, 0.446, u + edge)) * soft(0.58, 0.584, v + edge) * (1 - soft(0.66, 0.664, v + edge));
+    const repair = @max(first, second);
+    const flaked = line * soft(0.5, 0.66, noise2(u, v, 160, 260, 711) * 0.7 + noise2(u, v, 16, 30, 709) * 0.45 + grain(ix, iy, 713) * 0.3);
+
+    return 0.5 + mottle * 0.07 + lengthwise * 0.06 + chips * 0.08 + dust * 0.05 * (1 - repair) + drifts * 0.08 -
+        polish * 0.2 * (1 - repair) - seams * 0.38 * (1 - line) - sealed * 0.42 - cracks * 0.32 - oil * 0.18 - repair * 0.12 - flaked * 0.6;
 }
 
 const painters = [layers]Painter{ detail, plaster, tile, metal, wood, concrete, shutter, fabric, shopglass, winglass, plainglass, woodgrain, endgrain, precast, stone, paintmetal, brick, planks, adobe, corrugated, strata, snow, shingle, canvas, rock, cinder, osb, rustplate, barrel, logs, stucco, flagstone, leaf, straw, pvcell, netmesh, needle, asphalt, roadWear };

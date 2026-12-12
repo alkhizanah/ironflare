@@ -39,6 +39,7 @@ const Slot = struct {
     step_err: [max_steps]f32 = @splat(0),
     chain: bool = false,
     soft: bool = false,
+    leafy: bool = false,
     all: []rl.Matrix = &.{},
     spots: []Vec3 = &.{},
     visible: []rl.Matrix = &.{},
@@ -144,7 +145,7 @@ var occluders: Picks = .{};
 var picked: [kind_count]u32 = @splat(0);
 var occluder_count: [kind_count]u32 = @splat(0);
 var level_counts: [kind_count][level_count]u32 = undefined;
-const max_cells = 256;
+const max_cells = 1600;
 var chosen: [kind_count][max_cells]u8 = undefined;
 
 const Cell = struct {
@@ -496,7 +497,24 @@ fn deepLods(stem: []const u8) bool {
     return false;
 }
 
-fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, bound: *Bounds, solid: bool, ao: ?*propao.Source) void {
+fn borrowTextures(step: rl.Model, owner: rl.Model) void {
+    if (step.materialCount != owner.materialCount) return;
+
+    const default = rlgl.rlGetTextureIdDefault();
+
+    for (step.materials[1..@intCast(step.materialCount)], owner.materials[1..@intCast(owner.materialCount)]) |*mine, theirs| {
+        const albedo = theirs.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture;
+
+        if (albedo.id == 0 or albedo.id == default) continue;
+
+        if (mine.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture.id != default) continue;
+
+        mine.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = albedo;
+        mine.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture = theirs.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture;
+    }
+}
+
+fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, bound: *Bounds, solid: bool, ao: ?*propao.Source, owner: rl.Model) void {
     const file = info.file;
     var buf: [512]u8 = undefined;
     const errs_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lods", .{ dir, stem }, 0) catch return;
@@ -509,10 +527,26 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
 
     defer rl.UnloadFileText(text);
 
+    slot.leafy = std.mem.indexOf(u8, std.mem.sliceTo(text, 0), "foliage") != null;
+
     var it = std.mem.tokenizeAny(u8, std.mem.sliceTo(text, 0), " \n");
     var k: usize = 0;
 
-    while (it.next()) |tok| : (k += 1) {
+    while (it.next()) |tok| : (k +%= 1) {
+        if (std.mem.eql(u8, tok, "foliage")) {
+            slot.leafy = true;
+            k -%= 1;
+            continue;
+        }
+
+        if (std.mem.eql(u8, tok, "impostor")) {
+            const pixels = std.fmt.parseFloat(f32, it.next() orelse "") catch 0;
+
+            slot.impostor_pixels = @max(info.impostor_pixels, pixels);
+            k -%= 1;
+            continue;
+        }
+
         if (std.mem.eql(u8, tok, "chain")) {
             slot.chain = true;
             slot.soft = std.mem.indexOf(u8, file, "japan/cherry") != null or std.mem.indexOf(u8, file, "japan/maple") != null or std.mem.indexOf(u8, file, "japan/tree") != null or std.mem.indexOf(u8, file, "japan/bush") != null;
@@ -532,10 +566,11 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
         if (model.meshCount == 0) break;
 
         etc.apply(model, path);
+        borrowTextures(model, owner);
 
         if (step_used == step_pool.len) break;
 
-        tint(model, info);
+        tint(model, info, slot.leafy);
 
         if (ao) |src| propao.transfer(model, src, path);
 
@@ -675,7 +710,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { islands_harbour, frontier, boardwalk, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
+const KitAtlas = enum { islands_harbour, frontier, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -707,7 +742,6 @@ fn kitAtlas(file: []const u8) ?KitAtlas {
     if (std.mem.eql(u8, kit, "frontier")) return .frontier;
     if (std.mem.eql(u8, kit, "alpine")) return .alpine;
     if (std.mem.eql(u8, kit, "construction") and std.mem.startsWith(u8, name, "box_")) return .cargo_steel;
-    if (std.mem.eql(u8, kit, "coast") and !namedModel(name, &.{ "foam.glb", "ripple.glb" })) return .boardwalk;
     if (std.mem.eql(u8, kit, "forest") and !std.mem.endsWith(u8, name, ".impostor.glb") and !namedModel(name, &.{
         "pine.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
     })) return .forest_camp;
@@ -875,12 +909,12 @@ pub const Props = struct {
         if (std.mem.endsWith(u8, std.mem.sliceTo(file, 0), ".glb")) {
             var lod_buf: [512]u8 = undefined;
             const name = std.mem.sliceTo(file, 0);
-            const suffix: []const u8 = if (info.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
-            const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
-
             own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
 
-            loadSteps(slot, dir, name[0 .. name.len - 4], info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null);
+            loadSteps(slot, dir, name[0 .. name.len - 4], info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
+
+            const suffix: []const u8 = if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
+            const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
 
             if (lod_path.len > 0 and assets.exists(lod_path)) {
                 const lod = rl.LoadModel(lod_path.ptr);
@@ -888,10 +922,10 @@ pub const Props = struct {
                 if (lod.meshCount > 0) {
                     etc.apply(lod, lod_path);
 
-                    tint(lod, info);
+                    tint(lod, info, slot.leafy);
 
-                    if (info.impostor_pixels > 0) {
-                        slot.impostor_pixels = info.impostor_pixels;
+                    if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) {
+                        slot.impostor_pixels = @max(slot.impostor_pixels, info.impostor_pixels);
                     } else if (ao) |*src| propao.transfer(lod, src, lod_path);
 
                     if (occluder(i) and own == null) bounds[i].rects[far_level] = occlude.extract(gpa, lod);
@@ -903,7 +937,7 @@ pub const Props = struct {
             }
         }
 
-        tint(model, info);
+        tint(model, info, slot.leafy);
 
         if (ao) |*src| propao.shade(model, src);
 
@@ -981,6 +1015,7 @@ pub const Props = struct {
 
     pub var shadow_reach: f32 = 75;
     pub var shadow_bush: f32 = 30;
+    pub var cast_min: f32 = small_cast;
 
     fn tooSmallToCast(i: usize, slot: *const Slot) bool {
         if (slot.count == 0) return false;
@@ -989,7 +1024,7 @@ pub const Props = struct {
         const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
         const size = bounds[i].max.sub(bounds[i].min);
 
-        return @max(size.x, @max(size.y, size.z)) * scale < small_cast;
+        return @max(size.x, @max(size.y, size.z)) * scale < cast_min;
     }
 
     fn reach(group: props.Group, shadow: bool) f32 {
@@ -1002,8 +1037,9 @@ pub const Props = struct {
         };
 
         const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
+        const cast: f32 = if (group == .rock or group == .street) 1000 else base;
 
-        return if (shadow) @min(base, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
+        return if (shadow) @min(cast, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
     }
 
     pub fn bakeSeen(p: *Props, out_dir: []const u8) void {
@@ -1363,7 +1399,7 @@ pub const Props = struct {
             }
 
             const card = slot.impostor_pixels > 0 and b.level == far_level;
-            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or card);
+            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card);
         }
 
         r.setMatId(-1);
@@ -1511,7 +1547,7 @@ pub const Props = struct {
                 levelModel(slot, model, 2) orelse levelModel(slot, model, 1) orelse model
             else
                 slot.lod orelse model;
-            r.drawInstanced(if (shadow and r.coarse) shadow_model else model, slot.visible[0..n], info.foliage or glass);
+            r.drawInstanced(if (shadow and r.coarse) shadow_model else model, slot.visible[0..n], info.foliage or slot.leafy or glass);
             r.setMatId(-1);
         }
     }
@@ -1642,8 +1678,20 @@ fn blossomPatches(model: rl.Model) void {
     }
 }
 
-fn tint(model: rl.Model, info: props.Info) void {
+fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     const file = info.file;
+
+    if (shared.terrain.current == .alpine_race and std.mem.indexOf(u8, file, "forest/pine") != null) {
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * 120 / 255);
+            c.g = @intCast(@as(u16, c.g) * 138 / 255);
+            c.b = @intCast(@as(u16, c.b) * 132 / 255);
+        }
+    }
+
+    if (leafy) return;
+
     if (kitAtlas(file)) |atlas| atlasMaterial(model, atlas);
     const leaf: ?rl.Color = if (std.mem.indexOf(u8, file, "Pine") != null)
         .{ .r = 150, .g = 178, .b = 128, .a = 255 }
@@ -1672,7 +1720,7 @@ fn tint(model: rl.Model, info: props.Info) void {
         for (mats) |*m| m.maps[0].color = .{ .r = 222, .g = 188, .b = 146, .a = 255 };
     }
 
-    if (std.mem.indexOf(u8, file, "japan/cherry") != null) {
+    if (std.mem.indexOf(u8, file, "japan/cherry") != null and mats.len <= 2) {
         if (shared.terrain.menu_extras) {
             for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 208, .b = 226, .a = 255 };
 

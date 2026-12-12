@@ -26,6 +26,7 @@ var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const reload = @import("reload.zig");
 const sniper = @import("sniper.zig");
@@ -61,7 +62,7 @@ fn thirdView(v: View) View {
 }
 
 pub fn camera(g: Game, v: View) rl.Camera3D {
-    const riding = driving.driving() or air.flying();
+    const riding = driving.driving() or air.flying() or dronemode.active;
     const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
     const away = v.shoulder_distance;
     const eye = v.eye.add(if (away > 0) v.shoulder else v.up.scale(c.y));
@@ -1303,9 +1304,9 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         const dist = distances[ci];
         const near = dist < chunk_near + c.r;
 
-        const ground = if (near) c.hi else c.lo;
+        const ground = if (near and c.hi.triangleCount > 0) c.hi else c.lo;
 
-        if (ground.triangleCount > 0) {
+        if (ground.triangleCount > 0 and on(4096)) {
             r.setChunkGround(true, c.wet or !dry_skip);
             r.draw(ground, mesh.identity, near);
             r.setChunkGround(false, false);
@@ -1415,6 +1416,7 @@ pub var chunk_things: f32 = 480;
 pub var part_ms: [7]f32 = @splat(0);
 pub var test_models: [6]?rl.Model = @splat(null);
 pub var test_spots: [6]rl.Matrix = undefined;
+pub var test_authored = false;
 pub var skip: u32 = 0;
 
 const race_gun = weapons.indexOf("Nine");
@@ -1548,7 +1550,7 @@ pub fn updateGaits(rig: *soldier.Rig, g: *const Game, dt: f32) void {
 }
 
 fn selfOf(g: *const Game) ?game_mod.Bot {
-    if (g.racing or driving.driving() or air.flying() or g.dead > 0) return null;
+    if (g.racing or driving.driving() or air.flying() or dronemode.active or g.dead > 0) return null;
 
     const a = g.arsenal;
 
@@ -1604,7 +1606,15 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (on(4) and !casting) scenery.draw(r, v.eye, v.forward);
 
     for (test_models, test_spots) |m, at| {
-        if (m) |model| r.drawModel(model, at);
+        if (m) |model| {
+            if (test_authored) {
+                r.fillBoost(gfx.vehicle_fill);
+                r.gunMaps(true);
+                r.drawAuthoredModel(model, at);
+                r.gunMaps(false);
+                r.fillBoost(1);
+            } else r.drawModel(model, at);
+        }
     }
     mark(2);
     if (on(8)) cover.draw(r, v.eye);
@@ -1844,6 +1854,16 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (g.racing and on(64) and !clean_shot and r.phase != .shadow) leanGun(r, models, arts, g, v);
 
+    if (dronemode.active) {
+        if (!clean_shot and on(64)) dronemode.drawBody(r, g, v);
+
+        r.blend(true);
+        fx_state.?.droneParts(r, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
+        r.blend(false);
+
+        return;
+    }
+
     if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1 or third) return;
 
     gfx.vm_hip = 1 - g.ads;
@@ -1877,12 +1897,15 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const spec = held.spec();
         const kind = if (rp != null and a.reloading <= 0 and force_reload == null) reload.Kind.bolt else reload.kind(spec, held_art.mag != null);
 
+        gunart.hold(arts, held.weapon, if (a.slots[a.previous]) |p| p.weapon else null);
         skin = held.rarity;
-        r.setSheen(0.64);
+        r.setSheen(0);
+        r.gunMaps(true);
         optic_see_through = g.ads > 0.5;
         aim_optic = if (g.ads > 0.5) aim_art.optic else null;
         cosmetic_finish = profile.equippedFinish(held.weapon);
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
+        r.gunMaps(false);
         cosmetic_finish = null;
         aim_optic = null;
         optic_see_through = false;

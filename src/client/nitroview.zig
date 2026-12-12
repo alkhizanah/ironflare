@@ -13,7 +13,7 @@ const rush = shared.rush;
 const race = shared.race;
 const Tier = rush.Tier;
 
-pub const Call = enum { knockdown, knocked, wrecked, near, air, roll, spin };
+pub const Call = enum { knockdown, knocked, wrecked, near, air, roll, spin, drift, perfect };
 
 const Note = struct { kind: Call = .near, value: f32 = 0, age: f32 = 9 };
 
@@ -1306,6 +1306,8 @@ fn calls(v: theme.View) void {
             .air => std.fmt.bufPrintSentinel(&buf, "AIR TIME  {d:.1} s", .{n.value}, 0) catch "AIR TIME",
             .roll => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "BARREL ROLL  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "BARREL ROLL") else "BARREL ROLL",
             .spin => "360 SPIN",
+            .drift => std.fmt.bufPrintSentinel(&buf, "DRIFT  {d:.1} s", .{n.value}, 0) catch "DRIFT",
+            .perfect => "PERFECT DRIFT",
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
@@ -1314,6 +1316,8 @@ fn calls(v: theme.View) void {
             .air => hue(.blue, 1),
             .roll => hue(.orange, 1),
             .spin => kit.yellow,
+            .drift => hue(.orange, 1),
+            .perfect => hue(.blue, 1),
         };
         const in = std.math.clamp(n.age / 0.14, 0, 1);
         const out = std.math.clamp((note_life - n.age) / 0.3, 0, 1);

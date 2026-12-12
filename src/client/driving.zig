@@ -13,6 +13,7 @@ const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
 const speedfeel = @import("speedfeel.zig");
+const gfx = @import("gfx.zig");
 const speedfx = @import("speedfx.zig");
 
 const vehicle = shared.vehicle;
@@ -349,7 +350,8 @@ fn raceTick(g: *Game, c: Controls) void {
                 steer = shared.racebot.routeSteer(v, g.race.racers[i].route_distance, 0);
             }
 
-            var input: vehicle.Input = .{ .throttle = push, .steer = steer, .brake = c.jump, .assist = shared.steering.feel(steer_device).assist };
+            const drifts = push < -0.3 and v.speed > vehicle.racephys.drift_entry and (@abs(c.right) > vehicle.racephys.drift_steer or v.drift_dir != 0);
+            var input: vehicle.Input = .{ .throttle = if (drifts) 1 else push, .steer = steer, .brake = c.jump or drifts, .assist = shared.steering.feel(steer_device).assist };
 
             nitro.playerInput(g, &input);
             vehicle.step(v, input, world.pieces, dt);
@@ -701,6 +703,9 @@ const chase_idle: f32 = 0.7;
 const chase_follow: f32 = 4.5;
 const chase_course: f32 = 0.6;
 const chase_lead: f32 = 0.1;
+const drift_look: f32 = 0.13;
+const drift_ease: f32 = 3.5;
+var drift_view: f32 = 0;
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
     if (v.speed < 0) return v.yaw + std.math.pi;
@@ -727,9 +732,13 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     look_idle = if (turned) 0 else look_idle + dt;
 
     const leaning = place == 0 and brawl.fighter(i).leaning();
+    const slip = std.math.atan2(@abs(v.side), @max(@abs(v.speed), 4));
+    const swing = if (v.drift_dir != 0) v.drift_dir * math.clamp01(slip / 0.45) else 0;
+
+    drift_view += (swing - drift_view) * @min(1, dt * drift_ease);
 
     if (place == 0 and look_idle > chase_idle and @abs(v.speed) > 3 and !leaning) {
-        const want = chaseYaw(v);
+        const want = chaseYaw(v) - drift_view * drift_look;
         const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
 
         g.yaw += diff * @min(1, dt * chase_follow);
@@ -761,6 +770,7 @@ pub fn resetRace() void {
     roll_want = 0;
     boost_view = false;
     look_idle = 0;
+    drift_view = 0;
     lean = 0;
     lean_hold = 0;
     speedfeel.reset();
@@ -779,6 +789,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     roll_want = 0;
     boost_view = false;
     look_idle = 0;
+    drift_view = 0;
     last_yaw = v.yaw;
     speedfeel.reset();
 }
@@ -889,6 +900,7 @@ pub fn view(g: Game) ?View {
     const widen: f32 = if (g.racing and place == 0) speedfeel.fov() else 0;
 
     fov_widen = widen * (1 - out);
+    gfx.speed_blur = if (g.racing and place == 0) speedfeel.blur() * (1 - out) else 0;
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
     const chase_fit = if (g.racing and out < 1) fovFit(rest_fov + settle * speedfx.fov_stable, rest_fov + settle * speedfx.fov_calm + widen) else 1;
     const fit = 1 + (chase_fit - 1) * (1 - out);

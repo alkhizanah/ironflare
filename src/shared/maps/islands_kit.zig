@@ -56,6 +56,12 @@ pub const K = enum {
     pallet,
     bollard,
     rope,
+    pipes,
+    ac,
+    wire,
+    tank,
+    awning,
+    crates,
 };
 
 pub const kit = api.Kit(K);
@@ -116,6 +122,12 @@ pub const table = [_]api.Info{
     .{ .file = "islands/pallet.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.660, 0.000, -0.550 }, .max = .{ 0.660, 1.197, 0.550 } },
     .{ .file = "islands/bollard.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.327, 0.000, -0.240 }, .max = .{ 0.327, 0.512, 0.240 } },
     .{ .file = "islands/rope.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.413, 0.000, -0.420 }, .max = .{ 0.413, 0.305, 0.420 } },
+    .{ .file = "islands/pipes.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.160, 0.000, 0.000 }, .max = .{ 1.350, 3.460, 0.317 } },
+    .{ .file = "islands/ac.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.500, 0.000, -0.005 }, .max = .{ 0.500, 2.980, 0.400 } },
+    .{ .file = "islands/wire.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -2.183, 2.520, 0.000 }, .max = .{ 2.183, 3.320, 0.340 } },
+    .{ .file = "islands/tank.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.200, 0.000, -0.720 }, .max = .{ 1.054, 2.600, 0.670 } },
+    .{ .file = "islands/awning.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.780, 1.870, 0.000 }, .max = .{ 0.780, 2.700, 0.962 } },
+    .{ .file = "islands/crates.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.235, 0.000, -0.502 }, .max = .{ 1.373, 0.840, 0.420 } },
 };
 
 pub const buildings = [_]api.Building{

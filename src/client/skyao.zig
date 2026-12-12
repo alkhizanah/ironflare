@@ -7,6 +7,7 @@ const assets = @import("assets.zig");
 const models = @import("models.zig");
 const mips = @import("mips.zig");
 const mesh = @import("mesh.zig");
+const lightbake = @import("lightbake.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -63,6 +64,8 @@ pub fn bake(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatics:
 
     if (n == 0 or models.chunks.len == 0) return;
 
+    if (lightbake.ground(r, strength, ctx, drawStatics)) return;
+
     const extent = models.ground_extent;
     const sh = gfx.shader(vs, fs);
     const rt = rl.LoadRenderTexture(@intCast(n), @intCast(n));
@@ -87,6 +90,8 @@ pub fn bake(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatics:
     const had_static = r.static_shadow;
     const had_vp = r.light_vp;
     const had_texel = r.static_texel;
+    const had_metres = r.static_metres;
+    const had_range = r.static_range;
     const own = gfx.Renderer.depthTarget(depth_res);
     const kept = r.swapStatic(own);
     const had_size = r.static_size;
@@ -100,6 +105,8 @@ pub fn bake(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatics:
         _ = r.swapStatic(kept);
         gfx.Renderer.freeTarget(own);
         r.static_texel = had_texel;
+        r.static_metres = had_metres;
+        r.static_range = had_range;
     }
 
     rl.BeginTextureMode(rt);
@@ -161,7 +168,7 @@ fn accumulate(r: *gfx.Renderer, rt: rl.RenderTexture2D, material: rl.Material, l
     rl.SetShaderValue(sh, locs.weight, &weight, rl.SHADER_UNIFORM_FLOAT);
 
     for (models.chunks) |c| {
-        if (c.hi.triangleCount > 0) rl.DrawMesh(c.hi, material, mesh.identity);
+        rl.DrawMesh(if (c.hi.triangleCount > 0) c.hi else c.lo, material, mesh.identity);
     }
 
     rlgl.rlDrawRenderBatchActive();

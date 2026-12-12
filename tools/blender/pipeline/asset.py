@@ -69,6 +69,7 @@ def import_source():
 
     ob = bpy.context.view_layer.objects.active
     ob.name = "High"
+    lit_unlit(ob)
     textured = any(n.type == "TEX_IMAGE" and n.image and (n.image.packed_file or n.image.has_data or os.path.exists(bpy.path.abspath(n.image.filepath))) for m in ob.data.materials if m and m.use_nodes for n in m.node_tree.nodes)
 
     if not textured and ob.data.uv_layers:
@@ -88,6 +89,28 @@ def import_source():
     REPORT["source_textured"] = textured
 
     return ob, textured
+
+
+def lit_unlit(ob):
+    for m in ob.data.materials:
+        if not m or not m.use_nodes:
+            continue
+
+        nt = m.node_tree
+
+        if any(n.type == "BSDF_PRINCIPLED" for n in nt.nodes):
+            continue
+
+        image = next((n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image), None)
+        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+
+        if image is None or out is None:
+            continue
+
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(image.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        print("UNLIT material", m.name, "relit from", image.image.name, flush=True)
 
 
 def sibling_textures(ob):
@@ -301,7 +324,21 @@ def bake(high, low, textured):
     nimg = bake_image("normal", NRES)
     tex.image = nimg
     sc.cycles.samples = SAMPLES
-    bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT")
+
+    try:
+        bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT")
+    except RuntimeError as e:
+        print("NORMAL bake retry without source normal maps:", e, flush=True)
+
+        for m in high.data.materials:
+            if m and m.use_nodes:
+                for n in list(m.node_tree.nodes):
+                    if n.type == "NORMAL_MAP":
+                        m.node_tree.nodes.remove(n)
+
+        set_active([high, low], low)
+        bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT")
+
     save(nimg, "normal.png")
     stage("bake_normal")
     aimg = bake_image("ao", AORES)

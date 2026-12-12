@@ -1,0 +1,8 @@
+Trees and bushes made from these Sketchfab models (tools/foliage/foliage.py):
+
+* title:	Gravel Rally tree pack (27 trees, 3 seasons)
+* source:	https://sketchfab.com/3d-models/gravel-rally-tree-pack-27-trees-3-seasons-65da19fc1a4449a988f8dbaf2513ae59
+* author:	deni_spa
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
+* used for:	tree (Oak (summer)), tree2 (Hornbeam (summer)), pit (Beech (summer)), shrub (Hedge cypress (summer))

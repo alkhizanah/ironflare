@@ -19,6 +19,8 @@ from vmhandtex import etc
 import vmhandgeo
 import vmhandposes
 
+GLOVE = float(os.environ.get("GLOVE", "0.55"))
+
 
 def save_mask(mask, stem):
     mask.save(str(stem) + ".mask.png", optimize=True)
@@ -40,12 +42,12 @@ def hand_mask():
     u, v = (u + .5) / size, 1 - (v + .5) / size
     mask = np.zeros((size, size, 3), np.uint8)
     for name, (x, y, w, h) in rects.items():
-        if name == "pad":
+        if name in ("pad", "sleeve"):
             continue
-        channel = 0 if name == "sleeve" else 1 if name in ("strap", "tab") else 2
+        channel = 1 if name in ("strap", "tab") else 2
         pad = .003
         inside = (u >= x-pad) & (u <= x+w+pad) & (v >= y-pad) & (v <= y+h+pad)
-        mask[inside, channel] = 255
+        mask[inside, channel] = 255 if channel == 1 else round(255 * GLOVE)
     return Image.fromarray(mask)
 
 

@@ -726,22 +726,6 @@ CARS["car21"] = {
         ("Details", "", "SRC", 1.2),
     ],
     "texfix": [("wheelBL_W_logo__0_baseColor", "box", (0.549, 0.703, 0.830, 0.764))],
-    "car22": {
-        "src": os.path.expanduser(os.environ.get("CAR22_SRC", "~/ai/models/picks/cars/22-carry-pickup-suzuki-game-ready/src/scene.gltf")),
-        "yaw": 0,
-        "length": 3.395,
-        "drop": r"^$",
-        "drop_mats": r"^(lambert2|Material)(\.\d+)?$",
-        "wheels": r"^(tyre|rim)_",
-        "hidden": r"^$",
-        "lamps": r"^lamp_",
-        "rules": [
-            ("^tyre_", "", "RUBBER", 1.0),
-            ("^rim_", "", "WHEEL", 1.0),
-            ("^under_", "", "UNDER", 0.4),
-            ("^shell_", "", "PAINT", 2.0),
-        ],
-    },
     "car23": {
         "src": os.path.expanduser(os.environ.get("CAR23_SRC", "~/ai/models/picks/cars/23-ktm-x-bow-gt4/src/scene.gltf")),
         "yaw": 0,

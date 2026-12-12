@@ -1,0 +1,17 @@
+Terrain photo textures, packed by tools/terrainpack.py (albedo in *_a, normal XY plus ambient occlusion in *_n).
+All sources are CC0 1.0 (public domain, commercial use allowed).
+
+rock_granite: ambientCG Rock030 https://ambientcg.com/view?id=Rock030
+rock_sandstone: Poly Haven cliff_side https://polyhaven.com/a/cliff_side
+rock_limestone: ambientCG Rock023 https://ambientcg.com/view?id=Rock023
+rock_basalt: ambientCG Rock031 https://ambientcg.com/view?id=Rock031
+rock_quarry: ambientCG Rock022 https://ambientcg.com/view?id=Rock022
+rock_mossy: ambientCG Rock051 https://ambientcg.com/view?id=Rock051
+rock_grey: ambientCG Rock032 https://ambientcg.com/view?id=Rock032
+grass: ambientCG Grass004 https://ambientcg.com/view?id=Grass004
+snow: Poly Haven snow_02 https://polyhaven.com/a/snow_02
+gravel: Poly Haven gravel_ground_01 https://polyhaven.com/a/gravel_ground_01
+sand: Poly Haven sand_01 https://polyhaven.com/a/sand_01
+dry_ground: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
+forest_floor: Poly Haven forest_leaves_04 https://polyhaven.com/a/forest_leaves_04
+dirt: Poly Haven dirt_floor https://polyhaven.com/a/dirt_floor

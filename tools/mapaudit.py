@@ -14,11 +14,9 @@ MAPS = [
     ("desert", "Frontier Town", "rural town"),
     ("islands", "Islands", "village + nature"),
     ("alpine", "Alpine", "nature"),
-    ("coast", "Boardwalk", "suburban/coast"),
     ("construction", "Construction", "industrial"),
     ("japan", "Suburb", "suburban"),
     ("forest", "Forest Camp", "nature"),
-    ("racing", "Highway", "open/vehicle"),
     ("lab", "Research Lab", "industrial"),
 ]
 

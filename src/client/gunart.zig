@@ -4,6 +4,7 @@ pub var tick: ?*const fn () void = null;
 pub var optics_loaded = false;
 pub var grenade: [2]?rl.Model = .{ null, null };
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const mesh = @import("mesh.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
@@ -484,6 +485,7 @@ fn load(dir: []const u8, file: []const u8) ?rl.Model {
     if (model.meshCount == 0) return null;
 
     etc.apply(model, path);
+    surface(model, path);
 
     return model;
 }
@@ -499,6 +501,7 @@ fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
     if (model.meshCount == 0) return null;
 
     etc.apply(model, path);
+    surface(model, path);
 
     return model;
 }
@@ -520,6 +523,201 @@ fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
     return lods;
 }
 
+pub fn surface(model: rl.Model, path: [:0]const u8) void {
+    var size: c_int = 0;
+    const raw = rl.LoadFileData(path.ptr, &size);
+
+    if (raw == null) return;
+
+    defer rl.UnloadFileData(raw);
+
+    const bytes = raw[0..@intCast(size)];
+
+    if (bytes.len < 20) return;
+
+    const json_len = std.mem.readInt(u32, bytes[12..16], .little);
+
+    if (20 + json_len > bytes.len) return;
+
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+
+    defer arena.deinit();
+
+    const root = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), bytes[20 .. 20 + json_len], .{}) catch return;
+
+    if (root != .object) return;
+
+    const list = root.object.get("materials") orelse return;
+
+    if (list != .array) return;
+
+    var seen: [2][8]i64 = @splat(@splat(-1));
+
+    for (list.array.items, 0..) |item, i| {
+        if (i + 1 >= @as(usize, @intCast(model.materialCount))) break;
+
+        share(model, item, i + 1, &seen);
+        metalRough(model, i + 1, item, root, bytes, json_len, path);
+
+        var rough: f32 = 1;
+        var metal: f32 = 1;
+
+        if (item == .object) if (item.object.get("pbrMetallicRoughness")) |pbr| if (pbr == .object) {
+            if (pbr.object.get("roughnessFactor")) |v| rough = number(v);
+            if (pbr.object.get("metallicFactor")) |v| metal = number(v);
+        };
+
+        const maps = model.materials[i + 1].maps;
+        const extras = if (item == .object) item.object.get("extras") else null;
+        const measured = if (extras) |e| e == .object and e.object.get("sourceRoughness") != null and e.object.get("sourceMetallic") != null else false;
+
+        if (measured) {
+            rough = number(extras.?.object.get("sourceRoughness").?);
+            metal = number(extras.?.object.get("sourceMetallic").?);
+        } else if (maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id > 0 and maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id != rlgl.rlGetTextureIdDefault()) continue;
+
+        maps[rl.MATERIAL_MAP_ROUGHNESS].value = rough;
+        maps[rl.MATERIAL_MAP_METALNESS].value = metal;
+    }
+}
+
+fn metalRough(model: rl.Model, j: usize, item: std.json.Value, root: std.json.Value, bytes: []const u8, json_len: u32, path: [:0]const u8) void {
+    const index = metalRoughIndex(item);
+    const texture = (if (assets.mobile) packedMetalRough(path, j) else null) orelse (if (index) |x| embeddedImage(root, bytes, json_len, x) else null) orelse return;
+    const maps = model.materials[j].maps;
+
+    for ([_]c_int{ rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_METALNESS }) |slot| {
+        const old = maps[@intCast(slot)].texture;
+
+        if (old.id > 0 and old.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(old);
+
+        maps[@intCast(slot)].texture = std.mem.zeroes(rl.Texture2D);
+    }
+
+    maps[rl.MATERIAL_MAP_ROUGHNESS].texture = texture;
+}
+
+fn metalRoughIndex(item: std.json.Value) ?usize {
+    if (item != .object) return null;
+
+    const pbr = item.object.get("pbrMetallicRoughness") orelse return null;
+
+    if (pbr != .object) return null;
+
+    const ref = pbr.object.get("metallicRoughnessTexture") orelse return null;
+
+    if (ref != .object) return null;
+
+    const index = ref.object.get("index") orelse return null;
+
+    if (index != .integer or index.integer < 0) return null;
+
+    return @intCast(index.integer);
+}
+
+fn packedMetalRough(path: [:0]const u8, j: usize) ?rl.Texture2D {
+    if (!std.mem.endsWith(u8, path, ".glb")) return null;
+
+    var buf: [512]u8 = undefined;
+    const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}r.etc", .{ path[0 .. path.len - 4], j }, 0) catch return null;
+
+    if (!assets.exists(file)) return null;
+
+    return etc.load(file);
+}
+
+fn embeddedImage(root: std.json.Value, bytes: []const u8, json_len: u32, index: usize) ?rl.Texture2D {
+    const textures = root.object.get("textures") orelse return null;
+    const images = root.object.get("images") orelse return null;
+    const views = root.object.get("bufferViews") orelse return null;
+
+    if (textures != .array or images != .array or views != .array or index >= textures.array.items.len) return null;
+
+    const tex = textures.array.items[index];
+
+    if (tex != .object) return null;
+
+    const source = tex.object.get("source") orelse return null;
+
+    if (source != .integer or source.integer < 0 or source.integer >= images.array.items.len) return null;
+
+    const image = images.array.items[@intCast(source.integer)];
+
+    if (image != .object) return null;
+
+    const view_index = image.object.get("bufferView") orelse return null;
+
+    if (view_index != .integer or view_index.integer < 0 or view_index.integer >= views.array.items.len) return null;
+
+    const view = views.array.items[@intCast(view_index.integer)];
+
+    if (view != .object) return null;
+
+    const offset: usize = if (view.object.get("byteOffset")) |v| (if (v == .integer) @intCast(v.integer) else 0) else 0;
+    const length: usize = if (view.object.get("byteLength")) |v| (if (v == .integer) @intCast(v.integer) else 0) else 0;
+    const start = 20 + @as(usize, json_len) + 8 + offset;
+
+    if (length == 0 or start + length > bytes.len) return null;
+
+    const mime = if (image.object.get("mimeType")) |m| (if (m == .string) m.string else "") else "";
+    const kind: [:0]const u8 = if (std.mem.eql(u8, mime, "image/png")) ".png" else ".jpg";
+    const decoded = rl.LoadImageFromMemory(kind.ptr, bytes[start..].ptr, @intCast(length));
+
+    if (decoded.data == null) return null;
+
+    defer rl.UnloadImage(decoded);
+
+    var texture = rl.LoadTextureFromImage(decoded);
+
+    if (texture.id == 0) return null;
+
+    rl.GenTextureMipmaps(&texture);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    return texture;
+}
+
+fn share(model: rl.Model, item: std.json.Value, j: usize, seen: *[2][8]i64) void {
+    if (item != .object) return;
+
+    const pbr = item.object.get("pbrMetallicRoughness");
+    const refs = [2]?std.json.Value{ if (pbr) |p| (if (p == .object) p.object.get("baseColorTexture") else null) else null, item.object.get("normalTexture") };
+
+    for (refs, sharp_maps, 0..) |ref, map, k| {
+        const r = ref orelse continue;
+
+        if (r != .object) continue;
+
+        const index = r.object.get("index") orelse continue;
+
+        if (index != .integer) continue;
+
+        for (seen[k], 0..) |owner, o| {
+            if (owner == index.integer and o < j) {
+                const slot = &model.materials[j].maps[@intCast(map)];
+                const keep = model.materials[o].maps[@intCast(map)].texture;
+
+                if (slot.texture.id != keep.id) {
+                    rl.UnloadTexture(slot.texture);
+                    slot.texture = keep;
+                }
+
+                break;
+            }
+        } else if (j < seen[k].len) {
+            seen[k][j] = index.integer;
+        }
+    }
+}
+
+fn number(v: std.json.Value) f32 {
+    return switch (v) {
+        .float => |f| @floatCast(f),
+        .integer => |n| @floatFromInt(n),
+        else => 1,
+    };
+}
+
 fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.near.glb", .{ dir, file }, 0) catch return null;
@@ -536,12 +734,31 @@ fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Mod
         return null;
     }
 
-    for (1..@intCast(model.materialCount)) |j| model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture = body.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture;
+    for (1..@intCast(model.materialCount)) |j| {
+        for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_OCCLUSION }) |slot| {
+            model.materials[j].maps[@intCast(slot)].texture = body.materials[j].maps[@intCast(slot)].texture;
+        }
+
+        model.materials[j].maps[rl.MATERIAL_MAP_EMISSION] = body.materials[j].maps[rl.MATERIAL_MAP_EMISSION];
+    }
+    surface(model, path);
 
     place(model, fit);
     mesh.smoothModel(model, 38);
 
     return model;
+}
+
+fn authored(model: rl.Model) bool {
+    for (model.materials[0..@intCast(model.materialCount)]) |m| {
+        for ([_]c_int{ rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_OCCLUSION }) |slot| {
+            const id = m.maps[@intCast(slot)].texture.id;
+
+            if (id > 0 and id != rlgl.rlGetTextureIdDefault()) return true;
+        }
+    }
+
+    return false;
 }
 
 fn addBare(art: *Art, dir: []const u8, file: []const u8, fit: ?Fit) void {
@@ -552,7 +769,8 @@ fn addBare(art: *Art, dir: []const u8, file: []const u8, fit: ?Fit) void {
     mesh.smoothModel(body, 38);
 
     const near = if (fit) |f| loadNear(body, dir, file, f) else null;
-    const bare = merge.one(near orelse body, stem);
+    const shown = near orelse body;
+    const bare = if (authored(shown)) shown else merge.one(shown, stem);
 
     art.bare = bare;
 
@@ -751,4 +969,150 @@ fn indexOf(name: []const u8) ?usize {
     }
 
     return null;
+}
+
+const sharp_maps = [_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL };
+const sharp_tags = [_][]const u8{ "", ".normal" };
+
+const Sharp = struct {
+    weapon: usize,
+    texture: [sharp_maps.len]?rl.Texture2D,
+    soft: [sharp_maps.len]rl.Texture2D,
+};
+
+var sharp: [2]?Sharp = .{ null, null };
+var blunt: [weapons.count]bool = @splat(false);
+
+fn stemOf(weapon: usize) ?[]const u8 {
+    for (plans) |plan| {
+        if (indexOf(plan.weapon) == weapon) return plan.file;
+    }
+
+    return null;
+}
+
+fn swapTexture(model: ?rl.Model, slot: c_int, from: rl.Texture2D, to: rl.Texture2D) void {
+    const m = model orelse return;
+
+    for (m.materials[0..@intCast(m.materialCount)]) |*mat| {
+        if (mat.maps[@intCast(slot)].texture.id == from.id) mat.maps[@intCast(slot)].texture = to;
+    }
+}
+
+fn swapArt(art: Art, slot: c_int, from: rl.Texture2D, to: rl.Texture2D) void {
+    swapTexture(art.body, slot, from, to);
+
+    if (art.bare) |bare| {
+        if (art.body == null or bare.materials != art.body.?.materials) swapTexture(bare, slot, from, to);
+    }
+}
+
+fn soleTexture(model: rl.Model, slot: c_int) ?rl.Texture2D {
+    var found: ?rl.Texture2D = null;
+
+    for (model.materials[0..@intCast(model.materialCount)]) |m| {
+        const t = m.maps[@intCast(slot)].texture;
+
+        if (t.id == 0 or t.id == rlgl.rlGetTextureIdDefault()) continue;
+        if (found) |f| if (f.id != t.id) return null;
+
+        found = t;
+    }
+
+    return found;
+}
+
+fn loadSharp(stem: []const u8, tag: []const u8) ?rl.Texture2D {
+    var sub: [128]u8 = undefined;
+    var buf: [512]u8 = undefined;
+
+    if (assets.mobile) {
+        const name = std.fmt.bufPrint(&sub, "guns/{s}.hi{s}.etc", .{ stem, tag }) catch return null;
+        const path = assets.file(&buf, name);
+
+        if (assets.exists(path)) return etc.load(path);
+
+        return null;
+    }
+
+    const name = std.fmt.bufPrint(&sub, "guns/{s}.hi{s}.jpg", .{ stem, tag }) catch return null;
+    const path = assets.file(&buf, name);
+
+    if (!assets.exists(path)) return null;
+
+    var t = rl.LoadTexture(path.ptr);
+
+    if (t.id == 0) return null;
+
+    rl.GenTextureMipmaps(&t);
+    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+
+    return t;
+}
+
+fn release(slot: *?Sharp, arts: *const [weapons.count]Art) void {
+    const s = slot.* orelse return;
+
+    for (sharp_maps, 0..) |map, i| {
+        const t = s.texture[i] orelse continue;
+
+        swapArt(arts[s.weapon], map, t, s.soft[i]);
+        rl.UnloadTexture(t);
+    }
+
+    slot.* = null;
+}
+
+fn sharpen(arts: *const [weapons.count]Art, weapon: usize) ?Sharp {
+    if (blunt[weapon]) return null;
+
+    blunt[weapon] = true;
+
+    const art = arts[weapon];
+    const body = art.body orelse return null;
+    const stem = stemOf(weapon) orelse return null;
+    var out: Sharp = .{ .weapon = weapon, .texture = @splat(null), .soft = undefined };
+    var any = false;
+
+    for (sharp_maps, sharp_tags, 0..) |map, tag, i| {
+        const from = soleTexture(body, map) orelse continue;
+        const texture = loadSharp(stem, tag) orelse continue;
+
+        swapArt(art, map, from, texture);
+        out.soft[i] = from;
+        out.texture[i] = texture;
+        any = true;
+    }
+
+    if (!any) return null;
+
+    blunt[weapon] = false;
+
+    return out;
+}
+
+pub fn hold(arts: *const [weapons.count]Art, active: usize, next: ?usize) void {
+    for (&sharp) |*slot| {
+        const s = slot.* orelse continue;
+
+        if (s.weapon != active and (next == null or s.weapon != next.?)) release(slot, arts);
+    }
+
+    for ([2]?usize{ active, next }) |want| {
+        const w = want orelse continue;
+        var held = false;
+
+        for (sharp) |slot| {
+            if (slot) |s| held = held or s.weapon == w;
+        }
+
+        if (held) continue;
+
+        for (&sharp) |*slot| {
+            if (slot.* == null) {
+                slot.* = sharpen(arts, w) orelse break;
+                break;
+            }
+        }
+    }
 }

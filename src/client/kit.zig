@@ -15,6 +15,7 @@ pub const cream = rgba(245, 245, 246, 255);
 pub const muted = rgba(182, 182, 188, 255);
 pub const faint = rgba(108, 108, 110, 255);
 pub const yellow = rgba(243, 189, 91, 255);
+pub const ally = rgba(74, 146, 255, 255);
 pub const dusk = rgba(14, 14, 16, 255);
 
 pub const Type = theme.Type;

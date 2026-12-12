@@ -23,7 +23,14 @@ def image(doc, blob, index):
         view = doc["bufferViews"][doc["images"][index]["bufferView"]]
         start = view.get("byteOffset", 0)
         data = blob[start : start + view["byteLength"]]
-        images[index] = png.decode(data).astype(np.float32) / 255
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            images[index] = png.decode(data).astype(np.float32) / 255
+        else:
+            import io
+
+            from PIL import Image
+
+            images[index] = np.asarray(Image.open(io.BytesIO(bytes(data))).convert("RGBA"), np.float32) / 255
 
     return images[index]
 

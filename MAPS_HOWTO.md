@@ -19,11 +19,9 @@ The engine side lives in `src/shared/maps/api.zig` (the `Def` struct and helpers
 | Map tag | Polyfork kit slug | Name in menu |
 |---|---|---|
 | `alpine` | `alpine-and-snow-092f66` | Alpine |
-| `coast` | `coast-and-boardwalk-d883fd` | Boardwalk |
 | `construction` | `construction-site-9e40b0` | Construction |
 | `japan` | `japanese-suburban-city-street-baa482` | Suburb |
 | `forest` | `nature-forest-kit-f29d6a` | Forest Camp |
-| `racing` | `racing-cars-kit-660d53` | Highway |
 | `lab` | `research-lab-9b9b5d` | Research Lab |
 | `desert` | `frontier-town-a0085b` | Frontier Town (done) |
 | `islands` | `mediterranean-island-village-4ac936` | Islands (done) |
@@ -31,9 +29,9 @@ The engine side lives in `src/shared/maps/api.zig` (the `Def` struct and helpers
 ## Steps
 
 1. **Download the kit.** `tools/polyfork_fetch.sh <kit-slug> ~/.cache/polyfork/<map>` downloads every GLB, its hero render (`<id>.png`), the kit cover (`cover.jpg`) and `index.tsv` (id and name). Look at the renders and pick what you need. One kit is often not enough for a 300 to 500 m map: you may also pull single models from other kits in the same style (`https://polyfork.dev/cdn/<id>.glb`, ids in the catalog's `catalog.json`).
-2. **Write `tools/blender/maps/<map>.py`.** Copy `tools/blender/maps/racing.py`. Each building entry is `(name, polyfork_id_or_parts, {opts})`, where a part list is `[(id, (x, y, z), yaw), ...]` to glue modules into one building. Each prop entry is `(name, id, {opts})` with `scale`, `k` (rgb tint multiplier), `group` (`tree`, `rock`, `bush`, `ground`, `building`, `road`, `street`, `car`) and `collide` (`none`, `box`, `cylinder`, `trunk`).
+2. **Write `tools/blender/maps/<map>.py`.** Copy `tools/blender/maps/lab.py`. Each building entry is `(name, polyfork_id_or_parts, {opts})`, where a part list is `[(id, (x, y, z), yaw), ...]` to glue modules into one building. Each prop entry is `(name, id, {opts})` with `scale`, `k` (rgb tint multiplier), `group` (`tree`, `rock`, `bush`, `ground`, `building`, `road`, `street`, `car`) and `collide` (`none`, `box`, `cylinder`, `trunk`).
 3. **Export.** `tools/mapkit.sh <map>` runs Blender headless. It writes the GLBs to `src/client/assets/props/<map>/` and generates `src/shared/maps/<map>_kit.zig`, then prints triangle counts. Polyfork vertex colours are kept as they are, so the palette stays coherent with the kit.
-4. **Write `src/shared/maps/<map>.zig`.** Start from `racing.zig`. Set `.ready = true` only when the map passes the quality bar below. In `build`:
+4. **Write `src/shared/maps/<map>.zig`.** Start from `lab.zig`. Set `.ready = true` only when the map passes the quality bar below. In `build`:
    - `api.building(b, k.buildings[i], x, z, yaw)` places a building on the lowest ground under it and adds its collision boxes.
    - `b.put(kit.of(.name), x, z, yaw, scale)` places a prop on the terrain.
    - `b.putAt(kind, pos, yaw, scale)` places a prop at an exact height.

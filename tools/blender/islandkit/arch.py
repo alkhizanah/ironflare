@@ -108,9 +108,10 @@ def fill(o, col):
         return out
 
     reveal = ck.shade(col, 0.86)
-    out.append(ck.Poly([(x0, 0, z0), (x0, depth, z0), (x0, depth, z1), (x0, 0, z1)], reveal))
-    out.append(ck.Poly([(x1, 0, z0), (x1, 0, z1), (x1, depth, z1), (x1, depth, z0)], reveal))
-    out.append(ck.Poly([(x0, 0, z1), (x0, depth, z1), (x1, depth, z1), (x1, 0, z1)], reveal))
+    lip, deep = (ck.shade(col, 0.8), ck.shade(col, 0.56)) if kind == "door" else (ck.shade(col, 0.84), ck.shade(col, 0.64))
+    out.append(ck.Poly([(x0, 0, z0), (x0, depth, z0), (x0, depth, z1), (x0, 0, z1)], reveal, vcol=[lip, deep, deep, lip]))
+    out.append(ck.Poly([(x1, 0, z0), (x1, 0, z1), (x1, depth, z1), (x1, depth, z0)], reveal, vcol=[lip, lip, deep, deep]))
+    out.append(ck.Poly([(x0, 0, z1), (x0, depth, z1), (x1, depth, z1), (x1, 0, z1)], reveal, vcol=[lip, deep, deep, lip]))
 
     if z0 > 0.02:
         out.append(ck.Poly([(x0, 0, z0), (x1, 0, z0), (x1, depth, z0), (x0, depth, z0)], trim))
@@ -132,7 +133,9 @@ def fill(o, col):
             u0, u1 = a + (b - a) * i / n, a + (b - a) * (i + 1) / n
             tone = ck.shade(accent, 1.07 if i % 2 else 0.94)
             gap = 0.014 if ck.LOD == 0 else 0.0
-            out.append(flat(u0, u1 - gap, z0, z1 - f, depth - 0.001, tone))
+            board = flat(u0, u1 - gap, z0, z1 - f, depth - 0.001, tone)
+            board.vcol = [ck.shade(tone, 0.92), ck.shade(tone, 0.92), ck.shade(tone, 0.6), ck.shade(tone, 0.6)]
+            out.append(board)
 
             if gap:
                 out.append(flat(u1 - gap, u1, z0, z1 - f, depth - 0.001, ck.shade(accent, 0.62)))

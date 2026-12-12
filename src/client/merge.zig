@@ -261,13 +261,14 @@ pub fn one(model: rl.Model, stem: []const u8) rl.Model {
     var result = model;
 
     result.meshCount = 1;
-    result.materialCount = 1;
+    result.materialCount = 2;
     result.meshes = @ptrCast(@alignCast(rl.MemAlloc(@sizeOf(rl.Mesh))));
-    result.materials = @ptrCast(@alignCast(rl.MemAlloc(@sizeOf(rl.Material))));
+    result.materials = @ptrCast(@alignCast(rl.MemAlloc(2 * @sizeOf(rl.Material))));
     result.meshMaterial = @ptrCast(@alignCast(rl.MemAlloc(@sizeOf(c_int))));
     result.meshes[0] = merged;
-    result.materials[0] = material;
-    result.meshMaterial[0] = 0;
+    result.materials[0] = rl.LoadMaterialDefault();
+    result.materials[1] = material;
+    result.meshMaterial[0] = 1;
 
     return result;
 }

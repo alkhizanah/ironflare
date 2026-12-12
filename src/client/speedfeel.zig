@@ -82,6 +82,10 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     clock += dt * (1.2 + 3.6 * pace);
 }
 
+pub fn blur() f32 {
+    return std.math.clamp((pace - 0.55) / 0.45, 0, 1);
+}
+
 pub fn fov() f32 {
     return @min(fx.fov_cap, fov_now);
 }

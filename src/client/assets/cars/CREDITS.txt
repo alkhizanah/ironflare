@@ -90,11 +90,6 @@ hidden faces, stacked duplicate faces, lamp cover glass and headlight glow cards
 logo plate blanked, maps baked from the model onto one body atlas and two wheel atlases (tools/blender/vehicles/fleet/car21bake.py,
 car21paint.py). Badges kept.
 This work is based on "hennessey venom f5 roadster" (https://sketchfab.com/3d-models/hennessey-venom-f5-roadster-d8c93b88444f491a8409bff9c52e6f32) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"Carry" (carry) is based on "Carry Pickup | Suzuki | Game ready" by by__Rx (https://sketchfab.com/by__Rx)
-(https://sketchfab.com/3d-models/carry-pickup-suzuki-game-ready-e1654a399b9d448a9a7ce200410ac91d), CC-BY-4.0. Source mesh kept,
-hidden faces and the near-clear lamp cover removed, weathered source textures kept, maps baked from the model onto one body atlas
-and two wheel atlases (tools/blender/vehicles/fleet/car22bake.py, car22paint.py). Windows painted black glass.
-This work is based on "Carry Pickup | Suzuki | Game ready" (https://sketchfab.com/3d-models/carry-pickup-suzuki-game-ready-e1654a399b9d448a9a7ce200410ac91d) by by__Rx (https://sketchfab.com/by__Rx) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
 "GSX-R750" (gsxr) is based on "suzuki gsx-r750" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
 (https://sketchfab.com/3d-models/suzuki-gsx-r750-e8249b65dec044dfaba32926bb90cd7b), CC-BY-4.0. Source mesh kept, motion blur
@@ -155,4 +150,36 @@ roughness/metal/occlusion maps, fork, fender, headlight and bars split to steer 
 (tools/blender/vehicles/fleet/bikes/nightrod/).
 This work is based on "night rod" (https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204) by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
+Drones (drone_heavy, drone_lite, drone_kamikaze) are prepared with tools/blender/vehicles/fleet/dronebake.py: propellers split to
+spin, bodies reduced with meshoptimizer, maps baked onto one atlas with normal and roughness/metal/occlusion maps.
+
+"Heavy drone" (drone_heavy) is based on "FPV-dron_NonStop" by Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev)
+(https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae), CC-BY-4.0.
+This work is based on "FPV-dron_NonStop" (https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae) by Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Racing drone" (drone_lite) is based on "Racing drone (Lite Graphics Version)" by BlueMesh (https://sketchfab.com/BlueMesh)
+(https://sketchfab.com/3d-models/racing-drone-lite-graphics-version-370fa7dd443c409789c9b0a2794a61ac), CC-BY-4.0. Blurred
+propeller discs replaced with modelled two-blade propellers.
+This work is based on "Racing drone (Lite Graphics Version)" (https://sketchfab.com/3d-models/racing-drone-lite-graphics-version-370fa7dd443c409789c9b0a2794a61ac) by BlueMesh (https://sketchfab.com/BlueMesh) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Kamikaze drone" (drone_kamikaze) is based on "FPV kamikaze drone Low-poly" by Kvasovich (https://sketchfab.com/Kvasovich)
+(https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7), CC-BY-4.0. Used as is at
+24,451 triangles with its original textures; the three-blade propellers are split out to spin.
+This work is based on "FPV kamikaze drone Low-poly" (https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7) by Kvasovich (https://sketchfab.com/Kvasovich) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
 Optional car environment candidates (tools/carenv.py --hdri, not shipped): Poly Haven HDRIs studio_small_03, photo_studio_01, pedestrian_overpass, brown_photostudio_02 and parking_garage, CC0 (https://polyhaven.com/hdris).
+
+Strike targets (strike_*) are imported with tools/cars/strike.py from the Sketchfab glTF downloads: original textures kept,
+meshes reduced with meshoptimizer only where over budget, rotating parts split out with their pivot in <part>.txt.
+"Strike truck" (strike_truck) is based on "Ural 4320" by Brout (https://sketchfab.com/davidbroutian), CC-BY-4.0.
+This work is based on "Ural 4320" (https://sketchfab.com/3d-models/ural-4320-f953c51a5dbc4a15949f4dcc0905c4e8) by Brout (https://sketchfab.com/davidbroutian) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike APC" (strike_apc) is based on "BTR-80" by 42manako (https://sketchfab.com/42manako), CC-BY-4.0. Hull numbers painted out.
+This work is based on "BTR-80" (https://sketchfab.com/3d-models/btr-80-044fd9d120d74f2ca68eef451959fcb9) by 42manako (https://sketchfab.com/42manako) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike AA gun" (strike_aa) is based on "Game-ready asset "Antiaircraft gun 25Mm Type 96"" by Daniel_Bakunin (https://sketchfab.com/Daniel_Baku), CC-BY-4.0.
+This work is based on "Game-ready asset "Antiaircraft gun 25Mm Type 96"" (https://sketchfab.com/3d-models/game-ready-asset-antiaircraft-gun-25mm-type-96-ae14b1a65be444f0a01f41844e142529) by Daniel_Bakunin (https://sketchfab.com/Daniel_Baku) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike howitzer" (strike_artillery) is based on "D-30 howitzer" by 42manako (https://sketchfab.com/42manako), CC-BY-4.0.
+This work is based on "D-30 howitzer" (https://sketchfab.com/3d-models/d-30-howitzer-0f37641766054d9c9ff0666158b26426) by 42manako (https://sketchfab.com/42manako) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike fuel tank" (strike_fuel) is based on "Rusty airbase fuel tank" by LuddePudde (https://sketchfab.com/ludde5000), CC-BY-4.0.
+This work is based on "Rusty airbase fuel tank" (https://sketchfab.com/3d-models/rusty-airbase-fuel-tank-5ac257aee23e47e0a0f91a4e07a40692) by LuddePudde (https://sketchfab.com/ludde5000) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike tank" (strike_tank) is based on "General Dynamics M1A2 Abrams Main Battle Tank" by Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial), CC-BY-4.0. Identification chevron painted out.
+This work is based on "General Dynamics M1A2 Abrams Main Battle Tank" (https://sketchfab.com/3d-models/general-dynamics-m1a2-abrams-main-battle-tank-10a16c96ca8b4ebc855915f5d5202046) by Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Strike tank 2" (strike_tank2) is based on "Leopard 2A4 Main Battle Tank" by Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial), CC-BY-4.0. Unit emblems, crosses and stencils painted out.
+This work is based on "Leopard 2A4 Main Battle Tank" (https://sketchfab.com/3d-models/leopard-2a4-main-battle-tank-99122ebcf2154a74ad6556b6f20ccb9c) by Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

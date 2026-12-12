@@ -1,11 +1,12 @@
 const std = @import("std");
 const math = @import("math.zig");
+const team = @import("team.zig");
 
 const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 22;
+pub const version: u8 = 25;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
@@ -23,7 +24,7 @@ pub const max_ground = 64;
 pub const max_air = 32;
 pub const max_parked = 20;
 
-pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, _ };
+pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, drone_input, drone_state, _ };
 
 pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, _ };
 
@@ -579,6 +580,8 @@ pub const Snapshot = struct {
     held: u16 = 0,
     hit_ack: u16 = 0,
     clock: Clock = .{},
+    mode: team.Mode = .ffa,
+    score: [2]u8 = .{ 0, 0 },
     you: u8 = 0,
     count: u8 = 0,
     ents: [max_slots]Ent = undefined,
@@ -592,6 +595,9 @@ pub const Snapshot = struct {
         w.u16v(s.held);
         w.u16v(s.hit_ack);
         s.clock.write(w);
+        w.u8v(@backingInt(s.mode));
+        w.u8v(s.score[0]);
+        w.u8v(s.score[1]);
         w.u8v(s.you);
         w.u8v(s.count);
 
@@ -634,6 +640,8 @@ pub const Snapshot = struct {
         s.held = r.u16v();
         s.hit_ack = r.u16v();
         s.clock = Clock.read(r);
+        s.mode = @fromBackingInt(@intCast(r.u8v()));
+        s.score = .{ r.u8v(), r.u8v() };
         s.you = r.u8v();
         s.count = @min(r.u8v(), max_slots);
 
@@ -667,9 +675,14 @@ pub const bot_fill: u8 = 6;
 pub const offline_bots: u8 = max_slots - 1;
 pub const max_room_bots: u8 = max_slots - 1;
 pub const sniper_only_bit: u8 = 0x80;
+pub const drone_bit: u8 = 0x10;
 
 pub fn roomBots(b: u8) u8 {
-    return @min(b & ~sniper_only_bit, max_room_bots);
+    return @min(b & ~(sniper_only_bit | team.flag_mask | drone_bit), max_room_bots);
+}
+
+pub fn roomMode(b: u8) team.Mode {
+    return team.fromBits(b);
 }
 
 pub fn roomSniperOnly(b: u8) bool {
@@ -913,6 +926,38 @@ test "match length clamps and clock round trips" {
     try std.testing.expectEqual(@as(u8, 15), out.clock.minutes);
     try std.testing.expectEqual(@as(u4, 11), out.clock.round);
     try std.testing.expectEqual(@as(u16, 12000), out.clock.left_ds);
+}
+
+test "snapshots carry the team mode and score" {
+    var s: Snapshot = .{ .time = 3, .mode = .tdm5, .score = .{ 12, 30 }, .count = 1 };
+
+    s.ents[0] = .{ .slot = 7, .kills = 4 };
+
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .snapshot, .code = 1, .token = 1 });
+    s.write(&w);
+
+    var r: Reader = .{ .data = w.bytes() };
+
+    _ = r.header().?;
+
+    const out = Snapshot.read(&r);
+
+    try std.testing.expect(r.ok);
+    try std.testing.expectEqual(team.Mode.tdm5, out.mode);
+    try std.testing.expectEqual(@as(u8, 12), out.score[0]);
+    try std.testing.expectEqual(@as(u8, 30), out.score[1]);
+    try std.testing.expectEqual(@as(u8, 7), out.ents[0].slot);
+}
+
+test "room flags keep the bot count apart from the mode" {
+    const raw = 5 | sniper_only_bit | team.bits(.tdm3);
+
+    try std.testing.expectEqual(@as(u8, 5), roomBots(raw));
+    try std.testing.expect(roomSniperOnly(raw));
+    try std.testing.expectEqual(team.Mode.tdm3, roomMode(raw));
+    try std.testing.expectEqual(team.Mode.ffa, roomMode(5));
 }
 
 test "a packet from an older protocol reads as a version reject" {

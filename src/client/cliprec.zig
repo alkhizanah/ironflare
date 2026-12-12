@@ -36,6 +36,10 @@ var tap_count: usize = 0;
 var holds: [8]Span = undefined;
 var hold_count: usize = 0;
 var trigger: sniper.Trigger = .{};
+var toggles: [8]u32 = undefined;
+var toggle_count: usize = 0;
+var jets: [4]Span = undefined;
+var jet_count: usize = 0;
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
 var base_yaw: f32 = 0;
@@ -94,6 +98,14 @@ fn parsePlan(text: []const u8) void {
                 taps[tap_count] = span(rest);
                 tap_count += 1;
             },
+            'G' => if (toggle_count < toggles.len) {
+                toggles[toggle_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
+                toggle_count += 1;
+            },
+            'J' => if (jet_count < jets.len) {
+                jets[jet_count] = span(rest);
+                jet_count += 1;
+            },
             'S' => if (sway_count < sways.len) {
                 sways[sway_count] = span(rest);
                 sway_count += 1;
@@ -121,6 +133,16 @@ fn inside(list: []const Span, f: u32) ?f32 {
     }
 
     return null;
+}
+
+pub fn aimTap() bool {
+    if (!active or frame < warm) return false;
+
+    for (toggles[0..toggle_count]) |at| {
+        if (frame - warm == at) return true;
+    }
+
+    return false;
 }
 
 pub fn drive(g: *Game, c: *Controls) void {
@@ -164,6 +186,11 @@ pub fn drive(g: *Game, c: *Controls) void {
     }
 
     if (inside(aims[0..aim_count], f) != null) c.aim = true;
+
+    for (jets[0..jet_count]) |s| {
+        if (f == s.from) c.jetpack = true;
+        if (f >= s.from and f <= s.to) c.jet_ascend = true;
+    }
 
     const gun = touch_mod.sniperGun(g, true);
     var holding = false;

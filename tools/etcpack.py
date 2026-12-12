@@ -50,9 +50,16 @@ def pack(path):
     stem = path[:-4]
     written = 0
 
-    for i, mat in enumerate(doc.get("materials", [])):
-        tex = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    normals = os.environ.get("ETC_NORMALS") == "1"
+    jobs = []
 
+    for i, mat in enumerate(doc.get("materials", [])):
+        jobs.append((i, "", mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")))
+
+        if normals:
+            jobs.append((i, "n", mat.get("normalTexture")))
+
+    for i, tag, tex in jobs:
         if tex is None:
             continue
 
@@ -78,7 +85,7 @@ def pack(path):
             data = encode(level, alpha)
             out += struct.pack("<I", len(data)) + data
 
-        open(f"{stem}.m{i + 1}.etc", "wb").write(out)
+        open(f"{stem}.m{i + 1}{tag}.etc", "wb").write(out)
         written += 1
 
     return written

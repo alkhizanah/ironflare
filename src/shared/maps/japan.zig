@@ -128,7 +128,7 @@ fn near(v: f32, lines: []const Line) ?Line {
 fn sidewalk(l: Line) f32 {
     return switch (l.kind) {
         .main => 3,
-        .secondary => 1.6,
+        .secondary => 2.0,
         else => 0,
     };
 }
@@ -142,7 +142,12 @@ fn ground(x: f32, z: f32) api.Rgb {
     const e = @max(@abs(x), @abs(z));
     const n = t.fbm(x * 0.07 + 5, z * 0.07 - 3);
 
-    if (e > edge) return api.shade(mix(.{ 96, 120, 79 }, .{ 120, 135, 95 }, n), l);
+    if (e > edge) {
+        const dry = t.smooth(0.45, 0.7, t.fbm(x * 0.025 + 13, z * 0.025 - 8));
+        const meadow = mix(.{ 92, 114, 76 }, .{ 116, 128, 90 }, n);
+
+        return api.shade(mix(meadow, .{ 138, 134, 98 }, dry * 0.7), l);
+    }
 
     const sx = near(x, &xs);
     const sz = near(z, &zs);
@@ -166,12 +171,43 @@ fn ground(x: f32, z: f32) api.Rgb {
     const i = cell(x, &xs);
     const j = cell(z, &zs);
 
-    return switch (blockUse(i, j)) {
+    const use = blockUse(i, j);
+
+    if (use != .row) {
+        if (fronting(x, z, i, j)) |d| {
+            if (d < 1.3) return forecourt(x, z, d, l);
+        }
+    }
+
+    return switch (use) {
         .park => parkGround(x, z, l),
-        .parking => api.shade(mix(.{ 112, 140, 80 }, .{ 128, 118, 92 }, t.smooth(0.4, 0.6, t.fbm(x * 0.08, z * 0.08))), l),
+        .parking => api.shade(mix(.{ 104, 122, 80 }, .{ 132, 120, 98 }, t.smooth(0.35, 0.6, t.fbm(x * 0.08, z * 0.08))), l),
         .lot => yard(x, z, l, n),
-        .row => yard(x, z, l, n),
+        .row => if (fronting(x, z, i, j)) |d| forecourt(x, z, d, l) else yard(x, z, l, n),
     };
+}
+
+const front_depth: f32 = 4.6;
+
+fn fronting(x: f32, z: f32, i: usize, j: usize) ?f32 {
+    var d: f32 = 1e9;
+
+    if (xs[i].kind != .edge) d = @min(d, x - (xs[i].at + xs[i].hw));
+    if (xs[i + 1].kind != .edge) d = @min(d, xs[i + 1].at - xs[i + 1].hw - x);
+    if (zs[j].kind != .edge) d = @min(d, z - (zs[j].at + zs[j].hw));
+    if (zs[j + 1].kind != .edge) d = @min(d, zs[j + 1].at - zs[j + 1].hw - z);
+
+    return if (d < front_depth) d else null;
+}
+
+fn forecourt(x: f32, z: f32, d: f32, l: f32) api.Rgb {
+    const stain = t.fbm(x * 0.35 + 7, z * 0.35 - 2);
+    const tile = hash(@floor(x / 1.8), @floor(z / 1.8));
+    const worn = mix(.{ 146, 143, 134 }, .{ 128, 126, 119 }, stain * 0.8 + tile * 0.25);
+    const moss = t.smooth(0.62, 0.8, t.fbm(x * 0.5 - 3, z * 0.5 + 9)) * t.smooth(2.6, front_depth, d);
+    const lip = 1 - t.smooth(0.0, 0.45, d);
+
+    return api.shade(mix(mix(worn, .{ 112, 118, 96 }, moss * 0.55), .{ 158, 156, 150 }, lip * 0.5), l);
 }
 
 const park_x0: f32 = -side_at + 4.5;
@@ -258,10 +294,12 @@ fn paver(along: f32, inward: f32, l: f32) api.Rgb {
     // Contrasting curb stones follow the street through the shop entrances.
     const bay = @floor((along + 1.2) / 4.8);
     const c = hash(bay, @floor(inward * 1.6));
-    const stone = mix(.{ 155, 148, 132 }, .{ 185, 170, 146 }, c);
-    const edge_stone = mix(.{ 182, 162, 125 }, .{ 195, 182, 149 }, c);
-    const walked = t.smooth(0.4, 1.1, inward);
-    return api.shade(mix(edge_stone, stone, walked), l);
+    const grime = t.fbm(along * 0.21 + 4, inward * 0.9 - 6);
+    const stone = mix(.{ 170, 156, 134 }, .{ 158, 146, 128 }, c * 0.6 + grime * 0.5);
+    const curb = mix(.{ 176, 174, 166 }, .{ 160, 158, 151 }, c);
+    const walked = t.smooth(0.3, 0.75, inward);
+
+    return api.shade(mix(curb, stone, walked), l);
 }
 
 fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
@@ -279,10 +317,11 @@ fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
 }
 
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
-    const g = t.smooth(0.45, 0.62, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
-    const dirt = mix(.{ 160, 150, 132 }, .{ 146, 136, 118 }, n);
+    const g = t.smooth(0.42, 0.66, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
+    const dirt = mix(.{ 150, 138, 118 }, .{ 128, 118, 100 }, n);
+    const lawn = mix(.{ 98, 118, 78 }, .{ 120, 128, 86 }, t.fbm(x * 0.4 + 1, z * 0.4 - 5));
 
-    return api.shade(mix(dirt, .{ 112, 138, 82 }, g * 0.8), l);
+    return api.shade(mix(dirt, lawn, g * 0.85), l);
 }
 
 fn place(b: *Builder, e: K, x: f32, z: f32, yaw: f32, scale: f32) void {
@@ -459,6 +498,184 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     }
 }
 
+fn roll(x: f32, z: f32, n: f32) f32 {
+    return hash(x * 1.37 + n * 17.1, z * 0.91 - n * 5.3);
+}
+
+fn faceOut(e: K) f32 {
+    var m: f32 = 0;
+
+    for (k.solids[@backingInt(e)]) |q| {
+        if (q[4] < 1) m = @max(m, q[3]);
+    }
+
+    return -2 + m;
+}
+
+fn slab(b: *Builder, s: Side, a0: f32, a1: f32, o0: f32, o1: f32, y0: f32, y1: f32, tone: api.Tone) void {
+    const p = local(s, a0, o0);
+    const q = local(s, a1, o1);
+
+    b.deco(vec(@min(p[0], q[0]), y0, @min(p[1], q[1])), vec(@max(p[0], q[0]), y1, @max(p[1], q[1])), tone);
+}
+
+fn shadeUnder(b: *Builder, x: f32, z: f32, rx: f32, rz: f32) void {
+    b.deco(vec(x - rx, 0.006, z - rz), vec(x + rx, 0.016, z + rz), .blob);
+}
+
+fn stack(b: *Builder, x: f32, z: f32, yaw: f32, n: usize) void {
+    put(b, .crate, x, z, yaw);
+
+    if (n > 1) putY(b, .crate, x, 0.36, z, yaw + 0.3);
+    if (n > 2) put(b, .crate, x + @cos(yaw) * 0.55, z - @sin(yaw) * 0.55, yaw - 0.2);
+
+    shadeUnder(b, x, z, 0.7, 0.7);
+}
+
+fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
+    const c = local(s, mid, 0);
+
+    if (underBridge(c[0], c[1])) return;
+
+    const h = wallHeight(e);
+    const w = width(e);
+    const f = faceOut(e);
+    const l = mid - w / 2;
+    const r = mid + w / 2;
+    const yaw = s.yaw;
+    const r0 = roll(c[0], c[1], 1);
+    const r1 = roll(c[0], c[1], 2);
+    const r2 = roll(c[0], c[1], 3);
+
+    if (h >= 3) {
+        const pipe = if (r0 < 0.5) l + 0.2 else r - 0.2;
+        const meter = if (r0 < 0.5) l + 0.75 else r - 0.75;
+
+        slab(b, s, pipe - 0.055, pipe + 0.055, f, f + 0.12, 0, h - 0.05, .f_pipe);
+        slab(b, s, l + 0.1, r - 0.1, f, f + 0.035, 2.98, 3.02, .char);
+        slab(b, s, meter - 0.02, meter + 0.02, f, f + 0.035, 1.5, 2.98, .char);
+
+        const mp = local(s, meter, f + 0.2);
+
+        put(b, .meter, mp[0], mp[1], yaw);
+
+        if (r1 < 0.6) {
+            const ax = if (r0 < 0.5) r - 1.0 else l + 1.0;
+            const ap = local(s, ax, f + 0.35);
+
+            putY(b, .ac, ap[0], 3.4, ap[1], yaw);
+        }
+    }
+
+    if (e == .barhut) return;
+
+    const near_l = local(s, l + 0.7, 0.75);
+    const near_r = local(s, r - 0.8, 0.6);
+
+    if (r2 < 0.4) {
+        stack(b, near_l[0], near_l[1], yaw + r1, if (r1 < 0.5) 3 else 2);
+    } else if (r2 < 0.6) {
+        put(b, .bikerack, near_r[0], near_r[1], yaw + hp);
+        shadeUnder(b, near_r[0], near_r[1], 1.0, 1.0);
+    } else if (r2 < 0.75) {
+        put(b, .board, near_r[0], near_r[1], yaw);
+    } else if (home(e)) {
+        const vp = local(s, r - 0.9, 0.55);
+        const pp = local(s, l + 0.8, 0.5);
+
+        if (r1 < 0.55) {
+            put(b, .vending, vp[0], vp[1], yaw);
+            shadeUnder(b, vp[0], vp[1], 0.95, 0.95);
+        }
+
+        put(b, .potted, pp[0], pp[1], r0 * 6);
+        shadeUnder(b, pp[0], pp[1], 0.9, 0.9);
+    }
+
+    if (shopfront(e) and r1 < 0.5) {
+        const np = local(s, l + 1.4, f + 0.05);
+
+        putY(b, .noren, np[0], 1.55, np[1], yaw);
+    }
+
+    if (home(e) and r0 > 0.5) {
+        const pp = local(s, r - 0.5, 0.45);
+
+        put(b, .potted, pp[0], pp[1], r2 * 6);
+    }
+
+    if ((e == .shop2 or e == .konbini or e == .shop3 or e == .corner) and r0 > 0.45) {
+        const kp = local(s, r - 0.6, 0.15);
+
+        putY(b, .kanji, kp[0], 3.2, kp[1], yaw + hp);
+    }
+
+    const rh = roofHeight(e);
+
+    if (rh > 0) {
+        const ant = wd.rotPoint(c[0], c[1], yaw, -w / 2 + 1.0 + r1 * (w - 2), -0.6 - 2);
+        const ax = ant[0];
+        const az = ant[1];
+
+        if (r2 > 0.35) {
+            b.deco(vec(ax - 0.3, rh, az - 0.3), vec(ax + 0.3, rh + 0.12, az + 0.3), .f_grey_dark);
+            b.deco(vec(ax - 0.04, rh, az - 0.04), vec(ax + 0.04, rh + 3.2, az + 0.04), .f_metal);
+            b.deco(vec(ax - 0.07, rh + 3.2, az - 0.07), vec(ax + 0.07, rh + 3.5, az + 0.07), .f_grey);
+        } else {
+            b.deco(vec(ax - 0.7, rh, az - 0.7), vec(ax + 0.7, rh + 0.25, az + 0.7), .f_grey_dark);
+            b.deco(vec(ax - 0.55, rh + 0.25, az - 0.55), vec(ax + 0.55, rh + 1.6, az + 0.55), .tank);
+        }
+    }
+}
+
+fn home(e: K) bool {
+    return e == .apartment or e == .tower or e == .parlour;
+}
+
+fn shopfront(e: K) bool {
+    return e == .shop2 or e == .shop3 or e == .wide;
+}
+
+fn edgeLines(b: *Builder, l: Line, along_z: bool) void {
+    const inset = if (l.kind == .alley) l.hw - 0.45 else l.hw - sidewalk(l) - 0.3;
+    const cross = if (along_z) &zs else &xs;
+    var a: f32 = -edge;
+
+    for (cross) |o| {
+        if (o.hw == 0 and o.at > -edge) {
+            edgeRun(b, l, along_z, inset, a, o.at);
+            continue;
+        }
+
+        if (o.hw == 0) continue;
+
+        const stop = o.at - o.hw - 1.0;
+
+        edgeRun(b, l, along_z, inset, a, stop);
+
+        if (rank(o.kind) > rank(l.kind)) {
+            bar(b, l, along_z, stop - 0.5, 0, inset);
+            bar(b, l, along_z, o.at + o.hw + 1.0, -inset, 0);
+        }
+
+        a = o.at + o.hw + 1.0;
+    }
+}
+
+fn edgeRun(b: *Builder, l: Line, along_z: bool, inset: f32, a0: f32, a1: f32) void {
+    if (a1 - a0 < 1) return;
+
+    for ([_]f32{ -1, 1 }) |sd| {
+        const c = l.at + sd * inset;
+
+        if (along_z) paint(b, c - 0.075, a0, c + 0.075, a1, .marking) else paint(b, a0, c - 0.075, a1, c + 0.075, .marking);
+    }
+}
+
+fn bar(b: *Builder, l: Line, along_z: bool, a: f32, o0: f32, o1: f32) void {
+    if (along_z) paint(b, l.at + o0, a, l.at + o1, a + 0.45, .marking) else paint(b, a, l.at + o0, a + 0.45, l.at + o1, .marking);
+}
+
 fn roofHeight(e: K) f32 {
     return switch (e) {
         .parlour => 8.85,
@@ -546,6 +763,26 @@ fn backWindows(b: *Builder, s: Side, e: K, along: f32) void {
     }
 }
 
+const Later = struct { s: Side, e: K, along: f32 };
+
+var pending: [640]Later = undefined;
+var pending_n: usize = 0;
+
+fn later(s: Side, e: K, along: f32) void {
+    if (pending_n == pending.len) return;
+
+    pending[pending_n] = .{ .s = s, .e = e, .along = along };
+    pending_n += 1;
+}
+
+fn flush(b: *Builder) void {
+    for (pending[0..pending_n]) |q| {
+        if (q.e == .roof) gapExtra(b, q.s, q.along) else dress(b, q.s, q.e, q.along);
+    }
+
+    pending_n = 0;
+}
+
 fn gapDress(b: *Builder, s: Side, along: f32) void {
     for ([_]f32{ -1, 1 }) |sd| {
         const p = local(s, along + sd * 2.15, -1.5);
@@ -562,6 +799,27 @@ fn gapDress(b: *Builder, s: Side, along: f32) void {
     const q = local(s, along, -3.2);
 
     if (!thin(q[0], q[1])) put(b, .potted, q[0], q[1], 0);
+
+    later(s, .roof, along);
+}
+
+fn gapExtra(b: *Builder, s: Side, along: f32) void {
+    const c = local(s, along, -1.5);
+
+    if (underBridge(c[0], c[1])) return;
+
+    slab(b, s, along - 2.2, along + 2.2, -4.2, 0.3, 0, 0.012, .blob);
+
+    const wb = local(s, along - 1.55, -2.6);
+    const cr = local(s, along + 1.5, -3.6);
+
+    put(b, .wheelie, wb[0], wb[1], s.yaw + hp);
+    stack(b, cr[0], cr[1], s.yaw, 2);
+
+    for ([_]f32{ -1, 1 }) |sd| slab(b, s, along + sd * 2.2 - 0.05, along + sd * 2.2 + 0.05, -3.5, -3.4, 0.2, 5.4, .f_pipe);
+
+    slab(b, s, along - 2.25, along + 2.25, -0.6, -0.58, 4.4, 4.43, .char);
+    slab(b, s, along - 2.25, along + 2.25, -2.1, -2.08, 4.8, 4.83, .char);
 }
 
 fn lineSide(b: *Builder, s: Side, gap: bool) void {
@@ -587,6 +845,7 @@ fn lineSide(b: *Builder, s: Side, gap: bool) void {
         place(b, e, c[0], c[1], s.yaw, 1);
         rooftop(b, e, c[0], c[1], s.yaw);
         frontage(b, s, e, a + w / 2);
+        later(s, e, a + w / 2);
         a += w;
     }
 
@@ -718,6 +977,8 @@ fn scatterPlot(b: *Builder, p: Plot, kinds: []const K, want: usize, pad: f32) vo
     var tries: usize = 0;
     const anchor = spot(b, p, 0.9);
 
+    shadeUnder(b, anchor[0], anchor[1], 2.2, 2.2);
+
     while (i < want and tries < want * 16) : (tries += 1) {
         const q = [2]f32{
             std.math.clamp(anchor[0] + jitter(b, 2.4), p.x0 + 0.7, p.x1 - 0.7),
@@ -843,9 +1104,9 @@ fn paths(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
 
-    b.deco(vec(cx - 1.2, 0.004, z0), vec(cx + 1.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - 1.2), vec(cx - 1.2, 0.03, cz + 1.2), .concrete);
-    b.deco(vec(cx + 1.2, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .concrete);
+    b.deco(vec(cx - 1.2, 0.004, z0), vec(cx + 1.2, 0.03, z1), .f_floor);
+    b.deco(vec(x0, 0.004, cz - 1.2), vec(cx - 1.2, 0.03, cz + 1.2), .f_floor);
+    b.deco(vec(cx + 1.2, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .f_floor);
 }
 
 fn edges(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32) void {
@@ -928,6 +1189,24 @@ fn nightMarket(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
 
     lanternString(b, cx - 5.8, cx + 5.8, cz - 3.4);
     lanternString(b, cx - 5.8, cx + 5.8, cz + 3.6);
+    lanternString(b, cx - 5.8, cx + 5.8, cz + 0.1);
+    b.deco(vec(cx - 6.4, 0.006, cz - 6.0), vec(cx + 6.4, 0.02, cz + 6.0), .blob_soft);
+
+    for ([_][3]f32{ .{ -8.6, -7.0, 0.3 }, .{ 7.8, -6.8, 1.2 }, .{ 8.2, 7.6, 2.0 }, .{ -7.4, 8.8, 0.7 }, .{ 0.4, -9.8, 1.6 } }) |q| {
+        stack(b, cx + q[0], cz + q[1], q[2], 3);
+        put(b, .drum, cx + q[0] + 0.9, cz + q[1] + 0.4, 0);
+    }
+
+    for ([_][3]f32{ .{ -5.4, -2.0, 0 }, .{ 5.6, 2.2, pi }, .{ -1.0, 6.4, hp }, .{ 1.2, -6.2, -hp } }) |q| {
+        put(b, .board, cx + q[0], cz + q[1], q[2]);
+        put(b, .potted, cx + q[0] + 0.7, cz + q[1] + 0.5, 0);
+    }
+
+    putY(b, .awning, cx + 3.2, 2.3, cz + 7.2, pi);
+    putY(b, .awning, cx - 4.8, 2.3, cz - 6.6, 0);
+    put(b, .cone, cx - 6.2, cz + 0.4, 0);
+    put(b, .cone, cx - 6.0, cz + 1.1, 0);
+    put(b, .bikerack, x0 + 2.2, cz + 5.0, hp);
 
     put(b, .ramen, cx + 3.2, cz + 8.4, pi);
     put(b, .ramen, cx - 4.8, cz - 8.6, 0);
@@ -961,9 +1240,9 @@ fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, theme: Theme) void 
         if (q != first and q != second) break q;
     } else 0;
 
-    b.deco(vec(cx - lane + 0.2, 0.004, z0), vec(cx + lane - 0.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(cx - lane + 0.2, 0.03, cz + lane - 0.2), .concrete);
-    b.deco(vec(cx + lane - 0.2, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .concrete);
+    b.deco(vec(cx - lane + 0.2, 0.004, z0), vec(cx + lane - 0.2, 0.03, z1), .f_floor);
+    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(cx - lane + 0.2, 0.03, cz + lane - 0.2), .f_floor);
+    b.deco(vec(cx + lane - 0.2, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .f_floor);
 
     for ([_]usize{ first, second }, [_]Fill{ theme.a, theme.b }, 0..) |qi, f, order| {
         const q = quads[qi];
@@ -1062,6 +1341,10 @@ fn streets(b: *Builder) void {
         lamps(b, l.at + l.hw - 0.5, -edge + 8, l.at + l.hw - 0.5, edge - 8, true);
 
         if (l.kind != .alley) dashes(b, l.at, true);
+
+        kerbs(b, l, true);
+
+        if (l.kind == .secondary) edgeLines(b, l, true);
     }
 
     for (zs) |l| {
@@ -1071,6 +1354,10 @@ fn streets(b: *Builder) void {
         lamps(b, -edge + 8, l.at - l.hw + 0.5, edge - 8, l.at - l.hw + 0.5, false);
 
         if (l.kind == .secondary) dashes(b, l.at, false);
+
+        if (l.kind != .alley) kerbs(b, l, false);
+
+        if (l.kind == .alley) edgeLines(b, l, false);
     }
 
     avenueLines(b);
@@ -1100,9 +1387,13 @@ fn streets(b: *Builder) void {
 
     for (xs) |lx| {
         for (zs) |lz| {
-            if (lx.kind != .alley and lz.kind != .alley) continue;
-
             if (lx.kind == .edge or lz.kind == .edge) continue;
+
+            if (lx.kind != .alley and lz.kind != .alley) {
+                put(b, .mirror, lx.at - lx.hw - 0.4, lz.at - lz.hw - 0.4, pi * 0.25);
+
+                continue;
+            }
 
             put(b, .mirror, lx.at + lx.hw + 0.4, lz.at + lz.hw + 0.4, -pi * 0.75);
         }
@@ -1156,6 +1447,42 @@ fn poles(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool) void {
         }
 
         put(b, .pole, x, z, if (along_z) 0 else hp);
+
+        if (near(if (along_z) x else z, if (along_z) &xs else &zs)) |l| {
+            const far = 2 * l.hw - 0.8;
+
+            for ([_]f32{ 6.15, 6.55 }) |y| {
+                if (along_z) b.deco(vec(x, y, z - 0.01), vec(x + far, y + 0.02, z + 0.01), .char) else b.deco(vec(x - 0.01, y, z - far), vec(x + 0.01, y + 0.02, z), .char);
+            }
+        }
+    }
+}
+
+fn kerbs(b: *Builder, l: Line, along_z: bool) void {
+    const curb = l.hw - sidewalk(l);
+    var a: f32 = -edge + 5;
+    var n: f32 = 0;
+
+    while (a < edge - 5) : (a += 9) {
+        n += 1;
+
+        if (near(a, if (along_z) &zs else &xs)) |o| {
+            if (o.hw > 0) continue;
+        }
+
+        for ([_]f32{ -1, 1 }) |sd| {
+            if (@mod(n, 2) == 0) continue;
+
+            const c = l.at + sd * (curb - 0.32);
+
+            if (along_z) b.deco(vec(c - 0.2, 0.004, a - 0.3), vec(c + 0.2, 0.022, a + 0.3), .char) else b.deco(vec(a - 0.3, 0.004, c - 0.2), vec(a + 0.3, 0.022, c + 0.2), .char);
+        }
+
+        if (@mod(n, 3) == 0) {
+            const c = l.at + (if (l.kind == .main) @as(f32, 3.2) else @as(f32, 1.2));
+
+            if (along_z) b.deco(vec(c - 0.36, 0.004, a + 2 - 0.36), vec(c + 0.36, 0.02, a + 2 + 0.36), .f_grey_dark) else b.deco(vec(a + 2 - 0.36, 0.004, c - 0.36), vec(a + 2 + 0.36, 0.02, c + 0.36), .f_grey_dark);
+        }
     }
 }
 
@@ -1207,16 +1534,11 @@ fn footbridge(b: *Builder, x: f32) void {
             const sb = sa - run / @as(f32, @floatFromInt(n));
             const y = deck * (f + 1 / @as(f32, @floatFromInt(n)));
 
-            b.deco(vec(sb, y - 0.12, za + 0.1), vec(sa, y, zb - 0.1), .concrete);
-            b.deco(vec(sb, y - 0.6, za), vec(sa, y - 0.1, za + 0.12), .f_grey_dark);
-            b.deco(vec(sb, y - 0.6, zb - 0.12), vec(sa, y - 0.1, zb), .f_grey_dark);
-            b.deco(vec(sb, y + 0.95, za), vec(sa, y + 1.05, za + 0.06), .f_metal);
-            b.deco(vec(sb, y + 0.95, zb - 0.06), vec(sa, y + 1.05, zb), .f_metal);
+            const foot = @max(y - 0.75, 0);
 
-            if (i % 4 == 0) {
-                b.deco(vec(sa - 0.06, y, za), vec(sa, y + 1.0, za + 0.06), .f_metal);
-                b.deco(vec(sa - 0.06, y, zb - 0.06), vec(sa, y + 1.0, zb), .f_metal);
-            }
+            b.deco(vec(sb, foot, za + 0.12), vec(sa, y, zb - 0.12), .concrete);
+            b.deco(vec(sb - 0.02, foot, za), vec(sa, y + 1.05, za + 0.12), .f_metal);
+            b.deco(vec(sb - 0.02, foot, zb - 0.12), vec(sa, y + 1.05, zb), .f_metal);
         }
 
         b.mass(vec(xb - 0.5, 0, za), vec(xb, 0.2, zb), .concrete);
@@ -1332,6 +1654,7 @@ test "jetpacks can land on the perimeter towers" {
 }
 
 fn build(b: *Builder) void {
+    pending_n = 0;
     streets(b);
     avenue(b);
 
@@ -1361,4 +1684,5 @@ fn build(b: *Builder) void {
     }
 
     perimeter(b);
+    flush(b);
 }

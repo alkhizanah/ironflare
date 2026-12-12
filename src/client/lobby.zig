@@ -14,6 +14,10 @@ const backdrop = @import("backdrop.zig");
 const diorama = @import("diorama.zig");
 const menustage = @import("menustage.zig");
 const homeview = @import("homeview.zig");
+const dronesetup = @import("dronesetup.zig");
+const matchsetup = @import("matchsetup.zig");
+const dronemode = @import("dronemode.zig");
+const dronemissions = @import("dronemissions.zig");
 const storeview = @import("storeview.zig");
 const leaderboard_data = @import("leaderboard.zig");
 const menu_mod = @import("menu.zig");
@@ -39,7 +43,7 @@ const Map = shared.terrain.Map;
 const net_shared = shared.net;
 const View = theme.View;
 
-const Screen = enum { home, race_setup, name, online, length, join, connecting, code, profile, leaderboard, loadout, store };
+const Screen = enum { home, race_setup, name, online, mode, length, join, connecting, code, profile, leaderboard, loadout, store };
 
 const Option = struct {
     name: [:0]const u8,
@@ -55,6 +59,12 @@ const Art = union(enum) {
 const online_options = [_]Option{
     .{ .name = "Create room", .note = "Pick a map, share the code", .art = .{ .icon = .flag } },
     .{ .name = "Join room", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
+};
+
+const mode_options = [_]Option{
+    .{ .name = "Free for all", .note = "Every soldier alone", .art = .{ .icon = .crosshair } },
+    .{ .name = "Team 3v3", .note = "First team to 20 kills", .art = .{ .digits = "3v3" } },
+    .{ .name = "Team 5v5", .note = "First team to 30 kills", .art = .{ .digits = "5v5" } },
 };
 
 const length_options = [_]Option{
@@ -388,7 +398,7 @@ fn pageHeadTint(v: View, title: [:0]const u8, sub: [:0]const u8, tint: rl.Color)
     return click;
 }
 
-const OnlineMode = enum { combat, race };
+const OnlineMode = enum { combat, race, drone };
 
 fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
     const c = frame.chrome();
@@ -397,12 +407,20 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
     const w = 156 * s;
     const gap = 12 * s;
     const h = 54 * s;
-    const x = c.card.x + c.card.width - 30 * s - (2 * w + gap);
+    const x = c.card.x + c.card.width - 30 * s - (3 * w + 2 * gap);
     var chosen: ?OnlineMode = null;
 
     for (std.enums.values(OnlineMode), 0..) |option, i| {
-        const label: [:0]const u8 = if (option == .combat) "Combat" else "Race";
-        const icon: theme.Icon = if (option == .combat) .crosshair else .car;
+        const label: [:0]const u8 = switch (option) {
+            .combat => "Combat",
+            .race => "Race",
+            .drone => "Drones",
+        };
+        const icon: theme.Icon = switch (option) {
+            .combat => .crosshair,
+            .race => .car,
+            .drone => .drone,
+        };
         const r: rl.Rectangle = .{ .x = x + @as(f32, @floatFromInt(i)) * (w + gap), .y = c.middle() - h / 2, .width = w, .height = h };
 
         if (theme.press(theme.tag("onlinemode", i), r)) chosen = option;
@@ -478,7 +496,7 @@ const Row = struct {
 fn notesWidth(g: Grid) f32 {
     var most: f32 = 0;
 
-    inline for (.{ online_options, length_options }) |set| {
+    inline for (.{ online_options, length_options, mode_options }) |set| {
         for (set) |o| most = @max(most, frame.width(theme.body, o.note, note_cap * g.s));
     }
 
@@ -539,7 +557,7 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
 
 const SetupResult = enum { none, back, start };
 
-var race_map: Map = .racing;
+var race_map: Map = .forest_race;
 var setup_online = false;
 
 const Class = @FieldType(shared.vehicle.Spec, "class");
@@ -864,7 +882,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         }
     }
 
-    const route: [:0]const u8 = if (race_map == .racing) "Highway development route" else if (shared.maps.get(race_map)) |d| d.name else "";
+    const route: [:0]const u8 = if (shared.maps.get(race_map)) |d| d.name else "";
     const l = setupLayout(v);
     const s = l.s;
     const head = theme.reveal(0);
@@ -1647,7 +1665,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     }
 
     if (std.c.getenv("DF_LOADSHOT") != null) {
-        shared.terrain.current = std.meta.stringToEnum(Map, std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "coast", 0)) orelse .coast;
+        shared.terrain.current = std.meta.stringToEnum(Map, std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "desert", 0)) orelse .desert;
 
         while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
     }
@@ -1678,6 +1696,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var online_sel: usize = 0;
     var online_mode: OnlineMode = .combat;
     var mode_focused = false;
+    var mode_sel: usize = if (std.c.getenv("DF_TDM")) |v| (if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) 2 else 1) else 0;
     var length_sel: usize = 0;
     var length_row: u8 = 0;
     var sniper_sel = std.c.getenv("DF_SNIPER") != null;
@@ -1692,6 +1711,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var menu: menu_mod.Menu = .{ .show_update = true };
     var maps_first = false;
     var races_first = false;
+    var drones_first = false;
+    var drone_online = false;
     var name_return: Screen = .online;
 
     menu.touch_enabled = theme.view().touch;
@@ -1707,6 +1728,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         test_gun = screen == .loadout;
         maps_first = std.mem.eql(u8, want, "maps");
         races_first = std.mem.eql(u8, want, "racemaps");
+        drones_first = std.mem.eql(u8, want, "drones");
         entry.load();
 
         if (std.mem.startsWith(u8, want, "settings")) {
@@ -1714,7 +1736,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             menu.show();
         }
 
-        if (screen == .code) net.map = @backingInt(Map.coast);
+        if (screen == .code) net.map = @backingInt(Map.desert);
 
         if (std.c.getenv("DF_NETSTATE")) |state| net.status = std.meta.stringToEnum(@TypeOf(net.status), std.mem.sliceTo(state, 0)) orelse .idle;
 
@@ -1757,6 +1779,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var next = screen;
         var pick = maps_first;
         var pick_race = races_first;
+        var pick_drone = drones_first;
 
         maps_first = false;
 
@@ -1791,7 +1814,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         menustage.control(dt, staged and !busy, stageNudge());
         const paged = switch (screen) {
-            .race_setup, .online, .length, .name, .join, .connecting, .code, .leaderboard => true,
+            .race_setup, .online, .mode, .length, .name, .join, .connecting, .code, .leaderboard => true,
             .home, .profile, .loadout, .store => false,
         };
 
@@ -1821,13 +1844,13 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                     switch (c) {
                         .offline => pick = true,
+                        .drone => pick_drone = true,
                         .racing, .garage => {
                             setup_online = false;
                             net.race_want = false;
                             if (c == .racing and mapselect.has(.racing)) {
                                 pick_race = true;
                             } else {
-                                if (race_map == .racing and mapselect.has(.racing)) race_map = .forest_race;
                                 race_focus = 0;
                                 next = .race_setup;
                             }
@@ -1908,7 +1931,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dy != 0) mode_focused = racing_available and in.dy < 0;
 
                 if (mode_focused and in.dx != 0) {
-                    const chosen: OnlineMode = if (in.dx > 0) .race else .combat;
+                    const chosen: OnlineMode = @fromBackingInt(@intCast(@mod(@as(i32, @backingInt(online_mode)) + in.dx, 3)));
                     if (chosen != online_mode) audio.ui(.toast);
                     online_mode = chosen;
                 } else if (in.dx != 0) {
@@ -1958,14 +1981,40 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         typed = 0;
                         focus = 0;
                     } else if (racing_available and online_mode == .race) {
+                        net.drone_want = false;
                         setup_online = true;
                         pick_race = true;
+                    } else if (racing_available and online_mode == .drone) {
+                        setup_online = false;
+                        net.race_want = false;
+                        drone_online = true;
+                        pick_drone = true;
                     } else {
                         setup_online = false;
                         net.race_want = false;
-                        next = .length;
-                        length_row = 0;
+                        net.drone_want = false;
+                        next = .mode;
                     }
+                }
+            },
+            .mode => {
+                if (in.dx != 0) mode_sel = @intCast(@mod(@as(i32, @intCast(mode_sel)) + in.dx, @as(i32, mode_options.len)));
+
+                const back = pageHead(v, "MATCH MODE", "How the room plays");
+                const row = cardRow(v, mode_options.len, 0);
+                var shown = mode_sel;
+                const click = cards(&mode_options, &shown, row);
+
+                mode_sel = shown;
+                pageHints(v);
+
+                if (in.back or back) {
+                    next = .online;
+                } else if (click or in.ok) {
+                    audio.ui(.toast);
+                    net.mode_want = @fromBackingInt(@intCast(mode_sel));
+                    next = .length;
+                    length_row = 0;
                 }
             },
             .length => {
@@ -2019,7 +2068,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 pageHints(v);
 
                 if (in.back or back) {
-                    next = .online;
+                    next = .mode;
                 } else if (click or (in.ok and length_row != 2)) {
                     audio.ui(.toast);
                     net.length = net_shared.round_lengths[length_sel];
@@ -2272,21 +2321,57 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             continue;
         }
 
+        if (pick_drone) {
+            menustage.visible = false;
+            menustage.scenic = false;
+            drones_first = false;
+
+            const online_pick = drone_online;
+
+            drone_online = false;
+
+            if (dronesetup.run(online_pick)) |m| {
+                if (!online_pick) return m;
+
+                net.drone_want = true;
+                net.drone_mode = dronemode.pending orelse .deathmatch;
+                net.drone_pick = @intCast(dronemissions.picked % dronemissions.per_map);
+                dronemode.pending = null;
+                net.bots = settings.room_bots;
+                net.create(@backingInt(m));
+                joining = false;
+                screen = .connecting;
+            }
+
+            rl.EnableCursor();
+
+            if (rl.WindowShouldClose()) return null;
+
+            continue;
+        }
+
         if (pick) {
             menustage.visible = false;
             menustage.scenic = false;
 
-            const local = screen != .online and screen != .length;
-            const chosen = mapselect.pick(.combat, null, if (local) &diff_sel else null) orelse {
+            if (screen != .online and screen != .length and screen != .mode) {
+                const local = matchsetup.run(&diff_sel, &mode_sel) orelse {
+                    if (rl.WindowShouldClose()) return null;
+
+                    continue;
+                };
+
+                game_mod.difficulty = @fromBackingInt(@intCast(diff_sel));
+                game_mod.team_mode = @fromBackingInt(@intCast(mode_sel));
+
+                return local;
+            }
+
+            const chosen = mapselect.pick(.combat, null, null) orelse {
                 if (rl.WindowShouldClose()) return null;
 
                 continue;
             };
-
-            if (local) {
-                game_mod.difficulty = @fromBackingInt(@intCast(diff_sel));
-                return chosen;
-            }
 
             net.bots = settings.room_bots;
             net.create(@backingInt(chosen));
@@ -2340,7 +2425,15 @@ fn auto(spec: []const u8) ?Map {
 
         if (it.next()) |mins| net.length = net_shared.matchMinutes(std.fmt.parseInt(u8, mins, 10) catch net_shared.default_minutes);
 
+        net.drone_want = std.c.getenv("DF_DRONE_ONLINE") != null;
+
+        if (std.c.getenv("DF_DRONE_ONLINE")) |want| {
+            net.drone_mode = std.meta.stringToEnum(shared.droneroom.Mode, std.mem.sliceTo(want, 0)) orelse if (std.c.getenv("DF_TDM") != null) .deathmatch else .ffa;
+            net.drone_pick = if (std.c.getenv("DF_MISSION")) |pick| (std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0) % shared.dronemission.per_map else 0;
+        }
+
         net.bots = settings.room_bots;
+        net.mode_want = if (std.c.getenv("DF_TDM")) |v| (if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3) else .ffa;
         net.sniper_want = std.c.getenv("DF_SNIPER") != null;
         net.create(@backingInt(m));
     } else {

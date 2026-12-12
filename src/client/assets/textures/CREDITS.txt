@@ -19,3 +19,4 @@ dirt: Ground111 https://ambientcg.com/view?id=Ground111
 rock: Rock064 https://ambientcg.com/view?id=Rock064
 snow: Snow015 https://ambientcg.com/view?id=Snow015
 thatch: ThatchedRoof001A https://ambientcg.com/view?id=ThatchedRoof001A
+road cracks: Road, Avenue, street by Mehdi Shahsavan (CC Attribution 4.0) https://sketchfab.com/3d-models/road--avenue--street-7f657c3eceb343ceaf5e542c50dab27a

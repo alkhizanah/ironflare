@@ -1,0 +1,11 @@
+Model Information:
+* title:	BTR-80
+* source:	https://sketchfab.com/3d-models/btr-80-044fd9d120d74f2ca68eef451959fcb9
+* author:	42manako (https://sketchfab.com/42manako)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "BTR-80" (https://sketchfab.com/3d-models/btr-80-044fd9d120d74f2ca68eef451959fcb9) by 42manako (https://sketchfab.com/42manako) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

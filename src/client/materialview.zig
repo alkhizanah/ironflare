@@ -4,6 +4,7 @@ const rlgl = @import("rlgl");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
 const theme = @import("theme.zig");
+const shared = @import("shared");
 
 const vs =
     \\#version 330
@@ -134,6 +135,13 @@ fn readMaterials(arena: std.mem.Allocator, path: [:0]const u8) []const std.json.
     return if (materials == .array) materials.array.items else &.{};
 }
 
+fn triple(name: [:0]const u8, out: *[3]f32) void {
+    const value = std.c.getenv(name.ptr) orelse return;
+    var it = std.mem.splitScalar(u8, std.mem.span(value), ',');
+
+    for (out) |*o| o.* = std.fmt.parseFloat(f32, it.next() orelse return) catch return;
+}
+
 fn setting(name: [:0]const u8, default: f32) f32 {
     const value = std.c.getenv(name.ptr) orelse return default;
     return std.fmt.parseFloat(f32, std.mem.span(value)) catch default;
@@ -142,7 +150,7 @@ fn setting(name: [:0]const u8, default: f32) f32 {
 pub fn show(path: [:0]const u8, mode: []const u8) void {
     const hidden: c_int = if (std.c.getenv("DF_HIDDEN") != null) rl.FLAG_WINDOW_HIDDEN else 0;
     rl.SetConfigFlags(@intCast(rl.FLAG_MSAA_4X_HINT | hidden));
-    rl.InitWindow(1280, 720, "Ironflare material preview");
+    rl.InitWindow(@intFromFloat(setting("DF_VIEW_W", 1280)), @intFromFloat(setting("DF_VIEW_H", 720)), "Ironflare material preview");
     defer rl.CloseWindow();
     rl.SetTargetFPS(60);
 
@@ -152,8 +160,15 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
     const model = rl.LoadModel(path.ptr);
     defer rl.UnloadModel(model);
     @import("etc.zig").apply(model, path);
+    const before = std.c.getenv("DF_VIEW_BEFORE") != null;
+    if (std.mem.eql(u8, mode, "game") and !before) @import("pbrmat.zig").apply(model, path);
     for (model.materials[0..@intCast(model.materialCount)]) |mat| {
-        for (channels[1..]) |channel| {
+        const albedo = &mat.maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+        if (albedo.id > 1 and albedo.mipmaps <= 1 and albedo.format < rl.PIXELFORMAT_COMPRESSED_DXT1_RGB) rl.GenTextureMipmaps(albedo);
+        if (albedo.id > 1) rl.SetTextureFilter(albedo.*, rl.TEXTURE_FILTER_TRILINEAR);
+
+        for (channels) |channel| {
             const tex = &mat.maps[@intCast(channel.slot)].texture;
             if (tex.id <= 1) continue;
             if (tex.mipmaps <= 1) rl.GenTextureMipmaps(tex);
@@ -175,22 +190,45 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
     var sky_path: [512]u8 = undefined;
     var game = if (std.mem.eql(u8, mode, "game")) game: {
         var r = gfx.Renderer.init(@import("assets.zig").file(&sky_path, "sky/sky.hdr"), .{});
-        r.sun_dir = (@import("shared").math.Vec3{ .x = -0.48, .y = 0.56, .z = 0.68 }).normalize();
+        r.sun_dir = (shared.math.Vec3{ .x = -0.48, .y = 0.56, .z = 0.68 }).normalize();
         r.sun_light = .{ 0.74, 0.74, 0.74 };
         r.sky_fill = .{ 0.72, 0.72, 0.72 };
         r.ground_fill = .{ 0.50, 0.50, 0.50 };
         r.fog = 0;
         r.keep_color = true;
+
+        const map_name = std.c.getenv("DF_VIEW_MAP") orelse "islands";
+
+        if (std.meta.stringToEnum(shared.terrain.Map, std.mem.span(map_name))) |m| {
+            shared.terrain.current = m;
+            if (shared.maps.get(m)) |d| r.applyPalette(d.palette);
+            r.fog = 0;
+        }
+
+        triple("DF_VIEW_SUNLIGHT", &r.sun_light);
+        triple("DF_VIEW_SKYFILL", &r.sky_fill);
+        triple("DF_VIEW_GROUNDFILL", &r.ground_fill);
+        if (std.c.getenv("DF_VIEW_ENV")) |env| gfx.Renderer.usePhoto(std.mem.span(env), setting("DF_VIEW_ENV_SUN", 0.5));
+
+        if (std.c.getenv("DF_VIEW_SUN") != null) {
+            const yaw = setting("DF_VIEW_SUN", 0);
+            const up = setting("DF_VIEW_SUN_UP", 0.6);
+
+            r.sun_dir = (shared.math.Vec3{ .x = @cos(up) * @cos(yaw), .y = @sin(up), .z = @cos(up) * @sin(yaw) }).normalize();
+        }
+
         break :game r;
     } else null;
 
     const box = rl.GetModelBoundingBox(model);
-    const span = @max(box.max.y - box.min.y, box.max.x - box.min.x, box.max.z - box.min.z);
-    if (span <= 0) return;
+    const raw_span = @max(box.max.y - box.min.y, box.max.x - box.min.x, box.max.z - box.min.z);
+    if (raw_span <= 0) return;
+    const scale = if (std.c.getenv("DF_VIEW_SIZE") != null) setting("DF_VIEW_SIZE", 5) / raw_span else if (raw_span > 40) 5 / raw_span else 1;
+    const span = raw_span * scale;
     const target: rl.Vector3 = .{
-        .x = (box.min.x + box.max.x) * 0.5,
-        .y = (box.min.y + box.max.y) * 0.5 + setting("DF_VIEW_HEIGHT", 0) * span,
-        .z = (box.min.z + box.max.z) * 0.5,
+        .x = (box.min.x + box.max.x) * 0.5 * scale + setting("DF_VIEW_SHIFT_X", 0) * span,
+        .y = (box.min.y + box.max.y) * 0.5 * scale + setting("DF_VIEW_HEIGHT", 0) * span,
+        .z = (box.min.z + box.max.z) * 0.5 * scale + setting("DF_VIEW_SHIFT_Z", 0) * span,
     };
     const fovy = setting("DF_VIEW_FOV", 34);
     var angle = setting("DF_VIEW_YAW", 0.20);
@@ -212,10 +250,19 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
             .projection = rl.CAMERA_PERSPECTIVE,
         };
         rl.BeginDrawing();
-        rl.ClearBackground(.{ .r = 114, .g = 116, .b = 119, .a = 255 });
+        var bg = [3]f32{ 114, 116, 119 };
+        triple("DF_VIEW_BG", &bg);
+        rl.ClearBackground(.{ .r = @intFromFloat(bg[0]), .g = @intFromFloat(bg[1]), .b = @intFromFloat(bg[2]), .a = 255 });
         if (game) |*renderer| {
+            const eye_at = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+            const look_at = (shared.math.Vec3{ .x = target.x - cam.position.x, .y = target.y - cam.position.y, .z = target.z - cam.position.z }).normalize();
+            renderer.beginDynamic(eye_at, look_at);
+            renderer.drawAuthoredModel(model, mesh.transform(.{}, mesh.Basis.world, scale));
+            renderer.endShadow();
             renderer.begin(cam, 0);
-            renderer.drawAuthoredModel(model, mesh.transform(.{}, mesh.Basis.world, 1));
+            renderer.gunMaps(!before);
+            renderer.drawAuthoredModel(model, mesh.transform(.{}, mesh.Basis.world, scale));
+            renderer.gunMaps(false);
             renderer.end();
         } else {
             rl.BeginMode3D(cam);
@@ -247,11 +294,20 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
                 rl.SetShaderValue(shader, flags, &enabled, rl.SHADER_UNIFORM_VEC4);
                 rl.SetShaderValue(shader, factors, &properties, rl.SHADER_UNIFORM_VEC4);
                 rl.SetShaderValue(shader, emission, &glow, rl.SHADER_UNIFORM_VEC3);
-                rl.DrawMesh(m, mat, mesh.transform(.{}, mesh.Basis.world, 1));
+                rl.DrawMesh(m, mat, mesh.transform(.{}, mesh.Basis.world, scale));
             }
             rlgl.rlEnableBackfaceCulling();
             rl.EndMode3D();
         }
+        if (game) |*renderer| if (std.c.getenv("DF_SHOT") != null) {
+            const look = renderer.pbrLook(gfx.light_look[1]);
+            std.debug.print("VIEW eye {d:.4} {d:.4} {d:.4} target {d:.4} {d:.4} {d:.4} fovy {d:.2} sun {d:.4} {d:.4} {d:.4} light {d:.4} {d:.4} {d:.4} gain {d:.4} look {d:.4} yaw {d:.4} ground {d:.4} {d:.4} {d:.4} sky {s} scale {d:.6}\n", .{
+                cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, fovy,
+                renderer.sun_dir.x, renderer.sun_dir.y, renderer.sun_dir.z,
+                renderer.sun_light[0], renderer.sun_light[1], renderer.sun_light[2], look[0], gfx.light_look[1], renderer.envYaw(),
+                renderer.ground_fill[0], renderer.ground_fill[1], renderer.ground_fill[2], gfx.Renderer.skyName(), scale,
+            });
+        };
         if (std.c.getenv("DF_SHOT")) |file| {
             rlgl.rlDrawRenderBatchActive();
             theme.screenshot(file);

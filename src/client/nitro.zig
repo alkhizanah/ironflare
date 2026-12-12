@@ -45,6 +45,7 @@ var slow_left: f32 = 0;
 var punch_view: f32 = 0;
 
 const slow_time: f32 = 0.9;
+const drift_called: f32 = 0.45;
 
 pub fn start(g: *Game) void {
     field.start(g.vehicles[0..race.racer_count]);
@@ -311,6 +312,14 @@ fn drain(g: *Game) void {
                 nitroview.callout(.spin, 0);
                 haptics.play(.spin, 1);
             },
+            .drift => if (mine and e.value >= drift_called) {
+                if (e.tier == .blue) {
+                    audio.cue(.charge, null, 0.55, 1.6);
+                    nitroview.callout(.perfect, e.value);
+                    nitroview.filled();
+                    haptics.play(.near_miss, 1);
+                }
+            },
             .stray => {},
             .knock => {
                 audio.cue(.crash_metal, e.at, 0.8, 0.95);
@@ -394,6 +403,8 @@ pub fn update(g: *Game, dt: f32) void {
     lift_view += (lift - lift_view) * ease(dt, 6);
     kick = @max(0, kick - dt * 2.4);
     jolt = @max(0, jolt - dt * 2.2);
+
+    if (v.drift_dir != 0 and v.drift_time >= drift_called) nitroview.callout(.drift, v.drift_time);
 
     nitroview.feed(tier, s.since + g.accumulator, v.nitro, v.speed, g.racing, dt);
     nitrofx.update(g, dt);

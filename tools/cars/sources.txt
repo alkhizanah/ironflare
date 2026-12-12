@@ -15,7 +15,6 @@ cslhommage picks/cars/16-bmw-3-0-csl-hommage-concept/src
 evox picks/cars/19-mitsubishi-lancer-evo-x-annivers/src
 w1 picks/cars/20-mclaren-w1/src
 venomf5 picks/cars/21-hennessey-venom-f5-roadster/src
-carry picks/cars/22-carry-pickup-suzuki-game-ready/src
 gsxr picks/bikes/01-suzuki-gsx-r750/src
 gsxr750 picks/bikes/02-suzuki-gsxr-750/src
 xdiavel picks/bikes/03-ducati-xdiavel-s/src

@@ -82,6 +82,9 @@ fn frontier(b: *Builder) void {
     refit(b);
     clearHouses(b);
     seatMesas(b);
+    dressTown(b);
+    dressMine(b);
+    dressHills(b);
 
     for (b.placed.items) |*p| p.kind = reskin(p.kind);
 }
@@ -240,10 +243,253 @@ fn nearHouse(x: f32, z: f32, margin: f32) bool {
 fn seatMesas(b: *Builder) void {
     for (b.placed.items) |*p| {
         if (p.kind != .kd_mesa_0 and p.kind != .kd_mesa_1 and p.kind != .kd_mesa_2) continue;
+        if (!api.inArena(p.pos.x, p.pos.z, 0)) continue;
 
         const info = dk.table[@backingInt(dk.K.mesa_0) + @as(usize, @backingInt(p.kind)) - @backingInt(Kind.kd_mesa_0)];
 
         p.pos.y = terrain.height(p.pos.x, p.pos.z) - 1.5 * @max(info.max[0], info.max[2]) * p.scale / 8;
+    }
+}
+
+fn insideHouse(x: f32, z: f32, pad: f32) bool {
+    for (house_sites[0..site_count]) |s| {
+        for (dk.blocks(look(s.variant))) |bl| {
+            const r = wd.rotBox(s.x, s.z, s.yaw, bl[0], bl[1], bl[2], bl[3]);
+
+            if (x > r[0] - pad and x < r[2] + pad and z > r[1] - pad and z < r[3] + pad) return true;
+        }
+    }
+
+    return false;
+}
+
+fn freeSpot(b: *Builder, x: f32, z: f32, pad: f32) bool {
+    if (!api.inArena(x, z, 3) or inStreet(x, z, 0.4) or insideHouse(x, z, 0.3) or covered(b, x, z, pad)) return false;
+
+    for (b.placed.items) |p| {
+        if (p.pos.sub(vec(x, p.pos.y, z)).flatLength() < pad + 0.4) return false;
+    }
+
+    return true;
+}
+
+fn local(s: HouseSite, lx: f32, lz: f32) [2]f32 {
+    return rotPoint(s.x, s.z, s.yaw, lx, lz);
+}
+
+fn stack(b: *Builder, r: *Rng, s: HouseSite, lx: f32, lz: f32, side: f32) void {
+    const at = local(s, lx, lz);
+    const ground = lowest(at[0], at[1], 1.2) + 0.4;
+    const yaw = s.yaw + r.range(-0.12, 0.12);
+
+    b.putAt(.kd_patch_0, vec(at[0], ground - 0.02, at[1]), r.range(0, 6.28), 1.15);
+    b.putAt(.kd_crate, vec(at[0], ground, at[1]), yaw, 1);
+
+    if (r.next() < 0.55) b.putAt(.kd_crate, vec(at[0] + r.range(-0.1, 0.1), ground + 0.98, at[1] + r.range(-0.1, 0.1)), yaw + r.range(-0.3, 0.3), 0.82);
+
+    for ([_][3]f32{ .{ 0.15, 1.1, 1 }, .{ 0.8, 1.55, 0.88 } }) |o| {
+        const q = local(s, lx + side * o[0], lz + o[1]);
+
+        b.putAt(.kd_barrel, vec(q[0], terrain.height(q[0], q[1]), q[1]), r.range(0, 6.28), o[2]);
+    }
+
+    if (r.next() < 0.5) {
+        const q = local(s, lx, lz - 1.35);
+
+        b.putAt(.kd_chest, vec(q[0], terrain.height(q[0], q[1]), q[1]), yaw + half_pi, 1);
+    }
+
+    const w = local(s, lx + side * 1.3, lz - 0.6);
+
+    b.putAt(if (r.next() < 0.5) .kd_scrub else .kd_patch_0, vec(w[0], terrain.height(w[0], w[1]), w[1]), r.range(0, 6.28), r.range(0.9, 1.3));
+}
+
+fn frontSpot(b: *Builder, s: HouseSite, lx: f32, lz: f32) ?Vec3 {
+    const at = local(s, lx, lz);
+
+    if (!api.inArena(at[0], at[1], 3) or inStreet(at[0], at[1], 0.3) or covered(b, at[0], at[1], 0.45)) return null;
+
+    for (b.placed.items) |p| {
+        if (p.pos.sub(vec(at[0], p.pos.y, at[1])).flatLength() < 0.9) return null;
+    }
+
+    return vec(at[0], terrain.height(at[0], at[1]), at[1]);
+}
+
+fn dressFront(b: *Builder, r: *Rng, s: HouseSite, right: f32, left: f32, front: f32, i: usize) void {
+    const side: f32 = if (i % 2 == 0) 1 else -1;
+    const edge = if (side > 0) right else left;
+    const z = front + 0.55;
+
+    if (frontSpot(b, s, edge - side * 0.6, z)) |p| {
+        b.putAt(.kd_patch_0, p.sub(.{ .y = 0.02 }), r.range(0, 6.28), 0.9);
+        b.putAt(.kd_barrel, p, r.range(0, 6.28), 0.95);
+
+        const q = local(s, edge - side * 1.35, z + 0.1);
+
+        b.putAt(.kd_barrel, vec(q[0], terrain.height(q[0], q[1]), q[1]), r.range(0, 6.28), 0.85);
+    }
+
+    if (frontSpot(b, s, -edge + side * 0.8, z)) |p| {
+        if (i % 3 == 0) {
+            b.putAt(.kd_bench, p, s.yaw, 1);
+        } else {
+            b.putAt(.kd_crate, p, s.yaw + r.range(-0.2, 0.2), 0.85);
+
+            const q = local(s, -edge + side * 1.6, z - 0.05);
+
+            b.putAt(.kd_box, vec(q[0], terrain.height(q[0], q[1]), q[1]), s.yaw + r.range(-0.4, 0.4), 0.7);
+        }
+    }
+
+    if (i % 2 == 1) {
+        if (frontSpot(b, s, 0, front + 1.6)) |p| b.putAt(.kd_lantern, p, s.yaw, 1);
+    }
+}
+
+fn dressTown(b: *Builder) void {
+    var r: Rng = .{ .state = 7781 };
+    var clusters: u32 = 0;
+
+    for (house_sites[0..site_count], 0..) |s, i| {
+        const info = dk.table[@backingInt(look(s.variant))];
+
+        for ([_]f32{ -1, 1 }) |side| {
+            const lx = side * ((if (side > 0) info.max[0] else -info.min[0]) + 0.8);
+            const lz = if ((i + @as(usize, @intFromFloat(side + 1))) % 2 == 0) info.max[2] - 2.6 else info.min[2] + 1.6;
+            const at = local(s, lx, lz);
+            const out = local(s, lx + side * 3.4, lz);
+
+            if (clusters >= 48 or r.next() > 0.7) continue;
+            if (!freeSpot(b, at[0], at[1], 1.5) or insideHouse(out[0], out[1], 0.2) or covered(b, out[0], out[1], 0.6)) continue;
+
+            stack(b, &r, s, lx, lz, side);
+            clusters += 1;
+        }
+
+        dressFront(b, &r, s, info.max[0], info.min[0], info.max[2], i);
+
+        const back = local(s, r.range(-1.5, 1.5), info.min[2] - 1.1);
+
+        if (r.next() < 0.6 and freeSpot(b, back[0], back[1], 0.6)) {
+            b.putAt(.kd_patch_0, vec(back[0], terrain.height(back[0], back[1]) - 0.03, back[1]), s.yaw + r.range(-0.2, 0.2), r.range(1.0, 1.3));
+            b.put(.kd_scrub, back[0] + r.range(-0.6, 0.6), back[1] + r.range(-0.6, 0.6), r.range(0, 6.28), r.range(0.8, 1.1));
+        }
+    }
+
+    const tc = terrain.town_center;
+    const th = terrain.town_half;
+
+    for (streets()) |l| {
+        const a0 = if (l.along_x) tc[0] - th[0] + 6 else tc[1] - th[1] + 6;
+        const a1 = if (l.along_x) tc[0] + th[0] - 4 else tc[1] + th[1] - 4;
+        var t = a0;
+        var k: u32 = 0;
+
+        while (t < a1) : ({
+            t += 15;
+            k += 1;
+        }) {
+            const side: f32 = if (k % 2 == 0) 1 else -1;
+            const x = if (l.along_x) t else l.line + side * 3.3;
+            const z = if (l.along_x) l.line + side * 3.3 else t;
+
+            if (terrain.roadDistance(x, z) < terrain.road_half + 1.5 or covered(b, x, z, 0.5) or insideHouse(x, z, 0.4)) continue;
+
+            b.put(.kd_flag, x, z, if (l.along_x) 0 else half_pi, 1);
+        }
+
+        kerbs(b, &r, l, a0, a1);
+    }
+}
+
+fn kerbs(b: *Builder, r: *Rng, l: Street, a0: f32, a1: f32) void {
+    var t = a0 - 4;
+
+    while (t < a1 + 2) : (t += r.range(3.4, 5.4)) {
+        for ([_]f32{ -1, 1 }) |side| {
+            var o: f32 = 1.5;
+
+            while (o < 14) : (o += 0.5) {
+                const px = if (l.along_x) t else l.line + side * o;
+                const pz = if (l.along_x) l.line + side * o else t;
+
+                if (!inStreet(px, pz, 0)) break;
+            }
+
+            if (o >= 14) continue;
+
+            const off = o + r.range(-0.6, 0.4);
+            const x = if (l.along_x) t else l.line + side * off;
+            const z = if (l.along_x) l.line + side * off else t;
+
+            if (!api.inArena(x, z, 2) or insideHouse(x, z, 0.2) or covered(b, x, z, 0.3)) continue;
+
+            const pick = r.next();
+            const yaw = if (l.along_x) r.range(-0.3, 0.3) else half_pi + r.range(-0.3, 0.3);
+
+            if (pick < 0.72) {
+                b.putAt(.kd_patch_0, vec(x, terrain.height(x, z) - 0.03, z), yaw, r.range(0.8, 1.3));
+            } else {
+                b.put(.kd_scrub, x, z, r.range(0, 6.28), r.range(0.8, 1.15));
+            }
+        }
+    }
+}
+
+fn dressMine(b: *Builder) void {
+    const hx = terrain.roadLine(-60) + 16;
+    const hz: f32 = -60;
+    var r: Rng = .{ .state = 4417 };
+
+    for ([_][4]f32{ .{ 1.8, -2.2, 0, 1.0 }, .{ -1.9, 1.6, 1, 1.0 }, .{ 9.5, 3.5, 2, 1.2 }, .{ -5.5, -7.5, 2, 1.0 }, .{ 4.5, -11, 0, 0.9 }, .{ 13.5, -4, 2, 1.1 } }) |g| {
+        const x = hx + g[0];
+        const z = hz + g[1];
+
+        b.putAt(.kd_patch_0, vec(x, terrain.height(x, z) - 0.02, z), r.range(0, 6.28), 1.2);
+
+        switch (@as(u8, @intFromFloat(g[2]))) {
+            0 => {
+                b.put(.kd_barrel, x + 0.5, z + 0.2, r.range(0, 6.28), 1);
+                b.put(.kd_barrel, x - 0.2, z + 0.8, r.range(0, 6.28), 0.9);
+                b.put(.kd_box, x - 0.6, z - 0.9, r.range(0, 6.28), 0.9);
+            },
+            1 => {
+                b.put(.kd_crate, x, z, 0.3, 1);
+                b.putAt(.kd_crate, vec(x, terrain.height(x, z) + 0.98, z), 0.5, 0.8);
+                b.put(.kd_rock_4, x + 1.4, z - 0.6, r.range(0, 6.28), 1.1);
+            },
+            else => {
+                b.put(.kd_rock_0, x, z, r.range(0, 6.28), g[3]);
+                b.put(.kd_rock_4, x + 1.2, z + 0.7, r.range(0, 6.28), 0.9);
+                b.put(.kd_patch_1, x - 1.0, z + 1.1, r.range(0, 6.28), 1.1);
+            },
+        }
+    }
+}
+
+fn dressHills(b: *Builder) void {
+    var r: Rng = .{ .state = 9907 };
+    const rocks = [_]Kind{ .kd_rock_0, .kd_rock_1, .kd_rock_2, .kd_rock_4 };
+
+    for (crowns) |c| {
+        const along_z = @abs(c[0]) > @abs(c[1]);
+        const inward: f32 = if (along_z) -std.math.sign(c[0]) else -std.math.sign(c[1]);
+
+        for (0..4) |k| {
+            const t = r.range(-16, 16) * c[3];
+            const n = inward * r.range(11, 19) * c[3];
+            const x = c[0] + (if (along_z) n else t);
+            const z = c[1] + (if (along_z) t else n);
+
+            if (api.inArena(x, z, -2)) continue;
+
+            if (k == 3) {
+                b.put(.kd_scrub, x, z, r.range(0, 6.28), r.range(1.1, 1.5));
+            } else {
+                b.putAt(rocks[@intFromFloat(@floor(r.next() * 3.99))], vec(x, lowest(x, z, 1) + 0.2, z), r.range(0, 6.28), r.range(1.1, 1.8));
+            }
+        }
     }
 }
 
@@ -395,6 +641,56 @@ fn roadSpots(gpa: std.mem.Allocator) void {
     wd.vehicle_spots = parked.toOwnedSlice(gpa) catch &.{};
 }
 
+const crowns = [_][5]f32{
+    .{ -76, 91, 2, 1.12, 0.58 },
+    .{ -47, 89, 1, 1.08, 0.6 },
+    .{ -20, 92, 2, 1.0, 0.58 },
+    .{ 36, 90, 1, 1.14, 0.6 },
+    .{ 64, 92, 2, 1.06, 0.58 },
+    .{ 91, 54, 1, 1.1, 0.6 },
+    .{ 90, 23, 2, 1.04, 0.58 },
+    .{ 92, -9, 1, 0.96, 0.6 },
+    .{ 90, -42, 2, 1.14, 0.58 },
+    .{ 73, -91, 1, 1.1, 0.6 },
+    .{ 44, -90, 2, 1.04, 0.58 },
+    .{ 17, -92, 1, 0.98, 0.6 },
+    .{ -35, -90, 2, 1.12, 0.58 },
+    .{ -64, -92, 1, 1.06, 0.6 },
+    .{ -91, -47, 2, 1.1, 0.58 },
+    .{ -89, -17, 1, 1.02, 0.6 },
+    .{ -92, 16, 2, 0.96, 0.58 },
+    .{ -90, 47, 1, 1.08, 0.6 },
+};
+
+const crown_rise: f32 = 8;
+
+fn crownHills(x: f32, z: f32, box: f32) f32 {
+    if (box < terrain.play) return 0;
+
+    const wobble = 1 + 0.4 * (terrain.fbm(x * 0.045 - 7, z * 0.045 + 3) - 0.5);
+    var top: f32 = 0;
+
+    for (crowns) |c| {
+        const dx = x - c[0];
+        const dz = z - c[1];
+
+        if (@abs(dx) > 40 or @abs(dz) > 40) continue;
+
+        const info = dk.table[@backingInt(dk.K.mesa_0) + @as(usize, @intFromFloat(c[2]))];
+        const along_z = @abs(c[0]) > @abs(c[1]);
+        const t = if (along_z) dz else dx;
+        const n = if (along_z) dx else dz;
+        const out_t = @max(@abs(t) - info.max[0] * c[3] * 0.8, 0);
+        const out_n = @max(@abs(n) - info.max[2] * c[3] * 0.7, 0);
+        const d = @sqrt(out_t * out_t + out_n * out_n);
+        const apron = 15 * wobble;
+
+        top = @max(top, crown_rise * (1 - terrain.smooth(0, apron, d)));
+    }
+
+    return top * terrain.smooth(terrain.play + 1, terrain.play + 9, box);
+}
+
 fn height(x: f32, z: f32) f32 {
     const flat = terrain.flatness(x, z);
     const box = @max(@abs(x), @abs(z));
@@ -404,7 +700,8 @@ fn height(x: f32, z: f32) f32 {
     const dunes = profile * 6.5 * (0.5 + terrain.fbm(x * 0.014 + 5, z * 0.014));
     const rolling = (terrain.fbm(x * 0.01, z * 0.01) - 0.4) * 7;
     const rim = terrain.smooth(terrain.play - 1, terrain.half - 6, box);
-    const ridge = rim * (8.5 + dunes * 0.56 + @max(rolling, 0) * 1.22);
+    const crest = terrain.smooth(terrain.play + 6, terrain.half, box) * (6 + 4 * terrain.fbm(x * 0.021 + 11, z * 0.021 - 4));
+    const ridge = rim * (8.5 + dunes * 0.56 + @max(rolling, 0) * 1.22) + crest + crownHills(x, z, box);
     const od = terrain.oasisDistance(x, z);
     const pool = (1 - terrain.smooth(6, 15, od)) * 2.6;
     const open = terrain.smooth(8, 18, od);
@@ -914,29 +1211,16 @@ fn roadCover(b: *Builder) void {
 
 fn edgeRocks(b: *Builder) void {
     const mesas = [_]Kind{ .kd_mesa_0, .kd_mesa_1, .kd_mesa_2 };
-    const ring = [_][4]f32{
-        .{ -70, 90, 1, 0.62 },
-        .{ -58, 86, 0, 0.48 },
-        .{ -24, 92, 2, 0.66 },
-        .{ -14, 87, 0, 0.44 },
-        .{ 30, 89, 1, 0.6 },
-        .{ 66, 86, 2, 0.55 },
-        .{ 90, 42, 0, 0.64 },
-        .{ 86, 30, 2, 0.47 },
-        .{ 89, -30, 1, 0.6 },
-        .{ 60, -90, 2, 0.66 },
-        .{ 48, -86, 0, 0.5 },
-        .{ -28, -90, 1, 0.62 },
-        .{ -46, -87, 0, 0.55 },
-        .{ -57, -91, 2, 0.45 },
-        .{ -88, -20, 1, 0.6 },
-        .{ -91, 8, 0, 0.66 },
-        .{ -86, 20, 2, 0.5 },
-        .{ -90, 64, 1, 0.58 },
-    };
 
-    for (ring, 0..) |m, i| {
-        b.putAt(mesas[@intFromFloat(m[2])], vec(m[0] * 0.9, terrain.height(m[0] * 0.9, m[1] * 0.9) - 3, m[1] * 0.9), @as(f32, @floatFromInt(i)) * 1.7 + 0.4, m[3]);
+    for (crowns, 0..) |m, i| {
+        const n: usize = @intFromFloat(m[2]);
+        const info = dk.table[@backingInt(dk.K.mesa_0) + n];
+        const along_z = @abs(m[0]) > @abs(m[1]);
+        const turn: f32 = if (i % 2 == 0) 0 else std.math.pi;
+        const yaw = (if (along_z) half_pi else 0) + turn + @sin(@as(f32, @floatFromInt(i)) * 2.3) * 0.08;
+        const y = terrain.height(m[0], m[1]) - m[4] * info.max[1] * m[3];
+
+        b.putAt(mesas[n], vec(m[0], y, m[1]), yaw, m[3]);
     }
 
     for ([_]f32{ -1, 1 }) |side| {

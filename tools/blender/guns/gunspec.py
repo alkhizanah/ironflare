@@ -33,4 +33,8 @@ GUNS = {
     "G47": {"file": "Mid_Spinner", "face": "-Y", "paint": [("A", (0.0, 0.065), (0.9, 1.01)), ("B", (0.0, 0.065), (0.9, 1.01))]},
     "V98": {"file": "Mid_Static", "face": "-Y", "drop": [rule(obj="belt")], "paint": [("A", (0.29, 0.45), (0.895, 0.952)), ("B", (0.29, 0.45), (0.895, 0.952))]},
     "G51": {"file": "Mid_Boomer", "face": "-Y", "mag": [rule(mat="RPG7Rocket")]},
+    "F01": {"file": "Mid_Farsight", "face": "-X", "drop": [rule(obj="scope"), rule(obj="lenses")], "mag": [rule(obj="mag_")], "bolt": [rule(obj="bolt_lambert"), rule(obj="bolt_handle")]},
+    "B01": {"file": "Mid_Bruiser", "face": "-Y", "mag": [rule(mat="Clip")]},
+    "H01": {"file": "Mid_Hunter", "face": "-Y"},
+    "S01": {"file": "Mid_ScoutCarbine", "face": "-Y", "drop": [rule(obj="Object_2")]},
 }

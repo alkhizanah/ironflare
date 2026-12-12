@@ -3,6 +3,7 @@ const shared = @import("shared");
 const server = @import("main.zig");
 const auth = @import("auth.zig");
 const raceroom = @import("raceroom.zig");
+const droneroom = @import("droneroom.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -14,6 +15,7 @@ const terrain = shared.terrain;
 const geom = shared.geom;
 const nav = shared.nav;
 const botmind = shared.botmind;
+const team = shared.team;
 const Vec3 = math.Vec3;
 const Addr = server.Addr;
 
@@ -37,6 +39,7 @@ fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
     return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), nav.goalFor(r.ents[slot].pos), r.tick);
 }
 
+var sides: team.Sides = .{};
 var hubs: [4]Vec3 = undefined;
 var hub_count: usize = 0;
 var hub_fields: nav.Pool(4) = .{ .per_field = 1500, .per_tick = 1500 };
@@ -166,6 +169,8 @@ const Room = struct {
     phase: net.Phase = .waiting,
     round: u4 = 0,
     phase_end: u64 = 0,
+    mode: team.Mode = .ffa,
+    score: [2]u16 = .{ 0, 0 },
 
     fn roundTicks(r: Room) u64 {
         return @as(u64, net.matchMinutes(r.minutes)) * 60 * net.tick_hz;
@@ -200,6 +205,7 @@ const Room = struct {
                 const other_score: shared.economy.Score = .{ .kills = other.kills, .deaths = other.deaths, .slot = j };
                 if (other_score.ahead(score)) place += 1;
             }
+            if (r.mode.active() and r.score[0] != r.score[1]) place = if (r.score[team.of(@intCast(i))] > r.score[1 - team.of(@intCast(i))]) 1 else 2;
             reportStats(e.*, place);
             e.scored = true;
         }
@@ -209,6 +215,7 @@ const Room = struct {
 
     fn restartRound(r: *Room, now: f64) void {
         r.round +%= 1;
+        r.score = .{ 0, 0 };
 
         for (&r.ents, 0..) |*e, i| {
             if (!e.used) continue;
@@ -226,7 +233,7 @@ const Room = struct {
 
             if (e.bot) continue;
 
-            e.pos = r.spawnPoint(false);
+            e.pos = r.spawnFor(false, i);
             e.warp +%= 1;
             e.pin_until = now + 1;
             r.resetHistory(i);
@@ -298,12 +305,54 @@ const Room = struct {
         return n;
     }
 
+    fn limit(r: Room) usize {
+        return if (r.mode.active()) r.mode.capacity() else r.ents.len;
+    }
+
     fn free(r: *Room) ?u8 {
-        for (r.ents, 0..) |e, i| {
+        for (r.ents[0..r.limit()], 0..) |e, i| {
             if (!e.used) return @intCast(i);
         }
 
         return null;
+    }
+
+    fn freeIn(r: *Room, side: u8) ?u8 {
+        for (r.ents[0..r.limit()], 0..) |e, i| {
+            if (!e.used and team.of(@intCast(i)) == side) return @intCast(i);
+        }
+
+        return null;
+    }
+
+    fn humansOn(r: Room, side: u8) u8 {
+        var n: u8 = 0;
+
+        for (r.ents[0..r.limit()], 0..) |e, i| {
+            if (e.used and !e.bot and team.of(@intCast(i)) == side) n += 1;
+        }
+
+        return n;
+    }
+
+    fn pickTeam(r: Room) ?u8 {
+        const a = r.humansOn(0);
+        const b = r.humansOn(1);
+        const room = r.mode.size();
+
+        if (a >= room and b >= room) return null;
+
+        if (a >= room) return 1;
+
+        if (b >= room) return 0;
+
+        return if (b < a) 1 else 0;
+    }
+
+    fn scoreKill(r: *Room, side: u8) void {
+        r.score[side & 1] +|= 1;
+
+        if (r.phase == .live and r.score[side & 1] >= r.mode.winScore()) r.phase_end = r.tick;
     }
 
     fn spawnPoint(r: *Room, avoid_bots: bool) Vec3 {
@@ -313,19 +362,43 @@ const Room = struct {
     fn spawnFor(r: *Room, avoid_bots: bool, self: ?usize) Vec3 {
         if (world.spawns.len == 0) return .{ .y = 2 };
 
-        var scores: [64]f32 = undefined;
-        const n = @min(world.spawns.len, scores.len);
+        const mine: ?u8 = if (r.mode.active() and self != null) team.of(@intCast(self.?)) else null;
+        var cand: [64]u16 = undefined;
+        var n: usize = 0;
 
-        for (world.spawns[0..n], 0..) |s, i| {
+        if (mine) |side| {
+            for (sides.list(side)) |i| {
+                if (n == cand.len) break;
+
+                cand[n] = i;
+                n += 1;
+            }
+        }
+
+        if (n == 0) {
+            for (0..@min(world.spawns.len, cand.len)) |i| {
+                cand[n] = @intCast(i);
+                n += 1;
+            }
+        }
+
+        var scores: [64]f32 = undefined;
+
+        for (cand[0..n], 0..) |si, k| {
+            const s = world.spawns[si];
             var nearest: f32 = 1e9;
 
-            for (r.ents) |e| {
+            for (r.ents, 0..) |e, j| {
                 if (!e.used or !e.alive or !e.spawned or (e.bot and !avoid_bots)) continue;
+
+                if (mine) |side| {
+                    if (team.of(@intCast(j)) == side) continue;
+                }
 
                 nearest = @min(nearest, e.pos.distance(s));
             }
 
-            scores[i] = @min(nearest, 80) + r.rand() * 12;
+            scores[k] = @min(nearest, 80) + r.rand() * 12;
         }
 
         var best: usize = 0;
@@ -340,7 +413,7 @@ const Room = struct {
             }
 
             const i = top orelse break;
-            const score = scores[i] - r.exposure(world.spawns[i], self);
+            const score = scores[i] - r.exposure(world.spawns[cand[i]], self);
 
             scores[i] = -1e9;
 
@@ -350,7 +423,7 @@ const Room = struct {
             }
         }
 
-        return world.spawns[best];
+        return world.spawns[cand[best]];
     }
 
     fn exposure(r: *Room, at: Vec3, self: ?usize) f32 {
@@ -359,6 +432,10 @@ const Room = struct {
 
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.alive or !e.spawned or i == self) continue;
+
+            if (self) |me| {
+                if (r.mode.active() and team.of(@intCast(me)) == team.of(@intCast(i))) continue;
+            }
 
             const to = head.sub(e.eye());
             const d = to.length();
@@ -383,7 +460,7 @@ const Room = struct {
 
     fn addBot(r: *Room) void {
         const slot = r.free() orelse return;
-        const at = r.spawnPoint(true);
+        const at = r.spawnFor(true, slot);
         const weapon = botWeapon(r);
         var e: Ent = .{ .used = true, .bot = true, .spawned = true, .pos = at, .weapon = weapon };
         e.name = net.nameOf(net.callsigns[slot]);
@@ -410,7 +487,7 @@ const Room = struct {
         return false;
     }
 
-    fn removeBot(r: *Room, force: bool) bool {
+    fn removeBot(r: *Room, force: bool, side: ?u8) bool {
         var pick: ?usize = null;
         var rank: u8 = 3;
         var i: usize = r.ents.len;
@@ -419,6 +496,10 @@ const Room = struct {
             i -= 1;
 
             if (!r.ents[i].used or !r.ents[i].bot) continue;
+
+            if (side) |t| {
+                if (team.of(@intCast(i)) != t) continue;
+            }
 
             const k: u8 = if (!r.ents[i].alive) 0 else if (!r.engaged(i)) 1 else 2;
 
@@ -440,6 +521,8 @@ const Room = struct {
     fn wantedBots(r: Room) u8 {
         const h = r.humans();
 
+        if (r.mode.active()) return if (h == 0) 0 else r.mode.capacity() -| h;
+
         return if (h == 0) 0 else if (r.wanted_bots > 0) r.wanted_bots else r.fill -| h;
     }
 
@@ -450,7 +533,7 @@ const Room = struct {
         r.trim = false;
 
         while (b > want) : (b -= 1) {
-            if (r.removeBot(false)) continue;
+            if (r.removeBot(false, null)) continue;
 
             r.trim = true;
 
@@ -493,6 +576,8 @@ const Room = struct {
 
         if (r.phase == .results or !e.used or !e.alive or !e.spawned) return;
 
+        if (r.mode.active() and from < r.ents.len and from != slot and !team.hostile(r.mode, from, @intCast(slot))) return;
+
         e.hp -= amount;
         e.since_hurt = 0;
         e.attacker = from;
@@ -516,6 +601,8 @@ const Room = struct {
             k.best_streak = @max(k.best_streak, k.streak);
 
             if (head) k.headshots +|= 1;
+
+            if (r.mode.active()) r.scoreKill(team.of(from));
         }
 
         var a: [net.name_len]u8 = @splat(0);
@@ -531,6 +618,8 @@ const Room = struct {
 
     fn validHit(r: *Room, shooter: usize, h: net.Hit) bool {
         if (h.target >= r.ents.len or h.target == shooter) return false;
+
+        if (r.mode.active() and !team.hostile(r.mode, @intCast(shooter), h.target)) return false;
 
         const s = r.ents[shooter];
         const t = r.ents[h.target];
@@ -615,7 +704,7 @@ const Room = struct {
             e.grace = 2;
             e.pos = in.pos;
 
-            if (taken) {
+            if (taken or r.mode.active()) {
                 e.pos = r.spawnFor(true, slot);
                 e.warp +%= 1;
                 e.pin_until = now + 1;
@@ -674,9 +763,20 @@ const Room = struct {
 
         if (r.humans() >= net.max_humans) return null;
 
-        if (r.free() == null) _ = r.removeBot(true);
+        var slot: usize = 0;
 
-        const slot = r.free() orelse return null;
+        if (r.mode.active()) {
+            const side = r.pickTeam() orelse return null;
+
+            if (r.freeIn(side) == null and !r.removeBot(true, side)) return null;
+
+            slot = r.freeIn(side) orelse return null;
+        } else {
+            if (r.free() == null) _ = r.removeBot(true, null);
+
+            slot = r.free() orelse return null;
+        }
+
         var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .joined_at = now, .seen_at = now, .input_at = now, .name = name, .token = r.prng.random().int(u32) | 1 };
 
         if (e.name[0] == 0) e.name = net.nameOf("Player");
@@ -695,7 +795,7 @@ const Room = struct {
             }
         }
 
-        e.pos = r.spawnPoint(false);
+        e.pos = r.spawnFor(false, slot);
         r.ents[slot] = e;
         r.resetHistory(slot);
         r.balance();
@@ -784,6 +884,16 @@ const Room = struct {
     fn foeOk(r: *Room, slot: usize, i: usize) bool {
         if (i >= r.ents.len or i == slot) return false;
 
+        if (!team.hostile(r.mode, @intCast(slot), @intCast(i))) return false;
+
+        const o = r.ents[i];
+
+        return o.used and o.alive and o.spawned;
+    }
+
+    fn mateOk(r: *Room, slot: usize, i: usize) bool {
+        if (i >= r.ents.len or i == slot or !team.allied(r.mode, @intCast(slot), @intCast(i))) return false;
+
         const o = r.ents[i];
 
         return o.used and o.alive and o.spawned;
@@ -802,8 +912,21 @@ const Room = struct {
             count += 1;
         }
 
+        var mates: [net.max_slots]botmind.Other = undefined;
+        var mate_count: usize = 0;
+
+        if (r.mode.active()) {
+            for (&r.ents, 0..) |*o, i| {
+                if (i == slot or !o.used or !o.alive or !o.spawned or !team.allied(r.mode, @intCast(slot), @intCast(i))) continue;
+
+                mates[mate_count] = .{ .slot = @intCast(i), .center = o.center(), .look = math.flatDir(o.yaw), .hp = o.hp / max_hp, .loud = false };
+                mate_count += 1;
+            }
+        }
+
         const had = b.foe;
         const me: botmind.Me = .{
+            .mates = mates[0..mate_count],
             .slot = @intCast(slot),
             .pos = b.pos,
             .eye = eye,
@@ -836,7 +959,7 @@ const Room = struct {
 
         var input: movement.Input = .{};
         const chase = b.mind.chase();
-        const field = if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
+        const field = if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.escort()) |mate| (if (r.mateOk(slot, mate)) chaseFor(r, mate) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
         const route = if (field) |f| f.toward(b.pos, 2) else null;
 
         b.mark_t += dt;
@@ -996,7 +1119,7 @@ const Room = struct {
     }
 
     fn snapshot(r: *Room, udp: c_int, now: f64) void {
-        var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock() };
+        var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock(), .mode = r.mode, .score = .{ @intCast(@min(255, r.score[0])), @intCast(@min(255, r.score[1])) } };
 
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.spawned) continue;
@@ -1241,10 +1364,16 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const raw = rd.u8v();
             const wanted = net.roomBots(raw);
 
+            if (shared.droneroom.isDrone(raw) or droneroom.has(h.code)) {
+                if (!droneroom.create(udp_fd, h.code, addr, name, acct, nonce, minutes, raw, now)) refuse(addr, h.code, .full, nonce);
+
+                return;
+            }
+
             if (rooms[h.code] == null) {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
 
-                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw) };
+                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw), .mode = net.roomMode(raw) };
                 rooms[h.code] = r;
             }
 
@@ -1257,6 +1386,13 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const name = rd.name();
             const nonce = rd.u32v();
             const acct = rd.u32v();
+
+            if (droneroom.has(h.code)) {
+                if (!droneroom.join(udp_fd, h.code, addr, name, acct, nonce, now)) refuse(addr, h.code, .full, nonce);
+
+                return;
+            }
+
             const r = rooms[h.code] orelse return refuse(addr, h.code, .no_room, nonce);
             const slot = r.join(addr, name, acct, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
 
@@ -1271,7 +1407,10 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 
             r.onInput(slot, addr, in, now);
         },
+        .drone_input => droneroom.input(h.code, h.token, addr, &rd, now),
         .leave => {
+            if (droneroom.has(h.code)) return droneroom.leave(h.code, h.token);
+
             const r = rooms[h.code] orelse return;
             const slot = findByToken(r, h.token) orelse return;
 
@@ -1300,6 +1439,7 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
     while (!nav.ready()) nav.prepare(world.pieces, bounds());
 
     prepareHubs();
+    sides = team.Sides.build(world.spawns);
     server.log("world {s} ready: {d} pieces, {d} spawns, walk grid {d:.0} ms", .{ @tagName(map), world.pieces.len, world.spawns.len, (server.now() - nav_start) * 1000 });
 
     const tick: f64 = 1.0 / @as(f64, net.tick_hz);
@@ -1346,6 +1486,8 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
 
                 if (r.expired(t)) closeRoom(@intCast(code));
             }
+
+            droneroom.step(udp, master_fd, @floatCast(tick), t);
         }
 
         if (server.now() > next + 1) next = server.now();
@@ -2377,7 +2519,7 @@ fn share(part: anytype, whole: anytype) f64 {
 test "bot sim" {
     const seconds_text = std.c.getenv("DF_BOTSIM") orelse return error.SkipZigTest;
     const seconds = std.fmt.parseInt(u32, std.mem.span(seconds_text), 10) catch 180;
-    const maps = [_]terrain.Map{ .facility, .construction, .japan, .forest, .scifi, .desert };
+    const maps = [_]terrain.Map{ .facility, .construction, .japan, .forest, .desert };
 
     defer botmind.retreats = true;
 
@@ -2807,7 +2949,7 @@ fn flatSide(v: Vec3) Vec3 {
 test "bot sim scenes" {
     const text = std.c.getenv("DF_BOTSCENE") orelse return error.SkipZigTest;
     const per = std.fmt.parseInt(u32, std.mem.span(text), 10) catch 40;
-    const maps = [_]terrain.Map{ .facility, .construction, .japan, .forest, .scifi, .desert };
+    const maps = [_]terrain.Map{ .facility, .construction, .japan, .forest, .desert };
     const scenes = try std.testing.allocator.create([4]Scene);
 
     defer std.testing.allocator.destroy(scenes);
@@ -2952,4 +3094,132 @@ test "a room whose players all went quiet stays open and rejoinable" {
 
     try std.testing.expect(!r.expired(10 + room_idle - 1));
     try std.testing.expect(r.expired(10 + room_idle + 1));
+}
+
+fn tdmRoom(code: u16, mode: team.Mode) !*Room {
+    const r = try testRoom(code, 10);
+
+    r.mode = mode;
+
+    return r;
+}
+
+test "a team room puts two humans on opposite teams and fills the rest with bots" {
+    const r = try tdmRoom(31, .tdm3);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 41, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 42, 2, 0).?;
+
+    try std.testing.expect(team.of(@intCast(a)) != team.of(@intCast(b)));
+
+    var count = [2]u8{ 0, 0 };
+
+    for (r.ents[0..6], 0..) |e, i| {
+        try std.testing.expect(e.used);
+        count[team.of(@intCast(i))] += 1;
+    }
+
+    try std.testing.expectEqual([2]u8{ 3, 3 }, count);
+
+    for (r.ents[6..]) |e| try std.testing.expect(!e.used);
+
+    try std.testing.expectEqual(@as(u8, 2), r.humans());
+    try std.testing.expectEqual(@as(u8, 4), r.bots());
+}
+
+test "teammates cannot hurt each other and enemy kills score for the killer's team" {
+    const r = try tdmRoom(32, .tdm3);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 41, 1, 0).?;
+
+    enter(r, a, 0);
+
+    var mate: ?usize = null;
+    var foe: ?usize = null;
+
+    for (r.ents, 0..) |e, i| {
+        if (!e.used or i == a) continue;
+
+        if (team.of(@intCast(i)) == team.of(@intCast(a))) mate = i else foe = i;
+    }
+
+    const m = mate.?;
+    const f = foe.?;
+
+    r.damage(m, 500, @intCast(a), false);
+
+    try std.testing.expect(r.ents[m].alive);
+    try std.testing.expectEqual(@as(f32, 100), r.ents[m].hp);
+    try std.testing.expectEqual(@as(u16, 0), r.score[0] + r.score[1]);
+
+    r.damage(f, 500, @intCast(a), false);
+
+    try std.testing.expect(!r.ents[f].alive);
+    try std.testing.expectEqual(@as(u16, 1), r.score[team.of(@intCast(a))]);
+    try std.testing.expectEqual(@as(u32, 1), r.ents[a].kills);
+}
+
+test "a team round ends as soon as a team reaches the score to win, then restarts at zero" {
+    const r = try tdmRoom(33, .tdm3);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 41, 1, 0).?;
+
+    enter(r, a, 0);
+    r.step(0);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+
+    const side = team.of(@intCast(a));
+    const goal = r.mode.winScore();
+
+    for (0..goal) |_| {
+        for (&r.ents, 0..) |*e, i| {
+            if (e.used and team.of(@intCast(i)) != side) {
+                e.alive = true;
+                e.hp = 100;
+                e.spawned = true;
+                r.damage(i, 500, @intCast(a), false);
+
+                break;
+            }
+        }
+    }
+
+    try std.testing.expectEqual(goal, r.score[side]);
+
+    r.step(0);
+
+    try std.testing.expectEqual(net.Phase.results, r.phase);
+
+    r.tick = r.phase_end;
+    r.step(1);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(@as(u16, 0), r.score[0] + r.score[1]);
+}
+
+test "bots in a team room only target the other team" {
+    const r = try tdmRoom(34, .tdm5);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 41, 1, 0).?;
+
+    enter(r, a, 0);
+
+    for (r.ents[0..10], 0..) |e, i| {
+        if (!e.used) continue;
+
+        for (r.ents[0..10], 0..) |o, j| {
+            if (!o.used or !o.alive or !o.spawned) continue;
+
+            try std.testing.expectEqual(team.of(@intCast(i)) != team.of(@intCast(j)), r.foeOk(i, j));
+        }
+    }
 }

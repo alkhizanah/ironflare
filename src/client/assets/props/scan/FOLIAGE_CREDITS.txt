@@ -1,0 +1,8 @@
+Trees and bushes made from these Sketchfab models (tools/foliage/foliage.py):
+
+* title:	Bush models pack (gameready, LODs)
+* source:	https://sketchfab.com/3d-models/bush-models-pack-gameready-lods-f2d9ffd3e6a94cf0b9464ccd66a4c2f8
+* author:	lolipop_1707
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
+* used for:	bush_a (Bush_big_002_LOD0), bush_b (Bush_big_004_LOD0), bush_c (Bush_medium_003_LOD0), bush_d (Bush_small_002_LOD0)

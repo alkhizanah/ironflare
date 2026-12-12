@@ -239,7 +239,7 @@ test "every jump pad on every combat map launches onto solid ground" {
         maps_checked += 1;
     }
 
-    try std.testing.expect(maps_checked >= 8);
+    try std.testing.expect(maps_checked >= 7);
 }
 
 test "bots route over a jump pad when it is shorter" {

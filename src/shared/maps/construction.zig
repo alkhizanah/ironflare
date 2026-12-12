@@ -84,6 +84,8 @@ const shade_rects = [_]Rect{
     .{ .x0 = -67, .z0 = 48, .x1 = -47, .z1 = 63 },
     .{ .x0 = 39.5, .z0 = 47.5, .x1 = 60.5, .z1 = 60.5 },
     .{ .x0 = -67.3, .z0 = -66, .x1 = -47.7, .z1 = -58 },
+    .{ .x0 = 22, .z0 = -10, .x1 = 30, .z1 = -2 },
+    .{ .x0 = -66, .z0 = 32, .x1 = -58, .z1 = 40 },
 };
 
 const Pad = struct { r: Rect, tone: u8 };
@@ -110,16 +112,16 @@ fn hash2(i: i32, j: i32) f32 {
 
 fn gravel(x: f32, z: f32, fine: f32) [3]f32 {
     const speck = t.fbm(x * 1.7 + 5, z * 1.7 - 3);
-    const base = mixc(.{ 147, 149, 145 }, .{ 116, 120, 121 }, fine);
+    const base = mixc(.{ 142, 140, 134 }, .{ 117, 116, 112 }, fine);
 
-    return mixc(mixc(base, .{ 174, 172, 164 }, t.smooth(0.62, 0.72, speck)), .{ 91, 100, 105 }, t.smooth(0.3, 0.2, speck) * 0.8);
+    return mixc(mixc(base, .{ 168, 165, 156 }, t.smooth(0.62, 0.72, speck)), .{ 90, 92, 92 }, t.smooth(0.3, 0.2, speck) * 0.8);
 }
 
 fn hardcore(x: f32, z: f32, fine: f32) [3]f32 {
     const speck = t.fbm(x * 2.3 - 8, z * 2.3 + 1);
-    const base = mixc(.{ 110, 96, 80 }, .{ 98, 85, 71 }, fine);
+    const base = mixc(.{ 108, 98, 86 }, .{ 94, 86, 76 }, fine);
 
-    return mixc(base, .{ 156, 140, 118 }, t.smooth(0.64, 0.74, speck) * 0.9);
+    return mixc(base, .{ 150, 140, 124 }, t.smooth(0.64, 0.74, speck) * 0.9);
 }
 
 fn padTone(tone: u8, x: f32, z: f32, fine: f32) [3]f32 {
@@ -127,14 +129,14 @@ fn padTone(tone: u8, x: f32, z: f32, fine: f32) [3]f32 {
         0 => pad(x, z, fine),
         1 => gravel(x, z, fine),
         2 => hardcore(x, z, fine),
-        else => mixc(.{ 190, 168, 120 }, .{ 172, 150, 106 }, fine),
+        else => mixc(.{ 178, 164, 134 }, .{ 160, 146, 118 }, fine),
     };
 }
 
 fn zoneColor(x: f32, z: f32, fine: f32) [3]f32 {
     const wet = t.smooth(0.42, 0.62, t.fbm(x * 0.021 + 3, z * 0.021 - 6));
-    const dry = mixc(.{ 185, 152, 112 }, .{ 157, 121, 89 }, fine);
-    const damp = mixc(.{ 132, 103, 82 }, .{ 114, 88, 72 }, fine);
+    const dry = mixc(.{ 164, 144, 118 }, .{ 140, 122, 100 }, fine);
+    const damp = mixc(.{ 118, 102, 86 }, .{ 102, 89, 76 }, fine);
     const base = mixc(dry, damp, wet * 0.8);
     const scrape = t.smooth(0.6, 0.66, t.fbm(x * 0.045 - 17, z * 0.012 + 4));
 
@@ -218,9 +220,9 @@ fn pad(x: f32, z: f32, fine: f32) [3]f32 {
     const seam_dist = @min(@min(jx, 6 - jx), @min(jz, 6 - jz));
     const joint = 1 - t.smooth(0.12, 0.32, seam_dist);
     const stain = t.smooth(0.5, 0.7, t.fbm(x * 0.07 + 3, z * 0.07));
-    const concrete = mixc(mixc(.{ 184, 186, 182 }, .{ 157, 163, 166 }, fine), .{ 147, 136, 116 }, stain * 0.68);
+    const concrete = mixc(mixc(.{ 158, 154, 146 }, .{ 140, 138, 132 }, fine), .{ 132, 122, 106 }, stain * 0.6);
 
-    return mixc(concrete, .{ 120, 117, 108 }, joint * 0.72);
+    return mixc(concrete, .{ 104, 101, 95 }, joint * 0.8);
 }
 
 const occ_n: usize = 180;
@@ -265,8 +267,8 @@ fn buildOcc() void {
         const c = rot(p.yaw, (info.max[0] + info.min[0]) * 0.5 * p.scale, (info.max[2] + info.min[2]) * 0.5 * p.scale);
         const cx = p.pos.x + c[0];
         const cz = p.pos.z + c[1];
-        const reach: f32 = 1.6;
-        const strength: f32 = if (info.group == .rock) 0.25 else 0.4;
+        const reach: f32 = 2.2;
+        const strength: f32 = if (info.group == .rock) 0.3 else 0.55;
         const ix0: i32 = @intFromFloat(@floor((cx - hx - reach + t.half) / occ_cell));
         const ix1: i32 = @intFromFloat(@ceil((cx + hx + reach + t.half) / occ_cell));
         const iz0: i32 = @intFromFloat(@floor((cz - hz - reach + t.half) / occ_cell));
@@ -311,6 +313,41 @@ fn occAt(x: f32, z: f32) f32 {
     return (a * (1 - ux) + b2 * ux) * (1 - uz) + (c * (1 - ux) + d * ux) * uz;
 }
 
+fn excavation(x: f32, z: f32, h: f32, fine: f32, grit: f32, slope: f32) [3]f32 {
+    const warp = (t.fbm(x * 0.08 + 13, z * 0.08 - 21) - 0.5) * 1.1;
+    const depth = -h + warp;
+    const band = @mod(depth * 1.35 + 40, 3.0);
+    const clay = mixc(.{ 134, 108, 84 }, .{ 120, 98, 78 }, fine);
+    const silt = mixc(.{ 186, 174, 150 }, .{ 168, 156, 132 }, fine);
+    const stony = mixc(.{ 120, 116, 108 }, .{ 100, 97, 92 }, grit);
+    var c = clay;
+
+    c = mixc(c, silt, t.smooth(0.8, 1.0, band) * (1 - t.smooth(1.65, 1.85, band)));
+    c = mixc(c, stony, t.smooth(2.1, 2.3, band) * (0.65 + grit * 0.35));
+    c = mixc(c, .{ 82, 72, 62 }, (1 - t.smooth(0.0, 0.12, @abs(band - 2.05))) * 0.7);
+    c = mixc(c, .{ 88, 76, 64 }, 1 - t.smooth(0.2, 1.2, depth));
+
+    const runnel = t.smooth(0.58, 0.7, t.fbm(x * 0.55 + z * 0.55, h * 0.09 + (x - z) * 0.04));
+    const wall = t.smooth(0.04, 0.16, slope);
+
+    c = mixc(c, .{ 104, 92, 80 }, runnel * 0.55);
+    c = mixc(c, .{ 182, 170, 148 }, t.smooth(0.66, 0.74, fine) * 0.3);
+
+    const wet = t.smooth(0.55, 0.7, t.fbm(x * 0.09, z * 0.09));
+    const toe = t.smooth(pit_floor + 1.6, pit_floor + 0.2, h);
+    const ramp_mid = (ramp_z[0] + ramp_z[1]) * 0.5;
+    const lane = @abs(@abs(z - ramp_mid + (fine - 0.5) * 0.8) - 1.5);
+    const rut = (1 - t.smooth(0.2, 0.75, lane)) * (1 - t.smooth(ramp_z[1] - ramp_mid, ramp_z[1] - ramp_mid + 2, @abs(z - ramp_mid)));
+    var floor_c = mixc(.{ 136, 126, 112 }, .{ 114, 106, 96 }, grit);
+
+    floor_c = mixc(floor_c, .{ 98, 90, 80 }, rut * 0.6);
+    floor_c = mixc(floor_c, .{ 90, 84, 77 }, wet * 0.5);
+    floor_c = mixc(floor_c, .{ 92, 85, 77 }, t.smooth(pit[3] - 6, pit[3] - 2.6, z) * 0.55);
+    c = mixc(c, .{ 96, 86, 76 }, toe * 0.6);
+
+    return mixc(floor_c, c, wall);
+}
+
 fn ground(x: f32, z: f32) api.Rgb {
     const n = t.normal(x, z);
     const slope = 1 - n.y;
@@ -322,16 +359,16 @@ fn ground(x: f32, z: f32) api.Rgb {
     const patch = t.fbm(x * 0.07 - 40, z * 0.07 + 9);
     var c: [3]f32 = zoneColor(x, z, fine);
 
-    c = mixc(c, .{ 144, 128, 106 }, t.smooth(0.45, 0.7, patch) * 0.35);
-    c = mixc(c, .{ 92, 76, 60 }, t.smooth(0.52, 0.7, blot) * 0.5);
-    c = mixc(c, .{ 84, 74, 64 }, t.smooth(0.55, 0.72, grit) * 0.4);
-    c = mixc(c, .{ 166, 148, 122 }, t.smooth(0.6, 0.75, t.fbm(x * 0.6 - 9, z * 0.6 + 4)) * 0.3);
+    c = mixc(c, .{ 140, 130, 114 }, t.smooth(0.45, 0.7, patch) * 0.35);
+    c = mixc(c, .{ 92, 80, 68 }, t.smooth(0.52, 0.7, blot) * 0.45);
+    c = mixc(c, .{ 86, 79, 71 }, t.smooth(0.55, 0.72, grit) * 0.4);
+    c = mixc(c, .{ 164, 152, 132 }, t.smooth(0.6, 0.75, t.fbm(x * 0.6 - 9, z * 0.6 + 4)) * 0.3);
 
     const pooled = t.fbm(x * 0.06 + 70, z * 0.06 - 30);
     const puddle = t.smooth(0.68, 0.72, pooled);
     const wet_rim = t.smooth(0.57, 0.71, pooled + (grit - 0.5) * 0.038);
-    c = mixc(c, .{ 110, 94, 79 }, wet_rim * 0.62);
-    c = mixc(c, .{ 78, 83, 85 }, puddle * 0.74);
+    c = mixc(c, .{ 106, 96, 84 }, wet_rim * 0.62);
+    c = mixc(c, .{ 76, 80, 81 }, puddle * 0.74);
 
     const road = roadDist(x, z);
 
@@ -340,13 +377,13 @@ fn ground(x: f32, z: f32) api.Rgb {
         const exposed = t.smooth(0.18, 0.66, 0.68 * fine + 0.32 * patch);
         const lane = @abs(road - 2.15 + (drift - 0.5) * 1.3);
 
-        const compacted = mixc(.{ 174, 159, 136 }, .{ 144, 130, 113 }, fine);
-        const rut = mixc(.{ 121, 99, 76 }, .{ 99, 84, 68 }, grit);
+        const compacted = mixc(.{ 164, 154, 138 }, .{ 138, 130, 118 }, fine);
+        const rut = mixc(.{ 112, 99, 84 }, .{ 92, 83, 72 }, grit);
 
         c = mixc(c, compacted, 1 - t.smooth(4.3, 6.5, road));
         c = mixc(c, rut, (1 - t.smooth(0.12, 1.20, lane)) * (0.15 + exposed * 0.63));
         const shoulder = @abs(road - 4.7 + (patch - 0.5) * 2.2);
-        c = mixc(c, .{ 190, 163, 128 }, (1 - t.smooth(0.1, 1.5, shoulder)) * (0.22 + grit * 0.38));
+        c = mixc(c, .{ 176, 162, 138 }, (1 - t.smooth(0.1, 1.5, shoulder)) * (0.22 + grit * 0.38));
     }
 
     // Windblown fines interrupt the slab perimeter where loaders cross it.
@@ -362,29 +399,24 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     if (inRect(x, z, -70, -34, -50, 32)) c = gravel(x, z, fine);
 
-    if (inRect(x, z, -71, -71, -46, -52)) c = mixc(gravel(x, z, fine), .{ 150, 140, 124 }, 0.4);
+    if (inRect(x, z, -71, -71, -46, -52)) c = mixc(gravel(x, z, fine), .{ 146, 138, 124 }, 0.4);
 
     for (pads[0..pad_n]) |pd| {
         if (inRect(x, z, pd.r.x0, pd.r.z0, pd.r.x1, pd.r.z1)) c = padTone(pd.tone, x, z, fine);
     }
 
     if (h < -0.3) {
-        const wet = t.smooth(0.55, 0.7, t.fbm(x * 0.09, z * 0.09));
-
-        const strata = t.smooth(0.29, 0.72, t.fbm(x * 0.045 + z * 0.032, h * 0.68 + fine * 0.4));
-        const cut = mixc(.{ 128, 88, 65 }, .{ 183, 142, 98 }, strata);
-
-        c = mixc(cut, .{ 96, 78, 63 }, wet * 0.74);
+        c = excavation(x, z, h, fine, grit, slope);
 
         if (h < pit_floor + 0.2 and inRect(x, z, pit_c[0] - 11, pit_c[1] - 10.5, pit_c[0] + 11, pit_c[1] + 10.5)) c = pad(x, z, fine);
     }
 
-    if (slope > 0.12 and h >= -0.3) c = mixc(c, .{ 124, 98, 74 }, t.smooth(0.12, 0.35, slope));
+    if (slope > 0.12 and h >= -0.3) c = mixc(c, .{ 122, 108, 92 }, t.smooth(0.12, 0.35, slope));
 
     const md = moundAt(x, z);
 
     if (md.h > 0.15) {
-        const tones = [3][3]f32{ .{ 112, 86, 62 }, .{ 176, 156, 116 }, .{ 140, 128, 112 } };
+        const tones = [3][3]f32{ .{ 112, 96, 80 }, .{ 170, 156, 126 }, .{ 138, 130, 118 } };
         const grain = 0.92 + fine * 0.16;
 
         c = mixc(c, api.mix3(tones[md.tone], .{ tones[md.tone][0] * grain, tones[md.tone][1] * grain, tones[md.tone][2] * grain }, 1), t.smooth(0.15, 0.8, md.h));
@@ -394,7 +426,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     var occ: f32 = occAt(x, z);
 
-    for (shade_rects) |r| occ = @min(occ, 0.7 + 0.3 * t.smooth(0, 3.2, rectDist(r, x, z)));
+    for (shade_rects) |r| occ = @min(occ, 0.6 + 0.4 * t.smooth(0, 3.6, rectDist(r, x, z)));
 
     for (stacks) |st| {
         const w: f32 = if (st.yaw > 0.1) 1.4 else 3.2;
@@ -402,7 +434,7 @@ fn ground(x: f32, z: f32) api.Rgb {
         const dx = @max(@abs(x - st.x) - w, 0);
         const dz = @max(@abs(z - st.z) - d, 0);
 
-        occ = @min(occ, 0.74 + 0.26 * t.smooth(0, 2.2, @sqrt(dx * dx + dz * dz)));
+        occ = @min(occ, 0.62 + 0.38 * t.smooth(0, 2.6, @sqrt(dx * dx + dz * dz)));
     }
 
     return api.shade(c, vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
@@ -823,14 +855,12 @@ fn foundations(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
 
     for ([_]f32{ -6, -2, 2, 6 }) |sx| {
         lp(b, .scaffold, cx, cz, yaw, sx, 8.2, 0, 0, 1);
-        lp(b, .scaffold, cx, cz, yaw, sx, 8.2, 3.1, 0, 1);
     }
 
-    lbox(b, cx, cz, yaw, -8, 7.5, 8, 8.9, 6.2);
+    lbox(b, cx, cz, yaw, -8, 7.5, 8, 8.9, 3.1);
     lp(b, .pallet, cx, cz, yaw, -8, -5, 0, 0.1, 1);
     lp(b, .bag, cx, cz, yaw, -7.6, -3.4, 0, 0.5, 1);
     lp(b, .rebar, cx, cz, yaw, 7.5, -4.5, 0, half_pi, 1);
-    lp(b, .mixer, cx, cz, yaw, 6, 4, 0, 0.6, 1);
 }
 
 fn yard(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
@@ -839,35 +869,30 @@ fn yard(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     const row = [_]K{ .wrap, .wrap, .ibc, .wrap, .ibc, .ibc, .wrap, .wrap, .wrap };
     var n: usize = 0;
 
-    for ([_]f32{ -5, -2.6 }) |lz| {
-        var lx: f32 = -7;
+    for ([_]f32{-3.8}) |lz| {
+        var lx: f32 = -6;
 
-        while (lx <= 7) : (lx += 1.75) {
+        while (lx <= 6) : (lx += 2) {
             const k2 = row[(n * 5 + @as(usize, @intFromFloat(lz + 10))) % row.len];
 
             n += 1;
             lp(b, k2, cx, cz, yaw, lx, lz, 0, b.rng.range(-0.06, 0.06), 1);
-
-            if (b.rng.next() < 0.35 and k2 == .wrap) lp(b, .wrap, cx, cz, yaw, lx, lz, 1.21, b.rng.range(-0.1, 0.1), 1);
         }
     }
 
     lp(b, .precast, cx, cz, yaw, -5, 1.6, 0, 0, 1);
     lp(b, .precast, cx, cz, yaw, -5, 1.6, 0.9, 0.04, 1);
-    lp(b, .pipes, cx, cz, yaw, 0.5, 1.6, 0, 0, 1);
     lp(b, .timber, cx, cz, yaw, 5.5, 1.6, 0, 0, 1);
     lp(b, .scafstack, cx, cz, yaw, -5, 5, 0, 0, 1);
     lp(b, .spool, cx, cz, yaw, 0, 5, 0, 0.3, 1);
-    lp(b, .spool, cx, cz, yaw, 1.6, 5.2, 0, 1.1, 1);
     lp(b, .bag, cx, cz, yaw, 4, 5, 0, 0.2, 1);
     lp(b, .bag, cx, cz, yaw, 5.4, 5.3, 0, 0.9, 1);
 
     var lx: f32 = -8;
 
-    while (lx <= 8) : (lx += 2) lp(b, .pedbar, cx, cz, yaw, lx, -7.4, 0, 0, 1);
+    while (lx <= 8) : (lx += 4) lp(b, .pedbar, cx, cz, yaw, lx, -7.4, 0, 0, 1);
 
     lbox(b, cx, cz, yaw, -9, -7.6, 9, -7.2, 1.1);
-    lp(b, .lamp, cx, cz, yaw, 8.5, 6.5, 0, 2.2, 1);
 }
 
 fn cabinRow(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
@@ -931,7 +956,7 @@ fn boxStack(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
 
     for ([_]f32{ -3.2, 0, 3.2 }) |lz| {
         const k2 = kinds[(i + @as(usize, @intFromFloat(b.rng.range(0, 2.99)))) % 3];
-        const n: u32 = if (i == 1) 3 else 2;
+        const n: u32 = if (i == 1) 2 else 1;
         var lvl: u32 = 0;
 
         i += 1;
@@ -956,9 +981,6 @@ fn earthBank(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     addPad(cx, cz, 8, 6, 3);
     lp(b, .spoil, cx, cz, yaw, -2, 1, -0.3, 0.4, 2.2);
     lp(b, .sandbags, cx, cz, yaw, -2, -5, 0, 0, 1);
-    lp(b, .sandbags, cx, cz, yaw, 2.2, -5, 0, 0.05, 1);
-    lp(b, .sandbags, cx, cz, yaw, 6, -3.5, 0, half_pi, 1);
-    lp(b, .pipes, cx, cz, yaw, 5, 3, 0, half_pi, 1);
     lp(b, .tplate, cx, cz, yaw, 3, -1, 0.02, 0.2, 1.4);
     lp(b, .cone, cx, cz, yaw, 4.5, -1.5, 0, 0, 1);
     lp(b, .cone, cx, cz, yaw, 1.5, 0.5, 0, 0, 1);
@@ -1069,6 +1091,111 @@ fn decals(b: *Builder) void {
     b.put(kit.of(.puddle), -25.934933, -43.900562, 3.8942301, 0.84721816);
 }
 
+fn pedRun(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    line(b, .pedbar, x0, z0, x1, z1, 2.05);
+    put(b, .cone, x0 + (x0 - x1) * 0.04, z0 + (z0 - z1) * 0.04, 0);
+    put(b, .cone, x1 + (x1 - x0) * 0.04, z1 + (z1 - z0) * 0.04, 0);
+}
+
+fn haulEdges(b: *Builder) void {
+    pedRun(b, -28, 46.4, -16, 46.4);
+    pedRun(b, -4, 46.4, 8, 46.4);
+    pedRun(b, -10, 34.2, 4, 34.2);
+    pedRun(b, 50.4, -1, 50.4, 7);
+    pedRun(b, -37.6, 8, -37.6, 20);
+    pedRun(b, -50.6, -46, -50.6, -36);
+    line(b, .barrier, 50.4, 30, 50.4, 38, 4);
+    line(b, .barrier, -37.6, -30, -37.6, -22, 4);
+}
+
+fn pitRim(b: *Builder) void {
+    for ([_][3]f32{ .{ 68.3, -58, 1.25 }, .{ 68.4, -47, 1.1 }, .{ 68.2, -35, 1.3 }, .{ 68.5, -25, 1.0 } }) |q| putS(b, .spoil, q[0], q[1], q[0] * 0.3 + q[1], q[2]);
+
+    for ([_][3]f32{ .{ 18, -69.6, 1.0 }, .{ 30, -69.4, 1.15 }, .{ 45, -69.7, 0.95 }, .{ 57, -69.5, 1.1 } }) |q| putS(b, .spoil, q[0], q[1], q[0] * 0.7, q[2]);
+
+    putS(b, .spoil, 5.2, -60, 0.8, 1.3);
+    putS(b, .spoil, 4.6, -54.5, 2.1, 1.0);
+    lp(b, .tplate, 66.5, -41, half_pi, 0, 0, 0.02, 0, 1.4);
+    lp(b, .tplate, 66.5, -30, half_pi, 0, 0, 0.02, 0.1, 1.4);
+}
+
+fn craneFeet(b: *Builder) void {
+    const yaw: f32 = 0.8;
+
+    lp(b, .pallet, 26, -6, yaw, 5.4, -1.2, 0, 0, 1);
+    lp(b, .pallet, 26, -6, yaw, 5.4, 0.1, 0, 0.08, 1);
+    lp(b, .bag, 26, -6, yaw, 5.6, 1.5, 0, 0.3, 1);
+    lp(b, .ibc, 26, -6, yaw, -5.6, 1.5, 0, 0, 1);
+    lp(b, .cone, 26, -6, yaw, 4.6, 4.6, 0, 0, 1);
+    lp(b, .cone, 26, -6, yaw, -4.6, -4.6, 0, 0, 1);
+    lp(b, .tplate, 26, -6, yaw, 0, 5.2, 0.02, 0, 1.4);
+
+    lp(b, .ibc, -62, 36, 1.83, 5.2, -1.2, 0, 0, 1);
+    lp(b, .ibc, -62, 36, 1.83, 5.2, 0.1, 0, 0.1, 1);
+    lp(b, .wrap, -62, 36, 1.83, 5.3, -2.6, 0, 0, 1);
+    lp(b, .cone, -62, 36, 1.83, -4.8, 4.4, 0, 0, 1);
+}
+
+fn frameDressing(b: *Builder) void {
+    const fx = frame_at[0];
+    const fz = frame_at[1];
+
+    for ([_][3]f32{ .{ 3, -3.6, 0 }, .{ 4.1, -3.6, 0.1 }, .{ 5.2, -3.5, -0.05 } }) |q| lp(b, .wrap, fx, fz, 0, q[0], q[1], 0, q[2], 1);
+
+    lp(b, .ibc, fx, fz, 0, 7, -3.6, 0, 0.1, 1);
+    lp(b, .sandbags, fx, fz, 0, 12.5, -3.4, 0, 0, 1);
+    lp(b, .pallet, fx, fz, 0, -4, 3, 0, 0.2, 1);
+    lp(b, .bag, fx, fz, 0, -4.2, 4.4, 0, 0.5, 1);
+    lp(b, .scafstack, fx, fz, 0, 20.4, 4, 0, half_pi, 1);
+}
+
+fn yardDressing(b: *Builder) void {
+    for ([_][4]f32{ .{ -65, -11, 0, 0 }, .{ -63.6, -10.4, 0.2, 1 }, .{ -65, 2.5, 0, 2 }, .{ -63.7, 2.6, 0.1, 2 }, .{ -64.6, 3.8, 0.4, 3 }, .{ -54.6, -9.6, 0, 4 }, .{ -55.6, -9.6, 0.1, 4 }, .{ -55, 13, half_pi, 5 }, .{ -65.2, 13.2, 0, 1 } }) |q| {
+        const kind: K = switch (@as(u8, @intFromFloat(q[3]))) {
+            0, 1 => .ibc,
+            2 => .pallet,
+            3 => .bag,
+            4 => .wrap,
+            else => .skip,
+        };
+
+        put(b, kind, q[0], q[1], q[2]);
+    }
+}
+
+fn rebarYard(b: *Builder, cx: f32, cz: f32) void {
+    addPad(cx, cz, 8, 5, 2);
+
+    for ([_][4]f32{ .{ -5, -1, 0, 0 }, .{ -0.2, -0.9, -0.05, 0 }, .{ 3.2, -1, 0, 1 }, .{ -4, 2.6, half_pi, 2 }, .{ 1, 2.8, 0, 3 }, .{ 2.3, 2.9, 0.1, 3 }, .{ 5.6, 2.4, 0.5, 4 } }) |q| {
+        const kind: K = switch (@as(u8, @intFromFloat(q[3]))) {
+            0 => .rebar,
+            1 => .precast,
+            2 => .timber,
+            3 => .pallet,
+            else => .bag,
+        };
+
+        lp(b, kind, cx, cz, 0, q[0], q[1], 0, q[2], 1);
+    }
+
+    lp(b, .precast, cx, cz, 0, 3.2, -1, 0.9, 0.06, 1);
+}
+
+fn detail(b: *Builder) void {
+    rebarYard(b, -24, 62);
+    yard(b, 20, 62, 0);
+    boxStack(b, -14, -60, 0);
+    earthBank(b, -30, -24, 0);
+
+    for ([_][4]f32{ .{ -36.5, 26, half_pi, 2 }, .{ 30, 44.5, 0, 5 }, .{ 54, 34, half_pi, 1 } }) |q| clusterK(b, q[0], q[1], q[2], @intFromFloat(q[3]));
+
+    haulEdges(b);
+    pitRim(b);
+    craneFeet(b);
+    frameDressing(b);
+    yardDressing(b);
+}
+
 fn build(b: *Builder) void {
     pad_n = 0;
     perimeter(b);
@@ -1084,6 +1211,7 @@ fn build(b: *Builder) void {
     roadDressing(b);
     pitCover(b);
     decals(b);
+    detail(b);
 }
 
 fn spots(gpa: std.mem.Allocator) void {

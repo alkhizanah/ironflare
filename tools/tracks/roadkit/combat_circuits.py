@@ -2,6 +2,7 @@
 
 import math
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ from path import centreline, fillets, resample_closed
 
 HALF = 240
 CELL = 3
+SCALE = float(__import__('os').environ.get('CIRCUIT_SCALE', '1'))
 
 # Corners are x, z and radius in metres. The grid starts on the opening straight.
 CIRCUITS = {
@@ -28,11 +30,6 @@ CIRCUITS = {
         [(-146, -145, 61), (103, -140, 59), (165, -52, 53), (116, 22, 46),
          (142, 101, 52), (21, 163, 53), (-57, 83, 47), (-143, 105, 47), (-166, -7, 49)],
     ),
-    "coast": (
-        7.5, (-47, -138), 1, 6,
-        [(-164, -139, 57), (125, -136, 65), (174, -53, 52), (157, 106, 54),
-         (12, 129, 51), (-28, 99, 50), (-137, 109, 51), (-158, 4, 48)],
-    ),
     "construction": (
         7.3, (-68, -111), 3, 5,
         [(-174, -111, 48), (75, -111, 50), (155, -64, 47), (155, 62, 47),
@@ -42,11 +39,6 @@ CIRCUITS = {
         6.9, (-58, -124), 3, 6,
         [(-155, -124, 46), (86, -124, 48), (150, -53, 47), (119, 29, 46),
          (150, 100, 45), (51, 138, 45), (-42, 89, 46), (-143, 119, 47), (-170, -15, 47)],
-    ),
-    "racing": (
-        8.2, (-49, -138), 0, 4,
-        [(-181, -137, 74), (103, -139, 84), (184, -49, 68), (178, 89, 63),
-         (65, 150, 67), (-124, 136, 61), (-179, 77, 61)],
     ),
     "lab": (
         7.5, (-53, -126), 3, 4,
@@ -79,10 +71,8 @@ def course_points(corners):
 HILLS = {
     "desert": ((208, 47, 44, 90, 16), (-196, 138, 48, 52, 13)),
     "islands": ((197, 91, 51, 83, 18), (-114, 186, 77, 50, 15)),
-    "coast": ((193, 84, 50, 77, 14), (-123, 177, 73, 50, 12)),
     "construction": ((216, 48, 44, 83, 16), (-110, 166, 77, 60, 10)),
     "japan": ((214, -53, 37, 100, 29), (135, 179, 86, 42, 22), (-147, 158, 60, 58, 17)),
-    "racing": ((216, 13, 52, 91, 21), (-142, 189, 78, 52, 16)),
     "lab": ((207, 25, 37, 92, 24), (-114, 180, 72, 65, 20)),
 }
 
@@ -93,8 +83,9 @@ def smooth(a, b, x):
 
 
 def make_field(points, width, theme, lift, name):
-    axis = np.arange(-HALF, HALF + CELL, CELL)
-    x, z = np.meshgrid(axis, axis)
+    axis = np.arange(-HALF * SCALE, HALF * SCALE + CELL, CELL)
+    wx, wz = np.meshgrid(axis, axis)
+    x, z = wx / SCALE, wz / SCALE
     distance_sq = np.full(x.shape, np.inf)
     road_height = np.zeros(x.shape)
     phase = np.arange(len(points)) * (2 * math.pi / len(points))
@@ -102,8 +93,8 @@ def make_field(points, width, theme, lift, name):
 
     for i, (a, b) in enumerate(zip(points, np.roll(points, -1, axis=0))):
         delta = b - a
-        along = np.clip(((x - a[0]) * delta[0] + (z - a[1]) * delta[1]) / (delta @ delta), 0, 1)
-        d = (x - a[0] - along * delta[0]) ** 2 + (z - a[1] - along * delta[1]) ** 2
+        along = np.clip(((wx - a[0]) * delta[0] + (wz - a[1]) * delta[1]) / (delta @ delta), 0, 1)
+        d = (wx - a[0] - along * delta[0]) ** 2 + (wz - a[1] - along * delta[1]) ** 2
         best = d < distance_sq
         distance_sq[best] = d[best]
         road_height[best] = heights[i] + along[best] * (heights[(i + 1) % len(points)] - heights[i])
@@ -131,7 +122,7 @@ def make_field(points, width, theme, lift, name):
 
     verge = smooth(width + 3, width + 26, distance)
     surface = road_height * (1 - verge) + natural * verge
-    header = struct.pack("<4sIff", b"SCN1", len(axis), HALF, CELL)
+    header = struct.pack("<4sIff", b"SCN1", len(axis), HALF * SCALE, CELL)
     return header + surface.astype("<f4").tobytes() + (distance - width).astype("<f4").tobytes() + struct.pack("<I", 0)
 
 
@@ -155,7 +146,13 @@ def make_course(points, spacing, width):
 def main():
     out = Path(__file__).resolve().parents[3] / "src/shared/maps/circuits"
     out.mkdir(exist_ok=True)
+    only = sys.argv[1].split(",") if len(sys.argv) > 1 else None
     for name, (width, start, theme, lift, corners) in CIRCUITS.items():
+        if only and name not in only:
+            continue
+
+        corners = [(x * SCALE, z * SCALE, r * SCALE) for x, z, r in corners]
+        start = (start[0] * SCALE, start[1] * SCALE)
         points, _, spacing = course_points(corners)
         origin = np.argmin(np.linalg.norm(points - start, axis=1))
         points = np.roll(points, -origin, axis=0)

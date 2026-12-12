@@ -19,6 +19,9 @@ const records = @import("records.zig");
 const frame = @import("frame.zig");
 const net = @import("net.zig");
 const startlights = @import("startlights.zig");
+const dronemode = @import("dronemode.zig");
+const dronehud = @import("dronehud.zig");
+const scopeview = @import("scopeview.zig");
 
 const weapons = shared.weapons;
 const race_rules = shared.race;
@@ -54,6 +57,14 @@ pub fn draw(g: Game, view: View, font: rl.Font, icons: *const icons_mod.Icons, p
 
     font_ref = font;
     left_edge = null;
+
+    if (dronemode.active) {
+        if (!playing) return pause(g, pad, .none);
+
+        if (!net.dialogUp()) dronehud.draw(g, font);
+
+        return;
+    }
 
     if (!playing) {
         pause(g, pad, .none);
@@ -443,7 +454,7 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
     return action;
 }
 
-fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
+pub fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
     const a = g.hurt_flash / 0.45;
     const red = ui.fade(ui.red, a * 0.35);
     const clear = ui.fade(ui.red, 0);
@@ -529,22 +540,54 @@ fn scopeMask(g: Game, cx: f32, cy: f32, u: f32, h: f32) void {
 
     if (k <= 0) return;
 
-    const w: f32 = @floatFromInt(rl.GetScreenWidth());
-    const half = @min(w, h) / 2;
-    const turn = 22.5;
-    const corner = half / @cos(std.math.pi / 8.0);
+    const frame_view: scopeview.Frame = .{ .cx = cx, .cy = cy, .h = h, .u = u, .k = k, .yaw = g.yaw, .pitch = g.pitch, .speed = g.player.vel.flatLength(), .steady = g.steadying, .time = @floatCast(rl.GetTime()), .dt = rl.GetFrameTime() };
+    const off = scopeview.offset(frame_view);
+    const half = scopeview.lensRadius(h);
     const black = ui.rgba(4, 5, 6, 255);
 
-    rl.DrawRing(v2(cx, cy), corner, @sqrt(w * w + h * h), turn, turn + 360, 8, ui.fade(black, k));
-    rl.DrawPolyLinesEx(v2(cx, cy), 8, corner, turn, 16 * u, ui.fade(black, 0.28 * k));
-    rl.DrawPolyLinesEx(v2(cx, cy), 8, corner, turn, 6 * u, ui.fade(black, 0.5 * k));
+    scopeview.housing(frame_view, off);
 
-    const ink = ui.fade(ui.rgba(8, 10, 12, 255), 0.92 * k);
-    const thin = @max(1.5, 1.6 * u);
+    const ink = ui.fade(ui.rgba(6, 7, 8, 255), 0.94 * k);
+    const thin = @max(1.2, 1.3 * u);
+    const post = @max(2.5, 3.4 * u);
+    const reach = half + 24 * u;
+    const gap = 0.05 * half;
 
-    rl.DrawLineEx(v2(cx - half, cy), v2(cx + half, cy), thin, ink);
-    rl.DrawLineEx(v2(cx, cy - half), v2(cx, cy + half), thin, ink);
-    rl.DrawCircleV(v2(cx, cy), @max(1.5, 2.2 * u), ui.fade(ui.rgba(255, 52, 40, 255), k));
+    rl.DrawLineEx(v2(cx - reach, cy), v2(cx + reach, cy), thin, ink);
+    rl.DrawLineEx(v2(cx, cy - reach), v2(cx, cy + reach), thin, ink);
+    rl.DrawLineEx(v2(cx - reach, cy), v2(cx - half * 0.58, cy), post, ink);
+    rl.DrawLineEx(v2(cx + half * 0.58, cy), v2(cx + reach, cy), post, ink);
+    rl.DrawLineEx(v2(cx, cy - reach), v2(cx, cy - half * 0.72), post, ink);
+    rl.DrawLineEx(v2(cx, cy + half * 0.74), v2(cx, cy + reach), post, ink);
+
+    var i: f32 = 1;
+
+    while (i <= 5) : (i += 1) {
+        const at = half * (0.1 * i + 0.02);
+        const r = @max(1.4, 1.7 * u);
+
+        rl.DrawCircleV(v2(cx - at, cy), r, ink);
+        rl.DrawCircleV(v2(cx + at, cy), r, ink);
+    }
+
+    i = 1;
+
+    while (i <= 6) : (i += 1) {
+        const y = cy + gap + half * 0.1 * i;
+        const long = @mod(i, 2) == 0;
+        const wide = @as(f32, if (long) 15 else 8) * u * (1 - 0.04 * i);
+
+        rl.DrawLineEx(v2(cx - wide, y), v2(cx + wide, y), thin, ink);
+
+        if (long) {
+            var num: [4]u8 = undefined;
+            const label = print(&num, "{d:.0}", .{i / 2 + 2});
+
+            rl.DrawTextEx(font_ref, label.ptr, v2(cx + wide + 5 * u, y - 6 * u), 12 * u, 0, ink);
+        }
+    }
+
+    rl.DrawCircleV(v2(cx, cy), @max(1.2, 1.5 * u), ink);
 
     var low: [24]u8 = undefined;
     const level = print(&low, "{d:.0}x", .{g.currentZoom()});
@@ -1133,7 +1176,7 @@ fn prompt(g: Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, buf: []u8
     interact(font, u, cx, cy + 90 * u, key, verb, print(buf, "{s}", .{spec.name}), color);
 }
 
-const Key = struct { k: [:0]const u8, a: [:0]const u8 };
+pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
 const wheel_keys = [_]Key{
     .{ .k = "W", .a = "Gas" },       .{ .k = "S", .a = "Brake" },       .{ .k = "Space", .a = "Handbrake" },
@@ -1242,7 +1285,7 @@ fn pause(g: Game, pad: bool, ride: Ride) void {
     menu.drawResume();
 
     const area = l.controls orelse return;
-    const binds: []const Bind = if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) &controller else &keyboard;
+    const binds: []const Bind = if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) &controller else &keyboard;
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
     const between = 20 * s;

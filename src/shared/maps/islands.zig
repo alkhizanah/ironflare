@@ -246,7 +246,7 @@ pub fn offshore(x: f32, z: f32) f32 {
     const px = @max(@abs(x - pier_x) - 2.2, 0);
     const pz = @max(-api.arena_half - z, z - vz0, 0);
 
-    const open = @max(squareNorm(x, z) - islandEdge(x, z), (vz0 - z) * 1.8);
+    const open = @max((squareNorm(x, z) - islandEdge(x, z)) * 1.5, (vz0 - z) * 6.0);
 
     return @min(open, @sqrt(px * px + pz * pz) * 2.2);
 }
@@ -308,9 +308,9 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const pd = pathDistance(x, z);
 
     const dry = tr.fbm(x * 0.03 + 40, z * 0.03 - 12);
-    const maquis = tr.smooth(0.35, 0.61, tr.fbm(x * 0.09 + 17, z * 0.09 - 3) + (fleck - 0.5) * 0.22);
-    const straw = mix3(.{ 157, 151, 105 }, .{ 184, 168, 123 }, tr.smooth(0.31, 0.67, dry));
-    const hillside = mix3(straw, .{ 105, 119, 77 }, maquis);
+    const maquis = tr.smooth(0.4, 0.66, tr.fbm(x * 0.09 + 17, z * 0.09 - 3) + (fleck - 0.5) * 0.22);
+    const straw = mix3(.{ 160, 150, 108 }, .{ 187, 170, 126 }, tr.smooth(0.31, 0.67, dry));
+    const hillside = mix3(straw, .{ 98, 109, 72 }, maquis);
     // Cultivated terraces keep a strip of dry earth between each grassy bank.
     const row = @sin(h * 1.65 + x * 0.22 + fleck * 1.3);
     const tilth = mix3(.{ 146, 119, 87 }, .{ 137, 143, 96 }, tr.smooth(-0.64, 0.38, row));
@@ -451,6 +451,178 @@ fn houseKind(b: *Builder, c: i32, k_: i32) struct { kind: Kind, floors: f32, dom
     return .{ .kind = b.rng.pick(Kind, &.{ of(.cube1), of(.cube1), of(.cube1b), of(.cube1c), of(.cube1b) }), .floors = 1, .dome = false };
 }
 
+fn hrand(x: f32, z: f32, salt: u32) f32 {
+    const ix: u32 = @bitCast(@as(i32, @intFromFloat(@floor(x * 7.31))));
+    const iz: u32 = @bitCast(@as(i32, @intFromFloat(@floor(z * 5.17))));
+    var h: u32 = (ix *% 73856093) ^ (iz *% 19349663) ^ (salt *% 83492791);
+
+    h ^= h >> 13;
+    h *%= 0x5bd1e995;
+    h ^= h >> 15;
+
+    return @as(f32, @floatFromInt(h & 0xffff)) / 65535.0;
+}
+
+const Opening = struct { u: f32, door: bool };
+
+const patterns = [4][]const Opening{
+    &.{ .{ .u = 0.31, .door = true }, .{ .u = 0.76, .door = false } },
+    &.{.{ .u = 0.5, .door = false }},
+    &.{ .{ .u = 0.23, .door = false }, .{ .u = 0.69, .door = true } },
+    &.{},
+};
+
+const face_w: f32 = 4.28;
+const face_p0 = [4][2]f32{ .{ -2.14, 2.14 }, .{ 2.14, 2.14 }, .{ 2.14, -2.14 }, .{ -2.14, -2.14 } };
+const face_t = [4][2]f32{ .{ 1, 0 }, .{ 0, -1 }, .{ -1, 0 }, .{ 0, 1 } };
+const face_n = [4][2]f32{ .{ 0, 1 }, .{ 1, 0 }, .{ 0, -1 }, .{ -1, 0 } };
+
+fn kindSpin(kind: Kind) i32 {
+    if (kind == of(.cube1b) or kind == of(.cube1p) or kind == of(.cube2b)) return 1;
+
+    if (kind == of(.cube1c) or kind == of(.cube2c)) return 2;
+
+    if (kind == of(.cube3)) return 3;
+
+    return 0;
+}
+
+const Span = struct {
+    lo: [10]f32 = undefined,
+    hi: [10]f32 = undefined,
+    n: usize = 0,
+
+    fn add(s: *Span, lo: f32, hi: f32) void {
+        if (s.n == s.lo.len) return;
+
+        s.lo[s.n] = lo;
+        s.hi[s.n] = hi;
+        s.n += 1;
+    }
+
+    fn free(s: *const Span, lo: f32, hi: f32) bool {
+        if (lo < 0.08 or hi > face_w - 0.08) return false;
+
+        for (s.lo[0..s.n], s.hi[0..s.n]) |a, c| {
+            if (hi > a and lo < c) return false;
+        }
+
+        return true;
+    }
+};
+
+fn wallPut(b: *Builder, kind: Kind, x: f32, z: f32, yaw: f32, face: usize, u: f32, out: f32, y: f32, wyaw: f32, scale: f32) void {
+    const lx = face_p0[face][0] + face_t[face][0] * u + face_n[face][0] * out;
+    const lz = face_p0[face][1] + face_t[face][1] * u + face_n[face][1] * out;
+    const q = wd.rotPoint(x, z, yaw, lx, lz);
+
+    b.putAt(kind, vec(q[0], y, q[1]), wyaw, scale);
+}
+
+fn wallDetail(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32, yaw: f32, plaza: bool) void {
+    const spin_k = kindSpin(kind);
+    const nfl: i32 = @intFromFloat(floors);
+
+    for (0..4) |i| {
+        const n = wd.rotPoint(0, 0, yaw, face_n[i][0], face_n[i][1]);
+        const south = n[1] < -0.5;
+        const north = n[1] > 0.5;
+
+        if (!south and !north) continue;
+
+        const wyaw = std.math.atan2(n[0], n[1]);
+        const fi: i32 = @intCast(i);
+        const f0 = patterns[@intCast(@mod(fi - spin_k, 4))];
+        var vent = false;
+        var any = false;
+
+        for (f0) |o| vent = vent or o.door;
+
+        var f: i32 = 0;
+
+        while (f < nfl) : (f += 1) any = any or patterns[@intCast(@mod(fi - spin_k - f, 4))].len > 0;
+
+        f = 0;
+
+        while (f < nfl) : (f += 1) {
+            if (north and f == 0) continue;
+
+            const pat = patterns[@intCast(@mod(fi - spin_k - f, 4))];
+            const fy = base + @as(f32, @floatFromInt(f)) * tier;
+            const top_floor = f == nfl - 1;
+            const salt: u32 = @intCast(i * 7 + @as(usize, @intCast(f)) * 31);
+            var used: Span = .{};
+
+            for (pat) |o| {
+                const ox = o.u * face_w;
+
+                if (o.door and f == 0) {
+                    if (o.u < 0.5) used.add(ox - 0.62, ox + 0.95) else used.add(ox - 0.95, ox + 0.62);
+                } else used.add(ox - (if (o.door) @as(f32, 0.72) else 0.84), ox + (if (o.door) @as(f32, 0.72) else 0.84));
+            }
+
+            if (top_floor and vent) used.add(2.1, 2.52);
+
+            if (top_floor and !any) used.add(2.4, 2.9);
+
+            if (top_floor and any and f0.len == 1) used.add(3.58, 4.08);
+
+            if (f == 0 and f0.len <= 1) used.add(0.08, 1.5);
+
+            const r0 = hrand(x + @as(f32, @floatFromInt(i)), z + fy, salt);
+            const r1 = hrand(x - fy, z + @as(f32, @floatFromInt(i)), salt + 3);
+
+            if (r0 < 0.5) {
+                const cands = [_]f32{ 0.3, 2.9, 1.7, 3.3, 0.6, 2.4, 1.2 };
+                const start: usize = @intFromFloat(r1 * 6.99);
+
+                for (0..cands.len) |j| {
+                    const u = cands[(start + j) % cands.len];
+
+                    if (!used.free(u - 0.2, u + 0.74)) continue;
+
+                    if (top_floor and vent and u < 2.52 and u + 1.35 > 2.1) continue;
+
+                    wallPut(b, of(.pipes), x, z, yaw, i, u, 0.005, fy, wyaw, 1);
+                    used.add(u - 0.2, u + 0.74);
+
+                    break;
+                }
+            }
+
+            if (r1 < 0.42) {
+                const cands = [_]f32{ 3.6, 0.6, 2.2, 1.4, 3.1, 1.0 };
+                const start: usize = @intFromFloat(r0 * 5.99);
+
+                for (0..cands.len) |j| {
+                    const u = cands[(start + j) % cands.len];
+
+                    if (!used.free(u - 0.52, u + 0.52)) continue;
+
+                    wallPut(b, of(.ac), x, z, yaw, i, u, 0.005, fy, wyaw, 1);
+                    used.add(u - 0.52, u + 0.52);
+
+                    break;
+                }
+            }
+
+            if (!south or f != 0) continue;
+
+            for (pat) |o| {
+                if (!o.door) continue;
+
+                const ox = o.u * face_w;
+                const r2 = hrand(x + ox, z, salt + 11);
+
+                if (r2 < (if (plaza) @as(f32, 0.8) else 0.42)) wallPut(b, of(.awning), x, z, yaw, i, ox, 0.005, fy, wyaw, 1);
+
+            }
+        }
+    }
+}
+
+var last_chimney: [2]f32 = .{ 0, 0 };
+
 fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32, dome: bool) void {
     const h = cell * 0.5;
     const top = base + floors * tier;
@@ -459,6 +631,8 @@ fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32,
 
     b.putAt(kind, vec(x, base, z), yaw, 1);
     box(b, x - h, base - 0.5, z - h, x + h, top, z + h);
+
+    if (!cave) wallDetail(b, kind, x, z, base, floors, yaw, z < cellZ(3) + 0.1);
 
     if (dome) {
         box(b, x - 1.35, top, z - 1.35, x + 1.35, top + 2.0, z + 1.35);
@@ -482,9 +656,22 @@ fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32,
     const lx: f32 = if (right) 1.3 else -1.3;
     const ch = wd.rotPoint(x, z, yaw, lx, -1.5);
 
+    last_chimney = ch;
+
     box(b, ch[0] - 0.4, top, ch[1] - 0.4, ch[0] + 0.4, top + 1.4, ch[1] + 0.4);
 
-    if (floors > 1.5 and rnd(b) < 0.55) b.putAt(of(.solar), vec(x + 0.6, top, z - 0.4), quarter(b), 1);
+    if (floors > 1.5 and rnd(b) < 0.55) {
+        b.putAt(of(.solar), vec(x + 0.6, top, z - 0.4), quarter(b), 1);
+    } else if (floors > 1.5 and hrand(x, z, 41) < 0.7) {
+        roofTank(b, x, top, z, ch);
+    }
+}
+
+fn roofTank(b: *Builder, x: f32, top: f32, z: f32, ch: [2]f32) void {
+    const sx: f32 = if (ch[0] > x) -0.85 else 0.85;
+    const sz: f32 = if (ch[1] > z) -0.95 else 0.95;
+
+    b.putAt(of(.tank), vec(x + sx, top + 0.02, z + sz), if (sx > 0) std.math.pi else 0, 1);
 }
 
 fn villageStair(b: *Builder, x: f32, z_south: f32, base: f32) void {
@@ -504,42 +691,44 @@ fn parapetZ(b: *Builder, x: f32, y: f32, z: f32) void {
     box(b, x - 0.22, y, z - 2.2, x + 0.22, y + 0.95, z + 2.2);
 }
 
-fn laneClutter(b: *Builder, x: f32, y: f32, z: f32) void {
+fn laneClutter(b: *Builder, x: f32, y: f32, z: f32, crowd: bool) void {
     const wall_z = z + cell * 0.5 - 0.45;
     const roll = rnd(b);
     const show = busy(x, z);
+    const hug = !crowd;
 
     if (roll < 0.3) {
         place(b, show, of(.geranium), vec(x - 1.4, y, wall_z), 0, 1.1);
-        place(b, show, of(.pot), vec(x + 0.6, y, wall_z), spin(b), 1);
+        place(b, hug, of(.pot), vec(x + 0.6, y, wall_z), spin(b), 1);
     } else if (roll < 0.5) {
-        place(b, show, of(.bougain), vec(x, y, wall_z + 0.15), 0, 1);
+        place(b, true, of(.bougain), vec(x, y, wall_z + 0.15), 0, 1);
     } else if (roll < 0.64) {
         place(b, show, of(.kafe), vec(x, y, z - 0.6), 0, 1);
         place(b, show, of(.chair), vec(x - 0.8, y, z - 0.6), half_pi, 1);
         place(b, show, of(.chair), vec(x + 0.9, y, z - 0.9), -2.2, 1);
     } else if (roll < 0.74) {
-        place(b, show, of(.jar), vec(x - 1.2, y, wall_z), spin(b), 1.15);
-        place(b, show, of(.jar), vec(x - 0.4, y, wall_z - 0.2), spin(b), 0.75);
+        place(b, hug, of(.jar), vec(x - 1.2, y, wall_z), spin(b), 1.15);
+        place(b, hug, of(.jar), vec(x - 0.4, y, wall_z - 0.2), spin(b), 0.75);
     } else if (roll < 0.8) {
-        place(b, show, of(.pot), vec(x - 0.5, y, wall_z), spin(b), 1.25);
-        place(b, show, of(.basil), vec(x + 0.6, y, wall_z - 0.1), spin(b), 0.9);
+        place(b, hug, of(.pot), vec(x - 0.5, y, wall_z), spin(b), 1.25);
+        place(b, true, of(.basil), vec(x + 0.6, y, wall_z - 0.1), spin(b), 0.9);
     } else if (roll < 0.86) {
-        place(b, show, of(.sack), vec(x - 0.8, y, wall_z - 0.2), spin(b), 1.1);
-        place(b, show, of(.sack), vec(x + 0.1, y, wall_z), spin(b), 0.85);
+        place(b, true, of(.sack), vec(x - 0.8, y, wall_z - 0.2), spin(b), 1.1);
+        place(b, true, of(.sack), vec(x + 0.1, y, wall_z), spin(b), 0.85);
         _ = spin(b);
     } else if (roll < 0.93) {
         _ = spin(b);
-        place(b, show, of(.pot), vec(x + 1.4, y, wall_z), spin(b), 0.9);
+        place(b, hug, of(.pot), vec(x + 1.4, y, wall_z), spin(b), 0.9);
     } else {
-        place(b, show, of(.barrel), vec(x + 1.2, y, wall_z - 0.1), spin(b), 1);
-        place(b, show, of(.basil), vec(x + 0.4, y, wall_z), 0, 1);
+        place(b, hug, of(.barrel), vec(x + 1.2, y, wall_z - 0.1), spin(b), 1);
+        place(b, true, of(.basil), vec(x + 0.4, y, wall_z), 0, 1);
     }
 }
 
 fn roofClutter(b: *Builder, x: f32, top: f32, z: f32) void {
     const roll = rnd(b);
-    const show = busy(x + 37, z + 5);
+    const show = true;
+    const pots = busy(x + 37, z + 5);
 
     if (roll < 0.22) {
         place(b, show, of(.parasol), vec(x - 0.4, top, z - 0.2), 0, 0.9);
@@ -547,17 +736,21 @@ fn roofClutter(b: *Builder, x: f32, top: f32, z: f32) void {
     } else if (roll < 0.4) {
         place(b, show, of(.chair), vec(x - 0.8, top, z - 0.8), spin(b), 1);
         place(b, show, of(.chair), vec(x + 0.6, top, z - 0.9), spin(b), 1);
-        place(b, show, of(.geranium), vec(x + 1.5, top + 0.28, z - 2.0), 0, 1);
+        place(b, pots, of(.geranium), vec(x + 1.5, top + 0.02, z - 2.0), 0, 1);
     } else if (roll < 0.55) {
-        place(b, show, of(.laundry), vec(x, top + 0.28, z + 0.6), 0, 1);
+        place(b, show, of(.laundry), vec(x, top + 0.02, z + 0.6), 0, 1);
     } else if (roll < 0.68) {
-        place(b, show, of(.pot), vec(x - 1.4, top + 0.28, z - 1.8), spin(b), 1);
-        place(b, show, of(.basil), vec(x + 1.4, top + 0.28, z - 1.9), 0, 1);
+        place(b, pots, of(.pot), vec(x - 1.4, top + 0.02, z - 1.8), spin(b), 1);
+        place(b, pots, of(.basil), vec(x + 1.4, top + 0.02, z - 1.9), 0, 1);
+    } else if (hrand(x, z, 53) < 0.8) {
+        roofTank(b, x, top, z, last_chimney);
     }
 }
 
 fn medVillage(b: *Builder) void {
     var c: i32 = 0;
+
+    for (&floors_at) |*row| row.* = @splat(0);
 
     while (c < cols) : (c += 1) {
         var r: i32 = 0;
@@ -574,6 +767,7 @@ fn medVillage(b: *Builder) void {
     }
 
     harbourQuay(b);
+    harbourCafes(b);
     harbourRow(b, 60, 1);
     harbourRow(b, -60, -1);
 
@@ -635,7 +829,7 @@ fn medVillage(b: *Builder) void {
                 gardenCell(b, true, x, base, hz);
                 b.putAt(of(.bougain), vec(x, base, hz + 1.9), std.math.pi, 1);
                 parapetX(b, x, lane_y, hz + 2.0);
-                laneClutter(b, x, lane_y, lz);
+                laneClutter(b, x, lane_y, lz, @mod(c * 3 + t, 11) == 4);
 
                 continue;
             }
@@ -643,6 +837,7 @@ fn medVillage(b: *Builder) void {
             const hk = houseKind(b, c, t);
 
             villageHouse(b, hk.kind, x, hz, base, hk.floors, hk.dome);
+            floors_at[@intCast(hr)][@intCast(c)] = @intFromFloat(hk.floors);
 
             if (hk.floors < 1.5 and !hk.dome) {
                 if (rnd(b) < 0.55) parapetX(b, x, lane_y, hz - 2.0);
@@ -650,9 +845,9 @@ fn medVillage(b: *Builder) void {
                 if (hk.kind != of(.cube1p)) roofClutter(b, x, lane_y, hz);
             }
 
-            if (c != arch_col and rnd(b) < 0.5) laneClutter(b, x, lane_y, lz);
+            if (c != arch_col and rnd(b) < 0.5) laneClutter(b, x, lane_y, lz, @mod(c * 3 + t, 11) == 4);
 
-            if (t == 1 and rnd(b) < 0.5) place(b, busy(x - 19, hz), b.rng.pick(Kind, &.{ of(.geranium), of(.basil), of(.pot), of(.jar) }), vec(x + b.rng.range(-1.6, 1.6), base, hz - 2.6), spin(b), 1);
+            if (t == 1 and rnd(b) < 0.5) place(b, !cafeCell(c), b.rng.pick(Kind, &.{ of(.geranium), of(.basil), of(.pot), of(.jar) }), vec(x + b.rng.range(-1.6, 1.6), base, hz - 2.6), spin(b), 1);
 
             if (@mod(c + t, 4) == 1) loot(b, x, lane_y, lz);
 
@@ -662,6 +857,7 @@ fn medVillage(b: *Builder) void {
 
     const top_y = y0 + @as(f32, @floatFromInt(tiers)) * tier;
 
+    laneWires(b);
     flankTerraces(b);
 
     for ([_][3]f32{ .{ -33, 0.4, 1.15 }, .{ -31.2, 1.3, 0.75 }, .{ 23, 0.6, 0.95 }, .{ 38.5, 0.2, 1.1 }, .{ 40.4, 0.9, 0.85 }, .{ 39.2, 2.2, 0.65 } }) |p| {
@@ -842,6 +1038,12 @@ fn harbourQuay(b: *Builder) void {
         } else if (roll < 0.48) {
             place(b, fishing or cargo, of(.rope), vec(px + 1.2, y0, front + 1.6), spin(b), 1);
         }
+
+        const filled = (roll < 0.4 and (fishing or cargo)) or (roll >= 0.4 and roll < 0.48 and (fishing or cargo));
+
+        if (@mod(i, 3) != 0 and i >= 8 and i <= 24 and @abs(px - pier_x) > 4) b.putAt(of(.bollard), vec(px, y0, front + 0.9), 0, 1);
+
+        if (!filled and @mod(i, 2) == 1) quayGear(b, px + 1.6, front + 2.5);
     }
 
     const plaza_z = cellZ(2);
@@ -885,6 +1087,95 @@ fn harbourQuay(b: *Builder) void {
     loot(b, 0, y0, cellZ(1));
     loot(b, 40, y0, cellZ(1));
 }
+
+fn quayGear(b: *Builder, x: f32, z: f32) void {
+    if (@abs(x - pier_x) < 5 or @abs(x + 58) < 3.5 or @abs(x + 41) < 3 or @abs(x + 56) < 3 or @abs(x - 60) < 3) return;
+
+    const r = hrand(x, z, 71);
+    const turn = (hrand(x, z, 73) - 0.5) * 0.5;
+
+    if (r < 0.3) {
+        b.putAt(of(.crates), vec(x, y0, z), turn, 1);
+        b.putAt(of(.rope), vec(x + 2.0, y0, z - 0.6), r * 9, 0.9);
+    } else if (r < 0.55) {
+        b.putAt(of(.nets), vec(x - 0.4, y0, z), turn + 0.3, 1);
+        b.putAt(of(.barrel), vec(x + 1.1, y0, z + 0.3), r * 7, 1);
+        b.putAt(of(.rope), vec(x + 0.5, y0, z - 0.9), r * 11, 0.8);
+    } else if (r < 0.78) {
+        b.putAt(of(.barrel), vec(x - 0.6, y0, z), r * 5, 1);
+        b.putAt(of(.barrel), vec(x + 0.2, y0, z + 0.25), r * 13, 1);
+        b.putAt(of(.sack), vec(x + 0.95, y0, z - 0.2), r * 3, 1);
+        b.putAt(of(.sack), vec(x + 0.7, y0, z + 0.55), r * 17, 0.85);
+    } else {
+        b.putAt(of(.crates), vec(x, y0, z), std.math.pi + turn, 0.9);
+        b.putAt(of(.jar), vec(x - 1.8, y0, z + 0.1), r * 9, 1.1);
+        b.putAt(of(.jar), vec(x - 2.4, y0, z - 0.3), r * 5, 0.8);
+    }
+}
+
+fn cafeCell(c: i32) bool {
+    return c == 2 or c == 7 or c == 13 or c == 18 or c == 4 or c == 10 or c == 16 or c == 21;
+}
+
+fn harbourCafes(b: *Builder) void {
+    var c: i32 = 0;
+
+    while (c < cols) : (c += 1) {
+        if (!cafeCell(c)) continue;
+
+        const x = cellX(c);
+        const z = cellZ(2) + 0.2;
+        const turn = hrand(x, z, 79) * 0.6;
+
+        if (c == 4 or c == 10 or c == 16 or c == 21) {
+            const wz = cellZ(2) + 1.5;
+            const r = hrand(x, wz, 83);
+
+            if (r < 0.5) {
+                b.putAt(of(.crates), vec(x - 0.6, y0, wz), std.math.pi, 1);
+                b.putAt(of(.sack), vec(x + 1.4, y0, wz + 0.2), r * 9, 1);
+                b.putAt(of(.basil), vec(x + 2.0, y0, wz + 0.5), 0, 1);
+            } else {
+                b.putAt(of(.barrel), vec(x - 1.2, y0, wz + 0.2), r * 5, 1);
+                b.putAt(of(.barrel), vec(x - 0.4, y0, wz + 0.4), r * 11, 1);
+                b.putAt(of(.jar), vec(x + 0.5, y0, wz + 0.3), r * 3, 1.2);
+                b.putAt(of(.geranium), vec(x + 1.3, y0, wz + 0.5), 0, 1);
+            }
+
+            continue;
+        }
+
+        b.putAt(of(.parasol), vec(x, y0, z), turn, 1);
+        b.putAt(of(.kafe), vec(x, y0, z), turn, 1);
+        b.putAt(of(.chair), vec(x - 0.85, y0, z + 0.1), half_pi + turn, 1);
+        b.putAt(of(.chair), vec(x + 0.85, y0, z - 0.15), -half_pi + turn, 1);
+        b.putAt(of(.pot), vec(x - 1.9, y0, z + 1.4), turn, 1.1);
+        b.putAt(of(.lamp), vec(x + 2.2, y0, cellZ(2) - 1.9), 0, 1);
+    }
+}
+
+fn laneWires(b: *Builder) void {
+    var t: i32 = 1;
+
+    while (t < tiers) : (t += 1) {
+        const hr: usize = @intCast(3 + (t - 1) * 2);
+        const lz = cellZ(@intCast(hr + 1));
+        const lane_y = y0 + @as(f32, @floatFromInt(t)) * tier;
+        var c: usize = 0;
+
+        while (c < cols) : (c += 1) {
+            if (floors_at[hr][c] < 2 or floors_at[hr + 2][c] < 1) continue;
+
+            const x = cellX(@intCast(c));
+
+            if (hrand(x, lz, 61) > 0.65) continue;
+
+            b.putAt(of(.wire), vec(x + (hrand(x, lz, 67) - 0.5) * 1.8, lane_y, lz), half_pi, 1.035);
+        }
+    }
+}
+
+var floors_at: [rows][cols]u8 = undefined;
 
 fn buildable(x: f32, z: f32, margin: f32) bool {
     return coastDistance(x, z) > margin and villageOut(x, z) > 2 and pathDistance(x, z) > 3 and !taken(x, z, 1);

@@ -1,0 +1,4 @@
+title: FPV-dron_NonStop
+source: https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae
+author: Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev)
+license: CC Attribution

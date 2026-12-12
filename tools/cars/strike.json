@@ -1,0 +1,299 @@
+{
+ "strike_truck": {
+  "gltf": "zig-out/overhaul/strike/src/truck_gltf/scene.gltf",
+  "yaw": 180,
+  "length": 7.37,
+  "budget": {
+   "body": 8000
+  }
+ },
+ "strike_apc": {
+  "gltf": "zig-out/overhaul/strike/src/apc_b_gltf/scene.gltf",
+  "yaw": 90,
+  "length": 7.65,
+  "budget": {
+   "body": 8000
+  },
+  "paint": {
+   "Body31Mtl": [
+    {
+     "rect": [
+      458,
+      268,
+      528,
+      304
+     ],
+     "from": [
+      -72,
+      0
+     ]
+    },
+    {
+     "rect": [
+      464,
+      540,
+      534,
+      576
+     ],
+     "from": [
+      -72,
+      0
+     ]
+    },
+    {
+     "rect": [
+      30,
+      482,
+      66,
+      544
+     ],
+     "from": [
+      40,
+      0
+     ],
+     "feather": 3
+    }
+   ]
+  }
+ },
+ "strike_aa": {
+  "gltf": "zig-out/overhaul/strike/src/aa_gltf/scene.gltf",
+  "yaw": 180,
+  "scale": 0.0125,
+  "budget": {
+   "body": 200,
+   "turret": 5800
+  },
+  "parts": [
+   {
+    "box": [
+     -9,
+     9,
+     0.04,
+     9,
+     -9,
+     9
+    ],
+    "part": "turret"
+   }
+  ],
+  "pivots": {
+   "turret": [
+    0.0466,
+    0.033,
+    0.5205
+   ]
+  }
+ },
+ "strike_artillery": {
+  "gltf": "zig-out/overhaul/strike/src/artillery_gltf/scene.gltf",
+  "yaw": 0,
+  "scale": 0.28,
+  "budget": {
+   "body": 4000,
+   "turret": 2000
+  },
+  "parts": [
+   {
+    "box": [
+     -0.3,
+     0.3,
+     1.1,
+     1.8,
+     -4,
+     0.9
+    ],
+    "part": "turret"
+   },
+   {
+    "box": [
+     -0.05,
+     0.08,
+     1.2,
+     1.4,
+     1.3,
+     1.5
+    ],
+    "part": "turret"
+   },
+   {
+    "box": [
+     0.0,
+     0.2,
+     1.3,
+     1.45,
+     1.7,
+     1.9
+    ],
+    "part": "turret"
+   },
+   {
+    "box": [
+     -0.4,
+     0.4,
+     0.8,
+     1.8,
+     -4.5,
+     -2.5
+    ],
+    "part": "turret"
+   }
+  ],
+  "pivots": {
+   "turret": [
+    0.0,
+    1.35,
+    1.0
+   ]
+  }
+ },
+ "strike_fuel": {
+  "gltf": "zig-out/overhaul/strike/src/fuel_gltf/scene.gltf",
+  "yaw": 0,
+  "scale": 2.0,
+  "budget": {
+   "body": 3000
+  },
+  "tex_max": 2048
+ },
+ "strike_tank": {
+  "gltf": "zig-out/overhaul/strike/src/tank_gltf/scene.gltf",
+  "yaw": 180,
+  "length": 9.77,
+  "budget": {},
+  "parts": [
+   {
+    "box": [
+     -9,
+     9,
+     1.75,
+     99,
+     -99,
+     99
+    ],
+    "part": "turret"
+   }
+  ],
+  "pivots": {
+   "turret": [
+    0.0,
+    1.5,
+    0.6
+   ]
+  },
+  "paint": {
+   "Material__25": [
+    {
+     "rect": [
+      245,
+      532,
+      342,
+      648
+     ],
+     "lum_above": 175,
+     "dilate": 4,
+     "feather": 3,
+     "grain": [
+      150,
+      0
+     ]
+    }
+   ]
+  }
+ },
+ "strike_tank2": {
+  "gltf": "zig-out/overhaul/strike/src/tank2_gltf/scene.gltf",
+  "yaw": 90,
+  "scale": 1.0,
+  "budget": {},
+  "parts": [
+   {
+    "box": [
+     -9,
+     9,
+     -9,
+     1.85,
+     2.0,
+     99
+    ],
+    "part": "body"
+   },
+   {
+    "box": [
+     -9,
+     9,
+     1.75,
+     99,
+     -99,
+     99
+    ],
+    "part": "turret"
+   }
+  ],
+  "pivots": {
+   "turret": [
+    0.0,
+    1.73,
+    0.7
+   ]
+  },
+  "paint": {
+   "chassis.0": [
+    {
+     "rect": [
+      1258,
+      398,
+      1324,
+      464
+     ],
+     "max_above": 105,
+     "dilate": 3,
+     "feather": 3,
+     "grain": [
+      -75,
+      0
+     ]
+    },
+    {
+     "rect": [
+      1688,
+      604,
+      1802,
+      722
+     ],
+     "from": [
+      0,
+      -118
+     ],
+     "feather": 5
+    },
+    {
+     "rect": [
+      276,
+      1042,
+      424,
+      1186
+     ],
+     "lum_above": 140,
+     "dilate": 4,
+     "feather": 3,
+     "grain": [
+      0,
+      200
+     ]
+    },
+    {
+     "rect": [
+      320,
+      706,
+      380,
+      754
+     ],
+     "lum_above": 140,
+     "dilate": 2,
+     "feather": 2
+    }
+   ]
+  }
+ }
+}
