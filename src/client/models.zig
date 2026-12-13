@@ -627,8 +627,8 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
         .desert_race => .{ 45, 42, 40 },
         .islands_race => .{ 71, 68, 68 },
         .alpine_race => .{ 43, 45, 44 },
-        .forest_race => .{ 49, 52, 63 },
-        .construction_race => .{ 63, 67, 75 },
+        .forest_race => .{ 52, 52, 54 },
+        .construction_race => .{ 65, 67, 72 },
         .lab_race => .{ 66, 68, 70 },
         else => .{ 84, 82, 84 },
     };

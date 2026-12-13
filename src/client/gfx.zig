@@ -126,8 +126,9 @@ fn mapGain(map: shared.terrain.Map) f32 {
 
 fn mapGrade(map: shared.terrain.Map) [4]f32 {
     return switch (map) {
-        .alpine_race => .{ 0.2, 1.15, 0.015, 0.06 },
-        else => .{ 0, 1, 0, 0 },
+        .alpine_race => .{ 0.2, 1.15, 0.035, 0.06 },
+        .desert_race => .{ 0, 1, 0.03, 0 },
+        else => .{ 0, 1, 0.01, 0 },
     };
 }
 
@@ -634,11 +635,16 @@ const lit_fs_head =
     \\    c = max(c - mapGrade.z, 0.0) / (1.0 - mapGrade.z);
     \\    return c + mapGrade.w * vec3(1.0, 0.35, -0.7) * c * (1.0 - c);
     \\}
-    \\vec3 toneLinear(vec3 c) {
+    \\vec3 toneLinear(vec3 c, float toeSat) {
     \\    c = max(c, vec3(0.0));
     \\    float lo = min(c.r, min(c.g, c.b));
-    \\    c -= lo < 0.08 ? lo - 6.25 * lo * lo : 0.04;
-    \\    float peak = max(c.r, max(c.g, c.b));
+    \\    float hi = max(c.r, max(c.g, c.b));
+    \\    float ih = 1.0 / (hi + 1e-4);
+    \\    float t = min(lo, 0.16);
+    \\    float off = t * (0.325 - 1.0156 * t);
+    \\    float ko = off * (toeSat - toeSat * lo * ih);
+    \\    c = c * (1.0 + ko * ih) - (off + ko);
+    \\    float peak = hi - off;
     \\    if (peak < 0.76) return c;
     \\    float top = 1.0 - 0.0576 / (peak - 0.52);
     \\    c *= top / peak;
@@ -652,8 +658,8 @@ const lit_fs_head =
     \\float ggxD(vec3 n, vec3 h, float nh, float a) {
     \\    vec3 nxh = cross(n, h);
     \\    float ah = nh * a;
-    \\    float k = a / (dot(nxh, nxh) + ah * ah);
-    \\    return min(k * k * 0.31831, 65504.0);
+    \\    float k = min(a / (dot(nxh, nxh) + ah * ah), 453.5);
+    \\    return k * (k * 0.31831);
     \\}
     \\vec3 irradiance(vec3 n) {
     \\    vec3 c = irrSH[0] + irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
@@ -686,15 +692,18 @@ const lit_fs_head =
     \\}
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 0.58, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
-    \\float diskShadow(mediump sampler2DShadow map, highp vec3 p, highp float radius) {
-    \\    float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    \\    highp vec2 c = vec2(cos(a), sin(a)) * radius;
-    \\    highp mat2 rot = mat2(c.x, c.y, -c.y, c.x);
-    \\    float lit = texture(map, vec3(p.xy + rot * vec2(0.3536, 0.0), p.z));
-    \\    lit += texture(map, vec3(p.xy + rot * vec2(-0.4516, 0.4137), p.z));
-    \\    lit += texture(map, vec3(p.xy + rot * vec2(0.0692, -0.7876), p.z));
-    \\    lit += texture(map, vec3(p.xy + rot * vec2(0.5691, 0.7424), p.z));
-    \\    return lit * 0.25;
+    \\
+++ std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) ++
+    \\float tentShadow(mediump sampler2DShadow map, highp vec3 p, highp vec2 size) {
+    \\    highp vec2 texel = 1.0 / size;
+    \\    highp vec2 uv = p.xy * size + 0.5;
+    \\    highp vec2 cell = floor(uv);
+    \\    highp vec2 st = uv - cell;
+    \\    highp vec4 w = vec4(0.75 - 0.5 * st, 0.25 + 0.5 * st);
+    \\    highp vec4 o = vec4(st * st - 1.0, st * (2.0 - st) + 3.0);
+    \\    highp vec4 q = o * (texel.xyxy * 0.33333333) + ((cell - 0.5) * texel).xyxy;
+    \\    float s = (w.x * texture(map, vec3(q.xy, p.z)) + w.z * texture(map, vec3(q.zy, p.z))) * w.y;
+    \\    return s + (w.x * texture(map, vec3(q.xw, p.z)) + w.z * texture(map, vec3(q.zw, p.z))) * w.w;
     \\}
     \\float dynShadow(highp vec3 p, vec3 n, float ndl) {
     \\    if (dynBias.w < 0.5) return 1.0;
@@ -706,7 +715,7 @@ const lit_fs_head =
     \\    highp vec2 du = vec2(dq.x * shadowAtlas.x, dq.y);
     \\    float d = texture(dynMap, vec3(du, ref));
     \\#ifndef SINGLE_DYNAMIC_TAP
-    \\    if (dynBias.w > 1.5) d = diskShadow(dynMap, vec3(du, ref), shadowAtlas.x / 2048.0);
+    \\    if (dynBias.w > 1.5) d = tentShadow(dynMap, vec3(du, ref), vec2(textureSize(dynMap, 0)));
     \\#endif
     \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
     \\}
@@ -716,20 +725,12 @@ const lit_fs_head =
     \\    highp vec3 sp = lp.xyz * 0.5 + 0.5;
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
     \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
-    \\    float lit = diskShadow(shadowMap, vec3(sp.xy, sp.z - shadowBias.z), shadowTexel);
+    \\    float lit = tentShadow(shadowMap, vec3(sp.xy, sp.z - shadowBias.z), staticSize);
     \\    return mix(1.0, lit, smoothstep(0.0, abs(shadowBias.w), min(rim.x, rim.y)));
     \\}
     \\float shadowAt(highp vec3 p, vec3 n, float ndl) {
     \\    if (ndl <= 0.0) return 1.0;
     \\    return min(dynShadow(p, n, ndl), staticAt(p, n, ndl));
-    \\}
-    \\float gridShadow(mediump sampler2DShadow map, highp vec3 p, highp float r) {
-    \\    float lit = texture(map, vec3(p.xy + vec2(-0.25, -0.75) * r, p.z));
-    \\    float far = texture(map, vec3(p.xy + vec2(0.25, 0.75) * r, p.z));
-    \\    if (lit == far && (lit == 0.0 || lit == 1.0)) return lit;
-    \\    lit += far + texture(map, vec3(p.xy + vec2(0.75, -0.25) * r, p.z));
-    \\    lit += texture(map, vec3(p.xy + vec2(-0.75, 0.25) * r, p.z));
-    \\    return lit * 0.25;
     \\}
     \\float pairShadow(mediump sampler2DShadow map, highp vec3 p, highp float r) {
     \\    return 0.5 * (texture(map, vec3(p.xy + vec2(-0.5, -0.25) * r, p.z)) + texture(map, vec3(p.xy + vec2(0.5, 0.25) * r, p.z)));
@@ -744,10 +745,10 @@ const lit_fs_head =
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
     \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
     \\#ifdef FXSW
-    \\    float lit = staticShadow < 1.5 ? texture(shadowMap, sp) : (staticShadow > 3.5 ? pairShadow(shadowMap, sp, shadowTexel) : (staticShadow > 2.5 ? gridShadow(shadowMap, sp, shadowTexel) : diskShadow(shadowMap, sp, shadowTexel)));
+    \\    float lit = staticShadow < 1.5 ? texture(shadowMap, sp) : (staticShadow > 3.5 ? pairShadow(shadowMap, sp, shadowTexel) : tentShadow(shadowMap, sp, staticSize));
     \\    return mix(1.0, lit, smoothstep(0.0, abs(shadowBias.w), min(rim.x, rim.y)) * (1.0 - smoothstep(shadowFar.x, shadowFar.y, dist)));
     \\#else
-    \\    float lit = staticShadow > 1.5 ? gridShadow(shadowMap, sp, 1.6 * shadowTexel) : texture(shadowMap, sp);
+    \\    float lit = staticShadow > 1.5 ? tentShadow(shadowMap, sp, staticSize) : texture(shadowMap, sp);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#endif
     \\}
@@ -759,7 +760,7 @@ const lit_fs_head =
     \\    highp vec3 du = vec3(dq.x * shadowAtlas.x, dq.y, dq.z);
     \\    float d = texture(dynMap, du);
     \\#ifndef SINGLE_DYNAMIC_TAP
-    \\    if (dynBias.w > 1.5) d = diskShadow(dynMap, du, shadowAtlas.x / 2048.0);
+    \\    if (dynBias.w > 1.5) d = tentShadow(dynMap, du, vec2(textureSize(dynMap, 0)));
     \\#endif
     \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
     \\}
@@ -778,7 +779,7 @@ const lit_fs_head =
     \\        highp vec3 cq = (carVP * vec4(p + g * (carBias.x + carBias.y * (1.0 - ndl)), 1.0)).xyz * 0.5 + 0.5;
     \\        highp vec2 rim = min(cq.xy, 1.0 - cq.xy);
     \\        if (min(rim.x, rim.y) > 0.01 && cq.z < 1.0) {
-    \\            float c = diskShadow(dynMap, vec3(shadowAtlas.y + cq.x * shadowAtlas.z, cq.y * shadowAtlas.w, cq.z - carBias.z), carBias.w);
+    \\            float c = tentShadow(dynMap, vec3(shadowAtlas.y + cq.x * shadowAtlas.z, cq.y * shadowAtlas.w, cq.z - carBias.z), vec2(1.0, shadowAtlas.x) / carBias.w);
     \\            return min(c, staticAt(p, g, ndl));
     \\        }
     \\    }
@@ -1158,10 +1159,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float ao = matAo * bakedOcc;
     \\    float micro = clamp(ndl * inversesqrt(1.0 - min(matAo, 0.9999)), 0.0, 1.0);
     \\    float key = ndl * vis * micro * micro;
-    \\    if (sway > 0.0) key = clamp((ndl0 + 0.5) / 1.5, 0.0, 1.0) * vis;
+    \\    if (sway > 0.0) key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * 1.2;
     \\    vec3 alb = toLinear(base);
     \\    vec3 bounceOcc = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (0.6417 - 4.7951 * alb)) * ao + (2.7552 * alb + 0.6903)) * ao);
-    \\    vec3 amb = (sway > 0.0 ? mix(irradiance(n), irradiance(-n), 0.35) : irradiance(n)) * bounceOcc;
+    \\    vec3 amb = (sway > 0.0 ? mix(irradiance(n), irradiance(-n), 0.35) * 0.65 : irradiance(n)) * bounceOcc;
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
     \\    float coat = skinned * (1.0 - tint.a);
     \\    float rough = mix(clamp(min(orm.g, 1.0 - coat), 0.08, 1.0), 0.22, roadSheen);
@@ -1192,7 +1193,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 lin = diffuse + sunSpec + envSpec;
     \\    if (sway > 0.0) {
     \\        float back = clamp(dot(-v, sunDir), 0.0, 1.0);
-    \\        lin += kd * sunL * vis * (0.35 * back * back * back * back + 0.15 * clamp(-ndl0, 0.0, 1.0));
+    \\        lin = diffuse + (sunSpec * 0.5 + envSpec) * mix(vec3(1.0), leafHue, 0.85);
+    \\        lin += kd * leafHue * sunL * vis * (0.21 * back * back * back * back + 0.09 * clamp(-ndl0, 0.0, 1.0));
     \\    }
     \\    if (emissive.r + emissive.g + emissive.b > 0.0) lin += emissive * toLinear(texture(emissionMap, uv).rgb);
     \\#ifdef FXSW
@@ -1203,7 +1205,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    }
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
-    \\    vec3 col = mapLook(toDisplay(toneLinear(lin)));
+    \\    vec3 col = mapLook(toDisplay(toneLinear(lin, toeSat)));
     \\#ifdef FXSW
     \\    if ((fxBits & 4) == 0) col = airFog(col, dist);
     \\#else
@@ -1239,7 +1241,10 @@ const lit_fs_road =
     \\        float keep = max(paint * (1.0 - smoothstep(0.3, 0.5, msat)), smoothstep(0.14, 0.24, msat));
     \\        float rub = (1.0 - smoothstep(-0.09, -0.02, dev));
     \\        vec3 tone = vec3(0.27, 0.268, 0.275) * mix(0.72, 1.22, clamp(alum * 1.6, 0.0, 1.0));
+    \\    float toeSat = 3.0;
     \\        vec3 asph = tone * (1.0 + (d1.r - 0.5) * mix(0.22, 0.72, near)) * (1.0 - rub * 0.21);
+    \\        toeSat = 0.0;
+    \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        vec3 lines = mix(vec3(0.84, 0.84, 0.82), mid * vec3(1.05, 1.05, 1.1), step(0.24, msat));
     \\        vec3 roadc = mix(asph, lines * (1.0 + (d1.r - 0.5) * 0.25), keep * 0.95);
     \\        float grassW = smoothstep(0.0, 0.035, avg.g - max(avg.r * 0.97, avg.b * 1.1));
@@ -1365,16 +1370,16 @@ const lit_fs_car_light =
     \\    vec3 mk = texture(texture1, uv).rgb;
     \\    float ndl = max(dot(n, sunDir), 0.0);
     \\#ifdef CAR_WORLD_SHADOWS
-    \\    float direct = ndl * sunShadow(n, ndl, dist);
+    \\    float shade = sunShadow(n, max(ndl, ndlg), dist);
     \\#else
-    \\    float direct = ndl * carShadow(worldPos);
+    \\    float shade = carShadow(worldPos);
     \\#endif
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
     \\    vec3 alb = toLinear(base);
     \\    float paint = carCoat.x > 0.5 ? carCoat.y : 1.0 - smoothstep(0.16, 0.3, mk.r);
     \\    float glass = 1.0 - step(0.98, colDiffuse.a);
     \\    float rough = mix(clamp(carCoat.x > 0.5 ? mk.r : mix(mk.r, 0.28, paint), 0.06, 1.0), 0.05, glass);
-    \\    float coatRough = carCoat.x > 0.5 ? max(carCoat.z, 0.045) : 0.07;
+    \\    float coatRough = carCoat.x > 0.5 ? max(carCoat.z, 0.089) : 0.089;
     \\    float mtl = clamp(mk.g, 0.0, 1.0) * (1.0 - glass);
     \\    float ao = mix(1.0, mk.b, 0.75) * skyVis(n);
     \\    float nv = max(dot(n, v), 0.001);
@@ -1386,9 +1391,10 @@ const lit_fs_car_light =
     \\    float a2 = a * a;
     \\    float vis2 = 0.5 / max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001);
     \\    vec3 f0 = mix(vec3(0.04 * (1.0 - paint)), alb, mtl);
-    \\    vec3 fs = f0 + (1.0 - f0) * fh5;
+    \\    float f90 = clamp(dot(f0, vec3(16.5)), 0.0, 1.0);
+    \\    vec3 fs = f0 + (f90 - f0) * fh5;
     \\    vec2 ab = splitSum(rough, nv);
-    \\    vec3 fss = f0 * ab.x + ab.y;
+    \\    vec3 fss = f0 * ab.x + ab.y * f90;
     \\    vec3 kd = alb * (1.0 - mtl) * mix(1.0, 0.08, glass);
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
     \\    vec3 amb = irradiance(n) * ao;
@@ -1399,11 +1405,15 @@ const lit_fs_car_light =
     \\    vec3 lin = amb * (fms * (1.0 - ess) + kd * (1.0 - fss)) + kd * sunL * direct;
     \\    lin += fs * min(ggxD(n, hv, nh, a) * vis2, 64.0) * 3.14159 * sunL * direct;
     \\    lin += reflectedSky(normalize(mix(r, n, a)), rough) * fss * specOcc;
-    \\    float e = 1.0 - nv;
+    \\    float nvg = max(dot(g, v), 1e-4);
+    \\    float ca = coatRough * coatRough;
+    \\    float e = 1.0 - nvg;
     \\    float fc = (0.04 + 0.96 * e * e * e * e * e) * paint;
-    \\    vec3 coat = reflectedSky(r, coatRough) + sunL * direct * min(ggxD(n, hv, nh, coatRough * coatRough) * 0.25, 64.0) * 3.14159;
-    \\    lin = lin * (1.0 - fc) + coat * (fc * specOcc);
-    \\    vec3 col = mapLook(toDisplay(toneLinear(lin)));
+    \\    float coatOcc = clamp(pow(nvg + ao, exp2(-16.0 * ca - 1.0)) - 1.0 + ao, 0.0, 1.0);
+    \\    float vh = max(1.0 - fh, 0.01);
+    \\    float coatSun = min(ggxD(g, hv, max(dot(g, hv), 0.0), ca) * (0.25 / (vh * vh)), 64.0) * 3.14159 * (0.04 + 0.96 * fh5) * paint * ndlg * shade;
+    \\    lin = lin * (1.0 - fc) + reflectedSky(reflect(-v, g), coatRough) * (fc * coatOcc) + sunL * coatSun;
+    \\    vec3 col = mapLook(toDisplay(toneLinear(lin, 0.0)));
     \\    finalColor = vec4(airFog(col, dist), colDiffuse.a * tint.a);
     \\#else
     \\    vec4 mk = texture(texture1, uv);
@@ -1413,11 +1423,13 @@ const lit_fs_car_light =
     \\#else
     \\    vec3 tn = texture(texture2, uv).rgb * 2.0 - 1.0;
     \\    vec3 n = dot(tn, tn) < 0.04 ? g : normalize(mat3(matNormal) * tn);
+    \\    float ndlg = max(dot(g, sunDir), 0.0);
     \\#endif
     \\    if (!gl_FrontFacing) {
     \\        g = -g;
     \\        n = -n;
     \\    }
+    \\    float direct = ndl * shade;
     \\    n = normalize(n + g * max(0.25 - dot(n, g), 0.0) * 2.0);
     \\    highp vec3 toEye = viewPos - worldPos;
     \\    highp float dist = length(toEye);
@@ -1441,6 +1453,7 @@ const lit_fs_car_light =
     \\    float glass = 1.0 - step(0.98, colDiffuse.a);
     \\    float paint = 1.0 - smoothstep(0.16, 0.3, mk.r);
     \\    base *= mix(1.0, carTune.z, glass);
+    \\    amb = mix(amb, vec3(dot(amb, vec3(0.2126, 0.7152, 0.0722))), clamp(0.75 - 1.5 * n.y, 0.0, 1.0)) * (1.0 + 0.3 * n.y);
     \\    float rough = clamp(mix(mk.r + carFit[2].w, carFit[2].z, paint), 0.03, 1.0);
     \\    float metal = mk.g * smoothstep(carFit[3].x, carFit[3].x + 0.1, mk.g);
     \\    vec3 alb = pow(max(base, vec3(0.065)), vec3(2.2));
