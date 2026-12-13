@@ -137,7 +137,8 @@ def write_glb(path, prims, materials, images):
             blob.append(0)
         views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
         blob.extend(data)
-        image_list.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+        mime_type = "image/jpeg" if data.startswith(b"\xff\xd8") else "image/png"
+        image_list.append({"bufferView": len(views) - 1, "mimeType": mime_type})
 
     doc = {
         "asset": {"version": "2.0", "generator": "ironflare foliage"},
