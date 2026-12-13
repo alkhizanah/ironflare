@@ -12,6 +12,7 @@ grass: ambientCG Grass004 https://ambientcg.com/view?id=Grass004
 snow: Poly Haven snow_02 https://polyhaven.com/a/snow_02
 gravel: Poly Haven gravel_ground_01 https://polyhaven.com/a/gravel_ground_01
 sand: Poly Haven sand_01 https://polyhaven.com/a/sand_01
+frontier_sand: Poly Haven sandy_gravel_02 by Dario Barresi https://polyhaven.com/a/sandy_gravel_02
 dry_ground: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
 forest_floor: Poly Haven forest_leaves_04 https://polyhaven.com/a/forest_leaves_04
 dirt: Poly Haven dirt_floor https://polyhaven.com/a/dirt_floor

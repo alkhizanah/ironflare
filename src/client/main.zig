@@ -2048,7 +2048,10 @@ fn session(ui_dir: []const u8) bool {
     defer air.unload();
 
     const font = theme.body;
-    var game = Game.init(if (bench.active) bench.seed else @intFromFloat(rl.GetTime() * 1000 + 7));
+    const test_seed = if (!assets.mobile and std.c.getenv("DF_TEST") != null) std.c.getenv("DF_TEST_SEED") else null;
+    const default_seed: u64 = @intFromFloat(rl.GetTime() * 1000 + 7);
+    const seed = if (test_seed) |raw| std.fmt.parseInt(u64, std.mem.span(raw), 10) catch default_seed else default_seed;
+    var game = Game.init(if (bench.active) bench.seed else seed);
 
     if (!bench.active) game.arsenal = menustage.arsenal;
 
@@ -2073,6 +2076,15 @@ fn session(ui_dir: []const u8) bool {
         brawl.benchmark_bazooka = bench.active and bench.bazooka_round;
         if (brawl.benchmark_bazooka) race.config.laps = 1;
         game.startRace(race.config);
+        if (!assets.mobile and std.c.getenv("DF_TEST") != null and std.c.getenv("DF_RACE_SOLO") != null) {
+            for (game.vehicles[0..shared.race.racer_count], 0..) |*v, i| {
+                if (i == shared.race.player_slot) continue;
+
+                v.wreck = 1e9;
+                game.race.ignored[i] = true;
+            }
+        }
+
         driving.race_auto = bench.active or std.c.getenv("DF_RACE_AUTO") != null;
         race_wrong = std.c.getenv("DF_RACE_WRONG") != null;
 
@@ -2100,7 +2112,9 @@ fn session(ui_dir: []const u8) bool {
     } else if (race.active) {
         want_cars = @splat(false);
 
-        for (game.vehicles[0..shared.race.racer_count]) |v| want_cars[v.kind] = true;
+        for (game.vehicles[0..shared.race.racer_count], 0..) |v, i| {
+            if (!game.race.ignored[i]) want_cars[v.kind] = true;
+        }
     } else if (std.c.getenv("DF_CAR")) |pick| {
         want_cars = @splat(false);
 

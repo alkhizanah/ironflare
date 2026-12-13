@@ -13,8 +13,8 @@ from path import centreline, fillets, resample_closed
 HALF = 240
 CELL = 3
 SCALE = 2.5
-LIFT = {"desert": 1.3, "alpine": 1.3, "construction": 1.3, "japan": 1.3}
-BANK = {"desert": 9.0, "alpine": 16.0, "forest": 11.0, "islands": 7.0, "construction": 5.0, "japan": 7.0, "lab": 4.0}
+LIFT = {"alpine": 1.3, "construction": 1.3, "japan": 1.3}
+BANK = {"alpine": 16.0, "forest": 11.0, "islands": 7.0, "construction": 5.0, "japan": 7.0, "lab": 4.0}
 BANK_ZONE = {"open": 1.0, "town": 0.0, "cut": 1.6, "shelf": 0.8, "yard": 0.25, "grove": 1.1, "crest": 0.35, "water": 0.0}
 CUT = {"alpine": 7.5, "forest": 6.5}
 CUT_ZONE = {"open": 1.0, "town": 0.0, "cut": 0.4, "shelf": 0.7, "yard": 0.0, "grove": 1.0, "crest": 0.8, "water": 0.0}
@@ -44,14 +44,114 @@ def terraces(h, step, sharp):
     return (level + smooth(0.5 - sharp, 0.5 + sharp, t)) * step
 
 
+def sandstone(x, z, cx, cz, wx, wz, height, turn, phase):
+    c, s = math.cos(turn), math.sin(turn)
+    u = ((x - cx) * c + (z - cz) * s) / wx
+    v = (-(x - cx) * s + (z - cz) * c) / wz
+    shape = (np.abs(u) ** 2.6 + np.abs(v) ** 2.6) ** (1 / 2.6)
+    folds = swell(x, z, 12, 17, phase) + 0.45 * swell(x, z, 5, 8, phase)
+    shape += 0.085 * folds
+    apron = 0.24 * smooth(1.58, 0.76, shape)
+    toe = 0.19 * smooth(1.08, 0.92, shape)
+    lower = 0.22 * smooth(0.85 + 0.032 * folds, 0.71, shape)
+    upper = 0.26 * smooth(0.63, 0.47 + 0.029 * folds, shape)
+    cap = 0.09 * smooth(0.42, 0.18, shape)
+    seam = 0.06 * swell(x, z, 33, 21, phase) * smooth(0.95, 0.3, shape)
+    return height * (apron + toe + lower + upper + cap + seam)
+
+
+FRONTIER_WASH = ((-290, 121), (-190, 109), (-136, 100), (-100, 91), (-57, 76),
+                 (-3, 73), (27, 57), (50, 27), (77, -15), (94, -76), (66, -150), (34, -237))
+
+
 def desert_land(x, z):
-    plateau = 7 + 2.4 * swell(x, z, 61, 53) + 1.6 * swell(x, z, 23, 31, 1.3)
-    east = ridge(x, z, 196, 30, 62, 150, 46, 0.12) + ridge(x, z, 96, 196, 120, 46, 40, -0.1)
-    middle = ridge(x, z, 30, 52, 58, 44, 34, 0.5) + ridge(x, z, -70, 60, 40, 34, 26, -0.4)
-    west = ridge(x, z, -206, 60, 46, 130, 38, -0.1) + ridge(x, z, -120, -206, 110, 36, 22)
-    north = ridge(x, z, -40, 214, 150, 40, 36)
-    mesas = terraces(east + middle + west + north, 11, 0.16)
-    return plateau + mesas
+    fan = 5.2 + 2.5 * swell(x, z, 58, 47) + 0.8 * swell(x, z, 21, 19, 0.9)
+    fan += ridge(x, z, 160, 19, 71, 113, 12, 0.11) + ridge(x, z, 64, 131, 97, 35, 15, -0.16)
+    fan += ridge(x, z, -166, -23, 59, 118, 8, -0.09)
+    basin = ridge(x, z, -18, 210, 127, 73, 4.7, 0.14)
+    formations = (
+        (218, -41, 52, 72, 29, 0.19, 0.5), (226, 57, 45, 55, 43, 0.25, 2.0),
+        (123, 18, 34, 55, 22, -0.18, 1.2), (118, 76, 41, 27, 15, 0.38, 2.1),
+        (181, 112, 40, 24, 25, 0.37, 1.7), (65, 92, 28, 24, 12, -0.29, 1.9),
+        (-80, 56, 35, 24, 16, 0.21, 0.4), (-136, 32, 26, 39, 18, -0.41, 1.4),
+        (-219, -22, 44, 78, 33, 0.27, 1.7), (-218, 52, 39, 32, 27, 0.33, 2.3),
+        (256, -243, 107, 55, 46, 0.21, 1.2), (336, -23, 65, 129, 64, -0.08, 2.3),
+        (241, 277, 95, 52, 52, -0.27, 1.8), (6, 344, 134, 64, 66, -0.19, 0.9),
+        (-181, 259, 82, 54, 46, 0.14, 1.6), (-327, 166, 52, 107, 59, 0.3, 0.4),
+        (-289, -241, 98, 60, 44, 0.22, 0.8),
+    )
+    # Leave alluvial aprons under the scans. The exposed walls are mesh props.
+    mesas = np.maximum.reduce([sandstone(x, z, *form) for form in formations])
+    gullies = smooth(0.65, 0.99, swell(x, z, 6.7, 17, 0.7)) * 1.1
+    spur = ridge(x, z, 204, 59, 32, 66, 8.5, 0.3) + ridge(x, z, -223, 14, 35, 80, 7.5, -0.21)
+    wash = polyline_distance(x, z, FRONTIER_WASH) + 1.3 * swell(x, z, 6, 8, 0.75)
+    ravine = 2.8 * smooth(19, 5, wash) + 1.5 * smooth(7.2, 2.8, wash)
+    return fan - basin + mesas * 0.43 + spur * 0.65 - ravine - gullies
+
+
+def frontier_verges(x, z, distance, side, lap, road_height, surface, width):
+    outside = smooth(-0.5, 0.5, side)
+    approach = smooth(0.10, 0.19, lap) * smooth(0.45, 0.36, lap)
+    edge = distance - width
+    gully = smooth(1.7, 3.6, edge) * smooth(8.6, 5.2, edge)
+    in_bank = smooth(-0.4, 2.6, surface - road_height)
+    drain = gully * (0.38 + approach * 0.41) * (0.4 + 0.6 * in_bank)
+    overlook = smooth(0.39, 0.455, lap) * smooth(0.575, 0.53, lap) * outside
+    floor = road_height - 5.8 * smooth(7, 28, edge) - 8 * smooth(25, 72, edge)
+    shelf = smooth(3.6, 16, edge) * smooth(116, 67, edge) * overlook
+    surface = surface - drain - np.maximum(0, surface - floor) * shelf
+
+    # Limit the three roadside studies to 50 m of chainage and keep the
+    # pavement and first shoulder vertices as authored.
+    def section(lo):
+        return smooth(lo, lo + 0.007, lap) * smooth(lo + 0.050, lo + 0.043, lap)
+
+    toe = smooth(2.75, 6.4, edge)
+    rough = swell(x, z, 2.4, 3.9, 0.8) * 0.25 + swell(x, z, 5.8, 9, 1.5) * 0.49
+    apron = smooth(25, 11, edge)
+    # Bedrock rises behind the runoff on both sides of the straight. Overlap
+    # the benches along the same bedding, leaving scalloped gaps for the wash.
+    study = smooth(0.057, 0.069, lap) * smooth(0.147, 0.124, lap)
+    wash_line = z + 131.9 + 0.082 * (x - 35) + 0.85 * np.sin(x * 0.17)
+    stream = smooth(4.8, 0.6, np.abs(wash_line))
+    wash = stream * (0.77 + 0.25 * swell(x, z, 5.3, 7.8, 1.2))
+    left = np.maximum(
+        sandstone(x, z, 50, -142, 27, 12, 4.1, -0.19, 0.6),
+        sandstone(x, z, 74, -151, 24, 13, 6.6, -0.18, 1.4),
+    )
+    left += sandstone(x, z, 38, -150, 10, 7, 2.5, -0.35, 1.8)
+    right = np.maximum(
+        sandstone(x, z, 51, -99, 23, 11, 4.9, 0.24, 2.5),
+        sandstone(x, z, 75, -92, 23, 13, 7.7, 0.26, 3.5),
+    )
+    fan = swell(x, z, 3.9, 5.9, 1.2) * smooth(6.0, 13.0, edge) * (1.0 - stream) * apron
+    open_wash = study * (rough * apron + left + right + 0.56 * fan - wash)
+    bend = smooth(0.102, 0.123, lap) * smooth(0.178, 0.153, lap)
+    outside_bed = np.maximum(
+        sandstone(x, z, 94, -144, 29, 12, 8.2, 0.32, 2.3),
+        sandstone(x, z, 117, -135, 21, 12, 7.8, 0.41, 3.5),
+    )
+    inside_fan = sandstone(x, z, 94, -101, 24, 9, 3.4, 0.34, 1.3)
+    runoff = smooth(2.4, 0.65, np.abs(edge - 4.7 - 0.7 * np.sin(x * 0.21))) * 0.44
+    banks = bend * (outside_bed + inside_fan - runoff)
+    canyon = section(0.272) * (rough * apron - np.maximum(surface - road_height - 0.9, 0) * smooth(20, 7, edge) * 0.44)
+    ridge_toe = section(0.786) * (rough * apron - np.maximum(surface - road_height - 0.65, 0) * smooth(23, 8, edge) * 0.29)
+    return surface + toe * (open_wash + banks + canyon + ridge_toe)
+
+
+def frontier_rail(lap, side, edge, spec):
+    length = spec["length"]
+    zones = spec["zones"]
+    clearance = 1.55 - edge
+    distances = []
+    for (start, zone), (end, _) in zip(zones, zones[1:] + [(1.0, "open")]):
+        if zone not in ("cut", "crest"):
+            continue
+        along = np.maximum(start - lap, lap - end) * length
+        wrong_side = side if zone == "cut" else -side
+        distances.append(np.maximum(np.maximum(clearance, along), wrong_side))
+    rail = np.clip(np.minimum.reduce(distances), -50, 49)
+    return struct.pack("<4sIff", b"RAIL", len(rail), spec["half"], CELL) + np.rint(rail * 100).astype("<i2").tobytes()
 
 
 def island_ring(theta, keys):
@@ -281,14 +381,17 @@ def forest_land(x, z):
 # Corners are x, z and radius in metres. The grid starts on the opening straight.
 CIRCUITS = {
     "desert": dict(
-        width=9.6, start=(-60, -150), land=desert_land,
-        corners=[(-180, -150, 46), (90, -150, 56), (168, -60, 44), (150, 60, 50), (176, 160, 32),
-                 (70, 176, 34), (10, 96, 40), (-70, 160, 32), (-170, 130, 40), (-184, 20, 46),
-                 (-116, -40, 30), (-196, -96, 28)],
-        profile=[(0.0, 7), (0.16, 7), (0.27, 13), (0.40, 17), (0.52, 24), (0.62, 20), (0.74, 14), (0.86, 15), (0.95, 8)],
-        zones=[(0.0, "town"), (0.17, "open"), (0.24, "cut"), (0.47, "crest"), (0.58, "cut"), (0.70, "open"),
-               (0.78, "yard"), (0.90, "open"), (0.96, "town")],
-        verge={"town": (3, 30), "open": (3, 24), "cut": (2.5, 11), "crest": (3, 15), "yard": (3, 20)},
+        width=5.4, start=(-50.3, -120.67), land=desert_land, half=420, world_space=True,
+        sculpt=frontier_verges, rail=frontier_rail, camber=True,
+        corners=[(-160.9, -120.67, 50.28), (104.33, -120.67, 87.99), (174.73, -46.51, 67.88),
+                 (167.18, 44, 70.39), (108.10, 125.70, 60.34), (-20.11, 138.27, 82.96),
+                 (-72.91, 95.53, 59.08), (-138.27, 79.19, 62.85), (-181.01, -5.03, 56.57)],
+        profile=[(0, 7), (0.14, 7.5), (0.23, 11), (0.34, 18.5), (0.45, 22), (0.49, 22.5),
+                 (0.57, 18.5), (0.66, 13.4), (0.73, 11.2), (0.81, 14), (0.89, 10.9), (0.97, 7.1)],
+        zones=[(0, "open"), (0.145, "shelf"), (0.265, "cut"), (0.425, "crest"),
+               (0.555, "grove"), (0.785, "yard"), (0.945, "open")],
+        verge={"open": (2.5, 15), "shelf": (2.1, 13), "cut": (2, 12),
+               "crest": (2.3, 18), "grove": (2.8, 18), "yard": (3.4, 21)},
     ),
     "islands": dict(
         width=8.6, start=(-60, -146), land=island_land,
@@ -398,6 +501,9 @@ def blur_lap(values, reach):
 
 
 def scaled(name, spec):
+    if spec.get("world_space"):
+        return dict(spec)
+
     lift = LIFT.get(name, 1.0)
     land = spec["land"]
     out = dict(spec)
@@ -453,6 +559,18 @@ def make_field(points, spec):
     bank_amp = np.zeros(x.shape)
     bank_far = np.zeros(x.shape)
     cut_amp = np.zeros(x.shape)
+    sculpt = spec.get("sculpt")
+    camber = spec.get("camber")
+    if camber:
+        tangents = np.roll(points, -1, axis=0) - points
+        tangents /= np.linalg.norm(tangents, axis=1)[:, None]
+        previous = np.roll(tangents, 1, axis=0)
+        turn = previous[:, 0] * tangents[:, 1] - previous[:, 1] * tangents[:, 0]
+        bank = blur_lap(np.clip(turn * 1.2, -0.032, 0.032), 8)
+        bank_at = np.zeros(x.shape)
+    if sculpt:
+        side = np.zeros(x.shape)
+        lap = np.zeros(x.shape)
     reach_lap = blur_lap(np.array([BANK_REACH[ZONES[k]] for k in zones], float), 12)
     bank_lap = blur_lap(np.array([BANK_ZONE[ZONES[k]] for k in zones], float), 12) * spec.get("bank", 0.0)
     cut_lap = blur_lap(np.array([CUT_ZONE[ZONES[k]] for k in zones], float), 14) * spec.get("cut", 0.0)
@@ -470,6 +588,12 @@ def make_field(points, spec):
         bank_amp[best] = bank_lap[i]
         bank_far[best] = reach_lap[i]
         cut_amp[best] = cut_lap[i]
+        if sculpt:
+            cross = ((x - a[0]) * delta[1] - (z - a[1]) * delta[0]) / np.linalg.norm(delta)
+            side[best] = cross[best]
+            lap[best] = ((i + along[best]) / count) % 1
+        if camber:
+            bank_at[best] = bank[i] + along[best] * (bank[j] - bank[i])
 
     distance = np.sqrt(distance_sq)
     natural = spec["land"](x, z)
@@ -478,13 +602,19 @@ def make_field(points, spec):
         rise = smooth(width + inner + 1.5, width + inner + bank_far, distance)
         natural = natural + bank_amp * wobble * rise * smooth(road_height - 3, road_height + 1, natural)
     verge = smooth(width + inner, width + outer, distance)
+    if camber:
+        road_height = road_height + bank_at * np.clip(side, -width - 2, width + 2) - 0.015 * np.minimum(distance, width + 2)
     surface = road_height * (1 - verge) + natural * verge
     if spec.get("cut", 0.0) > 0:
         wobble = 0.55 + 0.45 * np.sin(x * 0.019 + z * 0.013) * np.cos(z * 0.017 - x * 0.009)
         step = smooth(width + inner + 1.5, width + inner + 7.5, distance) * smooth(110, 60, distance)
         surface = surface + cut_amp * wobble * step * smooth(road_height + 0.5, road_height + 3.5, natural)
+    if sculpt:
+        surface = sculpt(x, z, distance, side, lap, road_height, surface, width)
     header = struct.pack("<4sIff", b"SCN1", len(axis), half, CELL)
     blob = header + surface.astype("<f4").tobytes() + (distance - width).astype("<f4").tobytes() + struct.pack("<I", 0)
+    if rail := spec.get("rail"):
+        blob += rail(lap, side, distance - width, spec)
     return blob, surface, distance, heights, zones
 
 
@@ -534,11 +664,12 @@ def preview(name, points, surface, zones, out):
     light = np.clip(0.62 - gx * 0.9 - gz * 0.6, 0.15, 1.0)
     tone = np.clip((surface - surface.min()) / max(np.ptp(surface), 1), 0, 1)
     rgb = np.stack([(90 + 120 * tone) * light, (96 + 100 * tone) * light, (80 + 70 * tone) * light], -1)
-    rgb[surface < -1.4] = (70, 110, 130)
+    if name != "desert":
+        rgb[surface < -1.4] = (70, 110, 130)
     image = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((966, 966), Image.BICUBIC)
     draw = ImageDraw.Draw(image)
     colours = [(30, 30, 30), (220, 120, 60), (150, 60, 40), (230, 230, 210), (240, 200, 60), (40, 140, 60), (250, 250, 250), (60, 120, 220)]
-    half = HALF * SCALE
+    half = (surface.shape[0] - 1) * CELL / 2
     q = [((x + half) * 966 / (2 * half), (z + half) * 966 / (2 * half)) for x, z in points]
     for i in range(len(q)):
         draw.line([q[i], q[(i + 1) % len(q)]], fill=colours[zones[i]], width=7)
@@ -561,6 +692,7 @@ def main():
         points, _, spacing = course_points(spec["corners"])
         origin = np.argmin(np.linalg.norm(points - spec["start"], axis=1))
         points = np.roll(points, -origin, axis=0)
+        spec["length"] = len(points) * spacing
         blob, surface, distance, heights, zones = make_field(points, spec)
         report(name, points, spacing, heights, surface, distance, spec["width"])
 

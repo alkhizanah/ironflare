@@ -15,6 +15,8 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     if (!std.mem.endsWith(u8, path, ".glb")) return;
 
     const stem = path[0 .. path.len - 4];
+    const sandstone_scan = std.mem.indexOf(u8, stem, "/frontier_study/") != null or
+        std.mem.indexOf(u8, stem, "/frontier_sections/") != null;
 
     for (1..@intCast(model.materialCount)) |j| {
         for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
@@ -32,11 +34,15 @@ pub fn apply(model: rl.Model, path: []const u8) void {
                 if (map.texture.id != 0 and map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
 
                 map.texture = texture;
+                if (sandstone_scan) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
 
                 continue;
             }
 
             filtered(&map.texture);
+            if (sandstone_scan and map.texture.id > 1) {
+                rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+            }
         }
     }
 }

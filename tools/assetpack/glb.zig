@@ -847,6 +847,7 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
 
     const stem = rel[0 .. rel.len - 4];
     const guns = std.mem.startsWith(u8, rel, "guns/");
+    const frontier_study = std.mem.startsWith(u8, rel, "props/frontier_study/");
     const has_etc = try arena.alloc([etc_slots.len]?usize, materials.len);
 
     for (materials, 0..) |m, i| {
@@ -855,7 +856,7 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
         const mr = if (field(m, "pbrMetallicRoughness")) |pbr| (if (field(pbr, "metallicRoughnessTexture")) |t| int(t, "index") else null) else null;
 
         for (etc_slots, 0..) |slot, k| {
-            if (k > 0 and !guns) continue;
+            if (k > 0 and !guns and !(frontier_study and std.mem.eql(u8, slot.key, "normalTexture"))) continue;
 
             const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
             const ref = field(holder, slot.key) orelse continue;

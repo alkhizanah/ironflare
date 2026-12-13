@@ -169,6 +169,26 @@ def paint():
     return np.clip(col, 0, 255).astype(np.uint8)
 
 
+def bend_atlas():
+    # A square repeating grain tile gives all three planar projections
+    # the same texel density. The mesh carries the colors of the beds.
+    shape = (256, 256)
+    rows = np.arange(256, dtype=np.float32)[:, None] / 256
+    weather = fbm(shape, (11, 8), 153, 4)
+    sheets = fbm(shape, (43, 8), 119, 4)
+    pores = np.clip(fbm(shape, (111, 92), 166, 3) - 0.41, 0, 0.60)
+    flakes = np.clip(fbm(shape, (57, 37), 129, 4) + weather * 0.43, -0.70, 0.72)
+    phase = rows * 19 + 0.25 * weather + 0.14 * sheets
+    bedding = np.maximum(0, 1 - np.abs(np.sin(np.pi * phase)) * 2.8)
+    bedding *= np.clip(0.50 + 0.49 * weather + 0.18 * sheets, 0, 1)
+    height = 0.25 * flakes + 0.23 * sheets - 0.37 * pores - 0.23 * bedding
+    shade = np.clip((np.roll(height, 2, 0) - height) * 0.71
+                    + (height - np.roll(height, 1, 1)) * 0.28, -0.28, 0.18)
+    pigment = 217 + 103 * shade + 24 * flakes + 16 * weather + 13 * sheets - 46 * bedding - 35 * pores
+    gray = np.uint8(np.clip(pigment, 0, 255))
+    return np.repeat(gray[..., None], 3, axis=2)
+
+
 def levels(im):
     from PIL import Image
 
@@ -202,9 +222,13 @@ def main():
 
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    im = Image.fromarray(paint(), "RGB")
-    im.save(os.path.join(out, "frontier_rock.jpg"), quality=86, subsampling=0)
-    write_etc(os.path.join(out, "frontier_rock.etc"), im)
+    if len(sys.argv) > 2:
+        stem = sys.argv[2]
+        Image.fromarray(bend_atlas(), "RGB").save(os.path.join(out, f"{stem}.jpg"), quality=89, subsampling=0)
+    else:
+        im = Image.fromarray(paint(), "RGB")
+        im.save(os.path.join(out, "frontier_rock.jpg"), quality=86, subsampling=0)
+        write_etc(os.path.join(out, "frontier_rock.etc"), im)
 
 
 if __name__ == "__main__":

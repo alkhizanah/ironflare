@@ -184,69 +184,63 @@ fn scans(comptime kit: type, comptime values: []const SC) []const api.Kind {
 const dk = desert_kit.K;
 const ak = alpine_kit.K;
 
+const frontier = @import("frontier_sandstone.zig");
+const desert_borrow = scan_set ++ frontier.props;
+
+fn ph(comptime asset: frontier.Asset) api.Kind {
+    return lent(desert_kit.table.len + scan_set.len, @backingInt(asset));
+}
+
 pub const desert = Circuit("desert", @import("desert.zig").def, .{
-    .note = "Frontier main street, a red rock canyon and the mine switchback",
-    .sun_dir = .{ 0.33, 0.3, -0.94 },
-    .sun_elevation = 0.30,
-    .ground = .{ 163, 127, 78 },
-    .gravel = .{ 188, 147, 97 },
-    .edge = .{ 128, 86, 54 },
-    .cover = .{ 123, 116, 73 },
-    .apron = .{ 176, 132, 89 },
-    .scenery_start = .{ -60, -150 },
-    .districts = .{ .{ .center = .{ -40, -150 }, .reach = .{ 150, 26 } }, .{ .center = .{ -150, -40 }, .reach = .{ 40, 60 } } },
+    .note = "Bajada highway, sandstone narrows, dry wash overlook and the western ridge",
+    .sun_dir = .{ -0.38, 0.31, 0.87 },
+    .sun_elevation = 0.31,
+    .ground = .{ 157, 136, 101 },
+    .gravel = .{ 165, 149, 116 },
+    .edge = .{ 130, 114, 91 },
+    .cover = .{ 132, 113, 87 },
+    .apron = .{ 164, 146, 112 },
+    .scenery_start = .{ 0, 0 },
+    .districts = .{ .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } }, .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } } },
     .sites = &.{},
-    .roadside = scans(desert_kit, &.{ .sagebrush, .rock_a, .sagebrush, .rock_c }),
-    .landmarks = kinds(dk, &.{.watertower}),
+    .roadside = &.{ ph(.scrub), ph(.slab) },
+    .landmarks = &.{},
     .frontage = kinds(dk, &.{.house_3}),
     .rows = &.{
-        .{ .zone = .town, .kinds = kinds(dk, &.{ .house_3, .house_0, .house_6, .house_10, .house_1, .house_7, .house_4, .house_8 }), .every = 13.5, .offset = .{ 10.5, 11.5 }, .loose = 0.04 },
-        .{ .zone = .town, .kinds = kinds(dk, &.{.pole}), .every = 27, .offset = .{ 3.4, 3.4 }, .side = .right, .loose = 0 },
-        .{ .zone = .town, .kinds = kinds(dk, &.{.lantern}), .every = 27, .offset = .{ 3.0, 3.0 }, .side = .left, .loose = 0 },
-        .{ .zone = .town, .kinds = kinds(dk, &.{ .barrel, .crate, .bench, .box, .barrel, .chest }), .every = 9, .offset = .{ 3.6, 5.2 }, .side = .either, .spin = true },
-        .{ .zone = .town, .kinds = kinds(dk, &.{ .house_11, .windmill, .house_4, .deadtree, .house_8 }), .every = 31, .offset = .{ 27, 34 }, .side = .either, .scale = .{ 1, 1.1 } },
-        .{ .zone = .open, .kinds = kinds(dk, &.{.fence}), .every = 2.42, .offset = .{ 3.2, 3.2 }, .side = .left, .loose = 0 },
-        .{ .zone = .open, .kinds = kinds(dk, &.{.pole}), .every = 30, .offset = .{ 4.4, 4.4 }, .side = .right, .loose = 0 },
-        .{ .zone = .open, .kinds = scans(desert_kit, &.{ .sagebrush, .sagebrush, .rock_a, .sagebrush, .rock_c, .sagebrush }), .every = 4.5, .offset = .{ 3.5, 15 }, .scale = .{ 0.9, 1.5 }, .spin = true, .slope = 0.6 },
-        .{ .zone = .open, .kinds = scans(desert_kit, &.{ .saguaro_a, .joshua_a, .saguaro_b, .joshua_b, .saguaro_c, .rock_b }), .every = 15, .offset = .{ 6, 22 }, .scale = .{ 1, 1.5 }, .spin = true, .slope = 0.6 },
-        .{ .zone = .open, .kinds = scans(desert_kit, &.{ .rock_e, .rock_a, .rock_d, .rock_b }), .every = 11, .offset = .{ 5, 26 }, .scale = .{ 1.1, 2.2 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .cut, .kinds = scans(desert_kit, &.{ .rock_e, .rock_b, .rock_d, .rock_a, .rock_c }), .every = 5, .offset = .{ 3.2, 9 }, .scale = .{ 0.9, 1.6 }, .spin = true, .slope = 0.25 },
-        .{ .zone = .cut, .kinds = scans(desert_kit, &.{ .pillar, .cliff_b, .pillar, .cliff_b }), .every = 46, .offset = .{ 24, 34 }, .scale = .{ 0.7, 1.1 }, .spin = true, .slope = 0.25, .side = .either },
-        .{ .zone = .cut, .kinds = scans(desert_kit, &.{ .rock_a, .sagebrush, .rock_c, .sagebrush }), .every = 9, .offset = .{ 2.8, 5.5 }, .scale = .{ 0.8, 1.5 }, .spin = true, .slope = 0.7 },
-        .{ .zone = .cut, .kinds = scans(desert_kit, &.{ .sagebrush, .saguaro_b, .sagebrush, .rock_e }), .every = 7, .offset = .{ 3, 6 }, .scale = .{ 0.9, 1.4 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .cut, .kinds = scans(desert_kit, &.{ .saguaro_c, .joshua_a }), .every = 26, .offset = .{ 7, 16 }, .scale = .{ 1.1, 1.6 }, .spin = true, .slope = 0.45 },
-        .{ .zone = .crest, .kinds = kinds(dk, &.{.fence}), .every = 2.42, .offset = .{ 3.0, 3.0 }, .loose = 0 },
-        .{ .zone = .crest, .kinds = scans(desert_kit, &.{ .joshua_b, .rock_e, .saguaro_a, .rock_b }), .every = 12, .offset = .{ 5, 14 }, .scale = .{ 1.1, 1.8 }, .spin = true, .slope = 0.4 },
-        .{ .zone = .crest, .kinds = scans(desert_kit, &.{ .sagebrush, .rock_c, .sagebrush }), .every = 5, .offset = .{ 3.6, 10 }, .scale = .{ 0.9, 1.4 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .yard, .kinds = kinds(dk, &.{ .spoil, .orebin, .spoil, .box, .spoil }), .every = 14, .offset = .{ 6.5, 12 }, .spin = true, .slope = 0.6 },
-        .{ .zone = .yard, .kinds = kinds(dk, &.{ .crate, .barrel, .box, .barrel }), .every = 6, .offset = .{ 3.4, 5.5 }, .side = .either, .spin = true },
-        .{ .zone = .yard, .kinds = kinds(dk, &.{.pole}), .every = 24, .offset = .{ 3.6, 3.6 }, .side = .left, .loose = 0 },
-        .{ .zone = .yard, .kinds = scans(desert_kit, &.{ .rock_a, .rock_d, .sagebrush }), .every = 5, .offset = .{ 4, 16 }, .scale = .{ 1, 1.8 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .open, .kinds = kinds(dk, &.{.fence}), .every = 2.42, .offset = .{ 3.2, 3.2 }, .side = .right, .loose = 0, .slope = 0.6 },
-        .{ .zone = .open, .kinds = kinds(dk, &.{.lantern}), .every = 36, .offset = .{ 3.6, 3.6 }, .side = .left, .loose = 0 },
-        .{ .zone = .town, .kinds = kinds(dk, &.{.lantern}), .every = 27, .offset = .{ 3.0, 3.0 }, .side = .right, .loose = 0 },
+        .{ .zone = .open, .kinds = &.{ ph(.dry_grass), ph(.othonna), ph(.shard) }, .every = 36, .offset = .{ 3.7, 12 }, .side = .right, .slope = 0.65, .spin = true, .clump = 3 },
+        .{ .zone = .shelf, .kinds = &.{ ph(.slab), ph(.othonna), ph(.dry_grass), ph(.shard) }, .every = 20, .offset = .{ 3.4, 11 }, .side = .right, .slope = 0.56, .spin = true, .clump = 3 },
+        .{ .zone = .cut, .kinds = &.{ ph(.blocks), ph(.dry_grass), ph(.slab) }, .every = 24, .offset = .{ 4.1, 11 }, .side = .left, .slope = 0.57, .spin = true, .clump = 3 },
+        .{ .zone = .crest, .kinds = &.{ ph(.othonna), ph(.dry_grass), ph(.shard) }, .every = 26, .offset = .{ 5, 10 }, .side = .left, .slope = 0.55, .spin = true, .clump = 3 },
+        .{ .zone = .grove, .kinds = &.{ ph(.othonna), ph(.slab), ph(.dry_grass) }, .every = 20, .offset = .{ 3.8, 12 }, .side = .right, .slope = 0.62, .spin = true, .clump = 3 },
+        .{ .zone = .yard, .kinds = &.{ ph(.slab), ph(.dry_grass), ph(.scrub) }, .every = 25, .offset = .{ 5, 12 }, .side = .right, .slope = 0.62, .spin = true, .clump = 3 },
     },
     .features = &.{
-        feature(dk.watertower, 0.035, -19, 0, 1.25),
-        feature(dk.windmill, 0.12, 21, 0, 1.3),
-        .{ .kind = scanKind(desert_kit, .cliff_b), .at = 0.21, .offset = 46, .turn = 0.4, .scale = 1.6 },
-        .{ .kind = scanKind(desert_kit, .cliff_b), .at = 0.33, .offset = -44, .turn = 1.1, .scale = 1.4 },
-        .{ .kind = scanKind(desert_kit, .pillar), .at = 0.41, .offset = 34, .turn = 0.2, .scale = 1.3 },
-        .{ .kind = scanKind(desert_kit, .pillar), .at = 0.52, .offset = -52, .turn = 2.0, .scale = 1.4 },
-        .{ .kind = scanKind(desert_kit, .cliff_b), .at = 0.64, .offset = 40, .turn = 0.7, .scale = 1.3 },
-        feature(dk.headframe, 0.80, -17, 0, 1.3),
-        feature(dk.orebin, 0.83, 15, 0, 1.25),
-        feature(dk.headframe, 0.865, 20, 0.6, 1.1),
-        feature(dk.watertower, 0.935, 16, 0, 1.1),
-        .{ .kind = scanKind(desert_kit, .pillar), .at = 0.74, .offset = -38, .turn = 1.6, .scale = 1.2 },
+        .{ .kind = ph(.othonna), .at = 0.037, .offset = -5.2, .scale = 1.18 },
+        .{ .kind = ph(.othonna), .at = 0.040, .offset = -7.7, .turn = 1.30, .scale = 0.73 },
+        .{ .kind = ph(.quiver_tree), .at = 0.153, .offset = -13, .turn = 1.5, .scale = 1.05 },
+        .{ .kind = ph(.othonna), .at = 0.154, .offset = -8.2, .scale = 1.04 },
+        .{ .kind = ph(.othonna), .at = 0.395, .offset = -5.4, .turn = 0.60, .scale = 1.24 },
+        .{ .kind = ph(.quiver_tree), .at = 0.537, .offset = 11, .turn = 2.11, .scale = 1.22 },
+        .{ .kind = ph(.othonna), .at = 0.540, .offset = 9.1, .turn = 1.25, .scale = 1.08 },
+        .{ .kind = ph(.othonna), .at = 0.727, .offset = 6.8, .turn = 0.31, .scale = 1.12 },
+        .{ .kind = ph(.quiver_tree), .at = 0.923, .offset = -10.1, .turn = 2.65, .scale = 0.85 },
+        .{ .kind = ph(.scrub), .at = 0.083, .offset = 12, .scale = 0.72 },
+        .{ .kind = ph(.scrub), .at = 0.469, .offset = -6.6, .scale = 0.75 },
+        .{ .kind = ph(.scrub), .at = 0.475, .offset = -7.8, .scale = 1.1 },
+        .{ .kind = ph(.scrub), .at = 0.585, .offset = 15, .scale = 1.06 },
+        .{ .kind = ph(.scrub), .at = 0.587, .offset = 11, .scale = 0.8 },
+        .{ .kind = ph(.dry_grass), .at = 0.592, .offset = 12.5, .scale = 0.85 },
+        .{ .kind = ph(.scrub), .at = 0.625, .offset = 11, .scale = 0.76 },
+        .{ .kind = ph(.scrub), .at = 0.627, .offset = 12, .scale = 0.68 },
+        .{ .kind = ph(.quiver_tree), .at = 0.642, .offset = 12, .turn = 0.57, .scale = 0.85 },
+        .{ .kind = ph(.quiver_tree), .at = 0.647, .offset = 15, .turn = 2.15, .scale = 1.08 },
     },
-    .borrow = &scan_set,
+    .borrow = &desert_borrow,
     .stands = &.{
-        .{ .kinds = scans(desert_kit, &.{ .sagebrush, .sagebrush, .rock_a, .sagebrush, .rock_c, .sagebrush, .rock_d, .sagebrush }), .margin = 5.5, .spacing = 3.6, .scale = .{ 0.9, 1.7 }, .slope = 0.4, .cover = 0.18, .reach = 24, .skip = &.{.town} },
-        .{ .kinds = scans(desert_kit, &.{ .saguaro_a, .rock_e, .sagebrush, .joshua_a, .saguaro_b, .rock_b, .joshua_b, .sagebrush, .saguaro_c, .rock_d }), .margin = 7, .spacing = 7.5, .scale = .{ 1.1, 2.1 }, .slope = 0.35, .cover = 0.22, .reach = 80, .skip = &.{.town} },
-        .{ .kinds = scans(desert_kit, &.{ .rock_e, .rock_b, .joshua_a, .rock_d, .saguaro_b, .joshua_b }), .margin = 40, .spacing = 11, .scale = .{ 1.2, 2.2 }, .slope = 0.3, .cover = 0.32 },
+        .{ .kinds = &.{ ph(.scrub), ph(.dry_grass), ph(.dry_grass), ph(.slab) }, .margin = 8, .spacing = 7.8, .scale = .{ 0.78, 1.26 }, .slope = 0.65, .cover = 0.50, .reach = 34, .skip = &.{ .cut, .crest, .yard } },
     },
 });
+
 const ik = islands_kit.K;
 
 pub const islands = Circuit("islands", @import("islands.zig").def, .{
@@ -691,7 +685,7 @@ fn Course(comptime bytes: []const u8) type {
             var out: [count]api.RouteSample = undefined;
             for (&out, 0..) |*sample, i| {
                 const at = 16 + i * 8;
-                sample.* = .{ .x = readFloat(bytes, at), .z = readFloat(bytes, at + 4), .left = width, .right = width, .zone = if (zoned) @enumFromInt(bytes[zones_at + 4 + i]) else .open };
+                sample.* = .{ .x = readFloat(bytes, at), .z = readFloat(bytes, at + 4), .left = width, .right = width, .zone = if (zoned) @fromBackingInt(@intCast(bytes[zones_at + 4 + i])) else .open };
             }
             break :init out;
         };
@@ -763,6 +757,8 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
         };
 
         fn rail(x: f32, z: f32) f32 {
+            if (comptime std.mem.eql(u8, tag, "desert")) return land.rail(x, z);
+
             return 1.55 - land.edge(x, z);
         }
 
@@ -803,17 +799,26 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             const cover = t.smooth(0.28, 0.70, contours + (patch - 0.5) * 0.45);
             const surface = api.mix3(venue.ground, venue.cover, cover);
             const cut = t.smooth(0.22, 0.89, grade + (grain - 0.5) * 0.19);
-            var bank = api.mix3(surface, venue.edge, cut);
+            const bank = api.mix3(surface, venue.edge, cut);
             if (comptime std.mem.eql(u8, tag, "japan")) return suburb.ground(distance, land.height(x, z), grade, patch, grain, contours, gravel);
             if (comptime std.mem.eql(u8, tag, "desert")) {
-                const bed = land.height(x, z) + (contours - 0.5) * 3.4 + (patch - 0.5) * 1.3;
-                const layer = t.fbm(bed * 0.41 + 3, 7.3);
-                const seam = 1 - t.smooth(0.05, 0.3, @abs(@mod(bed, 3.1) - 1.55) - 1.2);
-                const pale = api.mix3(.{ 203, 165, 124 }, .{ 176, 128, 92 }, t.smooth(0.34, 0.5, layer));
-                const beds = api.mix3(pale, .{ 139, 84, 61 }, t.smooth(0.52, 0.68, layer));
-                const sandstone = api.mix3(beds, .{ 96, 62, 49 }, seam * 0.55);
-                const scree = api.mix3(bank, .{ 171, 131, 96 }, t.smooth(0.12, 0.3, grade) * 0.6);
-                bank = api.mix3(scree, sandstone, t.smooth(0.34, 0.62, grade + (grain - 0.5) * 0.12));
+                const h = land.height(x, z);
+                const bed = h + x * 0.014 - z * 0.01 + (contours - 0.5) * 0.8;
+                const cap = t.smooth(0.38, 0.66, t.fbm(bed * 0.16 + 8, 5.4));
+                const layer = @abs(@mod(bed, 4.1) - 2.05);
+                const lamina = t.smooth(0.20, 0.91, layer);
+                const pale = api.mix3(.{ 166, 149, 121 }, .{ 183, 168, 136 }, cap);
+                const beds = api.mix3(.{ 120, 100, 76 }, pale, 0.54 + lamina * 0.42);
+                const talus = api.mix3(.{ 134, 112, 86 }, .{ 168, 149, 116 }, patch);
+                const outcrop = t.smooth(0.12, 0.58, grade + (patch - 0.5) * 0.06);
+                const upland = t.smooth(12, 30, h) * t.smooth(6, 19, distance);
+                const ground_tone = api.mix3(surface, talus, upland * 0.55 + outcrop * 0.38);
+                const sandstone = api.mix3(ground_tone, beds, @max(outcrop, upland * 0.46));
+                const wash_floor = (1 - t.smooth(1.5, 5.8, h)) * (1 - outcrop) * t.smooth(5, 16, distance);
+                const wash_sand = api.mix3(.{ 148, 127, 96 }, .{ 168, 146, 109 }, grain);
+                const floor = api.mix3(sandstone, wash_sand, wash_floor * 0.67);
+                const shoulder = api.mix3(gravel, floor, t.smooth(1.4, 6.5 + patch * 3.0, distance));
+                return api.shade(shoulder, 0.90 + patch * 0.12 + grain * 0.07);
             }
 
             if (comptime std.mem.eql(u8, tag, "forest")) {

@@ -25,6 +25,7 @@ const Material = enum {
     snow,
     gravel,
     sand,
+    frontier_sand,
     dry_ground,
     forest_floor,
     dirt,
@@ -32,7 +33,7 @@ const Material = enum {
     fn contrast(m: Material) f32 {
         return switch (m) {
             .snow => 0.55,
-            .sand => 0.8,
+            .sand, .frontier_sand => 0.8,
             .gravel, .dirt, .dry_ground => 0.9,
             else => 1,
         };
@@ -50,6 +51,7 @@ const Material = enum {
             .snow => .{ 0.7806, 0.7865, 0.79 },
             .gravel => .{ 0.5727, 0.5125, 0.408 },
             .sand => .{ 0.6461, 0.5844, 0.437 },
+            .frontier_sand => .{ 0.6032, 0.4517, 0.3222 },
             .dry_ground => .{ 0.5834, 0.452, 0.3061 },
             .forest_floor => .{ 0.5079, 0.3722, 0.2315 },
             .dirt => .{ 0.7138, 0.5505, 0.3881 },
@@ -83,7 +85,8 @@ fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
         .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 12, .rock_normal = 0.7, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 } },
         .alpine_race => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .dry_ground, .sand = .dry_ground, .snow = .snow, .rock_tile = 8, .rock_normal = 0.8, .keep = 0.45, .grey_rock = 0, .snow_cap = .{ 0.86, 0.89, 0.93, 0.6 }, .pave = .{ 0.1, 0.2, 0, 1 }, .scree = 1, .steep = .{ 0.68, 0.84 }, .paint_blur = 1.5 },
-        .desert, .desert_race => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 8, .rock_normal = 0.75, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
+        .desert => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 8, .rock_normal = 0.75, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
+        .desert_race => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .gravel, .sand = .frontier_sand, .snow = .dirt, .rock_tile = 6.5, .ground_tile = 2.8, .even = .{ 0, 0, 0, 1 } },
         .islands, .islands_race => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .sand },
         .forest, .forest_race => .{ .rock = .rock_basalt, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .grey_rock = 1, .ground_normal = 0.4, .macro_mix = 0.2, .scree = 2 },
         .construction, .construction_race, .lab_race => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .dry_ground, .sand = .sand, .snow = .gravel },
@@ -139,7 +142,7 @@ pub fn load(map: shared.terrain.Map) void {
     normal = .{ set.rock_normal, knob("DF_GNRM", set.ground_normal), set.grey_rock, knob("DF_GMAC", set.macro_mix) };
     snow = set.snow_cap;
     pave = set.pave;
-    even = .{ knob("DF_GEVEN", set.even[0]), knob("DF_GPEB", set.even[1]), set.even[2], 0 };
+    even = .{ knob("DF_GEVEN", set.even[0]), knob("DF_GPEB", set.even[1]), set.even[2], set.even[3] };
     scree = .{ if (set.scree) |k| pick[k] else 0, set.steep[0], set.steep[1], set.paint_blur };
 
     const ok = if (assets.mobile) compressed(mats[0..count]) else plain(mats[0..count]);

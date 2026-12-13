@@ -340,7 +340,7 @@ def to_object(name, verts, faces):
     return ob
 
 
-def decimated(ob, target):
+def decimated(ob, target, crease_degrees=None):
     copy = ob.copy()
     copy.data = ob.data.copy()
     bpy.context.scene.collection.objects.link(copy)
@@ -354,6 +354,14 @@ def decimated(ob, target):
         bpy.ops.object.modifier_apply(modifier=mod.name)
 
     me = copy.data
+    if crease_degrees is not None:
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        threshold = math.radians(crease_degrees)
+        sharp = [edge for edge in bm.edges if edge.is_manifold and edge.calc_face_angle() > threshold]
+        bmesh.ops.split_edges(bm, edges=sharp)
+        bm.to_mesh(me)
+        bm.free()
     me.calc_loop_triangles()
     verts = [v.co.copy() for v in me.vertices]
     tris = [tuple(t.vertices) for t in me.loop_triangles]
@@ -433,48 +441,35 @@ def shade(verts, tris, bvh, reach, seed, scale_v):
     return normals, colours
 
 
-def project(verts, tris, normals, offset, scale_v):
-    out_pos = []
-    out_nrm = []
-    out_col = []
-    out_uv = []
+def project(verts, tris, offset, scale_v, tile_size):
+    positions, uvs, indices = [], [], []
     index = {}
-    indices = []
-
     for tri in tris:
         a, b, c = (verts[i] for i in tri)
-        fn = (b - a).cross(c - a)
-        fn = fn.normalized() if fn.length > 1e-12 else Vector((0, 0, 1))
-
-        if fn.z > 0.72:
-            kind = 2
-        elif abs(fn.x) > abs(fn.y):
-            kind = 1
-        else:
-            kind = 0
-
+        normal = (b - a).cross(c - a)
+        axes = [abs(n) for n in normal]
+        plane = max(range(3), key=axes.__getitem__) if tile_size else (
+            2 if normal.z > 0.72 * normal.length else 0 if axes[0] > axes[1] else 1
+        )
         for i in tri:
-            key = (i, kind)
-
+            key = i, plane
             if key not in index:
                 p = verts[i]
-                v = (fr_strata.TOP - (p.z * scale_v + offset)) / fr_strata.PERIOD_V
-
-                if kind == 2:
-                    u = (p.x + 0.4 * p.y) / fr_strata.PERIOD_U
-                    v += 0.0015 * p.y
-                elif kind == 1:
-                    u = p.y / fr_strata.PERIOD_U
+                x, y, z = p
+                if tile_size:
+                    u, v = ((y, z), (x, z), (x, y))[plane]
+                    u, v = u / tile_size, -v / tile_size
                 else:
-                    u = p.x / fr_strata.PERIOD_U
-
-                index[key] = len(out_pos)
-                out_pos.append(p)
-                out_uv.append((u, v))
-
+                    u = (y if plane == 0 else x) / fr_strata.PERIOD_U
+                    v = (fr_strata.TOP - (z * scale_v + offset)) / fr_strata.PERIOD_V
+                    if plane == 2:
+                        u += 0.4 * y / fr_strata.PERIOD_U
+                        v += 0.0015 * y
+                index[key] = len(positions)
+                positions.append(p)
+                uvs.append((u, v))
             indices.append(index[key])
-
-    return out_pos, out_uv, index, indices
+    return positions, uvs, index, indices
 
 
 def surface_error(source, verts, tris):
@@ -491,19 +486,31 @@ def surface_error(source, verts, tris):
     return worst
 
 
-def emit(name, ob, targets, reach, seed, offset, scale_v, out, test, image):
+def emit(name, ob, targets, reach, seed, offset, scale_v, out, test, image, pigment,
+         crease_degrees=None, tile_size=None, stone_tint=None):
     bvh = bvh_of(ob)
     errors = []
     report = [name]
 
     for level, target in enumerate(targets):
-        verts, tris = decimated(ob, target)
+        verts, tris = decimated(ob, target, crease_degrees)
         normals, colours = shade(verts, tris, bvh, reach, seed, scale_v)
-        pos, uvs, index, indices = project(verts, tris, normals, offset, scale_v)
+        pos, uvs, index, indices = project(verts, tris, offset, scale_v, tile_size)
         lookup = {v: k for k, v in index.items()}
         nrm = [normals[lookup[k][0]] for k in range(len(pos))]
         col = [colours[lookup[k][0]] for k in range(len(pos))]
         stem = name if level == 0 else f"{name}.lod{level}"
+        if pigment:
+            bands = [fr_strata.bed_at(p.z * scale_v + offset) for p in pos]
+            for i, ((_, lo, hi, kind), p) in enumerate(zip(bands, pos)):
+                tone = fr_strata.KINDS[kind]["colour"]
+                h = p.z * scale_v + offset
+                parting = smooth(0.0, 0.14, min(h - lo, hi - h))
+                col[i] = tuple(min(1, (v * 0.78 + 0.22) * (c / 255 + 0.10) * (0.87 + 0.13 * parting)) for v, c in zip(col[i], tone))
+
+        if stone_tint is not None:
+            col = [tuple(v * t for v, t in zip(color, stone_tint(p))) for p, color in zip(pos, col)]
+
         write_glb(os.path.join(out, stem + ".glb"), pos, nrm, col, uvs, indices)
 
         if test and level == 0:
@@ -554,6 +561,7 @@ BOULDERS = {
 def main():
     out = os.environ["OUT"]
     test = os.environ.get("TEST")
+    pigment = os.environ.get("BAKE_STRATA_RGB") == "1"
     only = set(filter(None, os.environ.get("ONLY", "").split(",")))
     image = open(os.environ["ROCK_JPG"], "rb").read() if test else None
     os.makedirs(out, exist_ok=True)
@@ -573,7 +581,7 @@ def main():
         faces += [tuple(i + base for i in f) for f in rf]
         ob = to_object(name, verts, faces)
         print("DENSE", name, len(ob.data.polygons))
-        emit(name, ob, spec["targets"], 4.0, cliff.seed, cliff.offset, 1.0, out, test, image)
+        emit(name, ob, spec["targets"], 4.0, cliff.seed, cliff.offset, 1.0, out, test, image, pigment)
 
     for name, spec in BOULDERS.items():
         if only and name not in only:
@@ -581,7 +589,8 @@ def main():
 
         verts, faces = rounded(spec["seed"], spec["size"], spec["flatten"], spec["power"], spec["rough"], 4, spec["cuts"])
         ob = to_object(name, verts, faces)
-        emit(name, ob, spec["targets"], 1.0, spec["seed"], spec["offset"], spec["scale_v"], out, test, image)
+        emit(name, ob, spec["targets"], 1.0, spec["seed"], spec["offset"], spec["scale_v"], out, test, image, pigment)
 
 
-main()
+if __name__ == "__main__":
+    main()

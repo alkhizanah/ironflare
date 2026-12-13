@@ -307,6 +307,7 @@ pub fn forMap(tag: []const u8) ?*const Sky {
     const base = if (std.mem.endsWith(u8, tag, "_race")) tag[0 .. tag.len - 5] else tag;
 
     if (std.mem.eql(u8, tag, "alpine_race")) return &alpine_eagle;
+    if (std.mem.eql(u8, tag, "desert_race")) return &islands_cumulus;
     if (std.mem.eql(u8, base, "islands")) return &islands_cumulus;
     if (std.mem.eql(u8, base, "desert")) return &desert_mesa;
     if (std.mem.eql(u8, base, "alpine")) return &alpine_crisp;

@@ -319,7 +319,9 @@ pub fn ground(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatic
 fn volSize() usize {
     const want: usize = @intFromFloat(@ceil(models.ground_extent * 2 / vol_spacing));
 
-    return @min(vol_cap, want + want % 2);
+    const cap: usize = if (shared.terrain.current == .desert_race) 288 else vol_cap;
+
+    return @min(cap, want + want % 2);
 }
 
 fn bakeBase(n: usize, out: []f32) void {

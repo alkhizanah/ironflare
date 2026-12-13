@@ -5,9 +5,22 @@ pub const layers: usize = 39;
 // Baked environment textures follow the procedural prop layer IDs.
 pub const forest_floor_slice: usize = layers;
 pub const water_slope_slice: usize = layers + 1;
-pub const slices: usize = layers + 2;
+pub const frontier_asphalt_slice: usize = layers + 2;
+pub const frontier_chipseal_slice: usize = layers + 3;
+pub const frontier_proc_road: usize = layers + 4;
+pub const frontier_proc_soil: usize = layers + 5;
+pub const frontier_proc_gravel: usize = layers + 6;
+pub const frontier_contact_height: usize = layers + 7;
+pub const forest_asphalt_slice: usize = layers + 8;
+pub const highway_wear_slice: usize = layers + 9;
+pub const frontier_wear_slice: usize = layers + 10;
+pub const slices: usize = layers + 11;
 pub const asphalt_layer: u8 = 37;
 pub const road_wear_layer: u8 = 38;
+// The shoulder and paint are shader styles, not additional texture slices.
+pub const highway_asphalt_layer: u8 = 47;
+pub const forest_shoulder_layer: u8 = 48;
+pub const highway_paint_layer: u8 = 49;
 
 fn hash(x: u32, y: u32, seed: u32) f32 {
     var h = x *% 374761393 +% y *% 668265263 +% seed *% 2246822519;
@@ -981,6 +994,90 @@ fn roadWear(u: f32, v: f32, ix: usize, iy: usize) f32 {
         polish * 0.2 * (1 - repair) - seams * 0.38 * (1 - line) - sealed * 0.42 - cracks * 0.32 - oil * 0.18 - repair * 0.12 - flaked * 0.6;
 }
 
+fn highwayWear(u: f32, v: f32, frontier: bool) f32 {
+    const broad = noise2(u, v, 7, 5, 1851) - 0.5;
+    const wheels = noise2(u, v, 21, 4, 1852) - 0.5;
+    const patch = noise2(u, v, 6, 9, 1853) * 0.77 + noise2(u, v, 31, 54, 1854) * 0.23;
+    const repair = soft(0.66, 0.71, patch) * (0.72 + 0.28 * noise2(u, v, 17, 20, 1855));
+
+    const shoulder = (1 - soft(0.007, 0.10, @min(u, 1 - u))) * noise2(u, v, 18, 25, 1861);
+    var fracture: f32 = 0;
+    var rim: f32 = 0;
+    const traces = [_][4]f32{
+        // Offset across the road, start, length and drift along the trace.
+        .{ 0.16, 0.04, 0.36, 0.122 },
+        .{ 0.32, 0.55, 0.27, -0.075 },
+        .{ 0.46, 0.20, 0.26, -0.118 },
+        .{ 0.62, 0.65, 0.31, 0.133 },
+        .{ 0.73, 0.14, 0.35, 0.107 },
+        .{ 0.87, 0.40, 0.18, -0.064 },
+        .{ 0.89, 0.80, 0.31, -0.112 },
+    };
+    for (traces, 0..) |trace, index| {
+        const seed: u32 = 1901 + @as(u32, @intCast(index)) * 29;
+        const along = @mod(v - trace[1], 1);
+        if (along >= trace[2]) continue;
+        const age = along / trace[2];
+        var taper = soft(0, 0.10, age) * (1 - soft(0.78, 1, age));
+        if (frontier) {
+            const breaks = noise2(0.5, v, 2, 31, seed + 7) * 0.80 + noise2(0.5, v, 2, 103, seed + 8) * 0.20;
+            taper *= 0.22 + 0.78 * soft(0.27, 0.55, breaks);
+        }
+        const drift = (noise2(0.5, v, 2, 17, seed) - 0.5) * 0.054;
+        const jagged = (noise2(0.5, v, 2, 92, seed + 1) - 0.5) * 0.016;
+        const spine = trace[0] + (age - 0.5) * trace[3] + drift + jagged;
+        const width = (0.0027 + noise2(0.5, v, 2, 61, seed + 2) * 0.0033) * (0.52 + taper * 0.48) * (if (frontier) @as(f32, 0.72) else 1);
+        const branch = spine + (age - 0.31) * trace[3] * -1.85 + jagged * 0.62;
+        const branch_weight = soft(0.30, 0.38, age) * (1 - soft(0.59, 0.68, age));
+        const gap = @abs(u - spine);
+        const cut = (1 - soft(width * 0.4, width * 1.15, gap)) * taper;
+        const split = (1 - soft(width * 0.25, width * 0.79, @abs(u - branch))) * branch_weight * 0.76;
+        fracture = @max(fracture, @max(cut, split));
+        rim = @max(rim, (1 - soft(width, width * 2.35, gap)) * taper);
+    }
+    const worn = 0.58 + broad * 0.38 + wheels * 0.24 - repair * 0.14 + shoulder * 0.17;
+    if (frontier) return std.math.lerp(worn + (rim - fracture) * 0.060, 0.11, fracture);
+    return std.math.lerp(worn + (rim - fracture) * 0.14, 0.025, fracture);
+}
+
+pub fn paintHighwayWear(pixels: []u8) void {
+    const area = size * size;
+    for ([_]usize{ highway_wear_slice, frontier_wear_slice }) |layer| {
+        for (pixels[layer * area ..][0..area], 0..) |*pixel, i| {
+            const value = highwayWear(coord(i % size), coord(i / size), layer == frontier_wear_slice);
+            pixel.* = @intFromFloat(std.math.clamp(value, 0, 1) * 255);
+        }
+    }
+}
+
+fn desertSediment(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const sand = fbm(u, v, 13, 4, 811);
+    const crust = noise2(u, v, 59, 77, 813);
+    return 0.50 + (sand - 0.5) * 0.31 + (crust - 0.5) * 0.20 + grain(ix, iy, 815) * 0.19;
+}
+
+fn desertGravel(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const chips = cellular(u, v, 38, 817);
+    const seam = chips.d2 - chips.d1;
+    const stone_mask = soft(0.05, 0.19, seam) * soft(0.42, 0.29, chips.d1);
+    const chip_tone = 0.61 + (chips.id - 0.5) * 0.31 - chips.cx * 0.13 - chips.cy * 0.28;
+    return std.math.lerp(desertSediment(u, v, ix, iy) * 0.86, chip_tone, stone_mask);
+}
+
+const frontier_painters = [_]Painter{ asphalt, desertSediment, desertGravel };
+
+pub fn paintFrontier(pixels: []u8) void {
+    const area = size * size;
+    for (frontier_painters, frontier_proc_road..) |source, layer| {
+        const data = pixels[layer * area ..][0..area];
+        for (data, 0..) |*pixel, i| {
+            const value = source(coord(i % size), coord(i / size), i % size, i / size);
+            const gain: f32 = if (layer == frontier_proc_road) 2.2 else 1.0;
+            pixel.* = @intFromFloat(std.math.clamp(0.5 + (value - 0.5) * gain, 0, 1) * 255);
+        }
+    }
+}
+
 const painters = [layers]Painter{ detail, plaster, tile, metal, wood, concrete, shutter, fabric, shopglass, winglass, plainglass, woodgrain, endgrain, precast, stone, paintmetal, brick, planks, adobe, corrugated, strata, snow, shingle, canvas, rock, cinder, osb, rustplate, barrel, logs, stucco, flagstone, leaf, straw, pvcell, netmesh, needle, asphalt, roadWear };
 
 const glass = [_]usize{ 8, 9, 10, 34 };
@@ -1067,6 +1164,24 @@ pub fn key() u64 {
         h.update(std.mem.asBytes(&centred[l]));
     }
 
+    for (frontier_painters) |painter| {
+        for (0..16) |k| {
+            const x = (k * 61) % size;
+            const y = (k * 83) % size;
+            const value = painter(coord(x), coord(y), x, y);
+            h.update(std.mem.asBytes(&value));
+        }
+    }
+
+    for ([_]bool{ false, true }) |frontier| {
+        for (0..16) |k| {
+            const x = (k * 127 + 11) % size;
+            const y = (k * 91 + 17) % size;
+            const value = highwayWear(coord(x), coord(y), frontier);
+            h.update(std.mem.asBytes(&value));
+        }
+    }
+
     return h.final();
 }
 
@@ -1079,7 +1194,7 @@ fn code(l: usize) usize {
 }
 
 pub fn alpha(l: u8) u8 {
-    if (l >= layers) return 255;
+    if (l >= layers and (l < highway_asphalt_layer or l > highway_paint_layer)) return 255;
 
     return @intFromFloat(@round(@as(f32, @floatFromInt(code(l))) * 255.0 / 64.0));
 }

@@ -36,6 +36,10 @@ pub fn texImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_
     proc("glTexImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void)(target, level, internal, w, h, d, border, format, kind, data);
 }
 
+pub fn texSubImage3D(target: c_uint, level: c_int, x: c_int, y: c_int, z: c_int, width: c_int, height: c_int, depth: c_int, format: c_uint, pixel_type: c_uint, pixels: *const anyopaque) void {
+    proc("glTexSubImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, *const anyopaque) callconv(.c) void)(target, level, x, y, z, width, height, depth, format, pixel_type, pixels);
+}
+
 pub fn texStorage3D(target: c_uint, levels: c_int, internal: c_uint, w: c_int, h: c_int, d: c_int) void {
     proc("glTexStorage3D", fn (c_uint, c_int, c_uint, c_int, c_int, c_int) callconv(.c) void)(target, levels, internal, w, h, d);
 }

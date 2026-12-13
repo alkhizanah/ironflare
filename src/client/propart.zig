@@ -710,7 +710,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { islands_harbour, frontier, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
+const KitAtlas = enum { islands_harbour, frontier, frontier_rock, frontier_bend_rock, frontier_bend_brush, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -735,19 +735,24 @@ fn namedModel(file: []const u8, names: []const []const u8) bool {
     return false;
 }
 
-fn kitAtlas(file: []const u8) ?KitAtlas {
+fn kitAtlas(info: props.Info) ?KitAtlas {
+    const file = info.file;
     const separator = std.mem.indexOfScalar(u8, file, '/') orelse return null;
     const kit = file[0..separator];
     const name = file[separator + 1 ..];
     if (std.mem.eql(u8, kit, "frontier")) return .frontier;
+    if (std.mem.eql(u8, kit, "frontier_bend") and info.group == .rock) return .frontier_bend_rock;
+    if (std.mem.eql(u8, kit, "frontier_bend") and std.mem.startsWith(u8, name, "bend_brush.")) return .frontier_bend_brush;
+    if (std.mem.eql(u8, kit, "frontier_ph") and info.group == .rock) return .frontier_rock;
     if (std.mem.eql(u8, kit, "alpine")) return .alpine;
     if (std.mem.eql(u8, kit, "construction") and std.mem.startsWith(u8, name, "box_")) return .cargo_steel;
     if (std.mem.eql(u8, kit, "forest") and !std.mem.endsWith(u8, name, ".impostor.glb") and !namedModel(name, &.{
         "pine.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
     })) return .forest_camp;
     if (std.mem.eql(u8, kit, "lab") and (std.mem.startsWith(u8, name, "lab_") or namedModel(name, &.{
-        "lockers.glb", "hood.glb", "freezer.glb", "bsc.glb", "reactor.glb", "ctower.glb", "otower.glb", "glass.glb",
-        "gmod.glb", "dome.glb", "genset.glb", "hvac.glb", "tank.glb", "island.glb", "wallbench.glb", "desk.glb", "fridge.glb", "shelf.glb", "kiosk.glb",
+        "lockers.glb", "hood.glb",  "freezer.glb", "bsc.glb",  "reactor.glb", "ctower.glb", "otower.glb",    "glass.glb",
+        "gmod.glb",    "dome.glb",  "genset.glb",  "hvac.glb", "tank.glb",    "island.glb", "wallbench.glb", "desk.glb",
+        "fridge.glb",  "shelf.glb", "kiosk.glb",
     }))) return .lab_surfaces;
     if (std.mem.eql(u8, kit, "japan") and namedModel(name, &.{ "board.glb", "noren.glb", "kanji.glb", "vending.glb" })) return .japan_shopfront;
     if (harbourKit(file)) return .islands_harbour;
@@ -755,20 +760,24 @@ fn kitAtlas(file: []const u8) ?KitAtlas {
 }
 
 fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
-    const texture = &atlas_textures[@intFromEnum(atlas)];
+    const texture = &atlas_textures[@backingInt(atlas)];
     if (texture.id == 0) {
         var path: [512]u8 = undefined;
         var name_buf: [96]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ @tagName(atlas), if (assets.mobile) "etc" else "jpg" }) catch return;
+        const extension = if (assets.mobile) "etc" else if (atlas == .frontier_bend_brush) "png" else "jpg";
+        const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ @tagName(atlas), extension }) catch return;
         if (assets.mobile) {
             texture.* = etc.load(assets.file(&path, name)) orelse return;
         } else {
-            texture.* = rl.LoadTexture(assets.file(&path, name).ptr);
+            texture.* = if (atlas == .frontier_bend_brush) @import("mips.zig").load(assets.file(&path, name).ptr) else rl.LoadTexture(assets.file(&path, name).ptr);
             if (texture.id == 0) return;
-            rl.GenTextureMipmaps(texture);
+            if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
         }
         rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
-        rl.SetTextureWrap(texture.*, rl.TEXTURE_WRAP_CLAMP);
+        if (atlas == .frontier_rock or atlas == .frontier_bend_rock) {
+            rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        }
+        rl.SetTextureWrap(texture.*, if (atlas == .frontier_rock or atlas == .frontier_bend_rock) rl.TEXTURE_WRAP_REPEAT else rl.TEXTURE_WRAP_CLAMP);
     }
     for (model.materials[0..@intCast(model.materialCount)]) |*material| {
         material.maps[0].texture = texture.*;
@@ -1690,9 +1699,10 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         }
     }
 
+    if (kitAtlas(info)) |atlas| {
+        if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
+    }
     if (leafy) return;
-
-    if (kitAtlas(file)) |atlas| atlasMaterial(model, atlas);
     const leaf: ?rl.Color = if (std.mem.indexOf(u8, file, "Pine") != null)
         .{ .r = 150, .g = 178, .b = 128, .a = 255 }
     else if (std.mem.indexOf(u8, file, "CommonTree") != null)
@@ -1706,6 +1716,18 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     else
         null;
     const mats = model.materials[0..@intCast(model.materialCount)];
+    if (@import("frontier_circuit.zig").rockUsesSediment(info)) {
+        for (mats) |*material| material.params[gfx.sediment_material_param] = 1;
+    }
+
+    if (shared.terrain.current == .desert_race and std.mem.startsWith(u8, file, "scan/saguaro_")) {
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * 207 / 255);
+            c.g = @intCast(@as(u16, c.g) * 169 / 255);
+            c.b = @intCast(@as(u16, c.b) * 179 / 255);
+        }
+    }
 
     if (std.mem.startsWith(u8, file, "forest/") and (info.group == .tree or info.group == .bush)) {
         for (mats) |*material| {
