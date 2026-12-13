@@ -15,4 +15,5 @@ sand: Poly Haven sand_01 https://polyhaven.com/a/sand_01
 frontier_sand: Poly Haven sandy_gravel_02 by Dario Barresi https://polyhaven.com/a/sandy_gravel_02
 dry_ground: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
 forest_floor: Poly Haven forest_leaves_04 https://polyhaven.com/a/forest_leaves_04
+forest_asphalt: Poly Haven Road Damaged Clean by Dimitrios Savva https://polyhaven.com/a/road_damaged_clean (256 x 256 grayscale aggregate)
 dirt: Poly Haven dirt_floor https://polyhaven.com/a/dirt_floor

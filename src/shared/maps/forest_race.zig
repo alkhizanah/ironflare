@@ -8,6 +8,12 @@ const race_props = blk: {
     for ([_]kit.K{ .pine, .pines, .oak, .birch, .young, .maple }) |kind| {
         table[@backingInt(kind)].impostor_pixels = 100;
     }
+    // Forest Camp's trail uses the imported tapered conifer. Combat forests keep their own tree kit.
+    var pine = &table[@backingInt(kit.K.pine)];
+    pine.file = "forest/pine_hp.glb";
+    pine.min = .{ -2.664, 0, -2.745 };
+    pine.max = .{ 2.779, 9.05, 2.656 };
+    pine.mid_lod_tolerance = 2.1;
     table[@backingInt(kit.K.pines)].mid_lod_tolerance = 1.9;
     break :blk table;
 };

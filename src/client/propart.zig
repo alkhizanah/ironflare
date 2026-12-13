@@ -747,7 +747,7 @@ fn kitAtlas(info: props.Info) ?KitAtlas {
     if (std.mem.eql(u8, kit, "alpine")) return .alpine;
     if (std.mem.eql(u8, kit, "construction") and std.mem.startsWith(u8, name, "box_")) return .cargo_steel;
     if (std.mem.eql(u8, kit, "forest") and !std.mem.endsWith(u8, name, ".impostor.glb") and !namedModel(name, &.{
-        "pine.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
+        "pine.glb", "pine_hp.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
     })) return .forest_camp;
     if (std.mem.eql(u8, kit, "lab") and (std.mem.startsWith(u8, name, "lab_") or namedModel(name, &.{
         "lockers.glb", "hood.glb",  "freezer.glb", "bsc.glb",  "reactor.glb", "ctower.glb", "otower.glb",    "glass.glb",

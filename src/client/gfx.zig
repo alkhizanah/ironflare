@@ -1092,7 +1092,7 @@ const lit_fs_deco =
     \\        highp vec2 wuv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
     \\        float procedure = terrainEven.w > 0.5 ? frontierBend(worldPos.xz) : 0.0;
     \\        float study = terrainEven.w > 0.5 ? max(frontierStudy(worldPos.xz), procedure) : 0.0;
-    \\        // Highway asphalt and paint use codes 31 and 35.
+    \\        // Highway asphalt, forest gravel and highway paint use codes 31, 33, and 35.
     \\        if (lay == 31.0 || lay == 35.0) {
     \\            float frontier = terrainEven.w;
     \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(1.0 / 2.2, 0.57, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
@@ -1124,6 +1124,14 @@ const lit_fs_deco =
     \\                highp vec3 bump = sign(det) * (gradX * dFdx(relief) + gradY * dFdy(relief));
     \\                n = normalize(max(abs(det), 1e-6) * n - bump);
     \\            }
+    \\        } else if (lay == 33.0) {
+    \\            float grit = texture(matLib, vec3(worldPos.xz * 0.72, 45.0)).r - 0.5;
+    \\            vec3 ground = texture(groundMap, (worldPos.xz + groundXf.x) * groundXf.y).rgb;
+    \\            float off = abs(uv.x * 2.0 - 1.0) - 1.0;
+    \\            float loose = smoothstep(0.005, 0.12, off + grit * 0.15);
+    \\            float verge = smoothstep(0.09, 0.26, off + grit * 0.2);
+    \\            vec3 gravel = base * max(0.5, 1.0 + grit * 2.3);
+    \\            base = mix(vec3(0.218, 0.216, 0.234) * (1.0 + grit * 0.9), mix(gravel, ground, verge), loose);
     \\        } else if (lay == 13.0) {
     \\            float wear = texture(matLib, vec3(uv, sl)).r - 0.5;
     \\            float section = terrainEven.w > 0.5 ? frontierSection(worldPos.xz) : 0.0;
@@ -2705,6 +2713,7 @@ fn makeMatlib() c_uint {
     @memcpy(pixels[matlib.water_slope_slice * area ..][0..area], @embedFile("baked/water_slope.r8"));
     @memcpy(pixels[matlib.frontier_asphalt_slice * area ..][0..area], @embedFile("assets/textures/frontier_asphalt.r8"));
     @memcpy(pixels[matlib.frontier_chipseal_slice * area ..][0..area], @embedFile("assets/textures/frontier_chipseal.r8"));
+    @memcpy(pixels[matlib.forest_asphalt_slice * area ..][0..area], @embedFile("assets/textures/forest_asphalt.r8"));
 
     var id: c_uint = 0;
     const array: c_uint = 0x8C1A;

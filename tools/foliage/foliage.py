@@ -272,6 +272,27 @@ def frost(image, amount):
     return Image.fromarray(np.uint8(np.clip(a * 255 + 0.5, 0, 255)), "RGBA"), np.clip(green, 0, 1)
 
 
+def leaf_palette(image, saturation):
+    pixels = np.asarray(image).astype(np.float32)
+    rgb = pixels[..., :3]
+    light = rgb @ np.array([0.23, 0.65, 0.12], np.float32)
+    rgb[:] = light[..., None] + saturation * (rgb - light[..., None])
+    return Image.fromarray(np.uint8(np.clip(pixels + 0.5, 0, 255)))
+
+
+def flare_bole(bark, height, amount):
+    pos, normal = bark["pos"], bark["nrm"]
+    radial = pos[:, [0, 2]].copy()
+    fade_height = height * 0.29
+    t = np.clip(pos[:, 1] / fade_height, 0, 1)
+    flare = 1 + amount * (1 - t) ** 2
+    slope = -2 * amount * (1 - t) / fade_height
+    pos[:, [0, 2]] *= flare[:, None]
+    normal[:, [0, 2]] /= flare[:, None]
+    normal[:, 1] -= np.sum(normal[:, [0, 2]] * radial, axis=1) * slope
+    bark["nrm"] = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+
+
 def leaf_groups_shade(leaf, centre_y, radius):
     p = leaf["pos"]
     r = np.linalg.norm(p[:, [0, 2]], axis=1) / max(radius, 1e-3)
@@ -425,6 +446,8 @@ def place(src, node, spec, base=None, k=None):
         if np.any(stretch != 1):
             n = m["nrm"] / stretch
             m["nrm"] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    if bark is not None and "bole_flare" in spec:
+        flare_bole(bark, spec["height"], spec["bole_flare"])
     if "yaw" in spec:
         c, s = np.cos(spec["yaw"]), np.sin(spec["yaw"])
         rot = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
@@ -436,6 +459,12 @@ def place(src, node, spec, base=None, k=None):
 
 def colour_leaf(leaf, spec, seed, green):
     leaf["col"] = tint(leaf["col"], spec.get("leaf", {}), seed, leaf["nrm"])
+    if "crown_depth" in spec:
+        p = leaf["pos"]
+        radius = np.linalg.norm(p[:, [0, 2]], axis=1)
+        exterior = np.clip(radius / max(np.quantile(radius, 0.9), 1e-3), 0, 1)
+        depth = 1 - spec["crown_depth"] * (1 - exterior) ** 1.5
+        leaf["col"][:, :3] *= depth[:, None]
     snow = spec.get("leaf", {}).get("snow", 0)
     if snow:
         cover = snow_cover(leaf, snow, np.random.default_rng(seed + 7))
@@ -485,7 +514,10 @@ def build(name, spec):
     if leaf is not None:
         if "keep0" in spec:
             leaf = thin_leaves(leaf, spec["keep0"], spec.get("grow0", 1.2), np.random.default_rng(seed + 1)) | {"material": leaf["material"]}
-        img = dilate(fit(Image.open(texture_path(src, leaf["material"], "base")).convert("RGBA"), LEAF_MAX))
+        img = fit(Image.open(texture_path(src, leaf["material"], "base")).convert("RGBA"), LEAF_MAX)
+        if "leaf_saturation" in spec:
+            img = leaf_palette(img, spec["leaf_saturation"])
+        img = dilate(img)
         if spec.get("leaf", {}).get("snow", 0):
             frosted, green = frost(img, spec.get("frost", 1.0))
             img = dilate(frosted)

@@ -637,7 +637,7 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
         .desert_race => .{ 58, 56, 54 },
         .islands_race => .{ 71, 68, 68 },
         .alpine_race => .{ 43, 45, 44 },
-        .forest_race => .{ 52, 52, 54 },
+        .forest_race => .{ 64, 64, 69 },
         .construction_race => .{ 65, 67, 72 },
         .lab_race => .{ 66, 68, 70 },
         else => .{ 84, 82, 84 },
@@ -672,7 +672,7 @@ fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: 
         const across_to = [2]f32{ right_uv + end_shift, along[1] };
         const across_from = [2]f32{ right_uv + start_shift, along[0] };
         b.style = .{ .layer = switch (shared.terrain.current) {
-            .desert_race => matlib.highway_asphalt_layer,
+            .forest_race, .desert_race => matlib.highway_asphalt_layer,
             else => matlib.road_wear_layer,
         } };
         b.smoothUvTri(.{ points[0], points[1], points[2] }, .{ normals[0], normals[1], normals[2] }, .{ colors[0], colors[1], colors[2] }, .{ from, to, across_to });
@@ -870,39 +870,19 @@ fn raceVerge(b: *Builder, a: RaceRoadFrame, shoulder: f32, i: usize) void {
     }
 
     if (variation < 0.30 or i % 7 == 4) return;
-    if (a.sample.zone == .crest or a.sample.zone == .shelf) {
-        const cover = t.fbm(a.sample.x * 0.065 + 17, a.sample.z * 0.07 - 9);
-        const root = shade(mix3(.{ 50, 65, 41 }, .{ 67, 76, 47 }, cover), 1);
-        const blade = shade(mix3(.{ 76, 105, 58 }, .{ 125, 129, 70 }, cover), 1);
-        const tip = shade(mix3(.{ 103, 127, 67 }, .{ 147, 136, 83 }, cover), 1);
-        const twist = (variation - 0.5) * 0.8;
-        for ([_]f32{ -0.85, 0.10, 0.94 }, 0..) |spread, index| {
-            const direction = a.right.scale(side).add(forward.scale(spread + twist)).normalize();
-            const width = vec(-direction.z, 0, direction.x).scale(0.15 + cover * 0.11);
-            const size: f32 = if (index == 1) 1 else 0.76;
-            const reach = (0.52 + cover * 0.58) * size;
-            const center = at.add(forward.scale(spread * variation)).add(direction.scale(reach * 0.45)).add(.{ .y = 0.30 * size + variation * 0.29 });
-            const peak = center.add(direction.scale(reach * 0.55)).add(.{ .y = 0.065 - variation * 0.13 });
-            const base = at.add(forward.scale(spread * variation));
-            const normal = t.normal(center.x, center.z);
-            b.style = .{ .layer = 32 };
-            b.smoothTri(.{ base, center.sub(width), center.add(width) }, .{ normal, normal, normal }, .{ root, blade, blade });
-            b.smoothTri(.{ center.sub(width), peak, center.add(width) }, .{ normal, normal, normal }, .{ blade, tip, blade });
-        }
-        return;
-    }
-
-    const tint = mix3(.{ 101, 119, 72 }, .{ 164, 143, 88 }, variation);
-    for ([_]Vec3{ a.right, forward, a.right.add(forward).scale(0.707) }) |axis| {
-        for ([_]f32{ -1, 1 }) |flank| {
-            const along = axis.scale(flank);
-            const start = at.add(along.scale(0.30 + variation * 0.55));
-            const base = vec(start.x, t.height(start.x, start.z) - 0.08, start.z);
-            const cross = vec(-along.z, 0, along.x).scale(0.20);
-            const tip = base.add(along.scale(0.43)).add(.{ .y = 0.43 + variation * 0.49 });
-            b.style = .{ .color = shade(tint, 0.94 + flank * 0.08), .layer = 36 };
-            b.flat(base.sub(cross), base.add(cross), tip, along.neg().add(.{ .y = 0.4 }));
-        }
+    const cover = t.fbm(at.x * 0.16 + 17, at.z * 0.15 - 9);
+    const root = shade(mix3(.{ 47, 65, 34 }, .{ 71, 93, 45 }, cover), 1);
+    const tip = shade(mix3(.{ 110, 129, 57 }, .{ 169, 157, 80 }, cover), 1);
+    b.style = .{ .layer = 32 };
+    for ([_]f32{ -1.0, -0.62, -0.26, 0.15, 0.52, 0.89 }, 0..) |spread, blade| {
+        const direction = a.right.scale(side).add(forward.scale(spread + (variation - 0.5) * 0.9)).normalize();
+        const start = at.add(forward.scale(spread * (0.48 + cover * 0.45))).add(a.right.scale(side * @abs(spread) * 0.32));
+        const base = vec(start.x, t.height(start.x, start.z) - 0.035, start.z);
+        const width = vec(-direction.z, 0, direction.x).scale(0.025 + cover * 0.027);
+        const height = (0.23 + cover * 0.24) * (0.64 + @as(f32, @floatFromInt(blade % 3)) * 0.17);
+        const peak = base.add(direction.scale(height * (0.22 + variation * 0.48))).add(.{ .y = height });
+        const normal = t.normal(base.x, base.z);
+        b.smoothTri(.{ base.sub(width), base.add(width), peak }, .{ normal, normal, normal }, .{ root, root, tip });
     }
 }
 
@@ -1404,9 +1384,10 @@ fn raceCentreLine(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, i: usize, 
             raceStrip(b, a, next, -0.17, -0.065, 0.086);
             if (bend or i % 8 < 5) raceStrip(b, a, next, 0.065, 0.17, 0.086);
         },
-        .alpine_race, .desert_race => {
+        .alpine_race, .desert_race, .forest_race => {
+            const forest = shared.terrain.current == .forest_race;
             b.style = .{
-                .color = if (shared.terrain.current == .alpine_race) .{ 150 - variation, 114 - variation, 30 } else .{ 160 - variation, 118 - variation, 39 },
+                .color = if (forest) .{ 186 - variation, 145 - variation, 54 } else if (shared.terrain.current == .alpine_race) .{ 150 - variation, 114 - variation, 30 } else .{ 160 - variation, 118 - variation, 39 },
                 .layer = if (shared.terrain.current == .alpine_race) matlib.road_wear_layer else matlib.highway_paint_layer,
             };
             raceStripUv(b, a, next, -0.17, -0.065, width, along, 0.086);
@@ -1470,13 +1451,16 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
                 const gravel: [3]f32 = if (sample.zone == .cut) .{ 135, 124, 103 } else .{ 150, 138, 114 };
                 b.style = .{ .color = shade(gravel, 0.89 + @as(f32, @floatFromInt(variation)) * 0.022), .layer = matlib.asphalt_layer };
                 raceStripUv(b, a, next, @min(seal, shoulder), @max(seal, shoulder), width, along, 0.051);
+            } else if (forest and !race_curb) {
+                b.style = .{ .color = shade(.{ 125, 118, 103 }, 0.93 + @as(f32, @floatFromInt(variation)) * 0.015), .layer = matlib.forest_shoulder_layer };
+                raceStripUv(b, a, next, @min(edge, shoulder), @max(edge, shoulder), width, along, 0.051);
             } else {
                 if (japan) b.style.color = shared.maps.suburb_circuit.shoulder(sample.zone, taper);
                 raceStrip(b, a, next, @min(edge, shoulder), @max(edge, shoulder), 0.051);
             }
 
-            b.style = .{ .color = .{ 194 + variation, 192 + variation, 178 + variation }, .layer = if (frontier) matlib.highway_paint_layer else matlib.asphalt_layer };
-            if (frontier) {
+            b.style = .{ .color = .{ 194 + variation, 192 + variation, 178 + variation }, .layer = if (forest or frontier) matlib.highway_paint_layer else matlib.asphalt_layer };
+            if (forest or frontier) {
                 raceStripUv(b, a, next, paint - 0.07, paint + 0.07, width, along, 0.082);
             } else raceStrip(b, a, next, paint - 0.07, paint + 0.07, 0.082);
 

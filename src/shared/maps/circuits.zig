@@ -538,16 +538,16 @@ pub const forest = Circuit("forest", @import("forest.zig").def, .{
     .frontage = kinds(fk, &.{.ranger}),
     .lake = 0,
     .woods = .{
-        .species = .{ .conifer = fk_kit.of(.pine), .conifer_group = fk_kit.of(.pines), .hardwoods = .{ fk_kit.of(.pines), fk_kit.of(.oak) }, .pioneer = fk_kit.of(.young), .sapling = fk_kit.of(.young) },
+        .species = .{ .conifer = fk_kit.of(.pine), .conifer_group = fk_kit.of(.pine), .hardwoods = .{ fk_kit.of(.pine), fk_kit.of(.oak) }, .pioneer = fk_kit.of(.pine), .sapling = fk_kit.of(.young) },
         .margin = 34,
         .spacing = 13,
     },
     .borrow = &scan_set,
     .stands = &.{
-        .{ .kinds = kinds(fk, &.{ .bush, .fern, .tuft, .bush, .rock, .fern, .stump, .tuft, .fallen, .boulder, .fern }), .margin = 2.6, .spacing = 2.4, .scale = .{ 1.0, 1.7 }, .slope = 0.4, .cover = 0.18, .reach = 24 },
-        .{ .kinds = kinds(fk, &.{ .young, .birch, .pine, .young, .pines }), .margin = 5, .spacing = 4.2, .scale = .{ 1.3, 2.1 }, .slope = 0.5, .cover = 0.22, .reach = 30 },
-        .{ .kinds = kinds(fk, &.{ .pine, .pines, .pine, .pine, .pines, .pine }), .margin = 13, .spacing = 6, .scale = .{ 2.0, 2.8 }, .slope = 0.45, .cover = 0.42, .reach = 70 },
-        .{ .kinds = kinds(fk, &.{ .pines, .pine, .pines, .pine, .oak }), .margin = 34, .spacing = 9, .scale = .{ 1.8, 2.5 }, .slope = 0.5, .cover = 0.3 },
+        .{ .kinds = kinds(fk, &.{ .tuft, .fern, .rock, .tuft, .rock, .fern, .tuft, .rock, .fallen, .boulder, .fern }), .margin = 2.3, .spacing = 2.8, .scale = .{ 0.8, 1.55 }, .slope = 0.4, .cover = 0.15, .reach = 21 },
+        .{ .kinds = kinds(fk, &.{ .rock, .pine, .boulder, .fern, .rock, .pine }), .margin = 5.5, .spacing = 5.8, .scale = .{ 0.95, 1.70 }, .slope = 0.48, .cover = 0.19, .reach = 29 },
+        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pine, .pine, .boulder, .pine }), .margin = 13, .spacing = 6.8, .scale = .{ 1.0, 2.25 }, .slope = 0.48, .cover = 0.36, .reach = 72 },
+        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pines, .pine, .pine }), .margin = 43, .spacing = 10, .scale = .{ 1.3, 2.35 }, .slope = 0.5, .cover = 0.33 },
     },
     .rows = &.{
         .{ .zone = .town, .kinds = kinds(fk, &.{.fence}), .every = 2.56, .offset = .{ 3.4, 3.4 }, .side = .right, .loose = 0, .slope = 0.6 },
@@ -555,17 +555,17 @@ pub const forest = Circuit("forest", @import("forest.zig").def, .{
         .{ .zone = .town, .kinds = kinds(fk, &.{ .cooler, .bench, .barrel, .bench, .lantern }), .every = 14, .offset = .{ 8, 20 }, .side = .right, .spin = true, .slope = 0.7 },
         .{ .zone = .town, .kinds = kinds(fk, &.{ .pines, .pine, .pines }), .every = 10, .offset = .{ 14, 26 }, .side = .right, .scale = .{ 1.6, 2.2 }, .spin = true, .slope = 0.6 },
         .{ .zone = .town, .kinds = kinds(fk, &.{ .birch, .pine, .young, .pines }), .every = 14, .offset = .{ 8, 20 }, .side = .left, .scale = .{ 1.4, 2.2 }, .spin = true, .slope = 0.6 },
-        .{ .zone = .grove, .kinds = kinds(fk, &.{ .pines, .pine, .pines, .oak }), .every = 14, .offset = .{ 12, 26 }, .scale = .{ 1.8, 2.6 }, .spin = true, .slope = 0.6 },
+        .{ .zone = .grove, .kinds = kinds(fk, &.{ .pine, .pine, .pine, .rock }), .every = 16, .offset = .{ 15, 33 }, .scale = .{ 1.35, 2.2 }, .spin = true, .slope = 0.6 },
         .{ .zone = .grove, .kinds = kinds(fk, &.{.fence}), .every = 2.56, .offset = .{ 3.4, 3.4 }, .side = .left, .loose = 0, .slope = 0.6 },
         .{ .zone = .water, .kinds = kinds(fk, &.{.fence}), .every = 2.56, .offset = .{ 3.4, 3.4 }, .side = .right, .loose = 0, .slope = 0.6 },
         .{ .zone = .yard, .kinds = kinds(fk, &.{.fence}), .every = 2.56, .offset = .{ 3.4, 3.4 }, .side = .right, .loose = 0, .slope = 0.6 },
         .{ .zone = .yard, .kinds = kinds(fk, &.{ .fallen, .cordwood, .fallen, .firewood, .fallen, .barrel, .cordwood }), .every = 5, .offset = .{ 5, 9 }, .side = .left, .scale = .{ 1.3, 1.8 }, .loose = 0.15, .slope = 0.8 },
         .{ .zone = .yard, .kinds = kinds(fk, &.{ .stump, .stump, .roots, .stump, .dead }), .every = 6, .offset = .{ 5, 22 }, .side = .right, .scale = .{ 1.0, 1.5 }, .spin = true, .slope = 0.6 },
-        .{ .zone = .shelf, .kinds = kinds(fk, &.{ .pine, .pines, .rock, .pine, .young, .pines }), .every = 13, .offset = .{ 8, 18 }, .scale = .{ 1.3, 2.0 }, .spin = true, .slope = 0.55 },
-        .{ .zone = .shelf, .kinds = kinds(fk, &.{ .pines, .pine, .birch, .pines }), .every = 11, .offset = .{ 9, 20 }, .scale = .{ 1.6, 2.3 }, .spin = true, .slope = 0.5 },
+        .{ .zone = .shelf, .kinds = kinds(fk, &.{ .pine, .boulder, .rock, .fallen, .fern, .pine }), .every = 14, .offset = .{ 6.5, 16 }, .scale = .{ 1.15, 1.85 }, .spin = true, .slope = 0.55 },
+        .{ .zone = .shelf, .kinds = kinds(fk, &.{ .pine, .pine, .pine, .boulder }), .every = 15, .offset = .{ 14, 29 }, .scale = .{ 1.25, 2.0 }, .spin = true, .slope = 0.5 },
         .{ .zone = .crest, .kinds = kinds(fk, &.{ .dead, .pine, .young }), .every = 22, .offset = .{ 4, 12 }, .side = .left, .scale = .{ 1.2, 1.9 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .crest, .kinds = kinds(fk, &.{ .pines, .pine, .pines, .dead, .pine }), .every = 12, .offset = .{ 8, 20 }, .side = .right, .scale = .{ 1.4, 2.2 }, .spin = true, .slope = 0.5 },
-        .{ .zone = .cut, .kinds = kinds(fk, &.{ .pine, .dead, .pines }), .every = 9, .offset = .{ 12, 24 }, .scale = .{ 1.6, 2.3 }, .spin = true, .slope = 0.4 },
+        .{ .zone = .crest, .kinds = kinds(fk, &.{ .pine, .rock, .pine, .dead, .pine }), .every = 14, .offset = .{ 9, 24 }, .side = .right, .scale = .{ 1.2, 1.9 }, .spin = true, .slope = 0.5 },
+        .{ .zone = .cut, .kinds = kinds(fk, &.{ .pine, .dead, .pine, .boulder, .fallen, .pine }), .every = 10, .offset = .{ 11, 24 }, .scale = .{ 1.3, 2.15 }, .spin = true, .slope = 0.4 },
         .{ .zone = .water, .kinds = kinds(fk, &.{ .birch, .pine, .birch }), .every = 24, .offset = .{ 3.4, 6 }, .side = .left, .scale = .{ 1.4, 2.0 }, .spin = true, .slope = 0.5 },
         .{ .zone = .water, .kinds = kinds(fk, &.{ .pine, .pines, .birch, .pines, .pine }), .every = 13, .offset = .{ 8, 18 }, .side = .right, .scale = .{ 1.4, 2.1 }, .spin = true, .slope = 0.55 },
     },
@@ -824,16 +824,16 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             if (comptime std.mem.eql(u8, tag, "forest")) {
                 const h = land.height(x, z);
                 const needles = api.mix3(.{ 92, 78, 56 }, .{ 70, 62, 46 }, t.smooth(0.3, 0.7, grain));
-                const moss = api.mix3(.{ 74, 86, 50 }, .{ 92, 98, 58 }, t.smooth(0.35, 0.75, patch));
-                const floor = api.mix3(needles, moss, t.smooth(0.32, 0.68, contours + (patch - 0.5) * 0.5));
-                const clearing = t.smooth(0.55, 0.8, patch + (contours - 0.5) * 0.4) * (1 - t.smooth(0.12, 0.3, grade));
-                const meadow = api.mix3(floor, api.mix3(.{ 108, 112, 70 }, .{ 128, 122, 80 }, grain), clearing * 0.55);
+                const grass = api.mix3(.{ 63, 87, 43 }, .{ 84, 107, 57 }, t.smooth(0.31, 0.71, patch));
+                const growth = contours + (patch - 0.5) * 0.40 + (grain - 0.5) * 0.14;
+                const grass_cover = t.smooth(0.24, 0.55, growth) * (1 - t.smooth(0.60, 1.13, grade));
+                const meadow = api.mix3(needles, grass, grass_cover);
                 const bed = t.fbm(h * 0.07 + patch * 0.8, 3.3 + grain * 0.4);
                 const granite = api.mix3(.{ 70, 70, 64 }, .{ 106, 102, 92 }, t.smooth(0.3, 0.72, bed));
                 const joint = 1 - t.smooth(0.05, 0.28, @abs(@mod(h + (contours - 0.5) * 2.2 + (grain - 0.5) * 0.6, 2.6) - 1.3) - 1.0);
                 const jointed = api.mix3(granite, .{ 46, 46, 44 }, joint * 0.55);
                 const lichen = api.mix3(jointed, .{ 82, 90, 62 }, t.smooth(0.45, 0.8, grain) * 0.6);
-                const rocky = api.mix3(meadow, lichen, t.smooth(0.42, 0.78, grade + (grain - 0.5) * 0.2));
+                const rocky = api.mix3(meadow, lichen, t.smooth(0.62, 1.0, grade + (grain - 0.5) * 0.2));
                 const wet = 1 - t.smooth(water + 0.4, water + 2.6 + patch * 1.5, h);
                 const shoreline = api.mix3(rocky, api.mix3(.{ 98, 90, 74 }, .{ 74, 70, 60 }, wet), wet * 0.9);
                 var apron_mix: f32 = 0;
@@ -843,7 +843,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                     apron_mix = @max(apron_mix, 1 - t.smooth(0.55, 1.05, sx * sx + sz * sz + (patch - 0.5) * 0.4));
                 }
                 const worked = api.mix3(shoreline, api.mix3(venue.apron, .{ 102, 88, 66 }, t.smooth(0.4, 0.7, grain)), apron_mix * (1 - t.smooth(0.15, 0.35, grade)));
-                const shoulder = api.mix3(gravel, worked, t.smooth(1, 3 + patch * 5, distance));
+                const shoulder = api.mix3(gravel, worked, t.smooth(1, 3.1 + patch * 2.4, distance));
                 return api.shade(shoulder, 0.9 + patch * 0.12 + grain * 0.06);
             }
 
