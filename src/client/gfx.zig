@@ -120,44 +120,20 @@ fn mapGain(map: shared.terrain.Map) f32 {
     return switch (map) {
         .desert, .desert_race => 1.5,
         .alpine => 1.2,
-        .alpine_race => 1.55,
         else => 1,
     };
 }
 
 fn mapGrade(map: shared.terrain.Map) [4]f32 {
     return switch (map) {
-        .alpine_race => .{ 0.2, 1.15, 0.035, 0.06 },
         .desert_race => .{ 0, 1, 0.03, 0 },
         else => .{ 0, 1, 0.01, 0 },
     };
 }
 
-fn mapAmbGrey(map: shared.terrain.Map) f32 {
-    return switch (map) {
-        .alpine_race => 0.85,
-        else => 0,
-    };
-}
-
-fn mapRoadGloss(map: shared.terrain.Map) f32 {
-    return switch (map) {
-        .alpine_race => 0.85,
-        else => 0,
-    };
-}
-
-fn mapSat(map: shared.terrain.Map) f32 {
-    return switch (map) {
-        .alpine_race => 1.15,
-        else => 1,
-    };
-}
-
 fn depthLook(map: shared.terrain.Map) [3]f32 {
     return switch (map) {
-        .alpine_race => .{ 1.0, 60, 1 },
-        .desert_race, .islands_race, .construction_race, .japan_race, .lab_race, .forest_race => .{ 1.9, 25, 1 },
+        .desert_race, .forest_race => .{ 1.9, 25, 1 },
         else => .{ 1.2, 1e9, 0 },
     };
 }
@@ -1827,7 +1803,7 @@ const sky_fs = "#version 330\nin vec3 dir;\nout vec4 finalColor;\nuniform vec3 s
     \\        // The HDR post pass alone needs to undo the panorama's baked tone curve.
     \\        ph = mix(vec3(dot(ph, vec3(0.2126, 0.7152, 0.0722))), ph, 0.8);
     \\        vec3 sky = postFx <= 0.5 && exposure >= 0.01 ? gradeMapped(ph) : grade(panoramaRadiance(ph));
-    \\        sky = mix(sky, hazeCol, smoothstep(0.075, -0.01, d.y));
+    \\        sky = mix(sky, hazeCol, (1.0 - smoothstep(-0.01, 0.075, d.y)) * step(1.5, skyMode));
     \\        finalColor = vec4(sky, 1.0);
     \\        return;
     \\    }
@@ -2948,6 +2924,7 @@ pub const Renderer = struct {
     haze: f32 = 0,
     cloud_horizon: f32 = 0.12,
     sky_blend: f32 = 0,
+    clear_horizon: bool = false,
     sun_disk: f32 = 6,
     haze_color: [3]f32 = .{ 0, 0, 0 },
     aerial: [4]f32 = .{ 0, 0, 0, 0 },
@@ -3155,7 +3132,7 @@ pub const Renderer = struct {
         r.sun_dir = (Vec3{ .x = p.sun_dir[0], .y = p.sun_dir[1], .z = p.sun_dir[2] }).normalize();
         r.sun_color = .{ mag * p.sun_tint[0], mag * p.sun_tint[1], mag * p.sun_tint[2] };
         r.grade_tint = p.grade_tint;
-        r.grade_sat = p.grade_sat * 0.9 * mapSat(shared.terrain.current);
+        r.grade_sat = p.grade_sat * 0.9;
         r.fog = p.fog;
         r.fog_start = p.fog_start;
         r.fog_color = p.fog_color;
@@ -3192,6 +3169,15 @@ pub const Renderer = struct {
         r.zenith = panoramaRadiance(r.exposure, sky.zenith);
         r.sky_blend = 0;
         photo.want(sky.name, sky.sun_u);
+    }
+
+    pub fn clearCombatAir(r: *Renderer) void {
+        r.clear_horizon = true;
+        r.fog = 0;
+        r.fog_start = 1e9;
+        r.haze = 0;
+        r.aerial = @splat(0);
+        r.sky_blend = 0;
     }
 
     fn applyTod(r: *Renderer) void {
@@ -3595,10 +3581,10 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.sky, r.sky_locs.haze, &atmosphere, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(r.sky, r.sky_locs.haze_color, &haze, rl.SHADER_UNIFORM_VEC3);
 
-        const photo_on: f32 = @floatFromInt(@intFromBool(photo.tex.id != 0));
+        const sky_mode: f32 = if (photo.tex.id == 0) 0 else if (r.clear_horizon) 1 else 2;
         const photo_yaw = photo.yaw(r.sun_dir);
 
-        rl.SetShaderValue(r.sky, r.sky_locs.photo, &photo_on, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.sky, r.sky_locs.photo, &sky_mode, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.photo_yaw, &photo_yaw, rl.SHADER_UNIFORM_FLOAT);
         rlgl.rlSetUniform(r.sky_locs.photo_sky, &cloud_slot, rl.SHADER_UNIFORM_INT, 1);
 
@@ -3732,7 +3718,7 @@ pub const Renderer = struct {
         const c2 = @cos(2 * yaw);
         const s2 = @sin(2 * yaw);
         const gain = pbr[3];
-        const grey: f32 = if (r.tod == .overcast) 0.85 else @max(sky_desat, mapAmbGrey(shared.terrain.current));
+        const grey: f32 = if (r.tod == .overcast) 0.85 else @max(sky_desat, 0);
         const luma_w = [3]f32{ 0.2126, 0.7152, 0.0722 };
         var sky: [9][3]f32 = undefined;
 
@@ -3883,7 +3869,7 @@ pub const Renderer = struct {
         const look_grade = mapGrade(shared.terrain.current);
 
         litUniform(l.map_grade, &look_grade, rl.SHADER_UNIFORM_VEC4);
-        const gloss = mapRoadGloss(shared.terrain.current) * road_gloss_k;
+        const gloss: f32 = 0;
         litUniform(l.road_gloss, &gloss, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.pbr_view, &pbr_view, rl.SHADER_UNIFORM_INT);
 

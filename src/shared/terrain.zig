@@ -14,7 +14,7 @@ pub const road_half: f32 = 7;
 pub const Map = enum {
     town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
     construction, japan, forest, racing, lab, scifi, forest_race,
-    desert_race, islands_race, alpine_race, coast_race, construction_race, japan_race, highway_race, lab_race,
+    desert_race,
 };
 
 const registry = @import("maps/registry.zig");

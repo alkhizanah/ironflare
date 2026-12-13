@@ -84,13 +84,12 @@ const Set = struct {
 fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
         .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 12, .rock_normal = 0.7, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 } },
-        .alpine_race => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .dry_ground, .sand = .dry_ground, .snow = .snow, .rock_tile = 8, .rock_normal = 0.8, .keep = 0.45, .grey_rock = 0, .snow_cap = .{ 0.86, 0.89, 0.93, 0.6 }, .pave = .{ 0.1, 0.2, 0, 1 }, .scree = 1, .steep = .{ 0.68, 0.84 }, .paint_blur = 1.5 },
         .desert => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 8, .rock_normal = 0.75, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
         .desert_race => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .gravel, .sand = .frontier_sand, .snow = .dirt, .rock_tile = 6.5, .ground_tile = 2.8, .even = .{ 0, 0, 0, 1 } },
-        .islands, .islands_race => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .sand },
+        .islands => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .sand },
         .forest, .forest_race => .{ .rock = .rock_basalt, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .grey_rock = 1, .ground_normal = 0.4, .macro_mix = 0.2, .scree = 2 },
-        .construction, .construction_race, .lab_race => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .dry_ground, .sand = .sand, .snow = .gravel },
-        .japan, .japan_race => .{ .rock = .rock_mossy, .grass = .grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 } },
+        .construction => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .dry_ground, .sand = .sand, .snow = .gravel },
+        .japan => .{ .rock = .rock_mossy, .grass = .grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 } },
         else => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .snow },
     };
 }

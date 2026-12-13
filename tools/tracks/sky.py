@@ -22,18 +22,13 @@ TABLE = ROOT / "src/client/skies.zig"
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 SKIES = [
-    ("islands_cumulus", "kloofendal_48d_partly_cloudy_puresky", 0.5, ["islands"]),
-    ("desert_mesa", "kloofendal_48d_partly_cloudy_puresky", 0.5, ["desert"]),
-    ("alpine_crisp", "pizzo_pernice_puresky", 0.26, ["alpine"]),
-    ("alpine_eagle", "pizzo_pernice_puresky", 0.26, ["alpine_race"]),
+    ("islands_cumulus", "kloofendal_48d_partly_cloudy_puresky", 0.5, ["desert_race"]),
     ("humid_cirrus", "kloofendal_38d_partly_cloudy_puresky", 0.30, ["japan"]),
-    ("lab_partly", "sunflowers_puresky", 0.32, ["lab", "construction"]),
-    ("forest_range", "sunflowers_puresky", 0.32, ["forest"]),
+    ("lab_partly", "sunflowers_puresky", 0.32, ["lab", "construction", "forest"]),
+    ("forest_range", "sunflowers_puresky", 0.32, ["forest_race"]),
 ]
 
 PEAKS = {}
-SUN_ELEVATION = {"alpine_crisp": 0.49}
-WIDE = {"alpine_eagle": 8192}
 
 
 def rle(data, pos, w):
@@ -230,7 +225,7 @@ def bake(name, source, key, write=True):
     sky_rows = upper[zenith_angle < 85]
     exposure = key / max(float(np.median(sky_rows)), 1e-5)
     crop = np.minimum(hdr[: int(round(h * REACH))], 64 / exposure)
-    width = WIDE.get(name, WIDTH)
+    width = WIDTH
     strip = resize(np.ascontiguousarray(crop), width, HEIGHT)
     mapped = neutral(strip * exposure)
     clear = mapped
@@ -239,7 +234,7 @@ def bake(name, source, key, write=True):
         mapped = peaks(mapped, sun_u, PEAKS[name])
 
     if write and name in skyline.PAINT:
-        mapped = skyline.paint(name, clear, sun_u, SUN_ELEVATION.get(name, sun_elev))
+        mapped = skyline.paint(name, clear, sun_u, sun_elev)
 
     size = 0
 
@@ -306,18 +301,9 @@ def table(entries):
         lines.append("")
 
     lines.append("pub fn forMap(tag: []const u8) ?*const Sky {")
-    lines.append("    const base = if (std.mem.endsWith(u8, tag, \"_race\")) tag[0 .. tag.len - 5] else tag;")
-    lines.append("")
-
     for e in entries:
-        for m in e["maps"]:
-            if m.endswith("_race"):
-                lines.append(f"    if (std.mem.eql(u8, tag, \"{m}\")) return &{e['name']};")
-
-    for e in entries:
-        for m in e["maps"]:
-            if not m.endswith("_race"):
-                lines.append(f"    if (std.mem.eql(u8, base, \"{m}\")) return &{e['name']};")
+        checks = " or ".join(f'std.mem.eql(u8, tag, "{m}")' for m in e["maps"])
+        lines.append(f"    if ({checks}) return &{e['name']};")
 
     lines.append("")
     lines.append("    return null;")

@@ -1,9 +1,6 @@
 const terrain = @import("../terrain.zig");
 const props = @import("../props.zig");
-const circuits = @import("circuits.zig");
-pub const suburb_circuit = @import("circuits/suburb.zig");
 pub const api = @import("api.zig");
-pub const lab_circuit = @import("lab_circuit.zig");
 
 pub const Def = api.Def;
 pub const Mode = api.Mode;
@@ -23,11 +20,6 @@ const all = struct {
     pub const lab = @import("lab.zig");
     pub const forest_race = @import("forest_race.zig");
     pub const desert_race = @import("desert_race.zig");
-    pub const islands_race = circuits.islands;
-    pub const alpine_race = circuits.alpine;
-    pub const construction_race = circuits.construction;
-    pub const japan_race = circuits.japan;
-    pub const lab_race = circuits.lab;
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

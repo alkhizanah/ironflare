@@ -49,11 +49,6 @@ COMBAT_MAPS = {
 RACE_MAPS = {
     "forest_race": {},
     "desert_race": {},
-    "islands_race": {},
-    "alpine_race": {},
-    "construction_race": {},
-    "japan_race": {},
-    "lab_race": {},
 }
 
 SCENES = {

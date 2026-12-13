@@ -697,6 +697,15 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (!complete or status != .waiting or n != nonce) return;
 
+    if (m >= std.enums.values(shared.terrain.Map).len) {
+        code = h.code;
+        token = h.token;
+        leave();
+        status = .rejected;
+        reason = .bad_map;
+        return;
+    }
+
     race_room = rules & 2 != 0;
     drone_room = rules & shared.droneroom.rules_drone != 0;
 

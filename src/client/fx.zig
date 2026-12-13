@@ -498,10 +498,10 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
 
 pub fn dustColor() [3]f32 {
     return switch (shared.terrain.current) {
-        .alpine, .alpine_race => .{ 201, 211, 218 },
-        .islands, .islands_race => .{ 195, 184, 160 },
-        .forest, .forest_race, .japan, .japan_race => .{ 146, 138, 113 },
-        .lab, .lab_race, .construction, .construction_race => .{ 172, 167, 153 },
+        .alpine => .{ 201, 211, 218 },
+        .islands => .{ 195, 184, 160 },
+        .forest, .forest_race, .japan => .{ 146, 138, 113 },
+        .lab, .construction => .{ 172, 167, 153 },
         else => .{ 191, 164, 131 },
     };
 }

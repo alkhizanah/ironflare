@@ -1985,6 +1985,7 @@ fn session(ui_dir: []const u8) bool {
     }
 
     if (shared.maps.currentPalette()) |p| renderer.applyPalette(p);
+    if (!race.isRaceMap(shared.terrain.current)) renderer.clearCombatAir();
 
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");

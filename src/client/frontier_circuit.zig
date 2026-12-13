@@ -2,7 +2,6 @@ const std = @import("std");
 const shared = @import("shared");
 const t = shared.terrain;
 const palette = @import("palette.zig");
-const mesh = @import("mesh.zig");
 const api = shared.maps.api;
 
 pub fn paving(x: f32, z: f32, across: f32, width: f32, wear: f32) palette.Rgb {
@@ -21,13 +20,11 @@ pub fn paving(x: f32, z: f32, across: f32, width: f32, wear: f32) palette.Rgb {
 pub fn barrier(zone: api.Zone, side: f32) bool {
     return switch (zone) {
         .cut => side < 0,
-        .crest => side > 0,
+        .shelf, .crest => side > 0,
         else => false,
     };
 }
 
-pub const beam: mesh.Style = .{ .color = .{ 128, 130, 120 }, .layer = 3 };
-pub const post: mesh.Style = .{ .color = .{ 92, 89, 79 }, .layer = 3 };
 
 const sediment: [3]f32 = blk: {
     var fields = std.mem.tokenizeAny(u8, @embedFile("baked/frontier_sediment.txt"), " \n");

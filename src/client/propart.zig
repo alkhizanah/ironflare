@@ -1690,15 +1690,6 @@ fn blossomPatches(model: rl.Model) void {
 fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     const file = info.file;
 
-    if (shared.terrain.current == .alpine_race and std.mem.indexOf(u8, file, "forest/pine") != null) {
-        for (model.materials[0..@intCast(model.materialCount)]) |*material| {
-            const c = &material.maps[0].color;
-            c.r = @intCast(@as(u16, c.r) * 120 / 255);
-            c.g = @intCast(@as(u16, c.g) * 138 / 255);
-            c.b = @intCast(@as(u16, c.b) * 132 / 255);
-        }
-    }
-
     if (kitAtlas(info)) |atlas| {
         if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
     }
