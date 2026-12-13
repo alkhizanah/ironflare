@@ -81,29 +81,14 @@ fn layout(c: frame.Chrome, keyed: bool, count: usize) Layout {
     const text_h = @round(66 * s);
     const grid: rl.Rectangle = .{ .x = c.card.x + side, .y = top, .width = c.card.width - side * 2 - list_w - between, .height = tall };
     const list: rl.Rectangle = .{ .x = grid.x + grid.width + between, .y = top, .width = list_w, .height = tall };
-    var out: Layout = .{ .s = s, .grid = grid, .list = list, .cols = 1, .rows = count, .card_w = 0, .card_h = 0, .image = 0, .gap = gap };
-    var best: f32 = 0;
+    const cols = @min(count, mapselect.standard_columns);
+    const rows = (count + cols - 1) / cols;
+    const nc: f32 = @floatFromInt(cols);
+    const nr: f32 = @floatFromInt(rows);
+    const w = @floor((grid.width - gap * (nc - 1)) / nc);
+    const h = @floor(@min((grid.height - gap * (nr - 1)) / nr, w * 0.7 + text_h));
 
-    for (1..@min(count, 5) + 1) |cols| {
-        const rows = (count + cols - 1) / cols;
-        const nc: f32 = @floatFromInt(cols);
-        const nr: f32 = @floatFromInt(rows);
-        const w = @floor((grid.width - gap * (nc - 1)) / nc);
-        const h = @floor(@min((grid.height - gap * (nr - 1)) / nr, w * 0.7 + text_h));
-        const empty: f32 = @floatFromInt(rows * cols - count);
-        const score = w * (h - text_h) * (1 - 0.12 * empty);
-
-        if (h > text_h and score > best) {
-            best = score;
-            out.cols = cols;
-            out.rows = rows;
-            out.card_w = w;
-            out.card_h = h;
-            out.image = h - text_h;
-        }
-    }
-
-    return out;
+    return .{ .s = s, .grid = grid, .list = list, .cols = cols, .rows = rows, .card_w = w, .card_h = h, .image = h - text_h, .gap = gap };
 }
 
 fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {

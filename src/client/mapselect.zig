@@ -11,6 +11,7 @@ const slant = @import("slant.zig");
 const garage = @import("garage.zig");
 
 const Map = shared.terrain.Map;
+pub const standard_columns: usize = 4;
 
 pub const Entry = struct {
     map: Map,
@@ -183,7 +184,7 @@ const Layout = struct {
     ink: f32,
 };
 
-fn layout(count: usize) Layout {
+fn layout(count: usize, fixed_cols: ?usize) Layout {
     const v = theme.view();
     const inset = theme.safeInsets();
     const tall = v.h - inset[1] - inset[3];
@@ -209,7 +210,9 @@ fn layout(count: usize) Layout {
     };
     var best: f32 = 0;
 
-    for (1..@min(count, 6) + 1) |cols| {
+    const max_cols = @min(count, fixed_cols orelse 6);
+    const min_cols = if (fixed_cols != null) max_cols else 1;
+    for (min_cols..max_cols + 1) |cols| {
         const rows = (count + cols - 1) / cols;
         const nc: f32 = @floatFromInt(cols);
         const nr: f32 = @floatFromInt(rows);
@@ -397,7 +400,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
 
         const v = theme.view();
         const screen = theme.screenView();
-        const l = layout(entries.len);
+        const l = layout(entries.len, if (mode == .combat) standard_columns else null);
         const cols = l.cols;
         const ch = l.image + l.text;
         const n: i32 = @intCast(entries.len);
@@ -513,7 +516,7 @@ var loading_phase: f32 = 0;
 var loading_time: f64 = 0;
 
 pub fn loading(label: [:0]const u8, progress: f32) void {
-    const l = layout(1);
+    const l = layout(1, null);
     const s = l.s;
     const card = l.card;
     const p = std.math.clamp(progress, 0, 1);
