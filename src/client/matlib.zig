@@ -922,76 +922,34 @@ fn asphalt(u: f32, v: f32, ix: usize, iy: usize) f32 {
 // U crosses the pavement once, while V repeats along the circuit. The scan
 // supplies aggregate separately, so this layer keeps wear visible in its lower mips.
 fn roadWear(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var polish: f32 = 0;
-    var dust: f32 = 0;
+    const broad = fbm(u, v, 5, 3, 619) - 0.5;
+    const tread = noise2(u, v, 53, 4, 613) - 0.5;
+    const streak_breakup = noise2(u, v, 20, 9, 615);
+    const exposed = noise2(u, v, 71, 99, 617) - 0.5;
+    const speckle = grain(ix, iy, 673);
 
-    for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }, 0..) |lane, l| {
-        const seed = 571 + @as(u32, @intCast(l)) * 11;
-        const drift = (noise2(0.25, v, 2, 6, seed) - 0.5) * 0.016;
-        const centre = lane + drift;
+    const drift = (noise2(0.5, v, 2, 7, 571) - 0.5) * 0.026;
+    const wheel_path = @abs(@abs(u + drift - 0.5) - 0.24);
+    const polish = (1 - soft(0.042, 0.17, wheel_path)) * soft(0.22, 0.72, streak_breakup);
+    const edge = @min(u, 1 - u);
+    const dust_reach = 0.034 + noise2(u, v, 3, 17, 601) * 0.055;
+    const dust = (1 - soft(0.006, dust_reach, edge)) * (0.55 + 0.45 * noise2(u, v, 31, 19, 607));
 
-        for ([_]f32{ -0.058, 0.058 }, 0..) |track, k| {
-            const s = seed + @as(u32, @intCast(k)) * 3;
-            const reach = 0.026 + 0.01 * noise2(0.5, v, 2, 9, s + 1);
-            const along = 1 - soft(reach * 0.3, reach, @abs(u - centre - track));
-            const strength = 0.7 + 0.3 * noise2(u, v, 3, 7, s + 2);
-            const tyres = 0.75 + 0.5 * soft(0.45, 0.7, noise2(u, v, 96, 2, s + 3));
+    const warp_u = u + (noise2(u, v, 17, 29, 691) - 0.5) * 0.036 + (noise2(u, v, 48, 79, 695) - 0.5) * 0.012;
+    const warp_v = v + (noise2(u, v, 21, 31, 692) - 0.5) * 0.019;
+    const web = cellular(warp_u, warp_v, 10, 693);
+    const gap = web.d2 - web.d1;
+    const width = 0.018 + noise2(u, v, 22, 42, 696) * 0.039;
+    const fracture = 1 - soft(width * 0.38, width, gap);
+    const rim = (1 - soft(width * 0.9, width * 1.8, gap)) * (1 - fracture);
+    const fractured = soft(0.41, 0.65, noise2(u, v, 5, 7, 697)) * soft(0.12, 0.43, noise2(u, v, 17, 22, 699));
 
-            polish += along * strength * tyres;
-        }
+    const line = 1 - soft(0.006, 0.018, @abs(u - 0.5));
+    const flaked = line * soft(0.56, 0.72, noise2(u, v, 120, 184, 711) * 0.68 + noise2(u, v, 11, 34, 709) * 0.46 + speckle * 0.28);
 
-        dust += (1 - soft(0.012, 0.032, @abs(u - centre))) * (0.7 + 0.3 * noise2(u, v, 9, 14, seed + 4));
-    }
-
-    const edge_reach = 0.045 + 0.04 * noise2(0.5, v, 2, 13, 601);
-    const verge = 1 - soft(0.008, edge_reach, @min(u, 1 - u));
-    const drifts = verge * (0.55 + 0.45 * noise2(u, v, 22, 9, 607));
-    const lengthwise = noise2(u, v, 34, 3, 613) - 0.5;
-    const mottle = fbm(u, v, 4, 3, 619) - 0.5;
-    const chips = grain(ix, iy, 673);
-    const line = 1 - soft(0.005, 0.02, @abs(u - 0.5));
-
-    var seams: f32 = 0;
-
-    for ([_]f32{ 0.248, 0.506, 0.752 }, 0..) |at, i| {
-        const seed = 631 + @as(u32, @intCast(i)) * 7;
-        const wander = (noise2(0.5, v, 2, 14, seed) - 0.5) * 0.012 + (noise2(0.5, v, 2, 61, seed + 1) - 0.5) * 0.004;
-        const present = soft(0.2, 0.32, noise2(0.5, v, 2, 5, seed + 2));
-
-        seams += (1 - soft(0.004, 0.011, @abs(u - at - wander))) * present;
-    }
-
-    var sealed: f32 = 0;
-
-    for ([_]f32{ 0.137, 0.452, 0.713, 0.906 }, 0..) |row, i| {
-        const seed = 653 + @as(u32, @intCast(i)) * 5;
-        const wander = (noise2(u, 0.5, 9, 2, seed) - 0.5) * 0.026 + (noise2(u, 0.5, 41, 2, seed + 1) - 0.5) * 0.006;
-        const from = 0.04 + 0.5 * hash(@intCast(i), 3, seed);
-        const span = soft(from, from + 0.03, u) * (1 - soft(from + 0.34, from + 0.4, u));
-
-        sealed += (1 - soft(0.0025, 0.0075, @abs(v - row - wander))) * span;
-    }
-
-    const web = cellular(u + (noise2(u, v, 7, 7, 691) - 0.5) * 0.03, v, 12, 693);
-    const cracks = (1 - soft(0.015, 0.045, web.d2 - web.d1)) * soft(0.55, 0.72, noise2(u, v, 3, 5, 697)) * (1 - line);
-
-    var oil: f32 = 0;
-
-    for ([_]f32{ 0.125, 0.375, 0.625, 0.875 }, 0..) |lane, i| {
-        const seed = 701 + @as(u32, @intCast(i)) * 13;
-        const drip = soft(0.58, 0.72, fbm(u, v, 12, 3, seed)) * (1 - soft(0.012, 0.03, @abs(u - lane - (noise2(0.5, v, 2, 11, seed + 1) - 0.5) * 0.02)));
-
-        oil += drip * (0.6 + 0.4 * noise2(u, v, 40, 40, seed + 2));
-    }
-
-    const edge = (noise2(u, v, 19, 33, 683) - 0.5) * 0.006;
-    const first = soft(0.56, 0.566, u + edge) * (1 - soft(0.93, 0.936, u + edge)) * soft(0.21, 0.214, v + edge) * (1 - soft(0.39, 0.394, v + edge));
-    const second = soft(0.05, 0.056, u + edge) * (1 - soft(0.44, 0.446, u + edge)) * soft(0.58, 0.584, v + edge) * (1 - soft(0.66, 0.664, v + edge));
-    const repair = @max(first, second);
-    const flaked = line * soft(0.5, 0.66, noise2(u, v, 160, 260, 711) * 0.7 + noise2(u, v, 16, 30, 709) * 0.45 + grain(ix, iy, 713) * 0.3);
-
-    return 0.5 + mottle * 0.07 + lengthwise * 0.06 + chips * 0.08 + dust * 0.05 * (1 - repair) + drifts * 0.08 -
-        polish * 0.2 * (1 - repair) - seams * 0.38 * (1 - line) - sealed * 0.42 - cracks * 0.32 - oil * 0.18 - repair * 0.12 - flaked * 0.6;
+    return 0.5 + broad * 0.15 + tread * (0.05 + polish * 0.13) + exposed * 0.085 +
+        speckle * 0.075 + dust * 0.12 - polish * 0.055 +
+        fractured * (rim * 0.032 - fracture * 0.29) - flaked * 0.32;
 }
 
 fn highwayWear(u: f32, v: f32, frontier: bool) f32 {
