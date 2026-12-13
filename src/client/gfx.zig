@@ -1191,7 +1191,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
     \\    vec3 envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (specOcc * max(lightLook.z, 0.0));
     \\    vec3 lin = diffuse + sunSpec + envSpec;
+    \\    float toeSat = 3.0;
     \\    if (sway > 0.0) {
+    \\        toeSat = 0.0;
+    \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        float back = clamp(dot(-v, sunDir), 0.0, 1.0);
     \\        lin = diffuse + (sunSpec * 0.5 + envSpec) * mix(vec3(1.0), leafHue, 0.85);
     \\        lin += kd * leafHue * sunL * vis * (0.21 * back * back * back * back + 0.09 * clamp(-ndl0, 0.0, 1.0));
@@ -1241,10 +1244,7 @@ const lit_fs_road =
     \\        float keep = max(paint * (1.0 - smoothstep(0.3, 0.5, msat)), smoothstep(0.14, 0.24, msat));
     \\        float rub = (1.0 - smoothstep(-0.09, -0.02, dev));
     \\        vec3 tone = vec3(0.27, 0.268, 0.275) * mix(0.72, 1.22, clamp(alum * 1.6, 0.0, 1.0));
-    \\    float toeSat = 3.0;
     \\        vec3 asph = tone * (1.0 + (d1.r - 0.5) * mix(0.22, 0.72, near)) * (1.0 - rub * 0.21);
-    \\        toeSat = 0.0;
-    \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        vec3 lines = mix(vec3(0.84, 0.84, 0.82), mid * vec3(1.05, 1.05, 1.1), step(0.24, msat));
     \\        vec3 roadc = mix(asph, lines * (1.0 + (d1.r - 0.5) * 0.25), keep * 0.95);
     \\        float grassW = smoothstep(0.0, 0.035, avg.g - max(avg.r * 0.97, avg.b * 1.1));
@@ -1369,11 +1369,13 @@ const lit_fs_car_light =
     \\    }
     \\    vec3 mk = texture(texture1, uv).rgb;
     \\    float ndl = max(dot(n, sunDir), 0.0);
+    \\    float ndlg = max(dot(g, sunDir), 0.0);
     \\#ifdef CAR_WORLD_SHADOWS
     \\    float shade = sunShadow(n, max(ndl, ndlg), dist);
     \\#else
     \\    float shade = carShadow(worldPos);
     \\#endif
+    \\    float direct = ndl * shade;
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
     \\    vec3 alb = toLinear(base);
     \\    float paint = carCoat.x > 0.5 ? carCoat.y : 1.0 - smoothstep(0.16, 0.3, mk.r);
@@ -1398,6 +1400,7 @@ const lit_fs_car_light =
     \\    vec3 kd = alb * (1.0 - mtl) * mix(1.0, 0.08, glass);
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
     \\    vec3 amb = irradiance(n) * ao;
+    \\    amb = mix(amb, vec3(dot(amb, vec3(0.2126, 0.7152, 0.0722))), clamp(0.75 - 1.5 * n.y, 0.0, 1.0)) * (1.0 + 0.3 * n.y);
     \\    float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
     \\    float ess = ab.x + ab.y;
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
@@ -1423,13 +1426,11 @@ const lit_fs_car_light =
     \\#else
     \\    vec3 tn = texture(texture2, uv).rgb * 2.0 - 1.0;
     \\    vec3 n = dot(tn, tn) < 0.04 ? g : normalize(mat3(matNormal) * tn);
-    \\    float ndlg = max(dot(g, sunDir), 0.0);
     \\#endif
     \\    if (!gl_FrontFacing) {
     \\        g = -g;
     \\        n = -n;
     \\    }
-    \\    float direct = ndl * shade;
     \\    n = normalize(n + g * max(0.25 - dot(n, g), 0.0) * 2.0);
     \\    highp vec3 toEye = viewPos - worldPos;
     \\    highp float dist = length(toEye);
@@ -1453,7 +1454,6 @@ const lit_fs_car_light =
     \\    float glass = 1.0 - step(0.98, colDiffuse.a);
     \\    float paint = 1.0 - smoothstep(0.16, 0.3, mk.r);
     \\    base *= mix(1.0, carTune.z, glass);
-    \\    amb = mix(amb, vec3(dot(amb, vec3(0.2126, 0.7152, 0.0722))), clamp(0.75 - 1.5 * n.y, 0.0, 1.0)) * (1.0 + 0.3 * n.y);
     \\    float rough = clamp(mix(mk.r + carFit[2].w, carFit[2].z, paint), 0.03, 1.0);
     \\    float metal = mk.g * smoothstep(carFit[3].x, carFit[3].x + 0.1, mk.g);
     \\    vec3 alb = pow(max(base, vec3(0.065)), vec3(2.2));
