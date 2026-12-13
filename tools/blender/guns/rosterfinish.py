@@ -29,12 +29,9 @@ PROFILES = {
     "Bruiser": ("slate", "khaki", "vents"),
     "Marksman": ("slate", "walnut", "rail"),
     "Tapper": ("olive", "graphite", "rail"),
-    "Hunter": ("graphite", "walnut", "rail"),
     "Longshot": ("petrol", "khaki", "rail"),
     "Scatter": ("graphite", "walnut", "flutes"),
-    "BarrelRoll": ("bronze", "walnut", "flutes"),
     "Chatter": ("olive", "khaki", "vents"),
-    "Anchor": ("petrol", "graphite", "vents"),
     "Spinner": ("nickel", "olive", "vents"),
     "Boomer": ("olive", "walnut", "flutes"),
     "Farsight": ("slate", "olive", "rail"),
@@ -43,7 +40,6 @@ PROFILES = {
     "Hush": ("petrol", "slate", "rail"),
     "Ranger": ("bronze", "walnut", "flutes"),
     "Breacher": ("graphite", "olive", "vents"),
-    "Static": ("slate", "rubber", "rail"),
 }
 SWATCH = {
     "graphite": (75, 82, 87),

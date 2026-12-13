@@ -317,12 +317,9 @@ const plans = [_]Plan{
     .{ .weapon = "Bruiser", .file = "Mid_Bruiser" },
     .{ .weapon = "Marksman", .file = "Mid_Marksman", .sight = .{ 0.041, -0.3 } },
     .{ .weapon = "Tapper", .file = "Mid_Tapper", .sight = .{ 0.091, -0.33 } },
-    .{ .weapon = "Hunter", .file = "Mid_Hunter" },
     .{ .weapon = "Longshot", .file = "Mid_Longshot", .sight = .{ 0.099, -0.4 } },
     .{ .weapon = "Scatter", .file = "Mid_Scatter", .sight = .{ 0.075, -0.36 } },
-    .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll", .sight = .{ 0.127, -0.45 } },
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
-    .{ .weapon = "Anchor", .file = "Mid_Anchor" },
     .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22 },
     .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
@@ -332,7 +329,6 @@ const plans = [_]Plan{
     .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
     .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
     .{ .weapon = "Breacher", .file = "Mid_Breacher", .sight = .{ 0.08, -0.4 } },
-    .{ .weapon = "Static", .file = "Mid_Static", .length = 0.5, .sight = .{ 0.1245, -0.07 }, .hand = .{ .y = -0.04, .z = -0.19 } },
 };
 
 const blades = [_]Plan{

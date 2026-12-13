@@ -29,24 +29,10 @@ const glazing = [_]?Glass{
         },
     },
     .{
-        .faces = 714,
-        .seats = &.{ // one77
-            .{ .sill = 0.8665, .center_z = -0.400, .faces = &.{.{ 674, 694 }} },
-            .{ .sill = 0.8665, .center_z = -0.400, .faces = &.{.{ 694, 714 }} },
-        },
-    },
-    .{
         .faces = 434,
         .seats = &.{ // zerouno
             .{ .sill = 0.8372, .center_z = 0.181, .faces = &.{.{ 343, 425 }} },
             .{ .sill = 0.8372, .center_z = 0.181, .faces = &.{.{ 252, 334 }} },
-        },
-    },
-    .{
-        .faces = 834,
-        .seats = &.{ // f488
-            .{ .sill = 0.7695, .center_z = 0.091, .faces = &.{.{ 602, 630 }} },
-            .{ .sill = 0.7695, .center_z = 0.091, .faces = &.{.{ 632, 660 }} },
         },
     },
     .{
@@ -78,40 +64,10 @@ const glazing = [_]?Glass{
         },
     },
     .{
-        .faces = 573,
-        .seats = &.{ // huayra
-            .{ .sill = 0.8105, .center_z = 0.204, .faces = &.{.{ 359, 393 }} },
-            .{ .sill = 0.8105, .center_z = 0.204, .faces = &.{.{ 466, 500 }} },
-        },
-    },
-    .{
-        .faces = 1404,
-        .seats = &.{ // veyron
-            .{ .sill = 0.8058, .center_z = 0.054, .faces = &.{.{ 1357, 1378 }} },
-            .{ .sill = 0.8058, .center_z = 0.054, .faces = &.{.{ 1383, 1404 }} },
-        },
-    },
-    .{
-        .faces = 1492,
-        .seats = &.{ // Nevera
-            .{ .sill = 0.8000, .center_z = -0.083, .faces = &.{.{ 1470, 1481 }} },
-            .{ .sill = 0.8000, .center_z = -0.083, .faces = &.{.{ 1481, 1492 }} },
-        },
-    },
-    .{
         .faces = 489,
         .seats = &.{ // cslhommage
             .{ .sill = 0.8246, .center_z = -0.221, .faces = &.{ .{ 299, 330 }, .{ 361, 400 } } },
             .{ .sill = 0.8246, .center_z = -0.221, .faces = &.{ .{ 260, 299 }, .{ 330, 361 } } },
-        },
-    },
-    .{
-        .faces = 432,
-        .seats = &.{ // evox
-            .{ .sill = 0.8579, .center_z = 0.065, .faces = &.{.{ 128, 145 }} },
-            .{ .sill = 0.8579, .center_z = 0.066, .faces = &.{.{ 94, 111 }} },
-            .{ .sill = 0.9211, .center_z = -0.965, .faces = &.{.{ 111, 128 }} },
-            .{ .sill = 0.9211, .center_z = -0.965, .faces = &.{.{ 145, 162 }} },
         },
     },
     .{

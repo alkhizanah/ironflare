@@ -528,8 +528,8 @@ GUNS = [
     ("Mid_Nine", 0.24, 1, "pistol"), ("Mid_HandCannon", 0.24, 1, "pistol"), ("Mid_Buzz", 0.68, -1, "smg"), ("Mid_Hornet", 0.68, 1, "smg"),
     ("Mid_Whip", 0.68, 1, "smg"), ("Mid_Liner", 1.04, 1, "rifle"), ("Mid_Brick", 1.04, 1, "rifle"), ("Mid_TriShot", 1.04, 1, "rifle"),
     ("Mid_ScoutCarbine", 1.04, 1, "rifle"), ("Mid_Bruiser", 1.04, 1, "rifle"), ("Mid_Marksman", 1.12, 1, "dmr"), ("Mid_Tapper", 1.12, 1, "dmr"),
-    ("Mid_Hunter", 1.12, 1, "dmr"), ("Mid_Longshot", 1.3, 1, "sniper"), ("Mid_Scatter", 1.1, 1, "shotgun"), ("Mid_BarrelRoll", 1.1, 1, "shotgun"),
-    ("Mid_Chatter", 1.15, 1, "lmg"), ("Mid_Anchor", 1.15, 1, "lmg"), ("Mid_Spinner", 1.15, 1, "special"), ("Mid_Boomer", 1.15, 1, "launcher"),
+    ("Mid_Longshot", 1.3, 1, "sniper"), ("Mid_Scatter", 1.1, 1, "shotgun"),
+    ("Mid_Chatter", 1.15, 1, "lmg"), ("Mid_Spinner", 1.15, 1, "special"), ("Mid_Boomer", 1.15, 1, "launcher"),
     ("Mid_Farsight", 1.3, 1, "sniper"),
 ]
 
@@ -593,7 +593,7 @@ def load_gun(gun, length, sign):
     return meshes, np.concatenate(frame), (np.concatenate(mag) if mag else None)
 
 
-WINDOWS = {"Mid_Hunter": (0.5, 0.65), "Mid_BarrelRoll": (0.58, 0.75), "Mid_TriShot": (0.68, 0.8)}
+WINDOWS = {"Mid_TriShot": (0.68, 0.8)}
 
 
 def measure_py(frame, mag, cls, gun=""):
