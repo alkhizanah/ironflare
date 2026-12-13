@@ -46,8 +46,6 @@ def coachwork(name, slot, p, normal):
     if name == "chiron" and slot in (3, 4):
         # Satin Atlantic-blue rear clamshell beyond the horseshoe door aperture.
         return ramp(0.26, -0.18, z + 1.05 - 0.42 * (y - 0.57) ** 2) * ramp(0.35, 0.5, y), (0.51, 0.65, 0.82)
-    if name == "veyron" and slot in (5, 6):
-        return ramp(-1.77, -1.97, z) * ramp(0.63, 0.67, y), (0.94, 0.085, 0.075)
     if name == "p918" and slot in (1, 3):
         # Two hot exhaust shields above the motor and the low rear diffuser.
         shield = within(x, 0.23, 0.60) * within(z, -1.66, -0.62) * ramp(0.68, 0.81, y) * up
@@ -59,11 +57,6 @@ def coachwork(name, slot, p, normal):
             within(y, 0.20, 0.39 + 0.16 * ramp(0.6, -0.9, z)) * within(z, -1.57, 1.48) * ramp(0.66, 0.86, x)
         )
         return sill, (0.43, 0.49, 0.53)
-    if name == "one77" and slot in (0, 1):
-        # Brushed longitudinal side strakes and recess just behind the front wheel.
-        return within(z, -0.96, 1.24) * within(y, 0.23, 0.45 + 0.11 * ramp(-0.35, 1.22, z)) * ramp(
-            0.72, 0.91, x
-        ), (0.57, 0.66, 0.71)
     if name == "supercargt" and slot in (0, 3, 5):
         # Recess the cooling openings flanking the GT's existing twin stripes.
         return within(z, -1.85, -0.70) * within(x, 0.27, 0.60) * ramp(0.58, 0.72, y) * up, dark
@@ -72,36 +65,17 @@ def coachwork(name, slot, p, normal):
         return within(z, -1.64, -0.32) * ramp(0.67, 0.89, x) * within(
             y, 0.20, 0.52 + 0.15 * ramp(-0.32, -1.30, z)
         ), dark
-    if name == "f488" and slot in (0, 2, 3):
-        # Dark endplates and a bronze heat shield in the Challenge rear valance.
-        return np.maximum(
-            ramp(-1.72, -2.02, z) * within(y, 0.19, 0.36),
-            within(z, -2.30, -1.85) * ramp(0.77, 0.92, x) * ramp(0.83, 1.0, y),
-        ), warm
     if name == "veneno" and slot in (0, 2):
         # Deepen the outer diffuser channels between the vertical blades.
         return ramp(-1.63, -2.13, z) * ramp(0.71, 0.40, y) * ramp(0.15, 0.43, x), (0.32, 0.33, 0.35)
     if name == "zonda" and slot in (0, 4, 5):
         # The R carries a large graphic along each flank; only finish the engine cover.
         return within(x, 0.15, 0.56) * within(z, -1.67, -0.40) * ramp(0.76, 0.92, y) * up, (0.52, 0.55, 0.58)
-    if name == "huayra" and slot in (2, 3, 7):
-        # Individual rear airbrake flaps bracket the central carbon spine.
-        return within(x, 0.47, 0.87) * within(z, -2.15, -1.25) * ramp(0.56, 0.72, y) * up, (0.55, 0.70, 0.76)
-    if name == "nevera" and slot in (1, 6, 21):
-        # Boomerang lower-side inlet starts forward then opens under the rear shoulder.
-        return within(z, -1.63, 0.95) * within(y, 0.24, 0.38 + 0.26 * ramp(0.83, -1.12, z)) * ramp(
-            0.65, 0.85, x
-        ), (0.34, 0.42, 0.52)
     if name == "cslhommage" and slot in (3, 4):
         # A graphite splitter and lower sill echo the car's longitudinal belt line.
         return np.maximum(within(z, -1.47, 1.33) * ramp(0.71, 0.86, x), ramp(1.55, 1.95, z)) * within(
             y, 0.13, 0.32
         ), dark
-    if name == "evox" and slot in (0, 3, 4):
-        # Leave the rally graphic unbroken. Shade the wing pedestals and rocker guards.
-        guard = within(z, -1.42, 1.33) * ramp(0.67, 0.81, x) * within(y, 0.16, 0.29)
-        pedestal = within(z, -2.05, -1.48) * within(x, 0.45, 0.74) * within(y, 0.85, 1.12)
-        return np.maximum(guard, pedestal), (0.49, 0.49, 0.51)
     if name == "w1" and slot in (0, 1, 2):
         # Step between the orange outer pod and the long black side intake.
         return within(z, -1.71, 0.77) * ramp(0.71, 0.92, x) * within(
@@ -198,26 +172,10 @@ def connected_panels(pos, indices):
         yield selected, pos[selected]
 
 
-def veyron_panels(pos, indices):
-    gain = np.ones_like(pos)
-    for selected, panel in connected_panels(pos, indices):
-        lo, hi = panel.min(0), panel.max(0)
-        span = hi - lo
-        door = np.min(abs(panel[:, 0])) > 0.72 and span[2] > 1.1 and span[1] > 0.44
-        mirror = np.min(abs(panel[:, 0])) > 0.80 and lo[1] > 0.78 and span[2] > 0.14
-        spoiler = hi[2] < -1.55 and lo[1] > 0.78 and span[0] > 0.95
-        handle = np.min(abs(panel[:, 0])) > 0.85 and within(lo[1], 0.62, 0.68) > 0.9 and span[2] > 0.17
-        if door or handle:
-            gain[selected] = [0.63, 0.70, 0.75]
-        if mirror or spoiler:
-            gain[selected] = [0.44, 0.52, 0.58]
-    return gain
 
 
 def lamp_glass(name, pos):
     x, y, z = pos.T
-    if name == "veyron":
-        return within(abs(x), 0.31, 0.64, 0.008) * within(y, 0.665, 0.81, 0.004) * ramp(-1.98, -2.01, z)
     # Two ribbon-shaped glass components across the 918 tail, above the intakes.
     return within(abs(x), 0.41, 0.85, 0.008) * within(y, 0.645, 0.756, 0.004) * ramp(-1.88, -1.92, z)
 
@@ -227,19 +185,13 @@ def lamp_glass(name, pos):
 # air-intake returns, window cuts and mirrored underside vertices separate.
 PAINT = {
     "chiron": (3, 4),
-    "veyron": (3,),
     "p918": (1,),
     "vayanne": (6,),
-    "one77": (0,),
     "supercargt": (0,),
     "zerouno": (2,),
-    "f488": (2,),
     "veneno": (2,),
     "zonda": (4,),
-    "huayra": (3,),
-    "nevera": (6,),
     "cslhommage": (4,),
-    "evox": (3, 4),
     "w1": (0,),
     "venomf5": (5,),
     "gsxr": (2,),
@@ -307,16 +259,8 @@ def bake(source, output):
         seen.add(key)
         if source.name == "glass.glb":
             lens = lamp_glass(source.parent.name, pos)
-            if source.parent.name == "veyron":
-                dx = np.minimum(abs(abs(pos[:, 0]) - 0.391), abs(abs(pos[:, 0]) - 0.552)) / 0.072
-                radial = np.hypot(dx, (pos[:, 1] - 0.737) / 0.065)
-                ring = within(radial, 0.52, 0.83, 0.15)
-                colour = np.column_stack((0.44 + 0.54 * ring, 0.045 + 0.11 * ring, 0.055 + 0.095 * ring))
-            else:
-                colour = np.array([1, 0.13, 0.16])
+            colour = np.array([1, 0.13, 0.16])
             gain = 1 - lens[:, None] * (1 - colour)
-        elif source.parent.name == "veyron" and source.name.startswith("body") and prim["material"] == 3:
-            gain = veyron_panels(pos, accessor(doc, blob, prim["indices"]))
         elif is_wheel:
             gain = wheel(pos, norm, radius, source.parent.name in ("dt125", "sx125"))
         else:
@@ -367,7 +311,6 @@ MOTO_TYRE = [(0.5, 0.5, 0.481)]
 TYRE_ATLAS = {
     "chiron": (1, QUAD_TYRE),
     "cslhommage": (1, QUAD_TYRE),
-    "evox": (1, QUAD_TYRE),
     "venomf5": (3, QUAD_TYRE),
     "vayanne": (7, QUAD_TYRE),
     "zonda": (1, QUAD_TYRE),
@@ -375,8 +318,6 @@ TYRE_ATLAS = {
     "gsxr750": (0, MOTO_TYRE),
     "xdiavel": (1, MOTO_TYRE),
     "veneno": (1, [(0.25, 0.246, 0.217), (0.752, 0.243, 0.23), (0.751, 0.755, 0.229)]),
-    "huayra": (11, [(0.505, 0.51, 0.482)]),
-    "veyron": (10, [(0.50, 0.508, 0.475)]),
     "w1": (23, [(0.50, 0.50, 0.484)]),
     "sx125": (2, [(0.243, 0.49, 0.234), (0.748, 0.49, 0.234)]),
 }
@@ -423,23 +364,11 @@ def mould(image, circles):
 MATERIALS = {
     "chiron": {1: (222, 0, 255)},
     "cslhommage": {1: (222, 0, 255)},
-    "evox": {1: (229, 0, 255)},
     "veneno": {1: (225, 0, 255)},
     "venomf5": {3: (223, 0, 255)},
     "zonda": {1: (223, 0, 255)},
     "vayanne": {7: (218, 0, 255), 3: (62, 174, 255), 5: (105, 18, 255)},
     "supercargt": {9: (229, 0, 255), 8: (70, 158, 255), 4: (55, 178, 255)},
-    "huayra": {10: (225, 0, 255), 11: (148, 42, 255), 12: (148, 42, 255), 5: (139, 54, 228)},
-    "veyron": {
-        9: (228, 0, 255),
-        10: (199, 9, 255),
-        11: (59, 179, 255),
-        5: (46, 22, 255),
-        6: (46, 22, 255),
-    },
-    "one77": {16: (222, 0, 255), 15: (62, 173, 255), 3: (82, 143, 244)},
-    "f488": {1: (218, 8, 255), 8: (65, 185, 255)},
-    "nevera": {3: (223, 0, 255), 0: (85, 162, 255)},
     "zerouno": {8: (223, 0, 255), 9: (53, 24, 255)},
     "w1": {22: (225, 0, 255), 23: (213, 0, 255)},
     "gsxr": {1: (215, 0, 255)},
@@ -476,7 +405,6 @@ DETAIL_SLOT = {
     "fatboy": 0,
     "venomf5": 5,
     "zerouno": 2,
-    "f488": 2,
 }
 
 
@@ -629,7 +557,7 @@ def main():
         out = args.out / car.name
         out.mkdir(parents=True, exist_ok=True)
         bodies = [] if car.name == "trevita" else sorted(car.glob("body*.glb"))
-        if car.name in ("p918", "veyron"):
+        if car.name == "p918":
             bodies.append(car / "glass.glb")
         for part in [*bodies, *sorted(car.glob("wheel*.glb"))]:
             bake(part, out / part.name)

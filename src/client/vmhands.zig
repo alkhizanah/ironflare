@@ -327,12 +327,6 @@ pub fn draw(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, shoulder: Vec3, 
 
 const slices = 96;
 
-const Window = struct { name: []const u8, from: f32, to: f32 };
-
-const windows = [_]Window{
-    .{ .name = "Hunter", .from = 0.5, .to = 0.65 },
-};
-
 fn isMag(m: rl.Mesh, mag: ?gunmag.Mag) bool {
     const g = mag orelse return false;
 
@@ -482,12 +476,9 @@ const fixed = [_]Fixed{
     .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = 0, .y = 0.028, .z = -0.620 } } },
     .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = 0, .y = 0.018, .z = -0.620 } } },
     .{ .name = "Breacher", .hold = .{ .grip = .{ .x = -0.008, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.008, .y = 0.010, .z = -0.610 } } },
-    .{ .name = "Barrel Roll", .hold = .{ .grip = .{ .x = 0.008, .y = 0.032, .z = -0.280 }, .rake = 0.3, .fore = .{ .x = 0.008, .y = 0.022, .z = -0.715 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Anchor", .hold = .{ .grip = .{ .x = -0.017, .y = -0.035, .z = -0.260 }, .rake = 0.35, .fore = .{ .x = 0.035, .y = -0.045, .z = -0.550 } } },
     .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.005, .y = -0.022, .z = -0.580 } } },
     .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .fore_rake = 0 } },
     .{ .name = "Farsight", .hold = .{ .grip = .{ .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .y = 0.004, .z = -0.66 } } },
-    .{ .name = "Static", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.17 }, .rake = 0.12, .fore = .{ .x = 0, .y = 0.006, .z = -0.325 } } },
 };
 
 const Foregrip = struct { name: []const u8, at: Vec3, rake: f32 };
@@ -537,15 +528,8 @@ fn measureGrip(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons
 
     const low = &profile.low;
     const pistol = spec.class == .pistol;
-    var from: usize = if (pistol) slices * 3 / 10 else slices / 4;
-    var to: usize = if (pistol) slices else slices * 82 / 100;
-
-    for (windows) |w| {
-        if (!std.mem.eql(u8, w.name, spec.name)) continue;
-
-        from = @intFromFloat(w.from * slices);
-        to = @intFromFloat(w.to * slices);
-    }
+    const from: usize = if (pistol) slices * 3 / 10 else slices / 4;
+    const to: usize = if (pistol) slices else slices * 82 / 100;
 
     var width: Width = .{ .box = box, .xc = xc, .low = low };
 

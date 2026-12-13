@@ -10,7 +10,7 @@ import png
 
 ERRORS = tuple(float(e) for e in os.environ.get("GUN_ERRORS", "0.004 0.012").split())
 TARGETS = (3000, 1000)
-HEAVY = ("Mid_ScoutCarbine", "Mid_Bruiser", "Mid_Hunter")
+HEAVY = ("Mid_ScoutCarbine", "Mid_Bruiser")
 SEAM = 0.3
 STEPS = 24
 SOFT = 70.0
