@@ -353,4 +353,6 @@ The key in the `.bin` header is a hash of the map's ground paint, its terrain he
 
 ## At load
 
-On Android the game loads the two files (`GROUND: loaded <map> in N ms` in logcat) and never renders the bake. With the files missing, stale or on desktop, it renders the bake into a 2048x2048 render target at load (`GROUND: baked <map> in N ms`). `DF_LITFILE=1` makes the desktop load the files too, to compare them. `debug.df.nobake=1` / `DF_NOBAKE=1` turns the baked ground off and draws terrain with the full shader.
+On Android the game loads the two files (`GROUND: loaded <map> in N ms` in logcat) and never renders the bake. With the files missing, stale or on desktop, it renders the bake into a 2048x2048 render target at load (`GROUND: baked <map> in N ms`). `DF_LITFILE=1` makes the desktop load the files too, to compare them (the desktop install skips `.etc` files, so copy `src/client/assets/textures/*_lit.etc` into `zig-out/share/ironflare/textures/` first).
+
+The program has three optional parts, compiled in only for maps that use them and picked at map load: pave grain (`BAKED_PAVE`, when the code file has pave inside the play area), desert pebbles (`BAKED_PEBBLE`, `terrainlib.even[1] > 0`) and water (`BAKED_SEA`, maps with a sea or lake). With all three the program needs 62 registers on the Mali-G52, which halves occupancy; any two fit in 31. `debug.df.nobake=1` / `DF_NOBAKE=1` turns the baked ground off and draws terrain with the full shader.

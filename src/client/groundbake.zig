@@ -10,6 +10,7 @@ const terrainlib = @import("terrainlib.zig");
 pub const Baked = struct {
     color: rl.Texture2D,
     code: rl.Texture2D,
+    pave: bool,
 };
 
 pub fn key() u64 {
@@ -79,7 +80,29 @@ pub fn load() ?Baked {
     rl.SetTextureWrap(code, rl.TEXTURE_WRAP_CLAMP);
     rl.SetTextureWrap(color, rl.TEXTURE_WRAP_CLAMP);
 
-    return .{ .color = color, .code = code };
+    return .{ .color = color, .code = code, .pave = hasPave(data[12..], n) };
+}
+
+fn hasPave(code: []const u8, n: u32) bool {
+    const edge = n / 50;
+    const lanes = 16;
+
+    for (edge..n - edge) |row| {
+        const line = code[row * n + edge .. (row + 1) * n - edge];
+        var i: usize = 0;
+
+        while (i + lanes <= line.len) : (i += lanes) {
+            const v: @Vector(lanes, u8) = line[i..][0..lanes].*;
+
+            if (@reduce(.Or, v >= @as(@Vector(lanes, u8), @splat(240)))) return true;
+        }
+
+        for (line[i..]) |b| {
+            if (b >= 240) return true;
+        }
+    }
+
+    return false;
 }
 
 fn stale() ?Baked {

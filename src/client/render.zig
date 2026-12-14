@@ -1339,7 +1339,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
     if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
         if (groundbake.load()) |b| {
-            r.useGroundLit(b.color, b.code, true);
+            r.useGroundLit(b.color, b.code, true, b.pave);
             groundTime("loaded", started);
 
             return;
@@ -1383,7 +1383,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     rl.GenTextureMipmaps(&r.ground_lit.texture);
     rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
     rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
-    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false);
+    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false, true);
     groundTime("baked", started);
 }
 

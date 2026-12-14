@@ -1609,10 +1609,15 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    float w = clamp((code - l * 16.0) * (1.0 / 15.0), 0.0, 1.0);
     \\    highp vec2 tuv = puv * (l < 0.5 ? terrainLook.x : terrainLook.y);
     \\    vec3 col;
+    \\#ifdef BAKED_PAVE
     \\    if (l > 14.5) {
     \\        float pd = dot(texture(groundDetail, worldPos.xz * 0.42) - 0.5, vec4(0.0, 0.32, 0.06, 0.44));
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
-    \\    } else {
+    \\    } else
+    \\#else
+    \\    w *= step(l, 14.5);
+    \\#endif
+    \\    {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
     \\        vec3 mean = max(textureLod(terrainLib, vec3(tuv, l), 12.0).rgb, vec3(0.03));
@@ -1625,24 +1630,38 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\        float lit1 = dot(normalize(n + tx * nm.x + ty * nm.y), sunDir);
     \\        float shade = mix(1.0, clamp(lit1 / max(lit0, 0.1), 0.0, 2.0), 0.5 * step(0.0, lit0));
     \\        col = baked * mix(vec3(1.0), alb / mean, w * (1.0 - keep)) * (mix(1.0, nt.b, 0.5 * w) * shade);
-    \\        if (terrainEven.y > 0.0) {
+    \\#ifdef BAKED_PEBBLE
+    \\        {
     \\            float pf = (1.0 - smoothstep(12.0, 45.0, dist)) * (1.0 - rocky) * step(0.5, abs(l - terrainPick.x)) * terrainEven.y;
     \\            vec4 pn = texture(groundDetail, puv * 2.3 + vec2(0.37, 0.71));
     \\            col *= 1.0 - smoothstep(0.66, 0.74, pn.b) * pf * mix(0.32, -0.12, smoothstep(0.66, 0.78, pn.a));
     \\        }
+    \\#endif
     \\    }
     \\    float nv = max(dot(n, viewPos - worldPos) / max(dist, 0.001), 0.001);
-    \\    vec2 ab = splitSum(roughness, nv) - splitSum(roughness, max(n.y, 0.001));
-    \\    float grazing = max((0.04 * ab.x + ab.y) * max(lightLook.z, 0.0), 0.0);
+    \\    float rx = 1.0 - roughness;
+    \\    float grazing = max(0.9984 * rx * (min(rx * rx, exp2(-9.28 * nv)) - min(rx * rx, exp2(-9.28 * max(n.y, 0.001)))) * max(lightLook.z, 0.0), 0.0);
+    \\#ifdef BAKED_SEA
     \\    if (sea.x > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
     \\        vec3 lit = pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
     \\        col = seaSurface(col / lit, dist) * lit;
-    \\    } else {
-    \\        col = toDisplay(toLinear(col) + (irrSH[0] + irrSH[2] * n.y) * grazing);
+    \\    } else
+    \\#endif
+    \\    {
+    \\        col = sqrt(clamp(col * col + (irrSH[0] + irrSH[2] * n.y) * grazing, 0.0, 1.0));
     \\    }
     \\    finalColor = vec4(airFog(col, dist), 1.0);
     \\}
 ;
+
+fn bakedVariant(comptime mask: usize) [:0]const u8 {
+    const head = "#version 330";
+    const defines = (if (mask & 1 != 0) "\n#define BAKED_PAVE" else "") ++
+        (if (mask & 2 != 0) "\n#define BAKED_PEBBLE" else "") ++
+        (if (mask & 4 != 0) "\n#define BAKED_SEA" else "");
+
+    return head ++ defines ++ lit_fs_terrain_baked[head.len..];
+}
 
 const terrain_sources = [10][:0]const u8{
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
@@ -1652,7 +1671,7 @@ const terrain_sources = [10][:0]const u8{
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN"),
-    lit_fs_terrain_baked,
+    bakedVariant(7),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_PLAIN"),
 };
@@ -2689,6 +2708,7 @@ var sway_loc: c_int = -2;
 var solid_sea_loc: c_int = -2;
 var terrain_sea_loc: [10]c_int = @splat(-2);
 var terrain_matlib_loc: [10]c_int = @splat(-2);
+var baked_programs: [8]?rl.Shader = @splat(null);
 var emission_loc: [2][2]c_int = .{ .{ -2, -2 }, .{ -2, -2 } };
 var emission_on = false;
 var sheen_loc: [2]c_int = .{ -2, -2 };
@@ -3883,7 +3903,9 @@ pub const Renderer = struct {
         r.setLit(r.lit, r.locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| r.setLit(sh, l, view, sun, texel, env_unit, shadow_unit);
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (r.terrainLive(k)) r.setLit(sh, l, view, sun, texel, env_unit, shadow_unit);
+        }
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
         const no_sediment: c_int = 0;
         litUniform(r.inst_locs.sediment_contact, &no_sediment, rl.SHADER_UNIFORM_INT);
@@ -4353,7 +4375,9 @@ pub const Renderer = struct {
 
         rl.SetShaderValue(r.lit_solid, solid_matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, terrain_matlib_loc, r.terrain_locs) |sh, loc, l| {
+        for (r.lit_terrain, terrain_matlib_loc, r.terrain_locs, 0..) |sh, loc, l, k| {
+            if (!r.terrainLive(k)) continue;
+
             rl.SetShaderValue(sh, loc, &unit, rl.SHADER_UNIFORM_INT);
             rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
         }
@@ -4399,7 +4423,9 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (r.terrainLive(k)) rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        }
     }
 
     pub fn setSea(r: *Renderer, on: bool) void {
@@ -4416,7 +4442,9 @@ pub const Renderer = struct {
         }
 
         rl.SetShaderValue(r.lit_solid, solid_sea_loc, &v, rl.SHADER_UNIFORM_VEC4);
-        for (r.lit_terrain, terrain_sea_loc) |sh, loc| rl.SetShaderValue(sh, loc, &v, rl.SHADER_UNIFORM_VEC4);
+        for (r.lit_terrain, terrain_sea_loc, 0..) |sh, loc, k| {
+            if (r.terrainLive(k)) rl.SetShaderValue(sh, loc, &v, rl.SHADER_UNIFORM_VEC4);
+        }
     }
 
     pub fn setChunkGround(r: *Renderer, on: bool, wet: bool) void {
@@ -4425,7 +4453,9 @@ pub const Renderer = struct {
         const detail: f32 = if (!on) 0 else if (shared.terrain.current == .forest_race) 1.25 else 1;
 
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (r.terrainLive(k)) rl.SetShaderValue(sh, l.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
+        }
         r.setSea(wet);
     }
 
@@ -4446,7 +4476,9 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (r.terrainLive(k)) rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        }
     }
 
     pub fn setSurface(r: *Renderer, s: Surface) void {
@@ -4463,7 +4495,9 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, r.inst_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| {
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (!r.terrainLive(k)) continue;
+
             rl.SetShaderValue(sh, l.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
             rl.SetShaderValue(sh, l.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         }
@@ -4617,14 +4651,49 @@ pub const Renderer = struct {
         rl.DrawMesh(m, r.solid_material, transform);
     }
 
-    pub fn useGroundLit(r: *Renderer, color: rl.Texture2D, code: rl.Texture2D, owned: bool) void {
-        const pick: [4]f32 = if (owned) .{ 1, 0, 0, 0 } else .{ 0, 0, 0, 1 };
+    fn bakedProgram(r: *Renderer, mask: usize) void {
+        if (baked_programs[7] == null) baked_programs[7] = r.lit_terrain[7];
 
+        const sh = baked_programs[mask] orelse made: {
+            var made: rl.Shader = undefined;
+
+            inline for (0..8) |m| {
+                if (m == mask) made = fastShader(lit_rigid_vs, bakedVariant(m));
+            }
+
+            lightbake.attach(made);
+            baked_programs[mask] = made;
+
+            break :made made;
+        };
+
+        if (sh.id == r.lit_terrain[7].id) return;
+
+        r.lit_terrain[7] = sh;
+        r.terrain_locs[7] = locsFor(sh);
+        r.terrain_material[7].shader = sh;
+        terrain_sea_loc[7] = -2;
+        terrain_matlib_loc[7] = -2;
+    }
+
+    pub fn useGroundLit(r: *Renderer, color: rl.Texture2D, code: rl.Texture2D, owned: bool, pave: bool) void {
+        const pick: [4]f32 = if (owned) .{ 1, 0, 0, 0 } else .{ 0, 0, 0, 1 };
+        const pebble = terrainlib.even[1] > 0;
+        const sea = shared.terrain.sea() != null;
+
+        r.bakedProgram(@as(usize, @intFromBool(pave)) | @as(usize, @intFromBool(pebble)) << 1 | @as(usize, @intFromBool(sea)) << 2);
         r.ground_color = color;
         r.ground_code = code;
         r.ground_owned = owned;
         rl.SetShaderValue(r.lit_terrain[7], r.terrain_locs[7].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
         r.ground_bake = .baked;
+        r.surface = null;
+    }
+
+    fn terrainLive(r: *const Renderer, k: usize) bool {
+        if (r.ground_bake != .baked) return true;
+
+        return k == 7 or (k == 2 and terrainlib.even[3] > 0.5);
     }
 
     pub fn dropGround(r: *Renderer) void {
@@ -4640,6 +4709,7 @@ pub const Renderer = struct {
         r.ground_code = std.mem.zeroes(rl.Texture2D);
         r.ground_owned = false;
         r.ground_bake = .off;
+        r.surface = null;
     }
 
     pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32) void {
