@@ -21,10 +21,13 @@ pub const race_asphalt_lift: f32 = 0.065;
 pub const Chunk = struct {
     hi: rl.Mesh,
     lo: rl.Mesh,
+    hi_bounds: rl.BoundingBox,
+    lo_bounds: rl.BoundingBox,
     things: [6]rl.Mesh = undefined,
+    things_bounds: [6]rl.BoundingBox = undefined,
     things_n: usize = 0,
     wet: bool = true,
-    floor: f32 = -1e9,
+    outside_study: bool = false,
     cx: f32,
     cz: f32,
     r: f32,
@@ -479,15 +482,6 @@ pub fn chunksCancel() void {
     pending_next = 0;
 }
 
-fn meshFloor(m: rl.Mesh) f32 {
-    const verts = m.vertices orelse return if (m.vertexCount == 0) 1e9 else -1e9;
-    var low: f32 = 1e9;
-
-    for (0..@intCast(m.vertexCount)) |i| low = @min(low, verts[i * 3 + 1]);
-
-    return low;
-}
-
 fn chunkAt(ci: usize, cj: usize) Chunk {
     const t = shared.terrain;
     const per: f32 = t.facet * 28;
@@ -508,7 +502,8 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         }
     }
 
-    const hi: rl.Mesh = if (keep_hi) b.finish() else std.mem.zeroes(rl.Mesh);
+    const hi_bounds = b.bounds();
+    const hi: rl.Mesh = if (keep_hi) b.finishIndexed() else std.mem.zeroes(rl.Mesh);
     var lb: Builder = .{};
     const coarse = t.facet * 4;
 
@@ -548,9 +543,24 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         skirt(&lb, terrainCorner(x1, z), terrainCorner(x1, ze), .{ .x = 1 });
     }
 
-    var ch: Chunk = .{ .hi = hi, .lo = lb.finish(), .cx = (x0 + x1) / 2, .cz = (z0 + z1) / 2, .r = per * 0.72 + if (road != null) @as(f32, 10) else 0 };
+    const lo_bounds = lb.bounds();
+    var ch: Chunk = .{
+        .hi = hi,
+        .lo = lb.finishIndexed(),
+        .hi_bounds = hi_bounds,
+        .lo_bounds = lo_bounds,
+        .cx = (x0 + x1) / 2,
+        .cz = (z0 + z1) / 2,
+        .r = per * 0.72 + if (road != null) @as(f32, 10) else 0,
+    };
 
-    ch.floor = @min(meshFloor(ch.hi), meshFloor(ch.lo));
+    if (t.current == .desert_race) {
+        const x_max = x1 + t.facet;
+        const radius = 79 + 61 * t.smooth(24, 140, x_max);
+
+        ch.outside_study = x_max < -18 or x0 > 203 or z1 + t.facet < -120.67 - radius or z0 > -120.67 + radius;
+    }
+
     if (t.sea()) |sea| {
         ch.wet = false;
 
@@ -578,8 +588,7 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         if (indoor(cx, cz)) continue;
 
         if (sb.full() and ch.things_n < ch.things.len - 1) {
-            ch.things[ch.things_n] = sb.finish();
-            ch.things_n += 1;
+            finishChunkPiece(&ch, &sb);
         }
 
         if (sharpMap() and outreaches(st)) continue;
@@ -588,11 +597,17 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     }
 
     if (sb.count > 0 and ch.things_n < ch.things.len) {
-        ch.things[ch.things_n] = sb.finish();
-        ch.things_n += 1;
+        finishChunkPiece(&ch, &sb);
     }
 
     return ch;
+}
+
+fn finishChunkPiece(chunk: *Chunk, builder: *Builder) void {
+    const slot = chunk.things_n;
+    chunk.things_bounds[slot] = builder.bounds();
+    chunk.things[slot] = builder.finish();
+    chunk.things_n += 1;
 }
 
 const RaceRoadFrame = struct {

@@ -1407,13 +1407,14 @@ pub const Props = struct {
             const info = props.info(@fromBackingInt(@intCast(b.kind)));
             const m = levelModel(slot, model, b.level) orelse continue;
 
-            r.setSway(switch (info.group) {
+            const sway: f32 = switch (info.group) {
                 .tree => 1.0,
                 .bush => 0.8,
                 .ground => 0.6,
                 else => 0,
-            });
-            r.prepassRange(m, vbo, b.start, b.count);
+            };
+
+            r.prepassRange(m, vbo, b.start, b.count, sway);
         }
 
         glColorMask(1, 1, 1, 1);
@@ -1476,7 +1477,7 @@ pub const Props = struct {
         if (reuse_every > 1 and batches_ready and reuse_tick % reuse_every != 0) return;
 
         for (&batches) |*group| group.n = 0;
-        if (picks.index.len < stage.len or shown.len < stage.len) return;
+        if (stage.len == 0 or picks.index.len < stage.len or occluders.index.len < stage.len or shown.len < stage.len) return;
 
         shown_frame +%= 1;
         const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
@@ -1520,33 +1521,32 @@ pub const Props = struct {
             const kind_index = picks.index[base..][0..picked[i]];
             const kind_level = picks.level[base..][0..picked[i]];
             const kind_scale = picks.scale[base..][0..picked[i]];
+            var offsets: [level_count]?usize = @splat(null);
 
             for (0..level_count) |level| {
                 if (level_counts[i][level] == 0) continue;
 
                 const m = levelModel(slot, model, level) orelse continue;
+                const count = level_counts[i][level];
 
-                const start = n;
-
-                for (kind_index, kind_level, kind_scale) |k, l, scale| {
-                    if (l != level or n >= stage.len) continue;
-
-                    stage[n] = bound.flat[k];
-
-                    if (scale < 1) {
-                        inline for (.{ 0, 4, 8 }) |column| {
-                            for (stage[n][column..][0..3]) |*v| v.* *= scale;
-                        }
-                    }
-
-                    n += 1;
-                }
-
-                if (n == start) continue;
-
-                tri_count[i] += (n - start) * modelTris(m);
-                group.list[group.n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(start), .count = @intCast(n - start) };
+                offsets[level] = n;
+                tri_count[i] += count * modelTris(m);
+                group.list[group.n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(n), .count = count };
                 group.n += 1;
+                n += count;
+            }
+
+            for (kind_index, kind_level, kind_scale) |k, level, scale| {
+                const at = offsets[level] orelse continue;
+
+                stage[at] = bound.flat[k];
+                offsets[level] = at + 1;
+
+                if (scale < 1) {
+                    inline for (.{ 0, 4, 8 }) |column| {
+                        for (stage[at][column..][0..3]) |*v| v.* *= scale;
+                    }
+                }
             }
         }
 

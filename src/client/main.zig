@@ -766,7 +766,8 @@ var loadout: loadout_mod.Loadout = .{};
 var static_map: ?shared.terrain.Map = null;
 var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
-var scene_rt: ?rl.RenderTexture2D = null;
+var scene_targets: [if (assets.mobile) 2 else 1]?rl.RenderTexture2D = @splat(null);
+var scene_target_index: usize = 0;
 
 fn applyLive() void {
     game_mod.god_mode = std.c.getenv("DF_GOD") != null;
@@ -1457,16 +1458,22 @@ fn sceneTarget() ?rl.RenderTexture2D {
     const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
     const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
 
-    if (scene_rt) |rt| {
+    const slot = &scene_targets[scene_target_index];
+    scene_target_index = (scene_target_index + 1) % scene_targets.len;
+
+    if (slot.*) |rt| {
         if (rt.texture.width == w and rt.texture.height == h) return rt;
 
         rl.UnloadRenderTexture(rt);
+        slot.* = null;
     }
 
     const rt = rl.LoadRenderTexture(w, h);
 
+    if (rt.id == 0) return null;
+
     rl.SetTextureFilter(rt.texture, rl.TEXTURE_FILTER_BILINEAR);
-    scene_rt = rt;
+    slot.* = rt;
 
     return rt;
 }
@@ -1844,6 +1851,12 @@ fn session(ui_dir: []const u8) bool {
     }
 
     pvs.load(@tagName(shared.terrain.current));
+
+    if (bench.active) {
+        const loaded: c_int = @intFromBool(pvs.loaded());
+
+        rl.TraceLog(rl.LOG_INFO, "pvs %s loaded %i", @tagName(shared.terrain.current).ptr, loaded);
+    }
     loadStep("Loading models", 0.35);
 
     if (std.c.getenv("DF_PHYSTEST") != null) {
@@ -1902,9 +1915,18 @@ fn session(ui_dir: []const u8) bool {
     ao_map = null;
 
     defer {
+        renderer.dropGround();
+        renderer.useMapPrograms(false);
+
         var next = pristine;
 
         next.fx = renderer.fx;
+        if (renderer.dyn_targets[0][0] != 0) {
+            next.dyn_targets = renderer.dyn_targets;
+            next.depth_skin = renderer.depth_skin;
+            next.depth_bones = renderer.depth_bones;
+        }
+
         kept_renderer = next;
     }
 
@@ -1913,9 +1935,22 @@ fn session(ui_dir: []const u8) bool {
 
         buildGroundAnimated();
         logLine("ground map {d:.0} ms", .{(rl.GetTime() - g0) * 1000});
+
+        if (bench.active) {
+            var vertices: u32 = 0;
+            var triangles: u32 = 0;
+
+            for (models_mod.chunks) |chunk| {
+                vertices += @intCast(chunk.hi.vertexCount + chunk.lo.vertexCount);
+                triangles += @intCast(chunk.hi.triangleCount + chunk.lo.triangleCount);
+            }
+
+            rl.TraceLog(rl.LOG_INFO, "terrain mesh storage %u vertices %u triangles", vertices, triangles);
+        }
     }
 
     renderer.setGroundMap(models_mod.ground_map, models_mod.ground_extent);
+    renderer.useMapPrograms(models_mod.ground_map != null);
 
     if (shared.terrain.current == .facility) {
         const mag = (renderer.sun_color[0] + renderer.sun_color[1] + renderer.sun_color[2]) / 3;

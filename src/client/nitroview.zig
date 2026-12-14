@@ -524,7 +524,7 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
 }
 
 fn passer(kind: Kind, stage: Stage) Pass {
-    const slot = &passes[@intFromEnum(stage)][@intFromEnum(kind)];
+    const slot = &passes[@backingInt(stage)][@backingInt(kind)];
 
     if (slot.*) |p| return p;
 
@@ -781,15 +781,21 @@ fn flat(x: f32, y: f32) Node {
 fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl.Texture2D) void {
     var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
     var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
-    const moving = f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
+    var used = [4]bool{ true, false, false, false };
+    const moving = fieldMoving(f);
 
     if (moving) {
+        used[0] = false;
+
         for (&nodes, 0..) |*row, j| {
             for (row, 0..) |*n, i| n.* = node(f, @as(f32, @floatFromInt(i)) / grid_x, @as(f32, @floatFromInt(j)) / grid_y);
         }
 
         for (&kinds, 0..) |*row, j| {
-            for (row, 0..) |*k, i| k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.dome[3] > 0.003 and covered(f, i, j));
+            for (row, 0..) |*k, i| {
+                k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.dome[3] > 0.003 and covered(f, i, j));
+                used[@backingInt(k.*)] = true;
+            }
         }
     }
 
@@ -808,7 +814,9 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grade[2][2] *= 1 + 0.10 * wash;
     }
 
-    for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
+    for ([_]Kind{ .plain, .smear, .shock, .dome }, used) |kind, active| {
+        if (!active) continue;
+
         const p = passer(kind, stage);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
@@ -854,30 +862,34 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         rlgl.rlSetTexture(scene.id);
         rlgl.rlBegin(rlgl.RL_QUADS);
 
-        for (0..grid_y) |j| {
-            var i: usize = 0;
+        if (!moving) {
+            for ([_]Node{ flat(0, 0), flat(0, 1), flat(1, 1), flat(1, 0) }) |n| corner(n, w, h);
+        } else {
+            for (0..grid_y) |j| {
+                var i: usize = 0;
 
-            while (i < grid_x) : (i += 1) {
-                if (kinds[j][i] != kind) continue;
+                while (i < grid_x) : (i += 1) {
+                    if (kinds[j][i] != kind) continue;
 
-                _ = rlgl.rlCheckRenderBatchLimit(4);
+                    _ = rlgl.rlCheckRenderBatchLimit(4);
 
-                if (kind != .plain) {
-                    for ([_]Node{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }) |n| corner(n, w, h);
+                    if (kind != .plain) {
+                        for ([_]Node{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }) |n| corner(n, w, h);
 
-                    continue;
+                        continue;
+                    }
+
+                    const first = i;
+
+                    while (i + 1 < grid_x and kinds[j][i + 1] == .plain) i += 1;
+
+                    const left = @as(f32, @floatFromInt(first)) / grid_x;
+                    const right = @as(f32, @floatFromInt(i + 1)) / grid_x;
+                    const top = @as(f32, @floatFromInt(j)) / grid_y;
+                    const low = @as(f32, @floatFromInt(j + 1)) / grid_y;
+
+                    for ([_]Node{ flat(left, top), flat(left, low), flat(right, low), flat(right, top) }) |n| corner(n, w, h);
                 }
-
-                const first = i;
-
-                while (i + 1 < grid_x and kinds[j][i + 1] == .plain) i += 1;
-
-                const left = @as(f32, @floatFromInt(first)) / grid_x;
-                const right = @as(f32, @floatFromInt(i + 1)) / grid_x;
-                const top = @as(f32, @floatFromInt(j)) / grid_y;
-                const low = @as(f32, @floatFromInt(j + 1)) / grid_y;
-
-                for ([_]Node{ flat(left, top), flat(left, low), flat(right, low), flat(right, top) }) |n| corner(n, w, h);
             }
         }
 

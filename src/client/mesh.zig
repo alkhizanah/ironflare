@@ -294,6 +294,21 @@ pub const Builder = struct {
         return b.count + 2000 > max_vertices;
     }
 
+    pub fn bounds(b: *const Builder) rl.BoundingBox {
+        const inf = std.math.inf(f32);
+        var low: rl.Vector3 = .{ .x = inf, .y = inf, .z = inf };
+        var high: rl.Vector3 = .{ .x = -inf, .y = -inf, .z = -inf };
+
+        for (0..b.count) |i| {
+            const p = positions[i * 3 ..][0..3];
+
+            low = .{ .x = @min(low.x, p[0]), .y = @min(low.y, p[1]), .z = @min(low.z, p[2]) };
+            high = .{ .x = @max(high.x, p[0]), .y = @max(high.y, p[1]), .z = @max(high.z, p[2]) };
+        }
+
+        return .{ .min = low, .max = high };
+    }
+
     pub fn bevelBox(b: *Builder, lo: Vec3, hi: Vec3, bevel_in: f32) void {
         const h = [3]f32{ (hi.x - lo.x) / 2, (hi.y - lo.y) / 2, (hi.z - lo.z) / 2 };
         const c = [3]f32{ (hi.x + lo.x) / 2, (hi.y + lo.y) / 2, (hi.z + lo.z) / 2 };
@@ -732,6 +747,14 @@ pub const Builder = struct {
     }
 
     pub fn finish(b: *Builder) rl.Mesh {
+        return b.finishMesh(false);
+    }
+
+    pub fn finishIndexed(b: *Builder) rl.Mesh {
+        return b.finishMesh(true);
+    }
+
+    fn finishMesh(b: *Builder, indexed: bool) rl.Mesh {
         const n = b.count;
 
         smoothOutlines(n);
@@ -763,6 +786,8 @@ pub const Builder = struct {
             .texcoords = uvs,
         };
 
+        if (indexed) indexTerrain(&mesh);
+
         rl.UploadMesh(&mesh, false);
         rl.MemFree(mesh.vertices);
         rl.MemFree(mesh.normals);
@@ -777,6 +802,68 @@ pub const Builder = struct {
         b.count = 0;
 
         return mesh;
+    }
+
+    fn indexTerrain(m: *rl.Mesh) void {
+        const count: usize = @intCast(m.vertexCount);
+
+        if (count == 0 or count > std.math.maxInt(u16)) return;
+
+        const Vertex = struct {
+            position: [3]u32,
+            normal: [3]u32,
+            tangent: [4]u32,
+            uv: [2]u32,
+            color: [4]u8,
+        };
+        var vertices: std.AutoHashMapUnmanaged(Vertex, u16) = .empty;
+        const gpa = std.heap.page_allocator;
+
+        defer vertices.deinit(gpa);
+        vertices.ensureTotalCapacity(gpa, @intCast(count)) catch return;
+
+        const data = rl.MemAlloc(@intCast(count * @sizeOf(u16))) orelse return;
+        const indices: [*]u16 = @ptrCast(@alignCast(data));
+        var unique: u16 = 0;
+
+        for (indices[0..count], 0..) |*index, i| {
+            const attributes: Vertex = .{
+                .position = @bitCast(m.vertices[i * 3 ..][0..3].*),
+                .normal = @bitCast(m.normals[i * 3 ..][0..3].*),
+                .tangent = @bitCast(m.tangents[i * 4 ..][0..4].*),
+                .uv = @bitCast(m.texcoords[i * 2 ..][0..2].*),
+                .color = m.colors[i * 4 ..][0..4].*,
+            };
+            const entry = vertices.getOrPutAssumeCapacity(attributes);
+
+            if (!entry.found_existing) {
+                entry.value_ptr.* = unique;
+                unique += 1;
+            }
+            index.* = entry.value_ptr.*;
+        }
+
+        if (@as(usize, unique) * 10 > count * 9) {
+            rl.MemFree(data);
+
+            return;
+        }
+
+        var entries = vertices.iterator();
+
+        while (entries.next()) |entry| {
+            const i: usize = entry.value_ptr.*;
+            const attributes = entry.key_ptr.*;
+
+            m.vertices[i * 3 ..][0..3].* = @bitCast(attributes.position);
+            m.normals[i * 3 ..][0..3].* = @bitCast(attributes.normal);
+            m.tangents[i * 4 ..][0..4].* = @bitCast(attributes.tangent);
+            m.texcoords[i * 2 ..][0..2].* = @bitCast(attributes.uv);
+            m.colors[i * 4 ..][0..4].* = attributes.color;
+        }
+
+        m.indices = indices;
+        m.vertexCount = unique;
     }
 };
 

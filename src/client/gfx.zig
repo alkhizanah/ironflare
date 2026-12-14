@@ -217,8 +217,6 @@ pub const sediment_material_param = 3;
 var layered_loc: c_int = -2;
 var uv_scale_loc: c_int = -2;
 var contrast_loc: c_int = -2;
-var matlib_loc: c_int = -2;
-var solid_matlib_loc: c_int = -2;
 const ground_map_slot: c_int = 6;
 const part_slot: c_int = 3;
 const terrain_slot: c_int = 1;
@@ -634,7 +632,11 @@ const lit_fs_head =
     \\const float sway = 1.0;
     \\#elif defined(LIT_PROP)
     \\const float skinned = 0.0;
+    \\#ifdef STATIC_PROP
+    \\const float sway = 0.0;
+    \\#else
     \\uniform highp float sway;
+    \\#endif
     \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
@@ -797,6 +799,9 @@ const lit_fs_head =
     \\#ifdef FXSW
     \\    float lit = staticShadow < 1.5 ? texture(shadowMap, sp) : (staticShadow > 3.5 ? pairShadow(shadowMap, sp, shadowTexel) : tentShadow(shadowMap, sp, staticSize));
     \\    return mix(1.0, lit, smoothstep(0.0, abs(shadowBias.w), min(rim.x, rim.y)) * (1.0 - smoothstep(shadowFar.x, shadowFar.y, dist)));
+    \\#elif defined(SOFT_STATIC)
+    \\    float lit = tentShadow(shadowMap, sp, staticSize);
+    \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#elif defined(HARD_STATIC)
     \\    float lit = texture(shadowMap, sp);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
@@ -923,11 +928,15 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\vec3 frontierGround(inout vec3 n, vec2 guv, float dist) {
     \\    vec4 pigment = texture(groundMap, guv);
     \\    groundOcc = min(pigment.a * groundFill.w + skyFill.w, 1.0);
+    \\#ifdef FRONTIER_OUTSIDE_STUDY
+    \\    const float study = 0.0;
+    \\#else
     \\    highp vec2 p = worldPos.xz;
     \\    float vistaWidth = mix(47.0, 108.0, smoothstep(24.0, 140.0, p.x));
     \\    float study = smoothstep(-18.0, 9.0, p.x) * (1.0 - smoothstep(135.0, 203.0, p.x))
     \\        * (1.0 - smoothstep(vistaWidth, vistaWidth + 32.0, abs(p.y + 120.67)));
     \\    if (study >= 0.999 && pbrView < 8) return frontierStudyGround(n, dist, pigment.rgb, true);
+    \\#endif
     \\    float sandstone = smoothstep(0.07, 0.71, 1.0 - n.y);
     \\    highp vec2 groundUv = worldPos.xz * terrainLook.y;
     \\    highp vec2 wallX = vec2(worldPos.z, -worldPos.y) * terrainLook.x;
@@ -1659,12 +1668,17 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\        float lit1 = dot(normalize(n + tx * nm.x + ty * nm.y), sunDir);
     \\        float shade = mix(1.0, clamp(lit1 / max(lit0, 0.1), 0.0, 2.0), 0.5 * step(0.0, lit0));
     \\        col = baked * mix(vec3(1.0), alb / mean, w * (1.0 - keep)) * (mix(1.0, nt.b, 0.5 * w) * shade);
+    \\#ifndef BAKED_NO_PEBBLES
     \\        if (terrainEven.y > 0.0) {
     \\            float pf = (1.0 - smoothstep(12.0, 45.0, dist)) * (1.0 - rocky) * step(0.5, abs(l - terrainPick.x)) * terrainEven.y;
     \\            vec4 pn = texture(groundDetail, puv * 2.3 + vec2(0.37, 0.71));
     \\            col *= 1.0 - smoothstep(0.66, 0.74, pn.b) * pf * mix(0.32, -0.12, smoothstep(0.66, 0.78, pn.a));
     \\        }
+    \\#endif
     \\    }
+    \\#if defined(MAP_DRY) && defined(MOBILE_ENV)
+    \\    col = clamp(col, 0.0, 1.0);
+    \\#else
     \\    float nv = max(dot(n, viewPos - worldPos) / max(dist, 0.001), 0.001);
     \\    vec2 ab = splitSum(roughness, nv) - splitSum(roughness, max(n.y, 0.001));
     \\    float grazing = max((0.04 * ab.x + ab.y) * max(lightLook.z, 0.0), 0.0);
@@ -1674,11 +1688,18 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    } else {
     \\        col = toDisplay(toLinear(col) + (irrSH[0] + irrSH[2] * n.y) * grazing);
     \\    }
+    \\#endif
     \\    finalColor = vec4(airFog(col, dist), 1.0);
     \\}
 ;
 
-const terrain_sources = [10][:0]const u8{
+const baked_terrain = 7;
+const dry_baked_terrain = 10;
+const frontier_terrain = 2;
+const dry_baked_source = "#version 330\n#define MAP_DRY" ++ lit_fs_terrain_baked["#version 330".len..];
+const frontier_outside_source = terrainVariant("\n#define LIT_TERRAIN\n#define FRONTIER_OUTSIDE_STUDY");
+
+const terrain_sources = [_][:0]const u8{
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN"),
     terrainVariant("\n#define LIT_TERRAIN"),
@@ -1689,7 +1710,10 @@ const terrain_sources = [10][:0]const u8{
     lit_fs_terrain_baked,
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_PLAIN"),
+    dry_baked_source,
 };
+const frontier_outside_terrain = terrain_sources.len;
+const terrain_program_count = terrain_sources.len + 1;
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -1763,10 +1787,37 @@ const lit_fs_leaf_layer =
     \\
 ;
 const lit_fs_leaf_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const lit_fs_leaf_eq_flat = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
+const lit_fs_leaf_cut_flat = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
 const lit_fs_prop_lean = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const lit_fs_prop_static_head = "#version 330\n#define LIT_PROP\n#define HARD_STATIC\n#define STATIC_PROP" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n";
+const lit_fs_prop_static = lit_fs_prop_static_head ++ lit_fs_normal ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_prop_flat = lit_fs_prop_static_head ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 
+const leaf_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, lit_fs_leaf_cut_flat, lit_fs_leaf_eq_flat };
+const prop_sources = [_][:0]const u8{ lit_fs_prop_lean, lit_fs_prop_static, lit_fs_prop_flat };
+const leaf_variants = if (assets.mobile) leaf_sources.len else 2;
+const prop_variants = if (assets.mobile) prop_sources.len else 1;
+const shadow_variants = if (assets.mobile) 2 else 1;
+const leaf_program_count = leaf_variants * shadow_variants;
+const prop_program_count = prop_variants * shadow_variants;
+
 const InstProgram = struct { shader: rl.Shader, locs: [inst_names.len]c_int };
+
+fn sceneryPrograms(comptime sources: []const [:0]const u8) [sources.len * shadow_variants]InstProgram {
+    var programs: [sources.len * shadow_variants]InstProgram = undefined;
+
+    inline for (0..programs.len) |i| {
+        const source = sources[i % sources.len];
+        const fragment = if (i < sources.len) source else "#version 330\n#define SOFT_STATIC" ++ source["#version 330".len..];
+
+        programs[i] = instProgram(fastShader(lit_inst_vs, fragment));
+        assets.pace();
+    }
+
+    return programs;
+}
 
 fn instProgram(shader_in: rl.Shader) InstProgram {
     var sh = shader_in;
@@ -1821,7 +1872,9 @@ const lit_fs_car_head =
 ;
 
 const lit_fs_car_light =
+    \\#ifndef OPAQUE_CAR
     \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && texel.a < 0.5) discard;
+    \\#endif
     \\#ifdef MATTE_CARS
     \\    vec3 n = normalize(worldNormal);
     \\    if (!gl_FrontFacing) n = -n;
@@ -2020,6 +2073,7 @@ const lit_fs_car = lit_fs_head ++ lit_fs_car_head ++ lit_fs_fog ++ lit_fs_start 
     (if (assets.mobile) "\n#define CAR_WORLD_SHADOWS\n" else "") ++
     (if (@import("build_info").matte_cars) "\n#define MATTE_CARS\n" else "\n") ++ lit_fs_car_light;
 const lit_fs_car_lab = "#version 330\n#define CARLAB" ++ lit_fs_car["#version 330".len..];
+const lit_fs_car_opaque = "#version 330\n#define OPAQUE_CAR" ++ lit_fs_car["#version 330".len..];
 
 const sky_vs =
     \\#version 330
@@ -2257,8 +2311,9 @@ const CarShader = struct {
     probe_on: c_int = -1,
 };
 
-var car_shader: ?CarShader = null;
-var car_dirty = true;
+const car_program_count = if (assets.mobile) 2 else 1;
+var car_shaders: [car_program_count]?CarShader = @splat(null);
+var car_dirty: [car_program_count]bool = @splat(true);
 var car_eye = [3]f32{ 0, 0, 0 };
 pub var car_tune = [4]f32{ 1.4, 1, 0.45, 1.6 };
 pub var car_look = [4]f32{ 1, 1, 1, 1 };
@@ -2286,7 +2341,7 @@ pub fn setCarFit(spec: []const u8) void {
         if (std.mem.eql(u8, "studio_deck_warmth", pair[0..eq])) car_studio_deck_warmth = std.fmt.parseFloat(f32, pair[eq + 1 ..]) catch car_studio_deck_warmth;
     }
 
-    car_dirty = true;
+    car_dirty = @splat(true);
 }
 
 fn mapExposure(exposure: f32, radiance: [3]f32) [3]f32 {
@@ -2343,11 +2398,9 @@ fn gradeLinear(r: *const Renderer, c: [3]f32) [3]f32 {
 }
 
 const Locs = struct {
-    shadow_map: c_int,
     amb_sky: c_int,
     amb_ground: c_int,
     shade_tint: c_int,
-    env_map: c_int,
     light_vp: c_int,
     sun_dir: c_int,
     sun_light: c_int,
@@ -2368,7 +2421,6 @@ const Locs = struct {
     fog_color: c_int,
     shadow_bias: c_int,
     shade_fill: c_int,
-    dyn_map: c_int,
     dyn_vp: c_int,
     dyn_bias: c_int,
     car_vp: c_int,
@@ -2382,7 +2434,6 @@ const Locs = struct {
     glass: c_int,
     light_look: c_int,
     tone_look: c_int,
-    probe_map: c_int,
     probe_on: c_int,
     pbr_look: c_int,
     pbr_view: c_int,
@@ -2393,41 +2444,61 @@ const Locs = struct {
     map_grade: c_int,
     road_gloss: c_int,
     aerial: c_int,
-    normal_map: c_int,
     has_normal_map: c_int,
     courtyard: c_int,
-    ground_detail: c_int,
-    ground_map: c_int,
     ground_xf: c_int,
     sediment_contact: c_int,
-    terrain_lib: c_int,
+    sea: c_int,
     terrain_pick: c_int,
     terrain_look: c_int,
     terrain_normal: c_int,
     terrain_mean: c_int,
     terrain_pick_mean: c_int,
-    ground_lit: c_int,
-    ground_code: c_int,
     code_pick: c_int,
     terrain_snow: c_int,
     terrain_pave: c_int,
     terrain_even: c_int,
     terrain_scree: c_int,
-    matlib: c_int,
     mat_on: c_int,
     mat_id: c_int,
-    layer: c_int,
-    ao_map: c_int = -1,
     ao_xf: c_int = -1,
 };
 
 fn locsFor(sh: rl.Shader) Locs {
+    if (sh.id != 0 and sh.id != rlgl.rlGetShaderIdDefault()) {
+        rlgl.rlEnableShader(sh.id);
+
+        inline for (.{
+            .{ "envMap", env_slot },
+            .{ "shadowMap", shadow_slot },
+            .{ "groundLit", ground_lit_slot },
+            .{ "groundCode", ground_code_slot },
+            .{ "dynMap", dyn_slot },
+            .{ "probeMap", probe_slot },
+            .{ "groundDetail", ground_detail_slot },
+            .{ "groundMap", ground_map_slot },
+            .{ "aoMap", ground_map_slot },
+            .{ "matLib", matlib_slot },
+            .{ "terrainLib", terrain_slot },
+            .{ "mtex3", layer_slot },
+        }) |binding| {
+            const location = rl.GetShaderLocation(sh, binding[0]);
+            const unit: c_int = binding[1];
+
+            if (location >= 0) rlgl.rlSetUniform(location, &unit, rl.SHADER_UNIFORM_INT, 1);
+        }
+
+        const normal = rl.GetShaderLocation(sh, "normalMap");
+        const normal_unit: c_int = rl.MATERIAL_MAP_NORMAL;
+
+        sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = normal;
+        if (normal >= 0) rlgl.rlSetUniform(normal, &normal_unit, rl.SHADER_UNIFORM_INT, 1);
+    }
+
     return .{
-        .shadow_map = rl.GetShaderLocation(sh, "shadowMap"),
         .amb_sky = rl.GetShaderLocation(sh, "ambSky"),
         .amb_ground = rl.GetShaderLocation(sh, "ambGround"),
         .shade_tint = rl.GetShaderLocation(sh, "shadeTint"),
-        .env_map = rl.GetShaderLocation(sh, "envMap"),
         .light_vp = rl.GetShaderLocation(sh, "lightVP"),
         .sun_dir = rl.GetShaderLocation(sh, "sunDir"),
         .sun_light = rl.GetShaderLocation(sh, "sunLight"),
@@ -2447,7 +2518,6 @@ fn locsFor(sh: rl.Shader) Locs {
         .post = rl.GetShaderLocation(sh, "postFx"),
         .fog_color = rl.GetShaderLocation(sh, "fogColor"),
         .shadow_bias = rl.GetShaderLocation(sh, "shadowBias"),
-        .dyn_map = rl.GetShaderLocation(sh, "dynMap"),
         .dyn_vp = rl.GetShaderLocation(sh, "dynVP"),
         .dyn_bias = rl.GetShaderLocation(sh, "dynBias"),
         .car_vp = rl.GetShaderLocation(sh, "carVP"),
@@ -2462,7 +2532,6 @@ fn locsFor(sh: rl.Shader) Locs {
         .glass = rl.GetShaderLocation(sh, "glassAlpha"),
         .light_look = rl.GetShaderLocation(sh, "lightLook"),
         .tone_look = rl.GetShaderLocation(sh, "toneLook"),
-        .probe_map = rl.GetShaderLocation(sh, "probeMap"),
         .probe_on = rl.GetShaderLocation(sh, "probeOn"),
         .pbr_look = rl.GetShaderLocation(sh, "pbrLook"),
         .pbr_view = rl.GetShaderLocation(sh, "pbrView"),
@@ -2473,32 +2542,24 @@ fn locsFor(sh: rl.Shader) Locs {
         .map_grade = rl.GetShaderLocation(sh, "mapGrade"),
         .road_gloss = rl.GetShaderLocation(sh, "roadGloss"),
         .aerial = rl.GetShaderLocation(sh, "aerial"),
-        .normal_map = rl.GetShaderLocation(sh, "normalMap"),
         .has_normal_map = rl.GetShaderLocation(sh, "hasNormalMap"),
         .courtyard = rl.GetShaderLocation(sh, "courtyard"),
-        .ground_detail = rl.GetShaderLocation(sh, "groundDetail"),
-        .ground_map = rl.GetShaderLocation(sh, "groundMap"),
         .ground_xf = rl.GetShaderLocation(sh, "groundXf"),
         .sediment_contact = rl.GetShaderLocation(sh, "sedimentContact"),
-        .terrain_lib = rl.GetShaderLocation(sh, "terrainLib"),
+        .sea = rl.GetShaderLocation(sh, "sea"),
         .terrain_pick = rl.GetShaderLocation(sh, "terrainPick"),
         .terrain_look = rl.GetShaderLocation(sh, "terrainLook"),
         .terrain_normal = rl.GetShaderLocation(sh, "terrainNormal"),
         .terrain_mean = rl.GetShaderLocation(sh, "terrainMean"),
         .terrain_pick_mean = rl.GetShaderLocation(sh, "terrainPickMean"),
-        .ground_lit = rl.GetShaderLocation(sh, "groundLit"),
-        .ground_code = rl.GetShaderLocation(sh, "groundCode"),
         .code_pick = rl.GetShaderLocation(sh, "codePick"),
         .terrain_snow = rl.GetShaderLocation(sh, "terrainSnow"),
         .terrain_pave = rl.GetShaderLocation(sh, "terrainPave"),
         .terrain_even = rl.GetShaderLocation(sh, "terrainEven"),
         .terrain_scree = rl.GetShaderLocation(sh, "terrainScree"),
-        .matlib = rl.GetShaderLocation(sh, "matLib"),
         .mat_on = rl.GetShaderLocation(sh, "matOn"),
         .mat_id = rl.GetShaderLocation(sh, "matId"),
-        .ao_map = rl.GetShaderLocation(sh, "aoMap"),
         .ao_xf = rl.GetShaderLocation(sh, "aoXf"),
-        .layer = rl.GetShaderLocation(sh, "mtex3"),
     };
 }
 
@@ -2750,9 +2811,6 @@ var inst_vbos: [3]c_uint = .{ 0, 0, 0 };
 var inst_frame: usize = 0;
 var inst_ring: usize = 0;
 var sway_loc: c_int = -2;
-var solid_sea_loc: c_int = -2;
-var terrain_sea_loc: [10]c_int = @splat(-2);
-var terrain_matlib_loc: [10]c_int = @splat(-2);
 var emission_loc: [2][2]c_int = .{ .{ -2, -2 }, .{ -2, -2 } };
 var emission_on = false;
 var sheen_loc: [2]c_int = .{ -2, -2 };
@@ -2775,7 +2833,8 @@ var part_locs: [2]PartLocs = @splat(.{});
 var bones_loc: [2]c_int = .{ -1, -1 };
 
 var cull_eye: Vec3 = .{};
-var cull_planes: [5]Vec3 = @splat(.{});
+const FrustumLanes = @Vector(4, f32);
+var cull_sides: [3]FrustumLanes = @splat(@splat(0));
 var cull_on = false;
 var cull_axes: [3]Vec3 = @splat(.{});
 
@@ -2795,13 +2854,12 @@ fn setFrustum(cam: rl.Camera3D, render_scale: f32) void {
     pixel_angle = 2 * @tan(cam.fovy * std.math.pi / 360) / h / lod_scale;
     cull_eye = eye;
     cull_axes = .{ f, right, up };
-    cull_planes = .{
+    setCullSides(.{
         f.scale(hz).sub(right).normalize(),
         f.scale(hz).add(right).normalize(),
         f.scale(v).sub(up).normalize(),
         f.scale(v).add(up).normalize(),
-        f,
-    };
+    });
     cull_on = true;
 }
 
@@ -2811,12 +2869,19 @@ pub fn cullExtents(left: f32, right: f32, bottom: f32, top: f32) void {
     const u = cull_axes[2];
     const m: f32 = 1.08;
 
-    cull_planes = .{
+    setCullSides(.{
         f.scale(-left * m).add(r).normalize(),
         f.scale(right * m).sub(r).normalize(),
         f.scale(-bottom * m).add(u).normalize(),
         f.scale(top * m).sub(u).normalize(),
-        f,
+    });
+}
+
+fn setCullSides(planes: [4]Vec3) void {
+    cull_sides = .{
+        .{ planes[0].x, planes[1].x, planes[2].x, planes[3].x },
+        .{ planes[0].y, planes[1].y, planes[2].y, planes[3].y },
+        .{ planes[0].z, planes[1].z, planes[2].z, planes[3].z },
     };
 }
 
@@ -2825,11 +2890,34 @@ pub fn sphereVisible(c: Vec3, radius: f32) bool {
 
     const d = c.sub(cull_eye);
 
-    for (cull_planes) |n| {
-        if (n.dot(d) < -radius) return false;
-    }
+    const x: FrustumLanes = @splat(d.x);
+    const y: FrustumLanes = @splat(d.y);
+    const z: FrustumLanes = @splat(d.z);
+    const limit: FrustumLanes = @splat(-radius);
+    const sides = cull_sides[0] * x + cull_sides[1] * y + cull_sides[2] * z;
 
-    return true;
+    return !@reduce(.Or, sides < limit) and !(cull_axes[0].dot(d) < -radius);
+}
+
+pub fn boxVisible(bounds: rl.BoundingBox) bool {
+    if (!cull_on) return true;
+
+    const low = Vec3{ .x = bounds.min.x, .y = bounds.min.y, .z = bounds.min.z };
+    const high = Vec3{ .x = bounds.max.x, .y = bounds.max.y, .z = bounds.max.z };
+    const center = low.add(high).scale(0.5).sub(cull_eye);
+    const half = high.sub(low).scale(0.5).add(.{ .x = 0.02, .y = 0.02, .z = 0.02 });
+    const x: FrustumLanes = @splat(center.x);
+    const y: FrustumLanes = @splat(center.y);
+    const z: FrustumLanes = @splat(center.z);
+    const hx: FrustumLanes = @splat(half.x);
+    const hy: FrustumLanes = @splat(half.y);
+    const hz: FrustumLanes = @splat(half.z);
+    const sides = cull_sides[0] * x + cull_sides[1] * y + cull_sides[2] * z;
+    const reach = @abs(cull_sides[0]) * hx + @abs(cull_sides[1]) * hy + @abs(cull_sides[2]) * hz;
+    const f = cull_axes[0];
+    const near_reach = @abs(f.x) * half.x + @abs(f.y) * half.y + @abs(f.z) * half.z;
+
+    return !@reduce(.Or, sides < -reach) and !(f.dot(center) < -near_reach);
 }
 
 var pixel_angle: f32 = 0.001;
@@ -3120,7 +3208,7 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlSetUniform(sh.locs[@intCast(rl.SHADER_LOC_MAP_DIFFUSE)], &slot, rl.SHADER_UNIFORM_INT, 1);
     }
 
-    const bump = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id;
+    const bump = if (sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] >= 0) material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id else 0;
 
     if (bump > 0) {
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
@@ -3153,10 +3241,8 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlDisableTexture();
     }
 
-    if (diffuse.texture.id > 0) {
-        rlgl.rlActiveTextureSlot(0);
-        rlgl.rlDisableTexture();
-    }
+    rlgl.rlActiveTextureSlot(0);
+    if (diffuse.texture.id > 0) rlgl.rlDisableTexture();
 
     rlgl.rlDisableVertexArray();
     rlgl.rlDisableVertexBuffer();
@@ -3187,32 +3273,29 @@ pub const Renderer = struct {
     inst_vals: [inst_names.len]f32 = @splat(0),
     cut_inst_bound: ?[inst_names.len]f32 = null,
     eq_inst_bound: ?[inst_names.len]f32 = null,
-    leaf_eq: rl.Shader,
-    leaf_cut: rl.Shader,
-    leaf_eq_locs: Locs,
-    leaf_cut_locs: Locs,
-    leaf_eq_inst_locs: [inst_names.len]c_int,
-    leaf_cut_inst_locs: [inst_names.len]c_int,
-    leaf_eq_bound: ?[inst_names.len]f32 = null,
-    leaf_cut_bound: ?[inst_names.len]f32 = null,
-    leaf_normal: [2]bool = @splat(false),
-    prop_lean: rl.Shader,
-    prop_lean_locs: Locs,
-    prop_lean_inst_locs: [inst_names.len]c_int,
-    prop_lean_bound: ?[inst_names.len]f32 = null,
-    prop_lean_normal: bool = false,
+    leaf_programs: [leaf_program_count]InstProgram,
+    leaf_locs: [leaf_program_count]Locs,
+    leaf_bound: [leaf_program_count]?[inst_names.len]f32 = @splat(null),
+    prop_programs: [prop_program_count]InstProgram,
+    inst_lighting: ?InstanceLighting = null,
+    prop_locs: [prop_program_count]Locs,
+    prop_bound: [prop_program_count]?[inst_names.len]f32 = @splat(null),
+    prop_normal: [prop_program_count]bool = @splat(false),
     surface: ?Surface = null,
     gun_mr: bool = false,
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
-    car_look_bound: ?[4]f32 = null,
+    car_look_bound: [car_program_count]?[4]f32 = @splat(null),
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    lit_terrain: [10]rl.Shader,
+    lit_terrain: [terrain_program_count]rl.Shader,
     solid_generic: rl.Shader,
-    terrain_generic: [10]rl.Shader,
-    terrain_locs: [10]Locs,
-    terrain_material: [10]rl.Material,
+    terrain_generic: [terrain_program_count]rl.Shader,
+    terrain_locs: [terrain_program_count]Locs,
+    terrain_material: [terrain_program_count]rl.Material,
+    terrain_uniforms_bound: bool = false,
+    terrain_surface: [terrain_program_count]?Surface = @splat(null),
+    terrain_wet: [terrain_program_count]?bool = @splat(null),
     ground_lit: rl.RenderTexture2D = std.mem.zeroes(rl.RenderTexture2D),
     ground_bake: GroundBake = .off,
     ground_color: rl.Texture2D = std.mem.zeroes(rl.Texture2D),
@@ -3222,7 +3305,8 @@ pub const Renderer = struct {
     depth_inst: rl.Shader,
     depth_skin: rl.Shader = undefined,
     depth_bones: c_int = -1,
-    dyn_target: [2]c_uint = .{ 0, 0 },
+    dyn_targets: [if (assets.mobile) 2 else 1][2]c_uint = @splat(.{ 0, 0 }),
+    dyn_target_index: usize = 0,
     dyn_vp: rl.Matrix = .{},
     dyn_on: bool = false,
     car_vp: rl.Matrix = .{},
@@ -3296,6 +3380,7 @@ pub const Renderer = struct {
     keep_color: bool = false,
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
+
         const lit = fastShader(lit_vs, lit_fs);
 
         assets.pace();
@@ -3326,9 +3411,10 @@ pub const Renderer = struct {
         lit_inst_eq.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_eq, "instanceTransform");
         assets.pace();
 
-        const leaf_eq = instProgram(fastShader(lit_inst_vs, lit_fs_leaf_eq));
-        const leaf_cut = instProgram(fastShader(lit_inst_vs, lit_fs_leaf_cut));
-        const prop_lean = instProgram(fastShader(lit_inst_vs, lit_fs_prop_lean));
+        const leaf_programs = sceneryPrograms(leaf_sources[0..leaf_variants]);
+        var leaf_locs: [leaf_programs.len]Locs = undefined;
+        const prop_programs = sceneryPrograms(prop_sources[0..prop_variants]);
+        var prop_locs: [prop_programs.len]Locs = undefined;
         var prepass_inst = fastShader(lit_inst_vs, prepass_fs);
 
         prepass_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(prepass_inst, "instanceTransform");
@@ -3348,23 +3434,38 @@ pub const Renderer = struct {
 
         assets.pace();
 
-        var lit_terrain: [10]rl.Shader = undefined;
+        var lit_terrain: [terrain_program_count]rl.Shader = undefined;
 
         inline for (terrain_sources, 0..) |src, k| {
             lit_terrain[k] = fastShader(lit_rigid_vs, src);
             assets.pace();
         }
+        lit_terrain[frontier_outside_terrain] = lit_terrain[frontier_terrain];
 
-        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid, leaf_eq.shader, leaf_cut.shader, prop_lean.shader }) |sh| lightbake.attach(sh);
+        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
 
-        for (lit_terrain) |sh| lightbake.attach(sh);
+        for (leaf_programs, &leaf_locs, 0..) |program, *locs, i| {
+            lightbake.attach(program.shader);
+            locs.* = locsFor(program.shader);
+
+            if (assets.mobile and i % leaf_variants < 2 and locs.has_normal_map >= 0) {
+                const on: c_int = 1;
+
+                rl.SetShaderValue(program.shader, locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+            }
+        }
+        for (prop_programs, &prop_locs) |program, *locs| {
+            lightbake.attach(program.shader);
+            locs.* = locsFor(program.shader);
+        }
+        for (lit_terrain[0..terrain_sources.len]) |sh| lightbake.attach(sh);
 
         assets.pace();
 
         var solid_material = rl.LoadMaterialDefault();
 
-        var terrain_material: [10]rl.Material = undefined;
-        var terrain_locs: [10]Locs = undefined;
+        var terrain_material: [terrain_program_count]rl.Material = undefined;
+        var terrain_locs: [terrain_program_count]Locs = undefined;
 
         for (&terrain_material, &terrain_locs, lit_terrain) |*m, *l, sh| {
             m.* = rl.LoadMaterialDefault();
@@ -3427,15 +3528,10 @@ pub const Renderer = struct {
             .lit_inst_eq = lit_inst_eq,
             .eq_locs = locsFor(lit_inst_eq),
             .eq_inst_locs = eq_inst_locs,
-            .leaf_eq = leaf_eq.shader,
-            .leaf_cut = leaf_cut.shader,
-            .leaf_eq_locs = locsFor(leaf_eq.shader),
-            .leaf_cut_locs = locsFor(leaf_cut.shader),
-            .leaf_eq_inst_locs = leaf_eq.locs,
-            .leaf_cut_inst_locs = leaf_cut.locs,
-            .prop_lean = prop_lean.shader,
-            .prop_lean_locs = locsFor(prop_lean.shader),
-            .prop_lean_inst_locs = prop_lean.locs,
+            .leaf_programs = leaf_programs,
+            .leaf_locs = leaf_locs,
+            .prop_programs = prop_programs,
+            .prop_locs = prop_locs,
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -3589,19 +3685,20 @@ pub const Renderer = struct {
     }
 
     pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3) void {
-        if (r.dyn_target[0] == 0) {
+        if (r.dyn_targets[0][0] == 0) {
             if (@import("walkcam.zig").setting("DF_DYNRES", "debug.df.dynres")) |v| {
                 if (v >= 256 and v <= 4096) dyn_res = @intFromFloat(v);
             }
 
             atlas_w = dyn_res + car_atlas_width;
-            r.dyn_target = depthAtlas(atlas_w, dyn_res);
+            for (&r.dyn_targets) |*atlas| atlas.* = depthAtlas(atlas_w, dyn_res);
             r.depth_skin = shader(depth_skin_vs, depth_fs);
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneIndices");
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneWeights");
             r.depth_bones = rl.GetShaderLocation(r.depth_skin, "boneMatrices");
         }
 
+        r.dyn_target_index = (r.dyn_target_index + 1) % r.dyn_targets.len;
         const flat = Vec3{ .x = forward.x, .z = forward.z };
         const ahead = if (flat.length() > 0.01) flat.normalize() else Vec3{ .z = 1 };
         const focus = eye.add(ahead.scale(dyn_span * 0.3));
@@ -3629,7 +3726,7 @@ pub const Renderer = struct {
         r.skip = false;
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlSetClipPlanes(1, 200);
-        rlgl.rlEnableFramebuffer(r.dyn_target[0]);
+        rlgl.rlEnableFramebuffer(r.dyn_targets[r.dyn_target_index][0]);
         rlgl.rlViewport(0, 0, atlas_w, dyn_res);
         rlgl.rlClearScreenBuffers();
         rlgl.rlViewport(0, 0, dyn_res, dyn_res);
@@ -3866,21 +3963,20 @@ pub const Renderer = struct {
         const view = [3]f32{ cam.position.x, cam.position.y, cam.position.z };
         const sun = [3]f32{ r.sun_dir.x, r.sun_dir.y, r.sun_dir.z };
         const texel: f32 = r.static_texel;
-        const shadow_unit = shadow_slot;
         const env_unit = env_slot;
         const sky_at = retype(rl.Matrix, rm.MatrixTranslate(cam.position.x, cam.position.y, cam.position.z));
 
         occlude.ready = false;
         r.sea_time = time;
+        r.terrain_wet = @splat(null);
         r.cam_fovy = cam.fovy;
         r.ao_done = false;
-        car_dirty = true;
-        r.car_look_bound = null;
+        car_dirty = @splat(true);
+        r.car_look_bound = @splat(null);
         r.cut_inst_bound = null;
         r.eq_inst_bound = null;
-        r.leaf_eq_bound = null;
-        r.leaf_cut_bound = null;
-        r.prop_lean_bound = null;
+        r.leaf_bound = @splat(null);
+        r.prop_bound = @splat(null);
         car_eye = view;
 
         glproc.depthRange(0, 1);
@@ -3920,7 +4016,7 @@ pub const Renderer = struct {
         rlgl.rlActiveTextureSlot(shadow_slot);
         rlgl.rlEnableTexture(r.static_depth);
         rlgl.rlActiveTextureSlot(dyn_slot);
-        rlgl.rlEnableTexture(r.dyn_target[1]);
+        rlgl.rlEnableTexture(r.dyn_targets[r.dyn_target_index][1]);
         rlgl.rlActiveTextureSlot(probe_slot);
         rlgl.rlEnableTexture(lightbake.probeFor(.{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z }));
         lightbake.bind();
@@ -3977,19 +4073,30 @@ pub const Renderer = struct {
 
         rl.SetShaderValue(r.sky, r.sky_locs.prism, &prism_on, rl.SHADER_UNIFORM_FLOAT);
 
-        r.setLit(r.lit, r.locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.lit_open, r.open_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| r.setLit(sh, l, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
+        const lighting = r.lightingParams();
+
+        r.bindTerrainUniforms();
+        r.setLit(r.lit, r.locs, view, sun, texel, &lighting);
+        r.setLit(r.lit_open, r.open_locs, view, sun, texel, &lighting);
+        r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, &lighting);
+        const dry = r.terrainIndex(false, false);
+        const wet = if (shared.terrain.sea() != null) r.terrainIndex(true, true) else dry;
+        const outside = if (dry == frontier_terrain) r.frontierProgram(true) else dry;
+        const terrain_detail: f32 = if (shared.terrain.current == .forest_race) 1.25 else 1;
+
+        for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
+            if (k != dry and k != wet and k != outside) continue;
+
+            r.setLit(sh, l, view, sun, texel, &lighting);
+            litUniform(l.detail, &terrain_detail, rl.SHADER_UNIFORM_FLOAT);
+        }
+        r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, &lighting);
         const no_sediment: c_int = 0;
         litUniform(r.inst_locs.sediment_contact, &no_sediment, rl.SHADER_UNIFORM_INT);
         r.inst_sediment = false;
-        r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.leaf_eq, r.leaf_eq_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.leaf_cut, r.leaf_cut_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.prop_lean, r.prop_lean_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, &lighting);
+        r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, &lighting);
+        r.inst_lighting = .{ .view = view, .sun = sun, .texel = texel, .params = lighting };
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -4193,12 +4300,51 @@ pub const Renderer = struct {
         if (loc >= 0) rlgl.rlSetUniform(loc, value, kind, 1);
     }
 
-    fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, env_unit: c_int, shadow_unit: c_int) void {
+    const LightingParams = struct {
+        look: [4]f32,
+        tone: [2]f32,
+        pbr: [4]f32,
+        irradiance: [9][3]f32,
+        irradiance_down: [3]f32,
+        shade: [3]f32,
+        grade: [4]f32,
+        yaw: f32,
+    };
+
+    const InstanceLighting = struct {
+        view: [3]f32,
+        sun: [3]f32,
+        texel: f32,
+        params: LightingParams,
+    };
+
+    fn setInstanceLighting(r: *Renderer, sh: rl.Shader, locs: Locs) void {
+        if (r.inst_lighting) |*lighting| r.setLit(sh, locs, lighting.view, lighting.sun, lighting.texel, &lighting.params);
+    }
+
+    fn lightingParams(r: *Renderer) LightingParams {
+        tuneOnce();
+
+        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2], light_look[3] };
+        const pbr = r.pbrLook(look[1]);
+        const irradiance_sh = r.irradiance(pbr, look[1]);
+
+        r.irr_last = irradiance_sh;
+
+        return .{
+            .look = look,
+            .tone = .{ if (fx_off & 32 != 0) 0 else tone_look[0], tone_look[1] },
+            .pbr = pbr,
+            .irradiance = irradiance_sh,
+            .irradiance_down = irrDown(irradiance_sh),
+            .shade = r.shadeFill(),
+            .grade = mapGrade(shared.terrain.current),
+            .yaw = photo.yaw(r.sun_dir),
+        };
+    }
+
+    fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, lighting: *const LightingParams) void {
         rlgl.rlEnableShader(sh.id);
-        litUniform(l.env_map, &env_unit, rl.SHADER_UNIFORM_INT);
-        litUniform(l.ground_lit, &ground_lit_slot, rl.SHADER_UNIFORM_INT);
-        litUniform(l.ground_code, &ground_code_slot, rl.SHADER_UNIFORM_INT);
-        litUniform(l.shadow_map, &shadow_unit, rl.SHADER_UNIFORM_INT);
         if (l.light_vp >= 0) rlgl.rlSetUniformMatrix(l.light_vp, asMat(rlgl.Matrix, r.light_vp));
         litUniform(l.sun_dir, &sun, rl.SHADER_UNIFORM_VEC3);
 
@@ -4226,21 +4372,13 @@ pub const Renderer = struct {
         litUniform(l.texel, &soft_texel, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.env_scale, &r.env_scale, rl.SHADER_UNIFORM_FLOAT);
 
-        const env_yaw = photo.yaw(r.sun_dir);
-
-        litUniform(l.env_yaw, &env_yaw, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(l.env_yaw, &lighting.yaw, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.exposure, &r.exposure, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
         const aerial: [4]f32 = if (r.aerial[3] > 0.5 or depth[2] < 0.5) r.aerial else .{ view[1] - 4, 0.025, 0.35, 1 };
 
         litUniform(l.aerial, &aerial, rl.SHADER_UNIFORM_VEC4);
-
-        const normal_loc = l.normal_map;
-        const normal_unit: c_int = rl.MATERIAL_MAP_NORMAL;
-
-        sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = normal_loc;
-        litUniform(normal_loc, &normal_unit, rl.SHADER_UNIFORM_INT);
 
         const static_on = r.staticMode();
         const shadow_far = if (fx_off & 2048 != 0) [2]f32{ 60, 80 } else [2]f32{ 1e5, 1e6 };
@@ -4251,52 +4389,30 @@ pub const Renderer = struct {
         litUniform(l.fx_bits, &bits, rl.SHADER_UNIFORM_INT);
         const t = r.static_metres;
         const bias = [4]f32{ t * 1.2, t * 2.5, t * 0.6 / r.static_range, 0.05 };
-        const fill = r.shadeFill();
 
         litUniform(l.static_on, &static_on, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.shadow_bias, &bias, rl.SHADER_UNIFORM_VEC4);
-        litUniform(l.shade_fill, &fill, rl.SHADER_UNIFORM_VEC3);
+        litUniform(l.shade_fill, &lighting.shade, rl.SHADER_UNIFORM_VEC3);
+        litUniform(l.light_look, &lighting.look, rl.SHADER_UNIFORM_VEC4);
+        litUniform(l.tone_look, &lighting.tone, rl.SHADER_UNIFORM_VEC2);
+        litUniform(l.pbr_look, &lighting.pbr, rl.SHADER_UNIFORM_VEC4);
 
-        tuneOnce();
+        if (l.irr_sh >= 0) rlgl.rlSetUniform(l.irr_sh, &lighting.irradiance, rl.SHADER_UNIFORM_VEC3, 9);
 
-        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2], light_look[3] };
-        const tone = [2]f32{ if (fx_off & 32 != 0) 0 else tone_look[0], tone_look[1] };
-
-        litUniform(l.light_look, &look, rl.SHADER_UNIFORM_VEC4);
-        litUniform(l.tone_look, &tone, rl.SHADER_UNIFORM_VEC2);
-
-        const pbr = r.pbrLook(look[1]);
-
-        litUniform(l.pbr_look, &pbr, rl.SHADER_UNIFORM_VEC4);
-
-        const irr = r.irradiance(pbr, look[1]);
-
-        if (l.irr_sh >= 0) rlgl.rlSetUniform(l.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
-
-        const down = irrDown(irr);
-
-        litUniform(l.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
-        r.irr_last = irr;
+        litUniform(l.irr_down, &lighting.irradiance_down, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.rough_env, &rough_env, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.env_desat, &env_desat, rl.SHADER_UNIFORM_FLOAT);
-
-        const look_grade = mapGrade(shared.terrain.current);
-
-        litUniform(l.map_grade, &look_grade, rl.SHADER_UNIFORM_VEC4);
+        litUniform(l.map_grade, &lighting.grade, rl.SHADER_UNIFORM_VEC4);
         const gloss: f32 = 0;
         litUniform(l.road_gloss, &gloss, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.pbr_view, &pbr_view, rl.SHADER_UNIFORM_INT);
 
-        const probe_unit = probe_slot;
         const probe_on: f32 = if (lightbake.probe_count > 0 and !assets.mobile and !envOff("DF_LITPROBE")) 1 else 0;
 
-        litUniform(l.probe_map, &probe_unit, rl.SHADER_UNIFORM_INT);
         litUniform(l.probe_on, &probe_on, rl.SHADER_UNIFORM_FLOAT);
 
-        const dyn_unit = dyn_slot;
         const dyn = r.dynBias();
 
-        litUniform(l.dyn_map, &dyn_unit, rl.SHADER_UNIFORM_INT);
         if (l.dyn_vp >= 0) rlgl.rlSetUniformMatrix(l.dyn_vp, asMat(rlgl.Matrix, r.dyn_vp));
         litUniform(l.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4);
 
@@ -4322,27 +4438,27 @@ pub const Renderer = struct {
 
         litUniform(l.courtyard, &courtyard_on, rl.SHADER_UNIFORM_FLOAT);
 
-        const detail_unit = ground_detail_slot;
-        const map_unit = ground_map_slot;
         const xf: [3]f32 = if (r.ground_detail.id != 0 and r.ground_map.id != 0) r.ground_xf else .{ 0, 0, 0 };
-
-        litUniform(l.ground_detail, &detail_unit, rl.SHADER_UNIFORM_INT);
-
-        const lib_unit = matlib_slot;
-
-        litUniform(l.matlib, &lib_unit, rl.SHADER_UNIFORM_INT);
-        litUniform(l.ground_map, &map_unit, rl.SHADER_UNIFORM_INT);
 
         litUniform(l.ground_xf, &xf, rl.SHADER_UNIFORM_VEC3);
 
         const ao_xf: [4]f32 = if (xf[2] > 0.5 and !lightbake.off) .{ xf[0], xf[1], r.ground_ao[0], r.ground_ao[1] } else .{ 0, 0, 0, 1 };
 
-        litUniform(l.ao_map, &map_unit, rl.SHADER_UNIFORM_INT);
         litUniform(l.ao_xf, &ao_xf, rl.SHADER_UNIFORM_VEC4);
 
-        const terrain_unit = terrain_slot;
+        const on: f32 = if (prism_on > 0.5 or courtyard_on > 0.5) 0 else r.mat_on;
+        const auto_id: f32 = -1;
 
-        litUniform(l.terrain_lib, &terrain_unit, rl.SHADER_UNIFORM_INT);
+        litUniform(l.mat_on, &on, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(l.mat_id, &auto_id, rl.SHADER_UNIFORM_FLOAT);
+    }
+
+    fn applyTerrainUniforms(sh: rl.Shader, l: Locs, pick_means: *const [5][4]f32) void {
+        if (l.terrain_pick < 0 and l.terrain_look < 0 and l.terrain_normal < 0 and
+            l.terrain_snow < 0 and l.terrain_pave < 0 and l.terrain_even < 0 and
+            l.terrain_scree < 0 and l.terrain_mean < 0 and l.terrain_pick_mean < 0) return;
+
+        rlgl.rlEnableShader(sh.id);
         litUniform(l.terrain_pick, &terrainlib.pick, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.terrain_look, &terrainlib.look, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.terrain_normal, &terrainlib.normal, rl.SHADER_UNIFORM_VEC4);
@@ -4352,22 +4468,25 @@ pub const Renderer = struct {
         litUniform(l.terrain_scree, &terrainlib.scree, rl.SHADER_UNIFORM_VEC4);
         if (l.terrain_mean >= 0) rlgl.rlSetUniform(l.terrain_mean, &terrainlib.means, rl.SHADER_UNIFORM_VEC4, terrainlib.means.len);
 
+        if (l.terrain_pick_mean >= 0) rlgl.rlSetUniform(l.terrain_pick_mean, pick_means, rl.SHADER_UNIFORM_VEC4, pick_means.len);
+    }
+
+    fn bindTerrainUniforms(r: *Renderer) void {
+        if (r.terrain_uniforms_bound) return;
+
         const slices = [5]f32{ terrainlib.pick[0], terrainlib.pick[1], terrainlib.pick[2], terrainlib.pick[3], terrainlib.scree[0] };
         var pick_means: [5][4]f32 = undefined;
 
         for (&pick_means, slices) |*m, slice| m.* = terrainlib.means[@min(terrainlib.means.len - 1, @as(usize, @intFromFloat(@max(slice * 0.5 + 0.25, 0))))];
 
-        if (l.terrain_pick_mean >= 0) rlgl.rlSetUniform(l.terrain_pick_mean, &pick_means, rl.SHADER_UNIFORM_VEC4, pick_means.len);
+        for ([_]rl.Shader{ r.lit, r.lit_open, r.lit_solid, r.lit_inst, r.lit_inst_cut, r.lit_inst_eq }, [_]Locs{ r.locs, r.open_locs, r.solid_locs, r.inst_locs, r.cut_locs, r.eq_locs }) |sh, l| {
+            applyTerrainUniforms(sh, l, &pick_means);
+        }
+        for (r.lit_terrain, r.terrain_locs) |sh, l| applyTerrainUniforms(sh, l, &pick_means);
+        for (r.leaf_programs, r.leaf_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
+        for (r.prop_programs, r.prop_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
 
-        const layer_unit = layer_slot;
-
-        litUniform(l.layer, &layer_unit, rl.SHADER_UNIFORM_INT);
-
-        const on: f32 = if (prism_on > 0.5 or courtyard_on > 0.5) 0 else r.mat_on;
-        const auto_id: f32 = -1;
-
-        litUniform(l.mat_on, &on, rl.SHADER_UNIFORM_FLOAT);
-        litUniform(l.mat_id, &auto_id, rl.SHADER_UNIFORM_FLOAT);
+        r.terrain_uniforms_bound = true;
     }
 
     pub fn loadGround(r: *Renderer, dir: []const u8) void {
@@ -4392,19 +4511,18 @@ pub const Renderer = struct {
     pub fn setGroundMap(r: *Renderer, map: ?rl.Texture2D, extent: f32) void {
         const t = map orelse {
             r.ground_xf = .{ 0, 0, 0 };
-            r.mapPrograms(false);
 
             return;
         };
 
         terrainlib.load(shared.terrain.current);
-        r.mapPrograms(true);
+        r.terrain_uniforms_bound = false;
         r.ground_map = t;
         r.ground_ao = .{ 0, 1 };
         r.ground_xf = .{ extent, 1 / (2 * extent), 1 };
     }
 
-    fn mapPrograms(r: *Renderer, on: bool) void {
+    pub fn useMapPrograms(r: *Renderer, on: bool) void {
         r.useSolid(r.solid_generic);
         for (r.terrain_generic, 0..) |sh, k| r.useTerrain(k, sh);
 
@@ -4418,9 +4536,20 @@ pub const Renderer = struct {
         r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, defines));
 
         inline for (terrain_sources[0..5], 0..) |src, k| {
-            const wanted = if (terrainlib.even[3] > 0.5) k == 2 else k == lean or (wet and k == lean + 1);
+            const wanted = if (terrainlib.even[3] > 0.5) k == frontier_terrain else k == lean or (wet and k == lean + 1);
 
             if (wanted) r.useTerrain(k, mapShader(lit_rigid_vs, src, defines));
+        }
+
+        if (shared.terrain.current == .desert_race and terrainlib.even[3] > 0.5) {
+            r.useTerrain(frontier_outside_terrain, mapShader(lit_rigid_vs, frontier_outside_source, defines));
+        }
+
+        if (terrainlib.even[3] <= 0.5 and terrainlib.even[1] <= 0) {
+            const no_pebbles = "#define BAKED_NO_PEBBLES\n";
+
+            r.useTerrain(dry_baked_terrain, mapShader(lit_rigid_vs, dry_baked_source, no_pebbles));
+            if (wet) r.useTerrain(baked_terrain, mapShader(lit_rigid_vs, lit_fs_terrain_baked, no_pebbles));
         }
     }
 
@@ -4432,8 +4561,7 @@ pub const Renderer = struct {
         r.lit_solid = sh;
         r.solid_locs = locsFor(sh);
         r.solid_material.shader = sh;
-        solid_matlib_loc = -2;
-        solid_sea_loc = -2;
+        r.terrain_uniforms_bound = false;
     }
 
     fn useTerrain(r: *Renderer, k: usize, sh: rl.Shader) void {
@@ -4444,8 +4572,9 @@ pub const Renderer = struct {
         r.lit_terrain[k] = sh;
         r.terrain_locs[k] = locsFor(sh);
         r.terrain_material[k].shader = sh;
-        terrain_matlib_loc[k] = -2;
-        terrain_sea_loc[k] = -2;
+        r.terrain_uniforms_bound = false;
+        r.terrain_surface[k] = null;
+        r.terrain_wet[k] = null;
     }
 
     pub fn setGroundAo(r: *Renderer, ground: rl.Texture2D) void {
@@ -4489,20 +4618,9 @@ pub const Renderer = struct {
 
         if (!d.layers) return;
 
-        if (solid_matlib_loc == -2) solid_matlib_loc = rl.GetShaderLocation(r.lit_solid, "matLib");
-        for (&terrain_matlib_loc, r.lit_terrain) |*loc, sh| {
-            if (loc.* == -2) loc.* = rl.GetShaderLocation(sh, "matLib");
-        }
-
         const v: f32 = if (on) 5 else 0;
-        const unit = matlib_slot;
 
-        rl.SetShaderValue(r.lit_solid, solid_matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, terrain_matlib_loc, r.terrain_locs) |sh, loc, l| {
-            rl.SetShaderValue(sh, loc, &unit, rl.SHADER_UNIFORM_INT);
-            rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        }
     }
 
     pub fn setLayered(r: *Renderer, mode: f32) void {
@@ -4510,20 +4628,18 @@ pub const Renderer = struct {
 
         if (layered_loc == -2) {
             layered_loc = rl.GetShaderLocation(r.lit_inst, "layered");
-            matlib_loc = rl.GetShaderLocation(r.lit_inst, "matLib");
             uv_scale_loc = rl.GetShaderLocation(r.lit_inst, "uvScale");
             contrast_loc = rl.GetShaderLocation(r.lit_inst, "layerContrast");
         }
 
-        const unit = matlib_slot;
         const def = shared.maps.current();
         const scale: f32 = if (def) |d| d.uv_scale else 1;
         const contrast: f32 = if (def) |d| d.street_contrast else 1.6;
 
-        rl.SetShaderValue(r.lit_inst, uv_scale_loc, &scale, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_inst, contrast_loc, &contrast, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_inst, layered_loc, &mode, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_inst, matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
+        rlgl.rlEnableShader(r.lit_inst.id);
+        litUniform(uv_scale_loc, &scale, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(contrast_loc, &contrast, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(layered_loc, &mode, rl.SHADER_UNIFORM_FLOAT);
         r.inst_vals[3] = mode;
         r.inst_vals[4] = scale;
         r.inst_vals[5] = contrast;
@@ -4545,34 +4661,20 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+    }
+
+    fn seaUniform(r: *const Renderer, on: bool) ?[4]f32 {
+        const s = shared.terrain.sea() orelse return null;
+        const lit: f32 = if (s.pond) 3 else 1 + s.calm;
+        const tone = if (s.harbour) -1.0 else s.tone + if (s.lake) @as(f32, 2) else 0;
+
+        return .{ if (on) lit else 0, r.sea_time, s.top, tone };
     }
 
     pub fn setSea(r: *Renderer, on: bool) void {
         if (r.phase == .shadow) return;
 
-        const s = shared.terrain.sea() orelse return;
-        const lit: f32 = if (s.pond) 3 else 1 + s.calm;
-        const tone = if (s.harbour) -1.0 else s.tone + if (s.lake) @as(f32, 2) else 0;
-        const v = [4]f32{ if (on) lit else 0, r.sea_time, s.top, tone };
-
-        if (solid_sea_loc == -2) solid_sea_loc = rl.GetShaderLocation(r.lit_solid, "sea");
-        for (&terrain_sea_loc, r.lit_terrain) |*loc, sh| {
-            if (loc.* == -2) loc.* = rl.GetShaderLocation(sh, "sea");
-        }
-
-        rl.SetShaderValue(r.lit_solid, solid_sea_loc, &v, rl.SHADER_UNIFORM_VEC4);
-        for (r.lit_terrain, terrain_sea_loc) |sh, loc| rl.SetShaderValue(sh, loc, &v, rl.SHADER_UNIFORM_VEC4);
-    }
-
-    pub fn setChunkGround(r: *Renderer, on: bool, wet: bool) void {
-        if (r.phase == .shadow) return;
-
-        const detail: f32 = if (!on) 0 else if (shared.terrain.current == .forest_race) 1.25 else 1;
-
-        rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
-        r.setSea(wet);
+        if (r.seaUniform(on)) |v| rl.SetShaderValue(r.lit_solid, r.solid_locs.sea, &v, rl.SHADER_UNIFORM_VEC4);
     }
 
     pub fn setPropDetail(r: *Renderer, on: bool) void {
@@ -4592,7 +4694,6 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
     }
 
     pub fn setSurface(r: *Renderer, s: Surface) void {
@@ -4609,10 +4710,6 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, r.inst_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
-        for (r.lit_terrain, r.terrain_locs) |sh, l| {
-            rl.SetShaderValue(sh, l.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
-            rl.SetShaderValue(sh, l.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
-        }
         r.inst_vals[8] = s.roughness;
         r.inst_vals[9] = s.metallic;
     }
@@ -4628,8 +4725,9 @@ pub const Renderer = struct {
 
         const boosted = amount * sway_boost;
 
-        rl.SetShaderValue(r.lit_inst, sway_loc, &boosted, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_inst, sway_time_loc, &t, rl.SHADER_UNIFORM_FLOAT);
+        rlgl.rlEnableShader(r.lit_inst.id);
+        litUniform(sway_loc, &boosted, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(sway_time_loc, &t, rl.SHADER_UNIFORM_FLOAT);
         r.inst_vals[0] = boosted;
         r.inst_vals[1] = t;
     }
@@ -4640,30 +4738,28 @@ pub const Renderer = struct {
 
     fn leafShader(r: *Renderer, material: rl.Material, equal: bool) ?rl.Shader {
         const v = r.inst_vals;
+        const mode = r.staticMode();
+        const soft = assets.mobile and mode == 3;
 
-        if (v[0] <= 0 or (v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+        if (v[0] <= 0 or (v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or (mode > 1.5 and !soft)) return null;
 
-        const sh = if (equal) r.leaf_eq else r.leaf_cut;
+        const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
+        const pass: usize = @intFromBool(equal);
+        const flat = assets.mobile and !has_normal;
+        const kind = pass + @as(usize, if (flat) 2 else 0) + (if (soft) leaf_variants else 0);
+        const program = r.leaf_programs[kind];
+        const sh = program.shader;
 
-        if (assets.mobile) {
-            const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
-            const bound = &r.leaf_normal[@intFromBool(equal)];
+        if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
 
-            if (has_normal != bound.*) {
-                const on: c_int = @intFromBool(has_normal);
-
-                rl.SetShaderValue(sh, (if (equal) r.leaf_eq_locs else r.leaf_cut_locs).has_normal_map, &on, rl.SHADER_UNIFORM_INT);
-                bound.* = has_normal;
-            }
-        }
-        const cache = if (equal) &r.leaf_eq_bound else &r.leaf_cut_bound;
+        const cache = &r.leaf_bound[kind];
 
         if (cache.*) |bound| {
             if (std.mem.eql(f32, &bound, &v)) return sh;
-        }
+        } else r.setInstanceLighting(sh, r.leaf_locs[kind]);
 
         rlgl.rlEnableShader(sh.id);
-        for (if (equal) r.leaf_eq_inst_locs else r.leaf_cut_inst_locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
         cache.* = v;
 
         return sh;
@@ -4671,29 +4767,38 @@ pub const Renderer = struct {
 
     fn propShader(r: *Renderer, material: rl.Material) ?rl.Shader {
         const v = r.inst_vals;
+        const mode = r.staticMode();
+        const soft = assets.mobile and mode == 3;
 
-        if ((v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+        if (v[7] != 0 or v[8] != 0.9 or v[9] != 0 or (mode > 1.5 and !soft)) return null;
 
-        const sh = r.prop_lean;
+        const architecture = v[3] > 0.5 and v[3] <= 2.5;
+
+        if (architecture and (!assets.mobile or v[0] != 0)) return null;
+
+        const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
+        const kind = @as(usize, if (architecture) (if (has_normal) 1 else 2) else 0) + (if (soft) prop_variants else 0);
+        const program = r.prop_programs[kind];
+        const sh = program.shader;
+
+        if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
 
         if (assets.mobile) {
-            const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
-
-            if (has_normal != r.prop_lean_normal) {
+            if (has_normal != r.prop_normal[kind]) {
                 const on: c_int = @intFromBool(has_normal);
 
-                rl.SetShaderValue(sh, r.prop_lean_locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
-                r.prop_lean_normal = has_normal;
+                rl.SetShaderValue(sh, r.prop_locs[kind].has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+                r.prop_normal[kind] = has_normal;
             }
         }
 
-        if (r.prop_lean_bound) |bound| {
+        if (r.prop_bound[kind]) |bound| {
             if (std.mem.eql(f32, &bound, &v)) return sh;
-        }
+        } else r.setInstanceLighting(sh, r.prop_locs[kind]);
 
         rlgl.rlEnableShader(sh.id);
-        for (r.prop_lean_inst_locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
-        r.prop_lean_bound = v;
+        for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        r.prop_bound[kind] = v;
 
         return sh;
     }
@@ -4784,20 +4889,26 @@ pub const Renderer = struct {
         if (two_sided) rlgl.rlEnableBackfaceCulling();
     }
 
-    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize) void {
+    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, amount: f32) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
+        const sh = r.prepass_inst;
+        const sway = r.prepass_sway;
+
         rlgl.rlDisableBackfaceCulling();
-        rlgl.rlEnableShader(r.prepass_inst.id);
-        rlgl.rlSetUniform(r.prepass_sway[0], &r.inst_vals[0], rl.SHADER_UNIFORM_FLOAT, 1);
-        rlgl.rlSetUniform(r.prepass_sway[1], &r.inst_vals[1], rl.SHADER_UNIFORM_FLOAT, 1);
+        rlgl.rlEnableShader(sh.id);
+        const boosted = amount * sway_boost;
+        const time: f32 = clock orelse @floatCast(rl.GetTime());
+
+        litUniform(sway[0], &boosted, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(sway[1], &time, rl.SHADER_UNIFORM_FLOAT);
 
         var i: usize = 0;
 
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = r.prepass_inst;
+            material.shader = sh;
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
         }
 
@@ -4843,7 +4954,12 @@ pub const Renderer = struct {
         r.ground_color = color;
         r.ground_code = code;
         r.ground_owned = owned;
-        rl.SetShaderValue(r.lit_terrain[7], r.terrain_locs[7].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
+        for ([_]usize{ baked_terrain, dry_baked_terrain }) |k| {
+            rl.SetShaderValue(r.lit_terrain[k], r.terrain_locs[k].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
+            r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
+            r.terrain_material[k].maps[@intCast(ground_code_slot)].texture = code;
+        }
+
         r.ground_bake = .baked;
     }
 
@@ -4862,21 +4978,41 @@ pub const Renderer = struct {
         r.ground_bake = .off;
     }
 
-    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32) void {
+    fn terrainIndex(r: *const Renderer, below: bool, wet: bool) usize {
+        if (terrainlib.even[3] > 0.5) return frontier_terrain;
+
+        const lean = terrainLean();
+        const plain: usize = @as(usize, @intFromBool(below)) + @as(usize, if (lean) 3 else 0);
+
+        return switch (r.ground_bake) {
+            .off => plain,
+            .baking => plain + @as(usize, if (lean) 2 else 8),
+            .baked => if (below and wet) baked_terrain else dry_baked_terrain,
+        };
+    }
+
+    fn frontierProgram(r: *const Renderer, outside_study: bool) usize {
+        const slot = frontier_outside_terrain;
+
+        return if (outside_study and r.lit_terrain[slot].id != r.terrain_generic[slot].id) slot else frontier_terrain;
+    }
+
+    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32, wet: bool, outside_study: bool) void {
         if (r.skip or r.phase == .shadow) return r.draw(m, transform, cast);
 
         const below = if (shared.terrain.sea()) |s| floor < s.top else false;
-        const lean = terrainLean();
-        const plain: usize = if (terrainlib.even[3] > 0.5) 2 else @as(usize, if (below) 1 else 0) + @as(usize, if (lean) 3 else 0);
-        const k: usize = if (plain == 2) plain else switch (r.ground_bake) {
-            .off => plain,
-            .baking => plain + @as(usize, if (lean) 2 else 8),
-            .baked => 7,
-        };
+        const program = r.terrainIndex(below, wet);
+        const k = if (program == frontier_terrain) r.frontierProgram(outside_study) else program;
+        const sh = r.lit_terrain[k];
+        const locs = &r.terrain_locs[k];
+        var surface = r.terrain_surface[k] orelse Surface{ .roughness = -1, .metallic = -1 };
 
-        if (k == 7) {
-            r.terrain_material[7].maps[@intCast(ground_lit_slot)].texture = r.ground_color;
-            r.terrain_material[7].maps[@intCast(ground_code_slot)].texture = r.ground_code;
+        materialSurface(sh, locs, &surface, r.surface orelse Surface{});
+        r.terrain_surface[k] = surface;
+
+        if (locs.sea >= 0 and r.terrain_wet[k] != wet) {
+            if (r.seaUniform(wet)) |v| rl.SetShaderValue(sh, locs.sea, &v, rl.SHADER_UNIFORM_VEC4);
+            r.terrain_wet[k] = wet;
         }
 
         tally(m, 1);
@@ -5113,16 +5249,16 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit, loc, &solid, rl.SHADER_UNIFORM_FLOAT);
     }
 
-    fn carShader(r: *Renderer) CarShader {
-        const cs = car_shader orelse made: {
-            const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else fastShader(lit_rigid_vs, lit_fs_car);
+    fn carShader(r: *Renderer, kind: usize) CarShader {
+        const cs = car_shaders[kind] orelse made: {
+            const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else if (kind == 1) fastShader(lit_rigid_vs, lit_fs_car_opaque) else fastShader(lit_rigid_vs, lit_fs_car);
 
             lightbake.attach(sh);
 
             const mask_unit: c_int = rl.MATERIAL_MAP_METALNESS;
             rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "texture1"), &mask_unit, rl.SHADER_UNIFORM_INT);
 
-            car_shader = .{
+            car_shaders[kind] = .{
                 .shader = sh,
                 .locs = locsFor(sh),
                 .sky = rl.GetShaderLocation(sh, "reflSky"),
@@ -5143,19 +5279,19 @@ pub const Renderer = struct {
 
             if (std.c.getenv("DF_CARFIT")) |spec| setCarFit(std.mem.sliceTo(spec, 0));
 
-
             if (std.c.getenv("DF_CARTUNE")) |spec| {
                 var it = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
 
                 for (&car_tune) |*t| t.* = std.fmt.parseFloat(f32, it.next() orelse break) catch t.*;
             }
 
-            break :made car_shader.?;
+            break :made car_shaders[kind].?;
         };
 
-        if (!car_dirty) return cs;
+        if (kind != 0 and cs.shader.id == rlgl.rlGetShaderIdDefault()) return r.carShader(0);
+        if (!car_dirty[kind]) return cs;
 
-        car_dirty = false;
+        car_dirty[kind] = false;
 
         const sun = [3]f32{ r.sun_dir.x, r.sun_dir.y, r.sun_dir.z };
         const hazy = r.haze > 0;
@@ -5172,7 +5308,9 @@ pub const Renderer = struct {
         const hor = gradeColor(r, horizon);
         const gnd = gradeColor(r, ground);
 
-        r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, env_slot, shadow_slot);
+        const lighting = r.lightingParams();
+
+        r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, &lighting);
 
         const normal_unit: c_int = rl.MATERIAL_MAP_NORMAL;
 
@@ -5293,6 +5431,16 @@ pub const Renderer = struct {
         rlgl.rlDisableShader();
     }
 
+    fn carMaterialsOpaque(model: rl.Model) bool {
+        for (model.materials[0..@intCast(model.materialCount)]) |material| {
+            const alpha = material.maps[rl.MATERIAL_MAP_ALBEDO].color.a;
+
+            if (alpha >= 251 and alpha <= 254) return false;
+        }
+
+        return true;
+    }
+
     fn drawCarLayer(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, maps: CarMaps, glass: bool) void {
         if (r.skip) return;
 
@@ -5301,12 +5449,14 @@ pub const Renderer = struct {
             return;
         }
 
-        const cs = r.carShader();
+        const kind: usize = if (assets.mobile and !car_lab and (glass or carMaterialsOpaque(model))) 1 else 0;
+        const cs = r.carShader(kind);
+        const bound = &r.car_look_bound[if (kind != 0 and cs.shader.id == car_shaders[kind].?.shader.id) kind else 0];
         const look = [4]f32{ car_look[0], car_look[1], car_look[2], if (studio.atlasActive()) car_photo[1] * car_look[3] else car_photo[1] };
 
-        if (r.car_look_bound == null or !std.mem.eql(f32, &r.car_look_bound.?, &look)) {
+        if (bound.* == null or !std.mem.eql(f32, &bound.*.?, &look)) {
             rl.SetShaderValue(cs.shader, cs.shine, &look, rl.SHADER_UNIFORM_VEC4);
-            r.car_look_bound = look;
+            bound.* = look;
 
             const probe_unit = probe_slot;
             const probe_on: f32 = if (lightbake.probe_count > 0) 1 else 0;

@@ -567,7 +567,11 @@ pub fn push(boxes: []const Box, m: *const [16]f32) void {
 }
 
 pub fn flush() void {
-    if (queued_n == 0) return;
+    if (queued_n == 0) {
+        ready = false;
+
+        return;
+    }
 
     const bands = jobs.threads() * 3;
 
@@ -711,6 +715,20 @@ pub fn hidden(min: Vec3, max: Vec3, m: ?*const [16]f32) bool {
     var closest: f32 = 0;
     const w2: f32 = @as(f32, width) / 2;
     const h2: f32 = @as(f32, @floatFromInt(height)) / 2;
+
+    const middle = min.add(max).scale(0.5);
+    const centre = project(if (m) |t| point(t, middle) else middle);
+
+    if (centre.w < near * 2) return false;
+
+    const x_mid = (centre.x / centre.w + 1) * w2;
+    const y_mid = (centre.y / centre.w + 1) * h2;
+
+    if (x_mid >= 0 and x_mid < w2 * 2 and y_mid >= 0 and y_mid < h2 * 2) {
+        const index = @as(usize, @intFromFloat(y_mid)) * width + @as(usize, @intFromFloat(x_mid));
+
+        if (depth[index] <= 1 / centre.w) return false;
+    }
 
     for (0..8) |k| {
         const local = Vec3{

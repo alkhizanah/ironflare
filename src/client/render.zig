@@ -1305,25 +1305,34 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         }
     }.less);
 
+    var deco = false;
+
+    defer if (deco) r.setDeco(false);
+
     for (order[0..n]) |ci| {
         const c = &models_mod.chunks[ci];
         const dist = distances[ci];
         const near = dist < chunk_near + c.r;
+        const hi = near and c.hi.triangleCount > 0;
 
-        const ground = if (near and c.hi.triangleCount > 0) c.hi else c.lo;
+        const ground = if (hi) c.hi else c.lo;
+        const bounds = if (hi) c.hi_bounds else c.lo_bounds;
 
-        if (ground.triangleCount > 0 and on(4096)) {
-            r.setChunkGround(true, c.wet or !dry_skip);
-            r.drawTerrain(ground, mesh.identity, near, c.floor);
-            r.setChunkGround(false, false);
+        if (ground.triangleCount > 0 and on(4096) and gfx.boxVisible(bounds)) {
+            r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study);
         }
 
         if (c.things_n > 0 and dist < chunk_things + c.r) {
-            r.setDeco(true);
+            for (c.things[0..c.things_n], c.things_bounds[0..c.things_n]) |m, piece| {
+                if (!gfx.boxVisible(piece)) continue;
 
-            for (c.things[0..c.things_n]) |m| r.draw(m, mesh.identity, dist < 220 + c.r);
+                if (!deco) {
+                    r.setDeco(true);
+                    deco = true;
+                }
 
-            r.setDeco(false);
+                r.draw(m, mesh.identity, dist < 220 + c.r);
+            }
         }
     }
 }
@@ -1332,10 +1341,12 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     const e = models_mod.ground_extent;
     const started = rl.GetTime();
     const generate = std.c.getenv("DF_GROUNDGEN");
+    const frontier = @import("terrainlib.zig").even[3] > 0.5;
 
     r.dropGround();
 
     if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
+    if (frontier) return;
 
     if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
         if (groundbake.load()) |b| {
@@ -1345,7 +1356,6 @@ pub fn bakeGround(r: *gfx.Renderer) void {
             return;
         }
     }
-
     r.ground_lit = rl.LoadRenderTexture(ground_lit_size, ground_lit_size);
 
     if (r.ground_lit.id == 0) return;
@@ -1361,13 +1371,13 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     rlgl.rlDisableColorBlend();
 
     for (models_mod.chunks) |c| {
-        const ground = if (c.hi.triangleCount > 0) c.hi else c.lo;
+        const hi = c.hi.triangleCount > 0;
+        const ground = if (hi) c.hi else c.lo;
+        const bounds = if (hi) c.hi_bounds else c.lo_bounds;
 
         if (ground.triangleCount == 0) continue;
 
-        r.setChunkGround(true, c.wet or !dry_skip);
-        r.drawTerrain(ground, mesh.identity, true, c.floor);
-        r.setChunkGround(false, false);
+        r.drawTerrain(ground, mesh.identity, true, bounds.min.y, c.wet or !dry_skip, false);
     }
 
     rlgl.rlEnableColorBlend();
