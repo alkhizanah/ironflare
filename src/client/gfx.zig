@@ -598,6 +598,7 @@ const lit_fs_head =
     \\uniform highp float skinned;
     \\uniform highp float sway;
     \\uniform vec3 irrSH[9];
+    \\uniform vec3 irrDown;
     \\uniform float roughEnv;
     \\uniform float envDesat;
     \\uniform vec4 mapGrade;
@@ -673,7 +674,7 @@ const lit_fs_head =
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
     \\    vec3 up = toLinear(textureLod(envMap, euv, pbrLook.y * pl).rgb) * pbrLook.w;
     \\    up = mix(up, vec3(dot(up, vec3(0.2126, 0.7152, 0.0722))), envDesat);
-    \\    vec3 env = mix(irradiance(vec3(0.0, -1.0, 0.0)), up, smoothstep(-0.06 - rough * 0.14, 0.04 + rough * 0.3, d.y));
+    \\    vec3 env = mix(irrDown, up, smoothstep(-0.06 - rough * 0.14, 0.04 + rough * 0.3, d.y));
     \\#ifdef MOBILE_ENV
     \\    return env;
     \\#else
@@ -1367,7 +1368,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    if (sway > 0.0) key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * 1.2;
     \\    vec3 alb = toLinear(base);
     \\    vec3 bounceOcc = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (0.6417 - 4.7951 * alb)) * ao + (2.7552 * alb + 0.6903)) * ao);
-    \\    vec3 amb = (sway > 0.0 ? mix(irradiance(n), irradiance(-n), 0.35) * 0.65 : irradiance(n)) * bounceOcc;
+    \\    vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
+    \\    vec3 shEven = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
+    \\    vec3 amb = max(shEven + shOdd, vec3(0.0));
+    \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
+    \\    amb *= bounceOcc;
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
     \\    float coat = skinned * (1.0 - tint.a);
     \\    float rough = mix(clamp(min(orm.g, 1.0 - coat), 0.08, 1.0), 0.22, roadSheen);
@@ -2156,6 +2161,7 @@ const Locs = struct {
     pbr_look: c_int,
     pbr_view: c_int,
     irr_sh: c_int,
+    irr_down: c_int,
     rough_env: c_int,
     env_desat: c_int,
     map_grade: c_int,
@@ -2231,6 +2237,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .pbr_look = rl.GetShaderLocation(sh, "pbrLook"),
         .pbr_view = rl.GetShaderLocation(sh, "pbrView"),
         .irr_sh = rl.GetShaderLocation(sh, "irrSH"),
+        .irr_down = rl.GetShaderLocation(sh, "irrDown"),
         .rough_env = rl.GetShaderLocation(sh, "roughEnv"),
         .env_desat = rl.GetShaderLocation(sh, "envDesat"),
         .map_grade = rl.GetShaderLocation(sh, "mapGrade"),
@@ -3811,6 +3818,14 @@ pub const Renderer = struct {
         return out;
     }
 
+    fn irrDown(irr: [9][3]f32) [3]f32 {
+        var out: [3]f32 = undefined;
+
+        for (&out, 0..) |*o, i| o.* = @max(irr[0][i] - irr[2][i] + 2 * irr[7][i], 0);
+
+        return out;
+    }
+
     pub fn irradiance(r: *const Renderer, pbr: [4]f32, sun_scale: f32) [9][3]f32 {
         const fallback = skyFallback(r);
         const src: *const [9][3]f32 = if (skysh.find(skyName())) |m| &m.sh else &fallback;
@@ -3964,6 +3979,10 @@ pub const Renderer = struct {
         const irr = r.irradiance(pbr, look[1]);
 
         if (l.irr_sh >= 0) rlgl.rlSetUniform(l.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
+
+        const down = irrDown(irr);
+
+        litUniform(l.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
         r.irr_last = irr;
         litUniform(l.rough_env, &rough_env, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.env_desat, &env_desat, rl.SHADER_UNIFORM_FLOAT);
@@ -4979,8 +4998,11 @@ pub const Renderer = struct {
             for (row) |*v| v.* *= k;
         }
 
-        for ([2]rl.Shader{ r.lit, r.lit_open }, [2]c_int{ r.locs.irr_sh, r.open_locs.irr_sh }) |sh, loc| {
-            if (loc >= 0) rl.SetShaderValueV(sh, loc, &irr, rl.SHADER_UNIFORM_VEC3, 9);
+        const down = irrDown(irr);
+
+        for ([2]rl.Shader{ r.lit, r.lit_open }, [2]Locs{ r.locs, r.open_locs }) |sh, l| {
+            if (l.irr_sh >= 0) rl.SetShaderValueV(sh, l.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
+            if (l.irr_down >= 0) rl.SetShaderValue(sh, l.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
         }
     }
 
