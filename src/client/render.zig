@@ -62,7 +62,7 @@ fn thirdView(v: View) View {
     return out;
 }
 
-pub fn camera(g: Game, v: View) rl.Camera3D {
+pub fn camera(g: *const Game, v: View) rl.Camera3D {
     const riding = driving.driving() or air.flying() or dronemode.active;
     const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
     const away = v.shoulder_distance;
@@ -163,7 +163,7 @@ fn mixPose(a: SwordPose, b: SwordPose, t: f32) SwordPose {
     };
 }
 
-fn swordPose(g: Game, v: View) Pose {
+fn swordPose(g: *const Game, v: View) Pose {
     const m = g.melee_state;
     var p = sword_idle;
     var reach: f32 = 0.42;
@@ -208,7 +208,7 @@ fn swordPose(g: Game, v: View) Pose {
     };
 }
 
-fn gunPose(g: Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
+fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
     if (g.dead > 0) return null;
 
     const spec = g.arsenal.spec();
@@ -451,7 +451,7 @@ pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySoc
 
 pub const CarryReload = struct { hand: Vec3, weight: f32 };
 
-pub fn carryReload(g: Game, art: gunart.Art) ?CarryReload {
+pub fn carryReload(g: *const Game, art: gunart.Art) ?CarryReload {
     const a = g.arsenal;
     const t = g.feel.reloadPhase(a.reloading) orelse return null;
     const spec = a.spec();
@@ -561,7 +561,7 @@ pub fn gripDepth(arts: *const [weapons.count]gunart.Art, weapon: u8) f32 {
     return -gripOf(arts[weapon], spec).z;
 }
 
-fn reloadPose(g: Game, art: gunart.Art) ?reload.Pose {
+fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
     const a = g.arsenal;
     const spec = a.spec();
 
@@ -594,7 +594,7 @@ fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
 }
 
-fn shoulderRest(g: Game, v: View, top: ?f32, stock: Vec3) Pose {
+fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3) Pose {
     const a = g.arsenal;
     // The recoil pad sits at the firing shoulder. The bore rises from that
     // contact toward the cheek line, with a slight inward angle across the view.
@@ -610,7 +610,7 @@ fn shoulderRest(g: Game, v: View, top: ?f32, stock: Vec3) Pose {
     return mixGunPose(pose, restPose(g, v, top, 1), g.ads);
 }
 
-fn restPose(g: Game, v: View, top: ?f32, ads_amount: f32) Pose {
+fn restPose(g: *const Game, v: View, top: ?f32, ads_amount: f32) Pose {
     const a = g.arsenal;
     const spec = a.spec();
     const ads = if (spec.class == .special or ads_irons != null) 0 else ads_amount;
@@ -1159,7 +1159,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     return true;
 }
 
-fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View, pose: Pose) void {
+fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, pose: Pose) void {
     const held = g.arsenal.current();
     const spec = held.spec();
     const art = arts[held.weapon];
@@ -1637,7 +1637,7 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
-pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, view: View, rider_aim: Vec3, dt: f32) void {
+pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: *const Game, view: View, rider_aim: Vec3, dt: f32) void {
     mark(0);
 
     const third = view.thirdPerson();
@@ -1754,19 +1754,19 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         vehicleart.draw_slot = car_i;
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
-        vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(&g, car_i));
+        vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i));
     }
 
     if (r.phase == .main) vehicleart.flushShadows(r);
 
     if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
 
-    if (g.racing) nitrofx.solid(r, cars, &g, v.eye);
+    if (g.racing) nitrofx.solid(r, cars, g, v.eye);
 
     air.draw(r, models, g.accumulator / movement.dt);
     r.setSheen(0);
 
-    if (driving.current(&g)) |raw| {
+    if (driving.current(g)) |raw| {
         const alpha = g.accumulator / movement.dt;
         const car = raw.eased(alpha);
         const basis = vehicleart.bodyBasis(car);
@@ -1811,7 +1811,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         defer brawlart.racing = false;
 
         if (show_rider and std.c.getenv("DF_NORIDER") == null) {
-            soldier.drawRider(r, rig, kit, models, arts, settings.character, settings.outfit(), seat_at, body, drop, driving.riderPose(&g, driving.seat.?, driving.place), held_gun, if (aiming) rider_aim else null, kick, brace, dt);
+            soldier.drawRider(r, rig, kit, models, arts, settings.character, settings.outfit(), seat_at, body, drop, driving.riderPose(g, driving.seat.?, driving.place), held_gun, if (aiming) rider_aim else null, kick, brace, dt);
 
             if (g.racing and car.twoWheeled()) brawlart.draw(r, driving.seat.?, rig.grips, body);
         }
@@ -1819,7 +1819,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     const riders_from = gfx.draw_tris;
 
-    if (g.racing and !brawl.disabled) raceRiders(r, rig, kit, models, arts, cars, &g, v.eye, dt);
+    if (g.racing and !brawl.disabled) raceRiders(r, rig, kit, models, arts, cars, g, v.eye, dt);
 
     if (r.phase == .main) rider_tris += gfx.draw_tris -| riders_from;
 
@@ -1839,7 +1839,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const basis = vehicleart.bodyBasis(car);
 
         rig.aim_w = 0;
-        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(&g, k, b.place), b.weapon, null, 0, 0, 0);
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(g, k, b.place), b.weapon, null, 0, 0, 0);
     }
 
     rig.aim_w = aim_w;
@@ -1850,7 +1850,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     mark(4);
     if (r.phase == .main) fx_mod.resetJetpacks();
     const show_self = thirdcam.visible(view.shoulder_distance);
-    if (on(32)) drawSoldiers(r, rig, kit, models, arts, &g, v.eye, selfOf(&g), show_self, view.shoulderWeaponAim());
+    if (on(32)) drawSoldiers(r, rig, kit, models, arts, g, v.eye, selfOf(g), show_self, view.shoulderWeaponAim());
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
 
@@ -1891,7 +1891,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (g.racing) startlights.gantry(r, &g.race, v.eye);
 
-    if (g.racing) nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+    if (g.racing) nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
     mark(6);
 
     if (r.phase == .main) feel.muzzle_seen = null;
@@ -1989,10 +1989,10 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     }
 }
 
-fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View) void {
+fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View) void {
     if (driving.camera != .hood or driving.place != 0 or driving.lean <= 0.05) return;
 
-    const car = driving.current(&g) orelse return;
+    const car = driving.current(g) orelse return;
     const slot = shared.race.player_slot;
 
     if (car.twoWheeled() or g.race.crashed(slot) or g.race.phase == .results) return;
@@ -2124,7 +2124,7 @@ const Projector = struct {
     }
 };
 
-pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
+pub fn overlay(g: *const Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
     const pr = Projector.init(cam, v);
     const u: f32 = @as(f32, @floatFromInt(rl.GetScreenHeight())) / 900;
 
@@ -2150,7 +2150,7 @@ pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
     }
 }
 
-pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game) void {
+pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
     const alpha = g.accumulator / movement.dt;
 
     vehicleart.body_only = true;
@@ -2179,11 +2179,11 @@ pub fn forestRaceShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *cons
     }
 }
 
-pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game, v: View) void {
+pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View) void {
     const seat = driving.seat orelse return;
 
     vehicleart.draw_slot = seat;
-    vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(&g, seat));
+    vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(g, seat));
     vehicleart.flushShadows(r);
-    nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+    nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
 }

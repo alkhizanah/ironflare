@@ -109,7 +109,7 @@ fn point(x: f32, y: f32) rl.Vector2 {
     return .{ .x = x, .y = y };
 }
 
-fn streaks(g: Game, v: theme.View) void {
+fn streaks(g: *const Game, v: theme.View) void {
     const car = g.vehicles[race.player_slot];
     const s = car.rush;
 
@@ -188,7 +188,7 @@ fn streaks(g: Game, v: theme.View) void {
     }
 }
 
-fn rays(g: Game, v: theme.View) void {
+fn rays(g: *const Game, v: theme.View) void {
     const car = g.vehicles[race.player_slot];
 
     if (car.rush.wrecked() or car.rush.tier != .shock or smear_since > 0.5) return;
@@ -1152,7 +1152,7 @@ fn flicker(x0: f32, x1: f32, y: f32, amp: f32, thick: f32, color: rl.Color) void
     }
 }
 
-pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: bool) void {
+pub fn gauge(g: *const Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: bool) void {
     if (nitro.skip & 64 != 0) return;
 
     const v = theme.view();
@@ -1351,7 +1351,7 @@ fn calls(v: theme.View) void {
     }
 }
 
-pub fn under(g: Game) void {
+pub fn under(g: *const Game) void {
     const v = theme.view();
 
     if (g.race.phase == .results or nitro.skip & 64 != 0) return;

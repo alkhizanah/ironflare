@@ -2860,7 +2860,7 @@ fn session(ui_dir: []const u8) bool {
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
-        const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0), &render_view) else render.camera(game, now);
+        const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(&game, now), std.mem.sliceTo(spec, 0), &render_view) else render.camera(&game, now);
         if (game.racing) brawl.setAimCamera(cam);
 
         camLog(&game, cam);
@@ -2881,7 +2881,7 @@ fn session(ui_dir: []const u8) bool {
                 if (assets.mobile and game.racing and shared.terrain.current == .forest_race) {
                     render.forestRaceShadows(&renderer, &cars, &game);
                 } else {
-                    render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, render_view, now.forward, frame_dt);
+                    render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, &game, render_view, now.forward, frame_dt);
                 }
             }
 
@@ -2889,7 +2889,7 @@ fn session(ui_dir: []const u8) bool {
                 const alpha = game.accumulator / shared.movement.dt;
 
                 renderer.beginCar(car.prev.lerp(car.pos, alpha).add(.{ .y = 0.7 }));
-                render.carCasters(&renderer, &cars, game);
+                render.carCasters(&renderer, &cars, &game);
             }
 
             renderer.endShadow();
@@ -2928,7 +2928,7 @@ fn session(ui_dir: []const u8) bool {
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rt.texture.width, rt.texture.height);
-            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, render_view, now.forward, sim_dt);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, &game, render_view, now.forward, sim_dt);
             renderer.end();
             rlgl.rlDisableScissorTest();
             dropDepth(false);
@@ -2947,7 +2947,7 @@ fn session(ui_dir: []const u8) bool {
                 rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
                 renderer.keep_color = true;
                 renderer.begin(cam, game.time);
-                render.hero(&renderer, &cars, game, render_view);
+                render.hero(&renderer, &cars, &game, render_view);
                 renderer.end();
                 renderer.keep_color = false;
                 dropDepth(false);
@@ -2977,7 +2977,7 @@ fn session(ui_dir: []const u8) bool {
         } else {
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rl.GetRenderWidth(), rl.GetRenderHeight());
-            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, render_view, now.forward, sim_dt);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, &game, render_view, now.forward, sim_dt);
             renderer.end();
             rlgl.rlDisableScissorTest();
         }
@@ -2991,12 +2991,12 @@ fn session(ui_dir: []const u8) bool {
 
             if (render.skip & 128 == 0 and uncovered) tags.draw(&game, cam, frame_dt);
 
-            if (!game.racing and uncovered) render.overlay(game, now, cam, font);
-            if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(game, font, pad.active and pad.id != null);
-            if (uncovered and !dronemode.active) air.hud(game, font, cam);
-            if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(game, player_view, font, &icons, playing, pad.active and pad.id != null);
+            if (!game.racing and uncovered) render.overlay(&game, now, cam, font);
+            if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(&game, font, pad.active and pad.id != null);
+            if (uncovered and !dronemode.active) air.hud(&game, font, cam);
+            if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
             if (aimdebug.on) aimdebug.draw(cam);
-            net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
+            net.draw(&game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
             if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 
             if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
@@ -3010,7 +3010,7 @@ fn session(ui_dir: []const u8) bool {
             } else if (showing_results and raceonline.active) {
                 if (raceonline.results(&game, pad.active and pad.id != null) == .leave) go_home = true;
             } else if (showing_results) {
-                switch (hud.raceResults(game, font, pad.active and pad.id != null)) {
+                switch (hud.raceResults(&game, font, pad.active and pad.id != null)) {
                     .none => {},
                     .restart => game.startRace(race.config),
                     .setup => {

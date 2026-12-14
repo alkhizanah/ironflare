@@ -41,7 +41,7 @@ fn shadowLine(a: rl.Vector2, b: rl.Vector2, thick: f32, color: rl.Color) void {
 pub var asking = false;
 pub var left_edge: ?f32 = null;
 
-pub fn draw(g: Game, view: View, font: rl.Font, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
+pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
     if (g.racing or g.race.phase == .results) {
         raceHud(g, view, icons, playing, pad);
 
@@ -77,7 +77,7 @@ pub fn draw(g: Game, view: View, font: rl.Font, icons: *const icons_mod.Icons, p
     }
     if (net.dialogUp()) return;
 
-    if (scopeFilled(&g)) {
+    if (scopeFilled(g)) {
         crosshair(g, view, cx, cy, u);
 
         if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
@@ -108,7 +108,7 @@ pub fn draw(g: Game, view: View, font: rl.Font, icons: *const icons_mod.Icons, p
         if (!in_air and !at_wheel) inventory(g, font, icons, u, w, h, &buf);
     }
 
-    const map = minimap.combat(&g);
+    const map = minimap.combat(g);
 
     feed(g, font, u, w, if (map) |r| r.y + r.height + 12 * u else 76 * u, &buf);
     eliminated(g, u, cx, cy, &buf);
@@ -210,13 +210,13 @@ fn raceKeys(pad: bool, ride: Ride) []const Key {
     return if (pad) &car_pad else &car_keys;
 }
 
-fn rideOf(g: Game) Ride {
+fn rideOf(g: *const Game) Ride {
     if (!g.racing) return .none;
 
     return if (g.vehicles[shared.race.player_slot].twoWheeled()) .bike else .car;
 }
 
-fn raceHud(g: Game, view: View, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
+fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
     const v = theme.view();
     const state = &g.race;
 
@@ -261,7 +261,7 @@ fn raceHud(g: Game, view: View, icons: *const icons_mod.Icons, playing: bool, pa
 
         nitroview.gauge(g, place, neighbour, touch_row);
 
-        minimap.racing(&g, v.right, v.top);
+        minimap.racing(g, v.right, v.top);
 
         if (state.racers[player].wrong_way) {
             const w = v.sp(300);
@@ -295,7 +295,7 @@ pub const RaceAction = enum { none, restart, setup, menu };
 var results_seen: f64 = 0;
 var results_since: f64 = 0;
 
-pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
+pub fn raceResults(g: *const Game, font: rl.Font, pad: bool) RaceAction {
     _ = font;
 
     const v = theme.view();
@@ -454,7 +454,7 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
     return action;
 }
 
-pub fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
+pub fn hurt(g: *const Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
     const a = g.hurt_flash / 0.45;
     const red = ui.fade(ui.red, a * 0.35);
     const clear = ui.fade(ui.red, 0);
@@ -472,7 +472,7 @@ pub fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
     rl.DrawRing(v2(cx, cy), 78 * u, 90 * u, ang - 24, ang + 24, 24, ui.fade(ui.red, a));
 }
 
-fn sightReticle(g: Game, cx: f32, cy: f32, u: f32, h: f32, k: f32) void {
+fn sightReticle(g: *const Game, cx: f32, cy: f32, u: f32, h: f32, k: f32) void {
     const zoom = if (g.hasScope()) g.currentZoom() else 2;
 
     if (g.arsenal.spec().class == .sniper) return scopeMask(g, cx, cy, u, h);
@@ -535,7 +535,7 @@ pub fn scopeFilled(g: *const Game) bool {
     return !g.racing and g.scopeCover() >= 1 and !@import("air.zig").flying() and !@import("driving.zig").driver();
 }
 
-fn scopeMask(g: Game, cx: f32, cy: f32, u: f32, h: f32) void {
+fn scopeMask(g: *const Game, cx: f32, cy: f32, u: f32, h: f32) void {
     const k = g.scopeCover();
 
     if (k <= 0) return;
@@ -606,7 +606,7 @@ fn scopeMask(g: Game, cx: f32, cy: f32, u: f32, h: f32) void {
     if (g.scoped() and !touch.shown) breathBar(g, cx, cy, u, h, half);
 }
 
-fn breathBar(g: Game, cx: f32, cy: f32, u: f32, h: f32, lens: f32) void {
+fn breathBar(g: *const Game, cx: f32, cy: f32, u: f32, h: f32, lens: f32) void {
     const breath_w = 150 * u;
     const bx = cx - breath_w / 2;
     const by = @min(cy + lens + 14 * u, h - 100 * u);
@@ -623,7 +623,7 @@ fn breathBar(g: Game, cx: f32, cy: f32, u: f32, h: f32, lens: f32) void {
 
 var font_ref: rl.Font = undefined;
 
-fn meleeReticle(g: Game, cx: f32, cy: f32, u: f32) void {
+fn meleeReticle(g: *const Game, cx: f32, cy: f32, u: f32) void {
     const m = g.melee_state;
     const charge = m.charging();
 
@@ -697,7 +697,7 @@ pub fn hipMark(cx: f32, cy: f32, u: f32, gap: f32, col: rl.Color) void {
     }
 }
 
-fn crosshair(g: Game, view: View, cx: f32, cy: f32, u: f32) void {
+fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
     if (g.dead > 0) return;
 
     const a = g.arsenal;
@@ -790,7 +790,7 @@ pub fn dockBase(w: f32, h: f32, u: f32) f32 {
     return l.dock - (if (l.bar != null) l.slot_gap else 1.2 * l.unit) - 10 * u;
 }
 
-fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+fn dock(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
     if (!l.armed) return;
 
@@ -807,7 +807,7 @@ fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h
     if (l.pack) |rect| touch.drawPack(rect, 1);
 }
 
-fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {
+fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {
     const frac = math01(g.hp / game_mod.max_hp);
     const low = frac < 0.3;
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
@@ -890,12 +890,12 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
     return null;
 }
 
-fn inventory(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     inventoryRow(g, font, icons, u, w, h, buf);
     ammo(g, font, u, w - 36 * u, inventoryRect(0, u, w, h).y - 10 * u, buf);
 }
 
-fn inventoryRow(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     var i: u8 = 0;
 
     while (i <= (if (game_mod.sniper_only) @as(u8, 0) else game_mod.knife_slot)) : (i += 1) {
@@ -907,7 +907,7 @@ fn inventoryRow(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w
     }
 }
 
-fn slotCard(g: Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle, touching: bool) void {
+fn slotCard(g: *const Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle, touching: bool) void {
     const a = g.arsenal;
     const maybe: ?game_mod.Held = if (i == game_mod.knife_slot) a.blade else a.slots[i];
     const active = i == a.active;
@@ -930,7 +930,7 @@ fn slotCard(g: Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rect
     if (active) rl.DrawRectangleRec(.{ .x = rect.x + 8 * u, .y = rect.y + rect.height - 3 * u, .width = rect.width - 16 * u, .height = 2 * u }, kit.yellow);
 }
 
-fn compactWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
+fn compactWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
     const cur = g.arsenal.current();
     const spec = cur.spec();
 
@@ -942,7 +942,7 @@ fn compactWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
     return reserve + mag + 20 * u;
 }
 
-fn ammoCompact(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
+fn ammoCompact(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
     const cur = g.arsenal.current();
     const spec = cur.spec();
     const card_w = compactWidth(g, font, u, buf);
@@ -971,7 +971,7 @@ fn ammoCompact(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8)
     ui.text(theme.heavy, mag, sep_x - 10 * u - mw, middle - 25 * u, 48 * u, magColor(cur));
 }
 
-fn ammoWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
+fn ammoWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
     const cur = g.arsenal.current();
     const spec = cur.spec();
     const nm = print(buf, "{s}", .{spec.name});
@@ -987,7 +987,7 @@ fn ammoWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
     return @max(name_w, rvw + mgw + 20 * u);
 }
 
-fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
+fn ammo(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
     const cur = g.arsenal.current();
     const spec = cur.spec();
     const card_w = ammoWidth(g, font, u, buf);
@@ -1034,7 +1034,7 @@ fn magColor(held: game_mod.Held) rl.Color {
     return if (lowAmmo(held)) kit.yellow else kit.cream;
 }
 
-fn ammoCue(g: Game, cx: f32, cy: f32, u: f32, pad: bool) void {
+fn ammoCue(g: *const Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     const a = g.arsenal;
     const held = a.current();
 
@@ -1068,7 +1068,7 @@ fn ammoCue(g: Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     if (note.len > 0) theme.write(theme.body, note, x + label_w + v.sp(12), mid, size, kit.muted);
 }
 
-fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
+fn feed(g: *const Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
     var row: f32 = 0;
 
     for (g.feed.items) |f| {
@@ -1098,7 +1098,7 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
     }
 }
 
-fn eliminated(g: Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
+fn eliminated(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
     const v = theme.screenView();
     const word: [:0]const u8 = "ELIMINATED";
     const size = @round(v.fs(24));
@@ -1127,7 +1127,7 @@ fn eliminated(g: Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
     }
 }
 
-fn banner(g: Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
+fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
     if (g.banner <= 0) return;
 
     const line = switch (g.banner_kind) {
@@ -1162,7 +1162,7 @@ fn banner(g: Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
     rl.DrawRectangleRec(.{ .x = cx + tw / 2 + 18 * u, .y = ly, .width = lw, .height = 2 * u }, ui.fade(color, alpha * 0.8));
 }
 
-fn prompt(g: Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, buf: []u8) void {
+fn prompt(g: *const Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, buf: []u8) void {
     const index = g.near_drop orelse return;
     const d = g.drops.items[index];
 
@@ -1240,7 +1240,7 @@ pub fn interact(font: rl.Font, u: f32, cx: f32, y: f32, key: [:0]const u8, verb:
     rl.DrawRectangleRec(.{ .x = x + 12 * u, .y = y + ph - 2 * u, .width = pw - 24 * u, .height = 2 * u }, color);
 }
 
-fn pause(g: Game, pad: bool, ride: Ride) void {
+fn pause(g: *const Game, pad: bool, ride: Ride) void {
     if (menu.showing) return;
 
     const v = theme.view();
@@ -1318,7 +1318,7 @@ fn cutKey(x: f32, cy: f32, w: f32, s: f32, key: [:0]const u8) void {
     frame.centred(theme.bold, key, x + w / 2, cy, 14 * s, w - 6 * s, kit.cream);
 }
 
-fn matchLine(g: Game, from: f32, right: f32, cy: f32, s: f32) void {
+fn matchLine(g: *const Game, from: f32, right: f32, cy: f32, s: f32) void {
     var text: [112]u8 = undefined;
     var cells: [4]kit.Cell = undefined;
     var list: []const kit.Cell = &.{};
@@ -1446,7 +1446,7 @@ fn raceSpeed(v: shared.vehicle.Vehicle) void {
     rl.DrawRectangleRec(.{ .x = tick, .y = bar.y - line * 2, .width = line, .height = bar.height + line * 4 }, theme.fade(kit.cream, 0.5));
 }
 
-pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
+pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
     const driving = @import("driving.zig");
     const vehicle = shared.vehicle;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -1454,7 +1454,7 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
     const u = @min(h / 900, w / 1500);
     var buf: [64]u8 = undefined;
 
-    if (driving.current(&g)) |v| {
+    if (driving.current(g)) |v| {
         if (g.racing) {
             raceSpeed(v);
 

@@ -258,7 +258,7 @@ pub fn update(g: *Game, dt: f32) void {
     spin = @mod(spin + dt * (if (state.destroyed) @as(f32, 4) else 40 + state.speed() * 1.5), std.math.tau);
 }
 
-pub fn view(g: Game) ?View {
+pub fn view(g: *const Game) ?View {
     if (!active) return null;
 
     const alpha = g.accumulator / movement.dt;
@@ -332,7 +332,7 @@ pub fn smooth(raw: View, dt: f32) View {
     return out;
 }
 
-pub fn drawBody(r: *gfx.Renderer, g: Game, v: View) void {
+pub fn drawBody(r: *gfx.Renderer, g: *const Game, v: View) void {
     const alpha = g.accumulator / movement.dt;
 
     if (r.phase == .main) last_view = v;

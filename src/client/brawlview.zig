@@ -31,7 +31,7 @@ fn tone(k: f32) rl.Color {
     return if (k > 0.5) theme.teal else if (k > 0.25) theme.sun else theme.coral;
 }
 
-pub fn drawHud(g: Game, view: game_mod.View, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) f32 {
+pub fn drawHud(g: *const Game, view: game_mod.View, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) f32 {
     if (!g.racing or g.race.phase == .results) return 0;
 
     const v = theme.view();
@@ -49,7 +49,7 @@ pub fn drawHud(g: Game, view: game_mod.View, icons: *const icons_mod.Icons, x: f
             const rider = brawl.fighter(race.player_slot);
 
             if (rider.tool.gun()) {
-                const point = brawl.bikeAimPoint(&g);
+                const point = brawl.bikeAimPoint(g);
 
                 if (point.sub(view.eye).dot(view.forward) > 0.4) {
                     const screen = rl.GetWorldToScreen(.{ .x = point.x, .y = point.y, .z = point.z }, render.camera(g, view));
@@ -395,7 +395,7 @@ fn gunPlace(me: rules.Fighter, tool: rules.Tool) u32 {
     return n;
 }
 
-fn countdown(g: Game, v: theme.View) void {
+fn countdown(g: *const Game, v: theme.View) void {
     const slot = race.player_slot;
 
     if (g.race.phase != .running or !g.vehicles[slot].rush.wrecked()) return;
@@ -410,7 +410,7 @@ fn countdown(g: Game, v: theme.View) void {
     theme.center(theme.heavy, text, v.cx(), v.h * 0.66, v.fs(44), kit.cream);
 }
 
-fn choke(g: Game, v: theme.View) void {
+fn choke(g: *const Game, v: theme.View) void {
     const slot = race.player_slot;
     const me = brawl.fighter(slot);
     const held = me.held_by != rules.none;
@@ -451,7 +451,7 @@ fn reticle(v: theme.View, at: rl.Vector2) void {
     hud.hipMark(at.x, at.y, u, 6 * u * settings.crosshair_size, col);
 }
 
-fn target(g: Game, v: theme.View) void {
+fn target(g: *const Game, v: theme.View) void {
     const slot = race.player_slot;
     const me = brawl.fighter(slot);
     var pick: u8 = if (me.lock != rules.none) me.lock else me.target;
@@ -511,7 +511,7 @@ fn target(g: Game, v: theme.View) void {
     health(v, x + v.sp(16) + label, second, w - v.sp(32) - label, bar_h, f.hull, if (f.hull > 0.25) theme.sun else theme.coral);
 }
 
-fn pops(g: Game, v: theme.View) void {
+fn pops(g: *const Game, v: theme.View) void {
     const view = g.view();
     const cam = render.camera(g, view);
     var buf: [8]u8 = undefined;

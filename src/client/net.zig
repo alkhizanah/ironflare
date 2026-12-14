@@ -1965,7 +1965,7 @@ fn teamStrip(x: f32, y: f32, w: f32, u: f32) void {
     kit.fill(.{ .x = x + half - 1, .y = y, .width = 2, .height = h }, kit.cream, 0.6);
 }
 
-pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     if (!active and !local) return &.{};
 
     if (lost) {
@@ -2001,7 +2001,7 @@ pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell
     return cells[0..4];
 }
 
-pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
+pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
     board_rect = null;
     board_dialog = null;
 
@@ -2022,7 +2022,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
     const u = @min(h / 900, w / 1500);
     const y = @round(22 * u);
 
-    if (!over() and !lost and !board_open and hud.scopeFilled(&g) and !scoreboardHeld(pad)) return;
+    if (!over() and !lost and !board_open and hud.scopeFilled(g) and !scoreboardHeld(pad)) return;
 
     if (!over() and !lost) {
         var text: [112]u8 = undefined;

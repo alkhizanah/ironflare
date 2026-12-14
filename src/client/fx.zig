@@ -79,12 +79,12 @@ pub const Fx = struct {
         return .{ .soft = tex };
     }
 
-    pub fn flash(fx: Fx, v: View, g: game_mod.Game) void {
+    pub fn flash(fx: Fx, v: View, g: *const game_mod.Game) void {
         flashAt(fx, v, g);
         muzzleSmoke(fx, v, g);
     }
 
-    pub fn draw(fx: Fx, r: *gfx.Renderer, g: game_mod.Game, v: View) void {
+    pub fn draw(fx: Fx, r: *gfx.Renderer, g: *const game_mod.Game, v: View) void {
         if (r.phase == .shadow) return;
 
         rlgl.rlDrawRenderBatchActive();
@@ -237,7 +237,7 @@ fn plume(fx: Fx, v: View, jet: Jet, time: f32) void {
     }
 }
 
-fn exhaust(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
+fn exhaust(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle) void {
     if (!car.boosting) return;
 
     const s = car.spec();
@@ -258,7 +258,7 @@ fn exhaust(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void 
     }
 }
 
-fn nitro(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
+fn nitro(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle) void {
     const s = car.spec();
     const basis = vehicleart.bodyBasis(car);
     const alpha = g.accumulator / shared.movement.dt;
@@ -651,7 +651,7 @@ fn puffSmoke(fx: Fx, v: View, p: game_mod.Puff) void {
 
 var shot_at: f32 = -10;
 
-fn muzzleSmoke(fx: Fx, v: View, g: game_mod.Game) void {
+fn muzzleSmoke(fx: Fx, v: View, g: *const game_mod.Game) void {
     const a = g.arsenal;
     const spec = a.spec();
 
@@ -863,7 +863,7 @@ fn launchSmoke(fx: Fx, v: View) void {
     }
 }
 
-pub fn dust(fx: Fx, v: View, g: game_mod.Game) void {
+pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
     const tint = dustColor();
 
     for (g.impacts.items) |im| {
@@ -884,7 +884,7 @@ pub fn dust(fx: Fx, v: View, g: game_mod.Game) void {
     }
 }
 
-pub fn flashAt(fx: Fx, v: View, g: game_mod.Game) void {
+pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
     if (g.arsenal.flash <= 0 or (g.scoped() and !g.arsenal.spec().look.irons)) return;
 
     rlgl.rlDrawRenderBatchActive();

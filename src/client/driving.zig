@@ -878,7 +878,7 @@ pub fn exit(g: *Game) void {
     g.player.vel = v.forward().scale(v.speed * 0.5);
 }
 
-pub fn view(g: Game) ?View {
+pub fn view(g: *const Game) ?View {
     const i = seat orelse return null;
     const alpha = g.accumulator / movement.dt;
     const v = g.vehicles[i].eased(alpha);

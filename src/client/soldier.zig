@@ -1320,7 +1320,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 .index = n,
                 .basis = localCarry(who, walk, if (who.reload > 0) null else weapon_aim),
                 .sockets = render.carrySockets(arts, who.weapon),
-                .reload = render.carryReload(g.*, arts[who.weapon]),
+                .reload = render.carryReload(g, arts[who.weapon]),
                 .offset = shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }),
             };
             pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.42 - 0.10 * walk.carry;

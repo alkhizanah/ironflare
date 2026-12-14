@@ -167,7 +167,7 @@ fn modeTag(font: rl.Font, x: f32, y: f32, u: f32) void {
     ui.text(font, map, x + pad, y + 29 * u, 13 * u, ui.fade(kit.cream, 0.55));
 }
 
-fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
+fn hurt(g: *const Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
     const a = std.math.clamp(g.hurt_flash / 0.4, 0, 1);
     const red = ui.fade(kit.red, a * 0.2);
     const clear = ui.fade(kit.red, 0);
@@ -199,7 +199,7 @@ fn downed(cx: f32, cy: f32, u: f32) void {
     ui.text(theme.bold, note, cx - ui.width(theme.bold, note, nsize) / 2, cy - 70 * u, nsize, ui.fade(kit.cream, 0.6));
 }
 
-pub fn draw(g: Game, font: rl.Font) void {
+pub fn draw(g: *const Game, font: rl.Font) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
@@ -222,7 +222,7 @@ pub fn draw(g: Game, font: rl.Font) void {
         warning(font, cx, cy, u);
     }
 
-    const map = minimap.combat(&g);
+    const map = minimap.combat(g);
 
     score(font, cx, @max(v.top, 0) + 24 * u, u);
     killFeed(font, if (map) |m| m.x + m.width else w - edge, if (map) |m| m.y + m.height + 12 * u else @max(v.top, 0) + 24 * u, u);
@@ -252,7 +252,7 @@ fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch "";
 }
 
-fn hitMark(g: Game, cx: f32, cy: f32, u: f32) void {
+fn hitMark(g: *const Game, cx: f32, cy: f32, u: f32) void {
     if (g.hit_marker <= 0) return;
 
     const a = std.math.clamp(g.hit_marker / 0.15, 0, 1);
@@ -288,7 +288,7 @@ fn weapon(font: rl.Font, cx: f32, cy: f32, u: f32) void {
     if (ready) rl.DrawCircleV(.{ .x = mx, .y = my }, r, kit.yellow) else rl.DrawRing(.{ .x = mx, .y = my }, r - 1.2 * u, r, -90, -90 + 360 * (1 - gun.missile_wait / droneweapons.missile_gap), 20, ui.fade(kit.cream, 0.6));
 }
 
-fn markers(g: Game, font: rl.Font, u: f32) void {
+fn markers(g: *const Game, font: rl.Font, u: f32) void {
     if (!dronematch.on()) return;
 
     const v = dronemode.last_view orelse return;
@@ -338,7 +338,7 @@ fn targetInk(k: strike.Kind, goal: bool) rl.Color {
     return if (strike.spec(k).range > 0) foe_ink else ui.fade(kit.cream, 0.8);
 }
 
-fn targets(g: Game, font: rl.Font, u: f32) void {
+fn targets(g: *const Game, font: rl.Font, u: f32) void {
     if (!dronematch.striking() or dronematch.over()) return;
 
     const v = dronemode.last_view orelse return;

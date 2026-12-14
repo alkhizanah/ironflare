@@ -1325,7 +1325,7 @@ pub fn probe(g: *Game, c: *Controls) void {
 
     const p = g.player.pos;
 
-    std.debug.print("JP f {d} player {d:.2},{d:.2},{d:.2} grounded {} prompt {s}", .{ probe_frame, p.x, p.y, p.z, g.player.grounded, prompt(g.*) orelse "-" });
+    std.debug.print("JP f {d} player {d:.2},{d:.2},{d:.2} grounded {} prompt {s}", .{ probe_frame, p.x, p.y, p.z, g.player.grounded, prompt(g) orelse "-" });
 
     if (current()) |a| std.debug.print(" fly {s} {d:.1},{d:.1},{d:.1} speed {d:.1} grounded {}", .{ a.spec().name, a.pos.x, a.pos.y, a.pos.z, a.speed, a.grounded });
 
@@ -1554,7 +1554,7 @@ fn hitTarget(g: *Game, m: *Missile, t: Target) void {
     m.active = false;
 }
 
-pub fn view(g: Game) ?View {
+pub fn view(g: *const Game) ?View {
     const i = seat orelse return null;
     const a = crafts[i];
     const s = a.spec();
@@ -1662,7 +1662,7 @@ pub fn engineLevel() f32 {
     return math.clamp01(a.speed / a.spec().top);
 }
 
-pub fn prompt(g: Game) ?[:0]const u8 {
+pub fn prompt(g: *const Game) ?[:0]const u8 {
     if (seat != null) return null;
 
     const at = g.player.center();
@@ -1676,7 +1676,7 @@ pub fn prompt(g: Game) ?[:0]const u8 {
     return null;
 }
 
-pub fn hud(g: Game, font: rl.Font, cam: rl.Camera3D) void {
+pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
@@ -1744,7 +1744,7 @@ pub fn hud(g: Game, font: rl.Font, cam: rl.Camera3D) void {
     rl.DrawCircleV(aim, 2.5 * u, ui.white);
 
     if (lock) |t| {
-        const p = targetPos(@constCast(&g), t) orelse return;
+        const p = targetPos(@constCast(g), t) orelse return;
         const sp = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
         const full = lock_time > 0.8;
         const box = (if (full) @as(f32, 26) else 40 - lock_time * 17) * u;

@@ -784,7 +784,7 @@ pub const Game = struct {
         return g.prng.random().float(f32);
     }
 
-    pub fn maxZoom(g: Game) f32 {
+    pub fn maxZoom(g: *const Game) f32 {
         const spec = g.arsenal.spec();
 
         return switch (spec.class) {
@@ -797,50 +797,50 @@ pub const Game = struct {
         };
     }
 
-    pub fn magnified(g: Game) bool {
+    pub fn magnified(g: *const Game) bool {
         return weapons.magnified(g.arsenal.spec().look.optic);
     }
 
-    fn scopeTrim(g: Game) f32 {
+    fn scopeTrim(g: *const Game) f32 {
         if (!g.magnified()) return 1;
 
         return 1 + (scope_look - 1) * g.ads;
     }
 
-    pub fn currentZoom(g: Game) f32 {
+    pub fn currentZoom(g: *const Game) f32 {
         if (!g.magnified()) return g.arsenal.spec().ads_zoom;
 
         return @min(2 + 2 * @as(f32, @floatFromInt(g.scope_level)), g.maxZoom());
     }
 
-    pub fn scopeMultiplier(g: Game) f32 {
+    pub fn scopeMultiplier(g: *const Game) f32 {
         if (!g.hasScope()) return 1;
 
         return @max(1, g.currentZoom() / 2);
     }
 
-    pub fn hasScope(g: Game) bool {
+    pub fn hasScope(g: *const Game) bool {
         return g.maxZoom() >= 2;
     }
 
-    pub fn flightAimLimited(g: Game) bool {
+    pub fn flightAimLimited(g: *const Game) bool {
         return g.player.jetpack and g.arsenal.spec().class != .sniper;
     }
 
-    pub fn zoom(g: Game) f32 {
+    pub fn zoom(g: *const Game) f32 {
         const full = if (g.hasScope()) g.currentZoom() else g.arsenal.spec().ads_zoom;
         const limit = if (g.flightAimLimited()) @min(full, 1.7) else full;
 
         return 1 + (limit - 1) * g.ads;
     }
 
-    pub fn scopeCover(g: Game) f32 {
+    pub fn scopeCover(g: *const Game) f32 {
         if (g.dead > 0 or g.arsenal.spec().class != .sniper) return 0;
 
         return sniper.cover(g.ads);
     }
 
-    pub fn sinceShot(g: Game) ?f32 {
+    pub fn sinceShot(g: *const Game) ?f32 {
         const spec = g.arsenal.spec();
 
         if (spec.class != .sniper or g.arsenal.cooldown <= 0) return null;
@@ -848,15 +848,15 @@ pub const Game = struct {
         return spec.interval - g.arsenal.cooldown;
     }
 
-    pub fn scoped(g: Game) bool {
+    pub fn scoped(g: *const Game) bool {
         return g.zooming() and g.currentZoom() >= 4;
     }
 
-    pub fn zooming(g: Game) bool {
+    pub fn zooming(g: *const Game) bool {
         return !g.flightAimLimited() and g.hasScope() and g.magnified() and g.ads > 0.85;
     }
 
-    pub fn aimSpread(g: Game) f32 {
+    pub fn aimSpread(g: *const Game) f32 {
         const moving = math.clamp01(g.player.vel.flatLength() / movement.combat_walk_speed);
 
         return weapons.spreadFor(g.arsenal.spec(), g.ads, moving, g.player.grounded);
@@ -1222,7 +1222,7 @@ pub const Game = struct {
         }
     }
 
-    pub fn view(g: Game) View {
+    pub fn view(g: *const Game) View {
         if (dronemode.view(g)) |v| return v;
 
         if (air.view(g)) |v| return v;
@@ -1803,7 +1803,7 @@ pub const Game = struct {
         g.melee_state.shake = @max(g.melee_state.shake, near * near * (1.2 + radius * 0.25));
     }
 
-    pub fn meleeShake(g: Game) [2]f32 {
+    pub fn meleeShake(g: *const Game) [2]f32 {
         const k = if (aimdebug.force_shake > 0) aimdebug.force_shake else g.melee_state.shake;
 
         return .{ @sin(g.time * 53) * k * 0.025, @sin(g.time * 41 + 1.3) * k * 0.025 };
@@ -1815,7 +1815,7 @@ pub const Game = struct {
         haptics.play(.kill, 1);
     }
 
-    pub fn meleeBlocking(g: Game) bool {
+    pub fn meleeBlocking(g: *const Game) bool {
         return g.melee_state.block >= 0;
     }
 
