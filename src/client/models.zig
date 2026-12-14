@@ -24,6 +24,7 @@ pub const Chunk = struct {
     things: [6]rl.Mesh = undefined,
     things_n: usize = 0,
     wet: bool = true,
+    floor: f32 = -1e9,
     cx: f32,
     cz: f32,
     r: f32,
@@ -478,6 +479,15 @@ pub fn chunksCancel() void {
     pending_next = 0;
 }
 
+fn meshFloor(m: rl.Mesh) f32 {
+    const verts = m.vertices orelse return if (m.vertexCount == 0) 1e9 else -1e9;
+    var low: f32 = 1e9;
+
+    for (0..@intCast(m.vertexCount)) |i| low = @min(low, verts[i * 3 + 1]);
+
+    return low;
+}
+
 fn chunkAt(ci: usize, cj: usize) Chunk {
     const t = shared.terrain;
     const per: f32 = t.facet * 28;
@@ -539,6 +549,8 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     }
 
     var ch: Chunk = .{ .hi = hi, .lo = lb.finish(), .cx = (x0 + x1) / 2, .cz = (z0 + z1) / 2, .r = per * 0.72 + if (road != null) @as(f32, 10) else 0 };
+
+    ch.floor = @min(meshFloor(ch.hi), meshFloor(ch.lo));
     if (t.sea()) |sea| {
         ch.wet = false;
 

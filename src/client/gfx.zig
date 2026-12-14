@@ -912,7 +912,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\}
     \\vec3 groundSurface(inout vec3 n, float dist) {
     \\    vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\#ifndef TERRAIN_PLAIN
     \\    if (terrainEven.w > 0.5) return frontierGround(n, guv, dist);
+    \\#endif
     \\    vec3 an = abs(n);
     \\    float ny0 = n.y;
     \\    float steep = 1.0 - smoothstep(terrainScree.y, terrainScree.z, n.y);
@@ -1296,7 +1298,9 @@ const lit_fs_grounded =
     \\        // Retain a small sand bounce in those areas without lifting direct shadows.
     \\        ambientFloor = terrainEven.w * (0.18 + 0.20 * max(n.y, 0.0));
     \\    }
+    \\#ifndef TERRAIN_DRY
     \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) base = seaSurface(base, dist);
+    \\#endif
     \\
 ;
 
@@ -1478,6 +1482,14 @@ const lit_fs_solid_start =
 
 const lit_fs_opaque = lit_fs_head ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_terrain = lit_fs_head ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tail;
+
+fn terrainVariant(comptime defines: []const u8) [:0]const u8 {
+    const head = "#version 330";
+
+    return head ++ defines ++ lit_fs_terrain[head.len..];
+}
+
+const terrain_sources = [3][:0]const u8{ terrainVariant("\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"), terrainVariant("\n#define TERRAIN_PLAIN"), lit_fs_terrain };
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -2498,8 +2510,8 @@ var inst_frame: usize = 0;
 var inst_ring: usize = 0;
 var sway_loc: c_int = -2;
 var solid_sea_loc: c_int = -2;
-var terrain_sea_loc: c_int = -2;
-var terrain_matlib_loc: c_int = -2;
+var terrain_sea_loc: [3]c_int = .{ -2, -2, -2 };
+var terrain_matlib_loc: [3]c_int = .{ -2, -2, -2 };
 var emission_loc: [2][2]c_int = .{ .{ -2, -2 }, .{ -2, -2 } };
 var emission_on = false;
 var sheen_loc: [2]c_int = .{ -2, -2 };
@@ -2935,9 +2947,9 @@ pub const Renderer = struct {
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    lit_terrain: rl.Shader,
-    terrain_locs: Locs,
-    terrain_material: rl.Material,
+    lit_terrain: [3]rl.Shader,
+    terrain_locs: [3]Locs,
+    terrain_material: [3]rl.Material,
     depth: rl.Shader,
     depth_inst: rl.Shader,
     depth_skin: rl.Shader = undefined,
@@ -3065,18 +3077,31 @@ pub const Renderer = struct {
 
         assets.pace();
 
-        const lit_terrain = fastShader(lit_rigid_vs, lit_fs_terrain);
+        var lit_terrain: [3]rl.Shader = undefined;
 
-        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid, lit_terrain }) |sh| lightbake.attach(sh);
+        inline for (terrain_sources, 0..) |src, k| {
+            lit_terrain[k] = fastShader(lit_rigid_vs, src);
+            assets.pace();
+        }
+
+        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
+
+        for (lit_terrain) |sh| lightbake.attach(sh);
 
         assets.pace();
 
         var solid_material = rl.LoadMaterialDefault();
 
-        var terrain_material = rl.LoadMaterialDefault();
+        var terrain_material: [3]rl.Material = undefined;
+        var terrain_locs: [3]Locs = undefined;
+
+        for (&terrain_material, &terrain_locs, lit_terrain) |*m, *l, sh| {
+            m.* = rl.LoadMaterialDefault();
+            m.shader = sh;
+            l.* = locsFor(sh);
+        }
 
         solid_material.shader = lit_solid;
-        terrain_material.shader = lit_terrain;
         depth_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(depth_inst, "instanceTransform");
 
         const sky = shader(sky_vs, sky_fs);
@@ -3135,7 +3160,7 @@ pub const Renderer = struct {
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
             .lit_terrain = lit_terrain,
-            .terrain_locs = locsFor(lit_terrain),
+            .terrain_locs = terrain_locs,
             .terrain_material = terrain_material,
             .depth = depth,
             .depth_inst = depth_inst,
@@ -3670,7 +3695,7 @@ pub const Renderer = struct {
         r.setLit(r.lit, r.locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
-        r.setLit(r.lit_terrain, r.terrain_locs, view, sun, texel, env_unit, shadow_unit);
+        for (r.lit_terrain, r.terrain_locs) |sh, l| r.setLit(sh, l, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
         const no_sediment: c_int = 0;
         litUniform(r.inst_locs.sediment_contact, &no_sediment, rl.SHADER_UNIFORM_INT);
@@ -4100,15 +4125,19 @@ pub const Renderer = struct {
         if (!d.layers) return;
 
         if (solid_matlib_loc == -2) solid_matlib_loc = rl.GetShaderLocation(r.lit_solid, "matLib");
-        if (terrain_matlib_loc == -2) terrain_matlib_loc = rl.GetShaderLocation(r.lit_terrain, "matLib");
+        for (&terrain_matlib_loc, r.lit_terrain) |*loc, sh| {
+            if (loc.* == -2) loc.* = rl.GetShaderLocation(sh, "matLib");
+        }
 
         const v: f32 = if (on) 5 else 0;
         const unit = matlib_slot;
 
         rl.SetShaderValue(r.lit_solid, solid_matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, terrain_matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, terrain_matlib_loc, r.terrain_locs) |sh, loc, l| {
+            rl.SetShaderValue(sh, loc, &unit, rl.SHADER_UNIFORM_INT);
+            rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        }
     }
 
     pub fn setLayered(r: *Renderer, mode: f32) void {
@@ -4151,7 +4180,7 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
     }
 
     pub fn setSea(r: *Renderer, on: bool) void {
@@ -4163,10 +4192,12 @@ pub const Renderer = struct {
         const v = [4]f32{ if (on) lit else 0, r.sea_time, s.top, tone };
 
         if (solid_sea_loc == -2) solid_sea_loc = rl.GetShaderLocation(r.lit_solid, "sea");
-        if (terrain_sea_loc == -2) terrain_sea_loc = rl.GetShaderLocation(r.lit_terrain, "sea");
+        for (&terrain_sea_loc, r.lit_terrain) |*loc, sh| {
+            if (loc.* == -2) loc.* = rl.GetShaderLocation(sh, "sea");
+        }
 
         rl.SetShaderValue(r.lit_solid, solid_sea_loc, &v, rl.SHADER_UNIFORM_VEC4);
-        rl.SetShaderValue(r.lit_terrain, terrain_sea_loc, &v, rl.SHADER_UNIFORM_VEC4);
+        for (r.lit_terrain, terrain_sea_loc) |sh, loc| rl.SetShaderValue(sh, loc, &v, rl.SHADER_UNIFORM_VEC4);
     }
 
     pub fn setChunkGround(r: *Renderer, on: bool, wet: bool) void {
@@ -4175,7 +4206,7 @@ pub const Renderer = struct {
         const detail: f32 = if (!on) 0 else if (shared.terrain.current == .forest_race) 1.25 else 1;
 
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
         r.setSea(wet);
     }
 
@@ -4196,7 +4227,7 @@ pub const Renderer = struct {
 
         r.litPair("detail", &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs) |sh, l| rl.SetShaderValue(sh, l.detail, &v, rl.SHADER_UNIFORM_FLOAT);
     }
 
     pub fn setSurface(r: *Renderer, s: Surface) void {
@@ -4213,8 +4244,10 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, r.inst_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(r.lit_terrain, r.terrain_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
+        for (r.lit_terrain, r.terrain_locs) |sh, l| {
+            rl.SetShaderValue(sh, l.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
+            rl.SetShaderValue(sh, l.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
+        }
         r.inst_vals[8] = s.roughness;
         r.inst_vals[9] = s.metallic;
     }
@@ -4365,11 +4398,14 @@ pub const Renderer = struct {
         rl.DrawMesh(m, r.solid_material, transform);
     }
 
-    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {
+    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32) void {
         if (r.skip or r.phase == .shadow) return r.draw(m, transform, cast);
 
+        const below = if (shared.terrain.sea()) |s| floor < s.top else false;
+        const k: usize = if (terrainlib.even[3] > 0.5) 2 else if (below) 1 else 0;
+
         tally(m, 1);
-        rl.DrawMesh(m, r.terrain_material, transform);
+        rl.DrawMesh(m, r.terrain_material[k], transform);
     }
 
     pub fn enableSkinning(r: *Renderer, model: *rl.Model) void {

@@ -1308,7 +1308,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
 
         if (ground.triangleCount > 0 and on(4096)) {
             r.setChunkGround(true, c.wet or !dry_skip);
-            r.drawTerrain(ground, mesh.identity, near);
+            r.drawTerrain(ground, mesh.identity, near, c.floor);
             r.setChunkGround(false, false);
         }
 
