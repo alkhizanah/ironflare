@@ -65,6 +65,7 @@ var bounds: [kind_count]Bounds = @splat(.{});
 const Sphere = struct {
     center: Vec3,
     radius: f32,
+    scale: f32,
 };
 
 const Batch = struct {
@@ -444,8 +445,10 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
     const spheres = gpa.alloc(Sphere, slot.count) catch return;
     const flat = gpa.alloc([16]f32, slot.count) catch return gpa.free(spheres);
 
+    const c = bound.min.add(bound.max).scale(0.5);
+    const radius = bound.max.sub(bound.min).length() / 2 + slot.extent * 0.021;
+
     for (slot.all[0..slot.count], spheres, flat) |m, *s, *f| {
-        const c = bound.min.add(bound.max).scale(0.5);
         const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
 
         s.* = .{
@@ -454,7 +457,8 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
                 .y = m.m1 * c.x + m.m5 * c.y + m.m9 * c.z + m.m13,
                 .z = m.m2 * c.x + m.m6 * c.y + m.m10 * c.z + m.m14,
             },
-            .radius = (bound.max.sub(bound.min).length() / 2 + slot.extent * 0.021) * scale + 0.1,
+            .radius = radius * scale + 0.1,
+            .scale = scale,
         };
         f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
         if (finish) |palette| {
@@ -600,18 +604,18 @@ fn tolerance(slot: *const Slot, flat: f32) f32 {
     return (lod_tolerance + (@min(far_tolerance, far_cap) - lod_tolerance) * t) * bias;
 }
 
-fn choose(slot: *const Slot, flat: f32, lod_from: f32, before: u8) usize {
-    const level = pickLevel(slot, flat, lod_from);
+fn choose(slot: *const Slot, flat: f32, lod_from: f32, scale: f32, before: u8) usize {
+    const level = pickLevel(slot, flat, lod_from, scale);
 
     if (before == none or before == level) return level;
 
-    const nearer = pickLevel(slot, flat * (1 - hysteresis), lod_from);
-    const farther = pickLevel(slot, flat * (1 + hysteresis), lod_from);
+    const nearer = pickLevel(slot, flat * (1 - hysteresis), lod_from, scale);
+    const farther = pickLevel(slot, flat * (1 + hysteresis), lod_from, scale);
 
     return if (before >= nearer and before <= farther) before else level;
 }
 
-fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f32, limit: f32, f: *const Shown) u8 {
+fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f32, limit: f32, scale: f32, f: *const Shown) u8 {
     if (lod_ref) return 0;
 
     const d = sp.center.sub(eye);
@@ -625,7 +629,7 @@ fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f
 
     if (slot.chain and flat > keep_near and slot.size * keep < chain_min_pixels * gfx.pixelAngle() * flat) return none;
 
-    const level = choose(slot, flat, lod_from, before);
+    const level = choose(slot, flat, lod_from, scale, before);
 
     return if (levelModel(slot, model, level) == null) none else @intCast(level);
 }
@@ -658,12 +662,11 @@ fn farDistance(slot: *const Slot) f32 {
     return slot.size / (gfx.pixelAngle() * pixels * coarse);
 }
 
-fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32) usize {
+fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     if (lod_ref) return 0;
 
     if ((!slot.chain or slot.impostor_pixels > 0) and flat >= lod_from) return far_level;
 
-    const scale = slot.size / @max(slot.extent, 0.001);
     const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat);
     var level: usize = 0;
 
@@ -1273,6 +1276,7 @@ pub const Props = struct {
         const limit = reach(info.group, false) * settings.view_dist;
         const pixel_limit = gfx.pixelAngle() * min_pixels * coarse;
         const lod_from = farDistance(slot);
+        const scale = slot.size / @max(slot.extent, 0.001);
         const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
         const out_index = occluders.index[first_id[i]..][0..bound.spheres.len];
         const out_level = occluders.level[first_id[i]..][0..bound.spheres.len];
@@ -1288,7 +1292,7 @@ pub const Props = struct {
 
             if (!(flat < limit * band and slot.size * band > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius))) continue;
 
-            const level = pickLevel(slot, flat, lod_from);
+            const level = pickLevel(slot, flat, lod_from, scale);
 
             if (levelModel(slot, model, level) == null) continue;
 
@@ -1340,6 +1344,8 @@ pub const Props = struct {
         const out_level = picks.level[first_id[i]..][0..bound.spheres.len];
         const out_scale = picks.scale[first_id[i]..][0..bound.spheres.len];
         const has_lods = slot.lod != null or slot.steps[0] != 0;
+        const max_scale = slot.size / @max(slot.extent, 0.001);
+        const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
         var found: u32 = 0;
 
         for (cells, 0..) |c, ci| {
@@ -1374,7 +1380,10 @@ pub const Props = struct {
 
                 // Cells reject groups of objects, but visible meshes switch at their own thresholds.
                 const individual = !far_cards and (slot.chain or has_lods);
-                track(f, if (individual) wanted(slot, model, sp, eye, lod_from, limit, f) else cellLevel(slot, model, chosen[i][ci]));
+                const scale = if (assets.mobile) sp.scale else max_scale;
+                const lod_distance = if (impostor_distance > 0) impostor_distance * scale else lod_from;
+
+                track(f, if (individual) wanted(slot, model, sp, eye, lod_distance, limit, scale, f) else cellLevel(slot, model, chosen[i][ci]));
 
                 const level = f.level;
 
