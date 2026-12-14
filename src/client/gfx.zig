@@ -1555,6 +1555,7 @@ const lit_fs_contact =
 ;
 
 const lit_fs_plain = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_contact ++ lit_fs_light;
+const lit_fs_plain_eq = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const inst_names = [_][:0]const u8{ "sway", "swayTime", "matId", "layered", "uvScale", "layerContrast", "detail", "glassAlpha", "roughness", "metallic" };
 
@@ -3056,7 +3057,7 @@ pub const Renderer = struct {
         lit_inst_cut.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_cut, "instanceTransform");
         assets.pace();
 
-        var lit_inst_eq = fastShader(lit_inst_vs, lit_fs_plain);
+        var lit_inst_eq = fastShader(lit_inst_vs, lit_fs_plain_eq);
         var eq_inst_locs: [inst_names.len]c_int = undefined;
 
         for (inst_names, &eq_inst_locs) |name, *location| location.* = rl.GetShaderLocation(lit_inst_eq, name);
