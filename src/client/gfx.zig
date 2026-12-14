@@ -365,6 +365,7 @@ const lit_inst_vs =
     \\out float localY;
     \\centroid out vec4 tint;
     \\centroid out highp vec2 uv;
+    \\invariant gl_Position;
     \\void main() {
     \\    uv = vertexTexCoord;
     \\    localY = vertexPosition.y * length(instanceTransform[1].xyz);
@@ -450,6 +451,18 @@ const depth_skin_vs =
 const depth_fs =
     \\#version 330
     \\in vec2 uv;
+    \\uniform sampler2D texture0;
+    \\uniform vec4 colDiffuse;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    if (texture(texture0, uv).a * colDiffuse.a < 0.45) discard;
+    \\    finalColor = vec4(1.0);
+    \\}
+;
+
+const prepass_fs =
+    \\#version 330
+    \\centroid in highp vec2 uv;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\out vec4 finalColor;
@@ -2881,11 +2894,18 @@ pub const Renderer = struct {
     open_locs: Locs,
     lit_inst: rl.Shader,
     lit_inst_cut: rl.Shader,
+    lit_inst_eq: rl.Shader,
+    equal_cut: bool = false,
+    prepass_inst: rl.Shader,
+    prepass_sway: [2]c_int,
     cut_locs: Locs,
     cut_inst_locs: [inst_names.len]c_int,
-    inst_normal: [2]bool = @splat(false),
+    eq_locs: Locs,
+    eq_inst_locs: [inst_names.len]c_int,
+    inst_normal: [3]bool = @splat(false),
     inst_vals: [inst_names.len]f32 = @splat(0),
     cut_inst_bound: ?[inst_names.len]f32 = null,
+    eq_inst_bound: ?[inst_names.len]f32 = null,
     surface: ?Surface = null,
     gun_mr: bool = false,
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
@@ -2992,6 +3012,20 @@ pub const Renderer = struct {
         lit_inst_cut.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_cut, "instanceTransform");
         assets.pace();
 
+        var lit_inst_eq = fastShader(lit_inst_vs, lit_fs_plain);
+        var eq_inst_locs: [inst_names.len]c_int = undefined;
+
+        for (inst_names, &eq_inst_locs) |name, *location| location.* = rl.GetShaderLocation(lit_inst_eq, name);
+
+        rl.SetShaderValue(lit_inst_eq, rl.GetShaderLocation(lit_inst_eq, "matLib"), &matlib_unit, rl.SHADER_UNIFORM_INT);
+        lit_inst_eq.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_eq, "instanceTransform");
+        assets.pace();
+
+        var prepass_inst = fastShader(lit_inst_vs, prepass_fs);
+
+        prepass_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(prepass_inst, "instanceTransform");
+        assets.pace();
+
         const depth = shader(depth_vs, depth_fs);
 
         assets.pace();
@@ -3004,7 +3038,7 @@ pub const Renderer = struct {
 
         const lit_solid = fastShader(lit_rigid_vs, lit_fs_opaque);
 
-        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_solid }) |sh| lightbake.attach(sh);
+        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
 
         assets.pace();
 
@@ -3058,8 +3092,13 @@ pub const Renderer = struct {
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
             .lit_inst_cut = lit_inst_cut,
+            .prepass_inst = prepass_inst,
+            .prepass_sway = .{ rl.GetShaderLocation(prepass_inst, "sway"), rl.GetShaderLocation(prepass_inst, "swayTime") },
             .cut_locs = locsFor(lit_inst_cut),
             .cut_inst_locs = cut_inst_locs,
+            .lit_inst_eq = lit_inst_eq,
+            .eq_locs = locsFor(lit_inst_eq),
+            .eq_inst_locs = eq_inst_locs,
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -3496,6 +3535,7 @@ pub const Renderer = struct {
         car_dirty = true;
         r.car_look_bound = null;
         r.cut_inst_bound = null;
+        r.eq_inst_bound = null;
         car_eye = view;
 
         glproc.depthRange(0, 1);
@@ -3600,6 +3640,7 @@ pub const Renderer = struct {
         litUniform(r.inst_locs.sediment_contact, &no_sediment, rl.SHADER_UNIFORM_INT);
         r.inst_sediment = false;
         r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, env_unit, shadow_unit);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -4156,13 +4197,14 @@ pub const Renderer = struct {
         const alpha = t.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 or t.format == rl.PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA;
 
         const cutout = two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
-        const sh = if (cutout) r.lit_inst_cut else r.lit_inst;
+        const equal = cutout and r.equal_cut;
+        const sh = if (equal) r.lit_inst_eq else if (cutout) r.lit_inst_cut else r.lit_inst;
 
         if (assets.mobile) {
-            const bound = &r.inst_normal[@intFromBool(cutout)];
+            const bound = &r.inst_normal[if (equal) 2 else @intFromBool(cutout)];
             const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
             if (has_normal != bound.*) {
-                const locs = if (cutout) r.cut_locs else r.inst_locs;
+                const locs = if (equal) r.eq_locs else if (cutout) r.cut_locs else r.inst_locs;
                 const on: c_int = @intFromBool(has_normal);
                 rl.SetShaderValue(sh, locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
                 bound.* = has_normal;
@@ -4178,13 +4220,15 @@ pub const Renderer = struct {
             }
             return sh;
         }
-        if (r.cut_inst_bound) |bound| {
+        const cache = if (equal) &r.eq_inst_bound else &r.cut_inst_bound;
+
+        if (cache.*) |bound| {
             if (std.mem.eql(f32, &bound, &r.inst_vals)) return sh;
         }
 
         rlgl.rlEnableShader(sh.id);
-        for (r.cut_inst_locs, r.inst_vals) |location, v| litUniform(location, &v, rl.SHADER_UNIFORM_FLOAT);
-        r.cut_inst_bound = r.inst_vals;
+        for (if (equal) r.eq_inst_locs else r.cut_inst_locs, r.inst_vals) |location, v| litUniform(location, &v, rl.SHADER_UNIFORM_FLOAT);
+        cache.* = r.inst_vals;
         return sh;
     }
 
@@ -4220,6 +4264,26 @@ pub const Renderer = struct {
         }
 
         if (two_sided) rlgl.rlEnableBackfaceCulling();
+    }
+
+    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize) void {
+        if (r.skip or count == 0 or vbo == 0) return;
+
+        rlgl.rlDisableBackfaceCulling();
+        rlgl.rlEnableShader(r.prepass_inst.id);
+        rlgl.rlSetUniform(r.prepass_sway[0], &r.inst_vals[0], rl.SHADER_UNIFORM_FLOAT, 1);
+        rlgl.rlSetUniform(r.prepass_sway[1], &r.inst_vals[1], rl.SHADER_UNIFORM_FLOAT, 1);
+
+        var i: usize = 0;
+
+        while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
+            var material = model.materials[@intCast(model.meshMaterial[i])];
+
+            material.shader = r.prepass_inst;
+            drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
+        }
+
+        rlgl.rlEnableBackfaceCulling();
     }
 
     pub fn drawStatic(r: *Renderer, model: rl.Model, vbo: c_uint, count: usize, two_sided: bool) void {

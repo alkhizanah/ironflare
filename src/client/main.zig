@@ -994,6 +994,10 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
         propart.lod_tolerance = if (__system_property_get("debug.df.lodtol", &tol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&tol, 0)) catch 1 else 1;
         propart.lod_pixels = if (__system_property_get("debug.df.lodpx", &lodpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&lodpx, 0)) catch 100 else 100;
 
+        var pre: [92]u8 = @splat(0);
+
+        propart.prepass_on = !(__system_property_get("debug.df.prepass", &pre) > 0 and pre[0] == '0');
+
         var ftol: [92]u8 = @splat(0);
         var minpx: [92]u8 = @splat(0);
 

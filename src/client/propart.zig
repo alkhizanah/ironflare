@@ -24,6 +24,7 @@ const glEndQuery = @import("glproc.zig").endQuery;
 const glGetQueryObjectuiv = @import("glproc.zig").getQueryObjectuiv;
 extern fn glColorMask(r: u8, g: u8, b: u8, a: u8) void;
 extern fn glDepthMask(f: u8) void;
+extern fn glDepthFunc(f: c_uint) void;
 
 const kind_count = props.kind_capacity;
 const max_steps = 7;
@@ -160,6 +161,7 @@ const Cell = struct {
 const cell_size: f32 = 32;
 const min_pixels: f32 = 5;
 pub var lod_pixels: f32 = 100;
+pub var prepass_on = true;
 pub var lod_tolerance: f32 = 1;
 pub var far_tolerance: f32 = 8;
 pub var chain_min_pixels: f32 = 24;
@@ -1386,8 +1388,48 @@ pub const Props = struct {
         picked[i] = found;
     }
 
+    fn cutoutBatch(p: *Props, b: Batch) bool {
+        const slot = &p.slots[b.kind];
+        const info = props.info(@fromBackingInt(@intCast(b.kind)));
+
+        return info.foliage or slot.leafy or (slot.impostor_pixels > 0 and b.level == far_level);
+    }
+
+    fn prepass(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
+        rlgl.rlDrawRenderBatchActive();
+        glColorMask(0, 0, 0, 0);
+
+        for (list) |b| {
+            if (!p.cutoutBatch(b)) continue;
+
+            const slot = &p.slots[b.kind];
+            const model = slot.model orelse continue;
+            const info = props.info(@fromBackingInt(@intCast(b.kind)));
+            const m = levelModel(slot, model, b.level) orelse continue;
+
+            r.setSway(switch (info.group) {
+                .tree => 1.0,
+                .bush => 0.8,
+                .ground => 0.6,
+                else => 0,
+            });
+            r.prepassRange(m, vbo, b.start, b.count);
+        }
+
+        glColorMask(1, 1, 1, 1);
+    }
+
     fn drawBatches(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
         var last: usize = kind_count;
+        const early = prepass_on and r.phase == .main;
+        const saved_clock = gfx.clock;
+
+        defer gfx.clock = saved_clock;
+
+        if (early) {
+            gfx.clock = saved_clock orelse @floatCast(rl.GetTime());
+            p.prepass(r, list, vbo);
+        }
 
         for (list) |b| {
             const slot = &p.slots[b.kind];
@@ -1408,7 +1450,21 @@ pub const Props = struct {
             }
 
             const card = slot.impostor_pixels > 0 and b.level == far_level;
+            const equal = early and p.cutoutBatch(b);
+
+            if (equal) {
+                glDepthFunc(0x0202);
+                glDepthMask(0);
+                r.equal_cut = true;
+            }
+
             r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card);
+
+            if (equal) {
+                glDepthFunc(0x0203);
+                glDepthMask(1);
+                r.equal_cut = false;
+            }
         }
 
         r.setMatId(-1);
