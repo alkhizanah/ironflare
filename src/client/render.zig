@@ -1323,7 +1323,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         }
 
         if (c.things_n > 0 and dist < chunk_things + c.r) {
-            for (c.things[0..c.things_n], c.things_bounds[0..c.things_n]) |m, piece| {
+            for (c.things[0..c.things_n], c.things_bounds[0..c.things_n], 0..) |m, piece, i| {
                 if (!gfx.boxVisible(piece)) continue;
 
                 if (!deco) {
@@ -1331,7 +1331,11 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
                     deco = true;
                 }
 
-                r.draw(m, mesh.identity, dist < 220 + c.r);
+                const cast = dist < 220 + c.r;
+                if (i == 0 and c.road_surface)
+                    r.drawRoadSurface(m, mesh.identity, cast)
+                else
+                    r.draw(m, mesh.identity, cast);
             }
         }
     }

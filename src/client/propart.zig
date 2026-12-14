@@ -1410,6 +1410,7 @@ pub const Props = struct {
     fn prepass(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
         rlgl.rlDrawRenderBatchActive();
         glColorMask(0, 0, 0, 0);
+        rlgl.rlDisableBackfaceCulling();
 
         for (list) |b| {
             if (!p.cutoutBatch(b)) continue;
@@ -1429,6 +1430,7 @@ pub const Props = struct {
             r.prepassRange(m, vbo, b.start, b.count, sway);
         }
 
+        rlgl.rlEnableBackfaceCulling();
         glColorMask(1, 1, 1, 1);
     }
 
@@ -1465,19 +1467,19 @@ pub const Props = struct {
             const card = slot.impostor_pixels > 0 and b.level == far_level;
             const equal = early and p.cutoutBatch(b);
 
-            if (equal) {
-                glDepthFunc(0x0202);
-                glDepthMask(0);
-                r.equal_cut = true;
+            if (equal != r.equal_cut) {
+                glDepthFunc(if (equal) 0x0202 else 0x0203);
+                glDepthMask(@intFromBool(!equal));
+                r.equal_cut = equal;
             }
 
             r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card);
+        }
 
-            if (equal) {
-                glDepthFunc(0x0203);
-                glDepthMask(1);
-                r.equal_cut = false;
-            }
+        if (r.equal_cut) {
+            glDepthFunc(0x0203);
+            glDepthMask(1);
+            r.equal_cut = false;
         }
 
         r.setMatId(-1);
