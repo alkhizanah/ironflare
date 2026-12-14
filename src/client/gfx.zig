@@ -788,7 +788,11 @@ const lit_fs_head =
     \\    if (ndl <= 0.0) return 1.0;
     \\    float s = staticVary(dist);
     \\    if (s <= 0.0) return 0.0;
+    \\#ifdef TERRAIN_BAKE
+    \\    return s;
+    \\#else
     \\    return min(dynVary(), s);
+    \\#endif
     \\}
     \\float carShadow(highp vec3 p) {
     \\    vec3 g = normalize(worldNormal);
@@ -927,6 +931,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    n = normalize(mix(n, studyNormal, study));
     \\    return mix(original, terrain, study);
     \\}
+    \\#ifdef TERRAIN_BAKE
+    \\float bakeLayer = 0.0;
+    \\#endif
     \\vec3 groundSurface(inout vec3 n, float dist) {
     \\    vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\#ifndef TERRAIN_PLAIN
@@ -1001,7 +1008,12 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    vec3 mean = max(mean4.rgb, vec3(0.03));
     \\    float rockTint = mix(0.9, terrainLook.w, terrainEven.w);
     \\    vec3 target = mix(g, mean, mix(terrainLook.w, rockTint, rock * steep)) * (1.0 - 0.16 * snowW * (1.0 - rock));
+    \\#ifdef TERRAIN_BAKE
+    \\    bakeLayer = l;
+    \\    vec3 rel = vec3(mix(1.0, nt.b, 0.5 * mean4.w));
+    \\#else
     \\    vec3 rel = mix(vec3(1.0), alb / mean, mean4.w) * mix(1.0, nt.b, 0.5 * mean4.w);
+    \\#endif
     \\    float far = smoothstep(30.0, 130.0, dist) * rock;
     \\    rel = mix(rel * mix(1.0, clamp(mv, 0.6, 1.4), terrainNormal.w), rel * 0.35 + macRel * 0.65, far);
     \\    rel *= mix(1.0, (0.5 + 0.75 * smoothstep(0.15, 0.7, nt.b)) * clamp(mv, 0.75, 1.25), rock * mix(0.85, 0.32, terrainEven.w));
@@ -1077,7 +1089,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float near = 1.0 - smoothstep(60.0, 280.0, dist);
     \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * amp * mix(0.5, 1.0, near);
     \\    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
-    \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\    vec3 v = normalize(viewPos - worldPos);
     \\    float nv = clamp(dot(wn, v), 0.0, 1.0);
     \\    float e = 1.0 - nv;
     \\    float e2 = e * e;
@@ -1286,7 +1298,11 @@ const lit_fs_cut =
 const lit_fs_surface =
     \\    vec3 n = normalize(worldNormal);
     \\    if (!gl_FrontFacing) n = -n;
+    \\#ifdef TERRAIN_BAKE
+    \\    float dist = 4.0;
+    \\#else
     \\    float dist = length(viewPos - worldPos);
+    \\#endif
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
     \\    float bakedOcc = 1.0;
     \\    float ambientFloor = 0.0;
@@ -1334,7 +1350,9 @@ const lit_fs_grounded =
     \\        ambientFloor = terrainEven.w * (0.18 + 0.20 * max(n.y, 0.0));
     \\    }
     \\#ifndef TERRAIN_DRY
+    \\#ifndef TERRAIN_BAKE
     \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) base = seaSurface(base, dist);
+    \\#endif
     \\#endif
     \\
 ;
@@ -1413,7 +1431,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float rough = mix(clamp(min(orm.g, 1.0 - coat), 0.08, 1.0), 0.22, roadSheen);
     \\    rough = mix(rough, 0.94, matteAsphalt);
     \\    float mtl = clamp(orm.b, 0.0, 1.0);
+    \\#ifdef TERRAIN_BAKE
+    \\    vec3 v = vec3(0.0, 1.0, 0.0);
+    \\#else
     \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\#endif
     \\    float nv = max(dot(n, v), 0.001);
     \\    vec3 h = normalize(sunDir + v);
     \\    float nh = max(dot(n, h), 0.0);
@@ -1439,7 +1461,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (specOcc * max(lightLook.z, 0.0));
     \\    }
+    \\#ifdef TERRAIN_BAKE
+    \\    vec3 reflected = envSpec;
+    \\#else
     \\    vec3 reflected = sunSpec + envSpec;
+    \\#endif
     \\    vec3 lin = diffuse + mix(reflected, min(reflected, diffuse * asphaltReflectionCap), matteAsphalt);
     \\    float toeSat = 3.0;
     \\    if (sway > 0.0) {
@@ -1459,6 +1485,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
     \\    vec3 col = mapLook(toDisplay(toneLinear(lin, toeSat)));
+    \\#ifdef TERRAIN_BAKE
+    \\    finalColor = vec4(col, bakeLayer / 16.0);
+    \\    return;
+    \\#endif
     \\#ifdef FXSW
     \\    if ((fxBits & 4) == 0) col = airFog(col, dist);
     \\#else
@@ -1532,12 +1562,41 @@ fn terrainVariant(comptime defines: []const u8) [:0]const u8 {
     return head ++ defines ++ lit_fs_terrain[head.len..];
 }
 
-const terrain_sources = [5][:0]const u8{
+const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
+    \\uniform sampler2D groundLit;
+    \\void main() {
+    \\    highp float dist = length(viewPos - worldPos);
+    \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\    vec4 b = texture(groundLit, vec2(fuv.x, 1.0 - fuv.y));
+    \\    vec3 n = normalize(worldNormal);
+    \\    vec3 an = abs(n);
+    \\    float side = step(n.y, terrainScree.z + 0.04);
+    \\    float sideX = step(an.z, an.x);
+    \\    highp vec2 suv = vec2(-worldPos.y, mix(worldPos.x * sign(n.z), -worldPos.z * sign(n.x), sideX));
+    \\    highp vec2 puv = mix(worldPos.xz, suv, side);
+    \\    float l = floor(b.a * 16.0 + 0.5);
+    \\    highp vec2 tuv = puv * (l < 0.5 ? terrainLook.x : terrainLook.y);
+    \\    vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
+    \\    vec3 mean = max(textureLod(terrainLib, vec3(tuv, l), 12.0).rgb, vec3(0.03));
+    \\    float keep = l < 0.5 ? 0.65 * smoothstep(30.0, 130.0, dist) : 0.0;
+    \\    vec3 col = b.rgb * mix(alb / mean, vec3(1.0), keep);
+    \\    if (sea.x > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
+    \\        vec3 lit = pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
+    \\        col = seaSurface(col / lit, dist) * lit;
+    \\    }
+    \\    finalColor = vec4(airFog(col, dist), 1.0);
+    \\}
+;
+
+const terrain_sources = [8][:0]const u8{
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN"),
     terrainVariant("\n#define LIT_TERRAIN"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN"),
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_BAKE\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN"),
+    lit_fs_terrain_baked,
 };
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
@@ -2225,6 +2284,7 @@ const Locs = struct {
     terrain_normal: c_int,
     terrain_mean: c_int,
     terrain_pick_mean: c_int,
+    ground_lit: c_int,
     terrain_snow: c_int,
     terrain_pave: c_int,
     terrain_even: c_int,
@@ -2302,6 +2362,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .terrain_normal = rl.GetShaderLocation(sh, "terrainNormal"),
         .terrain_mean = rl.GetShaderLocation(sh, "terrainMean"),
         .terrain_pick_mean = rl.GetShaderLocation(sh, "terrainPickMean"),
+        .ground_lit = rl.GetShaderLocation(sh, "groundLit"),
         .terrain_snow = rl.GetShaderLocation(sh, "terrainSnow"),
         .terrain_pave = rl.GetShaderLocation(sh, "terrainPave"),
         .terrain_even = rl.GetShaderLocation(sh, "terrainEven"),
@@ -2564,8 +2625,8 @@ var inst_frame: usize = 0;
 var inst_ring: usize = 0;
 var sway_loc: c_int = -2;
 var solid_sea_loc: c_int = -2;
-var terrain_sea_loc: [5]c_int = @splat(-2);
-var terrain_matlib_loc: [5]c_int = @splat(-2);
+var terrain_sea_loc: [8]c_int = @splat(-2);
+var terrain_matlib_loc: [8]c_int = @splat(-2);
 var emission_loc: [2][2]c_int = .{ .{ -2, -2 }, .{ -2, -2 } };
 var emission_on = false;
 var sheen_loc: [2]c_int = .{ -2, -2 };
@@ -2976,6 +3037,9 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
     rlgl.rlDisableShader();
 }
 
+pub const GroundBake = enum { off, baking, baked };
+const ground_lit_slot: c_int = 2;
+
 pub const Renderer = struct {
     lit: rl.Shader,
     lit_open: rl.Shader,
@@ -3001,9 +3065,11 @@ pub const Renderer = struct {
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    lit_terrain: [5]rl.Shader,
-    terrain_locs: [5]Locs,
-    terrain_material: [5]rl.Material,
+    lit_terrain: [8]rl.Shader,
+    terrain_locs: [8]Locs,
+    terrain_material: [8]rl.Material,
+    ground_lit: rl.RenderTexture2D = std.mem.zeroes(rl.RenderTexture2D),
+    ground_bake: GroundBake = .off,
     depth: rl.Shader,
     depth_inst: rl.Shader,
     depth_skin: rl.Shader = undefined,
@@ -3131,7 +3197,7 @@ pub const Renderer = struct {
 
         assets.pace();
 
-        var lit_terrain: [5]rl.Shader = undefined;
+        var lit_terrain: [8]rl.Shader = undefined;
 
         inline for (terrain_sources, 0..) |src, k| {
             lit_terrain[k] = fastShader(lit_rigid_vs, src);
@@ -3146,8 +3212,8 @@ pub const Renderer = struct {
 
         var solid_material = rl.LoadMaterialDefault();
 
-        var terrain_material: [5]rl.Material = undefined;
-        var terrain_locs: [5]Locs = undefined;
+        var terrain_material: [8]rl.Material = undefined;
+        var terrain_locs: [8]Locs = undefined;
 
         for (&terrain_material, &terrain_locs, lit_terrain) |*m, *l, sh| {
             m.* = rl.LoadMaterialDefault();
@@ -3952,6 +4018,7 @@ pub const Renderer = struct {
     fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, env_unit: c_int, shadow_unit: c_int) void {
         rlgl.rlEnableShader(sh.id);
         litUniform(l.env_map, &env_unit, rl.SHADER_UNIFORM_INT);
+        litUniform(l.ground_lit, &ground_lit_slot, rl.SHADER_UNIFORM_INT);
         litUniform(l.shadow_map, &shadow_unit, rl.SHADER_UNIFORM_INT);
         if (l.light_vp >= 0) rlgl.rlSetUniformMatrix(l.light_vp, asMat(rlgl.Matrix, r.light_vp));
         litUniform(l.sun_dir, &sun, rl.SHADER_UNIFORM_VEC3);
@@ -4476,7 +4543,14 @@ pub const Renderer = struct {
 
         const below = if (shared.terrain.sea()) |s| floor < s.top else false;
         const lean = terrainlib.pave[3] == 0 and terrainlib.even[0] == 0 and terrainlib.even[1] == 0 and terrainlib.normal[2] >= 1 and terrainlib.snow[3] == 0;
-        const k: usize = if (terrainlib.even[3] > 0.5) 2 else @as(usize, if (below) 1 else 0) + @as(usize, if (lean) 3 else 0);
+        const plain: usize = if (terrainlib.even[3] > 0.5) 2 else @as(usize, if (below) 1 else 0) + @as(usize, if (lean) 3 else 0);
+        const k: usize = if (!lean or plain == 2) plain else switch (r.ground_bake) {
+            .off => plain,
+            .baking => plain + 2,
+            .baked => 7,
+        };
+
+        if (k == 7) r.terrain_material[7].maps[@intCast(ground_lit_slot)].texture = r.ground_lit.texture;
 
         tally(m, 1);
         rl.DrawMesh(m, r.terrain_material[k], transform);

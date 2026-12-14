@@ -2372,6 +2372,7 @@ fn session(ui_dir: []const u8) bool {
     if (staticWanted()) {
         loadStep("Lighting the map", 0.98);
         bakeStatic(&renderer, &models, scenery, game.view());
+        render.bakeGround(&renderer);
         loadStep("Lighting the map", 0.99);
     }
 
@@ -2900,7 +2901,10 @@ fn session(ui_dir: []const u8) bool {
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
-        if (staticWanted()) bakeStatic(&renderer, &models, scenery, now);
+        if (staticWanted()) {
+            bakeStatic(&renderer, &models, scenery, now);
+            render.bakeGround(&renderer);
+        }
 
         lightbake.loadProbes();
 

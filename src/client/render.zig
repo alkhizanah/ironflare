@@ -4,6 +4,7 @@ const track = @import("track.zig");
 const trackside = @import("trackside.zig");
 const occlude = @import("occlude.zig");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
@@ -1321,6 +1322,51 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         }
     }
 }
+
+pub fn bakeGround(r: *gfx.Renderer) void {
+    const e = models_mod.ground_extent;
+
+    r.ground_bake = .off;
+
+    if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
+
+    if (r.ground_lit.id != 0) rl.UnloadRenderTexture(r.ground_lit);
+
+    r.ground_lit = rl.LoadRenderTexture(ground_lit_size, ground_lit_size);
+
+    if (r.ground_lit.id == 0) return;
+
+    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = e * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
+    const had_post = r.post;
+
+    r.post = false;
+    r.ground_bake = .baking;
+    rl.BeginTextureMode(r.ground_lit);
+    rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+    r.begin(cam, 0);
+    rlgl.rlDisableColorBlend();
+
+    for (models_mod.chunks) |c| {
+        const ground = if (c.hi.triangleCount > 0) c.hi else c.lo;
+
+        if (ground.triangleCount == 0) continue;
+
+        r.setChunkGround(true, c.wet or !dry_skip);
+        r.drawTerrain(ground, mesh.identity, true, c.floor);
+        r.setChunkGround(false, false);
+    }
+
+    rlgl.rlEnableColorBlend();
+    r.end();
+    rl.EndTextureMode();
+    r.post = had_post;
+    rl.GenTextureMipmaps(&r.ground_lit.texture);
+    rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
+    r.ground_bake = .baked;
+}
+
+const ground_lit_size: c_int = 2048;
 
 fn dust(eye: Vec3, t: f32) void {
     const cur = shared.terrain.current;
