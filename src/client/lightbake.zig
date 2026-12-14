@@ -264,7 +264,7 @@ var vol_tex: c_uint = 0;
 var base_tex: c_uint = 0;
 var blank_vol: c_uint = 0;
 var blank_base: c_uint = 0;
-var programs: [16]c_uint = @splat(0);
+var programs: [32]c_uint = @splat(0);
 var program_count: usize = 0;
 
 pub var probe_count: usize = 0;

@@ -554,11 +554,16 @@ const lit_fs_head =
     \\uniform vec3 sunDir;
     \\uniform vec3 sunColor;
     \\uniform vec3 viewPos;
+    \\#if defined(LIT_LEAF) || defined(LIT_PROP)
+    \\const float roughness = 0.9;
+    \\const float metallic = 0.0;
+    \\#else
     \\uniform float roughness;
     \\uniform float metallic;
+    \\#endif
     \\uniform float fogDensity;
     \\uniform float shadowTexel;
-    \\#ifdef LIT_TERRAIN
+    \\#if defined(LIT_TERRAIN) || defined(LIT_LEAF) || defined(LIT_PROP)
     \\const float glassAlpha = 0.0;
     \\const float sheen = 0.0;
     \\const float gunMr = 0.0;
@@ -605,6 +610,12 @@ const lit_fs_head =
     \\#ifdef LIT_TERRAIN
     \\const float skinned = 0.0;
     \\const float sway = 0.0;
+    \\#elif defined(LIT_LEAF)
+    \\const float skinned = 0.0;
+    \\const float sway = 1.0;
+    \\#elif defined(LIT_PROP)
+    \\const float skinned = 0.0;
+    \\uniform highp float sway;
     \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
@@ -621,7 +632,7 @@ const lit_fs_head =
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\uniform vec4 pbrLook;
-    \\#ifdef LIT_TERRAIN
+    \\#if defined(LIT_TERRAIN) || defined(LIT_LEAF) || defined(LIT_PROP)
     \\const vec3 emissive = vec3(0.0);
     \\#else
     \\uniform vec3 emissive;
@@ -767,6 +778,9 @@ const lit_fs_head =
     \\#ifdef FXSW
     \\    float lit = staticShadow < 1.5 ? texture(shadowMap, sp) : (staticShadow > 3.5 ? pairShadow(shadowMap, sp, shadowTexel) : tentShadow(shadowMap, sp, staticSize));
     \\    return mix(1.0, lit, smoothstep(0.0, abs(shadowBias.w), min(rim.x, rim.y)) * (1.0 - smoothstep(shadowFar.x, shadowFar.y, dist)));
+    \\#elif defined(HARD_STATIC)
+    \\    float lit = texture(shadowMap, sp);
+    \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#else
     \\    float lit = staticShadow > 1.5 ? tentShadow(shadowMap, sp, staticSize) : texture(shadowMap, sp);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
@@ -1308,7 +1322,8 @@ const lit_fs_surface =
     \\    float ambientFloor = 0.0;
 ;
 
-const lit_fs_post = lit_fs_surface ++ "\n" ++
+const lit_fs_post = lit_fs_surface ++ "\n" ++ lit_fs_normal;
+const lit_fs_normal =
     \\#ifdef BAKED_PROPS
     \\    if (hasNormalMap) {
     \\#endif
@@ -1660,6 +1675,36 @@ const lit_fs_contact =
 const lit_fs_plain = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_contact ++ lit_fs_light;
 const lit_fs_plain_eq = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_leaf_head = "#version 330\n#define LIT_LEAF\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..];
+const lit_fs_leaf_layer =
+    \\    if (layered > 0.5 && tint.a < 0.97) {
+    \\        float lay = floor(tint.a * 64.0 + 0.5);
+    \\        float sl = mod(lay, 2.0) > 0.5 ? 31.5 + lay * 0.5 : lay * 0.5;
+    \\        vec3 m = vec3(texture(matLib, vec3(uv * uvScale, sl)).r * 2.0);
+    \\        base *= max(1.0 + (m - 1.0) * (layered > 3.5 ? 0.85 : 0.6), vec3(0.0));
+    \\    }
+    \\
+;
+const lit_fs_leaf_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const lit_fs_prop_lean = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+
+const InstProgram = struct { shader: rl.Shader, locs: [inst_names.len]c_int };
+
+fn instProgram(shader_in: rl.Shader) InstProgram {
+    var sh = shader_in;
+    var locs: [inst_names.len]c_int = undefined;
+    const matlib_unit = matlib_slot;
+
+    for (inst_names, &locs) |name, *location| location.* = rl.GetShaderLocation(sh, name);
+
+    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "matLib"), &matlib_unit, rl.SHADER_UNIFORM_INT);
+    sh.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(sh, "instanceTransform");
+    assets.pace();
+
+    return .{ .shader = sh, .locs = locs };
+}
+
 const inst_names = [_][:0]const u8{ "sway", "swayTime", "matId", "layered", "uvScale", "layerContrast", "detail", "glassAlpha", "roughness", "metallic" };
 
 const lit_fs_car_head =
@@ -3060,6 +3105,20 @@ pub const Renderer = struct {
     inst_vals: [inst_names.len]f32 = @splat(0),
     cut_inst_bound: ?[inst_names.len]f32 = null,
     eq_inst_bound: ?[inst_names.len]f32 = null,
+    leaf_eq: rl.Shader,
+    leaf_cut: rl.Shader,
+    leaf_eq_locs: Locs,
+    leaf_cut_locs: Locs,
+    leaf_eq_inst_locs: [inst_names.len]c_int,
+    leaf_cut_inst_locs: [inst_names.len]c_int,
+    leaf_eq_bound: ?[inst_names.len]f32 = null,
+    leaf_cut_bound: ?[inst_names.len]f32 = null,
+    leaf_normal: [2]bool = @splat(false),
+    prop_lean: rl.Shader,
+    prop_lean_locs: Locs,
+    prop_lean_inst_locs: [inst_names.len]c_int,
+    prop_lean_bound: ?[inst_names.len]f32 = null,
+    prop_lean_normal: bool = false,
     surface: ?Surface = null,
     gun_mr: bool = false,
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
@@ -3180,6 +3239,9 @@ pub const Renderer = struct {
         lit_inst_eq.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_eq, "instanceTransform");
         assets.pace();
 
+        const leaf_eq = instProgram(fastShader(lit_inst_vs, lit_fs_leaf_eq));
+        const leaf_cut = instProgram(fastShader(lit_inst_vs, lit_fs_leaf_cut));
+        const prop_lean = instProgram(fastShader(lit_inst_vs, lit_fs_prop_lean));
         var prepass_inst = fastShader(lit_inst_vs, prepass_fs);
 
         prepass_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(prepass_inst, "instanceTransform");
@@ -3206,7 +3268,7 @@ pub const Renderer = struct {
             assets.pace();
         }
 
-        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
+        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid, leaf_eq.shader, leaf_cut.shader, prop_lean.shader }) |sh| lightbake.attach(sh);
 
         for (lit_terrain) |sh| lightbake.attach(sh);
 
@@ -3278,6 +3340,15 @@ pub const Renderer = struct {
             .lit_inst_eq = lit_inst_eq,
             .eq_locs = locsFor(lit_inst_eq),
             .eq_inst_locs = eq_inst_locs,
+            .leaf_eq = leaf_eq.shader,
+            .leaf_cut = leaf_cut.shader,
+            .leaf_eq_locs = locsFor(leaf_eq.shader),
+            .leaf_cut_locs = locsFor(leaf_cut.shader),
+            .leaf_eq_inst_locs = leaf_eq.locs,
+            .leaf_cut_inst_locs = leaf_cut.locs,
+            .prop_lean = prop_lean.shader,
+            .prop_lean_locs = locsFor(prop_lean.shader),
+            .prop_lean_inst_locs = prop_lean.locs,
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -3718,6 +3789,9 @@ pub const Renderer = struct {
         r.car_look_bound = null;
         r.cut_inst_bound = null;
         r.eq_inst_bound = null;
+        r.leaf_eq_bound = null;
+        r.leaf_cut_bound = null;
+        r.prop_lean_bound = null;
         car_eye = view;
 
         glproc.depthRange(0, 1);
@@ -3824,6 +3898,9 @@ pub const Renderer = struct {
         r.inst_sediment = false;
         r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.leaf_eq, r.leaf_eq_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.leaf_cut, r.leaf_cut_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.prop_lean, r.prop_lean_locs, view, sun, texel, env_unit, shadow_unit);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -4075,7 +4152,7 @@ pub const Renderer = struct {
         sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = normal_loc;
         litUniform(normal_loc, &normal_unit, rl.SHADER_UNIFORM_INT);
 
-        const static_on: f32 = if (!r.static_shadow or fx_off & 4 != 0) 0 else if (fx_off & 64 != 0) 2 else if (fx_off & 16 != 0) 3 else if (fx_off & 8192 != 0) 4 else if (settings.soft_shadows) 3 else 1;
+        const static_on = r.staticMode();
         const shadow_far = if (fx_off & 2048 != 0) [2]f32{ 60, 80 } else [2]f32{ 1e5, 1e6 };
 
         const bits: c_int = @intCast((fx_off >> 14) & 15);
@@ -4421,6 +4498,70 @@ pub const Renderer = struct {
         r.inst_vals[1] = t;
     }
 
+    fn staticMode(r: *const Renderer) f32 {
+        return if (!r.static_shadow or fx_off & 4 != 0) 0 else if (fx_off & 64 != 0) 2 else if (fx_off & 16 != 0) 3 else if (fx_off & 8192 != 0) 4 else if (settings.soft_shadows) 3 else 1;
+    }
+
+    fn leafShader(r: *Renderer, material: rl.Material, equal: bool) ?rl.Shader {
+        const v = r.inst_vals;
+
+        if (v[0] <= 0 or (v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+
+        const sh = if (equal) r.leaf_eq else r.leaf_cut;
+
+        if (assets.mobile) {
+            const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
+            const bound = &r.leaf_normal[@intFromBool(equal)];
+
+            if (has_normal != bound.*) {
+                const on: c_int = @intFromBool(has_normal);
+
+                rl.SetShaderValue(sh, (if (equal) r.leaf_eq_locs else r.leaf_cut_locs).has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+                bound.* = has_normal;
+            }
+        }
+        const cache = if (equal) &r.leaf_eq_bound else &r.leaf_cut_bound;
+
+        if (cache.*) |bound| {
+            if (std.mem.eql(f32, &bound, &v)) return sh;
+        }
+
+        rlgl.rlEnableShader(sh.id);
+        for (if (equal) r.leaf_eq_inst_locs else r.leaf_cut_inst_locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        cache.* = v;
+
+        return sh;
+    }
+
+    fn propShader(r: *Renderer, material: rl.Material) ?rl.Shader {
+        const v = r.inst_vals;
+
+        if ((v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+
+        const sh = r.prop_lean;
+
+        if (assets.mobile) {
+            const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
+
+            if (has_normal != r.prop_lean_normal) {
+                const on: c_int = @intFromBool(has_normal);
+
+                rl.SetShaderValue(sh, r.prop_lean_locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+                r.prop_lean_normal = has_normal;
+            }
+        }
+
+        if (r.prop_lean_bound) |bound| {
+            if (std.mem.eql(f32, &bound, &v)) return sh;
+        }
+
+        rlgl.rlEnableShader(sh.id);
+        for (r.prop_lean_inst_locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        r.prop_lean_bound = v;
+
+        return sh;
+    }
+
     fn instShader(r: *Renderer, material: rl.Material, two_sided: bool) rl.Shader {
         if (r.phase == .shadow) return r.depth_inst;
 
@@ -4429,6 +4570,11 @@ pub const Renderer = struct {
 
         const cutout = two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
         const equal = cutout and r.equal_cut;
+
+        if (cutout) {
+            if (r.leafShader(material, equal)) |leaf| return leaf;
+        }
+
         const sh = if (equal) r.lit_inst_eq else if (cutout) r.lit_inst_cut else r.lit_inst;
 
         if (assets.mobile) {
@@ -4444,6 +4590,11 @@ pub const Renderer = struct {
 
         if (!cutout) {
             const sediment = shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
+
+            if (!sediment) {
+                if (r.propShader(material)) |lean| return lean;
+            }
+
             if (sediment != r.inst_sediment) {
                 const use: c_int = @intFromBool(sediment);
                 rl.SetShaderValue(sh, r.inst_locs.sediment_contact, &use, rl.SHADER_UNIFORM_INT);
