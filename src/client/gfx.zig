@@ -3038,6 +3038,8 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
 }
 
 pub const GroundBake = enum { off, baking, baked };
+var fallback_sh: [9][3]f32 = undefined;
+var fallback_key: ?[6]f32 = null;
 const ground_lit_slot: c_int = 2;
 
 pub const Renderer = struct {
@@ -3903,6 +3905,17 @@ pub const Renderer = struct {
         return .{ sun_gain * pbr_sun * exp, lod, tone_desat - 0.15, pbr_env * exp * pbr_amb * todSky(r.tod) };
     }
 
+    fn cachedFallback(r: *const Renderer) *const [9][3]f32 {
+        const key = [6]f32{ r.fog_color[0], r.fog_color[1], r.fog_color[2], r.zenith[0], r.zenith[1], r.zenith[2] };
+
+        if (fallback_key == null or !std.meta.eql(fallback_key.?, key)) {
+            fallback_sh = skyFallback(r);
+            fallback_key = key;
+        }
+
+        return &fallback_sh;
+    }
+
     fn skyFallback(r: *const Renderer) [9][3]f32 {
         var out: [9][3]f32 = @splat(@splat(0));
         const rows = 16;
@@ -3940,8 +3953,7 @@ pub const Renderer = struct {
     }
 
     pub fn irradiance(r: *const Renderer, pbr: [4]f32, sun_scale: f32) [9][3]f32 {
-        const fallback = skyFallback(r);
-        const src: *const [9][3]f32 = if (skysh.find(skyName())) |m| &m.sh else &fallback;
+        const src: *const [9][3]f32 = if (skysh.find(skyName())) |m| &m.sh else cachedFallback(r);
         const yaw = photo.yaw(r.sun_dir);
         const c1 = @cos(yaw);
         const s1 = @sin(yaw);
