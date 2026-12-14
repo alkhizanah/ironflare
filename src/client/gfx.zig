@@ -558,9 +558,15 @@ const lit_fs_head =
     \\uniform float metallic;
     \\uniform float fogDensity;
     \\uniform float shadowTexel;
+    \\#ifdef LIT_TERRAIN
+    \\const float glassAlpha = 0.0;
+    \\const float sheen = 0.0;
+    \\const float gunMr = 0.0;
+    \\#else
     \\uniform float glassAlpha;
     \\uniform float sheen;
     \\uniform float gunMr;
+    \\#endif
     \\uniform float prism;
     \\uniform float courtyard;
     \\uniform sampler2D mtex3;
@@ -596,8 +602,13 @@ const lit_fs_head =
     \\uniform vec4 partTint[3];
     \\uniform vec3 partMean;
     \\uniform float tinted;
+    \\#ifdef LIT_TERRAIN
+    \\const float skinned = 0.0;
+    \\const float sway = 0.0;
+    \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
+    \\#endif
     \\uniform vec3 irrSH[9];
     \\uniform vec3 irrDown;
     \\uniform float roughEnv;
@@ -610,7 +621,11 @@ const lit_fs_head =
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\uniform vec4 pbrLook;
+    \\#ifdef LIT_TERRAIN
+    \\const vec3 emissive = vec3(0.0);
+    \\#else
     \\uniform vec3 emissive;
+    \\#endif
     \\uniform sampler2D emissionMap;
     \\uniform sampler2D envMap;
     \\uniform float envYaw;
@@ -929,21 +944,25 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    float grassW = smoothstep(0.0, 0.035, g.g - max(g.r * 0.97, g.b * 1.12));
     \\    float snowW = smoothstep(0.66, 0.76, lum) * (1.0 - smoothstep(0.1, 0.18, sat));
     \\    float paintSnow = snowW;
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainPave.w > 0.0) {
     \\        paintSnow = mix(snowW, max(snowW, smoothstep(0.5, 0.7, lum) * (1.0 - smoothstep(0.12, 0.25, sat))), terrainPave.w);
     \\        g = mix(g, terrainMean[int(terrainPick.y * 0.5 + 0.25)].rgb * vec3(1.0, 0.97, 0.85), paintSnow * terrainPave.w);
     \\        snowW *= 1.0 - terrainPave.w;
     \\    }
+    \\#endif
     \\    float greyW = (1.0 - smoothstep(0.1, 0.2, sat)) * (1.0 - snowW) * (1.0 - grassW);
     \\    float warm = max(1.0 - grassW - snowW - greyW, 0.0);
     \\    float sandW = warm * smoothstep(0.46, 0.56, lum);
     \\    float dirtW = warm - sandW;
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainEven.x > 0.0) {
     \\        vec3 sm = terrainMean[int(terrainPick.z * 0.5 + 0.25)].rgb;
     \\        float bd = texture(groundDetail, worldPos.xz * 0.37).b;
     \\        float lift = terrainEven.x * warm * (1.0 - smoothstep(0.4, 0.6, lum)) * smoothstep(0.3, 0.55, bd + 0.15);
     \\        g = mix(g, sm * (mix(lum, terrainEven.z, 0.75) / max(dot(sm, vec3(0.3, 0.59, 0.11)), 0.05)), lift);
     \\    }
+    \\#endif
     \\    float side = step(n.y, terrainScree.z + 0.04);
     \\    float sideX = step(an.z, an.x);
     \\    highp vec2 suv = vec2(-worldPos.y, mix(worldPos.x * sign(n.z), -worldPos.z * sign(n.x), sideX));
@@ -988,6 +1007,7 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    rel *= mix(1.0, (0.5 + 0.75 * smoothstep(0.15, 0.7, nt.b)) * clamp(mv, 0.75, 1.25), rock * mix(0.85, 0.32, terrainEven.w));
     \\    vec3 col = target * rel;
     \\    float pave = 0.0;
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainNormal.z < 1.0) {
     \\        float paveW = (1.0 - smoothstep(terrainPave.x, terrainPave.y, sat)) * (1.0 - grassW) * (1.0 - paintSnow * (1.0 - terrainPave.z));
     \\        pave = paveW * (1.0 - terrainNormal.z) * (1.0 - rock) * smoothstep(terrainScree.z, terrainScree.z + 0.08, ny0);
@@ -998,6 +1018,8 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        pd *= 0.95 * mix(0.55, 1.0, 1.0 - smoothstep(20.0, 140.0, dist)) * mix(1.0, 0.55, snowW);
     \\        col = mix(col, g * (1.0 + pd), pave);
     \\    }
+    \\#endif
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainEven.y > 0.0) {
     \\        float pf = (1.0 - smoothstep(12.0, 45.0, dist)) * (1.0 - rock) * (1.0 - pave) * (1.0 - grassW) * terrainEven.y;
     \\        vec4 pn = texture(groundDetail, puv * 2.3 + vec2(0.37, 0.71));
@@ -1005,6 +1027,8 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        float lit = smoothstep(0.66, 0.78, pn.a);
     \\        col *= 1.0 - peb * mix(0.32, -0.12, lit);
     \\    }
+    \\#endif
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainPave.w > 0.0) {
     \\        float shadeSide = smoothstep(0.02, -0.2, dot(n.xz, sunDir.xz));
     \\        float hollow = smoothstep(0.9, 0.55, gm.a);
@@ -1012,13 +1036,16 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        float patchSnow = terrainPave.w * field * smoothstep(0.5, 0.7, ny0) * (1.0 - rock) * (1.0 - pave);
     \\        col = mix(col, terrainSnow.rgb * (0.85 + 0.15 * nt.b), patchSnow);
     \\    }
+    \\#endif
     \\    vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rock) * (1.0 - pave);
     \\    n = normalize(n + tx * nm.x + ty * nm.y);
+    \\#ifndef TERRAIN_LEAN
     \\    if (terrainSnow.w > 0.0) {
     \\        float ledge = smoothstep(0.16, 0.3, n.y - ny0 + jit * 0.05) * (1.0 - smoothstep(terrainScree.y - 0.1, terrainScree.z, ny0)) * rock * terrainSnow.w * 0.9;
     \\        ledge = max(ledge, (1.0 - smoothstep(0.8, 0.9, mv)) * smoothstep(0.15, 0.35, ny0) * rock * terrainSnow.w * 0.85);
     \\        col = mix(col, terrainSnow.rgb * (0.92 + 0.08 * nt.b), ledge);
     \\    }
+    \\#endif
     \\    col = mix(col, fogColor, smoothstep(90.0, 420.0, dist) * 0.3 * rock);
     \\    groundOcc = min(gm.a * groundFill.w + skyFill.w, 1.0);
     \\    return col;
@@ -1505,7 +1532,13 @@ fn terrainVariant(comptime defines: []const u8) [:0]const u8 {
     return head ++ defines ++ lit_fs_terrain[head.len..];
 }
 
-const terrain_sources = [3][:0]const u8{ terrainVariant("\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"), terrainVariant("\n#define TERRAIN_PLAIN"), lit_fs_terrain };
+const terrain_sources = [5][:0]const u8{
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN"),
+    terrainVariant("\n#define LIT_TERRAIN"),
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
+    terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_LEAN\n#define TERRAIN_PLAIN"),
+};
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -2531,8 +2564,8 @@ var inst_frame: usize = 0;
 var inst_ring: usize = 0;
 var sway_loc: c_int = -2;
 var solid_sea_loc: c_int = -2;
-var terrain_sea_loc: [3]c_int = .{ -2, -2, -2 };
-var terrain_matlib_loc: [3]c_int = .{ -2, -2, -2 };
+var terrain_sea_loc: [5]c_int = @splat(-2);
+var terrain_matlib_loc: [5]c_int = @splat(-2);
 var emission_loc: [2][2]c_int = .{ .{ -2, -2 }, .{ -2, -2 } };
 var emission_on = false;
 var sheen_loc: [2]c_int = .{ -2, -2 };
@@ -2968,9 +3001,9 @@ pub const Renderer = struct {
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    lit_terrain: [3]rl.Shader,
-    terrain_locs: [3]Locs,
-    terrain_material: [3]rl.Material,
+    lit_terrain: [5]rl.Shader,
+    terrain_locs: [5]Locs,
+    terrain_material: [5]rl.Material,
     depth: rl.Shader,
     depth_inst: rl.Shader,
     depth_skin: rl.Shader = undefined,
@@ -3098,7 +3131,7 @@ pub const Renderer = struct {
 
         assets.pace();
 
-        var lit_terrain: [3]rl.Shader = undefined;
+        var lit_terrain: [5]rl.Shader = undefined;
 
         inline for (terrain_sources, 0..) |src, k| {
             lit_terrain[k] = fastShader(lit_rigid_vs, src);
@@ -3113,8 +3146,8 @@ pub const Renderer = struct {
 
         var solid_material = rl.LoadMaterialDefault();
 
-        var terrain_material: [3]rl.Material = undefined;
-        var terrain_locs: [3]Locs = undefined;
+        var terrain_material: [5]rl.Material = undefined;
+        var terrain_locs: [5]Locs = undefined;
 
         for (&terrain_material, &terrain_locs, lit_terrain) |*m, *l, sh| {
             m.* = rl.LoadMaterialDefault();
@@ -4442,7 +4475,8 @@ pub const Renderer = struct {
         if (r.skip or r.phase == .shadow) return r.draw(m, transform, cast);
 
         const below = if (shared.terrain.sea()) |s| floor < s.top else false;
-        const k: usize = if (terrainlib.even[3] > 0.5) 2 else if (below) 1 else 0;
+        const lean = terrainlib.pave[3] == 0 and terrainlib.even[0] == 0 and terrainlib.even[1] == 0 and terrainlib.normal[2] >= 1 and terrainlib.snow[3] == 0;
+        const k: usize = if (terrainlib.even[3] > 0.5) 2 else @as(usize, if (below) 1 else 0) + @as(usize, if (lean) 3 else 0);
 
         tally(m, 1);
         rl.DrawMesh(m, r.terrain_material[k], transform);
