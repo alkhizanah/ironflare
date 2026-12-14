@@ -1370,7 +1370,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 bounceOcc = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (0.6417 - 4.7951 * alb)) * ao + (2.7552 * alb + 0.6903)) * ao);
     \\    vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
     \\    vec3 shEven = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
-    \\    vec3 amb = max(shEven + shOdd, vec3(0.0));
+    \\    vec3 irrN = max(shEven + shOdd, vec3(0.0));
+    \\    vec3 amb = irrN;
     \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
     \\    amb *= bounceOcc;
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
@@ -1398,9 +1399,12 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 fms = fss * favg / (1.0 - (1.0 - ess) * favg);
     \\    vec3 diffuse = amb * (fms * (1.0 - ess) + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
     \\    vec3 sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
-    \\    vec3 r = reflect(-v, n);
-    \\    float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    \\    vec3 envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (specOcc * max(lightLook.z, 0.0));
+    \\    vec3 envSpec = irrN * fss * max(lightLook.z, 0.0);
+    \\    if (rough < 0.6 || mtl > 0.05 || gunMr > 0.5 || skinned > 0.0 || sheen > 0.0 || glassAlpha > 0.0 || roadSheen > 0.0) {
+    \\        vec3 r = reflect(-v, n);
+    \\        float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
+    \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (specOcc * max(lightLook.z, 0.0));
+    \\    }
     \\    vec3 reflected = sunSpec + envSpec;
     \\    vec3 lin = diffuse + mix(reflected, min(reflected, diffuse * asphaltReflectionCap), matteAsphalt);
     \\    float toeSat = 3.0;
