@@ -264,8 +264,6 @@ var vol_tex: c_uint = 0;
 var base_tex: c_uint = 0;
 var blank_vol: c_uint = 0;
 var blank_base: c_uint = 0;
-var programs: [32]c_uint = @splat(0);
-var program_count: usize = 0;
 
 pub var probe_count: usize = 0;
 pub var off = false;
@@ -1118,7 +1116,7 @@ fn blanks() void {
 }
 
 pub fn attach(sh: rl.Shader) void {
-    if (sh.id == 0 or program_count >= programs.len) return;
+    if (sh.id == 0) return;
 
     var look = sky_look;
 
@@ -1134,8 +1132,6 @@ pub fn attach(sh: rl.Shader) void {
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyVol"), &vol_unit, rl.SHADER_UNIFORM_INT);
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyBase"), &base_unit, rl.SHADER_UNIFORM_INT);
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyLook"), &look, rl.SHADER_UNIFORM_VEC4);
-    programs[program_count] = sh.id;
-    program_count += 1;
 }
 
 pub fn bind() void {
