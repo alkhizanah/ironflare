@@ -986,6 +986,8 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    if (terrainNormal.z < 1.0) {
     \\        float paveW = (1.0 - smoothstep(terrainPave.x, terrainPave.y, sat)) * (1.0 - grassW) * (1.0 - paintSnow * (1.0 - terrainPave.z));
     \\        pave = paveW * (1.0 - terrainNormal.z) * (1.0 - rock) * smoothstep(terrainScree.z, terrainScree.z + 0.08, ny0);
+    \\    }
+    \\    if (pave > 0.0) {
     \\        vec4 ow = vec4(grassW, dirtW, sandW + snowW * 0.4, greyW);
     \\        float pd = dot((texture(groundDetail, puv * 0.42) - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), ow) / max(ow.x + ow.y + ow.z + ow.w, 0.001);
     \\        pd *= 0.95 * mix(0.55, 1.0, 1.0 - smoothstep(20.0, 140.0, dist)) * mix(1.0, 0.55, snowW);
