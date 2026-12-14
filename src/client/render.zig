@@ -22,6 +22,7 @@ const nitrofx = @import("nitrofx.zig");
 const startlights = @import("startlights.zig");
 const nitro = @import("nitro.zig");
 const assets = @import("assets.zig");
+const groundbake = @import("groundbake.zig");
 
 var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
@@ -1329,12 +1330,21 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
 
 pub fn bakeGround(r: *gfx.Renderer) void {
     const e = models_mod.ground_extent;
+    const started = rl.GetTime();
+    const generate = std.c.getenv("DF_GROUNDGEN");
 
-    r.ground_bake = .off;
+    r.dropGround();
 
     if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
 
-    if (r.ground_lit.id != 0) rl.UnloadRenderTexture(r.ground_lit);
+    if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
+        if (groundbake.load()) |b| {
+            r.useGroundLit(b.color, b.code, true);
+            groundTime("loaded", started);
+
+            return;
+        }
+    }
 
     r.ground_lit = rl.LoadRenderTexture(ground_lit_size, ground_lit_size);
 
@@ -1364,11 +1374,31 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     r.end();
     rl.EndTextureMode();
     r.post = had_post;
+
+    if (generate) |dir| {
+        groundbake.save(r.ground_lit.texture, std.mem.sliceTo(dir, 0));
+        std.process.exit(0);
+    }
+
     rl.GenTextureMipmaps(&r.ground_lit.texture);
     rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
     rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
-    r.ground_bake = .baked;
+    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false);
+    groundTime("baked", started);
 }
+
+fn groundTime(how: []const u8, started: f64) void {
+    var line: [96]u8 = undefined;
+
+    rlgl.rlDrawRenderBatchActive();
+    glFinish();
+
+    const text = std.fmt.bufPrintSentinel(&line, "GROUND: {s} {s} in {d:.1} ms", .{ how, @tagName(shared.terrain.current), (rl.GetTime() - started) * 1000 }, 0) catch return;
+
+    rl.TraceLog(rl.LOG_INFO, text.ptr);
+}
+
+extern fn glFinish() callconv(.c) void;
 
 const ground_lit_size: c_int = 2048;
 

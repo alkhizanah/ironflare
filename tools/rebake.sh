@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+prefix=${PREFIX:-$root/zig-out}
+out=$root/src/client/assets/textures
+jobs=${JOBS:-4}
+maps=(desert islands alpine construction japan forest lab forest_race)
+
+if [ "${1:-all}" != all ]; then
+    maps=("$1")
+fi
+
+raw=$(mktemp -d)
+trap 'rm -rf "$raw"' EXIT
+
+bake() {
+    local map=$1
+    local dir=$raw/$map
+
+    mkdir -p "$dir"
+    env DISPLAY="${DISPLAY:-:1}" DF_MAP="$map" DF_LINEUP= DF_NOHUD=1 DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_POST=0 \
+        DF_GROUNDGEN="$dir" nice -n 19 "$prefix/bin/ironflare" > "$dir/log.txt" 2>&1 || true
+
+    if [ ! -f "$dir/${map}_lit.rgba" ]; then
+        echo "rebake: $map produced no bake, last log lines:"
+        tail -5 "$dir/log.txt"
+
+        return 1
+    fi
+
+    mv "$dir/${map}_lit.rgba" "$raw/"
+}
+
+running=0
+failed=0
+pids=()
+
+for map in "${maps[@]}"; do
+    bake "$map" &
+    pids+=($!)
+    running=$((running + 1))
+
+    if [ $running -ge "$jobs" ]; then
+        wait -n || failed=1
+        running=$((running - 1))
+    fi
+done
+
+while [ $running -gt 0 ]; do
+    wait -n || failed=1
+    running=$((running - 1))
+done
+
+[ $failed -eq 0 ] || { echo "rebake: at least one map failed"; exit 1; }
+
+python3 -I "$root/tools/rebake.py" "$raw" "$out"

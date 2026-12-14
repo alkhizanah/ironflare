@@ -319,3 +319,38 @@ in both, so the trajectory differs); "fixes off" is the after APK with
 
 The after full segment on T6 contains the forest view above (about 80 frames at 19.6 ms); the
 before full segment did not reach it and instead had a wreck burst.
+
+# Baked ground (`tools/rebake.sh`)
+
+Terrain is drawn with one small program (`lit_fs_terrain_baked` in `src/client/gfx.zig`) that reads the lit ground colour from a texture instead of running the full terrain shader for every pixel. Only what depends on the view stays live: the full-resolution detail of the ground layer under the pixel (albedo, normal-map shading and height), pave grain, desert pebbles, a grazing-angle sky reflection, water and fog.
+
+The baked texture holds two things for every texel of the map (about 13 texels per metre on 150 m maps):
+
+- the lit colour: ground paint, layer blend, pave, snow, static sun shadow and sky occlusion, lit as if seen from straight above;
+- a code: the ground layer index times 16 plus a 0 to 15 detail weight. The weight is the layer's contrast, lowered where pave or snow covers it. Code 15 means pave, which gets the pave grain instead of layer detail.
+
+## Files
+
+`tools/rebake.sh <map|all>` writes, for each map, into `src/client/assets/textures/`:
+
+| file | contents | size |
+|---|---|---|
+| `<map>_lit.etc` | the lit colour, ETC2 RGB, 1024x1024 with mips | 0.7 MB (0.3 to 0.56 MB after the APK's zstd) |
+| `<map>_lit.bin.zst` | 2048x2048 code bytes after a 12-byte header (size, key) | 18 to 123 kB |
+
+All eight maps together add 4.3 MB to the APK. Commit the files after running the script.
+
+```
+zig build --release=fast -p zig-out
+tools/rebake.sh all          # or one map: tools/rebake.sh japan
+```
+
+It runs one hidden game per map (`DF_GROUNDGEN=<dir> DF_MAP=<map>`), four at a time (`JOBS=4`), each renders the bake exactly as the game would at load and exits, then `tools/rebake.py` compresses the results. All eight maps take about 25 s (78 s one at a time, about 200 MB RAM per game). It stops with the failing map's log if any map produces nothing.
+
+## When to rebake
+
+The key in the `.bin` header is a hash of the map's ground paint, its terrain heights on a 64x64 grid and the terrain layer settings in `terrainlib.zig`. When the game finds a file whose key does not match, it logs `GROUND: baked ground file is stale` and bakes at load instead (about the same picture, it costs load time). Rebake after changing a map's terrain, ground paint, terrain layers, the terrain shader, the sun, or anything that casts static shadows onto the ground (props, buildings). The key does not cover props, so after moving props rebake by hand.
+
+## At load
+
+On Android the game loads the two files (`GROUND: loaded <map> in N ms` in logcat) and never renders the bake. With the files missing, stale or on desktop, it renders the bake into a 2048x2048 render target at load (`GROUND: baked <map> in N ms`). `DF_LITFILE=1` makes the desktop load the files too, to compare them. `debug.df.nobake=1` / `DF_NOBAKE=1` turns the baked ground off and draws terrain with the full shader.
