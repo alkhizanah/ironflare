@@ -577,6 +577,7 @@ const lit_fs_head =
     \\uniform vec4 terrainLook;
     \\uniform vec4 terrainNormal;
     \\uniform vec4 terrainMean[5];
+    \\uniform vec4 terrainPickMean[5];
     \\uniform vec4 terrainSnow;
     \\uniform vec4 terrainPave;
     \\uniform vec4 terrainEven;
@@ -966,6 +967,11 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    rock -= scree;
     \\    l = mix(l, 0.0, rock);
     \\    l = mix(l, terrainScree.x, scree);
+    \\    vec4 mean4 = wv.y >= wv.x ? terrainPickMean[1] : terrainPickMean[0];
+    \\    if (wv.z >= max(wv.x, wv.y)) mean4 = terrainPickMean[2];
+    \\    if (wv.w >= best) mean4 = terrainPickMean[3];
+    \\    if (rock > 0.5) mean4 = terrainMean[0];
+    \\    if (scree > 0.5) mean4 = terrainPickMean[4];
     \\    highp vec2 tuv = puv * mix(terrainLook.y, terrainLook.x, rock);
     \\    if (pbrView == 8) return n * 0.5 + 0.5;
     \\    if (pbrView == 9) return vec3(steep);
@@ -973,7 +979,6 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    if (pbrView == 11) return vec3(fract(tuv), side);
     \\    vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\    vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
-    \\    vec4 mean4 = terrainMean[int(l * 0.5 + 0.25)];
     \\    vec3 mean = max(mean4.rgb, vec3(0.03));
     \\    float rockTint = mix(0.9, terrainLook.w, terrainEven.w);
     \\    vec3 target = mix(g, mean, mix(terrainLook.w, rockTint, rock * steep)) * (1.0 - 0.16 * snowW * (1.0 - rock));
@@ -2186,6 +2191,7 @@ const Locs = struct {
     terrain_look: c_int,
     terrain_normal: c_int,
     terrain_mean: c_int,
+    terrain_pick_mean: c_int,
     terrain_snow: c_int,
     terrain_pave: c_int,
     terrain_even: c_int,
@@ -2262,6 +2268,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .terrain_look = rl.GetShaderLocation(sh, "terrainLook"),
         .terrain_normal = rl.GetShaderLocation(sh, "terrainNormal"),
         .terrain_mean = rl.GetShaderLocation(sh, "terrainMean"),
+        .terrain_pick_mean = rl.GetShaderLocation(sh, "terrainPickMean"),
         .terrain_snow = rl.GetShaderLocation(sh, "terrainSnow"),
         .terrain_pave = rl.GetShaderLocation(sh, "terrainPave"),
         .terrain_even = rl.GetShaderLocation(sh, "terrainEven"),
@@ -4065,6 +4072,13 @@ pub const Renderer = struct {
         litUniform(l.terrain_even, &terrainlib.even, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.terrain_scree, &terrainlib.scree, rl.SHADER_UNIFORM_VEC4);
         if (l.terrain_mean >= 0) rlgl.rlSetUniform(l.terrain_mean, &terrainlib.means, rl.SHADER_UNIFORM_VEC4, terrainlib.means.len);
+
+        const slices = [5]f32{ terrainlib.pick[0], terrainlib.pick[1], terrainlib.pick[2], terrainlib.pick[3], terrainlib.scree[0] };
+        var pick_means: [5][4]f32 = undefined;
+
+        for (&pick_means, slices) |*m, slice| m.* = terrainlib.means[@min(terrainlib.means.len - 1, @as(usize, @intFromFloat(@max(slice * 0.5 + 0.25, 0))))];
+
+        if (l.terrain_pick_mean >= 0) rlgl.rlSetUniform(l.terrain_pick_mean, &pick_means, rl.SHADER_UNIFORM_VEC4, pick_means.len);
 
         const layer_unit = layer_slot;
 
