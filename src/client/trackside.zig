@@ -662,6 +662,8 @@ fn gather(eye: Vec3) void {
 }
 
 fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
+    if (@import("render.zig").bis & (@as(u32, 128) << @intCast(@intFromEnum(kind))) != 0) return;
+
     const p = programs[@intFromEnum(kind)];
     const set: Set = switch (kind) {
         .road, .ground => .ground,

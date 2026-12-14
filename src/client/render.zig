@@ -1619,8 +1619,14 @@ fn selfOf(g: *const Game) ?game_mod.Bot {
 fn on(bit: u32) bool {
     return skip & bit == 0;
 }
+pub var bis: u32 = 0;
+pub var bisd: f32 = 60;
+pub var bisk: [2]u32 = .{ 0, 0 };
 var part_t: f64 = 0;
 pub var part_tris: [7]u64 = @splat(0);
+pub var part_draws: [7]u64 = @splat(0);
+var car_log: u32 = 0;
+var part_draws_at: u64 = 0;
 pub var rider_tris: u64 = 0;
 pub var car_tris: u64 = 0;
 var part_tris_at: u64 = 0;
@@ -1631,10 +1637,12 @@ fn mark(i: usize) void {
     if (i > 0) {
         part_ms[i - 1] += @floatCast(now - part_t);
         part_tris[i - 1] += gfx.draw_tris -| part_tris_at;
+        part_draws[i - 1] += gfx.draw_calls -| part_draws_at;
     }
 
     part_t = now;
     part_tris_at = gfx.draw_tris;
+    part_draws_at = gfx.draw_calls;
 }
 
 pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: *const Game, view: View, rider_aim: Vec3, dt: f32) void {
@@ -1754,8 +1762,16 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         vehicleart.draw_slot = car_i;
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
+        const d0 = gfx.draw_calls;
+        const t0 = gfx.draw_tris;
         vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i));
+        if (r.phase == .main and car_log % 200 == 0) {
+            var buf: [120]u8 = undefined;
+            const line = std.fmt.bufPrintSentinel(&buf, "pcar {d} kind {d} dist {d:.0} draws {d} tris {d}", .{ car_i, car.kind, dist, gfx.draw_calls - d0, gfx.draw_tris - t0 }, 0) catch "";
+            rl.TraceLog(rl.LOG_INFO, "%s", line.ptr);
+        }
     }
+    if (r.phase == .main) car_log += 1;
 
     if (r.phase == .main) vehicleart.flushShadows(r);
 

@@ -969,6 +969,16 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
     const draws = std.fmt.bufPrintSentinel(&buf, "draws {d} tris {d}k worst {d:.1} ms", .{ gfx.draw_calls / @as(u64, @intFromFloat(stat_n)), gfx.draw_tris / @as(u64, @intFromFloat(stat_n)) / 1000, stat_worst * 1000 }, 0) catch return;
 
     rl.TraceLog(rl.LOG_INFO, "%s", draws.ptr);
+    {
+        const t = render.part_tris;
+        const d = render.part_draws;
+        const k: u64 = @intFromFloat(stat_n);
+        const pl = std.fmt.bufPrintSentinel(&buf, "ptris {d} {d} {d} {d} {d} {d} {d} pdraws {d} {d} {d} {d} {d} {d} {d}", .{ t[0] / k, t[1] / k, t[2] / k, t[3] / k, t[4] / k, t[5] / k, t[6] / k, d[0] / k, d[1] / k, d[2] / k, d[3] / k, d[4] / k, d[5] / k, d[6] / k }, 0) catch return;
+        rl.TraceLog(rl.LOG_INFO, "%s", pl.ptr);
+        render.part_tris = @splat(0);
+        render.part_draws = @splat(0);
+        propart.logTris();
+    }
 
     gfx.draw_calls = 0;
     gfx.draw_tris = 0;
@@ -980,6 +990,10 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
         gfx.fx_off = @intFromFloat(@max(walkcam.setting("DF_FX", "debug.df.fx") orelse 0, 0));
 
         if (__system_property_get("debug.df.skip", &prop) > 0) render.skip = std.fmt.parseInt(u32, std.mem.sliceTo(&prop, 0), 10) catch 0 else render.skip = 0;
+        render.bis = @intFromFloat(@max(walkcam.setting("DF_BIS", "debug.df.bis") orelse 0, 0));
+        render.bisd = walkcam.setting("DF_BISD", "debug.df.bisd") orelse 60;
+        render.bisk = .{ @intFromFloat(@max(walkcam.setting("DF_BISK", "debug.df.bisk") orelse 0, 0)), @intFromFloat(@max(walkcam.setting("DF_BISKH", "debug.df.biskh") orelse 0, 0)) };
+        std.log.info("bisect bis {d} bisd {d} bisk {d}..{d}", .{ render.bis, render.bisd, render.bisk[0], render.bisk[1] });
 
         var lodpx: [92]u8 = @splat(0);
         var scale: [92]u8 = @splat(0);
@@ -1164,6 +1178,7 @@ fn fireTest(game: *Game, controls: *game_mod.Controls) void {
 }
 
 var fixed_step: ?f32 = null;
+var shot_clock: f32 = 0;
 var drive_clock: f32 = 0;
 var drive_frame: u32 = 0;
 
@@ -2303,6 +2318,8 @@ fn session(ui_dir: []const u8) bool {
     cliprec.init();
 
     if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
+    if (std.c.getenv("DF_HARDSHADOW") != null) @import("settings.zig").soft_shadows = false;
+    if (std.c.getenv("DF_BIS")) |t| render.bis = std.fmt.parseInt(u32, std.mem.sliceTo(t, 0), 10) catch 0;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
     pad_log = std.c.getenv("DF_PADLOG") != null;
 
@@ -2807,6 +2824,11 @@ fn session(ui_dir: []const u8) bool {
             gfx.clock = bench.clock;
         }
 
+        if (fixed_step) |fs| {
+            shot_clock += fs;
+            gfx.clock = shot_clock;
+        }
+
         bench.hold = game.racing and game.race.phase == .countdown;
 
         const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) else if (dronemode.active and !net.active) sim_dt * droneWarp() else sim_dt;
@@ -2815,7 +2837,10 @@ fn session(ui_dir: []const u8) bool {
 
         if (bench.active and !game.racing) bench.place(&game);
 
-        if (phone_cam_len > 1) placeCamera(&game, phone_cam[0..phone_cam_len]);
+        if (phone_cam_len > 1) {
+            placeCamera(&game, phone_cam[0..phone_cam_len]);
+            gfx.clock = 0;
+        }
 
         const view = game.view();
 

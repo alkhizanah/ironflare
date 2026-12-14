@@ -1707,6 +1707,8 @@ const lit_fs_leaf_layer =
 const lit_fs_leaf_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 const lit_fs_prop_lean = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+var miss_keys: [32][7]f32 = undefined;
+var miss_n: usize = 0;
 
 const InstProgram = struct { shader: rl.Shader, locs: [inst_names.len]c_int };
 
@@ -4341,10 +4343,11 @@ pub const Renderer = struct {
         r.useSolid(r.solid_generic);
         for (r.terrain_generic, 0..) |sh, k| r.useTerrain(k, sh);
 
-        if (!on) return;
+        if (!on or @import("render.zig").bis & 0x800000 != 0) return;
 
         var buf: [640]u8 = undefined;
         const defines = mapDefines(&buf) orelse return;
+        std.log.info("mapdefines {s}", .{defines});
         const lean: usize = if (terrainLean()) 3 else 0;
         const wet = shared.terrain.sea() != null;
 
@@ -4575,6 +4578,7 @@ pub const Renderer = struct {
         const v = r.inst_vals;
 
         if (v[0] <= 0 or (v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+        if (@import("render.zig").bis & 0x100000 != 0) return null;
 
         const sh = if (equal) r.leaf_eq else r.leaf_cut;
 
@@ -4606,6 +4610,7 @@ pub const Renderer = struct {
         const v = r.inst_vals;
 
         if ((v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or r.staticMode() > 1.5) return null;
+        if (@import("render.zig").bis & 0x200000 != 0) return null;
 
         const sh = r.prop_lean;
 
@@ -4642,8 +4647,17 @@ pub const Renderer = struct {
 
         if (cutout) {
             if (r.leafShader(material, equal)) |leaf| return leaf;
+            const key = [_]f32{ r.inst_vals[0], r.inst_vals[3], r.inst_vals[7], r.inst_vals[8], r.inst_vals[9], @floatFromInt(material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id), r.staticMode() };
+            var seen = false;
+            for (miss_keys[0..miss_n]) |k| {
+                if (std.mem.eql(f32, &k, &key)) seen = true;
+            }
+            if (!seen and miss_n < miss_keys.len) {
+                miss_keys[miss_n] = key;
+                miss_n += 1;
+                std.log.info("leaf miss sway {d} layered {d} glass {d} rough {d} metal {d} normal {d} static {d}", .{ key[0], key[1], key[2], key[3], key[4], key[5], key[6] });
+            }
         }
-
         const sh = if (equal) r.lit_inst_eq else if (cutout) r.lit_inst_cut else r.lit_inst;
 
         if (assets.mobile) {

@@ -326,6 +326,26 @@ fn modelTris(m: rl.Model) u64 {
     return t;
 }
 
+pub fn logTris() void {
+    var order: [kind_count]usize = undefined;
+
+    for (&order, 0..) |*o, i| o.* = i;
+
+    std.mem.sort(usize, &order, {}, struct {
+        fn less(_: void, a: usize, b: usize) bool {
+            return tri_count[a] > tri_count[b];
+        }
+    }.less);
+
+    for (order[0..10]) |k| {
+        if (tri_count[k] == 0) break;
+        var buf: [200]u8 = undefined;
+        const lc = level_counts[k];
+        const line = std.fmt.bufPrintSentinel(&buf, "ptk {s} tris {d} n {d} lv {any}", .{ props.info(@fromBackingInt(@intCast(k))).file, tri_count[k], picked[k], lc }, 0) catch continue;
+        rl.TraceLog(rl.LOG_INFO, "%s", line.ptr);
+    }
+}
+
 pub fn dumpTris() void {
     var order: [kind_count]usize = undefined;
 
@@ -1436,6 +1456,30 @@ pub const Props = struct {
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(b.kind)));
             const m = levelModel(slot, model, b.level) orelse continue;
+            const bis = @import("render.zig").bis;
+            const bisk = @import("render.zig").bisk;
+            const is_card = slot.impostor_pixels > 0 and b.level == far_level;
+            const is_cut = (info.foliage or slot.leafy) and !is_card;
+            var count = b.count;
+
+            if (r.phase == .main) {
+                if (bis & 1 != 0 and is_cut) continue;
+                if (bis & 2 != 0 and is_card) continue;
+                if (bis & 4 != 0 and !is_cut and !is_card and info.group == .tree) continue;
+                if (bis & 8 != 0 and !is_cut and !is_card and info.group == .rock) continue;
+                if (bis & 16 != 0 and !is_cut and !is_card and info.group != .tree and info.group != .rock) continue;
+                if (bis & 32 != 0 and b.level == 0) continue;
+                if (bis & 64 != 0 and b.level != 0 and !is_card) continue;
+                if (bis & 16384 != 0 and b.kind >= bisk[0] and b.kind < bisk[1]) continue;
+                if (bis & 32768 != 0) count = b.count / 2;
+                if (bis & 65536 != 0) {
+                    var lb: [160]u8 = undefined;
+                    const line = std.fmt.bufPrintSentinel(&lb, "bisect kind {d} {s} level {d} count {d} cut {} card {}", .{ b.kind, info.file, b.level, b.count, is_cut, is_card }, 0) catch "";
+                    rl.TraceLog(rl.LOG_INFO, "%s", line.ptr);
+                }
+            }
+
+            if (count == 0) continue;
 
             if (last != b.kind) {
                 last = b.kind;
@@ -1458,7 +1502,7 @@ pub const Props = struct {
                 r.equal_cut = true;
             }
 
-            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card);
+            r.drawStaticRange(m, vbo, b.start, count, info.foliage or slot.leafy or card);
 
             if (equal) {
                 glDepthFunc(0x0203);

@@ -602,6 +602,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     for (order[0..n]) |ci| {
         const c = &chunks[ci];
         const lod = pick(c, keys[ci], pixel_angle, tolerance);
+        const bis = @import("render.zig").bis;
+        const bisd = @import("render.zig").bisd;
+
+        if (bis & 4096 != 0 and keys[ci] < bisd) continue;
+        if (bis & 8192 != 0 and keys[ci] >= bisd) continue;
 
         lod_hist[lod] += 1;
 
