@@ -8,8 +8,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meshlod as ml
 import numpy as np
 
-TARGET = 8500
-ABOVE = 9500
+TARGET = int(os.environ.get("NEAR_TARGET", "8500"))
+ABOVE = TARGET + 1000
+SUFFIX = os.environ.get("NEAR_SUFFIX", "near")
 UV_WEIGHT = 20.0
 NORMAL_WEIGHT = 0.5
 PROTECT_BIT = 2
@@ -136,12 +137,12 @@ def process(path):
     text = json.dumps(doc, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
 
-    with open(f"{path[:-4]}.near.glb", "wb") as out:
+    with open(f"{path[:-4]}.{SUFFIX}.glb", "wb") as out:
         out.write(struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(chunk)))
         out.write(struct.pack("<II", len(text), 0x4E4F534A) + text)
         out.write(struct.pack("<II", len(chunk), 0x004E4942) + bytes(chunk))
 
-    print(os.path.basename(path), total, "near", kept)
+    print(os.path.basename(path), total, SUFFIX, kept)
 
 
 for p in sys.argv[1:]:

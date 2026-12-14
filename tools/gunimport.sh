@@ -15,6 +15,7 @@ for gid in "$@"; do
 	[ -f "$raw/$file.glb" ] || { echo "FAIL $gid $file"; continue; }
 	PYTHONPATH="$HOME/.cache/battle/pylib" nice -n 19 python3 "$root/tools/blender/guns/gunpack.py" "$raw/$file.glb" "$out/$file.glb"
 	MESHOPT_LIB="$lib" nice -n 19 python3 -I "$root/tools/meshlod/gunnear.py" "$out/$file.glb"
+	NEAR_TARGET=12000 NEAR_SUFFIX=vm12 MESHOPT_LIB="$lib" nice -n 19 python3 -I "$root/tools/meshlod/gunnear.py" "$out/$file.glb"
 	MESHOPT_LIB="$lib" nice -n 19 python3 -I "$root/tools/meshlod/gunlod.py" "$raw/$file.glb"
 	mv "$raw/$file.lod1.glb" "$raw/$file.lod2.glb" "$out/"
 	rm -f "$raw/$file.glb"

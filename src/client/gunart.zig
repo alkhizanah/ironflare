@@ -12,6 +12,7 @@ const etc = @import("etc.zig");
 const merge = @import("merge.zig");
 const gunmag = @import("gunmag.zig");
 const vmhands = @import("vmhands.zig");
+const walkcam = @import("walkcam.zig");
 
 const weapons = shared.weapons;
 const Vec3 = shared.math.Vec3;
@@ -28,6 +29,7 @@ pub const Part = struct {
 pub const Art = struct {
     body: ?rl.Model = null,
     bare: ?rl.Model = null,
+    view: ?rl.Model = null,
     lods: [2]?rl.Model = .{ null, null },
     extra: ?Part = null,
     top: f32 = 0.03,
@@ -715,8 +717,12 @@ fn number(v: std.json.Value) f32 {
 }
 
 fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Model {
+    return loadTrimmed(body, dir, file, "near", fit);
+}
+
+fn loadTrimmed(body: rl.Model, dir: []const u8, file: []const u8, suffix: []const u8, fit: Fit) ?rl.Model {
     var buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.near.glb", .{ dir, file }, 0) catch return null;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.{s}.glb", .{ dir, file, suffix }, 0) catch return null;
 
     if (!assets.exists(path)) return null;
 
@@ -852,6 +858,11 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
 
     addBare(&arts[index], dir, plan.file, if (mid) shape else null);
 
+    const view_lod = walkcam.setting("DF_VMLOD", "debug.df.vmlod") orelse 12;
+    var suffix: [8]u8 = undefined;
+
+    if (mid and view_lod > 0) arts[index].view = loadTrimmed(model, dir, plan.file, std.fmt.bufPrint(&suffix, "vm{d}", .{@as(u32, @intFromFloat(view_lod))}) catch "vm", shape);
+
     const extra_file = plan.extra orelse return;
     var extra = load(dir, extra_file) orelse return;
     const is_bipod = std.mem.eql(u8, extra_file, "Bipod");
@@ -917,6 +928,8 @@ fn finishArt(arts: *[weapons.count]Art, wi: usize) void {
         mesh.dropCpu(body);
 
         if (art.bare) |bare| mesh.dropCpu(bare);
+
+        if (art.view) |view| mesh.dropCpu(view);
     }
 
     if (art.extra) |extra| mesh.dropCpu(extra.model);
@@ -1001,6 +1014,8 @@ fn swapArt(art: Art, slot: c_int, from: rl.Texture2D, to: rl.Texture2D) void {
     if (art.bare) |bare| {
         if (art.body == null or bare.materials != art.body.?.materials) swapTexture(bare, slot, from, to);
     }
+
+    if (art.view) |view| swapTexture(view, slot, from, to);
 }
 
 fn soleTexture(model: rl.Model, slot: c_int) ?rl.Texture2D {

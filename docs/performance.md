@@ -25,7 +25,7 @@ adb shell setprop debug.df.gunpx "''"      # back to the defaults (32 and 16)
 
 The game rereads them every 2 seconds.
 
-The first-person viewmodel and guns lying on the ground keep using `Art.body`, the original model with all its meshes. This is on purpose: the reload animation moves the magazine mesh on its own, so the viewmodel must keep its parts.
+Guns lying on the ground keep using `Art.body`, the original model with all its meshes. The first-person viewmodel draws `Art.view`, `Mid_<name>.vm12.glb`: the same model reduced to about 12k triangles by `tools/meshlod/gunnear.py` (`NEAR_TARGET=12000 NEAR_SUFFIX=vm12`), with every mesh, material and texture kept, at the same scale, centre and orientation. Most source guns are 20k to 30k triangles, and side by side at 1600x720 the 12k version looks the same. While reloading, the viewmodel switches back to `Art.body` because the reload animation moves the magazine or bolt mesh on its own. `adb shell setprop debug.df.vmlod 0` (or `DF_VMLOD=0`) draws the full model again for A/B.
 
 ## One draw per gun (`src/client/merge.zig`)
 

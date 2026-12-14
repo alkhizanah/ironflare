@@ -911,6 +911,10 @@ pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.co
 }
 
 fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, pose: Pose, rp: ?reload.Pose, kind: reload.Kind, loaded: bool) void {
+    if (rp == null and (kind != .rocket or loaded)) {
+        if (art.view) |m| return drawArt(r, models, art, m, weapon, pose.origin, pose.basis, 1);
+    }
+
     if (kind == .single) {
         const b = art.bolt orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
         const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
