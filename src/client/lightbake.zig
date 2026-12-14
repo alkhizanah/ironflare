@@ -464,13 +464,21 @@ const GiBake = struct {
             hi = @max(hi, h);
         }
 
-        const base = rl.LoadTextureFromImage(.{ .data = heights.ptr, .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R32 });
-
-        rl.SetTextureFilter(base, rl.TEXTURE_FILTER_POINT);
-
         const verts = gpa.alloc(f32, (n - 1) * (n - 1) * 18) catch return null;
 
         defer gpa.free(verts);
+
+        const acc = gpa.alloc(f32, n * n * vol_layers * 6) catch return null;
+        const px = gpa.alloc(f32, n * n * 4) catch {
+            gpa.free(acc);
+
+            return null;
+        };
+        @memset(acc, 0);
+
+        const base = rl.LoadTextureFromImage(.{ .data = heights.ptr, .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R32 });
+
+        rl.SetTextureFilter(base, rl.TEXTURE_FILTER_POINT);
 
         const e = models.ground_extent;
         const s: f32 = @floatFromInt(n);
@@ -536,10 +544,6 @@ const GiBake = struct {
 
         rlgl.rlDisableFramebuffer();
 
-        const acc = gpa.alloc(f32, n * n * vol_layers * 6) catch return null;
-
-        @memset(acc, 0);
-
         return .{
             .n = n,
             .lo = lo,
@@ -561,7 +565,7 @@ const GiBake = struct {
             .out_fbo = out_fbo,
             .out_tex = out_tex,
             .acc = acc,
-            .px = gpa.alloc(f32, n * n * 4) catch return null,
+            .px = px,
         };
     }
 
@@ -570,10 +574,11 @@ const GiBake = struct {
 
         rl.UnloadTexture(g.base);
         rl.UnloadMesh(g.grid);
-        rl.UnloadShader(g.sheet_mat.shader);
-        rl.UnloadShader(g.solid.sh);
+        rl.UnloadMaterial(g.sheet_mat);
+        rl.UnloadMaterial(g.solid_mat);
+        g.land_mat.maps[0].texture = std.mem.zeroes(rl.Texture2D);
+        rl.UnloadMaterial(g.land_mat);
         rl.UnloadShader(g.inst.sh);
-        rl.UnloadShader(g.land.sh);
         rl.UnloadShader(g.gather);
         gfx.Renderer.freeTarget(g.sheet);
         rlgl.rlUnloadFramebuffer(g.scene_fbo);
@@ -904,6 +909,7 @@ fn giBake(r: *gfx.Renderer, ctx: anytype, comptime drawStatics: anytype, dir_out
 
     rlgl.rlDisableFramebuffer();
     rlgl.rlViewport(0, 0, rl.GetRenderWidth(), rl.GetRenderHeight());
+    rlgl.rlEnableBackfaceCulling();
     std.log.err("gi bake {d} directions in {d:.0} ms", .{ gi_dirs, (rl.GetTime() - started) * 1000 });
     g.finish(dir_out);
 }
