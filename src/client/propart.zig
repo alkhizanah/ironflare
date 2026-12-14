@@ -286,10 +286,13 @@ fn loadSeen(p: *const Props, total: usize) void {
 
     const gpa = std.heap.page_allocator;
 
+    const next = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
+
+    @memcpy(std.mem.sliceAsBytes(next), raw[@sizeOf(Seen.Header)..len]);
     gpa.free(Seen.bits);
-    Seen.bits = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
-    @memcpy(std.mem.sliceAsBytes(Seen.bits), raw[@sizeOf(Seen.Header)..len]);
+    Seen.bits = next;
     Seen.ready = true;
+    rl.TraceLog(rl.LOG_INFO, "Prop visibility loaded (%u instances)", head.count);
 }
 
 const id_vs =
