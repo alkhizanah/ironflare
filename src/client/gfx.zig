@@ -924,9 +924,12 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    float lum = dot(g, vec3(0.3, 0.59, 0.11));
     \\    float grassW = smoothstep(0.0, 0.035, g.g - max(g.r * 0.97, g.b * 1.12));
     \\    float snowW = smoothstep(0.66, 0.76, lum) * (1.0 - smoothstep(0.1, 0.18, sat));
-    \\    float paintSnow = mix(snowW, max(snowW, smoothstep(0.5, 0.7, lum) * (1.0 - smoothstep(0.12, 0.25, sat))), terrainPave.w);
-    \\    g = mix(g, terrainMean[int(terrainPick.y * 0.5 + 0.25)].rgb * vec3(1.0, 0.97, 0.85), paintSnow * terrainPave.w);
-    \\    snowW *= 1.0 - terrainPave.w;
+    \\    float paintSnow = snowW;
+    \\    if (terrainPave.w > 0.0) {
+    \\        paintSnow = mix(snowW, max(snowW, smoothstep(0.5, 0.7, lum) * (1.0 - smoothstep(0.12, 0.25, sat))), terrainPave.w);
+    \\        g = mix(g, terrainMean[int(terrainPick.y * 0.5 + 0.25)].rgb * vec3(1.0, 0.97, 0.85), paintSnow * terrainPave.w);
+    \\        snowW *= 1.0 - terrainPave.w;
+    \\    }
     \\    float greyW = (1.0 - smoothstep(0.1, 0.2, sat)) * (1.0 - snowW) * (1.0 - grassW);
     \\    float warm = max(1.0 - grassW - snowW - greyW, 0.0);
     \\    float sandW = warm * smoothstep(0.46, 0.56, lum);
@@ -976,12 +979,15 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    rel = mix(rel * mix(1.0, clamp(mv, 0.6, 1.4), terrainNormal.w), rel * 0.35 + macRel * 0.65, far);
     \\    rel *= mix(1.0, (0.5 + 0.75 * smoothstep(0.15, 0.7, nt.b)) * clamp(mv, 0.75, 1.25), rock * mix(0.85, 0.32, terrainEven.w));
     \\    vec3 col = target * rel;
-    \\    float paveW = (1.0 - smoothstep(terrainPave.x, terrainPave.y, sat)) * (1.0 - grassW) * (1.0 - paintSnow * (1.0 - terrainPave.z));
-    \\    float pave = paveW * (1.0 - terrainNormal.z) * (1.0 - rock) * smoothstep(terrainScree.z, terrainScree.z + 0.08, ny0);
-    \\    vec4 ow = vec4(grassW, dirtW, sandW + snowW * 0.4, greyW);
-    \\    float pd = dot((texture(groundDetail, puv * 0.42) - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), ow) / max(ow.x + ow.y + ow.z + ow.w, 0.001);
-    \\    pd *= 0.95 * mix(0.55, 1.0, 1.0 - smoothstep(20.0, 140.0, dist)) * mix(1.0, 0.55, snowW);
-    \\    col = mix(col, g * (1.0 + pd), pave);
+    \\    float pave = 0.0;
+    \\    if (terrainNormal.z < 1.0) {
+    \\        float paveW = (1.0 - smoothstep(terrainPave.x, terrainPave.y, sat)) * (1.0 - grassW) * (1.0 - paintSnow * (1.0 - terrainPave.z));
+    \\        pave = paveW * (1.0 - terrainNormal.z) * (1.0 - rock) * smoothstep(terrainScree.z, terrainScree.z + 0.08, ny0);
+    \\        vec4 ow = vec4(grassW, dirtW, sandW + snowW * 0.4, greyW);
+    \\        float pd = dot((texture(groundDetail, puv * 0.42) - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), ow) / max(ow.x + ow.y + ow.z + ow.w, 0.001);
+    \\        pd *= 0.95 * mix(0.55, 1.0, 1.0 - smoothstep(20.0, 140.0, dist)) * mix(1.0, 0.55, snowW);
+    \\        col = mix(col, g * (1.0 + pd), pave);
+    \\    }
     \\    if (terrainEven.y > 0.0) {
     \\        float pf = (1.0 - smoothstep(12.0, 45.0, dist)) * (1.0 - rock) * (1.0 - pave) * (1.0 - grassW) * terrainEven.y;
     \\        vec4 pn = texture(groundDetail, puv * 2.3 + vec2(0.37, 0.71));
@@ -989,16 +995,20 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        float lit = smoothstep(0.66, 0.78, pn.a);
     \\        col *= 1.0 - peb * mix(0.32, -0.12, lit);
     \\    }
-    \\    float shadeSide = smoothstep(0.02, -0.2, dot(n.xz, sunDir.xz));
-    \\    float hollow = smoothstep(0.9, 0.55, gm.a);
-    \\    float field = smoothstep(0.42, 0.62, 0.45 * shadeSide + 0.35 * hollow + 0.3 * smoothstep(0.45, 0.75, lum) + jit * 0.12 - 0.05);
-    \\    float patchSnow = terrainPave.w * field * smoothstep(0.5, 0.7, ny0) * (1.0 - rock) * (1.0 - pave);
-    \\    col = mix(col, terrainSnow.rgb * (0.85 + 0.15 * nt.b), patchSnow);
+    \\    if (terrainPave.w > 0.0) {
+    \\        float shadeSide = smoothstep(0.02, -0.2, dot(n.xz, sunDir.xz));
+    \\        float hollow = smoothstep(0.9, 0.55, gm.a);
+    \\        float field = smoothstep(0.42, 0.62, 0.45 * shadeSide + 0.35 * hollow + 0.3 * smoothstep(0.45, 0.75, lum) + jit * 0.12 - 0.05);
+    \\        float patchSnow = terrainPave.w * field * smoothstep(0.5, 0.7, ny0) * (1.0 - rock) * (1.0 - pave);
+    \\        col = mix(col, terrainSnow.rgb * (0.85 + 0.15 * nt.b), patchSnow);
+    \\    }
     \\    vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rock) * (1.0 - pave);
     \\    n = normalize(n + tx * nm.x + ty * nm.y);
-    \\    float ledge = smoothstep(0.16, 0.3, n.y - ny0 + jit * 0.05) * (1.0 - smoothstep(terrainScree.y - 0.1, terrainScree.z, ny0)) * rock * terrainSnow.w * 0.9;
-    \\    ledge = max(ledge, (1.0 - smoothstep(0.8, 0.9, mv)) * smoothstep(0.15, 0.35, ny0) * rock * terrainSnow.w * 0.85);
-    \\    col = mix(col, terrainSnow.rgb * (0.92 + 0.08 * nt.b), ledge);
+    \\    if (terrainSnow.w > 0.0) {
+    \\        float ledge = smoothstep(0.16, 0.3, n.y - ny0 + jit * 0.05) * (1.0 - smoothstep(terrainScree.y - 0.1, terrainScree.z, ny0)) * rock * terrainSnow.w * 0.9;
+    \\        ledge = max(ledge, (1.0 - smoothstep(0.8, 0.9, mv)) * smoothstep(0.15, 0.35, ny0) * rock * terrainSnow.w * 0.85);
+    \\        col = mix(col, terrainSnow.rgb * (0.92 + 0.08 * nt.b), ledge);
+    \\    }
     \\    col = mix(col, fogColor, smoothstep(90.0, 420.0, dist) * 0.3 * rock);
     \\    groundOcc = min(gm.a * groundFill.w + skyFill.w, 1.0);
     \\    return col;
