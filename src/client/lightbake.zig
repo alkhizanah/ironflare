@@ -35,16 +35,23 @@ const gl_texture_2d: c_uint = 0x0DE1;
 const rm = @import("raymath");
 
 pub const glsl =
+    \\#ifdef WALL_VERTEX
+    \\in mediump float wallGi;
+    \\#endif
     \\uniform highp sampler3D skyVol;
     \\uniform highp sampler2D skyBase;
     \\uniform vec4 skyLook;
     \\float skyVis(vec3 n) {
+    \\#ifdef WALL_VERTEX
+    \\    return wallGi;
+    \\#else
     \\    if (groundXf.z < 0.5) return 1.0;
     \\    highp vec3 p = worldPos + n * skyLook.y;
     \\    highp vec2 uv = (p.xz + groundXf.x) * groundXf.y;
     \\    highp float h = p.y - textureLod(skyBase, uv, 0.0).r;
     \\    vec4 s = textureLod(skyVol, vec3(uv, sqrt(clamp(h * 0.03125, 0.0, 1.0))), 0.0);
     \\    return mix(1.0, clamp(2.0 * s.r + 3.0 * dot(s.gba - 0.5, n), 0.0, skyLook.w), skyLook.x);
+    \\#endif
     \\}
     \\
 ;

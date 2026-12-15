@@ -579,7 +579,7 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     var sb: Builder = .{};
 
     if (road) |route| {
-        if (assets.mobile and (t.current == .desert_race or t.current == .forest_race)) {
+        if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and (t.current == .desert_race or t.current == .forest_race)) {
             raceRoad(&sb, route, x0, z0, x1, z1, .surface);
             if (sb.count != 0) {
                 finishChunkPiece(&ch, &sb);

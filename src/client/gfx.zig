@@ -374,6 +374,17 @@ const lit_inst_vs =
     \\out float localY;
     \\centroid out vec4 tint;
     \\centroid out highp vec2 uv;
+    \\#ifdef WALL_VERTEX
+    \\uniform highp vec3 viewPos;
+    \\uniform mediump vec3 irrSH[9];
+    \\uniform mediump vec4 skyLook;
+    \\uniform highp vec3 groundXf;
+    \\uniform highp sampler2D skyBase;
+    \\uniform highp sampler3D skyVol;
+    \\out mediump float wallGi;
+    \\out mediump vec3 wallIrr;
+    \\out mediump vec3 wallBrdf;
+    \\#endif
     \\invariant gl_Position;
     \\void main() {
     \\    uv = vertexTexCoord;
@@ -389,6 +400,36 @@ const lit_inst_vs =
     \\    float slope = 1.0 - abs(dot(worldNormal, sunDir));
     \\    shadowPos = (lightVP * vec4(worldPos + sn * (shadowBias.x + shadowBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, shadowBias.z);
     \\    dynPos = (dynVP * vec4(worldPos + sn * (dynBias.x + dynBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, dynBias.z);
+    \\#ifdef WALL_VERTEX
+    \\    mediump vec3 n = worldNormal;
+    \\    wallGi = 1.0;
+    \\    if (groundXf.z >= 0.5) {
+    \\        highp vec3 skyPos = wp + n * skyLook.y;
+    \\        highp vec2 skyUv = (skyPos.xz + groundXf.x) * groundXf.y;
+    \\        highp float height = skyPos.y - textureLod(skyBase, skyUv, 0.0).r;
+    \\        mediump vec4 s = textureLod(skyVol, vec3(skyUv, sqrt(clamp(height * 0.03125, 0.0, 1.0))), 0.0);
+    \\        wallGi = mix(1.0, clamp(2.0 * s.r + 3.0 * dot(s.gba - 0.5, n), 0.0, skyLook.w), skyLook.x);
+    \\    }
+    \\    mediump vec3 shOdd = irrSH[1]*n.x + irrSH[2]*n.y + irrSH[3]*n.z;
+    \\    mediump vec3 shEven = irrSH[0] + irrSH[4]*(n.x*n.z) + irrSH[5]*(n.x*n.y) + irrSH[6]*(n.y*n.z) + irrSH[7]*(3.0*n.y*n.y-1.0) + irrSH[8]*(n.x*n.x-n.z*n.z);
+    \\    wallIrr = max(shEven + shOdd,vec3(0.0));
+    \\    mediump vec3 v = normalize(viewPos - wp);
+    \\    mediump float ndl = max(dot(n,sunDir),0.0), nv = max(dot(n,v),0.001);
+    \\    mediump vec3 h = normalize(sunDir+v);
+    \\    mediump float nh = max(dot(n,h),0.0), vh = max(dot(v,h),0.0);
+    \\    const mediump float rough = 0.9;
+    \\    const mediump float a = rough * rough;
+    \\    mediump float vis2 = 0.5 / max(mix(2.0*ndl*nv,ndl+nv,a),0.0001);
+    \\    mediump float fh = 1.0-vh, fh2=fh*fh;
+    \\    mediump float fs = 0.04 + 0.96*(fh2*fh2*fh);
+    \\    mediump vec4 r = rough*vec4(-1.0,-0.0275,-0.572,0.022)+vec4(1.0,0.0425,1.04,-0.04);
+    \\    mediump float a004 = min(r.x*r.x, exp2(-9.28*nv))*r.x+r.y;
+    \\    mediump vec2 ab = vec2(-1.04,1.04)*a004+r.zw;
+    \\    mediump vec3 nxh = cross(n,h);
+    \\    mediump float ah = nh*a, k=min(a/(dot(nxh,nxh)+ah*ah),453.5);
+    \\    mediump float direct = fs * min(k*(k*0.31831)*vis2,64.0)*3.14159*ndl;
+    \\    wallBrdf = vec3(direct,0.04*ab.x+ab.y,ab.x+ab.y);
+    \\#endif
     \\    tint = vertexColor;
     \\    if (instanceTransform[0].w != 0.0) {
     \\        float rows = instanceTransform[2].w;
@@ -538,6 +579,10 @@ const lit_fs_head =
     \\in float localY;
     \\centroid in vec4 tint;
     \\centroid in highp vec2 uv;
+    \\#ifdef WALL_VERTEX
+    \\in mediump vec3 wallIrr;
+    \\in mediump vec3 wallBrdf;
+    \\#endif
     \\uniform sampler2D texture0;
     \\uniform sampler2D normalMap;
     \\#ifdef BAKED_PROPS
@@ -629,7 +674,11 @@ const lit_fs_head =
     \\#endif
     \\uniform vec4 terrainScree;
     \\uniform vec3 groundXf;
+    \\#ifdef FRONTIER_STATIC_ROCK
+    \\const bool sedimentContact = true;
+    \\#else
     \\uniform bool sedimentContact;
+    \\#endif
     \\#ifdef MAP_DRY
     \\const highp vec4 sea = vec4(0.0);
     \\#else
@@ -828,6 +877,9 @@ const lit_fs_head =
     \\#elif defined(SOFT_STATIC)
     \\    float lit = tentShadow(shadowMap, sp, staticSize);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\#elif defined(RACE_CAR_MESH)
+    \\    float lit = pairShadow(shadowMap, sp, shadowTexel);
+    \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#elif defined(HARD_STATIC)
     \\    float lit = texture(shadowMap, sp);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
@@ -899,8 +951,8 @@ const lit_fs_fog = lightbake.glsl ++
 ;
 
 const lit_fs_frontier_sediment =
-    \\vec3 frontierStudyGround(inout vec3 n, float dist, vec3 mineral, bool reliefNormal) {
-    \\    highp vec2 p = worldPos.xz;
+    \\vec3 frontierStudyGround(highp vec3 pos, inout vec3 n, float dist, vec3 mineral, bool reliefNormal) {
+    \\    highp vec2 p = pos.xz;
     \\    float ripple = texture(matLib, vec3(p * 0.17, 44.0)).r - 0.5;
     \\    float grain = texture(matLib, vec3(p * 0.66, 44.0)).r - 0.5;
     \\    float chips = texture(matLib, vec3(p * 0.96, 45.0)).r - 0.5;
@@ -914,15 +966,15 @@ const lit_fs_frontier_sediment =
     \\    vec3 soil = mineral * 0.94 * (1.0 + grain * 1.24 + ripple * 0.39);
     \\    vec3 gravel = mineral * 0.98 * (1.0 + chips * 2.0 + ripple * 0.34);
     \\    vec3 sediment = mix(mix(soil, sand, sandWeight), gravel, stony * 0.84);
-    \\    highp vec2 wall = vec2(abs(n.x) > abs(n.z) ? p.y : p.x, -worldPos.y) * vec2(0.34, 0.64);
+    \\    highp vec2 wall = vec2(abs(n.x) > abs(n.z) ? p.y : p.x, -pos.y) * vec2(0.34, 0.64);
     \\    wall += vec2(ripple * 0.09, ripple * 0.025);
     \\    float stone = texture(matLib, vec3(wall, 24.0)).r - 0.5;
     \\    vec3 bedrock = mineral * vec3(1.025, 0.995, 0.965) * (1.0 + stone * 1.15 + grain * 0.61);
     \\    if (reliefNormal) {
     \\        float close = 1.0 - smoothstep(23.0, 63.0, dist);
     \\        float relief = close * mix(mix(grain, chips, stony), stone, cut) * 0.010;
-    \\        vec3 dx = dFdx(worldPos);
-    \\        vec3 dy = dFdy(worldPos);
+    \\        vec3 dx = dFdx(pos);
+    \\        vec3 dy = dFdy(pos);
     \\        vec3 r1 = cross(dy, n);
     \\        vec3 r2 = cross(n, dx);
     \\        float det = dot(dx, r1);
@@ -961,7 +1013,7 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    float vistaWidth = mix(47.0, 108.0, smoothstep(24.0, 140.0, p.x));
     \\    float study = smoothstep(-18.0, 9.0, p.x) * (1.0 - smoothstep(135.0, 203.0, p.x))
     \\        * (1.0 - smoothstep(vistaWidth, vistaWidth + 32.0, abs(p.y + 120.67)));
-    \\    if (study >= 0.999 && pbrView < 8) return frontierStudyGround(n, dist, pigment.rgb, true);
+    \\    if (study >= 0.999 && pbrView < 8) return frontierStudyGround(worldPos, n, dist, pigment.rgb, true);
     \\#endif
     \\    float sandstone = smoothstep(0.07, 0.71, 1.0 - n.y);
     \\    highp vec2 groundUv = worldPos.xz * terrainLook.y;
@@ -995,7 +1047,7 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    vec3 original = pigment.rgb * detail * mix(vec3(1.0), mineral, 0.30);
     \\    if (study <= 0.001) return original;
     \\    vec3 studyNormal = n;
-    \\    vec3 terrain = frontierStudyGround(studyNormal, dist, pigment.rgb, true);
+    \\    vec3 terrain = frontierStudyGround(worldPos, studyNormal, dist, pigment.rgb, true);
     \\    n = normalize(mix(n, studyNormal, study));
     \\    return mix(original, terrain, study);
     \\}
@@ -1240,11 +1292,13 @@ const lit_fs_layer =
 const lit_fs_deco =
     \\    if (detail > 4.5 && detail < 5.5 && tint.a < 0.97) {
     \\        float lay = floor(tint.a * 64.0 + 0.5);
+    \\#ifndef RACE_SURFACE
     \\        float sl = mod(lay, 2.0) > 0.5 ? 31.5 + lay * 0.5 : lay * 0.5;
     \\        vec3 an = abs(n);
     \\        highp vec2 wuv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
     \\        float procedure = terrainEven.w > 0.5 ? frontierBend(worldPos.xz) : 0.0;
     \\        float study = terrainEven.w > 0.5 ? max(frontierStudy(worldPos.xz), procedure) : 0.0;
+    \\#endif
     \\        // Highway asphalt, forest gravel and highway paint use codes 31, 33, and 35.
     \\#ifdef RACE_SURFACE
     \\        {
@@ -1270,6 +1324,7 @@ const lit_fs_deco =
     \\                base = mix(base * (0.91 + aggregate * 0.51), asphalt, chips * 0.88);
     \\            } else {
     \\                base = mix(base, dustyEdge, dust) * surface;
+    \\#ifndef ROAD_LIGHTMAP
     \\                matteAsphalt = 1.0;
     \\                asphaltReflectionCap = mix(0.90, 0.74, frontier);
     \\                highp vec3 dpX = dFdx(worldPos);
@@ -1280,6 +1335,7 @@ const lit_fs_deco =
     \\                float relief = (aggregate * mix(0.006, 0.004, frontier) - cracks * mix(0.006, 0.003, frontier)) * (1.0 - smoothstep(22.0, 68.0, dist));
     \\                highp vec3 bump = sign(det) * (gradX * dFdx(relief) + gradY * dFdy(relief));
     \\                n = normalize(max(abs(det), 1e-6) * n - bump);
+    \\#endif
     \\            }
     \\#ifndef RACE_SURFACE
     \\        } else if (lay == 33.0) {
@@ -1399,7 +1455,9 @@ const lit_fs_cut =
 const lit_fs_surface =
     \\    vec3 n = normalize(worldNormal);
     \\    if (!gl_FrontFacing) n = -n;
-    \\#ifdef TERRAIN_BAKE
+    \\#ifdef FRONTIER_BAKE
+    \\    const float dist = 72.0;
+    \\#elif defined(TERRAIN_BAKE)
     \\    float dist = 4.0;
     \\#else
     \\    float dist = length(viewPos - worldPos);
@@ -1522,13 +1580,29 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    if (sway > 0.0) key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * 1.2;
     \\    vec3 alb = toLinear(base);
     \\    vec3 bounceOcc = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (0.6417 - 4.7951 * alb)) * ao + (2.7552 * alb + 0.6903)) * ao);
+    \\#ifdef WALL_VERTEX
+    \\    vec3 irrN = wallIrr;
+    \\    vec3 amb = irrN;
+    \\#else
     \\    vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
     \\    vec3 shEven = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
     \\    vec3 irrN = max(shEven + shOdd, vec3(0.0));
     \\    vec3 amb = irrN;
     \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
+    \\#endif
     \\    amb *= bounceOcc;
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
+    \\#ifdef WALL_VERTEX
+    \\    float wallFss = wallBrdf.y;
+    \\    float wallEss = wallBrdf.z;
+    \\    const float wallFavg = 0.04 + 0.96/21.0;
+    \\    float wallFms = wallFss * wallFavg / (1.0-(1.0-wallEss)*wallFavg);
+    \\    vec3 wallDiffuse = amb * (wallFms * (1.0 - wallEss) + alb * (1.0 - wallFss)) + alb * min(sunL*key,vec3(8.0));
+    \\    vec3 wallLinear = wallDiffuse + (sunL * (wallBrdf.x * vis) + irrN * wallFss * max(lightLook.z,0.0));
+    \\    vec3 wallColor = mapLook(toDisplay(toneLinear(wallLinear,3.0)));
+    \\    finalColor = vec4(airFog(wallColor,dist),1.0);
+    \\    return;
+    \\#endif
     \\    float coat = skinned * (1.0 - tint.a);
     \\    float rough = mix(clamp(min(orm.g, 1.0 - coat), 0.08, 1.0), 0.22, roadSheen);
     \\    rough = mix(rough, 0.94, matteAsphalt);
@@ -1587,7 +1661,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
     \\    vec3 col = mapLook(toDisplay(toneLinear(lin, toeSat)));
-    \\#ifdef TERRAIN_BAKE
+    \\#ifdef ROAD_LIGHT_BAKE
+    \\    finalColor = vec4(col / 0.69, 1.0);
+    \\    return;
+    \\#elif defined(TERRAIN_BAKE)
     \\    finalColor = vec4(col, (bakeLayer * 16.0 + floor(bakeDetail * 15.0 + 0.5)) / 255.0);
     \\    return;
     \\#endif
@@ -1661,6 +1738,22 @@ const lit_fs_solid_start =
 
 const lit_fs_opaque = "#version 330\n#define LIT_SOLID" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_race_surface = "#version 330\n#define RACE_SURFACE\n#define HARD_STATIC\n" ++ lit_fs_opaque["#version 330\n".len..];
+const lit_fs_road_bake = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID\n#define HARD_STATIC\n#define TERRAIN_BAKE\n#define ROAD_LIGHT_BAKE" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++
+    \\    base = vec3(0.23);
+    \\    matteAsphalt = 1.0;
+    \\    asphaltReflectionCap = mix(0.90, 0.74, terrainEven.w);
+    \\
+++ lit_fs_light;
+const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID\n#define ROAD_LIGHTMAP" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++
+    \\uniform sampler2D groundLit;
+    \\
+++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++
+    \\    highp vec2 bakedUv = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\    vec3 light = texture(groundLit, vec2(bakedUv.x, 1.0 - bakedUv.y)).rgb * 3.0;
+    \\    vec3 col = base * light * mix(0.72, 1.0, dynVary());
+    \\    finalColor = vec4(airFog(col, dist), 1.0);
+    \\}
+;
 const lit_fs_terrain = lit_fs_head ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tail;
 
 fn terrainVariant(comptime defines: []const u8) [:0]const u8 {
@@ -1735,6 +1828,32 @@ const dry_baked_terrain = 10;
 const frontier_terrain = 2;
 const dry_baked_source = "#version 330\n#define MAP_DRY" ++ lit_fs_terrain_baked["#version 330".len..];
 const frontier_outside_source = terrainVariant("\n#define LIT_TERRAIN\n#define FRONTIER_OUTSIDE_STUDY");
+const frontier_bake_source = terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_DRY\n#define TERRAIN_BAKE\n#define FRONTIER_BAKE");
+const frontier_baked_source = lit_fs_head ++ lit_fs_fog ++
+    \\uniform sampler2D groundLit;
+    \\void main() {
+    \\    highp vec2 pos = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\    vec3 color = texture(groundLit, vec2(pos.x, 1.0 - pos.y), -0.75).rgb;
+    \\    highp float dist = length(viewPos - worldPos);
+    \\#ifdef FRONTIER_BAKED_DETAIL
+    \\    float nearDetail = 1.0 - smoothstep(35.0, 85.0, dist);
+    \\    if (nearDetail > 0.0) {
+    \\        vec3 n = normalize(worldNormal);
+    \\        float rock = smoothstep(0.07, 0.71, 1.0 - n.y);
+    \\        highp vec2 wall = vec2(abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x, -worldPos.y);
+    \\        highp vec2 uv = mix(worldPos.xz * terrainLook.y, wall * terrainLook.x, rock);
+    \\        float rockLayer = step(0.5, rock);
+    \\        float layer = mix(terrainPick.y, 0.0, rockLayer);
+    \\        vec3 meanColor = max(mix(terrainPickMean[1].rgb, terrainMean[0].rgb, rockLayer), vec3(0.05));
+    \\        vec3 materialColor = texture(terrainLib, vec3(uv, layer)).rgb / meanColor;
+    \\        float grain = dot(materialColor, vec3(0.2126, 0.7152, 0.0722));
+    \\        color *= 1.0 + nearDetail * clamp((grain - 1.0) * 0.55, -0.24, 0.27);
+    \\    }
+    \\    color *= mix(0.72, 1.0, dynVary());
+    \\#endif
+    \\    finalColor = vec4(airFog(color, dist), 1.0);
+    \\}
+;
 
 const terrain_sources = [_][:0]const u8{
     terrainVariant("\n#define LIT_TERRAIN\n#define TERRAIN_PLAIN\n#define TERRAIN_DRY"),
@@ -1750,7 +1869,10 @@ const terrain_sources = [_][:0]const u8{
     dry_baked_source,
 };
 const frontier_outside_terrain = terrain_sources.len;
-const terrain_program_count = terrain_sources.len + 1;
+const frontier_baking_terrain = terrain_sources.len + 1;
+const frontier_baked_terrain = terrain_sources.len + 2;
+const frontier_baked_detail_terrain = terrain_sources.len + 3;
+const terrain_program_count = terrain_sources.len + 4;
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -1767,7 +1889,42 @@ const lit_fs_contact_sample = lit_fs_contact_spec ++
     \\
 ;
 
-const lit_fs_contact =
+const frontier_bank_size = 512;
+const frontier_bank_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\uniform mat4 mvp;
+    \\void main() { gl_Position = mvp * vec4(vertexPosition, 1.0); }
+;
+const frontier_bank_fs =
+    \\#version 330
+    \\out vec4 finalColor;
+    \\uniform sampler2D groundMap;
+    \\uniform mediump sampler2DArray matLib;
+    \\uniform highp vec3 groundXf;
+    \\
+++ lit_fs_contact_sample ++ lit_fs_frontier_sediment ++ std.fmt.comptimePrint(
+    \\void main() {{
+    \\    highp vec2 uv = gl_FragCoord.xy / {d}.0;
+    \\    highp vec2 xz = contactOrigin + uv * contactSpan;
+    \\    highp vec2 off = 1.0 / contactSpan;
+    \\    highp float h = rockGroundHeight(uv);
+    \\    highp float dx = rockGroundHeight(uv + vec2(off.x, 0.0)) - h;
+    \\    highp float dz = rockGroundHeight(uv + vec2(0.0, off.y)) - h;
+    \\    vec3 n = normalize(vec3(-dx, 1.0, -dz));
+    \\    vec4 pigment = texture(groundMap, (xz + groundXf.x) * groundXf.y);
+    \\    finalColor = vec4(frontierStudyGround(vec3(xz.x, h, xz.y), n, 0.0, pigment.rgb, false) * 0.5, pigment.a);
+    \\}}
+    \\
+, .{frontier_bank_size});
+
+const lit_fs_frontier_bank =
+    \\uniform sampler2D frontierBank;
+    \\
+;
+
+fn contactSource(comptime baked: bool) []const u8 {
+    return
     \\    if (sedimentContact && groundXf.z > 0.5 && dist < 120.0) {
     \\        float foot = 0.0;
     \\        highp vec2 onGround = (worldPos.xz - contactOrigin) / contactSpan;
@@ -1779,38 +1936,47 @@ const lit_fs_contact =
     \\                highp float dx = rockGroundHeight(onGround + vec2(off.x, 0.0)) - h;
     \\                highp float dz = rockGroundHeight(onGround + vec2(0.0, off.y)) - h;
     \\                vec3 bankNormal = normalize(vec3(-dx, 1.0, -dz));
-    \\                vec4 pigment = texture(groundMap, (worldPos.xz + groundXf.x) * groundXf.y);
-    \\                vec3 bank = frontierStudyGround(bankNormal, dist, pigment.rgb, false);
-    \\                foot = 1.0 - smoothstep(0.06, 0.51, gap);
-    \\                float coat = 0.76 * (1.0 - smoothstep(0.50, 2.25, gap));
-    \\                vec3 luma = vec3(0.25, 0.62, 0.13);
-    \\                vec3 matched = bank * (dot(base, luma) / max(dot(bank, luma), 0.08));
-    \\                base = mix(mix(base, matched, coat), bank, foot);
-    \\                n = normalize(mix(n, bankNormal, foot * 0.73));
-    \\                bakedOcc = mix(1.0, min(pigment.a * groundFill.w + skyFill.w, 1.0), foot);
-    \\            }
-    \\        }
-    \\        if (dist < 48.0) {
-    \\            vec3 axis = abs(n);
-    \\            highp vec2 mineralUV = axis.y > 0.58 ? worldPos.xz : vec2(axis.x > axis.z ? worldPos.z : worldPos.x, worldPos.y);
-    \\            float faces = texture(matLib, vec3(mineralUV * 1.14, 24.0)).r - 0.5;
-    \\            float grains = texture(matLib, vec3(mineralUV * 1.71, 45.0)).r - 0.5;
-    \\            float exposed = (1.0 - foot) * (1.0 - smoothstep(15.0, 48.0, dist));
-    \\            base *= 1.0 + exposed * (faces * 0.80 + grains * 0.34);
-    \\            if (dist < 30.0) {
-    \\                vec3 r1 = cross(dFdy(worldPos), n);
-    \\                vec3 r2 = cross(n, dFdx(worldPos));
-    \\                float det = dot(dFdx(worldPos), r1);
-    \\                float relief = exposed * (faces * 0.007 + grains * 0.0014);
-    \\                vec3 surface = abs(det) * n - sign(det) * (dFdx(relief) * r1 + dFdy(relief) * r2);
-    \\                n = normalize(surface + n * 1e-6);
-    \\            }
-    \\        }
-    \\    }
     \\
-;
+    ++ (if (baked)
+        \\                vec4 pigment = texture(frontierBank, onGround);
+        \\                vec3 bank = pigment.rgb * 2.0;
+        \\
+    else
+        \\                vec4 pigment = texture(groundMap, (worldPos.xz + groundXf.x) * groundXf.y);
+        \\                vec3 bank = frontierStudyGround(worldPos, bankNormal, dist, pigment.rgb, false);
+        \\
+    ) ++
+        \\                foot = 1.0 - smoothstep(0.06, 0.51, gap);
+        \\                float coat = 0.76 * (1.0 - smoothstep(0.50, 2.25, gap));
+        \\                vec3 luma = vec3(0.25, 0.62, 0.13);
+        \\                vec3 matched = bank * (dot(base, luma) / max(dot(bank, luma), 0.08));
+        \\                base = mix(mix(base, matched, coat), bank, foot);
+        \\                n = normalize(mix(n, bankNormal, foot * 0.73));
+        \\                bakedOcc = mix(1.0, min(pigment.a * groundFill.w + skyFill.w, 1.0), foot);
+        \\            }
+        \\        }
+        \\        if (dist < 48.0) {
+        \\            vec3 axis = abs(n);
+        \\            highp vec2 mineralUV = axis.y > 0.58 ? worldPos.xz : vec2(axis.x > axis.z ? worldPos.z : worldPos.x, worldPos.y);
+        \\            float faces = texture(matLib, vec3(mineralUV * 1.14, 24.0)).r - 0.5;
+        \\            float grains = texture(matLib, vec3(mineralUV * 1.71, 45.0)).r - 0.5;
+        \\            float exposed = (1.0 - foot) * (1.0 - smoothstep(15.0, 48.0, dist));
+        \\            base *= 1.0 + exposed * (faces * 0.80 + grains * 0.34);
+        \\            if (dist < 30.0) {
+        \\                vec3 r1 = cross(dFdy(worldPos), n);
+        \\                vec3 r2 = cross(n, dFdx(worldPos));
+        \\                float det = dot(dFdx(worldPos), r1);
+        \\                float relief = exposed * (faces * 0.007 + grains * 0.0014);
+        \\                vec3 surface = abs(det) * n - sign(det) * (dFdx(relief) * r1 + dFdy(relief) * r2);
+        \\                n = normalize(surface + n * 1e-6);
+        \\            }
+        \\        }
+        \\    }
+        \\
+    ;
+}
 
-const lit_fs_plain = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_contact ++ lit_fs_light;
+const lit_fs_plain = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ contactSource(false) ++ lit_fs_light;
 const lit_fs_plain_eq = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_head = "#version 330\n#define LIT_LEAF\n#define HARD_STATIC" ++ static_grade_define ++ lit_fs_prop_head["#version 330".len..];
@@ -1832,8 +1998,33 @@ const lit_fs_prop_static = lit_fs_prop_static_head ++ lit_fs_normal ++ lit_fs_la
 const lit_fs_prop_flat = lit_fs_prop_static_head ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 
-const leaf_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, lit_fs_leaf_cut_flat, lit_fs_leaf_eq_flat };
-const prop_sources = [_][:0]const u8{ lit_fs_prop_lean, lit_fs_prop_static, lit_fs_prop_flat };
+const lit_fs_leaf_diffuse =
+    \\    vec3 a = toLinear(base);
+    \\    vec3 sky = max(irrSH[0] + 0.30 * (irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z), vec3(0.0));
+    \\    float ndl = dot(n, sunDir);
+    \\    float sunlit = staticVary(dist);
+    \\    float diffuse = clamp((ndl + 0.15) * (1.2 / 1.15), 0.0, 1.2);
+    \\    float back = clamp(dot(worldPos - viewPos, sunDir) / max(dist, 0.001), 0.0, 1.0);
+    \\    back *= back;
+    \\    vec3 tintHue = a / max(max(a.r, a.g), max(a.b, 1e-4));
+    \\    vec3 direct = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * sunlit;
+    \\    vec3 color = a * (0.65 * sky + direct * (diffuse + tintHue * (0.21 * back * back + 0.09 * max(-ndl, 0.0))));
+    \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist), 1.0);
+    \\}
+;
+const lit_fs_leaf_diffuse_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
+const lit_fs_leaf_diffuse_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
+pub var race_leaf_diffuse = assets.mobile;
+
+const leaf_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, lit_fs_leaf_cut_flat, lit_fs_leaf_eq_flat, lit_fs_leaf_diffuse_cut, lit_fs_leaf_diffuse_eq };
+const wall_define = "#version 330\n#define WALL_VERTEX";
+const lit_fs_prop_wall = wall_define ++ lit_fs_prop_flat["#version 330".len..];
+const frontier_rock_define = "#version 330\n#define FRONTIER_STATIC_ROCK\n#define LIT_PROP\n#define STATIC_PROP\n#define HARD_STATIC";
+const frontier_rock_head = frontier_rock_define ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_frontier_bank ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_surface;
+const frontier_rock_tail = contactSource(true) ++ lit_fs_light;
+const lit_fs_prop_frontier = frontier_rock_head ++ "\n" ++ lit_fs_normal ++ frontier_rock_tail;
+const lit_fs_prop_frontier_flat = frontier_rock_head ++ frontier_rock_tail;
+const prop_sources = [_][:0]const u8{ lit_fs_prop_lean, lit_fs_prop_static, lit_fs_prop_flat, lit_fs_prop_wall, lit_fs_prop_frontier, lit_fs_prop_frontier_flat };
 const leaf_variants = if (assets.mobile) leaf_sources.len else 2;
 const prop_variants = if (assets.mobile) prop_sources.len else 1;
 const shadow_variants = if (assets.mobile) 2 else 1;
@@ -1849,7 +2040,8 @@ fn sceneryPrograms(comptime sources: []const [:0]const u8) [sources.len * shadow
         const source = sources[i % sources.len];
         const fragment = if (i < sources.len) source else "#version 330\n#define SOFT_STATIC" ++ source["#version 330".len..];
 
-        programs[i] = instProgram(fastShader(lit_inst_vs, fragment));
+        const vertex = comptime if (assets.mobile and std.mem.eql(u8, source, lit_fs_prop_wall)) wall_define ++ lit_inst_vs["#version 330".len..] else lit_inst_vs;
+        programs[i] = instProgram(fastShader(vertex, fragment));
         assets.pace();
     }
 
@@ -1924,6 +2116,9 @@ const lit_fs_car_light =
     \\    finalColor = vec4(diffuse, colDiffuse.a * tint.a);
     \\#elif !defined(CARLAB)
     \\    vec3 g = normalize(worldNormal);
+    \\#ifdef RACE_CAR_MESH
+    \\    vec3 n = g;
+    \\#else
     \\    vec3 tn = texture(texture2, uv).rgb * 2.0 - 1.0;
     \\    vec3 n = g;
     \\    if (dot(tn, tn) >= 0.04 && uv.x >= -1023.0) {
@@ -1942,6 +2137,7 @@ const lit_fs_car_light =
     \\            n = normalize(mat3(matNormal) * tn);
     \\        }
     \\    }
+    \\#endif
     \\    if (!gl_FrontFacing) {
     \\        g = -g;
     \\        n = -n;
@@ -1953,9 +2149,42 @@ const lit_fs_car_light =
     \\    vec3 r = reflect(-v, n);
     \\    vec3 sky = mix(reflHorizon, reflSky, clamp(r.y, 0.0, 1.0));
     \\    vec3 env = mix(reflGround, sky, smoothstep(-0.12, 0.14, r.y));
-    \\    vec3 probe = textureLod(probeMap, vec2(atan(r.z, r.x) * 0.159155 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831), 1.0 + 4.0 * clamp(texture(texture1, uv).r, 0.0, 1.0)).rgb;
-    \\    env = mix(env, mix(vec3(dot(probe, vec3(0.2126, 0.7152, 0.0722))), probe, 0.4) * 0.8, probeOn);
+    \\#ifdef RACE_CAR_PAINT
+    \\    float edge = 1.0 - clamp(dot(n, v), 0.0, 1.0);
     \\    if (uv.x < -1023.0) {
+    \\        vec3 pane = vec3(0.018, 0.024, 0.028) + env * (0.08 + 0.45 * edge * edge);
+    \\        finalColor = vec4(airFog(pane, dist), 0.99);
+    \\        return;
+    \\    }
+    \\    vec3 mk = texture(texture1, uv).rgb;
+    \\    float gloss = (1.0 - mk.r) * (1.0 - mk.r);
+    \\    float ndl = max(dot(n, sunDir), 0.0);
+    \\#ifdef CAR_WORLD_SHADOWS
+    \\    float direct = ndl * sunShadow(n, ndl, dist);
+    \\#else
+    \\    float direct = ndl * carShadow(worldPos);
+    \\#endif
+    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    float occ = mix(0.52, 1.0, mk.b);
+    \\    vec3 col = base * (occ * mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5) + 0.56 * direct * sunLight.rgb);
+    \\    float weight = gloss * (0.09 + 0.64 * edge * edge * edge) + mk.g * 0.32;
+    \\    vec3 specTint = mix(vec3(1.0), base, mk.g * 0.54);
+    \\    col = mix(col, env * specTint, clamp(weight * carShine.x, 0.0, 0.9));
+    \\    float glint = max(dot(r, sunDir), 0.0);
+    \\    glint *= glint;
+    \\    glint *= glint;
+    \\    glint *= glint;
+    \\    col += sunLight.rgb * specTint * (glint * glint * gloss * direct * (0.48 * carShine.x));
+    \\    col *= carShine.z;
+    \\    col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, carShine.y);
+    \\    finalColor = vec4(airFog(col, dist), colDiffuse.a * tint.a);
+    \\#else
+    \\    if (uv.x < -1023.0) {
+    \\        if (probeOn > 0.0) {
+    \\            float probeLod = 1.0 + 4.0 * clamp(textureLod(texture1, uv, 0.0).r, 0.0, 1.0);
+    \\            vec3 probe = textureLod(probeMap, vec2(atan(r.z, r.x) * 0.159155 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831), probeLod).rgb;
+    \\            env = mix(env, mix(vec3(dot(probe, vec3(0.2126, 0.7152, 0.0722))), probe, 0.4) * 0.8, probeOn);
+    \\        }
     \\        float edge = 1.0 - clamp(dot(n, v), 0.0, 1.0);
     \\        vec3 pane = vec3(0.018, 0.024, 0.028) + env * (0.08 + 0.45 * edge * edge);
     \\        finalColor = vec4(airFog(pane, dist), 0.99);
@@ -2012,6 +2241,7 @@ const lit_fs_car_light =
     \\    lin = lin * (1.0 - fc) + reflectedSky(reflect(-v, g), coatRough) * (fc * coatOcc) + sunL * coatSun;
     \\    vec3 col = mapLook(toDisplay(toneLinear(lin, 0.0)));
     \\    finalColor = vec4(airFog(col, dist), colDiffuse.a * tint.a);
+    \\#endif
     \\#else
     \\    vec4 mk = texture(texture1, uv);
     \\    vec3 g = normalize(worldNormal);
@@ -2111,6 +2341,10 @@ const lit_fs_car = lit_fs_head ++ lit_fs_car_head ++ lit_fs_fog ++ lit_fs_start 
     (if (@import("build_info").matte_cars) "\n#define MATTE_CARS\n" else "\n") ++ lit_fs_car_light;
 const lit_fs_car_lab = "#version 330\n#define CARLAB" ++ lit_fs_car["#version 330".len..];
 const lit_fs_car_opaque = "#version 330\n#define OPAQUE_CAR" ++ lit_fs_car["#version 330".len..];
+const lit_fs_race_car = "#version 330\n#define RACE_CAR_PAINT" ++ lit_fs_car["#version 330".len..];
+const lit_fs_race_car_opaque = "#version 330\n#define OPAQUE_CAR" ++ lit_fs_race_car["#version 330".len..];
+const lit_fs_race_car_mesh = "#version 330\n#define RACE_CAR_MESH" ++ lit_fs_race_car["#version 330".len..];
+const lit_fs_race_car_mesh_opaque = "#version 330\n#define OPAQUE_CAR" ++ lit_fs_race_car_mesh["#version 330".len..];
 
 const sky_vs =
     \\#version 330
@@ -2366,7 +2600,10 @@ const CarShader = struct {
     probe_on: c_int = -1,
 };
 
-const car_program_count = if (assets.mobile) 2 else 1;
+const car_program_count = if (assets.mobile) 6 else 1;
+pub var race_car_paint = assets.mobile;
+pub var race_vehicle = false;
+pub var race_car_distant = false;
 var car_shaders: [car_program_count]?CarShader = @splat(null);
 var car_dirty: [car_program_count]bool = @splat(true);
 var car_eye = [3]f32{ 0, 0, 0 };
@@ -2554,6 +2791,7 @@ fn locsFor(sh: rl.Shader) Locs {
             .{ "groundMap", ground_map_slot },
             .{ "aoMap", ground_map_slot },
             .{ "matLib", matlib_slot },
+            .{ "frontierBank", part_slot },
             .{ "terrainLib", terrain_slot },
             .{ "mtex3", layer_slot },
         }) |binding| {
@@ -2657,6 +2895,38 @@ const SkyLocs = struct {
     photo_yaw: c_int,
 };
 
+const skycache = @import("skycache.zig");
+var cached_sky_programs: ?skycache.Programs = null;
+var force_cached_photo: ?bool = null;
+var tried_cached_photo = false;
+
+fn cachedPhotoPrograms() ?skycache.Programs {
+    if (!tried_cached_photo) {
+        tried_cached_photo = true;
+        const bake = shader(skycache.bake_vs, photo_sky_fs);
+        const draw = shader(skycache.draw_vs, skycache.draw_fs);
+        const fallback = rlgl.rlGetShaderIdDefault();
+        if (bake.id != 0 and bake.id != fallback and draw.id != 0 and draw.id != fallback) {
+            cached_sky_programs = skycache.Programs.init(bake, draw, cloud_slot);
+        } else {
+            if (bake.id != 0 and bake.id != fallback) rl.UnloadShader(bake);
+            if (draw.id != 0 and draw.id != fallback) rl.UnloadShader(draw);
+        }
+    }
+    return cached_sky_programs;
+}
+
+pub fn releaseCachedSky() void {
+    if (!assets.mobile) return;
+    skycache.release();
+    tried_cached_photo = false;
+    if (cached_sky_programs) |p| {
+        rl.UnloadShader(p.draw);
+        rl.UnloadShader(p.bake);
+        cached_sky_programs = null;
+    }
+}
+
 const PhotoSky = struct {
     shader: rl.Shader,
     yaw: c_int,
@@ -2670,6 +2940,11 @@ const PhotoSky = struct {
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
 
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "photoSky"), &cloud_slot, rl.SHADER_UNIFORM_INT);
+
+        if (assets.mobile) {
+            const mode = @import("walkcam.zig").setting("DF_SKYCUBE", "debug.df.skycube");
+            force_cached_photo = if (mode) |v| v > 0 else null;
+        }
 
         return .{
             .shader = sh,
@@ -2720,6 +2995,7 @@ const photo = struct {
     }
 
     fn release() void {
+        if (assets.mobile) skycache.release();
         if (tex.id != 0) rl.UnloadTexture(tex);
 
         tex.id = 0;
@@ -3143,6 +3419,15 @@ fn paintRoadAggregate(pixels: []u8) void {
     }
 }
 
+fn uploadFrontierHeights() void {
+    if (frontier_contact_ready or matlib_tex == 0) return;
+
+    var heights: [matlib.size * matlib.size]u8 = undefined;
+    frontier.bakeContactHeights(&heights, matlib.size);
+    glproc.texSubImage3D(0x8C1A, 0, 0, 0, matlib.frontier_contact_height, matlib.size, matlib.size, 1, 0x1903, 0x1401, &heights);
+    frontier_contact_ready = true;
+}
+
 fn makeMatlib() c_uint {
     const n = matlib.size * matlib.size * matlib.slices;
     const pixels = std.heap.page_allocator.alloc(u8, n) catch return 0;
@@ -3391,7 +3676,12 @@ pub const Renderer = struct {
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    race_surface: ?struct { shader: rl.Shader, locs: Locs } = null,
+    race_surface: ?struct {
+        shader: rl.Shader,
+        locs: Locs,
+        lightmap: rl.Texture2D = .{},
+        baking: bool = false,
+    } = null,
     lit_terrain: [terrain_program_count]rl.Shader,
     solid_generic: rl.Shader,
     terrain_generic: [terrain_program_count]rl.Shader,
@@ -3403,6 +3693,8 @@ pub const Renderer = struct {
     ground_lit: rl.RenderTexture2D = std.mem.zeroes(rl.RenderTexture2D),
     ground_bake: GroundBake = .off,
     ground_color: rl.Texture2D = std.mem.zeroes(rl.Texture2D),
+    frontier_bank: rl.Texture2D = .{},
+    frontier_bake_on: bool = false,
     ground_code: rl.Texture2D = std.mem.zeroes(rl.Texture2D),
     ground_owned: bool = false,
     depth: rl.Shader,
@@ -3493,6 +3785,7 @@ pub const Renderer = struct {
 
         assets.pace();
 
+        const frontier_bake_on = assets.mobile and (@import("walkcam.zig").setting("DF_FRONTIERBANK", "debug.df.frontierbank") orelse 1) > 0;
         var lit_inst = fastShader(lit_inst_vs, lit_fs_plain);
 
         assets.pace();
@@ -3545,6 +3838,9 @@ pub const Renderer = struct {
             assets.pace();
         }
         lit_terrain[frontier_outside_terrain] = lit_terrain[frontier_terrain];
+        lit_terrain[frontier_baking_terrain] = lit_terrain[frontier_terrain];
+        lit_terrain[frontier_baked_terrain] = lit_terrain[frontier_terrain];
+        lit_terrain[frontier_baked_detail_terrain] = lit_terrain[frontier_terrain];
 
         inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
 
@@ -3626,6 +3922,7 @@ pub const Renderer = struct {
 
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
+            .frontier_bake_on = frontier_bake_on,
             .lit_inst_cut = lit_inst_cut,
             .prepass_inst = prepass_inst,
             .prepass_sway = .{ rl.GetShaderLocation(prepass_inst, "sway"), rl.GetShaderLocation(prepass_inst, "swayTime") },
@@ -4111,11 +4408,10 @@ pub const Renderer = struct {
 
         rlgl.rlActiveTextureSlot(matlib_slot);
         glBindTexture(0x8C1A, matlib_tex);
-        if (!frontier_contact_ready and matlib_tex != 0 and shared.terrain.current == .desert_race and r.ground_xf[2] > 0) {
-            var heights: [matlib.size * matlib.size]u8 = undefined;
-            frontier.bakeContactHeights(&heights, matlib.size);
-            glproc.texSubImage3D(0x8C1A, 0, 0, 0, matlib.frontier_contact_height, matlib.size, matlib.size, 1, 0x1903, 0x1401, &heights);
-            frontier_contact_ready = true;
+        if (shared.terrain.current == .desert_race and r.ground_xf[2] > 0) uploadFrontierHeights();
+        if (r.frontier_bank.id != 0) {
+            rlgl.rlActiveTextureSlot(part_slot);
+            rlgl.rlEnableTexture(r.frontier_bank.id);
         }
         rlgl.rlActiveTextureSlot(shadow_slot);
         rlgl.rlEnableTexture(r.static_depth);
@@ -4150,15 +4446,17 @@ pub const Renderer = struct {
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, &lighting);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, &lighting);
         if (r.race_surface) |road| {
-            if (r.staticMode() <= 1.5) r.setLit(road.shader, road.locs, view, sun, texel, &lighting);
+            if (road.baking or road.lightmap.id != 0 or r.staticMode() <= 1.5) r.setLit(road.shader, road.locs, view, sun, texel, &lighting);
         }
         const dry = r.terrainIndex(false, false);
         const wet = if (shared.terrain.sea() != null) r.terrainIndex(true, true) else dry;
         const outside = if (dry == frontier_terrain) r.frontierProgram(true) else dry;
+        const baked_frontier = if (dry == frontier_terrain and r.ground_bake == .baked) frontier_baked_terrain else dry;
+        const baked_detail = if (baked_frontier == frontier_baked_terrain) r.frontierDetailProgram() orelse dry else dry;
         const terrain_detail: f32 = if (shared.terrain.current == .forest_race) 1.25 else 1;
 
         for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
-            if (k != dry and k != wet and k != outside) continue;
+            if (k != dry and k != wet and k != outside and k != baked_frontier and k != baked_detail) continue;
 
             r.setLit(sh, l, view, sun, texel, &lighting);
             litUniform(l.detail, &terrain_detail, rl.SHADER_UNIFORM_FLOAT);
@@ -4184,6 +4482,16 @@ pub const Renderer = struct {
 
         if (r.photo_sky) |sky| {
             if (sky_mode > 0.5 and prism_on == 0 and r.sky_blend <= 0 and r.exposure >= 0.01 and !r.in_post) {
+                const map = shared.terrain.current;
+                if (assets.mobile and (force_cached_photo orelse (map == .japan or map == .desert_race))) {
+                    if (cachedPhotoPrograms()) |programs| {
+                        const params = skycache.Params{ .photo = photo.tex.id, .tint = r.grade_tint, .saturation = r.grade_sat };
+                        if (programs.select(params, photo_yaw, r.haze_color, sky_mode)) {
+                            r.sky_material.shader = programs.draw;
+                            return;
+                        }
+                    }
+                }
                 r.sky_material.shader = sky.shader;
                 rlgl.rlEnableShader(sky.shader.id);
                 litUniform(sky.yaw, &photo_yaw, rl.SHADER_UNIFORM_FLOAT);
@@ -4645,15 +4953,65 @@ pub const Renderer = struct {
         r.ground_map = t;
         r.ground_ao = .{ 0, 1 };
         r.ground_xf = .{ extent, 1 / (2 * extent), 1 };
+
+        if (r.frontier_bake_on and shared.terrain.current == .desert_race) r.bakeFrontierBank();
+    }
+
+    fn bakeFrontierBank(r: *Renderer) void {
+        const sh = fastShader(frontier_bank_vs, frontier_bank_fs);
+        if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return;
+        defer rl.UnloadShader(sh);
+
+        const bank = rl.LoadRenderTexture(frontier_bank_size, frontier_bank_size);
+        if (bank.id == 0) return;
+
+        if (matlib_tex == 0) matlib_tex = makeMatlib();
+        if (matlib_tex == 0) {
+            rl.UnloadRenderTexture(bank);
+            return;
+        }
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "matLib"), &matlib_slot, rl.SHADER_UNIFORM_INT);
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "groundMap"), &ground_map_slot, rl.SHADER_UNIFORM_INT);
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "groundXf"), &r.ground_xf, rl.SHADER_UNIFORM_VEC3);
+
+        rl.BeginTextureMode(bank);
+        rl.ClearBackground(rl.BLANK);
+        rl.BeginShaderMode(sh);
+        rlgl.rlDisableColorBlend();
+        rlgl.rlActiveTextureSlot(matlib_slot);
+        glBindTexture(0x8C1A, matlib_tex);
+        uploadFrontierHeights();
+        rlgl.rlActiveTextureSlot(ground_map_slot);
+        rlgl.rlEnableTexture(r.ground_map.id);
+        rlgl.rlActiveTextureSlot(0);
+        rl.DrawRectangle(0, 0, frontier_bank_size, frontier_bank_size, rl.WHITE);
+        rl.EndShaderMode();
+        rlgl.rlEnableColorBlend();
+        rl.EndTextureMode();
+
+        rlgl.rlFramebufferAttach(bank.id, 0, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
+        rlgl.rlUnloadFramebuffer(bank.id);
+        r.frontier_bank = bank.texture;
+        rl.GenTextureMipmaps(&r.frontier_bank);
+        rl.SetTextureFilter(r.frontier_bank, rl.TEXTURE_FILTER_TRILINEAR);
+        rl.SetTextureWrap(r.frontier_bank, rl.TEXTURE_WRAP_CLAMP);
     }
 
     pub fn useMapPrograms(r: *Renderer, on: bool) void {
         r.useSolid(r.solid_generic);
         for (r.terrain_generic, 0..) |sh, k| r.useTerrain(k, sh);
-        if (r.race_surface) |road| rl.UnloadShader(road.shader);
+        if (r.race_surface) |road| {
+            rl.UnloadShader(road.shader);
+            if (road.lightmap.id != 0) rl.UnloadTexture(road.lightmap);
+        }
         r.race_surface = null;
 
-        if (!on) return;
+        if (!on) {
+            if (r.frontier_bank.id != 0) rl.UnloadTexture(r.frontier_bank);
+            r.frontier_bank = .{};
+            return;
+        }
 
         var buf: [640]u8 = undefined;
         const defines = mapDefines(&buf) orelse return;
@@ -4662,11 +5020,24 @@ pub const Renderer = struct {
 
         r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, defines));
 
-        if (assets.mobile and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race)) {
-            const sh = mapShader(lit_rigid_vs, lit_fs_race_surface, defines);
+        if (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race) {
+            const generate = std.c.getenv("DF_GROUNDGEN") != null;
+            const use_lightmap = (assets.mobile or std.c.getenv("DF_LITFILE") != null) and std.c.getenv("DF_NOSTATIC") == null and
+                (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) == 0;
+            const lightmap = if (use_lightmap and !generate) @import("groundbake.zig").loadRoad() else null;
+            var sh = if (generate)
+                mapShader(lit_rigid_vs, lit_fs_road_bake, defines)
+            else if (lightmap != null)
+                mapShader(lit_rigid_vs, lit_fs_road_baked, defines)
+            else
+                std.mem.zeroes(rl.Shader);
+            const lightmap_ok = sh.id != 0 and lightmap != null;
+
+            if (lightmap != null and !lightmap_ok) rl.UnloadTexture(lightmap.?);
+            if (sh.id == 0 and !generate and (assets.mobile or std.c.getenv("DF_LITFILE") != null)) sh = mapShader(lit_rigid_vs, lit_fs_race_surface, defines);
             if (sh.id != 0) {
                 lightbake.attach(sh);
-                r.race_surface = .{ .shader = sh, .locs = locsFor(sh) };
+                r.race_surface = .{ .shader = sh, .locs = locsFor(sh), .lightmap = if (lightmap_ok) lightmap.? else .{}, .baking = generate };
             }
         }
 
@@ -4678,6 +5049,13 @@ pub const Renderer = struct {
 
         if (shared.terrain.current == .desert_race and terrainlib.even[3] > 0.5) {
             r.useTerrain(frontier_outside_terrain, mapShader(lit_rigid_vs, frontier_outside_source, defines));
+            if (std.c.getenv("DF_GROUNDGEN") != null) {
+                r.useTerrain(frontier_baking_terrain, mapShader(lit_rigid_vs, frontier_bake_source, defines));
+            }
+            if (assets.mobile or std.c.getenv("DF_LITFILE") != null) {
+                r.useTerrain(frontier_baked_terrain, mapShader(lit_rigid_vs, frontier_baked_source, ""));
+                r.useTerrain(frontier_baked_detail_terrain, mapShader(lit_rigid_vs, frontier_baked_source, "#define FRONTIER_BAKED_DETAIL\n"));
+            }
         }
 
         if (terrainlib.even[3] <= 0.5 and terrainlib.even[1] <= 0) {
@@ -4881,7 +5259,8 @@ pub const Renderer = struct {
         const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
         const pass: usize = @intFromBool(equal);
         const flat = assets.mobile and !has_normal;
-        const kind = pass + @as(usize, if (flat) 2 else 0) + (if (soft) leaf_variants else 0);
+        const use_bake = assets.mobile and race_leaf_diffuse and shared.terrain.current == .forest_race;
+        const kind = pass + @as(usize, if (use_bake) 4 else if (flat) 2 else 0) + (if (soft) leaf_variants else 0);
         const program = r.leaf_programs[kind];
         const sh = program.shader;
 
@@ -4900,19 +5279,22 @@ pub const Renderer = struct {
         return sh;
     }
 
-    fn propShader(r: *Renderer, material: rl.Material) ?rl.Shader {
+    fn propShader(r: *Renderer, material: rl.Material, two_sided: bool, sediment: bool) ?rl.Shader {
         const v = r.inst_vals;
         const mode = r.staticMode();
         const soft = assets.mobile and mode == 3;
 
         if (v[7] != 0 or v[8] != 0.9 or v[9] != 0 or (mode > 1.5 and !soft)) return null;
+        if (sediment and (!assets.mobile or r.frontier_bank.id == 0 or v[0] != 0 or material.params[sediment_material_param] < 1.5)) return null;
 
         const architecture = v[3] > 0.5 and v[3] <= 2.5;
 
         if (architecture and (!assets.mobile or v[0] != 0)) return null;
 
         const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
-        const kind = @as(usize, if (architecture) (if (has_normal) 1 else 2) else 0) + (if (soft) prop_variants else 0);
+        const flat_wall = architecture and !has_normal and !two_sided and shared.terrain.current == .japan;
+        const base: usize = if (sediment) (if (has_normal) 4 else 5) else if (!architecture) 0 else if (has_normal) 1 else if (flat_wall) 3 else 2;
+        const kind = base + (if (soft) prop_variants else 0);
         const program = r.prop_programs[kind];
         const sh = program.shader;
 
@@ -4938,15 +5320,19 @@ pub const Renderer = struct {
         return sh;
     }
 
+    pub const PropSurface = enum { all, opaque_mesh, cutout };
+
+    fn cutoutMaterial(material: rl.Material, two_sided: bool) bool {
+        const t = material.maps[@intCast(rl.MATERIAL_MAP_DIFFUSE)].texture;
+        const alpha = t.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 or t.format == rl.PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA;
+        return two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
+    }
+
     fn instShader(r: *Renderer, material: rl.Material, two_sided: bool) rl.Shader {
         if (r.phase == .shadow) return r.depth_inst;
 
-        const t = material.maps[@intCast(rl.MATERIAL_MAP_DIFFUSE)].texture;
-        const alpha = t.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 or t.format == rl.PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA;
-
-        const cutout = two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
+        const cutout = cutoutMaterial(material, two_sided);
         const equal = cutout and r.equal_cut;
-
         if (cutout) {
             if (r.leafShader(material, equal)) |leaf| return leaf;
         }
@@ -4967,9 +5353,7 @@ pub const Renderer = struct {
         if (!cutout) {
             const sediment = shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
 
-            if (!sediment) {
-                if (r.propShader(material)) |lean| return lean;
-            }
+            if (r.propShader(material, two_sided, sediment)) |lean| return lean;
 
             if (sediment != r.inst_sediment) {
                 const use: c_int = @intFromBool(sediment);
@@ -5007,7 +5391,7 @@ pub const Renderer = struct {
         if (two_sided) rlgl.rlEnableBackfaceCulling();
     }
 
-    pub fn drawStaticRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool) void {
+    pub fn drawStaticRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
         if (two_sided) rlgl.rlDisableBackfaceCulling();
@@ -5016,6 +5400,7 @@ pub const Renderer = struct {
 
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
+            if (surface_filter != .all and cutoutMaterial(material, two_sided) != (surface_filter == .cutout)) continue;
 
             material.shader = r.instShader(material, two_sided);
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
@@ -5024,7 +5409,7 @@ pub const Renderer = struct {
         if (two_sided) rlgl.rlEnableBackfaceCulling();
     }
 
-    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, amount: f32) void {
+    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, amount: f32, only_cutout: bool) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
         const sh = r.prepass_inst;
@@ -5041,6 +5426,7 @@ pub const Renderer = struct {
 
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
+            if (only_cutout and !cutoutMaterial(material, true)) continue;
 
             material.shader = sh;
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
@@ -5084,13 +5470,22 @@ pub const Renderer = struct {
         if (r.skip) return;
         const road = r.race_surface orelse return r.draw(m, transform, cast);
         const surface = r.surface orelse return r.draw(m, transform, cast);
-        if (r.phase == .shadow or r.staticMode() > 1.5 or surface.roughness != 1 or surface.metallic != 0)
+        if (r.phase == .shadow or (!road.baking and (surface.roughness != 1 or surface.metallic != 0 or (road.lightmap.id == 0 and r.staticMode() > 1.5))))
             return r.draw(m, transform, cast);
 
         var material = r.solid_material;
         material.shader = road.shader;
+        const map = &material.maps[@intCast(ground_lit_slot)].texture;
+        const old = map.*;
+
+        if (road.lightmap.id != 0) map.* = road.lightmap;
+        defer map.* = old;
         tally(m, 1);
         rl.DrawMesh(m, material, transform);
+    }
+
+    pub fn bakingRoad(r: *const Renderer) bool {
+        return if (r.race_surface) |road| road.baking else false;
     }
 
     pub fn useGroundLit(r: *Renderer, color: rl.Texture2D, code: rl.Texture2D, owned: bool) void {
@@ -5099,10 +5494,16 @@ pub const Renderer = struct {
         r.ground_color = color;
         r.ground_code = code;
         r.ground_owned = owned;
-        for ([_]usize{ baked_terrain, dry_baked_terrain }) |k| {
-            rl.SetShaderValue(r.lit_terrain[k], r.terrain_locs[k].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
-            r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
-            r.terrain_material[k].maps[@intCast(ground_code_slot)].texture = code;
+        if (terrainlib.even[3] > 0.5) {
+            for ([_]usize{ frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
+                r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
+            }
+        } else {
+            for ([_]usize{ baked_terrain, dry_baked_terrain }) |k| {
+                rl.SetShaderValue(r.lit_terrain[k], r.terrain_locs[k].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
+                r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
+                r.terrain_material[k].maps[@intCast(ground_code_slot)].texture = code;
+            }
         }
 
         r.ground_bake = .baked;
@@ -5111,7 +5512,7 @@ pub const Renderer = struct {
     pub fn dropGround(r: *Renderer) void {
         if (r.ground_owned) {
             rl.UnloadTexture(r.ground_color);
-            rl.UnloadTexture(r.ground_code);
+            if (r.ground_code.id != 0) rl.UnloadTexture(r.ground_code);
         }
 
         if (r.ground_lit.id != 0) rl.UnloadRenderTexture(r.ground_lit);
@@ -5124,7 +5525,7 @@ pub const Renderer = struct {
     }
 
     fn terrainIndex(r: *const Renderer, below: bool, wet: bool) usize {
-        if (terrainlib.even[3] > 0.5) return frontier_terrain;
+        if (terrainlib.even[3] > 0.5) return if (r.ground_bake == .baking) frontier_baking_terrain else frontier_terrain;
 
         const lean = terrainLean();
         const plain: usize = @as(usize, @intFromBool(below)) + @as(usize, if (lean) 3 else 0);
@@ -5142,12 +5543,30 @@ pub const Renderer = struct {
         return if (outside_study and r.lit_terrain[slot].id != r.terrain_generic[slot].id) slot else frontier_terrain;
     }
 
-    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32, wet: bool, outside_study: bool) void {
+    pub fn canBakeFrontier(r: *const Renderer, offline: bool) bool {
+        const slot = if (offline) frontier_baking_terrain else frontier_baked_terrain;
+        return r.lit_terrain[slot].id != r.terrain_generic[slot].id;
+    }
+
+    fn frontierDetailProgram(r: *const Renderer) ?usize {
+        const slot = frontier_baked_detail_terrain;
+
+        return if (r.lit_terrain[slot].id != r.terrain_generic[slot].id) slot else null;
+    }
+
+    pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32, wet: bool, outside_study: bool, distant: bool) void {
         if (r.skip or r.phase == .shadow) return r.draw(m, transform, cast);
 
         const below = if (shared.terrain.sea()) |s| floor < s.top else false;
         const program = r.terrainIndex(below, wet);
-        const k = if (program == frontier_terrain) r.frontierProgram(outside_study) else program;
+        const k = if (program != frontier_terrain)
+            program
+        else if (r.ground_bake != .baked)
+            r.frontierProgram(outside_study)
+        else if (distant)
+            frontier_baked_terrain
+        else
+            r.frontierDetailProgram() orelse r.frontierProgram(outside_study);
         const sh = r.lit_terrain[k];
         const locs = &r.terrain_locs[k];
         var surface = r.terrain_surface[k] orelse Surface{ .roughness = -1, .metallic = -1 };
@@ -5420,7 +5839,14 @@ pub const Renderer = struct {
 
     fn carShader(r: *Renderer, kind: usize) CarShader {
         const cs = car_shaders[kind] orelse made: {
-            const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else if (kind == 1) fastShader(lit_rigid_vs, lit_fs_car_opaque) else fastShader(lit_rigid_vs, lit_fs_car);
+            const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else switch (kind) {
+                1 => fastShader(lit_rigid_vs, lit_fs_car_opaque),
+                2 => fastShader(lit_rigid_vs, lit_fs_race_car),
+                3 => fastShader(lit_rigid_vs, lit_fs_race_car_opaque),
+                4 => fastShader(lit_rigid_vs, lit_fs_race_car_mesh),
+                5 => fastShader(lit_rigid_vs, lit_fs_race_car_mesh_opaque),
+                else => fastShader(lit_rigid_vs, lit_fs_car),
+            };
 
             lightbake.attach(sh);
 
@@ -5570,15 +5996,17 @@ pub const Renderer = struct {
                     last_mask = mask;
                 }
 
-                const normal = maps.normalFor(index).id;
+                if (sh.locs[rl.SHADER_LOC_MAP_NORMAL] >= 0) {
+                    const normal = maps.normalFor(index).id;
 
-                if (last_normal != normal) {
-                    const ts = maps.tangentFor(index);
+                    if (last_normal != normal) {
+                        const ts = maps.tangentFor(index);
 
-                    rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
-                    rlgl.rlEnableTexture(normal);
-                    if (nrm_ts >= 0) rlgl.rlSetUniform(nrm_ts, &ts, rl.SHADER_UNIFORM_FLOAT, 1);
-                    last_normal = normal;
+                        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+                        rlgl.rlEnableTexture(normal);
+                        if (nrm_ts >= 0) rlgl.rlSetUniform(nrm_ts, &ts, rl.SHADER_UNIFORM_FLOAT, 1);
+                        last_normal = normal;
+                    }
                 }
                 _ = rlgl.rlEnableVertexArray(part.vaoId);
                 tally(part, 1);
@@ -5591,8 +6019,10 @@ pub const Renderer = struct {
         }
 
         rlgl.rlDisableVertexArray();
-        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
-        rlgl.rlDisableTexture();
+        if (last_normal != null) {
+            rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+            rlgl.rlDisableTexture();
+        }
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_METALNESS);
         rlgl.rlDisableTexture();
         rlgl.rlActiveTextureSlot(0);
@@ -5618,7 +6048,10 @@ pub const Renderer = struct {
             return;
         }
 
-        const kind: usize = if (assets.mobile and !car_lab and (glass or carMaterialsOpaque(model))) 1 else 0;
+        const opaque_kind: usize = @intFromBool(assets.mobile and !car_lab and (glass or carMaterialsOpaque(model)));
+        const cheap = assets.mobile and !car_lab and race_car_paint and race_vehicle and
+            (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
+        const kind = opaque_kind + @as(usize, if (!cheap) 0 else if (race_car_distant) 4 else 2);
         const cs = r.carShader(kind);
         const bound = &r.car_look_bound[if (kind != 0 and cs.shader.id == car_shaders[kind].?.shader.id) kind else 0];
         const look = [4]f32{ car_look[0], car_look[1], car_look[2], if (studio.atlasActive()) car_photo[1] * car_look[3] else car_photo[1] };

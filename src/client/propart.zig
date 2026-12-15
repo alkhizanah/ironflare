@@ -30,11 +30,13 @@ const kind_count = props.kind_capacity;
 const max_steps = 7;
 pub var steps_allowed: usize = 5;
 const far_level = max_steps + 1;
-const level_count = max_steps + 2;
+const distant_level = far_level + 1;
+const level_count = distant_level + 1;
 
 const Slot = struct {
     model: ?rl.Model = null,
     lod: ?rl.Model = null,
+    distant: ?rl.Model = null,
     impostor_pixels: f32 = 0,
     steps: [max_steps]u16 = @splat(0),
     step_err: [max_steps]f32 = @splat(0),
@@ -163,10 +165,16 @@ const cell_size: f32 = 32;
 const min_pixels: f32 = 5;
 pub var lod_pixels: f32 = 100;
 pub var prepass_on = true;
+const distant_card_pixels: f32 = 20;
 pub var lod_tolerance: f32 = 1;
 pub var far_tolerance: f32 = 8;
 pub var chain_min_pixels: f32 = 24;
 pub var lod_ref = false;
+const forest_tree_lod_start: f32 = 0.45;
+pub const default_race_foliage_lod: f32 = 2.4;
+pub const default_race_detail_radius: f32 = 36;
+pub var race_foliage_lod = default_race_foliage_lod;
+pub var race_detail_radius = default_race_detail_radius;
 const keep_near: f32 = 15;
 const near_occluders: f32 = 40;
 
@@ -523,6 +531,30 @@ fn borrowTextures(step: rl.Model, owner: rl.Model) void {
     }
 }
 
+fn loadDistantCard(dir: []const u8, stem: []const u8, impostor: rl.Model) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.distant.glb", .{ dir, stem }, 0) catch return null;
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+    if (model.meshCount == 0) return null;
+
+    borrowTextures(model, impostor);
+    mesh.dropCpu(model);
+    return model;
+}
+
+fn faceCard(transform: *[16]f32, eye: Vec3, scale: f32) void {
+    const x = eye.x - transform[12];
+    const z = eye.z - transform[14];
+    const k = scale / @sqrt(x * x + z * z);
+
+    transform[0] = z * k;
+    transform[2] = -x * k;
+    transform[8] = x * k;
+    transform[10] = z * k;
+}
+
 fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, bound: *Bounds, solid: bool, ao: ?*propao.Source, owner: rl.Model) void {
     const file = info.file;
     var buf: [512]u8 = undefined;
@@ -656,19 +688,29 @@ fn track(f: *Shown, want: u8) void {
     f.seen = shown_frame;
 }
 
+fn raceFoliageScale(slot: *const Slot) f32 {
+    if (assets.mobile and slot.impostor_pixels > 0 and shared.terrain.current == .forest_race) return race_foliage_lod;
+    return 1;
+}
+
 fn farDistance(slot: *const Slot) f32 {
     if (slot.lod == null) return 1e9;
     const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels else lod_pixels;
-    return slot.size / (gfx.pixelAngle() * pixels * coarse);
+    return slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
 }
 
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     if (lod_ref) return 0;
 
-    if ((!slot.chain or slot.impostor_pixels > 0) and flat >= lod_from) return far_level;
+    const bias = raceFoliageScale(slot);
+    const near_band = bias > 1 and flat < race_detail_radius;
+    const far_at = if (near_band) lod_from * bias else lod_from;
 
-    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat);
-    var level: usize = 0;
+    if ((!slot.chain or slot.impostor_pixels > 0) and flat >= far_at) return far_level;
+
+    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat) * (if (near_band) @as(f32, 1) else bias);
+    const forest_race_foliage = assets.mobile and shared.terrain.current == .forest_race and slot.leafy and slot.impostor_pixels > 0;
+    var level: usize = if (forest_race_foliage and steps_allowed > 0 and slot.steps[0] != 0 and flat >= far_at * forest_tree_lod_start) 1 else 0;
 
     for (slot.steps[0..steps_allowed], slot.step_err[0..steps_allowed], 0..) |step, err, k| {
         if (step != 0 and err * scale <= allowed) level = k + 1;
@@ -708,6 +750,7 @@ fn levelModel(slot: *const Slot, model: rl.Model, level: usize) ?rl.Model {
     return switch (level) {
         0 => model,
         far_level => slot.lod,
+        distant_level => slot.distant,
         else => if (slot.steps[level - 1] == 0) null else step_pool[slot.steps[level - 1] - 1],
     };
 }
@@ -820,6 +863,8 @@ pub const Props = struct {
         for (&p.slots) |*slot| {
             if (slot.model) |m| dropModel(m);
 
+            // The distant card borrows the main impostor's textures.
+            if (slot.distant) |m| rl.UnloadModel(m);
             if (slot.lod) |m| dropModel(m);
 
             if (slot.vbo != 0) rlgl.rlUnloadVertexBuffer(slot.vbo);
@@ -945,6 +990,9 @@ pub const Props = struct {
                     widen(&bounds[i], lod);
                     mesh.dropCpu(lod);
                     slot.lod = lod;
+
+                    if (assets.mobile and shared.terrain.current == .forest_race and slot.impostor_pixels > 0)
+                        slot.distant = loadDistantCard(dir, name[0 .. name.len - 4], lod);
                 }
             }
         }
@@ -1341,6 +1389,7 @@ pub const Props = struct {
         const has_lods = slot.lod != null or slot.steps[0] != 0;
         const max_scale = slot.size / @max(slot.extent, 0.001);
         const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
+        const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * distant_card_pixels * raceFoliageScale(slot)) else 0;
         var found: u32 = 0;
 
         for (cells, 0..) |c, ci| {
@@ -1380,9 +1429,16 @@ pub const Props = struct {
 
                 track(f, if (individual) wanted(slot, model, sp, eye, lod_distance, limit, scale, f) else cellLevel(slot, model, chosen[i][ci]));
 
-                const level = f.level;
+                var level = f.level;
 
                 if (!in_pvs or level == none) continue;
+
+                if (level == far_level and distant_distance > 0) {
+                    const outer = @max(distant_distance * sp.scale, race_detail_radius) + sp.radius;
+                    const to = sp.center.sub(eye);
+
+                    if (to.x * to.x + to.z * to.z > outer * outer) level = distant_level;
+                }
 
                 out_index[found] = @intCast(k);
                 out_level[found] = level;
@@ -1399,10 +1455,10 @@ pub const Props = struct {
         const slot = &p.slots[b.kind];
         const info = props.info(@fromBackingInt(@intCast(b.kind)));
 
-        return info.foliage or slot.leafy or (slot.impostor_pixels > 0 and b.level == far_level);
+        return info.foliage or slot.leafy or (slot.impostor_pixels > 0 and b.level >= far_level);
     }
 
-    fn prepass(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
+    fn prepass(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, only_cutout: bool) void {
         rlgl.rlDrawRenderBatchActive();
         glColorMask(0, 0, 0, 0);
         rlgl.rlDisableBackfaceCulling();
@@ -1422,7 +1478,7 @@ pub const Props = struct {
                 else => 0,
             };
 
-            r.prepassRange(m, vbo, b.start, b.count, sway);
+            r.prepassRange(m, vbo, b.start, b.count, sway, only_cutout);
         }
 
         rlgl.rlEnableBackfaceCulling();
@@ -1430,18 +1486,28 @@ pub const Props = struct {
     }
 
     fn drawBatches(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
-        var last: usize = kind_count;
         const early = prepass_on and r.phase == .main;
+        const opaque_first = early and shared.terrain.current == .forest_race;
         const saved_clock = gfx.clock;
 
         defer gfx.clock = saved_clock;
 
         if (early) {
             gfx.clock = saved_clock orelse @floatCast(rl.GetTime());
-            p.prepass(r, list, vbo);
+            if (opaque_first) p.drawBatchColors(r, list, vbo, false, .opaque_mesh);
+            p.prepass(r, list, vbo, opaque_first);
         }
 
+        p.drawBatchColors(r, list, vbo, early, if (opaque_first) .cutout else .all);
+    }
+
+    fn drawBatchColors(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, early: bool, filter: gfx.Renderer.PropSurface) void {
+        var last: usize = kind_count;
+
         for (list) |b| {
+            const cutout = p.cutoutBatch(b);
+            if (filter == .cutout and !cutout) continue;
+
             const slot = &p.slots[b.kind];
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(b.kind)));
@@ -1459,8 +1525,8 @@ pub const Props = struct {
                 r.setLayered(layered(info));
             }
 
-            const card = slot.impostor_pixels > 0 and b.level == far_level;
-            const equal = early and p.cutoutBatch(b);
+            const card = slot.impostor_pixels > 0 and b.level >= far_level;
+            const equal = early and cutout;
 
             if (equal != r.equal_cut) {
                 glDepthFunc(if (equal) 0x0202 else 0x0203);
@@ -1468,7 +1534,7 @@ pub const Props = struct {
                 r.equal_cut = equal;
             }
 
-            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card);
+            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card, filter);
         }
 
         if (r.equal_cut) {
@@ -1550,6 +1616,8 @@ pub const Props = struct {
 
                 stage[at] = bound.flat[k];
                 offsets[level] = at + 1;
+
+                if (level == distant_level) faceCard(&stage[at], eye, bound.spheres[k].scale);
 
                 if (scale < 1) {
                     inline for (.{ 0, 4, 8 }) |column| {
@@ -1773,7 +1841,20 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         null;
     const mats = model.materials[0..@intCast(model.materialCount)];
     if (@import("frontier_circuit.zig").rockUsesSediment(info)) {
-        for (mats) |*material| material.params[gfx.sediment_material_param] = 1;
+        for (mats) |*material| material.params[gfx.sediment_material_param] = 2;
+
+        if (assets.mobile) for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+            if (part.colors == null) continue;
+
+            const material = &mats[@intCast(model.meshMaterial[i])];
+            const n: usize = @intCast(part.vertexCount);
+            for (0..n) |v| {
+                if (part.colors[v * 4 + 3] >= 248) continue;
+
+                material.params[gfx.sediment_material_param] = 1;
+                break;
+            }
+        };
     }
 
     if (shared.terrain.current == .desert_race and std.mem.startsWith(u8, file, "scan/saguaro_")) {

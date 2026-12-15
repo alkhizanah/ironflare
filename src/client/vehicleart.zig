@@ -1275,6 +1275,9 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     const h = heroes[v.kind];
     var basis = bodyBasis(v);
 
+    gfx.race_vehicle = v.racing;
+    defer gfx.race_vehicle = false;
+
     gfx.car_look = finishes[v.kind];
     const age = vehicle.wreck_time - v.wreck;
 
@@ -1299,6 +1302,8 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     const shadow = r.phase == .shadow;
     const px = gfx.pixelSize(pos, v.spec().length);
     const small_rival = assets.mobile and v.racing and draw_slot != shared.race.player_slot;
+    gfx.race_car_distant = small_rival and px < 90;
+    defer gfx.race_car_distant = false;
     const full_px = if (small_rival) car_full_px * 1.35 else car_full_px;
     const mid_px = if (small_rival) car_mid_px * 1.35 else car_mid_px;
     const wanted: u8 = if (shadow) (if (!assets.mobile and far2 < shadow_mid * shadow_mid) 1 else 2) else if (forcedLod()) |f| @min(f, 2) else capped(v, sizeLevel(&car_level[draw_slot % car_level.len], px, full_px, mid_px));

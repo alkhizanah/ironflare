@@ -633,12 +633,12 @@ fn drawSet(r: *gfx.Renderer, k: u8, two_sided: bool) void {
             continue;
         }
 
-        r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+        r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided, .all);
         start = sp.start;
         len = sp.count;
     }
 
-    r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+    r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided, .all);
 }
 
 pub fn reset() void {

@@ -605,8 +605,10 @@ fn write() void {
     const buf = &report;
     var len: usize = 0;
     var prop: [92]u8 = @splat(0);
+    const override = if (assets.mobile) @import("walkcam.zig").setting("DF_SCALE", "debug.df.scale") orelse 0 else 0;
+    const reported_scale = if (override > 0) override else scale;
 
-    line(buf, &len, "{{\n\"device\":\"{s}\",\"gpu\":\"{s}\",\"screen\":[{d},{d}],\"refresh_hz\":{d:.0},\"render_scale\":{d:.2},\"build\":\"{s}\",", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), scale, info.commit });
+    line(buf, &len, "{{\n\"device\":\"{s}\",\"gpu\":\"{s}\",\"screen\":[{d},{d}],\"refresh_hz\":{d:.0},\"render_scale\":{d:.2},\"build\":\"{s}\",", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), reported_scale, info.commit });
     optional(buf, &len, "battery_c_start", state.started);
     line(buf, &len, ",", .{});
     optional(buf, &len, "battery_c_end", state.ended);

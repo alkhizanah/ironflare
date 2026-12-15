@@ -12,6 +12,15 @@ pub const Baked = struct {
     code: rl.Texture2D,
 };
 
+const Kind = enum {
+    terrain,
+    road,
+
+    fn stem(kind: Kind) []const u8 {
+        return if (kind == .road) "road_lit" else "lit";
+    }
+};
+
 pub fn key() u64 {
     var h = std.hash.Wyhash.init(0x67726f756e64);
     const e = models_mod.ground_extent;
@@ -34,18 +43,27 @@ pub fn key() u64 {
     return h.final();
 }
 
-fn path(buf: []u8, ext: []const u8) [:0]const u8 {
+fn path(buf: []u8, kind: Kind, ext: []const u8) [:0]const u8 {
     var name: [96]u8 = undefined;
-    const sub = std.fmt.bufPrint(&name, "textures/{s}_lit.{s}", .{ @tagName(shared.terrain.current), ext }) catch return "";
+    const sub = std.fmt.bufPrint(&name, "textures/{s}_{s}.{s}", .{ @tagName(shared.terrain.current), kind.stem(), ext }) catch return "";
 
     return assets.file(buf, sub);
 }
 
-pub fn load() ?Baked {
+pub fn load(with_code: bool) ?Baked {
+    return loadKind(.terrain, with_code);
+}
+
+pub fn loadRoad() ?rl.Texture2D {
+    const bake = loadKind(.road, false) orelse return null;
+    return bake.color;
+}
+
+fn loadKind(kind: Kind, with_code: bool) ?Baked {
     var cbuf: [512]u8 = undefined;
     var kbuf: [512]u8 = undefined;
-    const color_path = path(&cbuf, "etc");
-    const code_path = path(&kbuf, "bin");
+    const color_path = path(&cbuf, kind, "etc");
+    const code_path = path(&kbuf, kind, "bin");
 
     if (!assets.exists(color_path) or !assets.exists(code_path)) return null;
 
@@ -61,10 +79,16 @@ pub fn load() ?Baked {
     const n = std.mem.readInt(u32, data[0..4], .little);
     const stored = std.mem.readInt(u64, data[4..12], .little);
 
-    if (n == 0 or data.len != 12 + n * n) return stale();
+    const payload = if (kind == .road) @as(usize, 0) else @as(usize, n) * n;
+    if (n == 0 or data.len != 12 + payload) return stale();
     if (stored != key()) return stale();
 
     const color = etc.load(color_path) orelse return null;
+
+    rl.SetTextureWrap(color, rl.TEXTURE_WRAP_CLAMP);
+
+    if (!with_code) return .{ .color = color, .code = .{} };
+
     const image: rl.Image = .{ .data = @constCast(data[12..].ptr), .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE };
     var code = rl.LoadTextureFromImage(image);
 
@@ -77,18 +101,25 @@ pub fn load() ?Baked {
     rl.GenTextureMipmaps(&code);
     rl.SetTextureFilter(code, rl.TEXTURE_FILTER_TRILINEAR);
     rl.SetTextureWrap(code, rl.TEXTURE_WRAP_CLAMP);
-    rl.SetTextureWrap(color, rl.TEXTURE_WRAP_CLAMP);
 
     return .{ .color = color, .code = code };
 }
 
 fn stale() ?Baked {
-    rl.TraceLog(rl.LOG_WARNING, "GROUND: baked ground file is stale, baking at load (run tools/rebake.sh)");
+    rl.TraceLog(rl.LOG_WARNING, "GROUND: baked ground file is stale (run tools/rebake.sh)");
 
     return null;
 }
 
 pub fn save(texture: rl.Texture2D, dir: []const u8) void {
+    saveKind(texture, dir, .terrain);
+}
+
+pub fn saveRoad(texture: rl.Texture2D, dir: []const u8) void {
+    saveKind(texture, dir, .road);
+}
+
+fn saveKind(texture: rl.Texture2D, dir: []const u8, kind: Kind) void {
     var image = rl.LoadImageFromTexture(texture);
 
     defer rl.UnloadImage(image);
@@ -100,7 +131,7 @@ pub fn save(texture: rl.Texture2D, dir: []const u8) void {
     const n: usize = @intCast(image.width);
     const pixels: [*]const u8 = @ptrCast(image.data.?);
     var buf: [512]u8 = undefined;
-    const raw_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}_lit.rgba", .{ dir, @tagName(shared.terrain.current) }, 0) catch return;
+    const raw_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}_{s}.rgba", .{ dir, @tagName(shared.terrain.current), kind.stem() }, 0) catch return;
     const head_len = 12;
     const out = std.heap.page_allocator.alloc(u8, head_len + n * n * 4) catch return;
 

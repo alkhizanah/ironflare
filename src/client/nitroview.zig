@@ -27,8 +27,15 @@ var flash_tier: Tier = .off;
 var fill_age: f32 = 9;
 var knock_age: f32 = 9;
 var clock: f32 = 0;
+var baked_grade = false;
 
 pub fn reset() void {
+    grading.dropRaceLut();
+    baked_grade = @import("assets.zig").mobile and (@import("walkcam.zig").setting("DF_RACELUT", "debug.df.racelut") orelse 1) > 0 and grading.bakeRaceLut(grading.uniforms());
+    if (baked_grade) {
+        _ = passer(.plain, .whole, true);
+        _ = passer(.smear, .whole, true);
+    }
     notes = @splat(.{});
     racing = false;
     smear_level = 0;
@@ -523,16 +530,23 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
     };
 }
 
-fn passer(kind: Kind, stage: Stage) Pass {
-    const slot = &passes[@backingInt(stage)][@backingInt(kind)];
+var lut_passes: [2]?Pass = @splat(null);
+
+fn passer(kind: Kind, stage: Stage, lut: bool) Pass {
+    const slot = if (lut) &lut_passes[@backingInt(kind)] else &passes[@backingInt(stage)][@backingInt(kind)];
 
     if (slot.*) |p| return p;
 
-    const sh = switch (kind) {
+    const sh = if (lut) switch (kind) {
+        inline .plain, .smear => |k| @import("gfx.zig").mediumShader(pass_vs, comptime "#version 330\n#define RACE_GRADE_LUT" ++ passSource(k, .whole)["#version 330".len..]),
+        else => unreachable,
+    } else switch (kind) {
         inline else => |k| switch (stage) {
             inline else => |st| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, st)),
         },
     };
+
+    if (lut) grading.bindRaceLut(sh);
 
     slot.* = .{ .shader = sh, .cg = rl.GetShaderLocation(sh, "cg"), .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
 
@@ -814,10 +828,14 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grade[2][2] *= 1 + 0.10 * wash;
     }
 
+    const use_lut = baked_grade and stage == .whole and violet_now == 0;
+
+    if (use_lut) grading.useRaceLut();
+
     for ([_]Kind{ .plain, .smear, .shock, .dome }, used) |kind, active| {
         if (!active) continue;
 
-        const p = passer(kind, stage);
+        const p = passer(kind, stage, use_lut and (kind == .plain or kind == .smear));
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
@@ -987,8 +1005,8 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
     }
 
     for ([_]Kind{ .plain, .smear, .shock }) |kind| {
-        _ = passer(kind, .early);
-        _ = passer(kind, .late);
+        _ = passer(kind, .early, false);
+        _ = passer(kind, .late, false);
     }
 
     if (!fieldMoving(field) or scene.width >= rl.GetScreenWidth()) {

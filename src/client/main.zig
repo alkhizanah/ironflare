@@ -546,9 +546,10 @@ fn nearestCar(game: *const Game, eye: shared.math.Vec3) ?shared.vehicle.Vehicle 
 
 fn dynamicWanted() bool {
     const map = shared.terrain.current;
-
     return gfx.fx_off & 1 == 0 and std.c.getenv("DF_NODYN") == null and map != .prism and map != .courtyard and map != .facility;
 }
+
+var race_body_shadows = assets.mobile;
 
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
@@ -979,13 +980,17 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
         var prop: [92]u8 = @splat(0);
 
         gfx.fx_off = @intFromFloat(@max(walkcam.setting("DF_FX", "debug.df.fx") orelse 0, 0));
+        gfx.race_leaf_diffuse = (walkcam.setting("DF_RACELEAF", "debug.df.raceleaf") orelse 1) > 0;
+        gfx.race_car_paint = (walkcam.setting("DF_RACEPAINT", "debug.df.racepaint") orelse 1) > 0;
+        propart.race_foliage_lod = std.math.clamp(walkcam.setting("DF_RACELOD", "debug.df.racelod") orelse propart.default_race_foliage_lod, 1, 2.5);
+        propart.race_detail_radius = walkcam.setting("DF_RACEDETAIL", "debug.df.racedetail") orelse propart.default_race_detail_radius;
+        race_body_shadows = (walkcam.setting("DF_RACESHADOW", "debug.df.raceshadow") orelse 1) > 0;
 
         if (__system_property_get("debug.df.skip", &prop) > 0) render.skip = std.fmt.parseInt(u32, std.mem.sliceTo(&prop, 0), 10) catch 0 else render.skip = 0;
 
         var lodpx: [92]u8 = @splat(0);
-        var scale: [92]u8 = @splat(0);
 
-        scale_override = if (__system_property_get("debug.df.scale", &scale) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&scale, 0)) catch 0 else 0;
+        scale_override = walkcam.setting("DF_SCALE", "debug.df.scale") orelse 0;
 
         jobs.enabled = threadsWanted();
         pinMain();
@@ -1649,6 +1654,7 @@ pub fn main() void {
         rl.UnloadImage(icon);
     }
     defer rl.CloseWindow();
+    defer gfx.releaseCachedSky();
 
     memlog.at("window");
     audio.init(bench.raceBenchmarkMuted());
@@ -1660,7 +1666,10 @@ pub fn main() void {
     rl.SetExitKey(rl.KEY_NULL);
     rl.DisableCursor();
 
-    if (assets.mobile) settings.load();
+    if (assets.mobile) {
+        settings.load();
+        scale_override = walkcam.setting("DF_SCALE", "debug.df.scale") orelse 0;
+    }
 
     @import("net.zig").restoreLogin();
 
@@ -2920,8 +2929,9 @@ fn session(ui_dir: []const u8) bool {
 
             renderer.beginDynamic(eye, ahead);
             if (gfx.fx_off & 1024 == 0) {
-                if (assets.mobile and game.racing and shared.terrain.current == .forest_race) {
-                    render.forestRaceShadows(&renderer, &cars, &game);
+                const map = shared.terrain.current;
+                if (assets.mobile and game.racing and (map == .forest_race or (map == .desert_race and race_body_shadows))) {
+                    render.raceBodyShadows(&renderer, &cars, &game);
                 } else {
                     render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, &game, render_view, now.forward, frame_dt);
                 }
@@ -2934,9 +2944,11 @@ fn session(ui_dir: []const u8) bool {
                 render.carCasters(&renderer, &cars, &game);
             }
 
+            const empty = gfx.draw_calls == draws_from;
+            if (assets.mobile and empty and renderer.dyn_targets[renderer.dyn_target_index][0] != 0) dropDepth(false);
             renderer.endShadow();
 
-            if (gfx.draw_calls == draws_from) renderer.dyn_on = false;
+            if (empty) renderer.dyn_on = false;
             shadow_draws = gfx.draw_calls - draws_from;
             shadow_tris = gfx.draw_tris - tris_from;
         }

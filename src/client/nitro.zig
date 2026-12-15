@@ -516,6 +516,7 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
 
 pub fn release() void {
     nitrofx.release();
+    @import("look.zig").dropRaceLut();
 }
 
 var record_frame: u32 = 0;

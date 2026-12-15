@@ -1319,7 +1319,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         const bounds = if (hi) c.hi_bounds else c.lo_bounds;
 
         if (ground.triangleCount > 0 and on(4096) and gfx.boxVisible(bounds)) {
-            r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study);
+            r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance);
         }
 
         if (c.things_n > 0 and dist < chunk_things + c.r) {
@@ -1350,16 +1350,17 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     r.dropGround();
 
     if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
-    if (frontier) return;
+    if (frontier and !r.canBakeFrontier(generate != null)) return;
 
     if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
-        if (groundbake.load()) |b| {
+        if (groundbake.load(!frontier)) |b| {
             r.useGroundLit(b.color, b.code, true);
             groundTime("loaded", started);
 
             return;
         }
     }
+    if (frontier and generate == null) return;
     r.ground_lit = rl.LoadRenderTexture(ground_lit_size, ground_lit_size);
 
     if (r.ground_lit.id == 0) return;
@@ -1369,6 +1370,29 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
     r.post = false;
     r.ground_bake = .baking;
+    defer r.post = had_post;
+    drawGroundBake(r, cam, false);
+
+    if (generate) |dir| {
+        const folder = std.mem.sliceTo(dir, 0);
+        groundbake.save(r.ground_lit.texture, folder);
+
+        if (r.bakingRoad()) {
+            drawGroundBake(r, cam, true);
+            groundbake.saveRoad(r.ground_lit.texture, folder);
+        }
+
+        std.process.exit(0);
+    }
+
+    rl.GenTextureMipmaps(&r.ground_lit.texture);
+    rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
+    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false);
+    groundTime("baked", started);
+}
+
+fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, road: bool) void {
     rl.BeginTextureMode(r.ground_lit);
     rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
     r.begin(cam, 0);
@@ -1381,24 +1405,15 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
         if (ground.triangleCount == 0) continue;
 
-        r.drawTerrain(ground, mesh.identity, true, bounds.min.y, c.wet or !dry_skip, false);
+        if (road)
+            r.drawRoadSurface(ground, mesh.identity, false)
+        else
+            r.drawTerrain(ground, mesh.identity, true, bounds.min.y, c.wet or !dry_skip, false, false);
     }
 
     rlgl.rlEnableColorBlend();
     r.end();
     rl.EndTextureMode();
-    r.post = had_post;
-
-    if (generate) |dir| {
-        groundbake.save(r.ground_lit.texture, std.mem.sliceTo(dir, 0));
-        std.process.exit(0);
-    }
-
-    rl.GenTextureMipmaps(&r.ground_lit.texture);
-    rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
-    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false);
-    groundTime("baked", started);
 }
 
 fn groundTime(how: []const u8, started: f64) void {
@@ -1504,6 +1519,7 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
 pub var clean_shot = false;
 pub var chunk_near: f32 = 140;
+const frontier_bake_distance: f32 = 85;
 pub var dry_skip = false;
 pub var chunk_things: f32 = 480;
 
@@ -1692,12 +1708,13 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const v = if (view.shoulder_distance > 0) thirdView(view) else view;
 
     const casting = r.phase == .shadow;
+    const props_after_ground = assets.mobile and g.racing and shared.terrain.current == .desert_race;
 
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
     r.setPropDetail(true);
-    if (on(4) and !casting) scenery.draw(r, v.eye, v.forward);
+    if (on(4) and !casting and !props_after_ground) scenery.draw(r, v.eye, v.forward);
 
     for (test_models, test_spots) |m, at| {
         if (m) |model| {
@@ -1733,6 +1750,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         r.setDetailMode(0);
         r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
         r.setPropDetail(true);
+        if (props_after_ground) {
+            mark(1);
+            scenery.draw(r, v.eye, v.forward);
+            mark(2);
+        }
         scenery.drawFootings(r, v.eye, v.forward);
         r.setPropDetail(false);
     }
@@ -2213,7 +2235,7 @@ pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game)
     }
 }
 
-pub fn forestRaceShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
+pub fn raceBodyShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
     const alpha = g.accumulator / movement.dt;
     vehicleart.body_only = true;
     defer vehicleart.body_only = false;
