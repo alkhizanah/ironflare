@@ -107,6 +107,7 @@ pub var status: Status = .idle;
 pub var reason: net.Reason = .no_room;
 pub var code: u16 = 0;
 pub var map: u8 = 0;
+pub var environment: shared.environment.Id = .midday;
 pub var slot: u8 = 0;
 pub var ping_ms: f32 = 0;
 pub var lost = false;
@@ -406,7 +407,7 @@ fn onChallenge(r: *net.Reader) void {
     if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
 
     var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
-    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else shared.environment.Id.fromByte(settings.environment), .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
 
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
@@ -697,6 +698,7 @@ pub fn clockText(buf: []u8, seconds: f64) [:0]const u8 {
 fn onJoined(r: *net.Reader, h: net.Header) void {
     const s = r.u8v();
     const m = r.u8v();
+    const sky = r.u8v();
     const n = r.u32v();
     const k = net.Clock.read(r);
     const complete = r.ok;
@@ -705,7 +707,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (!complete or status != .waiting or n != nonce) return;
 
-    if (m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
+    if (sky >= shared.environment.choices.len or (active and (sky != @backingInt(environment) or m != map)) or m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
         code = h.code;
         token = h.token;
         leave();
@@ -729,6 +731,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     slot = s;
     game_mod.my_slot = s;
     map = m;
+    environment = shared.environment.Id.fromByte(sky);
     sniper_only = rules & 1 != 0;
     game_mod.sniper_only = sniper_only;
     status = .joined;

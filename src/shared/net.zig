@@ -6,7 +6,7 @@ const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 25;
+pub const version: u8 = 26;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;

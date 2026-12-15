@@ -1378,7 +1378,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
     if (frontier and !r.canBakeFrontier(generate != null)) return;
 
-    if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
+    if (r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
         if (groundbake.load(!frontier)) |b| {
             r.useGroundLit(b.color, b.code, true);
             groundTime("loaded", started);
@@ -1993,6 +1993,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
 
     if (r.phase == .main and on(256) and shared.terrain.sea() != null) @import("waterfx.zig").draw(r);
+    if (r.phase != .shadow and r.environment.rain > 0) @import("rain.zig").draw(v.eye, g.time);
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
 

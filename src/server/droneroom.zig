@@ -22,6 +22,7 @@ const Human = struct {
 };
 
 const Room = struct {
+    environment: shared.environment.Id = .midday,
     code: u16,
     match: dr.Match,
     humans: [dr.slots]?Human = @splat(null),
@@ -64,6 +65,7 @@ fn joined(udp: c_int, addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.start(.{ .kind = .joined, .code = r.code, .token = r.humans[slot].?.token });
     w.u8v(@intCast(slot));
     w.u8v(@backingInt(shared.terrain.current));
+    w.u8v(@backingInt(r.environment));
     w.u32v(nonce);
     clock.write(&w);
     w.u8v(dr.rules_drone | (if (r.match.tdm()) dr.rules_tdm else 0));
@@ -91,7 +93,7 @@ fn seat(udp: c_int, r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, non
     return true;
 }
 
-pub fn create(udp: c_int, code: u16, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, minutes: u8, raw: u8, now: f64) bool {
+pub fn create(udp: c_int, code: u16, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, minutes: u8, raw: u8, environment: shared.environment.Id, now: f64) bool {
     if (code >= rooms.len) return false;
 
     if (rooms[code] == null) {
@@ -100,7 +102,7 @@ pub fn create(udp: c_int, code: u16, addr: Addr, name: [net.name_len]u8, acct: u
         const pick = dr.pickOf(raw);
         const combat = mode == .ffa or mode == .deathmatch;
 
-        r.* = .{ .code = code, .match = dr.Match.init(mode, pick, if (combat and net.roomBots(raw) > 0) net.roomBots(raw) else if (combat) dr.slots else 0, minutes, prng.random().int(u64)), .empty_since = now, .start = now };
+        r.* = .{ .code = code, .environment = environment, .match = dr.Match.init(mode, pick, if (combat and net.roomBots(raw) > 0) net.roomBots(raw) else if (combat) dr.slots else 0, minutes, prng.random().int(u64)), .empty_since = now, .start = now };
         rooms[code] = r;
         server.log("drone room {d} created ({s}, mission {d})", .{ code, @tagName(mode), pick });
     }

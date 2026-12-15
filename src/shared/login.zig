@@ -1,4 +1,5 @@
 const std = @import("std");
+const Environment = @import("environment.zig").Id;
 const net = @import("net.zig");
 
 const X25519 = std.crypto.dh.X25519;
@@ -7,7 +8,7 @@ const Hkdf = std.crypto.kdf.hkdf.HkdfSha256;
 
 pub const pass_min = 6;
 pub const pass_max = 64;
-pub const plain_len = 6 + pass_max;
+pub const plain_len = 7 + pass_max;
 pub const sealed_len = plain_len + Aead.tag_length;
 pub const challenge_len = 16;
 pub const key_len = X25519.public_length;
@@ -18,6 +19,7 @@ pub const Request = struct {
     intent: Intent,
     code: u16 = 0,
     map: u8 = 0,
+    environment: Environment = .midday,
     minutes: u8 = 0,
     pass_len: u8 = 0,
     pass: [pass_max]u8 = @splat(0),
@@ -146,7 +148,8 @@ pub fn seal(s: Session, nonce: u32, name: [net.name_len]u8, req: Request) [seale
     plain[3] = req.map;
     plain[4] = req.pass_len;
     plain[5] = req.minutes;
-    @memcpy(plain[6..], &req.pass);
+    plain[6] = @backingInt(req.environment);
+    @memcpy(plain[7..], &req.pass);
 
     Aead.encrypt(out[0..plain_len], out[plain_len..][0..Aead.tag_length], &plain, &ad, @splat(0), s.key);
     std.crypto.secureZero(u8, &plain);
@@ -170,9 +173,10 @@ pub fn open(s: Session, nonce: u32, name: [net.name_len]u8, sealed: *const [seal
         .map = plain[3],
         .pass_len = plain[4],
         .minutes = plain[5],
+        .environment = Environment.fromByte(plain[6]),
     };
 
-    @memcpy(&req.pass, plain[6..]);
+    @memcpy(&req.pass, plain[7..]);
 
     return req;
 }
@@ -191,7 +195,7 @@ test "handshake round trip" {
 
     try std.testing.expectEqualSlices(u8, &ck.key, &sk.key);
 
-    var req: Request = .{ .intent = .join, .code = 123, .map = 2, .minutes = 15, .pass_len = 8 };
+    var req: Request = .{ .intent = .join, .code = 123, .map = 2, .environment = .galaxy, .minutes = 15, .pass_len = 8 };
 
     @memcpy(req.pass[0..8], "hunter22");
 
@@ -205,6 +209,7 @@ test "handshake round trip" {
     try std.testing.expectEqual(@as(u16, 123), got.code);
     try std.testing.expectEqual(@as(u8, 15), got.minutes);
     try std.testing.expectEqual(Intent.join, got.intent);
+    try std.testing.expectEqual(Environment.galaxy, got.environment);
 }
 
 test "tamper and wrong binding fail" {

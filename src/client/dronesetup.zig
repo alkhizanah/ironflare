@@ -221,6 +221,7 @@ fn header(c: frame.Chrome) bool {
 
 pub fn run(online: bool) ?Map {
     var cool: f32 = 0;
+    var sky = @import("environmentpicker.zig").Picker.init();
 
     online_room = online;
 
@@ -308,6 +309,7 @@ pub fn run(online: bool) ?Map {
         frame.page(c, 1);
 
         if (header(c)) back = true;
+        sky.draw(c);
 
         const lead = theme.reveal(1).a;
 
@@ -367,6 +369,7 @@ pub fn run(online: bool) ?Map {
 
         if (v.keyed()) {
             const keys = [_]theme.Hint{
+                .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Map" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Mode" },
                 .{ .key = if (theme.pad_live) "X / Y" else "Z / C", .label = "Mission" },
@@ -393,6 +396,7 @@ pub fn run(online: bool) ?Map {
         if (back) return null;
 
         if (choose) {
+            sky.accept();
             dronemode.pending = modes[mode_sel].mode;
             rl.DisableCursor();
 

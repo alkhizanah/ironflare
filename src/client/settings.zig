@@ -8,6 +8,7 @@ pub const Preset = enum { low, medium, high, custom };
 
 const tuning_level: u8 = 3;
 
+pub var environment: u8 = 0;
 pub var master: f32 = 1;
 pub var sfx: f32 = 1;
 pub var ui: f32 = 0.8;
@@ -251,8 +252,9 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [63 + character_count]Field {
+fn fields() [64 + character_count]Field {
     return .{
+        .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
         .{ .name = "ui", .ptr = .{ .f = &ui } },
@@ -333,6 +335,7 @@ fn fields() [63 + character_count]Field {
 
 pub fn load() void {
     reset();
+    environment = 0;
 
     const path = readPath() orelse return;
 
@@ -387,6 +390,7 @@ pub fn load() void {
     }
 
     if (preset != .custom) soft_shadows = preset == .high;
+    environment = @backingInt(shared.environment.Id.fromByte(environment));
     if (tuning < tuning_level) retune();
 
     effects = if (assets.mobile) 0 else @min(effects, 2);

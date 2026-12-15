@@ -302,6 +302,7 @@ pub fn draw(r: *gfx.Renderer) void {
     var strength: [state.waves.len]f32 = @splat(0);
     var visible: usize = 0;
     var droplets = false;
+    const light = 1 - r.environment.night * 0.58;
     for (state.waves, &strength) |w, *a| {
         if (w.life == 0 or eye.y < w.at.y) continue;
         const d = eye.sub(w.at);
@@ -310,7 +311,7 @@ pub fn draw(r: *gfx.Renderer) void {
         if (view == null) view = pvs.fromEye(eye);
         if (!view.?.visible(w.at, 2.5)) continue;
         const fade = clamp01((reach * reach - d2) / (reach * reach * 0.5));
-        a.* = (82 + 110 * w.strength) * fade;
+        a.* = (82 + 110 * w.strength) * fade * light;
         visible += 1;
         droplets = droplets or (w.age < 0.46 and d2 < 20 * 20);
     }

@@ -325,7 +325,7 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
     const h = @max(45 * s, if (v.touch) 9.2 * v.mm else 0);
     const w = @max(105 * s, h * 1.55);
     const gap = 6 * s;
-    const right = c.card.x + c.card.width - 32 * s;
+    const right = c.card.x + c.card.width - 620 * s;
     const y = @max(c.card.y + 5 * s, c.middle() - h / 2);
     var r: rl.Rectangle = .{ .x = right - 3 * w - 2 * gap, .y = y, .width = w, .height = h };
     const a = theme.reveal(0).a;
@@ -347,6 +347,7 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
 pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize) ?Map {
     const entries = collect(mode);
     var cool: f32 = 0;
+    var sky = @import("environmentpicker.zig").Picker.init();
 
     if (entries.len == 0) return null;
 
@@ -422,6 +423,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         frame.page(c, 1);
 
         if (header(c)) back = true;
+        sky.draw(c);
         if (difficulty) |value| difficultyRow(c, v, value, diff);
 
         for (entries, 0..) |e, i| {
@@ -448,12 +450,13 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
 
         if (v.keyed()) {
             const keys = [_]theme.Hint{
+                .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Choose" },
                 .{ .key = if (theme.pad_live) "A" else "Enter", .label = verb },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Difficulty" },
             };
-            frame.footer(c, keys[0..if (difficulty == null) 3 else keys.len], theme.reveal(4).a);
+            frame.footer(c, keys[0..if (difficulty == null) 4 else keys.len], theme.reveal(4).a);
         }
 
         if (std.c.getenv("DF_MAPSHOT")) |shot| {
@@ -471,6 +474,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         if (back) return null;
 
         if (choose) {
+            sky.accept();
             picked = sel;
             rl.DisableCursor();
 

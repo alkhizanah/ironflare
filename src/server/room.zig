@@ -147,6 +147,7 @@ const Ent = struct {
 };
 
 const Room = struct {
+    environment: shared.environment.Id = .midday,
     code: u16,
     ents: [net.max_slots]Ent = @splat(.{}),
     tick: u64 = 0,
@@ -1277,6 +1278,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
 
     w.u8v(@intCast(slot));
     w.u8v(@backingInt(terrain.current));
+    w.u8v(@backingInt(r.environment));
     w.u32v(nonce);
     r.clock().write(&w);
     w.u8v(@intFromBool(r.sniper_only));
@@ -1362,10 +1364,11 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const acct = rd.u32v();
             const minutes = net.matchMinutes(rd.u8v());
             const raw = rd.u8v();
+            const environment = shared.environment.Id.fromByte(rd.u8v());
             const wanted = net.roomBots(raw);
 
             if (shared.droneroom.isDrone(raw) or droneroom.has(h.code)) {
-                if (!droneroom.create(udp_fd, h.code, addr, name, acct, nonce, minutes, raw, now)) refuse(addr, h.code, .full, nonce);
+                if (!droneroom.create(udp_fd, h.code, addr, name, acct, nonce, minutes, raw, environment, now)) refuse(addr, h.code, .full, nonce);
 
                 return;
             }
@@ -1373,7 +1376,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             if (rooms[h.code] == null) {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
 
-                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw), .mode = net.roomMode(raw) };
+                r.* = .{ .code = h.code, .environment = environment, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw), .mode = net.roomMode(raw) };
                 rooms[h.code] = r;
             }
 

@@ -1,3 +1,4 @@
+pub const environment = @import("environment.zig");
 pub const math = @import("math.zig");
 pub const geom = @import("geom.zig");
 pub const map = @import("map.zig");

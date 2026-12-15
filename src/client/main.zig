@@ -1967,7 +1967,6 @@ fn session(ui_dir: []const u8) bool {
     }
 
     renderer.setGroundMap(models_mod.ground_map, models_mod.ground_extent);
-    renderer.useMapPrograms(models_mod.ground_map != null);
 
     if (shared.terrain.current == .facility) {
         const mag = (renderer.sun_color[0] + renderer.sun_color[1] + renderer.sun_color[2]) / 3;
@@ -2043,6 +2042,17 @@ fn session(ui_dir: []const u8) bool {
     if (shared.maps.currentPalette()) |p| renderer.applyPalette(p);
     if (!race.isRaceMap(shared.terrain.current)) renderer.clearCombatAir();
 
+    const Environment = shared.environment.Id;
+    const selected = if (net.active) net.environment else if (std.c.getenv("DF_TOD")) |name|
+        Environment.named(std.mem.span(name)) orelse .midday
+    else
+        Environment.fromByte(settings.environment);
+    renderer.applyEnvironment(selected);
+    defer renderer.lamps.release();
+    if (std.c.getenv("DF_TEST") != null) std.debug.print("environment {s} on {s}\n", .{ @tagName(selected), @tagName(shared.terrain.current) });
+    renderer.useMapPrograms(models_mod.ground_map != null);
+    audio.rainfall = renderer.environment.rain;
+    if (audio.rainfall > 0) @import("rain.zig").reset();
     @import("waterfx.zig").reset();
 
     var props_buf: [1024]u8 = undefined;

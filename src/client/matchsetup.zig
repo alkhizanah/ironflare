@@ -147,6 +147,7 @@ fn header(c: frame.Chrome) bool {
 pub fn run(difficulty: *usize, team: *usize) ?Map {
     const entries = mapselect.collect(.combat);
     var cool: f32 = 0;
+    var sky = @import("environmentpicker.zig").Picker.init();
 
     if (entries.len == 0) return null;
 
@@ -224,6 +225,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
         frame.page(c, 1);
 
         if (header(c)) back = true;
+        sky.draw(c);
 
         const lead = theme.reveal(1).a;
 
@@ -289,6 +291,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
 
         if (v.keyed()) {
             const keys = [_]theme.Hint{
+                .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Map" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Mode" },
                 .{ .key = if (theme.pad_live) "LT / RT" else "R / F", .label = "Difficulty" },
@@ -314,6 +317,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
         if (back) return null;
 
         if (choose) {
+            sky.accept();
             rl.DisableCursor();
 
             return entries[map_sel].map;

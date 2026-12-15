@@ -55,6 +55,7 @@ const Seat = struct {
 };
 
 pub const Room = struct {
+    environment: shared.environment.Id = .midday,
     code: u16,
     rules: rr.Rules,
     empty_since: f64,
@@ -852,6 +853,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.start(.{ .kind = .joined, .code = r.code, .token = r.seats[slot].token });
     w.u8v(@intCast(slot));
     w.u8v(@backingInt(terrain.current));
+    w.u8v(@backingInt(r.environment));
     w.u32v(nonce);
     (net.Clock{}).write(&w);
     w.u8v(2);
@@ -924,9 +926,11 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const name = rd.name();
             const acct = rd.u32v();
             const rules = rr.Rules.decode(rd.u8v());
+            _ = rd.u8v(); // Combat room flags.
 
             if (rooms[h.code] == null) {
                 rooms[h.code] = newRoom(h.code, rules, now, seed_rng.random().int(u64)) orelse return refuse(addr, 0, .busy, nonce);
+                rooms[h.code].?.environment = shared.environment.Id.fromByte(rd.u8v());
                 server.log("race room {d}: {d} laps, {s}, bots {s}", .{ h.code, rules.laps, if (rules.bike) "bikes" else "cars", if (rules.bots) @tagName(rules.level) else "off" });
             }
 

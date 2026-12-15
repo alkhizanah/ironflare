@@ -237,7 +237,10 @@ var nitro_loop: ?rl.Music = null;
 var scrape_loop: ?rl.Music = null;
 var drone_whine: ?rl.Music = null;
 var drone_other: ?rl.Music = null;
-var synth_bytes: [4]?[]u8 = @splat(null);
+var rain_tried = false;
+var rain_loop: ?rl.Music = null;
+pub var rainfall: f32 = 0;
+var synth_bytes: [5]?[]u8 = @splat(null);
 var audio_log: ?bool = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
@@ -651,6 +654,7 @@ pub fn deinit() void {
     if (tank_engine) |m| rl.UnloadMusicStream(m);
 
     if (wind) |m| rl.UnloadMusicStream(m);
+    releaseRain();
 
     if (wind_bytes) |b| std.heap.page_allocator.free(b);
 
@@ -1077,6 +1081,13 @@ pub fn update(g: *const Game, dt: f32) void {
         return;
     }
 
+    if (rainfall > 0) {
+        if (!rain_tried) {
+            rain_tried = true;
+            rain_loop = synthLoop(@import("rainsound.zig").fill, 4);
+        }
+        layer(rain_loop, rainfall, 0.18 * settings.volume(.sfx), 1);
+    }
     const v = g.view();
 
     listener = .{ .pos = v.eye, .right = v.right };
@@ -1824,8 +1835,18 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
     rl.UpdateMusicStream(m);
 }
 
+fn releaseRain() void {
+    rainfall = 0;
+    rain_tried = false;
+    if (rain_loop) |m| rl.UnloadMusicStream(m);
+    if (synth_bytes[4]) |b| std.heap.page_allocator.free(b);
+    rain_loop = null;
+    synth_bytes[4] = null;
+}
+
 pub fn reset() void {
     hold(false);
+    releaseRain();
     drive = .{};
 
     if (ready.load(.acquire)) stopLoops();
@@ -1865,8 +1886,8 @@ fn extraLoops() [2 + ea.bot_voices]?rl.Music {
     return out;
 }
 
-fn allLoops() [5 + 2 + ea.bot_voices]?rl.Music {
-    var out: [5 + 2 + ea.bot_voices]?rl.Music = undefined;
+fn allLoops() [6 + 2 + ea.bot_voices]?rl.Music {
+    var out: [6 + 2 + ea.bot_voices]?rl.Music = undefined;
 
     out[0] = engine;
     out[1] = tank_engine;
@@ -1874,7 +1895,8 @@ fn allLoops() [5 + 2 + ea.bot_voices]?rl.Music {
     out[3] = drone_whine;
     out[4] = drone_other;
 
-    for (extraLoops(), 0..) |m, i| out[5 + i] = m;
+    out[5] = rain_loop;
+    for (extraLoops(), 0..) |m, i| out[6 + i] = m;
 
     return out;
 }

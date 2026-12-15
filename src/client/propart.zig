@@ -485,9 +485,9 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
         f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
         if (finish) |palette| {
             // The lit instance shader uses the unused last row of the affine basis.
-            f[3] = buildingfinish.pigment(m.m12, m.m14);
+            if (slot.count > 1) f[3] = buildingfinish.pigment(m.m12, m.m14);
             f[7] = @floatFromInt(palette.surfaces);
-            f[11] = palette.rows;
+            f[11] = if (palette.pane) |cell| -3 - @as(f32, @floatFromInt(cell)) else palette.rows;
         }
     }
 
@@ -1072,7 +1072,7 @@ pub const Props = struct {
 
             buildCells(gpa, slot, scales[i]);
             const width = model.materials[0].maps[0].texture.width;
-            const finish = if (slot.count > 1) buildingfinish.forFile(props.info(@fromBackingInt(@intCast(i))).file, width) else null;
+            const finish = buildingfinish.forFile(props.info(@fromBackingInt(@intCast(i))).file, width);
             buildSpheres(gpa, slot, &bounds[i], finish);
         }
 

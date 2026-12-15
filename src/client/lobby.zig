@@ -1516,7 +1516,7 @@ fn codeScreen(v: View, joining: bool) Code {
     const map_r = e.move(.{ .x = x, .y = y, .width = left_w, .height = ph });
     const right = x + left_w + gap;
     const code_r = e.move(.{ .x = right, .y = y, .width = rw, .height = code_h });
-    const strip = pad * 2 + title_cap * s;
+    const strip = pad * 2 + (title_cap + 26) * s;
     const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = ph - strip };
     const face = theme.mix(kit.navy, kit.cream, 0.05);
     const by = g.u;
@@ -1530,7 +1530,10 @@ fn codeScreen(v: View, joining: bool) Code {
 
         mapselect.photo(m, shot, .{ by, by, 0, 0 }, false, e.a);
 
-        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
+        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2 - 13 * s, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
+        var label: [48]u8 = undefined;
+        const detail = std.fmt.bufPrintSentinel(&label, "Environment   {s}", .{net.environment.definition().label}, 0) catch unreachable;
+        frame.text(theme.bold, detail, map_r.x + pad, shot.y + shot.height + strip / 2 + title_cap * s / 2, 15 * s, left_w - 2 * pad, theme.fade(kit.yellow, e.a));
     }
 
     frame.outline(frame.chamfer(frame.box(map_r), @splat(by)), 1.5 * s, edge);

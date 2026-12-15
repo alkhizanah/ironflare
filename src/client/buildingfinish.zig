@@ -5,6 +5,9 @@ pub const Finish = struct {
     /// Negative values select material-library layers (-1) or shop panels (-2).
     rows: f32,
     surfaces: u32,
+    /// Glazing cell on the 1024px sheets with 192px rows. The instance
+    /// shader decodes -(3 + cell), preserving the existing -1/-2 tags.
+    pane: ?u5 = null,
 };
 
 fn mask(comptime tiles: []const u5) u32 {
@@ -28,9 +31,9 @@ pub fn forFile(file: []const u8, atlas_width: c_int) ?Finish {
     const name = std.fs.path.stem(file[path + 1 ..]);
     const eq = std.mem.eql;
     if (eq(u8, kit, "frontier") and std.mem.startsWith(u8, name, "house_") and !eq(u8, name, "house_6"))
-        return .{ .rows = 1024.0 / 192.0, .surfaces = mask(&.{ 0, 2, 4, 5, 6, 7 }) };
+        return .{ .rows = 1024.0 / 192.0, .pane = 13, .surfaces = mask(&.{ 0, 2, 4, 5, 6, 7 }) };
     if (eq(u8, kit, "alpine") and listed(name, "aframe barn base cabin chalet logcabin lookout patrol refuge starthut top washhouse"))
-        return .{ .rows = 1024.0 / 192.0, .surfaces = mask(&.{ 0, 2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20, 21, 22, 23 }) };
+        return .{ .rows = 1024.0 / 192.0, .pane = 11, .surfaces = mask(&.{ 0, 2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20, 21, 22, 23 }) };
     if (eq(u8, kit, "forest") and listed(name, "aframe hiproof kiosk leanto logcabin lookout outhouse porch ranger washhouse woodshed"))
         return .{ .rows = if (atlas_width == 1024) 0 else 4, .surfaces = mask(&.{ 0, 1, 2, 3, 4, 5, 6, 7, 15 }) };
     if (eq(u8, kit, "islands") and (std.mem.startsWith(u8, name, "cube") or listed(name, "dome1 dome2 arch boathouse cave1 windmill taverna kafe")))
