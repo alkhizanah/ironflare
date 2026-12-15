@@ -1,4 +1,12 @@
 const std = @import("std");
+const Vec3 = @import("shared").math.Vec3;
+
+pub fn aimFromEye(shoulder: Vec3, forward: Vec3, distance_to_sight: f32) ?Vec3 {
+    const target = shoulder.add(forward.scale(distance_to_sight));
+
+    // The camera can see geometry behind the player.
+    return if (target.dot(forward) > 0.1) target.normalize() else null;
+}
 
 pub const Profile = struct {
     back: f32 = 3.40,

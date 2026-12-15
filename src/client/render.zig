@@ -65,7 +65,7 @@ fn thirdView(v: View) View {
 
 pub fn camera(g: *const Game, v: View) rl.Camera3D {
     const riding = driving.driving() or air.flying() or dronemode.active;
-    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
+    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob, !g.racing and !g.player.jetpack);
     const away = v.shoulder_distance;
     const eye = v.eye.add(if (away > 0) v.shoulder else v.up.scale(c.y));
     const close: f32 = if (g.racing) brawl.push else 0;

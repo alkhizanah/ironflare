@@ -267,14 +267,28 @@ pub const Camera = struct {
     roll: f32 = 0,
 };
 
-pub fn camera(s: State, phase: f32, head_bob: bool) Camera {
+pub fn camera(s: State, phase: f32, head_bob: bool, steady_aim: bool) Camera {
     const t = tuning;
-    const on: f32 = if (head_bob) s.stride * (1 - s.ads) else 0;
+    const hip = 1 - s.ads;
+    const on = if (head_bob) s.stride * hip else 0;
+    const dip = s.camera_dip.x * (if (steady_aim) hip else 1);
 
     return .{
-        .y = s.camera_dip.x - @cos(2 * phase) * t.head_bob_up * on,
+        .y = dip - @cos(2 * phase) * t.head_bob_up * on,
         .roll = @cos(phase) * t.head_bob_roll * on,
     };
+}
+
+test "aiming damps the cosmetic landing offset without changing hip or flight motion" {
+    var s: State = .{ .camera_dip = .{ .x = -0.03 }, .stride = 1 };
+    const expect = std.testing.expectApproxEqAbs;
+
+    try expect(@as(f32, -0.03), camera(s, 0, false, true).y, 0.00001);
+    s.ads = 0.5;
+    try expect(@as(f32, -0.015), camera(s, 0, false, true).y, 0.00001);
+    s.ads = 1;
+    try std.testing.expectEqual(Camera{}, camera(s, 0, true, true));
+    try expect(@as(f32, -0.03), camera(s, 0, true, false).y, 0.00001);
 }
 
 fn wrap(a: f32) f32 {

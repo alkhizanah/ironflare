@@ -2411,6 +2411,8 @@ fn session(ui_dir: []const u8) bool {
 
     var skip_click = false;
     var settle: u8 = 3;
+    var was_focused = false;
+    var mouse_fov = render.base_fov;
     var had_pad_log: ?c_int = null;
 
     defer rumble.silence();
@@ -2473,12 +2475,13 @@ fn session(ui_dir: []const u8) bool {
             }
         }
 
-        const had_pad = pad.id != null;
+        const previous_pad = pad.id;
 
         pad.find();
         rumble.attach(if (pad.id) |id| pads.name(id) else "");
 
-        if ((pad.id != null) != had_pad) {
+        const pad_changed = pad.id != previous_pad;
+        if (pad_changed) {
             pad.active = theme.pad_live and pad.id != null;
             pad.release();
         }
@@ -2692,19 +2695,26 @@ fn session(ui_dir: []const u8) bool {
             rl.DisableCursor();
         }
 
-        const captured = playing and rl.IsCursorHidden();
+        const combat_mouse = !assets.mobile and !game.racing and !dronemode.active and !driving.driving() and !air.flying() and !game.player.jetpack and !touch_mod.active();
+        const focused = test_run or rl.IsWindowFocused();
+        const captured = playing and rl.IsCursorHidden() and (!combat_mouse or focused);
+        // Only suppress the capture frame and the first frame back in focus.
+        const mouse_ready = captured and (if (combat_mouse) settle < 3 and was_focused else settle == 0);
+        was_focused = focused;
         const pad_frame: Frame = if (playing) readPad(&pad, frame_dt, game.arsenal.active == game_mod.knife_slot, game.zooming(), shared.weapons.isMelee(game.arsenal.spec())) else .{};
         const mouse = theme.mouseDelta();
 
         if (!playing or menu.open or loadout.open) pad.active = theme.pad_live and pad.id != null;
 
+        if (combat_mouse and playing and pad_changed) pad.active = false;
         if (pad_frame.pad_used) pad.active = pad.id != null;
 
         if (assets.mobile and rl.GetTouchPointCount() > 0) pad.active = false;
 
-        const mouse_moved = settle == 0 and theme.mouseMoved(mouse);
+        const mouse_moved = if (combat_mouse) mouse_ready and (mouse.x != 0 or mouse.y != 0) else settle == 0 and theme.mouseMoved(mouse);
+        const mouse_aim_pressed = combat_mouse and captured and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT);
 
-        if (mouse_moved or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) or rl.GetKeyPressed() != 0) pad.active = false;
+        if (mouse_moved or mouse_aim_pressed or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) or rl.GetKeyPressed() != 0) pad.active = false;
 
         theme.pad_live = pad.active and pad.id != null;
 
@@ -2712,7 +2722,9 @@ fn session(ui_dir: []const u8) bool {
         const wheel_zoom = !game.flightAimLimited() and (game.zooming() or (rmb and game.hasScope() and game.magnified()));
         var controls = merge(readKeyboard(captured, wheel_zoom), pad_frame.controls);
 
-        if (mouse_aim.tick(rmb, frame_dt)) controls.aim = true;
+        if (combat_mouse) {
+            mouse_aim = .{};
+        } else if (mouse_aim.tick(rmb, frame_dt)) controls.aim = true;
 
         if (ads_test) controls.aim = true;
         if (shoulder_test) controls.shoulder_aim = true;
@@ -2761,13 +2773,29 @@ fn session(ui_dir: []const u8) bool {
 
         const round_over = net.over();
 
-        if (captured and settle == 0 and !round_over) game.look(mouse.x, mouse.y * flip, mouse_sensitivity * settings.mouse_sens * aim_sens);
+        if (mouse_ready and !round_over) {
+            const sensitivity = mouse_sensitivity * settings.mouse_sens * aim_sens;
+
+            if (!combat_mouse) {
+                game.look(mouse.x, mouse.y * flip, sensitivity);
+            } else if (mouse_moved) {
+                game.lookMouse(mouse.x, mouse.y * flip, sensitivity, mouse_fov);
+            }
+        }
 
         if (settle > 0) settle -= 1;
 
-        if (playing and pad.id != null and !round_over) {
+        const pad_look_live = pad.active and pad_frame.pad_used and focused;
+
+        if (combat_mouse and (pad_changed or (pad.id != null and !pad_look_live))) {
+            game.assist = .{};
+            pad.edge_time = 0;
+        }
+
+        if (playing and pad.id != null and !round_over and (!combat_mouse or pad_look_live)) {
             const look = pad_frame.look;
-            const move_mag = @min(1, @sqrt(controls.forward * controls.forward + controls.right * controls.right));
+            const pad_move = if (combat_mouse) pad_frame.controls else controls;
+            const move_mag = @min(1, @sqrt(pad_move.forward * pad_move.forward + pad_move.right * pad_move.right));
             const slow = if (settings.aim_assist > 0.01 and pad.active) game.aimAssist(.{ .dt = frame_dt, .yaw = 0, .pitch = 0, .look = look.raw, .look_yaw = -look.x, .look_pitch = -look.y * flip, .move = move_mag, .aim_started = pad_frame.aim_started, .strength = settings.aim_assist, .follow = 0.45 }) else 1;
 
             if (look.raw > 0.97) pad.edge_time += frame_dt else pad.edge_time = 0;
@@ -2912,6 +2940,7 @@ fn session(ui_dir: []const u8) bool {
 
         var render_view = now;
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(&game, now), std.mem.sliceTo(spec, 0), &render_view) else render.camera(&game, now);
+        if (combat_mouse) mouse_fov = cam.fovy * game.zoom();
         if (game.racing) brawl.setAimCamera(cam);
 
         camLog(&game, cam);
@@ -3049,7 +3078,10 @@ fn session(ui_dir: []const u8) bool {
             if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(&game, font, pad.active and pad.id != null);
             if (uncovered and !dronemode.active) air.hud(&game, font, cam);
             if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
-            if (aimdebug.on) aimdebug.draw(cam);
+            if (aimdebug.on) {
+                aimdebug.frame(loop_frames, mouse, mouse_ready and !round_over and game.dead <= 0, game.yaw, game.pitch, game.ads, now.eye, cam);
+                aimdebug.draw(cam);
+            }
             net.draw(&game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
             if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 

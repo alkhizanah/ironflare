@@ -263,13 +263,14 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
-    const test_input = b.step("test-input", "Run gamepad and haptics tests");
+    const test_input = b.step("test-input", "Run input and haptics tests");
 
-    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig", "src/client/enginemodel.zig", "src/client/thirdcam.zig" }) |path| {
+    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/mouselook.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig", "src/client/enginemodel.zig", "src/client/thirdcam.zig", "src/client/feel.zig", "src/client/hitfeedback.zig", "src/client/aimreplay.zig" }) |path| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(path),
             .target = b.graph.host,
             .optimize = .debug,
+            .imports = &.{.{ .name = "shared", .module = shared_mod }},
         }) });
 
         test_input.dependOn(&b.addRunArtifact(tests).step);

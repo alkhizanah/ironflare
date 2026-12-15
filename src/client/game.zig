@@ -25,6 +25,7 @@ const settings = @import("settings.zig");
 const haptics = @import("haptics.zig");
 const sniper = @import("sniper.zig");
 const aimhold = @import("aimhold.zig");
+const mouselook = @import("mouselook.zig");
 const aimdebug = @import("aimdebug.zig");
 
 var pieces: []const map.Piece = &.{};
@@ -590,6 +591,10 @@ pub const View = struct {
         return v.flight_camera or thirdcam.visible(v.shoulder_distance);
     }
 
+    fn hasSteadyAim(v: View) bool {
+        return v.steady.dot(v.steady) >= 0.25;
+    }
+
     pub fn shoulderWeaponAim(v: View) ?Vec3 {
         const sight = v.shoulder_sight orelse return null;
         const target = v.eye.add(v.shoulder).add(v.forward.scale(sight.distance));
@@ -867,8 +872,13 @@ pub const Game = struct {
 
         const s = sensitivity / g.zoom() * g.scopeTrim();
 
-        g.yaw -= dx * s;
-        g.pitch = std.math.clamp(g.pitch - dy * s, -1.5, 1.5);
+        mouselook.apply(&g.yaw, &g.pitch, dx, dy, s);
+    }
+
+    pub fn lookMouse(g: *Game, dx: f32, dy: f32, sensitivity: f32, unzoomed_fov: f32) void {
+        if (g.dead > 0) return;
+
+        mouselook.apply(&g.yaw, &g.pitch, dx, dy, mouselook.projectedGain(sensitivity, unzoomed_fov, g.zoom()));
     }
 
     pub fn turn(g: *Game, dyaw: f32, dpitch: f32) void {
@@ -1274,7 +1284,7 @@ pub const Game = struct {
             shoulder_distance = thirdcam.distance(@min(allowed, want * g.tps_clearance), boom);
             shoulder_fov = p.fov_extra * shoulder_distance / want;
             if (shoulder_distance > 0) {
-                const bob = feel.camera(g.feel, g.bob, settings.head_bob).y * 0.35;
+                const bob = feel.camera(g.feel, g.bob, settings.head_bob, !g.player.jetpack).y * 0.35;
                 const orbit = pivot_shift.scale(thirdcam.eased(shoulder_distance / thirdcam.shown_from));
                 shoulder = orbit.add(direction.scale(shoulder_distance)).add(up.scale(bob));
             }
@@ -1659,7 +1669,7 @@ pub const Game = struct {
     }
 
     pub fn shotView(seen: View) View {
-        if (seen.steady.length() < 0.5) return seen;
+        if (!seen.hasSteadyAim()) return seen;
 
         const right = seen.steady.cross(math.up).normalize();
 
@@ -1673,7 +1683,7 @@ pub const Game = struct {
         if (seen.shoulder_distance > 0 and (spec.fire == .hitscan or spec.fire == .rocket) and spec.range > 0) {
             const origin = seen.eye.add(seen.shoulder);
             const sight = g.sightHit(origin, seen.forward, spec.range, true);
-            if (aimFromEye(seen, sight.distance)) |forward| {
+            if (thirdcam.aimFromEye(seen.shoulder, seen.forward, sight.distance)) |forward| {
                 v.forward = forward;
                 v.right = forward.cross(math.up).normalize();
                 v.up = v.right.cross(forward);
@@ -1813,6 +1823,13 @@ pub const Game = struct {
         g.hit_marker = 0.35;
         g.hit_kill = true;
         haptics.play(.kill, 1);
+    }
+
+    pub fn confirmHit(g: *Game) void {
+        if (g.hit_kill and g.hit_marker > 0) return;
+
+        g.hit_marker = 0.15;
+        g.hit_kill = false;
     }
 
     pub fn meleeBlocking(g: *const Game) bool {
@@ -2274,13 +2291,6 @@ pub const Game = struct {
         return @min(@max(b.hp, b.max_hp), 400);
     }
 
-    fn aimFromEye(v: View, distance: f32) ?Vec3 {
-        const target = v.shoulder.add(v.forward.scale(distance));
-
-        // The camera can see geometry behind the player.
-        return if (target.dot(v.forward) > 0.1) target.normalize() else null;
-    }
-
     const SightHit = struct { distance: f32, enemy: bool = false };
 
     fn sightHit(g: *const Game, origin: Vec3, forward: Vec3, range: f32, aircraft: bool) SightHit {
@@ -2302,11 +2312,13 @@ pub const Game = struct {
         if (g.dead > 0 or spec.fire == .melee or spec.range <= 0) return false;
 
         const sight = v.shoulder_sight orelse {
-            return g.sightHit(v.eye, v.forward, spec.range, false).enemy;
+            const forward = if (v.hasSteadyAim()) v.steady else v.forward;
+
+            return g.sightHit(v.eye, forward, spec.range, false).enemy;
         };
         if (!sight.enemy) return false;
 
-        const forward = aimFromEye(v, sight.distance) orelse return false;
+        const forward = thirdcam.aimFromEye(v.shoulder, v.forward, sight.distance) orelse return false;
 
         return g.sightHit(v.eye, forward, spec.range, true).enemy;
     }
@@ -2365,11 +2377,6 @@ pub const Game = struct {
 
         if (b.remote) {
             if (net_hit) |send| send(index, amount, at, head, splash_hit);
-
-            b.flash = 0.12;
-            g.hit_marker = 0.15;
-            g.hit_kill = false;
-            g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
 
             return;
         }

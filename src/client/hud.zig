@@ -34,8 +34,19 @@ fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 }
 
 fn shadowLine(a: rl.Vector2, b: rl.Vector2, thick: f32, color: rl.Color) void {
-    rl.DrawLineEx(a, b, thick + 2.5, ui.fade(ui.ink, 0.6));
+    rl.DrawLineEx(a, b, thick + 2.5, reticleShadow(color));
     rl.DrawLineEx(a, b, thick, color);
+}
+
+fn reticleShadow(color: rl.Color) rl.Color {
+    return ui.fade(ui.ink, 0.6 * @as(f32, @floatFromInt(color.a)) / 255);
+}
+
+fn outlinedDot(cx: f32, cy: f32, radius: f32, color: rl.Color) void {
+    const at = v2(cx, cy);
+
+    rl.DrawCircleV(at, radius + 1.25, reticleShadow(color));
+    rl.DrawCircleV(at, radius, color);
 }
 
 pub var asking = false;
@@ -483,7 +494,7 @@ fn sightReticle(g: *const Game, cx: f32, cy: f32, u: f32, h: f32, k: f32) void {
     if (zoom < 3) {
         rl.DrawRing(v2(cx, cy), 7 * u, 11.5 * u, 0, 360, 48, ui.fade(ui.ink, 0.35 * k));
         rl.DrawRing(v2(cx, cy), 8.3 * u, 10.2 * u, 0, 360, 48, ui.fade(ui.rgba(150, 255, 214, 255), k));
-        rl.DrawCircleV(v2(cx, cy), 1.4 * u, red);
+        outlinedDot(cx, cy, 1.4 * u, red);
 
         return;
     }
@@ -669,19 +680,24 @@ fn meleeReticle(g: *const Game, cx: f32, cy: f32, u: f32) void {
 }
 
 pub fn hipMark(cx: f32, cy: f32, u: f32, gap: f32, col: rl.Color) void {
+    drawHipMark(cx, cy, u, gap, col, false);
+}
+
+fn drawHipMark(cx: f32, cy: f32, u: f32, gap: f32, col: rl.Color, comptime outline_center: bool) void {
     const size = settings.crosshair_size;
     const len = 9 * u * size;
     const t = 2.5 * u * @sqrt(size);
+    const at = v2(cx, cy);
 
     switch (settings.crosshair_style) {
         1 => {
-            rl.DrawCircleV(v2(cx, cy), 4 * u * size, ui.fade(ui.ink, 0.6));
-            rl.DrawCircleV(v2(cx, cy), 2.6 * u * size, col);
+            rl.DrawCircleV(at, 4 * u * size, reticleShadow(col));
+            rl.DrawCircleV(at, 2.6 * u * size, col);
         },
         2 => {
-            rl.DrawRing(v2(cx, cy), gap + 3 * u * size, gap + 6.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
-            rl.DrawRing(v2(cx, cy), gap + 3.8 * u * size, gap + 5.7 * u * size, 0, 360, 48, col);
-            rl.DrawCircleV(v2(cx, cy), 1.8 * u * size, col);
+            rl.DrawRing(at, gap + 3 * u * size, gap + 6.5 * u * size, 0, 360, 48, reticleShadow(col));
+            rl.DrawRing(at, gap + 3.8 * u * size, gap + 5.7 * u * size, 0, 360, 48, col);
+            if (outline_center) outlinedDot(cx, cy, 1.8 * u * size, col) else rl.DrawCircleV(at, 1.8 * u * size, col);
         },
         3 => {
             shadowLine(v2(cx - len * 1.2, cy), v2(cx + len * 1.2, cy), t, col);
@@ -692,7 +708,7 @@ pub fn hipMark(cx: f32, cy: f32, u: f32, gap: f32, col: rl.Color) void {
             shadowLine(v2(cx + gap, cy), v2(cx + gap + len, cy), t, col);
             shadowLine(v2(cx, cy - gap - len), v2(cx, cy - gap), t, col);
             shadowLine(v2(cx, cy + gap), v2(cx, cy + gap + len), t, col);
-            rl.DrawCircleV(v2(cx, cy), 1.6 * u * size, col);
+            if (outline_center) outlinedDot(cx, cy, 1.6 * u * size, col) else rl.DrawCircleV(at, 1.6 * u * size, col);
         },
     }
 }
@@ -704,38 +720,43 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
     const spec = a.spec();
     const size = settings.crosshair_size;
     const gap = (6 + g.aimSpread() * 500) * u * size;
-    const sighted = g.ads < 0.6 and g.enemyInSights(view);
-
     if (spec.class == .melee) {
         meleeReticle(g, cx, cy, u);
-    } else if (spec.class == .shotgun and spec.pellets > 1 and g.ads < 0.6) {
-        const ink = if (sighted) ui.red else ui.white;
-
-        rl.DrawRing(v2(cx, cy), gap + 2 * u * size, gap + 5.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
-        rl.DrawRing(v2(cx, cy), gap + 2.8 * u * size, gap + 4.7 * u * size, 0, 360, 48, ink);
-        rl.DrawCircleV(v2(cx, cy), 2 * u * size, ink);
-    } else if (g.ads < 0.6) {
-        const col = if (sighted) ui.red else settings.crosshairColor();
-        const mark_scale: f32 = if (view.thirdPerson()) 0.8 else 1;
-
-        hipMark(cx, cy, u * mark_scale, gap * mark_scale, col);
     } else {
+        const sniper_scope = spec.class == .sniper;
+        const k = if (sniper_scope) g.scopeCover() else math01((g.ads - 0.55) / 0.3);
+
+        if (k < 1) {
+            const sighted = g.ads < 0.6 and g.enemyInSights(view);
+
+            if (spec.class == .shotgun and spec.pellets > 1) {
+                const col = ui.fade(if (sighted) ui.red else ui.white, 1 - k);
+
+                rl.DrawRing(v2(cx, cy), gap + 2 * u * size, gap + 5.5 * u * size, 0, 360, 48, reticleShadow(col));
+                rl.DrawRing(v2(cx, cy), gap + 2.8 * u * size, gap + 4.7 * u * size, 0, 360, 48, col);
+                outlinedDot(cx, cy, 2 * u * size, col);
+            } else {
+                const col = ui.fade(if (sighted) ui.red else settings.crosshairColor(), 1 - k);
+                const mark_scale: f32 = if (view.thirdPerson()) 0.8 else 1;
+
+                drawHipMark(cx, cy, u * mark_scale, gap * mark_scale, col, true);
+            }
+        }
+
         const glow = ui.rgba(255, 60, 50, 255);
-        const k = std.math.clamp((g.ads - 0.6) / 0.4, 0, 1);
         const h: f32 = @floatFromInt(rl.GetScreenHeight());
 
         if (spec.look.irons) {
             if (g.scoped()) breathBar(g, cx, cy, u, h, h * 0.178);
-        } else switch (spec.look.optic) {
-            .holo => {
-                rl.DrawRing(v2(cx, cy), 13 * u, 14.6 * u, 0, 360, 48, ui.fade(glow, 0.85 * k));
-                rl.DrawCircleV(v2(cx, cy), 2 * u, ui.fade(glow, k));
-            },
-            .scope2, .scope4, .scope8, .scope12 => sightReticle(g, cx, cy, u, h, k),
-            else => {
-                rl.DrawCircleV(v2(cx, cy), 4.5 * u, ui.fade(glow, 0.25 * k));
-                rl.DrawCircleV(v2(cx, cy), 2.3 * u, ui.fade(glow, k));
-            },
+        } else if (k > 0) {
+            switch (spec.look.optic) {
+                .holo => {
+                    rl.DrawRing(v2(cx, cy), 13 * u, 14.6 * u, 0, 360, 48, ui.fade(glow, 0.85 * k));
+                    outlinedDot(cx, cy, 2 * u, ui.fade(glow, k));
+                },
+                .scope2, .scope4, .scope8, .scope12 => sightReticle(g, cx, cy, u, h, k),
+                else => outlinedDot(cx, cy, 2.3 * u, ui.fade(glow, k)),
+            }
         }
     }
 
@@ -747,10 +768,12 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
         const total = spec.reload * weapons.rarity_reload[@backingInt(a.current().rarity)];
         const f = 1 - a.reloading / total;
 
-        if (spec.class == .sniper) return reloadBar(cx, cy, u, math01(f));
-
-        rl.DrawRing(v2(cx, cy), 30 * u, 35 * u, 0, 360, 48, ui.fade(ui.ink, 0.45));
-        rl.DrawRing(v2(cx, cy), 30 * u, 35 * u, -90, -90 + 360 * f, 48, ui.white);
+        if (spec.class == .sniper) {
+            reloadBar(cx, cy, u, math01(f));
+        } else {
+            rl.DrawRing(v2(cx, cy), 30 * u, 35 * u, 0, 360, 48, ui.fade(ui.ink, 0.45));
+            rl.DrawRing(v2(cx, cy), 30 * u, 35 * u, -90, -90 + 360 * f, 48, ui.white);
+        }
     }
 
     if (g.hit_marker > 0) {

@@ -160,6 +160,7 @@ var looks: [net.max_slots]u8 = @splat(net.none);
 var outfits: [net.max_slots]u16 = @splat(0);
 var seen_shots: [net.max_slots]u8 = @splat(0);
 var seen_deaths: [net.max_slots]u8 = @splat(0);
+var seen_health: [net.max_slots]@import("hitfeedback.zig").Health = @splat(.{});
 var known: [net.max_slots]bool = @splat(false);
 var my_deaths: u8 = 0;
 var my_warp: u8 = 0;
@@ -1507,7 +1508,13 @@ fn applyOthers(g: *Game, dt: f32) void {
             known[i] = true;
             seen_shots[i] = now_e.shots;
             seen_deaths[i] = now_e.deaths;
+            seen_health[i] = .{};
             b.* = .{ .remote = true, .active = true, .anim = @floatFromInt(i) };
+        }
+
+        if (seen_health[i].update(now_e.hp, now_e.attacker, slot)) {
+            g.confirmHit();
+            b.flash = 0.12;
         }
 
         if (now_e.deaths != seen_deaths[i]) {
