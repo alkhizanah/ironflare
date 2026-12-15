@@ -64,7 +64,8 @@ pub fn bakeSediment(pixels: []u8, size: usize, extent: f32) void {
         for (grid.pixel(47)..grid.pixel(157)) |i| {
             const x = grid.position(i);
             const along = t.smooth(47, 70, x) * (1 - t.smooth(132, 157, x));
-            grid.paint(i, j, wash, along * across);
+            // Keep the slope and gravel variation visible through the wash.
+            grid.paint(i, j, wash, along * across * 0.45);
         }
     }
 
@@ -88,7 +89,7 @@ fn deposit(grid: SedimentGrid, prop: shared.world.Placement, info: shared.props.
     const apron = std.math.clamp(half_z * 0.77 + 1.8, 1.8, 5.0);
     const range_x = @abs(c) * half_x + @abs(s) * half_z + apron;
     const range_z = @abs(s) * half_x + @abs(c) * half_z + apron;
-    const grit: [3]f32 = .{ sediment[0] + 1, sediment[1] - 2, sediment[2] - 4 };
+    const grit: [3]f32 = .{ sediment[0] - 9, sediment[1] - 16, sediment[2] - 9 };
 
     for (grid.pixel(z - range_z)..grid.pixel(z + range_z)) |j| {
         const dz = grid.position(j) - z;
@@ -103,7 +104,7 @@ fn deposit(grid: SedimentGrid, prop: shared.world.Placement, info: shared.props.
                 grid.paint(i, j, grit, weight * 0.84);
             } else {
                 const at = (j * grid.size + i) * 4;
-                const sand: [3]f32 = .{ 8, 4, -2 };
+                const sand: [3]f32 = .{ -5, -7, -3 };
                 for (grid.pixels[at..][0..3], sand) |*channel, shift| {
                     channel.* = @intFromFloat(std.math.clamp(@as(f32, @floatFromInt(channel.*)) + shift * weight, 0, 255));
                 }

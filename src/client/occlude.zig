@@ -549,32 +549,34 @@ fn hull(points: [][2]f32, out: *[40][2]f32) usize {
 
 const Rows = struct { first: usize, last: usize };
 
-const Queued = struct { boxes: []const Box, m: *const [16]f32 };
+const Polygon = struct {
+    points: [20][2]f32 = undefined,
+    count: usize,
+    depth: f32,
+};
 
-const max_queued = 2048;
-var queued: [max_queued]Queued = undefined;
+var queued: [2048 * max_boxes]Polygon = undefined;
 var queued_n: usize = 0;
 
-pub fn add(boxes: []const Box, m: *const [16]f32) void {
-    draw(boxes, m, .{ .first = 0, .last = height });
-}
-
 pub fn push(boxes: []const Box, m: *const [16]f32) void {
-    if (queued_n == max_queued) return add(boxes, m);
-
-    queued[queued_n] = .{ .boxes = boxes, .m = m };
-    queued_n += 1;
+    for (boxes) |box| {
+        const polygon = projectBox(box, m) orelse continue;
+        if (queued_n == queued.len) {
+            fill(polygon.points[0..polygon.count], polygon.depth, .{ .first = 0, .last = height });
+        } else {
+            queued[queued_n] = polygon;
+            queued_n += 1;
+        }
+    }
 }
 
 pub fn flush() void {
     if (queued_n == 0) {
         ready = false;
-
         return;
     }
 
     const bands = jobs.threads() * 3;
-
     jobs.each(bands, &bands, drawBand);
     queued_n = 0;
 }
@@ -582,68 +584,69 @@ pub fn flush() void {
 fn drawBand(bands: *const usize, band: usize) void {
     const rows = Rows{ .first = height * band / bands.*, .last = height * (band + 1) / bands.* };
 
-    for (queued[0..queued_n]) |q| draw(q.boxes, q.m, rows);
+    for (queued[0..queued_n]) |*q| fill(q.points[0..q.count], q.depth, rows);
 }
 
-fn draw(boxes: []const Box, m: *const [16]f32, rows: Rows) void {
+fn projectBox(b: Box, m: *const [16]f32) ?Polygon {
     const w2: f32 = @as(f32, width) / 2;
     const h2: f32 = @as(f32, @floatFromInt(height)) / 2;
+    var corners: [8]Clip = undefined;
+    var points: [20][2]f32 = undefined;
+    var used: usize = 0;
+    var far: f32 = 1e9;
 
-    for (boxes) |b| {
-        var corners: [8]Clip = undefined;
-        var points: [20][2]f32 = undefined;
-        var used: usize = 0;
-        var far: f32 = 1e9;
+    for (&corners, 0..) |*c, k| {
+        c.* = project(point(m, .{
+            .x = if (k & 1 != 0) b.hi.x else b.lo.x,
+            .y = if (k & 2 != 0) b.hi.y else b.lo.y,
+            .z = if (k & 4 != 0) b.hi.z else b.lo.z,
+        }));
 
-        for (&corners, 0..) |*c, k| {
-            c.* = project(point(m, .{
-                .x = if (k & 1 != 0) b.hi.x else b.lo.x,
-                .y = if (k & 2 != 0) b.hi.y else b.lo.y,
-                .z = if (k & 4 != 0) b.hi.z else b.lo.z,
-            }));
+        if (c.w < cut) continue;
 
-            if (c.w < cut) continue;
+        points[used] = .{ (c.x / c.w + 1) * w2, (c.y / c.w + 1) * h2 };
+        used += 1;
+        far = @min(far, 1 / c.w);
+    }
 
-            points[used] = .{ (c.x / c.w + 1) * w2, (c.y / c.w + 1) * h2 };
-            used += 1;
-            far = @min(far, 1 / c.w);
-        }
+    if (used == 0) return null;
 
-        if (used == 0) continue;
+    if (used < 8) {
+        for (corners, 0..) |c, k| {
+            for ([_]usize{ 1, 2, 4 }) |bit| {
+                if (k & bit != 0) continue;
 
-        if (used < 8) {
-            for (corners, 0..) |c, k| {
-                for ([_]usize{ 1, 2, 4 }) |bit| {
-                    if (k & bit != 0) continue;
+                const d = corners[k | bit];
 
-                    const d = corners[k | bit];
+                if ((c.w < cut) == (d.w < cut)) continue;
 
-                    if ((c.w < cut) == (d.w < cut)) continue;
+                const t = (cut - c.w) / (d.w - c.w);
 
-                    const t = (cut - c.w) / (d.w - c.w);
-
-                    points[used] = .{ ((c.x + (d.x - c.x) * t) / cut + 1) * w2, ((c.y + (d.y - c.y) * t) / cut + 1) * h2 };
-                    used += 1;
-                }
+                points[used] = .{ ((c.x + (d.x - c.x) * t) / cut + 1) * w2, ((c.y + (d.y - c.y) * t) / cut + 1) * h2 };
+                used += 1;
             }
         }
-
-        const o = point(m, b.lo);
-        const x = turn(m, .{ .x = 1 }).normalize();
-        const y = turn(m, .{ .y = 1 }).normalize();
-        const z = turn(m, .{ .z = 1 }).normalize();
-        const size = turn(m, b.hi.sub(b.lo));
-        const at = eye.sub(o);
-        const local = Vec3{ .x = at.dot(x), .y = at.dot(y), .z = at.dot(z) };
-        const span = Vec3{ .x = size.dot(x), .y = size.dot(y), .z = size.dot(z) };
-
-        if (local.x > -0.05 and local.y > -0.05 and local.z > -0.05 and local.x < span.x + 0.05 and local.y < span.y + 0.05 and local.z < span.z + 0.05) continue;
-
-        var ring: [40][2]f32 = undefined;
-        const n = hull(points[0..used], &ring);
-
-        fill(ring[0..n], far, rows);
     }
+
+    const o = point(m, b.lo);
+    const x = turn(m, .{ .x = 1 }).normalize();
+    const y = turn(m, .{ .y = 1 }).normalize();
+    const z = turn(m, .{ .z = 1 }).normalize();
+    const size = turn(m, b.hi.sub(b.lo));
+    const at = eye.sub(o);
+    const local = Vec3{ .x = at.dot(x), .y = at.dot(y), .z = at.dot(z) };
+    const span = Vec3{ .x = size.dot(x), .y = size.dot(y), .z = size.dot(z) };
+
+    if (local.x > -0.05 and local.y > -0.05 and local.z > -0.05 and local.x < span.x + 0.05 and local.y < span.y + 0.05 and local.z < span.z + 0.05) return null;
+
+    var ring: [40][2]f32 = undefined;
+    const n = hull(points[0..used], &ring);
+
+    if (n < 3) return null;
+
+    var polygon: Polygon = .{ .count = n, .depth = far };
+    @memcpy(polygon.points[0..n], ring[0..n]);
+    return polygon;
 }
 
 fn fill(poly: []const [2]f32, value: f32, rows: Rows) void {

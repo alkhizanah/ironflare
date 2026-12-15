@@ -87,6 +87,17 @@ const Batches = struct { list: [kind_count * level_count]Batch = undefined, n: u
 
 var batches: [2]Batches = @splat(.{});
 var batches_ready = false;
+
+const NearBatch = struct {
+    batch: Batch,
+    depth: f32,
+
+    fn nearer(_: void, a: NearBatch, b: NearBatch) bool {
+        if (a.depth == b.depth) return a.batch.start < b.batch.start;
+        return a.depth < b.depth;
+    }
+};
+var opaque_order: [kind_count * level_count]NearBatch = undefined;
 const Picks = struct {
     index: []u32 = &.{},
     level: []u8 = &.{},
@@ -613,7 +624,7 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
 
         tint(model, info, slot.leafy);
 
-        if (ao) |src| propao.transfer(model, src, path);
+        propao.transfer(model, ao, path);
 
         if (solid) bound.rects[k + 1] = occlude.extract(std.heap.page_allocator, model);
 
@@ -773,6 +784,7 @@ fn harbourKit(file: []const u8) bool {
         "quay.glb", "swall.glb", "stair.glb", "block.glb", "parapet.glb", "boathouse.glb", "cave1.glb", "arch.glb", "windmill.glb", "parasol.glb",
         "olive.glb", "pine.glb", "cypress.glb", "bush.glb", "rbush.glb", "shrub.glb", "basil.glb", "geranium.glb", "bougain.glb", "lemon.glb",
         "outcrop.glb", "rock.glb", "pot.glb", "jar.glb", "sack.glb", "barrel.glb", "chair.glb", "kafe.glb", "taverna.glb",
+        "ac.glb", "crates.glb", "awning.glb", "pipes.glb", "wire.glb", "tank.glb",
     }) |part| {
         if (std.mem.eql(u8, name, part)) return true;
     }
@@ -983,7 +995,7 @@ pub const Props = struct {
 
                     if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) {
                         slot.impostor_pixels = @max(slot.impostor_pixels, info.impostor_pixels);
-                    } else if (ao) |*src| propao.transfer(lod, src, lod_path);
+                    } else propao.transfer(lod, if (ao) |*src| src else null, lod_path);
 
                     if (occluder(i) and own == null) bounds[i].rects[far_level] = occlude.extract(gpa, lod);
 
@@ -1547,7 +1559,28 @@ pub const Props = struct {
         r.setLayered(0);
     }
 
-    fn prepareBatches(p: *Props, r: *gfx.Renderer, eye: Vec3) void {
+    fn orderOpaque(p: *Props, list: []Batch, forward: Vec3) void {
+        var n: usize = 0;
+        for (list) |b| {
+            if (p.cutoutBatch(b)) continue;
+
+            const t = stage[b.start];
+            opaque_order[n] = .{ .batch = b, .depth = forward.x * t[12] + forward.y * t[13] + forward.z * t[14] };
+            n += 1;
+        }
+        if (n < 2) return;
+
+        std.mem.sort(NearBatch, opaque_order[0..n], {}, NearBatch.nearer);
+        var i: usize = 0;
+        for (list) |*b| {
+            if (p.cutoutBatch(b.*)) continue;
+
+            b.* = opaque_order[i].batch;
+            i += 1;
+        }
+    }
+
+    fn prepareBatches(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         reuse_tick +%= 1;
         if (reuse_every > 1 and batches_ready and reuse_tick % reuse_every != 0) return;
 
@@ -1630,6 +1663,11 @@ pub const Props = struct {
         batches_ready = true;
         if (n == 0) return;
 
+        if (assets.mobile and shared.terrain.current == .japan) {
+            const early = &batches[0];
+            p.orderOpaque(early.list[0..early.n], forward);
+        }
+
         stream_frame = (stream_frame + 1) % stream.len;
         const vbo = &stream[stream_frame];
         if (vbo.* == 0) vbo.* = rlgl.rlLoadVertexBuffer(null, @intCast(stage.len * 64), true);
@@ -1641,7 +1679,7 @@ pub const Props = struct {
         const shadow = r.phase == .shadow;
 
         if (!glass and !shadow) {
-            if (!late) p.prepareBatches(r, eye);
+            if (!late) p.prepareBatches(r, eye, forward);
 
             const group = &batches[@intFromBool(late)];
             return drawBatches(p, r, group.list[0..group.n], stream[stream_frame]);
@@ -1855,6 +1893,19 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
                 break;
             }
         };
+    }
+
+    if (shared.terrain.current == .desert_race and info.group == .rock) {
+        // Skyline placements explicitly use the coarse mesa and escarpment
+        // files. Normal LOD switches retain the source kind's pigment.
+        const skyline = info.max[1] > 10 and std.mem.endsWith(u8, file, ".lod2.glb");
+        const oxide: [3]u8 = if (skyline) .{ 205, 139, 159 } else if (info.max[1] < 2) .{ 250, 160, 134 } else .{ 225, 126, 98 };
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * oxide[0] / 255);
+            c.g = @intCast(@as(u16, c.g) * oxide[1] / 255);
+            c.b = @intCast(@as(u16, c.b) * oxide[2] / 255);
+        }
     }
 
     if (shared.terrain.current == .desert_race and std.mem.startsWith(u8, file, "scan/saguaro_")) {

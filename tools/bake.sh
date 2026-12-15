@@ -38,10 +38,12 @@ for f in "$work"/propao/*.ao; do
 	kit=${name%%.*}
 	target=$root/src/client/assets/props/$kit/${name#*.}
 
-	if [ -d "$root/src/client/assets/props/$kit" ] && [ -f "${target%.ao}.glb" ] && [ ! -f "$target" ]; then
-		cp "$f" "$target"
-		echo "$map: new vertex AO $kit/${name#*.}"
+	[ -f "${target%.ao}.glb" ] || continue
+	if [ -f "$target" ] && [ "$(wc -c < "$target")" = "$(wc -c < "$f")" ] && cmp -s -n 1 "$target" "$f"; then
+		continue
 	fi
+	cp "$f" "$target"
+	echo "$map: refreshed vertex AO $kit/${name#*.}"
 done
 
 if [ -f "$work/$map.probes" ]; then

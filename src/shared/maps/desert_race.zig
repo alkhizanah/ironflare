@@ -5,8 +5,7 @@ const circuit = @import("circuits.zig").desert;
 pub const def: api.Def = blk: {
     var d = circuit.def;
     d.build = sandstone.build;
-    d.ground = ground;
-    d.backdrop = .{ 196, 183, 153 };
+    d.backdrop = .{ 146, 99, 82 };
     d.palette = palette: {
         var p = d.palette;
         p.sun_tint = .{ 1.08, 1.0, 0.92 };
@@ -28,26 +27,3 @@ pub const def: api.Def = blk: {
     };
     break :blk d;
 };
-
-fn ground(x: f32, z: f32) api.Rgb {
-    const t = api.terrain;
-    const land = circuit.def;
-    const original = land.ground(x, z);
-    const distance = land.road.?(x, z) - 7;
-    if (distance < 0.3 or distance > 85) return original;
-
-    const height = land.height(x, z);
-    const grade = t.normal(x, z).y;
-    const basin = t.fbm(x * 0.099 + z * 0.060, z * 0.072 - height * 0.022);
-    const crust = t.fbm(x * 0.45 + height * 0.11, z * 0.38 + 9.6);
-    const margin = 1 - t.smooth(2.0, 10.7 + basin * 4.0, distance);
-    const stone = t.smooth(0.36, 0.67, basin + (crust - 0.5) * 0.38);
-    const shelf = (1 - t.smooth(0.68, 0.96, grade)) * t.smooth(4, 18, distance) * stone;
-    const fade = 1 - t.smooth(58, 85, distance);
-    const eye = [3]f32{
-        @floatFromInt(original[0]), @floatFromInt(original[1]), @floatFromInt(original[2]),
-    };
-    const fan = api.mix3(.{ 125, 109, 85 }, .{ 169, 151, 119 }, crust);
-    const apron = api.mix3(eye, fan, margin * (0.33 + stone * 0.36));
-    return api.shade(apron, 1 + fade * ((stone - 0.5) * 0.15 - shelf * 0.12));
-}

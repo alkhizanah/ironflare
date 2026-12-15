@@ -54,15 +54,15 @@ def standing_seams(sheet, rng):
     # Each sheet is one bay. The fold, cast shade and narrow rebound highlight
     # occupy several texels, so that the raised rib survives into the mip chain.
     raw = sheet.crop((263, 262, 501, 502)).resize((500,244))
-    patina = relief(raw) * .20
     panel = 27
     lane = X % panel
     bay = X // panel
-    fade = rng.uniform(-.055,.07,int(bay.max())+1)[bay]
-    raised = -24*np.exp(-((lane-2.8)/1.8)**2) + 28*np.exp(-((lane-.4)/1.05)**2)
-    bend = 4.1*np.cos((lane+2)*np.pi/panel)
-    variation = patina+raised+bend+fade*90+3*np.sin(Y/68 + bay*1.7)
-    return np.array([102, 129, 117]) + variation[:,:,None]*[.86,1,.91]
+    fade = rng.uniform(-6, 7, int(bay.max())+1)[bay]
+    raised = -36*np.exp(-((lane-3.1)/2.2)**2) + 42*np.exp(-((lane-.7)/1.2)**2)
+    bend = 5.5*np.cos((lane+2)*np.pi/panel)
+    patina = relief(raw) * .20 + 3*np.sin(Y/68 + bay*1.7)
+    variation = np.round(patina/5)*5 + raised + bend + fade
+    return np.array([107, 141, 126]) + variation[:,:,None]*[.88, 1, .92]
 
 
 def add_roofs(atlas, sheet):

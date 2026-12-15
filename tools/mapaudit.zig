@@ -264,10 +264,14 @@ fn run(name: []const u8, raster: bool, window: f32) !void {
     if (list_kinds) {
         var seen = std.AutoHashMap(u16, void).init(gpa);
 
-        for (world.placements) |pl| {
-            const e = try seen.getOrPut(@intFromEnum(pl.kind));
+        defer seen.deinit();
 
-            if (!e.found_existing) std.debug.print("KIND {s}\n", .{props.info(pl.kind).file});
+        for ([_][]const world.Placement{ world.placements, world.scenery }) |group| {
+            for (group) |pl| {
+                const e = try seen.getOrPut(@intFromEnum(pl.kind));
+
+                if (!e.found_existing) std.debug.print("KIND {s}\n", .{props.info(pl.kind).file});
+            }
         }
 
         return;

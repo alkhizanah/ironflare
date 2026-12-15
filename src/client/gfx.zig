@@ -104,11 +104,11 @@ pub var tone_desat: f32 = 0.06;
 pub var rough_env: f32 = 0;
 pub var vehicle_fill: f32 = 1.4;
 pub var env_desat: f32 = 0.6;
-pub var sky_desat: f32 = 0.55;
+pub var sky_desat: f32 = 0.36;
 pub var speed_blur: f32 = 0;
 pub var amb_shape = [4]f32{ 1.0, 0.1, 0.9, 0.5 };
 const world_exposure: f32 = 0.95;
-const world_amb: f32 = 0.85;
+const world_amb: f32 = 1.02;
 const world_ground: f32 = 1.3;
 const sun_gain: f32 = 2.8;
 const key_ref: f32 = 1.2;
@@ -118,8 +118,11 @@ pub const Tod = enum { day, evening, overcast };
 
 fn mapGain(map: shared.terrain.Map) f32 {
     return switch (map) {
-        .desert, .desert_race => 1.5,
-        .alpine => 1.2,
+        .desert => 1.32,
+        .desert_race => 1.5,
+        .alpine => 1.16,
+        .forest, .construction, .japan => 1.14,
+        .forest_race => 1.07,
         else => 1,
     };
 }
@@ -762,7 +765,7 @@ const lit_fs_head =
     \\    float hi = max(c.r, max(c.g, c.b));
     \\    float ih = 1.0 / (hi + 1e-4);
     \\    float t = min(lo, 0.16);
-    \\    float off = t * (0.325 - 1.0156 * t);
+    \\    float off = t * (0.20 - 0.625 * t);
     \\    float ko = off * (toeSat - toeSat * lo * ih);
     \\    c = c * (1.0 + ko * ih) - (off + ko);
     \\    float peak = hi - off;
@@ -1127,18 +1130,19 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\    vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
     \\    vec3 mean = max(mean4.rgb, vec3(0.03));
-    \\    float rockTint = mix(0.9, terrainLook.w, terrainEven.w);
-    \\    vec3 target = mix(g, mean, mix(terrainLook.w, rockTint, rock * steep)) * (1.0 - 0.16 * snowW * (1.0 - rock));
+    \\    // Keep the painted geology visible through the forest rock scan.
+    \\    float rockTint = mix(0.9 - 0.31 * terrainNormal.z * (1.0 - terrainSnow.w), terrainLook.w, terrainEven.w);
+    \\    vec3 target = mix(g, mean, mix(terrainLook.w, rockTint, rock * steep)) * (1.0 - 0.115 * snowW * (1.0 - rock));
     \\#ifdef TERRAIN_BAKE
     \\    bakeLayer = l;
-    \\    bakeDetail = mean4.w;
+    \\    bakeDetail = mean4.w * smoothstep(0.0, 0.55, abs(2.0 * snowW - 1.0));
     \\    vec3 rel = vec3(1.0);
     \\#else
     \\    vec3 rel = mix(vec3(1.0), alb / mean, mean4.w) * mix(1.0, nt.b, 0.5 * mean4.w);
     \\#endif
     \\    float far = smoothstep(30.0, 130.0, dist) * rock;
     \\    rel = mix(rel * mix(1.0, clamp(mv, 0.6, 1.4), terrainNormal.w), rel * 0.35 + macRel * 0.65, far);
-    \\    rel *= mix(1.0, (0.5 + 0.75 * smoothstep(0.15, 0.7, nt.b)) * clamp(mv, 0.75, 1.25), rock * mix(0.85, 0.32, terrainEven.w));
+    \\    rel *= mix(1.0, (0.53 + 0.58 * smoothstep(0.15, 0.7, nt.b)) * clamp(mv, 0.75, 1.25), rock * mix(0.85, 0.32, terrainEven.w));
     \\    vec3 col = target * rel;
     \\    float pave = 0.0;
     \\#ifndef TERRAIN_LEAN
@@ -1159,7 +1163,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\#ifdef TERRAIN_BAKE
     \\    bakeDetail *= 1.0 - pave;
     \\    if (pave > 0.5) {
-    \\        bakeLayer = 15.0;
+    \\        // Two spare codes route Suburb footways and roads to their own
+    \\        // existing relief channels. No extra sample in the gameplay shader.
+    \\        bakeLayer = terrainPave.x > 1.0 && lum > 0.46 ? 14.0 : 15.0;
     \\        bakeDetail = pave;
     \\    }
     \\#endif
@@ -1217,7 +1223,10 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
     \\    return textureLod(envMap, euv, lod).rgb;
     \\}
-    \\vec3 seaSurface(vec3 land, float dist) {
+    \\vec3 waterLight() {
+    \\    return pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
+    \\}
+    \\vec3 seaSurface(vec3 land, float dist, vec3 lit) {
     \\    highp vec2 p = worldPos.xz;
     \\    highp vec2 guv = (p + groundXf.x) * groundXf.y;
     \\    float enc = (guv.x < 0.0 || guv.y < 0.0 || guv.x > 1.0 || guv.y > 1.0) ? 1.0 : texture(groundMap, guv).a;
@@ -1226,7 +1235,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float open = smoothstep(14.0, 20.0, off);
     \\    float pond = step(2.5, sea.x) * (1.0 - open);
     \\    float lake = max(step(1.5, sea.w), pond) * (1.0 - open);
-    \\    float amp = mix(mix(1.0, 0.6, lake), 0.4, pond);
+    \\    float amp = mix(mix(1.0, 0.85, lake), 0.4, pond);
     \\    float scale = mix(1.0, 2.4, pond);
     \\    highp float t = sea.y;
     \\    highp vec2 a = p * (0.085 * scale) + t * vec2(0.017, 0.003);
@@ -1246,15 +1255,15 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float sd = max(dot(r, sunDir), 0.0);
     \\    float glint = exp2(log2(max(sd, 1e-4)) * mix(260.0, 1400.0, near)) * mix(1.6, 6.0, near) * (1.0 - 0.5 * pond);
     \\    float depth = max(off, 0.0) * mix(mix(0.6, 1.4, lake), 3.2, pond);
-    \\    vec3 trans = exp(-vec3(0.34, 0.095, 0.065) * (depth / max(v.y, 0.3)));
-    \\    vec3 deep = mix(mix(vec3(0.012, 0.062, 0.088), vec3(0.022, 0.052, 0.046), lake), vec3(0.026, 0.046, 0.036), pond);
+    \\    vec3 trans = exp(-vec3(0.32, 0.12, 0.085) * (depth / max(v.y, 0.3)));
+    \\    vec3 deep = mix(mix(vec3(0.025, 0.145, 0.255), vec3(0.043, 0.181, 0.204), lake), vec3(0.045, 0.205, 0.235), pond);
     \\    vec3 body = mix(deep, land * vec3(0.74, 0.84, 0.86), trans);
-    \\    vec3 lit = pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
+    \\
     \\    vec3 water = body * (1.0 - fres) + (sky * fres + sunLight.rgb * glint) / lit;
     \\    highp float tide = t * 0.8 + sa * 1.1 + (p.x + p.y) * 0.11;
     \\    float lap = off - 0.35 - 0.3 * sin(tide);
     \\    float foam = (1.0 - smoothstep(0.0, 0.85, abs(lap))) * smoothstep(-0.25, 0.55, sb * 0.6 + sa * 0.4 + 0.15);
-    \\    foam *= (1.0 - pond) * mix(0.7, 0.25, lake);
+    \\    foam *= (1.0 - pond) * mix(0.53, 0.075, lake);
     \\    vec3 wet = land * mix(1.0, 0.6, smoothstep(-1.6, -0.15, off));
     \\    vec3 c = mix(wet, water, smoothstep(-0.25, 0.4, off));
     \\    return mix(c, vec3(0.8, 0.83, 0.81), clamp(foam, 0.0, 1.0));
@@ -1280,9 +1289,9 @@ const lit_fs_layer =
     \\            highp vec2 duv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
     \\            float dt = texture(matLib, vec3(duv * 0.12, 0.0)).r * 2.0;
     \\            if (layered > 1.5) {
-    \\                base *= max(1.0 + (m - 1.0) * layerContrast, vec3(0.0)) * mix(1.0, dt, 0.45);
+    \\                base *= max(1.0 + (m - 1.0) * layerContrast, vec3(0.0)) * mix(1.0, dt, 0.26);
     \\            } else {
-    \\                base *= m * mix(1.0, dt, 0.4) * mix(0.82, 1.0, smoothstep(0.0, 1.1, localY));
+    \\                base *= m * mix(1.0, dt, 0.15) * mix(0.9, 1.0, smoothstep(0.0, 1.1, localY));
     \\            }
     \\        }
     \\    }
@@ -1306,22 +1315,22 @@ const lit_fs_deco =
     \\        if (lay == 31.0 || lay == 35.0) {
     \\#endif
     \\            float frontier = terrainEven.w;
-    \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(1.0 / 2.2, 0.57, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
+    \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(0.40, 0.47, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
     \\            float wear = texture(matLib, vec3(uv, 48.0 + frontier)).r;
-    \\            float cracks = 1.0 - smoothstep(mix(0.035, 0.11, frontier), mix(0.42, 0.37, frontier), wear);
-    \\            float exposedStone = smoothstep(0.04, 0.19, aggregate);
-    \\            float patchTone = clamp(wear - 0.58, -0.14, 0.22);
-    \\            float surface = max(0.53, 1.07 + aggregate * mix(3.8, 2.65, frontier) + patchTone * mix(1.8, 1.05, frontier) + exposedStone * mix(0.34, 0.25, frontier));
+    \\            float cracks = 1.0 - smoothstep(mix(0.063, 0.11, frontier), mix(0.29, 0.31, frontier), wear);
+    \\            float exposedStone = smoothstep(0.039, 0.17, aggregate);
+    \\            float patchTone = clamp(wear - 0.59, -0.21, 0.27);
+    \\            float surface = max(0.43, 1.04 + aggregate * mix(2.56, 2.45, frontier) + patchTone * mix(1.37, 1.30, frontier) + exposedStone * mix(0.22, 0.20, frontier));
     \\            float dust = frontier * smoothstep(0.77, 1.02, abs(2.0 * uv.x - 1.0) + aggregate * 0.16 + patchTone * 0.17);
-    \\            vec3 dustyEdge = vec3(0.258, 0.236, 0.206);
-    \\            surface *= 1.0 - cracks * mix(mix(0.56, 0.29, frontier), mix(0.36, 0.19, frontier), dust);
+    \\            vec3 dustyEdge = vec3(0.292, 0.255, 0.218);
+    \\            surface *= 1.0 - cracks * mix(0.34, 0.24, dust);
     \\            if (lay == 35.0) {
     \\                float edgePaint = smoothstep(0.04, 0.39, abs(uv.x - 0.5));
-    \\                float chips = smoothstep(0.036, 0.19, -aggregate + edgePaint * 0.026);
+    \\                float chips = smoothstep(0.023, 0.163, -aggregate + edgePaint * 0.021);
     \\                chips = max(chips, cracks);
-    \\                vec3 asphalt = mix(vec3(0.251, 0.251, 0.271), vec3(0.227, 0.220, 0.212), frontier);
+    \\                vec3 asphalt = mix(vec3(0.255, 0.267, 0.301), vec3(0.247, 0.235, 0.220), frontier);
     \\                asphalt = mix(asphalt, dustyEdge, dust) * surface;
-    \\                base = mix(base * (0.91 + aggregate * 0.51), asphalt, chips * 0.88);
+    \\                base = mix(base * (0.93 + aggregate * 0.78), asphalt, chips * 0.94);
     \\            } else {
     \\                base = mix(base, dustyEdge, dust) * surface;
     \\#ifndef ROAD_LIGHTMAP
@@ -1332,7 +1341,7 @@ const lit_fs_deco =
     \\                highp vec3 gradX = cross(dpY, n);
     \\                highp vec3 gradY = cross(n, dpX);
     \\                highp float det = dot(dpX, gradX);
-    \\                float relief = (aggregate * mix(0.006, 0.004, frontier) - cracks * mix(0.006, 0.003, frontier)) * (1.0 - smoothstep(22.0, 68.0, dist));
+    \\                float relief = (aggregate * mix(0.0064, 0.0057, frontier) - cracks * 0.003) * (1.0 - smoothstep(22.0, 68.0, dist));
     \\                highp vec3 bump = sign(det) * (gradX * dFdx(relief) + gradY * dFdy(relief));
     \\                n = normalize(max(abs(det), 1e-6) * n - bump);
     \\#endif
@@ -1345,7 +1354,7 @@ const lit_fs_deco =
     \\            float loose = smoothstep(0.005, 0.12, off + grit * 0.15);
     \\            float verge = smoothstep(0.09, 0.26, off + grit * 0.2);
     \\            vec3 gravel = base * max(0.5, 1.0 + grit * 2.3);
-    \\            base = mix(vec3(0.218, 0.216, 0.234) * (1.0 + grit * 0.9), mix(gravel, ground, verge), loose);
+    \\            base = mix(vec3(0.256, 0.254, 0.261) * (1.0 + grit * 1.50), mix(gravel, ground, verge), loose);
     \\        } else if (lay == 13.0) {
     \\            float wear = texture(matLib, vec3(uv, sl)).r - 0.5;
     \\            float section = terrainEven.w > 0.5 ? frontierSection(worldPos.xz) : 0.0;
@@ -1364,7 +1373,7 @@ const lit_fs_deco =
     \\            vec3 before = base * max(mix(0.6, 0.4, roadOn), 1.0 + wear * mix(1.5, 0.72, section) + aggregate * mix(1.4, 2.3, section)) * mix(1.3, 1.16, section);
     \\            float roadEdge = smoothstep(0.79, 1.02, abs(uv.x * 2.0 - 1.0) + grain * 0.11);
     \\            vec3 chipseal = vec3(0.152, 0.157, 0.171) + procedure * vec3(0.029, 0.009, -0.019);
-    \\            vec3 asphalt = mix(chipseal, vec3(0.205, 0.194, 0.180), roadEdge);
+    \\            vec3 asphalt = mix(chipseal, vec3(0.288, 0.248, 0.215), roadEdge);
     \\            float repair = texture(matLib, vec3(uv, 38.0)).r - 0.5;
     \\            asphalt *= 1.0 + grain * 1.75 + mix(clamp(wear, -0.14, 0.14) * 0.14, repair * 0.82, procedure);
     \\            float paint = step(0.19, tint.r - tint.b);
@@ -1511,7 +1520,16 @@ const lit_fs_grounded =
     \\    }
     \\#ifndef TERRAIN_DRY
     \\#ifndef TERRAIN_BAKE
-    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) base = seaSurface(base, dist);
+    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
+    \\        vec3 lit = waterLight();
+    \\        base = seaSurface(base, dist, lit);
+    \\        // The harbour shelf and open disc meet at an existing terrain
+    \\        // edge. Resolve reflection and irradiance identically on both.
+    \\        if (sea.w < -0.5) {
+    \\            finalColor = vec4(airFog(base * lit, dist), 1.0);
+    \\            return;
+    \\        }
+    \\    }
     \\#endif
     \\#endif
     \\
@@ -1599,7 +1617,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float wallFms = wallFss * wallFavg / (1.0-(1.0-wallEss)*wallFavg);
     \\    vec3 wallDiffuse = amb * (wallFms * (1.0 - wallEss) + alb * (1.0 - wallFss)) + alb * min(sunL*key,vec3(8.0));
     \\    vec3 wallLinear = wallDiffuse + (sunL * (wallBrdf.x * vis) + irrN * wallFss * max(lightLook.z,0.0));
-    \\    vec3 wallColor = mapLook(toDisplay(toneLinear(wallLinear,3.0)));
+    \\    vec3 wallColor = mapLook(toDisplay(toneLinear(wallLinear,0.85)));
     \\    finalColor = vec4(airFog(wallColor,dist),1.0);
     \\    return;
     \\#endif
@@ -1643,7 +1661,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 reflected = sunSpec + envSpec;
     \\#endif
     \\    vec3 lin = diffuse + mix(reflected, min(reflected, diffuse * asphaltReflectionCap), matteAsphalt);
-    \\    float toeSat = 3.0;
+    \\    float toeSat = 0.85;
     \\    if (sway > 0.0) {
     \\        toeSat = 0.0;
     \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
@@ -1770,25 +1788,29 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    highp float dist = length(viewPos - worldPos);
     \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    highp vec2 buv = vec2(fuv.x, 1.0 - fuv.y);
-    \\    vec3 baked = texture(groundLit, buv, -0.75).rgb;
+    \\    vec3 baked = texture(groundLit, buv).rgb;
     \\    vec3 n = normalize(worldNormal);
     \\    vec3 an = abs(n);
     \\    float side = step(n.y, terrainScree.z + 0.04);
     \\    float sideX = step(an.z, an.x);
     \\    highp vec2 suv = vec2(-worldPos.y, mix(worldPos.x * sign(n.z), -worldPos.z * sign(n.x), sideX));
     \\    highp vec2 puv = mix(worldPos.xz, suv, side);
-    \\    float code = dot(texture(groundCode, buv, -0.75), codePick) * 255.0;
+    \\    // Filtering a packed layer ID with its neighbours selects unrelated materials.
+    \\    highp ivec2 size = textureSize(groundCode, 0);
+    \\    highp ivec2 cell = clamp(ivec2(buv * vec2(size)), ivec2(0), size - 1);
+    \\    float code = dot(texelFetch(groundCode, cell, 0), codePick) * 255.0;
     \\    float l = floor(code * 0.0625 + 0.02);
     \\    float w = clamp((code - l * 16.0) * (1.0 / 15.0), 0.0, 1.0);
     \\    highp vec2 tuv = puv * (l < 0.5 ? terrainLook.x : terrainLook.y);
     \\    vec3 col;
-    \\    if (l > 14.5) {
-    \\        float pd = dot(texture(groundDetail, worldPos.xz * 0.42) - 0.5, vec4(0.0, 0.32, 0.06, 0.44));
+    \\    if (l > 13.5) {
+    \\        vec4 surface = texture(groundDetail, worldPos.xz * 0.42) - 0.5;
+    \\        float pd = mix(dot(surface.ga, vec2(0.24, 0.65)), surface.b * 1.06, 15.0 - l);
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
     \\    } else {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
-    \\        vec3 mean = max(textureLod(terrainLib, vec3(tuv, l), 12.0).rgb, vec3(0.03));
+    \\        vec3 mean = max(terrainMean[int(l * 0.5)].rgb, vec3(0.03));
     \\        float rocky = step(l, 0.5);
     \\        float keep = 0.65 * smoothstep(30.0, 130.0, dist) * rocky;
     \\        vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rocky) * w;
@@ -1813,8 +1835,8 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    vec2 ab = splitSum(roughness, nv) - splitSum(roughness, max(n.y, 0.001));
     \\    float grazing = max((0.04 * ab.x + ab.y) * max(lightLook.z, 0.0), 0.0);
     \\    if (sea.x > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
-    \\        vec3 lit = pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
-    \\        col = seaSurface(col / lit, dist) * lit;
+    \\        vec3 lit = waterLight();
+    \\        col = seaSurface(col / lit, dist, lit) * lit;
     \\    } else {
     \\        col = toDisplay(toLinear(col) + (irrSH[0] + irrSH[2] * n.y) * grazing);
     \\    }
@@ -4394,7 +4416,9 @@ pub const Renderer = struct {
 
         rlgl.rlSetClipPlanes(near_plane, far_plane);
         rl.BeginMode3D(cam);
-        r.haze_color = hazeColor(r, cam);
+        // The clear basin uses the colour of the distant mesas below the
+        // panorama. Its fog and aerial terms remain zero.
+        r.haze_color = if (shared.terrain.current == .desert_race) .{ 0.46, 0.386, 0.37 } else hazeColor(r, cam);
 
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else r.env.id);
@@ -4694,7 +4718,9 @@ pub const Renderer = struct {
 
         const band = [9]f32{ 1, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25 };
         const norm = [9]f32{ 0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 1.092548, 0.315392, 0.546274 };
-        const mean = terrainlib.means[@min(@as(usize, @intFromFloat(terrainlib.pick[0] / 2)), terrainlib.means.len - 1)];
+        // Ground bounce follows the scene palette. Terrain slot zero is the grass
+        // class even when the visible ground is snow, paving or compacted soil.
+        const mean = r.ground_fill;
         var out: [9][3]f32 = undefined;
 
         for (0..9) |i| {

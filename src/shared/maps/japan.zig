@@ -75,7 +75,7 @@ pub const def: api.Def = .{
         .ao = 0.62,
         .sun_light = .{ 0.87, 0.78, 0.69 },
         .sky_fill = .{ 0.66, 0.70, 0.75 },
-        .ground_fill = .{ 0.62, 0.60, 0.55 },
+        .ground_fill = .{ 0.47, 0.47, 0.48 },
         .haze = 0.52,
         .fog_start = 33,
         .cloud_horizon = 0.21,
@@ -304,16 +304,23 @@ fn paver(along: f32, inward: f32, l: f32) api.Rgb {
 
 fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
     const n = t.fbm(along * 0.1 - 2, cross * 0.17 + 8);
-    const wheel = 1 - t.smooth(0.35, 1.2, @abs(@mod(cross, 3.2) - 1.62));
     const apron = 1 - t.smooth(0.2, 1.12, curb - cross);
     if (kind == .alley) {
         const base = mix(.{ 151, 142, 125 }, .{ 116, 116, 105 }, n);
         return api.shade(mix(base, .{ 97, 104, 101 }, apron * 0.55), l);
     }
 
-    const tar = mix(.{ 77, 82, 83 }, .{ 97, 97, 91 }, n);
-    const rolled = mix(tar, .{ 64, 70, 74 }, wheel * 0.72);
-    return api.shade(mix(rolled, .{ 106, 104, 92 }, apron * 0.78), l);
+    // Match the avenue's paired five-metre lanes and the single lanes
+    // on side streets. Keep the wheel paths distinct under the baked mips.
+    const lane_width = std.math.clamp(curb, 2.5, 5);
+    const lane = @mod(cross, lane_width);
+    const drift = (n - 0.5) * 0.52;
+    const track = @abs(@abs(lane - lane_width * 0.5 + drift) - 0.83);
+    const wheel = 1 - t.smooth(0.09, 0.64, track);
+    const joint = 1 - t.smooth(0.035, 0.18, @min(lane, lane_width - lane));
+    const tar = mix(.{ 69, 74, 80 }, .{ 105, 105, 100 }, n);
+    const rolled = mix(tar, .{ 53, 58, 65 }, wheel * (0.8 - 0.35 * n));
+    return api.shade(mix(rolled, .{ 110, 106, 94 }, apron * 0.89), l * (1 - joint * 0.25));
 }
 
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
@@ -1503,14 +1510,17 @@ fn lamps(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool) void {
 }
 
 fn footbridge(b: *Builder, x: f32) void {
+    // Dark zinc on the parapets separates their stepped profile from the
+    // concrete treads. Both steel tones use the same material slice.
+    const painted_steel: wd.Tone = .pole;
     const deck: f32 = 5.4;
     const hw: f32 = 1.5;
     const z0: f32 = -13;
     const z1: f32 = 13;
 
     b.mass(vec(x - hw, deck - 0.35, z0), vec(x + hw, deck, z1), .concrete);
-    b.deco(vec(x - hw, deck, z0), vec(x - hw + 0.12, deck + 1.1, z1), .f_metal);
-    b.deco(vec(x + hw - 0.12, deck, z0), vec(x + hw, deck + 1.1, z1), .f_metal);
+    b.deco(vec(x - hw, deck, z0), vec(x - hw + 0.12, deck + 1.1, z1), painted_steel);
+    b.deco(vec(x + hw - 0.12, deck, z0), vec(x + hw, deck + 1.1, z1), painted_steel);
     b.solid(.{ .box = .{ .min = vec(x - hw - 0.05, deck, z0), .max = vec(x - hw + 0.12, deck + 1.1, z1) } });
     b.solid(.{ .box = .{ .min = vec(x + hw - 0.12, deck, z0), .max = vec(x + hw + 0.05, deck + 1.1, z1) } });
 
@@ -1537,8 +1547,8 @@ fn footbridge(b: *Builder, x: f32) void {
             const foot = @max(y - 0.75, 0);
 
             b.deco(vec(sb, foot, za + 0.12), vec(sa, y, zb - 0.12), .concrete);
-            b.deco(vec(sb - 0.02, foot, za), vec(sa, y + 1.05, za + 0.12), .f_metal);
-            b.deco(vec(sb - 0.02, foot, zb - 0.12), vec(sa, y + 1.05, zb), .f_metal);
+            b.deco(vec(sb - 0.02, foot, za), vec(sa, y + 1.05, za + 0.12), painted_steel);
+            b.deco(vec(sb - 0.02, foot, zb - 0.12), vec(sa, y + 1.05, zb), painted_steel);
         }
 
         b.mass(vec(xb - 0.5, 0, za), vec(xb, 0.2, zb), .concrete);

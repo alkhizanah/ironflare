@@ -110,6 +110,10 @@ def float_chain(image, count):
 
 
 def mip_chain(image, count, mode):
+    if mode == "J":
+        from blender.suburb.ground import road_chain
+        return road_chain(image, count)
+
     if mode == "P":
         return float_chain(image, count)
 
@@ -141,10 +145,14 @@ def encode(entry, root):
         image = image.resize((w, h), FILTERS[entry["rf"]])
 
     chain = mip_chain(image, entry["n"], entry["mf"])
-    out = bytearray(b"DFE2") + struct.pack("<HHBB", w, h, len(chain), entry["flag"])
+    return encode_chain(chain, entry["rgba"], entry["flag"])
+
+
+def encode_chain(chain, rgba, flag):
+    out = bytearray(b"DFE2") + struct.pack("<HHBB", *chain[0].size, len(chain), flag)
 
     for level in chain:
-        if entry["rgba"]:
+        if rgba:
             data = etcpak.compress_etc2_rgba(level.tobytes(), *level.size)
         else:
             data = etcpak.compress_etc2_rgb(level.tobytes(), *level.size)

@@ -37,7 +37,7 @@ pub const def: api.Def = .{
         .ao = 0.85,
         .sun_light = .{ 0.90, 0.77, 0.64 },
         .sky_fill = .{ 0.62, 0.68, 0.75 },
-        .ground_fill = .{ 0.67, 0.61, 0.53 },
+        .ground_fill = .{ 0.51, 0.48, 0.44 },
         .haze = 0.49,
         .fog_start = 36,
         .cloud_horizon = 0.22,
@@ -408,7 +408,17 @@ fn ground(x: f32, z: f32) api.Rgb {
     if (h < -0.3) {
         c = excavation(x, z, h, fine, grit, slope);
 
-        if (h < pit_floor + 0.2 and inRect(x, z, pit_c[0] - 11, pit_c[1] - 10.5, pit_c[0] + 11, pit_c[1] + 10.5)) c = pad(x, z, fine);
+        // Fines wash down to the cut. Break up only its painted margin
+        // with the existing soil fields, keeping the working slab clear.
+        if (h < pit_floor + 0.2) {
+            const margin = @min(11 - @abs(x - pit_c[0]), 10.5 - @abs(z - pit_c[1]));
+            const toe = margin + (grit - 0.5) * 2.5 + (fine - 0.5) * 3.0;
+            if (toe > -1.65) {
+                const dust = mixc(.{ 95, 80, 64 }, .{ 167, 151, 127 }, grit);
+                c = mixc(c, dust, t.smooth(-1.65, -0.1, toe));
+                c = mixc(c, pad(x, z, fine), t.smooth(-0.32, 1.3, toe));
+            }
+        }
     }
 
     if (slope > 0.12 and h >= -0.3) c = mixc(c, .{ 122, 108, 92 }, t.smooth(0.12, 0.35, slope));

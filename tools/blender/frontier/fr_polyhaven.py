@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+import fr_strata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "meshlod"))
 import meshlod as mesh
@@ -156,9 +157,22 @@ def mesa_form(pos, normal, color, broad):
     return positions, normals, rgba, triangles.ravel()
 
 
-def write_rock(path, positions, normals, colors, indices, uv_scale):
-    # Split UV seams once offline. All rock modules share the same repeating
-    # photo material at runtime and retain their baked scan colors.
+def cliff_finish(pos, colors, name):
+    x, y, z = pos.T
+
+    # The scan gives fine relief. Tint the softer beds and leave a lighter
+    # resistant cap, with the same local heights across projection seams.
+    bed = y + fr_strata.dip(x, z)
+    ledge = np.sin(bed * 0.83) + 0.48 * np.sin(bed * 1.91 + 0.6)
+    height = np.clip(y / (22 if name == "mesa" else 13.5), 0, 1)
+    gain = 0.91 + height * 0.14 + ledge * 0.085
+    colors[:, :3] *= gain[:, None]
+    return colors
+
+
+def write_rock(path, positions, normals, colors, indices, name):
+    # Split UV seams once offline. Rock modules share the same sandstone
+    # material at runtime and retain their baked scan colors.
     tri = indices.reshape(-1, 3)
     p = positions[tri]
     n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
@@ -169,8 +183,12 @@ def write_rock(path, positions, normals, colors, indices, uv_scale):
     p = positions[source]
     u = np.where(axis == 0, p[:, 2], p[:, 0])
     v = np.where(axis == 1, p[:, 2], -p[:, 1])
-    uv = np.column_stack((u, v)) * uv_scale
-    primitive = dict(pos=p, nrm=normals[source], col=colors[source], uv=uv, idx=mapped.reshape(-1, 3), material=0)
+    projection = np.column_stack((u, v))
+    uv = fr_strata.race_uv(name, p, projection) if name in fr_strata.ROCK_TILES else projection * 0.40
+    rgba = colors[source]
+    if name in ("mesa", "escarpment"):
+        rgba = cliff_finish(p, rgba, name)
+    primitive = dict(pos=p, nrm=normals[source], col=rgba, uv=uv, idx=mapped.reshape(-1, 3), material=0)
     write_textured_glb(path, [primitive], [MATERIAL], [])
 
 
@@ -206,9 +224,7 @@ def cook(name, slug, stretch, budgets, sources, output):
         if name in PLANTS:
             mesh.write_glb(path, *rendered, MATERIAL)
         else:
-            # Give the modules placed at larger world scales a denser atlas repeat.
-            uv_scale = {"mesa": 0.76, "escarpment": 0.65, "broken_cliff": 0.57, "shelf": 0.54}.get(name, 0.40)
-            write_rock(path, *rendered, uv_scale)
+            write_rock(path, *rendered, name)
         levels.append(len(triangles) // 3)
         mins.append(rendered[0].min(0))
         maxes.append(rendered[0].max(0))

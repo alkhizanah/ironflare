@@ -13,8 +13,8 @@ const hp = api.half_pi;
 
 const water: f32 = -0.9;
 
-pub const meadow_shade = [3]f32{ 63, 89, 61 };
-pub const meadow_light = [3]f32{ 111, 125, 78 };
+pub const meadow_shade = [3]f32{ 51, 79, 55 };
+pub const meadow_light = [3]f32{ 121, 143, 75 };
 
 pub const race_palette: api.Palette = .{
     .sun_dir = .{ 0.31, 0.53, 0.79 },
@@ -67,7 +67,7 @@ pub const def: api.Def = .{
         .ao = 0.75,
         .sun_light = .{ 0.85, 0.71, 0.55 },
         .sky_fill = .{ 0.62, 0.69, 0.74 },
-        .ground_fill = .{ 0.58, 0.58, 0.46 },
+        .ground_fill = .{ 0.40, 0.44, 0.35 },
         .haze = 0.59,
         .sun_disk = 0.24,
         .fog_start = 28,
@@ -325,13 +325,13 @@ fn ground(x: f32, z: f32) api.Rgb {
     const vary = 0.94 + t.fbm(x * 0.11, z * 0.11) * 0.12;
     const p1 = t.fbm(x * 0.03 + 11, z * 0.03 - 4);
     const p2 = t.fbm(x * 0.09 - 3, z * 0.09 + 8);
-    var c = mix3(meadow_shade, meadow_light, t.smooth(0.3, 0.6, p1));
+    var c = mix3(meadow_shade, meadow_light, t.smooth(0.32, 0.62, p1 + (p2 - 0.48) * 0.45));
     const sward = t.fbm(x * 0.012 - 31, z * 0.012 + 22);
 
-    c = mix3(c, .{ 132, 128, 80 }, t.smooth(0.52, 0.7, sward) * 0.55);
+    c = mix3(c, .{ 150, 143, 83 }, t.smooth(0.52, 0.7, sward) * 0.55);
     c = mix3(c, .{ 56, 80, 54 }, t.smooth(0.42, 0.25, sward) * 0.45);
 
-    c = mix3(c, .{ 137, 141, 99 }, t.smooth(0.6, 0.78, p2) * 0.7);
+    c = mix3(c, .{ 145, 155, 90 }, t.smooth(0.6, 0.78, p2) * 0.7);
     c = mix3(c, .{ 67, 94, 76 }, t.smooth(0.55, 0.7, t.fbm(x * 0.2, z * 0.2)) * 0.4);
 
     const under = shadeAt(x, z);
@@ -379,12 +379,14 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     c = mix3(c, mix3(.{ 168, 152, 112 }, .{ 150, 136, 100 }, t.fbm(x * 0.5, z * 0.5)), beach * 0.85);
 
-    const wet = @min(lakeDist(x, z), riverDist(x, z) - riverHalf(x, z));
+    // The waterline follows the shaped height field. The centreline
+    // distance alone leaves a grass strip across much of the actual bank.
+    const wet = (h - water) * 3.6 + (fray - 0.48) * 1.85 + (grit - 0.46) * 0.88;
 
-    c = mix3(c, .{ 70, 96, 64 }, 1 - t.smooth(2, 7, wet));
-    c = mix3(c, mix3(.{ 150, 138, 106 }, .{ 112, 108, 84 }, t.smooth(0.4, 0.62, fray)), 1 - t.smooth(-1.5, 2.5 + (fray - 0.47) * 2, wet));
+    c = mix3(c, .{ 70, 96, 64 }, 1 - t.smooth(1.5, 4.6, wet));
+    c = mix3(c, mix3(.{ 150, 138, 106 }, .{ 112, 108, 84 }, t.smooth(0.4, 0.62, fray)), 1 - t.smooth(0.35, 2.45 + (fray - 0.47) * 2, wet));
     const silt = (1 - t.smooth(0.1, 1.9, @abs(wet + (grit - 0.5) * 1.3))) * t.smooth(0.27, 0.65, p2);
-    c = mix3(c, .{ 107, 107, 79 }, silt * 0.54);
+    c = mix3(c, .{ 82, 78, 65 }, silt * 0.80);
 
     if (h < water + 0.05) c = .{ 82, 86, 66 };
 

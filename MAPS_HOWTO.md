@@ -1,5 +1,7 @@
 # Building a map
 
+For a new combat map, start with [Mapforge](.agents/skills/ironflare-mapforge/SKILL.md). It stages an editable layout, a Zig definition and a budget report using the existing kits. The older kit export instructions below describe the original maps. Follow the current repository build, asset and screenshot rules.
+
 Every map owns its own files. A builder edits only the files listed for its map and never touches another map's files or the shared engine files.
 
 ## Files a map owns

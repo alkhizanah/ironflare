@@ -42,7 +42,7 @@ pub const def: api.Def = .{
         .ao = 0.75,
         .sun_light = .{ 0.88, 0.81, 0.73 },
         .sky_fill = .{ 0.69, 0.75, 0.83 },
-        .ground_fill = .{ 0.68, 0.71, 0.76 },
+        .ground_fill = .{ 0.75, 0.79, 0.84 },
         .haze = 0.68,
         .fog_start = 26,
         .cloud_horizon = 0.215,
@@ -416,8 +416,8 @@ fn ground(x: f32, z: f32) api.Rgb {
     const edge = lat + (drift - 0.5) * 2.0 + (streak - 0.5) * 0.9;
     const carriageway = 1 - t.smooth(road_half - 0.5, road_half + 0.9, edge);
     const track = @max(1 - t.smooth(0.25, 0.85, @abs(lat - 1.25 + (streak - 0.5) * 0.3)), (1 - t.smooth(0.25, 0.8, @abs(lat - 3.0 + (streak - 0.5) * 0.4))) * 0.7);
-    const mud = mix3(.{ 132, 112, 88 }, .{ 172, 152, 124 }, t.smooth(0.3, 0.72, streak));
-    const crust = t.smooth(0.12, 0.45, wind * 0.6 + streak * 0.55 - track * 0.7 + (1 - t.smooth(0.0, 0.85, lat)) * 0.15);
+    const mud = mix3(.{ 136, 124, 107 }, .{ 173, 159, 138 }, t.smooth(0.3, 0.72, streak));
+    const crust = t.smooth(0.12, 0.48, wind * 0.65 + streak * 0.66 - track * 0.67 + (1 - t.smooth(0.0, 0.85, lat)) * 0.15);
     const slush = mix3(mud, mix3(.{ 192, 196, 197 }, .{ 214, 219, 221 }, wind), crust * 0.9);
 
     c = mix3(c, slush, carriageway);
@@ -607,7 +607,7 @@ fn group(b: *Builder, x: f32, z: f32, yaw: f32, items: []const [5]f32) void {
     const s = @sin(yaw);
 
     for (items) |q| {
-        const e: K = @enumFromInt(@as(u8, @intFromFloat(q[0])));
+        const e: K = @fromBackingInt(@intCast(@as(u8, @intFromFloat(q[0]))));
         const wx = x + q[1] * c + q[2] * s;
         const wz = z - q[1] * s + q[2] * c;
 
@@ -616,7 +616,7 @@ fn group(b: *Builder, x: f32, z: f32, yaw: f32, items: []const [5]f32) void {
 }
 
 fn ki(e: K) f32 {
-    return @floatFromInt(@intFromEnum(e));
+    return @floatFromInt(@backingInt(e));
 }
 
 fn woodpile(b: *Builder, x: f32, z: f32, yaw: f32) void {

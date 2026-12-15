@@ -32,7 +32,8 @@ const Material = enum {
 
     fn contrast(m: Material) f32 {
         return switch (m) {
-            .snow => 0.55,
+            .grass => 0.76,
+            .snow => 0.64,
             .sand, .frontier_sand => 0.8,
             .gravel, .dirt, .dry_ground => 0.9,
             else => 1,
@@ -46,7 +47,7 @@ const Material = enum {
             .rock_basalt => .{ 0.1786, 0.1809, 0.1692 },
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
-            .rock_cliff => .{ 0.297, 0.2995, 0.2958 },
+            .rock_cliff => .{ 0.3278, 0.3349, 0.318 },
             .grass => .{ 0.3775, 0.4282, 0.1893 },
             .snow => .{ 0.7806, 0.7865, 0.79 },
             .gravel => .{ 0.5727, 0.5125, 0.408 },
@@ -83,11 +84,14 @@ const Set = struct {
 
 fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
-        .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 12, .rock_normal = 0.7, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 } },
-        .desert => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 8, .rock_normal = 0.75, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
+        .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 10, .rock_normal = 0.80, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 } },
+        .desert => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 9, .rock_normal = 0.83, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
         .desert_race => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .gravel, .sand = .frontier_sand, .snow = .dirt, .rock_tile = 6.5, .ground_tile = 2.8, .even = .{ 0, 0, 0, 1 } },
         .islands => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .sand },
-        .forest, .forest_race => .{ .rock = .rock_basalt, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .grey_rock = 1, .ground_normal = 0.4, .macro_mix = 0.2, .scree = 2 },
+        // A racing cut exposes the same fractured stone through the scree.
+        // Reuse layer zero on the aprons instead of the smooth dirt tile.
+        .forest_race => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 8.5, .ground_tile = 3.6, .rock_normal = 0.91, .grey_rock = 1, .ground_normal = 0.65, .macro_mix = 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },
+        .forest => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 11, .rock_normal = 0.83, .grey_rock = 1, .ground_normal = 0.50, .macro_mix = 0.34, .scree = 2 },
         .construction => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .dry_ground, .sand = .sand, .snow = .gravel },
         .japan => .{ .rock = .rock_mossy, .grass = .grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 } },
         else => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .snow },

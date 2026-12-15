@@ -353,7 +353,10 @@ fn openSea(x: f32, z: f32, cell: f32) bool {
 fn shoreByte(x: f32, z: f32) u8 {
     const t = shared.terrain;
     const s = t.sea() orelse return 255;
-    const off = s.offshore(x, z);
+    // The harbour's shallow shelf ends at the existing open-sea cut.
+    // Reach deep water there without changing the cut or its triangles.
+    const distance = s.offshore(x, z);
+    const off = if (s.harbour) distance + 6.4 * @max(distance - 0.55, 0) else distance;
     const code = if (off < 6) (off + 4) * 0.08 else 0.8 + (off - 6) / 110;
 
     return @intFromFloat(std.math.clamp(code, 0, 1) * 255 + 0.5);
@@ -671,8 +674,8 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
     const wear = t.fbm(p.x * 0.055, p.z * 0.055);
     const patch = t.fbm(p.x * 0.021 + 11, p.z * 0.026 - 9);
     const tone: [3]f32 = switch (t.current) {
-        .desert_race => .{ 58, 56, 54 },
-        .forest_race => .{ 64, 64, 69 },
+        .desert_race => .{ 63, 60, 56 },
+        .forest_race => .{ 65, 68, 77 },
         else => .{ 84, 82, 84 },
     };
 
@@ -680,7 +683,7 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
     const relaid = t.smooth(0.56, 0.6, along) * (1 - t.smooth(0.74, 0.78, along));
     const bleached = t.smooth(0.3, 0.46, 1 - along);
 
-    const resurfacing: f32 = if (t.current == .desert_race) 0.08 else 0.2;
+    const resurfacing: f32 = if (t.current == .desert_race) 0.12 else 0.155;
     return shade(tone, 0.8 + wear * 0.2 + patch * 0.2 + bleached * 0.02 - relaid * resurfacing);
 }
 
@@ -911,9 +914,10 @@ fn raceVerge(b: *Builder, a: RaceRoadFrame, shoulder: f32, i: usize) void {
         const direction = a.right.scale(side).add(forward.scale(spread + (variation - 0.5) * 0.9)).normalize();
         const start = at.add(forward.scale(spread * (0.48 + cover * 0.45))).add(a.right.scale(side * @abs(spread) * 0.32));
         const base = vec(start.x, t.height(start.x, start.z) - 0.035, start.z);
-        const width = vec(-direction.z, 0, direction.x).scale(0.025 + cover * 0.027);
-        const height = (0.23 + cover * 0.24) * (0.64 + @as(f32, @floatFromInt(blade % 3)) * 0.17);
-        const peak = base.add(direction.scale(height * (0.22 + variation * 0.48))).add(.{ .y = height });
+        const width = vec(-direction.z, 0, direction.x).scale(0.039 + cover * 0.043);
+        const reach = [_]f32{ 0.48, 0.93, 0.73, 1.0, 0.56, 0.81 };
+        const height = (0.29 + cover * 0.34) * reach[blade];
+        const peak = base.add(direction.scale(height * (0.15 + variation * 0.41 + @abs(spread) * 0.63))).add(.{ .y = height });
         const normal = t.normal(base.x, base.z);
         b.smoothTri(.{ base.sub(width), base.add(width), peak }, .{ normal, normal, normal }, .{ root, root, tip });
     }
@@ -927,11 +931,14 @@ fn raceRockCut(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32
     const ph = std.math.clamp((a.point(depth + side * 3, 0).y - p.y) * 0.72, 0.09, 1.38);
     const qh = std.math.clamp((next.point(depth + side * 3, 0).y - q.y) * 0.72, 0.09, 1.38);
     const taper = @as(f32, @floatFromInt(end)) / 6;
-    const up = p.add(.{ .y = ph * taper });
-    const uq = q.add(.{ .y = qh * taper });
     const t = shared.terrain;
+    // Give both ends a shared fracture profile so neighbouring strips meet.
+    const pf = t.fbm(p.x * 0.14, p.z * 0.16);
+    const qf = t.fbm(q.x * 0.14, q.z * 0.16);
+    const up = p.add(.{ .y = ph * taper * (0.74 + pf * 0.81) }).add(a.right.scale(side * pf * 0.64));
+    const uq = q.add(.{ .y = qh * taper * (0.74 + qf * 0.81) }).add(next.right.scale(side * qf * 0.64));
     const retreat = a.right.scale(side * 0.52);
-    const low = shade(mix3(.{ 67, 78, 75 }, .{ 104, 112, 105 }, t.fbm(p.x * 0.14, p.z * 0.16)), 1);
+    const low = shade(mix3(.{ 49, 54, 52 }, .{ 80, 85, 74 }, pf), 1);
     const high = shade(mix3(.{ 127, 135, 125 }, .{ 161, 152, 124 }, t.fbm(q.x * 0.22, q.z * 0.19)), 1);
     const normal = a.right.scale(-side);
     b.style = .{ .layer = 20 };
@@ -1312,7 +1319,7 @@ fn raceCentreLine(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, i: usize, 
     const forest = shared.terrain.current == .forest_race;
     const bend = next.right.dot(a.right) < 0.99995;
     b.style = .{
-        .color = if (forest) .{ 186 - variation, 145 - variation, 54 } else .{ 160 - variation, 118 - variation, 39 },
+        .color = if (forest) .{ 196 - variation, 149 - variation, 45 } else .{ 176 - variation, 126 - variation, 34 },
         .layer = matlib.highway_paint_layer,
     };
     raceStripUv(b, a, next, -0.17, -0.065, width, along, 0.086);
@@ -1354,16 +1361,23 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
             const race_curb = forest and (i < 31 or i >= route.samples.len - 26);
             if (frontier and road_part != .surface) {
                 const seal = edge + side * 0.48;
-                b.style = .{ .color = .{ 63, 59, 54 }, .layer = matlib.asphalt_layer };
+                const gravel: [3]f32 = if (sample.zone == .cut) .{ 132, 82, 55 } else .{ 148, 102, 70 };
+                const color = shade(gravel, 0.89 + @as(f32, @floatFromInt(variation)) * 0.022);
+                // The opening has its own bank shader. Elsewhere both strips
+                // share the same gravel ramp from the white line to the soil.
+                const opening = sample.x >= 15 and sample.x <= 96 and @abs(sample.z + 120) < 20;
+                b.style = .{
+                    .color = if (opening) .{ 63, 59, 54 } else color,
+                    .layer = if (opening) matlib.asphalt_layer else matlib.forest_shoulder_layer,
+                };
                 raceStripUv(b, a, next, @min(edge, seal), @max(edge, seal), width, along, 0.051);
-                const gravel: [3]f32 = if (sample.zone == .cut) .{ 135, 124, 103 } else .{ 150, 138, 114 };
-                b.style = .{ .color = shade(gravel, 0.89 + @as(f32, @floatFromInt(variation)) * 0.022), .layer = matlib.asphalt_layer };
+                b.style.color = color;
                 raceStripUv(b, a, next, @min(seal, shoulder), @max(seal, shoulder), width, along, 0.051);
             } else if (!frontier and road_part != .surface and forest and !race_curb) {
                 b.style = .{ .color = shade(.{ 125, 118, 103 }, 0.93 + @as(f32, @floatFromInt(variation)) * 0.015), .layer = matlib.forest_shoulder_layer };
                 raceStripUv(b, a, next, @min(edge, shoulder), @max(edge, shoulder), width, along, 0.051);
             } else if (!frontier and road_part != .surface) {
-                b.style = .{ .color = if (i % 2 == 0) .{ 177, 167, 144 } else .{ 108, 106, 96 }, .layer = 5 };
+                b.style = .{ .color = if (i % 2 == 0) .{ 125, 120, 110 } else .{ 106, 104, 98 }, .layer = 5 };
                 raceStrip(b, a, next, @min(edge, shoulder), @max(edge, shoulder), 0.051);
             }
 

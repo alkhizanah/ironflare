@@ -75,7 +75,7 @@ def dimensions(data, name):
         if axes:
             size = {axes[1]: int(axes[2]), axes[3]: int(axes[4])}
             return 'Radiance RGBE', size[b'X'], size[b'Y'], 1
-    if name.endswith('/forest_floor.r8') and len(data) == 256 * 256:
+    if name.endswith('.r8') and len(data) == 256 * 256:
         return 'Raw R8', 256, 256, 1
     raise ValueError(f'unsupported texture format for {name}')
 

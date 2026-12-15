@@ -158,18 +158,13 @@ fn fallen(u: f32, v: f32, ix: usize, iy: usize, seed: u32) f32 {
 }
 
 fn plaster(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 21) - 0.5) * 0.16;
-
-    g += (noise2(u + noise(u, v, 3, 22) * 0.25, v, 6, 3, 23) - 0.5) * 0.08;
-    g += grain(ix, iy, 24) * 0.06 + (noise(u, v, 48, 25) - 0.5) * 0.05;
-    g -= streaks(u, v, 26) * 0.12;
-    g -= crackLine(u, v, 4, 28, 0.015) * soft(0.55, 0.65, fbm(u, v, 3, 2, 29)) * 0.1;
-
-    const patch = cellular(u, v, 3, 30);
-
-    if (patch.id > 0.8) g += soft(0.42, 0.3, patch.d1) * 0.03;
-
-    return g;
+    // Two metres per repeat on the shop walls. Keep the field matte, with
+    // trowel sweeps and small inclusions instead of high-contrast dirt clouds.
+    const sweep = noise2(u + noise(u, v, 4, 22) * 0.13, v, 5, 12, 23) - 0.5;
+    const lime = fbm(u, v, 6, 3, 21) - 0.5;
+    const grit = grain(ix, iy, 24);
+    const pores = soft(0.41, 0.5, grit) * soft(0.4, 0.8, noise(u, v, 55, 25));
+    return 0.489 + sweep * 0.043 + lime * 0.099 + grit * 0.055 - pores * 0.068;
 }
 
 fn tile(u: f32, v: f32, ix: usize, iy: usize) f32 {
@@ -268,51 +263,133 @@ fn fabric(u: f32, v: f32, ix: usize, iy: usize) f32 {
     return g;
 }
 
-fn pane(u: f32, v: f32) f32 {
-    var g: f32 = 0.46 + (fbm(u, v, 2, 2, 97) - 0.5) * 0.06;
-    const dx = (u - 0.16) / 0.14;
-    const dy = (v - 0.12) / 0.1;
-    const spot = 1 - std.math.clamp(dx * dx + dy * dy, 0, 1);
-
-    g += spot * spot * 0.1;
-
-    return g;
-}
-
+// Packed by tools/blender/suburb/shop_detail.py. All four materials sample
+// the existing opaque shop slice, including on devices using the R8 cache.
 fn shopglass(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    _ = ix;
-    _ = iy;
-
-    const row = @floor(v * 4);
-    const fy = v * 4 - row;
-    const col = @floor(u * 5);
-    const fx = u * 5 - col;
-    const id = hash(@intFromFloat(col), @intFromFloat(row), 101);
-
-    if (fy > 0.84) return 0.3;
-
-    if (fx > 0.1 and fx < 0.9 and fy > 0.3 and id > 0.3) return 0.5 + (id - 0.3) * 0.14;
-
-    return pane(u, v) - 0.06;
+    const x = u * 256;
+    const y = v * 256;
+    const grit = grain(ix, iy, 91);
+    if (iy < 104) {
+        // One continuous, subdued reflection across the mullions. The utility
+        // lines and eaves sit at different heights to the interior transom.
+        const t = std.math.clamp((y - 5) / 94, 0, 1);
+        const haze = noise2(u, t, 6, 3, 85);
+        const trees = fbm(u, t, 17, 3, 100);
+        const eaves = 0.31 + 0.18 * haze + 0.46 * (trees - 0.5);
+        const sky = 1 - soft(eaves - 0.016, eaves + 0.029, t);
+        const wire = @abs(t - 0.15 - 0.062 * u - 0.045 * @sin(9 * u));
+        const pole = @min(@abs(u + t * 0.014 - 0.311), @abs(u - 0.745));
+        const sill = @abs(t - 0.602 - 0.088 * u);
+        const street = noise2(u, t, 28, 4, 97) - 0.5;
+        const leaves = soft(0.45, 0.67, trees) * (0.5 - @abs(t - 0.5));
+        const pane = 0.39 + 0.107 * sky + 0.115 * (haze - 0.38) + 0.13 * street - 0.16 * leaves -
+            0.096 * (1 - soft(0.002, 0.014, @min(wire, pole * 2))) + 0.049 * (1 - soft(0.008, 0.037, sill)) + grit * 0.017;
+        return std.math.lerp(@as(f32, 0.24), pane, soft(0.018, 0.08, @min(t, 1 - t)));
+    }
+    if (ix < 128) {
+        // Rolled metal outer flange, inset gasket, narrow return and fixings.
+        const s = 58 - @abs(x - 64);
+        const t = 70 - @abs(y - 180);
+        const d = @min(s, t);
+        const side: f32 = if (if (s < t) x < 64 else y < 180) 1 else -1;
+        if (d < 1) return 0.19;
+        if (d < 3) return 0.39 + 0.12 * side;
+        if (d < 7) return 0.24 + d * 0.009;
+        if (d < 8) return 0.14;
+        if (d < 10) return 0.48 - 0.155 * side;
+        const bolt = (s - 14) * (s - 14) + (t - 14) * (t - 14);
+        if (bolt < 4.2) return if (bolt < 1.8) 0.60 + (t - 14) * 0.16 else 0.19;
+        const scuff = (noise2(u, v, 24, 11, 102) - 0.5) * 0.06;
+        return 0.39 + soft(10, 24, d) * 0.115 + grit * 0.058 + scuff + 0.074 * (noise(u, v, 6, 103) - 0.5);
+    }
+    if (iy < 194) {
+        const s = std.math.clamp((x - 134) / 116, 0, 1);
+        const t = std.math.clamp((y - 110) / 78, 0, 1);
+        const edge = @min(116 * @min(s, 1 - s), 78 * @min(t, 1 - t));
+        const pull = @sin(s * 18 - t * 3 + @sin(t * 5 + s * 12));
+        const roll = @sin(t * 28 + pull * 2 - s * 4);
+        const stitch: f32 = if (edge < 1.2) -0.14 else if (edge < 2.6) 0.088 else if (edge < 4.2) -0.11 else if (edge < 5.3 and (ix + iy) % 4 < 2) 0.15 else 0;
+        return 0.484 + 0.053 * pull + 0.023 * roll + grit * 0.041 + stitch;
+    }
+    if (ix < 192) {
+        const dx = x - 160;
+        const dy = y - 225;
+        const r = @sqrt(dx * dx + dy * dy);
+        if (r > 23) return 0.65;
+        if (r > 21) return 0.28;
+        if (r < 4) return 0.43;
+        const cage = @min(@abs(@mod(dx, 6) - 3), @abs(@mod(dy, 6) - 3));
+        return if (cage < 1) 0.56 else 0.19 + 0.09 * @sin(5 * std.math.atan2(dy, dx) + r * 0.13);
+    }
+    // A pair of timber drawer fronts below the counter.
+    const gap = @min(26 - @abs(x - 224), 12 - @abs(@mod(y - 201, 24) - 12));
+    if (gap < 1.3) return 0.19;
+    if (gap < 2.5) return 0.63;
+    if (@abs(x - 224) < 4 and @abs(@mod(y - 201, 24) - 10) < 1.5) return 0.21;
+    return 0.49 + (noise2(u, v, 8, 107, 139) - 0.5) * 0.20 + grit * 0.035;
 }
 
-fn winglass(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    _ = u;
-    _ = ix;
-    _ = iy;
+// Upper and lower charts each span [0,1] across one opening. Continue the
+// jambs across their shared edge. Keep the metal lip inside the dark seal
+// so that the silhouette holds as the mip chain averages the narrow bevel.
+fn sash(u: f32, end: f32, field: f32) f32 {
+    const jamb = @min(u, 1 - u);
+    const edge = @min(jamb, end * 0.45);
+    const rail = @min(edge, @abs(u - 0.5) * 2.85);
+    const seal = soft(0.033, 0.049, rail);
+    const lip = soft(0.009, 0.016, rail) * (1 - soft(0.019, 0.026, rail));
+    const rebate = 0.73 + 0.27 * soft(0.04, 0.115, edge);
+    return std.math.lerp(0.143 + 0.29 * lip, field * rebate, seal);
+}
 
-    const slat = v * 9 - @floor(v * 9);
+// The corner shop has only seven vertices across its upper facade. The
+// lower 168 rows of the blind chart hold its plaster and local contact bake.
+// Coordinates below are in the shop's metres, independent of sun direction.
+fn windowContact(x: f32, y: f32, cx: f32, half: f32, sill: f32, head: f32) f32 {
+    const side = @abs(x - cx) - half;
+    const outside = @max(side, y - head, sill - y);
+    const recess = 1 - soft(0.0, 0.076, outside);
+    const apron = (1 - soft(0.025, 0.116, side)) * (1 - soft(0.036, 0.175, sill - y)) * soft(-0.01, 0.025, sill - y);
+    return 0.085 * recess + 0.185 * apron;
+}
 
-    return if (slat > 0.78) 0.48 else 0.6;
+fn cornerPanel(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const x = (u * 256 - 8) * (4.01 / 240.0) - 2.03;
+    const y = 9.42 - (v * 256 - 80) * (3.32 / 168.0);
+    const cap = 1 - soft(0.04, 0.36, 9.42 - y);
+    const post = 1 - soft(1.86, 1.97, @abs(x + 0.02));
+    const rim = windowContact(x, y, -0.62, 0.80, 7, 8.20) + windowContact(x, y, 1.18, 0.35, 7.2, 8.10);
+    const joint = y - 8.72;
+    const seam = 0.095 * (1 - soft(0, 0.029, @abs(joint))) - 0.022 * (1 - soft(0, 0.027, @abs(joint - 0.034)));
+    // The old joint under the parapet sets the course height. At the
+    // native chart scale, a joint and its worn lip are about one texel each.
+    const bay = (x + 2.03) * (9.0 / 4.01);
+    const course = (9.42 - y) / 0.35;
+    const bed = @max(band(@mod(bay, 1), 0.048), band(@mod(course, 1), 0.069));
+    const lip = band(@mod(course - 0.065, 1), 0.053);
+    const tile_tint = hash(@intFromFloat(@max(0, bay)), @intFromFloat(@max(0, course)), 139) - 0.5;
+    const mineral = (noise2(u, v, 9, 14, 112) - 0.5) * 0.075 + grain(ix, iy, 116) * 0.055;
+    const panel_finish = 0.473 + mineral + tile_tint * 0.039 - bed * 0.086 + lip * 0.025;
+    return panel_finish - cap * 0.205 - (1 - post) * 0.10 - rim - seam;
+}
+
+fn winglass(u: f32, atlas_v: f32, ix: usize, iy: usize) f32 {
+    if (iy >= 74) return cornerPanel(u, atlas_v, ix, iy);
+    const v = std.math.clamp((atlas_v * 256 - 4) / 64, 0, 1);
+    const slat = @mod(v * 7, 1);
+    const blind = 0.49 + slat * 0.067 - band(slat, 0.19) * 0.088;
+    const head = 0.64 + 0.36 * soft(0.08, 0.41, v);
+    return sash(u, v, blind * head);
 }
 
 fn plainglass(u: f32, v: f32, ix: usize, iy: usize) f32 {
     _ = ix;
     _ = iy;
-
-    if (u < 0.12 or u > 0.88) return 0.58 + (noise2(u, v, 9, 1, 111) - 0.5) * 0.06;
-
-    return pane(u, v);
+    const curtain = soft(0.31, 0.43, @abs(u - 0.5));
+    const fold = noise2(u, v, 29, 2, 111);
+    const reflection = noise2(u, v, 4, 2, 113) - 0.5;
+    const pane = 0.43 + 0.051 * reflection + curtain * (0.041 + 0.085 * fold);
+    return sash(u, 1 - v, pane * (0.79 + 0.21 * soft(0.0, 0.19, v)));
 }
 
 fn stone(u: f32, v: f32, ix: usize, iy: usize) f32 {
@@ -953,12 +1030,15 @@ fn roadWear(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn highwayWear(u: f32, v: f32, frontier: bool) f32 {
-    const broad = noise2(u, v, 7, 5, 1851) - 0.5;
-    const wheels = noise2(u, v, 21, 4, 1852) - 0.5;
-    const patch = noise2(u, v, 6, 9, 1853) * 0.77 + noise2(u, v, 31, 54, 1854) * 0.23;
-    const repair = soft(0.66, 0.71, patch) * (0.72 + 0.28 * noise2(u, v, 17, 20, 1855));
-
-    const shoulder = (1 - soft(0.007, 0.10, @min(u, 1 - u))) * noise2(u, v, 18, 25, 1861);
+    // Coarse differences between asphalt lifts, then finer striation left by
+    // the roller. Both run along the road, including through the UV lap seam.
+    const broad = noise2(u, v, 8, 5, 1851) - 0.5;
+    const wheels = noise2(u + broad * 0.014, v, 32, 5, 1852) - 0.5;
+    const streak = noise2(u + broad * 0.009, v, 127, 12, 1855) - 0.5;
+    const patch = noise2(u, v, 8, 10, 1853) * 0.76 + noise2(u, v, 46, 82, 1854) * 0.24;
+    const repair = soft(0.68, 0.73, patch);
+    const edge = @min(u, 1 - u);
+    const shoulder = (1 - soft(0.016, 0.107, edge)) * noise2(u, v, 23, 38, 1861);
     var fracture: f32 = 0;
     var rim: f32 = 0;
     const traces = [_][4]f32{
@@ -984,7 +1064,7 @@ fn highwayWear(u: f32, v: f32, frontier: bool) f32 {
         const drift = (noise2(0.5, v, 2, 17, seed) - 0.5) * 0.054;
         const jagged = (noise2(0.5, v, 2, 92, seed + 1) - 0.5) * 0.016;
         const spine = trace[0] + (age - 0.5) * trace[3] + drift + jagged;
-        const width = (0.0027 + noise2(0.5, v, 2, 61, seed + 2) * 0.0033) * (0.52 + taper * 0.48) * (if (frontier) @as(f32, 0.72) else 1);
+        const width = (0.0020 + noise2(0.5, v, 2, 61, seed + 2) * 0.0024) * (0.52 + taper * 0.48) * (if (frontier) @as(f32, 0.72) else 1);
         const branch = spine + (age - 0.31) * trace[3] * -1.85 + jagged * 0.62;
         const branch_weight = soft(0.30, 0.38, age) * (1 - soft(0.59, 0.68, age));
         const gap = @abs(u - spine);
@@ -993,9 +1073,17 @@ fn highwayWear(u: f32, v: f32, frontier: bool) f32 {
         fracture = @max(fracture, @max(cut, split));
         rim = @max(rim, (1 - soft(width, width * 2.35, gap)) * taper);
     }
-    const worn = 0.58 + broad * 0.38 + wheels * 0.24 - repair * 0.14 + shoulder * 0.17;
+    // The two wheel paths wander together. Their darker centres break up
+    // where the surface was patched. A narrow cold joint separates the lifts.
+    const centre = @abs(u - 0.5);
+    const track = @abs(@abs(centre - 0.25 + broad * 0.038 + wheels * 0.009) - 0.056);
+    const polish = 1 - soft(0.009, 0.079, track);
+    const tyre = (1 - soft(0.006, 0.021, track)) * soft(0.25, 0.68, patch);
+    const joint = 1 - soft(0.0014, 0.005, @abs(u - 0.5 + (patch - 0.5) * 0.011));
+    const worn = 0.68 + broad * 0.18 + wheels * 0.16 + streak * 0.15 - repair * 0.125 +
+        shoulder * 0.24 - polish * (0.092 + patch * 0.10) - tyre * 0.081 - joint * (0.14 + patch * 0.38);
     if (frontier) return std.math.lerp(worn + (rim - fracture) * 0.060, 0.11, fracture);
-    return std.math.lerp(worn + (rim - fracture) * 0.14, 0.025, fracture);
+    return std.math.lerp(worn + (rim - fracture) * 0.075, 0.092, fracture);
 }
 
 pub fn paintHighwayWear(pixels: []u8) void {
@@ -1054,8 +1142,9 @@ fn weather(g: f32, mean: f32, u: f32, v: f32, ix: usize, iy: usize, l: usize) f3
 
     // Painted joinery, fabric and leaves retain their own authored surface relief.
     const clean: f32 = switch (l) {
+        1 => 0.11,
         6, 7, 15, 19, 23, 32, 36 => 0.35,
-        1, 2, 4, 17, 21, 30 => 0.60,
+        2, 4, 17, 21, 30 => 0.60,
         else => 1,
     };
 

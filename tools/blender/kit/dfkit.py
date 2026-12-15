@@ -783,7 +783,6 @@ def bake_ao(ob, strength=0.55, samples=24, distance=1.5):
     sc.world = sc.world or bpy.data.worlds.new("w")
     sc.world.light_settings.distance = distance
     me = ob.data
-    base = me.color_attributes["Col"]
     ao = me.color_attributes.new("AO", "BYTE_COLOR", "CORNER")
     me.color_attributes.active_color = ao
 
@@ -796,15 +795,16 @@ def bake_ao(ob, strength=0.55, samples=24, distance=1.5):
     bake.margin = 0
     bpy.ops.object.bake(type="AO", target="VERTEX_COLORS")
 
+    base = me.color_attributes["Col"]
     for i, d in enumerate(base.data):
         a = ao.data[i].color_srgb[0]
         k = 1.0 - strength * (1.0 - a)
         c = d.color
-        d.color = (c[0] * k, c[1] * k, c[2] * k, 1.0)
+        d.color = (c[0] * k, c[1] * k, c[2] * k, c[3])
 
-    me.color_attributes.remove(me.color_attributes["AO"])
+    me.color_attributes.remove(ao)
     me.color_attributes.active_color = me.color_attributes["Col"]
-    me.color_attributes.render_color_index = 0
+    me.color_attributes.render_color_index = me.color_attributes.find("Col")
     sc.render.engine = "BLENDER_WORKBENCH"
 
     return ob

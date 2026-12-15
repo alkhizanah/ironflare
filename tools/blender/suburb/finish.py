@@ -15,6 +15,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "kit"))
 from surface_relief import shade as surface_relief
+from signpainting import paint as paint_signs
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent / "islandkit"))
 from harbour import accessor
@@ -69,7 +70,8 @@ def signage(directory):
             pixels = surface_relief(pixels, depth=8, radius=4, height=fold)
         tile = Image.fromarray(np.uint8(np.clip(pixels, 0, 255)))
         sheet.paste(tile, (x0,y0))
-    sheet.save(directory / "japan_shopfront.jpg", quality=93, subsampling=0)
+    paint_signs(sheet)
+    sheet.save(directory / "japan_shopfront.jpg", quality=90, subsampling=0)
     write_etc(directory / "japan_shopfront.etc", sheet)
 
 
@@ -92,6 +94,19 @@ def shop_uv(name, xyz, normal, uv, rgb):
     uv[:] = (.008, .008)
     uv[face, 0] = (x0 + 1 + np.clip(u[face], 0, 1)*(x1-x0-2))/256
     uv[face, 1] = (y0 + 1 + np.clip(v[face], 0, 1)*(y1-y0-2))/256
+    if name == "vending":
+        uv[face, 1] = (10 + np.clip(v[face], 0, 1)*162)/256
+        # Bottle facings occupy seven columns on each of three shelves.
+        col = np.rint(x/.12)
+        row = np.rint((h-.948)/.2)
+        local_y = h - .948 - row*.2
+        # At the top edge the nearest shelf is the next one up.
+        label = (normal[:, 2] > .95) & (z > .391) & (np.minimum(abs(local_y),abs(local_y+.07)) < .002)
+        row = np.rint((h-1.013)/.2)
+        u = np.clip(.5 + (x - .12*col)/.085, 0, 1)
+        v = np.clip((1.078 + row*.2 - h)/.13, 0, 1)
+        uv[label, 0] = (189 + 31*((row[label]+col[label])%2) + 26*u[label])/256
+        uv[label, 1] = (184 + 60*v[label])/256
     rgb[face] = .90
 
 

@@ -3,10 +3,12 @@ set -eu
 slots=${BLENDER_SLOTS:-7}
 need_mb=${NEED_MB:-3500}
 got=""
+locks=${TMPDIR:-$HOME/ssd/tmp}/ironflare-locks
+mkdir -p "$locks"
 
 while [ -z "$got" ]; do
 	for i in $(seq 1 "$slots"); do
-		exec 9>"/tmp/claude-1000/blender.$i.lock"
+		exec 9>"$locks/blender.$i.lock"
 
 		if flock -n 9; then
 			got=$i

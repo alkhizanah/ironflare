@@ -21,12 +21,22 @@ from harbour import accessor, components
 sys.path.insert(0, str(ROOT / 'tools/tracks/scan'))
 from pack import write_etc
 from forest_roofs import ATLAS_SIZE, add_roofs, roof_material, roof_uv
+from forest_joinery import deck_strips, end_grain
 
 SKIP = {'oak', 'pine', 'pines', 'maple', 'young', 'birch', 'flower', 'tent', 'walltent'}
 TILES = ('cedar', 'silver', 'bark', 'end', 'shake', 'seam', 'granite', 'stone',
          'linen', 'olive', 'rust', 'pane', 'leaf', 'fern', 'neutral', 'boards')
 TILE_SIZE = 128
 PAD = 4
+FINISHES = {
+    'cedar': (169, 119, 82),
+    'silver': (162, 141, 114),
+    'bark': (119, 81, 59),
+    'end': (196, 157, 104),
+    'granite': (122, 127, 126),
+    'stone': (115, 113, 105),
+    'pane': (88, 119, 143),
+}
 
 
 def build_atlas(dest):
@@ -51,10 +61,19 @@ def build_atlas(dest):
             patch = Image.fromarray(np.uint8(np.clip(np.vstack(strips), 0, 255)))
         if name in {"cedar", "silver", "end", "bark", "granite", "stone", "boards"}:
             patch = Image.fromarray(surface_relief(patch, depth=15, radius=4.0))
+        if name in FINISHES:
+            # Fit the average finish before edge padding. Keep the existing
+            # grain and soften the mineral flecks that sparkle in distant mips.
+            rgb = np.asarray(patch, dtype=float)
+            relief = rgb - rgb.mean(axis=(0, 1))
+            strength = .76 if name in ('granite', 'stone') else .92
+            patch = Image.fromarray(np.uint8(np.clip(FINISHES[name] + strength * relief, 0, 255)))
         padded = np.pad(np.asarray(patch), ((PAD, PAD), (PAD, PAD), (0, 0)), mode='edge')
         atlas.paste(Image.fromarray(padded), (i % 4 * TILE_SIZE, i // 4 * TILE_SIZE))
     atlas = add_roofs(atlas, sheet)
-    atlas.save(dest / 'forest_camp.jpg', quality=92, subsampling=0)
+    deck_strips(atlas, sheet)
+    end_grain(atlas)
+    atlas.save(dest / 'forest_camp.jpg', quality=92, subsampling=0, optimize=True)
     write_etc(dest / 'forest_camp.etc', atlas)
 
 

@@ -19,7 +19,7 @@ Trees and bushes made from these Sketchfab models (tools/foliage/foliage.py):
 * author:	lolipop_1707
 * license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 * changes:	split into single trees, rescaled, recoloured, LODs, impostors and ETC2 textures added
-* used for:	pines (Christmas tree_2_LOD1)
+* used for:	pines (Christmas tree_2_LOD1), pine_hp (needle colour on branch cards)
 
 * title:	Pine_Tree
 * source:	https://sketchfab.com/3d-models/pine-tree-fbd656918d5e4126b82c7b41432aff5f

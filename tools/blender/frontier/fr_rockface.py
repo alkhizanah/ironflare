@@ -496,6 +496,9 @@ def emit(name, ob, targets, reach, seed, offset, scale_v, out, test, image, pigm
         verts, tris = decimated(ob, target, crease_degrees)
         normals, colours = shade(verts, tris, bvh, reach, seed, scale_v)
         pos, uvs, index, indices = project(verts, tris, offset, scale_v, tile_size)
+        if name in fr_strata.ROCK_TILES and tile_size:
+            points = np.array([(p.x, p.z, -p.y) for p in pos], np.float32)
+            uvs = fr_strata.race_uv(name, points, np.asarray(uvs, np.float32) * tile_size)
         lookup = {v: k for k, v in index.items()}
         nrm = [normals[lookup[k][0]] for k in range(len(pos))]
         col = [colours[lookup[k][0]] for k in range(len(pos))]

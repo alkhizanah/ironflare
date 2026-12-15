@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${PREFIX:-$root/zig-out}
 out=$root/src/client/assets/textures
 jobs=${JOBS:-4}
-maps=(desert islands alpine construction japan forest forest_race)
+maps=(desert islands alpine construction japan forest forest_race desert_race)
 
 if [ "${1:-all}" != all ]; then
     maps=("$1")
@@ -30,6 +30,19 @@ bake() {
     fi
 
     mv "$dir/${map}_lit.rgba" "$raw/"
+
+    case "$map" in
+        desert_race|forest_race)
+            if [ ! -f "$dir/${map}_road_lit.rgba" ]; then
+                echo "rebake: $map produced no road lightmap, last log lines:"
+                tail -5 "$dir/log.txt"
+
+                return 1
+            fi
+
+            mv "$dir/${map}_road_lit.rgba" "$raw/"
+            ;;
+    esac
 }
 
 running=0

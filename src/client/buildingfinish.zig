@@ -35,7 +35,11 @@ pub fn forFile(file: []const u8, atlas_width: c_int) ?Finish {
         return .{ .rows = if (atlas_width == 1024) 0 else 4, .surfaces = mask(&.{ 0, 1, 2, 3, 4, 5, 6, 7, 15 }) };
     if (eq(u8, kit, "islands") and (std.mem.startsWith(u8, name, "cube") or listed(name, "dome1 dome2 arch boathouse cave1 windmill taverna kafe")))
         return .{ .rows = 2.5, .surfaces = mask(&.{ 1, 2, 3, 4, 5 }) };
-    if ((eq(u8, kit, "japan") and listed(name, "apartment barhut corner konbini parlour shed shop2 shop3 toolshed tower wide")) or
+    // The corner shop shares its upper plaster chart with the blind.
+    // Tint this painted assembly with the rest of that building's trim.
+    if (eq(u8, kit, "japan") and eq(u8, name, "corner"))
+        return .{ .rows = -1, .surfaces = mask(&.{ 1, 3, 4, 5, 9, 11, 13, 16, 17, 19 }) };
+    if ((eq(u8, kit, "japan") and listed(name, "apartment barhut konbini parlour shed shop2 shop3 toolshed tower wide")) or
         (eq(u8, kit, "construction") and listed(name, "core frame framebay silo tower tower2 vault")))
         return .{ .rows = -1, .surfaces = mask(&.{ 1, 3, 4, 5, 11, 13, 16, 17, 19 }) };
     return null;

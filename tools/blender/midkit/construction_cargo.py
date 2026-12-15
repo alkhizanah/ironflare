@@ -31,22 +31,31 @@ def surface(rgb, index):
     pitch = np.where(xx < 335, 24.0, 20.0)
     phase = ((xx - np.where(xx < 335, 3.0, 339.0)) / pitch) % 1
     pressed = np.interp(phase, [0, .14, .25, .47, .64, .76, 1],
-                        [1, 1, .82, .87, 1.045, 1, 1])
+                        [1, 1, .74, .82, 1.13, 1, 1])
     coating = (np.asarray(rgb)[None, None, :] * pressed[:, :, None])
-    oxidized = rng.normal(0, 1.65, (h, w)) + 2.4*np.sin(xx*.037 + yy*.019)
+    oxidized = rng.normal(0, 1.0, (h, w)) + 2.4*np.sin(xx*.037 + yy*.019)
     data = coating + oxidized[:, :, None]
     # Unequal drainage from the upper weld, and abrasion where the steel
     # sits in wet ground, follow gravity and the pressed channel valleys.
     valleys = np.exp(-((phase-.32)/.17)**2)
     drainage = (.08+.10*valleys)*np.exp(-yy/(8+12*valleys))
     sill = np.clip((yy-111+3*np.sin(xx*.042))/35, 0, 1)**2
-    wear = drainage + sill*(.10+.28*valleys)
-    data += (np.array([124, 96, 72])-data)*wear[:, :, None]
+    wear = drainage + sill*(.23+.39*valleys)
+    data += (np.array([130, 85, 52])-data)*wear[:, :, None]
+    # The upper and lower rails sit 140 / 160 mm in from the supplied
+    # 2.59 m box. Put the soft weld contact inside the pressed panels.
+    edge = np.minimum(yy - 8, h - 10 - yy)
+    contact = np.exp(-np.maximum(0, edge) / 4.5)
+    data *= (1 - .29 * contact)[:, :, None]
+    # Heavier wear on the exposed shoulders of each stamped rib.
+    scrape = np.exp(-((phase - .64) / .064)**2)
+    chipped = rng.random((h, w)) < scrape * (.16 + .52 * contact)
+    data[chipped] = .36 * data[chipped] + .64 * np.array([163, 143, 119])
     for _ in range(105):
         x = rng.integers(2, w-2)
         start = rng.integers(3, 12) if rng.random() < .55 else rng.integers(h-24, h-4)
         run = min(h-start, rng.integers(4, 24))
-        opacity = np.linspace(rng.uniform(.12, .42), 0, run)
+        opacity = np.linspace(rng.uniform(.24, .64), 0, run)
         data[start:start+run, x] += (np.array([113, 77, 55])-data[start:start+run, x])*opacity[:, None]
     # Press form depth is independent of the enamel and its weathering.
     form = np.interp(phase, [0, .12, .25, .49, .64, .77, 1],
@@ -62,14 +71,24 @@ def surface(rgb, index):
         for y in (9, 42, 79, 116, 139):
             draw.ellipse((x-1,y-1,x+1,y+1),fill=(71,76,72))
             draw.point((x,y-1),fill=(146,145,127))
+    # Raised end-panel gasket behind the modelled locking rods.
+    for x, gain in ((417, .66), (418, .39), (419, .38), (420, 1.24)):
+        draw.line((x, 10, x, h-12), fill=tuple(int(v * gain) for v in rgb))
+    for x in (15, 311, 350, 482):
+        for y in (15, h - 20):
+            draw.rectangle((x, y, x+6, y+3), fill=tuple(int(v*.66) for v in rgb))
+            draw.line((x, y, x+6, y), fill=tuple(int(v*1.23) for v in rgb))
     return panel
 
 
 def atlas(folder):
     sheet = Image.new("RGB", (512, 512), "white")
     for i, (_, rgb) in enumerate(CARGO):
-        sheet.paste(surface(rgb, i), (4, i*160+5))
-    sheet.save(folder / "cargo_steel.jpg", quality=91, subsampling=0)
+        # Extrude all three rows into the old white mip gutters.
+        # The unpainted hardware still reads its white texel at (0.5, .97).
+        panel = np.asarray(surface(rgb, i))
+        sheet.paste(Image.fromarray(np.pad(panel, ((5, 7), (4, 4), (0, 0)), mode="edge")), (0, i*160))
+    sheet.save(folder / "cargo_steel.jpg", quality=86, subsampling=0, optimize=True)
     write_etc(folder / "cargo_steel.etc", sheet)
 
 
@@ -103,8 +122,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("props", type=Path)
     parser.add_argument("textures", type=Path)
+    parser.add_argument("--atlas-only", action="store_true", help="Preserve an existing cargo UV bake")
     args = parser.parse_args()
     atlas(args.textures)
+    if args.atlas_only:
+        sys.exit(0)
     for i, (name, *_) in enumerate(CARGO):
         for path in args.props.glob(name + "*.glb"):
             map_cargo(path, path, i)

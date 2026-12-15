@@ -46,7 +46,9 @@ def convert(raw_path, out_dir):
     etc(color, os.path.join(out_dir, f"{name}.etc"))
 
     with open(os.path.join(out_dir, f"{name}.bin"), "wb") as out:
-        out.write(struct.pack("<IQ", n, key) + np.ascontiguousarray(pixels[:, :, 3]).tobytes())
+        out.write(struct.pack("<IQ", n, key))
+        if not name.endswith("_road_lit"):
+            out.write(np.ascontiguousarray(pixels[:, :, 3]).tobytes())
 
     code = os.path.join(out_dir, f"{name}.bin")
     subprocess.run(["zstd", "--ultra", "-22", "-q", "-f", "--rm", code, "-o", f"{code}.zst"], check=True)

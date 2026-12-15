@@ -90,7 +90,7 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
     if (!with_code) return .{ .color = color, .code = .{} };
 
     const image: rl.Image = .{ .data = @constCast(data[12..].ptr), .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE };
-    var code = rl.LoadTextureFromImage(image);
+    const code = rl.LoadTextureFromImage(image);
 
     if (code.id == 0) {
         rl.UnloadTexture(color);
@@ -98,8 +98,7 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
         return null;
     }
 
-    rl.GenTextureMipmaps(&code);
-    rl.SetTextureFilter(code, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureFilter(code, rl.TEXTURE_FILTER_POINT);
     rl.SetTextureWrap(code, rl.TEXTURE_WRAP_CLAMP);
 
     return .{ .color = color, .code = code };

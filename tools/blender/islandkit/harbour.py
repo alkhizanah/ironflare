@@ -239,7 +239,31 @@ def etc_mips(path, packed, alpha=False):
             f.write(struct.pack("<I", len(level)) + level)
 
 
-def atlas(out):
+def opening_charts(trim, louver):
+    # Spare rectangles of the coping tile, outside the stair returns, the
+    # boat shed vault and the flower chart. Keep a gutter at every mip.
+    sky = HERE.parents[2] / "src/client/assets/sky/islands_cumulus.jpg"
+    with Image.open(sky) as source:
+        reflected = source.crop((2990, 462, 3350, 920)).resize((128, 224), Image.Resampling.LANCZOS)
+    y, x = np.mgrid[:224, :128]
+    sky_light = np.asarray(reflected, float) - [114, 144, 192]
+    # The sky is reflected above a dark interior. Recess shade wraps around
+    # the sash, with a thin line of light catching the bottom of the pane.
+    fade = np.clip((194 - y + 0.19 * x) / 89, 0, 1)
+    glass = [35, 53, 64] + fade[:, :, None] * ([29, 48, 61] + sky_light * 0.44)
+    edge = np.minimum.reduce([x, 127 - x, y * 0.5, 223 - y])
+    glass *= 1 - 0.48 * np.exp(-edge[:, :, None] / 5)
+    glass[219:221] += [22, 30, 32]
+    # A neutral louvre carries olive, teal and ochre paint from the mesh.
+    slats = louver.resize((88, 160), Image.Resampling.LANCZOS).convert("L")
+    shade = np.asarray(slats, float)
+    shade = raster(184 + 77 * np.tanh((shade - shade.mean()) / 41))
+    for image, x, y in ((raster(glass), 348, 174), (shade.transpose(Image.Transpose.ROTATE_90), 160, 400)):
+        border = np.pad(np.asarray(image.convert("RGB")), ((8, 8), (8, 8), (0, 0)), mode="edge")
+        trim.paste(Image.fromarray(border), (x - 8, y - 8))
+
+
+def atlas(out, *, ground=True, receiver=None):
     sheet = Image.open(HERE / "harbour_surfaces.jpg").convert("RGB")
     pave, lime, stone, wood = (
         tile_crop(sheet, x, y) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))
@@ -265,7 +289,7 @@ def atlas(out):
     for sub, at in [
         (door, (0, 0)),
         (louver, (256, 0)),
-        (vine, (0, 256)),
+        (vine if receiver is None else receiver, (0, 256)),
         (canvas, (256, 256)),
     ]:
         cut = sub.resize((246, 246), Image.Resampling.LANCZOS)
@@ -282,8 +306,17 @@ def atlas(out):
     # Pack the folds of a small flowering cluster in the unused middle of the
     # coping chart. Its brightness modulates each vine's own vertex pigment.
     petals = np.asarray(vine.crop((4, 4, 164, 164)).convert("L"), float)
-    folds = np.clip(219 + 1.52 * (petals - np.mean(petals)), 85, 255)
+    folds = np.clip(212 + 1.95 * (petals - np.mean(petals)), 65, 255)
     trim.paste(raster(folds).convert("RGB"), (160, 218))
+    if receiver is not None:
+        # A cropped spray, with no plaster behind it. The full-colour chart
+        # is sampled by the 3D bracts. It replaces their old grey modulation.
+        bracts = np.asarray(vine.crop((5, 5, 166, 125)).resize((160, 160), Image.Resampling.LANCZOS), float)
+        # Fill gaps in the harvest with another fold from this same crop.
+        fill = np.clip((bracts[:, :, 1] - bracts[:, :, 0] + 42) / 52, 0, .74)[:, :, None]
+        bracts = bracts * (1 - fill) + bracts[::-1, ::-1] * fill
+        trim.paste(raster(bracts * [1.16, 1.23, 1.20] + [16, 15, 18]), (160, 218))
+    opening_charts(trim, louver)
     # Reserve a white texel patch for the kit's existing vertex pigments.
     trim.paste((255, 255, 255), (472, 472, 512, 512))
     landscape = Image.open(HERE / "landscape.jpg").convert("RGB")
@@ -334,6 +367,8 @@ def atlas(out):
         clean = tile.resize((side - 2 * pad, side - 2 * pad), Image.Resampling.LANCZOS)
         if name in {"pave", "stone", "timber", "clay", "bark", "crag", "millwall", "lane"}:
             clean = Image.fromarray(surface_relief(clean, depth=22, radius=7))
+        elif name in {"wall", "fresh_lime", "dado"}:
+            clean = Image.fromarray(surface_relief(clean, depth=9, radius=4, strength=0.48))
         padded = Image.fromarray(
             np.pad(np.asarray(clean), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
         )
@@ -341,7 +376,8 @@ def atlas(out):
     out.mkdir(parents=True, exist_ok=True)
     packed.save(out / "islands_harbour.jpg", quality=94, subsampling=0, optimize=True)
     etc_mips(out / "islands_harbour.etc", packed)
-    ground_atlas(out, meadow, path, crag)
+    if ground:
+        ground_atlas(out, meadow, path, crag)
 
 
 def water_tile(destination):

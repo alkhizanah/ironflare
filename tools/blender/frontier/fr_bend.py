@@ -2,13 +2,12 @@
 
 import math
 import sys
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fr_brush import bleed
+import fr_drylands
 import fr_rockface as rock
 from fr_glb import write_glb
 
@@ -133,141 +132,6 @@ def sandstone(output):
               crease_degrees=38, tile_size=1.30, stone_tint=lambda p: stone_tint(p, p.z, 5.7, 857))
 
 
-def creosote_atlas():
-    from PIL import Image, ImageDraw
-
-    rng = np.random.default_rng(389)
-    page = Image.new("RGBA", (1024, 1024))
-    for i in range(4):
-        x = (i % 2) * 512
-        y = (i // 2) * 512
-        tile = Image.new("RGBA", (512, 512))
-        draw = ImageDraw.Draw(tile)
-        # Paint leaflets along the ends of branching shoots. The gaps at
-        # their bases are part of the cutout silhouette.
-        root = np.array([256, 490])
-        for k in range(21):
-            heading = rng.uniform(-1.1, 1.1)
-            length = rng.uniform(245, 458) * (1 - 0.33 * abs(heading))
-            direction = np.array([math.sin(heading), -math.cos(heading)])
-            tip = root + length * direction
-            bend = root + length * 0.46 * direction + [rng.uniform(-29, 29), 0]
-            draw.line([tuple(root), tuple(bend), tuple(tip)], (85, 75, 56, 255),
-                      width=int(rng.uniform(3, 8)))
-            for j in range(9):
-                origin = bend + (tip - bend) * (0.035 + 0.114 * j)
-                side = (-1) ** (j + k)
-                angle = heading + side * rng.uniform(0.46, 1.23)
-                out = np.array([math.sin(angle), -math.cos(angle)])
-                twig = origin + out * rng.uniform(28, 62) * (1 - 0.07 * j)
-                draw.line([tuple(origin), tuple(twig)], (107, 98, 71, 255), width=3)
-                for t in (0.21, 0.35, 0.49, 0.63, 0.78, 0.92):
-                    center = origin + t * (twig - origin)
-                    azimuth = angle + rng.uniform(-1.15, 1.15)
-                    axis = np.array([math.cos(azimuth), math.sin(azimuth)]) * rng.uniform(8, 16)
-                    cross = np.array([-axis[1], axis[0]]) * rng.uniform(0.24, 0.43)
-                    shade = rng.uniform(0.62, 1.06) * (0.81 + (1 - center[1] / 512) * 0.28)
-                    pigment = np.array((138 + 8 * i, 148 + 5 * i, 102 + 7 * i)) * shade
-                    points = (center - axis, center - axis * 0.35 + cross,
-                              center + axis, center + axis * 0.35 - cross)
-                    draw.polygon([tuple(p) for p in points], tuple(int(v) for v in pigment) + (255,))
-        page.alpha_composite(tile, (x, y))
-    # Small opaque swatch at the atlas gutter for the woody stems.
-    draw = ImageDraw.Draw(page)
-    draw.rectangle((16, 16, 47, 47), fill=(112, 95, 73, 255))
-    atlas = Image.fromarray(bleed(np.array(page.resize((256, 256), Image.Resampling.LANCZOS))))
-    data = BytesIO()
-    atlas.save(data, "PNG", optimize=True)
-    return data.getvalue()
-
-
-def creosote(output, textures):
-    textures.mkdir(parents=True, exist_ok=True)
-    (textures / "frontier_bend_brush.png").write_bytes(creosote_atlas())
-    for level, count in enumerate((22, 12, 6)):
-        rng = np.random.default_rng(311)
-        positions, normals, colors, uvs, triangles = [], [], [], [], []
-
-        def quad(points, normal, shade, texcoords):
-            index = len(positions)
-            positions.extend(points)
-            normals.extend([normal / np.linalg.norm(normal)] * 4)
-            colors.extend([(shade,) * 3] * 4)
-            uvs.extend(texcoords)
-            # The foliage shader renders both faces of each card.
-            triangles.extend(index + i for i in (0, 1, 2, 0, 2, 3))
-
-        for i in range(22):
-            a = i * 2.399963 + rng.uniform(-0.25, 0.25)
-            reach = math.sqrt((i + 0.35) / 22)
-            axis = np.array([math.cos(a), math.sin(a), 0])
-            across = np.array([-axis[1], axis[0], 0])
-            base = reach * rng.uniform(0.20, 0.44) * axis + [0, 0, rng.uniform(0.07, 0.23)]
-            tip = base + reach * rng.uniform(0.29, 0.46) * axis
-            tip[2] += rng.uniform(0.44, 0.74) * (1 - reach * 0.52)
-            width = rng.uniform(0.17, 0.25)
-            side = across * width
-            shade = rng.uniform(0.89, 1.01)
-            if (i * count) % 22 >= count:
-                continue
-            x = 0.5 * (i % 2)
-            y = 0.5 * ((i // 2) % 2)
-            uv = ((x + 0.008, y + 0.492), (x + 0.492, y + 0.492),
-                  (x + 0.492, y + 0.008), (x + 0.008, y + 0.008))
-            normal = axis * reach + [0, 0, 0.75]
-            quad((base - side * 0.30, base + side * 0.30, tip + side, tip - side), normal, shade, uv)
-            side = axis * width
-            quad((base - side * 0.28, base + side * 0.28, tip + side, tip - side), normal, shade, uv)
-            if level < 2:
-                root = axis * (reach * 0.09) + [0, 0, -0.023]
-                stem = across * (0.005 + 0.004 * (1 - reach))
-                middle = base + 0.33 * (tip - base)
-                quad((root - stem, root + stem, middle + stem * 0.4, middle - stem * 0.4),
-                     normal, 0.84, [(0.03125, 0.03125)] * 4)
-        stem = "bend_brush" if level == 0 else f"bend_brush.lod{level}"
-        write_glb(output / f"{stem}.glb", positions, normals, colors, uvs, triangles, None, "image/png", True)
-        print(f"BUILT {stem} {len(triangles) // 3}")
-    (output / "bend_brush.lods").write_text("foliage 0.075 0.19 chain\n")
-
-
-def grass(output):
-    name, seed, height, diameter, stem_count = "bend_grass", 124, 0.48, 0.69, 38
-    for level, stride in enumerate((1, 2, 5)):
-        rng = np.random.default_rng(seed)
-        positions, normals, colors, triangles = [], [], [], []
-
-        def blade(start, finish, width, azimuth, color, bend=0.0):
-            side = np.array((math.cos(azimuth), math.sin(azimuth), bend)) * width
-            middle = start * 0.44 + finish * 0.56
-            middle[2] += bend * width
-            i = len(positions)
-            positions.extend((start, middle + side, finish, middle - side))
-            n = np.array((middle[0], middle[1], height * 0.59))
-            n /= np.linalg.norm(n)
-            normals.extend((n,) * 4)
-            colors.extend((color * 0.78, color * 0.91, color, color * 1.04))
-            triangles.extend((i, i + 1, i + 2, i, i + 2, i + 3))
-
-        for stem in range(stem_count):
-            angle = stem * 2.399963 + rng.uniform(-0.3, 0.3)
-            along = np.array((math.cos(angle), math.sin(angle), 0))
-            reach = rng.uniform(0.3, 0.94)
-            root = along * rng.uniform(0.016, 0.105) + (0, 0, -0.015)
-            tip = along * (diameter * reach * 0.48) + (0, 0, height * rng.uniform(0.44, 0.98) * (1 - 0.34 * reach))
-            elbow = root * 0.43 + tip * 0.57 + (0, 0, height * 0.20)
-            pigment = np.array((0.56, 0.48, 0.30)) * rng.uniform(0.80, 1.19)
-            width = rng.uniform(0.009, 0.019)
-            if stem % stride == 0:
-                blade(root, elbow, width, angle + math.pi / 2, pigment * 0.91, bend=0.25)
-                blade(elbow, tip, width * 0.58, angle + math.pi / 2, pigment, bend=0.7)
-        stem = name if level == 0 else f"{name}.lod{level}"
-        write_glb(output / f"{stem}.glb", positions, normals, colors, [(0, 0)] * len(positions), triangles)
-        print(f"BUILT {stem} {len(triangles) // 3}")
-    (output / f"{name}.lods").write_text("foliage 0.075 0.19 chain\n")
-
-
-
-
 def cactus_skin():
     from PIL import Image, ImageDraw
     from io import BytesIO
@@ -369,8 +233,10 @@ def main():
     )
     output.mkdir(parents=True, exist_ok=True)
     sandstone(output)
-    creosote(output, textures)
-    grass(output)
+    fr_drylands.brush(output, textures)
+    fr_drylands.grass(output)
+    for name in ("bend_brush", "bend_grass"):
+        (output / f"{name}.lods").write_text("foliage 0.075 0.19 chain\n")
     prickly_pear(output)
 
 

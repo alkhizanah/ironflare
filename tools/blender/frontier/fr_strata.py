@@ -1,3 +1,10 @@
+"""Bake Frontier rock materials.
+
+For the two racing kits, run fr_strata.py <assets>/textures --race in a
+clean staging directory, then tools/etcgen.py <assets> <assets> --strict.
+The rock exporters below tools/blender/frontier use the same model-space UVs.
+"""
+
 import os
 import struct
 import sys
@@ -189,6 +196,118 @@ def bend_atlas():
     return np.repeat(gray[..., None], 3, axis=2)
 
 
+# Width, height and phase of one repeat in model space. Broad beds stay
+# legible on skyline LODs, while rubble retains much finer mineral detail.
+ROCK_TILES = {
+    "bend_cliff": (6.2, 6.5, 0.21),
+    "bend_shelf": (4.2, 4.6, 0.65),
+    "bend_block": (1.7, 2.2, 0.47),
+    "mesa": (14.2, 18.7, 0.32),
+    "escarpment": (11.6, 13.7, 0.68),
+    "broken_cliff": (7.1, 8.5, 0.17),
+    "spire": (7.0, 9.2, 0.42),
+    "shelf": (5.6, 6.5, 0.81),
+    "fracture": (4.6, 5.1, 0.53),
+}
+
+
+def dip(x, z):
+    return 0.052 * x - 0.028 * z + 0.48 * np.sin(x * 0.21 + z * 0.14)
+
+
+def race_uv(name, pos, projection):
+    # All sides use the same bed height, including across projection seams.
+    width, height, phase = ROCK_TILES[name]
+    x, y, z = pos.T
+    u, v = projection.T
+    u = (u + y * 0.053) / width
+    v = (v - dip(x, z)) / height + phase
+    return np.round(np.column_stack((u, v)) * 1024) / 1024
+
+
+def race_sandstone(size, seed, *, broad):
+    """Bake repeating, shallow relief for cliffs that only sample diffuse RGB."""
+    shape = (size, size)
+    y, x = (np.indices(shape, dtype=np.float32) + 0.5) / size
+    rng = np.random.default_rng(seed)
+    mass = fbm(shape, (5, 3), seed, 4)
+    scour = fbm(shape, (37, 9), seed + 1, 4)
+    chip = fbm(shape, (53, 49), seed + 2, 4)
+    grain = periodic(shape, shape, seed + 3)
+    varnish = fbm(shape, (6, 39), seed + 4, 4)
+    seam = fbm(shape, (11, 7), seed + 5, 4)
+
+    # Independent breaks in each bed. Both coordinates wrap, including
+    # joints that cross either edge of the diffuse tile.
+    part = np.zeros(shape, np.float32)
+    joint = np.zeros_like(part)
+    lift = np.zeros_like(part)
+    mineral = np.zeros_like(part)
+    count = 14 if broad else 9
+    spans = rng.uniform(0.35, 1.8, count)
+    spans /= spans.sum()
+    if broad:
+        v = (y + 0.018 * mass + 0.006 * seam + 0.0028 * chip) % 1
+        u = x + 0.008 * varnish + 0.003 * chip + 0.019 * mass
+    else:
+        v = (y + 0.011 * mass + 0.004 * seam + 0.0028 * chip) % 1
+        u = x + 0.007 * varnish + 0.003 * chip + 0.003 * mass
+    for start, span in zip(np.cumsum(spans) - spans, spans):
+        delta = (v - start + 0.5) % 1 - 0.5
+        width = rng.uniform(0.002, 0.0065) * np.clip(1.1 + 0.6 * seam, 0.45, 1.65)
+        strong = np.clip(rng.uniform(0.45, 1.1) + 0.48 * scour + 0.17 * mass, 0.07, 1.0)
+        part = np.maximum(part, strong * np.exp(-np.abs(delta) / width))
+        inside = (delta >= 0) & (delta < span)
+        mineral[inside] = rng.uniform(-0.75, 0.8)
+        lift[inside] = rng.uniform(-0.34, 0.36) + 0.16 * delta[inside] / span
+
+        # A few joints continue through more than one bed, with spalled
+        # edges and narrow shadowed cores tapering towards both ends.
+        for _ in range(rng.integers(3, 7)):
+            length = span * rng.uniform(0.57, 2.5)
+            depth = np.clip(1.0 - np.abs(delta - 0.45 * span) / length, 0, 1)
+            dx = (u - rng.random() + delta * rng.uniform(-0.48, 0.48) + 0.5) % 1 - 0.5
+            joint = np.maximum(joint, np.exp(-np.abs(dx) / rng.uniform(0.0015, 0.006)) * depth)
+
+    # Drainage stains and scoured facets interrupt the longest seams.
+    if broad:
+        erosion = fbm(shape, (9, 5), seed + 6, 4)
+        wash = np.clip(0.64 + 0.59 * erosion - 0.31 * mass + 0.17 * chip, 0.04, 1.0)
+        joint *= np.clip(0.73 - 0.49 * erosion + 0.28 * varnish, 0.05, 1.0)
+        part *= wash
+        lift *= wash
+        mineral *= 0.42 + wash * 0.58
+
+    # Cross-beds and wind erosion leave shallow flakes and broad flat faces.
+    lamina = np.sin(2 * np.pi * (v * 37 + 0.56 * mass + 0.20 * scour))
+    flakes = np.clip(scour * 0.8 + chip * 0.57 + lamina * 0.23, -0.85, 0.82)
+    terraces = np.floor(2.4 * (scour + 0.74 * mass) + 0.46 * chip) / 2.4
+    flakes = 0.56 * flakes + 0.44 * terraces
+    if broad:
+        height = 0.36 * flakes + 0.12 * chip + lift - 1.18 * part - 1.08 * joint
+        shade = 226 + 34 * mineral + 13 * mass + 24 * flakes + 4 * grain + 15 * varnish
+    else:
+        height = 0.43 * flakes + 0.08 * chip + lift - 1.21 * part - 1.13 * joint
+        shade = 229 + 32 * mineral + 11 * mass + 23 * flakes + 4 * grain + 10 * varnish
+
+    # Evaluate local occlusion from the horizon at several radii.
+    cavity = np.zeros_like(height)
+    for axis in (0, 1):
+        for direction in (-1, 1):
+            horizon = np.zeros_like(height)
+            for radius in (1, 3, 8, 15):
+                rise = np.roll(height, direction * radius, axis=axis) - height
+                horizon = np.maximum(horizon, rise / np.sqrt(radius))
+            cavity += horizon * 0.25
+    rim = np.roll(height, -1, 0) - np.roll(height, 1, 0)
+    shade += 79 * np.clip(rim, -0.55, 0.55) - 92 * cavity - 58 * part - 59 * joint
+    if broad:
+        # Bleached calcite shelves contrast with the iron-rich host rock.
+        calcite = np.clip(mineral * 1.60 + 0.38 * erosion - 0.36, 0, 1)
+        shade = shade[..., None] + calcite[..., None] * [-2, 37, 43]
+    return np.uint8(np.clip(shade, 48, 255))
+
+
 def levels(im):
     from PIL import Image
 
@@ -222,7 +341,12 @@ def main():
 
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    if len(sys.argv) > 2:
+    if sys.argv[2:] == ["--race"]:
+        # Use tools/etcgen.py for the mobile mip chain from these exact JPEGs.
+        for stem, size, seed in (("frontier_bend_rock", 256, 345), ("frontier_rock", 512, 769)):
+            tile = Image.fromarray(race_sandstone(size, seed, broad=stem == "frontier_rock")).convert("RGB")
+            tile.save(os.path.join(out, stem + ".jpg"), quality=84, subsampling=2, optimize=True)
+    elif len(sys.argv) > 2:
         stem = sys.argv[2]
         Image.fromarray(bend_atlas(), "RGB").save(os.path.join(out, f"{stem}.jpg"), quality=89, subsampling=0)
     else:

@@ -44,8 +44,8 @@ RECT["neutral"] = (880, 930, 32, 44)
 RECT["shutter"] = (912, 896, 112, 78)
 WEIGHTS = np.array([0.22, 0.64, 0.14])
 RELIEF = {
-    "wood": .49, "teal": .39, "cream": .35, "red": .38, "adobe": .44,
-    "masonry": .72, "shake": .65, "tin": .36, "strata": .61, "rock": .53,
+    "wood": .49, "teal": .39, "cream": .35, "red": .38, "adobe": .54,
+    "masonry": .82, "shake": .82, "tin": .48, "strata": .61, "rock": .53,
     "ore": .54, "ribs": .27, "pear": .24, "canvas": .30, "iron": .32,
 }
 
@@ -79,6 +79,13 @@ def storefront_glass(tile):
     backing = (curtain @ WEIGHTS) * .58 + 16
     rgb = sky[:, :, None] * [0.81, 0.93, 1.12] * (1 - fade[:, :, None])
     rgb += backing[:, :, None] * [0.98, 0.92, 0.83] * fade[:, :, None]
+    # The outer frame is geometry. Set a narrow gasket and an occluded
+    # strip under the head, with a little daylight on the glass below it.
+    edge = np.minimum.reduce([x, 1-x, y, 1-y])
+    reveal = np.clip(edge / .065, 0, 1)
+    top = np.clip((y-.015) / .19, 0, 1)
+    rgb *= ((.56 + .44 * reveal) * (.72 + .28 * top))[..., None]
+    rgb += (top * (1-fade) * reveal * (1-y))[..., None] * [8, 17, 26]
     return Image.fromarray(np.uint8(np.clip(rgb, 0, 255)))
 
 
@@ -88,7 +95,7 @@ def timber_and_stone(tiles):
     wood = np.asarray(tiles["wood"], float) @ WEIGHTS
     coarse = np.asarray(Image.fromarray(wood.astype("uint8")).filter(ImageFilter.GaussianBlur(6)), float)
     grain = (wood - coarse) * 2.30 + (coarse - coarse.mean()) * .38
-    timber = np.clip(218 + grain, 133, 255)
+    timber = np.clip(211 + grain * 1.19, 117, 255)
     tiles["pigmented_wood"] = Image.fromarray(np.uint8(timber)).convert("RGB")
 
     # Shutters are three vertical boards. The narrow lap bevel and iron
@@ -96,8 +103,8 @@ def timber_and_stone(tiles):
     y, x = np.mgrid[0:66, 0:100]
     face = np.asarray(tiles["pigmented_wood"].resize((100, 66)), float)[:, :, 0].copy()
     for joint in (21, 45):
-        face -= 43 * np.maximum(0, 1 - abs(y - joint) / 1.5)
-        face += 11 * (y == joint - 2)
+        face -= 77 * np.maximum(0, 1 - abs(y - joint) / 2.15)
+        face += 21 * (y == joint - 2)
     for screw in (15, 80):
         for board in (10, 33, 55):
             face -= 79 * np.clip(1.64 - np.hypot(y - board, x - screw), 0, 1)
@@ -110,7 +117,9 @@ def timber_and_stone(tiles):
     edge = np.minimum.reduce([x, y, 99 - x, 65 - y])
     wear = np.exp(-((edge - 2.8 + chip * .045) / 2.4) ** 2)
     bevel = np.where((x < 8) | (y < 10), 18, -24) * wear
-    stone = np.clip(210 + chip + bevel, 134, 252)
+    # Worn block corners cast a continuous contact line into the mortar.
+    tuck = np.clip((2.9 - edge + chip * .041) / 3.4, 0, 1)
+    stone = np.clip(211 + chip * 1.14 + bevel - 67 * tuck, 103, 252)
     tiles["ashlar"] = Image.fromarray(np.uint8(stone)).convert("RGB")
 
     # Growth rings, radial checks and a narrow dark bark edge belong on the
@@ -211,7 +220,7 @@ def atlas(directory):
         result.paste(Image.fromarray(np.pad(np.asarray(inner), ((6, 6), (6, 6), (0, 0)), mode="edge")), (x, y))
     result.save(directory / "frontier.jpg", quality=90, subsampling=0, optimize=True)
     etc_mips(directory / "frontier.etc", result)
-    ground_detail(directory)
+    return result
 
 
 def material(name, layer, color):
@@ -394,6 +403,7 @@ def main():
     parser.add_argument("textures", type=Path)
     args = parser.parse_args()
     atlas(args.textures)
+    ground_detail(args.textures)
     for source in sorted(args.originals.glob("*.glb")):
         paint(source, args.output / source.name)
 

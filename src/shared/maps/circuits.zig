@@ -168,11 +168,11 @@ pub const desert = Circuit("desert", @import("desert.zig").def, .{
     .note = "Bajada highway, sandstone narrows, dry wash overlook and the western ridge",
     .sun_dir = .{ -0.38, 0.31, 0.87 },
     .sun_elevation = 0.31,
-    .ground = .{ 157, 136, 101 },
-    .gravel = .{ 165, 149, 116 },
-    .edge = .{ 130, 114, 91 },
-    .cover = .{ 132, 113, 87 },
-    .apron = .{ 164, 146, 112 },
+    .ground = .{ 154, 102, 65 },
+    .gravel = .{ 155, 109, 74 },
+    .edge = .{ 107, 73, 55 },
+    .cover = .{ 119, 65, 46 },
+    .apron = .{ 163, 115, 77 },
     .scenery_start = .{ 0, 0 },
     .districts = .{ .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } }, .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } } },
     .sites = &.{},
@@ -409,36 +409,42 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             const surface = api.mix3(venue.ground, venue.cover, cover);
             if (comptime std.mem.eql(u8, tag, "desert")) {
                 const h = land.height(x, z);
-                const bed = h + x * 0.014 - z * 0.01 + (contours - 0.5) * 0.8;
-                const cap = t.smooth(0.38, 0.66, t.fbm(bed * 0.16 + 8, 5.4));
-                const layer = @abs(@mod(bed, 4.1) - 2.05);
-                const lamina = t.smooth(0.20, 0.91, layer);
-                const pale = api.mix3(.{ 166, 149, 121 }, .{ 183, 168, 136 }, cap);
-                const beds = api.mix3(.{ 120, 100, 76 }, pale, 0.54 + lamina * 0.42);
-                const talus = api.mix3(.{ 134, 112, 86 }, .{ 168, 149, 116 }, patch);
-                const outcrop = t.smooth(0.12, 0.58, grade + (patch - 0.5) * 0.06);
+                // Follow the strata through the cut. Warp the bedding with
+                // the same contours as the soil so the ledges break unevenly.
+                const bed = h + x * 0.014 - z * 0.01 + (contours - 0.5) * 1.35;
+                const cap = t.smooth(0.30, 0.68, t.fbm(bed * 0.18 + 8, 5.4));
+                const layer = @abs(@mod(bed + cap * 0.83, 4.1) - 2.05);
+                const lamina = t.smooth(0.12, 1.17, layer + (grain - 0.5) * 0.58);
+                const rim = api.mix3(.{ 139, 68, 42 }, .{ 171, 102, 63 }, cap);
+                const beds = api.mix3(.{ 99, 47, 36 }, rim, 0.28 + lamina * 0.72);
+                const outcrop = t.smooth(0.10, 0.54, grade + (patch - 0.5) * 0.24);
                 const upland = t.smooth(12, 30, h) * t.smooth(6, 19, distance);
-                const ground_tone = api.mix3(surface, talus, upland * 0.55 + outcrop * 0.38);
-                const sandstone = api.mix3(ground_tone, beds, @max(outcrop, upland * 0.46));
-                const wash_floor = (1 - t.smooth(1.5, 5.8, h)) * (1 - outcrop) * t.smooth(5, 16, distance);
-                const wash_sand = api.mix3(.{ 148, 127, 96 }, .{ 168, 146, 109 }, grain);
-                const floor = api.mix3(sandstone, wash_sand, wash_floor * 0.67);
-                const shoulder = api.mix3(gravel, floor, t.smooth(1.4, 6.5 + patch * 3.0, distance));
-                return api.shade(shoulder, 0.90 + patch * 0.12 + grain * 0.07);
+                const sandstone = api.mix3(surface, beds, @max(outcrop, upland * 0.60));
+                const wash = (1 - t.smooth(1.5, 5.8, h)) * (1 - outcrop) * t.smooth(5, 16, distance);
+                const floor = api.mix3(sandstone, venue.apron, wash * 0.72);
+                // Outwash tongues cross the exposed bedding and finish as
+                // pale grit fans. Keep the actual grade and collision untouched.
+                const fan = t.smooth(0.45, 0.67, grain * 0.48 + contours * 0.52 - grade * 0.33);
+                const talus = api.mix3(floor, .{ 186, 135, 95 }, fan * 0.56);
+                const shoulder = api.mix3(gravel, talus, t.smooth(1.1, 4.9 + patch * 6.0, distance + (grain - 0.5) * 3.4));
+                return api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
             }
 
             const h = land.height(x, z);
             const needles = api.mix3(.{ 92, 78, 56 }, .{ 70, 62, 46 }, t.smooth(0.3, 0.7, grain));
-            const grass = api.mix3(.{ 63, 87, 43 }, .{ 84, 107, 57 }, t.smooth(0.31, 0.71, patch));
+            const grass = api.mix3(.{ 39, 61, 38 }, .{ 88, 104, 55 }, t.smooth(0.32, 0.66, patch + (grain - 0.5) * 0.32));
             const growth = contours + (patch - 0.5) * 0.40 + (grain - 0.5) * 0.14;
-            const grass_cover = t.smooth(0.24, 0.55, growth) * (1 - t.smooth(0.60, 1.13, grade));
+            const grass_cover = t.smooth(0.28, 0.56, growth) * (1 - t.smooth(0.44, 0.94, grade));
             const meadow = api.mix3(needles, grass, grass_cover);
             const bed = t.fbm(h * 0.07 + patch * 0.8, 3.3 + grain * 0.4);
             const granite = api.mix3(.{ 70, 70, 64 }, .{ 106, 102, 92 }, t.smooth(0.3, 0.72, bed));
-            const joint = 1 - t.smooth(0.05, 0.28, @abs(@mod(h + (contours - 0.5) * 2.2 + (grain - 0.5) * 0.6, 2.6) - 1.3) - 1.0);
+            const joint = 1 - t.smooth(0.08, 0.52, @abs(@mod(h + (contours - 0.5) * 3.2 + (grain - 0.5) * 0.86, 3.9) - 1.95));
             const jointed = api.mix3(granite, .{ 46, 46, 44 }, joint * 0.55);
             const lichen = api.mix3(jointed, .{ 82, 90, 62 }, t.smooth(0.45, 0.8, grain) * 0.6);
-            const rocky = api.mix3(meadow, lichen, t.smooth(0.62, 1.0, grade + (grain - 0.5) * 0.2));
+            // Break up the banks with fractured granite ribs and cold pockets
+            // of needles. Reuse the same fields as the baked ground map.
+            const ridge = grade + (grain - 0.5) * 0.46 + (bed - 0.5) * 0.36;
+            const rocky = api.mix3(meadow, lichen, t.smooth(0.28, 0.77, ridge));
             const wet = 1 - t.smooth(water + 0.4, water + 2.6 + patch * 1.5, h);
             const shoreline = api.mix3(rocky, api.mix3(.{ 98, 90, 74 }, .{ 74, 70, 60 }, wet), wet * 0.9);
             var apron_mix: f32 = 0;
@@ -448,8 +454,8 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 apron_mix = @max(apron_mix, 1 - t.smooth(0.55, 1.05, sx * sx + sz * sz + (patch - 0.5) * 0.4));
             }
             const worked = api.mix3(shoreline, api.mix3(venue.apron, .{ 102, 88, 66 }, t.smooth(0.4, 0.7, grain)), apron_mix * (1 - t.smooth(0.15, 0.35, grade)));
-            const shoulder = api.mix3(gravel, worked, t.smooth(1, 3.1 + patch * 2.4, distance));
-            return api.shade(shoulder, 0.9 + patch * 0.12 + grain * 0.06);
+            const shoulder = api.mix3(gravel, worked, t.smooth(1, 2.9 + patch * 2.4, distance + (grain - 0.5) * 2.2));
+            return api.shade(shoulder, 0.72 + patch * 0.24 + grain * 0.22);
         }
 
         fn compose(b: *api.Builder) void {

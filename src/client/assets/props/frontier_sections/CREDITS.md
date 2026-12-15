@@ -1,6 +1,6 @@
 # Frontier roadside trials
 
-The cliff, bedrock, debris and Othonna meshes retain their original UVs and photo detail. The Poly Haven sources are CC0.
+The cliff fronts, bedrock and debris retain their scan UVs and photo detail. Cut and buttress have recessed backs. Othonna uses procedural branches and the original leaf photo. The Poly Haven sources are CC0.
 
 - [Namaqualand Cliff 02](https://polyhaven.com/a/namaqualand_cliff_02)
 - [Namaqualand Cliff 01](https://polyhaven.com/a/namaqualand_cliff_01)

@@ -91,6 +91,16 @@ def mean_rgb(im):
     return [round(float(data[:, c].mean()) / 255, 4) for c in range(3)]
 
 
+def tangent_xy(name, normal):
+    r, g, _ = normal.split()
+    # The original gravel JPEG stores gamma-encoded normals. Leave linear
+    # replacements alone and never apply this conversion to the AO channel.
+    if name == "gravel" and min(mean_rgb(normal)[:2]) > 0.65:
+        linear = [round(255 * (value / 255) ** 2.2) for value in range(256)]
+        return r.point(linear), g.point(linear)
+    return r, g
+
+
 def pack(root, out_dir, name):
     kind, ident = MATERIALS[name]
     albedo_path, normal_path, ao_path = sources(root, kind, ident)
@@ -98,7 +108,7 @@ def pack(root, out_dir, name):
     albedo = flatten(albedo, ROCK_FLATTEN if name.startswith("rock") else FLATTEN)
     normal = Image.open(normal_path).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
     ao = Image.open(ao_path).convert("L").resize((SIZE, SIZE), Image.LANCZOS) if os.path.exists(ao_path) else Image.new("L", (SIZE, SIZE), 255)
-    r, g, _ = normal.split()
+    r, g = tangent_xy(name, normal)
     packed = Image.merge("RGB", (r, g, ao))
 
     albedo.save(os.path.join(out_dir, f"{name}_a.jpg"), quality=93)
@@ -124,4 +134,5 @@ def main():
     json.dump(means, open(means_path, "w"), indent=1, sort_keys=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
