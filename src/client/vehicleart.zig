@@ -1146,16 +1146,22 @@ fn earthBasis(v: vehicle.Vehicle) Basis {
     return rotateBasis(b, b.z, v.ground_roll);
 }
 
-pub fn roadLift(v: vehicle.Vehicle, base: Vec3) f32 {
-    if (!v.racing or terrain.current != .forest_race) return 0;
+fn asphaltLift(x: f32, z: f32) f32 {
+    // Both circuits draw the asphalt above the collision surface. The road
+    // distance field normalizes each circuit's edge to terrain.road_half.
+    if (terrain.current != .forest_race and terrain.current != .desert_race) return 0;
 
-    const shoulder = terrain.roadDistance(base.x, base.z);
-    if (shoulder >= terrain.road_half + 1.55) return 0;
+    const shoulder = terrain.roadDistance(x, z);
+    return models.race_asphalt_lift * (1 - terrain.smooth(terrain.road_half, terrain.road_half + 1.55, shoulder));
+}
+
+pub fn roadLift(v: vehicle.Vehicle, base: Vec3) f32 {
+    if (!v.racing) return 0;
+    const lift = asphaltLift(base.x, base.z);
+    if (lift == 0) return 0;
 
     const above = base.y - terrain.height(base.x, base.z);
-    return models.race_asphalt_lift *
-        (1 - terrain.smooth(terrain.road_half, terrain.road_half + 1.55, shoulder)) *
-        (1 - terrain.smooth(0.07, 0.33, above));
+    return lift * (1 - terrain.smooth(0.07, 0.33, above));
 }
 
 fn groundBasis(v: vehicle.Vehicle) Basis {
@@ -1804,7 +1810,11 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
         return;
     }
 
-    soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
+    if (v.racing) {
+        soften(base, ground, s.width * 0.63, s.length * 0.56, 160 * fade, false);
+    } else {
+        soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
+    }
 
     for ([_]Vec3{ h.front, h.rear }) |axle| {
         for ([_]f32{ 1, -1 }) |side| {
@@ -1826,7 +1836,9 @@ pub fn footShadow(pos: Vec3, yaw: f32) void {
 
 fn underfoot(p: Vec3) Vec3 {
     const from = p.y + 0.4;
-    var y = terrain.height(p.x, p.z);
+    // Reproject each corner onto the visible road. Snapping to the collision
+    // terrain cuts a hard diagonal through the soft quad on banked turns.
+    var y = terrain.height(p.x, p.z) + asphaltLift(p.x, p.z);
 
     if (shared.floor.height(p.x, p.z, from)) |top| y = @max(y, top);
     if (shared.ramps.height(p.x, p.z, from)) |top| y = @max(y, top);

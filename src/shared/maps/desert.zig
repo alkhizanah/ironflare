@@ -36,7 +36,7 @@ pub const def: api.Def = .{
     .road = roadDist,
     .flat = flatMask,
     .water = poolWater,
-    .sea = .{ .offshore = offshore, .top = pool_y + 0.9, .tone = 0.48, .calm = 0.9, .lake = true },
+    .sea = .{ .level = pool_y, .offshore = offshore, .top = pool_y + 0.9, .tone = 0.48, .calm = 0.9, .lake = true },
     .build = frontier,
     .spots = setSpots,
     .props = &dk.table,
@@ -712,7 +712,7 @@ fn height(x: f32, z: f32) f32 {
     const land = (dunes + @max(rolling, -0.15)) * (1 - flat) * open * (1 - inside) * (1 - bed * 0.7) + ridge - pool - bed * (1 - inside);
     const off = offshore(x, z);
 
-    if (off > 0) return pool_y - 0.02;
+    if (off > 0) return pool_y - 0.02 - 0.95 * terrain.smooth(0, 3.6, off);
 
     return pool_y + (@max(land, pool_y + 0.25) - pool_y) * terrain.smooth(0, 5, -off);
 }

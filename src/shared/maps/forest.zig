@@ -49,7 +49,7 @@ pub const def: api.Def = .{
     .ground = ground,
     .build = build,
     .spots = setSpots,
-    .sea = .{ .offshore = shore, .lake = true, .calm = 0.18, .tone = 0.12 },
+    .sea = .{ .level = water, .offshore = shore, .lake = true, .calm = 0.18, .tone = 0.12 },
     .layers = true,
     .uv_scale = 64,
     .props = &k.table,

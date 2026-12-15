@@ -149,6 +149,7 @@ pub const Clip = enum {
     low_thump,
     drone_zap,
     drone_launch,
+    water_splash,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -350,7 +351,7 @@ fn load() void {
     var buf: [512]u8 = undefined;
 
     for (std.enums.values(Clip), 0..) |c, i| {
-        if (c == .horn or c == .shift_pop or c == .low_thump or c == .drone_zap or c == .drone_launch) continue;
+        if (c == .horn or c == .shift_pop or c == .low_thump or c == .drone_zap or c == .drone_launch or c == .water_splash) continue;
 
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
@@ -381,6 +382,7 @@ fn load() void {
     synthClip(.low_thump, enginemodel.fillThump, 0.7, 0.9);
     synthClip(.drone_zap, dronesound.fillZap, 0.14, 0.8);
     synthClip(.drone_launch, dronesound.fillLaunch, 0.6, 0.9);
+    synthClip(.water_splash, @import("watersound.zig").fill, 0.34, 0.92);
     drone_whine = synthLoop(dronesound.fillWhine, 2);
     drone_other = synthLoop(dronesound.fillWhineFar, 3);
     engine = loadLoop(&buf, "sounds/engine.ogg");
@@ -725,6 +727,18 @@ fn at(c: Clip, pos: Vec3, volume: f32, reach: f32, vary: f32) void {
     const pitch = 1 + (rand() - 0.5) * vary;
 
     emit(c, volume * fall * settings.volume(.sfx), pitch, pan);
+}
+
+pub fn waterSplash(position: Vec3, strength: f32) void {
+    if (!ready.load(.acquire)) return;
+    const k = shared.math.clamp01(strength);
+    const to = position.sub(listener.pos);
+    const distance = to.length();
+    const pan = to.dot(listener.right) / @max(1, distance) * 0.72;
+    const range = 3.5 + 5.5 * k;
+    const fall = 1 / (1 + distance * distance / (range * range));
+    const pitch = 1.25 - 0.44 * k + (rand() - 0.5) * 0.20;
+    emit(.water_splash, settings.volume(.sfx) * fall * (0.18 + 0.64 * k), pitch, pan);
 }
 
 const skid_drift_gap: f32 = 0.24;
@@ -1302,13 +1316,17 @@ fn player(g: *const Game) void {
         const step: i64 = @intFromFloat(@floor(g.bob / std.math.pi));
         const feet = g.player.pos;
 
-        if (step != mem.bob_step and g.player.grounded) near(stepClip(onStone(feet), @mod(step, 2) == 0), 0.5, 0.12);
+        const footfall = g.player.grounded and step != mem.bob_step;
+        const landing = g.player.grounded and !mem.grounded and mem.fall < -4;
+        if (footfall or landing) {
+            const wet = if (terrain.waterSurface(feet.x, feet.z)) |surface| feet.y <= surface + 0.035 else false;
+            if (!wet and footfall) near(stepClip(onStone(feet), @mod(step, 2) == 0), 0.5, 0.12);
+            if (!wet and landing) near(.land, std.math.clamp(-mem.fall / 14, 0.3, 1), 0.08);
+        }
 
         mem.bob_step = step;
 
         if (mem.grounded and !g.player.grounded and g.player.vel.y > 2) near(.jump, 0.55, 0.1);
-
-        if (!mem.grounded and g.player.grounded and mem.fall < -4) near(.land, std.math.clamp(-mem.fall / 14, 0.3, 1), 0.08);
 
         if (g.player.boost and !mem.boost) padWhoosh(null);
 

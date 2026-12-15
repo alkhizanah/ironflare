@@ -23,7 +23,7 @@ pub const def: api.Def = .{
     .facet = 2.0,
     .height = height,
     .water = water,
-    .sea = .{ .offshore = offshore, .open = true, .harbour = true },
+    .sea = .{ .level = sea_y, .offshore = offshore, .open = true, .harbour = true },
     .layers = true,
     .uv_scale = 64,
     .street_contrast = 1.2,
@@ -222,7 +222,7 @@ fn landHeight(x: f32, z: f32) f32 {
 fn height(x: f32, z: f32) f32 {
     const cd = coastDistance(x, z);
 
-    if (cd < 0) return sea_y - 0.02;
+    if (cd < 0) return sea_y - 0.02 - 1.1 * tr.smooth(0, 3.8, -cd);
 
     const out = villageOut(x, z);
 

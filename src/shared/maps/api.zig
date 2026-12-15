@@ -114,6 +114,9 @@ pub const Scatter = struct {
 };
 
 pub const Sea = struct {
+    // The free surface in world metres. The separate top value only
+    // bounds the terrain chunks that can receive wet shoreline shading.
+    level: f32,
     offshore: *const fn (x: f32, z: f32) f32,
     top: f32 = 1.2,
     tone: f32 = 0,

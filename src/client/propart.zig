@@ -40,6 +40,7 @@ const Slot = struct {
     impostor_pixels: f32 = 0,
     steps: [max_steps]u16 = @splat(0),
     step_err: [max_steps]f32 = @splat(0),
+    card_step: [max_steps + 1]u8 = @splat(0),
     chain: bool = false,
     soft: bool = false,
     leafy: bool = false,
@@ -73,6 +74,7 @@ const Sphere = struct {
 const Batch = struct {
     kind: u16,
     level: u8,
+    fading: bool = false,
     start: u32,
     count: u32,
 };
@@ -101,7 +103,7 @@ var opaque_order: [kind_count * level_count]NearBatch = undefined;
 const Picks = struct {
     index: []u32 = &.{},
     level: []u8 = &.{},
-    scale: []f32 = &.{},
+    coverage: []f32 = &.{},
 
     fn alloc(gpa: std.mem.Allocator, total: usize) Picks {
         const index = gpa.alloc(u32, total) catch return .{};
@@ -110,20 +112,20 @@ const Picks = struct {
 
             return .{};
         };
-        const scale = gpa.alloc(f32, total) catch {
+        const coverage = gpa.alloc(f32, total) catch {
             gpa.free(index);
             gpa.free(level);
 
             return .{};
         };
 
-        return .{ .index = index, .level = level, .scale = scale };
+        return .{ .index = index, .level = level, .coverage = coverage };
     }
 
     fn free(list: *Picks, gpa: std.mem.Allocator) void {
         gpa.free(list.index);
         gpa.free(list.level);
-        gpa.free(list.scale);
+        gpa.free(list.coverage);
         list.* = .{};
     }
 };
@@ -158,6 +160,7 @@ const Pass = struct {
 var picks: Picks = .{};
 var occluders: Picks = .{};
 var picked: [kind_count]u32 = @splat(0);
+var blends: [kind_count]u32 = @splat(0);
 var occluder_count: [kind_count]u32 = @splat(0);
 var level_counts: [kind_count][level_count]u32 = undefined;
 const max_cells = 1600;
@@ -681,7 +684,7 @@ fn cellLevel(slot: *const Slot, model: rl.Model, level: u8) u8 {
     return if (levelModel(slot, model, level) == null) none else level;
 }
 
-fn shrink(slot: *const Slot, sp: Sphere, eye: Vec3, limit: f32) f32 {
+fn coverageAt(slot: *const Slot, sp: Sphere, eye: Vec3, limit: f32) f32 {
     if (shrink_band <= 0 or lod_ref) return 1;
 
     const d = sp.center.sub(eye);
@@ -691,7 +694,7 @@ fn shrink(slot: *const Slot, sp: Sphere, eye: Vec3, limit: f32) f32 {
 
     if (slot.chain) cull = @min(cull, @max(keep_near, slot.size / (pixel * chain_min_pixels)));
 
-    return std.math.clamp((cull - flat) / (cull * shrink_band), 0, 1);
+    return 1 - shared.terrain.smooth(cull * (1 - shrink_band), cull, flat);
 }
 
 fn track(f: *Shown, want: u8) void {
@@ -1002,6 +1005,17 @@ pub const Props = struct {
                     widen(&bounds[i], lod);
                     mesh.dropCpu(lod);
                     slot.lod = lod;
+
+                    // A transition may borrow a cheaper mesh only if that mesh
+                    // plus the billboard fits the original single-mesh budget.
+                    if (slot.impostor_pixels > 0) {
+                        const card_tris = modelTris(lod);
+                        for (&slot.card_step, 0..) |*step, l| {
+                            const fine = levelModel(slot, model, l) orelse continue;
+                            const next = levelModel(slot, model, l + 1) orelse continue;
+                            if (l + 1 < far_level and modelTris(next) + card_tris <= modelTris(fine)) step.* = @intCast(l + 1);
+                        }
+                    }
 
                     if (assets.mobile and shared.terrain.current == .forest_race and slot.impostor_pixels > 0)
                         slot.distant = loadDistantCard(dir, name[0 .. name.len - 4], lod);
@@ -1375,6 +1389,7 @@ pub const Props = struct {
         const bound = &bounds[i];
 
         picked[i] = 0;
+        blends[i] = 0;
         level_counts[i] = @splat(0);
 
         const model = slot.model orelse return;
@@ -1397,7 +1412,7 @@ pub const Props = struct {
         const limit = reach(info.group, false) * settings.view_dist;
         const out_index = picks.index[first_id[i]..][0..bound.spheres.len];
         const out_level = picks.level[first_id[i]..][0..bound.spheres.len];
-        const out_scale = picks.scale[first_id[i]..][0..bound.spheres.len];
+        const out_coverage = picks.coverage[first_id[i]..][0..bound.spheres.len];
         const has_lods = slot.lod != null or slot.steps[0] != 0;
         const max_scale = slot.size / @max(slot.extent, 0.001);
         const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
@@ -1452,9 +1467,30 @@ pub const Props = struct {
                     if (to.x * to.x + to.z * to.z > outer * outer) level = distant_level;
                 }
 
+                // Keep the authored transform. Fading the footprint avoids
+                // trees, roadside debris and buildings growing out of the ground.
+                var coverage = if (!far_cards) coverageAt(slot, sp, eye, limit) else 1;
+                if (coverage <= 0) continue;
+
+                if (coverage == 1 and level < far_level and slot.card_step[level] != 0 and !lod_ref) {
+                    const d = sp.center.sub(eye);
+                    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
+                    const bias = raceFoliageScale(slot);
+                    const edge = std.math.clamp(race_detail_radius, lod_distance, lod_distance * bias) / (1 + hysteresis);
+                    // Stay inside the approach threshold even when travelling
+                    // outwards. Use the same spatial transition in both directions.
+                    if (flat >= edge) {
+                        level = far_level;
+                    } else if (flat > edge * 0.84) {
+                        level = slot.card_step[level];
+                        coverage = -@max(0.0001, 1 - shared.terrain.smooth(edge * 0.84, edge, flat));
+                        blends[i] += 1;
+                    }
+                }
+
                 out_index[found] = @intCast(k);
                 out_level[found] = level;
-                out_scale[found] = if (!far_cards and (slot.chain or slot.impostor_pixels > 0)) @max(shrink(slot, sp, eye, limit), 0.001) else 1;
+                out_coverage[found] = coverage;
                 level_counts[i][level] += 1;
                 found += 1;
             }
@@ -1546,7 +1582,7 @@ pub const Props = struct {
                 r.equal_cut = equal;
             }
 
-            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card, filter);
+            r.drawPropRange(m, vbo, b.start, b.count, info.foliage or slot.leafy or card, filter, b.fading);
         }
 
         if (r.equal_cut) {
@@ -1614,6 +1650,10 @@ pub const Props = struct {
         occlude.flush();
         jobs.each(kind_count, &pass, pickInstances);
 
+        // Cross-fades use only vacant entries in the existing instance buffer.
+        var spare = stage.len;
+        for (picked) |count| spare -= count;
+
         // Both passes use the same frustum and occluders. Upload their transforms together.
         var n: usize = 0;
         for (&p.slots, 0..) |*slot, i| {
@@ -1628,8 +1668,12 @@ pub const Props = struct {
             const base = first_id[i];
             const kind_index = picks.index[base..][0..picked[i]];
             const kind_level = picks.level[base..][0..picked[i]];
-            const kind_scale = picks.scale[base..][0..picked[i]];
-            var offsets: [level_count]?usize = @splat(null);
+            const kind_coverage = picks.coverage[base..][0..picked[i]];
+            var offsets: [level_count]usize = undefined;
+            var batch_index: [level_count]usize = undefined;
+            var cards = @min(spare, blends[i]);
+            spare -= cards;
+            level_counts[i][far_level] += @intCast(cards);
 
             for (0..level_count) |level| {
                 if (level_counts[i][level] == 0) continue;
@@ -1638,25 +1682,32 @@ pub const Props = struct {
                 const count = level_counts[i][level];
 
                 offsets[level] = n;
+                batch_index[level] = group.n;
                 tri_count[i] += count * modelTris(m);
                 group.list[group.n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(n), .count = count };
                 group.n += 1;
                 n += count;
             }
 
-            for (kind_index, kind_level, kind_scale) |k, level, scale| {
-                const at = offsets[level] orelse continue;
-
+            for (kind_index, kind_level, kind_coverage) |k, level, coverage| {
+                const at = offsets[level];
+                offsets[level] += 1;
                 stage[at] = bound.flat[k];
-                offsets[level] = at + 1;
 
                 if (level == distant_level) faceCard(&stage[at], eye, bound.spheres[k].scale);
 
-                if (scale < 1) {
-                    inline for (.{ 0, 4, 8 }) |column| {
-                        for (stage[at][column..][0..3]) |*v| v.* *= scale;
-                    }
+                if (coverage == 1) continue;
+                if (coverage < 0) {
+                    if (cards == 0) continue;
+                    cards -= 1;
+                    const card = offsets[far_level];
+                    offsets[far_level] += 1;
+                    stage[card] = bound.flat[k];
+                    stage[card][15] = coverage;
                 }
+
+                group.list[batch_index[level]].fading = true;
+                stage[at][15] = @abs(coverage);
             }
         }
 

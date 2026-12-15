@@ -353,10 +353,11 @@ fn openSea(x: f32, z: f32, cell: f32) bool {
 fn shoreByte(x: f32, z: f32) u8 {
     const t = shared.terrain;
     const s = t.sea() orelse return 255;
-    // The harbour's shallow shelf ends at the existing open-sea cut.
-    // Reach deep water there without changing the cut or its triangles.
+    // Share one channel between dry shoreline distance and submerged
+    // thickness. The offshore cut has no visible substrate to blend with.
     const distance = s.offshore(x, z);
-    const off = if (s.harbour) distance + 6.4 * @max(distance - 0.55, 0) else distance;
+    const depth = if (distance > 0) @max(0, s.level - t.height(x, z)) else 0;
+    const off = if (distance <= 0) distance else 4 * depth + if (s.open) 10 * t.smooth(0.5, 3.0, distance) else 0;
     const code = if (off < 6) (off + 4) * 0.08 else 0.8 + (off - 6) / 110;
 
     return @intFromFloat(std.math.clamp(code, 0, 1) * 255 + 0.5);
@@ -2152,16 +2153,24 @@ fn buildBackdrop() rl.Mesh {
         else => .{ 150, 140, 120 },
     } };
 
-    const floor_y: f32 = if (def) |d| (if (shared.terrain.current == .islands) d.floor_y else shared.maps.api.floorBelow(d)) else switch (shared.terrain.current) {
+    // On wet maps the backdrop is the actual water surface. A single
+    // horizontal sheet replaces the capped cylinder and its buried sides.
+    if (shared.terrain.sea()) |s| {
+        const radius = if (s.open) @max(708, shared.terrain.half * 2.4) else shared.terrain.half;
+        const y = s.level;
+        floor_level = y;
+        b.quad(vec(-radius, y, -radius), vec(-radius, y, radius), vec(radius, y, radius), vec(radius, y, -radius), .{ .y = 1 });
+        return b.finish();
+    }
+
+    const floor_y: f32 = if (def) |d| shared.maps.api.floorBelow(d) else switch (shared.terrain.current) {
         .valley => -8,
         else => -0.2,
     };
 
     floor_level = floor_y + 0.15;
 
-    // The hilltop looks down on open water. Keep its outer edge close to the
-    // horizon even from the highest mill, using the same backdrop triangles.
-    const sea_radius: f32 = if (shared.terrain.current == .islands) 708 else @max(260, shared.terrain.half * 2.4);
+    const sea_radius: f32 = @max(260, shared.terrain.half * 2.4);
     b.cylinder(vec(0, floor_y, 0), vec(0, floor_y + 0.15, 0), sea_radius, 48, true);
 
     while (i < 0) : (i += 1) {

@@ -3,10 +3,7 @@ const shared = @import("shared");
 const Clip = @import("soldier.zig").Clip;
 
 const Vec3 = shared.math.Vec3;
-
-const walk_stride: f32 = 1.05;
-const jog_stride: f32 = 5.5;
-const sprint_stride: f32 = 7.45;
+const Motion = @import("locomotion.zig").Motion;
 const smoothing: f32 = 0.05;
 const start_speed: f32 = 0.6;
 const stop_speed: f32 = 0.35;
@@ -16,10 +13,6 @@ const jog_above: f32 = 2.4;
 const sprint_above: f32 = shared.movement.combat_walk_speed + 1.2;
 const sprint_below: f32 = shared.movement.combat_walk_speed + 0.6;
 const shift_after: f32 = 0.065;
-const back_enter: f32 = std.math.degreesToRadians(105);
-const back_leave: f32 = std.math.degreesToRadians(75);
-const snap_turn: f32 = std.math.degreesToRadians(65);
-const ready_angle: f32 = std.math.degreesToRadians(45);
 const ready_hold: f32 = 1.2;
 const teleport: f32 = 2.5;
 const carry_start: f32 = 0.8;
@@ -33,9 +26,6 @@ pub const Move = enum(u8) { stand, walk, jog, sprint };
 pub const Layer = struct {
     clip: Clip = .idle,
     time: f32 = 0,
-    rate: f32 = 1,
-    yaw: f32 = 0,
-    back: bool = false,
 };
 
 pub const Sight = struct {
@@ -60,7 +50,8 @@ pub const Gait = struct {
     vx: f32 = 0,
     vz: f32 = 0,
     move: Move = .stand,
-    back: bool = false,
+    motion: Motion = .{},
+    sideways: bool = false,
     rest: f32 = 0,
     shift: f32 = 0,
     ready: f32 = 0,
@@ -106,26 +97,20 @@ pub const Gait = struct {
 
         g.settle(pace, s.dead, dt);
 
-        var heading: f32 = 0;
-
-        if (g.move != .stand) {
-            const rel = wrap(std.math.atan2(g.vx, g.vz) - s.yaw);
-            const edge: f32 = if (strideOf(g.legs.clip) == null) std.math.pi / 2.0 else if (g.back) back_leave else back_enter;
-
-            g.back = @abs(rel) > edge;
-            heading = if (g.back) wrap(rel - std.math.pi) else rel;
-        } else g.back = false;
+        const heading = if (g.move == .stand) 0 else std.math.atan2(g.vx, g.vz) - s.yaw;
 
         if (s.shooting or s.alert) g.ready = if (s.local_weapon) 0.30 else ready_hold else g.ready = @max(0, g.ready - dt);
 
-        const sideways = g.move != .stand and (g.back or @abs(heading) > ready_angle);
-        const raised = s.gun and (g.ready > 0 or (g.move != .sprint and sideways));
+        // Leave a small dead band around the diagonal so minor input noise
+        // cannot keep restarting the upper-body transition.
+        g.sideways = g.move != .stand and @cos(heading) < (if (g.sideways) @as(f32, 0.77) else 0.64);
+        const raised = s.gun and (g.ready > 0 or (g.move != .sprint and g.sideways));
         const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else if (s.gun) .idle else null;
         const legs: Clip = if (s.dead) .death else g.jumpClip(s, lengths) orelse if (g.move != .stand) loco(g.move) else act orelse .idle;
         g.grounded = s.grounded;
 
         const hold: f32 = if (act == .idle) std.math.clamp((pace - carry_start) / carry_full, 0, 1) else 0;
-        const sprint_hold: f32 = if (legs == .sprint and !sideways) hold else 0;
+        const sprint_hold: f32 = if (legs == .sprint and !g.sideways) hold else 0;
         const blend_carry = 1 - @exp(-dt * carry_rate);
 
         if (s.local_weapon) {
@@ -142,7 +127,8 @@ pub const Gait = struct {
             g.sprint_carry += (sprint_hold - g.sprint_carry) * blend_carry;
         }
 
-        g.stepLegs(legs, heading, pace, lengths, dt);
+        g.motion.update(s.pos.x, s.pos.z, s.yaw, heading, moved.flatLength(), pace, movingClip(legs), dt);
+        g.stepLegs(legs, lengths, dt);
         g.stepTop(act orelse legs, lengths, dt, s.local_weapon);
     }
 
@@ -199,42 +185,29 @@ pub const Gait = struct {
         return null;
     }
 
-    fn stepLegs(g: *Gait, clip: Clip, heading: f32, pace: f32, lengths: *const Lengths, dt: f32) void {
-        const moving = strideOf(clip) != null;
-        const back = moving and g.back;
-        const yaw: f32 = if (moving) heading else 0;
-        const changed = clip != g.legs.clip or back != g.legs.back or @abs(yaw - g.legs.yaw) > snap_turn;
-
-        if (changed) {
-            var next: Layer = .{ .clip = clip, .yaw = yaw, .back = back };
-
-            if (moving) {
-                const cycle = if (strideOf(g.legs.clip) != null) g.legs.time / lengths[@backingInt(g.legs.clip)] - leftForward(g.legs.clip) else 0;
-
-                next.time = @mod(cycle + leftForward(clip), 1) * lengths[@backingInt(clip)];
-            } else if (clip == g.top.clip) next.time = g.top.time;
-
+    fn stepLegs(g: *Gait, clip: Clip, lengths: *const Lengths, dt: f32) void {
+        if (clip != g.legs.clip) {
             if (g.legs_blend >= 0.5) {
                 g.old_legs = g.legs;
                 g.legs_blend = 0;
             }
 
-            g.legs = next;
-        } else {
-            const ease = (yaw - g.legs.yaw) * (1 - @exp(-dt * 20));
-
-            g.legs.yaw += std.math.clamp(ease, -dt * 14, dt * 14);
+            g.legs = .{ .clip = clip, .time = if (clip == g.top.clip) g.top.time else 0 };
         }
 
-        if (strideOf(clip)) |stride| {
-            const max_rate: f32 = if (clip == .sprint) 3.4 else 2.4;
-            const rate = std.math.clamp(pace / stride, 0.35, max_rate);
+        for ([_]*Layer{ &g.legs, &g.old_legs }) |layer| {
+            if (movingClip(layer.clip)) {
+                // All three source clips contact the ground at slightly
+                // different times. Cross-fade on the same supporting foot.
+                const offset: f32 = switch (layer.clip) {
+                    .run => 0.026,
+                    .sprint => 0.015,
+                    else => 0,
+                };
+                layer.time = @mod(g.motion.phase + offset, 1) * lengths[@backingInt(layer.clip)];
+            } else advance(layer, lengths, dt);
+        }
 
-            g.legs.rate = if (back) -rate else rate;
-        } else g.legs.rate = 1;
-
-        advance(&g.legs, lengths, dt);
-        advance(&g.old_legs, lengths, dt);
         g.legs_blend = @min(1, g.legs_blend + dt / legs_blend_time);
     }
 
@@ -252,9 +225,7 @@ pub const Gait = struct {
 
         if (clip == g.legs.clip) {
             g.top.time = g.legs.time;
-            g.top.rate = g.legs.rate;
         } else {
-            g.top.rate = 1;
             advance(&g.top, lengths, dt);
         }
 
@@ -272,32 +243,12 @@ fn loco(move: Move) Clip {
     };
 }
 
-pub fn strideOf(clip: Clip) ?f32 {
-    return switch (clip) {
-        .walk => walk_stride,
-        .run => jog_stride,
-        .sprint => sprint_stride,
-        else => null,
-    };
-}
-
-fn leftForward(clip: Clip) f32 {
-    return switch (clip) {
-        .walk => 0,
-        .run => 0.964,
-        .sprint => 0.854,
-        else => 0,
-    };
+fn movingClip(clip: Clip) bool {
+    return clip == .walk or clip == .run or clip == .sprint;
 }
 
 fn advance(layer: *Layer, lengths: *const Lengths, dt: f32) void {
-    layer.time += dt * layer.rate;
+    layer.time += dt;
 
-    if (strideOf(layer.clip) != null) layer.time = @mod(layer.time, lengths[@backingInt(layer.clip)]);
-}
-
-fn wrap(a: f32) f32 {
-    const tau = std.math.pi * 2.0;
-
-    return @mod(a + std.math.pi, tau) - std.math.pi;
+    if (movingClip(layer.clip)) layer.time = @mod(layer.time, lengths[@backingInt(layer.clip)]);
 }

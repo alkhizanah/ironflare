@@ -5,6 +5,7 @@ const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
+const waterfx = @import("waterfx.zig");
 const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
@@ -148,8 +149,8 @@ pub const Fx = struct {
             tracer(fx, v, t);
         }
 
-        for (g.impacts.items) |im| {
-            if (!im.active) continue;
+        for (g.impacts.items, 0..) |im, index| {
+            if (!im.active or waterfx.wetHit(index) != null) continue;
 
             hit(fx, v, im);
         }
@@ -866,8 +867,21 @@ fn launchSmoke(fx: Fx, v: View) void {
 pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
     const tint = dustColor();
 
-    for (g.impacts.items) |im| {
+    for (g.impacts.items, 0..) |im, index| {
         if (!im.active) continue;
+        if (waterfx.wetHit(index)) |contact| {
+            const t = shared.math.clamp01((contact.initial_life - im.life) / 0.23);
+            if (t >= 1) continue;
+            const at = Vec3{ .x = im.pos.x, .y = contact.level, .z = im.pos.z };
+            // Reuse the dust batch for a short, translucent fan of mist.
+            for (0..3) |i| {
+                const k: f32 = @floatFromInt(i);
+                const drift = dir(im.seed * 59, k).scale(0.035 + 0.15 * t);
+                const tip = at.add(.{ .x = drift.x, .y = (0.58 - 0.11 * k) * t * (1 - t), .z = drift.z });
+                sprite(fx, v, tip, 0.105 + 0.13 * t, .{ 184, 216, 224 }, (1 - t) * 0.52);
+            }
+            continue;
+        }
 
         const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
         const seed = im.seed * 53.0;

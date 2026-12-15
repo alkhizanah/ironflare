@@ -41,6 +41,42 @@ pub fn sea() ?registry.Sea {
     return d.sea;
 }
 
+// The same shoreline used by the water mesh and the ground-map mask.
+// Decks and raised objects are filtered at the caller's actual contact Y.
+pub fn waterSurface(x: f32, z: f32) ?f32 {
+    const s = sea() orelse return null;
+    if (s.offshore(x, z) <= 0 or height(x, z) >= s.level) return null;
+    return s.level;
+}
+
+test "water level is above the bed and excludes dry ground and piers" {
+    const previous = current;
+    defer {
+        current = previous;
+        configure();
+    }
+    const Sample = struct { map: Map, x: f32, z: f32 };
+    for ([_]Sample{
+        .{ .map = .japan, .x = -24.25, .z = -29 },
+        .{ .map = .desert, .x = -58, .z = 57 },
+        .{ .map = .islands, .x = 32, .z = -64 },
+        .{ .map = .forest, .x = 36, .z = 38 },
+    }) |site| {
+        current = site.map;
+        configure();
+        const surface = waterSurface(site.x, site.z) orelse return error.MissingWater;
+        try std.testing.expect(surface > height(site.x, site.z) + 0.25);
+        try std.testing.expectEqual(sea().?.level, surface);
+        if (site.map == .islands) try std.testing.expect(waterSurface(46, -64) == null);
+    }
+    current = .japan;
+    configure();
+    try std.testing.expect(waterSurface(0, 0) == null);
+    current = .construction;
+    configure();
+    try std.testing.expect(waterSurface(-24.25, -29) == null);
+}
+
 pub var current: Map = .facility;
 pub var menu_extras: bool = false;
 

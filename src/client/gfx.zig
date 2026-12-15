@@ -23,7 +23,7 @@ pub const near_plane: f32 = 0.08;
 pub var sharpen_amount: f32 = 0.22;
 pub var vm_near: f32 = 0.02;
 pub var vm_hip: f32 = 0;
-pub const vm_hip_fovy_default: f32 = 58;
+pub const vm_hip_fovy_default: f32 = 56.5;
 pub var vm_hip_fovy: f32 = vm_hip_fovy_default;
 pub var vm_place: usize = 1;
 
@@ -145,9 +145,11 @@ const static_grade_define = blk: {
     break :blk "\n#define GRADE_BLACK_ONLY";
 };
 
+// Fog density multiplier, latest onset in metres and forward-scatter gain.
 fn depthLook(map: shared.terrain.Map) [3]f32 {
     return switch (map) {
-        .desert_race, .forest_race => .{ 1.9, 25, 1 },
+        .forest_race => .{ 1.2, 25, 0.095 },
+        .desert_race => .{ 1.9, 25, 0.35 },
         else => .{ 1.2, 1e9, 0 },
     };
 }
@@ -360,6 +362,7 @@ const lit_inst_vs =
     \\in vec4 vertexColor;
     \\in vec2 vertexTexCoord;
     \\in mat4 instanceTransform;
+    \\flat out mediump float propCoverage;
     \\uniform mat4 mvp;
     \\uniform float sway;
     \\uniform float swayTime;
@@ -391,6 +394,7 @@ const lit_inst_vs =
     \\invariant gl_Position;
     \\void main() {
     \\    uv = vertexTexCoord;
+    \\    propCoverage = instanceTransform[3].w;
     \\    localY = vertexPosition.y * length(instanceTransform[1].xyz);
     \\    vec3 wp = mat3(instanceTransform) * vertexPosition + instanceTransform[3].xyz;
     \\    if (sway > 0.0) {
@@ -513,14 +517,31 @@ const depth_fs =
     \\}
 ;
 
-const prepass_fs =
-    \\#version 330
+// The last affine matrix component is free in the lit instance path.
+// A negative value draws the complementary pixels of a distant card.
+// Keep the depth prepass and single-pass cutouts on the same screen mask.
+const prop_coverage_fs =
+    \\flat in mediump float propCoverage;
+    \\bool covered() {
+    \\    if (propCoverage == 1.0) return true;
+    \\    // Stratify each 2x2 tile but vary its phase to avoid diagonal bands.
+    \\    highp uvec2 p = uvec2(gl_FragCoord.xy);
+    \\    highp uint h = (p.x >> 1u) * 1597334677u + (p.y >> 1u) * 3812015801u;
+    \\    h = (h ^ (h >> 16u)) * 2246822519u;
+    \\    highp uint cell = ((p.x ^ p.y) & 1u) * 2u + (p.y & 1u);
+    \\    highp float n = float(((h >> 24u) ^ (cell << 6u))) * (1.0 / 256.0);
+    \\    return propCoverage < 0.0 ? n >= -propCoverage : n < propCoverage;
+    \\}
+    \\
+;
+
+const prepass_fs = "#version 330\n" ++ prop_coverage_fs ++
     \\centroid in highp vec2 uv;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\out vec4 finalColor;
     \\void main() {
-    \\    if (texture(texture0, uv).a * colDiffuse.a < 0.45) discard;
+    \\    if (texture(texture0, uv).a * colDiffuse.a < 0.45 || !covered()) discard;
     \\    finalColor = vec4(1.0);
     \\}
 ;
@@ -1226,12 +1247,12 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\vec3 waterLight() {
     \\    return pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
     \\}
-    \\vec3 seaSurface(vec3 land, float dist, vec3 lit) {
+    \\vec4 seaSurface(float dist, vec3 lit) {
     \\    highp vec2 p = worldPos.xz;
     \\    highp vec2 guv = (p + groundXf.x) * groundXf.y;
     \\    float enc = (guv.x < 0.0 || guv.y < 0.0 || guv.x > 1.0 || guv.y > 1.0) ? 1.0 : texture(groundMap, guv).a;
     \\    float off = enc * 12.5 - 4.0 + max(enc - 0.8, 0.0) * 97.5;
-    \\    if (off < -1.8) return land;
+    \\    if (off <= 0.0) return vec4(0.0);
     \\    float open = smoothstep(14.0, 20.0, off);
     \\    float pond = step(2.5, sea.x) * (1.0 - open);
     \\    float lake = max(step(1.5, sea.w), pond) * (1.0 - open);
@@ -1246,7 +1267,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * amp * mix(0.5, 1.0, near);
     \\    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
     \\    vec3 v = normalize(viewPos - worldPos);
-    \\    float nv = clamp(dot(wn, v), 0.0, 1.0);
+    \\    float nv = clamp(abs(dot(wn, v)), 0.0, 1.0);
     \\    float e = 1.0 - nv;
     \\    float e2 = e * e;
     \\    float fres = 0.02 + 0.98 * e2 * e2 * e;
@@ -1254,19 +1275,35 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    vec3 sky = skyEnv(vec3(r.x, abs(r.y), r.z), mix(1.0, 4.5, smoothstep(8.0, 260.0, dist)));
     \\    float sd = max(dot(r, sunDir), 0.0);
     \\    float glint = exp2(log2(max(sd, 1e-4)) * mix(260.0, 1400.0, near)) * mix(1.6, 6.0, near) * (1.0 - 0.5 * pond);
-    \\    float depth = max(off, 0.0) * mix(mix(0.6, 1.4, lake), 3.2, pond);
-    \\    vec3 trans = exp(-vec3(0.32, 0.12, 0.085) * (depth / max(v.y, 0.3)));
+    \\    // Positive shore codes represent metres of water above the bed.
+    \\    float depth = 0.25 * off;
+    \\    float path = depth / max(abs(v.y), 0.34);
+    \\    float absorb = 1.0 - exp(-path * mix(1.08, 1.53, pond));
+    \\    float opaque = smoothstep(1.1, 2.0, depth);
+    \\    // Keep a little transmission in nearby inland water. The bed
+    \\    // is deeper than a submerged arm or head in the same column.
+    \\    float inland = lake * (1.0 - smoothstep(6.0, 22.0, dist)) * smoothstep(0.65, 1.60, depth);
+    \\    float body = mix(absorb, 1.0, opaque) * (1.0 - 0.27 * inland);
+    \\    float alpha = fres + (1.0 - fres) * body;
+    \\    if (v.y < 0.0) {
+    \\        float internal = 1.0 - smoothstep(0.53, 0.76, nv);
+    \\        vec3 ceiling = mix(sky * vec3(0.63, 0.89, 0.92), vec3(0.052, 0.235, 0.265) * lit, internal * 0.84);
+    \\        return vec4(ceiling * (1.0 + 0.17 * sa + 0.09 * sb), 0.37 + 0.57 * internal);
+    \\    }
     \\    vec3 deep = mix(mix(vec3(0.025, 0.145, 0.255), vec3(0.043, 0.181, 0.204), lake), vec3(0.045, 0.205, 0.235), pond);
-    \\    vec3 body = mix(deep, land * vec3(0.74, 0.84, 0.86), trans);
-    \\
-    \\    vec3 water = body * (1.0 - fres) + (sky * fres + sunLight.rgb * glint) / lit;
+    \\    vec3 water = mix(deep * lit, sky, fres / max(alpha, 0.001)) + sunLight.rgb * glint;
     \\    highp float tide = t * 0.8 + sa * 1.1 + (p.x + p.y) * 0.11;
     \\    float lap = off - 0.35 - 0.3 * sin(tide);
     \\    float foam = (1.0 - smoothstep(0.0, 0.85, abs(lap))) * smoothstep(-0.25, 0.55, sb * 0.6 + sa * 0.4 + 0.15);
     \\    foam *= (1.0 - pond) * mix(0.53, 0.075, lake);
-    \\    vec3 wet = land * mix(1.0, 0.6, smoothstep(-1.6, -0.15, off));
-    \\    vec3 c = mix(wet, water, smoothstep(-0.25, 0.4, off));
-    \\    return mix(c, vec3(0.8, 0.83, 0.81), clamp(foam, 0.0, 1.0));
+    \\    vec3 c = mix(water, vec3(0.78, 0.82, 0.81), foam * 0.5);
+    \\    return vec4(airFog(c, dist), max(alpha, foam * 0.36) * smoothstep(0.0, 0.22, off));
+    \\}
+    \\vec3 wetBank(vec3 land) {
+    \\    highp vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\    float enc = texture(groundMap, guv).a;
+    \\    float damp = smoothstep(0.195, 0.322, enc);
+    \\    return land * mix(vec3(1.0), vec3(0.54, 0.67, 0.70), damp);
     \\}
     \\
 ;
@@ -1520,15 +1557,13 @@ const lit_fs_grounded =
     \\    }
     \\#ifndef TERRAIN_DRY
     \\#ifndef TERRAIN_BAKE
-    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
-    \\        vec3 lit = waterLight();
-    \\        base = seaSurface(base, dist, lit);
-    \\        // The harbour shelf and open disc meet at an existing terrain
-    \\        // edge. Resolve reflection and irradiance identically on both.
-    \\        if (sea.w < -0.5) {
-    \\            finalColor = vec4(airFog(base * lit, dist), 1.0);
-    \\            return;
-    \\        }
+    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && worldNormal.y > 0.7 && worldPos.y < sea.z) {
+    \\#ifdef LIT_SOLID
+    \\        finalColor = seaSurface(dist, waterLight());
+    \\        return;
+    \\#else
+    \\        base = wetBank(base);
+    \\#endif
     \\    }
     \\#endif
     \\#endif
@@ -1835,8 +1870,7 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    vec2 ab = splitSum(roughness, nv) - splitSum(roughness, max(n.y, 0.001));
     \\    float grazing = max((0.04 * ab.x + ab.y) * max(lightLook.z, 0.0), 0.0);
     \\    if (sea.x > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
-    \\        vec3 lit = waterLight();
-    \\        col = seaSurface(col / lit, dist, lit) * lit;
+    \\        col = wetBank(col);
     \\    } else {
     \\        col = toDisplay(toLinear(col) + (irrSH[0] + irrSH[2] * n.y) * grazing);
     \\    }
@@ -2000,7 +2034,10 @@ fn contactSource(comptime baked: bool) []const u8 {
 
 const lit_fs_plain = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ contactSource(false) ++ lit_fs_light;
 const lit_fs_plain_eq = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
-const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_prop_cut =
+    \\    if (texel.a * colDiffuse.a < 0.45 || !covered()) discard;
+;
+const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_head = "#version 330\n#define LIT_LEAF\n#define HARD_STATIC" ++ static_grade_define ++ lit_fs_prop_head["#version 330".len..];
 const lit_fs_leaf_layer =
     \\    if (layered > 0.5 && tint.a < 0.97) {
@@ -2013,12 +2050,12 @@ const lit_fs_leaf_layer =
 ;
 const lit_fs_leaf_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 const lit_fs_leaf_eq_flat = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
-const lit_fs_leaf_cut_flat = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
+const lit_fs_leaf_cut_flat = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
 const lit_fs_prop_lean = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 const lit_fs_prop_static_head = "#version 330\n#define LIT_PROP\n#define HARD_STATIC\n#define STATIC_PROP" ++ static_grade_define ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n";
 const lit_fs_prop_static = lit_fs_prop_static_head ++ lit_fs_normal ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_prop_flat = lit_fs_prop_static_head ++ lit_fs_layer ++ lit_fs_light;
-const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 
 const lit_fs_leaf_diffuse =
     \\    vec3 a = toLinear(base);
@@ -2034,7 +2071,7 @@ const lit_fs_leaf_diffuse =
     \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist), 1.0);
     \\}
 ;
-const lit_fs_leaf_diffuse_cut = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
+const lit_fs_leaf_diffuse_cut = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
 const lit_fs_leaf_diffuse_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
 pub var race_leaf_diffuse = assets.mobile;
 
@@ -4835,7 +4872,7 @@ pub const Renderer = struct {
         litUniform(l.exposure, &r.exposure, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
-        const aerial: [4]f32 = if (r.aerial[3] > 0.5 or depth[2] < 0.5) r.aerial else .{ view[1] - 4, 0.025, 0.35, 1 };
+        const aerial: [4]f32 = if (r.aerial[3] > 0.5 or depth[2] == 0) r.aerial else .{ view[1] - 4, 0.025, depth[2], 1 };
 
         litUniform(l.aerial, &aerial, rl.SHADER_UNIFORM_VEC4);
 
@@ -5354,7 +5391,7 @@ pub const Renderer = struct {
         return two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
     }
 
-    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool) rl.Shader {
+    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool, fading: bool) rl.Shader {
         if (r.phase == .shadow) return r.depth_inst;
 
         const cutout = cutoutMaterial(material, two_sided);
@@ -5363,20 +5400,20 @@ pub const Renderer = struct {
             if (r.leafShader(material, equal)) |leaf| return leaf;
         }
 
-        const sh = if (equal) r.lit_inst_eq else if (cutout) r.lit_inst_cut else r.lit_inst;
+        const sh = if (equal) r.lit_inst_eq else if (cutout or fading) r.lit_inst_cut else r.lit_inst;
 
         if (assets.mobile) {
-            const bound = &r.inst_normal[if (equal) 2 else @intFromBool(cutout)];
+            const bound = &r.inst_normal[if (equal) 2 else @intFromBool(cutout or fading)];
             const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
             if (has_normal != bound.*) {
-                const locs = if (equal) r.eq_locs else if (cutout) r.cut_locs else r.inst_locs;
+                const locs = if (equal) r.eq_locs else if (cutout or fading) r.cut_locs else r.inst_locs;
                 const on: c_int = @intFromBool(has_normal);
                 rl.SetShaderValue(sh, locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
                 bound.* = has_normal;
             }
         }
 
-        if (!cutout) {
+        if (!cutout and !fading) {
             const sediment = shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
 
             if (r.propShader(material, two_sided, sediment)) |lean| return lean;
@@ -5410,7 +5447,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = r.instShader(material, two_sided);
+            material.shader = r.instShader(material, two_sided, false);
             drawMeshBatch(model.meshes[i], material, transforms);
         }
 
@@ -5418,6 +5455,10 @@ pub const Renderer = struct {
     }
 
     pub fn drawStaticRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface) void {
+        r.drawPropRange(model, vbo, start, count, two_sided, surface_filter, false);
+    }
+
+    pub fn drawPropRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface, fading: bool) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
         if (two_sided) rlgl.rlDisableBackfaceCulling();
@@ -5428,7 +5469,7 @@ pub const Renderer = struct {
             var material = model.materials[@intCast(model.meshMaterial[i])];
             if (surface_filter != .all and cutoutMaterial(material, two_sided) != (surface_filter == .cutout)) continue;
 
-            material.shader = r.instShader(material, two_sided);
+            material.shader = r.instShader(material, two_sided, fading);
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
         }
 
@@ -5469,7 +5510,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = r.instShader(material, two_sided);
+            material.shader = r.instShader(material, two_sided, false);
             drawFromBuffer(model.meshes[i], material, vbo, 0, count);
         }
 
@@ -6338,9 +6379,18 @@ pub const Renderer = struct {
 
         if (r.ssao and !r.ao_done) r.fx.ambientOcclusion(r.cam_fovy);
 
+        var tint = r.grade_tint;
+        if (shared.terrain.sea()) |s| {
+            if (cull_eye.y < s.level and shared.terrain.waterSurface(cull_eye.x, cull_eye.z) != null) {
+                const k = shared.terrain.smooth(0, 0.28, s.level - cull_eye.y);
+                tint[0] *= 1 - 0.49 * k;
+                tint[1] *= 1 - 0.08 * k;
+                tint[2] *= 1 + 0.05 * k;
+            }
+        }
         r.fx.finish(.{
             .exposure = r.exposure,
-            .tint = r.grade_tint,
+            .tint = tint,
             .sat = r.grade_sat,
             .bloom = if (r.bloom) r.bloom_strength * bloom_k else 0,
             .ao = if (r.ssao) r.ao_strength else 0,
@@ -6361,6 +6411,14 @@ fn hazeColor(r: *const Renderer, cam: rl.Camera3D) [3]f32 {
     if (photo.sky) |sky| {
         if (photo.tex.id != 0) {
             var c = gradeLinear(r, photo.horizon(sky, look, r.sun_dir));
+
+            // The photographed horizon already contains sunlight. Leave room
+            // for airFog's directional term without clipping the distant pines.
+            if (shared.terrain.current == .forest_race) {
+                const peak = @max(c[0], c[1], c[2]);
+                const scale = 1 / (1 + 0.95 * @max(peak - 0.65, 0));
+                for (&c) |*channel| channel.* *= scale;
+            }
 
             for (&c, haze_tint) |*o, t| o.* *= t;
 

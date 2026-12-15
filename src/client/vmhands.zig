@@ -136,7 +136,9 @@ fn bindSleeve(model: rl.Model, bind: Sleeve) bool {
             const along = p.sub(bind.joint).dot(bind.axis);
             // Include the cuff lip in the transition. Both meshes receive
             // the same weights through their overlapping wrist seam.
-            const sleeve = smooth(along / 0.085);
+            // Keep the palm rigid at the socket, then distribute the bend
+            // along the cuff instead of hinging at the glove edge.
+            const sleeve = smooth((along + 0.008) / 0.118);
             const elbow = smooth((along - (forearm - 0.067)) / 0.134);
             joints.* = .{ 0, 1, 2, 0 };
             w.* = .{ 1 - sleeve, sleeve * (1 - elbow), sleeve * elbow, 0 };
@@ -185,15 +187,21 @@ fn segment(from: Vec3, to: Vec3, bind_axis: Vec3, axis: Vec3, seam: ?Vec3) rl.Ma
 fn bend(bind: Sleeve, shoulder: Vec3, pole: Vec3, stocked: f32) [3]rl.Matrix {
     const joint = bind.joint;
     const reach = shoulder.sub(joint);
-    const axis = reach.normalize();
-    const d = std.math.clamp(reach.length(), @abs(upper_arm - forearm) + 0.01, upper_arm + forearm - 0.012);
+    const distance = reach.length();
+    const axis = if (distance > 0.0001) reach.scale(1 / distance) else bind.axis;
+    // Ease into full extension. A hard clamp makes the elbow flick as
+    // movement or a reload takes the shoulder just through the reach limit.
+    const start = upper_arm + forearm - 0.065;
+    const excess = @max(0, distance - start);
+    const d = @max(@abs(upper_arm - forearm) + 0.01, @min(distance, start) + 0.055 * excess / (0.055 + excess));
     var offset = projected(pole, axis);
+    if (offset.dot(offset) < 0.5) offset = projected(bind.axis, axis);
     // Select an elbow on the reach circle that follows the authored wrist
     // more closely. Keep a downward pole for stability through other poses.
     if (bind.seam != null and stocked > 0) {
         const wrist_plane = projected(bind.axis, axis);
-        const agreement = smooth((wrist_plane.dot(offset) + 0.2) / 0.42);
-        offset = offset.lerp(wrist_plane, 0.82 * stocked * agreement).normalize();
+        const agreement = smooth((wrist_plane.dot(offset) + 0.35) / 0.88);
+        offset = offset.lerp(wrist_plane, 0.72 * stocked * agreement).normalize();
     }
     const along = (forearm * forearm - upper_arm * upper_arm + d * d) / (2 * d);
     const elbow = joint.add(axis.scale(along)).add(offset.scale(@sqrt(@max(0, forearm * forearm - along * along))));

@@ -589,7 +589,10 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
     return p;
 }
 
-const fps_shoulder: Vec3 = .{ .x = 0.146, .y = -0.186, .z = 0.054 };
+// The hip lens sits behind the shoulder plane. Moving the two shoulder
+// anchors together preserves reach while reducing near-hand foreshortening.
+const eye_relief: f32 = 0.056;
+const fps_shoulder: Vec3 = .{ .x = 0.146, .y = -0.187, .z = 0.054 + eye_relief };
 
 fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
@@ -601,7 +604,7 @@ fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3) Pose {
     // contact toward the cheek line, with a slight inward angle across the view.
     var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
     basis = rotateBasis(basis, v.up, 0.034);
-    basis = rotateBasis(basis, basis.x, 0.047);
+    basis = rotateBasis(basis, basis.x, 0.033);
     basis = rotateBasis(basis, basis.z, -0.035);
     const shoulder = fps_shoulder.add(vm_position).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
     const pose: Pose = .{ .origin = v.eye.add(fromView(v, shoulder)).sub(local(.{ .origin = .{}, .basis = basis }, stock)), .basis = basis };
@@ -837,7 +840,22 @@ fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art
 
     const vm_hold = if (kind == .rocket) hold else item.add(down.scale(0.012));
 
-    if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
+    if (h != null and art.stock != null) {
+        const mount = h.?;
+        const anchor = supportPose(pose, mount);
+        const start_hand = if (mount.vertical) vmhands.Pose.vgrip_l else mount.support;
+        const hand_pose = if (k < 0.5) start_hand else vmhands.Pose.mag_l;
+        // Both hand poses have different local origins. Interpolate wrists
+        // in the same space so the sleeve doesn't jump at the handoff.
+        const target: Pose = .{ .origin = vm_hold, .basis = pose.basis };
+        const start = local(anchor, vmhands.wrist(start_hand));
+        const end = local(target, vmhands.wrist(.mag_l));
+        const arc = 4 * k * (1 - k);
+        const joint = start.lerp(end, k).add(pose.basis.x.scale(-0.044 * arc)).add(pose.basis.y.scale(-0.042 * arc));
+        const basis = mixGunPose(anchor, target, k).basis;
+        const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.wrist(hand_pose)));
+        if (viewHandWithStance(r, v, hand_pose, origin, basis, gfx.vm_hip * (1 - k), mount.fps_fore_setback * (1 - k))) return;
+    } else if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
 
     if (!blocky_hands) {
         if (armModels()) |am| r.drawModel(am[1], mesh.transform(hand, pose.basis, arm_scale));
@@ -1102,14 +1120,22 @@ fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec
     const neutral: Vec3 = .{ .x = side * 0.168, .y = -0.305, .z = 0.145 };
     // The support shoulder leads the firing shoulder by the turn of the
     // chest. Its pivot stays near the chest so the elbow can open naturally.
-    const brace: Vec3 = if (left) .{ .x = -0.118, .y = -0.253, .z = 0.115 } else .{ .x = 0.181, .y = -0.252, .z = -0.095 };
+    const brace: Vec3 = if (left) .{ .x = -0.147, .y = -0.269, .z = 0.171 + eye_relief } else .{ .x = 0.179, .y = -0.244, .z = -0.095 + eye_relief };
     // As the support hand draws back on the guard, the shoulder draws
     // back with it to maintain a comfortable elbow bend.
     const shoulder = v.eye.add(fromView(v, neutral.lerp(brace, stocked).sub(.{ .z = 0.84 * fore_setback })));
-    const tucked: Vec3 = if (left) .{ .x = -0.31, .y = -1, .z = 0.12 } else .{ .x = 0.52, .y = -0.84, .z = -0.18 };
+    const tucked: Vec3 = if (left) .{ .x = -0.68, .y = -1, .z = 0.08 } else .{ .x = 0.46, .y = -0.89, .z = -0.16 };
     const elbow_pole = fromView(v, (Vec3{ .x = side * 0.18, .y = -1 }).lerp(tucked, stocked));
 
     return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked);
+}
+
+fn supportPose(pose: Pose, h: vmhands.Hold) Pose {
+    // Rotate around the authored palm contact. The wrist can follow the
+    // forearm while the fingers stay registered to the moving model.
+    var basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake);
+    if (!h.vertical) basis = rotateBasis(basis, basis.y, -0.095);
+    return .{ .origin = local(pose, h.fore.add(.{ .z = h.fps_fore_setback })), .basis = basis };
 }
 
 fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
@@ -1158,8 +1184,8 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         return true;
     }
 
-    const hand = local(pose, h.fore.add(.{ .z = h.fps_fore_setback }));
-    _ = viewHandWithStance(r, v, h.support, hand, rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, h.fps_fore_setback);
+    const support = supportPose(pose, h);
+    _ = viewHandWithStance(r, v, h.support, support.origin, support.basis, stocked, h.fps_fore_setback);
 
     return true;
 }
@@ -1506,15 +1532,32 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
-    r.setSea(true);
-
-    if (on(256)) r.draw(set.backdrop, mesh.identity, false);
-
-    r.setSea(false);
-
-    if (on(1)) r.drawSky();
+    drawBackdrop(r, set.backdrop);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
+}
+
+fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
+    if (shared.terrain.sea() == null) {
+        if (on(256)) r.draw(backdrop, mesh.identity, false);
+        if (on(1)) r.drawSky();
+        return;
+    }
+
+    if (on(1)) r.drawSky();
+    if (!on(256) or r.phase == .shadow) return;
+
+    // Resolve over the opaque bed, feet and wheels, leaving the original
+    // scene depth available to transparent effects and the shoreline.
+    r.setSea(true);
+    r.blend(true);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    r.draw(backdrop, mesh.identity, false);
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    r.blend(false);
+    r.setSea(false);
 }
 
 pub var clean_shot = false;
@@ -1939,15 +1982,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
-    r.setSea(true);
-
-    if (on(256)) r.draw(models.backdrop, mesh.identity, false);
-
-    r.setSea(false);
-
     if (casting) return;
-
-    if (on(1)) r.drawSky();
+    drawBackdrop(r, models.backdrop);
     scenery.drawGlass(r, v.eye, v.forward);
 
     if (fx_state == null) fx_state = fx_mod.Fx.init();
@@ -1956,6 +1992,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     fx_mod.rocket_smoke = on(1024);
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
 
+    if (r.phase == .main and on(256) and shared.terrain.sea() != null) @import("waterfx.zig").draw(r);
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
 

@@ -963,7 +963,8 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
         // The base clip already turns the torso. Use the shoulder line to
         // set the rifle stance, then counter-turn the head toward the look ray.
         const across = jointAt(&joints[left.root]).sub(jointAt(&joints[right.root]));
-        const turn_to_stance = (-0.26 - std.math.atan2(-across.z, across.x)) * low;
+        const counter = walk.motion.twist * walk.motion.weight * 0.52;
+        const turn_to_stance = (-0.26 - counter - std.math.atan2(-across.z, across.x)) * low;
         ride.turn(sk, joints, sk.spine2, qaxis(0, 1, 0, turn_to_stance * 0.55));
         ride.turn(sk, joints, sk.chest, qaxis(0, 1, 0, turn_to_stance * 0.45));
         ride.turn(sk, joints, sk.neck, qaxis(0, 1, 0, -turn_to_stance));
@@ -1024,24 +1025,9 @@ fn carryOf(rig: *const Rig, arts: *const [shared.weapons.count]gunart.Art, b: ga
     return .{ .x = rel.dot(basis.x) / scale, .y = rel.dot(basis.y) / scale, .z = rel.dot(basis.z) / scale };
 }
 
-fn holdFore(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, rel: Vec3) void {
+fn holdFore(rig: *const Rig, joints: []rl.Transform, rel: Vec3) void {
     const hand = joints[rig.bones.hand].translation;
-    var target: rl.Vector3 = .{ .x = hand.x + rel.x, .y = hand.y + rel.y, .z = hand.z + rel.z };
-
-    if (walk.sprint_carry > 0.01 and walk.legs.clip == .sprint) {
-        const a = rig.anim(.sprint);
-        const frame = rig.frame(.sprint, walk.legs.time);
-        const first: usize = @min(@as(usize, @intFromFloat(frame)), @as(usize, @intCast(a.keyframeCount - 1)));
-        const next = (first + 1) % @as(usize, @intCast(a.keyframeCount));
-        const left = rig.sit.arms[0];
-        const from = vsub(a.keyframePoses[first][left.end].translation, a.keyframePoses[first][left.root].translation);
-        const to = vsub(a.keyframePoses[next][left.end].translation, a.keyframePoses[next][left.root].translation);
-        const swing = vadd(joints[left.root].translation, vlerp(from, to, frame - @floor(frame)));
-
-        target = vlerp(target, swing, walk.sprint_carry);
-    }
-
-    ride.hold(&rig.sit, joints, 0, target, carry_pole);
+    ride.hold(&rig.sit, joints, 0, vadd(hand, vector3(rel)), carry_pole);
 }
 
 fn gpuSkinned(rig: *const Rig) bool {
@@ -1097,7 +1083,7 @@ fn pose(job: *const Posing, n: usize) void {
             ride.hold(&rig.sit, joints, 1, vadd(hand, lower), .{ .x = -0.7, .y = -1, .z = -0.1 });
         }
 
-        holdFore(rig, joints, walk, rel);
+        holdFore(rig, joints, rel);
     }
 
     if (job.skin) skin(rig, posedModel(rig, n), n);
@@ -1163,14 +1149,23 @@ fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform) void {
 
     if (split) blendLayers(rig, g.old_top, g.top, g.top_blend, upper[0..out.len], .{ .low = 1 }) else @memcpy(upper[0..out.len], out);
 
-    const yaw = if (g.legs_blend >= 1) g.legs.yaw else g.old_legs.yaw + (g.legs.yaw - g.old_legs.yaw) * eased(g.legs_blend);
-    const heading = qaxis(0, 1, 0, yaw);
+    const motion = &g.motion;
+    const w = if (rig.sit.ok and g.legs.clip != .death) motion.weight else 0;
+    if (w > 0) {
+        const hips = out[rig.sit.hips].translation;
+        const hip_target: rl.Vector3 = .{
+            .x = motion.sway,
+            .y = 0.849 - 0.037 * motion.jog - 0.024 * @abs(motion.heading.lateral) + 0.008 * motion.sprint + motion.bob,
+            .z = -0.056 + motion.lean * 0.075,
+        };
+        const center = vlerp(hips, hip_target, w);
+        const pelvis = qmul(qaxis(0, 1, 0, (motion.heading.turn + motion.twist) * w), qaxis(0, 0, 1, motion.sway * w));
 
-    for (out, rig.tier) |*p, t| {
-        if (t > 1) continue;
-
-        p.translation = qrot(heading, p.translation);
-        p.rotation = qmul(heading, p.rotation);
+        for (out, rig.tier) |*p, t| {
+            if (t > 1) continue;
+            p.translation = vadd(center, qrot(pelvis, vsub(p.translation, hips)));
+            p.rotation = qmul(pelvis, p.rotation);
+        }
     }
 
     const root = out[rig.spine1].translation;
@@ -1184,11 +1179,26 @@ fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform) void {
         p.scale = u.scale;
     }
 
-    if (@abs(yaw) < 0.001) return;
+    if (w <= 0) return;
 
-    twistStage(out, rig.tier, 1, rig.spine1, qaxis(0, 1, 0, yaw * 0.6));
-    twistStage(out, rig.tier, 2, rig.spine2, qaxis(0, 1, 0, yaw * -0.3));
-    twistStage(out, rig.tier, 3, rig.bones.chest, qaxis(0, 1, 0, yaw * -0.3));
+    // The chest leads into turns while the shoulders counter the pelvis.
+    // Keep the head and carried item in the upper layer for aim and reloads.
+    const chest = qmul(qaxis(0, 1, 0, (motion.heading.turn * 0.25 - motion.twist * 0.65) * w), qmul(qaxis(0, 0, 1, motion.bank * w), qaxis(1, 0, 0, motion.lean * w)));
+    twistStage(out, rig.tier, 1, rig.spine1, chest);
+    ride.turn(&rig.sit, out, rig.sit.neck, qnlerp(.{ .x = 0, .y = 0, .z = 0, .w = 1 }, qconj(chest), 0.68));
+
+    for (rig.sit.legs, motion.feet, 0..) |leg, foot, i| {
+        const bind = rig.model.skeleton.bindPose[leg.end];
+        const ankle: rl.Vector3 = .{ .x = foot.x / scale, .y = bind.translation.y + foot.lift / scale, .z = foot.z / scale };
+        const target = vlerp(out[leg.end].translation, ankle, w);
+        const side: f32 = if (i == 0) 1 else -1;
+        const pole: rl.Vector3 = .{ .x = (foot.toe + side * 0.084) * w, .y = 0, .z = 1 };
+        const old = out[leg.end].rotation;
+        ride.placeFoot(&rig.sit, out, i, target, pole, false);
+        const foot_rotation = qmul(qaxis(0, 1, 0, foot.toe), qaxis(1, 0, 0, foot.pitch));
+        const flat = qmul(foot_rotation, bind.rotation);
+        ride.turn(&rig.sit, out, leg.end, qmul(qnlerp(old, flat, w), qconj(old)));
+    }
 }
 
 fn lengthsOf(rig: *const Rig) gait.Lengths {

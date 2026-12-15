@@ -1660,6 +1660,7 @@ pub fn main() void {
     audio.init(bench.raceBenchmarkMuted());
     memlog.at("audio");
     defer audio.deinit();
+    defer @import("waterfx.zig").deinit();
 
     _ = rl.SetGamepadMappings(controller_db);
     rl.SetWindowMinSize(640, 360);
@@ -2041,6 +2042,8 @@ fn session(ui_dir: []const u8) bool {
 
     if (shared.maps.currentPalette()) |p| renderer.applyPalette(p);
     if (!race.isRaceMap(shared.terrain.current)) renderer.clearCombatAir();
+
+    @import("waterfx.zig").reset();
 
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");
@@ -2926,7 +2929,10 @@ fn session(ui_dir: []const u8) bool {
 
         audio.hold(frozen_now);
 
-        if (!frozen_now) audio.update(&game, frame_dt);
+        if (!frozen_now) {
+            audio.update(&game, frame_dt);
+            if (shared.terrain.sea() != null) @import("waterfx.zig").update(&game, frame_dt);
+        }
 
         const feeling = playing and !showing_results;
         const in_hand = pad.id != null and (pad.active or !feeling);

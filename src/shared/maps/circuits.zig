@@ -361,7 +361,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             .build = build,
             .props = if (venue.borrow.len == 0) source.props else source.props ++ venue.borrow,
             .palette = sunlit(clearAir(source.palette), venue),
-            .sea = if (venue.coast) .{ .offshore = shore, .top = 3.5, .open = true } else if (venue.lake != null) .{ .offshore = shore, .top = 8.5, .tone = 0.85, .calm = 0.55, .lake = true } else null,
+            .sea = if (venue.coast) .{ .level = water, .offshore = shore, .top = 3.5, .open = true } else if (venue.lake != null) .{ .level = water, .offshore = shore, .top = 8.5, .tone = 0.85, .calm = 0.55, .lake = true } else null,
             .layers = true,
             .uv_scale = 64,
             .backdrop = source.backdrop,

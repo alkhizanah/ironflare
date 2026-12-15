@@ -56,7 +56,7 @@ pub const def: api.Def = .{
     .height = height,
     .ground = ground,
     .water = pondWater,
-    .sea = .{ .offshore = pondDepth, .pond = true },
+    .sea = .{ .level = -0.008, .offshore = pondDepth, .pond = true },
     .layers = true,
     .build = build,
     .spots = pinned,
@@ -111,6 +111,8 @@ fn hash(x: f32, z: f32) f32 {
 }
 
 fn height(x: f32, z: f32) f32 {
+    const depth = pondDepth(x, z);
+    if (depth > 0) return -0.64 * t.smooth(0, 2.7, depth);
     const e = @max(@abs(x), @abs(z));
     const rim = t.smooth(t.play + 3, t.half, e);
 
@@ -274,8 +276,11 @@ fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const shore = mix(.{ 131, 133, 103 }, .{ 91, 101, 87 }, t.fbm(x * 0.9 - 4, z * 0.9 + 2));
     const rim = 1.0 + (t.fbm(x * 1.7, z * 1.7) - 0.5) * 0.25;
     const on_path = 1 - t.smooth(rim - 0.1, rim + 0.1, pathDist(x, z));
-    const on_shore = t.smooth(-1.2, -0.8, pondDepth(x, z) + (n - 0.5) * 0.4);
-    const c = mix(mix(lawn, gravel, on_path), shore, on_shore);
+    const depth = pondDepth(x, z);
+    const on_shore = t.smooth(-1.2, -0.8, depth + (n - 0.5) * 0.4);
+    const silt = mix(.{ 124, 110, 83 }, .{ 81, 74, 63 }, n);
+    const bank = mix(shore, silt, t.smooth(-0.26, 0.58, depth + (n - 0.5) * 0.5));
+    const c = mix(mix(lawn, gravel, on_path), bank, on_shore);
 
     return api.shade(c, l);
 }

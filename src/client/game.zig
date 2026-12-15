@@ -1412,7 +1412,14 @@ pub const Game = struct {
 
         const speed = g.player.vel.flatLength();
 
-        if (g.player.grounded and speed > 0.5) g.bob += dt * speed * 1.5;
+        if (g.player.grounded and speed > 0.5) {
+            // Footstep sounds, camera and wrist animation share a distance clock.
+            const forward = math.flatDir(g.yaw);
+            const along = g.player.vel.dot(forward) / speed;
+            const side = @abs(g.player.vel.x * forward.z - g.player.vel.z * forward.x) / speed;
+            const stride = @import("locomotion.zig").strideLength(speed, side, @max(-along, 0), g.feel.dash);
+            g.bob += dt * speed * (2 * std.math.pi) / stride;
+        }
 
         g.feel.update(.{
             .yaw = g.yaw,

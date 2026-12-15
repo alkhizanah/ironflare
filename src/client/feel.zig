@@ -246,17 +246,20 @@ pub fn gun(s: State, phase: f32) Offset {
     const swing = s.stride * (1 + (t.sprint_bob - 1) * s.dash) * calm;
     const idle = (1 - s.stride) * calm;
     const breath = @sin(s.time * t.breath_rate);
-    const across = @cos(phase);
-    const bounce = -@cos(2 * phase);
+    // The hands trail each weight transfer. Keep a shared stride phase
+    // with the camera, with a smaller, delayed response at the wrists.
+    const across = @cos(phase - 0.22);
+    const bounce = -@cos(2 * phase - 0.48);
+    const follow = @cos(phase - 0.54);
 
     return .{
-        .x = across * t.bob_side * swing - s.shift.x * calm - t.sprint_in * s.sprint,
-        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
+        .x = across * t.bob_side * swing * 0.78 - s.shift.x * calm - t.sprint_in * s.sprint,
+        .y = bounce * t.bob_up * swing * 0.82 + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
         .z = -k.back,
         .rise = k.rise,
         .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
-        .yaw = -s.sway_yaw.x * calm + across * t.bob_yaw * swing,
-        .roll = across * t.bob_roll * swing + s.roll.x * calm,
+        .yaw = -s.sway_yaw.x * calm + follow * t.bob_yaw * swing * 0.58,
+        .roll = follow * t.bob_roll * swing * 0.62 + s.roll.x * calm,
         .cant = t.sprint_cant * s.sprint + k.roll,
         .tip = t.sprint_tip * s.sprint + k.yaw,
     };
