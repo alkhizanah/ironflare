@@ -1604,6 +1604,7 @@ pub fn main() void {
     if (std.c.getenv("DF_PVSGEN")) |out| {
         const map = std.c.getenv("DF_MAP") orelse return;
         shared.terrain.current = std.meta.stringToEnum(shared.terrain.Map, std.mem.sliceTo(map, 0)) orelse return;
+        if (shared.terrain.current == .retired_lab) return;
         shared.terrain.configure();
         shared.world.build(std.heap.page_allocator);
         pvs.generate(std.mem.sliceTo(out, 0), @tagName(shared.terrain.current));
@@ -1749,9 +1750,16 @@ fn session(ui_dir: []const u8) bool {
             brawl.disabled = std.c.getenv("DF_NOBRAWL") != null;
         }
     } else if (first and std.c.getenv("DF_MAP") != null) {
-        const name = std.c.getenv("DF_MAP").?;
+        const name = std.mem.sliceTo(std.c.getenv("DF_MAP").?, 0);
+        const map = std.meta.stringToEnum(shared.terrain.Map, name) orelse .facility;
 
-        shared.terrain.current = std.meta.stringToEnum(shared.terrain.Map, std.mem.sliceTo(name, 0)) orelse .facility;
+        if (map == .retired_lab or std.mem.eql(u8, name, "lab")) {
+            std.debug.print("Research Lab is unavailable.\n", .{});
+
+            return false;
+        }
+
+        shared.terrain.current = map;
         race.active = race.isRaceMap(shared.terrain.current) and std.c.getenv("DF_FREECAM") == null;
 
         brawl.disabled = std.c.getenv("DF_NOBRAWL") != null;
@@ -1897,7 +1905,6 @@ fn session(ui_dir: []const u8) bool {
         .desert => if (assets.mobile) "textures/frontier_ground.etc" else "textures/frontier_ground.png",
         .islands => if (assets.mobile) "textures/islands_ground.etc" else "textures/islands_ground.png",
         .japan => if (assets.mobile) "textures/japan_ground.etc" else "textures/japan_ground.png",
-        .lab => if (assets.mobile) "textures/lab_ground.etc" else "textures/lab_ground.png",
         else => null,
     };
     const detail_texture: rl.Texture2D = if (ground_file) |file| blk: {

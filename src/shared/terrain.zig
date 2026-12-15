@@ -13,12 +13,20 @@ pub const road_half: f32 = 7;
 
 pub const Map = enum {
     town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
-    construction, japan, forest, racing, lab, scifi, forest_race,
+    construction, japan, forest, racing, retired_lab, scifi, forest_race,
     desert_race,
 };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");
+
+test "the retired Lab slot preserves the remaining map IDs" {
+    try std.testing.expectEqual(@as(u8, 14), @backingInt(Map.retired_lab));
+    try std.testing.expect(registry.get(.retired_lab) == null);
+    try std.testing.expectEqual(@as(u8, 15), @backingInt(Map.scifi));
+    try std.testing.expectEqual(@as(u8, 16), @backingInt(Map.forest_race));
+    try std.testing.expectEqual(@as(u8, 17), @backingInt(Map.desert_race));
+}
 
 pub const villageMask = islands_map.villageMask;
 pub fn offshore(x: f32, z: f32) f32 {

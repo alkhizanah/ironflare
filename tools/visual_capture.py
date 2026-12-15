@@ -43,7 +43,6 @@ COMBAT_MAPS = {
     "construction": {},
     "japan": {},
     "forest": {},
-    "lab": {},
 }
 
 RACE_MAPS = {

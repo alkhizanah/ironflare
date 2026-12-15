@@ -3,7 +3,7 @@ set -eu
 
 prefix=${1:-zig-out}
 out=src/client/assets/pvs
-maps=(desert islands alpine construction japan forest lab forest_race
+maps=(desert islands alpine construction japan forest forest_race
       desert_race)
 
 for map in "${maps[@]}"; do

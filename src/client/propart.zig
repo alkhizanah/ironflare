@@ -718,7 +718,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { islands_harbour, frontier, frontier_rock, frontier_bend_rock, frontier_bend_brush, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
+const KitAtlas = enum { islands_harbour, frontier, frontier_rock, frontier_bend_rock, frontier_bend_brush, forest_camp, japan_shopfront, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -757,11 +757,6 @@ fn kitAtlas(info: props.Info) ?KitAtlas {
     if (std.mem.eql(u8, kit, "forest") and !std.mem.endsWith(u8, name, ".impostor.glb") and !namedModel(name, &.{
         "pine.glb", "pine_hp.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
     })) return .forest_camp;
-    if (std.mem.eql(u8, kit, "lab") and (std.mem.startsWith(u8, name, "lab_") or namedModel(name, &.{
-        "lockers.glb", "hood.glb",  "freezer.glb", "bsc.glb",  "reactor.glb", "ctower.glb", "otower.glb",    "glass.glb",
-        "gmod.glb",    "dome.glb",  "genset.glb",  "hvac.glb", "tank.glb",    "island.glb", "wallbench.glb", "desk.glb",
-        "fridge.glb",  "shelf.glb", "kiosk.glb",
-    }))) return .lab_surfaces;
     if (std.mem.eql(u8, kit, "japan") and namedModel(name, &.{ "board.glb", "noren.glb", "kanji.glb", "vending.glb" })) return .japan_shopfront;
     if (harbourKit(file)) return .islands_harbour;
     return null;

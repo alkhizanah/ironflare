@@ -181,7 +181,7 @@ pub fn forMap(tag: []const u8) ?*const Sky {
     if (std.mem.eql(u8, tag, "desert_race")) return &islands_cumulus;
     if (std.mem.eql(u8, tag, "forest_race")) return &forest_range;
     if (std.mem.eql(u8, tag, "japan")) return &humid_cirrus;
-    if (std.mem.eql(u8, tag, "lab") or std.mem.eql(u8, tag, "construction") or std.mem.eql(u8, tag, "forest")) return &lab_partly;
+    if (std.mem.eql(u8, tag, "construction") or std.mem.eql(u8, tag, "forest")) return &lab_partly;
 
     return null;
 }

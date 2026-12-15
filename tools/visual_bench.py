@@ -37,8 +37,7 @@ BRIDGE = "lib/arm64-v8a/libbnch.so"
 SDK = Path.home() / ".local/opt/android"
 DEVICE = "192.168.0.242:37343"
 LOGCAT_TIME_FORMAT = "+%m-%d %H:%M:%S.%3N"
-COMBAT = ("desert", "islands", "alpine", "construction", "japan",
-          "forest", "lab")
+COMBAT = ("desert", "islands", "alpine", "construction", "japan", "forest")
 RACING = ("forest_race", "desert_race")
 PHASES = {"normal": (120, 1020), "crowded": (1140, 1590)}
 PACKING = r"""

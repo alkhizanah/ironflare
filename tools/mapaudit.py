@@ -17,7 +17,6 @@ MAPS = [
     ("construction", "Construction", "industrial"),
     ("japan", "Suburb", "suburban"),
     ("forest", "Forest Camp", "nature"),
-    ("lab", "Research Lab", "industrial"),
 ]
 
 

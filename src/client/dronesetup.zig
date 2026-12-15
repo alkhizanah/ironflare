@@ -15,7 +15,7 @@ const dronemodels = @import("dronemodels.zig");
 const Map = shared.terrain.Map;
 const Mode = dronemode.Mode;
 
-const maps = [_]Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .lab };
+const maps = [_]Map{ .desert, .islands, .alpine, .construction, .japan, .forest };
 const cols = mapselect.standard_columns;
 const rows: usize = (maps.len + cols - 1) / cols;
 

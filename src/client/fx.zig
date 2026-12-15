@@ -501,7 +501,7 @@ pub fn dustColor() [3]f32 {
         .alpine => .{ 201, 211, 218 },
         .islands => .{ 195, 184, 160 },
         .forest, .forest_race, .japan => .{ 146, 138, 113 },
-        .lab, .construction => .{ 172, 167, 153 },
+        .construction => .{ 172, 167, 153 },
         else => .{ 191, 164, 131 },
     };
 }

@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${PREFIX:-$root/zig-out}
 out=$root/src/client/assets/textures
 jobs=${JOBS:-4}
-maps=(desert islands alpine construction japan forest lab forest_race)
+maps=(desert islands alpine construction japan forest forest_race)
 
 if [ "${1:-all}" != all ]; then
     maps=("$1")

@@ -228,7 +228,7 @@ fn loadBiome() ?rl.Image {
 
     // Stock arena cover uses its original biomes regardless of later material edits.
     const png: []const u8 = switch (terrain.current) {
-        inline .alpine, .construction, .desert, .forest, .islands, .japan, .lab => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
+        inline .alpine, .construction, .desert, .forest, .islands, .japan => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
         else => return null,
     };
     const image = rl.LoadImageFromMemory(".png", png.ptr, @intCast(png.len));

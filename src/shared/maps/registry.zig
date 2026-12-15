@@ -17,7 +17,6 @@ const all = struct {
     pub const construction = @import("construction.zig");
     pub const japan = @import("japan.zig");
     pub const forest = @import("forest.zig");
-    pub const lab = @import("lab.zig");
     pub const forest_race = @import("forest_race.zig");
     pub const desert_race = @import("desert_race.zig");
 };

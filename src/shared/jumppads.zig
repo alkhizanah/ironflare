@@ -97,13 +97,6 @@ const forest = [_]Pad{
     .{ .x = -1, .y = 0.3, .z = -9, .up = 16.4, .land = .{ -17, 0.69, 8.5 } },
     .{ .x = -13, .y = 0.45, .z = 17, .up = 16.19, .land = .{ -14, 0.57, -6.5 } },
 };
-const lab = [_]Pad{
-    .{ .x = 1, .y = 0, .z = 35, .up = 21.49, .land = .{ 1, 8.3, 49 } },
-    .{ .x = -29, .y = 0, .z = 49, .up = 21.49, .land = .{ -15.5, 8.3, 50.5 } },
-    .{ .x = 41, .y = 0, .z = -57, .up = 21.13, .land = .{ 52, 7.95, -57.5 } },
-    .{ .x = -53, .y = 0, .z = -23, .up = 21.49, .land = .{ -62, 8.3, -12.5 } },
-};
-
 pub fn forMap(m: terrain.Map) []const Pad {
     return switch (m) {
         .desert => &desert,
@@ -112,7 +105,6 @@ pub fn forMap(m: terrain.Map) []const Pad {
         .construction => &construction,
         .japan => &japan,
         .forest => &forest,
-        .lab => &lab,
         else => &.{},
     };
 }

@@ -26,7 +26,6 @@ alpine 180 100 74 -0.54
 construction 45 112 42 -0.28
 japan 45 112 46 -0.30
 forest 0 100 74 -0.54
-lab 45 112 42 -0.28
 "
 
 xvfb_log=$work/display

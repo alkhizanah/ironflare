@@ -261,7 +261,7 @@ fn deliver(addr: Addr, data: []u8) void {
 
             if (!r.ok) return;
 
-            if (map >= map_count) return reject(addr, 0, .bad_map, nonce);
+            if (map >= map_count or map == @backingInt(Map.retired_lab)) return reject(addr, 0, .bad_map, nonce);
 
             var code: ?u16 = null;
 

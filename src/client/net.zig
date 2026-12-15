@@ -443,6 +443,13 @@ fn begin(kind: Ask) void {
 }
 
 pub fn create(m: u8) void {
+    if (m == @backingInt(shared.terrain.Map.retired_lab)) {
+        status = .rejected;
+        reason = .bad_map;
+
+        return;
+    }
+
     ask_map = m;
     creator = true;
     gave_up = false;
@@ -697,7 +704,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (!complete or status != .waiting or n != nonce) return;
 
-    if (m >= std.enums.values(shared.terrain.Map).len) {
+    if (m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
         code = h.code;
         token = h.token;
         leave();

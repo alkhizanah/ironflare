@@ -20,10 +20,6 @@ FOREST_LEAF = {"mul": [1.39, 1.17, 1.31]}
 FOREST_BARK = {"mul": [0.84, 0.83, 0.82]}
 
 KINDS = {
-    "lab/tree": {"pack": "rally", "node": "Oak (summer)", "height": 8.6, "leaf": GREEN, "bark": BARK, "keep0": 0.8, "grow0": 1.05},
-    "lab/tree2": {"pack": "rally", "node": "Hornbeam (summer)", "height": 5.9, "leaf": GREEN, "bark": BARK, "keep0": 0.75, "grow0": 1.05},
-    "lab/pit": {"pack": "rally", "node": "Beech (summer)", "height": 8.0, "leaf": GREEN, "bark": {"mul": [0.85, 0.85, 0.85]}, "keep0": 0.6, "grow0": 1.08},
-    "lab/shrub": {"pack": "rally", "node": "Hedge cypress (summer)", "height": 3.1, "leaf": GREEN, "bark": BARK, "keep0": 0.35, "grow0": 1.2},
     "japan/tree": {"pack": "rally", "node": "Walnut (summer)", "height": 7.3, "leaf": GREEN, "bark": BARK, "keep0": 0.6, "grow0": 1.08},
     "japan/maple": {"pack": "rally", "node": "Plane (summer)", "height": 6.3,
                     "leaf": {"hue": [0.72, 0.2, 0.1], "hue2": [0.9, 0.5, 0.14], "hue_contrast": 0.5}, "bark": BARK, "keep0": 0.8, "grow0": 1.05},

@@ -24,7 +24,7 @@ pub const Mission = struct {
 };
 
 pub const per_map = 4;
-pub const maps = [_]Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .lab };
+pub const maps = [_]Map{ .desert, .islands, .alpine, .construction, .japan, .forest };
 pub const lives: u8 = 3;
 pub const time_points: u32 = 10;
 pub const life_points: u32 = 300;
@@ -44,7 +44,6 @@ const titles = [maps.len][per_map][:0]const u8{
     .{ "Site road convoy", "Crane yard AA", "Gravel fuel depot", "Quarry battery" },
     .{ "Hill road convoy", "Castle hill AA", "Harbour fuel store", "Terrace battery" },
     .{ "Logging road convoy", "Canopy radar", "Lumber yard fuel", "Clearing battery" },
-    .{ "Supply convoy", "Perimeter air defense", "Coolant depot", "Test range battery" },
 };
 
 pub fn foeKind(i: usize) u8 {
@@ -221,9 +220,6 @@ test "every map has four distinct ground missions with their own names" {
 
         try testing.expectEqual([per_map]Goal{ .convoy, .defense, .depot, .artillery }, goals);
     }
-
-    try testing.expect(get(.lab, 0).vehicles > get(.desert, 0).vehicles);
-    try testing.expect(get(.lab, 0).tanks > 0);
 }
 
 test "convoy missions are won by kills and lost by escapes" {
