@@ -18,21 +18,66 @@ vec3 scatteredDaylight(vec3 sky, vec3 d, float h) {
     return mix(sky, max(sky, cloud), cover * 0.87);
 }
 
-vec3 starlight(vec2 p, float population, float dust) {
+// Keep positions fixed on the celestial sphere. Transform the offset back
+// to pixels so wide camera angles don't stretch point sources into streaks.
+vec3 starlight(vec2 p, float population) {
     vec2 cell = floor(p);
     vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
     h += dot(h, h.yzx + 33.33);
     h = fract((h.xxy + h.yzz) * h.zyx);
     vec2 q = fract(p) - (0.12 + h.xy * 0.76);
-    float px = max(length(fwidth(p)) * 0.59, 0.025);
-    float rare = smoothstep(0.942, 1.0, h.z);
-    float r = 0.048 + 0.061 * rare;
-    // Reduce peak energy as the projected star becomes subpixel.
-    float w = max(px, r);
-    float flux = (0.31 + 1.1 * rare) * min(1.0, r / px);
-    float point = exp2(-dot(q,q) * 2.4 / (w * w));
-    vec3 tint = mix(vec3(0.78,0.88,1.0), vec3(1.0,0.88,0.73), smoothstep(0.75,1.0,h.x));
-    return tint * point * flux * step(1.0 - population - 0.32 * dust, h.z);
+    vec2 dx = dFdx(p), dy = dFdy(p);
+    vec2 offset = vec2(dy.y*q.x - dy.x*q.y, dx.x*q.y - dx.y*q.x);
+    offset /= max(abs(dx.x*dy.y - dx.y*dy.x), 1e-7);
+    float r2 = dot(offset,offset);
+    float m = max(0.0, 1.0 - (1.0-h.z) / population);
+    float rare = m*m*m*m;
+    rare *= rare;
+    float core = exp2(-r2 * (3.15 - rare * 1.75));
+    float flux = core * (0.18*m + 1.04*rare*rare) + 0.105*rare*rare*exp2(-r2*0.28);
+    float color = fract(dot(h.xy,vec2(17.2,41.3)));
+    return mix(vec3(0.76,0.86,1.0),vec3(1.0,0.91,0.76),smoothstep(0.52,0.97,color)) * flux;
+}
+
+float basin(vec2 p, vec2 center, vec2 scale) {
+    vec2 v = (p-center)*scale;
+    return dot(v,v);
+}
+
+// Project the near face into a tangent frame aligned with the light.
+// Only pixels on the disk need the lunar seas and highland detail.
+vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
+    const float radius = 0.027;
+    float pixel = max(length(dFdx(d)),length(dFdy(d)));
+    float aa = 0.65*pixel;
+    float rim = max(angle-radius,0.0);
+    float halo = 0.085*exp2(-39.0*angle*angle) + 0.21*exp2(-450.0*rim*rim) + 0.30*exp2(-rim*140.0);
+    sky += vec3(0.54,0.69,0.92)*halo*(1.0-0.48*weather.z);
+    if (angle >= radius+aa) return sky;
+
+    vec2 uv = vec2(dot(d.xz,vec2(-axis.y,axis.x)),
+                   d.y*length(sunDir.xz) - dot(d.xz,axis)*sunDir.y) / radius;
+    uv = mat2(0.96,-0.28,0.28,0.96)*uv;
+    float z = sqrt(max(0.0,1.0-dot(uv,uv)));
+    float lod = log2(512.0*pixel/radius);
+    vec2 warp = vec2(textureLod(cloudTex,uv*0.23,lod-2.1).r,
+                     textureLod(cloudTex,uv.yx*0.42+0.33,lod-1.25).r)-0.5;
+    float stone = textureLod(cloudTex,uv*0.87,lod-0.2).r-0.5;
+    vec2 q = uv+warp*0.41;
+    float west = min(basin(q,vec2(-0.59,0.10),vec2(3.85,2.3)),
+                     basin(q,vec2(-0.31,0.48),vec2(2.95,3.4)));
+    west = min(west,basin(q,vec2(-0.32,-0.28),vec2(4.3,5.9)));
+    float east = min(basin(q,vec2(0.22,0.43),vec2(4.8,5.0)),
+                     basin(q,vec2(0.46,0.15),vec2(4.35,4.55)));
+    east = min(east,basin(q,vec2(0.68,-0.07),vec2(6.6,6.5)));
+    east = min(east,basin(q,vec2(0.79,0.34),vec2(8.0,7.3)));
+    float highland = smoothstep(0.35,1.42,min(west,east)+stone*2.2);
+    float light = dot(vec3(uv,z),vec3(-0.27,0.18,0.94));
+    float albedo = 0.74+0.23*highland+0.48*stone+0.23*warp.x;
+    albedo += 0.22*exp2(-basin(uv,vec2(-0.14,-0.68),vec2(11.0)));
+    vec3 disk = vec3(0.89,0.94,1.0)*albedo*(0.65+0.38*smoothstep(-0.15,0.42,light))
+              + vec3(0.055,0.069,0.096);
+    return mix(disk*(1.0-0.09*weather.z),sky,smoothstep(radius-aa,radius+aa,angle));
 }
 
 // Reuse the mipmapped cloud field. Independent, warped fields erode the
@@ -92,19 +137,16 @@ vec3 environmentSky(vec3 d, float h) {
         float dust = 0.0;
         float fade = smoothstep(0.025,0.28,h);
         if (celestial.x > 0.0) sky += milkyWay(p,dust) * fade;
-        vec3 dots = starlight(p * 136.0,0.31,dust);
+        float cluster = celestial.x > 0.0 ? dust : smoothstep(0.25,0.78,fbm(p*7.3));
+        float population = (0.19+0.23*cluster+0.11*dust)*(1.0+h)*(1.0+h);
+        vec3 dots = starlight(p*166.0,min(0.93,population*0.55));
         if (celestial.x > 0.0) {
-            dots += starlight(p.yx * 378.0 + 2.2,0.34,dust) * (0.81 + dust * 1.54);
+            dots += starlight(p.yx*378.0+2.2,0.19+0.39*dust)*(0.31+0.62*dust);
         } else {
-            float moon = 1.0 - weather.z * 0.49;
             float angle = length(d-sunDir);
-            float mask = 1.0 - smoothstep(0.033,0.036,angle);
-            float rock = fbm(p * 145.0) + 0.36 * fbm(p.yx * 394.0);
-            sky += vec3(0.21,0.34,0.53) * (0.22*pow(s,54.0)+0.54*pow(s,570.0)) * moon;
-            vec3 disk = vec3(0.83,0.92,1.0) * (0.79 + 0.32*smoothstep(0.43,0.94,rock));
-            sky = mix(sky,disk,mask * moon);
-            dots *= smoothstep(0.037,0.13,angle);
+            dots *= smoothstep(0.032,0.17,angle);
             if (weather.z > 0.0 && h < 0.94) sky += aurora(d) * (1.0-smoothstep(0.72,0.94,h));
+            sky = moonlight(sky,d,axis,angle);
         }
         return sky + dots * fade;
     }
