@@ -82,6 +82,7 @@ const Woods = struct {
     species: woodland.Species,
     margin: f32,
     spacing: f32 = 12,
+    thin: f32 = 0,
 };
 
 const Stand = struct {
@@ -94,6 +95,7 @@ const Stand = struct {
     reach: f32 = 250,
     low: f32 = -99,
     skip: []const api.Zone = &.{},
+    thin: f32 = 0,
 };
 
 const Venue = struct {
@@ -228,24 +230,23 @@ pub const forest = Circuit("forest", @import("forest.zig").def, .{
     .sites = &.{},
     .roadside = kinds(fk, &.{.pine}),
     .landmarks = kinds(fk, &.{.lookout}),
-    .frontage = kinds(fk, &.{.ranger}),
+    .frontage = &.{},
     .lake = 0,
     .woods = .{
         .species = .{ .conifer = fk_kit.of(.pine), .conifer_group = fk_kit.of(.pine), .hardwoods = .{ fk_kit.of(.pine), fk_kit.of(.oak) }, .pioneer = fk_kit.of(.pine), .sapling = fk_kit.of(.young) },
         .margin = 34,
         .spacing = 13,
+        .thin = 0.6,
     },
     .borrow = &scan_set,
     .stands = &.{
-        .{ .kinds = kinds(fk, &.{ .tuft, .fern, .rock, .tuft, .rock, .fern, .tuft, .rock, .fallen, .boulder, .fern }), .margin = 2.3, .spacing = 2.8, .scale = .{ 0.8, 1.55 }, .slope = 0.4, .cover = 0.15, .reach = 21 },
-        .{ .kinds = kinds(fk, &.{ .rock, .pine, .boulder, .fern, .rock, .pine }), .margin = 5.5, .spacing = 5.8, .scale = .{ 0.95, 1.70 }, .slope = 0.48, .cover = 0.19, .reach = 29 },
-        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pine, .pine, .boulder, .pine }), .margin = 13, .spacing = 6.8, .scale = .{ 1.0, 2.25 }, .slope = 0.48, .cover = 0.36, .reach = 72 },
-        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pines, .pine, .pine }), .margin = 43, .spacing = 10, .scale = .{ 1.3, 2.35 }, .slope = 0.5, .cover = 0.33 },
+        .{ .kinds = kinds(fk, &.{ .tuft, .fern, .rock, .tuft, .rock, .fern, .tuft, .rock, .fallen, .boulder, .fern }), .margin = 2.3, .spacing = 2.8, .scale = .{ 0.8, 1.55 }, .slope = 0.4, .cover = 0.15, .reach = 21, .thin = 0.9 },
+        .{ .kinds = kinds(fk, &.{ .rock, .pine, .boulder, .fern, .rock, .pine }), .margin = 5.5, .spacing = 5.8, .scale = .{ 0.95, 1.70 }, .slope = 0.48, .cover = 0.19, .reach = 29, .thin = 0.5 },
+        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pine, .pine, .boulder, .pine }), .margin = 13, .spacing = 6.8, .scale = .{ 1.0, 2.25 }, .slope = 0.48, .cover = 0.36, .reach = 72, .thin = 0.5 },
+        .{ .kinds = kinds(fk, &.{ .pine, .pine, .pines, .pine, .pine }), .margin = 43, .spacing = 10, .scale = .{ 1.3, 2.35 }, .slope = 0.5, .cover = 0.33, .thin = 0.6 },
     },
     .rows = &.{
         .{ .zone = .town, .kinds = kinds(fk, &.{.fence}), .every = 2.56, .offset = .{ 3.4, 3.4 }, .side = .right, .loose = 0, .slope = 0.6 },
-        .{ .zone = .town, .kinds = kinds(fk, &.{ .walltent, .kiosk, .tent, .walltent, .table, .tent }), .every = 8, .offset = .{ 6, 8 }, .side = .right, .slope = 0.7 },
-        .{ .zone = .town, .kinds = kinds(fk, &.{ .cooler, .bench, .barrel, .bench, .lantern }), .every = 14, .offset = .{ 8, 20 }, .side = .right, .spin = true, .slope = 0.7 },
         .{ .zone = .town, .kinds = kinds(fk, &.{ .pines, .pine, .pines }), .every = 10, .offset = .{ 14, 26 }, .side = .right, .scale = .{ 1.6, 2.2 }, .spin = true, .slope = 0.6 },
         .{ .zone = .town, .kinds = kinds(fk, &.{ .birch, .pine, .young, .pines }), .every = 14, .offset = .{ 8, 20 }, .side = .left, .scale = .{ 1.4, 2.2 }, .spin = true, .slope = 0.6 },
         .{ .zone = .grove, .kinds = kinds(fk, &.{ .pine, .pine, .pine, .rock }), .every = 16, .offset = .{ 15, 33 }, .scale = .{ 1.35, 2.2 }, .spin = true, .slope = 0.6 },
@@ -263,17 +264,9 @@ pub const forest = Circuit("forest", @import("forest.zig").def, .{
         .{ .zone = .water, .kinds = kinds(fk, &.{ .pine, .pines, .birch, .pines, .pine }), .every = 13, .offset = .{ 8, 18 }, .side = .right, .scale = .{ 1.4, 2.1 }, .spin = true, .slope = 0.55 },
     },
     .features = &.{
-        feature(fk.washhouse, 0.225, -14, 0, 1.45),
-        feature(fk.hiproof, 0.25, -15, 0, 1.4),
-        feature(fk.woodshed, 0.205, -12, 0, 1.3),
-        feature(fk.rack, 0.24, 9, 0, 1.3),
-        feature(fk.ranger, 0.27, 12, 0, 1.2),
-        feature(fk.leanto, 0.212, 8, 0, 1.3),
         feature(fk.lookout, 0.58, -16, 0, 1.2),
         feature(fk.dock, 0.87, -9, 0, 1.4),
         feature(fk.dock, 0.885, -10, 0, 1.3),
-        feature(fk.aframe, 0.905, 16, 0, 1.1),
-        feature(fk.logcabin, 0.80, 15, 0, 1.1),
     },
 });
 fn kinds(comptime E: type, comptime values: []const E) []const api.Kind {
@@ -592,7 +585,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             lay(b, venue.extra);
             for (venue.stands, 0..) |stand, n| plant(b, stand, n);
 
-            if (venue.woods) |w| woodland.populate(b, def.half, w.spacing, w.species, woods);
+            if (venue.woods) |w| woodland.populate(b, def.half, w.spacing, w.species, woods, w.thin);
 
             for (venue.features) |f| {
                 const index: usize = @intFromFloat(@mod(f.at, 1) * @as(f32, @floatFromInt(samples.len)));
@@ -632,6 +625,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                     const species = t.fbm(px * 0.021 + @as(f32, @floatFromInt(seed)) * 1.7 + 11, pz * 0.019 - 7);
                     const slot: usize = @intFromFloat(@max(0, species * 2.4 + rng.next() * 0.6) * @as(f32, @floatFromInt(stand.kinds.len)));
                     const kind = stand.kinds[slot % stand.kinds.len];
+                    if (cover < stand.cover + stand.thin) continue;
                     const info = api.props.info(kind);
                     const radius = @max(info.max[0] - info.min[0], info.max[2] - info.min[2]) * size * info.scale * 0.5;
                     if (distance < stand.margin + @min(radius, 6) * 0.6) continue;

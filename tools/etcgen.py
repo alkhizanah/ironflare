@@ -120,6 +120,14 @@ def mip_chain(image, count, mode):
     if mode == "F":
         return coverage_chain(image, count)
 
+    if mode == "D":
+        out = [image]
+
+        while len(out) < count:
+            out.append(out[-1].reduce(2))
+
+        return out
+
     out = [image]
 
     while len(out) < count:
@@ -163,13 +171,16 @@ def encode_chain(chain, rgba, flag):
 
 
 def work(job):
-    root, out_root, entry = job
+    root, out_root, entry, strict = job
     data = encode(entry, root)
-    target = os.path.join(out_root, entry["p"])
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    open(target, "wb").write(data)
+    matches = sha(data) == entry["o"]
 
-    return entry["p"], sha(data) == entry["o"]
+    if matches or not (strict or entry.get("required")):
+        target = os.path.join(out_root, entry["p"])
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        open(target, "wb").write(data)
+
+    return entry["p"], matches
 
 
 def plan(root, entries):
@@ -209,10 +220,17 @@ def main():
     manifest = json.load(open(MANIFEST))
     jobs, stale = plan(root, manifest["entries"])
     workers = int(os.environ.get("ETCGEN_JOBS", os.cpu_count() or 1))
+    required = {entry["p"] for entry in manifest["entries"] if entry.get("required")}
+    needed = {entry["p"] for entry in jobs}
+    missing = sorted(path for path in required - needed if not os.path.isfile(os.path.join(root, path)))
+
+    if missing:
+        sys.exit("etcgen: required textures have missing or changed sources: " + ", ".join(missing))
+
     bad = []
 
     with Pool(workers) as pool:
-        for path, ok in pool.imap_unordered(work, [(root, out_root, e) for e in jobs], chunksize=1):
+        for path, ok in pool.imap_unordered(work, [(root, out_root, e, strict) for e in jobs], chunksize=1):
             if not ok:
                 bad.append(path)
 
@@ -224,7 +242,7 @@ def main():
     for path in sorted(bad):
         print(f"etcgen: checksum mismatch {path}")
 
-    if bad and strict:
+    if bad and (strict or required.intersection(bad)):
         sys.exit(1)
 
 

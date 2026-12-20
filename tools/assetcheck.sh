@@ -30,6 +30,7 @@ for map in $maps; do
 done
 
 python3 -I - "$root" "$work" "$maps" "$@" <<'PY'
+import hashlib
 import json
 import os
 import posixpath
@@ -141,7 +142,7 @@ for name in maps:
 
                 level = 0
                 for token in tokens:
-                    if token == "foliage":
+                    if token in ("foliage", "mobile"):
                         continue
                     if token == "impostor":
                         next(tokens, None)
@@ -167,8 +168,26 @@ for name in maps:
 
     want(f"pvs/{name}.bin", name)
 
-    if has(f"pvs/{name}.props"):
+    if name in {"japan", "desert", "islands"} or has(f"pvs/{name}.props"):
         want(f"pvs/{name}.props", name)
+
+    # A package built from incomplete inputs can still pass a package CRC
+    # comparison. Check the source bakes and all referenced probes too.
+    for suffix in ("ao.png", "sky.png", "probes"):
+        want(f"tracks/{name}.{suffix}", name)
+    stems = ["lit", "road_lit"] if name in {"desert_race", "forest_race"} else ["lit"]
+    for stem in stems:
+        want(f"textures/{name}_{stem}.etc", name)
+        want(f"textures/{name}_{stem}.bin.zst", name)
+
+    probes = f"tracks/{name}.probes"
+    if has(probes):
+        with open(os.path.join(assets, probes)) as f:
+            positions = [line for line in f if line.strip()]
+        if not positions:
+            errors.append(f"{probes}: no reflection probes")
+        for i in range(len(positions)):
+            want(f"tracks/{name}.probe{i}.jpg", name)
 
 fleet = source("fleet.zig")
 heroes = re.findall(r'\.dir = "(\w+)".*?\.split = (true|false)', fleet)
@@ -249,13 +268,90 @@ for folder, _, files in os.walk(assets):
                 if "indices" in prim and count > 65536:
                     errors.append(f"{os.path.relpath(path, assets)}: {count} indexed vertices in one primitive, raylib truncates to 16 bit (tools/glbsplit.py)")
 
+# A clean checkout can omit ETC files generated during Android staging.
+# Match etcgen.plan's source checksum rule and require the actual APK entry.
+missing_etc = {rel for rel in need if rel.endswith(".etc") and not has(rel)}
+generated_etc = set()
+if missing_etc:
+    with open(os.path.join(root, "tools/etcgen.json")) as manifest:
+        for recipe in json.load(manifest)["entries"]:
+            rel = recipe["p"]
+            if rel not in missing_etc or os.path.exists(os.path.join(assets, rel)):
+                continue
+            src = recipe["src"][0]
+            if has(src):
+                with open(os.path.join(assets, src), "rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() == recipe["s"]:
+                        generated_etc.add(rel)
+
 for rel, why in sorted(need.items()):
-    if not has(rel):
+    if not has(rel) and rel not in generated_etc:
         errors.append(f"missing {rel} ({', '.join(sorted(why))})")
 
 def crc(path):
     with open(path, "rb") as f:
         return zlib.crc32(f.read())
+
+
+def unpacked_crc(path, data):
+    if not path.endswith(".glb") or data[:4] not in (b"DFI1", b"DFI2"):
+        return zlib.crc32(data)
+
+    padded = data[:4] == b"DFI2"
+    padding_flag = 1 << 31
+
+    def invalid():
+        raise ValueError(f"{path}: invalid GLB geometry table")
+
+    if len(data) < 28:
+        invalid()
+
+    version, size, json_size = struct.unpack_from("<III", data, 4)
+    start = 28 + json_size
+
+    if (version != 2 or not start <= size < len(data) or
+            json_size % 4 or (len(data) - size) % 8 or
+            data[16:20] != b"JSON" or data[start - 4:start] != b"BIN\0" or
+            struct.unpack_from("<I", data, start - 8)[0] != size - start):
+        invalid()
+
+    restored = bytearray(data[:size])
+    restored[:4] = b"glTF"
+    end = start
+
+    found_padding = False
+    for offset, entry in struct.iter_unpack("<II", data[size:]):
+        padding = bool(entry & padding_flag)
+        count = entry & ~padding_flag
+        stride = 8 if padding else 2
+        if (padding and not padded or offset < end or offset % 2 or
+                count < 128 or count > (size - offset) // stride):
+            invalid()
+        end = offset + stride * count
+
+        if padding:
+            if any(data[offset + 6 * count:end]):
+                invalid()
+            found_padding = True
+            for i in range(count):
+                src = offset + 6 * i
+                dst = offset + 8 * i
+                restored[dst:dst + 8] = data[src:src + 6] + b"\0\0"
+            continue
+
+        previous = 0
+        for i in range(0, count, 512):
+            n = min(512, count - i)
+            block = offset + 2 * i
+            for j in range(n):
+                word = data[block + j] | (data[block + n + j] << 8)
+                previous = (previous + ((word >> 1) ^ -(word & 1))) & 65535
+                struct.pack_into("<H", restored, block + 2 * j, previous)
+
+    if padded and not found_padding:
+        invalid()
+
+    return zlib.crc32(restored)
 
 
 def packaged(read, names):
@@ -268,11 +364,13 @@ def packaged(read, names):
             with tarfile.open(fileobj=io.BytesIO(compression.zstd.decompress(data))) as t:
                 for m in t.getmembers():
                     if m.isfile():
-                        sums[name[: -len(".tar.zst")] + "/" + m.name] = zlib.crc32(t.extractfile(m).read())
+                        path = name[: -len(".tar.zst")] + "/" + m.name
+                        sums[path] = unpacked_crc(path, t.extractfile(m).read())
         elif name.endswith(".zst"):
-            sums.setdefault(name[:-4], zlib.crc32(compression.zstd.decompress(data)))
+            path = name[:-4]
+            sums.setdefault(path, unpacked_crc(path, compression.zstd.decompress(data)))
         else:
-            sums[name] = zlib.crc32(data)
+            sums[name] = unpacked_crc(name, data)
 
     return sums
 
@@ -306,6 +404,8 @@ for target in targets:
         names = [i.filename[len("assets/"):] for i in z.infolist() if i.filename.startswith("assets/")]
         sums = packaged(lambda name: z.read("assets/" + name), names)
         want_crc = expected("android")
+        for rel in sorted(generated_etc - want_crc.keys()):
+            errors.append(f"{target}: generation failed for {rel}")
     else:
         base = os.path.join(target, "share", "ironflare")
         names = [os.path.relpath(os.path.join(d, f), base) for d, _, fs in os.walk(base) for f in fs]

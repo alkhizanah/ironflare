@@ -365,9 +365,19 @@ fn forcedLod() ?u8 {
         forced_read = true;
 
         if (std.c.getenv("DF_CARLOD")) |t| forced_lod = std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch null;
+        if (@import("walkcam.zig").setting("DF_CARLOD", "debug.df.carlod")) |f| forced_lod = @intFromFloat(f);
+        if (@import("walkcam.zig").setting("DF_CARFAR", "debug.df.carfar")) |f| car_far_px = f;
     }
 
     return forced_lod;
+}
+
+var whole_px: ?f32 = null;
+
+fn wholePx() f32 {
+    if (whole_px == null) whole_px = @import("walkcam.zig").setting("DF_CARWHOLE", "debug.df.carwhole") orelse 95;
+
+    return whole_px.?;
 }
 
 var spin_test: ?bool = null;
@@ -526,8 +536,18 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
                 art.far_lamp = rearLampCopy(part.*.?, hero);
             }
 
-            mesh.dropCpu(part.*.?);
+            if (part != &art.far and part != &art.wheel_far and part != &art.rear_far) mesh.dropCpu(part.*.?);
         }
+    }
+
+    if (assets.mobile and art.distant == null and vehicle.specs[hero.kind].class != .bike) {
+        if (art.far) |far| if (art.wheel_far) |front| {
+            art.distant = distantCopy(far, front, art.rear_far orelse front, hero);
+        };
+    }
+
+    for ([_]?rl.Model{ art.far, art.wheel_far, art.rear_far }) |part| {
+        if (part) |m| mesh.dropCpu(m);
     }
 
     art.body = mergeMaterials(art.body, &masks, slot, maps != null, &flat_used);
@@ -938,6 +958,207 @@ fn mergeMaterials(model: rl.Model, masks: *const Masks, slot: usize, can_flat: b
     return result;
 }
 
+const material_maps = 12;
+
+const Piece = struct {
+    mesh: rl.Mesh,
+    owner: usize,
+    flip: bool,
+    offset: Vec3,
+};
+
+fn sameLook(a: rl.Material, b: rl.Material) bool {
+    const x = a.maps[0];
+    const y = b.maps[0];
+
+    return x.texture.id == y.texture.id and std.meta.eql(x.color, y.color);
+}
+
+fn distantCopy(far: rl.Model, front: rl.Model, rear: rl.Model, h: Hero) ?rl.Model {
+    var pieces: [192]Piece = undefined;
+    var n: usize = 0;
+    var looks: [64]?rl.Material = @splat(null);
+    const s = h.scale;
+
+    for (0..@intCast(far.meshCount)) |i| {
+        if (n == pieces.len) return null;
+
+        pieces[n] = .{ .mesh = far.meshes[i], .owner = @intCast(far.meshMaterial[i]), .flip = false, .offset = .{} };
+        n += 1;
+    }
+
+    for ([_]rl.Model{ front, rear }, [_]Vec3{ h.front, h.rear }) |wheel, base| {
+        for ([_]f32{ 1, -1 }) |side| {
+            for (0..@intCast(wheel.meshCount)) |i| {
+                if (n == pieces.len) return null;
+
+                pieces[n] = .{ .mesh = wheel.meshes[i], .owner = @intCast(wheel.meshMaterial[i]), .flip = side < 0, .offset = vec(base.x * side / s, base.y / s, base.z / s) };
+                n += 1;
+            }
+        }
+    }
+
+    for ([_]rl.Model{ far, front, rear }) |model| {
+        for (0..@intCast(model.meshCount)) |i| {
+            const owner: usize = @intCast(model.meshMaterial[i]);
+            const material = model.materials[owner];
+
+            if (owner >= looks.len) return null;
+
+            if (looks[owner]) |seen| {
+                if (!sameLook(seen, material)) return null;
+            } else {
+                looks[owner] = material;
+            }
+        }
+    }
+
+    for (pieces[0..n]) |p| {
+        if (p.mesh.vertices == null or p.mesh.normals == null or p.mesh.boneIndices != null) return null;
+    }
+
+    var meshes: [64]rl.Mesh = undefined;
+    var owners: [64]c_int = undefined;
+    var out_n: usize = 0;
+    var taken: [192]bool = @splat(false);
+
+    for (0..n) |i| {
+        if (taken[i]) continue;
+
+        if (out_n == meshes.len) return null;
+
+        var members: [192]usize = undefined;
+        var count: usize = 0;
+        var verts: usize = 0;
+
+        for (i..n) |k| {
+            if (taken[k] or pieces[k].owner != pieces[i].owner) continue;
+
+            const vc: usize = @intCast(pieces[k].mesh.vertexCount);
+
+            if (count > 0 and verts + vc > 65535) continue;
+
+            members[count] = k;
+            count += 1;
+            verts += vc;
+            taken[k] = true;
+        }
+
+        meshes[out_n] = placed(pieces[0..n], members[0..count]);
+        owners[out_n] = @intCast(pieces[i].owner);
+        out_n += 1;
+    }
+
+    var mat_n: usize = 0;
+
+    for (looks, 0..) |l, k| {
+        if (l != null) mat_n = k + 1;
+    }
+
+    var result = far;
+
+    result.meshCount = @intCast(out_n);
+    result.materialCount = @intCast(mat_n);
+    result.meshes = @ptrCast(@alignCast(rl.MemAlloc(@intCast(out_n * @sizeOf(rl.Mesh)))));
+    result.materials = @ptrCast(@alignCast(rl.MemAlloc(@intCast(mat_n * @sizeOf(rl.Material)))));
+    result.meshMaterial = @ptrCast(@alignCast(rl.MemAlloc(@intCast(out_n * @sizeOf(c_int)))));
+
+    for (0..mat_n) |k| {
+        var material = looks[k] orelse far.materials[0];
+        const maps: [*]rl.MaterialMap = @ptrCast(@alignCast(rl.MemAlloc(@intCast(material_maps * @sizeOf(rl.MaterialMap)))));
+
+        @memcpy(maps[0..material_maps], material.maps[0..material_maps]);
+        material.maps = maps;
+        result.materials[k] = material;
+    }
+
+    for (0..out_n) |k| {
+        result.meshes[k] = meshes[k];
+        result.meshMaterial[k] = owners[k];
+    }
+
+    rl.TraceLog(rl.LOG_INFO, "Distant vehicle %s: %d draws from %d", h.dir.ptr, @as(c_int, @intCast(out_n)), @as(c_int, @intCast(n)));
+
+    return result;
+}
+
+fn placed(pieces: []const Piece, members: []const usize) rl.Mesh {
+    var verts: usize = 0;
+    var tris: usize = 0;
+    var tangents = true;
+    var colors = false;
+
+    for (members) |k| {
+        const m = pieces[k].mesh;
+
+        verts += @intCast(m.vertexCount);
+        tris += @intCast(m.triangleCount);
+        if (m.tangents == null) tangents = false;
+        if (m.colors != null) colors = true;
+    }
+
+    var out: rl.Mesh = std.mem.zeroes(rl.Mesh);
+
+    out.vertexCount = @intCast(verts);
+    out.triangleCount = @intCast(tris);
+    out.vertices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 3 * 4))));
+    out.normals = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 3 * 4))));
+    out.texcoords = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 2 * 4))));
+    if (tangents) out.tangents = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 4 * 4))));
+    if (colors) out.colors = @ptrCast(rl.MemAlloc(@intCast(verts * 4)));
+    out.indices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(@max(1, tris * 3) * @sizeOf(c_ushort)))));
+
+    var vbase: usize = 0;
+    var ibase: usize = 0;
+
+    for (members) |k| {
+        const p = pieces[k];
+        const m = p.mesh;
+        const vc: usize = @intCast(m.vertexCount);
+        const tc: usize = @intCast(m.triangleCount);
+        const sign: f32 = if (p.flip) -1 else 1;
+
+        for (0..vc) |v| {
+            const dst = vbase + v;
+
+            out.vertices[dst * 3] = m.vertices[v * 3] * sign + p.offset.x;
+            out.vertices[dst * 3 + 1] = m.vertices[v * 3 + 1] + p.offset.y;
+            out.vertices[dst * 3 + 2] = m.vertices[v * 3 + 2] * sign + p.offset.z;
+            out.normals[dst * 3] = m.normals[v * 3] * sign;
+            out.normals[dst * 3 + 1] = m.normals[v * 3 + 1];
+            out.normals[dst * 3 + 2] = m.normals[v * 3 + 2] * sign;
+            out.texcoords[dst * 2] = if (m.texcoords != null) m.texcoords[v * 2] else 0;
+            out.texcoords[dst * 2 + 1] = if (m.texcoords != null) m.texcoords[v * 2 + 1] else 0;
+
+            if (tangents) {
+                out.tangents[dst * 4] = m.tangents[v * 4] * sign;
+                out.tangents[dst * 4 + 1] = m.tangents[v * 4 + 1];
+                out.tangents[dst * 4 + 2] = m.tangents[v * 4 + 2] * sign;
+                out.tangents[dst * 4 + 3] = m.tangents[v * 4 + 3];
+            }
+
+            if (colors) {
+                const src: [4]u8 = if (m.colors != null) .{ m.colors[v * 4], m.colors[v * 4 + 1], m.colors[v * 4 + 2], m.colors[v * 4 + 3] } else .{ 255, 255, 255, 255 };
+
+                @memcpy(out.colors[dst * 4 .. dst * 4 + 4], &src);
+            }
+        }
+
+        for (0..tc * 3) |q| {
+            const idx: usize = if (m.indices != null) m.indices[q] else q;
+
+            out.indices[ibase + q] = @intCast(vbase + idx);
+        }
+
+        vbase += vc;
+        ibase += tc * 3;
+    }
+
+    rl.UploadMesh(&out, false);
+
+    return out;
+}
+
 fn joined(model: rl.Model, members: []const usize, flat: bool, slot: usize) rl.Mesh {
     var verts: usize = 0;
     var tris: usize = 0;
@@ -1316,11 +1537,12 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     const choice = if (assets.mobile) ha.mobile_lods[wanted] orelse return else Lod{ .body = wanted, .wheels = if (wanted < 2) .full else if (ha.wheel_far != null) .far else .tyre };
     const level = choice.body;
     const tiny = (shadow and level == 2) or (if (forcedLod()) |f| f == 3 else px < car_far_px);
-    const body = switch (level) {
+    const leveled = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,
-        else => (if (tiny and (!assets.mobile or ha.mobile_distant)) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
+        else => (if ((tiny or (assets.mobile and !shadow)) and (!assets.mobile or ha.mobile_distant)) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
     };
+    const body = if (assets.mobile and !shadow and small_rival and ha.mobile_distant and level < 2 and px < wholePx()) ha.distant orelse leveled else leveled;
     const whole = ha.distant != null and body.meshes == ha.distant.?.meshes;
 
     if (!shadow and far2 < soft_reach * soft_reach) contactShadow(pos.add(basis.y.scale(h.ground)), nitro.spun(v, alpha), h);

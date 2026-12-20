@@ -294,6 +294,27 @@ pub const Builder = struct {
         return b.count + 2000 > max_vertices;
     }
 
+    // Check the original triangles before upload. Identical per-triangle
+    // alpha prevents interpolation from inventing a different layer code.
+    pub fn roadsideLayers(b: *const Builder) bool {
+        if (b.count == 0 or b.count % 3 != 0) return false;
+        var i: usize = 0;
+        while (i < b.count * 4) : (i += 12) {
+            const a = colors[i + 3];
+            if (a != colors[i + 7] or a != colors[i + 11]) return false;
+            if (a == 255) continue;
+            // Accept only canonical matlib bytes. Keep asphalt, paint and
+            // the Frontier shoulder treatment on the full material shader.
+            const code = (@as(u16, a) * 64 + 127) / 255;
+            if ((code * 255 + 32) / 64 != a) return false;
+            switch (code) {
+                11, 13, 26, 31, 35 => return false,
+                else => {},
+            }
+        }
+        return true;
+    }
+
     pub fn bounds(b: *const Builder) rl.BoundingBox {
         const inf = std.math.inf(f32);
         var low: rl.Vector3 = .{ .x = inf, .y = inf, .z = inf };

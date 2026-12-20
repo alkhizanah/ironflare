@@ -325,6 +325,7 @@ pub fn draw(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, shoulder: Vec3, 
     var bones: [3]rl.Matrix = undefined;
     if (rigs[i]) |bind| {
         bones = bend(bind, shoulder, pole, stocked);
+        if (!tinted and r.drawHands(model, transform, &bones)) return true;
         model.skeleton.boneCount = bones.len;
         model.boneMatrices = &bones;
     }

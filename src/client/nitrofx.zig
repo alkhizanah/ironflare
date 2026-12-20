@@ -285,6 +285,8 @@ pub fn reset() void {
     auras = @splat(.{});
     ramps_stale = true;
     vehicleart.salvage = &salvage;
+    // Prepare the shader and its noise texture before a visible boost.
+    if (@import("assets.zig").mobile) _ = wrapper();
 }
 
 fn tierColor(t: Tier) Rgb {

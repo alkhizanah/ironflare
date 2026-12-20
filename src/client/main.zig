@@ -1,4 +1,5 @@
 const std = @import("std");
+const glproc = @import("glproc.zig");
 const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
 const nitro = @import("nitro.zig");
@@ -769,6 +770,7 @@ var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
 var scene_targets: [if (assets.mobile) 2 else 1]?rl.RenderTexture2D = @splat(null);
 var scene_target_index: usize = 0;
+var galaxy_a21s = false;
 
 fn applyLive() void {
     game_mod.god_mode = std.c.getenv("DF_GOD") != null;
@@ -1002,6 +1004,7 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
 
         var pre: [92]u8 = @splat(0);
 
+
         propart.prepass_on = !(__system_property_get("debug.df.prepass", &pre) > 0 and pre[0] == '0');
 
         var ftol: [92]u8 = @splat(0);
@@ -1132,11 +1135,14 @@ fn sceneScale() f32 {
 
     if (bench.active and !bench.adaptive) return bench.scale;
 
+    // Honour a native selection even if a lower preset accumulated frame debt.
+    if (galaxy_a21s and settings.render_scale == 1) return 1;
     return settings.render_scale * auto_scale;
 }
 
 fn adaptScale(dt: f32) void {
     if (!assets.mobile or scale_override > 0 or (bench.active and !bench.adaptive)) return;
+    if (galaxy_a21s and settings.render_scale == 1) return;
 
     const refresh = bench.refresh();
     const period = 1 / (if (refresh > 0) refresh else 60);
@@ -1457,8 +1463,14 @@ fn scopeBox(width: c_int, height: c_int) void {
     rlgl.rlScissor(@divTrunc(width - wide, 2), 0, wide, height);
 }
 
+// At full scale on the A21s the two existing scene targets let Suburb
+// finish sooner, including the display copy. Keep the HUD on the screen.
+fn bufferNativeScene() bool {
+    return assets.mobile and galaxy_a21s and gfx.combatMap() and sceneScale() == 1;
+}
+
 fn sceneTarget() ?rl.RenderTexture2D {
-    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing) return null;
+    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene()) return null;
 
     const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
     const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
@@ -1668,6 +1680,10 @@ pub fn main() void {
     rl.DisableCursor();
 
     if (assets.mobile) {
+        var model: [92]u8 = undefined;
+        const len = __system_property_get("ro.product.model", &model);
+        galaxy_a21s = len > 0 and std.mem.eql(u8, model[0..@intCast(len)], "SM-A217F");
+        if (galaxy_a21s) bench.scale = 1;
         settings.load();
         scale_override = walkcam.setting("DF_SCALE", "debug.df.scale") orelse 0;
     }
@@ -1938,6 +1954,8 @@ fn session(ui_dir: []const u8) bool {
         var next = pristine;
 
         next.fx = renderer.fx;
+        next.scenery = renderer.scenery;
+        next.other_scenery = renderer.other_scenery;
         if (renderer.dyn_targets[0][0] != 0) {
             next.dyn_targets = renderer.dyn_targets;
             next.depth_skin = renderer.depth_skin;
@@ -2460,6 +2478,15 @@ fn session(ui_dir: []const u8) bool {
     if (bench.active) bench.configure();
 
     var ring_batch = rlgl.rlLoadRenderBatch(8, 2048);
+
+    for (ring_batch.vertexBuffer[0..@intCast(ring_batch.bufferCount)]) |vb| {
+        const quads: isize = vb.elementCount;
+
+        glproc.orphanOnUpload(vb.vboId[0], quads * 4 * 3 * 4);
+        glproc.orphanOnUpload(vb.vboId[1], quads * 4 * 2 * 4);
+        glproc.orphanOnUpload(vb.vboId[2], quads * 4 * 3 * 4);
+        glproc.orphanOnUpload(vb.vboId[3], quads * 4 * 4);
+    }
 
     defer rlgl.rlUnloadRenderBatch(ring_batch);
 
@@ -3064,7 +3091,13 @@ fn session(ui_dir: []const u8) bool {
             const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
             const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
-            if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+            if (render.skip & 512 == 0) {
+                if (bufferNativeScene()) {
+                    gfx.blitNativeScene(rt);
+                } else if (!nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) {
+                    rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+                }
+            }
 
             if (nitrofx.pass == .hero) {
                 if (!nitroview.folded()) nitroview.heroComposite();

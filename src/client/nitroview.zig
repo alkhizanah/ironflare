@@ -36,6 +36,14 @@ pub fn reset() void {
         _ = passer(.plain, .whole, true);
         _ = passer(.smear, .whole, true);
     }
+    if (@import("assets.zig").mobile) {
+        // The violet grade bypasses the LUT. A boost can reach all four
+        // variants in consecutive frames, including the first visible dome.
+        for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
+            _ = passer(kind, .whole, false);
+        }
+        _ = flarer();
+    }
     notes = @splat(.{});
     racing = false;
     smear_level = 0;

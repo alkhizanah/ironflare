@@ -140,7 +140,7 @@ const static_grade_define = blk: {
 
     for (std.enums.values(shared.terrain.Map)) |map| {
         const grade = mapGrade(map);
-        if (grade[0] != 0 or grade[1] != 1 or grade[3] != 0) break :blk "";
+        if (grade[0] != 0 or grade[1] != 1 or grade[2] < 0 or grade[2] >= 1 or grade[3] != 0) break :blk "";
     }
     break :blk "\n#define GRADE_BLACK_ONLY";
 };
@@ -220,6 +220,7 @@ const ground_detail_slot: c_int = 5;
 const matlib_slot: c_int = 4;
 var matlib_tex: c_uint = 0;
 var frontier_contact_ready = false;
+pub const unlayered_material_param = 2;
 pub const sediment_material_param = 3;
 var layered_loc: c_int = -2;
 var uv_scale_loc: c_int = -2;
@@ -285,17 +286,23 @@ const gl_lequal: c_uint = 0x0203;
 
 const gl_depth_buffer_bit: c_uint = 0x00000100;
 
-const lit_vs =
+const lit_vs = lit_vs_head ++ lightbake.vertex_decl ++ lit_vs_main ++ lightbake.vertex_body ++ lit_vs_tail;
+const lit_vs_head =
     \\#version 330
     \\in vec3 vertexPosition;
     \\in vec3 vertexNormal;
     \\in vec4 vertexColor;
     \\in vec2 vertexTexCoord;
     \\#ifndef RIGID_MESH
-    \\in vec4 vertexBoneIndices;
     \\in vec4 vertexBoneWeights;
+    \\#ifdef HAND_SKIN
+    \\uniform mat4 boneMatrices[3];
+    \\const float skinned = 1.0;
+    \\#else
+    \\in vec4 vertexBoneIndices;
     \\uniform mat4 boneMatrices[56];
     \\uniform float skinned;
+    \\#endif
     \\#endif
     \\uniform mat4 mvp;
     \\uniform mat4 matModel;
@@ -312,15 +319,28 @@ const lit_vs =
     \\out vec2 propData; // height and window illumination
     \\centroid out vec4 tint;
     \\centroid out highp vec2 uv;
+    \\#ifdef FLAT_STRUCTURE
+    \\uniform mediump vec3 irrSH[9];
+    \\flat out mediump vec4 streetLight;
+    \\#endif
+    \\
+;
+const lit_vs_main =
     \\void main() {
     \\    vec4 p = vec4(vertexPosition, 1.0);
     \\    vec3 n = vertexNormal;
     \\#ifndef RIGID_MESH
     \\    if (skinned > 0.5) {
+    \\#ifdef HAND_SKIN
+    \\        mat4 s = boneMatrices[0] * vertexBoneWeights.x
+    \\            + boneMatrices[1] * vertexBoneWeights.y
+    \\            + boneMatrices[2] * vertexBoneWeights.z;
+    \\#else
     \\        mat4 s = boneMatrices[int(vertexBoneIndices.x)] * vertexBoneWeights.x
     \\            + boneMatrices[int(vertexBoneIndices.y)] * vertexBoneWeights.y
     \\            + boneMatrices[int(vertexBoneIndices.z)] * vertexBoneWeights.z
     \\            + boneMatrices[int(vertexBoneIndices.w)] * vertexBoneWeights.w;
+    \\#endif
     \\        p = s * p;
     \\        // A blend of rigid bones can still shear at a joint. The cofactor
     \\        // gives the inverse-transpose direction without an inverse or division.
@@ -339,6 +359,21 @@ const lit_vs =
     \\    float slope = 1.0 - abs(dot(worldNormal, sunDir));
     \\    shadowPos = (lightVP * vec4(worldPos + sn * (shadowBias.x + shadowBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, shadowBias.z);
     \\    dynPos = (dynVP * vec4(worldPos + sn * (dynBias.x + dynBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, dynBias.z);
+    \\
+;
+const lit_vs_tail =
+    \\#ifdef FLAT_STRUCTURE
+    \\    // Chunk boxes and bevels have one normal per triangle. Only irradiance and
+    \\    // the sun cosine are constant. Shadow comparisons and sky visibility
+    \\    // still use each fragment's coordinates.
+    \\    {
+    \\        mediump vec3 n = normalize(worldNormal);
+    \\        mediump vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
+    \\        mediump vec3 shEven = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
+    \\        mediump vec3 irrN = max(shEven + shOdd, vec3(0.0));
+    \\        streetLight = vec4(irrN, max(dot(n, sunDir), 0.0));
+    \\    }
+    \\#endif
     \\    tint = vertexColor;
     \\    gl_Position = mvp * p;
     \\}
@@ -346,13 +381,19 @@ const lit_vs =
 
 const lit_rigid_vs = "#version 330\n#define RIGID_MESH" ++ lit_vs["#version 330".len..];
 
-const lit_inst_vs =
+const lit_inst_vs = lit_inst_vs_head ++ lightbake.vertex_decl ++ lit_inst_vs_main ++ lightbake.vertex_body ++ lit_inst_vs_tail;
+const lit_inst_vs_head =
     \\#version 330
     \\in vec3 vertexPosition;
     \\in vec3 vertexNormal;
     \\in vec4 vertexColor;
     \\in vec2 vertexTexCoord;
+    \\#ifdef SINGLE_WALL
+    \\uniform highp mat4 matModel;
+    \\#define instanceTransform matModel
+    \\#else
     \\in mat4 instanceTransform;
+    \\#endif
     \\flat out mediump float propCoverage;
     \\uniform mat4 mvp;
     \\uniform float sway;
@@ -368,7 +409,9 @@ const lit_inst_vs =
     \\out highp vec3 dynPos;
     \\out vec3 worldPos;
     \\out vec3 worldNormal;
+    \\#ifndef WALL_VERTEX
     \\out vec2 propData; // height and window illumination
+    \\#endif
     \\centroid out vec4 tint;
     \\centroid out highp vec2 uv;
     \\#ifdef WALL_VERTEX
@@ -378,29 +421,41 @@ const lit_inst_vs =
     \\uniform highp vec3 groundXf;
     \\uniform highp sampler2D skyBase;
     \\uniform highp sampler3D skyVol;
-    \\out mediump float wallGi;
-    \\out mediump vec3 wallIrr;
-    \\out mediump vec3 wallBrdf;
+    \\// Walls without pane lighting have two spare components. Pack sky
+    \\// visibility and height there to avoid two extra interpolation slots.
+    \\out mediump vec4 wallIrr;
+    \\out mediump vec4 wallBrdf;
     \\#endif
     \\invariant gl_Position;
+    \\
+;
+const lit_inst_vs_main =
     \\void main() {
     \\    uv = vertexTexCoord;
     \\    propCoverage = instanceTransform[3].w;
-    \\    propData = vec2(vertexPosition.y * length(instanceTransform[1].xyz), 0.0);
+    \\    float propHeight = vertexPosition.y * length(instanceTransform[1].xyz);
+    \\#ifndef WALL_VERTEX
+    \\    propData = vec2(propHeight, 0.0);
+    \\#endif
     \\    vec3 wp = mat3(instanceTransform) * vertexPosition + instanceTransform[3].xyz;
+    \\#ifndef WALL_VERTEX
     \\    if (sway > 0.0) {
     \\        float bend = sway * max(vertexPosition.y, 0.0) * 0.014;
     \\        wp.xz += vec2(sin(swayTime * 1.3 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 1.1 + wp.z * 0.19 - wp.x * 0.07)) * bend;
     \\    }
+    \\#endif
     \\    worldPos = wp;
     \\    worldNormal = normalize(mat3(instanceTransform) * vertexNormal);
     \\    vec3 sn = dot(worldNormal, sunDir) < 0.0 ? -worldNormal : worldNormal;
     \\    float slope = 1.0 - abs(dot(worldNormal, sunDir));
     \\    shadowPos = (lightVP * vec4(worldPos + sn * (shadowBias.x + shadowBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, shadowBias.z);
     \\    dynPos = (dynVP * vec4(worldPos + sn * (dynBias.x + dynBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, dynBias.z);
+    \\
+;
+const lit_inst_vs_tail =
     \\#ifdef WALL_VERTEX
     \\    mediump vec3 n = worldNormal;
-    \\    wallGi = 1.0;
+    \\    mediump float wallGi = 1.0;
     \\    if (groundXf.z >= 0.5) {
     \\        highp vec3 skyPos = wp + n * skyLook.y;
     \\        highp vec2 skyUv = (skyPos.xz + groundXf.x) * groundXf.y;
@@ -410,7 +465,7 @@ const lit_inst_vs =
     \\    }
     \\    mediump vec3 shOdd = irrSH[1]*n.x + irrSH[2]*n.y + irrSH[3]*n.z;
     \\    mediump vec3 shEven = irrSH[0] + irrSH[4]*(n.x*n.z) + irrSH[5]*(n.x*n.y) + irrSH[6]*(n.y*n.z) + irrSH[7]*(3.0*n.y*n.y-1.0) + irrSH[8]*(n.x*n.x-n.z*n.z);
-    \\    wallIrr = max(shEven + shOdd,vec3(0.0));
+    \\    wallIrr = vec4(max(shEven + shOdd,vec3(0.0)), wallGi);
     \\    mediump vec3 v = normalize(viewPos - wp);
     \\    mediump float ndl = max(dot(n,sunDir),0.0), nv = max(dot(n,v),0.001);
     \\    mediump vec3 h = normalize(sunDir+v);
@@ -426,11 +481,17 @@ const lit_inst_vs =
     \\    mediump vec3 nxh = cross(n,h);
     \\    mediump float ah = nh*a, k=min(a/(dot(nxh,nxh)+ah*ah),453.5);
     \\    mediump float direct = fs * min(k*(k*0.31831)*vis2,64.0)*3.14159*ndl;
-    \\    wallBrdf = vec3(direct,0.04*ab.x+ab.y,ab.x+ab.y);
+    \\    wallBrdf = vec4(direct,0.04*ab.x+ab.y,ab.x+ab.y,propHeight);
     \\#endif
     \\    tint = vertexColor;
+    \\#ifdef WALL_VERTEX
+    \\    // Suburb walls use material layers. Untinted instances have a zero mask.
+    \\    {
+    \\        float rows = instanceTransform[0].w != 0.0 || instanceTransform[2].w < -2.0 ? instanceTransform[2].w : -1.0;
+    \\#else
     \\    if (instanceTransform[0].w != 0.0 || instanceTransform[2].w < -2.0) {
     \\        float rows = instanceTransform[2].w;
+    \\#endif
     \\        int pane = -1;
     \\        if (rows < -2.0) {
     \\            pane = int(-rows - 3.0);
@@ -449,10 +510,12 @@ const lit_inst_vs =
     \\            // The shops atlas places opaque panels between the glazing and trim.
     \\            cell = uv.y >= 160.0 / 512.0 && uv.y < 256.0 / 512.0 ? 0 : 31;
     \\        }
+    \\#ifndef WALL_VERTEX
     \\        if (cell == pane) {
     \\            float room = fract(dot(instanceTransform[3].xz,vec2(0.437,0.783)));
     \\            propData.y = smoothstep(0.22,0.69,room);
     \\        }
+    \\#endif
     \\        if (((uint(instanceTransform[1].w) >> uint(cell)) & 1u) != 0u) {
     \\            tint.rgb *= vec3(1.0) + instanceTransform[0].w * vec3(1.0, 0.48, -0.26);
     \\        }
@@ -535,13 +598,16 @@ const prop_coverage_fs =
     \\
 ;
 
-const prepass_fs = "#version 330\n" ++ prop_coverage_fs ++
+const prepass_body =
     \\centroid in highp vec2 uv;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\out vec4 finalColor;
     \\void main() {
-    \\    if (texture(texture0, uv).a * colDiffuse.a < 0.45 || !covered()) discard;
+    \\    if (texture(texture0, uv).a * colDiffuse.a < 0.45) discard;
+    \\#ifdef LOD_FADE
+    \\    if (!covered()) discard;
+    \\#endif
     \\    finalColor = vec4(1.0);
     \\}
 ;
@@ -550,6 +616,9 @@ const opaque_depth_fs =
     \\#version 330
     \\void main() {}
 ;
+
+const prepass_fs = "#version 330\n#define LOD_FADE\n" ++ prop_coverage_fs ++ prepass_body;
+const prepass_full_fs = "#version 330\n" ++ prepass_body;
 
 const common_fs =
     \\const float PI = 3.14159265;
@@ -600,17 +669,29 @@ const lit_fs_head =
     \\#version 330
     \\in vec3 worldPos;
     \\in vec3 worldNormal;
-    \\in vec2 propData;
+    \\#if defined(FLAT_STRUCTURE) || defined(ROADSIDE)
+    \\#define CHUNK_LIT
+    \\#endif
+    \\#ifdef FLAT_STRUCTURE
+    \\flat in mediump vec4 streetLight;
+    \\#endif
     \\centroid in vec4 tint;
     \\centroid in highp vec2 uv;
     \\#ifdef WALL_VERTEX
-    \\in mediump vec3 wallIrr;
-    \\in mediump vec3 wallBrdf;
+    \\in mediump vec4 wallIrr;
+    \\in mediump vec4 wallBrdf;
+    \\#define propData vec2(wallBrdf.w, 0.0)
+    \\#else
+    \\in vec2 propData;
     \\#endif
     \\uniform sampler2D texture0;
     \\uniform sampler2D normalMap;
     \\#ifdef BAKED_PROPS
+    \\#if defined(UNLAYERED_PROP) || defined(ARCH_NORMAL)
+    \\const bool hasNormalMap = true;
+    \\#else
     \\uniform bool hasNormalMap;
+    \\#endif
     \\#endif
     \\uniform vec4 colDiffuse;
     \\in highp vec3 shadowPos;
@@ -628,7 +709,7 @@ const lit_fs_head =
     \\uniform highp vec4 carBias;
     \\uniform highp vec4 shadowAtlas;
     \\uniform vec3 shadeFill;
-    \\#ifdef RACE_SURFACE
+    \\#if defined(RACE_SURFACE) || defined(FLAT_STRUCTURE) || defined(ROADSIDE)
     \\const float detail = 5.0;
     \\#else
     \\uniform float detail;
@@ -636,7 +717,7 @@ const lit_fs_head =
     \\uniform vec3 sunDir;
     \\uniform vec3 sunColor;
     \\uniform vec3 viewPos;
-    \\#if defined(RACE_SURFACE)
+    \\#if defined(RACE_SURFACE) || defined(FLAT_STRUCTURE) || defined(ROADSIDE)
     \\const float roughness = 1.0;
     \\const float metallic = 0.0;
     \\#elif defined(LIT_LEAF) || defined(LIT_PROP)
@@ -648,10 +729,12 @@ const lit_fs_head =
     \\#endif
     \\uniform float fogDensity;
     \\uniform float shadowTexel;
-    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(VIEWMODEL_GUN)
+    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\const float glassAlpha = 0.0;
     \\const float sheen = 0.0;
-    \\#ifdef VIEWMODEL_GUN
+    \\#ifdef PACKED_VIEW
+    \\const float gunMr = 1.0;
+    \\#elif defined(VIEWMODEL_GUN)
     \\uniform float gunMr;
     \\#else
     \\const float gunMr = 0.0;
@@ -732,6 +815,9 @@ const lit_fs_head =
     \\#else
     \\uniform highp float sway;
     \\#endif
+    \\#elif defined(HAND_SKIN)
+    \\const float skinned = 1.0;
+    \\const float sway = 0.0;
     \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
@@ -743,6 +829,11 @@ const lit_fs_head =
     \\uniform vec4 mapGrade;
     \\uniform float roadGloss;
     \\uniform vec4 skyResponse;
+    \\#ifdef NO_RAIN
+    \\#define RAIN_AMOUNT 0.0
+    \\#else
+    \\#define RAIN_AMOUNT skyResponse.w
+    \\#endif
     \\uniform vec4 reflectedAir;
     \\float roadSheen = 0.0;
     \\float matteAsphalt = 0.0;
@@ -751,7 +842,7 @@ const lit_fs_head =
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\uniform vec4 pbrLook;
-    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP)
+    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(HAND_SKIN)
     \\const vec3 emissive = vec3(0.0);
     \\#else
     \\uniform vec3 emissive;
@@ -778,7 +869,7 @@ const light_functions =
     \\}
     \\vec3 mapLook(vec3 c) {
     \\#ifdef GRADE_BLACK_ONLY
-    \\    return max(clamp(c, 0.0, 1.0) - mapGrade.z, 0.0) / (1.0 - mapGrade.z);
+    \\    return clamp((c - mapGrade.z) / (1.0 - mapGrade.z), 0.0, 1.0);
     \\#else
     \\    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, mapGrade.y);
     \\    c = clamp(c, 0.0, 1.0);
@@ -800,7 +891,25 @@ const light_functions =
     \\    if (peak < 0.76) return c;
     \\    float top = 1.0 - 0.0576 / (peak - 0.52);
     \\    c *= top / peak;
+    \\#ifdef CHUNK_LIT
+    \\    return mix(vec3(top), c, 1.0 / ((0.15 + pbrLook.z) * (peak - top) + 1.0));
+    \\#else
     \\    return mix(c, vec3(top), 1.0 - 1.0 / ((0.15 + pbrLook.z) * (peak - top) + 1.0));
+    \\#endif
+    \\}
+    \\#if defined(MOBILE_ENV) && defined(NO_AIR_FOG) && !defined(ANALYTIC_TONE) && (defined(PACKED_VIEW) || defined(HAND_SKIN) || defined(WALL_VERTEX) || defined(CHUNK_LIT) || defined(STATIC_PROP))
+    \\uniform highp sampler3D displayLut;
+    \\#endif
+    \\vec3 displayTone(vec3 rgb, float toeSat) {
+    \\#if defined(MOBILE_ENV) && defined(NO_AIR_FOG) && !defined(ANALYTIC_TONE) && (defined(PACKED_VIEW) || defined(HAND_SKIN) || defined(WALL_VERTEX) || defined(CHUNK_LIT) || defined(STATIC_PROP))
+    \\    // These variants use a fixed toe saturation. Compact the full
+    \\    // positive radiance range, including specular highlights.
+    \\    vec3 c = max(rgb, vec3(0.0));
+    \\    vec3 coord = sqrt(c / (c + 4.0)) * (127.0/128.0) + (0.5/128.0);
+    \\    return textureLod(displayLut, coord, 0.0).rgb;
+    \\#else
+    \\    return toDisplay(toneLinear(rgb, toeSat));
+    \\#endif
     \\}
     \\vec2 splitSum(float rough, float nv) {
     \\    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
@@ -817,6 +926,23 @@ const light_functions =
     \\    vec3 c = irrSH[0] + irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
     \\    return max(c, vec3(0.0));
     \\}
+    \\#ifdef PACKED_VIEW
+    \\// Fit atan on one octant, then recover the quadrant. The elevation fit
+    \\// factors out sqrt(1-y) at the pole. Keep the original horizon clamp.
+    \\float envAngle(vec2 d) {
+    \\    vec2 m = abs(d);
+    \\    float t = min(m.x, m.y) / max(max(m.x, m.y), 0.00006104);
+    \\    float t2 = t*t;
+    \\    float a = t*(0.99988339 + t2*(-0.3305999 + t2*(0.18145298 + t2*(-0.08717607 + t2*0.02186861))));
+    \\    a = m.y > m.x ? 1.57079633 - a : a;
+    \\    a = d.x < 0.0 ? 3.14159265 - a : a;
+    \\    return d.y < 0.0 ? -a : a;
+    \\}
+    \\float envHeight(float y) {
+    \\    float t = clamp(y, 0.02, 1.0);
+    \\    return sqrt(1.0 - t)*(1.57070988 + t*(-0.21236859 + t*(0.07573593 - t*0.02018349)));
+    \\}
+    \\#endif
     \\vec3 reflectedSky(vec3 d, float rough) {
     \\    float pl = rough * (2.0 - rough);
     \\#ifndef MOBILE_ENV
@@ -825,7 +951,11 @@ const light_functions =
     \\        return mix(pr, vec3(dot(pr, vec3(0.2126, 0.7152, 0.0722))), envDesat);
     \\    }
     \\#endif
+    \\#ifdef PACKED_VIEW
+    \\    vec2 euv = vec2((envAngle(d.xz) - envYaw) * 0.159155 + 0.5, envHeight(d.y) * 0.572916);
+    \\#else
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
+    \\#endif
     \\    vec3 up = toLinear(textureLod(envMap, euv, pbrLook.y * pl).rgb) * pbrLook.w;
     \\    if (reflectedAir.w > 0.5) {
     \\        vec3 tintSky = mix(fogColor,reflectedAir.rgb,smoothstep(0.0,0.78,d.y));
@@ -898,14 +1028,28 @@ const light_functions =
     \\    return 0.5 * (texture(map, vec3(p.xy + vec2(-0.5, -0.25) * r, p.z)) + texture(map, vec3(p.xy + vec2(0.5, 0.25) * r, p.z)));
     \\}
     \\float staticVary(float dist) {
+    \\#ifdef STATIC_INTERIOR
+    \\    // CPU bounds include both normal offsets and the entire edge fade.
+    \\#ifdef SOFT_STATIC
+    \\    return tentShadow(shadowMap, shadowPos, staticSize);
+    \\#else
+    \\    return texture(shadowMap, shadowPos);
+    \\#endif
+    \\#else
     \\#ifdef FXSW
     \\    if (staticShadow < 0.5 || dist > shadowFar.y) return 1.0;
-    \\#else
+    \\#elif !defined(CHUNK_LIT)
     \\    if (staticShadow < 0.5) return 1.0;
     \\#endif
     \\    highp vec3 sp = shadowPos;
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
+    \\#if defined(GL_ES) && ((defined(HARD_STATIC) && !defined(SOFT_STATIC)) || (defined(CHUNK_LIT) && defined(NO_AIR_FOG)))
+    \\    // Both filters fade to zero weight outside the atlas. Keep the depth
+    \\    // test and the same rim function for clear chunk surfaces.
+    \\    if (sp.z >= 1.0) return 1.0;
+    \\#else
     \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
+    \\#endif
     \\#ifdef FXSW
     \\    float lit = staticShadow < 1.5 ? texture(shadowMap, sp) : (staticShadow > 3.5 ? pairShadow(shadowMap, sp, shadowTexel) : tentShadow(shadowMap, sp, staticSize));
     \\    return mix(1.0, lit, smoothstep(0.0, abs(shadowBias.w), min(rim.x, rim.y)) * (1.0 - smoothstep(shadowFar.x, shadowFar.y, dist)));
@@ -921,6 +1065,7 @@ const light_functions =
     \\#else
     \\    float lit = staticShadow > 1.5 ? tentShadow(shadowMap, sp, staticSize) : texture(shadowMap, sp);
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\#endif
     \\#endif
     \\}
     \\float dynVary() {
@@ -942,7 +1087,11 @@ const light_functions =
     \\#ifdef TERRAIN_BAKE
     \\    return s;
     \\#else
+    \\#ifdef STATIC_INTERIOR
+    \\    return s;
+    \\#else
     \\    return min(dynVary(), s);
+    \\#endif
     \\#endif
     \\}
     \\float carShadow(highp vec3 p) {
@@ -968,22 +1117,43 @@ const lit_fs_fog = lightbake.glsl ++ "\n" ++ library_marker ++ "\n";
 const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
     \\uniform vec4 aerial;
 ++ "\n" ++ @embedFile("atmosphere.glsl") ++ "\n" ++
+    \\#ifdef RACE_LEAF
+    \\vec3 airFog(vec3 col, highp float dist, highp float sunProjection) {
+    \\#else
     \\vec3 airFog(vec3 col, highp float dist) {
+    \\#endif
+    \\#ifndef NO_LAMPS
     \\    col = localLight(col);
+    \\#endif
+    \\#ifdef NO_AIR_FOG
+    \\    return col;
+    \\#else
     \\    if (dist <= sunLight.w) return col;
     \\    float dens = fogDensity * 0.55;
     \\    float cap = 0.85;
     \\    vec3 fc = fogColor;
-    \\    if (aerial.w > 0.5) {
+    \\    // Both circuits supply height fog via depthLook, including the
+    \\    // fallback when the palette has no aerial parameters.
+    \\#if !defined(ROADSIDE) && !defined(RACE_LEAF)
+    \\    if (aerial.w > 0.5)
+    \\#endif
+    \\    {
     \\        float h = 0.5 * (worldPos.y + viewPos.y) - aerial.x;
     \\        dens *= 0.55 + 1.6 * exp(-max(h, 0.0) * aerial.y);
     \\        cap = 0.95;
+    \\#ifdef RACE_LEAF
+    \\        float s = max(sunProjection / max(dist, 0.1), 0.0);
+    \\#elif defined(ROADSIDE)
+    \\        float s = max(dot(worldPos - viewPos, sunDir) / max(dist, 0.1), 0.0);
+    \\#else
     \\        float s = max(dot((worldPos - viewPos) / max(dist, 0.1), sunDir), 0.0);
+    \\#endif
     \\        s *= s;
     \\        fc += sunLight.rgb * (s * s) * aerial.z;
     \\    }
     \\    float fog = min(1.0 - exp(-max(dist - sunLight.w, 0.0) * dens), cap);
     \\    return mix(col, fc, fog);
+    \\#endif
     \\}
     \\
 ;
@@ -1272,7 +1442,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float open = smoothstep(14.0, 20.0, off);
     \\    float pond = step(2.5, sea.x) * (1.0 - open);
     \\    float lake = max(step(1.5, sea.w), pond) * (1.0 - open);
-    \\    float amp = mix(mix(1.0, 0.85, lake), 0.4, pond) * (1.0 + 0.38 * skyResponse.w);
+    \\    float amp = mix(mix(1.0, 0.85, lake), 0.4, pond) * (1.0 + 0.38 * RAIN_AMOUNT);
     \\    float scale = mix(1.0, 2.4, pond);
     \\    highp float t = sea.y;
     \\    highp vec2 a = p * (0.085 * scale) + t * vec2(0.017, 0.003);
@@ -1281,7 +1451,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float sb = texture(matLib, vec3(b, WATER_SLOPE)).r * 2.0 - 1.0;
     \\    float near = 1.0 - smoothstep(60.0, 280.0, dist);
     \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * amp * mix(0.5, 1.0, near);
-    \\    if (skyResponse.w > 0.0) g += vec2(sb,sa) * drops(p*1.75,dist) * 0.29;
+    \\    if (RAIN_AMOUNT > 0.0) g += vec2(sb,sa) * drops(p*1.75,dist) * 0.29;
     \\    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
     \\    vec3 v = normalize(viewPos - worldPos);
     \\    float nv = clamp(abs(dot(wn, v)), 0.0, 1.0);
@@ -1328,6 +1498,8 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
 const lit_fs_layer =
     \\#ifdef FXSW
     \\    if (layered > 0.5 && tint.a < 0.97 && (fxBits & 1) == 0) {
+    \\#elif defined(WALL_VERTEX)
+    \\    if (tint.a < 0.97) {
     \\#else
     \\    if (layered > 0.5 && tint.a < 0.97) {
     \\#endif
@@ -1335,11 +1507,14 @@ const lit_fs_layer =
     \\        float sl = mod(lay, 2.0) > 0.5 ? 31.5 + lay * 0.5 : lay * 0.5;
     \\        vec3 an = abs(n);
     \\        vec3 m = vec3(texture(matLib, vec3(uv * uvScale, sl)).r * 2.0);
+    \\#ifndef WALL_VERTEX
     \\        if (layered > 3.5) {
     \\            base *= max(1.0 + (m - 1.0) * 0.85, vec3(0.0));
     \\        } else if (layered > 2.5) {
     \\            base *= max(1.0 + (m - 1.0) * 0.6, vec3(0.0));
-    \\        } else {
+    \\        } else
+    \\#endif
+    \\        {
     \\            highp vec2 duv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
     \\            float dt = texture(matLib, vec3(duv * 0.12, 0.0)).r * 2.0;
     \\            if (layered > 1.5) {
@@ -1354,11 +1529,23 @@ const lit_fs_layer =
 
 const lit_fs_deco =
     \\    if (detail > 4.5 && detail < 5.5 && tint.a < 0.97) {
+    \\#ifdef FLAT_STRUCTURE
+    \\        // These boxes use layers 0 through 15, encoded as even values.
+    \\        float lay = 2.0 * floor(tint.a * 32.0 + 0.5);
+    \\#else
     \\        float lay = floor(tint.a * 64.0 + 0.5);
+    \\#endif
     \\#ifndef RACE_SURFACE
     \\        float sl = mod(lay, 2.0) > 0.5 ? 31.5 + lay * 0.5 : lay * 0.5;
     \\        vec3 an = abs(n);
     \\        highp vec2 wuv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
+    \\#endif
+    \\#if defined(SUBURB_DECOR) || defined(COMBAT_NO_PAINT)
+    \\        // Ordinary structure layers never encode the racing surfaces.
+    \\        {
+    \\#else
+    \\#ifndef ROADSIDE
+    \\#ifndef RACE_SURFACE
     \\        float procedure = terrainEven.w > 0.5 ? frontierBend(worldPos.xz) : 0.0;
     \\        float study = terrainEven.w > 0.5 ? max(frontierStudy(worldPos.xz), procedure) : 0.0;
     \\#endif
@@ -1401,7 +1588,11 @@ const lit_fs_deco =
     \\#endif
     \\            }
     \\#ifndef RACE_SURFACE
-    \\        } else if (lay == 33.0) {
+    \\        } else
+    \\#endif
+    \\#endif
+    \\#ifndef RACE_SURFACE
+    \\        if (lay == 33.0) {
     \\            float grit = texture(matLib, vec3(worldPos.xz * 0.72, 45.0)).r - 0.5;
     \\            vec3 ground = texture(groundMap, (worldPos.xz + groundXf.x) * groundXf.y).rgb;
     \\            float off = abs(uv.x * 2.0 - 1.0) - 1.0;
@@ -1409,6 +1600,7 @@ const lit_fs_deco =
     \\            float verge = smoothstep(0.09, 0.26, off + grit * 0.2);
     \\            vec3 gravel = base * max(0.5, 1.0 + grit * 2.3);
     \\            base = mix(vec3(0.256, 0.254, 0.261) * (1.0 + grit * 1.50), mix(gravel, ground, verge), loose);
+    \\#ifndef ROADSIDE
     \\        } else if (lay == 13.0) {
     \\            float wear = texture(matLib, vec3(uv, sl)).r - 0.5;
     \\            float section = terrainEven.w > 0.5 ? frontierSection(worldPos.xz) : 0.0;
@@ -1467,19 +1659,25 @@ const lit_fs_deco =
     \\            vec3 shoulder = mix(vec3(0.205, 0.197, 0.176), mix(chip, mix(dirt, sand, 0.26), dust * 0.76), loose);
     \\            float original = texture(matLib, vec3(wuv * layScale[int(lay)], sl)).r;
     \\            base = mix(base * mix(0.25, 2.5, original), shoulder, study);
+    \\#endif
     \\        } else {
+    \\#endif
+    \\#endif
+    \\#ifndef RACE_SURFACE
     \\            vec4 gd = texture(groundDetail, wuv * 0.42);
     \\            float dt = texture(matLib, vec3(wuv * 0.11, 0.0)).r * 2.0;
     \\            if (lay < 22.5 && lay > 21.5) {
     \\                base *= (1.0 + (gd.g - 0.5) * 1.05) * mix(1.0, dt, 0.35);
     \\            } else if (lay < 24.5 && lay > 23.5) {
     \\                base *= (1.0 + (gd.a - 0.5) * 0.95) * mix(1.0, dt, 0.3);
+    \\#if !defined(FLAT_STRUCTURE) && !defined(COMBAT_NO_PAINT) && !defined(ROADSIDE)
     \\            } else if (lay < 26.5 && lay > 25.5) {
     \\                float patchy = texture(groundDetail, wuv * 0.045).b + (dt - 1.0) * 0.3;
     \\                float wear = smoothstep(0.56, 0.68, patchy + (gd.g - 0.5) * 0.12) * smoothstep(0.2, 0.62, gd.g + patchy - 0.45);
     \\                base *= mix(0.7, 1.0, smoothstep(0.1, 0.36, gd.a)) * (0.95 + (gd.b - 0.5) * 0.25) * mix(1.0, dt, 0.2);
     \\                vec3 up = vec3(0.0, 1.0, 0.0);
     \\                if (groundXf.z > 0.5) base = mix(base, groundSurface(up, dist) * 0.96, wear * 0.8);
+    \\#endif
     \\            } else {
     \\                vec3 m = vec3(texture(matLib, vec3(wuv * layScale[int(lay)], sl)).r * 2.0);
     \\                base *= max(1.0 + (m - 1.0) * 1.5, vec3(0.0)) * mix(1.0, dt, 0.3);
@@ -1518,7 +1716,9 @@ const lit_fs_cut =
 
 const lit_fs_surface =
     \\    vec3 n = normalize(worldNormal);
+    \\#ifndef FLAT_STRUCTURE
     \\    if (!gl_FrontFacing) n = -n;
+    \\#endif
     \\#ifdef FRONTIER_BAKE
     \\    const float dist = 72.0;
     \\#elif defined(TERRAIN_BAKE)
@@ -1526,7 +1726,12 @@ const lit_fs_surface =
     \\#else
     \\    float dist = length(viewPos - worldPos);
     \\#endif
+    \\#ifdef CHUNK_LIT
+    \\    // Untextured solid meshes use the default white diffuse material.
+    \\    vec3 base = tint.rgb;
+    \\#else
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\#endif
     \\    float bakedOcc = 1.0;
     \\    float ambientFloor = 0.0;
 ;
@@ -1541,7 +1746,11 @@ const lit_fs_normal =
     \\#else
     \\    vec4 nmt = texture(normalMap, uv);
     \\#endif
+    \\#ifdef PACKED_VIEW
+    \\    if (nmt.b > 0.3 && nmt.a > 0.5) {
+    \\#else
     \\    if (nmt.b > 0.3 && nmt.a > 0.5 && dist < 220.0) {
+    \\#endif
     \\        highp vec3 dp1 = dFdx(worldPos);
     \\        highp vec3 dp2 = dFdy(worldPos);
     \\        highp vec2 du1 = dFdx(uv);
@@ -1553,7 +1762,12 @@ const lit_fs_normal =
     \\        highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-12));
     \\        vec3 nm = nmt.xyz * 2.0 - 1.0;
     \\        vec3 pn = normalize(tt * im * nm.x + bb * im * nm.y + n * nm.z);
+    \\#ifdef PACKED_VIEW
+    \\        // First-person meshes are entirely inside the full normal-map range.
+    \\        n = pn;
+    \\#else
     \\        n = normalize(mix(pn, n, smoothstep(120.0, 220.0, dist)));
+    \\#endif
     \\    }
     \\#ifdef BAKED_PROPS
     \\    }
@@ -1561,7 +1775,10 @@ const lit_fs_normal =
     \\
 ;
 
+// Map-specific solids use detail 0, 5 (decals) or 7 (track). Only the
+// separate terrain programs receive detail 1. Keep generic fallback support.
 const lit_fs_grounded =
+    \\#if !defined(GL_ES) || !defined(LIT_SOLID) || !defined(MAP_CONST)
     \\    if (detail > 0.5 && detail < 1.5 && groundXf.z > 0.5) {
     \\        base = groundSurface(n, dist);
     \\        if (pbrView >= 8 && pbrView <= 11) {
@@ -1573,6 +1790,7 @@ const lit_fs_grounded =
     \\        // Retain a small sand bounce in those areas without lifting direct shadows.
     \\        ambientFloor = terrainEven.w * (0.18 + 0.20 * max(n.y, 0.0));
     \\    }
+    \\#endif
     \\#ifndef TERRAIN_DRY
     \\#ifndef TERRAIN_BAKE
     \\    if (sea.x > 0.5 && groundXf.z > 0.5 && worldNormal.y > 0.7 && worldPos.y < sea.z) {
@@ -1590,16 +1808,27 @@ const lit_fs_grounded =
 
 const lit_fs_light = lightbake.glsl_apply ++
     \\    bakedOcc = max(bakedOcc, ambientFloor);
+    \\    vec3 interior = vec3(0.0);
+    \\#ifndef NO_WINDOW_LIGHT
     \\    bakedOcc = mix(bakedOcc, 1.0, lampGrid.w * 0.16);
     \\    // Existing blue glazing charts exclude the brown mullions and frames.
-    \\    vec3 interior = vec3(0.0);
     \\    if (lampGrid.w * propData.y > 0.0) {
     \\        float glass = smoothstep(0.01,0.13,base.b - base.r) * smoothstep(0.14,0.49,base.b);
     \\        interior = vec3(0.93,0.53,0.21) * (glass * propData.y * lampGrid.w);
     \\    }
+    \\#endif
+    \\#ifdef FLAT_STRUCTURE
+    \\    float ndl0 = streetLight.w;
+    \\#else
     \\    float ndl0 = dot(n, sunDir);
+    \\#endif
     \\    float ndl = max(ndl0, 0.0);
+    \\#if defined(ROADSIDE) && !defined(NO_AIR_FOG) && !defined(FXSW)
+    \\    // With aerial fog, keep the shadow result live only across direct light.
+    \\#define LATE_ROADSIDE_SHADOW
+    \\#else
     \\    float vis = sunShadow(n, ndl, dist);
+    \\#endif
     \\#ifdef FXSW
     \\    if (lightLook.y < 0.0) {
     \\        vec3 ofill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
@@ -1653,13 +1882,19 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    if (gunMr > 0.5) orm = texture(partMask, uv).rgb;
     \\    float matAo = mix(1.0, orm.r, step(gunMr, 2.0));
     \\    float ao = matAo * bakedOcc;
-    \\    float micro = clamp(ndl * inversesqrt(1.0 - min(matAo, 0.9999)), 0.0, 1.0);
+    \\    // 0.9999 rounds to one at mediump. Bound the denominator after subtraction.
+    \\    float micro = clamp(ndl * inversesqrt(max(1.0 - matAo, 0.0001)), 0.0, 1.0);
+    \\#ifndef LATE_ROADSIDE_SHADOW
     \\    float key = ndl * vis * micro * micro;
     \\    if (sway > 0.0) key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * 1.2;
+    \\#endif
     \\    vec3 alb = toLinear(base);
     \\    vec3 bounceOcc = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (0.6417 - 4.7951 * alb)) * ao + (2.7552 * alb + 0.6903)) * ao);
     \\#ifdef WALL_VERTEX
-    \\    vec3 irrN = wallIrr;
+    \\    vec3 irrN = wallIrr.rgb;
+    \\    vec3 amb = irrN;
+    \\#elif defined(FLAT_STRUCTURE)
+    \\    vec3 irrN = streetLight.rgb;
     \\    vec3 amb = irrN;
     \\#else
     \\    vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
@@ -1669,7 +1904,58 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
     \\#endif
     \\    amb *= bounceOcc;
+    \\#ifdef LATE_ROADSIDE_SHADOW
+    \\    float vis = sunShadow(n, ndl, dist);
+    \\    float key = ndl * vis * micro * micro;
+    \\#endif
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
+    \\#ifdef SUBURB_DECOR
+    \\    // With unit roughness splitSum has r.x == 0, so ab is independent
+    \\    // of the view angle. The direct highlight still uses the actual view.
+    \\#ifdef FLAT_STRUCTURE
+    \\    {
+    \\#else
+    \\    if (roughness == 1.0 && metallic == 0.0 && matteAsphalt == 0.0 && roadSheen == 0.0) {
+    \\#endif
+    \\        // With no direct light the whole highlight is zero. The diffuse
+    \\        // and sky terms below still use the original material and occlusion.
+    \\        vec3 spec = vec3(0.0);
+    \\#ifdef FLAT_STRUCTURE
+    \\        if (ndl > 0.0 && vis > 0.0)
+    \\#endif
+    \\        {
+    \\            vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\            float nv = max(dot(n, v), 0.001);
+    \\#ifdef FLAT_STRUCTURE
+    \\            // At unit roughness GGX D is 1/pi. For unit view and sun
+    \\            // directions V.H = sqrt((1 + V.L) / 2). Keep the angle,
+    \\            // shadow visibility and the original grazing-angle cap.
+    \\            const float df = 0.31831;
+    \\            float f = 1.0 - sqrt(max(0.5 + 0.5 * dot(v, sunDir), 0.0));
+    \\#else
+    \\            vec3 h = normalize(sunDir + v);
+    \\            float nh = max(dot(n, h), 0.0);
+    \\            float f = 1.0 - max(dot(v, h), 0.0);
+    \\            float df = ggxD(n, h, nh, 1.0);
+    \\#endif
+    \\            float f2 = f * f;
+    \\            float fs = 0.04 + 0.96 * (f2 * f2 * f);
+    \\            float vis2 = 0.5 / (ndl + nv);
+    \\            spec = fs * min(df * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
+    \\        }
+    \\        vec2 ab = splitSum(1.0, 0.5);
+    \\        float fss = 0.04 * ab.x + ab.y;
+    \\        float missing = 1.0 - (ab.x + ab.y);
+    \\        const float favg = 0.04 + 0.96 / 21.0;
+    \\        float fms = fss * favg / (1.0 - missing * favg);
+    \\        vec3 diffuse = amb * (fms * missing + alb * (1.0 - fss)) + alb * min(sunL * key, vec3(8.0));
+    \\        vec3 lin = diffuse + (spec + irrN * fss * max(lightLook.z, 0.0));
+    \\        vec3 col = mapLook(displayTone(lin, 0.85)) + interior;
+    \\        col = wetSurface(col, n, dist, wetRoad, smoothstep(0.3, 0.96, ao));
+    \\        finalColor = vec4(airFog(col, dist), 1.0);
+    \\        return;
+    \\    }
+    \\#endif
     \\#ifdef WALL_VERTEX
     \\    float wallFss = wallBrdf.y;
     \\    float wallEss = wallBrdf.z;
@@ -1677,13 +1963,13 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float wallFms = wallFss * wallFavg / (1.0-(1.0-wallEss)*wallFavg);
     \\    vec3 wallDiffuse = amb * (wallFms * (1.0 - wallEss) + alb * (1.0 - wallFss)) + alb * min(sunL*key,vec3(8.0));
     \\    vec3 wallLinear = wallDiffuse + (sunL * (wallBrdf.x * vis) + irrN * wallFss * max(lightLook.z,0.0));
-    \\    vec3 wallColor = mapLook(toDisplay(toneLinear(wallLinear,0.85)));
+    \\    vec3 wallColor = mapLook(displayTone(wallLinear, 0.85));
     \\    finalColor = vec4(airFog(wallColor + interior,dist),1.0);
     \\    return;
     \\#endif
     \\    float coat = skinned * (1.0 - tint.a);
     \\    float rough = mix(clamp(min(orm.g, 1.0 - coat), 0.08, 1.0), 0.22, roadSheen);
-    \\    float damp = skyResponse.w * (0.13 + 0.87 * max(0.0,n.y)) * ao;
+    \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0,n.y)) * ao;
     \\    rough *= 1.0 - damp * mix(0.23,0.41,orm.b);
     \\    rough = mix(rough, 0.94, matteAsphalt);
     \\    float mtl = clamp(orm.b, 0.0, 1.0);
@@ -1693,31 +1979,75 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
     \\#endif
     \\    float nv = max(dot(n, v), 0.001);
-    \\    vec3 h = normalize(sunDir + v);
-    \\    float nh = max(dot(n, h), 0.0);
-    \\    float vh = max(dot(v, h), 0.0);
     \\    float a = rough * rough;
     \\    float a2 = a * a;
-    \\    float vis2 = 0.5 / max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001);
-    \\    float fh = 1.0 - vh;
-    \\    float fh2 = fh * fh;
     \\    vec3 f0 = mix(vec3(mix(0.04, 0.021, matteAsphalt)), alb, mtl);
-    \\    vec3 fs = f0 + (1.0 - f0) * (fh2 * fh2 * fh);
+    \\    vec3 sunSpec = vec3(0.0);
+    \\    // Only the direct GGX lobe vanishes. Keep the split-sum response
+    \\    // and view-dependent sky reflection outside this test.
+    \\#if defined(MOBILE_ENV) && (defined(PACKED_VIEW) || defined(HAND_SKIN) || defined(LIT_PROP) || defined(LIT_LEAF))
+    \\    if (ndl > 0.0 && vis > 0.0)
+    \\#endif
+    \\    {
+    \\        vec3 h = normalize(sunDir + v);
+    \\        float nh = max(dot(n, h), 0.0);
+    \\        float vh = max(dot(v, h), 0.0);
+    \\#ifdef PACKED_VIEW
+    \\        float denom = max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001);
+    \\#else
+    \\        float vis2 = 0.5 / max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001);
+    \\#endif
+    \\        float fh = 1.0 - vh;
+    \\        float fh2 = fh * fh;
+    \\        vec3 fs = f0 + (1.0 - f0) * (fh2 * fh2 * fh);
+    \\#ifdef PACKED_VIEW
+    \\        sunSpec = fs * min(ggxD(n, h, nh, a) * 1.570795 / denom, 201.06176) * sunL * (ndl * vis);
+    \\#else
+    \\        sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
+    \\#endif
+    \\    }
     \\    vec2 ab = splitSum(rough, nv);
     \\    vec3 fss = f0 * ab.x + ab.y;
     \\    vec3 kd = alb * (1.0 - mtl);
+    \\#ifdef PACKED_VIEW
+    \\    // In splitSum the two a004 terms cancel in ab.x + ab.y.
+    \\    // Fold the missing energy into the multiple scattering term.
+    \\    float ess = 1.0 - 0.55 * rough;
+    \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
+    \\    vec3 fms = fss / (1.0 - (1.0 - ess) * favg) - fss;
+    \\    vec3 diffuse = amb * (fms + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
+    \\#else
     \\    float ess = ab.x + ab.y;
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
     \\    vec3 fms = fss * favg / (1.0 - (1.0 - ess) * favg);
     \\    vec3 diffuse = amb * (fms * (1.0 - ess) + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
-    \\    vec3 sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
+    \\#endif
     \\    vec3 envSpec = irrN * fss * max(lightLook.z, 0.0);
     \\    if (rough < 0.6 || mtl > 0.05 || gunMr > 0.5 || skinned > 0.0 || sheen > 0.0 || glassAlpha > 0.0 || roadSheen > 0.0) {
     \\        vec3 r = reflect(-v, n);
     \\        float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0);
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (specOcc * max(lightLook.z, 0.0));
     \\    }
-    \\#ifdef TERRAIN_BAKE
+    \\#ifdef ROAD_LIGHT_BAKE
+    \\    // The overhead bake camera misses the broad sun reflection seen
+    \\    // from the track. Integrate the asphalt GGX lobe around the normal
+    \\    // at a shallow viewing angle. Only the offline baker runs this loop.
+    \\    vec3 tangent = normalize(cross(n, abs(n.x) < 0.9 ? vec3(1,0,0) : vec3(0,0,1)));
+    \\    vec3 bitangent = cross(n, tangent);
+    \\    const float roadNv = 0.25;
+    \\    float smith = 0.5 / max(mix(2.0 * ndl * roadNv, ndl + roadNv, a), 0.0001);
+    \\    float lobe = 0.0;
+    \\    for (int i = 0; i < 8; ++i) {
+    \\        float angle = float(i) * 0.78539816;
+    \\        vec3 eye = n * roadNv + sqrt(1.0 - roadNv * roadNv) * (cos(angle) * tangent + sin(angle) * bitangent);
+    \\        vec3 halfDir = normalize(eye + sunDir);
+    \\        float edge = clamp(1.0 - dot(eye, halfDir), 0.0, 1.0);
+    \\        float edge2 = edge * edge;
+    \\        float fresnel = 0.021 + 0.979 * edge2 * edge2 * edge;
+    \\        lobe += fresnel * min(ggxD(n, halfDir, max(dot(n, halfDir), 0.0), a) * smith, 64.0);
+    \\    }
+    \\    vec3 reflected = envSpec + sunL * (ndl * vis * (3.14159 / 8.0) * lobe);
+    \\#elif defined(TERRAIN_BAKE)
     \\    vec3 reflected = envSpec;
     \\#else
     \\    vec3 reflected = sunSpec + envSpec;
@@ -1734,7 +2064,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        lin = diffuse * (1.0 - 0.20*damp) + (sunSpec * (0.5 + 0.18*damp) + envSpec) * mix(vec3(1.0), leafHue, 0.85);
     \\        lin += kd * leafHue * sunL * vis * (0.21 * back * back * back * back + 0.09 * clamp(-ndl0, 0.0, 1.0));
     \\    }
+    \\#ifndef PACKED_VIEW
     \\    if (emissive.r + emissive.g + emissive.b > 0.0) lin += emissive * toLinear(texture(emissionMap, uv).rgb);
+    \\#endif
     \\#ifdef FXSW
     \\    if (pbrView > 0) {
     \\        vec3 dbg = pbrView == 1 ? alb : pbrView == 2 ? n * 0.5 + 0.5 : pbrView == 3 ? vec3(mtl) : pbrView == 4 ? vec3(rough) : pbrView == 5 ? vec3(ao) : pbrView == 6 ? diffuse : envSpec + sunSpec;
@@ -1743,7 +2075,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    }
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
-    \\    vec3 col = mapLook(toDisplay(toneLinear(lin, toeSat))) + interior;
+    \\    vec3 col = mapLook(displayTone(lin, toeSat)) + interior;
     \\#if (defined(LIT_SOLID) || defined(OPEN_ROAD) || defined(LIT_TERRAIN)) && !defined(TERRAIN_BAKE)
     \\    col = wetSurface(col, n, dist, max(matteAsphalt, wetRoad), smoothstep(0.3, 0.96, ao));
     \\#endif
@@ -1765,13 +2097,20 @@ const lit_fs_light = lightbake.glsl_apply ++
 
 const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
 
-const vm_head = "#version 330\n#define VIEWMODEL_GUN" ++ lit_fs_head["#version 330".len..];
+const vm_head = "#version 330\n#define VIEWMODEL_GUN" ++ static_grade_define ++ lit_fs_head["#version 330".len..];
 const vm_open = vm_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_light;
+const vm_packed = "#version 330\n#define PACKED_VIEW" ++ vm_open["#version 330".len..];
 const vm_cutout = vm_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_light;
 
 const lit_fs_body = lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_tint ++ lit_fs_light;
 
-const lit_fs = lit_fs_head ++ lit_fs_body;
+// Only instanced scenery receives wind. Specialize the model source
+// here so unrelated shaders keep their existing driver cache keys.
+const model_head = if (assets.mobile)
+    "#version 330" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;")
+else
+    lit_fs_head;
+const lit_fs = model_head ++ lit_fs_body;
 const lit_fs_road =
     \\    if (detail > 6.5 && (tint.a < 0.994 || tint.a > 0.998)) {
     \\        float road = clamp((1.0 - tint.a) * 1.6, 0.0, 1.0);
@@ -1812,7 +2151,7 @@ const lit_fs_road =
     \\
 ;
 
-const lit_fs_open = "#version 330\n#define OPEN_ROAD" ++ lit_fs_head["#version 330".len..] ++ "uniform highp vec4 aoXf;\n" ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_light;
+const lit_fs_open = "#version 330\n#define OPEN_ROAD" ++ model_head["#version 330".len..] ++ "uniform highp vec4 aoXf;\n" ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_light;
 // Renderer.draw uses the default white albedo and supplies no mesh normal map.
 const lit_fs_solid_start =
     \\void main() {
@@ -1823,7 +2162,7 @@ const lit_fs_solid_start =
     \\#endif
 ;
 
-const lit_fs_opaque = "#version 330\n#define LIT_SOLID" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++ lit_fs_tail;
+const lit_fs_opaque = "#version 330\n#define LIT_SOLID" ++ static_grade_define ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_race_surface = "#version 330\n#define RACE_SURFACE\n#define HARD_STATIC\n" ++ lit_fs_opaque["#version 330\n".len..];
 const lit_fs_road_bake = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID\n#define HARD_STATIC\n#define TERRAIN_BAKE\n#define ROAD_LIGHT_BAKE" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++
     \\    base = vec3(0.23);
@@ -1832,12 +2171,16 @@ const lit_fs_road_bake = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID\
     \\
 ++ lit_fs_light;
 const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID\n#define ROAD_LIGHTMAP" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++
+    \\uniform vec3 roadSky;
     \\uniform sampler2D groundLit;
     \\
 ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ lit_fs_deco ++
     \\    highp vec2 bakedUv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    vec3 light = texture(groundLit, vec2(bakedUv.x, 1.0 - bakedUv.y)).rgb * 3.0;
-    \\    vec3 col = base * light * mix(0.72, 1.0, dynVary());
+    \\    // A moving caster blocks direct sun. Keep the sky contribution and
+    \\    // avoid darkening a patch already in static shade a second time.
+    \\    vec3 shade = min(light, roadSky);
+    \\    vec3 col = base * mix(shade, light, dynVary());
     \\    finalColor = vec4(airFog(col, dist), 1.0);
     \\}
 ;
@@ -1847,11 +2190,15 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\uniform sampler2D groundLit;
     \\uniform sampler2D groundCode;
     \\uniform vec4 codePick;
+    \\uniform vec4 terrainInvMean[5];
     \\void main() {
     \\    highp float dist = length(viewPos - worldPos);
     \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    highp vec2 buv = vec2(fuv.x, 1.0 - fuv.y);
     \\    vec3 baked = texture(groundLit, buv).rgb;
+    \\#ifndef NO_PAVEMENT
+    \\    baked = mix(baked, vec3(dot(baked, vec3(1.0 / 3.0))), codePick.y);
+    \\#endif
     \\    vec3 n = normalize(worldNormal);
     \\    vec3 an = abs(n);
     \\    float side = step(n.y, terrainScree.z + 0.04);
@@ -1860,20 +2207,27 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    highp vec2 puv = mix(worldPos.xz, suv, side);
     \\    // Filtering a packed layer ID with its neighbours selects unrelated materials.
     \\    highp ivec2 size = textureSize(groundCode, 0);
+    \\#ifdef MAP_DRY
+    \\    highp ivec2 cell = ivec2(clamp(buv * vec2(size), vec2(0.0), vec2(size - 1)));
+    \\#else
     \\    highp ivec2 cell = clamp(ivec2(buv * vec2(size)), ivec2(0), size - 1);
-    \\    float code = dot(texelFetch(groundCode, cell, 0), codePick) * 255.0;
+    \\#endif
+    \\    float code = dot(texelFetch(groundCode, cell, 0).ra, codePick.xw) * 255.0;
     \\    float l = floor(code * 0.0625 + 0.02);
     \\    float w = clamp((code - l * 16.0) * (1.0 / 15.0), 0.0, 1.0);
     \\    highp vec2 tuv = puv * (l < 0.5 ? terrainLook.x : terrainLook.y);
     \\    vec3 col;
+    \\#ifndef NO_PAVEMENT
     \\    if (l > 13.5) {
     \\        vec4 surface = texture(groundDetail, worldPos.xz * 0.42) - 0.5;
     \\        float pd = mix(dot(surface.ga, vec2(0.24, 0.65)), surface.b * 1.06, 15.0 - l);
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
-    \\    } else {
+    \\    } else
+    \\#endif
+    \\    {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
-    \\        vec3 mean = max(terrainMean[int(l * 0.5)].rgb, vec3(0.03));
+    \\        vec3 invMean = terrainInvMean[int(l * 0.5)].rgb;
     \\        float rocky = step(l, 0.5);
     \\        float keep = 0.65 * smoothstep(30.0, 130.0, dist) * rocky;
     \\        vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rocky) * w;
@@ -1881,8 +2235,8 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\        vec3 ty = mix(vec3(0.0, 0.0, -1.0), -mix(vec3(sign(n.z), 0.0, 0.0), vec3(0.0, 0.0, -sign(n.x)), sideX), side);
     \\        float lit0 = dot(n, sunDir);
     \\        float lit1 = dot(normalize(n + tx * nm.x + ty * nm.y), sunDir);
-    \\        float shade = mix(1.0, clamp(lit1 / max(lit0, 0.1), 0.0, 2.0), 0.5 * step(0.0, lit0));
-    \\        col = baked * mix(vec3(1.0), alb / mean, w * (1.0 - keep)) * (mix(1.0, nt.b, 0.5 * w) * shade);
+    \\        float shade = lit0 < 0.0 ? 1.0 : (0.5 + 0.5 * clamp(lit1 / max(lit0, 0.1), 0.0, 2.0));
+    \\        col = baked * mix(vec3(1.0), alb * invMean, w * (1.0 - keep)) * (mix(1.0, nt.b, 0.5 * w) * shade);
     \\#ifndef BAKED_NO_PEBBLES
     \\        if (terrainEven.y > 0.0) {
     \\            float pf = (1.0 - smoothstep(12.0, 45.0, dist)) * (1.0 - rocky) * step(0.5, abs(l - terrainPick.x)) * terrainEven.y;
@@ -1896,12 +2250,20 @@ const lit_fs_terrain_baked = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\#if defined(MAP_DRY) && defined(MOBILE_ENV)
     \\    col = clamp(col, 0.0, 1.0);
     \\#else
-    \\    float nv = max(dot(n, viewPos - worldPos) / max(dist, 0.001), 0.001);
-    \\    vec2 ab = splitSum(roughness, nv) - splitSum(roughness, max(n.y, 0.001));
-    \\    float grazing = max((0.04 * ab.x + ab.y) * max(lightLook.z, 0.0), 0.0);
     \\    if (sea.x > 0.5 && n.y > 0.7 && worldPos.y < sea.z) {
     \\        col = wetBank(col);
+    \\#ifdef MATTE_BANK
+    \\    } else if (roughness == 1.0) {
+    \\        // The baked zenith correction is zero. Match the dry terrain clamp.
+    \\        col = clamp(col, 0.0, 1.0);
+    \\#endif
     \\    } else {
+    \\        float nv = max(dot(n, viewPos - worldPos) / max(dist, 0.001), 0.001);
+    \\        // Subtract the baked zenith BRDF analytically. The constant terms
+    \\        // cancel and the dielectric scale is 1.04 * (1 - 0.04).
+    \\        float rx = 1.0 - roughness;
+    \\        float delta = min(rx * rx, exp2(-9.28 * nv)) - min(rx * rx, exp2(-9.28 * max(n.y, 0.001)));
+    \\        float grazing = max(0.9984 * rx * delta * max(lightLook.z, 0.0), 0.0);
     \\        col = toDisplay(toLinear(col) + (irrSH[0] + irrSH[2] * n.y) * grazing);
     \\    }
     \\#endif
@@ -1934,7 +2296,7 @@ const frontier_baked_source = lit_fs_head ++ lit_fs_fog ++
     \\    }
     \\    color *= mix(0.72, 1.0, dynVary());
     \\#endif
-    \\    if (skyResponse.w > 0.0) color = wetSurface(color, normalize(worldNormal), dist, 0.0, smoothstep(0.42,0.94,skyVis(normalize(worldNormal))));
+    \\    if (RAIN_AMOUNT > 0.0) color = wetSurface(color, normalize(worldNormal), dist, 0.0, smoothstep(0.42,0.94,skyVis(normalize(worldNormal))));
     \\    finalColor = vec4(airFog(color, dist), 1.0);
     \\}
 ;
@@ -2089,56 +2451,188 @@ const lit_fs_leaf_layer =
 const lit_fs_leaf_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 const lit_fs_leaf_eq_flat = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
 const lit_fs_leaf_cut_flat = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_light;
-const lit_fs_prop_lean = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+const prop_define = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define;
+const lit_fs_prop_lean = prop_define ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
+// Preserve the general material layering and coverage test during range fades.
+// The regular scenery variants supply the matching weather and shadow defines.
+const lit_fs_prop_fade = prop_define ++ lit_fs_plain_cut["#version 330".len..];
+// Match the full fade shader's coverage and layer math for stationary
+// meshes that have no normal texture. Neither normal reconstruction nor
+// two-sided foliage lighting is used by these materials.
+const lit_fs_prop_fade_flat = prop_define ++ "\n#define STATIC_PROP" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_prop_static_head = "#version 330\n#define LIT_PROP\n#define HARD_STATIC\n#define STATIC_PROP" ++ static_grade_define ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n";
-const lit_fs_prop_static = lit_fs_prop_static_head ++ lit_fs_normal ++ lit_fs_layer ++ lit_fs_light;
+// propShader routes flat and fading architecture to other programs.
+const lit_fs_prop_static = "#version 330\n#define ARCH_NORMAL" ++ lit_fs_prop_static_head["#version 330".len..] ++ lit_fs_normal ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_prop_flat = lit_fs_prop_static_head ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_cut = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_normal ++ lit_fs_light;
 
+// Only Forest Camp cutouts use this shader. depthLook supplies height
+// fog on this course, even for palettes without aerial coefficients.
+// Share the high-precision projection while retaining both distance guards.
+const race_leaf_head = "#version 330\n#define RACE_LEAF" ++ lit_fs_leaf_head["#version 330".len..];
 const lit_fs_leaf_diffuse =
     \\    vec3 a = toLinear(base);
     \\    vec3 sky = max(irrSH[0] + 0.30 * (irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z), vec3(0.0));
     \\    float ndl = dot(n, sunDir);
     \\    float sunlit = staticVary(dist);
     \\    float diffuse = clamp((ndl + 0.15) * (1.2 / 1.15), 0.0, 1.2);
-    \\    float back = clamp(dot(worldPos - viewPos, sunDir) / max(dist, 0.001), 0.0, 1.0);
+    \\    highp float sunProjection = dot(worldPos - viewPos, sunDir);
+    \\    float back = clamp(sunProjection / max(dist, 0.001), 0.0, 1.0);
     \\    back *= back;
     \\    vec3 tintHue = a / max(max(a.r, a.g), max(a.b, 1e-4));
     \\    vec3 direct = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * sunlit;
     \\    vec3 color = a * (0.65 * sky + direct * (diffuse + tintHue * (0.21 * back * back + 0.09 * max(-ndl, 0.0))));
-    \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist), 1.0);
+    \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist, sunProjection), 1.0);
     \\}
 ;
-const lit_fs_leaf_diffuse_cut = lit_fs_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
-const lit_fs_leaf_diffuse_eq = lit_fs_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
+const lit_fs_leaf_diffuse_cut = race_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
+const lit_fs_leaf_diffuse_eq = race_leaf_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
 pub var race_leaf_diffuse = assets.mobile;
 
-const leaf_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, lit_fs_leaf_cut_flat, lit_fs_leaf_eq_flat, lit_fs_leaf_diffuse_cut, lit_fs_leaf_diffuse_eq };
+// These variants only see materials verified at load time. The coverage
+// test and the original layered programs remain available for all fades.
+const unlayered_define = "#version 330\n#define UNLAYERED_PROP";
+const unlayered_leaf_head = unlayered_define ++ lit_fs_leaf_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n";
+const unlayered_leaf = unlayered_leaf_head ++ lit_fs_normal ++ lit_fs_light;
+const unlayered_leaf_flat = unlayered_leaf_head ++ lit_fs_light;
+const leaf_sources = [_][:0]const u8{
+    lit_fs_leaf_cut,         lit_fs_leaf_eq,         lit_fs_leaf_cut_flat, lit_fs_leaf_eq_flat,
+    lit_fs_leaf_diffuse_cut, lit_fs_leaf_diffuse_eq, unlayered_leaf,       unlayered_leaf_flat,
+};
 const wall_define = "#version 330\n#define WALL_VERTEX";
 const lit_fs_prop_wall = wall_define ++ lit_fs_prop_flat["#version 330".len..];
+const unlayered_static_head = unlayered_define ++ lit_fs_prop_static_head["#version 330".len..];
+const unlayered_static = unlayered_static_head ++ lit_fs_normal ++ lit_fs_light;
+const unlayered_wall = wall_define ++ unlayered_static_head["#version 330".len..] ++ lit_fs_light;
+const single_wall_define = "#version 330\n#define SINGLE_WALL\n#define WALL_VERTEX";
+const lit_fs_single_wall = single_wall_define ++ lit_fs_prop_flat["#version 330".len..];
 const frontier_rock_define = "#version 330\n#define FRONTIER_STATIC_ROCK\n#define LIT_PROP\n#define STATIC_PROP\n#define HARD_STATIC";
 const frontier_rock_head = frontier_rock_define ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_frontier_bank ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_surface;
 const frontier_rock_tail = contactSource(true) ++ lit_fs_light;
 const lit_fs_prop_frontier = frontier_rock_head ++ "\n" ++ lit_fs_normal ++ frontier_rock_tail;
 const lit_fs_prop_frontier_flat = frontier_rock_head ++ frontier_rock_tail;
-const prop_sources = [_][:0]const u8{ lit_fs_prop_lean, lit_fs_prop_static, lit_fs_prop_flat, lit_fs_prop_wall, lit_fs_prop_frontier, lit_fs_prop_frontier_flat };
+const prop_sources = [_][:0]const u8{
+    lit_fs_prop_lean,     lit_fs_prop_static,        lit_fs_prop_flat,   lit_fs_prop_wall,
+    lit_fs_prop_frontier, lit_fs_prop_frontier_flat, lit_fs_prop_fade,   lit_fs_prop_fade_flat,
+    unlayered_static,     unlayered_wall,            lit_fs_single_wall,
+};
+
+// Keep the optional specializations tied to the program table at compile time.
+fn programIndex(comptime sources: []const [:0]const u8, comptime source: [:0]const u8) usize {
+    for (sources, 0..) |item, i| {
+        if (std.mem.eql(u8, item, source)) return i;
+    }
+    @compileError("Missing scenery program");
+}
+const leaf_plain = programIndex(&leaf_sources, unlayered_leaf);
+const leaf_plain_flat = programIndex(&leaf_sources, unlayered_leaf_flat);
+const prop_plain = programIndex(&prop_sources, unlayered_static);
+const wall_plain = programIndex(&prop_sources, unlayered_wall);
+const wall_single = programIndex(&prop_sources, lit_fs_single_wall);
 const leaf_variants = if (assets.mobile) leaf_sources.len else 2;
 const prop_variants = if (assets.mobile) prop_sources.len else 1;
 const shadow_variants = if (assets.mobile) 2 else 1;
 const leaf_program_count = leaf_variants * shadow_variants;
 const prop_program_count = prop_variants * shadow_variants;
 
+// Combat maps clear the atmosphere. Race maps retain distance fog, and
+// rain or local lights require the full program regardless of map.
+const SceneryMode = enum { clear, hazy, weather };
+const Scenery = struct {
+    mode: SceneryMode,
+    hands: ?HandProgram,
+    gun_programs: [3]?GunProgram,
+    car_programs: [car_program_count]?CarShader = @splat(null),
+    leaf_programs: [leaf_program_count]InstProgram,
+    leaf_locs: [leaf_program_count]Locs,
+    prop_programs: [prop_program_count]InstProgram,
+    prop_locs: [prop_program_count]Locs,
+    prop_normal: [prop_program_count]bool = @splat(false),
+
+    fn release(self: *const Scenery) void {
+        const fallback = rlgl.rlGetShaderIdDefault();
+        if (self.hands) |hands| rl.UnloadShader(hands.shader);
+        for (self.gun_programs) |slot| {
+            if (slot) |p| rl.UnloadShader(p.shader);
+        }
+        for (self.car_programs) |slot| {
+            if (slot) |p| {
+                if (p.shader.id != 0 and p.shader.id != fallback) rl.UnloadShader(p.shader);
+            }
+        }
+        for (self.leaf_programs) |p| {
+            if (p.shader.id != 0 and p.shader.id != fallback) rl.UnloadShader(p.shader);
+        }
+        for (self.prop_programs) |p| {
+            if (p.shader.id != 0 and p.shader.id != fallback) rl.UnloadShader(p.shader);
+        }
+    }
+
+    fn init(mode: SceneryMode) Scenery {
+        const leaf_programs = sceneryPrograms(leaf_sources[0..leaf_variants], assets.mobile, mode);
+        var leaf_locs: [leaf_programs.len]Locs = undefined;
+        const prop_programs = sceneryPrograms(prop_sources[0..prop_variants], false, mode);
+        var prop_locs: [prop_programs.len]Locs = undefined;
+        for (leaf_programs, &leaf_locs, 0..) |program, *locs, i| {
+            lightbake.attach(program.shader);
+            locs.* = locsFor(program.shader);
+
+            if (assets.mobile and i % leaf_variants < 2 and locs.has_normal_map >= 0) {
+                const on: c_int = 1;
+
+                rl.SetShaderValue(program.shader, locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+            }
+        }
+        for (prop_programs, &prop_locs) |program, *locs| {
+            lightbake.attach(program.shader);
+            locs.* = locsFor(program.shader);
+        }
+
+        return .{
+            .mode = mode,
+            .hands = if (assets.mobile) HandProgram.init(mode) else null,
+            .gun_programs = if (assets.mobile) .{
+                GunProgram.init(vm_cutout, mode),
+                GunProgram.init(vm_open, mode),
+                if (mode == .clear) GunProgram.init(vm_packed, mode) else null,
+            } else @splat(null),
+            .leaf_programs = leaf_programs,
+            .leaf_locs = leaf_locs,
+            .prop_programs = prop_programs,
+            .prop_locs = prop_locs,
+        };
+    }
+};
+
 const InstProgram = struct { shader: rl.Shader, locs: [inst_names.len]c_int };
 
-fn sceneryPrograms(comptime sources: []const [:0]const u8) [sources.len * shadow_variants]InstProgram {
+// Each scene keeps the variants for its own weather. A link failure
+// must fall back to the complete shader, including rain and local lights.
+fn sceneShader(comptime vertex: [:0]const u8, comptime fragment: [:0]const u8, mode: SceneryMode) rl.Shader {
+    if (assets.mobile and mode != .weather) {
+        const dry = "#define NO_RAIN\n#define NO_LAMPS\n#define NO_WINDOW_LIGHT\n";
+        const sh = mapShader(vertex, fragment, if (mode == .clear) dry ++ "#define NO_AIR_FOG\n" else dry);
+        if (sh.id != 0) return sh;
+    }
+    return fastShader(vertex, fragment);
+}
+
+const vertex_sky = "#version 330\n#define VERTEX_SKY";
+
+fn sceneryPrograms(comptime sources: []const [:0]const u8, comptime sky: bool, mode: SceneryMode) [sources.len * shadow_variants]InstProgram {
     var programs: [sources.len * shadow_variants]InstProgram = undefined;
 
     inline for (0..programs.len) |i| {
         const source = sources[i % sources.len];
-        const fragment = if (i < sources.len) source else "#version 330\n#define SOFT_STATIC" ++ source["#version 330".len..];
+        const lit_source = if (sky) vertex_sky ++ source["#version 330".len..] else source;
+        const fragment = if (i < sources.len) lit_source else "#version 330\n#define SOFT_STATIC" ++ lit_source["#version 330".len..];
 
-        const vertex = comptime if (assets.mobile and std.mem.eql(u8, source, lit_fs_prop_wall)) wall_define ++ lit_inst_vs["#version 330".len..] else lit_inst_vs;
-        programs[i] = instProgram(fastShader(vertex, fragment));
+        const vertex = comptime if (assets.mobile and std.mem.eql(u8, source, lit_fs_single_wall))
+            single_wall_define ++ lit_inst_vs["#version 330".len..]
+        else if (assets.mobile and (std.mem.eql(u8, source, lit_fs_prop_wall) or std.mem.eql(u8, source, unlayered_wall)))
+            wall_define ++ lit_inst_vs["#version 330".len..]
+        else if (sky) vertex_sky ++ lit_inst_vs["#version 330".len..] else lit_inst_vs;
+        programs[i] = instProgram(sceneShader(vertex, fragment, mode));
         assets.pace();
     }
 
@@ -2169,7 +2663,11 @@ const lit_fs_car_head =
     \\uniform vec3 reflHorizon;
     \\uniform vec3 reflGround;
     \\uniform vec4 carTune;
+    \\#ifdef CAR_OBJECT_NORMAL
+    \\const float carNrmTs = 0.0;
+    \\#else
     \\uniform float carNrmTs;
+    \\#endif
     \\uniform vec3 carCoat;
     \\uniform vec4 carShine;
     \\uniform vec4 carFit[4];
@@ -2508,8 +3006,10 @@ const sky_body =
     \\    {
     \\        vec3 ph = textureGrad(photoSky, vec2(fract(puv.x), min(puv.y, 0.998)), photoDx, photoDy).rgb;
     \\        ph = min(pow(ph, vec3(2.2)), vec3(0.95));
+    \\#if defined(CLOUD_BAKE) || !defined(FLAT_PHOTO_SKY)
+    \\        if (weather.x > 0.0) ph = scatteredDaylight(ph, d, clamp(d.y, 0.0, 1.0));
+    \\#endif
     \\#ifndef FLAT_PHOTO_SKY
-    \\        if (weather.x > 0.0) ph = scatteredDaylight(ph, d, h);
     \\        if (atmosphere.w > 0.0) {
     \\            // Blend in tone-mapped linear space. Pale cloud highlights
     \\            // retain their contrast overhead while distant clouds pick up haze.
@@ -2560,6 +3060,7 @@ const sky_body =
 ;
 
 const sky_fs = sky_header ++ "\n" ++ @embedFile("environment.glsl") ++ "\n" ++ sky_body;
+const cache_sky_fs = "#version 330\n#define FLAT_PHOTO_SKY\n#define CLOUD_BAKE" ++ sky_header["#version 330".len..] ++ "\n" ++ @embedFile("environment.glsl") ++ "\n" ++ sky_body;
 const photo_sky_fs = "#version 330\n#define FLAT_PHOTO_SKY" ++ sky_header["#version 330".len..] ++ "\n" ++ sky_body;
 
 pub const Surface = struct {
@@ -2574,6 +3075,7 @@ pub const CarMaps = struct {
     normals: [64]rl.Texture2D = std.mem.zeroes([64]rl.Texture2D),
     coats: [64][2]f32 = std.mem.zeroes([64][2]f32),
     coat_file: bool = false,
+    has_tangent_maps: bool = false,
 
     pub fn load(dir: []const u8, name: []const u8, part: []const u8) ?CarMaps {
         const normal = carMap(dir, name, part, "nrm") orelse return null;
@@ -2593,6 +3095,7 @@ pub const CarMaps = struct {
             const nkind = std.fmt.bufPrint(&tag, "n{d}", .{j}) catch break;
 
             maps.normals[j] = carMap(dir, name, part, nkind) orelse std.mem.zeroes(rl.Texture2D);
+            if (maps.normals[j].id != 0) maps.has_tangent_maps = true;
         }
 
         maps.loadCoats(dir, name, part);
@@ -2709,11 +3212,28 @@ const CarShader = struct {
     probe_on: c_int = -1,
 };
 
-const car_program_count = if (assets.mobile) 6 else 1;
+const lit_fs_race_object = "#version 330\n#define CAR_OBJECT_NORMAL" ++ lit_fs_race_car["#version 330".len..];
+const lit_fs_race_object_opaque = "#version 330\n#define OPAQUE_CAR" ++ lit_fs_race_object["#version 330".len..];
+const car_program_count = if (assets.mobile) 8 else 1;
 pub var race_car_paint = assets.mobile;
+var depth_fast: ?u8 = null;
+
+fn depthFast() u8 {
+    if (depth_fast == null) depth_fast = if (@import("walkcam.zig").setting("DF_DEPTHFAST", "debug.df.depthfast")) |f| @intFromFloat(f) else 1;
+
+    return depth_fast.?;
+}
+
+var car_kind_force: ?u8 = null;
+
+fn carKindForce() u8 {
+    if (car_kind_force == null) car_kind_force = if (@import("walkcam.zig").setting("DF_CARKIND", "debug.df.carkind")) |f| @intFromFloat(f) else 0;
+
+    return car_kind_force.?;
+}
 pub var race_vehicle = false;
 pub var race_car_distant = false;
-var car_shaders: [car_program_count]?CarShader = @splat(null);
+var generic_car_shaders: [car_program_count]?CarShader = @splat(null);
 var car_dirty: [car_program_count]bool = @splat(true);
 var car_eye = [3]f32{ 0, 0, 0 };
 pub var car_tune = [4]f32{ 1.4, 1, 0.45, 1.6 };
@@ -2798,6 +3318,31 @@ fn gradeLinear(r: *const Renderer, c: [3]f32) [3]f32 {
     return out;
 }
 
+// vmhands binds the same three joints in order for every vertex.
+const HandProgram = struct {
+    shader: rl.Shader,
+    locs: Locs,
+    bones: c_int,
+    ready: bool = false,
+
+    fn init(mode: SceneryMode) ?HandProgram {
+        const vertex = "#version 330\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ lit_vs["#version 330".len..];
+        // Keep the wet-surface response of the opaque model shader. The
+        // hands never use the track textures, tint mask or normal map here.
+        const fragment = "#version 330\n#define OPEN_ROAD\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ model_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_light;
+        const sh = sceneShader(vertex, fragment, mode);
+        if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
+        sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
+        lightbake.attach(sh);
+        const bones = rl.GetShaderLocation(sh, "boneMatrices");
+        if (bones < 0 or sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] < 0) {
+            rl.UnloadShader(sh);
+            return null;
+        }
+        return .{ .shader = sh, .locs = locsFor(sh), .bones = bones };
+    }
+};
+
 const GunProgram = struct {
     shader: rl.Shader,
     locs: Locs,
@@ -2805,8 +3350,8 @@ const GunProgram = struct {
     emission: c_int,
     ready: bool = false,
 
-    fn init(comptime fragment: [:0]const u8) ?GunProgram {
-        const sh = fastShader(lit_rigid_vs, fragment);
+    fn init(comptime fragment: [:0]const u8, mode: SceneryMode) ?GunProgram {
+        const sh = if (assets.mobile) sceneShader(vertex_sky ++ lit_rigid_vs["#version 330".len..], vertex_sky ++ fragment["#version 330".len..], mode) else sceneShader(lit_rigid_vs, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         const locs = locsFor(sh);
         lightbake.attach(sh);
@@ -2878,6 +3423,7 @@ const Locs = struct {
     terrain_look: c_int,
     terrain_normal: c_int,
     terrain_mean: c_int,
+    terrain_inv_mean: c_int,
     terrain_pick_mean: c_int,
     code_pick: c_int,
     terrain_snow: c_int,
@@ -2895,6 +3441,7 @@ fn locsFor(sh: rl.Shader) Locs {
 
         inline for (.{
             .{ "envMap", env_slot },
+            .{ "displayLut", cloud_slot },
             .{ "shadowMap", shadow_slot },
             .{ "groundLit", ground_lit_slot },
             .{ "groundCode", ground_code_slot },
@@ -2981,6 +3528,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .terrain_look = rl.GetShaderLocation(sh, "terrainLook"),
         .terrain_normal = rl.GetShaderLocation(sh, "terrainNormal"),
         .terrain_mean = rl.GetShaderLocation(sh, "terrainMean"),
+        .terrain_inv_mean = rl.GetShaderLocation(sh, "terrainInvMean"),
         .terrain_pick_mean = rl.GetShaderLocation(sh, "terrainPickMean"),
         .code_pick = rl.GetShaderLocation(sh, "codePick"),
         .terrain_snow = rl.GetShaderLocation(sh, "terrainSnow"),
@@ -3023,11 +3571,11 @@ var tried_cached_photo = false;
 fn cachedPhotoPrograms() ?skycache.Programs {
     if (!tried_cached_photo) {
         tried_cached_photo = true;
-        const bake = shader(skycache.bake_vs, photo_sky_fs);
+        const bake = shader(skycache.bake_vs, cache_sky_fs);
         const draw = shader(skycache.draw_vs, skycache.draw_fs);
         const fallback = rlgl.rlGetShaderIdDefault();
         if (bake.id != 0 and bake.id != fallback and draw.id != 0 and draw.id != fallback) {
-            cached_sky_programs = skycache.Programs.init(bake, draw, cloud_slot);
+            cached_sky_programs = skycache.Programs.init(bake, draw, cloud_slot, env_slot);
         } else {
             if (bake.id != 0 and bake.id != fallback) rl.UnloadShader(bake);
             if (draw.id != 0 and draw.id != fallback) rl.UnloadShader(draw);
@@ -3063,7 +3611,7 @@ const PhotoSky = struct {
 
         if (assets.mobile) {
             const mode = @import("walkcam.zig").setting("DF_SKYCUBE", "debug.df.skycube");
-            force_cached_photo = if (mode) |v| v > 0 else null;
+            force_cached_photo = if (mode) |v| v > 0 else true;
         }
 
         return .{
@@ -3381,6 +3929,12 @@ fn setCullSides(planes: [4]Vec3) void {
     };
 }
 
+// A chase or combat camera can move away from the gameplay eye.
+// Occlusion using that eye is only valid for a matching projection.
+pub fn matchesCullEye(eye: Vec3) bool {
+    return cull_on and cull_eye.x == eye.x and cull_eye.y == eye.y and cull_eye.z == eye.z;
+}
+
 pub fn sphereVisible(c: Vec3, radius: f32) bool {
     if (!cull_on) return true;
 
@@ -3548,6 +4102,91 @@ fn uploadFrontierHeights() void {
     frontier_contact_ready = true;
 }
 
+// Sky and lit geometry use separate programs. The sky samples a 2D texture
+// on cloud_slot, leaving the 3D binding on the same unit available here.
+const gl_texture_3d: c_uint = 0x806F;
+const gl_texture_wrap_r: c_uint = 0x8072;
+const gl_rgb10_a2: c_uint = 0x8059;
+const gl_unsigned_int_2_10_10_10_rev: c_uint = 0x8368;
+const display_desat: f32 = 0.06;
+var display_lut: c_uint = 0;
+var display_attempted: bool = false;
+
+// The tone curve depends on a channel and the minimum and maximum
+// across RGB. Each job owns one maximum, including all permutations
+// of the corresponding colors. There are no shared writes between jobs.
+const DisplayVolume = struct {
+    const size = 128;
+    values: *const [size]f32,
+    data: []u32,
+
+    fn fill(volume: *DisplayVolume, index: usize) void {
+        const high = size - 1 - index;
+        const hi = volume.values[high];
+        for (0..high + 1) |low| {
+            const lo = volume.values[low];
+            const ih = 1 / (hi + 0.0001);
+            const t = @min(lo, 0.16);
+            const off = t * (0.2 - 0.625 * t);
+            const ko = off * (0.85 - 0.85 * lo * ih);
+            // At the knee, top == peak and weight == 1 (identity below it).
+            const peak = @max(hi - off, 0.76);
+            const top = 1 - 0.0576 / (peak - 0.52);
+            const weight = 1 / (1 + display_desat * (peak - top));
+
+            var encoded: [size]u32 = undefined;
+            for (low..high + 1) |mid| {
+                const value = volume.values[mid];
+                const c = (value * (1 + ko * ih) - (off + ko)) * (top / peak);
+                const mapped = std.math.clamp(top + (c - top) * weight, 0, 1);
+                const display = std.math.pow(f32, mapped, 0.4545);
+
+                encoded[mid] = @intFromFloat(display * 1023 + 0.5);
+            }
+            for (low..high + 1) |mid| {
+                const indices = [3]usize{ low, mid, high };
+                inline for (.{ .{ 0, 1, 2 }, .{ 0, 2, 1 }, .{ 1, 0, 2 }, .{ 1, 2, 0 }, .{ 2, 0, 1 }, .{ 2, 1, 0 } }) |order| {
+                    const r = indices[order[0]];
+                    const g = indices[order[1]];
+                    const b = indices[order[2]];
+                    volume.data[(b * size + g) * size + r] = encoded[r] | (encoded[g] << 10) | (encoded[b] << 20);
+                }
+            }
+        }
+    }
+};
+
+fn makeDisplayLut() c_uint {
+    const side = DisplayVolume.size;
+    // Cache toDisplay(toneLinear(rgb, 0.85)) once. The rational grid
+    // concentrates precision in dark colors. The shader applies the inverse
+    // curve and maps the endpoints to the first and last texel centers.
+    const data = std.heap.page_allocator.alloc(u32, side * side * side) catch return 0;
+    defer std.heap.page_allocator.free(data);
+    var values: [side]f32 = undefined;
+    for (&values, 0..) |*v, i| {
+        const t = @as(f32, @floatFromInt(i)) / (side - 1);
+        v.* = if (i == side - 1) 65504 else 4 * t * t / (1 - t * t);
+    }
+    var volume = DisplayVolume{ .values = &values, .data = data };
+    jobs.each(side, &volume, DisplayVolume.fill);
+    var id: c_uint = 0;
+    _ = glGetError(); // Only an error during this upload should select the fallback.
+    glGenTextures(1, &id);
+    glBindTexture(gl_texture_3d, id);
+    glTexImage3D(gl_texture_3d, 0, gl_rgb10_a2, side, side, side, 0, 0x1908, gl_unsigned_int_2_10_10_10_rev, data.ptr);
+    glTexParameteri(gl_texture_3d, gl_texture_min_filter, gl_linear);
+    glTexParameteri(gl_texture_3d, gl_texture_mag_filter, gl_linear);
+    inline for (.{ gl_texture_wrap_s, gl_texture_wrap_t, gl_texture_wrap_r }) |wrap| glTexParameteri(gl_texture_3d, wrap, gl_clamp_to_edge);
+    const failed = glGetError();
+    if (failed != 0) {
+        rl.TraceLog(rl.LOG_WARNING, "GL display volume failed %d", failed);
+        rlgl.rlUnloadTexture(id);
+        return 0;
+    }
+    return id;
+}
+
 fn makeMatlib() c_uint {
     const n = matlib.size * matlib.size * matlib.slices;
     const pixels = std.heap.page_allocator.alloc(u8, n) catch return 0;
@@ -3640,6 +4279,24 @@ fn flatMatrix(m: rl.Matrix) [16]f32 {
     return .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
 }
 
+// The scene already contains composited translucent effects. Blending its
+// alpha against a cleared display would darken those pixels a second time.
+pub fn combatMap() bool {
+    return switch (shared.terrain.current) {
+        .alpine, .construction, .desert, .forest, .islands, .japan => true,
+        else => false,
+    };
+}
+
+pub fn blitNativeScene(rt: rl.RenderTexture2D) void {
+    if (!assets.mobile) return;
+
+    rlgl.rlDrawRenderBatchActive();
+    glBindFramebuffer(gl_read_framebuffer, rt.id);
+    glBlitFramebuffer(0, 0, rt.texture.width, rt.texture.height, 0, 0, rl.GetRenderWidth(), rl.GetRenderHeight(), gl_color_buffer_bit, gl_nearest);
+    glBindFramebuffer(gl_read_framebuffer, 0);
+}
+
 pub fn uploadStatic(transforms: []const rl.Matrix) c_uint {
     if (transforms.len == 0) return 0;
 
@@ -3680,6 +4337,10 @@ pub fn stream(vbo: c_uint, data: *const anyopaque, bytes: usize) void {
 }
 
 pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize, count: usize) void {
+    drawFromStream(mesh, material, vbo, base, count, null);
+}
+
+fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize, count: usize, single: ?*const [16]f32) void {
     const sh = material.shader;
     const inst_loc = sh.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)];
 
@@ -3721,14 +4382,20 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
     }
 
     _ = rlgl.rlEnableVertexArray(mesh.vaoId);
-    rlgl.rlEnableVertexBuffer(vbo);
+    if (assets.mobile and inst_loc < 0 and single != null) {
+        // The staging buffer already holds column-major data, including
+        // all three finish fields. Send exactly those 64 bytes once.
+        glUniformMatrix4fv(sh.locs[@intCast(rl.SHADER_LOC_MATRIX_MODEL)], 1, 0, single.?);
+    } else {
+        rlgl.rlEnableVertexBuffer(vbo);
 
-    for (0..4) |i| {
-        const loc: c_uint = @intCast(inst_loc + @as(c_int, @intCast(i)));
+        for (0..4) |i| {
+            const loc: c_uint = @intCast(inst_loc + @as(c_int, @intCast(i)));
 
-        rlgl.rlEnableVertexAttribute(loc);
-        rlgl.rlSetVertexAttribute(loc, 4, rlgl.RL_FLOAT, false, 64, @intCast(base + i * 16));
-        rlgl.rlSetVertexAttributeDivisor(loc, 1);
+            rlgl.rlEnableVertexAttribute(loc);
+            rlgl.rlSetVertexAttribute(loc, 4, rlgl.RL_FLOAT, false, 64, @intCast(base + i * 16));
+            rlgl.rlSetVertexAttributeDivisor(loc, 1);
+        }
     }
 
     rlgl.rlSetUniformMatrix(sh.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)], asMat(rlgl.Matrix, rm.MatrixMultiply(rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixTransform()), asMat(rm.Matrix, view)), asMat(rm.Matrix, proj))));
@@ -3768,8 +4435,8 @@ pub const Renderer = struct {
     lit_inst_cut: rl.Shader,
     lit_inst_eq: rl.Shader,
     equal_cut: bool = false,
-    prepass_inst: rl.Shader,
-    prepass_sway: [2]c_int,
+    prepass_inst: [2]rl.Shader,
+    prepass_sway: [2][2]c_int,
     cut_locs: Locs,
     cut_inst_locs: [inst_names.len]c_int,
     eq_locs: Locs,
@@ -3778,26 +4445,26 @@ pub const Renderer = struct {
     inst_vals: [inst_names.len]f32 = @splat(0),
     cut_inst_bound: ?[inst_names.len]f32 = null,
     eq_inst_bound: ?[inst_names.len]f32 = null,
-    leaf_programs: [leaf_program_count]InstProgram,
-    leaf_locs: [leaf_program_count]Locs,
+    scenery: Scenery,
+    other_scenery: ?Scenery = null,
     leaf_bound: [leaf_program_count]?[inst_names.len]f32 = @splat(null),
-    prop_programs: [prop_program_count]InstProgram,
     inst_lighting: ?InstanceLighting = null,
-    prop_locs: [prop_program_count]Locs,
     prop_bound: [prop_program_count]?[inst_names.len]f32 = @splat(null),
-    prop_normal: [prop_program_count]bool = @splat(false),
     surface: ?Surface = null,
     gun_mr: bool = false,
     drawing_viewmodel: bool = false,
-    gun_programs: [2]?GunProgram = .{ null, null },
 
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
     car_look_bound: [car_program_count]?[4]f32 = @splat(null),
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
-    race_surface: ?struct {
+    static_chunk: ?struct { shader: rl.Shader, locs: Locs, soft: bool } = null,
+    static_chunk_ready: bool = false,
+    roadside: ?struct { shader: rl.Shader, locs: Locs, soft: bool } = null,
+    road_surface: ?struct {
         shader: rl.Shader,
+        soft: bool = false,
         locs: Locs,
         lightmap: rl.Texture2D = .{},
         baking: bool = false,
@@ -3829,6 +4496,7 @@ pub const Renderer = struct {
     car_on: bool = false,
     inst_locs: Locs,
     inst_sediment: bool = false,
+    atlas_finish: bool = false,
     sky: rl.Shader,
     lit_material: rl.Material,
     depth_material: rl.Material,
@@ -3898,6 +4566,7 @@ pub const Renderer = struct {
     phase: Phase = .main,
     skip: bool = false,
     keep_color: bool = false,
+    world_batch: WorldBatch = .{},
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
         const lit = fastShader(lit_vs, lit_fs);
@@ -3931,13 +4600,14 @@ pub const Renderer = struct {
         lit_inst_eq.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_eq, "instanceTransform");
         assets.pace();
 
-        const leaf_programs = sceneryPrograms(leaf_sources[0..leaf_variants]);
-        var leaf_locs: [leaf_programs.len]Locs = undefined;
-        const prop_programs = sceneryPrograms(prop_sources[0..prop_variants]);
-        var prop_locs: [prop_programs.len]Locs = undefined;
-        var prepass_inst = fastShader(lit_inst_vs, prepass_fs);
-
-        prepass_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(prepass_inst, "instanceTransform");
+        const fade = fastShader(lit_inst_vs, prepass_fs);
+        var prepass_inst = [2]rl.Shader{ if (assets.mobile) fastShader(lit_inst_vs, prepass_full_fs) else fade, fade };
+        var prepass_sway: [2][2]c_int = undefined;
+        for (&prepass_inst, &prepass_sway) |*sh, *locs| {
+            if (sh.id == rlgl.rlGetShaderIdDefault()) sh.* = fade;
+            sh.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(sh.*, "instanceTransform");
+            locs.* = .{ rl.GetShaderLocation(sh.*, "sway"), rl.GetShaderLocation(sh.*, "swayTime") };
+        }
         assets.pace();
 
         const depth = shader(depth_vs, depth_fs);
@@ -3967,20 +4637,6 @@ pub const Renderer = struct {
 
         inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
 
-        for (leaf_programs, &leaf_locs, 0..) |program, *locs, i| {
-            lightbake.attach(program.shader);
-            locs.* = locsFor(program.shader);
-
-            if (assets.mobile and i % leaf_variants < 2 and locs.has_normal_map >= 0) {
-                const on: c_int = 1;
-
-                rl.SetShaderValue(program.shader, locs.has_normal_map, &on, rl.SHADER_UNIFORM_INT);
-            }
-        }
-        for (prop_programs, &prop_locs) |program, *locs| {
-            lightbake.attach(program.shader);
-            locs.* = locsFor(program.shader);
-        }
         for (lit_terrain[0..terrain_variants.len]) |sh| lightbake.attach(sh);
 
         assets.pace();
@@ -4041,23 +4697,19 @@ pub const Renderer = struct {
             .fxaa = std.c.getenv("DF_NOFXAA") == null,
             .lit = lit,
             .lit_open = lit_open,
-            .gun_programs = if (assets.mobile) .{ GunProgram.init(vm_cutout), GunProgram.init(vm_open) } else .{ null, null },
 
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
             .frontier_bake_on = frontier_bake_on,
             .lit_inst_cut = lit_inst_cut,
             .prepass_inst = prepass_inst,
-            .prepass_sway = .{ rl.GetShaderLocation(prepass_inst, "sway"), rl.GetShaderLocation(prepass_inst, "swayTime") },
+            .prepass_sway = prepass_sway,
             .cut_locs = locsFor(lit_inst_cut),
             .cut_inst_locs = cut_inst_locs,
             .lit_inst_eq = lit_inst_eq,
             .eq_locs = locsFor(lit_inst_eq),
             .eq_inst_locs = eq_inst_locs,
-            .leaf_programs = leaf_programs,
-            .leaf_locs = leaf_locs,
-            .prop_programs = prop_programs,
-            .prop_locs = prop_locs,
+            .scenery = Scenery.init(if (!assets.mobile) .weather else if (@import("race.zig").isRaceMap(shared.terrain.current)) .hazy else .clear),
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -4194,6 +4846,24 @@ pub const Renderer = struct {
         r.day_clouds = if (id == .midday and std.mem.eql(u8, skyName(), "alpine_day")) r.environment.clouds else 0;
         r.lamps.release();
         r.lamps = .build(r.environment.lamps);
+        // A map with no lamp fixtures can still have glowing windows.
+        const daylight = r.environment.rain == 0 and r.lamps.params[3] == 0;
+        const mode: SceneryMode = if (!daylight) .weather else if (r.fog == 0) .clear else .hazy;
+        if (assets.mobile and mode != r.scenery.mode) {
+            // Keep the last two sets for replay and weather toggles. A third
+            // combination replaces the inactive set during scene loading.
+            if (r.other_scenery) |*old| {
+                if (old.mode != mode) {
+                    old.release();
+                    r.other_scenery = null;
+                }
+            }
+            if (r.other_scenery == null) r.other_scenery = Scenery.init(mode);
+            std.mem.swap(Scenery, &r.scenery, &r.other_scenery.?);
+            r.terrain_uniforms_bound = false;
+            r.leaf_bound = @splat(null);
+            r.prop_bound = @splat(null);
+        }
         if (r.scene_light == null) r.scene_light = .{
             .direction = r.sun_dir,
             .sun = r.sun_light,
@@ -4524,9 +5194,12 @@ pub const Renderer = struct {
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else r.env.id);
 
+        // Texture creation unbinds GL_TEXTURE_2D on the active unit.
+        // Keep the panorama bound for the very first cubemap bake.
+        rlgl.rlActiveTextureSlot(cloud_slot);
+        if (assets.mobile and display_lut != 0) glBindTexture(gl_texture_3d, display_lut);
         if (cloud_tex == 0) cloud_tex = makeClouds();
 
-        rlgl.rlActiveTextureSlot(cloud_slot);
         rlgl.rlEnableTexture(if (r.environment.id == .midday and photo.tex.id != 0 and r.day_clouds == 0) photo.tex.id else cloud_tex);
 
         if (matlib_tex == 0) matlib_tex = makeMatlib();
@@ -4570,8 +5243,15 @@ pub const Renderer = struct {
         r.setLit(r.lit, r.locs, view, sun, texel, &lighting);
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, &lighting);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, &lighting);
-        if (r.race_surface) |road| {
-            if (road.baking or road.lightmap.id != 0 or r.staticMode() <= 1.5) r.setLit(road.shader, road.locs, view, sun, texel, &lighting);
+        if (r.road_surface) |road| {
+            if (road.baking or road.lightmap.id != 0 or r.surfaceFilterMatches(road.soft)) r.setLit(road.shader, road.locs, view, sun, texel, &lighting);
+        }
+        if (r.static_chunk) |program| {
+            r.static_chunk_ready = r.chunkLightingReady(program.soft);
+            if (r.static_chunk_ready) r.setLit(program.shader, program.locs, view, sun, texel, &lighting);
+        }
+        if (r.roadside) |program| {
+            if (r.surfaceFilterMatches(program.soft)) r.setLit(program.shader, program.locs, view, sun, texel, &lighting);
         }
         const dry = r.terrainIndex(false, false);
         const wet = if (shared.terrain.sea() != null) r.terrainIndex(true, true) else dry;
@@ -4606,25 +5286,35 @@ pub const Renderer = struct {
         const prism_on: f32 = if (shared.terrain.current == .prism) 1 else 0;
 
         if (r.photo_sky) |sky| {
-            if (sky_mode > 0.5 and r.day_clouds == 0 and prism_on == 0 and r.sky_blend <= 0 and r.exposure >= 0.01 and !r.in_post) {
+            if (sky_mode > 0.5 and prism_on == 0 and r.sky_blend <= 0 and r.exposure >= 0.01 and !r.in_post) {
                 const map = shared.terrain.current;
-                if (assets.mobile and (force_cached_photo orelse (map == .japan or map == .desert_race))) {
+                if (assets.mobile and (force_cached_photo orelse (r.day_clouds > 0 or combatMap() or map == .desert_race))) {
                     if (cachedPhotoPrograms()) |programs| {
-                        const params = skycache.Params{ .photo = photo.tex.id, .tint = r.grade_tint, .saturation = r.grade_sat };
+                        // Cloud coordinates are world-space. Bake the panorama rotation
+                        // with them and keep only the view-dependent haze in the draw.
+                        const params = skycache.Params{
+                            .photo = photo.tex.id,
+                            .tint = r.grade_tint,
+                            .saturation = r.grade_sat,
+                            .clouds = r.day_clouds,
+                            .bake_yaw = if (r.day_clouds > 0) photo_yaw else 0,
+                        };
                         if (programs.select(params, photo_yaw, r.haze_color, sky_mode)) {
                             r.sky_material.shader = programs.draw;
                             return;
                         }
                     }
                 }
-                r.sky_material.shader = sky.shader;
-                rlgl.rlEnableShader(sky.shader.id);
-                litUniform(sky.yaw, &photo_yaw, rl.SHADER_UNIFORM_FLOAT);
-                litUniform(sky.mode, &sky_mode, rl.SHADER_UNIFORM_FLOAT);
-                litUniform(sky.haze, &r.haze_color, rl.SHADER_UNIFORM_VEC3);
-                litUniform(sky.tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
-                litUniform(sky.saturation, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
-                return;
+                if (r.day_clouds == 0) {
+                    r.sky_material.shader = sky.shader;
+                    rlgl.rlEnableShader(sky.shader.id);
+                    litUniform(sky.yaw, &photo_yaw, rl.SHADER_UNIFORM_FLOAT);
+                    litUniform(sky.mode, &sky_mode, rl.SHADER_UNIFORM_FLOAT);
+                    litUniform(sky.haze, &r.haze_color, rl.SHADER_UNIFORM_VEC3);
+                    litUniform(sky.tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
+                    litUniform(sky.saturation, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
+                    return;
+                }
             }
         }
 
@@ -5036,7 +5726,7 @@ pub const Renderer = struct {
     fn applyTerrainUniforms(sh: rl.Shader, l: Locs, pick_means: *const [5][4]f32) void {
         if (l.terrain_pick < 0 and l.terrain_look < 0 and l.terrain_normal < 0 and
             l.terrain_snow < 0 and l.terrain_pave < 0 and l.terrain_even < 0 and
-            l.terrain_scree < 0 and l.terrain_mean < 0 and l.terrain_pick_mean < 0) return;
+            l.terrain_scree < 0 and l.terrain_mean < 0 and l.terrain_inv_mean < 0 and l.terrain_pick_mean < 0) return;
 
         rlgl.rlEnableShader(sh.id);
         litUniform(l.terrain_pick, &terrainlib.pick, rl.SHADER_UNIFORM_VEC4);
@@ -5047,6 +5737,14 @@ pub const Renderer = struct {
         litUniform(l.terrain_even, &terrainlib.even, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.terrain_scree, &terrainlib.scree, rl.SHADER_UNIFORM_VEC4);
         if (l.terrain_mean >= 0) rlgl.rlSetUniform(l.terrain_mean, &terrainlib.means, rl.SHADER_UNIFORM_VEC4, terrainlib.means.len);
+        if (l.terrain_inv_mean >= 0) {
+            // Baked terrain uses the same three reciprocals for every fragment of a layer.
+            var inv = terrainlib.means;
+            for (&inv) |*mean| {
+                for (mean[0..3]) |*channel| channel.* = 1.0 / @max(channel.*, 0.03);
+            }
+            rlgl.rlSetUniform(l.terrain_inv_mean, &inv, rl.SHADER_UNIFORM_VEC4, inv.len);
+        }
 
         if (l.terrain_pick_mean >= 0) rlgl.rlSetUniform(l.terrain_pick_mean, pick_means, rl.SHADER_UNIFORM_VEC4, pick_means.len);
     }
@@ -5062,9 +5760,12 @@ pub const Renderer = struct {
         for ([_]rl.Shader{ r.lit, r.lit_open, r.lit_solid, r.lit_inst, r.lit_inst_cut, r.lit_inst_eq }, [_]Locs{ r.locs, r.open_locs, r.solid_locs, r.inst_locs, r.cut_locs, r.eq_locs }) |sh, l| {
             applyTerrainUniforms(sh, l, &pick_means);
         }
+        if (shared.terrain.current == .japan) {
+            if (r.road_surface) |road| applyTerrainUniforms(road.shader, road.locs, &pick_means);
+        }
         for (r.lit_terrain, r.terrain_locs) |sh, l| applyTerrainUniforms(sh, l, &pick_means);
-        for (r.leaf_programs, r.leaf_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
-        for (r.prop_programs, r.prop_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
+        for (r.scenery.leaf_programs, r.scenery.leaf_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
+        for (r.scenery.prop_programs, r.scenery.prop_locs) |program, l| applyTerrainUniforms(program.shader, l, &pick_means);
 
         r.terrain_uniforms_bound = true;
     }
@@ -5145,14 +5846,41 @@ pub const Renderer = struct {
         rl.SetTextureWrap(r.frontier_bank, rl.TEXTURE_WRAP_CLAMP);
     }
 
+    // Check once after world construction. With the standard decoLayer
+    // mapping only these two tones can sample groundSurface through paint.
+    // Custom layer callbacks and race roads retain the general shader.
+    fn combatWithoutPaint() bool {
+        if (!assets.mobile or !combatMap() or shared.terrain.current == .japan) return false;
+        const def = shared.maps.current() orelse return false;
+        if (def.route != null or def.deco_layer != null) return false;
+        for (shared.world.structures) |st| {
+            if (st.tone == .marking or st.tone == .paint_line) return false;
+        }
+        return true;
+    }
+
+    fn loadStaticChunk(r: *Renderer, comptime vs: [:0]const u8, flags: []const u8, soft: bool) void {
+        var buf: [1024]u8 = undefined;
+        const defines = std.fmt.bufPrint(&buf, "{s}#define STATIC_INTERIOR\n", .{flags}) catch unreachable;
+        const sh = mapShader(vs, lit_fs_opaque, defines);
+        if (sh.id == 0) return;
+        lightbake.attach(sh);
+        r.static_chunk = .{ .shader = sh, .locs = locsFor(sh), .soft = soft };
+    }
+
     pub fn useMapPrograms(r: *Renderer, on: bool) void {
         r.useSolid(r.solid_generic);
         for (r.terrain_generic, 0..) |sh, k| r.useTerrain(k, sh);
-        if (r.race_surface) |road| {
+        if (r.road_surface) |road| {
             rl.UnloadShader(road.shader);
             if (road.lightmap.id != 0) rl.UnloadTexture(road.lightmap);
         }
-        r.race_surface = null;
+        r.road_surface = null;
+        if (r.static_chunk) |program| rl.UnloadShader(program.shader);
+        r.static_chunk = null;
+        r.static_chunk_ready = false;
+        if (r.roadside) |program| rl.UnloadShader(program.shader);
+        r.roadside = null;
 
         if (!on) {
             if (r.frontier_bank.id != 0) rl.UnloadTexture(r.frontier_bank);
@@ -5160,15 +5888,64 @@ pub const Renderer = struct {
             return;
         }
 
-        var buf: [640]u8 = undefined;
-        const defines = mapDefines(&buf) orelse return;
+        // Environment selection is fixed for the life of these map programs.
+        // Keep the shared menu and fallback shaders fully dynamic.
+        var flags: [224]u8 = undefined;
+        const weather = std.fmt.bufPrint(&flags, "{s}{s}{s}", .{
+            if (r.lamps.texture == 0) "#define NO_LAMPS\n" else "",
+            if (r.environment.rain == 0) "#define NO_RAIN\n" else "",
+            if (r.fog == 0) "#define NO_AIR_FOG\n" else "",
+        }) catch unreachable;
+        var buf: [768]u8 = undefined;
+        const defines = mapDefines(&buf, weather) orelse return;
         const lean: usize = if (terrainLean()) 3 else 0;
         const wet = shared.terrain.sea() != null;
 
-        r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, defines));
+        const clear = assets.mobile and r.fog == 0 and r.environment.rain == 0 and r.lamps.texture == 0;
+        const clear_suburb = clear and shared.terrain.current == .japan;
+        const plain_structures = combatWithoutPaint();
+        var solid_buf: [832]u8 = undefined;
+        const solid_flags = if (clear_suburb)
+            std.fmt.bufPrint(&solid_buf, "{s}#define SUBURB_DECOR\n", .{defines}) catch unreachable
+        else if (plain_structures)
+            std.fmt.bufPrint(&solid_buf, "{s}#define COMBAT_NO_PAINT\n", .{defines}) catch unreachable
+        else
+            defines;
+        r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, solid_flags));
+
+        // Chunk structures are opaque boxes with flat normals. Only Suburb
+        // splits out paint. Other maps must have no paint or custom layers.
+        // Keep the original general GGX evaluation outside Suburb.
+        // Compile only the requested filter. A live settings change can
+        // use the general shader until the next set of map programs loads.
+        const soft = settings.soft_shadows;
+        const surface_flags = if (soft) "#define TERRAIN_DRY\n#define SOFT_STATIC\n" else "#define TERRAIN_DRY\n#define HARD_STATIC\n";
+        if (clear and (clear_suburb or plain_structures) and r.lamps.params[3] == 0) {
+            var street_buf: [960]u8 = undefined;
+            const street_flags = std.fmt.bufPrint(&street_buf, "{s}#define FLAT_STRUCTURE\n#define NO_WINDOW_LIGHT\n{s}", .{ solid_flags, surface_flags }) catch unreachable;
+            const street_vs = "#version 330\n#define FLAT_STRUCTURE" ++ lit_rigid_vs["#version 330".len..];
+            const sh = mapShader(street_vs, lit_fs_opaque, street_flags);
+            if (sh.id != 0) {
+                lightbake.attach(sh);
+                r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .soft = soft };
+                r.loadStaticChunk(street_vs, street_flags, soft);
+            }
+        }
 
         if (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race) {
             const generate = std.c.getenv("DF_GROUNDGEN") != null;
+            // The asphalt and lane markings have a separate surface draw.
+            // Keep fog, gravel, material detail and both shadow comparisons.
+            if (assets.mobile and !generate and r.environment.rain == 0 and r.lamps.texture == 0 and r.lamps.params[3] == 0) {
+                var roadside_buf: [960]u8 = undefined;
+                const flags_roadside = std.fmt.bufPrint(&roadside_buf, "{s}#define ROADSIDE\n#define NO_WINDOW_LIGHT\n{s}", .{ defines, surface_flags }) catch unreachable;
+                const roadside = mapShader(lit_rigid_vs, lit_fs_opaque, flags_roadside);
+                if (roadside.id != 0) {
+                    lightbake.attach(roadside);
+                    r.roadside = .{ .shader = roadside, .locs = locsFor(roadside), .soft = soft };
+                    r.loadStaticChunk(lit_rigid_vs, flags_roadside, soft);
+                }
+            }
             const use_lightmap = r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and std.c.getenv("DF_NOSTATIC") == null and
                 (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) == 0;
             const lightmap = if (use_lightmap and !generate) @import("groundbake.zig").loadRoad() else null;
@@ -5184,7 +5961,18 @@ pub const Renderer = struct {
             if (sh.id == 0 and !generate and (assets.mobile or std.c.getenv("DF_LITFILE") != null)) sh = mapShader(lit_rigid_vs, lit_fs_race_surface, defines);
             if (sh.id != 0) {
                 lightbake.attach(sh);
-                r.race_surface = .{ .shader = sh, .locs = locsFor(sh), .lightmap = if (lightmap_ok) lightmap.? else .{}, .baking = generate };
+                if (lightmap_ok) {
+                    // The bake uses a fixed midday sky. Evaluate its upward SH
+                    // once per map, including toneLinear's dark-surface slope.
+                    const irr = r.lightingParams().irradiance;
+                    var fill: [3]f32 = undefined;
+                    for (&fill, 0..) |*v, i| {
+                        const up = irr[0][i] + irr[2][i] + 2 * irr[7][i];
+                        v.* = std.math.pow(f32, @max(up * 0.8, 0), 1.0 / 2.2);
+                    }
+                    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "roadSky"), &fill, rl.SHADER_UNIFORM_VEC3);
+                }
+                r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .lightmap = if (lightmap_ok) lightmap.? else .{}, .baking = generate };
             }
         }
 
@@ -5195,24 +5983,36 @@ pub const Renderer = struct {
         }
 
         if (shared.terrain.current == .desert_race and terrainlib.even[3] > 0.5) {
-            var flags: [896]u8 = undefined;
-            const outside = std.fmt.bufPrint(&flags, "{s}#define LIT_TERRAIN\n#define FRONTIER_OUTSIDE_STUDY\n", .{defines}) catch unreachable;
+            var frontier_flags: [896]u8 = undefined;
+            const outside = std.fmt.bufPrint(&frontier_flags, "{s}#define LIT_TERRAIN\n#define FRONTIER_OUTSIDE_STUDY\n", .{defines}) catch unreachable;
             r.useTerrain(frontier_outside_terrain, mapShader(lit_rigid_vs, lit_fs_terrain, outside));
             if (std.c.getenv("DF_GROUNDGEN") != null) {
-                const bake = std.fmt.bufPrint(&flags, "{s}#define LIT_TERRAIN\n#define TERRAIN_DRY\n#define TERRAIN_BAKE\n#define FRONTIER_BAKE\n", .{defines}) catch unreachable;
+                const bake = std.fmt.bufPrint(&frontier_flags, "{s}#define LIT_TERRAIN\n#define TERRAIN_DRY\n#define TERRAIN_BAKE\n#define FRONTIER_BAKE\n", .{defines}) catch unreachable;
                 r.useTerrain(frontier_baking_terrain, mapShader(lit_rigid_vs, lit_fs_terrain, bake));
             }
             if (assets.mobile or std.c.getenv("DF_LITFILE") != null) {
-                r.useTerrain(frontier_baked_terrain, mapShader(lit_rigid_vs, frontier_baked_source, ""));
-                r.useTerrain(frontier_baked_detail_terrain, mapShader(lit_rigid_vs, frontier_baked_source, "#define FRONTIER_BAKED_DETAIL\n"));
+                r.useTerrain(frontier_baked_terrain, mapShader(lit_rigid_vs, frontier_baked_source, weather));
+                r.useTerrain(frontier_baked_detail_terrain, mapShader(lit_rigid_vs, frontier_baked_source, std.fmt.bufPrint(&frontier_flags, "{s}#define FRONTIER_BAKED_DETAIL\n", .{weather}) catch unreachable));
             }
         }
 
-        if (terrainlib.even[3] <= 0.5 and terrainlib.even[1] <= 0) {
-            const no_pebbles = "#define BAKED_NO_PEBBLES\n";
-
-            r.useTerrain(dry_baked_terrain, terrainShader(dry_baked_terrain, no_pebbles));
-            if (wet) r.useTerrain(baked_terrain, terrainShader(baked_terrain, no_pebbles));
+        if (terrainlib.even[3] <= 0.5) {
+            // The bake can only emit layer 14 or 15 when paving is enabled.
+            var baked_buf: [224]u8 = undefined;
+            const baked = std.fmt.bufPrint(&baked_buf, "{s}{s}{s}", .{
+                weather,
+                if (terrainlib.even[1] <= 0) "#define BAKED_NO_PEBBLES\n" else "",
+                if (terrainlib.normal[2] >= 1) "#define NO_PAVEMENT\n" else "",
+            }) catch unreachable;
+            r.useTerrain(dry_baked_terrain, terrainShader(dry_baked_terrain, baked));
+            if (wet) {
+                var bank_buf: [256]u8 = undefined;
+                const bank = if (clear_suburb)
+                    std.fmt.bufPrint(&bank_buf, "{s}#define MATTE_BANK\n", .{baked}) catch unreachable
+                else
+                    baked;
+                r.useTerrain(baked_terrain, terrainShader(baked_terrain, bank));
+            }
         }
     }
 
@@ -5399,7 +6199,7 @@ pub const Renderer = struct {
         return if (!r.static_shadow or fx_off & 4 != 0) 0 else if (fx_off & 64 != 0) 2 else if (fx_off & 16 != 0) 3 else if (fx_off & 8192 != 0) 4 else if (settings.soft_shadows) 3 else 1;
     }
 
-    fn leafShader(r: *Renderer, material: rl.Material, equal: bool) ?rl.Shader {
+    fn leafShader(r: *Renderer, material: rl.Material, covered: bool, cutout: bool) ?rl.Shader {
         const v = r.inst_vals;
         const mode = r.staticMode();
         const soft = assets.mobile and mode == 3;
@@ -5407,11 +6207,13 @@ pub const Renderer = struct {
         if (v[0] <= 0 or (v[3] > 0.5 and v[3] < 2.5) or v[7] != 0 or v[8] != 0.9 or v[9] != 0 or (mode > 1.5 and !soft)) return null;
 
         const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
-        const pass: usize = @intFromBool(equal);
+        const pass: usize = @intFromBool(covered);
         const flat = assets.mobile and !has_normal;
-        const use_bake = assets.mobile and race_leaf_diffuse and shared.terrain.current == .forest_race;
-        const kind = pass + @as(usize, if (use_bake) 4 else if (flat) 2 else 0) + (if (soft) leaf_variants else 0);
-        const program = r.leaf_programs[kind];
+        const use_bake = cutout and assets.mobile and race_leaf_diffuse and shared.terrain.current == .forest_race;
+        const unlayered = assets.mobile and covered and !use_bake and material.params[unlayered_material_param] == 1;
+        const base: usize = if (unlayered) (if (flat) leaf_plain_flat else leaf_plain) else pass + @as(usize, if (use_bake) 4 else if (flat) 2 else 0);
+        const kind = base + (if (soft) leaf_variants else 0);
+        const program = r.scenery.leaf_programs[kind];
         const sh = program.shader;
 
         if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
@@ -5420,7 +6222,7 @@ pub const Renderer = struct {
 
         if (cache.*) |bound| {
             if (std.mem.eql(f32, &bound, &v)) return sh;
-        } else r.setInstanceLighting(sh, r.leaf_locs[kind]);
+        } else r.setInstanceLighting(sh, r.scenery.leaf_locs[kind]);
 
         rlgl.rlEnableShader(sh.id);
         for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
@@ -5429,7 +6231,7 @@ pub const Renderer = struct {
         return sh;
     }
 
-    fn propShader(r: *Renderer, material: rl.Material, two_sided: bool, sediment: bool) ?rl.Shader {
+    fn propShader(r: *Renderer, material: rl.Material, two_sided: bool, sediment: bool, fading: bool, single: bool) ?rl.Shader {
         const v = r.inst_vals;
         const mode = r.staticMode();
         const soft = assets.mobile and mode == 3;
@@ -5439,29 +6241,40 @@ pub const Renderer = struct {
 
         const architecture = v[3] > 0.5 and v[3] <= 2.5;
 
-        if (architecture and (!assets.mobile or v[0] != 0)) return null;
+        if (!fading and architecture and (!assets.mobile or v[0] != 0)) return null;
 
         const has_normal = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id != 0;
-        const flat_wall = architecture and !has_normal and !two_sided and shared.terrain.current == .japan;
-        const base: usize = if (sediment) (if (has_normal) 4 else 5) else if (!architecture) 0 else if (has_normal) 1 else if (flat_wall) 3 else 2;
-        const kind = base + (if (soft) prop_variants else 0);
-        const program = r.prop_programs[kind];
+        const flat_wall = architecture and !has_normal and !two_sided and (!r.atlas_finish or r.scenery.mode != .weather) and combatMap();
+        // The existing flat shader has no normal lookup or wind branch.
+        const flat = assets.mobile and !has_normal and v[0] == 0;
+        const base: usize = if (fading) (if (flat) 7 else 6) else if (sediment) (if (has_normal) 4 else 5) else if (flat_wall) 3 else if (flat) 2 else if (architecture) 1 else 0;
+        const unlayered = assets.mobile and (base == 1 or base == 3) and material.params[unlayered_material_param] == 1;
+        const variant: usize = if (unlayered) (if (base == 3) wall_plain else prop_plain) else base;
+        var kind = variant + (if (soft) prop_variants else 0);
+        if (assets.mobile and single and variant == 3) {
+            const candidate: usize = wall_single + (if (soft) prop_variants else 0);
+            const wall = r.scenery.prop_programs[candidate].shader;
+            if (wall.id != 0 and wall.id != rlgl.rlGetShaderIdDefault() and
+                wall.locs[@intCast(rl.SHADER_LOC_MATRIX_MODEL)] >= 0 and
+                wall.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] < 0) kind = candidate;
+        }
+        const program = r.scenery.prop_programs[kind];
         const sh = program.shader;
 
         if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
 
-        if (assets.mobile) {
-            if (has_normal != r.prop_normal[kind]) {
+        if (assets.mobile and base != 1 and !unlayered) {
+            if (has_normal != r.scenery.prop_normal[kind]) {
                 const on: c_int = @intFromBool(has_normal);
 
-                rl.SetShaderValue(sh, r.prop_locs[kind].has_normal_map, &on, rl.SHADER_UNIFORM_INT);
-                r.prop_normal[kind] = has_normal;
+                rl.SetShaderValue(sh, r.scenery.prop_locs[kind].has_normal_map, &on, rl.SHADER_UNIFORM_INT);
+                r.scenery.prop_normal[kind] = has_normal;
             }
         }
 
         if (r.prop_bound[kind]) |bound| {
             if (std.mem.eql(f32, &bound, &v)) return sh;
-        } else r.setInstanceLighting(sh, r.prop_locs[kind]);
+        } else r.setInstanceLighting(sh, r.scenery.prop_locs[kind]);
 
         rlgl.rlEnableShader(sh.id);
         for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
@@ -5478,13 +6291,21 @@ pub const Renderer = struct {
         return two_sided and alpha and t.id != rlgl.rlGetTextureIdDefault();
     }
 
-    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool, fading: bool) rl.Shader {
+    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool, fading: bool, single: bool) rl.Shader {
         if (r.phase == .shadow) return r.depth_inst;
 
         const cutout = cutoutMaterial(material, two_sided);
         const equal = cutout and r.equal_cut;
-        if (cutout) {
-            if (r.leafShader(material, equal)) |leaf| return leaf;
+        // Solid moving vegetation uses the same wind lighting as leaves.
+        // Only real cutouts may use the race diffuse approximation.
+        if (cutout or (assets.mobile and r.inst_vals[0] > 0)) {
+            if (r.leafShader(material, if (cutout) equal else !fading, cutout)) |leaf| return leaf;
+        }
+
+        const is_opaque = !cutout and !fading;
+        const sediment = is_opaque and shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
+        if (!cutout and (assets.mobile or !fading)) {
+            if (r.propShader(material, two_sided, sediment, fading, single)) |lean| return lean;
         }
 
         const sh = if (equal) r.lit_inst_eq else if (cutout or fading) r.lit_inst_cut else r.lit_inst;
@@ -5500,11 +6321,7 @@ pub const Renderer = struct {
             }
         }
 
-        if (!cutout and !fading) {
-            const sediment = shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
-
-            if (r.propShader(material, two_sided, sediment)) |lean| return lean;
-
+        if (is_opaque) {
             if (sediment != r.inst_sediment) {
                 const use: c_int = @intFromBool(sediment);
                 rl.SetShaderValue(sh, r.inst_locs.sediment_contact, &use, rl.SHADER_UNIFORM_INT);
@@ -5534,7 +6351,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = r.instShader(material, two_sided, false);
+            material.shader = r.instShader(material, two_sided, false, false);
             drawMeshBatch(model.meshes[i], material, transforms);
         }
 
@@ -5542,10 +6359,10 @@ pub const Renderer = struct {
     }
 
     pub fn drawStaticRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface) void {
-        r.drawPropRange(model, vbo, start, count, two_sided, surface_filter, false);
+        r.drawPropRange(model, vbo, start, count, two_sided, surface_filter, false, null);
     }
 
-    pub fn drawPropRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface, fading: bool) void {
+    pub fn drawPropRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, two_sided: bool, surface_filter: PropSurface, fading: bool, single: ?*const [16]f32) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
         if (two_sided) rlgl.rlDisableBackfaceCulling();
@@ -5556,18 +6373,18 @@ pub const Renderer = struct {
             var material = model.materials[@intCast(model.meshMaterial[i])];
             if (surface_filter != .all and cutoutMaterial(material, two_sided) != (surface_filter == .cutout)) continue;
 
-            material.shader = r.instShader(material, two_sided, fading);
-            drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
+            material.shader = r.instShader(material, two_sided, fading, single != null and count == 1);
+            drawFromStream(model.meshes[i], material, vbo, start * 64, count, single);
         }
 
         if (two_sided) rlgl.rlEnableBackfaceCulling();
     }
 
-    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, amount: f32, only_cutout: bool) void {
+    pub fn prepassRange(r: *Renderer, model: rl.Model, vbo: c_uint, start: usize, count: usize, amount: f32, only_cutout: bool, fading: bool) void {
         if (r.skip or count == 0 or vbo == 0) return;
 
-        const sh = r.prepass_inst;
-        const sway = r.prepass_sway;
+        const sh = r.prepass_inst[@intFromBool(fading)];
+        const sway = r.prepass_sway[@intFromBool(fading)];
 
         rlgl.rlEnableShader(sh.id);
         const boosted = amount * sway_boost;
@@ -5597,11 +6414,85 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = r.instShader(material, two_sided, false);
+            material.shader = r.instShader(material, two_sided, false, false);
             drawFromBuffer(model.meshes[i], material, vbo, 0, count);
         }
 
         if (two_sided) rlgl.rlEnableBackfaceCulling();
+    }
+
+    // drawChunks submits world-space VAOs with identity transforms and only
+    // the default diffuse texture, baked light and optional ground code.
+    // Reuse camera uniforms and bindings within this one pass only.
+    const WorldBatch = struct {
+        active: bool = false,
+        programs: [24]c_uint = @splat(0),
+        count: usize = 0,
+        textures: [3]c_uint = @splat(0),
+    };
+
+    pub fn beginWorldBatch(r: *Renderer) void {
+        if (!assets.mobile or r.phase != .main or rlgl.rlIsStereoRenderEnabled()) return;
+        if (!@import("race.zig").isRaceMap(shared.terrain.current)) return;
+        r.world_batch = .{ .active = true };
+    }
+
+    pub fn endWorldBatch(r: *Renderer) void {
+        if (!r.world_batch.active) return;
+        r.world_batch.active = false;
+        rlgl.rlDisableVertexArray();
+        inline for (.{ 0, ground_lit_slot, ground_code_slot }, 0..) |slot, i| {
+            if (r.world_batch.textures[i] != 0) {
+                rlgl.rlActiveTextureSlot(slot);
+                rlgl.rlDisableTexture();
+            }
+        }
+        rlgl.rlActiveTextureSlot(0);
+        rlgl.rlDisableShader();
+    }
+
+    fn submitChunk(r: *Renderer, m: rl.Mesh, material: rl.Material, transform: rl.Matrix) void {
+        const sh = material.shader;
+        const batch = &r.world_batch;
+        if (!batch.active) return rl.DrawMesh(m, material, transform);
+        if (m.vaoId == 0 or sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault() or batch.count == batch.programs.len) {
+            r.endWorldBatch();
+            return rl.DrawMesh(m, material, transform);
+        }
+
+        rlgl.rlEnableShader(sh.id);
+        if (std.mem.indexOfScalar(c_uint, batch.programs[0..batch.count], sh.id) == null) {
+            batch.programs[batch.count] = sh.id;
+            batch.count += 1;
+            const view = rlgl.rlGetMatrixModelview();
+            const proj = rlgl.rlGetMatrixProjection();
+            const world = asMat(rm.Matrix, rlgl.rlGetMatrixTransform());
+            const mvp = rm.MatrixMultiply(rm.MatrixMultiply(world, asMat(rm.Matrix, view)), asMat(rm.Matrix, proj));
+            const loc = sh.locs;
+            rlgl.rlSetUniformMatrix(loc[rl.SHADER_LOC_MATRIX_MVP], asMat(rlgl.Matrix, mvp));
+            if (loc[rl.SHADER_LOC_MATRIX_MODEL] >= 0) rlgl.rlSetUniformMatrix(loc[rl.SHADER_LOC_MATRIX_MODEL], asMat(rlgl.Matrix, world));
+            if (loc[rl.SHADER_LOC_MATRIX_NORMAL] >= 0) rlgl.rlSetUniformMatrix(loc[rl.SHADER_LOC_MATRIX_NORMAL], asMat(rlgl.Matrix, rm.MatrixTranspose(rm.MatrixInvert(world))));
+            if (loc[rl.SHADER_LOC_MATRIX_VIEW] >= 0) rlgl.rlSetUniformMatrix(loc[rl.SHADER_LOC_MATRIX_VIEW], view);
+            if (loc[rl.SHADER_LOC_MATRIX_PROJECTION] >= 0) rlgl.rlSetUniformMatrix(loc[rl.SHADER_LOC_MATRIX_PROJECTION], proj);
+            if (loc[rl.SHADER_LOC_COLOR_DIFFUSE] >= 0) {
+                const color = rl.ColorNormalize(material.maps[0].color);
+                rlgl.rlSetUniform(loc[rl.SHADER_LOC_COLOR_DIFFUSE], &color, rl.SHADER_UNIFORM_VEC4, 1);
+            }
+        }
+        inline for (.{ 0, ground_lit_slot, ground_code_slot }, 0..) |slot, i| {
+            const id = material.maps[slot].texture.id;
+            if (batch.textures[i] != id) {
+                rlgl.rlActiveTextureSlot(slot);
+                if (id != 0) rlgl.rlEnableTexture(id) else rlgl.rlDisableTexture();
+                batch.textures[i] = id;
+            }
+        }
+        _ = rlgl.rlEnableVertexArray(m.vaoId);
+        if (m.indices != null) {
+            rlgl.rlDrawVertexArrayElements(0, m.triangleCount * 3, null);
+        } else {
+            rlgl.rlDrawVertexArray(0, m.vertexCount);
+        }
     }
 
     pub fn draw(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {
@@ -5617,14 +6508,42 @@ pub const Renderer = struct {
         }
 
         tally(m, 1);
-        rl.DrawMesh(m, r.solid_material, transform);
+        r.submitChunk(m, r.solid_material, transform);
+    }
+
+    fn surfaceFilterMatches(r: *const Renderer, soft: bool) bool {
+        const mode = r.staticMode();
+        return mode == 0 or (if (soft) mode == 3 else mode == 1);
+    }
+
+    fn chunkLightingReady(r: *const Renderer, soft: bool) bool {
+        return r.ground_detail.id != 0 and r.ground_map.id != 0 and r.ground_xf[2] >= 0.5 and
+            r.staticMode() == @as(f32, if (soft) 3 else 1);
+    }
+
+    // Called only for eligible, world-space chunk meshes. Never reject the
+    // draw. Any uncertain boundary uses the original shadow comparisons.
+    pub fn drawStaticChunk(r: *Renderer, m: rl.Mesh, bounds: rl.BoundingBox) bool {
+        const program = r.static_chunk orelse return false;
+        const surface = r.surface orelse return false;
+        if (!r.static_chunk_ready or r.skip or r.phase != .main or surface.roughness != 1 or surface.metallic != 0) return false;
+        // Bound the vertex normal offsets in setLit and dynBias, rounding up
+        // from 1.2 + 2.5 and 1.5 + 3.0 texels respectively.
+        const texel = dyn_span / @as(f32, @floatFromInt(dyn_res));
+        if (!@import("shadowbounds.zig").staticOnly(bounds, r.light_vp, r.dyn_vp, r.dyn_on, 4 * r.static_metres, 5 * texel)) return false;
+        var material = r.solid_material;
+        material.shader = program.shader;
+        tally(m, 1);
+        r.submitChunk(m, material, @import("mesh.zig").identity);
+        return true;
     }
 
     pub fn drawRoadSurface(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {
         if (r.skip) return;
-        const road = r.race_surface orelse return r.draw(m, transform, cast);
+        const road = r.road_surface orelse return r.draw(m, transform, cast);
         const surface = r.surface orelse return r.draw(m, transform, cast);
-        if (r.phase == .shadow or (!road.baking and (surface.roughness != 1 or surface.metallic != 0 or (road.lightmap.id == 0 and r.staticMode() > 1.5))))
+        if (assets.mobile and combatMap() and !r.chunkLightingReady(road.soft)) return r.draw(m, transform, cast);
+        if (r.phase == .shadow or (!road.baking and (surface.roughness != 1 or surface.metallic != 0 or (road.lightmap.id == 0 and !r.surfaceFilterMatches(road.soft)))))
             return r.draw(m, transform, cast);
 
         var material = r.solid_material;
@@ -5635,15 +6554,28 @@ pub const Renderer = struct {
         if (road.lightmap.id != 0) map.* = road.lightmap;
         defer map.* = old;
         tally(m, 1);
-        rl.DrawMesh(m, material, transform);
+        r.submitChunk(m, material, transform);
+    }
+
+    pub fn drawRoadside(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {
+        if (r.skip) return;
+        const program = r.roadside orelse return r.draw(m, transform, cast);
+        const surface = r.surface orelse return r.draw(m, transform, cast);
+        if (r.phase != .main or surface.roughness != 1 or surface.metallic != 0 or !r.chunkLightingReady(program.soft))
+            return r.draw(m, transform, cast);
+        var material = r.solid_material;
+        material.shader = program.shader;
+        tally(m, 1);
+        r.submitChunk(m, material, transform);
     }
 
     pub fn bakingRoad(r: *const Renderer) bool {
-        return if (r.race_surface) |road| road.baking else false;
+        return if (r.road_surface) |road| road.baking else false;
     }
 
-    pub fn useGroundLit(r: *Renderer, color: rl.Texture2D, code: rl.Texture2D, owned: bool) void {
-        const pick: [4]f32 = if (owned) .{ 1, 0, 0, 0 } else .{ 0, 0, 0, 1 };
+    pub fn useGroundLit(r: *Renderer, color: rl.Texture2D, code: rl.Texture2D, owned: bool, expanded: bool) void {
+        // Red or alpha selects the classifier. Green carries the chroma correction.
+        const pick: [4]f32 = if (owned) .{ 1, if (expanded) 2.0 / 3.0 else 0, 0, 0 } else .{ 0, 0, 0, 1 };
 
         r.ground_color = color;
         r.ground_code = code;
@@ -5734,7 +6666,7 @@ pub const Renderer = struct {
         }
 
         tally(m, 1);
-        rl.DrawMesh(m, r.terrain_material[k], transform);
+        r.submitChunk(m, r.terrain_material[k], transform);
     }
 
     pub fn enableSkinning(r: *Renderer, model: *rl.Model) void {
@@ -5812,6 +6744,42 @@ pub const Renderer = struct {
         rl.SetShaderValue(sh, loc.mean, &mean, rl.SHADER_UNIFORM_VEC3);
     }
 
+    pub fn drawHands(r: *Renderer, model: rl.Model, transform: rl.Matrix, bones: *const [3]rl.Matrix) bool {
+        if (!assets.mobile or !r.drawing_viewmodel or r.phase != .main or r.skip or r.inst_lighting == null) return false;
+
+        // Validate the whole model before drawing so the generic path
+        // can take over without submitting any mesh twice.
+        const hands = if (r.scenery.hands) |*program| program else return false;
+        const count: usize = @intCast(model.meshCount);
+
+        for (model.meshMaterial[0..count]) |index| {
+            const material = model.materials[@intCast(index)];
+            if (material.maps[rl.MATERIAL_MAP_NORMAL].texture.id != 0 or r.litFor(material).id != r.lit_open.id) return false;
+        }
+
+        if (!hands.ready) {
+            r.setInstanceLighting(hands.shader, hands.locs);
+            hands.ready = true;
+        }
+
+        const surface = r.surface orelse Surface{};
+        rlgl.rlEnableShader(hands.shader.id);
+        litUniform(hands.locs.roughness, &surface.roughness, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(hands.locs.metallic, &surface.metallic, rl.SHADER_UNIFORM_FLOAT);
+
+        var flat: [3][16]f32 = undefined;
+        for (&flat, bones) |*out, matrix| out.* = flatMatrix(matrix);
+        glUniformMatrix4fv(hands.bones, 3, 0, @ptrCast(&flat));
+
+        for (model.meshes[0..count], model.meshMaterial[0..count]) |part, index| {
+            var material = model.materials[@intCast(index)];
+            material.shader = hands.shader;
+            tally(part, 1);
+            rl.DrawMesh(part, material, transform);
+        }
+        return true;
+    }
+
     pub fn drawModel(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
         r.drawModelSurface(model, transform, false);
     }
@@ -5830,23 +6798,28 @@ pub const Renderer = struct {
 
     fn viewmodelMaterial(r: *Renderer, material: *rl.Material, previous: Surface, own_surface: bool) void {
         const open = material.shader.id == r.lit_open.id;
-        const prog = if (r.gun_programs[@intFromBool(open)]) |*gun| gun else return;
+        const mr = material.maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
+        const sample_mr = mr.id > 1 and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
+        const occ = material.maps[rl.MATERIAL_MAP_OCCLUSION].texture.id;
+        const mode: f32 = if (!sample_mr) 0 else if (gun_albedo >= 1) 2 else if (r.mr_ao or (occ > 1 and occ != rlgl.rlGetTextureIdDefault())) 1 else 3;
+        const glow = emissionColor(material.maps[rl.MATERIAL_MAP_EMISSION]);
+        // The packed shader consumes all three material channels. Preserve
+        // the generic path for cutouts, emission, separate AO and debug views.
+        const packed_view = open and mode == 1 and glow[0] + glow[1] + glow[2] <= 0 and
+            combatMap() and r.scenery.gun_programs[2] != null;
+        const index: usize = if (packed_view) 2 else @intFromBool(open);
+        const prog = if (r.scenery.gun_programs[index]) |*gun| gun else return;
         if (!prog.ready) {
             r.setInstanceLighting(prog.shader, prog.locs);
             prog.ready = true;
         }
 
         rlgl.rlEnableShader(prog.shader.id);
-        const mr = material.maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
-        const sample_mr = mr.id > 1 and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
-        const occ = material.maps[rl.MATERIAL_MAP_OCCLUSION].texture.id;
-        const mode: f32 = if (!sample_mr) 0 else if (gun_albedo >= 1) 2 else if (r.mr_ao or (occ > 1 and occ != rlgl.rlGetTextureIdDefault())) 1 else 3;
         litUniform(prog.mr, &mode, rl.SHADER_UNIFORM_FLOAT);
         const rough = if (own_surface) material.maps[rl.MATERIAL_MAP_ROUGHNESS].value else previous.roughness;
         const metal = if (own_surface) material.maps[rl.MATERIAL_MAP_METALNESS].value else previous.metallic;
         litUniform(prog.locs.roughness, &rough, rl.SHADER_UNIFORM_FLOAT);
         litUniform(prog.locs.metallic, &metal, rl.SHADER_UNIFORM_FLOAT);
-        const glow = emissionColor(material.maps[rl.MATERIAL_MAP_EMISSION]);
         litUniform(prog.emission, &glow, rl.SHADER_UNIFORM_VEC3);
         material.shader = prog.shader;
     }
@@ -5863,39 +6836,24 @@ pub const Renderer = struct {
         };
         const skin = r.phase != .shadow and bones_loc[0] >= 0 and model.boneMatrices != null and model.skeleton.boneCount > 0 and model.skeleton.boneCount <= 56;
 
-        if (skin) {
-            const on: f32 = 1;
-
+        const skin_depth = r.phase == .shadow and r.depth_bones >= 0 and model.boneMatrices != null and model.skeleton.boneCount > 0 and model.skeleton.boneCount <= 56;
+        var flat: [56][16]f32 = undefined;
+        var uploaded = [2]bool{ false, false };
+        if (skin or skin_depth) {
             const count: usize = @intCast(model.skeleton.boneCount);
-            var flat: [56][16]f32 = undefined;
-
             for (0..count) |b| flat[b] = flatMatrix(model.boneMatrices[b]);
 
-            for ([2]rl.Shader{ r.lit, r.lit_open }, 0..) |sh, k| {
-                rlgl.rlEnableShader(sh.id);
-                glUniformMatrix4fv(bones_loc[k], @intCast(count), 0, @ptrCast(&flat));
-                rl.SetShaderValue(sh, skinned_loc[k], &on, rl.SHADER_UNIFORM_FLOAT);
+            if (skin_depth) {
+                rlgl.rlEnableShader(r.depth_skin.id);
+                glUniformMatrix4fv(r.depth_bones, @intCast(count), 0, @ptrCast(&flat));
             }
         }
 
         defer if (skin) {
             const off: f32 = 0;
-
-            rl.SetShaderValue(r.lit, skinned_loc[0], &off, rl.SHADER_UNIFORM_FLOAT);
-            rl.SetShaderValue(r.lit_open, skinned_loc[1], &off, rl.SHADER_UNIFORM_FLOAT);
+            if (uploaded[0]) rl.SetShaderValue(r.lit, skinned_loc[0], &off, rl.SHADER_UNIFORM_FLOAT);
+            if (uploaded[1]) rl.SetShaderValue(r.lit_open, skinned_loc[1], &off, rl.SHADER_UNIFORM_FLOAT);
         };
-
-        const skin_depth = r.phase == .shadow and r.depth_bones >= 0 and model.boneMatrices != null and model.skeleton.boneCount > 0 and model.skeleton.boneCount <= 56;
-
-        if (skin_depth) {
-            const count: usize = @intCast(model.skeleton.boneCount);
-            var flat: [56][16]f32 = undefined;
-
-            for (0..count) |b| flat[b] = flatMatrix(model.boneMatrices[b]);
-
-            rlgl.rlEnableShader(r.depth_skin.id);
-            glUniformMatrix4fv(r.depth_bones, @intCast(count), 0, @ptrCast(&flat));
-        }
 
         var i: usize = 0;
 
@@ -5904,6 +6862,19 @@ pub const Renderer = struct {
 
             const own = material.maps[0].texture;
             material.shader = if (skin_depth) r.depth_skin else if (r.phase == .shadow) r.depth else r.litFor(material);
+            // Most models use only one program. Upload the palette on its
+            // first mesh and retain it for any later meshes in this draw.
+            if (skin) {
+                const k = @intFromBool(material.shader.id == r.lit_open.id);
+                if (!uploaded[k]) {
+                    const on: f32 = 1;
+                    rlgl.rlEnableShader(material.shader.id);
+                    glUniformMatrix4fv(bones_loc[k], @intCast(model.skeleton.boneCount), 0, @ptrCast(&flat));
+                    litUniform(skinned_loc[k], &on, rl.SHADER_UNIFORM_FLOAT);
+                    uploaded[k] = true;
+                }
+            }
+
             if (authored and r.phase == .main) {
                 const open = material.shader.id == r.lit_open.id;
                 const mr_id = material.maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id;
@@ -5934,8 +6905,46 @@ pub const Renderer = struct {
         }
     }
 
+    fn drawDepthModel(r: *Renderer, model: rl.Model, transform: rl.Matrix) bool {
+        if (rlgl.rlIsStereoRenderEnabled() or depthFast() == 0) return false;
+
+        for (model.meshes[0..@intCast(model.meshCount)]) |part| {
+            if (part.vaoId == 0) return false;
+        }
+
+        const sh = r.depth_material.shader;
+        const view = asMat(rm.Matrix, rlgl.rlGetMatrixModelview());
+        const projection = asMat(rm.Matrix, rlgl.rlGetMatrixProjection());
+        const parent = asMat(rm.Matrix, rlgl.rlGetMatrixTransform());
+        const world = rm.MatrixMultiply(asMat(rm.Matrix, transform), parent);
+        const mvp = rm.MatrixMultiply(rm.MatrixMultiply(world, view), projection);
+
+        rlgl.rlEnableShader(sh.id);
+        rlgl.rlSetUniformMatrix(sh.locs[rl.SHADER_LOC_MATRIX_MVP], asMat(rlgl.Matrix, mvp));
+
+        for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+            if (model.materials[@intCast(model.meshMaterial[i])].maps[0].color.a < 250) continue;
+
+            _ = rlgl.rlEnableVertexArray(part.vaoId);
+            tally(part, 1);
+
+            if (part.indices != null) {
+                rlgl.rlDrawVertexArrayElements(0, part.triangleCount * 3, null);
+            } else {
+                rlgl.rlDrawVertexArray(0, part.vertexCount);
+            }
+        }
+
+        rlgl.rlDisableVertexArray();
+        rlgl.rlDisableShader();
+
+        return true;
+    }
+
     pub fn drawModelLit(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
         if (r.skip) return;
+
+        if (r.phase == .shadow and r.drawDepthModel(model, transform)) return;
 
         var i: usize = 0;
 
@@ -5991,15 +7000,24 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit, loc, &solid, rl.SHADER_UNIFORM_FLOAT);
     }
 
+    fn carPrograms(r: *Renderer) *[car_program_count]?CarShader {
+        if (!assets.mobile or car_lab or r.scene_light == null) return &generic_car_shaders;
+        return &r.scenery.car_programs;
+    }
+
     fn carShader(r: *Renderer, kind: usize) CarShader {
+        const car_shaders = r.carPrograms();
+        const mode: SceneryMode = if (car_shaders == &generic_car_shaders) .weather else r.scenery.mode;
         const cs = car_shaders[kind] orelse made: {
             const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else switch (kind) {
-                1 => fastShader(lit_rigid_vs, lit_fs_car_opaque),
-                2 => fastShader(lit_rigid_vs, lit_fs_race_car),
-                3 => fastShader(lit_rigid_vs, lit_fs_race_car_opaque),
-                4 => fastShader(lit_rigid_vs, lit_fs_race_car_mesh),
-                5 => fastShader(lit_rigid_vs, lit_fs_race_car_mesh_opaque),
-                else => fastShader(lit_rigid_vs, lit_fs_car),
+                1 => sceneShader(lit_rigid_vs, lit_fs_car_opaque, mode),
+                2 => sceneShader(lit_rigid_vs, lit_fs_race_car, mode),
+                3 => sceneShader(lit_rigid_vs, lit_fs_race_car_opaque, mode),
+                4 => sceneShader(lit_rigid_vs, lit_fs_race_car_mesh, mode),
+                5 => sceneShader(lit_rigid_vs, lit_fs_race_car_mesh_opaque, mode),
+                6 => sceneShader(lit_rigid_vs, lit_fs_race_object, mode),
+                7 => sceneShader(lit_rigid_vs, lit_fs_race_object_opaque, mode),
+                else => sceneShader(lit_rigid_vs, lit_fs_car, mode),
             };
 
             lightbake.attach(sh);
@@ -6205,9 +7223,12 @@ pub const Renderer = struct {
         const opaque_kind: usize = @intFromBool(assets.mobile and !car_lab and (glass or carMaterialsOpaque(model)));
         const cheap = assets.mobile and !car_lab and race_car_paint and race_vehicle and
             (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
-        const kind = opaque_kind + @as(usize, if (!cheap) 0 else if (race_car_distant) 4 else 2);
+        // Only per-material normal overrides use a tangent frame. The
+        // default normal texture still gets the full normal matrix.
+        const natural = opaque_kind + @as(usize, if (!cheap) 0 else if (race_car_distant) 4 else if (maps.has_tangent_maps) 2 else 6);
+        const kind: usize = if (cheap and carKindForce() == 1) 5 else if (cheap and carKindForce() == 2) natural | 1 else if (cheap and carKindForce() == 3) (if (race_car_distant) 5 else natural | 1) else natural;
         const cs = r.carShader(kind);
-        const bound = &r.car_look_bound[if (kind != 0 and cs.shader.id == car_shaders[kind].?.shader.id) kind else 0];
+        const bound = &r.car_look_bound[if (kind != 0 and cs.shader.id == r.carPrograms()[kind].?.shader.id) kind else 0];
         const look = [4]f32{ car_look[0], car_look[1], car_look[2] * (1 - 0.54 * r.environment.night), if (studio.atlasActive()) car_photo[1] * car_look[3] else car_photo[1] };
 
         if (bound.* == null or !std.mem.eql(f32, &bound.*.?, &look)) {
@@ -6437,10 +7458,18 @@ pub const Renderer = struct {
         }
 
         r.drawing_viewmodel = true;
-        for (&r.gun_programs) |*slot| {
+        if (r.scenery.hands) |*hands| hands.ready = false;
+        for (&r.scenery.gun_programs) |*slot| {
             if (slot.*) |*prog| prog.ready = false;
         }
         glproc.depthRange(0, 0.05);
+    }
+
+    pub fn resumeWorld(r: *Renderer, projection: rlgl.Matrix) void {
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlSetMatrixProjection(projection);
+        glproc.depthRange(0, 1);
+        r.drawing_viewmodel = false;
     }
 
     pub fn end(r: *Renderer) void {
@@ -6648,21 +7677,35 @@ fn mapShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8, defines: []co
     const es = assets.mobile or std.c.getenv("DF_ES_SHADERS") != null;
     const v: [:0]const u8 = if (es) comptime esSource(vs) else vs;
     const f: [:0]const u8 = if (es) comptime esFragment(vs, fastSource(fs), true) else comptime fastSource(fs);
-    const sh = linkShader(v, f, defines);
+    // Select the fallback before linking. There is no runtime branch
+    // or analytic path in eligible daytime programs on supported devices.
+    const clear = assets.mobile and std.mem.indexOf(u8, defines, "#define NO_AIR_FOG") != null;
+    if (clear and !display_attempted and tone_desat == display_desat) {
+        display_attempted = true;
+        display_lut = makeDisplayLut();
+        glBindTexture(gl_texture_3d, 0);
+    }
+    var buf: [4096]u8 = undefined;
+    const flags = if (clear and (display_lut == 0 or tone_desat != display_desat))
+        std.fmt.bufPrint(&buf, "#define ANALYTIC_TONE\n{s}", .{defines}) catch return std.mem.zeroes(rl.Shader)
+    else
+        defines;
+    const sh = linkShader(v, f, flags);
 
     if (sh.id == rlgl.rlGetShaderIdDefault()) return std.mem.zeroes(rl.Shader);
 
     return sh;
 }
 
-fn mapDefines(buf: []u8) ?[]const u8 {
+fn mapDefines(buf: []u8, weather: []const u8) ?[]const u8 {
     const t = terrainlib;
     const map = shared.terrain.current;
     const prism: f32 = if (map == .prism) 1 else 0;
     const courtyard: f32 = if (map == .courtyard) 1 else 0;
     const dry = if (shared.terrain.sea() == null) "#define MAP_DRY\n" else "";
 
-    return std.fmt.bufPrint(buf, "#define MAP_CONST\n{s}#define MAP_PRISM float({d})\n#define MAP_COURTYARD float({d})\n#define MAP_NORMAL vec4({d}, {d}, {d}, {d})\n#define MAP_SNOW vec4({d}, {d}, {d}, {d})\n#define MAP_PAVE vec4({d}, {d}, {d}, {d})\n#define MAP_EVEN vec4({d}, {d}, {d}, {d})\n", .{
+    return std.fmt.bufPrint(buf, "{s}#define MAP_CONST\n{s}#define MAP_PRISM float({d})\n#define MAP_COURTYARD float({d})\n#define MAP_NORMAL vec4({d}, {d}, {d}, {d})\n#define MAP_SNOW vec4({d}, {d}, {d}, {d})\n#define MAP_PAVE vec4({d}, {d}, {d}, {d})\n#define MAP_EVEN vec4({d}, {d}, {d}, {d})\n", .{
+        weather,
         dry,
         prism,
         courtyard,
@@ -6689,17 +7732,22 @@ fn terrainLean() bool {
     return terrainlib.pave[3] == 0 and terrainlib.even[0] == 0 and terrainlib.even[1] == 0 and terrainlib.normal[2] >= 1 and terrainlib.snow[3] == 0;
 }
 
+fn loadProgram(v: [:0]const u8, f: [:0]const u8) rl.Shader {
+    if (assets.mobile and f.len >= 4096) return @import("programcache.zig").load(v, f);
+    return rl.LoadShaderFromMemory(v, f);
+}
+
 // The lighting library has no stage-dependent precision substitutions. Insert
 // its single shared copy at link time, after the per-program declarations.
 fn linkShader(v: [:0]const u8, f: [:0]const u8, defines: []const u8) rl.Shader {
     const at = std.mem.indexOf(u8, f, library_marker);
-    if (at == null and defines.len == 0) return rl.LoadShaderFromMemory(v, f);
+    if (at == null and defines.len == 0) return loadProgram(v, f);
     const cut = (std.mem.indexOfScalar(u8, f, '\n') orelse return std.mem.zeroes(rl.Shader)) + 1;
     const end = at orelse f.len;
     const tail = if (at) |offset| f[offset + library_marker.len ..] else "";
     const src = std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..cut], defines, f[cut..end], if (at != null) light_library else "", tail }, 0) catch return std.mem.zeroes(rl.Shader);
     defer std.heap.c_allocator.free(src);
-    return rl.LoadShaderFromMemory(v, src.ptr);
+    return loadProgram(v, src);
 }
 
 fn shaderPrecision(comptime vs: [:0]const u8, comptime fs: [:0]const u8, comptime fast: bool) rl.Shader {
@@ -7533,3 +8581,4 @@ pub const Glow = struct {
         rl.EndBlendMode();
     }
 };
+

@@ -313,6 +313,8 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8) std.Build.L
         const generate = b.addSystemCommand(&.{python});
 
         generate.addFileArg(b.path("tools/etcgen.py"));
+        generate.addFileInput(b.path("tools/etcgen.json"));
+        generate.addFileInput(b.path("tools/blender/suburb/ground.py"));
         generate.addDirectoryArg(staged.getDirectory());
 
         const generated = generate.addOutputDirectoryArg("etc");

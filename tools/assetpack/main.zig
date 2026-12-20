@@ -51,10 +51,14 @@ pub fn main(init: std.process.Init) !void {
 
     if (platform == .android) try capCars(&ctx, arena);
 
-    if (platform == .android) try dedupeCars(&ctx, arena);
+    if (platform == .android) {
+        try dedupeCars(&ctx, arena);
+        try shareCarImages(&ctx, arena);
+    }
 
     if (std.mem.eql(u8, args[4], "pack")) {
-        try packProps(&ctx, arena);
+        try packFolders(&ctx, arena, "props", .whole_dir);
+        if (platform == .android) try packFolders(&ctx, arena, "cars", .vehicle_models);
         try packFiles(&ctx, arena);
     }
 }
@@ -189,36 +193,119 @@ fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
     say(ctx.io, "cars: {d} MB of identical textures aliased", .{saved / 1000000});
 }
 
+fn shareCarImages(ctx: *Ctx, arena: Allocator) !void {
+    var cars = ctx.out.openDir(ctx.io, "cars", .{ .iterate = true }) catch return;
+    defer cars.close(ctx.io);
+
+    var folders = cars.iterate();
+    while (try folders.next(ctx.io)) |folder| {
+        if (folder.kind != .directory) continue;
+
+        var dir = try cars.openDir(ctx.io, folder.name, .{ .iterate = true });
+        defer dir.close(ctx.io);
+
+        var models: std.ArrayList([]const u8) = .empty;
+        var files = dir.iterate();
+        while (try files.next(ctx.io)) |file| {
+            if (file.kind == .file and std.mem.endsWith(u8, file.name, ".glb")) try models.append(arena, try arena.dupe(u8, file.name));
+        }
+
+        if (models.items.len > 1) try glb.shareImages(ctx.gpa, ctx.io, dir, models.items);
+    }
+}
+
 fn clean(io: Io, installed: []const u8) !void {
     try Io.Dir.cwd().deleteTree(io, installed);
 }
 
-fn packProps(ctx: *Ctx, arena: Allocator) !void {
-    var props = ctx.out.openDir(ctx.io, "props", .{ .iterate = true }) catch return;
+const FolderPack = enum { whole_dir, vehicle_models };
+const vehicle_pack_staging = ".vehicle-pack";
+const max_vehicle_tar_size = 3 * 1024 * 1024;
 
-    defer props.close(ctx.io);
+fn vehicleArchiveModel(name: []const u8) bool {
+    if (std.mem.endsWith(u8, name, ".far.glb")) return true;
+    if (!std.mem.startsWith(u8, name, "body.lod") or !std.mem.endsWith(u8, name, ".glb")) return false;
 
-    var kits: std.ArrayList([]const u8) = .empty;
-    var it = props.iterate();
-
-    while (try it.next(ctx.io)) |entry| {
-        if (entry.kind == .directory) try kits.append(arena, try arena.dupe(u8, entry.name));
+    const number = name["body.lod".len .. name.len - ".glb".len];
+    if (number.len == 0) return false;
+    for (number) |digit| {
+        if (!std.ascii.isDigit(digit)) return false;
     }
 
-    for (kits.items) |kit| try packFolder(ctx, arena, props, kit);
+    return true;
 }
 
-fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8) !void {
-    var dir = parent.openDir(ctx.io, folder, .{ .iterate = true }) catch return;
-    var files: std.ArrayList([]const u8) = .empty;
-    var walker = try dir.walk(arena);
+fn packFolders(ctx: *Ctx, arena: Allocator, root: []const u8, mode: FolderPack) !void {
+    var parent = ctx.out.openDir(ctx.io, root, .{ .iterate = true }) catch return;
+    defer parent.close(ctx.io);
 
-    while (try walker.next(ctx.io)) |entry| {
-        if (entry.kind == .file) try files.append(arena, try arena.dupe(u8, entry.path));
+    var folders: std.ArrayList([]const u8) = .empty;
+    var it = parent.iterate();
+    while (try it.next(ctx.io)) |entry| {
+        if (entry.kind != .directory) continue;
+        if (mode == .vehicle_models and std.mem.eql(u8, entry.name, "env")) continue;
+        try folders.append(arena, try arena.dupe(u8, entry.name));
     }
 
-    walker.deinit();
-    if (std.mem.eql(u8, folder, "frontier")) {
+    if (folders.items.len == 0) return;
+    if (mode == .vehicle_models) {
+        parent.createDir(ctx.io, vehicle_pack_staging, .default_dir) catch |err| switch (err) {
+            error.PathAlreadyExists => return,
+            else => return err,
+        };
+    }
+    defer if (mode == .vehicle_models) parent.deleteTree(ctx.io, vehicle_pack_staging) catch {};
+
+    for (folders.items) |folder| {
+        var scratch = std.heap.ArenaAllocator.init(ctx.gpa);
+        defer scratch.deinit();
+        try packFolder(ctx, scratch.allocator(), parent, folder, mode);
+    }
+}
+
+fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8, mode: FolderPack) !void {
+    const vehicle = mode == .vehicle_models;
+    const archive_name = try std.fmt.allocPrint(arena, "{s}.tar.zst", .{folder});
+
+    // A supplied archive retains its lookup precedence.
+    if (vehicle) {
+        if (parent.access(ctx.io, archive_name, .{})) |_| return else |err| {
+            if (err != error.FileNotFound) return err;
+        }
+    }
+
+    var dir = parent.openDir(ctx.io, folder, .{ .iterate = true }) catch return;
+    var dir_open = true;
+    defer if (dir_open) dir.close(ctx.io);
+
+    var files: std.ArrayList([]const u8) = .empty;
+    if (vehicle) {
+        var it = dir.iterate();
+        while (try it.next(ctx.io)) |entry| {
+            // The garage uses the full body and near parts. The gameplay
+            // LOD and far meshes are loaded together separately.
+            if (entry.kind != .file or !vehicleArchiveModel(entry.name)) continue;
+            const packed_name = try std.fmt.allocPrint(arena, "{s}.zst", .{entry.name});
+
+            // A loose GLB wins over a supplied .glb.zst. Grouping only the
+            // loose copy would otherwise reverse the runtime's precedence.
+            if (dir.access(ctx.io, packed_name, .{})) |_| return else |err| {
+                if (err != error.FileNotFound) return err;
+            }
+
+            try files.append(arena, try arena.dupe(u8, entry.name));
+        }
+        if (files.items.len < 2) return;
+    } else {
+        var walker = try dir.walk(arena);
+        defer walker.deinit();
+
+        while (try walker.next(ctx.io)) |entry| {
+            if (entry.kind == .file) try files.append(arena, try arena.dupe(u8, entry.path));
+        }
+    }
+
+    if (!vehicle and std.mem.eql(u8, folder, "frontier")) {
         std.mem.sort([]const u8, files.items, {}, frontierLessThan);
     } else {
         std.mem.sort([]const u8, files.items, {}, lessThan);
@@ -229,15 +316,16 @@ fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8) !
 
     for (files.items) |file| {
         const data = try dir.readFileAlloc(ctx.io, file, arena, .unlimited);
-
-        try tar.writeFileBytes(file, data, .{});
+        const filtered = if (geometryFilterEnabled(ctx, file)) try glb.filterGeometry(arena, data) else null;
+        try tar.writeFileBytes(file, filtered orelse data, .{});
+        if (vehicle and tar_bytes.written().len > max_vehicle_tar_size) return;
     }
 
     try tar.finishPedantically();
-    dir.close(ctx.io);
+    if (vehicle and tar_bytes.written().len > max_vehicle_tar_size) return;
 
-    const tar_name = try std.fmt.allocPrint(arena, "{s}.tar", .{folder});
-    const zst_name = try std.fmt.allocPrint(arena, "{s}.tar.zst", .{folder});
+    const tar_name = try std.fmt.allocPrint(arena, "{s}{s}.tar", .{ if (vehicle) vehicle_pack_staging ++ "/" else "", folder });
+    const zst_name = if (vehicle) try std.fmt.allocPrint(arena, "{s}/{s}", .{ vehicle_pack_staging, archive_name }) else archive_name;
 
     try parent.writeFile(ctx.io, .{ .sub_path = tar_name, .data = tar_bytes.written() });
 
@@ -258,7 +346,17 @@ fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8) !
         return;
     }
 
-    try parent.deleteTree(ctx.io, folder);
+    if (vehicle) {
+        parent.renamePreserve(zst_name, parent, archive_name, ctx.io) catch |err| switch (err) {
+            error.PathAlreadyExists, error.OperationUnsupported => return,
+            else => return err,
+        };
+        for (files.items) |file| try dir.deleteFile(ctx.io, file);
+    } else {
+        dir.close(ctx.io);
+        dir_open = false;
+        try parent.deleteTree(ctx.io, folder);
+    }
 }
 
 fn frontierOrder(name: []const u8) u8 {
@@ -277,6 +375,10 @@ fn frontierLessThan(_: void, a: []const u8, b: []const u8) bool {
 const packed_types = [_][]const u8{ ".glb", ".gltf", ".etc", ".bin", ".ao" };
 const min_packed_size = 4096;
 const zstd_jobs = 8;
+
+fn geometryFilterEnabled(ctx: *const Ctx, rel: []const u8) bool {
+    return ctx.platform == .android and std.mem.endsWith(u8, rel, ".glb");
+}
 
 fn packable(ctx: *Ctx, rel: []const u8) bool {
     if (std.mem.startsWith(u8, rel, "props/")) return false;
@@ -306,7 +408,27 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
 
     if (files.items.len == 0) return;
 
+    // Keep original files available if zstd is missing, fails, or produces
+    // a larger file. Only the compression input uses the prefilter.
+    var filtered: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer if (filtered.count() != 0) ctx.out.deleteTree(ctx.io, ".index-pack") catch {};
+
+    for (files.items) |rel| {
+        if (!geometryFilterEnabled(ctx, rel)) continue;
+
+        var scratch = std.heap.ArenaAllocator.init(ctx.gpa);
+        defer scratch.deinit();
+        const allocator = scratch.allocator();
+        const data = try ctx.out.readFileAlloc(ctx.io, rel, allocator, .unlimited);
+        const bytes = (try glb.filterGeometry(allocator, data)) orelse continue;
+        const staging = try std.fmt.allocPrint(arena, ".index-pack/{s}", .{rel});
+        if (std.fs.path.dirname(staging)) |dir| try ctx.out.createDirPath(ctx.io, dir);
+        try filtered.put(arena, rel, staging);
+        try ctx.out.writeFile(ctx.io, .{ .sub_path = staging, .data = bytes });
+    }
+
     var children: [zstd_jobs]?std.process.Child = @splat(null);
+    var ok = true;
 
     for (&children, 0..) |*child, job| {
         if (job >= files.items.len) break;
@@ -316,16 +438,17 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
 
         try argv.appendSlice(arena, &.{ "zstd", "--ultra", "-22", "-q", "-f", "-k" });
 
-        while (i < files.items.len) : (i += zstd_jobs) try argv.append(arena, files.items[i]);
+        while (i < files.items.len) : (i += zstd_jobs) {
+            const rel = files.items[i];
+            try argv.append(arena, filtered.get(rel) orelse rel);
+        }
 
         child.* = std.process.spawn(ctx.io, .{ .argv = argv.items, .cwd = .{ .dir = ctx.out }, .stdin = .ignore }) catch |err| {
             say(ctx.io, "zstd not available ({s}), files stay loose", .{@errorName(err)});
-
-            return;
+            ok = false;
+            break;
         };
     }
-
-    var ok = true;
 
     for (&children) |*child| {
         const c = if (child.*) |*c| c else continue;
@@ -339,14 +462,19 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
     }
 
     for (files.items) |rel| {
-        const zst = try std.fmt.allocPrint(arena, "{s}.zst", .{rel});
+        const input = filtered.get(rel) orelse rel;
+        const packed_input = try std.fmt.allocPrint(arena, "{s}.zst", .{input});
         const plain = ctx.out.statFile(ctx.io, rel, .{}) catch continue;
-        const small = ctx.out.statFile(ctx.io, zst, .{}) catch continue;
+        const small = ctx.out.statFile(ctx.io, packed_input, .{}) catch continue;
 
         if (ok and small.size < plain.size) {
+            if (filtered.contains(rel)) {
+                const zst = try std.fmt.allocPrint(arena, "{s}.zst", .{rel});
+                try ctx.out.rename(packed_input, ctx.out, zst, ctx.io);
+            }
             try ctx.out.deleteFile(ctx.io, rel);
         } else {
-            ctx.out.deleteFile(ctx.io, zst) catch {};
+            ctx.out.deleteFile(ctx.io, packed_input) catch {};
         }
     }
 
@@ -367,7 +495,9 @@ fn say(io: Io, comptime format: []const u8, args: anytype) void {
 fn process(ctx: *Ctx, rel: []const u8) !void {
     const gpa = ctx.gpa;
 
-    if (std.mem.endsWith(u8, rel, ".etc") and ctx.platform == .desktop) return;
+    if (std.mem.endsWith(u8, rel, ".etc")) {
+        if (ctx.platform == .desktop or orphanModelTexture(ctx, rel)) return;
+    }
 
     if (ctx.platform == .android and (std.mem.endsWith(u8, rel, ".png") or std.mem.endsWith(u8, rel, ".jpg")) and hasEtc(ctx, rel) and !tinyPng(ctx, rel)) return;
 
@@ -392,6 +522,53 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
     if (std.fs.path.dirname(rel)) |dir| try ctx.out.createDirPath(ctx.io, dir);
 
     try ctx.out.writeFile(ctx.io, .{ .sub_path = rel, .data = bytes });
+}
+
+fn orphanModelTexture(ctx: *Ctx, rel: []const u8) bool {
+    const vehicle = std.mem.startsWith(u8, rel, "cars/") and !std.mem.startsWith(u8, rel, "cars/env/");
+    const gun = std.mem.startsWith(u8, rel, "guns/");
+    if (!vehicle and !gun) return false;
+
+    const name = std.fs.path.basename(rel);
+    if (vehicle and rel.len == "cars/".len + name.len) return false;
+
+    const tag_end = name.len - ".etc".len;
+    const sidecar = std.mem.lastIndexOfScalar(u8, name[0..tag_end], '.') orelse return false;
+    const tag = name[sidecar + 1 .. tag_end];
+    // Filter only the sidecar names used by the model loaders. Standalone
+    // materials and the gun sharpening textures can have dotted names too.
+    if (!numberedMap(tag, 'm', "nr") and
+        (!vehicle or (!numberedMap(tag, 'k', "") and !numberedMap(tag, 'n', "") and
+            !std.mem.eql(u8, tag, "nrm") and !std.mem.eql(u8, tag, "mat")))) return false;
+
+    const stem = rel[0 .. rel.len - name.len + sidecar];
+    const image_stem = rel[0 .. rel.len - ".etc".len];
+    if (hasSource(ctx, image_stem, ".png") or hasSource(ctx, image_stem, ".jpg")) return false;
+    if (hasSource(ctx, stem, ".glb") or hasSource(ctx, stem, ".glb.zst")) return false;
+
+    // The runtime can satisfy the matching GLB from an enclosing archive.
+    var folder = std.fs.path.dirname(rel);
+    while (folder) |dir| : (folder = std.fs.path.dirname(dir)) {
+        if (hasSource(ctx, dir, ".tar.zst")) return false;
+    }
+
+    return true;
+}
+
+fn numberedMap(tag: []const u8, prefix: u8, suffixes: []const u8) bool {
+    if (tag.len < 2 or tag[0] != prefix or !std.ascii.isDigit(tag[1])) return false;
+
+    var end: usize = 2;
+    while (end < tag.len and std.ascii.isDigit(tag[end])) : (end += 1) {}
+
+    return end == tag.len or (end + 1 == tag.len and std.mem.indexOfScalar(u8, suffixes, tag[end]) != null);
+}
+
+fn hasSource(ctx: *Ctx, stem: []const u8, suffix: []const u8) bool {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}{s}", .{ stem, suffix }) catch return true;
+    ctx.src.access(ctx.io, path, .{}) catch |err| return err != error.FileNotFound;
+    return true;
 }
 
 fn tinyPng(ctx: *Ctx, rel: []const u8) bool {

@@ -43,10 +43,19 @@ def convert(raw_path, out_dir):
     if COLOR_SIZE < n:
         color = color.resize((COLOR_SIZE, COLOR_SIZE), Image.BOX)
 
+    # Suburb's neutral pavement shows ETC block tint especially clearly.
+    # Stretch chroma around the mean before quantization. This linear transform
+    # commutes with bilinear and mip filtering. Tag the matching classifier.
+    chroma = name == "japan_lit"
+    if chroma:
+        rgb = np.asarray(color, dtype=np.int16)
+        expanded = 3 * rgb - (2 * rgb.sum(axis=2, keepdims=True, dtype=np.int16) + 1) // 3
+        color = Image.fromarray(expanded.clip(0, 255).astype(np.uint8))
+
     etc(color, os.path.join(out_dir, f"{name}.etc"))
 
     with open(os.path.join(out_dir, f"{name}.bin"), "wb") as out:
-        out.write(struct.pack("<IQ", n, key))
+        out.write(struct.pack("<IQ", n | (int(chroma) << 31), key))
         if not name.endswith("_road_lit"):
             out.write(np.ascontiguousarray(pixels[:, :, 3]).tobytes())
 

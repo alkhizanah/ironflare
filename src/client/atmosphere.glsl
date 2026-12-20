@@ -54,7 +54,7 @@ float drops(highp vec2 p, float dist) {
 }
 
 vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
-    float amount = skyResponse.w * smoothstep(0.65,0.975,normal.y) * open;
+    float amount = RAIN_AMOUNT * smoothstep(0.65,0.975,normal.y) * open;
     if (amount <= 0.0) return col;
     vec3 v = (viewPos - worldPos) / max(dist,0.001);
     float angle = clamp(1.0-dot(v,normal),0.0,1.0);

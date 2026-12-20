@@ -720,6 +720,49 @@ fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Mod
     return loadTrimmed(body, dir, file, "near", fit);
 }
 
+// First-person meshes face local -Z. Group nearby triangles together so
+// depth testing can reject hidden fragments before material shading. Keep
+// the original order within each slice for vertex reuse and coplanar faces.
+fn orderViewMesh(part: rl.Mesh) void {
+    if (part.indices == null or part.vertices == null or part.triangleCount < 64 or part.vboId == null) return;
+
+    const box = rl.GetMeshBoundingBox(part);
+    const span = box.max.z - box.min.z;
+    if (span < 0.0001) return;
+
+    const count: usize = @intCast(part.triangleCount);
+    const indices = part.indices[0 .. 3 * count];
+    const scratch = std.heap.c_allocator.alloc(u16, indices.len + count) catch return;
+    defer std.heap.c_allocator.free(scratch);
+
+    const ordered = scratch[0..indices.len];
+    const bins = scratch[indices.len..];
+    const slices = 32;
+    const scale = slices / span;
+    var offsets: [slices]usize = @splat(0);
+
+    for (bins, 0..) |*bin, i| {
+        var z: f32 = 0;
+        for (indices[3 * i ..][0..3]) |index| z += part.vertices[3 * @as(usize, index) + 2];
+        bin.* = @intFromFloat(std.math.clamp((box.max.z - z * (1.0 / 3.0)) * scale, 0, slices - 1));
+        offsets[bin.*] += 3;
+    }
+
+    var offset: usize = 0;
+    for (&offsets) |*start| {
+        const size = start.*;
+        start.* = offset;
+        offset += size;
+    }
+    for (bins, 0..) |bin, i| {
+        @memcpy(ordered[offsets[bin]..][0..3], indices[3 * i ..][0..3]);
+        offsets[bin] += 3;
+    }
+
+    @memcpy(indices, ordered);
+    rl.UpdateMeshBuffer(part, rlgl.RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES, indices.ptr, @intCast(indices.len * @sizeOf(u16)), 0);
+}
+
 fn loadTrimmed(body: rl.Model, dir: []const u8, file: []const u8, suffix: []const u8, fit: Fit) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.{s}.glb", .{ dir, file, suffix }, 0) catch return null;
@@ -747,6 +790,10 @@ fn loadTrimmed(body: rl.Model, dir: []const u8, file: []const u8, suffix: []cons
 
     place(model, fit);
     mesh.smoothModel(model, 38);
+
+    if (assets.mobile and std.mem.startsWith(u8, suffix, "vm")) {
+        for (model.meshes[0..@intCast(model.meshCount)]) |part| orderViewMesh(part);
+    }
 
     return model;
 }
@@ -852,6 +899,11 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     arts[index].back = plan.back;
     arts[index].irons = plan.irons;
     arts[index].hand = plan.hand;
+    // The animated reload uses the full gun mesh.
+    // Sort its triangles once before the split shares the same index buffers.
+    if (assets.mobile and mid) {
+        for (model.meshes[0..@intCast(model.meshCount)]) |part| orderViewMesh(part);
+    }
     arts[index].mag = gunmag.split(model, dir, plan.file, index);
 
     if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, dir, plan.file, index);

@@ -340,6 +340,47 @@ const crate_base = rl.Color{ .r = 84, .g = 132, .b = 94, .a = 255 };
 const crate_light = rl.Color{ .r = 112, .g = 160, .b = 120, .a = 255 };
 const crate_dark = rl.Color{ .r = 62, .g = 104, .b = 74, .a = 255 };
 
+const CrateCache = struct {
+    target: ?rl.RenderTexture2D = null,
+    width: f32 = 0,
+    height: f32 = 0,
+    fx: f32 = 0,
+    fy: f32 = 0,
+};
+
+var crate_cache: CrateCache = .{};
+
+fn drawCrate(tile: rl.Rectangle, settled: bool) void {
+    const c = &crate_cache;
+    const fx = tile.x - @floor(tile.x);
+    const fy = tile.y - @floor(tile.y);
+    const same = c.target != null and c.width == tile.width and c.height == tile.height and c.fx == fx and c.fy == fy;
+
+    if (!same and (settled or c.target == null)) {
+        if (c.target) |t| rl.UnloadRenderTexture(t);
+
+        const w: c_int = @intFromFloat(@ceil(fx + tile.width) + 1);
+        const h: c_int = @intFromFloat(@ceil(fy + tile.height) + 1);
+        const t = rl.LoadRenderTexture(w, h);
+
+        rl.SetTextureFilter(t.texture, rl.TEXTURE_FILTER_BILINEAR);
+        rl.BeginTextureMode(t);
+        rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+        paintCrate(.{ .x = fx, .y = fy, .width = tile.width, .height = tile.height });
+        rl.EndTextureMode();
+        c.* = .{ .target = t, .width = tile.width, .height = tile.height, .fx = fx, .fy = fy };
+    }
+
+    const t = c.target orelse return;
+    const tw: f32 = @floatFromInt(t.texture.width);
+    const th: f32 = @floatFromInt(t.texture.height);
+    const k = tile.width / c.width;
+    const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = tw, .height = -th };
+    const dst: rl.Rectangle = .{ .x = tile.x - c.fx * k, .y = tile.y - c.fy * k, .width = tw * k, .height = th * k };
+
+    rl.DrawTexturePro(t.texture, src, dst, .{}, 0, rl.WHITE);
+}
+
 fn paintCrate(tile: rl.Rectangle) void {
     const side = @min(tile.width, tile.height) * 0.8;
     const g = side / 24;
@@ -390,7 +431,7 @@ pub fn drawPack(rect: rl.Rectangle, fade: f32) void {
 
     rl.DrawRectangleRounded(box, round, 6, ui.fade(if (pack_press > 0.05) kit.raised else kit.navy, (0.38 + 0.3 * pack_press) * fade));
     rl.DrawRectangleRoundedLinesEx(box, round, 6, 1, ui.fade(if (pack_press > 0.05) kit.cream else kit.line, (0.7 + 0.25 * pack_press) * fade));
-    paintCrate(box);
+    drawCrate(box, pack_press < 0.001);
 }
 
 pub fn pxPerMm() f32 {

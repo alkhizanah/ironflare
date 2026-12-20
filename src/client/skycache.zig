@@ -95,7 +95,13 @@ const disabled = [_]c_uint{
     0x0bd0,
 };
 
-pub const Params = struct { photo: c_uint, saturation: f32, tint: [3]f32 };
+pub const Params = struct {
+    photo: c_uint,
+    saturation: f32,
+    tint: [3]f32,
+    clouds: f32,
+    bake_yaw: f32,
+};
 var cached: ?Params = null;
 var texture: c_uint = 0;
 
@@ -112,15 +118,17 @@ pub const Programs = struct {
     tint: c_int,
     saturation: c_int,
     yaw: c_int,
+    bake_yaw: c_int,
+    weather: c_int,
     haze: c_int,
     mode: c_int,
     slot: c_int,
+    photo_slot: c_int,
 
-    pub fn init(bake: rl.Shader, draw: rl.Shader, slot: c_int) Programs {
-        const zero: f32 = 0;
+    pub fn init(bake: rl.Shader, draw: rl.Shader, slot: c_int, photo_slot: c_int) Programs {
         const one: f32 = 1;
-        rl.SetShaderValue(bake, rl.GetShaderLocation(bake, "photoSky"), &slot, rl.SHADER_UNIFORM_INT);
-        rl.SetShaderValue(bake, rl.GetShaderLocation(bake, "photoYaw"), &zero, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(bake, rl.GetShaderLocation(bake, "photoSky"), &photo_slot, rl.SHADER_UNIFORM_INT);
+        rl.SetShaderValue(bake, rl.GetShaderLocation(bake, "cloudTex"), &slot, rl.SHADER_UNIFORM_INT);
         rl.SetShaderValue(bake, rl.GetShaderLocation(bake, "skyMode"), &one, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(draw, rl.GetShaderLocation(draw, "cachedSky"), &slot, rl.SHADER_UNIFORM_INT);
         return .{
@@ -134,9 +142,12 @@ pub const Programs = struct {
             .tint = rl.GetShaderLocation(bake, "gradeTint"),
             .saturation = rl.GetShaderLocation(bake, "gradeSat"),
             .yaw = rl.GetShaderLocation(draw, "cubeYaw"),
+            .bake_yaw = rl.GetShaderLocation(bake, "photoYaw"),
+            .weather = rl.GetShaderLocation(bake, "weather"),
             .haze = rl.GetShaderLocation(draw, "hazeCol"),
             .mode = rl.GetShaderLocation(draw, "skyMode"),
             .slot = slot,
+            .photo_slot = photo_slot,
         };
     }
 
@@ -149,7 +160,8 @@ pub const Programs = struct {
             }
         }
         if (texture == 0) return false;
-        const rotation = [2]f32{ @cos(yaw), @sin(yaw) };
+        const turn = yaw - params.bake_yaw;
+        const rotation = [2]f32{ @cos(turn), @sin(turn) };
         rlgl.rlEnableShader(p.draw.id);
         rlgl.rlSetUniform(p.yaw, &rotation, rl.SHADER_UNIFORM_VEC2, 1);
         rlgl.rlSetUniform(p.haze, &haze, rl.SHADER_UNIFORM_VEC3, 1);
@@ -172,6 +184,11 @@ pub const Programs = struct {
         glGetIntegerv(color_writemask, &mask);
         glGetIntegerv(active_texture, &active);
         glGetIntegerv(current_program, &old_shader);
+        // Do not depend on the texture left bound by earlier setup work.
+        rlgl.rlActiveTextureSlot(p.photo_slot);
+        var previous_photo = [_]c_int{0};
+        glGetIntegerv(0x8069, &previous_photo); // GL_TEXTURE_BINDING_2D
+        rlgl.rlEnableTexture(params.photo);
         rlgl.rlActiveTextureSlot(p.slot);
         var previous_cube = [_]c_int{0};
         glGetIntegerv(cube_binding, &previous_cube);
@@ -187,6 +204,8 @@ pub const Programs = struct {
             glColorMask(@intCast(mask[0]), @intCast(mask[1]), @intCast(mask[2]), @intCast(mask[3]));
             for (disabled, flags) |cap, on| if (on != 0) glEnable(cap);
             glBindTexture(cube, @intCast(previous_cube[0]));
+            rlgl.rlActiveTextureSlot(p.photo_slot);
+            rlgl.rlEnableTexture(@intCast(previous_photo[0]));
             rlgl.rlActiveTextureSlot(active[0] - texture0);
             rlgl.rlEnableShader(@intCast(old_shader[0]));
         }
@@ -207,6 +226,9 @@ pub const Programs = struct {
         glBindFramebuffer(draw_fbo, fbo);
         glViewport(0, 0, side, side);
         rlgl.rlEnableShader(p.bake.id);
+        const weather = [4]f32{ params.clouds, 0, 0, 0 };
+        rlgl.rlSetUniform(p.bake_yaw, &params.bake_yaw, rl.SHADER_UNIFORM_FLOAT, 1);
+        rlgl.rlSetUniform(p.weather, &weather, rl.SHADER_UNIFORM_VEC4, 1);
         rlgl.rlSetUniform(p.tint, &params.tint, rl.SHADER_UNIFORM_VEC3, 1);
         rlgl.rlSetUniform(p.saturation, &params.saturation, rl.SHADER_UNIFORM_FLOAT, 1);
         for (face_axes, 0..) |basis, k| {

@@ -8,6 +8,7 @@ const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
 const track = @import("track.zig");
 const matlib = @import("matlib.zig");
+const gfx = @import("gfx.zig");
 
 const Vec3 = shared.math.Vec3;
 const vec = shared.math.vec;
@@ -25,6 +26,8 @@ pub const Chunk = struct {
     lo_bounds: rl.BoundingBox,
     things: [6]rl.Mesh = undefined,
     things_bounds: [6]rl.BoundingBox = undefined,
+    painted: [6]bool = @splat(false),
+    roadside: [6]bool = @splat(false),
     things_n: usize = 0,
     road_surface: bool = false,
     wet: bool = true,
@@ -33,6 +36,10 @@ pub const Chunk = struct {
     cz: f32,
     r: f32,
 };
+
+// Rows across complete, fine-resolution terrain patches, in draw order.
+const RidgeSections = [2][5][29]f32;
+pub var ridge_sections: [512]RidgeSections = undefined;
 
 pub var chunks: []Chunk = &.{};
 pub var hi_focus: ?[3]f32 = null;
@@ -510,6 +517,15 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     const hi_bounds = b.bounds();
     const hi: rl.Mesh = if (keep_hi) b.finishIndexed() else std.mem.zeroes(rl.Mesh);
     var lb: Builder = .{};
+    const id = ci * pending_n + cj;
+    if (assets.mobile and t.current == .forest_race and t.facet == 3 and id < ridge_sections.len and hi.triangleCount == 28 * 28 * 2) {
+        for (0..5) |k| for (0..29) |j| {
+            const a: f32 = @floatFromInt(21 * k);
+            const across: f32 = @floatFromInt(3 * j);
+            ridge_sections[id][0][k][j] = terrainCorner(x0 + a, z0 + across).y;
+            ridge_sections[id][1][k][j] = terrainCorner(x0 + across, z0 + a).y;
+        };
+    }
     const coarse = t.facet * 4;
 
     x = x0;
@@ -593,25 +609,34 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         } else raceRoad(&sb, route, x0, z0, x1, z1, .all);
     }
 
-    for (shared.world.structures, 0..) |st, i| {
-        const cx = (st.min.x + st.max.x) / 2;
-        const cz = (st.min.z + st.max.z) / 2;
+    // Only markings sample the ground through the paint. Keep those
+    // triangles together so the rest can use the simpler surface program.
+    const separate_paint = assets.mobile and t.current == .japan;
+    for (0..if (separate_paint) @as(usize, 2) else 1) |pass| {
+        const paint = pass == 1;
+        for (shared.world.structures, 0..) |st, i| {
+            const cx = (st.min.x + st.max.x) / 2;
+            const cz = (st.min.z + st.max.z) / 2;
 
-        if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
+            if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
 
-        if (indoor(cx, cz)) continue;
+            if (indoor(cx, cz)) continue;
 
-        if (sb.full() and ch.things_n < ch.things.len - 1) {
-            finishChunkPiece(&ch, &sb);
+            if (separate_paint and (decoLayer(st, st.max.sub(st.min)) == 13) != paint) continue;
+
+            if (sb.full() and ch.things_n < ch.things.len - 1) {
+                finishChunkPiece(&ch, &sb);
+            }
+
+            if (sharpMap() and outreaches(st)) continue;
+
+            if (paint) ch.painted[ch.things_n] = true;
+            chunkPiece(&sb, i, st);
         }
 
-        if (sharpMap() and outreaches(st)) continue;
-
-        chunkPiece(&sb, i, st);
-    }
-
-    if (sb.count > 0 and ch.things_n < ch.things.len) {
-        finishChunkPiece(&ch, &sb);
+        if (sb.count > 0 and (paint or !separate_paint or ch.things_n < ch.things.len - 1)) {
+            finishChunkPiece(&ch, &sb);
+        }
     }
 
     return ch;
@@ -620,7 +645,13 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
 fn finishChunkPiece(chunk: *Chunk, builder: *Builder) void {
     const slot = chunk.things_n;
     chunk.things_bounds[slot] = builder.bounds();
-    chunk.things[slot] = builder.finish();
+    if (assets.mobile and (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race)) {
+        chunk.roadside[slot] = builder.roadsideLayers();
+    }
+    // Share identical vertices without changing UV seams or triangle order.
+    // On the A21s this also helped Forest Camp's roads over a complete race.
+    const indexed = assets.mobile and (gfx.combatMap() or shared.terrain.current == .forest_race);
+    chunk.things[slot] = if (indexed) builder.finishIndexed() else builder.finish();
     chunk.things_n += 1;
 }
 

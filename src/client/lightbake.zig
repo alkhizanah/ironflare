@@ -11,7 +11,8 @@ const render = @import("render.zig");
 
 const Vec3 = shared.math.Vec3;
 
-const directions = 128;
+// Offline integration only. More samples leave the runtime texture layout unchanged.
+const directions = 512;
 const depth_res: c_int = 4096;
 const lowest: f32 = 0.06;
 const land_top = 44;
@@ -23,7 +24,7 @@ const vol_height: f32 = 32;
 const vol_spacing: f32 = 0.75;
 const vol_cap = 384;
 const vol_lift: f32 = 0.35;
-const gi_dirs = 192;
+const gi_dirs = 768;
 const gi_res: c_int = 2048;
 const gi_amb: f32 = 0.75;
 const gi_cap: f32 = 1.5;
@@ -35,17 +36,22 @@ const gl_texture_2d: c_uint = 0x0DE1;
 const rm = @import("raymath");
 
 pub const glsl =
-    \\#ifdef WALL_VERTEX
-    \\in mediump float wallGi;
-    \\#endif
     \\uniform highp sampler3D skyVol;
     \\uniform highp sampler2D skyBase;
     \\uniform vec4 skyLook;
+    \\#ifdef VERTEX_SKY
+    \\in mediump vec4 skyAt;
+    \\#endif
     \\float skyVis(vec3 n) {
     \\#ifdef WALL_VERTEX
-    \\    return wallGi;
-    \\#else
+    \\    return wallIrr.w;
+    \\#elif defined(VERTEX_SKY)
     \\    if (groundXf.z < 0.5) return 1.0;
+    \\    return mix(1.0, clamp(2.0 * skyAt.r + 3.0 * dot(skyAt.gba - 0.5, n), 0.0, skyLook.w), skyLook.x);
+    \\#else
+    \\#ifndef CHUNK_LIT
+    \\    if (groundXf.z < 0.5) return 1.0;
+    \\#endif
     \\    highp vec3 p = worldPos + n * skyLook.y;
     \\    highp vec2 uv = (p.xz + groundXf.x) * groundXf.y;
     \\    highp float h = p.y - textureLod(skyBase, uv, 0.0).r;
@@ -56,9 +62,38 @@ pub const glsl =
     \\
 ;
 
+pub const vertex_decl =
+    \\#ifdef VERTEX_SKY
+    \\uniform mediump vec4 skyLook;
+    \\uniform highp vec3 groundXf;
+    \\uniform highp sampler2D skyBase;
+    \\uniform highp sampler3D skyVol;
+    \\out mediump vec4 skyAt;
+    \\#endif
+    \\
+;
+
+pub const vertex_body =
+    \\#ifdef VERTEX_SKY
+    \\    skyAt = vec4(0.5);
+    \\    if (groundXf.z >= 0.5) {
+    \\        highp vec3 skyPos = worldPos + worldNormal * skyLook.y;
+    \\        highp vec2 skyUv = (skyPos.xz + groundXf.x) * groundXf.y;
+    \\        highp float skyRise = skyPos.y - textureLod(skyBase, skyUv, 0.0).r;
+    \\        skyAt = textureLod(skyVol, vec3(skyUv, sqrt(clamp(skyRise * 0.03125, 0.0, 1.0))), 0.0);
+    \\    }
+    \\#endif
+    \\
+;
+
 pub const glsl_apply =
+    \\#if defined(WALL_VERTEX) || defined(PACKED_VIEW) || defined(CHUNK_LIT) || defined(LIT_LEAF) || defined(HAND_SKIN) || (defined(LIT_PROP) && !defined(FRONTIER_STATIC_ROCK))
+    \\    // With initial occlusion 1, min(1, gi) * max(gi, 1) is gi.
+    \\    bakedOcc = skyVis(n);
+    \\#else
     \\    float gi = skyVis(n);
     \\    bakedOcc = min(bakedOcc, gi) * max(gi, 1.0);
+    \\#endif
     \\
 ;
 

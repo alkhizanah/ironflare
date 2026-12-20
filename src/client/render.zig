@@ -1334,6 +1334,8 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     var deco = false;
 
     defer if (deco) r.setDeco(false);
+    r.beginWorldBatch();
+    defer r.endWorldBatch();
 
     for (order[0..n]) |ci| {
         const c = &models_mod.chunks[ci];
@@ -1346,6 +1348,9 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
 
         if (ground.triangleCount > 0 and on(4096) and gfx.boxVisible(bounds)) {
             r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance);
+            if (hi and propart.use_ridge and ground.triangleCount == 28 * 28 * 2 and ci < models_mod.ridge_sections.len) {
+                propart.addRidge(v.eye, bounds, &models_mod.ridge_sections[ci]);
+            }
         }
 
         if (c.things_n > 0 and dist < chunk_things + c.r) {
@@ -1358,8 +1363,13 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
                 }
 
                 const cast = dist < 220 + c.r;
-                if (i == 0 and c.road_surface)
+                const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
+                const road = i == 0 and c.road_surface;
+                if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
+                if (road or structure)
                     r.drawRoadSurface(m, mesh.identity, cast)
+                else if (assets.mobile and c.roadside[i])
+                    r.drawRoadside(m, mesh.identity, cast)
                 else
                     r.draw(m, mesh.identity, cast);
             }
@@ -1380,7 +1390,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
     if (r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
         if (groundbake.load(!frontier)) |b| {
-            r.useGroundLit(b.color, b.code, true);
+            r.useGroundLit(b.color, b.code, true, b.expanded_chroma);
             groundTime("loaded", started);
 
             return;
@@ -1414,7 +1424,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     rl.GenTextureMipmaps(&r.ground_lit.texture);
     rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
     rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
-    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false);
+    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false, false);
     groundTime("baked", started);
 }
 
@@ -1751,7 +1761,25 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const v = if (view.shoulder_distance > 0) thirdView(view) else view;
 
     const casting = r.phase == .shadow;
-    const props_after_ground = assets.mobile and g.racing and shared.terrain.current == .desert_race;
+
+    // On mobile the opaque foreground can reject covered scene fragments
+    // in the same depth attachment. Keep blended effects after the world.
+    const handheld = !casting and !dronemode.active and !driving.driving() and !air.flying() and
+        !clean_shot and on(64) and g.scopeCover() < 1 and !third;
+    const early = assets.mobile and gfx.combatMap() and r.phase == .main and
+        !r.in_post and !g.racing and handheld and !aimdebug.on and g.arsenal.spec().class != .launcher;
+    var pending_flash: ?Vec3 = null;
+    if (early) {
+        const projection = rlgl.rlGetMatrixProjection();
+        feel.muzzle_seen = null;
+        pending_flash = drawForeground(r, models, arts, g, v, true);
+        r.resumeWorld(projection);
+        mark(7);
+    }
+
+    propart.beginRidge(g.racing and r.phase == .main and !r.skip and on(2) and gfx.matchesCullEye(v.eye) and !rlgl.rlIsStereoRenderEnabled());
+    defer propart.use_ridge = false;
+    const props_after_ground = assets.mobile and g.racing and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race);
 
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
@@ -1959,6 +1987,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     rig.aim_yaw = aim_yaw;
     rig.aim_pitch = aim_pitch;
 
+
     r.setSurface(.{ .roughness = 0.7 });
     mark(4);
     if (r.phase == .main) fx_mod.resetJetpacks();
@@ -2002,6 +2031,14 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (g.racing) nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
     mark(6);
 
+    if (early) {
+        if (pending_flash) |at| {
+            r.viewmodelProjection();
+            drawFlash(r, g, v, at);
+        }
+        return;
+    }
+
     if (r.phase == .main) feel.muzzle_seen = null;
 
     gfx.vm_hip = 0;
@@ -2018,8 +2055,19 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         return;
     }
 
-    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1 or third) return;
+    if (!handheld) return;
 
+    _ = drawForeground(r, models, arts, g, v, false);
+}
+
+fn drawFlash(r: *gfx.Renderer, g: *const Game, v: View, at: Vec3) void {
+    r.blend(true);
+    fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
+    r.blend(false);
+}
+
+fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, early: bool) ?Vec3 {
+    var pending_flash: ?Vec3 = null;
     gfx.vm_hip = 1 - g.ads;
     r.clearDepth();
     r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
@@ -2082,9 +2130,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
             if (aimdebug.on) barrelDebug(v, pose, muzzle_at);
 
-            r.blend(true);
-            fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = muzzle }, g);
-            r.blend(false);
+            if (!early) {
+                drawFlash(r, g, v, muzzle);
+            } else if (g.arsenal.flash > 0) {
+                pending_flash = muzzle;
+            }
         }
 
         r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
@@ -2095,6 +2145,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
             r.draw(models.bands[@backingInt(held.rarity)], mesh.transform(band_at, pose.basis, 1), false);
         }
     }
+    return pending_flash;
 }
 
 fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View) void {

@@ -69,3 +69,70 @@ pub fn depthRange(near: f32, far: f32) void {
 
     proc("glDepthRange", fn (f64, f64) callconv(.c) void)(near, far);
 }
+
+extern fn dlopen(name: [*:0]const u8, flags: c_int) ?*anyopaque;
+extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*const anyopaque;
+
+const orphan = struct {
+    const max = 128;
+
+    var lib: ?*anyopaque = null;
+    var ids: [max]c_uint = @splat(0);
+    var sizes: [max]isize = @splat(0);
+    var count: usize = 0;
+    var array_bound: c_uint = 0;
+
+    fn real(comptime name: [:0]const u8, comptime F: type) *const F {
+        const slot = struct {
+            const symbol = name;
+            var ptr: ?*const F = null;
+        };
+
+        if (slot.ptr) |p| return p;
+
+        if (lib == null) lib = dlopen("libGLESv3.so", 2);
+
+        slot.ptr = @ptrCast(@alignCast(dlsym(lib, slot.symbol) orelse @panic(name)));
+
+        return slot.ptr.?;
+    }
+
+    fn sizeOf(id: c_uint) isize {
+        for (ids[0..count], sizes[0..count]) |known, size| {
+            if (known == id) return size;
+        }
+
+        return 0;
+    }
+
+    fn bindBuffer(target: c_uint, id: c_uint) callconv(.c) void {
+        if (target == 0x8892) array_bound = id;
+
+        real("glBindBuffer", fn (c_uint, c_uint) callconv(.c) void)(target, id);
+    }
+
+    fn bufferSubData(target: c_uint, offset: isize, size: isize, data: ?*const anyopaque) callconv(.c) void {
+        if (target == 0x8892 and offset == 0 and array_bound != 0 and count > 0) {
+            const full = sizeOf(array_bound);
+
+            if (full >= size and full > 0) real("glBufferData", fn (c_uint, isize, ?*const anyopaque, c_uint) callconv(.c) void)(target, full, null, 0x88E8);
+        }
+
+        real("glBufferSubData", fn (c_uint, isize, isize, ?*const anyopaque) callconv(.c) void)(target, offset, size, data);
+    }
+};
+
+pub fn orphanOnUpload(id: c_uint, size: isize) void {
+    if (orphan.count == orphan.max or id == 0) return;
+
+    orphan.ids[orphan.count] = id;
+    orphan.sizes[orphan.count] = size;
+    orphan.count += 1;
+}
+
+comptime {
+    if (builtin.abi.isAndroid()) {
+        @export(&orphan.bindBuffer, .{ .name = "glBindBuffer", .visibility = .hidden });
+        @export(&orphan.bufferSubData, .{ .name = "glBufferSubData", .visibility = .hidden });
+    }
+}

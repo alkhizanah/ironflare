@@ -30,6 +30,7 @@ var cell: f32 = 1;
 var origin: f32 = 0;
 var floor_y: []f32 = &.{};
 var pad_of: []u8 = &.{};
+var incoming: []u8 = &.{};
 var serial: u32 = 0;
 
 const Link = struct {
@@ -45,8 +46,10 @@ var link_count: usize = 0;
 fn release() void {
     gpa.free(floor_y);
     gpa.free(pad_of);
+    gpa.free(incoming);
     floor_y = &.{};
     pad_of = &.{};
+    incoming = &.{};
     link_count = 0;
     side = 0;
     rows_done = 0;
@@ -107,6 +110,7 @@ pub fn prepare(pieces: []const map.Piece, bounds: f32) void {
 
             return;
         };
+        incoming = gpa.alloc(u8, side * side) catch &.{};
     }
 
     if (side == 0 or rows_done >= side) return;
@@ -124,6 +128,13 @@ pub fn prepare(pieces: []const map.Piece, bounds: f32) void {
         }
     }
 
+    // A row can be cached once the row below it is built. Keep this work
+    // incremental like the floor scan, including the final boundary row.
+    if (incoming.len != 0) {
+        const first = (rows_done -| 1) * side;
+        const stop = (if (end == side) end else end - 1) * side;
+        for (first..stop) |at| incoming[at] = incomingMask(at);
+    }
     rows_done = end;
 
     if (rows_done >= side) linkPads();
@@ -231,6 +242,17 @@ fn neighbour(i: usize, k: usize) ?usize {
     return j;
 }
 
+// A reverse field visits predecessors. Drops and jump pads make edges
+// directional, so the outgoing edges of the current cell cannot be used.
+fn incomingMask(at: usize) u8 {
+    var mask: u8 = 0;
+    for (0..steps.len) |k| {
+        const from = neighbour(at, k) orelse continue;
+        if (passable(from, at)) mask |= @as(u8, 1) << @intCast(k);
+    }
+    return mask;
+}
+
 fn nearestOpen(pos: Vec3, reach: i32) ?usize {
     const cx: i32 = @intCast(cellOf(pos.x) orelse return null);
     const cz: i32 = @intCast(cellOf(pos.z) orelse return null);
@@ -304,6 +326,7 @@ pub const Field = struct {
     valid: bool = false,
     serial: u32 = 0,
     pend: [max_pads]u16 = @splat(unknown),
+    next_pad: u16 = unknown,
 
     fn own(f: *Field) bool {
         const n = side * side;
@@ -338,6 +361,7 @@ pub const Field = struct {
             f.pending = seed;
             f.running = true;
             f.pend = @splat(unknown);
+            f.next_pad = unknown;
         }
 
         var left = budget;
@@ -355,17 +379,22 @@ pub const Field = struct {
             f.head += 1;
 
             for (links[0..link_count], 0..) |l, k| {
-                if (l.land == at) f.pend[k] = @min(f.pend[k], @as(u16, @intCast(@min(@as(u32, d) + l.cost, unknown - 1))));
+                if (l.land == at) {
+                    f.pend[k] = @min(f.pend[k], @as(u16, @intCast(@min(@as(u32, d) + l.cost, unknown - 1))));
+                    f.next_pad = @min(f.next_pad, f.pend[k]);
+                }
             }
 
-            for (0..8) |k| {
-                const from = neighbour(at, k) orelse continue;
-
-                if (f.work[from] != unknown or !passable(from, at)) continue;
-
-                f.work[from] = @intCast(@min(@as(u32, d) + @as(u32, if (k >= 4) 3 else 2), unknown - 1));
-                f.queue[f.tail] = @intCast(from);
-                f.tail += 1;
+            const mask = if (incoming.len != 0) incoming[at] else incomingMask(at);
+            inline for (steps, 0..) |step, k| {
+                if (mask & (@as(u8, 1) << k) != 0) {
+                    const from: usize = @intCast(@as(i32, @intCast(at)) + step[0] + step[1] * @as(i32, @intCast(side)));
+                    if (f.work[from] == unknown) {
+                        f.work[from] = @intCast(@min(@as(u32, d) + @as(u32, if (k >= 4) 3 else 2), unknown - 1));
+                        f.queue[f.tail] = @intCast(from);
+                        f.tail += 1;
+                    }
+                }
             }
         }
 
@@ -378,12 +407,18 @@ pub const Field = struct {
     }
 
     fn flushPads(f: *Field, below: u16) bool {
+        if (f.next_pad == unknown or f.next_pad > below) return false;
+        f.next_pad = unknown;
         var pushed = false;
 
         for (links[0..link_count], 0..) |l, k| {
             const due = f.pend[k];
 
-            if (due == unknown or due > below) continue;
+            if (due > below) {
+                f.next_pad = @min(f.next_pad, due);
+                continue;
+            }
+            if (due == unknown) continue;
 
             f.pend[k] = unknown;
 
@@ -513,4 +548,57 @@ pub fn Pool(comptime count: usize) type {
             return &pick.field;
         }
     };
+}
+
+test "reverse navigation respects drops, jump pads, corners and map edges" {
+    const old_side = side;
+    const old_floor = floor_y;
+    const old_pads = pad_of;
+    defer {
+        side = old_side;
+        floor_y = old_floor;
+        pad_of = old_pads;
+    }
+
+    var heights: [9]f32 = @splat(0);
+    var pads: [9]u8 = @splat(no_pad);
+    side = 3;
+    floor_y = &heights;
+    pad_of = &pads;
+    try std.testing.expectEqual(@as(u8, 0xff), incomingMask(4));
+    try std.testing.expectEqual(@as(u8, 0x15), incomingMask(0));
+
+    heights[1] = blocked; // A blocked edge also prevents both diagonals across it.
+    heights[3] = -2; // Too high a climb into the centre.
+    heights[7] = 2; // Dropping into the centre is allowed.
+    pads[5] = 0;
+    try std.testing.expectEqual(@as(u8, 0x54), incomingMask(4));
+}
+
+test "flushing a jump pad keeps the next delayed link scheduled" {
+    const old_links = links;
+    const old_count = link_count;
+    defer {
+        links = old_links;
+        link_count = old_count;
+    }
+
+    link_count = 2;
+    for (links[0..link_count], 0..) |*link, i| {
+        link.* = .{ .count = 1 };
+        link.cells[0] = @intCast(i);
+    }
+    var work: [2]u16 = @splat(unknown);
+    var queue: [2]u32 = undefined;
+    var field = Field{ .work = &work, .queue = &queue, .next_pad = 3 };
+    field.pend[0] = 8;
+    field.pend[1] = 3;
+    try std.testing.expect(!field.flushPads(2));
+    try std.testing.expect(field.flushPads(3));
+    try std.testing.expectEqual(@as(u16, 8), field.next_pad);
+    try std.testing.expect(!field.flushPads(7));
+    try std.testing.expect(field.flushPads(unknown));
+    try std.testing.expectEqual(unknown, field.next_pad);
+    try std.testing.expectEqualSlices(u32, &.{ 1, 0 }, queue[0..field.tail]);
+    try std.testing.expectEqualSlices(u16, &.{ 8, 3 }, &work);
 }

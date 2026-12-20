@@ -10,6 +10,7 @@ const terrainlib = @import("terrainlib.zig");
 pub const Baked = struct {
     color: rl.Texture2D,
     code: rl.Texture2D,
+    expanded_chroma: bool = false,
 };
 
 const Kind = enum {
@@ -76,7 +77,11 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
 
     if (data.len < 12) return null;
 
-    const n = std.mem.readInt(u32, data[0..4], .little);
+    // The high bit marks the 3x chroma transform in tools/rebake.py.
+    const header = std.mem.readInt(u32, data[0..4], .little);
+    const expanded = header >> 31 != 0;
+    const n = header & 0x7fffffff;
+    if (expanded and (!with_code or terrainlib.normal[2] >= 1)) return stale();
     const stored = std.mem.readInt(u64, data[4..12], .little);
 
     const payload = if (kind == .road) @as(usize, 0) else @as(usize, n) * n;
@@ -101,7 +106,7 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
     rl.SetTextureFilter(code, rl.TEXTURE_FILTER_POINT);
     rl.SetTextureWrap(code, rl.TEXTURE_WRAP_CLAMP);
 
-    return .{ .color = color, .code = code };
+    return .{ .color = color, .code = code, .expanded_chroma = expanded };
 }
 
 fn stale() ?Baked {

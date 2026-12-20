@@ -197,7 +197,266 @@ pub fn convert(options: Options, arena: Allocator, rel: []const u8, data: []cons
 
     if (quantized) try markQuantized(arena, &doc.root);
 
-    return try rebuild(arena, &doc.root, doc.accessors, doc.views, doc.bin);
+    return try rebuild(arena, &doc.root, doc.accessors, doc.views, doc.bin, true);
+}
+
+const GeometryRange = struct { offset: u32, count: u32, padding: bool };
+const padding_flag: u32 = 1 << 31;
+const index_chunk = 512;
+
+/// Pack-only prefilter. The original GLB length stays in the header and the
+/// appended table records (byte offset, element count) pairs in offset order.
+/// DFI2 uses the count's high bit for a padded 16-bit VEC3 range.
+pub fn filterGeometry(arena: Allocator, data: []const u8) !?[]u8 {
+    if (data.len < 28 or data.len > std.math.maxInt(u32)) return null;
+    if (std.mem.readInt(u32, data[4..8], .little) != 2 or
+        std.mem.readInt(u32, data[8..12], .little) != data.len) return null;
+
+    const json_size: usize = std.mem.readInt(u32, data[12..16], .little);
+    if (json_size > data.len - 28 or json_size % 4 != 0) return null;
+
+    const doc = parse(arena, data) catch return null;
+    const bin_start = 28 + json_size;
+    if (doc.bin.len == 0 or doc.bin.len != data.len - bin_start) return null;
+
+    var ranges: std.ArrayList(GeometryRange) = .empty;
+    for (doc.accessors) |a| {
+        if (a.role == .none or a.count < 128 or a.count >= padding_flag or a.sparse) continue;
+        const vi = a.view orelse continue;
+        if (vi >= doc.views.len) return null;
+
+        const v = doc.views[vi];
+        const offset = bin_start + v.offset + a.offset;
+        if (offset % 2 != 0) continue;
+
+        if (a.role == .index) {
+            if (a.ctype != u16_type or a.comps != 1 or (v.stride != 0 and v.stride != 2)) continue;
+            if (a.offset > v.length or a.count > (v.length - a.offset) / 2) return null;
+            try ranges.append(arena, .{ .offset = @intCast(offset), .count = @intCast(a.count), .padding = false });
+        } else {
+            if ((a.ctype != i16_type and a.ctype != u16_type) or a.comps != 3 or v.stride != 8 or
+                a.offset != 0 or a.count != v.length / 8 or v.length % 8 != 0) continue;
+
+            if (!hasZeroPadding(data[offset..][0..v.length])) continue;
+            try ranges.append(arena, .{ .offset = @intCast(offset), .count = @intCast(a.count), .padding = true });
+        }
+    }
+    if (ranges.items.len == 0) return null;
+
+    std.mem.sort(GeometryRange, ranges.items, {}, geometryRangeLessThan);
+    var unique: usize = 0;
+    var end: usize = bin_start;
+    var padded = false;
+
+    for (ranges.items) |range| {
+        if (unique != 0 and std.meta.eql(ranges.items[unique - 1], range)) continue;
+        if (range.offset < end) return null;
+        const stride: usize = if (range.padding) 8 else 2;
+        end = @as(usize, range.offset) + stride * @as(usize, range.count);
+        ranges.items[unique] = range;
+        unique += 1;
+        padded = padded or range.padding;
+    }
+
+    const out = try arena.alloc(u8, data.len + unique * 8);
+    @memcpy(out[0..data.len], data);
+    @memcpy(out[0..4], if (padded) "DFI2" else "DFI1");
+
+    for (ranges.items[0..unique], 0..) |range, i| {
+        const first: usize = range.offset;
+        const stride: usize = if (range.padding) 8 else 2;
+        const last = first + stride * @as(usize, range.count);
+
+        if (range.padding) {
+            separatePadding(data[first..last], out[first..last]);
+        } else {
+            encodeIndices(data[first..last], out[first..last]);
+        }
+
+        const row = out[data.len + i * 8 ..][0..8];
+        std.mem.writeInt(u32, row[0..4], range.offset, .little);
+        std.mem.writeInt(u32, row[4..8], range.count | if (range.padding) padding_flag else 0, .little);
+    }
+
+    return out;
+}
+
+fn geometryRangeLessThan(_: void, a: GeometryRange, b: GeometryRange) bool {
+    return a.offset < b.offset;
+}
+
+fn hasZeroPadding(data: []const u8) bool {
+    for (0..data.len / 8) |i| {
+        if (data[i * 8 + 6] != 0 or data[i * 8 + 7] != 0) return false;
+    }
+
+    return true;
+}
+
+fn separatePadding(src: []const u8, dst: []u8) void {
+    const count = src.len / 8;
+    for (0..count) |i| @memcpy(dst[i * 6 ..][0..6], src[i * 8 ..][0..6]);
+    @memset(dst[count * 6 ..], 0);
+}
+
+fn encodeIndices(src: []const u8, dst: []u8) void {
+    var previous: u16 = 0;
+    var offset: usize = 0;
+    while (offset < src.len) {
+        const count: usize = @min(index_chunk, (src.len - offset) / 2);
+        const block = dst[offset..][0 .. 2 * count];
+
+        for (0..count) |i| {
+            const value = std.mem.readInt(u16, src[offset + 2 * i ..][0..2], .little);
+            const delta = value -% previous;
+            const sign: i16 = @as(i16, @bitCast(delta)) >> 15;
+            const zigzag = (delta << 1) ^ @as(u16, @bitCast(sign));
+            block[i] = @truncate(zigzag);
+            block[count + i] = @truncate(zigzag >> 8);
+            previous = value;
+        }
+        offset += 2 * count;
+    }
+}
+
+const ImageHash = [32]u8;
+const SharedImage = struct {
+    first_model: usize,
+    shared: bool = false,
+    written: bool = false,
+};
+const ImageMap = std.AutoHashMapUnmanaged(ImageHash, SharedImage);
+const png_signature = "\x89PNG\r\n\x1a\n";
+
+pub fn shareImages(gpa: Allocator, io: Io, dir: Io.Dir, models: []const []const u8) !void {
+    var index_arena = std.heap.ArenaAllocator.init(gpa);
+    defer index_arena.deinit();
+    const arena = index_arena.allocator();
+    var images: ImageMap = .empty;
+
+    for (models, 0..) |name, model| {
+        var scratch = std.heap.ArenaAllocator.init(gpa);
+        defer scratch.deinit();
+        const file_arena = scratch.allocator();
+        const data = try dir.readFileAlloc(io, name, file_arena, .unlimited);
+        const doc = parse(file_arena, data) catch continue;
+        if (!shareable(doc)) continue;
+
+        const embedded = try requiredEmbeddedImages(file_arena, io, dir, name, doc.root);
+        for (items(doc.root, "images"), embedded) |image, keep| {
+            if (keep) continue;
+            const bytes = imageBytes(doc, image) orelse continue;
+            const entry = try images.getOrPut(arena, imageHash(bytes));
+            if (entry.found_existing) {
+                if (entry.value_ptr.first_model != model) entry.value_ptr.shared = true;
+            } else {
+                entry.value_ptr.* = .{ .first_model = model };
+            }
+        }
+    }
+
+    var indexed = images.valueIterator();
+    while (indexed.next()) |image| {
+        if (image.shared) break;
+    } else return;
+
+    for (models) |name| {
+        var scratch = std.heap.ArenaAllocator.init(gpa);
+        defer scratch.deinit();
+        const file_arena = scratch.allocator();
+        const data = try dir.readFileAlloc(io, name, file_arena, .unlimited);
+        var doc = parse(file_arena, data) catch continue;
+        if (!shareable(doc)) continue;
+
+        var changed = false;
+        const embedded = try requiredEmbeddedImages(file_arena, io, dir, name, doc.root);
+        for (items(doc.root, "images"), embedded) |*image, keep| {
+            if (keep) continue;
+            const bytes = imageBytes(doc, image.*) orelse continue;
+            const hash = imageHash(bytes);
+            const entry = images.getPtr(hash) orelse continue;
+            if (!entry.shared) continue;
+
+            const hex = std.fmt.bytesToHex(hash, .lower);
+            const uri = try std.fmt.allocPrint(file_arena, "_image_{s}.png", .{hex});
+            if (!entry.written) {
+                try dir.writeFile(io, .{ .sub_path = uri, .data = bytes });
+                entry.written = true;
+            }
+
+            _ = image.object.orderedRemove("bufferView");
+            try image.object.put(file_arena, "uri", .{ .string = uri });
+            changed = true;
+        }
+
+        if (changed) {
+            const shared = try rebuild(file_arena, &doc.root, doc.accessors, doc.views, doc.bin, false);
+            try dir.writeFile(io, .{ .sub_path = name, .data = shared });
+        }
+    }
+}
+
+fn requiredEmbeddedImages(arena: Allocator, io: Io, dir: Io.Dir, name: []const u8, root: Value) ![]bool {
+    const textures = items(root, "textures");
+    const embedded = try arena.alloc(bool, items(root, "images").len);
+    @memset(embedded, false);
+
+    // gunart.surface reads MR from the packed sidecar or directly from the
+    // GLB bytes. Its fallback must retain the embedded image.
+    const stem = name[0 .. name.len - ".glb".len];
+    for (items(root, "materials"), 1..) |material, i| {
+        const pbr = field(material, "pbrMetallicRoughness") orelse continue;
+        const mr = field(pbr, "metallicRoughnessTexture") orelse continue;
+        const ti = index(field(mr, "index") orelse continue);
+        if (ti >= textures.len) continue;
+
+        const ii = index(field(textures[ti], "source") orelse continue);
+        if (ii >= embedded.len) continue;
+
+        const sidecar = try std.fmt.allocPrint(arena, "{s}.m{d}r.etc", .{ stem, i });
+        dir.access(io, sidecar, .{}) catch {
+            embedded[ii] = true;
+        };
+    }
+
+    return embedded;
+}
+
+fn imageHash(bytes: []const u8) ImageHash {
+    var hash: ImageHash = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
+    return hash;
+}
+
+fn imageBytes(doc: Doc, image: Value) ?[]const u8 {
+    const view_idx = int(image, "bufferView") orelse return null;
+    if (view_idx < 0 or view_idx >= doc.views.len or field(image, "uri") != null) return null;
+    const mime = field(image, "mimeType") orelse return null;
+    if (mime != .string or !std.mem.eql(u8, mime.string, "image/png")) return null;
+    const view = doc.views[@intCast(view_idx)];
+    if (view.stride != 0 or view.length < 64 * 1024) return null;
+    const bytes = doc.bin[view.offset .. view.offset + view.length];
+    return if (std.mem.startsWith(u8, bytes, png_signature)) bytes else null;
+}
+
+fn shareable(doc: Doc) bool {
+    for (items(doc.root, "extensionsUsed")) |ext| {
+        if (ext != .string or !std.mem.eql(u8, ext.string, "KHR_mesh_quantization")) return false;
+    }
+
+    // The rebuild path supports standard accessor, sparse and image views.
+    for (items(doc.root, "bufferViews")) |view| {
+        if (view != .object) return false;
+        var keys = view.object.iterator();
+        while (keys.next()) |key| {
+            const supported = [_][]const u8{ "buffer", "byteOffset", "byteLength", "byteStride", "target" };
+            for (supported) |candidate| {
+                if (std.mem.eql(u8, key.key_ptr.*, candidate)) break;
+            } else return false;
+        }
+    }
+
+    return true;
 }
 
 fn dropTangents(arena: Allocator, doc: *Doc) !bool {
@@ -830,6 +1089,33 @@ const etc_slots = [_]EtcSlot{
     .{ .pbr = false, .key = "occlusionTexture", .suffix = "r", .shares_mr = true },
 };
 
+fn validEtc(options: Options, arena: Allocator, path: []const u8) bool {
+    const bytes = options.src.readFileAlloc(options.io, path, arena, .limited(32 * 1024 * 1024)) catch return false;
+    if (bytes.len < 14 or !std.mem.eql(u8, bytes[0..4], "DFE2") or bytes[8] == 0 or bytes[8] > 16) return false;
+
+    var w: usize = std.mem.readInt(u16, bytes[4..6], .little);
+    var h: usize = std.mem.readInt(u16, bytes[6..8], .little);
+    if (w < 4 or h < 4) return false;
+
+    const block: usize = if (bytes[9] == 0) 8 else 16;
+    var offset: usize = 10;
+
+    for (0..bytes[8]) |_| {
+        if (bytes.len - offset < 4) return false;
+
+        const n = std.mem.readInt(u32, bytes[offset..][0..4], .little);
+        offset += 4;
+
+        if (n != ((w + 3) / 4) * ((h + 3) / 4) * block or n > bytes.len - offset) return false;
+
+        offset += n;
+        w = @max(4, w / 2);
+        h = @max(4, h / 2);
+    }
+
+    return offset == bytes.len;
+}
+
 fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const u8) !bool {
     const materials = items(root.*, "materials");
     const textures = items(root.*, "textures");
@@ -848,6 +1134,9 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
     const stem = rel[0 .. rel.len - 4];
     const guns = std.mem.startsWith(u8, rel, "guns/");
     const frontier_study = std.mem.startsWith(u8, rel, "props/frontier_study/");
+    const authored_vehicle = std.mem.startsWith(u8, rel, "cars/drone_") or std.mem.startsWith(u8, rel, "cars/strike_");
+    const frontier_section = std.mem.startsWith(u8, rel, "props/frontier_sections/") and
+        !std.mem.endsWith(u8, rel, ".distant.glb");
     const has_etc = try arena.alloc([etc_slots.len]?usize, materials.len);
 
     for (materials, 0..) |m, i| {
@@ -856,7 +1145,9 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
         const mr = if (field(m, "pbrMetallicRoughness")) |pbr| (if (field(pbr, "metallicRoughnessTexture")) |t| int(t, "index") else null) else null;
 
         for (etc_slots, 0..) |slot, k| {
-            if (k > 0 and !guns and !(frontier_study and std.mem.eql(u8, slot.key, "normalTexture"))) continue;
+            const normal = std.mem.eql(u8, slot.key, "normalTexture");
+            const added_normal = normal and (authored_vehicle or frontier_section);
+            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal) continue;
 
             const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
             const ref = field(holder, slot.key) orelse continue;
@@ -869,6 +1160,9 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
             options.src.access(options.io, path, .{}) catch continue;
 
             if (ti >= 0 and ti < textures.len) {
+                // Authored vehicle materials can share one uploaded normal
+                // using the GLB texture index after ETC replacement.
+                if (added_normal and ((authored_vehicle and refs[@intCast(ti)] > 1) or !validEtc(options, arena, path))) continue;
                 covered[@intCast(ti)] += 1;
                 has_etc[i][k] = @intCast(ti);
             }
@@ -990,7 +1284,7 @@ const Bin = struct {
     }
 };
 
-fn rebuild(arena: Allocator, root: *Value, accessors: []Accessor, views: []const View, bin: []const u8) ![]const u8 {
+fn rebuild(arena: Allocator, root: *Value, accessors: []Accessor, views: []const View, bin: []const u8, crunch_images: bool) ![]const u8 {
     const json_views = items(root.*, "bufferViews");
     const view_map = try arena.alloc(?usize, views.len);
     var out: Bin = .{ .views = .init(arena) };
@@ -1052,7 +1346,7 @@ fn rebuild(arena: Allocator, root: *Value, accessors: []Accessor, views: []const
                 const vi: usize = @intCast(int(im.*, "bufferView") orelse continue);
                 const v = views[vi];
                 const bytes = bin[v.offset .. v.offset + v.length];
-                const smaller = png.crunch(arena, bytes) catch null;
+                const smaller = if (crunch_images) png.crunch(arena, bytes) catch null else null;
                 const to = if (smaller) |crunched| try out.add(arena, crunched, 0, null) else try keepView(&out, arena, view_map, views, json_views, bin, vi);
 
                 try im.object.put(arena, "bufferView", .{ .integer = @intCast(to) });

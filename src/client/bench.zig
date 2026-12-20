@@ -36,7 +36,8 @@ const list = blk: {
 
 pub const seed: u64 = 4242;
 pub const step: f32 = 1.0 / 45.0;
-pub const scale: f32 = 0.85;
+// Set once at startup so configuration, rendering and reporting agree.
+pub var scale: f32 = 0.85;
 
 const warm_frames = 120;
 const run_frames = 900;
