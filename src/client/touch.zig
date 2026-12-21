@@ -46,10 +46,8 @@ const State = struct {
     dead: bool = false,
     jetpack: bool = false,
     nades: bool = true,
-    speed: f32 = 0,
     surge: bool = false,
     perfect: bool = false,
-    drifting: bool = false,
     slot: u8 = 0,
     weapons: u8 = 1,
     drone: bool = false,
@@ -164,10 +162,8 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
 
         const car = g.vehicles[shared.race.player_slot];
 
-        state.speed = car.speed;
         state.surge = car.nitro >= shared.rush.shock_need and car.rush.tier == .off;
         state.perfect = car.rush.perfectReady(car.nitro);
-        state.drifting = car.drift_dir != 0;
     } else if (dronemode.active) {
         state.mode = .jet;
         state.drone = true;
@@ -453,8 +449,6 @@ fn unitFor(w: f32, h: f32) f32 {
 }
 
 const btn_gap: f32 = 2;
-const drift_speed: f32 = shared.vehicle.racephys.drift_entry;
-const drift_steer: f32 = shared.vehicle.racephys.drift_steer;
 const btn_d: f32 = 7.5;
 const main_d: f32 = 12;
 const edge_mm: f32 = 3;
@@ -1420,11 +1414,6 @@ pub const Touch = struct {
             t.origin = .{ .x = l.stick.x, .y = l.stick.y };
             t.knob = t.origin;
             t.thumb = t.origin;
-        }
-
-        if (state.mode == .race and out.controls.brake_pedal > 0 and @abs(state.speed) > drift_speed and (@abs(out.controls.right) > drift_steer or state.drifting)) {
-            out.controls.brake_pedal = 0;
-            out.controls.jump = true;
         }
 
         if (state.auto and out.controls.brake_pedal == 0 and (state.mode == .race or !out.controls.jump)) out.controls.gas = 1;

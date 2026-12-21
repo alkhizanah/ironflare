@@ -151,7 +151,7 @@ pub fn botInput(g: *Game, slot: usize, input: *vehicle.Input, dt: f32) void {
 
     const scripted = slot == race.player_slot and std.c.getenv("DF_NITRO") != null;
 
-    if (!scripted) field.botInput(&g.race, g.vehicles[0..race.racer_count], slot, input, g.race_bots.speed[t.indexAt(ahead)], dt);
+    if (!scripted) field.botInput(&g.race, g.vehicles[0..race.racer_count], slot, input, g.race_bots.plannedSpeed(g.vehicles[slot].kind, t.indexAt(ahead)), dt);
 
     stress(g, slot, input);
 
@@ -406,7 +406,7 @@ pub fn update(g: *Game, dt: f32) void {
 
     if (v.drift_dir != 0 and v.drift_time >= drift_called) nitroview.callout(.drift, v.drift_time);
 
-    nitroview.feed(tier, s.since + g.accumulator, v.nitro, v.speed, g.racing, dt);
+    nitroview.feed(tier, s.since + g.accumulator, v.nitro, @abs(v.speed) / v.topSpeed(), g.racing, dt);
     nitrofx.update(g, dt);
     nitroview.update(dt);
 }

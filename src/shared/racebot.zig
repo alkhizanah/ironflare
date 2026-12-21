@@ -148,6 +148,19 @@ pub const Field = struct {
         }
     }
 
+    // The route plan is shared. Scale its corner and braking speeds by
+    // the more restrictive of tyre grip and stopping power for this model.
+    pub fn plannedSpeed(f: *const Field, kind: u8, index: usize) f32 {
+        const scales = comptime blk: {
+            var values: [vehicle.count]f32 = undefined;
+            for (vehicle.race_setups, &values) |setup, *scale| {
+                scale.* = @sqrt(@min(setup.grip / 1.05, setup.brake / brake_decel));
+            }
+            break :blk values;
+        };
+        return f.speed[index] * scales[kind];
+    }
+
     pub fn drive(f: *Field, state: *race.State, cars: []const vehicle.Vehicle, slot: usize, dt: f32) vehicle.Input {
         const b = &f.bots[slot];
         const racer = state.racers[slot];
@@ -238,7 +251,7 @@ pub const Field = struct {
         const steer = routeSteer(&car, racer.route_distance, b.offset);
 
         const ahead_i = t.indexAt(racer.route_distance + @max(0, v) * 0.3 + 2);
-        var target = f.speed[ahead_i] * b.pace;
+        var target = f.plannedSpeed(car.kind, ahead_i) * b.pace;
 
         const hold = car.handling().grip * car.handling().turn_cap * 22 * 0.9;
 
@@ -260,7 +273,7 @@ pub const Field = struct {
             throttle = std.math.clamp(err * 0.4, -1, 0);
         }
 
-        const boost = k.boost < 1.5 and car.nitro > k.boost and v > 14 and ahead_gap > 25 and @abs(steer) < 0.25 and f.speed[t.indexAt(racer.route_distance + 50)] > v * 1.25;
+        const boost = k.boost < 1.5 and car.nitro > k.boost and v > 14 and ahead_gap > 25 and @abs(steer) < 0.25 and f.plannedSpeed(car.kind, t.indexAt(racer.route_distance + 50)) > v * 1.25;
 
         b.steer = math.approach(b.steer, steer, dt * 8);
 
@@ -656,29 +669,26 @@ fn speedAfter(kind: u8, map: terrain.Map, x: f32, input: vehicle.Input) f32 {
     car.racing = true;
     car.occupied = true;
     vehicle.settle(&car, &.{});
-    car.speed = vehicle.racing_handling.top;
+    car.speed = car.topSpeed();
 
     for (0..90) |_| vehicle.step(&car, input, &.{}, 1.0 / 60.0);
 
     return @sqrt(car.speed * car.speed + car.side * car.side);
 }
 
-test "racing speed is lost only through handling, the same for cars and bikes" {
-    const top = vehicle.racing_handling.top;
-    const car = race.carKind(0);
-    const bike = race.botKind(4, 0);
-    const clean = speedAfter(car, .facility, 0, .{ .throttle = 1 });
-    const drift = speedAfter(car, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true });
-    const hard = speedAfter(car, .facility, 0, .{ .throttle = 1, .steer = 1 });
-    const grass = speedAfter(car, .desert, 60, .{ .throttle = 1 });
+test "race vehicles reach their own speed limit and lose speed on grass and through corners" {
+    for (vehicle.race_setups, 0..) |setup, i| {
+        const kind: u8 = @intCast(i);
+        const clean = speedAfter(kind, .facility, 0, .{ .throttle = 1 });
+        const drift = speedAfter(kind, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true });
+        const hard = speedAfter(kind, .facility, 0, .{ .throttle = 1, .steer = 1 });
+        const grass = speedAfter(kind, .desert, 60, .{ .throttle = 1 });
 
-    try std.testing.expect(clean > top * 0.97);
-    try std.testing.expect(drift > top * 0.85 and drift < clean);
-    try std.testing.expect(hard < clean - 1);
-    try std.testing.expect(grass < top * 0.75);
-    try std.testing.expectApproxEqAbs(clean, speedAfter(bike, .facility, 0, .{ .throttle = 1 }), 0.3);
-    try std.testing.expectApproxEqAbs(drift, speedAfter(bike, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true }), 0.8);
-    try std.testing.expectApproxEqAbs(grass, speedAfter(bike, .desert, 60, .{ .throttle = 1 }), 0.8);
+        try std.testing.expectApproxEqAbs(setup.top, clean, 0.1);
+        try std.testing.expect(drift > setup.top * 0.85 and drift < clean);
+        try std.testing.expect(hard < clean - 1);
+        try std.testing.expect(grass < setup.top * (setup.loose + 0.05));
+    }
 }
 
 const Spin = struct { worst: f32, after: f32 };
@@ -719,7 +729,8 @@ test "no spin outs: full lock, drift and nitro stay under fifty degrees and stra
     const limit = std.math.degreesToRadians(@as(f32, 50));
     const straight = std.math.degreesToRadians(@as(f32, 10));
 
-    for ([_]u8{ race.carKind(0), race.botKind(4, 0) }) |kind| {
+    for (0..vehicle.count) |index| {
+        const kind: u8 = @intCast(index);
         for ([_]f32{ 100, 180, 230 }) |dial| {
             for ([_]vehicle.Input{
                 .{ .throttle = 1, .steer = 1 },
@@ -739,9 +750,9 @@ test "no spin outs: full lock, drift and nitro stay under fifty degrees and stra
     }
 }
 
-const Corner = struct { entry: f32 = 0, low: f32 = 1e9, exit: f32 = 0, peak: f32 = 0, turned: f32 = 0, took: f32 = 0, fill: f32 = 0, settled: f32 = 0 };
+const Corner = struct { entry: f32 = 0, low: f32 = 1e9, exit: f32 = 0, peak: f32 = 0, turned: f32 = 0, took: f32 = 0, fill: f32 = 0, settled: f32 = 0, depth: f32 = 0 };
 
-const DriftHand = enum { hold, tap };
+const DriftHand = enum { hold, tap, pedal, pedal_tap };
 
 fn wrapAngle(a: f32) f32 {
     return std.math.atan2(@sin(a), @cos(a));
@@ -783,9 +794,16 @@ fn driftCorner(kind: u8, entry: f32, tier: @import("rush.zig").Tier, hand: Drift
 
         if (drift_at >= 0 and exit_at < 0 and turned >= std.math.degreesToRadians(@as(f32, 78))) exit_at = t;
 
+        if (log and drift_at >= 0) std.debug.print("LINE {s} {d:.4} {d:.3} {d:.3} {d:.3} {d:.4} {d:.4}\n", .{ @tagName(hand), t - drift_at, -car.pos.x, car.pos.z, mag, -car.yaw, turned });
+
         if (drift_at >= 0 and exit_at < 0) {
             in.steer = 1;
-            in.brake = hand == .hold or t - drift_at < 0.25;
+            const held = t - drift_at < 0.25;
+            in.brake = hand == .hold or (hand == .tap and held);
+            if (hand == .pedal or (hand == .pedal_tap and held)) {
+                in.throttle = -1;
+                in.racePedal(&car, in.steer);
+            }
         } else if (exit_at >= 0) {
             in.steer = std.math.clamp(wrapAngle(car.yaw - goal) * 2.5, -1, 1);
         }
@@ -802,7 +820,10 @@ fn driftCorner(kind: u8, entry: f32, tier: @import("rush.zig").Tier, hand: Drift
             out.turned = turned;
         }
 
-        if (out.took == 0 and turned >= std.math.pi / 2.0 - 0.02) out.took = t - drift_at;
+        if (out.took == 0 and turned >= std.math.pi / 2.0 - 0.02) {
+            out.took = t - drift_at;
+            out.depth = car.pos.z;
+        }
 
         if (exit_at >= 0 and out.settled == 0 and slip < 0.05 and t > exit_at + 0.1) out.settled = t - exit_at;
 
@@ -837,7 +858,7 @@ test "drift corner report" {
 
         const c = driftCorner(car, r.entry, r.tier, r.hand, log);
 
-        const top = vehicle.racing_handling.top * @import("rush.zig").tune(r.tier).top;
+        const top = vehicle.race_setups[car].top * @import("rush.zig").tune(r.tier).top;
 
         try std.testing.expect(c.low > @min(c.entry, top) * 0.85);
         try std.testing.expect(c.peak < 0.8 and c.peak > 0.4);
@@ -848,6 +869,53 @@ test "drift corner report" {
 
         if (log) std.debug.print("DRIFT sum {s}: entry={d:.1} min={d:.1} exit={d:.1} loss={d:.1}% peak_slip={d:.2} turned={d:.0}deg reach90={d:.2}s settle={d:.2}s nitro_fill={d:.2}\n", .{ r.name, c.entry, c.low, c.exit, (1 - c.low / c.entry) * 100, c.peak, std.math.radiansToDegrees(c.turned), c.took, c.settled, c.fill });
     }
+}
+
+test "the race brake tightens a drift while the handbrake preserves momentum" {
+    const kind = race.carKind(0);
+    const log = std.c.getenv("DF_DRIFTLOG") != null;
+    const powered = driftCorner(kind, 40, .off, .hold, log);
+    const tap = driftCorner(kind, 40, .off, .pedal_tap, log);
+    const brake = driftCorner(kind, 40, .off, .pedal, log);
+
+    if (log) std.debug.print("BRAKE powered={d:.2} tap={d:.2} hold={d:.2} turn={d:.2}s settle={d:.2}s peak={d:.2} exit={d:.2}\n", .{ powered.low, tap.low, brake.low, brake.took, brake.settled, brake.peak, brake.exit });
+    try std.testing.expect(tap.low > powered.low - 3 and tap.low < powered.low);
+    try std.testing.expect(brake.low < tap.low - 5 and brake.low > vehicle.racephys.drift_entry);
+    try std.testing.expect(brake.took > 0 and brake.took < powered.took);
+    try std.testing.expect(brake.depth < powered.depth - 4);
+    try std.testing.expect(brake.peak > 0.4 and brake.peak < 0.8);
+    try std.testing.expect(brake.settled > 0 and brake.settled < 1);
+    try std.testing.expect(brake.exit > brake.low);
+}
+
+test "braking through drift exit cuts boost and cannot kick the car forward" {
+    terrain.current = .facility;
+    terrain.configure();
+    var car = vehicle.spawn(race.carKind(0), .{ .z = -200 }, 0);
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = 38;
+    car.nitro = 1;
+    car.rush.tier = .orange;
+    const dt = 1.0 / 60.0;
+
+    for (0..60) |_| {
+        var input: vehicle.Input = .{ .steer = -1, .throttle = -1 };
+        input.racePedal(&car, -1);
+        vehicle.step(&car, input, &.{}, dt);
+        try std.testing.expect(!car.boosting);
+    }
+    try std.testing.expect(car.drift_dir < 0);
+    for (0..20) |_| {
+        const before = car.speed * car.speed + car.side * car.side;
+        var input: vehicle.Input = .{ .throttle = -1 };
+        input.racePedal(&car, 0);
+        try std.testing.expect(!input.brake);
+        vehicle.step(&car, input, &.{}, dt);
+        try std.testing.expect(car.speed * car.speed + car.side * car.side <= before);
+    }
+    try std.testing.expect(car.drift_dir == 0 and car.drift_clean);
 }
 
 test "letting go of the steering ends a tapped drift and the car straightens" {

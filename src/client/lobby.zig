@@ -807,9 +807,18 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
     frame.slash(right - pad - 33 * s, r.y + pad, 13 * s, 18 * s, -21 * s, hot);
     frame.slash(right - pad - 13 * s, r.y + pad, 13 * s, 18 * s, -20 * s, hot);
 
+    const setup = &shared.vehicle.race_setups[ride];
     const name_cap = 16 * s;
+    const speed_cap = 11 * s;
+    const kmh: u32 = @intFromFloat(@round(setup.top * 3.6 * hud.race_dial));
+    var buf: [16]u8 = undefined;
+    const speed = std.fmt.bufPrintSentinel(&buf, "{d} km/h", .{kmh}, 0) catch "";
+    const speed_w = frame.width(theme.bold, speed, speed_cap);
+    const y = bottom - pad - name_cap / 2;
 
-    frame.text(theme.body, shared.vehicle.specs[ride].name, r.x + pad, bottom - pad - name_cap / 2, name_cap, r.width - 2 * pad, theme.fade(kit.cream, a));
+    frame.text(theme.bold, setup.style, r.x + pad, bottom - pad - name_cap - 9 * s, 9 * s, r.width - 2 * pad, hot);
+    frame.text(theme.body, setup.name, r.x + pad, y, name_cap, r.width - 3 * pad - speed_w, theme.fade(kit.cream, a));
+    frame.text(theme.bold, speed, right - pad - speed_w, y, speed_cap, speed_w + s, theme.fade(kit.cream, a));
 
     if (!records.kept(race_map)) return;
 

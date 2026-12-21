@@ -350,9 +350,9 @@ fn raceTick(g: *Game, c: Controls) void {
                 steer = shared.racebot.routeSteer(v, g.race.racers[i].route_distance, 0);
             }
 
-            const drifts = push < -0.3 and v.speed > vehicle.racephys.drift_entry and (@abs(c.right) > vehicle.racephys.drift_steer or v.drift_dir != 0);
-            var input: vehicle.Input = .{ .throttle = if (drifts) 1 else push, .steer = steer, .brake = c.jump or drifts, .assist = shared.steering.feel(steer_device).assist };
+            var input: vehicle.Input = .{ .throttle = push, .steer = steer, .brake = c.jump, .assist = shared.steering.feel(steer_device).assist };
 
+            input.racePedal(v, c.right);
             nitro.playerInput(g, &input);
             vehicle.step(v, input, world.pieces, dt);
         } else {

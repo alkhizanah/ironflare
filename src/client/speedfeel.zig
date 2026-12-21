@@ -9,8 +9,6 @@ const rlgl = @import("rlgl");
 const vehicle = shared.vehicle;
 const Vec3 = shared.math.Vec3;
 
-
-const fastest: f32 = vehicle.racing_handling.top * 1.3;
 const accel_full: f32 = 8;
 const accel_smooth: f32 = 0.12;
 const lag_time: f32 = 0.2;
@@ -72,8 +70,9 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     kick *= @exp(-dt / fx.kick_fall);
     smoke(v, dt);
     slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
-    pace = std.math.clamp(slow_speed / fastest, 0, 1.2);
-    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed));
+    const inv_top = 1 / v.topSpeed();
+    pace = std.math.clamp(slow_speed * inv_top / vehicle.racephys.nitro_top[3], 0, 1.2);
+    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
 
     const fov_want = fx.fov_speed * std.math.pow(f32, pace, fx.fov_exponent) + fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
 

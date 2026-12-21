@@ -571,7 +571,7 @@ pub const Room = struct {
             var input = r.bots.drive(&r.state, &r.cars, i, dt);
             const ahead = r.state.racers[i].route_distance + @max(r.cars[i].speed, 10) * 1.3;
 
-            r.nitro.botInput(&r.state, &r.cars, i, &input, r.bots.speed[t.indexAt(ahead)], dt);
+            r.nitro.botInput(&r.state, &r.cars, i, &input, r.bots.plannedSpeed(r.cars[i].kind, t.indexAt(ahead)), dt);
             vehicle.step(&r.cars[i], input, world.pieces, dt);
         }
 

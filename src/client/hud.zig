@@ -1410,7 +1410,7 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
     }
 }
 
-const race_dial: f32 = 1.6;
+pub const race_dial: f32 = 1.6;
 const dial_room: f32 = 1.48;
 
 var dial_speed: f32 = 0;

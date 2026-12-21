@@ -594,11 +594,10 @@ fn flarer() Flare {
     return flare_state.?;
 }
 
-pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f32) void {
+pub fn feed(t: Tier, since: f32, fill: f32, pace: f32, racing_now: bool, dt: f32) void {
     const ending = smoothstep(0, 0.8, fill * rush.tune(t).burn);
     const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) * ending else 0;
     const rate: f32 = if (want > smear_level) 12 else 5;
-    const pace = @abs(speed) / shared.vehicle.racing_handling.top;
     const rise = smoothstep(0.4, 1.0, pace);
     const over = std.math.clamp((pace - 1) / 0.48, 0, 1);
 
