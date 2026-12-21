@@ -83,23 +83,18 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    // A clean checkout needs a runnable native client before it has any lighting.
+    // Keep this install separate from the target, including Android and cross builds.
+    const host = b.step("bake-host", "Install the native lighting baker without generated lighting");
+    host.dependOn(&b.addInstallArtifact(exe, .{
+        .dest_dir = .{ .override = .{ .custom = "bake-host/bin" } },
+    }).step);
+    installAssets(b, host, packAssets(b, "desktop", "loose", null), "bake-host/share/ironflare");
+
     const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
     const mode = packMode(b, true);
-    const clean = assetTool(b);
-
-    clean.addArg("clean");
-    clean.addDirectoryArg(b.graph.path(.install_prefix, "share/ironflare"));
-    clean.has_side_effects = true;
-
-    const install_assets = b.addInstallDirectory(.{
-        .source_dir = packAssets(b, "desktop", mode),
-        .install_dir = .prefix,
-        .install_subdir = "share/ironflare",
-    });
-
-    install_assets.step.dependOn(&clean.step);
-
-    if (with_assets) b.getInstallStep().dependOn(&install_assets.step);
+    const python = assetPython(b);
+    if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, "desktop", mode, python), "share/ironflare");
 
     const run = b.addRunArtifact(exe);
 
@@ -298,19 +293,47 @@ fn assetTool(b: *std.Build) *std.Build.Step.Run {
     return b.addRunArtifact(tool);
 }
 
-fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8) std.Build.LazyPath {
+fn assetPython(b: *std.Build) []const u8 {
+    return b.option([]const u8, "python", "Python 3 for map lighting and Android textures") orelse "python3";
+}
+
+fn installAssets(b: *std.Build, step: *std.Build.Step, source: std.Build.LazyPath, subdir: []const u8) void {
+    const clean = assetTool(b);
+    clean.addArg("clean");
+    clean.addDirectoryArg(b.graph.path(.install_prefix, subdir));
+    clean.has_side_effects = true;
+    // Preserve the previous installation if generating or packing assets fails.
+    source.addStepDependencies(&clean.step);
+
+    const install = b.addInstallDirectory(.{
+        .source_dir = source,
+        .install_dir = .prefix,
+        .install_subdir = subdir,
+    });
+    install.step.dependOn(&clean.step);
+    step.dependOn(&install.step);
+}
+
+fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]const u8) std.Build.LazyPath {
     const staged = b.addWriteFiles();
 
     for (game_assets) |name| {
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
     }
 
+    if (python) |interpreter| {
+        const bake = b.addSystemCommand(&.{interpreter});
+        bake.addFileArg(b.path("tools/lighting.py"));
+        bake.addArgs(&.{ "--zig", b.graph.zig_exe, "--output" });
+        bake.has_side_effects = true;
+        _ = staged.addCopyDirectory(bake.addOutputDirectoryArg("lighting"), ".", .{});
+    }
+
     const run = assetTool(b);
     var source = staged.getDirectory();
 
     if (std.mem.eql(u8, platform, "android")) {
-        const python = b.option([]const u8, "python", "Python 3 with etcpak, Pillow and numpy, used to generate the Android .etc textures") orelse "python3";
-        const generate = b.addSystemCommand(&.{python});
+        const generate = b.addSystemCommand(&.{python.?});
 
         generate.addFileArg(b.path("tools/etcgen.py"));
         generate.addFileInput(b.path("tools/etcgen.json"));
@@ -462,7 +485,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true), assetPython(b)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
     pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
 

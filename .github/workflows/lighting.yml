@@ -1,0 +1,72 @@
+name: Map lighting
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  maps:
+    runs-on: ubuntu-24.04
+    outputs:
+      names: ${{ steps.registry.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/test_lighting.py
+      - id: registry
+        run: echo "names=$(python3 tools/lighting.py --list)" >> "$GITHUB_OUTPUT"
+
+  bake:
+    needs: maps
+    runs-on: ubuntu-24.04
+    # The high-resolution race tracks are especially slow on software OpenGL.
+    timeout-minutes: 270
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJSON(needs.maps.outputs.names) }}
+    env:
+      MAP: ${{ matrix.map }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: inputs
+        run: echo "digest=$(python3 tools/lighting.py --map "$MAP" --key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: lighting
+        with:
+          path: lighting-cache/${{ matrix.map }}
+          key: lighting-v1-${{ matrix.map }}-${{ steps.inputs.outputs.digest }}
+
+      - uses: mlugg/setup-zig@v2
+        if: steps.lighting.outputs.cache-hit != 'true'
+        with:
+          version: 0.17.1
+          use-cache: false
+      - uses: actions/setup-python@v5
+        if: steps.lighting.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
+      - name: Install lighting tools
+        if: steps.lighting.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri zstd libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
+          python3 -m pip install -r tools/etcgen-requirements.txt
+      - name: Bake on Mesa llvmpipe
+        if: steps.lighting.outputs.cache-hit != 'true'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "true"
+          GALLIUM_DRIVER: llvmpipe
+          BAKE_TIMEOUT: "14400"
+          TMPDIR: ${{ runner.temp }}
+        run: xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" python3 tools/lighting.py --map "$MAP"
+
+      - run: python3 tools/lighting.py --map "$MAP" --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lighting-${{ matrix.map }}
+          path: lighting-cache/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

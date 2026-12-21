@@ -83,7 +83,8 @@ def finish(image, mask, doc, blob, ao, normal, name):
     contour = smooth(0.012, 0.105, edge)
     relief = 0.0
     if normal is not None:
-        slope = 1 - to_float(normal.getchannel("B").resize(low, Image.Resampling.BOX))
+        blue = normal if normal.mode == "L" else normal.getchannel("B")
+        slope = 1 - to_float(blue.resize(low, Image.Resampling.BOX))
         relief = np.clip(slope - blur(slope, 2.3), -0.12, 0.19)
 
     # The neutral lift exposes details in the studio-darkened atlas, while short
@@ -133,6 +134,9 @@ def write_outfit(source, output, contacts, name):
     with Image.open(source / f"{name}.mask.png") as mask_file:
         mask = mask_file.convert("RGB")
     normal_path = source / f"{name}.normal.png"
+    # The shipped outfits retain only the blue channel at the contact bake size.
+    if not normal_path.is_file():
+        normal_path = source / f"{name}.relief.png"
     normal = Image.open(normal_path) if normal_path.is_file() else None
     try:
         ao = np.load(contacts / f"{name}.npy", allow_pickle=False).astype(np.float32)

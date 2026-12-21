@@ -34,14 +34,21 @@ https://github.com/user-attachments/assets/a859e3ea-aa82-4244-aa6b-381a6b65cfa0
 
 ## Build
 
-```
-zig build -Drelease
+On Linux, install Zig, the raylib desktop build dependencies, zstd and the Python texture tools. Run these commands in a Python 3.12 or newer virtual environment.
+
+```sh
+python3 -m pip install -r tools/etcgen-requirements.txt
+zig build -Drelease -p zig-out
 ./zig-out/bin/ironflare
 ```
 
-Android needs the SDK and JDK 17 on `PATH`. Run `zig build -Dandroid -Drelease` to produce `zig-out/ironflare.apk`.
+Android needs the SDK and JDK 17 on `PATH`. Run `zig build -Dandroid -Drelease -p zig-out` to produce `zig-out/ironflare.apk`.
 
-Android builds also generate the ETC2 textures that are not stored in git, so they need Python 3 with `python3 -m pip install -r tools/etcgen-requirements.txt` (etcpak, Pillow, numpy). Use `-Dpython=<path>` to pick another interpreter. Desktop builds do not need Python.
+The first client build runs a hidden Linux desktop client to bake map lighting, reflection probes and ground textures. It uses your X display or, on a headless machine, Xvfb with xauth and Mesa llvmpipe. Software rendering can take much longer. Android also generates ETC2 textures. Use `-Dpython=<path>` to select the interpreter.
+
+Generated lighting lives in the ignored `lighting-cache/` directory. Builds check the inputs and output hashes per map. Changing a map or a shared input automatically rebuilds affected maps. Run `python3 tools/lighting.py --map japan` to prepare one map, or `python3 tools/lighting.py --check` to verify all maps without rendering. Use `-Dassets=false` for executable-only desktop builds with an existing install.
+
+Release CI bakes each missing map once on Linux and shares the results across client targets. For a local build on another OS, copy `lighting-cache/` from a Linux build of the same sources first. A desktop cache hit only needs Python's standard library.
 
 ## Credits
 

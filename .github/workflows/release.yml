@@ -5,7 +5,14 @@ on:
     branches: [main]
 
 jobs:
+  lighting:
+    if: contains(github.event.head_commit.message, 'stable-release')
+    uses: ./.github/workflows/lighting.yml
+
   build:
+    needs: lighting
+    env:
+      IRONFLARE_LIGHTING_READONLY: "1"
     if: contains(github.event.head_commit.message, 'stable-release')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -17,6 +24,13 @@ jobs:
         target: [linux, windows, android, server]
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        if: matrix.target != 'server'
+        with:
+          pattern: lighting-*
+          path: lighting-cache
+          merge-multiple: true
 
       - uses: mlugg/setup-zig@v2
         with:
@@ -203,6 +217,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   macos:
+    needs: lighting
     if: contains(github.event.head_commit.message, 'stable-release')
     uses: ./.github/workflows/macos.yml
     with:

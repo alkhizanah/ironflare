@@ -189,8 +189,12 @@ def plan(root, entries):
     candidates = set()
 
     for entry in entries:
-        if os.path.exists(os.path.join(root, entry["p"])):
-            continue
+        # Imported sidecars can predate a texture or a change in its mip chain.
+        # A matching, pinned recipe takes precedence over stale local copies.
+        existing = os.path.join(root, entry["p"])
+        if os.path.exists(existing):
+            if not entry.get("required") or sha(open(existing, "rb").read()) == entry["o"]:
+                continue
 
         src = os.path.join(root, entry["src"][0])
 

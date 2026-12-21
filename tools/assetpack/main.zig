@@ -495,6 +495,12 @@ fn say(io: Io, comptime format: []const u8, args: anytype) void {
 fn process(ctx: *Ctx, rel: []const u8) !void {
     const gpa = ctx.gpa;
 
+    // Outfit relief is a bake input. The runtime uses the finished albedo
+    // and tint mask, including for characters imported by the old pipeline.
+    if (std.mem.startsWith(u8, rel, "characters/") and
+        (std.mem.endsWith(u8, rel, ".relief.png") or std.mem.endsWith(u8, rel, ".normal.png") or
+            std.mem.endsWith(u8, rel, ".normal.etc"))) return;
+
     if (std.mem.endsWith(u8, rel, ".etc")) {
         if (ctx.platform == .desktop or orphanModelTexture(ctx, rel)) return;
     }
@@ -527,7 +533,8 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
 fn orphanModelTexture(ctx: *Ctx, rel: []const u8) bool {
     const vehicle = std.mem.startsWith(u8, rel, "cars/") and !std.mem.startsWith(u8, rel, "cars/env/");
     const gun = std.mem.startsWith(u8, rel, "guns/");
-    if (!vehicle and !gun) return false;
+    const prop = std.mem.startsWith(u8, rel, "props/");
+    if (!vehicle and !gun and !prop) return false;
 
     const name = std.fs.path.basename(rel);
     if (vehicle and rel.len == "cars/".len + name.len) return false;

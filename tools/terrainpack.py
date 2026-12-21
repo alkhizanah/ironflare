@@ -16,7 +16,6 @@ ROCK_FLATTEN = 0.3
 MATERIALS = {
     "rock_sandstone": ("ph", "cliff_side"),
     "rock_limestone": ("acg", "Rock023"),
-    "rock_basalt": ("acg", "Rock031"),
     "rock_quarry": ("acg", "Rock022"),
     "rock_mossy": ("acg", "Rock051"),
     "grass": ("acg", "Grass004"),

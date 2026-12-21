@@ -17,13 +17,13 @@ map=$1
 prefix=$(cd "${2:-${BAKE_PREFIX:-$root/zig-out}}" && pwd)
 work=$(mktemp -d "${TMPDIR:-$HOME/ssd/tmp}/ironflare-light.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-dest=$root/src/client/assets/tracks
+dest=${BAKE_OUTPUT:-$prefix/bake}/tracks
 
-mkdir -p "$work/tracks"
+mkdir -p "$work/tracks" "$dest"
 
-env DISPLAY="${DISPLAY:-:1}" DRI_PRIME=1 DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_WIN=640x360 DF_MAP="$map" DF_NOHUD=1 DF_LINEUP= \
+env DISPLAY="${DISPLAY:-:1}" DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_WIN=640x360 DF_MAP="$map" DF_NOHUD=1 DF_LINEUP= \
 	DF_TOD=midday DF_NOPROBE=1 DF_LIGHTBAKE="$work" DF_PROBEBAKE="$work" \
-	nice -n 19 env GAME_SLOTS="${GAME_SLOTS:-3}" "$root/tools/gamelock.sh" timeout 900 "$prefix/bin/ironflare" >"$work/bake.log" 2>&1 || true
+	nice -n 19 env GAME_SLOTS="${GAME_SLOTS:-3}" "$root/tools/gamelock.sh" timeout "${BAKE_TIMEOUT:-7200}" env HOME="${BAKE_OUTPUT:-$HOME}" "$prefix/bin/ironflare" >"$work/bake.log" 2>&1 || true
 
 for file in ao.png sky.png probes; do
 	if [ ! -s "$work/$map.$file" ]; then
@@ -35,14 +35,14 @@ done
 
 # Stitch every face before replacing any of the packaged maps.
 cp "$work/$map".{ao,sky}.png "$work/tracks/"
-python3 -I "$root/tools/bake_stitch.py" "$work" "$map" "$work/tracks"
+"${PYTHON:-python3}" "$root/tools/bake_stitch.py" "$work" "$map" "$work/tracks"
 
 # Only the full art rebuild should rewrite the shared mesh AO sidecars.
 if [ "$lighting" = 0 ]; then
 	mkdir -p "$work/propao" "$work/exit"
-	env DISPLAY="${DISPLAY:-:1}" DRI_PRIME=1 DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_WIN=640x360 DF_MAP="$map" DF_NOHUD=1 DF_LINEUP= \
+	env DISPLAY="${DISPLAY:-:1}" DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_WIN=640x360 DF_MAP="$map" DF_NOHUD=1 DF_LINEUP= \
 		DF_PROPAO="$work/propao" DF_PROBEBAKE="$work/exit" \
-		nice -n 19 env GAME_SLOTS="${GAME_SLOTS:-3}" "$root/tools/gamelock.sh" timeout 900 "$prefix/bin/ironflare" >"$work/propao.log" 2>&1 || true
+		nice -n 19 env GAME_SLOTS="${GAME_SLOTS:-3}" "$root/tools/gamelock.sh" timeout "${BAKE_TIMEOUT:-7200}" env HOME="${BAKE_OUTPUT:-$HOME}" "$prefix/bin/ironflare" >"$work/propao.log" 2>&1 || true
 
 	for f in "$work"/propao/*.ao; do
 		[ -f "$f" ] || continue

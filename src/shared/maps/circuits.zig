@@ -126,44 +126,12 @@ const Venue = struct {
     sun_elevation: ?f32 = null,
 };
 
-fn lent(comptime base: usize, comptime j: usize) api.Kind {
-    return api.props.localKind(base + j);
-}
-
-const scan_set = [_]api.Info{
-    .{ .file = "scan/joshua_a.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.832, 0.000, -0.796 }, .max = .{ 5.605, 6.000, 2.788 } },
-    .{ .file = "scan/joshua_b.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.185, 0.000, -1.554 }, .max = .{ 1.340, 6.984, 1.883 } },
-    .{ .file = "scan/saguaro_a.glb", .scale = 1.00, .collide = .cylinder, .group = .tree, .foliage = false, .min = .{ -0.846, 0.010, -1.097 }, .max = .{ 0.620, 4.954, 1.100 } },
-    .{ .file = "scan/saguaro_b.glb", .scale = 1.00, .collide = .cylinder, .group = .tree, .foliage = false, .min = .{ -1.445, 0.003, -1.095 }, .max = .{ 1.550, 6.175, 1.238 } },
-    .{ .file = "scan/saguaro_c.glb", .scale = 1.00, .collide = .cylinder, .group = .tree, .foliage = false, .min = .{ -0.369, 0.000, -0.378 }, .max = .{ 0.372, 7.400, 0.368 } },
-    .{ .file = "scan/sagebrush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.416, 0.000, -0.302 }, .max = .{ 0.377, 1.300, 0.271 } },
-    .{ .file = "scan/rock_e.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.585, -0.312, -1.605 }, .max = .{ 1.585, 2.288, 1.602 } },
-    .{ .file = "scan/rock_a.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -0.859, -0.142, -0.578 }, .max = .{ 0.859, 1.056, 0.578 } },
-    .{ .file = "scan/rock_b.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.297, -0.168, -1.397 }, .max = .{ 1.297, 1.232, 1.397 } },
-    .{ .file = "scan/rock_c.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.004, -0.132, -0.338 }, .max = .{ 1.010, 0.964, 0.338 } },
-    .{ .file = "scan/rock_d.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -0.855, -0.180, -0.622 }, .max = .{ 0.855, 1.320, 0.622 } },
-    .{ .file = "scan/cliff_b.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -9.797, -1.440, -7.540 }, .max = .{ 9.797, 10.560, 7.531 } },
-    .{ .file = "scan/pillar.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -8.125, -2.160, -7.614 }, .max = .{ 8.125, 15.840, 7.614 } },
-    .{ .file = "scan/grey_a.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.777, -0.192, -1.128 }, .max = .{ 1.777, 1.405, 1.130 } },
-    .{ .file = "scan/grey_b.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.178, -0.156, -1.024 }, .max = .{ 1.179, 1.140, 1.025 } },
-    .{ .file = "scan/grey_c.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -3.766, -0.376, -3.045 }, .max = .{ 3.765, 2.816, 3.044 } },
-    .{ .file = "scan/grey_d.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -22.200, -1.065, -13.055 }, .max = .{ 22.236, 7.920, 13.026 } },
-    .{ .file = "scan/bush_a.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.884, 0.000, -0.986 }, .max = .{ 0.969, 2.400, 1.213 } },
-    .{ .file = "scan/bush_b.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.667, 0.000, -0.686 }, .max = .{ 1.193, 2.000, 0.783 } },
-    .{ .file = "scan/bush_c.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.406, 0.000, -0.439 }, .max = .{ 0.341, 1.400, 0.351 } },
-    .{ .file = "scan/bush_d.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.534, 0.000, -0.627 }, .max = .{ 0.510, 0.800, 0.453 } },
-    .{ .file = "frontier/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.205, -0.430, -0.095 }, .max = .{ 1.205, 1.430, 0.085 } },
-    .{ .file = "forest/pine.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.739, 0.000, -1.589 }, .max = .{ 1.739, 9.050, 1.589 } },
-    .{ .file = "forest/pines.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.522, 0.000, -1.991 }, .max = .{ 2.522, 9.050, 1.991 } },
-};
-
 const dk = desert_kit.K;
 
 const frontier = @import("frontier_sandstone.zig");
-const desert_borrow = scan_set ++ frontier.props;
 
 fn ph(comptime asset: frontier.Asset) api.Kind {
-    return lent(desert_kit.table.len + scan_set.len, @backingInt(asset));
+    return api.props.localKind(desert_kit.table.len + @backingInt(asset));
 }
 
 pub const desert = Circuit("desert", @import("desert.zig").def, .{
@@ -212,7 +180,7 @@ pub const desert = Circuit("desert", @import("desert.zig").def, .{
         .{ .kind = ph(.quiver_tree), .at = 0.642, .offset = 12, .turn = 0.57, .scale = 0.85 },
         .{ .kind = ph(.quiver_tree), .at = 0.647, .offset = 15, .turn = 2.15, .scale = 1.08 },
     },
-    .borrow = &desert_borrow,
+    .borrow = &frontier.props,
     .stands = &.{
         .{ .kinds = &.{ ph(.scrub), ph(.dry_grass), ph(.dry_grass), ph(.slab) }, .margin = 8, .spacing = 7.8, .scale = .{ 0.78, 1.26 }, .slope = 0.65, .cover = 0.50, .reach = 34, .skip = &.{ .cut, .crest, .yard } },
     },
@@ -240,7 +208,6 @@ pub const forest = Circuit("forest", @import("forest.zig").def, .{
         .spacing = 13,
         .thin = 0.6,
     },
-    .borrow = &scan_set,
     .stands = &.{
         .{ .kinds = kinds(fk, &.{ .tuft, .fern, .rock, .tuft, .rock, .fern, .tuft, .rock, .fallen, .boulder, .fern }), .margin = 2.3, .spacing = 2.8, .scale = .{ 0.8, 1.55 }, .slope = 0.4, .cover = 0.15, .reach = 21, .thin = 0.9 },
         .{ .kinds = kinds(fk, &.{ .rock, .pine, .boulder, .fern, .rock, .pine }), .margin = 5.5, .spacing = 5.8, .scale = .{ 0.95, 1.70 }, .slope = 0.48, .cover = 0.19, .reach = 29, .thin = 0.5 },

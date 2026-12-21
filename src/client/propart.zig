@@ -2454,15 +2454,6 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         }
     }
 
-    if (shared.terrain.current == .desert_race and std.mem.startsWith(u8, file, "scan/saguaro_")) {
-        for (mats) |*material| {
-            const c = &material.maps[0].color;
-            c.r = @intCast(@as(u16, c.r) * 207 / 255);
-            c.g = @intCast(@as(u16, c.g) * 169 / 255);
-            c.b = @intCast(@as(u16, c.b) * 179 / 255);
-        }
-    }
-
     if (std.mem.startsWith(u8, file, "forest/") and (info.group == .tree or info.group == .bush)) {
         for (mats) |*material| {
             const c = &material.maps[0].color;

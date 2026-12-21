@@ -17,7 +17,6 @@ const max_materials = 5;
 const Material = enum {
     rock_sandstone,
     rock_limestone,
-    rock_basalt,
     rock_quarry,
     rock_mossy,
     rock_cliff,
@@ -44,7 +43,6 @@ const Material = enum {
         return switch (m) {
             .rock_sandstone => .{ 0.486, 0.3233, 0.194 },
             .rock_limestone => .{ 0.5511, 0.5473, 0.5368 },
-            .rock_basalt => .{ 0.1786, 0.1809, 0.1692 },
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
             .rock_cliff => .{ 0.3278, 0.3349, 0.318 },

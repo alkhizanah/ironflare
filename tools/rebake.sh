@@ -3,7 +3,8 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${PREFIX:-$root/zig-out}
-out=$root/src/client/assets/textures
+out=${BAKE_OUTPUT:-$prefix/bake}/textures
+mkdir -p "$out"
 jobs=${JOBS:-4}
 maps=(desert islands alpine construction japan forest forest_race desert_race)
 
@@ -11,7 +12,7 @@ if [ "${1:-all}" != all ]; then
     maps=("$1")
 fi
 
-raw=$(mktemp -d)
+raw=$(mktemp -d "${TMPDIR:-$HOME/ssd/tmp}/ironflare-ground.XXXXXXXX")
 trap 'rm -rf "$raw"' EXIT
 
 bake() {
@@ -20,7 +21,7 @@ bake() {
 
     mkdir -p "$dir"
     env DISPLAY="${DISPLAY:-:1}" DF_MAP="$map" DF_TOD=midday DF_LINEUP= DF_NOHUD=1 DF_HIDDEN=1 DF_TEST=1 DF_MUTE=1 DF_POST=0 \
-        DF_GROUNDGEN="$dir" nice -n 19 "$root/tools/gamelock.sh" "$prefix/bin/ironflare" > "$dir/log.txt" 2>&1 || true
+        DF_GROUNDGEN="$dir" nice -n 19 "$root/tools/gamelock.sh" timeout "${BAKE_TIMEOUT:-7200}" env HOME="${BAKE_OUTPUT:-$HOME}" "$prefix/bin/ironflare" > "$dir/log.txt" 2>&1 || true
 
     if [ ! -f "$dir/${map}_lit.rgba" ]; then
         echo "rebake: $map produced no bake, last log lines:"
@@ -67,4 +68,4 @@ done
 
 [ $failed -eq 0 ] || { echo "rebake: at least one map failed"; exit 1; }
 
-python3 -I "$root/tools/rebake.py" "$raw" "$out"
+"${PYTHON:-python3}" "$root/tools/rebake.py" "$raw" "$out"

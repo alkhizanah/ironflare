@@ -6,6 +6,8 @@ zig=${ZIG:-zig}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+python3 "$root/tools/lighting.py" --check --output "$work/lighting"
+
 lock=()
 
 for candidate in "$root/tools/blenderlock.sh" "$HOME/projects/ironflare/tools/blenderlock.sh"; do
@@ -62,8 +64,13 @@ def want(rel, why):
     need.setdefault(posixpath.normpath(rel), set()).add(why)
 
 
+def asset_path(rel):
+    baked = os.path.join(work, "lighting", rel)
+    return baked if os.path.isfile(baked) else os.path.join(assets, rel)
+
+
 def has(rel):
-    path = os.path.join(assets, rel)
+    path = asset_path(rel)
 
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
@@ -172,7 +179,7 @@ for name in maps:
         want(f"pvs/{name}.props", name)
 
     # A package built from incomplete inputs can still pass a package CRC
-    # comparison. Check the source bakes and all referenced probes too.
+    # comparison. Check the generated bakes and all referenced probes too.
     for suffix in ("ao.png", "sky.png", "probes"):
         want(f"tracks/{name}.{suffix}", name)
     stems = ["lit", "road_lit"] if name in {"desert_race", "forest_race"} else ["lit"]
@@ -182,7 +189,7 @@ for name in maps:
 
     probes = f"tracks/{name}.probes"
     if has(probes):
-        with open(os.path.join(assets, probes)) as f:
+        with open(asset_path(probes)) as f:
             positions = [line for line in f if line.strip()]
         if not positions:
             errors.append(f"{probes}: no reflection probes")
@@ -385,6 +392,8 @@ def expected(platform):
         staged = os.path.join(work, "staged-" + platform)
         for folder in re.findall(r'"([^"]+)"', manifest):
             shutil.copytree(os.path.join(assets, folder), os.path.join(staged, folder))
+
+        shutil.copytree(os.path.join(work, "lighting"), staged, dirs_exist_ok=True)
 
         if platform == "android":
             generated = os.path.join(work, "generated-etc")
