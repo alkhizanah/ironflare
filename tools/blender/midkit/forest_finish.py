@@ -39,7 +39,7 @@ FINISHES = {
 }
 
 
-def build_atlas(dest):
+def build_atlas(dest, *, hardware=False):
     sheet = Image.open(HERE / 'camp_surfaces.jpg').convert('RGB')
     atlas = Image.new('RGB', (512, 512))
     for i, name in enumerate(TILES):
@@ -73,6 +73,9 @@ def build_atlas(dest):
     atlas = add_roofs(atlas, sheet)
     deck_strips(atlas, sheet)
     end_grain(atlas)
+    if hardware:
+        from forest_hardware import hardware_charts
+        hardware_charts(atlas, sheet)
     atlas.save(dest / 'forest_camp.jpg', quality=92, subsampling=0, optimize=True)
     write_etc(dest / 'forest_camp.etc', atlas)
 

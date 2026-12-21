@@ -1493,7 +1493,37 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
     drawOccupied(r, art, raw, alpha, .{});
 }
 
+// Stock race cars are opaque except for the separate glass meshes.
+// Keep those meshes until the road and scenery behind them have depth.
+const Pane = struct {
+    kind: usize,
+    model: rl.Model,
+    pose: rl.Matrix,
+    opening: Opening,
+    distant: bool,
+};
+pub const Panes = struct {
+    list: [vehicle.count]Pane = undefined,
+    count: usize = 0,
+
+    pub fn draw(panes: *const Panes, r: *gfx.Renderer, art: *const Art) void {
+        for (panes.list[0..panes.count]) |pane| {
+            const ha = art.models[pane.kind] orelse continue;
+            gfx.race_vehicle = true;
+            gfx.race_car_distant = pane.distant;
+            gfx.car_look = finishes[pane.kind];
+            ha.windows.draw(r, pane.model, pane.pose, pane.opening);
+        }
+        gfx.race_vehicle = false;
+        gfx.race_car_distant = false;
+    }
+};
+
 pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32, opening: Opening) void {
+    drawBody(r, art, raw, alpha, opening, null);
+}
+
+pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32, opening: Opening, panes: ?*Panes) void {
     const v = raw.eased(alpha);
 
     if (v.rush.wrecked()) return;
@@ -1511,10 +1541,21 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     if (!v.alive()) {
         if (age > 10 or v.wreck > vehicle.wreck_time) return;
 
+        // Visual impulse only. Keep the wreck and damage origin fixed in
+        // the simulation. The rebound follows the slope of the chassis.
         const sink = @max(0, age - 8) * 0.6;
+        var lift: f32 = 0;
+        if (age < 0.84 and !v.twoWheeled()) {
+            const rebound = age > 0.62;
+            const t = if (rebound) (age - 0.62) / 0.22 else age / 0.62;
+            const arc = 4 * t * (1 - t);
+            lift = arc * (if (rebound) @as(f32, 0.059) else 0.47);
+            basis = rotateBasis(basis, basis.x, lift * (0.28 - 0.42 * t));
+            basis = rotateBasis(basis, basis.z, lift * (if (rebound) @as(f32, -0.32) else 0.24));
+        }
 
         const wreck_body = if (assets.mobile) ha.bodyAt((ha.mobile_lods[1] orelse return).body) orelse return else ha.mid orelse ha.body;
-        charred(r, wreck_body, mesh.transform(v.pos.add(basis.y.scale(-h.ground - sink)), basis, h.scale));
+        charred(r, wreck_body, mesh.transform(v.pos.add(basis.y.scale(lift - h.ground - sink)), basis, h.scale));
 
         return;
     }
@@ -1567,7 +1608,13 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), ha.shine);
 
     if (ha.glass) |g| {
-        if (!shadow and far2 < 14 * 14) ha.windows.draw(r, g, mesh.transform(shell, tilt, h.scale), opening);
+        if (!shadow and far2 < 14 * 14) {
+            const pose = mesh.transform(shell, tilt, h.scale);
+            if (panes) |pending| {
+                pending.list[pending.count] = .{ .kind = v.kind, .model = g, .pose = pose, .opening = opening, .distant = gfx.race_car_distant };
+                pending.count += 1;
+            } else ha.windows.draw(r, g, pose, opening);
+        }
     }
 
     if (whole or body_only) return r.setSurface(.{ .roughness = 0.5 });
@@ -1937,6 +1984,7 @@ fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: ?gfx.
 
 pub fn warm(r: *gfx.Renderer, art: *const Art) void {
     warm_pending = false;
+    r.warmRacePaint();
 
     const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
 

@@ -8,10 +8,18 @@ const Vec3 = shared.math.Vec3;
 // A small rolling grid in world metres. Only entering cells query the
 // collision grid. Conservative roof coverage also protects the edge of eaves.
 const side = 19;
+const Streak = struct {
+    x: f32,
+    z: f32,
+    size: f32,
+    phase: f32,
+    drift: f32,
+};
 const Cell = struct {
     x: i32 = std.math.minInt(i32),
     z: i32 = 0,
     top: f32 = 0,
+    drops: [17]Streak = undefined,
 };
 var cells: [side * side]Cell = @splat(.{});
 
@@ -19,7 +27,7 @@ pub fn reset() void {
     cells = @splat(.{});
 }
 
-fn roof(ix: i32, iz: i32, x: f32, z: f32) f32 {
+fn column(ix: i32, iz: i32, x: f32, z: f32) *const Cell {
     const cell = &cells[@intCast(@mod(iz, side) * side + @mod(ix, side))];
     if (cell.x != ix or cell.z != iz) {
         const rect = shared.geom.Rect{ .min_x = x - 1, .max_x = x + 1, .min_z = z - 1, .max_z = z + 1 };
@@ -27,8 +35,17 @@ fn roof(ix: i32, iz: i32, x: f32, z: f32) f32 {
         var top = shared.terrain.height(x, z);
         while (near.next()) |part| top = @max(top, part.shape.topOver(rect) orelse continue);
         cell.* = .{ .x = ix, .z = iz, .top = top };
+        // Only the wrap height and wind offset vary during a cell's lifetime.
+        var seed = @as(u32, @bitCast(ix)) *% 0x9e3779b9 ^ @as(u32, @bitCast(iz)) *% 0x85ebca6b;
+        for (&cell.drops) |*streak| {
+            const px = x + random(&seed) * 1.52 - 0.76;
+            const pz = z + random(&seed) * 1.96 - 0.98;
+            const size = random(&seed);
+            const phase = random(&seed) * 16;
+            streak.* = .{ .x = px, .z = pz, .size = size, .phase = phase, .drift = 0.024 + 0.003 * random(&seed) };
+        }
     }
-    return cell.top;
+    return cell;
 }
 
 fn random(seed: *u32) f32 {
@@ -53,28 +70,36 @@ pub fn draw(eye: Vec3, time: f32) void {
             const x = @as(f32, @floatFromInt(ix)) * 2 + 1;
             const d2 = (x - eye.x) * (x - eye.x) + (z - eye.z) * (z - eye.z);
             const center = Vec3{ .x = x, .y = eye.y + 2, .z = z };
-            if (d2 >= 324 or !gfx.sphereVisible(center, 8.3) or !view.visible(center, 1.5)) continue;
-            const top = roof(ix, iz, x, z);
+            if (d2 >= 324) continue;
+            // Each column is only two metres wide. Bound the vertical wrap
+            // interval and the longest tail before generating its 17 streaks.
+            if (!gfx.boxVisible(.{
+                .min = .{ .x = x - 1, .y = eye.y - 6, .z = z - 1 },
+                .max = .{ .x = x + 1, .y = eye.y + 10.33, .z = z + 1 },
+            }) or !view.visible(center, 1.5)) continue;
+            const cell = column(ix, iz, x, z);
+            const top = cell.top;
             if (top > eye.y + 10) continue;
-            const fade = @min(1, (324 - d2) * 0.007);
-            var seed = @as(u32, @bitCast(ix)) *% 0x9e3779b9 ^ @as(u32, @bitCast(iz)) *% 0x85ebca6b;
-            for (0..17) |_| {
-                const base_x = x + random(&seed) * 1.52 - 0.76;
-                const pz = z + random(&seed) * 1.96 - 0.98;
-                const size = random(&seed);
-                const t = random(&seed) * 16 - time * (8 + 4 * size);
+            // Limit near-camera streaks and blend distant cells out before culling.
+            const reach = @min(1, 0.43 + d2 * 0.032);
+            const fade = @min(1, (324 - d2) * 0.006) * (1 - d2 * 0.0011);
+            for (&cell.drops) |drop| {
+                const size = drop.size;
+                const t = drop.phase - time * (8 + 4 * size);
+                const pz = drop.z;
                 const y = t - @floor((t - eye.y + 6) / 16) * 16;
                 // Tilt and displacement follow a world-space breeze. Keep the
                 // whole trajectory inside the footprint tested for shelter.
-                const drift = 0.018 + 0.004 * random(&seed);
-                const px = base_x + std.math.clamp(top + 8 - y, -8, 8) * drift;
-                if (y <= top or (px - eye.x) * (px - eye.x) + (pz - eye.z) * (pz - eye.z) < 1.4) continue;
+                const drift = drop.drift;
+                if (y <= top) continue;
+                const px = drop.x + std.math.clamp(top + 8 - y, -8, 8) * drift;
+                if ((px - eye.x) * (px - eye.x) + (pz - eye.z) * (pz - eye.z) < 1.4) continue;
                 const tip = Vec3{ .x = px, .y = y, .z = pz };
                 if (!gfx.sphereVisible(tip, 0.36)) continue;
-                rlgl.rlColor4ub(206, 228, 246, @intFromFloat((40 + size * 73) * fade));
+                rlgl.rlColor4ub(198, 219, 239, @intFromFloat((27 + size * 79) * fade));
                 rlgl.rlVertex3f(px, y, pz);
                 rlgl.rlColor4ub(184, 212, 241, 0);
-                const length = 0.12 + size * 0.23;
+                const length = (0.082 + size * 0.244) * reach;
                 rlgl.rlVertex3f(px - length * drift, y + length, pz);
             }
         }

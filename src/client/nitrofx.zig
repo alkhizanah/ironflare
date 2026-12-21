@@ -484,11 +484,13 @@ fn wreckFires(g: *const Game, v: View) void {
         const gap = anchor.distance(v.eye);
         if (gap > 100 or (gap > 6 and (!gfx.sphereVisible(anchor, 3) or !pvs.visible(v.eye, anchor, 3)))) continue;
 
+        const ignition = smooth(0, 0.12, burn.age);
         const grow = smooth(0, fire_lead * 0.8, burn.age);
         const side = car.right();
-        const flicker = @sin(clock * 29 + @as(f32, @floatFromInt(slot))) * 0.16;
-        spinSprite(v, .fire, anchor.add(.{ .y = grow * 0.55 }), 0.8 + grow * 1.6 + flicker, flicker, .{ 255, 126, 49 }, 0.7 + grow * 0.18);
-        if (gap < 42) spinSprite(v, .fire, anchor.add(side.scale(0.37)).add(.{ .y = grow * 0.32 }), 0.55 + grow * 1.05 - flicker, -flicker, .{ 255, 204, 118 }, 0.72);
+        const phase = clock * 23 + @as(f32, @floatFromInt(slot));
+        const flicker = 0.10 * @sin(phase) + 0.055 * @sin(phase * 1.67);
+        spinSprite(v, .fire, anchor.add(.{ .y = grow * 0.55 }), 0.8 + grow * 1.6 + flicker, flicker, .{ 255, 126, 49 }, ignition * (0.54 + grow * 0.32));
+        if (gap < 42) spinSprite(v, .fire, anchor.add(side.scale(0.37)).add(.{ .y = grow * 0.32 }), 0.55 + grow * 1.05 - flicker, -flicker, .{ 255, 204, 118 }, 0.72 * ignition);
     }
 }
 
@@ -1334,7 +1336,7 @@ fn seededNoise(x: f32, y: f32, period: u32, seed: u32) f32 {
     return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
 }
 
-fn valueNoise(x: f32, y: f32, period: u32) f32 {
+pub fn valueNoise(x: f32, y: f32, period: u32) f32 {
     const ix: u32 = @intFromFloat(x);
     const iy: u32 = @intFromFloat(y);
     const fx = smooth(0, 1, x - @floor(x));

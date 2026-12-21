@@ -123,7 +123,7 @@ def chalet_plaster(lime):
     return Image.fromarray(np.uint8(np.clip(wall, 0, 255)))
 
 
-def make_atlas(directory, props_only=False):
+def make_atlas(directory, props_only=False, *, equipment=False):
     if not props_only:
         face = periodic(Image.open(HERE / "cirque.jpg").convert("RGB"))
         face = face.resize((96, 96), Image.Resampling.LANCZOS)
@@ -181,6 +181,9 @@ def make_atlas(directory, props_only=False):
                 texels = np.clip(1.46 * (texels - np.mean(texels, axis=(0, 1))) + [218, 224, 232], 0, 255)
             texels = surface_relief(texels, depth=9, radius=4, strength=.44 if key == "snow" else .76)
         atlas.paste(Image.fromarray(np.pad(texels, ((6, 6), (6, 6), (0, 0)), mode="edge")), (x, y))
+    if equipment:
+        from equipment import equipment_charts
+        equipment_charts(atlas)
     atlas.save(directory / "alpine.jpg", quality=83, optimize=True)
     write_etc(directory / "alpine.etc", atlas)
 

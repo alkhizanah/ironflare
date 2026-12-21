@@ -3,8 +3,11 @@
 Run on a clean export, before vertex AO. Arguments are input and output
 asset roots. The input must contain the original scan meshes. The final
 mesh budgets and LOD distances are inherited from these exports.
+Pass --far-uv before the roots to update only the three distant charts
+on an already finished kit. Vertex order and AO sidecars stay valid.
 """
 
+import argparse
 import os
 from pathlib import Path
 import sys
@@ -248,6 +251,64 @@ def talus(src, dst):
     write_glb(dst, [dict(pos=p, nrm=n, col=col, uv=uv, idx=tri, material=0)], doc["materials"], [])
 
 
+def far_section_uv(name, positions, tri):
+    """Relax the simplified faces onto a continuous part of each scan.
+
+    Decimation bridges separate photo islands. Their original UVs pull
+    unrelated rock and dilated border texels across the largest triangles.
+    Work on the final low mesh, including its reverse, without new seams.
+    """
+    p = positions.astype(np.float64)
+    x, y, z = p.T
+    plane = np.column_stack((x + 0.14 * z, -y + 0.46 * z))
+    edges = p[tri[:, 1:]] - p[tri[:, :1]]
+    area = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
+
+    # Flatten each triangle isometrically. The gradient maps vertex UVs
+    # to the local two-dimensional Jacobian on each of those triangles.
+    flat = np.linalg.cholesky(edges @ edges.transpose(0, 2, 1))
+    basis = np.eye(len(p))
+    diff = basis[tri[:, 1:]] - basis[tri[:, :1]]
+    grad = (np.linalg.inv(flat) @ diff).reshape(-1, len(p))
+    weighted = grad.T * np.repeat(area, 2)
+    # Allow folds on oblique returns. A soft anchor to the elevation
+    # keeps disconnected faces aligned and constrains overall drift.
+    lock = np.bincount(tri.ravel(), np.repeat(area, 3)) * 0.014
+    step = np.linalg.solve(weighted @ grad + np.diag(lock), weighted)
+    uv = plane
+    for _ in range(25):
+        u, _, v = np.linalg.svd((grad @ uv).reshape(-1, 2, 2))
+        uv = plane + step @ ((u @ v).reshape(-1, 2) - grad @ plane)
+
+    # Footprints fitted against the valid photo islands of the base mesh.
+    width, angle, center = {
+        "bedrock": (0.24, 195, (0.23564, 0.65291)),
+        "buttress": (0.48, 7.5, (0.53473, 0.61769)),
+        "cut": (0.48, 315, (0.67273, 0.59295)),
+    }[name]
+    r = np.deg2rad(angle)
+    rotation = np.array([[np.cos(r), np.sin(r)], [-np.sin(r), np.cos(r)]])
+    uv = ((uv - uv.mean(0)) / np.ptp(uv, axis=0).max()) @ rotation * width + center
+    scale = np.linalg.svd((grad @ uv).reshape(-1, 2, 2), compute_uv=False)
+    if not np.all((uv > 0) & (uv < 1)) or np.any(scale[:, 0] > 2 * scale[:, 1]):
+        raise ValueError(f"{name}: recheck the far chart against the current scan")
+    return uv
+
+
+def rechart_sections(src, dst):
+    """Can also run separately on finished assets, with AO already baked."""
+    for name in ("bedrock", "cut", "buttress"):
+        file = Path("props/frontier_sections") / f"{name}.lod2.glb"
+        doc, blob = mesh.read_glb(src / file)
+        prim = doc["meshes"][0]["primitives"][0]
+        p, n, col = [mesh.accessor(doc, blob, prim["attributes"][key])
+                     for key in ("POSITION", "NORMAL", "COLOR_0")]
+        tri = mesh.accessor(doc, blob, prim["indices"]).reshape(-1, 3)
+        model = dict(pos=p, nrm=n, col=col, uv=far_section_uv(name, p, tri), idx=tri, material=0)
+        (dst / file).parent.mkdir(exist_ok=True, parents=True)
+        write_glb(dst / file, [model], doc["materials"], [])
+
+
 def main(src, dst):
     for level in ("", ".lod1", ".lod2"):
         file = Path("props/frontier_ph") / f"talus{level}.glb"
@@ -257,6 +318,11 @@ def main(src, dst):
         for level in ("", ".lod1", ".lod2"):
             file = Path("props/frontier_sections") / f"{name}{level}.glb"
             finish_section(name, src / file, dst / file)
+    # Bedrock has no reverse pass. Include its unchanged mesh in the
+    # finished inputs so all three charts see their final topology.
+    bedrock = Path("props/frontier_sections/bedrock.lod2.glb")
+    (dst / bedrock).write_bytes((src / bedrock).read_bytes())
+    rechart_sections(dst, dst)
     for name in HEIGHT:
         kit = "frontier_bend" if name.startswith("bend_") else "frontier_ph"
         for level in ("", ".lod1", ".lod2"):
@@ -265,4 +331,12 @@ def main(src, dst):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--far-uv", action="store_true")
+    parser.add_argument("src", type=Path)
+    parser.add_argument("dst", type=Path)
+    args = parser.parse_args()
+    if args.far_uv:
+        rechart_sections(args.src, args.dst)
+    else:
+        main(args.src, args.dst)

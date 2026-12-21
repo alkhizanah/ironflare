@@ -263,6 +263,33 @@ def opening_charts(trim, louver):
         trim.paste(Image.fromarray(border), (x - 8, y - 8))
 
 
+def vein_chart():
+    """Leaf and bougainvillea pigment in the old olive swatch.
+
+    The crease and lateral veins follow the mesh's root-to-tip UV axis.
+    Both halves keep eight pixels of clearance before the first mip.
+    """
+    y, x = np.mgrid[:256, :128]
+    t = np.clip((y - 12) / 230, 0, 1)
+    mid = (x - 64) / 54 + 0.03 * np.sin(t * 7)
+    d = abs(mid)
+    line = np.exp(-np.square(mid * (27 + 18 * t)))
+    arc = (t - d * 0.27 - 0.08 * d * d + 0.035 * np.sin(mid * 4)) * 6
+    veins = np.exp(-np.square((arc - np.rint(arc)) * 11)) * np.clip(1 - 0.76 * d, 0, 1)
+    fibre = np.sin(mid * 76 + 5 * np.sin(t * 8 + mid)) + np.sin(arc * 37 + 5 * mid)
+    grain = np.random.default_rng(106).normal(0, 2.0, t.shape)
+    relief = 0.86 + 0.16 * t + 0.047 * np.cos(arc * 6.283) + 0.014 * fibre
+    leaf = relief[:, :, None] * [89, 127, 64] + grain[:, :, None]
+    leaf += (line * (1 - t * 0.68) + veins * 0.38)[:, :, None] * [57, 53, 28]
+    bract = relief[:, :, None] * [239, 54, 126] + grain[:, :, None]
+    bract += (line * 0.52 + veins * 0.36 + t * 0.38)[:, :, None] * [45, 69, 71]
+    for a, b in ((61, 44), (68, 50), (62, 53)):
+        dist = np.hypot(x - a, (y - b) * 0.66)
+        bract[dist < 3.3] = [249, 234, 194]
+        bract[dist < 1.2] = [255, 186, 74]
+    return raster(np.concatenate((leaf, bract), axis=1))
+
+
 def atlas(out, *, ground=True, receiver=None):
     sheet = Image.open(HERE / "harbour_surfaces.jpg").convert("RGB")
     pave, lime, stone, wood = (
@@ -342,7 +369,7 @@ def atlas(out, *, ground=True, receiver=None):
     olive_color = np.asarray(periodic(olive), float)
     olive_patch = raster((olive_color - olive_color.mean(axis=(0, 1))) * 0.75 + [105, 119, 87])
     olive_patch = olive_patch.resize((256, 256), Image.Resampling.LANCZOS)
-    olive = Image.fromarray(np.tile(np.asarray(olive_patch), (2, 2, 1)))
+    olive = Image.fromarray(np.tile(np.asarray(olive_patch), (2, 2, 1))) if receiver is None else vein_chart()
     needle = np.asarray(needle, float)
     needle_grey = needle.mean(axis=2, keepdims=True)
     needle = raster((needle_grey + (needle - needle_grey) * 0.78) * 0.81 + [24, 26, 19])

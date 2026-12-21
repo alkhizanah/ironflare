@@ -53,6 +53,8 @@ pub const Preset = struct {
     label: [:0]const u8,
     // Signed radians. A negative angle reverses the scene's solar azimuth.
     angle: f32 = 0,
+    // Rotate around the horizon independently of the solar elevation.
+    azimuth: f32 = 0,
     direct: Color = @splat(1),
     fill: Color = @splat(1),
     // Display RGB for the sky. Sky illumination uses a separate linear gain.
@@ -72,7 +74,10 @@ pub const Preset = struct {
         const flat = Vec3{ .x = scene.direction.x, .z = scene.direction.z };
         const axis = if (flat.length() < 0.0001) Vec3{ .x = 1 } else flat.normalize();
         var light = scene;
-        light.direction = axis.scale(@cos(p.angle) * std.math.sign(p.angle));
+        const c = @cos(p.azimuth);
+        const s = @sin(p.azimuth);
+        const source = Vec3{ .x = axis.x * c + axis.z * s, .z = axis.z * c - axis.x * s };
+        light.direction = source.scale(@cos(p.angle) * std.math.sign(p.angle));
         light.direction.y = @sin(@abs(p.angle));
         const lum = scene.sun[0] * 0.2126 + scene.sun[1] * 0.7152 + scene.sun[2] * 0.0722;
         for (0..3) |i| {
@@ -87,14 +92,14 @@ pub const Preset = struct {
 };
 
 pub const choices = [_]Preset{
-    .{ .id = .dawn, .label = "Dawn", .angle = 0.185, .direct = .{ 1.17, 0.82, 0.72 }, .fill = .{ 0.89, 0.89, 1.05 }, .top = .{ 0.32, 0.48, 0.74 }, .rim = .{ 1.0, 0.80, 0.68 }, .ambient = 0.75, .clouds = 0.40 },
+    .{ .id = .dawn, .label = "Dawn", .angle = 0.185, .direct = .{ 1.17, 0.82, 0.72 }, .fill = .{ 0.98, 0.96, 1.06 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 1.0, 0.80, 0.68 }, .ambient = 0.83, .clouds = 0.40 },
     .{ .id = .midday, .label = "Midday", .clouds = 0.22 },
-    .{ .id = .golden_hour, .label = "Golden Hour", .angle = -0.22, .direct = .{ 1.29, 0.87, 0.51 }, .fill = .{ 0.92, 0.82, 1.00 }, .top = .{ 0.17, 0.25, 0.46 }, .rim = .{ 1.0, 0.63, 0.23 }, .ambient = 0.60, .clouds = 0.50, .sunset = 1 },
-    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.18, 0.185, 0.19 }, .fill = .{ 0.95, 0.96, 1.01 }, .top = .{ 0.215, 0.228, 0.245 }, .rim = .{ 0.451, 0.467, 0.478 }, .ambient = 0.99, .clouds = 1 },
-    .{ .id = .rainy, .label = "Rainy", .angle = 0.72, .direct = .{ 0.19, 0.22, 0.255 }, .fill = .{ 0.83, 0.91, 0.97 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.43, 0.50, 0.56 }, .ambient = 0.87, .clouds = 1, .rain = 1, .lamps = 0.46 },
-    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.40, 0.52, 0.68 }, .fill = .{ 0.74, 0.81, 0.96 }, .top = .{ 0.022, 0.049, 0.122 }, .rim = .{ 0.15, 0.235, 0.355 }, .ambient = 0.36, .night = 1, .lamps = 1 },
-    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.32, 0.47, 0.57 }, .fill = .{ 0.69, 0.81, 0.90 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.10, 0.22, 0.31 }, .ambient = 0.34, .night = 1, .curtain = 1, .lamps = 1 },
-    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.28, 0.335, 0.45 }, .fill = .{ 0.73, 0.76, 0.93 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.125, 0.192, 0.31 }, .ambient = 0.32, .night = 1, .dust = 1, .lamps = 0.72 },
+    .{ .id = .golden_hour, .label = "Golden Hour", .angle = -0.235, .azimuth = 1.385, .direct = .{ 1.36, 0.88, 0.47 }, .fill = .{ 1.12, 0.90, 1.00 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 1.0, 0.63, 0.23 }, .ambient = 0.70, .clouds = 0.50, .sunset = 1 },
+    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.18, 0.185, 0.19 }, .fill = .{ 0.97, 0.96, 0.98 }, .top = .{ 0.163, 0.18, 0.205 }, .rim = .{ 0.316, 0.328, 0.347 }, .ambient = 0.99, .clouds = 1 },
+    .{ .id = .rainy, .label = "Rainy", .angle = 0.72, .direct = .{ 0.19, 0.22, 0.255 }, .fill = .{ 0.78, 0.87, 0.94 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.43, 0.50, 0.56 }, .ambient = 0.87, .clouds = 1, .rain = 1, .lamps = 0.46 },
+    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.49, 0.65, 0.89 }, .fill = .{ 0.62, 0.75, 0.96 }, .top = .{ 0.003, 0.018, 0.068 }, .rim = .{ 0.063, 0.16, 0.305 }, .ambient = 0.32, .night = 1, .lamps = 1.14 },
+    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.19, 0.54, 0.67 }, .fill = .{ 0.48, 0.74, 0.90 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.10, 0.22, 0.31 }, .ambient = 0.34, .night = 1, .curtain = 1, .lamps = 1.38 },
+    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.295, 0.36, 0.52 }, .fill = .{ 0.74, 0.81, 1.03 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.125, 0.192, 0.31 }, .ambient = 0.32, .night = 1, .dust = 1, .lamps = 0.55 },
 };
 
 test "IDs survive reordering, invalid saves and legacy debug names" {

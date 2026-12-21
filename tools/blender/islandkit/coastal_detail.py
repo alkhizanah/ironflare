@@ -124,7 +124,7 @@ def planks():
     return rgb(g[:, :, None] * [1.15, 0.978, 0.779])
 
 
-def charts(source, out):
+def charts(source, out, patches=None):
     # Aligned JPEG coefficient insertion and ETC block replacement keep every
     # other chart byte-identical after decompression. Terminal shared mip blocks
     # retain the original coarse atlas average.
@@ -136,10 +136,13 @@ def charts(source, out):
     assert (w, h, alpha) == (*ATLAS_SIZE, 0)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         path = Path(tmp) / "patch.jpg"
-        for x, tile in ((256, machinery()), (1792, planks())):
+        if patches is None:
+            patches = ((256, 1024, machinery()), (1792, 1024, planks()))
+        for x, y, tile in patches:
+            assert tile.size == (256, 256) and x % 256 == y % 256 == 0
             tile.save(path, quality=94, subsampling=0)
             raw = subprocess.run(
-                ["jpegtran", "-optimize", "-drop", f"+{x}+1024", str(path)],
+                ["jpegtran", "-optimize", "-drop", f"+{x}+{y}", str(path)],
                 input=raw,
                 stdout=subprocess.PIPE,
                 check=True,
@@ -153,7 +156,7 @@ def charts(source, out):
                     width = w >> level
                     enc = etcpak.compress_etc2_rgb(tile.convert("RGBA").tobytes(), side, side)
                     for row in range(side // 4):
-                        start = offset + 8 * ((row + (1024 >> level) // 4) * (width // 4) + (x >> level) // 4)
+                        start = offset + 8 * ((row + (y >> level) // 4) * (width // 4) + (x >> level) // 4)
                         stride = side * 2
                         etc[start : start + stride] = enc[row * stride : (row + 1) * stride]
                     tile = tile.resize((side // 2, side // 2), Image.Resampling.BOX)
@@ -165,6 +168,52 @@ def charts(source, out):
 
 def span(x):
     return (x - x.min()) / max(np.ptp(x), 0.0001)
+
+
+def turn_normals(p, n, mask):
+    """Smooth the circumference, retaining the lathe profile at lips and feet."""
+    x, _, z = p[mask].T
+    length = np.hypot(x, z)
+    up = n[mask, 1]
+    sign = np.sign(n[mask, 0] * x + n[mask, 2] * z)
+    factor = sign * np.sqrt(np.maximum(0, 1 - up * up)) / np.maximum(length, 1e-6)
+    n[mask, 0], n[mask, 2] = x * factor, z * factor
+
+
+def fit_hoops(path, dest, p, n, c, uv, f):
+    """Refit the metal to the stave profile. The old five-sided middle
+    LOD bands disappeared through the eight-sided wooden body."""
+    from climbers import WHITE, Mesh, read
+
+    doc, _, _, _, _, ao, _ = read(path)
+    tex = uv.astype(float) / 65535 * ATLAS_SIZE
+    src = doc, p, n, tex, c[:, :3], ao, f
+    mesh = Mesh(0)
+    mesh.keep(src, (tex[f, 1] > 1024).all(1))
+    sides = 8 if ".lod1." in path.name else 14
+    phi = np.arange(sides) * 2 * np.pi / sides
+    radial = np.column_stack((np.cos(phi), np.zeros(sides), np.sin(phi)))
+    j = np.arange(sides)
+    nxt = (j + 1) % sides
+    faces = np.vstack((np.column_stack((j, j + sides, nxt)), np.column_stack((nxt, j + sides, nxt + sides))))
+    for index, y in enumerate((0.10, 0.26, 0.64, 0.80)):
+        # Inset edges bury the ends of the bevels in the staves. Budget
+        # a top bevel on the three most visible bands at medium distance.
+        profile = [(-0.035, -0.001), (-0.025, 0.013), (0.025, 0.013), (0.035, -0.001)]
+        if sides == 8:
+            profile = profile[1:] if index else profile[1:3]
+        for (a, dr), (b, ds) in zip(profile, profile[1:]):
+            h = y + np.array([a, b])
+            r = np.interp(h, [0, 0.24, 0.46, 0.68, 0.9], [0.355, 0.425, 0.44, 0.425, 0.355]) + [dr, ds]
+            points = np.vstack([radial * radius + [0, height, 0] for radius, height in zip(r, h)])
+            normals = radial * (b - a) + [0, r[0] - r[1], 0]
+            normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+            steel = np.array([76, 81, 82]) if dr == ds else np.array([122, 128, 128] if dr > ds else [44, 41, 39])
+            grain = 0.95 + 0.07 * np.sin(3 * phi + 1.4 * index)
+            pigment = np.vstack([grain[:, None] * steel * gain for gain in (0.86, 1.08)])
+            mesh.add(points, np.tile(normals, (2, 1)), [WHITE] * (sides * 2), pigment,
+                     [204] * sides + [236] * sides, faces)
+    mesh.save(src, dest / path.name)
 
 
 def paint_harbour(name, p, n, c, uv, faces):
@@ -225,17 +274,14 @@ def paint_harbour(name, p, n, c, uv, faces):
         wood(top, 0.5 + x / 0.8, 0.5 + z / 0.8)
         rgb[shell] = [213, 187, 155]
         rgb[shell] *= (0.87 + 0.16 * np.sin(np.pi * y[shell] / 0.92))[:, None]
-        rgb[~shell] *= (0.96 + 0.44 * np.maximum(up[~shell], 0) - 0.25 * np.maximum(-up[~shell], 0))[:, None]
-        rgb[~shell] *= [1.14, 1.02, 0.91]
+        turn_normals(p, n, shell & (r > 0.30) & (abs(up) < 0.60))
+        # Cooler weathering where the barrel touches the ground.
+        rgb[shell & (y < 0.02)] *= [0.83, 0.87, 0.92]
     elif name == "crates":
         for group in components(faces.reshape(-1, 1), len(p)):
             mid = p[group].mean(0)
             a = mid[0]
             b = mid[1]
-            if a < -0.68:
-                rgb[group] = [182, 149, 104]
-                project(group, 2029, 1005)
-                continue
             tone = (
                 [194, 173, 143]
                 if b < 0.13
@@ -245,17 +291,30 @@ def paint_harbour(name, p, n, c, uv, faces):
                     else ([103, 158, 170] if 0.36 < b < 0.61 and a < 0 else [245, 222, 184])
                 )
             )
-            if abs(n[group, 1].mean()) > 0.66:
-                axis = 2
-            else:
-                axis = 0 if np.ptp(x[group]) > np.ptp(z[group]) else 2
-            q = p[group, axis]
-            t = p[group, 1 if abs(n[group, 1].mean()) <= 0.66 else 0]
-            u = (0.5 + np.ptp(t) * 0.5) + (span(t) - 0.5) * np.clip(np.ptp(t) * 0.95, 0.045, 0.45)
+            # Align the oak grain with the long edge, including tilted
+            # planks on the small crate. Select a different cut per board.
+            centered = p[group] - mid
+            _, _, axes = np.linalg.svd(centered, full_matrices=False)
+            # Give the two projected axes a canonical grain direction.
+            axes *= np.sign(axes[np.arange(len(axes)), np.argmax(abs(axes), axis=1)])[:, None]
+            along, across = (centered @ axes[:2].T).T
+            width = np.ptp(across)
+            if a < -0.68:
+                # Two coils of sun-bleached rope sit beside the pallet.
+                # Take the weave between seams of the existing sail chart.
+                u = 25 + 170 * span(along)
+                v = 34 + 0.63 * u + 42 * span(across)
+                uv[group] = np.rint(np.column_stack([1280 + u, 768 + v]) / ATLAS_SIZE * 65535)
+                ridge = 0.94 + 0.09 * up[group] - 0.13 * np.exp(-y[group] / 0.08)
+                rgb[group] = np.array([250, 242, 217]) * ridge[:, None]
+                continue
+            plank = int(abs(mid @ [13, 19, 23])) % 6 + 1
+            cut = (32 * plank + 16) + (span(across) - 0.5) * np.clip(width * 170, 12, 72)
             uv[group] = np.rint(
-                np.column_stack([1798 + 242 * u.clip(0.01, 0.99), 1030 + 241 * span(q)]) / ATLAS_SIZE * 65535
+                np.column_stack([1792 + cut.clip(5, 250), 1030 + 241 * span(along)]) / ATLAS_SIZE * 65535
             )
-            rgb[group] = np.array(tone) * (0.88 + 0.11 * n[group, 1, None] + 0.07 * np.cos(mid[0] * 16))
+            tint = 0.94 + 0.09 * n[group, 1] + 0.055 * np.cos(mid[0] * 16)
+            rgb[group] = np.array(tone) * (tint - 0.18 * np.exp(-y[group] / 0.12))[:, None]
     elif name in ("chair", "kafe", "taverna"):
         painted = old[:, 1] < 512
         if name == "chair":
@@ -276,12 +335,42 @@ def paint_harbour(name, p, n, c, uv, faces):
         if name == "sack":
             rgb *= [1.04, 0.88, 0.70]
             rgb[abs(y - 0.575) < 0.032] *= [0.66, 0.53, 0.45]
+        if name in ("jar", "pot"):
+            # The handles are separate sweeps. Only smooth the rings
+            # turned on the wheel, preserving their horizontal mouldings.
+            if name == "jar":
+                height = [0, 0.04, 0.28, 0.50, 0.66, 0.76, 0.80, 0.83, 0.87, 0.88, 0.93, 0.95]
+                radius = [0.19, 0.23, 0.33, 0.36, 0.33, 0.24, 0.19, 0.23, 0.23, 0.16, 0.15, 0.06]
+            else:
+                height = [0, 0.06, 0.09, 0.30, 0.50, 0.68, 0.78, 0.80, 0.83, 0.87, 0.95]
+                radius = [0.17, 0.19, 0.17, 0.33, 0.372, 0.33, 0.24, 0.20, 0.22, 0.30, 0.295]
+            body = abs(r - np.interp(y, height, radius)) < 0.001
+            # Blend tangents through the belly. Keep hard edges at its
+            # joints with the neck and the raised foot.
+            slope = np.gradient(radius, height)
+            belly = body & (y > 0.19) & (y < 0.70)
+            dy = np.interp(y[belly], height, slope)
+            n[belly, 1] = -dy / np.sqrt(1 + dy * dy)
+            turn_normals(p, n, body)
+            # Glazed outer lip only. Its two isolated rings remain on
+            # the same material and use the porcelain-white atlas sample.
+            lo, hi = (0.83, 0.87) if name == "jar" else (0.87, 0.95)
+            lip = body & (y > lo - 0.001) & (y < hi + 0.001) & (abs(up) < 0.12)
+            if np.ptp(lip[faces].astype(int), axis=1).any():
+                raise ValueError("split pottery glaze")
+            project(lip, 2029, 1005)
+            glaze = [65, 108, 118] if name == "jar" else [142, 81, 53]
+            rgb[lip] = np.array(glaze) * (0.79 + 0.42 * span(y[lip]))[:, None]
+            rgb[y < 0.1] *= [0.84, 0.74, 0.67]
+            rgb[(y > 0.75) & (y < 0.81)] *= [0.74, 0.71, 0.67]
         if name == "jar":
-            rgb[(y > 0.779) & (y < 0.832)] = [224, 250, 242]
+            rgb[(y > 0.779) & (y < 0.832) & ~lip] = [224, 250, 242]
             rgb[y > 0.874] *= [0.66, 0.66, 0.61]
         if name == "pot":
             rgb[(y > 0.77) & (r < 0.25)] *= 0.69
-            rgb[(abs(y - 0.5) < 0.044) & neutral] *= [1.15, 1.1, 0.94]
+            band = (abs(y - 0.5) < 0.044) & neutral
+            rgb[band] = [192, 177, 136]
+            rgb[band & (up < 0)] *= [0.82, 0.72, 0.68]
         rgb *= (1 + 0.10 * up - 0.14 * np.exp(-np.maximum(y, 0) / 0.10))[:, None]
     elif name == "tank":
         body = (abs(x) > 0.712) & (abs(x) < 0.726) & (abs(y - 1.06) < 0.443)
@@ -599,6 +688,11 @@ def finish(path, dest):
             return
         if np.all(c[:, 3] == 255):
             paint_harbour(name, p, n, c, uv, f)
+            if name == "barrel" and ".lod2." not in path.name:
+                fit_hoops(path, dest, p, n, c, uv, f)
+                return
+            if name in ("pot", "jar", "barrel"):
+                a["NORMAL"][:] = np.rint(n * 127).clip(-127, 127)
         else:
             marina(name, p, n, c, uv)
     else:

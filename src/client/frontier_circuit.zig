@@ -9,7 +9,7 @@ pub fn paving(x: f32, z: f32, across: f32, width: f32, wear: f32) palette.Rgb {
     const canyon = t.smooth(42, 150, x);
     const dust = t.smooth(0.45, 1, @abs(across) / width) * (0.39 + canyon * 0.34);
     const chipseal = [3]f32{ 76 + 13 * mine, 78 + 3 * mine, 79 - 5 * mine };
-    const sand = [3]f32{ 144 + 6 * canyon, 121 - 9 * mine, 93 - 7 * mine };
+    const sand = [3]f32{ 159 + 6 * canyon, 132 - 9 * mine, 94 - 7 * mine };
     var color: palette.Rgb = undefined;
     for (&color, chipseal, sand) |*channel, stone, dirt| {
         channel.* = @intFromFloat((stone + (dirt - stone) * dust) * (0.88 + wear * 0.23));

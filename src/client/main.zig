@@ -2066,7 +2066,7 @@ fn session(ui_dir: []const u8) bool {
     else
         Environment.fromByte(settings.environment);
     renderer.applyEnvironment(selected);
-    defer renderer.lamps.release();
+    defer renderer.releaseEnvironment();
     if (std.c.getenv("DF_TEST") != null) std.debug.print("environment {s} on {s}\n", .{ @tagName(selected), @tagName(shared.terrain.current) });
     renderer.useMapPrograms(models_mod.ground_map != null);
     audio.rainfall = renderer.environment.rain;

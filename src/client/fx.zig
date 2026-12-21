@@ -52,6 +52,8 @@ pub const View = struct {
 
 pub const Fx = struct {
     soft: rl.Texture2D,
+    plumes: rl.Texture2D,
+    billow: rl.Texture2D,
 
     pub fn init() Fx {
         const n = 64;
@@ -77,7 +79,27 @@ pub const Fx = struct {
         rl.UnloadImage(img);
         rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_BILINEAR);
 
-        return .{ .soft = tex };
+        // A second falloff for fire and soot. Bake the broken edge on
+        // the CPU once so the particle pass still samples a single texture.
+        const noise = @import("nitrofx.zig").valueNoise;
+        var cloud = rl.GenImageColor(n, n, rl.BLANK);
+        defer rl.UnloadImage(cloud);
+        for (0..n) |j| {
+            for (0..n) |i| {
+                const u = (@as(f32, @floatFromInt(i)) + 0.5) / n;
+                const v = (@as(f32, @floatFromInt(j)) + 0.5) / n;
+                const dx = u * 2 - 1;
+                const dy = v * 2 - 1;
+                const radial = @sqrt(dx * dx + dy * dy);
+                const grain = 0.52 * noise(u * 6, v * 6, 6) + 0.31 * noise(u * 13, v * 13, 13) + 0.17 * noise(u * 29, v * 29, 29);
+                const edge = std.math.clamp((0.35 + 0.63 * grain - radial) * 3.8, 0, 1);
+                const density = edge * edge * (3 - 2 * edge) * (0.40 + 0.6 * grain);
+                rl.ImageDrawPixel(&cloud, @intCast(i), @intCast(j), .{ .r = 255, .g = 255, .b = 255, .a = byte(density) });
+            }
+        }
+        const billow = rl.LoadTextureFromImage(cloud);
+        rl.SetTextureFilter(billow, rl.TEXTURE_FILTER_BILINEAR);
+        return .{ .soft = tex, .plumes = makePlumes(), .billow = billow };
     }
 
     pub fn flash(fx: Fx, v: View, g: *const game_mod.Game) void {
@@ -94,12 +116,14 @@ pub const Fx = struct {
 
         rl.BeginBlendMode(rl.BLEND_ALPHA);
 
+        var blast = fx;
+        blast.soft = fx.billow;
         for (g.explosions.items) |e| {
             if (!e.active or e.radius < 0.6) continue;
 
-            smoke(fx, v, e, r.sun_dir);
+            smoke(blast, v, e, r.sun_dir);
 
-            if (rocket_smoke) debris(fx, v, e);
+            if (rocket_smoke) debris(blast, v, e);
         }
 
         if (rocket_smoke) {
@@ -118,6 +142,8 @@ pub const Fx = struct {
 
         if (shared.terrain.current == .desert) motes(fx, v, g.time);
 
+        if (!g.racing) drawPlumes(fx, v, g.time);
+
         rl.EndBlendMode();
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
 
@@ -130,7 +156,7 @@ pub const Fx = struct {
                 continue;
             }
 
-            fire(fx, v, e);
+            fire(blast, v, e);
         }
 
         for (g.vehicles, 0..) |car, i| {
@@ -140,7 +166,7 @@ pub const Fx = struct {
         }
 
         if (!g.racing) {
-            for (jets[0..jet_count], 0..) |jet, i| plume(fx, v, jet, g.time + @as(f32, @floatFromInt(i)) * 0.3);
+            for (jets[0..jet_count]) |jet| plumeGlow(fx, v, jet);
         }
 
         for (g.tracers.items) |t| {
@@ -216,25 +242,94 @@ pub const Fx = struct {
     }
 };
 
-fn plume(fx: Fx, v: View, jet: Jet, time: f32) void {
+// Build a small, cyclic sheet once. The shock cells stay locked to the
+// nozzle while the hot shear layer rolls downstream. No particle history.
+const plume_frames = 12;
+const plume_width = 32;
+const plume_height = 96;
+
+fn byte(x: f32) u8 {
+    return @intFromFloat(std.math.clamp(x, 0, 1) * 255 + 0.5);
+}
+
+fn makePlumes() rl.Texture2D {
+    var img = rl.GenImageColor(plume_frames * plume_width, plume_height, rl.BLANK);
+    defer rl.UnloadImage(img);
+    for (0..plume_frames) |frame| {
+        const phase = @as(f32, @floatFromInt(frame)) * (std.math.tau / @as(f32, plume_frames));
+        for (0..plume_height) |j| {
+            const t = (@as(f32, @floatFromInt(j)) + 0.5) / plume_height;
+            const tail = 1 - t;
+            const roll = @sin(22 * t - phase) + 0.46 * @sin(47 * t - 2 * phase + 1.7);
+            const axis = t * t * (0.19 * roll + 0.12 * @sin(11 * t - phase));
+            const shock = @cos(t * (32 + 19 * t) + 0.16 * roll);
+            const radius = 0.41 * (1 - 0.55 * t) + 0.066 * shock * tail;
+            for (0..plume_width) |i| {
+                const x = (@as(f32, @floatFromInt(i)) + 0.5) * (2.0 / @as(f32, plume_width)) - 1;
+                const ripple = @sin(15 * x + 38 * t - phase * 2) * @sin(7 * x - 17 * t + phase);
+                const r = @abs(x - axis + t * 0.115 * ripple) / radius;
+                const beam = @max(0, 1 - r * r);
+                const hot = std.math.clamp(beam * (1.32 - 1.56 * t + 0.21 * shock) + t * 0.22 * ripple, 0, 1);
+                const blue = @max(0, 1 - t * 4.7);
+                const edge = @max(0, 1 - @abs(x) * 1.1);
+                const wisps = @max(0, 1 - r * 0.65 + t * (0.29 * roll + 0.21 * ripple));
+                const alpha = (beam * 0.76 + wisps * 0.64) * tail * @min(1, edge * 3.5);
+                rl.ImageDrawPixel(&img, @intCast(frame * plume_width + i), @intCast(j), .{
+                    .r = byte(1 - blue * (0.84 - hot * 0.48)),
+                    .g = byte(0.25 + hot * 0.72 + blue * 0.24),
+                    .b = byte(0.035 + hot * hot * 0.64 + blue),
+                    .a = byte(alpha),
+                });
+            }
+        }
+    }
+    const texture = rl.LoadTextureFromImage(img);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
+    return texture;
+}
+
+// Give the plume a visible colour even against a sunlit wall. All packs
+// share this texture and batch. The additive pass only supplies the bloom.
+fn drawPlumes(fx: Fx, v: View, time: f32) void {
+    if (jet_count == 0) return;
+    rlgl.rlSetTexture(fx.plumes.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    for (jets[0..jet_count], 0..) |jet, index| {
+        const normal = jet.down.cross(v.eye.sub(jet.at));
+        const side = if (normal.dot(normal) < 0.0001) jet.side else normal.normalize();
+        for ([_]f32{ -1, 1 }) |sign| {
+            const clock = time * 32 + sign * 2 + @as(f32, @floatFromInt(index)) * 5;
+            const frame = @floor(@mod(clock, @as(f32, plume_frames)));
+            const u = (frame + 0.5 / @as(f32, plume_width)) / plume_frames;
+            const end_u = (frame + 1 - 0.5 / @as(f32, plume_width)) / plume_frames;
+            const root = jet.at.add(jet.side.scale(sign * 0.150));
+            const scale = jet.thrust * (0.97 + 0.055 * @sin(clock) + 0.035 * @sin(clock * 1.63));
+            const tip = root.add(jet.down.scale(0.18 + 0.91 * scale)).add(jet.side.scale(0.035 * sign * scale));
+            const a = root.sub(side.scale(0.124));
+            const b = root.add(side.scale(0.124));
+            const c = tip.add(side.scale(0.16));
+            const d = tip.sub(side.scale(0.16));
+            rlgl.rlColor4ub(255, 255, 255, byte(jet.thrust));
+            rlgl.rlTexCoord2f(u, 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(a.x, a.y, a.z);
+            rlgl.rlTexCoord2f(end_u, 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(b.x, b.y, b.z);
+            rlgl.rlTexCoord2f(end_u, 1 - 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(c.x, c.y, c.z);
+            rlgl.rlTexCoord2f(u, 1 - 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(d.x, d.y, d.z);
+        }
+    }
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+}
+
+fn plumeGlow(fx: Fx, v: View, jet: Jet) void {
     for ([_]f32{ -1, 1 }) |sign| {
         const start = jet.at.add(jet.side.scale(sign * 0.150));
-        const flicker = 0.94 + 0.045 * @sin(time * 43 + sign * 2) + 0.035 * @sin(time * 67);
-        const reach = (0.26 + 1.0 * jet.thrust) * flicker;
-        const end = start.add(jet.down.scale(reach)).add(jet.side.scale(sign * 0.05));
-
-        ribbon(fx, v, start, end, 0.155, 0.24, .{ 234, 129, 17 }, 0.58 * jet.thrust, 0);
-        ribbon(fx, v, start, start.lerp(end, 0.65), 0.085, 0.055, .{ 255, 197, 49 }, 0.70 * jet.thrust, 0);
-        sprite(fx, v, start.add(jet.down.scale(0.045)), 0.12, .{ 255, 229, 130 }, 0.58 * jet.thrust);
-
-        for (0..3) |k| {
-            const particle: f32 = @floatFromInt(k);
-            const age = @mod(time * 3.3 + particle / 3 + sign * 0.07, 1);
-            const taper = @sin(age * std.math.pi);
-            const at = start.lerp(end, age).add(jet.side.scale(taper * @sin(time * 17 + particle * 5) * 0.066));
-
-            sprite(fx, v, at, 0.105 - 0.065 * age, .{ 251, 176, 36 }, taper * 0.58 * jet.thrust);
-        }
+        const end = start.add(jet.down.scale(0.16 + 0.60 * jet.thrust));
+        ribbon(fx, v, start, end, 0.19, 0.28, .{ 255, 139, 48 }, 0.36 * jet.thrust, 0);
+        sprite(fx, v, start.add(jet.down.scale(0.033)), 0.205, .{ 110, 187, 255 }, 0.75 * jet.thrust);
     }
 }
 
@@ -449,13 +544,28 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
     const t = 1 - e.life / e.total;
     const seed = e.pos.x * 0.37 + e.pos.z * 0.61;
     const r = e.radius;
+    // Secondary fuel vents overlap. Only the initial pressure wave gets
+    // a flash, a dust ring and fragments.
+    if (e.fuel) {
+        for (0..8) |k| {
+            const fk: f32 = @floatFromInt(k + 80);
+            const d = dir(seed, fk);
+            const u = std.math.clamp((t - 0.18 * hash(seed, fk + 1)) * 1.24, 0, 1);
+            const heat = 4 * u * (1 - u);
+            const spread = r * (0.06 + 0.1 * u);
+            const at = e.pos.add(.{ .x = d.x * spread, .y = r * (0.13 * u * u - 0.055), .z = d.z * spread });
+            const tip = at.add(.{ .x = d.x * 0.26, .y = r * (0.24 + (0.41 + 0.32 * @abs(d.y)) * heat), .z = d.z * 0.26 });
+            ribbon(fx, v, at, tip, r * 0.35 * heat, r * 0.055 * heat, ramp(0.23 + 0.69 * u), 0.50 * heat, 0);
+        }
+        return;
+    }
     const burn = @min(1, t / 0.55);
     const floor = @max(shared.terrain.height(e.pos.x, e.pos.z) + 0.1, e.pos.y - 0.5);
 
     if (t < 0.12) {
-        const size = r * (2.2 + t * 10);
+        const size = r * (1.3 + t * 12);
 
-        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * 0.9, floor);
+        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * (1 - t / 0.12) * 0.82, floor);
     }
 
     if (burn < 1) {
@@ -469,7 +579,7 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
             const lt = @min(1, burn / life);
             const size = r * (0.55 + hash(seed, fk + 3.3) * 0.5) * (0.6 + lt * 0.9) * (1 - lt * lt * 0.7);
 
-            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(lt), (1 - lt) * 0.95, floor);
+            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(0.13 + 0.87 * lt), (1 - lt) * 0.44, floor);
         }
     }
 
@@ -479,9 +589,11 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
             const d = dir(seed, fk);
             const st = t / 0.6;
             const speed = r * (2.2 + hash(seed, fk) * 1.6);
-            const at = e.pos.add(d.scale(speed * st)).add(.{ .y = -6 * st * st * 0.6 });
-
-            sprite(fx, v, at, 0.09 + r * 0.03, .{ 255, 200, 120 }, (1 - st) * 1.2);
+            const travel = d.scale(speed);
+            const at = e.pos.add(travel.scale(st)).add(.{ .y = -4.9 * st * st });
+            if (at.y < floor) continue;
+            const tail = at.sub(travel.add(.{ .y = -9.8 * st }).scale(@min(st, 0.028)));
+            streak(fx, v, at, tail, 0.045 + r * 0.008, ramp(0.1 + st * 0.64), (1 - st) * 1.2);
         }
     }
 
@@ -512,9 +624,19 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
     const seed = e.pos.x * 0.71 + e.pos.z * 0.29 + 3;
     const r = e.radius;
 
-    if (t < 0.12) return;
+    if (e.fuel) {
+        const alpha = t * (1 - t);
+        for (0..4) |k| {
+            const d = dir(seed, @floatFromInt(k));
+            const at = e.pos.add(d.scale(r * 0.23)).add(.{ .y = r * (0.16 + 1.25 * t) });
+            const size = r * (0.42 + 0.68 * t);
+            sprite(fx, v, at, size, .{ 54, 48, 43 }, alpha * 1.8 * nearFade(v, at, size));
+        }
+        return;
+    }
+    if (t < 0.045) return;
 
-    const st = (t - 0.12) / 0.88;
+    const st = (t - 0.045) / 0.955;
 
     for (0..12) |k| {
         const fk: f32 = @floatFromInt(k);
@@ -527,7 +649,7 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
         // the lower soot stays warm while the dissipating edge picks up skylight.
         const shade = 55 + 20 * st + 22 * @max(0, d.dot(sun));
 
-        sprite(fx, v, at, size, .{ shade, shade * (0.94 + 0.04 * st), shade * (0.89 + 0.13 * st) }, (1 - st) * (1 - st) * 0.62 * @min(1, st * 6) * nearFade(v, at, size));
+        sprite(fx, v, at, size, .{ shade, shade * (0.94 + 0.04 * st), shade * (0.89 + 0.13 * st) }, (1 - st) * (1 - st) * 0.46 * @min(1, st * 6) * nearFade(v, at, size));
     }
 
     if (st < 0.6) {
@@ -540,7 +662,7 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
             const at = e.pos.add(.{ .x = @cos(a) * rr, .y = 0.25, .z = @sin(a) * rr });
             const k2 = st / 0.6;
 
-            sprite(fx, v, at, r * 0.7 * (0.6 + k2), dust_tint, (1 - k2) * 0.45 * nearFade(v, at, r * 0.7 * (0.6 + k2)));
+            sprite(fx, v, at, r * 0.7 * (0.6 + k2), dust_tint, @min(1, st * 15) * (1 - k2) * 0.45 * nearFade(v, at, r * 0.7 * (0.6 + k2)));
         }
     }
 }

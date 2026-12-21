@@ -8,6 +8,7 @@ pub const Finish = struct {
     /// Glazing cell on the 1024px sheets with 192px rows. The instance
     /// shader decodes -(3 + cell), preserving the existing -1/-2 tags.
     pane: ?u5 = null,
+    climber: bool = false,
 };
 
 fn mask(comptime tiles: []const u5) u32 {
@@ -37,7 +38,7 @@ pub fn forFile(file: []const u8, atlas_width: c_int) ?Finish {
     if (eq(u8, kit, "forest") and listed(name, "aframe hiproof kiosk leanto logcabin lookout outhouse porch ranger washhouse woodshed"))
         return .{ .rows = if (atlas_width == 1024) 0 else 4, .surfaces = mask(&.{ 0, 1, 2, 3, 4, 5, 6, 7, 15 }) };
     if (eq(u8, kit, "islands") and (std.mem.startsWith(u8, name, "cube") or listed(name, "dome1 dome2 arch boathouse cave1 windmill taverna kafe")))
-        return .{ .rows = 2.5, .surfaces = mask(&.{ 1, 2, 3, 4, 5 }) };
+        return .{ .rows = 2.5, .surfaces = mask(&.{ 1, 2, 3, 4, 5 }), .climber = eq(u8, name, "cube1p") };
     // The corner shop shares its upper plaster chart with the blind.
     // Tint this painted assembly with the rest of that building's trim.
     if (eq(u8, kit, "japan") and eq(u8, name, "corner"))

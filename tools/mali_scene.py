@@ -23,7 +23,9 @@ VERSION = b"#version 300 es\n"
 MARKER = b"// @scene_lighting"
 LIBRARY = b"uniform vec3 fogColor;\nvec3 toLinear("
 DRY = b"#define NO_RAIN\n#define NO_LAMPS\n#define NO_WINDOW_LIGHT\n"
-FLAGS = {"clear": DRY + b"#define NO_AIR_FOG\n", "hazy": DRY, "weather": b""}
+NO_FOG = b"#define NO_AIR_FOG\n"
+FLAGS = {"clear": DRY + NO_FOG, "hazy": DRY, "weather": b"",
+         "night": b"#define NO_RAIN\n" + NO_FOG, "rain": NO_FOG}
 
 
 # Mirror terrainlib.setFor, gfx.mapDefines and the water flag from each
@@ -72,6 +74,8 @@ def vertices(binary):
                 name = "hands"
             elif b"#define FLAT_STRUCTURE" in body or b"#define SUBURB_STREET" in body:
                 name = "street"
+            elif b"#define WHEEL_BATCH" in body:
+                name = "wheel"
             elif b"#define RIGID_MESH" in body:
                 name = "rigid"
             elif b"out vec3 worldNormal;" in body:
@@ -111,6 +115,14 @@ def fragments(binary, mode):
     # The renderer selects one filter at map load. Older Android builds
     # compile only the hard-shadow version of these surface programs.
     soft_surface = b"#define TERRAIN_DRY\n#define SOFT_STATIC\n" in binary
+    # Dry and rainy combat presets both clear fog. Older builds retained
+    # the dynamic scenery program, while still specializing the terrain.
+    combat_weather = mode in ("night", "rain")
+    specialized = combat_weather and b"#define GROUND_RECEIVER\n" in binary
+    # Older builds only shared the tile with the baked road and ground.
+    film_flag = b"#define RAIN_FILM 1\n"
+    fixed_film = film_flag if mode in ("rain", "weather") and film_flag in binary else b""
+    wet_roadside = mode == "weather" and b"#ifdef RAIN_FILM" in binary
     programs = {}
 
     def chunk(name, prefix, body):
@@ -128,39 +140,54 @@ def fragments(binary, mode):
             continue
         defines = set(re.findall(rb"^#define (\w+)", body, re.M))
         flags = FLAGS[mode]
+        if mode == "rain" and b"#elif defined(FULL_RAIN)" in binary:
+            flags += b"#define FULL_RAIN\n"
         weather = flags.replace(DRY, b"#define NO_LAMPS\n#define NO_RAIN\n")
+        if combat_weather and not specialized:
+            flags = b""
         if b"LIT_SOLID" in defines:
             if b"TERRAIN_BAKE" in defines:
                 continue  # Offline road generation.
             race = b"RACE_SURFACE" in defines
             lightmap = b"ROAD_LIGHTMAP" in defines
-            if lightmap and mode == "weather":
+            if lightmap and mode == "weather" and b"illumination.a" not in body:
                 continue  # Midday includes Forest Camp's hazy sky.
             for level in PALETTES:
+                if combat_weather and level.endswith("-race"):
+                    continue
                 if race and not level.endswith("-race"):
                     continue
                 prefix = weather + map_defines(level)
+                if fixed_film:
+                    prefix = fixed_film + prefix
+                elif lightmap and mode == "weather" and b"#ifdef RAIN_FILM" in binary:
+                    prefix = b"#define RAIN_FILM\n" + prefix
                 kind = ("road-baked" if lightmap else "road") if race else "solid"
                 plain = (not race and level not in ("suburb", "forest-race", "desert-race")
                          and b"defined(COMBAT_NO_PAINT)" in body)
                 if plain:
                     prefix += b"#define COMBAT_NO_PAINT\n"
-                if not race and not level.endswith("-race") and mode == "clear":
-                    if level == "suburb" and b"#ifdef SUBURB_DECOR" in body:
+                if not race and not level.endswith("-race") and (mode == "clear" or (specialized and plain)):
+                    if level == "suburb" and (b"#ifdef SUBURB_DECOR" in body or
+                                              b"defined(SUBURB_DECOR)" in body):
                         prefix += b"#define SUBURB_DECOR\n"
                     # Older APKs specialize only Suburb. New programs keep
                     # the general GGX calculation on the other combat maps.
                     flat = b"FLAT_STRUCTURE" in body
                     face = b"FLAT_STRUCTURE" if flat else b"SUBURB_STREET"
                     if face in body and (level == "suburb" or (plain and flat)):
-                        street = prefix + b"#define " + face + b"\n#define NO_WINDOW_LIGHT\n#define TERRAIN_DRY\n"
+                        street = prefix + b"#define " + face + b"\n"
+                        if mode == "clear":
+                            street += b"#define NO_WINDOW_LIGHT\n"
+                        street += b"#define TERRAIN_DRY\n"
                         if b"flat in mediump vec4 streetLight;" in body:
                             street += b"#define HARD_STATIC\n"
                         name = "solid-suburb-street" if level == "suburb" else f"solid-{level}-structure"
                         chunk(name, street, body)
-                if (not race and level.endswith("-race") and mode != "weather"
+                if (not race and level.endswith("-race") and (mode != "weather" or wet_roadside)
                         and b"defined(ROADSIDE)" in body):
-                    extra = b"#define ROADSIDE\n#define NO_WINDOW_LIGHT\n#define TERRAIN_DRY\n#define HARD_STATIC\n"
+                    unlit = b"" if wet_roadside else b"#define NO_WINDOW_LIGHT\n"
+                    extra = b"#define ROADSIDE\n" + unlit + b"#define TERRAIN_DRY\n#define HARD_STATIC\n"
                     chunk(f"solid-{level}-roadside", prefix + extra, body)
                 name = f"{kind}-{level}"
                 source = VERSION + prefix + body.replace(MARKER, library)
@@ -168,10 +195,16 @@ def fragments(binary, mode):
                     raise ValueError(f"Ambiguous solid mesh shader for {level}")
             continue
         if b"#ifdef FRONTIER_BAKED_DETAIL" in body:
+            if combat_weather:
+                continue
             for name, extra in (("base", b""), ("detail", b"#define FRONTIER_BAKED_DETAIL\n")):
-                programs["ground-desert-race-" + name] = VERSION + weather + extra + body.replace(MARKER, library)
+                programs["ground-desert-race-" + name] = VERSION + fixed_film + weather + extra + body.replace(MARKER, library)
             continue
         if b"uniform sampler2D groundCode;" in body:
+            if combat_weather and b"#ifdef RUNTIME_GROUND" in body:
+                weather += b"#define RUNTIME_GROUND\n"
+                if mode == "rain" and b"#ifndef RAIN_FILM" in body:
+                    weather = b"#define RAIN_FILM\n" + weather
             # Match the terrain loader's flag order, including the bank shader
             # selected for Suburb chunks whose bounds dip below the waterline.
             baked = weather + b"#define BAKED_NO_PEBBLES\n"
@@ -195,7 +228,7 @@ def fragments(binary, mode):
             # discard and opaque code are present before preprocessing.
             if b"CARLAB" in defines:
                 continue
-            name = "car"
+            name = "wheel" if b"WHEEL_BATCH" in defines else "car"
             if b"CAR_OBJECT_NORMAL" in defines:
                 name += "-race-object"
             elif b"RACE_CAR_PAINT" in defines:
@@ -203,8 +236,7 @@ def fragments(binary, mode):
         elif b"HAND_SKIN" in defines:
             name = "hands"
         elif b"VIEWMODEL_GUN" in defines:
-            # Scenery only creates the opaque packed-material program for clear skies.
-            if b"PACKED_VIEW" in defines and mode != "clear":
+            if b"PACKED_VIEW" in defines and mode != "clear" and not specialized:
                 continue
             name = "view-packed" if b"PACKED_VIEW" in defines else "view"
         elif b"LIT_PROP" in defines or b"LIT_LEAF" in defines:
@@ -268,7 +300,7 @@ def race_albedo(programs):
     """Keep the A21s race probe's albedo, coverage and glass alpha."""
     result = []
     for name, source in programs:
-        if name.startswith("car-"):
+        if name.startswith(("car-", "wheel-")):
             marker = b"#ifdef MATTE_CARS"
             alpha = b"uv.x < -1023.0 ? 0.99 : colDiffuse.a * tint.a"
         elif name.startswith(("leaf-diffuse-", "foliage-", "prop-", "wall-", "frontier-rock-")):
@@ -307,7 +339,7 @@ def a21s_screen(perf, mhz):
 def vertex_stage(name, source, inputs):
     # Mirror the vertex selection in sceneryPrograms and terrainShader.
     family = name.partition("-")[0]
-    stage = {"model": "model", "hands": "hands", "wall": "wall", "car": "rigid",
+    stage = {"model": "model", "hands": "hands", "wall": "wall", "car": "rigid", "wheel": "wheel",
              "view": "rigid", "ground": "rigid", "solid": "rigid", "road": "rigid"}.get(family, "scenery")
     if b"#define SINGLE_WALL\n" in source:
         stage = "wall-single"
@@ -318,11 +350,24 @@ def vertex_stage(name, source, inputs):
     return stage
 
 
+def check_sampler_units(reflection):
+    # gfx.ground_code_slot and lightbake.vol_slot share texture unit 10.
+    # GLSL linking alone accepts this. GLES rejects the draw if both
+    # sampler types are active in one program.
+    active = set(re.findall(r"^(groundCode|skyVol):", reflection, re.M))
+    if len(active) == 2:
+        raise ValueError("groundCode (2D) and skyVol (3D) both use texture unit 10")
+
+
 def link_pair(vert, frag):
-    result = subprocess.run(["glslangValidator", "-l", vert, frag],
+    result = subprocess.run(["glslangValidator", "-l", "-q", vert, frag],
                             capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f"Cannot link {vert} with {frag}\n{result.stdout}{result.stderr}")
+    try:
+        check_sampler_units(result.stdout)
+    except ValueError as error:
+        raise ValueError(f"{frag}: {error}") from error
 
 
 def compile_shader(compiler, core, path):
@@ -354,7 +399,8 @@ def main():
                         help="show ideal single-pass times at an assumed A21s GPU clock")
     parser.add_argument("--budget-ms", type=float, metavar="MS",
                         help="compare the modeled longest full-screen pass to this budget")
-    parser.add_argument("--mode", choices=FLAGS)
+    parser.add_argument("--mode", choices=FLAGS,
+                        help="night and rain select combat presets, weather uses dynamic scenery")
     parser.add_argument("--stage", choices=("fragment", "vertex"))
     args = parser.parse_args()
     if args.a21s_mhz is not None:

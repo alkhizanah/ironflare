@@ -138,6 +138,7 @@ def town_sheet(textures):
         chart(page, RECT[rect], rgb)
     page.save(textures/"frontier.jpg", quality=90, optimize=True, subsampling=0)
     etc_mips(textures/"frontier.etc", page)
+    return page
 
 
 def read(source):

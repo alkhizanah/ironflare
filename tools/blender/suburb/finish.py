@@ -39,7 +39,7 @@ BOXES = {"board": (8, 10, 114, 119), "kanji": (127, 9, 177, 246),
          "noren": (7, 136, 115, 245), "vending": (188, 9, 247, 245)}
 
 
-def signage(directory):
+def signage(directory, *, service=False):
     sheet = Image.new("RGB", (256, 256), "white")
     rng = np.random.default_rng(418)
     for name, (x0, y0, x1, y1) in BOXES.items():
@@ -71,6 +71,9 @@ def signage(directory):
         tile = Image.fromarray(np.uint8(np.clip(pixels, 0, 255)))
         sheet.paste(tile, (x0,y0))
     paint_signs(sheet)
+    if service:
+        from signpainting import service_panel
+        service_panel(sheet)
     sheet.save(directory / "japan_shopfront.jpg", quality=90, subsampling=0)
     write_etc(directory / "japan_shopfront.etc", sheet)
 

@@ -626,7 +626,8 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
             if (v.wreck > vehicle.wreck_time - 1.6 and @floor(before * 5) != @floor(v.wreck * 5)) {
                 const jitter = Vec3{ .x = (g.rand() - 0.5) * v.spec().width, .y = g.rand() * v.spec().height, .z = (g.rand() - 0.5) * v.spec().length * 0.8 };
 
-                g.explosions.spawn(.{ .pos = v.center().add(jitter), .radius = 1.6 + g.rand() * 1.4, .life = 0.6, .total = 0.6, .fire = true });
+                const vent = v.center().add(v.right().scale(jitter.x * 0.72)).add(v.forward().scale(jitter.z)).add(.{ .y = jitter.y * 0.30 });
+                g.explosions.spawn(.{ .pos = vent, .radius = 1.6 + g.rand() * 1.4, .life = 0.6, .total = 0.6, .fire = true, .fuel = true });
             }
 
             if (v.wreck <= 0) {

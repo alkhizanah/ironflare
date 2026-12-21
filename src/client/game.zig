@@ -262,6 +262,7 @@ pub const Explosion = struct {
     life: f32 = 0,
     total: f32 = 0,
     fire: bool = false,
+    fuel: bool = false,
 };
 
 pub const Popup = struct {

@@ -1299,18 +1299,27 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     const flen = fwd.length();
     const f = if (flen > 0.01) fwd.scale(1 / flen) else Vec3{ .z = 1 };
     const shadow = r.phase == .shadow;
-    const visibility = pvs.fromEye(v.eye);
+    const visibility = if (shadow) pvs.View{} else pvs.fromEye(v.eye);
+    const test_ridges = !shadow and propart.use_ridge and gfx.matchesCullEye(v.eye);
 
-    var order: [512]u16 = undefined;
-    var keys: [512]f32 = undefined;
-    var distances: [512]f32 = undefined;
+    const Entry = struct {
+        key: f32,
+        dist: f32,
+        index: u16,
+        ground_visible: bool,
+
+        fn less(_: void, a: @This(), b: @This()) bool {
+            return a.key < b.key;
+        }
+    };
+    var order: [512]Entry = undefined;
     var n: usize = 0;
 
-    for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |c, i| {
+    for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |*c, i| {
         const d = Vec3{ .x = c.cx - v.eye.x, .z = c.cz - v.eye.z };
-        const dist = d.length();
-
-        if (dist > 760) continue;
+        const key = d.dot(d);
+        if (key > 760 * 760) continue;
+        const dist = @sqrt(key);
         if (shadow) {
             if (dist > 200 + c.r) continue;
         } else {
@@ -1319,17 +1328,17 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
             if (!visibility.visible(.{ .x = c.cx, .z = c.cz }, c.r)) continue;
         }
 
-        order[n] = @intCast(i);
-        keys[i] = d.x * d.x + d.z * d.z;
-        distances[i] = dist;
+        // Reject empty terrain-only chunks before sorting. The coarse
+        // sphere also covers tall structures and extends beyond the mesh.
+        const hi = dist < chunk_near + c.r and c.hi.triangleCount > 0;
+        const ground_visible = on(4096) and (if (hi) gfx.boxVisible(c.hi_bounds) else c.lo.triangleCount > 0 and gfx.boxVisible(c.lo_bounds));
+        if (!ground_visible and (c.things_n == 0 or dist >= chunk_things + c.r)) continue;
+
+        order[n] = .{ .key = key, .dist = dist, .index = @intCast(i), .ground_visible = ground_visible };
         n += 1;
     }
 
-    std.mem.sort(u16, order[0..n], &keys, struct {
-        fn less(k: *[512]f32, a: u16, b: u16) bool {
-            return k[a] < k[b];
-        }
-    }.less);
+    std.mem.sort(Entry, order[0..n], {}, Entry.less);
 
     var deco = false;
 
@@ -1337,25 +1346,43 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     r.beginWorldBatch();
     defer r.endWorldBatch();
 
-    for (order[0..n]) |ci| {
+    for (order[0..n]) |entry| {
+        const ci = entry.index;
         const c = &models_mod.chunks[ci];
-        const dist = distances[ci];
+        const dist = entry.dist;
         const near = dist < chunk_near + c.r;
         const hi = near and c.hi.triangleCount > 0;
+        // Only already submitted fine terrain can hide a distant mesh.
+        // Keep the fine patches themselves and all shadow passes intact.
+        const behind_ridge = test_ridges and !near;
 
         const ground = if (hi) c.hi else c.lo;
         const bounds = if (hi) c.hi_bounds else c.lo_bounds;
 
-        if (ground.triangleCount > 0 and on(4096) and gfx.boxVisible(bounds)) {
+        // On the mobile circuits the opaque road is the first split mesh.
+        // Populate depth before shading the terrain it covers. Paint and
+        // roadside details keep their normal ordering after the terrain.
+        const draw_things = c.things_n > 0 and dist < chunk_things + c.r;
+        const road_first = assets.mobile and !shadow and draw_things and c.road_surface;
+        if (road_first and gfx.boxVisible(c.things_bounds[0]) and !(behind_ridge and propart.ridgeHidesBox(v.eye, c.things_bounds[0]))) {
+            if (!deco) {
+                r.setDeco(true);
+                deco = true;
+            }
+            r.drawRoadSurface(c.things[0], mesh.identity, dist < 220 + c.r);
+        }
+
+        if (entry.ground_visible and !(behind_ridge and propart.ridgeHidesBox(v.eye, bounds))) {
             r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance);
             if (hi and propart.use_ridge and ground.triangleCount == 28 * 28 * 2 and ci < models_mod.ridge_sections.len) {
                 propart.addRidge(v.eye, bounds, &models_mod.ridge_sections[ci]);
             }
         }
 
-        if (c.things_n > 0 and dist < chunk_things + c.r) {
-            for (c.things[0..c.things_n], c.things_bounds[0..c.things_n], 0..) |m, piece, i| {
-                if (!gfx.boxVisible(piece)) continue;
+        if (draw_things) {
+            const first: usize = @intFromBool(road_first);
+            for (c.things[first..c.things_n], c.things_bounds[first..c.things_n], first..) |m, piece, i| {
+                if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece))) continue;
 
                 if (!deco) {
                     r.setDeco(true);
@@ -1390,46 +1417,75 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
     if (r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
         if (groundbake.load(!frontier)) |b| {
-            r.useGroundLit(b.color, b.code, true, b.expanded_chroma);
+            r.useGroundLit(b.color, b.code, b.expanded_chroma);
             groundTime("loaded", started);
 
             return;
         }
     }
-    if (frontier and generate == null) return;
-    r.ground_lit = rl.LoadRenderTexture(ground_lit_size, ground_lit_size);
-
-    if (r.ground_lit.id == 0) return;
-
     const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = e * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
     const had_post = r.post;
 
     r.post = false;
-    r.ground_bake = .baking;
     defer r.post = had_post;
-    drawGroundBake(r, cam, false);
+    if (r.beginRoadBake()) |receiver| {
+        // Match tools/rebake.py's road color resolution. Keep only the
+        // mipmapped color texture after this pass, never a CPU copy.
+        const road = rl.LoadRenderTexture(1024, 1024);
+        if (road.id != 0 and road.texture.id != 0 and rlgl.rlFramebufferComplete(road.id)) {
+            drawGroundBake(r, cam, road, true);
+            r.endRoadBake(receiver, finishGroundBake(road));
+        } else {
+            if (road.id != 0) rl.UnloadRenderTexture(road);
+            r.endRoadBake(receiver, .{});
+        }
+    }
+
+    if (frontier and generate == null and (!assets.mobile or !r.canBakeFrontier(true))) return;
+    // Frontier's receiver only needs the same color map as the packaged
+    // bake. Other maps keep the full resolution classifier in alpha.
+    const size = if (frontier and generate == null) 1024 else ground_lit_size;
+    const target = rl.LoadRenderTexture(size, size);
+    if (target.id == 0) return;
+    if (target.texture.id == 0 or !rlgl.rlFramebufferComplete(target.id)) {
+        rl.UnloadRenderTexture(target);
+        return;
+    }
+
+    r.ground_bake = .baking;
+    drawGroundBake(r, cam, target, false);
 
     if (generate) |dir| {
         const folder = std.mem.sliceTo(dir, 0);
-        groundbake.save(r.ground_lit.texture, folder);
+        groundbake.save(target.texture, folder);
 
         if (r.bakingRoad()) {
-            drawGroundBake(r, cam, true);
-            groundbake.saveRoad(r.ground_lit.texture, folder);
+            drawGroundBake(r, cam, target, true);
+            groundbake.saveRoad(target.texture, folder);
         }
 
         std.process.exit(0);
     }
 
-    rl.GenTextureMipmaps(&r.ground_lit.texture);
-    rl.SetTextureFilter(r.ground_lit.texture, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureWrap(r.ground_lit.texture, rl.TEXTURE_WRAP_CLAMP);
-    r.useGroundLit(r.ground_lit.texture, r.ground_lit.texture, false, false);
+    const color = finishGroundBake(target);
+    r.useGroundLit(color, if (frontier) .{} else color, false);
     groundTime("baked", started);
 }
 
-fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, road: bool) void {
-    rl.BeginTextureMode(r.ground_lit);
+fn finishGroundBake(target: rl.RenderTexture2D) rl.Texture2D {
+    // The framebuffer owns the temporary depth buffer. Detach color before
+    // releasing it so the receiver can own just the mip chain.
+    rlgl.rlFramebufferAttach(target.id, 0, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
+    rlgl.rlUnloadFramebuffer(target.id);
+    var color = target.texture;
+    rl.GenTextureMipmaps(&color);
+    rl.SetTextureFilter(color, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(color, rl.TEXTURE_WRAP_CLAMP);
+    return color;
+}
+
+fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D, road: bool) void {
+    rl.BeginTextureMode(target);
     rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
     r.begin(cam, 0);
     rlgl.rlDisableColorBlend();
@@ -1754,6 +1810,42 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
+fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes) void {
+    const casting = r.phase == .shadow;
+    vehicleart.eye = v.eye;
+    vehicleart.soft_on = on(2048);
+
+    if (r.phase == .main) vehicleart.rank(&g.vehicles);
+
+    const cars_from = gfx.draw_tris;
+
+    if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
+
+    for (g.vehicles, 0..) |car, car_i| {
+        if (!on(1024)) break;
+
+        if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
+
+        if (nitrofx.pass == .world and r.phase == .main and car_i == driving.seat) continue;
+
+        const to = car.pos.sub(v.eye);
+        const dist = to.length();
+        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
+
+        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
+
+        if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
+
+        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
+
+        vehicleart.draw_slot = car_i;
+        const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
+        vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
+    }
+
+    if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
+}
+
 pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: *const Game, view: View, rider_aim: Vec3, dt: f32) void {
     mark(0);
 
@@ -1777,6 +1869,19 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         mark(7);
     }
 
+    // Only the opaque cars write depth here. Contact shadows and windows
+    // still need the world underneath, and keep their usual late pass.
+    var panes: vehicleart.Panes = .{};
+    const early_cars = assets.mobile and g.racing and r.phase == .main and
+        (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
+    if (early_cars) {
+        r.setDetailMode(0);
+        r.setSurface(.{ .roughness = 0.5 });
+        r.setSheen(0.75);
+        drawVehicles(r, cars, g, v, &panes);
+        r.setSheen(0);
+        mark(4);
+    }
     propart.beginRidge(g.racing and r.phase == .main and !r.skip and on(2) and gfx.matchesCullEye(v.eye) and !rlgl.rlIsStereoRenderEnabled());
     defer propart.use_ridge = false;
     const props_after_ground = assets.mobile and g.racing and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race);
@@ -1865,42 +1970,15 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     r.setSheen(0.75);
 
-    vehicleart.eye = v.eye;
-    vehicleart.soft_on = on(2048);
-
-    if (r.phase == .main) vehicleart.rank(&g.vehicles);
-
-    const cars_from = gfx.draw_tris;
-
-    if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
-
     air.view_eye = v.eye;
+    const late_from = gfx.draw_tris;
+    if (early_cars) panes.draw(r, cars) else drawVehicles(r, cars, g, v, null);
 
-    for (g.vehicles, 0..) |car, car_i| {
-        if (!on(1024)) break;
-
-        if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
-
-        if (nitrofx.pass == .world and r.phase == .main and car_i == driving.seat) continue;
-
-        const to = car.pos.sub(v.eye);
-        const dist = to.length();
-        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
-
-        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
-
-        if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
-
-        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
-
-        vehicleart.draw_slot = car_i;
-        const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
-        vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i));
+    if (r.phase == .main) {
+        const shadows_from = if (early_cars) late_from else gfx.draw_tris;
+        vehicleart.flushShadows(r);
+        car_tris += gfx.draw_tris -| shadows_from;
     }
-
-    if (r.phase == .main) vehicleart.flushShadows(r);
-
-    if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
 
     if (g.racing) nitrofx.solid(r, cars, g, v.eye);
 

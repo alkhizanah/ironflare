@@ -170,11 +170,13 @@ pub const desert = Circuit("desert", @import("desert.zig").def, .{
     .note = "Bajada highway, sandstone narrows, dry wash overlook and the western ridge",
     .sun_dir = .{ -0.38, 0.31, 0.87 },
     .sun_elevation = 0.31,
-    .ground = .{ 154, 102, 65 },
-    .gravel = .{ 155, 109, 74 },
-    .edge = .{ 107, 73, 55 },
-    .cover = .{ 119, 65, 46 },
-    .apron = .{ 163, 115, 77 },
+    // Wind-sorted sand on the flats, iron-rich layers on the cuts.
+    // Keep the compacted shoulder darker than the loose dune faces.
+    .ground = .{ 177, 145, 96 },
+    .gravel = .{ 164, 135, 95 },
+    .edge = .{ 107, 91, 70 },
+    .cover = .{ 144, 106, 70 },
+    .apron = .{ 185, 153, 108 },
     .scenery_start = .{ 0, 0 },
     .districts = .{ .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } }, .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } } },
     .sites = &.{},
@@ -418,7 +420,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 // Outwash tongues cross the exposed bedding and finish as
                 // pale grit fans. Keep the actual grade and collision untouched.
                 const fan = t.smooth(0.45, 0.67, grain * 0.48 + contours * 0.52 - grade * 0.33);
-                const talus = api.mix3(floor, .{ 186, 135, 95 }, fan * 0.56);
+                const talus = api.mix3(floor, .{ 197, 166, 117 }, fan * 0.56);
                 const shoulder = api.mix3(gravel, talus, t.smooth(1.1, 4.9 + patch * 6.0, distance + (grain - 0.5) * 3.4));
                 return api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
             }

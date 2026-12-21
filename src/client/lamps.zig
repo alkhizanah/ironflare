@@ -33,7 +33,21 @@ pub const Grid = struct {
                 const h = info.max[1] * pl.scale;
                 // Fixture bounds come from the same prop metadata as culling.
                 // Open station canopies have two recessed bays under each beam.
-                if (named(name, &.{ "lamp", "lantern", "flood", "streetlight", "lamppost", "lights" })) {
+                if (std.mem.eql(u8, info.file, "alpine/firepit.glb") and strength >= 1) {
+                    var pos = pl.pos;
+                    pos.y += 0.78 * pl.scale;
+                    stamp(data, half, cell, pos, 6);
+                    sources += 1;
+                } else if (std.mem.startsWith(u8, info.file, "alpine/") and
+                    named(name, &.{ "logcabin", "cabin", "chalet", "washhouse", "ranger", "refuge", "starthut" }))
+                {
+                    // A recessed porch light faces out from the door, not
+                    // through the centre of the roof or the building's back.
+                    var pos = pl.pos.add(shared.math.flatDir(pl.yaw).scale((info.max[2] - 0.42) * pl.scale));
+                    pos.y += @min(h * 0.61, 2.66 * pl.scale);
+                    stamp(data, half, cell, pos, 5);
+                    sources += 1;
+                } else if (named(name, &.{ "lamp", "lantern", "flood", "streetlight", "lamppost", "lights" })) {
                     var pos = pl.pos;
                     pos.y += h * (if (h < 1) @as(f32, 0.52) else 0.92);
                     stamp(data, half, cell, pos, if (h < 1) 1 else if (h < 4) 2 else 3);
@@ -43,10 +57,14 @@ pub const Grid = struct {
                     const depth = (info.max[2] - info.min[2]) * pl.scale;
                     const right = shared.math.flatDir(pl.yaw + std.math.pi / 2.0);
                     const front = shared.math.flatDir(pl.yaw);
+                    // Match the pair of cross beams specified in alpinekit/houses.py.
+                    const station = std.mem.eql(u8, info.file, "alpine/base.glb");
+                    const bay_x = if (station) 3.98 * pl.scale else width * 0.20;
+                    const bay_z = if (station) 3.62 * pl.scale else depth * 0.275;
                     for ([_]f32{ -1, 1 }) |x| {
                         for ([_]f32{ -1, 1 }) |z| {
-                            var pos = pl.pos.add(right.scale(x * width * 0.20)).add(front.scale(z * depth * 0.275));
-                            pos.y += @min(3.16 * pl.scale, h * 0.64);
+                            var pos = pl.pos.add(right.scale(x * bay_x)).add(front.scale(z * bay_z));
+                            pos.y += if (station) 3.06 * pl.scale else @min(3.16 * pl.scale, h * 0.64);
                             stamp(data, half, cell, pos, 4);
                             sources += 1;
                         }

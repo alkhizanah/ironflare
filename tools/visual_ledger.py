@@ -98,6 +98,55 @@ def texture_role(name):
     return ''
 
 
+def restore_geometry(data, name):
+    """Undo the asset packer's DFI1/DFI2 filter as in src/client/pack.zig."""
+    if data[:4] not in (b'DFI1', b'DFI2'):
+        return data
+    invalid = ValueError(f'invalid packed GLB for {name}')
+    if len(data) < 28:
+        raise invalid
+    version, length, json_size, chunk = struct.unpack_from('<III4s', data, 4)
+    start = 28 + json_size
+    if (version != 2 or chunk != b'JSON' or json_size % 4 or not start <= length < len(data)
+            or (len(data) - length) % 8
+            or struct.unpack_from('<I4s', data, start - 8) != (length - start, b'BIN\0')):
+        raise invalid
+
+    restored = bytearray(data[:length])
+    restored[:4] = b'glTF'
+    has_padding = False
+    for offset, entry in struct.iter_unpack('<II', data[length:]):
+        count = entry & 0x7fffffff
+        padded = entry != count
+        end = offset + count * (8 if padded else 2)
+        if offset % 2 or offset < start or count < 128 or end > length:
+            raise invalid
+        start = end
+        if padded:
+            if data[:4] != b'DFI2' or any(data[offset + 6 * count:end]):
+                raise invalid
+            has_padding = True
+            for i in range(6):
+                restored[offset + i:end:8] = data[offset + i:offset + 6 * count:6]
+            for i in (6, 7):
+                restored[offset + i:end:8] = bytes(count)
+            continue
+
+        # Indices are delta encoded in groups of 512 with separate byte planes.
+        previous = 0
+        for base in range(offset, end, 1024):
+            size = min(512, (end - base) // 2)
+            block = []
+            for i in range(size):
+                value = data[base + i] | (data[base + size + i] << 8)
+                previous = (previous + ((value >> 1) ^ -(value & 1))) & 0xffff
+                block.append(previous)
+            struct.pack_into(f'<{size}H', restored, base, *block)
+    if data[:4] == b'DFI2' and not has_padding:
+        raise invalid
+    return bytes(restored)
+
+
 def glb_metadata(data, name):
     signature, version, length, json_length, chunk = struct.unpack_from('<4sIII4s', data)
     if signature != b'glTF' or version != 2 or length != len(data) or chunk != b'JSON':
@@ -174,6 +223,8 @@ def asset_row(entry, encoded, packaged_bytes=None, container=''):
     unwrapped = entry.removesuffix('.zst')
     asset_id = unwrapped
     payload = decompress(encoded) if unwrapped != entry else encoded
+    if unwrapped.endswith('.glb'):
+        payload = restore_geometry(payload, asset_id)
     row = {
         'asset_id': asset_id, 'entry': entry, 'container': container,
         'packaged_bytes': packaged_bytes, 'encoded_bytes': len(encoded),

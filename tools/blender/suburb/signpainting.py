@@ -75,3 +75,52 @@ def paint(sheet):
         oval((x+4,208,x+24,230),"#8c4a30" if i else "#356c73")
         text(x+14,217,"茶" if i else "水",15,paper)
     sheet.paste(result.resize(sheet.size, Image.Resampling.LANCZOS))
+
+
+def service_panel(sheet):
+    """Pack the vending column only. Preserve the menu, flag and timber sign."""
+    def rect(x0, y0, x1, y1):
+        return tuple(round(i*S) for i in (x0, y0, x1, y1))
+
+    # Work at print resolution for fractional-width rolled edges and screw slots.
+    art = sheet.resize((256*S, 256*S), Image.Resampling.BICUBIC)
+    side = art.crop(rect(186, 7, 250, 175))
+    cans = art.crop(rect(186, 180, 250, 250))
+    d = ImageDraw.Draw(art)
+    d.rectangle(rect(186, 0, 255, 255), '#eeeae1')
+    art.paste(side.resize((64*S, 104*S), Image.Resampling.LANCZOS), (186*S, 4*S))
+    art.paste(cans.resize((64*S, 48*S), Image.Resampling.LANCZOS), (186*S, 204*S))
+
+    def line(x, y, u, v, ink, w=1):
+        d.line(rect(x, y, u, v), fill=ink, width=round(w*S))
+
+    def rebate(left, top, right, bottom):
+        d.rectangle(rect(left, top, right, bottom), outline='#89857e', width=S)
+        line(left+1, bottom+1, right, bottom+1, '#ffffff')
+        line(right+1, top, right+1, bottom, '#ffffff')
+        for x in (left+2, right-2):
+            for y in (top+2, bottom-2):
+                d.ellipse(rect(x-.8, y-.8, x+.8, y+.8), '#65645d')
+                line(x-.5, y+.6, x+.5, y+.6, '#ffffff', .5)
+
+    # Painted steel back, folded side flanges and the separate compressor door.
+    rebate(192, 116, 244, 196)
+    for x in (197, 239):
+        line(x, 122, x, 161, '#c5c0b6', 1.5)
+        line(x+1, 122, x+1, 161, '#ffffff')
+    rebate(195, 166, 241, 193)
+    for y in range(171, 191, 3):
+        for x in (199, 219):
+            line(x, y-1, x+17, y-1, '#ffffff')
+            line(x, y, x+17, y, '#66645f', 1.5)
+            line(x, y+.5, x+17, y+.5, '#383b3a', .75)
+
+    # Weatherproof service label with an amber electrical warning and barcode.
+    d.rectangle(rect(216, 143, 235, 158), '#fcfbf4', '#afaba1', width=3)
+    d.rectangle(rect(217, 144, 234, 147), '#e39c2f')
+    for y, length in ((149, 14), (151, 10), (153, 15)):
+        line(218, y, 218+length, y, '#655e53', .75)
+    for x in (218, 219.5, 220.5, 222, 224, 225, 226.5, 228.5, 230, 232):
+        line(x, 155, x, 157, '#292c2e', .75)
+    panel = art.crop(rect(186, 0, 256, 256))
+    sheet.paste(panel.resize((70, 256), Image.Resampling.LANCZOS), (186, 0))

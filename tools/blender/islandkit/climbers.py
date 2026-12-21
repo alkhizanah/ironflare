@@ -1,8 +1,8 @@
-"""Replace printed harbour vines and solid plant crowns in the finished pass-2 kit.
+"""Replace printed harbour vines and solid plant crowns in the Islands kit.
 
-Run from the repository root with --input pointing at the pass-2 assets
-directory and --output at a separate staging assets directory. All growth
-uses the original opaque harbour primitive, vertex AO and atlas.
+Use the frozen mapforge-pass-3/assets input with the pass-2 finishes applied.
+Overlay this output on a staging copy of that input before running coastal_detail.py.
+All growth uses the original opaque harbour primitive, vertex AO and atlas.
 """
 
 import argparse
@@ -90,62 +90,82 @@ class Mesh:
                     faces.extend(((a, b, b + sides), (a, b + sides, a + sides)))
         self.add(points, normals, tex, pigment, [240] * len(points), faces)
 
-    def spray(self, stem, tip, width, normal, flower=True, hue=1.0):
-        """Four-sided, folded and pointed. Shared ridges keep a solid back when
-        the eye moves past the side of the plant. Tight crops sample petal folds."""
+    def spray(self, stem, tip, width, normal, flower=True, hue=1.0, *, broad=False):
+        """A folded bract along a raised vein with uneven, curled shoulders.
+
+        Both windings share one crease. This is the opaque architecture
+        material, so gaps in the plant and its shadow are real geometry.
+        """
         v = unit(tip - stem)
         cross = unit(np.cross(v, normal))
         face = np.cross(cross, v)
-        mid = 0.31 * stem + 0.69 * tip
+        tilt = np.sin(len(self.faces) * 1.613)
+        lateral = width * cross
+        depth = width * face
+        spine = tip - stem
         p = [
             stem,
-            mid + cross * width,
-            tip + face * width * 0.35,
-            mid - cross * width * 0.72 + face * width * 0.51 - v * width * 0.6,
+            stem + spine * (0.34 + 0.10 * tilt) + lateral * 0.74 - depth * 0.28,
+            tip + depth * (0.24 + 0.37 * tilt),
+            stem + spine * (0.48 + 0.13 * tilt) - lateral * 0.61 - depth * (0.41 - 0.24 * tilt),
         ]
         n = [
-            unit(face * 0.64 - v * 0.35 - cross * 0.12),
-            unit(face * 0.57 + cross * 0.69),
-            unit(face * 0.74 + v * 0.56),
-            unit(face * 0.85 - cross * 0.66),
+            unit(face - v * 0.31),
+            unit(face + cross * 0.54 + v * 0.18),
+            unit(face + v * 0.32),
+            unit(face - cross * 0.58 - v * 0.16),
         ]
-        tex = np.array([[0, 0.52], [0.58, 0.04], [1, 0.45], [0.69, 0.99]])
+        tex = np.array([[0.5, 0], [0.02, 0.34], [0.5, 1], [0.98, 0.48]])
         if flower:
-            tex = [1709, 741] + 135 * tex
-            rgb = np.array([[137, 138, 126], [250, 241, 232], [255, 255, 252], [247, 230, 242]])
+            tex = [137, 1036] + tex * [108, 230]
+            rgb = np.array([[231, 206, 181], [240, 224, 240], [255, 247, 255], [212, 192, 215]])
         else:
-            tex = [15, 1035] + 216 * tex
-            rgb = np.array([[119, 142, 62], [193, 222, 80], [250, 255, 147], [193, 202, 67]])
-        faces = [[0, 2, 1], [0, 3, 2], [0, 1, 3], [1, 2, 3]]
-        self.add(p, n, tex, rgb * hue, [208, 240, 240, 240], faces)
+            tex = [10, 1036] + tex * [108, 230]
+            rgb = np.array([[150, 159, 86], [227, 240, 178], [244, 251, 203], [209, 228, 154]])
+        # Give the larger exposed leaves curved shoulders and curling
+        # tips. The smaller shoots can share a single fold per side.
+        faces = [(0, 2, 1), (0, 3, 2)]
+        ao = [196, 238, 231, 222]
+        if broad:
+            p += [
+                stem + spine * 0.68 + lateral * 0.54 - depth * 0.13,
+                stem + spine * 0.74 - lateral * 0.49 + depth * (0.07 + 0.14 * tilt),
+            ]
+            n += [unit(n[1] + n[2]), unit(n[3] + n[2])]
+            shoulders = np.array([[0.14, 0.68], [0.87, 0.74]])
+            tex = np.vstack((tex, [137 if flower else 10, 1036] + shoulders * [108, 230]))
+            rgb = np.vstack((rgb, rgb[[1, 3]]))
+            ao += [245, 236]
+            faces.extend([(1, 2, 4), (3, 5, 2)])
+        self.add(p, n, tex, rgb * hue, ao, faces + [t[::-1] for t in faces])
 
     def tuft(self, root, normal, radius, pink=True, segments=6):
-        """A small asymmetric cup of bracts. Each lobe has its own pitch and
-        the colour chart continues across the raised centre of the spray."""
+        """A rosette with three bracts cupping a pale centre."""
         rng = self.rng
         normal = unit(normal)
         u = unit(np.cross(normal, SKY if abs(normal[1]) < 0.94 else OUT))
         v = np.cross(normal, u)
         pitch = rng.uniform(0, 2 * np.pi)
         aspect = rng.uniform(0.65, 0.93)
-        center = root + radius * (normal * 0.52 + u * rng.uniform(-0.28, 0.28))
-        pos = [root, center + normal * 0.42 * radius]
-        normals = [-normal, normal]
+        center = root + radius * (normal * 0.32 + u * rng.uniform(-0.15, 0.15))
+        # Alternate outer tips and inner folds, rather than a convex disc.
+        pos, normals = [root, center], [-normal, normal]
         tex = [[0.5, 0.5], [0.5, 0.5]]
-        rgb = [[106, 128, 105], [255, 250, 245]] if pink else [[87, 115, 62], [234, 246, 157]]
+        rgb = [[112, 127, 115], [255, 255, 255]] if pink else [[84, 118, 64], [193, 218, 139]]
         faces = []
         for i in range(segments):
             a = pitch + (i + rng.uniform(-0.12, 0.12)) * 2 * np.pi / segments
             x, y = np.cos(a), np.sin(a)
             d = u * x + v * y * aspect
-            pos.append(center + radius * (d * rng.uniform(0.78, 1.18) + normal * rng.uniform(-0.29, 0.29)))
+            reach = rng.uniform(0.53, 0.78) if i % 2 else rng.uniform(0.96, 1.23)
+            pos.append(center + radius * (d * reach + normal * rng.uniform(-0.17, 0.39)))
             normals.append(unit(normal * 0.76 + d * 0.55))
             tex.append([0.5 + 0.49 * x, 0.5 + 0.49 * y])
-            rgb.append(np.array([215, 229, 219] if pink else [183, 220, 110]) * rng.uniform(0.86, 1.15))
+            rgb.append(np.array([237, 233, 231] if pink else [174, 224, 109]) * rng.uniform(0.86, 1.15))
             j = (i + 1) % segments + 2
             faces.extend(((1, i + 2, j), (0, j, i + 2)))
-        chart = [1708, 743] + np.array(tex) * 135 if pink else [16, 1038] + np.array(tex) * 213
-        self.add(pos, normals, chart, rgb, [176, 240] + [224] * segments, faces)
+        chart = [1708, 743] + np.array(tex) * 135 if pink else [10, 1036] + np.array(tex) * [108, 230]
+        self.add(pos, normals, chart, rgb, [176, 248] + [227] * segments, faces)
 
     def spike(self, base, tip, width, normal, pink=True):
         """Two opposed bracts on one node. The fold has independently tilted
@@ -172,8 +192,8 @@ class Mesh:
             rgb = np.array([[123, 152, 49], [222, 242, 88], [255, 255, 119], [176, 224, 84]]) * rng.uniform(
                 0.85, 1.06
             )
-            tile = np.array([13, 1036])
-            length = 218
+            tile = np.array([10, 1036])
+            length = np.array([108, 230])
         tex = tile + length * np.array([[0.1, 0.5], [0.76, 1], [0.96, 0.57], [0.93, 0.03]])
         self.add(p, normals, tex, rgb, [192, 240, 240, 240], [(0, 1, 2), (2, 1, 0), (0, 2, 3), (3, 2, 0)])
 
@@ -265,15 +285,15 @@ def wall_growth(mesh, budget, far=False):
         root[-2],
         (-1.08, 2.74, 0.115),
         (-0.64, 3.11, 0.104),
-        (-0.26, 3.14, 0.106),
-        (0.15, 3.48, 0.118),
-        (0.45, 3.64, 0.154),
-        (0.84, 3.69, 0.11),
-        (1.31, 3.63, 0.118),
-        (1.59, 3.42, 0.112),
+        (-0.20, 3.36, 0.106),
+        (0.23, 3.37, 0.118),
+        (0.56, 3.48, 0.154),
+        (0.94, 3.43, 0.11),
+        (1.44, 3.69, 0.118),
+        (2.02, 3.74, 0.112),
     ]
-    whip = [spread[2], (-0.27, 2.94, 0.11), (-0.11, 2.67, 0.12), (0.28, 2.51, 0.146)]
-    drape = [spread[-3], (0.99, 3.4, 0.09), (0.9, 3.09, 0.122), (1.03, 2.78, 0.108)]
+    whip = [spread[2], (-0.46, 2.77, 0.11), (-0.57, 2.55, 0.12), (-0.42, 2.32, 0.146)]
+    drape = [spread[-3], (1.14, 3.23, 0.09), (1.04, 2.88, 0.122), (1.30, 2.53, 0.108)]
     fork = [root[-1], (-1.63, 3.24, 0.103), (-1.77, 3.66, 0.139), (-1.61, 3.76, 0.01), (-1.54, 3.74, -0.31)]
     tail = [fork[1], (-1.94, 2.97, 0.113), (-1.81, 2.61, 0.08), (-1.93, 2.18, 0.11)]
     shoot = [root[3], (-1.04, 1.65, 0.064), (-0.95, 1.99, 0.08)]
@@ -419,23 +439,39 @@ def roof_growth(mesh, budget):
     start = len(mesh.faces)
     for path in lines:
         mesh.branch(path, 0.03, 0.012)
+    # Place small rosettes at the attachment forks, then intersperse
+    # individual leaves down the runners using the remaining allowance.
+    first = len(mesh.positions)
+    anchors = (main[3], side[2], bridge[2], main[5], bridge[-2], side[1], main[4], main[6])
+    for i, node in enumerate(anchors[:8 if budget >= 150 else 3]):
+        normal = unit(SKY + np.array([0.31 * np.sin(i), 0, 0.51 * np.cos(i)]))
+        for j in range(3):
+            angle = 1.73 * i + 2.1 * j
+            stem = normal * (0.15 if j == 2 else 0.07)
+            tip = node + stem + (0.25 + 0.10 * np.cos(angle * 3.43)) * np.array([np.cos(angle), 0, np.sin(angle)])
+            mesh.spray(node, tip, 0.162, normal, i not in (1, 4, 5) and j != 2, 0.89 + 0.12 * j)
     count = (budget - len(mesh.faces) + start) // 4
     # The horizontal shoots wrap the pergola rails. Folds face the sky,
     # and project laterally over the beam instead of adding a tall canopy.
-    for k in range(count):
+    broad = count // 4 if budget >= 150 else 0
+    for k in range(count - broad):
         path = lines[k % 3]
         if k % 3 == 0:
             path = path[2 if budget >= 150 else 1 :]
         j = (k // 3) % (len(path) - 1)
-        a = path[j] * 0.4 + path[j + 1] * 0.6
+        t = 0.50 + 0.44 * np.sin(1.73 * k)
+        a = path[j] * (1 - t) + path[j + 1] * t
         theta = k * 2.4
-        b = a + np.array([0.57 * np.cos(theta), 0.11 * np.cos(theta * 3), 0.49 * np.sin(theta)])
-        mesh.spray(a, b, 0.331, SKY, k % 4 == 0)
-    begin = len(mesh.positions) - count * 4
-    q = np.array(mesh.positions[begin:])
+        reach = (0.52 if budget >= 150 else 0.58) * (1 + 0.21 * np.sin(theta * 3))
+        b = a + reach * np.array([np.cos(theta), 0.23 * np.cos(theta * 3), np.sin(theta)])
+        # Curl down and through the joists at alternating heights. Group
+        # the vivid bracts around forks, leaving exposed lengths of timber.
+        face = unit(SKY + np.array([0.49 * np.sin(theta), 0, 0.44 * np.cos(theta)]))
+        mesh.spray(a, b, reach * 0.46, face, k % 9 in (0, 1, 7), 0.98 + 0.11 * np.sin(k), broad=k < broad)
+    q = np.array(mesh.positions[first:])
     q[:, 1] = np.minimum(q[:, 1], 5.895)
     q[:, [0, 2]] = q[:, [0, 2]].clip(-2.2, 2.2)
-    mesh.positions[begin:] = list(q)
+    mesh.positions[first:] = list(q)
 
 
 def limit_reach(mesh, start):
@@ -529,7 +565,7 @@ def terrace(path, out, lod, bare):
     available = len(f) - len(mesh.faces)
     sheet = None
     if not bare:
-        roof = [202, 122, 110][lod]
+        roof = [282, 122, 110][lod]
         first = len(mesh.positions)
         start = len(mesh.faces)
         wall_growth(mesh, available - roof, far=lod > 0)
@@ -572,12 +608,25 @@ def upper_growth(mesh, budget, lod):
         [root[5], (-0.23, 5.71, -2.24), (-0.05, 5.31, -2.23)],
     ]
     if lod == 2:
-        # Very far impostor lobes at the ends of the same runners.
-        for i, j in ((2, 4), (4, 6), (6, 8)):
-            mesh.spray(np.array(root[i]), np.array(root[j]), 0.32, OUT, True)
-        mesh.spray(np.array(side[0]), np.array(side[2]), 0.26, SKY, False)
-        mesh.spray(np.array(side[2]), np.array(side[4]), 0.31, np.array([1.0, 0, 0]), True)
-        mesh.spray(np.array(side[4]), np.array(side[-1]), 0.24, np.array([1.0, 0, 0]), True)
+        # At the very last LOD keep both runners continuous. Join
+        # the bends and put a compact bract on the fork of each runner.
+        for path, axis in (
+            ([root[2], root[4], root[6], root[8]], OUT),
+            ([side[0], side[2], side[4], side[6]], np.array([1.0, 0, 0])),
+        ):
+            line = np.array(path)
+            points, faces = [], []
+            for i, a in enumerate(line):
+                tangent = line[min(3, i + 1)] - line[max(0, i - 1)]
+                dx = unit(np.cross(tangent, axis))
+                half = dx * (0.043 - i * 0.009)
+                points.extend([a - half, a + half])
+                j = 2 * i
+                if i:
+                    faces.extend([(j - 2, j - 1, j), (j, j - 1, j + 1)])
+                if i == 1:
+                    mesh.spray(a, a + dx * 0.38, 0.23, axis, True)
+            mesh.add(points, [axis] * 8, [WHITE] * 8, [[88, 71, 42]] * 8, [230] * 8, faces)
         return
     if lod == 1:
         paths = [[root[i] for i in (0, 2, 4, 6, 8)], [side[i] for i in (0, 2, 4, 6)]]
@@ -592,7 +641,9 @@ def upper_growth(mesh, budget, lod):
             j = 1 + i // 2 % (len(line) - 2)
             base, end = line[j], line[j + 1]
             face = OUT if i % 2 == 0 else np.array([1.0, 0, 0])
-            mesh.spray(base, end, 0.32 if i % 2 == 0 else 0.26, face, i != 3)
+            wing = unit(np.cross(end - base, face)) * (-1 if i % 4 < 2 else 1)
+            bud = 0.56 * base + 0.44 * end
+            mesh.spray(bud, bud + 0.36 * wing + 0.14 * face, 0.21, face, i % 3 != 2)
         return
     if lod == 0:
         for k, (line, index) in enumerate(
@@ -833,9 +884,17 @@ def citrus(path, out, lod):
             end = paths[i % 5][-1]
             a = i * 2.4
             start = end + np.array([0.22 * np.cos(a), -0.056, 0.21 * np.sin(a)])
-            mesh.spray(start, start - SKY * 0.16, 0.083, OUT, False)
-            mesh.colors[-4:] = np.array([[148, 128, 24], [222, 175, 43], [251, 213, 56], [239, 188, 38]])
-            mesh.uv[-4:] = [WHITE] * 4
+            # Keep the fruit closed and plump against the thinner blades.
+            ring = a + np.arange(3) * 2 * np.pi / 3
+            normals = np.column_stack((np.cos(ring), [-0.35] * 3, np.sin(ring)))
+            mesh.add(
+                [start, *(start - SKY * 0.092 + normals * 0.076)],
+                [SKY, *(unit(n) for n in normals)],
+                [WHITE] * 4,
+                [[148, 128, 24], [222, 175, 43], [251, 213, 56], [239, 188, 38]],
+                [204, 235, 244, 225],
+                [(0, 2, 1), (0, 3, 2), (0, 1, 3), (1, 2, 3)],
+            )
     p = np.array(mesh.positions)
     p[last:] = p[last:].clip([-1.52, 1.78, -1.11], [1.52, 3.77, 1.11])
     mesh.positions = p

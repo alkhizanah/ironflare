@@ -20,6 +20,7 @@ const carry_full: f32 = 1.6;
 const carry_rate: f32 = 7;
 const legs_blend_time: f32 = 0.15;
 const top_blend_time: f32 = 0.12;
+const landing_speed: f32 = 2.5;
 
 pub const Move = enum(u8) { stand, walk, jog, sprint };
 
@@ -59,7 +60,9 @@ pub const Gait = struct {
     sprint_carry: f32 = 0,
     low_ready: f32 = 0,
     grounded: bool = true,
+    falling_fast: bool = false,
     thrust: f32 = 0,
+    thrust_rate: f32 = 0,
     legs: Layer = .{},
     old_legs: Layer = .{},
     legs_blend: f32 = 1,
@@ -79,7 +82,7 @@ pub const Gait = struct {
         if (!g.live or moved.flatLength() > teleport) {
             const clip: Clip = if (s.dead) .death else if (s.grounded) .idle else .jump_loop;
 
-            g.* = .{ .live = true, .pos = s.pos, .grounded = s.grounded, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
+            g.* = .{ .live = true, .pos = s.pos, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
 
             return;
         }
@@ -91,7 +94,20 @@ pub const Gait = struct {
         g.vz += (moved.z / dt - g.vz) * k;
 
         const thrust: f32 = if (s.flying and !s.dead) 1 else 0;
-        g.thrust += (thrust - g.thrust) * (1 - @exp(-dt * 14));
+        // A critically damped spool keeps velocity continuous at ignition
+        // and cutoff, including a quick change of direction mid-transition.
+        if (g.thrust != thrust or g.thrust_rate != 0) {
+            const omega = 24;
+            const decay = @exp(-dt * omega);
+            const offset = g.thrust - thrust;
+            const step = (g.thrust_rate + omega * offset) * dt;
+            g.thrust = thrust + (offset + step) * decay;
+            g.thrust_rate = (g.thrust_rate - omega * step) * decay;
+            if (@abs(g.thrust - thrust) < 0.0001 and @abs(g.thrust_rate) < 0.002) {
+                g.thrust = thrust;
+                g.thrust_rate = 0;
+            }
+        }
 
         const pace = g.speed();
 
@@ -108,6 +124,9 @@ pub const Gait = struct {
         const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else if (s.gun) .idle else null;
         const legs: Clip = if (s.dead) .death else g.jumpClip(s, lengths) orelse if (g.move != .stand) loco(g.move) else act orelse .idle;
         g.grounded = s.grounded;
+        // Physics zeros vertical speed on contact. Remember the preceding
+        // descent, including remote actors with position-only vertical motion.
+        g.falling_fast = !s.grounded and (s.vertical_speed < -landing_speed or moved.y < -landing_speed * dt);
 
         const hold: f32 = if (act == .idle) std.math.clamp((pace - carry_start) / carry_full, 0, 1) else 0;
         const sprint_hold: f32 = if (legs == .sprint and !g.sideways) hold else 0;
@@ -127,7 +146,10 @@ pub const Gait = struct {
             g.sprint_carry += (sprint_hold - g.sprint_carry) * blend_carry;
         }
 
-        g.motion.update(s.pos.x, s.pos.z, s.yaw, heading, moved.flatLength(), pace, movingClip(legs), dt);
+        // The landing clip has a stationary crouch. Resume foot placement on
+        // contact so the pelvis can absorb the impact while the stride continues.
+        const stepping = movingClip(legs) or (legs == .jump_land and g.move != .stand);
+        g.motion.update(s.pos.x, s.pos.z, s.yaw, heading, moved.flatLength(), pace, stepping, dt);
         g.stepLegs(legs, lengths, dt);
         g.stepTop(act orelse legs, lengths, dt, s.local_weapon);
     }
@@ -174,12 +196,13 @@ pub const Gait = struct {
     fn jumpClip(g: *const Gait, s: Sight, lengths: *const Lengths) ?Clip {
         if (!s.grounded) {
             if (g.grounded and (s.vertical_speed > 1 or s.flying)) return .jump_start;
-            if (g.legs.clip == .jump_start and g.legs.time < @min(lengths[@backingInt(Clip.jump_start)], 0.17)) return .jump_start;
+            // Jump_Start reaches maximum ankle lift at about 0.32 s.
+            if (g.legs.clip == .jump_start and g.legs.time < @min(lengths[@backingInt(Clip.jump_start)], 0.32)) return .jump_start;
 
             return .jump_loop;
         }
 
-        if (!g.grounded) return .jump_land;
+        if (!g.grounded) return if (g.falling_fast) .jump_land else null;
         if (g.legs.clip == .jump_land and g.legs.time < @min(lengths[@backingInt(Clip.jump_land)], 0.19)) return .jump_land;
 
         return null;
@@ -208,7 +231,9 @@ pub const Gait = struct {
             } else advance(layer, lengths, dt);
         }
 
-        g.legs_blend = @min(1, g.legs_blend + dt / legs_blend_time);
+        // Unfold the knees over the descent. A normal jump lasts about 0.73 s.
+        const duration: f32 = if (clip == .jump_loop and g.old_legs.clip == .jump_start) 0.30 else legs_blend_time;
+        g.legs_blend = @min(1, g.legs_blend + dt / duration);
     }
 
     fn stepTop(g: *Gait, clip: Clip, lengths: *const Lengths, dt: f32, local_weapon: bool) void {
@@ -251,4 +276,68 @@ fn advance(layer: *Layer, lengths: *const Lengths, dt: f32) void {
     layer.time += dt;
 
     if (movingClip(layer.clip)) layer.time = @mod(layer.time, lengths[@backingInt(layer.clip)]);
+}
+
+test "running touchdown resumes ground contacts during landing recovery" {
+    const lengths: Lengths = @splat(1);
+    for ([_]u16{ 30, 60, 120 }) |hz| {
+        const dt = 1.0 / @as(f32, @floatFromInt(hz));
+        var g: Gait = .{};
+        var s: Sight = .{ .pos = .{ .y = 8 }, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .grounded = false, .vertical_speed = -8 };
+        for (0..hz) |_| {
+            g.update(s, &lengths, dt);
+            s.pos.z += 8 * dt;
+            s.pos.y -= 8 * dt;
+        }
+        try std.testing.expectEqual(Clip.jump_loop, g.legs.clip);
+        try std.testing.expectEqual(0, g.motion.weight);
+
+        s.grounded = true;
+        s.vertical_speed = 0;
+        g.update(s, &lengths, dt);
+        try std.testing.expectEqual(Clip.jump_land, g.legs.clip);
+        try std.testing.expect(g.motion.feet[0].planted);
+        for (1..hz / 10) |_| {
+            s.pos.z += 8 * dt;
+            g.update(s, &lengths, dt);
+        }
+        try std.testing.expectEqual(Clip.jump_land, g.legs.clip);
+        try std.testing.expect(g.motion.weight > 0.7 and g.motion.phase > 0.17);
+        for (0..hz / 5) |_| {
+            s.pos.z += 8 * dt;
+            g.update(s, &lengths, dt);
+        }
+        try std.testing.expectEqual(Clip.sprint, g.legs.clip);
+        try std.testing.expect(g.motion.weight > 0.98);
+    }
+}
+
+test "only a hard descent triggers a standing landing crouch" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    for ([_]f32{ 0, -1.2, -8 }) |speed| {
+        var g: Gait = .{};
+        var s: Sight = .{ .pos = .{}, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .grounded = false, .vertical_speed = speed };
+        for (0..20) |_| g.update(s, &lengths, dt);
+        s.grounded = true;
+        s.vertical_speed = 0;
+        for (0..6) |_| g.update(s, &lengths, dt);
+        try std.testing.expectEqual(if (speed == -8) Clip.jump_land else Clip.idle, g.legs.clip);
+        try std.testing.expectEqual(0, g.motion.weight);
+    }
+}
+
+test "takeoff reaches the knee tuck before easing into descent" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    var g: Gait = .{ .live = true };
+    var s: Sight = .{ .pos = .{}, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .grounded = false, .vertical_speed = 8 };
+    for (0..18) |_| g.update(s, &lengths, dt);
+    try std.testing.expectEqual(Clip.jump_start, g.legs.clip);
+    s.vertical_speed = -2;
+    for (0..10) |_| g.update(s, &lengths, dt);
+    try std.testing.expectEqual(Clip.jump_loop, g.legs.clip);
+    try std.testing.expect(g.legs_blend > 0.35 and g.legs_blend < 0.65);
+    for (0..12) |_| g.update(s, &lengths, dt);
+    try std.testing.expectEqual(1, g.legs_blend);
 }
