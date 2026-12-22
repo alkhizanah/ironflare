@@ -7,18 +7,15 @@ pub const punch_fov: f32 = -3.5;
 pub const pinch_time: f32 = 0.12;
 pub const air_back: f32 = 0.3;
 
-pub const fov_speed: f32 = 2;
-pub const fov_exponent: f32 = 0.85;
-pub const fov_calm: f32 = 6;
-pub const fov_stable: f32 = 10;
-pub const fov_surge: f32 = 0.5;
-pub const fov_dive: f32 = 0.5;
-pub const fov_kick: f32 = 0.5;
-pub const fov_cap: f32 = 2;
-pub const fov_in: f32 = 0.25;
-pub const fov_out: f32 = 0.8;
+// Degrees of vertical field of view above the parked chase camera.
+pub const fov_speed: f32 = 16;
+pub const fov_surge: f32 = 1.8;
+pub const fov_dive: f32 = 1.5;
+pub const fov_kick: f32 = 1.2;
+pub const fov_cap: f32 = 19;
+pub const fov_in: f32 = 0.18;
+pub const fov_out: f32 = 0.36;
 pub const fov_wobble: f32 = 0;
-
 
 pub const lines_from: f32 = 26;
 pub const lines_full: f32 = 40;
@@ -34,7 +31,6 @@ pub const lines_reach_surge: f32 = 0.06;
 pub const lines_width: f32 = 0.9;
 pub const lines_top: f32 = -0.95;
 pub const lines_bottom: f32 = 0.2;
-
 
 pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;

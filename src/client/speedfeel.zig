@@ -28,6 +28,7 @@ var lag: f32 = 0;
 var fov_now: f32 = 0;
 var pace: f32 = 0;
 var slow_speed: f32 = 0;
+var travel: f32 = 0;
 var show: f32 = 0;
 var clock: f32 = 0;
 var ready = false;
@@ -39,6 +40,7 @@ pub fn reset() void {
     fov_now = 0;
     pace = 0;
     slow_speed = 0;
+    travel = 0;
     show = 0;
     kick = 0;
     armed = true;
@@ -68,16 +70,21 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     }
 
     kick *= @exp(-dt / fx.kick_fall);
-    smoke(v, dt);
     slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
-    const inv_top = 1 / v.topSpeed();
-    pace = std.math.clamp(slow_speed * inv_top / vehicle.racephys.nitro_top[3], 0, 1.2);
-    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
+    const inv_top = 1 / @max(v.topSpeed(), 1);
+    const speed = slow_speed * inv_top;
+    travel = fx.smoothstep(0.04, 1, speed);
 
-    const fov_want = fx.fov_speed * std.math.pow(f32, pace, fx.fov_exponent) + fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
-
+    // Use ordinary top speed for the lens. Reserve the last few degrees
+    // for nitro and keep the short acceleration response separate.
+    const transient = fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
+    const fov_want = std.math.clamp(fx.fov_speed * speed + transient, 0, fx.fov_cap);
     fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
+    if (!v.racing) return;
+    smoke(v, dt);
+    pace = std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
+    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
 }
 
@@ -86,7 +93,16 @@ pub fn blur() f32 {
 }
 
 pub fn fov() f32 {
-    return @min(fx.fov_cap, fov_now);
+    return fov_now;
+}
+
+pub fn cruise() f32 {
+    return travel;
+}
+
+// Let the car pull away briefly under throttle and catch it under braking.
+pub fn pullback() f32 {
+    return lag * 0.16 + kick * 0.1;
 }
 
 pub fn lines(v: vehicle.Vehicle) void {

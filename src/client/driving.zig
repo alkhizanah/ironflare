@@ -8,7 +8,6 @@ const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
 const nitro = @import("nitro.zig");
-const nitroview = @import("nitroview.zig");
 const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
@@ -298,7 +297,7 @@ pub fn tick(g: *Game, c: Controls) void {
             vehicle.step(v, .{ .throttle = push + auto, .steer = steer_smooth + auto * 0.4, .brake = cc.jump, .boost = cc.boost or autoboost }, world.pieces, dt);
 
             boost_view = v.boosting;
-            speed_fov = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 6;
+            speedfeel.tick(v.*, dt);
             cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, if (v.boosting) 0.05 + v.boost_start * 0.35 else 0));
         } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0)) {
             vehicle.step(v, .{}, world.pieces, dt);
@@ -389,7 +388,7 @@ fn raceTick(g: *Game, c: Controls) void {
         const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
 
         speedfeel.tick(v, dt);
-        speed_fov = nitroview.calm_feel * speedfx.fov_calm + nitro.fov();
+        speed_fov = nitro.fov();
         cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), rough));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
@@ -694,7 +693,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
         const back: f32 = if (v.speed < 0) std.math.pi else 0;
 
         g.yaw += (diff + back) * @min(1, dt * 2.5);
-        g.pitch += (-0.12 - g.pitch) * @min(1, dt * 2);
+        g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2);
     }
 
     last_yaw = g.yaw;
@@ -707,6 +706,10 @@ const chase_lead: f32 = 0.1;
 const drift_look: f32 = 0.13;
 const drift_ease: f32 = 3.5;
 var drift_view: f32 = 0;
+
+fn followPitch() f32 {
+    return if (camera == .chase) -0.12 + 0.055 * speedfeel.cruise() else -0.12;
+}
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
     if (v.speed < 0) return v.yaw + std.math.pi;
@@ -743,7 +746,7 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
         const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
 
         g.yaw += diff * @min(1, dt * chase_follow);
-        g.pitch += (-0.12 - g.pitch) * @min(1, dt * 2);
+        g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2);
     }
 
     if (aim_test) |a| {
@@ -821,6 +824,9 @@ fn enter(g: *Game) void {
 fn board(g: *Game, i: usize, slot: u8) void {
     seat = i;
     place = slot;
+    speedfeel.reset();
+    boost_view = false;
+    speed_fov = 0;
     honking[i] = false;
 
     if (slot == 0) g.vehicles[i].occupied = true;
@@ -897,19 +903,24 @@ pub fn view(g: *const Game) ?View {
         target = target.lerp(thrown.prev.lerp(thrown.pos, alpha).add(.{ .y = 0.5 }), math.clamp01(thrown.age * 2.5) * 0.7);
     }
 
-    const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
-    const widen: f32 = if (g.racing and place == 0) speedfeel.fov() else 0;
+    const driver_view = place == 0;
+    const chase = driver_view and camera == .chase;
+    const settle: f32 = if (chase) speedfeel.cruise() * (1 - out) else 0;
+    const lens: f32 = if (chase) 1 else 0.5;
+    fov_widen = if (driver_view) speedfeel.fov() * lens * (1 - out) * @min(1, 85 / render.base_fov) else 0;
+    gfx.speed_blur = if (g.racing and driver_view) speedfeel.blur() * (1 - out) else 0;
 
-    fov_widen = widen * (1 - out);
-    gfx.speed_blur = if (g.racing and place == 0) speedfeel.blur() * (1 - out) else 0;
+    // Compensate only part of the wider lens so the scenery opens up while
+    // the car stays readable. Apply inertia before the existing collision tests.
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
-    const chase_fit = if (g.racing and out < 1) fovFit(rest_fov + settle * speedfx.fov_stable, rest_fov + settle * speedfx.fov_calm + widen) else 1;
-    const fit = 1 + (chase_fit - 1) * (1 - out);
-    const forest_chase = g.racing and terrain.current == .forest_race and camera == .chase and place == 0 and !v.twoWheeled();
-    const framing: f32 = if (forest_chase) 1.03 + 0.16 * nitro.airborne() else 1;
-    const full_dist = chaseDistance(s, rest_fov + settle * speedfx.fov_stable) * fit * framing * (1 + (if (g.racing) speedfx.air_back * nitro.airborne() else 0)) * (1 - out) + 3.3 * out;
-    const tilt_down: f32 = if (place == 0) 0.08 else 0.14;
-    const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - std.math.atan(@tan(tilt_down) / fit));
+    const follow = chaseDistance(s, rest_fov + settle * 10) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
+    const surge: f32 = if (chase) speedfeel.pullback() else 0;
+    const air: f32 = if (g.racing) nitro.airborne() else 0;
+    const forest_chase = g.racing and terrain.current == .forest_race and chase and !v.twoWheeled();
+    const framing: f32 = if (forest_chase) 1.03 + 0.16 * air else 1;
+    const full_dist = (follow + surge) * framing * (1 + speedfx.air_back * air) * (1 - out) + 3.3 * out;
+    const tilt_down: f32 = if (driver_view) 0.08 + 0.035 * settle else 0.14;
+    const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
     var reach = dist;
 
@@ -930,7 +941,8 @@ pub fn view(g: *const Game) ?View {
 
     eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
 
-    if (g.racing) eye.y -= nitro.drop() + settle * 0.14 * (1 - out) - nitro.raise();
+    eye.y -= settle * 0.14;
+    if (g.racing) eye.y -= nitro.drop() - nitro.raise();
     cam_focus = target;
 
     const edge = terrain.play - 1;
@@ -956,12 +968,6 @@ pub fn view(g: *const Game) ?View {
         .up = up,
         .muzzle = seatPoint(v, 1, place).add(.{ .y = 0.55 }).add(dir.scale(0.6)),
     };
-}
-
-fn fovFit(stable: f32, shown: f32) f32 {
-    const half = std.math.pi / 360.0;
-
-    return @tan(stable * half) / @tan(shown * half);
 }
 
 fn chaseDistance(s: vehicle.Spec, fov: f32) f32 {
