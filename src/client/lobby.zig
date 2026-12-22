@@ -1594,23 +1594,32 @@ var test_gun = false;
 var kit_icons: ?icons_mod.Icons = null;
 var stand_in: game_mod.Game = undefined;
 
-fn openLoadout() bool {
-    menustage.loadArts();
+fn prepareWeapon(index: u8) void {
+    const icons = &kit_icons.?;
+    if (icons.tex[index].id != 0) return;
 
-    if (app.kept_arts == null) return false;
+    _ = menustage.weaponArt(index);
+    icons.prepare(index);
+}
 
-    if (kit_icons == null) kit_icons = icons_mod.Icons.build(&app.kept_arts.?, null);
+fn openLoadout() void {
+    if (app.kept_arts == null) app.kept_arts = @splat(.{});
+    if (kit_icons == null) kit_icons = icons_mod.Icons.init(&app.kept_arts.?, null);
 
     stand_in.arsenal = menustage.arsenal;
     gear.show(&stand_in, false);
+    gear.prepareMenu(&stand_in, prepareWeapon);
+}
 
-    return true;
+fn updateLoadout(dt: f32) void {
+    const tab = gear.tab;
+    const sel = gear.sel;
+    gear.update(dt, padId(), &stand_in);
+    if (gear.tab != tab or gear.sel != sel) gear.prepareMenu(&stand_in, prepareWeapon);
 }
 
 fn gunsTab(v: View, entered: bool) void {
-    if (entered or kit_icons == null) {
-        if (!openLoadout()) return;
-    }
+    if (entered or kit_icons == null) openLoadout();
 
     const b = profileview.body(v);
     const area: rl.Rectangle = .{ .x = b.x, .y = v.top, .width = b.width, .height = b.y + b.height - v.top };
@@ -1629,7 +1638,7 @@ fn gunsTab(v: View, entered: bool) void {
     gear.t = 1;
 
     if (profileview.in_content) {
-        gear.update(rl.GetFrameTime(), padId(), &stand_in);
+        updateLoadout(rl.GetFrameTime());
 
         if (!gear.open) profileview.in_content = false;
 
@@ -1637,7 +1646,7 @@ fn gunsTab(v: View, entered: bool) void {
         menustage.arsenal = stand_in.arsenal;
     }
 
-    gear.draw(&(kit_icons orelse return), &stand_in, theme.pad_live);
+    gear.draw(&kit_icons.?, &stand_in, theme.pad_live);
 
     if (profileview.in_content) profileview.hintRow(theme.screenView(), &.{ .{ .key = "Q / E", .label = "Class" }, .{ .key = "Enter", .label = "Equip" }, .{ .key = "Esc", .label = "Tabs" } }, &.{ .{ .key = "LB / RB", .label = "Class" }, .{ .key = "A", .label = "Equip" }, .{ .key = "B", .label = "Tabs" } });
 }
@@ -1655,7 +1664,7 @@ fn openTestLoadout() void {
     }
 
     menustage.arsenal.active = 0;
-    _ = openLoadout();
+    openLoadout();
 }
 
 fn dropLoadout() void {
@@ -1774,7 +1783,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var shot_frame: u32 = 0;
     var came_from: ?Screen = null;
 
-    backdrop.begin();
+    backdrop.begin(screen == .home);
 
     while (!rl.WindowShouldClose()) {
         if (app.go_home) return null;
@@ -1896,14 +1905,15 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                             next = .store;
                             storeview.open();
                         },
-                        .loadout => if (openLoadout()) {
+                        .loadout => {
+                            openLoadout();
                             next = .loadout;
                         },
                     }
                 }
             },
             .loadout => {
-                gear.update(dt, padId(), &stand_in);
+                updateLoadout(dt);
 
                 if (kit_icons) |*icons| {
                     menustage.arsenal = stand_in.arsenal;

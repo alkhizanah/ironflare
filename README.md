@@ -44,6 +44,8 @@ zig build -Drelease -p zig-out
 
 Android needs the SDK and JDK 17 on `PATH`. Run `zig build -Dandroid -Drelease -p zig-out` to produce `zig-out/ironflare.apk`.
 
+On Linux, the game uses `libturbojpeg.so.0` when available to load weapon textures, menu backgrounds and map previews faster. It falls back to raylib automatically. After the first launch, Ironflare reuses about 3 MiB of generated materials in `$XDG_CACHE_HOME/ironflare/matlib.bin` (normally `~/.cache/ironflare/matlib.bin`). You can safely delete this file.
+
 The first client build runs a hidden Linux desktop client to bake map lighting, reflection probes and ground textures. It uses your X display or, on a headless machine, Xvfb with xauth and Mesa llvmpipe. Software rendering can take much longer. Android also generates ETC2 textures. Use `-Dpython=<path>` to select the interpreter.
 
 Generated lighting lives in the ignored `lighting-cache/` directory. Builds check the inputs and output hashes per map. Changing a map or a shared input automatically rebuilds affected maps. Run `python3 tools/lighting.py --map japan` to prepare one map, or `python3 tools/lighting.py --check` to verify all maps without rendering. Use `-Dassets=false` for executable-only desktop builds with an existing install.

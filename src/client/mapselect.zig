@@ -3,7 +3,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const theme = @import("theme.zig");
-const mips = @import("mips.zig");
+const jpeg = @import("jpeg.zig");
 const backdrop = @import("backdrop.zig");
 const kit = @import("kit.zig");
 const frame = @import("frame.zig");
@@ -70,7 +70,7 @@ pub fn thumb(m: Map) ?rl.Texture2D {
 
     var buf: [640]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return null;
-    const tex = mips.load(path.ptr);
+    const tex = jpeg.loadTexture(path);
 
     if (tex.id == 0) return null;
 
@@ -95,7 +95,7 @@ fn sharp(m: Map) ?rl.Texture2D {
 
     var buf: [640]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/large/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return thumb(m);
-    const tex = mips.load(path.ptr);
+    const tex = jpeg.loadTexture(path);
 
     if (tex.id == 0) return thumb(m);
 

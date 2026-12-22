@@ -25,26 +25,32 @@ pub var found: [weapons.count]bool = @splat(false);
 const words = [_][]const u8{ "clip", "magazine", "magbox", "cartridge", "warhead" };
 const bolt_words = [_][]const u8{"bolt"};
 
-pub fn split(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) ?Mag {
-    const mag = cut(model, dir, file, weapon, &words) orelse return null;
+// Keep only mesh indices from the material pass. The GLB and its JSON
+// arena can be released before normalization and the first-person split.
+pub const Parts = struct {
+    magazine: [most]bool = @splat(false),
+    bolt: [most]bool = @splat(false),
 
+    pub fn identify(parts: *Parts, model: rl.Model, root: std.json.Value) void {
+        if (model.meshCount < 2 or model.meshCount > most) return;
+        markByName(model, root, &words, &parts.magazine);
+        markByName(model, root, &bolt_words, &parts.bolt);
+    }
+};
+
+pub fn split(model: rl.Model, parts: *const Parts, weapon: usize) ?Mag {
+    const mag = cut(model, weapon, &parts.magazine) orelse return null;
     found[weapon] = true;
-
     return mag;
 }
 
-pub fn bolt(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) ?Mag {
-    return cut(model, dir, file, weapon, &bolt_words);
+pub fn bolt(model: rl.Model, parts: *const Parts, weapon: usize) ?Mag {
+    return cut(model, weapon, &parts.bolt);
 }
 
-fn cut(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize, list: []const []const u8) ?Mag {
+fn cut(model: rl.Model, weapon: usize, marks: *const [most]bool) ?Mag {
     const count: usize = @intCast(model.meshCount);
-
-    if (count < 2 or count > most) return null;
-
-    var marks: [most]bool = @splat(false);
-
-    if (!markByName(model, dir, file, list, &marks)) return null;
+    if (count < 2 or count > most or std.mem.indexOfScalar(bool, marks[0..count], true) == null) return null;
 
     var frame = model;
     var part = model;
@@ -91,33 +97,10 @@ fn cut(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize, list: 
     return .{ .frame = frame, .part = part, .seat = lo.add(hi).scale(0.5), .lo = lo, .hi = hi };
 }
 
-fn markByName(model: rl.Model, dir: []const u8, file: []const u8, wanted: []const []const u8, marks: *[most]bool) bool {
-    var buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return false;
-    var size: c_int = 0;
-    const raw = rl.LoadFileData(path.ptr, &size);
-
-    if (raw == null) return false;
-
-    defer rl.UnloadFileData(raw);
-
-    const bytes = raw[0..@intCast(size)];
-
-    if (bytes.len < 20) return false;
-
-    const json_len = std.mem.readInt(u32, bytes[12..16], .little);
-
-    if (20 + json_len > bytes.len) return false;
-
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-
-    defer arena.deinit();
-
-    const root = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), bytes[20 .. 20 + json_len], .{}) catch return false;
+fn markByName(model: rl.Model, root: std.json.Value, wanted: []const []const u8, marks: *[most]bool) void {
     const materials = field(root, "materials");
     const meshes = field(root, "meshes");
-    const nodes = field(root, "nodes") orelse return false;
-    var any = false;
+    const nodes = field(root, "nodes") orelse return;
 
     for (0..@intCast(model.meshCount)) |k| {
         const index = model.meshMaterial[k] - 1;
@@ -130,7 +113,6 @@ fn markByName(model: rl.Model, dir: []const u8, file: []const u8, wanted: []cons
 
         if (named(mats.array.items[@intCast(index)], wanted)) {
             marks[k] = true;
-            any = true;
         }
     }
 
@@ -138,24 +120,21 @@ fn markByName(model: rl.Model, dir: []const u8, file: []const u8, wanted: []cons
 
     for (nodes.array.items) |node| {
         const mesh_index = field(node, "mesh") orelse continue;
-        const list = meshes orelse return any;
+        const list = meshes orelse return;
         const m = list.array.items[@intCast(mesh_index.integer)];
         const prims = field(m, "primitives") orelse continue;
         const hit = named(node, wanted) or named(m, wanted);
 
         for (prims.array.items) |_| {
-            if (k >= most or k >= model.meshCount) return any;
+            if (k >= most or k >= model.meshCount) return;
 
             if (hit) {
                 marks[k] = true;
-                any = true;
             }
 
             k += 1;
         }
     }
-
-    return any;
 }
 
 fn field(v: std.json.Value, key: []const u8) ?std.json.Value {

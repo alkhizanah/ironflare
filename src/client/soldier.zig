@@ -483,8 +483,6 @@ pub fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
     if (assets.mobile) {
         const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.mask.etc", .{ dir, name }, 0) catch return null;
 
-        if (!assets.exists(path)) return null;
-
         return etc.load(path);
     }
 
@@ -507,7 +505,7 @@ fn loadCard(dir: []const u8, name: []const u8) ?Card {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.card.{s}", .{ dir, name, if (assets.mobile) "etc" else "png" }, 0) catch return null;
 
-    if (!assets.exists(path)) return null;
+    if (!assets.mobile and !assets.exists(path)) return null;
 
     const texture = if (assets.mobile) etc.load(path) orelse return null else mips.load(path.ptr);
 

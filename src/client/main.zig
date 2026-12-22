@@ -1004,7 +1004,6 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
 
         var pre: [92]u8 = @splat(0);
 
-
         propart.prepass_on = !(__system_property_get("debug.df.prepass", &pre) > 0 and pre[0] == '0');
 
         var ftol: [92]u8 = @splat(0);
@@ -1543,6 +1542,7 @@ fn buildWorldAnimated() void {
     while (!world_done.load(.acquire)) {
         p += (0.33 - p) * 0.02;
         loadStep("Building map", p);
+        rl.WaitTime(0.001);
     }
 
     thread.join();
@@ -1564,7 +1564,10 @@ fn buildGroundAnimated() void {
     var bake = Bake{};
     const thread = std.Thread.spawn(.{}, Bake.run, .{&bake}) catch return models_mod.buildGroundMap();
 
-    while (!bake.done.load(.acquire)) loadStep("Preparing terrain", 0.6);
+    while (!bake.done.load(.acquire)) {
+        loadStep("Preparing terrain", 0.6);
+        rl.WaitTime(0.001);
+    }
     thread.join();
 
     if (bake.ready) models_mod.groundUpload();
@@ -1576,7 +1579,7 @@ var tick_progress: f32 = 0;
 var shown_at: f64 = 0;
 
 fn loadTick() void {
-    if (rl.GetTime() - shown_at < 1.0 / 60.0) return;
+    if (!show_loading or rl.GetTime() - shown_at < 1.0 / 60.0) return;
 
     tick_progress = @min(tick_progress + 0.004, 0.97);
     loadStep(tick_label, tick_progress);
@@ -1585,11 +1588,14 @@ fn loadTick() void {
 fn loadStep(label: [:0]const u8, progress: f32) void {
     if (!show_loading) return;
 
-    shown_at = rl.GetTime();
-    net.pump();
     tick_label = label;
     tick_progress = @max(tick_progress, progress);
+    // Count useful work *after* the swap. Otherwise a vsynced loading frame
+    // can exhaust the entire interval and force another swap on every asset.
+    if (rl.GetTime() - shown_at < 1.0 / 60.0) return;
+    net.pump();
     mapselect.loading(label, tick_progress);
+    shown_at = rl.GetTime();
 }
 
 extern fn mallopt(param: c_int, value: c_int) callconv(.c) c_int;
@@ -1669,6 +1675,9 @@ pub fn main() void {
     defer gfx.releaseCachedSky();
 
     memlog.at("window");
+    // Animation decoding is CPU-only. Overlap it with fonts, UI and renderer
+    // initialization for both the lobby and direct map launches.
+    menustage.prefetch();
     audio.init(bench.raceBenchmarkMuted());
     memlog.at("audio");
     defer audio.deinit();
@@ -1749,6 +1758,7 @@ fn session(ui_dir: []const u8) bool {
     go_home = false;
     show_loading = false;
     tick_progress = 0;
+    shown_at = -1;
     auto_scale = 1;
     frame_debt = 0;
     fast_time = 0;

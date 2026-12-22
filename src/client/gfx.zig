@@ -4214,44 +4214,17 @@ fn paintLayer(pixels: *const []u8, l: usize) void {
     matlib.paintLayer(pixels.*, l);
 }
 
-const matlib_cache = "/data/data/com.dronefire.game/cache/matlib.bin";
-
-fn cachedMatlib(pixels: []u8, stamp: u64) bool {
-    if (!assets.mobile) return false;
-
-    const f = std.c.fopen(matlib_cache, "rb") orelse return false;
-
-    defer _ = std.c.fclose(f);
-
-    var head: u64 = 0;
-
-    if (std.c.fread(std.mem.asBytes(&head).ptr, 1, 8, f) != 8 or head != stamp) return false;
-
-    return std.c.fread(pixels.ptr, 1, pixels.len, f) == pixels.len;
-}
-
-fn saveMatlib(pixels: []const u8, stamp: u64) void {
-    if (!assets.mobile) return;
-
-    const f = std.c.fopen(matlib_cache, "wb") orelse return;
-
-    defer _ = std.c.fclose(f);
-
-    _ = std.c.fwrite(std.mem.asBytes(&stamp).ptr, 1, 8, f);
-    _ = std.c.fwrite(pixels.ptr, 1, pixels.len, f);
-}
-
+const materialcache = @import("materialcache.zig");
 const road_cracks = @embedFile("assets/textures/road_cracks.r8");
 
-fn paintRoadAggregate(pixels: []u8) void {
-    var path: [1024]u8 = undefined;
-    var image = rl.LoadImage(assets.file(&path, "tracks/detail.png").ptr);
-    if (image.data == null) return;
+fn paintRoadAggregate(pixels: []u8, source: []const u8) bool {
+    var image = rl.LoadImageFromMemory(".png", source.ptr, @intCast(source.len));
+    if (image.data == null) return false;
     defer rl.UnloadImage(image);
 
     rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     rl.ImageResize(&image, matlib.size, matlib.size);
-    if (image.data == null or image.width != matlib.size or image.height != matlib.size) return;
+    if (image.data == null or image.width != matlib.size or image.height != matlib.size) return false;
 
     const area = matlib.size * matlib.size;
     const start = matlib.slice(matlib.asphalt_layer) * area;
@@ -4265,6 +4238,7 @@ fn paintRoadAggregate(pixels: []u8) void {
 
         dst.* = @intCast(@max(0, mixed - @divTrunc(mixed * crack, 255 * 2)));
     }
+    return true;
 }
 
 fn uploadFrontierHeights() void {
@@ -4367,17 +4341,23 @@ fn makeMatlib() c_uint {
 
     defer std.heap.page_allocator.free(pixels);
 
-    const stamp = matlib.key();
+    // Include the road scan in the key so a hit can also skip its PNG
+    // decode, resize and blend. Embedded layers below are always refreshed.
+    var path: [1024]u8 = undefined;
+    var len: c_int = 0;
+    const raw = rl.LoadFileData(assets.file(&path, "tracks/detail.png").ptr, &len);
+    defer if (raw != null) rl.UnloadFileData(raw);
+    const scan: []const u8 = if (raw != null and len > 0) raw[0..@intCast(len)] else &.{};
+    const stamp = std.hash.Wyhash.hash(std.hash.Wyhash.hash(matlib.key(), road_cracks), scan);
 
-    if (!cachedMatlib(pixels, stamp)) {
+    if (scan.len == 0 or !materialcache.read(pixels, stamp)) {
         @memset(pixels, 128);
         jobs.each(matlib.layers, &pixels, paintLayer);
         matlib.paintFrontier(pixels);
         matlib.paintHighwayWear(pixels);
-        saveMatlib(pixels, stamp);
+        if (scan.len > 0 and paintRoadAggregate(pixels, scan)) materialcache.write(pixels, stamp);
     }
 
-    paintRoadAggregate(pixels);
     const area = matlib.size * matlib.size;
     @memcpy(pixels[matlib.forest_floor_slice * area ..][0..area], @embedFile("assets/textures/forest_floor.r8"));
     @memcpy(pixels[matlib.water_slope_slice * area ..][0..area], @embedFile("baked/water_slope.r8"));
@@ -4404,32 +4384,35 @@ fn makeMatlib() c_uint {
     return id;
 }
 
-fn makeClouds() c_uint {
-    const size: usize = 512;
+const cloud_size = 512;
+
+fn paintCloudRow(pixels: *const []u8, j: usize) void {
+    const size = cloud_size;
     const span: f32 = 8;
-    const pixels = std.heap.page_allocator.alloc(u8, size * size) catch return 0;
+    for (0..size) |i| {
+        const x = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(size)) * span;
+        const y = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(size)) * span;
+        var v: f32 = 0;
+        var a: f32 = 0.5;
+        var f: f32 = 1;
+        var period: u32 = 8;
 
-    defer std.heap.page_allocator.free(pixels);
-
-    for (0..size) |j| {
-        for (0..size) |i| {
-            const x = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(size)) * span;
-            const y = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(size)) * span;
-            var v: f32 = 0;
-            var a: f32 = 0.5;
-            var f: f32 = 1;
-            var period: u32 = 8;
-
-            for (0..5) |_| {
-                v += a * valueNoise(x * f, y * f, period);
-                f *= 2;
-                period *= 2;
-                a *= 0.5;
-            }
-
-            pixels[j * size + i] = @intFromFloat(std.math.clamp(v, 0, 1) * 255);
+        for (0..5) |_| {
+            v += a * valueNoise(x * f, y * f, period);
+            f *= 2;
+            period *= 2;
+            a *= 0.5;
         }
+
+        pixels.*[j * size + i] = @intFromFloat(std.math.clamp(v, 0, 1) * 255);
     }
+}
+
+fn makeClouds() c_uint {
+    const size = cloud_size;
+    const pixels = std.heap.page_allocator.alloc(u8, size * size) catch return 0;
+    defer std.heap.page_allocator.free(pixels);
+    jobs.each(size, &pixels, paintCloudRow);
 
     const id = rlgl.rlLoadTexture(pixels.ptr, @intCast(size), @intCast(size), rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE, 1);
 
@@ -8954,4 +8937,3 @@ pub const Glow = struct {
         rl.EndBlendMode();
     }
 };
-

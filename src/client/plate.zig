@@ -2,7 +2,7 @@ const rl = @import("raylib");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
-const mips = @import("mips.zig");
+const jpeg = @import("jpeg.zig");
 const theme = @import("theme.zig");
 const diorama = @import("diorama.zig");
 
@@ -22,10 +22,10 @@ fn open(which: Source) ?rl.Texture2D {
     if (assets.mobile) {
         const path = assets.file(&buf, if (which == .home) "ui/menu/home.etc" else "ui/menu/background.etc");
 
-        if (assets.exists(path)) if (etc.load(path)) |t| return t;
+        if (etc.load(path)) |t| return t;
     }
 
-    const t = mips.load(assets.file(&buf, if (which == .home) "ui/menu/home.jpg" else "ui/menu/background.jpg").ptr);
+    const t = jpeg.loadTexture(assets.file(&buf, if (which == .home) "ui/menu/home.jpg" else "ui/menu/background.jpg"));
 
     if (t.id == 0) return null;
 

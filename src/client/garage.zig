@@ -50,8 +50,6 @@ pub fn frame(kind: usize, dt: f32) void {
     budget = 0;
     preview_work = false;
 
-    if (!theme.settled()) return;
-
     preview_work = prepare(kind, dt);
     if (!preview_work) budget = 1;
 }
@@ -111,8 +109,6 @@ pub fn thumb(kind: usize) ?rl.Texture2D {
     var buf: [640]u8 = undefined;
     const name = std.fmt.bufPrint(&sub, "ui/vehicles/{s}.png", .{vehicleart.heroes[kind].dir}) catch return null;
     const path = assets.file(&buf, name);
-
-    if (!assets.exists(path)) return null;
 
     const image = rl.LoadImage(path.ptr);
 

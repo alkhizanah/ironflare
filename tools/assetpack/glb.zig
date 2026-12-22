@@ -190,14 +190,63 @@ pub fn convert(options: Options, arena: Allocator, rel: []const u8, data: []cons
     try moveNodes(arena, &doc, quants);
 
     const dropped = options.drop_etc_images and try dropEtcImages(options, arena, &doc.root, rel);
+    const weapon = !options.drop_etc_images and std.mem.startsWith(u8, rel, "guns/Mid_") and
+        std.mem.count(u8, rel, ".") == 1 and try weaponImages(arena, &doc.root);
     const stripped = std.mem.startsWith(u8, rel, "characters/") and try dropTangents(arena, &doc);
     const quantized = anyReplaced(doc.accessors);
 
-    if (!quantized and !dropped and !stripped) return null;
+    if (!quantized and !dropped and !stripped and !weapon) return null;
 
     if (quantized) try markQuantized(arena, &doc.root);
 
     return try rebuild(arena, &doc.root, doc.accessors, doc.views, doc.bin, true);
+}
+
+// Raylib splits metallic/roughness into two CPU images, uploads both, then
+// gunart replaces them with the original packed map. Keep the embedded images
+// intact and let gunart decode each material's maps together on desktop.
+fn weaponImages(arena: Allocator, root: *Value) !bool {
+    const images = items(root.*, "images");
+    const textures = items(root.*, "textures");
+    var changed = false;
+    for (items(root.*, "materials")) |*mat| {
+        const pbr = mat.object.getPtr("pbrMetallicRoughness") orelse continue;
+        if (pbr.* != .object) continue;
+        const occlusion = if (field(mat.*, "occlusionTexture")) |o| int(o, "index") orelse continue else null;
+        const mr = if (field(pbr.*, "metallicRoughnessTexture")) |m| int(m, "index") orelse continue else null;
+        if (occlusion != null and occlusion != mr) continue;
+
+        const keys = [_][]const u8{ "baseColorTexture", "normalTexture", "metallicRoughnessTexture" };
+        const holders = [_]*Value{ pbr, mat, pbr };
+        var refs: std.json.Array = .init(arena);
+        var any = false;
+        for (keys, holders) |key, holder| {
+            const ref = field(holder.*, key) orelse {
+                try refs.append(.{ .integer = -1 });
+                continue;
+            };
+            const ti = int(ref, "index") orelse break;
+            if (ti < 0 or ti >= textures.len) break;
+            const ii = int(textures[@intCast(ti)], "source") orelse break;
+            if (ii < 0 or ii >= images.len or field(images[@intCast(ii)], "bufferView") == null) break;
+            try refs.append(.{ .integer = ti });
+            any = true;
+        } else {
+            if (!any) continue;
+            try refs.append(.{ .bool = occlusion != null });
+            var extras = field(mat.*, "extras") orelse Value{ .object = .empty };
+            if (extras != .object) continue;
+            try extras.object.put(arena, "ironflareMaps", .{ .array = refs });
+            // Removing a material key can move its other entries, including pbr.
+            _ = pbr.object.orderedRemove(keys[0]);
+            _ = pbr.object.orderedRemove(keys[2]);
+            _ = mat.object.orderedRemove(keys[1]);
+            _ = mat.object.orderedRemove("occlusionTexture");
+            try mat.object.put(arena, "extras", extras);
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 const GeometryRange = struct { offset: u32, count: u32, padding: bool };

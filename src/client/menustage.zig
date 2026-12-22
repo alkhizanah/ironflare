@@ -109,14 +109,6 @@ pub fn finishArts(dir: []const u8) void {
     gunart.loadOptics(dir);
 }
 
-pub fn loadArts() void {
-    const tick = gunart.tick;
-
-    gunart.tick = null;
-    finishArts(assets.dir(&gun_buf, "guns"));
-    gunart.tick = tick;
-}
-
 pub fn weaponArt(index: u8) ?gunart.Art {
     if (app.kept_arts == null) return null;
     const arts = &app.kept_arts.?;
@@ -241,13 +233,14 @@ pub fn load(r: *gfx.Renderer) void {
 
     loaded = true;
 
-    preload();
-
+    // Prepare the held weapon while the animation worker is still running.
+    if (app.kept_arts == null) app.kept_arts = @splat(.{});
     const first = weapon();
 
     if (app.kept_arts.?[first].body == null) gunart.loadWeapon(assets.dir(&gun_buf, "guns"), &app.kept_arts.?, first);
 
     tried[first] = true;
+    preload();
     r.enableSkinning(&app.kept_rig.?.model);
 
     var b: mesh.Builder = .{};

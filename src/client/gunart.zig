@@ -8,6 +8,7 @@ const rlgl = @import("rlgl");
 const mesh = @import("mesh.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
+const jobs = @import("jobs.zig");
 const etc = @import("etc.zig");
 const merge = @import("merge.zig");
 const gunmag = @import("gunmag.zig");
@@ -476,6 +477,10 @@ fn place(model: rl.Model, fit: Fit) void {
 }
 
 fn load(dir: []const u8, file: []const u8) ?rl.Model {
+    return loadWithParts(dir, file, null);
+}
+
+fn loadWithParts(dir: []const u8, file: []const u8, parts: ?*gunmag.Parts) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return null;
     const model = rl.LoadModel(path.ptr);
@@ -483,7 +488,7 @@ fn load(dir: []const u8, file: []const u8) ?rl.Model {
     if (model.meshCount == 0) return null;
 
     etc.apply(model, path);
-    surface(model, path);
+    readSurface(model, path, parts);
 
     return model;
 }
@@ -510,7 +515,13 @@ fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
     for (&lods, 1..) |*lod, k| {
         var buf: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&buf, "{s}.lod{d}", .{ file, k }) catch continue;
-        const model = loadGlb(dir, name) orelse continue;
+        // Generated distance meshes have only a flat PBR material. Raylib
+        // already reads its factors and there are no textures or part tags.
+        var path_buf: [512]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, name }, 0) catch continue;
+        if (!assets.exists(path)) continue;
+        const model = rl.LoadModel(path.ptr);
+        if (model.meshCount == 0) continue;
 
         if (fit) |f| place(model, f);
 
@@ -522,6 +533,10 @@ fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
 }
 
 pub fn surface(model: rl.Model, path: [:0]const u8) void {
+    readSurface(model, path, null);
+}
+
+fn readSurface(model: rl.Model, path: [:0]const u8, parts: ?*gunmag.Parts) void {
     var size: c_int = 0;
     const raw = rl.LoadFileData(path.ptr, &size);
 
@@ -545,11 +560,14 @@ pub fn surface(model: rl.Model, path: [:0]const u8) void {
 
     if (root != .object) return;
 
+    if (parts) |p| p.identify(model, root);
     const list = root.object.get("materials") orelse return;
 
     if (list != .array) return;
 
     var seen: [2][8]i64 = @splat(@splat(-1));
+    var batch: WeaponMaps = .{};
+    defer batch.upload(model);
 
     for (list.array.items, 0..) |item, i| {
         if (i + 1 >= @as(usize, @intCast(model.materialCount))) break;
@@ -567,12 +585,14 @@ pub fn surface(model: rl.Model, path: [:0]const u8) void {
 
         const maps = model.materials[i + 1].maps;
         const extras = if (item == .object) item.object.get("extras") else null;
+        const deferred = if (!assets.mobile and extras != null and extras.? == .object) extras.?.object.get("ironflareMaps") else null;
+        if (deferred) |refs| batch.add(model, i + 1, refs, root, bytes, json_len);
         const measured = if (extras) |e| e == .object and e.object.get("sourceRoughness") != null and e.object.get("sourceMetallic") != null else false;
 
         if (measured) {
             rough = number(extras.?.object.get("sourceRoughness").?);
             metal = number(extras.?.object.get("sourceMetallic").?);
-        } else if (maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id > 0 and maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id != rlgl.rlGetTextureIdDefault()) continue;
+        } else if (deferred == null and maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id > 0 and maps[rl.MATERIAL_MAP_ROUGHNESS].texture.id != rlgl.rlGetTextureIdDefault()) continue;
 
         maps[rl.MATERIAL_MAP_ROUGHNESS].value = rough;
         maps[rl.MATERIAL_MAP_METALNESS].value = metal;
@@ -619,12 +639,88 @@ fn packedMetalRough(path: [:0]const u8, j: usize) ?rl.Texture2D {
     var buf: [512]u8 = undefined;
     const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}r.etc", .{ path[0 .. path.len - 4], j }, 0) catch return null;
 
-    if (!assets.exists(file)) return null;
-
     return etc.load(file);
 }
 
+const jpeg = @import("jpeg.zig");
+
+const EncodedImage = struct {
+    bytes: []const u8,
+    png: bool,
+
+    fn decode(source: EncodedImage) ?rl.Image {
+        const kind: [:0]const u8 = if (source.png) ".png" else ".jpg";
+        const image = rl.LoadImageFromMemory(kind.ptr, source.bytes.ptr, @intCast(source.bytes.len));
+        return if (image.data != null) image else null;
+    }
+};
+
+// Decode up to two desktop materials together. The two larger albedos go
+// first so the remaining workers can finish the smaller normal and ORM maps.
+// Keep GL uploads on the calling thread and release pixels before the next pair.
+const WeaponMaps = struct {
+    const slots = [_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS };
+    const Entry = struct {
+        source: EncodedImage,
+        fast: ?jpeg.Job,
+        material: usize,
+        slot: c_int,
+        occlusion: bool,
+        image: ?rl.Image = null,
+    };
+
+    entries: [2 * slots.len]Entry = undefined,
+    count: usize = 0,
+
+    fn add(batch: *WeaponMaps, model: rl.Model, material: usize, refs: std.json.Value, root: std.json.Value, bytes: []const u8, json_len: u32) void {
+        if (refs != .array or refs.array.items.len != 4) return;
+        if (batch.count + slots.len > batch.entries.len) batch.upload(model);
+        const ao = refs.array.items[3];
+        for (refs.array.items[0..3], slots) |ref, slot| {
+            if (ref != .integer or ref.integer < 0) continue;
+            const source = imageSource(root, bytes, json_len, @intCast(ref.integer)) orelse continue;
+            batch.entries[batch.count] = .{
+                .source = source,
+                .fast = if (source.png) null else jpeg.Job.prepare(source.bytes),
+                .material = material,
+                .slot = slot,
+                .occlusion = slot == rl.MATERIAL_MAP_ROUGHNESS and ao == .bool and ao.bool,
+            };
+            if (slot == rl.MATERIAL_MAP_ALBEDO and batch.count > 1)
+                std.mem.swap(Entry, &batch.entries[1], &batch.entries[batch.count]);
+            batch.count += 1;
+        }
+    }
+
+    fn decode(batch: *WeaponMaps, index: usize) void {
+        const entry = &batch.entries[index];
+        const fast = if (entry.fast) |job| job.decode(entry.source.bytes) else null;
+        entry.image = fast orelse entry.source.decode();
+    }
+
+    fn upload(batch: *WeaponMaps, model: rl.Model) void {
+        if (batch.count == 0) return;
+        jobs.each(batch.count, batch, decode);
+        for (batch.entries[0..batch.count]) |entry| {
+            const image = entry.image orelse continue;
+            defer rl.UnloadImage(image);
+            const texture = uploadImage(image) orelse continue;
+            const maps = model.materials[entry.material].maps;
+            maps[@intCast(entry.slot)].texture = texture;
+            if (entry.occlusion) maps[rl.MATERIAL_MAP_OCCLUSION].texture = texture;
+        }
+        batch.count = 0;
+    }
+};
+
 fn embeddedImage(root: std.json.Value, bytes: []const u8, json_len: u32, index: usize) ?rl.Texture2D {
+    const source = imageSource(root, bytes, json_len, index) orelse return null;
+    const decoded = source.decode() orelse return null;
+    defer rl.UnloadImage(decoded);
+    return uploadImage(decoded);
+}
+
+fn imageSource(root: std.json.Value, bytes: []const u8, json_len: u32, index: usize) ?EncodedImage {
     const textures = root.object.get("textures") orelse return null;
     const images = root.object.get("images") orelse return null;
     const views = root.object.get("bufferViews") orelse return null;
@@ -658,13 +754,10 @@ fn embeddedImage(root: std.json.Value, bytes: []const u8, json_len: u32, index: 
     if (length == 0 or start + length > bytes.len) return null;
 
     const mime = if (image.object.get("mimeType")) |m| (if (m == .string) m.string else "") else "";
-    const kind: [:0]const u8 = if (std.mem.eql(u8, mime, "image/png")) ".png" else ".jpg";
-    const decoded = rl.LoadImageFromMemory(kind.ptr, bytes[start..].ptr, @intCast(length));
+    return .{ .bytes = bytes[start..][0..length], .png = std.mem.eql(u8, mime, "image/png") };
+}
 
-    if (decoded.data == null) return null;
-
-    defer rl.UnloadImage(decoded);
-
+fn uploadImage(decoded: rl.Image) ?rl.Texture2D {
     var texture = rl.LoadTextureFromImage(decoded);
 
     if (texture.id == 0) return null;
@@ -780,13 +873,15 @@ fn loadTrimmed(body: rl.Model, dir: []const u8, file: []const u8, suffix: []cons
     }
 
     for (1..@intCast(model.materialCount)) |j| {
-        for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_OCCLUSION }) |slot| {
+        for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_OCCLUSION }) |slot| {
             model.materials[j].maps[@intCast(slot)].texture = body.materials[j].maps[@intCast(slot)].texture;
         }
 
-        model.materials[j].maps[rl.MATERIAL_MAP_EMISSION] = body.materials[j].maps[rl.MATERIAL_MAP_EMISSION];
+        // Near and first-person meshes share the body's authored surfaces.
+        for ([_]c_int{ rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_METALNESS, rl.MATERIAL_MAP_EMISSION }) |slot| {
+            model.materials[j].maps[@intCast(slot)] = body.materials[j].maps[@intCast(slot)];
+        }
     }
-    surface(model, path);
 
     place(model, fit);
     mesh.smoothModel(model, 38);
@@ -889,7 +984,8 @@ pub fn loadOptics(dir: []const u8) void {
 fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     const index = indexOf(plan.weapon) orelse return;
     const spec = weapons.specs[index];
-    var model = load(dir, plan.file) orelse return;
+    var parts: gunmag.Parts = .{};
+    var model = loadWithParts(dir, plan.file, &parts) orelse return;
 
     const length = plan.length orelse targetLength(spec.class);
     const mid = std.mem.startsWith(u8, plan.file, "Mid_");
@@ -904,9 +1000,9 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     if (assets.mobile and mid) {
         for (model.meshes[0..@intCast(model.meshCount)]) |part| orderViewMesh(part);
     }
-    arts[index].mag = gunmag.split(model, dir, plan.file, index);
+    arts[index].mag = gunmag.split(model, &parts, index);
 
-    if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, dir, plan.file, index);
+    if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, &parts, index);
 
     addBare(&arts[index], dir, plan.file, if (mid) shape else null);
 
@@ -1093,9 +1189,7 @@ fn loadSharp(stem: []const u8, tag: []const u8) ?rl.Texture2D {
         const name = std.fmt.bufPrint(&sub, "guns/{s}.hi{s}.etc", .{ stem, tag }) catch return null;
         const path = assets.file(&buf, name);
 
-        if (assets.exists(path)) return etc.load(path);
-
-        return null;
+        return etc.load(path);
     }
 
     const name = std.fmt.bufPrint(&sub, "guns/{s}.hi{s}.jpg", .{ stem, tag }) catch return null;

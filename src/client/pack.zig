@@ -54,24 +54,38 @@ pub fn readLoose(path: [:0]const u8) ?[]u8 {
     return restoreOwned(normalized, raw, 0);
 }
 
+// The APK stores standalone GLBs and most gun/character textures as
+// individual zstd frames. Avoid a failed Android asset open for each one.
+// Desktop keeps its loose-file override order.
+fn preferPacked(path: []const u8) bool {
+    return mobile and (std.mem.endsWith(u8, path, ".glb") or
+        (std.mem.endsWith(u8, path, ".etc") and (std.mem.startsWith(u8, path, "guns/") or
+            std.mem.startsWith(u8, path, "characters/") or std.mem.startsWith(u8, path, "textures/"))));
+}
+
+// The map and car loaders keep just one kit open. Its index can answer
+// positive lookups without probing the APK again for every mesh and LOD.
+fn indexed(path: []const u8) ?*[]u8 {
+    if (!mobile or !(std.mem.startsWith(u8, path, "props/") or std.mem.startsWith(u8, path, "cars/"))) return null;
+    const n = archive.dir.len;
+    if (n == 0 or path.len <= n or path[n] != '/' or !std.mem.startsWith(u8, path, archive.dir)) return null;
+    return archive.files.getPtr(path[n + 1 ..]);
+}
+
+fn present(path: [:0]const u8) bool {
+    const f = openRead(path.ptr) orelse return false;
+    _ = fclose(f);
+    return true;
+}
+
 pub fn exists(relative_path: [:0]const u8) bool {
     const path = assetPath(relative_path);
-    if (openRead(path.ptr)) |f| {
-        _ = fclose(f);
-
-        return true;
-    }
+    if (indexed(path) != null) return true;
 
     var buf: [1024]u8 = undefined;
-    const packed_path = std.fmt.bufPrintSentinel(&buf, "{s}.zst", .{path}, 0) catch return false;
-
-    if (openRead(packed_path.ptr)) |f| {
-        _ = fclose(f);
-
-        return true;
-    }
-
-    return findInArchive(path) != null;
+    const packed_path = std.fmt.bufPrintSentinel(&buf, "{s}.zst", .{path}, 0) catch return present(path);
+    const first = preferPacked(path);
+    return present(if (first) packed_path else path) or present(if (first) path else packed_path) or findInArchive(path) != null;
 }
 
 fn assetPath(path: [:0]const u8) [:0]const u8 {
@@ -199,14 +213,14 @@ fn findInArchive(path: []const u8) ?*[]u8 {
 
 fn load(raw_path: [*:0]const u8, extra: usize) ?[]u8 {
     const path = assetPath(std.mem.span(raw_path));
-    if (readFile(path.ptr, extra)) |loose| {
-        if (restoreOwned(path, loose, extra)) |bytes| return bytes;
-    }
-    if (loadPacked(path.ptr, extra)) |unpacked| {
-        if (restoreOwned(path, unpacked, extra)) |bytes| return bytes;
-    }
-
-    const entry = findInArchive(path) orelse return null;
+    const entry = indexed(path) orelse blk: {
+        const first = preferPacked(path);
+        for ([_]bool{ first, !first }) |compressed| {
+            const raw = if (compressed) loadPacked(path.ptr, extra) else readFile(path.ptr, extra);
+            if (raw) |data| if (restoreOwned(path, data, extra)) |bytes| return bytes;
+        }
+        break :blk findInArchive(path) orelse return null;
+    };
     const bytes = restoreAsset(path, entry.*) orelse return null;
     entry.* = bytes;
     const out = rlAlloc(bytes.len + extra) orelse return null;

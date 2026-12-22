@@ -27,8 +27,6 @@ pub fn apply(model: rl.Model, path: []const u8) void {
                 var buf: [512]u8 = undefined;
                 const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}{s}.etc", .{ stem, j, tag }, 0) catch break :compressed;
 
-                if (!assets.exists(file)) break :compressed;
-
                 const texture = load(file) orelse break :compressed;
 
                 if (map.texture.id != 0 and map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
