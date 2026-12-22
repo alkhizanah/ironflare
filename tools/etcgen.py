@@ -6,7 +6,10 @@ import struct
 import sys
 from multiprocessing import Pool
 
-if os.environ.get("PYLIB"):
+if __name__ == "__main__":
+    import assetdeps
+    assetdeps.ensure()
+elif os.environ.get("PYLIB"):
     sys.path.insert(0, os.environ["PYLIB"])
 
 import numpy as np

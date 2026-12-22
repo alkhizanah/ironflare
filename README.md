@@ -34,13 +34,14 @@ https://github.com/user-attachments/assets/a859e3ea-aa82-4244-aa6b-381a6b65cfa0
 
 ## Build
 
-On Linux, install Zig, the raylib desktop build dependencies, zstd and the Python texture tools. Run these commands in a Python 3.12 or newer virtual environment.
+On Linux, install Zig, the raylib desktop build dependencies, zstd, and Python 3.12 or newer with pip.
 
 ```sh
-python3 -m pip install -r tools/etcgen-requirements.txt
 zig build -Drelease -p zig-out
 ./zig-out/bin/ironflare
 ```
+
+When lighting or Android textures need to be generated, the build first checks for Pillow, NumPy and etcpak. If any are missing, it uses pip to install the pinned wheels from `tools/etcgen-requirements.txt` into `.zig-cache/asset-python/`. This leaves system Python unchanged. The first install needs network access or a populated pip cache. For an offline build, you can also prepare a virtual environment in advance and pass `-Dpython=/path/to/venv/bin/python`.
 
 Android needs the SDK and JDK 17 on `PATH`. Run `zig build -Dandroid -Drelease -p zig-out` to produce `zig-out/ironflare.apk`.
 

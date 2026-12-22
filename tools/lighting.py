@@ -2,7 +2,6 @@
 """Build and validate per-map lighting shared by all client targets."""
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -139,8 +138,8 @@ def main():
             sys.exit("Run python3 tools/lighting.py on a Linux bake host or restore lighting-cache/")
         if not sys.platform.startswith("linux"):
             sys.exit("Generate lighting-cache/ on Linux first. See README.md.")
-        if any(importlib.util.find_spec(m) is None for m in ("PIL", "numpy", "etcpak")) or not shutil.which("zstd"):
-            sys.exit("Lighting requires zstd and python3 -m pip install -r tools/etcgen-requirements.txt")
+        if not shutil.which("zstd"):
+            sys.exit("Lighting requires the zstd executable on PATH. Install the zstd package.")
         if not os.environ.get("DISPLAY") and not shutil.which("xvfb-run"):
             sys.exit("Lighting requires an X display or xvfb-run with Mesa llvmpipe")
         # Concurrent desktop and Android builds share a single native install.
@@ -150,6 +149,8 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX)
             missing = [name for name in missing if not valid(name, expected[name])]
             if missing:
+                import assetdeps
+                assetdeps.ensure()
                 temporary_host = not HOST.exists()
                 try:
                     subprocess.run([args.zig, "build", "bake-host", "-Drelease", "-p", "zig-out"], check=True)

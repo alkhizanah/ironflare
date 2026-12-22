@@ -1,10 +1,58 @@
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import assetdeps
 import lighting
+
+
+class AssetToolsTest(unittest.TestCase):
+    def test_existing_interpreter_needs_no_install(self):
+        with patch("assetdeps.importlib.util.find_spec", return_value=object()), \
+                patch("assetdeps.subprocess.run") as run, patch.dict(os.environ, {}, clear=True):
+            assetdeps.ensure()
+            run.assert_not_called()
+            self.assertNotIn("PYTHONPATH", os.environ)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux asset builder")
+    def test_missing_tools_are_local_and_reusable(self):
+        def install(command):
+            target = Path(command[command.index("--target") + 1])
+            self.assertTrue(target.is_relative_to(cache))
+            target.mkdir(parents=True, exist_ok=True)
+            for module in assetdeps.MODULES:
+                (target / f"{module}.py").touch()
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "path", sys.path.copy()), \
+                patch.dict(os.environ, {"ZIG_LOCAL_CACHE_DIR": tmp, "PYTHONPATH": "existing"}, clear=True), \
+                patch("assetdeps.importlib.util.find_spec", return_value=None), \
+                patch("assetdeps.subprocess.run", side_effect=install) as run:
+            cache = Path(tmp).resolve()
+            assetdeps.ensure()
+            target = Path(sys.path[0])
+            self.assertEqual(os.environ["PYTHONPATH"], str(target) + os.pathsep + "existing")
+            assetdeps.ensure()
+            run.assert_called_once()
+            (target / "etcpak.py").unlink()
+            assetdeps.ensure()
+            self.assertEqual(run.call_count, 2)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux asset builder")
+    def test_failed_install_can_retry(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ZIG_LOCAL_CACHE_DIR": tmp}, clear=True), \
+                patch("assetdeps.importlib.util.find_spec", side_effect=lambda m: None if m == "etcpak" else object()), \
+                patch("assetdeps.subprocess.run", return_value=subprocess.CompletedProcess([], 1)) as run:
+            for _ in range(2):
+                with self.assertRaisesRegex(SystemExit, "Missing etcpak"):
+                    assetdeps.ensure()
+            self.assertEqual(run.call_count, 2)
+            self.assertNotIn("PYTHONPATH", os.environ)
 
 
 class LightingCacheTest(unittest.TestCase):
