@@ -492,8 +492,13 @@ fn say(io: Io, comptime format: []const u8, args: anytype) void {
     Io.File.stdout().writeStreamingAll(io, line) catch {};
 }
 
-fn process(ctx: *Ctx, rel: []const u8) !void {
+fn process(ctx: *Ctx, source: []const u8) !void {
     const gpa = ctx.gpa;
+    var rel_buf: [512]u8 = undefined;
+    const rel = phoneName(&rel_buf, source);
+
+    if (rel.len != source.len and ctx.platform != .android) return;
+    if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
 
     // Outfit relief is a bake input. The runtime uses the finished albedo
     // and tint mask, including for characters imported by the old pipeline.
@@ -509,7 +514,7 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
 
     if (ctx.platform == .android and std.mem.startsWith(u8, rel, "ui/menu/") and std.mem.endsWith(u8, rel, ".jpg") and hasEtc(ctx, rel)) return;
 
-    const data = try ctx.src.readFileAlloc(ctx.io, rel, gpa, .unlimited);
+    const data = try ctx.src.readFileAlloc(ctx.io, source, gpa, .unlimited);
 
     defer gpa.free(data);
 
@@ -528,6 +533,28 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
     if (std.fs.path.dirname(rel)) |dir| try ctx.out.createDirPath(ctx.io, dir);
 
     try ctx.out.writeFile(ctx.io, .{ .sub_path = rel, .data = bytes });
+}
+
+fn phoneName(buf: []u8, source: []const u8) []const u8 {
+    const tag = ".phone.";
+
+    if (!std.mem.startsWith(u8, source, "characters/")) return source;
+
+    const at = std.mem.indexOf(u8, source, tag) orelse return source;
+
+    return std.fmt.bufPrint(buf, "{s}.{s}", .{ source[0..at], source[at + tag.len ..] }) catch source;
+}
+
+fn hasPhone(ctx: *Ctx, rel: []const u8) bool {
+    if (!std.mem.startsWith(u8, rel, "characters/")) return false;
+
+    const at = std.mem.indexOfScalar(u8, rel, '.') orelse return false;
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrint(&buf, "{s}.phone{s}", .{ rel[0..at], rel[at..] }) catch return false;
+
+    ctx.src.access(ctx.io, path, .{}) catch return false;
+
+    return true;
 }
 
 fn orphanModelTexture(ctx: *Ctx, rel: []const u8) bool {

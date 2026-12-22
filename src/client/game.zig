@@ -584,6 +584,9 @@ pub const View = struct {
     shoulder: Vec3 = .{},
     shoulder_distance: f32 = 0,
     shoulder_fov: f32 = 0,
+    shoulder_frame: f32 = 0,
+    shoulder_width: f32 = 82,
+    shoulder_wide: f32 = 0,
     boom_clearance: f32 = 1,
     shoulder_sight: ?Game.SightHit = null,
     flight_camera: bool = false,
@@ -717,6 +720,7 @@ pub const Game = struct {
     tps: f32 = 0,
     tps_motion: thirdcam.Motion = .{},
     tps_clearance: f32 = 1,
+    tps_drift: thirdcam.Drift = .{},
     shoulder_aim: bool = false,
     flight_scope: bool = false,
     hp: f32 = max_hp,
@@ -1255,12 +1259,13 @@ pub const Game = struct {
         var shoulder: Vec3 = .{};
         var shoulder_distance: f32 = 0;
         var shoulder_fov: f32 = 0;
+        var shoulder_frame: f32 = 0;
         var clearance: f32 = 1;
         const flight_camera = g.player.jetpack and !g.flight_scope;
         const boom = if (g.flight_scope) @min(g.tps, 1 - g.ads) else g.tps;
         if (boom > 0 and !g.racing) {
             const p = thirdcam.normal.moved(g.tps_motion);
-            const pivot_shift: Vec3 = .{ .y = p.pivot };
+            const pivot_shift: Vec3 = .{ .y = p.pivot - g.tps_drift.lag };
             // Orbit and check clearance from the upper torso. The aim ray
             // still follows player look input as the camera moves around it.
             const pivot = eye.add(pivot_shift);
@@ -1283,7 +1288,8 @@ pub const Game = struct {
 
             clearance = allowed / want;
             shoulder_distance = thirdcam.distance(@min(allowed, want * g.tps_clearance), boom);
-            shoulder_fov = p.fov_extra * shoulder_distance / want;
+            shoulder_frame = thirdcam.framed(shoulder_distance);
+            shoulder_fov = g.tps_motion.fov * shoulder_frame;
             if (shoulder_distance > 0) {
                 const bob = feel.camera(g.feel, g.bob, settings.head_bob, !g.player.jetpack).y * 0.35;
                 const orbit = pivot_shift.scale(thirdcam.eased(shoulder_distance / thirdcam.shown_from));
@@ -1308,6 +1314,9 @@ pub const Game = struct {
             .shoulder = shoulder,
             .shoulder_distance = shoulder_distance,
             .shoulder_fov = shoulder_fov,
+            .shoulder_frame = shoulder_frame,
+            .shoulder_width = thirdcam.normal.width,
+            .shoulder_wide = g.tps_motion.wide,
             .boom_clearance = clearance,
             .flight_camera = flight_camera,
         };
@@ -1339,9 +1348,13 @@ pub const Game = struct {
         if (g.tps > 0) {
             g.tps_motion.step(motion, dt);
             g.tps_clearance = thirdcam.recover(g.tps_clearance, v.boom_clearance, dt);
+            g.tps_drift.step(v.eye.y, dt);
+
+            if (g.player.jetpack) g.tps_drift.lag = 0;
         } else {
             g.tps_motion = .{};
             g.tps_clearance = 1;
+            g.tps_drift = .{};
         }
         g.hit_marker = @max(0, g.hit_marker - dt);
         g.hurt_flash = @max(0, g.hurt_flash - dt);
@@ -1418,7 +1431,8 @@ pub const Game = struct {
             const forward = math.flatDir(g.yaw);
             const along = g.player.vel.dot(forward) / speed;
             const side = @abs(g.player.vel.x * forward.z - g.player.vel.z * forward.x) / speed;
-            const stride = @import("locomotion.zig").strideLength(speed, side, @max(-along, 0), g.feel.dash);
+            const turned = g.tps > 0.5 and !g.shoulder_aim and !c.fire_down;
+            const stride = @import("locomotion.zig").strideLength(speed, if (turned) 0 else side, @max(-along, 0), g.feel.dash);
             g.bob += dt * speed * (2 * std.math.pi) / stride;
         }
 

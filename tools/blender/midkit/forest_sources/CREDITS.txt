@@ -1,0 +1,10 @@
+Photographic sources for forest_surfaces.py, all CC0 1.0 from Poly Haven (https://polyhaven.com):
+wood_trunk_wall: https://polyhaven.com/a/wood_trunk_wall
+weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks
+dark_planks: https://polyhaven.com/a/dark_planks
+old_planks_02: https://polyhaven.com/a/old_planks_02
+roof_slates_02: https://polyhaven.com/a/roof_slates_02
+bark_brown_02: https://polyhaven.com/a/bark_brown_02
+rock_boulder_dry: https://polyhaven.com/a/rock_boulder_dry
+mossy_rock: https://polyhaven.com/a/mossy_rock
+castle_wall_slates: https://polyhaven.com/a/castle_wall_slates

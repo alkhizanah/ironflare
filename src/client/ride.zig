@@ -451,7 +451,13 @@ pub fn placeFoot(sk: *const Skeleton, pose: []rl.Transform, leg: usize, target: 
 pub fn plantFoot(sk: *const Skeleton, pose: []rl.Transform, leg: usize, bind: rl.Transform, lateral: f32, forward: f32, toe: f32, weight: f32) void {
     const foot = sk.legs[leg].end;
     const at = mix(pose[foot].translation, .{ .x = lateral, .y = bind.translation.y, .z = forward }, weight);
-    placeFoot(sk, pose, leg, at, null, true);
+    const limb = sk.legs[leg];
+    const shin = sub(pose[limb.mid].translation, pose[limb.root].translation);
+    const along = sub(pose[foot].translation, pose[limb.root].translation);
+    const bent = unit(sub(shin, mul(along, dot(shin, along) / @max(dot(along, along), 1e-4))));
+    const knee = mix(bent, .{ .x = @sin(toe), .y = 0, .z = @cos(toe) }, weight);
+
+    placeFoot(sk, pose, leg, at, knee, true);
     const grounded = qmul(yawed(toe), bind.rotation);
     turn(sk, pose, foot, partial(qmul(grounded, qconj(pose[foot].rotation)), weight));
 }

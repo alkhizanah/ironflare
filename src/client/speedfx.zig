@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const chase_narrow: f32 = 0.24;
-pub const chase_width: f32 = 0.265;
+pub const chase_width: f32 = 0.25;
 pub const boost_fov: f32 = 5.4;
 pub const punch_fov: f32 = -3.5;
 pub const pinch_time: f32 = 0.12;
@@ -32,6 +32,9 @@ pub const lines_width: f32 = 0.9;
 pub const lines_top: f32 = -0.95;
 pub const lines_bottom: f32 = 0.2;
 
+pub const rumble_from: f32 = 0.55;
+pub const rumble_height: f32 = 0.009;
+pub const rumble_nitro: f32 = 0.009;
 pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;
 pub const shake_land: f32 = 0.5;
@@ -47,7 +50,7 @@ pub const cam_blend: f32 = 12;
 pub const pace_settle: f32 = 0.2;
 
 pub const kick_fall: f32 = 0.35;
-pub const launch_below: f32 = 26;
+pub const launch_below: f32 = 36;
 pub const puff_life: f32 = 1.1;
 pub const puff_every: f32 = 0.03;
 pub const puff_cap = 28;
@@ -58,7 +61,7 @@ pub const flame_reach: f32 = 1;
 pub const flame_root: f32 = 1;
 
 pub const wind_audio_from: f32 = 8;
-pub const wind_audio_full: f32 = 40;
+pub const wind_audio_full: f32 = 56;
 pub const wind_audio_nitro: f32 = 0.25;
 pub const wind_audio_pitch: f32 = 0.7;
 pub const wind_audio_pitch_gain: f32 = 0.9;

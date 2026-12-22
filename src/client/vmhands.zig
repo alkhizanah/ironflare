@@ -14,11 +14,11 @@ const soldier = @import("soldier.zig");
 const weapons = shared.weapons;
 const Vec3 = shared.math.Vec3;
 
-pub const Pose = enum { grip_r, guard_l, cup_l, fist_r, mag_l, grip_low_r, vgrip_low_l, vgrip_l, guard_liner };
+pub const Pose = enum { grip_r, guard_l, cup_l, fist_r, mag_l, grip_low_r, pistol_r, vgrip_l, guard_liner };
 
 pub fn left(pose: Pose) bool {
     return switch (pose) {
-        .grip_r, .fist_r, .grip_low_r => false,
+        .grip_r, .fist_r, .grip_low_r, .pistol_r => false,
         else => true,
     };
 }
@@ -26,10 +26,10 @@ pub fn left(pose: Pose) bool {
 pub fn wrist(pose: Pose) Vec3 {
     // Wrist pivots for the full-body carry sockets in weapon coordinates.
     return switch (pose) {
-        .grip_r, .grip_low_r => .{ .x = 0.0550, .y = -0.0324, .z = 0.0367 },
+        .grip_r, .grip_low_r, .pistol_r => .{ .x = 0.0550, .y = -0.0324, .z = 0.0367 },
         .guard_l => .{ .x = -0.0490, .y = -0.0330, .z = 0.0560 },
         .guard_liner => .{ .x = -0.0470, .y = -0.0390, .z = 0.0720 },
-        .vgrip_l, .vgrip_low_l => .{ .x = -0.0550, .y = -0.0324, .z = 0.0367 },
+        .vgrip_l => .{ .x = -0.0550, .y = -0.0324, .z = 0.0367 },
         .cup_l => .{ .x = -0.0560, .y = -0.0300, .z = 0.0280 },
         .fist_r => .{ .x = 0.0169, .y = -0.0618, .z = 0.0040 },
         .mag_l => .{ .x = -0.0330, .y = -0.0120, .z = 0.0700 },
@@ -44,10 +44,22 @@ pub fn palm(pose: Pose) Palm {
         .guard_l => .{ .fingers = .{ .x = 0.7330, .y = 0.1882, .z = -0.6537 }, .thumb = .{ .x = -0.6801, .y = 0.1842, .z = -0.7096 } },
         .guard_liner => .{ .fingers = .{ .x = 0.6778, .y = 0.1595, .z = -0.7177 }, .thumb = .{ .x = -0.6917, .y = 0.4693, .z = -0.5490 } },
         .cup_l => .{ .fingers = .{ .x = -0.0540, .y = -0.4722, .z = -0.8798 }, .thumb = .{ .x = 0.2414, .y = 0.8488, .z = -0.4704 } },
-        .vgrip_l, .vgrip_low_l => .{ .fingers = .{ .x = 0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = 0.1866, .y = 0.9609, .z = -0.2047 } },
+        .vgrip_l => .{ .fingers = .{ .x = 0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = 0.1866, .y = 0.9609, .z = -0.2047 } },
         .fist_r => .{ .fingers = .{ .x = -0.3397, .y = 0.9285, .z = -0.1502 }, .thumb = .{ .x = 0.1470, .y = -0.1053, .z = -0.9835 } },
         else => .{ .fingers = .{ .x = -0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = -0.1866, .y = 0.9609, .z = -0.2047 } },
     };
+}
+
+pub fn pivot(pose: Pose) Vec3 {
+    return binds[@backingInt(pose)].joint;
+}
+
+pub fn guard(h: Hold) Pose {
+    return if (h.slim) .guard_liner else .guard_l;
+}
+
+pub fn hilt(weapon: usize) Vec3 {
+    return if (std.mem.eql(u8, weapons.specs[weapon].name, "Scimitar")) .{ .y = 0.215 } else .{};
 }
 
 pub const model_rake: f32 = 16.0 * std.math.pi / 180.0;
@@ -59,6 +71,7 @@ pub const Hold = struct {
     fps_fore_setback: f32 = 0,
     hip_offset: Vec3 = .{},
     support: Pose = .guard_l,
+    slim: bool = false,
     vertical: bool = false,
     fore_rake: f32 = model_rake,
 };
@@ -79,9 +92,9 @@ pub fn adjusted(weapon: usize) ?Hold {
 }
 
 const files = [_][:0]const u8{
-    "characters/vmhand_grip_r.glb",      "characters/vmhand_guard_l.glb", "characters/vmhand_cup_l.glb",
-    "characters/vmhand_fist_r.glb",      "characters/vmhand_mag_l.glb",   "characters/vmhand_grip_low_r.glb",
-    "characters/vmhand_vgrip_low_l.glb", "characters/vmhand_vgrip_l.glb", "characters/vmhand_guard_liner.glb",
+    "characters/vmhand_grip_r.glb",   "characters/vmhand_guard_l.glb", "characters/vmhand_cup_l.glb",
+    "characters/vmhand_fist_r.glb",   "characters/vmhand_mag_l.glb",   "characters/vmhand_grip_low_r.glb",
+    "characters/vmhand_pistol_r.glb", "characters/vmhand_vgrip_l.glb", "characters/vmhand_guard_liner.glb",
 };
 const pose_count = files.len;
 
@@ -95,17 +108,16 @@ var mean = [3]f32{ 0.5, 0.5, 0.5 };
 
 const Sleeve = struct { joint: Vec3, axis: Vec3, seam: ?Vec3 };
 
-// Directions from the wrist into the authored sleeve, in the exported GLB axes.
-const sleeve_axes = [pose_count]Vec3{
-    .{ .x = 0.4192, .y = -0.2296, .z = 0.8784 },
-    .{ .x = -0.6476, .y = -0.3288, .z = 0.6874 },
-    .{ .x = -0.3491, .y = -0.3990, .z = 0.8479 },
-    .{ .x = -0.6064, .y = 0.0112, .z = 0.7950 },
-    .{ .x = -0.2996, .y = -0.6492, .z = 0.6991 },
-    .{ .x = 0.2501, .y = -0.9205, .z = 0.3002 },
-    .{ .x = -0.2501, .y = -0.9205, .z = 0.3002 },
-    .{ .x = -0.5025, .y = -0.2613, .z = 0.8241 },
-    .{ .x = -0.6476, .y = -0.3288, .z = 0.6874 },
+const binds = [pose_count]Sleeve{
+    .{ .joint = .{ .x = 0.0339, .y = -0.0243, .z = 0.0570 }, .axis = .{ .x = 0.2996, .y = -0.6492, .z = 0.6991 }, .seam = .{ .x = -0.1195, .y = 0.9524, .z = -0.2806 } },
+    .{ .joint = .{ .x = -0.0624, .y = -0.0278, .z = 0.0223 }, .axis = .{ .x = -0.3417, .y = -0.7035, .z = 0.6231 }, .seam = .{ .x = -0.5654, .y = 0.3454, .z = -0.7491 } },
+    .{ .joint = .{ .x = -0.0663, .y = 0.0021, .z = 0.0408 }, .axis = .{ .x = -0.4318, .y = -0.7130, .z = 0.5524 }, .seam = .{ .x = 0.1284, .y = 0.9303, .z = -0.3436 } },
+    .{ .joint = .{ .x = 0.0004, .y = -0.0909, .z = 0.0098 }, .axis = .{ .x = -0.6064, .y = 0.0112, .z = 0.7950 }, .seam = .{ .x = 0.1470, .y = -0.1053, .z = -0.9835 } },
+    .{ .joint = .{ .x = -0.0340, .y = -0.0120, .z = 0.0700 }, .axis = .{ .x = -0.2996, .y = -0.6492, .z = 0.6991 }, .seam = .{ .x = 0.0000, .y = 0.9950, .z = 0.0998 } },
+    .{ .joint = .{ .x = 0.0339, .y = -0.0243, .z = 0.0570 }, .axis = .{ .x = 0.2501, .y = -0.9205, .z = 0.3002 }, .seam = .{ .x = -0.1195, .y = 0.9524, .z = -0.2806 } },
+    .{ .joint = .{ .x = 0.0185, .y = -0.0228, .z = 0.0614 }, .axis = .{ .x = 0.1500, .y = -0.7701, .z = 0.6201 }, .seam = .{ .x = -0.1144, .y = 0.9446, .z = -0.3077 } },
+    .{ .joint = .{ .x = -0.0464, .y = -0.0268, .z = 0.0489 }, .axis = .{ .x = -0.3417, .y = -0.7035, .z = 0.6231 }, .seam = .{ .x = 0.1184, .y = 0.9593, .z = -0.2565 } },
+    .{ .joint = .{ .x = -0.0545, .y = -0.0287, .z = 0.0220 }, .axis = .{ .x = -0.3417, .y = -0.7035, .z = 0.6231 }, .seam = .{ .x = -0.5654, .y = 0.3454, .z = -0.7491 } },
 };
 
 const forearm: f32 = 0.255;
@@ -238,15 +250,7 @@ fn load() bool {
 
         if (model.meshCount == 0) return false;
 
-        const pose: Pose = @fromBackingInt(@intCast(i));
-        const seam = switch (pose) {
-            .guard_l => palm(pose).thumb,
-            .guard_liner => Vec3{ .x = -0.7263, .y = 0.2968, .z = -0.6200 },
-            .grip_r => Vec3{ .x = -0.1866, .y = 0.9765, .z = -0.1077 },
-            else => null,
-        };
-        const wrist_joint = if (pose == .guard_liner) Vec3{ .x = -0.0410, .y = -0.0360, .z = 0.0740 } else wrist(pose);
-        const bind: Sleeve = .{ .joint = wrist_joint, .axis = sleeve_axes[i], .seam = seam };
+        const bind = binds[i];
         if (bindSleeve(model, bind)) rigs[i] = bind;
         mesh.dropCpu(model);
         models[i] = model;
@@ -464,10 +468,10 @@ const fixed = [_]Fixed{
     .{ .name = "Nine", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.024 }, .rake = 0.33, .fore = .{ .x = 0, .y = 0.022, .z = -0.124 } } },
     .{ .name = "Hand Cannon", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.026 }, .rake = 0.33, .fore = .{ .x = 0, .y = 0.022, .z = -0.126 } } },
     .{ .name = "Wheelgun", .hold = .{ .grip = .{ .x = 0, .y = 0.006, .z = -0.022 }, .rake = 0.42, .fore = .{ .x = 0, .y = 0.006, .z = -0.122 } } },
-    .{ .name = "Buzz", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.245 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.040, .z = -0.440 } } },
+    .{ .name = "Buzz", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.245 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.040, .z = -0.440 } } },
     .{ .name = "Whip", .hold = .{ .grip = .{ .x = 0.004, .y = 0.075, .z = -0.237 }, .rake = 0.32, .fore = .{ .x = 0.006, .y = 0.035, .z = -0.478 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Hornet", .hold = .{ .grip = .{ .x = 0, .y = 0.038, .z = -0.128 }, .rake = 0.02, .fore = .{ .x = 0, .y = 0.042, .z = -0.290 } } },
-    .{ .name = "Tri-Shot", .hold = .{ .grip = .{ .x = -0.003, .y = -0.012, .z = -0.312 }, .rake = 0.55, .fore = .{ .x = -0.006, .y = 0.005, .z = -0.560 } } },
+    .{ .name = "Hornet", .hold = .{ .grip = .{ .x = 0, .y = 0.038, .z = -0.128 }, .rake = 0.02, .fore = .{ .x = -0.002, .y = 0.042, .z = -0.290 }, .slim = true } },
+    .{ .name = "Tri-Shot", .hold = .{ .grip = .{ .x = -0.003, .y = -0.012, .z = -0.312 }, .rake = 0.55, .fore = .{ .x = -0.009, .y = 0.005, .z = -0.560 } } },
     .{ .name = "Liner", .hold = .{
         .grip = .{ .x = -0.004, .y = 0.028, .z = -0.283 },
         .rake = 0.34,
@@ -476,41 +480,24 @@ const fixed = [_]Fixed{
         .hip_offset = .{ .x = 0.024, .y = 0.035, .z = -0.030 },
         .support = .guard_liner,
     } },
-    .{ .name = "Brick", .hold = .{ .grip = .{ .x = -0.007, .y = 0.030, .z = -0.260 }, .rake = 0.28, .fore = .{ .x = -0.009, .y = 0.058, .z = -0.550 } } },
-    .{ .name = "Relic", .hold = .{ .grip = .{ .x = 0, .y = 0.042, .z = -0.265 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.083, .z = -0.550 } } },
-    .{ .name = "Marksman", .hold = .{ .grip = .{ .x = -0.003, .y = 0, .z = -0.160 }, .rake = 0.32, .fore = .{ .x = -0.003, .y = 0.010, .z = -0.520 } } },
+    .{ .name = "Brick", .hold = .{ .grip = .{ .x = -0.007, .y = 0.030, .z = -0.260 }, .rake = 0.28, .fore = .{ .x = -0.008, .y = 0.058, .z = -0.550 }, .slim = true } },
+    .{ .name = "Scout Carbine", .hold = .{ .grip = .{ .x = -0.006, .y = 0.002, .z = -0.246 }, .rake = 0.52, .fore = .{ .x = -0.006, .y = 0.012, .z = -0.521 }, .vertical = true, .fore_rake = 0 } },
+    .{ .name = "Bruiser", .hold = .{ .grip = .{ .x = 0, .y = 0.0478, .z = -0.2291 }, .rake = 0.3735, .fore = .{ .x = -0.011, .y = 0.0563, .z = -0.5539 }, .slim = true } },
+    .{ .name = "Relic", .hold = .{ .grip = .{ .x = 0, .y = 0.042, .z = -0.265 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.083, .z = -0.550 }, .slim = true } },
+    .{ .name = "Marksman", .hold = .{ .grip = .{ .x = -0.003, .y = 0, .z = -0.160 }, .rake = 0.32, .fore = .{ .x = 0.002, .y = 0.010, .z = -0.520 }, .slim = true } },
     .{ .name = "Tapper", .hold = .{ .grip = .{ .x = -0.004, .y = -0.008, .z = -0.140 }, .rake = 0.52, .fore = .{ .x = -0.004, .y = 0, .z = -0.500 } } },
-    .{ .name = "Hush", .hold = .{ .grip = .{ .x = -0.009, .y = 0.012, .z = -0.310 }, .rake = 0.3, .fore = .{ .x = -0.011, .y = 0.020, .z = -0.540 } } },
-    .{ .name = "Ranger", .hold = .{ .grip = .{ .x = -0.005, .y = 0, .z = -0.258 }, .rake = 0.2, .fore = .{ .x = -0.006, .y = 0.012, .z = -0.600 } } },
-    .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = 0, .y = 0.028, .z = -0.620 } } },
-    .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = 0, .y = 0.018, .z = -0.620 } } },
-    .{ .name = "Breacher", .hold = .{ .grip = .{ .x = -0.008, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.008, .y = 0.010, .z = -0.610 } } },
-    .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.005, .y = -0.022, .z = -0.580 } } },
+    .{ .name = "Hush", .hold = .{ .grip = .{ .x = -0.009, .y = 0.012, .z = -0.310 }, .rake = 0.3, .fore = .{ .x = -0.013, .y = 0.020, .z = -0.540 }, .slim = true } },
+    .{ .name = "Ranger", .hold = .{ .grip = .{ .x = -0.005, .y = 0, .z = -0.258 }, .rake = 0.2, .fore = .{ .x = -0.003, .y = 0.012, .z = -0.600 } } },
+    .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = -0.008, .y = 0.028, .z = -0.620 } } },
+    .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0.015, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = -0.001, .y = 0.018, .z = -0.620 }, .slim = true } },
+    .{ .name = "Breacher", .hold = .{ .grip = .{ .x = 0.006, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.005, .y = 0.010, .z = -0.610 } } },
+    .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.003, .y = -0.022, .z = -0.580 } } },
     .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Farsight", .hold = .{ .grip = .{ .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .y = 0.004, .z = -0.66 } } },
-};
-
-const Foregrip = struct { name: []const u8, at: Vec3, rake: f32 };
-
-const foregrips = [_]Foregrip{
-    .{ .name = "Scout Carbine", .at = .{ .y = 0.003, .z = -0.416 }, .rake = 0 },
+    .{ .name = "Bazooka", .hold = .{ .grip = .{ .x = 0, .y = -0.0065, .z = -0.5318 }, .rake = -0.05, .fore = .{ .x = 0, .y = -0.0065, .z = -0.8118 }, .fps_fore_setback = 0.14, .slim = true } },
+    .{ .name = "Farsight", .hold = .{ .grip = .{ .x = 0.010, .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .x = 0.012, .y = 0.004, .z = -0.66 } } },
 };
 
 pub fn measure(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, mag: ?gunmag.Mag) void {
-    measureGrip(weapon, body, box, spec, mag);
-
-    const h = if (holds[weapon]) |*held| held else return;
-
-    for (foregrips) |f| {
-        if (!std.mem.eql(u8, f.name, spec.name)) continue;
-
-        h.fore = .{ .x = h.grip.x, .y = f.at.y, .z = f.at.z };
-        h.vertical = true;
-        h.fore_rake = f.rake;
-    }
-}
-
-fn measureGrip(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, mag: ?gunmag.Mag) void {
     if (spec.class == .melee) return;
 
     for (fixed) |f| {

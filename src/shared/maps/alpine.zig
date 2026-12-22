@@ -408,7 +408,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     const trodden = 1 - t.smooth(0.6, 1.5, trail);
 
     c = mix3(c, mix3(.{ 186, 194, 200 }, .{ 206, 212, 216 }, rut), trodden * 0.8);
-    c = mix3(c, .{ 150, 134, 112 }, trodden * t.smooth(0.55, 0.75, rut) * 0.5);
+    c = mix3(c, .{ 124, 111, 94 }, trodden * t.smooth(0.55, 0.75, rut) * 0.5);
 
     const rh = roadInfo(x, z);
     const streak = t.fbm(rh.s * 0.09 + 3, rh.lat * 0.95 - 2);
@@ -416,15 +416,15 @@ fn ground(x: f32, z: f32) api.Rgb {
     const edge = lat + (drift - 0.5) * 2.0 + (streak - 0.5) * 0.9;
     const carriageway = 1 - t.smooth(road_half - 0.5, road_half + 0.9, edge);
     const track = @max(1 - t.smooth(0.25, 0.85, @abs(lat - 1.25 + (streak - 0.5) * 0.3)), (1 - t.smooth(0.25, 0.8, @abs(lat - 3.0 + (streak - 0.5) * 0.4))) * 0.7);
-    const mud = mix3(.{ 136, 124, 107 }, .{ 173, 159, 138 }, t.smooth(0.3, 0.72, streak));
-    const crust = t.smooth(0.12, 0.48, wind * 0.65 + streak * 0.66 - track * 0.67 + (1 - t.smooth(0.0, 0.85, lat)) * 0.15);
-    const slush = mix3(mud, mix3(.{ 192, 196, 197 }, .{ 214, 219, 221 }, wind), crust * 0.9);
+    const mud = mix3(.{ 104, 93, 79 }, .{ 140, 126, 107 }, t.smooth(0.3, 0.72, streak));
+    const crust = t.smooth(0.20, 0.42, wind * 0.65 + streak * 0.66 - track * 0.67 + (1 - t.smooth(0.0, 0.85, lat)) * 0.15);
+    const slush = mix3(mud, mix3(.{ 198, 203, 207 }, .{ 222, 228, 232 }, wind), crust * 0.92);
 
     c = mix3(c, slush, carriageway);
 
     const spray = (1 - t.smooth(road_half + 0.6, road_half + 2.8, edge)) * (1 - carriageway);
 
-    c = mix3(c, .{ 156, 142, 122 }, spray * 0.35 * t.smooth(0.35, 0.7, streak));
+    c = mix3(c, .{ 130, 117, 99 }, spray * 0.35 * t.smooth(0.35, 0.7, streak));
 
     const bank = t.smooth(road_half + 1.1, road_half + 2.0, edge) * (1 - t.smooth(road_half + 2.2, road_half + 3.8, edge));
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from forest_verges import forest_verges
 from path import centreline, fillets, resample_closed
 
 HALF = 240
@@ -381,7 +382,7 @@ def forest_land(x, z):
 # Corners are x, z and radius in metres. The grid starts on the opening straight.
 CIRCUITS = {
     "desert": dict(
-        width=5.4, start=(-50.3, -120.67), land=desert_land, half=420, world_space=True,
+        width=8.6, start=(-50.3, -120.67), land=desert_land, half=420, world_space=True,
         sculpt=frontier_verges, rail=frontier_rail, camber=True,
         corners=[(-160.9, -120.67, 50.28), (104.33, -120.67, 87.99), (174.73, -46.51, 67.88),
                  (167.18, 44, 70.39), (108.10, 125.70, 60.34), (-20.11, 138.27, 82.96),
@@ -394,7 +395,7 @@ CIRCUITS = {
                "crest": (2.3, 18), "grove": (2.8, 18), "yard": (3.4, 21)},
     ),
     "forest": dict(
-        width=8.6, start=(-60, -165), land=forest_land,
+        width=8.6, start=(-60, -165), land=forest_land, sculpt=forest_verges,
         corners=[(175, -165, 44), (175, 0, 24), (62, 0, 21), (62, 46, 21), (166, 46, 21), (166, 92, 21),
                  (-20, 96, 46), (-138, 150, 34), (-192, 70, 40), (-188, -100, 46), (-185, -165, 20)],
         profile=[(0.0, 10), (0.14, 10.5), (0.19, 11.2), (0.285, 13.5), (0.53, 32), (0.575, 32.5), (0.845, 4.5),

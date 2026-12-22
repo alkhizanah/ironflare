@@ -76,7 +76,7 @@ def import_source():
         textured = sibling_textures(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    if os.environ.get("READY", "0") != "1":
+    if os.environ.get("READY", "0") != "1" or os.environ.get("WELD", "0") == "1":
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
 
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])

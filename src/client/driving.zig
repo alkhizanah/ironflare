@@ -708,7 +708,7 @@ const drift_ease: f32 = 3.5;
 var drift_view: f32 = 0;
 
 fn followPitch() f32 {
-    return if (camera == .chase) -0.12 + 0.055 * speedfeel.cruise() else -0.12;
+    return if (camera == .chase) -0.10 + 0.085 * speedfeel.cruise() else -0.12;
 }
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
@@ -913,13 +913,13 @@ pub fn view(g: *const Game) ?View {
     // Compensate only part of the wider lens so the scenery opens up while
     // the car stays readable. Apply inertia before the existing collision tests.
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
-    const follow = chaseDistance(s, rest_fov + settle * 10) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
+    const follow = chaseDistance(s, rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
     const surge: f32 = if (chase) speedfeel.pullback() else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
     const forest_chase = g.racing and terrain.current == .forest_race and chase and !v.twoWheeled();
     const framing: f32 = if (forest_chase) 1.03 + 0.16 * air else 1;
     const full_dist = (follow + surge) * framing * (1 + speedfx.air_back * air) * (1 - out) + 3.3 * out;
-    const tilt_down: f32 = if (driver_view) 0.08 + 0.035 * settle else 0.14;
+    const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
     var reach = dist;
@@ -941,7 +941,6 @@ pub fn view(g: *const Game) ?View {
 
     eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
 
-    eye.y -= settle * 0.14;
     if (g.racing) eye.y -= nitro.drop() - nitro.raise();
     cam_focus = target;
 
@@ -1205,6 +1204,9 @@ pub fn smooth(raw: View, dt: f32) View {
     }
 
     out.eye = cam_pos.add(.{ .x = @sin(cam_time * speedfx.shake_rate_x) * cam_shake * speedfx.shake_move, .y = @sin(cam_time * speedfx.shake_rate_y + 1.1) * cam_shake * speedfx.shake_move * 0.7, .z = @sin(cam_time * speedfx.shake_rate_z + 2.3) * cam_shake * speedfx.shake_move });
+
+    if (!attached) out.eye = out.eye.add(out.up.scale(speedfeel.rumble()));
+
     last_eye = out.eye;
 
     return out;

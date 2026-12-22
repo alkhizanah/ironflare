@@ -52,7 +52,7 @@ fn common() [13]Field {
         field("TPS height", &p.rise, defaults.rise, -0.2, 1.3, 0.025),
         field("TPS pivot height", &p.pivot, defaults.pivot, -0.5, 0.6, 0.025),
         field("TPS shoulder", &p.side, defaults.side, -0.85, 0.85, 0.015),
-        field("TPS FOV offset", &p.fov_extra, defaults.fov_extra, -38, 18, 1),
+        field("TPS view width", &p.width, defaults.width, 60, 104, 1),
         field("Animation intensity", &render.animation_intensity, 1, 0, 1.5, 0.025),
     };
 }

@@ -15,6 +15,7 @@ const terrainlib = @import("terrainlib.zig");
 const frontier = @import("frontier_circuit.zig");
 const skies = @import("skies.zig");
 const skysh = @import("skysh.zig");
+const daysh = @import("daysh.zig");
 const lightbake = @import("lightbake.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -127,6 +128,17 @@ fn mapGain(map: shared.terrain.Map) f32 {
     };
 }
 
+const Daylight = struct { sun: f32 = 1, sky: f32 = 1, ground: f32 = 1, lobe: f32 = 1 };
+
+fn middayLight(r: *const Renderer) Daylight {
+    if (!world_look or r.environment.id != .midday) return .{};
+
+    return switch (shared.terrain.current) {
+        .forest, .japan => .{ .sun = 1.45, .sky = 1.76, .ground = 1.3, .lobe = 2.4 },
+        else => .{},
+    };
+}
+
 fn mapGrade(map: shared.terrain.Map) [4]f32 {
     return switch (map) {
         .desert_race => .{ 0, 1, 0.03, 0 },
@@ -220,6 +232,7 @@ const ground_detail_slot: c_int = 5;
 const matlib_slot: c_int = 4;
 var matlib_tex: c_uint = 0;
 var frontier_contact_ready = false;
+pub const one_sided_material_param = 1;
 pub const unlayered_material_param = 2;
 pub const sediment_material_param = 3;
 var layered_loc: c_int = -2;
@@ -2147,8 +2160,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        toeSat = 0.0;
     \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        float back = clamp(dot(-v, sunDir), 0.0, 1.0);
-    \\        lin = diffuse * (1.0 - 0.20*damp) + (sunSpec * (0.5 + 0.18*damp) + envSpec) * mix(vec3(1.0), leafHue, 0.85);
-    \\        lin += kd * leafHue * sunL * vis * (0.21 * back * back * back * back + 0.09 * clamp(-ndl0, 0.0, 1.0));
+    \\        lin = diffuse * (1.0 - 0.20*damp) + (min(sunSpec * (0.5 + 0.18*damp), diffuse * (0.40 + 0.60*damp)) + envSpec) * mix(vec3(1.0), leafHue, 0.85);
+    \\        lin += kd * leafHue * sunL * vis * (0.08 * back * back * back * back + 0.05 * clamp(-ndl0, 0.0, 1.0));
     \\    }
     \\#ifndef PACKED_VIEW
     \\    if (emissive.r + emissive.g + emissive.b > 0.0) lin += emissive * toLinear(texture(emissionMap, uv).rgb);
@@ -2345,10 +2358,10 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
-    \\        vec3 invMean = terrainInvMean[int(l * 0.5)].rgb;
+    \\        vec4 invMean = terrainInvMean[int(l * 0.5)];
     \\        float rocky = step(l, 0.5);
     \\        float keep = 0.65 * smoothstep(30.0, 130.0, dist) * rocky;
-    \\        col = baked * mix(vec3(1.0), alb * invMean, w * (1.0 - keep));
+    \\        col = baked * mix(vec3(1.0), alb * invMean.rgb, w * invMean.w * (1.0 - keep));
     \\#if !defined(MOBILE_ENV) || !defined(RUNTIME_GROUND) || defined(NO_RAIN)
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
     \\        vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rocky) * w;
@@ -2619,7 +2632,7 @@ const lit_fs_leaf_diffuse =
     \\    back *= back;
     \\    vec3 tintHue = a / max(max(a.r, a.g), max(a.b, 1e-4));
     \\    vec3 direct = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * sunlit;
-    \\    vec3 color = a * (0.65 * sky + direct * (diffuse + tintHue * (0.21 * back * back + 0.09 * max(-ndl, 0.0))));
+    \\    vec3 color = a * (0.65 * sky + direct * (diffuse + tintHue * (0.08 * back * back + 0.05 * max(-ndl, 0.0))));
     \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist, sunProjection), 1.0);
     \\}
 ;
@@ -4915,6 +4928,32 @@ pub const Renderer = struct {
         };
     }
 
+    var tuned_environment: Environment.Preset = undefined;
+
+    fn tunedEnvironment(base: *const Environment.Preset) *const Environment.Preset {
+        const spec = std.c.getenv("DF_ENV") orelse return base;
+        var pairs = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ';');
+
+        tuned_environment = base.*;
+
+        while (pairs.next()) |pair| {
+            const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+            var values = std.mem.tokenizeScalar(u8, pair[eq + 1 ..], ',');
+
+            inline for (.{ "direct", "fill", "top", "rim", "glow" }) |name| {
+                if (std.mem.eql(u8, pair[0..eq], name)) {
+                    for (&@field(tuned_environment, name)) |*v| v.* = std.fmt.parseFloat(f32, values.next() orelse break) catch v.*;
+                }
+            }
+
+            inline for (.{ "angle", "azimuth", "ambient", "clouds", "lamps" }) |name| {
+                if (std.mem.eql(u8, pair[0..eq], name)) @field(tuned_environment, name) = std.fmt.parseFloat(f32, values.next() orelse "") catch @field(tuned_environment, name);
+            }
+        }
+
+        return &tuned_environment;
+    }
+
     fn tunedPalette(base: shared.maps.Palette) shared.maps.Palette {
         var p = base;
         const spec = std.c.getenv("DF_PAL") orelse return p;
@@ -4999,6 +5038,9 @@ pub const Renderer = struct {
     fn loadNightField(id: Environment.Id) rl.Texture2D {
         const bytes: []const u8 = switch (id) {
             .aurora => @embedFile("baked/aurora.jpg"),
+            .dawn => @embedFile("baked/dawn.jpg"),
+            .golden_hour => @embedFile("baked/golden_hour.jpg"),
+            .rainy => @embedFile("baked/rainy.jpg"),
             .galaxy => @embedFile("baked/galaxy.jpg"),
             else => return .{},
         };
@@ -5011,6 +5053,10 @@ pub const Renderer = struct {
         rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
         rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_REPEAT);
         return texture;
+    }
+
+    fn dayField(r: *const Renderer) f32 {
+        return if (r.night_field.id != 0 and r.environment.night == 0) 1 else 0;
     }
 
     pub fn releaseEnvironment(r: *Renderer) void {
@@ -5031,7 +5077,7 @@ pub const Renderer = struct {
     // Called once on a fresh scene copy after map/sky setup, before baking
     // either shadow atlas. The retained menu renderer never inherits this state.
     pub fn applyEnvironment(r: *Renderer, id: Environment.Id) void {
-        r.environment = id.definition();
+        r.environment = tunedEnvironment(id.definition());
         // The clear panorama has only a handful of clouds at the horizon.
         // Preserve the existing cloud banks in the other daytime photographs.
         r.day_clouds = if (id == .midday and std.mem.eql(u8, skyName(), "alpine_day")) r.environment.clouds else 0;
@@ -5520,7 +5566,7 @@ pub const Renderer = struct {
                     .saturation = r.grade_sat,
                     .clouds = r.environment.clouds,
                     .bake_yaw = 0,
-                    .sky = .{ .zenith = r.zenith, .horizon = r.fog_color, .sun = sun, .rain = r.environment.rain, .sunset = r.environment.sunset, .night = r.environment.night, .curtain = r.environment.curtain, .dust = r.environment.dust },
+                    .sky = .{ .zenith = r.zenith, .horizon = r.fog_color, .sun = sun, .rain = r.environment.rain, .sunset = r.environment.sunset, .night = r.environment.night, .curtain = r.environment.curtain, .dust = r.environment.dust, .field = r.dayField() },
                 };
                 if (programs.select(params, 0, r.haze_color, sky_mode, time * sky_rate)) {
                     r.sky_material.shader = programs.draw;
@@ -5574,7 +5620,7 @@ pub const Renderer = struct {
         const weather = [4]f32{ if (sky_mode < 0) p.clouds else r.day_clouds, p.night, p.curtain, p.rain };
         litUniform(r.sky_locs.weather, &weather, rl.SHADER_UNIFORM_VEC4);
         if (sky_mode < 0) {
-            litUniform(r.sky_locs.celestial, &[2]f32{ p.dust, p.sunset }, rl.SHADER_UNIFORM_VEC2);
+            litUniform(r.sky_locs.celestial, &[3]f32{ p.dust, p.sunset, r.dayField() }, rl.SHADER_UNIFORM_VEC3);
         }
         const sky_time = time * sky_rate;
 
@@ -5669,12 +5715,13 @@ pub const Renderer = struct {
             sky_lum += std.math.pow(f32, r.sky_fill[c], 2.2) * w;
         }
 
-        const key = sun_lum * sun_gain * @max(r.sun_dir.y, 0) + sky_lum * pbr_amb * r.environment.ambient;
+        const day = middayLight(r);
+        const key = sun_lum * sun_gain * @max(r.sun_dir.y, 0) + sky_lum * pbr_amb * day.sky * r.environment.ambient;
         const adapt = std.math.clamp(std.math.pow(f32, key_ref / @max(key, 0.01), 0.6), 0.6, 3);
         // Keep the exposure adaptation from turning moonlight back into day.
         const exp = pbr_exposure * (if (r.environment.id == .midday) adapt else @min(adapt, 1.14)) * mapGain(shared.terrain.current);
 
-        return .{ sun_gain * pbr_sun * exp, lod, tone_desat - 0.15, pbr_env * exp * pbr_amb * r.environment.ambient };
+        return .{ sun_gain * pbr_sun * day.sun * exp, lod, tone_desat - 0.15, pbr_env * exp * pbr_amb * day.sky * r.environment.ambient };
     }
 
     fn cachedFallback(r: *const Renderer) *const [9][3]f32 {
@@ -5725,8 +5772,9 @@ pub const Renderer = struct {
     }
 
     pub fn irradiance(r: *const Renderer, pbr: [4]f32, sun_scale: f32) [9][3]f32 {
-        const src: *const [9][3]f32 = if (skysh.find(skyName())) |m| &m.sh else cachedFallback(r);
-        const yaw = photo.yaw(r.sun_dir);
+        const fitted = if (r.dayField() > 0) daysh.find(@tagName(r.environment.id)) else null;
+        const src: *const [9][3]f32 = if (fitted) |m| &m.sh else if (skysh.find(skyName())) |m| &m.sh else cachedFallback(r);
+        const yaw = if (fitted != null) std.math.atan2(r.sun_dir.z, r.sun_dir.x) - 0.1875 else photo.yaw(r.sun_dir);
         const c1 = @cos(yaw);
         const s1 = @sin(yaw);
         const c2 = @cos(2 * yaw);
@@ -5763,6 +5811,7 @@ pub const Renderer = struct {
         // Ground bounce follows the scene palette. Terrain slot zero is the grass
         // class even when the visible ground is snow, paving or compacted soil.
         const mean = r.ground_fill;
+        const day = middayLight(r);
         var out: [9][3]f32 = undefined;
 
         for (0..9) |i| {
@@ -5777,14 +5826,23 @@ pub const Renderer = struct {
         for (0..3) |c| {
             const sun_lin = std.math.pow(f32, @max(r.sun_light[c] * sun_scale, 0), 2.2) * pbr[0];
             const sky_down = out[0][c] + out[2][c] + 2 * out[7][c];
-            const albedo = std.math.pow(f32, std.math.clamp(mean[c], 0, 1), 2.2) * ground_albedo;
+            const albedo = std.math.pow(f32, std.math.clamp(mean[c], 0, 1), 2.2) * ground_albedo * day.ground;
             const lit = albedo * sun_lin * @max(r.sun_dir.y, 0);
             const ground = lit + albedo * sky_down;
 
             out[0][c] += ground * 0.5;
             out[2][c] -= ground * 0.5;
-            out[1][c] += lit * flat.x * bounce_lobe / 3;
-            out[3][c] += lit * flat.z * bounce_lobe / 3;
+            out[1][c] += lit * flat.x * bounce_lobe * day.lobe / 3;
+            out[3][c] += lit * flat.z * bounce_lobe * day.lobe / 3;
+
+            const glow = std.math.pow(f32, r.environment.glow[c], 2.2) * pbr[0];
+
+            out[0][c] += glow * 0.25;
+            out[1][c] -= glow * 0.5 * flat.x;
+            out[3][c] -= glow * 0.5 * flat.z;
+            out[4][c] += glow * 0.9375 * flat.x * flat.z;
+            out[7][c] -= glow * 0.078125;
+            out[8][c] += glow * 0.234375 * (flat.x * flat.x - flat.z * flat.z);
         }
 
         return out;
@@ -5984,8 +6042,9 @@ pub const Renderer = struct {
         if (l.terrain_inv_mean >= 0) {
             // Baked terrain uses the same three reciprocals for every fragment of a layer.
             var inv = terrainlib.means;
-            for (&inv) |*mean| {
+            for (&inv, 0..) |*mean, k| {
                 for (mean[0..3]) |*channel| channel.* = 1.0 / @max(channel.*, 0.03);
+                mean[3] = if (k == 0) 1 else terrainlib.crunch;
             }
             rlgl.rlSetUniform(l.terrain_inv_mean, &inv, rl.SHADER_UNIFORM_VEC4, inv.len);
         }
@@ -6665,8 +6724,11 @@ pub const Renderer = struct {
             var material = model.materials[@intCast(model.meshMaterial[i])];
             if (surface_filter != .all and cutoutMaterial(material, two_sided) != (surface_filter == .cutout)) continue;
 
-            material.shader = r.instShader(material, two_sided, fading, single != null and count == 1);
+            const solid_shell = two_sided and material.params[one_sided_material_param] == 1;
+            if (solid_shell) rlgl.rlEnableBackfaceCulling();
+            material.shader = r.instShader(material, two_sided and !solid_shell, fading, single != null and count == 1);
             drawFromStream(model.meshes[i], material, vbo, start * 64, count, single);
+            if (solid_shell) rlgl.rlDisableBackfaceCulling();
         }
 
         if (two_sided) rlgl.rlEnableBackfaceCulling();

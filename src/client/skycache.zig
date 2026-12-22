@@ -131,6 +131,7 @@ const CloudSky = struct {
     night: f32,
     curtain: f32,
     dust: f32,
+    field: f32 = 0,
 };
 
 pub const Params = struct {
@@ -299,7 +300,7 @@ pub const Programs = struct {
             rlgl.rlSetUniform(p.sun, &sky.sun, rl.SHADER_UNIFORM_VEC3, 1);
             rlgl.rlSetUniform(p.zenith, &sky.zenith, rl.SHADER_UNIFORM_VEC3, 1);
             rlgl.rlSetUniform(p.horizon, &sky.horizon, rl.SHADER_UNIFORM_VEC3, 1);
-            rlgl.rlSetUniform(p.celestial, &[2]f32{ sky.dust, sky.sunset }, rl.SHADER_UNIFORM_VEC2, 1);
+            rlgl.rlSetUniform(p.celestial, &[3]f32{ sky.dust, sky.sunset, sky.field }, rl.SHADER_UNIFORM_VEC3, 1);
         }
         rlgl.rlSetUniform(p.bake_yaw, &params.bake_yaw, rl.SHADER_UNIFORM_FLOAT, 1);
         rlgl.rlSetUniform(p.weather, &weather, rl.SHADER_UNIFORM_VEC4, 1);

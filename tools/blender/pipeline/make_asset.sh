@@ -64,13 +64,13 @@ step() {
 	echo "$label $(echo "$t1 - $t0" | bc)" >>"$times"
 }
 blend() {
-	env PATH=/usr/bin:/bin nice -n 15 /usr/bin/blender -t ${BLENDER_THREADS:-3} -b --factory-startup --python-exit-code 1 --python "$here/asset.py" -- "$name" "$mesh" "$work"
+	env PATH=/usr/bin:/bin nice -n 15 "${BLENDER:-/usr/bin/blender}" -t ${BLENDER_THREADS:-3} -b --factory-startup --python-exit-code 1 --python "$here/asset.py" -- "$name" "$mesh" "$work"
 }
 paint() {
-	PYTHONPATH=$HOME/.cache/battle/pylib python3 "$here/paint.py" "$name" "$work" "$out" "$tree/src/client/assets/characters/vmhands_swat.jpg" $views
+	PYTHONPATH=$HOME/.cache/battle/pylib python3 "$here/paint.py" "$name" "$work" "$out" "$here/vmhands_base.jpg" $views
 }
 qa() {
-	python3 "$here/qa.py" "$name" "$out" "$work" "$class" "$tree/src/client/assets/characters/swat.glb"
+	python3 "$here/qa.py" "$name" "$out" "$work" "$class" "$tree/src/client/assets/characters/soldier.glb"
 }
 step blender blend
 step paint paint

@@ -40,6 +40,22 @@ var toggles: [8]u32 = undefined;
 var toggle_count: usize = 0;
 var jets: [4]Span = undefined;
 var jet_count: usize = 0;
+var jogs: [8]Span = undefined;
+var jog_count: usize = 0;
+var backs: [8]Span = undefined;
+var back_count: usize = 0;
+var rights: [8]Span = undefined;
+var right_count: usize = 0;
+var lefts: [8]Span = undefined;
+var left_count: usize = 0;
+var slows: [8]Span = undefined;
+var slow_count: usize = 0;
+var leaps: [8]Span = undefined;
+var leap_count: usize = 0;
+var shoulders: [8]Span = undefined;
+var shoulder_count: usize = 0;
+var turns: [8]Span = undefined;
+var turn_count: usize = 0;
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
 var base_yaw: f32 = 0;
@@ -113,6 +129,38 @@ fn parsePlan(text: []const u8) void {
             'R' => if (run_count < runs.len) {
                 runs[run_count] = span(rest);
                 run_count += 1;
+            },
+            'N' => if (jog_count < jogs.len) {
+                jogs[jog_count] = span(rest);
+                jog_count += 1;
+            },
+            'B' => if (back_count < backs.len) {
+                backs[back_count] = span(rest);
+                back_count += 1;
+            },
+            'D' => if (right_count < rights.len) {
+                rights[right_count] = span(rest);
+                right_count += 1;
+            },
+            'Q' => if (left_count < lefts.len) {
+                lefts[left_count] = span(rest);
+                left_count += 1;
+            },
+            'V' => if (slow_count < slows.len) {
+                slows[slow_count] = span(rest);
+                slow_count += 1;
+            },
+            'U' => if (leap_count < leaps.len) {
+                leaps[leap_count] = span(rest);
+                leap_count += 1;
+            },
+            'P' => if (shoulder_count < shoulders.len) {
+                shoulders[shoulder_count] = span(rest);
+                shoulder_count += 1;
+            },
+            'Y' => if (turn_count < turns.len) {
+                turns[turn_count] = span(rest);
+                turn_count += 1;
             },
             'L' => if (load_count < loads.len) {
                 loads[load_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
@@ -214,6 +262,14 @@ pub fn drive(g: *Game, c: *Controls) void {
         c.sprint = true;
     }
 
+    if (inside(jogs[0..jog_count], f) != null) c.forward = 1;
+    if (inside(backs[0..back_count], f) != null) c.forward = -1;
+    if (inside(rights[0..right_count], f) != null) c.right = 1;
+    if (inside(lefts[0..left_count], f) != null) c.right = -1;
+    if (inside(slows[0..slow_count], f) != null) c.forward = 0.3;
+    if (inside(leaps[0..leap_count], f) != null) c.jump = true;
+    if (inside(shoulders[0..shoulder_count], f) != null) c.shoulder_aim = true;
+
     for (swaps[0..swap_count]) |at| {
         if (f == at) c.cycle = 1;
     }
@@ -223,6 +279,7 @@ pub fn drive(g: *Game, c: *Controls) void {
     }
 
     if (inside(sways[0..sway_count], f)) |k| g.yaw = base_yaw + @sin(k * std.math.tau) * 0.35;
+    if (inside(turns[0..turn_count], f)) |k| g.yaw = base_yaw + k * std.math.pi;
 }
 
 fn pinBot(g: *Game) void {

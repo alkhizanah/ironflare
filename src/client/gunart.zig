@@ -327,7 +327,7 @@ const plans = [_]Plan{
     .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
     .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
-    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.24 } },
+    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.46 } },
     .{ .weapon = "Relic", .file = "Mid_Sturm", .irons = .{ .rear = .{ .x = -0.007, .y = 0.1567, .z = -0.465 }, .front = .{ .x = 0.0058, .y = 0.1567, .z = -0.855 }, .relief = 0.23, .roll = 0.099 } },
     .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
     .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },

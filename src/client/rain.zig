@@ -75,7 +75,7 @@ pub fn draw(eye: Vec3, time: f32) void {
             // interval and the longest tail before generating its 17 streaks.
             if (!gfx.boxVisible(.{
                 .min = .{ .x = x - 1, .y = eye.y - 6, .z = z - 1 },
-                .max = .{ .x = x + 1, .y = eye.y + 10.33, .z = z + 1 },
+                .max = .{ .x = x + 1, .y = eye.y + 10.75, .z = z + 1 },
             }) or !view.visible(center, 1.5)) continue;
             const cell = column(ix, iz, x, z);
             const top = cell.top;
@@ -95,11 +95,11 @@ pub fn draw(eye: Vec3, time: f32) void {
                 const px = drop.x + std.math.clamp(top + 8 - y, -8, 8) * drift;
                 if ((px - eye.x) * (px - eye.x) + (pz - eye.z) * (pz - eye.z) < 1.4) continue;
                 const tip = Vec3{ .x = px, .y = y, .z = pz };
-                if (!gfx.sphereVisible(tip, 0.36)) continue;
-                rlgl.rlColor4ub(198, 219, 239, @intFromFloat((27 + size * 79) * fade));
+                if (!gfx.sphereVisible(tip, 0.75)) continue;
+                rlgl.rlColor4ub(198, 219, 239, @intFromFloat((68 + size * 128) * fade));
                 rlgl.rlVertex3f(px, y, pz);
                 rlgl.rlColor4ub(184, 212, 241, 0);
-                const length = (0.082 + size * 0.244) * reach;
+                const length = (0.22 + size * 0.5) * reach;
                 rlgl.rlVertex3f(px - length * drift, y + length, pz);
             }
         }

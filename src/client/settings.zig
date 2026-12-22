@@ -79,7 +79,7 @@ pub fn offlineLevelPoints() u32 {
     return @as(u32, offline_podiums) * shared.economy.offline_top_three;
 }
 pub var character: u8 = 0;
-pub const character_count = 12;
+pub const character_count = 13;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub const portrait_count = 25;
@@ -318,18 +318,19 @@ fn fields() [64 + character_count]Field {
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
         .{ .name = "character", .ptr = .{ .u = &character } },
         .{ .name = "portrait", .ptr = .{ .u = &portrait } },
-        .{ .name = "colors_swat", .ptr = .{ .w = &colors[0] } },
-        .{ .name = "colors_hazmat", .ptr = .{ .w = &colors[1] } },
-        .{ .name = "colors_storm", .ptr = .{ .w = &colors[2] } },
-        .{ .name = "colors_helm", .ptr = .{ .w = &colors[3] } },
-        .{ .name = "colors_crimson_ronin", .ptr = .{ .w = &colors[4] } },
-        .{ .name = "colors_diver", .ptr = .{ .w = &colors[5] } },
-        .{ .name = "colors_ember_nomad", .ptr = .{ .w = &colors[6] } },
-        .{ .name = "colors_ironclad", .ptr = .{ .w = &colors[7] } },
-        .{ .name = "colors_neon_gunslinger", .ptr = .{ .w = &colors[8] } },
-        .{ .name = "colors_neon_revenant", .ptr = .{ .w = &colors[9] } },
-        .{ .name = "colors_signal", .ptr = .{ .w = &colors[10] } },
-        .{ .name = "colors_vanguard", .ptr = .{ .w = &colors[11] } },
+        .{ .name = "colors_mint_cyclist", .ptr = .{ .w = &colors[0] } },
+        .{ .name = "colors_olive_sentinel", .ptr = .{ .w = &colors[1] } },
+        .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[2] } },
+        .{ .name = "colors_blue_summit", .ptr = .{ .w = &colors[3] } },
+        .{ .name = "colors_neon_racer", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_hazard_sentinel", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_neon_vanguard", .ptr = .{ .w = &colors[6] } },
+        .{ .name = "colors_echo", .ptr = .{ .w = &colors[7] } },
+        .{ .name = "colors_havoc", .ptr = .{ .w = &colors[8] } },
+        .{ .name = "colors_abyss", .ptr = .{ .w = &colors[9] } },
+        .{ .name = "colors_tundra", .ptr = .{ .w = &colors[10] } },
+        .{ .name = "colors_thorn", .ptr = .{ .w = &colors[11] } },
+        .{ .name = "colors_dune", .ptr = .{ .w = &colors[12] } },
     };
 }
 

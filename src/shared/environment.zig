@@ -61,6 +61,7 @@ pub const Preset = struct {
     top: Color = @splat(0),
     rim: Color = @splat(0),
     ambient: f32 = 1,
+    glow: Color = @splat(0),
     clouds: f32 = 0,
     night: f32 = 0,
     curtain: f32 = 0,
@@ -92,14 +93,14 @@ pub const Preset = struct {
 };
 
 pub const choices = [_]Preset{
-    .{ .id = .dawn, .label = "Dawn", .angle = 0.185, .direct = .{ 1.17, 0.82, 0.72 }, .fill = .{ 0.98, 0.96, 1.06 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 1.0, 0.80, 0.68 }, .ambient = 0.83, .clouds = 0.40 },
+    .{ .id = .dawn, .label = "Dawn", .angle = 0.17, .azimuth = -0.1425, .direct = .{ 1.55, 1, 0.88 }, .fill = .{ 0.9894, 1.1623, 1.4245 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 0.7383, 0.8917, 0.7762 }, .ambient = 0.517, .clouds = 0.40, .glow = .{ 0.085, 0.1155, 0.0987 } },
     .{ .id = .midday, .label = "Midday", .clouds = 0.22 },
-    .{ .id = .golden_hour, .label = "Golden Hour", .angle = -0.235, .azimuth = 1.385, .direct = .{ 1.36, 0.88, 0.47 }, .fill = .{ 1.12, 0.90, 1.00 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 1.0, 0.63, 0.23 }, .ambient = 0.70, .clouds = 0.50, .sunset = 1 },
-    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.18, 0.185, 0.19 }, .fill = .{ 0.97, 0.96, 0.98 }, .top = .{ 0.163, 0.18, 0.205 }, .rim = .{ 0.316, 0.328, 0.347 }, .ambient = 0.99, .clouds = 1 },
-    .{ .id = .rainy, .label = "Rainy", .angle = 0.72, .direct = .{ 0.19, 0.22, 0.255 }, .fill = .{ 0.78, 0.87, 0.94 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.43, 0.50, 0.56 }, .ambient = 0.87, .clouds = 1, .rain = 1, .lamps = 0.46 },
-    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.49, 0.65, 0.89 }, .fill = .{ 0.62, 0.75, 0.96 }, .top = .{ 0.003, 0.018, 0.068 }, .rim = .{ 0.063, 0.16, 0.305 }, .ambient = 0.32, .night = 1, .lamps = 1.14 },
-    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.19, 0.54, 0.67 }, .fill = .{ 0.48, 0.74, 0.90 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.10, 0.22, 0.31 }, .ambient = 0.34, .night = 1, .curtain = 1, .lamps = 1.38 },
-    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.295, 0.36, 0.52 }, .fill = .{ 0.74, 0.81, 1.03 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.125, 0.192, 0.31 }, .ambient = 0.32, .night = 1, .dust = 1, .lamps = 0.55 },
+    .{ .id = .golden_hour, .label = "Golden Hour", .angle = 0.12, .azimuth = 1.0375, .direct = .{ 2.1, 1.32, 0.8 }, .fill = .{ 0.9, 1.05, 1.07 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 0.85, 0.62, 0.44 }, .ambient = 0.52, .glow = .{ 0.6, 0.36, 0.14 }, .clouds = 0.50, .sunset = 1 },
+    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.1087, 0.134, 0.1685 }, .fill = .{ 1.0042, 0.972, 0.9417 }, .top = .{ 0.1578, 0.1698, 0.1933 }, .rim = .{ 0.2755, 0.2875, 0.3075 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.086, 0.0608, 0.039 } },
+    .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.3378, 0.3556, 0.4384 }, .fill = .{ 0.8021, 0.8656, 0.9541 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
+    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.48, 0.66, 0.93 }, .fill = .{ 0.5, 0.67, 0.9 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.0263, 0.232, 0.4362 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },
+    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.1757, 0.3506, 0.4181 }, .fill = .{ 0.4266, 0.8268, 0.9688 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.1179, 0.1528, 0.2967 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.0177, 0.0423, 0.0224 } },
+    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.1945, 0.2523, 0.3965 }, .fill = .{ 0.8093, 0.9959, 1.2915 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
 };
 
 test "IDs survive reordering, invalid saves and legacy debug names" {
@@ -132,5 +133,5 @@ test "session resolution uses the untouched scene, including vertical light" {
         vertical.direction = .{ .y = 1 };
         try std.testing.expectApproxEqAbs(@as(f32, 1), p.resolve(vertical).direction.length(), 0.00001);
     }
-    try std.testing.expect(Id.dawn.definition().resolve(scene).direction.x * Id.golden_hour.definition().resolve(scene).direction.x < 0);
+    try std.testing.expect(Id.dawn.definition().resolve(scene).direction.dot(Id.golden_hour.definition().resolve(scene).direction) < 0.5);
 }

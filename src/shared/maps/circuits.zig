@@ -140,11 +140,11 @@ pub const desert = Circuit("desert", @import("desert.zig").def, .{
     .sun_elevation = 0.31,
     // Wind-sorted sand on the flats, iron-rich layers on the cuts.
     // Keep the compacted shoulder darker than the loose dune faces.
-    .ground = .{ 177, 145, 96 },
-    .gravel = .{ 164, 135, 95 },
-    .edge = .{ 107, 91, 70 },
-    .cover = .{ 144, 106, 70 },
-    .apron = .{ 185, 153, 108 },
+    .ground = .{ 168, 146, 112 },
+    .gravel = .{ 142, 126, 103 },
+    .edge = .{ 96, 86, 73 },
+    .cover = .{ 126, 111, 80 },
+    .apron = .{ 177, 158, 126 },
     .scenery_start = .{ 0, 0 },
     .districts = .{ .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } }, .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } } },
     .sites = &.{},
@@ -377,8 +377,8 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const cap = t.smooth(0.30, 0.68, t.fbm(bed * 0.18 + 8, 5.4));
                 const layer = @abs(@mod(bed + cap * 0.83, 4.1) - 2.05);
                 const lamina = t.smooth(0.12, 1.17, layer + (grain - 0.5) * 0.58);
-                const rim = api.mix3(.{ 139, 68, 42 }, .{ 171, 102, 63 }, cap);
-                const beds = api.mix3(.{ 99, 47, 36 }, rim, 0.28 + lamina * 0.72);
+                const rim = api.mix3(.{ 134, 112, 88 }, .{ 174, 149, 118 }, cap);
+                const beds = api.mix3(.{ 98, 82, 66 }, rim, 0.28 + lamina * 0.72);
                 const outcrop = t.smooth(0.10, 0.54, grade + (patch - 0.5) * 0.24);
                 const upland = t.smooth(12, 30, h) * t.smooth(6, 19, distance);
                 const sandstone = api.mix3(surface, beds, @max(outcrop, upland * 0.60));
@@ -387,7 +387,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 // Outwash tongues cross the exposed bedding and finish as
                 // pale grit fans. Keep the actual grade and collision untouched.
                 const fan = t.smooth(0.45, 0.67, grain * 0.48 + contours * 0.52 - grade * 0.33);
-                const talus = api.mix3(floor, .{ 197, 166, 117 }, fan * 0.56);
+                const talus = api.mix3(floor, .{ 182, 162, 129 }, fan * 0.56);
                 const shoulder = api.mix3(gravel, talus, t.smooth(1.1, 4.9 + patch * 6.0, distance + (grain - 0.5) * 3.4));
                 return api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
             }

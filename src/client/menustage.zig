@@ -435,18 +435,11 @@ fn shadow(camera: rl.Camera3D, feet: [2]Vec3) void {
 }
 
 fn dusk(r: *gfx.Renderer) void {
-    r.sun_dir = (Vec3{ .x = -0.66, .y = 0.6, .z = 0.46 }).normalize();
-    r.sun_light = .{ 0.98, 0.82, 0.70 };
-    r.sky_fill = .{ 0.68, 0.71, 0.83 };
-    r.ground_fill = .{ 0.54, 0.49, 0.45 };
+    r.sun_dir = (if (closeup) Vec3{ .x = -0.78, .y = 0.62, .z = 0.25 } else Vec3{ .x = -0.66, .y = 0.6, .z = 0.46 }).normalize();
+    r.sun_light = .{ 0.80, 0.77, 0.77 };
+    r.sky_fill = .{ 0.27, 0.29, 0.35 };
+    r.ground_fill = .{ 0.14, 0.14, 0.17 };
     r.fog = 0;
-
-    if (closeup) {
-        r.sun_dir = (Vec3{ .x = -0.78, .y = 0.55, .z = 0.31 }).normalize();
-        r.sun_light = .{ 1.12, 0.98, 0.83 };
-        r.sky_fill = .{ 0.61, 0.64, 0.75 };
-        r.ground_fill = .{ 0.46, 0.46, 0.51 };
-    }
 }
 
 pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {

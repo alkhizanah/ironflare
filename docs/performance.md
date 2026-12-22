@@ -57,7 +57,7 @@ The simplified guns have no texture, so painted details (stripes, small decals) 
 
 ## Soldiers
 
-Soldiers wear one of eleven operators from `soldier.looks`: swat, hazmat, storm, helm, crimson_ronin, diver, ember_nomad, ironclad, neon_gunslinger, neon_revenant, signal. Each is one skinned mesh with one material, so each soldier is still one draw. Every operator shares the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive all of them.
+Soldiers wear one of the thirteen characters in `soldier.looks`. Each is one skinned mesh with one material, so each soldier is still one draw. PC draws 10k triangles close up, phones load the 5k `<name>.phone.*` files, and both step down to 2k, 1k and 500. A character keeps the pose it was modelled in: `<name>.fit` holds one matrix per bone that maps that pose onto the shared skeleton, so the mesh and its texture are never bent or re-baked. The animations load once from `characters/soldier.glb` and drive all of them.
 
 To add an operator (the loaded mask in `soldier.Rig` holds up to 16):
 
@@ -71,11 +71,11 @@ Append new operators at the end: players and servers send the index. An index th
 |---|---|
 | `characters/<name>.glb` | LOD0, about 11.6k triangles, with the 2048 base JPEG for desktop |
 | `characters/<name>.lod1.glb`, `.lod2.glb` | about 3k and 1k triangles, no texture (they borrow LOD0's) |
-| `characters/<name>.m1.etc` | the base texture for Android: ETC2 at 1024 with mips (0.7 MB in GL) |
+| `characters/<name>.m1.etc` | the base texture for Android: ETC2 at 1536 with mips |
 | `characters/<name>.mask.png`, `.mask.etc` | part mask for player colours: R uniform, G gear, B gloves and boots |
 | `characters/<name>.parts` | the mean brightness of each masked part (three floats) |
 
-SWAT comes from `tools/blender/characters/swat3_build.py` (mesh and LODs), then `swat_ao.py` (occlusion bake) and `swat3_paint.py` (textures, mask, first-person hands). `swat3_head.py` sets how far the head floats above the collar. The other nine each have `<name>_build.py` and `<name>_paint.py` there and are built with `tools/blender/characters/opbuild.sh <name>`, then installed with `opbuild.sh <name> install`.
+Meshy exports go through `tools/blender/characters/meshy/rigfit.py`. Characters that only exist as a front and back picture are built with `tools/blender/characters/fromimage` (`free.py`, `seal.py`, `shape.py`, `unwrap.py`, `paint.py`) from a TripoSG mesh. `tools/blender/characters/faces.py` draws the head portraits in `ui/faces.png`, and `register.py` adds a character to the roster.
 
 `tools/charpack.py` makes the same files for a character built by the older `realchar` recipes: add a `(name, source, work)` line to its `CHARACTERS` list (the part mask comes from `parts.json` in each work folder, written by `tools/blender/characters/partuv.py` from `baked.blend`).
 
@@ -3625,3 +3625,11 @@ All with `carwhole 95` and `skycube 1`, native scale. `racedetail 8` moves pines
 The tested `tc` layout is now the source default for Forest Camp Racing: stand thinning 0.9, 0.5, 0.5, 0.6 and woodland thinning 0.6 as per-venue `thin` values, so other circuits are unchanged. The roadside woodshed, rack and lean-to, the wall tents, kiosk and table row and the camp clutter row at the start are gone. The lookout and docks stay. `forest_race.bin` and the `forest_race_lit` and `forest_race_road_lit` bakes were regenerated with `tools/pvs.sh` and `tools/rebake.sh` from the same build.
 
 The race client changes from the measured candidates also ship: merged distant rival cars (default `debug.df.carwhole` 95 px), the cached photo sky on mobile by default, race detail radius 8, threaded prop picking, the depth-only shadow model path, cached crate tile, and VBO orphaning for the ring batch. The profiling splits used to find them (`tsplit`, `carsplit`, `shtally`) were left out.
+
+#### Forest Camp roadside trees, 23 December 2026
+
+The roadside planting in `forest_race_dress.zig` took Forest Camp Racing from 56 to 50.5 FPS on the A21s. The cost is overlapping leaf cards, not triangles. Three changes brought it back to 55.6 while driving (old game 56.4) and 59.9 in the crowded phase (old game 57.6), two runs each:
+
+- `tools/pvs.sh` had not been run after the layout changed, so both race maps logged `pvs ... loaded 0` and drew everything.
+- The leaf textures of that kit use bilinear mip-nearest filtering on phones (+0.7 FPS).
+- `circuits/forest_race_buried.bin` lists 330 trees that cost much and show little. Regenerate it after changing the planting: empty the file, build, run the game with `DF_MAP=forest_race DF_BURIED=<csv>`, then `tools/thin.py <csv> src/shared/maps/circuits/forest_race_buried.bin 0.1 0.12` and build again. The last number caps how much of the visible trees any 35 m area may lose.

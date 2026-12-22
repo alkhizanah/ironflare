@@ -1,7 +1,7 @@
 // The view direction is world-space. Stereographic coordinates cover the
 // visible hemisphere without an azimuth seam or a pole at the zenith.
 uniform vec4 weather; // cloud cover, night, aurora, rain
-uniform vec2 celestial; // Milky Way, sunset
+uniform vec3 celestial; // Milky Way, sunset, fitted daylight
 
 // Break up clear daytime panoramas in world space. Shade the dense cores
 // slightly cooler than their sunlit edges, keeping the original solar halo.
@@ -57,11 +57,11 @@ float skyTransmission = 1.0;
 // Project the near face into a tangent frame aligned with the light.
 // Only pixels on the disk need the lunar seas and highland detail.
 vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
-    float radius = 0.032 + weather.z*0.003;
+    float radius = 0.0385 - weather.z*0.0025;
     float pixel = max(length(dFdx(d)),length(dFdy(d)));
     float aa = 0.65*pixel;
     float rim = max(angle-radius,0.0);
-    float halo = 0.044*exp2(-64.0*angle*angle) + 0.125*exp2(-580.0*rim*rim) + 0.20*exp2(-rim*168.0);
+    float halo = (0.115 - 0.071*weather.z)*exp2(-38.0*angle*angle) + 0.125*exp2(-580.0*rim*rim) + 0.20*exp2(-rim*168.0);
     sky += mix(vec3(0.54,0.69,0.92),vec3(0.04,0.43,0.55),weather.z)*halo;
     if (angle >= radius+aa) return sky;
 
@@ -113,6 +113,16 @@ vec3 nightField(vec2 p, float h) {
     return mix(field,pole,smoothstep(0.927,0.995,h));
 }
 
+vec3 dayField(vec2 p, float h) {
+    float az = 0.1875 - atan(p.x, p.y + 1e-7);
+    vec2 uv = vec2(az*(0.5/PI) + 0.5, h);
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    dx.x -= round(dx.x);
+    dy.x -= round(dy.x);
+    uv.y = clamp(uv.y, 0.004, 0.996);
+    return textureGrad(photoSky,uv,dx,dy).rgb;
+}
+
 vec3 environmentSky(vec3 d, float h) {
     float s = max(dot(d,sunDir),0.0);
     vec2 axis = normalize(sunDir.xz);
@@ -131,13 +141,23 @@ vec3 environmentSky(vec3 d, float h) {
         } else {
             float angle = length(d-sunDir);
             dots *= smoothstep(0.027,0.15,angle);
-            dots *= 1.0 + weather.z*(0.47-1.24*smoothstep(0.15,0.7,sky.g));
+            dots *= 1.9 + weather.z*(-0.43-1.24*smoothstep(0.15,0.7,sky.g));
 #ifdef CLOUD_BAKE
             if (weather.z > 0.0) sky = vec3(0.0);
 #endif
             sky = moonlight(sky,d,axis,angle);
         }
         return sky + dots * fade;
+    }
+    if (celestial.z > 0.0) {
+        sky = dayField(p,h);
+        if (weather.w > 0.0) return sky;
+        float angle = length(d-sunDir);
+        float aa = max(0.00025,0.55*fwidth(angle));
+        float disc = 1.0-smoothstep(0.024-aa,0.024+aa,angle);
+        vec3 glow = mix(vec3(1.0,0.91,0.70),vec3(1.0,0.74,0.28),celestial.y);
+        sky = mix(sky,glow,0.36*exp2(-106.0*angle*angle));
+        return mix(sky,vec3(1.0,0.993,0.914),disc);
     }
     if (weather.x > 0.8 && weather.w == 0.0) {
         float layer = fbm(d.xz * (1.75 / (h + 0.23)));

@@ -20,6 +20,7 @@ const Material = enum {
     rock_quarry,
     rock_mossy,
     rock_cliff,
+    forest_race_rock,
     grass,
     snow,
     gravel,
@@ -46,6 +47,7 @@ const Material = enum {
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
             .rock_cliff => .{ 0.3278, 0.3349, 0.318 },
+            .forest_race_rock => .{ 0.3832, 0.3822, 0.3726 },
             .grass => .{ 0.3775, 0.4282, 0.1893 },
             .snow => .{ 0.7806, 0.7865, 0.79 },
             .gravel => .{ 0.5727, 0.5125, 0.408 },
@@ -78,17 +80,18 @@ const Set = struct {
     scree: ?usize = 1,
     steep: [2]f32 = .{ 0.5, 0.68 },
     paint_blur: f32 = 0,
+    crunch: f32 = 1,
 };
 
 fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
-        .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 10, .rock_normal = 0.80, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 } },
+        .alpine => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .gravel, .sand = .gravel, .snow = .snow, .rock_tile = 10, .rock_normal = 0.80, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 }, .steep = .{ 0.58, 0.79 }, .crunch = 1.6 },
         .desert => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .sand, .sand = .sand, .snow = .sand, .rock_tile = 9, .rock_normal = 0.83, .even = .{ 0.85, 1, 0.5, 0 }, .scree = 0 },
         .desert_race => .{ .rock = .rock_sandstone, .grass = .dry_ground, .dirt = .gravel, .sand = .frontier_sand, .snow = .dirt, .rock_tile = 6.5, .ground_tile = 2.8, .even = .{ 0, 0, 0, 1 } },
         .islands => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .sand },
         // A racing cut exposes the same fractured stone through the scree.
         // Reuse layer zero on the aprons instead of the smooth dirt tile.
-        .forest_race => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 8.5, .ground_tile = 3.6, .rock_normal = 0.91, .grey_rock = 1, .ground_normal = 0.65, .macro_mix = 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },
+        .forest_race => .{ .rock = .forest_race_rock, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 8.5, .ground_tile = 3.6, .rock_normal = 0.91, .grey_rock = 1, .ground_normal = 0.65, .macro_mix = 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },
         .forest => .{ .rock = .rock_cliff, .grass = .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 11, .rock_normal = 0.83, .grey_rock = 1, .ground_normal = 0.50, .macro_mix = 0.34, .scree = 2 },
         .construction => .{ .rock = .rock_quarry, .grass = .grass, .dirt = .dry_ground, .sand = .sand, .snow = .gravel },
         .japan => .{ .rock = .rock_mossy, .grass = .grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 } },
@@ -101,6 +104,7 @@ pub var pick = [4]f32{ 2, 2, 2, 2 };
 pub var look = [4]f32{ 1, 1, 0.13, 0.25 };
 pub var normal = [4]f32{ 1, 1, 1, 0.45 };
 pub var snow = [4]f32{ 0, 0, 0, 0 };
+pub var crunch: f32 = 1;
 pub var pave = [4]f32{ 0.1, 0.2, 0, 0 };
 pub var even = [4]f32{ 0, 0, 0, 0 };
 pub var scree = [4]f32{ 2, 0.5, 0.68, 0 };
@@ -142,9 +146,10 @@ pub fn load(map: shared.terrain.Map) void {
     look = .{ 1 / set.rock_tile, 1 / set.ground_tile, set.macro, set.keep };
     normal = .{ set.rock_normal, knob("DF_GNRM", set.ground_normal), set.grey_rock, knob("DF_GMAC", set.macro_mix) };
     snow = set.snow_cap;
+    crunch = set.crunch;
     pave = set.pave;
     even = .{ knob("DF_GEVEN", set.even[0]), knob("DF_GPEB", set.even[1]), set.even[2], set.even[3] };
-    scree = .{ if (set.scree) |k| pick[k] else 0, set.steep[0], set.steep[1], set.paint_blur };
+    scree = .{ if (set.scree) |k| pick[k] else 0, knob("DF_STEEPLO", set.steep[0]), knob("DF_STEEPHI", set.steep[1]), set.paint_blur };
 
     const ok = if (assets.mobile) compressed(mats[0..count]) else plain(mats[0..count]);
 

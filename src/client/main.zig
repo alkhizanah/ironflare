@@ -2090,6 +2090,13 @@ fn session(ui_dir: []const u8) bool {
     memlog.at("props");
     pack.release();
 
+    if (std.c.getenv("DF_BURIED")) |out| {
+        scenery_store.bakeBuried(std.mem.sliceTo(out, 0));
+        scenery_store.unload(std.heap.page_allocator);
+
+        return false;
+    }
+
     if (std.c.getenv("DF_SEENGEN")) |out| {
         scenery_store.bakeSeen(std.mem.sliceTo(out, 0));
         scenery_store.unload(std.heap.page_allocator);

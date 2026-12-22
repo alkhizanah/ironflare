@@ -9,11 +9,11 @@ pub fn aimFromEye(shoulder: Vec3, forward: Vec3, distance_to_sight: f32) ?Vec3 {
 }
 
 pub const Profile = struct {
-    back: f32 = 3.40,
-    side: f32 = 0.43,
-    rise: f32 = 0.48,
+    back: f32 = 2.90,
+    side: f32 = 0.27,
+    rise: f32 = 0.54,
     pivot: f32 = -0.23,
-    fov_extra: f32 = -20,
+    width: f32 = 82,
 
     pub fn moved(p: Profile, m: Motion) Profile {
         return .{
@@ -21,7 +21,7 @@ pub const Profile = struct {
             .side = p.side + m.side,
             .rise = p.rise + m.rise,
             .pivot = p.pivot,
-            .fov_extra = p.fov_extra + m.fov,
+            .width = p.width,
         };
     }
 };
@@ -32,20 +32,64 @@ pub const Motion = struct {
     side: f32 = 0,
     rise: f32 = 0,
     fov: f32 = 0,
+    wide: f32 = 0,
 
-    pub const aim: Motion = .{ .back = -1.08, .side = 0.45, .rise = 0.04, .fov = -6 };
-    pub const sprint: Motion = .{ .back = 0.22, .side = -0.035, .fov = 3 };
-    pub const jump: Motion = .{ .back = 0.12, .rise = 0.045, .fov = 2 };
-    pub const flight: Motion = .{ .back = -0.78, .side = -0.185, .rise = 0.43, .fov = 8 };
+    pub const aim: Motion = .{ .back = -0.98, .side = 0.20, .rise = -0.04, .fov = -4 };
+    pub const sprint: Motion = .{ .back = 0.10, .fov = 1.5 };
+    pub const jump: Motion = .{ .back = 0.06 };
+    pub const flight: Motion = .{ .back = -0.28, .side = -0.025, .rise = 0.37, .wide = 1 };
 
     pub fn step(m: *Motion, target: Motion, dt: f32) void {
-        const k = 1 - @exp(-12 * dt);
+        const k = 1 - @exp(-10 * dt);
         m.back += (target.back - m.back) * k;
         m.side += (target.side - m.side) * k;
         m.rise += (target.rise - m.rise) * k;
         m.fov += (target.fov - m.fov) * k;
+        m.wide += (target.wide - m.wide) * k;
     }
 };
+
+pub const Drift = struct {
+    height: ?f32 = null,
+    lag: f32 = 0,
+
+    pub fn step(d: *Drift, height: f32, dt: f32) void {
+        const last = d.height orelse height;
+        const moved = height - last;
+
+        d.height = height;
+
+        if (@abs(moved) > drift_snap) {
+            d.lag = 0;
+
+            return;
+        }
+
+        d.lag = std.math.clamp((d.lag + moved) * @exp(-drift_rate * dt), -drift_limit, drift_limit);
+    }
+};
+
+pub const drift_rate: f32 = 15;
+pub const drift_limit: f32 = 0.34;
+pub const drift_snap: f32 = 1.5;
+pub const frame_from: f32 = 0.60;
+pub const frame_full: f32 = 1.40;
+pub const flight_narrow: f32 = 12;
+pub const phone_aspect: f32 = 2.1;
+pub const square_extra: f32 = 9;
+
+pub fn framed(d: f32) f32 {
+    return eased((d - frame_from) / (frame_full - frame_from));
+}
+
+pub fn fovy(width: f32, setting: f32, aspect: f32, wide: f32) f32 {
+    const square = std.math.clamp((phone_aspect - aspect) / (phone_aspect - 16.0 / 9.0), 0, 1);
+    const across = std.math.clamp(width + square * square_extra + (setting - 80) * 0.6, 60, 108);
+    const half = std.math.degreesToRadians(across * 0.5);
+    const tall = std.math.clamp(std.math.radiansToDegrees(2 * std.math.atan(@tan(half) / @max(aspect, 0.5))), 36, 68);
+
+    return tall + (setting - flight_narrow - tall) * wide;
+}
 
 pub const margin: f32 = 0.25;
 pub const fold_start: f32 = 0.3;
@@ -125,6 +169,50 @@ test "blend reaches both ends in the transition time" {
     while (t < blend_s + 0.01) : (t += 0.01) k = blend(k, false, 0.01);
 
     try std.testing.expectEqual(@as(f32, 0), k);
+}
+
+test "phones share one horizontal view and 16:9 opens up" {
+    const Case = struct { aspect: f32, across: f32 };
+
+    for ([_]Case{ .{ .aspect = 20.0 / 9.0, .across = 82 }, .{ .aspect = 2.17, .across = 82 }, .{ .aspect = 16.0 / 9.0, .across = 91 } }) |c| {
+        const half = std.math.degreesToRadians(fovy(82, 80, c.aspect, 0) * 0.5);
+
+        try std.testing.expectApproxEqAbs(c.across, std.math.radiansToDegrees(2 * std.math.atan(@tan(half) * c.aspect)), 0.01);
+    }
+
+    try std.testing.expect(fovy(82, 100, 2, 0) > fovy(82, 80, 2, 0));
+    try std.testing.expectApproxEqAbs(@as(f32, 68), fovy(82, 80, 2, 1), 1e-4);
+}
+
+test "framing is off before the character shows and full from there on" {
+    try std.testing.expectEqual(@as(f32, 0), framed(shown_from));
+    try std.testing.expectEqual(@as(f32, 1), framed(frame_full));
+    try std.testing.expect(framed(1) > 0 and framed(1) < 1);
+}
+
+test "the camera trails a jump, settles at rest and ignores a teleport" {
+    for ([_]f32{ 30, 60, 120 }) |hz| {
+        const dt = 1 / hz;
+        var d: Drift = .{};
+        var y: f32 = 0;
+        var t: f32 = 0;
+
+        while (t < 0.2) : (t += dt) {
+            y += 8 * dt;
+            d.step(y, dt);
+        }
+
+        try std.testing.expect(d.lag > 0.25 and d.lag <= drift_limit);
+
+        t = 0;
+
+        while (t < 0.5) : (t += dt) d.step(y, dt);
+
+        try std.testing.expect(@abs(d.lag) < 0.002);
+
+        d.step(y + 20, dt);
+        try std.testing.expectEqual(@as(f32, 0), d.lag);
+    }
 }
 
 test "zero blend means no distance" {

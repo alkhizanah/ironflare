@@ -40,6 +40,7 @@ const Slot = struct {
     distant: ?rl.Model = null,
     grove: ?rl.Model = null,
     impostor_pixels: f32 = 0,
+    distant_pixels: f32 = distant_card_pixels,
     steps: [max_steps]u16 = @splat(0),
     step_err: [max_steps]f32 = @splat(0),
     card_step: [max_steps + 1]u8 = @splat(0),
@@ -559,6 +560,36 @@ fn loadSeen(p: *const Props, total: usize) void {
     rl.TraceLog(rl.LOG_INFO, "Prop visibility loaded (%u instances)", head.count);
 }
 
+const buried_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\in mat4 instanceTransform;
+    \\uniform mat4 mvp;
+    \\flat out int vid;
+    \\out vec2 uv;
+    \\void main() {
+    \\    mat4 m = instanceTransform;
+    \\    vid = int(m[0][3] + 0.5);
+    \\    m[0][3] = 0.0;
+    \\    uv = vertexTexCoord;
+    \\    gl_Position = mvp * m * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const buried_fs =
+    \\#version 330
+    \\flat in int vid;
+    \\in vec2 uv;
+    \\uniform sampler2D texture0;
+    \\uniform float cut;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    if (cut > 0.0 && texture(texture0, uv).a < 0.45) discard;
+    \\    finalColor = vec4(float(vid & 255), float((vid >> 8) & 255), float((vid >> 16) & 255), 255.0) / 255.0;
+    \\}
+;
+
 const id_vs =
     \\#version 330
     \\in vec3 vertexPosition;
@@ -924,6 +955,12 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
             continue;
         }
 
+        if (std.mem.eql(u8, tok, "distant")) {
+            slot.distant_pixels = std.fmt.parseFloat(f32, it.next() orelse "") catch distant_card_pixels;
+            k -%= 1;
+            continue;
+        }
+
         if (std.mem.eql(u8, tok, "chain")) {
             slot.chain = true;
             slot.soft = std.mem.indexOf(u8, file, "japan/cherry") != null or std.mem.indexOf(u8, file, "japan/maple") != null or std.mem.indexOf(u8, file, "japan/tree") != null or std.mem.indexOf(u8, file, "japan/bush") != null;
@@ -1079,7 +1116,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { islands_harbour, frontier, frontier_rock, frontier_bend_rock, frontier_bend_brush, forest_camp, japan_shopfront, alpine, cargo_steel };
+const KitAtlas = enum { plants, islands_harbour, islands_climbers, frontier, frontier_rock, frontier_bend_rock, frontier_bend_brush, forest_camp, japan_shopfront, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -1091,7 +1128,8 @@ fn harbourKit(file: []const u8) bool {
         "quay.glb",    "swall.glb",  "stair.glb",   "block.glb", "parapet.glb", "boathouse.glb", "cave1.glb", "arch.glb",     "windmill.glb", "parasol.glb",
         "olive.glb",   "pine.glb",   "cypress.glb", "bush.glb",  "rbush.glb",   "shrub.glb",     "basil.glb", "geranium.glb", "bougain.glb",  "lemon.glb",
         "outcrop.glb", "rock.glb",   "pot.glb",     "jar.glb",   "sack.glb",    "barrel.glb",    "chair.glb", "kafe.glb",     "taverna.glb",  "ac.glb",
-        "crates.glb",  "awning.glb", "pipes.glb",   "wire.glb",  "tank.glb",
+        "crates.glb",  "awning.glb", "pipes.glb",   "wire.glb",  "tank.glb",    "haystack.glb",  "rope.glb",  "bollard.glb",  "lamp.glb",     "light.glb",
+        "laundry.glb", "solar.glb",  "hay.glb",
     }) |part| {
         if (std.mem.eql(u8, name, part)) return true;
     }
@@ -1125,17 +1163,61 @@ fn kitAtlas(info: props.Info) ?KitAtlas {
     return null;
 }
 
+fn islandClimber(file: []const u8) bool {
+    return namedModel(file, &.{ "islands/cube1p.glb", "islands/cube2c.glb", "islands/bougain.glb", "islands/lemon.glb", "islands/basil.glb", "islands/geranium.glb" });
+}
+
+fn leafCards(file: []const u8) bool {
+    return namedModel(file, &.{
+        "japan/bush.glb",  "japan/potted.glb",  "japan/olive.glb",   "japan/planter.glb",       "japan/bed.glb", "japan/sunflower.glb",
+        "forest/fern.glb", "forest/flower.glb", "frontier/sage.glb", "frontier/tumbleweed.glb",
+    });
+}
+
+fn plantMaterials(model: rl.Model) void {
+    if (model.materialCount < 2) return;
+
+    var leaves = model;
+    leaves.materials += @as(usize, @intCast(model.materialCount - 1));
+    leaves.materialCount = 1;
+
+    if (leaves.materials[0].maps[0].texture.id != rlgl.rlGetTextureIdDefault()) return;
+
+    plantSheet(leaves);
+    if (model.materialCount == 3) model.materials[1].params[gfx.one_sided_material_param] = 1;
+}
+
+pub fn plantSheet(model: rl.Model) void {
+    atlasMaterial(model, .plants);
+}
+
+fn cutoutAtlas(atlas: KitAtlas) bool {
+    return atlas == .plants or atlas == .frontier_bend_brush or atlas == .islands_climbers;
+}
+
+fn climberMaterials(model: rl.Model) void {
+    var leaves = model;
+
+    atlasMaterial(model, .islands_harbour);
+    if (model.materialCount < 3) return;
+
+    leaves.materials += 2;
+    leaves.materialCount = 1;
+    atlasMaterial(leaves, .islands_climbers);
+    model.materials[1].params[gfx.one_sided_material_param] = 1;
+}
+
 fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
     const texture = &atlas_textures[@backingInt(atlas)];
     if (texture.id == 0) {
         var path: [512]u8 = undefined;
         var name_buf: [96]u8 = undefined;
-        const extension = if (assets.mobile) "etc" else if (atlas == .frontier_bend_brush) "png" else "jpg";
+        const extension = if (assets.mobile) "etc" else if (cutoutAtlas(atlas)) "png" else "jpg";
         const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ @tagName(atlas), extension }) catch return;
         if (assets.mobile) {
             texture.* = etc.load(assets.file(&path, name)) orelse return;
         } else {
-            texture.* = if (atlas == .frontier_bend_brush) @import("mips.zig").load(assets.file(&path, name).ptr) else rl.LoadTexture(assets.file(&path, name).ptr);
+            texture.* = if (cutoutAtlas(atlas)) @import("mips.zig").load(assets.file(&path, name).ptr) else rl.LoadTexture(assets.file(&path, name).ptr);
             if (texture.id == 0) return;
             if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
         }
@@ -1462,6 +1544,135 @@ pub const Props = struct {
         return if (shadow) @min(cast, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
     }
 
+    pub fn bakeBuried(p: *Props, out: []const u8) void {
+        const gpa = std.heap.page_allocator;
+        const w = 960;
+        const h = 432;
+        var total: usize = 0;
+
+        for (&p.slots, bounds, 0..) |*slot, b, i| {
+            if (slot.model != null and !glassy(i)) total += b.spheres.len;
+        }
+
+        const staging = gpa.alloc([16]f32, total) catch return;
+        const most = gpa.alloc(f32, total) catch return;
+        const sum = gpa.alloc(f64, total) catch return;
+        const cost = gpa.alloc(f64, total) catch return;
+        const now = gpa.alloc(u32, total) catch return;
+        @memset(most, 0);
+        @memset(sum, 0);
+        @memset(cost, 0);
+
+        var shader = rl.LoadShaderFromMemory(buried_vs, buried_fs);
+        const cut_loc = rl.GetShaderLocation(shader, "cut");
+        shader.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(shader, "instanceTransform");
+        shader.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)] = rl.GetShaderLocation(shader, "mvp");
+
+        const target = rl.LoadRenderTexture(w, h);
+        const vbo = rlgl.rlLoadVertexBuffer(null, @intCast(total * 64), true);
+        const lap = shared.maps.current().?.route.?;
+        const n = lap.samples.len;
+        const step: usize = @max(1, @as(usize, @intFromFloat(5 / lap.spacing)));
+        const t0 = rl.GetTime();
+        var at: usize = 0;
+        var views: usize = 0;
+
+        while (at < n) : (at += step) {
+            const a = lap.samples[at];
+            const c = lap.samples[(at + 2) % n];
+            const along = Vec3{ .x = c.x - a.x, .y = 0, .z = c.z - a.z };
+            const run = along.scale(1 / @sqrt(along.x * along.x + along.z * along.z));
+            const right = Vec3{ .x = run.z, .y = 0, .z = -run.x };
+
+            for ([_]f32{ -1, 1 }) |way| for ([_]f32{ -0.6, 0, 0.6 }) |lane| for ([_]f32{ -0.45, 0, 0.45 }) |turn| {
+                const spot = Vec3{ .x = a.x, .y = 0, .z = a.z };
+                const flat = spot.add(right.scale(lane * a.left));
+                const eye = Vec3{ .x = flat.x, .y = shared.terrain.height(flat.x, flat.z) + 2.4, .z = flat.z };
+                const dir = run.scale(way * @cos(turn)).add(right.scale(@sin(turn)));
+                const side = Vec3{ .x = -dir.z, .y = 0, .z = dir.x };
+                var used: usize = 0;
+
+                rl.BeginTextureMode(target);
+                rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                rl.BeginMode3D(.{ .position = toRl(eye), .target = toRl(eye.add(dir)), .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = 62, .projection = rl.CAMERA_PERSPECTIVE });
+                rlgl.rlDrawRenderBatchActive();
+                rlgl.rlDisableBackfaceCulling();
+
+                for (&p.slots, 0..) |*slot, i| {
+                    if (slot.model == null or glassy(i)) continue;
+
+                    const start = used;
+                    for (bounds[i].spheres, 0..) |sp, k| {
+                        const to = sp.center.sub(eye);
+                        const depth = to.dot(dir);
+                        if (depth < -sp.radius or depth > 700 or @abs(to.dot(side)) > @max(depth, 0) * 1.36 + sp.radius * 1.7) continue;
+
+                        staging[used] = bounds[i].flat[k];
+                        staging[used][3] = @floatFromInt(first_id[i] + k + 1);
+                        staging[used][7] = 0;
+                        staging[used][11] = 0;
+                        used += 1;
+                        const near = @max(depth, 4);
+                        cost[first_id[i] + k] += @min(1, sp.radius * sp.radius * 1.4 / (near * near));
+                    }
+                    if (used == start) continue;
+
+                    rlgl.rlUpdateVertexBuffer(vbo, staging.ptr + start, @intCast((used - start) * 64), @intCast(start * 64));
+                    const cut: f32 = if (slot.leafy) 1 else 0;
+                    rl.SetShaderValue(shader, cut_loc, &cut, rl.SHADER_UNIFORM_FLOAT);
+                    drawWith(slot.model.?, shader, vbo, start, used - start);
+                }
+
+                rlgl.rlEnableBackfaceCulling();
+                rl.EndMode3D();
+                rl.EndTextureMode();
+
+                const image = rl.LoadImageFromTexture(target.texture);
+                const px: [*]const u8 = @ptrCast(image.data.?);
+                @memset(now, 0);
+
+                for (0..w * h) |q| {
+                    const id = @as(u32, px[q * 4]) | (@as(u32, px[q * 4 + 1]) << 8) | (@as(u32, px[q * 4 + 2]) << 16);
+                    if (id > 0 and id <= total) now[id - 1] += 1;
+                }
+
+                rl.UnloadImage(image);
+
+                for (now, 0..) |v, id| {
+                    const part = @as(f32, @floatFromInt(v)) / (w * h);
+                    most[id] = @max(most[id], part);
+                    sum[id] += part;
+                }
+
+                views += 1;
+            };
+        }
+
+        const file = std.c.fopen(out.ptr[0..out.len :0], "w") orelse return;
+        defer _ = std.c.fclose(file);
+        var ordinal: usize = 0;
+
+        for (world.scenery) |pl| {
+            const info = props.info(pl.kind);
+            if (!std.mem.startsWith(u8, info.file, "forest_race_road/")) continue;
+
+            defer ordinal += 1;
+            const i = @backingInt(pl.kind);
+            const slot = &p.slots[i];
+            for (slot.spots[0..slot.count], 0..) |spot, k| {
+                if (spot.x != pl.pos.x or spot.z != pl.pos.z) continue;
+
+                const id = first_id[i] + k;
+                var buf: [256]u8 = undefined;
+                const line = std.fmt.bufPrint(&buf, "{d},{s},{d:.5},{d:.5},{d:.2},{d:.1},{d:.8},{d:.8},{d:.6}\n", .{ ordinal, info.file, pl.pos.x, pl.pos.z, pl.scale, shared.terrain.roadDistance(pl.pos.x, pl.pos.z), most[id], sum[id] / @as(f64, @floatFromInt(views)), cost[id] / @as(f64, @floatFromInt(views)) }) catch continue;
+                _ = std.c.fwrite(line.ptr, 1, line.len, file);
+                break;
+            }
+        }
+
+        std.debug.print("buried {d} views {d:.0} s\n", .{ views, rl.GetTime() - t0 });
+    }
+
     pub fn bakeSeen(p: *Props, out_dir: []const u8) void {
         const gpa = std.heap.page_allocator;
         const res = 256;
@@ -1752,7 +1963,7 @@ pub const Props = struct {
         const fade_start = cull * (1 - shrink_band);
         const max_scale = slot.size / @max(slot.extent, 0.001);
         const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
-        const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * distant_card_pixels * raceFoliageScale(slot)) else 0;
+        const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * slot.distant_pixels * raceFoliageScale(slot)) else 0;
         // The billboard rotates about the tree base. Its XZ support,
         // full vertical extent and wind envelope bound every orientation.
         const card = if (slot.distant != null) bound.mesh_boxes[distant_level] else if (slot.grove != null) bound.mesh_boxes[grove_level] else std.mem.zeroes(rl.BoundingBox);
@@ -2402,13 +2613,38 @@ fn markUnlayered(model: rl.Model) void {
     }
 }
 
+fn weatheredRoofs(model: rl.Model) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |part| {
+        if (part.colors == null or part.texcoords == null) continue;
+
+        const n: usize = @intCast(part.vertexCount);
+        var changed = false;
+
+        for (0..n) |v| {
+            const at = [2]f32{ part.texcoords[v * 2], part.texcoords[v * 2 + 1] };
+            if (at[0] < 0.5 or at[1] < 0.3125 or at[1] > 0.5) continue;
+
+            const c = part.colors[v * 4 ..];
+            c[0] = @intFromFloat(@as(f32, @floatFromInt(c[0])) * 0.52);
+            c[1] = @intFromFloat(@as(f32, @floatFromInt(c[1])) * 0.415);
+            c[2] = @intFromFloat(@as(f32, @floatFromInt(c[2])) * 0.445);
+            changed = true;
+        }
+
+        if (changed) rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+    }
+}
+
 fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
+    if (shared.terrain.current == .forest_race and std.mem.startsWith(u8, info.file, "forest/") and info.group != .tree) weatheredRoofs(model);
     if (assets.mobile) markUnlayered(model);
 
     const file = info.file;
 
-    if (kitAtlas(info)) |atlas| {
-        if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
+    if (leafCards(file)) {
+        plantMaterials(model);
+    } else if (kitAtlas(info)) |atlas| {
+        if (islandClimber(file)) climberMaterials(model) else if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
     }
     if (leafy) return;
     const leaf: ?rl.Color = if (std.mem.indexOf(u8, file, "Pine") != null)
@@ -2445,7 +2681,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         // Skyline placements explicitly use the coarse mesa and escarpment
         // files. Normal LOD switches retain the source kind's pigment.
         const skyline = info.max[1] > 10 and std.mem.endsWith(u8, file, ".lod2.glb");
-        const oxide: [3]u8 = if (skyline) .{ 205, 139, 159 } else if (info.max[1] < 2) .{ 250, 160, 134 } else .{ 225, 126, 98 };
+        const oxide: [3]u8 = if (skyline) .{ 220, 196, 180 } else if (info.max[1] < 2) .{ 224, 194, 172 } else .{ 212, 180, 158 };
         for (mats) |*material| {
             const c = &material.maps[0].color;
             c.r = @intCast(@as(u16, c.r) * oxide[0] / 255);

@@ -13,25 +13,25 @@ const race_route = @import("race_route.zig");
 const Vec3 = math.Vec3;
 
 pub const racephys = struct {
-    pub const launch_end: f32 = 24;
-    pub const drift_drag: f32 = 2.2;
+    pub const launch_end: f32 = 34;
+    pub const drift_drag: f32 = 3.2;
     pub const drift_grip: f32 = 1.75;
-    pub const drift_entry: f32 = 12;
+    pub const drift_entry: f32 = 14;
     pub const drift_steer: f32 = 0.15;
     pub const drift_keep: f32 = 0.25;
     pub const drift_slack: f32 = 0.12;
     pub const drift_range: f32 = 0.1;
-    pub const drift_fill: f32 = 0.2;
+    pub const drift_fill: f32 = 0.27;
     pub const drift_fill_wait: f32 = 0.25;
     pub const drift_clean: f32 = 0.8;
     pub const drift_kick: f32 = 3;
     pub const drift_bonus: f32 = 0.06;
     pub const drift_recover: f32 = 0.45;
     pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
-    pub const nitro_force = [4]f32{ 9, 10.8, 12, 17 };
+    pub const nitro_force = [4]f32{ 15, 17.5, 19.5, 27 };
     pub const nitro_burn = [4]f32{ 10.5, 7.5, 5.5, 4 };
     pub const nitro_knee: f32 = 1.2;
-    pub const over_bleed: f32 = 8;
+    pub const over_bleed: f32 = 11;
     pub const wall_floor: f32 = 0.06;
     pub const grip_peak: f32 = 0.052;
     pub const grip_slide: f32 = 0.35;
@@ -42,7 +42,8 @@ pub const racephys = struct {
     pub const drift_charge: f32 = 0.28;
     pub const bike_drift_lean: f32 = 0.1;
     pub const lean_turn_floor: f32 = 0.95;
-    pub const lean_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
+    pub const lean_slow_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
+    pub const lean_fast_g: f32 = gravity * 1.6 * 1.15 / @tan(lean_cap);
     pub const air_charge: f32 = 0.14;
     pub const guard_speed: f32 = 12;
     pub const yaw_cap: f32 = 2.6;
@@ -1512,7 +1513,8 @@ fn bikeLean(v: *Vehicle, input: Input, lat_accel: f32, mu: f32, dt: f32) void {
 
     if (v.racing and moving) {
         const sliding = v.drift_dir != 0;
-        const want = std.math.atan2(lat_accel, racephys.lean_g) + (if (sliding) std.math.sign(lat_accel) * racephys.bike_drift_lean else 0);
+        const lean_g = racephys.lean_slow_g + (racephys.lean_fast_g - racephys.lean_slow_g) * math.clamp01((@abs(v.speed) - 12) / 20);
+        const want = std.math.atan2(lat_accel, lean_g) + (if (sliding) std.math.sign(lat_accel) * racephys.bike_drift_lean else 0);
         const target = std.math.clamp(want, -limit, limit);
         const w = race_setups[v.kind].response;
 

@@ -71,7 +71,7 @@ pub fn place(w: f32, h: f32, feet: rl.Vector2) rl.Rectangle {
 
 pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32) rl.Rectangle {
     const sides = @max(feet.x / (anchor.x * aspect), (w - feet.x) / ((1 - anchor.x) * aspect));
-    const tall = @max(least, @max(sides, @min(h, feet.y) / anchor.y));
+    const tall = @max(least, @max(@max(sides, (h - feet.y) / (1 - anchor.y)), @min(h, feet.y) / anchor.y));
 
     return .{ .x = feet.x - anchor.x * aspect * tall, .y = feet.y - anchor.y * tall, .width = aspect * tall, .height = tall };
 }

@@ -105,6 +105,7 @@ class Pose:
         self.forearm = forearm
         self.side = side
         self.thumb_base = thumb_base
+        self.angles = {}
 
     def to_world(self, p):
         return self.wrist + self.rot @ np.asarray(p, float)
@@ -471,11 +472,11 @@ def build(pose, with_sleeve=True):
     import vmhandmodel
 
     m = Mesh()
-    fitted = pose.name in ("grip_r", "guard_l", "guard_liner")
+    fitted = bool(pose.angles)
     m.weld = fitted
 
-    if pose.name in vmhandmodel.FOREGRIP_POSES:
-        vmhandmodel.foregrip_surface(m, pose)
+    if pose.angles:
+        vmhandmodel.hand_surface(m, pose)
     else:
         palm = m.tube("palm", palm_stations(pose), N_PALM, cap_end=False, cap_start=False, power=2.7)
         for f in FINGERS:

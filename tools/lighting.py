@@ -35,7 +35,7 @@ def keys(maps):
         "src/shared/maps/**/*",
     ]
     for folder, modules in [
-        ("client", "assets backdrop buildingfinish cover frame frontier_circuit gfx glproc groundbake kit lamps lightbake main matlib merge mesh mips models occlude pack palette pbrmat propao propart pvs render settings shadowbounds skies skyao skycache skysh terrainlib track trackside waterfx"),
+        ("client", "assets backdrop buildingfinish cover daysh frame frontier_circuit frontier_roadside gfx glproc groundbake kit lamps lightbake main matlib merge mesh mips models occlude pack palette pbrmat propao propart pvs render settings shadowbounds skies skyao skycache skysh terrainlib track trackside waterfx"),
         ("shared", "courtyard_layout environment floor geom grid jumppads map math props race race_route ramps terrain world"),
     ]:
         inputs.extend(f"src/{folder}/{name}.zig" for name in modules.split())

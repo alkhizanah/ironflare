@@ -1,0 +1,9 @@
+Surface sources from Poly Haven (CC0 1.0, https://polyhaven.com), cropped and resized:
+planks: https://polyhaven.com/a/weathered_brown_planks
+peeling: https://polyhaven.com/a/wood_peeling_paint_weathered
+burlap: https://polyhaven.com/a/hessian_380
+linen: https://polyhaven.com/a/rough_linen
+clay: https://polyhaven.com/a/red_plaster_weathered
+lime: https://polyhaven.com/a/white_rough_plaster
+stucco: https://polyhaven.com/a/white_stucco_02
+rubble: https://polyhaven.com/a/rustic_stone_wall_02

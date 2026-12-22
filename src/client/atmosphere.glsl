@@ -40,9 +40,11 @@ vec3 localLight(vec3 col) {
 #ifdef GROUND_RECEIVER
     vec3 source = vec3(0.0);
 #else
-    vec3 lit = vec3(1.0,0.49,0.15) * (0.18 + min(col * 3.4,vec3(0.75)));
+    vec3 pigment = mix(col,vec3(dot(col,vec3(0.3,0.5,0.2))),0.55);
+    vec3 lit = vec3(1.0,0.49,0.15) * (0.05 + min(pigment * 4.3,vec3(0.88)));
     lit *= 1.0 - min(col * 0.82,vec3(0.55));
-    vec3 source = lit * pool + vec3(1.55,1.02,0.53) * lens;
+    col *= 1.0 - min(pool * lampGrid.w,1.0) * vec3(0.0,0.10,0.48);
+    vec3 source = lit * pool + vec3(1.36,0.80,0.32) * lens;
 #endif
 #if !defined(NO_RAIN) && !defined(VERTEX_SKY)
     // Specular alignment with the virtual lamp below the water plane.
@@ -52,8 +54,8 @@ vec3 localLight(vec3 col) {
         vec2 e = normalize(v.xz + vec2(0.0001));
         float crossRay = dot(l.xz,vec2(e.y,-e.x));
         float along = dot(l.xz,e) + l.y * length(v.xz) / max(v.y,0.2);
-        float glare = exp2(-2.9*crossRay*crossRay - 0.082*along*along);
-        source += vec3(1.45,0.85,0.36) * (glare*puddle);
+        float glare = exp2(-5.2*crossRay*crossRay - 0.045*along*along);
+        source += vec3(2.7,1.55,0.62) * (glare*puddle*(1.0-smoothstep(30.0,110.0,dot(l.xz,l.xz))));
     }
 #endif
     if (lampGrid.w > 1.0) source *= vec3(1.18,0.88,0.57);
@@ -113,18 +115,21 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
 #endif
     float basin = film + (grit-0.5)*0.49 + road*0.025;
 #endif
-    float water = smoothstep(0.491,0.539,basin) * smoothstep(0.96,0.998,normal.y);
+    float water = smoothstep(0.440,0.478,basin) * smoothstep(0.96,0.998,normal.y);
     puddle = amount * water;
     vec3 r = (2.0*nv)*normal - v;
-    float shine = clamp(dot(r,sunDir),0.0,1.0);
+    float shine = clamp(dot(r,sunDir) + (grit-0.5)*0.17,0.0,1.0);
+    shine *= shine;
+    shine *= shine;
+    shine *= shine;
     shine *= shine;
     shine *= shine;
     // At grazing angles a broken film catches the bright horizon. The
     // deeper water between highlights shows less of the pale ground.
     r.y += (grit-0.5)*0.86;
-    float fresnel = angle*angle * (0.046 + water*(0.72 + 0.18*road));
-    vec3 glint = skyTint(r) * (0.12 + 1.48*grit + 0.90*shine*shine);
-    float damp = 0.87 - 0.38*water - 0.047*road;
+    float fresnel = angle*angle * (0.046 + water*(0.86 + 0.08*road));
+    vec3 glint = skyTint(r) * (0.10 + 1.05*grit + (0.9 + 1.5*water)*(0.25 + 1.5*grit)*shine);
+    float damp = (0.80 - 0.56*water - 0.047*road) * (0.64 + 0.42*smoothstep(0.18,0.46,col.b));
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.

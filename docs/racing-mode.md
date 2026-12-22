@@ -93,8 +93,8 @@ Run `zig test -lc -O ReleaseFast --dep shared -Mroot=tools/race_roster.zig -Msha
 
 | Value | Setting |
 | --- | --- |
-| Top speed | 38.35–43.1 m/s before boost. The HUD scales km/h by 1.6 |
-| Acceleration and braking | Launch assistance fades to zero at 24 m/s. Each model has its own sustained thrust, nitro thrust and braking deceleration |
+| Top speed | 53.7–60.3 m/s before boost, up to 1.30 times that with nitro. The HUD scales km/h by 1.53 |
+| Acceleration and braking | Launch assistance fades to zero at 34 m/s. Each model has its own sustained thrust, nitro thrust and braking deceleration |
 | Steering | Input requests a share of the tightest turn available at the current speed. Grip and yaw response vary by model |
 | Stability | The nose is pulled toward the travel direction when sliding without the handbrake |
 | Handbrake drift | Base slip target of 0.25–0.50 radians adjusted by up to 0.10 radians with steering |
@@ -299,8 +299,8 @@ and fails if any vehicle drops below the ground. To add a ramp, add a spot and r
   ramp). The height in the launch step continues the climb exactly, so there is no pop. In the air
   gravity is the game's normal 22 m/s2, horizontal speed is not touched, and the nose follows the
   flight path (pitch eases to 0.8 x the path angle). Air time and distance grow with speed: on a
-  straight ramp about 0.7 s and 12 m at 100 km/h, 0.9 s and 23 m at 150, 1.15 s and 44 m at 220,
-  1.5 s and 77 m at 300 (speedometer km/h).
+  straight ramp about 0.7 s and 12 m at 120 km/h, 0.9 s and 23 m at 175, 1.15 s and 44 m at 260,
+  1.5 s and 77 m at 355 (speedometer km/h).
 - A deck point is accepted as ground when the deck 2 m behind it is within the step-up height of
   the vehicle (`ramps.height`), so fast vehicles ride the deck instead of dropping their front
   contacts and lagging below it.
@@ -313,7 +313,7 @@ and fails if any vehicle drops below the ground. To add a ramp, add a spot and r
   about the length axis at one constant rate from the lip and ends `roll_tail` (0.22 s) before
   touchdown, never faster than one turn in `roll_turn` (0.6 s), at most `roll_cap` (3) turns. Short
   flights give none (the bank levels out instead), a centred car gets one turn from about
-  150 km/h and two near 300 km/h. The direction follows the tilt. If the landing comes earlier than
+  175 km/h and two near 355 km/h. The direction follows the tilt. If the landing comes earlier than
   predicted the rate rises just enough to finish; a touchdown that is still rolled completes the
   last part on the ground.
 - Near the foot of a ramp a vehicle that is roughly lined up is steered onto it, unless the driver

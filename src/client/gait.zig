@@ -21,6 +21,14 @@ const carry_rate: f32 = 7;
 const legs_blend_time: f32 = 0.15;
 const top_blend_time: f32 = 0.12;
 const landing_speed: f32 = 2.5;
+const local_ready_hold: f32 = 0.45;
+const face_rate: f32 = 13;
+const backpedal_in: f32 = 2.05;
+const backpedal_out: f32 = 1.75;
+const pivot_limit: f32 = 0.70;
+const pivot_time: f32 = 0.42;
+const pivot_cap: f32 = 1.25;
+const pivot_lift: f32 = 0.065;
 
 pub const Move = enum(u8) { stand, walk, jog, sprint };
 
@@ -37,6 +45,7 @@ pub const Sight = struct {
     shooting: bool,
     alert: bool,
     gun: bool,
+    local: bool = false,
     local_weapon: bool = false,
     grounded: bool = true,
     vertical_speed: f32 = 0,
@@ -63,6 +72,13 @@ pub const Gait = struct {
     falling_fast: bool = false,
     thrust: f32 = 0,
     thrust_rate: f32 = 0,
+    yaw: f32 = 0,
+    face: f32 = 0,
+    retreating: bool = false,
+    pivot: f32 = 1,
+    pivot_from: f32 = 0,
+    feet_yaw: [2]f32 = @splat(0),
+    feet_lift: [2]f32 = @splat(0),
     legs: Layer = .{},
     old_legs: Layer = .{},
     legs_blend: f32 = 1,
@@ -82,7 +98,7 @@ pub const Gait = struct {
         if (!g.live or moved.flatLength() > teleport) {
             const clip: Clip = if (s.dead) .death else if (s.grounded) .idle else .jump_loop;
 
-            g.* = .{ .live = true, .pos = s.pos, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
+            g.* = .{ .live = true, .pos = s.pos, .yaw = s.yaw, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
 
             return;
         }
@@ -113,14 +129,20 @@ pub const Gait = struct {
 
         g.settle(pace, s.dead, dt);
 
-        const heading = if (g.move == .stand) 0 else std.math.atan2(g.vx, g.vz) - s.yaw;
+        const looking = if (g.move == .stand) 0 else std.math.atan2(g.vx, g.vz) - s.yaw;
 
-        if (s.shooting or s.alert) g.ready = if (s.local_weapon) 0.30 else ready_hold else g.ready = @max(0, g.ready - dt);
+        if (s.local) g.turnBody(s, looking, dt) else g.face = 0;
+
+        g.yaw = s.yaw;
+
+        const heading = if (g.move == .stand) 0 else looking - g.face;
+
+        if (s.shooting or s.alert) g.ready = if (s.local) local_ready_hold else ready_hold else g.ready = @max(0, g.ready - dt);
 
         // Leave a small dead band around the diagonal so minor input noise
         // cannot keep restarting the upper-body transition.
         g.sideways = g.move != .stand and @cos(heading) < (if (g.sideways) @as(f32, 0.77) else 0.64);
-        const raised = s.gun and (g.ready > 0 or (g.move != .sprint and g.sideways));
+        const raised = s.gun and (g.ready > 0 or (!s.local_weapon and g.move != .sprint and g.sideways));
         const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else if (s.gun) .idle else null;
         const legs: Clip = if (s.dead) .death else g.jumpClip(s, lengths) orelse if (g.move != .stand) loco(g.move) else act orelse .idle;
         g.grounded = s.grounded;
@@ -129,7 +151,7 @@ pub const Gait = struct {
         g.falling_fast = !s.grounded and (s.vertical_speed < -landing_speed or moved.y < -landing_speed * dt);
 
         const hold: f32 = if (act == .idle) std.math.clamp((pace - carry_start) / carry_full, 0, 1) else 0;
-        const sprint_hold: f32 = if (legs == .sprint and !g.sideways) hold else 0;
+        const sprint_hold: f32 = if (legs == .sprint and (s.local_weapon or !g.sideways)) hold else 0;
         const blend_carry = 1 - @exp(-dt * carry_rate);
 
         if (s.local_weapon) {
@@ -149,9 +171,86 @@ pub const Gait = struct {
         // The landing clip has a stationary crouch. Resume foot placement on
         // contact so the pelvis can absorb the impact while the stride continues.
         const stepping = movingClip(legs) or (legs == .jump_land and g.move != .stand);
-        g.motion.update(s.pos.x, s.pos.z, s.yaw, heading, moved.flatLength(), pace, stepping, dt);
+        g.motion.update(s.pos.x, s.pos.z, s.yaw + g.face, heading, moved.flatLength(), pace, stepping, dt);
         g.stepLegs(legs, lengths, dt);
         g.stepTop(act orelse legs, lengths, dt, s.local_weapon);
+    }
+
+    pub fn relaxed(g: *const Gait) f32 {
+        return @max(g.low_ready, g.sprint_carry);
+    }
+
+    fn turnBody(g: *Gait, s: Sight, looking: f32, dt: f32) void {
+        const turned = wrap(s.yaw - g.yaw);
+        const loose = !s.dead and !s.flying and !s.shooting and !s.alert and g.ready <= 0;
+
+        if (!s.gun and g.move == .stand) {
+            g.pivot = 1;
+            g.feet_yaw = @splat(0);
+            g.feet_lift = @splat(0);
+            g.face *= @exp(-face_rate * dt);
+
+            return;
+        }
+
+        if (g.move == .stand and s.grounded and !s.dead and !s.flying) {
+            g.face = std.math.clamp(g.face - turned, -pivot_cap, pivot_cap);
+
+            if (g.pivot >= 1 and @abs(g.face) > (if (loose) pivot_limit else pivot_limit * 0.6)) {
+                g.pivot = 0;
+                g.pivot_from = g.face + turned;
+            }
+
+            g.stepPivot(turned, dt);
+
+            return;
+        }
+
+        g.pivot = 1;
+        g.feet_yaw = @splat(0);
+        g.feet_lift = @splat(0);
+
+        if (s.flying or s.dead) {
+            g.face *= @exp(-face_rate * dt);
+
+            return;
+        }
+
+        const h = wrap(looking);
+
+        g.retreating = @abs(h) > if (g.retreating) backpedal_out else backpedal_in;
+
+        const travel = if (g.move == .stand) g.face else if (g.retreating) wrap(h - std.math.pi) else h;
+        const target = if (loose) travel else 0;
+
+        g.face += (target - g.face) * (1 - @exp(-face_rate * dt));
+    }
+
+    fn stepPivot(g: *Gait, turned: f32, dt: f32) void {
+        if (g.pivot >= 1) {
+            g.feet_yaw = @splat(0);
+            g.feet_lift = @splat(0);
+
+            return;
+        }
+
+        g.pivot = @min(1, g.pivot + dt / pivot_time);
+        g.pivot_from = std.math.clamp(g.pivot_from - turned, -pivot_cap, pivot_cap);
+
+        const body = g.pivot * g.pivot * (3 - 2 * g.pivot);
+
+        g.face = g.pivot_from * (1 - body);
+
+        const lead: usize = if (g.pivot_from > 0) 1 else 0;
+
+        for (0..2) |i| {
+            const start: f32 = if (i == lead) 0 else 0.45;
+            const u = std.math.clamp((g.pivot - start) / 0.55, 0, 1);
+            const done = u * u * (3 - 2 * u);
+
+            g.feet_yaw[i] = g.pivot_from * (1 - done) - g.face;
+            g.feet_lift[i] = @sin(u * std.math.pi) * pivot_lift;
+        }
     }
 
     fn settle(g: *Gait, pace: f32, dead: bool, dt: f32) void {
@@ -259,6 +358,10 @@ pub const Gait = struct {
     }
 };
 
+fn wrap(a: f32) f32 {
+    return a - std.math.tau * @round(a / std.math.tau);
+}
+
 fn loco(move: Move) Clip {
     return switch (move) {
         .stand => .idle,
@@ -340,4 +443,107 @@ test "takeoff reaches the knee tuck before easing into descent" {
     try std.testing.expect(g.legs_blend > 0.35 and g.legs_blend < 0.65);
     for (0..12) |_| g.update(s, &lengths, dt);
     try std.testing.expectEqual(1, g.legs_blend);
+}
+
+fn localSight(yaw: f32) Sight {
+    return .{ .pos = .{}, .yaw = yaw, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .local = true, .local_weapon = true };
+}
+
+test "a relaxed strafe turns the whole body into the travel direction" {
+    const lengths: Lengths = @splat(1);
+
+    for ([_]f32{ 30, 60, 120 }) |hz| {
+        const dt = 1 / hz;
+
+        for ([_]f32{ -1, 1 }) |side| {
+            var g: Gait = .{};
+            var s = localSight(0);
+            var t: f32 = 0;
+
+            while (t < 0.6) : (t += dt) {
+                g.update(s, &lengths, dt);
+                s.pos.x += side * 5.8 * dt;
+            }
+
+            try std.testing.expectApproxEqAbs(side * std.math.pi / 2.0, g.face, 0.03);
+            try std.testing.expect(@abs(g.motion.heading.lateral) < 0.05);
+
+            s.shooting = true;
+            t = 0;
+
+            while (t < 0.35) : (t += dt) {
+                g.update(s, &lengths, dt);
+                s.pos.x += side * 5.8 * dt;
+            }
+
+            try std.testing.expect(@abs(g.face) < 0.05);
+        }
+    }
+}
+
+test "running straight back keeps the chest forward" {
+    const lengths: Lengths = @splat(1);
+    var g: Gait = .{};
+    var s = localSight(0);
+
+    for (0..60) |_| {
+        g.update(s, &lengths, 1.0 / 60.0);
+        s.pos.z -= 5.8 / 60.0;
+    }
+
+    try std.testing.expect(@abs(g.face) < 0.03);
+    try std.testing.expect(g.motion.heading.forward < -0.95);
+}
+
+test "standing feet hold their ground, then step round" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    var g: Gait = .{};
+    var s = localSight(0);
+
+    g.update(s, &lengths, dt);
+
+    for (0..20) |_| {
+        s.yaw += 0.03;
+        g.update(s, &lengths, dt);
+        try std.testing.expectApproxEqAbs(@as(f32, 0), s.yaw + g.face, 1e-4);
+        try std.testing.expectEqual(@as(f32, 0), g.feet_lift[0]);
+    }
+
+    s.yaw += 0.15;
+
+    var lifted: f32 = 0;
+    var last = [2]f32{ s.yaw - 0.75, s.yaw - 0.75 };
+
+    for (0..40) |_| {
+        g.update(s, &lengths, dt);
+        lifted = @max(lifted, g.feet_lift[0]);
+
+        for (&last, g.feet_yaw) |*old, foot| {
+            const now = s.yaw + g.face + foot;
+
+            try std.testing.expect(@abs(now - old.*) < 0.12);
+            old.* = now;
+        }
+    }
+
+    try std.testing.expect(lifted > 0.05);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), g.face, 1e-4);
+}
+
+test "other fighters keep facing their aim" {
+    const lengths: Lengths = @splat(1);
+    var g: Gait = .{};
+    var s = localSight(0);
+
+    s.local = false;
+    s.local_weapon = false;
+
+    for (0..60) |_| {
+        g.update(s, &lengths, 1.0 / 60.0);
+        s.pos.x += 5.8 / 60.0;
+    }
+
+    try std.testing.expectEqual(@as(f32, 0), g.face);
+    try std.testing.expect(g.motion.heading.lateral > 0.95);
 }

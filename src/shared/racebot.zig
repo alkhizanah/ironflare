@@ -9,8 +9,8 @@ const registry = @import("maps/registry.zig");
 
 const Vec3 = math.Vec3;
 
-const lat_grip: f32 = 22 * 1.05;
-const brake_decel: f32 = 15;
+const lat_grip: f32 = 22 * 1.6;
+const brake_decel: f32 = 24.7;
 const crest_g: f32 = 22 * 0.8;
 const bike_loose_grip: f32 = 14;
 
@@ -154,7 +154,7 @@ pub const Field = struct {
         const scales = comptime blk: {
             var values: [vehicle.count]f32 = undefined;
             for (vehicle.race_setups, &values) |setup, *scale| {
-                scale.* = @sqrt(@min(setup.grip / 1.05, setup.brake / brake_decel));
+                scale.* = @sqrt(@min(setup.grip / 1.6, setup.brake / brake_decel));
             }
             break :blk values;
         };
@@ -705,7 +705,7 @@ fn spinRun(kind: u8, dial: f32, input: vehicle.Input, flip: f32) Spin {
     car.racing = true;
     car.occupied = true;
     vehicle.settle(&car, &.{});
-    car.speed = dial / 5.76;
+    car.speed = dial / 4.68;
     car.nitro = 1;
 
     while (t < 3.5) : (t += dt) {
@@ -879,7 +879,7 @@ test "the race brake tightens a drift while the handbrake preserves momentum" {
     const brake = driftCorner(kind, 40, .off, .pedal, log);
 
     if (log) std.debug.print("BRAKE powered={d:.2} tap={d:.2} hold={d:.2} turn={d:.2}s settle={d:.2}s peak={d:.2} exit={d:.2}\n", .{ powered.low, tap.low, brake.low, brake.took, brake.settled, brake.peak, brake.exit });
-    try std.testing.expect(tap.low > powered.low - 3 and tap.low < powered.low);
+    try std.testing.expect(tap.low > powered.low - 4.2 and tap.low < powered.low);
     try std.testing.expect(brake.low < tap.low - 5 and brake.low > vehicle.racephys.drift_entry);
     try std.testing.expect(brake.took > 0 and brake.took < powered.took);
     try std.testing.expect(brake.depth < powered.depth - 4);

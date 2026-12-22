@@ -83,11 +83,14 @@ pub fn camera(g: *const Game, v: View) rl.Camera3D {
         }
     }
 
+    const aspect = @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(rl.GetScreenHeight(), 1)));
+    const lens = base_fov + (thirdcam.fovy(v.shoulder_width, base_fov, aspect, v.shoulder_wide) - base_fov) * v.shoulder_frame;
+
     return .{
         .position = v3(from),
         .target = v3(at),
         .up = v3(rotate(v.up, v.forward, c.roll * (if (away > 0) @as(f32, 0.35) else 1))),
-        .fovy = (base_fov + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
+        .fovy = (lens + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 }
@@ -204,7 +207,7 @@ fn swordPose(g: *const Game, v: View) Pose {
     basis = rotateBasis(basis, basis.z, p.roll);
 
     return .{
-        .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)),
+        .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)).sub(basis.y.scale(vmhands.hilt(g.arsenal.current().weapon).y)),
         .basis = basis,
     };
 }
@@ -592,7 +595,7 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.146, .y = -0.187, .z = 0.054 + eye_relief };
+const fps_shoulder: Vec3 = .{ .x = 0.111, .y = -0.178, .z = 0.054 + eye_relief };
 
 fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
@@ -758,7 +761,7 @@ pub var melee_tilt: f32 = -1.57;
 pub var l_roll_far: f32 = 0;
 pub var pistol_reach: f32 = 0.1;
 const pistol_ads_reach: f32 = 0.34;
-const pistol_ads_slide: f32 = 0.048;
+const pistol_ads_slide: f32 = 0.014;
 const shotgun_ads_reach: f32 = 0.1;
 pub var pistol_down: f32 = 0.03;
 pub var roll_side: f32 = -0.05;
@@ -843,17 +846,17 @@ fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art
     if (h != null and art.stock != null) {
         const mount = h.?;
         const anchor = supportPose(pose, mount);
-        const start_hand = if (mount.vertical) vmhands.Pose.vgrip_l else mount.support;
+        const start_hand = if (mount.vertical) vmhands.Pose.vgrip_l else vmhands.guard(mount);
         const hand_pose = if (k < 0.5) start_hand else vmhands.Pose.mag_l;
         // Both hand poses have different local origins. Interpolate wrists
         // in the same space so the sleeve doesn't jump at the handoff.
         const target: Pose = .{ .origin = vm_hold, .basis = pose.basis };
-        const start = local(anchor, vmhands.wrist(start_hand));
-        const end = local(target, vmhands.wrist(.mag_l));
+        const start = local(anchor, vmhands.pivot(start_hand));
+        const end = local(target, vmhands.pivot(.mag_l));
         const arc = 4 * k * (1 - k);
         const joint = start.lerp(end, k).add(pose.basis.x.scale(-0.044 * arc)).add(pose.basis.y.scale(-0.042 * arc));
         const basis = mixGunPose(anchor, target, k).basis;
-        const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.wrist(hand_pose)));
+        const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.pivot(hand_pose)));
         if (viewHandWithStance(r, v, hand_pose, origin, basis, gfx.vm_hip * (1 - k), mount.fps_fore_setback * (1 - k))) return;
     } else if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
 
@@ -1117,15 +1120,15 @@ fn viewHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: 
 fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis, stocked: f32, fore_setback: f32) bool {
     const left = vmhands.left(hand);
     const side: f32 = if (left) -1 else 1;
-    const neutral: Vec3 = .{ .x = side * 0.168, .y = -0.305, .z = 0.145 };
+    const neutral: Vec3 = .{ .x = 0.02 + side * 0.17, .y = -0.44, .z = -0.12 };
     // The support shoulder leads the firing shoulder by the turn of the
     // chest. Its pivot stays near the chest so the elbow can open naturally.
-    const brace: Vec3 = if (left) .{ .x = -0.147, .y = -0.269, .z = 0.171 + eye_relief } else .{ .x = 0.179, .y = -0.244, .z = -0.095 + eye_relief };
+    const brace: Vec3 = if (left) .{ .x = -0.06, .y = -0.47, .z = -0.1 + eye_relief } else .{ .x = 0.2, .y = -0.45, .z = -0.206 + eye_relief };
     // As the support hand draws back on the guard, the shoulder draws
     // back with it to maintain a comfortable elbow bend.
     const shoulder = v.eye.add(fromView(v, neutral.lerp(brace, stocked).sub(.{ .z = 0.84 * fore_setback })));
-    const tucked: Vec3 = if (left) .{ .x = -0.68, .y = -1, .z = 0.08 } else .{ .x = 0.46, .y = -0.89, .z = -0.16 };
-    const elbow_pole = fromView(v, (Vec3{ .x = side * 0.18, .y = -1 }).lerp(tucked, stocked));
+    const tucked: Vec3 = if (left) .{ .x = -0.25, .y = -1, .z = 0.1 } else .{ .x = 0.3, .y = -1, .z = 0.1 };
+    const elbow_pole = fromView(v, (Vec3{ .x = side * 0.3, .y = -1 }).lerp(tucked, stocked));
 
     return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked);
 }
@@ -1157,9 +1160,9 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         const grip = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
         if (!viewHand(r, v, .grip_low_r, local(pose, h.grip), grip)) return false;
 
-        const rest = local(pose, h.fore.add(.{ .x = -0.015, .y = -0.025 }));
+        const rest = local(pose, h.fore.add(.{ .z = h.fps_fore_setback }));
         const hand = if (rocket_grab) |gb| rest.lerp(gb.at, gb.k) else rest;
-        if (!left_busy) _ = viewHand(r, v, .guard_l, hand, rotateBasis(pose.basis, pose.basis.x, -h.fore_rake + vmhands.model_rake));
+        if (!left_busy) _ = viewHand(r, v, vmhands.guard(h), hand, rotateBasis(pose.basis, pose.basis.x, -h.fore_rake + vmhands.model_rake));
 
         return true;
     }
@@ -1168,7 +1171,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     const grip = local(pose, slid);
     const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
 
-    if (!viewHandWithStance(r, v, .grip_r, grip, grip_basis, stocked, 0)) return false;
+    if (!viewHandWithStance(r, v, if (spec.class == .pistol) .pistol_r else .grip_r, grip, grip_basis, stocked, 0)) return false;
 
     if (left_busy) return true;
 
@@ -1185,7 +1188,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     }
 
     const support = supportPose(pose, h);
-    _ = viewHandWithStance(r, v, h.support, support.origin, support.basis, stocked, h.fps_fore_setback);
+    _ = viewHandWithStance(r, v, vmhands.guard(h), support.origin, support.basis, stocked, h.fps_fore_setback);
 
     return true;
 }
@@ -1200,7 +1203,7 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
     const low = box.min.y;
     const grip_local: Vec3 = switch (spec.class) {
         .pistol => .{ .x = -0.008, .y = low * 0.4, .z = box.max.z - len * 0.25 },
-        .melee => .{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) },
+        .melee => vmhands.hilt(held.weapon).add(.{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) }),
         else => .{ .x = -0.012, .y = low * 0.28, .z = box.max.z - len * 0.3 },
     };
     const fore_local: Vec3 = switch (spec.class) {
@@ -1321,7 +1324,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         if (key > 760 * 760) continue;
         const dist = @sqrt(key);
         if (shadow) {
-            if (dist > 200 + c.r) continue;
+            if (dist > @max(200, propart.Props.shadow_reach) + c.r) continue;
         } else {
             if (dist > c.r * 1.2 and d.scale(1 / dist).dot(f) < -0.35) continue;
             if (!gfx.sphereVisible(.{ .x = c.cx, .y = 20, .z = c.cz }, c.r + 45)) continue;
@@ -1389,7 +1392,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
                     deco = true;
                 }
 
-                const cast = dist < 220 + c.r;
+                const cast = shadow or dist < 220 + c.r;
                 const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
                 const road = i == 0 and c.road_surface;
                 if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
@@ -1783,7 +1786,7 @@ fn selfOf(g: *const Game) ?game_mod.Bot {
         .weapon = a.current().weapon,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,
-        .seen = if (g.shoulder_aim) 1 else 0,
+        .seen = if (g.shoulder_aim or a.swing > 0) 1 else 0,
         .look = settings.character,
         .colors = settings.outfit(),
     };
@@ -2064,7 +2067,6 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     rig.aim_w = aim_w;
     rig.aim_yaw = aim_yaw;
     rig.aim_pitch = aim_pitch;
-
 
     r.setSurface(.{ .roughness = 0.7 });
     mark(4);

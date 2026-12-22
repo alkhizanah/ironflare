@@ -250,12 +250,12 @@ fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.L
     const v = theme.screenView();
     const worn = soldier.lookOf(b, slot);
     const named = if (net.active or game_mod.team_mode.active()) net.slotName(slot) else "";
-    const raw = if (named.len > 0) named else soldier.look_names[worn];
+    const raw = if (named.len > 0) named else soldier.nameOf(b, slot);
     const friend = game_mod.friendly(slot);
     const tint = if (friend) kit.ally else hostile;
     const dark = if (friend) friend_empty else empty;
-    var buf: [shared.net.name_len + 1]u8 = undefined;
-    const len = @min(raw.len, shared.net.name_len);
+    var buf: [24]u8 = undefined;
+    const len = @min(raw.len, buf.len - 1);
 
     _ = std.ascii.upperString(buf[0..len], raw[0..len]);
     buf[len] = 0;
