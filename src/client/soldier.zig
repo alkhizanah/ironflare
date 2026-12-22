@@ -910,7 +910,7 @@ fn settleStride(rig: *const Rig, clip: Clip, hip_height: f32, heel_height: f32) 
 const Posing = struct {
     rig: *const Rig,
     shown: []const usize,
-    holds: []const ?Vec3,
+    holds: []const ?BotHold,
     pitches: []const f32,
     skin: bool,
     local: ?LocalCarry,
@@ -921,7 +921,6 @@ const carry_cant: f32 = 0.22;
 const carry_pitch: f32 = -0.22;
 const run_lean: f32 = 0.20;
 const sprint_pitch: f32 = 1.0;
-const carry_pole: rl.Vector3 = .{ .x = 0.6, .y = -1, .z = -0.1 };
 
 fn carryAim(b: game_mod.Bot, walk: *const gait.Gait) Vec3 {
     const low_ready = walk.low_ready * (1 - walk.sprint_carry);
@@ -1123,26 +1122,36 @@ fn solveCarry(rig: *const Rig, joints: []rl.Transform, basis: Basis, sockets: re
     ride.weaponHand(sk, joints, 0, vector3(grip.add(delta)), left_pole, vector3(weaponOffset(basis, sockets.left_palm.fingers)), vector3(weaponOffset(basis, sockets.left_palm.thumb)), if (sockets.upright) .vertical else .support);
 }
 
-fn carryOf(rig: *const Rig, arts: *const [shared.weapons.count]gunart.Art, b: game_mod.Bot, clip: Clip, gun_basis: Basis, grip: Vec3) ?Vec3 {
-    if (!rig.sit.ok or b.dead >= 0 or b.riding) return null;
+const BotHold = struct {
+    basis: Basis,
+    sockets: render.CarrySockets,
+    grip: Vec3,
+    one_handed: bool,
+};
 
-    if (clip == .reload or clip == .death) return null;
+fn holdOf(rig: *const Rig, arts: *const [shared.weapons.count]gunart.Art, b: game_mod.Bot, walk: *const gait.Gait, gun: Basis) ?BotHold {
+    const clip = walk.top.clip;
+
+    if (!rig.sit.ok or b.dead >= 0 or b.riding or clip == .death) return null;
 
     const spec = shared.weapons.specs[b.weapon];
     const aimed = clip == .aim or clip == .shoot;
+    const both = clip != .reload and (twoHanded(spec.class) or (spec.class == .pistol and aimed));
+    const body = Basis.yawed(b.yaw + walk.face);
 
-    if (!twoHanded(spec.class) and !(spec.class == .pistol and aimed)) return null;
-
-    const support = render.foregripLocal(arts, b.weapon);
-    const rel = weaponOffset(gun_basis, support.sub(grip));
-    const basis = Basis.yawed(b.yaw);
-
-    return .{ .x = rel.dot(basis.x) / scale, .y = rel.dot(basis.y) / scale, .z = rel.dot(basis.z) / scale };
+    return .{
+        .basis = .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) },
+        .sockets = render.carrySockets(arts, b.weapon),
+        .grip = render.gripLocal(arts, b.weapon),
+        .one_handed = !both,
+    };
 }
 
-fn holdFore(rig: *const Rig, joints: []rl.Transform, rel: Vec3) void {
-    const hand = joints[rig.bones.hand].translation;
-    ride.hold(&rig.sit, joints, 0, vadd(hand, vector3(rel)), carry_pole);
+fn holdGun(rig: *const Rig, joints: []rl.Transform, hold: BotHold) void {
+    const wrist = jointAt(&joints[rig.bones.hand]).add(weaponOffset(hold.basis, hold.sockets.right.sub(hold.grip)).scale(1 / scale));
+    const delta = weaponOffset(hold.basis, hold.sockets.left.sub(hold.sockets.right)).scale(1 / scale);
+
+    solveCarry(rig, joints, hold.basis, hold.sockets, wrist, delta, false, hold.one_handed);
 }
 
 fn gpuSkinned(rig: *const Rig) bool {
@@ -1190,15 +1199,15 @@ fn pose(job: *const Posing, n: usize) void {
         if (carry.index == n) applyLocalCarry(rig, poses[n].joints[0..rig.tier.len], walk, carry);
     }
 
-    if (job.holds[n]) |rel| {
+    if (job.holds[n]) |hold| {
         const joints = poses[n].joints[0..rig.tier.len];
-        if (walk.low_ready > 0.01) {
+        if (!hold.one_handed and walk.low_ready > 0.01) {
             const hand = joints[rig.bones.hand].translation;
             const lower: rl.Vector3 = .{ .x = 0.035 * walk.low_ready, .y = -0.19 * walk.low_ready, .z = 0.055 * walk.low_ready };
             ride.hold(&rig.sit, joints, 1, vadd(hand, lower), .{ .x = -0.7, .y = -1, .z = -0.1 });
         }
 
-        holdFore(rig, joints, rel);
+        holdGun(rig, joints, hold);
     }
 
     if (job.skin) skin(rig, posedModel(rig, n), n);
@@ -1427,7 +1436,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     }
 
     const parallel = gpuSkinned(rig);
-    var holds: [poses.len]?Vec3 = @splat(null);
+    var holds: [poses.len]?BotHold = @splat(null);
     var pitches: [poses.len]f32 = @splat(0);
     var gun_bases: [poses.len]Basis = undefined;
     var grips: [poses.len]Vec3 = undefined;
@@ -1455,9 +1464,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         gun_bases[n] = carryBasis(who, walk, if (i == g.bots.items.len and walk.top.clip != .reload) weapon_aim else null);
         grips[n] = render.gripLocal(arts, who.weapon);
-        holds[n] = carryOf(rig, arts, who, walk.top.clip, gun_bases[n], grips[n]);
+        holds[n] = holdOf(rig, arts, who, walk, gun_bases[n]);
 
-        if (holds[n] != null) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.6 - run_lean * walk.carry;
+        if (holds[n]) |hold| {
+            grips[n] = hold.sockets.right;
+            if (!hold.one_handed) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.6 - run_lean * walk.carry;
+        }
     }
 
     jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .pitches = pitches[0..count], .skin = parallel, .local = player_carry }, pose);

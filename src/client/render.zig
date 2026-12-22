@@ -412,6 +412,9 @@ pub const CarrySockets = struct {
     stock: ?Vec3,
 };
 
+const palm_seat: Vec3 = .{ .y = -0.055, .z = 0.02 };
+const palm_lift: f32 = 0.52;
+
 fn carryPalm(hand: vmhands.Pose, rake: f32) vmhands.Palm {
     const palm = vmhands.palm(hand);
     return .{ .fingers = rotate(palm.fingers, Basis.world.x, rake), .thumb = rotate(palm.thumb, Basis.world.x, rake) };
@@ -443,10 +446,13 @@ pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySoc
     };
     const clearance: Vec3 = if (left == .guard_l or left == .guard_liner) .{ .x = -0.003, .y = -0.005 } else .{};
 
+    const seat: Vec3 = if (right == .fist_r) .{} else palm_seat;
+    const lift: f32 = if (right == .fist_r) 0 else palm_lift;
+
     return .{
-        .right = grip.add(rotate(vmhands.wrist(right), Basis.world.x, rake)),
+        .right = grip.add(rotate(vmhands.wrist(right).add(seat), Basis.world.x, rake)),
         .left = front.add(rotate(vmhands.wrist(left).add(clearance), Basis.world.x, fore_rake)),
-        .right_palm = carryPalm(right, rake),
+        .right_palm = carryPalm(right, rake + lift),
         .left_palm = carryPalm(left, fore_rake),
         .upright = h.vertical or class == .pistol,
         .stock = arts[weapon].stock,
