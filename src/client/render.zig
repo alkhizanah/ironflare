@@ -606,10 +606,10 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.171, .y = -0.238, .z = -0.086 + eye_relief };
+const fps_shoulder: Vec3 = .{ .x = 0.151, .y = -0.192, .z = 0.014 + eye_relief };
 const fps_rise: f32 = 0.06;
 const fps_tip: f32 = 0.12;
-const short_shift: Vec3 = .{ .x = -0.065, .y = 0.085, .z = 0.055 };
+const short_shift: Vec3 = .{ .x = -0.05, .y = 0.035, .z = 0.055 };
 
 fn shortness(art: gunart.Art) f32 {
     const box = art.box orelse return 0;
@@ -759,9 +759,9 @@ pub var skin: weapons.Rarity = .common;
 var cosmetic_finish: ?shared.economy.Skin = null;
 pub var yaw_side: f32 = 0.26;
 pub var vm_position: Vec3 = .{};
-pub const support_roll_start: f32 = -0.12;
-pub const support_elbow_start: f32 = -0.2;
-pub const support_shoulder_start: Vec3 = .{ .x = -0.12, .y = -0.6, .z = -0.1 };
+pub const support_roll_start: f32 = 0.35;
+pub const support_elbow_start: f32 = -0.3;
+pub const support_shoulder_start: Vec3 = .{ .x = -0.2, .y = -0.65, .z = 0.1 };
 pub var support_roll = support_roll_start;
 pub var support_elbow = support_elbow_start;
 pub var support_shoulder = support_shoulder_start;
@@ -1179,7 +1179,7 @@ fn supportPose(pose: Pose, h: vmhands.Hold) Pose {
     var basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake);
     if (!h.vertical) basis = rotateBasis(basis, basis.y, -0.095);
 
-    const at = h.fore.add(.{ .z = h.fps_fore_setback });
+    const at = h.fore.add(.{ .x = 0.012, .y = 0.012, .z = h.fps_fore_setback });
     const core: Vec3 = .{ .y = guard_radius };
     const rolled = core.sub(rotate(core, .{ .z = 1 }, support_roll));
 
