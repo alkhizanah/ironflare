@@ -1977,6 +1977,29 @@ fn underRaceway(x: f32, z: f32, cell: f32) bool {
         t.roadDistance(x + cell, z + cell) < buried_road;
 }
 
+pub fn racewayBed() ?rl.Mesh {
+    const t = shared.terrain;
+
+    if (t.current != .forest_race and t.current != .desert_race) return null;
+
+    known_round +%= 1;
+
+    const cells: usize = @intFromFloat(@ceil(t.half * 2 / t.facet));
+    var b: Builder = .{};
+
+    for (0..cells) |i| {
+        const x = -t.half + @as(f32, @floatFromInt(i)) * t.facet;
+
+        for (0..cells) |j| {
+            const z = -t.half + @as(f32, @floatFromInt(j)) * t.facet;
+
+            if (underRaceway(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
+        }
+    }
+
+    return b.finish();
+}
+
 fn prismColor(x: f32, z: f32) palette.Rgb {
     const r = @sqrt(x * x + z * z);
     const centre = 1 - std.math.clamp(r / 120, 0, 1);

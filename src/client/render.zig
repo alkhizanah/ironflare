@@ -1485,12 +1485,17 @@ pub fn bakeGround(r: *gfx.Renderer) void {
 
     r.post = false;
     defer r.post = had_post;
+
+    const bed = models_mod.racewayBed();
+
+    defer if (bed) |m| rl.UnloadMesh(m);
+
     if (r.beginRoadBake()) |receiver| {
         // Match tools/rebake.py's road color resolution. Keep only the
         // mipmapped color texture after this pass, never a CPU copy.
         const road = rl.LoadRenderTexture(1024, 1024);
         if (road.id != 0 and road.texture.id != 0 and rlgl.rlFramebufferComplete(road.id)) {
-            drawGroundBake(r, cam, road, true);
+            drawGroundBake(r, cam, road, bed, true);
             r.endRoadBake(receiver, finishGroundBake(road));
         } else {
             if (road.id != 0) rl.UnloadRenderTexture(road);
@@ -1510,14 +1515,14 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     }
 
     r.ground_bake = .baking;
-    drawGroundBake(r, cam, target, false);
+    drawGroundBake(r, cam, target, bed, false);
 
     if (generate) |dir| {
         const folder = std.mem.sliceTo(dir, 0);
         groundbake.save(target.texture, folder);
 
         if (r.bakingRoad()) {
-            drawGroundBake(r, cam, target, true);
+            drawGroundBake(r, cam, target, bed, true);
             groundbake.saveRoad(target.texture, folder);
         }
 
@@ -1541,7 +1546,7 @@ fn finishGroundBake(target: rl.RenderTexture2D) rl.Texture2D {
     return color;
 }
 
-fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D, road: bool) void {
+fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D, bed: ?rl.Mesh, road: bool) void {
     rl.BeginTextureMode(target);
     rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
     r.begin(cam, 0);
@@ -1557,6 +1562,13 @@ fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D
     }
 
     drawBakeChunks(r, mesh.identity, road);
+
+    if (bed) |m| {
+        if (road)
+            r.drawRoadSurface(m, mesh.identity, false)
+        else
+            r.drawTerrain(m, mesh.identity, true, 0, !dry_skip, false, false, true);
+    }
 
     rlgl.rlEnableColorBlend();
     r.end();
