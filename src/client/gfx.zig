@@ -2648,7 +2648,17 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#else
     \\    float a = rough * rough;
     \\#endif
+    \\#ifdef VIEWMODEL_GUN
+    \\    a *= 0.6;
+    \\#elif defined(HELD_LOOK)
+    \\    a *= 1.0 - 0.4 * held * step(0.5, gunMr);
+    \\#endif
     \\    float a2 = a * a;
+    \\#ifdef VIEWMODEL_GUN
+    \\    const float steel = 1.0;
+    \\#elif defined(HELD_LOOK)
+    \\    float steel = held * step(0.5, gunMr);
+    \\#endif
     \\#ifdef VIEWMODEL_GUN
     \\    vec3 f0 = mix(vec3(0.05), max(alb, vec3(0.17, 0.176, 0.188)), mtl);
     \\#elif defined(LIT_LEAF) || defined(LIT_PROP) || defined(PROP_SURFACE)
@@ -2697,6 +2707,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec2 ab = splitSum(rough, nv);
     \\    vec3 fss = f0 * ab.x + ab.y;
     \\    vec3 kd = alb * (1.0 - mtl);
+    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\    kd *= 1.0 - 0.45 * steel;
+    \\    lift *= 1.0 - steel;
+    \\    amb *= 1.0 - 0.3 * steel;
+    \\#endif
     \\#if defined(PACKED_VIEW) || (defined(STATIC_PROP) && defined(NO_RAIN))
     \\    // In splitSum the two a004 terms cancel in ab.x + ab.y.
     \\    // Fold the missing energy into the multiple scattering term.
@@ -2731,6 +2746,14 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
     \\#endif
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (open * max(lightLook.z, 0.0));
+    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\        float lit = smoothstep(-0.1 - a, 0.35 + a, r.y);
+    \\        float strip = smoothstep(0.78 - 0.3 * a, 0.96, dot(r, normalize(vec3(sunDir.x, 1.2, sunDir.z))));
+    \\        envSpec *= 1.0 + steel * (2.1 * lit - 0.75 + 2.4 * strip);
+    \\        float rim = 1.0 - nv;
+    \\        envSpec += irrN * (steel * open * (fss * (1.6 * lit * lit + 2.2 * strip) + 0.22 * rim * rim * rim * lit));
+    \\        envSpec /= 1.0 + steel * 1.6 * envSpec;
+    \\#endif
     \\    }
     \\#ifdef ROAD_LIGHT_BAKE
     \\    // The overhead bake camera misses the broad sun reflection seen
