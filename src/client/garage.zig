@@ -317,7 +317,7 @@ fn loadGlow(kind: usize) void {
 
     if (model.meshCount == 0) return;
 
-    if (model.materials[@intCast(model.meshMaterial[0])].maps[rl.MATERIAL_MAP_ALBEDO].texture.id <= 1) return rl.UnloadModel(model);
+    if (!mips.pictured(model.materials[@intCast(model.meshMaterial[0])].maps[rl.MATERIAL_MAP_ALBEDO].texture.id)) return rl.UnloadModel(model);
 
     glow = model;
 }

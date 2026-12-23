@@ -475,7 +475,7 @@ pub fn crisp(model: rl.Model, filter: c_int) void {
     for (0..@intCast(model.materialCount)) |i| {
         const texture = model.materials[i].maps[rl.MATERIAL_MAP_ALBEDO].texture;
 
-        if (texture.id > 1) rl.SetTextureFilter(texture, filter);
+        if (@import("mips.zig").pictured(texture.id)) rl.SetTextureFilter(texture, filter);
     }
 }
 

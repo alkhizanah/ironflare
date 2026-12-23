@@ -932,7 +932,7 @@ fn drawSkinned(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, weapon: 
     if (tier < 9 or r.phase != .main) return r.drawAuthoredModel(model, transform);
 
     for (model.materials[0..@intCast(model.materialCount)]) |m| {
-        if (m.maps[0].texture.id > 1) return r.drawAuthoredModel(model, transform);
+        if (@import("mips.zig").pictured(m.maps[0].texture.id)) return r.drawAuthoredModel(model, transform);
     }
 
     const set = skin_colors[(@as(usize, weapon) + tier) % skin_colors.len];

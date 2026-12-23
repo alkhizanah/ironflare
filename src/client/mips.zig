@@ -1,9 +1,14 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const assets = @import("assets.zig");
 
 extern fn glBindTexture(target: c_uint, texture: c_uint) void;
 extern fn glTexParameterf(target: c_uint, pname: c_uint, param: f32) void;
+
+pub fn pictured(id: c_uint) bool {
+    return id != 0 and id != rlgl.rlGetTextureIdDefault();
+}
 
 fn channels(format: c_int) usize {
     return switch (format) {

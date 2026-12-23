@@ -8672,7 +8672,7 @@ pub const Renderer = struct {
             const material = model.materials[@intCast(index)];
 
             if (r.litFor(material).id != r.lit_open.id) return false;
-            if (material.maps[rl.MATERIAL_MAP_NORMAL].texture.id > 1) relief = true;
+            if (mips.pictured(material.maps[rl.MATERIAL_MAP_NORMAL].texture.id)) relief = true;
         }
 
         const span = r.actorSpan(transform);
@@ -8782,7 +8782,7 @@ pub const Renderer = struct {
     fn viewmodelMaterial(r: *Renderer, material: *rl.Material, previous: Surface, own_surface: bool) void {
         const open = material.shader.id == r.lit_open.id;
         const mr = material.maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
-        const sample_mr = mr.id > 1 and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
+        const sample_mr = mips.pictured(mr.id) and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
         const occ = material.maps[rl.MATERIAL_MAP_OCCLUSION].texture.id;
         const mode: f32 = if (!sample_mr) 0 else if (gun_albedo >= 1) 2 else if (r.mr_ao or (occ > 1 and occ != rlgl.rlGetTextureIdDefault())) 1 else 3;
         const glow = emissionColor(material.maps[rl.MATERIAL_MAP_EMISSION]);
@@ -8878,7 +8878,7 @@ pub const Renderer = struct {
 
                     const occ = material.maps[rl.MATERIAL_MAP_OCCLUSION].texture.id;
 
-                    r.gunMrMode(if (mr.id > 1 and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) mr.id else 0, r.mr_ao or (occ > 1 and occ != rlgl.rlGetTextureIdDefault()));
+                    r.gunMrMode(if (mips.pictured(mr.id) and mr.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) mr.id else 0, r.mr_ao or (occ > 1 and occ != rlgl.rlGetTextureIdDefault()));
                 }
             }
 

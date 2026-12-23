@@ -38,14 +38,15 @@ pub fn apply(model: rl.Model, path: []const u8) void {
                 continue;
             }
 
-            const needles = slot == rl.MATERIAL_MAP_ALBEDO and map.texture.id > 1 and std.mem.indexOf(u8, stem, "/forest_race_road/") != null;
+            const pictured = @import("mips.zig").pictured(map.texture.id);
+            const needles = slot == rl.MATERIAL_MAP_ALBEDO and pictured and std.mem.indexOf(u8, stem, "/forest_race_road/") != null;
 
             if (needles and map.texture.mipmaps <= 1) @import("mips.zig").cutout(&map.texture, 0.45);
 
             filtered(&map.texture);
 
             if (needles) rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
-            if (sandstone_scan and map.texture.id > 1) {
+            if (sandstone_scan and pictured) {
                 rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
             }
         }
