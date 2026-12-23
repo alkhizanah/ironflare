@@ -15,6 +15,25 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "lighting-cache"
 HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
+VERSION = 1
+SAME_BAKE = {
+    "d832a64cc0b0badcdac8bdbec7ee449fb9815dc3e5975e93f0d26cd16b02e667":
+        "f153f9550d403bdfec0b1e4952db0e129fb52d1b3723d2da9c3a4ab671337f19",
+    "b616ea0d10130f86bf95c58482c3b82f6a99e584b88d7d78400cd1f85e3d0d2d":
+        "2f9e14e14d1c4c4acf963705c731f8e274cba0733cf051a39b61e5c93b78c879",
+    "7b4ac0228c1e0c73944a756988c5d1062b7228a34c5ed22a7acb779fdf8ce7cd":
+        "d821fdf77fe06e92aa7af0d559bc703d31c3c26ad19065465f8d9cf631acd45a",
+    "f252f1845881ecc8b863d6188271b06ff4881a9c67447c7b7c435e526ba05d2b":
+        "bf8c68ac977518289010007da588704e3f0a4fedec640e79f0614bda47ff0435",
+    "265394da5876e46cb51736a4beba9a2b2a2a26b35145c076d11226ecd5e02b53":
+        "53f8a2535c0a3d6274be80eaae1e65a9ba31c1ee202611d7dc5bb0c674726d5f",
+    "05969f76716a9c57d4bee050eb7f2cc9d7381d7eb4ac5488cdb76565f583ada5":
+        "adbd1391ef13d0068d1ee098f7cb51b03545db76852fcd233dab43610fb0dec3",
+    "c3ca0b9275f673c90333dc7258cb5262a685d98ef3413b89846be24eb15031ca":
+        "17902f6c8568c1814df4bff4fa9d90f4e25b0df421d96a604c631734e41fc7f7",
+    "0fb069694a986d6c389a0fce4378213ee07c9e09a04027795b190a183ff3bacc":
+        "3970ddfbbf8ccb9e304ed39c0ec3d5cfe88c7ff8b2af0e6a0700ca362c552ba2",
+}
 MAPS = re.findall(r'pub const (\w+) = @import\("\1\.zig"\);', REGISTRY)
 
 
@@ -23,20 +42,17 @@ def digest(path):
 
 
 def keys(maps):
-    # Hash the static scene and its renderer, independent of Git revision, target,
-    # absolute paths, local caches and the platform's generated texture files.
-    common = hashlib.sha256()
+    common = hashlib.sha256(f"lighting {VERSION}".encode())
     inputs = [
-        "build.zig", "build.zig.zon", "tools/lighting.py", "tools/bake.sh", "tools/bake_stitch.py", "tools/rebake.sh",
-        "tools/rebake.py", "tools/etcgen-requirements.txt", "tools/assetpack/*.zig",
-        "src/client/*.glsl", "src/client/baked/*", "src/client/cover_biomes/*.zig",
+        "tools/bake.sh", "tools/bake_stitch.py", "tools/rebake.sh", "tools/rebake.py",
+        "src/client/cover_biomes/*.zig", "src/client/baked/*.r8", "src/client/baked/*.txt",
         "src/client/assets/props/**/*", "src/client/assets/sky/*",
-        "src/client/assets/textures/**/*", "src/client/assets/tracks/*", "src/client/assets/pvs/*",
+        "src/client/assets/textures/**/*", "src/client/assets/tracks/*",
         "src/shared/maps/**/*",
     ]
     for folder, modules in [
-        ("client", "assets backdrop buildingfinish cover daysh frame frontier_circuit frontier_roadside gfx glproc groundbake kit lamps lightbake main matlib merge mesh mips models occlude pack palette pbrmat propao propart pvs render settings shadowbounds skies skyao skycache skysh terrainlib track trackside waterfx"),
-        ("shared", "courtyard_layout environment floor geom grid jumppads map math props race race_route ramps terrain world"),
+        ("client", "buildingfinish cover daysh frontier_circuit frontier_roadside groundbake lightbake matlib occlude pbrmat propao shadowbounds skyao skysh terrainlib track trackside"),
+        ("shared", "courtyard_layout floor geom jumppads map props race_route ramps terrain world"),
     ]:
         inputs.extend(f"src/{folder}/{name}.zig" for name in modules.split())
 
@@ -82,7 +98,9 @@ def valid(name, key):
     path = CACHE / name
     try:
         manifest = json.loads((path / "manifest.json").read_text())
-        return manifest["key"] == key and manifest["files"] == checksums(path, name)
+        baked = SAME_BAKE.get(manifest["key"], manifest["key"])
+
+        return baked == key and manifest["files"] == checksums(path, name)
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

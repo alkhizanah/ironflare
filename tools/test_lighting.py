@@ -75,7 +75,10 @@ class LightingCacheTest(unittest.TestCase):
         for name in maps:
             self.write(f"src/shared/maps/{name}.zig")
         original = dict(lighting.keys(maps))
-        self.write("src/client/hud.zig")
+        for rel in ("hud.zig", "render.zig", "main.zig", "gfx.zig", "settings.zig", "soldier.zig", "baked/aurora.jpg",
+                    "assets/pvs/forest.bin"):
+            self.write(f"src/client/{rel}")
+        self.write("build.zig")
         self.write("src/client/assets/props/forest/pine.m1.etc")
         self.assertEqual(original, dict(lighting.keys(maps)))
 
@@ -89,6 +92,11 @@ class LightingCacheTest(unittest.TestCase):
         for name, key in lighting.keys(maps):
             self.assertNotEqual(changed[name], key)
 
+        raised = dict(lighting.keys(maps))
+        with patch.object(lighting, "VERSION", lighting.VERSION + 1):
+            for name, key in lighting.keys(maps):
+                self.assertNotEqual(raised[name], key)
+
     def test_missing_stale_and_corrupt_outputs(self):
         name = "forest_race"
         folder = lighting.CACHE / name
@@ -100,6 +108,9 @@ class LightingCacheTest(unittest.TestCase):
         self.write(folder / "manifest.json", json.dumps(manifest))
         self.assertTrue(lighting.valid(name, "original"))
         self.assertFalse(lighting.valid(name, "changed"))
+        with patch.object(lighting, "SAME_BAKE", {"original": "renamed"}):
+            self.assertTrue(lighting.valid(name, "renamed"))
+            self.assertFalse(lighting.valid(name, "original"))
         for rel in ("tracks/forest_race.probe1.jpg", "textures/forest_race_road_lit.bin.zst",
                     "textures/forest_race_lit.etc"):
             path = folder / rel
