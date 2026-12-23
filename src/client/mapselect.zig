@@ -123,8 +123,8 @@ pub fn release(keep: ?Map) void {
     }
 }
 
-const shade = 0.75;
-const lit_shade = 0.9;
+const shade = 0.94;
+const lit_shade = 1.0;
 
 fn dimmed(light: f32, a: f32) rl.Color {
     return theme.fade(theme.mix(.{ .r = 0, .g = 0, .b = 0, .a = 255 }, rl.WHITE, light), a);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const models = @import("models.zig");
@@ -30,6 +31,7 @@ var previous: Map = .facility;
 var facet: f32 = 0;
 var clock: f32 = 0;
 var shown: f32 = 0;
+var frames: u32 = 0;
 var ground_path: [1024]u8 = undefined;
 var ground_image: rl.Image = std.mem.zeroes(rl.Image);
 var ground_job: ?std.Thread = null;
@@ -199,7 +201,22 @@ pub fn open(dt: f32) void {
     draw(dt);
 }
 
+fn capture() void {
+    const path = std.c.getenv("DF_UISHOT") orelse return;
+    const wanted = if (std.c.getenv("DF_UISHOT_FRAME")) |at| std.fmt.parseInt(u32, std.mem.span(at), 10) catch 300 else 300;
+
+    frames += 1;
+
+    if (frames < @max(1, wanted)) return;
+
+    rlgl.rlDrawRenderBatchActive();
+    theme.screenshot(path);
+    std.c.exit(0);
+}
+
 pub fn close(dt: f32) void {
+    capture();
+
     const drawn = rl.GetTime();
 
     game.dropDepth(true);

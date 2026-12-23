@@ -307,7 +307,7 @@ pub const Head = struct {
 pub fn head(s: f32, title_str: []const u8, title_cap: f32, note_cap: f32) Head {
     const top = padY();
     const title_size = title_cap / theme.capRatio(theme.body);
-    const between = theme.gapAfter(title_str, title_size);
+    const between = theme.gapAfter(title_str, title_size) + 5 * s;
     const bottom = if (note_cap > 0) top + title_cap + between + note_cap else top + title_cap;
     const line_y = bottom + 2 * unit();
 
@@ -372,14 +372,14 @@ pub fn headLines(c: Chrome, name: []const u8, with_sub: bool) HeadLines {
 
     const a = 34 * c.s;
     const b = 16 * c.s;
-    const gap = theme.gapAfter(name, a / theme.capRatio(theme.body));
+    const gap = theme.gapAfter(name, a / theme.capRatio(theme.body)) + 5 * c.s;
     const top = @round(c.middle() - (a + gap + b) / 2);
 
     return .{ .title = top + a / 2, .sub = top + a + gap + b / 2 };
 }
 
 pub fn subline(c: Chrome, name: []const u8, str: [:0]const u8, x: f32, room: f32, color: rl.Color, e: theme.Reveal) void {
-    text(theme.body, str, x, headLines(c, name, true).sub + e.dy, 16 * c.s, room, fade(color, e.a));
+    text(theme.body, str, x + 5 * c.s, headLines(c, name, true).sub + e.dy, 16 * c.s, room, fade(color, e.a));
 }
 
 pub fn headingTint(c: Chrome, x: f32, name: [:0]const u8, sub: [:0]const u8, room: f32, tint: rl.Color, e: theme.Reveal) void {

@@ -1302,7 +1302,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
     const pause_head = menu.pauseHead(s, l.u);
     const title_end = frame.title(r.x + 6 * l.u, r.y + pause_head.title_cy, s, "PAUSED", 1);
 
-    frame.text(theme.body, how, r.x + 6 * l.u, r.y + pause_head.how_cy, 15 * s, r.width / 2, theme.mix(kit.cream, kit.muted, 0.5));
+    frame.text(theme.body, how, r.x + 6 * l.u + 5 * s, r.y + pause_head.how_cy, 15 * s, r.width / 2, theme.mix(kit.cream, kit.muted, 0.5));
     frame.rule(r.x + 5 * l.u, r.x + r.width - 5 * l.u, r.y + pause_head.rule_y, s, 1);
     matchLine(g, title_end, r.x + r.width - 5 * l.u, r.y + pause_head.title_cy, s);
     menu.drawResume();

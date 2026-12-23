@@ -1539,10 +1539,10 @@ fn codeScreen(v: View, joining: bool) Code {
 
         mapselect.photo(m, shot, .{ by, by, 0, 0 }, false, e.a);
 
-        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2 - 13 * s, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
+        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2 - 15 * s, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
         var label: [48]u8 = undefined;
         const detail = std.fmt.bufPrintSentinel(&label, "Environment   {s}", .{net.environment.definition().label}, 0) catch unreachable;
-        frame.text(theme.bold, detail, map_r.x + pad, shot.y + shot.height + strip / 2 + title_cap * s / 2, 15 * s, left_w - 2 * pad, theme.fade(kit.yellow, e.a));
+        frame.text(theme.bold, detail, map_r.x + pad, shot.y + shot.height + strip / 2 + title_cap * s / 2 + 4 * s, 15 * s, left_w - 2 * pad, theme.fade(kit.yellow, e.a));
     }
 
     frame.outline(frame.chamfer(frame.box(map_r), @splat(by)), 1.5 * s, edge);
@@ -1778,9 +1778,6 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
     if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
 
-    const shot_path = std.c.getenv("DF_UISHOT");
-    const shot_at = if (std.c.getenv("DF_UISHOT_FRAME")) |at| @max(1, std.fmt.parseInt(u32, std.mem.span(at), 10) catch 300) else 300;
-    var shot_frame: u32 = 0;
     var came_from: ?Screen = null;
 
     backdrop.begin(screen == .home);
@@ -2306,18 +2303,6 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         theme.pointer = live;
         menu.draw(theme.pad_live);
-
-        if (shot_path) |path| {
-            shot_frame += 1;
-
-            if (shot_frame == shot_at) {
-                rlgl.rlDrawRenderBatchActive();
-                theme.screenshot(path);
-                backdrop.close(dt);
-
-                return null;
-            }
-        }
 
         backdrop.close(dt);
 
