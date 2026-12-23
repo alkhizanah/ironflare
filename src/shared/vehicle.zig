@@ -1275,6 +1275,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         }
     } else if (v.racing and v.speed > 0) {
         if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
+
+        if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface, setup) * dt;
     }
 
     const spin_slip = if (two and v.grounded and v.rush.spinning()) @abs(@sin(v.rush.spin)) else 0;

@@ -412,7 +412,7 @@ pub fn update(g: *Game, dt: f32) void {
 
     const path = if (flying) std.math.atan2(v.vy, @max(v.speed, 8)) else 0;
 
-    dive_view += (std.math.clamp(path * (if (path < 0) @as(f32, 1.2) else 0.15), -0.42, 0.06) - dive_view) * ease(dt, 8);
+    dive_view += (std.math.clamp(path * (if (path < 0) @as(f32, 0.3) else 0.15), -0.09, 0.06) - dive_view) * ease(dt, 8);
 
     if (s.turns > rolled and s.air == .barrel) nitroview.callout(.roll, @floatFromInt(s.turns));
 

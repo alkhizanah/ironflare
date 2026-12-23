@@ -5,7 +5,7 @@ pub const chase_width: f32 = 0.26;
 pub const boost_fov: f32 = 5.4;
 pub const punch_fov: f32 = -3.5;
 pub const pinch_time: f32 = 0.12;
-pub const air_back: f32 = 0;
+pub const air_back: f32 = 0.16;
 
 // Degrees of vertical field of view above the parked chase camera.
 pub const fov_speed: f32 = 16;

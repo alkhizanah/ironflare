@@ -706,7 +706,7 @@ const chase_lead: f32 = 0.1;
 const drift_look: f32 = 0.13;
 const drift_ease: f32 = 3.5;
 var drift_view: f32 = 0;
-const whirl_tilt: f32 = 0.36;
+const whirl_tilt: f32 = 0.12;
 const whirl_low: f32 = 0.45;
 var whirl_view: f32 = 0;
 

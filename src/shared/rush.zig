@@ -74,7 +74,7 @@ const pre_roll: f32 = 1.2;
 const pre_reach: f32 = 5;
 pub const roll_tail: f32 = 0.04;
 pub const roll_cap: f32 = 3;
-pub const air_gravity: f32 = 15;
+pub const air_gravity: f32 = 12.1;
 const reach_room: f32 = 0.85;
 const tick: f32 = 1.0 / 60.0;
 const horizon_lean: f32 = 0.065;
@@ -569,7 +569,7 @@ pub fn after(v: *Vehicle, dt: f32) void {
 
     if (s.air != .none and (s.roll_goal != 0 or s.bank != 0)) {
         const rest = @abs(s.roll_goal - s.roll);
-        const time = @max(s.air_left + roll_over, 0.10);
+        const time = @max(s.air_left + rollOver(s.roll_goal), 0.10);
         const nominal = @min(s.roll_rate, roll_settle * rest);
         const rate = @min(9, @max(nominal, rest / time));
 
@@ -602,6 +602,10 @@ pub fn after(v: *Vehicle, dt: f32) void {
 
 pub fn regaining(s: State) bool {
     return s.air == .none and s.settle > land_settle - regain_time;
+}
+
+fn rollOver(goal: f32) f32 {
+    return roll_over / @max(1, @round(@abs(goal) / tau));
 }
 
 fn rollDue(angle: f32) f32 {
@@ -723,7 +727,6 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp, dt: f32) void {
     v.vy = std.math.clamp(climb.up, 0, @max(0, max_launch));
     v.pos.y = @max(v.pos.y, v.prev.y + v.vy * dt);
     s.carry = v.speed;
-    v.speed = @sqrt(@max(v.speed * v.speed - v.vy * v.vy, 0));
     s.turns = 0;
     s.air_time = 0;
     s.air_left = predict(v.*);
@@ -738,7 +741,7 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp, dt: f32) void {
     const turns = if (s.air == .barrel and window > 0.73) @max(plan.turns, 1) else plan.turns;
 
     s.roll_goal = side * turns * tau - s.bank;
-    s.roll_rate = @max(plan.rate, @abs(s.roll_goal) / (s.air_left + roll_over));
+    s.roll_rate = @max(plan.rate, @abs(s.roll_goal) / (s.air_left + rollOver(s.roll_goal)));
 }
 
 pub const Plan = struct { turns: f32, rate: f32 };
@@ -1612,17 +1615,16 @@ fn flyRamp(index: usize, speed: f32, throttle: f32) Flight {
     return out;
 }
 
-test "a ramp turns part of the speed into climb, holds the rest in the air and gives it back on the road" {
+test "a ramp keeps every bit of speed and full throttle adds more in the air" {
     for (0..2) |i| {
         for ([_]f32{ 28, 36, 45, 54 }) |speed| {
             const f = flyRamp(i, speed, 1);
 
             try std.testing.expect(f.time > 1);
-            try std.testing.expect(f.launch < f.total - 0.4);
-            try std.testing.expectApproxEqAbs(f.entry, f.total, 0.5);
-            try std.testing.expectApproxEqAbs(f.launch, f.low, 1e-3);
-            try std.testing.expectApproxEqAbs(f.launch, f.high, 1e-3);
-            try std.testing.expect(f.back >= f.total - 0.5);
+            try std.testing.expect(f.launch >= f.entry - 0.2);
+            try std.testing.expect(f.low >= f.launch - 1e-3);
+            try std.testing.expect(f.land > f.launch + 0.3);
+            try std.testing.expect(f.back >= f.land - 0.5);
         }
     }
 
@@ -1631,13 +1633,15 @@ test "a ramp turns part of the speed into climb, holds the rest in the air and g
     try std.testing.expect(coast.back <= coast.land + 1e-3);
 }
 
-test "a barrel ramp pays half a bar for the roll and lands a few degrees short of level" {
+test "a barrel ramp pays half a bar for each roll and lands a few degrees short of level" {
     for ([_]f32{ 28, 36, 45, 54 }) |speed| {
         const f = flyRamp(1, speed, 1);
         const left = std.math.radiansToDegrees(f.left);
 
-        try std.testing.expectEqual(@as(u8, 1), f.turns);
-        try std.testing.expect(f.nitro >= roll_pay and f.nitro < roll_pay + 0.05);
+        const paid = @min(1, roll_pay * @as(f32, @floatFromInt(f.turns)));
+
+        try std.testing.expect(f.turns == 1 or f.turns == 2);
+        try std.testing.expect(f.nitro >= paid - 1e-3 and f.nitro < paid + 0.05);
         try std.testing.expect(left > 5 and left < 30);
         try std.testing.expect(f.level > 0 and f.level <= 0.2);
     }
