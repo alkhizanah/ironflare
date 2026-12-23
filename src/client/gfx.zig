@@ -2641,7 +2641,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\    float a2 = a * a;
     \\#ifdef VIEWMODEL_GUN
-    \\    vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.045, 0.047, 0.05)), mtl);
+    \\    vec3 f0 = mix(vec3(0.05), max(alb, vec3(0.17, 0.176, 0.188)), mtl);
     \\#elif defined(LIT_LEAF) || defined(LIT_PROP) || defined(PROP_SURFACE)
     \\    vec3 f0 = mix(vec3(0.04), alb, mtl);
     \\#else
@@ -2671,7 +2671,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
     \\#endif
     \\    }
-    \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
+    \\#if defined(VIEWMODEL_GUN)
+    \\    sunSpec /= 1.0 + 1.3 * sunSpec.g;
+    \\#elif defined(HAND_SKIN)
     \\    sunSpec /= 1.0 + 3.0 * sunSpec.g;
     \\#elif !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
     \\    sunSpec /= 1.0 + 3.0 * step(0.2, gunMr) * sunSpec;
@@ -2707,7 +2709,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        float open = specOcc;
     \\#endif
     \\#if !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
-    \\        open *= 1.0 - step(0.5, gunMr) * (0.62 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
+    \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
     \\#endif
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (open * max(lightLook.z, 0.0));
     \\    }
