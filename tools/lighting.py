@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and validate per-map lighting shared by all client targets."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -125,8 +126,13 @@ def valid(name, key):
         return False
 
 
+def workers():
+    return max(1, int(os.environ.get("LIGHTING_JOBS", 3)))
+
+
 def generate(name, key):
     env = {k: v for k, v in os.environ.items() if not k.startswith("DF_")}
+    env.setdefault("GAME_SLOTS", str(workers()))
     env.update(PYTHON=sys.executable, LIT_SIZE="1024", DF_PROBES="9")
     scratch = Path(os.environ.get("TMPDIR") or ROOT / ".zig-cache/lighting").resolve()
     scratch.mkdir(parents=True, exist_ok=True)
@@ -194,8 +200,9 @@ def main():
                 temporary_host = not HOST.exists()
                 try:
                     subprocess.run([args.zig, "build", "bake-host", "-Drelease", "-p", "zig-out"], check=True)
-                    for name in missing:
-                        generate(name, expected[name])
+                    with ThreadPoolExecutor(workers()) as pool:
+                        for done in [pool.submit(generate, name, expected[name]) for name in missing]:
+                            done.result()
                 finally:
                     if temporary_host and HOST.is_dir():
                         shutil.rmtree(HOST)

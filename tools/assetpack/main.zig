@@ -38,6 +38,7 @@ pub fn main(init: std.process.Init) !void {
     defer out.close(init.io);
 
     var ctx: Ctx = .{ .gpa = init.gpa, .io = init.io, .src = src, .out = out, .platform = platform, .level = if (std.mem.eql(u8, args[4], "small")) "-22" else "-3" };
+    var files: std.ArrayList([]const u8) = .empty;
     var walker = try src.walk(arena);
 
     defer walker.deinit();
@@ -45,10 +46,10 @@ pub fn main(init: std.process.Init) !void {
     while (try walker.next(init.io)) |entry| {
         if (entry.kind != .file) continue;
 
-        const rel = try arena.dupe(u8, entry.path);
-
-        try process(&ctx, rel);
+        try files.append(arena, try arena.dupe(u8, entry.path));
     }
+
+    try together([]const u8, &ctx, files.items, process);
 
     if (platform == .android) try capCars(&ctx, arena);
 
@@ -64,6 +65,41 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
+fn together(comptime T: type, ctx: *Ctx, items: []const T, comptime run: fn (*Ctx, T) anyerror!void) !void {
+    const Crew = struct {
+        ctx: *Ctx,
+        items: []const T,
+        next: std.atomic.Value(usize) = .init(0),
+        failed: [max_hands]?anyerror = @splat(null),
+
+        fn work(crew: *@This(), hand: usize) void {
+            while (true) {
+                const i = crew.next.fetchAdd(1, .monotonic);
+
+                if (i >= crew.items.len) return;
+
+                run(crew.ctx, crew.items[i]) catch |err| {
+                    crew.failed[hand] = err;
+
+                    return;
+                };
+            }
+        }
+    };
+    var crew: Crew = .{ .ctx = ctx, .items = items };
+    var hands: [max_hands]?std.Thread = @splat(null);
+    const count = @min(std.Thread.getCpuCount() catch 1, max_hands, items.len);
+
+    for (hands[0..count], 0..) |*hand, i| hand.* = std.Thread.spawn(.{}, Crew.work, .{ &crew, i }) catch null;
+
+    if (count > 0 and hands[0] == null) crew.work(0);
+
+    for (hands) |hand| if (hand) |h| h.join();
+
+    for (crew.failed) |failed| if (failed) |err| return err;
+}
+
+const max_hands = 16;
 const car_texture_cap = 2048;
 const car_mask_cap = 1024;
 
@@ -257,11 +293,20 @@ fn packFolders(ctx: *Ctx, arena: Allocator, root: []const u8, mode: FolderPack) 
     }
     defer if (mode == .vehicle_models) parent.deleteTree(ctx.io, vehicle_pack_staging) catch {};
 
-    for (folders.items) |folder| {
-        var scratch = std.heap.ArenaAllocator.init(ctx.gpa);
-        defer scratch.deinit();
-        try packFolder(ctx, scratch.allocator(), parent, folder, mode);
-    }
+    const Job = struct { parent: Io.Dir, folder: []const u8, mode: FolderPack };
+    const jobs = try arena.alloc(Job, folders.items.len);
+
+    for (jobs, folders.items) |*job, folder| job.* = .{ .parent = parent, .folder = folder, .mode = mode };
+
+    try together(Job, ctx, jobs, struct {
+        fn run(shared: *Ctx, job: Job) anyerror!void {
+            var scratch = std.heap.ArenaAllocator.init(shared.gpa);
+
+            defer scratch.deinit();
+
+            try packFolder(shared, scratch.allocator(), job.parent, job.folder, job.mode);
+        }
+    }.run);
 }
 
 fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8, mode: FolderPack) !void {
