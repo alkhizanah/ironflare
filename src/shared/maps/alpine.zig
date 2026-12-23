@@ -15,7 +15,7 @@ const rim: f32 = 40;
 
 pub const def: api.Def = .{
     .name = "Alpine",
-    .note = "Ski village, lift line and snowbound ridges",
+    .note = "Ski village and lift line",
     .tint = .{ 200, 214, 230 },
     .ready = true,
     .half = api.arena_half + rim,

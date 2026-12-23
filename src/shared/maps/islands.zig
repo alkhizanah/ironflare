@@ -16,7 +16,7 @@ const K = k.K;
 
 pub const def: api.Def = .{
     .name = "Islands",
-    .note = "Hillside village, windmills, olive terraces",
+    .note = "Hillside village, windmills",
     .tint = .{ 110, 180, 90 },
     .half = api.arena_half + api.arena_rim,
     .play = api.arena_half,

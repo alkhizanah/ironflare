@@ -2878,7 +2878,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     }
 
     if (shared.terrain.current == .desert and info.group == .rock) {
-        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 252, 200, 153 } else .{ 255, 228, 205 };
+        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 250, 226, 200 } else .{ 255, 236, 220 };
 
         for (mats) |*material| {
             const c = &material.maps[0].color;

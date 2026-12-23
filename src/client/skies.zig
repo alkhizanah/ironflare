@@ -152,8 +152,8 @@ const frontier_noon: Sky = blk: {
     sky.name = "tropic_cumulus";
     sky.sun_u = 0.60;
     sky.sun_elevation = 0.5341;
-    sky.sun_tint = .{ 1.234, 1.0, 0.715 };
-    sky.tint = .{ 1.08, 0.92, 0.86 };
+    sky.sun_tint = .{ 1.07, 1.0, 0.9 };
+    sky.tint = .{ 1.0, 0.96, 0.96 };
     break :blk sky;
 };
 
@@ -181,7 +181,7 @@ const construction_noon: Sky = blk: {
     sky.sun_u = lab_partly.sun_u;
     sky.sun_elevation = lab_partly.sun_elevation;
     sky.sun_tint = .{ 1.1, 1.0, 0.89 };
-    sky.tint = .{ 0.84, 0.84, 0.82 };
+    sky.tint = .{ 1.0, 1.0, 1.0 };
     sky.haze = .{ 0.66, 0.73, 0.78 };
     break :blk sky;
 };

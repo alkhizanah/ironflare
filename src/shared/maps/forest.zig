@@ -76,9 +76,9 @@ const day_paint: Paint = .{
     .mud_dry = .{ 78, 67, 53 },
     .bank = .{ 34, 54, 10 },
     .slope = .{ 27, 53, 11 },
-    .granite = .{ 48, 54, 61 },
-    .granite_dry = .{ 64, 71, 78 },
-    .foot = .{ 63, 66, 64 },
+    .granite = .{ 104, 107, 103 },
+    .granite_dry = .{ 134, 133, 122 },
+    .foot = .{ 112, 110, 96 },
     .ledge = .{ 34, 54, 12 },
 };
 
@@ -181,7 +181,7 @@ pub const def: api.Def = .{
         .sun_dir = .{ 0.15, 0.69, 0.99 },
         .sun_tint = .{ 1.11, 1.01, 0.88 },
         .grade_tint = .{ 1, 1, 1 },
-        .grade_sat = 1.07,
+        .grade_sat = 0.97,
         .fog = 0.0026,
         .fog_color = .{ 0.56, 0.65, 0.69 },
         .amb_sky = .{ 0.82, 0.91, 1.08 },

@@ -13,7 +13,7 @@ const pi = std.math.pi;
 
 pub const def: api.Def = .{
     .name = "Construction",
-    .note = "Tower crane, half-built towers and a dig",
+    .note = "Tower cranes and a deep dig",
     .tint = .{ 214, 170, 72 },
     .ready = true,
     .facet = 2.0,
