@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 const assets = @import("assets.zig");
 
 fn path(buf: []u8) ?[:0]const u8 {
-    if (assets.mobile) return "/data/data/com.dronefire.game/cache/matlib.bin";
+    if (assets.mobile) return std.fmt.bufPrintSentinel(buf, "/data/data/{s}/cache/matlib.bin", .{@import("programcache.zig").package()}, 0) catch null;
 
     const windows = builtin.os.tag == .windows;
     const sep = if (windows) "\\" else "/";

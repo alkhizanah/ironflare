@@ -27,7 +27,14 @@ pub fn key() u64 {
     const e = models_mod.ground_extent;
     const steps = 64;
 
-    h.update(models_mod.ground_pixels);
+    if (shared.terrain.current == .desert_race) {
+        const n = 256;
+        const sample = std.heap.page_allocator.alloc(u8, n * n * 4) catch return 0;
+        defer std.heap.page_allocator.free(sample);
+
+        models_mod.groundSample(sample, n);
+        h.update(sample);
+    } else h.update(models_mod.ground_pixels);
 
     for (0..steps + 1) |i| {
         for (0..steps + 1) |j| {
@@ -49,6 +56,10 @@ fn path(buf: []u8, kind: Kind, ext: []const u8) [:0]const u8 {
     const sub = std.fmt.bufPrint(&name, "textures/{s}_{s}.{s}", .{ @tagName(shared.terrain.current), kind.stem(), ext }) catch return "";
 
     return assets.file(buf, sub);
+}
+
+pub fn warmth() f32 {
+    return if (shared.terrain.current == .desert) 0.3 else 0;
 }
 
 pub fn load(with_code: bool) ?Baked {
@@ -81,7 +92,7 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
     const header = std.mem.readInt(u32, data[0..4], .little);
     const expanded = header >> 31 != 0;
     const n = header & 0x7fffffff;
-    if (expanded and (!with_code or terrainlib.normal[2] >= 1)) return stale();
+    if (expanded and (!with_code or (terrainlib.normal[2] >= 1 and warmth() == 0))) return stale();
     const stored = std.mem.readInt(u64, data[4..12], .little);
 
     const payload = if (kind == .road) @as(usize, 0) else @as(usize, n) * n;

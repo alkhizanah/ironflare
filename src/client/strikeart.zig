@@ -374,7 +374,7 @@ fn drawPart(r: *gfx.Renderer, p: *const Part, lod: usize, transform: rl.Matrix, 
 
         gfx.car_look = .{ 1, 1, 1, 1 };
 
-        if (p.maps) |maps| return r.drawCar(m, transform, maps);
+        if (p.maps) |*maps| return r.drawCar(m, transform, maps);
 
         r.gunMaps(true);
         r.drawAuthoredModel(m, transform);

@@ -75,10 +75,13 @@ const glass_fs_src =
     \\    vec3 n = normalize(nrm);
     \\    float facing = abs(dot(n, viewDir));
     \\    float rim = 1.0 - facing;
-    \\    float overhead = smoothstep(-0.25, 0.85, reflect(viewDir, n).y);
+    \\    if (dot(n, viewDir) > 0.0) n = -n;
+    \\    float lift = reflect(viewDir, n).y;
+    \\    float overhead = smoothstep(-0.12, 0.4, lift);
+    \\    float card = smoothstep(0.6, 0.7, lift) * (1.0 - smoothstep(0.86, 0.94, lift));
     \\    vec3 smoked = colDiffuse.rgb * 0.075;
-    \\    float reflection = 0.04 + 0.55 * rim * rim;
-    \\    vec3 reflected = mix(vec3(0.20), vec3(0.62), overhead);
+    \\    float reflection = 0.09 + 0.55 * rim * rim;
+    \\    vec3 reflected = mix(vec3(0.10), vec3(0.56, 0.60, 0.66), overhead) + 0.32 * card;
     \\    finalColor = vec4(sqrt(mix(smoked * smoked, reflected * reflected, reflection)), mix(colDiffuse.a, 1.0, reflection));
     \\}
 ;

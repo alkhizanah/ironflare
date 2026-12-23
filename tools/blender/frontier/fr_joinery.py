@@ -78,7 +78,7 @@ def finish_sheet(directory):
     # The sky is visible only above the existing lace curtain and behind
     # the recessed frame. Keep the strongest light off the top jamb.
     glass = np.asarray(page.crop((262, 582, 506, 762)), float)
-    sky = Path(__file__).resolve().parents[3]/"src/client/assets/sky/humid_cirrus.jpg"
+    sky = Path(__file__).resolve().parent/"humid_cirrus.jpg"
     with Image.open(sky) as image:
         cloud = image.crop((1180, 295, 2140, 822)).resize((244, 180)).convert("L")
     y, x = np.mgrid[:180, :244]

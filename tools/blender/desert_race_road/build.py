@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -53,10 +54,10 @@ def card(mesh, at, angle, width, height, name, flip, tone, sink=0.12, tilt=0.0):
     back = (-ay * tilt * height, ax * tilt * height)
     points, normals, colours = [], [], []
 
-    for s, z, k in ((-1, -sink, 0.74), (1, -sink, 0.74), (1, height, 1.0), (-1, height, 1.0)):
+    for s, z, k in ((-1, -sink, 0.62), (1, -sink, 0.62), (1, height, 1.12), (-1, height, 1.12)):
         shift = back if z > 0 else (0, 0)
         points.append((at[0] + ax * half * s + shift[0], at[1] + ay * half * s + shift[1], z))
-        normals.append(unit((ay * 0.8 + ax * s * 0.45, -ax * 0.8 + ay * s * 0.45, 0.12)))
+        normals.append(unit((ay * 0.12 + ax * s * 0.26, -ax * 0.12 + ay * s * 0.26, 0.95 if z > 0 else 0.80)))
         colours.append((k * tone, k * tone, k * tone))
 
     mesh.quad(points, normals, colours, [(u0, v1), (u1, v1), (u1, v0), (u0, v0)])
@@ -68,7 +69,7 @@ def bushes(seed, spots, names, crossing):
 
     for x, y, size in spots:
         start = rng.uniform(0, math.pi)
-        tone = rng.uniform(0.76, 0.92)
+        tone = rng.uniform(0.80, 0.89)
 
         for k in range(crossing):
             name = names[int(rng.integers(len(names)))]
@@ -105,7 +106,7 @@ def mesquite(seed, height):
             for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
                 z = height * cz + t * size * 0.42
                 points.append((cx + ax * s * size / 2, cy + ay * s * size / 2, z))
-                normals.append(unit((ay * 0.75 + ax * s * 0.5, -ax * 0.75 + ay * s * 0.5, 0.12)))
+                normals.append(unit((ay * 0.14 + ax * s * 0.34, -ax * 0.14 + ay * s * 0.34, 0.72 + 0.28 * t)))
                 shade = 0.78 + 0.22 * t
                 colours.append((shade, shade, shade))
 
@@ -201,13 +202,22 @@ def png(image, colours=None):
     return data.getvalue()
 
 
+def tinted(wall, gain, haze):
+    rgb = np.asarray(wall, np.float32)
+    far = np.array([118, 84, 104]) * (rgb.mean(-1, keepdims=True) / 115)
+    rgb = (rgb + (far - rgb) * haze) * np.array(gain)
+    data = io.BytesIO()
+    Image.fromarray(np.uint8(np.clip(rgb, 0, 255)), "RGB").save(data, "JPEG", quality=89, optimize=True)
+
+    return data.getvalue()
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     brush = brush_atlas()
     leaves = png(brush, 256)
     wall = cliff()
-    photo = io.BytesIO()
-    wall.save(photo, "JPEG", quality=86, optimize=True)
+    walls = {"mesa_a": tinted(wall, (0.80, 0.76, 0.78), 0), "mesa_b": tinted(wall, (0.80, 0.80, 0.84), 0.30)}
     sage = ["sage_a", "sage_b", "sage_c"]
     leafy = {
         "sage_b": bushes(9, [(0, 0, 2.3), (1.5, -0.5, 1.1)], ["sage_c", "sage_a"], 3),
@@ -221,7 +231,7 @@ def main():
         (OUT / f"{stem}.lods").write_text("foliage\n")
 
     for stem, mesh in {"mesa_a": mesa(3, 78, 46, 26, 20, haze=0.10), "mesa_b": mesa(11, 124, 58, 30, 24, haze=0.22)}.items():
-        mesh.write(stem, photo.getvalue(), "image/jpeg", False)
+        mesh.write(stem, walls[stem], "image/jpeg", False)
 
     if len(sys.argv) > 1:
         brush.save(sys.argv[1] + "/brush.png")

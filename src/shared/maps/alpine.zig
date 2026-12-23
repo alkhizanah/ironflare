@@ -39,10 +39,10 @@ pub const def: api.Def = .{
         .amb_ground = .{ 0.86, 0.9, 1.0 },
         .shade_tint = .{ 0.94, 0.98, 1.05 },
         .zenith = .{ 0.13, 0.28, 0.51 },
-        .ao = 0.75,
-        .sun_light = .{ 0.88, 0.81, 0.73 },
+        .ao = 0.9,
+        .sun_light = .{ 0.94, 0.84, 0.7 },
         .sky_fill = .{ 0.69, 0.75, 0.83 },
-        .ground_fill = .{ 0.75, 0.79, 0.84 },
+        .ground_fill = .{ 1.0, 0.86, 0.66 },
         .haze = 0.68,
         .fog_start = 26,
         .cloud_horizon = 0.215,
@@ -320,16 +320,6 @@ fn rimEdge(x: f32, z: f32) f32 {
     return @max(@abs(x), @abs(z)) + (t.fbm(x * 0.02 + 5, z * 0.02 - 3) - 0.45) * 12;
 }
 
-fn couloir(x: f32, z: f32) f32 {
-    const ang = std.math.atan2(z, x);
-    const warp = (t.fbm(x * 0.021 + 5, z * 0.021 - 1) - 0.47) * 7;
-    const a = 0.5 + 0.5 * @sin(ang * 29 + warp);
-    const b = 0.5 + 0.5 * @sin(ang * 23 - warp * 0.8 + 1.9);
-    const gate = t.smooth(0.3, 0.62, t.fbm(x * 0.045 - 3, z * 0.045 + 8));
-
-    return @max(t.smooth(0.55, 0.93, a) * gate, t.smooth(0.7, 0.96, b) * (1 - gate * 0.6));
-}
-
 fn bell(v: f32, c: f32, w: f32) f32 {
     const q = (v - c) / w;
 
@@ -339,8 +329,18 @@ fn bell(v: f32, c: f32, w: f32) f32 {
 fn notch(x: f32, z: f32) f32 {
     const sw = @sqrt((x + 94) * (x + 94) + (z + 80) * (z + 80));
     const north = @sqrt((x - 43) * (x - 43) + (z - 94) * (z - 94));
+    const sunset = @sqrt((x - 67) * (x - 67) + (z - 106) * (z - 106));
+    const beside = @sqrt((x + 52) * (x + 52) + (z - 108) * (z - 108));
 
-    return @max(1 - t.smooth(12, 38, sw), 1 - t.smooth(10, 42, north));
+    return @max(0.75 - 0.75 * t.smooth(14, 44, beside), 1 - t.smooth(12, 38, sw), 1 - t.smooth(10, 42, north), 1 - t.smooth(12, 38, sunset));
+}
+
+fn loft(x: f32, z: f32) f32 {
+    return 1 - t.smooth(35, 65, z) * (1 - 0.5 * t.smooth(-10, 40, x));
+}
+
+fn iceDome(x: f32, z: f32) f32 {
+    return (1 - t.smooth(30, 50, @abs(x - 1))) * t.smooth(66, 80, z);
 }
 
 fn mountains(x: f32, z: f32) f32 {
@@ -354,11 +354,14 @@ fn mountains(x: f32, z: f32) f32 {
     const foot = bell(e, def.play + 11, 6) * (4.5 + 7 * t.fbm(x * 0.035 - 2, z * 0.035 + 7));
     const m = t.smooth(def.play + 10, def.half + 2, e);
     const peak = t.smooth(0.5, 0.8, along);
-    const crest = 11 + 10 * along + 15 * peak * ridged * ridged + 4 * crags;
-    const main = m * crest;
+    const tall = loft(x, z);
+    const crest = 11 + 10 * along + 15 * peak * ridged * ridged + 4 * crags + tall * (4 + 7 * along + 10 * peak * ridged * ridged + 4 * crags);
+    const dome = iceDome(x, z);
+    const bulge = 9 + 9.5 * (1 - t.smooth(4, 52, @abs(x - 1))) + 3.5 * crags;
+    const main = std.math.lerp(m * crest, t.smooth(def.play + 12, def.play + 29, e) * bulge, dome);
     const shoulder = t.smooth(def.play - 2, def.play + 6, e) * 1.5;
 
-    return (@max(foot, main) + shoulder + crags * m * 1.5) * (1 - 0.55 * notch(x, z));
+    return (@max(foot, main) + shoulder + crags * m * (1.5 + 2.1 * tall)) * (1 - 0.55 * notch(x, z));
 }
 
 fn height(x: f32, z: f32) f32 {
@@ -382,109 +385,278 @@ fn height(x: f32, z: f32) f32 {
     return h + mountains(x, z);
 }
 
+fn dune(x: f32, z: f32) f32 {
+    const bend = @sin(x * 0.07 + z * 0.05) * 1.6;
+
+    return t.fbm((x * 0.86 + z * 0.51 + bend) * 0.105 + 7, (z * 0.86 - x * 0.51 + bend) * 0.23 - 4);
+}
+
+fn ripple(x: f32, z: f32) f32 {
+    const along = x * 0.86 + z * 0.51;
+    const across = z * 0.86 - x * 0.51;
+    const bend = t.fbm(x * 0.09 + 21, z * 0.09 - 13) * 2.6;
+
+    return t.fbm(along * 0.3 + 5, across * 0.56 + bend) + 0.45 * t.fbm(along * 0.95 - 8, across * 1.25 + bend);
+}
+
+fn crumbs(x: f32, z: f32) f32 {
+    return t.fbm(x * 0.85 + 31, z * 0.85 - 17);
+}
+
+fn facing(comptime field: fn (f32, f32) f32, x: f32, z: f32, reach: f32) f32 {
+    return field(x - sun_x * reach, z - sun_z * reach) - field(x + sun_x * reach, z + sun_z * reach);
+}
+
+fn snowTone(v: f32) [3]f32 {
+    const low = mix3(.{ 158, 174, 210 }, .{ 212, 213, 223 }, t.smooth(-1.0, 0.0, v));
+
+    return mix3(low, .{ 252, 244, 237 }, t.smooth(0.0, 0.8, v));
+}
+
+const Lane = struct { x: f32, half: f32, crosses: bool };
+
+const track_tile = 3.4;
+
+fn skiLane(n: f32, crosses: bool) Lane {
+    return .{ .x = track_tile * n + 0.85, .half = 0.05, .crosses = crosses };
+}
+
+fn sledLane(n: f32, crosses: bool) Lane {
+    return .{ .x = track_tile * n + 2.55, .half = 0.24, .crosses = crosses };
+}
+
+const lanes = [_]Lane{
+    skiLane(-10, false), skiLane(-8, true),  skiLane(-3, false), skiLane(-2, false),
+    skiLane(3, false),   skiLane(4, true),   skiLane(7, false),  sledLane(-14, true),
+    sledLane(-6, false), sledLane(0, false), sledLane(5, true),  sledLane(8, false),
+};
+
+fn laneAt(x: f32, uphill: bool) f32 {
+    var best: f32 = 0;
+
+    for (lanes) |l| {
+        if (!uphill and !l.crosses) continue;
+
+        best = @max(best, 1 - (@abs(x - l.x) - l.half) / 0.48);
+    }
+
+    return @min(best, 1);
+}
+
+const Bed = struct { floor: f32, snow: f32 };
+
+fn rutLine(s: f32) [2]f32 {
+    return .{ 0.3 * @sin(s * 0.13) + 0.12 * @sin(s * 0.31 + 1), 0.36 * @sin(s * 0.09 + 2) };
+}
+
+fn rutFloor(lat: f32, line: [2]f32) f32 {
+    const gap = @min(@min(@abs(lat + 2.75 - line[0]), @abs(lat + 0.95 - line[0])), @min(@abs(lat - 1.15 - line[1]), @abs(lat - 2.95 - line[1])));
+
+    return 1 - t.smooth(0.2, 0.62, gap);
+}
+
+fn bedAt(lat: f32, s: f32) Bed {
+    const line = rutLine(s);
+    const crown = @abs(lat - 0.5 * (line[0] + line[1]) - 0.08);
+    const ridge = @min(@abs(lat + 1.85 - line[0]), @abs(lat - 2.05 - line[1]));
+    const broken = t.fbm(s * 0.34 + 9, lat * 0.75 + 4);
+    const lumps = t.fbm(s * 1.3 - 6, lat * 2.1 + 2) - 0.47;
+    const middle = (1 - t.smooth(0.2, 0.75, crown)) * t.smooth(0.53, 0.63, broken);
+    const between = (1 - t.smooth(0.1, 0.5, ridge)) * t.smooth(0.58, 0.68, broken);
+
+    return .{ .floor = rutFloor(lat, line), .snow = t.smooth(0.42, 0.56, @max(middle, between) + lumps * 1.3) };
+}
+
+fn rutWall(x: f32, z: f32) f32 {
+    const at = roadInfo(x, z);
+
+    return rutFloor(at.lat, rutLine(at.s));
+}
+
+fn pondLip(x: f32, z: f32) f32 {
+    const d = pondDist(x, z) + (t.fbm(x * 0.6, z * 0.6 + 9) - 0.47) * 1.6;
+
+    return t.smooth(-0.3, 0.9, d) * (1 - t.smooth(1.4, 3.6, d));
+}
+
+const sun_x = -0.657;
+const sun_z = 0.753;
+
+const Slope = struct { snow: [3]f32, rock: [3]f32, bare: f32 };
+
+fn rimRun(x: f32, z: f32) f32 {
+    return std.math.atan2(z, x) * 95 + (t.fbm(x * 0.045 + 2, z * 0.045 - 6) - 0.47) * 19 + (t.fbm(x * 0.13 - 9, z * 0.13 + 5) - 0.47) * 4;
+}
+
+fn crag(x: f32, z: f32) f32 {
+    const out = @max(@abs(x), @abs(z));
+    const a = rimRun(x, z) + out * 0.35;
+    const u = a + (t.fbm(a * 0.05 + 7, out * 0.06) - 0.47) * 16;
+    const big = 1 - @abs(t.fbm(u * 0.075 + 3, out * 0.06) - 0.47) * 5;
+    const mid = 1 - @abs(t.fbm(u * 0.31 - 8, out * 0.17 + 6) - 0.47) * 5;
+
+    return 0.58 * big + 0.42 * mid;
+}
+
+fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope {
+    const out = @max(@abs(x), @abs(z));
+    const a = rimRun(x, z);
+    const lean = -(gx * sun_x + gz * sun_z);
+    const sunward = t.smooth(0.0, 0.55, lean);
+    const cap = t.smooth(def.half - 5, def.half - 1.5, out);
+    const form = crag(x, z);
+    const side = facing(crag, x, z, 0.9);
+    const chips = t.fbm(a * 0.95 + h * 0.5, h * 0.8 - 3) - 0.47;
+    const lit = @max(t.smooth(-0.34, 0.2, side + chips * 0.7 + lean * 0.05), cap);
+    const cool = mix3(.{ 138, 157, 203 }, .{ 190, 199, 222 }, sunward);
+    const snow = mix3(cool, .{ 250, 243, 238 }, lit);
+
+    const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
+    const climb = t.smooth(0.7, 1.7, grad) * high * (1 - cap);
+    const bare = form * 0.62 + cluster * 2.1 + chips * 0.6 + climb * 0.42;
+    const wall = t.smooth(0.77, 0.81, bare) * t.smooth(0.12, 0.35, climb);
+
+    const joint = t.fbm(a * 0.62 + h * 0.42 + 9, h * 0.34 - a * 0.1);
+    const crack = 1 - t.smooth(0.0, 0.05, @abs(joint - 0.47));
+    const bed = t.fbm(a * 0.1, h * 1.1 + a * 0.12);
+    const face = t.smooth(-0.22, 0.26, side + (joint - 0.47) * 0.9 + lean * 0.1);
+    const bright = (0.78 + 0.34 * bed) * (1 - 0.5 * crack);
+    const stone = mix3(.{ 72, 70, 74 }, .{ 146, 133, 120 }, face);
+    const rock = [3]f32{ stone[0] * bright, stone[1] * bright, stone[2] * bright };
+
+    const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad + chips * 0.9);
+    const column = 0.62 * t.fbm(x * 0.5 + 4, h * 0.03) + 0.38 * t.fbm(x * 1.5 - 3, h * 0.05);
+    const drop = t.fbm(x * 0.5 - 7, 2.5);
+    const hang = t.smooth(0.0, 1.0, h - 9.5 - (drop - 0.47) * 13);
+    const sheet = t.smooth(0.3, 0.5, fall) * hang * t.smooth(0.29, 0.33, t.fbm(x * 0.3 + 21, h * 0.05));
+    const rib = t.smooth(0.36, 0.5, column);
+    const lump = 0.86 + 0.3 * t.fbm(x * 0.9 + 2, h * 0.42 - 5);
+    const tint = mix3(mix3(.{ 84, 174, 226 }, .{ 110, 188, 230 }, rib), .{ 178, 220, 240 }, t.smooth(0.5, 0.6, column));
+    const ribs = [3]f32{ tint[0] * lump, tint[1] * lump, tint[2] * lump };
+
+    return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall, sheet) };
+}
+
 fn ground(x: f32, z: f32) api.Rgb {
     const n = t.normal(x, z);
     const h = t.height(x, z);
-    const vary = 0.95 + t.fbm(x * 0.11, z * 0.11) * 0.1;
+    const vary = 0.985 + t.fbm(x * 0.11, z * 0.11) * 0.03;
+    const rim_at = rimEdge(x, z);
+    const gx = (t.height(x + 3, z) - t.height(x - 3, z)) / 6;
+    const gz = (t.height(x, z + 3) - t.height(x, z - 3)) / 6;
+    const grad = @sqrt(gx * gx + gz * gz);
+    const reach = @max(t.smooth(def.play - 3, def.play + 5, rim_at), t.smooth(0.9, 1.4, grad));
+    const slope = if (reach > 0) slopeAt(x, z, h, gx, gz, grad, t.smooth(def.play + 8, def.play + 14, rim_at)) else null;
+
+    if (reach >= 1 and roadInfo(x, z).d > road_half + 6) {
+        const c = if (slope) |at| mix3(at.snow, at.rock, at.bare) else unreachable;
+
+        return api.shade(c, vary * (1 - 0.08 * shadeAt(x, z)) + n.x * 0.04 - n.z * 0.03);
+    }
+
     const drift = t.fbm(x * 0.022 + 4, z * 0.022);
     const wind = t.fbm(x * 0.052 + z * 0.019, z * 0.15 - drift * 4.0);
-    const powder = mix3(.{ 181, 201, 215 }, .{ 220, 226, 226 }, t.smooth(0.24, 0.72, drift));
-    var c = mix3(powder, .{ 229, 230, 225 }, t.smooth(0.50, 0.73, wind) * 0.58);
-    const sastrugi = t.fbm((x * 0.83 + z * 0.56) * 0.05 + 3, (z * 0.83 - x * 0.56) * 0.24 - 2);
-
-    c = mix3(c, .{ 170, 189, 207 }, t.smooth(0.52, 0.72, sastrugi) * 0.32);
-    c = mix3(c, .{ 236, 238, 237 }, t.smooth(0.34, 0.16, sastrugi) * 0.4);
+    const swell = t.smooth(0.34, 0.66, dune(x, z));
+    const roll = facing(dune, x, z, 1.09) * 3.4;
+    const wave = facing(ripple, x, z, 0.4) * 4.2;
+    var c = snowTone(std.math.clamp(roll + wave + (swell - 0.5) * 0.4 + 0.14, -1, 1));
 
     const pd = pisteDist(x, z);
     const lane = 1 - t.smooth(13, 19, pd + wind * 2);
-    const traverse = x - pisteX(z);
-    const cord = 0.5 + 0.5 * @cos(traverse * 4.2);
-    const piste_snow = mix3(.{ 189, 205, 214 }, .{ 212, 220, 223 }, wind * 0.7 + cord * 0.3);
 
-    c = mix3(c, piste_snow, lane * 0.6);
+    c = mix3(c, .{ 222, 222, 228 }, lane * 0.15);
 
     const rut = t.fbm(x * 0.32, z * 0.51);
     const trail = pathDist(x, z) + (wind - 0.5) * 0.9 + (rut - 0.5) * 0.5;
     const trodden = 1 - t.smooth(0.6, 1.5, trail);
 
-    c = mix3(c, mix3(.{ 186, 194, 200 }, .{ 206, 212, 216 }, rut), trodden * 0.8);
-    c = mix3(c, .{ 124, 111, 94 }, trodden * t.smooth(0.55, 0.75, rut) * 0.5);
+    c = mix3(c, mix3(.{ 164, 175, 200 }, .{ 206, 209, 220 }, rut), trodden * 0.62);
+    c = mix3(c, .{ 158, 166, 186 }, trodden * t.smooth(0.55, 0.7, rut) * 0.4);
 
     const rh = roadInfo(x, z);
-    const streak = t.fbm(rh.s * 0.09 + 3, rh.lat * 0.95 - 2);
-    const lat = @abs(rh.lat + 0.3 * @sin(rh.s * 0.21) + (drift - 0.5) * 0.9);
-    const edge = lat + (drift - 0.5) * 2.0 + (streak - 0.5) * 0.9;
-    const carriageway = 1 - t.smooth(road_half - 0.5, road_half + 0.9, edge);
-    const track = @max(1 - t.smooth(0.25, 0.85, @abs(lat - 1.25 + (streak - 0.5) * 0.3)), (1 - t.smooth(0.25, 0.8, @abs(lat - 3.0 + (streak - 0.5) * 0.4))) * 0.7);
-    const mud = mix3(.{ 104, 93, 79 }, .{ 140, 126, 107 }, t.smooth(0.3, 0.72, streak));
-    const crust = t.smooth(0.20, 0.42, wind * 0.65 + streak * 0.66 - track * 0.67 + (1 - t.smooth(0.0, 0.85, lat)) * 0.15);
-    const slush = mix3(mud, mix3(.{ 198, 203, 207 }, .{ 222, 228, 232 }, wind), crust * 0.92);
+    const clod = crumbs(x, z);
+    const near_road = rh.d < road_half + 5;
+    const lump = if (near_road) facing(crumbs, x, z, 0.36) * 5 else 0;
+    const edge = @abs(rh.lat) + (drift - 0.5) * 1.0 + (rut - 0.5) * 1.1 + (clod - 0.47) * 2.6;
+    const carriageway = 1 - t.smooth(road_half - 0.62, road_half - 0.28, edge);
 
-    c = mix3(c, slush, carriageway);
+    if (carriageway > 0) {
+        const bed = bedAt(rh.lat, rh.s);
+        const streak = t.fbm(rh.s * 0.16 + 3, rh.lat * 1.9 - 2);
+        const wet = t.smooth(0.44, 0.56, t.fbm(rh.s * 0.05 + 11, rh.lat * 0.5 + 5));
+        const cut = facing(rutWall, x, z, 0.24);
+        const soil = mix3(.{ 118, 97, 80 }, .{ 142, 118, 98 }, t.smooth(0.36, 0.58, streak));
+        const mud = mix3(.{ 108, 87, 71 }, .{ 82, 67, 57 }, wet);
+        const relief = std.math.clamp(1 + lump * 0.16 - cut * 0.24, 0.7, 1.16);
+        const dirt = mix3(soil, mud, bed.floor);
+        const earth = [3]f32{ dirt[0] * relief, dirt[1] * relief, dirt[2] * relief };
+        const margin = t.smooth(road_half - 1.5, road_half - 0.5, edge) * t.smooth(0.5, 0.56, clod);
+        const left = @max(bed.snow * (1 - bed.floor), margin);
 
-    const spray = (1 - t.smooth(road_half + 0.6, road_half + 2.8, edge)) * (1 - carriageway);
+        c = mix3(c, mix3(earth, snowTone(std.math.clamp(0.2 + lump * 1.5 - cut * 0.6, -1, 1)), left), carriageway);
+    }
 
-    c = mix3(c, .{ 130, 117, 99 }, spray * 0.35 * t.smooth(0.35, 0.7, streak));
+    const spray = (1 - t.smooth(road_half - 0.4, road_half + 1.8, edge)) * (1 - carriageway);
 
-    const bank = t.smooth(road_half + 1.1, road_half + 2.0, edge) * (1 - t.smooth(road_half + 2.2, road_half + 3.8, edge));
+    c = mix3(c, .{ 178, 176, 182 }, spray * 0.42 * t.smooth(0.46, 0.6, clod));
 
-    c = mix3(c, .{ 226, 231, 232 }, bank * 0.7);
-    c = mix3(c, .{ 162, 181, 196 }, bank * t.smooth(road_half + 2.2, road_half + 3.1, edge) * 0.45);
+    const bank = t.smooth(road_half - 0.35, road_half + 0.2, edge) * (1 - t.smooth(road_half + 0.8, road_half + 2.6, edge));
+
+    c = mix3(c, snowTone(std.math.clamp(lump * 1.9 + 0.2, -1, 1)), bank * 0.94);
 
     const under = shadeAt(x, z);
 
-    c = mix3(c, .{ 182, 186, 192 }, t.smooth(0.25, 0.7, under) * (1 - carriageway) * 0.6);
+    c = mix3(c, .{ 160, 176, 208 }, t.smooth(0.25, 0.7, under) * (1 - carriageway) * 0.6);
 
     const wall = wallDist(x, z) + (wind - 0.5) * 0.5;
     const drift_lip = t.smooth(0.5, 1.1, wall) * (1 - t.smooth(1.3, 2.6, wall));
 
-    c = mix3(c, .{ 128, 145, 164 }, (1 - t.smooth(0.0, 1.7, wall)) * 0.78);
-    c = mix3(c, .{ 232, 236, 238 }, drift_lip * 0.45);
+    c = mix3(c, .{ 128, 147, 182 }, (1 - t.smooth(0.0, 1.5, wall)) * 0.8);
+    c = mix3(c, .{ 236, 232, 232 }, drift_lip * 0.5);
 
-    const peak = t.smooth(def.play + 2, def.half - 14, rimEdge(x, z));
-    const gx = (t.height(x + 3, z) - t.height(x - 3, z)) / 6;
-    const gz = (t.height(x, z + 3) - t.height(x, z - 3)) / 6;
-    const grad = @sqrt(gx * gx + gz * gz);
-    const along = t.fbm(x * 0.013 + 3, z * 0.013 - 8);
-    const dip = (t.fbm(x * 0.007 + 2, z * 0.007 - 5) - 0.47) * 30 + x * 0.03 - z * 0.025;
-    const sv = (h + dip) * (std.math.tau / 19.0);
-    const strata = 0.5 + 0.5 * @sin(sv);
-    var rock = mix3(.{ 74, 78, 86 }, .{ 116, 114, 110 }, strata * 0.4 + along * 0.6);
+    if (wall < 3) c = mix3(c, snowTone(std.math.clamp(facing(crumbs, x, z, 0.36) * 7, -1, 1)), (1 - t.smooth(1.4, 3.0, wall)) * 0.6);
 
-    rock = mix3(rock, .{ 122, 110, 96 }, t.smooth(0.5, 0.75, along) * strata * 0.55);
-
-    const breakup = t.smooth(0.32, 0.56, t.fbm(x * 0.05 + h * 0.06, z * 0.05 - h * 0.045));
-    const ledge = t.smooth(0.62, 0.86, strata) * t.smooth(0.3, 0.6, breakup);
-    const gully = couloir(x, z) * (0.35 + 0.65 * breakup);
-    const crest = t.smooth(28, 60, h + along * 14);
-    const exposed = t.smooth(1.25, 2.0, grad + (along - 0.47) * 0.9 + crest * 0.35) * (1 - gully * 0.9) * (1 - ledge * 0.7);
-    const wall_snow = mix3(.{ 176, 194, 212 }, .{ 228, 233, 236 }, t.smooth(0.15, 0.85, along * 0.5 + strata * 0.2 + (1 - t.smooth(0.7, 2.0, grad)) * 0.5));
-    const mountain = mix3(wall_snow, rock, exposed);
-    const reach = @max(peak, t.smooth(0.7, 1.3, grad));
-    const scree = t.smooth(0.35, 0.6, grad) * (1 - t.smooth(0.7, 1.1, grad)) * t.smooth(0.5, 0.66, t.fbm(x * 0.09, z * 0.09)) * t.smooth(0.05, 0.4, peak);
-
-    c = mix3(c, .{ 152, 160, 165 }, scree * 0.45);
-    c = mix3(c, mountain, reach);
+    if (slope) |at| {
+        c = mix3(c, at.snow, reach);
+        if (reach > 0.4) c = mix3(c, at.rock, at.bare);
+    }
 
     const pdist = pondDist(x, z);
     const depth = 1 - t.smooth(-8.5, -0.6, pdist);
-    const ice = mix3(.{ 133, 178, 186 }, .{ 67, 123, 142 }, depth * (0.74 + 0.26 * wind));
-    const qx = x - pond[0];
-    const qz = z - pond[1];
-    const kink = @abs(qz + 1.8) * 0.23 + @sin(qz * 0.56) * 0.18;
-    const fracture = @min(@abs(qx - kink - 2.2), @abs(qz - qx * 0.37 - 0.8));
-    const seam = 1 - t.smooth(0.07, 0.35, fracture);
-    const floe = t.smooth(0.40, 0.66, rut - depth * 0.14);
-    var lakec = mix3(ice, .{ 186, 209, 214 }, floe * 0.71);
+    const frost = t.fbm(x * 0.19 + 3, z * 0.27 - 6);
+    const clear = t.smooth(0.44, 0.6, t.fbm(x * 0.11 - 5, z * 0.13 + 7) + depth * 0.05);
+    const ice = mix3(.{ 104, 182, 196 }, .{ 20, 88, 116 }, clear * (0.35 + 0.65 * depth));
+    const vein = @abs(t.fbm(x * 0.13 + 8, z * 0.13 + 3) - 0.47) * 12;
+    const hair = @abs(t.fbm(x * 0.31 - 4, z * 0.31 + 12) - 0.47) * 6;
+    const seam = @max(1 - t.smooth(0.05, 0.32, vein), (1 - t.smooth(0.03, 0.2, hair)) * 0.55);
+    var lakec = mix3(ice, .{ 158, 214, 224 }, t.smooth(0.5, 0.62, frost) * 0.32);
 
-    lakec = mix3(lakec, .{ 208, 227, 228 }, seam * 0.77);
+    lakec = mix3(lakec, .{ 222, 242, 248 }, seam * 0.92);
+    lakec = mix3(lakec, .{ 214, 226, 240 }, t.smooth(0.64, 0.7, frost + (rut - 0.47) * 0.35) * 0.6);
 
-    const shore = pdist + (wind - 0.5) * 2.5;
+    const shore = pdist + (wind - 0.5) * 2.5 + (rut - 0.47) * 2.2;
 
     c = mix3(c, lakec, 1 - t.smooth(-1.3, 0.48, shore));
-    c = mix3(c, .{ 222, 229, 229 }, (1 - t.smooth(0.24, 1.7, @abs(shore - 0.65))) * 0.65);
+    if (@abs(shore - 1) < 4) {
+        const lip = facing(pondLip, x, z, 0.5) * 2.4 + facing(crumbs, x, z, 0.36) * 4;
 
-    const ao = 1 - 0.36 * under;
+        c = mix3(c, snowTone(std.math.clamp(0.1 + lip, -1, 1)), t.smooth(-0.2, 0.5, shore) * (1 - t.smooth(2.6, 4.6, shore)));
+        c = mix3(c, .{ 52, 104, 142 }, (1 - t.smooth(0.0, 0.55, @abs(shore + 0.45))) * t.smooth(0.0, 0.5, -facing(pondLip, x, z, 0.5)) * 0.75);
+    }
+
+    const bare = (1 - carriageway) * (1 - reach) * t.smooth(0.8, 1.6, shore);
+    const steps = trodden * bare;
+    const lines = if (steps > 0.5 or bare < 0.6) 0 else laneAt(x, rh.lat > 0);
+
+    if (lines > 0) {
+        c = mix3(c, .{ 196, 200, 213 }, lines * 0.5);
+        c[1] = 0.62 * c[0] + 0.38 * c[2] + 26 * lines;
+    } else if (steps > 0.5) {
+        c = mix3(c, .{ 178, 186, 206 }, 0.4);
+        c[1] = @min(c[0], c[2]) - 17;
+    }
+
+    const ao = 1 - 0.08 * under;
 
     return api.shade(c, vary * ao + n.x * 0.04 - n.z * 0.03);
 }
@@ -818,7 +990,7 @@ fn lift(b: *Builder) void {
             const u = (@as(f32, @floatFromInt(p)) + 0.5) / @as(f32, @floatFromInt(pieces));
             const y = std.math.lerp(a.y, c.y, u) - 0.25;
 
-            b.putAt(kit.of(.rope), vec(lx, y, std.math.lerp(a.z, c.z, u)), 0, s);
+            b.putAt(kit.of(.rope), vec(lx, y + 0.41 * s, std.math.lerp(a.z, c.z, u)), if (c.y < a.y) std.math.pi else 0, s);
 
             if (p % 2 == 0) {
                 const side: f32 = if ((i + p) % 4 == 0) -1.9 else 1.9;

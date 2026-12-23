@@ -321,8 +321,8 @@ fn single(model: rl.Model, i: usize) rl.Model {
     return part;
 }
 
-fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
-    if (maps) |m| r.drawCar(model, transform, m) else r.drawAuthoredModel(model, transform);
+fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: *const ?gfx.CarMaps) void {
+    if (maps.*) |*m| r.drawCar(model, transform, m) else r.drawAuthoredModel(model, transform);
 }
 
 pub fn draw(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, lod: usize) void {
@@ -330,7 +330,7 @@ pub fn draw(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, lod: us
     const body = a.bodies[@min(lod, 2)] orelse a.bodies[0] orelse return;
 
     gfx.car_look = .{ 1, 1, 1, 1 };
-    drawPart(r, body, mesh.transform(at, b, 1), a.maps);
+    drawPart(r, body, mesh.transform(at, b, 1), &a.maps);
 
     if (lod >= 2) return;
 
@@ -349,7 +349,7 @@ pub fn draw(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, lod: us
         };
         const hub = at.add(b.x.scale(h.x)).add(b.y.scale(h.y)).add(b.z.scale(h.z));
 
-        drawPart(r, single(rotors, i), mesh.transform(hub, blade, 1), a.maps);
+        drawPart(r, single(rotors, i), mesh.transform(hub, blade, 1), &a.maps);
     }
 }
 

@@ -66,8 +66,8 @@ wheels, headlight beam card, lamp cover cards and plate removed, white paint are
 a steering part, maps baked onto one body atlas (tools/blender/vehicles/fleet/bikeprep.py, gsxrpre.py). Badges kept.
 This work is based on "suzuki gsx-r750" (https://sketchfab.com/3d-models/suzuki-gsx-r750-e8249b65dec044dfaba32926bb90cd7b) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "GSX-R 750" (gsxr750) is based on "Suzuki GSXR 750" by Silyboy (https://sketchfab.com/kaleemullah550)
-(https://sketchfab.com/3d-models/suzuki-gsxr-750-3e05cd872ef0458ca3d6b0770bb03622), CC-BY-4.0. Source mesh kept, brand lettering
-and badges painted out, fork, bars and front brakes split to steer on the steering axis, maps baked from the model onto one atlas
+(https://sketchfab.com/3d-models/suzuki-gsxr-750-3e05cd872ef0458ca3d6b0770bb03622), CC-BY-4.0. Source mesh kept, source
+lettering and badges kept, fork, bars and front brakes split to steer on the steering axis, maps baked from the model onto one atlas
 with silver clear coat, gloss black and smoked screen (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py, bikefix.py).
 This work is based on "Suzuki GSXR 750" (https://sketchfab.com/3d-models/suzuki-gsxr-750-3e05cd872ef0458ca3d6b0770bb03622) by Silyboy (https://sketchfab.com/kaleemullah550) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "XDiavel S" (xdiavel) is based on "ducati xdiavel s" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)

@@ -219,13 +219,18 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
     const hold = if (art.stock != null) vmhands.adjusted(g.arsenal.current().weapon) else null;
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
-    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
+    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art))) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
     var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob), animation_intensity);
 
     // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
     off.rise += vm_rotation.x * hip;
     off.tip += vm_rotation.y * hip;
     off.cant += vm_rotation.z * hip;
+
+    if (art.stock != null) {
+        off.rise += fps_rise * hip;
+        off.tip += fps_tip * hip;
+    }
 
     if (rp) |p| off = off.add(p.gun);
 
@@ -601,13 +606,22 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.111, .y = -0.148, .z = 0.094 + eye_relief };
+const fps_shoulder: Vec3 = .{ .x = 0.171, .y = -0.238, .z = -0.086 + eye_relief };
+const fps_rise: f32 = 0.06;
+const fps_tip: f32 = 0.12;
+const short_shift: Vec3 = .{ .x = -0.065, .y = 0.085, .z = 0.055 };
+
+fn shortness(art: gunart.Art) f32 {
+    const box = art.box orelse return 0;
+
+    return math.clamp01((0.8 - (box.max.z - box.min.z)) / 0.35);
+}
 
 fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
 }
 
-fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3) Pose {
+fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3, shift: Vec3) Pose {
     const a = g.arsenal;
     // The recoil pad sits at the firing shoulder. The bore rises from that
     // contact toward the cheek line, with a slight inward angle across the view.
@@ -615,7 +629,7 @@ fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3) Pose {
     basis = rotateBasis(basis, v.up, 0.034);
     basis = rotateBasis(basis, basis.x, 0.033);
     basis = rotateBasis(basis, basis.z, -0.035);
-    const shoulder = fps_shoulder.add(vm_position).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
+    const shoulder = fps_shoulder.add(vm_position).add(shift).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
     const pose: Pose = .{ .origin = v.eye.add(fromView(v, shoulder)).sub(local(.{ .origin = .{}, .basis = basis }, stock)), .basis = basis };
     if (g.ads <= 0.001) return pose;
     if (ads_irons) |sights| return downSights(pose, v, sights, g.ads, a.switching);
@@ -640,8 +654,8 @@ fn restPose(g: *const Game, v: View, top: ?f32, ads_amount: f32) Pose {
     // Frame the receiver from a little farther back in the lens. Grip and
     // forearm geometry remain in the weapon's original model space.
     const mount: Vec3 = switch (spec.class) {
-        .launcher => .{ .y = -0.025, .z = 0.035 },
-        .pistol => .{ .x = -0.025, .y = -0.025, .z = 0.035 },
+        .launcher => .{ .y = -0.095, .z = 0.035 },
+        .pistol => .{ .x = -0.035, .y = -0.045, .z = 0.035 },
         else => .{ .x = -0.012, .y = -0.088, .z = 0.105 },
     };
     reach += (mount.z + vm_position.z) * hip;
@@ -745,6 +759,19 @@ pub var skin: weapons.Rarity = .common;
 var cosmetic_finish: ?shared.economy.Skin = null;
 pub var yaw_side: f32 = 0.26;
 pub var vm_position: Vec3 = .{};
+pub const support_roll_start: f32 = 0.2;
+pub const support_elbow_start: f32 = -0.05;
+pub const support_shoulder_start: Vec3 = .{ .x = 0.08, .y = -0.5, .z = -0.2 };
+pub var support_roll = support_roll_start;
+pub var support_elbow = support_elbow_start;
+pub var support_shoulder = support_shoulder_start;
+const guard_radius: f32 = 0.024;
+pub const pistol_swing_start: f32 = 1;
+pub const pistol_ads_reach_start: f32 = 0.14;
+pub const pistol_shoulder_start: Vec3 = .{ .x = 0.03, .y = -0.7, .z = 0.3 };
+pub var pistol_swing = pistol_swing_start;
+pub var pistol_ads_reach = pistol_ads_reach_start;
+pub var pistol_shoulder = pistol_shoulder_start;
 pub var vm_rotation: Vec3 = .{};
 pub var animation_intensity: f32 = 1;
 pub var show_hands = true;
@@ -766,7 +793,6 @@ pub var l_roll: f32 = 0;
 pub var melee_tilt: f32 = -1.57;
 pub var l_roll_far: f32 = 0;
 pub var pistol_reach: f32 = 0.1;
-const pistol_ads_reach: f32 = 0.34;
 const pistol_ads_slide: f32 = 0.014;
 const shotgun_ads_reach: f32 = 0.1;
 pub var pistol_down: f32 = 0.03;
@@ -1129,14 +1155,22 @@ fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec
     const neutral: Vec3 = .{ .x = 0.02 + side * 0.17, .y = -0.44, .z = -0.12 };
     // The support shoulder leads the firing shoulder by the turn of the
     // chest. Its pivot stays near the chest so the elbow can open naturally.
-    const brace: Vec3 = if (left) .{ .x = -0.06, .y = -0.47, .z = -0.1 + eye_relief } else .{ .x = 0.2, .y = -0.45, .z = -0.206 + eye_relief };
+    const brace: Vec3 = if (left) support_shoulder else .{ .x = 0.2, .y = -0.45, .z = -0.206 + eye_relief };
     // As the support hand draws back on the guard, the shoulder draws
     // back with it to maintain a comfortable elbow bend.
     const shoulder = v.eye.add(fromView(v, neutral.lerp(brace, stocked).sub(.{ .z = 0.84 * fore_setback })));
-    const tucked: Vec3 = if (left) .{ .x = -0.25, .y = -1, .z = 0.1 } else .{ .x = 0.3, .y = -1, .z = 0.1 };
+    const tucked: Vec3 = if (left) .{ .x = support_elbow, .y = -1, .z = 0.1 } else .{ .x = 0.3, .y = -1, .z = 0.1 };
     const elbow_pole = fromView(v, (Vec3{ .x = side * 0.3, .y = -1 }).lerp(tucked, stocked));
 
-    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked);
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked, if (left) std.math.lerp(vmhands.swing, vmhands.support_swing, stocked) else vmhands.swing);
+}
+
+fn viewPistolHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
+    const side: f32 = if (vmhands.left(hand)) -1 else 1;
+    const shoulder = v.eye.add(fromView(v, .{ .x = 0.02 + side * pistol_shoulder.x, .y = pistol_shoulder.y, .z = pistol_shoulder.z }));
+    const pole = fromView(v, .{ .x = side * 0.05, .y = -1, .z = 0.2 });
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, pistol_swing);
 }
 
 fn supportPose(pose: Pose, h: vmhands.Hold) Pose {
@@ -1144,7 +1178,12 @@ fn supportPose(pose: Pose, h: vmhands.Hold) Pose {
     // forearm while the fingers stay registered to the moving model.
     var basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake);
     if (!h.vertical) basis = rotateBasis(basis, basis.y, -0.095);
-    return .{ .origin = local(pose, h.fore.add(.{ .z = h.fps_fore_setback })), .basis = basis };
+
+    const at = h.fore.add(.{ .z = h.fps_fore_setback });
+    const core: Vec3 = .{ .y = guard_radius };
+    const rolled = core.sub(rotate(core, .{ .z = 1 }, support_roll));
+
+    return .{ .origin = local(pose, at.add(rolled)), .basis = rotateBasis(basis, pose.basis.z, support_roll) };
 }
 
 fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
@@ -1166,9 +1205,9 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         const grip = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
         if (!viewHand(r, v, .grip_low_r, local(pose, h.grip), grip)) return false;
 
-        const rest = local(pose, h.fore.add(.{ .z = h.fps_fore_setback }));
-        const hand = if (rocket_grab) |gb| rest.lerp(gb.at, gb.k) else rest;
-        if (!left_busy) _ = viewHand(r, v, vmhands.guard(h), hand, rotateBasis(pose.basis, pose.basis.x, -h.fore_rake + vmhands.model_rake));
+        const support = supportPose(pose, h);
+        const hand = if (rocket_grab) |gb| support.origin.lerp(gb.at, gb.k) else support.origin;
+        if (!left_busy) _ = viewHandWithStance(r, v, vmhands.guard(h), hand, support.basis, 1, h.fps_fore_setback);
 
         return true;
     }
@@ -1177,15 +1216,16 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     const grip = local(pose, slid);
     const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
 
-    if (!viewHandWithStance(r, v, if (spec.class == .pistol) .pistol_r else vmhands.grip(h), grip, grip_basis, stocked, 0)) return false;
-
-    if (left_busy) return true;
-
     if (spec.class == .pistol) {
-        _ = viewHand(r, v, .cup_l, grip, grip_basis);
+        if (!viewPistolHand(r, v, .pistol_r, grip, grip_basis)) return false;
+        if (!left_busy) _ = viewPistolHand(r, v, .cup_l, grip, grip_basis);
 
         return true;
     }
+
+    if (!viewHandWithStance(r, v, vmhands.grip(h), grip, grip_basis, stocked, 0)) return false;
+
+    if (left_busy) return true;
 
     if (h.vertical) {
         _ = viewHandWithStance(r, v, .vgrip_l, local(pose, h.fore), rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, 0);
@@ -1381,33 +1421,41 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
             r.drawRoadSurface(c.things[0], mesh.identity, dist < 220 + c.r);
         }
 
-        if (entry.ground_visible and !(behind_ridge and propart.ridgeHidesBox(v.eye, bounds))) {
-            r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance);
-            if (hi and propart.use_ridge and ground.triangleCount == 28 * 28 * 2 and ci < models_mod.ridge_sections.len) {
-                propart.addRidge(v.eye, bounds, &models_mod.ridge_sections[ci]);
-            }
-        }
+        const slabs_first = !shadow and shared.terrain.current == .japan;
 
-        if (draw_things) {
-            const first: usize = @intFromBool(road_first);
-            for (c.things[first..c.things_n], c.things_bounds[first..c.things_n], first..) |m, piece, i| {
-                if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece))) continue;
-
-                if (!deco) {
-                    r.setDeco(true);
-                    deco = true;
+        for ([_]bool{ !slabs_first, slabs_first }) |terrain_turn| {
+            if (terrain_turn) {
+                if (entry.ground_visible and !(behind_ridge and propart.ridgeHidesBox(v.eye, bounds))) {
+                    r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance, gfx.castTouches(bounds));
+                    if (hi and propart.use_ridge and c.whole and ci < models_mod.ridge_sections.len) {
+                        propart.addRidge(v.eye, bounds, &models_mod.ridge_sections[ci]);
+                    }
                 }
 
-                const cast = shadow or dist < 220 + c.r;
-                const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
-                const road = i == 0 and c.road_surface;
-                if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
-                if (road or structure)
-                    r.drawRoadSurface(m, mesh.identity, cast)
-                else if (assets.mobile and c.roadside[i])
-                    r.drawRoadside(m, mesh.identity, cast)
-                else
-                    r.draw(m, mesh.identity, cast);
+                continue;
+            }
+
+            if (draw_things) {
+                const first: usize = @intFromBool(road_first);
+                for (c.things[first..c.things_n], c.things_bounds[first..c.things_n], first..) |m, piece, i| {
+                    if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece))) continue;
+
+                    if (!deco) {
+                        r.setDeco(true);
+                        deco = true;
+                    }
+
+                    const cast = shadow or dist < 220 + c.r;
+                    const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
+                    const road = i == 0 and c.road_surface;
+                    if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
+                    if (road or structure)
+                        r.drawRoadSurface(m, mesh.identity, cast)
+                    else if (assets.mobile and c.roadside[i])
+                        r.drawRoadside(m, mesh.identity, cast)
+                    else
+                        r.draw(m, mesh.identity, cast);
+                }
             }
         }
     }
@@ -1499,6 +1547,23 @@ fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D
     r.begin(cam, 0);
     rlgl.rlDisableColorBlend();
 
+    if (shared.terrain.current == .alpine and !road) {
+        const stretch = models_mod.ground_extent / shared.terrain.half;
+
+        rlgl.rlDisableDepthMask();
+        drawBakeChunks(r, .{ .m0 = stretch, .m5 = 1, .m10 = stretch, .m15 = 1 }, road);
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlEnableDepthMask();
+    }
+
+    drawBakeChunks(r, mesh.identity, road);
+
+    rlgl.rlEnableColorBlend();
+    r.end();
+    rl.EndTextureMode();
+}
+
+fn drawBakeChunks(r: *gfx.Renderer, transform: rl.Matrix, road: bool) void {
     for (models_mod.chunks) |c| {
         const hi = c.hi.triangleCount > 0;
         const ground = if (hi) c.hi else c.lo;
@@ -1507,14 +1572,10 @@ fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D
         if (ground.triangleCount == 0) continue;
 
         if (road)
-            r.drawRoadSurface(ground, mesh.identity, false)
+            r.drawRoadSurface(ground, transform, false)
         else
-            r.drawTerrain(ground, mesh.identity, true, bounds.min.y, c.wet or !dry_skip, false, false);
+            r.drawTerrain(ground, transform, true, bounds.min.y, c.wet or !dry_skip, false, false, true);
     }
-
-    rlgl.rlEnableColorBlend();
-    r.end();
-    rl.EndTextureMode();
 }
 
 fn groundTime(how: []const u8, started: f64) void {

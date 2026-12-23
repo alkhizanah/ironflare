@@ -203,6 +203,8 @@ fn frontier() bool {
     return terrain.current == .desert or terrain.current == .desert_race;
 }
 
+var biome_size: usize = 0;
+
 fn loadBiome() ?rl.Image {
     if (shared.maps.stage != null or models.ground_n == 0) return null;
 
@@ -213,18 +215,29 @@ fn loadBiome() ?rl.Image {
     };
     const image = rl.LoadImageFromMemory(".png", png.ptr, @intCast(png.len));
     if (image.data == null) return null;
-    const size: c_int = @intCast(models.ground_n);
-    if (image.width != size or image.height != size or image.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) {
+    if (image.width != image.height or image.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) {
         rl.UnloadImage(image);
         return null;
     }
 
+    biome_size = @intCast(image.width);
+
     return image;
+}
+
+fn biomeTexel(x: f32, z: f32) ?usize {
+    const n: f32 = @floatFromInt(biome_size);
+    const fx = (x + models.ground_extent) / (2 * models.ground_extent) * n;
+    const fz = (z + models.ground_extent) / (2 * models.ground_extent) * n;
+
+    if (fx < 0 or fz < 0 or fx >= n or fz >= n) return null;
+
+    return @as(usize, @intFromFloat(fz)) * biome_size + @as(usize, @intFromFloat(fx));
 }
 
 fn groundClass(x: f32, z: f32, biome: ?[*]const u8) Class {
     if (biome) |pixels| {
-        if (models.groundTexel(x, z)) |i| return @fromBackingInt(@intCast(pixels[i]));
+        if (biomeTexel(x, z)) |i| return @fromBackingInt(@intCast(pixels[i]));
     }
 
     return classify(models.groundAt(x, z) orelse models.groundColor(x, z));

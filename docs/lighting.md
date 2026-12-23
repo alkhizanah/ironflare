@@ -77,25 +77,20 @@ Rebake when a model or its LODs change. All maps: 1257 files, 2.1 MB raw (0.6 MB
 
 ## Material layers
 
-`matlib.zig` paints its layers at startup, so they cost no download. The layers are painted in
-parallel on the job workers (`jobs.each`, one layer per task). On Android the painted array is
-cached in `/data/data/com.dronefire.game/cache/matlib.bin`, stamped with `matlib.key()` (a hash of
-probe pixels from every painter and the weather pass), so later launches load it in about 30 ms
-instead of painting for 0.65 s. Any change to a painter changes the stamp and repaints once.
+The layers are 512 px greyscale JPEGs in `src/client/assets/textures/matlib`, built from CC0 photos by
+`tools/matlib/layers.py` (about 1.4 MB in total). `materials.zig` decodes them on the job workers at
+first launch, adds the few layers that `matlib.zig` still paints (the detail noise, straw, needle,
+asphalt and the road slices, drawn at 256 px and widened), and stores the result in one array: EAC R11 on
+Android (about 8.7 MB), R8 on desktop (about 17.5 MB). The array is cached in
+`/data/data/com.dronefire.game/cache/matlib.bin`, stamped with a hash of the painters and of every
+source file. A missing, stale or damaged cache is rebuilt. `DF_EAC=1` uses the Android format on desktop.
+
+A layer is the material's own relief and cavity shade with a mean near 0.5. It holds no directional
+light and no large blobs, because it repeats every 0.5 to 3 m.
 
 The texture array holds one slice per layer. The vertex alpha still stores the layer code
 (slice / 64 for layers below 32 at even codes, layers 32 and up at odd codes), and the shader maps
 the code back to its slice, so no empty slices are stored.
-
-Repainted for close range (2 to 5 m):
-- plaster: trowel strokes, hairline cracks, streaks, faint repairs
-- concrete: pores, formwork seams, tie holes, streaks
-- stucco and adobe: broad smooth plaster with patchy rough relief, a few cracks, patches where the
-  render fell off and shows brick (`fallen`), straw in adobe
-- wood boards and planks: grey weathering, board splits, paint chips (`weathered`)
-- metal: short scratches, streaks; shingles: streaks
-- snow: wind ripples and sparkle; fabric: weave and folds
-- corrugated metal: faint streaks, rust only at the base and near the fixings
 
 Layers 32 and up are new and sit in the odd texture slices (`matlib.slice`): leaf (32), straw
 (33), pvcell (34), netmesh (35) and needle (36, conifer sprays). The vertex alpha stores

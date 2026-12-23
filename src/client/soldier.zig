@@ -52,7 +52,6 @@ pub const scale: f32 = 0.95;
 pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "olive_sentinel", "desert_outlaw", "blue_summit", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
 pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Olive Sentinel", "Desert Outlaw", "Blue Summit", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
 pub const auto_look: u8 = 255;
-const jetpack_gap: [looks.len]f32 = .{ 0, 0, 0, 0.068, 0, 0.037, 0.050, 0.044, 0.056, 0 };
 
 const bot_colors = [_]u16{ 0x000, 0x00A, 0x009, 0x008, 0x006, 0x002, 0x003, 0x007 };
 const bot_names = [bot_colors.len][:0]const u8{ "Mint", "Cobalt", "Scarlet", "Frost", "Dune", "Navy", "Olive", "Slate" };
@@ -110,7 +109,7 @@ pub fn tints(colors: u16) [3][4]f32 {
 
         // Reserve diffuse highlight headroom for bright dyes. Negative alpha selects the authored colour.
         const peak = @max(c[0], c[1], c[2]);
-        const shoulder = std.math.clamp((peak - 0.55) * 1.9, 0, 0.72);
+        const shoulder = std.math.clamp(peak * 0.95, 0.1, 0.78);
         t.* = .{ c[0], c[1], c[2], shoulder };
     }
 
@@ -369,7 +368,7 @@ pub const Rig = struct {
         return model;
     }
 
-    fn frame(rig: Rig, clip: Clip, time: f32) f32 {
+    fn frame(rig: *const Rig, clip: Clip, time: f32) f32 {
         const a = rig.anims[rig.clips[@backingInt(clip)]];
         const count: f32 = @floatFromInt(@max(a.keyframeCount, 1));
         const f = time * fps;
@@ -379,18 +378,18 @@ pub const Rig = struct {
         return @mod(f, count);
     }
 
-    fn anim(rig: Rig, clip: Clip) rl.ModelAnimation {
+    fn anim(rig: *const Rig, clip: Clip) rl.ModelAnimation {
         return rig.anims[rig.clips[@backingInt(clip)]];
     }
 
-    fn posed(rig: Rig, track: Track, bone: usize) Vec3 {
+    fn posed(rig: *const Rig, track: Track, bone: usize) Vec3 {
         const from = rig.bonePos(track.prev, track.prev_time, bone);
         const to = rig.bonePos(track.clip, track.time, bone);
 
         return from.lerp(to, track.blend);
     }
 
-    fn bonePos(rig: Rig, clip: Clip, time: f32, bone: usize) Vec3 {
+    fn bonePos(rig: *const Rig, clip: Clip, time: f32, bone: usize) Vec3 {
         const a = rig.anim(clip);
         const last: usize = @intCast(@max(a.keyframeCount - 1, 0));
         const f = rig.frame(clip, time);
@@ -790,8 +789,7 @@ pub const Kit = struct {
     helmet: rl.Mesh,
     rig: rl.Mesh,
     pack: rl.Mesh,
-    jetpack: ?rl.Model,
-    jetpack_lod: ?rl.Model,
+    harness: ?*const Harness,
 
     pub fn build() Kit {
         var h: mesh.Builder = .{};
@@ -823,32 +821,213 @@ pub const Kit = struct {
         p.style = .{ .color = .{ 62, 64, 58 } };
         p.slab(0, &.{ .{ -0.27, -0.2 }, .{ -0.17, -0.22 }, .{ -0.15, 0.12 }, .{ -0.27, 0.14 } }, 0.14, 0.03);
 
-        const jetpack = loadJetpack("characters/jetpack.glb");
-        const lod = if (jetpack != null) loadJetpack("characters/jetpack.lod.glb") else null;
-        if (jetpack != null and lod != null) jetpackMaterial(lod.?).maps[rl.MATERIAL_MAP_ALBEDO].texture =
-            jetpackMaterial(jetpack.?).maps[rl.MATERIAL_MAP_ALBEDO].texture;
+        return .{ .helmet = helmet, .rig = vest, .pack = p.finish(), .harness = Harness.load() };
+    }
+};
 
-        return .{ .helmet = helmet, .rig = vest, .pack = p.finish(), .jetpack = jetpack, .jetpack_lod = lod };
+const Harness = struct {
+    const levels = 2;
+    const joint_count = 53;
+
+    material: [2]rl.Material,
+    parts: [looks.len][levels]rl.Mesh,
+    mounts: [looks.len]Mount,
+    slot: [1]c_int = .{1},
+
+    const Mount = struct {
+        frame: rl.Matrix,
+        joints: [4]u8,
+        weights: [4]f32,
+    };
+
+    const Reader = struct {
+        raw: []const u8,
+        at: usize = 0,
+
+        fn take(r: *Reader, comptime T: type) T {
+            const size = @sizeOf(T);
+            const bytes = r.raw[r.at..][0..size];
+
+            r.at += size;
+
+            if (T == f32) return @bitCast(std.mem.readInt(u32, bytes, .little));
+
+            return std.mem.readInt(T, bytes, .little);
+        }
+    };
+
+    fn load() ?*const Harness {
+        var buf: [512]u8 = undefined;
+        const path = assets.file(&buf, "characters/harness.bin");
+        var size: c_int = 0;
+        const raw = rl.LoadFileData(path.ptr, &size) orelse return null;
+
+        defer rl.UnloadFileData(raw);
+
+        if (size < 16 or !std.mem.eql(u8, raw[0..4], "DFH1")) return null;
+
+        const near = pack("characters/jetpack.glb") orelse return null;
+        const far = pack("characters/jetpack.lod.glb") orelse return null;
+        const out = std.heap.page_allocator.create(Harness) catch return null;
+        var reader: Reader = .{ .raw = raw[0..@intCast(size)], .at = 4 };
+        const shade: f32 = reader.take(f32);
+        const rough: f32 = reader.take(f32);
+        const tone: [4]u8 = .{ unorm(shade), unorm(shade), unorm(shade), unorm(rough) };
+        const own = near.materials[@intCast(near.meshMaterial[0])];
+
+        out.* = .{ .material = .{ own, own }, .parts = undefined, .mounts = undefined };
+
+        for (&out.mounts, &out.parts) |*mount, *parts| {
+            var row: [12]f32 = undefined;
+
+            for (&row) |*v| v.* = reader.take(f32);
+            for (&mount.joints) |*v| v.* = reader.take(u8);
+            for (&mount.weights) |*v| v.* = @as(f32, @floatFromInt(reader.take(u8))) / 255;
+
+            mount.frame = .{ .m0 = row[0], .m4 = row[1], .m8 = row[2], .m12 = row[3], .m1 = row[4], .m5 = row[5], .m9 = row[6], .m13 = row[7], .m2 = row[8], .m6 = row[9], .m10 = row[10], .m14 = row[11], .m15 = 1 };
+            parts[0] = join(near.meshes[0], mount.*, tone, &reader);
+            parts[1] = join(far.meshes[0], mount.*, tone, &reader);
+        }
+
+        rl.UnloadMesh(near.meshes[0]);
+        rl.UnloadMesh(far.meshes[0]);
+
+        return out;
     }
 
-    fn loadJetpack(file: []const u8) ?rl.Model {
+    fn pack(file: []const u8) ?rl.Model {
         var buf: [512]u8 = undefined;
         const path = assets.file(&buf, file);
+
         if (!assets.exists(path)) return null;
 
         const model = rl.LoadModel(path.ptr);
-        if (model.meshCount != 1) {
+
+        if (model.meshCount != 1 or model.meshes[0].indices == null) {
             rl.UnloadModel(model);
+
             return null;
         }
 
         etc.apply(model, path);
-        mesh.dropCpu(model);
+
         return model;
     }
 
-    fn jetpackMaterial(model: rl.Model) *allowzero rl.Material {
-        return &model.materials[@intCast(model.meshMaterial[0])];
+    fn unorm(v: f32) u8 {
+        return @intFromFloat(@round(std.math.clamp(v, 0, 1) * 255));
+    }
+
+    fn array(comptime T: type, count: usize) []T {
+        const memory: [*]T = @ptrCast(@alignCast(rl.MemAlloc(@intCast(count * @sizeOf(T))).?));
+
+        return memory[0..count];
+    }
+
+    fn join(body: rl.Mesh, mount: Mount, tone: [4]u8, reader: *Reader) rl.Mesh {
+        const base: usize = @intCast(body.vertexCount);
+        const base_indices: usize = @intCast(body.triangleCount * 3);
+        const extra: usize = reader.take(u16);
+        const extra_indices: usize = reader.take(u16);
+        const count = base + extra;
+        const at = array(f32, count * 3);
+        const normals = array(f32, count * 3);
+        const uv = array(f32, count * 2);
+        const colors = array(u8, count * 4);
+        const joints = array(u8, count * 4);
+        const weights = array(f32, count * 4);
+        const indices = array(c_ushort, base_indices + extra_indices);
+        const m = mount.frame;
+
+        for (0..base) |i| {
+            const p = body.vertices[i * 3 ..][0..3];
+            const n = body.normals[i * 3 ..][0..3];
+
+            at[i * 3 ..][0..3].* = .{
+                m.m0 * p[0] + m.m4 * p[1] + m.m8 * p[2] + m.m12,
+                m.m1 * p[0] + m.m5 * p[1] + m.m9 * p[2] + m.m13,
+                m.m2 * p[0] + m.m6 * p[1] + m.m10 * p[2] + m.m14,
+            };
+
+            const facing: Vec3 = .{
+                .x = m.m0 * n[0] + m.m4 * n[1] + m.m8 * n[2],
+                .y = m.m1 * n[0] + m.m5 * n[1] + m.m9 * n[2],
+                .z = m.m2 * n[0] + m.m6 * n[1] + m.m10 * n[2],
+            };
+            const unit = facing.normalize();
+
+            normals[i * 3 ..][0..3].* = .{ unit.x, unit.y, unit.z };
+            uv[i * 2 ..][0..2].* = body.texcoords[i * 2 ..][0..2].*;
+            colors[i * 4 ..][0..4].* = tone;
+            joints[i * 4 ..][0..4].* = mount.joints;
+            weights[i * 4 ..][0..4].* = mount.weights;
+        }
+
+        for (at[base * 3 ..]) |*v| v.* = @as(f32, @floatFromInt(reader.take(i16))) / 8192;
+        for (normals[base * 3 ..]) |*v| v.* = @as(f32, @floatFromInt(reader.take(i8))) / 127;
+        for (uv[base * 2 ..]) |*v| v.* = @as(f32, @floatFromInt(reader.take(u16))) / 65535;
+
+        for (base..count) |i| {
+            const dark = reader.take(u8);
+
+            colors[i * 4 ..][0..4].* = .{ dark, dark, dark, reader.take(u8) };
+        }
+
+        for (joints[base * 4 ..]) |*v| v.* = reader.take(u8);
+        for (weights[base * 4 ..]) |*v| v.* = @as(f32, @floatFromInt(reader.take(u8))) / 255;
+        for (indices[0..base_indices], body.indices[0..base_indices]) |*v, k| v.* = k;
+        for (indices[base_indices..]) |*v| v.* = @intCast(base + reader.take(u16));
+
+        var out = std.mem.zeroes(rl.Mesh);
+
+        out.vertexCount = @intCast(count);
+        out.triangleCount = @intCast(indices.len / 3);
+        out.vertices = at.ptr;
+        out.normals = normals.ptr;
+        out.texcoords = uv.ptr;
+        out.colors = colors.ptr;
+        out.boneCount = joint_count;
+        out.boneIndices = joints.ptr;
+        out.boneWeights = weights.ptr;
+        out.indices = indices.ptr;
+        rl.UploadMesh(&out, false);
+
+        var holder = std.mem.zeroes(rl.Model);
+
+        holder.meshCount = 1;
+        holder.meshes = @ptrCast(&out);
+        mesh.dropCpu(holder);
+
+        return out;
+    }
+
+    fn worn(h: *const Harness, look: usize, level: usize, bones: [*c]rl.Matrix) rl.Model {
+        var model = std.mem.zeroes(rl.Model);
+
+        model.meshCount = 1;
+        model.materialCount = 2;
+        model.meshes = @constCast(&h.parts[look][@min(level, levels - 1)]);
+        model.materials = @constCast(&h.material);
+        model.meshMaterial = @constCast(&h.slot);
+        model.skeleton.boneCount = joint_count;
+        model.boneMatrices = bones;
+
+        return model;
+    }
+
+    fn seat(h: *const Harness, look: usize, bones: [*c]const rl.Matrix) rl.Matrix {
+        const mount = h.mounts[look];
+        var out = std.mem.zeroes(rl.Matrix);
+        const sum: *[16]f32 = @ptrCast(&out);
+
+        for (mount.joints, mount.weights) |joint, weight| {
+            const part = fitBone(bones[joint], mount.frame);
+            const cells: *const [16]f32 = @ptrCast(&part);
+
+            for (sum, cells) |*total, cell| total.* += cell * weight;
+        }
+
+        return out;
     }
 };
 
@@ -1558,22 +1737,28 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const world = mesh.transform(pos, basis, scale);
         const look = lookOf(b, i);
 
-        if (r.phase == .main and i < g.bots.items.len and pos.sub(eye).length() > dynamic_reach) vehicleart.footShadow(pos, b.yaw);
+        const close = i == g.bots.items.len or pos.sub(eye).length() <= dynamic_reach;
+
+        if (r.phase == .main) {
+            if (close) vehicleart.footContact(pos, b.yaw) else vehicleart.footShadow(pos, b.yaw);
+        }
 
         const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;
 
         const colors = if (test_colors != 0) test_colors else colorsOf(b, i);
+        var bones: [*c]rl.Matrix = null;
+
         if (card) |*c| {
             drawCard(r, c, colors, pos, basis, eye);
         } else {
             const dressed = dress(r, rig, look, colors);
 
-            if (parallel) {
-                r.drawModel(rig.wear(look, level, &poses[n].bones), world);
-            } else {
-                skin(rig, rig.model, n);
-                r.drawModel(rig.wear(look, level, rig.model.boneMatrices), world);
-            }
+            if (!parallel) skin(rig, rig.model, n);
+
+            const outfit = rig.wear(look, level, if (parallel) &poses[n].bones else rig.model.boneMatrices);
+
+            bones = outfit.boneMatrices;
+            r.drawModel(outfit, world);
 
             if (dressed) undress(r);
         }
@@ -1587,36 +1772,28 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]));
         const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]));
 
-        const has_jetpack = !g.racing and b.dead < 0 and (b.human or b.body.jetpack) and kit.jetpack != null;
+        const has_jetpack = !g.racing and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
         if (!rig.gear) {
             r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
             r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);
             if (!has_jetpack) r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
         }
 
-        if (has_jetpack) {
-            const spine = place(pos, basis, jointAt(&poses[n].joints[rig.spine1]));
-            const up = chest.sub(spine).normalize();
-            var across = up.cross(basis.z).normalize();
-            if (player_carry) |carry| {
-                if (carry.index == n and carry.sockets.stock != null) {
-                    const joints = &poses[n].joints;
-                    const line = jointAt(&joints[rig.sit.arms[0].root]).sub(jointAt(&joints[rig.sit.arms[1].root]));
-                    const shoulder_axis = weaponOffset(basis, line);
-                    across = shoulder_axis.sub(up.scale(shoulder_axis.dot(up))).normalize();
-                }
-            }
-            const harness: Basis = .{ .x = across, .y = up, .z = across.cross(up) };
-            const mount = chest.sub(harness.z.scale(0.105 + jetpack_gap[@min(look, looks.len - 1)])).add(harness.y.scale(0.026));
+        if (has_jetpack and r.phase == .main) {
+            const harness = kit.harness.?;
+            const wearer = @min(look, looks.len - 1);
 
-            if (r.phase == .main and sizes[n] >= 48) {
-                const pack = if (level == 0) kit.jetpack.? else kit.jetpack_lod orelse kit.jetpack.?;
-                r.drawModelLit(pack, mesh.transform(mount, harness, 1));
-                r.setSurface(.{ .roughness = 0.7 });
-            }
+            if (bones != null and sizes[n] >= 48) r.drawModel(harness.worn(wearer, level, bones), world);
 
-            if (r.phase == .main and walk.thrust > 0.015 and mount.sub(eye).length() < 55) {
-                fx.jetpack(mount, harness, walk.thrust);
+            if (walk.thrust > 0.015 and chest.sub(eye).length() < 55) {
+                const seat = harness.seat(wearer, if (bones != null) bones else rig.wear(look, 0, &poses[n].bones).boneMatrices);
+                const frame: Basis = .{
+                    .x = weaponOffset(basis, .{ .x = seat.m0, .y = seat.m1, .z = seat.m2 }).scale(scale),
+                    .y = weaponOffset(basis, .{ .x = seat.m4, .y = seat.m5, .z = seat.m6 }).scale(scale),
+                    .z = weaponOffset(basis, .{ .x = seat.m8, .y = seat.m9, .z = seat.m10 }).scale(scale),
+                };
+
+                fx.jetpack(place(pos, basis, .{ .x = seat.m12, .y = seat.m13, .z = seat.m14 }), frame, walk.thrust);
             }
         }
 
@@ -1630,14 +1807,29 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             if (player_carry) |carry| {
                 if (carry.index == n) {
                     const gun: Basis = .{ .x = weaponOffset(basis, carry.basis.x), .y = weaponOffset(basis, carry.basis.y), .z = weaponOffset(basis, carry.basis.z) };
-                    render.drawGunBare(r, models, arts, b.weapon, hand.sub(weaponOffset(gun, carry.sockets.right)), gun, 1, level == 0);
+                    const origin = hand.sub(weaponOffset(gun, carry.sockets.right));
+
+                    if (r.phase == .shadow and arts[b.weapon].lods[1] != null) {
+                        r.drawAuthoredModel(arts[b.weapon].lods[1].?, mesh.transform(origin, gun, 1));
+                    } else render.drawGunBare(r, models, arts, b.weapon, origin, gun, 1, level == 0);
+
                     continue;
                 }
             }
 
             const gun_basis = gun_bases[n];
 
-            render.drawGunBare(r, models, arts, b.weapon, hand.sub(weaponOffset(gun_basis, grips[n])), gun_basis, 1, level == 0);
+            const origin = hand.sub(weaponOffset(gun_basis, grips[n]));
+
+            if (r.phase == .shadow) {
+                if (arts[b.weapon].lods[1]) |body| {
+                    r.drawAuthoredModel(body, mesh.transform(origin, gun_basis, 1));
+
+                    continue;
+                }
+            }
+
+            render.drawGunBare(r, models, arts, b.weapon, origin, gun_basis, 1, level == 0);
         }
     }
 }

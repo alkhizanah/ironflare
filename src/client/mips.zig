@@ -137,6 +137,12 @@ fn covered(pixels: []const u8, gain: f32, cut: f32) f32 {
     return @as(f32, @floatFromInt(seen)) / @as(f32, @floatFromInt(pixels.len / 4));
 }
 
+pub fn limit(texture: rl.Texture2D, last: f32) void {
+    glBindTexture(0x0DE1, texture.id);
+    glTexParameterf(0x0DE1, 0x813D, last);
+    glBindTexture(0x0DE1, 0);
+}
+
 pub fn load(path: [*c]const u8) rl.Texture2D {
     const image = rl.LoadImage(path);
 

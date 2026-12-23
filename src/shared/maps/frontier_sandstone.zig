@@ -144,7 +144,7 @@ const formations = [_]Formation{
     .{ .rock = .debris, .x = 44.5, .z = -132.9, .yaw = 2.1, .scale = 1.22, .sink = 0.02 },
     .{ .rock = .debris, .x = 53.7, .z = -134.1, .yaw = 1.22, .scale = 1.1, .sink = 0.02 },
     .{ .rock = .strata, .x = 68, .z = -94, .yaw = -2.85, .scale = 1.63, .sink = 1.27 },
-    .{ .rock = .buttress, .x = 84, .z = -86, .yaw = -2.63, .scale = 1.46, .sink = 0.98 },
+    .{ .rock = .shelf, .x = 84, .z = -86, .yaw = -2.63, .scale = 1.69, .sink = 0.54 },
     .{ .rock = .ledge, .x = 52.4, .z = -100.6, .yaw = -2.55, .scale = 1.43, .sink = 0.73 },
     .{ .rock = .ledge, .x = 66.4, .z = -100.1, .yaw = -2.69, .scale = 1.23, .sink = 0.77 },
     .{ .rock = .fallen_block, .x = 34.3, .z = -108.1, .yaw = -2.05, .scale = 0.43, .sink = 0.10 },
@@ -198,27 +198,27 @@ const formations = [_]Formation{
     .{ .rock = .bend_block, .x = 99.9, .z = -102.3, .yaw = 0.86, .scale = 0.77, .sink = 0.14 },
 
     // 145–265 m. Staggered buttresses frame the climb into the cut.
-    .{ .rock = .broken_cliff, .x = 121, .z = -80, .yaw = 2.53, .scale = 1.14 },
+    .{ .rock = .shelf, .x = 121, .z = -80, .yaw = 3.42, .scale = 1.5, .sink = 0.95 },
     .{ .rock = .escarpment, .x = 169, .z = -103, .yaw = -0.80, .scale = 1.16, .sink = 1.2 },
     .{ .rock = .shelf, .x = 162, .z = -91, .yaw = -0.76, .scale = 0.99 },
     .{ .rock = .escarpment, .x = 205, .z = -70, .yaw = -1.12, .scale = 1.18 },
-    .{ .rock = .broken_cliff, .x = 185, .z = -51, .yaw = -1.15, .scale = 1.22 },
+    .{ .rock = .shelf, .x = 185, .z = -51, .yaw = -1.15, .scale = 1.61, .sink = 0.52 },
     .{ .rock = .talus, .x = 177, .z = -55, .yaw = 0.85, .scale = 0.85, .sink = 0.03 },
     .{ .rock = .shelf, .x = 144, .z = -39, .yaw = 1.9, .scale = 1.13 },
 
     // 265–425 m. Exposed rock beds alternate across the narrows.
     .{ .rock = .cut, .x = 189, .z = -12, .yaw = -1.43, .scale = 1.31, .sink = 1.16 },
-    .{ .rock = .buttress, .x = 149, .z = -9, .yaw = 1.62, .scale = 1.22, .sink = 0.55 },
+    .{ .rock = .shelf, .x = 149, .z = -9, .yaw = 1.62, .scale = 1.42, .sink = 0.45 },
     .{ .rock = .bedrock, .x = 157, .z = 5, .yaw = 1.8, .scale = 1.03, .sink = 0.56 },
     .{ .rock = .cut, .x = 145, .z = 17, .yaw = 1.71, .scale = 1.36, .sink = 0.7 },
-    .{ .rock = .buttress, .x = 188, .z = 12, .yaw = -1.39, .scale = 1.03, .sink = 0.65 },
+    .{ .rock = .shelf, .x = 188, .z = 12, .yaw = -1.39, .scale = 1.19, .sink = 0.38 },
     .{ .rock = .debris, .x = 184, .z = 1, .yaw = 0.4, .scale = 1.02, .sink = 0.045 },
     .{ .rock = .debris, .x = 159, .z = 16, .yaw = -0.5, .scale = 1, .sink = 0.04 },
-    .{ .rock = .fracture, .x = 151, .z = 38, .yaw = 1.56, .scale = 1.25 },
+    .{ .rock = .shelf, .x = 151, .z = 38, .yaw = 1.56, .scale = 0.86, .sink = 0.28 },
     .{ .rock = .escarpment, .x = 192, .z = 41, .yaw = -2.04, .scale = 1.34, .sink = 1.4 },
-    .{ .rock = .broken_cliff, .x = 178, .z = 57, .yaw = -2.20, .scale = 1.43 },
+    .{ .rock = .shelf, .x = 178, .z = 57, .yaw = -2.20, .scale = 1.89, .sink = 0.6 },
     .{ .rock = .talus, .x = 172, .z = 55, .yaw = 0.05, .scale = 0.85, .sink = 0.05 },
-    .{ .rock = .broken_cliff, .x = 126, .z = 73, .yaw = 1.03, .scale = 1.34 },
+    .{ .rock = .shelf, .x = 126, .z = 73, .yaw = 1.03, .scale = 1.77, .sink = 0.57 },
     .{ .rock = .shelf, .x = 117, .z = 86, .yaw = 1.85, .scale = 1.12 },
     .{ .rock = .mesa, .x = 255, .z = 43, .yaw = -1.56, .scale = 1.81, .sink = 3 },
     .{ .rock = .escarpment, .x = 187, .z = 104, .yaw = -1.66, .scale = 1.48 },
@@ -231,7 +231,7 @@ const formations = [_]Formation{
     .{ .rock = .mesa, .x = -11, .z = 267, .yaw = 2.93, .scale = 2.83, .sink = 3 },
     .{ .rock = .escarpment, .x = -49, .z = 244, .yaw = 2.68, .scale = 1.74, .sink = 2.3 },
     .{ .rock = .mesa, .x = -152, .z = 221, .yaw = 2.25, .scale = 2.55, .sink = 2.5 },
-    .{ .rock = .broken_cliff, .x = -19, .z = 111, .yaw = 0.20, .scale = 0.96 },
+    .{ .rock = .shelf, .x = -19, .z = 111, .yaw = 0.20, .scale = 1.27, .sink = 0.41 },
     .{ .rock = .blocks, .x = -12, .z = 118, .yaw = 1.38, .scale = 1.44 },
     .{ .rock = .shard, .x = -11, .z = 122, .yaw = 0.91, .scale = 1.22, .sink = 0.10 },
 
@@ -239,7 +239,7 @@ const formations = [_]Formation{
     .{ .rock = .shelf, .x = -83, .z = 117, .yaw = 2.88, .scale = 1.0 },
     .{ .rock = .escarpment, .x = -126, .z = 113, .yaw = 2.43, .scale = 0.98, .sink = 1.2 },
     .{ .rock = .shelf, .x = -145, .z = 90, .yaw = 2.29, .scale = 0.90 },
-    .{ .rock = .broken_cliff, .x = -132, .z = 47, .yaw = -0.84, .scale = 0.98 },
+    .{ .rock = .shelf, .x = -132, .z = 47, .yaw = -0.84, .scale = 1.29, .sink = 0.41 },
     .{ .rock = .mesa, .x = -274, .z = 144, .yaw = 1.78, .scale = 2.17, .sink = 2.8 },
     .{ .rock = .mesa, .x = -305, .z = 90, .yaw = 1.13, .scale = 2.68, .sink = 3.3 },
     .{ .rock = .fracture, .x = -165, .z = 56, .yaw = 1.71, .scale = 1.06 },
@@ -384,7 +384,7 @@ const bend_patch = [_]struct { asset: Asset, x: f32, z: f32, scale: f32 }{
     .{ .asset = .bend_grass, .x = 1.46, .z = -0.32, .scale = 1.58 },
     .{ .asset = .bend_brush, .x = 1.64, .z = 0.96, .scale = 0.84 },
     .{ .asset = .bend_grass, .x = -0.66, .z = -0.91, .scale = 1.48 },
-    .{ .asset = .bend_block, .x = -1.88, .z = -0.61, .scale = 0.40 },
+    .{ .asset = .debris, .x = -1.88, .z = -0.61, .scale = 0.32 },
 };
 
 const widening: f32 = 3.2;
@@ -427,12 +427,17 @@ pub fn build(b: *api.Builder) void {
         const front = info.max[2] * rock.scale;
         var clearance = road(rock.x, rock.z);
         var footing = height(rock.x, rock.z);
+        var lowest = footing;
 
         for ([_]f32{ 0, 0.25, 0.5, 0.75, 1 }) |u| {
             const width = (info.min[0] + (info.max[0] - info.min[0]) * u) * rock.scale;
             for ([_]f32{ 0, 0.5, 1 }) |v| {
                 const depth = (info.min[2] + (info.max[2] - info.min[2]) * v) * rock.scale;
-                clearance = @min(clearance, road(rock.x + width * c + depth * s, rock.z - width * s + depth * c));
+                const px = rock.x + width * c + depth * s;
+                const pz = rock.z - width * s + depth * c;
+
+                clearance = @min(clearance, road(px, pz));
+                lowest = @min(lowest, height(px, pz));
             }
             const x = rock.x + width * c + front * s;
             const z = rock.z - width * s + front * c;
@@ -447,16 +452,27 @@ pub fn build(b: *api.Builder) void {
         const asset: Asset = switch (rock.rock) {
             .mesa => if (gap > 105 and clearance > 48) .skyline_mesa else .mesa,
             .bend_cliff => if (clearance > 15) .wall_ledge else .bend_cliff,
-            .bend_shelf => if (clearance > 13) .pale_bench else .bend_shelf,
-            .escarpment => if (clearance > 78) .skyline_apron else if (gap > 43) .mesa_foot else .escarpment,
-            .shelf => if (clearance > 16 and gap > 21) .eroded_shelf else .shelf,
+            .bend_shelf => if (clearance > 10.8) .eroded_shelf else .shelf,
+            .escarpment => if (clearance > 78) .skyline_apron else .mesa_foot,
+            .shelf => if (clearance > 10.8) .eroded_shelf else .shelf,
+            .pale_bench => .eroded_shelf,
+            .bend_block => .debris,
+            .fracture => .wall_ledge,
+            .bedrock => .eroded_shelf,
             else => rock.rock,
         };
         if (asset == .skyline_apron) continue;
 
         const kind = api.props.localKind(base + @backingInt(asset));
-        b.putAt(kind, api.vec(rock.x, footing - rock.sink, rock.z), rock.yaw, rock.scale);
-        if (info.max[1] * rock.scale - rock.sink > 0.7) {
+        const layered = asset == .eroded_shelf or asset == .shelf;
+        const flat = rock.rock == .bend_block;
+        const size = if (flat) rock.scale * 0.5 else if (rock.rock == .fracture) rock.scale * 0.46 else if (rock.rock == .bedrock) rock.scale * 0.62 else if (rock.rock == .pale_bench or rock.rock == .bend_shelf) rock.scale * 0.92 else rock.scale;
+        const sink = if (flat) 0.03 else rock.sink;
+
+        if (layered) footing = @min(footing, lowest + 0.5);
+
+        b.putAt(kind, api.vec(rock.x, footing - sink, rock.z), rock.yaw, size);
+        if (!flat and info.max[1] * rock.scale - rock.sink > 0.7) {
             outcrops.append(b.gpa, .{
                 .x = rock.x,
                 .z = rock.z,
@@ -469,6 +485,8 @@ pub fn build(b: *api.Builder) void {
         }
         if (pass == 1) dressRockfall(b, base, rock, info, ordinal);
     };
+
+    wallRoad(b, base, &outcrops);
 
     for (clusters) |authored| {
         const cluster = moved(authored);
@@ -530,10 +548,77 @@ pub fn build(b: *api.Builder) void {
     repot(&b.scenery, first_scenery, base);
     raiseSkyline(b, base);
     plantRoadside(b, base, outcrops.items);
+    layVerge(b, base, outcrops.items);
     plantTrees(b, base, outcrops.items);
     settle(b.placed.items[first..], base);
     settle(b.scenery.items[first_scenery..], base);
     roadside.solids(b, circuit.def.route.?);
+}
+
+fn wallRoad(b: *api.Builder, base: usize, outcrops: *std.ArrayList(Footprint)) void {
+    const t = api.terrain;
+    const road = circuit.def.road.?;
+    const route = circuit.def.route.?;
+    const samples = route.samples;
+    var rng: api.Rng = .{ .state = 0x3c5f_71d9 };
+    var i: usize = 6;
+
+    while (i < samples.len) : (i += (if (i > 218 and i < 346) @as(usize, 9) else 6) + @as(usize, @intFromFloat(rng.next() * 4))) {
+        const spot = samples[i];
+        const ahead = samples[(i + 3) % samples.len];
+        const forward = api.vec(ahead.x - spot.x, 0, ahead.z - spot.z).normalize();
+        const favoured: f32 = if (t.fbm(@as(f32, @floatFromInt(i)) * 0.041 + 3, 9.7) > 0.47) 1 else -1;
+        const tall = rng.next() < 0.55 and (i < 230 or i > 300);
+        const grown = rng.next();
+        const drift = rng.next();
+        const turn = rng.range(0.05, 0.42);
+
+        for ([_]f32{ favoured, -favoured }) |side| {
+            const out = api.vec(forward.z * side, 0, -forward.x * side);
+            const asset: Asset = if (tall) .wall_ledge else .eroded_shelf;
+            const info = props[@backingInt(asset)];
+            const scale = if (tall) 0.52 + 0.34 * grown else 0.95 + 0.55 * grown;
+            const depth = info.max[2] * scale;
+            const across = 8.6 + 3.1 + depth + (info.max[0] * scale * @sin(turn)) + drift * 2.4;
+            const x = spot.x + out.x * across;
+            const z = spot.z + out.z * across;
+            const face = api.vec(-out.x, 0, -out.z).scale(@cos(turn)).sub(forward.scale(@sin(turn)));
+            const yaw = std.math.atan2(face.x, face.z);
+            const c = @cos(yaw);
+            const s = @sin(yaw);
+            var low = t.height(x, z);
+            var high = low;
+            var near = road(x, z);
+            var free = !roadside.reserved(route, i, side * across, info.max[0] * scale);
+
+            for ([_]f32{ -1, -0.5, 0, 0.5, 1 }) |u| for ([_]f32{ -1, 0, 1 }) |v| {
+                const px = x + (u * info.max[0] * c + v * info.max[2] * s) * scale;
+                const pz = z + (v * info.max[2] * c - u * info.max[0] * s) * scale;
+                const y = t.height(px, pz);
+
+                low = @min(low, y);
+                high = @max(high, y);
+                near = @min(near, road(px, pz));
+                if (!clearOf(outcrops.items, px, pz, 0.6)) free = false;
+            };
+
+            if (!free or near < 9.6 or high - low > (if (tall) @as(f32, 5) else 3.2)) continue;
+
+            const y = low - (if (tall) @as(f32, 0.35) else 0.12) * scale;
+
+            b.scenery.append(b.gpa, .{ .kind = api.props.localKind(base + @backingInt(asset)), .pos = api.vec(x, y, z), .yaw = yaw, .scale = scale }) catch return;
+            outcrops.append(b.gpa, .{
+                .x = x,
+                .z = z,
+                .cosine = c,
+                .sine = s,
+                .half_width = info.max[0] * scale * 0.92,
+                .half_depth = depth * 0.92,
+                .top = y + info.max[1] * scale,
+            }) catch {};
+            break;
+        }
+    }
 }
 
 const Skyline = struct { asset: Asset, x: f32, z: f32, yaw: f32, scale: f32 };
@@ -593,7 +678,7 @@ fn thin(items: *std.ArrayList(api.world.Placement), first: usize, base: usize) v
 
             if ((asset == .talus or asset == .debris) and api.terrain.normal(item.pos.x, item.pos.z).y < 0.93) continue;
 
-            if ((asset == .bend_block or asset == .shoulder_block) and gap > 16 and i % 9 != 0) continue;
+            if ((asset == .bend_block or asset == .shoulder_block) and gap > 16) continue;
 
             if ((asset == .bend_shelf or asset == .eroded_shelf or asset == .pale_bench) and gap > 48 and i % 2 != 0) continue;
 
@@ -627,9 +712,15 @@ fn repot(items: *std.ArrayList(api.world.Placement), first: usize, base: usize) 
         if (kind < offset or kind - offset >= props.len) continue;
 
         const asset: Asset = @fromBackingInt(@intCast(kind - offset));
+        if (asset == .shoulder_block) {
+            item.kind = api.props.localKind(base + @backingInt(Asset.debris));
+            item.scale *= 0.42;
+            continue;
+        }
+
         const plant: Asset = switch (asset) {
             .scrub, .othonna, .dense_othonna, .bend_brush, .brush_clump => .sage_b,
-            .distant_scrub => .sage_far,
+            .distant_scrub => .sage_b,
             .quiver_tree => .mesquite,
             .dry_grass, .bend_grass, .grass_tuft, .succulent => .straw,
             else => continue,
@@ -671,7 +762,7 @@ fn plantRoadside(b: *api.Builder, base: usize, outcrops: []const Footprint) void
             for (0..3) |n| {
                 const u = rng.next();
                 const across = side * switch (n) {
-                    0 => 12.1 + 3.4 * u,
+                    0 => 11.0 + 3.0 * u,
                     1 => 14.6 + 8.6 * u,
                     else => 24.2 + 19 * u,
                 };
@@ -683,9 +774,9 @@ fn plantRoadside(b: *api.Builder, base: usize, outcrops: []const Footprint) void
                 const grown = rng.next();
                 const thicket = t.smooth(0.34, 0.66, t.fbm(x * 0.052 + 40, z * 0.049 - 13));
                 const odds: f32 = switch (n) {
-                    0 => 0.16 + 0.56 * thicket,
+                    0 => 0.30 + 0.56 * thicket,
                     1 => 0.12 + 0.74 * thicket + 0.5 * (1 - t.smooth(0.84, 0.95, t.normal(x, z).y)),
-                    else => 0.09 + 0.52 * thicket,
+                    else => 0.05 + 0.40 * thicket,
                 };
 
                 if (chance > odds) continue;
@@ -693,7 +784,7 @@ fn plantRoadside(b: *api.Builder, base: usize, outcrops: []const Footprint) void
                 const asset: Asset = switch (n) {
                     0 => if (grown < 0.5) .straw else .sage_b,
                     1 => if (grown < 0.16) .straw else .sage_b,
-                    else => .sage_far,
+                    else => .sage_b,
                 };
                 const scale = switch (n) {
                     0 => 0.62 + 0.42 * rng.next(),
@@ -715,6 +806,44 @@ fn plantRoadside(b: *api.Builder, base: usize, outcrops: []const Footprint) void
                     .scale = size,
                 }) catch return;
             }
+        }
+    }
+}
+
+fn layVerge(b: *api.Builder, base: usize, outcrops: []const Footprint) void {
+    const t = api.terrain;
+    const road = circuit.def.road.?;
+    const samples = circuit.def.route.?.samples;
+    var rng: api.Rng = .{ .state = 0x2b93_c4f7 };
+
+    for (samples, 0..) |spot, i| {
+        const next = samples[(i + 1) % samples.len];
+        const forward = api.vec(next.x - spot.x, 0, next.z - spot.z).normalize();
+
+        for ([_]f32{ -1, 1 }) |side| {
+            const across = side * rng.range(10.4, 13.2);
+            const along = rng.range(-1.1, 1.1);
+            const scale = rng.range(0.45, 0.95);
+            const turn = rng.range(0, std.math.tau);
+            const chance = rng.next();
+            const x = spot.x + forward.z * across + forward.x * along;
+            const z = spot.z - forward.x * across + forward.z * along;
+            const fall = t.smooth(0.44, 0.62, t.fbm(x * 0.061 - 17, z * 0.058 + 29));
+            const radius = props[@backingInt(Asset.debris)].max[0] * scale;
+
+            if (chance > 0.03 + 0.13 * fall) continue;
+            if (roadside.fenced(i, side) and @abs(across) < 11.4 + radius) continue;
+            if (road(x, z) < 8.3 + radius * 0.55 or t.normal(x, z).y < 0.62 or !clearOf(outcrops, x, z, 0.2)) continue;
+            if (roadside.reserved(circuit.def.route.?, i, across, radius)) continue;
+
+            const low = @min(t.height(x, z), @min(t.height(x + forward.z * radius * 0.5, z - forward.x * radius * 0.5), t.height(x - forward.z * radius * 0.5, z + forward.x * radius * 0.5)));
+
+            b.scenery.append(b.gpa, .{
+                .kind = api.props.localKind(base + @backingInt(Asset.debris)),
+                .pos = api.vec(x, low - 0.02, z),
+                .yaw = turn,
+                .scale = scale,
+            }) catch return;
         }
     }
 }
@@ -973,9 +1102,9 @@ const Patch = struct {
 const Band = struct { min: f32, max: f32, spacing: f32, share: u32 };
 const sectors = 24;
 const bands = [_]Band{
-    .{ .min = 8, .max = 15, .spacing = 5.0, .share = 3 },
+    .{ .min = 8, .max = 15, .spacing = 5.0, .share = 6 },
     .{ .min = 15, .max = 60, .spacing = 8.9, .share = 25 },
-    .{ .min = 60, .max = 126, .spacing = 17, .share = 13 },
+    .{ .min = 60, .max = 126, .spacing = 17, .share = 10 },
 };
 
 fn dressTerrain(b: *api.Builder, base: usize, budget: u32, outcrops: []const Footprint) void {
@@ -1041,22 +1170,22 @@ fn dressTerrain(b: *api.Builder, base: usize, budget: u32, outcrops: []const Foo
                 const plant = rng.next() < site.vegetation + (if (i == 0) @as(f32, 0.19) else 0);
                 const exposed_shelf = i == 0 and site.shelf and site.clear and !has_shelf[site.sector];
                 const vegetation = plant and !exposed_shelf;
-                const asset: Asset = if (exposed_shelf) .bedrock else if (vegetation) switch (zone) {
+                const asset: Asset = if (exposed_shelf) .eroded_shelf else if (vegetation) switch (zone) {
                     0 => if (i < 2) .brush_clump else .grass_tuft,
                     1 => if (i == 0) .brush_clump else .distant_scrub,
                     else => .distant_scrub,
                 } else switch (zone) {
-                    0 => if (i == 0 and rng.next() > 0.64) .bend_block else .debris,
-                    1 => if (i == 0) .bend_block else .distant_talus,
+                    0 => .debris,
+                    1 => if (i == 0) .debris else .distant_talus,
                     else => .distant_talus,
                 };
                 const size = switch (asset) {
-                    .debris => rng.range(0.36, 0.87),
+                    .debris => if (zone == 1) rng.range(0.62, 1.0) else rng.range(0.36, 0.87),
                     .grass_tuft => rng.range(0.65, 1.28),
                     .brush_clump => rng.range(0.94, 1.73),
                     .distant_scrub => if (zone == 2) rng.range(1.7, 3.4) else rng.range(0.96, 2.25),
                     .distant_talus => rng.range(0.85, 1.9),
-                    .bedrock => rng.range(1.10, 1.65),
+                    .eroded_shelf => rng.range(0.62, 0.95),
                     else => if (zone == 1) rng.range(1.25, 2.10) else rng.range(0.45, 0.9),
                 };
                 if (asset == .distant_talus and (zone == 2 or i == 3 or t.normal(x, z).y < 0.94)) continue;

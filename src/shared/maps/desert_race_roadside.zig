@@ -14,17 +14,25 @@ pub const Run = struct {
 };
 
 pub const fences = [_]Run{
-    .{ .kind = .wire, .side = -1, .first = 2, .last = 40, .offset = 4.6 },
-    .{ .kind = .wire, .side = 1, .first = 14, .last = 62, .offset = 4.3 },
-    .{ .kind = .wire, .side = -1, .first = 84, .last = 128, .offset = 4.4 },
-    .{ .kind = .wire, .side = 1, .first = 176, .last = 210, .offset = 4.2 },
-    .{ .kind = .wire, .side = -1, .first = 226, .last = 276, .offset = 4.6 },
-    .{ .kind = .board, .side = 1, .first = 282, .last = 344, .offset = 3.6 },
-    .{ .kind = .wire, .side = -1, .first = 306, .last = 372, .offset = 4.4 },
-    .{ .kind = .wire, .side = 1, .first = 412, .last = 444, .offset = 4.3 },
-    .{ .kind = .board, .side = -1, .first = 432, .last = 492, .offset = 3.8 },
-    .{ .kind = .wire, .side = 1, .first = 468, .last = 498, .offset = 4.3 },
+    .{ .kind = .wire, .side = -1, .first = 2, .last = 40, .offset = 2.3 },
+    .{ .kind = .wire, .side = 1, .first = 14, .last = 62, .offset = 2.3 },
+    .{ .kind = .wire, .side = -1, .first = 84, .last = 128, .offset = 2.3 },
+    .{ .kind = .wire, .side = 1, .first = 176, .last = 210, .offset = 2.3 },
+    .{ .kind = .wire, .side = -1, .first = 226, .last = 276, .offset = 2.3 },
+    .{ .kind = .board, .side = 1, .first = 282, .last = 344, .offset = 2.2 },
+    .{ .kind = .wire, .side = -1, .first = 306, .last = 372, .offset = 2.3 },
+    .{ .kind = .wire, .side = 1, .first = 412, .last = 444, .offset = 2.3 },
+    .{ .kind = .board, .side = -1, .first = 432, .last = 492, .offset = 2.2 },
+    .{ .kind = .wire, .side = 1, .first = 468, .last = 498, .offset = 2.3 },
 };
+
+pub fn fenced(index: usize, side: f32) bool {
+    for (fences) |run| {
+        if (run.side == side and index + 1 >= run.first and index <= run.last + 1) return true;
+    }
+
+    return false;
+}
 
 pub const Lamps = struct { side: f32, first: usize, last: usize, every: usize };
 

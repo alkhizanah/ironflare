@@ -3,9 +3,9 @@ from PIL import Image, ImageDraw
 
 SIZE = 512
 AA = 4
-NEEDLES = [(40, 50, 38), (52, 63, 45), (64, 75, 52), (47, 60, 48), (76, 85, 58), (33, 42, 34)]
-DRY = (104, 88, 60)
-BARK = [(50, 45, 41), (67, 60, 54), (36, 32, 30)]
+NEEDLES = [(66, 78, 66), (72, 85, 70), (80, 93, 76), (68, 83, 73), (87, 96, 77), (59, 72, 62)]
+DRY = (128, 106, 70)
+BARK = [(80, 68, 57), (107, 92, 76), (56, 48, 42)]
 
 
 def noise(rng, w, h, cells, wrap=True):
@@ -58,22 +58,24 @@ def twig(draw, rng, a, b, fine, shade, sub, gap):
     axis = unit2(b - a)
     side = np.array([-axis[1], axis[0]])
     shoots = []
-    t = span * rng.uniform(0.10, 0.20)
+    t = span * rng.uniform(0.16, 0.26)
     s = rng.choice([-1, 1])
-    while t < span * 0.96:
+    while t < span * 0.92:
         if rng.random() > gap:
             root = a + axis * t
-            r = max(sub * span * rng.uniform(0.55, 1.20) * (1 - 0.55 * t / span), fine * 1.2)
-            tip = root + unit2(axis * rng.uniform(0.9, 1.3) + side * s * rng.uniform(0.6, 0.95)) * r
-            shoots.append((root, tip, shade * rng.uniform(0.74, 1.22) * (0.62 + 0.52 * t / span)))
+            r = max(sub * span * rng.uniform(0.65, 1.15) * (1 - 0.50 * t / span), fine * 1.6)
+            tip = root + unit2(axis * rng.uniform(1.0, 1.35) + side * s * rng.uniform(0.60, 0.90)) * r
+            shoots.append((root, tip, shade * rng.uniform(0.82, 1.18) * (0.50 + 0.85 * t / span)))
         s = -s
-        t += rng.uniform(22, 38)
-    shoots.append((a + (b - a) * 0.12, b, shade * 1.10))
+        t += rng.uniform(34, 52)
+    shoots.append((a + (b - a) * 0.12, b, shade * 1.15))
     for root, tip, _ in shoots:
-        draw.line([tuple(root), tuple(tip)], fill=ink(np.array([15, 19, 15])), width=int(fine * 1.25))
-    draw.line([tuple(a), tuple(b)], fill=ink(np.array([64, 53, 43]) * (0.6 + 0.4 * shade)), width=5)
+        draw.line([tuple(root), tuple(tip)], fill=ink(np.array([13, 17, 13])), width=int(fine * (1.7 if shade > 0.5 else 0.9)))
+    draw.line([tuple(a), tuple(b)], fill=ink(np.array([64, 53, 43]) * (0.4 + 0.3 * shade)), width=6)
     for root, tip, tone in shoots:
-        needles(draw, rng, root, tip, fine, 7, tone)
+        half = root + (tip - root) * 0.45
+        needles(draw, rng, root, half, fine, 7, tone * 0.62, wide=6)
+        needles(draw, rng, half, tip, fine, 6, tone * 1.28, wide=7)
 
 
 def spray(rng, w, h, fill):
@@ -81,29 +83,27 @@ def spray(rng, w, h, fill):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     spine = 3 * AA
-    fine = 7.0 * AA
+    fine = 7.4 * AA
     for layer in range(2):
-        x = w * rng.uniform(0.02, 0.06)
+        x = w * (0.015 if layer == 0 else 0.045)
         jobs = []
-        while x < w * 0.90:
+        while x < w * 0.93:
             u = x / w
-            full = min(1, 0.40 + u * 2.4) * (1 - max(0, u - 0.36) / 0.68) ** 0.72
-            reach = (h - spine - fine) * full * rng.choice([0.55, 0.82, 1.0, 1.12]) * rng.uniform(0.92, 1.04)
-            ang = rng.uniform(0.86, 1.22) - 0.30 * u
+            full = min(1, 0.42 + u * 2.2) * (1 - max(0, u - 0.34) / 0.72) ** 0.80
+            reach = (h - spine - fine) * full * rng.choice([0.50, 0.78, 1.0, 1.10]) * rng.uniform(0.94, 1.02)
+            ang = rng.uniform(0.84, 1.10) - 0.26 * u
             end = (min(x + np.cos(ang) * reach, w * 0.985 - fine), spine + np.sin(ang) * reach)
-            if rng.random() < 0.72 + 0.28 * fill:
+            if rng.random() < 0.80 + 0.20 * fill:
                 jobs.append(((x, spine), end, u))
-            x += w * rng.uniform(0.044, 0.088) / fill
-        rng.shuffle(jobs)
-        for k, (a, b, u) in enumerate(jobs):
-            tone = (0.46 if layer == 0 else 1.12) * rng.uniform(0.82, 1.20)
-            twig(draw, rng, a, b, fine, tone, 0.30, 0.14 if layer else 0.24)
+            x += w * rng.uniform(0.060, 0.082) / (0.55 + 0.45 * fill)
+        for a, b, u in jobs[::-1]:
+            twig(draw, rng, a, b, fine, 0.30 if layer == 0 else rng.uniform(0.92, 1.12), 0.30, 0.10)
     needles(draw, rng, (w * 0.05, spine), (w * 0.955, spine), fine * 1.1, 9, 0.98)
     draw.line([(0, spine), (w * 0.90, spine)], fill=(60, 49, 40, 255), width=2 * AA)
     a = np.asarray(img).astype(float)
     yy, xx = np.mgrid[0:h, 0:w]
-    out = np.hypot((yy - spine) / h, xx / w * 0.75)
-    a[..., :3] *= (0.56 + 0.80 * np.clip(out / 0.70, 0, 1))[..., None]
+    out = np.hypot((yy - spine) / h * 0.9, xx / w * 0.80)
+    a[..., :3] *= (0.38 + 1.05 * np.clip(out / 0.72, 0, 1))[..., None]
     img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA")
     return img.resize((w // AA, h // AA), Image.LANCZOS)
 

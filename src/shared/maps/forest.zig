@@ -13,8 +13,132 @@ const hp = api.half_pi;
 
 const water: f32 = -0.9;
 
-pub const meadow_shade = [3]f32{ 51, 79, 55 };
-pub const meadow_light = [3]f32{ 121, 143, 75 };
+pub const Hour = enum { day, dusk, dim };
+pub var hour: Hour = .day;
+
+const Paint = struct {
+    shade: [3]f32,
+    light: [3]f32,
+    deep: [3]f32,
+    dry: [3]f32,
+    under: [3]f32,
+    trodden: [3]f32,
+    trodden_dry: [3]f32,
+    verge: [3]f32,
+    trail: [3]f32,
+    trail_dry: [3]f32,
+    rut: [3]f32,
+    clearing: [3]f32,
+    yard_turf: [3]f32,
+    yard_edge: [3]f32,
+    yard: [3]f32,
+    pitch: [3]f32,
+    hearth: [3]f32,
+    hearth_dry: [3]f32,
+    seat: [3]f32,
+    seat_deep: [3]f32,
+    beach: [3]f32,
+    beach_wet: [3]f32,
+    mud: [3]f32,
+    mud_dry: [3]f32,
+    bank: [3]f32,
+    slope: [3]f32,
+    granite: [3]f32,
+    granite_dry: [3]f32,
+    foot: [3]f32,
+    ledge: [3]f32,
+};
+
+const day_paint: Paint = .{
+    .shade = .{ 24, 42, 9 },
+    .light = .{ 34, 61, 17 },
+    .deep = .{ 18, 32, 6 },
+    .dry = .{ 55, 74, 23 },
+    .under = .{ 29, 49, 8 },
+    .trodden = .{ 66, 56, 38 },
+    .trodden_dry = .{ 86, 71, 50 },
+    .verge = .{ 43, 59, 15 },
+    .trail = .{ 84, 65, 49 },
+    .trail_dry = .{ 114, 89, 68 },
+    .rut = .{ 62, 46, 34 },
+    .clearing = .{ 76, 58, 43 },
+    .yard_turf = .{ 46, 65, 14 },
+    .yard_edge = .{ 62, 54, 37 },
+    .yard = .{ 92, 73, 58 },
+    .pitch = .{ 72, 63, 46 },
+    .hearth = .{ 78, 62, 49 },
+    .hearth_dry = .{ 104, 83, 67 },
+    .seat = .{ 66, 52, 38 },
+    .seat_deep = .{ 50, 40, 30 },
+    .beach = .{ 108, 94, 76 },
+    .beach_wet = .{ 88, 76, 61 },
+    .mud = .{ 52, 45, 36 },
+    .mud_dry = .{ 78, 67, 53 },
+    .bank = .{ 34, 54, 10 },
+    .slope = .{ 27, 53, 11 },
+    .granite = .{ 48, 54, 61 },
+    .granite_dry = .{ 64, 71, 78 },
+    .foot = .{ 63, 66, 64 },
+    .ledge = .{ 34, 54, 12 },
+};
+
+const dim_paint: Paint = .{
+    .shade = .{ 62, 84, 40 },
+    .light = .{ 91, 118, 50 },
+    .deep = .{ 46, 58, 35 },
+    .dry = .{ 108, 109, 66 },
+    .under = .{ 58, 68, 41 },
+    .trodden = .{ 96, 91, 59 },
+    .trodden_dry = .{ 114, 101, 79 },
+    .verge = .{ 88, 88, 54 },
+    .trail = .{ 120, 106, 85 },
+    .trail_dry = .{ 154, 139, 118 },
+    .rut = .{ 108, 92, 69 },
+    .clearing = .{ 114, 102, 79 },
+    .yard_turf = .{ 96, 99, 56 },
+    .yard_edge = .{ 100, 96, 60 },
+    .yard = .{ 155, 140, 119 },
+    .pitch = .{ 102, 92, 60 },
+    .hearth = .{ 118, 105, 84 },
+    .hearth_dry = .{ 154, 139, 118 },
+    .seat = .{ 109, 99, 76 },
+    .seat_deep = .{ 90, 82, 64 },
+    .beach = .{ 146, 130, 98 },
+    .beach_wet = .{ 126, 110, 82 },
+    .mud = .{ 68, 60, 47 },
+    .mud_dry = .{ 104, 91, 69 },
+    .bank = .{ 56, 66, 40 },
+    .slope = .{ 62, 74, 44 },
+    .granite = .{ 119, 120, 119 },
+    .granite_dry = .{ 131, 129, 125 },
+    .foot = .{ 131, 126, 115 },
+    .ledge = .{ 68, 73, 45 },
+};
+
+const dusk_paint = blk: {
+    var p = dim_paint;
+
+    p.shade = .{ 47, 74, 36 };
+    p.light = .{ 64, 94, 42 };
+    p.deep = .{ 40, 60, 33 };
+    p.dry = .{ 80, 90, 46 };
+    p.slope = .{ 82, 88, 52 };
+    p.ledge = .{ 126, 104, 76 };
+    p.trail = .{ 124, 113, 82 };
+    p.trail_dry = .{ 156, 143, 106 };
+    p.rut = .{ 106, 95, 67 };
+    p.yard = .{ 154, 141, 106 };
+    p.hearth = .{ 122, 110, 80 };
+    p.hearth_dry = .{ 156, 143, 106 };
+    p.beach = .{ 154, 142, 110 };
+    p.beach_wet = .{ 134, 121, 93 };
+    p.mud_dry = .{ 108, 97, 74 };
+    p.granite = .{ 134, 122, 111 };
+    p.granite_dry = .{ 145, 132, 119 };
+    p.foot = .{ 140, 129, 116 };
+
+    break :blk p;
+};
 
 pub const race_palette: api.Palette = .{
     .sun_dir = .{ 0.31, 0.53, 0.79 },
@@ -54,7 +178,7 @@ pub const def: api.Def = .{
     .uv_scale = 64,
     .props = &k.table,
     .palette = .{
-        .sun_dir = .{ -0.56, 0.69, 0.46 },
+        .sun_dir = .{ 0.15, 0.69, 0.99 },
         .sun_tint = .{ 1.11, 1.01, 0.88 },
         .grade_tint = .{ 1, 1, 1 },
         .grade_sat = 1.07,
@@ -72,6 +196,7 @@ pub const def: api.Def = .{
         .sun_disk = 0.24,
         .fog_start = 28,
         .cloud_horizon = 0.23,
+        .sun_elevation = 0.79,
     },
     .backdrop = .{ 52, 104, 110 },
     .floor_y = water,
@@ -147,6 +272,64 @@ fn shadeAt(x: f32, z: f32) f32 {
     const c = std.math.lerp(shade_grid[(j + 1) * grid_n + i], shade_grid[(j + 1) * grid_n + i + 1], ux);
 
     return std.math.lerp(a, c, uz);
+}
+
+const seat_cell: f32 = 0.5;
+const seat_half: f32 = api.arena_half + 12;
+const seat_n: comptime_int = @intFromFloat(seat_half * 2 / seat_cell);
+
+var seat_grid: [seat_n * seat_n]u8 = @splat(0);
+
+const Print = struct { x: f32, z: f32, yaw: f32, w: f32, d: f32, round: bool, reach: f32, weight: f32 };
+
+fn press(p: Print) void {
+    const c = @cos(p.yaw);
+    const s = @sin(p.yaw);
+    const r = @sqrt(p.w * p.w + p.d * p.d) + p.reach;
+    const x0: i32 = @intFromFloat(@floor((p.x - r + seat_half) / seat_cell));
+    const x1: i32 = @intFromFloat(@ceil((p.x + r + seat_half) / seat_cell));
+    const z0: i32 = @intFromFloat(@floor((p.z - r + seat_half) / seat_cell));
+    const z1: i32 = @intFromFloat(@ceil((p.z + r + seat_half) / seat_cell));
+    var j = @max(z0, 0);
+
+    while (j <= @min(z1, seat_n - 1)) : (j += 1) {
+        var i = @max(x0, 0);
+
+        while (i <= @min(x1, seat_n - 1)) : (i += 1) {
+            const dx = @as(f32, @floatFromInt(i)) * seat_cell - seat_half - p.x;
+            const dz = @as(f32, @floatFromInt(j)) * seat_cell - seat_half - p.z;
+            const lx = @abs(dx * c - dz * s);
+            const lz = @abs(dx * s + dz * c);
+            const ox = @max(lx - p.w, 0);
+            const oz = @max(lz - p.d, 0);
+            const off = if (p.round) @max(@sqrt(dx * dx + dz * dz) - p.w, 0) else @sqrt(ox * ox + oz * oz);
+
+            if (off >= p.reach) continue;
+
+            const idx: usize = @intCast(j * seat_n + i);
+            const v: u8 = @intFromFloat((1 - off / p.reach) * p.weight * 255);
+
+            seat_grid[idx] = @max(seat_grid[idx], v);
+        }
+    }
+}
+
+fn contactAt(x: f32, z: f32) f32 {
+    const fx = (x + seat_half) / seat_cell;
+    const fz = (z + seat_half) / seat_cell;
+
+    if (fx < 0 or fz < 0 or fx >= seat_n - 1 or fz >= seat_n - 1) return 0;
+
+    const i: usize = @intFromFloat(fx);
+    const j: usize = @intFromFloat(fz);
+    const ux = fx - @as(f32, @floatFromInt(i));
+    const uz = fz - @as(f32, @floatFromInt(j));
+    const row0 = seat_grid[j * seat_n + i ..][0..2];
+    const row1 = seat_grid[(j + 1) * seat_n + i ..][0..2];
+    const a = std.math.lerp(@as(f32, @floatFromInt(row0[0])), @as(f32, @floatFromInt(row0[1])), ux);
+    const c = std.math.lerp(@as(f32, @floatFromInt(row1[0])), @as(f32, @floatFromInt(row1[1])), ux);
+
+    return std.math.lerp(a, c, uz) / 255;
 }
 
 fn segDist(px: f32, pz: f32, s: [4]f32) f32 {
@@ -319,112 +502,145 @@ fn shore(x: f32, z: f32) f32 {
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
+    const paint = switch (hour) {
+        .day => &day_paint,
+        .dusk => &dusk_paint,
+        .dim => &dim_paint,
+    };
+    const day = hour == .day;
     const n = t.normal(x, z);
     const slope = 1 - n.y;
     const h = t.height(x, z);
-    const vary = 0.94 + t.fbm(x * 0.11, z * 0.11) * 0.12;
+
+    if (h < water - 0.6) return .{ 66, 66, 50 };
+
+    const vary = 0.95 + t.fbm(x * 0.11, z * 0.11) * 0.1;
     const p1 = t.fbm(x * 0.03 + 11, z * 0.03 - 4);
     const p2 = t.fbm(x * 0.09 - 3, z * 0.09 + 8);
-    var c = mix3(meadow_shade, meadow_light, t.smooth(0.32, 0.62, p1 + (p2 - 0.48) * 0.45));
-    const sward = t.fbm(x * 0.012 - 31, z * 0.012 + 22);
-
-    c = mix3(c, .{ 150, 143, 83 }, t.smooth(0.52, 0.7, sward) * 0.55);
-    c = mix3(c, .{ 56, 80, 54 }, t.smooth(0.42, 0.25, sward) * 0.45);
-
-    c = mix3(c, .{ 145, 155, 90 }, t.smooth(0.6, 0.78, p2) * 0.7);
-    c = mix3(c, .{ 67, 94, 76 }, t.smooth(0.55, 0.7, t.fbm(x * 0.2, z * 0.2)) * 0.4);
-
-    const under = shadeAt(x, z);
-
-    c = mix3(c, mix3(.{ 64, 88, 73 }, .{ 113, 91, 64 }, t.smooth(0.4, 0.7, p2)), t.smooth(0.15, 0.6, under));
-    const glade = t.smooth(0.43, 0.73, p1 + (p2 - 0.5) * 0.38);
-    c = mix3(c, .{ 139, 143, 92 }, glade * (1 - t.smooth(0.12, 0.42, under)) * 0.42);
-
-    const td = trailDist(x, z);
-
     const grit = t.fbm(x * 1.53 + 9, z * 1.53 - 12);
     const fray = t.fbm(x * 0.43 - 21, z * 0.43 + 6);
-    const tread = td + (p2 - 0.5) * 2.4 + (fray - 0.47) * 1.6;
-    const needles = t.smooth(0.27, 0.56, under) * t.smooth(2.8, 4.5, tread) * t.smooth(0.43, 0.72, grit);
-    c = mix3(c, .{ 133, 108, 71 }, needles * 0.5);
-    c = mix3(c, .{ 112, 108, 74 }, 1 - t.smooth(2.4, 4.8, tread));
-    c = mix3(c, mix3(.{ 128, 104, 79 }, .{ 158, 136, 104 }, p1), 1 - t.smooth(1.1, 2.9, tread));
-    const rut = 1 - t.smooth(0.10, 0.40, @abs(tread - 1.34));
-    c = mix3(c, mix3(.{ 98, 80, 64 }, .{ 140, 118, 92 }, grit), rut * (0.25 + p1 * 0.37));
-    const gravel = t.smooth(0.53, 0.77, grit) * (1 - t.smooth(2.7, 4.3, tread));
-    c = mix3(c, .{ 168, 156, 132 }, gravel * 0.44);
+    const under = shadeAt(x, z);
+    var c = mix3(paint.shade, paint.light, t.smooth(0.36, 0.64, p1 + (p2 - 0.47) * 0.5));
+
+    c = mix3(c, paint.deep, t.smooth(0.42, 0.68, fray + (p2 - 0.47) * 0.5) * 0.5);
+    c = mix3(c, paint.dry, t.smooth(0.48, 0.3, fray + (grit - 0.47) * 0.25) * t.smooth(0.36, 0.56, p1) * 0.45);
+    c = mix3(c, paint.under, t.smooth(0.15, 0.6, under) * 0.7);
+
+    if (day) {
+        const clump = t.fbm(x * 0.21 + 4, z * 0.27 - 9) - t.fbm(x * 0.21 + 4 + 0.42, z * 0.27 - 9);
+        const tuft = t.fbm(x * 1.25 + 4, z * 0.95 - 9) - t.fbm(x * 1.25 + 4 + 0.5, z * 0.95 - 9);
+        const lit = std.math.clamp(1 - clump * 1.35 - tuft * 0.9, 0.55, 1.55);
+
+        for (&c) |*channel| channel.* *= lit;
+    }
+
+    const td = trailDist(x, z);
+    const tread = td + (p2 - 0.5) * 2.4 + if (day) (fray - 0.47) * 2.6 + (grit - 0.47) * 1.5 else (fray - 0.47) * 1.6;
+    const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8;
+    const trodden = mix3(paint.trodden, paint.trodden_dry, t.smooth(0.42, 0.56, grit));
+
+    c = mix3(c, trodden, worn);
+    c = mix3(c, paint.verge, 1 - t.smooth(2.6, 5.4, tread));
+    const dust = if (day) t.smooth(0.28, 0.62, p2 * 0.45 + fray * 0.25 + grit * 0.3) else t.smooth(0.3, 0.46, p2 * 0.7 + fray * 0.22 + grit * 0.08);
+
+    c = mix3(c, mix3(paint.trail, paint.trail_dry, dust), 1 - if (day) t.smooth(0.7, 2.7, tread) else t.smooth(0.9, 2.5, tread));
+    if (day) c = mix3(c, paint.light, t.smooth(0.52, 0.6, grit * 0.65 + fray * 0.35) * t.smooth(0.1, 1.5, tread) * (1 - t.smooth(2.7, 5.4, tread)) * 0.8);
+
+    const clod = if (day) std.math.clamp(1 - (t.fbm(x * 1.9 - 6, z * 1.9 + 3) - t.fbm(x * 1.9 - 6 + 0.5, z * 1.9 + 3)) * 1.1, 0.66, 1.34) else 1;
+    const rut = 1 - t.smooth(0.10, 0.45, @abs(tread - 1.34));
+
+    c = mix3(c, paint.rut, rut * (0.2 + p1 * 0.4));
 
     const cm = clearingMask(x, z);
 
-    c = mix3(c, .{ 134, 120, 86 }, cm * t.smooth(0.5, 0.75, t.fbm(x * 0.15 + 2, z * 0.15)) * 0.7);
+    const yard = 1 - t.smooth(12.5, 18.5, @sqrt((x - 42) * (x - 42) + (z + 42) * (z + 42)) + (fray - 0.47) * 6);
+    const patch = t.fbm(x * 0.17 - 5, z * 0.17 + 1) + (fray - 0.47) * 0.16 + (grit - 0.47) * 0.07;
+    const spur = @min(segDist(x, z, .{ 41, -43, 45.5, -47 }), segDist(x, z, .{ 45.5, -47, 51, -50.5 })) + (p2 - 0.47) * 1.7 + (fray - 0.47) * 1.6 + (grit - 0.47) * 0.5;
 
-    const yard = 1 - t.smooth(10, 17, @sqrt((x - 42) * (x - 42) + (z + 42) * (z + 42)));
-    const chips = t.smooth(0.4, 0.62, t.fbm(x * 0.24 - 5, z * 0.24 + 1));
+    c = mix3(c, paint.clearing, cm * (1 - yard) * t.smooth(0.5, 0.64, fray * 0.6 + p2 * 0.4) * (1 - t.smooth(2, 4.6, tread)) * 0.7);
 
-    c = mix3(c, mix3(.{ 142, 122, 92 }, .{ 176, 152, 112 }, chips), yard * (0.55 + 0.4 * chips));
+    const chips = t.smooth(0.36, 0.44, patch);
+
+    c = mix3(c, paint.yard_turf, yard * t.smooth(0.47, 0.53, patch) * 0.55);
+    c = mix3(c, paint.yard_edge, yard * (1 - t.smooth(1.1, 2.1, spur)) * 0.8);
+    c = mix3(c, paint.yard, yard * (1 - if (day) t.smooth(0.5, 1.5, spur + (grit - 0.47) * 1.2) else t.smooth(0.8, 1.25, spur)));
 
     const pitch = 1 - t.smooth(8, 15, @sqrt((x + 52) * (x + 52) + (z + 46) * (z + 46)));
 
-    c = mix3(c, .{ 132, 130, 84 }, pitch * t.smooth(0.35, 0.6, t.fbm(x * 0.3 + 9, z * 0.3)) * 0.7);
+    c = mix3(c, paint.pitch, pitch * t.smooth(0.48, 0.62, fray) * 0.6);
 
-    // Bare mineral soil around the two communal hearths feathers into the meadow.
     const hearth = @min((x + 38) * (x + 38) + (z - 8) * (z - 8), (x + 52) * (x + 52) + (z + 46) * (z + 46));
     const trampled = 1 - t.smooth(6, 49, hearth + (p2 - 0.5) * 18);
-    c = mix3(c, mix3(.{ 117, 95, 74 }, .{ 162, 140, 107 }, chips), trampled * 0.86);
-    c = mix3(c, .{ 79, 76, 70 }, (1 - t.smooth(1, 8, hearth)) * 0.79);
+
+    c = mix3(c, mix3(paint.hearth, paint.hearth_dry, chips), trampled * 0.86);
+    c = mix3(c, .{ 66, 62, 56 }, (1 - t.smooth(1, 8, hearth)) * 0.79);
+
+    const seat = contactAt(x, z);
+
+    if (seat > 0) {
+        const edge = seat + if (day) (grit - 0.47) * 1.3 + (fray - 0.47) * 0.7 else (grit - 0.47) * 0.36;
+
+        c = mix3(c, mix3(paint.seat, paint.seat_deep, seat), if (day) t.smooth(0.42, 1.05, edge) * 0.62 else t.smooth(0.34, 0.6, edge) * 0.92);
+        c = mix3(c, .{ 40, 34, 27 }, if (day) t.smooth(0.7, 1, seat) * 0.4 else t.smooth(0.62, 1, seat) * 0.55);
+    }
 
     const bx = lake[0] + @cos(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
     const bz = lake[1] + @sin(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
     const beach = 1 - t.smooth(5, 10, @sqrt((x - bx) * (x - bx) + (z - bz) * (z - bz)));
 
-    c = mix3(c, mix3(.{ 168, 152, 112 }, .{ 150, 136, 100 }, t.fbm(x * 0.5, z * 0.5)), beach * 0.85);
+    c = mix3(c, mix3(paint.beach, paint.beach_wet, fray), beach * 0.85);
 
-    // The waterline follows the shaped height field. The centreline
-    // distance alone leaves a grass strip across much of the actual bank.
-    const wet = (h - water) * 3.6 + (fray - 0.48) * 1.85 + (grit - 0.46) * 0.88;
+    const lift = h - water;
 
-    c = mix3(c, .{ 70, 96, 64 }, 1 - t.smooth(1.5, 4.6, wet));
-    c = mix3(c, mix3(.{ 150, 138, 106 }, .{ 112, 108, 84 }, t.smooth(0.4, 0.62, fray)), 1 - t.smooth(0.35, 2.45 + (fray - 0.47) * 2, wet));
-    const silt = (1 - t.smooth(0.1, 1.9, @abs(wet + (grit - 0.5) * 1.3))) * t.smooth(0.27, 0.65, p2);
-    c = mix3(c, .{ 82, 78, 65 }, silt * 0.80);
+    if (lift < 1.8) {
+        const bank = lift + @max(lift - 0.65, 0) * 1.8 + (fray - 0.47) * 1.5 + (grit - 0.47) * 0.7;
+        const mud = mix3(paint.mud, paint.mud_dry, t.smooth(0.1, 0.85, bank));
 
-    if (h < water + 0.05) c = .{ 82, 86, 66 };
+        c = mix3(c, paint.bank, (1 - t.smooth(0.7, 1.15, bank)) * 0.6);
+        c = mix3(c, mud, if (day) (1 - t.smooth(0.0, 0.5, bank)) * 0.75 else 1 - t.smooth(0.5, 0.9, bank));
+        c = mix3(c, .{ 104, 100, 90 }, (1 - t.smooth(0.05, 0.4, @abs(bank - 0.35))) * t.smooth(0.52, 0.6, grit) * 0.85);
+    }
 
-    // Broad granite bands and darker gullies are baked into the ground colors.
-    const bed = h * 0.42 + x * 0.13 - z * 0.083 + p1 * 8 + p2 * 2;
-    const slate = mix3(.{ 86, 90, 92 }, .{ 128, 126, 116 }, t.smooth(0.28, 0.73, p2));
-    const granite = mix3(.{ 140, 134, 121 }, .{ 172, 162, 141 }, t.smooth(0.37, 0.69, p1));
-    // Interrupted mineral beds follow the pitching rock. Dark talus gathers
-    // below exposed shelves, leaving the grassy shoulders unbroken.
-    const outcrop = t.smooth(0.28, 0.62, p1 + p2 * 0.16);
-    const shelf = t.smooth(-0.24, 0.65, @sin(bed)) * outcrop;
-    const cleavage = t.smooth(0.50, 0.94, @sin(bed * 1.76 - p1 * 3)) * outcrop;
-    const bands = t.smooth(-0.35, 0.35, @sin(h * 0.27 + p1 * 4.5 + p2 * 1.5));
-    const layered = mix3(mix3(mix3(slate, granite, shelf * 0.88), .{ 78, 82, 84 }, cleavage * 0.34), .{ 152, 146, 132 }, bands * 0.32);
-    const seam = (1 - t.smooth(0.0, 0.3, @abs(@sin(h * 0.36 + p2 * 3.1)))) * t.smooth(0.25, 0.45, slope);
-    const lichen = t.smooth(0.55, 0.75, t.fbm(x * 0.06 + 40, z * 0.06 - 12)) * (1 - t.smooth(0.35, 0.7, slope));
-    const rock = mix3(mix3(layered, .{ 62, 64, 63 }, seam * 0.55), .{ 104, 112, 86 }, lichen * 0.5);
-    const flute = t.smooth(0.5, 0.72, t.fbm(x * 0.23 - 7, z * 0.23 + 3)) * t.smooth(0.4, 0.65, slope);
-    const fluted = mix3(rock, .{ 64, 66, 64 }, flute * 0.65);
+    if (day and c[0] > c[1]) for (&c) |*channel| {
+        channel.* *= clod;
+    };
+
+    const green = c[1] - @max(c[0] * 0.97, c[2] * 1.12);
+    const seam = t.smooth(-9, 1, green) * (1 - t.smooth(5, 11, green));
+
+    if (day) c = mix3(c, .{ c[0] * 0.68, c[1] * 0.72, c[2] * 0.68 }, seam);
 
     const rim = t.smooth(def.play - 14, def.half - 30, rimEdge(x, z));
 
-    c = mix3(c, mix3(c, .{ 77, 105, 81 }, 0.6), t.smooth(0.2, 0.32, slope));
-    const runnel = t.smooth(0.48, 0.66, t.fbm(x * 0.19 + 3, z * 0.19 - 15)) * t.smooth(0.15, 0.35, slope);
+    c = mix3(c, paint.slope, t.smooth(0.18, 0.32, slope) * 0.65);
 
-    c = mix3(c, .{ 52, 70, 48 }, runnel * 0.5);
-    // Exposed talus climbs the outer mountains in broad, irregular tongues.
     const talus = t.smooth(0.38, 0.75, p1 + (p2 - 0.5) * 0.55) * rim;
-    const alpine_rock = mix3(fluted, .{ 131, 133, 109 }, (1 - shelf) * 0.29);
     const face = t.smooth(0.32 + p1 * 0.16 - rim * 0.05, 0.54 + p1 * 0.18 - rim * 0.07, slope + (p2 - 0.42) * 0.33 * rim + talus * 0.22);
     const treeline = t.smooth(10, 28, h + (p1 - 0.5) * 25) * rim;
     const scree = t.smooth(0.28, 0.66, p2 + n.x * 0.15);
     const ledge = 0.35 + 0.65 * t.smooth(0.1, 0.3, slope);
+    const bare = @max(face, treeline * (0.48 + scree * 0.52) * ledge);
 
-    c = mix3(c, alpine_rock, @max(face, treeline * (0.48 + scree * 0.52) * ledge));
-    c = mix3(c, .{ 138, 137, 96 }, t.smooth(0.66, 0.8, t.fbm(x * 0.018 + 30, z * 0.018)) * 0.45 * (1 - under));
+    if (bare > 0) {
+        const granite = mix3(paint.granite, paint.granite_dry, t.smooth(0.34, 0.62, p1));
+        const sheer = t.smooth(0.3, 0.6, slope);
+        const foot = (1 - t.smooth(3, 13, h + (p2 - 0.47) * 8)) * sheer;
+        const rock = mix3(granite, paint.foot, foot * 0.6);
+        const turf = t.smooth(0.44, 0.49, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.46, 0.62, slope));
 
-    const ao = 1 - 0.4 * under;
+        const weight = bare * (1 - turf);
+
+        c = mix3(c, paint.ledge, t.smooth(0, 0.3, weight));
+        c = mix3(c, rock, t.smooth(0.42, 0.62, weight + (grit - 0.47) * 0.3));
+
+        if (day) {
+            const shelf = t.fbm(x * 0.045 + z * 0.03 + 7, h * 0.4 + (x - z) * 0.05);
+
+            c = mix3(c, paint.ledge, t.smooth(0.63, 0.68, shelf + (fray - 0.47) * 0.16) * (1 - t.smooth(0.42, 0.56, slope)));
+        }
+    }
+
+    const ao = 1 - 0.32 * under;
 
     return api.shade(c, vary * ao + n.x * 0.04 - n.z * 0.03);
 }
@@ -1255,11 +1471,50 @@ fn shadeProps(b: *Builder) void {
     }
 }
 
+fn seatProps(b: *Builder) void {
+    for (b.placed.items) |pl| {
+        const info = api.props.info(pl.kind);
+
+        if (@abs(pl.pos.y - t.height(pl.pos.x, pl.pos.z)) > 1.2) continue;
+
+        const w = (info.max[0] - info.min[0]) * 0.5 * pl.scale;
+        const d = (info.max[2] - info.min[2]) * 0.5 * pl.scale;
+        var print: Print = .{ .x = pl.pos.x, .z = pl.pos.z, .yaw = pl.yaw, .w = w, .d = d, .round = false, .reach = std.math.clamp(@min(w, d) * 1.1, 0.35, 0.75), .weight = 1 };
+
+        for (k.buildings) |known| {
+            if (known.kind != pl.kind) continue;
+
+            print.w = known.w * 0.5;
+            print.d = known.d * 0.5;
+        }
+
+        if (info.group == .tree) {
+            print = .{ .x = pl.pos.x, .z = pl.pos.z, .yaw = 0, .w = 0.3 * pl.scale, .d = 0.3 * pl.scale, .round = true, .reach = if (pl.kind == kit.of(.bush)) 0.7 else 1.3, .weight = if (pl.kind == kit.of(.bush)) 0.5 else 0.8 };
+        } else if (info.group == .rock) {
+            print.w *= 0.72;
+            print.d *= 0.72;
+            print.round = w < d * 1.4 and d < w * 1.4;
+            print.weight = if (@min(w, d) < 0.5) 0.4 else 0.85;
+        } else if (info.group == .street) {
+            const thin = pl.kind == kit.of(.lights) or pl.kind == kit.of(.sign) or pl.kind == kit.of(.lantern) or pl.kind == kit.of(.dock) or pl.kind == kit.of(.bridge);
+
+            if (thin) continue;
+
+            print.round = pl.kind == kit.of(.stump) or pl.kind == kit.of(.roots) or pl.kind == kit.of(.barrel) or pl.kind == kit.of(.well);
+
+            if (print.round) print.w = @min(w, d) * 0.85;
+        } else if (info.group != .building) continue;
+
+        press(print);
+    }
+}
+
 fn build(b: *Builder) void {
     claim_n = 0;
     lot_n = 0;
     grove_n = 0;
     @memset(&shade_grid, 0);
+    @memset(&seat_grid, 0);
 
     camp(b);
     lakeshore(b);
@@ -1279,6 +1534,7 @@ fn build(b: *Builder) void {
     timberline(b);
     patches(b);
     shadeProps(b);
+    seatProps(b);
 }
 
 fn keepDry(gpa: std.mem.Allocator, list: []api.Vec3) []api.Vec3 {

@@ -34,7 +34,7 @@ fn field(name: [:0]const u8, value: *f32, start: f32, min: f32, max: f32, step: 
     return .{ .name = name, .value = value, .start = start, .min = min, .max = max, .step = step };
 }
 
-fn common() [13]Field {
+fn common() [24]Field {
     const p = &thirdcam.normal;
     const defaults: thirdcam.Profile = .{};
     const pos = &render.vm_position;
@@ -48,6 +48,17 @@ fn common() [13]Field {
         field("FPS yaw (rad)", &rot.y, 0, -0.5, 0.5, 0.01),
         field("FPS roll (rad)", &rot.z, 0, -0.5, 0.5, 0.01),
         field("FPS viewmodel FOV", &gfx.vm_hip_fovy, gfx.vm_hip_fovy_default, 36, 88, 1),
+        field("Support roll (rad)", &render.support_roll, render.support_roll_start, -1.2, 1.2, 0.02),
+        field("Support swing", &vmhands.support_swing, vmhands.support_swing_start, 0, 1, 0.02),
+        field("Support elbow", &render.support_elbow, render.support_elbow_start, -1, 1, 0.05),
+        field("Support shoulder X", &render.support_shoulder.x, render.support_shoulder_start.x, -0.4, 0.4, 0.01),
+        field("Support shoulder Y", &render.support_shoulder.y, render.support_shoulder_start.y, -0.9, 0, 0.01),
+        field("Support shoulder Z", &render.support_shoulder.z, render.support_shoulder_start.z, -0.6, 0.4, 0.01),
+        field("Pistol swing", &render.pistol_swing, render.pistol_swing_start, 0, 1, 0.02),
+        field("Pistol ADS reach", &render.pistol_ads_reach, render.pistol_ads_reach_start, 0, 0.8, 0.01),
+        field("Pistol shoulder X", &render.pistol_shoulder.x, render.pistol_shoulder_start.x, -0.4, 0.4, 0.01),
+        field("Pistol shoulder Y", &render.pistol_shoulder.y, render.pistol_shoulder_start.y, -1.2, 0, 0.01),
+        field("Pistol shoulder Z", &render.pistol_shoulder.z, render.pistol_shoulder_start.z, -0.6, 0.9, 0.01),
         field("TPS distance", &p.back, defaults.back, 1.0, 4.0, 0.025),
         field("TPS height", &p.rise, defaults.rise, -0.2, 1.3, 0.025),
         field("TPS pivot height", &p.pivot, defaults.pivot, -0.5, 0.6, 0.025),

@@ -23,9 +23,7 @@ LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 SKIES = [
     ("islands_cumulus", "kloofendal_48d_partly_cloudy_puresky", 0.5, ["desert_race"]),
-    ("humid_cirrus", "kloofendal_38d_partly_cloudy_puresky", 0.30, ["japan"]),
     ("lab_partly", "sunflowers_puresky", 0.32, ["construction", "forest"]),
-    ("forest_range", "sunflowers_puresky", 0.32, ["forest_race"]),
 ]
 
 PEAKS = {}

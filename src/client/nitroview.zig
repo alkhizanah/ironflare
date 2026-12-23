@@ -13,7 +13,12 @@ const rush = shared.rush;
 const race = shared.race;
 const Tier = rush.Tier;
 
-pub const Call = enum { knockdown, knocked, wrecked, near, air, roll, spin, drift, perfect };
+pub const Call = enum { knockdown, knocked, wrecked, near, roll, spin, perfect };
+pub const Run = enum { drift, slip, air };
+
+const Tally = struct { kind: Run = .drift, value: f32 = 0, age: f32 = 9 };
+
+const tally_hold: f32 = 1.2;
 
 const Note = struct { kind: Call = .near, value: f32 = 0, age: f32 = 9 };
 
@@ -21,6 +26,7 @@ const note_cap = 4;
 const note_life: f32 = 1.9;
 
 var notes: [note_cap]Note = @splat(.{});
+var tally: Tally = .{};
 var flash_age: f32 = 9;
 pub var gauge_bottom: f32 = 0;
 var flash_tier: Tier = .off;
@@ -45,6 +51,7 @@ pub fn reset() void {
         _ = flarer();
     }
     notes = @splat(.{});
+    tally = .{};
     racing = false;
     smear_level = 0;
     burst_level = 0;
@@ -87,8 +94,36 @@ pub fn callout(kind: Call, value: f32) void {
     notes[oldest] = .{ .kind = kind, .value = if (kind == .knockdown) 1 else value, .age = 0 };
 }
 
+pub fn tallyUp(kind: Run, value: f32) void {
+    tally = .{ .kind = kind, .value = value, .age = 0 };
+}
+
+pub fn counter(left: f32, right: f32, cy: f32) void {
+    if (tally.age >= tally_hold) return;
+
+    const v = theme.view();
+    const a = std.math.clamp((tally_hold - tally.age) / 0.3, 0, 1);
+    const big = v.fs(24);
+    const small = v.fs(16);
+    const base = cy + theme.capHeight(theme.heavy, big) / 2 - theme.capHeight(theme.body, small) / 2;
+    const unit_right = right - theme.inkWidth(theme.body, "M", small) - v.sp(6);
+    const timed = tally.kind == .air;
+    var buf: [16]u8 = undefined;
+    const text = (if (timed) std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{tally.value}, 0) else std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(tally.value))}, 0)) catch return;
+    const label: [:0]const u8 = switch (tally.kind) {
+        .drift => "DRIFT",
+        .slip => "SLIPSTREAM",
+        .air => "AIR TIME",
+    };
+
+    theme.writeInk(theme.body, label, left, base, small, theme.fade(kit.cream, 0.9 * a));
+    theme.writeInkRight(theme.heavy, text, unit_right, cy, big, theme.fade(kit.cream, a));
+    theme.writeInkRight(theme.body, if (timed) "S" else "M", right, base, small, theme.fade(kit.cream, 0.9 * a));
+}
+
 pub fn update(dt: f32) void {
     clock += dt;
+    tally.age += dt;
     flash_age += dt;
     fill_age += dt;
     tap_age += dt;
@@ -1340,20 +1375,16 @@ fn calls(v: theme.View) void {
             .knocked => "KNOCKED",
             .wrecked => "WRECKED",
             .near => "NEAR MISS",
-            .air => std.fmt.bufPrintSentinel(&buf, "AIR TIME  {d:.1} s", .{n.value}, 0) catch "AIR TIME",
             .roll => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "BARREL ROLL  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "BARREL ROLL") else "BARREL ROLL",
-            .spin => "360 SPIN",
-            .drift => std.fmt.bufPrintSentinel(&buf, "DRIFT  {d:.1} s", .{n.value}, 0) catch "DRIFT",
+            .spin => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "360 SPIN  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "360 SPIN") else "360 SPIN",
             .perfect => "PERFECT DRIFT",
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
             .knocked, .wrecked => kit.red,
             .near => kit.yellow,
-            .air => hue(.blue, 1),
             .roll => hue(.orange, 1),
             .spin => kit.yellow,
-            .drift => hue(.orange, 1),
             .perfect => hue(.blue, 1),
         };
         const in = std.math.clamp(n.age / 0.14, 0, 1);

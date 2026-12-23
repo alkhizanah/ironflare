@@ -242,7 +242,7 @@ def etc_mips(path, packed, alpha=False):
 def opening_charts(trim, louver):
     # Spare rectangles of the coping tile, outside the stair returns, the
     # boat shed vault and the flower chart. Keep a gutter at every mip.
-    sky = HERE.parents[2] / "src/client/assets/sky/islands_cumulus.jpg"
+    sky = HERE / "plates/kloofendal_clouds.jpg"
     with Image.open(sky) as source:
         reflected = source.crop((2990, 462, 3350, 920)).resize((128, 224), Image.Resampling.LANCZOS)
     y, x = np.mgrid[:224, :128]

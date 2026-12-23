@@ -1,0 +1,466 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const assets = @import("assets.zig");
+const cache = @import("materialcache.zig");
+const eac = @import("eac.zig");
+const glproc = @import("glproc.zig");
+const jobs = @import("jobs.zig");
+const matlib = @import("matlib.zig");
+
+extern fn glGenTextures(n: c_int, ids: *c_uint) callconv(.c) void;
+extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
+extern fn glTexParameteri(target: c_uint, name: c_uint, value: c_int) callconv(.c) void;
+extern fn glPixelStorei(name: c_uint, value: c_int) callconv(.c) void;
+extern fn glGetError() callconv(.c) c_uint;
+
+const array: c_uint = 0x8C1A;
+const r8: c_uint = 0x8229;
+const r11: c_uint = 0x9270;
+const red: c_uint = 0x1903;
+const unsigned_byte: c_uint = 0x1401;
+
+const size = matlib.size;
+const side = matlib.side;
+const levels = std.math.log2_int(usize, side) + 1;
+const chain = span(false);
+const road_cracks = @embedFile("assets/textures/road_cracks.r8");
+const road_scan = "tracks/detail.png";
+const version = 6;
+
+fn levelSide(level: usize) usize {
+    return side >> @intCast(level);
+}
+
+fn levelBytes(small: bool, level: usize) usize {
+    const n = levelSide(level);
+
+    return if (small) eac.bytes(n) else n * n;
+}
+
+fn span(small: bool) usize {
+    var total: usize = 0;
+
+    for (0..levels) |level| total += levelBytes(small, level);
+
+    return total;
+}
+
+const Aside = struct {
+    pixels: []u8,
+    stamp: u64,
+    reading: bool,
+    hit: bool = false,
+    thread: ?std.Thread = null,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn begin(aside: *Aside) void {
+        aside.thread = std.Thread.spawn(.{}, run, .{aside}) catch null;
+
+        if (aside.thread == null) aside.run();
+    }
+
+    fn run(aside: *Aside) void {
+        if (aside.reading) aside.hit = cache.read(aside.pixels, aside.stamp) else cache.write(aside.pixels, aside.stamp);
+
+        aside.done.store(true, .release);
+    }
+
+    fn finish(aside: *Aside, beat: *Beat) void {
+        const thread = aside.thread orelse return;
+
+        while (!aside.done.load(.acquire)) {
+            beat.pace();
+            rl.WaitTime(0.004);
+        }
+
+        thread.join();
+        beat.pace();
+    }
+};
+
+const Beat = struct {
+    last: f64,
+    longest: f64 = 0,
+
+    fn pace(beat: *Beat) void {
+        beat.longest = @max(beat.longest, rl.GetTime() - beat.last);
+        assets.pace();
+        beat.last = rl.GetTime();
+    }
+};
+
+const Work = struct {
+    files: [matlib.slices][]const u8 = @splat(&.{}),
+    scan: []const u8 = &.{},
+    out: []u8,
+    small: bool,
+    next: std.atomic.Value(usize) = .init(0),
+    done: std.atomic.Value(usize) = .init(0),
+    failed: std.atomic.Value(bool) = .init(false),
+
+    fn serve(work: *Work) void {
+        while (true) {
+            const l = work.next.fetchAdd(1, .monotonic);
+
+            if (l >= matlib.slices) return;
+
+            work.run(l);
+            _ = work.done.fetchAdd(1, .release);
+        }
+    }
+
+    fn build(work: *Work, beat: *Beat) void {
+        var crew: [16]std.Thread = undefined;
+        var hired: usize = 0;
+
+        while (hired < @min(jobs.threads(), crew.len)) : (hired += 1) {
+            crew[hired] = std.Thread.spawn(.{}, serve, .{work}) catch break;
+        }
+
+        if (hired == 0) work.serve();
+
+        while (work.done.load(.acquire) < matlib.slices) {
+            beat.pace();
+            rl.WaitTime(0.004);
+        }
+
+        for (crew[0..hired]) |thread| thread.join();
+    }
+
+    fn run(work: *Work, l: usize) void {
+        const stride = span(work.small);
+        const out = work.out[l * stride ..][0..stride];
+        const pixels = if (work.small) std.heap.page_allocator.alloc(u8, chain) catch {
+            work.failed.store(true, .monotonic);
+            @memset(out, 0);
+
+            return;
+        } else out;
+
+        defer if (work.small) std.heap.page_allocator.free(pixels);
+
+        if (!work.fill(l, pixels)) work.failed.store(true, .monotonic);
+        if (!work.small) return;
+
+        var from: usize = 0;
+        var to: usize = 0;
+
+        for (0..levels) |level| {
+            eac.encode(pixels[from..], levelSide(level), out[to..]);
+            from += levelBytes(false, level);
+            to += levelBytes(true, level);
+        }
+    }
+
+    fn fill(work: *const Work, l: usize, pixels: []u8) bool {
+        const top = pixels[0 .. side * side];
+
+        if (matlib.sources[l] == .art) {
+            const ok = decode(work.files[l], top);
+
+            if (!ok) @memset(top, 128);
+
+            shrink(pixels, 1);
+
+            return ok;
+        }
+
+        const half = pixels[side * side ..][0 .. size * size];
+
+        matlib.paint(l, half);
+
+        const ok = l != matlib.asphalt_layer or aggregate(half, work.scan);
+
+        widen(half, top);
+        shrink(pixels, 2);
+
+        return ok;
+    }
+};
+
+fn decode(data: []const u8, out: []u8) bool {
+    if (data.len == 0) return false;
+
+    var image = rl.LoadImageFromMemory(".jpg", data.ptr, @intCast(data.len));
+
+    if (image.data == null) return false;
+
+    defer rl.UnloadImage(image);
+
+    if (image.width != side or image.height != side) return false;
+    if (image.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE);
+    if (image.data == null) return false;
+
+    const gray: [*]const u8 = @ptrCast(image.data);
+
+    @memcpy(out, gray[0 .. side * side]);
+
+    return true;
+}
+
+fn aggregate(pixels: []u8, source: []const u8) bool {
+    if (source.len == 0) return false;
+
+    var image = rl.LoadImageFromMemory(".png", source.ptr, @intCast(source.len));
+
+    if (image.data == null) return false;
+
+    defer rl.UnloadImage(image);
+
+    rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    rl.ImageResize(&image, size, size);
+
+    if (image.data == null or image.width != size or image.height != size) return false;
+
+    const rgba: [*]const u8 = @ptrCast(image.data);
+
+    for (pixels, 0..) |*dst, i| {
+        const grit: i32 = rgba[i * 4];
+        const sharp: i32 = std.math.clamp(128 + @divTrunc((grit - 128) * 7, 5), 0, 255);
+        const mixed: i32 = @divTrunc(sharp * 5 + @as(i32, dst.*) * 3, 8);
+        const crack: i32 = road_cracks[i];
+
+        dst.* = @intCast(@max(0, mixed - @divTrunc(mixed * crack, 255 * 2)));
+    }
+
+    return true;
+}
+
+fn widen(source: []const u8, out: []u8) void {
+    for (0..side) |y| {
+        const near_y = y / 2;
+        const far_y = (near_y + (if (y % 2 == 0) size - 1 else 1)) % size;
+
+        for (0..side) |x| {
+            const near_x = x / 2;
+            const far_x = (near_x + (if (x % 2 == 0) size - 1 else 1)) % size;
+            const near = @as(u32, source[near_y * size + near_x]) * 3 + source[near_y * size + far_x];
+            const far = @as(u32, source[far_y * size + near_x]) * 3 + source[far_y * size + far_x];
+
+            out[y * side + x] = @intCast((near * 3 + far + 8) / 16);
+        }
+    }
+}
+
+fn shrink(pixels: []u8, first: usize) void {
+    var at: usize = 0;
+
+    for (0..levels - 1) |level| {
+        const n = levelSide(level);
+        const next = at + n * n;
+        const half = n / 2;
+
+        if (level + 1 >= first) {
+            for (0..half) |y| {
+                const upper = pixels[at + y * 2 * n ..][0..n];
+                const lower = pixels[at + (y * 2 + 1) * n ..][0..n];
+
+                for (0..half) |x| {
+                    const sum = @as(u32, upper[x * 2]) + upper[x * 2 + 1] + lower[x * 2] + lower[x * 2 + 1];
+
+                    pixels[next + y * half + x] = @intCast((sum + 2) / 4);
+                }
+            }
+        }
+
+        at = next;
+    }
+}
+
+fn compressed() bool {
+    return assets.mobile or std.c.getenv("DF_EAC") != null;
+}
+
+fn read(name: [:0]const u8) []const u8 {
+    var len: c_int = 0;
+    const raw = rl.LoadFileData(name.ptr, &len);
+
+    if (raw == null) return &.{};
+
+    if (len <= 0) {
+        rl.UnloadFileData(raw);
+
+        return &.{};
+    }
+
+    return raw[0..@intCast(len)];
+}
+
+fn release(data: []const u8) void {
+    if (data.len > 0) rl.UnloadFileData(@constCast(data.ptr));
+}
+
+pub fn load() c_uint {
+    const began = rl.GetTime();
+    var beat = Beat{ .last = began };
+
+    const small = compressed();
+    const pixels = std.heap.page_allocator.alloc(u8, span(small) * matlib.slices) catch return 0;
+
+    defer std.heap.page_allocator.free(pixels);
+
+    var work = Work{ .out = pixels, .small = small };
+    var path: [1024]u8 = undefined;
+    var key = std.hash.Wyhash.init(matlib.key() +% version * 2 +% @intFromBool(small));
+
+    defer {
+        for (work.files) |data| release(data);
+
+        release(work.scan);
+    }
+
+    work.scan = read(assets.file(&path, road_scan));
+    key.update(work.scan);
+    key.update(road_cracks);
+
+    for (matlib.sources, &work.files) |source, *data| {
+        if (source != .art) continue;
+
+        var name: [64]u8 = undefined;
+
+        data.* = read(assets.file(&path, std.fmt.bufPrint(&name, "textures/matlib/{s}.jpg", .{source.art}) catch continue));
+        key.update(std.mem.asBytes(&data.len));
+        key.update(data.*);
+        beat.pace();
+    }
+
+    beat.pace();
+
+    const stamp = key.final();
+    var saved = Aside{ .pixels = pixels, .stamp = stamp, .reading = true };
+
+    saved.begin();
+    saved.finish(&beat);
+
+    const hit = saved.hit;
+
+    if (!hit) work.build(&beat);
+
+    const ready = rl.GetTime();
+    const broken = work.failed.load(.monotonic);
+
+    beat.pace();
+
+    var store = Aside{ .pixels = pixels, .stamp = stamp, .reading = false };
+
+    if (!hit and !broken) store.begin();
+
+    const id = upload(pixels, small, &beat);
+
+    store.finish(&beat);
+
+    const source: [*:0]const u8 = if (hit) "cached" else if (broken) "built with a source missing" else "built";
+
+    rl.TraceLog(rl.LOG_INFO, "materials: %s in %.0f ms, stored and uploaded in %.0f ms, longest pause %.0f ms, %d threads", source, (ready - began) * 1000, (rl.GetTime() - ready) * 1000, beat.longest * 1000, @as(c_int, @intCast(jobs.threads())));
+
+    return id;
+}
+
+fn upload(pixels: []const u8, small: bool, beat: *Beat) c_uint {
+    var id: c_uint = 0;
+
+    while (glGetError() != 0) {}
+
+    glGenTextures(1, &id);
+    glBindTexture(array, id);
+    glPixelStorei(0x0CF5, 1);
+
+    if (small) {
+        glproc.texStorage3D(array, levels, r11, side, side, matlib.slices);
+    } else for (0..levels) |level| {
+        const n: c_int = @intCast(levelSide(level));
+
+        glproc.texImage3D(array, @intCast(level), r8, n, n, matlib.slices, 0, red, unsigned_byte, null);
+    }
+
+    var at: usize = 0;
+    var failed: c_uint = 0;
+
+    for (0..matlib.slices) |l| {
+        for (0..levels) |level| {
+            const n: c_int = @intCast(levelSide(level));
+            const data = pixels[at..][0..levelBytes(small, level)];
+
+            if (small) {
+                glproc.compressedTexSubImage3D(array, @intCast(level), @intCast(l), n, n, 1, r11, @intCast(data.len), data.ptr);
+            } else {
+                glproc.texSubImage3D(array, @intCast(level), 0, 0, @intCast(l), n, n, 1, red, unsigned_byte, data.ptr);
+            }
+
+            at += data.len;
+        }
+
+        if (l % 5 == 4) {
+            glPixelStorei(0x0CF5, 4);
+            glBindTexture(array, 0);
+
+            if (failed == 0) failed = glGetError();
+
+            beat.pace();
+
+            while (glGetError() != 0) {}
+
+            glBindTexture(array, id);
+            glPixelStorei(0x0CF5, 1);
+        }
+    }
+
+    glTexParameteri(array, 0x2802, 0x2901);
+    glTexParameteri(array, 0x2803, 0x2901);
+    glTexParameteri(array, 0x2800, 0x2601);
+    glTexParameteri(array, 0x2801, 0x2703);
+    glTexParameteri(array, 0x813D, levels - 1);
+
+    if (failed == 0) failed = glGetError();
+
+    glTexParameteri(array, 0x84FE, if (assets.mobile) 4 else 16);
+    _ = glGetError();
+    glPixelStorei(0x0CF5, 4);
+    glBindTexture(array, 0);
+
+    if (failed != 0) {
+        rl.TraceLog(rl.LOG_WARNING, "materials: upload failed 0x%x", failed);
+        rlgl.rlUnloadTexture(id);
+
+        return 0;
+    }
+
+    return id;
+}
+
+const Top = struct {
+    pixels: []const u8,
+    out: []u8,
+
+    const parts = 16;
+
+    fn run(top: *Top, index: usize) void {
+        const tall = side / 4 / parts;
+
+        eac.rows(top.pixels, side, top.out, index * tall, (index + 1) * tall);
+    }
+};
+
+pub fn putTop(l: usize, source: *const [size * size]u8) void {
+    const pixels = std.heap.page_allocator.alloc(u8, side * side) catch return;
+
+    defer std.heap.page_allocator.free(pixels);
+
+    widen(source, pixels);
+
+    if (!compressed()) {
+        glproc.texSubImage3D(array, 0, 0, 0, @intCast(l), side, side, 1, red, unsigned_byte, pixels.ptr);
+
+        return;
+    }
+
+    const blocks = std.heap.page_allocator.alloc(u8, eac.bytes(side)) catch return;
+
+    defer std.heap.page_allocator.free(blocks);
+
+    var top = Top{ .pixels = pixels, .out = blocks };
+
+    jobs.each(Top.parts, &top, Top.run);
+    glproc.compressedTexSubImage3D(array, 0, @intCast(l), side, side, 1, r11, @intCast(blocks.len), blocks.ptr);
+}

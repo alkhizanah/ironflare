@@ -32,7 +32,8 @@ pub const def: api.Def = .{
     .spots = setSpots,
     .props = &k.table,
     .palette = .{
-        .sun_dir = .{ -0.61, 0.69, -0.39 },
+        .sun_dir = .{ -0.528, 0.689, -0.497 },
+        .sun_elevation = 0.76,
         .sun_tint = .{ 1.10, 1.02, 0.92 },
         .grade_tint = .{ 1, 1, 1 },
         .grade_sat = 1.12,
@@ -43,14 +44,14 @@ pub const def: api.Def = .{
         .shade_tint = .{ 0.92, 0.97, 1.04 },
         .zenith = .{ 0.12, 0.33, 0.58 },
         .ao = 0.72,
-        .sun_light = .{ 0.85, 0.76, 0.63 },
-        .sky_fill = .{ 0.62, 0.70, 0.78 },
+        .sun_light = .{ 1.06, 0.94, 0.78 },
+        .sky_fill = .{ 0.54, 0.63, 0.74 },
         .ground_fill = .{ 0.60, 0.59, 0.55 },
         .haze = 0.36,
         .sun_disk = 0.82,
         .fog_start = 35,
         .cloud_horizon = 0.20,
-        .sky = "tropic_cumulus",
+        .sky = "harbour_noon",
         .sky_sun = 0.60,
         .sky_blend = 0.61,
     },
@@ -61,6 +62,8 @@ pub const def: api.Def = .{
     .grip = 0.84,
     .scatter = .{ .flowers = 0, .litter = 0, .pebbles = 0.45 },
 };
+
+pub var noon = true;
 
 const sea_y: f32 = 0.35;
 const pier_x: f32 = 46;
@@ -89,6 +92,13 @@ fn villageOut(x: f32, z: f32) f32 {
     const dz = @max(vz0 - z, z - z1, 0);
 
     return @sqrt(dx * dx + dz * dz);
+}
+
+fn villageInset(x: f32, z: f32) f32 {
+    const x1 = vx0 + cell * @as(f32, @floatFromInt(cols));
+    const z1 = vz0 + cell * @as(f32, @floatFromInt(rows));
+
+    return @min(@min(x - vx0, x1 - x), @min(z - vz0, z1 - z));
 }
 
 fn rowLevel(r: i32) f32 {
@@ -224,9 +234,11 @@ fn height(x: f32, z: f32) f32 {
 
     if (cd < 0) return sea_y - 0.02 - 1.1 * tr.smooth(0, 3.8, -cd);
 
+    if (z < vz0 + 1.5 and @abs(x - pier_x) < 8) return sea_y - 1.12;
+
     const out = villageOut(x, z);
 
-    if (out <= 0) return rowLevel(rowOf(z)) - 0.25;
+    if (out <= 0) return rowLevel(rowOf(z)) - 0.25 + 0.17 * tr.smooth(0.4, 1.6, villageInset(x, z));
 
     const quayside = z < vz0 + 20 and @abs(x) < quay_end + 2;
     var land = landHeight(x, z);
@@ -246,7 +258,9 @@ pub fn offshore(x: f32, z: f32) f32 {
     const px = @max(@abs(x - pier_x) - 2.2, 0);
     const pz = @max(-api.arena_half - z, z - vz0, 0);
 
-    const open = @max((squareNorm(x, z) - islandEdge(x, z)) * 1.5, (vz0 - z) * 6.0);
+    const quay = vz0 - z;
+    const drop = @min(quay * 6.0, 6.6 + (quay - 1.1) * 0.8);
+    const open = @max((squareNorm(x, z) - islandEdge(x, z)) * 1.5, drop);
 
     return @min(open, @sqrt(px * px + pz * pz) * 2.2);
 }
@@ -258,12 +272,67 @@ fn water(x: f32, z: f32) bool {
 fn waterColor(cd: f32, x: f32, z: f32) api.Rgb {
     const d = -cd;
     const wave = tr.fbm(x * 0.05 + 3, z * 0.05 - 4) * 0.12 + 0.94;
-    const shallow = [3]f32{ 118, 214, 206 };
-    const mid = [3]f32{ 42, 168, 182 };
-    const deep = [3]f32{ 34, 112, 150 };
-    const c = if (d < 10) mix3(shallow, mid, tr.smooth(0, 10, d)) else mix3(mid, deep, tr.smooth(10, 45, d));
+    const shoal = mix3(.{ 182, 165, 141 }, .{ 92, 178, 166 }, tr.smooth(0.4, 4, d));
+    const deep = [3]f32{ 34, 96, 126 };
 
-    return shade(mix3(.{ 164, 168, 142 }, c, tr.smooth(2, 4, d)), wave);
+    return shade(mix3(shoal, deep, tr.smooth(5, 18, d)), wave);
+}
+
+fn speck(i: i32, j: i32) f32 {
+    var n: u32 = @bitCast(i *% 374761393 +% j *% 668265263);
+    n = (n ^ (n >> 13)) *% 1274126177;
+
+    return @as(f32, @floatFromInt((n ^ (n >> 16)) & 0xffff)) / 65535;
+}
+
+fn tuft(x: f32, z: f32, size: f32) f32 {
+    const u = x / size;
+    const v = z / size;
+    const iu = @floor(u);
+    const iv = @floor(v);
+    var best: f32 = 0;
+
+    for ([_]f32{ -1, 0, 1 }) |di| {
+        for ([_]f32{ -1, 0, 1 }) |dj| {
+            const i: i32 = @intFromFloat(iu + di);
+            const j: i32 = @intFromFloat(iv + dj);
+            const reach = 0.42 + 0.38 * speck(i + 91, j - 17);
+            const away = @sqrt(squared(u - iu - di - speck(i, j)) + squared(v - iv - dj - speck(j + 53, i)));
+
+            best = @max(best, 1 - away / reach);
+        }
+    }
+
+    return best;
+}
+
+fn squared(v: f32) f32 {
+    return v * v;
+}
+
+fn swell(x: f32, z: f32) f32 {
+    return 0.60 * tuft(x, z, 0.95) + 0.50 * tuft(x + 37, z - 11, 0.5) + 0.5 * tr.fbm(x * 0.9 + 17, z * 0.9 - 23);
+}
+
+fn meadow(x: f32, z: f32, bare: f32) [3]f32 {
+    const reach = 0.2;
+    const patch = tr.fbm(x * 0.11 + 17, z * 0.11 - 3);
+    const fine = tr.fbm(x * 0.9 - 7, z * 0.9 + 5);
+    const clump = tuft(x, z, 0.95);
+    const blade = tuft(x + 37, z - 11, 0.5);
+    const soil = mix3(.{ 164, 135, 92 }, .{ 150, 121, 79 }, fine);
+    const straw = mix3(.{ 147, 120, 68 }, .{ 137, 112, 61 }, tr.smooth(0.3, 0.7, patch));
+    const green = mix3(.{ 110, 109, 55 }, .{ 124, 117, 60 }, fine);
+    const cover = tr.smooth(0.02, 0.36, @max(clump, blade * 0.85) + 0.24 + (patch - 0.5) * 0.6 - bare);
+    const kind = speck(@intFromFloat(@floor(x / 1.9)), @intFromFloat(@floor(z / 1.9)));
+    const fresh = tr.smooth(0.46, 0.62, patch * 0.72 + kind * 0.40) * tr.smooth(0.05, 0.35, clump);
+    var c = mix3(soil, mix3(straw, green, fresh * 0.55), cover);
+
+    if (speck(@intFromFloat(@floor(x / 0.44)), @intFromFloat(@floor(z / 0.44))) > 0.965 - bare * 0.08) c = mix3(c, .{ 206, 190, 160 }, 0.6);
+
+    const lit = std.math.clamp((swell(x + reach * 0.706, z - reach * 0.708) - swell(x - reach * 0.706, z + reach * 0.708)) * -0.75, -0.30, 0.14);
+
+    return .{ c[0] * (1 + lit), c[1] * (1 + lit), c[2] * (1 + lit * 0.9) };
 }
 
 fn groundColor(x: f32, z: f32) api.Rgb {
@@ -286,8 +355,8 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     if (z < vz0 + 20 and @abs(x) < quay_end + 2) return shade(mix3(.{ 204, 189, 159 }, .{ 188, 172, 142 }, fleck), light);
 
     if (h < sea_y + 1.4 and cd < 9) {
-        const shingle = mix3(.{ 188, 184, 159 }, .{ 213, 193, 150 }, fleck);
-        return shade(mix3(.{ 134, 145, 131 }, shingle, tr.smooth(0.1, 3.8, cd)), light);
+        const shingle = mix3(.{ 200, 184, 148 }, .{ 214, 194, 152 }, fleck);
+        return shade(mix3(.{ 182, 165, 141 }, shingle, tr.smooth(0.1, 3.8, cd)), light);
     }
 
     const g = groveMask(x, z);
@@ -310,11 +379,11 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const dry = tr.fbm(x * 0.03 + 40, z * 0.03 - 12);
     const maquis = tr.smooth(0.4, 0.66, tr.fbm(x * 0.09 + 17, z * 0.09 - 3) + (fleck - 0.5) * 0.22);
     const straw = mix3(.{ 160, 150, 108 }, .{ 187, 170, 126 }, tr.smooth(0.31, 0.67, dry));
-    const hillside = mix3(straw, .{ 98, 109, 72 }, maquis);
+    const hillside = if (noon) meadow(x, z, tr.smooth(0.12, 0.34, slope) * 0.3) else mix3(straw, .{ 98, 109, 72 }, maquis);
     // Cultivated terraces keep a strip of dry earth between each grassy bank.
     const row = @sin(h * 1.65 + x * 0.22 + fleck * 1.3);
     const tilth = mix3(.{ 146, 119, 87 }, .{ 137, 143, 96 }, tr.smooth(-0.64, 0.38, row));
-    const field = mix3(hillside, tilth, g * 0.92);
+    const field = mix3(hillside, tilth, g * @as(f32, if (noon) 0.45 else 0.92));
     const ledge = tr.smooth(0.16, 0.42, slope + (fleck - 0.5) * 0.16);
     const base = mix3(field, .{ 176, 171, 150 }, ledge * 0.88);
     const path = mix3(.{ 184, 160, 121 }, .{ 206, 187, 148 }, fleck);
@@ -1474,6 +1543,94 @@ fn wildClumps(b: *Builder) void {
     }
 }
 
+const Move = struct { kind: K, from: [2]f32, to: [2]f32, scale: f32 = 0, yaw: f32 = 0, y: f32 = 0 };
+
+const moves = [_]Move{
+    .{ .kind = .olive, .from = .{ 30.5, 17.5 }, .to = .{ 20.6, 13.6 }, .scale = 1.05 },
+    .{ .kind = .olive, .from = .{ 33.0, 12.5 }, .to = .{ 22.9, 9.4 }, .scale = 0.95 },
+    .{ .kind = .pine, .from = .{ 17.5, 53.5 }, .to = .{ 9.8, 51.6 }, .scale = 1.15 },
+    .{ .kind = .pine, .from = .{ 22.8, 58.0 }, .to = .{ 3.4, 54.4 }, .scale = 1.0 },
+    .{ .kind = .rock, .from = .{ 20.4, 50.0 }, .to = .{ 19.4, 32.4 }, .scale = 1.05 },
+    .{ .kind = .rock, .from = .{ 14.02, 43.3 }, .to = .{ 17.4, 34.9 }, .scale = 0.62 },
+    .{ .kind = .rock, .from = .{ 16.57, 45.3 }, .to = .{ 11.4, 42.4 }, .scale = 0.85 },
+    .{ .kind = .bush, .from = .{ 15.46, 35.19 }, .to = .{ 12.6, 38.6 }, .scale = 1.0 },
+    .{ .kind = .bush, .from = .{ 13.85, 35.5 }, .to = .{ 30.5, 17.5 }, .scale = 0.5 },
+    .{ .kind = .bougain, .from = .{ 30.8, -25.1 }, .to = .{ 28.1, -38.06 }, .scale = 1.15, .yaw = std.math.pi, .y = 4.6 },
+};
+
+fn rearrange(b: *Builder) void {
+    for (moves) |m| {
+        for (b.placed.items) |*p| {
+            if (p.kind != of(m.kind) or dist(p.pos.x, p.pos.z, m.from) > 0.3) continue;
+
+            const old = p.*;
+            const sunk: f32 = if (m.kind == .rock) 0.34 * m.scale else if (m.kind == .bush) 0.05 else 0;
+
+            p.pos = vec(m.to[0], if (m.y != 0) m.y else tr.height(m.to[0], m.to[1]) - sunk, m.to[1]);
+            p.scale = m.scale;
+
+            if (m.yaw != 0) p.yaw = m.yaw;
+
+            if (m.y == 0) shiftSolid(b, old.pos, p.pos, m.scale / old.scale);
+
+            break;
+        }
+    }
+}
+
+fn shiftSolid(b: *Builder, from: Vec3, to: Vec3, grow: f32) void {
+    for (b.solids.items) |*s| {
+        const bb = s.shape.bounds();
+
+        if (dist((bb.min.x + bb.max.x) * 0.5, (bb.min.z + bb.max.z) * 0.5, .{ from.x, from.z }) > 0.35 or bb.max.x - bb.min.x > 4) continue;
+
+        switch (s.shape) {
+            .box => |*q| {
+                q.min = to.add(q.min.sub(from).scale(grow));
+                q.max = to.add(q.max.sub(from).scale(grow));
+            },
+            .cylinder => |*q| {
+                q.base = to.add(q.base.sub(from).scale(grow));
+                q.radius *= grow;
+                q.height *= grow;
+            },
+            else => {},
+        }
+
+        return;
+    }
+}
+
+var shade_list: [80]wd.Placement = undefined;
+
+pub fn casters() []const wd.Placement {
+    if (!noon or tr.current != .islands) return &.{};
+
+    var n: usize = 0;
+    var t: i32 = 1;
+
+    while (t < tiers) : (t += 1) {
+        const lz = cellZ(4 + (t - 1) * 2);
+        const floor = y0 + @as(f32, @floatFromInt(t)) * tier;
+        var c: i32 = 1;
+
+        while (c < cols) : (c += 2) {
+            const x = cellX(c);
+            const r = hrand(x, lz, 91);
+
+            shade_list[n] = .{ .kind = of(.pine), .pos = vec(x + 5.4 + (r - 0.5) * 3.2, floor - 3.0, lz - 3.0 - r * 0.9), .yaw = r * 19, .scale = 0.86 + 0.26 * hrand(x, lz, 93) };
+            n += 1;
+        }
+    }
+
+    for ([_][4]f32{ .{ 63.5, 1.0, -53.4, 0.98 }, .{ 56.0, 1.0, -52.8, 0.84 }, .{ 14.0, 1.0, -53.0, 0.84 }, .{ -18.0, 1.0, -52.4, 0.88 }, .{ -5.0, 1.0, -53.6, 0.96 }, .{ -31.0, 1.0, -53.2, 0.98 }, .{ 33.0, 1.0, -53.4, 0.92 } }) |q| {
+        shade_list[n] = .{ .kind = of(.pine), .pos = vec(q[0], q[1] - 2.9, q[2]), .yaw = q[0], .scale = q[3] };
+        n += 1;
+    }
+
+    return shade_list[0..n];
+}
+
 fn build(b: *Builder) void {
     @memset(&occ, 0);
     wd.kit_loot = .empty;
@@ -1493,6 +1650,7 @@ fn build(b: *Builder) void {
     landmarks(b);
     routeCover(b);
     wildClumps(b);
+    rearrange(b);
 
     for (open_spawns) |p| {
         spawnAt(b, p[0], tr.height(p[0], p[1]), p[1], std.math.atan2(-p[0], -p[1]));

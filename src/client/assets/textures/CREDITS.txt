@@ -9,7 +9,6 @@ cobble: PavingStones151 https://ambientcg.com/view?id=PavingStones151
 tiles: RoofingTiles013A https://ambientcg.com/view?id=RoofingTiles013A
 planks: WoodFloor064 https://ambientcg.com/view?id=WoodFloor064
 paintwood: PaintedWood008C https://ambientcg.com/view?id=PaintedWood008C
-metal: MetalPlates006 https://ambientcg.com/view?id=MetalPlates006
 corrugated: CorrugatedSteel009 https://ambientcg.com/view?id=CorrugatedSteel009
 concrete: Concrete049 https://ambientcg.com/view?id=Concrete049
 asphalt: Asphalt033 https://ambientcg.com/view?id=Asphalt033
@@ -21,3 +20,29 @@ snow: Snow015 https://ambientcg.com/view?id=Snow015
 thatch: ThatchedRoof001A https://ambientcg.com/view?id=ThatchedRoof001A
 road cracks: Road, Avenue, street by Mehdi Shahsavan (CC Attribution 4.0) https://sketchfab.com/3d-models/road--avenue--street-7f657c3eceb343ceaf5e542c50dab27a
 plants (leaves, flowers, soil): painted for Ironflare by tools/blender/vegetation/plant_sheet.py
+
+Shared material layers (textures/matlib), built by tools/matlib/layers.py from Poly Haven textures (CC0 1.0, https://polyhaven.com):
+https://polyhaven.com/a/brushed_concrete: concrete, precast
+https://polyhaven.com/a/clay_plaster: adobe
+https://polyhaven.com/a/cliff_side: strata
+https://polyhaven.com/a/concrete_wall_006: cinder, concrete, panel, precast
+https://polyhaven.com/a/dark_wood: woodgrain
+https://polyhaven.com/a/green_metal_rust: paintmetal, shopglass, shutter
+https://polyhaven.com/a/hessian_230: canvas, netmesh
+https://polyhaven.com/a/old_planks_02: logs, planks, wood
+https://polyhaven.com/a/oriented_strand_board: osb
+https://polyhaven.com/a/painted_plaster_wall: plaster, storey, stucco
+https://polyhaven.com/a/red_plaster_weathered: adobe
+https://polyhaven.com/a/rock_08: barrel, flagstone, rustplate, shingle, stone
+https://polyhaven.com/a/rock_boulder_dry: rock, stone
+https://polyhaven.com/a/rock_face_03: rock
+https://polyhaven.com/a/rough_concrete: cinder
+https://polyhaven.com/a/rough_linen: fabric
+https://polyhaven.com/a/rough_wood: endgrain, logs, planks, wood, woodgrain
+https://polyhaven.com/a/rust_coarse_01: rustplate
+https://polyhaven.com/a/sandstone_cracks: adobe
+https://polyhaven.com/a/snow_02: snow
+https://polyhaven.com/a/white_stucco: panel, stucco
+https://polyhaven.com/a/white_stucco_02: plaster, winglass
+https://polyhaven.com/a/wood_planks_grey: planks, wood
+endgrain log ends: TreeEnd005, ambientCG (CC0 1.0) https://ambientcg.com/view?id=TreeEnd005

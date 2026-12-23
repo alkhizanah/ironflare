@@ -7,10 +7,10 @@ const icons = @import("icons.zig");
 const vehicleart = @import("vehicleart.zig");
 const assets = @import("assets.zig");
 const theme = @import("theme.zig");
-const kit = @import("kit.zig");
 const mips = @import("mips.zig");
 const app = @import("main.zig");
 const gfx = @import("gfx.zig");
+const garagepaint = @import("garagepaint.zig");
 
 const vehicle = shared.vehicle;
 const Vec3 = shared.math.Vec3;
@@ -26,10 +26,12 @@ const Stage = enum { empty, body, parts, ready };
 var shader: ?rl.Shader = null;
 var view_loc: c_int = 0;
 var rim_loc: c_int = 0;
-var paint_shaders: [2]?gfx.PreviewPaint = @splat(null);
-var paint: ?gfx.PreviewPaint = null;
-var glass_shader: ?rl.Shader = null;
-var glass_view: c_int = 0;
+var paint: ?garagepaint.Paint = null;
+var stand: ?garagepaint.Floor = null;
+var samples: garagepaint.Samples = .{};
+var painted = false;
+var glow: ?rl.Model = null;
+var object_normals = false;
 var target: ?rl.RenderTexture2D = null;
 var target_ready = false;
 var art: vehicleart.Art = .{};
@@ -74,7 +76,7 @@ pub const Warmup = struct {
 
         if (stage == .ready and !target_ready) {
             if (!prepareTarget(w.area)) {
-                scene(loaded, target.?, yaw, true, 1.08);
+                scene(loaded, target.?, stageCamera(loaded, target.?, yaw, true, 1.08), true);
                 target_ready = true;
             }
 
@@ -145,7 +147,11 @@ fn drop() void {
     art.unload();
     art = .{};
     stage = .empty;
-    paint = null;
+    painted = false;
+
+    if (glow) |g| rl.UnloadModel(g);
+
+    glow = null;
 }
 
 pub fn release() void {
@@ -167,15 +173,14 @@ pub fn release() void {
 
     shader = null;
 
-    for (&paint_shaders) |*p| {
-        if (p.*) |sh| rl.UnloadShader(sh.shader);
-        p.* = null;
-    }
+    if (paint) |p| rl.UnloadShader(p.shader);
+
     paint = null;
 
-    if (glass_shader) |s| rl.UnloadShader(s);
+    if (stand) |f| rl.UnloadShader(f.shader);
 
-    glass_shader = null;
+    stand = null;
+    samples.release();
 }
 
 fn step(kind: usize, dt: f32) bool {
@@ -211,8 +216,12 @@ fn step(kind: usize, dt: f32) bool {
                 prepareShader();
                 return true;
             }
-            if (glass_shader == null and art.models[loaded].?.glass != null) {
-                prepareGlass();
+            if (paint == null) {
+                paint = garagepaint.Paint.init();
+                return true;
+            }
+            if (stand == null) {
+                stand = garagepaint.Floor.init();
                 return true;
             }
             preparePaint(loaded);
@@ -279,10 +288,38 @@ fn meshNormalsOnly(kind: usize, part_name: []const u8, maps: ?gfx.CarMaps) bool 
 fn preparePaint(kind: usize) void {
     const ha = art.models[kind] orelse return;
     if (ha.shine == null) return;
-    const flat = meshNormalsOnly(kind, "body", ha.shine) and meshNormalsOnly(kind, "wheel", ha.wheel_shine) and meshNormalsOnly(kind, "wheelR", ha.rear_shine);
-    const slot = &paint_shaders[@intFromBool(flat)];
-    if (slot.* == null) slot.* = gfx.PreviewPaint.init(flat);
-    paint = slot.*;
+    if (paint == null) paint = garagepaint.Paint.init();
+
+    loadGlow(kind);
+
+    if (assets.mobile) {
+        vehicleart.crisp(ha.body, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+
+        if (ha.wheel) |w| vehicleart.crisp(w, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        if (ha.rear) |w| vehicleart.crisp(w, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    }
+
+    object_normals = !(meshNormalsOnly(kind, "body", ha.shine) and meshNormalsOnly(kind, "wheel", ha.wheel_shine) and meshNormalsOnly(kind, "wheelR", ha.rear_shine));
+    painted = true;
+}
+
+fn loadGlow(kind: usize) void {
+    if (glow != null or vehicle.specs[kind].class == .bike) return;
+
+    var name_buf: [128]u8 = undefined;
+    var path_buf: [640]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "cars/{s}/lamps.glb", .{vehicleart.heroes[kind].dir}) catch return;
+    const path = assets.file(&path_buf, name);
+
+    if (!assets.exists(path)) return;
+
+    const model = rl.LoadModel(path.ptr);
+
+    if (model.meshCount == 0) return;
+
+    if (model.materials[@intCast(model.meshMaterial[0])].maps[rl.MATERIAL_MAP_ALBEDO].texture.id <= 1) return rl.UnloadModel(model);
+
+    glow = model;
 }
 
 fn prepareShader() void {
@@ -292,76 +329,40 @@ fn prepareShader() void {
     rim_loc = rl.GetShaderLocation(sh, "rimColor");
 }
 
-const platform_circle = blk: {
-    var points: [49][2]f32 = undefined;
-    for (0..48) |i| {
-        const angle = @as(f32, @floatFromInt(i)) * (2 * std.math.pi / 48.0);
-        points[i] = .{ @cos(angle), @sin(angle) };
-    }
-    points[48] = points[0];
-    break :blk points;
+const Shot = struct {
+    cam: rl.Camera3D,
+    clear: rl.Color = .{ .r = 0, .g = 0, .b = 0, .a = 0 },
 };
 
-fn stageVertex(x: f32, y: f32, z: f32, color: rl.Color) void {
-    rlgl.rlColor4ub(color.r, color.g, color.b, 255);
-    rlgl.rlVertex3f(x, y, z);
-}
-
-// The old top tier used 256 triangles, including an underside hidden by the
-// lower platform. Its new 240 triangles include a soft chassis contact patch.
-fn platformTop(radius: f32, spec: vehicle.Spec) void {
-    const y = -0.005;
-    const inner_x = @min(radius * 0.78, spec.width * 0.52);
-    const inner_z = @min(radius * 0.83, spec.length * 0.34);
-    const shadow = theme.mix(kit.navy, rl.BLACK, 0.56);
-    const penumbra = theme.mix(kit.navy, kit.raised, 0.14);
-    const edge = theme.mix(kit.raised, kit.muted, 0.12);
-    rlgl.rlBegin(rlgl.RL_TRIANGLES);
-    for (platform_circle[0..48], platform_circle[1..]) |a, b| {
-        stageVertex(0, y, 0, shadow);
-        stageVertex(b[0] * inner_x, y, b[1] * inner_z, penumbra);
-        stageVertex(a[0] * inner_x, y, a[1] * inner_z, penumbra);
-
-        stageVertex(a[0] * inner_x, y, a[1] * inner_z, penumbra);
-        stageVertex(b[0] * inner_x, y, b[1] * inner_z, penumbra);
-        stageVertex(b[0] * radius, y, b[1] * radius, edge);
-        stageVertex(a[0] * inner_x, y, a[1] * inner_z, penumbra);
-        stageVertex(b[0] * radius, y, b[1] * radius, edge);
-        stageVertex(a[0] * radius, y, a[1] * radius, edge);
-
-        stageVertex(a[0] * radius, y, a[1] * radius, edge);
-        stageVertex(b[0] * radius, y, b[1] * radius, edge);
-        stageVertex(b[0] * radius, -0.05, b[1] * radius, kit.navy);
-        stageVertex(a[0] * radius, y, a[1] * radius, edge);
-        stageVertex(b[0] * radius, -0.05, b[1] * radius, kit.navy);
-        stageVertex(a[0] * radius, -0.05, a[1] * radius, kit.navy);
-    }
-    rlgl.rlEnd();
-}
-
-fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32) void {
-    const ha = art.models[kind] orelse return;
-    const h = vehicleart.heroes[kind];
+fn stageCamera(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32) Shot {
     const s = vehicle.specs[kind];
-
-    if (shader == null) prepareShader();
-
     const aspect = @as(f32, @floatFromInt(to.texture.width)) / @as(f32, @floatFromInt(to.texture.height));
     const half = @tan(fovy * std.math.pi / 360);
     const wide = if (floor) 0.5 * @sqrt(s.length * s.length + s.width * s.width) else 0.5 * (s.length * @abs(@sin(angle)) + s.width * @abs(@cos(angle)));
     const tall = @max(s.height, if (s.class == .bike) @as(f32, 1.25) else 0) * 0.5 + @sin(pitch) * wide * 0.7;
     const distance = @max(wide / (half * aspect), tall / half) / fill + wide * 0.5;
     const aim = vec(0, s.height * (if (floor) @as(f32, 0.28) else 0.46), 0);
-    const back = vec(@sin(angle) * @cos(pitch), @sin(pitch), @cos(angle) * @cos(pitch));
-    const eye = aim.add(back.scale(distance));
-    const cam: rl.Camera3D = .{
+    const eye = aim.add(vec(@sin(angle) * @cos(pitch), @sin(pitch), @cos(angle) * @cos(pitch)).scale(distance));
+
+    return .{ .cam = .{
         .position = .{ .x = eye.x, .y = eye.y, .z = eye.z },
         .target = .{ .x = aim.x, .y = aim.y, .z = aim.z },
         .up = .{ .x = 0, .y = 1, .z = 0 },
         .fovy = fovy,
         .projection = rl.CAMERA_PERSPECTIVE,
-    };
-    const look = back.neg();
+    } };
+}
+
+fn scene(kind: usize, to: rl.RenderTexture2D, shot: Shot, floor: bool) void {
+    const ha = art.models[kind] orelse return;
+    const h = vehicleart.heroes[kind];
+    const s = vehicle.specs[kind];
+    const cam = shot.cam;
+    const eye = vec(cam.position.x, cam.position.y, cam.position.z);
+    const look = vec(cam.target.x, cam.target.y, cam.target.z).sub(eye).normalize();
+
+    if (shader == null) prepareShader();
+
     const direction = [3]f32{ look.x, look.y, look.z };
     const rim = [3]f32{ 0.24, 0.25, 0.26 };
 
@@ -369,21 +370,23 @@ fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32
     rl.SetShaderValue(shader.?, rim_loc, &rim, rl.SHADER_UNIFORM_VEC3);
 
     rl.BeginTextureMode(to);
-    rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+    samples.begin(to.texture.width, to.texture.height);
+    rl.ClearBackground(shot.clear);
     rl.BeginMode3D(cam);
     rlgl.rlEnableDepthTest();
+    rlgl.rlDisableBackfaceCulling();
 
     if (floor) {
-        const reach = wide * 0.96;
+        if (stand == null) stand = garagepaint.Floor.init();
 
-        rl.DrawCylinder(.{ .x = 0, .y = -0.11, .z = 0 }, reach, reach, 0.04, 64, theme.mix(kit.line, kit.muted, 0.22));
-        rl.DrawCylinder(.{ .x = 0, .y = -0.08, .z = 0 }, reach * 0.92, reach * 0.92, 0.04, 64, kit.navy);
-        platformTop(reach * 0.82, s);
-        rlgl.rlDrawRenderBatchActive();
+        const reach = 0.5 * @sqrt(s.length * s.length + s.width * s.width) * 0.96;
+
+        rlgl.rlDisableDepthMask();
+        stand.?.draw(s, reach, h.front, h.rear);
+        rlgl.rlEnableDepthMask();
     }
 
-    rlgl.rlDisableBackfaceCulling();
-    if (paint) |material| material.begin(eye, vehicleart.finishes[kind]);
+    if (painted) paint.?.begin(eye, h.dir);
     part(ha.body, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), ha.shine);
 
     if (ha.fork) |f| {
@@ -410,11 +413,18 @@ fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32
         }
     }
 
-    if (paint != null) gfx.PreviewPaint.end();
-
     if (ha.glass) |g| {
         rlgl.rlDisableDepthMask();
-        drawGlass(g, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), &direction);
+        overlay(g, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), false);
+        rlgl.rlEnableDepthMask();
+    }
+
+    if (glow) |g| {
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlDisableDepthMask();
+        rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+        overlay(g, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), true);
+        rl.EndBlendMode();
         rlgl.rlEnableDepthMask();
     }
 
@@ -422,24 +432,16 @@ fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32
     rlgl.rlEnableBackfaceCulling();
     rl.EndMode3D();
     app.dropDepth(false);
+    samples.resolve(to.id);
     rl.EndTextureMode();
 }
 
-fn prepareGlass() void {
-    const sh = icons.loadCarGlassShader();
-    glass_shader = sh;
-    glass_view = rl.GetShaderLocation(sh, "viewDir");
-}
-
-fn drawGlass(model: rl.Model, transform: rl.Matrix, direction: *const [3]f32) void {
-    if (glass_shader == null) prepareGlass();
-
-    const sh = glass_shader.?;
-    rl.SetShaderValue(sh, glass_view, direction, rl.SHADER_UNIFORM_VEC3);
+fn overlay(model: rl.Model, transform: rl.Matrix, lit: bool) void {
+    if (paint == null) paint = garagepaint.Paint.init();
 
     for (0..@intCast(model.meshCount)) |i| {
         var material = model.materials[@intCast(model.meshMaterial[i])];
-        material.shader = sh;
+        paint.?.overlay(&material, lit);
         rl.DrawMesh(model.meshes[i], material, transform);
     }
 }
@@ -451,20 +453,14 @@ fn part(model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
         m.shader = shader.?;
 
         if (maps) |cm| {
-            if (paint) |material| {
-                if (vehicleart.shine_on) {
-                    m.shader = material.shader;
-                    m.maps[rl.MATERIAL_MAP_METALNESS].texture = cm.maskFor(model.meshMaterial[k]);
-                    m.maps[rl.MATERIAL_MAP_NORMAL].texture = cm.normal;
-                }
-            }
+            if (painted and vehicleart.shine_on) paint.?.material(&m, cm, model.meshMaterial[k], object_normals);
         }
         rl.DrawMesh(model.meshes[k], m, transform);
     }
 }
 
 fn prepareTarget(r: rl.Rectangle) bool {
-    const w: c_int = @intFromFloat(@min(1280, r.width * (if (assets.mobile) @as(f32, 1) else 1.5)));
+    const w: c_int = @intFromFloat(@min(2048, @round(r.width) * (if (assets.mobile) @as(f32, 1) else 2)));
     const h: c_int = @intFromFloat(@as(f32, @floatFromInt(w)) * r.height / r.width);
 
     if (target) |t| {
@@ -488,7 +484,7 @@ pub fn preview(kind: usize, r: rl.Rectangle, dt: f32, turn: f32, alpha: f32) voi
     control(@min(dt, 0.05), r, turn);
 
     if (stage == .ready and !preview_work and !prepareTarget(r)) {
-        scene(loaded, target.?, yaw, true, 1.08);
+        scene(loaded, target.?, stageCamera(loaded, target.?, yaw, true, 1.08), true);
         target_ready = true;
     }
 
@@ -500,7 +496,64 @@ pub fn preview(kind: usize, r: rl.Rectangle, dt: f32, turn: f32, alpha: f32) voi
     rl.DrawTexturePro(tex, src, r, .{ .x = 0, .y = 0 }, 0, theme.fade(rl.WHITE, alpha));
 }
 
+fn lab(path: [:0]const u8) void {
+    const text = rl.LoadFileText(path.ptr) orelse return;
+
+    defer rl.UnloadFileText(text);
+
+    var buf: [512]u8 = undefined;
+    var lines = std.mem.tokenizeScalar(u8, std.mem.span(text), '\n');
+
+    while (lines.next()) |line| {
+        var it = std.mem.tokenizeScalar(u8, line, ' ');
+        const out = it.next() orelse continue;
+        var v: [13]f32 = @splat(0);
+
+        for (&v) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse break) catch 0;
+
+        const kind: usize = @intFromFloat(v[0]);
+        const to = rl.LoadRenderTexture(@intFromFloat(v[1]), @intFromFloat(v[2]));
+
+        defer rl.UnloadRenderTexture(to);
+
+        drop();
+
+        if (!art.addBody(assets.dir(&buf, "cars"), kind)) continue;
+
+        art.addPreviewParts(assets.dir(&buf, "cars"), kind);
+        preparePaint(kind);
+
+        const grey: u8 = @intFromFloat(v[10]);
+        var shot = stageCamera(kind, to, v[11], v[12] > 0, 1.08);
+
+        if (v[9] > 0) shot.cam = .{
+            .position = .{ .x = v[3], .y = v[4], .z = v[5] },
+            .target = .{ .x = v[6], .y = v[7], .z = v[8] },
+            .up = .{ .x = 0, .y = 1, .z = 0 },
+            .fovy = v[9],
+            .projection = rl.CAMERA_PERSPECTIVE,
+        };
+
+        shot.clear = .{ .r = grey, .g = grey, .b = grey, .a = 255 };
+        scene(kind, to, shot, v[12] > 0);
+
+        var image = rl.LoadImageFromTexture(to.texture);
+
+        defer rl.UnloadImage(image);
+
+        rl.ImageFlipVertical(&image);
+
+        var name: [512]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&name, "{s}", .{out}, 0) catch continue;
+        _ = rl.ExportImage(image, file.ptr);
+    }
+
+    drop();
+}
+
 pub fn bake(dir: []const u8) void {
+    if (std.c.getenv("DF_GARAGELAB")) |path| return lab(std.mem.sliceTo(path, 0));
+
     const to = rl.LoadRenderTexture(640, 360);
 
     defer rl.UnloadRenderTexture(to);
@@ -518,7 +571,7 @@ pub fn bake(dir: []const u8) void {
 
         const bike = vehicle.specs[kind].class == .bike;
 
-        scene(kind, to, if (bike) 1.2 else 0.78, false, 0.94);
+        scene(kind, to, stageCamera(kind, to, if (bike) 1.2 else 0.78, false, 0.94), false);
 
         var image = rl.LoadImageFromTexture(to.texture);
 

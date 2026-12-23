@@ -22,7 +22,6 @@ MATERIALS = {
     "snow": ("acg", "Snow006"),
     "gravel": ("ph", "gravel_ground_01"),
     "sand": ("ph", "sand_01"),
-    "frontier_sand": ("ph", "sandy_gravel_02"),
     "dry_ground": ("ph", "dry_ground_rocks"),
     "forest_floor": ("ph", "forest_leaves_04"),
     "dirt": ("ph", "dirt_floor"),

@@ -56,7 +56,9 @@ def atlas_for(path, family, leafy, metadata):
     if kit == "frontier_ph" and (path in rocks or family in rocks):
         return "frontier_rock.jpg"
     if kit == "frontier_bend" and (path in rocks or family in rocks):
-        return "frontier_bend_rock.jpg"
+        return "frontier_rock.jpg"
+    if kit == "frontier_sections" and name.startswith(("cut.", "buttress.")):
+        return "frontier_rock.jpg"
     if kit == "forest" and not path.endswith((".impostor.glb", ".distant.glb")) and name not in {
         "pine.glb", "pine_hp.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb",
         "young.glb", "tent.glb", "walltent.glb", "flower.glb",

@@ -46,10 +46,23 @@ def convert(raw_path, out_dir):
     # Suburb's neutral pavement shows ETC block tint especially clearly.
     # Stretch chroma around the mean before quantization. This linear transform
     # commutes with bilinear and mip filtering. Tag the matching classifier.
-    chroma = name == "japan_lit"
+    chroma = name in ("japan_lit", "construction_lit", "desert_lit")
     if chroma:
         rgb = np.asarray(color, dtype=np.int16)
         expanded = 3 * rgb - (2 * rgb.sum(axis=2, keepdims=True, dtype=np.int16) + 1) // 3
+
+        if name == "construction_lit":
+            mean = rgb.mean(axis=2, keepdims=True)
+            spread = 3 * (rgb - mean)
+            room = np.where(spread > 0, 255 - mean, mean) / np.maximum(np.abs(spread), 1e-3)
+            expanded = np.rint(mean + spread * np.minimum(room.min(axis=2, keepdims=True), 1))
+
+        if name == "desert_lit":
+            mean = rgb.mean(axis=2, keepdims=True) * np.array([1.3, 1, 0.7])
+            spread = 3 * (rgb - mean)
+            room = np.where(spread > 0, 255 - mean, mean) / np.maximum(np.abs(spread), 1e-3)
+            expanded = np.rint(mean + spread * np.minimum(room.min(axis=2, keepdims=True), 1))
+
         color = Image.fromarray(expanded.clip(0, 255).astype(np.uint8))
 
     etc(color, os.path.join(out_dir, f"{name}.etc"))

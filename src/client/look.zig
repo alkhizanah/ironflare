@@ -27,6 +27,10 @@ pub const glsl =
     \\    l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     \\    c += cg[3].rgb * (1.0 - smoothstep(0.0, 0.5, l)) + cg[4].rgb * smoothstep(0.4, 1.0, l);
     \\    c += max(c - 0.72, 0.0) * cg[2].w;
+    \\    float top = max(c.r, max(c.g, c.b));
+    \\    float vivid = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
+    \\    float leaf = smoothstep(0.0, 0.05, c.g - c.b) * smoothstep(-0.06, 0.0, c.g - c.r) * (1.0 - smoothstep(0.32, 0.55, top)) * (1.0 - smoothstep(0.52, 0.72, vivid));
+    \\    c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), leaf * cg[3].w);
     \\#endif
     \\    vec2 d = (q - 0.5) * vec2(1.0, 0.75);
     \\    c *= 1.0 - cg[0].w * smoothstep(0.08, 0.42, dot(d, d) * 2.0);
@@ -86,6 +90,14 @@ pub fn bakeRaceLut(grade: [5][4]f32) bool {
         c += shadows * @as(Rgb, @splat(1 - shared.terrain.smooth(0, 0.5, value)));
         c += highlights * @as(Rgb, @splat(shared.terrain.smooth(0.4, 1, value)));
         c += @max(c - @as(Rgb, @splat(0.72)), zero) * glow;
+
+        const smooth = shared.terrain.smooth;
+        const top = @reduce(.Max, c);
+        const vivid = (top - @reduce(.Min, c)) / @max(top, 0.001);
+        const leaf = smooth(0, 0.05, c[1] - c[2]) * smooth(-0.06, 0, c[1] - c[0]) * (1 - smooth(0.32, 0.55, top)) * (1 - smooth(0.52, 0.72, vivid));
+        const plain: Rgb = @splat(@reduce(.Add, c * luminance));
+
+        c += (plain - c) * @as(Rgb, @splat(leaf * grade[3][3]));
         pixel.* = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), 1 };
     }
 
@@ -134,7 +146,24 @@ pub fn current() Look {
 
     const def = shared.maps.current() orelse return .{};
 
-    return def.palette.look;
+    var look = def.palette.look;
+
+    if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon) {
+        look.gamma = 1.05;
+        look.sat = 0.80;
+        look.lift = .{ 0, 0, 0 };
+        look.shadow = .{ 0, 0.004, 0.006 };
+    }
+
+    if (shared.terrain.current == .desert_race) look.sat = if (shared.maps.forest_race.noon) 0.74 else if (shared.maps.forest_race.dusk) look.sat * 0.80 else look.sat * 1.05;
+
+    if (shared.terrain.current == .forest_race) {
+        look.mute = if (shared.maps.forest_race.noon) 0.55 else 0.35;
+
+        if (shared.maps.forest_race.dusk) look.sat *= 0.76;
+    }
+
+    return look;
 }
 
 fn parse() ?Look {
@@ -178,7 +207,7 @@ pub fn uniforms() [5][4]f32 {
         .{ l.contrast, l.sat, l.gamma, l.vignette },
         .{ l.lift[0], l.lift[1], l.lift[2], if (l.on) 1 else 0 },
         .{ l.gain[0], l.gain[1], l.gain[2], l.glow },
-        .{ l.shadow[0], l.shadow[1], l.shadow[2], 0 },
+        .{ l.shadow[0], l.shadow[1], l.shadow[2], l.mute },
         .{ l.high[0], l.high[1], l.high[2], 0 },
     };
 }

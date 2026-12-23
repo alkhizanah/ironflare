@@ -47,15 +47,15 @@ pub const def: api.Def = .{
         .grade_sat = 1.06,
         .fog = 0.0021,
         .fog_start = 33,
-        .fog_color = .{ 0.64, 0.68, 0.73 },
+        .fog_color = .{ 0.72, 0.60, 0.54 },
         .amb_sky = .{ 0.94, 1.0, 1.08 },
         .amb_ground = .{ 0.80, 0.76, 0.69 },
         .shade_tint = .{ 0.94, 0.98, 1.05 },
-        .zenith = .{ 0.20, 0.315, 0.48 },
+        .zenith = .{ 0.17, 0.265, 0.425 },
         .ao = 0.68,
-        .sun_light = .{ 0.94, 0.78, 0.62 },
-        .sky_fill = .{ 0.62, 0.68, 0.77 },
-        .ground_fill = .{ 0.55, 0.49, 0.45 },
+        .sun_light = .{ 0.969, 0.785, 0.561 },
+        .sky_fill = .{ 0.62, 0.70, 0.81 },
+        .ground_fill = .{ 0.82, 0.78, 0.76 },
         .haze = 0.43,
         .cloud_horizon = 0.23,
         .sun_disk = 0.55,
@@ -87,6 +87,8 @@ fn frontier(b: *Builder) void {
     dressHills(b);
 
     for (b.placed.items) |*p| p.kind = reskin(p.kind);
+
+    loadSeats(b.placed.items);
 }
 
 fn house(b: *Builder, x: f32, z: f32, front: [2]f32, v: usize) void {
@@ -748,6 +750,332 @@ fn loadGround() void {
     ground_loaded = true;
 }
 
+pub var noon = true;
+pub var rain = false;
+pub var house_shade: u8 = 255;
+pub var shed_shade: u8 = 255;
+pub var mesa_shade: u8 = 255;
+
+fn hash2(i: i32, j: i32) f32 {
+    var h: u32 = @bitCast(i *% 374761393 +% j *% 668265263);
+
+    h = (h ^ (h >> 13)) *% 1274126177;
+    h ^= h >> 16;
+
+    return @as(f32, @floatFromInt(h & 0xffff)) / 65535.0;
+}
+
+const sand = [3]f32{ 204, 152, 117 };
+
+fn wheels(offset: f32, wear: f32) f32 {
+    const off = @abs(@abs(offset) - 0.84);
+    const groove = 1 - terrain.smooth(0.05, 0.62, off);
+    const bank = terrain.smooth(0.4, 0.7, off) * (1 - terrain.smooth(0.7, 1.3, off));
+
+    return (groove - 0.55 * bank) * wear;
+}
+
+fn tracks(x: f32, z: f32) f32 {
+    const lane = x - terrain.roadLine(z);
+    const open = 1 - terrain.smooth(72, 84, @abs(z));
+    var out: f32 = 0;
+
+    for ([_][3]f32{ .{ -4.3, 0.9, 0.061 }, .{ -1.5, 1.3, 0.047 }, .{ 1.1, 1.0, 0.055 }, .{ 4.0, 1.2, 0.039 } }, 0..) |car, k| {
+        const turn: f32 = @floatFromInt(k);
+        const wear = open * terrain.smooth(0.34, 0.56, terrain.fbm(z * 0.05 + turn * 17, turn * 5.3)) * (0.7 + 0.6 * terrain.fbm(z * 0.6 + turn * 9, x * 0.6));
+        const drift = (terrain.fbm(z * 0.09 + turn * 31, 7.7) - 0.47) * 2.2;
+
+        out += wheels(lane - car[0] - car[1] * @sin(z * car[2] + turn * 2.1) - drift, wear);
+    }
+
+    return std.math.clamp(out, -0.5, 1.2);
+}
+
+fn cobbles(tone: *[3]f32, x: f32, z: f32, shore: f32) void {
+    const cell: f32 = 1.2;
+    const ci: i32 = @intFromFloat(@floor(x / cell));
+    const cj: i32 = @intFromFloat(@floor(z / cell));
+    const crowd = 0.85 * (1 - terrain.smooth(0.8, 3.4, shore)) * terrain.smooth(0, 0.35, shore);
+    var body: f32 = 0;
+    var lit: f32 = 0;
+    var shade: f32 = 0;
+    var tint: f32 = 0;
+
+    for ([_]i32{ -1, 0, 1 }) |a| {
+        for ([_]i32{ -1, 0, 1 }) |b| {
+            const i = ci + a;
+            const j = cj + b;
+
+            if (hash2(i + 71, j - 13) > crowd) continue;
+
+            const size = 0.36 + 0.3 * hash2(i - 5, j + 29);
+            const px = x - (@as(f32, @floatFromInt(i)) + 0.25 + 0.5 * hash2(i + 3, j + 11)) * cell;
+            const pz = z - (@as(f32, @floatFromInt(j)) + 0.25 + 0.5 * hash2(i + 17, j - 7)) * cell;
+            const turn = hash2(i, j + 41) * 3.1;
+            const u = (px * @cos(turn) + pz * @sin(turn)) / size;
+            const v = (pz * @cos(turn) - px * @sin(turn)) / (size * 0.76);
+            const inside = 1 - terrain.smooth(0.85, 1.2, @sqrt(u * u + v * v));
+            const cast = -0.79 * px - 0.61 * pz;
+            const sx = px - 0.79 * size * 0.8;
+            const sz = pz - 0.61 * size * 0.8;
+
+            shade = @max(shade, 1 - terrain.smooth(size * 0.6, size * 1.1, @sqrt(sx * sx + sz * sz)));
+
+            if (inside > body) {
+                body = inside;
+                lit = cast / size;
+                tint = hash2(i + 9, j + 5);
+            }
+        }
+    }
+
+    for (tone, [_]f32{ 255, 224, 184 }, [_]f32{ 214, 172, 134 }) |*out, pale, dim| {
+        out.* *= 1 - 0.35 * shade;
+        out.* = std.math.lerp(out.*, std.math.lerp(dim, pale, tint) * (1 + 0.24 * std.math.clamp(lit, -1, 1)), body);
+    }
+}
+
+fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
+    const ax = @abs(x);
+    const az = @abs(z);
+    const hill = @max(terrain.smooth(terrain.play - 6, terrain.play + 4, @max(ax, az)), 0.8 * @max(seat[2], seat[5]));
+    const speck = hash2(@intFromFloat(@floor(x / 0.3)), @intFromFloat(@floor(z / 0.3)));
+    const broad = (terrain.fbm(x * 0.05 + 41, z * 0.05 - 12) - 0.47) * 0.34;
+    const drift = (terrain.fbm(x * 0.55 + z * 0.2, z * 0.95 - 7) - 0.47) * 0.42;
+    const along = if (ax > az) z else x;
+    const streak = (terrain.fbm(along * 0.34 + 9, @max(ax, az) * 0.05) - 0.47) * 0.95 * seat[3];
+    const worn = tracks(x, z) * (1 - hill) * (1 - seat[0]);
+    const flint = (speck - 0.5) * std.math.lerp(0.22, 0.28, hill * (1 - seat[3]));
+    const gravel = hill * (1 - seat[3]) * (0.4 + 0.6 * seat[2]);
+    var out = paint;
+
+    for (&out, [_]f32{ 0.86, 0.83, 0.81 }, [_]f32{ 0.98, 0.98, 0.97 }, [_]f32{ 1.0, 1.06, 1.3 }) |*tone, rut, slope, plum| {
+        tone.* *= if (worn > 0) std.math.lerp(1, rut, @min(worn, 1)) else 1 - 0.2 * worn;
+        tone.* *= std.math.lerp(1, slope, hill);
+        tone.* *= 1 + broad + drift + flint + streak;
+        tone.* *= if (streak < 0) 1 - streak * (plum - 1) * 2 else 1;
+    }
+
+    if (noon) {
+        for (&out, [_]f32{ 0.91, 0.945, 0.995 }, [_]f32{ 1.06, 1.07, 1.12 }) |*tone, flat, slope| tone.* *= std.math.lerp(flat, slope, hill);
+    }
+
+    if (rain) {
+        const pool = terrain.fbm(x * 0.3 + 11, z * 0.3 - 37) * 0.6 + terrain.fbm(x * 1.2 - 5, z * 1.2 + 19) * 0.4;
+        const soaked = terrain.smooth(0.475, 0.51, pool);
+
+        for (&out, [_]f32{ 0.74, 0.75, 0.78 }) |*tone, wet| tone.* *= std.math.lerp(1.2, wet, soaked);
+    }
+
+    const shore = -offshore(x, z);
+
+    if (shore > 0.1 and shore < 1.9) {
+        const pebble = terrain.smooth(1.9, 0.7, shore) * terrain.smooth(0.3, 0.55, speck + 0.3 * terrain.smooth(1.4, 0.5, shore));
+
+        for (&out, [_]f32{ 226, 180, 136 }, [_]f32{ 122, 90, 66 }) |*tone, pale, dim| tone.* = std.math.lerp(tone.*, if (speck > 0.5) pale else dim, pebble * 0.8);
+
+        if (!rain) {
+            const dry = 1 - terrain.smooth(0, 1.56, shore);
+
+            for (&out, [_]f32{ 1.27, 1.16, 1.14 }) |*tone, lift| tone.* *= std.math.lerp(1, lift, dry);
+        }
+    } else if (speck > 1 - 0.035 - 0.09 * gravel) {
+        for (&out, [_]f32{ 214, 164, 120 }) |*tone, pale| tone.* = std.math.lerp(tone.*, pale, 0.4);
+    } else if (speck < 0.045 + 0.09 * gravel) {
+        for (&out, [_]f32{ 84, 57, 41 }) |*tone, dim| tone.* = std.math.lerp(tone.*, dim, 0.36);
+    }
+
+    if (shore > 0 and shore < 3.6) cobbles(&out, x, z, shore);
+
+    const peak = @max(out[0], @max(out[1], out[2]));
+
+    if (peak > 250) {
+        for (&out) |*tone| tone.* *= 250 / peak;
+    }
+
+    return out;
+}
+
+const seat_cell: f32 = 0.4;
+const seat_n: usize = 520;
+const seat_half = seat_cell * @as(f32, @floatFromInt(seat_n)) / 2;
+const Seat = struct { dark: u8 = 0, dust: u8 = 0, scree: u8 = 0, cliff: u8 = 0, join: u8 = 0, spill: u8 = 0 };
+
+var seats: []Seat = &.{};
+
+fn seatRect(cx: f32, cz: f32, yaw: f32, rect: [4]f32, scale: f32, weight: f32, dust: f32) void {
+    const c = @cos(yaw);
+    const s = @sin(yaw);
+    const mx = (rect[0] + rect[2]) / 2 * scale;
+    const mz = (rect[1] + rect[3]) / 2 * scale;
+    const hx = (rect[2] - rect[0]) / 2 * scale;
+    const hz = (rect[3] - rect[1]) / 2 * scale;
+    const ox = cx + mx * c + mz * s;
+    const oz = cz - mx * s + mz * c;
+    const reach = @sqrt(hx * hx + hz * hz) + 2.4;
+    const last: f32 = @floatFromInt(seat_n - 1);
+    const x0: usize = @intFromFloat(std.math.clamp((ox - reach + seat_half) / seat_cell, 0, last));
+    const x1: usize = @intFromFloat(std.math.clamp((ox + reach + seat_half) / seat_cell, 0, last));
+    const z0: usize = @intFromFloat(std.math.clamp((oz - reach + seat_half) / seat_cell, 0, last));
+    const z1: usize = @intFromFloat(std.math.clamp((oz + reach + seat_half) / seat_cell, 0, last));
+
+    for (z0..z1 + 1) |j| {
+        for (x0..x1 + 1) |i| {
+            const dx = @as(f32, @floatFromInt(i)) * seat_cell - seat_half - ox;
+            const dz = @as(f32, @floatFromInt(j)) * seat_cell - seat_half - oz;
+            const qx = @abs(dx * c - dz * s) - hx;
+            const qz = @abs(dx * s + dz * c) - hz;
+            const out = @sqrt(@max(qx, 0) * @max(qx, 0) + @max(qz, 0) * @max(qz, 0));
+            const seat = &seats[j * seat_n + i];
+            const inside = @min(@max(qx, qz), 0);
+            const dark = (1 - terrain.smooth(-0.18, 0.2, out + inside)) * weight;
+            const drift = terrain.smooth(0.1, 0.5, out) * (1 - terrain.smooth(0.9, 2.6, out)) * dust;
+
+            seat.dark = @max(seat.dark, @as(u8, @intFromFloat(dark * 255)));
+            seat.dust = @max(seat.dust, @as(u8, @intFromFloat(drift * 255)));
+        }
+    }
+}
+
+fn seatMesa(pl: wd.Placement, info: api.Info) void {
+    const c = @cos(pl.yaw);
+    const s = @sin(pl.yaw);
+    const hx = info.max[0] * pl.scale * 0.8;
+    const hz = info.max[2] * pl.scale * 0.8;
+
+    for (0..seat_n) |j| {
+        for (0..seat_n) |i| {
+            const dx = @as(f32, @floatFromInt(i)) * seat_cell - seat_half - pl.pos.x;
+            const dz = @as(f32, @floatFromInt(j)) * seat_cell - seat_half - pl.pos.z;
+
+            if (@abs(dx) > 36 or @abs(dz) > 36) continue;
+
+            const qx = @max(@abs(dx * c - dz * s) - hx, 0);
+            const qz = @max(@abs(dx * s + dz * c) - hz, 0);
+            const out = @sqrt(qx * qx + qz * qz);
+            const seat = &seats[j * seat_n + i];
+            const join = 1 - terrain.smooth(1, 9, out);
+            const spill = terrain.smooth(0.5, 3, out) * (1 - terrain.smooth(5, 11, out));
+
+            seat.join = @max(seat.join, @as(u8, @intFromFloat(join * 255)));
+            seat.spill = @max(seat.spill, @as(u8, @intFromFloat(spill * 255)));
+        }
+    }
+}
+
+fn seatSlopes() void {
+    const step = 4;
+    const n = seat_n / step;
+    var tops: [n + 1][n + 1]f32 = undefined;
+    var steep: [n][n]f32 = undefined;
+    const cell = seat_cell * step;
+
+    for (0..n + 1) |j| {
+        for (0..n + 1) |i| tops[j][i] = terrain.height(@as(f32, @floatFromInt(i)) * cell - seat_half, @as(f32, @floatFromInt(j)) * cell - seat_half);
+    }
+
+    for (0..n) |j| {
+        for (0..n) |i| {
+            const dx = (tops[j][i + 1] - tops[j][i] + tops[j + 1][i + 1] - tops[j + 1][i]) / (2 * cell);
+            const dz = (tops[j + 1][i] - tops[j][i] + tops[j + 1][i + 1] - tops[j][i + 1]) / (2 * cell);
+
+            steep[j][i] = terrain.smooth(0.75, 1.15, @sqrt(dx * dx + dz * dz));
+        }
+    }
+
+    for (0..seat_n) |j| {
+        for (0..seat_n) |i| {
+            const v = @as(f32, @floatFromInt(j)) / step - 0.5;
+            const u = @as(f32, @floatFromInt(i)) / step - 0.5;
+            const reach = 3;
+            var near: f32 = 0;
+            const cj: isize = @intFromFloat(@round(v));
+            const ci: isize = @intFromFloat(@round(u));
+            var b: isize = cj - reach;
+
+            while (b <= cj + reach) : (b += 1) {
+                var a: isize = ci - reach;
+
+                while (a <= ci + reach) : (a += 1) {
+                    if (a < 0 or b < 0 or a >= n or b >= n) continue;
+
+                    const da = @as(f32, @floatFromInt(a)) - u;
+                    const db = @as(f32, @floatFromInt(b)) - v;
+                    const fall = @max(0, 1 - @sqrt(da * da + db * db) / 3.2);
+
+                    near = @max(near, steep[@intCast(b)][@intCast(a)] * fall);
+                }
+            }
+
+            const seat = &seats[j * seat_n + i];
+
+            seat.scree = @intFromFloat(terrain.smooth(0.08, 0.5, near) * 255);
+            seat.cliff = @intFromFloat(terrain.smooth(0.5, 0.85, near) * 255);
+        }
+    }
+}
+
+fn loadSeats(placed: []const wd.Placement) void {
+    if (seats.len == 0) seats = std.heap.page_allocator.alloc(Seat, seat_n * seat_n) catch return;
+
+    @memset(seats, .{});
+
+    for (placed) |pl| {
+        const info = props.info(pl.kind);
+
+        if (pl.kind == .kd_mesa_0 or pl.kind == .kd_mesa_1 or pl.kind == .kd_mesa_2) seatMesa(pl, info);
+
+        if (@abs(pl.pos.y - terrain.height(pl.pos.x, pl.pos.z)) > 0.8) continue;
+
+        const box = [4]f32{ info.min[0], info.min[2], info.max[0], info.max[2] };
+
+        for (std.enums.values(dk.K)) |k| {
+            if (kit.of(k) != pl.kind) continue;
+
+            const parts = dk.blocks(k);
+
+            for (parts) |b| seatRect(pl.pos.x, pl.pos.z, pl.yaw, b[0..4].*, pl.scale, 1, 1);
+
+            switch (k) {
+                .headframe, .watertower, .orebin, .windmill => {
+                    for ([_][2]f32{ .{ box[0], box[1] }, .{ box[2] - 0.5, box[1] }, .{ box[0], box[3] - 0.5 }, .{ box[2] - 0.5, box[3] - 0.5 } }) |leg| {
+                        seatRect(pl.pos.x, pl.pos.z, pl.yaw, .{ leg[0], leg[1], leg[0] + 0.5, leg[1] + 0.5 }, pl.scale, 1, 0.5);
+                    }
+                },
+                .walk => seatRect(pl.pos.x, pl.pos.z, pl.yaw, box, pl.scale, 1, 0.6),
+                .barrel, .crate, .box, .chest, .bench, .lantern, .pole, .rock_0, .rock_1, .rock_2, .rock_3, .rock_4, .pillar, .spoil => seatRect(pl.pos.x, pl.pos.z, pl.yaw, box, pl.scale, 0.9, 0.35),
+                .fence => seatRect(pl.pos.x, pl.pos.z, pl.yaw, box, pl.scale, 0.6, 0.5),
+                else => {},
+            }
+
+            break;
+        }
+    }
+
+    seatSlopes();
+}
+
+fn seatAt(x: f32, z: f32) [6]f32 {
+    if (seats.len == 0) return @splat(0);
+
+    const last: f32 = @floatFromInt(seat_n - 2);
+    const fx = std.math.clamp((x + seat_half) / seat_cell, 0, last);
+    const fz = std.math.clamp((z + seat_half) / seat_cell, 0, last);
+    const i: usize = @intFromFloat(fx);
+    const j: usize = @intFromFloat(fz);
+    const ux = fx - @as(f32, @floatFromInt(i));
+    const uz = fz - @as(f32, @floatFromInt(j));
+    var out: [6]f32 = @splat(0);
+
+    for ([_]usize{ j * seat_n + i, j * seat_n + i + 1, (j + 1) * seat_n + i, (j + 1) * seat_n + i + 1 }, [_]f32{ (1 - ux) * (1 - uz), ux * (1 - uz), (1 - ux) * uz, ux * uz }) |at, w| {
+        const s = seats[at];
+
+        for (&out, [_]u8{ s.dark, s.dust, s.scree, s.cliff, s.join, s.spill }) |*o, b| o.* += @as(f32, @floatFromInt(b)) / 255 * w;
+    }
+
+    return out;
+}
+
 fn groundColor(x: f32, z: f32) api.Rgb {
     const last = ground_size - 1;
     const scale = @as(f32, @floatFromInt(last)) / (2 * ground_extent);
@@ -760,14 +1088,39 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const top = j * ground_size + i;
     const bottom = top + ground_size;
     var result: api.Rgb = undefined;
+    var colour: [3]f32 = undefined;
 
     for (0..3) |k| {
         const a: f32 = @floatFromInt(ground_paint[top][k]);
         const b: f32 = @floatFromInt(ground_paint[top + 1][k]);
         const c: f32 = @floatFromInt(ground_paint[bottom][k]);
         const d: f32 = @floatFromInt(ground_paint[bottom + 1][k]);
-        result[k] = @intFromFloat(std.math.lerp(std.math.lerp(a, b, fx), std.math.lerp(c, d, fx), fz));
+        colour[k] = std.math.lerp(std.math.lerp(a, b, fx), std.math.lerp(c, d, fx), fz);
     }
+
+    const seat = seatAt(x, z);
+    const even = 0.78 * (1 - terrain.smooth(terrain.play - 6, terrain.play + 4, @max(@abs(x), @abs(z)))) * terrain.smooth(-0.4, 0.8, -offshore(x, z));
+
+    for (&colour, sand) |*tone, clean| tone.* = std.math.lerp(tone.*, clean, even);
+
+    const broken = terrain.fbm(x * 0.55 + 3, z * 0.55 - 8);
+    const edge = seat[1] * terrain.smooth(0.28, 0.58, broken) * 0.75;
+    const rubble = seat[2] * terrain.smooth(0.3, 0.52, broken + 0.22 * seat[2]) * (1 - seat[3]);
+
+    const spill = seat[5] * terrain.smooth(0.34, 0.6, terrain.fbm(x * 0.21 - 5, z * 0.21 + 9)) * 0.6;
+
+    for (&colour, [_]f32{ 217, 172, 126 }, [_]f32{ 176, 131, 94 }, [_]f32{ 150, 94, 61 }, if (noon) [3]f32{ 122, 78, 50 } else [3]f32{ 104, 60, 37 }, [_]f32{ 168, 122, 87 }, [_]f32{ 84, 60, 42 }) |*tone, blown, stone, rock, mesa, drift, damp| {
+        tone.* = std.math.lerp(tone.*, stone, rubble * 0.7);
+        tone.* = std.math.lerp(tone.*, rock, seat[3] * 0.8);
+        tone.* = std.math.lerp(tone.*, mesa, seat[4] * 0.92);
+        tone.* = std.math.lerp(tone.*, drift, spill);
+        tone.* = std.math.lerp(tone.*, blown, edge);
+        tone.* = std.math.lerp(tone.*, damp, seat[0] * 0.7);
+    }
+
+    colour = weathered(colour, x, z, seat);
+
+    for (&result, colour) |*out, tone| out.* = @intFromFloat(std.math.clamp(tone, 0, 255));
 
     return result;
 }

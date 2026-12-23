@@ -12,9 +12,16 @@ grass: ambientCG Grass004 https://ambientcg.com/view?id=Grass004
 snow: Poly Haven snow_02 https://polyhaven.com/a/snow_02
 gravel: Poly Haven gravel_ground_01 https://polyhaven.com/a/gravel_ground_01
 sand: Poly Haven sand_01 https://polyhaven.com/a/sand_01
-frontier_sand: Poly Haven sandy_gravel_02 by Dario Barresi https://polyhaven.com/a/sandy_gravel_02
+frontier_sand: rubble painted by tools/blender/desert_race_road/rubble.py over Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
+frontier_cliff: Poly Haven cliff_side https://polyhaven.com/a/cliff_side (turned, evened and recoloured by tools/blender/frontier/fr_ground_layers.py)
+frontier_racewall: sandstone ledges painted by tools/blender/desert_race_road/strata.py over Poly Haven cliff_side https://polyhaven.com/a/cliff_side
+frontier_town: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks (stones thinned, boot marks and shade added by tools/blender/frontier/fr_ground_layers.py)
 dry_ground: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
 forest_floor: Poly Haven forest_leaves_04 https://polyhaven.com/a/forest_leaves_04
 forest_asphalt: Poly Haven Road Damaged Clean by Dimitrios Savva https://polyhaven.com/a/road_damaged_clean (256 x 256 grayscale aggregate)
 dirt: Poly Haven dirt_floor https://polyhaven.com/a/dirt_floor
-forest_race_rock: rock_quarry turned a quarter with its normals (tools/blender/forest_race_road/rock.py)
+forest_race_rock: Poly Haven marble_cliff_03 https://polyhaven.com/a/marble_cliff_03 (greyed, lit and turned by tools/blender/forest_race_road/rock.py)
+forest_rock: Poly Haven marble_cliff_06 https://polyhaven.com/a/marble_cliff_06 (turned, greyed, broken into slabs and lit by tools/blender/vegetation/forest_rock.py)
+forest_meadow: own work, forest_grass with clumps and flowers by tools/blender/vegetation/forest_meadow.py
+forest_turf: own work, forest_grass with darker roots, lit tips and flowers by tools/blender/vegetation/forest_turf.py
+alpine_snow, alpine_track: built by tools/blender/alpinekit/snow.py from ambientCG height scans (CC0 1.0), https://ambientcg.com/view?id=Snow005 https://ambientcg.com/view?id=Snow008A https://ambientcg.com/view?id=Snow010A

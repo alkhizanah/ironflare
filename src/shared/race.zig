@@ -58,6 +58,7 @@ pub const Racer = struct {
 };
 
 pub const respawn_time: f32 = 2.5;
+pub const respawn_speed: f32 = 12;
 pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
 pub const sunk_depth: f32 = 1.5;
@@ -608,8 +609,9 @@ fn resetCar(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
     car.occupied = occupied;
     car.racing = true;
     vehicle.settle(car, world.pieces);
+    car.speed = respawn_speed;
     racer.reset_cooldown = 2;
-    racer.lock = 0.6;
+    racer.lock = 0.25;
     racer.wrong_time = 0;
     racer.wrong_way = false;
     racer.resets += 1;

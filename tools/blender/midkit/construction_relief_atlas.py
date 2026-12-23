@@ -2,15 +2,17 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from construction_cargo import site_panels, surface_relief, write_etc
 
-PAINTS = ((152, 76, 60), (84, 118, 101), (74, 105, 129))
+PAINTS = ((216, 60, 28), (54, 142, 80), (34, 114, 178))
 RUST = np.array([96, 58, 40.0])
 OCHRE = np.array([142, 88, 54.0])
 DUST = np.array([150, 138, 118.0])
 SCALE = 4
+SIZE = 2
+MARKS = (("IFLU 142805 6", "22G1"), ("IFLU 263934 1", "22G1"), ("IFLU 687230 3", "22G1"))
 
 
 def field(shape, size, key, stretch=(1.0, 1.0)):
@@ -49,17 +51,34 @@ def runs(mask, reach):
     return out
 
 
-def panel(rgb, width, pitch, start, key, door):
+def stencil(size, words):
+    ink = Image.new("L", (size[1], size[0]))
+    draw = ImageDraw.Draw(ink)
+
+    for x, y, height, text in words:
+        draw.text((x * SCALE, y * SCALE), text, font=ImageFont.load_default(size=height * SCALE), fill=255)
+
+    return np.asarray(ink) / 255
+
+
+def plate(data, x, y, left, top, wide, high, key):
+    inside = (np.abs(x - left - wide / 2) < wide / 2) & (np.abs(y - top - high / 2) < high / 2)
+    rows = ((y - top) % 1.6 < 0.7) & (np.abs(x - left - wide / 2) < wide / 2 - 1) & (field(x.shape, 3, key, (4, 1)) > -0.4)
+    data[inside] = np.array([186, 186, 178.0])
+    data[inside & rows] = np.array([84, 86, 86.0])
+
+
+def panel(rgb, width, pitch, start, key, door, marks):
     w, h = width * SCALE, 118 * SCALE
     size = (h, w)
     y, x = np.mgrid[:h, :w] / SCALE
     phase = ((x - start) / pitch) % 1
     low = np.interp(phase, [0, 0.13, 0.27, 0.48, 0.63, 0.78, 1], [0, 0, 1, 1, 0, 0, 0])
-    bright = np.interp(phase, [0, 0.1, 0.2, 0.3, 0.46, 0.55, 0.66, 0.8, 1], [1, 0.98, 0.7, 0.78, 0.86, 1.14, 1.08, 1, 1])
+    bright = np.interp(phase, [0, 0.1, 0.2, 0.3, 0.46, 0.55, 0.66, 0.8, 1], [1, 0.98, 0.62, 0.72, 0.84, 1.17, 1.09, 1, 1])
     top, foot = y, 117 - y
-    fade = np.clip(0.5 + 0.2 * rough(size, 200, key), 0, 1)
+    fade = np.clip(0.5 + 0.2 * rough(size, 90, key, (0.35, 1)), 0, 1)
     data = np.asarray(rgb, float)[None, None] * bright[..., None]
-    data = data * (0.93 + 0.12 * fade)[..., None]
+    data = data * (0.965 + 0.06 * fade)[..., None]
     grey = data.mean(2, keepdims=True)
     data += (grey * 1.12 - data) * (0.1 + 0.18 * fade)[..., None]
     sheet = np.floor((x - start) / (pitch * 3.0))
@@ -70,26 +89,31 @@ def panel(rgb, width, pitch, start, key, door):
     grime = ramp(rough(size, 60, key + 11, (7.0, 1.0)), 0.1, 1.9)
     data = blend(data, np.array([58, 54, 48.0]), grime * (0.12 + 0.26 * low) * np.exp(-top / 70))
     data = blend(data, DUST, ramp(-foot + 9 * rough(size, 90, key + 13), -24, 2) * 0.4 * (0.6 + 0.4 * low))
-    dent = field(size, 130, key + 17)
-    relief = np.gradient(dent, axis=0) * 26 + np.gradient(dent, axis=1) * 16
-    data *= (1 + np.clip(relief, -0.13, 0.13))[..., None]
+    code, kind = marks
+    words = ((92, 10, 8, code), (110, 20, 6, kind)) if door else ((196, 12, 11, code), (258, 25, 8, kind))
+    ink = stencil(size, words) * ramp(field(size, 5, key + 47) + 0.5 * field(size, 24, key + 48), -1.5, -0.9)
+    data = blend(data, np.array([214, 212, 200.0]) * bright[..., None], ink * 0.9)
+
+    if door:
+        plate(data, x, y, 20, 62, 17, 13, key + 51)
+
     scratch = np.zeros(size)
     rng = np.random.default_rng(key + 19)
 
-    for _ in range(16 if door else 34):
+    for _ in range(26 if door else 60):
         cy, cx = rng.uniform(16, 108), rng.uniform(0, width)
         reach, tilt = rng.uniform(5, 34), rng.uniform(-0.12, 0.12)
-        line = np.exp(-(((y - cy - tilt * (x - cx)) / rng.uniform(0.18, 0.5)) ** 2)) * (np.abs(x - cx) < reach)
+        line = np.exp(-(((y - cy - tilt * (x - cx)) / rng.uniform(0.12, 0.4)) ** 2)) * (np.abs(x - cx) < reach)
         scratch = np.maximum(scratch, line * (1 - 0.8 * low) * rng.uniform(0.3, 0.9))
 
     data = blend(data, np.asarray(rgb) * 0.5 + 92, scratch * ramp(field(size, 9, key + 23), -0.6, 0.6) * 0.55)
     ledge = np.exp(-top / 7) + 1.25 * np.exp(-foot / 9)
-    spots = rough(size, 22, key + 29) - 0.35 + 1.75 * ledge + 0.36 * np.exp(-((phase - 0.62) / 0.07) ** 2) + 0.22 * np.exp(-((seam / 1.4) ** 2))
+    spots = rough(size, 15, key + 29) - 0.35 + 1.75 * ledge + 0.36 * np.exp(-((phase - 0.62) / 0.07) ** 2) + 0.22 * np.exp(-((seam / 1.4) ** 2))
     halo, core = ramp(spots, 1.75, 2.2), ramp(spots, 2.2, 2.45)
     drip = runs(core * ramp(field(size, 7, key + 31, (5, 1)), 0.0, 1.0), 15 * SCALE)
     data = blend(data, OCHRE, drip * 0.5)
     data = blend(data, OCHRE * 0.86, halo * 0.6)
-    pit = 0.86 + 0.16 * field(size, 6, key + 37)
+    pit = 0.86 + 0.12 * field(size, 12, key + 37)
     data = blend(data, RUST * pit[..., None], core * 0.92)
     lip = np.clip(np.roll(core, 2, 0) - core, 0, 1)
     data = blend(data, np.asarray(rgb) * 0.55 + 96, lip * 0.45)
@@ -106,8 +130,6 @@ def panel(rgb, width, pitch, start, key, door):
         amount = ramp(edge, -0.4, 0.6) * (1 - core)
         data *= (1 + (lift - 1) * amount)[..., None]
 
-    data += np.random.default_rng(key + 43).normal(0, 3.2, size)[..., None]
-
     if door:
         for cx, gain in ((76.5, 0.55), (78.5, 0.34), (80.5, 0.5), (82.5, 1.18)):
             data *= (1 + (gain - 1) * np.exp(-(((x - cx) / 0.8) ** 2)))[..., None]
@@ -116,7 +138,7 @@ def panel(rgb, width, pitch, start, key, door):
             for cx in (3, 158):
                 data = blend(data, np.array([58, 56, 52.0]), (ramp(3.2 - np.abs(x - cx), 0, 0.6) * ramp(3.6 - np.abs(y - cy), 0, 0.6)) * 0.8)
 
-    image = Image.fromarray(np.clip(data, 0, 255).astype("u1")).resize((width, 118), Image.Resampling.LANCZOS)
+    image = Image.fromarray(np.clip(data, 0, 255).astype("u1")).resize((width * SIZE, 118 * SIZE), Image.Resampling.LANCZOS)
 
     return np.asarray(image)
 
@@ -135,10 +157,10 @@ def ply():
         knots += np.exp(-((d / r) ** 2)) * rng.uniform(0.6, 1) + 0.35 * np.exp(-(((d - r * 1.6) / 0.6) ** 2))
 
     band = 0.5 + 0.5 * np.sin(grain * 1.05 + 1.6 * np.sin(grain * 0.21))
-    fibre = field(size, 5, 317, (14, 1))
+    fibre = field(size, 6, 318, (9, 1))
     leaf = np.floor(x / 57.5).astype(int)
     tint = np.array([[214, 178, 132], [196, 164, 124], [206, 166, 116], [186, 160, 126.0]])[np.clip(leaf, 0, 3)]
-    data = tint * (0.87 + 0.15 * band + 0.035 * fibre)[..., None]
+    data = tint * (0.91 + 0.07 * band + 0.05 * fibre)[..., None]
     silver = ramp(rough(size, 120, 319) + (y - 60) / 60, 0.2, 1.8)
     data = blend(data, np.array([150, 144, 134.0]), silver * 0.5)
     data = blend(data, np.array([98, 64, 40.0]), knots * 0.8)
@@ -168,7 +190,7 @@ def ply():
 
 
 def shrink(data, w, h):
-    return np.asarray(Image.fromarray(np.clip(data, 0, 255).astype("u1")).resize((w, h), Image.Resampling.LANCZOS))
+    return np.asarray(Image.fromarray(np.clip(data, 0, 255).astype("u1")).resize((w * SIZE, h * SIZE), Image.Resampling.LANCZOS))
 
 
 def shell():
@@ -209,8 +231,6 @@ def shell():
         line = np.exp(-(((y - cy - tilt * (x - cx)) / rng.uniform(0.25, 0.8)) ** 2)) * ramp(reach - np.abs(x - cx), 0, 3)
         data = blend(data, np.array([74, 70, 66.0]), line * rng.uniform(0.15, 0.5) * ramp(field((n, n), 7, 411), -0.8, 0.5))
 
-    data += rng.normal(0, 3, (n, n))[..., None]
-
     return shrink(data, 118, 118)
 
 
@@ -245,8 +265,6 @@ def roof():
     data = blend(data, np.array([112, 78, 60.0]), ramp(wear, 1.7, 2.1) * 0.7)
     data = blend(data, np.array([150, 144, 132.0]), ramp(field((h, w), 70, 443), 0.2, 1.8) * 0.45)
     data *= (1 - 0.22 * np.exp(-span / 2.5))[..., None]
-    data += np.random.default_rng(447).normal(0, 4, (h, w))[..., None]
-
     return shrink(data, 134, 48)
 
 
@@ -261,16 +279,29 @@ def worn():
     return shrink(data, 144, 28)
 
 
+def settle(sheet):
+    data = np.asarray(sheet).astype(float)
+    n = data.shape[0]
+    cells = data.reshape(n // 4, 4, n // 4, 4, 3).transpose(0, 2, 1, 3, 4)
+    still = cells.std((2, 3)).max(-1) < 2
+    even = np.round(cells.mean((2, 3), keepdims=True) / 4) * 4
+    cells = np.where(still[..., None, None, None], even, cells)
+
+    return Image.fromarray(np.clip(cells.transpose(0, 2, 1, 3, 4).reshape(n, n, 3), 0, 255).astype("u1"))
+
+
 def paint():
     sheet = Image.new("RGB", (512, 512), "white")
     site_panels(sheet)
+    sheet = sheet.resize((512 * SIZE, 512 * SIZE), Image.Resampling.NEAREST)
 
     def put(tile, x, y, px, py):
-        sheet.paste(Image.fromarray(np.pad(tile, (py, px, (0, 0)), mode="edge")), (x, y))
+        wide, high = (tuple(SIZE * v for v in pad) for pad in (px, py))
+        sheet.paste(Image.fromarray(np.pad(tile, (high, wide, (0, 0)), mode="edge")), (x * SIZE, y * SIZE))
 
     for i, rgb in enumerate(PAINTS):
-        side = panel(rgb, 335, 24.0, 3.0, 1000 + 100 * i, False)
-        end = panel(rgb, 169, 20.0, 5.0, 2000 + 100 * i, True)
+        side = panel(rgb, 335, 24.0, 3.0, 1000 + 100 * i, False, MARKS[i])
+        end = panel(rgb, 169, 20.0, 5.0, 2000 + 100 * i, True, MARKS[i])
         put(np.concatenate([side, end], 1), 0, i * 128, (4, 4), (5, 5))
 
     put(ply(), 0, 384, (5, 5), (5, 5))
@@ -278,9 +309,9 @@ def paint():
     put(tape(), 368, 384, (0, 0), (5, 5))
     put(roof(), 368, 426, (0, 0), (5, 5))
 
-    sheet.paste(Image.fromarray(worn()), (368, 484))
+    sheet.paste(Image.fromarray(worn()), (368 * SIZE, 484 * SIZE))
 
-    return sheet
+    return settle(sheet)
 
 
 if __name__ == "__main__":

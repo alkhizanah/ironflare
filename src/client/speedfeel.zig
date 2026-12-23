@@ -14,7 +14,7 @@ const accel_smooth: f32 = 0.12;
 const lag_time: f32 = 0.2;
 const launch_arm: f32 = 3.5;
 
-pub const Puff = struct { pos: Vec3 = .{}, age: f32 = 9, size: f32 = 1 };
+pub const Puff = struct { pos: Vec3 = .{}, along: Vec3 = .{ .z = 1 }, gap: f32 = 0, age: f32 = 9, size: f32 = 1 };
 
 pub var puffs: [fx.puff_cap]Puff = @splat(.{});
 var puff_next: usize = 0;
@@ -194,17 +194,20 @@ fn smoke(v: vehicle.Vehicle, dt: f32) void {
     for ([_]f32{ -1, 1 }) |side| {
         const at = v.pos.add(basis.x.scale(side * s.width * 0.42)).add(rear.scale(s.length * 0.36)).add(.{ .y = 0.18 });
 
-        puffs[puff_next] = .{ .pos = at, .age = 0, .size = (0.7 + kick * 0.6) * fx.puff_size };
+        puffs[puff_next] = .{ .pos = at, .along = basis.z, .gap = @abs(v.speed) * (fx.puff_every + dt), .age = 0, .size = (0.7 + kick * 0.6) * fx.puff_size };
         puff_next = (puff_next + 1) % fx.puff_cap;
     }
 }
 
-pub fn puffShape(p: Puff) ?struct { at: Vec3, size: f32, alpha: f32 } {
+pub fn puffShape(p: Puff) ?struct { at: Vec3, length: f32, width: f32, alpha: f32 } {
     if (p.age >= fx.puff_life) return null;
 
     const u = p.age / fx.puff_life;
 
     const size = p.size * (0.5 + u * 1.6);
 
-    return .{ .at = p.pos.add(.{ .y = u * 0.3 + size * 0.4 }), .size = size, .alpha = (1 - u) * (1 - u) * fx.puff_alpha };
+    const length = @max(size * 1.25, p.gap * 1.7);
+    const width = @min(size * 0.72, @max(size * size / length, size * 0.48));
+
+    return .{ .at = p.pos.add(.{ .y = u * 0.3 + width * 0.5 }), .length = length, .width = width, .alpha = (1 - u) * (1 - u) * fx.puff_alpha };
 }

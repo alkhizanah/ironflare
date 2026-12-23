@@ -137,7 +137,7 @@ def bough(m, root, yaw, pitch, length, width, name, fold, dark, light, flat=Fals
     m.add(pos, nrm, uv, tone, tris)
 
 
-def conifer(seed, height, radius, clear, reach, count, shape, names, level):
+def conifer(seed, height, radius, clear, reach, count, shape, names, level, hue):
     rng = np.random.default_rng(seed)
     m = Mesh()
     bend = rng.normal(0, 0.02, 2) * height
@@ -157,7 +157,7 @@ def conifer(seed, height, radius, clear, reach, count, shape, names, level):
         if k % step:
             continue
         root = np.array([bend[0] * y * y, height * y, bend[1] * y * y])
-        depth = 0.86 + 0.22 * t
+        depth = 0.80 + 0.24 * t
         width = (0.55 + r * 0.80) * grow
         bough(m, root, yaw, pitch, r * (1 + 0.04 * level), min(width, r * 1.75), name, fold, 0.56 * depth, 1.02 * depth)
     if level < 2:
@@ -168,6 +168,7 @@ def conifer(seed, height, radius, clear, reach, count, shape, names, level):
     for a in (0, np.pi / 2) if level == 0 else (0.8,):
         top = np.array([bend[0], height * 0.93, bend[1]])
         bough(m, top, a, np.pi / 2 - 0.02, height * 0.085, height * 0.045, "thin", 0.0, 0.95, 1.1)
+    m.c = [np.asarray(hue) * c for c in m.c]
     return m
 
 
@@ -204,10 +205,11 @@ def raster(mesh, tex, right, w, h, aa=3, shade=True):
         px = a[np.clip((t[..., 1] * th).astype(int), 0, th - 1), np.clip((t[..., 0] * tw).astype(int), 0, tw - 1)]
         hit = inside & (px[..., 3] > 115) & (d > depth[by0:by1, bx0:bx1])
         light = (L @ tone[tri])
+        light = light if light.ndim == 3 else light[..., None]
         if shade:
-            light = light * (0.80 + 0.20 * np.clip(L @ (nrm[tri] @ fwd), -1, 1))
+            light = light * (0.80 + 0.20 * np.clip(L @ (nrm[tri] @ fwd), -1, 1))[..., None]
         depth[by0:by1, bx0:bx1][hit] = d[hit]
-        rgba[by0:by1, bx0:bx1][hit] = np.dstack([np.clip(px[..., :3] * light[..., None], 0, 255), np.full(px.shape[:2], 255.0)])[hit]
+        rgba[by0:by1, bx0:bx1][hit] = np.dstack([np.clip(px[..., :3] * light, 0, 255), np.full(px.shape[:2], 255.0)])[hit]
     cover = rgba[..., 3:] / 255
     rgb = (rgba[..., :3] * cover).reshape(h, aa, w, aa, 3).sum((1, 3))
     wt = cover.reshape(h, aa, w, aa, 1).sum((1, 3))
@@ -289,15 +291,16 @@ def card(m, img, box, right, at, scale, rect, tone, simple=False, rows=0):
 SPRUCE = lambda t: (1 - t) ** 0.78 * (0.62 + 0.38 * min(1, t * 6)) + 0.03
 PINE = lambda t: (0.45 + 0.75 * np.sin(np.pi * min(1, t * 1.05) ** 0.8)) * (1 - t * 0.55)
 YOUNG = lambda t: (1 - t) ** 0.95 + 0.04
+STAND = [(1.0, 1.0, 0.96), (0.86, 0.95, 0.98), (1.08, 1.04, 0.89), (0.94, 1.0, 0.93), (0.80, 0.88, 0.87)]
 cards = {}
 TREES = {
-    "fir": dict(seed=11, height=25.0, radius=0.29, clear=0.13, reach=5.0, count=155, shape=SPRUCE, names=("full", "thin")),
-    "scotch": dict(seed=29, height=23.0, radius=0.27, clear=0.40, reach=4.5, count=117, shape=PINE, names=("thin", "full")),
-    "sapling": dict(seed=41, height=8.0, radius=0.11, clear=0.06, reach=1.75, count=46, shape=YOUNG, names=("full", "thin")),
+    "fir": dict(seed=11, height=25.0, radius=0.29, clear=0.13, reach=5.0, count=155, shape=SPRUCE, names=("full", "thin"), hue=(0.93, 1.0, 0.98)),
+    "scotch": dict(seed=29, height=23.0, radius=0.27, clear=0.40, reach=4.5, count=117, shape=PINE, names=("thin", "full"), hue=(1.03, 1.0, 0.91)),
+    "sapling": dict(seed=41, height=8.0, radius=0.11, clear=0.06, reach=1.75, count=46, shape=YOUNG, names=("full", "thin"), hue=(1.0, 1.04, 0.88)),
 }
 
 
-def vivid(img, gain=1.3):
+def vivid(img, gain=1.08):
     a = np.asarray(img).astype(float)
     seen = a[..., 3] > 100
     mean = a[seen][:, :3].mean(0)
@@ -371,7 +374,7 @@ def copse(name, seed, shots, trees, spread, faces):
         a = np.pi / 4 + rng.uniform(-0.25, 0.25)
         at = np.array([(i % trees + 0.5 + 0.5 * low) / trees * 2 - 1 + rng.uniform(-0.08, 0.08), 0, rng.uniform(-1, 1)]) * np.array([spread[0], 0, spread[1]])
         size = rng.uniform(0.75, 1.25) if low else rng.uniform(0.62, 1.12)
-        tone = rng.uniform(0.62, 0.80) if low else rng.uniform(0.78, 1.04)
+        tone = np.array(STAND[i % len(STAND)]) * (rng.uniform(0.62, 0.80) if low else rng.uniform(0.78, 1.04))
         for turn in (0,) if low else (0, np.pi / 2):
             yaw = rng.uniform(-0.4, 0.4) if low else a + turn
             right = np.array([np.cos(yaw), 0, np.sin(yaw)])

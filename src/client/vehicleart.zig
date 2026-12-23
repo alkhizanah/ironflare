@@ -59,7 +59,7 @@ const HeroArt = struct {
     mobile_distant: bool = false,
     desktop_bike_mid: ?Lod = null,
 
-    fn bodyAt(a: HeroArt, level: u8) ?rl.Model {
+    fn bodyAt(a: *const HeroArt, level: u8) ?rl.Model {
         return switch (level) {
             0 => a.body,
             1 => a.mid,
@@ -79,7 +79,7 @@ const HeroArt = struct {
         return body;
     }
 
-    fn wheelTriangles(a: HeroArt, detail: WheelDetail, bike: bool) usize {
+    fn wheelTriangles(a: *const HeroArt, detail: WheelDetail, bike: bool) usize {
         if (detail == .tyre) return tyre_triangles * @as(usize, if (bike) 2 else 4);
 
         const front = if (detail == .full) a.wheel else a.wheel_far;
@@ -98,7 +98,7 @@ const HeroArt = struct {
         for (&a.mobile_lods, 0..) |*lod_choice, wanted| {
             // The triangle cap can already put the nearest car on its middle mesh.
             // Start the next choice at the next available body mesh.
-            const first = if (wanted == 1 and a.mobile_lods[0] != null and a.mobile_lods[0].?.body > 0) 2 else wanted;
+            const first = if (wanted == 1 and a.mobile_lods[0] != null and a.mobile_lods[0].?.body > 0) 2 else if (wanted == 1) h.phone_mid else wanted;
             const wheel_order: [3]WheelDetail = if (wanted == 0) .{ .full, .far, .tyre } else .{ .far, .full, .tyre };
             var detail_pass: usize = 0;
             search: while (detail_pass < 2) : (detail_pass += 1) {
@@ -127,8 +127,8 @@ const HeroArt = struct {
 
     fn setDesktopBikeMid(a: *HeroArt, removed: [3]usize) void {
         const choices = [_]Lod{
-            .{ .body = 1, .wheels = .full },
             .{ .body = 1, .wheels = .far },
+            .{ .body = 1, .wheels = .full },
             .{ .body = 2, .wheels = .far },
             .{ .body = 1, .wheels = .tyre },
             .{ .body = 2, .wheels = .tyre },
@@ -187,7 +187,7 @@ pub const Art = struct {
             return false;
         };
 
-        rl.SetTextureFilter(albedo(body).*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        if (assets.mobile) rl.SetTextureFilter(albedo(body).*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
         a.models[kind] = .{ .body = body };
 
         return true;
@@ -262,6 +262,8 @@ pub const Art = struct {
             const car = vehicle.specs[h.kind].class != .bike;
 
             art.shine = gfx.CarMaps.load(cars_dir, h.dir, "body");
+
+            if (art.shine) |*maps| maps.mask_flipped = flipped_masks.has(h.dir);
 
             if (car and art.wheel != null and !art.multi) art.wheel_shine = gfx.CarMaps.load(cars_dir, h.dir, "wheel");
 
@@ -451,11 +453,21 @@ fn loadStripped(dir: []const u8, name: []const u8, part: []const u8, wheels_of: 
 
     const merged = if (model.materialCount > 2) model else mesh.mergeFlat(model);
 
+    if (!assets.mobile) crisp(merged, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+
     if (salvage) |hook| hook(path, merged);
 
     if (!retain_vertices and (!keep_cpu or model.materialCount <= 2)) mesh.dropCpu(merged);
 
     return merged;
+}
+
+pub fn crisp(model: rl.Model, filter: c_int) void {
+    for (0..@intCast(model.materialCount)) |i| {
+        const texture = model.materials[i].maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+        if (texture.id > 1) rl.SetTextureFilter(texture, filter);
+    }
 }
 
 var keep_cpu = false;
@@ -1508,10 +1520,12 @@ pub const Panes = struct {
 
     pub fn draw(panes: *const Panes, r: *gfx.Renderer, art: *const Art) void {
         for (panes.list[0..panes.count]) |pane| {
-            const ha = art.models[pane.kind] orelse continue;
+            const ha = if (art.models[pane.kind]) |*model| model else continue;
             gfx.race_vehicle = true;
             gfx.race_car_distant = pane.distant;
             gfx.car_look = finishes[pane.kind];
+            gfx.car_lamps = 0;
+            gfx.car_flake = flakes[pane.kind];
             ha.windows.draw(r, pane.model, pane.pose, pane.opening);
         }
         gfx.race_vehicle = false;
@@ -1528,7 +1542,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
 
     if (v.rush.wrecked()) return;
 
-    const ha = art.models[v.kind] orelse return;
+    const ha = if (art.models[v.kind]) |*model| model else return;
     const h = heroes[v.kind];
     var basis = bodyBasis(v);
 
@@ -1536,6 +1550,8 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     defer gfx.race_vehicle = false;
 
     gfx.car_look = finishes[v.kind];
+    gfx.car_lamps = if (v.kind == 2 or v.kind == 10) 0 else 1;
+    gfx.car_flake = flakes[v.kind];
     const age = vehicle.wreck_time - v.wreck;
 
     if (!v.alive()) {
@@ -1605,7 +1621,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     var tilt = basis;
 
     sagged(v, &shell, &tilt);
-    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), ha.shine);
+    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
     if (ha.glass) |g| {
         if (!shadow and far2 < 14 * 14) {
@@ -1659,8 +1675,11 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
         if (choice.wheels != .tyre) {
             const fw = if (choice.wheels == .full) w else ha.wheel_far.?;
             const back = if (choice.wheels == .full) ha.rear orelse w else ha.rear_far orelse fw;
-            const rear_maps = if (ha.multi) ha.shine else if (ha.rear == null) ha.wheel_shine else ha.rear_shine;
-            const front_maps = if (ha.multi) ha.shine else ha.wheel_shine;
+            const rear_maps = if (ha.multi) &ha.shine else if (ha.rear == null) &ha.wheel_shine else &ha.rear_shine;
+            const front_maps = if (ha.multi) &ha.shine else &ha.wheel_shine;
+
+            gfx.car_wheel = true;
+            defer gfx.car_wheel = false;
 
             if (shine(front_maps)) |maps| {
                 r.drawCarCopies(fw, &front, maps);
@@ -1886,7 +1905,7 @@ fn wheelieLift(v: vehicle.Vehicle, h: Hero) Vec3 {
     return at(.{}, flat, back).sub(at(.{}, raised, back));
 }
 
-fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
+fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
     const basis = bodyBasis(v);
     const base = v.prev.lerp(v.pos, alpha);
     const road_lift = roadLift(v, base);
@@ -1918,7 +1937,7 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     var tilt = basis;
 
     sagged(v, &shell, &tilt);
-    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), ha.shine);
+    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
     const head = h.head orelse h.front;
     const steer = pose_steer orelse v.steer;
@@ -1932,7 +1951,7 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     const rear_spot = if (follow_ground) aboveTerrain(rear, basis.x.y, rear_radius, road_lift) else rear;
 
     if (level == 0) {
-        if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), ha.shine);
+        if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), &ha.shine);
     }
 
     if (choice.wheels == .tyre) {
@@ -1940,11 +1959,11 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
         tyreAt(r, rear_spot, basis, h.rear.y);
     } else {
         if (if (choice.wheels == .far) ha.wheel_far else ha.wheel) |w| {
-            drawPart(r, w, squashed(mesh.transform(front_spot, rotateBasis(turned, turned.x, v.spin + spinTest()), h.scale), basis, front_spot.sub(basis.y.scale(front_radius)), softness(v, 0), v), ha.shine);
+            drawPart(r, w, squashed(mesh.transform(front_spot, rotateBasis(turned, turned.x, v.spin + spinTest()), h.scale), basis, front_spot.sub(basis.y.scale(front_radius)), softness(v, 0), v), &ha.shine);
         }
 
         if (if (choice.wheels == .far) ha.rear_far else ha.rear) |w| {
-            drawPart(r, w, squashed(mesh.transform(rear_spot, rotateBasis(basis, basis.x, v.spin * h.rear_spin + spinTest()), h.scale), basis, rear_spot.sub(basis.y.scale(rear_radius)), softness(v, 1), v), ha.shine);
+            drawPart(r, w, squashed(mesh.transform(rear_spot, rotateBasis(basis, basis.x, v.spin * h.rear_spin + spinTest()), h.scale), basis, rear_spot.sub(basis.y.scale(rear_radius)), softness(v, 1), v), &ha.shine);
         }
     }
 
@@ -1970,15 +1989,34 @@ pub const finishes = blk: {
     break :blk table;
 };
 
+const flipped_masks = std.StaticStringMap(void).initComptime(.{ .{"chiron"}, .{"trevita"}, .{"venomf5"}, .{"zonda"} });
+
+const flakes = blk: {
+    var table: [heroes.len]f32 = undefined;
+    const by_name = std.StaticStringMap(f32).initComptime(.{
+        .{ "trevita", 0.6 },
+        .{ "supercargt", 0.25 },
+        .{ "vayanne", 0.45 },
+        .{ "w1", 0.25 },
+        .{ "venomf5", 0.25 },
+        .{ "zonda", 0.25 },
+        .{ "chiron", 0.25 },
+    });
+    for (heroes, 0..) |hero, i| table[i] = by_name.get(hero.dir) orelse if (vehicle.specs[hero.kind].class == .bike) 0.5 else 1;
+    break :blk table;
+};
+
 pub var eye: Vec3 = .{};
 pub var warm_pending = true;
 pub var shine_on = true;
 
-fn shine(maps: ?gfx.CarMaps) ?gfx.CarMaps {
-    return if (shine_on) maps else null;
+fn shine(maps: *const ?gfx.CarMaps) ?*const gfx.CarMaps {
+    if (!shine_on) return null;
+
+    return if (maps.*) |*m| m else null;
 }
 
-fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
+fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: *const ?gfx.CarMaps) void {
     if (shine(maps)) |m| r.drawCar(model, transform, m) else r.drawModelLit(model, transform);
 }
 
@@ -1995,19 +2033,19 @@ pub fn warm(r: *gfx.Renderer, art: *const Art) void {
             if (m) |model| r.drawModelLit(model, t);
         }
 
-        if (shine(ha.shine)) |m| r.drawCar(ha.body, t, m);
+        if (shine(&ha.shine)) |m| r.drawCar(ha.body, t, m);
 
         const bike = vehicle.specs[heroes[kind].kind].class == .bike;
 
-        if (shine(if (bike) ha.shine else ha.wheel_shine)) |m| {
+        if (shine(if (bike) &ha.shine else &ha.wheel_shine)) |m| {
             if (ha.wheel) |w| r.drawCar(w, t, m);
         }
 
-        if (shine(if (bike) ha.shine else ha.rear_shine)) |m| {
+        if (shine(if (bike) &ha.shine else &ha.rear_shine)) |m| {
             if (ha.rear) |w| r.drawCar(w, t, m);
         }
 
-        if (shine(ha.shine)) |m| {
+        if (shine(&ha.shine)) |m| {
             if (ha.fork) |f| r.drawCar(f, t, m);
         }
     }
@@ -2081,7 +2119,7 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
     }
 
     if (v.racing) {
-        soften(base, ground, s.width * 0.63, s.length * 0.56, 160 * fade, false);
+        soften(base, ground, s.width * 0.6, s.length * 0.55, 205 * fade, false);
     } else {
         soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
     }
@@ -2102,6 +2140,10 @@ pub fn riderShadow(pos: Vec3, yaw: f32) void {
 
 pub fn footShadow(pos: Vec3, yaw: f32) void {
     soften(pos, Basis.yawed(yaw), 0.42, 0.42, 130, false);
+}
+
+pub fn footContact(pos: Vec3, yaw: f32) void {
+    soften(pos, Basis.yawed(yaw), 0.5, 0.5, 105, false);
 }
 
 fn underfoot(p: Vec3) Vec3 {

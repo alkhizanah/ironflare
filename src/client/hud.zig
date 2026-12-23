@@ -1410,7 +1410,7 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
     }
 }
 
-pub const race_dial: f32 = 1.53;
+pub const race_dial: f32 = 1.26;
 const dial_room: f32 = 1.48;
 
 var dial_speed: f32 = 0;
@@ -1461,6 +1461,7 @@ fn raceSpeed(v: shared.vehicle.Vehicle) void {
 
     theme.round(r, view.sp(12), theme.fade(kit.navy, 0.66));
     theme.writeInkRight(theme.heavy, num, num_right, mid, big, kit.cream);
+    nitroview.counter(bar.x, bar.x + bar.width, r.y - view.sp(18));
     theme.writeInk(theme.body, "KM/H", num_right + gap, mid + cap / 2 - unit_cap / 2, small, theme.fade(kit.muted, 0.9));
     rl.DrawRectangleRec(bar, theme.fade(kit.cream, 0.14));
 

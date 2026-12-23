@@ -321,6 +321,28 @@ if sys.argv[1] == "home":
     print("home plate written to", folder)
     sys.exit()
 
+if sys.argv[1] in ("street", "yard"):
+    _, kind, source, folder = sys.argv
+    im = Image.open(source).convert("RGB")
+    c = (np.asarray(im, dtype=np.float32) / 255) ** 2.2
+
+    if kind == "street":
+        y = np.linspace(0, 1, im.size[1], dtype=np.float32)[:, None, None]
+        c = c * (0.62 - 0.27 * smooth(0.62, 0.95, y))
+    else:
+        y = np.linspace(0, 1, im.size[1], dtype=np.float32)[:, None, None]
+        ground = smooth(0.62, 0.7, y)
+        gray = (c * np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).sum(axis=2, keepdims=True)
+        c = c + (gray - c) * (0.42 * ground)
+        c = c * (1 - 0.34 * ground)
+
+    name = "background" if kind == "street" else "home"
+    done = Image.fromarray((np.clip(c, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8), "RGB")
+    done.save(os.path.join(folder, name + ".jpg"), quality=84, optimize=True)
+    etc(done.resize((1920, 800), Image.LANCZOS), os.path.join(folder, name + ".etc"))
+    print(kind, "plate written to", folder)
+    sys.exit()
+
 source, folder = sys.argv[1], sys.argv[2]
 os.makedirs(folder, exist_ok=True)
 done = grade(Image.open(source).convert("RGB").resize(desktop, Image.LANCZOS))

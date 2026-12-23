@@ -92,16 +92,29 @@ pub var middle_pixels: f32 = 56;
 var open_meshes: [optic_info.len][48]rl.Mesh = undefined;
 var open_mats: [optic_info.len][48]c_int = undefined;
 
+fn glass(material: rl.Material) bool {
+    const c = material.maps[rl.MATERIAL_MAP_ALBEDO].color;
+
+    return @as(i32, c.b) > @as(i32, c.r) + 40 and @as(i32, c.g) > @as(i32, c.r) + 30;
+}
+
+fn anodized(model: rl.Model) void {
+    for (model.materials[0..@intCast(model.materialCount)]) |material| {
+        const lens = glass(material);
+
+        material.maps[rl.MATERIAL_MAP_ROUGHNESS].value = if (lens) 0.12 else 0.46;
+        material.maps[rl.MATERIAL_MAP_METALNESS].value = if (lens) 0 else 0.7;
+    }
+}
+
 fn lensFree(i: usize, m: rl.Model) rl.Model {
     var out = m;
     var n: usize = 0;
 
     for (0..@intCast(m.meshCount)) |k| {
         const mi: usize = @intCast(m.meshMaterial[k]);
-        const c = m.materials[mi].maps[0].color;
-        const lens = @as(i32, c.b) > @as(i32, c.r) + 40 and @as(i32, c.g) > @as(i32, c.r) + 30;
 
-        if (lens or n >= 48) continue;
+        if (glass(m.materials[mi]) or n >= 48) continue;
 
         open_meshes[i][n] = m.meshes[k];
         open_mats[i][n] = m.meshMaterial[k];
@@ -327,7 +340,7 @@ const plans = [_]Plan{
     .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
     .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
-    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.46 } },
+    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.22 } },
     .{ .weapon = "Relic", .file = "Mid_Sturm", .irons = .{ .rear = .{ .x = -0.007, .y = 0.1567, .z = -0.465 }, .front = .{ .x = 0.0058, .y = 0.1567, .z = -0.855 }, .relief = 0.23, .roll = 0.099 } },
     .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
     .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
@@ -765,7 +778,45 @@ fn uploadImage(decoded: rl.Image) ?rl.Texture2D {
     rl.GenTextureMipmaps(&texture);
     rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
 
+    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+
     return texture;
+}
+
+fn displayed(c: u8) u8 {
+    return @intFromFloat(@round(std.math.pow(f32, @as(f32, @floatFromInt(c)) / 255, 1.0 / 2.2) * 255));
+}
+
+fn textured(id: c_uint) bool {
+    return id > 1 and id != rlgl.rlGetTextureIdDefault();
+}
+
+fn authoredColors(model: rl.Model) void {
+    for (model.materials[0..@intCast(model.materialCount)]) |material| {
+        const albedo = &material.maps[rl.MATERIAL_MAP_ALBEDO];
+
+        if (textured(albedo.texture.id)) continue;
+
+        const c = albedo.color;
+        albedo.color = .{ .r = displayed(c.r), .g = displayed(c.g), .b = displayed(c.b), .a = c.a };
+    }
+}
+
+fn solidSurfaces(model: rl.Model) void {
+    for (model.materials[0..@intCast(model.materialCount)]) |material| {
+        const rough = &material.maps[rl.MATERIAL_MAP_ROUGHNESS];
+
+        if (textured(rough.texture.id)) continue;
+
+        const metal = material.maps[rl.MATERIAL_MAP_METALNESS].value;
+        var pixel = [3]u8{ 255, @intFromFloat(std.math.clamp(rough.value, 0, 1) * 255), @intFromFloat(std.math.clamp(metal, 0, 1) * 255) };
+        const texture = rl.LoadTextureFromImage(.{ .data = &pixel, .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8 });
+
+        if (texture.id == 0) continue;
+
+        rough.texture = texture;
+        material.maps[rl.MATERIAL_MAP_OCCLUSION].texture = texture;
+    }
 }
 
 fn share(model: rl.Model, item: std.json.Value, j: usize, seen: *[2][8]i64) void {
@@ -877,6 +928,8 @@ fn loadTrimmed(body: rl.Model, dir: []const u8, file: []const u8, suffix: []cons
             model.materials[j].maps[@intCast(slot)].texture = body.materials[j].maps[@intCast(slot)].texture;
         }
 
+        model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].color = body.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].color;
+
         // Near and first-person meshes share the body's authored surfaces.
         for ([_]c_int{ rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_METALNESS, rl.MATERIAL_MAP_EMISSION }) |slot| {
             model.materials[j].maps[@intCast(slot)] = body.materials[j].maps[@intCast(slot)];
@@ -973,6 +1026,8 @@ pub fn loadOptics(dir: []const u8) void {
 
             mesh.dropCpu(m);
             mesh.dropCpu(bare);
+            anodized(m);
+            solidSurfaces(m);
             optic_models[i] = m;
             optic_open[i] = lensFree(i, m);
             optic_bare[i] = bare;
@@ -989,6 +1044,8 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
 
     const length = plan.length orelse targetLength(spec.class);
     const mid = std.mem.startsWith(u8, plan.file, "Mid_");
+    if (mid) authoredColors(model);
+
     const shape = if (mid) midFit(model, length, plan) else normalize(&model, length * 0.85, length * 0.42);
 
     arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
@@ -1005,6 +1062,8 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, &parts, index);
 
     addBare(&arts[index], dir, plan.file, if (mid) shape else null);
+
+    if (mid) solidSurfaces(model);
 
     const view_lod = walkcam.setting("DF_VMLOD", "debug.df.vmlod") orelse 12;
     var suffix: [8]u8 = undefined;
@@ -1077,7 +1136,10 @@ fn finishArt(arts: *[weapons.count]Art, wi: usize) void {
 
         if (art.bare) |bare| mesh.dropCpu(bare);
 
-        if (art.view) |view| mesh.dropCpu(view);
+        if (art.view) |view| {
+            vmhands.contact(wi, view);
+            mesh.dropCpu(view);
+        }
     }
 
     if (art.extra) |extra| mesh.dropCpu(extra.model);

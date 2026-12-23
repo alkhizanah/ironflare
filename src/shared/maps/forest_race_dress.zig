@@ -13,22 +13,26 @@ pub const props = [_]api.Info{
     .{ .file = "forest_race_road/scrub.glb", .scale = 1, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.204, -0.040, -1.190 }, .max = .{ 2.254, 1.187, 1.634 } },
 };
 
+pub fn bend(at: f32) bool {
+    return at > 1476 and at < 1744;
+}
+
 const Mood = enum { woods, pass, shore, camp, bare };
 
 const Stretch = struct { to: f32, left: Mood, right: Mood, wall: i8 = 0 };
 
 const lap = [_]Stretch{
     .{ .to = 60, .left = .camp, .right = .woods },
-    .{ .to = 205, .left = .woods, .right = .camp, .wall = 1 },
+    .{ .to = 205, .left = .camp, .right = .camp },
     .{ .to = 392, .left = .bare, .right = .bare },
     .{ .to = 610, .left = .woods, .right = .woods, .wall = -1 },
     .{ .to = 740, .left = .camp, .right = .woods },
     .{ .to = 930, .left = .woods, .right = .camp, .wall = 1 },
     .{ .to = 1130, .left = .woods, .right = .woods, .wall = -1 },
     .{ .to = 1420, .left = .pass, .right = .pass },
-    .{ .to = 1560, .left = .pass, .right = .pass, .wall = 1 },
+    .{ .to = 1560, .left = .pass, .right = .pass },
     .{ .to = 1860, .left = .pass, .right = .pass },
-    .{ .to = 2060, .left = .woods, .right = .pass, .wall = -1 },
+    .{ .to = 2060, .left = .woods, .right = .pass },
     .{ .to = 2222, .left = .pass, .right = .woods },
     .{ .to = 2380, .left = .pass, .right = .bare },
     .{ .to = 2600, .left = .woods, .right = .woods, .wall = 1 },
@@ -39,6 +43,94 @@ const lap = [_]Stretch{
     .{ .to = 3500, .left = .woods, .right = .woods },
 };
 
+fn stretch(at: f32) Stretch {
+    for (lap) |s| if (at < s.to) return s;
+
+    return lap[lap.len - 1];
+}
+
+fn mood(at: f32, side: f32) Mood {
+    const s = stretch(at);
+
+    return if (side > 0) s.left else s.right;
+}
+
+pub const Roadside = enum { rubble, fence, woodpile, picket };
+
+const Run = struct { from: f32, to: f32, side: f32, kind: Roadside = .fence };
+
+const runs = [_]Run{
+    .{ .from = 6, .to = 56, .side = 1, .kind = .picket },
+    .{ .from = 62, .to = 98, .side = 1, .kind = .picket },
+    .{ .from = 106, .to = 158, .side = 1, .kind = .picket },
+    .{ .from = 262, .to = 266, .side = -1, .kind = .woodpile },
+    .{ .from = 440, .to = 470, .side = 1 },
+    .{ .from = 496, .to = 500, .side = 1, .kind = .woodpile },
+    .{ .from = 628, .to = 668, .side = 1, .kind = .picket },
+    .{ .from = 700, .to = 730, .side = -1 },
+    .{ .from = 812, .to = 816, .side = -1, .kind = .woodpile },
+    .{ .from = 934, .to = 958, .side = 1 },
+    .{ .from = 976, .to = 980, .side = 1, .kind = .woodpile },
+    .{ .from = 1240, .to = 1264, .side = -1 },
+    .{ .from = 1700, .to = 1726, .side = 1 },
+    .{ .from = 1938, .to = 1956, .side = 1 },
+    .{ .from = 1962, .to = 1966, .side = 1, .kind = .woodpile },
+    .{ .from = 2110, .to = 2134, .side = -1 },
+    .{ .from = 2440, .to = 2470, .side = -1 },
+    .{ .from = 2486, .to = 2490, .side = -1, .kind = .woodpile },
+    .{ .from = 2650, .to = 2680, .side = 1 },
+    .{ .from = 3110, .to = 3174, .side = 1, .kind = .picket },
+    .{ .from = 3330, .to = 3334, .side = -1, .kind = .woodpile },
+    .{ .from = 3350, .to = 3380, .side = -1 },
+};
+
+pub fn roadside(at: f32, side: f32) ?Roadside {
+    const s = stretch(at);
+
+    if (@as(f32, @floatFromInt(s.wall)) == side) return null;
+
+    for (runs) |run| {
+        if (run.side != side or at < run.from - 2.4 or at > run.to + 2.4) continue;
+        if (at < run.from or at > run.to) return null;
+        if (run.kind == .woodpile and @abs(at - (run.from + run.to) / 2) > 0.62) return null;
+
+        return run.kind;
+    }
+
+    const swell = api.terrain.fbm(at * 0.031 + side * 17, 8.3);
+    const draw = api.terrain.fbm(at * 3.71 + side * 31, 5.7);
+    const fraction = draw * 97.31 - @floor(draw * 97.31);
+
+    if (bend(at)) return if (fraction < 0.035) .rubble else null;
+
+    const stony: f32 = if (side > 0 and at > 1480 and at < 1900) 0.08 else 0;
+
+    return if (fraction < @max(stony, 0.04 + 0.19 * api.terrain.smooth(0.34, 0.54, swell))) .rubble else null;
+}
+
+const feet = [_][2]f32{
+    .{ -6.7, -5.2 }, .{ -3.2, -2.2 }, .{ 0.2, 2.4 }, .{ 3.4, 5.0 },   .{ 6.75, 0.5 },
+    .{ -4.7, 0.5 },  .{ -1.6, -0.6 }, .{ 1.9, 0.1 }, .{ 4.1, -5.25 }, .{ 7.9, 0.1 },
+};
+
+fn footing(root: f32, x: f32, z: f32, yaw: f32, size: f32) f32 {
+    const c = @cos(yaw) * size;
+    const s = @sin(yaw) * size;
+    var drop: f32 = 0;
+
+    for (feet) |foot| {
+        const ground = api.terrain.height(x + foot[0] * c + foot[1] * s, z + foot[1] * c - foot[0] * s);
+
+        drop = @max(drop, root - 0.95 * size - ground);
+    }
+
+    return drop;
+}
+
+fn behindRail(size: f32) f32 {
+    return 1.9 + 2.1 * size;
+}
+
 const Keep = struct { x: f32, z: f32, r: f32 };
 
 const Site = struct { at: f32, side: f32, gap: f32, turn: f32 = 0, scale: f32 = 1, kind: api.Kind };
@@ -47,6 +139,24 @@ const sites = [_]Site{
     .{ .at = 2026, .side = 1, .gap = 18, .kind = forest.of(.lookout), .scale = 1.2 },
     .{ .at = 2850, .side = -1, .gap = 31, .kind = forest.of(.dock), .scale = 1.4 },
     .{ .at = 2985, .side = -1, .gap = 33, .kind = forest.of(.dock), .scale = 1.3 },
+};
+
+pub const Hut = struct { at: f32, side: f32, gap: f32, turn: f32 = 0, size: f32 = 1, tent: bool = false };
+
+pub const huts = [_]Hut{
+    .{ .at = 27, .side = 1, .gap = 8.2, .turn = 0.10, .size = 0.92, .tent = true },
+    .{ .at = 41, .side = 1, .gap = 8.8, .turn = -0.06, .size = 1.10 },
+    .{ .at = 56, .side = 1, .gap = 9.4, .turn = 0.16, .tent = true },
+    .{ .at = 71, .side = 1, .gap = 8.4, .turn = 0.05 },
+    .{ .at = 90, .side = 1, .gap = 10.6, .turn = -0.12, .size = 0.88 },
+    .{ .at = 112, .side = 1, .gap = 8.8, .turn = 0.08, .size = 1.06 },
+    .{ .at = 129, .side = 1, .gap = 9.2, .turn = -0.18, .tent = true },
+    .{ .at = 146, .side = 1, .gap = 9.6, .turn = -0.05, .size = 0.94 },
+    .{ .at = 638, .side = 1, .gap = 8.6, .turn = 0.08 },
+    .{ .at = 654, .side = 1, .gap = 9.0, .turn = -0.12, .tent = true },
+    .{ .at = 3122, .side = 1, .gap = 8.8, .turn = 0.06 },
+    .{ .at = 3140, .side = 1, .gap = 9.2, .turn = -0.14, .tent = true },
+    .{ .at = 3160, .side = 1, .gap = 9.0, .turn = -0.05, .size = 0.94 },
 };
 
 const buried = @embedFile("circuits/forest_race_buried.bin");
@@ -118,7 +228,13 @@ const Dresser = struct {
     fn put(d: *Dresser, kind: api.Kind, x: f32, z: f32, yaw: f32, scale: f32, sink: f32) void {
         if (hidden(x, z)) return;
 
-        const y = woodland.rootY(x, z, d.half, 1) - sink;
+        const root = woodland.rootY(x, z, d.half, 1);
+        const size = scale * api.props.info(kind).scale;
+        const drop = if (kind == d.own(.stand)) footing(root, x, z, yaw, size) else 0;
+
+        if (drop > 4.5 * size) return;
+
+        const y = root - @max(sink, drop);
         d.b.scenery.append(d.b.gpa, .{ .kind = kind, .pos = api.vec(x, y, z), .yaw = yaw, .scale = scale * api.props.info(kind).scale }) catch return;
     }
 
@@ -141,6 +257,8 @@ const Dresser = struct {
             if (i % 11 == 3) d.reserve(at, 1, 8.5, 5.4);
             if (i % 11 == 8) d.reserve(at, -1, 9.5, 5.4);
         }
+
+        for (huts) |hut| d.reserve(hut.at, hut.side, hut.gap, 5.6 * hut.size);
     }
 
     fn settle(d: *Dresser) void {
@@ -193,11 +311,6 @@ const Dresser = struct {
         }
     }
 
-    fn mood(at: f32, side: f32) Mood {
-        for (lap) |s| if (at < s.to) return if (side > 0) s.left else s.right;
-        return .woods;
-    }
-
     fn shaft(x: f32, z: f32) f32 {
         const pitch: f32 = 41;
         const s = x * 0.945 - z * 0.325;
@@ -205,6 +318,18 @@ const Dresser = struct {
         const draw = api.terrain.fbm(cell * 3.71 + 2.3, cell * 1.93 - 7.1);
         const middle = (cell + 0.32 + 0.36 * draw) * pitch;
         return @abs(s - middle) - (3.6 + 5.0 * draw);
+    }
+
+    fn thinned(draw: f32, share: f32) bool {
+        const spread = draw * 97.31;
+
+        return spread - @floor(spread) < share;
+    }
+
+    fn sunlit(side: f32, at: f32, x: f32, z: f32) bool {
+        if (side < 0 or at < 1922 or at > 2036) return false;
+
+        return @mod(x * 0.945 - z * 0.325, 19) > 7;
     }
 
     fn verge(d: *Dresser) void {
@@ -216,13 +341,14 @@ const Dresser = struct {
                 const m = mood(at, side);
                 if (m == .bare) continue;
                 const patch = api.terrain.fbm(at * 0.045 + side * 9, 3.7);
-                const gap = 3.0 + rng.next() * rng.next() * 9;
-                const p = d.spot(at, side, gap);
+                const back = 1.9 + rng.next() * rng.next() * 8;
                 const roll = rng.next();
                 const yaw = rng.range(0, std.math.tau);
-                const size = rng.range(0.75, 1.45);
-                if (!d.clear(p[0], p[1], 2.9, 0.80)) continue;
-                if (roll > (if (m == .pass) @as(f32, 0.42) else 0.62) * (0.5 + patch)) continue;
+                const size = rng.range(0.85, 1.75);
+                const gap = if (bend(at)) @max(back, behindRail(size)) else back;
+                const p = d.spot(at, side, gap);
+                if (!d.clear(p[0], p[1], 2.7 + size * 0.7, 0.80)) continue;
+                if (roll > (if (bend(at)) @as(f32, 0.45) else if (m == .pass) @as(f32, 0.62) else 0.84) * (0.5 + patch)) continue;
                 d.put(d.own(.scrub), p[0], p[1], yaw, size, 0.03 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.4);
             }
         }
@@ -245,7 +371,7 @@ const Dresser = struct {
                     const size = rng.next();
                     const yaw = rng.range(0, std.math.tau);
                     const p = d.spot(along, side, out);
-                    if (shaft(p[0], p[1]) < 0) continue;
+                    if (shaft(p[0], p[1]) < 0 or sunlit(side, along, p[0], p[1])) continue;
                     if (along > 2214 and along < 2384 and out < 11) continue;
                     if (side > 0 and out < 8.6 and @abs(@mod(along + 23, 46) - 23) < 2.6) continue;
                     const group = api.terrain.fbm(p[0] * 0.043 + 5, p[1] * 0.041 - 11);
@@ -257,13 +383,157 @@ const Dresser = struct {
                         .bare => 0,
                     };
                     if (roll > (if (along < 260) cover * 0.72 else cover)) continue;
-                    if (!d.clear(p[0], p[1], 3.9, 0.52)) continue;
+                    const share: f32 = if (at > 900 and at < 1130) 0.38 else if (side < 0 and at > 1470 and at < 1640) 0.72 else 0.38;
+                    if (!d.clear(p[0], p[1], 3.9, 0.52) or thinned(yaw, share)) continue;
                     const edge = cover < 0.36 or out < 6.4;
                     const young = edge and pick < 0.40;
-                    const kind: Prop = if (young) .fir else if (pick < (if (m == .woods) @as(f32, 0.56) else 0.42)) .fir else .scotch;
+                    if (bend(at)) continue;
+
+                    const one = at > 1476 and at < 1880;
+                    const kind: Prop = if (one) .scotch else if (young) .fir else if (pick < (if (m == .woods) @as(f32, 0.56) else 0.42)) .fir else .scotch;
                     const scale = if (young) 0.15 + size * 0.24 else 0.58 + size * size * 0.62 + group * 0.22;
                     d.put(d.own(kind), p[0], p[1], yaw, scale, 0.1);
                 }
+            }
+        }
+    }
+
+    fn roomy(d: *const Dresser, x: f32, z: f32, reach: f32) bool {
+        for (d.keep[0..d.kept]) |k| {
+            const dx = x - k.x;
+            const dz = z - k.z;
+            const room = k.r + reach;
+
+            if (dx * dx + dz * dz < room * room) return false;
+        }
+
+        return true;
+    }
+
+    fn railside(d: *Dresser) void {
+        var rng: api.Rng = .{ .state = 0x7261_696c };
+        const length = @as(f32, @floatFromInt(d.route.samples.len)) * d.route.spacing;
+
+        for ([_]f32{ -1, 1 }) |side| {
+            var at: f32 = 0;
+
+            while (at < length) : (at += rng.range(8, 14)) {
+                const m = mood(at, side);
+                const pick = rng.next();
+                const grown = rng.next();
+                const drift = rng.next();
+                const turn = rng.range(-0.35, 0.35);
+                const flip = rng.next();
+
+                if (m == .bare or bend(at)) continue;
+
+                const cover = api.terrain.fbm(at * 0.023 + side * 13, 4.1);
+                const open: f32 = switch (m) {
+                    .woods => 0.38,
+                    .pass => 0.41,
+                    .camp => 0.46,
+                    .shore => 0.55,
+                    .bare => 1,
+                };
+
+                if (cover < open) continue;
+
+                const f = d.frame(at);
+                const sunny = side * (f.along[1] * 0.325 - f.along[0] * 0.945) > 0.3;
+
+                if (pick < 0.40) {
+                    for (0..3) |n| {
+                        const k: f32 = @floatFromInt(n);
+                        const draw = (grown * (31.7 + 17.3 * k)) - @floor(grown * (31.7 + 17.3 * k));
+                        const size = 1.45 + 1.35 * draw;
+                        const p = d.spot(at + (k - 1) * 3.1 + turn * 3, side, 2.2 + 1.1 * size + drift * 3 + k * 1.3);
+
+                        if (!d.clear(p[0], p[1], 2.4 + size, 0.62) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
+
+                        d.put(d.own(.scrub), p[0], p[1], draw * 47, size, 0.05 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.3 * size);
+                    }
+
+                    continue;
+                }
+
+                const size = if (sunny) 0.28 + grown * 0.16 else 0.40 + grown * 0.38;
+                const gap = 3.0 + 7 * size + drift * 2.6;
+                const p = d.spot(at, side, gap);
+
+                if (side > 0 and @abs(@mod(at + 23, 46) - 23) < 4) continue;
+                if (shaft(p[0], p[1]) < 0.5) continue;
+                if (!d.clear(p[0], p[1], gap - 1.4, 0.62) or !d.roomy(p[0], p[1], 5 * size)) continue;
+
+                const slope = @sqrt(1 - api.terrain.normal(p[0], p[1]).y);
+                const yaw = std.math.atan2(-f.along[1], f.along[0]) + turn + (if (flip < 0.5) api.half_pi * 2 else 0);
+                d.put(d.own(.stand), p[0], p[1], yaw, size, 0.25 + 3.4 * size * slope);
+            }
+        }
+    }
+
+    fn grove(d: *Dresser) void {
+        const Row = struct { gap: f32, low: f32, high: f32, step: f32, gaps: f32 };
+        const rows = [_]Row{
+            .{ .gap = 3.0, .low = 0.34, .high = 0.60, .step = 12, .gaps = 0.36 },
+            .{ .gap = 15.5, .low = 0.46, .high = 0.74, .step = 16, .gaps = 0.40 },
+            .{ .gap = 29, .low = 0.55, .high = 0.85, .step = 22, .gaps = 0.42 },
+        };
+        var rng: api.Rng = .{ .state = 0x6772_6f76_65 };
+
+        for ([_]f32{ -1, 1 }) |side| {
+            for (rows, 0..) |row, n| {
+                if (n == 2 and side < 0) continue;
+
+                var at: f32 = 1478;
+
+                while (bend(at)) : (at += row.step * rng.range(0.72, 1.3) * (if (side < 0 and n == 1) @as(f32, 1.35) else 1)) {
+                    const grown = rng.next();
+                    const drift = rng.next();
+                    const turn = rng.range(-0.4, 0.4);
+                    const flip = rng.next();
+                    const f = d.frame(at);
+                    const sunny = side * (f.along[1] * 0.325 - f.along[0] * 0.945) > 0.3;
+                    const reach: f32 = if (sunny and n == 0) 0.6 else 1;
+                    const size = (row.low + (row.high - row.low) * grown) * reach;
+                    const gap = if (n == 0) row.gap + 7 * size + drift * 2.4 else row.gap + (drift - 0.5) * 7;
+                    const p = d.spot(at, side, gap);
+
+                    if (api.terrain.fbm(p[0] * 0.061 + 9, p[1] * 0.057 - 23) < row.gaps) continue;
+                    if (!d.clear(p[0], p[1], gap - 1.4, 0.55) or !d.roomy(p[0], p[1], 5 * size)) continue;
+
+                    const slope = @sqrt(1 - api.terrain.normal(p[0], p[1]).y);
+                    const yaw = std.math.atan2(-f.along[1], f.along[0]) + turn + (if (flip < 0.5) api.half_pi * 2 else 0);
+
+                    d.put(d.own(.stand), p[0], p[1], yaw, size, 0.25 + 3.4 * size * slope);
+                }
+            }
+        }
+    }
+
+    fn thickets(d: *Dresser) void {
+        var rng: api.Rng = .{ .state = 0x7468_6963 };
+        const length = @as(f32, @floatFromInt(d.route.samples.len)) * d.route.spacing;
+
+        for ([_]f32{ -1, 1 }) |side| {
+            var at: f32 = 1130;
+
+            while (at < @min(length, 2380)) : (at += rng.range(1.5, 2.9)) {
+                const deep = rng.next();
+                const grown = rng.next();
+                const yaw = rng.range(0, std.math.tau);
+                const roll = rng.next();
+
+                if (mood(at, side) != .pass) continue;
+
+                const back = 2.6 + deep * @sqrt(deep) * 19;
+                const size = 0.95 + grown * grown * 1.2 + @min(back, 14) * 0.055;
+                const gap = @max(back, behindRail(size));
+                const p = d.spot(at, side, gap);
+
+                if (roll > thicket(p[0], p[1]) - (if (bend(at)) @as(f32, 0) else 0.14)) continue;
+                if (!d.clear(p[0], p[1], 2.4 + size * 0.9, 0.55) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
+
+                d.put(d.own(.scrub), p[0], p[1], yaw, size, 0.05 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.3 * size);
             }
         }
     }
@@ -279,14 +549,14 @@ const Dresser = struct {
                     const roll = rng.next();
                     const size = rng.range(0.7, 1.05);
                     const p = d.spot(at, side, row + rng.range(-2.5, 3.5));
-                    if (m == .bare or m == .shore or shaft(p[0], p[1]) < 3) continue;
+                    if (m == .bare or m == .shore or bend(at) or shaft(p[0], p[1]) < 3 or (side > 0 and at > 1915 and at < 2040)) continue;
                     const group = api.terrain.fbm(p[0] * 0.043 + 5, p[1] * 0.041 - 11);
                     const cover = switch (m) {
                         .woods => api.terrain.smooth(0.18, 0.36, group),
                         .camp => api.terrain.smooth(0.24, 0.44, group),
                         else => api.terrain.smooth(0.42, 0.58, group) * 0.7,
                     };
-                    if (roll > cover or !d.clear(p[0], p[1], 13, 0.5)) continue;
+                    if (roll > cover or !d.clear(p[0], p[1], 13, 0.5) or thinned(size, 0.17)) continue;
                     const f = d.frame(at);
                     const yaw = std.math.atan2(-f.along[1], f.along[0]) + (if (roll * 7 - @floor(roll * 7) < 0.5) api.half_pi * 2 else 0);
                     d.put(d.own(.stand), p[0], p[1], yaw, size, 0.4);
@@ -298,6 +568,7 @@ const Dresser = struct {
     fn backdrop(d: *Dresser) void {
         var rng: api.Rng = .{ .state = 0x636f_7073_65 };
         const pitch: f32 = 18.7;
+        const view = d.frame(1620);
         var x = -d.half;
         while (x < d.half) : (x += pitch) {
             var z = -d.half;
@@ -309,16 +580,30 @@ const Dresser = struct {
                 const yaw = rng.range(0, std.math.tau);
                 const gap = api.terrain.roadDistance(px, pz);
                 if (gap < 44) continue;
+
+                const dx = px - view.p[0];
+                const dz = pz - view.p[1];
+                const ahead = dx * view.along[0] + dz * view.along[1];
+                const across = @abs(dx * view.along[1] - dz * view.along[0]);
+
+                if (ahead > 380 and across < ahead * 1.2 and thinned(size, 0.56)) continue;
+
                 const h = api.terrain.height(px, pz);
                 const group = api.terrain.fbm(px * 0.017 + h * 0.03, pz * 0.016 + 21);
                 const line = 1 - api.terrain.smooth(46, 78, h);
                 if (roll > api.terrain.smooth(0.30, 0.52, group) * line * 0.95) continue;
-                if (!d.clear(px, pz, 44, 0.54)) continue;
+                if (!d.clear(px, pz, 44, 0.54) or thinned(yaw, 0.32)) continue;
                 d.put(d.own(.stand), px, pz, yaw, size, 0.4);
             }
         }
     }
 };
+
+pub fn thicket(x: f32, z: f32) f32 {
+    const t = api.terrain;
+
+    return t.smooth(0.36, 0.56, t.fbm(x * 0.058 - 31, z * 0.055 + 17));
+}
 
 pub fn litter(x: f32, z: f32) f32 {
     const t = api.terrain;
@@ -334,6 +619,9 @@ pub fn build(b: *api.Builder, route: *const api.Route, half: f32, water: f32, ba
     d.furniture();
     d.settle();
     d.walls();
+    d.railside();
+    d.grove();
+    d.thickets();
     d.timber();
     d.curtain();
     d.verge();

@@ -561,9 +561,11 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
     centre.eye = .{ .y = 10 };
     propart.Props.shadow_reach = span * 0.75;
     propart.Props.shadow_bush = span * 0.75;
-    r.beginStatic(.{}, span);
+    r.beginFine(.{}, span);
     render.statics(r, set, scenery, centre);
-    r.endShadow();
+    scenery.castExtra(r, shared.maps.islands.casters());
+    scenery.castExtra(r, shared.maps.japan.casters());
+    r.endFine();
     propart.Props.shadow_reach = 75;
     propart.Props.shadow_bush = 30;
     static_map = shared.terrain.current;
@@ -1912,6 +1914,51 @@ fn session(ui_dir: []const u8) bool {
         return false;
     }
 
+    const Environment = shared.environment.Id;
+    const selected = if (net.active) net.environment else if (std.c.getenv("DF_TOD")) |name|
+        Environment.named(std.mem.span(name)) orelse .midday
+    else
+        Environment.fromByte(settings.environment);
+    shared.maps.forest_race.noon = selected == .midday;
+    shared.maps.forest_race.dusk = selected == .golden_hour;
+    shared.maps.forest_race.dawn = selected == .dawn;
+    shared.maps.construction.noon = selected == .midday;
+    shared.maps.islands.noon = selected == .midday;
+    shared.maps.japan.noon = selected == .midday;
+    shared.maps.desert.noon = selected == .midday;
+    shared.maps.desert.rain = selected == .rainy;
+    shared.maps.desert.house_shade = switch (selected) {
+        .midday, .golden_hour => 255,
+        .dawn => 228,
+        .overcast => 184,
+        .rainy => 188,
+        .galaxy => 184,
+        .aurora => 172,
+        .moonlight => 156,
+    };
+    shared.maps.desert.shed_shade = switch (selected) {
+        .midday => 255,
+        .golden_hour => 184,
+        .dawn => 212,
+        .overcast => 156,
+        .rainy => 184,
+        .galaxy => 200,
+        .aurora => 92,
+        .moonlight => 80,
+    };
+    shared.maps.desert.mesa_shade = switch (selected) {
+        .midday => 255,
+        .golden_hour, .dawn => 226,
+        .overcast => 206,
+        .rainy => 228,
+        .galaxy, .aurora, .moonlight => 226,
+    };
+    shared.maps.forest.hour = switch (selected) {
+        .midday => .day,
+        .golden_hour => .dusk,
+        else => .dim,
+    };
+
     const models = models_mod.Models.build();
     memlog.at("models");
 
@@ -2073,11 +2120,6 @@ fn session(ui_dir: []const u8) bool {
     if (shared.maps.currentPalette()) |p| renderer.applyPalette(p);
     if (!race.isRaceMap(shared.terrain.current)) renderer.clearCombatAir();
 
-    const Environment = shared.environment.Id;
-    const selected = if (net.active) net.environment else if (std.c.getenv("DF_TOD")) |name|
-        Environment.named(std.mem.span(name)) orelse .midday
-    else
-        Environment.fromByte(settings.environment);
     renderer.applyEnvironment(selected);
     defer renderer.releaseEnvironment();
     if (std.c.getenv("DF_TEST") != null) std.debug.print("environment {s} on {s}\n", .{ @tagName(selected), @tagName(shared.terrain.current) });

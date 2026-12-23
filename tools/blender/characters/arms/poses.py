@@ -32,7 +32,11 @@ def search(cost, start, lo, hi, seed=4, rounds=160):
     return best
 
 
-def thumb(pose, gun, target, rest=(0, 0, .05, .12, .1), press=.001, float_=.002):
+LOOSE = ((-.9, -.9, -.5, -.05, -.1), (.9, .9, .7, .8, .7))
+WRAP = ((-1.1, -1.2, -.5, -.05, -.1), (1.1, 1.2, 1.0, 1.0, 1.1))
+
+
+def thumb(pose, gun, target, rest=(0, 0, .05, .12, .1), press=.001, float_=.002, limits=LOOSE):
     rad = ar.RADIUS["thumb"]
     target = np.asarray(target, float)
     ease = np.array((.004, .003, .008, .05, .05))
@@ -45,7 +49,7 @@ def thumb(pose, gun, target, rest=(0, 0, .05, .12, .1), press=.001, float_=.002)
 
         return .5 * np.linalg.norm(c[3] - target) + 10 * deep + .5 * far + float((ease * (v - rest) ** 2).sum())
 
-    v = search(cost, rest, (-.9, -.9, -.5, -.05, -.1), (.9, .9, .7, .8, .7), rounds=220)
+    v = search(cost, rest, *limits, rounds=220)
     pose.a["thumb"] = [(v[0], v[1]), *v[2:]]
 
 
@@ -69,7 +73,7 @@ def place(pose, finger, at):
     pose.wrist = np.asarray(at, float) - pose.rot @ rig.R0.T @ rig.J[finger][0]
 
 
-def guard(name, gun, f, dorsal, bend, side, at, tip, splay=(.08, .02, -.04, -.09), curl=(.3, 1.1, .5), drop=0.0, seated=True):
+def guard(name, gun, f, dorsal, bend, side, at, tip, splay=(.08, .02, -.04, -.09), curl=(.3, 1.1, .5), drop=0.0, seated=True, wrap=False):
     pose = ar.Pose(name, True, oriented(f, dorsal, bend, side), (0, 0, 0), ar.unit(f))
     place(pose, "middle", at)
 
@@ -81,7 +85,7 @@ def guard(name, gun, f, dorsal, bend, side, at, tip, splay=(.08, .02, -.04, -.09
     for i, s in zip(ar.FINGERS, splay):
         finger(pose, gun, i, s, curl)
 
-    thumb(pose, gun, tip)
+    thumb(pose, gun, tip, limits=WRAP if wrap else LOOSE)
 
     return pose
 
@@ -125,7 +129,7 @@ def box(size, at, rot):
     return V, np.array(F)
 
 
-def host(name, kind):
+def host(name, kind, roll=0.0):
     left = kind != "grip"
 
     if name == "Handle":
@@ -149,10 +153,10 @@ def host(name, kind):
 
         return Gun(V * np.array((-1, 1, 1)), F[:, ::-1])
 
-    return Gun(*in_hand(name, "grip" if kind == "grip" else "guard", left))
+    return Gun(*in_hand(name, "grip" if kind == "grip" else "guard", left, roll))
 
 
-TABLE = json.load(open(WORK + "/gen/poses.json"))
+TABLE = json.load(open(os.environ.get("TABLE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "poses.json"))))
 
 if __name__ == "__main__":
     names = sys.argv[sys.argv.index("--") + 1:] or list(TABLE)
@@ -160,7 +164,12 @@ if __name__ == "__main__":
     for n in names:
         t = dict(TABLE[n])
         kind = t.pop("kind")
-        gun = host(t.pop("gun"), kind)
+        roll = t.pop("roll", 0.0)
+        gun = host(t.pop("gun"), kind, roll)
+
+        if roll:
+            t["tip"] = ar.mirror(rolled(ar.mirror(t["tip"]), roll))
+
         p = (grip if kind == "grip" else guard)(n, gun, **t)
         report(p, gun)
         preview(p, gun, n)

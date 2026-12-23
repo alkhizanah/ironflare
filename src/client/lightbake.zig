@@ -889,6 +889,13 @@ const GiBake = struct {
             out[k * 4 + 1] = (m[0] - m[1]) / 2;
             out[k * 4 + 2] = (m[2] - m[3]) / 2;
             out[k * 4 + 3] = (m[4] - m[5]) / 2;
+
+            if (shared.terrain.current == .japan) {
+                const reach = out[k * 4] * 0.72;
+
+                for (out[k * 4 + 1 ..][0..3]) |*v| v.* = std.math.clamp(v.*, -reach, reach);
+            }
+
             filled[k] = g.acc[k * 6 + 4] / dirs < 0.45;
 
             if (filled[k] and k < plane * 2) hist[@min(7, @as(usize, @intFromFloat(out[k * 4] * 4)))] += 1;

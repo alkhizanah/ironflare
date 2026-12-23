@@ -14,8 +14,11 @@ const Vec3 = math.Vec3;
 
 pub const racephys = struct {
     pub const launch_end: f32 = 34;
-    pub const drift_drag: f32 = 3.2;
-    pub const drift_grip: f32 = 1.75;
+    pub const drift_drag: f32 = 1.8;
+    pub const drift_scrub: f32 = 0.086;
+    pub const drift_choke: f32 = 0.8;
+    pub const drift_hold_choke: f32 = 0.12;
+    pub const drift_grip: f32 = 1.4;
     pub const drift_entry: f32 = 14;
     pub const drift_steer: f32 = 0.15;
     pub const drift_keep: f32 = 0.25;
@@ -24,14 +27,18 @@ pub const racephys = struct {
     pub const drift_fill: f32 = 0.27;
     pub const drift_fill_wait: f32 = 0.25;
     pub const drift_clean: f32 = 0.8;
-    pub const drift_kick: f32 = 3;
+    pub const drift_kick: f32 = 1.5;
     pub const drift_bonus: f32 = 0.06;
     pub const drift_recover: f32 = 0.45;
     pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
-    pub const nitro_force = [4]f32{ 15, 17.5, 19.5, 27 };
+    pub const nitro_force = [4]f32{ 4, 5.5, 7.5, 12 };
     pub const nitro_burn = [4]f32{ 10.5, 7.5, 5.5, 4 };
-    pub const nitro_knee: f32 = 1.2;
-    pub const over_bleed: f32 = 11;
+    pub const nitro_fade: f32 = 0.3;
+    pub const nitro_low: f32 = 0.45;
+    pub const nitro_punch: f32 = 1;
+    pub const over_bleed: f32 = 3;
+    pub const over_hold: f32 = 0.6;
+    pub const over_ease: f32 = 4;
     pub const wall_floor: f32 = 0.06;
     pub const grip_peak: f32 = 0.052;
     pub const grip_slide: f32 = 0.35;
@@ -44,7 +51,7 @@ pub const racephys = struct {
     pub const lean_turn_floor: f32 = 0.95;
     pub const lean_slow_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
     pub const lean_fast_g: f32 = gravity * 1.6 * 1.15 / @tan(lean_cap);
-    pub const air_charge: f32 = 0.14;
+    pub const air_charge: f32 = 0.09;
     pub const guard_speed: f32 = 12;
     pub const yaw_cap: f32 = 2.6;
     pub const slip_soft: f32 = 0.8;
@@ -315,8 +322,19 @@ fn raceDrive(speed: f32, top: f32, setup: *const @import("racetune.zig").Setup) 
     return @max(0, setup.drive * (1 - pace4)) + setup.launch * math.clamp01(1 - speed / racephys.launch_end);
 }
 
-pub fn nitroDrive(speed: f32, top: f32, force: f32) f32 {
-    return force * math.clamp01((top - speed) / racephys.nitro_knee);
+pub fn nitroDrive(speed: f32, top: f32, force: f32, since: f32) f32 {
+    const p = racephys;
+    const build = p.nitro_low + (1 - p.nitro_low) * math.clamp01(speed / 25);
+    const punch = 1 + p.nitro_punch * @exp(-since / 0.35);
+
+    return force * build * punch * math.clamp01((top - speed) / (top * p.nitro_fade));
+}
+
+fn overBleed(v: Vehicle) f32 {
+    const p = racephys;
+    const x = math.clamp01(v.rush.idle / p.over_ease);
+
+    return p.over_hold + (p.over_bleed - p.over_hold) * x * x * (3 - 2 * x);
 }
 
 pub const nitro_burn: f32 = 3.2;
@@ -394,7 +412,7 @@ pub const Vehicle = struct {
         const axle = axles[v.kind][if (two) w else w / 2];
         const out: f32 = if (two) 0 else if (w % 2 == 0) -@abs(axle.x) else @abs(axle.x);
 
-        return v.pos.add(v.right().scale(out)).add(.{ .y = axle.y }).add(v.forward().scale(axle.z));
+        return v.pos.add(v.flank().scale(out)).add(.{ .y = axle.y }).add(v.nose().scale(axle.z));
     }
 
     pub fn puncture(v: *Vehicle, w: usize) bool {
@@ -453,7 +471,9 @@ pub const Vehicle = struct {
         const grip = surfaceGrip(v.paved) * gravity * h.grip * limp(v).grip;
         const tilt: f32 = if (v.racing and v.twoWheeled()) @max(racephys.lean_turn_floor, @tan(v.spec().tilt) / @tan(lean_cap)) else 1;
 
-        return @min(pace * @tan(h.steer) / h.wheelbase, grip * h.turn_cap * tilt / @max(turn_pace, 1));
+        const turn: f32 = if (v.racing) rush.tune(v.rush.tier).turn else 1;
+
+        return @min(pace * @tan(h.steer) / h.wheelbase, grip * h.turn_cap * tilt / @max(turn_pace, 1)) * turn;
     }
 
     pub fn handling(v: Vehicle) Handling {
@@ -484,6 +504,22 @@ pub const Vehicle = struct {
 
     pub fn right(v: Vehicle) Vec3 {
         return v.forward().cross(math.up);
+    }
+
+    pub fn facing(v: Vehicle) f32 {
+        return if (v.twoWheeled()) v.yaw else v.yaw - v.rush.spin;
+    }
+
+    pub fn nose(v: Vehicle) Vec3 {
+        return math.flatDir(v.facing());
+    }
+
+    pub fn flank(v: Vehicle) Vec3 {
+        return v.nose().cross(math.up);
+    }
+
+    pub fn whirling(v: Vehicle) bool {
+        return !v.twoWheeled() and v.rush.spinning();
     }
 
     pub fn radius(v: Vehicle) f32 {
@@ -577,8 +613,8 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const two = s.class == .bike;
     const half_l = s.length * 0.34;
     const half_w: f32 = if (two) 0 else s.width * 0.4;
-    const f = v.forward().scale(half_l);
-    const r = v.right().scale(half_w);
+    const f = v.nose().scale(half_l);
+    const r = v.flank().scale(half_w);
     const pr: f32 = if (two) 0.12 else 0.18;
     const bank = if (two) bankAt(pieces, v, base, climb) else 0;
     const fl = groundAt(pieces, base.add(f).sub(r), pr, climb);
@@ -920,6 +956,22 @@ fn latchDrift(v: *Vehicle, steer: f32, handbrake: bool, braking: bool, dt: f32) 
     if (steer * v.drift_dir < -p.drift_keep or v.drift_slack > p.drift_slack) endDrift(v, braking);
 }
 
+fn driftBite(v: Vehicle) f32 {
+    if (!v.racing or v.drift_dir == 0) return 0;
+
+    const x = math.clamp01((v.drift_time - 1.7) / 0.9);
+
+    return math.clamp01(v.drift_time / 0.2) * (1 - x * x * (3 - 2 * x));
+}
+
+fn driftThrust(v: Vehicle) f32 {
+    if (!v.racing or v.drift_dir == 0) return 1;
+
+    const p = racephys;
+
+    return 1 - p.drift_hold_choke - (p.drift_choke - p.drift_hold_choke) * driftBite(v);
+}
+
 fn endDrift(v: *Vehicle, braking: bool) void {
     const p = racephys;
     const clean = v.drift_time >= p.drift_clean and !v.drift_hit and v.grounded;
@@ -1036,11 +1088,13 @@ fn railPush(v: *Vehicle) f32 {
     for (0..6) |_| {
         const fwd = v.forward();
         const right = v.right();
+        const nose = v.nose();
+        const flank = v.flank();
         var deepest: f32 = 0;
         var at = Vec3{};
 
         for (offsets) |o| {
-            const p = v.pos.add(fwd.scale(o[0])).add(right.scale(o[1]));
+            const p = v.pos.add(nose.scale(o[0])).add(flank.scale(o[1]));
             const sd = terrain.rail(p.x, p.z);
             const pen = margin - sd;
 
@@ -1090,8 +1144,8 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
     const s = v.spec();
     const climb = v.handling().climb;
     const h = @max(1.0, s.height * 0.9);
-    const fwd = v.forward();
-    const side = v.right();
+    const fwd = v.nose();
+    const side = v.flank();
     const r = @max(s.width * 0.42, 0.3);
     const half = @max(s.length * 0.5 - r, 0);
 
@@ -1104,6 +1158,8 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
     const lead = at.add(fwd.scale(half * dir_sign));
 
     if (blocked(pieces, lead, r, climb, h)) return true;
+
+    if (v.whirling() and blocked(pieces, at.sub(fwd.scale(half * dir_sign)), r, climb, h)) return true;
 
     if (seaward(pieces, v.pos, at) or seaward(pieces, v.pos.add(fwd.scale(half * dir_sign)), lead)) return true;
 
@@ -1129,7 +1185,6 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     const s = v.spec();
     const two = s.class == .bike;
-    const throttle = std.math.clamp(input.throttle, -1, 1);
 
     v.remember();
 
@@ -1156,6 +1211,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         v.boost_start = @max(0, v.boost_start - dt);
     }
 
+    const whirling = v.racing and v.whirling();
+    const throttle = std.math.clamp(input.throttle, -1, 1) * (if (whirling) rush.whirlPush(v.*) else 1);
     const h = v.handling();
     const setup = &race_setups[v.kind];
     const brake = if (v.racing) setup.brake else brake_decel;
@@ -1164,28 +1221,34 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const surface = if (h.offroad_top) |k| (if (v.paved) @as(f32, 1) else k) else 1 - soft * 0.5;
     const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
     const ease = math.clamp01(v.rush.since / 0.18);
-    const swell: f32 = if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1;
-    const top = (if (v.boosting) h.top * boost_top else h.top) * surface;
+    const swell: f32 = (if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1) * driftThrust(v.*);
+    const draft: f32 = if (v.racing) v.rush.draft else 0;
+    const top = (if (v.boosting) h.top * boost_top else h.top) * surface * (1 + rush.draft_top * draft);
     const before = v.speed;
     var long_accel: f32 = 0;
 
     v.loose = @max(0, v.loose - dt);
 
     if (v.grounded) {
+        const thrust = driftThrust(v.*);
         const ratio = math.clamp01(v.speed / top);
         const curve = std.math.pow(f32, 1 - ratio, 0.7);
 
         if (v.boosting and v.racing) {
-            v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro) * swell * dt;
+            v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
         } else if (v.boosting) {
             v.speed += h.accel * 1.6 * dt * curve;
         }
 
         if (throttle > 0) {
+            if (draft > 0) v.speed += throttle * rush.draft_drive * draft * math.clamp01((top - v.speed) / 3) * dt;
+
             if (v.speed < -0.5) {
                 v.speed = math.approach(v.speed, 0, brake * throttle * dt);
             } else if (v.racing) {
-                v.speed += throttle * raceDrive(v.speed, h.top * surface, setup) * dt;
+                v.speed += throttle * thrust * raceDrive(v.speed, h.top * surface, setup) * dt;
+
+                if (rush.regaining(v.rush) and v.speed < v.rush.carry) v.speed = math.approach(v.speed, v.rush.carry, throttle * rush.regain * dt);
             } else {
                 v.speed += throttle * h.accel * dt * curve;
             }
@@ -1199,25 +1262,25 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             v.speed = math.approach(v.speed, 0, (2.2 + soft * 4) * dt);
         }
 
-        if (input.brake and !(v.racing and v.drift_dir != 0)) v.speed = math.approach(v.speed, 0, h.handbrake_decel * dt);
+        if (input.brake and !whirling and !(v.racing and v.drift_dir != 0)) v.speed = math.approach(v.speed, 0, h.handbrake_decel * dt);
 
         const air: f32 = if (v.racing) 1 - math.clamp01(throttle) else 1;
 
         v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004 * air) * dt);
 
         if (v.speed > top) {
-            const ease_down = if (v.racing and v.paved) racephys.over_bleed else if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
+            const ease_down = if (v.racing and v.paved) overBleed(v.*) else if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
 
             v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
         }
     } else if (v.racing and v.speed > 0) {
-        if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro) * swell * dt;
-
-        if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface, setup) * dt;
+        if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
     }
 
-    const spin_slip = if (v.grounded and v.rush.spinning()) @abs(@sin(v.rush.spin)) else 0;
-    v.speed = math.approach(v.speed, 0, spin_slip * 3.2 * dt);
+    const spin_slip = if (two and v.grounded and v.rush.spinning()) @abs(@sin(v.rush.spin)) else 0;
+    const dip: f32 = if (whirling and v.grounded and v.rush.whirl_road < rush.whirl_dip) v.rush.whirl_pace * rush.whirl_cost / rush.whirl_dip else 0;
+
+    v.speed = math.approach(v.speed, 0, (spin_slip * 3.2 + dip) * dt);
 
     const pull = @abs(v.speed - before) / dt;
     const steer_limit = h.steer / (1 + @abs(v.speed) / 16);
@@ -1230,9 +1293,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) wheel_back else wheel_in));
 
-    const handbrake = input.brake and h.drift and @abs(v.speed) > 4;
+    const handbrake = input.brake and !whirling and h.drift and @abs(v.speed) > 4;
     const hurt = limp(v.*);
-    const lat_max = mu * gravity * h.grip * hurt.grip;
+    const lat_max = mu * gravity * h.grip * hurt.grip * (if (v.racing) rush.tune(v.rush.tier).grip else 1);
     var target_rate: f32 = 0;
     var drift_grip: ?f32 = null;
 
@@ -1263,7 +1326,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         target_rate += (hurt.turn + hurt.shimmy) * math.clamp01(@abs(v.speed) / 15) * std.math.sign(v.speed);
     }
 
-    target_rate *= 1 - 0.7 * spin_slip;
+    target_rate *= if (whirling) rush.whirl_steer else 1 - 0.7 * spin_slip;
 
     const yaw_response: f32 = if (!v.grounded) 3 else if (drifting) 8 else if (!handbrake or v.racing) yawResponse(v.*, h, target_rate) else 3;
 
@@ -1299,7 +1362,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         v.side = math.approach(v.side, 0, lat_grip * dt);
 
         if (drifting or recovering) {
-            const keep = @max(0, mag - racephys.drift_drag * dt);
+            const angle = std.math.clamp(std.math.atan2(slide, @max(@abs(v.speed), 4)) / 0.5, 0.5, 1.25);
+            const keep = @max(0, mag - (racephys.drift_drag + racephys.drift_scrub * driftBite(v.*) * mag * angle) * dt);
             const now = @sqrt(v.speed * v.speed + v.side * v.side);
 
             if (now > 0.01) {
@@ -1315,7 +1379,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         if (overdrive > 0 and !drifting and !recovering) v.speed = math.approach(v.speed, 0, h.corner_scrub * overdrive * dt);
     }
 
-    const travel = fwd.scale(v.speed * dt).add(right.scale(v.side * dt));
+    if (v.racing) rush.whirl(v, dt);
+
+    const sway = rush.swing(v.*, v.rush.spin).sub(rush.swing(v.*, v.rush.spin_prev));
+    const travel = fwd.scale(v.speed * dt).add(right.scale(v.side * dt)).add(sway);
     const dist = @sqrt(travel.x * travel.x + travel.z * travel.z);
     const steps: usize = @intFromFloat(@min(8, @ceil(dist / 0.35) + 1));
     const part = travel.scale(1 / @as(f32, @floatFromInt(steps)));
@@ -1472,7 +1539,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     v.tilt_time = if (tilted and slow and v.grounded) v.tilt_time + dt else 0;
 
     if (v.tilt_time > 2) reset(v);
-    v.spin += v.speed * dt / @max(s.wheel, 0.1);
+    v.spin += v.speed * (if (two) @as(f32, 1) else @cos(v.rush.spin)) * dt / @max(s.wheel, 0.1);
 
     if (v.racing) rush.after(v, dt);
 }

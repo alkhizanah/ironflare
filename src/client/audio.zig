@@ -1796,8 +1796,8 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     if (!drive.active and mem.speed - speed > 7) near(.crash_metal, std.math.clamp((mem.speed - speed) / 18, 0.4, 1), 0.1);
 
-    if (@abs(v.side) > 3 and speed > 8 and v.grounded and mem.skid_cd <= 0) {
-        const drifting = v.drift_dir != 0;
+    if ((@abs(v.side) > 3 or v.whirling()) and speed > 8 and v.grounded and mem.skid_cd <= 0) {
+        const drifting = v.drift_dir != 0 or v.whirling();
         const bite = std.math.clamp((@abs(v.side) - 3) / 12, 0, 1);
 
         near(.skid, (if (drifting) @as(f32, 0.5) else 0.4) + 0.3 * bite, 0.12);

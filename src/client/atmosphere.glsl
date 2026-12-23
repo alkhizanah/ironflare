@@ -106,16 +106,20 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float basin = tile.r + road*0.025;
     float grit = tile.g;
 #else
-    float film = textureLod(matLib,vec3(q*0.032,44.0),1.0).r;
+    float film = textureLod(matLib,vec3(q*0.032,44.0),2.0).r;
 #if defined(FRONTIER_RECEIVER) && !defined(FRONTIER_BAKED_DETAIL)
     // Far chunks start beyond 85 m. Grit reaches mip 4 at 38 m.
-    float grit = textureLod(matLib,vec3(q.yx*0.097,44.0),4.0).r;
+    float grit = textureLod(matLib,vec3(q.yx*0.097,44.0),5.0).r;
 #else
-    float grit = textureLod(matLib,vec3(q.yx*0.097,44.0),clamp((dist-7.0)*0.13,0.0,4.0)).r;
+    float grit = textureLod(matLib,vec3(q.yx*0.097,44.0),clamp((dist-7.0)*0.13,0.0,4.0)+1.0).r;
 #endif
     float basin = film + (grit-0.5)*0.49 + road*0.025;
 #endif
-    float water = smoothstep(0.440,0.478,basin) * smoothstep(0.96,0.998,normal.y);
+#ifdef MUD_GROUND
+    float water = smoothstep(0.434,0.482,basin) * smoothstep(0.96,0.998,normal.y);
+#else
+    float water = smoothstep(0.426,0.498,basin) * smoothstep(0.96,0.998,normal.y);
+#endif
     puddle = amount * water;
     vec3 r = (2.0*nv)*normal - v;
     float shine = clamp(dot(r,sunDir) + (grit-0.5)*0.17,0.0,1.0);
@@ -126,10 +130,23 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     shine *= shine;
     // At grazing angles a broken film catches the bright horizon. The
     // deeper water between highlights shows less of the pale ground.
-    r.y += (grit-0.5)*0.86;
-    float fresnel = angle*angle * (0.046 + water*(0.86 + 0.08*road)) + 0.07*water;
-    vec3 glint = skyTint(r) * (0.10 + 1.05*grit + (0.9 + 1.5*water)*(0.25 + 1.5*grit)*shine);
-    float damp = (0.84 - 0.36*water - 0.047*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
+#ifdef MUD_GROUND
+    r.y += (grit-0.5)*(0.86 - 0.76*water);
+#else
+    r.y += (grit-0.5)*(0.86 - 0.56*water);
+#endif
+    float slant = angle*angle;
+#ifdef MUD_GROUND
+    float fresnel = slant * (0.046 + water*(0.66 + (0.18 + 0.16*road)*slant)) + 0.09*water;
+#else
+    float fresnel = slant * (0.046 + water*(0.42 + (0.36 + 0.16*road)*slant)) + 0.07*water;
+#endif
+    vec3 glint = skyTint(r) * (0.10 + mix(1.05*grit, 0.55, 0.7*water) + (0.9 + 1.5*water)*(0.25 + 1.5*grit)*shine);
+#ifdef MUD_GROUND
+    float damp = (0.75 - 0.27*water - 0.04*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
+#else
+    float damp = (0.75 - 0.15*water - 0.04*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
+#endif
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.

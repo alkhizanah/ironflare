@@ -285,9 +285,18 @@ def rock():
 
 def bark():
     w, h = CHARTS['bark'][2:]
-    out = grade(photo('bark_brown_02', (0, 0, 512, 330), (w, h), turn=True, depth=22), (112, 94, 77), 1.0, .55, 26)
+    plate = grade(photo('bark_brown_02', (0, 0, 372, 228), (w, h), turn=True, depth=30), (116, 90, 64), 1.12, .6, 30)
+    level = plate @ [.27, .6, .13] / 87
+    ridge = np.clip((level - .95) * 1.5, 0, 1)[..., None]
+    out = plate + (level[..., None] * np.array([112, 98, 78]) - plate) * ridge * .45
+    growth = noise((h, w), (7, 5), 61) * .62 + noise((h, w), (44, 28), 62) * .38
+    cover = np.clip((growth - .655) * 9, 0, 1)
+    tuft = .62 + .76 * noise((h, w), (124, 76), 63)
+    green = np.array([80, 88, 42]) * (tuft * (.55 + .45 * np.clip(level, 0, 1.5)))[..., None]
+    rim = np.clip(1 - np.abs(growth - .645) / .035, 0, 1)[..., None]
+    out *= 1 - .22 * rim
 
-    return out
+    return crisp(out + (green - out) * (cover * .82)[..., None], 45)
 
 
 def fieldstone():

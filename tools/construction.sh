@@ -11,6 +11,9 @@ soft=(box_red box_blue box_green drums spool sandbags)
 
 mkdir -p "$props"
 [ -n "${ONLY:-}" ] || rm -f "$props"/*.glb "$props"/*.lods
+raw=$(mktemp -d "${TMPDIR:-$root/zig-out}/construction-kit.XXXXXX")
+trap 'rm -rf "$raw"' EXIT
+touch "$raw/started"
 env PATH=/usr/bin:/bin OUT="$props" ONLY="${ONLY:-}" blender -b --factory-startup --python "$root/tools/blender/maps/construction.py" 2>&1 | grep -E -A8 "^(DONE|TRIS)|Error|Traceback" | grep -v "^Blender quit" || true
 
 [ -f "$lib" ] || "$root/tools/meshlod.sh" "$props/" >/dev/null 2>&1 || [ -f "$lib" ]
@@ -30,5 +33,8 @@ lod() {
 lod "${BIG_ERRORS:-0.07}" "${big[@]}"
 lod "${MID_ERRORS:-0.045}" "${mid[@]}"
 lod "${SOFT_ERRORS:-0.065}" "${soft[@]}"
+
+find "$props" -maxdepth 1 -name '*.glb' -newer "$raw/started" -exec cp {} "$raw/" \;
+python3 "$root/tools/blender/midkit/construction_separation.py" "$raw" "$props"
 
 du -sb "$props"

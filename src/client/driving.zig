@@ -385,11 +385,10 @@ fn raceTick(g: *Game, c: Controls) void {
 
         boost_view = v.boosting;
         roll_want = v.rush.horizon() + if (v.twoWheeled()) 0 else std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
-        const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
 
         speedfeel.tick(v, dt);
         speed_fov = nitro.fov();
-        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), rough));
+        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, nitro.shake(v)));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
         g.player.grounded = true;
@@ -473,7 +472,7 @@ fn trace(v: vehicle.Vehicle, dt: f32) void {
 fn extent(v: vehicle.Vehicle, n: Vec3) f32 {
     const s = v.spec();
 
-    return @abs(n.dot(v.forward())) * s.length * 0.46 + @abs(n.dot(v.right())) * s.width * 0.48;
+    return @abs(n.dot(v.nose())) * s.length * 0.46 + @abs(n.dot(v.flank())) * s.width * 0.48;
 }
 
 fn velocityOf(v: vehicle.Vehicle) Vec3 {
@@ -505,6 +504,7 @@ fn collide(g: *Game) void {
             if (overlap <= 0) continue;
 
             if (a.remote and b.remote) continue;
+            if (g.racing and shared.rush.ghosting(a, b)) continue;
 
             const ma = vehicle.massOf(a.*);
             const mb = vehicle.massOf(b.*);
@@ -706,6 +706,17 @@ const chase_lead: f32 = 0.1;
 const drift_look: f32 = 0.13;
 const drift_ease: f32 = 3.5;
 var drift_view: f32 = 0;
+const whirl_tilt: f32 = 0.5;
+const whirl_near: f32 = 0.14;
+const whirl_low: f32 = 0.45;
+var whirl_view: f32 = 0;
+
+fn ramp(x: f32) f32 {
+    const u = math.clamp01(x);
+
+    return u * u * (3 - 2 * u);
+}
+
 
 fn followPitch() f32 {
     return if (camera == .chase) -0.10 + 0.085 * speedfeel.cruise() else -0.12;
@@ -740,6 +751,11 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     const swing = if (v.drift_dir != 0) v.drift_dir * math.clamp01(slip / 0.45) else 0;
 
     drift_view += (swing - drift_view) * @min(1, dt * drift_ease);
+    const off_course = @min(@abs(v.rush.spin), std.math.tau - @abs(v.rush.spin));
+    const height = if (v.grounded) 0 else v.pos.y - terrain.height(v.pos.x, v.pos.z);
+    const look = if (v.twoWheeled()) 0 else if (v.whirling() and !v.grounded) 1 else whirl_low * @max(ramp(off_course / 1.4), ramp((height - 2.5) / 3.5));
+
+    whirl_view += (look - whirl_view) * @min(1, dt * @as(f32, if (!v.grounded) 4.5 else if (look > whirl_view) 12 else 6));
 
     if (place == 0 and look_idle > chase_idle and @abs(v.speed) > 3 and !leaning) {
         const want = chaseYaw(v) - drift_view * drift_look;
@@ -757,6 +773,10 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     last_yaw = g.yaw;
 }
 
+fn restFov() f32 {
+    return -render.base_fov * speedfx.chase_narrow;
+}
+
 pub fn resetRace() void {
     seat = null;
     place = 0;
@@ -767,7 +787,7 @@ pub fn resetRace() void {
     cam_ready = false;
     cam_reach = 8;
     cam_shake = 0;
-    fov_extra = 0;
+    fov_extra = restFov();
     fov_widen = 0;
     speed_fov = 0;
     cam_roll = 0;
@@ -775,6 +795,7 @@ pub fn resetRace() void {
     boost_view = false;
     look_idle = 0;
     drift_view = 0;
+    whirl_view = 0;
     lean = 0;
     lean_hold = 0;
     speedfeel.reset();
@@ -786,7 +807,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     cam_ready = false;
     cam_reach = 8;
     cam_shake = 0;
-    fov_extra = 0;
+    fov_extra = if (camera == .chase) restFov() else 0;
     fov_widen = 0;
     speed_fov = 0;
     cam_roll = 0;
@@ -794,6 +815,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     boost_view = false;
     look_idle = 0;
     drift_view = 0;
+    whirl_view = 0;
     last_yaw = v.yaw;
     speedfeel.reset();
 }
@@ -890,10 +912,12 @@ pub fn view(g: *const Game) ?View {
     const alpha = g.accumulator / movement.dt;
     const v = g.vehicles[i].eased(alpha);
     const s = v.spec();
-    const pos = v.pos;
+    const pos = if (g.racing) v.pos.sub(shared.rush.swayed(v, alpha)) else v.pos;
     const out = if (g.racing and place == 0 and !v.twoWheeled()) brawl.lean_view else 0;
     const aim_limit = shared.brawl.aim_pitch_limit;
-    const pitch = std.math.clamp(g.pitch + g.recoil, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
+    const above = if (camera == .chase and place == 0) whirl_view * (1 - out) else 0;
+    const dive: f32 = if (g.racing and camera == .chase and place == 0) nitro.dive() * (1 - out) else 0;
+    const pitch = std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3));
 
@@ -910,15 +934,20 @@ pub fn view(g: *const Game) ?View {
     fov_widen = if (driver_view) speedfeel.fov() * lens * (1 - out) * @min(1, 85 / render.base_fov) else 0;
     gfx.speed_blur = if (g.racing and driver_view) speedfeel.blur() * (1 - out) else 0;
 
+
     // Compensate only part of the wider lens so the scenery opens up while
     // the car stays readable. Apply inertia before the existing collision tests.
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
-    const follow = chaseDistance(s, rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
+    const sized = g.racing and chase and !v.twoWheeled();
+    const opened = fov_widen + fov_extra + render.base_fov * speedfx.chase_narrow;
+
+    if (sized) fov_widen -= @max(0, opened - speedfx.fov_speed) * (1 - speedfx.fov_spare);
+
+    const lens_open = if (sized) @min(opened, speedfx.fov_speed + (opened - speedfx.fov_speed) * speedfx.fov_spare) else settle * speedfx.fov_speed;
+    const follow = chaseDistance(s, rest_fov + lens_open) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
     const surge: f32 = if (chase) speedfeel.pullback() else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
-    const forest_chase = g.racing and terrain.current == .forest_race and chase and !v.twoWheeled();
-    const framing: f32 = if (forest_chase) 1.03 + 0.16 * air else 1;
-    const full_dist = (follow + surge) * framing * (1 + speedfx.air_back * air) * (1 - out) + 3.3 * out;
+    const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above) - whirl_near * above) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;

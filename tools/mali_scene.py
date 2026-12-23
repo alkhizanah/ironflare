@@ -38,7 +38,7 @@ PALETTES = {
     "construction": (NORMAL, ZERO, PAVING, ZERO),
     "islands": (NORMAL, ZERO, PAVING, ZERO),
     "desert": ((0.83, 0.8, 0, 0.45), ZERO, PAVING, (0.85, 1, 0.5, 0)),
-    "forest": ((0.83, 0.5, 1, 0.34), ZERO, PAVING, ZERO),
+    "forest": ((0.95, 0.72, 1, 0.2), ZERO, PAVING, ZERO),
     "alpine": ((0.8, 0.8, 1, 0.45), (0.86, 0.89, 0.93, 1), PAVING, ZERO),
     "forest-race": ((0.91, 0.65, 1, 0.59), ZERO, PAVING, ZERO),
     "desert-race": (NORMAL, ZERO, PAVING, (0, 0, 0, 1)),
@@ -50,6 +50,8 @@ def map_defines(level):
     flags = "#define MAP_CONST\n"
     if level in ("alpine", "construction", "desert-race"):
         flags += "#define MAP_DRY\n"
+    if level == "forest":
+        flags += "#define GROUND_FRAY\n"
     flags += "#define MAP_PRISM float(0)\n#define MAP_COURTYARD float(0)\n"
     for key, values in zip(("NORMAL", "SNOW", "PAVE", "EVEN"), PALETTES[level]):
         flags += f"#define MAP_{key} vec4({', '.join(map(str, values))})\n"

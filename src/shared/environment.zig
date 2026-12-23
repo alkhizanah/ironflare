@@ -71,13 +71,21 @@ pub const Preset = struct {
     lamps: f32 = 0,
 
     pub fn resolve(p: Preset, scene: Light) Light {
-        if (p.id == .midday) return scene;
+        if (p.id == .midday and p.azimuth == 0) return scene;
         const flat = Vec3{ .x = scene.direction.x, .z = scene.direction.z };
         const axis = if (flat.length() < 0.0001) Vec3{ .x = 1 } else flat.normalize();
         var light = scene;
         const c = @cos(p.azimuth);
         const s = @sin(p.azimuth);
         const source = Vec3{ .x = axis.x * c + axis.z * s, .z = axis.z * c - axis.x * s };
+
+        if (p.id == .midday) {
+            light.direction = source.scale(@sqrt(@max(0, 1 - scene.direction.y * scene.direction.y)));
+            light.direction.y = scene.direction.y;
+
+            return light;
+        }
+
         light.direction = source.scale(@cos(p.angle) * std.math.sign(p.angle));
         light.direction.y = @sin(@abs(p.angle));
         const lum = scene.sun[0] * 0.2126 + scene.sun[1] * 0.7152 + scene.sun[2] * 0.0722;
@@ -93,14 +101,14 @@ pub const Preset = struct {
 };
 
 pub const choices = [_]Preset{
-    .{ .id = .dawn, .label = "Dawn", .angle = 0.17, .azimuth = -0.1425, .direct = .{ 1.55, 1, 0.88 }, .fill = .{ 0.9894, 1.1623, 1.4245 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 0.7383, 0.8917, 0.7762 }, .ambient = 0.517, .clouds = 0.40, .glow = .{ 0.085, 0.1155, 0.0987 } },
+    .{ .id = .dawn, .label = "Dawn", .angle = 0.17, .azimuth = -0.1425, .direct = .{ 1.5, 1.1, 0.9 }, .fill = .{ 1.1, 1.1, 1.04 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 0.7383, 0.8917, 0.7762 }, .ambient = 0.517, .clouds = 0.40, .glow = .{ 0.085, 0.1155, 0.0987 } },
     .{ .id = .midday, .label = "Midday", .clouds = 0.22 },
-    .{ .id = .golden_hour, .label = "Golden Hour", .angle = 0.12, .azimuth = 1.0375, .direct = .{ 2.1, 1.32, 0.8 }, .fill = .{ 0.9, 1.05, 1.07 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 0.85, 0.62, 0.44 }, .ambient = 0.52, .glow = .{ 0.6, 0.36, 0.14 }, .clouds = 0.50, .sunset = 1 },
-    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.1087, 0.134, 0.1685 }, .fill = .{ 1.0042, 0.972, 0.9417 }, .top = .{ 0.1578, 0.1698, 0.1933 }, .rim = .{ 0.2755, 0.2875, 0.3075 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.086, 0.0608, 0.039 } },
-    .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.3378, 0.3556, 0.4384 }, .fill = .{ 0.8021, 0.8656, 0.9541 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
-    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.48, 0.66, 0.93 }, .fill = .{ 0.5, 0.67, 0.9 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.0263, 0.232, 0.4362 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },
-    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.29, 0.578, 0.69 }, .fill = .{ 0.4266, 0.8268, 0.9688 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.1179, 0.1528, 0.2967 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.0177, 0.0423, 0.0224 } },
-    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.278, 0.361, 0.567 }, .fill = .{ 0.8093, 0.9959, 1.2915 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
+    .{ .id = .golden_hour, .label = "Golden Hour", .angle = 0.12, .azimuth = 1.0375, .direct = .{ 2.1, 1.28, 0.78 }, .fill = .{ 0.86, 1.09, 1.08 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 0.85, 0.62, 0.44 }, .ambient = 0.52, .glow = .{ 0.5, 0.34, 0.16 }, .clouds = 0.50, .sunset = 1 },
+    .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.2, 0.215, 0.235 }, .fill = .{ 0.965, 0.98, 1.0 }, .top = .{ 0.36, 0.385, 0.42 }, .rim = .{ 0.56, 0.58, 0.6 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.062, 0.064, 0.068 } },
+    .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.5, 0.52, 0.58 }, .fill = .{ 1.0, 1.03, 1.07 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
+    .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.56, 0.67, 0.84 }, .fill = .{ 0.64, 0.75, 0.88 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.05, 0.2, 0.36 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },
+    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.42, 0.55, 0.62 }, .fill = .{ 0.6, 0.79, 0.86 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.1179, 0.1528, 0.2967 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.0177, 0.0423, 0.0224 } },
+    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.32, 0.375, 0.49 }, .fill = .{ 0.92, 1.01, 1.16 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
 };
 
 test "IDs survive reordering, invalid saves and legacy debug names" {

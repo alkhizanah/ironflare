@@ -128,9 +128,9 @@ def leaves(spray, lines, count, length, ratio, tones, *, first=0.16, open_angle=
 
 def vine(seed):
     spray = Spray(seed)
-    lines = spray.fan(5, 0.80, 0.74, (92, 78, 48))
-    greens = ((104, 142, 58), (124, 158, 66), (88, 126, 54), (142, 168, 78))
-    leaves(spray, lines, 7, 0.185, 0.62, greens, gloss=0.10, first=0.12, open_angle=1.1)
+    lines = spray.fan(6, 0.82, 0.86, (92, 78, 48))
+    greens = ((48, 80, 32), (72, 106, 36), (32, 56, 24), (116, 146, 50), (58, 92, 34))
+    leaves(spray, lines, 12, 0.180, 0.60, greens, gloss=0.26, first=0.08, open_angle=1.2)
     return spray.done()
 
 
@@ -140,7 +140,7 @@ def triad(spray, at, size, tone):
     for k in range(3):
         a = turn + k * 2 * np.pi / 3 + rng.uniform(-0.22, 0.22)
         colour = np.array(tone) * rng.uniform(0.86, 1.10)
-        spray.stamp(blade(size, size * rng.uniform(0.70, 0.88), colour, point=0.86, vein=0.07, fold=0.10), at, a, 0.30)
+        spray.stamp(blade(size, size * rng.uniform(0.60, 0.76), colour, point=0.80, vein=0.07, fold=0.12), at, a, 0.42)
     draw = ImageDraw.Draw(spray.page)
     for k in range(2):
         x, y = at + rng.uniform(-1, 1, 2) * size * 0.10
@@ -148,17 +148,35 @@ def triad(spray, at, size, tone):
         draw.ellipse((x - r, y - r, x + r, y + r), fill=(250, 238, 196, 255))
 
 
+def heap(rng, count, reach):
+    spots = []
+    for k in range(count):
+        r = np.sqrt((k + 0.5) / count)
+        a = k * 2.39996 + rng.uniform(-0.3, 0.3)
+        square = max(abs(np.cos(a)), abs(np.sin(a))) ** -0.6
+        edge = reach * square * (0.94 + 0.06 * np.sin(a * 3 + 1.1) + 0.04 * np.sin(a * 7))
+        spots.append(np.array([0.5 + r * edge * np.cos(a), 0.49 + r * edge * np.sin(a) * 1.02]) * SIDE + rng.normal(0, SIDE * 0.012, 2))
+
+    return spots
+
+
 def bloom(seed):
     spray = Spray(seed)
     rng = spray.rng
-    lines = spray.fan(5, 0.78, 0.74, (98, 78, 52))
-    leaves(spray, lines, 3, 0.185, 0.62, ((104, 142, 58), (124, 158, 66)), first=0.08, open_angle=1.25)
-    tones = ((236, 62, 162), (244, 88, 176), (220, 50, 148), (248, 122, 190))
-    spots = [(rng.uniform(), line, 0.28 + 0.72 * (j + rng.uniform(0.2, 0.8)) / 6) for line in lines for j in range(6)]
-    for depth, line, t in sorted(spots, key=lambda s: s[0]):
-        at, _ = along(line, t)
-        at = at + rng.normal(0, SIDE * 0.028, 2)
-        triad(spray, at, SIDE * 0.105 * rng.uniform(0.85, 1.18), np.array(tones[int(rng.integers(4))]) * (0.74 + 0.30 * depth))
+    spray.fan(6, 0.80, 0.80, (76, 60, 40))
+    greens = ((44, 74, 28), (70, 106, 36), (34, 56, 24), (104, 136, 46))
+    for at in sorted(heap(rng, 76, 0.43), key=lambda p: p[1]):
+        size = SIDE * 0.150 * rng.uniform(0.8, 1.15)
+        out = np.arctan2(at[0] - SIDE * 0.5, at[1] - SIDE * 0.5) + rng.uniform(-0.9, 0.9)
+        spray.stamp(blade(size, size * 0.60, np.array(greens[int(rng.integers(4))]) * rng.uniform(0.85, 1.1), gloss=0.2), at, out)
+    tones = ((222, 24, 126), (240, 46, 146), (200, 14, 110), (252, 92, 170))
+    clumps = [(p, SIDE * rng.uniform(0.070, 0.105)) for p in heap(rng, 15, 0.33)]
+    for middle, wide in sorted(clumps, key=lambda c: rng.uniform()):
+        for depth in np.linspace(0, 1, 6):
+            at = middle + rng.normal(0, 1, 2) * wide * (1 - 0.40 * depth) * 0.72 - [0, wide * 0.34 * depth]
+            tone = np.array(tones[int(rng.integers(4))]) * (0.42 + 0.62 * depth)
+            triad(spray, at, SIDE * 0.112 * rng.uniform(0.85, 1.15), tone)
+
     return spray.done()
 
 

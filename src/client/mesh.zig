@@ -217,6 +217,38 @@ fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
     if (m.vboId != null) rl.UpdateMeshBuffer(m.*, 2, m.normals, @intCast(n * 3 * @sizeOf(f32)), 0);
 }
 
+pub fn roundCards(model: rl.Model) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |m| {
+        if (m.vboId == null or m.normals == null or m.vertices == null) continue;
+
+        const count: usize = @intCast(m.vertexCount);
+        const flat = for (0..count) |v| {
+            const n = m.normals[v * 3 ..][0..3];
+            if (@abs(n[1]) > 0.01 or @max(@abs(n[0]), @abs(n[2])) < 0.99) break false;
+        } else true;
+
+        if (!flat) continue;
+
+        const box = rl.GetMeshBoundingBox(m);
+        const middle = (box.min.y + box.max.y) / 2;
+        const tall = @max((box.max.y - box.min.y) / 2, 0.01);
+
+        for (0..count) |v| {
+            const p = m.vertices[v * 3 ..][0..3];
+            const n = m.normals[v * 3 ..][0..3];
+            const across = @abs(n[2]) > 0.5;
+            const low = if (across) box.min.x else box.min.z;
+            const high = if (across) box.max.x else box.max.z;
+            const at = if (across) p[0] else p[2];
+            const side = std.math.clamp((at * 2 - low - high) / @max(high - low, 0.01), -1, 1);
+
+            n.* = .{ if (across) side else 0, 2 + std.math.clamp((p[1] - middle) / tall, -0.45, 1), if (across) 0 else side };
+        }
+
+        rl.UpdateMeshBuffer(m, 2, m.normals, m.vertexCount * 3 * @sizeOf(f32), 0);
+    }
+}
+
 pub fn dropCpu(model: rl.Model) void {
     var i: usize = 0;
 
@@ -225,6 +257,7 @@ pub fn dropCpu(model: rl.Model) void {
 
         if (m.animVertices != null or m.vboId == null) continue;
 
+        @import("gfx.zig").rememberCast(m.*);
         rl.MemFree(m.vertices);
         rl.MemFree(m.texcoords);
         rl.MemFree(m.texcoords2);
@@ -521,6 +554,20 @@ pub const Builder = struct {
         for (order) |k| {
             b.style.color = c[k];
             b.vertex(p[k], n);
+        }
+    }
+
+    pub fn shadedQuad(b: *Builder, p: [4]Vec3, n: [4]Vec3, c: [4]palette.Rgb, hint: Vec3) void {
+        for ([_][3]usize{ .{ 0, 1, 2 }, .{ 0, 2, 3 } }) |corner| {
+            if (b.count + 3 > max_vertices) return;
+
+            const face = p[corner[1]].sub(p[corner[0]]).cross(p[corner[2]].sub(p[corner[0]]));
+            const order: [3]usize = if (face.dot(hint) >= 0) corner else .{ corner[0], corner[2], corner[1] };
+
+            for (order) |k| {
+                b.style.color = c[k];
+                b.vertex(p[k], n[k]);
+            }
         }
     }
 

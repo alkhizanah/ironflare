@@ -14,6 +14,7 @@ const driving = @import("driving.zig");
 const sound = @import("audio.zig");
 const vehicleart = @import("vehicleart.zig");
 const pvs = @import("pvs.zig");
+const fx = @import("fx.zig");
 const reach = 44.0;
 
 fn capacity(comptime name: []const u8) usize {
@@ -27,6 +28,7 @@ const Wave = struct {
     life: f32 = 0,
     strength: f32 = 0,
     wake: bool = false,
+    tall: f32 = 0,
 };
 const Walker = struct {
     previous: ?Vec3 = null,
@@ -57,14 +59,49 @@ fn ridge(v: f32) f32 {
     return k * k;
 }
 
-// Bake broken wave crests, darker troughs and a narrow wake into one 32 KiB
+fn crown(x: f32, y: f32) f32 {
+    var a: f32 = 0.62 * terrain.smooth(1, 0.35, @sqrt(x * x * 3.4 + y * y * 26)) * (0.7 + 0.3 * @sin(19 * x + 7 * y) * @sin(23 * y - 5 * x));
+
+    for (0..9) |i| {
+        const f: f32 = @floatFromInt(i);
+        const lean = (f - 4) * 0.155 + 0.05 * @sin(f * 5.1);
+        const tip = (0.80 - 0.105 * @abs(f - 4)) * (0.80 + 0.20 * @sin(f * 7.7 + 1));
+        const s = y / tip;
+        const off = x - lean * y * (0.72 + 0.4 * y);
+        const wide = 0.028 + 0.062 * (1 - clamp01(s));
+        const broken = 0.62 + 0.38 * @sin(y * 31 + f * 2.7);
+
+        if (s < 1.05) a = @max(a, ridge(off / wide) * terrain.smooth(1.05, 0.7, s) * broken);
+
+        for ([_][3]f32{ .{ 1.08, 0.02, 0.034 }, .{ 1.22, -0.03, 0.025 } }) |bead| {
+            const by = tip * bead[0];
+            const bx = lean * by * (0.72 + 0.4 * by) + bead[1];
+            const dx = (x - bx) / bead[2];
+            const dy = (y - by) / (bead[2] * 0.8);
+
+            a = @max(a, 0.9 * ridge(@min(1, @sqrt(dx * dx + dy * dy))));
+        }
+    }
+
+    return a * terrain.smooth(1, 0.94, @max(@abs(x), y)) * terrain.smooth(0, 0.07, y);
+}
+
+// Bake broken wave crests, darker troughs and a narrow wake into one 48 KiB
 // atlas. The same soft masks work with the default GLES alpha shader.
 fn makeAtlas() rl.Texture2D {
-    var pixels: [128 * 64]rl.Color = undefined;
+    var pixels: [192 * 64]rl.Color = undefined;
     for (&pixels, 0..) |*pixel, i| {
-        const wake = i % 128 >= 64;
+        const wake = i % 192 >= 64;
         const x = (@as(f32, @floatFromInt(i % 64)) + 0.5) / 32 - 1;
-        const y = (@as(f32, @floatFromInt(i / 128)) + 0.5) / 32 - 1;
+        const y = (@as(f32, @floatFromInt(i / 192)) + 0.5) / 32 - 1;
+        if (i % 192 >= 128) {
+            const up = 0.5 - 0.5 * y;
+
+            pixel.* = .{ .r = 214, .g = 232, .b = 237, .a = @intFromFloat(255 * clamp01(crown(x, up))) };
+
+            continue;
+        }
+
         const chop = @sin(11 * x + 4 * y) * @sin(13 * y - 7 * x);
         // A foot displaces water backwards and to either side. Offset
         // the inner wave so adjacent contacts never form a bullseye.
@@ -81,7 +118,7 @@ fn makeAtlas() rl.Texture2D {
         pixel.* = if (trough > crest + spray) .{ .r = 21, .g = 55, .b = 61, .a = 0 } else .{ .r = 176, .g = 211, .b = 218, .a = 0 };
         pixel.a = @intFromFloat(255 * clamp01(opacity));
     }
-    const image: rl.Image = .{ .data = &pixels, .width = 128, .height = 64, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    const image: rl.Image = .{ .data = &pixels, .width = 192, .height = 64, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
     var texture = rl.LoadTextureFromImage(image);
     rl.GenTextureMipmaps(&texture);
     rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
@@ -100,8 +137,8 @@ pub fn deinit() void {
     state = .{};
 }
 
-fn emit(at: Vec3, axis: Vec3, strength: f32, wake: bool) void {
-    state.waves[state.next] = .{ .at = at, .axis = axis, .strength = strength, .life = 0.60 + 0.54 * strength, .wake = wake };
+fn emit(at: Vec3, axis: Vec3, strength: f32, wake: bool, tall: f32) void {
+    state.waves[state.next] = .{ .at = at, .axis = axis, .strength = strength, .life = 0.60 + 0.54 * strength, .wake = wake, .tall = tall };
     state.next = (state.next + 1) % state.waves.len;
     if (state.sound_delay <= 0) {
         sound.waterSplash(at, strength);
@@ -150,7 +187,7 @@ fn walk(w: *Walker, body: shared.movement.Player, yaw: f32, local: ?f32, level: 
     if (terrain.waterSurface(hit.x, hit.z) == null) hit = pos;
     hit.y = level;
     const force = clamp01(0.26 + speed * 0.052 + fall * 0.065 + @max(0, level - pos.y) * 0.15);
-    emit(hit, dir, force, false);
+    emit(hit, dir, force, false, 0.08 + 0.34 * force);
 }
 
 fn tracks(pos: Vec3, dir: Vec3, span: f32, offset: f32, force: f32) void {
@@ -166,7 +203,7 @@ fn tracks(pos: Vec3, dir: Vec3, span: f32, offset: f32, force: f32) void {
         };
         // The two diverging wakes drift away from the moving wheel tracks.
         const axis = dir.scale(0.92).sub(lateral.scale(0.39)).scale(sign);
-        emit(point, axis, force, true);
+        emit(point, axis, force, true, 0.10 + 0.62 * force);
     }
 }
 
@@ -187,10 +224,10 @@ fn born(previous: *f32, active: bool, life: f32) bool {
     return new;
 }
 
-fn impact(pos: Vec3, strength: f32, eye: Vec3) void {
+fn impact(pos: Vec3, strength: f32, eye: Vec3, tall: f32) void {
     if (!nearby(eye, pos)) return;
     const y = terrain.waterSurface(pos.x, pos.z) orelse return;
-    if (pos.y > y + 0.12 or pos.y < y - 2.6) return;
+    if (pos.y > y + @max(0.12, tall * 0.45) or pos.y < y - 2.6) return;
     const at = Vec3{ .x = pos.x, .y = y, .z = pos.z };
     // Tracer and terrain impact often describe the same disturbance.
     for (state.waves) |wave| {
@@ -198,7 +235,7 @@ fn impact(pos: Vec3, strength: f32, eye: Vec3) void {
         const d = wave.at.sub(at);
         if (d.dot(d) < 0.36) return;
     }
-    emit(at, shared.math.flatDir(pos.x + pos.z), strength, false);
+    emit(at, shared.math.flatDir(pos.x + pos.z), strength, false, tall);
 }
 
 // The impact pool reuses slots. Keep the surface classification for
@@ -240,57 +277,62 @@ pub fn update(g: *const Game, dt: f32) void {
         tracks(craft.pos, shared.math.flatDir(craft.yaw), 0.14 * craft.spec().radius, 0.9, clamp01(0.45 + craft.vel.length() * 0.04));
     }
     for (&g.explosions.items, &state.blasts) |*e, *last| {
-        if (born(last, e.active, e.life) and e.radius > 0.5) impact(e.pos, clamp01(0.5 + e.radius * 0.13), eye);
+        if (born(last, e.active, e.life) and e.radius > 0.5) impact(e.pos, clamp01(0.5 + e.radius * 0.13), eye, @min(1 + e.radius * 0.35, 2.6));
     }
     for (&g.tracers.items, &state.tracers) |*line, *last| {
         if (!born(last, line.active, line.life)) continue;
         if (line.from.y <= sea.level or line.to.y >= sea.level) continue;
         const k = (line.from.y - sea.level) / (line.from.y - line.to.y);
-        impact(line.from.lerp(line.to, k), 0.44, eye);
+        impact(line.from.lerp(line.to, k), 0.44, eye, 0.85);
     }
     for (&g.impacts.items, &state.impacts, &state.wet_hits) |*hit, *last, *contact| {
         if (!born(last, hit.active, hit.life)) continue;
         contact.* = null;
         if (hit.pos.y > sea.level + 0.025 or terrain.waterSurface(hit.pos.x, hit.pos.z) == null) continue;
         contact.* = .{ .level = sea.level, .initial_life = hit.life };
-        impact(hit.pos, 0.46, eye);
+        impact(hit.pos, 0.46, eye, 0.85);
     }
 }
 
-fn drawSurface(w: Wave, alpha: f32) void {
+fn tinted(tone: [3]f32, alpha: f32) void {
+    rlgl.rlColor4ub(@intFromFloat(@min(255, tone[0])), @intFromFloat(@min(255, tone[1])), @intFromFloat(@min(255, tone[2])), @intFromFloat(std.math.clamp(alpha, 0, 255)));
+}
+
+fn drawSurface(w: Wave, tone: [3]f32, alpha: f32) void {
     const t = w.age / w.life;
     const width = (0.15 + (1.25 - 0.39 * t) * t) * (0.44 + w.strength);
-    const length = if (w.wake) 1.00 + 1.15 * w.strength else width * (1.13 + 0.29 * w.strength);
+    const length = if (w.wake) 1.00 + 1.15 * w.strength else width * (1.0 + 0.2 * w.strength);
     const side = w.axis.cross(shared.math.up).scale(width);
     const axis = w.axis.scale(length);
     const at = w.at.add(.{ .y = 0.012 }).add(side.scale(if (w.wake) 0.45 else 0)).add(axis.scale(if (w.wake) 0 else -0.16));
-    const start: f32 = if (w.wake) 0.5 else 0;
-    rlgl.rlColor4ub(255, 255, 255, @intFromFloat(alpha * (1 - t) * (1 - t)));
+    const start: f32 = if (w.wake) 1.0 / 3.0 else 0;
+    tinted(tone, alpha * (1 - t) * (1 - t));
     for ([_][2]f32{ .{ -1, -1 }, .{ -1, 1 }, .{ 1, 1 }, .{ 1, -1 } }) |uv| {
         const p = at.add(side.scale(uv[0])).add(axis.scale(uv[1]));
-        rlgl.rlTexCoord2f(start + 0.25 + uv[0] * 0.245, 0.5 + uv[1] * 0.49);
+        rlgl.rlTexCoord2f(start + (0.5 + uv[0] * 0.49) / 3, 0.5 + uv[1] * 0.49);
         rlgl.rlVertex3f(p.x, p.y, p.z);
     }
 }
 
-// Short alpha-tapered line segments follow ballistic arcs. Only nearby
-// disturbances submit spray. These share the world's existing line batch.
-fn drawSpray(w: Wave, alpha: f32) void {
-    const t = w.age;
-    const count: usize = @intFromFloat(3 + w.strength * 8);
-    for (0..count) |i| {
-        const f: f32 = @floatFromInt(i);
-        const speed = (0.9 + 1.65 * w.strength) * (0.6 + 0.4 * @mod(f * 0.618 + 0.35, 1.0));
-        const h = t * (speed - 5.4 * t);
-        if (h <= 0) continue;
-        const dir = shared.math.flatDir(f * 2.4 + w.at.x * 0.35);
-        const drift = dir.scale((0.3 + 0.09 * f) * w.strength);
-        const p = w.at.add(drift.scale(t)).add(.{ .y = h });
-        const end = p.sub(drift.scale(0.026)).add(.{ .y = (10.8 * t - speed) * 0.026 });
-        rlgl.rlColor4ub(215, 237, 244, @intFromFloat(alpha * clamp01(h * 22)));
+fn drawCrown(w: Wave, eye: Vec3, tone: [3]f32, alpha: f32) void {
+    const q = w.age / @min(w.life, 0.28 + 0.38 * @sqrt(w.tall));
+
+    if (q >= 1) return;
+
+    const rise = (1 - (1 - q) * (1 - q)) * (1 - 0.55 * q * q);
+    const height = w.tall * (0.25 + 0.95 * rise);
+    const half = (0.10 + 0.30 * w.tall + 0.05 * w.tall * w.tall) * (0.55 + 0.6 * q);
+    const flat = eye.sub(w.at).mul(.{ .x = 1, .z = 1 });
+    const side = shared.math.up.cross(flat.normalize()).scale(half);
+    const flip: f32 = if (@mod(w.at.x * 3.1 + w.at.z * 1.7, 2.0) < 1) -1 else 1;
+
+    tinted(tone, alpha * terrain.smooth(0, 0.06, q) * (1 - q * q));
+
+    for ([_][2]f32{ .{ -1, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ -1, 1 } }) |uv| {
+        const p = w.at.add(side.scale(uv[0])).add(.{ .y = height * uv[1] - 0.05 * w.tall });
+
+        rlgl.rlTexCoord2f((2.5 + uv[0] * flip * 0.49) / 3.0, 0.99 - 0.98 * uv[1]);
         rlgl.rlVertex3f(p.x, p.y, p.z);
-        rlgl.rlColor4ub(178, 213, 227, 0);
-        rlgl.rlVertex3f(end.x, end.y, end.z);
     }
 }
 
@@ -301,8 +343,9 @@ pub fn draw(r: *gfx.Renderer) void {
     var view: ?pvs.View = null;
     var strength: [state.waves.len]f32 = @splat(0);
     var visible: usize = 0;
-    var droplets = false;
-    const light = 1 - r.environment.night * 0.58;
+    const light = 1 - r.environment.night * 0.25;
+    fx.setAir(r.environment.id);
+    const tone = fx.inAir(.{ 255, 255, 255 });
     for (state.waves, &strength) |w, *a| {
         if (w.life == 0 or eye.y < w.at.y) continue;
         const d = eye.sub(w.at);
@@ -313,7 +356,6 @@ pub fn draw(r: *gfx.Renderer) void {
         const fade = clamp01((reach * reach - d2) / (reach * reach * 0.5));
         a.* = (82 + 110 * w.strength) * fade * light;
         visible += 1;
-        droplets = droplets or (w.age < 0.46 and d2 < 20 * 20);
     }
     if (visible == 0) return;
 
@@ -324,20 +366,15 @@ pub fn draw(r: *gfx.Renderer) void {
     rlgl.rlSetTexture(tex.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
     for (state.waves, strength) |w, a| {
-        if (a > 0) drawSurface(w, a);
+        if (a > 0) drawSurface(w, tone, a);
+    }
+    for (state.waves, strength) |w, a| {
+        if (a > 0 and w.tall > 0) drawCrown(w, eye, tone, a * 1.35);
     }
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
     gfx.draw_calls += 1;
-    gfx.draw_tris += visible * 2;
-    if (droplets) {
-        rlgl.rlBegin(rlgl.RL_LINES);
-        for (state.waves, strength) |w, a| {
-            if (a > 0 and w.age < 0.46 and w.at.distance(eye) < 20) drawSpray(w, a);
-        }
-        rlgl.rlEnd();
-        gfx.draw_calls += 1;
-    }
+    gfx.draw_tris += visible * 4;
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlEnableBackfaceCulling();
     rlgl.rlEnableDepthMask();

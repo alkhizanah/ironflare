@@ -1,11 +1,11 @@
 const std = @import("std");
 
 pub const chase_narrow: f32 = 0.24;
-pub const chase_width: f32 = 0.25;
+pub const chase_width: f32 = 0.31;
 pub const boost_fov: f32 = 5.4;
 pub const punch_fov: f32 = -3.5;
 pub const pinch_time: f32 = 0.12;
-pub const air_back: f32 = 0.3;
+pub const air_back: f32 = 0;
 
 // Degrees of vertical field of view above the parked chase camera.
 pub const fov_speed: f32 = 16;
@@ -16,6 +16,7 @@ pub const fov_cap: f32 = 19;
 pub const fov_in: f32 = 0.18;
 pub const fov_out: f32 = 0.36;
 pub const fov_wobble: f32 = 0;
+pub const fov_spare: f32 = 0.45;
 
 pub const lines_from: f32 = 26;
 pub const lines_full: f32 = 40;
@@ -51,7 +52,7 @@ pub const launch_below: f32 = 36;
 pub const puff_life: f32 = 1.1;
 pub const puff_every: f32 = 0.03;
 pub const puff_cap = 28;
-pub const puff_alpha: f32 = 0.6;
+pub const puff_alpha: f32 = 0.85;
 pub const puff_size: f32 = 1.25;
 
 pub const flame_reach: f32 = 1;

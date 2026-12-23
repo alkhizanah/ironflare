@@ -1,7 +1,8 @@
 """Bake Frontier rock materials.
 
-For the two racing kits, run fr_strata.py <assets>/textures --race in a
-clean staging directory, then tools/etcgen.py <assets> <assets> --strict.
+The racing rock sheet, frontier_rock.jpg, comes from
+tools/blender/desert_race_road/sandstone.py. This file only writes studies into
+a staging directory and refuses the game's own assets.
 The rock exporters below tools/blender/frontier use the same model-space UVs.
 """
 
@@ -336,23 +337,31 @@ def write_etc(path, im, alpha=False):
         f.write(out)
 
 
+def staging(path):
+    assets = os.path.realpath(os.path.join(os.path.dirname(__file__), "../../../src/client/assets"))
+
+    if os.path.commonpath([assets, os.path.realpath(path)]) == assets:
+        sys.exit("Choose a staging directory outside src/client/assets.")
+
+    return path
+
+
 def main():
     from PIL import Image
 
-    out = sys.argv[1]
+    out = staging(sys.argv[1])
     os.makedirs(out, exist_ok=True)
     if sys.argv[2:] == ["--race"]:
-        # Use tools/etcgen.py for the mobile mip chain from these exact JPEGs.
-        for stem, size, seed in (("frontier_bend_rock", 256, 345), ("frontier_rock", 512, 769)):
-            tile = Image.fromarray(race_sandstone(size, seed, broad=stem == "frontier_rock")).convert("RGB")
+        for stem, size, seed in (("strata_bend_study", 256, 345), ("strata_race_study", 512, 769)):
+            tile = Image.fromarray(race_sandstone(size, seed, broad=stem == "strata_race_study")).convert("RGB")
             tile.save(os.path.join(out, stem + ".jpg"), quality=84, subsampling=2, optimize=True)
     elif len(sys.argv) > 2:
         stem = sys.argv[2]
         Image.fromarray(bend_atlas(), "RGB").save(os.path.join(out, f"{stem}.jpg"), quality=89, subsampling=0)
     else:
         im = Image.fromarray(paint(), "RGB")
-        im.save(os.path.join(out, "frontier_rock.jpg"), quality=86, subsampling=0)
-        write_etc(os.path.join(out, "frontier_rock.etc"), im)
+        im.save(os.path.join(out, "strata_study.jpg"), quality=86, subsampling=0)
+        write_etc(os.path.join(out, "strata_study.etc"), im)
 
 
 if __name__ == "__main__":

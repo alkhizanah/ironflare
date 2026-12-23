@@ -494,6 +494,7 @@ pub const Room = struct {
         car.side = m.side;
         car.vy = m.vy;
         car.steer = m.steer;
+        car.rush.spin = m.spin;
         car.grounded = true;
         s.motion = m;
         s.motion.speed = car.speed;
@@ -795,7 +796,7 @@ pub const Room = struct {
 fn extent(v: vehicle.Vehicle, n: Vec3) f32 {
     const s = v.spec();
 
-    return @abs(n.dot(v.forward())) * s.length * 0.46 + @abs(n.dot(v.right())) * s.width * 0.48;
+    return @abs(n.dot(v.nose())) * s.length * 0.46 + @abs(n.dot(v.flank())) * s.width * 0.48;
 }
 
 fn velocityOf(v: vehicle.Vehicle) Vec3 {
@@ -820,7 +821,7 @@ pub fn push(a: *vehicle.Vehicle, b: *vehicle.Vehicle, move_a: f32, move_b: f32) 
     const n = flat.scale(1 / dist);
     const overlap = extent(a.*, n) + extent(b.*, n) - dist;
 
-    if (overlap <= 0) return;
+    if (overlap <= 0 or rush.ghosting(a, b)) return;
 
     const ma = vehicle.massOf(a.*) * (2 - move_a);
     const mb = vehicle.massOf(b.*) * (2 - move_b);

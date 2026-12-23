@@ -127,7 +127,7 @@ pub const Field = struct {
             const bend = (2 * mid - lo - hi) / (crest_span * crest_span);
 
             f.curve[i] = curve;
-            f.speed[i] = @min(80, @sqrt(lat_grip * k.grip / curve));
+            f.speed[i] = @min(92, @sqrt(lat_grip * k.grip / curve));
 
             if (bend > 1e-3) f.speed[i] = @min(f.speed[i], @sqrt(crest_g / bend));
         }
@@ -685,7 +685,7 @@ test "race vehicles reach their own speed limit and lose speed on grass and thro
         const grass = speedAfter(kind, .desert, 60, .{ .throttle = 1 });
 
         try std.testing.expectApproxEqAbs(setup.top, clean, 0.1);
-        try std.testing.expect(drift > setup.top * 0.85 and drift < clean);
+        try std.testing.expect(drift > setup.top * 0.8 and drift < setup.top * 0.9);
         try std.testing.expect(hard < clean - 1);
         try std.testing.expect(grass < setup.top * (setup.loose + 0.05));
     }

@@ -20,6 +20,9 @@ ONLY = [p for p in os.environ.get("POSES", "").split(",") if p]
 rig = ar.Rig(WORK + "/rigw/rig.npz")
 RAKE = math.radians(16)
 GUNS = {
+    "Relic": ("Mid_Sturm", 1.04, 1, (0, .042, -.265), .5, (.002, .083, -.550), True),
+    "Hornet": ("Mid_Hornet", .68, 1, (0, .038, -.128), .02, (-.002, .042, -.290), True),
+    "Tapper": ("Mid_Tapper", 1.12, 1, (-.004, -.008, -.140), .52, (-.004, 0, -.500), False),
     "Liner": ("Mid_Liner", 1.04, 1, (-.004, .028, -.283), .34, (.002, .021, -.603 + .062), False),
     "Nine": ("Mid_Nine", .24, 1, (0, .022, -.024), .33, (0, .022, -.024), False),
     "Buzz": ("Mid_Buzz", .68, -1, (0, .012, -.245), .5, (.002, .040, -.440), False),
@@ -64,13 +67,19 @@ def gun_mesh(name):
     return out, np.array(F)
 
 
-def in_hand(name, kind, left):
+CORE = np.array((0, 0, .024))
+
+
+def rolled(V, roll):
+    return ((V - CORE) @ ar.about((0, -1, 0), roll) + CORE) @ rz(-.095)
+
+
+def in_hand(name, kind, left, roll=0.0):
     V, F = gun_mesh(name)
     _, _, _, grip, rake, fore, slim = GUNS[name]
     o = grip if kind == "grip" else fore
     o = np.array((o[0], -o[2], o[1]))
-    m = rx(RAKE - rake) if kind == "grip" else rz(-.095)
-    V = (V - o) @ m
+    V = (V - o) @ rx(RAKE - rake) if kind == "grip" else rolled(V - o, roll)
 
     if left:
         V = V * np.array((-1, 1, 1))

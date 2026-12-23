@@ -1,3 +1,4 @@
+const std = @import("std");
 const rl = @import("raylib");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
@@ -6,10 +7,20 @@ const jpeg = @import("jpeg.zig");
 const theme = @import("theme.zig");
 const diorama = @import("diorama.zig");
 
-const anchor: rl.Vector2 = .{ .x = 0.301, .y = 0.847 };
+pub const Shot = struct {
+    anchor: rl.Vector2,
+    pitch: f32,
+
+    pub fn footAngle(shot: Shot) f32 {
+        return std.math.atan((shot.anchor.y - 0.5) / focal) + shot.pitch;
+    }
+};
+
+pub const yard: Shot = .{ .anchor = .{ .x = 0.301, .y = 0.847 }, .pitch = -0.063 };
+pub const street: Shot = .{ .anchor = .{ .x = 0.301, .y = 0.7 }, .pitch = 0.06 };
+
 const aspect: f32 = 2.4;
 pub const focal: f32 = 1.7437;
-pub const pitch: f32 = -0.063;
 
 var texture: ?rl.Texture2D = null;
 var home_shader: ?rl.Shader = null;
@@ -60,7 +71,8 @@ pub fn unload() void {
     diorama.release();
 }
 
-pub fn place(w: f32, h: f32, feet: rl.Vector2) rl.Rectangle {
+pub fn place(w: f32, h: f32, feet: rl.Vector2, shot: Shot) rl.Rectangle {
+    const anchor = shot.anchor;
     var tall = @max(h, feet.x / (anchor.x * aspect));
 
     tall = @max(tall, (w - feet.x) / ((1 - anchor.x) * aspect));
@@ -69,7 +81,8 @@ pub fn place(w: f32, h: f32, feet: rl.Vector2) rl.Rectangle {
     return .{ .x = feet.x - anchor.x * aspect * tall, .y = feet.y - anchor.y * tall, .width = aspect * tall, .height = tall };
 }
 
-pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32) rl.Rectangle {
+pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32, shot: Shot) rl.Rectangle {
+    const anchor = shot.anchor;
     const sides = @max(feet.x / (anchor.x * aspect), (w - feet.x) / ((1 - anchor.x) * aspect));
     const tall = @max(least, @max(@max(sides, (h - feet.y) / (1 - anchor.y)), @min(h, feet.y) / anchor.y));
 

@@ -134,10 +134,12 @@ fn ph(comptime asset: frontier.Asset) api.Kind {
     return api.props.localKind(desert_kit.table.len + @backingInt(asset));
 }
 
+const pigment_strength: f32 = 0.78;
+
 pub const desert = Circuit("desert", @import("desert.zig").def, .{
     .note = "Bajada highway, sandstone narrows, dry wash overlook and the western ridge",
-    .sun_dir = .{ -0.38, 0.31, 0.87 },
-    .sun_elevation = 0.31,
+    .sun_dir = .{ 0.07, 0.58, 0.81 },
+    .sun_elevation = 0.62,
     // Wind-sorted sand on the flats, iron-rich layers on the cuts.
     // Keep the compacted shoulder darker than the loose dune faces.
     .ground = .{ 168, 146, 112 },
@@ -386,10 +388,25 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const floor = api.mix3(sandstone, venue.apron, wash * 0.72);
                 // Outwash tongues cross the exposed bedding and finish as
                 // pale grit fans. Keep the actual grade and collision untouched.
-                const fan = t.smooth(0.45, 0.67, grain * 0.48 + contours * 0.52 - grade * 0.33);
-                const talus = api.mix3(floor, .{ 182, 162, 129 }, fan * 0.56);
+                const fan = t.smooth(0.47, 0.58, grain * 0.48 + contours * 0.52 - grade * 0.33);
+                const scree = t.smooth(0.50, 0.58, grain * 0.62 + (1 - contours) * 0.38) * (1 - fan);
+                const talus = api.mix3(api.mix3(floor, .{ 124, 104, 83 }, scree * 0.52), .{ 186, 165, 132 }, fan * 0.60);
                 const shoulder = api.mix3(gravel, talus, t.smooth(1.1, 4.9 + patch * 6.0, distance + (grain - 0.5) * 3.4));
-                return api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
+                const clump = t.smooth(0.46, 0.60, patch * 0.50 + t.fbm(x * 0.41 - 31, z * 0.43 + 11) * 0.50);
+                const flat = (1 - t.smooth(0.16, 0.42, grade)) * t.smooth(3.5, 9, distance);
+                const base = api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
+                var soil: [3]f32 = undefined;
+                const hour = @import("forest_race.zig");
+                const iron: [3]f32 = if (hour.noon) .{ 1.03, 0.99, 0.92 } else if (hour.dusk) .{ 1.30, 1.14, 0.90 } else .{ 1.05, 1.05, 1.05 };
+                const verge: f32 = if (hour.noon or hour.dusk) 1 else 0.92 + 0.08 * t.smooth(0.15, 0.32, grade);
+
+                for (&soil, base, iron) |*out, v, gain| out.* = @as(f32, @floatFromInt(v)) * gain * verge;
+
+                const land_tone = weathered(x, z, h, distance, grade, grain, contours, soil);
+                const tint = 0.78 + grain * 0.44;
+                const bare: [3]f32 = .{ @floatFromInt(land_tone[0]), @floatFromInt(land_tone[1]), @floatFromInt(land_tone[2]) };
+
+                return api.shade(api.mix3(bare, .{ 104 * tint, 110 * tint, 68 * tint }, clump * flat * 0.72), 1);
             }
 
             const h = land.height(x, z);
@@ -418,6 +435,124 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             const worked = api.mix3(shoreline, api.mix3(venue.apron, .{ 102, 88, 66 }, t.smooth(0.4, 0.7, grain)), apron_mix * (1 - t.smooth(0.15, 0.35, grade)));
             const shoulder = api.mix3(gravel, worked, t.smooth(1, 2.9 + patch * 2.4, distance + (grain - 0.5) * 2.2));
             return api.shade(shoulder, 0.72 + patch * 0.24 + grain * 0.22);
+        }
+
+        fn weathered(x: f32, z: f32, h: f32, distance: f32, grade: f32, grain: f32, contours: f32, soil: [3]f32) api.Rgb {
+            const t = api.terrain;
+            const hour = @import("forest_race.zig");
+            const force: f32 = if (hour.noon) 1 else 0.34;
+            const bank = t.smooth(0.15, 0.32, grade) * t.smooth(3.2, 6.5, distance);
+            const loose = t.smooth(2.4, 6.0, distance);
+            var rgb = soil;
+
+            const scree = t.fbm(x * 0.63 - 5, z * 0.61 + 12);
+            const spread = t.fbm(x * 0.10 + 3, z * 0.10 - 21);
+            const drifts: [2]f32 = if (hour.noon) .{ 0.44, 0.68 } else .{ 0.505, 0.55 };
+            rgb = blend(rgb, if (hour.noon) .{ 130, 101, 76 } else .{ 142, 66, 40 }, force * loose * @as(f32, if (hour.noon) 0.42 else 0.58) * t.smooth(drifts[0], drifts[1], scree * 0.35 + spread * 0.65));
+
+            if (bank > 0) {
+                const gx = (land.height(x + 9, z) - land.height(x - 9, z)) / 18;
+                const gz = (land.height(x, z + 9) - land.height(x, z - 9)) / 18;
+                const fall = std.math.clamp(h / @max(gx * gx + gz * gz, 0.04), -45, 45);
+                const gully = t.fbm((x - gx * fall) * 0.34 + 3, (z - gz * fall) * 0.34 - 8);
+                rgb = blend(rgb, if (hour.noon) .{ 194, 168, 134 } else .{ 206, 152, 100 }, force * bank * 0.45 * (1 - t.smooth(0.38, 0.46, gully)));
+                rgb = blend(rgb, if (hour.noon) .{ 104, 84, 66 } else .{ 110, 60, 38 }, force * bank * 0.46 * t.smooth(0.53, 0.57, gully));
+
+                const block = nearest(x, z, 3.7);
+                const level = h + x * 0.014 - z * 0.01 + (contours - 0.5) * 1.6 + (grain - 0.5) * 0.3 + (block.tone - 0.5) * 1.15;
+                const bed = @floor(level / 3.3);
+                const course = level - bed * 3.3;
+                const seed = scatter(bed * 7.31, 3.7);
+                const present = t.fbm(x * 0.085 + bed * 5.3, z * 0.085 - bed * 3.1) + (block.tone - 0.5) * 0.10 + t.smooth(0.45, 0.85, grade) * 0.16;
+                const broken = force * bank * t.smooth(0.43, 0.45, present);
+                const tall = 1.25 + seed * 0.95;
+                const face = t.smooth(0.50, 0.66, course) * (1 - t.smooth(tall, tall + 0.12, course));
+                const cap = t.smooth(tall, tall + 0.10, course) * (1 - t.smooth(tall + 0.45, tall + 0.80, course));
+                const under = t.smooth(0.0, 0.10, course) * (1 - t.smooth(0.46, 0.60, course));
+                const joint = 1 - t.smooth(0.10, 0.34, block.edge);
+                const stone = if (hour.noon) blend(.{ 104, 82, 65 }, if (seed > 0.72) .{ 188, 160, 128 } else .{ 152, 121, 92 }, block.tone * 0.75 + (scree - 0.3) * 0.5) else blend(.{ 120, 56, 34 }, if (seed > 0.72) .{ 206, 136, 84 } else .{ 174, 88, 52 }, block.tone * 0.75 + (scree - 0.3) * 0.5);
+
+                rgb = blend(rgb, stone, broken * face * 0.94);
+                rgb = blend(rgb, if (hour.noon) .{ 208, 183, 148 } else .{ 226, 160, 104 }, broken * cap * 0.80);
+                rgb = blend(rgb, if (hour.noon) .{ 42, 34, 28 } else .{ 40, 18, 13 }, broken * @max(under * 0.82, joint * face) * 0.88);
+            }
+
+            const boulder = nearest(x, z, 5.2);
+            const size = 0.50 + boulder.tone * 0.85;
+            const strewn = force * loose * t.smooth(0.44, 0.52, spread + bank * 0.05) * t.smooth(3.4, 4.6, distance);
+
+            if (strewn > 0) {
+                const lean = std.math.clamp(boulder.dz / size, -1, 1);
+                const body = 1 - t.smooth(size * 0.86, size * 1.05, boulder.reach + (scree - 0.5) * 0.7);
+                const back = @sqrt(boulder.dx * boulder.dx + (boulder.dz + size * 0.8) * (boulder.dz + size * 0.8));
+                const shadow = 1 - t.smooth(size * 0.72, size * 1.08, back);
+                rgb = blend(rgb, if (hour.noon) .{ 50, 41, 34 } else .{ 52, 25, 17 }, strewn * shadow * 0.62);
+                rgb = blend(rgb, if (hour.noon) blend(.{ 92, 76, 62 }, .{ 184, 158, 128 }, t.smooth(-0.7, 0.8, lean)) else blend(.{ 92, 38, 25 }, .{ 206, 112, 68 }, t.smooth(-0.7, 0.8, lean)), strewn * body);
+            }
+
+            if (!hour.noon) {
+                const depth = (rgb[0] * 0.3 + rgb[1] * 0.6 + rgb[2] * 0.1) / @max(soil[0] * 0.3 + soil[1] * 0.6 + soil[2] * 0.1, 1);
+
+                for (&rgb, soil) |*channel, value| channel.* = std.math.lerp(value * depth, channel.*, @as(f32, if (hour.dusk) 0.12 else 0));
+            }
+
+            if (hour.noon and distance < 7) {
+                const pebble = nearest(x + 31, z - 17, 1.9);
+                const reach = 0.38 + pebble.tone * 0.42;
+                const near = t.smooth(1.0, 1.7, distance) * (1 - t.smooth(4.6, 7.0, distance)) * (1 - t.smooth(reach * 0.8, reach * 1.25, pebble.reach));
+                rgb = blend(rgb, blend(.{ 88, 74, 62 }, .{ 186, 164, 136 }, pebble.tone), near * 0.72);
+            }
+
+            if (hour.noon) {
+                const luma = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+
+                for (&rgb) |*channel| channel.* = std.math.lerp(luma, channel.*, pigment_strength);
+            }
+
+            var out: api.Rgb = undefined;
+            for (&out, rgb) |*channel, value| channel.* = @intFromFloat(std.math.clamp(value, 0, 255));
+
+            return out;
+        }
+
+        const Cell = struct { dx: f32 = 0, dz: f32 = 0, reach: f32 = 1e3, edge: f32 = 1e3, tone: f32 = 0 };
+
+        fn scatter(a: f32, b: f32) f32 {
+            const v = @sin(a * 12.9898 + b * 78.233) * 437.5453;
+
+            return v - @floor(v);
+        }
+
+        fn nearest(x: f32, z: f32, cell: f32) Cell {
+            const ix = @floor(x / cell);
+            const iz = @floor(z / cell);
+            var best: Cell = .{};
+            var second: f32 = 1e3;
+
+            for ([_]f32{ -1, 0, 1 }) |ox| {
+                for ([_]f32{ -1, 0, 1 }) |oz| {
+                    const cx = ix + ox;
+                    const cz = iz + oz;
+                    const dx = x - (cx + 0.12 + 0.76 * scatter(cx, cz)) * cell;
+                    const dz = z - (cz + 0.12 + 0.76 * scatter(cz + 19.7, cx)) * cell;
+                    const reach = @sqrt(dx * dx + dz * dz);
+
+                    if (reach < best.reach) {
+                        second = best.reach;
+                        best = .{ .dx = dx, .dz = dz, .reach = reach, .tone = scatter(cx * 1.7 + 4.1, cz * 2.3) };
+                    } else {
+                        second = @min(second, reach);
+                    }
+                }
+            }
+
+            best.edge = second - best.reach;
+
+            return best;
+        }
+
+        fn blend(a: [3]f32, b: [3]f32, weight: f32) [3]f32 {
+            return .{ std.math.lerp(a[0], b[0], weight), std.math.lerp(a[1], b[1], weight), std.math.lerp(a[2], b[2], weight) };
         }
 
         fn compose(b: *api.Builder) void {

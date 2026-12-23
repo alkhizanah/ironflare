@@ -4,6 +4,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from sandstone import sandstone, spectrum
+
 HERE = Path(__file__).resolve().parent
 SS = 4
 BRUSH = 512
@@ -15,8 +17,8 @@ CELLS = {
     "crown_a": (0, 256, 256, 256),
     "crown_b": (256, 256, 256, 256),
 }
-SAGE = [(66, 66, 50), (92, 93, 72), (122, 121, 96), (150, 148, 120), (172, 169, 140)]
-SAGE_WARM = [(70, 62, 46), (100, 91, 66), (130, 119, 88), (158, 146, 110), (180, 168, 132)]
+SAGE = [(70, 70, 50), (98, 99, 71), (128, 129, 95), (156, 156, 119), (184, 181, 143)]
+SAGE_WARM = [(78, 71, 49), (110, 102, 70), (142, 133, 94), (170, 159, 116), (196, 184, 142)]
 STRAW = [(104, 86, 56), (142, 120, 80), (172, 150, 106), (196, 176, 132)]
 CROWN = [(38, 42, 28), (58, 63, 42), (82, 86, 58), (108, 109, 74), (134, 132, 94)]
 TWIG = (86, 72, 58)
@@ -32,55 +34,52 @@ def pick(palette, light, rng):
     return tuple(int(min(255, (palette[a][c] * (1 - f) + palette[b][c] * f) * j)) for c in range(3)) + (255,)
 
 
-def dome(t, lumps):
-    base = max(0.0, 1 - abs(t) ** 2.4) ** 0.6
-
-    return base * (0.72 + sum(a * math.exp(-(((t - c) / w) ** 2)) for c, w, a in lumps))
-
-
 def shrub(size, palette, seed, density=1.0):
+    """Sage clump: stems fan out of one root and carry upright leaf blades."""
     w, h = size[0] * SS, size[1] * SS
     rng = np.random.default_rng(seed)
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
-    lumps = [(rng.uniform(-0.8, 0.8), rng.uniform(0.09, 0.22), rng.uniform(0.08, 0.3)) for _ in range(7)]
-    ground = h - 3 * SS
-    reach = h * 0.9
+    ground = h - 2 * SS
+    boughs = []
 
-    for _ in range(26):
-        x = w / 2 + rng.normal(0, 0.07) * w
-        a = rng.uniform(-1.15, 1.15)
-        n = rng.uniform(0.3, 0.6) * h
-        draw.line([(x, ground), (x + math.sin(a) * n * 0.6, ground - math.cos(a) * n * 0.6), (x + math.sin(a) * n * 1.3, ground - math.cos(a) * n)], fill=TWIG + (255,), width=int(rng.uniform(1.2, 2.6) * SS))
+    for k in range(int(118 * density)):
+        turn = rng.normal(0, 0.80)
+        turn = float(np.clip(turn, -1.42, 1.42))
+        reach = h * rng.uniform(0.52, 0.93) * (1 - 0.10 * abs(turn))
+        boughs.append((rng.random(), turn, reach, w / 2 + rng.normal(0, 0.085) * w))
 
-    sprigs = []
+    boughs.sort()
 
-    for _ in range(int(2100 * density)):
-        t = rng.uniform(-0.96, 0.96)
-        top = min(1.0, dome(t, lumps))
-        u = rng.random() ** 0.62
-        sprigs.append((u + rng.uniform(0, 0.12), t, top * u, top))
+    for depth, turn, reach, root in boughs:
+        bend = rng.uniform(-0.22, 0.10) * turn
+        line = []
 
-    sprigs.sort()
+        for s in range(9):
+            q = s / 8
+            a = turn + bend * q * 2
+            line.append((root + math.sin(a) * reach * q * 1.30, ground - math.cos(a) * reach * q))
 
-    for depth, t, y, top in sprigs:
-        px = w / 2 + t * w * 0.48
-        py = ground - y * reach
-        rim = y / max(top, 0.01)
-        shade = 0.12 + 0.62 * rim ** 1.6 + 0.2 * y + 0.10 * (0.5 - t)
-        lean = t * 1.0 + rng.normal(0, 0.42)
-        n = rng.uniform(5, 11) * SS
-        dx, dy = math.sin(lean), -math.cos(lean)
+        for s in range(8):
+            draw.line(line[s : s + 2], fill=tuple(int(c * (0.55 + 0.3 * depth)) for c in TWIG) + (255,), width=max(2, int((1.7 - 0.13 * s) * SS)))
 
-        for s in range(4):
-            q = s / 4
-            cx, cy = px + dx * n * q, py + dy * n * q
-            side = 1 if s % 2 else -1
-            lx = dy * side * rng.uniform(1.4, 2.6) * SS + dx * 1.4 * SS
-            ly = -dx * side * rng.uniform(1.4, 2.6) * SS + dy * 1.4 * SS
-            r = rng.uniform(0.7, 1.25) * SS
-            draw.polygon([(cx - dy * r * 0.6, cy + dx * r * 0.6), (cx + lx, cy + ly), (cx + dy * r * 0.6, cy - dx * r * 0.6)], fill=pick(palette, min(1, shade + 0.08 * q), rng))
-            draw.ellipse([cx + lx * 0.7 - r, cy + ly * 0.7 - r, cx + lx * 0.7 + r, cy + ly * 0.7 + r], fill=pick(palette, min(1, shade + 0.1 * q), rng))
+        for s in range(int(rng.uniform(30, 46))):
+            q = rng.uniform(0.07, 1.0) ** 0.75
+            at = q * 8
+            i = min(int(at), 7)
+            f = at - i
+            x = line[i][0] * (1 - f) + line[i + 1][0] * f + rng.normal(0, 1.7) * SS
+            y = line[i][1] * (1 - f) + line[i + 1][1] * f + rng.normal(0, 1.4) * SS
+            lean = turn * 0.72 + rng.normal(0, 0.46)
+            n = rng.uniform(5.5, 11.5) * SS * (1.05 - 0.35 * q)
+            dx, dy = math.sin(lean), -math.cos(lean)
+            r = rng.uniform(0.62, 1.10) * SS
+            light = 0.10 + 0.40 * q**1.5 + 0.30 * depth + 0.16 * (ground - y) / h - 0.10 * turn
+            base = pick(palette, min(1, max(0, light - 0.10)), rng)
+            tip = pick(palette, min(1, max(0, light + 0.12)), rng)
+            mx, my = x + dx * n * 0.55, y + dy * n * 0.55
+            draw.polygon([(x, y), (mx - dy * r, my + dx * r), (mx + dy * r, my - dx * r)], fill=base)
+            draw.polygon([(mx - dy * r, my + dx * r), (x + dx * n, y + dy * n), (mx + dy * r, my - dx * r)], fill=tip)
 
     return im
 
@@ -92,11 +91,11 @@ def straw(size, seed):
     draw = ImageDraw.Draw(im)
     ground = h - 2 * SS
 
-    for k in range(620):
-        depth = k / 620
-        root = rng.choice([-0.27, -0.08, 0.13, 0.3]) + rng.normal(0, 0.045)
-        lean = np.clip(rng.normal(root * 0.8, 0.3), -0.95, 0.95)
-        n = rng.uniform(0.35, 0.92) * h * (1 - 0.35 * abs(root))
+    for k in range(430):
+        depth = k / 430
+        root = rng.choice([-0.24, -0.05, 0.15], p=[0.22, 0.48, 0.30]) + rng.normal(0, 0.035)
+        lean = np.clip(rng.normal(root * 0.9, 0.46), -1.2, 1.2)
+        n = rng.uniform(0.30, 0.95) * h * (1 - 1.5 * abs(root + 0.05)) * (1 - 0.18 * abs(lean))
         x = w / 2 + root * w
         points = []
 
@@ -172,7 +171,7 @@ def brush_atlas():
     jobs = {
         "sage_a": lambda s: shrub(s, SAGE, 3),
         "sage_b": lambda s: shrub(s, SAGE_WARM, 8),
-        "sage_c": lambda s: shrub(s, SAGE, 21, 0.62),
+        "sage_c": lambda s: shrub(s, SAGE, 21, 0.72),
         "straw": lambda s: straw(s, 5),
         "crown_a": lambda s: crown(s, 12),
         "crown_b": lambda s: crown(s, 31),
@@ -191,77 +190,61 @@ def brush_atlas():
     return Image.fromarray(spread(sheet), "RGBA")
 
 
-def lattice(shape, cells, seed, wrap=True):
-    rng = np.random.default_rng(seed)
-    h, w = shape
-    cy, cx = cells
-    g = rng.random((cy + 1, cx + 1))
-
-    if wrap:
-        g[:, -1] = g[:, 0]
-
-    y = np.linspace(0, cy, h, endpoint=False)
-    x = np.linspace(0, cx, w, endpoint=False)
-    iy, ix = y.astype(int), x.astype(int)
-    fy, fx = y - iy, x - ix
-    fy, fx = (fy * fy * (3 - 2 * fy))[:, None], (fx * fx * (3 - 2 * fx))[None]
-    top = g[iy][:, ix] * (1 - fx) + g[iy][:, ix + 1] * fx
-    low = g[iy + 1][:, ix] * (1 - fx) + g[iy + 1][:, ix + 1] * fx
-
-    return top * (1 - fy) + low * fy
-
-
-def octaves(shape, cells, seed, count=4):
-    total, amp, norm = 0, 1.0, 0.0
-
-    for k in range(count):
-        total = total + amp * lattice(shape, (cells[0] * 2**k, cells[1] * 2**k), seed + k * 13)
-        norm += amp
-        amp *= 0.52
-
-    return total / norm
-
-
-def tiled(photo, width, repeat, height, shift=0):
-    row = Image.new("RGB", (512 * repeat, 512))
-
-    for k in range(repeat):
-        row.paste(photo, (k * 512, 0))
-
-    row = row.resize((width, height), Image.LANCZOS)
-
-    return np.roll(np.asarray(row, np.float32), shift, 1)
-
-
 def cliff(size=(1024, 512)):
-    """cliff_side and sandstone_cracks are CC0 scans from Poly Haven."""
+    """Mesa wall over a talus fan. The strata stay level and the joints fall."""
     w, h = size
     shape = (h, w)
-    sheet = Image.open(HERE / "rock_photo.jpg").convert("RGB")
-    bed, crust = sheet.crop((0, 0, 512, 512)), sheet.crop((512, 0, 1024, 512))
     v = np.linspace(1, 0, h)[:, None] * np.ones((1, w))
-    warp = octaves(shape, (2, 6), 40) - 0.5
-    beds = v + warp * 0.05
-    wall = np.concatenate([tiled(bed, w, 3, 230, 190), tiled(bed, w, 3, h - 230)])
-    grain = wall.mean(-1, keepdims=True)
-    wall = wall / wall.mean((0, 1)) * 0.45 + grain / grain.mean() * 0.55
-    floor = tiled(crust, w, 8, h).mean(-1, keepdims=True) / 160
-    edges = np.array([0.0, 0.36, 0.45, 0.50, 0.60, 0.64, 0.75, 0.79, 0.88, 0.92, 1.0])
-    value = np.array([0.80, 0.78, 0.94, 0.72, 1.06, 0.78, 1.10, 0.86, 1.0, 0.84, 0.94])
-    band = np.interp(beds, edges, value)[..., None]
-    warm = np.clip(np.interp(beds, edges, [0.4, 0.9, 0.3, 1, 0.1, 0.9, 0.1, 0.8, 0.3, 0.9, 0.5]), 0, 1)[..., None]
-    flute = octaves(shape, (1, 14), 91, 4)
-    relief = np.roll(flute, -5, 1) - np.roll(flute, 5, 1)
-    shade = np.clip(1 + relief * 2.7 - np.clip(0.47 - flute, 0, 1) * 1.5, 0.42, 1.28)[..., None]
-    pale, rust = np.array([176, 154, 132.0]), np.array([164, 121, 94.0])
-    stone = (pale + (rust - pale) * warm) * wall * band * shade
-    gully = octaves(shape, (1, 24), 131, 4)
-    fan = np.clip(1 + (np.roll(gully, -4, 1) - np.roll(gully, 4, 1)) * 2.4, 0.6, 1.3)[..., None]
-    dust = np.array([172, 147, 118.0]) * floor * fan * 0.94
-    slope = np.clip((0.40 + (gully - 0.5) * 0.34 - v) / 0.07, 0, 1)[..., None]
+    noise = lambda seed, low, high, stretch=1.0, slope=1.6: spectrum(seed, low, high, stretch, slope, shape)
+    sheet = np.asarray(Image.fromarray(sandstone(83, False)).resize((w, h), Image.LANCZOS), np.float32) / 205
+    grit = sheet.mean(-1)
+    sway = noise(40, 1, 9, 0.5)
+    chips = noise(41, 14, 160)
+    beds = v + sway * 0.007 + noise(43, 4, 40, 0.6) * 0.0045 + chips * 0.0016
+    edges = np.array([0.0, 0.36, 0.43, 0.445, 0.53, 0.545, 0.60, 0.61, 0.70, 0.715, 0.735, 0.745, 0.84, 0.85, 0.885, 0.895, 1.0])
+    value = np.array([0.84, 0.86, 0.92, 0.70, 1.00, 0.62, 0.90, 1.14, 1.08, 0.66, 0.78, 1.20, 1.10, 0.62, 0.80, 1.24, 1.16])
+    rust = np.array([0.4, 0.6, 0.62, 1.0, 0.50, 1.0, 0.92, 0.16, 0.22, 1.0, 0.95, 0.05, 0.18, 0.95, 0.80, 0.0, 0.08])
+    band = np.interp(beds, edges, value)
+    warm = np.interp(beds, edges, rust)
+    ledges = edges[[2, 4, 6, 8, 10, 12, 14]]
+    under = np.zeros(shape)
+
+    for k, ledge in enumerate(ledges):
+        drop = (ledge + 0.004 - beds) * h
+        reach = 5 + 4 * (k % 3)
+        under = np.maximum(under, np.where(drop > 0, np.exp(-drop / reach), 0) * np.clip(0.8 + 0.35 * noise(60 + k, 2, 30, 0.1), 0.25, 1))
+
+    laminae = np.sin(beds * 2 * np.pi * 34 + chips * 0.7)
+    lines = np.exp(-(((laminae - 1) / 0.12) ** 2)) * np.clip(0.5 + 0.4 * noise(70, 2, 40, 0.4), 0, 1)
+    x = (np.arange(w)[None] + 0.5) / w + 0.004 * noise(94, 1, 12) + 0.0011 * chips
+
+    def pillars(seed, count, bevel):
+        rng = np.random.default_rng(seed)
+        cuts = np.sort((np.arange(count) + rng.uniform(-0.42, 0.42, count)) / count)
+        after = np.searchsorted(cuts, x % 1) % count
+        ahead = (cuts[after] - x) % 1 * w
+        behind = (x - cuts[after - 1]) % 1 * w
+        tone = rng.uniform(-1, 1, count)[after]
+        lit = np.exp(-behind / bevel) - 1.15 * np.exp(-ahead / bevel)
+
+        return np.exp(-((np.minimum(ahead, behind) / 1.1) ** 2)), tone, lit
+
+    big, big_tone, big_lit = pillars(91, 21, 9)
+    small, small_tone, small_lit = pillars(92, 74, 3.5)
+    broken = np.clip(0.55 + 0.45 * noise(93, 2, 24), 0, 1)
+    shade = (1 + 0.075 * big_tone + 0.05 * small_tone * broken + 0.19 * big_lit + 0.10 * small_lit * broken)
+    shade *= (1 - 0.52 * big * np.clip(broken + 0.35, 0, 1)) * (1 - 0.36 * small * broken) * (1 - 0.44 * under) * (1 - 0.22 * lines)
+    pale, iron = np.array([196, 112, 66.0]), np.array([150, 60, 40.0])
+    stone = (pale + (iron - pale) * np.clip(warm * 0.88 + 0.12 * noise(44, 1, 12, 0.7), 0, 1)[..., None]) * (band * shade * (0.45 + 0.55 * grit))[..., None]
+    gully = noise(131, 1.4, 11, 0.16, 1.6)
+    fan = np.clip(1 + (np.roll(gully, -3, 1) - np.roll(gully, 3, 1)) * 0.21 - np.clip(-gully - 0.8, 0, 1) * 0.12, 0.68, 1.2)
+    rubble = noise(132, 60, 300, 1.0, 0.3)
+    stones = np.clip(rubble - 1.25, 0, 1) - np.roll(np.clip(rubble - 1.25, 0, 1), -2, 0) * 0.9
+    dust = np.array([170, 106, 68.0]) * (fan * (1 + stones * 0.55 + chips * 0.045) * (0.93 + 0.16 * np.clip(v / 0.42, 0, 1)))[..., None]
+    slope = np.clip((0.40 + gully * 0.030 + chips * 0.006 - v) / 0.018, 0, 1)[..., None]
     rgb = stone * (1 - slope) + dust * slope
-    scrub = np.clip((octaves(shape, (70, 190), 303, 2) - 0.66) / 0.05, 0, 1)[..., None] * slope
-    rgb = rgb * (1 - scrub * 0.7) + np.array([86, 84, 62]) * scrub * 0.7
+    scrub = np.clip((noise(303, 40, 170, 1.0, 0.8) - 1.75) / 0.3, 0, 1)[..., None] * slope * np.clip(1.1 - v / 0.34, 0, 1)[..., None]
+    rgb = rgb * (1 - scrub * 0.6) + np.array([104, 101, 78]) * scrub * 0.6
 
     return Image.fromarray(np.uint8(np.clip(rgb, 0, 255)), "RGB")
 

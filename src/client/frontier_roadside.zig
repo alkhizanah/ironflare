@@ -12,6 +12,7 @@ const layout = shared.maps.desert_roadside;
 
 const metal: u8 = 3;
 const wood: u8 = 4;
+const plaster: u8 = 1;
 const concrete: u8 = 5;
 const paint: u8 = 15;
 const planks: u8 = 17;
@@ -20,9 +21,9 @@ const rust: u8 = 27;
 
 const Style = struct { color: palette.Rgb, layer: u8 };
 
-const timber: Style = .{ .color = .{ 104, 92, 78 }, .layer = wood };
-const pole_wood: Style = .{ .color = .{ 84, 73, 62 }, .layer = planks };
-const post_wood: Style = .{ .color = .{ 108, 97, 84 }, .layer = planks };
+const timber: Style = .{ .color = .{ 108, 76, 50 }, .layer = wood };
+const pole_wood: Style = .{ .color = .{ 82, 60, 42 }, .layer = planks };
+const post_wood: Style = .{ .color = .{ 108, 80, 56 }, .layer = planks };
 const steel: Style = .{ .color = .{ 128, 130, 126 }, .layer = paint };
 const dark_steel: Style = .{ .color = .{ 62, 62, 60 }, .layer = metal };
 const cast: Style = .{ .color = .{ 164, 158, 146 }, .layer = concrete };
@@ -34,6 +35,10 @@ const up: Vec3 = .{ .y = 1 };
 
 fn vec(x: f32, y: f32, z: f32) Vec3 {
     return .{ .x = x, .y = y, .z = z };
+}
+
+fn sheeting(noon: palette.Rgb, plain: palette.Rgb) Style {
+    return .{ .color = if (shared.maps.forest_race.noon) noon else plain, .layer = corrugated };
 }
 
 fn use(b: *Builder, style: Style, k: f32) void {
@@ -134,6 +139,47 @@ fn strand(b: *Builder, from: Vec3, to: Vec3, half: f32, sag: f32, segments: usiz
     }
 }
 
+fn conductor(b: *Builder, route: *const Route, from: Vec3, to: Vec3, sag: f32) void {
+    const side = vec(to.z - from.z, 0, from.x - to.x).normalize();
+    const lit = [4]Vec3{ up, up, up, up };
+    const c = b.style.color;
+    var prev = from;
+    var prev_half = conductorHalf(route, from);
+
+    for (1..5) |s| {
+        const k = @as(f32, @floatFromInt(s)) / 4;
+        const p = from.add(to.sub(from).scale(k)).sub(up.scale(4 * sag * k * (1 - k)));
+        const half = conductorHalf(route, p);
+        const corners = [4]Vec3{ prev.sub(up.scale(prev_half)), p.sub(up.scale(half)), p.add(up.scale(half)), prev.add(up.scale(prev_half)) };
+
+        b.shadedQuad(corners, lit, .{ c, c, c, c }, side);
+        b.shadedQuad(corners, lit, .{ c, c, c, c }, side.neg());
+        prev = p;
+        prev_half = half;
+    }
+}
+
+fn clearsRoad(route: *const Route, from: Vec3, to: Vec3, sag: f32) bool {
+    for (0..65) |s| {
+        const k = @as(f32, @floatFromInt(s)) / 64;
+        const p = from.add(to.sub(from).scale(k)).sub(up.scale(4 * sag * k * (1 - k)));
+
+        for (route.samples) |sample| {
+            if (vec(sample.x - p.x, 0, sample.z - p.z).length() < sample.left and p.y - t.height(sample.x, sample.z) < 8) return false;
+        }
+    }
+
+    return true;
+}
+
+fn conductorHalf(route: *const Route, p: Vec3) f32 {
+    var clear: f32 = 1e9;
+
+    for (route.samples) |sample| clear = @min(clear, vec(sample.x - p.x, 0, sample.z - p.z).length());
+
+    return std.math.lerp(@as(f32, 0.075), 0.16, t.smooth(10, 60, clear));
+}
+
 fn cable(b: *Builder, from: Vec3, to: Vec3, half: f32, sag: f32, segments: usize, facing: Vec3) void {
     const lift = up.scale(half);
     var prev = from;
@@ -169,16 +215,16 @@ fn wireFence(b: *Builder, route: *const Route, i: usize, run: layout.Run) void {
 
     const inward = f.right.scale(-run.side);
 
-    post(b, foot, 1.08 * lean, 0.062, inward, f.along, false);
+    post(b, foot, 1.22 * lean, 0.085, inward, f.along, false);
 
-    if (i + 3 > run.last) return;
+    if (i + 5 > run.last) return;
 
-    const g = Frame.of(route, i + 3);
+    const g = Frame.of(route, i + 5);
     const next = g.ground(run.side * (g.half + run.offset));
 
     use(b, dark_steel, 1.1);
 
-    for ([_]f32{ 0.36, 0.66, 0.96 }) |y| {
+    for ([_]f32{ 0.44, 0.74, 1.04 }) |y| {
         const lo = up.scale(y - 0.012);
         const hi = up.scale(y + 0.012);
         b.quad(foot.add(lo), next.add(lo), next.add(hi), foot.add(hi), inward);
@@ -191,7 +237,7 @@ fn boardFence(b: *Builder, route: *const Route, i: usize, run: layout.Run) void 
     const foot = f.ground(run.side * (f.half + run.offset));
     const k = varied(foot, 0.4);
 
-    use(b, .{ .color = .{ 138, 129, 114 }, .layer = planks }, 0.92 * k);
+    use(b, .{ .color = .{ 136, 104, 74 }, .layer = planks }, 0.92 * k);
     post(b, foot, 1.22, 0.07, inward, f.along, true);
 
     if (i + 2 > run.last) return;
@@ -201,7 +247,7 @@ fn boardFence(b: *Builder, route: *const Route, i: usize, run: layout.Run) void 
 
     for ([_]f32{ 0.42, 0.76, 1.08 }, 0..) |y, n| {
         const drop: f32 = if ((i / 2 * 7 + n * 5) % 23 == 3) 0.34 else 0;
-        use(b, .{ .color = .{ 146, 137, 122 }, .layer = wood }, varied(foot.add(vec(y * 9, 0, 0)), 0.5));
+        use(b, .{ .color = .{ 142, 106, 72 }, .layer = wood }, varied(foot.add(vec(y * 9, 0, 0)), 0.5));
 
         const face = inward.scale(0.085);
         const a = foot.add(face).add(up.scale(y));
@@ -270,8 +316,8 @@ pub fn barrier(b: *Builder, route: *const Route, i: usize, side: f32, kind: layo
 
 fn delineator(b: *Builder, route: *const Route, i: usize, side: f32) void {
     const f = Frame.of(route, i);
-    const foot = f.ground(side * (f.half + 2.1));
-    const across = f.right.scale(0.055);
+    const foot = f.ground(side * (f.half + 1.75));
+    const across = f.right.scale(0.07);
     const facing = f.along.neg();
     const top = up.scale(1.02);
 
@@ -286,6 +332,106 @@ fn delineator(b: *Builder, route: *const Route, i: usize, side: f32) void {
     const near = foot.add(facing.scale(0.012));
     b.style = .{ .color = if (side < 0) .{ 236, 164, 52 } else .{ 240, 238, 224 }, .layer = paint, .glow = 26 };
     b.quad(near.sub(lens).add(up.scale(0.78)), near.add(lens).add(up.scale(0.78)), near.add(lens).add(up.scale(0.89)), near.sub(lens).add(up.scale(0.89)), facing);
+}
+
+const Roll = struct {
+    state: u32,
+
+    fn next(r: *Roll) f32 {
+        r.state ^= r.state << 13;
+        r.state ^= r.state >> 17;
+        r.state ^= r.state << 5;
+
+        return @as(f32, @floatFromInt(r.state & 0xffff)) / 65535;
+    }
+
+    fn range(r: *Roll, lo: f32, hi: f32) f32 {
+        return lo + (hi - lo) * r.next();
+    }
+};
+
+fn sandstone(c: [3]f32, k: f32) palette.Rgb {
+    var out: palette.Rgb = undefined;
+
+    for (&out, c) |*channel, v| channel.* = @intFromFloat(std.math.clamp(v * k, 0, 255));
+
+    return out;
+}
+
+fn flagstone(b: *Builder, foot: Vec3, toward: Vec3, radius: f32, thick: f32, tilt: f32, comptime corners: usize, roll: *Roll) void {
+    const turn = roll.range(0, std.math.tau);
+    const lean = roll.range(0, std.math.tau);
+    const stretch = roll.range(0.55, 0.85);
+    const tone = roll.range(0.82, 1.18);
+    const pale = roll.next();
+    const crown: [3]f32 = .{ 128 + 22 * pale, 74 + 26 * pale, 44 + 20 * pale };
+    const rim: [3]f32 = .{ 92, 44, 26 };
+    const under: [3]f32 = .{ 44, 22, 15 };
+    var top: [corners]Vec3 = undefined;
+    var low: [corners]Vec3 = undefined;
+    var light: [corners]palette.Rgb = undefined;
+    var centre: Vec3 = .{};
+
+    for (&top, &low, &light, 0..) |*p, *q, *c, k| {
+        const a = std.math.tau * (@as(f32, @floatFromInt(k)) + roll.range(-0.3, 0.3)) / corners;
+        const wide = radius * roll.range(0.78, 1.18);
+        const lx = @cos(a) * wide;
+        const lz = @sin(a) * wide * stretch;
+        const x = foot.x + lx * @cos(turn) - lz * @sin(turn);
+        const z = foot.z + lx * @sin(turn) + lz * @cos(turn);
+        const rise = tilt * ((x - foot.x) * @cos(lean) + (z - foot.z) * @sin(lean));
+        const ground = t.height(x, z);
+
+        p.* = vec(x, @max(foot.y + thick + rise, ground + 0.03), z);
+        q.* = vec(foot.x + (x - foot.x) * 1.04, ground - 0.06, foot.z + (z - foot.z) * 1.04);
+        c.* = sandstone(crown, tone * roll.range(0.80, 1.18));
+        centre = centre.add(p.*.scale(1.0 / @as(f32, corners)));
+    }
+
+    const facing = top[2].sub(top[0]).cross(top[1].sub(top[0])).normalize();
+    const normal = if (facing.y < 0) facing.neg() else facing;
+
+    b.style = .{ .layer = 24 };
+
+    for (1..corners - 1) |k| b.flatBlend(.{ top[0], top[k], top[k + 1] }, .{ light[0], light[k], light[k + 1] }, normal);
+
+    b.style = .{ .layer = 20 };
+
+    for (0..corners) |k| {
+        const j = (k + 1) % corners;
+        const out = vec((top[k].x + top[j].x) / 2 - foot.x, 0.15, (top[k].z + top[j].z) / 2 - foot.z).normalize();
+
+        if (top[k].y - low[k].y + top[j].y - low[j].y < 0.24 or (corners == 4 and out.dot(toward) < -0.1)) continue;
+
+        b.flatBlend(.{ low[k], low[j], top[j] }, .{ sandstone(under, tone), sandstone(under, tone), sandstone(rim, tone) }, out);
+        b.flatBlend(.{ low[k], top[j], top[k] }, .{ sandstone(under, tone), sandstone(rim, tone), sandstone(rim, tone) }, out);
+    }
+}
+
+fn flagstones(b: *Builder, route: *const Route, i: usize, side: f32) void {
+    const f = Frame.of(route, i);
+    const spread = t.smooth(0.42, 0.60, t.fbm(@as(f32, @floatFromInt(i)) * 0.083 + side * 19.3, side * 7.1 + 2.6));
+    var roll: Roll = .{ .state = @as(u32, @intCast(i + 3)) *% 2654435761 +% (if (side > 0) @as(u32, 6151) else 90533) };
+
+    for (0..4) |_| _ = roll.next();
+
+    const nearest: f32 = if (layout.guarded(route.samples[i].zone, side)) 2.6 else if (layout.fenced(i, side)) 2.9 else 1.9;
+    const count: usize = @intFromFloat((roll.next() * 0.72 + spread * 2.05) * (if (layout.guarded(route.samples[i].zone, side)) @as(f32, 0.55) else 1));
+    const toward = f.right.scale(-side * 0.8).sub(f.along).normalize();
+
+    for (0..count) |n| {
+        const draw = roll.next();
+        const large = n == 0 and draw < 0.20 * spread;
+        const radius = if (large) roll.range(1.0, 1.55) else 0.24 + 0.62 * draw * draw;
+        const gap = nearest + radius + 5.4 * std.math.pow(f32, roll.next(), 1.7);
+        const at = f.ground(side * (f.half + gap)).add(f.along.scale(roll.range(-1.1, 1.1)));
+        const foot = vec(at.x, t.height(at.x, at.z), at.z);
+
+        if (t.roadDistance(foot.x, foot.z) < 1.6 + nearest * 0.9 + radius * 0.8 or t.normal(foot.x, foot.z).y < 0.80) continue;
+        if (layout.reserved(route, i, side * (f.half + gap), radius)) continue;
+
+        if (large) flagstone(b, foot, toward, radius, roll.range(0.34, 0.62), roll.range(0.16, 0.34), 5, &roll) else flagstone(b, foot, toward, radius, roll.range(0.07, 0.17) + radius * 0.16, roll.range(0, 0.13), 4, &roll);
+    }
 }
 
 fn poleFoot(route: *const Route, n: usize) Vec3 {
@@ -344,17 +490,17 @@ fn utilityPole(b: *Builder, route: *const Route, n: usize) void {
     const next_across = vec(ahead.z, 0, -ahead.x);
     const sag = 0.012 * vec(next.x - foot.x, 0, next.z - foot.z).length() + 0.12;
 
-    b.style = .{ .color = .{ 30, 30, 30 }, .layer = metal };
+    b.style = .{ .color = .{ 62, 62, 64 }, .layer = metal };
 
     const here_side = layout.poleSide(layout.poleSample(route.samples.len, n));
     const next_side = layout.poleSide(layout.poleSample(route.samples.len, (n + 1) % count));
     const facing = Frame.of(route, layout.poleSample(route.samples.len, n)).right.scale(-here_side);
     const Wire = struct { x: f32, y: f32, half: f32, sag: f32 };
     const wires = [_]Wire{
-        .{ .x = tops[0], .y = h - 0.36, .half = 0.02, .sag = sag },
-        .{ .x = tops[1], .y = h - 0.36, .half = 0.02, .sag = sag },
-        .{ .x = tops[2], .y = h - 0.36, .half = 0.02, .sag = sag },
-        .{ .x = 0.5, .y = h - 1.72, .half = 0.026, .sag = sag * 1.25 },
+        .{ .x = tops[0], .y = h - 0.36, .half = 0.027, .sag = sag },
+        .{ .x = tops[1], .y = h - 0.36, .half = 0.027, .sag = sag },
+        .{ .x = tops[2], .y = h - 0.36, .half = 0.027, .sag = sag },
+        .{ .x = 0.5, .y = h - 1.72, .half = 0.03, .sag = sag * 1.25 },
     };
 
     for (wires) |wire| {
@@ -428,7 +574,7 @@ fn billboard(b: *Builder, route: *const Route, sign: layout.Billboard) void {
         const ridge1 = y1 * (0.36 + 0.24 * t.fbm(x1 * 0.31 + sign.half_width, 4.2));
 
         if (missing) {
-            use(b, .{ .color = .{ 120, 108, 92 }, .layer = planks }, 0.8);
+            use(b, .{ .color = .{ 122, 88, 60 }, .layer = planks }, 0.8);
             b.quad(face.p(x0, 0), face.p(x1, 0), face.p(x1, y1), face.p(x0, y1), facing);
             continue;
         }
@@ -517,7 +663,7 @@ fn slat(b: *Builder, from: Vec3, to: Vec3, half: f32) void {
     }
 }
 
-fn powerLine(b: *Builder, n: usize) void {
+fn powerLine(b: *Builder, route: *const Route, n: usize) void {
     const line = layout.pylons;
     const last = line.len - 1;
     const before = line[if (n == 0) 0 else n - 1];
@@ -534,13 +680,14 @@ fn powerLine(b: *Builder, n: usize) void {
     const there = vec(after[0], t.height(after[0], after[1]), after[1]);
     const h = layout.pylon_height;
 
-    b.style = .{ .color = .{ 40, 41, 42 }, .layer = metal };
+    b.style = .{ .color = .{ 84, 86, 90 }, .layer = paint };
 
     for ([_]f32{ 0.58, 0.72, 0.86 }, [_]f32{ 6.0, 7.4, 5.2 }) |k, reach| {
         for ([_]f32{ -1, 1 }) |s| {
             const a = here.add(vec(heading.z, 0, -heading.x).scale(s * reach)).add(up.scale(h * k - 1.2));
             const c = there.add(vec(next_heading.z, 0, -next_heading.x).scale(s * reach)).add(up.scale(h * k - 1.2));
-            strand(b, a, c, 0.044, 1.7, 4);
+
+            if (clearsRoad(route, a, c, 1.7)) conductor(b, route, a, c, 1.7);
         }
     }
 }
@@ -624,7 +771,7 @@ fn conveyor(b: *Builder, route: *const Route) void {
             slat(b, if (n % 2 == 0) p.add(z) else q.add(z), (if (n % 2 == 0) q.add(z) else p.add(z)).add(crown.scale(h)), 0.05);
 
             if ((n * 5 + @as(usize, if (s > 0) 2 else 0)) % 7 < 4) {
-                use(b, .{ .color = .{ 142, 122, 104 }, .layer = corrugated }, varied(p.add(z.scale(5)), 0.6));
+                use(b, sheeting(if ((n * 3 + @as(usize, if (s > 0) 1 else 0)) % 5 == 0) .{ 98, 74, 60 } else .{ 118, 113, 106 }, .{ 142, 122, 104 }), varied(p.add(z.scale(5)), 0.6));
                 const inset = side.scale(s * (w + 0.06));
                 const y0: f32 = 0.55;
                 b.quad(p.add(inset).add(crown.scale(y0)), q.add(inset).add(crown.scale(y0)), q.add(inset).add(crown.scale(h)), p.add(inset).add(crown.scale(h)), side.scale(s));
@@ -633,7 +780,7 @@ fn conveyor(b: *Builder, route: *const Route) void {
 
         use(b, dark_steel, 0.8);
         b.quad(p.sub(side.scale(w)), q.sub(side.scale(w)), q.add(side.scale(w)), p.add(side.scale(w)), crown.neg());
-        use(b, .{ .color = .{ 150, 128, 108 }, .layer = corrugated }, varied(p, 0.5));
+        use(b, sheeting(.{ 112, 105, 97 }, .{ 150, 128, 108 }), varied(p, 0.5));
 
         for ([_]f32{ -1, 1 }) |s| {
             const eave = side.scale(s * (w + 0.22)).add(crown.scale(h));
@@ -694,7 +841,7 @@ fn hopper(b: *Builder, f: Frame, x: f32, top: f32) void {
     for (0..4) |k| {
         const j = (k + 1) % 4;
         const out = f.right.scale(signs[k][0] + signs[j][0]).add(f.along.scale(signs[k][1] + signs[j][1]));
-        use(b, .{ .color = .{ 134, 104, 82 }, .layer = corrugated }, varied(c.add(vec(@floatFromInt(k * 3), 0, 0)), 0.5));
+        use(b, sheeting(if (k == 1) .{ 96, 76, 64 } else .{ 112, 104, 95 }, .{ 134, 104, 82 }), varied(c.add(vec(@floatFromInt(k * 3), 0, 0)), 0.5));
         b.quad(at(f, c, signs[k], half, waist), at(f, c, signs[j], half, waist), at(f, c, signs[j], half, top), at(f, c, signs[k], half, top), out);
         use(b, oxide, 0.8);
         b.quad(at(f, c, signs[k], 0.7, throat), at(f, c, signs[j], 0.7, throat), at(f, c, signs[j], half, waist), at(f, c, signs[k], half, waist), out.sub(up.scale(1.2)));
@@ -703,7 +850,7 @@ fn hopper(b: *Builder, f: Frame, x: f32, top: f32) void {
         slat(b, at(f, c, signs[j], half * 0.96, ground), at(f, c, signs[k], half * 0.96, waist), 0.07);
     }
 
-    use(b, .{ .color = .{ 120, 100, 84 }, .layer = corrugated }, 1);
+    use(b, sheeting(.{ 104, 97, 89 }, .{ 120, 100, 84 }), 1);
     b.quad(at(f, c, signs[0], half + 0.3, top), at(f, c, signs[1], half + 0.3, top), at(f, c, signs[2], half + 0.3, top + 0.7), at(f, c, signs[3], half + 0.3, top + 0.7), up);
 }
 
@@ -746,7 +893,7 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
     const hz = spec.size[2];
     const front: f32 = if (spec.across > 0) -1 else 1;
     const face = f.right.scale(front);
-    const wall: Style = .{ .color = spec.wall, .layer = if (spec.tin) corrugated else 18 };
+    const wall: Style = .{ .color = spec.wall, .layer = if (spec.tin) corrugated else plaster };
     const At = struct {
         o: Vec3,
         x: Vec3,
@@ -881,7 +1028,7 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
         if (!inside(vec(sample.x, 0, sample.z), x0, z0, x1, z1)) continue;
 
         for (layout.fences) |run| {
-            const step: usize = if (run.kind == .wire) 3 else 2;
+            const step: usize = if (run.kind == .wire) 5 else 2;
 
             if (i < run.first or i > run.last or (i - run.first) % step != 0) continue;
 
@@ -896,8 +1043,8 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
         }
 
         for ([_]f32{ -1, 1 }) |side| {
-            const phase: usize = if (side < 0) 0 else 2;
-            if ((i + phase) % 6 == 0 and !layout.guarded(sample.zone, side)) delineator(b, route, i, side);
+            if (i % 5 == 0 and !layout.guarded(sample.zone, side)) delineator(b, route, i, side);
+            flagstones(b, route, i, side);
         }
 
         for (layout.billboards) |sign| {
@@ -917,7 +1064,7 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
     }
 
     for (layout.pylons, 0..) |spot, k| {
-        if (inside(vec(spot[0], 0, spot[1]), x0, z0, x1, z1)) powerLine(b, k);
+        if (inside(vec(spot[0], 0, spot[1]), x0, z0, x1, z1)) powerLine(b, route, k);
     }
 
     for (layout.shacks) |spec| {
