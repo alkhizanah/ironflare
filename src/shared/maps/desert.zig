@@ -857,7 +857,7 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     }
 
     if (noon) {
-        for (&out, [_]f32{ 0.91, 0.945, 0.995 }, [_]f32{ 1.06, 1.07, 1.12 }) |*tone, flat, slope| tone.* *= std.math.lerp(flat, slope, hill);
+        for (&out, [_]f32{ 0.88, 0.985, 1.13 }, [_]f32{ 1.0, 1.1, 1.27 }) |*tone, flat, slope| tone.* *= std.math.lerp(flat, slope, hill);
     }
 
     if (rain) {
