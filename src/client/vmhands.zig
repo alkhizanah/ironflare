@@ -129,7 +129,7 @@ const binds = [pose_count]Sleeve{
 const forearm: f32 = 0.255;
 const upper_arm: f32 = 0.315;
 pub const swing: f32 = 0.22;
-pub const support_swing_start: f32 = 0.95;
+pub const support_swing_start: f32 = 0.85;
 pub var support_swing = support_swing_start;
 
 const Garment = struct { sleeve: [3]f32, palm: ?[3]f32 = null, back: ?[3]f32 = null };
