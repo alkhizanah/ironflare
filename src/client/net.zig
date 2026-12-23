@@ -1392,7 +1392,7 @@ fn feedKill(killer: u8, victim: u8) void {
 
 fn faceSpawn(g: *Game, pos: Vec3) void {
     for (shared.world.spawns, 0..) |at, i| {
-        if (at.distance(pos) < 1 and i < shared.world.spawn_yaws.len) g.yaw = shared.world.spawn_yaws[i];
+        if (at.distance(pos) < 1 and i < shared.world.spawn_yaws.len) g.yaw = Game.openView(g.player.eye(), shared.world.spawn_yaws[i]);
     }
 }
 

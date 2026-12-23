@@ -786,7 +786,7 @@ pub const Game = struct {
             .prng = std.Random.DefaultPrng.init(seed),
             .player = movement.Player.spawn(start),
             .prev_pos = start,
-            .yaw = world.spawn_yaws[0],
+            .yaw = openView(start.add(.{ .y = movement.eye_height }), world.spawn_yaws[0]),
         };
     }
 
@@ -3653,6 +3653,40 @@ pub const Game = struct {
         }
     }
 
+    pub fn openView(eye: Vec3, wanted: f32) f32 {
+        const enough = 12;
+        const ahead = viewReach(eye, wanted);
+
+        if (ahead >= enough) return wanted;
+
+        var best = wanted;
+        var reach = ahead;
+
+        for (1..16) |i| {
+            const yaw = wanted + tau * @as(f32, @floatFromInt(i)) / 16;
+            const seen = viewReach(eye, yaw);
+
+            if (seen <= reach) continue;
+
+            best = yaw;
+            reach = seen;
+        }
+
+        return best;
+    }
+
+    fn viewReach(eye: Vec3, yaw: f32) f32 {
+        var least: f32 = 60;
+
+        for ([_]f32{ -0.35, 0, 0.35 }) |off| {
+            const hit = movement.raycast(pieces, eye, math.flatDir(yaw + off), 60) orelse continue;
+
+            least = @min(least, hit.t);
+        }
+
+        return least;
+    }
+
     fn spawnSpot(g: *Game) Vec3 {
         var at: Vec3 = g.player.pos;
         var found = false;
@@ -3863,7 +3897,7 @@ pub const Game = struct {
         g.step_offset = 0;
         g.jump_latch = false;
         g.jetpack_latch = false;
-        g.yaw = world.spawn_yaws[best];
+        g.yaw = openView(g.player.eye(), world.spawn_yaws[best]);
         g.pitch = 0;
         g.recoil = 0;
         g.recoil_yaw = 0;
