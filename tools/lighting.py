@@ -128,9 +128,11 @@ def valid(name, key):
 def generate(name, key):
     env = {k: v for k, v in os.environ.items() if not k.startswith("DF_")}
     env.update(PYTHON=sys.executable, LIT_SIZE="1024", DF_PROBES="9")
-    with tempfile.TemporaryDirectory() as tmp:
+    scratch = Path(os.environ.get("TMPDIR") or ROOT / ".zig-cache/lighting").resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         env.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))
-        env.update(BAKE_OUTPUT=tmp, TMPDIR=tempfile.gettempdir(),
+        env.update(BAKE_OUTPUT=tmp, TMPDIR=str(scratch),
                    XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp, XDG_STATE_HOME=tmp)
         command = ["bash", "tools/bake.sh", name, HOST, "--lighting"]
         if not env.get("DISPLAY"):

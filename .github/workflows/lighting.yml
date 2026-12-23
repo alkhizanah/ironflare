@@ -30,31 +30,41 @@ jobs:
       MAP: ${{ matrix.map }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check the committed lighting
+        id: committed
+        run: |
+          if python3 tools/lighting.py --map "$MAP" --check; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
       - id: inputs
+        if: steps.committed.outputs.stale == 'true'
         run: echo "digest=$(python3 tools/lighting.py --map "$MAP" --key)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         id: lighting
+        if: steps.committed.outputs.stale == 'true'
         with:
           path: lighting-cache/${{ matrix.map }}
           key: lighting-v1-${{ matrix.map }}-${{ steps.inputs.outputs.digest }}
 
       - uses: mlugg/setup-zig@v2
-        if: steps.lighting.outputs.cache-hit != 'true'
+        if: steps.committed.outputs.stale == 'true' && steps.lighting.outputs.cache-hit != 'true'
         with:
           version: 0.17.1
           use-cache: false
       - uses: actions/setup-python@v5
-        if: steps.lighting.outputs.cache-hit != 'true'
+        if: steps.committed.outputs.stale == 'true' && steps.lighting.outputs.cache-hit != 'true'
         with:
           python-version: '3.12'
       - name: Install lighting tools
-        if: steps.lighting.outputs.cache-hit != 'true'
+        if: steps.committed.outputs.stale == 'true' && steps.lighting.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri zstd libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
           python3 -m pip install -r tools/etcgen-requirements.txt
       - name: Bake on Mesa llvmpipe
-        if: steps.lighting.outputs.cache-hit != 'true'
+        if: steps.committed.outputs.stale == 'true' && steps.lighting.outputs.cache-hit != 'true'
         env:
           LIBGL_ALWAYS_SOFTWARE: "true"
           GALLIUM_DRIVER: llvmpipe
@@ -63,6 +73,8 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" python3 tools/lighting.py --map "$MAP"
 
       - run: python3 tools/lighting.py --map "$MAP" --check
+      - name: Keep only this map for the upload
+        run: find lighting-cache -mindepth 1 -maxdepth 1 ! -name "$MAP" -exec rm -rf {} +
       - uses: actions/upload-artifact@v4
         with:
           name: lighting-${{ matrix.map }}
