@@ -1,0 +1,19 @@
+{
+  "key": "d358b7c5ed9e83054ced6b70d8256bcc3a2293e8c61ccc80ce847a6178bbe736",
+  "files": {
+    "tracks/construction.probes": "4698b8331cab10a38df6bb49a7e5576daeb7b49ee851c7f10c58103bc1101ffb",
+    "tracks/construction.ao.png": "886807a179c9c206eee5b08b724ebe2e7fd6f7b4023d23c14a8097ccb2327e03",
+    "tracks/construction.sky.png": "38d4f8cf1cce8e4cdc2f0dd728ea7de49e23906a3c44ab56d2be3eb27657cd79",
+    "tracks/construction.probe0.jpg": "d93b74fed0ce1731b34f08c142bd084351111a02e0eeb7da31ccae98dbc76c9b",
+    "tracks/construction.probe1.jpg": "26b17ddf8e7c449413c0e49d3c352c4b31a822109ecd381f129da4b03dc6a733",
+    "tracks/construction.probe2.jpg": "923ea4a78c678c5f87474400718e0bdc76c387b4c9edc54b00046565041366a4",
+    "tracks/construction.probe3.jpg": "63d36868b8a39822415b8c41967d0e3dce5ffeeda7b41e3464a1b2a25f837ca2",
+    "tracks/construction.probe4.jpg": "80a45ff1652e7cfd9f038c4d83b4bdc053781162b0bd3eb57db864cfc6f4ceee",
+    "tracks/construction.probe5.jpg": "598a8d5e0deb61d9345de2d5968f0f8ad0da2458b6309cbac0a4d683d9277d66",
+    "tracks/construction.probe6.jpg": "5e701ca750a94ab00bd0d5905fd8c20e735b3e363111cf3f9b93e0ec025a008e",
+    "tracks/construction.probe7.jpg": "afb50cebf08b52134aa0b11c18041782e0100fb06ac22e65119aca721900e93e",
+    "tracks/construction.probe8.jpg": "98840e233db27879648808610105f3c22444a1290401ea86c9608b1fedc9f321",
+    "textures/construction_lit.etc": "6278e6d15090d648aa888f0d18732d2686d2e06fb69097b70c97cdf0a4894773",
+    "textures/construction_lit.bin.zst": "72d107140928e38a5396e05ab92bc0a755cf220259d3a5ae60b1d8728c2fbc6a"
+  }
+}

@@ -14,6 +14,7 @@ const Ctx = struct {
     src: Io.Dir,
     out: Io.Dir,
     platform: Platform,
+    level: []const u8,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -22,7 +23,7 @@ pub fn main(init: std.process.Init) !void {
 
     if (args.len == 3 and std.mem.eql(u8, args[1], "clean")) return clean(init.io, args[2]);
 
-    if (args.len < 5) std.process.fatal("usage: assetpack <desktop|android> <assets dir> <out dir> <pack|loose>\n       assetpack clean <installed share/ironflare>", .{});
+    if (args.len < 5) std.process.fatal("usage: assetpack <desktop|android> <assets dir> <out dir> <small|pack|loose>\n       assetpack clean <installed share/ironflare>", .{});
 
     const platform = std.meta.stringToEnum(Platform, args[1]) orelse std.process.fatal("unknown platform {s}", .{args[1]});
     const cwd = Io.Dir.cwd();
@@ -36,7 +37,7 @@ pub fn main(init: std.process.Init) !void {
 
     defer out.close(init.io);
 
-    var ctx: Ctx = .{ .gpa = init.gpa, .io = init.io, .src = src, .out = out, .platform = platform };
+    var ctx: Ctx = .{ .gpa = init.gpa, .io = init.io, .src = src, .out = out, .platform = platform, .level = if (std.mem.eql(u8, args[4], "small")) "-22" else "-3" };
     var walker = try src.walk(arena);
 
     defer walker.deinit();
@@ -56,7 +57,7 @@ pub fn main(init: std.process.Init) !void {
         try shareCarImages(&ctx, arena);
     }
 
-    if (std.mem.eql(u8, args[4], "pack")) {
+    if (!std.mem.eql(u8, args[4], "loose")) {
         try packFolders(&ctx, arena, "props", .whole_dir);
         if (platform == .android) try packFolders(&ctx, arena, "cars", .vehicle_models);
         try packFiles(&ctx, arena);
@@ -330,7 +331,7 @@ fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8, m
     try parent.writeFile(ctx.io, .{ .sub_path = tar_name, .data = tar_bytes.written() });
 
     const result = std.process.run(arena, ctx.io, .{
-        .argv = &.{ "zstd", "--ultra", "-22", "-q", "-f", "--rm", tar_name, "-o", zst_name },
+        .argv = &.{ "zstd", "--ultra", ctx.level, "-q", "-f", "--rm", tar_name, "-o", zst_name },
         .cwd = .{ .dir = parent },
     }) catch |err| {
         say(ctx.io, "zstd not available ({s}), {s} stays loose", .{ @errorName(err), folder });
@@ -436,7 +437,7 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
         var argv: std.ArrayList([]const u8) = .empty;
         var i = job;
 
-        try argv.appendSlice(arena, &.{ "zstd", "--ultra", "-22", "-q", "-f", "-k" });
+        try argv.appendSlice(arena, &.{ "zstd", "--ultra", ctx.level, "-q", "-f", "-k" });
 
         while (i < files.items.len) : (i += zstd_jobs) {
             const rel = files.items[i];

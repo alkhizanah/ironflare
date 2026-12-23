@@ -1,0 +1,19 @@
+{
+  "key": "dacbc78b956848738514dea028449a5fd77e53124e1c997266bde43431069901",
+  "files": {
+    "tracks/forest.probes": "3495d9546afbef869f31937be1e3bb696f5ae6a2a17f700f992e92ea4ae0a208",
+    "tracks/forest.ao.png": "a2dc3b61ec88693d99c006b2ecc1ded676c874e382d08a571f765f5484298692",
+    "tracks/forest.sky.png": "925911b98bb4e241769851a3bfdf490f8225f82a6f000cd56f40949ff9c7ef3c",
+    "tracks/forest.probe0.jpg": "b3e062019713211c7f6cfbbd8a0924818597b2d06d4b8f7fce2bd995c4c3d3a3",
+    "tracks/forest.probe1.jpg": "ba0033e65899ce31243439bfe23701c71cbc7979a3874fcee1b373a3144df3db",
+    "tracks/forest.probe2.jpg": "f75ea8809b887dda24af0c982a97547a56891dc37d486747e281b3f07261b0c7",
+    "tracks/forest.probe3.jpg": "49b2379ef98fcd3d9242ec6e20de24d0371351ecadb69c8c7213396b7173d6aa",
+    "tracks/forest.probe4.jpg": "1caca3db6b02d15cfb0623c903357501a0329cfd229e6d7548e580cf0156f2e5",
+    "tracks/forest.probe5.jpg": "b062b8f2030ef22ffa3a63a5ba445414925c69a6f8f6b645c85c2e1d30fe6dd3",
+    "tracks/forest.probe6.jpg": "d6c53d061dc75849188fb402d215619a4d6b37efc5ae0fe88ab17f2402313615",
+    "tracks/forest.probe7.jpg": "f7c400bb610a97217322fbf1d0cf2cfed7213e284b986f9bf33dd230fa0cbd5a",
+    "tracks/forest.probe8.jpg": "811963dc824ca4e006d3d6ba3f9325c4627a515ae5b91d19437f346b76e0890b",
+    "textures/forest_lit.etc": "0c6aa4bcc4f77a7db2b9877f0abece3ee2a20ecc8b036ec289e71af15ea698b3",
+    "textures/forest_lit.bin.zst": "badb1fd469dd54a097cb57ee348ee5aa1c7c09998beabd432f732198c07a4caa"
+  }
+}

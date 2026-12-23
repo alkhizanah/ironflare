@@ -6,6 +6,7 @@ const rm = @import("raymath");
 const shared = @import("shared");
 const occlude = @import("occlude.zig");
 const programcache = @import("programcache.zig");
+const essl = @import("essl.zig");
 const assets = @import("assets.zig");
 const groundbake = @import("groundbake.zig");
 const materials = @import("materials.zig");
@@ -9647,14 +9648,6 @@ const Sun = struct {
     env_scale: f32,
 };
 
-fn esSource(comptime src: [:0]const u8) [:0]const u8 {
-    const head = "#version 330";
-
-    if (comptime !std.mem.startsWith(u8, src, head)) @compileError("shader must start with #version 330");
-
-    return "#version 300 es\nprecision highp float;\nprecision highp sampler2D;" ++ src[head.len..];
-}
-
 fn replaceAll(comptime src: []const u8, comptime from: []const u8, comptime to: []const u8) []const u8 {
     comptime {
         @setEvalBranchQuota(200000);
@@ -9668,59 +9661,6 @@ fn replaceAll(comptime src: []const u8, comptime from: []const u8, comptime to: 
         }
 
         return out ++ rest;
-    }
-}
-
-fn sharedHighp(comptime vs: []const u8, comptime fs: []const u8) []const u8 {
-    comptime {
-        @setEvalBranchQuota(2000000);
-
-        var body = fs;
-        var lines = std.mem.tokenizeAny(u8, vs, "\n");
-
-        while (lines.next()) |raw| {
-            const line = std.mem.trim(u8, raw, " \t");
-
-            if (!std.mem.startsWith(u8, line, "uniform ") or !std.mem.endsWith(u8, line, ";")) continue;
-
-            var words = std.mem.tokenizeScalar(u8, line[0 .. line.len - 1], ' ');
-
-            _ = words.next();
-
-            var kind = words.next() orelse continue;
-            var precision: []const u8 = "highp";
-
-            if (std.mem.eql(u8, kind, "highp") or std.mem.eql(u8, kind, "mediump") or std.mem.eql(u8, kind, "lowp")) {
-                precision = kind;
-                kind = words.next() orelse continue;
-            }
-
-            const name = words.next() orelse continue;
-
-            if (std.mem.startsWith(u8, kind, "sampler")) continue;
-
-            body = replaceAll(body, "uniform " ++ kind ++ " " ++ name ++ ";", "uniform " ++ precision ++ " " ++ kind ++ " " ++ name ++ ";");
-        }
-
-        return body;
-    }
-}
-
-fn esFragment(comptime vs: [:0]const u8, comptime src: [:0]const u8, comptime fast: bool) [:0]const u8 {
-    comptime {
-        const head = "#version 330";
-        var body: []const u8 = sharedHighp(vs, src[head.len..]);
-
-        body = replaceAll(body, "in vec3 worldPos;", "in highp vec3 worldPos;");
-        body = replaceAll(body, "uniform vec3 viewPos;", "uniform highp vec3 viewPos;");
-        body = replaceAll(body, "uniform vec3 groundXf;", "uniform highp vec3 groundXf;");
-        body = replaceAll(body, "uniform float time;", "uniform highp float time;");
-        body = replaceAll(body, "    vec2 guv = ", "    highp vec2 guv = ");
-        body = replaceAll(body, "    vec2 duv = ", "    highp vec2 duv = ");
-
-        const out = (if (fast) "#version 300 es\nprecision mediump float;\nprecision mediump sampler2D;" else "#version 300 es\nprecision highp float;\nprecision highp sampler2D;") ++ body;
-
-        return out[0..out.len :0];
     }
 }
 
@@ -9744,8 +9684,8 @@ fn fastShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8) rl.Shader {
 
 fn mapShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8, defines: []const u8) rl.Shader {
     const es = assets.mobile or std.c.getenv("DF_ES_SHADERS") != null;
-    const v: [:0]const u8 = if (es) comptime esSource(vs) else vs;
-    const f: [:0]const u8 = if (es) comptime esFragment(vs, fastSource(fs), true) else comptime fastSource(fs);
+    const v: [:0]const u8 = if (es) essl.vertex(vs) else vs;
+    const f: [:0]const u8 = if (es) essl.fragment(vs, comptime fastSource(fs), true) else comptime fastSource(fs);
     // Select the fallback before linking. There is no runtime branch
     // or analytic path in eligible daytime programs on supported devices.
     const use_volume = assets.mobile and (std.mem.indexOf(u8, defines, "#define NO_AIR_FOG") != null or
@@ -9841,7 +9781,7 @@ fn linkShader(v: [:0]const u8, f: [:0]const u8, defines: []const u8) rl.Shader {
 }
 
 fn shaderPrecision(comptime vs: [:0]const u8, comptime fs: [:0]const u8, comptime fast: bool) rl.Shader {
-    if (assets.mobile or std.c.getenv("DF_ES_SHADERS") != null) return linkShader(comptime esSource(vs), comptime esFragment(vs, fs, fast), "");
+    if (assets.mobile or std.c.getenv("DF_ES_SHADERS") != null) return linkShader(essl.vertex(vs), essl.fragment(vs, fs, fast), "");
 
     return linkShader(vs, fs, "");
 }

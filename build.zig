@@ -92,7 +92,7 @@ pub fn build(b: *std.Build) void {
     installAssets(b, host, packAssets(b, "desktop", "loose", null), "bake-host/share/ironflare");
 
     const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
-    const mode = packMode(b, true);
+    const mode = packMode(b, release_number != 0);
     const python = assetPython(b);
     if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, "desktop", mode, python), "share/ironflare");
 
@@ -274,10 +274,13 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
 const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" };
 
-fn packMode(b: *std.Build, default: bool) []const u8 {
-    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse default;
+fn packMode(b: *std.Build, release: bool) []const u8 {
+    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
+    const small = b.option(bool, "small", "Compress assets as far as possible, which takes minutes (default: only with -Drelease-number)") orelse release;
 
-    return if (pack) "pack" else "loose";
+    if (!pack) return "loose";
+
+    return if (small) "small" else "pack";
 }
 
 fn assetTool(b: *std.Build) *std.Build.Step.Run {
@@ -485,7 +488,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true), assetPython(b)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, release_number != 0), assetPython(b)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
     pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
 

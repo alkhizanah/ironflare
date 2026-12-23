@@ -17,4 +17,4 @@ node_modules/
 .cache-suburb/
 src/client/assets/cars/env/
 zig-out.bak-*/
-/lighting-cache/
+/lighting-cache/.lock
