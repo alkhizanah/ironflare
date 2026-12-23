@@ -1202,12 +1202,12 @@ const Loose = struct {
     }
 };
 
-const long_rest: Loose = .{ .hand = .{ .x = -0.38, .y = -0.48, .z = 0.16 }, .yaw = 0.5, .pitch = 0.88, .twist = -0.4 };
-const long_jog: Loose = .{ .hand = .{ .x = -0.36, .y = -0.32, .z = 0.18 }, .yaw = 0.35, .pitch = 0.9, .twist = -0.4 };
-const long_dash: Loose = .{ .hand = .{ .x = -0.36, .y = -0.32, .z = 0.1 }, .yaw = 0.75, .pitch = 1.0, .twist = -0.35 };
-const short_rest: Loose = .{ .hand = .{ .x = -0.35, .y = -0.08, .z = 0.24 }, .yaw = -0.1, .pitch = 0.75, .twist = -0.4 };
-const short_jog: Loose = .{ .hand = .{ .x = -0.35, .y = -0.1, .z = 0.24 }, .yaw = -0.05, .pitch = 0.85, .twist = -0.35 };
-const short_dash: Loose = .{ .hand = .{ .x = -0.35, .y = -0.14, .z = 0.22 }, .yaw = 0, .pitch = 1.05, .twist = -0.3 };
+const long_rest: Loose = .{ .hand = .{ .x = -0.22, .y = -0.30, .z = 0.26 }, .yaw = 0.42, .pitch = -0.30, .twist = -0.22 };
+const long_jog: Loose = .{ .hand = .{ .x = -0.22, .y = -0.28, .z = 0.25 }, .yaw = 0.55, .pitch = -0.16, .twist = -0.22 };
+const long_dash: Loose = .{ .hand = .{ .x = -0.24, .y = -0.28, .z = 0.20 }, .yaw = 0.85, .pitch = 0.30, .twist = -0.20 };
+const short_rest: Loose = .{ .hand = .{ .x = -0.16, .y = -0.16, .z = 0.36 }, .yaw = 0.12, .pitch = -0.35, .twist = -0.15 };
+const short_jog: Loose = .{ .hand = .{ .x = -0.18, .y = -0.16, .z = 0.34 }, .yaw = 0.15, .pitch = -0.20, .twist = -0.15 };
+const short_dash: Loose = .{ .hand = .{ .x = -0.24, .y = -0.16, .z = 0.28 }, .yaw = 0.10, .pitch = 0.45, .twist = -0.20 };
 const long_cross: Loose = .{ .hand = .{ .x = -0.06, .y = -0.37, .z = 0.31 }, .yaw = 0.55, .pitch = 0.8, .twist = 0.2 };
 const short_cross: Loose = .{ .hand = .{ .x = 0.02, .y = -0.06, .z = 0.34 }, .yaw = 0.2, .pitch = 0.7, .twist = 0.2 };
 
