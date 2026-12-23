@@ -28,7 +28,7 @@ pub const near_plane: f32 = 0.08;
 pub var sharpen_amount: f32 = 0.22;
 pub var vm_near: f32 = 0.02;
 pub var vm_hip: f32 = 0;
-pub const vm_hip_fovy_default: f32 = 56.5;
+pub const vm_hip_fovy_default: f32 = 62;
 pub var vm_hip_fovy: f32 = vm_hip_fovy_default;
 pub var vm_place: usize = 1;
 
@@ -147,7 +147,7 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
         .desert, .desert_race => switch (id) {
             .midday => 1,
             .dawn => 1,
-            .golden_hour => if (map == .desert) 1.6 else 1.55,
+            .golden_hour => if (map == .desert) 1.6 else 1.25,
             .overcast => 1.35,
             .rainy => 1.22,
             .moonlight => 0.68,
@@ -171,7 +171,7 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
                 .construction => 1.55,
                 .japan => 1.85,
                 .forest => 3.4,
-                .forest_race => 2.4,
+                .forest_race => 1.55,
                 else => 2.1,
             },
             .overcast => 1.45,
@@ -233,28 +233,36 @@ const static_grade_define = blk: {
 
 const forest_dawn = blk: {
     var p = Environment.Id.dawn.definition().*;
-    p.direct = .{ 2.3, 1.55, 1.24 };
-    p.fill = .{ 1.08, 1.05, 1.08 };
+    p.angle = 0.3;
+    p.azimuth = -0.5;
+    p.direct = .{ 2.2, 1.62, 1.2 };
+    p.fill = .{ 1.2, 1.18, 1.12 };
     p.ambient = 0.52;
     break :blk p;
 };
 const forest_golden_hour = blk: {
     var p = Environment.Id.golden_hour.definition().*;
-    p.direct = .{ 1.96, 1.0, 0.57 };
-    p.fill = .{ 1.0, 0.98, 0.96 };
+    p.direct = .{ 1.8, 1.22, 0.84 };
+    p.fill = .{ 1.04, 1.06, 1.06 };
     p.ambient = 0.35;
+    break :blk p;
+};
+const frontier_race_golden_hour = blk: {
+    var p = Environment.Id.golden_hour.definition().*;
+    p.direct = .{ 1.8, 1.3, 0.96 };
+    p.fill = .{ 0.96, 1.06, 1.08 };
     break :blk p;
 };
 const forest_moonlight = blk: {
     var p = Environment.Id.moonlight.definition().*;
-    p.direct = .{ 0.5, 0.71, 1.06 };
-    p.fill = .{ 0.58, 0.76, 1.02 };
+    p.direct = .{ 0.6, 0.72, 0.92 };
+    p.fill = .{ 0.68, 0.78, 0.92 };
     break :blk p;
 };
 const forest_rainy = blk: {
     var p = Environment.Id.rainy.definition().*;
     p.direct = .{ 0.34, 0.38, 0.46 };
-    p.fill = .{ 0.93, 1.02, 1.15 };
+    p.fill = .{ 1.0, 1.03, 1.07 };
     break :blk p;
 };
 
@@ -444,6 +452,7 @@ fn mapEnvironment(map: shared.terrain.Map, id: Environment.Id) *const Environmen
     if (map == .alpine and id == .dawn) return &alpine_dawn;
     if (map == .islands and id == .midday) return &islands_midday;
     if (map == .islands and id == .golden_hour) return &islands_golden_hour;
+    if (map == .desert_race and id == .golden_hour) return &frontier_race_golden_hour;
     if (map != .forest_race) return id.definition();
 
     return switch (id) {
@@ -7103,8 +7112,12 @@ pub const Renderer = struct {
         const c2 = @cos(2 * yaw);
         const s2 = @sin(2 * yaw);
         const gain = pbr[3];
-        const violet = r.environment.id == .golden_hour and shared.terrain.current == .forest_race;
-        const grey: f32 = if (r.environment.clouds > 0.8) 0.85 else if (violet) 0.4 else @max(sky_desat, 0);
+        const grey: f32 = if (r.environment.clouds > 0.8) 0.85 else if (shared.terrain.current == .forest_race) switch (r.environment.id) {
+            .dawn => 0.75,
+            .golden_hour => 0.65,
+            .moonlight => 0.5,
+            else => @max(sky_desat, 0),
+        } else @max(sky_desat, 0);
         const luma_w = [3]f32{ 0.2126, 0.7152, 0.0722 };
         var sky: [9][3]f32 = undefined;
 

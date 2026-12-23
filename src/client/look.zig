@@ -161,6 +161,11 @@ pub fn current() Look {
         look.mute = if (shared.maps.forest_race.noon) 0.55 else 0.35;
 
         if (shared.maps.forest_race.dusk) look.sat *= 0.76;
+
+        if (shared.maps.forest_race.dawn) look.sat *= 0.86;
+
+        look.lift = .{ 0, 0, 0 };
+        look.shadow = .{ 0, 0.004, 0.006 };
     }
 
     return look;
