@@ -343,7 +343,7 @@ fn raceTick(g: *Game, c: Controls) void {
 
             if (c.right != 0) steer_device = c.steer_from;
 
-            var steer = pilot.shape(c.right, steer_device, v.speed, dt);
+            var steer = pilot.shape(c.right, steer_device, v.speed, v.drift_dir != 0, dt);
 
             if (c.right == 0 and racing and !v.twoWheeled() and v.speed > 0 and brawl.fighter(i).leaning()) {
                 steer = shared.racebot.routeSteer(v, g.race.racers[i].route_distance, 0);
@@ -706,8 +706,7 @@ const chase_lead: f32 = 0.1;
 const drift_look: f32 = 0.13;
 const drift_ease: f32 = 3.5;
 var drift_view: f32 = 0;
-const whirl_tilt: f32 = 0.5;
-const whirl_near: f32 = 0.14;
+const whirl_tilt: f32 = 0.36;
 const whirl_low: f32 = 0.45;
 var whirl_view: f32 = 0;
 
@@ -943,11 +942,10 @@ pub fn view(g: *const Game) ?View {
 
     if (sized) fov_widen -= @max(0, opened - speedfx.fov_speed) * (1 - speedfx.fov_spare);
 
-    const lens_open = if (sized) @min(opened, speedfx.fov_speed + (opened - speedfx.fov_speed) * speedfx.fov_spare) else settle * speedfx.fov_speed;
-    const follow = chaseDistance(s, rest_fov + lens_open) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
+    const follow = chaseDistance(s, if (sized) rest_fov else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else if (sized) 1 - speedfx.chase_close * settle else 1);
     const surge: f32 = if (chase) speedfeel.pullback() else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
-    const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above) - whirl_near * above) * (1 - out) + 3.3 * out;
+    const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
