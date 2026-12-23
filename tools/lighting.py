@@ -17,28 +17,45 @@ HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
 VERSION = 1
 SAME_BAKE = {
-    "d832a64cc0b0badcdac8bdbec7ee449fb9815dc3e5975e93f0d26cd16b02e667":
-        "f153f9550d403bdfec0b1e4952db0e129fb52d1b3723d2da9c3a4ab671337f19",
-    "b616ea0d10130f86bf95c58482c3b82f6a99e584b88d7d78400cd1f85e3d0d2d":
-        "2f9e14e14d1c4c4acf963705c731f8e274cba0733cf051a39b61e5c93b78c879",
-    "7b4ac0228c1e0c73944a756988c5d1062b7228a34c5ed22a7acb779fdf8ce7cd":
-        "d821fdf77fe06e92aa7af0d559bc703d31c3c26ad19065465f8d9cf631acd45a",
-    "f252f1845881ecc8b863d6188271b06ff4881a9c67447c7b7c435e526ba05d2b":
-        "bf8c68ac977518289010007da588704e3f0a4fedec640e79f0614bda47ff0435",
-    "265394da5876e46cb51736a4beba9a2b2a2a26b35145c076d11226ecd5e02b53":
-        "53f8a2535c0a3d6274be80eaae1e65a9ba31c1ee202611d7dc5bb0c674726d5f",
-    "05969f76716a9c57d4bee050eb7f2cc9d7381d7eb4ac5488cdb76565f583ada5":
-        "adbd1391ef13d0068d1ee098f7cb51b03545db76852fcd233dab43610fb0dec3",
-    "c3ca0b9275f673c90333dc7258cb5262a685d98ef3413b89846be24eb15031ca":
-        "17902f6c8568c1814df4bff4fa9d90f4e25b0df421d96a604c631734e41fc7f7",
-    "0fb069694a986d6c389a0fce4378213ee07c9e09a04027795b190a183ff3bacc":
-        "3970ddfbbf8ccb9e304ed39c0ec3d5cfe88c7ff8b2af0e6a0700ca362c552ba2",
+    "acd1ca3b61996af4a0309f51521c7b04c23e1c065cb3d3d8a51fd7be619b1555":
+        "4a7e064a224c3f398bd859b3a691805287c7e3811a4f68168436ebbb34904219",
+    "e0e69ccb81d5ebfd0b04c0e5ad86930e7a00298f41686e6e19c9f7b5108fc55d":
+        "f6cb41c7913c1700c75cb2459b502f8deae2def7922226d5583e96cc9cac8343",
+    "5bd000450bd212789d787a63f58518e8bdb9e39325ab0993802c6813c62a29ba":
+        "e311d5d4bc0db4bb14514db525f12ee185fd8347d080e6e5d88730ecdbb1e23c",
+    "0eea223adadda8512ad7920c1cb1bcbf55efd89c3b2abe5870442e345af72600":
+        "f4561a120f0a1a656631d2e788acc3c213205f30450a47f2e512d91a1e8fc4fa",
+    "55434d5102d8415f2c6b9422ded50bf8abb73400219ba4f2a2a500ded2e90f24":
+        "e74e4b25f90ea675e6d954253c00217c162d9b0d19fb16cc884b4adb3bba9bb6",
+    "38ecbb872d5e706e6ad424cec38e5291518179bfb9aef1f14d4b3d4ee3c5671a":
+        "1535645dbce61801e9a0ae890ec4490eafa6ca7d2fa0f024a874e31f38aae3f3",
+    "346d837f7a9baabdbd375491ba99eba64b575a3abc1eeac28303c105c06e168d":
+        "3f570f488de77ef066aade6d055cc818f8178d562ff96b1c6b63a1bcc67094a4",
+    "e5866375ce66f14c30ca4e08a8c101d83d380030ff1c27530925d18420ecccba":
+        "438c46d1c993acb601481046dad16eb22a3fb074c68b5181df49ed4c612ade8d",
 }
 MAPS = re.findall(r'pub const (\w+) = @import\("\1\.zig"\);', REGISTRY)
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def owned(name):
+    folder = ROOT / "src/shared/maps"
+    found, queue = set(), [folder / f"{name}.zig"]
+    while queue:
+        path = queue.pop()
+        if path in found or path.name == "registry.zig" or not path.is_file():
+            continue
+        found.add(path)
+        queue.extend(folder / rel for rel in re.findall(r'@import\("([\w/]+\.zig)"\)', path.read_text()))
+
+    kits = {kit for path in found for kit in re.findall(r'"(\w+)/[^"]+\.glb"', path.read_text())}
+    for kit in kits:
+        found.update(p for p in (ROOT / "src/client/assets/props" / kit).rglob("*") if p.is_file())
+
+    return found
 
 
 def keys(maps):
@@ -56,18 +73,21 @@ def keys(maps):
     ]:
         inputs.extend(f"src/{folder}/{name}.zig" for name in modules.split())
 
-    individual = {f"src/shared/maps/{name}.zig" for name in MAPS}
-    for path in sorted(p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file()):
+    everyone = MAPS or maps
+    owners = {name: owned(name) | owned(name.removesuffix("_race")) for name in {*everyone, *maps}}
+    claimed = set().union(*owners.values())
+    own = {name: common.copy() for name in owners}
+    for path in sorted({p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file()}):
         rel = path.relative_to(ROOT).as_posix()
-        if rel in individual or ("assets/" in rel and path.suffix in {".etc", ".md", ".txt"}):
+        if "assets/" in rel and path.suffix in {".etc", ".md", ".txt"}:
             continue
-        common.update(rel.encode() + b"\0" + digest(path).encode())
+        entry = rel.encode() + b"\0" + digest(path).encode()
+        for name in maps:
+            if path not in claimed or path in owners[name]:
+                own[name].update(entry)
 
     for name in maps:
-        key = common.copy()
-        for dep in dict.fromkeys([name, name.removesuffix("_race")]):
-            key.update(dep.encode() + digest(ROOT / f"src/shared/maps/{dep}.zig").encode())
-        yield name, key.hexdigest()
+        yield name, own[name].hexdigest()
 
 
 def files(path, name):

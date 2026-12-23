@@ -97,6 +97,31 @@ class LightingCacheTest(unittest.TestCase):
             for name, key in lighting.keys(maps):
                 self.assertNotEqual(raised[name], key)
 
+    def test_prop_change_only_touches_maps_that_use_it(self):
+        maps = ("japan", "forest", "forest_race")
+        self.write("src/shared/maps/registry.zig", '@import("japan.zig") @import("forest.zig")')
+        self.write("src/shared/maps/api.zig", '@import("registry.zig")')
+        self.write("src/shared/maps/japan_kit.zig", '"japan/gate.glb"')
+        self.write("src/shared/maps/forest_kit.zig", '"forest/oak.glb"')
+        self.write("src/shared/maps/japan.zig", '@import("api.zig") @import("japan_kit.zig")')
+        self.write("src/shared/maps/forest.zig", '@import("api.zig") @import("forest_kit.zig")')
+        self.write("src/shared/maps/forest_race.zig", '@import("forest.zig")')
+        for rel in ("japan/gate.glb", "forest/oak.glb", "loose/rock.glb"):
+            self.write(f"src/client/assets/props/{rel}")
+        with patch.object(lighting, "MAPS", list(maps)):
+            original = dict(lighting.keys(maps))
+            self.assertEqual(original["forest"], dict(lighting.keys(["forest"]))["forest"])
+
+            self.write("src/client/assets/props/forest/oak.glb", "changed")
+            changed = dict(lighting.keys(maps))
+            self.assertEqual(original["japan"], changed["japan"])
+            self.assertNotEqual(original["forest"], changed["forest"])
+            self.assertNotEqual(original["forest_race"], changed["forest_race"])
+
+            self.write("src/client/assets/props/loose/rock.glb", "changed")
+            for name, key in lighting.keys(maps):
+                self.assertNotEqual(changed[name], key)
+
     def test_missing_stale_and_corrupt_outputs(self):
         name = "forest_race"
         folder = lighting.CACHE / name
