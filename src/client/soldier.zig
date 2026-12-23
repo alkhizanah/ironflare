@@ -1,4 +1,5 @@
 const std = @import("std");
+const ahead = @import("ahead.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
@@ -191,6 +192,10 @@ pub const Rig = struct {
     }
 
     pub fn loadOnly(path: [:0]const u8, only: ?usize) Rig {
+        const tag = ahead.tag("rig", .{});
+
+        defer tag.end();
+
         var rig: Rig = .{ .model = rl.LoadModel(path.ptr), .anims = null, .clips = @splat(0), .bones = .{}, .ok = false };
         var count: c_int = 0;
 
@@ -338,6 +343,14 @@ pub const Rig = struct {
         return false;
     }
 
+    pub fn startLooks(done: u32) void {
+        if (oldWanted()) return;
+
+        for (looks, 0..) |name, i| {
+            if (done & (@as(u32, 1) << @intCast(i)) == 0) ahead.start("look {s}", .{name});
+        }
+    }
+
     pub fn finishLooks(rig: *Rig, path: [:0]const u8) void {
         while (rig.loadMoreLooks(path)) {}
     }
@@ -435,6 +448,10 @@ fn bakeAnims(path: [:0]const u8) void {
 }
 
 fn loadLook(dir: []const u8, name: []const u8) Look {
+    const tag = ahead.tag("look {s}", .{name});
+
+    defer tag.end();
+
     var look: Look = .{};
 
     for (&look.lods, 0..) |*lod, k| {

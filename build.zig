@@ -39,7 +39,7 @@ pub fn build(b: *std.Build) void {
     const raylib_dep = b.dependency("raylib", .{
         .target = target,
         .optimize = optimize,
-        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1"),
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1"),
     });
 
     const client = b.createModule(.{
@@ -406,7 +406,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
         .platform = .android,
         .android_ndk = ndk,
         .android_api_version = @as([]const u8, "24"),
-        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DGRAPHICS_API_OPENGL_ES3"),
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1 -DGRAPHICS_API_OPENGL_ES3"),
     });
 
     const headers = [_][]const u8{ "raylib", "rlgl", "raymath" };

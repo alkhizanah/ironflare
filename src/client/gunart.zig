@@ -1,4 +1,5 @@
 const std = @import("std");
+const ahead = @import("ahead.zig");
 
 pub var tick: ?*const fn () void = null;
 pub var optics_loaded = false;
@@ -984,10 +985,20 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
     for (plans) |plan| {
         if (tick) |t| t();
 
+        const tag = ahead.tag("gun {s}", .{plan.weapon});
+
+        defer tag.end();
+
         loadPlan(dir, &arts, plan);
     }
 
-    for (blades) |plan| loadBlade(dir, &arts, plan);
+    for (blades) |plan| {
+        const tag = ahead.tag("gun {s}", .{plan.weapon});
+
+        defer tag.end();
+
+        loadBlade(dir, &arts, plan);
+    }
 
     loadOptics(dir);
 
@@ -998,6 +1009,10 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
 
 pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void {
     if (arts[index].body != null) return;
+
+    const tag = ahead.tag("gun {s}", .{weapons.specs[index].name});
+
+    defer tag.end();
 
     vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
 
@@ -1014,6 +1029,10 @@ pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void
 
 pub fn loadOptics(dir: []const u8) void {
     if (optics_loaded) return;
+
+    const tag = ahead.tag("optics", .{});
+
+    defer tag.end();
 
     optics_loaded = true;
     grenade = .{ load(dir, "Grenade"), loadGlb(dir, "Grenade.lod1") };

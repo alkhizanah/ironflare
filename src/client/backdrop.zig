@@ -13,6 +13,7 @@ const plate = @import("plate.zig");
 const soldier = @import("soldier.zig");
 const mips = @import("mips.zig");
 const memlog = @import("memlog.zig");
+const programcache = @import("programcache.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
@@ -118,6 +119,7 @@ fn step() void {
     switch (stage) {
         .idle => {},
         .ready => {
+            if (shown > 0.8) programcache.menu();
             if (ground_job != null and ground_done.load(.acquire)) {
                 loadGround();
                 pristine.ground_detail = renderer.ground_detail;

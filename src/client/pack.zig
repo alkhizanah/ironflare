@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
+const ahead = @import("ahead.zig");
 
 const mobile = builtin.abi.isAndroid();
 const gpa = std.heap.c_allocator;
@@ -33,6 +34,7 @@ var archive: Archive = .{};
 var no_archive: std.StringHashMapUnmanaged(void) = .empty;
 
 pub fn install() void {
+    ahead.install();
     rl.SetLoadFileDataCallback(&loadData);
     rl.SetLoadFileTextCallback(&loadText);
 }
@@ -151,13 +153,15 @@ fn decompress(compressed: []const u8, extra: usize) ?[]u8 {
     return out;
 }
 
+pub fn inflate(compressed: []const u8) ?[]u8 {
+    return decompress(compressed, 0);
+}
+
 fn openArchive(dir: []const u8) bool {
     if (archive.data.len != 0 and std.mem.eql(u8, archive.dir, dir)) return true;
     if (no_archive.contains(dir)) return false;
 
-    var buf: [1024]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&buf, "{s}.tar.zst", .{dir}, 0) catch return false;
-    const compressed = readFile(path.ptr, 0) orelse {
+    const data = ahead.takeKit(dir) orelse unpackKit(dir) orelse {
         const key = gpa.dupe(u8, dir) catch return false;
 
         no_archive.put(gpa, key, {}) catch gpa.free(key);
@@ -165,16 +169,39 @@ fn openArchive(dir: []const u8) bool {
         return false;
     };
 
-    defer rl.MemFree(compressed.ptr);
-
-    const data = decompress(compressed, 0) orelse return false;
-
+    ahead.note(dir, true);
     release();
     archive.data = data;
     archive.dir = gpa.dupe(u8, dir) catch return false;
     indexTar(data);
 
     return true;
+}
+
+pub fn unpackKit(dir: []const u8) ?[]u8 {
+    var buf: [1024]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}.tar.zst", .{dir}, 0) catch return null;
+    const compressed = readFile(path.ptr, 0) orelse return null;
+
+    defer rl.MemFree(compressed.ptr);
+
+    return decompress(compressed, 0);
+}
+
+pub fn fetchLoose(path: [:0]const u8) ?[]u8 {
+    return loadLoose(path, 0);
+}
+
+fn loadLoose(path: [:0]const u8, extra: usize) ?[]u8 {
+    const first = preferPacked(path);
+
+    for ([_]bool{ first, !first }) |compressed| {
+        const raw = if (compressed) loadPacked(path.ptr, extra) else readFile(path.ptr, extra);
+
+        if (raw) |data| if (restoreOwned(path, data, extra)) |bytes| return bytes;
+    }
+
+    return null;
 }
 
 fn indexTar(data: []u8) void {
@@ -214,11 +241,14 @@ fn findInArchive(path: []const u8) ?*[]u8 {
 fn load(raw_path: [*:0]const u8, extra: usize) ?[]u8 {
     const path = assetPath(std.mem.span(raw_path));
     const entry = indexed(path) orelse blk: {
-        const first = preferPacked(path);
-        for ([_]bool{ first, !first }) |compressed| {
-            const raw = if (compressed) loadPacked(path.ptr, extra) else readFile(path.ptr, extra);
-            if (raw) |data| if (restoreOwned(path, data, extra)) |bytes| return bytes;
+        if (extra == 0) if (ahead.take(path)) |data| return data;
+
+        if (loadLoose(path, extra)) |data| {
+            if (extra == 0) ahead.note(path, false);
+
+            return data;
         }
+
         break :blk findInArchive(path) orelse return null;
     };
     const bytes = restoreAsset(path, entry.*) orelse return null;

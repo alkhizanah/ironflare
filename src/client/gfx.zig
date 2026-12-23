@@ -3488,21 +3488,6 @@ const Scenery = struct {
     fn fill(self: *Scenery) void {
         self.soft = assets.mobile and softShadows();
 
-        if (assets.mobile and programcache.threads() > 0) {
-            programcache.gathering = true;
-
-            inline for (0..leaf_program_count) |i| {
-                if (self.wantsLeaf(i)) _ = sceneryShader(leaf_sources[0..leaf_variants], i, true, self.mode);
-            }
-
-            inline for (0..prop_program_count) |i| {
-                if (self.wantsProp(i)) _ = sceneryShader(prop_sources[0..prop_variants], i, false, self.mode);
-            }
-
-            programcache.gathering = false;
-            programcache.build();
-        }
-
         inline for (0..leaf_program_count) |i| {
             const kind = i % leaf_variants;
 
@@ -3571,7 +3556,7 @@ fn sceneShader(comptime vertex: [:0]const u8, comptime fragment: [:0]const u8, m
             .weather => unreachable,
         };
         const sh = mapShader(vertex, fragment, flags);
-        if (sh.id != 0 or programcache.gathering) return sh;
+        if (sh.id != 0) return sh;
     }
     return fastShader(vertex, fragment);
 }
@@ -5919,21 +5904,7 @@ pub const Renderer = struct {
     fill_gain: f32 = 1,
     world_batch: WorldBatch = .{},
 
-    fn gather() void {
-        if (!assets.mobile or programcache.threads() == 0) return;
-
-        programcache.gathering = true;
-        inline for (.{ lit_fs, lit_fs_open }) |fs| _ = fastShader(lit_vs, fs);
-        inline for (.{ lit_fs_plain, lit_fs_plain_cut, lit_fs_plain_eq }) |fs| _ = fastShader(lit_inst_vs, fs);
-        _ = fastShader(lit_rigid_vs, lit_fs_opaque);
-        _ = Scenery.init(.clear);
-        programcache.gathering = false;
-        programcache.build();
-    }
-
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
-        gather();
-
         const lit = fastShader(lit_vs, lit_fs);
 
         assets.pace();
@@ -9832,11 +9803,6 @@ fn terrainLean() bool {
 }
 
 fn loadProgram(v: [:0]const u8, f: [:0]const u8) rl.Shader {
-    if (programcache.gathering) {
-        if (f.len >= 4096) programcache.add(v, f);
-
-        return std.mem.zeroes(rl.Shader);
-    }
     if (assets.mobile and f.len >= 4096) return programcache.load(v, f);
     return rl.LoadShaderFromMemory(v, f);
 }

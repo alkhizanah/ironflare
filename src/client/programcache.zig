@@ -1,6 +1,9 @@
 // Android driver binaries are local, disposable and tied to the exact GLSL
 // and driver. An update, partial write or rejected link falls back to raylib.
 const std = @import("std");
+const readahead = @import("ahead.zig");
+const assets = @import("assets.zig");
+const pack = @import("pack.zig");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 
@@ -124,9 +127,12 @@ fn save(path: [:0]const u8, key: u64, id: c_uint) void {
     if (glGetError() != 0 or len <= 0 or len > buf.len) return;
     const bytes = buf[0..@intCast(len)];
     const head = Header{ .key = key, .checksum = std.hash.Wyhash.hash(format, bytes), .format = format, .len = @intCast(len), .build = buildStamp() };
-    const file = std.c.fopen(path.ptr, "wb") orelse return;
-    defer _ = std.c.fclose(file);
-    if (std.c.fwrite(std.mem.asBytes(&head).ptr, 1, @sizeOf(Header), file) == @sizeOf(Header)) _ = std.c.fwrite(bytes.ptr, 1, bytes.len, file);
+    var draft_buf: [200]u8 = undefined;
+    const draft = std.fmt.bufPrintSentinel(&draft_buf, "{s}.new", .{path}, 0) catch return;
+    const file = std.c.fopen(draft.ptr, "wb") orelse return;
+    const written = std.c.fwrite(std.mem.asBytes(&head).ptr, 1, @sizeOf(Header), file) + std.c.fwrite(bytes.ptr, 1, bytes.len, file);
+
+    if (std.c.fclose(file) == 0 and written == @sizeOf(Header) + bytes.len) _ = std.c.rename(draft.ptr, path.ptr);
 }
 
 const default_package = "com.dronefire.game";
@@ -222,7 +228,7 @@ fn place(key: u64, link: bool) Place {
     };
 }
 
-const Tally = struct { hits: u32 = 0, fresh: u32 = 0, full: u32 = 0, broken: u32 = 0, seconds: f64 = 0, threaded: u32 = 0, waited: f64 = 0 };
+const Tally = struct { hits: u32 = 0, fresh: u32 = 0, full: u32 = 0, broken: u32 = 0, seconds: f64 = 0 };
 
 var tally: Tally = .{};
 var frames: u32 = 0;
@@ -240,16 +246,14 @@ pub fn frame() void {
     if (frames < 90) return;
 
     var line: [256]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&line, "PROGRAMS: {d} cache hits, {d} made (no file {d}, all slots taken {d}, file rejected {d}) in {d:.1} s, {d} made on {d} threads in {d:.1} s", .{
+    const text = std.fmt.bufPrintSentinel(&line, "PROGRAMS: {d} cache hits, {d} made (no file {d}, all slots taken {d}, file rejected {d}) in {d:.1} s, {d} made early", .{
         tally.hits,
         tally.fresh + tally.full + tally.broken,
         tally.fresh,
         tally.full,
         tally.broken,
         tally.seconds,
-        tally.threaded,
-        threads(),
-        tally.waited,
+        early.swap(0, .monotonic),
     }, 0) catch return;
 
     rl.TraceLog(rl.LOG_INFO, "%s", text.ptr);
@@ -262,6 +266,7 @@ pub fn load(v: [:0]const u8, f: [:0]const u8) rl.Shader {
     defer tally.seconds += rl.GetTime() - started;
 
     frames = 0;
+    if (readahead.recorded()) note(v, f);
 
     const key = keyFor(v, f) orelse {
         tally.fresh += 1;
@@ -278,6 +283,10 @@ pub fn load(v: [:0]const u8, f: [:0]const u8) rl.Shader {
 
     if (at.broken) tally.broken += 1 else if (at.taken == probes) tally.full += 1 else tally.fresh += 1;
 
+    if (!at.broken and order(v, f, key)) {
+        if (place(key, true).shader) |sh| return sh;
+    }
+
     const sh = rl.LoadShaderFromMemory(v, f);
     var buf: [192]u8 = undefined;
 
@@ -286,121 +295,265 @@ pub fn load(v: [:0]const u8, f: [:0]const u8) rl.Shader {
     return sh;
 }
 
-// Programs collected while `gathering` is on are compiled into the cache
-// files by a few threads, each with its own small GL context. The main thread
-// keeps the spinner going and then loads them as cache hits.
-pub var gathering = false;
-
-const Source = struct { v: [:0]const u8, f: [:0]u8 };
-const max_queue = 64;
-
-var queue: [max_queue]Source = undefined;
-var queued: usize = 0;
-var next = std.atomic.Value(usize).init(0);
-var active = std.atomic.Value(usize).init(0);
-var made = std.atomic.Value(u32).init(0);
-var mutex: std.Io.Mutex = .init;
-var wanted: ?usize = null;
-
 const io = std.Io.Threaded.global_single_threaded.io();
+const gpa = std.heap.c_allocator;
+const shipped = @embedFile("loads/programs.zst");
 
-pub fn threads() usize {
-    return wanted orelse {
-        const raw = @import("walkcam.zig").setting("DF_LINKTHREADS", "debug.df.linkthreads") orelse 0;
-        const n: usize = @intFromFloat(std.math.clamp(raw, 0, 4));
-
-        wanted = n;
-
-        return n;
-    };
-}
-
-pub fn add(v: [:0]const u8, f: [:0]const u8) void {
-    if (queued == max_queue) return;
-
-    queue[queued] = .{ .v = v, .f = std.heap.c_allocator.dupeSentinel(u8, f, 0) catch return };
-    queued += 1;
-}
-
+const Mode = enum(u8) { off, load, menu };
+const Pair = struct { v: [:0]const u8, f: [:0]const u8, map: u8 };
+const Wish = struct { v: [:0]const u8, f: [:0]const u8, key: u64 };
 const Context = struct { display: ?*anyopaque, config: ?*anyopaque };
 
-pub fn build() void {
-    if (queued == 0) return;
+var mode = std.atomic.Value(Mode).init(.off);
+var alive = std.atomic.Value(bool).init(false);
+var early = std.atomic.Value(u32).init(0);
+var wishing = std.atomic.Value(bool).init(false);
+var wish: Wish = undefined;
+var focus_buf: [32]u8 = undefined;
+var focus: []const u8 = "";
+var context: ?Context = null;
+var book: []u8 = &.{};
+var pairs: []Pair = &.{};
+var tried: []bool = &.{};
+var maps: [32][]const u8 = undefined;
+var map_count: usize = 0;
 
-    const started = rl.GetTime();
-    const display = eglGetCurrentDisplay();
+pub fn loading(map: []const u8) void {
+    if (!assets.mobile) return;
+
+    hire(.load, map);
+}
+
+pub fn menu() void {
+    if (!assets.mobile or mode.load(.monotonic) == .menu) return;
+
+    hire(.menu, "");
+}
+
+pub fn rest() void {
+    mode.store(.off, .release);
+}
+
+fn hire(next: Mode, map: []const u8) void {
+    if (shipped.len == 0) return;
+
+    const len = @min(map.len, focus_buf.len);
+
+    @memcpy(focus_buf[0..len], map[0..len]);
+    focus = focus_buf[0..len];
+    mode.store(next, .release);
+    _ = awake();
+}
+
+fn awake() bool {
+    if (alive.load(.acquire)) return true;
+
+    const at = context orelse find() orelse return false;
+
+    context = at;
+    alive.store(true, .release);
+
+    const worker = std.Thread.spawn(.{ .stack_size = 4 * 1024 * 1024 }, work, .{at}) catch {
+        alive.store(false, .release);
+
+        return false;
+    };
+
+    worker.detach();
+
+    return true;
+}
+
+fn find() ?Context {
+    const display = eglGetCurrentDisplay() orelse return null;
     var id: c_int = 0;
     var configs = [1]?*anyopaque{null};
     var found: c_int = 0;
 
-    next.store(0, .monotonic);
-    made.store(0, .monotonic);
+    if (eglQueryContext(display, eglGetCurrentContext(), 0x3028, &id) == 0) return null;
+    if (eglChooseConfig(display, &[_]c_int{ 0x3028, id, 0x3038 }, &configs, 1, &found) == 0 or found != 1) return null;
 
-    if (display != null and eglQueryContext(display, eglGetCurrentContext(), 0x3028, &id) != 0 and
-        eglChooseConfig(display, &[_]c_int{ 0x3028, id, 0x3038 }, &configs, 1, &found) != 0 and found == 1)
-    {
-        for (0..@min(threads(), queued)) |_| {
-            _ = active.fetchAdd(1, .acq_rel);
+    return .{ .display = display, .config = configs[0] };
+}
 
-            const worker = std.Thread.spawn(.{ .stack_size = 4 * 1024 * 1024 }, work, .{Context{ .display = display, .config = configs[0] }}) catch {
-                _ = active.fetchSub(1, .acq_rel);
-                break;
-            };
+fn order(v: [:0]const u8, f: [:0]const u8, key: u64) bool {
+    if (!assets.mobile) return false;
 
-            worker.detach();
+    wish = .{ .v = v, .f = f, .key = key };
+    wishing.store(true, .release);
+
+    while (wishing.load(.acquire)) {
+        if (!awake()) {
+            wishing.store(false, .release);
+
+            return false;
         }
+
+        assets.pace();
+        rl.WaitTime(0.0005);
     }
 
-    while (active.load(.acquire) > 0) {
-        @import("assets.zig").pace();
-        rl.WaitTime(0.004);
+    return true;
+}
+
+fn close() void {
+    if (book.len > 0) rl.MemFree(book.ptr);
+
+    gpa.free(pairs);
+    book = &.{};
+    pairs = &.{};
+}
+
+fn open() void {
+    if (shipped.len == 0) return;
+
+    book = pack.inflate(shipped) orelse return;
+
+    var at: usize = 0;
+    const sources = gpa.alloc([:0]const u8, take(&at)) catch return;
+
+    defer gpa.free(sources);
+
+    map_count = @min(take(&at), maps.len);
+    pairs = gpa.alloc(Pair, take(&at)) catch return;
+
+    if (tried.len != pairs.len) {
+        tried = gpa.alloc(bool, pairs.len) catch return;
+        @memset(tried, false);
     }
 
-    for (queue[0..queued]) |source| std.heap.c_allocator.free(source.f);
+    for (maps[0..map_count]) |*name| {
+        const len = take(&at);
 
-    queued = 0;
-    tally.threaded += made.load(.monotonic);
-    tally.waited += rl.GetTime() - started;
+        name.* = book[at..][0..len];
+        at += len;
+    }
+
+    const table = at;
+
+    at += pairs.len * 12;
+
+    for (sources) |*source| {
+        const len = take(&at);
+
+        source.* = book[at .. at + len :0];
+        at += len + 1;
+    }
+
+    at = table;
+
+    for (pairs) |*pair| {
+        const map: u8 = @intCast(take(&at));
+
+        pair.* = .{ .map = map, .v = sources[take(&at)], .f = sources[take(&at)] };
+    }
+}
+
+fn take(at: *usize) usize {
+    const value = std.mem.readInt(u32, book[at.*..][0..4], .little);
+
+    at.* += 4;
+
+    return value;
+}
+
+fn pick() ?usize {
+    const now = mode.load(.acquire);
+
+    if (now == .off) return null;
+
+    for (pairs, 0..) |pair, i| {
+        if (!tried[i] and std.mem.eql(u8, maps[pair.map], focus)) return i;
+    }
+
+    if (now != .menu or pairs.len == 0) return null;
+
+    return std.mem.indexOfScalar(bool, tried, false);
 }
 
 fn work(at: Context) void {
-    defer _ = active.fetchSub(1, .acq_rel);
+    defer alive.store(false, .release);
 
     @import("jobs.zig").pin(0xffff);
     _ = eglBindAPI(0x30a0);
 
-    const context = eglCreateContext(at.display, at.config, null, &[_]c_int{ 0x3098, 3, 0x3038 }) orelse return;
+    const own = eglCreateContext(at.display, at.config, null, &[_]c_int{ 0x3098, 3, 0x3038 }) orelse return refuse();
     const surface = eglCreatePbufferSurface(at.display, at.config, &[_]c_int{ 0x3057, 1, 0x3056, 1, 0x3038 });
 
     defer {
         _ = eglMakeCurrent(at.display, null, null, null);
         if (surface) |s| _ = eglDestroySurface(at.display, s);
-        _ = eglDestroyContext(at.display, context);
+        _ = eglDestroyContext(at.display, own);
         _ = eglReleaseThread();
     }
 
-    if (eglMakeCurrent(at.display, surface, surface, context) == 0) return;
+    if (eglMakeCurrent(at.display, surface, surface, own) == 0) return refuse();
+
+    open();
+
+    defer close();
 
     while (true) {
-        const i = next.fetchAdd(1, .acq_rel);
+        if (wishing.load(.acquire)) {
+            _ = make(wish.v, wish.f, wish.key);
+            wishing.store(false, .release);
 
-        if (i >= queued) return;
+            continue;
+        }
 
-        const source = queue[i];
-        const key = keyFor(source.v, source.f) orelse return;
+        const i = pick() orelse {
+            if (mode.load(.acquire) != .load) return;
 
-        if (place(key, false).found) continue;
+            rl.WaitTime(0.002);
 
-        const id = rlgl.rlLoadShaderProgram(source.v, source.f);
+            continue;
+        };
 
-        if (id == 0 or id == rlgl.rlGetShaderIdDefault()) continue;
+        tried[i] = true;
 
-        var buf: [192]u8 = undefined;
+        const pair = pairs[i];
+        const key = keyFor(pair.v, pair.f) orelse return;
 
-        mutex.lockUncancelable(io);
-        save(pathFor(&buf, place(key, false).slot), key, id);
-        mutex.unlock(io);
-        glDeleteProgram(id);
-        _ = made.fetchAdd(1, .monotonic);
+        if (make(pair.v, pair.f, key)) _ = early.fetchAdd(1, .monotonic);
     }
+}
+
+fn refuse() void {
+    context = null;
+    mode.store(.off, .release);
+    wishing.store(false, .release);
+}
+
+fn make(v: [:0]const u8, f: [:0]const u8, key: u64) bool {
+    if (place(key, false).found) return false;
+
+    const id = rlgl.rlLoadShaderProgram(v, f);
+
+    if (id == 0 or id == rlgl.rlGetShaderIdDefault()) return false;
+
+    var buf: [192]u8 = undefined;
+
+    save(pathFor(&buf, place(key, false).slot), key, id);
+    glDeleteProgram(id);
+
+    return true;
+}
+
+extern "c" fn mkdir(path: [*:0]const u8, access: c_uint) c_int;
+
+fn note(v: []const u8, f: []const u8) void {
+    var buf: [256]u8 = undefined;
+    const dir = std.fmt.bufPrintSentinel(&buf, "/sdcard/Android/data/{s}/files/programs", .{package()}, 0) catch return;
+
+    _ = mkdir(dir.ptr, 0o770);
+
+    for ([_][]const u8{ v, f }) |source| {
+        const path = std.fmt.bufPrintSentinel(&buf, "/sdcard/Android/data/{s}/files/programs/{x:0>16}", .{ package(), std.hash.Wyhash.hash(0, source) }, 0) catch return;
+        const file = std.c.fopen(path.ptr, "wb") orelse return;
+
+        _ = std.c.fwrite(source.ptr, 1, source.len, file);
+        _ = std.c.fclose(file);
+    }
+
+    rl.TraceLog(rl.LOG_INFO, "PROGRAM %016llx %016llx", std.hash.Wyhash.hash(0, v), std.hash.Wyhash.hash(0, f));
 }

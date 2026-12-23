@@ -1,4 +1,6 @@
 const std = @import("std");
+const readahead = @import("ahead.zig");
+const programcache = @import("programcache.zig");
 const glproc = @import("glproc.zig");
 const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
@@ -1550,29 +1552,65 @@ fn buildWorldAnimated() void {
     thread.join();
 }
 
-fn buildGroundAnimated() void {
-    if (!show_loading) return models_mod.buildGroundMap();
+const GroundBake = struct {
+    done: std.atomic.Value(bool) = .init(false),
+    thread: ?std.Thread = null,
+    ready: bool = false,
+    left: bool = false,
 
-    const Bake = struct {
-        done: std.atomic.Value(bool) = .init(false),
-        ready: bool = false,
+    fn begin(bake: *GroundBake) void {
+        models_mod.dropGroundMap();
+        bake.left = true;
 
-        fn run(bake: *@This()) void {
-            bake.ready = models_mod.groundBake();
-            bake.done.store(true, .release);
-        }
-    };
-
-    var bake = Bake{};
-    const thread = std.Thread.spawn(.{}, Bake.run, .{&bake}) catch return models_mod.buildGroundMap();
-
-    while (!bake.done.load(.acquire)) {
-        loadStep("Preparing terrain", 0.6);
-        rl.WaitTime(0.001);
+        if (jobs.enabled) bake.thread = std.Thread.spawn(.{}, run, .{bake}) catch null;
     }
-    thread.join();
 
-    if (bake.ready) models_mod.groundUpload();
+    fn run(bake: *GroundBake) void {
+        jobs.background();
+        bake.ready = models_mod.groundBake();
+        bake.done.store(true, .release);
+    }
+
+    fn finish(bake: *GroundBake) void {
+        if (!bake.left) return;
+
+        bake.left = false;
+
+        if (bake.thread) |thread| {
+            while (!bake.done.load(.acquire)) {
+                loadStep("Preparing terrain", 0.6);
+                rl.WaitTime(0.0005);
+            }
+
+            thread.join();
+        } else bake.ready = models_mod.groundBake();
+
+        if (bake.ready) models_mod.groundUpload();
+    }
+};
+
+fn startAhead() void {
+    if (assets.mobile) {
+        jobs.pin(0xffff);
+        pinned = null;
+    }
+
+    programcache.loading(@tagName(shared.terrain.current));
+
+    for (shared.weapons.specs, 0..) |spec, i| {
+        if (kept_arts == null or kept_arts.?[i].body == null) readahead.start("gun {s}", .{spec.name});
+    }
+
+    if (!gunart.optics_loaded) readahead.start("optics", .{});
+
+    readahead.start("map {s}", .{@tagName(shared.terrain.current)});
+
+    if (kept_renderer == null) readahead.start("renderer", .{});
+    if (kept_rig == null) readahead.start("rig", .{});
+
+    soldier.Rig.startLooks(if (kept_rig) |rig| rig.looks_loaded else 0);
+
+    if (kept_kit == null) readahead.start("kit", .{});
 }
 
 var tick_label: [:0]const u8 = "Loading";
@@ -1862,6 +1900,10 @@ fn session(ui_dir: []const u8) bool {
 
     defer assets.tick = null;
 
+    startAhead();
+
+    const load_tag = readahead.tag("map {s}", .{@tagName(shared.terrain.current)});
+
     loadStep("Building map", 0.1);
 
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
@@ -1964,6 +2006,12 @@ fn session(ui_dir: []const u8) bool {
 
     defer models_mod.dropModels(models);
 
+    var ground: GroundBake = .{};
+
+    defer ground.finish();
+
+    if (std.c.getenv("DF_NOGROUND") == null) ground.begin();
+
     var dir_buf: [1024]u8 = undefined;
     const app_dir = std.mem.span(rl.GetApplicationDirectory());
     const gun_dir = assets.dir(&dir_buf, "guns");
@@ -1976,12 +2024,15 @@ fn session(ui_dir: []const u8) bool {
     var sky_buf: [1024]u8 = undefined;
     const sky_path = assets.file(&sky_buf, "sky/sky.hdr");
     const reused = carried orelse kept_renderer;
+    const renderer_tag = readahead.tag("renderer", .{});
     var renderer = reused orelse gfx.Renderer.init(sky_path, models.sky);
     var ground_buf: [1024]u8 = undefined;
 
     renderer.sky_mesh = models.sky;
 
     if (reused == null) renderer.loadGround(assets.dir(&ground_buf, "textures"));
+
+    renderer_tag.end();
 
     const pristine = renderer;
 
@@ -2028,7 +2079,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_NOGROUND") == null) {
         const g0 = rl.GetTime();
 
-        buildGroundAnimated();
+        ground.finish();
         logLine("ground map {d:.0} ms", .{(rl.GetTime() - g0) * 1000});
 
         if (bench.active) {
@@ -2169,7 +2220,11 @@ fn session(ui_dir: []const u8) bool {
 
     renderer.enableSkinning(&rig.model);
 
+    const kit_tag = readahead.tag("kit", .{});
+
     if (kept_kit == null) kept_kit = soldier.Kit.build();
+
+    kit_tag.end();
 
     const kit = kept_kit.?;
     const vehicle_art = assets.vehicles(vehicleHook());
@@ -2278,6 +2333,8 @@ fn session(ui_dir: []const u8) bool {
         air.dropUnused();
     }
 
+    if (readahead.recorded()) want_cars = @splat(true);
+
     var cars = vehicleart.Art.build(cars_dir, &want_cars);
     memlog.at("cars");
 
@@ -2372,7 +2429,11 @@ fn session(ui_dir: []const u8) bool {
 
     if (std.c.getenv("DF_RELOADAT")) |t| render.force_reload = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_LOOK")) |t| settings.character = @min(settings.character_count - 1, std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0);
+    const hands_tag = readahead.tag("hands", .{});
+
     if (!game.racing) vmhands.warm();
+
+    hands_tag.end();
 
     ads_test = std.c.getenv("DF_ADS") != null;
     shoulder_test = std.c.getenv("DF_SHOULDER") != null;
@@ -2534,8 +2595,13 @@ fn session(ui_dir: []const u8) bool {
         tags.loadPortraits();
     }
 
+    readahead.finish();
+    programcache.rest();
+    load_tag.end();
     releaseHeap();
     assets.tick = null;
+
+    if (assets.mobile) pinMain();
 
     if (bench.active) bench.configure();
 

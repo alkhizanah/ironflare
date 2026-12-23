@@ -91,10 +91,28 @@ pub fn segment(a: Vec3, b: Vec3, radius: f32) rl.Matrix {
 
 const max_vertices = 180_000;
 
-var positions: []f32 = &.{};
-var normals: []f32 = &.{};
-var colors: []u8 = &.{};
-var outlines: []f32 = &.{};
+threadlocal var positions: []f32 = &.{};
+threadlocal var normals: []f32 = &.{};
+threadlocal var colors: []u8 = &.{};
+threadlocal var outlines: []f32 = &.{};
+
+pub threadlocal var hold_uploads = false;
+
+pub fn uploadHeld(m: *rl.Mesh) void {
+    if (m.vertices == null or m.vboId != null) return;
+
+    rl.UploadMesh(m, false);
+    rl.MemFree(m.vertices);
+    rl.MemFree(m.normals);
+    rl.MemFree(m.colors);
+    rl.MemFree(m.tangents);
+    rl.MemFree(m.texcoords);
+    m.vertices = null;
+    m.normals = null;
+    m.colors = null;
+    m.tangents = null;
+    m.texcoords = null;
+}
 
 fn reserve() bool {
     if (positions.len != 0) return true;
@@ -124,9 +142,21 @@ pub fn releaseScratch() void {
 }
 
 pub fn smoothModel(model: rl.Model, max_angle_deg: f32) void {
-    var i: usize = 0;
+    const Parts = struct {
+        meshes: []rl.Mesh,
+        angle: f32,
 
-    while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) smoothMesh(@ptrCast(&model.meshes[i]), max_angle_deg);
+        fn smooth(parts: *const @This(), i: usize) void {
+            smoothMesh(&parts.meshes[i], parts.angle);
+        }
+    };
+    const parts: Parts = .{ .meshes = model.meshes[0..@intCast(model.meshCount)], .angle = max_angle_deg };
+
+    @import("jobs.zig").each(parts.meshes.len, &parts, Parts.smooth);
+
+    for (parts.meshes) |m| {
+        if (m.vboId != null and m.normals != null) rl.UpdateMeshBuffer(m, 2, m.normals, @intCast(@as(usize, @intCast(m.vertexCount)) * 3 * @sizeOf(f32)), 0);
+    }
 }
 
 const Spot = struct {
@@ -213,8 +243,6 @@ fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
     }
 
     @memcpy(nor, out);
-
-    if (m.vboId != null) rl.UpdateMeshBuffer(m.*, 2, m.normals, @intCast(n * 3 * @sizeOf(f32)), 0);
 }
 
 pub fn roundCards(model: rl.Model) void {
@@ -783,6 +811,8 @@ pub const Builder = struct {
 
         defer map.deinit(gpa);
 
+        map.ensureTotalCapacity(gpa, @intCast(n / 4 + 8)) catch return;
+
         var i: usize = 0;
 
         while (i < n) : (i += 1) {
@@ -856,17 +886,8 @@ pub const Builder = struct {
 
         if (indexed) indexTerrain(&mesh);
 
-        rl.UploadMesh(&mesh, false);
-        rl.MemFree(mesh.vertices);
-        rl.MemFree(mesh.normals);
-        rl.MemFree(mesh.colors);
-        rl.MemFree(mesh.tangents);
-        rl.MemFree(mesh.texcoords);
-        mesh.vertices = null;
-        mesh.normals = null;
-        mesh.colors = null;
-        mesh.tangents = null;
-        mesh.texcoords = null;
+        if (!hold_uploads) uploadHeld(&mesh);
+
         b.count = 0;
 
         return mesh;

@@ -76,3 +76,18 @@ pub fn file(buf: []u8, sub: []const u8) [:0]const u8 {
 pub fn exists(path: [:0]const u8) bool {
     return pack.exists(path);
 }
+
+var root_buf: [1024]u8 = undefined;
+var root_len: usize = 0;
+
+pub fn relative(path: []const u8) []const u8 {
+    if (mobile) return path;
+
+    if (vehicle_source) |root| {
+        if (std.mem.startsWith(u8, path, root) and path.len > root.len) return path[root.len + 1 ..];
+    }
+
+    if (root_len == 0) root_len = dir(&root_buf, "").len;
+
+    return if (std.mem.startsWith(u8, path, root_buf[0..root_len])) path[root_len..] else path;
+}

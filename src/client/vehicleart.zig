@@ -1,4 +1,5 @@
 const std = @import("std");
+const ahead = @import("ahead.zig");
 
 pub var tick: ?*const fn () void = null;
 const rl = @import("raylib");
@@ -166,9 +167,17 @@ pub const Art = struct {
         warm_pending = true;
 
         for (heroes) |h| {
+            if (want[h.kind]) ahead.start("car {s}", .{h.dir});
+        }
+
+        for (heroes) |h| {
             if (!want[h.kind]) continue;
 
             if (tick) |t| t();
+
+            const tag = ahead.tag("car {s}", .{h.dir});
+
+            defer tag.end();
 
             if (!a.addBody(cars_dir, h.kind)) continue;
 

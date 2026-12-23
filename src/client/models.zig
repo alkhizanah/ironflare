@@ -59,14 +59,131 @@ pub fn buildScenery() Scenery {
     return sceneryFinish();
 }
 
+const ChunkCrew = struct {
+    next: std.atomic.Value(usize) = .init(0),
+    ready: []std.atomic.Value(bool),
+
+    fn work(crew: *ChunkCrew) void {
+        @import("jobs.zig").background();
+        mesh.hold_uploads = true;
+
+        defer {
+            mesh.hold_uploads = false;
+            mesh.releaseScratch();
+        }
+
+        while (true) {
+            const i = crew.next.fetchAdd(1, .monotonic);
+
+            if (i >= pending.len) return;
+
+            pending[i] = chunkAt(i / pending_n, i % pending_n);
+            crew.ready[i].store(true, .release);
+        }
+    }
+};
+
 fn buildChunks() void {
     if (!chunksBegin()) return;
+
+    if (buildChunksTogether()) return;
 
     while (true) {
         assets.pace();
 
         if (!chunksStep()) break;
     }
+}
+
+fn buildChunksTogether() bool {
+    const cpus = std.Thread.getCpuCount() catch 1;
+
+    if (!@import("jobs.zig").enabled or cpus < 2) return false;
+
+    const gpa = std.heap.page_allocator;
+    const ready = gpa.alloc(std.atomic.Value(bool), pending.len) catch return false;
+
+    defer gpa.free(ready);
+
+    for (ready) |*flag| flag.* = .init(false);
+
+    for (0..17) |i| {
+        for (0..17) |j| {
+            const x = (@as(f32, @floatFromInt(i)) / 8 - 1) * shared.terrain.half * 0.99;
+            const z = (@as(f32, @floatFromInt(j)) / 8 - 1) * shared.terrain.half * 0.99;
+
+            _ = groundColor(x, z);
+        }
+    }
+
+    var crew: ChunkCrew = .{ .ready = ready };
+    var hands: [8]std.Thread = undefined;
+    var hired: usize = 0;
+
+    for (0..@min(cpus, hands.len)) |_| {
+        hands[hired] = std.Thread.spawn(.{}, ChunkCrew.work, .{&crew}) catch break;
+        hired += 1;
+    }
+
+    if (hired == 0) return false;
+
+    while (pending_next < pending.len) {
+        if (!ready[pending_next].load(.acquire)) {
+            assets.pace();
+            rl.WaitTime(0.0005);
+
+            continue;
+        }
+
+        const chunk = &pending[pending_next];
+
+        mesh.uploadHeld(&chunk.hi);
+        mesh.uploadHeld(&chunk.lo);
+
+        for (chunk.things[0..chunk.things_n]) |*thing| mesh.uploadHeld(thing);
+
+        pending_next += 1;
+        assets.pace();
+    }
+
+    for (hands[0..hired]) |hand| hand.join();
+
+    chunks = pending;
+    pending = &.{};
+
+    return true;
+}
+
+const GroundPoint = struct {
+    x: f32 = 0,
+    z: f32 = 0,
+    e: f32 = 0,
+    round: u32 = 0,
+    normal: Vec3 = .{},
+    color: palette.Rgb = .{ 0, 0, 0 },
+    corner: Vec3 = .{},
+};
+
+threadlocal var known_points: [2048]GroundPoint = @splat(.{});
+threadlocal var known_round: u32 = 1;
+
+fn pointAt(x: f32, z: f32, e: f32) GroundPoint {
+    const hash = (@as(u32, @bitCast(x)) *% 0x9e3779b1) ^ (@as(u32, @bitCast(z)) *% 0x85ebca77) ^ (@as(u32, @bitCast(e)) *% 0xc2b2ae3d);
+    const known = &known_points[(hash ^ (hash >> 15)) >> 5 & (known_points.len - 1)];
+
+    if (known.round != known_round or known.x != x or known.z != z or known.e != e) {
+        known.* = .{
+            .x = x,
+            .z = z,
+            .e = e,
+            .round = known_round,
+            .normal = smoothNormal(x, z, e),
+            .color = smoothCorner(x, z),
+            .corner = terrainCorner(x, z),
+        };
+    }
+
+    return known.*;
 }
 
 pub fn sceneryBegin() bool {
@@ -386,30 +503,26 @@ fn terrainCell(b: *Builder, x: f32, z: f32, cell: f32) void {
 
     if (openSea(x, z, cell)) return;
 
+    if (smoothTerrain()) {
+        const e = @max(cell * 0.8, 1.2);
+        const a = pointAt(x, z, e);
+        const d = pointAt(x + cell, z, e);
+        const g = pointAt(x, z + cell, e);
+        const f = pointAt(x + cell, z + cell, e);
+        const low = t.void_floor + 1;
+        const skip_low = t.current == .islands or t.current == .valley;
+
+        if (!skip_low or (a.corner.y > low and g.corner.y > low and f.corner.y > low)) b.smoothTri(.{ a.corner, g.corner, f.corner }, .{ a.normal, g.normal, f.normal }, .{ a.color, g.color, f.color });
+
+        if (!skip_low or (a.corner.y > low and f.corner.y > low and d.corner.y > low)) b.smoothTri(.{ a.corner, f.corner, d.corner }, .{ a.normal, f.normal, d.normal }, .{ a.color, f.color, d.color });
+
+        return;
+    }
+
     const p00 = terrainCorner(x, z);
     const p10 = terrainCorner(x + cell, z);
     const p01 = terrainCorner(x, z + cell);
     const p11 = terrainCorner(x + cell, z + cell);
-
-    if (smoothTerrain()) {
-        const e = @max(cell * 0.8, 1.2);
-        const n00 = smoothNormal(x, z, e);
-        const n10 = smoothNormal(x + cell, z, e);
-        const n01 = smoothNormal(x, z + cell, e);
-        const n11 = smoothNormal(x + cell, z + cell, e);
-        const c00 = smoothCorner(x, z);
-        const c10 = smoothCorner(x + cell, z);
-        const c01 = smoothCorner(x, z + cell);
-        const c11 = smoothCorner(x + cell, z + cell);
-        const low = t.void_floor + 1;
-        const skip_low = t.current == .islands or t.current == .valley;
-
-        if (!skip_low or (p00.y > low and p01.y > low and p11.y > low)) b.smoothTri(.{ p00, p01, p11 }, .{ n00, n01, n11 }, .{ c00, c01, c11 });
-
-        if (!skip_low or (p00.y > low and p11.y > low and p10.y > low)) b.smoothTri(.{ p00, p11, p10 }, .{ n00, n11, n10 }, .{ c00, c11, c10 });
-
-        return;
-    }
 
     if (t.current == .islands or t.current == .valley) {
         const low = t.void_floor + 1;
@@ -497,6 +610,9 @@ pub fn chunksCancel() void {
 
 fn chunkAt(ci: usize, cj: usize) Chunk {
     const t = shared.terrain;
+
+    known_round +%= 1;
+
     const per: f32 = t.facet * 28;
     const x0 = -t.half + @as(f32, @floatFromInt(ci)) * per;
     const z0 = -t.half + @as(f32, @floatFromInt(cj)) * per;
@@ -3137,12 +3253,10 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
     }
 }
 
-pub fn buildGroundMap() void {
+pub fn dropGroundMap() void {
     if (ground_map) |m| rl.UnloadTexture(m);
 
     ground_map = null;
-
-    if (groundBake()) groundUpload();
 }
 
 pub fn groundBake() bool {
