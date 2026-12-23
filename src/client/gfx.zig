@@ -2655,7 +2655,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\    float a2 = a * a;
     \\#ifdef VIEWMODEL_GUN
-    \\    const float steel = 1.0;
+    \\    float steel = 1.0;
     \\#elif defined(HELD_LOOK)
     \\    float steel = held * step(0.5, gunMr);
     \\#endif
@@ -2708,6 +2708,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 fss = f0 * ab.x + ab.y;
     \\    vec3 kd = alb * (1.0 - mtl);
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\    float deep = max(alb.r, max(alb.g, alb.b));
+    \\    steel *= 1.0 - smoothstep(0.25, 0.5, (deep - min(alb.r, min(alb.g, alb.b))) / max(deep, 0.02));
     \\    kd *= 1.0 - 0.45 * steel;
     \\    lift *= 1.0 - steel;
     \\    amb *= 1.0 - 0.3 * steel;
@@ -3899,6 +3901,8 @@ const lit_fs_car_light =
     \\#endif
     \\    lin += sunL * coatSun;
     \\    vec3 col = mapLook(toDisplay(toneLinear(lin / max(cover, 0.01), 0.0)));
+    \\    float lens = clamp(base.r - 2.0 * base.g, 0.0, 1.0) * skyFill.w;
+    \\    col += vec3(1.0, 0.1 * lens, 0.05 * lens) * lens;
     \\    finalColor = vec4(airFog(col, dist), cover);
     \\#endif
     \\#else
@@ -9289,15 +9293,19 @@ pub const Renderer = struct {
         const bound = &r.car_look_bound[if (linked) kind else 0];
         const folded = cheap or phonePaint();
         const dusk = r.carDusk();
-        const lit_lamps = @max(dusk, r.environment.rain * 0.7) * car_lamps * car_night.lamp;
+        const dim: f32 = switch (r.environment.id) {
+            .dawn, .golden_hour, .overcast => 0.6,
+            else => 0,
+        };
+        const lit_lamps = @max(dusk, r.environment.rain * 0.7, dim) * car_lamps * car_night.lamp;
         const look = [4]f32{ car_look[0], car_look[1], car_look[2] * (1 - (if (dusk > 0) car_night.dim else 0.54) * r.environment.night) * @as(f32, if (folded and car_wheel) 0.86 else 1), if (cs.photo < 0) car_flake + @as(f32, if (car_wheel and !folded) 2 else 0) else if (studio.atlasActive()) car_photo[1] * car_look[3] else car_photo[1] };
 
         const state = [5]f32{ look[0], look[1], look[2], look[3], lit_lamps };
 
         if (bound.* == null or !std.mem.eql(f32, &bound.*.?, &state)) {
             rl.SetShaderValue(cs.shader, cs.shine, &look, rl.SHADER_UNIFORM_VEC4);
-            if (folded) {
-                const lift = r.carFill();
+            {
+                const lift = if (folded) r.carFill() else 1;
                 const sky_fill = [4]f32{ r.sky_fill[0] * lift, r.sky_fill[1] * lift, r.sky_fill[2] * lift, lit_lamps };
 
                 rlgl.rlEnableShader(cs.shader.id);
