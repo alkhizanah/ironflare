@@ -1005,7 +1005,7 @@ fn ammoWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
     const rv = print(buf, "{d}", .{spec.mag});
     const rvw = ui.width(font, rv, 22 * u);
     const mg = print(buf, "{d}", .{cur.mag});
-    const mgw = ui.width(font, mg, 48 * u);
+    const mgw = ui.width(theme.heavy, mg, 48 * u);
 
     return @max(name_w, rvw + mgw + 20 * u);
 }

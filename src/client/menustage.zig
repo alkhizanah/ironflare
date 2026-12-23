@@ -54,7 +54,6 @@ const tall: f32 = 2.1;
 const dist: f32 = 60.5;
 const lift: f32 = 11;
 const lamp_turns = [_]f32{ -0.66, 0.66 };
-const fog_density: f32 = 0.077;
 const stand: f32 = 0.06;
 const model_height: f32 = 1.86;
 const home_share: f32 = 0.755;
@@ -269,10 +268,6 @@ fn spin(p: Vec3, angle: f32) rl.Vector3 {
     const s = @sin(angle);
 
     return .{ .x = p.x * c + p.z * s, .y = p.y, .z = -p.x * s + p.z * c };
-}
-
-fn tone(c: rl.Color) [3]f32 {
-    return .{ @as(f32, @floatFromInt(c.r)) / 255, @as(f32, @floatFromInt(c.g)) / 255, @as(f32, @floatFromInt(c.b)) / 255 };
 }
 
 const View = struct {
@@ -504,8 +499,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
         rlgl.rlDrawRenderBatchActive();
         dusk(r);
     } else {
-        r.fog = fog_density;
-        r.fog_color = tone(studio_color);
+        r.fog = 0;
     }
 
     if (!outside) {
