@@ -291,7 +291,7 @@ fn forestSeam(v: f32, seed: u32) f32 {
 }
 
 fn forestFade(v: f32, seed: u32) f32 {
-    return 1.15 + 5.0 * soft(0.46, 0.64, noise2(0.5, v, 2, 9, seed));
+    return 1.15 + 5.0 * soft(0.62, 0.8, noise2(0.5, v, 2, 9, seed));
 }
 
 fn forestCracks(u: f32, v: f32, worn: f32, marks: f32) f32 {
@@ -329,12 +329,13 @@ const Crack = struct {
 };
 
 const frontier_cracks = [_]Crack{
-    .{ .x = 0.62, .y = 1.2, .length = 4.6, .drift = 0.34, .fork = 0.42 },
-    .{ .x = 0.95, .y = 12.4, .length = 3.3, .drift = -0.46, .fork = -0.36, .width = 0.8 },
-    .{ .x = 7.75, .y = 7.1, .length = 5.2, .drift = -0.30, .fork = -0.40 },
-    .{ .x = 7.35, .y = 16.2, .length = 2.9, .drift = 0.52, .width = 0.75 },
-    .{ .x = 0.15, .y = 9.4, .length = 1.9, .drift = 0.45, .fork = 0.50, .width = 0.85, .across = true },
-    .{ .x = 6.65, .y = 14.6, .length = 1.7, .drift = -0.36, .width = 0.7, .across = true },
+    .{ .x = 0.62, .y = 1.2, .length = 7.6, .drift = 0.44, .fork = 0.42, .width = 1.9 },
+    .{ .x = 0.95, .y = 12.4, .length = 5.3, .drift = -0.46, .fork = -0.36, .width = 1.6 },
+    .{ .x = 7.75, .y = 7.1, .length = 8.2, .drift = -0.30, .fork = -0.40, .width = 1.9 },
+    .{ .x = 7.35, .y = 16.2, .length = 4.9, .drift = 0.52, .width = 1.5 },
+    .{ .x = 0.15, .y = 9.4, .length = 2.6, .drift = 0.45, .fork = 0.50, .width = 1.6, .across = true },
+    .{ .x = 6.15, .y = 14.6, .length = 2.2, .drift = -0.36, .width = 1.4, .across = true },
+    .{ .x = 5.35, .y = 2.6, .length = 6.4, .drift = 0.38, .fork = 0.34, .width = 1.5 },
 };
 
 fn frontierWear(u: f32, v: f32) f32 {

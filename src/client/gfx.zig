@@ -2172,13 +2172,13 @@ const lit_fs_deco =
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
     \\            float hair = clamp(1.35 - abs(wear - 0.825) * hairline, 0.0, 1.0) * min(1.0, 0.0158 * hairline);
     \\            float seam = clamp(1.35 - abs(wear - 0.66) * hairline, 0.0, 1.0) * min(1.0, 0.0158 * hairline);
-    \\            float cracks = max(hair, seam * mix(0.6, 0.35, frontier));
+    \\            float cracks = max(hair, seam * mix(0.6, 0.55, frontier));
     \\            float exposedStone = smoothstep(0.039, 0.17, aggregate);
     \\            float patchTone = clamp(wear - mix(0.59, 0.45, frontier), mix(-0.21, -0.26, frontier), 0.06);
     \\            float surface = max(0.43, 1.04 + aggregate * mix(2.56, 2.45, frontier) + patchTone * mix(1.37, 1.55, frontier) + exposedStone * mix(0.22, 0.20, frontier));
     \\            float dust = frontier * clamp(abs(10.0 * uv.x - 5.0) + aggregate - 4.0, 0.0, 1.0);
     \\            vec3 dustyEdge = vec3(0.292, 0.222, 0.160);
-    \\            surface *= 1.0 - cracks * mix(0.62, 0.30, frontier);
+    \\            surface *= 1.0 - cracks * mix(0.66, 0.72, frontier);
     \\            if (lay == 35.0) {
     \\                float edgePaint = smoothstep(0.04, 0.39, abs(uv.x - 0.5));
     \\                float chips = smoothstep(mix(0.023, 0.082, frontier), mix(0.163, 0.17, frontier), -aggregate + edgePaint * mix(0.021, 0.0, frontier));
@@ -2196,7 +2196,7 @@ const lit_fs_deco =
     \\                highp vec3 gradX = cross(dpY, n);
     \\                highp vec3 gradY = cross(n, dpX);
     \\                highp float det = dot(dpX, gradX);
-    \\                float relief = (aggregate * mix(0.0064, 0.0057, frontier) - cracks * mix(0.003, 0.0010, frontier)) * (1.0 - smoothstep(22.0, 68.0, dist));
+    \\                float relief = (aggregate * mix(0.0064, 0.0057, frontier) - cracks * mix(0.003, 0.0024, frontier)) * (1.0 - smoothstep(22.0, 68.0, dist));
     \\                highp vec3 bump = sign(det) * (gradX * dFdx(relief) + gradY * dFdy(relief));
     \\                n = normalize(max(abs(det), 1e-6) * n - bump);
     \\#endif
