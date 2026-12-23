@@ -1205,8 +1205,6 @@ pub fn smooth(raw: View, dt: f32) View {
 
     out.eye = cam_pos.add(.{ .x = @sin(cam_time * speedfx.shake_rate_x) * cam_shake * speedfx.shake_move, .y = @sin(cam_time * speedfx.shake_rate_y + 1.1) * cam_shake * speedfx.shake_move * 0.7, .z = @sin(cam_time * speedfx.shake_rate_z + 2.3) * cam_shake * speedfx.shake_move });
 
-    if (!attached) out.eye = out.eye.add(out.up.scale(speedfeel.rumble()));
-
     last_eye = out.eye;
 
     return out;

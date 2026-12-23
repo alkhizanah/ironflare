@@ -322,8 +322,8 @@ fn findWalls(t: *Track) void {
             }
         }
 
-        s.reach_left = far_left;
-        s.reach_right = far_right;
+        s.reach_left = if (raw[i][0] > 0) far_left else 0;
+        s.reach_right = if (raw[i][1] > 0) far_right else 0;
 
         if (s.wall_left * bend_left > wall_bend) s.wall_left = 0;
         if (s.wall_right * bend_right > wall_bend) s.wall_right = 0;
@@ -366,6 +366,24 @@ fn addGate(i: u16) void {
         .half_width = @max(s.left, s.width_right) + 3,
     };
     t.gate_count += 1;
+}
+
+test "open roadsides never count as past a wall" {
+    const before = terrain.current;
+
+    defer terrain.current = before;
+
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        terrain.current = m;
+        load(current());
+
+        for (track.samples[0..track.count]) |s| {
+            if (wallAlong(s, -1) > 0 or wallAlong(s, 1) > 0) continue;
+
+            try std.testing.expect(s.wall_left > 0 or s.reach_left == 0);
+            try std.testing.expect(s.wall_right > 0 or s.reach_right == 0);
+        }
+    }
 }
 
 test "oval route loads and projects" {

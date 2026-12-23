@@ -31,7 +31,6 @@ var slow_speed: f32 = 0;
 var travel: f32 = 0;
 var show: f32 = 0;
 var clock: f32 = 0;
-var shiver: f32 = 0;
 var ready = false;
 
 pub fn reset() void {
@@ -44,7 +43,6 @@ pub fn reset() void {
     travel = 0;
     show = 0;
     kick = 0;
-    shiver = 0;
     armed = true;
     puffs = @splat(.{});
 }
@@ -88,17 +86,10 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     pace = std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
     show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
-    shiver = @mod(shiver + dt, 60);
 }
 
 pub fn blur() f32 {
     return std.math.clamp((pace - 0.42) / 0.5, 0, 1);
-}
-
-pub fn rumble() f32 {
-    const strength = fx.smoothstep(fx.rumble_from, 1, pace) * fx.rumble_nitro + fx.smoothstep(fx.rumble_from, 1, travel) * fx.rumble_height;
-
-    return strength * (@sin(shiver * 83) * 0.6 + @sin(shiver * 131 + 1.7) * 0.4);
 }
 
 pub fn fov() f32 {

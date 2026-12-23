@@ -32,9 +32,6 @@ pub const lines_width: f32 = 0.9;
 pub const lines_top: f32 = -0.95;
 pub const lines_bottom: f32 = 0.2;
 
-pub const rumble_from: f32 = 0.55;
-pub const rumble_height: f32 = 0.009;
-pub const rumble_nitro: f32 = 0.009;
 pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;
 pub const shake_land: f32 = 0.5;

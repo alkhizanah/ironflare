@@ -54,6 +54,7 @@ pub const Racer = struct {
     crashes: u16 = 0,
     astray: f32 = 0,
     airborne: f32 = 0,
+    around: bool = false,
 };
 
 pub const respawn_time: f32 = 2.5;
@@ -161,9 +162,19 @@ pub const State = struct {
         const reach = route.reachAt(t, pr);
         const side = @abs(pr.lateral);
 
-        if (reach <= 0 or side > reach + far_off) return;
+        if (reach <= 0) {
+            racer.around = true;
+
+            return;
+        }
+
+        if (side <= reach) racer.around = false;
+
+        if (side > reach + far_off) return;
 
         if (side > reach + escape_margin) {
+            if (racer.around) return;
+
             s.escapes += 1;
             std.log.warn("race wall escape: slot {d} at {d:.0} m, {d:.1} m past the wall, pos {d:.1} {d:.1} {d:.1}", .{ slot, pr.distance, side - reach, car.pos.x, car.pos.y, car.pos.z });
             s.putBack(racer, car, slot, pr);
@@ -767,6 +778,47 @@ test {
     _ = @import("rush.zig");
     _ = @import("ramps.zig");
     _ = @import("raceroom.zig");
+}
+
+test "a car that drives around the end of a barrier is not a wall escape" {
+    const before = terrain.current;
+
+    defer {
+        terrain.current = before;
+        route.load(route.current());
+    }
+
+    terrain.current = .desert_race;
+    route.load(route.current());
+
+    const t = &route.track;
+    var open: usize = 0;
+
+    while (open + 1 < t.count and !(t.samples[open].reach_left == 0 and t.samples[open + 1].reach_left > 0)) open += 1;
+
+    try std.testing.expect(open + 1 < t.count);
+
+    var s: State = .{};
+    var car = vehicle.spawn(0, t.samples[open].pos, 0);
+    const beyond = -(t.samples[open + 1].reach_left + 4);
+
+    for (0..3) |k| {
+        const at = t.samples[open + k];
+
+        car.pos = at.pos.add(at.right.scale(beyond));
+        s.fence(&s.racers[0], &car, 0);
+    }
+
+    try std.testing.expectEqual(@as(u16, 0), s.escapes);
+
+    const walled = t.samples[open + 2];
+
+    car.pos = walled.pos.add(walled.right.scale(-2));
+    s.fence(&s.racers[0], &car, 0);
+    car.pos = walled.pos.add(walled.right.scale(beyond));
+    s.fence(&s.racers[0], &car, 0);
+
+    try std.testing.expectEqual(@as(u16, 1), s.escapes);
 }
 
 test "a car stranded off the track is put back on it facing forward" {
