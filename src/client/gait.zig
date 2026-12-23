@@ -155,7 +155,7 @@ pub const Gait = struct {
         const blend_carry = 1 - @exp(-dt * carry_rate);
 
         if (s.local_weapon) {
-            const low: f32 = if (act == .idle and legs != .sprint) 1 else 0;
+            const low: f32 = if (act == .idle) 1 else 0;
             const blend_rate: f32 = if (low > g.low_ready) 12 else 28;
             g.low_ready += (low - g.low_ready) * (1 - @exp(-dt * blend_rate));
         }

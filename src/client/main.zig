@@ -1706,6 +1706,9 @@ pub fn main() void {
     theme.init();
     memlog.at("theme");
     @import("calib.zig").run();
+
+    if (!assets.mobile) if (std.c.getenv("DF_INSPECT") != null) return @import("inspect.zig").run();
+
     @import("touchedit.zig").load();
 
     var ui_buf: [1024]u8 = undefined;

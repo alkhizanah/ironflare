@@ -79,7 +79,7 @@ pub fn offlineLevelPoints() u32 {
     return @as(u32, offline_podiums) * shared.economy.offline_top_three;
 }
 pub var character: u8 = 0;
-pub const character_count = 13;
+pub const character_count = 10;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub const portrait_count = 25;
@@ -322,15 +322,12 @@ fn fields() [64 + character_count]Field {
         .{ .name = "colors_olive_sentinel", .ptr = .{ .w = &colors[1] } },
         .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[2] } },
         .{ .name = "colors_blue_summit", .ptr = .{ .w = &colors[3] } },
-        .{ .name = "colors_neon_racer", .ptr = .{ .w = &colors[4] } },
-        .{ .name = "colors_hazard_sentinel", .ptr = .{ .w = &colors[5] } },
-        .{ .name = "colors_neon_vanguard", .ptr = .{ .w = &colors[6] } },
-        .{ .name = "colors_echo", .ptr = .{ .w = &colors[7] } },
-        .{ .name = "colors_havoc", .ptr = .{ .w = &colors[8] } },
-        .{ .name = "colors_abyss", .ptr = .{ .w = &colors[9] } },
-        .{ .name = "colors_tundra", .ptr = .{ .w = &colors[10] } },
-        .{ .name = "colors_thorn", .ptr = .{ .w = &colors[11] } },
-        .{ .name = "colors_dune", .ptr = .{ .w = &colors[12] } },
+        .{ .name = "colors_echo", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_havoc", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_abyss", .ptr = .{ .w = &colors[6] } },
+        .{ .name = "colors_tundra", .ptr = .{ .w = &colors[7] } },
+        .{ .name = "colors_thorn", .ptr = .{ .w = &colors[8] } },
+        .{ .name = "colors_dune", .ptr = .{ .w = &colors[9] } },
     };
 }
 

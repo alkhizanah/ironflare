@@ -434,6 +434,21 @@ fn shadow(camera: rl.Camera3D, feet: [2]Vec3) void {
     }
 }
 
+fn showcase(azimuth: f32) gfx.Stage {
+    const basis = Basis.yawed(azimuth);
+
+    return .{
+        .dir = basis.x.scale(-0.75).add(.{ .y = 0.62 }).add(basis.z.scale(0.38)).normalize(),
+        .key = .{ 1.08, 1.03, 0.97 },
+        .sky = .{ 0.21, 0.22, 0.26 },
+        .ground = .{ 0.075, 0.07, 0.075 },
+        .fill = .{ 0.11, 0.12, 0.16 },
+        .fill_dir = basis.x.scale(0.8).add(.{ .y = 0.1 }).add(basis.z.scale(0.5)).normalize(),
+        .rim = .{ 0.028, 0.028, 0.034 },
+        .wrap = 0.2,
+    };
+}
+
 fn dusk(r: *gfx.Renderer) void {
     r.sun_dir = (if (closeup) Vec3{ .x = -0.78, .y = 0.62, .z = 0.25 } else Vec3{ .x = -0.66, .y = 0.6, .z = 0.46 }).normalize();
     r.sun_light = .{ 0.80, 0.77, 0.77 };
@@ -494,6 +509,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     r.haze = 0;
     r.keep_color = true;
+    r.stage = showcase(view.azimuth);
     r.begin(view.camera, clock);
     r.ambientBoost(1);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
@@ -509,6 +525,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     r.end();
 
     r.keep_color = false;
+    r.stage = null;
     r.fog = before.fog;
     r.fog_color = before.fog_color;
     r.haze = before.haze;

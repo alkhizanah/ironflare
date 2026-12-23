@@ -503,8 +503,7 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     // Outfit relief is a bake input. The runtime uses the finished albedo
     // and tint mask, including for characters imported by the old pipeline.
     if (std.mem.startsWith(u8, rel, "characters/") and
-        (std.mem.endsWith(u8, rel, ".relief.png") or std.mem.endsWith(u8, rel, ".normal.png") or
-            std.mem.endsWith(u8, rel, ".normal.etc"))) return;
+        (std.mem.endsWith(u8, rel, ".relief.png") or std.mem.endsWith(u8, rel, ".normal.png"))) return;
 
     if (std.mem.endsWith(u8, rel, ".etc")) {
         if (ctx.platform == .desktop or orphanModelTexture(ctx, rel)) return;

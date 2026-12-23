@@ -49,9 +49,10 @@ const clip_names = [_][]const u8{ "Pistol_Idle_Loop", "Jog_Fwd_Loop", "Pistol_Ai
 const fps: f32 = 60;
 pub const scale: f32 = 0.95;
 
-pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "olive_sentinel", "desert_outlaw", "blue_summit", "neon_racer", "hazard_sentinel", "neon_vanguard", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
-pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Olive Sentinel", "Desert Outlaw", "Blue Summit", "Neon Racer", "Hazard Sentinel", "Neon Vanguard", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
+pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "olive_sentinel", "desert_outlaw", "blue_summit", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Olive Sentinel", "Desert Outlaw", "Blue Summit", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
 pub const auto_look: u8 = 255;
+const jetpack_gap: [looks.len]f32 = .{ 0, 0, 0, 0.068, 0, 0.037, 0.050, 0.044, 0.056, 0 };
 
 const bot_colors = [_]u16{ 0x000, 0x00A, 0x009, 0x008, 0x006, 0x002, 0x003, 0x007 };
 const bot_names = [bot_colors.len][:0]const u8{ "Mint", "Cobalt", "Scarlet", "Frost", "Dune", "Navy", "Olive", "Slate" };
@@ -475,7 +476,13 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
         rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_TRILINEAR);
     }
 
+    if (!assets.mobile) rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+
     for (look.lods[1..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
+
+    if (loadRelief(dir, name)) |relief| {
+        for (look.lods[0..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_NORMAL].texture = relief;
+    }
 
     for (look.lods[0..look.count]) |lod| mesh.dropCpu(lod);
 
@@ -486,6 +493,25 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
     look.ok = true;
 
     return look;
+}
+
+fn loadRelief(dir: []const u8, name: []const u8) ?rl.Texture2D {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.normal.{s}", .{ dir, name, if (assets.mobile) "etc" else "jpg" }, 0) catch return null;
+
+    if (assets.mobile) return etc.load(path);
+
+    if (!assets.exists(path)) return null;
+
+    var texture = rl.LoadTexture(path.ptr);
+
+    if (texture.id == 0) return null;
+
+    rl.GenTextureMipmaps(&texture);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+
+    return texture;
 }
 
 pub fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
@@ -964,17 +990,48 @@ const LocalCarry = struct {
     offset: Vec3,
 };
 
-const idle_yaw: f32 = 0.50;
-const idle_pitch: f32 = -0.62;
-const jog_yaw: f32 = 0.62;
-const jog_pitch: f32 = 0.06;
-const dash_yaw: f32 = 0.78;
-const dash_pitch: f32 = 0.34;
+const Loose = struct {
+    hand: Vec3,
+    yaw: f32,
+    pitch: f32,
+    twist: f32,
+
+    fn mix(a: Loose, b: Loose, k: f32) Loose {
+        return .{
+            .hand = a.hand.lerp(b.hand, k),
+            .yaw = a.yaw + (b.yaw - a.yaw) * k,
+            .pitch = a.pitch + (b.pitch - a.pitch) * k,
+            .twist = a.twist + (b.twist - a.twist) * k,
+        };
+    }
+};
+
+const long_rest: Loose = .{ .hand = .{ .x = -0.38, .y = -0.48, .z = 0.16 }, .yaw = 0.5, .pitch = 0.88, .twist = -0.4 };
+const long_jog: Loose = .{ .hand = .{ .x = -0.36, .y = -0.32, .z = 0.18 }, .yaw = 0.35, .pitch = 0.9, .twist = -0.4 };
+const long_dash: Loose = .{ .hand = .{ .x = -0.36, .y = -0.32, .z = 0.1 }, .yaw = 0.75, .pitch = 1.0, .twist = -0.35 };
+const short_rest: Loose = .{ .hand = .{ .x = -0.35, .y = -0.08, .z = 0.24 }, .yaw = -0.1, .pitch = 0.75, .twist = -0.4 };
+const short_jog: Loose = .{ .hand = .{ .x = -0.35, .y = -0.1, .z = 0.24 }, .yaw = -0.05, .pitch = 0.85, .twist = -0.35 };
+const short_dash: Loose = .{ .hand = .{ .x = -0.35, .y = -0.14, .z = 0.22 }, .yaw = 0, .pitch = 1.05, .twist = -0.3 };
+const long_cross: Loose = .{ .hand = .{ .x = -0.06, .y = -0.37, .z = 0.31 }, .yaw = 0.55, .pitch = 0.8, .twist = 0.2 };
+const short_cross: Loose = .{ .hand = .{ .x = 0.02, .y = -0.06, .z = 0.34 }, .yaw = 0.2, .pitch = 0.7, .twist = 0.2 };
+
+const Ready = struct { seat: Vec3, twist: f32 };
+
+const long_ready: Ready = .{ .seat = .{ .x = -0.03, .y = 0.06, .z = 0.08 }, .twist = -0.55 };
+const short_ready: Ready = .{ .seat = .{ .x = -0.06, .y = 0.05, .z = 0.04 }, .twist = -0.35 };
+
+fn looseCarry(walk: *const gait.Gait, stocked: bool) Loose {
+    const rest = if (stocked) long_rest else short_rest;
+    const jog = if (stocked) long_jog else short_jog;
+    const dash = if (stocked) long_dash else short_dash;
+    const cross = if (stocked) long_cross else short_cross;
+
+    return rest.mix(jog, walk.motion.weight).mix(dash, walk.sprint_carry).mix(cross, eased(shared.math.clamp01(walk.face / 1.2)));
+}
+
 const dash_lean: f32 = 0.34;
 const jog_lean: f32 = 0.09;
 const dash_look: f32 = 0.32;
-const jog_drop: f32 = -0.075;
-const dash_drop: f32 = -0.21;
 
 fn torsoTurn(walk: *const gait.Gait) f32 {
     const loose = walk.relaxed();
@@ -993,26 +1050,22 @@ fn carryLean(walk: *const gait.Gait) f32 {
     return (jog_lean * walk.motion.jog * walk.low_ready + dash_lean * walk.sprint_carry) * walk.motion.weight;
 }
 
-fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3) Basis {
-    const ready = 1 - walk.low_ready;
+fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3, stocked: bool) Basis {
+    const carry = looseCarry(walk, stocked);
+    const loose = walk.relaxed();
     const running = walk.sprint_carry;
-    const moving = walk.motion.weight;
     const beat = walk.motion.phase * std.math.tau;
-    const rock = moving * (0.4 + 0.6 * walk.motion.jog + 0.8 * running);
-    const low_pitch = idle_pitch + (jog_pitch - idle_pitch) * moving + b.pitch * 0.35;
-    const pitch = b.pitch * ready + low_pitch * (1 - ready);
-    const low_yaw = (idle_yaw + (jog_yaw - idle_yaw) * moving) * walk.low_ready;
+    const rock = walk.motion.weight * (0.4 + 0.6 * walk.motion.jog + 0.8 * running);
     const facing = b.yaw + walk.face;
     const swing = @sin(beat) * 0.10 * rock;
     const nod = @cos(beat * 2) * 0.05 * rock;
-    const yaw = facing + torsoTurn(walk) * walk.relaxed() + low_yaw + (dash_yaw - low_yaw) * running + swing;
-    const relaxed = shared.math.lookDir(yaw, pitch + (dash_pitch - pitch) * running + nod);
-    const dir = if (aim) |target| relaxed.lerp(target, ready * (1 - running)).normalize() else relaxed;
+    const relaxed = shared.math.lookDir(facing + torsoTurn(walk) * loose + carry.yaw + swing, carry.pitch + b.pitch * 0.35 * (1 - running) + nod);
+    const level_aim = shared.math.lookDir(b.yaw, b.pitch);
+    const dir = (aim orelse level_aim).lerp(relaxed, loose).normalize();
     const body = Basis.yawed(facing);
     const gun = Basis.facing(dir);
-    const level: Basis = .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) };
 
-    return turn(level, level.z, -0.10 * walk.low_ready - 0.18 * running);
+    return .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) };
 }
 
 fn bodyLocal(basis: Basis, world: Vec3) Vec3 {
@@ -1053,7 +1106,6 @@ fn vector3(p: Vec3) rl.Vector3 {
     return .{ .x = p.x, .y = p.y, .z = p.z };
 }
 
-const stance_line: f32 = -0.12;
 const feet_stance = [2][3]f32{ .{ 0.164, 0.12, 0.11 }, .{ -0.150, -0.17, -0.22 } };
 
 fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, carry: LocalCarry) void {
@@ -1065,7 +1117,12 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
     const counter = walk.motion.twist * walk.motion.weight * 0.52;
     // The base clip already turns the torso. Use the shoulder line to
     // set the rifle stance, then counter-turn the head toward the look ray.
-    const stance = if (carry.sockets.stock != null) (stance_line - counter - std.math.atan2(-across.z, across.x)) * walk.relaxed() else 0;
+    const stocked = carry.sockets.stock != null;
+    const loose = walk.relaxed();
+    const held = looseCarry(walk, stocked);
+    const ready = if (stocked) long_ready else short_ready;
+    const twist = ready.twist + (held.twist - ready.twist) * loose;
+    const stance = twist - counter * loose - std.math.atan2(-across.z, across.x);
     const torso = torsoTurn(walk);
     const spin = stance + torso;
 
@@ -1075,9 +1132,9 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
 
     const planted = (walk.legs.clip == .idle or walk.move == .stand) and walk.grounded;
 
-    if (planted and (carry.sockets.stock != null or walk.pivot < 1)) {
+    if (planted and (stocked or walk.pivot < 1)) {
         const bind = rig.model.skeleton.bindPose;
-        const weight = eased(walk.legs_blend) * @max(if (carry.sockets.stock != null) low else 0, @sin(walk.pivot * std.math.pi));
+        const weight = eased(walk.legs_blend) * @max(if (stocked) low else 0, @sin(walk.pivot * std.math.pi));
 
         for (sk.legs, feet_stance, 0..) |leg, at, i| {
             const sn = @sin(walk.feet_yaw[i]);
@@ -1095,18 +1152,28 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
     const socket = if (load) |p| carry.sockets.left.lerp(p.hand, reload_weight) else carry.sockets.left;
     const delta = weaponOffset(carry.basis, socket.sub(carry.sockets.right)).scale(1 / scale);
     const animated = jointAt(&joints[right.end]);
-    const ready = if (carry.sockets.stock) |stock| ready: {
-        const toward_chest = b.sub(a).normalize();
-        const pad = a.add(toward_chest.scale(0.038)).add(.{ .y = -0.048, .z = 0.047 });
-        break :ready pad.add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(1 / scale));
-    } else a.add(.{ .x = -0.082, .y = -0.067, .z = 0.31 });
-    const moving = walk.motion.weight;
-    const drop = jog_drop * low * moving + dash_drop * walk.sprint_carry;
-    const target = animated.lerp(ready, walk.relaxed()).add(carry.offset).add(.{ .y = drop });
-    solveCarry(rig, joints, carry.basis, carry.sockets, target, delta, false, false);
+    const shouldered = if (carry.sockets.stock) |stock| shouldered: {
+        const pad = a.add(b.sub(a).normalize().scale(ready.seat.x)).add(.{ .y = ready.seat.y, .z = ready.seat.z });
+
+        break :shouldered pad.add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(1 / scale));
+    } else animated.add(ready.seat);
+    const low_hand = a.lerp(b, 0.5).add(weaponOffset(Basis.yawed(torso), held.hand));
+    const target = shouldered.lerp(low_hand, loose).add(carry.offset);
+
+    solveCarry(rig, joints, carry.basis, carry.sockets, target, delta, localPoles(loose), false);
 }
 
-fn solveCarry(rig: *const Rig, joints: []rl.Transform, basis: Basis, sockets: render.CarrySockets, target: Vec3, delta: Vec3, lobby: bool, one_handed: bool) void {
+const Poles = struct { right: Vec3, left: Vec3 };
+
+const side_poles: Poles = .{ .right = .{ .x = -0.18, .y = -1, .z = -0.18 }, .left = .{ .x = 0.28, .y = -1, .z = -0.08 } };
+const lobby_poles: Poles = .{ .right = .{ .x = -0.16, .y = -1, .z = -0.34 }, .left = .{ .x = 0.20, .y = -1, .z = -0.30 } };
+const loose_poles: Poles = .{ .right = .{ .x = 0.10, .y = -1, .z = -0.60 }, .left = .{ .x = 0.40, .y = -1, .z = -0.20 } };
+
+fn localPoles(loose: f32) Poles {
+    return .{ .right = side_poles.right.lerp(loose_poles.right, loose), .left = side_poles.left.lerp(loose_poles.left, loose) };
+}
+
+fn solveCarry(rig: *const Rig, joints: []rl.Transform, basis: Basis, sockets: render.CarrySockets, target: Vec3, delta: Vec3, poles: Poles, one_handed: bool) void {
     const sk = &rig.sit;
     const left = sk.arms[0];
     const right = sk.arms[1];
@@ -1114,12 +1181,10 @@ fn solveCarry(rig: *const Rig, joints: []rl.Transform, basis: Basis, sockets: re
     const b = jointAt(&joints[left.root]);
     const right_limit = reachLimit(joints, right.root, right.mid, right.end);
     const grip = if (one_handed) inReach(target, a, right_limit) else fitGrip(target, a, right_limit, b.sub(delta), reachLimit(joints, left.root, left.mid, left.end));
-    const right_pole: rl.Vector3 = if (lobby) .{ .x = -0.16, .y = -1, .z = -0.34 } else .{ .x = -0.18, .y = -1, .z = -0.18 };
-    const left_pole: rl.Vector3 = if (lobby) .{ .x = 0.20, .y = -1, .z = -0.30 } else .{ .x = 0.28, .y = -1, .z = -0.08 };
-    ride.weaponHand(sk, joints, 1, vector3(grip), right_pole, vector3(weaponOffset(basis, sockets.right_palm.fingers)), vector3(weaponOffset(basis, sockets.right_palm.thumb)), .firing);
+    ride.weaponHand(sk, joints, 1, vector3(grip), vector3(poles.right), vector3(weaponOffset(basis, sockets.right_palm.fingers)), vector3(weaponOffset(basis, sockets.right_palm.thumb)), .firing);
     if (one_handed) return;
 
-    ride.weaponHand(sk, joints, 0, vector3(grip.add(delta)), left_pole, vector3(weaponOffset(basis, sockets.left_palm.fingers)), vector3(weaponOffset(basis, sockets.left_palm.thumb)), if (sockets.upright) .vertical else .support);
+    ride.weaponHand(sk, joints, 0, vector3(grip.add(delta)), vector3(poles.left), vector3(weaponOffset(basis, sockets.left_palm.fingers)), vector3(weaponOffset(basis, sockets.left_palm.thumb)), if (sockets.upright) .vertical else .support);
 }
 
 const BotHold = struct {
@@ -1151,7 +1216,7 @@ fn holdGun(rig: *const Rig, joints: []rl.Transform, hold: BotHold) void {
     const wrist = jointAt(&joints[rig.bones.hand]).add(weaponOffset(hold.basis, hold.sockets.right.sub(hold.grip)).scale(1 / scale));
     const delta = weaponOffset(hold.basis, hold.sockets.left.sub(hold.sockets.right)).scale(1 / scale);
 
-    solveCarry(rig, joints, hold.basis, hold.sockets, wrist, delta, false, hold.one_handed);
+    solveCarry(rig, joints, hold.basis, hold.sockets, wrist, delta, side_poles, hold.one_handed);
 }
 
 fn gpuSkinned(rig: *const Rig) bool {
@@ -1450,11 +1515,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (i == g.bots.items.len and rig.sit.ok and show_clip == null) {
             const motion = feel.gun(g.feel, g.bob);
+            const sockets = render.carrySockets(arts, who.weapon);
             const shift: Vec3 = .{ .x = -motion.x * 0.28, .y = motion.y * 0.30, .z = motion.z * 0.44 };
             player_carry = .{
                 .index = n,
-                .basis = localCarry(who, walk, if (who.reload > 0) null else weapon_aim),
-                .sockets = render.carrySockets(arts, who.weapon),
+                .basis = localCarry(who, walk, if (who.reload > 0) null else weapon_aim, sockets.stock != null),
+                .sockets = sockets,
                 .reload = render.carryReload(g, arts[who.weapon]),
                 .offset = shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }),
             };
@@ -1541,7 +1607,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 }
             }
             const harness: Basis = .{ .x = across, .y = up, .z = across.cross(up) };
-            const mount = chest.sub(harness.z.scale(0.105)).add(harness.y.scale(0.026));
+            const mount = chest.sub(harness.z.scale(0.105 + jetpack_gap[@min(look, looks.len - 1)])).add(harness.y.scale(0.026));
 
             if (r.phase == .main and sizes[n] >= 48) {
                 const pack = if (level == 0) kit.jetpack.? else kit.jetpack_lod orelse kit.jetpack.?;
@@ -1688,7 +1754,7 @@ pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count
     const gun = Basis.facing(aim);
     const sockets = render.carrySockets(arts, weapon);
     const delta = weaponOffset(gun, sockets.left.sub(sockets.right)).scale(1 / scale);
-    solveCarry(rig, rig.pose, gun, sockets, grip, delta, true, shared.weapons.isMelee(shared.weapons.specs[weapon]));
+    solveCarry(rig, rig.pose, gun, sockets, grip, delta, lobby_poles, shared.weapons.isMelee(shared.weapons.specs[weapon]));
 
     var tmp = rig.anim(.idle);
 

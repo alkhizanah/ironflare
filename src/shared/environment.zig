@@ -99,8 +99,8 @@ pub const choices = [_]Preset{
     .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.1087, 0.134, 0.1685 }, .fill = .{ 1.0042, 0.972, 0.9417 }, .top = .{ 0.1578, 0.1698, 0.1933 }, .rim = .{ 0.2755, 0.2875, 0.3075 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.086, 0.0608, 0.039 } },
     .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.3378, 0.3556, 0.4384 }, .fill = .{ 0.8021, 0.8656, 0.9541 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
     .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.48, 0.66, 0.93 }, .fill = .{ 0.5, 0.67, 0.9 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.0263, 0.232, 0.4362 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },
-    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.1757, 0.3506, 0.4181 }, .fill = .{ 0.4266, 0.8268, 0.9688 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.1179, 0.1528, 0.2967 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.0177, 0.0423, 0.0224 } },
-    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.1945, 0.2523, 0.3965 }, .fill = .{ 0.8093, 0.9959, 1.2915 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
+    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.29, 0.578, 0.69 }, .fill = .{ 0.4266, 0.8268, 0.9688 }, .top = .{ 0.03, 0.046, 0.14 }, .rim = .{ 0.1179, 0.1528, 0.2967 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.0177, 0.0423, 0.0224 } },
+    .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.278, 0.361, 0.567 }, .fill = .{ 0.8093, 0.9959, 1.2915 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
 };
 
 test "IDs survive reordering, invalid saves and legacy debug names" {

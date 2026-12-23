@@ -128,6 +128,53 @@ fn mapGain(map: shared.terrain.Map) f32 {
     };
 }
 
+fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
+    return switch (map) {
+        .alpine => switch (id) {
+            .midday => 1,
+            .dawn => 1.07,
+            .golden_hour => 1.25,
+            .overcast => 1.15,
+            .rainy => 1.35,
+            .moonlight => 1.2,
+            .aurora => 1.15,
+            .galaxy => 1.3,
+        },
+        .desert, .desert_race => switch (id) {
+            .midday => 1,
+            .dawn => 1,
+            .golden_hour => 1.5,
+            .overcast => 1.1,
+            .rainy => 1.8,
+            .moonlight => 0.75,
+            .aurora => 1,
+            .galaxy => 1.35,
+        },
+        else => switch (id) {
+            .midday => 1,
+            .dawn => 1.35,
+            .golden_hour => 1.4,
+            .overcast => 1.2,
+            .rainy => 2.4,
+            .moonlight => 1.14,
+            .aurora => 1.35,
+            .galaxy => 1.8,
+        },
+    };
+}
+
+fn weatherContrast(map: shared.terrain.Map, id: Environment.Id) [2]f32 {
+    if (map == .alpine) return .{ 1, 1 };
+
+    return switch (id) {
+        .rainy => .{ 1.6, 0.82 },
+        .moonlight => .{ 1.7, 0.84 },
+        .aurora => .{ 1.9, 0.8 },
+        .galaxy => .{ 2.3, 0.78 },
+        else => .{ 1, 1 },
+    };
+}
+
 const Daylight = struct { sun: f32 = 1, sky: f32 = 1, ground: f32 = 1, lobe: f32 = 1 };
 
 fn middayLight(r: *const Renderer) Daylight {
@@ -336,7 +383,11 @@ const lit_vs_head =
     \\#else
     \\in vec4 vertexBoneIndices;
     \\uniform mat4 boneMatrices[56];
+    \\#ifdef ACTOR
+    \\const float skinned = 1.0;
+    \\#else
     \\uniform float skinned;
+    \\#endif
     \\#endif
     \\#endif
     \\#ifdef WHEEL_BATCH
@@ -360,7 +411,11 @@ const lit_vs_head =
     \\out vec3 worldNormal;
     \\out vec2 propData; // height and window illumination
     \\centroid out vec4 tint;
+    \\#ifdef ACTOR
+    \\out highp vec2 uv;
+    \\#else
     \\centroid out highp vec2 uv;
+    \\#endif
     \\#ifdef FLAT_STRUCTURE
     \\uniform mediump vec3 irrSH[9];
     \\flat out mediump vec4 streetLight;
@@ -745,7 +800,11 @@ const lit_fs_head =
     \\flat in mediump vec4 streetLight;
     \\#endif
     \\centroid in vec4 tint;
+    \\#ifdef ACTOR
+    \\in highp vec2 uv;
+    \\#else
     \\centroid in highp vec2 uv;
+    \\#endif
     \\#ifdef WALL_VERTEX
     \\in mediump vec4 wallIrr;
     \\in mediump vec4 wallBrdf;
@@ -798,7 +857,7 @@ const lit_fs_head =
     \\#endif
     \\uniform float fogDensity;
     \\uniform float shadowTexel;
-    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
+    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(VIEWMODEL_GUN) || defined(HAND_SKIN) || defined(ACTOR)
     \\const float glassAlpha = 0.0;
     \\const float sheen = 0.0;
     \\#ifdef PACKED_VIEW
@@ -884,7 +943,7 @@ const lit_fs_head =
     \\#else
     \\uniform highp float sway;
     \\#endif
-    \\#elif defined(HAND_SKIN)
+    \\#elif defined(HAND_SKIN) || defined(ACTOR)
     \\const float skinned = 1.0;
     \\const float sway = 0.0;
     \\#else
@@ -913,7 +972,7 @@ const lit_fs_head =
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\uniform vec4 pbrLook;
-    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(HAND_SKIN)
+    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(HAND_SKIN) || defined(ACTOR)
     \\const vec3 emissive = vec3(0.0);
     \\#else
     \\uniform vec3 emissive;
@@ -970,7 +1029,7 @@ const light_functions =
     \\}
     \\// Haze is applied after tone mapping. Dry scenes can share the same
     \\// display volume regardless of the amount of aerial fog.
-    \\#if defined(MOBILE_ENV) && (defined(NO_AIR_FOG) || defined(NO_RAIN)) && !defined(ANALYTIC_TONE) && (defined(PACKED_VIEW) || defined(HAND_SKIN) || defined(WALL_VERTEX) || defined(CHUNK_LIT) || defined(STATIC_PROP))
+    \\#if defined(MOBILE_ENV) && (defined(NO_AIR_FOG) || defined(NO_RAIN)) && !defined(ANALYTIC_TONE) && (defined(PACKED_VIEW) || defined(HAND_SKIN) || defined(ACTOR) || defined(WALL_VERTEX) || defined(CHUNK_LIT) || defined(STATIC_PROP))
     \\#define DISPLAY_VOLUME
     \\uniform highp sampler3D displayLut;
     \\#endif
@@ -2213,6 +2272,90 @@ const lit_fs_light = lightbake.glsl_apply ++
 
 const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
 
+const albedo_bias = -0.75;
+const actor_define = "#version 330\n#define ACTOR\n#define VERTEX_SKY\n#define NO_WINDOW_LIGHT";
+const actor_vs = actor_define ++ lit_vs["#version 330".len..];
+const actor_fs = actor_define ++ lit_fs_head["#version 330".len..] ++ actor_fs_decl ++ lit_fs_fog ++ actor_fs_surface ++ lit_fs_tint ++ actor_fs_light;
+const actor_relief_fs = "#version 330\n#define ACTOR_RELIEF" ++ actor_fs["#version 330".len..];
+const actor_fs_decl =
+    \\uniform vec3 actorKey;
+    \\uniform vec3 actorRim;
+    \\uniform vec4 actorLook;
+    \\uniform vec3 actorSide;
+    \\uniform vec4 actorForm;
+    \\
+;
+const actor_fs_surface =
+    \\void main() {
+    \\    vec3 n = normalize(worldNormal);
+    \\    if (!gl_FrontFacing) n = -n;
+    \\    float dist = length(viewPos - worldPos);
+    \\    vec3 base = colDiffuse.rgb * texture(texture0, uv, actorLook.z).rgb;
+    \\    float rough = tint.a;
+    \\#ifdef ACTOR_RELIEF
+    \\    vec3 relief = texture(normalMap, uv).rgb;
+    \\    vec2 tilt = (relief.xy * 2.0 - 1.0) * actorLook.y;
+    \\    highp vec3 dp1 = dFdx(worldPos);
+    \\    highp vec3 dp2 = dFdy(worldPos);
+    \\    highp vec2 du1 = dFdx(uv);
+    \\    highp vec2 du2 = dFdy(uv);
+    \\    highp vec3 p2 = cross(dp2, n);
+    \\    highp vec3 p1 = cross(n, dp1);
+    \\    highp vec3 tt = p2 * du1.x + p1 * du2.x;
+    \\    highp vec3 bb = p2 * du1.y + p1 * du2.y;
+    \\    highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-20));
+    \\    n = normalize(tt * (im * tilt.x) + bb * (im * tilt.y) + n * sqrt(max(1.0 - dot(tilt, tilt), 0.04)));
+    \\    rough = mix(rough, relief.b, actorLook.y);
+    \\#endif
+    \\
+;
+const actor_fs_light =
+    \\    float ndl0 = dot(n, sunDir);
+    \\    float ndl = max(ndl0, 0.0);
+    \\    float vis = sunShadow(n, ndl, dist);
+    \\    float open = skyVis(n);
+    \\    vec3 alb = toLinear(base);
+    \\    vec3 contact = tint.rgb * tint.rgb * 0.86 + 0.14;
+    \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0, n.y)) * min(open, 1.0);
+    \\    rough = clamp(rough, 0.12, 1.0) * (1.0 - 0.23 * damp);
+    \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\    float nv = max(dot(n, v), 0.001);
+    \\    float a = rough * rough;
+    \\    float matte = smoothstep(0.42, 0.86, rough);
+    \\    float polish = 1.0 - smoothstep(0.22, 0.5, rough);
+    \\    vec3 f0 = vec3(mix(0.045, 0.014, matte)) + alb * ((1.0 - max(alb.r, max(alb.g, alb.b))) * 0.6 * polish);
+    \\    float soft = 1.0 - 0.7 * matte;
+    \\    vec3 sunSpec = vec3(0.0);
+    \\    if (ndl > 0.0 && vis > 0.0) {
+    \\        vec3 h = normalize(sunDir + v);
+    \\        float fh = 1.0 - max(dot(v, h), 0.0);
+    \\        float fh2 = fh * fh;
+    \\        vec3 fs = f0 + (1.0 - f0) * (fh2 * fh2 * fh * soft);
+    \\        float smith = 0.5 / max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001);
+    \\        sunSpec = fs * (min(ggxD(n, h, max(dot(n, h), 0.0), a) * smith, 64.0) * 3.14159 * ndl * vis);
+    \\    }
+    \\    vec2 ab = splitSum(rough, nv);
+    \\    vec3 fss = f0 * ab.x + ab.y * soft;
+    \\    vec3 r = reflect(-v, n);
+    \\    vec3 around = mix(irrDown, irradiance(r), smoothstep(-0.04 - 0.3 * a, 0.04 + 0.3 * a, r.y)) * (1.0 - 0.5 * polish);
+    \\    float key = clamp((ndl0 + actorLook.x) / (1.0 + actorLook.x), 0.0, 1.0) * vis;
+    \\    float side = smoothstep(-0.75, 0.85, dot(n, actorSide));
+    \\    vec3 diffuse = alb * (1.0 - fss) * (irradiance(n) * (open * mix(actorForm.x, actorForm.y, side)) * contact + actorKey * (key * mix(tint.g, 1.0, 0.4)));
+    \\    float edge = 1.0 - nv;
+    \\    vec3 sheen = actorRim * (edge * edge * edge * open * mix(actorForm.z, 1.0, side));
+    \\    vec3 reflected = (around * fss * open + actorKey * sunSpec * actorForm.w) * contact.g;
+    \\    vec3 lin = (diffuse + reflected + sheen) * (1.0 - 0.22 * damp);
+    \\#ifdef FXSW
+    \\    if (pbrView > 0) {
+    \\        vec3 dbg = pbrView == 1 ? alb : pbrView == 2 ? n * 0.5 + 0.5 : pbrView == 3 ? f0 : pbrView == 4 ? vec3(rough) : pbrView == 5 ? contact : pbrView == 6 ? diffuse : reflected;
+    \\        finalColor = vec4(pbrView == 2 || pbrView == 4 || pbrView == 5 ? dbg : toDisplay(dbg), 1.0);
+    \\        return;
+    \\    }
+    \\#endif
+    \\    finalColor = vec4(airFog(mapLook(displayTone(lin, 0.85)), dist), 1.0);
+    \\}
+;
+
 const vm_head = "#version 330\n#define VIEWMODEL_GUN" ++ static_grade_define ++ lit_fs_head["#version 330".len..];
 const vm_open = vm_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_light;
 const vm_packed = "#version 330\n#define PACKED_VIEW" ++ vm_open["#version 330".len..];
@@ -2692,6 +2835,7 @@ const SceneryMode = enum { clear, hazy, night, rain, weather };
 const Scenery = struct {
     mode: SceneryMode,
     hands: ?HandProgram,
+    actors: [2]?ActorProgram,
     gun_programs: [3]?GunProgram,
     car_programs: [car_program_count]?CarShader = @splat(null),
     leaf_programs: [leaf_program_count]InstProgram,
@@ -2703,6 +2847,9 @@ const Scenery = struct {
     fn release(self: *const Scenery) void {
         const fallback = rlgl.rlGetShaderIdDefault();
         if (self.hands) |hands| rl.UnloadShader(hands.shader);
+        for (self.actors) |slot| {
+            if (slot) |p| rl.UnloadShader(p.shader);
+        }
         for (self.gun_programs) |slot| {
             if (slot) |p| rl.UnloadShader(p.shader);
         }
@@ -2742,6 +2889,7 @@ const Scenery = struct {
         return .{
             .mode = mode,
             .hands = if (assets.mobile) HandProgram.init(mode) else null,
+            .actors = .{ ActorProgram.init(actor_fs, mode), ActorProgram.init(actor_relief_fs, mode) },
             .gun_programs = if (assets.mobile) .{
                 GunProgram.init(vm_cutout, mode),
                 GunProgram.init(vm_open, mode),
@@ -3501,18 +3649,98 @@ fn gradeLinear(r: *const Renderer, c: [3]f32) [3]f32 {
     return out;
 }
 
+const ActorProgram = struct {
+    shader: rl.Shader,
+    locs: Locs,
+    bones: c_int,
+    key: c_int,
+    rim: c_int,
+    look: c_int,
+    side: c_int,
+    form: c_int,
+    mask: c_int,
+    tint: c_int,
+    mean: c_int,
+    tinted: c_int,
+    ready: bool = false,
+
+    fn init(comptime fragment: [:0]const u8, mode: SceneryMode) ?ActorProgram {
+        const sh = sceneShader(actor_vs, fragment, mode);
+
+        if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
+
+        sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneIndices");
+        sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
+        lightbake.attach(sh);
+
+        const bones = rl.GetShaderLocation(sh, "boneMatrices");
+
+        if (bones < 0) {
+            rl.UnloadShader(sh);
+
+            return null;
+        }
+
+        return .{
+            .shader = sh,
+            .locs = locsFor(sh),
+            .bones = bones,
+            .key = rl.GetShaderLocation(sh, "actorKey"),
+            .rim = rl.GetShaderLocation(sh, "actorRim"),
+            .look = rl.GetShaderLocation(sh, "actorLook"),
+            .side = rl.GetShaderLocation(sh, "actorSide"),
+            .form = rl.GetShaderLocation(sh, "actorForm"),
+            .mask = rl.GetShaderLocation(sh, "partMask"),
+            .tint = rl.GetShaderLocation(sh, "partTint"),
+            .mean = rl.GetShaderLocation(sh, "partMean"),
+            .tinted = rl.GetShaderLocation(sh, "tinted"),
+        };
+    }
+};
+
+const ActorParts = struct { mask: rl.Texture2D, tints: [3][4]f32, mean: [3]f32 };
+var actor_parts: ?ActorParts = null;
+
+pub const Stage = struct {
+    dir: Vec3,
+    key: [3]f32,
+    sky: [3]f32,
+    ground: [3]f32,
+    fill: [3]f32,
+    fill_dir: Vec3,
+    rim: [3]f32,
+    wrap: f32,
+
+    fn irradiance(s: Stage) [9][3]f32 {
+        var out: [9][3]f32 = @splat(@splat(0));
+
+        for (0..3) |c| {
+            out[0][c] = (s.sky[c] + s.ground[c] + s.fill[c]) * 0.5;
+            out[1][c] = s.fill[c] * 0.5 * s.fill_dir.x;
+            out[2][c] = (s.sky[c] - s.ground[c] + s.fill[c] * s.fill_dir.y) * 0.5;
+            out[3][c] = s.fill[c] * 0.5 * s.fill_dir.z;
+        }
+
+        return out;
+    }
+};
+
 // vmhands binds the same three joints in order for every vertex.
 const HandProgram = struct {
     shader: rl.Shader,
     locs: Locs,
     bones: c_int,
+    mask: c_int,
+    tint: c_int,
+    mean: c_int,
+    tinted: c_int,
     ready: bool = false,
 
     fn init(mode: SceneryMode) ?HandProgram {
         const vertex = "#version 330\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ lit_vs["#version 330".len..];
         // Keep the wet-surface response of the opaque model shader. The
-        // hands never use the track textures, tint mask or normal map here.
-        const fragment = "#version 330\n#define OPEN_ROAD\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ model_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_light;
+        // hands never use the track textures or normal map here.
+        const fragment = "#version 330\n#define OPEN_ROAD\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ model_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tint ++ lit_fs_light;
         const sh = sceneShader(vertex, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
@@ -3522,7 +3750,15 @@ const HandProgram = struct {
             rl.UnloadShader(sh);
             return null;
         }
-        return .{ .shader = sh, .locs = locsFor(sh), .bones = bones };
+        return .{
+            .shader = sh,
+            .locs = locsFor(sh),
+            .bones = bones,
+            .mask = rl.GetShaderLocation(sh, "partMask"),
+            .tint = rl.GetShaderLocation(sh, "partTint"),
+            .mean = rl.GetShaderLocation(sh, "partMean"),
+            .tinted = rl.GetShaderLocation(sh, "tinted"),
+        };
     }
 };
 
@@ -4738,6 +4974,8 @@ pub const Renderer = struct {
     phase: Phase = .main,
     skip: bool = false,
     keep_color: bool = false,
+    stage: ?Stage = null,
+    fill_gain: f32 = 1,
     world_batch: WorldBatch = .{},
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
@@ -5544,6 +5782,7 @@ pub const Renderer = struct {
         r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, &lighting);
         r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, &lighting);
         r.inst_lighting = .{ .view = view, .sun = sun, .texel = texel, .params = lighting };
+        r.relightActors(1);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -5719,9 +5958,11 @@ pub const Renderer = struct {
         const key = sun_lum * sun_gain * @max(r.sun_dir.y, 0) + sky_lum * pbr_amb * day.sky * r.environment.ambient;
         const adapt = std.math.clamp(std.math.pow(f32, key_ref / @max(key, 0.01), 0.6), 0.6, 3);
         // Keep the exposure adaptation from turning moonlight back into day.
-        const exp = pbr_exposure * (if (r.environment.id == .midday) adapt else @min(adapt, 1.14)) * mapGain(shared.terrain.current);
+        const exp = pbr_exposure * (if (r.environment.id == .midday) adapt else @min(adapt, 1.14)) * mapGain(shared.terrain.current) * weatherGain(shared.terrain.current, r.environment.id);
 
-        return .{ sun_gain * pbr_sun * day.sun * exp, lod, tone_desat - 0.15, pbr_env * exp * pbr_amb * day.sky * r.environment.ambient };
+        const contrast = weatherContrast(shared.terrain.current, r.environment.id);
+
+        return .{ sun_gain * pbr_sun * day.sun * exp * contrast[0], lod, tone_desat - 0.15, pbr_env * exp * pbr_amb * day.sky * r.environment.ambient * contrast[1] };
     }
 
     fn cachedFallback(r: *const Renderer) *const [9][3]f32 {
@@ -7103,6 +7344,8 @@ pub const Renderer = struct {
     }
 
     pub fn setParts(r: *Renderer, sh: rl.Shader, mask: ?rl.Texture2D, tints: [3][4]f32, mean: [3]f32) void {
+        if (sh.id == r.lit_open.id) actor_parts = if (mask) |m| .{ .mask = m, .tints = tints, .mean = mean } else null;
+
         const loc = &part_locs[@intFromBool(sh.id == r.lit.id)];
 
         if (loc.shader != sh.id) {
@@ -7159,6 +7402,20 @@ pub const Renderer = struct {
         for (&flat, bones) |*out, matrix| out.* = flatMatrix(matrix);
         glUniformMatrix4fv(hands.bones, 3, 0, @ptrCast(&flat));
 
+        const tinted: f32 = if (actor_parts != null) 1 else 0;
+        litUniform(hands.tinted, &tinted, rl.SHADER_UNIFORM_FLOAT);
+
+        if (actor_parts) |p| {
+            const unit = part_slot;
+
+            rlgl.rlActiveTextureSlot(part_slot);
+            rlgl.rlEnableTexture(p.mask.id);
+            rlgl.rlActiveTextureSlot(0);
+            litUniform(hands.mask, &unit, rl.SHADER_UNIFORM_INT);
+            litUniform(hands.mean, &p.mean, rl.SHADER_UNIFORM_VEC3);
+            if (hands.tint >= 0) rlgl.rlSetUniform(hands.tint, &p.tints, rl.SHADER_UNIFORM_VEC4, 3);
+        }
+
         for (model.meshes[0..count], model.meshMaterial[0..count]) |part, index| {
             var material = model.materials[@intCast(index)];
             material.shader = hands.shader;
@@ -7166,6 +7423,125 @@ pub const Renderer = struct {
             rl.DrawMesh(part, material, transform);
         }
         return true;
+    }
+
+    fn relightActors(r: *Renderer, gain: f32) void {
+        r.fill_gain = gain;
+
+        for (&r.scenery.actors) |*slot| {
+            if (slot.*) |*prog| prog.ready = false;
+        }
+    }
+
+    fn actorSpan(r: *const Renderer, transform: rl.Matrix) f32 {
+        const eye = r.inst_lighting.?.view;
+        const x = transform.m12 - eye[0];
+        const y = transform.m13 - eye[1];
+        const z = transform.m14 - eye[2];
+        const away = @max(@sqrt(x * x + y * y + z * z), 0.1);
+        const tall: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
+
+        return 1.8 * tall / (2 * away * @tan(r.cam_fovy * std.math.pi / 360));
+    }
+
+    fn drawActor(r: *Renderer, model: rl.Model, transform: rl.Matrix) bool {
+        if (r.phase != .main or r.drawing_viewmodel or r.inst_lighting == null) return false;
+        if (model.boneMatrices == null or model.skeleton.boneCount <= 0 or model.skeleton.boneCount > 56) return false;
+
+        const parts: usize = @intCast(model.meshCount);
+        var relief = false;
+
+        for (model.meshMaterial[0..parts]) |index| {
+            const material = model.materials[@intCast(index)];
+
+            if (r.litFor(material).id != r.lit_open.id) return false;
+            if (material.maps[rl.MATERIAL_MAP_NORMAL].texture.id > 1) relief = true;
+        }
+
+        const strength = if (relief) std.math.clamp((r.actorSpan(transform) - 110) / 90, 0, 1) else 0;
+        const prog = if (r.scenery.actors[@intFromBool(strength > 0)]) |*p| p else return false;
+
+        rlgl.rlEnableShader(prog.shader.id);
+
+        if (!prog.ready) {
+            r.setInstanceLighting(prog.shader, prog.locs);
+            r.actorLight(prog);
+            prog.ready = true;
+        }
+
+        const count: usize = @intCast(model.skeleton.boneCount);
+        const look = [4]f32{ if (r.stage) |s| s.wrap else 0, strength, albedo_bias, 0 };
+        const tinted: f32 = if (actor_parts != null) 1 else 0;
+        var flat: [56][16]f32 = undefined;
+
+        for (flat[0..count], model.boneMatrices[0..count]) |*out, bone| out.* = flatMatrix(bone);
+
+        glUniformMatrix4fv(prog.bones, @intCast(count), 0, @ptrCast(&flat));
+        litUniform(prog.look, &look, rl.SHADER_UNIFORM_VEC4);
+        litUniform(prog.tinted, &tinted, rl.SHADER_UNIFORM_FLOAT);
+
+        if (actor_parts) |p| {
+            const unit = part_slot;
+
+            rlgl.rlActiveTextureSlot(part_slot);
+            rlgl.rlEnableTexture(p.mask.id);
+            rlgl.rlActiveTextureSlot(0);
+            litUniform(prog.mask, &unit, rl.SHADER_UNIFORM_INT);
+            litUniform(prog.mean, &p.mean, rl.SHADER_UNIFORM_VEC3);
+            if (prog.tint >= 0) rlgl.rlSetUniform(prog.tint, &p.tints, rl.SHADER_UNIFORM_VEC4, 3);
+        }
+
+        for (model.meshes[0..parts], model.meshMaterial[0..parts]) |part, index| {
+            var material = model.materials[@intCast(index)];
+
+            material.shader = prog.shader;
+            tally(part, 1);
+            rl.DrawMesh(part, material, transform);
+        }
+
+        return true;
+    }
+
+    fn actorLight(r: *Renderer, prog: *const ActorProgram) void {
+        const params = &r.inst_lighting.?.params;
+        var irr = if (r.stage) |s| s.irradiance() else params.irradiance;
+        var key: [3]f32 = undefined;
+        var rim: [3]f32 = undefined;
+        const night = r.environment.night > 0;
+        const gain: f32 = if (night) 1.1 else 1.65;
+        var form = [4]f32{ 0.35, 1.25, 0.2, if (night) 1.2 else 1.6 };
+        var side = [3]f32{ r.sun_dir.x, @max(r.sun_dir.y, 0) + 0.8, r.sun_dir.z };
+        const length = @sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+
+        for (&side) |*v| v.* /= length;
+
+        for (&irr) |*row| {
+            for (row) |*v| v.* *= r.fill_gain;
+        }
+
+        for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * 0.28;
+
+        for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * params.look[1], 0), 2.2) * params.pbr[0] * gain;
+
+        if (r.stage) |s| {
+            const dir = [3]f32{ s.dir.x, s.dir.y, s.dir.z };
+
+            form = .{ 0.5, 1.3, 0.7, 1.4 };
+            side = dir;
+
+            key = s.key;
+            rim = s.rim;
+            litUniform(prog.locs.sun_dir, &dir, rl.SHADER_UNIFORM_VEC3);
+        }
+
+        const down = irrDown(irr);
+
+        litUniform(prog.key, &key, rl.SHADER_UNIFORM_VEC3);
+        litUniform(prog.rim, &rim, rl.SHADER_UNIFORM_VEC3);
+        litUniform(prog.side, &side, rl.SHADER_UNIFORM_VEC3);
+        litUniform(prog.form, &form, rl.SHADER_UNIFORM_VEC4);
+        litUniform(prog.locs.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
+        if (prog.locs.irr_sh >= 0) rlgl.rlSetUniform(prog.locs.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
     }
 
     pub fn drawModel(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
@@ -7214,6 +7590,7 @@ pub const Renderer = struct {
 
     fn drawModelSurface(r: *Renderer, model: rl.Model, transform: rl.Matrix, comptime authored: bool) void {
         if (r.skip) return;
+        if (!authored and r.drawActor(model, transform)) return;
 
         const previous = r.surface orelse Surface{};
         var current = [2]Surface{ previous, previous };
@@ -7795,6 +8172,7 @@ pub const Renderer = struct {
         if (r.phase != .main) return;
 
         rlgl.rlDrawRenderBatchActive();
+        r.relightActors(k);
 
         var irr = r.irr_last;
 

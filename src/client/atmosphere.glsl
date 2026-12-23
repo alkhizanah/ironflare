@@ -127,9 +127,9 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     // At grazing angles a broken film catches the bright horizon. The
     // deeper water between highlights shows less of the pale ground.
     r.y += (grit-0.5)*0.86;
-    float fresnel = angle*angle * (0.046 + water*(0.86 + 0.08*road));
+    float fresnel = angle*angle * (0.046 + water*(0.86 + 0.08*road)) + 0.07*water;
     vec3 glint = skyTint(r) * (0.10 + 1.05*grit + (0.9 + 1.5*water)*(0.25 + 1.5*grit)*shine);
-    float damp = (0.80 - 0.56*water - 0.047*road) * (0.64 + 0.42*smoothstep(0.18,0.46,col.b));
+    float damp = (0.84 - 0.36*water - 0.047*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.

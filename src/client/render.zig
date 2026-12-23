@@ -601,7 +601,7 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.111, .y = -0.178, .z = 0.054 + eye_relief };
+const fps_shoulder: Vec3 = .{ .x = 0.111, .y = -0.148, .z = 0.094 + eye_relief };
 
 fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
@@ -1177,7 +1177,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     const grip = local(pose, slid);
     const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
 
-    if (!viewHandWithStance(r, v, if (spec.class == .pistol) .pistol_r else .grip_r, grip, grip_basis, stocked, 0)) return false;
+    if (!viewHandWithStance(r, v, if (spec.class == .pistol) .pistol_r else vmhands.grip(h), grip, grip_basis, stocked, 0)) return false;
 
     if (left_busy) return true;
 
