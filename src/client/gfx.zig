@@ -2535,6 +2535,15 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 amb = irrN;
     \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
     \\#endif
+    \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
+    \\    const float held = 1.0;
+    \\    float heldFill = 1.0 + 1.3 * (1.0 - vis * min(4.0 * ndl, 1.0));
+    \\    amb *= heldFill;
+    \\#elif defined(HELD_LOOK)
+    \\    float held = max(step(0.5, gunMr), step(0.5, skinned)) * step(dist, 1.6);
+    \\    float heldFill = 1.0 + 1.3 * held * (1.0 - vis * min(4.0 * ndl, 1.0));
+    \\    amb *= heldFill;
+    \\#endif
     \\    amb *= bounceOcc;
     \\    float lift = 0.022 - 0.022 * matteAsphalt;
     \\#ifdef LATE_ROADSIDE_SHADOW
@@ -2647,6 +2656,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#else
     \\    vec3 f0 = mix(vec3(mix(0.04, 0.021, matteAsphalt)), max(alb, vec3(0.045, 0.047, 0.05) * step(0.5, gunMr)), mtl);
     \\#endif
+    \\#ifdef HELD_LOOK
+    \\    f0 = mix(f0, mix(vec3(0.05), max(alb, vec3(0.17, 0.176, 0.188)), mtl), held * step(0.5, gunMr));
+    \\#endif
     \\    vec3 sunSpec = vec3(0.0);
     \\    // Only the direct GGX lobe vanishes. Keep the split-sum response
     \\    // and view-dependent sky reflection outside this test.
@@ -2676,7 +2688,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#elif defined(HAND_SKIN)
     \\    sunSpec /= 1.0 + 3.0 * sunSpec.g;
     \\#elif !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
+    \\#ifdef HELD_LOOK
+    \\    sunSpec /= 1.0 + mix(3.0, 1.3, held) * step(0.2, gunMr) * sunSpec;
+    \\#else
     \\    sunSpec /= 1.0 + 3.0 * step(0.2, gunMr) * sunSpec;
+    \\#endif
     \\#endif
     \\    vec2 ab = splitSum(rough, nv);
     \\    vec3 fss = f0 * ab.x + ab.y;
@@ -2707,6 +2723,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        vec3 open = max(vec3(specOcc), ((specOcc * (2.0404 * f0 - 0.3324) + (0.6417 - 4.7951 * f0)) * specOcc + (2.7552 * f0 + 0.6903)) * specOcc);
     \\#else
     \\        float open = specOcc;
+    \\#endif
+    \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN) || defined(HELD_LOOK)
+    \\        open *= heldFill;
     \\#endif
     \\#if !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
     \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
@@ -2927,7 +2946,7 @@ const lit_fs_body = lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ 
 const model_head = if (assets.mobile)
     "#version 330" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;")
 else
-    lit_fs_head;
+    "#version 330\n#define HELD_LOOK" ++ lit_fs_head["#version 330".len..];
 const lit_fs = model_head ++ lit_fs_body;
 const lit_fs_road =
     \\    if (detail > 6.5 && (tint.a < 0.994 || tint.a > 0.998)) {
