@@ -1,0 +1,11 @@
+Model Information:
+* title:	Combat  FPV drone
+* source:	https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f
+* author:	Amaranthus_retroflexus (https://sketchfab.com/Amaranthus_retroflexus)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Combat  FPV drone" (https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f) by Amaranthus_retroflexus (https://sketchfab.com/Amaranthus_retroflexus) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

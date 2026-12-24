@@ -54,7 +54,7 @@ pub var autopilot = false;
 pub var state: drone.State = .{};
 pub var input: drone.Input = .{};
 pub var down_for: f32 = 0;
-pub var kind: dronemodels.Kind = .lite;
+pub var kind: dronemodels.Kind = .racer;
 pub var chase = false;
 pub var orbit: ?f32 = null;
 var watch: ?[5]f32 = null;
@@ -109,10 +109,7 @@ pub fn start(g: *Game) void {
     watch = watched();
     if (std.c.getenv("DF_MISSION")) |m| @import("dronemissions.zig").picked = std.fmt.parseInt(usize, std.mem.sliceTo(m, 0), 10) catch 0;
 
-    dronemodels.load(kind);
-    dronemodels.load(.heavy);
-    dronemodels.load(.lite);
-    dronemodels.load(.kamikaze);
+    if (mode == .free) dronemodels.load(kind) else dronemodels.loadAll();
     if (@import("net.zig").drone_room) dronematch.beginOnline(mode) else dronematch.begin(mode);
 
     respawn(g);
@@ -549,7 +546,7 @@ pub fn drawBody(r: *gfx.Renderer, g: *const Game, v: View) void {
 
     if (!dronemodels.ready(kind) or state.destroyed) return;
 
-    if (chase or orbit != null) return dronemodels.drawWorld(r, kind, pos, dronemodels.basis(state), spin, v.eye);
+    if (chase or orbit != null) return dronemodels.drawArmed(r, kind, pos, dronemodels.basis(state), spin, dronematch.fighters[0].gun.missile_wait <= 0, v.eye);
 
     if (r.phase == .main and watch == null) dronemodels.drawMounted(r, kind, v.eye, .{ .x = v.right, .y = v.up, .z = v.forward.neg() }, .{ .spin = spin, .whirl = whirl });
 }

@@ -7,7 +7,6 @@ const Vec3 = math.Vec3;
 
 pub const blaster_gap: f32 = 0.1;
 pub const blaster_damage: f32 = 10;
-pub const blaster_range: f32 = 110;
 pub const heat_per_shot: f32 = 0.04;
 pub const cool_rate: f32 = 0.4;
 pub const jam_clear: f32 = 0.35;
@@ -21,8 +20,6 @@ pub const missile_lock: f32 = 0.3;
 pub const hit_radius: f32 = 0.6;
 pub const bot_scale: f32 = 0.42;
 pub const strike_bot_scale: f32 = 0.4;
-pub const blast_damage: f32 = 130;
-pub const blast_radius: f32 = 6.5;
 pub const ram_reach: f32 = 1.6;
 pub const ram_speed: f32 = 10;
 pub const arm_time: f32 = 0.35;
@@ -90,10 +87,16 @@ pub const Missile = struct {
     smoke: f32 = 0,
 };
 
-pub fn blastAt(d: f32) f32 {
-    if (d >= blast_radius) return 0;
+pub fn blastAt(code: u8, d: f32) f32 {
+    const c = drone.class(code);
 
-    return blast_damage * (1 - 0.6 * d / blast_radius);
+    if (d >= c.burst) return 0;
+
+    return c.blast * (1 - 0.6 * d / c.burst);
+}
+
+pub fn blastScale(code: u8) f32 {
+    return drone.class(code).blast / drone.class(drone.kamikaze).blast;
 }
 
 pub fn wall(from: Vec3, dir: Vec3, range: f32) f32 {
@@ -117,8 +120,9 @@ pub fn steer(m: *Missile, goal: Vec3, dt: f32) void {
 
 test "kamikaze frames carry the detonator and racers fire faster" {
     try std.testing.expectEqual(Secondary.detonate, Gun.of(drone.kamikaze).secondary);
-    try std.testing.expectEqual(Secondary.missile, Gun.of(drone.lite).secondary);
-    try std.testing.expect(Gun.of(drone.lite).gap < Gun.of(drone.heavy).gap);
-    try std.testing.expect(blastAt(0) > blastAt(5));
-    try std.testing.expectEqual(@as(f32, 0), blastAt(blast_radius));
+    try std.testing.expectEqual(Secondary.missile, Gun.of(drone.racer).secondary);
+    try std.testing.expect(Gun.of(drone.racer).gap < Gun.of(drone.heavy).gap);
+    try std.testing.expect(blastAt(drone.kamikaze, 0) > blastAt(drone.kamikaze, 5));
+    try std.testing.expect(blastAt(drone.warhead, 7) > 0);
+    try std.testing.expectEqual(@as(f32, 0), blastAt(drone.dart, 5));
 }

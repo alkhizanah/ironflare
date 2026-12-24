@@ -290,7 +290,7 @@ pub const Fx = struct {
         propDiscs();
         rl.EndBlendMode();
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
-        armGlow(fx, v);
+        crashSparks(fx, v);
         rl.EndBlendMode();
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlEnableDepthMask();
@@ -710,15 +710,15 @@ fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
 
 fn propDiscs() void {
     for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
-        var discs: [4]dronemodels.Prop = undefined;
+        var discs: [dronemodels.max_hubs]dronemodels.Prop = undefined;
         const n = dronemodels.props(d, &discs);
 
         if (d.whirl < 0.1) continue;
 
         for (discs[0..n], 0..) |p, i| {
             const turn = if (i % 3 == 0) d.spin else -d.spin;
-            const rx = d.b.x.scale(@cos(turn)).add(d.b.z.scale(-@sin(turn)));
-            const rz = d.b.x.scale(@sin(turn)).add(d.b.z.scale(@cos(turn)));
+            const rx = p.b.x.scale(@cos(turn)).add(p.b.z.scale(-@sin(turn)));
+            const rz = p.b.x.scale(@sin(turn)).add(p.b.z.scale(@cos(turn)));
             const a = p.at.sub(rx.scale(p.r)).sub(rz.scale(p.r));
             const b = p.at.add(rx.scale(p.r)).sub(rz.scale(p.r));
             const c = p.at.add(rx.scale(p.r)).add(rz.scale(p.r));
@@ -741,17 +741,7 @@ fn propDiscs() void {
     }
 }
 
-fn armGlow(fx: Fx, v: View) void {
-    for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
-        var spots: [4]Vec3 = undefined;
-        const n = dronemodels.strips(d, &spots);
-        var k: usize = 0;
-
-        while (k + 1 < n) : (k += 2) {
-            streak(fx, v, spots[k], spots[k + 1], 0.03 * d.b.x.length(), .{ 60, 225, 255 }, 0.85);
-        }
-    }
-
+fn crashSparks(fx: Fx, v: View) void {
     for (&dronecrash.sparks) |*s| {
         if (s.life <= 0) continue;
 

@@ -111,11 +111,13 @@ pub fn waveBoss(wave: u16, i: usize) bool {
 
 pub fn waveKind(wave: u16, i: usize) u8 {
     if (waveBoss(wave, i)) return drone.heavy;
+    if (wave >= 6 and i % 9 == 8) return drone.warhead;
+    if (wave >= 4 and i % 9 == 5) return drone.dart;
     if (wave >= 3 and i % 3 == 2) return drone.kamikaze;
-    if (wave >= 2 and i % 4 == 1) return drone.lite;
     if (wave >= 4 and i % 5 == 3) return drone.heavy;
+    if (wave >= 2 and i % 4 == 1) return drone.hunter;
 
-    return drone.lite;
+    return drone.racer;
 }
 
 pub const PilotFlag = struct {
@@ -775,7 +777,7 @@ pub const Match = struct {
 
         if (was.used and !was.human and m.mode == .survival and was.wave_bot and !was.state.destroyed) m.wave_queue += 1;
 
-        m.seats[i] = .{ .used = true, .human = true, .name = name, .kind = drone.lite };
+        m.seats[i] = .{ .used = true, .human = true, .name = name, .kind = drone.racer };
         m.seats[i].team = m.teamFor(i);
         m.seats[i].lives = if (m.mode == .survival) survival_lives else if (m.mode == .missions) mission.lives else 0;
         m.place(i);
@@ -818,7 +820,7 @@ pub const Match = struct {
 
             const skill = 0.45 + m.rand() * 0.3;
 
-            m.seats[k] = .{ .used = true, .kind = @intCast(k % drone.class_count), .bot = dronebot.Bot.init(skill, k), .name = net.nameOf(net.callsigns[k % net.callsigns.len]) };
+            m.seats[k] = .{ .used = true, .kind = drone.botClass(k), .bot = dronebot.Bot.init(skill, k), .name = net.nameOf(net.callsigns[k % net.callsigns.len]) };
             m.seats[k].team = m.teamFor(k);
             m.place(k);
             have += 1;
@@ -895,7 +897,7 @@ pub const Match = struct {
     }
 
     fn shoot(m: *Match, i: usize, from: Vec3, dir: Vec3, radius: f32) void {
-        const range = weapons.blaster_range;
+        const range = drone.class(m.seats[i].kind).reach;
         var t = weapons.wall(from, dir, range);
         var who: ?usize = null;
         var ground: ?usize = null;
@@ -993,7 +995,7 @@ pub const Match = struct {
         for (0..slots) |k| {
             if (!m.enemy(i, k) or !m.alive(k)) continue;
 
-            const amount = weapons.blastAt(m.seats[k].state.pos.sub(at).length());
+            const amount = weapons.blastAt(s.kind, m.seats[k].state.pos.sub(at).length());
 
             if (amount > 0) m.damage(k, @intCast(i), amount);
         }
@@ -1001,7 +1003,7 @@ pub const Match = struct {
         if (m.mode == .missions and s.team == 0) {
             const before = m.field.score;
 
-            m.field.splash(at, target_reach, target_blast, @intCast(i));
+            m.field.splash(at, target_reach, target_blast * weapons.blastScale(s.kind), @intCast(i));
             m.credit(i, before);
         }
 

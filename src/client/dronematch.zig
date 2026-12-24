@@ -38,7 +38,7 @@ pub const Outcome = room.Outcome;
 pub const Fighter = struct {
     live: bool = false,
     team: u8 = 0,
-    kind: dronemodels.Kind = .lite,
+    kind: dronemodels.Kind = .racer,
     state: drone.State = .{},
     bot: dronebot.Bot = .{},
     gun: Gun = .{},
@@ -311,7 +311,7 @@ pub fn begin(want: room.Mode) void {
             timed = true;
             left = match_seconds;
 
-            for (1..count) |i| addBot(i, if (i < 5) 0 else 1, @intCast(i % drone.class_count), 0.45 + rand() * 0.3);
+            for (1..count) |i| addBot(i, if (i < 5) 0 else 1, drone.botClass(i), 0.45 + rand() * 0.3);
         },
         .ffa => {
             phase = .live;
@@ -320,7 +320,7 @@ pub fn begin(want: room.Mode) void {
             timed = true;
             left = match_seconds;
 
-            for (1..count) |i| addBot(i, @intCast(i), @intCast(i % drone.class_count), 0.4 + rand() * 0.35);
+            for (1..count) |i| addBot(i, @intCast(i), drone.botClass(i), 0.4 + rand() * 0.35);
         },
         .survival => {
             phase = .between;
@@ -579,7 +579,8 @@ fn splashGround(i: usize, at: Vec3, radius: f32, amount: f32) void {
 }
 
 pub fn shoot(g: *Game, i: usize, from: Vec3, dir: Vec3, muzzle: Vec3) void {
-    const range = droneweapons.blaster_range;
+    const class = drone.class(dronemodels.code(fighters[i].kind));
+    const range = class.reach;
     var t = droneweapons.wall(from, dir, range);
     var who: ?usize = null;
     var ground: ?usize = null;
@@ -614,7 +615,7 @@ pub fn shoot(g: *Game, i: usize, from: Vec3, dir: Vec3, muzzle: Vec3) void {
         return;
     }
 
-    const amount = droneweapons.blaster_damage * drone.class(dronemodels.code(fighters[i].kind)).damage;
+    const amount = droneweapons.blaster_damage * class.damage;
 
     if (who) |k| {
         damage(g, k, i, amount, from);
@@ -659,8 +660,9 @@ pub fn launch(i: usize, from: Vec3, dir: Vec3) void {
 pub fn detonate(g: *Game, i: usize) void {
     const s = stateOf(i);
     const at = s.pos;
+    const code = dronemodels.code(fighters[i].kind);
 
-    bigBlast(g, at, 4.5);
+    bigBlast(g, at, 4.5 * drone.class(code).burst / drone.class(drone.kamikaze).burst);
 
     if (i == 0) haptics.play(.wreck, 1);
 
@@ -680,12 +682,12 @@ pub fn detonate(g: *Game, i: usize) void {
     for (0..count) |k| {
         if (!enemy(i, k) or !alive(k)) continue;
 
-        const amount = droneweapons.blastAt(stateOf(k).pos.sub(at).length());
+        const amount = droneweapons.blastAt(code, stateOf(k).pos.sub(at).length());
 
         if (amount > 0) damage(g, k, i, amount, at);
     }
 
-    if (striking() and fighters[i].team == 0) splashGround(i, at, room.target_reach, room.target_blast);
+    if (striking() and fighters[i].team == 0) splashGround(i, at, room.target_reach, room.target_blast * droneweapons.blastScale(code));
 
     s.destroyed = true;
     s.health = 0;
@@ -1316,7 +1318,7 @@ pub fn pilot(g: *Game, in: *drone.Input) bool {
         g.yaw += std.math.clamp(wrapped, -drone.yaw_rate * dt, drone.yaw_rate * dt);
         g.pitch += std.math.clamp(tilt, -drone.look_rate * dt, drone.look_rate * dt);
 
-        const firing = d < droneweapons.blaster_range * 0.95 and math.lookDir(g.yaw, g.pitch).dot(dir) > 0.97;
+        const firing = d < drone.class(dronemodels.code(fighters[0].kind)).reach * 0.95 and math.lookDir(g.yaw, g.pitch).dot(dir) > 0.97;
 
         if (firing) strike_fired +%= 1;
 
@@ -1335,7 +1337,16 @@ pub fn draw(r: *gfx.Renderer, alpha: f32, eye: Vec3) void {
         const f = &fighters[i];
         const pos = f.state.prev.lerp(f.state.pos, alpha);
 
-        dronemodels.drawWorld(r, f.kind, pos, dronemodels.basis(f.state), f.spin, eye);
+        dronemodels.drawArmed(r, f.kind, pos, dronemodels.basis(f.state), f.spin, f.gun.missile_wait <= 0, eye);
+    }
+
+    for (&missiles) |*m| {
+        if (!m.active or !gfx.sphereVisible(m.pos, 0.4)) continue;
+
+        const nose = m.vel.normalize();
+        const side = nose.cross(math.up).normalize();
+
+        dronemodels.drawBomb(r, fighters[m.owner].kind, m.pos, .{ .x = side, .y = side.cross(nose), .z = nose.neg() });
     }
 
     if (field.count > 0) strikeart.draw(r, &field, eye);

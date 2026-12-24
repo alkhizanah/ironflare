@@ -11,13 +11,13 @@ const mapselect = @import("mapselect.zig");
 const dronemode = @import("dronemode.zig");
 const dronemissions = @import("dronemissions.zig");
 const dronemodels = @import("dronemodels.zig");
+const dronecards = @import("dronecards.zig");
+const dronecfg = @import("dronecfg.zig");
 
 const Map = shared.terrain.Map;
 const Mode = dronemode.Mode;
 
 const maps = [_]Map{ .desert, .islands, .alpine, .construction, .japan, .forest };
-const cols = mapselect.standard_columns;
-const rows: usize = (maps.len + cols - 1) / cols;
 
 const Choice = struct {
     mode: Mode,
@@ -37,6 +37,7 @@ var map_sel: usize = 0;
 var mode_sel: usize = 0;
 var shot_frames: u32 = 0;
 var online_room = false;
+var cols: usize = mapselect.standard_columns;
 
 fn padId() ?c_int {
     return @import("pads.zig").find();
@@ -46,17 +47,22 @@ fn nextMode(from: usize, dir: i32) usize {
     return @intCast(@mod(@as(i32, @intCast(from)) + dir, @as(i32, modes.len)));
 }
 
+fn rowCount() usize {
+    return (maps.len + cols - 1) / cols;
+}
+
 fn moveMap(sel: usize, dx: i32, dy: i32) usize {
     const n: i32 = maps.len;
+    const wide: i32 = @intCast(cols);
     var i: i32 = @intCast(sel);
 
     if (dx != 0) i = @mod(i + dx, n);
 
     if (dy != 0) {
-        const col = @mod(i, @as(i32, cols));
-        const row = @mod(@divFloor(i, @as(i32, cols)) + dy, @as(i32, rows));
+        const col = @mod(i, wide);
+        const row = @mod(@divFloor(i, wide) + dy, @as(i32, @intCast(rowCount())));
 
-        i = @min(row * @as(i32, cols) + col, n - 1);
+        i = @min(row * wide + col, n - 1);
     }
 
     return @intCast(i);
@@ -71,6 +77,8 @@ const Layout = struct {
     image: f32,
     gap: f32,
     label_h: f32,
+    strip: rl.Rectangle,
+    drone_w: f32,
 };
 
 fn layout(c: frame.Chrome, keyed: bool) Layout {
@@ -86,10 +94,25 @@ fn layout(c: frame.Chrome, keyed: bool) Layout {
     const label_h = 40 * s;
     const grid: rl.Rectangle = .{ .x = c.card.x + side, .y = top + label_h, .width = c.card.width - side * 2 - list_w - between, .height = tall - label_h };
     const list: rl.Rectangle = .{ .x = grid.x + grid.width + between, .y = top + label_h, .width = list_w, .height = tall - label_h };
-    const card_w = @floor((grid.width - gap * (cols - 1)) / cols);
-    const card_h = @floor(@min((grid.height - gap * (rows - 1)) / rows, card_w / 1.25));
+    const drone_w = @floor((grid.width - gap * (dronecards.order.len - 1)) / dronecards.order.len);
+    const least = drone_w * 0.92;
+    const roomy = tileHeight(grid.width, gap, mapselect.standard_columns, 0.8) * 2 + gap + label_h + 12 * s + least <= grid.height;
 
-    return .{ .s = s, .grid = grid, .list = list, .card_w = card_w, .card_h = card_h, .image = card_h - 52 * s, .gap = gap, .label_h = label_h };
+    cols = if (roomy) mapselect.standard_columns else maps.len;
+
+    const many: f32 = @floatFromInt(cols);
+    const lines: f32 = @floatFromInt(rowCount());
+    const card_w = @floor((grid.width - gap * (many - 1)) / many);
+    const left = grid.height - label_h - 12 * s;
+    const card_h = @floor(if (roomy) card_w * 0.8 else @min(card_w, left * 0.47));
+    const maps_h = card_h * lines + gap * (lines - 1);
+    const strip: rl.Rectangle = .{ .x = grid.x, .y = grid.y + maps_h + 12 * s + label_h, .width = grid.width, .height = @floor(@min(left - maps_h, drone_w * 1.12)) };
+
+    return .{ .s = s, .grid = grid, .list = list, .card_w = card_w, .card_h = card_h, .image = card_h - 52 * s, .gap = gap, .label_h = label_h, .strip = strip, .drone_w = drone_w };
+}
+
+fn tileHeight(width: f32, gap: f32, many: f32, ratio: f32) f32 {
+    return @floor((width - gap * (many - 1)) / many) * ratio;
 }
 
 fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {
@@ -185,29 +208,21 @@ fn missionRow(m: Map, r: rl.Rectangle, s: f32, a: f32) void {
     theme.iconWeighted(.chevron, r.x + r.width - arrow, cy, @round(18 * s), 2.4 * s, theme.fade(kit.cream, 0.7 * a));
 }
 
-const kinds = [_]dronemodels.Kind{ .lite, .heavy, .kamikaze };
-
 fn pickDrone(dir: i32) void {
-    const at = std.mem.indexOfScalar(dronemodels.Kind, &kinds, dronemode.kind) orelse 0;
-
-    dronemode.kind = kinds[@intCast(@mod(@as(i32, @intCast(at)) + dir, @as(i32, kinds.len)))];
+    dronemode.kind = dronecards.next(dronemode.kind, dir);
 }
 
-fn droneRow(r: rl.Rectangle, s: f32, a: f32) void {
-    const cy = r.y + r.height / 2;
-    const arrow = 26 * s;
-    const prev: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = arrow * 2, .height = r.height };
-    const next: rl.Rectangle = .{ .x = r.x + r.width - arrow * 2, .y = r.y, .width = arrow * 2, .height = r.height };
+fn droneCards(l: Layout) void {
+    for (0..dronecards.order.len) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const in = theme.reveal(3 + fi * 0.4);
+        const r = in.move(.{ .x = l.strip.x + (l.drone_w + l.gap) * fi, .y = l.strip.y, .width = l.drone_w, .height = l.strip.height });
+        const feel = theme.touched(theme.tag("drone-kind", i), r, false);
 
-    slant.fill(frame.chamfer(frame.box(r), .{ 12 * s, 4 * s, 18 * s, 4 * s }), .solid(theme.fade(kit.cream, 0.05 * a)));
+        if (feel.click) dronemode.kind = dronecards.order[i];
 
-    if (theme.touched(theme.tag("drone-kind", 0), prev, false).click) pickDrone(-1);
-    if (theme.touched(theme.tag("drone-kind", 1), next, false).click) pickDrone(1);
-
-    theme.iconWeighted(.back, r.x + arrow, cy, @round(18 * s), 2.4 * s, theme.fade(kit.cream, 0.7 * a));
-    theme.iconWeighted(.drone, r.x + arrow * 2 + 14 * s, cy, @round(22 * s), 2.4 * s, theme.fade(kit.muted, a));
-    frame.text(theme.bold, dronemodels.label(dronemode.kind), r.x + arrow * 2 + 40 * s, cy, 17 * s, r.width - arrow * 4 - 60 * s, theme.fade(kit.cream, a));
-    theme.iconWeighted(.chevron, r.x + r.width - arrow, cy, @round(18 * s), 2.4 * s, theme.fade(kit.cream, 0.7 * a));
+        dronecards.draw(i, r, l.s, dronecards.order[i] == dronemode.kind, feel.lit > 0.15, in.a);
+    }
 }
 
 fn header(c: frame.Chrome) bool {
@@ -224,6 +239,8 @@ pub fn run(online: bool) ?Map {
     var sky = @import("environmentpicker.zig").Picker.init();
 
     online_room = online;
+    dronecfg.load();
+    dronemode.kind = dronemodels.fromCode(dronecfg.v.drone);
 
     if (std.c.getenv("DF_DRONE_KIND")) |k| dronemode.kind = std.meta.stringToEnum(dronemodels.Kind, std.mem.sliceTo(k, 0)) orelse dronemode.kind;
 
@@ -246,6 +263,13 @@ pub fn run(online: bool) ?Map {
     }
 
     rl.EnableCursor();
+    dronecards.open();
+
+    defer {
+        dronecards.close();
+        dronecfg.v.drone = dronemodels.code(dronemode.kind);
+        dronecfg.save();
+    }
 
     while (!rl.WindowShouldClose()) {
         const dt = rl.GetFrameTime();
@@ -315,6 +339,8 @@ pub fn run(online: bool) ?Map {
 
         section(l.grid.x, l.grid.y, s, "MAP", lead);
         section(l.list.x, l.list.y, s, "MODE", lead);
+        section(l.strip.x, l.strip.y, s, "DRONE", lead);
+        droneCards(l);
 
         for (maps, 0..) |m, i| {
             const col: f32 = @floatFromInt(i % cols);
@@ -346,20 +372,15 @@ pub fn run(online: bool) ?Map {
 
         const below = l.list.y + (row_h + row_gap) * @as(f32, @floatFromInt(modes.len)) + 16 * s;
         const extra: f32 = if (modes[mode_sel].mode == .missions) row_h + row_gap else 0;
-        const fly: rl.Rectangle = .{ .x = l.list.x, .y = @max(below + extra + row_h + row_gap, l.grid.y + l.card_h * rows + l.gap * (rows - 1) - row_h), .width = l.list.width, .height = row_h };
+        const fly: rl.Rectangle = .{ .x = l.list.x, .y = @max(below + extra, l.strip.y + l.strip.height - row_h), .width = l.list.width, .height = row_h };
         const fly_in = theme.reveal(4);
         const fly_r = fly_in.move(fly);
         const fly_feel = theme.touched(theme.tag("drone-fly", 0), fly_r, false);
 
         if (fly_feel.click) choose = true;
 
-        const kind_r: rl.Rectangle = .{ .x = fly.x, .y = fly.y - row_h - row_gap, .width = fly.width, .height = row_h };
-        const kind_in = theme.reveal(4);
-
-        droneRow(kind_in.move(kind_r), s, kind_in.a);
-
         if (modes[mode_sel].mode == .missions) {
-            const pick: rl.Rectangle = .{ .x = fly.x, .y = kind_r.y - row_h - row_gap, .width = fly.width, .height = row_h };
+            const pick: rl.Rectangle = .{ .x = fly.x, .y = fly.y - row_h - row_gap, .width = fly.width, .height = row_h };
             const pin = theme.reveal(4);
 
             missionRow(maps[map_sel], pin.move(pick), s, pin.a);

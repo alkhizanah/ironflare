@@ -119,20 +119,33 @@ roughness/metal/occlusion maps, fork, fender, headlight and bars split to steer 
 (tools/blender/vehicles/fleet/bikes/nightrod/).
 This work is based on "night rod" (https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204) by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
-Drones (drone_heavy, drone_lite, drone_kamikaze) are prepared with tools/blender/vehicles/fleet/dronebake.py: propellers split to
-spin, bodies reduced with meshoptimizer, maps baked onto one atlas with normal and roughness/metal/occlusion maps.
+Drones (drone_*) keep the look of their Sketchfab sources. drone_kamikaze is prepared with tools/blender/vehicles/fleet/dronebake.py,
+the others with tools/cars/drones.py and drones.json: propellers split to spin, meshes reduced with meshoptimizer, nothing remodelled or rebaked.
 
-"Heavy drone" (drone_heavy) is based on "FPV-dron_NonStop" by Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev)
-(https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae), CC-BY-4.0.
-This work is based on "FPV-dron_NonStop" (https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae) by Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"Racing drone" (drone_lite) is based on "Racing drone (Lite Graphics Version)" by BlueMesh (https://sketchfab.com/BlueMesh)
-(https://sketchfab.com/3d-models/racing-drone-lite-graphics-version-370fa7dd443c409789c9b0a2794a61ac), CC-BY-4.0. Blurred
-propeller discs replaced with modelled two-blade propellers.
-This work is based on "Racing drone (Lite Graphics Version)" (https://sketchfab.com/3d-models/racing-drone-lite-graphics-version-370fa7dd443c409789c9b0a2794a61ac) by BlueMesh (https://sketchfab.com/BlueMesh) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Kamikaze drone" (drone_kamikaze) is based on "FPV kamikaze drone Low-poly" by Kvasovich (https://sketchfab.com/Kvasovich)
 (https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7), CC-BY-4.0. Used as is at
 24,451 triangles with its original textures; the three-blade propellers are split out to spin.
 This work is based on "FPV kamikaze drone Low-poly" (https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7) by Kvasovich (https://sketchfab.com/Kvasovich) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Warhead drone" (drone_warhead) is based on "Combat  FPV drone" by Amaranthus_retroflexus (https://sketchfab.com/Amaranthus_retroflexus)
+(https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f), CC-BY-4.0. 39,716 triangles in the source, reduced with meshoptimizer,
+original textures and materials; the three-blade propellers are split out to spin.
+This work is based on "Combat  FPV drone" (https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f) by Amaranthus_retroflexus (https://sketchfab.com/Amaranthus_retroflexus) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Dart drone" (drone_dart) is based on "Realistic FPV Kamikaze Drone" by loundzzz (https://sketchfab.com/loundzzz)
+(https://sketchfab.com/3d-models/realistic-fpv-kamikaze-drone-cd3a5d5aef7041d7a324fe1939cd5e54), CC-BY-4.0. 24,994 triangles in the source, reduced with meshoptimizer,
+original textures and materials; the three-blade propellers are cut from the single mesh to spin.
+This work is based on "Realistic FPV Kamikaze Drone" (https://sketchfab.com/3d-models/realistic-fpv-kamikaze-drone-cd3a5d5aef7041d7a324fe1939cd5e54) by loundzzz (https://sketchfab.com/loundzzz) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Hunter drone" (drone_hunter) is based on "FPV Drone" by PinaPipe (https://sketchfab.com/PinaPipe)
+(https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293), CC-BY-4.0. 27,946 triangles in the source, reduced with meshoptimizer,
+original textures and materials; the propellers are split out to spin, two brand marks on the circuit board are painted over in the board colour.
+This work is based on "FPV Drone" (https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293) by PinaPipe (https://sketchfab.com/PinaPipe) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Heavy drone" (drone_heavy) is based on "Hexacopter UAV – Six-Rotor Multirotor Drone 3D" by mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18)
+(https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d), CC-BY-4.0. 487,824 triangles in the source, reduced with meshoptimizer,
+original textures and materials; faces hidden inside the body are left out, the propellers are split out to spin and the bomb to drop.
+This work is based on "Hexacopter UAV – Six-Rotor Multirotor Drone 3D" (https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d) by mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Racer drone" (drone_racer) is based on "Dji FPV by SDC -  High performance drone" by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04)
+(https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783), CC-BY-4.0. 429,806 triangles in the source, reduced with meshoptimizer,
+original textures and materials; faces hidden inside the body are left out, the propellers are split out to spin, the lettering and emblem pieces are removed.
+This work is based on "Dji FPV by SDC -  High performance drone" (https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783) by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
 Optional car environment candidates (tools/carenv.py --hdri, not shipped): Poly Haven HDRIs studio_small_03, photo_studio_01, pedestrian_overpass, brown_photostudio_02 and parking_garage, CC0 (https://polyhaven.com/hdris).
 

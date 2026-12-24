@@ -63,7 +63,7 @@ const controller_dive = [_]hud.Key{
 };
 
 pub fn binds(pad: bool) []const hud.Key {
-    if (dronemode.kind == .kamikaze) return if (pad) &controller_dive else &keyboard_dive;
+    if (dronematch.kamikaze(0)) return if (pad) &controller_dive else &keyboard_dive;
 
     return if (pad) &controller else &keyboard;
 }

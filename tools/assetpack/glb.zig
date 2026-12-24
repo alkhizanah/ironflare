@@ -1197,7 +1197,8 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
         for (etc_slots, 0..) |slot, k| {
             const normal = std.mem.eql(u8, slot.key, "normalTexture");
             const added_normal = normal and (authored_vehicle or frontier_section);
-            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal) continue;
+            const drone_map = !normal and std.mem.startsWith(u8, rel, "cars/drone_");
+            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal and !drone_map) continue;
 
             const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
             const ref = field(holder, slot.key) orelse continue;

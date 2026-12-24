@@ -23,7 +23,7 @@ pub const card_after: f32 = 2.6;
 
 const gravity: f32 = 9.81;
 const smoke_for: f32 = 9;
-const whirl_side = 128;
+const whirl_side = 256;
 
 const Blade = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, b: Basis = .world, axis: Vec3 = .{ .y = 1 }, spin: f32 = 0, still: bool = false };
 
@@ -33,10 +33,10 @@ pub var on = false;
 pub var age: f32 = 0;
 pub var sparks: [48]Spark = @splat(.{});
 
-var kind: dronemodels.Kind = .lite;
+var kind: dronemodels.Kind = .racer;
 var body: Basis = .world;
 var turn: Vec3 = .{};
-var blades: [4]Blade = @splat(.{});
+var blades: [dronemodels.max_hubs]Blade = @splat(.{});
 var flung: usize = 0;
 var burst = false;
 var normal: Vec3 = .{ .y = 1 };
@@ -101,7 +101,7 @@ pub fn begin(g: *Game, st: *const drone.State, of: dronemodels.Kind, look: Basis
         const at = dronemodels.hubAt(of, i, st.pos, look);
         const out = at.sub(st.pos).normalize();
 
-        b.* = .{ .pos = at, .b = look, .axis = any(1).add(.{ .y = 0.2 }).normalize(), .spin = 14 + rand() * 26, .vel = speed.scale(0.25).add(out.scale(3 + rand() * 4)).add(hit.scale(3 + rand() * 4)).add(.{ .y = 1.5 + rand() * 2.5 }) };
+        b.* = .{ .pos = at, .b = dronemodels.hubBasis(kind, i, look), .axis = any(1).add(.{ .y = 0.2 }).normalize(), .spin = 14 + rand() * 26, .vel = speed.scale(0.25).add(out.scale(3 + rand() * 4)).add(hit.scale(3 + rand() * 4)).add(.{ .y = 1.5 + rand() * 2.5 }) };
     }
 
     for (&sparks) |*s| {
@@ -325,14 +325,15 @@ pub fn whirlTexture() rl.Texture2D {
             const x = (@as(f32, @floatFromInt(i)) + 0.5) / whirl_side * 2 - 1;
             const y = (@as(f32, @floatFromInt(j)) + 0.5) / whirl_side * 2 - 1;
             const r = @sqrt(x * x + y * y);
-            const a = std.math.atan2(y, x) * 1.5;
-            const near = @abs(@sin(a));
-            const blade = @exp(-near * near * 11) * math.clamp01((r - 0.1) / 0.08);
-            const haze = 0.13 + 0.12 * math.clamp01(@sin(a) * @cos(a) * 2.2);
-            const inside = math.clamp01((0.985 - r) / 0.03) * math.clamp01((r - 0.12) / 0.06);
-            const rim = @exp(-(r - 0.945) * (r - 0.945) / 0.0009) * 0.4;
-            const alpha = @min(1, inside * (haze + 0.62 * blade + rim));
-            const tone = (haze * 205 + 0.62 * blade * 58 + rim * 225) / @max(0.01, haze + 0.62 * blade + rim);
+            const lap = std.math.atan2(y, x) * 1.5 / std.math.pi;
+            const tail = lap - @floor(lap);
+            const front = math.clamp01(tail / 0.05);
+            const blade = 0.8 * @exp(-tail * 6.5) * front * math.clamp01((r - 0.08) / 0.1);
+            const rim = 0.08 * math.clamp01((r - 0.9) / 0.05);
+            const haze = 0.16 + rim;
+            const inside = math.clamp01((0.985 - r) / 0.03) * math.clamp01((r - 0.1) / 0.06);
+            const alpha = inside * (1 - (1 - haze) * (1 - blade));
+            const tone = (haze * 142 + blade * 36) / (haze + blade);
             const at = (j * whirl_side + i) * 4;
 
             pixels[at] = @intFromFloat(tone);

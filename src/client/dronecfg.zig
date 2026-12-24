@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const assets = @import("assets.zig");
 const settings = @import("settings.zig");
+const drone = @import("shared").drone;
 
 const phone = assets.mobile;
 
@@ -29,6 +30,7 @@ pub const Values = struct {
     noise: f32 = if (phone) 0 else 0.35,
     blocks: f32 = if (phone) 0 else 0.4,
     blur: f32 = if (phone) 0 else 0.35,
+    drone: u8 = drone.racer,
 };
 
 pub var v: Values = .{};
@@ -79,6 +81,7 @@ fn take(comptime field: []const u8, word: []const u8) void {
 
     switch (@TypeOf(slot.*)) {
         bool => slot.* = std.mem.eql(u8, word, "1"),
+        u8 => slot.* = std.fmt.parseInt(u8, word, 10) catch return,
         else => {
             const got = std.fmt.parseFloat(f32, word) catch return;
 
@@ -88,6 +91,8 @@ fn take(comptime field: []const u8, word: []const u8) void {
 }
 
 fn tidy() void {
+    if (v.drone >= drone.class_count) v.drone = drone.racer;
+
     v.fov = std.math.clamp(v.fov, 70, 105);
     v.stick_size = std.math.clamp(v.stick_size, 0.7, 1.4);
     v.stick_opacity = std.math.clamp(v.stick_opacity, 0.2, 1);
@@ -106,6 +111,7 @@ pub fn write(buf: []u8) [:0]const u8 {
         const value = @field(v, field);
         const line = switch (@TypeOf(value)) {
             bool => std.fmt.bufPrint(buf[at..], "{s}={d}\n", .{ field, @intFromBool(value) }),
+            u8 => std.fmt.bufPrint(buf[at..], "{s}={d}\n", .{ field, value }),
             else => std.fmt.bufPrint(buf[at..], "{s}={d:.3}\n", .{ field, value }),
         } catch break;
 
@@ -129,7 +135,7 @@ pub fn save() void {
 }
 
 pub fn reset() void {
-    v = .{};
+    v = .{ .drone = v.drone };
 }
 
 test "drone view settings survive a save and a load" {
@@ -137,7 +143,7 @@ test "drone view settings survive a save and a load" {
 
     defer v = before;
 
-    v = .{ .fov = 99, .noise = 0.25, .show_map = false, .climb_look = false };
+    v = .{ .fov = 99, .noise = 0.25, .show_map = false, .climb_look = false, .drone = drone.warhead };
 
     const want = v;
     var buf: [1024]u8 = undefined;
@@ -151,4 +157,14 @@ test "drone view settings survive a save and a load" {
     parse("fov=900\nnoise=nan\nblur=4\n");
 
     try std.testing.expect(v.fov == 105 and v.noise == 0.25 and v.blur == 1);
+
+    for ([_][]const u8{ "drone=6\n", "drone=99\n" }) |old| {
+        parse(old);
+
+        try std.testing.expectEqual(drone.racer, v.drone);
+    }
+
+    parse("drone=2\ndrone=lite\n");
+
+    try std.testing.expectEqual(drone.kamikaze, v.drone);
 }

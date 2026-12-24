@@ -1,0 +1,11 @@
+Model Information:
+* title:	FPV Drone
+* source:	https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293
+* author:	PinaPipe (https://sketchfab.com/PinaPipe)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "FPV Drone" (https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293) by PinaPipe (https://sketchfab.com/PinaPipe) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

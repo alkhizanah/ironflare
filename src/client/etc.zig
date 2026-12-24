@@ -51,7 +51,7 @@ pub fn apply(model: rl.Model, path: []const u8) void {
             }
         }
 
-        if (std.mem.indexOf(u8, stem, "guns/") != null) emission(&model.materials[j].maps[rl.MATERIAL_MAP_EMISSION], stem, j);
+        if (std.mem.indexOf(u8, stem, "guns/") != null or std.mem.indexOf(u8, stem, "/drone_") != null) emission(&model.materials[j].maps[rl.MATERIAL_MAP_EMISSION], stem, j);
     }
 }
 

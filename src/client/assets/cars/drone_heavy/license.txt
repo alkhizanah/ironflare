@@ -1,4 +1,11 @@
-title: FPV-dron_NonStop
-source: https://sketchfab.com/3d-models/fpv-dron-nonstop-c75dea6e3ae441ac87f292efb17f5bae
-author: Viktor.Zhuravlev (https://sketchfab.com/Viktor.Zhuravlev)
-license: CC Attribution
+Model Information:
+* title:	Hexacopter UAV – Six-Rotor Multirotor Drone 3D
+* source:	https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d
+* author:	mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Hexacopter UAV – Six-Rotor Multirotor Drone 3D" (https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d) by mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

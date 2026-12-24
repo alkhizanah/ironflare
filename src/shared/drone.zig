@@ -56,18 +56,33 @@ pub const Class = struct {
     gap: f32,
     ram: bool = false,
     grip: f32 = 1,
+    blast: f32 = 130,
+    burst: f32 = 6.5,
+    reach: f32 = 110,
 };
 
 pub const heavy: u8 = 0;
-pub const lite: u8 = 1;
+pub const racer: u8 = 1;
 pub const kamikaze: u8 = 2;
-pub const class_count = 3;
+pub const warhead: u8 = 3;
+pub const dart: u8 = 4;
+pub const hunter: u8 = 5;
+pub const class_count = 6;
 
 pub const classes = [class_count]Class{
     .{ .hull = 140, .shield = 120, .pace = 0.85, .damage = 1.2, .gap = 0.12 },
     .{ .hull = 75, .shield = 80, .pace = 1.18, .damage = 0.8, .gap = 0.075 },
     .{ .hull = 80, .shield = 60, .pace = 1.12, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 1.8 },
+    .{ .hull = 110, .shield = 70, .pace = 0.98, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 1.6, .blast = 190, .burst = 9 },
+    .{ .hull = 60, .shield = 45, .pace = 1.28, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 2, .blast = 100, .burst = 5 },
+    .{ .hull = 100, .shield = 95, .pace = 1, .damage = 1.45, .gap = 0.16, .reach = 170 },
 };
+
+const lineup = [_]u8{ heavy, racer, kamikaze, hunter, racer, dart, heavy, hunter, warhead };
+
+pub fn botClass(i: usize) u8 {
+    return lineup[i % lineup.len];
+}
 
 pub fn class(code: u8) Class {
     return classes[code % class_count];
@@ -610,19 +625,46 @@ test "classes change hull, shield and pace" {
     terrain.current = .facility;
 
     var tank = spawnAt(-70, 0, 25, std.math.pi / 2.0);
-    var racer = spawnAt(-70, 20, 25, std.math.pi / 2.0);
+    var quick = spawnAt(-70, 20, 25, std.math.pi / 2.0);
 
     equip(&tank, heavy);
-    equip(&racer, lite);
+    equip(&quick, racer);
 
     try testing.expectEqual(@as(f32, 140), tank.health);
-    try testing.expectEqual(@as(f32, 75), racer.health);
+    try testing.expectEqual(@as(f32, 75), quick.health);
 
     run(&tank, .{ .forward = 1 }, 2);
-    run(&racer, .{ .forward = 1 }, 2);
+    run(&quick, .{ .forward = 1 }, 2);
 
-    try testing.expect(flat(racer.vel) > flat(tank.vel) + 5);
+    try testing.expect(flat(quick.vel) > flat(tank.vel) + 5);
     try testing.expect(class(kamikaze).ram);
+}
+
+test "the three ram drones trade blast for pace and a third of the bots ram" {
+    const mid = class(kamikaze);
+    const big = class(warhead);
+    const fast = class(dart);
+
+    try testing.expect(big.ram and fast.ram and !class(hunter).ram);
+    try testing.expect(big.blast > mid.blast and mid.blast > fast.blast);
+    try testing.expect(big.burst > mid.burst and mid.burst > fast.burst);
+    try testing.expect(big.pace < mid.pace and mid.pace < fast.pace);
+    try testing.expect(class(hunter).reach > class(heavy).reach);
+
+    var rams: usize = 0;
+    var seen: [class_count]bool = @splat(false);
+
+    for (0..lineup.len) |i| {
+        const code = botClass(i);
+
+        seen[code] = true;
+
+        if (class(code).ram) rams += 1;
+    }
+
+    try testing.expectEqual(lineup.len / 3, rams);
+
+    for (seen) |s| try testing.expect(s);
 }
 
 test "a fast dive into the ground hurts and a shallow graze does not" {
