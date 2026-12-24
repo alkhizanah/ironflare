@@ -30,7 +30,6 @@ const table = [_]Entry{
     .{ .weapon = "Scorch", .style = .{ .shape = .heat, .edge = .{ 255, 96, 20 }, .width = 0.1, .life = 0.1, .flash = 0.8, .mark = 0.8 } },
     .{ .weapon = "Murmur", .style = .{ .shape = .pulse, .edge = .{ 255, 44, 40 }, .width = 0.03, .life = 0.08, .flash = 0.35, .mark = 0.6 } },
     .{ .weapon = "Zenith", .style = .{ .edge = .{ 255, 40, 36 }, .width = 0.075, .life = 0.34, .flash = 1.1, .mark = 1.5 } },
-    .{ .weapon = "Bulwark", .style = .{ .shape = .pulse, .edge = .{ 255, 52, 34 }, .width = 0.06, .life = 0.13 } },
     .{ .weapon = "Harrow", .style = .{ .edge = .{ 60, 240, 255 }, .width = 0.06, .life = 0.28, .flash = 1, .mark = 1.3 } },
 };
 

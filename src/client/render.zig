@@ -933,6 +933,8 @@ var aim_optic: ?gunart.Mount = null;
 pub var scope_relief: f32 = 0.1;
 pub var ads_back: f32 = 0;
 var ads_slide: f32 = 0;
+const scope_near: f32 = 0.05;
+var ads_open = false;
 var ads_irons: ?gunart.Irons = null;
 pub var vm_down: f32 = -0.015;
 pub var l_roll: f32 = 0;
@@ -1132,10 +1134,10 @@ pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.co
 }
 
 fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, pose: Pose, rp: ?reload.Pose, kind: reload.Kind, loaded: bool) void {
-    const whole = art.view orelse art.body;
+    const whole = (if (rp == null and ads_open) art.open else null) orelse art.view orelse art.body;
 
     if (rp == null and (kind != .rocket or loaded)) {
-        if (art.view) |m| return drawArt(r, models, art, m, weapon, pose.origin, pose.basis, 1);
+        if (art.view != null) return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
     }
 
     if (kind == .single) {
@@ -2549,11 +2551,12 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
     scopeSetup(aim_art);
     ads_back = held_art.back;
     ads_irons = held_art.irons;
+    ads_open = g.ads > 0.35;
     ads_slide = if (g.arsenal.spec().class == .pistol) pistol_ads_slide * g.ads else 0;
 
     if (g.arsenal.spec().class == .special) scope_eyepiece = null;
 
-    gfx.vm_near = if (scope_eyepiece != null) 0.02 + @max(0, scope_relief - 0.05) * math.clamp01((g.ads - 0.4) / 0.4) else 0.02;
+    gfx.vm_near = if (scope_eyepiece != null) 0.02 + @max(0, scope_relief - 0.035) * math.clamp01((g.ads - 0.4) / 0.4) else if (held_art.open != null) std.math.lerp(0.02, scope_near, math.clamp01((g.ads - 0.4) / 0.4)) else 0.02;
     r.viewmodelProjection();
 
     const rp = reloadPose(g, held_art);

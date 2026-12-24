@@ -301,13 +301,6 @@ guns/Mid_Buzz.lod1.glb
 guns/Mid_Buzz.lod2.glb
 guns/Mid_Buzz.near.glb
 guns/Mid_Buzz.vm12.glb
-@gun Hornet
-guns/Mid_Hornet.glb
-guns/Mid_Hornet.glb
-guns/Mid_Hornet.lod1.glb
-guns/Mid_Hornet.lod2.glb
-guns/Mid_Hornet.near.glb
-guns/Mid_Hornet.vm12.glb
 @gun Whip
 guns/Mid_Whip.glb
 guns/Mid_Whip.glb
@@ -420,13 +413,6 @@ guns/Mid_Sturm.lod1.glb
 guns/Mid_Sturm.lod2.glb
 guns/Mid_Sturm.near.glb
 guns/Mid_Sturm.vm12.glb
-@gun Hush
-guns/Mid_Hush.glb
-guns/Mid_Hush.glb
-guns/Mid_Hush.lod1.glb
-guns/Mid_Hush.lod2.glb
-guns/Mid_Hush.near.glb
-guns/Mid_Hush.vm12.glb
 @gun Ranger
 guns/Mid_Ranger.glb
 guns/Mid_Ranger.glb
@@ -506,12 +492,6 @@ guns/Mid_Zenith.glb
 guns/Mid_Zenith.lod1.glb
 guns/Mid_Zenith.lod2.glb
 guns/Mid_Zenith.near.glb
-@gun Bulwark
-guns/Mid_Bulwark.glb
-guns/Mid_Bulwark.glb
-guns/Mid_Bulwark.lod1.glb
-guns/Mid_Bulwark.lod2.glb
-guns/Mid_Bulwark.near.glb
 @gun Harrow
 guns/Mid_Harrow.glb
 guns/Mid_Harrow.glb

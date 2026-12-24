@@ -32,6 +32,7 @@ pub const Art = struct {
     body: ?rl.Model = null,
     bare: ?rl.Model = null,
     view: ?rl.Model = null,
+    open: ?rl.Model = null,
     lods: [2]?rl.Model = .{ null, null },
     extra: ?Part = null,
     top: f32 = 0.03,
@@ -53,6 +54,21 @@ pub const Irons = struct {
     front: Vec3,
     relief: f32,
     roll: f32 = 0,
+    scope: ?Scope = null,
+};
+
+pub const Scope = struct {
+    back: f32,
+    ahead: f32,
+    bore: f32,
+    face: f32 = 0,
+    side: f32 = 1,
+    up: f32 = 1,
+    down: f32 = 1,
+    round: f32 = 0,
+    glass: [2]f32 = .{ 0, 0 },
+    beyond: f32 = -9,
+    base: f32 = 0,
 };
 
 pub const Mount = struct {
@@ -172,6 +188,92 @@ fn clearBore(part: rl.Mesh, info: OpticInfo) c_int {
     rl.UpdateMeshBuffer(part, rlgl.RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES, indices.ptr, @intCast(indices.len * @sizeOf(u16)), 0);
 
     return @intCast(kept);
+}
+
+fn openScope(model: rl.Model, sights: Irons, scope: Scope) ?rl.Model {
+    const count: usize = @intCast(model.meshCount);
+    const memory = rl.MemAlloc(@intCast(count * @sizeOf(rl.Mesh))) orelse return null;
+    const meshes: [*]rl.Mesh = @ptrCast(@alignCast(memory));
+    const eye: Vec3 = .{ .x = sights.rear.x, .y = sights.rear.y, .z = sights.rear.z + sights.relief };
+
+    for (model.meshes[0..count], 0..) |part, i| {
+        meshes[i] = part;
+        meshes[i].triangleCount = clearScope(part, eye, scope);
+    }
+
+    var out = model;
+
+    out.meshes = meshes;
+
+    return out;
+}
+
+fn clearScope(part: rl.Mesh, eye: Vec3, scope: Scope) c_int {
+    if (part.indices == null or part.vertices == null) return part.triangleCount;
+
+    const count: usize = @intCast(part.triangleCount);
+    const indices = part.indices[0 .. 3 * count];
+    var kept: usize = 0;
+
+    for (0..count) |t| {
+        const tri = indices[3 * t ..][0..3].*;
+        var p: [3]Vec3 = undefined;
+
+        for (&p, tri) |*out, v| {
+            const at = part.vertices[3 * @as(usize, v) ..][0..3];
+
+            out.* = .{ .x = at[0] - eye.x, .y = at[1] - eye.y, .z = at[2] - eye.z };
+        }
+
+        if (blocksScope(p, eye, scope)) continue;
+
+        @memcpy(indices[3 * t ..][0..3], indices[3 * kept ..][0..3]);
+        @memcpy(indices[3 * kept ..][0..3], &tri);
+        kept += 1;
+    }
+
+    if (kept < count) rl.UpdateMeshBuffer(part, rlgl.RL_DEFAULT_SHADER_ATTRIB_LOCATION_INDICES, indices.ptr, @intCast(indices.len * @sizeOf(u16)), 0);
+
+    return @intCast(kept);
+}
+
+fn blocksScope(p: [3]Vec3, eye: Vec3, scope: Scope) bool {
+    for (p) |v| {
+        if (v.z + eye.z > scope.back or v.z + eye.z < scope.ahead) return false;
+    }
+
+    const normal = p[1].sub(p[0]).cross(p[2].sub(p[0]));
+    const flat = @abs(normal.z) > 0.75 * normal.length();
+    const bore = if (flat) @max(scope.bore, scope.face) else scope.bore;
+    var inside = flat;
+    var lens = flat;
+    var hidden = true;
+
+    for (p) |v| {
+        const d = -v.z;
+        const z = v.z + eye.z;
+
+        lens = lens and z > scope.glass[0] and z < scope.glass[1];
+        hidden = hidden and z < scope.beyond and v.y + eye.y > scope.base;
+
+        inside = inside and @abs(v.x) < scope.side * d and v.y < scope.up * d and -v.y < scope.down * d and @sqrt(v.x * v.x + v.y * v.y) < scope.round * d;
+    }
+
+    if (inside or lens or hidden) return true;
+
+    const steps = 9;
+
+    for (0..steps) |i| {
+        for (0..steps - i) |j| {
+            const a = @as(f32, @floatFromInt(i)) / (steps - 1);
+            const b = @as(f32, @floatFromInt(j)) / (steps - 1);
+            const at = p[0].scale(1 - a - b).add(p[1].scale(a)).add(p[2].scale(b));
+
+            if (@sqrt(at.x * at.x + at.y * at.y) < -bore * at.z) return true;
+        }
+    }
+
+    return false;
 }
 
 pub fn aimed(o: Mount) Mount {
@@ -365,7 +467,6 @@ const plans = [_]Plan{
     .{ .weapon = "Nine", .file = "Mid_Nine", .sight = .{ 0.0675, -0.045 } },
     .{ .weapon = "Hand Cannon", .file = "Mid_HandCannon", .sight = .{ 0.061, -0.048 } },
     .{ .weapon = "Buzz", .file = "Mid_Buzz", .sight = .{ 0.092, -0.34 } },
-    .{ .weapon = "Hornet", .file = "Mid_Hornet", .length = 0.5, .sight = .{ 0.095, -0.19 }, .back = 0.3 },
     .{ .weapon = "Whip", .file = "Mid_Whip" },
     .{ .weapon = "Liner", .file = "Mid_Liner" },
     .{ .weapon = "Brick", .file = "Mid_Brick", .irons = .{ .rear = .{ .x = -0.0077, .y = 0.1355, .z = -0.47 }, .front = .{ .x = -0.0111, .y = 0.14025, .z = -0.855 }, .relief = 0.3 } },
@@ -383,21 +484,19 @@ const plans = [_]Plan{
     .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
     .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.22 } },
     .{ .weapon = "Relic", .file = "Mid_Sturm", .irons = .{ .rear = .{ .x = -0.007, .y = 0.1567, .z = -0.465 }, .front = .{ .x = 0.0058, .y = 0.1567, .z = -0.855 }, .relief = 0.23, .roll = 0.099 } },
-    .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
     .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
     .{ .weapon = "Breacher", .file = "Mid_Breacher", .sight = .{ 0.08, -0.4 } },
     .{ .weapon = "Prism", .file = "Mid_Prism", .axis = 0.0416, .irons = .{ .rear = .{ .y = 0.16, .z = -0.2 }, .front = .{ .y = 0.16, .z = -0.6 }, .relief = 0.3 } },
-    .{ .weapon = "Needle", .file = "Mid_Needle", .axis = 0.0408, .lift = 0.01313, .irons = .{ .rear = .{ .y = 0.123, .z = -0.2 }, .front = .{ .y = 0.123, .z = -0.6 }, .relief = 0.25 } },
-    .{ .weapon = "Coil", .file = "Mid_Coil", .axis = 0.0902, .lift = -0.03392, .irons = .{ .rear = .{ .y = 0.143, .z = -0.2 }, .front = .{ .y = 0.143, .z = -0.6 }, .relief = 0.22 } },
+    .{ .weapon = "Needle", .file = "Mid_Needle", .axis = 0.0408, .lift = 0.01313, .irons = .{ .rear = .{ .y = 0.1075, .z = -0.264 }, .front = .{ .y = 0.1075, .z = -0.564 }, .relief = 0.17, .scope = .{ .back = -0.2, .ahead = -0.45, .bore = 0.03, .glass = .{ -0.2675, -0.2625 }, .beyond = -0.288, .base = 0.062 } } },
+    .{ .weapon = "Coil", .file = "Mid_Coil", .axis = 0.0902, .lift = -0.03392, .irons = .{ .rear = .{ .y = 0.1235, .z = -0.263 }, .front = .{ .y = 0.1235, .z = -0.563 }, .relief = 0.17, .scope = .{ .back = -0.2, .ahead = -0.46, .bore = if (assets.mobile) 0.057 else 0.07 } } },
     .{ .weapon = "Quartet", .file = "Mid_Quartet", .irons = .{ .rear = .{ .y = 0.137, .z = -0.2 }, .front = .{ .y = 0.137, .z = -0.6 }, .relief = 0.22 } },
-    .{ .weapon = "Redline", .file = "Mid_Redline", .lift = 0.01755, .irons = .{ .rear = .{ .y = 0.17, .z = -0.2 }, .front = .{ .y = 0.17, .z = -0.6 }, .relief = 0.22 } },
+    .{ .weapon = "Redline", .file = "Mid_Redline", .lift = 0.01755, .irons = .{ .rear = .{ .y = 0.1405, .z = -0.312 }, .front = .{ .y = 0.1405, .z = -0.612 }, .relief = 0.17, .scope = .{ .back = -0.29, .ahead = -0.48, .bore = 0.07, .face = 0.084, .round = 0.084 } } },
     .{ .weapon = "Lancet", .file = "Mid_Lancet", .irons = .{ .rear = .{ .y = 0.112, .z = -0.37 }, .front = .{ .y = 0.112, .z = -0.65 }, .relief = 0.12 } },
     .{ .weapon = "Twinrail", .file = "Mid_Twinrail", .axis = 0.0528, .irons = .{ .rear = .{ .y = 0.16, .z = -0.2 }, .front = .{ .y = 0.16, .z = -0.6 }, .relief = 0.42 } },
     .{ .weapon = "Spark", .file = "Mid_Spark", .length = 0.32, .irons = .{ .rear = .{ .y = 0.106, .z = -0.13 }, .front = .{ .y = 0.106, .z = -0.255 }, .relief = 0.3 } },
-    .{ .weapon = "Scorch", .file = "Mid_Scorch", .length = 0.95, .axis = 0.2332, .irons = .{ .rear = .{ .y = 0.172, .z = -0.2 }, .front = .{ .y = 0.172, .z = -0.6 }, .relief = 0.26 } },
+    .{ .weapon = "Scorch", .file = "Mid_Scorch", .length = 0.95, .axis = 0.2332, .irons = .{ .rear = .{ .y = 0.1405, .z = -0.3 }, .front = .{ .y = 0.1405, .z = -0.6 }, .relief = 0.17, .scope = .{ .back = -0.28, .ahead = -0.45, .bore = 0.055, .round = 0.066 } } },
     .{ .weapon = "Murmur", .file = "Mid_Murmur", .axis = 0.0531, .irons = .{ .rear = .{ .y = 0.143, .z = -0.2 }, .front = .{ .y = 0.143, .z = -0.6 }, .relief = 0.2 } },
     .{ .weapon = "Zenith", .file = "Mid_Zenith", .irons = .{ .rear = .{ .y = 0.1, .z = -0.26 }, .front = .{ .y = 0.1, .z = -0.67 }, .relief = 0.12 } },
-    .{ .weapon = "Bulwark", .file = "Mid_Bulwark", .axis = 0.0264, .irons = .{ .rear = .{ .y = 0.141, .z = -0.2 }, .front = .{ .y = 0.141, .z = -0.6 }, .relief = 0.165 } },
     .{ .weapon = "Harrow", .file = "Mid_Harrow", .irons = .{ .rear = .{ .y = 0.15, .z = -0.24 }, .front = .{ .y = 0.15, .z = -0.385 }, .relief = 0.12 } },
 };
 
@@ -1265,6 +1364,10 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
 
     if (assets.mobile and mid and held.meshes == model.meshes) {
         for (model.meshes[0..@intCast(model.meshCount)]) |part| orderViewMesh(part);
+    }
+
+    if (plan.irons) |sights| {
+        if (sights.scope) |scope| arts[index].open = openScope(held, sights, scope);
     }
 
     arts[index].mag = gunmag.split(held, &parts, index);

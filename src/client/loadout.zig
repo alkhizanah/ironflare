@@ -476,12 +476,10 @@ pub const Loadout = struct {
     }
 
     fn renderGun(l: *const Loadout, icons: *const icons_mod.Icons, w: u8) void {
-        const col = ui.rarity[0];
         const t: f32 = @floatCast(rl.GetTime());
         const yaw = 0.42 + @sin(t * 0.7) * 0.32 + l.spin * 0.6;
-        const rim = [3]f32{ @as(f32, @floatFromInt(col.r)) / 255, @as(f32, @floatFromInt(col.g)) / 255, @as(f32, @floatFromInt(col.b)) / 255 };
 
-        icons.renderLive(w, yaw, rim);
+        icons.renderLive(w, yaw);
     }
 
     fn drawCarousel(l: *const Loadout, icons: *const icons_mod.Icons, lay: Layout, list: List, e: f32, equipped: ?Held) void {

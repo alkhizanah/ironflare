@@ -21,7 +21,6 @@ PROFILES = {
     "Nine": ("graphite", "rubber", "flutes"),
     "HandCannon": ("nickel", "walnut", "flutes"),
     "Buzz": ("petrol", "rubber", "vents"),
-    "Hornet": ("bronze", "graphite", "flutes"),
     "Whip": ("slate", "khaki", "vents"),
     "Brick": ("graphite", "walnut", "rail"),
     "TriShot": ("olive", "slate", "vents"),
@@ -37,7 +36,6 @@ PROFILES = {
     "Farsight": ("slate", "olive", "rail"),
     "Nagant": ("nickel", "walnut", "flutes"),
     "Sturm": ("graphite", "walnut", "vents"),
-    "Hush": ("petrol", "slate", "rail"),
     "Ranger": ("bronze", "walnut", "flutes"),
     "Breacher": ("graphite", "olive", "vents"),
 }

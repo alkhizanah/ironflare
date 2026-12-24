@@ -525,7 +525,7 @@ if MODE == "fit":
 
 
 GUNS = [
-    ("Mid_Nine", 0.24, 1, "pistol"), ("Mid_HandCannon", 0.24, 1, "pistol"), ("Mid_Buzz", 0.68, -1, "smg"), ("Mid_Hornet", 0.68, 1, "smg"),
+    ("Mid_Nine", 0.24, 1, "pistol"), ("Mid_HandCannon", 0.24, 1, "pistol"), ("Mid_Buzz", 0.68, -1, "smg"),
     ("Mid_Whip", 0.68, 1, "smg"), ("Mid_Liner", 1.04, 1, "rifle"), ("Mid_Brick", 1.04, 1, "rifle"), ("Mid_TriShot", 1.04, 1, "rifle"),
     ("Mid_ScoutCarbine", 1.04, 1, "rifle"), ("Mid_Bruiser", 1.04, 1, "rifle"), ("Mid_Marksman", 1.12, 1, "dmr"), ("Mid_Tapper", 1.12, 1, "dmr"),
     ("Mid_Longshot", 1.3, 1, "sniper"), ("Mid_Scatter", 1.1, 1, "shotgun"),

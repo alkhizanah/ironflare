@@ -72,17 +72,6 @@ guns/Mid_Buzz.m4r.etc
 guns/Mid_Buzz.m5r.etc
 guns/Mid_Buzz.lod1.glb
 guns/Mid_Buzz.lod2.glb
-@gun Hornet
-guns/Mid_Hornet.glb
-guns/Mid_Hornet.m1.etc
-guns/Mid_Hornet.m1n.etc
-guns/Mid_Hornet.m2.etc
-guns/Mid_Hornet.m2n.etc
-guns/Mid_Hornet.glb
-guns/Mid_Hornet.m1r.etc
-guns/Mid_Hornet.m2r.etc
-guns/Mid_Hornet.lod1.glb
-guns/Mid_Hornet.lod2.glb
 @gun Whip
 guns/Mid_Whip.glb
 guns/Mid_Whip.m1.etc
@@ -267,26 +256,6 @@ guns/Mid_Sturm.m3r.etc
 guns/Mid_Sturm.m4r.etc
 guns/Mid_Sturm.lod1.glb
 guns/Mid_Sturm.lod2.glb
-@gun Hush
-guns/Mid_Hush.glb
-guns/Mid_Hush.m1.etc
-guns/Mid_Hush.m1n.etc
-guns/Mid_Hush.m2.etc
-guns/Mid_Hush.m2n.etc
-guns/Mid_Hush.m3.etc
-guns/Mid_Hush.m3n.etc
-guns/Mid_Hush.m4.etc
-guns/Mid_Hush.m4n.etc
-guns/Mid_Hush.m5.etc
-guns/Mid_Hush.m5n.etc
-guns/Mid_Hush.glb
-guns/Mid_Hush.m1r.etc
-guns/Mid_Hush.m2r.etc
-guns/Mid_Hush.m3r.etc
-guns/Mid_Hush.m4r.etc
-guns/Mid_Hush.m5r.etc
-guns/Mid_Hush.lod1.glb
-guns/Mid_Hush.lod2.glb
 @gun Ranger
 guns/Mid_Ranger.glb
 guns/Mid_Ranger.m1.etc
@@ -483,25 +452,6 @@ guns/Mid_Zenith.m10e.etc
 guns/Mid_Zenith.m11.etc
 guns/Mid_Zenith.lod1.glb
 guns/Mid_Zenith.lod2.glb
-@gun Bulwark
-guns/Mid_Bulwark.glb
-guns/Mid_Bulwark.glb
-guns/Mid_Bulwark.m1.etc
-guns/Mid_Bulwark.m1n.etc
-guns/Mid_Bulwark.m1r.etc
-guns/Mid_Bulwark.m1e.etc
-guns/Mid_Bulwark.m2.etc
-guns/Mid_Bulwark.m2n.etc
-guns/Mid_Bulwark.m2r.etc
-guns/Mid_Bulwark.m2e.etc
-guns/Mid_Bulwark.m3.etc
-guns/Mid_Bulwark.m3n.etc
-guns/Mid_Bulwark.m3r.etc
-guns/Mid_Bulwark.m4.etc
-guns/Mid_Bulwark.m4n.etc
-guns/Mid_Bulwark.m4r.etc
-guns/Mid_Bulwark.lod1.glb
-guns/Mid_Bulwark.lod2.glb
 @gun Harrow
 guns/Mid_Harrow.glb
 guns/Mid_Harrow.glb

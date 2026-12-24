@@ -560,7 +560,6 @@ const fixed = [_]Fixed{
     .{ .name = "Wheelgun", .hold = .{ .grip = .{ .x = 0, .y = 0.006, .z = -0.022 }, .rake = 0.42, .fore = .{ .x = 0, .y = 0.006, .z = -0.122 } } },
     .{ .name = "Buzz", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.245 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.040, .z = -0.440 } } },
     .{ .name = "Whip", .hold = .{ .grip = .{ .x = 0.004, .y = 0.075, .z = -0.237 }, .rake = 0.32, .fore = .{ .x = 0.006, .y = 0.035, .z = -0.478 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Hornet", .hold = .{ .grip = .{ .x = 0, .y = 0.038, .z = -0.128 }, .rake = 0.02, .fore = .{ .x = -0.002, .y = 0.042, .z = -0.290 }, .slim = true } },
     .{ .name = "Tri-Shot", .hold = .{ .grip = .{ .x = -0.003, .y = -0.012, .z = -0.312 }, .rake = 0.55, .fore = .{ .x = -0.009, .y = 0.005, .z = -0.560 } } },
     .{ .name = "Liner", .hold = .{
         .grip = .{ .x = -0.004, .y = 0.028, .z = -0.283 },
@@ -576,7 +575,6 @@ const fixed = [_]Fixed{
     .{ .name = "Relic", .hold = .{ .grip = .{ .x = 0, .y = 0.042, .z = -0.265 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.083, .z = -0.550 }, .slim = true } },
     .{ .name = "Marksman", .hold = .{ .grip = .{ .x = -0.003, .y = 0, .z = -0.160 }, .rake = 0.32, .fore = .{ .x = 0.002, .y = 0.010, .z = -0.520 }, .slim = true } },
     .{ .name = "Tapper", .hold = .{ .grip = .{ .x = -0.004, .y = -0.008, .z = -0.140 }, .rake = 0.52, .fore = .{ .x = -0.004, .y = 0, .z = -0.500 } } },
-    .{ .name = "Hush", .hold = .{ .grip = .{ .x = -0.009, .y = 0.012, .z = -0.310 }, .rake = 0.3, .fore = .{ .x = -0.013, .y = 0.020, .z = -0.540 }, .slim = true } },
     .{ .name = "Ranger", .hold = .{ .grip = .{ .x = -0.005, .y = 0, .z = -0.258 }, .rake = 0.2, .fore = .{ .x = -0.003, .y = 0.012, .z = -0.600 } } },
     .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = -0.008, .y = 0.028, .z = -0.620 } } },
     .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0.015, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = -0.001, .y = 0.018, .z = -0.620 }, .fps_fore_setback = 0.05, .tuck = 0.022, .slim = true, .stock = true } },
@@ -596,7 +594,6 @@ const fixed = [_]Fixed{
     .{ .name = "Scorch", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.285 }, .rake = 0.5, .fore = .{ .x = 0, .y = -0.062, .z = -0.560 } } },
     .{ .name = "Murmur", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.060 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.044, .z = -0.330 }, .vertical = true, .fore_rake = 0, .hip_shift = .{ .x = -0.02, .y = 0.035, .z = 0.03 } } },
     .{ .name = "Zenith", .hold = .{ .grip = .{ .x = 0, .y = -0.014, .z = -0.232 }, .rake = 0.5, .fore = .{ .x = 0, .y = -0.062, .z = -0.580 } } },
-    .{ .name = "Bulwark", .hold = .{ .grip = .{ .x = 0, .y = 0.002, .z = -0.246 }, .rake = 0.35, .fore = .{ .x = 0, .y = 0.003, .z = -0.600 }, .hip_shift = .{ .x = 0.01, .y = 0.03, .z = 0.06 } } },
     .{ .name = "Harrow", .hold = .{ .grip = .{ .x = 0, .y = -0.028, .z = -0.300 }, .rake = 0.45, .fore = .{ .x = 0, .y = -0.003, .z = -0.640 } } },
 };
 

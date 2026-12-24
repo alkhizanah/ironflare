@@ -920,7 +920,7 @@ pub const Game = struct {
     pub fn sinceShot(g: *const Game) ?f32 {
         const spec = g.arsenal.spec();
 
-        if (spec.class != .sniper or spec.charge > 0 or g.arsenal.cooldown <= 0) return null;
+        if (!weapons.boltAction(spec) or g.arsenal.cooldown <= 0) return null;
 
         return spec.interval - g.arsenal.cooldown;
     }
@@ -2669,7 +2669,6 @@ pub const Game = struct {
     }
 
     pub fn explode(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32) void {
-
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.8, .total = 1.8 });
         driving.splash(g, at, radius, damage);
         air.splash(g, at, radius, damage);

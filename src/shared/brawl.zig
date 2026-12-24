@@ -85,7 +85,6 @@ const gun_table = [_]Gun{
     .{ .name = "Hand Cannon", .damage = 17, .interval = 0.55, .mag = 7, .spare = 21, .reload = 1.8, .spread = 0.03, .range = 45, .wobble = 0.14, .rarity = 5, .pose = .hand },
     .{ .name = "Wheelgun", .damage = 13, .interval = 0.42, .mag = 7, .spare = 21, .reload = 2.1, .spread = 0.028, .range = 45, .wobble = 0.12, .rarity = 5, .pose = .hand },
     .{ .name = "Buzz", .damage = 4.2, .interval = 0.09, .mag = 36, .spare = 72, .reload = 1.6, .spread = 0.055, .range = 32, .wobble = 0.035, .rarity = 7, .pose = .hand },
-    .{ .name = "Hornet", .damage = 3.6, .interval = 0.075, .mag = 40, .spare = 80, .reload = 1.6, .spread = 0.065, .range = 28, .wobble = 0.03, .rarity = 7, .pose = .hand },
     .{ .name = "Whip", .damage = 4, .interval = 0.085, .mag = 33, .spare = 66, .reload = 1.5, .spread = 0.05, .range = 32, .wobble = 0.035, .rarity = 7, .pose = .hand },
     .{ .name = "Liner", .damage = 5.8, .interval = 0.12, .mag = 30, .spare = 60, .reload = 1.9, .spread = 0.035, .range = 45, .wobble = 0.05, .rarity = 4 },
     .{ .name = "Brick", .damage = 7.2, .interval = 0.15, .mag = 30, .spare = 60, .reload = 2, .spread = 0.042, .range = 45, .wobble = 0.065, .rarity = 4 },
@@ -95,7 +94,6 @@ const gun_table = [_]Gun{
     .{ .name = "Relic", .damage = 6.6, .interval = 0.14, .mag = 30, .spare = 60, .reload = 2, .spread = 0.036, .range = 45, .wobble = 0.06, .rarity = 4 },
     .{ .name = "Marksman", .damage = 19, .interval = 0.55, .mag = 10, .spare = 20, .reload = 2.3, .spread = 0.012, .range = 60, .wobble = 0.16, .rarity = 2.5 },
     .{ .name = "Tapper", .damage = 15, .interval = 0.42, .mag = 20, .spare = 20, .reload = 2.2, .spread = 0.016, .range = 55, .wobble = 0.12, .rarity = 2.5 },
-    .{ .name = "Hush", .damage = 14, .interval = 0.4, .mag = 20, .spare = 20, .reload = 2.2, .spread = 0.014, .range = 55, .wobble = 0.11, .rarity = 2.5 },
     .{ .name = "Longshot", .damage = 44, .interval = 1.4, .mag = 5, .spare = 10, .reload = 2.8, .spread = 0.008, .range = 70, .wobble = 0.26, .rarity = 1.4 },
     .{ .name = "Ranger", .damage = 38, .interval = 1.15, .mag = 6, .spare = 12, .reload = 2.6, .spread = 0.009, .range = 70, .wobble = 0.24, .rarity = 1.4 },
     .{ .name = "Farsight", .damage = 60, .interval = 0.9, .mag = 1, .spare = 6, .reload = 2, .spread = 0.006, .range = 70, .wobble = 0.3, .rarity = 1 },
@@ -115,7 +113,6 @@ const gun_table = [_]Gun{
     .{ .name = "Scorch", .damage = 4.6, .interval = 0.07, .mag = 80, .spare = 80, .reload = 2.4, .spread = 0.05, .range = 16, .wobble = 0.02, .rarity = 2.5 },
     .{ .name = "Murmur", .damage = 4.6, .interval = 0.095, .mag = 30, .spare = 60, .reload = 1.8, .spread = 0.04, .range = 34, .wobble = 0.03, .rarity = 5, .pose = .hand },
     .{ .name = "Zenith", .damage = 50, .interval = 1.5, .mag = 4, .spare = 8, .reload = 2.8, .spread = 0.006, .range = 70, .wobble = 0.24, .rarity = 1, .spinup = 0.45 },
-    .{ .name = "Bulwark", .damage = 8.2, .interval = 0.17, .mag = 25, .spare = 50, .reload = 2, .spread = 0.028, .range = 50, .wobble = 0.07, .rarity = 3 },
     .{ .name = "Harrow", .damage = 38, .interval = 1.15, .mag = 6, .spare = 12, .reload = 2.7, .spread = 0.008, .range = 70, .wobble = 0.22, .rarity = 1.4 },
 };
 

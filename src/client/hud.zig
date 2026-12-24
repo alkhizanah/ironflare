@@ -754,7 +754,14 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
             if (g.scoped()) breathBar(g, cx, cy, u, h, h * 0.178);
 
             if (k > 0) if (energy.of(a.current().weapon)) |style| {
-                outlinedDot(cx, cy, 2.3 * u, ui.fade(ui.rgba(@intFromFloat(style.edge[0]), @intFromFloat(style.edge[1]), @intFromFloat(style.edge[2]), 255), k));
+                const tone = ui.fade(ui.rgba(@intFromFloat(style.edge[0]), @intFromFloat(style.edge[1]), @intFromFloat(style.edge[2]), 255), k);
+
+                if (spec.look.optic != .iron) {
+                    rl.DrawRing(v2(cx, cy), 12 * u, 16.4 * u, 0, 360, 48, ui.fade(ui.ink, 0.35 * k));
+                    rl.DrawRing(v2(cx, cy), 13.2 * u, 15.2 * u, 0, 360, 48, tone);
+                }
+
+                outlinedDot(cx, cy, 2.3 * u, tone);
             };
         } else if (k > 0) {
             switch (spec.look.optic) {

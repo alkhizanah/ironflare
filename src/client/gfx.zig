@@ -2712,11 +2712,6 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    rough *= 1.0 - damp * mix(0.23,0.41,orm.b);
     \\    rough = mix(rough, mix(0.56, 0.94, terrainEven.w), matteAsphalt);
     \\    float mtl = clamp(orm.b, 0.0, 1.0);
-    \\#ifdef VIEWMODEL_GUN
-    \\    mtl *= mix(0.45, 1.0, smoothstep(0.06, 0.2, alb.g));
-    \\#elif defined(HELD_LOOK)
-    \\    mtl *= 1.0 - 0.55 * held * step(0.5, gunMr) * (1.0 - smoothstep(0.06, 0.2, alb.g));
-    \\#endif
     \\#ifdef TERRAIN_BAKE
     \\    vec3 v = vec3(0.0, 1.0, 0.0);
     \\#else
@@ -2732,26 +2727,16 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#else
     \\    float a = rough * rough;
     \\#endif
-    \\#ifdef VIEWMODEL_GUN
-    \\    a *= 0.6;
-    \\#elif defined(HELD_LOOK)
-    \\    a *= 1.0 - 0.4 * held * step(0.5, gunMr);
-    \\#endif
     \\    float a2 = a * a;
-    \\#ifdef VIEWMODEL_GUN
-    \\    float steel = 1.0;
-    \\#elif defined(HELD_LOOK)
+    \\#ifdef HELD_LOOK
     \\    float steel = held * step(0.5, gunMr);
     \\#endif
     \\#ifdef VIEWMODEL_GUN
-    \\    vec3 f0 = mix(vec3(0.05), max(alb, vec3(0.17, 0.176, 0.188)), mtl);
+    \\    vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.03, 0.031, 0.033)), mtl);
     \\#elif defined(LIT_LEAF) || defined(LIT_PROP) || defined(PROP_SURFACE)
     \\    vec3 f0 = mix(vec3(0.04), alb, mtl);
     \\#else
     \\    vec3 f0 = mix(vec3(mix(0.04, 0.021, matteAsphalt)), max(alb, vec3(0.045, 0.047, 0.05) * step(0.5, gunMr)), mtl);
-    \\#endif
-    \\#ifdef HELD_LOOK
-    \\    f0 = mix(f0, mix(vec3(0.05), max(alb, vec3(0.17, 0.176, 0.188)), mtl), held * step(0.5, gunMr));
     \\#endif
     \\    vec3 sunSpec = vec3(0.0);
     \\    // Only the direct GGX lobe vanishes. Keep the split-sum response
@@ -2791,12 +2776,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec2 ab = splitSum(rough, nv);
     \\    vec3 fss = f0 * ab.x + ab.y;
     \\    vec3 kd = alb * (1.0 - mtl);
-    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
-    \\    float deep = max(alb.r, max(alb.g, alb.b));
-    \\    steel *= 1.0 - smoothstep(0.25, 0.5, (deep - min(alb.r, min(alb.g, alb.b))) / max(deep, 0.02));
-    \\    kd *= 1.0 - 0.45 * steel;
+    \\#ifdef VIEWMODEL_GUN
+    \\    lift = 0.0;
+    \\#elif defined(HELD_LOOK)
     \\    lift *= 1.0 - steel;
-    \\    amb *= 1.0 - 0.3 * steel;
     \\#endif
     \\#if defined(PACKED_VIEW) || (defined(STATIC_PROP) && defined(NO_RAIN))
     \\    // In splitSum the two a004 terms cancel in ab.x + ab.y.
@@ -2829,16 +2812,25 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN) || defined(HELD_LOOK)
     \\        open *= heldFill;
     \\#endif
+    \\#ifndef VIEWMODEL_GUN
     \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
+    \\#endif
     \\#endif
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (open * max(lightLook.z, 0.0));
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
-    \\        float lit = smoothstep(-0.1 - a, 0.35 + a, r.y);
-    \\        float strip = smoothstep(0.78 - 0.3 * a, 0.96, dot(r, normalize(vec3(sunDir.x, 1.2, sunDir.z))));
-    \\        envSpec *= 1.0 + steel * (2.1 * lit - 0.75 + 2.4 * strip);
-    \\        float rim = 1.0 - nv;
-    \\        envSpec += irrN * (steel * open * (fss * (1.6 * lit * lit + 2.2 * strip) + 0.22 * rim * rim * rim * lit));
-    \\        envSpec /= 1.0 + steel * 1.6 * envSpec;
+    \\        vec2 ahead = -v.xz * inversesqrt(max(dot(v.xz, v.xz), 0.0001));
+    \\        vec2 flank = vec2(-ahead.y, ahead.x);
+    \\        vec3 seenBy = vec3(dot(r.xz, flank), r.y, dot(r.xz, ahead));
+    \\        float wide = 0.05 + 1.3 * a;
+    \\        float top = smoothstep(0.30 + wide, 0.30 - min(wide, 0.30), abs(dot(seenBy, vec3(0.0, 0.18, -0.984)))) * smoothstep(0.35 - 0.5 * a, 0.75, seenBy.y);
+    \\        float left = smoothstep(0.84 - 0.5 * a, 0.97, dot(seenBy, vec3(-0.80, 0.42, 0.43)));
+    \\        float right = smoothstep(0.86 - 0.5 * a, 0.98, dot(seenBy, vec3(0.86, 0.30, 0.41)));
+    \\        vec3 lamp = (irrSH[0] + sunL * (0.10 + 0.16 * vis)) * (2.6 * top + 1.9 * left + 1.4 * right) / (1.0 + 2.2 * a);
+    \\#ifdef VIEWMODEL_GUN
+    \\        envSpec = envSpec * 0.45 + lamp * fss * open;
+    \\#else
+    \\        envSpec += lamp * fss * open * steel;
+    \\#endif
     \\#endif
     \\    }
     \\#ifdef ROAD_LIGHT_BAKE
@@ -2893,7 +2885,13 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        lin += kd * leafHue * sunL * vis * (0.08 * back * back * back * back + 0.05 * clamp(-ndl0, 0.0, 1.0));
     \\    }
     \\#ifndef PACKED_VIEW
-    \\    if (emissive.r + emissive.g + emissive.b > 0.0) lin += emissive * toLinear(texture(emissionMap, uv).rgb);
+    \\    if (emissive.r + emissive.g + emissive.b > 0.0) {
+    \\#ifdef VIEWMODEL_GUN
+    \\        lin += 2.2 * (1.0 - exp(-5.0 * emissive * toLinear(texture(emissionMap, uv).rgb)));
+    \\#else
+    \\        lin += emissive * toLinear(texture(emissionMap, uv).rgb);
+    \\#endif
+    \\    }
     \\#endif
     \\#ifdef FXSW
     \\    if (pbrView > 0) {
