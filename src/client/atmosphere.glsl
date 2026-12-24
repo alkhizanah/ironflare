@@ -161,7 +161,7 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.
-    float splash = (1.8*road + 2.4*water) * smoothstep(0.96,0.998,normal.y);
+    float splash = (0.9*road + 2.4*water) * smoothstep(0.96,0.998,normal.y);
     if (splash > 0.0 && dist < 13.0) {
         highp vec2 p = q*2.048;
 #ifdef RAIN_FILM

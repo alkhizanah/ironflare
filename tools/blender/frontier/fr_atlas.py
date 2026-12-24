@@ -19,6 +19,7 @@ SHEET = "src/client/assets/textures/frontier.jpg"
 SIZE = 2048
 GUTTER = 12
 LUMA = np.array([.24, .63, .13])
+MESA = np.array([180, 133, 101])
 
 RECT = {
     "wood": (0, 0, 512, 384), "teal": (512, 0, 512, 384), "cream": (1024, 0, 512, 384), "red": (1536, 0, 512, 384),
@@ -583,6 +584,17 @@ def cliff(target):
     return page.reshape(height, scale, width, scale, 3).mean((1, 3))
 
 
+def softened(rgb):
+    value = rgb @ LUMA
+    value = np.maximum(value / value.mean(), .02)
+    beds = np.maximum(blur(value, 7), .05)
+    grain = np.clip(value / beds, .3, 2.)
+    level = beds ** .55 * grain ** .8
+    level = (level / level.mean())[..., None]
+
+    return clip8(MESA * level * level ** np.array([-.12, .18, .38]))
+
+
 def boulder(target):
     width, height = room("rock")
     face = resized(crop("rock_face_03", 0, 200, 2048, 2048 * height / width), width, height)
@@ -848,7 +860,7 @@ def paint():
     place(page, "tin", matched(zinc(), mean["tin"], .25))
     place(page, "iron", matched(iron(), mean["iron"]))
     place(page, "canvas", matched(sack(), mean["canvas"]))
-    place(page, "strata", matched(cliff(mean["strata"]), mean["strata"] * [1.1, 1.08, 1.0]))
+    place(page, "strata", softened(matched(cliff(mean["strata"]), mean["strata"] * [1.1, 1.08, 1.0])))
     place(page, "rock", matched(boulder(mean["rock"]), mean["rock"] * [1.0, .97, .92]))
     place(page, "ore", matched(ore(mean["ore"]), mean["ore"]))
     place(page, "bark", matched(bark(mean["bark"]), mean["bark"]))

@@ -1108,7 +1108,7 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
         const pool = terrain.fbm(x * 0.3 + 11, z * 0.3 - 37) * 0.6 + terrain.fbm(x * 1.2 - 5, z * 1.2 + 19) * 0.4;
         const soaked = terrain.smooth(0.475, 0.51, pool);
 
-        for (&out, [_]f32{ 0.74, 0.75, 0.78 }) |*tone, wet| tone.* *= std.math.lerp(1.2, wet, soaked);
+        for (&out, [_]f32{ 0.74, 0.75, 0.78 }) |*tone, wet| tone.* *= std.math.lerp(std.math.lerp(1.2, 0.86, seat[3]), wet, soaked);
     }
 
     const shore = -offshore(x, z);
@@ -1338,9 +1338,9 @@ fn cliffPaint(x: f32, z: f32, seat: [6]f32) CliffPaint {
     const reach = 3.2 + (terrain.fbm(along * 0.24 - 8, 1.3) - 0.47) * 9;
     const dust = 1 - terrain.smooth(reach * 0.35, reach + 2.6, y);
     const gully = terrain.smooth(0.47, 0.6, terrain.fbm(along * 0.62 + 31, y * 0.05)) * (1 - terrain.smooth(5, 11, y));
-    const pale: [3]f32 = if (noon) .{ 196, 146, 104 } else .{ 190, 138, 98 };
+    const pale: [3]f32 = if (noon) .{ 196, 146, 104 } else .{ 174, 131, 92 };
 
-    out.rock = if (noon) .{ 186, 138, 100 } else .{ 176, 130, 95 };
+    out.rock = if (noon) .{ 186, 138, 100 } else .{ 149, 113, 82 };
 
     const steep = std.math.hypot(terrain.height(x + 1.5, z) - terrain.height(x - 1.5, z), terrain.height(x, z + 1.5) - terrain.height(x, z - 1.5)) / 3;
     const drifted = 1 - terrain.smooth(0.95, 1.3, steep);
