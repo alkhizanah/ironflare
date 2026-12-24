@@ -112,7 +112,6 @@ pub fn waveBoss(wave: u16, i: usize) bool {
 pub fn waveKind(wave: u16, i: usize) u8 {
     if (waveBoss(wave, i)) return drone.heavy;
     if (wave >= 6 and i % 9 == 8) return drone.warhead;
-    if (wave >= 4 and i % 9 == 5) return drone.dart;
     if (wave >= 3 and i % 3 == 2) return drone.kamikaze;
     if (wave >= 4 and i % 5 == 3) return drone.heavy;
     if (wave >= 2 and i % 4 == 1) return drone.hunter;

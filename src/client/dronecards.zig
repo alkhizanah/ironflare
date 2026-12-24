@@ -10,7 +10,7 @@ const dronemodels = @import("dronemodels.zig");
 
 const Kind = dronemodels.Kind;
 
-pub const order = [_]Kind{ .racer, .hunter, .heavy, .kamikaze, .dart, .warhead };
+pub const order = [_]Kind{ .racer, .hunter, .heavy, .kamikaze, .warhead };
 
 var pictures: [order.len]?rl.Texture2D = @splat(null);
 var crops: [order.len]rl.Rectangle = undefined;
@@ -21,8 +21,7 @@ fn note(kind: Kind) [:0]const u8 {
         .racer => "Fast, light guns",
         .hunter => "Long range guns",
         .heavy => "Slow, strong hull",
-        .kamikaze => "Ram, balanced",
-        .dart => "Ram, fastest",
+        .kamikaze => "Ram, fast",
         .warhead => "Ram, biggest blast",
     };
 }

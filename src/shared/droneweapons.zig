@@ -124,5 +124,5 @@ test "kamikaze frames carry the detonator and racers fire faster" {
     try std.testing.expect(Gun.of(drone.racer).gap < Gun.of(drone.heavy).gap);
     try std.testing.expect(blastAt(drone.kamikaze, 0) > blastAt(drone.kamikaze, 5));
     try std.testing.expect(blastAt(drone.warhead, 7) > 0);
-    try std.testing.expectEqual(@as(f32, 0), blastAt(drone.dart, 5));
+    try std.testing.expectEqual(@as(f32, 0), blastAt(drone.racer, 5));
 }

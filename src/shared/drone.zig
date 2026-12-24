@@ -65,20 +65,18 @@ pub const heavy: u8 = 0;
 pub const racer: u8 = 1;
 pub const kamikaze: u8 = 2;
 pub const warhead: u8 = 3;
-pub const dart: u8 = 4;
-pub const hunter: u8 = 5;
-pub const class_count = 6;
+pub const hunter: u8 = 4;
+pub const class_count = 5;
 
 pub const classes = [class_count]Class{
     .{ .hull = 140, .shield = 120, .pace = 0.85, .damage = 1.2, .gap = 0.12 },
     .{ .hull = 75, .shield = 80, .pace = 1.18, .damage = 0.8, .gap = 0.075 },
     .{ .hull = 80, .shield = 60, .pace = 1.12, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 1.8 },
     .{ .hull = 110, .shield = 70, .pace = 0.98, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 1.6, .blast = 190, .burst = 9 },
-    .{ .hull = 60, .shield = 45, .pace = 1.28, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 2, .blast = 100, .burst = 5 },
     .{ .hull = 100, .shield = 95, .pace = 1, .damage = 1.45, .gap = 0.16, .reach = 170 },
 };
 
-const lineup = [_]u8{ heavy, racer, kamikaze, hunter, racer, dart, heavy, hunter, warhead };
+const lineup = [_]u8{ heavy, racer, kamikaze, hunter, racer, kamikaze, heavy, hunter, warhead };
 
 pub fn botClass(i: usize) u8 {
     return lineup[i % lineup.len];
@@ -640,15 +638,14 @@ test "classes change hull, shield and pace" {
     try testing.expect(class(kamikaze).ram);
 }
 
-test "the three ram drones trade blast for pace and a third of the bots ram" {
+test "the two ram drones trade blast for pace and a third of the bots ram" {
     const mid = class(kamikaze);
     const big = class(warhead);
-    const fast = class(dart);
 
-    try testing.expect(big.ram and fast.ram and !class(hunter).ram);
-    try testing.expect(big.blast > mid.blast and mid.blast > fast.blast);
-    try testing.expect(big.burst > mid.burst and mid.burst > fast.burst);
-    try testing.expect(big.pace < mid.pace and mid.pace < fast.pace);
+    try testing.expect(big.ram and mid.ram and !class(hunter).ram);
+    try testing.expect(big.blast > mid.blast);
+    try testing.expect(big.burst > mid.burst);
+    try testing.expect(big.pace < mid.pace);
     try testing.expect(class(hunter).reach > class(heavy).reach);
 
     var rams: usize = 0;

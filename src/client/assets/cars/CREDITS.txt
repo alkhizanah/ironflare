@@ -130,10 +130,6 @@ This work is based on "FPV kamikaze drone Low-poly" (https://sketchfab.com/3d-mo
 (https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f), CC-BY-4.0. 39,716 triangles in the source, reduced with meshoptimizer,
 original textures and materials; the three-blade propellers are split out to spin.
 This work is based on "Combat  FPV drone" (https://sketchfab.com/3d-models/combat-fpv-drone-df640a20c2af49a6af7c371b2d49d51f) by Amaranthus_retroflexus (https://sketchfab.com/Amaranthus_retroflexus) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"Dart drone" (drone_dart) is based on "Realistic FPV Kamikaze Drone" by loundzzz (https://sketchfab.com/loundzzz)
-(https://sketchfab.com/3d-models/realistic-fpv-kamikaze-drone-cd3a5d5aef7041d7a324fe1939cd5e54), CC-BY-4.0. 24,994 triangles in the source, reduced with meshoptimizer,
-original textures and materials; the three-blade propellers are cut from the single mesh to spin.
-This work is based on "Realistic FPV Kamikaze Drone" (https://sketchfab.com/3d-models/realistic-fpv-kamikaze-drone-cd3a5d5aef7041d7a324fe1939cd5e54) by loundzzz (https://sketchfab.com/loundzzz) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Hunter drone" (drone_hunter) is based on "FPV Drone" by PinaPipe (https://sketchfab.com/PinaPipe)
 (https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293), CC-BY-4.0. 27,946 triangles in the source, reduced with meshoptimizer,
 original textures and materials; the propellers are split out to spin, two brand marks on the circuit board are painted over in the board colour.

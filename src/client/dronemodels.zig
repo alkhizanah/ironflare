@@ -10,7 +10,7 @@ const gunart = @import("gunart.zig");
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
 
-pub const Kind = enum(u8) { heavy, racer, kamikaze, warhead, dart, hunter };
+pub const Kind = enum(u8) { heavy, racer, kamikaze, warhead, hunter };
 
 pub const max_hubs = 6;
 
@@ -54,7 +54,6 @@ fn folder(kind: Kind) []const u8 {
         .racer => "drone_racer",
         .kamikaze => "drone_kamikaze",
         .warhead => "drone_warhead",
-        .dart => "drone_dart",
         .hunter => "drone_hunter",
     };
 }
@@ -306,7 +305,6 @@ fn drawPod(r: *gfx.Renderer, model: rl.Model, at: Vec3, b: Basis) void {
 fn capShare(kind: Kind) f32 {
     return switch (kind) {
         .kamikaze => 0.11,
-        .dart => 0.1,
         .heavy => 0.2,
         .racer => 0.17,
         .warhead, .hunter => 0.1,
@@ -520,7 +518,6 @@ pub fn label(kind: Kind) [:0]const u8 {
         .racer => "RACER",
         .kamikaze => "KAMIKAZE",
         .warhead => "WARHEAD",
-        .dart => "DART",
         .hunter => "HUNTER",
     };
 }
@@ -659,7 +656,6 @@ fn mountOf(kind: Kind) Mount {
         .racer => .{ .up = 0.1, .back = 0.15, .tilt = 0.12, .clear = .{ .side = 0.09, .over = 0 } },
         .kamikaze => .{ .up = 0.09, .back = 0.16, .tilt = 0.12, .clear = .{ .side = 0.07, .over = 0.0215 } },
         .warhead => .{ .up = 0.09, .back = 0.15, .tilt = 0.12, .clear = .{ .side = 0.06, .over = 0.05 } },
-        .dart => .{ .up = 0.09, .back = 0.15, .tilt = 0.12, .clear = .{ .side = 0.06, .over = 0.05 } },
         .hunter => .{ .up = 0.09, .back = 0.16, .tilt = 0.12, .clear = .{ .side = 0.06, .over = 0.05 } },
     };
 }

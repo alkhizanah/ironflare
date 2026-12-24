@@ -44,52 +44,6 @@
       ]
     }
   },
-  "drone_dart": {
-    "from": "kamikaze2/gltf/scene.gltf",
-    "yaw": 90,
-    "span": 0.36,
-    "body": 20900,
-    "phone": 11000,
-    "rotor": 941,
-    "rotor_phone": 300,
-    "widths": {
-      "base": 2048,
-      "normal": 1024,
-      "orm": 1024,
-      "light": 256
-    },
-    "fans": {
-      "cut": 0.25,
-      "height": [
-        -0.05,
-        0.05
-      ],
-      "near": 0.2,
-      "reach": 0.3,
-      "hubs": [
-        [
-          -0.2556,
-          0.262,
-          -0.256
-        ],
-        [
-          -0.2556,
-          0.262,
-          0.2499
-        ],
-        [
-          0.2301,
-          0.262,
-          -0.2562
-        ],
-        [
-          0.2302,
-          0.262,
-          0.2496
-        ]
-      ]
-    }
-  },
   "drone_hunter": {
     "from": "longarm/gltf/scene.gltf",
     "yaw": 162.23,

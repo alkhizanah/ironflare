@@ -47,7 +47,7 @@ const titles = [maps.len][per_map][:0]const u8{
 };
 
 pub fn foeKind(i: usize) u8 {
-    return ([_]u8{ drone.kamikaze, drone.racer, drone.heavy, drone.dart, drone.hunter, drone.warhead })[i % 6];
+    return ([_]u8{ drone.kamikaze, drone.racer, drone.heavy, drone.hunter, drone.warhead })[i % 5];
 }
 
 pub fn mapIndex(m: Map) usize {
