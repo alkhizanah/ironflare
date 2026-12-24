@@ -4,6 +4,7 @@ const server = @import("main.zig");
 const auth = @import("auth.zig");
 const raceroom = @import("raceroom.zig");
 const droneroom = @import("droneroom.zig");
+const parry = @import("parry.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -78,7 +79,7 @@ const Sample = struct {
     pos: Vec3 = .{},
 };
 
-const Ent = struct {
+pub const Ent = struct {
     used: bool = false,
     bot: bool = false,
     spawned: bool = false,
@@ -136,17 +137,21 @@ const Ent = struct {
     ev_ack: u16 = 0,
     ev_known: bool = false,
     scored: bool = false,
+    swat: shared.parry.Timed = .{},
+    swing: bool = false,
+    lag: f32 = 0,
+    view: u32 = 0,
 
-    fn center(e: Ent) Vec3 {
+    pub fn center(e: Ent) Vec3 {
         return e.pos.add(.{ .y = movement.height / 2 });
     }
 
-    fn eye(e: Ent) Vec3 {
+    pub fn eye(e: Ent) Vec3 {
         return e.pos.add(.{ .y = movement.eye_height });
     }
 };
 
-const Room = struct {
+pub const Room = struct {
     environment: shared.environment.Id = .midday,
     code: u16,
     ents: [net.max_slots]Ent = @splat(.{}),
@@ -172,6 +177,7 @@ const Room = struct {
     phase_end: u64 = 0,
     mode: team.Mode = .ffa,
     score: [2]u16 = .{ 0, 0 },
+    duel: parry.State = .{},
 
     fn roundTicks(r: Room) u64 {
         return @as(u64, net.matchMinutes(r.minutes)) * 60 * net.tick_hz;
@@ -194,6 +200,7 @@ const Room = struct {
 
     fn endRound(r: *Room) void {
         r.phase = .results;
+        parry.clear(r);
         r.phase_end = r.tick + @as(u64, @intFromFloat(net.results_s * net.tick_hz));
 
         for (&r.ents, 0..) |*e, i| {
@@ -217,6 +224,7 @@ const Room = struct {
     fn restartRound(r: *Room, now: f64) void {
         r.round +%= 1;
         r.score = .{ 0, 0 };
+        parry.clear(r);
 
         for (&r.ents, 0..) |*e, i| {
             if (!e.used) continue;
@@ -243,7 +251,7 @@ const Room = struct {
         r.startRound();
     }
 
-    fn pushEvent(r: *Room, e: net.Event) void {
+    pub fn pushEvent(r: *Room, e: net.Event) void {
         const at = r.event_total % event_ring;
         var copy = e;
 
@@ -268,11 +276,11 @@ const Room = struct {
         }
     }
 
-    fn rand(r: *Room) f32 {
+    pub fn rand(r: *Room) f32 {
         return r.prng.random().float(f32);
     }
 
-    fn time(r: Room) u32 {
+    pub fn time(r: *const Room) u32 {
         return @intFromFloat(@as(f64, @floatFromInt(r.tick)) * net.tick_ms);
     }
 
@@ -459,7 +467,7 @@ const Room = struct {
         return false;
     }
 
-    fn addBot(r: *Room) void {
+    pub fn addBot(r: *Room) void {
         const slot = r.free() orelse return;
         const at = r.spawnFor(true, slot);
         const weapon = botWeapon(r);
@@ -550,7 +558,7 @@ const Room = struct {
         for (&e.hist) |*s| s.* = .{ .time = r.time(), .pos = e.pos };
     }
 
-    fn rewind(r: Room, slot: usize, at: u32) Vec3 {
+    pub fn rewind(r: *const Room, slot: usize, at: u32) Vec3 {
         const e = r.ents[slot];
         const now_ms = r.time();
         const t = std.math.clamp(at, now_ms -| 600, now_ms);
@@ -572,7 +580,7 @@ const Room = struct {
         return a.pos.lerp(b.pos, k);
     }
 
-    fn damage(r: *Room, slot: usize, amount: f32, from: u8, head: bool) void {
+    pub fn damage(r: *Room, slot: usize, amount: f32, from: u8, head: bool) void {
         const e = &r.ents[slot];
 
         if (r.phase == .results or !e.used or !e.alive or !e.spawned) return;
@@ -617,6 +625,12 @@ const Room = struct {
         return !r.sniper_only or in.weapon == weapons.sniper_only_gun;
     }
 
+    fn hitKind(in: net.Input, h: net.Hit) parry.StrikeKind {
+        if (h.splash or h.soft or in.ride.kind != net.RideKind.none or in.weapon >= weapons.specs.len) return .other;
+
+        return if (weapons.isMelee(weapons.specs[in.weapon])) .melee else .bullet;
+    }
+
     fn validHit(r: *Room, shooter: usize, h: net.Hit) bool {
         if (h.target >= r.ents.len or h.target == shooter) return false;
 
@@ -655,13 +669,53 @@ const Room = struct {
         return true;
     }
 
-    fn onInput(r: *Room, slot: usize, addr: Addr, in: net.Input, now: f64) void {
+    pub fn onInput(r: *Room, slot: usize, addr: Addr, in: net.Input, now: f64) void {
         const e = &r.ents[slot];
 
         e.addr = addr;
         e.seen_at = now;
         e.echo = in.time;
         e.echo_at = now;
+        e.view = in.view;
+        parry.hear(e, in.seen, r.time());
+
+        for (in.events[0..in.event_count]) |ev| {
+            if (e.ev_known and !net.newer(ev.seq, e.ev_ack)) continue;
+
+            e.ev_ack = ev.seq;
+            e.ev_known = true;
+
+            if (r.phase == .results) continue;
+
+            if (ev.kind == .swing) {
+                parry.press(r, slot, ev.what != 0, ev.at);
+
+                continue;
+            }
+
+            if (r.sniper_only) continue;
+
+            if (ev.kind == .claim) {
+                parry.claim(r, @intCast(slot), ev, if (in.pos.distance(e.pos) < 3) in.pos else e.pos);
+
+                continue;
+            }
+
+            if (!ev.valid()) continue;
+
+            var out = ev;
+
+            out.slot = @intCast(slot);
+
+            if (out.kind == .boom) {
+                parry.boomed(r, out.slot, out);
+
+                continue;
+            }
+
+            r.pushEvent(out);
+            parry.fired(r, out.slot, out);
+        }
 
         for (in.hits[0..in.hit_count]) |h| {
             if (!net.newer(h.id, e.hit_ack)) continue;
@@ -670,26 +724,10 @@ const Room = struct {
 
             if (r.hitAllowed(in) and r.validHit(slot, h)) {
                 r.hits_ok += 1;
-                const head = h.head and !h.splash;
-
-                r.damage(h.target, if (head) @max(h.amount, r.ents[h.target].hp) else h.amount, @intCast(slot), head);
+                parry.strike(r, .{ .from = @intCast(slot), .to = h.target, .kind = hitKind(in, h), .amount = h.amount, .head = h.head and !h.splash, .group = 1 << 40 | @as(u64, slot) << 16 | h.id, .shot = h.shot });
             } else {
                 r.hits_bad += 1;
             }
-        }
-
-        for (in.events[0..in.event_count]) |ev| {
-            if (e.ev_known and !net.newer(ev.seq, e.ev_ack)) continue;
-
-            e.ev_ack = ev.seq;
-            e.ev_known = true;
-
-            if (!ev.valid() or r.phase == .results or r.sniper_only) continue;
-
-            var out = ev;
-
-            out.slot = @intCast(slot);
-            r.pushEvent(out);
         }
 
         if (in.flags & net.InFlag.loading != 0) return;
@@ -755,7 +793,7 @@ const Room = struct {
         e.shots = in.shots;
     }
 
-    fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
+    pub fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
         for (r.ents, 0..) |e, i| {
             if (e.used and !e.bot and e.nonce == nonce and e.addr.addr == addr.addr and e.addr.port == addr.port) return i;
         }
@@ -808,7 +846,7 @@ const Room = struct {
         return slot;
     }
 
-    fn step(r: *Room, now: f64) void {
+    pub fn step(r: *Room, now: f64) void {
         const dt = movement.dt;
 
         r.tick += 1;
@@ -850,6 +888,8 @@ const Room = struct {
             if (e.bot) r.thinkBot(i, dt);
         }
 
+        if (r.phase != .results) parry.step(r);
+
         const t = r.time();
 
         if (r.tick % (net.tick_hz * 10) == 0 and r.hits_ok + r.hits_bad > 0) {
@@ -870,6 +910,7 @@ const Room = struct {
         e.hp = max_hp;
         e.since_hurt = 10;
         e.grace = 1.5;
+        e.swat = .{};
 
         if (!e.bot) return;
 
@@ -1115,7 +1156,7 @@ const Room = struct {
         if (amount <= 0) return;
 
         r.ents[shooter].mind.dealt(@intCast(target), amount);
-        r.damage(target, amount, @intCast(shooter), false);
+        parry.strike(r, .{ .from = @intCast(shooter), .to = @intCast(target), .kind = .bullet, .amount = amount, .group = 1 << 41 | @as(u64, shooter) << 16 | r.ents[shooter].shots });
     }
 
     fn watched(r: *Room, slot: usize) bool {
@@ -1146,6 +1187,7 @@ const Room = struct {
             if (e.aiming) flags |= net.EntFlag.aiming;
             if (e.grounded) flags |= net.EntFlag.grounded;
             if (e.jetpack) flags |= net.EntFlag.jetpack;
+            if (e.swing) flags |= net.EntFlag.swing;
             if (e.ride.kind != net.RideKind.none) flags |= net.EntFlag.riding;
 
             s.ents[s.count] = .{
@@ -1179,6 +1221,7 @@ const Room = struct {
             }
 
             s.events[s.event_count] = r.events[k % event_ring];
+            s.events[s.event_count].ticks = @intCast(r.tick - r.event_tick[k % event_ring]);
             s.event_count += 1;
         }
 

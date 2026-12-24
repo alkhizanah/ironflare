@@ -327,7 +327,7 @@ pub const Ride = struct {
     }
 };
 
-pub const EventKind = enum(u8) { fire, boom, _ };
+pub const EventKind = enum(u8) { fire, boom, swing, claim, back, block, deny, _ };
 
 pub const Shot = struct {
     pub const rocket: u8 = 0;
@@ -349,6 +349,15 @@ pub const Event = struct {
     life: f32 = 0,
     damage: f32 = 0,
     knockback: f32 = 0,
+    ticks: u8 = 0,
+    from: u8 = none,
+    old: u16 = 0,
+    rally: u8 = 0,
+    lived: f32 = 0,
+    at: u32 = 0,
+    age_ms: u16 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
 
     pub fn write(e: Event, w: *Writer) void {
         w.u16v(e.seq);
@@ -356,6 +365,40 @@ pub const Event = struct {
         w.u8v(e.slot);
         w.u16v(e.id);
         w.u8v(e.what);
+
+        switch (e.kind) {
+            .swing => w.u32v(e.at),
+            .claim => {
+                w.vec(e.pos);
+                w.vec(e.vel);
+                w.u32v(e.at);
+                w.u16v(e.age_ms);
+                w.i16v(qangle(e.yaw));
+                w.i16v(qangle(e.pitch));
+                w.u8v(e.from);
+                w.u16v(e.old);
+            },
+            .block => {
+                w.vec(e.pos);
+                w.u8v(e.from);
+                w.u8v(e.rally);
+            },
+            .deny => {
+                w.u8v(e.from);
+                w.u16v(e.old);
+            },
+            .back => {
+                e.writeShot(w);
+                w.u8v(e.from);
+                w.u16v(e.old);
+                w.u8v(e.rally);
+                w.u8v(qbyte(e.lived, 20));
+            },
+            else => e.writeShot(w),
+        }
+    }
+
+    fn writeShot(e: Event, w: *Writer) void {
         w.vec(e.pos);
         w.i16v(@intFromFloat(std.math.clamp(@round(e.vel.x * 16), -32767, 32767)));
         w.i16v(@intFromFloat(std.math.clamp(@round(e.vel.y * 16), -32767, 32767)));
@@ -365,6 +408,7 @@ pub const Event = struct {
         w.u8v(qbyte(e.life, 20));
         w.u16v(@intFromFloat(std.math.clamp(@round(e.damage), 0, 65535)));
         w.u8v(qbyte(e.knockback, 4));
+        w.u8v(e.ticks);
     }
 
     pub fn read(r: *Reader) Event {
@@ -375,6 +419,42 @@ pub const Event = struct {
         e.slot = r.u8v();
         e.id = r.u16v();
         e.what = r.u8v();
+
+        switch (e.kind) {
+            .swing => e.at = r.u32v(),
+            .claim => {
+                e.pos = r.vec();
+                e.vel = r.vec();
+                e.at = r.u32v();
+                e.age_ms = r.u16v();
+                e.yaw = dangle(r.i16v());
+                e.pitch = dangle(r.i16v());
+                e.from = r.u8v();
+                e.old = r.u16v();
+            },
+            .block => {
+                e.pos = r.vec();
+                e.from = r.u8v();
+                e.rally = r.u8v();
+            },
+            .deny => {
+                e.from = r.u8v();
+                e.old = r.u16v();
+            },
+            .back => {
+                e.readShot(r);
+                e.from = r.u8v();
+                e.old = r.u16v();
+                e.rally = r.u8v();
+                e.lived = @as(f32, @floatFromInt(r.u8v())) / 20;
+            },
+            else => e.readShot(r),
+        }
+
+        return e;
+    }
+
+    fn readShot(e: *Event, r: *Reader) void {
         e.pos = r.vec();
         e.vel = .{ .x = @as(f32, @floatFromInt(r.i16v())) / 16, .y = @as(f32, @floatFromInt(r.i16v())) / 16, .z = @as(f32, @floatFromInt(r.i16v())) / 16 };
         e.radius = @as(f32, @floatFromInt(r.u8v())) / 10;
@@ -382,12 +462,15 @@ pub const Event = struct {
         e.life = @as(f32, @floatFromInt(r.u8v())) / 20;
         e.damage = @floatFromInt(r.u16v());
         e.knockback = @as(f32, @floatFromInt(r.u8v())) / 4;
-
-        return e;
+        e.ticks = r.u8v();
     }
 
     pub fn valid(e: Event) bool {
         return (e.kind == .fire or e.kind == .boom) and e.what < Shot.count;
+    }
+
+    pub fn duel(e: Event) bool {
+        return e.kind == .back or e.kind == .block or e.kind == .deny;
     }
 };
 
@@ -399,14 +482,17 @@ pub const Hit = struct {
     head: bool,
     splash: bool,
     view: u32,
+    soft: bool = false,
+    shot: u16 = 0,
 
     pub fn write(h: Hit, w: *Writer) void {
         w.u16v(h.id);
         w.u8v(h.target);
         w.u16v(@intFromFloat(std.math.clamp(h.amount * 10, 0, 65535)));
         w.vec(h.at);
-        w.u8v(@as(u8, @intFromBool(h.head)) | @as(u8, @intFromBool(h.splash)) << 1);
+        w.u8v(@as(u8, @intFromBool(h.head)) | @as(u8, @intFromBool(h.splash)) << 1 | @as(u8, @intFromBool(h.soft)) << 2);
         w.u32v(h.view);
+        w.u16v(h.shot);
     }
 
     pub fn read(r: *Reader) Hit {
@@ -416,8 +502,9 @@ pub const Hit = struct {
         const at = r.vec();
         const flags = r.u8v();
         const view = r.u32v();
+        const shot = r.u16v();
 
-        return .{ .id = id, .target = target, .amount = amount, .at = at, .head = flags & 1 != 0, .splash = flags & 2 != 0, .view = view };
+        return .{ .id = id, .target = target, .amount = amount, .at = at, .head = flags & 1 != 0, .splash = flags & 2 != 0, .view = view, .soft = flags & 4 != 0, .shot = shot };
     }
 };
 
@@ -432,6 +519,7 @@ pub const InFlag = struct {
 pub const Input = struct {
     time: u32 = 0,
     view: u32 = 0,
+    seen: u32 = 0,
     pos: Vec3 = .{},
     vel: Vec3 = .{},
     yaw: f32 = 0,
@@ -450,6 +538,7 @@ pub const Input = struct {
     pub fn write(in: Input, w: *Writer) void {
         w.u32v(in.time);
         w.u32v(in.view);
+        w.u32v(in.seen);
         w.vec(in.pos);
         w.i16v(qx(in.vel.x));
         w.i16v(qx(in.vel.y));
@@ -477,6 +566,7 @@ pub const Input = struct {
 
         in.time = r.u32v();
         in.view = r.u32v();
+        in.seen = r.u32v();
         in.pos = r.vec();
         in.vel = .{ .x = dx(r.i16v()), .y = dx(r.i16v()), .z = dx(r.i16v()) };
         in.yaw = dyaw(r.u16v());
@@ -507,6 +597,7 @@ pub const EntFlag = struct {
     pub const grounded: u8 = 8;
     pub const riding: u8 = 16;
     pub const jetpack: u8 = 32;
+    pub const swing: u8 = 64;
 };
 
 pub const Ent = struct {
@@ -812,6 +903,81 @@ test "snapshot rides and events" {
     try std.testing.expectEqual(@as(u16, 77), out.events[0].id);
     try std.testing.expectEqual(EventKind.boom, out.events[0].kind);
     try std.testing.expect(@abs(out.events[0].radius - 6.5) < 0.01);
+}
+
+test "parry events round trip" {
+    var in: Input = .{ .seen = 77, .event_count = 2 };
+
+    in.events[0] = .{ .seq = 1, .kind = .swing, .what = 1, .at = 90210 };
+    in.events[1] = .{ .seq = 2, .kind = .claim, .id = 9, .what = Shot.grenade, .pos = .{ .x = 3 }, .vel = .{ .z = 21.7 }, .at = 90300, .age_ms = 640, .yaw = -1.1, .pitch = 0.3, .from = 4, .old = 31 };
+
+    var w: Writer = .{};
+
+    in.write(&w);
+
+    var r: Reader = .{ .data = w.bytes() };
+    const got = Input.read(&r);
+
+    try std.testing.expect(r.ok and r.at == w.len);
+    try std.testing.expectEqual(@as(u32, 77), got.seen);
+    try std.testing.expectEqual(@as(u32, 90210), got.events[0].at);
+    try std.testing.expectEqual(@as(u16, 31), got.events[1].old);
+    try std.testing.expectEqual(@as(u16, 640), got.events[1].age_ms);
+    try std.testing.expectApproxEqAbs(@as(f32, -1.1), got.events[1].yaw, 0.001);
+
+    var s: Snapshot = .{ .event_count = 3 };
+
+    s.events[0] = .{ .seq = 5, .kind = .back, .slot = 2, .id = 9, .what = Shot.grenade, .life = 1.5, .ticks = 3, .from = 4, .old = 31, .rally = 6, .lived = 2.5 };
+    s.events[1] = .{ .seq = 6, .kind = .block, .slot = 2, .from = 4, .pos = .{ .y = 1 }, .rally = 1 };
+    s.events[2] = .{ .seq = 7, .kind = .deny, .slot = 1, .id = 12, .from = 4, .old = 31 };
+    w = .{};
+    s.write(&w);
+    r = .{ .data = w.bytes() };
+
+    const back = Snapshot.read(&r);
+
+    try std.testing.expect(r.ok and r.at == w.len);
+    try std.testing.expectEqual(@as(u8, 3), back.events[0].ticks);
+    try std.testing.expectEqual(@as(u8, 6), back.events[0].rally);
+    try std.testing.expectEqual(@as(f32, 2.5), back.events[0].lived);
+    try std.testing.expectEqual(@as(u8, 4), back.events[1].from);
+    try std.testing.expectEqual(@as(u16, 12), back.events[2].id);
+}
+
+test "the largest snapshot and input fit in one packet" {
+    var s: Snapshot = .{ .count = max_slots, .event_count = max_events };
+
+    for (&s.ents, 0..) |*e, i| e.* = .{ .slot = @intCast(i), .flags = EntFlag.alive | EntFlag.riding, .pos = .{ .y = 900 }, .ride = .{ .kind = RideKind.air, .index = 1, .flags = RideFlag.occupied } };
+
+    for (&s.events, 0..) |*e, i| e.* = .{ .seq = @intCast(i), .kind = .back, .what = Shot.rocket };
+
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .snapshot });
+    s.write(&w);
+
+    try std.testing.expect(w.len < max_packet);
+
+    var r: Reader = .{ .data = w.bytes() };
+
+    _ = r.header().?;
+
+    const out = Snapshot.read(&r);
+
+    try std.testing.expect(r.ok);
+    try std.testing.expectEqual(@as(f32, 900), out.ents[max_slots - 1].pos.y);
+    try std.testing.expectEqual(EventKind.back, out.events[max_events - 1].kind);
+
+    var in: Input = .{ .hit_count = max_hits, .event_count = max_out_events, .ride = .{ .kind = RideKind.air } };
+
+    for (&in.hits) |*h| h.* = .{ .id = 1, .target = 1, .amount = 1, .at = .{}, .head = false, .splash = true, .view = 1, .shot = 4 };
+
+    for (&in.events) |*e| e.* = .{ .kind = .claim };
+
+    w.start(.{ .kind = .input });
+    in.write(&w);
+
+    try std.testing.expect(w.len < max_packet);
 }
 
 test "snapshots retain high player altitudes" {

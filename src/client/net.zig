@@ -22,6 +22,7 @@ const matchboard = @import("matchboard.zig");
 const raceonline = @import("raceonline.zig");
 const droneonline = @import("droneonline.zig");
 const energy = @import("energy.zig");
+const parry = @import("parry.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -170,6 +171,8 @@ var looks: [net.max_slots]u8 = @splat(net.none);
 var outfits: [net.max_slots]u16 = @splat(0);
 var seen_shots: [net.max_slots]u8 = @splat(0);
 var seen_deaths: [net.max_slots]u8 = @splat(0);
+var near_shots: [net.max_slots]u8 = @splat(0);
+var seen_swing: [net.max_slots]bool = @splat(false);
 const marked_for: f64 = 0.8;
 var marked_at: [net.max_slots]f64 = @splat(-10);
 var seen_health: [net.max_slots]@import("hitfeedback.zig").Health = @splat(.{});
@@ -878,7 +881,7 @@ fn onSnapshot(r: *net.Reader, h: net.Header) void {
         ev_last = e.seq;
         ev_known = true;
 
-        if (first or e.slot == slot or !e.valid()) continue;
+        if (first or !(e.duel() or (e.valid() and e.slot != slot))) continue;
 
         if (inbox_count == inbox.len) {
             std.mem.copyForwards(net.Event, inbox[0 .. inbox.len - 1], inbox[1..]);
@@ -1059,7 +1062,7 @@ pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
     if (claim_count > 0) {
         const last = &claims[claim_count - 1];
 
-        if (last.sent == 0 and last.hit.target == target and last.hit.splash == splash) {
+        if (last.sent == 0 and last.hit.target == target and last.hit.splash == splash and last.hit.shot == game_mod.hit_shot and last.hit.soft == game_mod.hit_soft) {
             last.hit.amount += amount;
             last.hit.head = last.hit.head or head;
 
@@ -1072,7 +1075,7 @@ pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
         claim_count -= 1;
     }
 
-    claims[claim_count] = .{ .hit = .{ .id = next_hit, .target = target, .amount = amount, .at = at, .head = head, .splash = splash, .view = renderTime() } };
+    claims[claim_count] = .{ .hit = .{ .id = next_hit, .target = target, .amount = amount, .at = at, .head = head, .splash = splash, .view = renderTime(), .soft = game_mod.hit_soft, .shot = game_mod.hit_shot } };
     claim_count += 1;
     next_hit +%= 1;
 }
@@ -1118,26 +1121,61 @@ pub fn boom(p: game_mod.Projectile, at: Vec3) void {
     queue(.{ .kind = .boom, .id = p.net_id, .what = shotOf(p.kind), .pos = at, .radius = p.splash, .damage = p.damage, .knockback = p.knockback });
 }
 
+fn seenTime() u32 {
+    return if (have_offset) @intFromFloat(@max(1, serverNow())) else 0;
+}
+
+pub fn press(touched: bool) void {
+    queue(.{ .kind = .swing, .what = @intFromBool(touched), .at = seenTime() });
+    send_at = 0;
+}
+
+pub fn claim(p: parry.Claim) void {
+    queue(.{
+        .kind = .claim,
+        .id = p.id,
+        .what = shotOf(p.before.kind),
+        .pos = p.before.pos,
+        .vel = p.after.vel,
+        .at = seenTime(),
+        .age_ms = @intFromFloat(@min(60000, p.age * 1000)),
+        .yaw = p.yaw,
+        .pitch = p.pitch,
+        .from = p.from,
+        .old = p.old,
+    });
+    send_at = 0;
+}
+
+fn projectile(e: net.Event) game_mod.Projectile {
+    return .{
+        .kind = kindOf(e.what),
+        .pos = e.pos,
+        .vel = e.vel,
+        .life = @max(0.1, e.life),
+        .damage = e.damage,
+        .splash = e.radius,
+        .knockback = e.knockback,
+        .gravity = e.gravity,
+        .heading = e.vel.normalize(),
+        .owner = e.slot,
+        .net_id = e.id,
+        .rally = e.rally,
+        .lived = e.lived,
+    };
+}
+
 fn deliver(g: *Game) void {
     for (inbox[0..inbox_count]) |e| {
         const kind = kindOf(e.what);
 
         switch (e.kind) {
-            .fire => g.remoteFire(.{
-                .kind = kind,
-                .pos = e.pos,
-                .vel = e.vel,
-                .life = @max(0.1, e.life),
-                .damage = e.damage,
-                .splash = e.radius,
-                .knockback = e.knockback,
-                .gravity = e.gravity,
-                .heading = e.vel.normalize(),
-                .owner = e.slot,
-                .net_id = e.id,
-            }),
-            .boom => g.remoteBoom(e.slot, e.id, kind, e.pos, e.radius, e.damage, e.knockback),
-            _ => {},
+            .fire => g.remoteFire(projectile(e), e.ticks),
+            .back => parry.returned(g, projectile(e), e.from, e.old, e.ticks),
+            .block => parry.deflects(g, e.slot, e.from, if (e.what == @backingInt(shared.parry.Kind.melee)) .melee else .bullet, e.pos, e.rally != 0),
+            .deny => parry.denied(g, e.slot, e.id),
+            .boom => if (!parry.holds(g, e.slot, e.id, e.pos)) g.remoteBoom(e.slot, e.id, kind, e.pos, e.radius, e.damage, e.knockback),
+            else => {},
         }
     }
 
@@ -1569,8 +1607,22 @@ fn applyOthers(g: *Game, dt: f32) void {
             known[i] = true;
             seen_shots[i] = now_e.shots;
             seen_deaths[i] = now_e.deaths;
+            near_shots[i] = now_e.shots;
+            seen_swing[i] = now_e.flags & net.EntFlag.swing != 0;
             seen_health[i] = .{};
             b.* = .{ .remote = true, .active = true, .anim = @floatFromInt(i) };
+        }
+
+        if (now_e.shots != near_shots[i]) {
+            near_shots[i] = now_e.shots;
+            parry.shotAt(g, s, now_e.pos.add(.{ .y = shared.movement.eye_height }), math.lookDir(now_e.yaw, now_e.pitch), now_e.weapon);
+        }
+
+        const swing = now_e.flags & net.EntFlag.swing != 0;
+
+        if (swing != seen_swing[i]) {
+            seen_swing[i] = swing;
+            parry.swung(g, s);
         }
 
         if (seen_health[i].update(now_e.hp, now_e.attacker, slot)) {
@@ -1743,6 +1795,7 @@ pub fn frame(g: *Game, dt: f32) void {
     var in: net.Input = .{
         .time = ms(),
         .view = renderTime(),
+        .seen = seenTime(),
         .pos = g.player.pos,
         .vel = g.player.vel,
         .yaw = g.yaw,

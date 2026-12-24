@@ -200,6 +200,92 @@ pub fn lob(from: Vec3, to: Vec3, pace: f32, gravity: f32) Vec3 {
     return ahead.scale(@cos(angle) * pace).add(.{ .y = @sin(angle) * pace });
 }
 
+pub const sight_reach: f32 = 60;
+pub const wind_s: f32 = 0.07;
+pub const lead_s: f32 = 0.12;
+pub const hold_cap_ms: f32 = 200;
+pub const look_back_ms: f32 = 250;
+pub const early_ms: f32 = 70;
+pub const loose_ms: f32 = 17;
+pub const loose_reach: f32 = 0.5;
+const loose_rest_s: f32 = 0.05;
+
+pub fn thrown(kind: Kind, rally: u8, from: Vec3, eye: Vec3, look: Vec3, sight: ?f32) Vec3 {
+    const spot = eye.add(look.scale(if (sight) |t| @max(4, t) else sight_reach));
+    const lift: Vec3 = .{ .y = if (kind == .grenade) grenade_lift else 0 };
+
+    return spot.sub(from).normalize().scale(speed(kind, rally)).add(lift);
+}
+
+pub fn holdMs(lag_ms: f32) f32 {
+    return if (lag_ms <= 0) 0 else @min(hold_cap_ms, lag_ms + loose_ms);
+}
+
+pub const Timed = struct {
+    swat: Swat = .{},
+    at: u32 = 0,
+    pressed: ?u32 = null,
+
+    fn sync(t: *Timed, at: u32) void {
+        if (at <= t.at) return;
+
+        t.swat.step(@as(f32, @floatFromInt(at - t.at)) / 1000);
+        t.at = at;
+    }
+
+    pub fn press(t: *Timed, touch: bool, at: u32) bool {
+        t.sync(at);
+
+        if (t.swat.rest > loose_rest_s) return false;
+
+        t.swat.rest = 0;
+
+        if (!t.swat.press(touch)) return false;
+
+        t.at = at;
+        t.pressed = at;
+
+        return true;
+    }
+
+    fn ageAt(t: Timed, at: u32) ?f32 {
+        const from: f32 = @floatFromInt(t.pressed orelse return null);
+        const since = @as(f32, @floatFromInt(at)) - from;
+
+        if (since < -loose_ms) return null;
+
+        return @max(0, since - loose_ms) / 1000;
+    }
+
+    pub fn take(t: *Timed, kind: Kind, at: u32) bool {
+        const age = t.ageAt(at) orelse return false;
+
+        t.sync(at);
+
+        const kept = t.swat.age;
+
+        defer t.swat.age = kept;
+
+        t.swat.age = age;
+
+        return t.swat.take(kind);
+    }
+
+    pub fn takeShot(t: *Timed, shot: u64, at: u32) bool {
+        const age = t.ageAt(at) orelse return false;
+
+        t.sync(at);
+
+        const kept = t.swat.age;
+
+        defer t.swat.age = kept;
+
+        t.swat.age = age;
+
+        return t.swat.takeShot(shot);
+    }
+};
+
 pub fn botChance(kind: Kind, skill: Skill, rally: u8) f32 {
     const base: f32 = switch (kind) {
         .grenade => switch (skill) {
@@ -443,6 +529,38 @@ test "a ricochet needs the look on the shooter and is capped" {
     try expect(!ricochets(ahead_look, eye, .{ .x = 5, .y = 1, .z = 20 }));
     try expect(!ricochets(ahead_look, eye, .{ .y = 1, .z = -20 }));
     try expect(ricochetDamage(400) <= ricochet_most);
+}
+
+test "a timed press blocks what falls inside its window whatever order the packets arrive in" {
+    var t: Timed = .{};
+
+    try expect(!t.takeShot(1, 5000));
+    try expect(t.press(false, 5000));
+    try expect(!t.takeShot(2, 4900));
+    try expect(!t.takeShot(3, 5000 + 260));
+    try expect(t.takeShot(4, 5100));
+    try expect(!t.takeShot(5, 5120));
+    try expect(t.take(.grenade, 5180));
+    try expect(!t.press(false, 5200));
+    try expect(t.press(false, 5400));
+}
+
+test "mashing the timed press opens it no more often than the game does" {
+    var t: Timed = .{};
+    var opened: u32 = 0;
+    var at: u32 = 1000;
+
+    while (at < 11000) : (at += 10) {
+        if (t.press(false, at)) opened += 1;
+    }
+
+    try expect(opened <= 14);
+}
+
+test "the hold for a lagged player is capped" {
+    try expect(holdMs(0) == 0);
+    try expect(holdMs(40) > 40 and holdMs(40) < 80);
+    try expect(holdMs(900) == hold_cap_ms);
 }
 
 test "a lob lands on its target" {

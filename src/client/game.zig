@@ -105,10 +105,20 @@ pub var net_boom: ?*const fn (p: Projectile, at: Vec3) void = null;
 pub const local_owner: u8 = 255;
 
 var next_shot: u16 = 1;
+pub var hit_shot: u16 = 0;
+pub var hit_soft = false;
 var blasted: [32]struct { owner: u8, id: u16 } = @splat(.{ .owner = local_owner, .id = 0 });
 var blasted_at: usize = 0;
 
 var splash_hit = false;
+
+pub fn shotId() u16 {
+    const id = next_shot;
+
+    next_shot = if (id == std.math.maxInt(u16)) 1 else id + 1;
+
+    return id;
+}
 
 fn botReaction() f32 {
     return reaction() * (if (survival.active()) survival.calm(survival.level()) else 1);
@@ -3075,7 +3085,9 @@ pub const Game = struct {
 
     fn burst(g: *Game, p: Projectile, at: Vec3) void {
         g.blast_by = p.owner;
+        hit_shot = if (p.remote()) 0 else p.net_id;
         g.explode(at, p.splash, p.damage, p.knockback);
+        hit_shot = 0;
         g.blast_by = local_owner;
     }
 
@@ -3222,7 +3234,9 @@ pub const Game = struct {
 
             if (p.kind == .gun) {
                 if (struck) |i| if (p.damage > 0) {
+                    hit_soft = true;
                     g.damageBot(i, p.damage, p.pos.add(dir.scale(limit)), false);
+                    hit_soft = false;
                     p.vel = p.vel.scale(-0.2);
                     p.damage = 0;
                 };
@@ -3336,10 +3350,7 @@ pub const Game = struct {
         var shot = p;
 
         if (online and Projectile.synced(shot.kind)) {
-            shot.net_id = next_shot;
-            next_shot +%= 1;
-
-            if (next_shot == 0) next_shot = 1;
+            shot.net_id = shotId();
 
             if (net_fire) |send| send(shot);
         }
@@ -3366,10 +3377,55 @@ pub const Game = struct {
         return false;
     }
 
-    pub fn remoteFire(g: *Game, p: Projectile) void {
-        if (!p.remote() or wasBlasted(p.owner, p.net_id)) return;
+    fn follow(g: *Game, p: Projectile, ticks: u8) void {
+        var shot = p;
+
+        shot.active = true;
+
+        for (0..ticks) |_| {
+            if (!shot.active) return;
+
+            g.ghost(&shot, movement.dt);
+            shot.lived += movement.dt;
+            shot.leg += movement.dt;
+        }
+
+        if (shot.active) g.projectiles.spawn(shot);
+    }
+
+    pub fn remoteBack(g: *Game, p: Projectile, from: u8, old: u16, ticks: u8) void {
+        if (!wasBlasted(from, old)) markBlast(from, old);
+
+        if (!wasBlasted(p.owner, p.net_id)) g.follow(p, ticks);
+    }
+
+    pub fn resumeShot(g: *Game, p: Projectile, seconds: f32) void {
+        if (p.remote()) return g.follow(p, @intFromFloat(std.math.clamp(seconds / movement.dt, 0, 60)));
 
         g.projectiles.spawn(p);
+    }
+
+    pub fn wonClash(g: *Game) void {
+        g.melee_state.counter = 1.2;
+        g.melee_state.shake = 0.1;
+        haptics.play(.parry, 1);
+        g.cueMelee(.parry);
+    }
+
+    pub fn lostClash(g: *Game) void {
+        const m = &g.melee_state;
+
+        m.stagger = 0.7;
+        m.kind = .none;
+        m.shake = 0.5;
+        g.cueMelee(.staggered);
+        haptics.play(.blocked, 1);
+    }
+
+    pub fn remoteFire(g: *Game, p: Projectile, ticks: u8) void {
+        if (!p.remote() or wasBlasted(p.owner, p.net_id)) return;
+
+        g.follow(p, ticks);
 
         if (p.kind == .rocket) g.backblast(p.pos.sub(p.heading.scale(0.9)), p.pos.add(p.heading.scale(0.4)), p.heading);
     }

@@ -1936,6 +1936,8 @@ fn session(ui_dir: []const u8) bool {
         game_mod.net_hit = null;
         game_mod.net_fire = null;
         game_mod.net_boom = null;
+        parry.net_press = null;
+        parry.net_claim = null;
         driving.seat = null;
         driving.place = 0;
         driving.cam_shake = 0;
@@ -2357,6 +2359,8 @@ fn session(ui_dir: []const u8) bool {
         game_mod.net_hit = &net.hit;
         game_mod.net_fire = &net.fire;
         game_mod.net_boom = &net.boom;
+        parry.net_press = &net.press;
+        parry.net_claim = &net.claim;
         game.bots_off = true;
     }
 

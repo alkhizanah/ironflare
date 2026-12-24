@@ -30,6 +30,14 @@ const wind_s: f32 = 0.07;
 const body_r: f32 = 0.6;
 const rally_shown_s: f32 = 1.8;
 const contact_s: f32 = 0.085;
+const guess_r: f32 = 0.55;
+const answer_s: f32 = 0.6;
+const claim_s: f32 = 2;
+const undo_s: f32 = 0.7;
+const undo_r: f32 = 5;
+
+pub var net_press: ?*const fn (touched: bool) void = null;
+pub var net_claim: ?*const fn (c: Claim) void = null;
 pub const spark_s: f32 = 0.26;
 
 pub const Note = struct {
@@ -37,6 +45,20 @@ pub const Note = struct {
     at: Vec3 = .{},
     own: bool = false,
     pitch: f32 = 1,
+};
+
+pub const Claim = struct {
+    active: bool = false,
+    life: f32 = 0,
+    from: u8 = 0,
+    old: u16 = 0,
+    id: u16 = 0,
+    age: f32 = 0,
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    before: Projectile = .{},
+    after: Projectile = .{},
+    blast: ?Vec3 = null,
 };
 
 pub const Spark = struct {
@@ -57,6 +79,8 @@ pub const State = struct {
     rally_t: f32 = 0,
     notes: [8]Note = @splat(.{}),
     noted: u32 = 0,
+    claims: game_mod.Pool(Claim, 6) = .{},
+    guessed: f32 = 0,
 
     fn note(s: *State, n: Note) void {
         s.notes[s.noted % s.notes.len] = n;
@@ -65,7 +89,7 @@ pub const State = struct {
 };
 
 pub fn listed() bool {
-    return shipped and !game_mod.online;
+    return shipped;
 }
 
 pub fn allowed(g: *const Game) bool {
@@ -90,9 +114,21 @@ pub fn update(g: *Game, dt: f32, pressed: bool) void {
 
     for (&s.bots) |*b| b.step(dt);
 
+    s.claims.age(dt);
+
+    if (s.guessed > 0) {
+        s.guessed -= dt;
+
+        if (s.guessed <= 0) s.swat.rest = @max(s.swat.rest, rules.swing_s + rules.miss_rest_s - s.swat.age);
+    }
+
     if (g.dead > 0) s.swat = .{};
 
     if (!pressed or !free(g) or !s.swat.press(touch.shown)) return;
+
+    s.guessed = 0;
+
+    if (game_mod.online) if (net_press) |send| send(touch.shown);
 
     const m = &g.melee_state;
 
@@ -134,7 +170,7 @@ fn kindOf(kind: game_mod.ProjectileKind) ?rules.Kind {
 }
 
 fn slotOf(owner: u8) u8 {
-    return if (owner == game_mod.local_owner) game_mod.you else owner;
+    return if (owner == game_mod.local_owner) game_mod.my_slot else owner;
 }
 
 fn skill() rules.Skill {
@@ -154,10 +190,11 @@ pub fn meet(g: *Game, p: *Projectile, dt: f32) void {
     p.leg += dt;
 
     if (!rules.returnable(kind, p.lived)) return;
+    if (game_mod.online and (p.net_id == 0 or p.boom != null)) return;
 
     const travel = p.vel.scale(dt);
 
-    if (!byPlayer(g, p, kind, travel)) byBot(g, p, kind, travel);
+    if (!byPlayer(g, p, kind, travel, dt) and !game_mod.online) byBot(g, p, kind, travel);
 }
 
 fn handOver(p: *Projectile, kind: rules.Kind, to: u8, way: Vec3) void {
@@ -216,11 +253,11 @@ fn felt(g: *Game, kind: rules.Kind) void {
     haptics.play(.parry, if (kind == .bullet) 0.6 else 1);
 }
 
-fn byPlayer(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3) bool {
+fn byPlayer(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3, dt: f32) bool {
     const s = &g.parry;
 
     if (!s.swat.openFor(kind) or !allowed(g)) return false;
-    if (!rules.free(slotOf(p.owner) == game_mod.you, p.leg)) return false;
+    if (!rules.free(p.owner == game_mod.local_owner, p.leg)) return false;
 
     const ahead = look(g);
     const eye = g.player.eye();
@@ -229,13 +266,21 @@ fn byPlayer(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3) bool {
 
     _ = s.swat.take(kind);
 
-    const sight = movement.raycast(shared.world.pieces, eye, ahead, 60);
-    const spot = eye.add(ahead.scale(if (sight) |h| @max(4, h.t) else 60));
-    const way = spot.sub(p.pos).normalize();
-    const pace = rules.speed(kind, p.rally +| 1);
-    const lift: Vec3 = .{ .y = if (kind == .grenade) rules.grenade_lift else 0 };
+    const sight = movement.raycast(shared.world.pieces, eye, ahead, rules.sight_reach);
+    const before = p.*;
 
-    handOver(p, kind, game_mod.local_owner, way.scale(pace).add(lift));
+    handOver(p, kind, game_mod.local_owner, rules.thrown(kind, p.rally +| 1, p.pos, eye, ahead, if (sight) |h| h.t else null));
+
+    if (game_mod.online) {
+        p.net_id = game_mod.shotId();
+
+        const c: Claim = .{ .life = claim_s, .from = slotOf(before.owner), .old = before.net_id, .id = p.net_id, .age = @max(0, before.leg - dt), .yaw = g.yaw, .pitch = g.pitch, .before = before, .after = p.* };
+
+        s.claims.spawn(c);
+
+        if (net_claim) |send| send(c);
+    }
+
     rallied(g, p.*);
     flash(g, contact(g), 0.75 * nearness(g));
     felt(g, kind);
@@ -256,6 +301,175 @@ fn contact(g: *const Game) Vec3 {
     };
 
     return g.player.eye().add(ahead.scale(0.8).add(right.scale(spot[0])).add(above.scale(spot[1])).scale(nearness(g)));
+}
+
+fn claimOf(g: *Game, from: u8, old: u16) ?*Claim {
+    for (&g.parry.claims.items) |*c| {
+        if (c.active and c.from == from and c.old == old) return c;
+    }
+
+    return null;
+}
+
+fn shotOf(g: *Game, owner: u8, id: u16) ?*Projectile {
+    for (&g.projectiles.items) |*p| {
+        if (p.active and p.owner == owner and p.net_id == id) return p;
+    }
+
+    return null;
+}
+
+pub fn holds(g: *Game, from: u8, old: u16, at: Vec3) bool {
+    const c = claimOf(g, from, old) orelse return false;
+
+    c.blast = at;
+
+    return true;
+}
+
+fn undoBlast(g: *Game, at: Vec3, radius: f32) void {
+    for (&g.explosions.items) |*e| {
+        if (e.active and !e.fire and @abs(e.radius - radius) < 0.2 and e.total - e.life < undo_s and e.pos.distance(at) < undo_r) e.active = false;
+    }
+}
+
+fn swungBy(g: *Game, slot: u8, kind: rules.Kind) void {
+    if (slot >= bot_slots) return;
+
+    const s = &g.parry.bots[slot];
+
+    if (!s.swinging()) _ = s.press(false);
+
+    _ = s.take(kind);
+}
+
+pub fn returned(g: *Game, ball: Projectile, from: u8, old: u16, ticks: u8) void {
+    const kind = kindOf(ball.kind) orelse return;
+
+    if (ball.owner == game_mod.my_slot) {
+        for (&g.parry.claims.items) |*c| {
+            if (!c.active or c.id != ball.net_id) continue;
+
+            c.active = false;
+
+            const p = shotOf(g, game_mod.local_owner, ball.net_id) orelse return;
+
+            if (c.after.vel.distance(ball.vel) < 1.5) return;
+
+            p.pos = ball.pos;
+            p.vel = ball.vel;
+        }
+
+        return;
+    }
+
+    if (claimOf(g, from, old)) |c| {
+        c.active = false;
+
+        if (shotOf(g, game_mod.local_owner, c.id)) |p| p.active = false;
+    }
+
+    if (shotOf(g, if (from == game_mod.my_slot) game_mod.local_owner else from, old)) |p| p.active = false else undoBlast(g, ball.pos, ball.splash);
+
+    g.remoteBack(ball, from, old, ticks);
+    swungBy(g, ball.owner, kind);
+    flash(g, ball.pos, 2.6);
+    g.parry.note(.{ .kind = if (kind == .rocket) .rocket else .grenade, .at = ball.pos, .pitch = rules.ringPitch(ball.rally) });
+
+    if (from == game_mod.my_slot) rallied(g, ball);
+}
+
+pub fn denied(g: *Game, slot: u8, id: u16) void {
+    if (slot != game_mod.my_slot) return;
+
+    for (&g.parry.claims.items) |*c| {
+        if (!c.active or c.id != id) continue;
+
+        c.active = false;
+
+        if (shotOf(g, game_mod.local_owner, id)) |p| p.active = false else undoBlast(g, c.after.pos, c.after.splash);
+
+        g.parry.rally_t = 0;
+
+        if (c.blast) |at| return g.blastVisual(c.before.kind, at, c.before.splash, c.before.damage, c.before.knockback);
+
+        g.resumeShot(c.before, claim_s - c.life);
+
+        return;
+    }
+}
+
+pub fn swung(g: *Game, slot: u8) void {
+    if (slot >= bot_slots or g.parry.bots[slot].swinging()) return;
+
+    g.parry.bots[slot] = .{};
+    _ = g.parry.bots[slot].press(false);
+    g.parry.note(.{ .kind = .swing, .at = g.bots.items[slot].chest() });
+}
+
+pub fn shotAt(g: *Game, slot: u8, eye: Vec3, dir: Vec3, weapon: u8) void {
+    const s = &g.parry;
+
+    if (weapon >= weapons.specs.len or weapons.specs[weapon].fire != .hitscan or !s.swat.openFor(.bullet) or !allowed(g)) return;
+    if (!game_mod.hostileSlot(slot, game_mod.my_slot) or !rules.faces(look(g), dir)) return;
+    if (geom.raySphere(eye, dir, weapons.specs[weapon].range, g.player.center(), guess_r) == null or !clear(eye, g.player.eye())) return;
+
+    _ = s.swat.takeShot(shot(g));
+    s.guessed = answer_s;
+    deflected(g);
+}
+
+fn deflected(g: *Game) void {
+    flash(g, contact(g), 0.55 * nearness(g));
+    felt(g, .bullet);
+    g.parry.note(.{ .kind = .bullet, .own = true, .pitch = 0.94 + g.rand() * 0.12 });
+}
+
+fn chestOf(g: *const Game, slot: u8) ?Vec3 {
+    if (slot == game_mod.my_slot) return g.player.eye().add(.{ .y = -0.3 });
+
+    return if (slot < g.bots.items.len) g.bots.items[slot].chest() else null;
+}
+
+pub fn deflects(g: *Game, by: u8, from: u8, kind: rules.Kind, at: Vec3, bounced: bool) void {
+    const s = &g.parry;
+    const mine = by == game_mod.my_slot;
+
+    if (mine) {
+        if (kind == .melee) {
+            _ = s.swat.take(.melee);
+            flash(g, contact(g), 0.75 * nearness(g));
+            g.wonClash();
+        } else if (s.guessed <= 0) {
+            _ = s.swat.takeShot(shot(g));
+            deflected(g);
+        }
+
+        s.guessed = 0;
+    } else {
+        swungBy(g, by, kind);
+        flash(g, at, 1.6);
+        s.note(.{ .kind = .bullet, .at = at, .pitch = if (kind == .melee) 0.8 else 1 });
+    }
+
+    if (kind == .melee) {
+        if (from == game_mod.my_slot) g.lostClash();
+
+        return;
+    }
+
+    const shooter = chestOf(g, from) orelse return;
+    const start = if (mine) contact(g) else at;
+
+    if (bounced) return g.tracers.spawn(.{ .from = start, .to = shooter, .life = 0.07 });
+
+    const ahead = if (mine) look(g) else if (by < g.bots.items.len) math.lookDir(g.bots.items[by].yaw, g.bots.items[by].pitch) else return;
+    const wall = movement.raycast(shared.world.pieces, start, ahead, 80);
+    const stop = start.add(ahead.scale(if (wall) |h| h.t else 80));
+
+    g.tracers.spawn(.{ .from = start, .to = stop, .life = 0.07 });
+
+    if (wall != null) g.impacts.spawn(.{ .pos = stop, .life = 1.2, .seed = g.rand() });
 }
 
 fn nearness(g: *const Game) f32 {
