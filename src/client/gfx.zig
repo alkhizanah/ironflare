@@ -462,7 +462,7 @@ const frontier_galaxy = frontierNight(.galaxy);
 fn waterColor(map: shared.terrain.Map, id: Environment.Id) []const u8 {
     if (map == .forest and id == .midday) return "#define LAKE_SHOAL vec3(0.06, 0.12, 0.13)\n#define LAKE_BASIN (vec3(0.066, 0.13, 0.185) * (1.0 + 0.24 * sa + 0.34 * sb) + vec3(0.08, 0.13, 0.165) * (spark * clamp(1.0 - dist * 0.025, 0.0, 1.0)))\n#define SEA_SKY mix(vec3(0.075, 0.13, 0.12), sky * vec3(0.55, 0.78, 1.0), clamp(r.y * 2.6 - 0.12, 0.0, 1.0))\n";
     if (map == .desert and id == .midday) return "#define LAKE_SHOAL LAKE_BASIN\n#define LAKE_BASIN (mix(vec3(0.10, 0.37, 0.25), vec3(0.0, 0.21, 0.36), clamp(off * 0.22 - 0.2, 0.0, 1.0)) * (1.0 + 0.2 * sa) + vec3(0.50, 0.24, 0.08) * max(spark - 0.55, 0.0) * max(1.2 - 1.7 * r.y, 0.0))\n#define SEA_SKY mix(vec3(0.62, 0.30, 0.13), sky, clamp(r.y * 2.4 - 0.3, 0.0, 1.0))\n";
-    if (map == .islands) return if (id == .midday) "#define ISLAND_SWELL\n#define OPEN_SEA\n" else "#define ISLAND_SWELL\n#define SEA_GLITTER\n";
+    if (map == .islands) return if (id == .midday) "#define ISLAND_SWELL\n#define OPEN_SEA\n#define FAR_SEA\n" else "#define ISLAND_SWELL\n#define SEA_GLITTER\n";
 
     return if (id == .midday) "" else "#define SEA_GLITTER\n";
 }
@@ -2155,6 +2155,27 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\#define SEA_A (p * (0.085 * scale) + t * vec2(0.017, 0.003))
     \\#define SEA_B (vec2(dot(p, vec2(0.6, 0.8)), dot(p, vec2(-0.8, 0.6))) * (0.23 * scale) + t * vec2(0.031, -0.005))
     \\#endif
+    \\#ifdef FAR_SEA
+    \\vec4 farSea(highp vec2 p, float sa, float sb, float dist, vec3 lit, vec3 v) {
+    \\    highp float t = sea.y;
+    \\    float near = 1.0 - smoothstep(60.0, 280.0, dist);
+    \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * (1.0 + 0.38 * RAIN_AMOUNT) * mix(0.5, 1.0, near);
+    \\    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
+    \\    float e = 1.0 - clamp(abs(dot(wn, v)), 0.0, 1.0);
+    \\    float e2 = e * e;
+    \\    float fres = 0.02 + 0.98 * e2 * e2 * e;
+    \\    float lane = smoothstep(-0.15, 0.8, max(dot(reflect(-v, wn), sunDir), 0.0));
+    \\    float crest = smoothstep(0.4, 0.85, sb + 0.5 * sa);
+    \\    float glint = lane * 0.03;
+    \\    if (crest > 0.0) {
+    \\        highp vec2 fleck = p * vec2(8.1, 6.7) + vec2(sa + sb, sb - sa) * 4.3 + 3.1 * sin(p.yx * vec2(0.83, 0.61) + 1.7 * sin(p * 0.31)) + t * vec2(1.7, -1.3);
+    \\        float spark = smoothstep(0.12, 0.92, sin(fleck.x) * sin(fleck.y));
+    \\        glint += lane * 2.4 * spark * crest * (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(p.x * 0.13 + 2.2 * sin(p.y * 0.09))));
+    \\    }
+    \\    vec3 water = mix(vec3(0.016, 0.235, 0.395) * lit, vec3(0.24, 0.52, 0.80), fres) + sunLight.rgb * glint;
+    \\    return vec4(airFog(water, dist), 1.0);
+    \\}
+    \\#endif
     \\vec4 seaSurface(float dist, vec3 lit) {
     \\    highp vec2 p = worldPos.xz;
     \\    highp vec2 guv = (p + groundXf.x) * groundXf.y;
@@ -2171,6 +2192,9 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    highp vec2 b = SEA_B;
     \\    float sa = texture(matLib, vec3(a, WATER_SLOPE)).r * 2.0 - 1.0;
     \\    float sb = texture(matLib, vec3(b, WATER_SLOPE)).r * 2.0 - 1.0;
+    \\#ifdef FAR_SEA
+    \\    if (dist > 95.0 && off > 20.0 && viewPos.y > worldPos.y) return farSea(p, sa, sb, dist, lit, normalize(viewPos - worldPos));
+    \\#endif
     \\    float near = 1.0 - smoothstep(60.0, 280.0, dist);
     \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * amp * mix(0.5, 1.0, near);
     \\    if (RAIN_AMOUNT > 0.0 && dist < 13.0) g += drops(p*1.75,dropAway(p*1.75),dist,1.0) * 0.6;
