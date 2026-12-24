@@ -102,6 +102,24 @@ Race combat sounds
     "37 hits/punches" by Independent.nu, CC0 1.0
     https://opengameart.org/content/37-hitspunches
 
+Footsteps, bullet impacts, glass and water
+  step_snow
+    "42 Snow and Gravel Footsteps", recorded by Corsica_S, cut and published by qubodup, CC0 1.0
+    https://opengameart.org/content/42-snow-and-gravel-footsteps
+  step_grass, last take of step_wood
+    "Different steps on wood, stone, leaves, gravel and mud" by TinyWorlds, CC0 1.0
+    https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+  step_wood, step_metal, hit_stone, first take of hit_metal, water_loop
+    "100 CC0 SFX #2" by rubberduck, CC0 1.0
+    https://opengameart.org/content/100-cc0-sfx-2
+  metal layer of step_metal, hit_wood
+    "100 CC0 metal and wood SFX" by rubberduck, CC0 1.0
+    https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+  glass_break, two takes of hit_metal, one take of hit_stone, debris layer of boom_big
+    "75 CC0 breaking / falling / hit sfx" by rubberduck, CC0 1.0
+    https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+  Each file holds several equal-length takes in a row; audio.zig cuts them apart when it loads.
+
 All other sounds were in the game before this file was written; they were only re-levelled.
 
 Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
