@@ -1161,6 +1161,7 @@ pub const Game = struct {
     pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {
         var c = given;
 
+        movement.pads = !tennis.active();
         tennis.drive(g, &c);
 
         const alive = g.dead <= 0;

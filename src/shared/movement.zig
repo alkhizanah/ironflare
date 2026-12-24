@@ -29,6 +29,7 @@ const jetpack_speed: f32 = 21.6;
 const jetpack_steer_accel: f32 = 72;
 const jetpack_climb: f32 = 19.5;
 const jetpack_accel: f32 = 72;
+pub var pads = true;
 pub const max_fall: f32 = 45;
 const snap_distance: f32 = step_height;
 const coyote_time: f32 = 0.1;
@@ -376,6 +377,8 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
 }
 
 fn padLaunch(p: *Player) void {
+    if (!pads) return;
+
     const i = jumppads.under(p.pos) orelse return;
 
     p.vel = jumppads.list()[i].velocity(p.pos);

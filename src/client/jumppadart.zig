@@ -284,7 +284,7 @@ fn seen(eye: Vec3, at: Vec3, reach: f32, main: bool) bool {
 pub fn solid(r: *gfx.Renderer, eye: Vec3) void {
     const pads = jumppads.list();
 
-    if (pads.len == 0 or r.phase == .shadow) return;
+    if (pads.len == 0 or !shared.movement.pads or r.phase == .shadow) return;
 
     ensure();
 
@@ -298,7 +298,7 @@ pub fn solid(r: *gfx.Renderer, eye: Vec3) void {
 pub fn glow(eye: Vec3, time: f32) void {
     const pads = jumppads.list();
 
-    if (pads.len == 0 or !built) return;
+    if (pads.len == 0 or !shared.movement.pads or !built) return;
 
     rl.BeginBlendMode(rl.BLEND_ADDITIVE);
 
