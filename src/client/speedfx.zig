@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const chase_narrow: f32 = 0.24;
-pub const chase_width: f32 = 0.215;
+pub const chase_width: f32 = 0.3;
 pub const boost_fov: f32 = 5.4;
 pub const punch_fov: f32 = -3.5;
 pub const pinch_time: f32 = 0.12;
@@ -17,7 +17,7 @@ pub const fov_in: f32 = 0.18;
 pub const fov_out: f32 = 0.36;
 pub const fov_wobble: f32 = 0;
 pub const fov_spare: f32 = 0.8;
-pub const chase_close: f32 = 0;
+pub const chase_hold: f32 = 0.75;
 
 pub const lines_from: f32 = 26;
 pub const lines_full: f32 = 40;

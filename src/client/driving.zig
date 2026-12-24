@@ -958,7 +958,8 @@ pub fn view(g: *const Game) ?View {
 
     if (sized) fov_widen -= @max(0, opened - speedfx.fov_speed) * (1 - speedfx.fov_spare);
 
-    const follow = chaseDistance(s, if (sized) rest_fov else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else if (sized) 1 - speedfx.chase_close * settle else 1);
+    const seen = @max(0, fov_widen + fov_extra + render.base_fov * speedfx.chase_narrow);
+    const follow = chaseDistance(s, if (sized) rest_fov + speedfx.chase_hold * seen else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
     const surge: f32 = if (chase) speedfeel.pullback() else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
     const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
