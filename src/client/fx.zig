@@ -1629,32 +1629,6 @@ fn burning(fx: Fx, v: View, g: *const game_mod.Game) void {
     }
 }
 
-fn charging(fx: Fx, v: View, g: *const game_mod.Game) void {
-    const spec = g.arsenal.spec();
-    const style = energy.of(g.arsenal.current().weapon) orelse return;
-
-    if (spec.charge <= 0 or g.arsenal.spin <= 0 or g.scoped()) return;
-
-    const k = std.math.clamp(g.arsenal.spin / spec.charge, 0, 1);
-    const swell = ease(k);
-    const at = v.muzzle.add(v.forward.scale(0.02));
-
-    sprite(fx, v, at, 0.05 + 0.24 * swell, style.edge, 0.7 * swell);
-    sprite(fx, v, at, 0.03 + 0.09 * swell, style.edge, swell);
-    sprite(fx, v, at, 0.01 + 0.05 * swell, style.core, swell);
-
-    for (0..10) |i| {
-        const fi: f32 = @floatFromInt(i);
-        const phase = k * 2.4 + fi * 0.137;
-        const t = phase - @floor(phase);
-        const ang = fi * 2.399 + t * 1.5;
-        const far = 0.2 * (1 - ease(t));
-        const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
-
-        ribbon(fx, v, at.add(out.scale(far + 0.035)), at.add(out.scale(far)), 0.002, 0.009, style.edge, 0, @sin(t * std.math.pi) * swell);
-    }
-}
-
 fn tracer(fx: Fx, v: View, t: game_mod.Tracer) void {
     if (energy.of(t.gun)) |style| return if (t.mine and style.held) {} else lance(fx, v, t, style);
 
@@ -1896,10 +1870,9 @@ fn burstOut(fx: Fx, v: View, glow: f32, time: f32, style: energy.Style) void {
 }
 
 pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game, on_top: bool) void {
-    const loading = g.arsenal.spec().charge > 0 and g.arsenal.spin > 0;
     const glow = g.stream.glow(g.arsenal.current().weapon);
 
-    if ((g.arsenal.flash <= 0 and !loading and glow <= 0.01) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
+    if ((g.arsenal.flash <= 0 and glow <= 0.01) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
 
     rlgl.rlDrawRenderBatchActive();
     if (on_top) rlgl.rlDisableDepthTest();
@@ -1911,8 +1884,6 @@ pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game, on_top: bool) void {
     const s = (0.8 + hash(seed, 1) * 0.5) * (if (g.arsenal.spec().class == .launcher) 0.56 - 0.31 * g.ads else 1);
 
     if (energy.of(g.arsenal.current().weapon)) |style| {
-        charging(fx, v, g);
-
         if (glow > 0.01) burstOut(fx, v, glow, g.time, style);
     } else {
         powder(fx, v, s, seed);

@@ -133,8 +133,6 @@ Energy guns, swings, clashes, interface, crashes, doors, tyres and nitro
   gun_zenith         Springfield, Tikka .30-06, arc furnace, welding arc, Tesla spark, sparkler, cannon
   laser_far          AR-15 mid (D_24P), Springfield mid (B_16P), welding arc
   heavy_far          Mosin Nagant mid (M_26P), Winchester Model 12 mid (K_17P), arc furnace, cannon
-  zenith_charge      arc furnace, welding arc, taser, signal relay
-  coil_charge        welding arc, ship welding arc, circuit breaker
   cell_out           signal relay, circuit breaker, steam, metal_slam_01
   cell_in            chain welding machine, signal relay, switch_01, slam_04, Tesla spark
   cell_ready         click46, circuit breaker, welding arc

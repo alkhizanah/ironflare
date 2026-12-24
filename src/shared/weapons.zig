@@ -43,7 +43,6 @@ pub const Spec = struct {
     gravity: f32 = 0,
     knockback: f32 = 0,
     spinup: f32 = 0,
-    charge: f32 = 0,
     pierce: u8 = 0,
     burn: f32 = 0,
     cooling: f32 = 0,
@@ -98,7 +97,7 @@ pub fn isMelee(s: Spec) bool {
 }
 
 pub fn boltAction(s: Spec) bool {
-    return s.class == .sniper and s.charge == 0 and !s.self_loading;
+    return s.class == .sniper and !s.self_loading;
 }
 
 pub fn singleShot(s: Spec) bool {
@@ -188,7 +187,7 @@ const raw_specs = [_]Spec{
     blk: {
         var s = lmg("Spinner", 14, 0.04, 200, 5, 0.04, .{ .body = 0.2, .height = 0.05, .barrel = 0.3, .mag = .belt });
 
-        s.spinup = 0.7;
+        s.spinup = 0.25;
         s.class = .special;
 
         break :blk s;
@@ -218,15 +217,15 @@ const raw_specs = [_]Spec{
 
     special(rifle("Prism", 20, 0.1, 36, 0.011, 0.0035, .{ .body = 0.17, .barrel = 0.2, .stock = 0.14, .optic = .holo, .irons = true }), .{ .reload = 2.1 }),
     special(smg("Needle", 10, 0.05, 50, 0.014, 0.002, .{ .body = 0.12, .barrel = 0.1, .stock = 0.08, .optic = .holo, .irons = true }), .{ .reload = 1.8, .range = 80 }),
-    special(dmr("Coil", 62, 0.6, 8, 0.03, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .irons = true }), .{ .reload = 2.4, .charge = 0.22, .pierce = 2, .splash = 3.8, .blast = 70, .knockback = 9 }),
+    special(dmr("Coil", 62, 0.8, 8, 0.03, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .irons = true }), .{ .reload = 2.4, .pierce = 2, .splash = 3.8, .blast = 70, .knockback = 9 }),
     special(shotgun("Quartet", 4, 24, 0.6, 8, 2.4, 0.045, .{ .body = 0.16, .barrel = 0.28, .stock = 0.14, .optic = .holo, .irons = true }), .{ .range = 55, .splash = 3.4, .blast = 55, .knockback = 8 }),
     burst(rifle("Redline", 24, 0.36, 27, 0.012, 0.007, .{ .body = 0.17, .barrel = 0.24, .stock = 0.14, .optic = .scope2, .irons = true }), 3),
     special(sniper("Lancet", 78, 0.6, 8, 2.4, 0.034, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .self_loading = true, .splash = 3.2, .blast = 50, .knockback = 7 }),
-    special(lmg("Twinrail", 13, 0.05, 120, 4.2, 0.022, .{ .body = 0.22, .height = 0.04, .barrel = 0.3, .stock = 0.1, .mag = .box, .optic = .scope2, .irons = true }), .{ .recoil = 0.003, .range = 120, .spinup = 0.55 }),
+    special(lmg("Twinrail", 13, 0.05, 120, 4.2, 0.022, .{ .body = 0.22, .height = 0.04, .barrel = 0.3, .stock = 0.1, .mag = .box, .optic = .scope2, .irons = true }), .{ .recoil = 0.003, .range = 120, .spinup = 0.25 }),
     special(hand("Spark", 26, 0.17, 14, 1.3, 0.014, 0.014, .{ .body = 0.12, .height = 0.034, .barrel = 0.05, .mag = .none, .irons = true }), .{ .range = 90 }),
     special(smg("Scorch", 9, 0.05, 80, 0.028, 0.0015, .{ .body = 0.18, .barrel = 0.18, .stock = 0.14, .mag = .drum, .optic = .holo, .irons = true }), .{ .reload = 2.4, .range = 22, .burn = 24, .cooling = 30 }),
     special(smg("Murmur", 14, 0.07, 30, 0.022, 0.0035, .{ .body = 0.13, .barrel = 0.14, .stock = 0.05, .mag = .drum, .irons = true }), .{ .reload = 1.8, .range = 60, .quiet = true }),
-    special(sniper("Zenith", 130, 1.3, 4, 2.6, 0.05, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .charge = 0.45, .splash = 5.2, .blast = 115, .knockback = 13 }),
+    special(sniper("Zenith", 130, 1.7, 4, 2.6, 0.05, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .self_loading = true, .splash = 5.2, .blast = 115, .knockback = 13 }),
     special(sniper("Harrow", 100, 0.95, 6, 2.7, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .mag = .none, .irons = true }), .{ .self_loading = true, .splash = 4.4, .blast = 90, .knockback = 11 }),
 };
 

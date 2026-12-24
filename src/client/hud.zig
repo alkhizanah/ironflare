@@ -775,12 +775,6 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
         }
     }
 
-    const windup = @max(spec.spinup, spec.charge);
-
-    if (windup > 0 and a.spin > 0 and a.spin < windup) {
-        rl.DrawRing(v2(cx, cy), 24 * u, 28 * u, -90, -90 + 360 * a.spin / windup, 48, ui.orange);
-    }
-
     if (a.reloading > 0) {
         const total = spec.reload * weapons.rarity_reload[@backingInt(a.current().rarity)];
         const f = 1 - a.reloading / total;

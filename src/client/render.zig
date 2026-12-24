@@ -2660,7 +2660,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
 
             if (!early) {
                 drawFlash(r, g, v, muzzle);
-            } else if (g.arsenal.flash > 0 or g.stream.glow(g.arsenal.current().weapon) > 0.01 or g.arsenal.spin > 0) {
+            } else if (g.arsenal.flash > 0 or g.stream.glow(g.arsenal.current().weapon) > 0.01) {
                 pending_flash = muzzle;
             }
         }

@@ -1820,10 +1820,9 @@ pub const Game = struct {
 
         const spec = a.spec();
         const cycling = if (g.sinceShot()) |since| sniper.cycling(since) else false;
-        const aim_pull: f32 = if (spec.class == .sniper or (spec.charge > 0 and a.spin > 0)) 1 else c.aim_pull;
+        const aim_pull: f32 = if (spec.class == .sniper) 1 else c.aim_pull;
         const pull = if (g.flightAimLimited()) @min(aim_pull, flight_aim) else aim_pull;
-        const charging = spec.charge > 0 and a.spin > 0 and g.ads > 0.5;
-        const aim_target: f32 = if ((c.aim or charging) and !cycling and !parry.swinging(g) and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) pull else 0;
+        const aim_target: f32 = if (c.aim and !cycling and !parry.swinging(g) and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) pull else 0;
         const ads_rate: f32 = if (aim_target > g.ads) spec.ads_speed else 9;
 
         g.ads = math.approach(g.ads, aim_target, dt * ads_rate);
@@ -1909,22 +1908,11 @@ pub const Game = struct {
             return;
         }
 
-        if (spec.spinup > 0) {
-            if (c.fire_down and a.reloading <= 0) a.spin = @min(spec.spinup, a.spin + dt) else a.spin = @max(0, a.spin - dt * 1.5);
-
-            if (a.spin < spec.spinup) return;
-        }
-
-        if (spec.charge > 0 and a.spin > 0) {
-            a.spin = if (a.reloading > 0) 0 else a.spin + dt;
-
-            if (a.spin < spec.charge) return;
-        }
+        if (spec.spinup > 0) a.spin = if (c.fire_down and a.reloading <= 0) @min(spec.spinup, a.spin + dt) else @max(0, a.spin - dt * 0.5);
 
         if (a.reloading > 0 or a.cooldown > 0) return;
 
-        const charged = spec.charge > 0 and a.spin >= spec.charge;
-        const wants = charged or (if (spec.auto) c.fire_down else c.fire_pressed);
+        const wants = if (spec.auto) c.fire_down else c.fire_pressed;
 
         if (!wants) return;
 
@@ -1941,14 +1929,6 @@ pub const Game = struct {
 
             return;
         }
-
-        if (spec.charge > 0 and !charged) {
-            a.spin = @max(dt, 1e-4);
-
-            return;
-        }
-
-        if (charged) a.spin = 0;
 
         const late = a.cooldown;
 

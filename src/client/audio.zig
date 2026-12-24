@@ -177,8 +177,6 @@ pub const Clip = enum {
     gun_harrow,
     laser_far,
     heavy_far,
-    zenith_charge,
-    coil_charge,
     cell_out,
     cell_in,
     cell_ready,
@@ -342,7 +340,6 @@ const Memory = struct {
     bolt_cooldown: f32 = 0,
     horn_cd: [vehicle.count]f32 = @splat(0),
     fight_reload: f32 = 0,
-    primed: f32 = 0,
     spin: f32 = 0,
     spin_falling: bool = false,
     dead: bool = false,
@@ -392,7 +389,7 @@ fn polyphony(c: Clip) u8 {
         .step_snow, .step_wood => 8,
         .step_grass, .step_metal, .hit_stone, .hit_metal, .glass_break => 6,
         .hit_wood, .laser_hit => 4,
-        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down, .zenith_charge, .coil_charge, .vent, .cell_ready => 1,
+        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down, .vent, .cell_ready => 1,
         else => 3,
     };
 }
@@ -1338,7 +1335,6 @@ pub fn update(g: *const Game, dt: f32) void {
 
     player(g);
     motor(spinning(g));
-    priming(g);
     bots(g);
     blasts(g);
     projectiles(g);
@@ -1378,22 +1374,6 @@ fn motor(spin: f32) void {
     }
 
     mem.spin = spin;
-}
-
-fn priming(g: *const Game) void {
-    const a = g.arsenal;
-    const spec = a.spec();
-    const primed = if (!g.racing and spec.charge > 0) a.spin else 0;
-    const clip: Clip = if (spec.class == .sniper) .zenith_charge else .coil_charge;
-
-    if (primed > 0 and mem.primed <= 0) near(clip, 0.7, 0);
-
-    if (primed <= 0 and mem.primed > 0) {
-        halt(.zenith_charge);
-        halt(.coil_charge);
-    }
-
-    mem.primed = primed;
 }
 
 fn halt(c: Clip) void {

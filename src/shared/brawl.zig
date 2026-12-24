@@ -100,7 +100,7 @@ const gun_table = [_]Gun{
     .{ .name = "Scatter", .damage = 4.4, .interval = 0.85, .mag = 6, .spare = 18, .reload = 2.4, .spread = 0.085, .range = 20, .wobble = 0.24, .rarity = 4, .pellets = 9 },
     .{ .name = "Breacher", .damage = 3.8, .interval = 0.55, .mag = 7, .spare = 21, .reload = 2.6, .spread = 0.075, .range = 20, .wobble = 0.2, .rarity = 3, .pellets = 8 },
     .{ .name = "Chatter", .damage = 4.4, .interval = 0.095, .mag = 100, .spare = 100, .reload = 3.5, .spread = 0.06, .range = 45, .wobble = 0.045, .rarity = 2 },
-    .{ .name = "Spinner", .damage = 3, .interval = 0.06, .mag = 150, .spare = 150, .reload = 3.5, .spread = 0.065, .range = 40, .wobble = 0.03, .rarity = 1, .spinup = 0.7 },
+    .{ .name = "Spinner", .damage = 3, .interval = 0.06, .mag = 150, .spare = 150, .reload = 3.5, .spread = 0.065, .range = 40, .wobble = 0.03, .rarity = 1, .spinup = 0.25 },
     .{ .name = "Bazooka", .damage = 60, .interval = 0.9, .mag = 1, .spare = 3, .reload = 2.4, .spread = 0, .range = 60, .wobble = 0.5, .rarity = 0.8, .pose = .shoulder, .rocket = true },
     .{ .name = "Prism", .damage = 5.6, .interval = 0.115, .mag = 36, .spare = 72, .reload = 2, .spread = 0.026, .range = 50, .wobble = 0.03, .rarity = 5 },
     .{ .name = "Needle", .damage = 3.4, .interval = 0.07, .mag = 50, .spare = 100, .reload = 1.8, .spread = 0.03, .range = 38, .wobble = 0.02, .rarity = 5, .pose = .hand },
@@ -108,11 +108,11 @@ const gun_table = [_]Gun{
     .{ .name = "Quartet", .damage = 9, .interval = 0.7, .mag = 8, .spare = 16, .reload = 2.5, .spread = 0.05, .range = 26, .wobble = 0.2, .rarity = 3, .pellets = 4 },
     .{ .name = "Redline", .damage = 6.4, .interval = 0.48, .mag = 27, .spare = 54, .reload = 2, .spread = 0.022, .range = 50, .wobble = 0.05, .rarity = 3, .burst = 3, .burst_gap = 0.07 },
     .{ .name = "Lancet", .damage = 30, .interval = 0.85, .mag = 8, .spare = 16, .reload = 2.5, .spread = 0.009, .range = 70, .wobble = 0.18, .rarity = 1.5 },
-    .{ .name = "Twinrail", .damage = 3.4, .interval = 0.065, .mag = 120, .spare = 120, .reload = 3.5, .spread = 0.045, .range = 45, .wobble = 0.03, .rarity = 1.2, .spinup = 0.55 },
+    .{ .name = "Twinrail", .damage = 3.4, .interval = 0.065, .mag = 120, .spare = 120, .reload = 3.5, .spread = 0.045, .range = 45, .wobble = 0.03, .rarity = 1.2, .spinup = 0.25 },
     .{ .name = "Spark", .damage = 8.4, .interval = 0.26, .mag = 14, .spare = 42, .reload = 1.4, .spread = 0.03, .range = 40, .wobble = 0.07, .rarity = 7, .pose = .hand },
     .{ .name = "Scorch", .damage = 4.6, .interval = 0.07, .mag = 80, .spare = 80, .reload = 2.4, .spread = 0.05, .range = 16, .wobble = 0.02, .rarity = 2.5 },
     .{ .name = "Murmur", .damage = 4.6, .interval = 0.095, .mag = 30, .spare = 60, .reload = 1.8, .spread = 0.04, .range = 34, .wobble = 0.03, .rarity = 5, .pose = .hand },
-    .{ .name = "Zenith", .damage = 50, .interval = 1.5, .mag = 4, .spare = 8, .reload = 2.8, .spread = 0.006, .range = 70, .wobble = 0.24, .rarity = 1, .spinup = 0.45 },
+    .{ .name = "Zenith", .damage = 50, .interval = 1.95, .mag = 4, .spare = 8, .reload = 2.8, .spread = 0.006, .range = 70, .wobble = 0.24, .rarity = 1 },
     .{ .name = "Harrow", .damage = 38, .interval = 1.15, .mag = 6, .spare = 12, .reload = 2.7, .spread = 0.008, .range = 70, .wobble = 0.22, .rarity = 1.4 },
 };
 
@@ -958,7 +958,7 @@ pub const Field = struct {
         if (!ready or fi.shot > 0) return;
 
         if (fi.burst == 0) {
-            if (!in.fire or fi.spin < g.spinup) return;
+            if (!in.fire) return;
 
             fi.burst = g.burst;
         }
@@ -2740,21 +2740,19 @@ test "a burst rifle sends three rounds for one trigger" {
     try std.testing.expectEqual(gunSpec(tool).mag - 3, f.fighters[0].mags[tool.weapon()]);
 }
 
-test "the spinner spins up before it fires" {
-    var cars = testBikes(2);
-    var state = runningState();
-    var f: Field = .{};
-    const tool = Tool.of("Spinner");
-    var intents = duel(&f, &cars, tool, 1.5, 8);
+test "every gun fires on the first press" {
+    for (gun_list) |tool| {
+        var cars = testBikes(2);
+        var state = runningState();
+        var f: Field = .{};
+        var intents = duel(&f, &cars, tool, 1.5, 8);
+        const before = f.fighters[0].mags[tool.weapon()];
 
-    intents[0].fire = true;
-    run(&f, &state, &cars, &intents, 0.6);
+        intents[0].fire = true;
+        run(&f, &state, &cars, &intents, 0.05);
 
-    try std.testing.expectEqual(gunSpec(tool).mag, f.fighters[0].mags[tool.weapon()]);
-
-    run(&f, &state, &cars, &intents, 0.5);
-
-    try std.testing.expect(f.fighters[0].mags[tool.weapon()] < gunSpec(tool).mag);
+        try std.testing.expect(f.fighters[0].mags[tool.weapon()] < before);
+    }
 }
 
 test "aiming low flats a tyre that repairs itself after three seconds" {

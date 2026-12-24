@@ -92,7 +92,7 @@ fn road(v: vehicle.Vehicle, racing: bool) haptics.Textures {
 
 fn hands(g: *const Game) void {
     const a = g.arsenal;
-    const spin = @max(a.spec().spinup, a.spec().charge);
+    const spin = a.spec().spinup;
 
     if (g.melee_state.holding) haptics.mixer.textures.charge = g.melee_state.charging();
 

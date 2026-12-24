@@ -185,17 +185,6 @@ def heavy_far():
     return finish(band(room(x, 0.8, 0.9, 120, 1500), 50, 1700), -8, 1.4)
 
 
-def rise(seconds, start, end, peak):
-    t = span(seconds)
-    k = t / seconds
-    pitch = start * (end / start) ** k
-    phase = np.cumsum(pitch) * 2 * np.pi / RATE
-    x = (saw(phase, 5) + 0.6 * np.sin(phase * 2.01)) * k ** 1.3 * (0.75 + 0.25 * np.sin(2 * np.pi * (14 + 30 * k) * t))
-    x += 0.25 * noise(t, 3000, 9000) * k ** 3
-
-    return finish(x, peak, 1.2, 0.012)
-
-
 def cell_out():
     t = span(0.2)
     x = crack(t, 90, 900, 6000) + 0.5 * np.sin(sweep(t, 1500, 380, 30)) * fall(t, 22, 0.01) + 0.6 * thump(t, 260, 130, 40, 40)
@@ -250,8 +239,6 @@ CLIPS = {
     "gun_harrow": harrow,
     "laser_far": laser_far,
     "heavy_far": heavy_far,
-    "zenith_charge": lambda: rise(0.45, 240, 1900, -6),
-    "coil_charge": lambda: rise(0.24, 320, 1500, -7),
     "cell_out": cell_out,
     "cell_in": cell_in,
     "cell_ready": cell_ready,

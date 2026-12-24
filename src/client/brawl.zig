@@ -688,7 +688,7 @@ fn gunIntent(g: *Game, i: usize, close: bool, dt: f32) bool {
         .hard => 1.0,
     };
 
-    in.fire = @mod(b.burst, cycle + stats.spinup) < 0.5 + stats.spinup;
+    in.fire = @mod(b.burst, cycle) < 0.5;
 
     if (stats.rocket and f.shot > 0) b.gun = 8;
 
