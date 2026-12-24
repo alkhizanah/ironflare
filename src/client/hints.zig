@@ -42,9 +42,9 @@ const pages = std.EnumArray(Set, Page).init(.{
         .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.parry, .parry, "Parry") },
     },
     .tennis = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "LMB", .action = "Hold, let go to hit" }, .{ .key = "RMB", .action = "Lob" }, .{ .key = "C", .action = "Drop shot" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "RT", .action = "Hold, let go to hit" }, .{ .key = "LT", .action = "Lob" }, .{ .key = "Y", .action = "Drop shot" } },
-        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Hold, let go to hit"), tap(.aim, .aim, "Clear, high and deep") },
+        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "LMB", .action = "Swing" }, .{ .key = "RMB", .action = "Lob" }, .{ .key = "C", .action = "Drop shot" } },
+        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "RT", .action = "Swing" }, .{ .key = "LT", .action = "Lob" }, .{ .key = "Y", .action = "Drop shot" } },
+        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Swing"), tap(.aim, .aim, "Clear, high and deep") },
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },

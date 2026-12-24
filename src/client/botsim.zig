@@ -737,7 +737,57 @@ test "tennis.zig: grenade badminton plays out one against one" {
     try tennisMatches(true);
 }
 
+test "tennis.zig: a click swings the racket at once, even with nothing to hit" {
+    const tennis = @import("tennis.zig");
+
+    jobs.enabled = false;
+    tennis.on = true;
+    game_mod.team_mode = .tdm3;
+
+    defer {
+        tennis.on = false;
+        game_mod.team_mode = .ffa;
+    }
+
+    load(maps[0]);
+
+    const g = try gpa.create(Game);
+
+    defer gpa.destroy(g);
+
+    g.* = Game.init(11);
+    g.parkVehicles();
+    tennis.start(g);
+    tennis.state.server = 1 - @import("shared").team.of(game_mod.you);
+    tennis.state.wait = 60;
+    g.match_phase = .live;
+
+    const click: game_mod.Controls = .{ .fire_down = true, .fire_pressed = true };
+
+    for (0..30) |_| stepOnce(g, .{});
+
+    for (0..3) |_| {
+        stepOnce(g, click);
+        try std.testing.expect(g.parry.swat.swinging());
+        try std.testing.expect(g.parry.swat.age < 0.02);
+
+        for (0..20) |_| stepOnce(g, .{ .fire_down = true });
+
+        try std.testing.expect(g.parry.swat.age > 0.3);
+
+        for (0..8) |_| stepOnce(g, .{});
+    }
+}
+
+fn stepOnce(g: *Game, con: game_mod.Controls) void {
+    const view = g.view();
+
+    g.simulate(dt, con);
+    g.update(dt, con, view);
+}
+
 fn tennisMatches(duel: bool) !void {
+    const racket = @import("racket.zig");
     const tennis = @import("tennis.zig");
     const deep = c.getenv("DF_TENNISSIM") != null;
     const trace = c.getenv("DF_TENNISLOG") != null;
@@ -782,12 +832,27 @@ fn tennisMatches(duel: bool) !void {
         var last: Vec3 = .{};
         const start = clock();
 
+        var face: math.Vec3 = .{};
+        var jump: f32 = 0;
+
         while (tick < 60 * 600 and g.match_phase != .results) : (tick += 1) {
             const before = tennis.state.hits;
             const view = g.view();
 
             g.simulate(dt, con);
             g.update(dt, con, view);
+
+            const now = racket.head(racket.grip(g, .{ .kx = 0.65, .ky = 1.43 }, .{ .kx = 0.9, .ky = 1.96, .sx = 0.1, .sy = -0.05 }));
+
+            if (tick > 0) {
+                const moved = now.distance(face);
+
+                if (deep and moved > @max(0.15, jump)) std.debug.print("  racket moved {d:.3} m, strike {} {d:.3}, own age {d:.2}, swing {d:.3}\n", .{ moved, tennis.state.strike.active, tennis.state.strike.t, tennis.state.own_age, g.parry.swat.age });
+
+                jump = @max(jump, moved);
+            }
+
+            face = now;
 
             if (tennis.state.hits > before) {
                 hits += 1;
@@ -825,5 +890,6 @@ fn tennisMatches(duel: bool) !void {
         try std.testing.expectEqual(tennis.goal, @max(g.score[0], g.score[1]));
         try std.testing.expect(hits > points);
         try std.testing.expect(stray < 1.5);
+        try std.testing.expect(jump < 0.24);
     }
 }

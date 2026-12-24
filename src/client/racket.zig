@@ -14,8 +14,6 @@ pub const sweet: f32 = 0.415;
 
 const depth: f32 = 0.6;
 const wind_s: f32 = 0.07;
-const draw_s: f32 = 0.16;
-const whiff_s: f32 = 0.08;
 const through_s: f32 = 0.15;
 const home_s: f32 = 0.28;
 
@@ -78,40 +76,43 @@ fn seen(scene: kick.Lens, held: kick.Lens, spot: Vec3) Vec3 {
     return .{ .x = at[0], .y = at[1], .z = at[2] };
 }
 
+fn swung(age: f32, window: f32, from: Grip, drawn: Grip, air: Grip, past: Grip) Grip {
+    const gone = age - window;
+
+    if (age < wind_s) return from.mix(drawn, soft(age / wind_s));
+    if (gone < 0) return drawn.mix(air, slowing((age - wind_s) / (window - wind_s)));
+    if (gone < through_s) return air.mix(past, slowing(gone / through_s));
+
+    return past.mix(from, soft((gone - through_s) / home_s));
+}
+
 pub fn grip(g: *const Game, scene: kick.Lens, held: kick.Lens) Grip {
     const s = tennis.state;
     const swat = g.parry.swat;
-    const spot = if (s.strike.active and s.strike.by == game_mod.you) s.strike.spot else if (s.own_age < through_s + home_s) s.own_spot else tennis.expected(g);
-    const right = spot.x > -0.12;
-    const drawn = if (right) drawn_right else drawn_left;
-    const past = if (right) past_right else past_left;
-    const hit = struck(seen(scene, held, spot));
+    const drawn = drawn_right.mix(drawn_left, s.lean);
+    const past = past_right.mix(past_left, s.lean);
+    const ready = idle.mix(drawn, 0.4 * soft(s.lift));
+    const air = struck(seen(scene, held, .{ .x = 0.1 - 0.4 * s.lean, .y = 0.05, .z = 1 }));
 
     if (s.strike.active and s.strike.by == game_mod.you) {
         const k = math.clamp01(s.strike.t / s.strike.span);
-        const up = soft(swat.age / wind_s);
+        const from = swung(@max(0, swat.age - s.strike.t), swat.window, ready, drawn, air, past);
 
-        return idle.mix(drawn, @max(up, 0.8)).mix(hit, k * k);
+        return from.mix(struck(seen(scene, held, s.strike.spot)), k);
     }
 
-    if (s.drawing) return idle.mix(drawn, soft(s.draw_t / draw_s) * tennis.drawn());
+    if (s.own_age < through_s + home_s) {
+        const hit = struck(seen(scene, held, s.own_spot));
+        const after = if (s.own_spot.x > -0.12) past_right else past_left;
 
-    if (s.own_age < through_s) return hit.mix(past, slowing(s.own_age / through_s));
-    if (s.own_age < through_s + home_s) return past.mix(idle, soft((s.own_age - through_s) / home_s));
+        if (s.own_age < through_s) return hit.mix(after, slowing(s.own_age / through_s));
 
-    if (swat.caught == null and swat.age < swat.window + whiff_s + through_s + home_s) {
-        const t = swat.age;
-        const gone = t - swat.window;
-        const air = struck(seen(scene, held, .{ .x = if (right) 0.1 else -0.3, .y = 0.05, .z = 1 }));
-
-        if (gone < 0) return drawn;
-        if (gone < whiff_s) return drawn.mix(air, soft(gone / whiff_s));
-        if (gone < whiff_s + through_s) return air.mix(past, slowing((gone - whiff_s) / through_s));
-
-        return past.mix(idle, soft((gone - whiff_s - through_s) / home_s));
+        return after.mix(ready, soft((s.own_age - through_s) / home_s));
     }
 
-    return idle.mix(drawn, 0.4 * soft(tennis.closing(g)));
+    if (swat.caught == null and swat.age < swat.window + through_s + home_s) return swung(swat.age, swat.window, ready, drawn, air, past);
+
+    return ready;
 }
 
 pub fn loose() f32 {
@@ -158,4 +159,27 @@ test "the racket face meets the point it swings at" {
         try std.testing.expect(b.x.z > 0.4);
         try std.testing.expect(@abs(b.x.dot(b.z)) < 0.001);
     }
+}
+
+test "tennis racket: a swing moves from the first frames and never jumps" {
+    const air = struck(.{ .x = 0.06, .y = 0.03, .z = depth });
+    const window: f32 = 0.2;
+    const dt: f32 = 1.0 / 60.0;
+    var was = head(swung(0, window, idle, drawn_right, air, past_right));
+    const first = was;
+    var t: f32 = 0;
+
+    while (t < window + through_s + home_s) : (t += dt) {
+        const now = head(swung(t, window, idle, drawn_right, air, past_right));
+
+        try std.testing.expect(now.distance(was) < 0.45);
+        was = now;
+    }
+
+    try std.testing.expect(head(swung(0.034, window, idle, drawn_right, air, past_right)).distance(first) > 0.1);
+    try std.testing.expect(was.distance(first) < 0.05);
+}
+
+pub fn head(g: Grip) Vec3 {
+    return g.hand.add(g.basis().z.scale(-sweet));
 }

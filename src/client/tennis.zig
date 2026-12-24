@@ -78,8 +78,9 @@ pub const Grade = enum { perfect, good, early, late };
 
 const meet_depth: f32 = 1.35;
 const dwell: f32 = 0.035;
-const full_s: f32 = 0.55;
-const slowed: f32 = 0.72;
+const again_s: f32 = 0.1;
+const ready_s: f32 = 0.15;
+const early_click_s: f32 = 0.15;
 const perfect_s: f32 = 0.055;
 const good_s: f32 = 0.12;
 const touch_ease: f32 = 1.35;
@@ -108,12 +109,16 @@ pub const State = struct {
     strike: Strike = .{},
     own_spot: Vec3 = .{ .x = 0.1, .z = 1 },
     own_age: f32 = 9,
+    lift: f32 = 0,
+    lean: f32 = 0,
     hit_by: usize = 255,
     hit_at: Vec3 = .{},
     hit_age: f32 = 9,
-    drawing: bool = false,
-    draw_kind: Shot = .drive,
-    draw_t: f32 = 0,
+    pressing: bool = false,
+    clicked: ?Shot = null,
+    click_t: f32 = 0,
+    serve_now: bool = false,
+    swing_now: bool = false,
     drew: Shot = .drive,
     power: f32 = 0,
     inside: f32 = 0,
@@ -601,6 +606,8 @@ fn toss(g: *Game) void {
     g.projectiles.spawn(.{ .kind = .grenade, .ball = true, .pos = heldAt(g, by), .vel = .{}, .life = 60, .gravity = gravity, .splash = blast, .damage = 0, .knockback = 9, .owner = @intCast(by), .live = true });
     state.tossing = true;
     state.toss_t = 0;
+    state.serve_now = false;
+    state.swing_now = by == game_mod.you;
     state.hitter = team.of(@intCast(by));
     state.hits = 0;
     state.shot = .drive;
@@ -609,13 +616,6 @@ fn toss(g: *Game) void {
 fn tossed(g: *Game, p: *Projectile, dt: f32) void {
     const by = serverSlot();
     const own = by == game_mod.you;
-
-    if (own and state.drawing) {
-        state.toss_t = 0;
-        p.pos = heldAt(g, by);
-
-        return;
-    }
 
     state.toss_t += dt;
     p.pos = heldAt(g, by).sub(.{ .y = gravity * state.toss_t * state.toss_t / 2 });
@@ -723,7 +723,7 @@ fn ownTarget(g: *const Game, shot: Shot, err: f32, grade: Grade) Vec3 {
     const depth = switch (shot) {
         .drop => near_net,
         .lob => half_length - 3,
-        else => if (first) std.math.lerp(serve_short, serve_deep, state.power) else @abs(to[1]),
+        else => if (first) std.math.clamp(@abs(to[1]), serve_short, serve_deep) else @abs(to[1]),
     };
 
     return within(to[0] + pull * right, depth, other);
@@ -812,7 +812,9 @@ fn carry(g: *Game, p: *Projectile, dt: f32) void {
 
     if (own) {
         const grade = gradeOf(s.err, ease());
-        const shot: Shot = if (state.drew == .drive and floaty() and state.power > 0.35) .smash else state.drew;
+        const shot: Shot = if (state.drew == .drive and floaty()) .smash else state.drew;
+
+        state.power = powerOf(grade);
 
         return returned(g, p, s.by, ownTarget(g, shot, s.err, grade), shot, state.power, grade);
     }
@@ -825,18 +827,28 @@ fn carry(g: *Game, p: *Projectile, dt: f32) void {
     returned(g, p, s.by, aim, shot, 0.2 + 0.6 * g.rand(), botGrade(g));
 }
 
-pub fn drawn() f32 {
-    return if (state.drawing) 0.55 + 0.45 * math.clamp01(state.draw_t / full_s) else 0;
-}
-
-pub fn charge() f32 {
-    return if (state.drawing) math.clamp01(state.draw_t / full_s) else 0;
+fn powerOf(grade: Grade) f32 {
+    return switch (grade) {
+        .perfect => 1,
+        .good => 0.65,
+        .early, .late => 0.3,
+    };
 }
 
 pub fn closing(g: *const Game) f32 {
     const t = arrival(g) orelse return 0;
 
     return 1 - math.clamp01((t - 0.15) / 0.4);
+}
+
+fn ready(g: *const Game, dt: f32) void {
+    if (state.strike.active and state.strike.by == game_mod.you) return;
+
+    const left: f32 = if (expected(g).x > -0.12) 0 else 1;
+    const most = dt / ready_s;
+
+    state.lift += std.math.clamp(closing(g) - state.lift, -most, most);
+    state.lean += std.math.clamp(left - state.lean, -most, most);
 }
 
 pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
@@ -973,9 +985,10 @@ pub fn tick(g: *Game, dt: f32) void {
     state.hit_age += dt;
     state.call_t += dt;
 
-    if (state.drawing) state.draw_t += dt;
+    state.click_t += dt;
 
     keepSide(g);
+    ready(g, dt);
 
     switch (state.phase) {
         .serve => {
@@ -984,7 +997,7 @@ pub fn tick(g: *Game, dt: f32) void {
             if (state.tossing or state.strike.active or state.wait > 0) return;
 
             if (serverSlot() == game_mod.you) {
-                if (state.drawing or state.wait < -idle_wait) toss(g);
+                if (state.serve_now or state.wait < -idle_wait) toss(g);
             } else {
                 state.slip = g.rand() * 0.3;
                 toss(g);
@@ -1026,18 +1039,13 @@ fn autoplay(g: *Game, c: *game_mod.Controls) void {
     c.fire_pressed = false;
     c.aim = false;
     c.parry = false;
-    c.fire_down = if (serving(game_mod.you)) state.wait <= 0 and state.draw_t < 0.12 + 0.05 * @as(f32, @floatFromInt((g.score[0] + g.score[1]) % 8)) else if (arrival(g)) |t| t < 0.5 and t > 0.02 + miss else false;
+    c.fire_down = if (serving(game_mod.you)) state.wait <= 0 and !state.tossing else if (arrival(g)) |t| t < 0.02 + miss else false;
 }
 
 pub fn drive(g: *Game, c: *game_mod.Controls) void {
     if (!active()) return;
 
     c.jetpack = false;
-
-    if (state.drawing and !state.tossing) {
-        c.forward *= slowed;
-        c.right *= slowed;
-    }
 
     if (auto and playing(g)) autoplay(g, c);
 }
@@ -1062,26 +1070,31 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
 
     if (auto and playing(g)) autoplay(g, c);
 
-    const held: ?Shot = if (c.fire_down) .drive else if (c.aim) .lob else null;
-    const quick = c.parry;
+    const held: ?Shot = if (c.fire_down or c.fire_pressed) .drive else if (c.aim) .lob else if (c.parry) .drop else null;
+    const swat = &g.parry.swat;
 
-    c.parry = false;
+    if (held) |shot| if (!state.pressing) {
+        state.clicked = shot;
+        state.click_t = 0;
+    };
 
-    if (held) |shot| {
-        if (!state.drawing) {
-            state.drawing = true;
-            state.draw_t = 0;
-            state.draw_kind = shot;
+    state.pressing = held != null;
+    swat.rest = @min(swat.rest, @max(0, shared.parry.swing_s + again_s - swat.age));
+    c.parry = state.swing_now;
+    state.swing_now = false;
+
+    if (state.clicked) |shot| {
+        if (serving(game_mod.you) and !state.tossing and !state.strike.active) {
+            state.drew = shot;
+            state.serve_now = true;
+            state.clicked = null;
+        } else if (state.click_t > early_click_s) {
+            state.clicked = null;
+        } else if (swat.rest <= 0) {
+            state.drew = shot;
+            state.clicked = null;
+            c.parry = true;
         }
-    } else if (state.drawing) {
-        state.power = charge();
-        state.drew = state.draw_kind;
-        state.drawing = false;
-        c.parry = true;
-    } else if (quick) {
-        state.power = 0;
-        state.drew = .drop;
-        c.parry = true;
     }
 
     c.fire_down = false;
@@ -1105,7 +1118,7 @@ pub fn title(g: *const Game) ?struct { text: [:0]const u8, mine: bool } {
 }
 
 pub fn help(g: *const Game) ?[:0]const u8 {
-    return if (playing(g) and serving(game_mod.you) and !state.tossing) "HOLD FOR A LONG SERVE   TAP FOR A SHORT ONE" else null;
+    return if (playing(g) and serving(game_mod.you) and !state.tossing) "LOOK UP FOR A LONG SERVE   DOWN FOR A SHORT ONE" else null;
 }
 
 fn named(shot: Shot, grade: Grade, first: bool) [:0]const u8 {
