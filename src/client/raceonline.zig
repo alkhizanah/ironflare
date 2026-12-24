@@ -56,6 +56,14 @@ var finish_logged = false;
 var lobby_since: f64 = 0;
 var watch_shot = false;
 var combat_cursor: u32 = 0;
+var crash_seen: [race.racer_count]u8 = @splat(0);
+var was_out: [race.racer_count]bool = @splat(false);
+var doubt: [race.racer_count]f32 = @splat(0);
+var combat_at: f64 = 0;
+
+const doubt_s: f32 = 0.6;
+const slide_smoke: f32 = 3;
+const slow_ping: f32 = 170;
 var loadout: rr.Loadout = .{};
 
 pub fn equip(g: *const Game, select_weapon: bool) void {
@@ -95,7 +103,7 @@ pub fn configure(byte: u8) void {
     race_mod.config.player_car = want_kind;
     race_mod.config.laps = rules.laps;
     race_mod.config.difficulty = rules.level;
-    nitro.field.peaceful = true;
+    nitro.field.peaceful = false;
     brawl.online = true;
 
     if (std.c.getenv("DF_RACEREADY")) |t| ready_after = std.fmt.parseFloat(f64, std.mem.sliceTo(t, 0)) catch 2;
@@ -238,6 +246,8 @@ fn gridCar(g: *Game, li: usize, kind: u8, remote: bool) void {
     v.remote = remote;
     vehicle.settle(v, shared.world.pieces);
     v.prev = v.pos;
+    v.nitro = shared.rush.start_fill;
+    v.rush = .{ .guard = shared.rush.guard_time };
 
     const racer = &g.race.racers[li];
     const at = race.route.track.locate(pose.pos);
@@ -278,6 +288,9 @@ fn restart(g: *Game) void {
     g.race.ignored = @splat(true);
     g.race.ignored[race.player_slot] = false;
     smooth = @splat(.{});
+    crash_seen = @splat(0);
+    was_out = @splat(false);
+    doubt = @splat(0);
     behind_t = 0;
     finish_logged = false;
 
@@ -297,7 +310,6 @@ fn restart(g: *Game) void {
     driving.start(g, race.player_slot);
     driving.place = 0;
     g.yaw = g.vehicles[race.player_slot].yaw;
-    g.pitch = -0.12;
 }
 
 fn log(comptime fmt: []const u8, args: anytype) void {
@@ -405,6 +417,28 @@ fn apply(g: *Game, li: usize, c: rr.Car, m: rr.Motion, dt: f32) void {
     v.occupied = true;
     v.racing = true;
     v.wreck = 0;
+
+    if (m.crash != 0 and m.crash != crash_seen[li] and !v.smash.on()) {
+        crash_seen[li] = m.crash;
+        vehicle.wreckFrom(v, m.crash_yaw, m.crash_into);
+    }
+
+    if (v.smash.on()) {
+        if (m.crash != 0 or v.smash.age < 0.3) {
+            g.race.racers[li].out = v.smash.left;
+
+            return;
+        }
+
+        v.smash.left = 0;
+    }
+
+    if (v.smash.spent()) {
+        vehicle.calm(v);
+        g.race.racers[li].out = 0;
+        smooth[c.slot].reset();
+    }
+
     v.pos = m.pos;
     v.prev = m.pos;
     v.yaw = m.yaw;
@@ -417,8 +451,23 @@ fn apply(g: *Game, li: usize, c: rr.Car, m: rr.Motion, dt: f32) void {
     v.steer = m.steer;
     v.grounded = c.flags & rr.CarFlag.grounded != 0;
     v.boosting = c.flags & rr.CarFlag.boosting != 0;
-    v.rush.tier = @fromBackingInt(@intCast(m.tier));
-    v.rush.air = @fromBackingInt(@intCast(m.air));
+    v.drift_dir = if (v.grounded and @abs(m.side) > slide_smoke) std.math.sign(m.side) else 0;
+
+    const tier: shared.rush.Tier = @fromBackingInt(@intCast(m.tier));
+    const air: shared.rush.Air = @fromBackingInt(@intCast(m.air));
+
+    if (tier != .off and tier != v.rush.tier) {
+        v.rush.serial +%= 1;
+        v.rush.since = 0;
+    } else {
+        v.rush.since += dt;
+    }
+
+    if (air != .none and v.rush.air == .none) v.rush.launches +%= 1;
+    if (air == .none and v.rush.air != .none) v.rush.lands +%= 1;
+
+    v.rush.tier = tier;
+    v.rush.air = air;
     v.rush.roll = m.trick;
     v.rush.roll_prev = m.trick;
     v.rush.spin = m.spin;
@@ -587,9 +636,7 @@ fn send(g: *Game, s: *const rr.State) void {
 
     const fight = if (s.phase == .running and g.race.driving() and g.race.canDrive(race.player_slot)) brawl.online_input else rr.FightInput{};
     net.sendRace(.{ .time = net.clockMs(), .ping = @intFromFloat(std.math.clamp(ping_ms, 0, 65535)), .flags = flags, .kind = want_kind, .motion = rr.Motion.of(v), .fight = fight, .loadout = loadout });
-    brawl.online_input.flags &= rr.FightInput.fire;
-    brawl.online_input.cycle = 0;
-    brawl.online_input.select = wire.none;
+    brawl.online_input.spend();
 }
 
 pub fn frame(g: *Game, dt: f32) void {
@@ -619,58 +666,158 @@ pub fn frame(g: *Game, dt: f32) void {
     fresh = false;
 }
 
+fn local(slot: u8) u8 {
+    return if (slot < rr.slots) @intCast(rr.localIndex(slot, me)) else shared.brawl.none;
+}
+
+fn told(s: *const rr.State, slot: u8) bool {
+    const unseen = @min(s.event_head -% combat_cursor, s.event_count);
+
+    for (s.events[s.event_count - unseen .. s.event_count]) |e| {
+        if (e.to == slot and (e.kind == .wrecked or e.kind == .knockout)) return true;
+    }
+
+    return false;
+}
+
+fn settleWreck(g: *Game, s: *const rr.State, car: rr.Car, li: usize, own: bool, dt: f32) void {
+    const v = &g.vehicles[li];
+    const racer = &g.race.racers[li];
+    const out = car.fight.out;
+
+    defer was_out[li] = out;
+
+    if (own and was_out[li] and !out) {
+        v.* = vehicle.spawn(car.kind, car.motion.pos, car.motion.yaw);
+        v.racing = true;
+        v.occupied = true;
+        racer.out = 0;
+        g.yaw = v.yaw;
+        driving.recenterRace(v.*);
+    }
+
+    if (own) g.race.external[li] = out;
+
+    if (out) {
+        doubt[li] = 0;
+
+        if (v.smash.on()) return;
+
+        if (!was_out[li]) {
+            racer.out = if (told(s, car.slot) and !v.twoWheeled()) shared.brawl.wreck_respawn else race.respawn_time;
+
+            if (!v.rush.wrecked() and !v.twoWheeled() and !told(s, car.slot)) {
+                nitro.field.emit(.{ .kind = .wreck, .from = @intCast(li), .to = @intCast(li), .at = v.center(), .vel = v.forward().scale(v.speed * 0.6).add(.{ .y = 4 }), .tier = .orange, .cause = .shot });
+            }
+        }
+
+        racer.out = @max(0.1, racer.out - dt);
+
+        if (!v.twoWheeled()) v.rush.wreck = 1;
+
+        return;
+    }
+
+    if (v.smash.on() or (own and v.smash.spent())) return;
+
+    if (was_out[li]) {
+        v.rush.wreck = 0;
+        racer.out = 0;
+        v.down = 0;
+    }
+
+    if (!v.rush.wrecked() and racer.out <= 0) return;
+
+    doubt[li] += dt;
+
+    if (doubt[li] < doubt_s) return;
+
+    doubt[li] = 0;
+    v.rush.wreck = 0;
+    racer.out = 0;
+}
+
 fn applyCombat(g: *Game, s: *const rr.State) void {
+    const now = net.wallNow();
+    const dt: f32 = @floatCast(std.math.clamp(now - combat_at, 0, 0.2));
+
+    combat_at = now;
+
     for (s.cars[0..s.count]) |car| {
         if (car.slot >= rr.slots or car.flags & rr.CarFlag.watching != 0) continue;
 
         const li = rr.localIndex(car.slot, me);
-        const f = &brawl.field.fighters[li];
+        const own = li == race.player_slot and !watching();
+        const f = if (own) &brawl.confirmed else &brawl.field.fighters[li];
         const v = &g.vehicles[li];
         const combat = car.fight;
-        if (li == race.player_slot and !watching()) {
-            f.owned = s.owned;
-            if (f.out and !combat.out) {
-                v.* = vehicle.spawn(car.kind, car.motion.pos, car.motion.yaw);
-                v.racing = true;
-                v.occupied = true;
-                g.yaw = v.yaw;
-                driving.recenterRace(v.*);
-            }
-            g.race.external[li] = combat.out;
-            g.race.racers[li].out = if (combat.out) 1 else 0;
-            v.rush.wreck = if (combat.out) 1 else 0;
-        }
+
+        if (own) f.owned = s.owned;
+
+        settleWreck(g, s, car, li, own, dt);
+
         f.out = combat.out;
         f.tool = combat.tool;
         f.health = combat.health;
         f.hull = combat.hull;
         f.reload = combat.reload;
-        f.lock = if (combat.lock < rr.slots) @intCast(rr.localIndex(combat.lock, me)) else shared.brawl.none;
+        f.lock = local(combat.lock);
         f.wheel = combat.wheel;
         f.aim_yaw = combat.aim.x;
         f.aim_pitch = combat.aim.y;
         f.side = combat.side;
+        f.move = combat.move;
+        f.timer = combat.timer;
+        f.charge = combat.charge;
+        f.heavy = combat.heavy;
+        f.target = local(combat.target);
+        f.held_by = local(combat.held_by);
+        f.spin = combat.spin;
+
         if (f.tool.gun()) {
-            brawl.field.give(li, f.tool, 0);
+            f.owned |= f.tool.bit();
             f.mags[f.tool.weapon()] = combat.mag;
             f.spare[f.tool.weapon()] = combat.spare;
         }
+
         for (&v.flat, combat.flat) |*remaining, encoded| remaining.* = @as(f32, @floatFromInt(encoded)) / 60;
     }
 
     const unseen = @min(s.event_head -% combat_cursor, s.event_count);
+
     combat_cursor = s.event_head;
+
     if (watching()) return;
 
     for (s.events[s.event_count - unseen .. s.event_count]) |event| {
         if (event.from >= rr.slots or (event.to >= rr.slots and event.to != shared.brawl.none)) continue;
 
-        var local = event;
-        local.from = @intCast(rr.localIndex(event.from, me));
-        if (event.to != shared.brawl.none) local.to = @intCast(rr.localIndex(event.to, me));
-        brawl.field.emit(local);
-        if (local.kind == .wrecked) @import("nitrofx.zig").explode(local.at, local.dir, 0.8);
+        var seen = event;
+
+        seen.from = local(event.from);
+        seen.to = local(event.to);
+
+        const mine = seen.from == race.player_slot;
+
+        if (mine and brawl.foreseen(seen.kind)) {
+            if (seen.kind == .shot) brawl.landed(g, seen);
+
+            continue;
+        }
+
+        if (seen.to == race.player_slot and !mine) brawl.field.feel(g.vehicles[0..race.racer_count], seen);
+
+        switch (seen.kind) {
+            .rocket => brawl.field.shadowRocket(g.vehicles[0..race.racer_count], seen),
+            .blast => brawl.field.endRocket(seen.from, seen.at),
+            .wrecked => if (seen.to < rr.slots) nitro.field.emit(.{ .kind = .wreck, .from = seen.from, .to = seen.to, .at = seen.at, .vel = seen.dir, .tier = .orange, .cause = .shot }),
+            .knockout => if (seen.to < rr.slots) vehicle.fall(&g.vehicles[seen.to]),
+            else => {},
+        }
+
+        brawl.field.emit(seen);
     }
+
     brawl.drain(g);
 }
 
@@ -783,10 +930,10 @@ fn banner(g: *const Game, s: *const rr.State) void {
     var n: usize = 0;
     const racer = g.race.racers[race.player_slot];
 
-    cells[n] = .{ .text = print(&text[0], "ROOM {d:0>3}", .{net.code}) };
-    n += 1;
-    cells[n] = .{ .text = print(&text[1], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))}), .dot = if (ping_ms < 90) kit.cream else if (ping_ms < 170) kit.yellow else kit.red };
-    n += 1;
+    if (s.phase == .running and ping_ms >= slow_ping) {
+        cells[n] = .{ .text = print(&text[1], "SLOW CONNECTION  {d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))}), .dot = kit.red };
+        n += 1;
+    }
 
     if (watching()) {
         cells[n] = .{ .text = if (watch_slot != wire.none) print(&text[2], "WATCHING {s}  YOU RACE NEXT", .{slotName(watch_slot)}) else "YOU RACE NEXT", .color = kit.yellow };
@@ -797,6 +944,8 @@ fn banner(g: *const Game, s: *const rr.State) void {
         cells[n] = .{ .text = print(&text[3], "FINISHED {d} OF {d}  RESULTS IN {s}", .{ racer.finish_place, racers(), clockText(&left, timer(s)) }), .color = kit.yellow };
         n += 1;
     }
+
+    if (n == 0) return;
 
     const bar = cells[0..n];
     const total = kit.infoWidth(u, bar);

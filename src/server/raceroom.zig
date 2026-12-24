@@ -64,8 +64,9 @@ pub const Room = struct {
     cars: [rr.slots]vehicle.Vehicle = undefined,
     state: race.State = .{},
     bots: racebot.Field = .{},
-    nitro: rush.Field = .{ .peaceful = true },
+    nitro: rush.Field = .{},
     combat: brawl.Field = .{},
+    mind: shared.brawlbot.Mind = .{},
     combat_at: u64 = 0,
     host: u8 = net.none,
     phase: rr.Phase = .lobby,
@@ -244,6 +245,7 @@ pub const Room = struct {
         r.nitro.start(&r.cars);
         r.combat.init(r.prng.random().int(u32), &r.cars);
         r.combat.pieces = world.pieces;
+        r.mind = .{};
         for (r.seats, 0..) |seat, i| {
             r.combat.unlimited_ammo[i] = seat.used and !seat.bot;
             if (r.rules.bike and seat.used and !seat.bot) r.combat.arm(i, .bat);
@@ -447,9 +449,7 @@ pub const Room = struct {
                 s.leaning = !car.twoWheeled() and in.flags & rr.InFlag.leaning != 0;
                 const pending = s.fight;
                 s.fight = in.fight;
-                s.fight.flags |= pending.flags & (rr.FightInput.tap | rr.FightInput.reload | rr.FightInput.target);
-                if (s.fight.cycle == 0) s.fight.cycle = pending.cycle;
-                if (s.fight.select == net.none) s.fight.select = pending.select;
+                s.fight.merge(pending);
             },
             .countdown => if (!s.watching) r.applyLoadout(slot, in.loadout),
             .results, _ => {},
@@ -572,8 +572,25 @@ pub const Room = struct {
         if (count.ready == count.humans or count.wish or waited) r.startHeat();
     }
 
+    fn catchUp(r: *Room, now: f64) [rr.slots]Vec3 {
+        var lag: [rr.slots]Vec3 = @splat(.{});
+
+        for (&r.seats, &r.cars, &lag, 0..) |s, *car, *by, i| {
+            if (!r.racingSeat(i) or !r.state.external[i] or r.state.crashed(i)) continue;
+
+            const age: f32 = @floatCast(now - s.input_at);
+            const at = s.motion.ahead(@max(0, age) + s.ping_ms / 2000, 0).pos;
+
+            by.* = at.sub(car.pos);
+            car.pos = at;
+        }
+
+        return lag;
+    }
+
     fn raceTick(r: *Room, dt: f32, now: f64) void {
         const t = &race.route.track;
+        const lag = r.catchUp(now);
 
         r.nitro.prepare(&r.state, &r.cars);
 
@@ -592,6 +609,10 @@ pub const Room = struct {
         r.collide();
         var intents: [rr.slots]brawl.Intent = @splat(.{});
         var recovering: [rr.slots]bool = @splat(false);
+        const scene: shared.brawlbot.Scene = .{ .state = &r.state, .cars = &r.cars, .drivers = &r.bots, .field = &r.combat };
+
+        r.mind.step();
+
         for (&r.seats, 0..) |*seat, i| {
             if (!r.racingSeat(i)) continue;
 
@@ -602,14 +623,25 @@ pub const Room = struct {
             }
             if (!seat.bot and !seat.ghost and now - seat.input_at < 0.25) {
                 intents[i] = seat.fight.intent(seat.leaning);
+            } else if (seat.bot or seat.ghost) {
+                r.mind.think(scene, i, &intents[i], dt);
             }
-            seat.fight.flags &= rr.FightInput.fire;
-            seat.fight.cycle = 0;
-            seat.fight.select = net.none;
+            seat.fight.spend();
         }
         const head = r.combat.event_head;
         r.combat.step(&r.state, &r.cars, &intents, dt);
+        r.mind.warn(scene);
+
+        var events = r.combat.eventsSince(head);
+
+        while (events.next()) |e| {
+            if (e.kind == .knockout) r.state.crash(e.to);
+        }
+
+        for (&r.cars, lag) |*car, by| car.pos = car.pos.sub(by);
+
         if (head != r.combat.event_head) r.combat_at = r.tick;
+
         for (0..rr.slots) |i| {
             recovering[i] = r.state.external[i] and r.state.crashed(i);
             if (recovering[i]) {
@@ -752,11 +784,18 @@ pub const Room = struct {
                 .health = fighter.health,
                 .hull = fighter.hull,
                 .reload = fighter.reload,
-                .out = r.state.crashed(i),
+                .out = r.state.crashed(i) and !r.cars[i].smash.on(),
                 .lock = fighter.lock,
                 .wheel = fighter.wheel,
                 .aim = .{ .x = fighter.aim_yaw, .y = fighter.aim_pitch },
                 .side = fighter.side,
+                .move = fighter.move,
+                .timer = fighter.timer,
+                .charge = fighter.charge,
+                .heavy = fighter.heavy,
+                .target = fighter.target,
+                .held_by = fighter.held_by,
+                .spin = fighter.spin,
                 .flat = flat,
             },
         };
@@ -1509,6 +1548,53 @@ test "online race aim and fire spend ammo and damage another driver" {
     while (events.next()) |event| {
         if (event.kind == .shot and event.from == a and event.to == b and event.amount > 0) return;
     }
+    return error.TestUnexpectedResult;
+}
+
+test "a kick lands on a rider at full speed when one player's packets run late" {
+    const r = try testRoom(.{ .bots = false, .bike = true });
+    defer dropRoom(r);
+
+    var now: f64 = 1;
+    const a = r.join(peer(1), net.nameOf("alpha"), 1, 11, now).?;
+    const b = r.join(peer(2), net.nameOf("bravo"), 2, 12, now).?;
+
+    ready(r, a, rr.InFlag.ready, now);
+    ready(r, b, rr.InFlag.ready, now);
+    runFor(r, rr.countdown_s + 0.2, &now);
+
+    const from = r.cars[a].pos;
+    const yaw = r.cars[a].yaw;
+    const along = r.cars[a].forward();
+    const beside = brawl.lateral(r.cars[a]).scale(1.3);
+    const speed: f32 = 25;
+    const late: f32 = 0.12;
+
+    for (0..90) |i| {
+        now += 1.0 / 60.0;
+
+        const t = @as(f32, @floatFromInt(i)) / 60;
+        const fight: rr.FightInput = .{ .flags = if (i == 10) rr.FightInput.kick else 0, .side = 1 };
+
+        r.onInput(a, peer(1), .{
+            .time = r.seats[a].last_time + 1,
+            .ping = @intFromFloat(late * 2000),
+            .motion = .{ .pos = from.add(along.scale(speed * @max(0, t - late))), .yaw = yaw, .speed = speed },
+            .fight = fight,
+        }, now);
+        r.onInput(b, peer(2), .{
+            .time = r.seats[b].last_time + 1,
+            .motion = .{ .pos = from.add(beside).add(along.scale(speed * t)), .yaw = yaw, .speed = speed },
+        }, now);
+        r.step(now);
+    }
+
+    var events = r.combat.eventsSince(0);
+
+    while (events.next()) |event| {
+        if (event.kind == .impact and event.from == a and event.to == b) return;
+    }
+
     return error.TestUnexpectedResult;
 }
 

@@ -342,7 +342,13 @@ fn raceTick(g: *Game, c: Controls) void {
     nitro.begin(g);
 
     for (g.vehicles[0..shared.race.racer_count], 0..) |*v, i| {
-        if (!v.alive() or v.remote) continue;
+        if (!v.alive()) continue;
+
+        if (v.remote) {
+            vehicle.tumble(v, world.pieces, dt);
+
+            continue;
+        }
 
         if (drives(i) and !race_auto) {
             const racing = g.race.racing(i) and g.race.canDrive(i);

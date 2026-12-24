@@ -1213,7 +1213,7 @@ pub const Field = struct {
 
         if (target.out or target.guard > 0 or cars[to].rush.immune()) return;
 
-        const mercy: f32 = if (state.referee or from == to or from == race.player_slot) 1 else if (to == race.player_slot) bot_damage[@backingInt(state.config.difficulty)] else rival_damage;
+        const mercy: f32 = if (from == to or person(state, from)) 1 else if (person(state, to)) bot_damage[@backingInt(state.config.difficulty)] else rival_damage;
 
         target.hull = @max(0, target.hull - amount * mercy / hullOf(cars[to]));
         target.last_hit_by = @intCast(from);
@@ -1266,6 +1266,72 @@ pub const Field = struct {
         f.emit(.{ .kind = .rocket, .from = @intCast(i), .to = target, .tool = fi.tool, .at = muzzle, .dir = dir });
     }
 
+    fn home(f: *const Field, r: *Rocket, cars: []const vehicle.Vehicle, speed: f32, dt: f32) void {
+        if (r.target == none or r.target >= cars.len or f.fighters[r.target].out) return;
+
+        const mark = if (r.wheel != no_wheel) cars[r.target].wheelAt(r.wheel) else cars[r.target].center();
+        const want = mark.sub(r.pos).normalize();
+        const heading = r.vel.scale(1 / @max(speed, 0.001));
+
+        if (heading.dot(want) > 0.55) r.vel = heading.lerp(want, @min(1, rocket_turn * dt)).normalize().scale(speed);
+    }
+
+    pub fn shadowRocket(f: *Field, cars: []const vehicle.Vehicle, e: Event) void {
+        const speed = rocket_speed + @max(0, cars[e.from].speed * cars[e.from].forward().dot(e.dir));
+
+        for (&f.rockets) |*r| {
+            if (r.active) continue;
+
+            r.* = .{ .active = true, .from = e.from, .target = e.to, .life = rocket_life, .pos = e.at, .prev = e.at, .vel = e.dir.scale(speed) };
+
+            return;
+        }
+    }
+
+    pub fn endRocket(f: *Field, from: u8, at: Vec3) void {
+        var nearest: ?*Rocket = null;
+
+        for (&f.rockets) |*r| {
+            if (!r.active or r.from != from) continue;
+            if (nearest == null or r.pos.distance(at) < nearest.?.pos.distance(at)) nearest = r;
+        }
+
+        if (nearest) |r| r.active = false;
+    }
+
+    pub fn glide(f: *Field, cars: []const vehicle.Vehicle, dt: f32) void {
+        for (&f.rockets) |*r| {
+            if (!r.active) continue;
+
+            r.prev = r.pos;
+            r.life -= dt;
+
+            const speed = r.vel.length();
+
+            f.home(r, cars, speed, dt);
+            r.pos = r.pos.add(r.vel.scale(dt));
+
+            if (r.life <= -0.3 or solid(f.pieces, r.pos)) r.active = false;
+        }
+    }
+
+    pub fn feel(f: *Field, cars: []vehicle.Vehicle, e: Event) void {
+        if (e.from >= cars.len or e.to >= cars.len) return;
+
+        const s = spec(e.tool);
+        const force: [2]f32 = switch (e.kind) {
+            .impact => .{ kick_shove, 0.2 },
+            .hit => .{ s.shove * (if (e.heavy) heavy_shove else 1), s.wobble * (if (e.heavy) heavy_wobble else 1) },
+            .throw => .{ throw_shove, 0.55 },
+            .slam => .{ 1.5, 0.55 },
+            .shot => .{ 0, if (e.amount > 0) gunSpec(e.tool).wobble else 0 },
+            else => return,
+        };
+        const side: f32 = if (cars[e.to].pos.sub(cars[e.from].pos).dot(lateral(cars[e.from])) >= 0) 1 else -1;
+
+        f.jolt(cars, e.from, e.to, side, force[0], force[1]);
+    }
+
     fn fly(f: *Field, state: *race.State, cars: []vehicle.Vehicle, dt: f32) void {
         for (&f.rockets) |*r| {
             if (!r.active) continue;
@@ -1275,13 +1341,7 @@ pub const Field = struct {
 
             const speed = r.vel.length();
 
-            if (r.target != none and r.target < cars.len and !f.fighters[r.target].out) {
-                const mark = if (r.wheel != no_wheel) cars[r.target].wheelAt(r.wheel) else cars[r.target].center();
-                const want = mark.sub(r.pos).normalize();
-                const heading = r.vel.scale(1 / @max(speed, 0.001));
-
-                if (heading.dot(want) > 0.55) r.vel = heading.lerp(want, @min(1, rocket_turn * dt)).normalize().scale(speed);
-            }
+            f.home(r, cars, speed, dt);
 
             const step_len = speed * dt;
             const dir = r.vel.normalize();
@@ -1907,6 +1967,10 @@ fn sideGap(self: vehicle.Vehicle, other: vehicle.Vehicle, side: f32, reach: f32)
 }
 
 pub const Hit = struct { victim: u8 = none, wheel: u8 = no_wheel, distance: f32 = 0, at: Vec3 = .{} };
+
+fn person(state: *const race.State, slot: usize) bool {
+    return if (state.referee) state.external[slot] else slot == race.player_slot;
+}
 
 pub fn unlimitedAmmo(slot: usize) bool {
     return slot == race.player_slot;

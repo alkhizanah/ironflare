@@ -22,6 +22,7 @@ pub const droneroom = @import("droneroom.zig");
 pub const rush = @import("rush.zig");
 pub const ramps = @import("ramps.zig");
 pub const brawl = @import("brawl.zig");
+pub const brawlbot = @import("brawlbot.zig");
 pub const brawlclips = @import("brawlclips.zig");
 pub const maps = @import("maps/registry.zig");
 pub const net = @import("net.zig");

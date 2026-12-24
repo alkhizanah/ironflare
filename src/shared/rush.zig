@@ -1111,7 +1111,7 @@ pub const Field = struct {
                 f.collect(v, i);
             }
 
-            if (s.lands != seen.lands) f.recover(state, v.*, i);
+            if (s.lands != seen.lands and !v.remote) f.recover(state, v.*, i);
 
             f.watch(v, i);
             seen.fill = v.nitro;

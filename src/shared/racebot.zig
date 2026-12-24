@@ -532,7 +532,7 @@ pub const Field = struct {
     pub fn attackWant(f: *const Field, state: *const race.State, cars: []const vehicle.Vehicle, slot: usize) ?Attack {
         const b = f.bots[slot];
 
-        if (slot == race.player_slot or b.target == no_target or !state.racing(slot) or state.crashed(slot) or cars[slot].down > 0) return null;
+        if (person(state, slot) or b.target == no_target or !state.racing(slot) or state.crashed(slot) or cars[slot].down > 0) return null;
         if (f.fits(state, cars, slot, b.target) == null) return null;
 
         return .{ .slot = b.target, .side = b.target_side };

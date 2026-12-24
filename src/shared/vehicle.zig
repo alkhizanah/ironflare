@@ -1182,6 +1182,31 @@ fn crashes(v: *Vehicle, n: Vec3, into: f32, cause: smash.Cause) bool {
     return true;
 }
 
+pub fn wreckFrom(v: *Vehicle, yaw: f32, into: f32) void {
+    v.rush.guard = 0;
+    v.rush.wreck = 0;
+
+    if (into <= 0) {
+        _ = crashes(v, math.up, smash.hard * 0.5, .landing);
+    } else {
+        _ = crashes(v, math.flatDir(yaw), @max(into, smash.hard + 1), .wall);
+    }
+}
+
+pub fn tumble(v: *Vehicle, pieces: []const map.Piece, dt: f32) void {
+    if (v.smash.on()) _ = smashStep(v, pieces, dt);
+}
+
+pub fn calm(v: *Vehicle) void {
+    v.smash = .{ .serial = v.smash.serial };
+    v.rush = .{};
+    v.down = 0;
+    v.down_side = 1;
+    v.pitch = 0;
+    v.roll = 0;
+    v.lean = 0;
+}
+
 pub fn jams(v: *Vehicle, lost: Vec3) bool {
     const into = lost.flatLength();
 

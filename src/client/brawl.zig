@@ -18,6 +18,7 @@ const Game = game_mod.Game;
 const Controls = game_mod.Controls;
 const Vec3 = shared.math.Vec3;
 const rules = shared.brawl;
+const brawlbot = shared.brawlbot;
 const race = shared.race;
 const vehicle = shared.vehicle;
 const terrain = shared.terrain;
@@ -109,13 +110,9 @@ pub const Tumble = struct {
 pub var tumbles: [rules.slots]Tumble = @splat(.{});
 
 const fall_gravity: f32 = 13;
-const gun_warmup: f32 = 9;
 const lie_height: f32 = 0.17;
 
-const Bot = struct { cool: f32 = 0, burst: f32 = 0, rest: f32 = 0, threat: bool = false, heavy: f32 = 0, block: f32 = 0, gun: f32 = 0, low: bool = false, draw: ?rules.Tool = null, mark: u8 = 0 };
-
-var bots: [rules.slots]Bot = @splat(.{});
-var tick_count: u32 = 0;
+var mind: brawlbot.Mind = .{};
 
 pub fn start(g: *Game) void {
     field.init(0x5eed + @as(u32, @intCast(g.race.config.player_car)) * 31, g.vehicles[0..race.racer_count]);
@@ -158,7 +155,10 @@ pub fn start(g: *Game) void {
 
     cursor = field.event_head;
     intents = @splat(.{});
-    bots = @splat(.{});
+    mind = .{};
+    confirmed = field.fighters[race.player_slot];
+    ghost = field;
+    still = 9;
     pops = @splat(.{});
     lean_view = 0;
     previous_lean = @splat(0);
@@ -166,7 +166,6 @@ pub fn start(g: *Game) void {
     dealt = 0;
     taken = 0;
     banner = 0;
-    tick_count = 0;
     tumbles = @splat(.{});
     rules.knocked = @splat(false);
     brawlpose.reset();
@@ -264,28 +263,126 @@ pub fn riderLean(slot: usize, alpha: f32) f32 {
     return previous_lean[slot] + (field.fighters[slot].lean - previous_lean[slot]) * alpha;
 }
 
+pub var confirmed: rules.Fighter = .{};
+var ghost: rules.Field = .{};
+var ghost_race: race.State = .{};
+var ghost_cars: [race.racer_count]shared.vehicle.Vehicle = undefined;
+var still: f32 = 9;
+const settle_after: f32 = 0.6;
+
+pub fn foreseen(kind: rules.EventKind) bool {
+    return switch (kind) {
+        .shot, .pellet, .rocket, .whoosh, .miss, .swing, .kick, .grab => true,
+        else => false,
+    };
+}
+
+fn engaged(in: rules.Intent) bool {
+    return in.fire or in.reload or in.attack or in.attack_held or in.block or in.kick or in.grab or in.select != null or in.cycle != 0;
+}
+
+fn foresee(g: *Game, intent: rules.Intent, dt: f32) void {
+    const slot = race.player_slot;
+    const cars = g.vehicles[0..race.racer_count];
+    const own = &ghost.fighters[slot];
+
+    still = if (engaged(intent) or own.busy() or own.reload > 0 or own.shot > 0) 0 else still + dt;
+
+    const bound = confirmed.held_by != rules.none or confirmed.move == .grab or confirmed.move == .throw or confirmed.move == .slam;
+
+    if (still > settle_after or bound or confirmed.out) {
+        const lean = own.lean;
+
+        own.* = confirmed;
+        own.lean = lean;
+    } else {
+        own.health = confirmed.health;
+        own.hull = confirmed.hull;
+        own.owned = confirmed.owned | own.tool.bit();
+        own.held_by = confirmed.held_by;
+        own.spare = confirmed.spare;
+        own.out = false;
+    }
+
+    for (&ghost.fighters, field.fighters, 0..) |*f, shown, i| {
+        if (i != slot) f.* = shown;
+    }
+
+    if (!bound and !confirmed.out and g.race.racing(slot)) {
+        var only: [race.racer_count]rules.Intent = @splat(.{});
+
+        ghost_race = g.race;
+        @memcpy(&ghost_cars, cars);
+        only[slot] = intent;
+        ghost.pieces = field.pieces;
+        ghost.seed = field.seed;
+        ghost.rockets = @splat(.{});
+
+        const head = ghost.event_head;
+
+        ghost.step(&ghost_race, &ghost_cars, &only, dt);
+
+        var it = ghost.eventsSince(head);
+
+        while (it.next()) |e| {
+            if (e.from != slot or !foreseen(e.kind)) continue;
+
+            var shown = e;
+
+            shown.amount = if (e.kind == .whoosh) e.amount else 0;
+            field.emit(shown);
+
+            if (e.kind == .rocket) field.shadowRocket(cars, e);
+        }
+
+        for (&field.fighters, ghost.fighters, 0..) |*f, next, i| {
+            if (i == slot) continue;
+
+            if (f.busy()) f.timer += dt;
+            f.reload = @min(f.reload, next.reload);
+            f.shot = @max(0, f.shot - dt);
+        }
+    }
+
+    field.fighters[slot] = own.*;
+    field.fighters[slot].out = confirmed.out;
+}
+
+pub fn landed(g: *Game, e: rules.Event) void {
+    if (e.to >= rules.slots or e.amount <= 0) return;
+
+    pop(e.dir, e.amount, true);
+    brawlpose.react(e.to, if (rules.gunSpec(e.tool).wobble > 0.2) .hit_heavy else .hit_light, sideOf(g, e.to, e.from));
+    dealt = 0.12;
+}
+
 pub fn tickOnline(g: *Game, c: Controls, dt: f32) void {
     const input = take(c);
-    playerIntent(g, input);
-    const intent = intents[race.player_slot];
-    const FightInput = shared.raceroom.FightInput;
 
-    online_input.flags &= ~@as(u8, FightInput.fire);
-    if (intent.fire) online_input.flags |= FightInput.fire;
-    if ((!riding_bike and input.fire_pressed) or (riding_bike and intent.fire and input.shoot_pressed)) online_input.flags |= FightInput.tap;
-    if (intent.reload) online_input.flags |= FightInput.reload;
-    if (intent.next_target) online_input.flags |= FightInput.target;
-    if (intent.cycle != 0) online_input.cycle = intent.cycle;
-    if (intent.select) |selection| online_input.select = selection;
-    online_input.angles(intent.aim_yaw, intent.aim_pitch);
+    mind.step();
+    playerIntent(g, input);
 
     const slot = race.player_slot;
     const car = g.vehicles[slot];
     const f = &field.fighters[slot];
-    const clear = car.remote or car.twoWheeled() or leanCleared(g, slot) or !g.race.canDrive(slot);
+
+    if (!car.remote and !car.twoWheeled() and leanCleared(g, slot)) intents[slot].lean = false;
+    if (!g.race.canDrive(slot)) intents[slot].lean = false;
+
+    const intent = intents[slot];
+    const FightInput = shared.raceroom.FightInput;
+
+    online_input.hold(intent);
+
+    if ((!riding_bike and input.fire_pressed) or (riding_bike and intent.fire and input.shoot_pressed)) online_input.flags |= FightInput.tap;
 
     previous_lean[slot] = f.lean;
-    f.updateLean(!clear and intent.lean, dt);
+
+    if (car.remote) f.updateLean(false, dt) else foresee(g, intent, dt);
+
+    field.glide(g.vehicles[0..race.racer_count], dt);
+    drain(g);
+    tumble(g, dt);
 }
 
 pub fn setRemoteLean(slot: usize, leaning: bool, dt: f32) void {
@@ -316,7 +413,7 @@ pub fn tick(g: *Game, c: Controls) void {
     const dt = shared.movement.dt;
     const cars = g.vehicles[0..race.racer_count];
 
-    tick_count +%= 1;
+    mind.step();
     var fresh = take(c);
     if (benchmark_bazooka) benchmarkInput(g, &fresh);
 
@@ -330,7 +427,7 @@ pub fn tick(g: *Game, c: Controls) void {
     for (&previous_lean, &field.fighters) |*prev, *f| prev.* = f.lean;
     field.step(&g.race, cars, &intents, dt);
 
-    warnBots(g);
+    mind.warn(scene(g));
     drain(g);
     tumble(g, dt);
 }
@@ -499,17 +596,15 @@ fn playerIntent(g: *Game, c: Controls) void {
     };
 }
 
+fn scene(g: *Game) brawlbot.Scene {
+    return .{ .state = &g.race, .cars = g.vehicles[0..race.racer_count], .drivers = &g.race_bots, .field = &field };
+}
+
 fn botIntent(g: *Game, i: usize, dt: f32) void {
-    const b = &bots[i];
-    const car = g.vehicles[i];
     const in = &intents[i];
     const f = field.fighters[i];
 
     in.* = .{};
-
-    b.cool = @max(0, b.cool - dt);
-    b.burst = @max(0, b.burst - dt);
-    b.rest = @max(0, b.rest - dt);
 
     if (testing() and i == 9 and std.c.getenv("DF_BRAWL_DEFLECT") != null) {
         const player = field.fighters[race.player_slot];
@@ -528,317 +623,12 @@ fn botIntent(g: *Game, i: usize, dt: f32) void {
     }
 
     if (testing() and i == 9 and std.c.getenv("DF_BRAWL_PASSIVE") != null) {
-        if (f.held_by != rules.none and std.c.getenv("DF_BRAWL_STRUGGLE") != null) in.block = tick_count % 8 == 0;
+        if (f.held_by != rules.none and std.c.getenv("DF_BRAWL_STRUGGLE") != null) in.block = mind.tick % 8 == 0;
 
         return;
     }
 
-    if (b.block > 0) {
-        b.block -= dt;
-
-        if (b.block <= 0) in.block = true;
-    }
-
-    const want = g.race_bots.attackWant(&g.race, &g.vehicles, i);
-
-    if (car.twoWheeled() and (want == null or f.tool == .fists)) seekWeapon(g, i, f.melee);
-
-    if (car.twoWheeled() and gunIntent(g, i, want != null, dt)) return;
-
-    if (!car.twoWheeled()) {
-        if (b.burst <= 0 and b.rest <= 0 and g.race.clock >= gun_warmup) {
-            if (if (want) |a| @as(u8, @intCast(a.slot)) else driveBy(g, i)) |mark| {
-                b.mark = mark;
-                b.burst = 1.2 + roll(i, 3) * 1.3;
-                choose(g, i, g.vehicles[mark].pos.distance(car.pos));
-            }
-        }
-
-        if (b.draw) |tool| in.draw = tool;
-
-        if (b.burst <= 0) return;
-
-        const rel = g.vehicles[b.mark].center().sub(rules.windowMuzzle(car));
-        const flat = @sqrt(rel.x * rel.x + rel.z * rel.z);
-
-        in.aim_yaw = std.math.atan2(rel.x, rel.z) - car.yaw + (roll(i, 4) - 0.5) * 0.12;
-        in.aim_pitch = std.math.atan2(rel.y, @max(flat, 0.1)) - (if (b.low) @as(f32, 0.12) else 0);
-        in.lean = true;
-        in.fire = f.lean > 0.85 and (f.target != rules.none or f.lock != rules.none);
-
-        if (f.tool == b.draw) b.draw = null;
-
-        if (b.burst <= dt) b.rest = (if (f.tool == rules.boomer) @as(f32, 8) else 1.5) + roll(i, 5) * 2;
-
-        return;
-    }
-
-    const a = want orelse return;
-
-    if (b.heavy > 0) {
-        b.heavy -= dt;
-        in.attack_held = true;
-    }
-
-    if (f.held_by != rules.none) {
-        const rate: f32 = switch (g.race.config.difficulty) {
-            .easy => 1.6,
-            .normal => 2.4,
-            .hard => 3.4,
-        };
-
-        in.block = roll(i, 14) < rate * dt;
-
-        return;
-    }
-
-    if (b.cool > 0 or f.busy()) return;
-
-    const pace = switch (g.race.config.difficulty) {
-        .easy => @as(f32, 1.3),
-        .normal => 0.85,
-        .hard => 0.55,
-    };
-
-    b.cool = pace * (0.7 + roll(i, 1) * 0.6);
-    in.side = -a.side;
-
-    const pick = roll(i, 2);
-    const close = @abs(g.vehicles[a.slot].pos.sub(car.pos).dot(car.right())) < rules.kick_reach + 0.3;
-
-    if (close and pick < 0.2) {
-        in.kick = true;
-    } else if (close and pick < 0.33) {
-        in.grab = true;
-    } else {
-        in.attack = true;
-
-        if (roll(i, 8) < 0.3) {
-            b.heavy = rules.spec(f.tool).windup + 0.3 + roll(i, 9) * 0.4;
-            in.attack_held = true;
-        }
-    }
-
-    if (f.move == .grab) {
-        in.attack = roll(i, 6) < 0.3;
-        in.grab = roll(i, 13) < 0.15;
-    }
-}
-
-fn gunIntent(g: *Game, i: usize, close: bool, dt: f32) bool {
-    const b = &bots[i];
-    const f = field.fighters[i];
-    const in = &intents[i];
-    const level = g.race.config.difficulty;
-    const reaction: f32 = switch (level) {
-        .easy => 0.9,
-        .normal => 0.55,
-        .hard => 0.3,
-    };
-
-    if (!f.tool.gun()) {
-        b.gun = 0;
-
-        if (close or b.rest > 0 or f.busy() or g.race.clock < gun_warmup) return false;
-
-        const will: f32 = switch (level) {
-            .easy => 0.25,
-            .normal => 0.45,
-            .hard => 0.65,
-        };
-        const range = prey(g, i) orelse return false;
-
-        b.rest = 2.5;
-
-        if (roll(i, 11) > will) return false;
-
-        choose(g, i, range);
-
-        const tool = b.draw orelse return false;
-
-        in.draw = tool;
-
-        return true;
-    }
-
-    b.gun += dt;
-
-    if (close or b.gun > 7 or !f.loaded(f.tool)) {
-        b.rest = 4 + roll(i, 12) * 4;
-        in.select = @backingInt(rules.categoryOf(if (f.has(f.melee)) f.melee else .fists));
-
-        return !close;
-    }
-
-    const stats = rules.gunSpec(f.tool);
-
-    in.aim_pitch = if (b.low) -0.4 else 0;
-
-    if (f.lock == rules.none or f.lock_time < reaction) {
-        b.burst = 0;
-
-        return true;
-    }
-
-    b.burst += dt;
-
-    const cycle: f32 = switch (level) {
-        .easy => 1.9,
-        .normal => 1.4,
-        .hard => 1.0,
-    };
-
-    in.fire = @mod(b.burst, cycle) < 0.5;
-
-    if (stats.rocket and f.shot > 0) b.gun = 8;
-
-    return true;
-}
-
-fn choose(g: *Game, i: usize, range: f32) void {
-    const b = &bots[i];
-    const f = field.fighters[i];
-    const level = g.race.config.difficulty;
-    var best: f32 = 0;
-    var found: ?rules.Tool = null;
-
-    for (rules.gun_list, 0..) |t, k| {
-        if (!f.loaded(t)) continue;
-
-        const s = rules.gunSpec(t);
-        var score: f32 = if (range > s.range) 0.05 else if (s.pellets > 1) (if (range < 12) @as(f32, 2.5) else 0.4) else if (s.spread < 0.012) (if (range > 22) @as(f32, 2) else 0.6) else if (t == rules.pistol) 0.8 else 1.4;
-
-        if (s.rocket) score = if (level != .easy and range > 12 and roll(i, 21) < 0.2) 6 else 0;
-
-        score *= 0.6 + roll(i, 40 + @as(u32, @intCast(k))) * 0.8;
-
-        if (score > best) {
-            best = score;
-            found = t;
-        }
-    }
-
-    b.draw = found;
-    b.low = roll(i, 22) < switch (level) {
-        .easy => @as(f32, 0),
-        .normal => 0.15,
-        .hard => 0.25,
-    };
-}
-
-fn driveBy(g: *Game, i: usize) ?u8 {
-    const car = g.vehicles[i];
-    const will: f32 = switch (g.race.config.difficulty) {
-        .easy => 0.25,
-        .normal => 0.45,
-        .hard => 0.65,
-    };
-    var best: f32 = 30;
-    var found: ?u8 = null;
-
-    for (g.vehicles[0..race.racer_count], 0..) |other, j| {
-        if (j == i or g.race.crashed(j)) continue;
-
-        const rel = other.pos.sub(car.pos);
-        const d = rel.flatLength();
-        const yaw = std.math.atan2(rel.x, rel.z) - car.yaw;
-        const wrapped = std.math.atan2(@sin(yaw), @cos(yaw));
-
-        if (d < 4 or d >= best or rules.botArc(wrapped) != wrapped) continue;
-
-        best = d;
-        found = @intCast(j);
-    }
-
-    if (found == null) return null;
-
-    if (roll(i, 24) < will) return found;
-
-    bots[i].rest = 3 + roll(i, 25) * 3;
-
-    return null;
-}
-
-fn prey(g: *const Game, i: usize) ?f32 {
-    const car = g.vehicles[i];
-
-    for (g.vehicles[0..race.racer_count], 0..) |other, j| {
-        if (j == i or g.race.crashed(j)) continue;
-
-        const rel = other.pos.sub(car.pos);
-        const d = rel.flatLength();
-
-        if (d > 5 and d < 40 and rel.dot(car.forward()) > d * 0.5) return d;
-    }
-
-    return null;
-}
-
-fn seekWeapon(g: *Game, i: usize, have: rules.Tool) void {
-    const length = shared.race.route.track.length;
-    const here = g.race.racers[i].route_distance;
-
-    const armed = field.fighters[i].guns() > 1;
-
-    for (field.onRoad()) |p| {
-        if (!p.ready()) continue;
-        if (p.tool.gun()) {
-            if (armed or field.fighters[i].has(p.tool)) continue;
-        } else if (have != .fists and rules.spec(p.tool).damage <= rules.spec(have).damage) continue;
-
-        const ahead = @mod(p.distance - here, length);
-
-        if (ahead < 4 or ahead > 45) continue;
-
-        return g.race_bots.seek(i, p.lateral, 0.4);
-    }
-}
-
-fn warnBots(g: *Game) void {
-    var hit: [rules.slots]?usize = @splat(null);
-
-    for (field.fighters, 0..) |a, i| {
-        const marked = if (a.tool.gun()) a.lock else a.target;
-
-        if (marked == rules.none or marked >= rules.slots) continue;
-
-        const winding = (a.move == .swing or a.move == .kick) and a.timer < a.contactAt() * 0.55;
-        const aiming = a.tool.gun() and (a.lean > 0.5 or (a.shot > 0 and a.lock_time > 0.2));
-
-        if (winding or aiming) hit[marked] = i;
-    }
-
-    for (&bots, 0..) |*b, t| {
-        if (t == race.player_slot) continue;
-
-        const from = hit[t] orelse {
-            b.threat = false;
-
-            continue;
-        };
-
-        if (b.threat) continue;
-
-        b.threat = true;
-
-        const guard: f32 = switch (g.race.config.difficulty) {
-            .easy => 0.08,
-            .normal => 0.22,
-            .hard => 0.42,
-        };
-        const a = field.fighters[from];
-
-        if (g.vehicles[t].twoWheeled() and a.move != .none and roll(t, 7) < guard) {
-            b.block = @max(0.02, a.contactAt() - a.timer - 0.16);
-
-            continue;
-        }
-
-        const rel = g.vehicles[from].pos.sub(g.vehicles[t].pos);
-        const side: f32 = if (rel.dot(g.vehicles[t].right()) >= 0) -1 else 1;
-
-        g.race_bots.dodge(t, side, 0.6);
-    }
+    mind.think(scene(g), i, in, dt);
 }
 
 pub fn drain(g: *Game) void {
@@ -979,7 +769,7 @@ pub fn drain(g: *Game) void {
                     const rel = g.vehicles[e.from].pos.sub(g.vehicles[e.to].pos);
 
                     g.race_bots.dodge(e.to, if (rel.dot(g.vehicles[e.to].right()) >= 0) -1 else 1, 0.7);
-                    bots[e.to].rest = 0;
+                    mind.bots[e.to].rest = 0;
                 }
             },
             .slam => {
@@ -1137,16 +927,6 @@ pub fn update(g: *Game, dt: f32) void {
     } else {
         focus = focus.add(g.vehicles[race.player_slot].pos.sub(g.vehicles[race.player_slot].prev));
     }
-}
-
-fn roll(i: usize, k: u32) f32 {
-    var x: u32 = @as(u32, @intCast(i)) *% 0x9E3779B1 ^ tick_count *% 0x85EBCA77 ^ k *% 0xC2B2AE35;
-
-    x ^= x >> 15;
-    x *%= 0x2C1B3C6D;
-    x ^= x >> 13;
-
-    return @as(f32, @floatFromInt(x & 0xFFFF)) / 65535.0;
 }
 
 pub const Held = struct { tool: rules.Tool, hand: usize, dir: Vec3, carried: bool, side: f32 };

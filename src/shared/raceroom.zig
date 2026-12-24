@@ -151,6 +151,9 @@ pub const Motion = struct {
     trick: f32 = 0,
     spin: f32 = 0,
     nitro: f32 = 0,
+    crash: u8 = 0,
+    crash_yaw: f32 = 0,
+    crash_into: f32 = 0,
 
     pub fn of(v: vehicle.Vehicle) Motion {
         return .{
@@ -167,6 +170,9 @@ pub const Motion = struct {
             .trick = v.rush.roll,
             .spin = v.rush.spin,
             .nitro = v.nitro,
+            .crash = if (v.smash.on()) 128 | (v.smash.serial & 127) else 0,
+            .crash_yaw = std.math.atan2(v.smash.n.x, v.smash.n.z),
+            .crash_into = if (v.smash.cause == .wall) v.smash.into else 0,
         };
     }
 
@@ -192,6 +198,24 @@ pub const Motion = struct {
         return out;
     }
 
+    fn writeCrash(m: Motion, w: *Writer) void {
+        w.u8v(m.crash);
+
+        if (m.crash == 0) return;
+
+        w.u8v(qturn(m.crash_yaw));
+        w.u8v(qu8(m.crash_into, 1));
+    }
+
+    fn readCrash(m: *Motion, r: *Reader) void {
+        m.crash = r.u8v();
+
+        if (m.crash == 0) return;
+
+        m.crash_yaw = dturn(r.u8v());
+        m.crash_into = @floatFromInt(r.u8v());
+    }
+
     fn writeFine(m: Motion, w: *Writer) void {
         w.vec(m.pos);
         w.u16v(net.qyaw(m.yaw));
@@ -205,6 +229,7 @@ pub const Motion = struct {
         w.u8v(qturn(m.trick));
         w.u8v(qspin(m.spin));
         w.u8v(qu8(m.nitro, 250));
+        m.writeCrash(w);
     }
 
     fn readFine(r: *Reader) Motion {
@@ -226,6 +251,7 @@ pub const Motion = struct {
         m.trick = dturn(r.u8v());
         m.spin = dspin(r.u8v());
         m.nitro = @as(f32, @floatFromInt(r.u8v())) / 250;
+        m.readCrash(r);
 
         return m;
     }
@@ -245,6 +271,7 @@ pub const Motion = struct {
         w.u8v(qturn(m.trick));
         w.u8v(qspin(m.spin));
         w.u8v(qu8(m.nitro, 250));
+        m.writeCrash(w);
     }
 
     fn readCoarse(r: *Reader) Motion {
@@ -268,22 +295,62 @@ pub const Motion = struct {
         m.trick = dturn(r.u8v());
         m.spin = dspin(r.u8v());
         m.nitro = @as(f32, @floatFromInt(r.u8v())) / 250;
+        m.readCrash(r);
 
         return m;
     }
 };
 
 pub const FightInput = struct {
-    flags: u8 = 0,
+    flags: u16 = 0,
     yaw: i8 = 0,
     pitch: i8 = 0,
     cycle: i8 = 0,
     select: u8 = net.none,
+    side: f32 = 0,
+    rocket_aim: Vec3 = .{},
 
     pub const fire = 1;
     pub const tap = 2;
     pub const reload = 4;
     pub const target = 8;
+    pub const attack = 16;
+    pub const attack_held = 32;
+    pub const block = 64;
+    pub const kick = 128;
+    pub const grab = 256;
+    pub const rocket = 512;
+
+    pub const once: u16 = tap | reload | target | attack | block | kick | grab;
+
+    pub fn hold(f: *FightInput, in: brawl.Intent) void {
+        f.flags &= once;
+
+        inline for (.{ .{ in.fire, fire }, .{ in.reload, reload }, .{ in.next_target, target }, .{ in.attack, attack }, .{ in.attack_held, attack_held }, .{ in.block, block }, .{ in.kick, kick }, .{ in.grab, grab }, .{ in.rocket_aim != null, rocket } }) |bit| {
+            if (bit[0]) f.flags |= bit[1];
+        }
+
+        if (in.rocket_aim) |at| f.rocket_aim = at;
+        if (in.side != 0 or f.flags & (attack | block | kick | grab) == 0) f.side = in.side;
+        if (in.cycle != 0) f.cycle = in.cycle;
+        if (in.select) |selection| f.select = selection;
+
+        f.angles(in.aim_yaw, in.aim_pitch);
+    }
+
+    pub fn merge(f: *FightInput, pending: FightInput) void {
+        f.flags |= pending.flags & once;
+
+        if (f.side == 0 and pending.flags & (attack | block | kick | grab) != 0) f.side = pending.side;
+        if (f.cycle == 0) f.cycle = pending.cycle;
+        if (f.select == net.none) f.select = pending.select;
+    }
+
+    pub fn spend(f: *FightInput) void {
+        f.flags &= fire | attack_held;
+        f.cycle = 0;
+        f.select = net.none;
+    }
 
     pub fn intent(f: FightInput, leaning: bool) brawl.Intent {
         return .{
@@ -295,6 +362,13 @@ pub const FightInput = struct {
             .aim_pitch = dangle8(f.pitch),
             .cycle = std.math.clamp(f.cycle, -1, 1),
             .select = if (f.select < brawl.category_count) f.select else null,
+            .attack = f.flags & attack != 0,
+            .attack_held = f.flags & attack_held != 0,
+            .block = f.flags & block != 0,
+            .kick = f.flags & kick != 0,
+            .grab = f.flags & grab != 0,
+            .side = f.side,
+            .rocket_aim = if (f.flags & rocket != 0 and inside(f.rocket_aim)) f.rocket_aim else null,
         };
     }
 
@@ -328,11 +402,15 @@ pub const Input = struct {
         w.u8v(in.flags);
         w.u8v(in.kind);
         in.motion.writeFine(w);
-        w.u8v(in.fight.flags);
+        w.u16v(in.fight.flags);
         w.i8v(in.fight.yaw);
         w.i8v(in.fight.pitch);
         w.i8v(in.fight.cycle);
         w.u8v(in.fight.select);
+        w.i8v(qs8(in.fight.side, 100));
+
+        if (in.fight.flags & FightInput.rocket != 0) w.vec(in.fight.rocket_aim);
+
         w.u16v(in.loadout.revision);
         for (in.loadout.guns) |gun| w.u8v(gun);
         w.u8v(in.loadout.selected);
@@ -346,7 +424,10 @@ pub const Input = struct {
         in.flags = r.u8v();
         in.kind = r.u8v();
         in.motion = Motion.readFine(r);
-        in.fight = .{ .flags = r.u8v(), .yaw = r.i8v(), .pitch = r.i8v(), .cycle = r.i8v(), .select = r.u8v() };
+        in.fight = .{ .flags = r.u16v(), .yaw = r.i8v(), .pitch = r.i8v(), .cycle = r.i8v(), .select = r.u8v(), .side = @as(f32, @floatFromInt(r.i8v())) / 100 };
+
+        if (in.fight.flags & FightInput.rocket != 0) in.fight.rocket_aim = r.vec();
+
         in.loadout.revision = r.u16v();
         for (&in.loadout.guns) |*gun| gun.* = r.u8v();
         in.loadout.selected = r.u8v();
@@ -370,6 +451,13 @@ pub const FightState = struct {
     wheel: u8 = brawl.no_wheel,
     aim: Vec3 = .{},
     side: f32 = 1,
+    move: brawl.Move = .none,
+    timer: f32 = 0,
+    charge: f32 = 0,
+    heavy: bool = false,
+    target: u8 = brawl.none,
+    held_by: u8 = brawl.none,
+    spin: f32 = 0,
 };
 
 pub const Car = struct {
@@ -418,6 +506,20 @@ pub const Car = struct {
         w.i8v(qangle8(c.fight.aim.x));
         w.i8v(qangle8(c.fight.aim.y));
         w.i8v(qs8(c.fight.side, 100));
+
+        const held = c.fight.held_by != brawl.none;
+        const busy = c.fight.move != .none or held;
+
+        w.u8v(@backingInt(c.fight.move) | @as(u8, if (c.fight.heavy) 16 else 0) | @as(u8, if (busy) 32 else 0) | @as(u8, if (c.fight.spin > 0) 64 else 0));
+
+        if (busy) {
+            w.u8v(qu8(c.fight.timer, 80));
+            w.u8v(qu8(c.fight.charge, 80));
+            w.u8v(c.fight.target);
+            w.u8v(c.fight.held_by);
+        }
+
+        if (c.fight.spin > 0) w.u8v(qu8(c.fight.spin, 80));
     }
 
     pub fn read(r: *Reader) Car {
@@ -444,6 +546,20 @@ pub const Car = struct {
         c.fight.wheel = r.u8v();
         c.fight.aim = .{ .x = dangle8(r.i8v()), .y = dangle8(r.i8v()) };
         c.fight.side = @as(f32, @floatFromInt(r.i8v())) / 100;
+
+        const doing = r.u8v();
+
+        c.fight.move = @fromBackingInt(@intCast(@min(doing & 15, @backingInt(brawl.Move.slam))));
+        c.fight.heavy = doing & 16 != 0;
+
+        if (doing & 32 != 0) {
+            c.fight.timer = @as(f32, @floatFromInt(r.u8v())) / 80;
+            c.fight.charge = @as(f32, @floatFromInt(r.u8v())) / 80;
+            c.fight.target = r.u8v();
+            c.fight.held_by = r.u8v();
+        }
+
+        if (doing & 64 != 0) c.fight.spin = @as(f32, @floatFromInt(r.u8v())) / 80;
 
         if (c.kind >= vehicle.count) c.kind = 0;
 
@@ -489,7 +605,9 @@ pub const State = struct {
             w.u8v(e.from);
             w.u8v(e.to);
             w.u8v(@backingInt(e.tool));
-            w.vec(e.at);
+            w.i16v(net.qx(e.at.x));
+            w.i16v(net.qy(e.at.y));
+            w.i16v(net.qx(e.at.z));
             w.vec(e.dir);
             w.f32v(e.amount);
             w.u8v(e.wheel);
@@ -520,7 +638,7 @@ pub const State = struct {
                 .from = r.u8v(),
                 .to = r.u8v(),
                 .tool = @fromBackingInt(@intCast(@min(r.u8v(), brawl.tool_count - 1))),
-                .at = r.vec(),
+                .at = .{ .x = net.dx(r.i16v()), .y = net.dy(r.i16v()), .z = net.dx(r.i16v()) },
                 .dir = r.vec(),
                 .amount = r.f32v(),
                 .wheel = r.u8v(),
@@ -768,11 +886,16 @@ test "a full race snapshot fits one packet and stays phone sized" {
     w.start(.{ .kind = .race_state });
     s.write(&w);
 
-    try std.testing.expect(w.len <= 550);
+    try std.testing.expect(w.len <= 580);
 
     s.event_head = combat_events;
     s.event_count = combat_events;
-    s.cars[0].fight = .{ .tool = brawl.pistol, .mag = 8, .hull = 0.5 };
+    for (&s.cars) |*c| {
+        c.motion.crash = 130;
+        c.fight = .{ .tool = brawl.pistol, .move = .swing, .spin = 0.1 };
+    }
+
+    s.cars[0].fight = .{ .tool = brawl.pistol, .mag = 8, .hull = 0.5, .move = .grab, .timer = 0.5, .target = 3, .held_by = 4, .heavy = true };
     for (&s.events) |*event| event.* = .{ .kind = .shot, .from = 0, .to = 1, .tool = brawl.pistol, .dir = .{ .x = 10 } };
 
     w.start(.{ .kind = .race_state });
@@ -785,6 +908,10 @@ test "a full race snapshot fits one packet and stays phone sized" {
     try std.testing.expectEqual(s.event_count, received.event_count);
     try std.testing.expectEqual(s.events[combat_events - 1], received.events[combat_events - 1]);
     try std.testing.expectEqual(s.cars[0].fight.mag, received.cars[0].fight.mag);
+    try std.testing.expectEqual(brawl.Move.grab, received.cars[0].fight.move);
+    try std.testing.expectEqual(@as(u8, 4), received.cars[0].fight.held_by);
+    try std.testing.expect(received.cars[0].fight.heavy);
+    try std.testing.expectEqual(@as(u8, 130), received.cars[5].motion.crash);
 
     var ro: Roster = .{ .count = slots };
 
@@ -813,6 +940,32 @@ test "race state snapshot ranks all drivers consistently for different recipient
     try std.testing.expectEqual(@as(?u8, 3), snapshot.position(4));
     try std.testing.expectEqual(@as(?u8, 4), snapshot.position(8));
     try std.testing.expectEqual(@as(?u8, null), snapshot.position(0));
+}
+
+test "a rider's punches and rocket aim survive the trip and wait for the next tick" {
+    var held: FightInput = .{};
+
+    held.hold(.{ .kick = true, .attack = true, .side = -1, .rocket_aim = .{ .x = 12, .y = 3, .z = -40 } });
+    held.hold(.{ .attack_held = true });
+
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .race_state });
+    (Input{ .fight = held }).write(&w);
+
+    var reader: Reader = .{ .data = w.bytes() };
+
+    _ = reader.header() orelse return error.TestUnexpectedResult;
+
+    const in = Input.read(&reader).fight.intent(false);
+
+    try std.testing.expect(reader.ok);
+    try std.testing.expect(in.kick and in.attack and in.attack_held and !in.grab);
+    try std.testing.expectEqual(@as(f32, -1), in.side);
+
+    held.spend();
+
+    try std.testing.expect(!held.intent(false).kick);
 }
 
 test "input round trips its car" {
