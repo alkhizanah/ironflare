@@ -23,9 +23,9 @@ const gravity: f32 = 14;
 const serve_wait: f32 = 1.6;
 const point_wait: f32 = 1.7;
 const reach: f32 = 2.7;
-const slowest: f32 = 1.45;
-const quickest: f32 = 0.7;
-const quicken: f32 = 0.95;
+const slowest: f32 = 1.75;
+const quickest: f32 = 0.95;
+const quicken: f32 = 0.955;
 const blast: f32 = 4.5;
 const inset: f32 = 1.3;
 const widths = [_]f32{ 8, 6.5, 5 };
@@ -70,8 +70,6 @@ pub const Phase = enum { serve, rally, point };
 pub const Shot = enum { drive, lob, drop, smash };
 pub const Grade = enum { perfect, good, early, late };
 
-const Bounce = struct { up: f32, on: f32 };
-
 const meet_depth: f32 = 1.35;
 const dwell: f32 = 0.035;
 const full_s: f32 = 0.55;
@@ -79,10 +77,9 @@ const slowed: f32 = 0.72;
 const perfect_s: f32 = 0.055;
 const good_s: f32 = 0.12;
 const touch_ease: f32 = 1.35;
-const lob_s: f32 = 1.95;
-const drop_s: f32 = 1.2;
-const smash_up: f32 = 2;
-const behind: f32 = 0.5;
+const lob_s: f32 = 2.2;
+const drop_s: f32 = 1.3;
+const meet_up: f32 = 1.35;
 const toss_up: f32 = 5.6;
 const toss_off: f32 = 0.35;
 const toss_early: f32 = 0.3;
@@ -120,9 +117,7 @@ pub const State = struct {
     kmh: f32 = 0,
     shot: Shot = .drive,
     force: f32 = 0,
-    bounced: bool = false,
-    bounce_at: Vec3 = .{},
-    bounce_age: f32 = 9,
+    weak: bool = false,
     stand: Vec3 = .{},
     tossing: bool = false,
     toss_t: f32 = 0,
@@ -399,42 +394,25 @@ fn flightOf(shot: Shot, hits: u16, power: f32, grade: Grade) f32 {
     };
 
     return switch (shot) {
-        .drive => flightTime(hits) * (1.08 - 0.3 * power) * timing,
-        .smash => flightTime(hits) * (0.74 - 0.12 * power) * timing,
+        .drive => @max(0.85, flightTime(hits) * (1.08 - 0.3 * power) * timing),
+        .smash => @max(0.7, flightTime(hits) * (0.74 - 0.12 * power) * timing),
         .lob => lob_s - 0.15 * power,
         .drop => drop_s,
     };
 }
 
-fn bounceOf(shot: Shot) Bounce {
-    return switch (shot) {
-        .drive => .{ .up = 0.6, .on = 0.62 },
-        .lob => .{ .up = 0.62, .on = 0.55 },
-        .drop => .{ .up = 0.42, .on = 0.32 },
-        .smash => .{ .up = 0.8, .on = 0.62 },
-    };
-}
+fn standFor(from: Vec3, to: Vec3, seconds: f32) Vec3 {
+    const vel = arc(from, to, seconds);
+    const fall = @max(0.1, gravity * seconds - vel.y);
+    const before = (fall - @sqrt(@max(0, fall * fall - 2 * gravity * meet_up))) / gravity;
+    const flat: Vec3 = .{ .x = vel.x, .z = vel.z };
 
-fn rebound(vel: Vec3, shot: Shot) Vec3 {
-    const b = bounceOf(shot);
-
-    return .{ .x = vel.x * b.on, .y = @abs(vel.y) * b.up, .z = vel.z * b.on };
-}
-
-fn standFor(from: Vec3, to: Vec3, seconds: f32, shot: Shot) Vec3 {
-    var vel = arc(from, to, seconds);
-
-    vel.y -= gravity * seconds;
-
-    const back = rebound(vel, shot);
-    const rise = back.y / gravity;
-
-    return to.add(.{ .x = back.x * rise, .z = back.z * rise });
+    return to.sub(flat.scale(before)).add(flat.normalize().scale(meet_depth));
 }
 
 const Plan = struct { to: Vec3, stand: Vec3, seconds: f32 };
 
-fn planned(from: Vec3, want: Vec3, base: f32, shot: Shot) Plan {
+fn planned(from: Vec3, want: Vec3, base: f32) Plan {
     const side = sign(state.court.sideOf(want));
     var to = want;
     var seconds = base;
@@ -442,7 +420,7 @@ fn planned(from: Vec3, want: Vec3, base: f32, shot: Shot) Plan {
 
     for (0..3) |_| {
         seconds = clearTime(from, to, base);
-        stand = standFor(from, to, seconds, shot);
+        stand = standFor(from, to, seconds);
 
         const at = state.court.local(stand);
         const land = state.court.local(to);
@@ -459,7 +437,7 @@ fn planned(from: Vec3, want: Vec3, base: f32, shot: Shot) Plan {
 
 fn send(p: *Projectile, want: Vec3, by: u8, shot: Shot, base: f32) void {
     const side = team.of(by);
-    const plan = planned(p.pos, want, base, shot);
+    const plan = planned(p.pos, want, base);
 
     p.vel = arc(p.pos, plan.to, plan.seconds);
     p.owner = if (by == game_mod.you) game_mod.local_owner else by;
@@ -468,7 +446,6 @@ fn send(p: *Projectile, want: Vec3, by: u8, shot: Shot, base: f32) void {
     p.leg = 0;
     state.hitter = side;
     state.shot = shot;
-    state.bounced = false;
     state.tossing = false;
     state.landing = plan.to;
     state.stand = plan.stand;
@@ -537,10 +514,14 @@ fn botAim(g: *Game, side: u8, shot: Shot) Vec3 {
     return within(x, 5 + g.rand() * 5, other);
 }
 
-fn botShot(g: *Game, p: *const Projectile) Shot {
+fn floaty() bool {
+    return state.phase == .rally and (state.shot == .lob or state.weak);
+}
+
+fn botShot(g: *Game) Shot {
     const roll = g.rand();
 
-    if (p.pos.y > state.court.at.y + smash_up) return .smash;
+    if (floaty() and roll < 0.75) return .smash;
 
     return if (roll < 0.12) .lob else if (roll < 0.2) .drop else .drive;
 }
@@ -624,7 +605,7 @@ fn tossed(g: *Game, p: *Projectile, dt: f32) void {
 
 fn point(g: *Game, p: *Projectile, at: Vec3) void {
     p.active = false;
-    state.winner = if (state.bounced) state.hitter else if (state.court.holds(at)) 1 - state.court.sideOf(at) else 1 - state.hitter;
+    state.winner = if (state.court.holds(at)) 1 - state.court.sideOf(at) else 1 - state.hitter;
     state.server = 1 - state.winner;
     state.phase = .point;
     state.tossing = false;
@@ -632,19 +613,6 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
     state.best = @max(state.best, state.hits);
     g.score[state.winner] += 1;
     g.explode(at.add(.{ .y = 0.15 }), blast, 0, 9);
-}
-
-fn landed(p: *Projectile, at: Vec3, normal: Vec3) bool {
-    if (state.bounced or normal.y < 0.7 or !state.court.holds(at) or state.court.sideOf(at) == state.hitter) return false;
-
-    p.pos = at.add(.{ .y = 0.1 });
-    p.vel = rebound(p.vel, state.shot);
-    state.bounced = true;
-    state.bounce_at = at;
-    state.bounce_age = 0;
-    state.due = 0;
-
-    return true;
 }
 
 pub fn returned(g: *Game, p: *Projectile, by: u8, to: Vec3, shot: Shot, power: f32, grade: Grade) void {
@@ -655,6 +623,7 @@ pub fn returned(g: *Game, p: *Projectile, by: u8, to: Vec3, shot: Shot, power: f
 
     send(p, to, by, shot, flightOf(shot, state.hits, power, grade));
     p.rally = @intCast(@min(255, state.hits));
+    state.weak = !first and (grade == .early or grade == .late);
     state.force = @min(1, power * 0.6 + @as(f32, if (grade == .perfect) 0.3 else 0) + @as(f32, if (shot == .smash) 0.3 else 0));
 
     if (first) state.hits = 1;
@@ -681,8 +650,40 @@ pub fn gradeOf(err: f32, wider: f32) Grade {
     return if (err < 0) .early else .late;
 }
 
-fn ideal(p: *const Projectile) f32 {
-    return std.math.clamp((reach - meet_depth) / @max(6, p.vel.flatLength()), 0.06, 0.18);
+fn ideal(vel: Vec3) f32 {
+    return std.math.clamp((reach - meet_depth) / @max(6, vel.length()), 0.06, 0.18);
+}
+
+const Entry = struct { t: f32, at: Vec3, vel: Vec3 };
+
+fn entry(g: *const Game) ?Entry {
+    if (state.phase != .rally or state.hitter == team.of(game_mod.you) or state.strike.active) return null;
+
+    const p = ball(g) orelse return null;
+    const body = g.player.center();
+    const dt = 1.0 / 60.0;
+    var at = p.pos;
+    var vel = p.vel;
+    var t: f32 = 0;
+
+    while (t < state.due) : (t += dt) {
+        const step = vel.scale(dt);
+
+        if (canReach(body, at, step)) return .{ .t = if (t == 0) -state.inside else t, .at = at, .vel = vel };
+
+        vel.y -= gravity * dt;
+        at = at.add(step);
+    }
+
+    return null;
+}
+
+pub fn arrival(g: *const Game) ?f32 {
+    if (state.tossing) return if (serverSlot() == game_mod.you) tossIdeal() - state.toss_t else null;
+
+    const e = entry(g) orelse return null;
+
+    return e.t + ideal(e.vel);
 }
 
 fn ownTarget(g: *const Game, shot: Shot, err: f32, grade: Grade) Vec3 {
@@ -745,15 +746,9 @@ fn meetSpot(g: *const Game, by: u8, p: Vec3) Vec3 {
 }
 
 pub fn expected(g: *const Game) Vec3 {
-    const p = ball(g) orelse return .{ .x = 0.3, .z = 1 };
+    const e = entry(g) orelse return .{ .x = 0.3, .z = 1 };
 
-    if (state.phase == .rally and state.hitter == team.of(game_mod.you)) return .{ .x = 0.3, .z = 1 };
-
-    const way = (Vec3{ .x = p.vel.x, .z = p.vel.z }).normalize();
-    const to = g.player.pos.sub(p.pos);
-    const pass = p.pos.add(way.scale(@max(0, (Vec3{ .x = to.x, .z = to.z }).dot(way) - meet_depth)));
-
-    return meetSpot(g, game_mod.you, pass);
+    return meetSpot(g, game_mod.you, e.at.add(e.vel.scale(ideal(e.vel))));
 }
 
 fn strike(g: *const Game, p: *const Projectile, by: u8, err: f32) void {
@@ -789,41 +784,17 @@ fn carry(g: *Game, p: *Projectile, dt: f32) void {
 
     if (own) {
         const grade = gradeOf(s.err, ease());
-        const high = state.phase == .rally and p.pos.y > state.court.at.y + smash_up - 0.25;
-        const shot: Shot = if (state.drew == .drive and high and state.power > 0.35) .smash else state.drew;
+        const shot: Shot = if (state.drew == .drive and floaty() and state.power > 0.35) .smash else state.drew;
 
         return returned(g, p, s.by, ownTarget(g, shot, s.err, grade), shot, state.power, grade);
     }
 
     const first = state.phase == .serve;
-    const shot: Shot = if (first) .drive else botShot(g, p);
+    const shot: Shot = if (first) .drive else botShot(g);
     const want = botAim(g, team.of(s.by), shot);
     const aim = if (first) within(state.court.local(want)[0], serve_deep, 1 - team.of(s.by)) else want;
 
     returned(g, p, s.by, aim, shot, 0.2 + 0.6 * g.rand(), botGrade(g));
-}
-
-pub fn arrival(g: *const Game) ?f32 {
-    if (state.tossing) return if (serverSlot() == game_mod.you) tossIdeal() - state.toss_t else null;
-    if (state.phase != .rally or state.hitter == team.of(game_mod.you) or state.strike.active) return null;
-
-    const p = ball(g) orelse return null;
-    const way = (Vec3{ .x = p.vel.x, .z = p.vel.z }).normalize();
-    const to = g.player.pos.sub(p.pos);
-    const along = (Vec3{ .x = to.x, .z = to.z }).dot(way);
-    const off = (Vec3{ .x = to.x, .z = to.z }).sub(way.scale(along)).length();
-
-    if (off > reach * 0.85) return null;
-
-    const speed = @max(3, p.vel.flatLength());
-    const gap = along - meet_depth;
-
-    if (gap < -reach) return null;
-    if (state.bounced) return gap / speed;
-
-    const before = state.due * speed;
-
-    return if (gap <= before) gap / speed else state.due + (gap - before) / (speed * bounceOf(state.shot).on);
 }
 
 pub fn drawn() f32 {
@@ -855,7 +826,7 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
 
     if (side == team.of(game_mod.you) and g.dead <= 0 and canReach(g.player.center(), p.pos, travel)) {
         if (g.parry.swat.openFor(.grenade)) {
-            const err = state.inside - g.parry.swat.age - ideal(p);
+            const err = state.inside - g.parry.swat.age - ideal(p.vel);
 
             _ = g.parry.swat.take(.grenade);
 
@@ -887,7 +858,7 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
     if (movement.raycast(world.pieces, p.pos, dir, len + 0.08)) |hit| {
         const at = p.pos.add(dir.scale(@max(0, hit.t - 0.05)));
 
-        if (!landed(p, at, hit.normal)) point(g, p, at);
+        point(g, p, at);
 
         return;
     }
@@ -932,16 +903,12 @@ fn playerHasIt(g: *const Game, side: u8, bot: Vec3) bool {
     return mine < 4.2 or mine < bot.sub(state.stand).flatLength() * 0.8;
 }
 
-fn meetPlace(side: u8) Vec3 {
-    return state.stand.add(state.court.along.scale(sign(side) * behind));
-}
-
 pub fn steer(g: *Game, slot: usize, dt: f32) void {
     const b = &g.bots.items[slot];
     const side = team.of(@intCast(slot));
     const incoming = state.phase == .rally and state.hitter != side;
     const chasing = incoming and state.chaser[side] == slot and !playerHasIt(g, side, b.body.pos);
-    const goal_at = if (chasing) meetPlace(side) else home(@intCast(slot));
+    const goal_at = if (chasing) state.stand else home(@intCast(slot));
     const to = goal_at.sub(b.body.pos);
     const far = to.flatLength();
     const look = if (ball(g)) |p| p.pos.sub(b.body.pos) else state.court.spot(0, 0).sub(b.body.pos);
@@ -963,9 +930,7 @@ pub fn steer(g: *Game, slot: usize, dt: f32) void {
 
     const p = ball(g) orelse return;
 
-    const volley = @abs(state.court.local(state.landing)[1]) > @abs(state.court.local(b.body.pos)[1]);
-
-    if ((!state.bounced and !volley) or !canReach(b.body.center(), p.pos, p.vel.scale(0.04))) return;
+    if (!canReach(b.body.center(), p.pos, p.vel.scale(0.04))) return;
 
     state.asked = true;
 
@@ -978,7 +943,6 @@ pub fn tick(g: *Game, dt: f32) void {
     state.own_age += dt;
     state.hit_age += dt;
     state.call_t += dt;
-    state.bounce_age += dt;
 
     if (state.drawing) state.draw_t += dt;
 
@@ -1012,7 +976,6 @@ pub fn tick(g: *Game, dt: f32) void {
 
             state.phase = .serve;
             state.wait = serve_wait * 0.6;
-            state.bounced = false;
         },
     }
 }
@@ -1024,7 +987,7 @@ pub fn finished(g: *const Game) bool {
 fn autoplay(g: *Game, c: *game_mod.Controls) void {
     const side = team.of(game_mod.you);
     const mine = state.phase == .rally and state.hitter != side and state.stand.sub(g.player.pos).flatLength() < 9;
-    const to = (if (mine) meetPlace(side) else home(game_mod.you)).sub(g.player.pos);
+    const to = (if (mine) state.stand else home(game_mod.you)).sub(g.player.pos);
     const ahead = math.flatDir(g.yaw);
     const way = if (to.flatLength() > 0.3) to.scale(1 / @max(1, to.flatLength())) else Vec3{};
     const miss = (@as(f32, @floatFromInt((state.hits * 7 + g.score[0] * 5 + g.score[1] * 3) % 11)) / 10 - 0.5) * 0.3;
@@ -1187,7 +1150,7 @@ test "the side a ball lands on loses the point and players stand on their own si
     }
 }
 
-test "every shot bounces inside the court and comes up where a player can hit it" {
+test "every shot comes down inside the court where a player can hit it out of the air" {
     state = .{};
 
     for (widths) |w| {
@@ -1195,19 +1158,29 @@ test "every shot bounces inside the court and comes up where a player can hit it
         defer half_width = widths[0];
 
         for ([_]Shot{ .drive, .lob, .drop, .smash }) |shot| {
-            for (0..12) |n| {
-                const from = state.court.spot((@as(f32, @floatFromInt(n % 4)) / 3 - 0.5) * w, -9).add(.{ .y = 1.2 });
-                const plan = planned(from, within(if (n % 2 == 0) w else -w, 10, 1), flightOf(shot, @intCast(n), 1, .perfect), shot);
-                var vel = arc(from, plan.to, plan.seconds);
-
-                vel.y -= gravity * plan.seconds;
-
-                const top = rebound(vel, shot).y * rebound(vel, shot).y / (2 * gravity);
+            for (0..20) |n| {
+                const from = state.court.spot((@as(f32, @floatFromInt(n % 4)) / 3 - 0.5) * w, -9).add(.{ .y = 1.4 });
+                const plan = planned(from, within(if (n % 2 == 0) w else -w, 10, 1), flightOf(shot, @intCast(n), 1, .perfect));
 
                 try std.testing.expect(clearsNet(from, plan.to, plan.seconds));
                 try std.testing.expect(state.court.holds(plan.to));
                 try std.testing.expect(state.court.holds(plan.stand));
-                try std.testing.expect(top > 0.25 and top < 4.5);
+
+                for ([_]Vec3{ plan.to, plan.stand }) |feet| {
+                    var at = from;
+                    var vel = arc(from, plan.to, plan.seconds);
+                    var met = false;
+
+                    for (0..@intFromFloat(plan.seconds * 60)) |_| {
+                        met = met or canReach(feet.add(.{ .y = 0.9 }), at, vel.scale(1.0 / 60.0));
+                        vel.y -= gravity / 60;
+                        at = at.add(vel.scale(1.0 / 60.0));
+                    }
+
+                    try std.testing.expect(met);
+                }
+
+                try std.testing.expect(plan.seconds > 0.6);
             }
         }
     }

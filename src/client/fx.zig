@@ -2011,18 +2011,10 @@ fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
     const mark = if (incoming) warning else cream;
     const at = s.landing.add(lift);
 
-    if (s.bounce_age < 0.45) {
-        const open = s.bounce_age / 0.45;
-
-        ring(fx, v, s.bounce_at.add(lift), c.across, c.along, 0.25 + 1.5 * @sqrt(open), 0.22 * (1 - open), cream, (1 - open) * 0.9);
-    }
-
-    if (s.phase == .rally and !s.bounced) {
+    if (s.phase == .rally) {
         ring(fx, v, at, c.across, c.along, 0.55, 0.16, mark, if (incoming) 1 else 0.5);
         ring(fx, v, at, c.across, c.along, 0.55 + left * 2.2, 0.1, mark, if (incoming) 0.85 else 0.3);
     }
-
-    if (s.phase == .rally and incoming) ring(fx, v, s.stand.add(lift), c.across, c.along, 0.85, 0.1, cream, 0.6);
 
     if (tennis.arrival(g)) |t| if (t < 0.75 and t > -0.2) {
         const ripe = @abs(t) < 0.075;
