@@ -25,6 +25,7 @@ const settings = @import("settings.zig");
 const haptics = @import("haptics.zig");
 const parry = @import("parry.zig");
 const survival = @import("survival.zig");
+const tennis = @import("tennis.zig");
 const sniper = @import("sniper.zig");
 const energy = @import("energy.zig");
 const surface = @import("surface.zig");
@@ -155,7 +156,7 @@ pub fn hostileSlot(a: usize, b: usize) bool {
 pub fn winScore() u16 {
     if (std.c.getenv("DF_TDMWIN")) |v| return std.fmt.parseInt(u16, std.mem.sliceTo(v, 0), 10) catch team_mode.winScore();
 
-    return team_mode.winScore();
+    return if (tennis.active()) tennis.goal else team_mode.winScore();
 }
 
 fn killed(killer: u8, victim: u8) void {
@@ -437,6 +438,7 @@ pub const Projectile = struct {
     lived: f32 = 0,
     leg: f32 = 0,
     asked: u16 = 0,
+    ball: bool = false,
 
     pub fn remote(p: Projectile) bool {
         return p.owner != local_owner;
@@ -771,6 +773,8 @@ pub var only_weapon: ?u8 = null;
 
 pub fn lockedWeapon() ?u8 {
     if (sniper_only) return weapons.sniper_only_gun;
+
+    if (tennis.active()) return comptime weapons.indexOf("Edge");
 
     return if (online) null else only_weapon;
 }
@@ -1144,7 +1148,11 @@ pub const Game = struct {
         return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving();
     }
 
-    pub fn simulate(g: *Game, frame_dt: f32, c: Controls) void {
+    pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {
+        var c = given;
+
+        tennis.drive(g, &c);
+
         const alive = g.dead <= 0;
         const guard: f32 = if (g.meleeBlocking()) 0.5 else 1;
         g.jump_latch = alive and (g.jump_latch or c.jump);
@@ -1631,6 +1639,8 @@ pub const Game = struct {
 
         var gun_c = c;
 
+        tennis.filter(g, &gun_c);
+
         if (driving.driver()) {
             gun_c.aim = false;
             gun_c.zoom_step = 0;
@@ -1645,7 +1655,7 @@ pub const Game = struct {
         }
 
         g.tickMelee(dt);
-        parry.update(g, dt, c.parry);
+        parry.update(g, dt, gun_c.parry);
         g.updateScope(dt, gun_c);
         g.findNearDrop();
         var car_c = c;
@@ -3155,6 +3165,12 @@ pub const Game = struct {
         for (&g.projectiles.items) |*p| {
             if (!p.active) continue;
 
+            if (p.ball) {
+                tennis.fly(g, p, dt);
+
+                continue;
+            }
+
             parry.meet(g, p, dt);
 
             if (p.remote() and !p.live) {
@@ -3750,6 +3766,12 @@ pub const Game = struct {
 
             if (g.match_phase == .results) {
                 b.input = .{ .yaw = b.yaw };
+
+                continue;
+            }
+
+            if (tennis.playing(g)) {
+                tennis.steer(g, bot_i, dt);
 
                 continue;
             }
@@ -4372,7 +4394,7 @@ pub const Game = struct {
 
     fn spawnTeamBot(g: *Game, index: usize) void {
         const side = team.of(@intCast(index));
-        const at = g.sideSpawn(side);
+        const at = if (tennis.active()) tennis.home(@intCast(index)) else g.sideSpawn(side);
         const weapon = g.botWeapon();
         const hp = 100 * botToughness();
 
@@ -4450,6 +4472,17 @@ pub const Game = struct {
             survival.tick(g, dt);
         }
 
+        if (tennis.playing(g)) {
+            g.match_left = @as(f32, @floatFromInt(shared.net.default_minutes)) * 60;
+            tennis.tick(g, dt);
+
+            if (tennis.finished(g)) {
+                g.match_phase = .results;
+                g.match_left = shared.net.results_s;
+                g.match_sync = 0;
+            }
+        }
+
         if (g.match_phase == .live) {
             if (!team_mode.active() and !survival.active() and g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
 
@@ -4483,6 +4516,8 @@ pub const Game = struct {
 
         g.score = .{ 0, 0 };
         my_slot = you;
+
+        if (tennis.active()) tennis.start(g);
 
         if (survival.active()) {
             survival.start();
@@ -4544,12 +4579,12 @@ pub const Game = struct {
             }
         }
 
-        g.player = movement.Player.spawn(world.spawns[best]);
+        g.player = movement.Player.spawn(if (tennis.active()) tennis.home(you) else world.spawns[best]);
         g.prev_pos = g.player.pos;
         g.step_offset = 0;
         g.jump_latch = false;
         g.jetpack_latch = false;
-        g.yaw = openView(g.player.eye(), world.spawn_yaws[best]);
+        g.yaw = if (tennis.active()) tennis.facing(team.of(you)) else openView(g.player.eye(), world.spawn_yaws[best]);
         g.pitch = 0;
         g.recoil = 0;
         g.recoil_yaw = 0;

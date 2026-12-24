@@ -1201,13 +1201,14 @@ fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
 }
 
 const grenade_scale = 1.8;
+const ball_scale = 4.2;
 
-fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis) void {
-    const near = gfx.pixelSize(at, 0.1 * grenade_scale) >= 40;
+fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis, scale: f32) void {
+    const near = gfx.pixelSize(at, 0.1 * scale) >= 40;
     const model = (if (near) gunart.grenade[0] else gunart.grenade[1] orelse gunart.grenade[0]) orelse return r.draw(models.grenade, mesh.transform(at, basis, 1), true);
-    const seated = at.sub(.{ .y = 0.12 - 0.045 * grenade_scale });
+    const seated = at.sub(.{ .y = 0.12 - 0.045 * scale });
 
-    r.drawModel(model, mesh.transform(seated, basis, grenade_scale));
+    r.drawModel(model, mesh.transform(seated, basis, scale));
 }
 
 fn drawRocket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, p: game_mod.Projectile) void {
@@ -2529,7 +2530,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         switch (p.kind) {
             .rocket => drawRocket(r, models, arts, p),
-            .grenade => drawGrenade(r, models, p.pos, Basis.yawed(p.spin)),
+            .grenade => drawGrenade(r, models, p.pos, Basis.yawed(p.spin), if (p.ball) ball_scale else grenade_scale),
             .orb => r.draw(models.orb, mesh.transform(p.pos, Basis.world, 1), true),
             .fireball => {},
             .gun => if (p.item) |item| drawGun(r, models, arts, item.weapon, p.pos, rotateBasis(Basis.facing(p.heading), Basis.facing(p.heading).x, p.spin * 1.5), 1.4 * shownScale(item.weapon)),

@@ -10,6 +10,7 @@ const slant = @import("slant.zig");
 const mapselect = @import("mapselect.zig");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
+const tennis = @import("tennis.zig");
 
 const Map = shared.terrain.Map;
 const weapons = shared.weapons;
@@ -28,15 +29,18 @@ const modes = [_]Choice{
     .{ .name = "TEAM 3V3", .note = "First team to 20 kills", .digits = "3v3" },
     .{ .name = "TEAM 5V5", .note = "First team to 30 kills", .digits = "5v5" },
     .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
+    .{ .name = "GRENADE TENNIS", .note = "3v3, bat the grenade back, first to 7", .icon = .swap },
 };
 
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
-const team_modes = modes.len - 1;
+const team_modes = 3;
+const survival_row = 3;
+const tennis_row = 4;
 const cells = weapons.count + 1;
 const wide_cells = 7;
 
-var surviving = false;
+var special: ?usize = null;
 var only: ?u8 = null;
 var picking = false;
 var cell_sel: usize = 0;
@@ -71,14 +75,17 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
 
 pub fn clear() void {
     survival.on = false;
+    tennis.on = false;
     game_mod.only_weapon = null;
 }
 
 pub fn apply() void {
-    survival.on = surviving;
+    survival.on = special == survival_row;
+    tennis.on = special == tennis_row;
     game_mod.only_weapon = only;
 
-    if (surviving) game_mod.team_mode = .ffa;
+    if (survival.on) game_mod.team_mode = .ffa;
+    if (tennis.on) game_mod.team_mode = .tdm3;
 }
 
 fn cellName(cell: usize, buf: []u8) [:0]const u8 {
@@ -316,7 +323,9 @@ fn weaponNamed(name: []const u8) ?u8 {
 pub fn env() void {
     if (std.c.getenv("DF_ONLY")) |name| only = weaponNamed(std.mem.sliceTo(name, 0));
 
-    if (std.c.getenv("DF_SURVIVAL") != null) surviving = true;
+    if (std.c.getenv("DF_SURVIVAL") != null) special = survival_row;
+    if (std.c.getenv("DF_TENNIS") != null) special = tennis_row;
+    tennis.auto = std.c.getenv("DF_TENNISAUTO") != null;
 }
 
 fn header(c: frame.Chrome) bool {
@@ -394,11 +403,11 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
         }
 
         if (turn != 0 and !picking) {
-            const row = cycle(if (surviving) team_modes else team.*, turn, modes.len);
+            const row = cycle(special orelse team.*, turn, modes.len);
 
-            surviving = row == team_modes;
+            special = if (row >= team_modes) row else null;
 
-            if (!surviving) team.* = row;
+            if (special == null) team.* = row;
         }
 
         if (level != 0 and !picking) difficulty.* = cycle(difficulty.*, level, levels.len);
@@ -461,12 +470,12 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
             const feel = theme.touched(theme.tag("match-mode", i), f, kit.hovering(f));
 
             if (feel.click) {
-                surviving = i == team_modes;
+                special = if (i >= team_modes) i else null;
 
-                if (!surviving) team.* = i;
+                if (special == null) team.* = i;
             }
 
-            modeRow(m, f, s, i == if (surviving) team_modes else team.*, feel.lit > 0.15, in.a);
+            modeRow(m, f, s, i == special orelse team.*, feel.lit > 0.15, in.a);
         }
 
         const tab_h = 46 * s;

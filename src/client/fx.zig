@@ -7,6 +7,7 @@ const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
 const waterfx = @import("waterfx.zig");
 const parry = @import("parry.zig");
+const tennis = @import("tennis.zig");
 const feel = @import("feel.zig");
 const render = @import("render.zig");
 const brawlpose = @import("brawlpose.zig");
@@ -130,6 +131,8 @@ pub const Fx = struct {
 
         rl.BeginBlendMode(rl.BLEND_ALPHA);
         marks(fx, v, g, false);
+
+        if (tennis.active() and !g.racing) court(fx, v, g);
 
         var blast = fx;
         blast.soft = fx.billow;
@@ -1910,6 +1913,115 @@ fn hit(fx: Fx, v: View, im: game_mod.Impact) void {
             sprite(fx, v, at, 0.05, .{ 255, 200, 120 }, (1 - k) * 1.2);
         }
     }
+}
+
+const cream: [3]f32 = .{ 245, 245, 246 };
+const ours: [3]f32 = .{ 74, 146, 255 };
+const theirs: [3]f32 = .{ 231, 50, 56 };
+const warning: [3]f32 = .{ 243, 189, 91 };
+
+fn teamColor(side: u8) [3]f32 {
+    return if (side == shared.team.of(game_mod.you)) ours else theirs;
+}
+
+fn painted(a: Vec3, b: Vec3, side: Vec3, width: f32) void {
+    const out = side.scale(width * 0.5);
+
+    for ([_]Vec3{ a.sub(out), a.add(out), b.add(out), b.sub(out) }) |p| rlgl.rlVertex3f(p.x, p.y, p.z);
+}
+
+fn hung(a: Vec3, b: Vec3, top: f32) void {
+    rlgl.rlVertex3f(a.x, a.y, a.z);
+    rlgl.rlVertex3f(b.x, b.y, b.z);
+    rlgl.rlVertex3f(b.x, top, b.z);
+    rlgl.rlVertex3f(a.x, top, a.z);
+}
+
+fn inked(col: [3]f32, alpha: f32) void {
+    rlgl.rlColor4ub(@intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]), byte(alpha));
+}
+
+fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
+    const s = tennis.state;
+    const c = s.court;
+    const lift: Vec3 = .{ .y = 0.05 };
+    const wide = tennis.half_width;
+    const top: Vec3 = .{ .y = tennis.net_height };
+
+    rlgl.rlSetTexture(0);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+
+    for (0..tennis.floor_along) |j| {
+        const side = teamColor(if (j < tennis.floor_along / 2) 0 else 1);
+
+        inked(side, 0.1);
+
+        for (0..tennis.floor_across) |i| {
+            const cell = [_]Vec3{ tennis.corner(i, j), tennis.corner(i + 1, j), tennis.corner(i + 1, j + 1), tennis.corner(i, j + 1) };
+
+            for (cell) |p| rlgl.rlVertex3f(p.x, p.y + lift.y * 0.7, p.z);
+        }
+
+        inked(side, 0.95);
+
+        for ([_]usize{ 0, tennis.floor_across }) |i| painted(tennis.corner(i, j).add(lift), tennis.corner(i, j + 1).add(lift), c.across, 0.14);
+    }
+
+    for (0..tennis.floor_across) |i| {
+        for ([_]usize{ 0, tennis.floor_along }, 0..) |j, team| {
+            inked(teamColor(@intCast(team)), 0.95);
+            painted(tennis.corner(i, j).add(lift), tennis.corner(i + 1, j).add(lift), c.along, 0.14);
+        }
+
+        const mid = tennis.floor_along / 2;
+
+        inked(cream, 0.85);
+        painted(tennis.corner(i, mid).add(lift), tennis.corner(i + 1, mid).add(lift), c.along, 0.1);
+        inked(.{ 16, 18, 22 }, 0.5);
+        hung(tennis.corner(i, mid), tennis.corner(i + 1, mid), c.spot(0, 0).y + tennis.net_height);
+    }
+
+    inked(cream, 0.95);
+    painted(c.spot(-wide, 0).add(top), c.spot(wide, 0).add(top), shared.math.up, 0.1);
+
+    for ([_]f32{ -wide, wide }, [_]usize{ 0, tennis.floor_across }) |x, i| {
+        painted(tennis.corner(i, tennis.floor_along / 2), c.spot(x, 0).add(top.scale(1.08)), c.across, 0.12);
+    }
+
+    inked(cream, 0.3);
+
+    for (0..3) |i| {
+        const up = top.scale((@as(f32, @floatFromInt(i)) + 1) / 4);
+
+        painted(c.spot(-wide, 0).add(up), c.spot(wide, 0).add(up), shared.math.up, 0.02);
+    }
+
+    for (0..32) |i| {
+        const x = (@as(f32, @floatFromInt(i)) / 16 - 1) * wide;
+
+        painted(c.spot(x, 0), c.spot(x, 0).add(top), c.across, 0.02);
+    }
+
+    rlgl.rlEnd();
+
+    const p = tennis.ball(g) orelse return;
+    const incoming = s.hitter != shared.team.of(game_mod.you);
+    const col = teamColor(s.hitter);
+    const left = std.math.clamp(s.due / s.flight, 0, 1);
+    const mark = if (incoming) warning else cream;
+    const at = s.landing.add(lift);
+
+    ring(fx, v, at, c.across, c.along, 0.7, 0.16, mark, if (incoming) 1 else 0.5);
+    ring(fx, v, at, c.across, c.along, 0.7 + left * 2.6, 0.1, mark, if (incoming) 0.85 else 0.3);
+
+    for (1..9) |i| {
+        const back = @as(f32, @floatFromInt(i)) * 0.022;
+        const was = p.pos.sub(p.vel.scale(back)).sub(.{ .y = p.gravity * back * back * 0.5 });
+
+        sprite(fx, v, was, 0.62 - back * 2.2, col, 0.5 - back * 2.2);
+    }
+
+    sprite(fx, v, p.pos, 1.15, col, 0.55);
 }
 
 fn clash(fx: Fx, v: View, s: parry.Spark) void {

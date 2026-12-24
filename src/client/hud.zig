@@ -1164,18 +1164,20 @@ fn eliminated(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
 }
 
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
-    if (g.banner <= 0) return;
+    const call = @import("tennis.zig").title(g);
 
-    const line = switch (g.banner_kind) {
+    if (g.banner <= 0 and call == null) return;
+
+    const line = if (call) |t| t.text else switch (g.banner_kind) {
         .none => return,
         .erased => print(buf, "DOWN  BACK IN {d:.1}", .{@max(0, g.dead)}),
     };
     const sub: [:0]const u8 = "";
-    const color = switch (g.banner_kind) {
+    const color = if (call) |t| (if (t.mine) kit.ally else kit.red) else switch (g.banner_kind) {
         .erased => kit.red,
         else => kit.yellow,
     };
-    const alpha = @min(1, g.banner * 2);
+    const alpha = if (call != null) 1 else @min(1, g.banner * 2);
     const rise = (1 - alpha) * 10 * u;
     const size = 46 * u;
     const tw = ui.capsWidth(font, line, size);

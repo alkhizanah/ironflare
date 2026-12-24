@@ -107,7 +107,7 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, match_mod);
 
-    b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival" } })).step);
+    b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival", "tennis" } })).step);
 
     const run = b.addRunArtifact(exe);
 

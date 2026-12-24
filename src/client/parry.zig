@@ -176,6 +176,31 @@ fn handOver(p: *Projectile, kind: rules.Kind, to: u8, way: Vec3) void {
     if (kind == .rocket) p.heading = way.normalize();
 }
 
+pub fn rang(g: *Game, p: Projectile, own: bool) void {
+    rallied(g, p);
+
+    if (own) {
+        flash(g, contact(g), 0.75 * nearness(g));
+        felt(g, .grenade);
+    } else flash(g, p.pos, 2.6);
+
+    g.parry.note(.{ .kind = .grenade, .at = p.pos, .own = own, .pitch = rules.ringPitch(p.rally) });
+}
+
+pub fn botOpen(g: *const Game, i: usize) bool {
+    return i < bot_slots and g.parry.bots[i].openFor(.grenade);
+}
+
+pub fn botTook(g: *Game, i: usize) void {
+    _ = g.parry.bots[i].take(.grenade);
+}
+
+pub fn botSwing(g: *Game, i: usize) void {
+    if (i >= bot_slots or !g.parry.bots[i].press(true)) return;
+
+    g.parry.note(.{ .kind = .swing, .at = g.bots.items[i].chest() });
+}
+
 fn rallied(g: *Game, p: Projectile) void {
     g.parry.rally = p.rally;
     g.parry.rally_t = rally_shown_s;

@@ -728,3 +728,94 @@ test "offline bot matches" {
         inline for (@typeInfo(Heats).@"struct".field_names) |f| @field(heats, f).show(f, 10);
     }
 }
+
+test "grenade tennis plays out on every map" {
+    const tennis = @import("tennis.zig");
+    const deep = c.getenv("DF_TENNISSIM") != null;
+    const trace = c.getenv("DF_TENNISLOG") != null;
+    const level = game_mod.difficulty;
+
+    jobs.enabled = false;
+    tennis.on = true;
+    game_mod.team_mode = .tdm3;
+
+    defer {
+        tennis.on = false;
+        game_mod.team_mode = .ffa;
+        game_mod.difficulty = level;
+    }
+
+    for (maps) |map| {
+        load(map);
+
+        const g = try gpa.create(Game);
+
+        defer gpa.destroy(g);
+
+        g.* = Game.init(11);
+        g.parkVehicles();
+
+        const looking = clock();
+
+        tennis.start(g);
+
+        const search_ms = (clock() - looking) * 1000;
+        var con: game_mod.Controls = .{};
+        var tick: u32 = 0;
+        var points: u32 = 0;
+        var hits: u32 = 0;
+        var mine: u32 = 0;
+        var stray: f32 = 0;
+        var was: tennis.Phase = .serve;
+        var last: Vec3 = .{};
+        const start = clock();
+
+        while (tick < 60 * 600 and g.match_phase != .results) : (tick += 1) {
+            con.fire_pressed = false;
+
+            if (tennis.ball(g)) |p| con.fire_pressed = tennis.urgent(g) > 0 and p.pos.distance(g.player.center()) < 2.6;
+
+            const before = tennis.state.hits;
+            const view = g.view();
+
+            g.simulate(dt, con);
+            g.update(dt, con, view);
+
+            if (tennis.state.hits > before) {
+                hits += 1;
+
+                if (tennis.state.hitter == team.of(you)) mine += 1;
+            }
+
+            if (was != .point and tennis.state.phase == .point) {
+                points += 1;
+
+                if (trace) {
+                    const at = tennis.state.court.local(last);
+                    const to = tennis.state.court.local(tennis.state.landing);
+
+                    std.debug.print("  {s} {d:.1} s: {d} hits, by side {d}, ball at {d:.1},{d:.1} up {d:.1}, meant {d:.1},{d:.1}, due {d:.2}\n", .{ @tagName(map), @as(f32, @floatFromInt(tick)) / 60, tennis.state.hits, tennis.state.hitter, at[0], at[1], last.y - tennis.state.court.at.y, to[0], to[1], tennis.state.due });
+                }
+            }
+
+            if (tennis.ball(g)) |p| last = p.pos;
+
+            was = tennis.state.phase;
+
+            for (g.bots.items, 0..) |b, i| {
+                if (!b.alive() or i >= you) continue;
+
+                const side = tennis.state.court.local(b.body.pos)[1] * (if (team.of(@intCast(i)) == 0) @as(f32, -1) else 1);
+
+                stray = @max(stray, -side);
+            }
+        }
+
+        if (deep) std.debug.print("{s}: court ({d:.1},{d:.1},{d:.1}) limit {d:.2}, {d:.0} s, {d} points, {d:.1} hits a point, best rally {d}, score {d}-{d}, furthest over the net {d:.1} m, {d:.1} ms cpu a second, court found in {d:.0} ms\n", .{ @tagName(map), tennis.state.court.at.x, tennis.state.court.at.y, tennis.state.court.at.z, tennis.spread, @as(f32, @floatFromInt(tick)) / 60, points, @as(f32, @floatFromInt(hits)) / @as(f32, @floatFromInt(@max(1, points))), tennis.state.best, g.score[0], g.score[1], stray, (clock() - start) * 1000 / (@as(f64, @floatFromInt(tick)) / 60), search_ms });
+
+        try std.testing.expect(g.match_phase == .results);
+        try std.testing.expectEqual(tennis.goal, @max(g.score[0], g.score[1]));
+        try std.testing.expect(hits > points);
+        try std.testing.expect(stray < 1.5);
+    }
+}

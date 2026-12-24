@@ -4,6 +4,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
+const tennis = @import("tennis.zig");
 const ui = @import("ui.zig");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
@@ -2076,6 +2077,8 @@ fn teamCells(text: *[112]u8, cells: *[4]kit.Cell, remaining: f64, urgent: bool, 
     cells[1] = .{ .text = clockText(text[96..112], remaining), .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
     cells[2] = .{ .text = print(text[64..80], "RED {d}", .{sc.foe}), .dot = kit.red, .min = "RED 00" };
 
+    if (tennis.active()) cells[1] = .{ .text = print(text[80..96], "FIRST TO {d}", .{tennis.goal}), .color = kit.muted };
+
     if (!active) return cells[0..3];
 
     cells[3] = .{ .text = print(text[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))}), .dot = pingColor() };
@@ -2085,7 +2088,7 @@ fn teamCells(text: *[112]u8, cells: *[4]kit.Cell, remaining: f64, urgent: bool, 
 
 fn teamStrip(x: f32, y: f32, w: f32, u: f32) void {
     const sc = standing();
-    const goal: f32 = @floatFromInt(@max(1, game_mod.team_mode.winScore()));
+    const goal: f32 = @floatFromInt(@max(1, game_mod.winScore()));
     const half = w / 2;
     const h = @max(2, @round(3 * u));
     const left = std.math.clamp(@as(f32, @floatFromInt(sc.ally)) / goal, 0, 1);
