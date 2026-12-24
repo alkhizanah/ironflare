@@ -1818,6 +1818,8 @@ fn outreaches(st: shared.world.Structure) bool {
 }
 
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
+    if (st.tone == .tarmac and shared.terrain.current == .japan) return;
+
     const gc = groundColor((st.min.x + st.max.x) / 2, (st.min.z + st.max.z) / 2);
     const gk: f32 = if (st.tone == .blob) 0.72 else 0.86;
     const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else decoColor(st);
