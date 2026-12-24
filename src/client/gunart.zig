@@ -738,6 +738,7 @@ const WeaponMaps = struct {
         slot: c_int,
         occlusion: bool,
         image: ?rl.Image = null,
+        lent: bool = false,
     };
 
     entries: [2 * slots.len]Entry = undefined,
@@ -750,9 +751,12 @@ const WeaponMaps = struct {
         for (refs.array.items[0..3], slots) |ref, slot| {
             if (ref != .integer or ref.integer < 0) continue;
             const source = imageSource(root, bytes, json_len, @intCast(ref.integer)) orelse continue;
+            const plain = ahead.plainPicture(source.bytes);
             batch.entries[batch.count] = .{
                 .source = source,
-                .fast = if (source.png) null else jpeg.Job.prepare(source.bytes),
+                .image = plain,
+                .lent = plain != null,
+                .fast = if (source.png or plain != null) null else jpeg.Job.prepare(source.bytes),
                 .material = material,
                 .slot = slot,
                 .occlusion = slot == rl.MATERIAL_MAP_ROUGHNESS and ao == .bool and ao.bool,
@@ -765,6 +769,7 @@ const WeaponMaps = struct {
 
     fn decode(batch: *WeaponMaps, index: usize) void {
         const entry = &batch.entries[index];
+        if (entry.lent) return;
         const fast = if (entry.fast) |job| job.decode(entry.source.bytes) else null;
         entry.image = fast orelse entry.source.decode();
     }
@@ -774,7 +779,7 @@ const WeaponMaps = struct {
         jobs.each(batch.count, batch, decode);
         for (batch.entries[0..batch.count]) |entry| {
             const image = entry.image orelse continue;
-            defer rl.UnloadImage(image);
+            defer if (!entry.lent) rl.UnloadImage(image);
             const texture = uploadImage(image) orelse continue;
             const maps = model.materials[entry.material].maps;
             maps[@intCast(entry.slot)].texture = texture;

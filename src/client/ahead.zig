@@ -265,11 +265,12 @@ fn claim(name: []const u8) ?[]u8 {
     if (item.uses > 1) {
         item.uses -= 1;
 
-        const copy: [*]u8 = @ptrCast(rl.MemAlloc(@intCast(@max(data.len, 1))) orelse return null);
+        const len = modelLength(data);
+        const copy: [*]u8 = @ptrCast(rl.MemAlloc(@intCast(@max(len, 1))) orelse return null);
 
-        @memcpy(copy[0..data.len], data);
+        @memcpy(copy[0..len], data[0..len]);
 
-        return copy[0..data.len];
+        return copy[0..len];
     }
 
     held -= data.len;
@@ -361,7 +362,99 @@ fn saveRecord() void {
     record_label_len = 0;
 }
 
+fn modelLength(data: []const u8) usize {
+    if (data.len < 12 or !std.mem.eql(u8, data[0..4], "glTF")) return data.len;
+
+    return @min(data.len, std.mem.readInt(u32, data[8..12], .little));
+}
+
 const Picture = struct { head: [64]u8, head_len: usize, pixels: []u8 };
+
+const plain_mark = "PIXELS32";
+const plain_head = 16;
+
+pub fn plainPicture(bytes: []const u8) ?rl.Image {
+    if (bytes.len < plain_head or !std.mem.eql(u8, bytes[0..plain_mark.len], plain_mark)) return null;
+
+    return .{
+        .data = @constCast(bytes.ptr + plain_head),
+        .width = @intCast(std.mem.readInt(u32, bytes[8..12], .little)),
+        .height = @intCast(std.mem.readInt(u32, bytes[12..16], .little)),
+        .mipmaps = 1,
+        .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
+    };
+}
+
+fn plainLength(p: Picture) ?usize {
+    if (!std.mem.startsWith(u8, &p.head, "P6")) return null;
+
+    return plain_head + p.pixels.len / 3 * 4;
+}
+
+fn writePlain(out: []u8, p: Picture) void {
+    var words = std.mem.tokenizeAny(u8, p.head[0..p.head_len], " \n");
+
+    _ = words.next();
+
+    const w = std.fmt.parseInt(u32, words.next().?, 10) catch unreachable;
+    const h = std.fmt.parseInt(u32, words.next().?, 10) catch unreachable;
+
+    @memcpy(out[0..plain_mark.len], plain_mark);
+    std.mem.writeInt(u32, out[8..12], w, .little);
+    std.mem.writeInt(u32, out[12..16], h, .little);
+
+    for (0..p.pixels.len / 3) |i| out[plain_head + i * 4 ..][0..4].* = p.pixels[i * 3 ..][0..3].* ++ [1]u8{255};
+}
+
+fn deferredPictures(root: std.json.Value) u32 {
+    const materials = root.object.get("materials") orelse return 0;
+    const textures = root.object.get("textures") orelse return 0;
+
+    if (materials != .array or textures != .array) return 0;
+
+    var late: u32 = 0;
+    var early: u32 = 0;
+
+    for (materials.array.items) |material| {
+        if (material != .object) continue;
+
+        for ([_][]const u8{ "normalTexture", "occlusionTexture", "emissiveTexture" }) |name| early |= pictureBit(textures, slotIndex(material, name));
+
+        if (material.object.get("pbrMetallicRoughness")) |pbr| {
+            for ([_][]const u8{ "baseColorTexture", "metallicRoughnessTexture" }) |name| early |= pictureBit(textures, slotIndex(pbr, name));
+        }
+
+        const extras = material.object.get("extras") orelse continue;
+
+        if (extras != .object) continue;
+
+        const refs = extras.object.get("ironflareMaps") orelse continue;
+
+        if (refs != .array or refs.array.items.len != 4) continue;
+
+        for (refs.array.items[0..3]) |ref| late |= pictureBit(textures, whole(ref));
+    }
+
+    return late & ~early;
+}
+
+fn slotIndex(owner: std.json.Value, name: []const u8) ?usize {
+    if (owner != .object) return null;
+
+    const slot = owner.object.get(name) orelse return null;
+
+    return if (slot == .object) whole(slot.object.get("index")) else null;
+}
+
+fn pictureBit(textures: std.json.Value, index: ?usize) u32 {
+    const i = index orelse return 0;
+
+    if (i >= textures.array.items.len or textures.array.items[i] != .object) return 0;
+
+    const source = whole(textures.array.items[i].object.get("source")) orelse return 0;
+
+    return if (source < 32) @as(u32, 1) << @intCast(source) else 0;
+}
 
 fn unpackPicture(bytes: []const u8) ?Picture {
     var w: c_int = 0;
@@ -459,12 +552,15 @@ fn openPictures(glb: []const u8) ?[]u8 {
 
     var pictures: [32]Picture = undefined;
     var spots: [32]usize = undefined;
+    var plain: [32]bool = undefined;
+    var owners: [32]*std.json.Value = undefined;
     var n: usize = 0;
     var size = std.mem.alignForward(usize, bin.len, 4);
+    const late = deferredPictures(root);
 
     defer for (pictures[0..n]) |p| rl.MemFree(p.pixels.ptr);
 
-    for (images.array.items) |image| {
+    for (images.array.items, 0..) |image, at| {
         if (n == pictures.len or image != .object) break;
 
         const view_index = whole(image.object.get("bufferView")) orelse continue;
@@ -481,19 +577,33 @@ fn openPictures(glb: []const u8) ?[]u8 {
         if (from + len > bin.len) continue;
 
         const picture = unpackPicture(bin[from..][0..len]) orelse continue;
-        const full = picture.head_len + picture.pixels.len;
 
         pictures[n] = picture;
-        spots[n] = size;
+        plain[n] = at < 32 and late >> @intCast(at) & 1 != 0 and plainLength(picture) != null;
+        owners[n] = view;
         n += 1;
-        view.object.put(a, "byteOffset", .{ .integer = @intCast(size) }) catch return null;
-        view.object.put(a, "byteLength", .{ .integer = @intCast(full) }) catch return null;
-        size = std.mem.alignForward(usize, size + full, 4);
+    }
+
+    var model_size = size;
+
+    for ([_]bool{ false, true }) |last| {
+        for (pictures[0..n], plain[0..n], owners[0..n], spots[0..n]) |p, late_one, view, *spot| {
+            if (late_one != last) continue;
+
+            const full = if (late_one) plainLength(p).? else p.head_len + p.pixels.len;
+
+            spot.* = size;
+            view.object.put(a, "byteOffset", .{ .integer = @intCast(size) }) catch return null;
+            view.object.put(a, "byteLength", .{ .integer = @intCast(full) }) catch return null;
+            size = std.mem.alignForward(usize, size + full, 4);
+        }
+
+        if (!last) model_size = size;
     }
 
     if (n == 0 or buffers.array.items[0] != .object) return null;
 
-    buffers.array.items[0].object.put(a, "byteLength", .{ .integer = @intCast(size) }) catch return null;
+    buffers.array.items[0].object.put(a, "byteLength", .{ .integer = @intCast(model_size) }) catch return null;
 
     const text = std.json.Stringify.valueAlloc(a, root, .{}) catch return null;
     const text_len = std.mem.alignForward(usize, text.len, 4);
@@ -502,16 +612,22 @@ fn openPictures(glb: []const u8) ?[]u8 {
     const out: [*]u8 = @ptrCast(rl.MemAlloc(@intCast(total)) orelse return null);
 
     @memcpy(out[0..8], glb[0..8]);
-    std.mem.writeInt(u32, out[8..12], @intCast(total), .little);
+    std.mem.writeInt(u32, out[8..12], @intCast(start_bin + model_size), .little);
     std.mem.writeInt(u32, out[12..16], @intCast(text_len), .little);
     @memcpy(out[16..20], "JSON");
     @memcpy(out[20..][0..text.len], text);
     @memset(out[20 + text.len .. 20 + text_len], ' ');
-    std.mem.writeInt(u32, out[20 + text_len ..][0..4], @intCast(size), .little);
+    std.mem.writeInt(u32, out[20 + text_len ..][0..4], @intCast(model_size), .little);
     @memcpy(out[24 + text_len ..][0..4], "BIN\x00");
     @memcpy(out[start_bin..][0..bin.len], bin);
 
-    for (pictures[0..n], spots[0..n]) |p, at| {
+    for (pictures[0..n], spots[0..n], plain[0..n]) |p, at, late_one| {
+        if (late_one) {
+            writePlain(out[start_bin + at ..][0..plainLength(p).?], p);
+
+            continue;
+        }
+
         @memcpy(out[start_bin + at ..][0..p.head_len], p.head[0..p.head_len]);
         @memcpy(out[start_bin + at + p.head_len ..][0..p.pixels.len], p.pixels);
     }
