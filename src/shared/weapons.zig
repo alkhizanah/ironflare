@@ -230,6 +230,12 @@ const raw_specs = [_]Spec{
 
 pub const count = specs.len;
 
+const first_scifi = indexOf("Prism");
+
+pub fn scifi(gun: usize) bool {
+    return gun >= first_scifi and gun < count;
+}
+
 fn rank(o: Optic) u8 {
     return @intFromEnum(o);
 }

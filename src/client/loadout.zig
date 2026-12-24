@@ -25,10 +25,18 @@ const mix = theme.mix;
 const Group = struct {
     name: [:0]const u8,
     classes: []const Class,
+    scifi: bool = false,
+
+    fn holds(group: Group, gun: usize) bool {
+        if (group.scifi) return weapons.scifi(gun);
+
+        return std.mem.indexOfScalar(Class, group.classes, weapons.specs[gun].class) != null;
+    }
 };
 
 const groups = [_]Group{
     .{ .name = "All", .classes = &.{ .pistol, .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher, .special } },
+    .{ .name = "Sci-fi", .classes = &.{}, .scifi = true },
     .{ .name = "Pistols", .classes = &.{.pistol} },
     .{ .name = "SMGs", .classes = &.{.smg} },
     .{ .name = "Rifles", .classes = &.{.rifle} },
@@ -54,9 +62,7 @@ const List = struct {
 
 fn classTab(gun: u8) usize {
     for (groups[1..], 1..) |group, i| {
-        for (group.classes) |class| {
-            if (class == weapons.specs[gun].class) return i;
-        }
+        if (!group.scifi and group.holds(gun)) return i;
     }
 
     return 0;
@@ -72,17 +78,12 @@ fn listFor(tab: usize) List {
         return out;
     }
 
-    for (weapons.specs, 0..) |s, i| {
+    for (0..weapons.specs.len) |i| {
         if (out.len == max_cards) break;
+        if (!groups[tab].holds(i)) continue;
 
-        for (groups[tab].classes) |c| {
-            if (s.class == c) {
-                out.items[out.len] = @intCast(i);
-                out.len += 1;
-
-                break;
-            }
-        }
+        out.items[out.len] = @intCast(i);
+        out.len += 1;
     }
 
     return out;
@@ -677,6 +678,7 @@ fn drawTabs(active: usize, lay: Layout, e: f32) void {
 
 fn markWidth(i: usize) f32 {
     if (i == 0) return 0;
+    if (groups[i].scifi) return 28;
 
     return switch (groups[i].classes[0]) {
         .sniper, .melee => 30,
@@ -703,6 +705,8 @@ fn silhouette(class: Class) []const Quad {
 }
 
 fn classMark(i: usize, cx: f32, cy: f32, k: f32, color: rl.Color) void {
+    if (groups[i].scifi) return theme.iconWeighted(.zap, cx, cy, @round(22 * k), 2.2 * k, color);
+
     const class = groups[i].classes[0];
 
     if (class == .sniper) return theme.iconWeighted(.target, cx, cy, @round(22 * k), 2.2 * k, color);
