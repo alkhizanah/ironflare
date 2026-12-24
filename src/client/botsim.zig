@@ -893,3 +893,185 @@ fn tennisMatches(duel: bool) !void {
         try std.testing.expect(jump < 0.24);
     }
 }
+
+test "points matches with equal squads end fairly on every combat map" {
+    try pointsMatches();
+}
+
+const Tally = struct {
+    games: u32 = 0,
+    first: u32 = 0,
+    seconds: f32 = 0,
+    taken: u32 = 0,
+    reached: [4]u32 = @splat(0),
+    opened: f32 = 0,
+    opens: u32 = 0,
+    overtime: u32 = 0,
+    fought: f32 = 0,
+    empty: f32 = 0,
+    kills: [2]u32 = .{ 0, 0 },
+    hold: [2]f32 = .{ 0, 0 },
+    stuck: f32 = 0,
+    lives: f32 = 0,
+    strays: u32 = 0,
+    undecided: u32 = 0,
+};
+
+fn pointsMatches() !void {
+    const points = @import("points.zig");
+    const deep = c.getenv("DF_POINTSSIM") != null;
+    const matches: u32 = if (deep) @intFromFloat(number("DF_POINTSSIM", 20)) else 1;
+    const only = c.getenv("DF_POINTSMAP");
+    const trace = c.getenv("DF_POINTSLOG") != null;
+    const was_mode = game_mod.team_mode;
+
+    jobs.enabled = false;
+
+    points.on = true;
+    points.ghost = true;
+    game_mod.team_mode = .tdm5;
+
+    defer {
+        points.on = false;
+        points.ghost = false;
+        points.first = null;
+        game_mod.team_mode = was_mode;
+    }
+
+    for ([_]shared.points.Mode{ .hill, .push }) |mode| {
+        if (c.getenv("DF_POINTS")) |want| if (!std.mem.eql(u8, std.mem.sliceTo(want, 0), @tagName(mode))) continue;
+
+        points.mode = mode;
+
+        for (maps) |map| {
+            if (only) |want| if (!std.mem.eql(u8, std.mem.sliceTo(want, 0), @tagName(map))) continue;
+
+            load(map);
+
+            var t: Tally = .{};
+            const began = clock();
+            var ticks: u64 = 0;
+
+            for (0..matches) |m| ticks += try pointsMatch(@intCast(m), &t, trace);
+
+            const cost = (clock() - began) * 1000 / @as(f64, @floatFromInt(@max(1, ticks)));
+            const n: f32 = @floatFromInt(@max(1, t.games));
+
+            std.debug.print("{s:12} {s} {d} games: {s} won {d:.0}%, {d:.0} s, captures {d:.1}, first after {d:.0} s, reached {d}/{d}/{d}, overtime {d}, contested {d:.0}%, empty {d:.0}%, kills {d:.0}/{d:.0}, hold {d:.0}/{d:.0}, stuck {d:.1}%, strays {d}, undecided {d}, {d:.3} ms a tick\n", .{ @tagName(map), @tagName(mode), t.games, if (mode == .push) "attackers" else "first corner", 100 * @as(f32, @floatFromInt(t.first)) / n, t.seconds / n, @as(f32, @floatFromInt(t.taken)) / n, t.opened / @as(f32, @floatFromInt(@max(1, t.opens))), t.reached[1], t.reached[2], t.reached[3], t.overtime, 100 * t.fought / t.seconds, 100 * t.empty / t.seconds, @as(f32, @floatFromInt(t.kills[0])) / n, @as(f32, @floatFromInt(t.kills[1])) / n, t.hold[0] / n, t.hold[1] / n, 100 * t.stuck / @max(1, t.lives), t.strays, t.undecided, cost });
+
+            try std.testing.expectEqual(@as(u32, 0), t.undecided);
+            try std.testing.expectEqual(@as(u32, 0), t.strays);
+        }
+    }
+}
+
+fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
+    const points = @import("points.zig");
+    const g = try gpa.create(Game);
+
+    defer gpa.destroy(g);
+
+    points.first = @intCast(m & 1);
+    points.resetRounds();
+    g.* = Game.init(1000 + m);
+    g.parkVehicles();
+    g.dead = 1e9;
+
+    const con: game_mod.Controls = .{};
+    const s = &points.state;
+    var still: [people]f32 = @splat(0);
+    var tick: u64 = 0;
+    var first_at: ?f32 = null;
+    var taken: u32 = 0;
+    var owner: ?u8 = null;
+    var stage: u8 = 0;
+    var overtime = false;
+
+    while (tick < 60 * 900 and g.match_phase != .results) : (tick += 1) {
+        g.dead = 1e9;
+
+        const view = g.view();
+
+        g.simulate(dt, con);
+        g.update(dt, con, view);
+
+        if (g.match_phase == .waiting) continue;
+
+        const changed = if (points.mode == .hill) s.point().owner != owner else s.captured() != stage;
+
+        if (changed) {
+            taken += 1;
+            owner = s.point().owner;
+            stage = s.captured();
+
+            if (first_at == null) first_at = points.clock;
+            if (trace) std.debug.print("  match {d} {d:.0} s: owner {any} stage {d} hold {d:.0}/{d:.0} clock {d:.0}\n", .{ m, points.clock, owner, stage, s.hold[0], s.hold[1], s.clock });
+        }
+
+        overtime = overtime or s.overtime;
+
+        if (trace and tick % 120 == 0) {
+            std.debug.print("  {d:5.0} s {s} on {d}/{d} p {d:.2} |", .{ points.clock, @tagName(s.phase), s.on[0], s.on[1], s.point().progress });
+
+            for (0..2) |side| {
+                std.debug.print(" {s}:", .{if (side == s.attackers) "att" else "def"});
+
+                for (0..5) |k| {
+                    const b = g.bots.items[k * 2 + side];
+
+                    if (b.alive()) std.debug.print(" {d:.0}{s}", .{ b.body.pos.sub(points.zone.at).flatLength(), @tagName(b.mind.mode)[0..2] }) else std.debug.print(" x", .{});
+                }
+            }
+
+            std.debug.print("\n", .{});
+        }
+
+        if (s.phase != .live) {
+            for (g.bots.items, 0..) |b, i| {
+                if (i >= you or !b.alive()) continue;
+
+                if (s.held(team.of(@intCast(i))) and b.body.pos.sub(shared.pointplaces.home(points.mode, 0, if (team.of(@intCast(i)) == s.attackers) .attack else .defend)).flatLength() > shared.pointplaces.pen + 1) t.strays += 1;
+            }
+
+            continue;
+        }
+
+        if (s.on[0] > 0 and s.on[1] > 0) t.fought += dt;
+        if (s.on[0] + s.on[1] == 0) t.empty += dt;
+
+        for (g.bots.items, &still, 0..) |b, *wait, i| {
+            if (i >= you or !b.alive()) continue;
+
+            t.lives += dt;
+            wait.* = if (b.body.vel.flatLength() < 0.4 and b.input.forward * b.input.forward + b.input.right * b.input.right > 0.2) wait.* + dt else 0;
+
+            if (wait.* > 1) t.stuck += dt;
+        }
+    }
+
+    t.games += 1;
+    t.seconds += points.clock;
+    t.taken += taken;
+    t.overtime += @intFromBool(overtime);
+    t.undecided += @intFromBool(s.winner == null);
+
+    if (s.winner == s.attackers) t.first += 1;
+
+    if (first_at) |at| {
+        t.opened += at;
+        t.opens += 1;
+    }
+
+    for (1..4) |i| {
+        if (s.captured() >= i) t.reached[i] += 1;
+    }
+
+    for (g.bots.items, 0..) |b, i| {
+        if (i < you) t.kills[@intFromBool(team.of(@intCast(i)) != s.attackers)] += b.kills;
+    }
+
+    t.hold[0] += s.hold[s.attackers];
+    t.hold[1] += s.hold[1 - s.attackers];
+
+    return tick;
+}

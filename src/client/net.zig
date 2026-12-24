@@ -5,6 +5,7 @@ const shared = @import("shared");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
 const tennis = @import("tennis.zig");
+const points = @import("points.zig");
 const ui = @import("ui.zig");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
@@ -668,7 +669,7 @@ pub fn localSync(g: *const Game, fresh: bool) void {
         if (game_mod.team_mode.active()) {
             const mine_side = shared.team.of(you);
 
-            if (g.score[mine_side] > g.score[1 - mine_side]) {
+            if (if (points.active()) points.state.winner == mine_side else g.score[mine_side] > g.score[1 - mine_side]) {
                 settings.offline_podiums +|= 1;
                 settings.save();
             }
@@ -2181,6 +2182,7 @@ pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const k
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
 
     if (survival.active()) return survivalCells(text, cells);
+    if (points.active() and clock.phase != .results) return @import("pointshud.zig").cells(text, cells);
 
     if (game_mod.team_mode.active()) return teamCells(text, cells, remaining, urgent, blink);
 
@@ -2232,7 +2234,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
 
         kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
-        if (game_mod.team_mode.active()) teamStrip(@round(w / 2 - total / 2), y + @round(38 * u), total, u);
+        if (game_mod.team_mode.active() and !(points.active() and points.mode == .push)) teamStrip(@round(w / 2 - total / 2), y + @round(38 * u), total, u);
 
         if (active and netstatOn()) drawNetStat(w, y + 40 * u, u);
 
@@ -2342,7 +2344,7 @@ fn drawResults(pad: ?c_int) void {
     const tdm = game_mod.team_mode.active();
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
     const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
-    const winner = if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
+    const winner = if (points.verdict()) |text_won| print(buf[48..96], "{s}", .{text_won}) else if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
     const score = if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
     var room_buf: [48]u8 = undefined;
     const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";

@@ -11,6 +11,7 @@ const mapselect = @import("mapselect.zig");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
 const tennis = @import("tennis.zig");
+const points = @import("points.zig");
 
 const Map = shared.terrain.Map;
 const weapons = shared.weapons;
@@ -29,6 +30,8 @@ const modes = [_]Choice{
     .{ .name = "TEAM 3V3", .note = "First team to 20 kills", .digits = "3v3" },
     .{ .name = "TEAM 5V5", .note = "First team to 30 kills", .digits = "5v5" },
     .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
+    .{ .name = "KING OF THE HILL", .note = "Hold the point longest", .icon = .flag },
+    .{ .name = "CONTROL POINTS", .note = "Attack or defend A, B, C", .icon = .target },
 };
 
 const sizes = [_]Choice{
@@ -42,6 +45,8 @@ const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
 const team_modes = 3;
 const survival_row = 3;
+const hill_row = 4;
+const push_row = 5;
 const cells = weapons.count + 1;
 const wide_cells = 7;
 
@@ -82,16 +87,20 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
 pub fn clear() void {
     survival.on = false;
     tennis.on = false;
+    points.on = false;
     game_mod.only_weapon = null;
 }
 
 pub fn apply() void {
     survival.on = kind == .fight and special == survival_row;
     tennis.on = kind == .tennis;
+    points.on = kind == .fight and (special == hill_row or special == push_row);
+    points.mode = if (special == push_row) .push else .hill;
     game_mod.only_weapon = if (tennis.on) null else only;
 
     if (survival.on) game_mod.team_mode = .ffa;
     if (tennis.on) game_mod.team_mode = .tdm3;
+    if (points.on) game_mod.team_mode = .tdm5;
 }
 
 fn cellName(cell: usize, buf: []u8) [:0]const u8 {
@@ -244,7 +253,7 @@ fn layout(c: frame.Chrome, keyed: bool, count: usize) Layout {
     const foot: f32 = if (keyed) 72 * s else 54 * s;
     const side = c.back.x - c.card.x;
     const between = 40 * s;
-    const list_w = 430 * s;
+    const list_w = @as(f32, if (kind == .fight) 500 else 430) * s;
     const label_h = 40 * s;
     const top = c.card.y + head + label_h;
     const tall = c.card.height - head - foot - label_h;
@@ -286,7 +295,10 @@ fn mapCard(e: mapselect.Entry, r: rl.Rectangle, l: Layout, on: bool, hover: bool
 fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) void {
     const cy = r.y + r.height / 2;
     const ink = theme.fade(kit.cream, a);
-    const mark = r.x + 38 * s;
+    const tight = r.width < 300 * s;
+    const mark = r.x + @as(f32, if (tight) 30 else 38) * s;
+    const text = r.x + @as(f32, if (tight) 56 else 72) * s;
+    const room = r.x + r.width - text - @as(f32, if (tight) 22 else 28) * s;
 
     if (on) {
         frame.selected(r, s, a);
@@ -302,8 +314,8 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
         slant.italic(theme.body, m.digits, mark - theme.measure(theme.body, m.digits, size) / 2, cy, size, 0.2, ink);
     }
 
-    frame.slanted(theme.bold, m.name, r.x + 72 * s, cy - 12.5 * s, 17 * s, r.width - 100 * s, ink);
-    frame.text(theme.body, m.note, r.x + 74 * s, cy + 11 * s, 13 * s, r.width - 100 * s, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
+    frame.slanted(theme.bold, m.name, text, cy - 12.5 * s, 17 * s, room, ink);
+    frame.text(theme.body, m.note, text + 2 * s, cy + 11 * s, 13 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
 }
 
 fn shoot() void {
@@ -331,12 +343,16 @@ pub fn env() void {
 
     if (std.c.getenv("DF_SURVIVAL") != null) special = survival_row;
 
+    if (std.c.getenv("DF_POINTS")) |name| special = if (std.mem.eql(u8, std.mem.sliceTo(name, 0), "push")) push_row else hill_row;
+
     if (std.c.getenv("DF_TENNIS")) |size| {
         kind = .tennis;
         tennis.duel = std.mem.eql(u8, std.mem.sliceTo(size, 0), "1v1");
     }
 
     tennis.auto = std.c.getenv("DF_TENNISAUTO") != null;
+    points.auto = std.c.getenv("DF_POINTSAUTO") != null;
+    if (std.c.getenv("DF_POINTSIDE")) |side| points.first = if (std.mem.eql(u8, std.mem.sliceTo(side, 0), "defend")) 1 - points.mine() else points.mine();
 }
 
 fn header(c: frame.Chrome) bool {
@@ -493,12 +509,16 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             mapCard(e, f, l, i == map_sel, feel.lit > 0.15, in.a);
         }
 
-        const row_h = std.math.clamp(@floor((l.list.height - 296 * s) / @as(f32, @floatFromInt(rows.len))), 50 * s, 66 * s);
+        const across: usize = if (rows.len > 4) 2 else 1;
+        const lines = (rows.len + across - 1) / across;
+        const row_h = std.math.clamp(@floor((l.list.height - 296 * s) / @as(f32, @floatFromInt(lines))), 50 * s, 66 * s);
         const row_gap = 6 * s;
+        const row_w = @floor((l.list.width - row_gap * @as(f32, @floatFromInt(across - 1))) / @as(f32, @floatFromInt(across)));
 
         for (rows, 0..) |m, i| {
             const fi: f32 = @floatFromInt(i);
-            const r: rl.Rectangle = .{ .x = l.list.x, .y = l.list.y + (row_h + row_gap) * fi, .width = l.list.width, .height = row_h };
+            const lone = i % across == 0 and i == rows.len - 1;
+            const r: rl.Rectangle = .{ .x = l.list.x + (row_w + row_gap) * @as(f32, @floatFromInt(i % across)), .y = l.list.y + (row_h + row_gap) * @as(f32, @floatFromInt(i / across)), .width = if (lone) l.list.width else row_w, .height = row_h };
             const in = theme.reveal(2 + fi * 0.5);
             const f = in.move(r);
             const feel = theme.touched(theme.tag("match-mode", i), f, kit.hovering(f));
@@ -511,7 +531,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
         const tab_h = 46 * s;
         const tab_gap = 8 * s;
         const tab_w = @floor((l.list.width - tab_gap * (levels.len - 1)) / levels.len);
-        const level_y = l.list.y + (row_h + row_gap) * @as(f32, @floatFromInt(rows.len)) + 44 * s;
+        const level_y = l.list.y + (row_h + row_gap) * @as(f32, @floatFromInt(lines)) + 44 * s;
         const level_in = theme.reveal(3);
 
         section(l.list.x, level_y, s, "DIFFICULTY", level_in.a);

@@ -200,7 +200,7 @@ pub fn drive(g: *Game, c: *Controls) void {
 
     @import("gfx.zig").clock = @as(f32, @floatFromInt(frame)) * step;
 
-    if (@import("tennis.zig").auto) return;
+    if (@import("tennis.zig").auto or @import("points.zig").auto) return;
 
     g.bots_off = true;
     g.hp = game_mod.max_hp;

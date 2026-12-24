@@ -227,6 +227,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
 
+    @import("pointshud.zig").onMap(g, cx, cy, size, at, right, ahead, metres);
+
     const dot = v.sp(8);
     const edge = size / 2 - dot;
 

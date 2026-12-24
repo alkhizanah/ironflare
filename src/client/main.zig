@@ -2543,7 +2543,7 @@ fn session(ui_dir: []const u8) bool {
     if (!net.active) {
         if (std.c.getenv("DF_TDM")) |v| game_mod.team_mode = if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3;
 
-        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_ONLY") != null)) {
+        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_POINTS") != null or std.c.getenv("DF_ONLY") != null)) {
             matchsetup.env();
             matchsetup.apply();
         }

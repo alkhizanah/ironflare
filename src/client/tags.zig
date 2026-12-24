@@ -12,6 +12,7 @@ const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
 const soldier = @import("soldier.zig");
 const game_mod = @import("game.zig");
+const pointshud = @import("pointshud.zig");
 
 const geom = shared.geom;
 const movement = shared.movement;
@@ -216,7 +217,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
     for (marks[0..count]) |m| {
         const t = &tags[m.slot];
         const ranged = std.math.clamp((fade_to - m.dist) / (fade_to - fade_from), 0, 1);
-        const want: f32 = if (!t.seen or m.crowded) 0 else if (m.slot == focus) 1 else ranged * 0.92;
+        const want: f32 = if (!t.seen or m.crowded or pointshud.covers(m.box)) 0 else if (m.slot == focus) 1 else ranged * 0.92;
         const k = @min(1, dt * 14);
 
         t.alpha += (want - t.alpha) * k;

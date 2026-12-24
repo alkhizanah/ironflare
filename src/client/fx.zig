@@ -134,6 +134,7 @@ pub const Fx = struct {
         marks(fx, v, g, false);
 
         if (tennis.active() and !g.racing) court(fx, v, g);
+        @import("pointshud.zig").ground(g, v.eye);
 
         var blast = fx;
         blast.soft = fx.billow;

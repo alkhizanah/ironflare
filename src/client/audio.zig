@@ -1331,6 +1331,7 @@ pub fn update(g: *const Game, dt: f32) void {
     if (ready.load(.acquire)) soundrec.pace(g.time - rec_time);
 
     rec_time = g.time;
+    @import("pointshud.zig").listen();
 
     const began = soundrec.start();
     defer soundrec.finish(began);

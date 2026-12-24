@@ -21,6 +21,7 @@ const net = @import("net.zig");
 const energy = @import("energy.zig");
 const tennis = @import("tennis.zig");
 const bendsign = @import("bendsign.zig");
+const pointshud = @import("pointshud.zig");
 const startlights = @import("startlights.zig");
 const dronemode = @import("dronemode.zig");
 const dronehud = @import("dronehud.zig");
@@ -125,6 +126,8 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     }
 
     const map = if (bare) null else minimap.combat(g);
+
+    if (!bare) pointshud.draw(g, view, u, w, h, if (touch.shown) @round(touch.besidePause(w, h).y - 17 * u) else @round(22 * u));
 
     feed(g, font, u, w, if (map) |r| r.y + r.height + 12 * u else 76 * u, &buf);
     eliminated(g, u, cx, cy, &buf);
@@ -1195,6 +1198,8 @@ fn shotCall(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
 }
 
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
+    if (pointshud.banner(g, u, cx * 2, h)) return;
+
     const call = tennis.title(g);
 
     if (g.banner <= 0 and call == null) return;
@@ -1212,7 +1217,7 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
     const rise = (1 - alpha) * 10 * u;
     const size = 46 * u;
     const tw = ui.capsWidth(font, line, size);
-    const y = h * 0.22 + rise;
+    const y = pointshud.below(g, h * 0.22, u) + rise;
 
     if (sub.len > 0) {
         const ss = 26 * u;
