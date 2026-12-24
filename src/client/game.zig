@@ -4016,7 +4016,7 @@ pub const Game = struct {
     }
 
     pub fn parkVehicles(g: *Game) void {
-        if (lockedWeapon() != null) return;
+        if (lockedWeapon() != null) return driving.putAway(g);
 
         air.park(g);
         driving.park(g);

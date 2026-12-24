@@ -1460,13 +1460,17 @@ pub fn start(g: *Game, index: usize) void {
     }
 }
 
-pub fn park(g: *Game) void {
-    const spots = world.vehicle_spots;
-
+pub fn putAway(g: *Game) void {
     for (&g.vehicles, 0..) |*v, i| {
         v.* = vehicle.spawn(@intCast(i), .{ .y = -100 }, 0);
         v.wreck = 1e9;
     }
+}
+
+pub fn park(g: *Game) void {
+    const spots = world.vehicle_spots;
+
+    putAway(g);
 
     const listed: []const u8 = if (shared.maps.current()) |d| d.cars else &shared.maps.default_cars;
     const stress = stress_cars;
