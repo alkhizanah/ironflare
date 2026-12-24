@@ -1,0 +1,19 @@
+{
+  "key": "c0d22deed1e889f9cd91280013f797186580b487a0cab47232666566248e6812",
+  "files": {
+    "tracks/desert.probes": "c7aced7526518b3a12c734678f2b44206a1331db4a193366b5cc719392616092",
+    "tracks/desert.ao.png": "6235b1fb1bb946803d9d20707f31cc9cb76e68c895c5daf909f171e01103bf0b",
+    "tracks/desert.sky.png": "28bba171fe3904547bedaa4a630d56a645fda305fe490923d1da85d8841d0e4e",
+    "tracks/desert.probe0.jpg": "c944035627be4adb9559fa1d343c07e7ad99e75d1b0c2916920d2219e458be41",
+    "tracks/desert.probe1.jpg": "57274a687558ebc7676d4999d612d5e137eab6c98b963d757b17ac4266e7bf23",
+    "tracks/desert.probe2.jpg": "98ec8528455d66ddab60bee71222a1c67ea73f3e1032be1f05a9213699e7a3b7",
+    "tracks/desert.probe3.jpg": "ea426f86074b874af3c815f6ecf3c3996afb9aaf83c92e06b06d6958a3cae9ff",
+    "tracks/desert.probe4.jpg": "e967aed25c5bc998dffffec2ae2ab5fc5b6e8156cfebb64772b738cace0c8bcd",
+    "tracks/desert.probe5.jpg": "6315d64824c94f3ccb206b1cdd633019475717c200f40e67d3d6638aa872abb2",
+    "tracks/desert.probe6.jpg": "ad4e2719ec31b49ac8be5d9d20cae667d08369f9487f4b5c0772e5782ea4f763",
+    "tracks/desert.probe7.jpg": "d5b9ac0f0a5b314778f0c0d01a780fc244b12b5a06e3487eca11276e1f1a21f8",
+    "tracks/desert.probe8.jpg": "296ed0b2718cac140001c47ab3242d129d1c6dc93c9937111fe1d3bfcb595454",
+    "textures/desert_lit.etc": "a35613b1186256792e1c87be072e610458dd0b7268340937d18f69c7dda8f85e",
+    "textures/desert_lit.bin.zst": "f098b63ad41f9177024f2ffe060a30c758a889b67109cfd133a4107d554b2879"
+  }
+}
