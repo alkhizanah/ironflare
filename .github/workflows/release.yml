@@ -172,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [build, macos]
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -185,11 +185,6 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: ironflare-macos-arm64
-          path: dist
 
       - name: Deploy server to Oracle
         env:
@@ -222,3 +217,22 @@ jobs:
     uses: ./.github/workflows/macos.yml
     with:
       release-number: ${{ github.run_number }}
+
+  macos-release:
+    needs: [release, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ironflare-macos-arm64
+          path: dist
+
+      - name: Add the Mac build to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
