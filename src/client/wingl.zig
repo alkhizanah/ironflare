@@ -59,3 +59,7 @@ export fn glCheckFramebufferStatus(target: c_uint) callconv(.c) c_uint {
 export fn glFramebufferTexture2D(target: c_uint, attachment: c_uint, tex_target: c_uint, tex: c_uint, level: c_int) callconv(.c) void {
     load("glFramebufferTexture2D", fn (c_uint, c_uint, c_uint, c_uint, c_int) callconv(.c) void)(target, attachment, tex_target, tex, level);
 }
+
+export fn glCompressedTexImage2D(target: c_uint, level: c_int, format: c_uint, w: c_int, h: c_int, border: c_int, size: c_int, data: ?*const anyopaque) callconv(.c) void {
+    load("glCompressedTexImage2D", fn (c_uint, c_int, c_uint, c_int, c_int, c_int, c_int, ?*const anyopaque) callconv(.c) void)(target, level, format, w, h, border, size, data);
+}
