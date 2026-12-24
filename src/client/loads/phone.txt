@@ -331,6 +331,10 @@ guns/Mid_Needle.m1e.etc
 guns/Mid_Needle.m2.etc
 guns/Mid_Needle.m2n.etc
 guns/Mid_Needle.m2r.etc
+guns/Mid_Needle.m3.etc
+guns/Mid_Needle.m3n.etc
+guns/Mid_Needle.m3r.etc
+guns/Mid_Needle.m3e.etc
 guns/Mid_Needle.lod1.glb
 guns/Mid_Needle.lod2.glb
 @gun Coil
@@ -385,6 +389,10 @@ guns/Mid_Redline.m4.etc
 guns/Mid_Redline.m4n.etc
 guns/Mid_Redline.m4r.etc
 guns/Mid_Redline.m4e.etc
+guns/Mid_Redline.m5.etc
+guns/Mid_Redline.m5n.etc
+guns/Mid_Redline.m5r.etc
+guns/Mid_Redline.m5e.etc
 guns/Mid_Redline.lod1.glb
 guns/Mid_Redline.lod2.glb
 @gun Lancet
