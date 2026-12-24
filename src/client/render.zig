@@ -1258,6 +1258,9 @@ fn drawArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, shown: ?rl.
         return;
     };
 
+    const optic_first = r.drawing_viewmodel and r.phase == .main;
+
+    if (optic_first) drawOptic(r, art, origin, basis, s);
     if (!drawTurning(r, art, body, weapon, origin, basis, s)) drawSkinned(r, body, mesh.transform(origin, basis, s), weapon);
 
     if (art.extra) |extra| {
@@ -1265,7 +1268,8 @@ fn drawArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, shown: ?rl.
 
         r.drawAuthoredModel(extra.model, mesh.transform(at, basis, s));
     }
-    drawOptic(r, art, origin, basis, s);
+
+    if (!optic_first) drawOptic(r, art, origin, basis, s);
 }
 
 fn scopeSetup(art: gunart.Art) void {

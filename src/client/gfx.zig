@@ -600,6 +600,8 @@ const static_res: c_int = 2048;
 
 extern fn glInvalidateFramebuffer(target: c_uint, count: c_int, attachments: [*]const c_uint) callconv(.c) void;
 extern fn glClear(mask: c_uint) callconv(.c) void;
+extern fn glMapBufferRange(target: c_uint, offset: isize, length: isize, access: c_uint) callconv(.c) ?[*]const u8;
+extern fn glUnmapBuffer(target: c_uint) callconv(.c) u8;
 extern fn glGenFramebuffers(n: c_int, ids: *c_uint) callconv(.c) void;
 extern fn glDeleteFramebuffers(n: c_int, ids: *const c_uint) callconv(.c) void;
 extern fn glBindFramebuffer(target: c_uint, id: c_uint) callconv(.c) void;
@@ -675,7 +677,7 @@ const lamp_body =
     \\
 ;
 
-const lit_vs = lit_vs_head ++ lightbake.vertex_decl ++ lamp_vertex ++ lit_vs_main ++ lightbake.vertex_body ++ lamp_body ++ lit_vs_tail;
+const lit_vs = lit_vs_head ++ lightbake.vertex_decl ++ lamp_vertex ++ held_sun_vs ++ lit_vs_main ++ lightbake.vertex_body ++ lamp_body ++ lit_vs_tail;
 const lit_vs_head =
     \\#version 330
     \\in vec3 vertexPosition;
@@ -712,11 +714,26 @@ const lit_vs_head =
     \\uniform highp mat4 dynVP;
     \\uniform highp vec4 dynBias;
     \\uniform mediump vec3 sunDir;
+    \\#ifdef HELD_SUN
+    \\highp vec3 worldPos;
+    \\uniform highp vec3 viewPos;
+    \\uniform mediump float staticShadow;
+    \\uniform mediump sampler2DShadow shadowMap;
+    \\out mediump vec3 toEye;
+    \\flat out mediump float heldSun;
+    \\#ifdef RIGID_MESH
+    \\in vec4 vertexTangent;
+    \\in vec2 vertexTexCoord2;
+    \\flat out mediump vec3 faceU;
+    \\flat out mediump vec3 faceV;
+    \\#endif
+    \\#else
     \\out highp vec3 shadowPos;
     \\out highp vec3 dynPos;
     \\out vec3 worldPos;
-    \\out vec3 worldNormal;
     \\out vec2 propData; // height and window illumination
+    \\#endif
+    \\out vec3 worldNormal;
     \\centroid out vec4 tint;
     \\#ifdef ACTOR
     \\out highp vec2 uv;
@@ -729,6 +746,32 @@ const lit_vs_head =
     \\#endif
     \\
 ;
+const tent_shadow =
+    \\float tentShadow(mediump sampler2DShadow map, highp vec3 p, highp vec2 size) {
+    \\    highp vec2 texel = 1.0 / size;
+    \\    highp vec2 uv = p.xy * size + 0.5;
+    \\    highp vec2 cell = floor(uv);
+    \\    highp vec2 st = uv - cell;
+    \\    highp vec4 w = vec4(0.75 - 0.5 * st, 0.25 + 0.5 * st);
+    \\    highp vec4 o = vec4(st * st - 1.0, st * (2.0 - st) + 3.0);
+    \\    highp vec4 q = o * (texel.xyxy * 0.33333333) + ((cell - 0.5) * texel).xyxy;
+    \\    float s = (w.x * texture(map, vec3(q.xy, p.z)) + w.z * texture(map, vec3(q.zy, p.z))) * w.y;
+    \\    return s + (w.x * texture(map, vec3(q.xw, p.z)) + w.z * texture(map, vec3(q.zw, p.z))) * w.w;
+    \\}
+    \\
+;
+
+const held_sun_vs = "#ifdef HELD_SUN\n" ++ std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) ++ tent_shadow ++
+    \\float sunOnHeld(highp vec3 sp) {
+    \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
+    \\    if (staticShadow < 0.5 || min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
+    \\    float lit = staticShadow > 1.5 ? tentShadow(shadowMap, sp, staticSize) : textureLod(shadowMap, sp, 0.0);
+    \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\}
+    \\#endif
+    \\
+;
+
 const lit_vs_main =
     \\void main() {
     \\    vec4 p = vec4(vertexPosition, 1.0);
@@ -756,7 +799,9 @@ const lit_vs_main =
     \\    }
     \\#endif
     \\    uv = vertexTexCoord;
+    \\#ifndef HELD_SUN
     \\    propData = vec2(10.0, 0.0);
+    \\#endif
     \\#ifdef WHEEL_BATCH
     \\    worldPos = (matModel[gl_InstanceID] * p).xyz;
     \\    wheelNormal = mat3(matNormal[gl_InstanceID]);
@@ -767,8 +812,26 @@ const lit_vs_main =
     \\#endif
     \\    vec3 sn = dot(worldNormal, sunDir) < 0.0 ? -worldNormal : worldNormal;
     \\    float slope = 1.0 - abs(dot(worldNormal, sunDir));
+    \\#ifdef HELD_SUN
+    \\    highp vec3 shadowPos;
+    \\#endif
     \\    shadowPos = (lightVP * vec4(worldPos + sn * (shadowBias.x + shadowBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, shadowBias.z);
+    \\#ifndef HELD_SUN
     \\    dynPos = (dynVP * vec4(worldPos + sn * (dynBias.x + dynBias.y * slope), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, dynBias.z);
+    \\#else
+    \\    toEye = viewPos - worldPos;
+    \\    heldSun = sunOnHeld(shadowPos);
+    \\#ifdef RIGID_MESH
+    \\    highp mat3 turn = mat3(matModel) * inversesqrt(dot(matModel[0].xyz, matModel[0].xyz));
+    \\    faceU = turn * vertexTangent.xyz;
+    \\    faceV = turn * vec3(vertexTangent.w, vertexTexCoord2);
+    \\    vec3 acrossU = cross(worldNormal, faceU);
+    \\    vec3 acrossV = cross(worldNormal, faceV);
+    \\    float reach = inversesqrt(max(max(dot(acrossU, acrossU), dot(acrossV, acrossV)), 0.25));
+    \\    faceU *= reach;
+    \\    faceV *= reach;
+    \\#endif
+    \\#endif
     \\
 ;
 const lit_vs_tail =
@@ -1181,7 +1244,9 @@ const common_fs =
 
 const lit_fs_head =
     \\#version 330
+    \\#ifndef HELD_SUN
     \\in vec3 worldPos;
+    \\#endif
     \\in vec3 worldNormal;
     \\#if defined(FLAT_STRUCTURE) || defined(ROADSIDE)
     \\#define CHUNK_LIT
@@ -1199,6 +1264,8 @@ const lit_fs_head =
     \\in mediump vec4 wallIrr;
     \\in mediump vec4 wallBrdf;
     \\#define propData wallBrdf.wz
+    \\#elif defined(HELD_SUN)
+    \\const vec2 propData = vec2(10.0, 0.0);
     \\#else
     \\in vec2 propData;
     \\#endif
@@ -1212,8 +1279,19 @@ const lit_fs_head =
     \\#endif
     \\#endif
     \\uniform vec4 colDiffuse;
+    \\#ifdef HELD_SUN
+    \\const highp vec3 shadowPos = vec3(0.0);
+    \\const highp vec3 dynPos = vec3(0.0);
+    \\in mediump vec3 toEye;
+    \\flat in mediump float heldSun;
+    \\#ifdef VIEWMODEL_GUN
+    \\flat in mediump vec3 faceU;
+    \\flat in mediump vec3 faceV;
+    \\#endif
+    \\#else
     \\in highp vec3 shadowPos;
     \\in highp vec3 dynPos;
+    \\#endif
     \\uniform mediump sampler2DShadow shadowMap;
     \\uniform highp mat4 lightVP;
     \\uniform vec3 ambSky;
@@ -1236,6 +1314,9 @@ const lit_fs_head =
     \\uniform vec3 sunDir;
     \\uniform vec3 sunColor;
     \\uniform vec3 viewPos;
+    \\#ifdef HELD_SUN
+    \\#define worldPos (viewPos - toEye)
+    \\#endif
     \\#if defined(RACE_SURFACE) || defined(FLAT_STRUCTURE) || defined(ROADSIDE)
     \\const float roughness = 1.0;
     \\const float metallic = 0.0;
@@ -1438,8 +1519,8 @@ const light_functions =
     \\#ifdef DISPLAY_VOLUME
     \\    // These variants use a fixed toe saturation. Compact the full
     \\    // positive radiance range, including specular highlights.
-    \\    vec3 c = max(rgb, vec3(0.0));
-    \\    vec3 coord = sqrt(c / (c + 4.0)) * (127.0/128.0) + (0.5/128.0);
+    \\    vec3 c = clamp(rgb, 0.0, 250.0);
+    \\    vec3 coord = c * inversesqrt(max(c * c + 4.0 * c, 6.2e-5)) * (127.0/128.0) + (0.5/128.0);
     \\    return textureLod(displayLut, coord, 0.0).rgb;
     \\#else
     \\    return toDisplay(toneLinear(rgb, toeSat));
@@ -1468,6 +1549,10 @@ const light_functions =
     \\    return max(c, vec3(0.0));
     \\}
     \\#ifdef PACKED_VIEW
+    \\uniform vec4 heldAir;
+    \\#endif
+    \\#if defined(PACKED_VIEW) || (defined(HAND_SKIN) && defined(HELD_SUN))
+    \\#define SKY_VOLUME
     \\uniform mediump sampler3D specVolume;
     \\#endif
     \\vec3 reflectedSky(vec3 d, float rough) {
@@ -1478,7 +1563,7 @@ const light_functions =
     \\        return mix(pr, vec3(dot(pr, vec3(0.2126, 0.7152, 0.0722))), envDesat);
     \\    }
     \\#endif
-    \\#ifdef PACKED_VIEW
+    \\#ifdef SKY_VOLUME
     \\    vec2 uv = d.xz * (0.4 / max(1.0+d.y,0.8)) + 0.5;
     \\    vec3 spec = textureLod(specVolume,vec3(uv,(16.0*pl+0.5)/17.0),0.0).rgb;
     \\    vec3 reflected = spec*spec*4.0;
@@ -1527,17 +1612,8 @@ const light_functions =
     \\#define HARD_STATIC
     \\#endif
     \\#endif
-    \\float tentShadow(mediump sampler2DShadow map, highp vec3 p, highp vec2 size) {
-    \\    highp vec2 texel = 1.0 / size;
-    \\    highp vec2 uv = p.xy * size + 0.5;
-    \\    highp vec2 cell = floor(uv);
-    \\    highp vec2 st = uv - cell;
-    \\    highp vec4 w = vec4(0.75 - 0.5 * st, 0.25 + 0.5 * st);
-    \\    highp vec4 o = vec4(st * st - 1.0, st * (2.0 - st) + 3.0);
-    \\    highp vec4 q = o * (texel.xyxy * 0.33333333) + ((cell - 0.5) * texel).xyxy;
-    \\    float s = (w.x * texture(map, vec3(q.xy, p.z)) + w.z * texture(map, vec3(q.zy, p.z))) * w.y;
-    \\    return s + (w.x * texture(map, vec3(q.xw, p.z)) + w.z * texture(map, vec3(q.zw, p.z))) * w.w;
-    \\}
+    \\
+++ tent_shadow ++
     \\float dynShadow(highp vec3 p, vec3 n, float ndl) {
     \\    if (dynBias.w < 0.5) return 1.0;
     \\    highp vec4 dp = dynVP * vec4(p + n * (dynBias.x + dynBias.y * (1.0 - ndl)), 1.0);
@@ -2398,7 +2474,7 @@ const lit_fs_surface =
     \\#ifndef FLAT_STRUCTURE
     \\#ifdef RACE_LEAF
     \\    if (!gl_FrontFacing) n = vec3(-n.x, n.y, -n.z);
-    \\#else
+    \\#elif !defined(HELD_SUN)
     \\    if (!gl_FrontFacing) n = sway > 0.0 ? vec3(-n.x, abs(n.y), -n.z) : -n;
     \\#endif
     \\#endif
@@ -2430,16 +2506,20 @@ const lit_fs_normal =
     \\#else
     \\    vec4 nmt = texture(normalMap, uv);
     \\#endif
-    \\#ifdef PACKED_VIEW
+    \\#if defined(PACKED_VIEW) || defined(HELD_SUN)
     \\    if (nmt.b > 0.3 && nmt.a > 0.5) {
     \\#else
     \\    if (nmt.b > 0.3 && nmt.a > 0.5 && dist < 220.0) {
     \\#endif
+    \\#if defined(VIEWMODEL_GUN) && defined(HELD_SUN)
+    \\        vec3 nm = nmt.xyz * 2.0 - 1.0;
+    \\        vec3 pn = normalize(cross(n, faceU * nm.x + faceV * nm.y) + n * nm.z);
+    \\#else
     \\#ifdef VIEWMODEL_GUN
-    \\        vec3 dp1 = dFdx(worldPos) * 2048.0;
-    \\        vec3 dp2 = dFdy(worldPos) * 2048.0;
-    \\        vec2 du1 = dFdx(uv) * 2048.0;
-    \\        vec2 du2 = dFdy(uv) * 2048.0;
+    \\        vec3 dp1 = dFdx(worldPos * 2048.0);
+    \\        vec3 dp2 = dFdy(worldPos * 2048.0);
+    \\        vec2 du1 = dFdx(uv * 2048.0);
+    \\        vec2 du2 = dFdy(uv * 2048.0);
     \\        vec3 p2 = cross(dp2, n);
     \\        vec3 p1 = cross(n, dp1);
     \\        vec3 tt = p2 * du1.x + p1 * du2.x;
@@ -2458,7 +2538,8 @@ const lit_fs_normal =
     \\#endif
     \\        vec3 nm = nmt.xyz * 2.0 - 1.0;
     \\        vec3 pn = normalize((tt * nm.x + bb * nm.y) * im + n * nm.z);
-    \\#ifdef PACKED_VIEW
+    \\#endif
+    \\#if defined(PACKED_VIEW) || defined(HELD_SUN)
     \\        // First-person meshes are entirely inside the full normal-map range.
     \\        n = pn;
     \\#else
@@ -2529,6 +2610,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#if defined(ROADSIDE) && !defined(NO_AIR_FOG) && !defined(FXSW)
     \\    // With aerial fog, keep the shadow result live only across direct light.
     \\#define LATE_ROADSIDE_SHADOW
+    \\#elif defined(HELD_SUN)
+    \\    float vis = ndl <= 0.0 ? 1.0 : heldSun;
     \\#elif defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\    float heldSun = staticVary(dist);
     \\    float vis = ndl <= 0.0 ? 1.0 : (heldSun <= 0.0 ? 0.0 : min(dynVary(), heldSun));
@@ -2608,11 +2691,16 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 irrN = streetLight.rgb;
     \\    vec3 amb = irrN;
     \\#else
+    \\#if defined(VIEWMODEL_GUN) || defined(ACTOR) || defined(STATIC_PROP) || defined(LIT_SOLID)
+    \\    vec3 irrN = max(irrSH[0] - irrSH[7] + n.x * (irrSH[1] + irrSH[4] * n.z + irrSH[5] * n.y + irrSH[8] * n.x) + n.y * (irrSH[2] + irrSH[6] * n.z + 3.0 * irrSH[7] * n.y) + n.z * (irrSH[3] - irrSH[8] * n.z), vec3(0.0));
+    \\    vec3 amb = irrN;
+    \\#else
     \\    vec3 shOdd = irrSH[1] * n.x + irrSH[2] * n.y + irrSH[3] * n.z;
     \\    vec3 shEven = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
     \\    vec3 irrN = max(shEven + shOdd, vec3(0.0));
     \\    vec3 amb = irrN;
     \\    if (sway > 0.0) amb = mix(amb, max(shEven - shOdd, vec3(0.0)), 0.35) * 0.65;
+    \\#endif
     \\#endif
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\    const float held = 1.0;
@@ -2633,9 +2721,15 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float steel = held * step(0.5, gunMr);
     \\#endif
     \\    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    \\#ifdef PACKED_VIEW
+    \\    vec3 airHue = heldAir.rgb;
+    \\    float airLum = heldAir.a;
+    \\    amb *= 0.95 + 0.35 * n.y;
+    \\#else
     \\    float airLum = dot(irrSH[0], luma);
     \\    vec3 airHue = mix(vec3(1.0), irrSH[0] / max(airLum, 0.0001), 0.35);
     \\    amb = mix(amb, airHue * dot(amb, luma), 0.85 * steel) * (1.0 + steel * (0.35 * n.y - 0.05));
+    \\#endif
     \\#endif
     \\    amb *= bounceOcc;
     \\    float lift = 0.022 - 0.022 * matteAsphalt;
@@ -2731,6 +2825,8 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float mtl = clamp(orm.b, 0.0, 1.0);
     \\#ifdef TERRAIN_BAKE
     \\    vec3 v = vec3(0.0, 1.0, 0.0);
+    \\#elif defined(HELD_SUN)
+    \\    vec3 v = normalize(toEye);
     \\#else
     \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
     \\#endif
@@ -2771,7 +2867,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        float fh2 = fh * fh;
     \\        vec3 fs = f0 + (1.0 - f0) * (fh2 * fh2 * fh);
     \\#ifdef PACKED_VIEW
-    \\        sunSpec = fs * min(ggxD(n, h, nh, a) * 1.570795 / denom, 201.06176) * sunL * (ndl * vis);
+    \\        sunSpec = sunL * (fs * (min(ggxD(n, h, nh, a) * 1.570795 / denom, 201.06176) * (ndl * vis)));
     \\#else
     \\        sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
     \\#endif
@@ -2834,26 +2930,34 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
     \\        mirror = mix(mirror, airHue * dot(mirror, luma), 0.8 * steel);
     \\#endif
+    \\#ifdef VIEWMODEL_GUN
+    \\        envSpec = mirror * (0.45 * max(lightLook.z, 0.0));
+    \\#else
     \\        envSpec = mirror * fss * (open * max(lightLook.z, 0.0));
+    \\#endif
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
     \\        vec2 ahead = -v.xz * inversesqrt(max(dot(v.xz, v.xz), 0.0001));
     \\        vec2 flank = vec2(-ahead.y, ahead.x);
     \\        vec3 seenBy = vec3(dot(r.xz, flank), r.y, dot(r.xz, ahead));
     \\        float wide = 0.05 + 1.3 * a;
-    \\        float top = smoothstep(0.30 + wide, 0.30 - min(wide, 0.30), abs(dot(seenBy, vec3(0.0, 0.18, -0.984)))) * smoothstep(0.35 - 0.5 * a, 0.75, seenBy.y);
-    \\        float left = smoothstep(0.84 - 0.5 * a, 0.97, dot(seenBy, vec3(-0.80, 0.42, 0.43)));
-    \\        float right = smoothstep(0.86 - 0.5 * a, 0.98, dot(seenBy, vec3(0.86, 0.30, 0.41)));
+    \\        vec4 from = vec4(0.30 + wide, 0.35 - 0.5 * a, 0.84 - 0.5 * a, 0.86 - 0.5 * a);
+    \\        vec4 ramp = vec4(abs(0.18 * seenBy.y - 0.984 * seenBy.z), seenBy.y, vec2(-0.80, 0.86) * seenBy.x + vec2(0.42, 0.30) * seenBy.y + vec2(0.43, 0.41) * seenBy.z);
+    \\        ramp = clamp((ramp - from) / (vec4(0.30 - min(wide, 0.30), 0.75, 0.97, 0.98) - from), 0.0, 1.0);
+    \\        ramp *= ramp * (3.0 - 2.0 * ramp);
+    \\        float top = ramp.x * ramp.y;
+    \\        float left = ramp.z;
+    \\        float right = ramp.w;
     \\        float sunSide = dot(sunDir.xz, flank);
     \\        vec2 facing = vec2(seenBy.x, seenBy.y - 0.32) / vec2(0.42 + 0.4 * a, 0.34 + 0.24 * a);
     \\        float front = max(1.0 - dot(facing, facing), 0.0) * clamp(1.1 * seenBy.z + 0.22, 0.0, 1.0);
     \\        vec3 air = airHue * (airLum * (2.9 * top + (1.0 - 0.8 * a) * (2.1 * left + 1.6 * right) + 0.8 * front));
     \\        vec3 lamp = (air + sunL * ((0.10 + 0.16 * vis) * (2.0 * top + 2.2 * (1.0 - sunSide) * left + 2.2 * (1.0 + sunSide) * right))) / (1.0 + 2.2 * a);
     \\#ifdef VIEWMODEL_GUN
-    \\        envSpec = envSpec * 0.45 + lamp * fss * open;
+    \\        envSpec = (envSpec + lamp) * fss * (open * (0.7 + 0.55 * clamp(1.1 * r.y + 0.445, 0.0, 1.0)));
     \\#else
     \\        envSpec += lamp * fss * open * steel;
-    \\#endif
     \\        envSpec *= 1.0 + steel * (0.55 * clamp(1.1 * r.y + 0.445, 0.0, 1.0) - 0.3);
+    \\#endif
     \\#endif
     \\    }
     \\#ifdef ROAD_LIGHT_BAKE
@@ -3721,6 +3825,7 @@ fn sceneShader(comptime vertex: [:0]const u8, comptime fragment: [:0]const u8, m
 }
 
 const vertex_sky = "#version 330\n#define VERTEX_SKY";
+const held_define = "\n#define VERTEX_SKY\n#define HELD_SUN";
 
 const leaf_mark = "#version 330\n#define LIT_LEAF";
 const race_leaf_mark = "#version 330\n#define RACE_LEAF";
@@ -4629,10 +4734,10 @@ const HandProgram = struct {
     ready: bool = false,
 
     fn init(mode: SceneryMode) ?HandProgram {
-        const vertex = "#version 330\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ lit_vs["#version 330".len..];
+        const vertex = "#version 330\n#define HAND_SKIN" ++ (if (assets.mobile) held_define else "") ++ lit_vs["#version 330".len..];
         // Keep the wet-surface response of the opaque model shader. The
         // hands never use the track textures or normal map here.
-        const fragment = "#version 330\n#define OPEN_ROAD\n#define HAND_SKIN" ++ (if (assets.mobile) "\n#define VERTEX_SKY" else "") ++ model_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tint ++ lit_fs_light;
+        const fragment = "#version 330\n#define OPEN_ROAD\n#define HAND_SKIN" ++ (if (assets.mobile) held_define else "") ++ model_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tint ++ lit_fs_light;
         const sh = sceneShader(vertex, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
@@ -4659,10 +4764,11 @@ const GunProgram = struct {
     locs: Locs,
     mr: c_int,
     emission: c_int,
+    air: c_int,
     ready: bool = false,
 
     fn init(comptime fragment: [:0]const u8, mode: SceneryMode) ?GunProgram {
-        const sh = if (assets.mobile) sceneShader(vertex_sky ++ lit_rigid_vs["#version 330".len..], vertex_sky ++ fragment["#version 330".len..], mode) else sceneShader(lit_rigid_vs, fragment, mode);
+        const sh = if (assets.mobile) sceneShader("#version 330" ++ held_define ++ lit_rigid_vs["#version 330".len..], "#version 330" ++ held_define ++ fragment["#version 330".len..], mode) else sceneShader(lit_rigid_vs, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         const locs = locsFor(sh);
         attachSky(sh);
@@ -4670,7 +4776,7 @@ const GunProgram = struct {
         const glow_unit: c_int = emission_slot;
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "partMask"), &mask_unit, rl.SHADER_UNIFORM_INT);
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "emissionMap"), &glow_unit, rl.SHADER_UNIFORM_INT);
-        return .{ .shader = sh, .locs = locs, .mr = rl.GetShaderLocation(sh, "gunMr"), .emission = rl.GetShaderLocation(sh, "emissive") };
+        return .{ .shader = sh, .locs = locs, .mr = rl.GetShaderLocation(sh, "gunMr"), .emission = rl.GetShaderLocation(sh, "emissive"), .air = rl.GetShaderLocation(sh, "heldAir") };
     }
 };
 
@@ -5362,6 +5468,169 @@ pub fn rememberCast(m: rl.Mesh) void {
     const high: Vec3 = .{ .x = box.max.x, .y = box.max.y, .z = box.max.z };
 
     cast_seen.put(std.heap.page_allocator, m.vaoId, .{ .vertices = m.vertexCount, .center = low.add(high).scale(0.5), .radius = high.sub(low).length() * 0.5 }) catch {};
+}
+
+const FaceKey = struct { vao: c_uint, vbo: c_uint, vertices: c_int, triangles: c_int, indices: usize };
+var face_meshes: std.AutoHashMapUnmanaged(FaceKey, ?rl.Mesh) = .empty;
+
+fn faceMesh(m: rl.Mesh) ?rl.Mesh {
+    if (m.vaoId == 0 or m.vboId == null) return null;
+
+    const key: FaceKey = .{ .vao = m.vaoId, .vbo = m.vboId[0], .vertices = m.vertexCount, .triangles = m.triangleCount, .indices = @intFromPtr(m.indices) };
+    const entry = face_meshes.getOrPut(std.heap.page_allocator, key) catch return null;
+
+    if (!entry.found_existing) entry.value_ptr.* = buildFaceMesh(m) catch null;
+
+    return entry.value_ptr.*;
+}
+
+const face_widths = [_]usize{ 12, 8, 12, 4 };
+
+fn readBuffer(gpa: std.mem.Allocator, id: c_uint, size: usize) ![]align(4) u8 {
+    const copy_read: c_uint = 0x8F36;
+
+    glBindBuffer(copy_read, id);
+    defer glBindBuffer(copy_read, 0);
+
+    const from = glMapBufferRange(copy_read, 0, @intCast(size), 1) orelse return error.Unreadable;
+    defer _ = glUnmapBuffer(copy_read);
+
+    const out = try gpa.alignedAlloc(u8, .@"4", size);
+    @memcpy(out, from[0..size]);
+
+    return out;
+}
+
+fn faceFrame(at: []const [3]f32, uv: []const [2]f32, corner: [3]u16) [6]i16 {
+    const e1: @Vector(3, f32) = @as(@Vector(3, f32), at[corner[1]]) - @as(@Vector(3, f32), at[corner[0]]);
+    const e2: @Vector(3, f32) = @as(@Vector(3, f32), at[corner[2]]) - @as(@Vector(3, f32), at[corner[0]]);
+    const d1: @Vector(2, f32) = @as(@Vector(2, f32), uv[corner[1]]) - @as(@Vector(2, f32), uv[corner[0]]);
+    const d2: @Vector(2, f32) = @as(@Vector(2, f32), uv[corner[2]]) - @as(@Vector(2, f32), uv[corner[0]]);
+    const u = e1 * @as(@Vector(3, f32), @splat(d2[0])) - e2 * @as(@Vector(3, f32), @splat(d1[0]));
+    const v = e1 * @as(@Vector(3, f32), @splat(d2[1])) - e2 * @as(@Vector(3, f32), @splat(d1[1]));
+    const long = @sqrt(@max(@reduce(.Add, u * u), @reduce(.Add, v * v)));
+
+    if (!(long > 1e-20)) return @splat(0);
+
+    var out: [6]i16 = undefined;
+
+    for (out[0..3], out[3..6], 0..) |*a, *b, k| {
+        const axis = [2][3]f32{ u, v };
+        a.* = @intFromFloat(@round(axis[0][k] / long * 32767));
+        b.* = @intFromFloat(@round(axis[1][k] / long * 32767));
+    }
+
+    return out;
+}
+
+fn sameFrame(a: [6]i16, b: [6]i16) bool {
+    const wide = @Vector(6, i32);
+    const gap = @abs(@as(wide, @as(@Vector(6, i16), a)) - @as(wide, @as(@Vector(6, i16), b)));
+
+    return @reduce(.Max, gap) <= 131;
+}
+
+fn buildFaceMesh(m: rl.Mesh) !rl.Mesh {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+
+    const gpa = arena.allocator();
+    const count: usize = @intCast(m.vertexCount);
+    const corners: usize = @as(usize, @intCast(m.triangleCount)) * 3;
+
+    if (m.vboId[0] == 0 or m.vboId[1] == 0 or m.vboId[2] == 0) return error.Unreadable;
+    if (m.indices == null and corners > count) return error.Unreadable;
+
+    var blocks: [face_widths.len]?[]align(4) u8 = @splat(null);
+
+    for (&blocks, face_widths, 0..) |*block, width, slot| {
+        if (m.vboId[slot] != 0) block.* = try readBuffer(gpa, m.vboId[slot], count * width);
+    }
+
+    const at = std.mem.bytesAsSlice([3]f32, blocks[0].?);
+    const uv = std.mem.bytesAsSlice([2]f32, blocks[1].?);
+    const indices = try gpa.alloc(u16, corners);
+    const frames = try gpa.alloc([6]i16, count + corners / 3);
+    const taken = try gpa.alloc(bool, count);
+    const copied = try gpa.alloc(u16, corners / 3);
+    var total = count;
+
+    @memset(taken, false);
+    @memset(frames, @splat(0));
+
+    for (0..corners / 3) |t| {
+        var corner: [3]u16 = undefined;
+
+        for (&corner, 0..) |*c, k| {
+            c.* = if (m.indices != null) m.indices[t * 3 + k] else std.math.cast(u16, t * 3 + k) orelse return error.TooLarge;
+            if (c.* >= count) return error.Unreadable;
+        }
+
+        const frame = faceFrame(at, uv, corner);
+        const last = for (corner, 0..) |c, k| {
+            if (taken[c] and sameFrame(frames[c], frame)) break k;
+        } else for (corner, 0..) |c, k| {
+            if (!taken[c]) break k;
+        } else 3;
+
+        if (last < 3) {
+            if (!taken[corner[last]]) frames[corner[last]] = frame;
+            taken[corner[last]] = true;
+            std.mem.rotate(u16, &corner, (last + 1) % 3);
+        } else {
+            const extra = std.math.cast(u16, total) orelse return error.TooLarge;
+            frames[total] = frame;
+            copied[total - count] = corner[2];
+            corner[2] = extra;
+            total += 1;
+        }
+
+        indices[t * 3 ..][0..3].* = corner;
+    }
+
+    const data = try gpa.alloc(u8, total * (12 + 8 + 12 + 4 + 12));
+    var out = m;
+    var offset: usize = 0;
+    var starts: [face_widths.len]usize = undefined;
+
+    for (blocks, face_widths, &starts) |block, width, *start| {
+        start.* = offset;
+        const from = block orelse continue;
+        const to = data[offset..][0 .. total * width];
+
+        @memcpy(to[0..from.len], from);
+        for (copied[0 .. total - count], count..) |source, v| @memcpy(to[v * width ..][0..width], from[@as(usize, source) * width ..][0..width]);
+        offset += to.len;
+    }
+
+    @memcpy(data[offset..][0 .. total * 12], std.mem.sliceAsBytes(frames[0..total]));
+
+    out.vaoId = rlgl.rlLoadVertexArray();
+    if (out.vaoId == 0) return error.Unreadable;
+    out.vertexCount = @intCast(total);
+    if (out.indices == null) out.indices = @ptrCast(@constCast(&face_widths));
+
+    _ = rlgl.rlEnableVertexArray(out.vaoId);
+    defer rlgl.rlDisableVertexArray();
+
+    _ = rlgl.rlLoadVertexBuffer(data.ptr, @intCast(offset + total * 12), false);
+
+    for (blocks, starts, 0..) |block, start, slot| {
+        if (block == null) continue;
+
+        const color = slot == 3;
+        rlgl.rlSetVertexAttribute(@intCast(slot), if (color) 4 else if (slot == 1) 2 else 3, if (color) rlgl.RL_UNSIGNED_BYTE else rlgl.RL_FLOAT, color, 0, @intCast(start));
+        rlgl.rlEnableVertexAttribute(@intCast(slot));
+    }
+
+    const short: c_int = 0x1402;
+    rlgl.rlSetVertexAttribute(4, 4, short, true, 12, @intCast(offset));
+    rlgl.rlEnableVertexAttribute(4);
+    rlgl.rlSetVertexAttribute(5, 2, short, true, 12, @intCast(offset + 8));
+    rlgl.rlEnableVertexAttribute(5);
+    _ = rlgl.rlLoadVertexBufferElement(indices.ptr, @intCast(indices.len * @sizeOf(u16)), false);
+
+    return out;
 }
 
 fn meshSphere(m: rl.Mesh) ?Sphere {
@@ -8742,6 +9011,7 @@ pub const Renderer = struct {
 
     pub fn drawHands(r: *Renderer, model: rl.Model, transform: rl.Matrix, bones: *const [3]rl.Matrix) bool {
         if (!assets.mobile or !r.drawing_viewmodel or r.phase != .main or r.skip or r.inst_lighting == null) return false;
+        if (!combatMap() or !skycache.spec_ready) return false;
 
         // Validate the whole model before drawing so the generic path
         // can take over without submitting any mesh twice.
@@ -8992,6 +9262,24 @@ pub const Renderer = struct {
         active.* = next;
     }
 
+    fn airTint(r: *Renderer, prog: *const GunProgram) void {
+        if (prog.air < 0) return;
+
+        const lighting = if (r.inst_lighting) |*l| l else return;
+        const sky = lighting.params.irradiance;
+        const lum = luminance(sky[0]);
+        var air: [4]f32 = .{ 0, 0, 0, lum };
+        var mixed = sky;
+
+        for (air[0..3], sky[0]) |*hue, c| hue.* = 0.65 + 0.35 * c / @max(lum, 0.0001);
+        for (&mixed, sky) |*out, row| {
+            for (out, row, air[0..3]) |*o, c, hue| o.* = 0.15 * c + 0.85 * hue * luminance(row);
+        }
+
+        litUniform(prog.air, &air, rl.SHADER_UNIFORM_VEC4);
+        if (prog.locs.irr_sh >= 0) rlgl.rlSetUniform(prog.locs.irr_sh, &mixed, rl.SHADER_UNIFORM_VEC3, 9);
+    }
+
     fn viewmodelMaterial(r: *Renderer, material: *rl.Material, previous: Surface, own_surface: bool) void {
         const open = material.shader.id == r.lit_open.id;
         const mr = material.maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
@@ -9007,6 +9295,7 @@ pub const Renderer = struct {
         const prog = if (r.scenery.gun_programs[index]) |*gun| gun else return;
         if (!prog.ready) {
             r.setInstanceLighting(prog.shader, prog.locs);
+            r.airTint(prog);
             prog.ready = true;
         }
 
@@ -9097,11 +9386,18 @@ pub const Renderer = struct {
 
             if (skin_depth) material.maps[0].texture = .{ .id = rlgl.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
-            if (assets.mobile and authored and r.drawing_viewmodel and r.gun_mr and !skin) r.viewmodelMaterial(&material, previous, model.meshMaterial[i] > 0);
+            var part = model.meshes[i];
+
+            if (assets.mobile and authored and r.drawing_viewmodel and r.gun_mr and !skin) {
+                if (faceMesh(part)) |faced| {
+                    part = faced;
+                    r.viewmodelMaterial(&material, previous, model.meshMaterial[i] > 0);
+                }
+            }
             if (r.phase == .shadow and !skin_depth) castMesh(model.meshes[i], transform);
 
-            tally(model.meshes[i], 1);
-            rl.DrawMesh(model.meshes[i], material, transform);
+            tally(part, 1);
+            rl.DrawMesh(part, material, transform);
             material.maps[0].texture = own;
         }
     }
