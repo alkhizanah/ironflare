@@ -54,6 +54,7 @@ const HeroArt = struct {
     rear_shine: ?gfx.CarMaps = null,
     mid_solid: ?rl.Model = null,
     far_solid: ?rl.Model = null,
+    shade: ?rl.Model = null,
     mid_lamp: ?rl.Model = null,
     far_lamp: ?rl.Model = null,
     mobile_lods: [3]?Lod = @splat(null),
@@ -317,7 +318,7 @@ pub const Art = struct {
 
     fn release(art: HeroArt) void {
         // Lamp VAOs reference the original mid/far vertex buffers.
-        for ([_]?rl.Model{ art.mid_lamp, art.far_lamp, art.mid_solid, art.far_solid }) |l| {
+        for ([_]?rl.Model{ art.mid_lamp, art.far_lamp, art.mid_solid, art.far_solid, art.shade }) |l| {
             if (l) |m| rl.UnloadModel(m);
         }
 
@@ -549,11 +550,11 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
             part.* = mergeMaterials(m, &masks, slot, maps != null, &flat_used);
 
             if (part == &art.mid) {
-                art.mid_solid = solidCopy(part.*.?);
+                art.mid_solid = solidCopy(part.*.?, null);
                 art.mid_lamp = rearLampCopy(part.*.?, hero);
             }
             if (part == &art.far) {
-                art.far_solid = solidCopy(part.*.?);
+                art.far_solid = solidCopy(part.*.?, null);
                 art.far_lamp = rearLampCopy(part.*.?, hero);
             }
 
@@ -565,6 +566,10 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
         if (art.far) |far| if (art.wheel_far) |front| {
             art.distant = distantCopy(far, front, art.rear_far orelse front, hero);
         };
+    }
+
+    if (assets.mobile and vehicle.specs[hero.kind].class != .bike) {
+        if (art.far) |far| art.shade = shadeCopy(far, hero);
     }
 
     for ([_]?rl.Model{ art.far, art.wheel_far, art.rear_far }) |part| {
@@ -593,7 +598,115 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
     m.masks[slot] = atlas;
 }
 
-fn solidCopy(model: rl.Model) ?rl.Model {
+const round_segments = 12;
+const shade_grid: f32 = 0.06;
+
+const Round = struct {
+    vertices: [round_segments * 2 * 3]f32,
+    indices: [(round_segments * 4 - 4) * 3]c_ushort,
+
+    fn init(center: Vec3, radius: f32, half: f32) Round {
+        var out: Round = undefined;
+        var n: usize = 0;
+
+        for (0..round_segments) |i| {
+            const a = std.math.tau * @as(f32, @floatFromInt(i)) / round_segments;
+
+            for ([_]f32{ -half, half }, 0..) |x, side| {
+                const v = (i * 2 + side) * 3;
+
+                out.vertices[v] = center.x + x;
+                out.vertices[v + 1] = center.y + @cos(a) * radius;
+                out.vertices[v + 2] = center.z + @sin(a) * radius;
+            }
+        }
+
+        for (0..round_segments) |i| {
+            const a = i * 2;
+            const b = (i + 1) % round_segments * 2;
+
+            for ([_]usize{ a, a + 1, b, b, a + 1, b + 1 }) |v| {
+                out.indices[n] = @intCast(v);
+                n += 1;
+            }
+        }
+
+        for (1..round_segments - 1) |i| {
+            for ([_]usize{ 0, i * 2, i * 2 + 2, 1, i * 2 + 3, i * 2 + 1 }) |v| {
+                out.indices[n] = @intCast(v);
+                n += 1;
+            }
+        }
+
+        return out;
+    }
+
+    fn piece(round: *Round) rl.Mesh {
+        var m: rl.Mesh = std.mem.zeroes(rl.Mesh);
+
+        m.vertexCount = round.vertices.len / 3;
+        m.triangleCount = round.indices.len / 3;
+        m.vertices = &round.vertices;
+        m.indices = &round.indices;
+
+        return m;
+    }
+};
+
+fn shadeCopy(far: rl.Model, h: Hero) ?rl.Model {
+    var meshes: [260]rl.Mesh = undefined;
+    var owners: [260]c_int = undefined;
+    const n: usize = @intCast(far.meshCount);
+
+    if (n + 5 > meshes.len) return null;
+
+    var rounds: [4]Round = undefined;
+    var panel: [12]f32 = undefined;
+    var panel_faces = [6]c_ushort{ 0, 1, 2, 0, 2, 3 };
+    var total = n + 4;
+
+    @memcpy(meshes[0..n], far.meshes[0..n]);
+    @memcpy(owners[0..n], far.meshMaterial[0..n]);
+
+    const solid = for (0..n) |i| {
+        if (far.materials[@intCast(owners[i])].maps[0].color.a >= 250) break owners[i];
+    } else return null;
+
+    for ([_]Vec3{ h.front, h.rear }, h.tread, 0..) |base, tread, axle| {
+        for ([_]f32{ 1, -1 }, 0..) |side, k| {
+            const i = axle * 2 + k;
+            const radius = @max(base.y, tread);
+
+            rounds[i] = .init(vec(base.x * side, base.y, base.z).scale(1 / h.scale), radius / h.scale, base.y * 0.4 / h.scale);
+            meshes[n + i] = rounds[i].piece();
+            owners[n + i] = solid;
+        }
+    }
+
+    if (h.under_wing) |u| {
+        panel = .{ -u.half, u.low, u.z, u.half, u.low, u.z, u.half, u.high, u.z, -u.half, u.high, u.z };
+
+        for (&panel) |*c| c.* /= h.scale;
+
+        meshes[total] = std.mem.zeroes(rl.Mesh);
+        meshes[total].vertexCount = 4;
+        meshes[total].triangleCount = 2;
+        meshes[total].vertices = &panel;
+        meshes[total].indices = &panel_faces;
+        owners[total] = solid;
+        total += 1;
+    }
+
+    var model = far;
+
+    model.meshCount = @intCast(total);
+    model.meshes = &meshes;
+    model.meshMaterial = &owners;
+
+    return solidCopy(model, shade_grid / h.scale);
+}
+
+fn solidCopy(model: rl.Model, grid: ?f32) ?rl.Model {
     const n: usize = @intCast(model.meshCount);
     var members: [256]usize = undefined;
     var count: usize = 0;
@@ -629,7 +742,7 @@ fn solidCopy(model: rl.Model) ?rl.Model {
             verts += vc;
         }
 
-        meshes[out_n] = positions(model, members[start..end]);
+        meshes[out_n] = positions(model, members[start..end], grid);
         out_n += 1;
         start = end;
     }
@@ -666,7 +779,62 @@ fn opaqueCopy(transform: rl.Matrix, meshes: []const rl.Mesh) ?rl.Model {
     return out;
 }
 
-fn positions(model: rl.Model, members: []const usize) rl.Mesh {
+fn snap(out: *rl.Mesh, grid: f32) !void {
+    const Cell = struct { first: c_ushort, sum: Vec3, count: f32 };
+    const verts: usize = @intCast(out.vertexCount);
+    const tris: usize = @intCast(out.triangleCount);
+    const alloc = std.heap.page_allocator;
+
+    var cells: std.AutoArrayHashMapUnmanaged([3]i32, Cell) = .empty;
+    var seen: std.AutoHashMapUnmanaged([3]c_ushort, void) = .empty;
+    const owner = try alloc.alloc(c_ushort, verts);
+
+    defer cells.deinit(alloc);
+    defer seen.deinit(alloc);
+    defer alloc.free(owner);
+
+    for (owner, 0..) |*first, v| {
+        const p = vec(out.vertices[v * 3], out.vertices[v * 3 + 1], out.vertices[v * 3 + 2]);
+        const key = [3]i32{ @intFromFloat(@round(p.x / grid)), @intFromFloat(@round(p.y / grid)), @intFromFloat(@round(p.z / grid)) };
+        const slot = try cells.getOrPut(alloc, key);
+
+        if (!slot.found_existing) slot.value_ptr.* = .{ .first = @intCast(v), .sum = .{}, .count = 0 };
+
+        slot.value_ptr.sum = slot.value_ptr.sum.add(p);
+        slot.value_ptr.count += 1;
+        first.* = slot.value_ptr.first;
+    }
+
+    try seen.ensureTotalCapacity(alloc, @intCast(tris));
+
+    for (cells.values()) |cell| {
+        const p = cell.sum.scale(1 / cell.count);
+        const v = @as(usize, cell.first) * 3;
+
+        out.vertices[v] = p.x;
+        out.vertices[v + 1] = p.y;
+        out.vertices[v + 2] = p.z;
+    }
+
+    var kept: usize = 0;
+
+    for (0..tris) |t| {
+        const face = [3]c_ushort{ owner[out.indices[t * 3]], owner[out.indices[t * 3 + 1]], owner[out.indices[t * 3 + 2]] };
+        var key = face;
+
+        std.mem.sort(c_ushort, &key, {}, std.sort.asc(c_ushort));
+
+        if (key[0] == key[1] or key[1] == key[2] or seen.contains(key)) continue;
+
+        seen.putAssumeCapacity(key, {});
+        for (face, 0..) |v, corner| out.indices[kept * 3 + corner] = v;
+        kept += 1;
+    }
+
+    out.triangleCount = @intCast(kept);
+}
+
+fn positions(model: rl.Model, members: []const usize, grid: ?f32) rl.Mesh {
     var verts: usize = 0;
     var tris: usize = 0;
 
@@ -692,16 +860,15 @@ fn positions(model: rl.Model, members: []const usize) rl.Mesh {
 
         @memcpy(out.vertices[vbase * 3 .. (vbase + vc) * 3], m.vertices[0 .. vc * 3]);
 
-        for (0..tc * 3) |q| {
-            const idx: usize = if (m.indices != null) m.indices[q] else q;
-
-            out.indices[ibase + q] = @intCast(vbase + idx);
+        for (0..tc) |t| {
+            for (lampFace(m, t), 0..) |idx, corner| out.indices[ibase + t * 3 + corner] = @intCast(vbase + idx);
         }
 
         vbase += vc;
         ibase += tc * 3;
     }
 
+    if (grid) |size| snap(&out, size) catch {};
     rl.UploadMesh(&out, false);
     rl.MemFree(out.vertices);
     out.vertices = null;
@@ -1528,7 +1695,8 @@ pub const Panes = struct {
     count: usize = 0,
 
     pub fn draw(panes: *const Panes, r: *gfx.Renderer, art: *const Art) void {
-        for (panes.list[0..panes.count]) |pane| {
+        for (0..panes.count) |i| {
+            const pane = panes.list[panes.count - 1 - i];
             const ha = if (art.models[pane.kind]) |*model| model else continue;
             gfx.race_vehicle = true;
             gfx.race_car_distant = pane.distant;
@@ -1630,6 +1798,16 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     var tilt = basis;
 
     sagged(v, &shell, &tilt);
+    if (shadow and body_only) {
+        if (ha.shade) |shape| {
+            rlgl.rlDisableBackfaceCulling();
+            drawPart(r, shape, mesh.transform(shell, tilt, h.scale), &ha.shine);
+            rlgl.rlEnableBackfaceCulling();
+
+            return r.setSurface(.{ .roughness = 0.5 });
+        }
+    }
+
     drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
     if (ha.glass) |g| {

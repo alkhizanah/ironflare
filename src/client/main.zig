@@ -3127,10 +3127,13 @@ fn session(ui_dir: []const u8) bool {
             const draws_from = gfx.draw_calls;
             const tris_from = gfx.draw_tris;
 
-            renderer.beginDynamic(eye, ahead);
+            const map = shared.terrain.current;
+            const bodies = assets.mobile and game.racing and (map == .forest_race or (map == .desert_race and race_body_shadows));
+            const spots = render.racerSpots(&game);
+
+            renderer.beginDynamic(eye, ahead, if (bodies) &spots else null);
             if (gfx.fx_off & 1024 == 0) {
-                const map = shared.terrain.current;
-                if (assets.mobile and game.racing and (map == .forest_race or (map == .desert_race and race_body_shadows))) {
+                if (bodies) {
                     render.raceBodyShadows(&renderer, &cars, &game);
                 } else {
                     render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, &game, render_view, now.forward, frame_dt);

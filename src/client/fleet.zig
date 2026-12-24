@@ -24,10 +24,13 @@ pub const Hero = struct {
     two_sided: bool = false,
     head: ?Vec3 = null,
     rake: f32 = 0,
+    under_wing: ?UnderWing = null,
 };
 
+pub const UnderWing = struct { z: f32, low: f32, high: f32, half: f32 };
+
 pub const heroes = [_]Hero{
-    .{ .kind = 0, .dir = "trevita", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[0][0], .rear = shared.vehicle.axles[0][1], .rear_spin = 0.936, .strip_lod_wheels = false },
+    .{ .kind = 0, .dir = "trevita", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[0][0], .rear = shared.vehicle.axles[0][1], .rear_spin = 0.936, .strip_lod_wheels = false, .under_wing = .{ .z = -1.95, .low = 0.74, .high = 0.92, .half = 0.80 } },
     .{ .kind = 1, .dir = "vayanne", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[1][0], .rear = shared.vehicle.axles[1][1], .rear_spin = 1.0, .strip_lod_wheels = false },
     .{ .kind = 2, .dir = "supercargt", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[2][0], .rear = shared.vehicle.axles[2][1], .rear_spin = 0.957, .strip_lod_wheels = false },
     .{ .kind = 3, .dir = "zerouno", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[3][0], .rear = shared.vehicle.axles[3][1], .rear_spin = 1.0, .strip_lod_wheels = false },

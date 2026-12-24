@@ -1808,6 +1808,9 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         if (gap > 4 and r.phase != .shadow and !gfx.sphereVisible(car.pos.add(.{ .y = 1 }), 2)) continue;
 
         const basis = vehicleart.bodyBasis(car);
+
+        if (!two and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
+
         var seat_at = driving.riderPoint(car, alpha, 0, basis);
         var body = basis;
         var brace: f32 = 0;
@@ -1906,6 +1909,27 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
+fn nearestCars(g: *const Game, eye: Vec3) [shared.vehicle.count]usize {
+    var order: [shared.vehicle.count]usize = undefined;
+    var gaps: [shared.vehicle.count]f32 = undefined;
+
+    for (g.vehicles, 0..) |car, i| {
+        const away = car.pos.sub(eye);
+        const gap = away.dot(away);
+        var at = i;
+
+        while (at > 0 and gaps[at - 1] > gap) : (at -= 1) {
+            gaps[at] = gaps[at - 1];
+            order[at] = order[at - 1];
+        }
+
+        gaps[at] = gap;
+        order[at] = i;
+    }
+
+    return order;
+}
+
 fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes) void {
     const casting = r.phase == .shadow;
     vehicleart.eye = v.eye;
@@ -1917,8 +1941,10 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
 
     if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
 
-    for (g.vehicles, 0..) |car, car_i| {
+    for (nearestCars(g, v.eye)) |car_i| {
         if (!on(1024)) break;
+
+        const car = g.vehicles[car_i];
 
         if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
 
@@ -2495,6 +2521,15 @@ pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game)
         vehicleart.draw_slot = car_i;
         vehicleart.draw(r, cars, car, alpha);
     }
+}
+
+pub fn racerSpots(g: *const Game) [shared.race.racer_count]Vec3 {
+    const alpha = g.accumulator / movement.dt;
+    var spots: [shared.race.racer_count]Vec3 = undefined;
+
+    for (g.vehicles[0..shared.race.racer_count], &spots) |car, *spot| spot.* = car.prev.lerp(car.pos, alpha).add(.{ .y = 0.6 });
+
+    return spots;
 }
 
 pub fn raceBodyShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {

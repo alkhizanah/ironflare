@@ -377,7 +377,7 @@ const Scene = struct {
         rl.BeginDrawing();
 
         if (s.shadow and level < 4) {
-            r.beginDynamic(.{ .y = 1, .z = 1 }, .{ .z = -1 });
+            r.beginDynamic(.{ .y = 1, .z = 1 }, .{ .z = -1 }, null);
             r.drawModel(s.body(p, 3), world);
             r.endShadow();
         }

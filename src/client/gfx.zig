@@ -85,6 +85,7 @@ pub const car_span: f32 = 7;
 var car_focus: Vec3 = .{};
 var car_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 pub const dyn_span: f32 = 32;
+const caster_radius: f32 = 3.8;
 pub var dyn_focus: Vec3 = .{};
 var dyn_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 
@@ -555,6 +556,7 @@ const probe_slot: c_int = 15;
 const emission_slot: c_int = 8;
 const static_res: c_int = 2048;
 
+extern fn glInvalidateFramebuffer(target: c_uint, count: c_int, attachments: [*]const c_uint) callconv(.c) void;
 extern fn glClear(mask: c_uint) callconv(.c) void;
 extern fn glGenFramebuffers(n: c_int, ids: *c_uint) callconv(.c) void;
 extern fn glDeleteFramebuffers(n: c_int, ids: *const c_uint) callconv(.c) void;
@@ -2170,9 +2172,8 @@ const lit_fs_deco =
     \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(0.72, 0.64, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
     \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier)).r;
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
-    \\            float hair = clamp(1.35 - abs(wear - 0.825) * hairline, 0.0, 1.0) * min(1.0, 0.0158 * hairline);
-    \\            float seam = clamp(1.35 - abs(wear - 0.66) * hairline, 0.0, 1.0) * min(1.0, 0.0158 * hairline);
-    \\            float cracks = max(hair, seam * mix(0.6, 0.55, frontier));
+    \\            float seam = step(wear, 0.7425);
+    \\            float cracks = clamp(1.35 - abs(wear - 0.825 + 0.165 * seam) * hairline, 0.0, 1.0) * min(1.0, 0.0158 * hairline) * (1.0 - seam * mix(0.4, 0.45, frontier));
     \\            float exposedStone = smoothstep(0.039, 0.17, aggregate);
     \\            float patchTone = clamp(wear - mix(0.59, 0.45, frontier), mix(-0.21, -0.26, frontier), 0.06);
     \\            float surface = max(0.43, 1.04 + aggregate * mix(2.56, 2.45, frontier) + patchTone * mix(1.37, 1.55, frontier) + exposedStone * mix(0.22, 0.20, frontier));
@@ -6380,7 +6381,7 @@ pub const Renderer = struct {
         r.zenith = light.zenith;
     }
 
-    pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3) void {
+    pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3, casters: ?[]const Vec3) void {
         if (r.dyn_targets[0][0] == 0) {
             if (@import("walkcam.zig").setting("DF_DYNRES", "debug.df.dynres")) |v| {
                 if (v >= 256 and v <= 4096) dyn_res = @intFromFloat(v);
@@ -6423,8 +6424,11 @@ pub const Renderer = struct {
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlSetClipPlanes(1, 200);
         rlgl.rlEnableFramebuffer(r.dyn_targets[r.dyn_target_index][0]);
-        rlgl.rlViewport(0, 0, atlas_w, dyn_res);
-        rlgl.rlClearScreenBuffers();
+        if (casters == null) {
+            rlgl.rlViewport(0, 0, atlas_w, dyn_res);
+            rlgl.rlClearScreenBuffers();
+        }
+
         rlgl.rlViewport(0, 0, dyn_res, dyn_res);
         rl.BeginMode3D(light_cam);
         lightOrtho(dyn_span / 2, dyn_span / 2);
@@ -6445,6 +6449,25 @@ pub const Renderer = struct {
         r.car_on = false;
         cast_open = combatMap();
         castReset(if (cast_open) cast_none else cast_all);
+
+        if (casters) |spots| clearAround(spots);
+    }
+
+    fn clearAround(spots: []const Vec3) void {
+        castReset(cast_none);
+
+        for (spots) |spot| {
+            if (inDynamic(spot, caster_radius + 1)) casts(spot, caster_radius);
+        }
+
+        const size: f32 = @floatFromInt(dyn_res);
+        const low = [2]c_int{ @intFromFloat(@floor(@max(cast_rect[0], 0) * size)), @intFromFloat(@floor(@max(cast_rect[1], 0) * size)) };
+        const high = [2]c_int{ @intFromFloat(@ceil(@max(cast_rect[2], 0) * size)), @intFromFloat(@ceil(@max(cast_rect[3], 0) * size)) };
+
+        if (assets.mobile) glInvalidateFramebuffer(0x8D40, 1, &[_]c_uint{0x8D00});
+        rlgl.rlEnableScissorTest();
+        rlgl.rlScissor(@min(low[0], dyn_res), @min(low[1], dyn_res), @max(high[0] - low[0], 0), @max(high[1] - low[1], 0));
+        rlgl.rlClearScreenBuffers();
     }
 
     pub fn beginCar(r: *Renderer, focus: Vec3) void {
@@ -6717,6 +6740,7 @@ pub const Renderer = struct {
     pub fn endShadow(r: *Renderer) void {
         cast_open = false;
         rl.EndMode3D();
+        rlgl.rlDisableScissorTest();
         rlgl.rlDisableFramebuffer();
         rlgl.rlViewport(0, 0, rl.GetRenderWidth(), rl.GetRenderHeight());
         r.phase = .main;

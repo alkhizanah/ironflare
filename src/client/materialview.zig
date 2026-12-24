@@ -256,7 +256,7 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
         if (game) |*renderer| {
             const eye_at = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
             const look_at = (shared.math.Vec3{ .x = target.x - cam.position.x, .y = target.y - cam.position.y, .z = target.z - cam.position.z }).normalize();
-            renderer.beginDynamic(eye_at, look_at);
+            renderer.beginDynamic(eye_at, look_at, null);
             renderer.drawAuthoredModel(model, mesh.transform(.{}, mesh.Basis.world, scale));
             renderer.endShadow();
             renderer.begin(cam, 0);
