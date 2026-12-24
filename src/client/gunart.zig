@@ -50,6 +50,8 @@ pub const Art = struct {
     stock: ?Vec3 = null,
 };
 
+pub var racket: ?Art = null;
+
 pub const Irons = struct {
     rear: Vec3,
     front: Vec3,
@@ -1315,6 +1317,8 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
 
     vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
 
+    loadRacket(dir);
+
     for (plans) |plan| {
         if (tick) |t| t();
 
@@ -1341,6 +1345,7 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
 }
 
 pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void {
+    if (index == weapons.knife and racket == null) loadRacket(dir);
     if (arts[index].body != null) return;
 
     const tag = ahead.tag("gun {s}", .{weapons.specs[index].name});
@@ -1457,6 +1462,13 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
         .model = extra,
         .offset = if (is_bipod) .{ .y = shape.bottom * 0.4, .z = -length * 0.38 } else .{ .y = shape.top + 0.02, .z = -length * 0.08 },
     };
+}
+
+fn loadRacket(dir: []const u8) void {
+    const model = loadGlb(dir, "Racket") orelse return;
+
+    racket = .{ .body = model, .bare = model, .hand = .{} };
+    mesh.dropCpu(model);
 }
 
 fn loadBlade(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {

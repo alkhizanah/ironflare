@@ -7,6 +7,7 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
+const tennis = @import("tennis.zig");
 const haptics = @import("haptics.zig");
 const touch = @import("touch.zig");
 const kit = @import("kit.zig");
@@ -217,7 +218,7 @@ pub fn rang(g: *Game, p: Projectile, own: bool) void {
     rallied(g, p);
 
     if (own) {
-        flash(g, contact(g), 0.75 * nearness(g));
+        flash(g, p.pos, 1.5);
         felt(g, .grenade);
     } else flash(g, p.pos, 2.6);
 
@@ -620,7 +621,7 @@ fn shown(s: rules.Swat) f32 {
 pub fn swat(g: *const Game) feel.Offset {
     const s = g.parry.swat;
 
-    if (!s.swinging()) return .{};
+    if (!s.swinging() or tennis.active()) return .{};
 
     const move = arc(shown(s));
     const knock: f32 = if (s.caught != null) @max(0, 1 - s.since / 0.12) else 0;

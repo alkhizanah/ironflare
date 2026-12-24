@@ -17,6 +17,7 @@ const brawlview = @import("brawlview.zig");
 const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
 const parry = @import("parry.zig");
+const tennis = @import("tennis.zig");
 
 const Controls = game_mod.Controls;
 
@@ -845,6 +846,11 @@ fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
 }
 
 fn offered(b: Button) bool {
+    if (tennis.active() and editing == null) switch (b) {
+        .jet_ascend, .jet_descend, .parry => return false,
+        else => {},
+    };
+
     return switch (b) {
         .use => state.usable,
         .target => state.gun,
@@ -1697,7 +1703,7 @@ fn glyphFor(b: Button) art.Icon {
         .block => .block,
         .target => .target,
         .spin => .swap,
-        .aim => if (state.flying()) .missile else if (state.guards) .block else .aim,
+        .aim => if (state.flying()) .missile else if (tennis.active()) .aim else if (state.guards) .block else .aim,
         .jump => if (state.mode == .foot) .jump else .handbrake,
         .gas => .gas,
         .brake => .brake,

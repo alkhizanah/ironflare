@@ -19,6 +19,7 @@ const records = @import("records.zig");
 const frame = @import("frame.zig");
 const net = @import("net.zig");
 const energy = @import("energy.zig");
+const tennis = @import("tennis.zig");
 const startlights = @import("startlights.zig");
 const dronemode = @import("dronemode.zig");
 const dronehud = @import("dronehud.zig");
@@ -127,6 +128,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     feed(g, font, u, w, if (map) |r| r.y + r.height + 12 * u else 76 * u, &buf);
     eliminated(g, u, cx, cy, &buf);
     banner(g, font, u, cx, h, &buf);
+    shotCall(g, u, cx, cy, &buf);
     prompt(g, font, u, cx, cy, pad, &buf);
 
     if (settings.show_fps) {
@@ -842,6 +844,8 @@ fn dock(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w:
 }
 
 fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {
+    if (tennis.active()) return;
+
     const frac = math01(g.hp / game_mod.max_hp);
     const low = frac < 0.3;
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
@@ -930,6 +934,8 @@ fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f3
 }
 
 fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+    if (tennis.active()) return;
+
     const only = game_mod.lockedSlot();
     var i: u8 = only orelse 0;
 
@@ -943,6 +949,8 @@ fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u:
 }
 
 fn slotCard(g: *const Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle, touching: bool) void {
+    if (tennis.active()) return;
+
     const a = g.arsenal;
     const maybe: ?game_mod.Held = if (i == game_mod.knife_slot) a.blade else a.slots[i];
     const active = i == a.active;
@@ -978,6 +986,8 @@ fn compactWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
 }
 
 fn ammoCompact(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
+    if (tennis.active()) return;
+
     const cur = g.arsenal.current();
     const spec = cur.spec();
     const card_w = compactWidth(g, font, u, buf);
@@ -1023,6 +1033,8 @@ fn ammoWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
 }
 
 fn ammo(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
+    if (tennis.active()) return;
+
     const cur = g.arsenal.current();
     const spec = cur.spec();
     const card_w = ammoWidth(g, font, u, buf);
@@ -1163,8 +1175,25 @@ fn eliminated(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
     }
 }
 
+fn shotCall(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
+    const c = tennis.call(g) orelse return;
+    const color = switch (c.grade) {
+        .perfect => kit.yellow,
+        .good => kit.cream,
+        .early, .late => kit.red,
+    };
+    const size = 30 * u;
+    const speed = print(buf, "{d} KM/H", .{@as(u32, @intFromFloat(c.kmh))});
+    const gap = 14 * u;
+    const x = cx - (ui.width(theme.heavy, c.text, size) + gap + ui.width(theme.heavy, speed, size)) / 2;
+    const y = cy - 140 * u;
+
+    theme.write(theme.heavy, c.text, x, y, size, theme.fade(color, c.alpha));
+    theme.write(theme.heavy, speed, x + ui.width(theme.heavy, c.text, size) + gap, y, size, theme.fade(kit.cream, c.alpha));
+}
+
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
-    const call = @import("tennis.zig").title(g);
+    const call = tennis.title(g);
 
     if (g.banner <= 0 and call == null) return;
 
@@ -1172,7 +1201,7 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
         .none => return,
         .erased => print(buf, "DOWN  BACK IN {d:.1}", .{@max(0, g.dead)}),
     };
-    const sub: [:0]const u8 = "";
+    const sub: [:0]const u8 = tennis.help(g) orelse "";
     const color = if (call) |t| (if (t.mine) kit.ally else kit.red) else switch (g.banner_kind) {
         .erased => kit.red,
         else => kit.yellow,
@@ -1184,10 +1213,10 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
     const y = h * 0.22 + rise;
 
     if (sub.len > 0) {
-        const ss = 13 * u;
+        const ss = 26 * u;
         const sw = ui.capsWidth(font, sub, ss);
 
-        ui.caps(font, sub, cx - sw / 2, y - 22 * u, ss, ui.fade(color, alpha));
+        ui.caps(font, sub, cx - sw / 2, y + size + 6 * u, ss, ui.fade(kit.cream, alpha));
     }
 
     rl.DrawTextEx(font, line.ptr, v2(cx - tw / 2, y + 2 * u), size, size * 0.14, ui.fade(ui.ink, alpha * 0.35));

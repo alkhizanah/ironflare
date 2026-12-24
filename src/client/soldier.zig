@@ -24,6 +24,7 @@ const mips = @import("mips.zig");
 const fx = @import("fx.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
+const racket = @import("racket.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -1854,6 +1855,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (b.dead < 0) {
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
+                if (racket.used(b.weapon)) {
+                    render.drawGunBare(r, models, arts, b.weapon, hand, racket.carried(g, i, b.yaw, hand), 1, level == 0);
+
+                    continue;
+                }
+
                 render.drawGunBare(r, models, arts, b.weapon, hand, parry.wielded(g, i, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw + walk.face)))), 1, level == 0);
 
                 continue;

@@ -31,6 +31,7 @@ const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
+const racket = @import("racket.zig");
 const reload = @import("reload.zig");
 const energy = @import("energy.zig");
 const sniper = @import("sniper.zig");
@@ -178,7 +179,17 @@ fn turnedTo(way: Vec3, axis: Vec3) Vec3 {
     return way.sub(axis.scale(way.dot(axis))).normalize();
 }
 
+fn racketPose(g: *const Game, v: View) Pose {
+    const held = racket.grip(g, gfx.sceneLens(scene_fovy), gfx.vmLens());
+    const drop: Vec3 = .{ .y = -g.arsenal.switching * 0.8 };
+    const b = (racket.Grip{ .hand = held.hand, .blade = fromView(v, held.blade), .face = fromView(v, held.face) }).basis();
+
+    return .{ .origin = v.eye.add(fromView(v, held.hand.add(drop))), .basis = b };
+}
+
 fn swordPose(g: *const Game, v: View) Pose {
+    if (racket.used(g.arsenal.current().weapon)) return racketPose(g, v);
+
     const m = g.melee_state;
     const idle = mixPose(if (g.arsenal.current().weapon == weapons.knife) knife_idle else sword_idle, sword_run, g.feel.sprint);
     var p = idle;
@@ -230,6 +241,14 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
     head_rise = if (v.shoulder_distance > 0) 0 else headMotion(g).y;
 
     const spec = g.arsenal.spec();
+
+    if (racket.used(g.arsenal.current().weapon)) {
+        const held = racketPose(g, v);
+        const loose = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob, sprintCarry(spec)), animation_intensity * racket.loose() * 0.6);
+
+        return moved(held, v, loose, held.origin);
+    }
+
     const hold = if (art.stock != null) vmhands.adjusted(g.arsenal.current().weapon) else null;
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
@@ -901,7 +920,7 @@ fn mixGunPose(a: Pose, b: Pose, t: f32) Pose {
 }
 
 pub fn drawGunBare(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32, near: bool) void {
-    const art = arts[weapon];
+    const art = if (racket.used(weapon)) gunart.racket orelse arts[weapon] else arts[weapon];
     const length = if (art.box) |box| box.max.z - box.min.z else 0.5;
     const size = gfx.pixelSize(origin, length * s);
     const lod = if (near and size >= gunart.near_pixels) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
@@ -2591,6 +2610,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     _ = drawForeground(r, models, arts, g, v, false);
 }
 
+var scene_fovy: f32 = 70;
+
 fn drawFlash(r: *gfx.Renderer, g: *const Game, v: View, at: Vec3) void {
     r.blend(true);
     fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
@@ -2604,7 +2625,9 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
     r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
     r.setSurface(.{ .roughness = 0.53, .metallic = 0.10 });
 
-    const held_art = arts[g.arsenal.current().weapon];
+    scene_fovy = r.cam_fovy;
+
+    const held_art = if (racket.used(g.arsenal.current().weapon)) gunart.racket orelse arts[weapons.knife] else arts[g.arsenal.current().weapon];
     var aim_art = held_art;
 
     if (held_art.optic) |o| aim_art.optic = gunart.aimed(o);

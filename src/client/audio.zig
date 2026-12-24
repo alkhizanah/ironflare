@@ -1759,6 +1759,8 @@ fn parries(g: *const Game) void {
         };
 
         cue(c, if (n.own) null else n.at, level, n.pitch);
+
+        if (n.kind == .grenade and @import("tennis.zig").active()) cue(.thwack, if (n.own) null else n.at, 1, n.pitch);
     }
 }
 

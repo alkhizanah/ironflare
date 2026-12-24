@@ -6,6 +6,7 @@ const kit = @import("kit.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const parry = @import("parry.zig");
+const tennis = @import("tennis.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
@@ -17,7 +18,7 @@ const slant = @import("slant.zig");
 
 const Game = game_mod.Game;
 
-pub const Set = enum(u3) { combat, car, bike };
+pub const Set = enum(u3) { combat, car, bike, tennis };
 
 const delay: f32 = 0.8;
 const life: f32 = 18;
@@ -39,6 +40,11 @@ const pages = std.EnumArray(Set, Page).init(.{
         .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" }, .{ .key = "C", .action = "Parry" } },
         .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" }, .{ .key = "Y", .action = "Parry" } },
         .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.parry, .parry, "Parry") },
+    },
+    .tennis = .{
+        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "LMB", .action = "Hold, let go to hit" }, .{ .key = "RMB", .action = "Lob" }, .{ .key = "C", .action = "Drop shot" } },
+        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "RT", .action = "Hold, let go to hit" }, .{ .key = "LT", .action = "Lob" }, .{ .key = "Y", .action = "Drop shot" } },
+        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Hold, let go to hit"), tap(.aim, .aim, "Lob") },
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },
@@ -73,7 +79,7 @@ fn wanted(g: *const Game) ?Set {
 
     if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active) return null;
 
-    return .combat;
+    return if (tennis.active()) .tennis else .combat;
 }
 
 fn tapped() bool {

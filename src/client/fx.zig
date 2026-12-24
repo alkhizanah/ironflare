@@ -2011,17 +2011,37 @@ fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
     const mark = if (incoming) warning else cream;
     const at = s.landing.add(lift);
 
-    ring(fx, v, at, c.across, c.along, 0.7, 0.16, mark, if (incoming) 1 else 0.5);
-    ring(fx, v, at, c.across, c.along, 0.7 + left * 2.6, 0.1, mark, if (incoming) 0.85 else 0.3);
+    if (s.bounce_age < 0.45) {
+        const open = s.bounce_age / 0.45;
+
+        ring(fx, v, s.bounce_at.add(lift), c.across, c.along, 0.25 + 1.5 * @sqrt(open), 0.22 * (1 - open), cream, (1 - open) * 0.9);
+    }
+
+    if (s.phase == .rally and !s.bounced) {
+        ring(fx, v, at, c.across, c.along, 0.55, 0.16, mark, if (incoming) 1 else 0.5);
+        ring(fx, v, at, c.across, c.along, 0.55 + left * 2.2, 0.1, mark, if (incoming) 0.85 else 0.3);
+    }
+
+    if (s.phase == .rally and incoming) ring(fx, v, s.stand.add(lift), c.across, c.along, 0.85, 0.1, cream, 0.6);
+
+    if (tennis.arrival(g)) |t| if (t < 0.75 and t > -0.2) {
+        const ripe = @abs(t) < 0.075;
+
+        ring(fx, v, p.pos, v.right, v.up, 0.34, 0.05, if (ripe) .{ 120, 255, 150 } else cream, 0.95);
+        if (t > 0) ring(fx, v, p.pos, v.right, v.up, 0.34 + t * 1.7, 0.045, if (ripe) .{ 120, 255, 150 } else warning, 0.95);
+    };
 
     for (1..9) |i| {
         const back = @as(f32, @floatFromInt(i)) * 0.022;
+
+        if (back > p.leg or s.strike.active) break;
+
         const was = p.pos.sub(p.vel.scale(back)).sub(.{ .y = p.gravity * back * back * 0.5 });
 
-        sprite(fx, v, was, 0.62 - back * 2.2, col, 0.5 - back * 2.2);
+        sprite(fx, v, was, (0.62 - back * 2.2) * (1 + 0.4 * s.force), if (s.force > 0.6) .{ 255, 210, 110 } else col, 0.5 - back * 2.2);
     }
 
-    sprite(fx, v, p.pos, 1.15, col, 0.55);
+    sprite(fx, v, p.pos, 1.15 + 0.5 * s.force, col, 0.55);
 }
 
 fn clash(fx: Fx, v: View, s: parry.Spark) void {

@@ -746,11 +746,13 @@ fn tennisMatches(duel: bool) !void {
     jobs.enabled = false;
     tennis.on = true;
     tennis.duel = duel;
+    tennis.auto = true;
     game_mod.team_mode = .tdm3;
 
     defer {
         tennis.on = false;
         tennis.duel = false;
+        tennis.auto = false;
         game_mod.team_mode = .ffa;
         game_mod.difficulty = level;
     }
@@ -770,7 +772,7 @@ fn tennisMatches(duel: bool) !void {
         tennis.start(g);
 
         const search_ms = (clock() - looking) * 1000;
-        var con: game_mod.Controls = .{};
+        const con: game_mod.Controls = .{};
         var tick: u32 = 0;
         var points: u32 = 0;
         var hits: u32 = 0;
@@ -781,10 +783,6 @@ fn tennisMatches(duel: bool) !void {
         const start = clock();
 
         while (tick < 60 * 600 and g.match_phase != .results) : (tick += 1) {
-            con.fire_pressed = false;
-
-            if (tennis.ball(g)) |p| con.fire_pressed = tennis.urgent(g) > 0 and p.pos.distance(g.player.center()) < 2.6;
-
             const before = tennis.state.hits;
             const view = g.view();
 
