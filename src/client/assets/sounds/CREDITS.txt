@@ -12,7 +12,6 @@ Gunshots (gun_*.ogg and the *_far versions)
   gun_hand_cannon    Colt 1911 .45 (A_42P)
   gun_wheelgun       Smith & Wesson 642 revolver .38 (V_27P)
   gun_buzz           Carl Gustav M45 9mm (G_31P)
-  gun_hornet         Bersa .380 (F_47P)
   gun_whip           Colt 1911 .45, second take (A_42P)
   gun_liner          AR-15 5.56 (D_32P)
   gun_brick          AK-47 7.62x39 (C_28P)
@@ -22,7 +21,6 @@ Gunshots (gun_*.ogg and the *_far versions)
   gun_relic          Winchester Model 1894 .32 (L_23P)
   gun_marksman       Mosin Nagant 7.62x54 (M_21P)
   gun_tapper         Norinco SKS, second take (U_14P)
-  gun_hush           Ruger Mark III .22, pitched down and low-passed (R_35P)
   gun_longshot       Tikka T3 .30-06 (W_29P)
   gun_ranger         Arisaka (E_25P)
   gun_farsight       Springfield 1917 .30-06 (B_24P)
@@ -55,20 +53,17 @@ Spinner motor (spin_up, spin_down)
   "drill long" from "68 Workshop Sounds" by bart, CC0 1.0
   https://opengameart.org/content/68-workshop-sounds
 
-Blades and chain (swing_*, hit_*)
-  swing_edge, swing_machete, swing_scimitar, swing_chain: swishes 10, 7, 1, 3 and 8
-    "Swishes Sound Pack" by artisticdude, CC0 1.0
-    https://opengameart.org/content/swishes-sound-pack
-  swing_scimitar, hit_edge, hit_scimitar: sword.3 and sword.6
+Blades and chain hits (hit_*)
+  hit_edge, hit_scimitar: sword.3 and sword.6
     "20 Sword Sound Effects (Attacks and Clashes)" by StarNinjas, CC0 1.0
     https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
-  swing_edge, hit_edge: knife-unsheathe-02 and 03
+  hit_edge: knife-unsheathe-02 and 03
     "Fantasy Weapons and Apparel SFX Library" by Jan Schupke, CC0 1.0
     https://opengameart.org/content/fantasy-weapons-and-apparel-sfx-library
   hit_machete, hit_scimitar: machete_vs_spatula 5 and 10
     "Machete vs. Spatula" by CYBERDEViL, CC0 1.0
     https://opengameart.org/content/machete-vs-spatula
-  swing_chain, hit_chain: chain_01, 02 and 03
+  hit_chain: chain_01, 02 and 03
     "80 CC0 RPG SFX" by rubberduck, CC0 1.0
     https://opengameart.org/content/80-cc0-rpg-sfx
   The hit sounds also layer punch and thwack, listed under race combat sounds.
@@ -98,7 +93,7 @@ Revolver reload (rev_open, rev_load, rev_close, rev_cock)
   rev_close (bolt_close, mag_slap), rev_cock (bolt_open, bolt_close)
 
 Race combat sounds
-  punch (hit26), kick (hit07, pitched down), thwack (hit34), grab (hit02, low-passed)
+  punch (hit26), kick (hit07, pitched down), thwack (hit34)
     "37 hits/punches" by Independent.nu, CC0 1.0
     https://opengameart.org/content/37-hitspunches
 
@@ -120,14 +115,123 @@ Footsteps, bullet impacts, glass and water
     https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
   Each file holds several equal-length takes in a row; audio.zig cuts them apart when it loads.
 
-All other sounds were in the game before this file was written; they were only re-levelled.
+Energy guns, swings, clashes, interface, crashes, doors, tyres and nitro
+  Cut, layered, filtered and pitched from real recordings only: no oscillators, notes or instruments.
+  The sources are listed after the files.
+
+  gun_prism          AR-15, 9mm, welding arc, Tesla spark, cannon
+  gun_needle         Ruger .22, 9mm, Tesla spark, sparkler, cannon
+  gun_redline        9mm, Colt 1911, taser, welding arc, cannon
+  gun_twinrail       Colt 1911 twice, 9mm, ship welding arc, Tesla spark, cannon
+  gun_spark          Bersa .380, AR-15, Tesla sparks, welding arc, cannon
+  gun_scorch         torch cutting, sparkler, 9mm, welding arc
+  gun_murmur         Ruger .22 low-passed, 9mm, steam, welding arc
+  gun_lancet         Tikka .30-06, Springfield, ship welding arc, steam, Tesla spark, cannon
+  gun_harrow         Arisaka, Benelli Nova, taser, arc furnace, sparkler, cannon
+  gun_quartet        Benelli Nova, AK-47, ship welding arc, four Tesla sparks, cannon
+  gun_coil           Mosin Nagant, Springfield, signal relay, metal_hit_01, welding arc, Tesla spark, cannon
+  gun_zenith         Springfield, Tikka .30-06, arc furnace, welding arc, Tesla spark, sparkler, cannon
+  laser_far          AR-15 mid (D_24P), Springfield mid (B_16P), welding arc
+  heavy_far          Mosin Nagant mid (M_26P), Winchester Model 12 mid (K_17P), arc furnace, cannon
+  zenith_charge      arc furnace, welding arc, taser, signal relay
+  coil_charge        welding arc, ship welding arc, circuit breaker
+  cell_out           signal relay, circuit breaker, steam, metal_slam_01
+  cell_in            chain welding machine, signal relay, switch_01, slam_04, Tesla spark
+  cell_ready         click46, circuit breaker, welding arc
+  vent               signal relay, steam, tyre, sparkler
+  laser_hit          Tesla spark, sparkler, hit_03
+  parry              sabre, mace and axe on a Norse sword, metal_slam_01
+  clash1, clash2, clash3, clash4
+                     sabre, axe and mace on a Norse sword, hit34
+  block              mace on sabre, metal_hit_01, hit26
+  blunt              mace on Norse sword, hit07, metal_slam_01
+  slash              axe on Norse sword, sword-knife-clash-22, hit34
+  headshot           mace on sabre, hit_02, hit26, hammer_03
+  swing1, swing2, swing3, swing4
+                     misc_02, sword-knife-clash-20, 24, 22 and 23
+  swing_edge         misc_02, knife-unsheathe-02
+  swing_machete      misc_02
+  swing_scimitar     misc_02, sword-knife-clash-24
+  swing_chain        misc_02, chain_01
+  tyre_pop           balloon pop, 9mm, tyre
+  tyre_hiss          tyre
+  nitro              torch cutting, steam, tyre
+  fireball           torch cutting, sparkler
+  crash              slam_01, metal_sheet_03, bfh1_glass_breaking_01
+  crash_metal        metal_hit_01, metal_sheet_06, slam_03, metal_falling_01
+  door_open          door_open_01, door_04
+  door_close         door_close_04, metal_close_01, door_05
+  grab               arrow-grab-from-quiver-01, quiver-leather-squeeze-02, hit02
+  pickup             belt-buckle-05, arrow-grab-from-quiver-01
+  ui_hover           click.1
+  ui_click           click57
+  ui_back            click34
+  ui_toast           light switch on and off
+  ui_error           switch_01, switch_02, hammer_01
+  hitmark            click1, Tesla spark
+  dry                click80, click34
+
+  Gunshots: "The Free Firearm Sound Library", listed at the top, CC0 1.0
+  Swords, sabres, maces and axes
+    "Medieval sound effects - Weapon impacts" by Ben Jaszczak and Brian Nelson
+    (Still North Media), CC0 1.0
+    https://opengameart.org/content/medieval-sound-effects-weapon-impacts
+  Tesla spark: "Electricity Sound Effects" (spark.wav) by BMacZero, CC0 1.0
+    https://opengameart.org/content/electricity-sound-effects-0
+  Taser: "Real Foley SFX: 20 recorded sounds" (Taser_Zap), CC BY 4.0, changed
+    Sound effects by DailySounds (dailysounds.org)
+    https://opengameart.org/content/real-foley-sfx-20-recorded-sounds
+  Circuit breaker: "SFX - Circuit breaker" by CleytonKauffman, CC0 1.0
+    https://opengameart.org/content/sfx-circuit-breaker
+  Balloon pop: "Balloon Sounds" by AntumDeluge, pop recorded by Gniffelbaf, CC0 1.0
+    https://opengameart.org/content/balloon-sounds
+  Light switch: "Light Switch Turn On And Off SFX" by FunnyDude, CC0 1.0
+    https://opengameart.org/content/light-switch-turn-on-and-off-sfx-0
+  click.1: "10 Clicks and Switches" by StarNinjas, CC0 1.0
+    https://opengameart.org/content/10-clicks-and-switches
+  click1, click34, click46, click57, click80: "87 Clickety Clips" by OwlishMedia, CC0 1.0
+    https://opengameart.org/content/87-clickety-clips
+  sword-knife-clash, knife-unsheathe, arrow-grab, quiver-leather, belt-buckle
+    "Fantasy Weapons and Apparel SFX Library" by Jan Schupke, CC0 1.0 (linked above)
+  hit02, hit07, hit26, hit34: "37 hits/punches" by Independent.nu, CC0 1.0 (linked above)
+  slam_01, slam_03, slam_04, door_close_04: "100 CC0 SFX" by rubberduck, CC0 1.0
+    https://opengameart.org/content/100-cc0-sfx
+  misc_02, metal_hit_01, hit_02, hit_03, switch_01, switch_02, door_04, door_05
+    "100 CC0 SFX #2" by rubberduck, CC0 1.0 (linked above)
+  metal_slam_01, metal_sheet_03 and 06, metal_falling_01, metal_close_01, door_open_01, hammer_01 and 03
+    "100 CC0 metal and wood SFX" by rubberduck, CC0 1.0 (linked above)
+  bfh1_glass_breaking_01: "75 CC0 breaking / falling / hit sfx" by rubberduck, CC0 1.0 (linked above)
+  chain_01: "80 CC0 RPG SFX" by rubberduck, CC0 1.0 (linked above)
+  Cannon: cannon_02 from "25 CC0 bang / firework SFX" by rubberduck, CC0 1.0 (linked above)
+
+  horn: "Car Horn" by 15HPanska_Ruttner_Jan, CC0 1.0
+    https://commons.wikimedia.org/wiki/File:Car_Horn.wav
+  parry_swing, parry_bullet, parry_grenade, parry_rocket, drone_zap: layered from the recordings
+    listed in this file
+
+  "Work With Sounds" field recordings, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+  All of them were cut, filtered, pitched and layered.
+    Welding arc, arc furnace, torch cutting, steam, sparkler
+      Work With Sounds / Technical Museum of Slovenia
+      https://commons.wikimedia.org/wiki/File:WWS_Welding.ogg
+      https://commons.wikimedia.org/wiki/File:WWS_UHPfurnace.ogg
+      https://commons.wikimedia.org/wiki/File:WWS_Torchcuttingmachine.ogg
+      https://commons.wikimedia.org/wiki/File:WWS_SteamlocomotiveS06-018Steamrelease.ogg
+      https://commons.wikimedia.org/wiki/File:WWS_Sparklers.ogg
+    Ship welding arc, signal relay
+      Work With Sounds / Torsten Nilsson
+      https://commons.wikimedia.org/wiki/File:WWS_Weldingonshipinfloatingdrydock.ogg
+      https://commons.wikimedia.org/wiki/File:WWS_Relaybasedinterlockingforrailwayoperation.ogg
+    Tyre
+      Work With Sounds / La Fonderie
+      https://commons.wikimedia.org/wiki/File:WWS_Thetyreisdeflated.ogg
+    Chain welding machine
+      Work With Sounds / Konrad Gutkowski
+      https://commons.wikimedia.org/wiki/File:WWS_Handweldingmachine.ogg
+
+These files were in the game before this file was written, so their source is not recorded. They were
+only re-levelled: bot_down, bot_hit, boom1, boom2, bounce, engine, fire_blast, hurt, jump, land, skid,
+step_sand_*, step_stone_*, switch, tank_engine.
 
 Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
 Mono Ogg Vorbis, 44.1 kHz for guns, blades and reloads, 22.05 kHz for the rest.
-
-tyre_hiss and tyre_pop are generated for this game with ffmpeg tone and noise sources.
-
-gun_prism, gun_twinrail, gun_spark, gun_scorch, gun_murmur, gun_needle, gun_zenith, gun_coil,
-gun_quartet, gun_redline, gun_lancet, gun_bulwark, gun_harrow,
-laser_far, heavy_far, zenith_charge, coil_charge, cell_out, cell_in, cell_ready, vent and laser_hit
-are generated for this game by tools/sounds/energy.py.

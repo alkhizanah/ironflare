@@ -16,7 +16,6 @@ const enginemodel = @import("enginemodel.zig");
 const dronesound = @import("dronesound.zig");
 const soundfx = @import("soundfx.zig");
 const soundrec = @import("soundrec.zig");
-const parry_mod = @import("parry.zig");
 const dronemode = @import("dronemode.zig");
 const energy = @import("energy.zig");
 
@@ -466,7 +465,7 @@ fn load() void {
     var buf: [512]u8 = undefined;
 
     for (std.enums.values(Clip), 0..) |c, i| {
-        if (c == .horn or c == .shift_pop or c == .low_thump or c == .drone_zap or c == .drone_launch or c == .water_splash or c == .parry_swing or c == .parry_bullet or c == .parry_grenade or c == .parry_rocket) continue;
+        if (c == .shift_pop or c == .low_thump or c == .drone_launch or c == .water_splash) continue;
 
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
@@ -482,17 +481,11 @@ fn load() void {
         fillBank(c, &banks[i], wave);
     }
 
-    hornSound();
     synthClip(.shift_pop, enginemodel.fillPop, 0.09, 1);
     synthClip(.low_thump, enginemodel.fillThump, 0.7, 0.9);
-    synthClip(.drone_zap, dronesound.fillZap, 0.14, 0.8);
     synthClip(.drone_launch, dronesound.fillLaunch, 0.6, 0.9);
     synthClip(.water_splash, @import("watersound.zig").fill, 0.34, 0.92);
     synthClip(.whizz, soundfx.fillWhizz, 0.16, 0.9);
-    synthClip(.parry_swing, parry_mod.fillSwing, 0.24, 0.7);
-    synthClip(.parry_bullet, parry_mod.fillBullet, 0.36, 0.9);
-    synthClip(.parry_grenade, parry_mod.fillGrenade, 0.62, 0.95);
-    synthClip(.parry_rocket, parry_mod.fillRocket, 0.85, 1);
     drone_whine = synthLoop(dronesound.fillWhine, 2);
     drone_other = synthLoop(dronesound.fillWhineFar, 3);
     const motor_bytes = pcmLoop(&buf, "sounds/engine.ogg", 5);
@@ -554,43 +547,6 @@ fn fillBank(c: Clip, bank: *Bank, wave: rl.Wave) void {
     bank.own = split[0];
 
     while (bank.count < split[0] + split[1]) : (bank.count += 1) bank.sounds[bank.count] = rl.LoadSoundAlias(bank.sounds[bank.count % bank.takes]);
-}
-
-fn hornSound() void {
-    const rate = 22050;
-    const frames = rate / 2;
-    const samples = std.heap.page_allocator.alloc(i16, frames) catch return;
-    defer std.heap.page_allocator.free(samples);
-
-    for (samples, 0..) |*out, n| {
-        const t = @as(f32, @floatFromInt(n)) / rate;
-        const attack = math01(t / 0.012);
-        const release = math01((0.5 - t) / 0.06);
-        var tone: f32 = 0;
-
-        for ([_]f32{ 370, 466 }) |f| {
-            var k: f32 = 1;
-
-            while (k <= 5) : (k += 1) tone += @sin(std.math.tau * f * k * t) / k;
-        }
-
-        const shaped = std.math.tanh(tone * 0.9) * attack * release;
-
-        out.* = @intFromFloat(shaped * 0.8 * 32767);
-    }
-
-    const wave: rl.Wave = .{ .frameCount = frames, .sampleRate = rate, .sampleSize = 16, .channels = 1, .data = samples.ptr };
-    const base = rl.LoadSoundFromWave(wave);
-
-    if (base.frameCount == 0) return;
-
-    const bank = &banks[@backingInt(Clip.horn)];
-
-    bank.sounds[0] = base;
-    bank.sounds[1] = rl.LoadSoundAlias(base);
-    bank.count = 2;
-    bank.own = 2;
-    bank.length = 0.5;
 }
 
 const rain_gain: f32 = 0.18;

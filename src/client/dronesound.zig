@@ -66,23 +66,6 @@ pub fn fillWhineFar(out: []f32, rate: f32) void {
     motors(out, rate, 190, 4.5, 1.3);
 }
 
-pub fn fillZap(out: []f32, rate: f32) void {
-    var seed: u32 = 0x1234567;
-    var p: f32 = 0;
-    var low: f32 = 0;
-    const n: f32 = @floatFromInt(out.len);
-
-    for (out, 0..) |*s, i| {
-        const t = @as(f32, @floatFromInt(i)) / n;
-        const f = 1800 * @exp(-t * 3.2) + 260;
-        const env = @exp(-t * 6) * @min(1, t * 80);
-
-        p = @mod(p + f / rate, 1);
-        low += (noise(&seed) - low) * 0.3;
-        s.* = (@sin(std.math.tau * p) * 0.7 + (2 * p - 1) * 0.25 + low * 0.35 * @exp(-t * 14)) * env;
-    }
-}
-
 pub fn fillLaunch(out: []f32, rate: f32) void {
     var seed: u32 = 0x7654321;
     var low: f32 = 0;
