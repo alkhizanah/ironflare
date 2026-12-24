@@ -108,13 +108,14 @@ def loft(rings, cols, top=None, apex=None, cast=True, smooth=False):
     return part
 
 
-def mound(at, rx, ry, h, seed=0, col="snow", d=None, n=10, jit=0.07):
+def mound(at, rx, ry, h, seed=0, col="snow", d=None, n=10, jit=0.07, coarsest=0):
     if d is not None and ak.LOD > d:
         return Part()
 
     x, y, z = at
-    n = (n, 7, 5)[ak.LOD]
-    steps = (((1.0, 0.0), (0.82, 0.55), (0.47, 0.9)), ((1.0, 0.0), (0.7, 0.72)), ((1.0, 0.0), (0.6, 0.8)))[ak.LOD]
+    level = max(ak.LOD, coarsest)
+    n = (n, 7, 5)[level]
+    steps = (((1.0, 0.0), (0.82, 0.55), (0.47, 0.9)), ((1.0, 0.0), (0.7, 0.72)), ((1.0, 0.0), (0.6, 0.8)))[level]
     rings = [ring(rx * k, ry * k, z + h * q, n, seed + j, jit if j else jit * 0.5, x, y, j * 0.3) for j, (k, q) in enumerate(steps)]
 
     return loft(rings, [col] * len(rings), apex=(x + rx * 0.05, y, z + h), smooth=True)
@@ -203,11 +204,14 @@ def pad(x0, y0, x1, y1, z, h, col="snow", seed=0, d=None, bevel=None, jit=0.06):
     return loft(rings, ["snow_s" if col == "snow" else col] + [col] * 3, apex=(cx, cy, z + h * 1.13))
 
 
-def drift(x0, x1, y, depth, h, seed=0, d=None):
+def drift(x0, x1, y, depth, h, seed=0, d=None, bank=False):
     part = Part()
 
     if d is not None and ak.LOD > d:
         return part
+
+    if bank and ak.LOD > 0:
+        return snow_bank(x0, x1, y, depth, h)
 
     n = max(2, int((x1 - x0) / 0.8)) if ak.LOD == 0 else 2
     r = random.Random(seed + 5)
@@ -230,6 +234,22 @@ def drift(x0, x1, y, depth, h, seed=0, d=None):
 
     part += poly(rows[0], "snow_s", out=(-1, 0, 0))
     part += poly(rows[n], "snow_s", out=(1, 0, 0))
+
+    return part
+
+
+def snow_bank(x0, x1, y, depth, h):
+    def at(s, t, z):
+        return V(((x0 + x1) / 2 + s * (x1 - x0) / 2, y - t * (depth + 0.06), h * z))
+
+    foot = [at(-1, 0.35, 0), at(-0.62, 0.9, 0), at(0, 1.0, 0), at(0.6, 0.86, 0), at(1, 0.3, 0)]
+    crest = [at(-0.58, 0.42, 0.62), at(0.02, 0.46, 0.84), at(0.55, 0.4, 0.6)]
+    back = [at(-0.66, 0, 0.6), at(0.02, 0, 0.8), at(0.64, 0, 0.56)]
+    pts = foot + crest + back
+    part = Part()
+
+    for tri in ((0, 1, 5), (1, 2, 6), (1, 6, 5), (2, 3, 6), (3, 7, 6), (3, 4, 7), (5, 6, 9), (5, 9, 8), (6, 7, 10), (6, 10, 9), (0, 5, 8), (4, 10, 7)):
+        part.append(ak.Poly([pts[i] for i in tri], "snow" if min(tri) > 4 else "snow_s", True))
 
     return part
 

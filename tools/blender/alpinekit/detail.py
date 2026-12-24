@@ -38,6 +38,7 @@ RECT.update(
     rail=(768, 576, 256, 96), liftglass=(768, 672, 128, 96), firn=(896, 672, 128, 96),
 )
 THIN = (32, 64)
+LOG_HOUSES = {"barn", "cabin", "logcabin"}
 GUTTER = {name: 1.5 if w > 200 and h in THIN else 4 for name, (_, _, w, h) in RECT.items()}
 
 
@@ -636,7 +637,7 @@ def material(mesh, face):
             return "flame"
         if name == "base" and face["area"] > 7 and abs(face["n"][1]) < .3:
             return "greywood"
-        if name == "base" and 3 < face["mid"][1] < 5.2 and abs(face["n"][2]) > .9 and abs(face["mid"][0]) < 3.6 and .4 < face["size"][1] < .6:
+        if name == "base" and tone @ LUMA < 200 and 3 < face["mid"][1] < 5.2 and abs(face["n"][2]) > .9 and abs(face["mid"][0]) < 3.6 and .4 < face["size"][1] < .6:
             return "greywood"
         if spread < 34 and tone @ LUMA < 176:
             return "steel"
@@ -696,6 +697,15 @@ def timber(mesh, face, now, role):
         face["bevel"] = True
         place(mesh, ids, name, window(u, 5., seed), np.full(len(ids), .085))
         recolor(mesh, face, level * .9, hue, warm)
+    elif mesh.level and mesh.name in LOG_HOUSES and .18 < width < .9 and .02 < -face["n"][1] < .12:
+        place(mesh, ids, "log", window(u, max(4., 17 * width), hashed(*mid, 6)), .08 + .84 * (v - v.min()) / width)
+        recolor(mesh, face, now["log"] @ LUMA * 1.06, hue)
+    elif mesh.level == 2 and mesh.name in LOG_HOUSES and width >= .9 and .001 < -face["n"][1] < .02:
+        x, y, w, h = RECT["board0"]
+        boards = min(6, max(2, round(width / .4)))
+        mesh.uv[ids, 0] = np.rint((x + 2 + window(u, 17 * width / boards, hashed(*mid, 6)) * (w - 4)) * 65535 / SIZE)
+        mesh.uv[ids, 1] = np.rint((y + 1.5 + (v - v.min()) / width * (boards * h - 3)) * 65535 / SIZE)
+        recolor(mesh, face, now["board0"] @ LUMA * 1.1, hue)
     elif length < .36 and width > .035 and length < 2.3 * width and face["flat"]:
         place(mesh, ids, "cut", .5 + (u - u.mean()) / .42, .5 + (v - v.mean()) / .42)
         recolor(mesh, face, (now["cut"] @ LUMA) * 1.04, hue, warm)
@@ -836,14 +846,13 @@ def dress(mesh, means, now):
             face["round"] = "rock"
             place(mesh, ids, "rock", *map(held, ground(mesh, face, extent), (1.7, 1.15)))
             recolor(mesh, face, now["rock"] @ LUMA * .93, None, .35)
+        elif role == "snow" and mesh.name == "fort" and len(ids) == 4:
+            place(mesh, ids, "snow", held(window(u, 3.25, seed), 1.0), .5 + (v - v.mean()) / 1.63)
+            recolor(mesh, face, now["snow"] @ LUMA * .985, None, .9)
         elif role == "snow":
-            if mesh.name == "fort" and face["flat"] and len(ids) == 4:
-                place(mesh, ids, "firn", (u - u.min()) / max(length, 1e-6), (v - v.min()) / max(width, 1e-6))
-                recolor(mesh, face, now["firn"] @ LUMA, None, .9)
-            else:
-                face["round"] = "snow"
-                place(mesh, ids, "snow", *face["drift"])
-                recolor(mesh, face, now["snow"] @ LUMA * .985, None, .9)
+            face["round"] = "snow"
+            place(mesh, ids, "snow", *face["drift"])
+            recolor(mesh, face, now["snow"] @ LUMA * .985, None, .9)
         elif role == "flame":
             top = np.clip(pts[:, 1] / max(mesh.points[:, 1].max(), .1), 0, 1)[:, None]
             place(mesh, ids, "paint", .5 + .04 * (u - u.mean()), .5 + .04 * (v - v.mean()))

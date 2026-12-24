@@ -166,6 +166,12 @@ const Work = struct {
             return ok;
         }
 
+        if (matlib.paintWear(l, top)) {
+            shrink(pixels, 1);
+
+            return true;
+        }
+
         const half = pixels[side * side ..][0 .. size * size];
 
         matlib.paint(l, half);

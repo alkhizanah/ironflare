@@ -7,6 +7,9 @@ zig=~/.local/opt/zig-x86_64-linux-0.17.1/zig
 
 env PATH=/usr/bin:/bin OUT="$props" ONLY="${ONLY:-}" blender -b --factory-startup --python-exit-code 1 --python "$root/tools/blender/islandkit/build.py" 2>&1 | grep -E "^BUILT|Error|Traceback|File \""
 
+python3 "$root/tools/blender/islandkit/nets.py" "$props"
+python3 "$root/tools/blender/islandkit/seat.py" "$props" "$props"
+
 du -sh "$props"
 cd "$root"
 

@@ -3,6 +3,7 @@
 Run python3 tools/blender/vegetation/plant_cards.py SOURCE_PROPS OUTPUT_PROPS [kind ...].
 SOURCE_PROPS holds the finished kits before the card pass. Pots, soil, planks and
 trunks are kept from it together with their AO. OUTPUT_PROPS must be another folder.
+Finished kits work too: their solid part and soil stay as they are and only the plants grow again.
 """
 
 import argparse
@@ -108,6 +109,7 @@ class Cards:
         self.rng = np.random.default_rng(seed)
         self.box = box
         self.loose = False
+        self.stems = 0
         self.parts = [[] for _ in range(5)]
 
     def add(self, p, n, uv, rgb, ao, faces):
@@ -182,6 +184,30 @@ class Cards:
             faces = faces[:, ::-1]
         self.add(p, n, uv, np.full((5, 3), 255 * shade * rng.uniform(0.92, 1.0)), np.full(5, 240), faces)
 
+    def bloom(self, name, middle, out, size, *, cup=0.35, folded=False, shade=1.0, turn=None, hue=(1.0, 1.0, 1.0)):
+        rng = self.rng
+        out = unit(np.asarray(out, float))
+        side = unit(np.cross(out, [0.31, 0.2, 0.93]))
+        up = np.cross(out, side)
+        turn = rng.uniform(0, 2 * np.pi) if turn is None else turn
+        q = np.array([(0.0, 0.0)] + [(np.cos(turn + k * np.pi / 2), np.sin(turn + k * np.pi / 2)) for k in range(4)])
+        x, y, w, h = plant_sheet.CELLS[name]
+        spin = np.array([(0, 0), (-1, -1), (1, -1), (1, 1), (-1, 1)]) * 0.5
+        uv = (np.array([x + w / 2, y + h / 2]) + spin * [w - 1, h - 1]) / plant_sheet.SIZE
+        ray = q[:, :1] * side + q[:, 1:] * up
+        p = np.asarray(middle) + size / 2 * 1.414 * ray
+        lift = np.array([-0.5, 0.5, 0.5, 0.5, 0.5]) if not folded else np.array([0, -0.6, 0.6, -0.6, 0.6])
+        p += lift[:, None] * out * size * cup
+        p = self.fit(p)
+        n = unit(out + 0.20 * UP - np.sign(cup) * min(abs(cup) * 1.5, 0.75) * ray * (np.abs(lift) > 0)[:, None])
+        light = np.array([0.80, 1.0, 1.0, 1.0, 1.0])
+        faces = np.array([(1, 2, 3), (1, 3, 4)] if folded else [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 1)])
+        cross = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]]).sum(0)
+        if cross @ out < 0:
+            faces = faces[:, ::-1]
+        rgb = np.clip(255 * shade * light[:, None] * np.asarray(hue), 0, 255)
+        self.add(p, n, uv, rgb, np.array([208, 240, 240, 240, 240]), faces)
+
     def ribbon(self, name, root, heading, length, *, pieces=3, rise=1.15, droop=1.7, fold=0.30, shade=1.0, twist=0.0, width=1.0):
         rng = self.rng
         cuts, half = stations(name, pieces)
@@ -222,6 +248,14 @@ class Cards:
         ao = np.rint(np.clip(np.repeat(np.linspace(12, 15, pieces + 1), 3), 7, 15)) * 16
         self.add(p, n, self.texels(name, uv[:, 0], uv[:, 1], mirror), rgb, ao, faces)
 
+    def stem(self, foot, tip, wide):
+        x, y, w, h = plant_sheet.CELLS["sunleaf"]
+        side = unit(np.cross(tip - foot, [0.31, 0.2, 0.93])) * wide
+        p = self.fit(np.array([foot - side, foot + side, tip]))
+        uv = (np.array([x + w / 2, y + h * 0.55]) + np.array([[-3, 0], [3, 0], [0, -6]])) / plant_sheet.SIZE
+        n = np.tile(unit(UP + 0.6 * np.cross(side, tip - foot) / wide), (3, 1))
+        self.add(p, n, uv, np.array([[150] * 3, [150] * 3, [225] * 3]), np.array([176, 176, 224]), np.array([(0, 1, 2)]))
+
     def fill(self):
         points = np.array(self.parts[0])
         low, high = points.min((0, 1)), points.max((0, 1))
@@ -244,8 +278,20 @@ def read(path):
     data = path.read_bytes()
     size = struct.unpack_from("<I", data, 12)[0]
     doc = json.loads(data[20 : 20 + size])
-    (primitive,) = doc["meshes"][0]["primitives"]
+    primitives = doc["meshes"][0]["primitives"]
+    scale = doc["nodes"][0].get("scale", [1, 1, 1])[0]
+    parts, used = [], 1
+    for primitive in primitives:
+        count = doc["accessors"][primitive["attributes"]["POSITION"]]["count"]
+        part = surface(path, data, doc, size, primitive, used)
+        part["p"] = part["p"] * scale
+        part["plants"] = np.full(len(part["p"]), doc["materials"][primitive.get("material", 0)].get("name") == "plants")
+        parts.append(part)
+        used += count
+    return {k: np.concatenate([part[k] for part in parts]) for k in parts[0]}
 
+
+def surface(path, data, doc, size, primitive, used):
     def fetch(index):
         a = doc["accessors"][index]
         view = doc["bufferViews"][a["bufferView"]]
@@ -260,7 +306,7 @@ def read(path):
     faces = fetch(primitive["indices"]).astype(int).reshape(-1, 3)
     raw = {k: fetch(i) for k, i in primitive["attributes"].items()}
     sidecar = path.with_suffix(".ao")
-    ao = np.frombuffer(sidecar.read_bytes(), "u1")[1:] if sidecar.exists() else np.full(len(raw["POSITION"]), 240)
+    ao = np.frombuffer(sidecar.read_bytes(), "u1")[used : used + len(raw["POSITION"])] if sidecar.exists() else np.full(len(raw["POSITION"]), 240)
     uv = raw.get("TEXCOORD_0", np.zeros((len(raw["POSITION"]), 2)))
     colour = raw["COLOR_0"]
     if colour.shape[1] == 3:
@@ -425,23 +471,38 @@ def bury(cards, old, name, level):
     return plank
 
 
+TONES = (("rose", "pink"), ("rose", "rose"), ("gold", "cream"), ("pink", "rose"))
+SPOTS = ((0.02, 0.10, 1.00), (0.52, 0.30, 0.86), (0.60, 2.55, 0.90), (0.56, 4.55, 0.82), (0.98, 1.45, 0.56), (0.96, 3.55, 0.60), (1.00, 5.60, 0.50), (1.02, 0.35, 0.44), (0.72, 3.05, 0.30))
+
+
 def garden(cards, old, level, name, plan):
     from suburb import GARDENS, SOIL
 
-    count, size, flat = plan[level]
-    rng, soil = cards.rng, SOIL[name]
-    reach = 0.080 if name == "planter" else 0.085
+    cups, folds, leaves, whole, size = plan[level]
+    soil = SOIL[name]
+    top = cards.box[1][1] - 0.012
+    reach = np.array([0.098, 0, 0.088])
     for i, (x, z) in enumerate(GARDENS[name]):
-        root = np.array([x, soil - 0.008, z])
-        tone = ("bed_a", "bed_b")[(i + (i // 3)) % 2]
+        cards.rng = rng = np.random.default_rng(911 + i)
+        root = np.array([x, soil - 0.004, z])
         turn = i * 1.31 + 0.4
-        for k in range(count):
-            d = polar(turn + k * GOLDEN)
-            ring = 0.0 if count == 1 else np.sqrt((k + 0.3) / count)
-            long = size * rng.uniform(0.92, 1.08) * (1.0 - 0.18 * ring)
-            foot = root + d * ring * [reach, 0, reach * 0.75]
-            look = polar(turn + k * 2.0 + 0.3)
-            cards.card(tone, foot, UP - 0.32 * look + d * 0.25 * ring, look + 0.32 * UP, long, roll=0.10, fold=0.22, bend=0.10, floor=soil - 0.004, flat=flat, deep=(0.90, 0.16), centre=root - 0.10 * UP)
+        for k, (ring, a, high) in enumerate(SPOTS[: cups + folds]):
+            d = polar(turn + a + rng.uniform(-0.2, 0.2))
+            wide = size * rng.uniform(0.88, 1.12)
+            tilt = 0.18 + 0.85 * ring * rng.uniform(0.7, 1.15)
+            tone = rng.uniform(0.88, 1.0)
+            hue = (1.0, rng.uniform(0.92, 1.0), rng.uniform(0.90, 1.0))
+            deep = rng.uniform(0.34, 0.52)
+            spin = rng.uniform(0, 6.28)
+            at = root + d * ring * reach
+            at[1] = soil + (top - soil) * (0.34 + 0.52 * high)
+            cards.bloom(TONES[i % 4][int(k % 4 == 1 or k == 6)], at, UP + d * tilt, wide, cup=deep, folded=k >= cups, shade=tone * (0.80 + 0.20 * high), turn=spin, hue=hue)
+            if k < cards.stems:
+                cards.stem(root + d * ring * 0.016, at - unit(UP + d * tilt) * wide * deep * 0.45, 0.0032)
+        for k in range(leaves):
+            d = polar(turn + 0.9 + k * 2 * np.pi / leaves)
+            long = rng.uniform(0.138, 0.152)
+            cards.card(("shrub_a", "camellia", "shrub_b")[k % 3], root - d * 0.022, UP * 0.78 + d, UP - 0.55 * d, long, roll=0.10, fold=0.42, bend=0.48, floor=soil + 0.004, flat=not whole, deep=(0.62, 0.40), centre=root - 0.06 * UP)
 
 
 def fern(cards, old, level):
@@ -468,7 +529,10 @@ def flower(cards, old, level):
         long = np.linalg.norm(tip - foot)
         ring = outline("stalk_a")
         cards.card(("stalk_a", "stalk_b")[i % 2], foot, axis, polar(turn + 1.1 + i), long / np.ptp(ring[:, 1]), roll=0.4, fold=0.0, bend=0.0, flat=True, deep=(0.74, 0.28))
-        cards.disc("arnica", tip, d * rng.uniform(0.35, 0.8) + UP, 0.092 * rng.uniform(0.9, 1.1), cup=0.16)
+        cup = (-0.30, 0.34, -0.26, 0.42, 0.36, -0.34, 0.50)[i]
+        size = (0.100, 0.092, 0.098, 0.084, 0.080, 0.094, 0.066)[i] * rng.uniform(0.95, 1.08)
+        hue = (1.0, rng.uniform(0.90, 1.0), rng.uniform(0.85, 1.0))
+        cards.bloom("arnica", tip, d * rng.uniform(0.30, 1.05) + UP, size, cup=cup, shade=rng.uniform(0.88, 1.0), hue=hue)
 
 
 def sage(cards, old, level):
@@ -502,11 +566,11 @@ def sunflower(cards, old, level):
     level = 2 if level == 6 else level
     rng = cards.rng
     for k, (x, y, r) in enumerate(HEADS):
-        out = np.array([0.12 * np.sign(x), 0.10, 1.0])
-        at = np.array([x, y, 0.085])
-        cards.disc("sun", at, out, r * 1.96, cup=0.10, turn=np.pi / 4, flat=level == 3)
+        out = np.array([(-0.22, 0.26, 0.08)[k], (0.12, -0.06, 0.20)[k], 1.0])
+        at = np.array([x, y, 0.012])
+        cards.disc("sun", at, out, r * 1.96, cup=0.20, turn=np.pi / 4, flat=level == 3)
         if level != 3:
-            cards.disc("sepals", at - unit(out) * 0.022, -out, r * 1.96, cup=-0.10, turn=np.pi / 4)
+            cards.disc("sepals", at - unit(out) * 0.022, -out, r * 1.96, cup=-0.20, turn=np.pi / 4)
         foot = np.array([x * 0.22, 0.0, 0.0])
         steps = np.linspace(0, 1, (6, 5, 4, 2)[level])[:, None]
         path = foot + (at - unit(out) * 0.03 - foot) * steps
@@ -524,8 +588,8 @@ def sunflower(cards, old, level):
 
 POTTED = ((58, 0.27), (42, 0.285), (28, 0.31), (20, 0.34))
 OLIVE = ((56, 0.325), (42, 0.345), (22, 0.41), (17, 0.43))
-PLANTER = {0: (9, 0.150, False), 1: (8, 0.155, False), 2: (6, 0.165, False), 3: (8, 0.150, True), 4: (6, 0.165, True), 5: (3, 0.17, True), 6: (8, 0.150, True)}
-BED = {0: (8, 0.150, False), 1: (7, 0.155, False), 2: (5, 0.165, True), 3: (3, 0.175, True), 4: (2, 0.18, True), 6: (4, 0.17, True)}
+BED = {0: (2, 5, 3, True, 0.085), 1: (2, 4, 3, True, 0.085), 2: (0, 3, 2, False, 0.10), 6: (0, 2, 2, False, 0.11)}
+PLANTER = {0: (4, 4, 3, True, 0.066), 1: (2, 6, 3, True, 0.066), 2: (0, 8, 4, False, 0.067), 3: (0, 5, 3, False, 0.078), 6: (0, 5, 3, False, 0.078)}
 KINDS = {
     "japan/bush": (bush, None),
     "japan/potted": (lambda c, o, n: crown(c, o, min(n, 3), "camellia", POTTED), leafy),
@@ -593,10 +657,23 @@ def build(source, target, kind):
         drop = np.ones(len(old["p"]), bool) if split is None else leafy(old) if split is leafy else petals(old)
         cards = Cards(sum(map(ord, kind)) * 31 + level, box)
         cards.loose = split is None
+        finished = old["plants"].any()
+        if finished:
+            drop = old["plants"]
         if split is leafy and not drop.any():
-            write(target / folder / file.name, old, None)
+            (target / folder).mkdir(parents=True, exist_ok=True)
+            for kept in (file, file.with_suffix(".ao")):
+                if kept.exists():
+                    (target / folder / kept.name).write_bytes(kept.read_bytes())
             continue
-        if split is leafy:
+        if finished:
+            twig = twigs(old, name)
+            cards.stems = int(twig.sum()) // 4
+            drop = drop | twig
+            earth = old["plants"] & soiled(old["uv"])
+            for row in np.nonzero(earth)[0]:
+                cards.add(*(old[k][row] for k in ("p", "n", "uv", "rgb", "ao")), np.array([(0, 1, 2)]))
+        elif split is leafy:
             drop = drop | bury(cards, old, name, level)
         solid = {k: v[~drop] for k, v in old.items()}
         grow(cards, old, level)
@@ -611,6 +688,20 @@ def build(source, target, kind):
         write(target / folder / file.name, solid if len(solid["p"]) else None, leaves)
         if name == "bush" and level == 0:
             impostor(target / folder / name, leaves)
+
+
+def soiled(uv):
+    x, y, w, h = plant_sheet.CELLS["soil"]
+    middle = uv.mean(1) * plant_sheet.SIZE
+    return (middle > [x, y]).all(1) & (middle < [x + w, y + h]).all(1)
+
+
+def twigs(old, name):
+    from suburb import GARDENS, SOIL
+
+    if name not in GARDENS:
+        return np.zeros(len(old["p"]), bool)
+    return ~old["plants"] & (old["p"][:, :, 1].max(1) > SOIL[name] + 0.006) & (np.abs(old["p"][:, :, 0]).max(1) < 0.44) & (np.abs(old["p"][:, :, 2]).max(1) < 0.14)
 
 
 def petals(old):

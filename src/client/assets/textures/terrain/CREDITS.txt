@@ -13,7 +13,7 @@ snow: Poly Haven snow_02 https://polyhaven.com/a/snow_02
 gravel: Poly Haven gravel_ground_01 https://polyhaven.com/a/gravel_ground_01
 sand: Poly Haven sand_01 https://polyhaven.com/a/sand_01
 frontier_sand: rubble painted by tools/blender/desert_race_road/rubble.py over Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks
-frontier_cliff: Poly Haven cliff_side https://polyhaven.com/a/cliff_side (turned, evened and recoloured by tools/blender/frontier/fr_ground_layers.py)
+frontier_cliff: Poly Haven cliff_side https://polyhaven.com/a/cliff_side (turned, evened and recoloured by tools/blender/frontier/fr_ground_layers.py; the colour sheet also uses Poly Haven marble_cliff_06, CC0)
 frontier_racewall: sandstone ledges painted by tools/blender/desert_race_road/strata.py over Poly Haven cliff_side https://polyhaven.com/a/cliff_side
 frontier_town: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks (stones thinned, boot marks and shade added by tools/blender/frontier/fr_ground_layers.py)
 dry_ground: Poly Haven dry_ground_rocks https://polyhaven.com/a/dry_ground_rocks

@@ -63,6 +63,7 @@ const ramp_x = [2]f32{ -26, 16 };
 const Rect = struct { x0: f32, z0: f32, x1: f32, z1: f32 };
 
 const Stack = struct { x: f32, z: f32, yaw: f32, n: u8, kind: K };
+const box_step: f32 = 2.54;
 
 const stacks = [_]Stack{
     .{ .x = -64, .z = -30, .yaw = 0, .n = 3, .kind = .box_green },
@@ -867,8 +868,8 @@ fn stackAt(b: *Builder, st: Stack) void {
 
     while (i < st.n) : (i += 1) {
         const fi: f32 = @floatFromInt(i);
-        const y = t.height(st.x, st.z) + fi * 2.59;
-        const wob = if (i > 0) b.rng.range(-0.03, 0.03) else 0;
+        const y = t.height(st.x, st.z) + fi * box_step;
+        const wob = if (i > 0) b.rng.range(-0.003, 0.003) else 0;
 
         structure(b, st.kind, boxSolids(st.kind), st.x, y, st.z, st.yaw + wob);
     }
@@ -1290,7 +1291,7 @@ fn boxStack(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
             const x = cx + o[0];
             const z = cz + o[1];
 
-            structure(b, k2, boxSolids(k2), x, t.height(x, z) + @as(f32, @floatFromInt(lvl)) * 2.59, z, yaw + (if (lvl > 0) b.rng.range(-0.03, 0.03) else 0));
+            structure(b, k2, boxSolids(k2), x, t.height(x, z) + @as(f32, @floatFromInt(lvl)) * box_step, z, yaw + (if (lvl > 0) b.rng.range(-0.003, 0.003) else 0));
         }
     }
 

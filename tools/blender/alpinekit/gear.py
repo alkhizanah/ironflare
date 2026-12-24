@@ -150,16 +150,12 @@ def net():
     return out + back
 
 
-def fort():
-    out = []
-    r = 1.0
-    h = 0.36
+def snow_blocks():
     span = math.radians(280)
     start = math.radians(-50)
+    n = 6
 
     for j in range(3):
-        n = 6
-
         for i in range(n):
             if j % 2 and i == n - 1:
                 continue
@@ -173,17 +169,61 @@ def fort():
             a = start + span * (i + (0.5 if j % 2 else 0.0)) / n
             b = a + span / n - 0.03
             m = (a + b) / 2
-            w = 2 * math.sin((b - a) / 2) * (r + 0.05)
-            col = pick(("snow", "snow_s", "snow_w", "snow_d"), i, j, 3)
-            part = box(-w / 2, -0.19, 0.0, w / 2, 0.19, h - 0.02 if ak.LOD < 2 else 1.06, col, top="snow_w" if j == 2 else "snow")
-            part.rot(math.degrees(m) + 90).move(math.cos(m) * (r * (1.12 if abs(math.cos(m)) > 0.7 else 0.9) + 0.03 * hash01(i, j)), math.sin(m) * (r * 0.9), j * h)
-            out.append(part)
+            w = 2 * math.sin((b - a) / 2) * 1.05
+            rad = (1.12 if abs(math.cos(m)) > 0.7 else 0.9) + 0.03 * hash01(i, j)
+            yield i, j, m, w, (math.cos(m) * rad, math.sin(m) * 0.9)
+
+
+def snow_block(i, j, m, w, at):
+    z0 = j * 0.36
+    height = (0.62 if i in (0, 5) else 1.06) if ak.LOD == 2 else 0.36
+    ends = ak.LOD < 2 and (j == 2 or j == 1 and i in (0, 4) or j == 0 and i in (0, 5))
+    bevel = ak.LOD == 0 and ends
+    hx = w / 2 + 0.012
+    along = Vector((-math.sin(m), math.cos(m), 0))
+    across = Vector((math.cos(m), math.sin(m), 0))
+    mid = Vector((at[0], at[1], 0))
+
+    def jitter(*key):
+        return hash01(i, j, *key) - 0.5
+
+    levels = [(z0 - 0.01, 1.0, 1.02), (z0 + height * 0.68, 1.0, 1.0), (z0 + height, 0.86, 0.7)] if bevel else [(z0 - 0.01, 1.0, 1.0), (z0 + height * 0.985, 0.97, 0.93)]
+    rings = []
+
+    for level, (z, sx, sy) in enumerate(levels):
+        ring = []
+
+        for k, (a, b) in enumerate(((-1, 1), (1, 1), (1, -1), (-1, -1))):
+            g = 0.044 if level else 0.0
+            lift = 0.03 * jitter(level, k, 3) if level else 0.0
+            ring.append(mid + along * (a * hx * sx + g * jitter(level, k, 1)) + across * (b * 0.19 * sy + g * jitter(level, k, 2)) + Vector((0, 0, z + lift)))
+
+        rings.append(ring)
+
+    out = Part()
+
+    for low, high in zip(rings, rings[1:]):
+        for a, b in ((0, 1), (1, 2), (2, 3), (3, 0)):
+            out.append(ak.Poly([low[a], low[b], high[b], high[a]], "snow_w" if j else "snow_s", False))
+
+    out.append(ak.Poly(rings[-1], "snow", False))
+    centre = mid + Vector((0, 0, z0 + height / 2))
+
+    for f in out:
+        if f.normal().dot(f.center() - centre) < 0:
+            f.pts.reverse()
+
+    return out
+
+
+def fort():
+    out = [snow_block(*block) for block in snow_blocks()]
 
     for i, a in enumerate((100, 250)):
         m = math.radians(a)
-        out.append(mound((math.cos(m) * 1.25, math.sin(m) * 1.05, 0.0), 0.55, 0.42, 0.42, seed=i + 3, col="snow_s", n=8))
+        out.append(mound((math.cos(m) * 1.25, math.sin(m) * 1.05, 0.0), 0.55, 0.42, 0.42, seed=i + 3, col="snow_s", n=8, coarsest=1))
 
-    out.append(mound((0.0, -0.2, 0.0), 0.7, 0.55, 0.08, seed=9, col="snow_d", n=8, d=1))
+    out.append(mound((0.0, -0.2, 0.0), 0.7, 0.55, 0.08, seed=9, col="snow_d", n=8, d=1, coarsest=1))
 
     return out
 

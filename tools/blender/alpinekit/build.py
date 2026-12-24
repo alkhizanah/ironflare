@@ -96,6 +96,10 @@ def build(name, fn, opts):
         own = tree if lod == 0 else ck.tree_of(polys)
         baker = ck.Baker(own, opts)
         polys = ck.cull(polys, own, opts.get("ground", True))
+
+        if lod and "budget" in opts:
+            polys = ck.trim(polys, own, opts["budget"][lod - 1])
+
         data, index = ck.render_mesh(polys, baker, opts)
         suffix = "" if lod == 0 else ".lod%d" % lod
         path = os.path.join(OUT, name + suffix + ".glb")

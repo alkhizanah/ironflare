@@ -174,6 +174,83 @@ fn tuftModel(cards: usize, cell_at: Cell, height: f32, lean: f32, seed: u32) rl.
     return model;
 }
 
+const Bloom = struct { at: [3][2]f32, middle: [2]f32 };
+
+const blooms = [2]Bloom{
+    .{ .at = .{ .{ 0.5, 310.5 }, .{ 63.5, 310.5 }, .{ 32, 256.5 } }, .middle = .{ 32, 292.5 } },
+    .{ .at = .{ .{ 95.5, 256.5 }, .{ 32.5, 256.5 }, .{ 64, 310.5 } }, .middle = .{ 64, 274.5 } },
+};
+const bloom_metre: f32 = 0.0031;
+const bloom_leans = [3]f32{ 0.42, 0.95, 0.74 };
+const fan_cell: Cell = .{ .x = 96, .y = 256, .w = 96, .h = 96 };
+const fan_tips = [2][2]f32{ .{ 12, 10 }, .{ 82, 15 } };
+
+fn flowerModel(kind: usize, height: f32, seed: u32) rl.Model {
+    var b: mesh.Builder = .{};
+    const bloom = blooms[kind];
+    const up: Vec3 = .{ .y = 1 };
+
+    for (0..2) |i| {
+        const key: i32 = @intCast(i);
+        const turn = @as(f32, @floatFromInt(i)) * 1.9 + hash(key, 21, seed);
+        const across: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
+        const out: Vec3 = .{ .x = -across.z, .z = across.x };
+        const tall = height * (if (i == 0) @as(f32, 1) else 0.74);
+        const rise = up.scale(0.94).add(out.scale(0.34)).scale(tall);
+        const side = across.scale(tall * (if (i == 0) @as(f32, 0.44) else 0.60));
+        const root = out.scale(height * 0.03);
+        const fan = [3]Vec3{ root, root.add(rise).add(side), root.add(rise).sub(side) };
+        const light = up.scale(0.8).add(out.scale(0.6));
+        const low = scaled(.{ 255, 255, 255 }, 0.56);
+
+        b.smoothUvTri(fan, .{ up, light.add(across.scale(0.5)).normalize(), light.sub(across.scale(0.5)).normalize() }, .{ low, @splat(246), @splat(246) }, .{
+            .{ (fan_cell.x + 48) / sheet_size, (fan_cell.y + 95.5) / sheet_size },
+            .{ (fan_cell.x + 95.5) / sheet_size, (fan_cell.y + 0.5) / sheet_size },
+            .{ (fan_cell.x + 0.5) / sheet_size, (fan_cell.y + 0.5) / sheet_size },
+        });
+
+        for (fan_tips[0 .. 2 - i], 0..) |tip, j| {
+            const mark: i32 = @intCast(i * 2 + j);
+            const u = tip[0] / 48 - 1;
+            const v = 1 - tip[1] / 96;
+            const spot = root.add(rise.scale(v)).add(side.scale(u));
+            const away = (Vec3{ .x = spot.x - root.x, .z = spot.z - root.z }).normalize();
+            const face = up.add(away.scale(bloom_leans[@intCast(mark)] + 0.12 * hash(mark, 23, seed))).normalize();
+            const right = face.cross(.{ .x = @cos(hash(mark, 24, seed) * 6.283), .z = @sin(hash(mark, 24, seed) * 6.283) }).normalize();
+            const ahead = right.cross(face);
+            const size = bloom_metre * (0.90 + 0.26 * hash(mark, 25, seed));
+            const tone = 0.86 + 0.14 * hash(mark, 26, seed);
+            const crease = [2]f32{ (bloom.at[0][0] + bloom.at[1][0]) / 2, bloom.at[0][1] };
+            const halves = [2][3][2]f32{ .{ bloom.at[0], crease, bloom.at[2] }, .{ crease, bloom.at[1], bloom.at[2] } };
+            const cupped = mark == 0;
+            const parts: []const [3][2]f32 = if (cupped) &halves else &.{bloom.at};
+
+            for (parts) |part| {
+                var p: [3]Vec3 = undefined;
+                var n: [3]Vec3 = undefined;
+                var uv: [3][2]f32 = undefined;
+
+                for (part, 0..) |at, k| {
+                    const arm = right.scale((at[0] - bloom.middle[0]) * size).add(ahead.scale((at[1] - bloom.middle[1]) * size));
+                    const lift = if (cupped) @abs(at[0] - bloom.middle[0]) * size * 0.62 else 0.006;
+
+                    p[k] = spot.add(face.scale(lift)).add(arm);
+                    n[k] = face.sub(arm.scale(0.45 / (size * 36))).normalize();
+                    uv[k] = .{ at[0] / sheet_size, at[1] / sheet_size };
+                }
+
+                b.smoothUvTri(p, n, @splat(scaled(.{ 255, 255, 255 }, tone)), uv);
+            }
+        }
+    }
+
+    const model = rl.LoadModelFromMesh(b.finish());
+
+    propart.plantSheet(model);
+
+    return model;
+}
+
 fn litterModel(seed: u32) rl.Model {
     var b: mesh.Builder = .{};
     const leaves = [_]Cell{ .{ .x = 254, .y = 450, .w = 36, .h = 62 }, .{ .x = 318, .y = 450, .w = 36, .h = 62 }, .{ .x = 382, .y = 450, .w = 36, .h = 62 } };
@@ -339,8 +416,8 @@ fn init() void {
 
     pebbles.model = pebbleModel(.{ 122, 108, 86 });
     stones.model = pebbleModel(.{ 96, 94, 90 });
-    flowers[0].model = tuftModel(3, .{ .x = 0, .y = 256, .w = 96, .h = 96 }, 0.27, 0.22, 3);
-    flowers[1].model = tuftModel(3, .{ .x = 96, .y = 256, .w = 96, .h = 96 }, 0.25, 0.22, 4);
+    flowers[0].model = flowerModel(0, 0.27, 3);
+    flowers[1].model = flowerModel(1, 0.25, 4);
     litter.model = if (frontier()) tuftModel(3, .{ .x = 240, .y = 352, .w = 128, .h = 96 }, 0.30, 0.18, 17) else litterModel(5);
     buildMask();
 }

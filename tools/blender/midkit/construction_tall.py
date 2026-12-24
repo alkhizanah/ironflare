@@ -16,17 +16,17 @@ MAIN_WALLS = [
     (2, 1.5, -4.0, 4.5, -4.0, 1.0),
     (3, -8.0, 1.0, -8.0, 8.6, 1.6),
     (3, -3.0, -5.5, 3.0, -5.5, 2.2),
-    (0, -11.9, -5.5, -11.9, 1.5, 2.4),
+    (0, -11.885, -5.5, -11.885, 1.5, 2.4),
     (0, 1.0, 8.75, 4.5, 8.75, 1.6),
     (0, -3.0, -1.0, -3.0, 4.5, 1.1),
 ]
 
 SMALL_WALLS = [
-    (0, -7.9, -2.5, -7.9, 0.5, 2.1),
+    (0, -7.885, -2.5, -7.885, 0.5, 2.1),
     (0, 1.0, -1.0, 6.0, -1.0, 1.2),
     (0, -4.0, 2.0, -4.0, 5.9, 2.4),
     (1, -6.0, 1.0, -1.0, 1.0, 2.0),
-    (1, 3.0, -5.9, 7.9, -5.9, 1.4),
+    (1, 3.0, -5.885, 7.9, -5.885, 1.4),
     (2, -2.0, -2.0, -2.0, 2.5, 1.6),
     (2, 2.0, -1.0, 7.0, -1.0, 2.4),
     (3, -7.0, 1.5, -3.0, 1.5, 1.0),
@@ -92,7 +92,7 @@ def blockwall(m, x0, z0, x1, z1, y, h, rng):
 
             s = e
 
-        lo, hi = rect(0, lim, yy, yy + course - 0.01, 0.022)
+        lo, hi = rect(0, lim, yy, yy + course - (0 if r < rows - 1 else 0.01), 0.022)
         m.box(lo, hi, c("con_dd"), skip="-y")
 
         if r >= full:
@@ -324,7 +324,7 @@ def tower(name, X0, X1, Z0, Z1, nf, core, partial, walls, seed):
     if partial:
         slab(m, top_y, X0, mid, Z0, Z1, [top_hole], outer=(True, False, True, True))
         slab(m, top_y, mid, X1, Z0, Z1, [top_hole] + ([cbox] if cbox else []), deck=True, outer=(False, True, True, True))
-        m.box((mid - 0.04, top_y - 0.3, Z0), (mid + 0.04, top_y + 0.04, Z1), c("wd_d"), skip="")
+        m.box((mid - 0.04, top_y - 0.29, Z0 + 0.01), (mid + 0.04, top_y + 0.04, Z1 - 0.01), c("wd_d"), skip="")
     else:
         slab(m, top_y, X0, X1, Z0, Z1, [top_hole])
 
@@ -409,7 +409,8 @@ def tower(name, X0, X1, Z0, Z1, nf, core, partial, walls, seed):
             w = rng.uniform(0.6, 1.6)
             d = rng.uniform(0.6, 1.4)
             col = c(("con_d", "sand_d", "con_l", "dirt_l")[q % 4])
-            m.face([(x + w * 0.2, F[i] + 0.006, z), (x + w, F[i] + 0.006, z + d * 0.25), (x + w * 0.8, F[i] + 0.006, z + d), (x, F[i] + 0.006, z + d * 0.7)], mul(col, 0.97), m_vec(x, -9, z))
+            y = F[i] + 0.006 + 0.003 * (q % 4)
+            m.face([(x + w * 0.2, y, z), (x + w, y, z + d * 0.25), (x + w * 0.8, y, z + d), (x, y, z + d * 0.7)], mul(col, 0.97), m_vec(x, -9, z))
 
             if q < 3:
                 for k in range(3):
@@ -504,13 +505,13 @@ def walkway(m, X0, Z0):
 
     for z in (za0, za0 + 3, za0 + 6):
         yy = (za0 + run - z) / run * F[1]
-        m.beam((wx0, 0, z), (wx0, yy + 1.03, z), 0.08, 0.08, c("stl_l"), caps="b")
+        m.beam((wx0, 0, z), (wx0, yy + 1.03, z), 0.068, 0.068, c("stl_l"), caps="b")
         m.beam((wx1, 0, z), (wx1, yy - 0.1, z), 0.08, 0.08, c("stl_l"), caps=False)
 
     m.beam((wx0, F[1] + 1.0, za0), (wx0, 1.0, za0 + run), 0.06, 0.06, c("yel"))
     m.solid((wx0 - 0.1, 0.0, za0), (wx0, F[1] + 1.1, za0 + run))
     z = Z0 - 0.2
-    m.beam((wx0, 0, z), (wx0, F[1] + 1.1, z), 0.08, 0.08, c("stl_l"), caps="b")
+    m.beam((wx0, 0, z), (wx0, F[1] + 1.1, z), 0.068, 0.068, c("stl_l"), caps="b")
     m.beam((wx1, 0, z), (wx1, F[1], z), 0.08, 0.08, c("stl_l"), caps=False)
     rail_run(m, wx0, Z0 - 0.2, wx0, za0, F[1])
 

@@ -75,6 +75,8 @@ const tiers: i32 = 5;
 const vx0: f32 = -55.0;
 const vz0: f32 = -60;
 const y0: f32 = 1.3;
+const pier_tip: f32 = vz0 - cell * 3;
+const quay_tip: f32 = vx0 + cell * @as(f32, @floatFromInt(cols + 2));
 const quay_end: f32 = api.arena_half - 5;
 const summit = [2]f32{ -4, 22 };
 const mills = [_][3]f32{ .{ -26, 12, 0.4 }, .{ -6, 32, 0.1 }, .{ 18, 20, -0.3 } };
@@ -111,6 +113,28 @@ fn rowLevel(r: i32) f32 {
 
 fn rowOf(z: f32) i32 {
     return @intFromFloat(std.math.clamp(@floor((z - vz0) / cell), 0, @as(f32, @floatFromInt(rows - 1))));
+}
+
+fn terraceLevel(x: f32, z: f32) f32 {
+    const x1 = vx0 + cell * @as(f32, @floatFromInt(cols));
+    const inset = @min(x - vx0, x1 - x);
+    var r: i32 = 4;
+
+    while (r < rows) : (r += 2) {
+        const front = vz0 + cell * @as(f32, @floatFromInt(r));
+        const ahead = z - front;
+
+        if (ahead <= -def.facet + 0.01 or ahead >= def.facet - 0.01) continue;
+
+        const gap = @mod(front + def.half + 0.01, def.facet) - 0.01;
+        const sunk = inset >= def.facet;
+
+        if (ahead > 0.01) return rowLevel(if (sunk and inset >= def.facet * 2) r else r - 1);
+
+        return rowLevel(r - 1) - if (sunk) tier * @max(gap, 0) / (def.facet - gap) else 0;
+    }
+
+    return rowLevel(rowOf(z));
 }
 
 fn villageRamp(z: f32) f32 {
@@ -238,7 +262,7 @@ fn height(x: f32, z: f32) f32 {
 
     const out = villageOut(x, z);
 
-    if (out <= 0) return rowLevel(rowOf(z)) - 0.25 + 0.17 * tr.smooth(0.4, 1.6, villageInset(x, z));
+    if (out <= 0) return terraceLevel(x, z) - 0.25 + 0.17 * tr.smooth(0.4, 1.6, villageInset(x, z));
 
     const quayside = z < vz0 + 20 and @abs(x) < quay_end + 2;
     var land = landHeight(x, z);
@@ -249,14 +273,14 @@ fn height(x: f32, z: f32) f32 {
     const blended = land * (1 - vm) + (villageRamp(z) - 0.25) * vm;
     const beach = tr.smooth(0, 7, cd);
     const cliff = tr.smooth(0.5, 0.62, tr.fbm(x * 0.02 + 5, z * 0.02 + 2));
-    const shore = if (quayside) 1 else beach * (1 - cliff) + tr.smooth(0, 1.5, cd) * cliff;
+    const shore = if (quayside and @abs(x) < quay_tip) 1 else if (quayside) tr.smooth(0, 3, z - vz0) else beach * (1 - cliff) + tr.smooth(0, 1.5, cd) * cliff;
 
     return sea_y + (blended - sea_y) * shore;
 }
 
 pub fn offshore(x: f32, z: f32) f32 {
     const px = @max(@abs(x - pier_x) - 2.2, 0);
-    const pz = @max(-api.arena_half - z, z - vz0, 0);
+    const pz = @max(pier_tip - z, z - vz0, 0);
 
     const quay = vz0 - z;
     const drop = @min(quay * 6.0, 6.6 + (quay - 1.1) * 0.8);
@@ -375,15 +399,11 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     }
 
     const pd = pathDistance(x, z);
-
-    const dry = tr.fbm(x * 0.03 + 40, z * 0.03 - 12);
-    const maquis = tr.smooth(0.4, 0.66, tr.fbm(x * 0.09 + 17, z * 0.09 - 3) + (fleck - 0.5) * 0.22);
-    const straw = mix3(.{ 160, 150, 108 }, .{ 187, 170, 126 }, tr.smooth(0.31, 0.67, dry));
-    const hillside = if (noon) meadow(x, z, tr.smooth(0.12, 0.34, slope) * 0.3) else mix3(straw, .{ 98, 109, 72 }, maquis);
+    const hillside = meadow(x, z, tr.smooth(0.12, 0.34, slope) * 0.3);
     // Cultivated terraces keep a strip of dry earth between each grassy bank.
     const row = @sin(h * 1.65 + x * 0.22 + fleck * 1.3);
     const tilth = mix3(.{ 146, 119, 87 }, .{ 137, 143, 96 }, tr.smooth(-0.64, 0.38, row));
-    const field = mix3(hillside, tilth, g * @as(f32, if (noon) 0.45 else 0.92));
+    const field = mix3(hillside, tilth, g * 0.45);
     const ledge = tr.smooth(0.16, 0.42, slope + (fleck - 0.5) * 0.16);
     const base = mix3(field, .{ 176, 171, 150 }, ledge * 0.88);
     const path = mix3(.{ 184, 160, 121 }, .{ 206, 187, 148 }, fleck);
@@ -498,7 +518,7 @@ fn villageBlock(b: *Builder, c: i32, r: i32, top: f32) void {
     const h = cell * 0.5;
 
     b.putAt(of(.block), vec(x, top, z), 0, 1);
-    box(b, x - h, top - 17, z - h, x + h, top, z + h);
+    box(b, x - h, top - 17, z - h - 0.1, x + h, top, z + h);
 }
 
 fn houseKind(b: *Builder, c: i32, k_: i32) struct { kind: Kind, floors: f32, dome: bool } {
@@ -684,13 +704,30 @@ fn wallDetail(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32, y
                 const r2 = hrand(x + ox, z, salt + 11);
 
                 if (r2 < (if (plaza) @as(f32, 0.8) else 0.42)) wallPut(b, of(.awning), x, z, yaw, i, ox, 0.005, fy, wyaw, 1);
-
             }
         }
     }
 }
 
 var last_chimney: [2]f32 = .{ 0, 0 };
+
+fn vaultRoof(b: *Builder, x: f32, z: f32, base: f32, yaw: f32) void {
+    const h = cell * 0.5;
+    const along_z = @abs(@cos(yaw)) > 0.5;
+    const steps = [_][4]f32{ .{ 0.86, 1.72, 3.02, 2.84 }, .{ 1.72, 2.2, 2.84, 2.6 } };
+
+    if (along_z) box(b, x - 0.86, base + 2.5, z - h, x + 0.86, base + 3.06, z + h) else box(b, x - h, base + 2.5, z - 0.86, x + h, base + 3.06, z + 0.86);
+
+    for (steps) |p| {
+        if (along_z) {
+            b.solid(.{ .ramp = .{ .min = vec(x - p[1], base + p[3], z - h), .max = vec(x - p[0], base + p[2], z + h), .rise = .pos_x } });
+            b.solid(.{ .ramp = .{ .min = vec(x + p[0], base + p[3], z - h), .max = vec(x + p[1], base + p[2], z + h), .rise = .neg_x } });
+        } else {
+            b.solid(.{ .ramp = .{ .min = vec(x - h, base + p[3], z - p[1]), .max = vec(x + h, base + p[2], z - p[0]), .rise = .pos_z } });
+            b.solid(.{ .ramp = .{ .min = vec(x - h, base + p[3], z + p[0]), .max = vec(x + h, base + p[2], z + p[1]), .rise = .neg_z } });
+        }
+    }
+}
 
 fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32, dome: bool) void {
     const h = cell * 0.5;
@@ -699,7 +736,9 @@ fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32,
     const yaw: f32 = if (dome or kind == of(.cube1p) or kind == of(.cube3)) 0 else quarter(b);
 
     b.putAt(kind, vec(x, base, z), yaw, 1);
-    box(b, x - h, base - 0.5, z - h, x + h, top, z + h);
+    box(b, x - h, base - 0.5, z - h, x + h, if (cave) base + 2.6 else top, z + h);
+
+    if (cave) vaultRoof(b, x, z, base, yaw);
 
     if (!cave) wallDetail(b, kind, x, z, base, floors, yaw, z < cellZ(3) + 0.1);
 
@@ -890,6 +929,7 @@ fn medVillage(b: *Builder) void {
                 b.putAt(of(.arch), vec(x, lane_y, lz), half_pi, 1);
                 box(b, x - 2.2, lane_y - 0.5, lz - 2.2, x + 2.2, lane_y + tier, lz - 1.6);
                 box(b, x - 2.2, lane_y - 0.5, lz + 1.6, x + 2.2, lane_y + tier, lz + 2.2);
+                box(b, x - 2.2, lane_y - 0.5, lz - 1.6, x + 2.2, lane_y + 0.035, lz + 1.6);
                 box(b, x - 2.2, lane_y + 2.9, lz - 2.2, x + 2.2, lane_y + tier, lz + 2.2);
                 loot(b, x, lane_y, lz);
             }
@@ -1024,6 +1064,7 @@ fn harbourRow(b: *Builder, x0: f32, dir: f32) void {
         b.putAt(of(.block), vec(x, y0, z), 0, 1);
         villageHouse(b, kind, x, z, y0, fl, kind == of(.dome1));
         b.putAt(of(.block), vec(x, y0, z - cell), 0, 1);
+        box(b, x - 2.2, y0 - 6, z - cell - 2.2, x + 2.2, y0, z - 2.2);
 
         if (i == 2) {
             b.putAt(of(.taverna), vec(x, y0, z - 3.6), half_pi, 1);
@@ -1332,6 +1373,13 @@ fn windmills(b: *Builder) void {
 
         b.putAt(of(.windmill), vec(m[0], y, m[1]), m[2], 1);
         b.solid(.{ .cylinder = .{ .base = vec(m[0], y - 0.5, m[1]), .radius = 2.7, .height = 9 } });
+
+        for ([_][2]f32{ .{ -2.2, -2.2 }, .{ 2.2, -2.2 }, .{ -2.2, 2.2 }, .{ 2.2, 2.2 } }) |corner| {
+            const q = wd.rotPoint(m[0], m[1], m[2], corner[0], corner[1]);
+
+            b.solid(.{ .cylinder = .{ .base = vec(q[0], y - 0.5, q[1]), .radius = 0.6, .height = 0.7 } });
+        }
+
         claim(m[0], m[1], 6);
 
         const s = @sin(m[2]);

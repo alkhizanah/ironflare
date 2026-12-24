@@ -714,6 +714,43 @@ def cull(polys, tree, ground):
     return out
 
 
+def exposure(f, tree):
+    n = f.normal()
+    c = f.center()
+    samples = [c] + [c.lerp(p, 0.85) for p in f.pts]
+    seen = 0
+
+    for i in range(96):
+        z = 1 - (i + 0.5) / 96 * 1.6
+        flat = math.sqrt(1 - z * z)
+        d = Vector((flat * math.cos(i * 2.399963), flat * math.sin(i * 2.399963), z))
+
+        if d.dot(n) > 0.05:
+            seen += sum(d.dot(n) for p in samples if tree.ray_cast(p + n * 0.002, d, 200.0)[0] is None)
+
+    area = sum((f.pts[i] - f.pts[0]).cross(f.pts[i + 1] - f.pts[0]).length for i in range(1, len(f.pts) - 1)) / 2
+
+    return seen / len(samples) * area, area
+
+
+def trim(polys, tree, budget):
+    over = sum(len(f.pts) - 2 for f in polys) - budget
+
+    if over <= 0:
+        return polys
+
+    dropped = set()
+
+    for f in sorted(polys, key=lambda f: exposure(f, tree)):
+        if over <= 0:
+            break
+
+        dropped.add(id(f))
+        over -= len(f.pts) - 2
+
+    return [f for f in polys if id(f) not in dropped]
+
+
 class Baker:
     def __init__(self, tree, opts):
         self.tree = tree

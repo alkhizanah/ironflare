@@ -1,8 +1,9 @@
+import math
 from pathlib import Path
 import sys
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/matlib"))
@@ -141,22 +142,117 @@ def pane(old):
     return old * (1 - glass) + np.clip(view * frame_shadow, 0.08, 0.95) * glass
 
 
-def glasshouse():
-    flutes = 0.5 + 0.5 * np.sin(U * 2 * np.pi * 128)
-    drift = cloud(841, 5, 4)
-    streak = resize(smooth(843, 60, 3), N, N)
-    roof = 0.5 + (drift - 0.5) * 0.15 + (streak - 0.5) * 0.08 + (flutes - 0.5) * 0.055
-    leaf = unit(soft(0.44, 0.58, cloud(845, 72, 2)) + 0.5 * smooth(846, 150))
-    mass = soft(0.46, 0.54, cloud(847, 11, 3))
-    crown = 0.57 + (cloud(849, 26, 3) - 0.5) * 0.3
-    plants = soft(crown - 0.045, crown + 0.045, V)
-    foliage = 0.44 + 0.034 * np.clip(leaf, -1.6, 2.2) + 0.07 * (mass - 0.5)
-    shelf = np.exp(-(((V - 0.72) / 0.007) ** 2)) * 0.2
-    air = 0.52 + (drift - 0.5) * 0.14
-    wall = air * (1 - plants) + (foliage + shelf) * plants + (flutes - 0.5) * 0.05
-    side = soft(0.445, 0.455, V)
+S = 4
+ROOF, WIDE, HIGH = 102, 256, 205
 
-    return np.clip(roof * (1 - side) + wall * side, 0.08, 0.95)
+
+def wrapped(seed, cells, octaves, shape=(N, N)):
+    rng = np.random.default_rng(seed)
+    out, amp, total = np.zeros(shape), 1.0, 0.0
+
+    for k in range(octaves):
+        n = cells * 2 ** k
+        grid = rng.random((n, n))
+        grid = np.pad(grid, ((0, 1), (0, 1)), mode="wrap")
+        small = Image.fromarray(np.float32(grid))
+        out += amp * np.asarray(small.resize((shape[1], shape[0]), Image.Resampling.BICUBIC, box=(0, 0, n, n)))
+        total += amp
+        amp *= 0.5
+
+    return out / total
+
+
+def leaf(draw, x, y, angle, length, width, tone, vein):
+    c, s = math.cos(angle), math.sin(angle)
+    at = lambda a, b: (S * (x + c * a - s * b), S * (y + s * a + c * b))
+    profile = [(0, 0), (0.18, 0.62), (0.4, 1), (0.66, 0.78), (0.86, 0.36), (1, 0)]
+    edge = [at(length * a, width * b) for a, b in profile] + [at(length * a, -width * b) for a, b in reversed(profile[1:-1])]
+    draw.polygon(edge, fill=tone)
+    draw.line([at(0, 0), at(length * 0.94, 0)], fill=vein, width=max(2, round(S * 0.8)))
+
+
+def stem(draw, rng, x, y, height, lean, size, tone, vein):
+    count = max(4, int(height / (size * 0.42)))
+
+    for k in range(count + 1):
+        t = k / count
+        px, py = x + lean * t * t, y - height * t
+        draw.line([(S * px, S * py), (S * (x + lean * min(1, t + 1 / count) ** 2), S * (y - height * min(1, t + 1 / count)))], fill=tone, width=round(S * 1.6))
+        side = 1 if k % 2 else -1
+        reach = size * (1.1 - 0.5 * t) * rng.uniform(0.8, 1.15)
+
+        for hand in ((side,) if k < count else (-1, 0, 1)):
+            leaf(draw, px, py, -math.pi / 2 + hand * rng.uniform(0.75, 1.25), reach, reach * rng.uniform(0.2, 0.28), int(tone + rng.integers(-5, 6)), vein)
+
+
+def garden(seed, upper):
+    rng = np.random.default_rng(seed)
+    base = np.linspace(136, 126, HIGH)[:, None] * np.ones((1, WIDE)) if upper else np.linspace(127, 118, HIGH)[:, None] * np.ones((1, WIDE))
+    picture = Image.fromarray(np.uint8(base)).resize((WIDE * S, HIGH * S))
+
+    for depth, (tone, vein, blur, size) in enumerate(((119, 121, 3.4, 30), (108, 115, 1.5, 32), (95, 107, 0.55, 34))):
+        draw = ImageDraw.Draw(picture)
+        spots = np.linspace(20, WIDE - 20, 5 if depth < 2 else 3) + rng.uniform(-14, 14, 5 if depth < 2 else 3)
+
+        if not upper and depth == 1:
+            draw.rectangle([0, S * 168, S * WIDE, S * 174], fill=146)
+            draw.rectangle([0, S * 174, S * WIDE, S * 180], fill=96)
+
+        for x in spots:
+            tall = rng.uniform(26, 84) if upper else rng.uniform(70, 150)
+            foot = HIGH + 8 if upper else 160
+
+            if not upper and depth == 2:
+                draw.polygon([(S * (x - 15), S * 146), (S * (x + 15), S * 146), (S * (x + 11), S * 169), (S * (x - 11), S * 169)], fill=112)
+                draw.rectangle([S * (x - 17), S * 142, S * (x + 17), S * 148], fill=126)
+                foot = 144
+
+            stem(draw, rng, x, foot, tall, rng.uniform(-22, 22), size, tone, vein)
+
+        picture = picture.filter(ImageFilter.GaussianBlur(blur * S))
+
+    return np.asarray(picture.resize((WIDE, HIGH), Image.Resampling.LANCZOS), np.float32) / 255
+
+
+def cell(seed, upper):
+    x = np.arange(WIDE)[None, :] + 0.5
+    y = np.arange(HIGH)[:, None] + 0.5
+    rng = np.random.default_rng(seed + 50)
+    face = garden(seed, upper)
+    rib = x % 8
+    face = face + 0.022 * (np.abs(rib - 2.5) < 1.01) - 0.026 * (np.abs(rib - 5.5) < 1.01)
+    sweep = (x * 0.8 + y * 0.55 + seed * 37) % 260
+    face += 0.026 * (np.clip((sweep - 60) / 3, 0, 1) - np.clip((sweep - 104) / 3, 0, 1))
+    face += 0.02 * (np.clip((sweep - 116) / 2, 0, 1) - np.clip((sweep - 126) / 2, 0, 1))
+    face += (wrapped(seed + 9, 4, 3, face.shape) - 0.5) * 0.06
+    drops = np.zeros(face.shape)
+
+    for _ in range(150):
+        i, j = int(rng.integers(8, HIGH - 9)), int(rng.integers(8, WIDE - 9))
+        drops[i, j : j + 2] += 0.06
+        drops[i + 1, j : j + 2] -= 0.05
+
+    face += drops
+    edge = np.minimum(np.minimum(x, WIDE - x) * np.ones(face.shape), np.minimum(y, HIGH - y) * np.ones(face.shape))
+    face = np.where(edge < 3, 0.35, face)
+    face = np.where((edge >= 3) & (edge < 5), 0.60, face)
+    face -= 0.05 * np.exp(-np.maximum(edge - 5, 0) / 5) * (edge >= 5)
+
+    return face
+
+
+def glasshouse():
+    u = (np.arange(N)[None, :] + 0.5) / N
+    out = np.zeros((N, N))
+    flutes = 0.5 + 0.5 * np.sin(u * 2 * np.pi * 128)
+    streak = np.repeat(np.asarray(Image.fromarray(np.float32(np.random.default_rng(843).random((1, 60)))).resize((N, 1), Image.Resampling.BICUBIC)), ROOF, 0)
+    out[:ROOF] = 0.5 + (wrapped(841, 5, 4)[:ROOF] - 0.5) * 0.15 + (streak - 0.5) * 0.08 + (flutes - 0.5) * 0.055
+
+    for column in range(2):
+        out[ROOF : ROOF + HIGH, column * WIDE : (column + 1) * WIDE] = cell(11 + column, True)
+        out[ROOF + HIGH :, column * WIDE : (column + 1) * WIDE] = cell(21 + column, False)
+
+    return np.clip(out, 0.08, 0.95)
 
 
 def slabs(size):
@@ -195,7 +291,7 @@ def main():
     save(out, "trowelled", panel(old("panel")), 79)
     save(out, "winglass", upper(old("winglass")), 80)
     save(out, "pane", pane(old("plainglass")))
-    save(out, "glasshouse", glasshouse())
+    save(out, "glasshouse", glasshouse(), 88)
     save(out, "cedar", cedar())
     save(out, "kawara", kawara())
     packed = Image.open(before / "japan_ground.png")

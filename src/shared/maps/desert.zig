@@ -2,6 +2,7 @@ const std = @import("std");
 const api = @import("api.zig");
 const dk = @import("desert_kit.zig");
 const jumppads = @import("../jumppads.zig");
+const Piece = @import("../map.zig").Piece;
 
 const wd = api.world;
 const terrain = api.terrain;
@@ -86,9 +87,241 @@ fn frontier(b: *Builder) void {
     dressMine(b);
     dressHills(b);
 
+    clearPads(b);
+    fitProps(b);
+    fitHouses(b);
+    fitButtes(b);
+    rimWalls(b);
+
     for (b.placed.items) |*p| p.kind = reskin(p.kind);
 
     loadSeats(b.placed.items);
+}
+
+fn sameShape(a: geom.Shape, c: geom.Shape) bool {
+    const p = a.bounds();
+    const q = c.bounds();
+
+    return std.meta.activeTag(a) == std.meta.activeTag(c) and p.min.sub(q.min).length() + p.max.sub(q.max).length() < 0.01;
+}
+
+fn clearPads(b: *Builder) void {
+    const ring = jumppads.half + 2;
+
+    for (b.placed.items) |*p| {
+        if (p.kind != .kd_box and p.kind != .kd_crate and p.kind != .kd_barrel) continue;
+
+        for (jumppads.forMap(.desert)) |pad| {
+            const dx = p.pos.x - pad.x;
+            const dz = p.pos.z - pad.z;
+
+            if (@max(@abs(dx), @abs(dz)) > ring) continue;
+
+            p.kind = .kd_barrel;
+
+            if (@abs(dx) > @abs(dz)) p.pos.x = pad.x + std.math.copysign(ring, dx) else p.pos.z = pad.z + std.math.copysign(ring, dz);
+
+            p.pos.y = terrain.height(p.pos.x, p.pos.z);
+        }
+    }
+}
+
+fn fitProps(b: *Builder) void {
+    const known = b.solids.items.len;
+
+    for (b.placed.items) |p| {
+        const info = props.info(p.kind);
+
+        if (info.collide == .none or isMesa(p.kind)) continue;
+
+        var draft: Builder = .{ .gpa = b.gpa };
+
+        defer draft.placed.deinit(b.gpa);
+        defer draft.solids.deinit(b.gpa);
+
+        draft.putAt(p.kind, p.pos, p.yaw, p.scale / info.scale);
+
+        if (draft.solids.items.len == 0) continue;
+
+        const shape = draft.solids.items[0].shape;
+        const at = for (b.solids.items[0..known], 0..) |s, i| {
+            if (sameShape(s.shape, shape)) break i;
+        } else null;
+        const fitted: geom.Shape = if (info.group == .rock) .{ .box = boulderBox(p) } else shape;
+
+        if (at) |i| b.solids.items[i].shape = fitted else b.solid(fitted);
+    }
+}
+
+fn boulderBox(p: wd.Placement) geom.Aabb {
+    const info = props.info(reskin(p.kind));
+    const c = @abs(@cos(p.yaw));
+    const s = @abs(@sin(p.yaw));
+    const cx = (info.max[0] + info.min[0]) / 2 * p.scale;
+    const cz = (info.max[2] + info.min[2]) / 2 * p.scale;
+    const hx = (info.max[0] - info.min[0]) / 2 * p.scale;
+    const hz = (info.max[2] - info.min[2]) / 2 * p.scale;
+    const mid = rotPoint(p.pos.x, p.pos.z, p.yaw, cx, cz);
+    const rx = 0.98 * @sqrt(hx * c * hx * c + hz * s * hz * s);
+    const rz = 0.98 * @sqrt(hz * c * hz * c + hx * s * hx * s);
+
+    return .{ .min = vec(mid[0] - rx, p.pos.y - 0.5, mid[1] - rz), .max = vec(mid[0] + rx, p.pos.y + info.max[1] * p.scale * 0.88, mid[1] + rz) };
+}
+
+fn fitHouses(b: *Builder) void {
+    for (house_sites[0..site_count]) |s| {
+        const y = lowest(s.x, s.z, @max(kit_houses[s.variant].w, kit_houses[s.variant].d) / 2 + 0.5) + 0.4;
+        const kind = look(s.variant);
+
+        for (dk.fittings(kind)) |f| {
+            const r = wd.rotBox(s.x, s.z, s.yaw, f[0], f[1], f[2], f[3]);
+
+            b.solid(.{ .box = .{ .min = vec(r[0], y + f[4], r[1]), .max = vec(r[2], y + f[5], r[3]) } });
+        }
+
+        const porch = dk.porch(kind) orelse continue;
+        const r = wd.rotBox(s.x, s.z, s.yaw, -porch.x, porch.z[0], porch.x, porch.z[1]);
+        const toward = rotPoint(0, 0, s.yaw, 0, -1);
+        const rise: geom.Rise = if (@abs(toward[0]) > @abs(toward[1]))
+            (if (toward[0] > 0) .pos_x else .neg_x)
+        else
+            (if (toward[1] > 0) .pos_z else .neg_z);
+
+        b.solid(.{ .ramp = .{ .min = vec(r[0], y + porch.y[0], r[1]), .max = vec(r[2], y + porch.y[1], r[3]), .rise = rise } });
+    }
+}
+
+fn isMesa(kind: Kind) bool {
+    return kind == .kd_mesa_0 or kind == .kd_mesa_1 or kind == .kd_mesa_2;
+}
+
+fn fitButtes(b: *Builder) void {
+    for (b.placed.items) |p| {
+        if (!isMesa(p.kind) or !api.inArena(p.pos.x, p.pos.z, 0)) continue;
+
+        const k: dk.K = switch (p.kind) {
+            .kd_mesa_0 => .mesa_0,
+            .kd_mesa_1 => .mesa_1,
+            else => .mesa_2,
+        };
+
+        for (dk.buttes(k)) |f| b.solid(.{ .box = .{ .min = vec(p.pos.x + f[0], p.pos.y + f[4], p.pos.z + f[1]), .max = vec(p.pos.x + f[2], p.pos.y + f[5], p.pos.z + f[3]) } });
+    }
+}
+
+const rim_step: f32 = 4;
+const rim_near: f32 = 74;
+const rim_far: f32 = 76.5;
+const rim_slab: f32 = 3.4;
+const rim_corner: f32 = 72;
+const rim_rise: f32 = 6.8;
+const rim_shelf: f32 = 4;
+
+fn rimWalls(b: *Builder) void {
+    const known = b.solids.items.len;
+
+    for ([_]bool{ true, false }) |along_z| {
+        for ([_]f32{ -1, 1 }) |side| {
+            var t: f32 = -rim_corner;
+
+            while (t < rim_corner) : (t += rim_step) rimWall(b, known, along_z, side, t);
+        }
+    }
+
+    for ([_]f32{ -1, 1 }) |sx| {
+        for ([_]f32{ -1, 1 }) |sz| {
+            const near = rim_corner;
+            const far = rim_far + 5;
+            const low = @min(terrain.height(sx * near, sz * near), terrain.height(sx * rim_far, sz * near), terrain.height(sx * near, sz * rim_far));
+            const high = @max(terrain.height(sx * near, sz * near), terrain.height(sx * rim_far, sz * near), terrain.height(sx * near, sz * rim_far));
+
+            rimBlock(b, .{ @min(sx * near, sx * far), @min(sz * near, sz * far), @max(sx * near, sx * far), @max(sz * near, sz * far) }, low - 1, high + rim_rise);
+        }
+    }
+}
+
+fn rimHeight(along_z: bool, side: f32, out: f32, t: f32) f32 {
+    return if (along_z) terrain.height(side * out, t) else terrain.height(t, side * out);
+}
+
+fn rimWall(b: *Builder, known: usize, along_z: bool, side: f32, t: f32) void {
+    var out = rim_near + 0.5;
+    var low: f32 = 1e9;
+    var high: f32 = -1e9;
+
+    while (out < rim_far) : (out += 0.25) {
+        var climb: f32 = 0;
+        var k: f32 = 0;
+
+        while (k <= rim_step) : (k += 1) climb = @max(climb, rimHeight(along_z, side, out, t + k) - rimHeight(along_z, side, rim_near, t + k));
+
+        if (climb > 1) break;
+    }
+
+    var k: f32 = 0;
+
+    while (k <= rim_step) : (k += 1) {
+        const y = rimHeight(along_z, side, out, t + k);
+
+        low = @min(low, y);
+        high = @max(high, y);
+
+        for ([_]f32{ 66, 69, 72, 74 }) |inner| {
+            for ([_]f32{ -rim_step, 0, rim_step }) |beside| high = @max(high, rimHeight(along_z, side, inner, t + k + beside));
+        }
+    }
+
+    high = @max(high, rimPerch(b.solids.items[0..known], along_z, side, t, high));
+
+    const shelf = high + rim_shelf;
+    const back = rimBack(along_z, side, t, out, shelf + 0.4);
+
+    rimStrip(b, along_z, side, t, out, @max(out, back) + 2, low - 0.5, shelf);
+    rimStrip(b, along_z, side, t, back, @max(out, back) + 4, shelf, high + rim_rise);
+}
+
+fn rimPerch(solids: []const Piece, along_z: bool, side: f32, t: f32, ground: f32) f32 {
+    var top = ground;
+
+    for (solids) |s| {
+        const box = s.shape.bounds();
+        const near = if (along_z) (if (side > 0) box.max.x else -box.min.x) else (if (side > 0) box.max.z else -box.min.z);
+        const from = if (along_z) box.min.z else box.min.x;
+        const to = if (along_z) box.max.z else box.max.x;
+
+        if (near < rim_near - 6 or near > rim_near + 6 or to < t - 5 or from > t + rim_step + 5) continue;
+
+        if (box.max.y < ground + 6) top = @max(top, box.max.y);
+    }
+
+    return top;
+}
+
+fn rimBack(along_z: bool, side: f32, t: f32, out: f32, y: f32) f32 {
+    var back = out;
+
+    while (back < out + 6) : (back += 0.25) {
+        var k: f32 = 0;
+
+        while (k <= rim_step) : (k += 1) {
+            if (rimHeight(along_z, side, back, t + k) >= y) return back;
+        }
+    }
+
+    return out;
+}
+
+fn rimStrip(b: *Builder, along_z: bool, side: f32, t: f32, from: f32, to: f32, low: f32, top: f32) void {
+    const a = @min(side * from, side * to);
+    const c = @max(side * from, side * to);
+
+    rimBlock(b, if (along_z) .{ a, t, c, t + rim_step } else .{ t, a, t + rim_step, c }, low, top);
+}
+
+fn rimBlock(b: *Builder, area: [4]f32, low: f32, top: f32) void {
+    var foot = low;
+
+    while (foot < top) : (foot += rim_slab) b.solid(.{ .box = .{ .min = vec(area[0], foot, area[1]), .max = vec(area[2], @min(top, foot + rim_slab), area[3]) } });
 }
 
 fn house(b: *Builder, x: f32, z: f32, front: [2]f32, v: usize) void {
@@ -693,6 +926,16 @@ fn crownHills(x: f32, z: f32, box: f32) f32 {
     return top * terrain.smooth(terrain.play + 1, terrain.play + 9, box);
 }
 
+fn talus(x: f32, z: f32, box: f32) f32 {
+    if (box < terrain.play - 1) return 0;
+
+    const along = if (@abs(x) > @abs(z)) z else x + 170;
+    const finger = terrain.smooth(0.42, 0.56, terrain.fbm(along * 0.21 + 21, 3.7)) * (0.65 + 0.7 * terrain.fbm(along * 0.41 - 6, 9.1));
+    const rise = (box - terrain.play + 1) * (0.6 + 0.14 * finger);
+
+    return @min(rise, 0.8 + 10 * finger);
+}
+
 fn height(x: f32, z: f32) f32 {
     const flat = terrain.flatness(x, z);
     const box = @max(@abs(x), @abs(z));
@@ -703,7 +946,8 @@ fn height(x: f32, z: f32) f32 {
     const rolling = (terrain.fbm(x * 0.01, z * 0.01) - 0.4) * 7;
     const rim = terrain.smooth(terrain.play - 1, terrain.half - 6, box);
     const crest = terrain.smooth(terrain.play + 6, terrain.half, box) * (6 + 4 * terrain.fbm(x * 0.021 + 11, z * 0.021 - 4));
-    const ridge = rim * (8.5 + dunes * 0.56 + @max(rolling, 0) * 1.22) + crest + crownHills(x, z, box);
+    const cliff = rim * (8.5 + dunes * 0.56 + @max(rolling, 0) * 1.22) + crest + crownHills(x, z, box);
+    const ridge = @max(cliff, talus(x, z, box));
     const od = terrain.oasisDistance(x, z);
     const pool = (1 - terrain.smooth(6, 15, od)) * 2.6;
     const open = terrain.smooth(8, 18, od);
@@ -754,7 +998,7 @@ pub var noon = true;
 pub var rain = false;
 pub var house_shade: u8 = 255;
 pub var shed_shade: u8 = 255;
-pub var mesa_shade: u8 = 255;
+pub var mesa_shade: [3]u8 = @splat(255);
 
 fn hash2(i: i32, j: i32) f32 {
     var h: u32 = @bitCast(i *% 374761393 +% j *% 668265263);
@@ -843,13 +1087,13 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     const broad = (terrain.fbm(x * 0.05 + 41, z * 0.05 - 12) - 0.47) * 0.34;
     const drift = (terrain.fbm(x * 0.55 + z * 0.2, z * 0.95 - 7) - 0.47) * 0.42;
     const along = if (ax > az) z else x;
-    const streak = (terrain.fbm(along * 0.34 + 9, @max(ax, az) * 0.05) - 0.47) * 0.95 * seat[3];
+    const streak = (terrain.fbm(along * 0.34 + 9, @max(ax, az) * 0.05) - 0.47) * 0.45 * seat[3];
     const worn = tracks(x, z) * (1 - hill) * (1 - seat[0]);
     const flint = (speck - 0.5) * std.math.lerp(0.22, 0.28, hill * (1 - seat[3]));
     const gravel = hill * (1 - seat[3]) * (0.4 + 0.6 * seat[2]);
     var out = paint;
 
-    for (&out, [_]f32{ 0.86, 0.83, 0.81 }, [_]f32{ 0.98, 0.98, 0.97 }, [_]f32{ 1.0, 1.06, 1.3 }) |*tone, rut, slope, plum| {
+    for (&out, [_]f32{ 0.86, 0.83, 0.81 }, [_]f32{ 0.98, 0.98, 0.97 }, [_]f32{ 1.0, 1.02, 1.06 }) |*tone, rut, slope, plum| {
         tone.* *= if (worn > 0) std.math.lerp(1, rut, @min(worn, 1)) else 1 - 0.2 * worn;
         tone.* *= std.math.lerp(1, slope, hill);
         tone.* *= 1 + broad + drift + flint + streak;
@@ -1076,6 +1320,40 @@ fn seatAt(x: f32, z: f32) [6]f32 {
     return out;
 }
 
+const CliffPaint = struct { rock: [3]f32 = @splat(0), stain: f32 = 0 };
+
+fn cliffPaint(x: f32, z: f32, seat: [6]f32) CliffPaint {
+    const box = @max(@abs(x), @abs(z));
+
+    if (box < terrain.play - 12) return .{};
+
+    const along = if (@abs(x) > @abs(z)) z else x + 170;
+    const patchy = terrain.smooth(0.34, 0.62, terrain.fbm(x * 0.17 + 13, z * 0.17 - 29));
+    var out: CliffPaint = .{ .stain = terrain.smooth(terrain.play - 12, terrain.play + 1, box) * (0.2 + 0.55 * patchy) };
+
+    if (seat[3] < 0.01) return out;
+
+    const y = terrain.height(x, z);
+    const beds = (terrain.fbm(y * 0.62 + 5, along * 0.018) - 0.47) * 0.34;
+    const reach = 3.2 + (terrain.fbm(along * 0.24 - 8, 1.3) - 0.47) * 9;
+    const dust = 1 - terrain.smooth(reach * 0.35, reach + 2.6, y);
+    const gully = terrain.smooth(0.47, 0.6, terrain.fbm(along * 0.62 + 31, y * 0.05)) * (1 - terrain.smooth(5, 11, y));
+    const pale: [3]f32 = if (noon) .{ 196, 146, 104 } else .{ 190, 138, 98 };
+
+    out.rock = if (noon) .{ 186, 138, 100 } else .{ 176, 130, 95 };
+
+    const steep = std.math.hypot(terrain.height(x + 1.5, z) - terrain.height(x - 1.5, z), terrain.height(x, z + 1.5) - terrain.height(x, z - 1.5)) / 3;
+    const drifted = 1 - terrain.smooth(0.95, 1.3, steep);
+    const drift: [3]f32 = if (noon) .{ 202, 148, 104 } else .{ 192, 136, 94 };
+
+    for (&out.rock, pale, drift) |*tone, dusty, sandy| {
+        tone.* = std.math.lerp(tone.* * (1 + beds), dusty, @max(dust * 0.7, gully * 0.35));
+        tone.* = std.math.lerp(tone.*, sandy, drifted);
+    }
+
+    return out;
+}
+
 fn groundColor(x: f32, z: f32) api.Rgb {
     const last = ground_size - 1;
     const scale = @as(f32, @floatFromInt(last)) / (2 * ground_extent);
@@ -1109,9 +1387,12 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     const spill = seat[5] * terrain.smooth(0.34, 0.6, terrain.fbm(x * 0.21 - 5, z * 0.21 + 9)) * 0.6;
 
-    for (&colour, [_]f32{ 217, 172, 126 }, [_]f32{ 176, 131, 94 }, [_]f32{ 150, 94, 61 }, if (noon) [3]f32{ 122, 78, 50 } else [3]f32{ 104, 60, 37 }, [_]f32{ 168, 122, 87 }, [_]f32{ 84, 60, 42 }) |*tone, blown, stone, rock, mesa, drift, damp| {
+    const cliff = cliffPaint(x, z, seat);
+
+    for (&colour, [_]f32{ 217, 172, 126 }, [_]f32{ 176, 131, 94 }, cliff.rock, if (noon) [3]f32{ 186, 132, 90 } else [3]f32{ 168, 118, 80 }, [_]f32{ 168, 122, 87 }, [_]f32{ 84, 60, 42 }, if (noon) [3]f32{ 202, 148, 107 } else [3]f32{ 192, 134, 92 }) |*tone, blown, stone, rock, mesa, drift, damp, stain| {
+        tone.* = std.math.lerp(tone.*, stain, cliff.stain);
         tone.* = std.math.lerp(tone.*, stone, rubble * 0.7);
-        tone.* = std.math.lerp(tone.*, rock, seat[3] * 0.8);
+        tone.* = std.math.lerp(tone.*, rock, seat[3] * 0.94);
         tone.* = std.math.lerp(tone.*, mesa, seat[4] * 0.92);
         tone.* = std.math.lerp(tone.*, drift, spill);
         tone.* = std.math.lerp(tone.*, blown, edge);

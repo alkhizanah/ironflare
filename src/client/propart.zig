@@ -2802,9 +2802,9 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
 
     if (shared.terrain.current == .desert and (frontier_mesa or std.mem.startsWith(u8, file, "frontier/house_"))) {
         const shed = std.mem.startsWith(u8, file, "frontier/house_8") or std.mem.startsWith(u8, file, "frontier/house_10") or std.mem.startsWith(u8, file, "frontier/house_11");
-        const shade = if (frontier_mesa) shared.maps.desert.mesa_shade else if (shed) shared.maps.desert.shed_shade else shared.maps.desert.house_shade;
+        const shade: [3]u8 = if (frontier_mesa) shared.maps.desert.mesa_shade else @splat(if (shed) shared.maps.desert.shed_shade else shared.maps.desert.house_shade);
 
-        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = shade, .g = shade, .b = shade, .a = 255 };
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = shade[0], .g = shade[1], .b = shade[2], .a = 255 };
     }
     if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
@@ -2877,8 +2877,8 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         }
     }
 
-    if (shared.terrain.current == .desert and info.group == .rock) {
-        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 250, 226, 200 } else .{ 255, 236, 220 };
+    if (shared.terrain.current == .desert and info.group == .rock and !frontier_mesa) {
+        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 246, 236, 230 } else .{ 250, 240, 232 };
 
         for (mats) |*material| {
             const c = &material.maps[0].color;

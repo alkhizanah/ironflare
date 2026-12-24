@@ -12,6 +12,7 @@ env PATH=/usr/bin:/bin MID=$mid OUT="$own" ONLY="${ONLY:-}" blender -b --factory
 env -u ONLY OWN="$own" "$root/tools/mapkit.sh" japan
 "$root/tools/lod.sh" "$root/src/client/assets/props/japan/" | grep -v "^LOD" || true
 "$root/tools/meshlod.sh" "$root/src/client/assets/props/japan/"
+python3 "$root/tools/blender/suburb/linework.py" "$root/src/client/assets/props/japan" "$root/src/client/assets/props/japan"
 cd "$root"
 far=$root/.cache-suburb/far
 mkdir -p "$far"

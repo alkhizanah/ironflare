@@ -10,6 +10,9 @@ TIMBER = ("wood", "wood", "wood_d", "wood_l")
 DARK = ("wood_d", "wood_d", "wood_k", "wood")
 GREY = ("wood_g", "wood_g", "wood_gd")
 SIDES = ("f", "r", "b", "l")
+STRIP_TILT = 0.014
+CAP_GAP = 0.006
+PEAKS = (((-1.55, 0.06), (-0.92, 0.36), (-0.78, 0.06), (-0.44, 0.06)), ((0.30, 0.06), (0.88, 0.40), (1.02, 0.06), (1.55, 0.06)), ((-0.98, 0.06), (-0.08, 0.56), (0.10, 0.06), (0.62, 0.06)))
 
 
 def on(side, dist, part, along=0.0, z=0.0):
@@ -136,22 +139,19 @@ def chalet():
     out.append(on("f", -1.35, stones(-0.55, 0.55, 8.7, 9.6, rows=2, w=0.5, out=0.05, seed=9), 0))
     out.append(box(-0.68, 1.22, 9.66, 0.68, 2.58, 9.84, "stone_d", c=0.04))
     out.append(pad(-0.66, 1.24, 0.66, 2.56, 9.82, 0.18, seed=4))
-    out.append(on("b", gy, drift(-4.5, 4.5, 0.0, 0.82, 1.55, seed=5)))
-    out.append(on("l", gx, drift(-3.4, 0.4, 0.0, 0.34, 0.5, seed=6, d=1)))
+    out.append(on("b", gy, drift(-4.5, 4.5, 0.0, 0.82, 1.55, seed=5, bank=True)))
+    out.append(on("l", gx, drift(-3.4, 0.4, 0.0, 0.34, 0.5, seed=6, d=1, bank=True)))
 
     return out
 
 
-def log_wall(axis, u0, u1, fixed, z0, z1, r, seed, over=0.26, holes=()):
+def log_wall(axis, u0, u1, fixed, z0, z1, r, seed, facing, over=0.26, holes=()):
     out = Part()
     r = r * 1.3 if ak.LITE else r
     n = max(1, int(round((z1 - z0) / (r * 1.86))))
     step = (z1 - z0) / n
 
-    if ak.LOD > 0:
-        n = max(1, n // 3) if ak.LOD == 1 else 1
-        step = (z1 - z0) / n
-        r = step * 0.55
+    merged = []
 
     for j in range(n):
         z = z0 + step * (j + 0.5)
@@ -163,10 +163,56 @@ def log_wall(axis, u0, u1, fixed, z0, z1, r, seed, over=0.26, holes=()):
             if zz + r * 0.5 > h2 and zz - r * 0.5 < h3:
                 spans = [s for a, b in spans for s in ((a, min(b, h0)), (max(a, h1), b)) if s[1] - s[0] > 0.1]
 
+        if ak.LOD == 2 and merged and merged[-1][3] == spans:
+            merged[-1][1] = z + step / 2
+            continue
+
+        if ak.LOD > 0:
+            merged.append([z - step / 2, z + step / 2, col, spans])
+            continue
+
         for a, b in spans:
             p0 = (a, fixed, zz) if axis == "x" else (fixed, a, zz)
             p1 = (b, fixed, zz) if axis == "x" else (fixed, b, zz)
-            out += log(p0, p1, min(r, step * 0.56), col, "end", sides=(5 if ak.LITE else 6, 5, 4)[ak.LOD], ends=(a == u0 - over or ak.LOD == 0, b == u1 + over or ak.LOD == 0), phase=math.pi / 6)
+            out += log(p0, p1, min(r, step * 0.56), col, "end", sides=5 if ak.LITE else 6, phase=math.pi / 6)
+
+    if ak.LOD > 0:
+        out += log_strips(axis, u0, u1, fixed, z0, z1, min(r, step * 0.56), merged, facing, over)
+
+    return out
+
+
+def wall_point(axis, u, f, z):
+    return (u, f, z) if axis == "x" else (f, u, z)
+
+
+def log_strips(axis, u0, u1, fixed, z0, z1, r, rows, o, over):
+    out = Part()
+    front = fixed + o * r * (0.86 if ak.LOD == 1 else 0.8)
+    back = fixed - o * r * 0.95
+
+    def panel(a, b, f, low, high, col, facing, lean=0.0):
+        return poly([wall_point(axis, a, f - lean, low), wall_point(axis, b, f - lean, low), wall_point(axis, b, f, high), wall_point(axis, a, f, high)], col, out=wall_point(axis, 0, facing, 0))
+
+    def cap(u, low, high, col, way):
+        return poly([wall_point(axis, u, fixed - r, low), wall_point(axis, u, fixed + r, low), wall_point(axis, u, fixed + r, high), wall_point(axis, u, fixed - r, high)], col, out=wall_point(axis, way, 0, 0))
+
+    for low, high, col, spans in rows:
+        for a, b in spans:
+            out += panel(a, b, front, low, high, col, o, o * STRIP_TILT)
+
+            if ak.LOD == 1:
+                if a - (u0 - over) < 1e-6:
+                    out += cap(a, low + CAP_GAP, high - CAP_GAP, "end", -1)
+
+                if u1 + over - b < 1e-6:
+                    out += cap(b, low + CAP_GAP, high - CAP_GAP, "end", 1)
+
+    for end, near, way in ((u0 - over, u0, -1), (u1 + over, u1, 1)):
+        out += panel(end, near, back, z0, z1, "wood_d", -o)
+
+        if ak.LOD == 2:
+            out += cap(end, z0, z1, "wood_d", way)
 
     return out
 
@@ -175,10 +221,10 @@ def log_box(x0, y0, x1, y1, z0, z1, r, holes, seed=0):
     out = Part()
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     out += core(x0 + r * 0.4, y0 + r * 0.4, x1 - r * 0.4, y1 - r * 0.4, z0, z1, "wood_k")
-    out += log_wall("x", x0, x1, y0 + r * 0.5, z0, z1, r, seed, holes=holes.get("f", ()))
-    out += log_wall("x", x0, x1, y1 - r * 0.5, z0, z1, r, seed + 1, holes=holes.get("b", ()))
-    out += log_wall("y", y0, y1, x0 + r * 0.5, z0, z1 - r * 0.5, r, seed + 2, holes=holes.get("l", ()))
-    out += log_wall("y", y0, y1, x1 - r * 0.5, z0, z1 - r * 0.5, r, seed + 3, holes=holes.get("r", ()))
+    out += log_wall("x", x0, x1, y0 + r * 0.5, z0, z1, r, seed, -1.0, holes=holes.get("f", ()))
+    out += log_wall("x", x0, x1, y1 - r * 0.5, z0, z1, r, seed + 1, 1.0, holes=holes.get("b", ()))
+    out += log_wall("y", y0, y1, x0 + r * 0.5, z0, z1 - r * 0.5, r, seed + 2, -1.0, holes=holes.get("l", ()))
+    out += log_wall("y", y0, y1, x1 - r * 0.5, z0, z1 - r * 0.5, r, seed + 3, 1.0, holes=holes.get("r", ()))
 
     return out
 
@@ -271,7 +317,7 @@ def barn():
         z = 5.14 - abs(x) / 3.86 * 1.78 + 0.2
         out.append(rock((x, y, z), 0.34, 0.3, 0.3, seed=i + 40, n=6, d=1))
 
-    out.append(on("b", 3.8, drift(-2.8, 2.8, 0.0, 1.2, 1.45, seed=2)))
+    out.append(on("b", 3.8, drift(-2.8, 2.8, 0.0, 1.2, 1.0, seed=2, bank=True)))
     out.append(mound((0.0, 3.0, 0), 1.9, 1.1, 0.58, seed=4, d=1))
     out.append(mound((0.0, -0.05, 0), 2.0, 0.9, 0.55, seed=8, d=1))
     out.append(mound((0.0, -3.3, 0), 1.45, 0.9, 0.5, seed=12, d=1))
@@ -501,11 +547,16 @@ def base():
         top = lambda x: 5.9 - abs(x) / 5.7 * 2.45
         out.append(on(side, 3.54, planks(-5.0, 5.0, 3.38, 4.2, ("steel_l", "steel"), w=0.55, seed=6, top=top)))
         out.append(on(side, 3.62, box(-2.0, -0.08, 3.6, 2.0, 0.0, 4.55, "wood_l", c=0.05, skip="b")))
-        out.append(on(side, 3.69, box(-1.75, -0.05, 3.76, 1.75, 0.0, 4.4, "blue_d", skip="b", d=1)))
+        if ak.LOD == 0:
+            out.append(on(side, 3.69, box(-1.75, -0.05, 3.76, 1.75, 0.0, 4.4, "blue_d", skip="b")))
+        elif ak.LOD == 1:
+            out.append(on(side, 3.74, poly([(-1.75, 0.0, 3.76), (1.75, 0.0, 3.76), (1.75, 0.0, 4.4), (-1.75, 0.0, 4.4)], "blue_d", out=(0, -1, 0))))
 
-        for i in range(5):
-            x = -1.36 + i * 0.6
-            out.append(on(side, 3.73, box(x, -0.04, 3.92, x + 0.34, 0.0, 4.26, "white", c=0.01, skip="b", d=0)))
+        for i, (foot, tip, split, end) in enumerate(PEAKS):
+            front = -0.032 if i == 2 else -0.012
+
+            for pts, col in (((foot, tip, split), "white"), ((split, tip, end), "teal_l")):
+                out.append(on(side, 3.74, poly([(x, front, 3.78 + z) for x, z in pts], col, d=1, out=(0, -1, 0))))
 
     out.append(gable_roof(7.42, -4.38, 4.38, 2.86, 6.34, deck="shingle", wood="wood_l", under="wood_d", th=0.22, snow=0.4, start=0.06, seed=5))
     out.append(box(-0.22, -4.46, 6.24, 0.22, 4.46, 6.46, "wood", c=0.04, d=1))
@@ -522,8 +573,8 @@ def base():
         out.append(rail([(x, -4.0, 0.22), (x, -2.2, 0.22)], 0.9, "steel_l", post=0.07, step=0.9, d=1, mid=False))
 
     out.append(sheave_frame(5.25, 8.6, 2.35, 2.94))
-    out.append(on("r", 6.2, drift(-3.2, 3.6, 0.0, 0.68, 0.9, seed=4)))
-    out.append(on("b", 3.85, drift(-5.9, -3.9, 0.0, 0.5, 0.6, seed=8, d=1)))
+    out.append(on("r", 6.2, drift(-3.2, 3.6, 0.0, 0.68, 0.9, seed=4, bank=True)))
+    out.append(on("b", 3.85, drift(-5.9, -3.9, 0.0, 0.5, 0.6, seed=8, d=1, bank=True)))
 
     return out
 
@@ -674,7 +725,7 @@ def cabin():
     out.append(chimney_stack(4.04, 0.78, 4.82, 1.74, 2.9, 7.34, seed=8))
     out.append(box(3.94, 0.68, 7.32, 4.92, 1.84, 7.46, "stone_l", c=0.04))
     out.append(pad(3.98, 0.72, 4.88, 1.8, 7.44, 0.11, seed=2))
-    out.append(on("b", 4.3, drift(-3.8, 3.8, 0.0, 0.55, 0.9, seed=11, d=1)))
+    out.append(on("b", 4.3, drift(-3.8, 3.8, 0.0, 0.55, 0.9, seed=11, d=1, bank=True)))
     out.append(mound((-4.3, 2.8, 0), 0.7, 1.5, 0.7, seed=5, d=1))
 
     return out
@@ -923,3 +974,6 @@ OPT = dict(reach=1.7, ao=0.52, grime=0.1, grime_h=0.9, under=0.16)
 LITE = ("chalet", "cabin", "barn", "base", "top", "refuge", "logcabin", "lookout", "aframe")
 
 ALL = {n: (f, dict(OPT, errors=(0.01, 0.045), lite=n in LITE, **(dict(top=1.06, speckle=0.04) if n in LITE else {}))) for n, f in (("chalet", chalet), ("barn", barn), ("refuge", refuge), ("patrol", patrol), ("starthut", starthut), ("base", base), ("top", top), ("cabin", cabin), ("aframe", aframe), ("logcabin", logcabin), ("washhouse", washhouse), ("lookout", lookout))}
+
+for name, budget in (("barn", (1466, 448)), ("cabin", (918, 398)), ("logcabin", (580, 244))):
+    ALL[name][1]["budget"] = budget

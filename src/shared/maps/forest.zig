@@ -360,7 +360,15 @@ fn lakeDist(x: f32, z: f32) f32 {
 
 const river = [_][2]f32{ .{ 38, 30 }, .{ 30, 4 }, .{ 6, -28 }, .{ -14, -42 }, .{ -46, -76 }, .{ -58, -110 } };
 
-const crossings = [_][2]f32{ .{ 31, 8 }, .{ 6, -28 }, .{ -31, -60 } };
+const crossings = [_][3]f32{ .{ 29.8, 8.4, 0.6 }, .{ 7.6, -29.2, 0.4 }, .{ -30.9, -60.1, 0.5 } };
+
+fn nearCrossing(x: f32, z: f32, from: f32, to: f32) f32 {
+    var near: f32 = 0;
+
+    for (crossings) |c| near = @max(near, t.smooth(to, from, @sqrt((x - c[0]) * (x - c[0]) + (z - c[1]) * (z - c[1]))));
+
+    return near;
+}
 
 fn riverDist(x: f32, z: f32) f32 {
     const wx = x + @sin(z * 0.05) * 3;
@@ -380,7 +388,7 @@ fn riverHalf(x: f32, z: f32) f32 {
     for (crossings) |c| {
         const d = @sqrt((x - c[0]) * (x - c[0]) + (z - c[1]) * (z - c[1]));
 
-        w = std.math.lerp(3.2, w, t.smooth(4, 16, d));
+        w = std.math.lerp(2.1, w, t.smooth(4, 16, d));
     }
 
     return w;
@@ -483,12 +491,19 @@ fn height(x: f32, z: f32) f32 {
     const ld = lakeDist(x, z);
     const bed = t.smooth(10, -6, ld);
 
-    h = std.math.lerp(h, water - 2.2, bed);
+    h = std.math.lerp(h, water - 1.1, bed);
+
+    for (crossings) |c| {
+        const d = @sqrt((x - c[0]) * (x - c[0]) + (z - c[1]) * (z - c[1]));
+
+        h = std.math.lerp(h, c[2], t.smooth(12, 4.5, d));
+    }
 
     const rd = riverDist(x, z) - riverHalf(x, z);
-    const bank = t.smooth(5, -2, rd) * (1 - t.smooth(def.play - 6, def.play + 14, api.arenaEdge(x, z)));
+    const pinch = nearCrossing(x, z, 4, 10);
+    const bank = t.smooth(5 - 3.6 * pinch, -2 + 0.4 * pinch, rd) * (1 - t.smooth(def.play - 6, def.play + 14, api.arenaEdge(x, z)));
 
-    h = std.math.lerp(h, water - 1.7, bank);
+    h = std.math.lerp(h, water - 1.1, bank);
 
     return h;
 }
@@ -818,8 +833,8 @@ fn lakeshore(b: *Builder) void {
         const z = lake[1] + @sin(dock_a) * rr;
         const yaw = std.math.atan2(@cos(dock_a), @sin(dock_a));
 
-        b.putAt(kit.of(.dock), vec(x, water + 0.45, z), yaw + hp, 1);
-        api.box(b, x - 1.7, water - 3, z - 1.7, x + 1.7, water + 1.35, z + 1.7);
+        b.putAt(kit.of(.dock), vec(x, water - 0.15, z), yaw + hp, 1);
+        api.box(b, x - 1.7, water - 3, z - 1.7, x + 1.7, water + 0.75, z + 1.7);
     }
 
     const shore_x = lake[0] + @cos(dock_a) * (dr + 8);
@@ -917,12 +932,22 @@ fn outposts(b: *Builder) void {
         const dx = river[seg + 1][0] - river[seg][0];
         const dz = river[seg + 1][1] - river[seg][1];
         const yaw = std.math.atan2(dx, dz);
-        const y = @max(t.height(c[0] + @cos(yaw) * 6, c[1] - @sin(yaw) * 6), t.height(c[0] - @cos(yaw) * 6, c[1] + @sin(yaw) * 6));
+        const nx = @cos(yaw);
+        const nz = -@sin(yaw);
+        const y = c[2];
+        var step: f32 = -2.8;
 
-        b.putAt(kit.of(.bridge), vec(c[0], y - 0.35, c[1]), yaw, 1);
-        api.box(b, c[0] - 2.6, water - 2, c[1] - 2.6, c[0] + 2.6, y + 0.15, c[1] + 2.6);
+        b.putAt(kit.of(.bridge), vec(c[0], y - 0.4, c[1]), yaw, 1);
+
+        while (step < 3) : (step += 1.4) {
+            const x = c[0] + nx * step;
+            const z = c[1] + nz * step;
+
+            api.box(b, x - 1.1, y - 0.3, z - 1.1, x + 1.1, y + 0.1, z + 1.1);
+        }
+
         claim(c[0], c[1], 6);
-        put(b, .sign, c[0] + 6, c[1] + 5, yaw, 1);
+        put(b, .sign, c[0] + nx * 5.2 - nz * 2.4, c[1] + nz * 5.2 + nx * 2.4, yaw, 1);
     }
 }
 

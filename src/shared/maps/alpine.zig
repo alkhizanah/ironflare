@@ -364,11 +364,50 @@ fn mountains(x: f32, z: f32) f32 {
     return (@max(foot, main) + shoulder + crags * m * (1.5 + 2.1 * tall)) * (1 - 0.55 * notch(x, z));
 }
 
+const Pad = struct { x: f32, z: f32, yaw: f32, w: f32, d: f32, y: f32 };
+
+const pads = [_]Pad{
+    .{ .x = 11.70, .z = 7.98, .yaw = 2.1117, .w = 4.78, .d = 4.60, .y = 0.85 },
+    .{ .x = 38.78, .z = 12.29, .yaw = -1.1759, .w = 4.01, .d = 3.66, .y = 1.42 },
+    .{ .x = 19.65, .z = 28.67, .yaw = 1.9454, .w = 4.60, .d = 4.80, .y = 2.80 },
+    .{ .x = 48.82, .z = 38.34, .yaw = -1.3318, .w = 5.10, .d = 5.08, .y = 3.48 },
+    .{ .x = 26.37, .z = 56.89, .yaw = 1.7114, .w = 5.25, .d = 5.60, .y = 5.25 },
+    .{ .x = 52.04, .z = 65.88, .yaw = -1.4741, .w = 4.01, .d = 3.66, .y = 4.75 },
+    .{ .x = 56.71, .z = 18.00, .yaw = -1.5708, .w = 2.38, .d = 2.38, .y = 2.18 },
+    .{ .x = 62.00, .z = 50.00, .yaw = 0, .w = 2.60, .d = 2.60, .y = 3.66 },
+    .{ .x = -46.00, .z = 58.00, .yaw = 0, .w = 4.01, .d = 3.66, .y = 5.65 },
+    .{ .x = -58.00, .z = 54.00, .yaw = 0, .w = 2.60, .d = 2.60, .y = 6.30 },
+    .{ .x = -60.00, .z = 4.00, .yaw = 1.5708, .w = 3.72, .d = 4.25, .y = 1.95 },
+    .{ .x = -48.00, .z = 30.00, .yaw = 0, .w = 5.25, .d = 5.60, .y = 3.55 },
+};
+
+fn level(x: f32, z: f32, h: f32, road_gap: f32) f32 {
+    var out = h;
+
+    for (pads) |p| {
+        const dx = x - p.x;
+        const dz = z - p.z;
+
+        if (@abs(dx) > 14 or @abs(dz) > 14) continue;
+
+        const c = @cos(p.yaw);
+        const s = @sin(p.yaw);
+        const ox = @max(@abs(dx * c - dz * s) - p.w, 0);
+        const oz = @max(@abs(dx * s + dz * c) - p.d, 0);
+        const near = 1 - t.smooth(1.8, 6, @sqrt(ox * ox + oz * oz));
+
+        out = std.math.lerp(out, p.y, near * t.smooth(road_half, road_half + 2.2, road_gap));
+    }
+
+    return out;
+}
+
 fn height(x: f32, z: f32) f32 {
     const n1 = t.fbm(x * 0.018 + 3, z * 0.018 - 7);
     const n2 = t.fbm(x * 0.06, z * 0.06);
     const groom = 1 - t.smooth(18, 34, pisteDist(x, z));
-    const lane = t.smooth(road_half, road_half + 6, roadInfo(x, z).d);
+    const road_gap = roadInfo(x, z).d;
+    const lane = t.smooth(road_half, road_half + 6, road_gap);
     const bumps = ((n1 - 0.45) * 3.5 + (n2 - 0.45) * 1.2) * (1 - 0.8 * groom) * (0.3 + 0.7 * lane);
     var h = rise(x, z) + bumps + moundAt(x, z) * lane;
 
@@ -377,6 +416,7 @@ fn height(x: f32, z: f32) f32 {
     const vm = villageMask(x, z);
 
     h = h * (1 - vm) + (0.6 + (n2 - 0.45) * 0.5) * vm;
+    h = level(x, z, h, road_gap);
 
     const pd = pondDist(x, z);
 
@@ -443,7 +483,7 @@ fn laneAt(x: f32, uphill: bool) f32 {
     return @min(best, 1);
 }
 
-const Bed = struct { floor: f32, snow: f32 };
+const Bed = struct { floor: f32, snow: f32, damp: f32, core: f32 };
 
 fn rutLine(s: f32) [2]f32 {
     return .{ 0.3 * @sin(s * 0.13) + 0.12 * @sin(s * 0.31 + 1), 0.36 * @sin(s * 0.09 + 2) };
@@ -464,7 +504,9 @@ fn bedAt(lat: f32, s: f32) Bed {
     const middle = (1 - t.smooth(0.2, 0.75, crown)) * t.smooth(0.53, 0.63, broken);
     const between = (1 - t.smooth(0.1, 0.5, ridge)) * t.smooth(0.58, 0.68, broken);
 
-    return .{ .floor = rutFloor(lat, line), .snow = t.smooth(0.42, 0.56, @max(middle, between) + lumps * 1.3) };
+    const cover = @max(middle, between) + lumps * 1.3;
+
+    return .{ .floor = rutFloor(lat, line), .snow = t.smooth(0.52, 0.58, cover), .damp = t.smooth(0.28, 0.52, cover), .core = t.smooth(0.6, 0.78, cover) };
 }
 
 fn rutWall(x: f32, z: f32) f32 {
@@ -537,6 +579,9 @@ fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope
     return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall, sheet) };
 }
 
+const soil_top: f32 = 112;
+const snow_lip = [3]f32{ 200, 210, 230 };
+
 fn ground(x: f32, z: f32) api.Rgb {
     const n = t.normal(x, z);
     const h = t.height(x, z);
@@ -587,13 +632,16 @@ fn ground(x: f32, z: f32) api.Rgb {
         const cut = facing(rutWall, x, z, 0.24);
         const soil = mix3(.{ 118, 97, 80 }, .{ 142, 118, 98 }, t.smooth(0.36, 0.58, streak));
         const mud = mix3(.{ 108, 87, 71 }, .{ 82, 67, 57 }, wet);
-        const relief = std.math.clamp(1 + lump * 0.16 - cut * 0.24, 0.7, 1.16);
         const dirt = mix3(soil, mud, bed.floor);
+        const shaped = std.math.clamp(1 + lump * 0.16 - cut * 0.24, 0.7, 1.16) * (1 - 0.24 * bed.damp);
+        const relief = @min(shaped, soil_top / (0.3 * dirt[0] + 0.59 * dirt[1] + 0.11 * dirt[2]));
         const earth = [3]f32{ dirt[0] * relief, dirt[1] * relief, dirt[2] * relief };
-        const margin = t.smooth(road_half - 1.5, road_half - 0.5, edge) * t.smooth(0.5, 0.56, clod);
+        const margin = t.smooth(road_half - 1.5, road_half - 0.5, edge) * t.smooth(0.51, 0.54, clod);
         const left = @max(bed.snow * (1 - bed.floor), margin);
 
-        c = mix3(c, mix3(earth, snowTone(std.math.clamp(0.2 + lump * 1.5 - cut * 0.6, -1, 1)), left), carriageway);
+        const crust = mix3(snow_lip, snowTone(std.math.clamp(0.5 + lump * 0.7 - cut * 0.25, 0, 1)), bed.core);
+
+        c = mix3(c, mix3(earth, crust, left), carriageway);
     }
 
     const spray = (1 - t.smooth(road_half - 0.4, road_half + 1.8, edge)) * (1 - carriageway);
@@ -603,6 +651,8 @@ fn ground(x: f32, z: f32) api.Rgb {
     const bank = t.smooth(road_half - 0.35, road_half + 0.2, edge) * (1 - t.smooth(road_half + 0.8, road_half + 2.6, edge));
 
     c = mix3(c, snowTone(std.math.clamp(lump * 1.9 + 0.2, -1, 1)), bank * 0.94);
+
+    c = mix3(c, snow_lip, (1 - t.smooth(road_half - 0.1, road_half + 0.35, edge)) * (1 - carriageway) * 0.8);
 
     const under = shadeAt(x, z);
 
@@ -755,8 +805,27 @@ fn put(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
     b.put(kit.of(e), x, z, yaw, s);
 }
 
+fn downhill(e: K, x: f32, z: f32, yaw: f32, s: f32) f32 {
+    const info = api.props.info(kit.of(e));
+    const rx = (info.max[0] - info.min[0]) * 0.48 * s;
+    const rz = (info.max[2] - info.min[2]) * 0.48 * s;
+    const c = @cos(yaw);
+    const n = @sin(yaw);
+    var y = t.height(x, z);
+
+    for (0..16) |i| {
+        const a = @as(f32, @floatFromInt(i)) * std.math.tau / 16.0;
+        const lx = @cos(a) * rx;
+        const lz = @sin(a) * rz;
+
+        y = @min(y, t.height(x + lx * c + lz * n, z - lx * n + lz * c));
+    }
+
+    return y - 0.06 * s;
+}
+
 fn sink(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32, d: f32) void {
-    b.putAt(kit.of(e), vec(x, t.height(x, z) - d, z), yaw, s);
+    b.putAt(kit.of(e), vec(x, @min(t.height(x, z) - d, downhill(e, x, z, yaw, s)), z), yaw, s);
 }
 
 fn row(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32) void {
@@ -1202,7 +1271,13 @@ fn midfield(b: *Builder) void {
 }
 
 fn seat(b: *Builder, x: f32, z: f32, s: f32) void {
-    b.putAt(kit.of(.outcrop), vec(x, api.world.lowest(x, z, s * 1.1) - s * 0.25, z), b.rng.range(0, 6), s);
+    const yaw = b.rng.range(0, 6);
+    const out = def.play + s * 0.9;
+    const side = @abs(x) > def.play + 5;
+    const px = if (side) std.math.sign(x) * out else x;
+    const pz = if (side) z else std.math.sign(z) * out;
+
+    b.putAt(kit.of(.outcrop), vec(px, downhill(.outcrop, px, pz, yaw, s) - 0.2 * s, pz), yaw, s);
 }
 
 fn rimDressing(b: *Builder) void {

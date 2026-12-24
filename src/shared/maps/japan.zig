@@ -153,7 +153,7 @@ fn hour(day: [3]f32, other: [3]f32) [3]f32 {
 const sun_flat = [2]f32{ 0.5721, 0.8202 };
 const sun_reach: f32 = 2.18;
 
-const Canopy = struct { x: f32, z: f32, s: f32, petals: bool };
+const Canopy = struct { x: f32, z: f32, s: f32, petals: ?[3]f32 };
 
 const plot: f32 = 12;
 const plots = 18;
@@ -169,7 +169,7 @@ fn plotAt(v: f32) usize {
 fn remember(e: K, x: f32, z: f32, s: f32) void {
     if (canopy_n == canopies.len or (e != .cherry and e != .maple and e != .tree)) return;
 
-    canopies[canopy_n] = .{ .x = x, .z = z, .s = s, .petals = e == .cherry };
+    canopies[canopy_n] = .{ .x = x, .z = z, .s = s, .petals = if (e == .cherry) .{ 232, 184, 194 } else if (e == .maple) .{ 204, 142, 164 } else null };
 
     const reach = 13 * s;
     const px = x - sun_flat[0] * 6 * s;
@@ -204,6 +204,7 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
     const at = plotAt(z) * plots + plotAt(x);
     var dense: f32 = 0;
     var fallen: f32 = 0;
+    var fell = [3]f32{ 232, 184, 194 };
 
     for (plot_list[at][0..plot_n[at]]) |k_at| {
         const c = canopies[k_at];
@@ -214,7 +215,14 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
 
         dense = @max(dense, 1.6 - std.math.hypot(along / (4.9 * c.s), across / (2.6 * c.s)));
 
-        if (c.petals) fallen = @max(fallen, 1 - std.math.hypot(dx + 0.9 * c.s, dz + 0.8 * c.s) / (4.6 * c.s));
+        if (c.petals) |shed| {
+            const near_trunk = 1 - std.math.hypot(dx + 0.9 * c.s, dz + 0.8 * c.s) / (4.6 * c.s);
+
+            if (near_trunk > fallen) {
+                fallen = near_trunk;
+                fell = shed;
+            }
+        }
     }
 
     var out = [3]f32{ @floatFromInt(raw[0]), @floatFromInt(raw[1]), @floatFromInt(raw[2]) };
@@ -238,7 +246,7 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
     if (fallen > 0) {
         const petal = hash(@floor(x / 0.25) * 1.7 + 0.3, @floor(z / 0.25) * 2.3 - 0.7);
 
-        if (petal < 0.1 * fallen) out = mix(out, .{ 232, 184, 194 }, if (green) 0.3 else 0.42);
+        if (petal < 0.1 * fallen) out = mix(out, fell, if (green) 0.3 else 0.42);
     }
 
     return .{ @intFromFloat(std.math.clamp(out[0], 0, 255)), @intFromFloat(std.math.clamp(out[1], 0, 255)), @intFromFloat(std.math.clamp(out[2], 0, 255)) };
@@ -311,9 +319,25 @@ fn woods(x: f32, z: f32, meadow: [3]f32, l: f32) api.Rgb {
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
-    const raw = surface(x, z);
+    const raw = settled(surface(x, z));
 
     return if (noon and canopy_n > 0) dappled(raw, x, z) else raw;
+}
+
+fn settled(c: api.Rgb) api.Rgb {
+    const r: f32 = @floatFromInt(c[0]);
+    const g: f32 = @floatFromInt(c[1]);
+    const b: f32 = @floatFromInt(c[2]);
+    const floor = @max(r * 0.97, b * 1.12);
+    const lead = g - floor;
+
+    if (lead <= 0 or lead >= 10) return c;
+
+    if (lead < 4) return .{ c[0], @intFromFloat(floor), c[2] };
+
+    const keep = (g - 10) / floor;
+
+    return .{ @intFromFloat(r * keep), c[1], @intFromFloat(b * keep) };
 }
 
 fn surface(x: f32, z: f32) api.Rgb {
@@ -529,7 +553,7 @@ fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
 fn padLayer(st: wd.Structure) ?u8 {
     return switch (st.tone) {
         .blob, .blob_soft, .tarmac => 11,
-        .f_floor => if (st.max.y - st.min.y > 0.1) 1 else if (noon) 5 else null,
+        .f_floor => if (st.max.y - st.min.y > 0.1) 1 else 5,
         .f_grey => 1,
         else => null,
     };
@@ -751,17 +775,11 @@ fn slab(b: *Builder, s: Side, a0: f32, a1: f32, o0: f32, o1: f32, y0: f32, y1: f
     b.deco(vec(@min(p[0], q[0]), y0, @min(p[1], q[1])), vec(@max(p[0], q[0]), y1, @max(p[1], q[1])), tone);
 }
 
-fn shadeUnder(b: *Builder, x: f32, z: f32, rx: f32, rz: f32) void {
-    b.deco(vec(x - rx, 0.006, z - rz), vec(x + rx, 0.016, z + rz), .blob);
-}
-
 fn stack(b: *Builder, x: f32, z: f32, yaw: f32, n: usize) void {
     put(b, .crate, x, z, yaw);
 
     if (n > 1) putY(b, .crate, x, 0.36, z, yaw + 0.3);
     if (n > 2) put(b, .crate, x + @cos(yaw) * 0.55, z - @sin(yaw) * 0.55, yaw - 0.2);
-
-    shadeUnder(b, x, z, 0.7, 0.7);
 }
 
 fn signed(b: *const Builder, x: f32, z: f32) bool {
@@ -816,7 +834,6 @@ fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
         stack(b, near_l[0], near_l[1], yaw + r1, if (r1 < 0.5) 3 else 2);
     } else if (r2 < 0.6) {
         put(b, .bikerack, near_r[0], near_r[1], yaw + hp);
-        shadeUnder(b, near_r[0], near_r[1], 1.0, 1.0);
     } else if (r2 < 0.75) {
         put(b, .board, near_r[0], near_r[1], yaw);
     } else if (home(e)) {
@@ -825,11 +842,9 @@ fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
 
         if (r1 < 0.55) {
             put(b, .vending, vp[0], vp[1], yaw);
-            shadeUnder(b, vp[0], vp[1], 0.95, 0.95);
         }
 
         put(b, .potted, pp[0], pp[1], r0 * 6);
-        shadeUnder(b, pp[0], pp[1], 0.9, 0.9);
     }
 
     if (shopfront(e) and e != .shop2 and e != .corner and r1 < 0.5) {
@@ -1043,12 +1058,21 @@ fn gapDress(b: *Builder, s: Side, along: f32) void {
     later(s, .roof, along);
 }
 
+fn walled(b: *const Builder, s: Side, c: [2]f32, sd: f32, y: f32) bool {
+    const from = vec(c[0], y, c[1]);
+    const dir = vec(s.dx * sd, 0, s.dz * sd);
+
+    for (b.solids.items) |piece| {
+        if (piece.shape.raycast(from, dir, 3) != null) return true;
+    }
+
+    return false;
+}
+
 fn gapExtra(b: *Builder, s: Side, along: f32) void {
     const c = local(s, along, -1.5);
 
     if (underBridge(c[0], c[1])) return;
-
-    slab(b, s, along - 2.2, along + 2.2, -4.2, 0.3, 0, 0.012, .blob);
 
     const wb = local(s, along - 1.55, -2.6);
     const cr = local(s, along + 1.5, -3.6);
@@ -1056,7 +1080,17 @@ fn gapExtra(b: *Builder, s: Side, along: f32) void {
     put(b, .wheelie, wb[0], wb[1], s.yaw + hp);
     stack(b, cr[0], cr[1], s.yaw, 2);
 
-    for ([_]f32{ -1, 1 }) |sd| slab(b, s, along + sd * 2.2 - 0.05, along + sd * 2.2 + 0.05, -3.5, -3.4, 0.2, 5.4, .f_pipe);
+    var tall = true;
+
+    for ([_]f32{ -1, 1 }) |sd| {
+        const high = walled(b, s, c, sd, 4.9);
+        const top: f32 = if (high) 5.4 else if (walled(b, s, c, sd, 2.9)) 3.3 else 1.9;
+
+        slab(b, s, along + sd * 2.2 - 0.05, along + sd * 2.2 + 0.05, -3.5, -3.4, 0.2, top, .f_pipe);
+        tall = tall and high;
+    }
+
+    if (!tall) return;
 
     slab(b, s, along - 2.25, along + 2.25, -0.6, -0.58, 4.4, 4.43, .char);
     slab(b, s, along - 2.25, along + 2.25, -2.1, -2.08, 4.8, 4.83, .char);
@@ -1216,8 +1250,6 @@ fn scatterPlot(b: *Builder, p: Plot, kinds: []const K, want: usize, pad: f32) vo
     var i: usize = 0;
     var tries: usize = 0;
     const anchor = spot(b, p, 0.9);
-
-    shadeUnder(b, anchor[0], anchor[1], 2.2, 2.2);
 
     while (i < want and tries < want * 16) : (tries += 1) {
         const q = [2]f32{
@@ -1714,28 +1746,85 @@ fn dashes(b: *Builder, at: f32, along_z: bool) void {
     }
 }
 
+const pole_gap: f32 = 16.38;
+const pole_in: f32 = 0.5165;
+
+const Drop = struct { x: f32, z: f32, along_z: bool, far: f32 };
+
+var drops: [64]Drop = undefined;
+var drop_n: usize = 0;
+
 fn poles(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool) void {
     const len = if (along_z) z1 - z0 else x1 - x0;
+    const yaw: f32 = if (along_z) 0 else hp;
     var a: f32 = 0;
+    var last: ?f32 = null;
 
-    while (a <= len) : (a += 16.38) {
+    while (a <= len) : (a += pole_gap) {
         const x = if (along_z) x0 else x0 + a;
         const z = if (along_z) z0 + a else z0;
 
-        if (underBridge(x, z)) continue;
+        if (underBridge(x, z)) {
+            last = null;
+
+            continue;
+        }
 
         if (near(if (along_z) z else x, if (along_z) &zs else &xs)) |s| {
             if (s.kind != .edge and s.kind != .alley) continue;
         }
 
-        put(b, .pole, x, z, if (along_z) 0 else hp);
+        const px = if (along_z) x - pole_in else x;
+        const pz = if (along_z) z else z + pole_in;
+
+        put(b, .pole, px, pz, yaw);
+
+        if (last) |from| {
+            const mid = (a + from) / 2;
+            const kind: K = if (a - from > pole_gap * 1.5) .longspan else .span;
+
+            if (along_z) putY(b, kind, px, 0, z0 + mid, yaw) else putY(b, kind, x0 + mid, 0, pz, yaw);
+        }
+
+        last = a;
 
         if (near(if (along_z) x else z, if (along_z) &xs else &zs)) |l| {
-            const far = 2 * l.hw - 0.8;
-
-            for ([_]f32{ 6.15, 6.55 }) |y| {
-                if (along_z) b.deco(vec(x, y, z - 0.01), vec(x + far, y + 0.02, z + 0.01), .char) else b.deco(vec(x - 0.01, y, z - far), vec(x + 0.01, y + 0.02, z), .char);
+            if (drop_n < drops.len) {
+                drops[drop_n] = .{ .x = px, .z = pz, .along_z = along_z, .far = 2 * l.hw + 0.1 };
+                drop_n += 1;
             }
+        }
+    }
+}
+
+fn facade(b: *const Builder, d: Drop, y: f32) ?f32 {
+    const dir = if (d.along_z) vec(1, 0, 0) else vec(0, 0, -1);
+    const from = vec(d.x, y, d.z).add(dir.scale(d.far * 0.6));
+    var reach = d.far * 0.4 + 2;
+    var found = false;
+
+    for (b.solids.items) |piece| {
+        const hit = piece.shape.raycast(from, dir, reach) orelse continue;
+
+        reach = hit.t;
+        found = true;
+    }
+
+    return if (found) d.far * 0.6 + reach + 0.2 else null;
+}
+
+fn strings(b: *Builder) void {
+    for (drops[0..drop_n]) |d| {
+        for ([_]f32{ 6.55, 5.75, 4.95, 4.15 }) |top| {
+            const len = facade(b, d, top + 0.25) orelse continue;
+
+            for ([_]f32{ 0, 0.4 }) |down| {
+                const mid = len / 2;
+
+                b.putAt(kit.of(.drop), vec(if (d.along_z) d.x + mid else d.x, top - down, if (d.along_z) d.z else d.z - mid), if (d.along_z) hp else 0, len / 10);
+            }
+
+            break;
         }
     }
 }
@@ -1793,9 +1882,11 @@ fn footbridge(b: *Builder, x: f32) void {
 
     b.mass(vec(x - hw, deck - 0.35, z0), vec(x + hw, deck, z1), .concrete);
     b.deco(vec(x - hw, deck, z0), vec(x - hw + 0.12, deck + 1.1, z1), parapet);
-    b.deco(vec(x + hw - 0.12, deck, z0), vec(x + hw, deck + 1.1, z1), parapet);
+    b.deco(vec(x + hw - 0.12, deck, z0 + 2.78), vec(x + hw, deck + 1.1, z1 - 2.78), parapet);
     b.solid(.{ .box = .{ .min = vec(x - hw - 0.05, deck, z0), .max = vec(x - hw + 0.12, deck + 1.1, z1) } });
-    b.solid(.{ .box = .{ .min = vec(x + hw - 0.12, deck, z0), .max = vec(x + hw + 0.05, deck + 1.1, z1) } });
+    b.solid(.{ .box = .{ .min = vec(x + hw - 0.12, deck, z0 + 2.78), .max = vec(x + hw + 0.05, deck + 1.1, z1 - 2.78) } });
+
+    for ([_]f32{ z0, z1 - 0.12 }) |ez| b.mass(vec(x - hw + 0.12, deck, ez), vec(x + hw, deck + 1.1, ez + 0.12), parapet);
 
     for ([_]f32{ -8, 8 }) |pz| b.mass(vec(x - 0.4, 0, pz - 0.4), vec(x + 0.4, deck - 0.35, pz + 0.4), .f_grey);
 
@@ -1806,25 +1897,30 @@ fn footbridge(b: *Builder, x: f32) void {
         const run: f32 = 12;
         const xa = x + hw;
         const xb = xa + run;
-        const n: usize = 18;
-        var i: usize = 0;
+        const half = run / 2;
+        const bays: usize = 6;
 
-        b.solid(.{ .ramp = .{ .min = vec(xa, 0, za), .max = vec(xb, deck, zb), .rise = .neg_x } });
+        put(b, .stairs, xa + half, zc, 0);
+        b.solid(.{ .ramp = .{ .min = vec(xa + half, 0, za), .max = vec(xb, deck / 2, zb), .rise = .neg_x } });
 
-        while (i < n) : (i += 1) {
-            const f = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
-            const sa = xb - run * f;
-            const sb = sa - run / @as(f32, @floatFromInt(n));
-            const y = deck * (f + 1 / @as(f32, @floatFromInt(n)));
+        for (0..bays) |i| {
+            const near_x = xa + half - @as(f32, @floatFromInt(i)) * half / bays;
+            const far_x = near_x - half / bays;
+            const low = deck * (xb - near_x) / run;
+            const high = deck * (xb - far_x) / run;
 
-            const foot = @max(y - 0.75, 0);
-
-            b.deco(vec(sb, foot, za + 0.12), vec(sa, y, zb - 0.12), .concrete);
-            b.deco(vec(sb - 0.02, foot, za), vec(sa, y + 1.05, za + 0.12), parapet);
-            b.deco(vec(sb - 0.02, foot, zb - 0.12), vec(sa, y + 1.05, zb), parapet);
+            b.solid(.{ .ramp = .{ .min = vec(far_x, low, za), .max = vec(near_x, high, zb), .rise = .neg_x } });
+            b.solid(.{ .box = .{ .min = vec(far_x, low - 0.3, za), .max = vec(near_x, low, zb) } });
         }
 
-        b.mass(vec(xb - 0.5, 0, za), vec(xb, 0.2, zb), .concrete);
+        for (0..bays * 2) |i| {
+            const near_x = xb - @as(f32, @floatFromInt(i)) * half / bays;
+            const far_x = near_x - half / bays;
+            const low = deck * (xb - near_x) / run;
+
+            for ([_]f32{ za, zb - 0.12 }) |ez| b.solid(.{ .box = .{ .min = vec(far_x, low, ez), .max = vec(near_x, low + 1.35, ez + 0.12) } });
+        }
+
         b.mass(vec(xa + 4, 0, zc - 0.3), vec(xa + 4.6, deck * 0.6, zc + 0.3), .f_grey);
     }
 }
@@ -2003,6 +2099,7 @@ fn build(b: *Builder) void {
     pending_n = 0;
     canopy_n = 0;
     plot_n = @splat(0);
+    drop_n = 0;
     streets(b);
     avenue(b);
 
@@ -2033,4 +2130,35 @@ fn build(b: *Builder) void {
 
     perimeter(b);
     flush(b);
+    strings(b);
+}
+
+test "footbridge stairs carry a player to the deck and leave room below" {
+    const movement = @import("../movement.zig");
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const old_map = t.current;
+    defer {
+        t.current = old_map;
+        t.configure();
+    }
+    t.current = .japan;
+    t.configure();
+
+    var b: Builder = .{ .gpa = arena.allocator() };
+    footbridge(&b, 0);
+
+    for ([_]f32{ -11.5, 11.5 }) |z| {
+        var climber = movement.Player.spawn(vec(15, 0, z));
+
+        for (0..400) |_| {
+            if (climber.pos.x > 0) movement.step(&climber, .{ .forward = 1, .yaw = -hp }, b.solids.items);
+        }
+
+        try std.testing.expectApproxEqAbs(@as(f32, 5.4), climber.pos.y, 0.05);
+        try std.testing.expect(climber.pos.x < 0.2);
+        try std.testing.expect(!movement.solidAt(b.solids.items, vec(3.5, 0, z)));
+        try std.testing.expect(movement.solidAt(b.solids.items, vec(9, 0, z)));
+    }
 }

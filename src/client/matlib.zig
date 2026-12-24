@@ -217,8 +217,12 @@ fn highwayWear(u: f32, v: f32) f32 {
     const tyre = (1 - soft(0.006, 0.021, track)) * soft(0.25, 0.68, patch);
     const joint = 1 - soft(0.0014, 0.005, @abs(u - 0.5 + (patch - 0.5) * 0.011));
     const worn = 0.687 + broad * 0.18 + wheels * 0.16 + streak * 0.15 - repair * 0.09 +
-        shoulder * 0.24 - polish * (0.092 + patch * 0.10) - tyre * 0.081 - joint * (0.14 + patch * 0.38);
-    return forestCracks(u, v, worn, roadMarks(&forest_marks, u * forest_road, v * forest_repeat, forest_repeat, u, v));
+        shoulder * 0.24 - polish * (0.092 + patch * 0.10) - tyre * 0.081 - joint * (0.05 + patch * 0.13);
+    const x = u * forest_road;
+    const y = v * forest_repeat;
+    const marks = roadMarks(&forest_marks, x, y, forest_repeat, u, v);
+
+    return cracked(&forest_cracks, x, y, forest_repeat, 1901, 0.016, std.math.clamp(0.63 + (worn - 0.66) * 0.6 + marks, 0.34, 0.62));
 }
 
 const forest_repeat = 42.0;
@@ -285,57 +289,41 @@ fn roadMarks(marks: []const Mark, x: f32, y: f32, repeat: f32, u: f32, v: f32) f
 }
 
 const forest_road = 17.2;
-
-fn forestSeam(v: f32, seed: u32) f32 {
-    return (noise2(0.5, v, 2, 5, seed) - 0.5) * 2.5 + (noise2(0.5, v, 2, 19, seed + 1) - 0.5) * 0.62 + (noise2(0.5, v, 2, 67, seed + 2) - 0.5) * 0.26 + (noise2(0.5, v, 2, 128, seed + 3) - 0.5) * 0.12;
-}
-
-fn forestFade(v: f32, seed: u32) f32 {
-    return 1.15 + 5.0 * soft(0.62, 0.8, noise2(0.5, v, 2, 9, seed));
-}
-
-fn forestCracks(u: f32, v: f32, worn: f32, marks: f32) f32 {
-    const x = u * forest_road;
-    const left = 1.6 + forestSeam(v, 1901) - x;
-    const right = x - 15.7 - forestSeam(v, 1921);
-    var field = @max(left * forestFade(v, 1911), right * forestFade(v, 1931));
-    var near = @max(left, right);
-
-    if (x < forest_road / 2.0) {
-        const middle = x - 7.5 - forestSeam(v, 1951);
-
-        field = @max(field, middle * forestFade(v, 1961));
-        near = @max(near, middle);
-    }
-
-    if (field > -0.165) return 0.825 + @min(field, 0.165);
-
-    const tone = std.math.clamp(0.60 + (worn - 0.66) * 0.6 + marks, 0.34, 0.62);
-
-    return tone + (0.615 - tone) * soft(-2.2, -0.1, near);
-}
-
 const road_half = 8.6;
 const road_repeat = 20.0;
 
-const Crack = struct {
-    x: f32,
-    y: f32,
-    length: f32,
-    drift: f32,
-    fork: f32 = 0,
-    width: f32 = 1,
-    across: bool = false,
-};
+const Fork = struct { at: f32, lean: f32, length: f32 };
+
+const Crack = struct { x: f32, y: f32, length: f32, drift: f32, width: f32, across: bool = false, forks: [2]Fork };
 
 const frontier_cracks = [_]Crack{
-    .{ .x = 0.62, .y = 1.2, .length = 7.6, .drift = 0.44, .fork = 0.42, .width = 1.9 },
-    .{ .x = 0.95, .y = 12.4, .length = 5.3, .drift = -0.46, .fork = -0.36, .width = 1.6 },
-    .{ .x = 7.75, .y = 7.1, .length = 8.2, .drift = -0.30, .fork = -0.40, .width = 1.9 },
-    .{ .x = 7.35, .y = 16.2, .length = 4.9, .drift = 0.52, .width = 1.5 },
-    .{ .x = 0.15, .y = 9.4, .length = 2.6, .drift = 0.45, .fork = 0.50, .width = 1.6, .across = true },
-    .{ .x = 6.15, .y = 14.6, .length = 2.2, .drift = -0.36, .width = 1.4, .across = true },
-    .{ .x = 5.35, .y = 2.6, .length = 6.4, .drift = 0.38, .fork = 0.34, .width = 1.5 },
+    .{ .x = 1.15, .y = 0.8, .length = 6.2, .drift = 0.55, .width = 1, .forks = .{ .{ .at = 0.34, .lean = 0.62, .length = 1.5 }, .{ .at = 0.66, .lean = -0.44, .length = 1.1 } } },
+    .{ .x = 6.7, .y = 3.6, .length = 7.4, .drift = -0.62, .width = 0.95, .forks = .{ .{ .at = 0.28, .lean = -0.7, .length = 1.3 }, .{ .at = 0.58, .lean = 0.52, .length = 1.8 } } },
+    .{ .x = 2.6, .y = 9.6, .length = 3.6, .drift = 0.74, .width = 0.8, .forks = .{ .{ .at = 0.45, .lean = -0.58, .length = 0.9 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 0.8, .y = 14.2, .length = 4.8, .drift = -0.42, .width = 0.9, .forks = .{ .{ .at = 0.4, .lean = 0.8, .length = 1.2 }, .{ .at = 0.72, .lean = -0.36, .length = 0.7 } } },
+    .{ .x = 7.3, .y = 13.4, .length = 5.4, .drift = 0.48, .width = 0.9, .forks = .{ .{ .at = 0.5, .lean = -0.66, .length = 1.4 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 3.7, .y = 7.4, .length = 2.4, .drift = 0.62, .width = 0.75, .across = true, .forks = .{ .{ .at = 0.42, .lean = 0.72, .length = 0.7 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 3.1, .y = 16.6, .length = 3, .drift = -0.55, .width = 0.85, .across = true, .forks = .{ .{ .at = 0.55, .lean = -0.64, .length = 0.8 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+};
+
+const forest_cracks = [_]Crack{
+    .{ .x = 2.3, .y = 1.6, .length = 8.4, .drift = 0.7, .width = 1.2, .forks = .{ .{ .at = 0.3, .lean = 0.33, .length = 2.7 }, .{ .at = 0.64, .lean = -0.25, .length = 2.1 } } },
+    .{ .x = 6.6, .y = 6.4, .length = 7, .drift = -0.82, .width = 1.1, .forks = .{ .{ .at = 0.38, .lean = -0.35, .length = 2.25 }, .{ .at = 0.7, .lean = 0.28, .length = 1.8 } } },
+    .{ .x = 14.6, .y = 4.2, .length = 9.2, .drift = -0.66, .width = 1.2, .forks = .{ .{ .at = 0.26, .lean = 0.31, .length = 2.1 }, .{ .at = 0.6, .lean = -0.34, .length = 3 } } },
+    .{ .x = 11.2, .y = 12.8, .length = 6.2, .drift = 0.9, .width = 1, .forks = .{ .{ .at = 0.44, .lean = 0.36, .length = 2.4 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 1.8, .y = 17.2, .length = 7.6, .drift = -0.52, .width = 1.1, .forks = .{ .{ .at = 0.35, .lean = 0.41, .length = 2.55 }, .{ .at = 0.68, .lean = -0.22, .length = 1.5 } } },
+    .{ .x = 7.2, .y = 21.4, .length = 8.8, .drift = 0.64, .width = 1.1, .forks = .{ .{ .at = 0.24, .lean = -0.32, .length = 2.4 }, .{ .at = 0.56, .lean = -0.4, .length = 1.95 } } },
+    .{ .x = 15.1, .y = 22.6, .length = 6.8, .drift = 0.58, .width = 1.1, .forks = .{ .{ .at = 0.42, .lean = -0.39, .length = 2.85 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 3.4, .y = 30.2, .length = 8, .drift = -0.88, .width = 1.2, .forks = .{ .{ .at = 0.32, .lean = -0.3, .length = 2.1 }, .{ .at = 0.62, .lean = 0.37, .length = 2.55 } } },
+    .{ .x = 10.4, .y = 31.6, .length = 7.4, .drift = 0.76, .width = 1, .forks = .{ .{ .at = 0.48, .lean = 0.33, .length = 2.25 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 14.2, .y = 34.4, .length = 6, .drift = -0.6, .width = 1, .forks = .{ .{ .at = 0.36, .lean = -0.36, .length = 1.8 }, .{ .at = 0.7, .lean = 0.24, .length = 1.35 } } },
+    .{ .x = 12.9, .y = 10.4, .length = 5, .drift = 0.5, .width = 1, .forks = .{ .{ .at = 0.5, .lean = 0.39, .length = 1.65 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 4.6, .y = 25.4, .length = 5.6, .drift = -0.55, .width = 1, .forks = .{ .{ .at = 0.4, .lean = -0.41, .length = 1.5 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 10.9, .y = 25.2, .length = 4.6, .drift = 0.5, .width = 1, .forks = .{ .{ .at = 0.58, .lean = 0.34, .length = 1.35 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 9.8, .y = 1.2, .length = 6.6, .drift = -0.74, .width = 1, .forks = .{ .{ .at = 0.34, .lean = 0.32, .length = 1.95 }, .{ .at = 0.66, .lean = -0.29, .length = 1.5 } } },
+    .{ .x = 5.6, .y = 14.6, .length = 6.4, .drift = 0.68, .width = 1, .forks = .{ .{ .at = 0.46, .lean = -0.33, .length = 2.25 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 12.6, .y = 17.6, .length = 5.6, .drift = -0.5, .width = 0.95, .forks = .{ .{ .at = 0.4, .lean = 0.35, .length = 1.8 }, .{ .at = 0, .lean = 0, .length = 0 } } },
+    .{ .x = 6.4, .y = 37.2, .length = 5.2, .drift = 0.7, .width = 0.95, .forks = .{ .{ .at = 0.5, .lean = 0.31, .length = 1.65 }, .{ .at = 0, .lean = 0, .length = 0 } } },
 };
 
 fn frontierWear(u: f32, v: f32) f32 {
@@ -349,52 +337,78 @@ fn frontierWear(u: f32, v: f32) f32 {
     const tone = 0.485 + broad * 0.05 + streak * 0.14 + fine * 0.10 + wide * 0.13 - polish * worn * 0.135;
     const x = u * road_half;
     const y = v * road_repeat;
-    var nearest: f32 = 1;
-    var found = false;
+    const plain = std.math.clamp(tone + roadMarks(&frontier_marks, x, y, road_repeat, u, v), 0.14, 0.58);
 
-    for (frontier_cracks, 0..) |crack, index| {
-        const seed: u32 = 2001 + @as(u32, @intCast(index)) * 29;
-        const along = if (crack.across) x - crack.x else @mod(y - crack.y, road_repeat);
+    return cracked(&frontier_cracks, x, y, road_repeat, 2001, 0.015, plain);
+}
+
+fn cracked(cracks: []const Crack, x: f32, y: f32, repeat: f32, first: u32, half: f32, plain: f32) f32 {
+    const cell = [2]f32{ @as(f32, if (repeat > road_repeat) forest_road else road_half) / side, repeat / side };
+    const stretch: f32 = if (repeat > road_repeat) 1.9 else 1;
+    var deep: f32 = -1;
+
+    for (cracks, 0..) |crack, index| {
+        const seed = first + @as(u32, @intCast(index)) * 29;
+        const along = if (crack.across) x - crack.x else @mod(y - crack.y, repeat);
 
         if (along < 0 or along > crack.length) continue;
 
+        const across = if (crack.across) @mod(y - crack.y + repeat / 2, repeat) - repeat / 2 else x - crack.x;
+
+        if (@abs(across) > 3) continue;
+
+        const wide = half * crack.width * (if (crack.across) @as(f32, 1.95) else 1);
         const age = along / crack.length;
-        const grid: [3]u32 = if (crack.across) .{ 9, 29, 71 } else .{ 14, 47, 101 };
-        const across = if (crack.across) @mod(y - crack.y + road_repeat / 2.0, road_repeat) - road_repeat / 2.0 else x - crack.x;
-        const wander = (crackNoise(crack, u, v, grid[0], seed) - 0.5) * 0.52 + (crackNoise(crack, u, v, grid[1], seed + 1) - 0.5) * 0.17 + (crackNoise(crack, u, v, grid[2], seed + 2) - 0.5) * 0.06;
-        const spine = across - (age - 0.5) * crack.drift - wander;
-        const whole = soft(0, 0.16, age) * (1 - soft(0.72, 1, age)) * crack.width * (0.55 + 0.45 * crackNoise(crack, u, v, grid[1], seed + 5));
-        const slope: f32 = if (crack.across) 0.72 else 1;
+        const sway: f32 = if (crack.across) 0.5 else if (stretch > 1) 0.55 else 1;
+        const spine = across - (age - 0.5) * crack.drift - crackWander(along / stretch, seed) * sway;
+        const slope = crack.drift / crack.length + (crackWander((along + 0.04) / stretch, seed) - crackWander(along / stretch, seed)) * sway / 0.04;
 
-        found = crackEdge(&nearest, spine * slope, whole) or found;
+        deep = @max(deep, @max(wide * crackOpening(along / stretch, age, seed + 7), crackHold(cell, crack.across, slope, age)) - @abs(spine));
 
-        if (crack.fork == 0) continue;
+        for (crack.forks, 0..) |fork, n| {
+            const past = along - crack.length * fork.at;
 
-        const past = along - crack.length * 0.36;
-        const branch = spine - past * crack.fork - (crackNoise(crack, u, v, grid[1], seed + 3) - 0.5) * 0.12 * soft(0, 0.3, past);
-        const forked = soft(-0.02, 0.05, past) * (1 - soft(0.60, 0.92, age)) * crack.width * 0.72;
+            if (past < 0 or past > fork.length) continue;
 
-        found = crackEdge(&nearest, branch * slope * 0.93, forked) or found;
+            const twig = seed + 11 + @as(u32, @intCast(n)) * 5;
+            const kinks = crackKinks(past, stretch, twig) * sway;
+            const turn = slope + fork.lean + (crackKinks(past + 0.04, stretch, twig) * sway - kinks) / 0.04;
+            const tip = 0.2 + 0.8 * past / fork.length;
+
+            deep = @max(deep, @max(wide * 0.8 * crackOpening(past + 0.4, tip, twig + 2), crackHold(cell, crack.across, turn, tip)) - @abs(spine - past * fork.lean - kinks));
+        }
     }
 
-    if (found) return 0.825 + nearest;
-
-    return std.math.clamp(tone + roadMarks(&frontier_marks, x, y, road_repeat, u, v), 0.14, 0.58);
+    return @max(plain, 0.825 + 0.16 * @min(1, deep / half));
 }
 
-fn crackNoise(crack: Crack, u: f32, v: f32, cells: u32, seed: u32) f32 {
-    return if (crack.across) noise2(u, 0.5, cells, 2, seed) else noise2(0.5, v, 2, cells, seed);
+fn crackOpening(along: f32, age: f32, seed: u32) f32 {
+    const open = soft(0, 0.06, age) * (1 - soft(0.7, 1, age)) * (0.6 + 0.65 * crackLine(along, 0.47, seed));
+
+    return if (open < 0.3) -20 else @max(open, 0.7);
 }
 
-fn crackEdge(nearest: *f32, offset: f32, width: f32) bool {
-    if (width < 0.06) return false;
+fn crackHold(cell: [2]f32, across: bool, slope: f32, age: f32) f32 {
+    const thick = if (across) cell[1] else cell[0];
+    const run = if (across) cell[0] else cell[1];
 
-    const edge = offset * 1.4 / width;
+    return if (age > 0.94) -20 else (0.42 - 0.14 * soft(0.7, 0.94, age)) * (thick + @min(@abs(slope), 1.6) * run);
+}
 
-    if (@abs(edge) > 0.165) return false;
-    if (@abs(edge) < @abs(nearest.*)) nearest.* = edge;
+fn crackKinks(past: f32, stretch: f32, twig: u32) f32 {
+    return ((crackLine(past, 0.62 * stretch, twig) - 0.5) * 0.34 + (crackLine(past, 0.23 * stretch, twig + 1) - 0.5) * 0.16) * soft(0, 0.4, past);
+}
 
-    return true;
+fn crackWander(along: f32, seed: u32) f32 {
+    return (crackLine(along, 1.45, seed) - 0.5) * 0.62 + (crackLine(along, 0.43, seed + 1) - 0.5) * 0.24 + (crackLine(along, 0.19, seed + 2) - 0.5) * 0.10;
+}
+
+fn crackLine(along: f32, step: f32, seed: u32) f32 {
+    const at = along / step;
+    const cell: u32 = @intFromFloat(at);
+    const from = hash(cell, 3, seed);
+
+    return from + (hash(cell + 1, 3, seed) - from) * (at - @as(f32, @floatFromInt(cell)));
 }
 
 fn desertSediment(u: f32, v: f32, ix: usize, iy: usize) f32 {
@@ -477,6 +491,19 @@ pub const sources = [slices]Source{
     .{ .art = "glasshouse" },
 };
 
+pub fn paintWear(l: usize, out: *[side * side]u8) bool {
+    if (sources[l] != .wear) return false;
+
+    for (out, 0..) |*pixel, i| {
+        const u = (@as(f32, @floatFromInt(i % side)) + 0.5) / side;
+        const v = (@as(f32, @floatFromInt(i / side)) + 0.5) / side;
+
+        pixel.* = byte(sources[l].wear(u, v));
+    }
+
+    return true;
+}
+
 pub fn paint(l: usize, out: *[size * size]u8) void {
     switch (sources[l]) {
         .scan => |bytes| @memcpy(out, bytes[0 .. size * size]),
@@ -508,6 +535,9 @@ fn byte(value: f32) u8 {
 
 pub fn key() u64 {
     var h = std.hash.Wyhash.init(side * 131 + slices);
+
+    h.update(std.mem.asBytes(&frontier_cracks));
+    h.update(std.mem.asBytes(&forest_cracks));
 
     for (sources) |source| {
         for (0..16) |k| {

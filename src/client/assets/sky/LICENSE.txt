@@ -1,10 +1,10 @@
 sky.hdr: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
 alpine_day: rustig_koppie_puresky by Poly Haven (polyhaven.com), CC0
 desert_dusk: qwantani_late_afternoon_puresky by Poly Haven (polyhaven.com), CC0
-tropic_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, repainted clear blue by tools/blender/islandkit/clear_noon.py
+tropic_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py
 Baked from the tonemapped JPG panoramas with tools/tracks/sky.py.
 frontier_clear: drakensberg_solitary_mountain_puresky by Poly Haven (polyhaven.com), CC0
-islands_cumulus: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, clouds cut out and laid over a painted blue gradient by tools/blender/midkit/forest_noon.py
+islands_cumulus: sunflowers_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py
 industrial_haze: kloofendal_28d_misty_puresky by Poly Haven (polyhaven.com), CC0
 humid_cirrus (only the source of the Frontier window pane): kloofendal_38d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0
 forest_overcast: kloppenheim_03_puresky by Poly Haven (polyhaven.com), CC0
@@ -12,7 +12,6 @@ lab_partly (only the source of mesa_cumulus): sunflowers_puresky by Poly Haven (
 forest_range: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, graded a clearer blue with painted mountains, made by tools/tracks/forest_sky.py, then tools/tracks/forest_noon.py
 The seven skies above are baked from the 4k HDRIs with tools/tracks/sky.py (ACES with a log highlight shoulder, 4096x1024 strip, ETC2 with mips).
 suburb_noon: painted from scratch (blue gradient and thin cirrus), made by tools/blender/suburb/noon_sky.py
-noon_cumulus: single clouds cut out of kloofendal_48d_partly_cloudy_puresky (Poly Haven, CC0) and laid over a painted blue, made by tools/blender/midkit/noon_cumulus.py
+noon_cumulus: sunflowers_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py
 mesa_cumulus: the clouds of sunflowers_puresky (Poly Haven, CC0), first version of noon_cumulus with a deeper blue and brighter clouds, made by tools/blender/desert_race_road/mesa_sky.py
-islands_cumulus: repainted for Forest Camp from its first version in git (clean blue, whiter and wider clouds), made by tools/blender/midkit/forest_noon.py
-harbour_noon: the clouds of kloofendal_48d_partly_cloudy_puresky (Poly Haven, CC0) on a painted blue, made by tools/blender/islandkit/harbour_sky.py
+harbour_noon: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py

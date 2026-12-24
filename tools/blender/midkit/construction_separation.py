@@ -65,6 +65,32 @@ def project(uv, position, faces, pick, scale, turn=False):
         uv[ids, 1] = -position[ids, b] * scale
 
 
+def boxes(position, label):
+    parts, index = np.unique(label, return_inverse=True)
+    low = np.full((len(parts), 3), np.inf)
+    high = -low
+    np.minimum.at(low, index, position)
+    np.maximum.at(high, index, position)
+
+    return low[index], (high - low)[index]
+
+
+def masonry(position, label, color, code):
+    low, size = boxes(position, label)
+    light = color @ LUMA
+    near = lambda value, target: np.abs(value - target) < 0.002
+    thick = lambda width: near(size[:, 0], width) | near(size[:, 2], width)
+    course = np.abs((low[:, 1] - 0.014) % 0.3 - 0.15) > 0.148
+    block = thick(0.2) & near(size[:, 1], 0.28) & course
+    joint = thick(0.156) & (near(size[:, 1], 0.29) | near(size[:, 1], 0.3))
+    stain = (size[:, 1] < 0.002) & (np.abs((low[:, 1] - 0.311) % 3.6 - 1.8) > 1.79) & (code == 120)
+
+    color[block] *= (138 * (light[block] / 175) ** 0.8 / np.maximum(light[block], 1))[:, None]
+    color[joint] *= 0.8
+    color[stain] = (70 + np.minimum(light[stain], 210) * 0.33)[:, None] * np.array([1.12, 0.98, 0.78])
+    code[stain] = FORMED
+
+
 def assign(name, position, uv, faces, color, code):
     kind = kinds(color)
     enamel = code == 120
@@ -278,6 +304,9 @@ def separate(name, position, normal, uv, faces, rgba):
         tint(soffit, color @ LUMA * 1.12, [0.93, 1.13, 0.42], 0.85)
 
     tint(signal, color @ LUMA * lift, [1.4, 1.02, 0.1], 0.9)
+
+    if name in {"tower", "tower2"}:
+        masonry(position, label, color, code)
 
     if name == "hoarding":
         ply = code == OSB

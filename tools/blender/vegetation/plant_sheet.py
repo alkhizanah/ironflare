@@ -2,6 +2,8 @@
 
 Run python3 tools/blender/vegetation/plant_sheet.py OUTPUT_FOLDER. It writes
 plants.png, the matching ETC2 sidecar and prints its etcgen recipe entry.
+Add CURRENT_PNG cell [cell ...] to repaint only those cells. Every other pixel
+keeps its colour and the palette stays the same.
 """
 
 import functools
@@ -25,7 +27,8 @@ CELLS = {
     "shrub_a": (0, 0, 128, 128), "shrub_b": (128, 0, 128, 128), "camellia": (256, 0, 128, 128), "olive": (384, 0, 128, 128),
     "sage_a": (0, 128, 96, 128), "sage_b": (96, 128, 96, 128), "tangle": (192, 128, 128, 128), "stalk_a": (320, 128, 64, 128),
     "stalk_b": (384, 128, 64, 128), "arnica": (448, 128, 64, 64), "basal": (448, 192, 64, 64),
-    "yellow": (0, 256, 96, 96), "white": (96, 256, 96, 96), "bed_a": (192, 256, 96, 96), "bed_b": (288, 256, 96, 96),
+    "daisies": (0, 256, 96, 56), "rose": (0, 312, 40, 40), "pink": (40, 312, 40, 40), "tuft": (96, 256, 96, 96),
+    "cream": (432, 448, 40, 40), "gold": (472, 448, 40, 40), "bed_a": (192, 256, 96, 96), "bed_b": (288, 256, 96, 96),
     "sun": (384, 256, 96, 96), "frond_a": (0, 352, 80, 160), "frond_b": (80, 352, 80, 160),
     "sunleaf": (160, 352, 80, 80), "sepals": (160, 432, 80, 80), "straw": (240, 352, 128, 96),
     "leaf_a": (240, 448, 64, 64), "leaf_b": (304, 448, 64, 64), "leaf_c": (368, 448, 64, 64), "soil": (368, 352, 144, 96),
@@ -263,9 +266,49 @@ def daisy(page, at, radius, rays, colour, tip, disc, *, squash=1.0, turn=0.0, ra
         page.dot(at + r * np.array([np.cos(a), np.sin(a) * squash]) - [0, dome * radius * 0.10 * (1 - squash)], radius * disc * 0.12, tone)
 
 
+def corolla(page, at, radius, petals, colour, tip, throat, disc, *, width=0.62, rows=2, notch=0.0, dome=(214, 150, 44)):
+    rng = page.rng
+    turn = rng.uniform(0, 6.28)
+    for row in range(rows):
+        front = row == rows - 1
+        for k in rng.permutation(petals):
+            a = turn + (k + 0.5 * row) * 2 * np.pi / petals + rng.uniform(-0.09, 0.09)
+            size = radius * rng.uniform(0.93, 1.0) * (1.0 if not front or rows == 1 else 0.93)
+            leaf = blade(size, size * width * rng.uniform(0.94, 1.08), np.array(colour), shape=petal, vein=0.05, ribs=0, fold=0.07 * rng.choice((-1, 1)), edge=0.20, tip=tip, notch=notch)
+            data = np.asarray(leaf, float).copy()
+            t = ((np.arange(data.shape[0]) + 0.5) / data.shape[0])[:, None, None]
+            deep = np.clip(1 - t / 0.52, 0, 1) ** 1.3
+            data[..., :3] = data[..., :3] * (1 - deep) + np.asarray(throat, float) * deep
+            data[..., :3] *= (0.62 + 0.46 * np.clip(t * 1.25, 0, 1) ** 0.8) * rng.uniform(0.90, 1.06) * (1.0 if front else 0.76)
+            page.stamp(Image.fromarray(np.uint8(data.clip(0, 255)), "RGBA"), at, a, 0.46, 1.0)
+    count = 70
+    page.dot(at, radius * disc * 1.22, np.array(throat) * 0.55)
+    for k in range(count):
+        r = radius * disc * np.sqrt((count - k - 0.5) / count)
+        a = k * 2.39996
+        rise = 1 - (r / (radius * disc)) ** 2
+        page.dot(at + r * np.array([np.cos(a), np.sin(a)]), radius * disc * 0.15, np.array(dome) * (0.52 + 0.62 * rise) * rng.uniform(0.86, 1.12))
+
+
 def arnica():
     page = Page("arnica", 23)
-    daisy(page, np.array([page.w, page.h]) / 2, page.w * 0.485, 15, (226, 150, 34), (240, 176, 60), 0.30)
+    corolla(page, np.array([page.w, page.h]) / 2, page.w * 0.485, 13, (228, 150, 30), (246, 190, 70), (150, 74, 14), 0.24, width=0.36, dome=(168, 98, 26))
+    return page
+
+
+def bloom(name, seed, colour, tip, throat):
+    page = Page(name, seed)
+    corolla(page, np.array([page.w, page.h]) / 2, page.w * 0.485, 5, colour, tip, throat, 0.13, width=0.98, rows=1 if seed % 2 else 2, notch=0.3)
+    return page
+
+
+DAISIES = (((0, 55), (64, 55), (32, 0)), (32, 36.5)), (((96, 0), (32, 0), (64, 55)), (64, 18.5))
+
+
+def daisies():
+    page = Page("daisies", 17)
+    corolla(page, np.array(DAISIES[0][1]) * FINE, 17.6 * FINE, 11, (230, 176, 40), (248, 212, 92), (164, 96, 18), 0.27, width=0.42, dome=(176, 104, 28))
+    corolla(page, np.array(DAISIES[1][1]) * FINE, 17.6 * FINE, 12, (222, 220, 216), (242, 240, 234), (150, 148, 132), 0.30, width=0.36, dome=(220, 158, 46))
     return page
 
 
@@ -303,22 +346,35 @@ def basal():
     return page
 
 
-def meadow(name, seed, colour, tip, disc):
-    page = Page(name, seed)
+TUFT = ((14, 9), (78, 20), (46, 2))
+
+
+def tuft():
+    page = Page("tuft", 61, 0.0)
     rng = page.rng
+    root = np.array([page.w * 0.5, page.h * 0.985])
     grass = ((92, 122, 50), (108, 138, 58), (80, 108, 44), (126, 148, 70))
-    for k in range(20):
-        a = rng.normal(0, 0.42)
-        root = (page.w * (0.5 + rng.normal(0, 0.07)), page.h * 0.98)
-        size = page.h * rng.uniform(0.26, 0.55)
-        page.stamp(blade(size, size * 0.10, np.array(grass[int(rng.integers(4))]) * (0.7 + 0.35 * k / 20), point=0.6, vein=0.08), root, np.pi - a, 0.2)
-    for k, (x, y) in enumerate(((0.22, 0.36), (0.80, 0.30), (0.50, 0.15), (0.36, 0.55), (0.70, 0.56))):
-        at = np.array([page.w * (x + rng.uniform(-0.03, 0.03)), page.h * y])
-        root = np.array([page.w * (0.5 + rng.uniform(-0.05, 0.05)), page.h * 0.98])
-        mid = (root + at) / 2 + [(root[0] - at[0]) * 0.22, 0]
-        t = np.linspace(0, 1, 9)[:, None]
-        page.stem((1 - t) ** 2 * root + 2 * t * (1 - t) * mid + t * t * at, 1.6, (96, 124, 56), 0.3)
-        daisy(page, at, page.w * rng.uniform(0.130, 0.155), 11, colour, tip, disc, squash=rng.uniform(0.55, 0.8), turn=rng.uniform(0, 1), ratio=0.42, rows=1)
+    for k in range(30):
+        a = rng.uniform(-1, 1) * 0.44
+        size = page.h * rng.uniform(0.34, 0.74) * (1 - 0.35 * abs(a))
+        tone = np.array(grass[int(rng.integers(4))]) * (0.62 + 0.44 * k / 30)
+        page.stamp(blade(size, size * rng.uniform(0.07, 0.11), tone, point=0.6, vein=0.10), root + [a * page.w * 0.05, 0], np.pi - a, 0.3)
+    for x, y in TUFT:
+        at = np.array([x, y]) * FINE
+        mid = (root + at) / 2 + [(root[0] - at[0]) * 0.16, 0]
+        t = np.linspace(0, 1, 10)[:, None]
+        line = (1 - t) ** 2 * root + 2 * t * (1 - t) * mid + t * t * at
+        page.stem(line, 2.2, (102, 132, 58), 0.3)
+        for spot, side in ((0.45, 1), (0.62, -1)):
+            foot, heading = along(line, spot)
+            page.stamp(blade(page.h * 0.13, page.h * 0.035, np.array(grass[1]) * rng.uniform(0.9, 1.1), vein=0.1), foot, heading + side * 0.7, 0.3)
+    for x, y, lean in ((30, 34, 0.12), (64, 42, -0.10)):
+        at = np.array([x, y]) * FINE
+        page.stem(np.linspace(root, at, 6), 1.6, (100, 128, 56), 0.3)
+        for k in range(5):
+            page.stamp(blade(FINE * 7.5, FINE * 3.2, np.array((236, 208, 120)) * rng.uniform(0.84, 1.0), vein=0.05, ribs=0), at, np.pi + lean + (k - 2) * 0.26, 0.3)
+        for k in range(4):
+            page.stamp(blade(FINE * 4.6, FINE * 2.6, np.array((92, 122, 52)) * rng.uniform(0.85, 1.1)), at + [0, FINE * 0.8], np.pi + lean + (k - 1.5) * 0.36, 0.25)
     return page
 
 
@@ -457,7 +513,9 @@ ART = {
     "shrub_a": lambda: shrub("shrub_a", 11), "shrub_b": lambda: shrub("shrub_b", 47), "camellia": camellia, "olive": olive,
     "sage_a": lambda: sage("sage_a", 7), "sage_b": lambda: sage("sage_b", 59), "tangle": tangle,
     "stalk_a": lambda: stalk("stalk_a", 3), "stalk_b": lambda: stalk("stalk_b", 71), "arnica": arnica, "basal": basal,
-    "yellow": lambda: meadow("yellow", 17, (226, 178, 48), (240, 206, 92), 0.30), "white": lambda: meadow("white", 61, (222, 220, 216), (238, 236, 230), 0.36),
+    "daisies": daisies, "tuft": tuft,
+    "rose": lambda: bloom("rose", 73, (206, 62, 92), (228, 104, 130), (96, 18, 40)), "pink": lambda: bloom("pink", 74, (226, 140, 160), (242, 184, 196), (168, 48, 82)),
+    "cream": lambda: bloom("cream", 80, (232, 222, 204), (244, 238, 226), (190, 150, 74)), "gold": lambda: bloom("gold", 79, (232, 184, 66), (244, 212, 112), (170, 96, 24)),
     "bed_a": lambda: bedding("bed_a", 73, ((216, 82, 108), (234, 140, 160), (198, 58, 86), (238, 190, 200)), (236, 206, 98)),
     "bed_b": lambda: bedding("bed_b", 79, ((236, 226, 210), (234, 196, 88), (226, 214, 198)), (226, 166, 50)),
     "sun": sunflower, "sunleaf": sunleaf, "sepals": sepals, "straw": straw,
@@ -469,29 +527,75 @@ ART = {
 }
 
 
+def colour(name):
+    tile = np.array(ART[name]().done(), float)
+    gain = 1 + 0.55 * (GAIN.get(name, 1) - 1)
+    tile[..., :3] = 255 * (tile[..., :3] / 255) ** (1 / gain) * gain
+    if name.startswith("sage"):
+        tile[..., :3] *= (0.80, 0.92, 0.80)
+    return Image.fromarray(np.uint8(tile.clip(0, 255)), "RGBA")
+
+
+def clear(page):
+    pixels = np.array(page)
+    pixels[pixels[..., 3] < 10] = 0
+    return Image.fromarray(pixels, "RGBA")
+
+
 @functools.lru_cache(None)
 def paint():
     import etcgen
 
     page = Image.new("RGBA", SIZE)
-    for name, art in ART.items():
-        tile = np.array(art().done(), float)
-        light = tile[..., :3] / 255
-        tile[..., :3] = 255 * light ** (1 / (1 + 0.55 * (GAIN.get(name, 1) - 1))) * (1 + 0.55 * (GAIN.get(name, 1) - 1))
-        if name.startswith("sage"):
-            tile[..., :3] *= (0.80, 0.92, 0.80)
-        page.paste(Image.fromarray(np.uint8(tile.clip(0, 255)), "RGBA"), CELLS[name][:2])
-    pixels = np.array(page)
-    pixels[pixels[..., 3] < 10] = 0
-    return etcgen.dilate(Image.fromarray(pixels, "RGBA"))
+    for name in ART:
+        page.paste(colour(name), CELLS[name][:2])
+    return etcgen.dilate(clear(page))
 
 
-def write(folder):
+def limited(tile, palette):
+    pixels = np.array(tile, float)
+    h, w = pixels.shape[:2]
+    picks = np.zeros((h, w), "u1")
+    weight = np.array([1.0, 1.0, 1.0, 2.0])
+    for y in range(h):
+        for x in range(w):
+            want = pixels[y, x].clip(0, 255)
+            k = int((((palette - want) * weight) ** 2).sum(1).argmin())
+            picks[y, x] = k
+            if want[3] < 128:
+                continue
+            miss = (want - palette[k]) * [0.8, 0.8, 0.8, 0]
+            for dx, dy, part in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                if 0 <= x + dx < w and y + dy < h:
+                    pixels[y + dy, x + dx] += miss * part / 16
+    return picks
+
+
+def repaint(source, names):
+    import etcgen
+
+    with Image.open(source) as image:
+        picks, info = np.array(image), dict(image.info)
+        flat = image.getpalette()
+    palette = np.column_stack((np.array(flat).reshape(-1, 3), np.frombuffer(info["transparency"], "u1"))).astype(float)
+    for name in names:
+        x, y, w, h = CELLS[name]
+        picks[y : y + h, x : x + w] = limited(etcgen.dilate(clear(colour(name))), palette)
+    image = Image.fromarray(picks, "P")
+    image.putpalette(flat)
+    return image, info["transparency"]
+
+
+def write(folder, source=None, names=()):
     import etcgen
 
     folder.mkdir(parents=True, exist_ok=True)
     png = folder / "plants.png"
-    paint().quantize(256, Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(png, optimize=True)
+    if source is None:
+        paint().quantize(256, Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(png, optimize=True)
+    else:
+        image, clear_to = repaint(source, names)
+        image.save(png, optimize=True, transparency=clear_to)
     entry = {"p": ETC, "src": [ETC.replace(".etc", ".png")], "w": SIZE[0], "h": SIZE[1], "n": 7, "flag": 1, "rgba": True, "rf": "-", "mf": "F"}
     with Image.open(png) as image:
         chain = etcgen.mip_chain(image.convert("RGBA"), entry["n"], entry["mf"])
@@ -504,4 +608,5 @@ def write(folder):
 
 if __name__ == "__main__":
     os.environ.setdefault("TMPDIR", os.path.expanduser("~/ssd/tmp"))
-    print(json.dumps(write(Path(sys.argv[1])), separators=(",", ":")))
+    picked = (Path(sys.argv[2]), sys.argv[3:]) if len(sys.argv) > 2 else ()
+    print(json.dumps(write(Path(sys.argv[1]), *picked), separators=(",", ":")))

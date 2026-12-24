@@ -16,6 +16,10 @@ from PIL import Image
 
 SIZE = 1024
 LUMA = np.array([.2126, .7152, .0722])
+CLIFF_MEAN = np.array([.665, .425, .285])
+SAND = np.array([.700, .462, .322])
+ROCK = np.array([.625, .385, .250])
+OXIDE = np.array([.655, .385, .235])
 
 
 def soft(low, high, value):
@@ -45,9 +49,9 @@ def load(path):
     return np.asarray(Image.open(path).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS), float) / 255
 
 
-def save(folder, name, colour, slope, cavity):
+def save(folder, name, colour, slope, cavity, quality=92):
     normal = np.dstack((slope * .5 + .5, cavity))
-    Image.fromarray(np.uint8(np.clip(colour, 0, 1) * 255 + .5)).save(folder / f"{name}_a.jpg", quality=92, subsampling=0)
+    Image.fromarray(np.uint8(np.clip(colour, 0, 1) * 255 + .5)).save(folder / f"{name}_a.jpg", quality=quality, subsampling=0, optimize=quality < 92)
     Image.fromarray(np.uint8(np.clip(normal, 0, 1) * 255 + .5)).save(folder / f"{name}_n.jpg", quality=91, subsampling=0)
     print(name, "mean", (colour.reshape(-1, 3).mean(0)).round(4))
 
@@ -115,6 +119,32 @@ def folds(rng, count, across, along):
     return owner, gap / np.maximum(blur(rise, 5), .006), side
 
 
+def sanded(source):
+    rng = np.random.default_rng(7402)
+    tone = load(source / "forest_rock_a.jpg") @ LUMA
+    relief = load(source / "forest_rock_n.jpg")
+    worn = relief[..., 2]
+    flat = tone / np.maximum(blur(tone, 40), .01)
+    flat = np.clip(flat / flat.mean(), .25, 2.2)
+    crisp = np.clip(tone / np.maximum(blur(tone, 3), .01), .5, 1.5)
+    lit = np.clip((relief[..., :2] * 2 - 1) @ np.array([-.55, .83]), -.75, .75)
+    crevice = soft(.75, .3, worn)
+    bare = noise(rng, 58, 74) + .6 * noise(rng, 20, 26) + .3 * noise(rng, 7, 8) + .3 * (flat - 1) / flat.std()
+    bare = soft(.1, .7, bare)
+    beds = noise(rng, 11, 170) * .6 + noise(rng, 5, 90) * .4
+    grit = noise(rng, 1.1) * .045 + noise(rng, 3) * .04 + noise(rng, 9) * .035
+    stone = flat ** .34 * crisp ** .55 * (1 - .2 * crevice) * (1 + .09 * np.clip(beds, -2, 2)) * (1 + .3 * lit)
+    dust = (1 + grit) * flat ** .13 * crisp ** .3 * (1 - .08 * crevice) * (1 + .22 * lit)
+    warm = soft(-.6, 1.4, noise(rng, 40, 120))[..., None]
+    rock = ROCK + (OXIDE - ROCK) * warm
+    bare = bare[..., None]
+    colour = SAND * dust[..., None] * (1 - bare) + rock * stone[..., None] * bare
+    broad = blur(colour, 110)
+    colour *= (broad.reshape(-1, 3).mean(0) / broad) ** .7
+
+    return colour * CLIFF_MEAN / colour.reshape(-1, 3).mean(0)
+
+
 def cliff(source, out):
     rng = np.random.default_rng(3911)
     photo = load(source / "rock_sandstone_a.jpg")
@@ -122,10 +152,9 @@ def cliff(source, out):
     dice = np.random.default_rng(58)
     count = 12
     owner, seam, side = folds(dice, count, 122, 640)
-    split_owner, split_seam = cells(np.random.default_rng(11), 90, 4.2, 1.)
-    half = np.clip(seam / 34, 0, 1)
+    _, split_seam = cells(np.random.default_rng(11), 90, 4.2, 1.)
     lean = dice.uniform(.45, 1.1, count)[owner] * np.sign(dice.random(count) - .36)[owner]
-    rib_owner, rib = cells(np.random.default_rng(31), 60, 9, 1.)
+    _, rib = cells(np.random.default_rng(31), 60, 9, 1.)
     ridge = 1 - np.exp(-seam / 19) + .16 * (1 - np.exp(-rib / 6))
     height = 26 * ridge + side * lean * .2 * soft(0, 16, seam) + noise(rng, 70, 9) * 1.5 + noise(rng, 60, 22) * 3
     height -= 3.2 * np.exp(-(split_seam / 2.6) ** 2) * soft(-.3, .8, noise(rng, 60, 40))
@@ -133,30 +162,16 @@ def cliff(source, out):
     tone = photo @ LUMA
     flat = tone / np.maximum(blur(tone, 26), .05)
     flat /= flat.mean()
-    crisp = np.clip(tone / np.maximum(blur(tone, 3), .03), .5, 1.6)
     cavity = relief[..., 2]
     crevice = soft(.75, .25, cavity)
     gap = np.exp(-(seam / 3.) ** 1.2) * np.clip(.85 + .25 * noise(rng, 60, 14), .3, 1.1)
     hair = np.exp(-(split_seam / 1.5) ** 2) * soft(-.4, .7, noise(rng, 50, 30))
     lit = np.clip(form @ np.array([-.55, .83]), -.75, .75)
-    stain = noise(rng, 170, 9) * .5 + noise(rng, 230, 30) * .95 + noise(rng, 80, 2.6) * .3
-    stain /= stain.std()
-    lift = dice.normal(0, .1, count)[owner] + np.random.default_rng(6).normal(0, .05, 90)[split_owner]
-    level = flat ** .62 * crisp ** .75 * (1 - .3 * crevice) * (1 + lift) * (1 + .075 * np.clip(stain, -2, 2)) * (1 - .56 * gap) * (1 - .34 * hair) * (1 + .3 * lit) * (1 - .3 * np.exp(-(rib / 2.2) ** 2) * soft(-.5, .6, noise(rng, 60, 24))) * 1.09
-    colour = ramp(level, ((0, (.050, .020, .017)), (.35, (.160, .062, .040)), (.7, (.340, .140, .062)), (1., (.465, .198, .082)), (1.35, (.610, .300, .132)), (1.9, (.760, .470, .245))))
-    light = (colour @ LUMA)[..., None]
-    plum = (soft(.5, 1.6, -stain) * soft(1.5, .8, level))[..., None]
-    gold = (soft(.6, 1.7, stain) * soft(.7, 1.15, level))[..., None]
-    colour += (light * np.array([1.60, .84, .80]) * .82 - colour) * plum * .55
-    colour += (light * np.array([1.80, .87, .38]) * 1.05 - colour) * gold * .5
-    hue = photo / np.maximum(tone[..., None], .04)
-    hue = hue / hue.reshape(-1, 3).mean(0)
-    colour *= np.clip(hue, .8, 1.25) ** .4
-    broad = blur(colour, 150)
-    colour *= (broad.reshape(-1, 3).mean(0) / broad) ** .6
+    worn = np.clip(cavity ** .7 * (1 - .5 * gap) * (1 - .25 * hair), 0, 1)
+    colour = sanded(source)
     xy = relief[..., :2] * 2 - 1
     xy -= xy.reshape(-1, 2).mean(0)
-    save(out, "frontier_cliff", colour, np.clip(xy * .75 + form * .72, -.92, .92), np.clip(cavity ** .7 * (1 - .5 * gap) * (1 - .25 * hair), 0, 1))
+    save(out, "frontier_cliff", colour, np.clip(xy * .75 + form * .72, -.92, .92), worn, 89)
 
 
 def rock(rng, reach, clod):
