@@ -30,6 +30,7 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
+const parry = @import("parry.zig");
 const reload = @import("reload.zig");
 const sniper = @import("sniper.zig");
 const brawlpose = @import("brawlpose.zig");
@@ -63,9 +64,14 @@ fn thirdView(v: View) View {
     return out;
 }
 
+fn headMotion(g: *const Game) feel.Camera {
+    if (driving.driving() or air.flying() or dronemode.active) return .{};
+
+    return feel.camera(g.feel, g.bob, settings.head_bob, !g.racing and !g.player.jetpack);
+}
+
 pub fn camera(g: *const Game, v: View) rl.Camera3D {
-    const riding = driving.driving() or air.flying() or dronemode.active;
-    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob, !g.racing and !g.player.jetpack);
+    const c = headMotion(g);
     const away = v.shoulder_distance;
     const eye = v.eye.add(if (away > 0) v.shoulder else v.up.scale(c.y));
     const close: f32 = if (g.racing) brawl.push else 0;
@@ -146,10 +152,10 @@ const sword_block: SwordPose = .{ .blade = .{ .x = -0.93, .y = 0.3, .z = 0.2 }, 
 const sword_staggered: SwordPose = .{ .blade = .{ .x = 0.5, .y = 0.82, .z = -0.2 }, .arm = .{ .x = 0.5, .y = -0.5, .z = -0.7 }, .x = 0.28, .y = -0.14 };
 
 const sword_arcs = [4][2]SwordPose{
-    .{ .{ .blade = .{ .x = 0.55, .y = 0.7, .z = 0.45 }, .arm = .{ .x = 0.5, .y = -0.5, .z = -0.7 }, .x = 0.28, .y = -0.12 }, .{ .blade = .{ .x = -0.85, .y = 0, .z = 0.5 }, .arm = .{ .x = 0.3, .y = -0.8, .z = -0.5 }, .x = -0.06, .y = -0.16 } },
+    .{ .{ .blade = .{ .x = 0.45, .y = 0.8, .z = 0.3 }, .arm = .{ .x = 0.2, .y = -0.8, .z = -0.55 }, .x = 0.27, .y = -0.13 }, .{ .blade = .{ .x = -0.85, .y = 0, .z = 0.5 }, .arm = .{ .x = 0.3, .y = -0.8, .z = -0.5 }, .x = -0.06, .y = -0.16 } },
     .{ .{ .blade = .{ .x = -0.86, .y = 0.36, .z = 0.36 }, .arm = .{ .x = 0.45, .y = -0.56, .z = -0.68 }, .x = -0.04, .y = -0.14 }, .{ .blade = .{ .x = 0.86, .y = 0.1, .z = 0.5 }, .arm = .{ .x = 0.4, .y = -0.62, .z = -0.66 }, .x = 0.24, .y = -0.16 } },
     .{ .{ .blade = .{ .x = 0.05, .y = 0.97, .z = -0.2 }, .arm = .{ .x = 0.34, .y = -0.34, .z = -0.87 }, .x = 0.16, .y = -0.08 }, .{ .blade = .{ .x = -0.22, .y = -0.18, .z = 0.96 }, .arm = .{ .x = 0.3, .y = -0.82, .z = -0.48 }, .x = 0.06, .y = -0.16 } },
-    .{ .{ .blade = .{ .x = 0.36, .y = 0.92, .z = -0.12 }, .arm = .{ .x = 0.46, .y = -0.36, .z = -0.8 }, .x = 0.28, .y = -0.08 }, .{ .blade = .{ .x = -0.88, .y = -0.2, .z = 0.45 }, .arm = .{ .x = 0.28, .y = -0.7, .z = -0.62 }, .x = -0.08, .y = -0.16 } },
+    .{ .{ .blade = .{ .x = 0.36, .y = 0.92, .z = -0.12 }, .arm = .{ .x = 0.2, .y = -0.6, .z = -0.75 }, .x = 0.26, .y = -0.1 }, .{ .blade = .{ .x = -0.88, .y = -0.2, .z = 0.45 }, .arm = .{ .x = 0.28, .y = -0.7, .z = -0.62 }, .x = -0.08, .y = -0.16 } },
 };
 
 fn easeInOut(t: f32) f32 {
@@ -220,11 +226,13 @@ fn swordPose(g: *const Game, v: View) Pose {
 fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
     if (g.dead > 0) return null;
 
+    head_rise = if (v.shoulder_distance > 0) 0 else headMotion(g).y;
+
     const spec = g.arsenal.spec();
     const hold = if (art.stock != null) vmhands.adjusted(g.arsenal.current().weapon) else null;
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
-    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art)).add(longShift(hold, stock))) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
+    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art)).add(longShift(hold, stock)).add(if (hold) |h| h.hip_shift else .{})) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
     var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob, sprintCarry(spec)), animation_intensity);
 
     // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
@@ -241,13 +249,27 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
 
     if (g.arsenal.switching > 0) off = off.add(draw_tilt.scaled(easeInOut(g.arsenal.switching / draw_time)));
 
+    off = off.add(parry.swat(g));
+
+    if (tossPhase(g)) |t| off = off.add(toss_dip.scaled(@sin(t * std.math.pi)));
+
     return tuckHands(g, v, art, moved(rest, v, off, local(rest, grip)), rp);
 }
 
 const draw_time: f32 = 0.32;
 const draw_tilt: feel.Offset = .{ .rise = -0.5, .cant = 0.3 };
+const toss_dip: feel.Offset = .{ .x = 0.03, .y = -0.03, .rise = -0.08, .cant = -0.22 };
+const toss_time: f32 = 0.4;
+const toss_back: f32 = 0.66;
 const cuff_soft: f32 = 0.01;
+const cuff_spare: f32 = 0.01;
 const aim_slide_max: f32 = 0.09;
+
+fn tossPhase(g: *const Game) ?f32 {
+    const t = (weapons.grenade.interval - g.arsenal.throw_cd) / toss_time;
+
+    return if (g.arsenal.throw_cd > 0 and t >= 0 and t < 0.999) t else null;
+}
 
 fn past(shown: f32, rate: f32) f32 {
     if (shown <= 0) return 0;
@@ -256,9 +278,12 @@ fn past(shown: f32, rate: f32) f32 {
 }
 
 fn cuffShown(v: View, hand: Hand, way: Vec3) f32 {
-    const cuff = vmhands.rim(hand.shape);
+    const cuff = switch (hand.shape) {
+        .pistol_r, .cup_l => pistolRim(v, hand),
+        else => vmhands.rim(hand.shape),
+    };
     const axis = hand.at.basis.x.scale(cuff.axis.x).add(hand.at.basis.y.scale(cuff.axis.y)).add(hand.at.basis.z.scale(cuff.axis.z));
-    const at = local(hand.at, cuff.at).sub(v.eye);
+    const at = local(hand.at, cuff.at).sub(v.eye).sub(v.up.scale(head_rise));
     const lens = gfx.vmLens();
     const floor = v.up.add(v.forward.scale((1 + lens.sy) / lens.ky));
     const wall = v.forward.scale((1 - lens.sx) / lens.kx).sub(v.right);
@@ -267,7 +292,7 @@ fn cuffShown(v: View, hand: Hand, way: Vec3) f32 {
     for ([_]Vec3{ floor, wall }) |edge| {
         const rim = edge.sub(axis.scale(edge.dot(axis))).length() * vmhands.rim_radius;
 
-        least = @min(least, past(at.dot(edge) + rim, -way.dot(edge)));
+        least = @min(least, past(at.dot(edge) + rim + cuff_spare, -way.dot(edge)));
     }
 
     return least;
@@ -280,6 +305,9 @@ fn eased(d: f32) f32 {
 }
 
 fn tuckHands(g: *const Game, v: View, art: gunart.Art, pose: Pose, rp: ?reload.Pose) Pose {
+    guard_slide = 0;
+    grip_sink = 0;
+
     const weapon = g.arsenal.current().weapon;
     const spec = weapons.specs[weapon];
     const sockets = handLocals(art, spec, weapon);
@@ -303,17 +331,36 @@ fn tuckHands(g: *const Game, v: View, art: gunart.Art, pose: Pose, rp: ?reload.P
 
     const down = v.up.neg();
     const back = v.forward.neg();
-    var drop = eased(cuffShown(v, hands.right, down));
-    var slide = eased(cuffShown(v, hands.right, back));
+    const first = down.scale(tuckBy(v, hands.right, left, down) * (1 - g.ads));
+    const drop = if (spec.class == .pistol) first.add(down.scale(tuckBy(v, .{ .shape = hands.right.shape, .at = shifted(hands.right.at, first) }, if (left) |l| .{ .shape = l.shape, .at = shifted(l.at, first) } else null, down) * (1 - g.ads))) else first;
+    const right: Hand = .{ .shape = hands.right.shape, .at = shifted(hands.right.at, drop) };
+    const fore: ?Hand = if (left) |l| .{ .shape = l.shape, .at = shifted(l.at, drop) } else null;
 
-    if (left) |l| {
-        drop = @max(drop, eased(cuffShown(v, l, down)));
-        slide = @max(slide, eased(cuffShown(v, l, back)));
+    if (scope_eyepiece != null) {
+        guard_slide = if (fore) |l| @min(eased(cuffShown(v, l, back)), guard_slide_max) * @min(1, g.ads * 6) else 0;
+        grip_sink = if (spec.class == .pistol) 0 else @min(eased(cuffShown(v, right, down)), grip_sink_max);
+
+        return shifted(pose, drop);
     }
 
-    if (scope_eyepiece != null) slide = 0;
+    return shifted(pose, drop.add(back.scale(@min(tuckBy(v, right, fore, back), aim_slide_max) * @min(1, g.ads * 6))));
+}
 
-    return .{ .origin = pose.origin.add(down.scale(drop * (1 - g.ads))).add(back.scale(@min(slide, aim_slide_max) * g.ads)), .basis = pose.basis };
+const guard_slide_max: f32 = 0.16;
+const grip_sink_max: f32 = 0.04;
+var guard_slide: f32 = 0;
+var grip_sink: f32 = 0;
+var head_rise: f32 = 0;
+var fore_drop: f32 = 0;
+
+fn shifted(pose: Pose, by: Vec3) Pose {
+    return .{ .origin = pose.origin.add(by), .basis = pose.basis };
+}
+
+fn tuckBy(v: View, right: Hand, left: ?Hand, way: Vec3) f32 {
+    const most = eased(cuffShown(v, right, way));
+
+    return if (left) |l| @max(most, eased(cuffShown(v, l, way))) else most;
 }
 
 fn sprintCarry(spec: weapons.Spec) feel.Carry {
@@ -865,7 +912,7 @@ pub var support_roll = support_roll_start;
 pub var support_elbow = support_elbow_start;
 pub var support_shoulder = support_shoulder_start;
 const guard_radius: f32 = 0.024;
-pub const pistol_swing_start: f32 = 1;
+pub const pistol_swing_start: f32 = 0.55;
 pub const pistol_ads_reach_start: f32 = 0.14;
 pub const pistol_shoulder_start: Vec3 = .{ .x = 0.03, .y = -0.7, .z = 0.3 };
 pub var pistol_swing = pistol_swing_start;
@@ -1085,13 +1132,15 @@ pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.co
 }
 
 fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, pose: Pose, rp: ?reload.Pose, kind: reload.Kind, loaded: bool) void {
+    const whole = art.view orelse art.body;
+
     if (rp == null and (kind != .rocket or loaded)) {
         if (art.view) |m| return drawArt(r, models, art, m, weapon, pose.origin, pose.basis, 1);
     }
 
     if (kind == .single) {
-        const b = art.bolt orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
-        const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+        const b = art.bolt orelse return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
+        const p = rp orelse return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
 
         drawArt(r, models, art, b.frame, weapon, pose.origin, pose.basis, 1);
         drawSkinned(r, b.part, mesh.transform(local(pose, .{ .z = p.slide }), pose.basis, 1), weapon);
@@ -1099,10 +1148,10 @@ fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
         return;
     }
 
-    const mag = art.mag orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+    const mag = art.mag orelse return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
     if (kind == .rocket) {
-        const p = rp orelse return drawArt(r, models, art, if (loaded) art.body else mag.frame, weapon, pose.origin, pose.basis, 1);
-        if (reload.rocketSeated(p)) return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+        const p = rp orelse return drawArt(r, models, art, if (loaded) whole else mag.frame, weapon, pose.origin, pose.basis, 1);
+        if (reload.rocketSeated(p)) return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
 
         drawArt(r, models, art, mag.frame, weapon, pose.origin, pose.basis, 1);
         if (p.hand > 0.10) {
@@ -1113,8 +1162,8 @@ fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
         return;
     }
 
-    const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
-    if (kind != .mag and kind != .pistol) return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
+    const p = rp orelse return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
+    if (kind != .mag and kind != .pistol) return drawArt(r, models, art, whole, weapon, pose.origin, pose.basis, 1);
 
     drawArt(r, models, art, mag.frame, weapon, pose.origin, pose.basis, 1);
     drawSkinned(r, mag.part, mesh.transform(local(pose, p.item), pose.basis, 1), weapon);
@@ -1295,11 +1344,25 @@ fn viewLowHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basi
 }
 
 fn viewPistolHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
-    const side: f32 = if (vmhands.left(hand)) -1 else 1;
+    const reach = pistolReach(v, .{ .shape = hand, .at = .{ .origin = origin, .basis = basis } });
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), reach.shoulder, reach.pole, 0, pistol_swing);
+}
+
+const Reach = struct { shoulder: Vec3, pole: Vec3 };
+
+fn pistolReach(v: View, hand: Hand) Reach {
+    const side: f32 = if (vmhands.left(hand.shape)) -1 else 1;
     const shoulder = v.eye.add(fromView(v, .{ .x = 0.02 + side * pistol_shoulder.x, .y = pistol_shoulder.y, .z = pistol_shoulder.z }));
     const pole = fromView(v, .{ .x = side * 0.05, .y = -1, .z = 0.2 });
 
-    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, pistol_swing);
+    return .{ .shoulder = basisPoint(hand.at.basis, shoulder.sub(hand.at.origin)), .pole = basisPoint(hand.at.basis, pole) };
+}
+
+fn pistolRim(v: View, hand: Hand) vmhands.Rim {
+    const reach = pistolReach(v, hand);
+
+    return vmhands.bentRim(hand.shape, reach.shoulder, reach.pole, 0, pistol_swing);
 }
 
 fn supportPose(pose: Pose, h: vmhands.Hold, aim: f32) Pose {
@@ -1370,7 +1433,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     r.setSurface(.{ .roughness = 0.9 });
 
     const hands = handsOn(spec, weapon, pose, grip_local, fore_local, stocked);
-    const right = hands.right;
+    const right: Hand = .{ .shape = hands.right.shape, .at = shifted(hands.right.at, v.up.scale(-grip_sink)) };
     const setback = if (vmhands.adjusted(weapon)) |h| h.fps_fore_setback else 0;
     const under = if (vmhands.adjusted(weapon)) |h| h.under != null else false;
     const upright = if (vmhands.adjusted(weapon)) |h| h.vertical else false;
@@ -1381,7 +1444,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
             if (!viewHand(r, v, right.shape, right.at.origin, right.at.basis)) return false;
 
             const left = hands.left orelse return true;
-            const origin = if (rocket_grab) |gb| left.at.origin.lerp(gb.at, gb.k) else left.at.origin;
+            const origin = (if (rocket_grab) |gb| left.at.origin.lerp(gb.at, gb.k) else left.at.origin).sub(v.up.scale(fore_drop));
 
             if (!left_busy) _ = viewHandWithStance(r, v, left.shape, origin, left.at.basis, 1, setback);
         },
@@ -1390,7 +1453,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
 
             const left = hands.left orelse return true;
 
-            if (!left_busy) _ = viewPistolHand(r, v, left.shape, left.at.origin, left.at.basis);
+            if (!left_busy) _ = viewPistolHand(r, v, left.shape, left.at.origin.sub(v.up.scale(fore_drop)), left.at.basis);
         },
         else => {
             const shown = if (under) viewLowHand(r, v, right.shape, right.at.origin, right.at.basis) else viewHandWithStance(r, v, right.shape, right.at.origin, right.at.basis, stocked, 0);
@@ -1399,7 +1462,7 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
 
             const left = hands.left orelse return true;
 
-            if (!left_busy) _ = viewHandWithStance(r, v, left.shape, left.at.origin, left.at.basis, if (under) 1 else stocked, if (under or upright) 0 else setback);
+            if (!left_busy) _ = viewHandWithStance(r, v, left.shape, left.at.origin.sub(v.forward.scale(guard_slide)).sub(v.up.scale(fore_drop)), left.at.basis, if (under) 1 else stocked, if (under or upright) 0 else setback);
         },
     }
 
@@ -1424,6 +1487,38 @@ fn handLocals(art: gunart.Art, spec: weapons.Spec, weapon: usize) Sockets {
     };
 }
 
+const toss_fingers = [2]Vec3{ .{ .x = 0.05, .y = 0.98, .z = -0.2 }, .{ .x = 0.2, .y = 0.5, .z = 0.84 } };
+const toss_wrist = [2]Vec3{ .{ .x = -0.17, .y = -0.2, .z = 0.34 }, .{ .x = -0.05, .y = -0.2, .z = 0.46 } };
+const toss_sink: f32 = 0.3;
+
+fn aimedHand(shape: vmhands.Pose, wrist: Vec3, fingers: Vec3, thumb: Vec3) Hand {
+    const palm = vmhands.palm(shape);
+    const side = turnedTo(palm.thumb, palm.fingers);
+    const face = palm.fingers.cross(side);
+    const f = fingers.normalize();
+    const t = turnedTo(thumb, f);
+    const n = f.cross(t);
+    const basis: Basis = .{
+        .x = f.scale(palm.fingers.x).add(t.scale(side.x)).add(n.scale(face.x)),
+        .y = f.scale(palm.fingers.y).add(t.scale(side.y)).add(n.scale(face.y)),
+        .z = f.scale(palm.fingers.z).add(t.scale(side.z)).add(n.scale(face.z)),
+    };
+
+    return .{ .shape = shape, .at = .{ .origin = wrist.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.pivot(shape))), .basis = basis } };
+}
+
+fn tossHand(r: *gfx.Renderer, v: View, t: f32) void {
+    const whip = easeInOut(t / 0.4);
+    const fall = easeInOut((t - 0.3) / 0.36);
+    const wrist = v.eye.add(fromView(v, toss_wrist[0].lerp(toss_wrist[1], whip)));
+    const hand = aimedHand(.vgrip_l, wrist, fromView(v, toss_fingers[0].lerp(toss_fingers[1], whip)), v.right.add(v.forward.scale(0.5)));
+    const down = v.up.neg();
+    const low = eased(cuffShown(v, hand, down)) + 0.012 + toss_sink * (fall + 0.5 * (1 - easeInOut(t / 0.16)));
+
+    r.setSurface(.{ .roughness = 0.9 });
+    _ = viewHand(r, v, hand.shape, hand.at.origin.add(down.scale(low)), hand.at.basis);
+}
+
 fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, pose: Pose) void {
     const held = g.arsenal.current();
     const spec = held.spec();
@@ -1445,6 +1540,14 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
     const left_shoulder = v.eye.add(v.right.scale(-0.2)).add(down.scale(0.4)).add(v.forward.scale(0.02));
     const glove_r: Basis = .{ .x = pose.basis.x, .y = pose.basis.y, .z = pose.basis.z };
     const glove_l = Basis{ .x = pose.basis.y.neg(), .y = pose.basis.x, .z = pose.basis.z };
+
+    fore_drop = 0;
+
+    if (tossPhase(g)) |t| {
+        if (t < toss_back) tossHand(r, v, t);
+
+        fore_drop = toss_sink * (1 - easeInOut((t - toss_back) / (1 - toss_back)));
+    }
 
     if (vmArms(r, v, spec, held.weapon, pose, grip_local, fore_local, if (art.stock != null) 1 - g.ads else 0)) return;
 
@@ -1550,7 +1653,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         if (shadow) {
             if (dist > @max(200, propart.Props.shadow_reach) + c.r) continue;
         } else {
-            if (dist > c.r * 1.2 and d.scale(1 / dist).dot(f) < -0.35) continue;
+            if (flen > 0.9 and dist > c.r * 1.2 and d.scale(1 / dist).dot(f) < -0.35) continue;
             if (!gfx.sphereVisible(.{ .x = c.cx, .y = 20, .z = c.cz }, c.r + 45)) continue;
             if (!visibility.visible(.{ .x = c.cx, .z = c.cz }, c.r)) continue;
         }
@@ -2439,7 +2542,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
     const held_art = arts[g.arsenal.current().weapon];
     var aim_art = held_art;
 
-    if (held_art.optic) |o| aim_art.optic = gunart.aimed(o, g.currentZoom(), g.magnified());
+    if (held_art.optic) |o| aim_art.optic = gunart.aimed(o);
 
     const sight_top: ?f32 = if (aim_art.optic) |o| o.eye - sightHeight(g.arsenal.spec()) else if (held_art.body != null) held_art.top else null;
 
@@ -2478,7 +2581,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
         r.setSurface(.{ .roughness = 0.85 });
         r.setSheen(0.20);
         rocket_grab = if (kind == .rocket and held_art.mag != null) rocketGrab(pose, held_art, spec, rp) else null;
-        left_busy = if (rp) |p| p.hand >= 0.01 and rocket_grab == null else false;
+        left_busy = (tossPhase(g) orelse 1) < toss_back or (if (rp) |p| p.hand >= 0.01 and rocket_grab == null else false);
         if (show_hands) arms(r, models, arts, g, v, pose);
         reloadItems(r, models, v, pose, held_art, held.weapon, rp, kind);
         r.setSheen(0);
@@ -2584,6 +2687,10 @@ fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]
 
     r.setSurface(.{ .roughness = 0.85 });
     r.setSheen(0.20);
+
+    guard_slide = 0;
+    grip_sink = 0;
+    fore_drop = 0;
 
     if (show_hands) _ = vmArms(r, v, spec, weapon, pose, grip, foregripLocal(arts, weapon), 0);
 

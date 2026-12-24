@@ -1136,6 +1136,7 @@ const etc_slots = [_]EtcSlot{
     .{ .pbr = false, .key = "normalTexture", .suffix = "n" },
     .{ .pbr = true, .key = "metallicRoughnessTexture", .suffix = "r" },
     .{ .pbr = false, .key = "occlusionTexture", .suffix = "r", .shares_mr = true },
+    .{ .pbr = false, .key = "emissiveTexture", .suffix = "e" },
 };
 
 fn validEtc(options: Options, arena: Allocator, path: []const u8) bool {

@@ -26,6 +26,7 @@ const haptics = @import("haptics.zig");
 const parry = @import("parry.zig");
 const survival = @import("survival.zig");
 const sniper = @import("sniper.zig");
+const energy = @import("energy.zig");
 const aimhold = @import("aimhold.zig");
 const mouselook = @import("mouselook.zig");
 const aimdebug = @import("aimdebug.zig");
@@ -254,6 +255,7 @@ pub const Tracer = struct {
     from: Vec3 = .{},
     to: Vec3 = .{},
     life: f32 = 0,
+    gun: u8 = energy.bullet,
 };
 
 pub const Impact = struct {
@@ -261,6 +263,15 @@ pub const Impact = struct {
     pos: Vec3 = .{},
     life: f32 = 0,
     seed: f32 = 0,
+    gun: u8 = energy.bullet,
+    normal: Vec3 = .{},
+};
+
+pub const Burn = struct {
+    index: u8 = 0,
+    left: f32 = 0,
+    rate: f32 = 0,
+    step: f32 = 0,
 };
 
 pub const Explosion = struct {
@@ -654,6 +665,8 @@ pub const Arsenal = struct {
     swing: f32 = 0,
     flash: f32 = 0,
     spin: f32 = 0,
+    idle: f32 = 0,
+    chill: f32 = 0,
     burst_left: u8 = 0,
     burst_timer: f32 = 0,
     shown: f32 = 2.5,
@@ -699,6 +712,25 @@ pub const Arsenal = struct {
         }
 
         a.grenades = 0;
+    }
+
+    fn chillDown(a: *Arsenal, own: *Held, dt: f32) void {
+        const gun = weapons.specs[own.weapon];
+
+        a.idle += dt;
+
+        if (a.idle < weapons.cooling_delay or a.reloading > 0 or own.mag >= gun.mag) {
+            a.chill = 0;
+
+            return;
+        }
+
+        a.chill += gun.cooling * dt;
+
+        const rounds = @floor(a.chill);
+
+        a.chill -= rounds;
+        own.mag = @min(gun.mag, own.mag + @as(u16, @intFromFloat(rounds)));
     }
 
     pub fn equip(a: *Arsenal, slot: u8) void {
@@ -770,6 +802,7 @@ pub const Game = struct {
     projectiles: Pool(Projectile, 96) = .{},
     puffs: Pool(Puff, 128) = .{},
     trails: Pool(Trail, 256) = .{},
+    burns: [8]Burn = @splat(.{}),
     bots: Pool(Bot, 16) = .{},
     loud: f32 = 9,
     drops: Pool(Drop, 40) = .{},
@@ -887,7 +920,7 @@ pub const Game = struct {
     pub fn sinceShot(g: *const Game) ?f32 {
         const spec = g.arsenal.spec();
 
-        if (spec.class != .sniper or g.arsenal.cooldown <= 0) return null;
+        if (spec.class != .sniper or spec.charge > 0 or g.arsenal.cooldown <= 0) return null;
 
         return spec.interval - g.arsenal.cooldown;
     }
@@ -1431,6 +1464,7 @@ pub const Game = struct {
         g.recoil_yaw *= @exp(-dt * 6);
         g.step_offset *= @exp(-dt * 14);
 
+        g.scald(dt);
         g.tracers.age(dt);
         g.impacts.age(dt);
         g.shards.age(dt);
@@ -1638,9 +1672,10 @@ pub const Game = struct {
 
         const spec = a.spec();
         const cycling = if (g.sinceShot()) |since| sniper.cycling(since) else false;
-        const aim_pull: f32 = if (spec.class == .sniper) 1 else c.aim_pull;
+        const aim_pull: f32 = if (spec.class == .sniper or (spec.charge > 0 and a.spin > 0)) 1 else c.aim_pull;
         const pull = if (g.flightAimLimited()) @min(aim_pull, flight_aim) else aim_pull;
-        const aim_target: f32 = if (c.aim and !cycling and !parry.swinging(g) and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) pull else 0;
+        const charging = spec.charge > 0 and a.spin > 0 and g.ads > 0.5;
+        const aim_target: f32 = if ((c.aim or charging) and !cycling and !parry.swinging(g) and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) pull else 0;
         const ads_rate: f32 = if (aim_target > g.ads) spec.ads_speed else 9;
 
         g.ads = math.approach(g.ads, aim_target, dt * ads_rate);
@@ -1663,6 +1698,8 @@ pub const Game = struct {
                 held.mag = weapons.reloaded(spec.mag);
             }
         }
+
+        if (spec.cooling > 0) a.chillDown(held, dt);
 
         const reload_time = spec.reload * weapons.rarity_reload[@backingInt(held.rarity)];
 
@@ -1730,9 +1767,16 @@ pub const Game = struct {
             if (a.spin < spec.spinup) return;
         }
 
+        if (spec.charge > 0 and a.spin > 0) {
+            a.spin = if (a.reloading > 0) 0 else a.spin + dt;
+
+            if (a.spin < spec.charge) return;
+        }
+
         if (a.reloading > 0 or a.cooldown > 0) return;
 
-        const wants = if (spec.auto) c.fire_down else c.fire_pressed;
+        const charged = spec.charge > 0 and a.spin >= spec.charge;
+        const wants = charged or (if (spec.auto) c.fire_down else c.fire_pressed);
 
         if (!wants) return;
 
@@ -1749,6 +1793,14 @@ pub const Game = struct {
 
             return;
         }
+
+        if (spec.charge > 0 and !charged) {
+            a.spin = @max(dt, 1e-4);
+
+            return;
+        }
+
+        if (charged) a.spin = 0;
 
         const late = a.cooldown;
 
@@ -1772,7 +1824,7 @@ pub const Game = struct {
         const a = &g.arsenal;
         const damage = weapons.gunDamage(spec, held.rarity, power);
         var v = shotView(seen);
-        if (seen.shoulder_distance > 0 and (spec.fire == .hitscan or spec.fire == .rocket) and spec.range > 0) {
+        if (seen.shoulder_distance > 0 and spec.fire != .grenade and spec.fire != .melee and spec.range > 0) {
             const origin = seen.eye.add(seen.shoulder);
             const sight = g.sightHit(origin, seen.forward, spec.range, true);
             if (thirdcam.aimFromEye(seen.shoulder, seen.forward, sight.distance)) |forward| {
@@ -1786,7 +1838,10 @@ pub const Game = struct {
 
         held.mag -= 1;
         g.shots +%= 1;
-        g.loud = 0;
+        a.idle = 0;
+
+        if (!spec.quiet) g.loud = 0;
+
         a.cooldown = weapons.rearm(a.cooldown, spec.interval);
         a.kick = 1;
         a.flash = 0.05;
@@ -1841,6 +1896,7 @@ pub const Game = struct {
 
     fn fireHitscan(g: *Game, v: View, spec: weapons.Spec, damage: f32) void {
         const spread = g.aimSpread();
+        const gun = g.arsenal.current().weapon;
         var pellet: u8 = 0;
 
         while (pellet < spec.pellets) : (pellet += 1) {
@@ -1865,17 +1921,81 @@ pub const Game = struct {
 
             if (aimdebug.on and pellet == 0) aimdebug.impact(dir, end);
 
-            if (pellet < 3 or g.rand() < 0.4) g.tracers.spawn(.{ .from = v.muzzle, .to = end, .life = 0.07 });
+            const far = if (spec.pierce > 0 and struck != null) v.eye.add(dir.scale(cover_t)) else end;
+
+            if (pellet < 3 or g.rand() < 0.4) g.tracers.spawn(.{ .from = v.muzzle, .to = far, .life = energy.shotLife(gun, 0.07), .gun = gun });
 
             if (struck) |hit| {
                 g.damageBot(hit.index, weapons.zoneHit(spec, damage, limit, hit.zone, g.killHealth(hit.index, hit.zone)), end, hit.head);
+
+                if (spec.burn > 0) g.ignite(hit.index, spec.burn);
+
+                if (spec.pierce > 0) g.pierceOn(v.eye, dir, limit, cover_t, spec, damage, if (car_hit != null or jet_hit != null) null else if (wall_hit) |h| h.normal else null, gun);
             } else if (wall_hit != null or jet_hit != null) {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
                 } else {
-                    g.impacts.spawn(.{ .pos = end, .life = 1.6, .seed = g.rand() });
+                    g.impacts.spawn(.{ .pos = end, .life = energy.markLife(gun, 1.6), .seed = g.rand(), .gun = gun, .normal = if (wall_hit) |h| h.normal else .{} });
                 }
             }
+        }
+    }
+
+    fn pierceOn(g: *Game, eye: Vec3, dir: Vec3, first: f32, cover: f32, spec: weapons.Spec, damage: f32, normal: ?Vec3, gun: u8) void {
+        var at = first + 0.8;
+        var left = spec.pierce;
+
+        while (left > 0 and at < cover) : (left -= 1) {
+            const from = eye.add(dir.scale(at));
+            const hit = g.hitBot(from, dir, cover - at, null) orelse break;
+            const reach = at + hit.t;
+
+            g.damageBot(hit.index, weapons.zoneHit(spec, damage, reach, hit.zone, g.killHealth(hit.index, hit.zone)), eye.add(dir.scale(reach)), hit.head);
+            at = reach + 0.8;
+        }
+
+        if (normal) |n| g.impacts.spawn(.{ .pos = eye.add(dir.scale(cover)), .life = energy.markLife(gun, 1.6), .seed = g.rand(), .gun = gun, .normal = n });
+    }
+
+    fn ignite(g: *Game, index: usize, total: f32) void {
+        const rate = total / weapons.burn_time;
+        var slot = &g.burns[0];
+
+        for (&g.burns) |*b| {
+            if (b.left > 0 and b.index == index) {
+                b.left = weapons.burn_time;
+                b.rate = @max(b.rate, rate);
+
+                return;
+            }
+
+            if (b.left < slot.left) slot = b;
+        }
+
+        slot.* = .{ .index = @intCast(index), .left = weapons.burn_time, .rate = rate, .step = weapons.burn_step };
+    }
+
+    fn scald(g: *Game, dt: f32) void {
+        for (&g.burns) |*b| {
+            if (b.left <= 0) continue;
+
+            const target = g.bots.items[b.index];
+
+            if (!target.alive() or friendly(b.index)) {
+                b.left = 0;
+
+                continue;
+            }
+
+            b.left -= dt;
+            b.step -= dt;
+
+            if (b.step > 0) continue;
+
+            b.step += weapons.burn_step;
+            splash_hit = true;
+            g.damageBot(b.index, b.rate * weapons.burn_step, target.chest(), false);
+            splash_hit = false;
         }
     }
 
@@ -2421,7 +2541,7 @@ pub const Game = struct {
     pub fn renderView(g: *const Game) View {
         var v = g.view();
         const spec = g.arsenal.spec();
-        if (v.shoulder_distance > 0 and g.dead <= 0 and (spec.fire == .hitscan or spec.fire == .rocket) and spec.range > 0) {
+        if (v.shoulder_distance > 0 and g.dead <= 0 and spec.fire != .grenade and spec.fire != .melee and spec.range > 0) {
             v.shoulder_sight = g.sightHit(v.eye.add(v.shoulder), v.forward, spec.range, true);
         }
 
@@ -2549,6 +2669,7 @@ pub const Game = struct {
     }
 
     pub fn explode(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32) void {
+
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.8, .total = 1.8 });
         driving.splash(g, at, radius, damage);
         air.splash(g, at, radius, damage);
@@ -3484,7 +3605,7 @@ pub const Game = struct {
                 const past: f32 = if (b.foe == you and parry.stops(g, shot_dir)) -1.2 else 0.5;
                 const end = muzzle.add(shot_dir.scale(@min(reach, @max(0, along + past))));
 
-                g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(aim_at) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = 0.07 });
+                g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(aim_at) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = energy.shotLife(b.weapon, 0.07), .gun = b.weapon });
 
                 if (closest.distance(aim_at) < 0.5 and along < reach) {
                     const one_shot = b.foe == you and difficulty != .easy;
@@ -3499,7 +3620,7 @@ pub const Game = struct {
                         g.hurt(amount, muzzle);
                     } else g.botHurtBot(b.foe, amount, bot_i);
                 } else if (wall != null) {
-                    g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = 1.2, .seed = g.rand() });
+                    g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = energy.markLife(b.weapon, 1.2), .seed = g.rand(), .gun = b.weapon, .normal = if (wall) |h| h.normal else .{} });
                 }
             }
         }

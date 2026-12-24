@@ -52,8 +52,6 @@ guns/Mid_HandCannon.m2r.etc
 guns/Mid_HandCannon.m3r.etc
 guns/Mid_HandCannon.lod1.glb
 guns/Mid_HandCannon.lod2.glb
-guns/Mid_HandCannon.near.glb
-guns/Mid_HandCannon.vm12.glb
 @gun Buzz
 guns/Mid_Buzz.glb
 guns/Mid_Buzz.m1.etc
@@ -74,8 +72,6 @@ guns/Mid_Buzz.m4r.etc
 guns/Mid_Buzz.m5r.etc
 guns/Mid_Buzz.lod1.glb
 guns/Mid_Buzz.lod2.glb
-guns/Mid_Buzz.near.glb
-guns/Mid_Buzz.vm12.glb
 @gun Hornet
 guns/Mid_Hornet.glb
 guns/Mid_Hornet.m1.etc
@@ -87,8 +83,6 @@ guns/Mid_Hornet.m1r.etc
 guns/Mid_Hornet.m2r.etc
 guns/Mid_Hornet.lod1.glb
 guns/Mid_Hornet.lod2.glb
-guns/Mid_Hornet.near.glb
-guns/Mid_Hornet.vm12.glb
 @gun Whip
 guns/Mid_Whip.glb
 guns/Mid_Whip.m1.etc
@@ -97,8 +91,6 @@ guns/Mid_Whip.glb
 guns/Mid_Whip.m1r.etc
 guns/Mid_Whip.lod1.glb
 guns/Mid_Whip.lod2.glb
-guns/Mid_Whip.near.glb
-guns/Mid_Whip.vm12.glb
 @gun Liner
 guns/Mid_Liner.glb
 guns/Mid_Liner.m1.etc
@@ -110,8 +102,6 @@ guns/Mid_Liner.m1r.etc
 guns/Mid_Liner.m2r.etc
 guns/Mid_Liner.lod1.glb
 guns/Mid_Liner.lod2.glb
-guns/Mid_Liner.near.glb
-guns/Mid_Liner.vm12.glb
 @gun Brick
 guns/Mid_Brick.glb
 guns/Mid_Brick.m1.etc
@@ -123,8 +113,6 @@ guns/Mid_Brick.m1r.etc
 guns/Mid_Brick.m2r.etc
 guns/Mid_Brick.lod1.glb
 guns/Mid_Brick.lod2.glb
-guns/Mid_Brick.near.glb
-guns/Mid_Brick.vm12.glb
 @gun Tri-Shot
 guns/Mid_TriShot.glb
 guns/Mid_TriShot.m1.etc
@@ -133,8 +121,6 @@ guns/Mid_TriShot.glb
 guns/Mid_TriShot.m1r.etc
 guns/Mid_TriShot.lod1.glb
 guns/Mid_TriShot.lod2.glb
-guns/Mid_TriShot.near.glb
-guns/Mid_TriShot.vm12.glb
 @gun Scout Carbine
 guns/Mid_ScoutCarbine.glb
 guns/Mid_ScoutCarbine.m2.etc
@@ -152,8 +138,6 @@ guns/Mid_ScoutCarbine.m6r.etc
 guns/Mid_ScoutCarbine.m7r.etc
 guns/Mid_ScoutCarbine.lod1.glb
 guns/Mid_ScoutCarbine.lod2.glb
-guns/Mid_ScoutCarbine.near.glb
-guns/Mid_ScoutCarbine.vm12.glb
 @gun Bruiser
 guns/Mid_Bruiser.glb
 guns/Mid_Bruiser.m1.etc
@@ -179,8 +163,6 @@ guns/Mid_Bruiser.m6r.etc
 guns/Mid_Bruiser.m7r.etc
 guns/Mid_Bruiser.lod1.glb
 guns/Mid_Bruiser.lod2.glb
-guns/Mid_Bruiser.near.glb
-guns/Mid_Bruiser.vm12.glb
 @gun Marksman
 guns/Mid_Marksman.glb
 guns/Mid_Marksman.m1.etc
@@ -189,15 +171,11 @@ guns/Mid_Marksman.glb
 guns/Mid_Marksman.m1r.etc
 guns/Mid_Marksman.lod1.glb
 guns/Mid_Marksman.lod2.glb
-guns/Mid_Marksman.near.glb
-guns/Mid_Marksman.vm12.glb
 @gun Tapper
 guns/Mid_Tapper.glb
 guns/Mid_Tapper.glb
 guns/Mid_Tapper.lod1.glb
 guns/Mid_Tapper.lod2.glb
-guns/Mid_Tapper.near.glb
-guns/Mid_Tapper.vm12.glb
 @gun Longshot
 guns/Mid_Longshot.glb
 guns/Mid_Longshot.m1.etc
@@ -209,7 +187,6 @@ guns/Mid_Longshot.m1r.etc
 guns/Mid_Longshot.m2r.etc
 guns/Mid_Longshot.lod1.glb
 guns/Mid_Longshot.lod2.glb
-guns/Mid_Longshot.near.glb
 @gun Scatter
 guns/Mid_Scatter.glb
 guns/Mid_Scatter.m1.etc
@@ -221,8 +198,6 @@ guns/Mid_Scatter.m1r.etc
 guns/Mid_Scatter.m2r.etc
 guns/Mid_Scatter.lod1.glb
 guns/Mid_Scatter.lod2.glb
-guns/Mid_Scatter.near.glb
-guns/Mid_Scatter.vm12.glb
 @gun Chatter
 guns/Mid_Chatter.glb
 guns/Mid_Chatter.m1.etc
@@ -231,8 +206,6 @@ guns/Mid_Chatter.glb
 guns/Mid_Chatter.m1r.etc
 guns/Mid_Chatter.lod1.glb
 guns/Mid_Chatter.lod2.glb
-guns/Mid_Chatter.near.glb
-guns/Mid_Chatter.vm12.glb
 @gun Spinner
 guns/Mid_Spinner.glb
 guns/Mid_Spinner.m1.etc
@@ -241,8 +214,6 @@ guns/Mid_Spinner.glb
 guns/Mid_Spinner.m1r.etc
 guns/Mid_Spinner.lod1.glb
 guns/Mid_Spinner.lod2.glb
-guns/Mid_Spinner.near.glb
-guns/Mid_Spinner.vm12.glb
 @gun Bazooka
 guns/Mid_Boomer.glb
 guns/Mid_Boomer.m1.etc
@@ -254,8 +225,6 @@ guns/Mid_Boomer.m1r.etc
 guns/Mid_Boomer.m2r.etc
 guns/Mid_Boomer.lod1.glb
 guns/Mid_Boomer.lod2.glb
-guns/Mid_Boomer.near.glb
-guns/Mid_Boomer.vm12.glb
 @gun Edge
 guns/Bayonet.glb
 guns/Bayonet.glb
@@ -281,8 +250,6 @@ guns/Mid_Nagant.m2r.etc
 guns/Mid_Nagant.m3r.etc
 guns/Mid_Nagant.lod1.glb
 guns/Mid_Nagant.lod2.glb
-guns/Mid_Nagant.near.glb
-guns/Mid_Nagant.vm12.glb
 @gun Relic
 guns/Mid_Sturm.glb
 guns/Mid_Sturm.m1.etc
@@ -300,8 +267,6 @@ guns/Mid_Sturm.m3r.etc
 guns/Mid_Sturm.m4r.etc
 guns/Mid_Sturm.lod1.glb
 guns/Mid_Sturm.lod2.glb
-guns/Mid_Sturm.near.glb
-guns/Mid_Sturm.vm12.glb
 @gun Hush
 guns/Mid_Hush.glb
 guns/Mid_Hush.m1.etc
@@ -322,8 +287,6 @@ guns/Mid_Hush.m4r.etc
 guns/Mid_Hush.m5r.etc
 guns/Mid_Hush.lod1.glb
 guns/Mid_Hush.lod2.glb
-guns/Mid_Hush.near.glb
-guns/Mid_Hush.vm12.glb
 @gun Ranger
 guns/Mid_Ranger.glb
 guns/Mid_Ranger.m1.etc
@@ -337,8 +300,6 @@ guns/Mid_Ranger.m4n.etc
 guns/Mid_Ranger.glb
 guns/Mid_Ranger.lod1.glb
 guns/Mid_Ranger.lod2.glb
-guns/Mid_Ranger.near.glb
-guns/Mid_Ranger.vm12.glb
 @gun Breacher
 guns/Mid_Breacher.glb
 guns/Mid_Breacher.m1.etc
@@ -353,8 +314,186 @@ guns/Mid_Breacher.m2r.etc
 guns/Mid_Breacher.m3r.etc
 guns/Mid_Breacher.lod1.glb
 guns/Mid_Breacher.lod2.glb
-guns/Mid_Breacher.near.glb
-guns/Mid_Breacher.vm12.glb
+@gun Prism
+guns/Mid_Prism.glb
+guns/Mid_Prism.m1.etc
+guns/Mid_Prism.m1n.etc
+guns/Mid_Prism.m1r.etc
+guns/Mid_Prism.m1e.etc
+guns/Mid_Prism.lod1.glb
+guns/Mid_Prism.lod2.glb
+@gun Needle
+guns/Mid_Needle.glb
+guns/Mid_Needle.m1.etc
+guns/Mid_Needle.m1n.etc
+guns/Mid_Needle.m1r.etc
+guns/Mid_Needle.m1e.etc
+guns/Mid_Needle.m2.etc
+guns/Mid_Needle.m2n.etc
+guns/Mid_Needle.m2r.etc
+guns/Mid_Needle.lod1.glb
+guns/Mid_Needle.lod2.glb
+@gun Coil
+guns/Mid_Coil.glb
+guns/Mid_Coil.m1.etc
+guns/Mid_Coil.m1n.etc
+guns/Mid_Coil.m1r.etc
+guns/Mid_Coil.m1e.etc
+guns/Mid_Coil.lod1.glb
+guns/Mid_Coil.lod2.glb
+@gun Quartet
+guns/Mid_Quartet.glb
+guns/Mid_Quartet.m1.etc
+guns/Mid_Quartet.m1n.etc
+guns/Mid_Quartet.m1r.etc
+guns/Mid_Quartet.m2.etc
+guns/Mid_Quartet.m2n.etc
+guns/Mid_Quartet.m2r.etc
+guns/Mid_Quartet.m2e.etc
+guns/Mid_Quartet.m3.etc
+guns/Mid_Quartet.m3n.etc
+guns/Mid_Quartet.m3r.etc
+guns/Mid_Quartet.m4.etc
+guns/Mid_Quartet.m4n.etc
+guns/Mid_Quartet.m4r.etc
+guns/Mid_Quartet.m4e.etc
+guns/Mid_Quartet.m5.etc
+guns/Mid_Quartet.m5n.etc
+guns/Mid_Quartet.m5r.etc
+guns/Mid_Quartet.m6.etc
+guns/Mid_Quartet.m6n.etc
+guns/Mid_Quartet.m6r.etc
+guns/Mid_Quartet.m7.etc
+guns/Mid_Quartet.m7n.etc
+guns/Mid_Quartet.m7r.etc
+guns/Mid_Quartet.lod1.glb
+guns/Mid_Quartet.lod2.glb
+@gun Redline
+guns/Mid_Redline.glb
+guns/Mid_Redline.m1.etc
+guns/Mid_Redline.m1n.etc
+guns/Mid_Redline.m1r.etc
+guns/Mid_Redline.m1e.etc
+guns/Mid_Redline.m2.etc
+guns/Mid_Redline.m2n.etc
+guns/Mid_Redline.m2r.etc
+guns/Mid_Redline.m3.etc
+guns/Mid_Redline.m3n.etc
+guns/Mid_Redline.m3r.etc
+guns/Mid_Redline.m3e.etc
+guns/Mid_Redline.m4.etc
+guns/Mid_Redline.m4n.etc
+guns/Mid_Redline.m4r.etc
+guns/Mid_Redline.m4e.etc
+guns/Mid_Redline.lod1.glb
+guns/Mid_Redline.lod2.glb
+@gun Lancet
+guns/Mid_Lancet.glb
+guns/Mid_Lancet.m1.etc
+guns/Mid_Lancet.m1n.etc
+guns/Mid_Lancet.m1r.etc
+guns/Mid_Lancet.m1e.etc
+guns/Mid_Lancet.m2.etc
+guns/Mid_Lancet.m2n.etc
+guns/Mid_Lancet.m2r.etc
+guns/Mid_Lancet.m2e.etc
+guns/Mid_Lancet.lod1.glb
+guns/Mid_Lancet.lod2.glb
+@gun Twinrail
+guns/Mid_Twinrail.glb
+guns/Mid_Twinrail.m1.etc
+guns/Mid_Twinrail.m1n.etc
+guns/Mid_Twinrail.m1r.etc
+guns/Mid_Twinrail.m2.etc
+guns/Mid_Twinrail.m2n.etc
+guns/Mid_Twinrail.m2r.etc
+guns/Mid_Twinrail.m2e.etc
+guns/Mid_Twinrail.lod1.glb
+guns/Mid_Twinrail.lod2.glb
+@gun Spark
+guns/Mid_Spark.glb
+guns/Mid_Spark.m1.etc
+guns/Mid_Spark.m1n.etc
+guns/Mid_Spark.m1r.etc
+guns/Mid_Spark.m2.etc
+guns/Mid_Spark.m2n.etc
+guns/Mid_Spark.m2r.etc
+guns/Mid_Spark.m3.etc
+guns/Mid_Spark.m3n.etc
+guns/Mid_Spark.m3r.etc
+guns/Mid_Spark.m4.etc
+guns/Mid_Spark.m4n.etc
+guns/Mid_Spark.m4r.etc
+guns/Mid_Spark.lod1.glb
+guns/Mid_Spark.lod2.glb
+@gun Scorch
+guns/Mid_Scorch.glb
+guns/Mid_Scorch.m1.etc
+guns/Mid_Scorch.m1n.etc
+guns/Mid_Scorch.m1r.etc
+guns/Mid_Scorch.m1e.etc
+guns/Mid_Scorch.m2.etc
+guns/Mid_Scorch.m2n.etc
+guns/Mid_Scorch.m2r.etc
+guns/Mid_Scorch.m2e.etc
+guns/Mid_Scorch.lod1.glb
+guns/Mid_Scorch.lod2.glb
+@gun Murmur
+guns/Mid_Murmur.glb
+guns/Mid_Murmur.m1.etc
+guns/Mid_Murmur.m1n.etc
+guns/Mid_Murmur.m1r.etc
+guns/Mid_Murmur.m1e.etc
+guns/Mid_Murmur.lod1.glb
+guns/Mid_Murmur.lod2.glb
+@gun Zenith
+guns/Mid_Zenith.glb
+guns/Mid_Zenith.m1.etc
+guns/Mid_Zenith.m1n.etc
+guns/Mid_Zenith.m1r.etc
+guns/Mid_Zenith.m2.etc
+guns/Mid_Zenith.m2r.etc
+guns/Mid_Zenith.m4.etc
+guns/Mid_Zenith.m5.etc
+guns/Mid_Zenith.m6.etc
+guns/Mid_Zenith.m7.etc
+guns/Mid_Zenith.m7r.etc
+guns/Mid_Zenith.m8e.etc
+guns/Mid_Zenith.m9.etc
+guns/Mid_Zenith.m10e.etc
+guns/Mid_Zenith.m11.etc
+guns/Mid_Zenith.lod1.glb
+guns/Mid_Zenith.lod2.glb
+@gun Bulwark
+guns/Mid_Bulwark.glb
+guns/Mid_Bulwark.m1.etc
+guns/Mid_Bulwark.m1n.etc
+guns/Mid_Bulwark.m1r.etc
+guns/Mid_Bulwark.m1e.etc
+guns/Mid_Bulwark.m2.etc
+guns/Mid_Bulwark.m2n.etc
+guns/Mid_Bulwark.m2r.etc
+guns/Mid_Bulwark.m2e.etc
+guns/Mid_Bulwark.m3.etc
+guns/Mid_Bulwark.m3n.etc
+guns/Mid_Bulwark.m3r.etc
+guns/Mid_Bulwark.m4.etc
+guns/Mid_Bulwark.m4n.etc
+guns/Mid_Bulwark.m4r.etc
+guns/Mid_Bulwark.lod1.glb
+guns/Mid_Bulwark.lod2.glb
+@gun Harrow
+guns/Mid_Harrow.glb
+guns/Mid_Harrow.m1.etc
+guns/Mid_Harrow.m1n.etc
+guns/Mid_Harrow.m1r.etc
+guns/Mid_Harrow.m1e.etc
+guns/Mid_Harrow.m2.etc
+guns/Mid_Harrow.m2n.etc
+guns/Mid_Harrow.m2r.etc
+guns/Mid_Harrow.m2e.etc
+guns/Mid_Harrow.lod1.glb
+guns/Mid_Harrow.lod2.glb
 @gun Scimitar
 guns/Blade_Scimitar.glb
 guns/Blade_Scimitar.m1.etc
@@ -377,40 +516,44 @@ guns/Grenade.lod1.m1.etc
 guns/Grenade.lod1.glb
 guns/Optic_Dot.glb
 guns/Optic_Dot.m1.etc
+guns/Optic_Dot.m1n.etc
+guns/Optic_Dot.m2.etc
 guns/Optic_Dot.glb
+guns/Optic_Dot.m1r.etc
 guns/Optic_Dot.lod1.glb
 guns/Optic_Dot.lod2.glb
 guns/Optic_Holo.glb
 guns/Optic_Holo.m1.etc
+guns/Optic_Holo.m1n.etc
+guns/Optic_Holo.m2.etc
 guns/Optic_Holo.glb
+guns/Optic_Holo.m1r.etc
 guns/Optic_Holo.lod1.glb
 guns/Optic_Holo.lod2.glb
 guns/Optic_Scope2.glb
 guns/Optic_Scope2.m1.etc
+guns/Optic_Scope2.m1n.etc
+guns/Optic_Scope2.m2.etc
 guns/Optic_Scope2.glb
+guns/Optic_Scope2.m1r.etc
 guns/Optic_Scope2.lod1.glb
 guns/Optic_Scope2.lod2.glb
 guns/Optic_Scope4.glb
 guns/Optic_Scope4.m1.etc
+guns/Optic_Scope4.m1n.etc
 guns/Optic_Scope4.m2.etc
 guns/Optic_Scope4.glb
+guns/Optic_Scope4.m1r.etc
 guns/Optic_Scope4.lod1.glb
 guns/Optic_Scope4.lod2.glb
 guns/Optic_Scope8.glb
 guns/Optic_Scope8.m1.etc
+guns/Optic_Scope8.m1n.etc
 guns/Optic_Scope8.m2.etc
 guns/Optic_Scope8.glb
+guns/Optic_Scope8.m1r.etc
 guns/Optic_Scope8.lod1.glb
 guns/Optic_Scope8.lod2.glb
-guns/Sight_X2.glb
-guns/Sight_X2.m1.etc
-guns/Sight_X2.glb
-guns/Sight_X4.glb
-guns/Sight_X4.m1.etc
-guns/Sight_X4.glb
-guns/Sight_X8.glb
-guns/Sight_X8.m1.etc
-guns/Sight_X8.glb
 @renderer
 tracks/detail.png
 textures/matlib/plaster.jpg

@@ -12,6 +12,7 @@ const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
 const speedfx = @import("speedfx.zig");
 const dronemodels = @import("dronemodels.zig");
+const energy = @import("energy.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -207,6 +208,8 @@ pub const Fx = struct {
                 if (p.active and p.kind == .rocket) motor(fx, v, p);
             }
         }
+
+        burning(fx, v, g);
 
         for (g.projectiles.items) |p| {
             if (!p.active or p.kind != .fireball) continue;
@@ -969,7 +972,192 @@ fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha: f32
     rlgl.rlSetTexture(0);
 }
 
+fn lance(fx: Fx, v: View, t: game_mod.Tracer, style: energy.Style) void {
+    const start = if (t.from.distance(v.muzzle) < 0.7) v.muzzle else t.from;
+    const d = t.to.sub(start);
+    const len = d.length();
+
+    if (len < 0.01) return;
+
+    const way = d.scale(1 / len);
+    const left = std.math.clamp(t.life / style.life, 0, 1);
+    const glow = mix3(style.edge, .{ 255, 255, 255 }, 0.12);
+    const right = way.cross(shared.math.up).normalize().scale(style.apart * 0.5);
+    const rails: usize = if (style.apart > 0) 2 else 1;
+
+    for (0..rails) |rail| {
+        const shift = if (rails == 1) Vec3{} else right.scale(if (rail == 0) @as(f32, -1) else 1);
+        const from = start.add(shift);
+        const to = t.to.add(shift.scale(0.6));
+
+        switch (style.shape) {
+            .beam => {
+                const width = style.width * (0.55 + 0.45 * left);
+
+                ribbon(fx, v, from, to, width * 2.6, width * 2.6, glow, 0.42 * left, 0.5 * left);
+                ribbon(fx, v, from, to, width, width, glow, 0.95 * left, 0.95 * left);
+                ribbon(fx, v, from, to, width * 0.42, width * 0.42, style.core, left, left);
+            },
+            .pulse => {
+                const head = @min(len, (1 - left) * 1.35 * len + 1.2);
+                const tail = @max(0, head - @min(4.5, len * 0.45));
+                const a = from.add(to.sub(from).scale(tail / len));
+                const b = from.add(to.sub(from).scale(head / len));
+
+                ribbon(fx, v, a, b, style.width * 1.4, style.width * 2.4, glow, 0.1, 0.6);
+                ribbon(fx, v, a, b, style.width * 0.5, style.width, glow, 0.35, 1);
+                ribbon(fx, v, a.lerp(b, 0.35), b, style.width * 0.2, style.width * 0.45, style.core, 0.6, 1);
+                ribbon(fx, v, from, a, style.width * 0.4, style.width * 0.6, glow, 0.05 * left, 0.22 * left);
+            },
+            .heat => {
+                const seed = t.from.x * 3.1 + t.to.z * 5.7 + t.life * 41;
+                const flare = style.width * (1.2 + 0.8 * hash(seed, 2));
+
+                ribbon(fx, v, from, to, style.width * 0.8, flare * 4.6, style.edge, 0.5 * left, 0.22 * left);
+                ribbon(fx, v, from, to, style.width * 0.6, flare * 2, glow, 0.8 * left, 0.5 * left);
+                ribbon(fx, v, from, to, style.width * 0.3, flare * 0.6, style.core, left, 0.8 * left);
+
+                for (0..4) |i| {
+                    const fi: f32 = @floatFromInt(i);
+                    const along = hash(seed, fi + 4);
+                    const drift = dir(seed, fi).scale(along * style.width * 3.2);
+
+                    sprite(fx, v, from.lerp(to, along).add(drift).add(.{ .y = (1 - left) * 0.12 }), 0.03 + 0.05 * along, style.edge, left);
+                }
+            },
+            .slug => {
+                const flash = left * left;
+
+                ribbon(fx, v, from, to, style.width * 3.4, style.width * 3.4, glow, 0.5 * flash, 0.6 * flash);
+                ribbon(fx, v, from, to, style.width * 0.9, style.width * 0.9, style.core, flash, flash);
+
+                const turns = @min(28, @max(6, len * 1.4));
+                const count: usize = @intFromFloat(turns);
+                const side = way.cross(shared.math.up).normalize();
+                const up = side.cross(way);
+                var last = from;
+
+                for (1..count + 1) |i| {
+                    const k = @as(f32, @floatFromInt(i)) / turns;
+                    const ang = k * turns * 1.5 + (1 - left) * 3;
+                    const reach = style.width * (1.1 + 2.6 * (1 - left)) * @min(1, k * 8);
+                    const next = from.lerp(to, @min(1, k)).add(side.scale(@cos(ang) * reach)).add(up.scale(@sin(ang) * reach));
+
+                    ribbon(fx, v, last, next, style.width * 0.5, style.width * 0.5, style.edge, 0.7 * left, 0.7 * left);
+                    last = next;
+                }
+            },
+        }
+
+        const spot: f32 = if (style.shape == .pulse) std.math.clamp((0.62 - left) * 5, 0, 1) * left * 2 else left;
+        const size = 0.16 + style.width * 4 * style.mark;
+
+        sprite(fx, v, to, size * 2.2, style.edge, 0.55 * spot);
+        sprite(fx, v, to, size * 0.8, style.core, 0.9 * spot);
+    }
+}
+
+fn scorched(fx: Fx, v: View, im: game_mod.Impact, style: energy.Style) void {
+    const age = std.math.clamp(1 - im.life / energy.mark_life, 0, 1);
+    const size = 0.17 * style.mark;
+
+    decal(fx, v, im, size * 2.1, .{ 14, 12, 11 }, (1 - age * age) * 0.8);
+
+    if (age > 0.3) return;
+
+    const k = age / 0.3;
+
+    for (0..2) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const wisp = im.pos.add(im.normal.scale(0.06 + k * 0.1)).add(.{ .x = (hash(im.seed, fi) - 0.5) * 0.1, .y = k * (0.3 + fi * 0.18), .z = (hash(im.seed, fi + 4) - 0.5) * 0.1 });
+
+        sprite(fx, v, wisp, 0.1 + k * 0.26, inAir(.{ 150, 146, 142 }), (1 - k) * 0.28);
+    }
+}
+
+fn ember(fx: Fx, v: View, im: game_mod.Impact, style: energy.Style) void {
+    const age = std.math.clamp(1 - im.life / energy.mark_life, 0, 1);
+    const size = 0.17 * style.mark;
+
+    if (age < 0.5) {
+        const heat = 1 - age / 0.5;
+
+        decal(fx, v, im, size * 1.5, style.edge, heat * heat * 0.95);
+        decal(fx, v, im, size * 0.6, style.core, heat * heat * heat);
+    }
+
+    if (age > 0.1) return;
+
+    const k = age / 0.1;
+
+    sprite(fx, v, im.pos.add(im.normal.scale(0.05)), size * (3.4 + k * 2), style.edge, (1 - k) * 0.7);
+
+    for (0..6) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const d = dir(im.seed * 97, fi).add(im.normal.scale(0.8));
+        const at = im.pos.add(d.scale(k * (0.3 + 0.35 * hash(im.seed, fi + 3)))).add(.{ .y = -k * k * 0.16 });
+
+        streak(fx, v, at.sub(d.scale(0.09 * (1 - k))), at, 0.022, style.edge, 1 - k);
+    }
+}
+
+fn decal(fx: Fx, v: View, im: game_mod.Impact, size: f32, col: [3]f32, alpha: f32) void {
+    if (im.normal.length() < 0.5) return sprite(fx, v, im.pos, size, col, alpha);
+
+    const n = im.normal;
+    const lean: Vec3 = if (@abs(n.y) > 0.9) .{ .x = 1 } else shared.math.up;
+    const side = lean.cross(n).normalize().scale(size * 0.5);
+    const rise = n.cross(side);
+    const at = im.pos.add(n.scale(0.015 + 0.0015 * v.eye.distance(im.pos)));
+
+    sprite(fx, .{ .eye = v.eye, .forward = v.forward, .right = side.scale(2 / size), .up = rise.scale(2 / size), .muzzle = v.muzzle }, at, size, col, alpha);
+}
+
+fn burning(fx: Fx, v: View, g: *const game_mod.Game) void {
+    for (g.burns) |b| {
+        if (b.left <= 0) continue;
+
+        const chest = g.bots.items[b.index].chest();
+        const k = std.math.clamp(b.left / shared.weapons.burn_time, 0, 1);
+
+        for (0..7) |i| {
+            const fi: f32 = @floatFromInt(i);
+            const phase = g.time * (1.6 + 0.5 * hash(fi, 3)) + hash(fi, 1);
+            const t = phase - @floor(phase);
+            const d = dir(fi * 3.7, @floor(phase));
+            const at = chest.add(.{ .x = d.x * 0.24, .y = -0.45 + t * 1.1 + hash(fi, 6) * 0.2, .z = d.z * 0.24 });
+
+            sprite(fx, v, at, 0.34 * (1 - t) + 0.07, ramp(0.12 + 0.6 * t), k * (1 - t) * 0.85);
+        }
+    }
+}
+
+fn charging(fx: Fx, v: View, g: *const game_mod.Game) void {
+    const spec = g.arsenal.spec();
+    const style = energy.of(g.arsenal.current().weapon) orelse return;
+
+    if (spec.charge <= 0 or g.arsenal.spin <= 0 or g.scoped()) return;
+
+    const k = std.math.clamp(g.arsenal.spin / spec.charge, 0, 1);
+    const at = v.muzzle.add(v.forward.scale(0.02));
+
+    sprite(fx, v, at, 0.05 + 0.2 * k, style.edge, 0.35 + 0.6 * k);
+    sprite(fx, v, at, 0.02 + 0.07 * k, style.core, k);
+
+    for (0..6) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const phase = g.time * 5 + fi * 0.37;
+        const t = phase - @floor(phase);
+        const ang = fi * 2.4 + @floor(phase) * 1.7;
+        const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
+
+        streak(fx, v, at.add(out.scale(0.16 * (1 - t))), at.add(out.scale(0.16 * (1 - t) + 0.03)), 0.007, style.edge, k * t);
+    }
+}
+
 fn tracer(fx: Fx, v: View, t: game_mod.Tracer) void {
+    if (energy.of(t.gun)) |style| return lance(fx, v, t, style);
+
     const k = 1 - std.math.clamp(t.life / 0.07, 0, 1);
     const d = t.to.sub(t.from);
     const len = d.length();
@@ -1008,6 +1196,8 @@ fn shatter(fx: Fx, v: View, sh: game_mod.Impact) void {
 }
 
 fn hit(fx: Fx, v: View, im: game_mod.Impact) void {
+    if (energy.of(im.gun)) |style| return ember(fx, v, im, style);
+
     const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
     const seed = im.seed * 97.0;
 
@@ -1123,6 +1313,12 @@ pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
             continue;
         }
 
+        if (energy.of(im.gun)) |style| {
+            scorched(fx, v, im, style);
+
+            continue;
+        }
+
         const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
         const seed = im.seed * 53.0;
 
@@ -1138,19 +1334,9 @@ pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
     }
 }
 
-pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
-    if (g.arsenal.flash <= 0 or (g.scoped() and !g.arsenal.spec().look.irons)) return;
-
-    rlgl.rlDrawRenderBatchActive();
-    rlgl.rlDisableDepthTest();
-    rlgl.rlDisableDepthMask();
-    rlgl.rlDisableBackfaceCulling();
-    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
-
-    const seed = g.time * 13.0;
+fn powder(fx: Fx, v: View, s: f32, seed: f32) void {
     const m = v.muzzle;
     const f = v.forward;
-    const s = (0.8 + hash(seed, 1) * 0.5) * (if (g.arsenal.spec().class == .launcher) 0.56 - 0.31 * g.ads else 1);
 
     sprite(fx, v, m.add(f.scale(0.04)), 0.16 * s, .{ 255, 248, 220 }, 1);
     sprite(fx, v, m.add(f.scale(0.06)), 0.32 * s, .{ 255, 170, 60 }, 0.75);
@@ -1164,6 +1350,44 @@ pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
         const reach = 0.06 + hash(seed, fi + 7) * 0.09;
 
         ribbon(fx, v, m.add(f.scale(0.03)), m.add(f.scale(0.09)).add(out.scale(reach * s)), 0.055, 0.004, .{ 255, 184, 92 }, 0.75, 0);
+    }
+}
+
+fn burstOut(fx: Fx, v: View, k: f32, style: energy.Style) void {
+    const m = v.muzzle;
+    const f = v.forward;
+
+    sprite(fx, v, m.add(f.scale(0.03)), 0.3 * k, style.edge, 0.8);
+    sprite(fx, v, m.add(f.scale(0.03)), 0.12 * k, style.core, 1);
+
+    for (0..4) |i| {
+        const ang = @as(f32, @floatFromInt(i)) * 1.5708 + 0.785;
+        const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
+
+        ribbon(fx, v, m.add(f.scale(0.01)), m.add(f.scale(0.05)).add(out.scale(0.11 * k)), 0.03 * k, 0.003, style.edge, 0.8, 0);
+    }
+}
+
+pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
+    const loading = g.arsenal.spec().charge > 0 and g.arsenal.spin > 0;
+
+    if ((g.arsenal.flash <= 0 and !loading) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlDisableDepthTest();
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+
+    const seed = g.time * 13.0;
+    const s = (0.8 + hash(seed, 1) * 0.5) * (if (g.arsenal.spec().class == .launcher) 0.56 - 0.31 * g.ads else 1);
+
+    if (energy.of(g.arsenal.current().weapon)) |style| {
+        charging(fx, v, g);
+
+        if (g.arsenal.flash > 0) burstOut(fx, v, s * style.flash, style);
+    } else {
+        powder(fx, v, s, seed);
     }
 
     rl.EndBlendMode();

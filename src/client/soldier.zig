@@ -22,6 +22,7 @@ const settings = @import("settings.zig");
 const mips = @import("mips.zig");
 const fx = @import("fx.zig");
 const feel = @import("feel.zig");
+const parry = @import("parry.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -1752,13 +1753,13 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const shift: Vec3 = .{ .x = -motion.x * 0.28, .y = motion.y * 0.30, .z = motion.z * 0.44 };
 
         carries[n] = .{
-            .basis = localCarry(who, walk, if (own and who.reload <= 0) weapon_aim else null, sockets.stock != null, loose),
+            .basis = parry.carried(g, i, localCarry(who, walk, if (own and who.reload <= 0) weapon_aim else null, sockets.stock != null, loose)),
             .class = shared.weapons.specs[who.weapon].class,
             .sockets = sockets,
             .reload = if (own) render.carryReload(g, arts[who.weapon]) else null,
             .loose = loose,
             .swap = if (own) 0 else reloading(walk),
-            .offset = if (own) shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }) else .{},
+            .offset = parry.carriedShift(g, i).add(if (own) shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }) else .{}),
         };
     }
 
@@ -1844,7 +1845,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (b.dead < 0) {
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
-                render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw + walk.face))), 1, level == 0);
+                render.drawGunBare(r, models, arts, b.weapon, hand, parry.wielded(g, i, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw + walk.face)))), 1, level == 0);
 
                 continue;
             }

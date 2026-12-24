@@ -9,7 +9,7 @@ import meshlod as ml
 import numpy as np
 
 TARGET = int(os.environ.get("NEAR_TARGET", "8500"))
-ABOVE = TARGET + 1000
+ABOVE = TARGET + int(os.environ.get("NEAR_MARGIN", "1000"))
 SUFFIX = os.environ.get("NEAR_SUFFIX", "near")
 UV_WEIGHT = 20.0
 NORMAL_WEIGHT = 0.5

@@ -2699,6 +2699,7 @@ fn floorTiles(b: *Builder, min: Vec3, max: Vec3) void {
 }
 
 pub var floor_level: f32 = -1e9;
+const horizon_reach: f32 = 4000;
 
 fn buildBackdrop() rl.Mesh {
     var b: Builder = .{};
@@ -2720,7 +2721,7 @@ fn buildBackdrop() rl.Mesh {
     // On wet maps the backdrop is the actual water surface. A single
     // horizontal sheet replaces the capped cylinder and its buried sides.
     if (shared.terrain.sea()) |s| {
-        const radius = if (s.open) @max(708, shared.terrain.half * 2.4) else shared.terrain.half;
+        const radius = if (s.open) horizon_reach else shared.terrain.half;
         const y = s.level;
         floor_level = y;
         b.quad(vec(-radius, y, -radius), vec(-radius, y, radius), vec(radius, y, radius), vec(radius, y, -radius), .{ .y = 1 });
@@ -2735,7 +2736,12 @@ fn buildBackdrop() rl.Mesh {
     floor_level = floor_y + 0.15;
 
     const sea_radius: f32 = @max(260, shared.terrain.half * 2.4);
-    b.cylinder(vec(0, floor_y, 0), vec(0, floor_y + 0.15, 0), sea_radius, 48, true);
+
+    if (def != null and def.?.mode == .combat) {
+        const edge = shared.terrain.half;
+
+        b.quad(vec(-edge, floor_level, -edge), vec(-edge, floor_level, edge), vec(edge, floor_level, edge), vec(edge, floor_level, -edge), .{ .y = 1 });
+    } else b.cylinder(vec(0, floor_y, 0), vec(0, floor_y + 0.15, 0), sea_radius, 48, true);
 
     while (i < 0) : (i += 1) {
         const fi: f32 = @floatFromInt(i);

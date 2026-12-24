@@ -10,6 +10,7 @@ import png
 
 ERRORS = tuple(float(e) for e in os.environ.get("GUN_ERRORS", "0.004 0.012").split())
 TARGETS = (3000, 1000)
+OPTIC_TARGETS = (1300, 780)
 HEAVY = ("Mid_ScoutCarbine", "Mid_Bruiser")
 SEAM = 0.3
 STEPS = 24
@@ -61,6 +62,23 @@ def texel(doc, blob, prim, mat):
     return top * (1 - fy) + bottom * fy
 
 
+def lit(doc, blob, prim, mat):
+    colour = texel(doc, blob, prim, mat)
+
+    if "glow" not in mat.get("extras", {}):
+        return colour
+
+    if "emissiveTexture" in mat:
+        light = texel(doc, blob, prim, {"pbrMetallicRoughness": {"baseColorTexture": mat["emissiveTexture"]}})[:, :3]
+    else:
+        light = np.array([mat["emissiveFactor"]], np.float32)
+
+    colour = np.atleast_2d(colour)
+    mixed = np.minimum(colour[:, :3] + light, 1)
+
+    return np.concatenate([mixed, np.broadcast_to(colour[:, 3:], (len(mixed), 1))], 1)
+
+
 def sloppy(pos, idx, target):
     run = ml.LIB.meshopt_simplifySloppy
     run.restype = ctypes.c_size_t
@@ -89,9 +107,11 @@ def blend(pos, col):
 def process(path):
     images.clear()
     doc, blob = ml.read_glb(path)
-    pos, nrm, col, idx = ml.gather(doc, blob, texel)
+    pos, nrm, col, idx = ml.gather(doc, blob, lit)
     size = float((pos.max(0) - pos.min(0)).max())
-    textured = os.path.basename(path[:-4]) in HEAVY or ([m.get("name") for m in doc.get("materials", [])] == ["gun"] and not os.path.basename(path).startswith(("Optic_", "Sight_")))
+    optic = os.path.basename(path).startswith("Optic_")
+    targets = OPTIC_TARGETS if optic else TARGETS
+    textured = optic or os.path.basename(path[:-4]) in HEAVY or all(m.get("name", "").startswith("gun") for m in doc.get("materials", [{}]))
 
     if textured:
         col = np.round(blend(pos, col) * STEPS) / STEPS
@@ -109,7 +129,7 @@ def process(path):
 
     for level, error in enumerate(ERRORS, 1):
         if textured:
-            target = min(TARGETS[level - 1] * 3, len(idx))
+            target = min(targets[level - 1] * 3, len(idx))
             simplified, _ = ml.simplify(wpos, wcol, welded, target, size, lock, False)
 
             if len(simplified) > target * 1.25:

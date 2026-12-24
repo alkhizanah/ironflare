@@ -8,4 +8,10 @@ The landing regrip window follows SergeyMakeev ArcadeCarPhysics. Copyright (c) 2
 
 This work is based on "Fps arms" (https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412) by DJMaesen (https://sketchfab.com/bumstrum) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
+This work is based on "Tube Red Dot Sight | Game Asset" (https://sketchfab.com/3d-models/tube-red-dot-sight-game-asset-3972824cffae435cb1f0c9e4f03dfa51) by Jayst Games (https://sketchfab.com/JaystGames) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: new coated lenses, fewer triangles.
+
+This work is based on "Advanced Combat Optical Gunsight | Game Ready" (https://sketchfab.com/3d-models/advanced-combat-optical-gunsight-game-ready-4675fc83ccc54c018d4d03ee1709e8f5) by Argentavisss (https://sketchfab.com/Argentavisss) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: new coated lenses, lettering removed, fewer triangles.
+
+This work is based on "Holographic Sight (Game Model)" (https://sketchfab.com/3d-models/holographic-sight-game-model-cc0295f767894ac8a12e443ac59836f5) by Michael Makivic (https://sketchfab.com/makivic) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: new coated glass, lettering removed, fewer triangles.
+
 Skies on Forest Camp and Construction are made from "Sunflowers (Pure Sky)", and on Islands and Frontier from "Kloofendal 48d Partly Cloudy (Pure Sky)", both by Poly Haven (https://polyhaven.com/hdris). CC0.

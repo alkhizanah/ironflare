@@ -42,6 +42,11 @@ pub const Spec = struct {
     gravity: f32 = 0,
     knockback: f32 = 0,
     spinup: f32 = 0,
+    charge: f32 = 0,
+    pierce: u8 = 0,
+    burn: f32 = 0,
+    cooling: f32 = 0,
+    quiet: bool = false,
     look: Look,
 
     pub fn reach(s: Spec) f32 {
@@ -122,6 +127,14 @@ fn lmg(name: [:0]const u8, damage: f32, interval: f32, mag: u16, reload: f32, sp
     return .{ .name = name, .class = .lmg, .auto = true, .damage = damage, .interval = interval, .mag = mag, .reserve = mag * 3, .reload = reload, .spread = spread, .ads_spread = spread * 0.3, .ads_zoom = zoomFor(look.optic), .recoil = 0.006, .look = look };
 }
 
+fn special(s: Spec, comptime changes: anytype) Spec {
+    var out = s;
+
+    for (@typeInfo(@TypeOf(changes)).@"struct".field_names) |name| @field(out, name) = @field(changes, name);
+
+    return out;
+}
+
 fn zoomFor(optic: Optic) f32 {
     return switch (optic) {
         .iron => 2,
@@ -199,6 +212,20 @@ const raw_specs = [_]Spec{
     dmr("Hush", 34, 0.16, 20, 0.012, .{ .body = 0.17, .barrel = 0.2, .stock = 0.15, .optic = .scope4, .mag = .curved, .irons = true }),
     sniper("Ranger", 98, 0.95, 6, 2.3, 0.05, .{ .body = 0.2, .barrel = 0.38, .stock = 0.17, .optic = .scope8 }),
     shotgun("Breacher", 8, 10, 0.4, 7, 2.5, 0.08, .{ .body = 0.14, .barrel = 0.28, .stock = 0.13, .mag = .tube }),
+
+    special(rifle("Prism", 20, 0.1, 36, 0.011, 0.0035, .{ .body = 0.17, .barrel = 0.2, .stock = 0.14, .optic = .holo, .irons = true }), .{ .reload = 2.1 }),
+    special(smg("Needle", 10, 0.05, 50, 0.014, 0.002, .{ .body = 0.12, .barrel = 0.1, .stock = 0.08, .optic = .holo, .irons = true }), .{ .reload = 1.8, .range = 80 }),
+    special(dmr("Coil", 62, 0.6, 8, 0.03, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .irons = true }), .{ .reload = 2.4, .charge = 0.22, .pierce = 2 }),
+    special(shotgun("Quartet", 4, 24, 0.6, 8, 2.4, 0.045, .{ .body = 0.16, .barrel = 0.28, .stock = 0.14, .optic = .holo, .irons = true }), .{ .range = 55 }),
+    burst(rifle("Redline", 24, 0.36, 27, 0.012, 0.007, .{ .body = 0.17, .barrel = 0.24, .stock = 0.14, .optic = .scope2, .irons = true }), 3),
+    sniper("Lancet", 78, 0.6, 8, 2.4, 0.034, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8, .irons = true }),
+    special(lmg("Twinrail", 13, 0.05, 120, 4.2, 0.022, .{ .body = 0.22, .height = 0.04, .barrel = 0.3, .stock = 0.1, .mag = .box, .optic = .scope2, .irons = true }), .{ .recoil = 0.003, .range = 120, .spinup = 0.55 }),
+    special(hand("Spark", 26, 0.17, 14, 1.3, 0.014, 0.014, .{ .body = 0.12, .height = 0.034, .barrel = 0.05, .mag = .none, .irons = true }), .{ .range = 90 }),
+    special(smg("Scorch", 9, 0.05, 80, 0.028, 0.0015, .{ .body = 0.18, .barrel = 0.18, .stock = 0.14, .mag = .drum, .optic = .holo, .irons = true }), .{ .reload = 2.4, .range = 22, .burn = 24, .cooling = 30 }),
+    special(smg("Murmur", 14, 0.07, 30, 0.022, 0.0035, .{ .body = 0.13, .barrel = 0.14, .stock = 0.05, .mag = .drum, .irons = true }), .{ .reload = 1.8, .range = 60, .quiet = true }),
+    special(sniper("Zenith", 130, 1.3, 4, 2.6, 0.05, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .charge = 0.45 }),
+    rifle("Bulwark", 29, 0.13, 25, 0.015, 0.009, .{ .body = 0.18, .height = 0.036, .barrel = 0.22, .stock = 0.14, .optic = .scope2, .irons = true }),
+    sniper("Harrow", 100, 0.95, 6, 2.7, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .mag = .none, .irons = true }),
 };
 
 pub const count = specs.len;
@@ -218,6 +245,10 @@ pub fn spreadFor(s: Spec, ads: f32, moving: f32, grounded: bool) f32 {
 }
 
 const hitch: f32 = 0.05;
+
+pub const burn_time: f32 = 1.6;
+pub const burn_step: f32 = 0.2;
+pub const cooling_delay: f32 = 0.7;
 
 pub fn canReload(full: u16, rounds: u16) bool {
     return full > 0 and rounds < full;

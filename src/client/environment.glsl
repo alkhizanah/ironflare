@@ -91,9 +91,19 @@ vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
     return mix(mix(disk, disk*vec3(0.40,0.59,0.62)+vec3(0.10,0.30,0.34),weather.z),sky,skyTransmission);
 }
 
+vec3 skyLow(vec2 uv, vec2 dx, vec2 dy, float rise) {
+    float low = 1.0 - smoothstep(-0.13,0.03,rise);
+    if (low <= 0.0) return textureGrad(photoSky,uv,dx,dy).rgb;
+    dx.x += 0.035*low;
+    uv.y = max(uv.y,0.08*low);
+    vec3 sum = vec3(0.0);
+    for (float i = -1.5; i < 2.0; i += 1.0) sum += textureGrad(photoSky,uv + vec2(i*0.04*low,0.0),dx,dy).rgb;
+    return sum * 0.25;
+}
+
 // A direction lookup in the same frame as the moon. The fitted map stores
 // extended emission only. Keep point sources pinned as the curtain drifts.
-vec3 nightField(vec2 p, float h) {
+vec3 nightField(vec2 p, float h, float rise) {
     // The calibration camera is 0.1875 radians east of the Alpine moon.
     float az = 0.1875 - atan(p.x, p.y + 1e-7);
     vec2 uv = vec2(az*(0.5/PI) + 0.5, h);
@@ -108,19 +118,19 @@ vec3 nightField(vec2 p, float h) {
     dx.x -= round(dx.x);
     dy.x -= round(dy.x);
     uv.y = clamp(uv.y, 0.006, 0.985);
-    vec3 field = textureGrad(photoSky,uv,dx,dy).rgb;
+    vec3 field = skyLow(uv,dx,dy,rise);
     vec3 pole = mix(vec3(0.043,0.071,0.149),vec3(0.012,0.027,0.11),weather.z);
     return mix(field,pole,smoothstep(0.927,0.995,h));
 }
 
-vec3 dayField(vec2 p, float h) {
+vec3 dayField(vec2 p, float h, float rise) {
     float az = 0.1875 - atan(p.x, p.y + 1e-7);
     vec2 uv = vec2(az*(0.5/PI) + 0.5, h);
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     dx.x -= round(dx.x);
     dy.x -= round(dy.x);
     uv.y = clamp(uv.y, 0.004, 0.996);
-    return textureGrad(photoSky,uv,dx,dy).rgb;
+    return skyLow(uv,dx,dy,rise);
 }
 
 vec3 environmentSky(vec3 d, float h) {
@@ -131,7 +141,7 @@ vec3 environmentSky(vec3 d, float h) {
     if (weather.y > 0.5) {
         float fade = smoothstep(0.025,0.26,h);
         bool galaxy = celestial.x > 0.0;
-        if (galaxy || weather.z > 0.0) sky = nightField(p,h);
+        if (galaxy || weather.z > 0.0) sky = nightField(p,h,d.y);
         float dust = galaxy ? smoothstep(0.16,0.53,sky.b) : 0.0;
         float cluster = galaxy ? dust : smoothstep(0.25,0.78,fbm(p*7.3));
         float population = (0.19+0.23*cluster+0.11*dust)*(1.0+h)*(1.0+h);
@@ -150,7 +160,7 @@ vec3 environmentSky(vec3 d, float h) {
         return sky + dots * fade;
     }
     if (celestial.z > 0.0) {
-        sky = dayField(p,h);
+        sky = dayField(p,h,d.y);
         if (weather.w > 0.0) return sky;
         float angle = length(d-sunDir);
         float aa = max(0.00025,0.55*fwidth(angle));

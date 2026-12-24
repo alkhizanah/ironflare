@@ -50,7 +50,21 @@ pub fn apply(model: rl.Model, path: []const u8) void {
                 rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
             }
         }
+
+        if (std.mem.indexOf(u8, stem, "guns/") != null) emission(&model.materials[j].maps[rl.MATERIAL_MAP_EMISSION], stem, j);
     }
+}
+
+fn emission(map: anytype, stem: []const u8, j: usize) void {
+    if (!assets.mobile) return filtered(&map.texture);
+
+    var buf: [512]u8 = undefined;
+    const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}e.etc", .{ stem, j }, 0) catch return;
+    const texture = load(file) orelse return;
+
+    if (map.texture.id != 0 and map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
+
+    map.texture = texture;
 }
 
 fn filtered(texture: *allowzero rl.Texture2D) void {

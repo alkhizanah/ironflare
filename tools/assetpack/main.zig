@@ -418,7 +418,7 @@ fn frontierLessThan(_: void, a: []const u8, b: []const u8) bool {
     return if (left == right) lessThan({}, a, b) else left < right;
 }
 
-const packed_types = [_][]const u8{ ".glb", ".gltf", ".etc", ".bin", ".ao" };
+const packed_types = [_][]const u8{ ".glb", ".gltf", ".etc", ".bin", ".ao", ".png" };
 const min_packed_size = 4096;
 const zstd_jobs = 8;
 
@@ -428,6 +428,7 @@ fn geometryFilterEnabled(ctx: *const Ctx, rel: []const u8) bool {
 
 fn packable(ctx: *Ctx, rel: []const u8) bool {
     if (std.mem.startsWith(u8, rel, "props/")) return false;
+    if (ctx.platform != .android and std.mem.endsWith(u8, rel, ".png")) return false;
 
     const ext = std.fs.path.extension(rel);
 
@@ -460,13 +461,15 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
     defer if (filtered.count() != 0) ctx.out.deleteTree(ctx.io, ".index-pack") catch {};
 
     for (files.items) |rel| {
-        if (!geometryFilterEnabled(ctx, rel)) continue;
+        const picture = std.mem.endsWith(u8, rel, ".png");
+
+        if (!picture and !geometryFilterEnabled(ctx, rel)) continue;
 
         var scratch = std.heap.ArenaAllocator.init(ctx.gpa);
         defer scratch.deinit();
         const allocator = scratch.allocator();
         const data = try ctx.out.readFileAlloc(ctx.io, rel, allocator, .unlimited);
-        const bytes = (try glb.filterGeometry(allocator, data)) orelse continue;
+        const bytes = if (picture) png.loosen(allocator, data) catch continue else (try glb.filterGeometry(allocator, data)) orelse continue;
         const staging = try std.fmt.allocPrint(arena, ".index-pack/{s}", .{rel});
         if (std.fs.path.dirname(staging)) |dir| try ctx.out.createDirPath(ctx.io, dir);
         try filtered.put(arena, rel, staging);
@@ -545,6 +548,9 @@ fn process(ctx: *Ctx, source: []const u8) !void {
 
     if (rel.len != source.len and ctx.platform != .android) return;
     if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
+    if (ctx.platform == .android and std.mem.startsWith(u8, rel, "guns/") and std.mem.endsWith(u8, rel, ".near.glb")) return;
+
+    if (ctx.platform == .desktop and std.mem.endsWith(u8, rel, ".short")) return;
 
     // Outfit relief is a bake input. The runtime uses the finished albedo
     // and tint mask, including for characters imported by the old pipeline.
@@ -581,9 +587,10 @@ fn process(ctx: *Ctx, source: []const u8) !void {
 }
 
 fn phoneName(buf: []u8, source: []const u8) []const u8 {
-    const tag = ".phone.";
+    const gun_tag = ".vm12.phone.";
+    const tag = if (std.mem.startsWith(u8, source, "guns/") and std.mem.indexOf(u8, source, gun_tag) != null) gun_tag else ".phone.";
 
-    if (!std.mem.startsWith(u8, source, "characters/")) return source;
+    if (!std.mem.startsWith(u8, source, "characters/") and !std.mem.startsWith(u8, source, "guns/")) return source;
 
     const at = std.mem.indexOf(u8, source, tag) orelse return source;
 
@@ -591,15 +598,23 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
 }
 
 fn hasPhone(ctx: *Ctx, rel: []const u8) bool {
-    if (!std.mem.startsWith(u8, rel, "characters/")) return false;
+    const gun = std.mem.startsWith(u8, rel, "guns/");
 
-    const at = std.mem.indexOfScalar(u8, rel, '.') orelse return false;
-    var buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrint(&buf, "{s}.phone{s}", .{ rel[0..at], rel[at..] }) catch return false;
+    if (!gun and !std.mem.startsWith(u8, rel, "characters/")) return false;
 
-    ctx.src.access(ctx.io, path, .{}) catch return false;
+    const at = (if (gun) std.mem.lastIndexOfScalar(u8, rel, '.') else std.mem.indexOfScalar(u8, rel, '.')) orelse return false;
+    const tags: []const []const u8 = if (gun) &.{ ".phone", ".vm12.phone" } else &.{".phone"};
 
-    return true;
+    for (tags) |tag| {
+        var buf: [512]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ rel[0..at], tag, rel[at..] }) catch return false;
+
+        ctx.src.access(ctx.io, path, .{}) catch continue;
+
+        return true;
+    }
+
+    return false;
 }
 
 fn orphanModelTexture(ctx: *Ctx, rel: []const u8) bool {
@@ -616,7 +631,7 @@ fn orphanModelTexture(ctx: *Ctx, rel: []const u8) bool {
     const tag = name[sidecar + 1 .. tag_end];
     // Filter only the sidecar names used by the model loaders. Standalone
     // materials and the gun sharpening textures can have dotted names too.
-    if (!numberedMap(tag, 'm', "nr") and
+    if (!numberedMap(tag, 'm', "nre") and
         (!vehicle or (!numberedMap(tag, 'k', "") and !numberedMap(tag, 'n', "") and
             !std.mem.eql(u8, tag, "nrm") and !std.mem.eql(u8, tag, "mat")))) return false;
 

@@ -212,7 +212,7 @@ fn byPlayer(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3) bool {
 
     handOver(p, kind, game_mod.local_owner, way.scale(pace).add(lift));
     rallied(g, p.*);
-    flash(g, contact(g), 1);
+    flash(g, contact(g), 0.75 * nearness(g));
     felt(g, kind);
     s.note(.{ .kind = if (kind == .rocket) .rocket else .grenade, .own = true, .pitch = rules.ringPitch(p.rally) });
 
@@ -222,8 +222,19 @@ fn byPlayer(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3) bool {
 fn contact(g: *const Game) Vec3 {
     const ahead = look(g);
     const right = ahead.cross(math.up).normalize();
+    const above = right.cross(ahead);
+    const spot: [2]f32 = switch (g.arsenal.current().weapon) {
+        comptime weapons.indexOf("Edge") => .{ -0.01, -0.28 },
+        comptime weapons.indexOf("Machete") => .{ 0.05, -0.17 },
+        comptime weapons.indexOf("Scimitar") => .{ 0.085, -0.02 },
+        else => .{ -0.54, -0.22 },
+    };
 
-    return g.player.eye().add(ahead.scale(1.15)).add(right.scale(-0.36)).add(.{ .y = -0.26 });
+    return g.player.eye().add(ahead.scale(0.8).add(right.scale(spot[0])).add(above.scale(spot[1])).scale(nearness(g)));
+}
+
+fn nearness(g: *const Game) f32 {
+    return if (g.tps > 0.1) 1 else 0.6;
 }
 
 fn byBot(g: *Game, p: *Projectile, kind: rules.Kind, travel: Vec3) void {
@@ -322,7 +333,7 @@ pub fn bullet(g: *Game, bot: usize, id: u64, muzzle: Vec3, dir: Vec3, amount: f3
     const at = contact(g);
     const eye = g.player.eye();
 
-    flash(g, at, 0.7);
+    flash(g, at, 0.55 * nearness(g));
     felt(g, .bullet);
     s.note(.{ .kind = .bullet, .own = true, .pitch = 0.94 + g.rand() * 0.12 });
 
@@ -346,7 +357,7 @@ pub fn bullet(g: *Game, bot: usize, id: u64, muzzle: Vec3, dir: Vec3, amount: f3
 pub fn melee(g: *Game, toward: Vec3) bool {
     if (!allowed(g) or !rules.faces(look(g), toward.neg()) or !g.parry.swat.take(.melee)) return false;
 
-    flash(g, contact(g), 1);
+    flash(g, contact(g), 0.75 * nearness(g));
 
     return true;
 }
@@ -434,6 +445,19 @@ pub fn carried(g: *const Game, slot: usize, basis: Basis) Basis {
     return turned(swept, swept.z, move[1] * 0.8);
 }
 
+pub fn wielded(g: *const Game, slot: usize, basis: Basis) Basis {
+    const age = ageOf(g, slot);
+
+    if (age >= rules.swing_s) return basis;
+
+    const blade = basis.z.neg();
+    const along = math.clamp01((age - 0.02) / 0.09);
+    const kept = math.clamp01(age / 0.05) * math.clamp01((rules.swing_s - age) / 0.14);
+    const level = spun((Vec3{ .x = blade.x, .z = blade.z }).normalize(), math.up, -0.9 + 2.2 * along);
+
+    return Basis.facing(blade.lerp(level.add(.{ .y = 0.22 }), kept));
+}
+
 pub fn carriedShift(g: *const Game, slot: usize) Vec3 {
     const age = ageOf(g, slot);
 
@@ -453,7 +477,7 @@ pub fn draw(g: *const Game, font: rl.Font, cx: f32, cy: f32, u: f32) void {
     const text = std.fmt.bufPrintSentinel(&buf, "Rally {d}", .{s.rally}, 0) catch return;
     const size = 24 * u * (1 + @max(0, s.rally_t - rally_shown_s + 0.12) * 1.4);
 
-    ui.outlined(font, text, cx - ui.width(font, text, size) / 2, cy + 62 * u, size, ui.fade(kit.cream, math.clamp01(s.rally_t / 0.35)));
+    ui.outlined(font, text, cx - ui.width(font, text, size) / 2, cy * 0.46, size, ui.fade(kit.cream, math.clamp01(s.rally_t / 0.35)));
 }
 
 const Partial = struct { hz: f32, gain: f32, decay: f32 };

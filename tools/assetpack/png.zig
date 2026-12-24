@@ -22,9 +22,13 @@ fn inflate(arena: Allocator, data: []const u8) ![]u8 {
 }
 
 fn deflate(arena: Allocator, data: []const u8) ![]u8 {
+    return squeeze(arena, data, .best);
+}
+
+fn squeeze(arena: Allocator, data: []const u8, level: std.compress.flate.Compress.Options) ![]u8 {
     var out: Io.Writer.Allocating = try .initCapacity(arena, data.len + 64);
     const window = try arena.alloc(u8, std.compress.flate.max_window_len);
-    var c: std.compress.flate.Compress = try .init(&out.writer, window, .zlib, .best);
+    var c: std.compress.flate.Compress = try .init(&out.writer, window, .zlib, level);
 
     try c.writer.writeAll(data);
     try c.finish();
@@ -173,7 +177,63 @@ fn putChunk(list: *std.ArrayList(u8), arena: Allocator, kind: []const u8, body: 
 
 pub fn crunch(arena: Allocator, data: []const u8) !?[]const u8 {
     const png = try decodePng(arena, data);
-    const idat = try deflate(arena, try filterRows(arena, png));
+    const out = try rewrite(arena, data, try deflate(arena, try filterRows(arena, png)));
+
+    if (out.len >= data.len) return null;
+
+    const check = try decodePng(arena, out);
+
+    if (!std.mem.eql(u8, check.raw, png.raw)) return error.Mismatch;
+
+    return out;
+}
+
+pub fn loosen(arena: Allocator, data: []const u8) ![]const u8 {
+    const png = try decodePng(arena, data);
+    const row = png.width * png.bpp;
+    const plain = try arena.alloc(u8, (row + 1) * png.height);
+
+    for (0..png.height) |y| {
+        plain[y * (row + 1)] = 0;
+        @memcpy(plain[y * (row + 1) + 1 ..][0..row], png.raw[y * row ..][0..row]);
+    }
+
+    const guessed = try filterRows(arena, png);
+    const lighter = (try squeeze(arena, plain, .fastest)).len < (try squeeze(arena, guessed, .fastest)).len;
+    const out = try rewrite(arena, data, try store(arena, if (lighter) plain else guessed));
+    const check = try decodePng(arena, out);
+
+    if (!std.mem.eql(u8, check.raw, png.raw)) return error.Mismatch;
+
+    return out;
+}
+
+fn store(arena: Allocator, data: []const u8) ![]u8 {
+    const block = 65535;
+    var out: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    var word: [4]u8 = undefined;
+
+    try out.appendSlice(arena, &.{ 0x78, 0x01 });
+
+    while (at < data.len) {
+        const n: u16 = @intCast(@min(block, data.len - at));
+
+        try out.append(arena, if (at + n == data.len) 1 else 0);
+        std.mem.writeInt(u16, word[0..2], n, .little);
+        std.mem.writeInt(u16, word[2..4], ~n, .little);
+        try out.appendSlice(arena, &word);
+        try out.appendSlice(arena, data[at..][0..n]);
+        at += n;
+    }
+
+    std.mem.writeInt(u32, &word, std.hash.Adler32.hash(data), .big);
+    try out.appendSlice(arena, &word);
+
+    return out.items;
+}
+
+fn rewrite(arena: Allocator, data: []const u8, idat: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var at: usize = 8;
     var wrote = false;
@@ -197,12 +257,6 @@ pub fn crunch(arena: Allocator, data: []const u8) !?[]const u8 {
 
         try putChunk(&out, arena, kind, body);
     }
-
-    if (out.items.len >= data.len) return null;
-
-    const check = try decodePng(arena, out.items);
-
-    if (!std.mem.eql(u8, check.raw, png.raw)) return error.Mismatch;
 
     return out.items;
 }

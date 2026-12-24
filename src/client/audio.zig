@@ -18,6 +18,7 @@ const soundfx = @import("soundfx.zig");
 const soundrec = @import("soundrec.zig");
 const parry_mod = @import("parry.zig");
 const dronemode = @import("dronemode.zig");
+const energy = @import("energy.zig");
 
 const Vec3 = shared.math.Vec3;
 const weapons = shared.weapons;
@@ -165,6 +166,28 @@ pub const Clip = enum {
     parry_bullet,
     parry_grenade,
     parry_rocket,
+    gun_prism,
+    gun_needle,
+    gun_coil,
+    gun_quartet,
+    gun_redline,
+    gun_lancet,
+    gun_twinrail,
+    gun_spark,
+    gun_scorch,
+    gun_murmur,
+    gun_zenith,
+    gun_bulwark,
+    gun_harrow,
+    laser_far,
+    heavy_far,
+    zenith_charge,
+    coil_charge,
+    cell_out,
+    cell_in,
+    cell_ready,
+    vent,
+    laser_hit,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -214,6 +237,19 @@ const reports = [_]Report{
     .{ .weapon = "Chatter", .near = .gun_chatter, .far = .lmg_far },
     .{ .weapon = "Spinner", .near = .gun_spinner, .far = .spinner_far },
     .{ .weapon = "Bazooka", .near = .gun_boomer, .far = .rocket_far },
+    .{ .weapon = "Prism", .near = .gun_prism, .far = .laser_far },
+    .{ .weapon = "Needle", .near = .gun_needle, .far = .laser_far },
+    .{ .weapon = "Coil", .near = .gun_coil, .far = .heavy_far },
+    .{ .weapon = "Quartet", .near = .gun_quartet, .far = .heavy_far },
+    .{ .weapon = "Redline", .near = .gun_redline, .far = .laser_far },
+    .{ .weapon = "Lancet", .near = .gun_lancet, .far = .heavy_far },
+    .{ .weapon = "Twinrail", .near = .gun_twinrail, .far = .heavy_far },
+    .{ .weapon = "Spark", .near = .gun_spark, .far = .laser_far },
+    .{ .weapon = "Scorch", .near = .gun_scorch, .far = .laser_far },
+    .{ .weapon = "Murmur", .near = .gun_murmur, .far = .hush_far },
+    .{ .weapon = "Zenith", .near = .gun_zenith, .far = .heavy_far },
+    .{ .weapon = "Bulwark", .near = .gun_bulwark, .far = .laser_far },
+    .{ .weapon = "Harrow", .near = .gun_harrow, .far = .heavy_far },
     .{ .weapon = "Edge", .near = .swing_edge, .far = .swing_edge },
     .{ .weapon = "Machete", .near = .swing_machete, .far = .swing_machete },
     .{ .weapon = "Scimitar", .near = .swing_scimitar, .far = .swing_scimitar },
@@ -313,6 +349,7 @@ const Memory = struct {
     bolt_cooldown: f32 = 0,
     horn_cd: [vehicle.count]f32 = @splat(0),
     fight_reload: f32 = 0,
+    primed: f32 = 0,
     spin: f32 = 0,
     spin_falling: bool = false,
     dead: bool = false,
@@ -356,13 +393,13 @@ fn fileName(c: Clip) []const u8 {
 
 fn polyphony(c: Clip) u8 {
     return switch (c) {
-        .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat => 2,
+        .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat, .cell_out, .cell_in => 2,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
         .step_snow, .step_wood => 8,
         .step_grass, .step_metal, .hit_stone, .hit_metal, .glass_break => 6,
-        .hit_wood => 4,
-        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down => 1,
+        .hit_wood, .laser_hit => 4,
+        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down, .zenith_charge, .coil_charge, .vent, .cell_ready => 1,
         else => 3,
     };
 }
@@ -1029,6 +1066,24 @@ fn revolverCues(empty: bool, buf: *[8]Cue) []const Cue {
     return buf[0 .. steps.len + 1];
 }
 
+fn cellCues(weapon: u8, kind: reload.Kind, empty: bool, buf: *[8]Cue) []const Cue {
+    if (weapons.specs[weapon].cooling > 0) {
+        buf[0] = .{ .t = 0.04, .clip = .vent };
+        buf[1] = .{ .t = 0.93, .clip = .cell_ready };
+
+        return buf[0..2];
+    }
+
+    const k: f32 = if (!empty) 1 else if (kind == .pistol) 0.86 else 0.84;
+    const steps: [2]f32 = if (kind == .pistol) .{ 0.24, 0.69 } else .{ 0.22, 0.67 };
+
+    buf[0] = .{ .t = steps[0] * k, .clip = .cell_out };
+    buf[1] = .{ .t = steps[1] * k, .clip = .cell_in };
+    buf[2] = .{ .t = 0.9, .clip = .cell_ready };
+
+    return buf[0..3];
+}
+
 fn lead(c: Clip) f32 {
     return switch (c) {
         .bolt_open => 0.08,
@@ -1036,7 +1091,7 @@ fn lead(c: Clip) f32 {
         .rocket_in => 0.078,
         .rocket_seat, .shell, .pump => 0.034,
         .mag_slap, .slide, .pistol_out => 0.025,
-        .mag_in, .pistol_in, .charge => 0.014,
+        .mag_in, .pistol_in, .charge, .cell_in => 0.014,
         else => 0,
     };
 }
@@ -1051,6 +1106,8 @@ fn reloadCues(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, total: f3
 
 fn contacts(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const Cue {
     if (weapon == wheelgun and kind == .pistol) return revolverCues(empty, buf);
+
+    if (energy.of(weapon) != null) return cellCues(weapon, kind, empty, buf);
 
     var n: usize = 0;
 
@@ -1140,7 +1197,8 @@ fn playCues(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, total: f32,
 fn handFeel(c: Clip) void {
     const kind: haptics.Kind = switch (c) {
         .mag_out, .pistol_out, .rev_open => .mag_out,
-        .mag_in, .pistol_in => .mag_in,
+        .mag_in, .pistol_in, .cell_in => .mag_in,
+        .cell_out => .mag_out,
         .mag_slap, .rev_close => .mag_slap,
         .charge => .charge,
         .slide, .rev_cock => .slide,
@@ -1331,6 +1389,7 @@ pub fn update(g: *const Game, dt: f32) void {
 
     player(g);
     motor(spinning(g));
+    priming(g);
     bots(g);
     blasts(g);
     projectiles(g);
@@ -1370,6 +1429,22 @@ fn motor(spin: f32) void {
     }
 
     mem.spin = spin;
+}
+
+fn priming(g: *const Game) void {
+    const a = g.arsenal;
+    const spec = a.spec();
+    const primed = if (!g.racing and spec.charge > 0) a.spin else 0;
+    const clip: Clip = if (spec.class == .sniper) .zenith_charge else .coil_charge;
+
+    if (primed > 0 and mem.primed <= 0) near(clip, 0.7, 0);
+
+    if (primed <= 0 and mem.primed > 0) {
+        halt(.zenith_charge);
+        halt(.coil_charge);
+    }
+
+    mem.primed = primed;
 }
 
 fn halt(c: Clip) void {
@@ -1825,7 +1900,7 @@ fn strikes(g: *const Game, dt: f32) void {
             if (hit.pos.y <= surface + 0.025) continue;
         }
 
-        at(hitClip(surfaceAt(hit.pos)), hit.pos, 0.62, 13, 0.25);
+        if (energy.of(hit.gun) != null) at(.laser_hit, hit.pos, 0.5, 11, 0.2) else at(hitClip(surfaceAt(hit.pos)), hit.pos, 0.62, 13, 0.25);
     }
 
     for (g.shards.items, 0..) |pane, i| {

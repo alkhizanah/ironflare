@@ -4173,6 +4173,7 @@ const sky_body =
     \\        photoDy = dFdy(puv);
     \\        photoDx.x -= round(photoDx.x);
     \\        photoDy.x -= round(photoDy.x);
+    \\        photoDx.x += 0.09 * (1.0 - smoothstep(-0.03, 0.05, d.y));
     \\    }
     \\#ifndef FLAT_PHOTO_SKY
     \\    if (skyMode > 0.5)

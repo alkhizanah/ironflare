@@ -126,3 +126,8 @@ Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ff
 Mono Ogg Vorbis, 44.1 kHz for guns, blades and reloads, 22.05 kHz for the rest.
 
 tyre_hiss and tyre_pop are generated for this game with ffmpeg tone and noise sources.
+
+gun_prism, gun_twinrail, gun_spark, gun_scorch, gun_murmur, gun_needle, gun_zenith, gun_coil,
+gun_quartet, gun_redline, gun_lancet, gun_bulwark, gun_harrow,
+laser_far, heavy_far, zenith_charge, coil_charge, cell_out, cell_in, cell_ready, vent and laser_hit
+are generated for this game by tools/sounds/energy.py.

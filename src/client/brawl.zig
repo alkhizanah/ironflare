@@ -10,6 +10,7 @@ const brawlart = @import("brawlart.zig");
 const brawlpose = @import("brawlpose.zig");
 const nitrofx = @import("nitrofx.zig");
 const weapons = @import("shared").weapons;
+const energy = @import("energy.zig");
 const haptics = @import("haptics.zig");
 const leanlatch = @import("leanlatch.zig");
 
@@ -897,7 +898,7 @@ pub fn drain(g: *Game) void {
                 const heft = std.math.clamp(stats.wobble * 4, 0.15, 1);
 
                 brawlpose.recoil(e.from);
-                g.tracers.spawn(.{ .from = mouth, .to = e.dir, .life = 0.07 });
+                g.tracers.spawn(.{ .from = mouth, .to = e.dir, .life = energy.shotLife(e.tool.weapon(), 0.07), .gun = e.tool.weapon() });
 
                 if (mine) {
                     haptics.play(shotFeel(e.tool), 1);

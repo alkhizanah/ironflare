@@ -20,6 +20,7 @@ const netblock = @import("netblock.zig");
 const matchboard = @import("matchboard.zig");
 const raceonline = @import("raceonline.zig");
 const droneonline = @import("droneonline.zig");
+const energy = @import("energy.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -1621,11 +1622,14 @@ fn applyOthers(g: *Game, dt: f32) void {
                 const aim = math.lookDir(b.yaw, b.pitch);
                 const eye = pos.add(.{ .y = shared.movement.eye_height });
                 const muzzle = eye.add(aim.scale(0.6)).add(.{ .y = -0.15 });
-                const wall = shared.movement.raycast(shared.world.pieces, muzzle, aim, 120);
-                const reach = if (wall) |w| w.t else 120;
+                const spec = shared.weapons.specs[b.weapon];
+                const span_max: f32 = if (energy.of(b.weapon) != null) @min(120, spec.range) else 120;
+                const wall = shared.movement.raycast(shared.world.pieces, muzzle, aim, span_max);
+                const reach = if (wall) |w| w.t else span_max;
 
                 b.shot = 0.12;
-                g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = 0.07 });
+
+                g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = energy.shotLife(b.weapon, 0.07), .gun = b.weapon });
             }
         }
     }
@@ -2172,7 +2176,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
         drawKills(font, u, hud.left_edge orelse kill_left, kill_top);
     }
 
-    if (over() and survival.active()) drawRun(pad) else if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
+    if (over() and !survival.active()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
 }
@@ -2280,19 +2284,20 @@ fn drawResults(pad: ?c_int) void {
     matchboard.roundOver(boardRows(order[0..n], &text, &list), .{ .winner = winner, .score = score, .next = next, .room = room, .key = key });
 }
 
-fn drawRun(pad: ?c_int) void {
+pub fn runResults(pad: bool) matchboard.Choice {
+    if (!over()) return .none;
+
     var text: [5][32]u8 = undefined;
     const r = survival.run;
-    const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";
 
-    matchboard.runOver(.{
+    return matchboard.runOver(.{
         .kills = print(&text[0], "{d}", .{r.kills}),
         .best = print(&text[1], "{d}", .{survival.best()}),
         .time = clockText(&text[2], @floor(r.time)),
         .record = r.record,
-        .next = print(&text[3], "New run {s}", .{clockText(&text[4], timeLeft())}),
-        .key = key,
-    });
+        .next = print(&text[3], "Next run {s}", .{clockText(&text[4], timeLeft())}),
+        .ready = net.results_s - timeLeft() > 0.8,
+    }, pad);
 }
 
 fn drawBoard(under: f32) void {

@@ -56,6 +56,7 @@ const menu_mod = @import("menu.zig");
 const loadout_mod = @import("loadout.zig");
 const lobby = @import("lobby.zig");
 const matchsetup = @import("matchsetup.zig");
+const survival = @import("survival.zig");
 const backdrop = @import("backdrop.zig");
 const theme = @import("theme.zig");
 const pads = @import("pads.zig");
@@ -1998,10 +1999,10 @@ fn session(ui_dir: []const u8) bool {
     };
     shared.maps.desert.mesa_shade = switch (selected) {
         .midday => .{ 255, 252, 255 },
-        .golden_hour, .dawn => .{ 222, 216, 216 },
-        .overcast => .{ 202, 198, 198 },
-        .rainy => .{ 220, 215, 216 },
-        .galaxy, .aurora, .moonlight => .{ 220, 215, 214 },
+        .golden_hour, .dawn => .{ 208, 197, 187 },
+        .overcast => .{ 212, 204, 193 },
+        .rainy => .{ 204, 195, 183 },
+        .galaxy, .aurora, .moonlight => .{ 194, 189, 179 },
     };
     shared.maps.forest.hour = switch (selected) {
         .midday => .day,
@@ -2723,7 +2724,8 @@ fn session(ui_dir: []const u8) bool {
             loadout.open = false;
         }
 
-        const showing_results = (game.racing and game.race.phase == .results) or (dronemode.active and dronematch.over());
+        const run_over = playing and survival.active() and !game.racing and !dronemode.active and net.over();
+        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronematch.over());
         const race_lobby = game.racing and raceonline.lobbyUp();
         const free_cursor = showing_results or race_lobby;
 
@@ -2732,7 +2734,7 @@ fn session(ui_dir: []const u8) bool {
         if (free_cursor != race_results_open) {
             race_results_open = free_cursor;
 
-            if (free_cursor) rl.EnableCursor() else rl.DisableCursor();
+            if (free_cursor) rl.EnableCursor() else if (playing) rl.DisableCursor();
         }
 
         if (!playing or free_cursor or menu.open or loadout.open or bench.active) theme.begin(frame_dt);
@@ -3290,7 +3292,18 @@ fn session(ui_dir: []const u8) bool {
 
             if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
 
-            if (showing_results and dronemode.active) {
+            if (run_over) {
+                switch (net.runResults(pad.active and pad.id != null)) {
+                    .none => {},
+                    .again => {
+                        game.match_left = 0;
+                        skip_click = true;
+                        settle = 3;
+                        touch = .{};
+                    },
+                    .menu => go_home = true,
+                }
+            } else if (showing_results and dronemode.active) {
                 switch (dronehud.results(pad.active and pad.id != null)) {
                     .none => {},
                     .again => dronemode.restart(&game),

@@ -104,6 +104,19 @@ const gun_table = [_]Gun{
     .{ .name = "Chatter", .damage = 4.4, .interval = 0.095, .mag = 100, .spare = 100, .reload = 3.5, .spread = 0.06, .range = 45, .wobble = 0.045, .rarity = 2 },
     .{ .name = "Spinner", .damage = 3, .interval = 0.06, .mag = 150, .spare = 150, .reload = 3.5, .spread = 0.065, .range = 40, .wobble = 0.03, .rarity = 1, .spinup = 0.7 },
     .{ .name = "Bazooka", .damage = 60, .interval = 0.9, .mag = 1, .spare = 3, .reload = 2.4, .spread = 0, .range = 60, .wobble = 0.5, .rarity = 0.8, .pose = .shoulder, .rocket = true },
+    .{ .name = "Prism", .damage = 5.6, .interval = 0.115, .mag = 36, .spare = 72, .reload = 2, .spread = 0.026, .range = 50, .wobble = 0.03, .rarity = 5 },
+    .{ .name = "Needle", .damage = 3.4, .interval = 0.07, .mag = 50, .spare = 100, .reload = 1.8, .spread = 0.03, .range = 38, .wobble = 0.02, .rarity = 5, .pose = .hand },
+    .{ .name = "Coil", .damage = 26, .interval = 0.8, .mag = 8, .spare = 16, .reload = 2.4, .spread = 0.01, .range = 62, .wobble = 0.2, .rarity = 2 },
+    .{ .name = "Quartet", .damage = 9, .interval = 0.7, .mag = 8, .spare = 16, .reload = 2.5, .spread = 0.05, .range = 26, .wobble = 0.2, .rarity = 3, .pellets = 4 },
+    .{ .name = "Redline", .damage = 6.4, .interval = 0.48, .mag = 27, .spare = 54, .reload = 2, .spread = 0.022, .range = 50, .wobble = 0.05, .rarity = 3, .burst = 3, .burst_gap = 0.07 },
+    .{ .name = "Lancet", .damage = 30, .interval = 0.85, .mag = 8, .spare = 16, .reload = 2.5, .spread = 0.009, .range = 70, .wobble = 0.18, .rarity = 1.5 },
+    .{ .name = "Twinrail", .damage = 3.4, .interval = 0.065, .mag = 120, .spare = 120, .reload = 3.5, .spread = 0.045, .range = 45, .wobble = 0.03, .rarity = 1.2, .spinup = 0.55 },
+    .{ .name = "Spark", .damage = 8.4, .interval = 0.26, .mag = 14, .spare = 42, .reload = 1.4, .spread = 0.03, .range = 40, .wobble = 0.07, .rarity = 7, .pose = .hand },
+    .{ .name = "Scorch", .damage = 4.6, .interval = 0.07, .mag = 80, .spare = 80, .reload = 2.4, .spread = 0.05, .range = 16, .wobble = 0.02, .rarity = 2.5 },
+    .{ .name = "Murmur", .damage = 4.6, .interval = 0.095, .mag = 30, .spare = 60, .reload = 1.8, .spread = 0.04, .range = 34, .wobble = 0.03, .rarity = 5, .pose = .hand },
+    .{ .name = "Zenith", .damage = 50, .interval = 1.5, .mag = 4, .spare = 8, .reload = 2.8, .spread = 0.006, .range = 70, .wobble = 0.24, .rarity = 1, .spinup = 0.45 },
+    .{ .name = "Bulwark", .damage = 8.2, .interval = 0.17, .mag = 25, .spare = 50, .reload = 2, .spread = 0.028, .range = 50, .wobble = 0.07, .rarity = 3 },
+    .{ .name = "Harrow", .damage = 38, .interval = 1.15, .mag = 6, .spare = 12, .reload = 2.7, .spread = 0.008, .range = 70, .wobble = 0.22, .rarity = 1.4 },
 };
 
 pub const gun_count = gun_table.len;

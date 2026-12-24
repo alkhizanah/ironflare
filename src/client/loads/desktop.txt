@@ -441,6 +441,69 @@ guns/Mid_Breacher.lod1.glb
 guns/Mid_Breacher.lod2.glb
 guns/Mid_Breacher.near.glb
 guns/Mid_Breacher.vm12.glb
+@gun Prism
+guns/Mid_Prism.glb
+guns/Mid_Prism.lod1.glb
+guns/Mid_Prism.lod2.glb
+guns/Mid_Prism.near.glb
+@gun Needle
+guns/Mid_Needle.glb
+guns/Mid_Needle.lod1.glb
+guns/Mid_Needle.lod2.glb
+@gun Coil
+guns/Mid_Coil.glb
+guns/Mid_Coil.lod1.glb
+guns/Mid_Coil.lod2.glb
+guns/Mid_Coil.near.glb
+@gun Quartet
+guns/Mid_Quartet.glb
+guns/Mid_Quartet.lod1.glb
+guns/Mid_Quartet.lod2.glb
+guns/Mid_Quartet.near.glb
+@gun Redline
+guns/Mid_Redline.glb
+guns/Mid_Redline.lod1.glb
+guns/Mid_Redline.lod2.glb
+guns/Mid_Redline.near.glb
+@gun Lancet
+guns/Mid_Lancet.glb
+guns/Mid_Lancet.lod1.glb
+guns/Mid_Lancet.lod2.glb
+guns/Mid_Lancet.near.glb
+@gun Twinrail
+guns/Mid_Twinrail.glb
+guns/Mid_Twinrail.lod1.glb
+guns/Mid_Twinrail.lod2.glb
+guns/Mid_Twinrail.near.glb
+@gun Spark
+guns/Mid_Spark.glb
+guns/Mid_Spark.lod1.glb
+guns/Mid_Spark.lod2.glb
+guns/Mid_Spark.near.glb
+@gun Scorch
+guns/Mid_Scorch.glb
+guns/Mid_Scorch.lod1.glb
+guns/Mid_Scorch.lod2.glb
+guns/Mid_Scorch.near.glb
+@gun Murmur
+guns/Mid_Murmur.glb
+guns/Mid_Murmur.lod1.glb
+guns/Mid_Murmur.lod2.glb
+guns/Mid_Murmur.near.glb
+@gun Zenith
+guns/Mid_Zenith.glb
+guns/Mid_Zenith.lod1.glb
+guns/Mid_Zenith.lod2.glb
+guns/Mid_Zenith.near.glb
+@gun Bulwark
+guns/Mid_Bulwark.glb
+guns/Mid_Bulwark.lod1.glb
+guns/Mid_Bulwark.lod2.glb
+guns/Mid_Bulwark.near.glb
+@gun Harrow
+guns/Mid_Harrow.glb
+guns/Mid_Harrow.lod1.glb
+guns/Mid_Harrow.lod2.glb
 @gun Scimitar
 guns/Blade_Scimitar.glb
 guns/Blade_Scimitar.glb
@@ -472,12 +535,6 @@ guns/Optic_Scope8.glb
 guns/Optic_Scope8.glb
 guns/Optic_Scope8.lod1.glb
 guns/Optic_Scope8.lod2.glb
-guns/Sight_X2.glb
-guns/Sight_X2.glb
-guns/Sight_X4.glb
-guns/Sight_X4.glb
-guns/Sight_X8.glb
-guns/Sight_X8.glb
 @renderer
 tracks/detail.png
 textures/matlib/plaster.jpg

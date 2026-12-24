@@ -165,7 +165,7 @@ pub fn rocketSeated(p: Pose) bool {
 }
 
 pub fn boltAction(spec: weapons.Spec) bool {
-    return spec.class == .sniper;
+    return spec.class == .sniper and spec.charge == 0;
 }
 
 pub fn sample(k: Kind, t: f32, empty: bool, shells: u16) Pose {

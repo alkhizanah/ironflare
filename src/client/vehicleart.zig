@@ -2462,6 +2462,7 @@ pub fn flushShadows(r: *gfx.Renderer) void {
     if (soft_count == 0) return;
 
     const texture = softTexture();
+    const dull: f32 = if (r.environment.clouds >= 1) 1 else 0;
 
     r.blend(true);
     rlgl.rlDrawRenderBatchActive();
@@ -2474,7 +2475,7 @@ pub fn flushShadows(r: *gfx.Renderer) void {
     for (softs[0..soft_count]) |q| {
         const from: f32 = if (q.patch) 0.5 else 0;
 
-        rlgl.rlColor4ub(0, 0, 0, @intFromFloat(@min(255, q.strength)));
+        rlgl.rlColor4ub(0, 0, 0, @intFromFloat(@min(255, q.strength * (1 + dull * @min(q.height / 2.5, 1)))));
 
         for ([_][2]f32{ .{ -1, -1 }, .{ -1, 1 }, .{ 1, 1 }, .{ 1, -1 } }) |c| {
             const on_ground = underfoot(q.at.add(q.side.scale(c[0])).add(q.ahead.scale(c[1])), if (q.height > 0.05) 3 else 0.35);

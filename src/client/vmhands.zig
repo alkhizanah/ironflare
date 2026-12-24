@@ -60,6 +60,20 @@ pub fn rim(pose: Pose) Rim {
     return rims[@backingInt(pose)];
 }
 
+pub fn bentRim(pose: Pose, shoulder: Vec3, pole: Vec3, stocked: f32, follow: f32) Rim {
+    const bind = binds[@backingInt(pose)];
+    const still = rims[@backingInt(pose)];
+    const parts = bend(bind, shoulder, pole, stocked, follow);
+    const turned = @as(*const rm.Matrix, @ptrCast(&parts[1])).*;
+    const k = smooth((still.at.sub(bind.joint).dot(bind.axis) + 0.008) / 0.118);
+    const at = rm.Vector3Transform(v3(still.at), turned);
+    const tip = rm.Vector3Transform(v3(still.at.add(still.axis)), turned);
+    const moved: Vec3 = .{ .x = at.x, .y = at.y, .z = at.z };
+    const ahead: Vec3 = .{ .x = tip.x, .y = tip.y, .z = tip.z };
+
+    return .{ .at = still.at.lerp(moved, k), .axis = still.axis.lerp(ahead.sub(moved), k).normalize() };
+}
+
 pub fn wristAxis(pose: Pose) Vec3 {
     return binds[@backingInt(pose)].axis;
 }
@@ -84,6 +98,7 @@ pub const Hold = struct {
     fore: Vec3,
     fps_fore_setback: f32 = 0,
     hip_offset: Vec3 = .{},
+    hip_shift: Vec3 = .{},
     tuck: f32 = 0,
     support: Pose = .guard_l,
     slim: bool = false,
@@ -570,6 +585,19 @@ const fixed = [_]Fixed{
     .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .under = .{ .x = -0.075, .y = -0.1, .z = -0.56 }, .fore_rake = 0 } },
     .{ .name = "Bazooka", .hold = .{ .grip = .{ .x = 0, .y = -0.0065, .z = -0.5318 }, .rake = -0.05, .fore = .{ .x = 0, .y = -0.0065, .z = -0.8118 }, .fps_fore_setback = 0.14, .hip_offset = .{ .y = -0.045 }, .slim = true } },
     .{ .name = "Farsight", .hold = .{ .grip = .{ .x = 0.010, .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .x = 0.012, .y = 0.004, .z = -0.66 }, .fps_fore_setback = 0.03, .tuck = 0.034 } },
+    .{ .name = "Prism", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.115 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.018, .z = -0.560 }, .hip_shift = .{ .x = 0.06, .y = 0.045, .z = 0.13 } } },
+    .{ .name = "Needle", .hold = .{ .grip = .{ .x = 0, .y = 0.030, .z = -0.186 }, .rake = 0.35, .fore = .{ .x = 0, .y = 0.022, .z = -0.365 }, .vertical = true, .fore_rake = 0, .hip_shift = .{ .x = 0.01, .y = 0.06, .z = 0.04 } } },
+    .{ .name = "Coil", .hold = .{ .grip = .{ .x = 0, .y = -0.004, .z = -0.240 }, .rake = 0.15, .fore = .{ .x = 0, .y = -0.034, .z = -0.590 }, .hip_shift = .{ .x = -0.02, .y = 0.03 } } },
+    .{ .name = "Quartet", .hold = .{ .grip = .{ .x = 0, .y = 0.018, .z = -0.300 }, .rake = 0.55, .fore = .{ .x = 0, .y = -0.016, .z = -0.500 }, .stock = true } },
+    .{ .name = "Redline", .hold = .{ .grip = .{ .x = 0, .y = -0.002, .z = -0.214 }, .rake = 0.35, .fore = .{ .x = 0, .y = -0.048, .z = -0.520 }, .hip_shift = .{ .x = -0.03, .y = 0.03, .z = 0.05 } } },
+    .{ .name = "Lancet", .hold = .{ .grip = .{ .x = 0, .y = -0.004, .z = -0.380 }, .rake = 0.15, .fore = .{ .x = 0, .y = -0.035, .z = -0.690 } } },
+    .{ .name = "Twinrail", .hold = .{ .grip = .{ .x = 0, .y = -0.020, .z = -0.245 }, .rake = 0.4, .fore = .{ .x = 0, .y = -0.082, .z = -0.600 } } },
+    .{ .name = "Spark", .hold = .{ .grip = .{ .x = 0, .y = -0.002, .z = -0.018 }, .rake = 0.3, .fore = .{ .x = 0, .y = -0.002, .z = -0.118 } } },
+    .{ .name = "Scorch", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.285 }, .rake = 0.5, .fore = .{ .x = 0, .y = -0.062, .z = -0.560 } } },
+    .{ .name = "Murmur", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.060 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.044, .z = -0.330 }, .vertical = true, .fore_rake = 0, .hip_shift = .{ .x = -0.02, .y = 0.035, .z = 0.03 } } },
+    .{ .name = "Zenith", .hold = .{ .grip = .{ .x = 0, .y = -0.014, .z = -0.232 }, .rake = 0.5, .fore = .{ .x = 0, .y = -0.062, .z = -0.580 } } },
+    .{ .name = "Bulwark", .hold = .{ .grip = .{ .x = 0, .y = 0.002, .z = -0.246 }, .rake = 0.35, .fore = .{ .x = 0, .y = 0.003, .z = -0.600 }, .hip_shift = .{ .x = 0.01, .y = 0.03, .z = 0.06 } } },
+    .{ .name = "Harrow", .hold = .{ .grip = .{ .x = 0, .y = -0.028, .z = -0.300 }, .rake = 0.45, .fore = .{ .x = 0, .y = -0.003, .z = -0.640 } } },
 };
 
 fn hug(at: Vec3, p: Vec3, size: Vec3) f32 {
