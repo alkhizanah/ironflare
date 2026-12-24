@@ -946,7 +946,7 @@ pub fn tick(g: *Game, dt: f32) void {
 
     if (state.drawing) state.draw_t += dt;
 
-    keepSide(g, dt);
+    keepSide(g);
 
     switch (state.phase) {
         .serve => {
@@ -1013,16 +1013,15 @@ pub fn drive(g: *Game, c: *game_mod.Controls) void {
     if (auto and playing(g)) autoplay(g, c);
 }
 
-fn keepSide(g: *Game, dt: f32) void {
+fn keepSide(g: *Game) void {
     const court = state.court;
     const side = sign(team.of(game_mod.you));
     const at = court.local(g.player.pos);
-    const wait = serving(game_mod.you);
-    const over = (if (wait) serve_back else near_side) - at[1] * side;
+    const over = near_side - at[1] * side;
 
     if (over <= 0 or @abs(at[0]) > half_width + 1.5) return;
 
-    g.player.pos = g.player.pos.add(court.along.scale(@min(over, if (wait) 9 * dt else over) * side));
+    g.player.pos = g.player.pos.add(court.along.scale(over * side));
 
     const into = g.player.vel.dot(court.along) * side;
 
@@ -1182,6 +1181,22 @@ test "every shot comes down inside the court where a player can hit it out of th
 
                 try std.testing.expect(plan.seconds > 0.6);
             }
+        }
+    }
+}
+
+test "a serve from anywhere up to the net goes over it and lands inside" {
+    state = .{};
+
+    for (0..20) |n| {
+        const back = near_side + @as(f32, @floatFromInt(n)) * 0.5;
+        const from = state.court.spot(1, -back).add(.{ .y = 1.4 });
+
+        for ([_]Shot{ .drive, .lob, .drop }) |shot| {
+            const plan = planned(from, within(-2, if (shot == .drop) near_net else serve_deep, 1), flightOf(shot, 0, 1, .perfect));
+
+            try std.testing.expect(clearsNet(from, plan.to, plan.seconds));
+            try std.testing.expect(state.court.holds(plan.to));
         }
     }
 }
