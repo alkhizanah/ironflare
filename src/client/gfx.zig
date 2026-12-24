@@ -3075,8 +3075,8 @@ const actor_define = "#version 330\n#define ACTOR\n#define VERTEX_SKY\n#define N
 const actor_vs = actor_define ++ lit_vs["#version 330".len..];
 const actor_fs = actor_define ++ lit_fs_head["#version 330".len..] ++ actor_fs_decl ++ lit_fs_fog ++ actor_fs_surface ++ lit_fs_tint ++ actor_fs_light;
 const actor_relief_fs = "#version 330\n#define ACTOR_RELIEF" ++ actor_fs["#version 330".len..];
-const actor_weave_fs = "#version 330\n#define ACTOR_WEAVE" ++ actor_relief_fs["#version 330".len..];
-const actor_weave_span: f32 = 760;
+const actor_grain_fs = "#version 330\n#define ACTOR_GRAIN" ++ actor_relief_fs["#version 330".len..];
+const actor_grain_span: f32 = 760;
 const actor_fs_decl =
     \\uniform vec3 actorKey;
     \\uniform vec3 actorRim;
@@ -3101,20 +3101,21 @@ const actor_fs_surface =
     \\    highp vec2 du1 = dFdx(uv);
     \\    highp vec2 du2 = dFdy(uv);
     \\    fold = 1.0 - 0.75 * min(dot(tilt, tilt), 0.6);
-    \\#ifdef ACTOR_WEAVE
-    \\    highp vec2 thread = uv * 2565.0;
-    \\    highp float spread = (dot(du1, du1) + dot(du2, du2)) * 166464.0;
-    \\    float weave = smoothstep(0.66, 0.8, relief.b) * (1.0 - smoothstep(0.05, 0.24, spread));
-    \\    vec2 warp = vec2(sin(thread.x + thread.y), sin(thread.x - thread.y));
-    \\    tilt += warp * (0.1 * weave);
-    \\    base *= 1.0 + 0.07 * weave * warp.x * warp.y;
-    \\#endif
     \\    highp vec3 p2 = cross(dp2, n);
     \\    highp vec3 p1 = cross(n, dp1);
     \\    highp vec3 tt = p2 * du1.x + p1 * du2.x;
     \\    highp vec3 bb = p2 * du1.y + p1 * du2.y;
     \\    highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-20));
+    \\#ifdef ACTOR_GRAIN
+    \\    float ink = dot(base, vec3(0.34, 0.5, 0.16));
+    \\    highp float cell = dot(dp1, p2);
+    \\    vec2 nap = vec2(dFdx(ink), dFdy(ink)) / (ink + 0.12);
+    \\    nap *= 0.0016 * smoothstep(0.4, 0.86, relief.b) / (1.0 + 60.0 * dot(nap, nap));
+    \\    vec3 grain = (p2 * nap.x + p1 * nap.y) * (sign(cell) / max(abs(cell), 0.3 * sqrt(dot(dp1, dp1) * dot(dp2, dp2)) + 1e-12));
+    \\    n = normalize(tt * (im * tilt.x) + bb * (im * tilt.y) + n * sqrt(max(1.0 - dot(tilt, tilt), 0.04)) - grain);
+    \\#else
     \\    n = normalize(tt * (im * tilt.x) + bb * (im * tilt.y) + n * sqrt(max(1.0 - dot(tilt, tilt), 0.04)));
+    \\#endif
     \\    rough = mix(rough, relief.b, actorLook.y);
     \\#endif
     \\
@@ -3130,7 +3131,7 @@ const actor_fs_light =
     \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0, n.y)) * min(open, 1.0);
     \\    rough = clamp(rough * 1.45 - 0.35, 0.17, 0.95) * (1.0 - 0.23 * damp);
     \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
-    \\    float nv = max(dot(n, v), 0.001);
+    \\    float nv = max(abs(dot(n, v)), 0.001);
     \\    float a = rough * rough;
     \\#ifdef ACTOR_RELIEF
     \\    a = sqrt(min(a * a + min(0.5 * (dot(dFdx(n), dFdx(n)) + dot(dFdy(n), dFdy(n))), 0.18), 1.0));
@@ -3157,7 +3158,7 @@ const actor_fs_light =
     \\    float side = smoothstep(-0.75, 0.85, dot(n, actorSide));
     \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (irradiance(n) * (open * mix(actorForm.x, actorForm.y + 0.3 - 0.3 * vis, side) * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
     \\    float edge = 1.0 - nv;
-    \\    vec3 sheen = actorRim * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, side) * (1.5 - 0.5 * vis) * (1.0 - 0.5 * damp));
+    \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, side) * (1.5 - 0.5 * vis) * (1.0 - 0.5 * damp));
     \\    vec3 reflected = (around * fss * (open * (1.0 - 0.4 * damp)) + actorKey * sunSpec * (actorForm.w * (1.0 - 0.8 * damp))) * contact.g;
     \\    vec3 lin = (diffuse * (1.0 - 0.3 * damp * matte) + reflected + sheen) * (1.0 - 0.22 * damp);
     \\#ifdef FXSW
@@ -3790,7 +3791,7 @@ const Scenery = struct {
         return .{
             .mode = mode,
             .hands = if (assets.mobile) HandProgram.init(mode) else null,
-            .actors = .{ ActorProgram.init(actor_fs, mode), ActorProgram.init(actor_relief_fs, mode), ActorProgram.init(actor_weave_fs, mode) },
+            .actors = .{ ActorProgram.init(actor_fs, mode), ActorProgram.init(actor_relief_fs, mode), ActorProgram.init(actor_grain_fs, mode) },
             .gun_programs = if (assets.mobile) .{
                 GunProgram.init(vm_cutout, mode),
                 GunProgram.init(vm_open, mode),
@@ -9095,7 +9096,7 @@ pub const Renderer = struct {
 
         const span = r.actorSpan(transform);
         const strength = if (relief) std.math.clamp((span - 110) / 90, 0, 1) else 0;
-        const level: usize = if (strength <= 0) 0 else if (span > actor_weave_span) 2 else 1;
+        const level: usize = if (strength <= 0) 0 else if (span > actor_grain_span) 2 else 1;
         const prog = if (r.scenery.actors[level]) |*p| p else return false;
 
         rlgl.rlEnableShader(prog.shader.id);
