@@ -210,6 +210,13 @@ fn attachSky(sh: rl.Shader) void {
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyLook"), &look, rl.SHADER_UNIFORM_VEC4);
 }
 
+fn frayedGround() bool {
+    return switch (shared.terrain.current) {
+        .forest, .islands, .alpine, .construction => true,
+        else => false,
+    };
+}
+
 fn middayLight(r: *const Renderer) Daylight {
     if (!world_look or r.environment.id != .midday) return .{};
 
@@ -7795,7 +7802,7 @@ pub const Renderer = struct {
                 if (r.environment.id != .midday) "#define RUNTIME_GROUND\n" else "",
                 if (terrainlib.even[1] <= 0) "#define BAKED_NO_PEBBLES\n" else "",
                 if (terrainlib.normal[2] >= 1) "#define NO_PAVEMENT\n" else "",
-                if (shared.terrain.current == .forest and (@import("walkcam.zig").setting("DF_GROUNDFRAY", "debug.df.groundfray") orelse 1) > 0) "#define GROUND_FRAY\n" else if (shared.terrain.current == .alpine) "#define SNOW_GROUND\n" else "",
+                if (frayedGround() and (@import("walkcam.zig").setting("DF_GROUNDFRAY", "debug.df.groundfray") orelse 1) > 0) "#define GROUND_FRAY\n" else if (shared.terrain.current == .alpine) "#define SNOW_GROUND\n" else "",
                 if (groundbake.warmth() > 0) "#define WARM_CHROMA\n" else "",
             }) catch unreachable;
             r.useTerrain(dry_baked_terrain, terrainShader(dry_baked_terrain, baked));
