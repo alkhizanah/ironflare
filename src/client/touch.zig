@@ -1487,7 +1487,11 @@ pub const Touch = struct {
             art.icon(.sprint, center.x, above, icon_mm * u, 1, mix(ui.fade(kit.cream, 0.96 * @max(op, 0.5)), ui.fade(shade, 0.95), lit));
         }
 
+        const lobby = @import("raceonline.zig").lobbyUp();
+
         for (buttons) |b| {
+            if (lobby and b != .pause) continue;
+
             const f = t.fadeOf(l, b);
             const old = f.back orelse continue;
 
@@ -1495,6 +1499,8 @@ pub const Touch = struct {
         }
 
         for (buttons) |b| {
+            if (lobby and b != .pause) continue;
+
             const f = t.fadeOf(l, b);
             const now = f.front orelse continue;
             const press = t.press[@backingInt(b)];

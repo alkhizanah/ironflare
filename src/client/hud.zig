@@ -18,6 +18,7 @@ const minimap = @import("minimap.zig");
 const records = @import("records.zig");
 const frame = @import("frame.zig");
 const net = @import("net.zig");
+const energy = @import("energy.zig");
 const startlights = @import("startlights.zig");
 const dronemode = @import("dronemode.zig");
 const dronehud = @import("dronehud.zig");
@@ -110,7 +111,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
     if (bare) {} else if (touch.shown) {
         const hp = print(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
-        const health = ui.width(theme.heavy, hp, 44 * u) + 222 * u;
+        const health = @max(ui.width(theme.heavy, hp, 44 * u), ui.width(theme.heavy, "100", 44 * u)) + 222 * u;
         vitals(g, font, u, touchHealthLeft(w, h, u) + 14 * u, touchHealthBase(u), &buf, health);
         dock(g, font, icons, u, w, h, &buf);
     } else {
@@ -241,7 +242,7 @@ fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: b
 
     nitroview.under(g);
 
-    if (state.phase != .results) {
+    if (state.phase != .results and !@import("raceonline.zig").lobbyUp()) {
         const player = shared.race.player_slot;
         const bike = g.vehicles[player].twoWheeled();
         const touch_row = touch.shown;
@@ -250,7 +251,7 @@ fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: b
         const lap = print(&lap_buf, "{d}/{d}", .{ state.currentLap(player), state.config.laps });
         const online = @import("raceonline.zig");
         const rank = if (online.active) online.position() else state.position(player);
-        const pos = if (rank) |place| print(&pos_buf, "{d}/{d}", .{ place, online.racers() }) else "—";
+        const pos = if (rank) |place| print(&pos_buf, "{d}/{d}", .{ place, online.racers() }) else "-";
         const pad_x = v.sp(16);
         const big = v.fs(26);
         const label_w = v.up(theme.measure(theme.body, "POS", v.fs(17))) + v.sp(12);
@@ -289,8 +290,7 @@ fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: b
         const below = brawlview.drawHud(g, view, icons, place.x, place.y + place.height + v.sp(8), place.width);
 
         if (settings.show_fps) {
-            const x = if (touch_row) place.x + @max(0, place.width - v.sp(110)) else place.x;
-            fpsBadge(@round(x), @round(place.y + place.height + below + v.sp(16)), @min(v.h / 900, v.w / 1500));
+            fpsBadge(@round(place.x), @round(place.y + place.height + below + v.sp(16)), @min(v.h / 900, v.w / 1500));
         }
     }
 }
@@ -750,8 +750,12 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
         const glow = ui.rgba(255, 60, 50, 255);
         const h: f32 = @floatFromInt(rl.GetScreenHeight());
 
-        if (spec.look.irons) {
+        if (spec.look.irons and !sniper_scope) {
             if (g.scoped()) breathBar(g, cx, cy, u, h, h * 0.178);
+
+            if (k > 0) if (energy.of(a.current().weapon)) |style| {
+                outlinedDot(cx, cy, 2.3 * u, ui.fade(ui.rgba(@intFromFloat(style.edge[0]), @intFromFloat(style.edge[1]), @intFromFloat(style.edge[2]), 255), k));
+            };
         } else if (k > 0) {
             switch (spec.look.optic) {
                 .holo => {
@@ -764,8 +768,10 @@ fn crosshair(g: *const Game, view: View, cx: f32, cy: f32, u: f32) void {
         }
     }
 
-    if (spec.spinup > 0 and a.spin > 0 and a.spin < spec.spinup) {
-        rl.DrawRing(v2(cx, cy), 24 * u, 28 * u, -90, -90 + 360 * a.spin / spec.spinup, 48, ui.orange);
+    const windup = @max(spec.spinup, spec.charge);
+
+    if (windup > 0 and a.spin > 0 and a.spin < windup) {
+        rl.DrawRing(v2(cx, cy), 24 * u, 28 * u, -90, -90 + 360 * a.spin / windup, 48, ui.orange);
     }
 
     if (a.reloading > 0) {
@@ -839,7 +845,7 @@ fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, w
     const low = frac < 0.3;
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
     const size = 44 * u;
-    const nw = ui.width(theme.heavy, hp, size);
+    const nw = @max(ui.width(theme.heavy, hp, size), ui.width(theme.heavy, "100", size));
     const bar_x = x + nw + 14 * u;
     const bar_w = if (wide) |card| card - nw - 42 * u else 180 * u;
     const bar_h = 5 * u;
@@ -1362,7 +1368,7 @@ fn matchLine(g: *const Game, from: f32, right: f32, cy: f32, s: f32) void {
 
         const online = @import("raceonline.zig");
         const rank = if (online.active) online.position() else state.position(player);
-        cells[0] = .{ .text = if (rank) |place| print(text[0..24], "POS {d}/{d}", .{ place, online.racers() }) else "POS —", .color = kit.yellow };
+        cells[0] = .{ .text = if (rank) |place| print(text[0..24], "POS {d}/{d}", .{ place, online.racers() }) else "POS -", .color = kit.yellow };
         cells[1] = .{ .text = print(text[24..48], "LAP {d}/{d}", .{ state.currentLap(player), state.config.laps }) };
         cells[2] = .{ .text = raceTime(text[48..80], state.racers[player].total) };
         list = cells[0..3];
@@ -1490,6 +1496,8 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
 
     if (driving.current(g)) |v| {
         if (g.racing) {
+            if (@import("raceonline.zig").lobbyUp()) return;
+
             raceSpeed(v);
 
             if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver(), rideOf(g));

@@ -120,10 +120,10 @@ fn weaponPage(c: frame.Chrome, keyed: bool, picture: Picture, dx: i32, dy: i32, 
     const e = theme.reveal(0);
     const side = c.back.x - c.card.x;
     const top = c.card.y + 106 * s;
-    const foot: f32 = if (keyed) 72 * s else 36 * s;
+    const foot: f32 = if (keyed) 72 * s else 54 * s;
     const gap = @round(12 * s);
     const rows = (cells + wide_cells - 1) / wide_cells;
-    const w = @floor((c.card.width - side * 2 - gap * (wide_cells - 1)) / wide_cells);
+    const w = (c.card.width - side * 2 - gap * (wide_cells - 1)) / wide_cells;
     const h = @floor((c.card.y + c.card.height - foot - top - gap * @as(f32, @floatFromInt(rows - 1))) / @as(f32, @floatFromInt(rows)));
 
     frame.openPage(c, 1);
@@ -139,7 +139,7 @@ fn weaponPage(c: frame.Chrome, keyed: bool, picture: Picture, dx: i32, dy: i32, 
     for (0..cells) |i| {
         const col: f32 = @floatFromInt(i % wide_cells);
         const row: f32 = @floatFromInt(i / wide_cells);
-        const r: rl.Rectangle = .{ .x = c.card.x + side + (w + gap) * col, .y = top + (h + gap) * row, .width = w, .height = h };
+        const r: rl.Rectangle = .{ .x = @round(c.card.x + side + (w + gap) * col), .y = top + (h + gap) * row, .width = @round(w), .height = h };
         const feel = theme.touched(theme.tag("match-gun", i), r, kit.hovering(r));
         const current = i == if (only) |g| @as(usize, g) + 1 else 0;
         const at = i == cell_sel and keyed;
@@ -151,6 +151,22 @@ fn weaponPage(c: frame.Chrome, keyed: bool, picture: Picture, dx: i32, dy: i32, 
         if (feel.click) chosen = i;
 
         frame.framed(r, 10 * s, (if (current or at) @as(f32, 2.5) else 1.5) * s, theme.fade(if (current) kit.yellow else if (at) kit.cream else theme.mix(kit.navy, kit.line, 0.95), e.a), theme.fade(theme.mix(kit.navy, if (current) kit.yellow else kit.cream, if (lit) 0.11 else 0.05), e.a));
+
+        if (h < 88 * s) {
+            const image = @min(w * 0.46, (h - 8 * s) * 2);
+            const mid = r.x + 8 * s + image / 2;
+            const name_x = r.x + image + 16 * s;
+
+            if (i == 0) {
+                theme.iconWeighted(.grid, mid, r.y + h / 2, @round(34 * s), 3 * s, theme.fade(kit.cream, e.a));
+            } else if (picture(@intCast(i - 1), false)) |tex| {
+                gun(tex, mid, r.y + h / 2, image, e.a);
+            }
+
+            frame.text(theme.bold, cellName(i, &buf), name_x, r.y + h / 2, 15 * s, r.x + r.width - 10 * s - name_x, theme.fade(kit.cream, e.a));
+
+            continue;
+        }
 
         if (i == 0) {
             theme.iconWeighted(.grid, cx, r.y + (h - 34 * s) / 2, @round(40 * s), 3 * s, theme.fade(kit.cream, e.a));
@@ -212,7 +228,7 @@ const Layout = struct {
 fn layout(c: frame.Chrome, keyed: bool, count: usize) Layout {
     const s = c.s;
     const head = 106 * s;
-    const foot: f32 = if (keyed) 72 * s else 40 * s;
+    const foot: f32 = if (keyed) 72 * s else 54 * s;
     const side = c.back.x - c.card.x;
     const between = 40 * s;
     const list_w = 430 * s;
@@ -273,8 +289,8 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
         slant.italic(theme.body, m.digits, mark - theme.measure(theme.body, m.digits, size) / 2, cy, size, 0.2, ink);
     }
 
-    frame.slanted(theme.bold, m.name, r.x + 72 * s, cy - 11 * s, 17 * s, r.width - 100 * s, ink);
-    frame.text(theme.body, m.note, r.x + 74 * s, cy + 13 * s, 13 * s, r.width - 100 * s, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
+    frame.slanted(theme.bold, m.name, r.x + 72 * s, cy - 12.5 * s, 17 * s, r.width - 100 * s, ink);
+    frame.text(theme.body, m.note, r.x + 74 * s, cy + 11 * s, 13 * s, r.width - 100 * s, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
 }
 
 fn shoot() void {
@@ -434,7 +450,7 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
             mapCard(e, f, l, i == map_sel, feel.lit > 0.15, in.a);
         }
 
-        const row_h = std.math.clamp(@floor((l.list.height - 272 * s) / modes.len), 50 * s, 66 * s);
+        const row_h = std.math.clamp(@floor((l.list.height - 296 * s) / modes.len), 50 * s, 66 * s);
         const row_gap = 6 * s;
 
         for (modes, 0..) |m, i| {
@@ -456,7 +472,7 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
         const tab_h = 46 * s;
         const tab_gap = 8 * s;
         const tab_w = @floor((l.list.width - tab_gap * (levels.len - 1)) / levels.len);
-        const level_y = l.list.y + (row_h + row_gap) * modes.len + 34 * s;
+        const level_y = l.list.y + (row_h + row_gap) * modes.len + 44 * s;
         const level_in = theme.reveal(3);
 
         section(l.list.x, level_y, s, "DIFFICULTY", level_in.a);
@@ -471,7 +487,7 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
             frame.tab(r, s, name, .{ .on = i == difficulty.*, .hover = feel.lit > 0.15 }, level_in.a);
         }
 
-        const gun_y = level_y + tab_h + 40 * s;
+        const gun_y = level_y + tab_h + 50 * s;
         const gun_h = 58 * s;
         const gun_in = theme.reveal(3.5);
         const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
@@ -487,7 +503,7 @@ pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
 
         const play_h = 54 * s;
         const grid_end = l.grid.y + l.card_h * @as(f32, @floatFromInt(l.rows)) + l.gap * @as(f32, @floatFromInt(l.rows - 1));
-        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(gun_y + gun_h + 16 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
+        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(gun_y + gun_h + 20 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
         const play_in = theme.reveal(4);
         const play_r = play_in.move(play);
         const play_feel = theme.touched(theme.tag("match-play", 0), kit.hit(play_r), kit.hovering(play_r));

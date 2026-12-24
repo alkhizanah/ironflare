@@ -560,7 +560,7 @@ fn shadeList(h: Shell) void {
         return;
     }
 
-    _ = theme.press(theme.tag("shade-sheet", 0), r);
+    _ = theme.shield(theme.tag("shade-sheet", 0), r);
     plate(r, @splat(12 * s), face(0.06), kit.cream, 2 * s, 1);
 
     for (0..swatch_count) |k| {

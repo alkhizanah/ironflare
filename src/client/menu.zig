@@ -8,6 +8,7 @@ const settings = @import("settings.zig");
 const bench = @import("bench.zig");
 const assets = @import("assets.zig");
 const haptics = @import("haptics.zig");
+const sound = @import("audio.zig");
 const kit = @import("kit.zig");
 const gyro = @import("gyro.zig");
 const updater = @import("updater.zig");
@@ -184,6 +185,8 @@ pub const Menu = struct {
     }
 
     pub fn close(m: *Menu) void {
+        if (m.open) sound.ui(.back);
+
         m.open = false;
         m.drag = null;
         settings.save();
@@ -276,6 +279,7 @@ pub const Menu = struct {
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) activate = true;
 
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) {
+                sound.ui(.click);
                 settings.reset();
                 m.flash = 1;
             }
@@ -300,6 +304,8 @@ pub const Menu = struct {
     }
 
     fn setTab(m: *Menu, tab: usize) void {
+        sound.ui(.click);
+
         m.tab = tab;
         m.sel = 0;
         m.drag = null;
@@ -350,6 +356,7 @@ pub const Menu = struct {
             }
 
             if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
+                sound.ui(.click);
                 settings.reset();
                 m.flash = 1;
 
@@ -624,6 +631,8 @@ fn repeat(timer: *f32, last: *i32, dir: i32, dt: f32) bool {
 }
 
 fn adjust(it: Item, dir: i32) void {
+    sound.ui(.hover);
+
     switch (it.kind) {
         .slider => |s| {
             s.ptr.* = std.math.clamp(@round((s.ptr.* + s.step * @as(f32, @floatFromInt(dir))) / s.step) * s.step, s.min, s.max);

@@ -480,7 +480,7 @@ fn target(g: *const Game, v: theme.View) void {
     const sign = std.ascii.upperString(&sign_buf, callsign);
     const laps = if (raceonline.active) raceonline.lapsDown(pick) else g.race.lapsDown(slot, pick);
     const name = if (laps > 0)
-        std.fmt.bufPrintSentinel(&buf, "{s}  ·  {d} LAP{s} DOWN", .{ sign, laps, if (laps == 1) "" else "S" }, 0) catch "RIVAL"
+        std.fmt.bufPrintSentinel(&buf, "{s}   {d} LAP{s} DOWN", .{ sign, laps, if (laps == 1) "" else "S" }, 0) catch "RIVAL"
     else
         std.fmt.bufPrintSentinel(&buf, "{s}", .{sign}, 0) catch "RIVAL";
     const tool = rules.spec(f.tool).name;
@@ -493,7 +493,7 @@ fn target(g: *const Game, v: theme.View) void {
     const bar_h = v.sp(11);
     const height = v.sp(8) + head + v.sp(4) + bar_h * 2 + v.sp(6) + v.sp(12);
     const x = @round(v.cx() - w / 2);
-    const y = if (touch.shown) @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom) + v.sp(12) else v.h - height - v.sp(96);
+    const y = if (touch.shown) @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom) + v.sp(12) else v.h - height - @as(f32, if (raceonline.active) 140 else 98) * @min(v.h / 900, v.w / 1500);
     const mid = y + v.sp(8) + head / 2;
     const start = @round(v.cx() - (name_w + between + tool_w) / 2);
     const k = f.health / rules.max_health;

@@ -209,7 +209,7 @@ pub fn draw(g: *const Game, font: rl.Font) void {
     const cy = h / 2;
     const v = theme.screenView();
     const edge = 22 * u;
-    const top_y = if (touch.shown) @max(v.top, 0) + 24 * u else edge;
+    const top_y = if (touch.shown) v.top else edge;
 
     if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
 
@@ -235,7 +235,7 @@ pub fn draw(g: *const Game, font: rl.Font) void {
 
     if (touch.shown) {
         const left = hud.touchHealthLeft(w, h, u);
-        const top = v.top + 8 * u;
+        const top = v.top;
         const tall = vitals(font, left, top, u);
         const right = if (map) |r| r.x - 12 * u else v.right - edge;
 

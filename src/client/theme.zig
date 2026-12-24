@@ -8,6 +8,7 @@ const pads = @import("pads.zig");
 const mips = @import("mips.zig");
 const rlgl = @import("rlgl");
 const lucide = @import("lucide.zig");
+const audio = @import("audio.zig");
 
 const rgba = ui.rgba;
 const v2 = ui.v2;
@@ -1122,6 +1123,14 @@ pub fn disarm() void {
 }
 
 pub fn press(key: u32, r: rl.Rectangle) bool {
+    if (!shield(key, r)) return false;
+
+    audio.ui(.click);
+
+    return true;
+}
+
+pub fn shield(key: u32, r: rl.Rectangle) bool {
     const over = pointer.over(r);
 
     if (over and pointer.pressed and settled()) armed = key;

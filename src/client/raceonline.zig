@@ -801,7 +801,9 @@ fn banner(g: *const Game, s: *const rr.State) void {
     const bar = cells[0..n];
     const total = kit.infoWidth(u, bar);
 
-    kit.infoBar(@round(v.w / 2 - total / 2), @round(v.h - 128 * u), u, bar);
+    const y = if (@import("touch.zig").shown) v.h - theme.bottomInset() - 46 * u else v.h - 128 * u;
+
+    kit.infoBar(@round(v.w / 2 - total / 2), @round(y), u, bar);
 }
 
 const Status = struct { text: [:0]const u8, color: rl.Color };
@@ -848,7 +850,7 @@ fn lobbyPanel(s: *const rr.State, pad: bool) void {
     var left_buf: [16]u8 = undefined;
     var wait_buf: [32]u8 = undefined;
     const wait = if (count_ready > 0 and s.timer_ds > 0) print(&wait_buf, "  STARTS IN {s}", .{clockText(&left_buf, timer(s))}) else "";
-    const note = print(&note_buf, "ROOM {d:0>3}  {d} LAPS  {d} OF {d} READY{s}", .{ net.code, rules.laps, count_ready, humans, wait });
+    const note = print(&note_buf, "ROOM {d:0>3}   {d} LAP{s}   {d} OF {d} READY{s}", .{ net.code, rules.laps, if (rules.laps == 1) "" else "S", count_ready, humans, wait });
 
     fr.dim(0.35);
     fr.card(r, sc, 1);
@@ -966,8 +968,8 @@ pub fn results(g: *const Game, pad: bool) Action {
         var total_buf: [32]u8 = undefined;
         const e = entry(c.slot);
         const best = if (e) |x| @import("hud.zig").raceTime(&best_buf, rr.secondsOf(x.best_ms)) else "--:--.---";
-        const total: [:0]const u8 = if (c.place == 0) "DNF" else if (e != null and e.?.finish_ms > 0) @import("hud.zig").raceTime(&total_buf, rr.secondsOf(e.?.finish_ms)) else "—";
-        const place = if (c.place > 0) print(&pos_buf, "{d}", .{c.place}) else "—";
+        const total: [:0]const u8 = if (c.place == 0) "DNF" else if (e != null and e.?.finish_ms > 0) @import("hud.zig").raceTime(&total_buf, rr.secondsOf(e.?.finish_ms)) else "-";
+        const place = if (c.place > 0) print(&pos_buf, "{d}", .{c.place}) else "-";
         const name = if (c.slot == me) print(&name_buf, "{s} (you)", .{slotName(c.slot)}) else print(&name_buf, "{s}", .{slotName(c.slot)});
 
         if (rank % 2 == 0) fr.stripe(row, sc, 1);

@@ -112,7 +112,7 @@ pub fn paint() void {
     const exit: rl.Rectangle = .{ .x = p.x + p.width - 102 * s, .y = p.y + 28 * s, .width = 54 * s, .height = 54 * s };
     const outside = theme.press(theme.tag("pfp-outside", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h });
 
-    _ = theme.press(theme.tag("pfp-panel", 0), panel);
+    _ = theme.shield(theme.tag("pfp-panel", 0), panel);
 
     const closing = theme.press(theme.tag("pfp-close", 0), kit.hit(exit));
 

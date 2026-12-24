@@ -174,18 +174,21 @@ pub const Run = struct {
     time: [:0]const u8,
     record: bool,
     next: [:0]const u8,
-    key: ?[:0]const u8,
+    ready: bool,
 };
 
-pub fn runOver(o: Run) void {
+pub const Choice = enum { none, again, menu };
+
+pub fn runOver(o: Run, pad: bool) Choice {
     const s = frame.scale();
     const u = frame.unit();
     const title = 34 * s;
-    const chip = 36 * s;
+    const keyed = theme.view().keyed() or pad;
+    const button_h = frame.rowHeight();
     const tall = 18 * u;
     const gap = 2 * u;
     const head = frame.padY() + title + frame.headGap();
-    const foot = if (o.key != null) frame.footGap() + chip + frame.footPad(s, true) else frame.footPad(s, true);
+    const foot = frame.footGap() + button_h + frame.footPad(s, true);
     const r = frame.middle(96 * u, head + tall + foot);
     const left = r.x + 5 * u;
     const right = r.x + r.width - 5 * u;
@@ -214,7 +217,32 @@ pub fn runOver(o: Run) void {
         frame.centred(theme.bold, cell[0], box.x + w / 2, box.y + tall * 0.78, 14 * s, w - 4 * u, kit.muted);
     }
 
-    if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - chip / 2, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
+    const names = [_][:0]const u8{ "NEW RUN", "MAIN MENU" };
+    const marks = [_]theme.Icon{ .refresh, .home };
+    const keys = if (pad) [_][:0]const u8{ "A", "B" } else [_][:0]const u8{ "Enter", "Esc" };
+    const acts = [_]Choice{ .again, .menu };
+    const bw = frame.slimWidth(s, &.{.{ .label = "MAIN MENU", .key = if (keyed) "Esc" else "" }});
+    const buttons = frame.slimRow(2, r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - button_h, s, bw, button_h);
+    var picked: Choice = .none;
+
+    for (names, marks, keys, acts, 0..) |label, mark, key, act, i| {
+        const reach = kit.hit(buttons[i]);
+        const click = theme.press(theme.tag("runover", i), reach);
+
+        frame.slim(buttons[i], s, label, .{ .icon = mark, .key = if (keyed) key else "", .primary = i == 0, .hover = kit.hovering(reach) }, 1);
+
+        if (click) picked = act;
+    }
+
+    if (rl.IsKeyPressed(rl.KEY_ENTER)) picked = .again;
+    if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) picked = .menu;
+
+    if (@import("pads.zig").find()) |id| {
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) picked = .again;
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) picked = .menu;
+    }
+
+    return if (o.ready) picked else .none;
 }
 
 pub fn lost(note: [:0]const u8, resuming: bool) void {
