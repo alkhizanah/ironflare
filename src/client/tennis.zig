@@ -13,7 +13,7 @@ const Game = game_mod.Game;
 const Projectile = game_mod.Projectile;
 
 pub const half_length: f32 = 13;
-pub const half_width: f32 = 8;
+pub var half_width: f32 = widths[0];
 pub const net_height: f32 = 1.1;
 pub const goal: u16 = 7;
 pub const ball_radius: f32 = 0.24;
@@ -27,6 +27,7 @@ const quickest: f32 = 0.72;
 const quicken: f32 = 0.93;
 const blast: f32 = 4.5;
 const inset: f32 = 1.3;
+const widths = [_]f32{ 8, 6.5, 5 };
 const near_net: f32 = 3.2;
 const near_side: f32 = 0.6;
 const roughest: f32 = 0.5;
@@ -105,7 +106,8 @@ fn sign(side: u8) f32 {
 pub fn home(slot: u8) Vec3 {
     const row: f32 = @floatFromInt(slot / 2 % 3);
     const mine = slot == game_mod.you;
-    const x: f32 = if (mine) 0 else if (row == 0) -4.6 else if (row == 1) 4.6 else 0;
+    const out = half_width * 0.575;
+    const x: f32 = if (mine) 0 else if (row == 0) -out else if (row == 1) out else 0;
     const z: f32 = if (mine) 9.2 else if (row == 2) 9.6 else 6.6;
 
     return state.court.spot(x, z * sign(team.of(slot)));
@@ -136,6 +138,8 @@ fn rough(court: Court, limit: f32) ?struct { spread: f32, mean: f32 } {
             const z = (@as(f32, @floatFromInt(j)) / 3 - 1) * (half_length + 1);
             const p = court.spot(x, z);
             const y = floorAt(p.x, p.z, court.at.y) orelse return null;
+
+            if (wet(p.x, p.z, y)) return null;
 
             low = @min(low, y);
             high = @max(high, y);
@@ -259,11 +263,25 @@ pub fn findCourt(limit: f32) ?Court {
     return s.best;
 }
 
+fn widestCourt() ?Court {
+    for ([_]f32{ roughest, 1.5, 3 }) |limit| {
+        for (widths) |w| {
+            half_width = w;
+
+            if (findCourt(limit)) |c| return c;
+        }
+    }
+
+    half_width = widths[0];
+
+    return null;
+}
+
 pub fn start(g: *Game) void {
     const map = shared.terrain.current;
 
     if (court_map != map) {
-        found_court = findCourt(roughest) orelse findCourt(3) orelse .{ .at = .{ .y = shared.terrain.height(0, 0) } };
+        found_court = widestCourt() orelse .{ .at = .{ .y = shared.terrain.height(0, 0) } };
         court_map = map;
         measure(found_court);
     }

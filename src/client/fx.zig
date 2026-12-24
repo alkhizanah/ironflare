@@ -1948,7 +1948,7 @@ fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
     const wide = tennis.half_width;
     const top: Vec3 = .{ .y = tennis.net_height };
 
-    rlgl.rlSetTexture(0);
+    rlgl.rlSetTexture(rlgl.rlGetTextureIdDefault());
     rlgl.rlBegin(rlgl.RL_QUADS);
 
     for (0..tennis.floor_along) |j| {
