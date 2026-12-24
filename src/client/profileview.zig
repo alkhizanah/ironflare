@@ -172,7 +172,7 @@ fn ground() void {
     const v = theme.screenView();
 
     rl.DrawRectangleRec(rect(0, 0, v.w, v.h), kit.dusk);
-    frame.page(frame.chrome(), 1);
+    frame.openPage(frame.chrome(), 1);
 }
 
 fn paintBehind() void {
@@ -191,65 +191,22 @@ fn paintBehind() void {
     frame.slash(r.x + r.width * 0.34, r.y, r.width * 0.16, r.height, -lean, face(0.045));
 }
 
-fn header(h: Shell, sub: [:0]const u8) bool {
+fn header(sub: [:0]const u8) bool {
     const e = theme.reveal(0);
     const c = frame.chrome();
     const clicked = frame.back(c, e);
 
     frame.heading(c, c.titleX(), "PROFILE", sub, 360 * c.s, e);
 
-    switch (tab) {
-        .overview => {},
-        .character => characterTabs(h, e),
-        .guns => gunTabs(h, e),
+    for (tab_names, 0..) |name, i| {
+        const r = e.move(frame.headTab(c, tab_names.len, i, 190 * c.s));
+
+        frame.tab(r, c.s, name, .{ .on = @backingInt(tab) == i, .hover = kit.hovering(r) }, e.a);
+
+        if (theme.press(theme.tag("ptab", i), kit.hit(r))) select(@fromBackingInt(@intCast(i)));
     }
 
     return clicked;
-}
-
-fn tabSlot(h: Shell, i: usize, y: f32) rl.Rectangle {
-    const w = 226 * h.s;
-    const at: f32 = @floatFromInt(i);
-
-    return rect(@round(h.right - w * (@as(f32, tab_names.len) - at)), y, w, 56 * h.s);
-}
-
-fn characterTabs(h: Shell, e: theme.Reveal) void {
-    for (tab_names, 0..) |name, i| {
-        var r = e.move(tabSlot(h, i, h.card.y + 46 * h.s));
-        const click = theme.press(theme.tag("ptab", i), kit.hit(r));
-
-        r.width -= 2 * h.s;
-        frame.tab(r, h.s, name, .{ .on = @backingInt(tab) == i, .hover = kit.hovering(r) }, e.a);
-
-        if (click) select(@fromBackingInt(@intCast(i)));
-    }
-}
-
-fn gunTabs(h: Shell, e: theme.Reveal) void {
-    const s = h.s;
-    const first = tabSlot(h, 0, h.card.y + 36 * s);
-    const strip = e.move(rect(first.x, first.y, h.right - first.x, first.height));
-
-    plate(strip, @splat(8 * s), face(0.04), face(0.12), 1.5 * s, e.a);
-
-    for (tab_names, 0..) |name, i| {
-        const r = e.move(tabSlot(h, i, first.y));
-        const on = @backingInt(tab) == i;
-        const hover = kit.hovering(r);
-        const click = theme.press(theme.tag("ptab", i), kit.hit(r));
-
-        if (on) {
-            plate(r, @splat(8 * s), face(0.1), face(0.18), 1.5 * s, e.a);
-            frame.slash(r.x + 5 * s, r.y + r.height - 5 * s, r.width - 12 * s, 5 * s, 2 * s, theme.fade(kit.yellow, e.a));
-        } else if (hover) {
-            frame.cut(r, 8 * s, theme.fade(face(0.08), e.a));
-        }
-
-        frame.centred(theme.bold, name, r.x + r.width / 2, r.y + r.height / 2, 19 * s, r.width - 24 * s, theme.fade(if (on or hover) kit.cream else kit.muted, e.a));
-
-        if (click) select(@fromBackingInt(@intCast(i)));
-    }
 }
 
 pub fn select(which: Tab) void {
@@ -320,13 +277,14 @@ pub fn draw(v: View, nav: Nav) Action {
     const h = shell();
 
     if (tab == .guns) ground();
+    if (tab == .character) decks(h);
 
     const sub: [:0]const u8 = switch (tab) {
-        .overview => if (showing) "Your combat record" else "",
+        .overview => "Your combat record",
         .character => "Operator and colours",
         .guns => "Weapons you start with",
     };
-    var out: Action = if (header(h, sub) or (!in_content and keys.back)) .back else .none;
+    var out: Action = if (header(sub) or (!in_content and keys.back)) .back else .none;
 
     switch (tab) {
         .overview => {
@@ -346,7 +304,7 @@ pub fn draw(v: View, nav: Nav) Action {
                 out = a;
             }
 
-            if (sideNav(v, h)) out = .logout;
+            if (profile.signedIn() and choiceButton(h, theme.tag("logout", 0), exitRect(h), "Log out", .exit, false, leaving and v.keyed(), theme.reveal(1).a)) out = .logout;
         },
         .character => {
             if (in_content) steer(keys);
@@ -451,7 +409,7 @@ fn partsLeft(h: Shell) f32 {
 
 pub fn stand(v: View) ?homeview.Stand {
     const h = shell();
-    const foot = operatorStrip(h).y - 40 * h.s;
+    const foot = operatorStrip(h).y - 56 * h.s;
     const head = @max(v.top, h.card.y + 112 * h.s);
 
     return .{ .feet = .{ .x = (h.left + partsLeft(h)) / 2 - 14 * h.s, .y = foot }, .height = foot - head };
@@ -476,7 +434,7 @@ fn partRect(h: Shell, p: usize) rl.Rectangle {
     const count: f32 = soldier.part_names.len;
     const between = 14 * s;
     const top = h.card.y + 124 * s;
-    const room = operatorStrip(h).y - 44 * s - top;
+    const room = operatorStrip(h).y - 52 * s - top;
     const tall = @floor(@min(118 * s, (room - between * (count - 1)) / count));
     const first = top + @round((room - tall * count - between * (count - 1)) / 2);
     const x = partsLeft(h);
@@ -502,13 +460,25 @@ fn listRect(h: Shell, p: usize) rl.Rectangle {
     return rect(x, y, wide, tall);
 }
 
+fn decks(h: Shell) void {
+    const v = theme.screenView();
+    const thick = @max(1, 1.5 * h.s);
+    const top = h.card.y + 98 * h.s;
+    const foot = operatorStrip(h).y - 46 * h.s;
+
+    kit.fill(rect(0, 0, v.w, top), kit.navy, 0.94);
+    kit.fill(rect(0, top, v.w, thick), kit.line, 1);
+    kit.fill(rect(0, foot, v.w, v.h - foot), kit.navy, 0.94);
+    kit.fill(rect(0, foot - thick, v.w, thick), kit.line, 1);
+}
+
 fn character(v: View, h: Shell) void {
     const s = h.s;
     const strip = operatorStrip(h);
     const x = partsLeft(h);
 
     backing.slash = null;
-    _ = pose(h, h.left, x - h.left - 16 * s, h.card.y + 70 * s, strip.y - 30 * s);
+    _ = pose(h, h.left, x - h.left - 16 * s, h.card.y + 100 * s, strip.y - 56 * s);
 
     for (0..soldier.part_names.len) |p| {
         const e = theme.reveal(1 + @as(f32, @floatFromInt(p)) * 0.4);
@@ -631,7 +601,7 @@ fn operators(v: View, h: Shell) void {
     const covered = if (open_part) |p| theme.pointer.over(listRect(h, p)) else false;
     const inside = theme.pointer.over(strip) and !covered;
 
-    frame.text(theme.body, "Operator", strip.x, strip.y - 21 * s + e.dy, 15 * s, strip.width, theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.muted, e.a));
+    frame.text(theme.body, "Operator", strip.x, strip.y - 22 * s + e.dy, 15 * s, strip.width, theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.muted, e.a));
 
     if (follow) {
         const at = (w + gap) * @as(f32, @floatFromInt(settings.character));
@@ -682,6 +652,15 @@ fn operators(v: View, h: Shell) void {
     }
 }
 
+fn nameCap(s: f32, room: f32) f32 {
+    const cap = 19 * s;
+    var longest: f32 = 1;
+
+    for (soldier.look_names) |name| longest = @max(longest, frame.width(theme.bold, name, cap));
+
+    return cap * @min(1, room / longest);
+}
+
 fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
     const s = h.s;
     const on = settings.character == i;
@@ -691,7 +670,7 @@ fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
     const inner = if (on) theme.mix(kit.navy, kit.yellow, 0.2) else face(if (hover) 0.1 else 0.045);
     const edge = if (!on) face(0.16) else if (rowFocused(v, operator_row)) theme.mix(kit.yellow, kit.cream, 0.2) else kit.yellow;
     const cx = r.x + r.width / 2;
-    const room = r.width - lean - 14 * s;
+    const room = r.width - lean - 20 * s;
 
     slant.fill(path, slant.Paint.solid(theme.fade(inner, a)));
 
@@ -703,111 +682,38 @@ fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
     }
 
     frame.outline(path, if (on) 3.5 * s else 1.5 * s, theme.fade(edge, a));
-    frame.centred(theme.bold, soldier.look_names[i], cx, r.y + r.height * 0.36, 19 * s, room, theme.fade(kit.cream, a));
+    frame.centred(theme.bold, soldier.look_names[i], cx, r.y + r.height * 0.36, nameCap(s, room), room, theme.fade(kit.cream, a));
     frame.centred(theme.body, theatres[i], cx, r.y + r.height * 0.68, 14 * s, room, theme.fade(if (on) kit.cream else kit.muted, a));
-}
-
-fn rifle(x: f32, cy: f32, w: f32, color: rl.Color) void {
-    const k = w / 48;
-    const y = cy - 12 * k;
-    const parts = [_][]const [2]f32{
-        &.{ .{ 0, 10 }, .{ 10, 7.5 }, .{ 13, 8 }, .{ 13, 12.5 }, .{ 10, 13 }, .{ 2, 17.5 }, .{ 0, 16.5 } },
-        &.{ .{ 12.5, 7.5 }, .{ 31, 7.5 }, .{ 31, 12.5 }, .{ 12.5, 12.5 } },
-        &.{ .{ 16, 12 }, .{ 20, 12 }, .{ 17.5, 19.5 }, .{ 13.8, 18.5 } },
-        &.{ .{ 23, 12 }, .{ 28.5, 12 }, .{ 29.5, 16 }, .{ 32.5, 20.5 }, .{ 28, 22 }, .{ 24.5, 17 } },
-        &.{ .{ 31.5, 8 }, .{ 38, 8 }, .{ 38, 11.5 }, .{ 31.5, 11.5 } },
-        &.{ .{ 38, 8.8 }, .{ 48, 8.8 }, .{ 48, 10.4 }, .{ 38, 10.4 } },
-        &.{ .{ 43, 5 }, .{ 44.8, 5 }, .{ 45.6, 9 }, .{ 42.4, 9 } },
-        &.{ .{ 17, 5 }, .{ 24, 5 }, .{ 24, 6.6 }, .{ 17, 6.6 } },
-    };
-
-    for (parts) |points| {
-        var path: frame.Path = .{};
-
-        for (points) |p| path.add(frame.at(x + p[0] * k, y + p[1] * k));
-
-        slant.fill(path, slant.Paint.solid(color));
-    }
-}
-
-const nav_names = [_][:0]const u8{ "Overview", "Character", "Guns", "Log out" };
-const nav_icons = [_]?theme.Icon{ .home, .person, null, .exit };
-
-fn navRect(h: Shell, i: usize) rl.Rectangle {
-    const s = h.s;
-    const top = h.card.y + 132 * s;
-    const between = 14 * s;
-    const tall = @round(@min(76 * s, (h.bottom - top - between * 3) / 4));
-
-    return rect(h.left, top + (tall + between) * @as(f32, @floatFromInt(i)), 250 * s, tall);
-}
-
-fn navItem(h: Shell, r: rl.Rectangle, i: usize, on: bool, focused: bool, hover: bool, a: f32) void {
-    const s = h.s;
-    const corners = [4]frame.Point{ frame.at(r.x, r.y), frame.at(r.x + r.width, r.y), frame.at(r.x + r.width - r.height * 0.42, r.y + r.height), frame.at(r.x, r.y + r.height) };
-    const path = frame.chamfer(corners, @splat(8 * s));
-    const mid = r.y + r.height / 2;
-    const bright = on or focused or hover;
-    const mark = theme.fade(if (on or focused) kit.yellow else kit.cream, a);
-
-    slant.fill(path, slant.Paint.solid(theme.fade(face(if (on) 0.11 else if (hover) 0.08 else 0.045), a)));
-
-    if (on) frame.shape(&.{ frame.at(r.x, r.y + 8 * s), frame.at(r.x + 6 * s, r.y + 2 * s), frame.at(r.x + 6 * s, r.y + r.height - 2 * s), frame.at(r.x, r.y + r.height - 8 * s) }, theme.fade(kit.yellow, a));
-
-    frame.outline(path, if (focused) 3 * s else 1.5 * s, theme.fade(if (focused) kit.yellow else face(if (on) 0.2 else 0.09), a));
-
-    if (nav_icons[i]) |icon| {
-        theme.icon(icon, r.x + 40 * s, mid, @round(34 * s), mark);
-    } else {
-        rifle(r.x + 17 * s, mid, 46 * s, mark);
-    }
-
-    frame.text(theme.bold, nav_names[i], r.x + 76 * s, mid, 19 * s, r.width - 112 * s, theme.fade(if (bright) kit.cream else theme.mix(kit.cream, kit.muted, 0.45), a));
-}
-
-fn sideNav(v: View, h: Shell) bool {
-    var out = false;
-    var picked: ?usize = null;
-    const count: usize = if (profile.signedIn()) nav_names.len else tab_names.len;
-
-    for (0..count) |i| {
-        const e = theme.reveal(0.5 + @as(f32, @floatFromInt(i)) * 0.3);
-        const r = e.move(navRect(h, i));
-        const reach = theme.grow(r, 7 * h.s);
-        const logout = i == tab_names.len;
-        const key = if (logout) theme.tag("logout", 0) else theme.tag("ptab", i);
-
-        if (theme.press(key, reach)) {
-            if (logout) out = true else picked = i;
-        }
-
-        navItem(h, r, i, !logout and @backingInt(tab) == i, logout and leaving and v.keyed(), kit.hovering(reach), e.a);
-    }
-
-    if (picked) |i| select(@fromBackingInt(@intCast(i)));
-
-    return out;
 }
 
 fn overview(h: Shell) rl.Rectangle {
     const s = h.s;
     const wide = @round(h.card.width * 0.57);
-    const area = rect(h.right - wide, h.card.y + 50 * s, wide, h.bottom - h.card.y - 50 * s);
-    const from = navRect(h, 0).x + navRect(h, 0).width + 4 * s;
-    const stage = area.x - 14 * s - from;
-    const top = h.card.y + 108 * s;
-    const feet = pose(h, from, stage, top, h.bottom);
+    const area = rect(h.right - wide, h.card.y + 100 * s, wide, h.bottom - h.card.y - 100 * s);
+    const stage = area.x - 14 * s - h.left;
+    const bottom = if (profile.signedIn()) exitRect(h).y - 14 * s else h.bottom;
+    const feet = pose(h, h.left, stage, area.y, bottom);
+    const band = @min(stage, 380 * s);
 
-    backing.slash = rect(from, top + 40 * s, stage, feet - top - 40 * s);
+    backing.slash = rect(h.left + (stage - band) / 2, area.y + 20 * s, band, feet - area.y - 20 * s);
 
     return area;
 }
 
-fn choiceButton(h: Shell, key: u32, r: rl.Rectangle, label: [:0]const u8, solid: bool, focused: bool, a: f32) bool {
+fn exitRect(h: Shell) rl.Rectangle {
+    const s = h.s;
+    const w = @round(250 * s);
+    const tall = @round(56 * s);
+    const column = h.right - @round(h.card.width * 0.57) - 14 * s - h.left;
+
+    return rect(@round(h.left + column / 2 + 8 * s - w / 2), h.bottom - tall, w, tall);
+}
+
+fn choiceButton(h: Shell, key: u32, r: rl.Rectangle, label: [:0]const u8, icon: ?theme.Icon, solid: bool, focused: bool, a: f32) bool {
     const click = theme.press(key, kit.hit(r));
     const edge = if (focused) kit.yellow else if (solid) theme.mix(kit.yellow, kit.cream, 0.25) else kit.cream;
 
-    frame.button(r, h.s, label, .{ .face = if (solid) kit.yellow else kit.navy, .ink = if (solid) kit.navy else kit.cream, .edge = edge, .cap = 19, .hover = kit.hovering(kit.hit(r)) }, a);
+    frame.button(r, h.s, label, .{ .icon = icon, .face = if (solid) kit.yellow else kit.navy, .ink = if (solid) kit.navy else kit.cream, .edge = edge, .cap = 19, .hover = kit.hovering(kit.hit(r)) }, a);
 
     return click;
 }
@@ -850,13 +756,13 @@ fn message(v: View, h: Shell, area: rl.Rectangle) ?Action {
     if (login or failed) {
         const label: [:0]const u8 = if (login) "Log in" else if (blocked) netblock.action else "Retry";
 
-        if (choiceButton(h, theme.tag("profile", 0), rect(left, by, half, bh), label, true, v.keyed() and !leaving, e.a)) out = if (login) .login else if (blocked) .settings else .retry;
+        if (choiceButton(h, theme.tag("profile", 0), rect(left, by, half, bh), label, null, true, v.keyed() and !leaving, e.a)) out = if (login) .login else if (blocked) .settings else .retry;
 
-        if (choiceButton(h, theme.tag("profile", 1), rect(left + half + gap, by, half, bh), "Back", false, false, e.a)) out = .back;
+        if (choiceButton(h, theme.tag("profile", 1), rect(left + half + gap, by, half, bh), "Back", null, false, false, e.a)) out = .back;
 
         hintRow(v, &.{ .{ .key = "Enter", .label = label }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = label }, .{ .key = "B", .label = "Back" } });
     } else {
-        if (choiceButton(h, theme.tag("profile", 2), rect(left, by, pw - inset * 2, bh), "Back", false, false, e.a)) out = .back;
+        if (choiceButton(h, theme.tag("profile", 2), rect(left, by, pw - inset * 2, bh), "Back", null, false, false, e.a)) out = .back;
 
         hintRow(v, &.{.{ .key = "Esc", .label = "Back" }}, &.{.{ .key = "B", .label = "Back" }});
     }

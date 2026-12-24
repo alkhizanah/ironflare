@@ -41,8 +41,8 @@ fn layout(v: View) Layout {
     const chrome = frame.chrome();
     const c = chrome.card;
     const side = @round(56 * s);
-    const high = @round(chrome.headerMiddle() - side / 2);
-    const refresh: rl.Rectangle = .{ .x = c.x + c.width - @round(34 * s) - side, .y = high, .width = side, .height = side };
+    const high = @round(chrome.middle() - side / 2);
+    const refresh: rl.Rectangle = .{ .x = @round(chrome.right() - side), .y = high, .width = side, .height = side };
     const sort_w = @round(320 * s);
 
     return .{
@@ -50,7 +50,7 @@ fn layout(v: View) Layout {
         .card = c,
         .sort = .{ .x = refresh.x - @round(16 * s) - sort_w, .y = high, .width = sort_w, .height = side },
         .refresh = refresh,
-        .head = .{ .x = c.x + @round(36 * s), .y = c.y + @round(120 * s), .width = c.width - @round(72 * s), .height = @round(48 * s) },
+        .head = .{ .x = chrome.back.x, .y = @round(c.y + @max(104 * chrome.s, 104 * s)), .width = chrome.right() - chrome.back.x, .height = @round(48 * s) },
         .bottom = c.y + c.height - @round(66 * s),
     };
 }
@@ -149,8 +149,7 @@ fn tableHead(l: Layout, a: f32) void {
     const label = leaderboard.board.sort.label();
 
     frame.cut(r, 10 * s, fade(tone(0.085), a));
-    frame.cut(.{ .x = r.x + 6 * s, .y = r.y + 6 * s, .width = 128 * s, .height = r.height - 12 * s }, 8 * s, fade(tone(0.05), a));
-    frame.centred(theme.bold, "#", r.x + 70 * s, cy, cap, 60 * s, color);
+    frame.centred(theme.bold, "#", rankX(r, s), cy, cap, 60 * s, color);
     frame.text(theme.bold, "Player", nameX(r, s), cy, cap, 240 * s, color);
     frame.text(theme.bold, label, r.x + r.width - 28 * s - frame.width(theme.bold, label, cap), cy, cap, 240 * s, color);
 }
@@ -253,7 +252,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
     const s = l.s;
 
     kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 1);
-    frame.page(frame.chrome(), 1);
+    frame.openPage(frame.chrome(), 1);
 
     var out = header(l);
 

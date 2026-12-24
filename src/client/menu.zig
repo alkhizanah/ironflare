@@ -144,6 +144,7 @@ const Tab = struct {
 
 const max_rows = touch_gyro.len;
 const max_tabs = 6;
+const card_side = 36;
 
 pub var showing = false;
 
@@ -396,7 +397,7 @@ pub const Menu = struct {
     pub fn drawGear(m: *const Menu, pad: bool) void {
         if (m.t > 0.99) return;
 
-        pauseButton(1, .gear, "SETTINGS", if (pad) "Y" else "TAB", m.t);
+        pauseButton(1, .gear, "SETTINGS", if (pad) "Y" else "Tab", m.t);
     }
 
     pub fn draw(m: *const Menu, pad: bool) void {
@@ -457,7 +458,7 @@ pub const Menu = struct {
 
         frame.divider(l.reset.x - 22 * s, l.reset.y + l.reset.height / 2, 40 * s, s, e);
         art.action(l.reset, s, done, .{ .icon = .rotate, .hover = kit.hovering(kit.hit(l.reset)) }, e);
-        art.sectionLine(l.card.x + 39 * s, l.card.x + l.card.width - 34 * s, l.card.y + 198 * s, s, e);
+        art.sectionLine(l.card.x + card_side * s, l.card.x + l.card.width - card_side * s, l.card.y + 198 * s, s, e);
     }
 
     fn drawRow(m: *const Menu, l: Layout, it: Item, i: usize, e: f32) void {
@@ -541,13 +542,15 @@ const lines = [_][2][:0]const u8{
     .{ "RB", "Grenade" },
     .{ "D-pad", "Switch weapon" },
     .{ "Start", "Pause" },
+    .{ "Y", "Parry" },
 };
 
 fn buttonLayout(l: Layout, e: f32) void {
     const s = l.s;
     const top = l.rows.y + l.pitch * @as(f32, @floatFromInt(l.per)) + 6 * s;
     const cols: usize = if (l.rows.width > 900 * s) 4 else 2;
-    const per_col = (lines.len + cols - 1) / cols;
+    const shown = lines[0 .. lines.len - @intFromBool(!@import("parry.zig").listed())];
+    const per_col = (shown.len + cols - 1) / cols;
     const key_h = 34 * s;
     const pitch = 42 * s;
     const head = 48 * s;
@@ -557,7 +560,7 @@ fn buttonLayout(l: Layout, e: f32) void {
     frame.stripe(box, s, e);
     frame.text(theme.bold, "BUTTON LAYOUT", box.x + 22 * s, top + 24 * s, 15 * s, box.width, theme.fade(kit.muted, e));
 
-    for (lines, 0..) |ln, i| {
+    for (shown, 0..) |ln, i| {
         const x = box.x + 22 * s + @as(f32, @floatFromInt(i / per_col)) * col_w;
         const y = top + head + @as(f32, @floatFromInt(i % per_col)) * pitch;
         const kw = @max(key_h, frame.width(theme.bold, ln[0], 14 * s) + 20 * s);
@@ -724,10 +727,10 @@ fn layout(tabs: []const Tab, at: usize) Layout {
     const wide = @min(right - left, 1760 * s);
     const high = body * s + below;
     const card: rl.Rectangle = .{ .x = @round((left + right - wide) / 2), .y = @round(inset[1] + (tall - high) * 0.37), .width = @round(wide), .height = @round(high) };
-    const edge = card.x + card.width - 25 * s;
+    const edge = card.x + card.width - card_side * s;
     const reset_w = 77 * s + frame.width(theme.bold, "RESET ALL", 17 * s);
     const reset: rl.Rectangle = .{ .x = edge - reset_w, .y = card.y + 123 * s, .width = reset_w, .height = 50 * s };
-    const start = card.x + 30 * s;
+    const start = card.x + card_side * s;
     const strip = reset.x - 52 * s - start;
     const count: f32 = @floatFromInt(tabs.len);
     const between = 3 * s;
@@ -757,8 +760,8 @@ fn layout(tabs: []const Tab, at: usize) Layout {
     const update_gap = @max(12 * s, (kit.reach(v) - back.width) / 2 + 4 * s);
     const items = tabs[at].items[0..@min(tabs[at].items.len, max_rows)];
     const per = (items.len + 1) / 2;
-    const row_start: f32 = if (v.touch and !v.keyed()) 224 else 247;
-    const row_room = if (v.touch and !v.keyed()) card.height - (row_start + 55) * s else 395 * s;
+    const row_start = 224;
+    const row_room = if (v.touch and !v.keyed()) card.height - (row_start + 55) * s else 418 * s;
 
     return .{
         .s = s,
@@ -768,7 +771,7 @@ fn layout(tabs: []const Tab, at: usize) Layout {
         .reset = reset,
         .back = back,
         .update = .{ .x = back.x - update_gap - update_w, .y = back.y, .width = update_w, .height = back.height },
-        .rows = .{ .x = card.x + 36 * s, .y = card.y + row_start * s, .width = card.width - 64 * s, .height = row_room },
+        .rows = .{ .x = card.x + card_side * s, .y = card.y + row_start * s, .width = card.width - 2 * card_side * s, .height = row_room },
         .items = items,
         .per = per,
         .pitch = @min(79 * s, row_room / @as(f32, @floatFromInt(per))),
@@ -865,17 +868,20 @@ pub fn pauseLayout() PauseLayout {
     const u = frame.unit();
     const top = pauseHead(s, u).top;
     const foot = frame.footPad(s, true);
+    const first_slot = if (race_pause) !@import("net.zig").active else !@import("dronemode.zig").active;
     var slots: [slot_total]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 
     if (v.touch and !theme.pad_live) {
         const combat = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 2, 3 } };
-        const racing = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 4, 5 }, .{ 7, null }, .{ 2, 3 } };
-        const grid: []const [2]?usize = if (race_pause) &racing else &combat;
+        const flying = [_][2]?usize{ .{ resume_slot, 1 }, .{ 2, 3 } };
+        const racing = [_][2]?usize{ .{ resume_slot, 0 }, .{ 4, 5 }, .{ 7, 1 }, .{ 2, 3 } };
+        const racing_online = [_][2]?usize{ .{ resume_slot, null }, .{ 4, 5 }, .{ 7, 1 }, .{ 2, 3 } };
+        const grid: []const [2]?usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (first_slot) &combat else &flying;
         const rows_n: f32 = @floatFromInt(grid.len);
         const fit = @floor((pauseRoom() - top - foot - frame.rowGap() * (rows_n - 1)) / rows_n);
         const tall_touch = @max(@min(frame.rowHeight(), @max(36, fit)), @ceil(kit.reach(v)));
         const pitch = tall_touch + frame.rowGap();
-        const w = frame.slimWidth(s, &.{ .{ .label = "RESTART" }, .{ .label = "SETTINGS" }, .{ .label = "MAIN MENU" }, .{ .label = "EXIT GAME" }, .{ .label = "HOOD VIEW" }, .{ .label = "LOADOUT" } }) + 2 * u;
+        const w = @max(290 * s, frame.slimWidth(s, &.{ .{ .label = "RESTART" }, .{ .label = "SETTINGS" }, .{ .label = "MAIN MENU" }, .{ .label = "EXIT GAME" }, .{ .label = "HOOD VIEW" }, .{ .label = "LOADOUT" } }) + 2 * u);
         const between = frame.slimGap(s);
         const high = top + pitch * @as(f32, @floatFromInt(grid.len - 1)) + tall_touch + foot;
         const card = frame.middle(2 * w + between + 10 * u, high);
@@ -899,8 +905,10 @@ pub fn pauseLayout() PauseLayout {
     }
 
     const combat = [_]usize{ resume_slot, 0, 1, 2, 3 };
+    const flying = [_]usize{ resume_slot, 1, 2, 3 };
     const racing = [_]usize{ resume_slot, 0, 4, 5, 7, 1, 2, 3 };
-    const order: []const usize = if (race_pause) &racing else &combat;
+    const racing_online = [_]usize{ resume_slot, 4, 5, 7, 1, 2, 3 };
+    const order: []const usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (first_slot) &combat else &flying;
     const between = frame.rowGap();
     const tall = frame.fitRow(pauseRoom() - top - foot, order.len, between, frame.rowHeight(), 36);
     const pitch = tall + between;

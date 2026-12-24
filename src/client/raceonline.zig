@@ -807,7 +807,7 @@ fn banner(g: *const Game, s: *const rr.State) void {
 const Status = struct { text: [:0]const u8, color: rl.Color };
 
 fn statusOf(c: rr.Car) Status {
-    if (c.flags & rr.CarFlag.bot != 0) return .{ .text = "Bot", .color = kit.faint };
+    if (c.flags & rr.CarFlag.bot != 0) return .{ .text = "Ready", .color = kit.muted };
     if (c.flags & rr.CarFlag.ready != 0) return .{ .text = "Ready", .color = kit.yellow };
 
     return .{ .text = "Not ready", .color = kit.muted };
@@ -851,7 +851,7 @@ fn lobbyPanel(s: *const rr.State, pad: bool) void {
     const note = print(&note_buf, "ROOM {d:0>3}  {d} LAPS  {d} OF {d} READY{s}", .{ net.code, rules.laps, count_ready, humans, wait });
 
     fr.dim(0.35);
-    fr.dialog(r, sc, 1);
+    fr.card(r, sc, 1);
 
     const title_cy = r.y + hd.title_cy;
     const title_end = fr.title(left + u, title_cy, sc, "RACE LOBBY", 1);
@@ -937,7 +937,7 @@ pub fn results(g: *const Game, pad: bool) Action {
     var action: Action = .none;
 
     fr.dim(1);
-    fr.dialog(r, sc, 1);
+    fr.card(r, sc, 1);
 
     const title_cy = r.y + hd.title_cy;
     const title_end = fr.title(left + u, title_cy, sc, "RACE RESULTS", 1);

@@ -191,7 +191,10 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     const v = theme.screenView();
     const size = side(v);
-    const r: rl.Rectangle = .{ .x = @round(v.right - size), .y = @round(v.top), .width = size, .height = size };
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const margin = 22 * @min(h / 900, w / 1500);
+    const r: rl.Rectangle = if (v.touch) .{ .x = @round(v.right - size), .y = @round(v.top), .width = size, .height = size } else .{ .x = @round(w - margin - size), .y = @round(margin), .width = size, .height = size };
     const at = if (driving.current(g)) |car| car.pos else g.player.pos;
     const ahead = shared.math.flatDir(g.yaw);
     const right = ahead.cross(shared.math.up);

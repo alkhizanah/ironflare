@@ -43,7 +43,7 @@ pub fn glassCard(r: rl.Rectangle, s: f32, a: f32) void {
 }
 
 pub fn settingsTitle(r: rl.Rectangle, s: f32, a: f32) void {
-    frame.slanted(theme.heavy, "SETTINGS", r.x + 47 * s, r.y + 55 * s, 35 * s, 320 * s, fade(paper, a));
+    frame.slanted(theme.heavy, "SETTINGS", r.x + 37 * s, r.y + 55 * s, 35 * s, 320 * s, fade(paper, a));
 }
 
 pub fn sectionLine(x: f32, end: f32, y: f32, s: f32, a: f32) void {

@@ -201,7 +201,41 @@ pub fn open(dt: f32) void {
     draw(dt);
 }
 
+var tour: ?std.mem.TokenIterator(u8, .scalar) = null;
+var tour_shown: []const u8 = "";
+var tour_age: u32 = 0;
+
+pub fn tourStop() ?[]const u8 {
+    const list = std.c.getenv("DF_UITOUR") orelse return null;
+
+    if (tour == null) tour = std.mem.tokenizeScalar(u8, std.mem.span(list), ',');
+    if (tour_shown.len > 0) return null;
+
+    tour_shown = tour.?.next() orelse std.c.exit(0);
+    tour_age = 0;
+
+    return tour_shown;
+}
+
+fn captureTour() void {
+    if (tour_shown.len == 0) return;
+
+    tour_age += 1;
+
+    if (tour_age < 90) return;
+
+    const dir = std.c.getenv("DF_UITOUR_DIR") orelse return;
+    var buf: [1024]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}{s}.png", .{ std.mem.span(dir), tour_shown }, 0) catch return;
+
+    rlgl.rlDrawRenderBatchActive();
+    theme.screenshot(path);
+    tour_shown = "";
+}
+
 fn capture() void {
+    captureTour();
+
     const path = std.c.getenv("DF_UISHOT") orelse return;
     const wanted = if (std.c.getenv("DF_UISHOT_FRAME")) |at| std.fmt.parseInt(u32, std.mem.span(at), 10) catch 300 else 300;
 

@@ -109,7 +109,7 @@ pub fn paint() void {
     const foot: f32 = if (v.keyed()) 80 * s else 40 * s;
     const panel = frame.middle(wide + 96 * s, 124 * s + side * down + gap * (down - 1) + foot);
     const p = theme.offset(panel, 0, left_over * 24 * s);
-    const exit: rl.Rectangle = .{ .x = p.x + p.width - 90 * s, .y = p.y + 28 * s, .width = 54 * s, .height = 54 * s };
+    const exit: rl.Rectangle = .{ .x = p.x + p.width - 102 * s, .y = p.y + 28 * s, .width = 54 * s, .height = 54 * s };
     const outside = theme.press(theme.tag("pfp-outside", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h });
 
     _ = theme.press(theme.tag("pfp-panel", 0), panel);
@@ -117,10 +117,10 @@ pub fn paint() void {
     const closing = theme.press(theme.tag("pfp-close", 0), kit.hit(exit));
 
     frame.dim(a);
-    frame.dialog(p, s, a);
+    frame.card(p, s, a);
     settingsart.header(p, s, "PICTURE", a);
     frame.iconButton(exit, s, .close, kit.hovering(kit.hit(exit)), a);
-    frame.rule(p.x + 39 * s, p.x + p.width - 34 * s, p.y + 96 * s, s, a);
+    frame.rule(p.x + 48 * s, p.x + p.width - 48 * s, p.y + 96 * s, s, a);
 
     for (0..settings.portrait_count) |i| {
         const slot: rl.Rectangle = .{

@@ -1686,18 +1686,20 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         const keys: []const u8 = if (hud_touch.shown) "" else if (@import("theme.zig").pad_live) "Y  " else "F  ";
         const msg = std.fmt.bufPrintSentinel(&buf, "{s}Fly {s}", .{ keys, name }, 0) catch return;
         const size = 22 * u;
+        const wide = ui.width(font, msg, size);
 
-        ui.text(font, msg, (w - ui.width(font, msg, size)) / 2, h * 0.62, size, ui.white);
+        ui.card((w - wide) / 2 - 14 * u, h * 0.62 - 9 * u, wide + 28 * u, 40 * u, 1);
+        ui.text(font, msg, (w - wide) / 2, h * 0.62, size, ui.white);
     }
 
     const a = current() orelse return;
     const s = a.spec();
-    const x = if (hud_touch.shown) w / 2 - 195 * u else 40 * u;
+    const x = if (hud_touch.shown) w / 2 - 195 * u else 36 * u;
     const base = if (hud_touch.shown) @import("hud.zig").dockBase(w, h, u) - 112 * u else h - 150 * u;
     const kmh = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(a.speed * 3.6))}, 0) catch return;
     const size = 40 * u;
 
-    if (hud_touch.shown) ui.card(x - 14 * u, base - 60 * u, 418 * u, 114 * u, 0.85);
+    ui.card(x - 14 * u, base - 60 * u, @as(f32, if (hud_touch.shown) 418 else 300) * u, 114 * u, 1);
 
     ui.text(font, kmh, x, base - size, size, ui.white);
     ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(ui.white, 0.6));
@@ -1732,8 +1734,10 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     var wbuf: [64]u8 = undefined;
     const arms = std.fmt.bufPrintSentinel(&wbuf, "GUN   MSL {d}", .{a.missiles}, 0) catch return;
 
-    const arms_x = if (hud_touch.shown) x + 240 * u else w - 40 * u - ui.width(font, arms, 20 * u);
-    const arms_y = if (hud_touch.shown) base + 16 * u else h - 150 * u;
+    const arms_x = if (hud_touch.shown) x + 240 * u else w - 36 * u - ui.width(font, arms, 20 * u);
+    const arms_y = if (hud_touch.shown) base + 16 * u else h - 52 * u;
+
+    if (!hud_touch.shown) ui.card(arms_x - 14 * u, arms_y - 9 * u, ui.width(font, arms, 20 * u) + 28 * u, 39 * u, 1);
 
     ui.text(font, arms, arms_x, arms_y, 20 * u, ui.white);
 

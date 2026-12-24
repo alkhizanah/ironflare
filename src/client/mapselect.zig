@@ -130,23 +130,6 @@ fn dimmed(light: f32, a: f32) rl.Color {
     return theme.fade(theme.mix(.{ .r = 0, .g = 0, .b = 0, .a = 255 }, rl.WHITE, light), a);
 }
 
-pub fn picture(m: Map, r: rl.Rectangle, radius: f32, edge: rl.Color, a: f32) void {
-    if (thumb(m)) |tex| {
-        const tw: f32 = @floatFromInt(tex.width);
-        const th: f32 = @floatFromInt(tex.height);
-        const want = r.width / r.height;
-        const src_w = @min(tw, th * want);
-        const src_h = @min(th, tw / want);
-        const src: rl.Rectangle = .{ .x = (tw - src_w) / 2, .y = (th - src_h) / 2, .width = src_w, .height = src_h };
-
-        rl.DrawTexturePro(tex, src, r, .{ .x = 0, .y = 0 }, 0, dimmed(shade, a));
-    } else {
-        rl.DrawRectangleRec(r, theme.fade(kit.raised, a));
-    }
-
-    theme.notch(r, radius, theme.fade(edge, a));
-}
-
 var shot_frames: u32 = 0;
 
 fn slotX(i: usize, cols: usize, count: usize) f32 {
@@ -192,7 +175,7 @@ fn layout(count: usize, fixed_cols: ?usize) Layout {
     const card = frame.chrome().card;
     const head = 106 * s;
     const foot: f32 = if (v.keyed()) 72 * s else 54 * s;
-    const side = 40 * s;
+    const side = frame.chrome().back.x - card.x;
     const area: rl.Rectangle = .{ .x = card.x + side, .y = card.y + head, .width = card.width - side * 2, .height = card.height - head - foot };
     const gap = @round(16 * s);
     const ink: f32 = if (v.touch) s * 1.16 else s;
@@ -325,7 +308,7 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
     const h = @max(45 * s, if (v.touch) 9.2 * v.mm else 0);
     const w = @max(105 * s, h * 1.55);
     const gap = 6 * s;
-    const right = c.card.x + c.card.width - 620 * s;
+    const right = c.card.x + c.card.width - 602 * s;
     const y = @max(c.card.y + 5 * s, c.middle() - h / 2);
     var r: rl.Rectangle = .{ .x = right - 3 * w - 2 * gap, .y = y, .width = w, .height = h };
     const a = theme.reveal(0).a;
@@ -420,7 +403,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         kit.fill(.{ .x = 0, .y = 0, .width = screen.w, .height = screen.h }, kit.dusk, 1);
         const c = frame.chrome();
 
-        frame.page(c, 1);
+        frame.openPage(c, 1);
 
         if (header(c)) back = true;
         sky.draw(c);
@@ -542,7 +525,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     rl.ClearBackground(kit.dusk);
 
     frame.page(c, 1);
-    _ = frame.title(card.x + 47 * c.s, c.middle(), c.s, "LOADING", 1);
+    _ = frame.title(c.back.x, c.middle(), c.s, "LOADING", 1);
 
     if (def) |d| {
         const size = theme.fitInk(theme.body, d.name, 38 * s / theme.capRatio(theme.body), iw - 16 * s);

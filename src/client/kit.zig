@@ -485,7 +485,7 @@ pub fn infoBar(x: f32, y: f32, u: f32, cells: []const Cell) void {
     const mid = y + h / 2;
     var at = x + 16 * u;
 
-    fill(.{ .x = x, .y = y, .width = infoWidth(u, cells), .height = h }, navy, 0.9);
+    rounded(.{ .x = x, .y = y, .width = infoWidth(u, cells), .height = h }, 7 * u, navy, 0.9);
 
     for (cells, 0..) |c, i| {
         if (i > 0) {

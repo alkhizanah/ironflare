@@ -1,7 +1,7 @@
 from sdf import arc, arc_end, bez, box, chevron, circle, line, mirrored, poly, rotated, rounded, scaled, seg, shifted, sub, ucap, union
 NAMES = ['fire', 'aim', 'jump', 'brake', 'boost', 'reload', 'swap', 'grenade', 'enter', 'exit', 'pickup', 'missile', 'pause', 'board', 'sprint', 'gas', 'pedal', 'horn', 'camera', 'flip', 'seat', 'hit_left', 'hit_right', 'kick', 'grab', 'block', 'target', 'knife', 'handbrake']
 
-NAMES += ["rocket_up", "rocket_down", "skid"]
+NAMES += ["rocket_up", "rocket_down", "parry"]
 
 
 def L_rocket_up():
@@ -22,6 +22,13 @@ def L_skid():
     arm = line((8.8, 10.4), (12.8, 11.5), (16.0, 10.4))
     trail = union(seg((2.6, 10.6), (6.1, 10.6)), seg((3.6, 13.1), (6.1, 13.1)))
     return dict(dot=circle(8.2, 7.1, 1.65), m=union(torso, arm), s=union(trail, seg((5.3, 18.0), (21.1, 18.0))))
+
+
+def L_parry():
+    with rotated(-24):
+        guard = box(5.0, 2.8, 9.0, 21.2, 2.0)
+    marks = union(seg((12.6, 10.6), (13.9, 9.2)), seg((14.6, 14.0), (16.4, 12.0)), seg((17.4, 16.0), (19.4, 13.8)))
+    return dict(f=guard, m=circle(18.6, 5.4, 2.7), s=marks)
 
 
 def ogive(x0, x1, base, tip, bulge=0.0):

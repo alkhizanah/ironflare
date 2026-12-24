@@ -24,6 +24,7 @@ const fade_to: f32 = 60;
 const focus_range: f32 = 160;
 const checks_per_frame = 2;
 const none = std.math.maxInt(usize);
+const stack_most = 3;
 const face_cell = 96;
 const face_edge = 4;
 const face_cols = 5;
@@ -45,12 +46,16 @@ const Mark = struct {
     dist: f32,
     aimed: bool,
     slot: usize,
+    box: rl.Rectangle = undefined,
+    crowded: bool = false,
 };
 
 const Tag = struct {
     seen: bool = false,
     alpha: f32 = 0,
     focus: f32 = 0,
+    lift: f32 = 0,
+    placed: bool = false,
 };
 
 var tags: [slots]Tag = @splat(.{});
@@ -206,10 +211,12 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
 
     const blocked: ?touch.Layout = if (touch.shown) touch.layout(w, h) else null;
 
+    stack(g, marks[0..count], dt);
+
     for (marks[0..count]) |m| {
         const t = &tags[m.slot];
         const ranged = std.math.clamp((fade_to - m.dist) / (fade_to - fade_from), 0, 1);
-        const want: f32 = if (!t.seen) 0 else if (m.slot == focus) 1 else ranged * 0.92;
+        const want: f32 = if (!t.seen or m.crowded) 0 else if (m.slot == focus) 1 else ranged * 0.92;
         const k = @min(1, dt * 14);
 
         t.alpha += (want - t.alpha) * k;
@@ -217,7 +224,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
 
         if (t.alpha < 0.02) continue;
 
-        paint(g.bots.items[m.slot], m.slot, m.screen, t.*, blocked);
+        paint(g.bots.items[m.slot], m.slot, m.box, t.*, blocked);
     }
 }
 
@@ -246,34 +253,113 @@ pub fn loadPortraits() void {
     faces = t;
 }
 
-fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.Layout) void {
-    const v = theme.screenView();
-    const worn = soldier.lookOf(b, slot);
+fn stack(g: *const Game, marks: []Mark, dt: f32) void {
+    const gap = @max(2, @round(4 * theme.screenView().u));
+    var taken: [slots]rl.Rectangle = undefined;
+    var used: usize = 0;
+    var i = marks.len;
+
+    while (i > 0) {
+        i -= 1;
+
+        const m = &marks[i];
+        const t = &tags[m.slot];
+        var buf: [24]u8 = undefined;
+        const base = boxOf(label(g.bots.items[m.slot], m.slot, &buf), m.screen, t.focus);
+
+        m.box = base;
+
+        if (!t.seen) {
+            t.placed = false;
+
+            continue;
+        }
+
+        var spot = base;
+        var tries: usize = 0;
+
+        while (tries <= slots) : (tries += 1) {
+            const hit = for (taken[0..used]) |other| {
+                if (rl.CheckCollisionRecs(theme.grow(spot, gap / 2), other)) break other;
+            } else break;
+
+            spot.y = hit.y - spot.height - gap;
+        }
+
+        const raised = base.y - spot.y;
+
+        m.crowded = raised > (base.height + gap) * stack_most or spot.y < 0;
+
+        if (!m.crowded) {
+            taken[used] = spot;
+            used += 1;
+            t.lift = if (t.placed) t.lift + (raised - t.lift) * @min(1, dt * 12) else raised;
+            t.placed = true;
+        }
+
+        m.box.y = @round(base.y - t.lift);
+    }
+}
+
+fn label(b: game_mod.Bot, slot: usize, buf: *[24]u8) [:0]const u8 {
     const named = if (net.active or game_mod.team_mode.active()) net.slotName(slot) else "";
     const raw = if (named.len > 0) named else soldier.nameOf(b, slot);
-    const friend = game_mod.friendly(slot);
-    const tint = if (friend) kit.ally else hostile;
-    const dark = if (friend) friend_empty else empty;
-    var buf: [24]u8 = undefined;
     const len = @min(raw.len, buf.len - 1);
 
     _ = std.ascii.upperString(buf[0..len], raw[0..len]);
     buf[len] = 0;
 
-    const name = buf[0..len :0];
-    const size = @round(std.math.lerp(v.fs(19), v.fs(22), t.focus));
+    return buf[0..len :0];
+}
+
+const Metrics = struct {
+    size: f32,
+    line: f32,
+    cap: f32,
+    bar_h: f32,
+    side: f32,
+    space: f32,
+};
+
+fn metrics(focus: f32) Metrics {
+    const v = theme.screenView();
+    const size = @round(std.math.lerp(v.fs(19), v.fs(22), focus));
     const line = @max(1, @floor(v.u));
     const cap = theme.capHeight(theme.heavy, size);
     const bar_h = @max(4, @round(size * 0.26));
-    const side = cap + @round(size * 0.34) + bar_h + line * 2;
-    const space = @max(3, @round(size * 0.26));
-    const column = @round(@max(theme.measure(theme.heavy, name, size), size * 3.4));
-    const width = side + space + column + line;
-    var r: rl.Rectangle = .{ .x = @round(at.x - width / 2), .y = @round(at.y - side), .width = width, .height = side };
+
+    return .{ .size = size, .line = line, .cap = cap, .bar_h = bar_h, .side = cap + @round(size * 0.34) + bar_h + line * 2, .space = @max(3, @round(size * 0.26)) };
+}
+
+fn boxOf(name: [:0]const u8, at: rl.Vector2, focus: f32) rl.Rectangle {
+    const v = theme.screenView();
+    const m = metrics(focus);
+    const column = @round(@max(theme.measure(theme.heavy, name, m.size), m.size * 3.4));
+    const width = m.side + m.space + column + m.line;
+    var r: rl.Rectangle = .{ .x = @round(at.x - width / 2), .y = @round(at.y - m.side), .width = width, .height = m.side };
     const clear = @max(28, 40 * @min(v.h / 900, v.w / 1500));
     const centre: rl.Rectangle = .{ .x = v.w / 2 - clear, .y = v.h / 2 - clear, .width = clear * 2, .height = clear * 2 };
 
-    if (rl.CheckCollisionRecs(r, centre)) r.y = @round(centre.y - side - v.unit);
+    if (rl.CheckCollisionRecs(r, centre)) r.y = @round(centre.y - m.side - v.unit);
+
+    return r;
+}
+
+fn paint(b: game_mod.Bot, slot: usize, r: rl.Rectangle, t: Tag, blocked: ?touch.Layout) void {
+    const worn = soldier.lookOf(b, slot);
+    const friend = game_mod.friendly(slot);
+    const tint = if (friend) kit.ally else hostile;
+    const dark = if (friend) friend_empty else empty;
+    var buf: [24]u8 = undefined;
+    const name = label(b, slot, &buf);
+    const m = metrics(t.focus);
+    const size = m.size;
+    const line = m.line;
+    const cap = m.cap;
+    const bar_h = m.bar_h;
+    const side = m.side;
+    const space = m.space;
+    const column = r.width - side - space - line;
 
     if (blocked) |l| {
         if (touches(r, l)) return;

@@ -5,6 +5,7 @@ const theme = @import("theme.zig");
 const kit = @import("kit.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
+const parry = @import("parry.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
@@ -35,9 +36,9 @@ fn tap(which: touch.Button, icon: art.Icon, action: [:0]const u8) Tap {
 
 const pages = std.EnumArray(Set, Page).init(.{
     .combat = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" } },
-        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload") },
+        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" }, .{ .key = "C", .action = "Parry" } },
+        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" }, .{ .key = "Y", .action = "Parry" } },
+        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.parry, .parry, "Parry") },
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },
@@ -138,6 +139,12 @@ pub fn update(g: *const Game, playing: bool, pad: ?c_int, dt: f32) bool {
     return by_pad;
 }
 
+fn rows(page: Page, pad: bool) []const Row {
+    const all = if (pad) page.pad else page.keys;
+
+    return if (current == .combat and !parry.listed()) all[0 .. all.len - 1] else all;
+}
+
 fn keyWidth(v: theme.View, key: [:0]const u8) f32 {
     return kit.keycapWidth(v, key);
 }
@@ -214,7 +221,7 @@ pub fn draw(g: *const Game, pad: bool) void {
             if (available(l, t.press)) natural += chipWidth(v, t.press) + after + theme.inkWidth(theme.body, t.action, text) + between;
         }
     } else {
-        for (if (pad) page.pad else page.keys) |row| natural += keyWidth(v, row.key) + after + theme.inkWidth(theme.body, row.action, text) + between;
+        for (rows(page, pad)) |row| natural += keyWidth(v, row.key) + after + theme.inkWidth(theme.body, row.action, text) + between;
     }
 
     const room = v.width() - (if (settings.minimap) v.sp(176 + 24) * 2 else 0);
@@ -252,7 +259,7 @@ pub fn draw(g: *const Game, pad: bool) void {
             x += @round((theme.inkWidth(theme.body, t.action, text) + between) * k);
         }
     } else {
-        for (if (pad) page.pad else page.keys) |row| {
+        for (rows(page, pad)) |row| {
             const kw = @round(keyWidth(v, row.key) * k);
 
             frame.cut(.{ .x = x, .y = r.y + inside, .width = kw, .height = key_h }, notch(key_h), theme.fade(kit.line, a));

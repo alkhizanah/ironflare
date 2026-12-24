@@ -77,8 +77,8 @@ pub fn draw(delta: i32, accept: bool, back: bool) Action {
     const s = c.s;
     const a = theme.reveal(0).a;
     const card = c.card;
-    const x = card.x + 32 * s;
-    const right = card.x + card.width - 32 * s;
+    const x = c.back.x;
+    const right = c.right();
     const top = card.y + 114 * s;
     const bottom = card.y + card.height - 32 * s;
     const gap = 18 * s;
@@ -103,7 +103,7 @@ pub fn draw(delta: i32, accept: bool, back: bool) Action {
     else if (profile.signedIn())
         "Balance unavailable"
     else
-        "Sign in to view balance";
+        "Log in to view balance";
     theme.writeInkRight(theme.bold, balance, right, c.middle(), 23 * s, theme.fade(if (online) amber else kit.muted, a));
     settingsart.sectionLine(x, right, c.card.y + 91 * s, s, a);
     const tab: rl.Rectangle = .{ .x = x, .y = top, .width = rail_w, .height = lh };
@@ -146,7 +146,7 @@ pub fn draw(delta: i32, accept: bool, back: bool) Action {
     };
     paintPreview(image, finish);
     frame.text(theme.bold, finish.name, preview.x + 24 * s, top + 36 * s, 26 * s, preview.width - 48 * s, theme.fade(kit.cream, a));
-    frame.text(theme.body, shared.weapons.specs[finish.weapon].name, preview.x + 24 * s, top + 63 * s, 16 * s, preview.width - 48 * s, theme.fade(kit.muted, a));
+    frame.text(theme.body, shared.weapons.specs[finish.weapon].name, preview.x + 24 * s, top + 68 * s, 16 * s, preview.width - 48 * s, theme.fade(kit.muted, a));
 
     const owned = online and economy.owns(profile.card.skins, selected);
     const flag: u16 = @intCast(economy.bit(selected));
@@ -155,7 +155,7 @@ pub fn draw(delta: i32, accept: bool, back: bool) Action {
     const enabled = !busy and (owned or affordable or !profile.signedIn());
     var buf: [56]u8 = undefined;
     const label = if (busy) "Connecting..." else if (equipped) "Unequip" else if (owned) "Equip" else if (!profile.signedIn())
-        "Sign in"
+        "Log in"
     else if (!online) "Store unavailable" else std.fmt.bufPrintSentinel(&buf, "{s} {d} coins", .{
         if (!affordable) "Need" else if (confirm) "Confirm" else "Buy for",
         finish.price,

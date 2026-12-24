@@ -16,12 +16,13 @@ const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
 const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
+const parry = @import("parry.zig");
 
 const Controls = game_mod.Controls;
 
 pub var pack_press: f32 = 0;
 
-pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat, kick, grab, right, block, target, spin, steer_l, steer_r, jet_descend, jet_ascend };
+pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat, kick, grab, right, block, target, spin, steer_l, steer_r, jet_descend, jet_ascend, parry };
 
 const buttons = std.enums.values(Button);
 
@@ -46,6 +47,7 @@ const State = struct {
     dead: bool = false,
     jetpack: bool = false,
     nades: bool = true,
+    parries: bool = false,
     surge: bool = false,
     perfect: bool = false,
     slot: u8 = 0,
@@ -186,7 +188,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     if (state.armed()) {
         state.weapons = 1;
 
-        if (!game_mod.sniper_only) {
+        if (game_mod.lockedWeapon() == null) {
             state.weapons = @as(u8, 1) << game_mod.knife_slot;
 
             for (g.arsenal.slots, 0..) |weapon, index| {
@@ -200,6 +202,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     }
 
     state.dead = g.dead > 0;
+    state.parries = parry.allowed(g);
     state.jetpack = g.player.jetpack;
 
     state.auto = state.mode == .race or (settings.touch_auto_gas and state.mode == .car);
@@ -567,7 +570,7 @@ const Plan = struct {
 
 fn plan(place: Place) Plan {
     return switch (place) {
-        .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jet_ascend, .jet_descend, .reload, .grenade, .jump, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
+        .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jet_ascend, .jet_descend, .reload, .grenade, .jump, .use, .parry } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
@@ -741,6 +744,7 @@ const foot_spots = [_]FootSpot{
 
     .{ .b = .jet_ascend, .x = foot_fire_x + foot_column, .y = foot_fire_y - foot_row },
     .{ .b = .jet_descend, .x = foot_fire_x - foot_column, .y = foot_fire_y - foot_row },
+    .{ .b = .parry, .x = foot_fire_x + foot_ring + foot_column, .y = foot_fire_y - foot_row },
     .{ .b = .use, .x = foot_fire_x - foot_ring, .y = foot_fire_y + foot_row + foot_btn + foot_gap },
 
     .{ .b = .fire2, .x = foot_stick[0] + foot_aux, .y = foot_stick[1] + foot_aux, .anchor = .left },
@@ -847,6 +851,7 @@ fn offered(b: Button) bool {
         .aim => state.aims or state.guards,
         .reload => state.reloads,
         .grenade => state.nades,
+        .parry => (state.mode == .foot and state.parries) or (editing == .foot and parry.listed()),
         .jump => state.mode != .foot or (!state.dead and !state.jetpack) or editing == .foot,
         .jet_ascend => state.drone or (state.mode == .foot and !state.dead),
         .jet_descend => state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
@@ -1284,6 +1289,7 @@ pub const Touch = struct {
                     .reload => out.controls.reload = true,
                     .swap => out.controls.cycle = 1,
                     .grenade => out.controls.grenade = true,
+                    .parry => out.controls.parry = true,
                     .use => {
                         out.controls.enter = true;
                         out.controls.interact = true;
@@ -1698,6 +1704,7 @@ fn glyphFor(b: Button) art.Icon {
         .reload => .reload,
         .swap => .swap,
         .grenade => .grenade,
+        .parry => .parry,
         .jet_ascend => .rocket_up,
         .jet_descend => .rocket_down,
         .use => if (state.mode != .foot) .exit else if (state.pickup) .pickup else .enter,

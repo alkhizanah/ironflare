@@ -131,8 +131,8 @@ pub const Chrome = struct {
         return c.back.y + c.back.height / 2;
     }
 
-    pub fn headerMiddle(c: Chrome) f32 {
-        return c.card.y + 64.5 * c.s;
+    pub fn right(c: Chrome) f32 {
+        return c.card.x + c.card.width - (c.back.x - c.card.x);
     }
 };
 
@@ -150,6 +150,18 @@ pub fn chrome() Chrome {
 
 pub fn page(c: Chrome, a: f32) void {
     dialog(c.card, c.s, a);
+}
+
+pub fn openPage(c: Chrome, a: f32) void {
+    card(c.card, c.s, a);
+}
+
+pub fn headTab(c: Chrome, count: usize, i: usize, w: f32) rl.Rectangle {
+    const between = 4 * c.s;
+    const after: f32 = @floatFromInt(count - i);
+    const h = @round(54 * c.s);
+
+    return .{ .x = @round(c.right() + between - (w + between) * after), .y = @round(c.middle() - h / 2), .width = @round(w), .height = h };
 }
 
 pub fn dialog(r: rl.Rectangle, s: f32, a: f32) void {
@@ -226,7 +238,7 @@ pub fn slim(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Slim, a: f32) void 
 
     if (o.primary) {
         if (o.list) {
-            const edge = if (o.key.len > 0) end - 36 * s - keyWidth(o.key, s) else end - 36 * s;
+            const edge = if (o.key.len > 0) end - 46 * s - keyWidth(o.key, s) else end - 36 * s;
 
             for ([_]f32{ 50, 34, 18 }) |in| slash(edge - in * s, cy - 13 * s, 7 * s, 26 * s, -11 * s, fade(mix(kit.yellow, kit.navy, 0.34), a));
         }
@@ -244,7 +256,7 @@ pub fn slim(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Slim, a: f32) void 
     const mark: f32 = if (o.icon != null) 42 * s else 0;
     const chip_w: f32 = if (o.key.len > 0) keyWidth(o.key, s) else 0;
     const side: f32 = if (o.key.len > 0) chip_w + 14 * s else 0;
-    const room = r.width - mark - side - (if (o.list) @as(f32, 72) else 44) * s;
+    const room = r.width - mark - side - (if (o.list) @as(f32, 82) else 44) * s;
     const word = @min(slantedWidth(theme.bold, label, cap), room);
     const x = if (o.list) r.x + 34 * s else r.x + (r.width - mark - word - side) / 2;
 
@@ -253,7 +265,7 @@ pub fn slim(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Slim, a: f32) void 
     slanted(theme.bold, label, x + mark, cy, cap, room, color);
 
     if (o.key.len > 0) {
-        const kx = if (o.list) end - 28 * s - chip_w else x + mark + word + 14 * s;
+        const kx = if (o.list) end - 38 * s - chip_w else x + mark + word + 14 * s;
 
         _ = keyChip(kx, cy, s, o.key, if (o.primary) mix(kit.yellow, kit.navy, 0.5) else kit.line, a);
     }
@@ -335,7 +347,7 @@ pub fn slimWidth(s: f32, items: []const SlimItem) f32 {
         longest = @max(longest, mark + slantedWidth(theme.bold, item.label, 18 * s) + side);
     }
 
-    return @round(longest + 6 * unit() + 16 * s);
+    return @round(longest + 8 * unit() + 16 * s);
 }
 
 pub fn slimGap(s: f32) f32 {
@@ -515,7 +527,6 @@ pub fn selected(r: rl.Rectangle, s: f32, a: f32) void {
     shape(&warm, fade(mix(mix(kit.navy, kit.yellow, 0.18), kit.cream, 0.035), a));
     shape(&cool, fade(mix(mix(kit.navy, kit.yellow, 0.06), kit.cream, 0.015), a));
     shape(&.{ at(x0 + 10 * s, y1 - 4.5 * s), at(lower + 3 * s, y1 - 4.5 * s), at(lower, y1 - s), at(x0 + 10 * s, y1 - s) }, fade(kit.yellow, a));
-    shape(&.{ at(x1 - 9 * s, y0), at(x1 + s, y0), at(x1 + s, y0 + 9 * s) }, fade(mix(kit.navy, kit.yellow, 0.4), a));
     outline(Path.from(&whole), 3 * s, fade(kit.yellow, a));
 }
 

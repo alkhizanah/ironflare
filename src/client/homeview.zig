@@ -742,6 +742,8 @@ fn account(l: Layout, p: *Picker, a: f32) void {
 }
 
 fn rankMark(l: Layout, p: *Picker, a: f32) void {
+    if (!profile.signedIn()) return;
+
     const r = l.at(.{ .x = 41, .y = 195, .width = 176, .height = 103 }, false);
     const feel = theme.touched(theme.tag("home-rank", 0), r, false);
     if (feel.click) {
@@ -750,15 +752,24 @@ fn rankMark(l: Layout, p: *Picker, a: f32) void {
     }
 
     const card = &profile.card;
-    const known = profile.signedIn() and std.ascii.eqlIgnoreCase(shared.net.nameSlice(&card.name), net.nameText());
+    const known = std.ascii.eqlIgnoreCase(shared.net.nameSlice(&card.name), net.nameText());
     var buf: [16]u8 = undefined;
     const rank = if (known and card.rank != 0)
-        std.fmt.bufPrintSentinel(&buf, "#{d}", .{card.rank}, 0) catch "--"
+        std.fmt.bufPrintSentinel(&buf, "#{d}", .{card.rank}, 0) catch ""
     else
-        "--";
+        "Unranked";
     const size = theme.fitInk(theme.bold, rank, cap(theme.bold, 46 * l.scale), r.width);
     const tint = if (feel.hot or feel.sunk > 0) shine else cream;
 
+    const top = r.y + 9 * l.scale;
+    const foot = r.y + 94 * l.scale;
+    const face = theme.grow(.{ .x = r.x, .y = top, .width = @max(90 * l.scale, @min(r.width, theme.measure(theme.bold, rank, size) + 8 * l.scale)), .height = foot - top }, 14 * l.scale);
+    const by = 6 * l.scale;
+
+    slant.fill(slant.Path.from(&.{
+        pt(face.x + by, face.y),                            pt(face.x + face.width, face.y),  pt(face.x + face.width, face.y + face.height - by),
+        pt(face.x + face.width - by, face.y + face.height), pt(face.x, face.y + face.height), pt(face.x, face.y + by),
+    }), Paint.solid(fade(ink, 0.82 * a)));
     slant.italic(theme.body, "RANK", r.x, r.y + 14 * l.scale, cap(theme.body, 14 * l.scale), 0.11, fade(muted, a));
     slant.italic(theme.bold, rank, r.x, r.y + 57 * l.scale, size, 0.13, fade(tint, a));
     const line: rl.Rectangle = .{ .x = r.x, .y = r.y + 92 * l.scale, .width = 34 * l.scale, .height = 2 * l.scale };

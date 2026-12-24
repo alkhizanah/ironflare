@@ -27,7 +27,7 @@ pub const Picker = struct {
         const cy = c.middle() + reveal.dy;
         const h = @min(76 * s, @max(54 * s, if (v.touch) 9.2 * v.mm else 0));
         const width = 210 * s;
-        const x = c.card.x + c.card.width - 48 * s - 2 * h - width;
+        const x = c.right() + (h - 46 * s) / 2 - 2 * h - width;
         const a = reveal.a;
         frame.text(theme.bold, "Environment", x - 178 * s, cy, 18 * s, 160 * s, theme.fade(kit.muted, a));
 
