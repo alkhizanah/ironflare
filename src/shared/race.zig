@@ -67,6 +67,7 @@ pub const rejoin_back: f32 = 8;
 pub const rejoin_fade: f32 = 0.35;
 pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
+pub const flown_margin: f32 = 12;
 pub const sunk_depth: f32 = 1.5;
 pub const flight_limit: f32 = 4;
 pub const wall_give: f32 = 0.25;
@@ -206,6 +207,8 @@ pub const State = struct {
 
         car.pos.x -= out.x * push;
         car.pos.z -= out.z * push;
+
+        if (away > 0 and vehicle.jams(car, .{ .x = out.x * away, .z = out.z * away })) return;
 
         if (away > 0) vel = vel.sub(Vec3{ .x = out.x * away, .z = out.z * away });
 
@@ -616,17 +619,16 @@ fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
 
     if (racer.airborne > flight_limit) return true;
 
-    if (!car.grounded or car.rush.air != .none) return false;
-
+    const margin: f32 = if (car.grounded and car.rush.air == .none) astray_margin else flown_margin;
     const t = &route.track;
     const near = t.at(racer.hint);
 
-    if (@max(-racer.lateral - near.left, racer.lateral - near.width_right) <= astray_margin) return false;
+    if (@max(-racer.lateral - near.left, racer.lateral - near.width_right) <= margin) return false;
 
     const p = t.locate(car.pos);
     const o = t.at(p.index);
 
-    return @max(-p.lateral - o.left, p.lateral - o.width_right) > astray_margin;
+    return @max(-p.lateral - o.left, p.lateral - o.width_right) > margin;
 }
 
 fn rejoin(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
@@ -978,6 +980,51 @@ test "a head-on hit wrecks the car within one step" {
     try std.testing.expect(car.smash.on());
     try std.testing.expect(car.smash.age == 0);
     try std.testing.expect(car.smash.vel.flatLength() < before * 0.5);
+}
+
+test "a car never stops dead without a wreck" {
+    raceMap(.desert_race);
+
+    for ([_][3]f32{ .{ 775, 1, 0.79 }, .{ 863, 1, 0.79 }, .{ 775, 1, 1.1 }, .{ 775, -1, 0.45 } }) |run| {
+        var car = aimed(run[0], run[1], run[2], 20);
+
+        for (0..200) |_| {
+            const before = @sqrt(car.speed * car.speed + car.side * car.side);
+
+            vehicle.step(&car, .{ .throttle = 1 }, world.pieces, 1.0 / 60.0);
+
+            if (car.smash.on()) break;
+
+            const after = @sqrt(car.speed * car.speed + car.side * car.side);
+
+            try std.testing.expect(before < 15 or after > before * 0.4);
+        }
+    }
+}
+
+test "the race wall wrecks a car that hits it hard and only bends a soft hit" {
+    raceMap(.forest_race);
+
+    const sample = route.track.samples[40];
+
+    for ([_]f32{ 40, 8 }) |pace| {
+        var s: State = .{};
+        var car = vehicle.spawn(0, sample.pos.add(sample.right.scale(sample.wall_right - 0.5)), route.track.yawAt(40));
+
+        car.racing = true;
+        car.occupied = true;
+        car.pos.y = terrain.height(car.pos.x, car.pos.z);
+
+        const heading = sample.right;
+
+        car.yaw = std.math.atan2(heading.x, heading.z);
+        car.speed = pace;
+        s.racers[0].hint = 40;
+        s.fence(&s.racers[0], &car, 0);
+
+        try std.testing.expectEqual(pace > 26, car.smash.on());
+        if (!car.smash.on()) try std.testing.expect(@abs(car.speed) < 1);
+    }
 }
 
 test "a glancing hit scrapes along the rail without a wreck" {

@@ -621,6 +621,7 @@ const Contact = struct {
     pitch: f32,
     roll: f32,
     paved: bool,
+    feet: [4]f32 = @splat(0),
 };
 
 fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32) f32 {
@@ -632,6 +633,8 @@ fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32) f32 {
 
     return std.math.clamp(std.math.atan2(right.y - left.y, 0.9), -0.3, 0.3);
 }
+
+const bank_limit: f32 = 0.9;
 
 fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const s = v.spec();
@@ -653,18 +656,28 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const right_y = (fr.y + br.y) * 0.5;
     const mean = (front + back) * 0.5;
     const pitch = std.math.clamp(std.math.atan2(front - back, half_l * 2), -0.6, 0.6);
-    const roll = if (two) bank else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -0.5, 0.5);
+    const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
+    const steepest: f32 = if (v.racing and !road) bank_limit else 0.5;
+    const roll = if (two) bank else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -steepest, steepest);
     const rise = @tan(pitch) * half_l;
     const tilt = if (two) 0 else @tan(roll) * half_w;
     const lift = @max(@max(fl.y - (mean + rise - tilt), fr.y - (mean + rise + tilt)), @max(bl.y - (mean - rise - tilt), br.y - (mean - rise + tilt)));
-    const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
 
     return .{
         .y = mean + @max(lift, 0) * (if (v.racing and ramps.under(base.x, base.z)) @as(f32, 0.5) else 1),
         .pitch = pitch,
         .roll = roll,
         .paved = fl.piece or br.piece or road or terrain.current == .facility or terrain.current == .prism,
+        .feet = .{ fl.y, fr.y, bl.y, br.y },
     };
+}
+
+fn clearance(v: Vehicle, touch: Contact) f32 {
+    const s = v.spec();
+    const rise = @tan(v.ground_pitch) * s.length * 0.34;
+    const tilt = @tan(v.ground_roll) * s.width * 0.4;
+
+    return @max(@max(touch.feet[0] - rise + tilt, touch.feet[1] - rise - tilt), @max(touch.feet[2] + rise + tilt, touch.feet[3] + rise - tilt));
 }
 
 fn surfaceGrip(paved: bool) f32 {
@@ -884,6 +897,10 @@ fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bo
         const to = Vec3{ .x = v.pos.x + bent.x * c, .y = v.pos.y, .z = v.pos.z + bent.z * c };
 
         if (hull(pieces, v.*, to, dir_sign)) continue;
+
+        const lost = vel.sub(.{ .x = (vel.x * c - vel.z * sn) * c, .z = (vel.x * sn + vel.z * c) * c });
+
+        if (jams(v, lost)) return true;
 
         const fresh = v.scrape <= 0;
         const into = vel.flatLength() * @abs(sn);
@@ -1155,6 +1172,12 @@ fn crashes(v: *Vehicle, n: Vec3, into: f32, cause: smash.Cause) bool {
     return true;
 }
 
+pub fn jams(v: *Vehicle, lost: Vec3) bool {
+    const into = lost.flatLength();
+
+    return into > 1 and crashes(v, lost.scale(-1 / into), into, .wall);
+}
+
 fn mirror(v: *Vehicle) void {
     const s = &v.smash;
     const flat_x = Vec3{ .x = s.pose.z.z, .z = -s.pose.z.x };
@@ -1256,6 +1279,7 @@ fn touchdown(v: *Vehicle, perched: bool) bool {
 fn pushOut(v: *Vehicle) bool {
     const reach = v.spec().length * 0.35;
     const spots = [_]f32{ reach, 0, -reach, reach, 0, -reach };
+    const came = v.forward().scale(v.speed).add(v.right().scale(v.side));
     var clear: usize = 0;
 
     for (spots) |along| {
@@ -1278,6 +1302,14 @@ fn pushOut(v: *Vehicle) bool {
         if (crashes(v, n, into, .wall)) return true;
 
         const kept = vel.add(n.scale(into));
+        const lost = came.sub(kept);
+
+        if (smash.wrecks(came.flatLength(), lost.flatLength())) {
+            v.speed = came.dot(v.forward());
+            v.side = came.dot(v.right());
+
+            if (jams(v, lost)) return true;
+        }
 
         v.speed = kept.dot(v.forward());
         v.side = kept.dot(v.right());
@@ -1667,7 +1699,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             }
         }
 
-        if (v.racing and deflect(v, pieces, part, dir_sign)) break;
+        if (v.racing and deflect(v, pieces, part, dir_sign)) {
+            if (v.smash.on()) return;
+
+            break;
+        }
 
         const only_x = Vec3{ .x = v.pos.x + part.x, .y = v.pos.y, .z = v.pos.z };
         const only_z = Vec3{ .x = v.pos.x, .y = v.pos.y, .z = v.pos.z + part.z };
@@ -1676,12 +1712,20 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         if (@abs(part.x) > 1e-5 and !hull(pieces, v.*, only_x, dir_sign)) {
             v.pos.x = only_x.x;
             normal_speed = @max(normal_speed, @abs(vel.z));
+
+            if (jams(v, .{ .z = vel.z })) return;
+
             slideAlong(v, .{ .x = vel.x }, fwd, right, dt);
         } else if (@abs(part.z) > 1e-5 and !hull(pieces, v.*, only_z, dir_sign)) {
             v.pos.z = only_z.z;
             normal_speed = @max(normal_speed, @abs(vel.x));
+
+            if (jams(v, .{ .x = vel.x })) return;
+
             slideAlong(v, .{ .z = vel.z }, fwd, right, dt);
         } else {
+            if (jams(v, vel)) return;
+
             normal_speed = @max(normal_speed, vel.length());
             stopped = true;
         }
@@ -1770,10 +1814,13 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     if (v.grounded) {
         const was = v.ground_pitch;
         const hold: f32 = if (v.racing and ramps.under(v.pos.x, v.pos.z)) 32 else 12;
+        const follow: f32 = if (v.racing and !two and !touch.paved) 12 + 90 * @abs(touch.roll - v.ground_roll) else 12;
 
         v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * hold);
-        v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * 12);
+        v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * follow);
         v.rush.pitch_v = (v.ground_pitch - was) / dt;
+
+        if (v.racing and !two and !touch.paved) v.pos.y = @max(v.pos.y, clearance(v.*, touch));
     } else if (v.rush.air != .none) {
         rush.flightPitch(v, dt);
         v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 3);
@@ -1811,7 +1858,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     if (two) bikeLean(v, input, lat_accel, long_accel, mu, dt);
 
-    const tilted = @abs(v.pitch) > 0.45 or @abs(v.roll) > 0.6;
+    const tilted = @abs(v.pitch) > 0.45 or @abs(v.roll) > @as(f32, if (v.racing) bank_limit + 0.2 else 0.6);
     const slow = @abs(v.speed) < 0.6 and @abs(v.side) < 0.6;
 
     v.tilt_time = if (tilted and slow and v.grounded) v.tilt_time + dt else 0;
@@ -1976,7 +2023,22 @@ fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     if (!into_rail and !hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
         v.pos.x = next.x;
         v.pos.z = next.z;
+    } else if (v.racing and into_rail) {
+        const n = railNormal(next.x, next.z);
+        const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+        const kept = vel.sub(n.scale(@min(0, vel.dot(n))));
+
+        v.speed = kept.dot(v.forward()) * 0.97;
+        v.side = kept.dot(v.right()) * 0.97;
     } else {
+        const thrown = v.thrown;
+
+        if (jams(v, v.forward().scale(v.speed).add(v.right().scale(v.side)))) {
+            v.thrown = thrown;
+
+            return true;
+        }
+
         v.speed = 0;
         v.side = 0;
     }

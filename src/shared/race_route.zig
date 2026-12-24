@@ -257,6 +257,10 @@ fn findWalls(t: *Track) void {
         s.wall_right = wallAlong(s.*, 1);
     }
 
+    var standing: [max_samples][2]bool = undefined;
+
+    for (t.samples[0..n], 0..) |s, i| standing[i] = .{ s.wall_left > 0, s.wall_right > 0 };
+
     for (0..2) |side| {
         for (t.samples[0..n], 0..) |*s, i| {
             const own = if (side == 0) s.wall_left else s.wall_right;
@@ -327,6 +331,16 @@ fn findWalls(t: *Track) void {
 
         if (s.wall_left * bend_left > wall_bend) s.wall_left = 0;
         if (s.wall_right * bend_right > wall_bend) s.wall_right = 0;
+
+        if (!standing[i][0]) {
+            s.wall_left = 0;
+            s.reach_left = 0;
+        }
+
+        if (!standing[i][1]) {
+            s.wall_right = 0;
+            s.reach_right = 0;
+        }
     }
 }
 
@@ -401,4 +415,23 @@ test "oval route loads and projects" {
 
     try std.testing.expect(@abs(pr.distance - 40) < 1.5);
     try std.testing.expect(@abs(pr.lateral - 2) < 0.2);
+}
+
+test "a race wall only stands where the map has one" {
+    const before = terrain.current;
+
+    defer {
+        terrain.current = before;
+        load(current());
+    }
+
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |kind| {
+        terrain.current = kind;
+        load(current());
+
+        for (track.samples[0..track.count]) |s| {
+            if (s.wall_left > 0 or s.reach_left > 0) try std.testing.expect(wallAlong(s, -1) > 0);
+            if (s.wall_right > 0 or s.reach_right > 0) try std.testing.expect(wallAlong(s, 1) > 0);
+        }
+    }
 }
