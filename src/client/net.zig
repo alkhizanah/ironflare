@@ -169,6 +169,8 @@ var looks: [net.max_slots]u8 = @splat(net.none);
 var outfits: [net.max_slots]u16 = @splat(0);
 var seen_shots: [net.max_slots]u8 = @splat(0);
 var seen_deaths: [net.max_slots]u8 = @splat(0);
+const marked_for: f64 = 0.8;
+var marked_at: [net.max_slots]f64 = @splat(-10);
 var seen_health: [net.max_slots]@import("hitfeedback.zig").Health = @splat(.{});
 var known: [net.max_slots]bool = @splat(false);
 var my_deaths: u8 = 0;
@@ -1051,6 +1053,8 @@ pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
 
     const target: u8 = @intCast(index);
 
+    marked_at[index] = now();
+
     if (claim_count > 0) {
         const last = &claims[claim_count - 1];
 
@@ -1569,8 +1573,10 @@ fn applyOthers(g: *Game, dt: f32) void {
         }
 
         if (seen_health[i].update(now_e.hp, now_e.attacker, slot)) {
-            g.confirmHit();
-            b.flash = 0.12;
+            if (now() - marked_at[i] > marked_for) {
+                g.confirmHit();
+                b.flash = 0.12;
+            }
         }
 
         if (now_e.deaths != seen_deaths[i]) {
