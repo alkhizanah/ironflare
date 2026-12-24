@@ -65,6 +65,14 @@ pub fn shotLife(weapon: u8, plain: f32, len: f32) f32 {
     return if (style.shape == .pulse) travel(len) + bolt_fade else style.life;
 }
 
+pub const blast_life: f32 = 1.5;
+
+pub fn delay(weapon: u8, len: f32) f32 {
+    const style = of(weapon) orelse return 0;
+
+    return if (style.shape == .pulse) travel(len) else 0;
+}
+
 pub const mark_life: f32 = 2.6;
 
 pub fn markLife(weapon: u8, plain: f32, len: f32) f32 {

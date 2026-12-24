@@ -216,6 +216,7 @@ pub fn drive(g: *Game, c: *Controls) void {
     }
 
     if (!parry.stage.active) pinBot(g);
+    if (frame == warm) approach(g);
 
     c.* = .{};
 
@@ -284,6 +285,26 @@ pub fn drive(g: *Game, c: *Controls) void {
 
     if (inside(sways[0..sway_count], f)) |k| g.yaw = base_yaw + @sin(k * std.math.tau) * 0.35;
     if (inside(turns[0..turn_count], f)) |k| g.yaw = base_yaw + k * std.math.pi;
+}
+
+fn approach(g: *Game) void {
+    const t = std.c.getenv("DF_RECNEAR") orelse return;
+    const near = floats(1, std.mem.sliceTo(t, 0))[0];
+    const eye = g.player.eye();
+    const way = shared.math.lookDir(g.yaw, g.pitch);
+
+    const hit = shared.movement.raycast(shared.world.pieces, eye, way, 400) orelse {
+        std.debug.print("near: nothing solid\n", .{});
+
+        return;
+    };
+
+    const at = eye.add(way.scale(@max(0, hit.t - near)));
+    const ground = shared.terrain.height(at.x, at.z);
+
+    std.debug.print("near: hit {d:.1} m away, normal {d:.2} {d:.2} {d:.2}\n", .{ hit.t, hit.normal.x, hit.normal.y, hit.normal.z });
+    g.player.pos = .{ .x = at.x, .y = @max(g.player.pos.y, ground), .z = at.z };
+    g.prev_pos = g.player.pos;
 }
 
 fn pinBot(g: *Game) void {

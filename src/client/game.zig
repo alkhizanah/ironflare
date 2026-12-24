@@ -27,6 +27,7 @@ const parry = @import("parry.zig");
 const survival = @import("survival.zig");
 const sniper = @import("sniper.zig");
 const energy = @import("energy.zig");
+const surface = @import("surface.zig");
 const aimhold = @import("aimhold.zig");
 const mouselook = @import("mouselook.zig");
 const aimdebug = @import("aimdebug.zig");
@@ -259,6 +260,119 @@ pub const Tracer = struct {
     mine: bool = false,
 };
 
+pub const Mark = struct {
+    active: bool = false,
+    pos: Vec3 = .{},
+    normal: Vec3 = .{},
+    size: f32 = 0,
+    life: f32 = 0,
+    total: f32 = 0,
+    seed: f32 = 0,
+    gun: u8 = energy.bullet,
+    big: bool = false,
+    spots: [fine * fine][3]f16 = @splat(@splat(0)),
+    peel: u32 = 0,
+    raw: bool = false,
+
+    pub const fine = 6;
+    pub const coarse = 3;
+
+    pub fn across(m: Mark) usize {
+        return if (m.big) fine else coarse;
+    }
+
+    pub fn reach(m: Mark) f32 {
+        return if (m.big) @min(0.6, m.size * 0.16) else 0.05 + m.size * 0.2;
+    }
+
+    pub fn axes(m: Mark) [2]Vec3 {
+        const lean: Vec3 = if (@abs(m.normal.y) > 0.9) .{ .x = 1 } else math.up;
+        const flat = lean.cross(m.normal).normalize();
+        const rise = m.normal.cross(flat);
+        const turn = m.seed * std.math.tau;
+
+        return .{ flat.scale(@cos(turn)).add(rise.scale(@sin(turn))), rise.scale(@cos(turn)).sub(flat.scale(@sin(turn))) };
+    }
+
+    fn settle(m: *Mark) void {
+        const n = m.across();
+        const side = m.axes();
+        const depth = m.reach();
+
+        patch.gather(m.pos, side, m.normal, m.size * 0.5, depth);
+
+        for (m.spots[0 .. n * n], 0..) |*spot, i| {
+            const a = (@as(f32, @floatFromInt(i % n)) / @as(f32, @floatFromInt(n - 1)) - 0.5) * m.size;
+            const b = (@as(f32, @floatFromInt(i / n)) / @as(f32, @floatFromInt(n - 1)) - 0.5) * m.size;
+            var share: f32 = 1;
+            var out = under(a, b, depth);
+
+            if (out == null) {
+                var step: f32 = 0.5;
+
+                share = 0;
+
+                for (0..5) |_| {
+                    if (under(a * (share + step), b * (share + step), depth)) |rise| {
+                        share += step;
+                        out = rise;
+                    }
+
+                    step *= 0.5;
+                }
+            }
+
+            spot.* = .{ @floatCast(a * share), @floatCast(b * share), @floatCast(out orelse 0) };
+        }
+
+        if (!m.big) return;
+
+        const slot = &peels[(peeled + 1) % peels.len];
+
+        slot.stamp = 0;
+        slot.count = patch.cut(m.size * 0.5, &slot.quads);
+
+        if (slot.count == 0) return;
+
+        peeled += 1;
+        slot.stamp = peeled;
+        m.peel = peeled;
+    }
+
+    fn under(a: f32, b: f32, depth: f32) ?f32 {
+        return patch.rise(a, b, depth) orelse if (surface.ready() or patch.count > 0) null else 0;
+    }
+
+    pub fn skin(m: *const Mark) ?[]const [4][3]f16 {
+        const slot = &peels[m.peel % peels.len];
+
+        return if (m.peel > 0 and slot.stamp == m.peel) slot.quads[0..slot.count] else null;
+    }
+};
+
+const Peel = struct { stamp: u32 = 0, count: usize = 0, quads: [288][4][3]f16 = undefined };
+
+var patch: surface.Patch = .{};
+var peels: [16]Peel = @splat(.{});
+var peeled: u32 = 0;
+
+const Struck = struct { slot: ?u8 = null, jet: bool = false, beam: bool = false };
+
+const mark_stay: f32 = 15;
+
+fn markSize(gun: u8) f32 {
+    if (energy.of(gun)) |style| return 0.3 * style.mark;
+
+    return switch (weapons.specs[gun].class) {
+        .shotgun => 0.17,
+        .pistol, .smg => 0.2,
+        .sniper => 0.34,
+        else => 0.24,
+    };
+}
+
+pub const turn_rate: f32 = 26;
+
 pub const Impact = struct {
     active: bool = false,
     pos: Vec3 = .{},
@@ -283,6 +397,11 @@ pub const Explosion = struct {
     total: f32 = 0,
     fire: bool = false,
     fuel: bool = false,
+    gun: u8 = energy.bullet,
+
+    pub fn waiting(e: Explosion) bool {
+        return e.life > e.total;
+    }
 };
 
 pub const Popup = struct {
@@ -453,6 +572,8 @@ pub const Bot = struct {
     input: movement.Input = .{},
     dead: f32 = -1,
     flash: f32 = 0,
+    turn: f32 = 0,
+    pace: f32 = 0,
     anim: f32 = 0,
     shot: f32 = 0,
     life: f32 = 1,
@@ -475,6 +596,13 @@ pub const Bot = struct {
     way: ?Vec3 = null,
     way_key: usize = 0,
     way_at: u64 = 0,
+
+    pub fn wind(b: *Bot, dt: f32) void {
+        if (weapons.specs[b.weapon].spinup <= 0) return;
+
+        b.pace = if (b.shot > 0) @min(turn_rate, b.pace + turn_rate * 3 * dt) else @max(0, b.pace - turn_rate * dt);
+        b.turn = @mod(b.turn + b.pace * dt, std.math.tau);
+    }
 
     pub fn alive(b: Bot) bool {
         return b.active and b.dead < 0;
@@ -619,6 +747,7 @@ pub const View = struct {
     boom_clearance: f32 = 1,
     shoulder_sight: ?Game.SightHit = null,
     flight_camera: bool = false,
+    poise: Vec3 = .{},
 
     pub fn thirdPerson(v: View) bool {
         return v.flight_camera or thirdcam.visible(v.shoulder_distance);
@@ -631,7 +760,7 @@ pub const View = struct {
     pub fn shoulderWeaponAim(v: View) ?Vec3 {
         const sight = v.shoulder_sight orelse return null;
         const target = v.eye.add(v.shoulder).add(v.forward.scale(sight.distance));
-        const line = target.sub(v.muzzle);
+        const line = target.sub(v.poise);
 
         return if (line.dot(v.forward) > 0.1) line.normalize() else null;
     }
@@ -666,6 +795,7 @@ pub const Arsenal = struct {
     swing: f32 = 0,
     flash: f32 = 0,
     spin: f32 = 0,
+    turn: f32 = 0,
     idle: f32 = 0,
     chill: f32 = 0,
     burst_left: u8 = 0,
@@ -798,6 +928,7 @@ pub const Game = struct {
     tracers: Pool(Tracer, 64) = .{},
     stream: energy.Stream = .{},
     impacts: Pool(Impact, 48) = .{},
+    marks: Pool(Mark, 160) = .{},
     shards: Pool(Impact, 16) = .{},
     explosions: Pool(Explosion, 16) = .{},
     popups: Pool(Popup, 32) = .{},
@@ -1165,6 +1296,12 @@ pub const Game = struct {
         return if (o.alive() and !o.remote) o.body.center() else null;
     }
 
+    fn botBurst(g: *Game, from: usize, at: Vec3, muzzle: Vec3, direct: ?u8) void {
+        g.blast_by = @intCast(from);
+        g.laserBurst(g.bots.items[from].weapon, at, muzzle, weapons.bot_blast, .{ .slot = direct });
+        g.blast_by = local_owner;
+    }
+
     fn botHurtBot(g: *Game, vi: usize, amount: f32, from: usize) void {
         const v = &g.bots.items[vi];
 
@@ -1399,8 +1536,10 @@ pub const Game = struct {
             }
         }
 
-        const muzzle = if (flight_camera or boom > 0.5)
-            eye.add(right.scale(0.22)).add(up.scale(-0.12)).add(forward.scale(0.75))
+        const from_behind = flight_camera or boom > 0.5;
+        const poise = eye.add(right.scale(0.22)).add(up.scale(-0.12)).add(forward.scale(0.75));
+        const muzzle = if (from_behind)
+            (if (feel.body_muzzle) |m| eye.add(m) else poise)
         else if (feel.muzzle_seen) |m|
             eye.add(right.scale(m.x)).add(up.scale(m.y)).add(forward.scale(m.z))
         else
@@ -1412,6 +1551,7 @@ pub const Game = struct {
             .right = right,
             .up = up,
             .muzzle = muzzle,
+            .poise = poise,
             .steady = steady,
             .shoulder = shoulder,
             .shoulder_distance = shoulder_distance,
@@ -1469,6 +1609,7 @@ pub const Game = struct {
         g.scald(dt);
         g.tracers.age(dt);
         g.impacts.age(dt);
+        g.ageMarks(dt);
         g.shards.age(dt);
         g.explosions.age(dt);
         g.popups.age(dt);
@@ -1661,6 +1802,9 @@ pub const Game = struct {
         a.kick = @max(0, a.kick - dt * 8);
         a.swing = @max(0, a.swing - dt);
         a.flash = @max(0, a.flash - dt);
+
+        if (a.spec().spinup > 0) a.turn = @mod(a.turn + turn_rate * dt * a.spin / a.spec().spinup, std.math.tau);
+
         a.throw_cd = @max(0, a.throw_cd - dt);
         a.shown = @max(0, a.shown - dt);
 
@@ -1943,8 +2087,11 @@ pub const Game = struct {
             }
 
             const end = v.eye.add(dir.scale(limit));
+            const landed = struck != null or jet_hit != null or car_hit != null or wall_hit != null;
 
             if (aimdebug.on and pellet == 0) aimdebug.impact(dir, end);
+
+            defer if (pellet == 0 and landed) g.laserBurst(gun, v.eye.add(dir.scale(@max(0, limit - 0.2))), v.muzzle, damage / spec.damage, .{ .slot = if (struck) |hit| @intCast(hit.index) else null, .jet = struck == null and jet_hit != null });
 
             const far = if (spec.pierce > 0 and struck != null) v.eye.add(dir.scale(cover_t)) else end;
 
@@ -1957,18 +2104,18 @@ pub const Game = struct {
 
                 if (spec.burn > 0) g.ignite(hit.index, spec.burn);
 
-                if (spec.pierce > 0) g.pierceOn(v.eye, dir, limit, cover_t, spec, damage, if (car_hit != null or jet_hit != null) null else if (wall_hit) |h| h.normal else null, gun);
-            } else if (wall_hit != null or jet_hit != null) {
+                if (spec.pierce > 0) g.pierceOn(v.eye, dir, limit, cover_t, spec, damage, if (car_hit != null or jet_hit != null) null else wall_hit, gun);
+            } else if (wall_hit != null or jet_hit != null or car_hit != null) {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
                 } else {
-                    g.impacts.spawn(.{ .pos = end, .life = energy.markLife(gun, 1.6, limit), .seed = g.rand(), .gun = gun, .normal = if (wall_hit) |h| h.normal else .{} });
+                    g.land(end, if (jet_hit != null or car_hit != null) null else wall_hit, dir, gun, 1.6, limit);
                 }
             }
         }
     }
 
-    fn pierceOn(g: *Game, eye: Vec3, dir: Vec3, first: f32, cover: f32, spec: weapons.Spec, damage: f32, normal: ?Vec3, gun: u8) void {
+    fn pierceOn(g: *Game, eye: Vec3, dir: Vec3, first: f32, cover: f32, spec: weapons.Spec, damage: f32, wall: ?shared.geom.Hit, gun: u8) void {
         var at = first + 0.8;
         var left = spec.pierce;
 
@@ -1981,7 +2128,7 @@ pub const Game = struct {
             at = reach + 0.8;
         }
 
-        if (normal) |n| g.impacts.spawn(.{ .pos = eye.add(dir.scale(cover)), .life = energy.markLife(gun, 1.6, cover), .seed = g.rand(), .gun = gun, .normal = n });
+        if (wall) |w| g.land(eye.add(dir.scale(cover)), w, dir, gun, 1.6, cover);
     }
 
     fn ignite(g: *Game, index: usize, total: f32) void {
@@ -2697,14 +2844,206 @@ pub const Game = struct {
 
     pub fn explode(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32) void {
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.8, .total = 1.8 });
-        driving.splash(g, at, radius, damage);
-        air.splash(g, at, radius, damage);
+        g.scorch(at, radius, energy.bullet);
+        g.explodeAround(at, radius, damage, knockback, .{});
+    }
+
+    pub fn laserBlast(g: *Game, gun: u8, at: Vec3, from: Vec3) void {
+        if (atBorder(at)) return;
+
+        const spec = weapons.specs[gun];
+        const total = energy.blast_life;
+
+        g.explosions.spawn(.{ .pos = at, .radius = spec.splash, .life = total + energy.delay(gun, from.distance(at)), .total = total, .gun = gun });
+        g.scorch(at, spec.splash, gun);
+    }
+
+    pub fn land(g: *Game, hit: Vec3, wall: ?shared.geom.Hit, way: Vec3, gun: u8, life: f32, len: f32) void {
+        const seed = g.rand();
+        var at = hit;
+        var normal: Vec3 = .{};
+        var marked = false;
+
+        if (wall) |w| {
+            normal = w.normal;
+
+            if (shown(hit.sub(way.scale(len)), way, len, 250, if (w.skin == .open) null else .{ .t = len, .normal = w.normal })) |spot| {
+                at = hit.add(way.scale(spot.t - len));
+                normal = spot.normal;
+                marked = true;
+            }
+        }
+
+        g.impacts.spawn(.{ .pos = at, .life = energy.markLife(gun, life, len), .seed = seed, .gun = gun, .normal = normal });
+
+        if (marked) g.brand(.{ .pos = at, .normal = normal, .size = markSize(gun), .life = mark_stay + energy.delay(gun, len), .total = mark_stay, .seed = seed, .gun = gun });
+    }
+
+    fn shown(from: Vec3, way: Vec3, solid: f32, reach: f32, wall: ?surface.Spot) ?surface.Spot {
+        const back = @max(0, solid - 0.1);
+        const start = from.add(way.scale(back));
+        const deep = if (shared.terrain.raycast(start, way, reach - back)) |t| back + t else null;
+        const ground = if (deep) |t| (if (outside(from.add(way.scale(t)))) null else deep) else null;
+        const seen = if (surface.ready()) surface.trace(from, way, ground orelse reach) else if (atBorder(from.add(way.scale(solid)))) null else wall;
+
+        if (seen) |spot| if (ground == null or spot.t <= ground.? + 0.02) return spot;
+
+        const t = ground orelse return null;
+        const at = from.add(way.scale(t));
+
+        return .{ .t = t, .normal = shared.terrain.normal(at.x, at.z) };
+    }
+
+    fn brand(g: *Game, mark: Mark) void {
+        if (submerged(mark.pos) or mark.pos.distance(g.player.eye()) > 95) return;
+
+        var made = mark;
+
+        if (made.big) made.raw = true else made.settle();
+
+        g.marks.spawn(made);
+    }
+
+    pub fn ageMarks(g: *Game, dt: f32) void {
+        var free = true;
+
+        g.marks.age(dt);
+
+        for (&g.marks.items) |*m| {
+            if (!m.active or !m.raw or !free) continue;
+
+            m.settle();
+            m.raw = false;
+            free = false;
+        }
+    }
+
+    fn outside(at: Vec3) bool {
+        return @max(@abs(at.x), @abs(at.z)) > shared.terrain.half;
+    }
+
+    fn atBorder(at: Vec3) bool {
+        return @max(@abs(at.x), @abs(at.z)) > shared.terrain.half - 0.3;
+    }
+
+    fn submerged(at: Vec3) bool {
+        const level = shared.terrain.waterSurface(at.x, at.z) orelse return false;
+
+        return at.y <= level + 0.03;
+    }
+
+    fn scorch(g: *Game, at: Vec3, radius: f32, gun: u8) void {
+        const probes = [_]Vec3{ math.up.neg(), .{ .x = 1 }, .{ .x = -1 }, .{ .z = 1 }, .{ .z = -1 }, math.up };
+        const back: f32 = 0.4;
+        const reach = back + @max(0.7, radius * 0.45);
+        var made: [probes.len]Mark = undefined;
+        var count: usize = 0;
+
+        probing: for (probes) |way| {
+            var from = at.sub(way.scale(back));
+            var line = way;
+            const wall: ?surface.Spot = if (surface.ready()) null else if (movement.raycast(pieces, from, way, reach)) |w| (if (w.skin == .open) null else .{ .t = w.t, .normal = w.normal }) else null;
+            var spot = shown(from, way, 0, reach, wall) orelse continue;
+
+            if (spot.t <= 0 or spot.normal.dot(way) > -0.3) continue;
+
+            if (surface.ready() and spot.normal.dot(way) > -0.97) {
+                const inward = spot.normal.neg();
+                const start = at.sub(inward.scale(back));
+
+                if (shown(start, inward, 0, reach, null)) |nearer| if (nearer.t > 0 and nearer.normal.dot(spot.normal) > 0.6) {
+                    from = start;
+                    line = inward;
+                    spot = nearer;
+                };
+            }
+
+            const mark: Mark = .{ .pos = from.add(line.scale(spot.t)), .normal = spot.normal, .size = @min(radius * 1.15, @as(f32, if (spot.normal.y > 0.6) 9 else 3.4)), .life = mark_stay, .total = mark_stay, .seed = g.rand(), .gun = gun, .big = true };
+
+            for (made[0..count]) |m| {
+                if (m.normal.dot(mark.normal) > 0.8 and @abs(m.pos.sub(mark.pos).dot(mark.normal)) < 0.4) continue :probing;
+            }
+
+            made[count] = mark;
+            count += 1;
+            g.brand(mark);
+        }
+    }
+
+    pub fn landsAt(g: *const Game, shooter: usize, from: Vec3, way: Vec3, reach: f32, solid: bool) ?f32 {
+        var best = reach;
+        var landed = solid;
+
+        for (g.bots.items, 0..) |b, i| {
+            if (i == shooter or !b.alive() or !hostileSlot(shooter, i)) continue;
+
+            best = geom.raySphere(from, way, best, b.body.center(), 0.6) orelse continue;
+            landed = true;
+        }
+
+        if (g.dead <= 0 and hostileSlot(shooter, you)) if (geom.raySphere(from, way, best, g.player.center(), 0.6)) |t| {
+            best = t;
+            landed = true;
+        };
+
+        return if (landed) best else null;
+    }
+
+    pub fn laserVisual(g: *Game, shooter: usize, gun: u8, at: Vec3, from: Vec3) void {
+        if (atBorder(at)) return;
+
+        const spec = weapons.specs[gun];
+
+        g.laserBlast(gun, at, from);
+        g.blastShake(at, spec.splash);
+        g.feelBlast(at, spec.splash);
+
+        if (g.dead > 0 or !hostileSlot(shooter, you)) return;
+
+        driving.splash(g, at, spec.splash, spec.blast * (if (g.bots.items[shooter].human) @as(f32, 1) else weapons.bot_blast));
+
+        if (driving.driving() or air.flying()) return;
+
+        g.shove(at, spec.splash, spec.knockback);
+    }
+
+    fn shove(g: *Game, at: Vec3, radius: f32, knockback: f32) void {
+        const center = g.player.center();
+        const f = weapons.splashFalloff(center.distance(at), radius);
+
+        if (f <= 0) return;
+
+        var dir = center.sub(at).normalize();
+
+        if (dir.length() < 0.5) dir = math.up;
+
+        movement.launch(&g.player, dir.scale(knockback * f * 1.15).add(.{ .y = knockback * f * 0.55 }));
+    }
+
+    fn laserBurst(g: *Game, gun: u8, at: Vec3, from: Vec3, power: f32, struck: Struck) void {
+        const spec = weapons.specs[gun];
+
+        if (spec.blast <= 0 or atBorder(at)) return;
+
+        g.laserBlast(gun, at, from);
+        g.explodeAround(at, spec.splash, spec.blast * power, spec.knockback, .{ .slot = struck.slot, .jet = struck.jet, .beam = true });
+    }
+
+    fn explodeAround(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32, struck: Struck) void {
+        const bots_beam = struck.beam and g.blast_by != local_owner;
+        const harmless = bots_beam and !hostileSlot(g.blast_by, you);
+
+        if (!harmless) {
+            driving.splash(g, at, radius, damage);
+
+            if (!struck.jet) air.splash(g, at, radius, damage);
+        }
 
         g.feelBlast(at, radius);
         g.blastShake(at, radius);
 
         for (g.bots.items, 0..) |d, i| {
-            if (!d.alive()) continue;
+            if (!d.alive() or struck.slot == @as(u8, @intCast(i))) continue;
 
             const f = weapons.splashFalloff(d.chest().distance(at), radius + 0.5);
 
@@ -2720,17 +3059,18 @@ pub const Game = struct {
         const center = g.player.center();
         const f = weapons.splashFalloff(center.distance(at), radius);
 
-        if (f <= 0) return;
+        if (f <= 0 or harmless) return;
 
         var dir = center.sub(at).normalize();
 
+        if (bots_beam and dir.length() > 0.5 and movement.raycast(pieces, at, dir, center.distance(at)) != null) return;
         if (dir.length() < 0.5) dir = math.up;
 
         movement.launch(&g.player, dir.scale(knockback * f * 1.15).add(.{ .y = knockback * f * 0.55 }));
 
         if (g.blast_by == local_owner) return g.hurt(damage * f * 0.12, at);
 
-        if (!hostileSlot(g.blast_by, you)) return;
+        if (struck.slot == you or !hostileSlot(g.blast_by, you)) return;
 
         g.hit_by = g.blast_by;
         g.hurt(damage * f * botDamage(), at);
@@ -2781,6 +3121,7 @@ pub const Game = struct {
 
     fn fireballBlast(g: *Game, at: Vec3, radius: f32, push: f32) void {
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 2.0, .total = 2.0, .fire = true });
+        g.scorch(at, radius, energy.bullet);
         g.blastShake(at, radius);
         g.feelBlast(at, radius);
 
@@ -3254,6 +3595,7 @@ pub const Game = struct {
         const life: f32 = if (fire) 2.0 else 1.8;
 
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = life, .total = life, .fire = fire });
+        g.scorch(at, radius, energy.bullet);
         g.blastShake(at, radius);
         g.feelBlast(at, radius);
 
@@ -3271,15 +3613,7 @@ pub const Game = struct {
             return;
         }
 
-        const f = weapons.splashFalloff(center.distance(at), radius);
-
-        if (f <= 0) return;
-
-        var dir = center.sub(at).normalize();
-
-        if (dir.length() < 0.5) dir = math.up;
-
-        movement.launch(&g.player, dir.scale(knockback * f * 1.15).add(.{ .y = knockback * f * 0.55 }));
+        g.shove(at, radius, knockback);
     }
 
     fn botWeapon(g: *Game) u8 {
@@ -3376,6 +3710,7 @@ pub const Game = struct {
             if (b.remote) continue;
 
             b.flash = @max(0, b.flash - dt);
+            b.wind(dt);
             b.shot = @max(0, b.shot - dt);
             b.anim += dt;
 
@@ -3645,8 +3980,12 @@ pub const Game = struct {
                         g.hit_by = @intCast(bot_i);
                         g.hurt(amount, muzzle);
                     } else g.botHurtBot(b.foe, amount, bot_i);
+
+                    if (pellet == 0) g.botBurst(bot_i, end, muzzle, b.foe);
                 } else if (wall != null) {
-                    g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = energy.markLife(b.weapon, 1.2, reach), .seed = g.rand(), .gun = b.weapon, .normal = if (wall) |h| h.normal else .{} });
+                    g.land(muzzle.add(shot_dir.scale(reach)), wall, shot_dir, b.weapon, 1.2, reach);
+
+                    if (pellet == 0) g.botBurst(bot_i, muzzle.add(shot_dir.scale(@max(0, reach - 0.2))), muzzle, null);
                 }
             }
         }

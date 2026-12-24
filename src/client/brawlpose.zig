@@ -57,6 +57,7 @@ const State = struct {
     at: Vec3 = .{},
     origin: Vec3 = .{},
     chest: Vec3 = .{},
+    turn: f32 = 0,
     body_age: f32 = 9,
     joints: [joint_count]Vec3 = @splat(.{}),
     wrap: Wrap = .{},
@@ -394,6 +395,13 @@ pub fn update(field: *const rules.Field, cars: []const vehicle.Vehicle, ahead: f
 
         s.at = cars[i].prev.lerp(cars[i].pos, alpha);
         s.body_age += dt;
+
+        if (i >= field.fighters.len) continue;
+
+        const f = field.fighters[i];
+        const spinup = if (f.tool.gun()) rules.gunSpec(f.tool).spinup else 0;
+
+        if (spinup > 0) s.turn = @mod(s.turn + @import("game.zig").turn_rate * dt * f.spin / spinup, std.math.tau);
     }
 
     for (&sparks) |*p| {
@@ -681,6 +689,10 @@ fn handle(s: *State, car: vehicle.Vehicle, tool: rules.Tool, job: Job, out: *rid
 
     out.arms[free] = .{ .weight = reach, .target = target, .pole = .{ .x = if (shoulder.x > 0) 0.7 else -0.7, .y = -0.75, .z = -0.15 }, .grip = held.basis.y };
     out.head[1] += 0.24 * reach;
+}
+
+pub fn barrelTurn(slot: usize) f32 {
+    return if (slot < states.len) states[slot].turn else 0;
 }
 
 pub fn work(slot: usize) ?Work {

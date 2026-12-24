@@ -1873,7 +1873,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 continue;
             }
 
+            render.barrel_turn = b.turn;
+            defer render.barrel_turn = 0;
+
             render.drawGunBare(r, models, arts, b.weapon, origin, gun, 1, level == 0);
+
+            if (r.phase == .main and i == g.bots.items.len) render.own_muzzle = origin.add(weaponOffset(gun, render.muzzleOf(arts[b.weapon], shared.weapons.specs[b.weapon])));
         }
     }
 }

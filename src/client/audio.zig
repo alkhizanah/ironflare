@@ -1717,10 +1717,14 @@ fn padWhoosh(pos: ?Vec3) void {
 
 fn blasts(g: *const Game) void {
     for (g.explosions.items, 0..) |e, i| {
-        const fresh = e.active and (!mem.blast[i] or e.pos.distance(mem.blast_pos[i]) > 0.01);
+        const sounding = e.active and !e.waiting();
+        const fresh = sounding and (!mem.blast[i] or e.pos.distance(mem.blast_pos[i]) > 0.01);
 
         if (fresh and e.radius >= 0.6) {
-            if (e.fire) {
+            if (energy.of(e.gun) != null) {
+                at(.boom_big, e.pos, 0.55 + e.radius * 0.09, 45, 0.08);
+                at(.boom2, e.pos, 0.75, 35, 0.14);
+            } else if (e.fire) {
                 at(.fire_blast, e.pos, 1, 30, 0.1);
             } else if (e.radius >= 5) {
                 at(.boom_big, e.pos, 1, 45, 0.08);
@@ -1730,7 +1734,7 @@ fn blasts(g: *const Game) void {
             }
         }
 
-        mem.blast[i] = e.active;
+        mem.blast[i] = sounding;
         mem.blast_pos[i] = e.pos;
     }
 }

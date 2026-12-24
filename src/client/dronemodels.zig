@@ -219,7 +219,7 @@ fn readHubs(dir: []const u8, name: []const u8, a: *Art) void {
 }
 
 pub fn load(kind: Kind) void {
-    const i = @intFromEnum(kind);
+    const i = @backingInt(kind);
 
     if (tried[i]) return;
 
@@ -304,11 +304,11 @@ pub fn fromCode(c: u8) Kind {
 }
 
 pub fn ready(kind: Kind) bool {
-    return arts[@intFromEnum(kind)].bodies[0] != null;
+    return arts[@backingInt(kind)].bodies[0] != null;
 }
 
 pub fn radius(kind: Kind) f32 {
-    return arts[@intFromEnum(kind)].radius;
+    return arts[@backingInt(kind)].radius;
 }
 
 fn single(model: rl.Model, i: usize) rl.Model {
@@ -326,7 +326,7 @@ fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: *cons
 }
 
 pub fn draw(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, lod: usize) void {
-    const a = &arts[@intFromEnum(kind)];
+    const a = &arts[@backingInt(kind)];
     const body = a.bodies[@min(lod, 2)] orelse a.bodies[0] orelse return;
 
     gfx.car_look = .{ 1, 1, 1, 1 };
@@ -350,6 +350,41 @@ pub fn draw(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, lod: us
         const hub = at.add(b.x.scale(h.x)).add(b.y.scale(h.y)).add(b.z.scale(h.z));
 
         drawPart(r, single(rotors, i), mesh.transform(hub, blade, 1), &a.maps);
+    }
+}
+
+const Mount = struct { up: f32, back: f32, tilt: f32 };
+
+fn mountOf(kind: Kind) Mount {
+    return switch (kind) {
+        .heavy => .{ .up = 0.09, .back = 0.2, .tilt = 0.1 },
+        .lite => .{ .up = 0.06, .back = 0.22, .tilt = 0.19 },
+        .kamikaze => .{ .up = 0.08, .back = 0.22, .tilt = 0.16 },
+    };
+}
+
+pub fn drawMounted(r: *gfx.Renderer, kind: Kind, eye: Vec3, look: Basis, spin: f32) void {
+    const a = &arts[@backingInt(kind)];
+
+    if (a.hub_count == 0) return;
+
+    const m = mountOf(kind);
+    var front = a.hubs[0];
+
+    for (a.hubs[1..a.hub_count]) |h| {
+        if (h.z < front.z) front = h;
+    }
+
+    const b: Basis = .{ .x = look.x, .y = rotate(look.y, look.x, -m.tilt), .z = rotate(look.z, look.x, -m.tilt) };
+    const seat = b.y.scale(front.y + m.up).add(b.z.scale(front.z + m.back));
+
+    const at = eye.sub(seat);
+
+    draw(r, kind, at, b, spin, if (assets.mobile) 1 else 0);
+
+    if (drawn_count < drawn.len) {
+        drawn[drawn_count] = .{ .kind = kind, .at = at, .b = b };
+        drawn_count += 1;
     }
 }
 
@@ -395,7 +430,7 @@ pub fn drawWorld(r: *gfx.Renderer, kind: Kind, at: Vec3, b: Basis, spin: f32, ey
 pub const Prop = struct { at: Vec3, r: f32 };
 
 pub fn props(d: Drawn, out: *[4]Prop) usize {
-    const a = &arts[@intFromEnum(d.kind)];
+    const a = &arts[@backingInt(d.kind)];
 
     if (a.prop_r <= 0) return 0;
 
@@ -407,7 +442,7 @@ pub fn props(d: Drawn, out: *[4]Prop) usize {
 }
 
 pub fn strips(d: Drawn, out: *[4]Vec3) usize {
-    const a = &arts[@intFromEnum(d.kind)];
+    const a = &arts[@backingInt(d.kind)];
 
     for (a.glow[0..a.glow_count], 0..) |g, k| {
         out[k] = d.at.add(d.b.x.scale(g.x)).add(d.b.y.scale(g.y)).add(d.b.z.scale(g.z));

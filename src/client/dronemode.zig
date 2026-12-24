@@ -253,6 +253,7 @@ pub fn update(g: *Game, dt: f32) void {
     g.impacts.age(dt);
     g.shards.age(dt);
     g.explosions.age(dt);
+    g.ageMarks(dt);
     g.popups.age(dt);
     g.trails.age(dt);
     g.puffs.age(dt);
@@ -376,5 +377,7 @@ pub fn drawBody(r: *gfx.Renderer, g: *const Game, v: View) void {
 
     const pos = state.prev.lerp(state.pos, alpha);
 
-    if (chase or orbit != null) dronemodels.drawWorld(r, kind, pos, dronemodels.basis(state), spin, v.eye);
+    if (chase or orbit != null) return dronemodels.drawWorld(r, kind, pos, dronemodels.basis(state), spin, v.eye);
+
+    if (r.phase == .main and watch == null) dronemodels.drawMounted(r, kind, v.eye, .{ .x = v.right, .y = v.up, .z = v.forward.neg() }, spin);
 }

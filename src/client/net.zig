@@ -1605,6 +1605,7 @@ fn applyOthers(g: *Game, dt: f32) void {
         b.max_hp = 100;
         b.anim += dt;
         b.flash = @max(0, b.flash - dt);
+        b.wind(dt);
         b.shot = @max(0, b.shot - dt);
 
         if (a.flags & net.EntFlag.alive == 0) {
@@ -1630,6 +1631,10 @@ fn applyOthers(g: *Game, dt: f32) void {
                 b.shot = 0.12;
 
                 g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = energy.shotLife(b.weapon, 0.07, reach), .gun = b.weapon });
+
+                if (spec.fire == .hitscan) if (wall) |w| g.land(muzzle.add(aim.scale(reach)), w, aim, b.weapon, 1.2, reach);
+
+                if (spec.blast > 0) if (g.landsAt(i, muzzle, aim, reach, wall != null)) |t| g.laserVisual(i, b.weapon, muzzle.add(aim.scale(@max(0, t - 0.2))), muzzle);
             }
         }
     }

@@ -28,7 +28,7 @@ pub const near_plane: f32 = 0.08;
 pub var sharpen_amount: f32 = 0.22;
 pub var vm_near: f32 = 0.02;
 pub var vm_hip: f32 = 0;
-pub const vm_hip_fovy_default: f32 = 62;
+pub const vm_hip_fovy_default: f32 = 54;
 pub var vm_hip_fovy: f32 = vm_hip_fovy_default;
 pub var vm_place: usize = 1;
 
@@ -2529,6 +2529,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#if defined(ROADSIDE) && !defined(NO_AIR_FOG) && !defined(FXSW)
     \\    // With aerial fog, keep the shadow result live only across direct light.
     \\#define LATE_ROADSIDE_SHADOW
+    \\#elif defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
+    \\    float heldSun = staticVary(dist);
+    \\    float vis = ndl <= 0.0 ? 1.0 : (heldSun <= 0.0 ? 0.0 : min(dynVary(), heldSun));
     \\#else
     \\    float vis = sunShadow(n, sway > 0.0 ? max(ndl0 + 0.15, 0.0) : ndl, dist);
     \\#endif
@@ -2613,7 +2616,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\    const float held = 1.0;
-    \\    float heldFill = 1.0 + 1.3 * (1.0 - staticVary(dist));
+    \\    float heldFill = 1.0 + 1.3 * (1.0 - heldSun);
     \\    amb *= heldFill;
     \\#elif defined(HELD_LOOK)
     \\    float held = max(step(0.5, gunMr), step(0.5, skinned)) * step(dist, 1.6);
@@ -2623,6 +2626,17 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float heldFill = 1.0 + 1.3 * held * (1.0 - staticVary(dist));
     \\    amb *= heldFill;
     \\#endif
+    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\#ifdef VIEWMODEL_GUN
+    \\    const float steel = 1.0;
+    \\#else
+    \\    float steel = held * step(0.5, gunMr);
+    \\#endif
+    \\    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    \\    float airLum = dot(irrSH[0], luma);
+    \\    vec3 airHue = mix(vec3(1.0), irrSH[0] / max(airLum, 0.0001), 0.35);
+    \\    amb = mix(amb, airHue * dot(amb, luma), 0.85 * steel) * (1.0 + steel * (0.35 * n.y - 0.05));
+    \\#endif
     \\    amb *= bounceOcc;
     \\    float lift = 0.022 - 0.022 * matteAsphalt;
     \\#ifdef LATE_ROADSIDE_SHADOW
@@ -2630,6 +2644,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float key = ndl * vis * micro * micro;
     \\#endif
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
+    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\    sunL = mix(sunL, vec3(dot(sunL, luma)), 0.32 * steel);
+    \\#endif
     \\#if defined(SUBURB_DECOR) || (defined(CHUNK_LIT) && defined(NO_RAIN))
     \\    // Dry structure and roadside draws bind non-metallic, unit-rough
     \\    // materials. Asphalt and paint have their own draws.
@@ -2728,9 +2745,6 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float a = rough * rough;
     \\#endif
     \\    float a2 = a * a;
-    \\#ifdef HELD_LOOK
-    \\    float steel = held * step(0.5, gunMr);
-    \\#endif
     \\#ifdef VIEWMODEL_GUN
     \\    vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.03, 0.031, 0.033)), mtl);
     \\#elif defined(LIT_LEAF) || defined(LIT_PROP) || defined(PROP_SURFACE)
@@ -2816,7 +2830,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
     \\#endif
     \\#endif
-    \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (open * max(lightLook.z, 0.0));
+    \\        vec3 mirror = reflectedSky(normalize(mix(r, n, a)), rough);
+    \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
+    \\        mirror = mix(mirror, airHue * dot(mirror, luma), 0.8 * steel);
+    \\#endif
+    \\        envSpec = mirror * fss * (open * max(lightLook.z, 0.0));
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
     \\        vec2 ahead = -v.xz * inversesqrt(max(dot(v.xz, v.xz), 0.0001));
     \\        vec2 flank = vec2(-ahead.y, ahead.x);
@@ -2825,12 +2843,17 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        float top = smoothstep(0.30 + wide, 0.30 - min(wide, 0.30), abs(dot(seenBy, vec3(0.0, 0.18, -0.984)))) * smoothstep(0.35 - 0.5 * a, 0.75, seenBy.y);
     \\        float left = smoothstep(0.84 - 0.5 * a, 0.97, dot(seenBy, vec3(-0.80, 0.42, 0.43)));
     \\        float right = smoothstep(0.86 - 0.5 * a, 0.98, dot(seenBy, vec3(0.86, 0.30, 0.41)));
-    \\        vec3 lamp = (irrSH[0] + sunL * (0.10 + 0.16 * vis)) * (2.6 * top + 1.9 * left + 1.4 * right) / (1.0 + 2.2 * a);
+    \\        float sunSide = dot(sunDir.xz, flank);
+    \\        vec2 facing = vec2(seenBy.x, seenBy.y - 0.32) / vec2(0.42 + 0.4 * a, 0.34 + 0.24 * a);
+    \\        float front = max(1.0 - dot(facing, facing), 0.0) * clamp(1.1 * seenBy.z + 0.22, 0.0, 1.0);
+    \\        vec3 air = airHue * (airLum * (2.9 * top + (1.0 - 0.8 * a) * (2.1 * left + 1.6 * right) + 0.8 * front));
+    \\        vec3 lamp = (air + sunL * ((0.10 + 0.16 * vis) * (2.0 * top + 2.2 * (1.0 - sunSide) * left + 2.2 * (1.0 + sunSide) * right))) / (1.0 + 2.2 * a);
     \\#ifdef VIEWMODEL_GUN
     \\        envSpec = envSpec * 0.45 + lamp * fss * open;
     \\#else
     \\        envSpec += lamp * fss * open * steel;
     \\#endif
+    \\        envSpec *= 1.0 + steel * (0.55 * clamp(1.1 * r.y + 0.445, 0.0, 1.0) - 0.3);
     \\#endif
     \\    }
     \\#ifdef ROAD_LIGHT_BAKE

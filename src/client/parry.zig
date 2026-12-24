@@ -22,7 +22,7 @@ const Basis = mesh.Basis;
 const Game = game_mod.Game;
 const Projectile = game_mod.Projectile;
 
-pub const shipped = false;
+pub const shipped = true;
 
 const bot_slots = 16;
 const lead_s: f32 = 0.12;
@@ -30,7 +30,7 @@ const wind_s: f32 = 0.07;
 const body_r: f32 = 0.6;
 const rally_shown_s: f32 = 1.8;
 const contact_s: f32 = 0.085;
-pub const spark_s: f32 = 0.16;
+pub const spark_s: f32 = 0.26;
 
 pub const Note = struct {
     kind: enum { swing, bullet, grenade, rocket } = .swing,

@@ -13,6 +13,13 @@ pub const Mag = struct {
     hi: Vec3,
 };
 
+pub const Turning = struct {
+    whole: [*c]rl.Mesh,
+    frame: rl.Model,
+    part: rl.Model,
+    axis: Vec3,
+};
+
 const most = 48;
 
 var frame_meshes: [weapons.count][most]rl.Mesh = undefined;

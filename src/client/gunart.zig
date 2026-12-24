@@ -42,6 +42,7 @@ pub const Art = struct {
     optic: ?Mount = null,
     mag: ?gunmag.Mag = null,
     bolt: ?gunmag.Mag = null,
+    turning: [3]?gunmag.Turning = .{ null, null, null },
     back: f32 = 0,
     irons: ?Irons = null,
     hand: ?Vec3 = null,
@@ -446,7 +447,15 @@ fn fallbackOptic(box: rl.BoundingBox, spec: weapons.Spec) Mount {
     return .{ .kind = kind, .y = y, .z = box.min.z + len * 0.55, .scale = scale, .eye = y + optic_info[kind].eye * scale };
 }
 
+const Barrels = struct {
+    y: f32,
+    z: f32,
+    ahead: f32,
+    radius: f32,
+};
+
 const Plan = struct {
+    barrels: ?Barrels = null,
     weapon: []const u8,
     file: []const u8,
     extra: ?[]const u8 = null,
@@ -478,7 +487,7 @@ const plans = [_]Plan{
     .{ .weapon = "Longshot", .file = "Mid_Longshot", .sight = .{ 0.099, -0.4 } },
     .{ .weapon = "Scatter", .file = "Mid_Scatter", .sight = .{ 0.075, -0.36 } },
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
-    .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22 },
+    .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22, .barrels = .{ .y = 0.098, .z = -0.02, .ahead = -0.025, .radius = 0.075 } },
     .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
     .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
@@ -675,7 +684,7 @@ fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
     return model;
 }
 
-fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
+fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit, barrels: ?Barrels, turning: ?*?gunmag.Turning) [2]?rl.Model {
     var lods: [2]?rl.Model = .{ null, null };
 
     for (&lods, 1..) |*lod, k| {
@@ -689,7 +698,13 @@ fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
         const model = rl.LoadModel(path.ptr);
         if (model.meshCount == 0) continue;
 
-        if (fit) |f| place(model, f);
+        if (fit) |f| {
+            place(model, f);
+
+            if (k == 1) if (barrels) |b| if (turning) |out| {
+                out.* = barrelsOf(model, b, f);
+            };
+        }
 
         mesh.dropCpu(model);
         lod.* = model;
@@ -1153,6 +1168,54 @@ fn loadShort(held: rl.Model, dir: []const u8, file: []const u8) ?rl.Model {
     return model;
 }
 
+fn barrelsOf(model: rl.Model, b: Barrels, fit: Fit) ?gunmag.Turning {
+    if (model.meshCount != 1 or model.meshes[0].indices == null) return null;
+
+    const part = model.meshes[0];
+    const gpa = std.heap.c_allocator;
+    const total: usize = @intCast(part.triangleCount * 3);
+    const lists = gpa.alloc(u16, total * 2) catch return null;
+    defer gpa.free(lists);
+
+    const at: Vec3 = .{ .x = (b.z - fit.center.z) * fit.sign * fit.scale, .y = (b.y - fit.center.y) * fit.scale };
+    const front = -(b.ahead - fit.center.x) * fit.sign * fit.scale - fit.shift;
+    const wide = b.radius * fit.scale;
+    var used = [2]usize{ 0, 0 };
+    var i: usize = 0;
+
+    while (i < total) : (i += 3) {
+        var ahead_of = false;
+        var inside = true;
+
+        for (part.indices[i .. i + 3]) |k| {
+            const v = part.vertices[@as(usize, k) * 3 ..][0..3];
+
+            ahead_of = ahead_of or v[2] < front;
+            inside = inside and std.math.hypot(v[0] - at.x, v[1] - at.y) < wide;
+        }
+
+        const side: usize = @intFromBool(ahead_of and inside);
+
+        @memcpy(lists[side * total + used[side] ..][0..3], part.indices[i .. i + 3]);
+        used[side] += 3;
+    }
+
+    if (used[0] == 0 or used[1] == 0) return null;
+
+    var out: gunmag.Turning = .{ .whole = model.meshes, .frame = model, .part = model, .axis = at };
+
+    for ([2]*rl.Model{ &out.frame, &out.part }, 0..) |piece, side| {
+        const memory = rl.MemAlloc(@sizeOf(rl.Mesh)) orelse return null;
+        const meshes: [*]rl.Mesh = @ptrCast(@alignCast(memory));
+
+        meshes[0] = shorten(part, std.mem.sliceAsBytes(lists[side * total ..][0..used[side]])) orelse return null;
+        piece.meshes = meshes;
+        mesh.dropCpu(piece.*);
+    }
+
+    return out;
+}
+
 fn shorten(part: rl.Mesh, list: []const u8) ?rl.Mesh {
     const gpa = std.heap.c_allocator;
     const places = gpa.alloc(u16, @intCast(part.vertexCount)) catch return null;
@@ -1182,18 +1245,19 @@ fn shorten(part: rl.Mesh, list: []const u8) ?rl.Mesh {
     out.vertexCount = @intCast(used);
     out.triangleCount = @intCast(corners / 3);
     out.indices = indices;
-    out.vertices = gather(part.vertices, places, used, 3);
-    out.normals = gather(part.normals, places, used, 3);
-    out.texcoords = gather(part.texcoords, places, used, 2);
+    out.vertices = gather(f32, part.vertices, places, used, 3);
+    out.normals = gather(f32, part.normals, places, used, 3);
+    out.texcoords = gather(f32, part.texcoords, places, used, 2);
+    out.colors = gather(u8, part.colors, places, used, 4);
     rl.UploadMesh(&out, false);
 
     return out;
 }
 
-fn gather(source: [*c]f32, places: []const u16, used: usize, comptime width: usize) [*c]f32 {
+fn gather(comptime T: type, source: [*c]T, places: []const u16, used: usize, comptime width: usize) [*c]T {
     if (source == null) return null;
 
-    const out: [*]f32 = @ptrCast(@alignCast(rl.MemAlloc(@intCast(used * width * @sizeOf(f32))) orelse return null));
+    const out: [*]T = @ptrCast(@alignCast(rl.MemAlloc(@intCast(used * width * @sizeOf(T))) orelse return null));
 
     for (places, 0..) |to, from| {
         if (to < used) @memcpy(out[to * width ..][0..width], source[from * width ..][0..width]);
@@ -1328,7 +1392,7 @@ pub fn stepOptics(dir: []const u8) void {
         solidSurfaces(m);
         optic_models[i] = m;
         optic_bare[i] = bare;
-        optic_lods[i] = loadLods(dir, info.file, null);
+        optic_lods[i] = loadLods(dir, info.file, null, null, null);
     }
 
     next_optic += 1;
@@ -1347,7 +1411,9 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
 
     const shape = if (mid) midFit(model, length, plan) else normalize(&model, length * 0.85, length * 0.42);
 
-    arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
+    var far_turning: ?gunmag.Turning = null;
+
+    arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape, plan.barrels, &far_turning) else .{ null, null } };
     arts[index].back = plan.back;
     arts[index].irons = plan.irons;
     arts[index].hand = plan.hand;
@@ -1375,6 +1441,10 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(held, &parts, index);
 
     addBare(&arts[index], dir, plan.file, if (mid) shape else null);
+
+    if (plan.barrels) |b| if (mid) {
+        arts[index].turning = .{ barrelsOf(held, b, shape), if (arts[index].bare) |bare| barrelsOf(bare, b, shape) else null, far_turning };
+    };
 
     const extra_file = plan.extra orelse return;
     var extra = load(dir, extra_file) orelse return;

@@ -1090,7 +1090,21 @@ const Room = struct {
             const along = std.math.clamp(aim_at.sub(eye).dot(shot_dir), 0, reach);
             const closest = eye.add(shot_dir.scale(along));
 
-            if (closest.distance(aim_at) < 0.5 and along < reach) r.botHit(slot, t, spec, along, closest.y - victim.pos.y);
+            const struck = closest.distance(aim_at) < 0.5 and along < reach;
+
+            if (spec.blast > 0 and pellet == 0 and (struck or wall != null)) r.botBlast(slot, if (struck) t else null, spec, eye.add(shot_dir.scale(@max(0, (if (struck) along else reach) - 0.2))));
+
+            if (struck) r.botHit(slot, t, spec, along, closest.y - victim.pos.y);
+        }
+    }
+
+    fn botBlast(r: *Room, shooter: usize, struck: ?usize, spec: weapons.Spec, at: Vec3) void {
+        for (r.ents, 0..) |e, i| {
+            if (i == shooter or i == struck or !e.used or !e.alive or !e.spawned) continue;
+
+            const f = weapons.splashFalloff(e.center().distance(at), spec.splash);
+
+            if (f > 0) r.damage(i, spec.blast * weapons.bot_blast * f, @intCast(shooter), false);
         }
     }
 
@@ -1861,6 +1875,29 @@ test "a bot hit removes the same health as a human body hit at the same range" {
             try std.testing.expectApproxEqAbs(by_bot, 1000 - r.ents[b].hp, 0.101);
         }
     }
+}
+
+test "a bot's heavy laser hurts everyone near the blast but not the bot or the one it already hit" {
+    const r = try testRoom(12, 10);
+
+    defer dropTestRoom(r);
+
+    const shooter = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 61, 1, 0).?;
+    const struck = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 62, 2, 0).?;
+    const bystander = r.join(.{ .port = 1002, .addr = 0x0100007f }, net.nameOf("Cedar"), 63, 3, 0).?;
+    const spec = weapons.specs[comptime weapons.indexOf("Zenith")];
+
+    for ([_]usize{ shooter, struck, bystander }) |slot| {
+        enter(r, slot, 0);
+        r.ents[slot].pos = r.ents[shooter].pos;
+        r.ents[slot].hp = 1000;
+    }
+
+    r.botBlast(shooter, struck, spec, r.ents[shooter].center());
+
+    try std.testing.expectEqual(@as(f32, 1000), r.ents[shooter].hp);
+    try std.testing.expectEqual(@as(f32, 1000), r.ents[struck].hp);
+    try std.testing.expectApproxEqAbs(1000 - spec.blast * weapons.bot_blast, r.ents[bystander].hp, 0.01);
 }
 
 test "a sniper only room forces the sniper and refuses other weapons, hits from them and projectile events" {

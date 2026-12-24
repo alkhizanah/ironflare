@@ -9,6 +9,7 @@ const weapons = shared.weapons;
 const Vec3 = math.Vec3;
 
 pub var muzzle_seen: ?Vec3 = null;
+pub var body_muzzle: ?Vec3 = null;
 
 pub const Carry = struct {
     x: f32 = 0,

@@ -900,6 +900,8 @@ pub fn drain(g: *Game) void {
                 brawlpose.recoil(e.from);
                 g.tracers.spawn(.{ .from = mouth, .to = e.dir, .life = energy.shotLife(e.tool.weapon(), 0.07, mouth.distance(e.dir)), .gun = e.tool.weapon() });
 
+                if (shared.weapons.specs[e.tool.weapon()].blast > 0 and (e.to != rules.none or shared.movement.raycast(shared.world.pieces, e.dir.add(.{ .y = 0.4 }), shared.math.up.neg(), 1) != null)) g.laserBlast(e.tool.weapon(), e.dir, mouth);
+
                 if (mine) {
                     haptics.play(shotFeel(e.tool), 1);
 
@@ -1084,6 +1086,7 @@ fn pop(at: Vec3, amount: f32, mine: bool) void {
 pub fn update(g: *Game, dt: f32) void {
     g.tracers.age(dt);
     g.explosions.age(dt);
+    g.ageMarks(dt);
     dealt = @max(0, dealt - dt);
     cam_kick *= @exp(-dt * 9);
     riding_bike = g.racing and g.vehicles[race.player_slot].twoWheeled();

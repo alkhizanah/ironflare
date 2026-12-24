@@ -271,7 +271,7 @@ fn restoreOwned(path: []const u8, raw: []u8, extra: usize) ?[]u8 {
 const index_chunk = 512;
 const padding_flag: u32 = 1 << 31;
 
-fn restoreAsset(path: []const u8, data: []u8) ?[]u8 {
+pub fn restoreAsset(path: []const u8, data: []u8) ?[]u8 {
     if (!std.mem.endsWith(u8, path, ".glb")) return data;
     const padded = std.mem.startsWith(u8, data, "DFI2");
     if (!padded and !std.mem.startsWith(u8, data, "DFI1")) return data;

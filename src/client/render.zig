@@ -244,9 +244,23 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
     if (art.stock != null) {
         off.rise += fps_rise * hip;
         off.tip += fps_tip * hip;
-    }
+        off.cant += fps_cant * hip;
+    } else if (spec.class == .pistol) {
+        off = off.add(pistol_flank.scaled(hip));
+    } else if (spec.class != .melee and spec.class != .special) off = off.add(heavy_flank.scaled(hip));
 
-    if (rp) |p| off = off.add(p.gun);
+    if (rp) |p| {
+        const open = hip * easeInOut(math.clamp01(@abs(p.gun.cant) / 0.45));
+
+        off = off.add(p.gun);
+
+        if (art.stock != null) {
+            const sunk = if (hold) |h| @min(h.hip_shift.y, 0) else 0;
+
+            off = off.add(load_room.scaled(open));
+            off.y -= 1.4 * sunk * open;
+        } else if (spec.class == .pistol) off = off.add(pistol_flank.scaled(-open));
+    }
 
     if (g.arsenal.switching > 0) off = off.add(draw_tilt.scaled(easeInOut(g.arsenal.switching / draw_time)));
 
@@ -410,7 +424,7 @@ fn converge(p: Pose, v: View, grip: Vec3, muzzle: Vec3, weight: f32) Pose {
     return spin(p, pivot, vk(turn.axis), turn.angle * weight);
 }
 
-fn muzzleOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
+pub fn muzzleOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
     const box = gunBox(art, spec);
 
     if (spec.class == .launcher) {
@@ -748,9 +762,13 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.151, .y = -0.284, .z = -0.054 + eye_relief };
-const fps_rise: f32 = 0.06;
-const fps_tip: f32 = 0.12;
+const fps_shoulder: Vec3 = .{ .x = 0.216, .y = -0.164, .z = -0.054 + eye_relief };
+const fps_rise: f32 = 0.03;
+const fps_tip: f32 = 0.24;
+const fps_cant: f32 = -0.25;
+const load_room: feel.Offset = .{ .x = -0.05, .y = -0.115, .z = 0.05, .tip = -0.12, .cant = 0.22 };
+const pistol_flank: feel.Offset = .{ .tip = 0.1, .cant = -0.13 };
+const heavy_flank: feel.Offset = .{ .rise = -0.02, .tip = 0.14, .cant = -0.2 };
 const short_shift: Vec3 = .{ .x = -0.05, .y = 0.035, .z = 0.055 };
 const support_reach: f32 = 0.515;
 
@@ -804,10 +822,10 @@ fn restPose(g: *const Game, v: View, top: ?f32, ads_amount: f32) Pose {
     // Frame the receiver from a little farther back in the lens. Grip and
     // forearm geometry remain in the weapon's original model space.
     const mount: Vec3 = switch (spec.class) {
-        .launcher => .{ .y = -0.15, .z = -0.01 },
-        .pistol => .{ .x = -0.035, .y = -0.045, .z = 0.035 },
+        .launcher => .{ .x = 0.05, .y = -0.04, .z = -0.01 },
+        .pistol => .{ .x = -0.01, .y = -0.015, .z = 0.035 },
         .special => .{ .x = 0.02, .y = -0.12, .z = 0.06 },
-        else => .{ .x = -0.012, .y = -0.088, .z = 0.105 },
+        else => .{ .x = 0.04, .y = 0.01, .z = 0.105 },
     };
     reach += (mount.z + vm_position.z) * hip;
     down += (mount.y + vm_position.y) * hip;
@@ -888,7 +906,9 @@ pub fn drawGunBare(r: *gfx.Renderer, models: *const Models, arts: *const [weapon
     const lod = if (near and size >= gunart.near_pixels) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
     const transform = mesh.transform(origin, basis, s);
 
-    if (lod orelse art.bare orelse art.body) |body| r.drawAuthoredModel(body, transform) else r.draw(models.guns[weapon], transform, true);
+    if (lod orelse art.bare orelse art.body) |body| {
+        if (!drawTurning(r, art, body, weapon, origin, basis, s)) r.drawAuthoredModel(body, transform);
+    } else r.draw(models.guns[weapon], transform, true);
 
     if (size >= gunart.optic_pixels) drawBotOptic(r, art, near and size >= gunart.full_pixels, origin, basis, s);
 }
@@ -1206,6 +1226,30 @@ pub fn drawRocketAt(r: *gfx.Renderer, models: *const Models, arts: *const [weapo
     r.draw(models.rocket_motor, mesh.transform(at, basis, 1), false);
 }
 
+pub var barrel_turn: f32 = 0;
+pub var own_muzzle: ?Vec3 = null;
+
+fn drawTurning(r: *gfx.Renderer, art: gunart.Art, body: rl.Model, weapon: u8, origin: Vec3, basis: Basis, s: f32) bool {
+    if (barrel_turn == 0) return false;
+
+    for (art.turning) |slot| {
+        const t = slot orelse continue;
+
+        if (t.whole != body.meshes) continue;
+
+        const turned = rotateBasis(basis, basis.z, barrel_turn);
+        const hub = origin.add(basis.x.scale(t.axis.x * s)).add(basis.y.scale(t.axis.y * s));
+        const at = hub.sub(turned.x.scale(t.axis.x * s)).sub(turned.y.scale(t.axis.y * s));
+
+        drawSkinned(r, t.frame, mesh.transform(origin, basis, s), weapon);
+        drawSkinned(r, t.part, mesh.transform(at, turned, s), weapon);
+
+        return true;
+    }
+
+    return false;
+}
+
 fn drawArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, shown: ?rl.Model, weapon: u8, origin: Vec3, basis: Basis, s: f32) void {
     const body = shown orelse {
         r.draw(models.guns[weapon], mesh.transform(origin, basis, s), true);
@@ -1213,7 +1257,7 @@ fn drawArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, shown: ?rl.
         return;
     };
 
-    drawSkinned(r, body, mesh.transform(origin, basis, s), weapon);
+    if (!drawTurning(r, art, body, weapon, origin, basis, s)) drawSkinned(r, body, mesh.transform(origin, basis, s), weapon);
 
     if (art.extra) |extra| {
         const at = origin.add(basis.x.scale(extra.offset.x * s)).add(basis.y.scale(extra.offset.y * s)).add(basis.z.scale(extra.offset.z * s));
@@ -2157,6 +2201,7 @@ fn selfOf(g: *const Game) ?game_mod.Bot {
         .yaw = g.yaw + self_turn,
         .pitch = g.pitch + g.recoil,
         .weapon = a.current().weapon,
+        .turn = a.turn,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,
         .seen = if (g.shoulder_aim or a.swing > 0) 1 else 0,
@@ -2468,7 +2513,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     mark(4);
     if (r.phase == .main) fx_mod.resetJetpacks();
     const show_self = thirdcam.visible(view.shoulder_distance);
+    if (r.phase == .main) own_muzzle = null;
     if (on(32)) drawSoldiers(r, rig, kit, models, arts, g, v.eye, selfOf(g), show_self, view.shoulderWeaponAim());
+    if (r.phase == .main) feel.body_muzzle = if (own_muzzle) |m| m.sub(view.eye) else null;
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
 
@@ -2496,6 +2543,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.blend(true);
     fx_mod.rocket_smoke = on(1024);
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
+
+    if (r.phase == .main) if (own_muzzle) |at| fx_state.?.bodyFlash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
 
     if (r.phase == .main and on(256) and shared.terrain.sea() != null) @import("waterfx.zig").draw(r);
     if (r.phase != .shadow and r.environment.rain > 0) @import("rain.zig").draw(v.eye, g.time);
@@ -2583,7 +2632,9 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
         optic_see_through = g.ads > 0.5;
         aim_optic = if (g.ads > 0.5) aim_art.optic else null;
         cosmetic_finish = profile.equippedFinish(held.weapon);
+        barrel_turn = a.turn;
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
+        barrel_turn = 0;
         r.gunMaps(false);
         cosmetic_finish = null;
         aim_optic = null;
@@ -2694,7 +2745,9 @@ fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]
     ads_slide = 0;
     rocket_grab = if (kind == .rocket and art.mag != null) rocketGrab(pose, art, spec, rp) else null;
     left_busy = if (rp) |p| p.hand >= 0.01 and rocket_grab == null else false;
+    barrel_turn = brawlpose.barrelTurn(shared.race.player_slot);
     drawViewGun(r, models, art, weapon, pose, rp, kind, f.mags[weapon] > 0);
+    barrel_turn = 0;
 
     r.setSurface(.{ .roughness = 0.85 });
     r.setSheen(0.20);

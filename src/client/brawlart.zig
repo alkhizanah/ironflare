@@ -145,7 +145,7 @@ fn chain() rl.Mesh {
 }
 
 pub fn preload() void {
-    if (meshes[@intFromEnum(Tool.bat)] == null) load();
+    if (meshes[@backingInt(Tool.bat)] == null) load();
 }
 
 pub fn pickups(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, eye: Vec3, time: f32) void {
@@ -177,7 +177,7 @@ pub fn pickups(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const 
 
         preload();
 
-        const m = meshes[@intFromEnum(p.tool)] orelse continue;
+        const m = meshes[@backingInt(p.tool)] orelse continue;
         const along = turn.z.scale(0.72).add(.{ .y = 0.69 }).normalize();
         const x = turn.x;
         const y = along.cross(x).normalize();
@@ -215,11 +215,11 @@ pub var racing = false;
 pub var look: usize = 0;
 
 pub fn load() void {
-    meshes[@intFromEnum(Tool.bat)] = bat();
-    meshes[@intFromEnum(Tool.axe)] = axe();
-    meshes[@intFromEnum(Tool.hammer)] = hammer();
-    meshes[@intFromEnum(Tool.sword)] = sword();
-    meshes[@intFromEnum(Tool.chain)] = chain();
+    meshes[@backingInt(Tool.bat)] = bat();
+    meshes[@backingInt(Tool.axe)] = axe();
+    meshes[@backingInt(Tool.hammer)] = hammer();
+    meshes[@backingInt(Tool.sword)] = sword();
+    meshes[@backingInt(Tool.chain)] = chain();
 }
 
 pub var back_at: Vec3 = .{};
@@ -252,6 +252,9 @@ fn drawGun(r: *gfx.Renderer, slot: usize, grips: [2]Vec3, basis: Basis, f: share
 
         render.drawReloadGun(r, arms.models, arms.arts, weapon, at, w.job.kind, w.job.pose, near);
     } else {
+        render.barrel_turn = brawlpose.barrelTurn(slot);
+        defer render.barrel_turn = 0;
+
         render.drawGunBare(r, arms.models, arms.arts, weapon, held.origin, held.basis, size, player);
 
         if (f.rounds() > 0) render.drawLoaded(r, arms.arts, weapon, held.origin, held.basis, size);
@@ -292,9 +295,9 @@ pub fn draw(r: *gfx.Renderer, slot: usize, grips: [2]Vec3, basis: Basis) void {
 
     if (h.carried and f.tool == shared.brawl.boomer) return;
 
-    if (meshes[@intFromEnum(Tool.bat)] == null) load();
+    if (meshes[@backingInt(Tool.bat)] == null) load();
 
-    const m = meshes[@intFromEnum(h.tool)] orelse return;
+    const m = meshes[@backingInt(h.tool)] orelse return;
     const at = if (h.carried) back_at.sub(basis.z.scale(0.2)).sub(basis.y.scale(0.2)).sub(basis.x.scale(h.side * 0.16)) else grips[h.hand];
 
     if (gfx.pixelSize(at, 0.9) < (if (h.carried) @as(f32, 32) else 12)) return;
