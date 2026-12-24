@@ -1878,7 +1878,10 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
             render.drawGunBare(r, models, arts, b.weapon, origin, gun, 1, level == 0);
 
-            if (r.phase == .main and i == g.bots.items.len) render.own_muzzle = origin.add(weaponOffset(gun, render.muzzleOf(arts[b.weapon], shared.weapons.specs[b.weapon])));
+            if (r.phase == .main and i == g.bots.items.len) {
+                render.own_muzzle = origin.add(weaponOffset(gun, render.muzzleOf(arts[b.weapon], shared.weapons.specs[b.weapon])));
+                feel.barrel_dir = weaponOffset(gun, .{ .z = -1 });
+            }
         }
     }
 }

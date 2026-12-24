@@ -66,6 +66,7 @@ pub fn shotLife(weapon: u8, plain: f32, len: f32) f32 {
 }
 
 pub const blast_life: f32 = 1.5;
+pub const coil_cool: f32 = 0.62;
 
 pub fn delay(weapon: u8, len: f32) f32 {
     const style = of(weapon) orelse return 0;
@@ -132,6 +133,8 @@ pub const Stream = struct {
         if (s.gun != gun) return 0;
 
         const pop = @exp(-s.since * 16);
+
+        if (style.shape == .slug) return if (s.since < coil_cool) @max(pop, 0.02) else 0;
 
         return if (style.held) @max(s.level * 0.8, 0.45 * pop) else if (s.since < 0.4) pop else 0;
     }

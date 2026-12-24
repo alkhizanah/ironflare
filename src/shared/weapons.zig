@@ -48,6 +48,7 @@ pub const Spec = struct {
     cooling: f32 = 0,
     quiet: bool = false,
     self_loading: bool = false,
+    punch: f32 = 1,
     look: Look,
 
     pub fn reach(s: Spec) f32 {
@@ -217,7 +218,7 @@ const raw_specs = [_]Spec{
 
     special(rifle("Prism", 20, 0.1, 36, 0.011, 0.0035, .{ .body = 0.17, .barrel = 0.2, .stock = 0.14, .optic = .holo, .irons = true }), .{ .reload = 2.1 }),
     special(smg("Needle", 10, 0.05, 50, 0.014, 0.002, .{ .body = 0.12, .barrel = 0.1, .stock = 0.08, .optic = .holo, .irons = true }), .{ .reload = 1.8, .range = 80 }),
-    special(dmr("Coil", 62, 0.8, 8, 0.03, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .irons = true }), .{ .reload = 2.4, .pierce = 2, .splash = 3.8, .blast = 70, .knockback = 9 }),
+    special(dmr("Coil", 62, 0.8, 8, 0.03, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .irons = true }), .{ .reload = 2.4, .punch = 1.45, .pierce = 2, .splash = 3.8, .blast = 70, .knockback = 9 }),
     special(shotgun("Quartet", 4, 24, 0.6, 8, 2.4, 0.045, .{ .body = 0.16, .barrel = 0.28, .stock = 0.14, .optic = .holo, .irons = true }), .{ .range = 55, .splash = 3.4, .blast = 55, .knockback = 8 }),
     burst(rifle("Redline", 24, 0.36, 27, 0.012, 0.007, .{ .body = 0.17, .barrel = 0.24, .stock = 0.14, .optic = .scope2, .irons = true }), 3),
     special(sniper("Lancet", 78, 0.6, 8, 2.4, 0.034, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .self_loading = true, .splash = 3.2, .blast = 50, .knockback = 7 }),

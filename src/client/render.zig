@@ -2656,6 +2656,8 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
 
             if (spec.class != .melee) feel.muzzle_seen = vk(seen);
 
+            feel.barrel_dir = pose.basis.z.neg();
+
             if (aimdebug.on) barrelDebug(v, pose, muzzle_at);
 
             if (!early) {

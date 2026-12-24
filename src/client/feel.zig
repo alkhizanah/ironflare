@@ -9,6 +9,7 @@ const weapons = shared.weapons;
 const Vec3 = math.Vec3;
 
 pub var muzzle_seen: ?Vec3 = null;
+pub var barrel_dir: Vec3 = .{ .z = -1 };
 pub var body_muzzle: ?Vec3 = null;
 
 pub const Carry = struct {
@@ -249,7 +250,13 @@ pub fn heft(class: weapons.Class) kick_mod.Heft {
 }
 
 pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
-    return kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
+    var p = kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
+
+    p.back *= spec.punch;
+    p.roll *= spec.punch;
+    p.hz /= @sqrt(@sqrt(spec.punch));
+
+    return p;
 }
 
 pub fn humProfile(spec: weapons.Spec) kick_mod.Profile {
