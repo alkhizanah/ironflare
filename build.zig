@@ -18,7 +18,7 @@ fn buildInfo(b: *std.Build, release_number: u32) *std.Build.Module {
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseFast });
+    const optimize: std.builtin.OptimizeMode = if (b.option(bool, "release", "Optimised build (false: slow debug build)") orelse true) .ReleaseFast else .debug;
 
     const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
 
