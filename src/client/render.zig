@@ -624,7 +624,7 @@ fn longShift(hold: ?vmhands.Hold, stock: Vec3) Vec3 {
     const h = hold orelse return .{};
     const reach = stock.z - h.fore.z - h.fps_fore_setback;
 
-    return .{ .z = -std.math.clamp(reach - support_reach, 0, 0.09) };
+    return .{ .y = -h.tuck, .z = -std.math.clamp(reach - support_reach, 0, 0.09) };
 }
 
 fn fromView(v: View, p: Vec3) Vec3 {
