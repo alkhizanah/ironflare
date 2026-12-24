@@ -1,0 +1,34 @@
+name: early release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: release run whose finished builds go out before the Mac build
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ inputs.run }}
+        run: |
+          read -r number sha title < <(gh run view "$RUN" --json number,headSha,displayTitle --jq '"\(.number) \(.headSha) \(.displayTitle)"')
+          tag="v$(date -u +%Y.%m.%d)-${number}-early"
+          gh release create "$tag" dist/ironflare.apk dist/ironflare-windows-x86_64.zip dist/ironflare-linux-x86_64.tar.gz --prerelease --title "Ironflare $tag" --notes "$title" --target "$sha"
