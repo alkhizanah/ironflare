@@ -78,6 +78,7 @@ pub const Hold = struct {
     slim: bool = false,
     stock: bool = false,
     vertical: bool = false,
+    under: ?Vec3 = null,
     fore_rake: f32 = model_rake,
 };
 
@@ -540,7 +541,7 @@ const fixed = [_]Fixed{
     .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0.015, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = -0.001, .y = 0.018, .z = -0.620 }, .slim = true, .stock = true } },
     .{ .name = "Breacher", .hold = .{ .grip = .{ .x = 0.006, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.005, .y = 0.010, .z = -0.610 }, .slim = true } },
     .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.003, .y = -0.022, .z = -0.580 } } },
-    .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .fore_rake = 0 } },
+    .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .under = .{ .x = -0.075, .y = -0.1, .z = -0.56 }, .fore_rake = 0 } },
     .{ .name = "Bazooka", .hold = .{ .grip = .{ .x = 0, .y = -0.0065, .z = -0.5318 }, .rake = -0.05, .fore = .{ .x = 0, .y = -0.0065, .z = -0.8118 }, .fps_fore_setback = 0.14, .slim = true } },
     .{ .name = "Farsight", .hold = .{ .grip = .{ .x = 0.010, .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .x = 0.012, .y = 0.004, .z = -0.66 } } },
 };

@@ -140,7 +140,8 @@ const SwordPose = struct {
     y: f32,
 };
 
-const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.2, .x = 0.2, .y = -0.155 };
+const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.35, .x = 0.31, .y = -0.205 };
+const knife_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.8, .roll = -0.75, .x = 0.31, .y = -0.215 };
 const sword_block: SwordPose = .{ .yaw = 0.05, .pitch = 0.3, .roll = -1.45, .x = 0.06, .y = -0.17 };
 const sword_staggered: SwordPose = .{ .yaw = 0.6, .pitch = 1.6, .roll = 0.3, .x = 0.3, .y = -0.1 };
 
@@ -169,7 +170,8 @@ fn mixPose(a: SwordPose, b: SwordPose, t: f32) SwordPose {
 
 fn swordPose(g: *const Game, v: View) Pose {
     const m = g.melee_state;
-    var p = sword_idle;
+    const idle = if (g.arsenal.current().weapon == weapons.knife) knife_idle else sword_idle;
+    var p = idle;
     var reach: f32 = 0.42;
 
     if (m.kind != .none) {
@@ -177,23 +179,23 @@ fn swordPose(g: *const Game, v: View) Pose {
         const t = m.progress();
 
         if (t < 0.3) {
-            p = mixPose(sword_idle, arc[0], easeInOut(t / 0.3));
+            p = mixPose(idle, arc[0], easeInOut(t / 0.3));
         } else if (t < 0.47) {
             const k = easeInOut((t - 0.3) / 0.17);
 
             p = mixPose(arc[0], arc[1], k);
             reach += @sin(k * std.math.pi) * 0.12;
         } else {
-            p = mixPose(arc[1], sword_idle, easeInOut((t - 0.47) / 0.53));
+            p = mixPose(arc[1], idle, easeInOut((t - 0.47) / 0.53));
         }
     } else if (m.stagger > 0) {
-        p = mixPose(sword_idle, sword_staggered, math.clamp01(m.stagger / 0.3));
+        p = mixPose(idle, sword_staggered, math.clamp01(m.stagger / 0.3));
     } else if (m.block >= 0) {
-        p = mixPose(sword_idle, sword_block, easeInOut(m.block / 0.09));
+        p = mixPose(idle, sword_block, easeInOut(m.block / 0.09));
     } else if (m.holding) {
         const c = m.charging();
 
-        p = mixPose(sword_idle, sword_arcs[3][0], easeInOut(math.clamp01(m.hold / 0.25)) * (0.55 + 0.45 * c));
+        p = mixPose(idle, sword_arcs[3][0], easeInOut(math.clamp01(m.hold / 0.25)) * (0.55 + 0.45 * c));
 
         if (c >= 1) p.x += @sin(g.time * 70) * 0.004;
     }
@@ -664,6 +666,7 @@ fn restPose(g: *const Game, v: View, top: ?f32, ads_amount: f32) Pose {
     const mount: Vec3 = switch (spec.class) {
         .launcher => .{ .y = -0.15, .z = -0.01 },
         .pistol => .{ .x = -0.035, .y = -0.045, .z = 0.035 },
+        .special => .{ .x = 0.02, .y = -0.12, .z = 0.06 },
         else => .{ .x = -0.012, .y = -0.088, .z = 0.105 },
     };
     reach += (mount.z + vm_position.z) * hip;
@@ -1176,6 +1179,13 @@ fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec
     return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked, if (left) vmhands.support_swing else vmhands.swing);
 }
 
+fn viewLowHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
+    const shoulder = v.eye.add(fromView(v, .{ .x = 0.3, .y = -0.9, .z = -0.1 }));
+    const pole = fromView(v, .{ .x = 0.3, .y = -1 });
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, 0.9);
+}
+
 fn viewPistolHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
     const side: f32 = if (vmhands.left(hand)) -1 else 1;
     const shoulder = v.eye.add(fromView(v, .{ .x = 0.02 + side * pistol_shoulder.x, .y = pistol_shoulder.y, .z = pistol_shoulder.z }));
@@ -1237,9 +1247,25 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
 
     const held = if (h.stock) local(pose, slid.sub(.{ .y = stock_aim_drop * (1 - stocked) })) else grip;
 
-    if (!viewHandWithStance(r, v, vmhands.grip(h), held, grip_basis, stocked, 0)) return false;
+    const shown = if (h.under != null) viewLowHand(r, v, .grip_r, held, grip_basis) else viewHandWithStance(r, v, vmhands.grip(h), held, grip_basis, stocked, 0);
+
+    if (!shown) return false;
 
     if (left_busy) return true;
+
+    if (h.under) |at| {
+        var low = h;
+
+        low.fore = at;
+        low.vertical = false;
+        low.fore_rake = 0.28;
+
+        const under = supportPose(pose, low, 0.5);
+
+        _ = viewHandWithStance(r, v, .guard_l, under.origin, under.basis, 1, 0);
+
+        return true;
+    }
 
     if (h.vertical) {
         _ = viewHandWithStance(r, v, .vgrip_l, local(pose, h.fore), rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, 0);
