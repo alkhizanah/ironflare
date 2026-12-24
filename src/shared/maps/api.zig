@@ -297,6 +297,51 @@ pub fn clutter(b: *Builder, kinds: []const Kind, x: f32, z: f32, r0: f32, r1: f3
     }
 }
 
+pub fn bed(b: *Builder, kinds: []const Kind, share: f32) void {
+    for (b.placed.items) |*p| {
+        if (std.mem.findScalar(Kind, kinds, p.kind) == null) continue;
+
+        const at = terrain.height(p.pos.x, p.pos.z);
+
+        if (p.pos.y > at + 0.6 or p.pos.y < at - 2.5) continue;
+
+        const info = props.info(p.kind);
+        const c = @cos(p.yaw) * p.scale;
+        const s = @sin(p.yaw) * p.scale;
+        var low = at;
+
+        for (0..25) |i| {
+            const u = 0.06 + 0.22 * @as(f32, @floatFromInt(i % 5));
+            const v = 0.06 + 0.22 * @as(f32, @floatFromInt(i / 5));
+            const lx = std.math.lerp(info.min[0], info.max[0], u);
+            const lz = std.math.lerp(info.min[2], info.max[2], v);
+
+            low = @min(low, terrain.height(p.pos.x + lx * c + lz * s, p.pos.z - lx * s + lz * c));
+        }
+
+        const y = std.math.lerp(p.pos.y, low - info.min[1] * p.scale - 0.03, share);
+
+        if (y >= p.pos.y) continue;
+
+        for (b.solids.items) |*q| {
+            const bb = q.shape.bounds();
+
+            if (@abs(bb.min.y - p.pos.y) > 0.51 or @abs(bb.min.x + bb.max.x - p.pos.x * 2) > 1 or @abs(bb.min.z + bb.max.z - p.pos.z * 2) > 1) continue;
+
+            switch (q.shape) {
+                .box => |*o| {
+                    o.min.y += y - p.pos.y;
+                    o.max.y += y - p.pos.y;
+                },
+                .cylinder => |*o| o.base.y += y - p.pos.y,
+                else => {},
+            }
+        }
+
+        p.pos.y = y;
+    }
+}
+
 pub fn anywhere(x: f32, z: f32) bool {
     _ = x;
     _ = z;

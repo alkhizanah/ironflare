@@ -482,13 +482,15 @@ fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const lawn = mix(hour(.{ 41, 61, 14 }, .{ 77, 106, 80 }), hour(.{ 69, 79, 21 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
     const gravel = mix(hour(.{ 146, 136, 122 }, .{ 185, 167, 139 }), hour(.{ 118, 110, 99 }, .{ 146, 133, 114 }), n);
     const shore = mix(hour(.{ 100, 106, 68 }, .{ 131, 133, 103 }), hour(.{ 74, 86, 56 }, .{ 91, 101, 87 }), t.fbm(x * 0.9 - 4, z * 0.9 + 2));
-    const rim = 1.0 + (t.fbm(x * 1.7, z * 1.7) - 0.5) * 0.25;
-    const on_path = 1 - t.smooth(rim - 0.1, rim + 0.1, pathDist(x, z));
+    const from_path = pathDist(x, z);
+    const on_path = 1 - t.smooth(0.94, 1.06, from_path);
+    const cut = t.smooth(0.98, 1.1, from_path) * (1 - t.smooth(1.18, 1.5 + n * 0.3, from_path));
     const depth = pondDepth(x, z);
     const on_shore = t.smooth(-1.2, -0.8, depth + (n - 0.5) * 0.4);
-    const silt = mix(.{ 124, 110, 83 }, .{ 81, 74, 63 }, n);
+    const silt = mix(.{ 88, 100, 54 }, .{ 58, 72, 40 }, n);
     const bank = mix(shore, silt, t.smooth(-0.26, 0.58, depth + (n - 0.5) * 0.5));
-    const c = mix(mix(lawn, gravel, on_path), bank, on_shore);
+    const turf = mix(lawn, hour(.{ 27, 39, 11 }, .{ 58, 78, 52 }), cut * 0.75);
+    const c = mix(mix(turf, gravel, on_path), bank, on_shore);
 
     return api.shade(c, l);
 }
@@ -580,8 +582,10 @@ fn padColor(st: wd.Structure) ?api.Rgb {
 }
 
 fn place(b: *Builder, e: K, x: f32, z: f32, yaw: f32, scale: f32) void {
-    const y = t.height(x, z);
+    placeY(b, e, x, t.height(x, z), z, yaw, scale);
+}
 
+fn placeY(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
     b.putAt(kit.of(e), vec(x, y, z), yaw, scale);
 
     for (k.solids[@backingInt(e)]) |s| {
@@ -1571,8 +1575,8 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
 
     grow(b, .cherry, cx - 6.5, cz + 4.6, 0.6, 2.3);
 
-    grow(b, .bush, px + 3.4, pz - 5.0, 0.2, 1.3);
-    grow(b, .bush, px - 6.9, pz - 1.6, 1.7, 1.5);
+    grow(b, .bush, px + 3.4, pz - 7.9, 0.2, 1.3);
+    grow(b, .bush, px - 5.6, pz + 4.7, 1.7, 1.5);
 
     clump(b, .cherry, cx + 10.2, cz + 5.5, 3, 3.6, 0.75, 1.25);
     clump(b, .cherry, cx + 9.8, cz + 10.4, 2, 2.4, 0.8, 1.0);
@@ -1581,11 +1585,11 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     clump(b, .bush, x0 + 2.4, cz + 1.5, 3, 1.4, 1.0, 1.8);
     clump(b, .bush, cx + 2.2, cz + 11.2, 3, 1.3, 0.9, 1.5);
 
-    put(b, .bench, px - 1.6, pz - 6.4, 0);
+    put(b, .bench, px - 1.6, pz - 7.6, 0);
     put(b, .bench, px + 8.1, pz + 1.4, -hp);
     put(b, .bench, cx + 3.6, cz + 6.2, -hp * 0.5);
     put(b, .rock, px + 5.15, pz + 3.95, 0.7);
-    put(b, .lamp, cx + 4.4, cz - 7, hp);
+    put(b, .lamp, cx + 7.6, cz - 7, -hp);
     put(b, .lamp, cx - 2, cz + 11.4, pi);
     put(b, .bin, cx + 8.3, z0 + 2.4, 0);
     put(b, .vending, x0 + 2, cz + 6.6, hp);
@@ -1918,7 +1922,7 @@ fn footbridge(b: *Builder, x: f32) void {
             const far_x = near_x - half / bays;
             const low = deck * (xb - near_x) / run;
 
-            for ([_]f32{ za, zb - 0.12 }) |ez| b.solid(.{ .box = .{ .min = vec(far_x, low, ez), .max = vec(near_x, low + 1.35, ez + 0.12) } });
+            for ([_]f32{ za, zb - 0.12 }) |ez| b.solidAs(.{ .box = .{ .min = vec(far_x, low, ez), .max = vec(near_x, low + 1.35, ez + 0.12) } }, .open);
         }
 
         b.mass(vec(xa + 4, 0, zc - 0.3), vec(xa + 4.6, deck * 0.6, zc + 0.3), .f_grey);
@@ -1961,6 +1965,16 @@ fn wooded(x: f32, z: f32) bool {
     return true;
 }
 
+fn towerFoot(x: f32, z: f32, yaw: f32) f32 {
+    const c = @cos(yaw);
+    const s = @sin(yaw);
+    var y = t.height(x, z);
+
+    for ([_][2]f32{ .{ -7, -2.7 }, .{ 0, -2.7 }, .{ 7, -2.7 }, .{ -7, 2.7 }, .{ 0, 2.7 }, .{ 7, 2.7 } }) |q| y = @min(y, t.height(x + q[0] * c + q[1] * s, z - q[0] * s + q[1] * c));
+
+    return y - 0.15;
+}
+
 fn perimeter(b: *Builder) void {
     const near_ring = t.play + 1;
 
@@ -1995,7 +2009,7 @@ fn perimeter(b: *Builder) void {
         const x = p[0] * far;
         const z = p[1] * far;
 
-        place(b, .tower, x, z, p[2], 1.2);
+        placeY(b, .tower, x, towerFoot(x, z, p[2]), z, p[2], 1.2);
     }
 }
 
@@ -2091,7 +2105,7 @@ test "jetpacks can land on the perimeter towers" {
         for (0..180) |_| movement.step(&player, .{ .jet_descend = true }, b.solids.items);
 
         try std.testing.expect(player.grounded and !player.jetpack);
-        try std.testing.expectApproxEqAbs(ground_y + 18.25 * 1.2, player.pos.y, 0.01);
+        try std.testing.expectApproxEqAbs(towerFoot(x, z, tower[2]) + 18.25 * 1.2, player.pos.y, 0.01);
     }
 }
 

@@ -9,7 +9,9 @@ fn feed(h: *std.hash.Wyhash, value: anytype) void {
         .float, .int, .bool => h.update(std.mem.asBytes(&value)),
         .@"enum" => feed(h, @backingInt(value)),
         .array => for (value) |v| feed(h, v),
-        .@"struct" => |s| inline for (s.field_names) |f| feed(h, @field(value, f)),
+        .@"struct" => |s| inline for (s.field_names) |f| {
+            if (comptime !std.mem.eql(u8, f, "skin")) feed(h, @field(value, f));
+        },
         .@"union" => switch (value) {
             inline else => |v, tag| {
                 feed(h, @backingInt(tag));

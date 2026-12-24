@@ -109,9 +109,12 @@ pub const Rect = struct {
     }
 };
 
+pub const Skin = enum(u8) { flush, rough, open };
+
 pub const Hit = struct {
     t: f32,
     normal: Vec3,
+    skin: Skin = .flush,
 };
 
 const Plane = struct {

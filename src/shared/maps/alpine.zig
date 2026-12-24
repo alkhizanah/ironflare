@@ -402,6 +402,37 @@ fn level(x: f32, z: f32, h: f32, road_gap: f32) f32 {
     return out;
 }
 
+const rim_rocks = [_][4]f32{
+    .{ -65.5, -79.1, 4.6, 0.72 },
+    .{ -1.6, -79.6, 5.1, 0.72 },
+    .{ 56.8, -79.9, 5.4, 0.72 },
+    .{ -68.9, 79.1, 4.5, 0.72 },
+    .{ -19.5, 79.1, 4.6, 0.72 },
+    .{ -80.0, -14.6, 5.5, 0.72 },
+    .{ -78.2, 33.2, 3.5, 0.72 },
+    .{ 79.3, -65.8, 4.8, 0.81 },
+    .{ 78.2, -8.2, 3.5, 0.72 },
+    .{ 78.3, 47.3, 3.7, 0.42 },
+};
+
+fn driftAt(x: f32, z: f32) f32 {
+    if (@max(@abs(x), @abs(z)) < def.play - 10) return 0;
+
+    var h: f32 = 0;
+
+    for (rim_rocks) |r| {
+        const dx = x - r[0];
+        const dz = z - r[1];
+        const reach = r[2] * 2.5;
+
+        if (dx * dx + dz * dz >= reach * reach) continue;
+
+        h = @max(h, 0.36 * r[2] * (1 - t.smooth(0.42, 1, @sqrt(dx * dx + dz * dz) / reach)));
+    }
+
+    return h;
+}
+
 fn height(x: f32, z: f32) f32 {
     const n1 = t.fbm(x * 0.018 + 3, z * 0.018 - 7);
     const n2 = t.fbm(x * 0.06, z * 0.06);
@@ -422,7 +453,7 @@ fn height(x: f32, z: f32) f32 {
 
     if (pd < 6) h = std.math.lerp(h, 0.12, 1 - t.smooth(-2, 6, pd));
 
-    return h + mountains(x, z);
+    return h + mountains(x, z) + driftAt(x, z);
 }
 
 fn dune(x: f32, z: f32) f32 {
@@ -630,8 +661,8 @@ fn ground(x: f32, z: f32) api.Rgb {
         const streak = t.fbm(rh.s * 0.16 + 3, rh.lat * 1.9 - 2);
         const wet = t.smooth(0.44, 0.56, t.fbm(rh.s * 0.05 + 11, rh.lat * 0.5 + 5));
         const cut = facing(rutWall, x, z, 0.24);
-        const soil = mix3(.{ 118, 97, 80 }, .{ 142, 118, 98 }, t.smooth(0.36, 0.58, streak));
-        const mud = mix3(.{ 108, 87, 71 }, .{ 82, 67, 57 }, wet);
+        const soil = mix3(.{ 112, 100, 90 }, .{ 138, 124, 112 }, t.smooth(0.36, 0.58, streak));
+        const mud = mix3(.{ 100, 88, 78 }, .{ 76, 68, 62 }, wet);
         const dirt = mix3(soil, mud, bed.floor);
         const shaped = std.math.clamp(1 + lump * 0.16 - cut * 0.24, 0.7, 1.16) * (1 - 0.24 * bed.damp);
         const relief = @min(shaped, soil_top / (0.3 * dirt[0] + 0.59 * dirt[1] + 0.11 * dirt[2]));
@@ -1037,7 +1068,7 @@ fn lift(b: *Builder) void {
 
     while (i < n) : (i += 1) {
         const z = z0 + (z1 - z0) * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
-        const y = api.world.lowest(lx, z, 1.2) + 0.4;
+        const y = api.world.lowest(lx, z, 2.6) + 0.34;
 
         b.putAt(kit.of(.pylon), vec(lx, y, z), 0, 1.3);
         api.box(b, lx - 0.7, y - 1, z - 0.7, lx + 0.7, y + 12.4, z + 0.7);
@@ -1200,8 +1231,11 @@ fn grove(b: *Builder, cx: f32, cz: f32, i: usize) void {
             else => b.rng.range(0.95, 1.3) * fall,
         };
 
-        put(b, e, px, pz, b.rng.range(0, std.math.tau), s);
+        const yaw = b.rng.range(0, std.math.tau);
+
         placed += 1;
+
+        if (e != .rowan) put(b, e, px, pz, yaw, s);
     }
 
     if (placed > 3 and api.inArena(cx, cz, 4) and b.rng.next() < 0.3) {
@@ -1277,7 +1311,13 @@ fn seat(b: *Builder, x: f32, z: f32, s: f32) void {
     const px = if (side) std.math.sign(x) * out else x;
     const pz = if (side) z else std.math.sign(z) * out;
 
-    b.putAt(kit.of(.outcrop), vec(px, downhill(.outcrop, px, pz, yaw, s) - 0.2 * s, pz), yaw, s);
+    var depth: f32 = 0.72;
+
+    for (rim_rocks) |r| {
+        if (@abs(px - r[0]) + @abs(pz - r[1]) < 2) depth = r[3];
+    }
+
+    b.putAt(kit.of(.outcrop), vec(px, downhill(.outcrop, px, pz, yaw, s) - depth * s, pz), yaw, s);
 }
 
 fn rimDressing(b: *Builder) void {
@@ -1312,7 +1352,7 @@ fn shadeProps(b: *Builder) void {
         const info = api.props.info(pl.kind);
         const ext = @max(info.max[0] - info.min[0], info.max[2] - info.min[2]) * pl.scale;
 
-        if (@abs(pl.pos.y - t.height(pl.pos.x, pl.pos.z)) > 2.5) continue;
+        if (info.group != .rock and @abs(pl.pos.y - t.height(pl.pos.x, pl.pos.z)) > 2.5) continue;
 
         switch (info.group) {
             .tree => splat(pl.pos.x, pl.pos.z, @max(ext * 0.55, 2.5), 0.55),
@@ -1428,5 +1468,6 @@ fn build(b: *Builder) void {
     rimDressing(b);
     dressHouses(b);
     roadLights(b);
+    api.bed(b, &.{ kit.of(.fort), kit.of(.flood), kit.of(.logs), kit.of(.cordwood), kit.of(.trough), kit.of(.bench), kit.of(.drum), kit.of(.lookout), kit.of(.boulders), kit.of(.slab) }, 1);
     shadeProps(b);
 }

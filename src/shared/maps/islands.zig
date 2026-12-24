@@ -876,8 +876,8 @@ fn medVillage(b: *Builder) void {
 
     harbourQuay(b);
     harbourCafes(b);
-    harbourRow(b, 60, 1);
-    harbourRow(b, -60, -1);
+    harbourRow(b, 57.2, 1);
+    harbourRow(b, -57.2, -1);
 
     var t: i32 = 1;
 
@@ -1059,7 +1059,7 @@ fn harbourRow(b: *Builder, x0: f32, dir: f32) void {
         const x = x0 + dir * @as(f32, @floatFromInt(i)) * cell;
         const z = vz0 + cell * 2.5;
 
-        if (@abs(x) > quay_end or coastDistance(x + dir * 2.2, z) < 3) continue;
+        if (@abs(x) > 60 or coastDistance(x + dir * 2.2, z) < 3) continue;
 
         b.putAt(of(.block), vec(x, y0, z), 0, 1);
         villageHouse(b, kind, x, z, y0, fl, kind == of(.dome1));
@@ -1183,14 +1183,14 @@ fn harbourQuay(b: *Builder) void {
 
     for ([_]f32{ -64, 64 }) |px| b.putAt(of(.lamp), vec(px, y0, qz + 1.4), 0, 1);
 
-    b.putAt(of(.boathouse), vec(-60, tr.height(-60, vz0 + 14) + 0.1, vz0 + 14), 0, 1);
+    b.putAt(of(.boathouse), vec(-62.4, tr.height(-62.4, vz0 + 14) + 0.1, vz0 + 14), 0, 1);
     b.putAt(of(.nets), vec(-58, y0, vz0 + 8), 0.4, 1);
     b.putAt(of(.pine), vec(60, y0, vz0 + 16), spin(b), 0.9);
     b.putAt(of(.hay), vec(62, y0, vz0 + 10), 0.3, 1);
-    b.putAt(of(.jar), vec(58, y0, vz0 + 12), 0, 1);
+    b.put(of(.jar), 60.2, vz0 + 12.6, 0, 1);
 
     spawnAt(b, -56, y0, vz0 + 6, 0);
-    spawnAt(b, 60, y0, vz0 + 8, 0);
+    spawnAt(b, 57.2, y0, vz0 + 7, 0);
     spawnAt(b, pier_x, y0, vz0 - 3, 0);
     loot(b, pier_x, y0, z + 2);
     loot(b, -58, y0, vz0 + 4);
@@ -1605,9 +1605,21 @@ const moves = [_]Move{
     .{ .kind = .bush, .from = .{ 13.85, 35.5 }, .to = .{ 30.5, 17.5 }, .scale = 0.5 },
     .{ .kind = .bougain, .from = .{ 30.8, -25.1 }, .to = .{ 28.1, -38.06 }, .scale = 1.15, .yaw = std.math.pi, .y = 4.6 },
     .{ .kind = .bougain, .from = .{ 39.6, -20.7 }, .to = .{ 35.2, -20.7 }, .scale = 1.0, .y = 11.2 },
+    .{ .kind = .bougain, .from = .{ -39.6, -20.7 }, .to = .{ -34.6, -20.7 }, .scale = 1.0, .y = 11.2 },
+    .{ .kind = .bougain, .from = .{ -13.2, -20.7 }, .to = .{ -8.8, -20.7 }, .scale = 1.0, .y = 11.2 },
 };
 
+const bare_vine = [2]f32{ -4.4, -3.1 };
+
 fn rearrange(b: *Builder) void {
+    for (b.placed.items, 0..) |p, i| {
+        if (p.kind != of(.bougain) or dist(p.pos.x, p.pos.z, bare_vine) > 0.3) continue;
+
+        _ = b.placed.orderedRemove(i);
+
+        break;
+    }
+
     for (moves) |m| {
         for (b.placed.items) |*p| {
             if (p.kind != of(m.kind) or dist(p.pos.x, p.pos.z, m.from) > 0.3) continue;
@@ -1700,6 +1712,8 @@ fn build(b: *Builder) void {
     routeCover(b);
     wildClumps(b);
     rearrange(b);
+    api.bed(b, &.{ of(.haystack), of(.hay), of(.boathouse) }, 1);
+    api.bed(b, &.{of(.rock)}, 0.45);
 
     for (open_spawns) |p| {
         spawnAt(b, p[0], tr.height(p[0], p[1]), p[1], std.math.atan2(-p[0], -p[1]));

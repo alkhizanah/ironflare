@@ -6,9 +6,12 @@ const vec = math.vec;
 
 pub const Paint = enum(u8) { floor, floor_alt, wall, coral, coral_dark, teal, teal_dark, cream, sunny, wood, red, blue, orange, mint, lavender, steel, yellow, white, purple, green, dark, grass, olive, tan, glove };
 
+pub const Skin = geom.Skin;
+
 pub const Piece = struct {
     shape: geom.Shape,
     paint: Paint = .cream,
+    skin: Skin = .flush,
 };
 
 pub const Beam = struct {

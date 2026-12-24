@@ -131,18 +131,32 @@ pub const Builder = struct {
                 const oz = -cx * sn + cz * c;
                 const shrink: f32 = if (info.group == .rock) 0.7 else 0.96;
 
-                b.solid(.{ .box = .{
+                b.solidAs(.{ .box = .{
                     .min = vec(pos.x + ox - hx * shrink, pos.y - 0.5, pos.z + oz - hz * shrink),
                     .max = vec(pos.x + ox + hx * shrink, pos.y + info.max[1] * s * (if (info.group == .rock) @as(f32, 0.8) else 1), pos.z + oz + hz * shrink),
-                } });
+                } }, skinOf(info));
             },
         }
     }
 
     pub fn solid(b: *Builder, shape: geom.Shape) void {
-        b.solids.append(b.gpa, .{ .shape = shape }) catch {};
+        b.solidAs(shape, .flush);
+    }
+
+    pub fn solidAs(b: *Builder, shape: geom.Shape, skin: geom.Skin) void {
+        b.solids.append(b.gpa, .{ .shape = shape, .skin = skin }) catch {};
     }
 };
+
+fn skinOf(info: anytype) geom.Skin {
+    if (info.group == .rock) return .rough;
+
+    for ([_][]const u8{ "fence", "scaffold", "guardrail", "rack.glb", "shelving", "parasol", "/net", "headframe", "mast", "bamboo", "/tow" }) |name| {
+        if (std.mem.indexOf(u8, info.file, name) != null and std.mem.indexOf(u8, info.file, "stonefence") == null) return .open;
+    }
+
+    return .flush;
+}
 
 const houses = [_]Kind{ .building_type_a, .building_type_b, .building_type_c, .building_type_d, .building_type_e, .building_type_f, .building_type_g, .building_type_h };
 const shops = [_]Kind{ .building_a, .building_b, .building_c, .building_d, .building_e, .building_f, .building_g, .building_h, .building_skyscraper_a, .building_skyscraper_b };
@@ -1315,7 +1329,7 @@ fn rail(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, y: f32) void {
 fn railDeco(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, y: f32) void {
     const along_x = (x1 - x0) > (z1 - z0);
 
-    b.solid(.{ .box = .{ .min = vec(@min(x0, x1), y, @min(z0, z1)), .max = vec(@max(x0, x1), y + 1.1, @max(z0, z1)) } });
+    b.solidAs(.{ .box = .{ .min = vec(@min(x0, x1), y, @min(z0, z1)), .max = vec(@max(x0, x1), y + 1.1, @max(z0, z1)) } }, .open);
     fdeco(b, x0, y + 1.0, z0, x1, y + 1.1, z1, .f_rail);
     fdeco(b, x0, y + 0.68, z0, x1, y + 0.74, z1, .f_rail);
     fdeco(b, x0, y + 0.36, z0, x1, y + 0.42, z1, .f_rail);

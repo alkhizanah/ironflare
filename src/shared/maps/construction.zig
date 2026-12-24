@@ -998,12 +998,12 @@ fn pitSite(b: *Builder) void {
 
     pp(b, .core, -4, 2, 0);
     pp(b, .core, 4, -2, 0);
-    pp(b, .skip, 22, -20, 0);
+    pp(b, .skip, 18.5, -17.5, 0);
     pp(b, .genset, 20, 18, half_pi + 0.05);
     pp(b, .pallet, 8, 18, 0);
     pp(b, .bag, -14, 17, 0.3);
     pp(b, .pipes, -4, 18, 0);
-    pp(b, .lamp, 22, -22, 0.6);
+    pp(b, .lamp, 20, -12.5, 0.6);
     putS(b, .spoil, pit_c[0] + 22 * pit_k, pit_c[1] + 2 * pit_k, 0.4, 2.4);
     putS(b, .spoil, pit_c[0] - 22 * pit_k, pit_c[1] + 14 * pit_k, 1.4, 2.0);
 
@@ -1299,7 +1299,7 @@ fn boxStack(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     lp(b, .ibc, cx, cz, yaw, 6, 1, 0, 0.1, 1);
     lp(b, .ibc, cx, cz, yaw, 6, 2.3, 0, -0.1, 1);
     lp(b, .wrap, cx, cz, yaw, 6.2, 4.4, 0, 0, 1);
-    lp(b, .drums, cx, cz, yaw, -6.5, 5, 0, 0, 1);
+    lp(b, .drums, cx, cz, yaw, 6.3, 6.8, 0, 0, 1);
 }
 
 fn earthBank(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
@@ -1324,11 +1324,11 @@ fn modules(b: *Builder) void {
 fn pitCover(b: *Builder) void {
     const fy = pit_floor;
 
-    for ([_][3]f32{ .{ -21, 20, 0 }, .{ 21, -18, 0.3 }, .{ 7, 14, 0 }, .{ -19, -4, half_pi } }) |q| pp(b, .sandbags, q[0], q[1], q[2]);
+    for ([_][3]f32{ .{ -21, 20, 0 }, .{ 12.5, -14.5, 0.3 }, .{ 7, 14, 0 }, .{ -19, -4, half_pi } }) |q| pp(b, .sandbags, q[0], q[1], q[2]);
 
     for ([_][2]f32{ .{ -15, 10 }, .{ -14.4, 8.8 } }) |q| pp(b, .ibc, q[0], q[1], 0.2);
 
-    for ([_][2]f32{ .{ 9, -24 }, .{ 10, -24 } }) |q| pp(b, .wrap, q[0], q[1], 0);
+    for ([_][2]f32{ .{ 9, -18 }, .{ 10.2, -18 } }) |q| pp(b, .wrap, q[0], q[1], 0);
 
     const bays = [_][2]f32{ .{ pit_c[0] - 9 * pit_k, pit_c[1] - 20 * pit_k }, .{ pit_c[0] + 15 * pit_k, pit_c[1] + 18 * pit_k } };
 

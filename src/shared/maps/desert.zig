@@ -95,6 +95,7 @@ fn frontier(b: *Builder) void {
 
     for (b.placed.items) |*p| p.kind = reskin(p.kind);
 
+    api.bed(b, &.{ kit.of(.rock_0), kit.of(.rock_1), kit.of(.rock_2), kit.of(.rock_3), kit.of(.rock_4), kit.of(.pillar), kit.of(.crate), kit.of(.barrel), kit.of(.box), kit.of(.bench), kit.of(.tumbleweed) }, 1);
     loadSeats(b.placed.items);
 }
 
@@ -205,7 +206,7 @@ fn fitButtes(b: *Builder) void {
             else => .mesa_2,
         };
 
-        for (dk.buttes(k)) |f| b.solid(.{ .box = .{ .min = vec(p.pos.x + f[0], p.pos.y + f[4], p.pos.z + f[1]), .max = vec(p.pos.x + f[2], p.pos.y + f[5], p.pos.z + f[3]) } });
+        for (dk.buttes(k)) |f| b.solidAs(.{ .box = .{ .min = vec(p.pos.x + f[0], p.pos.y + f[4], p.pos.z + f[1]), .max = vec(p.pos.x + f[2], p.pos.y + f[5], p.pos.z + f[3]) } }, .rough);
     }
 }
 

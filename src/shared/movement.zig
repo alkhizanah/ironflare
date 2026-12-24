@@ -411,7 +411,7 @@ pub fn raycast(pieces: []const map.Piece, origin: Vec3, dir: Vec3, max_t: f32) ?
         const hit = piece.shape.raycast(origin, dir, limit) orelse continue;
 
         limit = hit.t;
-        best = hit;
+        best = .{ .t = hit.t, .normal = hit.normal, .skin = piece.skin };
     }
 
     return best;

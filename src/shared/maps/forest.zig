@@ -828,7 +828,7 @@ fn lakeshore(b: *Builder) void {
     var i: usize = 0;
 
     while (i < 6) : (i += 1) {
-        const rr = dr + 2 - @as(f32, @floatFromInt(i)) * 3.2;
+        const rr = dr + 3.8 - @as(f32, @floatFromInt(i)) * 3.2;
         const x = lake[0] + @cos(dock_a) * rr;
         const z = lake[1] + @sin(dock_a) * rr;
         const yaw = std.math.atan2(@cos(dock_a), @sin(dock_a));
@@ -902,14 +902,14 @@ fn campground(b: *Builder) void {
 fn outposts(b: *Builder) void {
     house(b, .lookout, -54, 56, 0.3);
     around(b, -54, 56, 0.3, 3.4, 3.4);
-    sink(b, .spire, -46, 50, 0.7, 1.5, 0.4);
-    sink(b, .spire, -62, 44, 2.6, 1.2, 0.4);
+    sink(b, .spire, -46, 50, 0.7, 1.5, 2.8);
+    sink(b, .spire, -62, 44, 2.6, 1.2, 2.2);
     sink(b, .boulder, -44, 62, 1.9, 1.1, 0.35);
 
     house(b, .leanto, 12, -56, hp);
     put(b, .firepit, 6, -54, 0, 1);
     claim(6, -54, 2);
-    sink(b, .spire, 18, -60, 1.2, 1.3, 0.4);
+    sink(b, .spire, 18, -60, 1.2, 1.3, 2.4);
     sink(b, .rock, 4, -62, 0.3, 1.4, 0.3);
 
     for (crossings) |c| {
@@ -1558,6 +1558,7 @@ fn build(b: *Builder) void {
     understory(b);
     timberline(b);
     patches(b);
+    api.bed(b, &.{ kit.of(.rock), kit.of(.boulder), kit.of(.fallen), kit.of(.roots), kit.of(.dome), kit.of(.tent), kit.of(.walltent), kit.of(.firewood), kit.of(.cordwood), kit.of(.table), kit.of(.bench), kit.of(.kiosk) }, 1);
     shadeProps(b);
     seatProps(b);
 }
