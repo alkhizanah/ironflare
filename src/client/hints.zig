@@ -202,6 +202,10 @@ fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
     }
 }
 
+pub fn overhead() ?rl.Rectangle {
+    return if (live and !touch.shown) rect else null;
+}
+
 pub fn draw(g: *const Game, pad: bool) void {
     const set = current orelse return;
 

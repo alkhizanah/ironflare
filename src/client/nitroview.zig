@@ -3,6 +3,7 @@ const nitro = @import("nitro.zig");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
+const bendsign = @import("bendsign.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
 const grading = @import("look.zig");
@@ -1414,7 +1415,7 @@ fn calls(v: theme.View) void {
     if (knock_age < 1.1) {
         const grow = 1 + 0.7 * @exp(-knock_age * 14);
         const a = std.math.clamp((1.1 - knock_age) / 0.3, 0, 1);
-        const y = v.h * 0.27;
+        const y = @max(v.h * 0.27, bendsign.bottom);
         const half = v.sp(230) * std.math.clamp(knock_age / 0.12, 0, 1);
 
         halo(v.cx() - half, y - v.sp(6), half * 2, v.sp(12), hue(.shock, a));

@@ -9,6 +9,7 @@ const palette = @import("palette.zig");
 const track = @import("track.zig");
 const matlib = @import("matlib.zig");
 const gfx = @import("gfx.zig");
+const bendsign = @import("bendsign.zig");
 
 const Vec3 = shared.math.Vec3;
 const vec = shared.math.vec;
@@ -1023,22 +1024,6 @@ fn forestMarshal(b: *Builder, a: RaceRoadFrame, offset: f32) void {
     b.box(face.point(0, 2.57), basis, vec(1.67, 0.11, 2.53));
 }
 
-fn forestChevron(b: *Builder, a: RaceRoadFrame, offset: f32) void {
-    const forward = vec(-a.right.z, 0, a.right.x);
-    const face = RaceSign.facing(a.point(offset, 1.48), forward.neg());
-    b.style = .{ .color = .{ 98, 96, 80 }, .layer = 3 };
-    b.box(face.point(0, -0.70), Basis.world, vec(0.065, 0.78, 0.065));
-    b.style = .{ .color = .{ 39, 49, 48 }, .layer = 15 };
-    face.raised(0.09).rect(b, -0.82, -0.36, 1.64, 0.72);
-    b.style = .{ .color = .{ 232, 189, 91 } };
-    const ink = face.raised(0.105);
-    const direction: f32 = if (offset > 0) 1 else -1;
-    for ([_]f32{ -0.39, 0.28 }) |x| {
-        ink.stroke(b, x, 0.22, direction * 0.30, -0.22, 0.13);
-        ink.stroke(b, x + direction * 0.30, 0, direction * -0.30, -0.22, 0.13);
-    }
-}
-
 fn forestBend(route: *const shared.maps.api.Route, i: usize) bool {
     return shared.maps.forest_race.dress.bend(@as(f32, @floatFromInt(i)) * route.spacing);
 }
@@ -1841,6 +1826,7 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
     const pole_line = poleLine(shared.terrain.current);
     var zoned = false;
     for (route.samples) |sample| zoned = zoned or sample.zone != .open;
+    const course = if (zoned and road_part != .surface) shared.bends.Course.scan(route) else shared.bends.Course{};
     for (route.samples, 0..) |sample, i| {
         if (sample.x < x0 or sample.x >= x1 or sample.z < z0 or sample.z >= z1) continue;
 
@@ -1910,7 +1896,7 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
                 const paddock = i < 34 or i >= route.samples.len - 27;
                 const phase: usize = if (side < 0) 0 else 2;
                 if (!paddock and sample.zone != .open and sample.zone != .cut and (i + phase) % 4 == 0 and !forestBend(route, i)) raceVerge(b, a, shoulder, i + phase);
-                if (!paddock and sample.zone != .open and sample.zone != .cut and i % 5 == 0) forestMarker(b, a, shoulder);
+                if (!paddock and sample.zone != .open and sample.zone != .cut and i % 5 == 0 and !bendsign.posted(&course, i, side)) forestMarker(b, a, shoulder);
                 continue;
             }
 
@@ -1947,12 +1933,6 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
             if (forest) forestGantry(b, a, width);
         }
 
-        if (zoned and i % 5 == 0) {
-            const ahead = RaceRoadFrame.at(route, (i + 6) % route.samples.len);
-            const bend = a.right.x * ahead.right.z - a.right.z * ahead.right.x;
-            if (@abs(bend) > 0.16) forestChevron(b, a, if (bend > 0) width + 2.64 else -width - 2.64);
-        }
-
         const walled = if (zoned) false else i < 36 or (i >= 302 and i < 347) or (i >= 450 and i < 478) or i + 14 >= route.samples.len;
         if (!forest and walled) {
             for ([_]f32{ -1, 1 }) |side| {
@@ -1967,6 +1947,7 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
         }
     }
 
+    if (zoned and road_part != .surface) bendsign.boards(b, &course, route, x0, z0, x1, z1);
     if (frontier and road_part != .surface) frontier_roadside.build(b, route, x0, z0, x1, z1);
     if (forest and road_part != .surface) @import("forest_roadside.zig").build(b, route, x0, z0, x1, z1);
 

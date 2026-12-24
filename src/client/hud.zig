@@ -20,6 +20,7 @@ const frame = @import("frame.zig");
 const net = @import("net.zig");
 const energy = @import("energy.zig");
 const tennis = @import("tennis.zig");
+const bendsign = @import("bendsign.zig");
 const startlights = @import("startlights.zig");
 const dronemode = @import("dronemode.zig");
 const dronehud = @import("dronehud.zig");
@@ -288,6 +289,7 @@ fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: b
         }
 
         startlights.hud(state, v);
+        bendsign.draw(g, nitroview.gauge_bottom);
 
         const below = brawlview.drawHud(g, view, icons, place.x, place.y + place.height + v.sp(8), place.width);
 

@@ -23,6 +23,7 @@ const race_props = blk: {
 pub var noon = true;
 pub var dusk = false;
 pub var dawn = false;
+pub var night = false;
 
 const race_look: api.Look = .{ .on = true, .contrast = 0.28, .sat = 0.92, .gamma = 0.86, .vignette = 0.12, .lift = .{ 0.006, 0.006, 0.008 }, .glow = 0.15, .shadow = .{ 0, 0.008, 0.016 }, .high = .{ 0.04, 0.025, 0 }, .gloss = 0.8, .wet = 0.8, .rim = 0.5 };
 

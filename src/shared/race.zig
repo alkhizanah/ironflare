@@ -902,6 +902,7 @@ test "a lapped car ahead on the road does not lead the race" {
 test {
     _ = route;
     _ = @import("racebot.zig");
+    _ = @import("bends.zig");
     _ = @import("rush.zig");
     _ = @import("ramps.zig");
     _ = @import("raceroom.zig");

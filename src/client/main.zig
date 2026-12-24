@@ -1975,6 +1975,7 @@ fn session(ui_dir: []const u8) bool {
     shared.maps.forest_race.noon = selected == .midday;
     shared.maps.forest_race.dusk = selected == .golden_hour;
     shared.maps.forest_race.dawn = selected == .dawn;
+    shared.maps.forest_race.night = selected.definition().night > 0;
     shared.maps.construction.noon = selected == .midday;
     shared.maps.islands.noon = selected == .midday;
     shared.maps.japan.noon = selected == .midday;

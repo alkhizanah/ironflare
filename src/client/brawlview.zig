@@ -8,6 +8,7 @@ const render = @import("render.zig");
 const brawl = @import("brawl.zig");
 const touch = @import("touch.zig");
 const nitroview = @import("nitroview.zig");
+const bendsign = @import("bendsign.zig");
 const icons_mod = @import("icons.zig");
 const slotzones = @import("slotzones.zig");
 const startlights = @import("startlights.zig");
@@ -493,7 +494,7 @@ fn target(g: *const Game, v: theme.View) void {
     const bar_h = v.sp(11);
     const height = v.sp(8) + head + v.sp(4) + bar_h * 2 + v.sp(6) + v.sp(12);
     const x = @round(v.cx() - w / 2);
-    const y = if (touch.shown) @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom) + v.sp(12) else v.h - height - @as(f32, if (raceonline.active) 140 else 98) * @min(v.h / 900, v.w / 1500);
+    const y = if (touch.shown) @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom, bendsign.bottom) + v.sp(12) else v.h - height - @as(f32, if (raceonline.active) 140 else 98) * @min(v.h / 900, v.w / 1500);
     const mid = y + v.sp(8) + head / 2;
     const start = @round(v.cx() - (name_w + between + tool_w) / 2);
     const k = f.health / rules.max_health;
@@ -545,7 +546,7 @@ fn banner(v: theme.View) void {
     const size = v.fs(44);
     const w = theme.measure(theme.heavy, text, size) + v.sp(48);
     const h = v.up(size * 1.2) + v.sp(8);
-    const y = v.h * 0.3;
+    const y = @max(v.h * 0.3, bendsign.bottom + h / 2);
 
     theme.round(.{ .x = @round(v.cx() - w / 2), .y = @round(y - h / 2), .width = w, .height = h }, v.sp(12), theme.fade(kit.navy, 0.72 * a));
     theme.center(theme.heavy, text, v.cx(), y, size, theme.fade(if (me_out) kit.red else kit.yellow, a));
