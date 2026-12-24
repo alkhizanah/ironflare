@@ -565,7 +565,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     // The skinned shader already supplies a grazing highlight. A second
     // additive draw of the coarse body exposes its silhouette on the full rig.
-    if (render.skip & 32 == 0) soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), .{ .y = view.feet }, yaw, time, held.stance, weapon(), held.grip, held.aim);
+    if (render.skip & 32 == 0) soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), .{ .y = view.feet }, yaw, time, held.stance, weapon(), held.grip, held.aim, .{ .x = view.camera.position.x, .y = view.camera.position.y, .z = view.camera.position.z }, if (outside) .{ 0.92, 0.80, 0.72 } else .{ 1, 1, 1 });
 
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.end();

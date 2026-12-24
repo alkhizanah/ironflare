@@ -134,6 +134,7 @@ const gun_fs_src =
     \\uniform vec2 plain;
     \\uniform vec3 emissive;
     \\uniform vec3 viewDir;
+    \\uniform vec3 wash;
     \\out vec4 finalColor;
     \\vec3 toLinear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
     \\vec3 toDisplay(vec3 c) { return max(1.055 * pow(max(c, vec3(0.0)), vec3(0.416666667)) - 0.055, vec3(0.0)); }
@@ -191,6 +192,7 @@ const gun_fs_src =
     \\    light += vec3(0.75, 0.79, 0.90) * max(dot(n, normalize(vec3(0.76, 0.22, 0.56))), 0.0) * ao;
     \\    float open = clamp(pow(nv + ao, exp2(-16.0 * rough * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
     \\    vec3 c = alb * (1.0 - metal) * (1.0 - fss) * light + studio(reflect(-v, n), rough) * fss * open;
+    \\    c *= wash;
     \\    if (has.w > 0.5) c += 1.6 * (1.0 - exp(-3.0 * emissive * toLinear(texture(emissionMap, uv).rgb)));
     \\    float peak = max(c.r, max(c.g, c.b));
     \\    if (peak > 0.76) {
@@ -225,7 +227,39 @@ fn loadGunShader() rl.Shader {
     inline for ([_]c_int{ rl.SHADER_LOC_MAP_METALNESS, rl.SHADER_LOC_MAP_HEIGHT }) |slot| sh.locs[@intCast(slot)] = -1;
     inline for (gun_maps) |map| sh.locs[@intCast(map[0])] = rl.GetShaderLocation(sh, map[1]);
 
+    const plain_wash = [3]f32{ 1, 1, 1 };
+
+    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "wash"), &plain_wash, rl.SHADER_UNIFORM_VEC3);
+
     return sh;
+}
+
+fn gunLocs(sh: rl.Shader) GunLocs {
+    return .{
+        .view = rl.GetShaderLocation(sh, "viewDir"),
+        .has = rl.GetShaderLocation(sh, "has"),
+        .plain = rl.GetShaderLocation(sh, "plain"),
+        .emissive = rl.GetShaderLocation(sh, "emissive"),
+    };
+}
+
+const Studio = struct { shader: rl.Shader, locs: GunLocs, wash: c_int };
+
+var studio: ?Studio = null;
+
+pub fn drawStudio(model: rl.Model, transform: rl.Matrix, toward: Vec3, wash: [3]f32) void {
+    if (studio == null) {
+        const sh = loadGunShader();
+
+        studio = .{ .shader = sh, .locs = gunLocs(sh), .wash = rl.GetShaderLocation(sh, "wash") };
+    }
+
+    const s = studio.?;
+    const way = [3]f32{ toward.x, toward.y, toward.z };
+
+    rl.SetShaderValue(s.shader, s.locs.view, &way, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(s.shader, s.wash, &wash, rl.SHADER_UNIFORM_VEC3);
+    drawWith(s.shader, s.locs, model, transform);
 }
 
 fn mapped(map: rl.MaterialMap) bool {
@@ -234,6 +268,31 @@ fn mapped(map: rl.MaterialMap) bool {
 
 fn yes(on: bool) f32 {
     return if (on) 1 else 0;
+}
+
+fn surface(shader: rl.Shader, locs: GunLocs, m: rl.Material) void {
+    const glow = m.maps[rl.MATERIAL_MAP_EMISSION];
+    const gain: f32 = @as(f32, if (glow.value > 0) glow.value else 1) / 255;
+    const emissive = [3]f32{ @as(f32, @floatFromInt(glow.color.r)) * gain, @as(f32, @floatFromInt(glow.color.g)) * gain, @as(f32, @floatFromInt(glow.color.b)) * gain };
+    const lit = emissive[0] + emissive[1] + emissive[2] > 0 and mapped(glow);
+    const has = [4]f32{ yes(mapped(m.maps[rl.MATERIAL_MAP_NORMAL])), yes(mapped(m.maps[rl.MATERIAL_MAP_ROUGHNESS])), yes(mapped(m.maps[rl.MATERIAL_MAP_OCCLUSION])), yes(lit) };
+    const plain = [2]f32{ m.maps[rl.MATERIAL_MAP_ROUGHNESS].value, m.maps[rl.MATERIAL_MAP_METALNESS].value };
+
+    rl.SetShaderValue(shader, locs.has, &has, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(shader, locs.plain, &plain, rl.SHADER_UNIFORM_VEC2);
+    rl.SetShaderValue(shader, locs.emissive, &emissive, rl.SHADER_UNIFORM_VEC3);
+}
+
+fn drawWith(shader: rl.Shader, locs: GunLocs, model: rl.Model, transform: rl.Matrix) void {
+    var k: usize = 0;
+
+    while (k < @as(usize, @intCast(model.meshCount))) : (k += 1) {
+        var m = model.materials[@intCast(model.meshMaterial[k])];
+
+        m.shader = shader;
+        surface(shader, locs, m);
+        rl.DrawMesh(model.meshes[k], m, transform);
+    }
 }
 
 pub const Icons = struct {
@@ -250,12 +309,7 @@ pub const Icons = struct {
             .tex = std.mem.zeroes([weapons.count]rl.RenderTexture2D),
             .live = rl.LoadRenderTexture(live_w, live_h),
             .shader = sh,
-            .locs = .{
-                .view = rl.GetShaderLocation(sh, "viewDir"),
-                .has = rl.GetShaderLocation(sh, "has"),
-                .plain = rl.GetShaderLocation(sh, "plain"),
-                .emissive = rl.GetShaderLocation(sh, "emissive"),
-            },
+            .locs = gunLocs(sh),
             .arts = arts,
             .models = models,
         };
@@ -354,7 +408,7 @@ pub const Icons = struct {
 
             m.shader = icons.shader;
             m.maps[0].color = .{ .r = 90, .g = 96, .b = 104, .a = 255 };
-            icons.surface(m);
+            surface(icons.shader, icons.locs, m);
             rl.DrawMesh(models.guns[weapon], m, mesh.identity);
         }
 
@@ -366,29 +420,8 @@ pub const Icons = struct {
         rl.SetTextureFilter(target.texture, rl.TEXTURE_FILTER_TRILINEAR);
     }
 
-    fn surface(icons: *const Icons, m: rl.Material) void {
-        const glow = m.maps[rl.MATERIAL_MAP_EMISSION];
-        const gain: f32 = @as(f32, if (glow.value > 0) glow.value else 1) / 255;
-        const emissive = [3]f32{ @as(f32, @floatFromInt(glow.color.r)) * gain, @as(f32, @floatFromInt(glow.color.g)) * gain, @as(f32, @floatFromInt(glow.color.b)) * gain };
-        const lit = emissive[0] + emissive[1] + emissive[2] > 0 and mapped(glow);
-        const has = [4]f32{ yes(mapped(m.maps[rl.MATERIAL_MAP_NORMAL])), yes(mapped(m.maps[rl.MATERIAL_MAP_ROUGHNESS])), yes(mapped(m.maps[rl.MATERIAL_MAP_OCCLUSION])), yes(lit) };
-        const plain = [2]f32{ m.maps[rl.MATERIAL_MAP_ROUGHNESS].value, m.maps[rl.MATERIAL_MAP_METALNESS].value };
-
-        rl.SetShaderValue(icons.shader, icons.locs.has, &has, rl.SHADER_UNIFORM_VEC4);
-        rl.SetShaderValue(icons.shader, icons.locs.plain, &plain, rl.SHADER_UNIFORM_VEC2);
-        rl.SetShaderValue(icons.shader, icons.locs.emissive, &emissive, rl.SHADER_UNIFORM_VEC3);
-    }
-
     fn drawLit(icons: *const Icons, model: rl.Model, transform: rl.Matrix) void {
-        var k: usize = 0;
-
-        while (k < @as(usize, @intCast(model.meshCount))) : (k += 1) {
-            var m = model.materials[@intCast(model.meshMaterial[k])];
-
-            m.shader = icons.shader;
-            icons.surface(m);
-            rl.DrawMesh(model.meshes[k], m, transform);
-        }
+        drawWith(icons.shader, icons.locs, model, transform);
     }
 };
 

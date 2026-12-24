@@ -14,6 +14,7 @@ const game_mod = @import("game.zig");
 const render = @import("render.zig");
 const models_mod = @import("models.zig");
 const gunart = @import("gunart.zig");
+const icons = @import("icons.zig");
 const jobs = @import("jobs.zig");
 const gait = @import("gait.zig");
 const assets = @import("assets.zig");
@@ -1981,7 +1982,7 @@ pub fn chestAt(rig: *const Rig, time: f32) rl.Vector3 {
     return .{ .x = p.x, .y = p.y, .z = p.z };
 }
 
-pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, time: f32, stance: ride.Ready, weapon: u8, grip: Vec3, aim: Vec3) void {
+pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, time: f32, stance: ride.Ready, weapon: u8, grip: Vec3, aim: Vec3, eye: Vec3, wash: [3]f32) void {
     if (!rig.ok or !rig.sit.ok or rig.pose.len != rig.tier.len) return;
 
     sample(rig, .idle, time, rig.pose);
@@ -2008,7 +2009,9 @@ pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count
     const world_gun: Basis = .{ .x = weaponOffset(basis, gun.x), .y = weaponOffset(basis, gun.y), .z = weaponOffset(basis, gun.z) };
     const art = arts[weapon];
 
-    if (art.bare orelse art.body) |model| r.drawModel(model, mesh.transform(pos.add(weaponOffset(basis, origin)), world_gun, 1));
+    const at = pos.add(weaponOffset(basis, origin));
+
+    if (r.phase == .main and !r.skip) if (art.bare orelse art.body) |model| icons.drawStudio(model, mesh.transform(at, world_gun, 1), at.sub(eye).normalize(), wash);
 }
 
 const Quat = rl.Quaternion;

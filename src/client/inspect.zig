@@ -322,7 +322,7 @@ const Scene = struct {
             .feet = .{ .{ .x = 0.34, .y = 0, .z = 0.07 }, .{ .x = -0.32, .y = 0, .z = -0.06 } },
             .toes = .{ 0.55, -0.3 },
             .head = 0.04,
-        }, s.weapon, grip, aim);
+        }, s.weapon, grip, aim, .{}, .{ 1, 1, 1 });
         s.r.skip = false;
 
         return .{ .joints = rig.pose, .bones = rig.model.boneMatrices, .gun = Basis.facing(aim), .grip = render.carrySockets(s.arts, s.weapon).right };
