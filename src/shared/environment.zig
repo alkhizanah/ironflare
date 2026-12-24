@@ -101,9 +101,9 @@ pub const Preset = struct {
 };
 
 pub const choices = [_]Preset{
-    .{ .id = .dawn, .label = "Dawn", .angle = 0.17, .azimuth = -0.1425, .direct = .{ 1.5, 1.1, 0.9 }, .fill = .{ 1.1, 1.1, 1.04 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 0.7383, 0.8917, 0.7762 }, .ambient = 0.517, .clouds = 0.40, .glow = .{ 0.085, 0.1155, 0.0987 } },
+    .{ .id = .dawn, .label = "Dawn", .angle = 0.17, .azimuth = -0.1425, .direct = .{ 1.46, 1.13, 0.88 }, .fill = .{ 1.1, 1.1, 1.04 }, .top = .{ 0.36, 0.53, 0.83 }, .rim = .{ 0.7383, 0.8917, 0.7762 }, .ambient = 0.517, .clouds = 0.40, .glow = .{ 0.085, 0.1155, 0.0987 } },
     .{ .id = .midday, .label = "Midday", .clouds = 0.22 },
-    .{ .id = .golden_hour, .label = "Golden Hour", .angle = 0.12, .azimuth = 1.0375, .direct = .{ 2.1, 1.28, 0.78 }, .fill = .{ 0.86, 1.09, 1.08 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 0.85, 0.62, 0.44 }, .ambient = 0.52, .glow = .{ 0.5, 0.34, 0.16 }, .clouds = 0.50, .sunset = 1 },
+    .{ .id = .golden_hour, .label = "Golden Hour", .angle = 0.12, .azimuth = 1.0375, .direct = .{ 2.0, 1.32, 0.78 }, .fill = .{ 0.92, 1.05, 1.1 }, .top = .{ 0.18, 0.28, 0.51 }, .rim = .{ 0.85, 0.62, 0.44 }, .ambient = 0.52, .glow = .{ 0.5, 0.34, 0.16 }, .clouds = 0.50, .sunset = 1 },
     .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.2, 0.215, 0.235 }, .fill = .{ 0.965, 0.98, 1.0 }, .top = .{ 0.36, 0.385, 0.42 }, .rim = .{ 0.56, 0.58, 0.6 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.062, 0.064, 0.068 } },
     .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.5, 0.52, 0.58 }, .fill = .{ 1.0, 1.03, 1.07 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
     .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.56, 0.67, 0.84 }, .fill = .{ 0.64, 0.75, 0.88 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.05, 0.2, 0.36 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },

@@ -55,7 +55,8 @@ vec3 localLight(vec3 col) {
         float crossRay = dot(l.xz,vec2(e.y,-e.x));
         float along = dot(l.xz,e) + l.y * length(v.xz) / max(v.y,0.2);
         float glare = exp2(-5.2*crossRay*crossRay - 0.045*along*along);
-        source += vec3(2.7,1.55,0.62) * (glare*puddle*(1.0-smoothstep(30.0,110.0,dot(l.xz,l.xz))));
+        float graze = 1.0 - max(v.y,0.0) / max(length(v),0.01);
+        source += vec3(1.5,0.86,0.34) * (glare*puddle*graze*graze*(1.0-smoothstep(30.0,110.0,dot(l.xz,l.xz))));
     }
 #endif
     if (lampGrid.w > 1.0) source *= vec3(1.18,0.88,0.57);
@@ -63,21 +64,25 @@ vec3 localLight(vec3 col) {
     return col + intensity * source;
 }
 
-// The same world-space impact contracts to a brief splash on hard surfaces.
-// Different repeat periods keep nearby cells from pulsing in lockstep.
-float drops(highp vec2 p, float dist, float water) {
-    if (dist >= 15.0) return 0.0;
-    // A single integer hash supplies independent bytes for position and
-    // phase. Keep cell selection and elapsed time precise on GLES.
-    highp uvec2 k = uvec2(ivec2(floor(p)));
-    highp uint h = (k.x * 0x9e3779b9u) ^ (k.y * 0x85ebca6bu);
-    h = (h ^ (h >> 16u)) * 0x7feb352du;
-    vec3 a = vec3(uvec3(h, h >> 8u, h >> 16u) & 255u) * (1.0/256.0);
-    float age = fract(rainTime * (1.19 + 0.68*a.x) + a.z);
-    vec2 offset = fract(p);
-    float radius = length(offset - (0.25 + 0.5*a.xy));
-    float wave = 1.0 - smoothstep(0.0,0.027 + dist*0.001,abs(radius-water*0.27*age));
-    return wave*max(0.0,1.0-age*(3.7-2.42*water))*(1.0-smoothstep(5.0,15.0,dist));
+vec2 dropAway(highp vec2 p) {
+    highp vec2 cell = floor(p);
+    highp vec2 h = fract(cell * vec2(0.1031,0.1130));
+    h += dot(h,h.yx + 19.19);
+    return p - cell - 0.3 - 0.4*fract((h.x + h.y) * h);
+}
+
+vec2 drops(highp vec2 p, vec2 away, float dist, float water) {
+    highp float seed = fract(dot(floor(p),vec2(0.7549,0.5698)));
+    highp float beat = rainTime * (0.8 + 0.7*seed) + 91.7*seed*seed;
+    float age = fract(beat);
+    float turn = fract(7.3*seed + 0.618*(beat - age));
+    float reach = (0.07 + 0.21*turn) * (0.6 + 0.4*water);
+    float rr = dot(away,away) + 0.0001;
+    float inv = inversesqrt(rr);
+    float x = (rr*inv - reach*age*(2.0 - age)) / (0.022 + 0.05*reach + 0.0022*dist);
+    float bell = max(1.0 - 0.22*x*x,0.0);
+    float fall = (1.0 - age) * (1.0 - 0.6*turn);
+    return away * (inv*x*bell*bell*fall*(1.0 - dist*(1.0/13.0)));
 }
 
 #ifdef RAIN_FILM
@@ -116,11 +121,14 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float basin = film + (grit-0.5)*0.49 + road*0.025;
 #endif
 #ifdef MUD_GROUND
-    float water = smoothstep(0.434,0.482,basin) * smoothstep(0.96,0.998,normal.y);
+    float water = smoothstep(0.485,0.565,basin) * smoothstep(0.96,0.998,normal.y);
 #else
-    float water = smoothstep(0.426,0.498,basin) * smoothstep(0.96,0.998,normal.y);
+    float water = smoothstep(0.445,0.535,basin) * smoothstep(0.96,0.998,normal.y);
 #endif
-    puddle = amount * water;
+#ifdef WET_SNOW
+    water *= 0.35;
+#endif
+    puddle = amount * water * (0.25 + 1.5*grit*grit);
     vec3 r = (2.0*nv)*normal - v;
     float shine = clamp(dot(r,sunDir) + (grit-0.5)*0.17,0.0,1.0);
     shine *= shine;
@@ -147,23 +155,25 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
 #else
     float damp = (0.75 - 0.15*water - 0.04*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
 #endif
+#ifdef WET_SNOW
+    damp = mix(damp, 1.02 - 0.5*water, smoothstep(0.30,0.46,col.b));
+#endif
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.
-    float splash = 0.057*road + 0.22*water;
+    float splash = (1.8*road + 2.4*water) * smoothstep(0.96,0.998,normal.y);
+    if (splash > 0.0 && dist < 13.0) {
+        highp vec2 p = q*2.048;
 #ifdef RAIN_FILM
-    if (splash > 0.0 && dist < 15.0) {
-        // Whole cycles per 16 seconds keep the wrap continuous. A filtered
-        // phase can shift a ring slightly but cannot accumulate timing drift.
-        float impact = tile.a * (255.0/64.0);
-        float rate = (20.0 + 3.0*floor(impact)) * (1.0/16.0);
-        float age = fract(mod(rainTime,16.0)*rate + fract(impact));
-        float wave = 1.0 - smoothstep(0.0,0.027 + dist*0.001,abs(tile.b*0.5-water*0.27*age));
-        wet += amount*splash*wave*max(0.0,1.0-age*(3.7-2.42*water))*(1.0-smoothstep(5.0,15.0,dist));
-    }
+        vec2 away = fract(p) - tile.ba;
 #else
-    if (splash > 0.0) wet += amount * splash * drops(q*1.42,dist,water);
+        vec2 away = dropAway(p);
 #endif
+        if (dot(away,away) < 0.09) {
+            float ring = dot(drops(p,away,dist,water),v.xz + vec2(0.12,0.05));
+            wet += fogColor * (amount*splash*max(1.6*ring,0.4*ring));
+        }
+    }
 #endif
     return wet;
 }

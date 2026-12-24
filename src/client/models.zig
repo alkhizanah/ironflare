@@ -823,8 +823,8 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
     const wear = t.fbm(p.x * 0.055, p.z * 0.055);
     const patch = t.fbm(p.x * 0.021 + 11, p.z * 0.026 - 9);
     const tone: [3]f32 = switch (t.current) {
-        .desert_race => if (shared.maps.forest_race.noon) .{ 39.4, 39.7, 40.6 } else .{ 54, 53, 52 },
-        .forest_race => if (shared.maps.forest_race.noon) .{ 31.5, 31.2, 30.4 } else if (shared.maps.forest_race.dusk) .{ 62, 60, 62 } else if (shared.maps.forest_race.dawn) .{ 66, 61, 61 } else .{ 52, 52, 55 },
+        .desert_race => if (shared.maps.forest_race.noon) .{ 32.4, 32.8, 33.6 } else if (shared.maps.forest_race.dusk) .{ 46, 45.4, 45 } else if (shared.maps.forest_race.dawn) .{ 49, 48.4, 48 } else .{ 62, 61, 60 },
+        .forest_race => if (shared.maps.forest_race.noon) .{ 29.4, 29.4, 29.2 } else if (shared.maps.forest_race.dusk) .{ 45, 45, 47 } else if (shared.maps.forest_race.dawn) .{ 39.5, 39.5, 42 } else if (shared.maps.desert.rain) .{ 45, 45, 46 } else .{ 33, 33, 34 },
         else => .{ 84, 82, 84 },
     };
 
@@ -838,14 +838,15 @@ fn raceCharcoal(p: Vec3) palette.Rgb {
     return shade(tone, 1 - mottle + wear * mottle + patch * mottle + bleached * 0.02 - relaid * resurfacing);
 }
 
-fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, road_uv: ?[2]f32, dim: [2]f32) void {
+fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, road_uv: ?[2]f32, dim: [2]f32, lamp: [2]f32) void {
     const points = [4]Vec3{ a.point(lo, race_asphalt_lift), next.point(lo, race_asphalt_lift), next.point(hi, race_asphalt_lift), a.point(hi, race_asphalt_lift) };
     var colors: [4]palette.Rgb = undefined;
     var normals: [4]Vec3 = undefined;
 
-    for (points, &colors, &normals, [4]f32{ dim[0], dim[1], dim[1], dim[0] }) |p, *color, *normal, k| {
+    for (points, &colors, &normals, [4]f32{ dim[0], dim[1], dim[1], dim[0] }, [4]f32{ lamp[0], lamp[1], lamp[1], lamp[0] }) |p, *color, *normal, k, glow| {
         color.* = raceCharcoal(p);
         if (k != 1) color.* = shade(.{ @floatFromInt(color[0]), @floatFromInt(color[1]), @floatFromInt(color[2]) }, k);
+        if (glow > 0) color.* = galleryTone(@floatFromInt(color[1]), gallery_light.road * glow);
         normal.* = roadNormal(p);
     }
 
@@ -1161,7 +1162,7 @@ fn forestRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: Rac
     if (painted or wall) {
         const up = vec(0, if (painted) 0.74 else 0.65, 0);
         const base = vec(0, -0.47, 0);
-        b.style = .{ .color = if (painted) .{ 133, 144, 138 } else (if (i % 12 < 8) .{ 102, 111, 101 } else .{ 152, 144, 120 }), .layer = if (painted) 15 else 14 };
+        b.style = .{ .color = if (painted) .{ 133, 144, 138 } else .{ 116, 114, 106 }, .layer = if (painted) 15 else 5 };
         b.quad(lo.add(base), hi.add(base), hi.add(base).add(up), lo.add(base).add(up), normal);
         return;
     }
@@ -1335,11 +1336,22 @@ fn forestCourse(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: R
 }
 
 const forest_gallery: usize = 8;
+const gallery_roof: f32 = 6.4;
 
-fn forestGalleryDim(route: *const shared.maps.api.Route, i: usize) f32 {
+const gallery_light = struct {
+    const road: f32 = 0.24;
+    const wall: f32 = 0.36;
+    const roof: f32 = 0.24;
+};
+
+fn galleryGlow(route: *const shared.maps.api.Route, i: usize) f32 {
     const reach = forestZoneReach(route, i, .cut, 16);
-    if (reach < forest_gallery) return 1;
-    return 1 - 0.22 * std.math.clamp(@as(f32, @floatFromInt(reach - forest_gallery + 1)) / 3, 0, 1);
+    if (reach <= forest_gallery) return 0;
+
+    const inside = std.math.clamp(@as(f32, @floatFromInt(reach - forest_gallery)) / 3, 0, 1);
+    const falloff = [6]f32{ 0.7, 1, 1, 0.7, 0.42, 0.42 };
+
+    return inside * falloff[i % 6];
 }
 
 fn forestGridLift(route: *const shared.maps.api.Route, i: usize) f32 {
@@ -1348,50 +1360,211 @@ fn forestGridLift(route: *const shared.maps.api.Route, i: usize) f32 {
     return 1 + 0.3 * (1 - shared.terrain.smooth(24, 40, from_line));
 }
 
+fn galleryTone(grey: f32, light: f32) palette.Rgb {
+    const tone: u8 = @intFromFloat(grey);
+
+    return .{ @intFromFloat(@min(255, grey + light * 255)), tone, tone };
+}
+
 fn forestGallery(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, width: f32) void {
-    const next = RaceRoadFrame.at(route, (i + 1) % route.samples.len);
+    const n = route.samples.len;
+    const next = RaceRoadFrame.at(route, (i + 1) % n);
     const forward = vec(-a.right.z, 0, a.right.x);
     const span = width + 2.3;
-    const roof: f32 = 6.4;
-    const crown = a.point(0, 0).y;
-    const portal = forestZoneReach(route, i, .cut, 16) == forest_gallery;
+    const light = gallery_light;
+    const glow = [2]f32{ galleryGlow(route, i), galleryGlow(route, (i + 1) % n) };
+    const crown = [2]f32{ a.point(0, 0).y + gallery_roof, next.point(0, 0).y + gallery_roof };
+    const lamp = i % 6 == 1 and glow[0] > 0;
+
     for ([_]f32{ -1, 1 }) |side| {
         const lo = a.point(side * span, 0);
         const hi = next.point(side * span, 0);
         const inward = a.right.scale(-side);
-        const base = @min(lo.y, hi.y) - 0.6;
-        if (side > 0) {
-            const depth = a.right.scale(0.55);
-            const run = hi.sub(lo);
-            b.style = .{ .color = .{ 108, 107, 101 }, .layer = 5 };
-            b.quad(vec(lo.x, base, lo.z), vec(hi.x, base, hi.z), vec(hi.x, hi.y + 0.95, hi.z), vec(lo.x, lo.y + 0.95, lo.z), inward);
-            b.quad(vec(lo.x, lo.y + 0.95, lo.z), vec(hi.x, hi.y + 0.95, hi.z), vec(hi.x, hi.y + 0.95, hi.z).add(depth), vec(lo.x, lo.y + 0.95, lo.z).add(depth), .{ .y = 1 });
-            b.quad(vec(lo.x, crown + roof - 0.9, lo.z), vec(hi.x, crown + roof - 0.9, hi.z), vec(hi.x, crown + roof, hi.z), vec(lo.x, crown + roof, lo.z), inward);
-            if (i % 3 != 0 and !portal) continue;
+        const far = next.right.scale(-side);
 
-            const foot = lo.add(run.scale(0.5)).add(depth.scale(0.5));
-            const tall = (crown + roof - base) * 0.5;
-            b.box(vec(foot.x, base + tall, foot.z), .{ .x = a.right, .y = .{ .y = 1 }, .z = forward }, vec(0.42, tall, 0.42));
+        if (lamp) {
+            const mid = lo.lerp(hi, 0.5);
+            const low = vec(mid.x, crown[0] - 0.62, mid.z).add(inward.scale(0.04));
+            const high = vec(mid.x, crown[0] - 0.03, mid.z).add(inward.scale(0.62));
+            const reach = forward.scale(1.4);
+
+            b.style = .{ .color = .{ 255, 0, 0 }, .layer = 0 };
+            b.quad(low.sub(reach), low.add(reach), high.add(reach), high.sub(reach), inward.sub(.{ .y = 1 }));
+        }
+
+        if (side > 0) {
+            const base = @min(lo.y, hi.y) - 0.6;
+            const depth = a.right.scale(0.55);
+            const rim = [2]Vec3{ lo.add(.{ .y = 0.95 }), hi.add(.{ .y = 0.95 }) };
+            const foot = [2]palette.Rgb{ galleryTone(60, light.wall * glow[0] * 0.5), galleryTone(60, light.wall * glow[1] * 0.5) };
+            const head = [2]palette.Rgb{ galleryTone(102, light.wall * glow[0] * 0.75), galleryTone(102, light.wall * glow[1] * 0.75) };
+
+            b.style = .{ .layer = 0 };
+            b.flatBlend(.{ vec(lo.x, base, lo.z), vec(hi.x, base, hi.z), rim[1] }, .{ foot[0], foot[1], head[1] }, inward);
+            b.flatBlend(.{ vec(lo.x, base, lo.z), rim[1], rim[0] }, .{ foot[0], head[1], head[0] }, inward);
+            b.style = .{ .color = .{ 118, 116, 109 }, .layer = 5 };
+            b.quad(rim[0], rim[1], rim[1].add(depth), rim[0].add(depth), .{ .y = 1 });
+
+            const drop = vec(0, -0.9, 0);
+            const beam = [2]Vec3{ vec(lo.x, crown[0], lo.z), vec(hi.x, crown[1], hi.z) };
+            const tone = [2]palette.Rgb{ galleryTone(100, light.wall * glow[0]), galleryTone(100, light.wall * glow[1]) };
+
+            b.style = .{ .layer = 0 };
+            b.flatBlend(.{ beam[0].add(drop), beam[1].add(drop), beam[1] }, .{ tone[0], tone[1], tone[1] }, inward);
+            b.flatBlend(.{ beam[0].add(drop), beam[1], beam[0] }, .{ tone[0], tone[1], tone[0] }, inward);
+
+            if (i % 3 != 0) continue;
+
+            const tall = crown[0] - lo.y - 0.95;
+            const root = rim[0].add(depth.scale(0.5));
+
+            b.style = .{ .color = .{ 122, 120, 113 }, .layer = 5 };
+            galleryPost(b, root, a.right, forward, vec(0.42, tall, 0.42));
             continue;
         }
 
-        b.style = .{ .color = .{ 96, 95, 90 }, .layer = 5 };
-        b.quad(vec(lo.x, base, lo.z), vec(hi.x, base, hi.z), vec(hi.x, crown + roof, hi.z), vec(lo.x, crown + roof, lo.z), inward);
-        b.style = .{ .color = .{ 58, 57, 54 }, .layer = 5 };
-        b.quad(vec(lo.x, lo.y + 0.2, lo.z).add(inward.scale(0.02)), vec(hi.x, hi.y + 0.2, hi.z).add(inward.scale(0.02)), vec(hi.x, hi.y + 1.1, hi.z).add(inward.scale(0.02)), vec(lo.x, lo.y + 1.1, lo.z).add(inward.scale(0.02)), inward);
-        if (i % 6 == 0) {
-            b.style = .{ .color = .{ 255, 236, 196 }, .layer = 0 };
-            const lamp = a.point(side * (span - 0.05), 4.6);
-            b.quad(lamp.sub(forward.scale(0.5)), lamp.add(forward.scale(0.5)), lamp.add(forward.scale(0.5)).add(.{ .y = 0.22 }), lamp.sub(forward.scale(0.5)).add(.{ .y = 0.22 }), inward);
+        const rows = [4]f32{ 0.04, 0.86, 3.1, gallery_roof };
+        const set = [4]f32{ 0.62, 0.16, 0, 0 };
+        const tones = [3][2]f32{ .{ 42, 114 }, .{ 74, 98 }, .{ 98, 108 } };
+        const levels = [4]f32{ 0.42, 0.62, 0.84, 1 };
+
+        b.style = .{ .layer = 0 };
+
+        for (tones, 0..) |tone, row| {
+            const p = [4]Vec3{
+                vec(lo.x, if (row == 0) lo.y - 0.3 else crown[0] - gallery_roof + rows[row], lo.z).add(inward.scale(set[row])),
+                vec(hi.x, if (row == 0) hi.y - 0.3 else crown[1] - gallery_roof + rows[row], hi.z).add(far.scale(set[row])),
+                vec(hi.x, crown[1] - gallery_roof + rows[row + 1], hi.z).add(far.scale(set[row + 1])),
+                vec(lo.x, crown[0] - gallery_roof + rows[row + 1], lo.z).add(inward.scale(set[row + 1])),
+            };
+            const c = [4]palette.Rgb{
+                galleryTone(tone[0], light.wall * glow[0] * levels[row]),
+                galleryTone(tone[0], light.wall * glow[1] * levels[row]),
+                galleryTone(tone[1], light.wall * glow[1] * levels[row + 1]),
+                galleryTone(tone[1], light.wall * glow[0] * levels[row + 1]),
+            };
+
+            b.flatBlend(.{ p[0], p[1], p[2] }, .{ c[0], c[1], c[2] }, inward);
+            b.flatBlend(.{ p[0], p[2], p[3] }, .{ c[0], c[2], c[3] }, inward);
         }
     }
-    const basis: Basis = .{ .x = a.right, .y = .{ .y = 1 }, .z = forward };
-    const middle = a.point(0, 0).lerp(next.point(0, 0), 0.5);
-    b.style = .{ .color = .{ 84, 83, 78 }, .layer = 13 };
-    b.box(vec(middle.x, crown + roof + 0.4, middle.z), basis, vec(span + 0.6, 0.4, a.point(0, 0).sub(next.point(0, 0)).length() * 0.5 + 0.02));
-    if (portal) {
-        b.style = .{ .color = .{ 122, 119, 110 }, .layer = 13 };
-        b.box(vec(middle.x, crown + roof + 0.5, middle.z), basis, vec(span + 1.4, 1.1, 1.3));
+
+    const slab: f32 = 90;
+    const rails = [3]f32{ -span, 0, span };
+    const levels = [3]f32{ 1, 0.6, 1 };
+
+    b.style = .{ .layer = 0 };
+
+    for (0..2) |half| {
+        var p: [4]Vec3 = undefined;
+        var c: [4]palette.Rgb = undefined;
+
+        for (&p, &c, [4]usize{ 0, 1, 1, 0 }, [4]usize{ half, half, half + 1, half + 1 }) |*corner, *tone, end, rail| {
+            const at = (if (end == 0) a else next).point(rails[rail], 0);
+
+            corner.* = vec(at.x, crown[end], at.z);
+            tone.* = galleryTone(slab, light.roof * glow[end] * levels[rail]);
+        }
+
+        b.flatBlend(.{ p[0], p[1], p[2] }, .{ c[0], c[1], c[2] }, .{ .y = -1 });
+        b.flatBlend(.{ p[0], p[2], p[3] }, .{ c[0], c[2], c[3] }, .{ .y = -1 });
+    }
+
+    var deck: [4]Vec3 = undefined;
+
+    for (&deck, [4]usize{ 0, 1, 1, 0 }, [4]f32{ -1, -1, 1, 1 }) |*corner, end, side| {
+        const at = (if (end == 0) a else next).point(side * (span + 0.6), 0);
+
+        corner.* = vec(at.x, crown[end] + 0.8, at.z);
+    }
+
+    const lip = vec(0, -0.8, 0);
+
+    b.style = .{ .color = .{ 96, 95, 89 }, .layer = 5 };
+    b.quad(deck[0], deck[1], deck[2], deck[3], .{ .y = 1 });
+    b.style.color = .{ 126, 124, 116 };
+    b.quad(deck[3], deck[2], deck[2].add(lip), deck[3].add(lip), a.right);
+
+    if (i % 3 == 0 and glow[0] > 0) {
+        const rib = [2]Vec3{ a.point(-span, 0), a.point(span, 0) };
+        const thick = forward.scale(0.28);
+        const ends = [2]Vec3{ vec(rib[0].x, crown[0] - 0.3, rib[0].z), vec(rib[1].x, crown[0] - 0.3, rib[1].z) };
+        const up = vec(0, 0.3, 0);
+
+        b.style = .{ .color = galleryTone(slab, light.roof * glow[0] * 0.35), .layer = 0 };
+        b.quad(ends[0].sub(thick), ends[1].sub(thick), ends[1].sub(thick).add(up), ends[0].sub(thick).add(up), forward.neg());
+        b.style.color = galleryTone(slab, light.roof * glow[0] * 1.15);
+        b.quad(ends[0].sub(thick), ends[1].sub(thick), ends[1].add(thick), ends[0].add(thick), .{ .y = -1 });
+    }
+
+    if (forestZoneReach(route, i, .cut, 16) != forest_gallery) return;
+
+    if (forestZoneReach(route, (i + 1) % n, .cut, 16) > forest_gallery)
+        galleryPortal(b, route, i, -1, span)
+    else
+        galleryPortal(b, route, (i + 1) % n, 1, span);
+}
+
+fn galleryPost(b: *Builder, root: Vec3, right: Vec3, forward: Vec3, size: Vec3) void {
+    const up = vec(0, size.y, 0);
+
+    for ([4][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |way| {
+        const normal = right.scale(way[0]).add(forward.scale(way[1]));
+        const face = root.add(right.scale(way[0] * size.x)).add(forward.scale(way[1] * size.z));
+        const across = right.scale(way[1] * size.x).add(forward.scale(way[0] * size.z));
+
+        b.quad(face.sub(across), face.add(across), face.add(across).add(up), face.sub(across).add(up), normal);
+    }
+}
+
+fn galleryPortal(b: *Builder, route: *const shared.maps.api.Route, i: usize, way: f32, span: f32) void {
+    const n = route.samples.len;
+    const a = RaceRoadFrame.at(route, i);
+    const out = vec(-a.right.z, 0, a.right.x).scale(way);
+    const basis: Basis = .{ .x = a.right, .y = .{ .y = 1 }, .z = out };
+    const middle = a.point(0, 0);
+    const top = middle.y + gallery_roof;
+
+    b.style = .{ .color = .{ 112, 110, 103 }, .layer = 5 };
+    b.box(vec(middle.x, top + 0.5, middle.z), basis, vec(span + 0.3, 1.1, 1.2));
+    b.style.color = .{ 146, 143, 133 };
+    b.box(vec(middle.x, top + 1.78, middle.z), basis, vec(span + 0.5, 0.18, 1.45));
+
+    for ([_]f32{ -1, 1 }) |side| {
+        const foot = a.point(side * (span + 0.75), 0);
+        const base = foot.y - 1.6;
+        const tall = top + 2.3 - base;
+
+        b.style.color = .{ 128, 126, 117 };
+        galleryPost(b, vec(foot.x, base, foot.z), a.right, out, vec(0.95, tall, 1.65));
+        b.style.color = .{ 152, 149, 138 };
+        b.box(vec(foot.x, base + tall + 0.14, foot.z), basis, vec(1.12, 0.14, 1.82));
+
+        const sign = RaceSign.facing(vec(foot.x, foot.y, foot.z).add(out.scale(1.67)), out);
+
+        b.style = .{ .color = .{ 205, 150, 38 }, .layer = 15 };
+        sign.rect(b, -0.34, 1.1, 0.68, 2.6);
+        b.style.color = .{ 28, 28, 28 };
+        for (0..4) |k| sign.raised(0.012).stroke(b, -0.24, 1.3 + @as(f32, @floatFromInt(k)) * 0.62, 0.48, 0.3, 0.2);
+        b.style = .{ .layer = 5 };
+    }
+
+    const step: usize = if (way > 0) 1 else n - 1;
+    const heights = [4]f32{ gallery_roof - 0.6, 4.1, 2.3, 0.9 };
+    var from = i;
+
+    for (heights[0..3], heights[1..4]) |high, low| {
+        const to = (from + step) % n;
+        const p = RaceRoadFrame.at(route, from).point(-span, 0);
+        const q = RaceRoadFrame.at(route, to).point(-span, 0);
+        const back = a.right.scale(-0.5);
+        const rim = [2]Vec3{ p.add(.{ .y = high }), q.add(.{ .y = low }) };
+
+        b.style.color = .{ 118, 116, 108 };
+        b.quad(p.sub(.{ .y = 0.6 }), q.sub(.{ .y = 0.6 }), rim[1], rim[0], a.right);
+        b.style.color = .{ 146, 143, 133 };
+        b.quad(rim[0], rim[1], rim[1].add(back), rim[0].add(back), .{ .y = 1 });
+        from = to;
     }
 }
 
@@ -1631,6 +1804,8 @@ fn raceCentreLine(b: *Builder, route: *const shared.maps.api.Route, a: RaceRoadF
     if (i % 6 >= 2 or inside) return;
 
     b.style.color = if (forest and shared.maps.forest_race.noon) .{ 160 + variation, 161 + variation, 160 + variation } else .{ 192 + variation, 191 + variation, 182 + variation };
+    const glow = if (forest) galleryGlow(route, i) else 0;
+    if (glow > 0) b.style.color = galleryTone(160, 0.3 * glow);
     for ([_]f32{ -0.5, 0.5 }) |lane| paintStrip(b, route, i, a, next, width * lane - 0.08, width * lane + 0.08, width, along, 0.086, starts);
 }
 
@@ -1674,16 +1849,16 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
         const width = @min(sample.left, sample.right);
         const variation: u8 = @intFromFloat(shared.terrain.fbm(sample.x * 0.09, sample.z * 0.09) * 10);
 
-        const dim: [2]f32 = if (forest) .{ forestGalleryDim(route, i), forestGalleryDim(route, (i + 1) % route.samples.len) } else .{ 1, 1 };
+        const lamp: [2]f32 = if (forest) .{ galleryGlow(route, i), galleryGlow(route, (i + 1) % route.samples.len) } else .{ 0, 0 };
         const along = raceWearPhase(i, route.samples.len, @max(1, route.samples.len / @as(usize, if (frontier) 10 else 21)));
         const starts = road_part != .details and paintJoined(route, i, width);
         const inside = road_part != .details and i % 2 == 1 and paintJoined(route, i - 1, width);
         const lift: [2]f32 = if (forest and shared.maps.forest_race.noon) .{ forestGridLift(route, i), forestGridLift(route, (i + 1) % route.samples.len) } else .{ 1, 1 };
         if (road_part != .details) {
             if (frontier) {
-                raceAsphalt(b, a, next, -width, 0, width, along, dim);
-                raceAsphalt(b, a, next, 0, width, width, frontierPhase(along, 0), dim);
-            } else raceAsphalt(b, a, next, -width, width, width, along, .{ dim[0] * lift[0], dim[1] * lift[1] });
+                raceAsphalt(b, a, next, -width, 0, width, along, .{ 1, 1 }, lamp);
+                raceAsphalt(b, a, next, 0, width, width, frontierPhase(along, 0), .{ 1, 1 }, lamp);
+            } else raceAsphalt(b, a, next, -width, width, width, along, lift, lamp);
         }
 
         if (forest and road_part != .surface) forestCourse(b, route, i, a, next, width);
@@ -1719,6 +1894,7 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
 
             if (road_part != .details) {
                 b.style = .{ .color = if (forest and shared.maps.forest_race.noon) .{ 160 + variation, 161 + variation, 160 + variation } else .{ 194 + variation, 192 + variation, 178 + variation }, .layer = matlib.highway_paint_layer };
+                if (lamp[0] > 0) b.style.color = galleryTone(160, 0.3 * lamp[0]);
                 if (!inside) paintStrip(b, route, i, a, next, paint - stripe, paint + stripe, width, along, 0.082, starts);
             }
             if (road_part == .surface) continue;
@@ -1726,9 +1902,10 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
             if (pole_line.side == side and (i + pole_line.phase) % pole_line.span == 0) racePole(b, route, i, pole_line);
 
             if (forest) {
-                forestRail(b, route, i, a, shoulder);
-                const cut = forestZoneReach(route, i, .cut, 6);
-                if (cut > 0) raceRockCut(b, a, next, shoulder, cut);
+                const cut = forestZoneReach(route, i, .cut, 16);
+                const roofed = cut >= forest_gallery;
+                if (!roofed) forestRail(b, route, i, a, shoulder);
+                if (cut > 0 and !(roofed and side < 0)) raceRockCut(b, a, next, shoulder, @min(cut, 6));
                 if (sample.zone == .open) forestBridge(b, route, i, a, side, width);
                 const paddock = i < 34 or i >= route.samples.len - 27;
                 const phase: usize = if (side < 0) 0 else 2;
