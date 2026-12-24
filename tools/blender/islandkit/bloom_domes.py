@@ -4,8 +4,8 @@ python3 tools/blender/islandkit/bloom_domes.py SOURCE_FOLDER OUTPUT_FOLDER
 
 SOURCE_FOLDER holds the geranium, bougain, cube1p and cube2c models as they were before this tool. Geranium
 heads become balls of flowers over separate round leaves in a clay pot of soil. Bougainvillea
-becomes two twisted bare stems with pink bunches on side twigs and a loose leaf crown. The
-climbers of cube1p and cube2c get the same bunches and leaves where theirs grew.
+becomes two twisted bare stems with pink bunches on side twigs and a full pink crown. The
+climbers of cube1p and cube2c are pink all over, with no leaves.
 Triangle counts stay within the source's.
 """
 
@@ -343,7 +343,7 @@ def bougain(kit):
             at[1] = min(at[1], 3.50 - s * 0.42)
             depth = np.clip(0.50 + 1.5 * bulge + 0.14 * way[1] + rng.uniform(-0.08, 0.08), 0.44, 0.92)
             soft = unit(way + [0, 0.7, -0.6])
-            mesh.card("crown_b" if rng.uniform() < 0.66 else "crown_a", at, aim, up, s, lambda p: aim * 0.55 + soft * 0.55, depth, 150 + 90 * min(bulge / 0.2, 1), 0.08, bool(rng.integers(2)))
+            mesh.card("bloom_a" if rng.uniform() < 0.80 else "bloom_b", at, aim, up, s, lambda p: aim * 0.55 + soft * 0.55, depth, 150 + 90 * min(bulge / 0.2, 1), 0.08, bool(rng.integers(2)))
     for k, (spot, scale, root) in enumerate(BUNCHES):
         rng = np.random.default_rng(700 + k)
         along = np.array([spot[0] - root[0], spot[1] - root[1]])
@@ -421,7 +421,7 @@ def house(kit, full, bunches, each, size, leaves, leaf):
         up = unit(rise - aim * (aim @ rise))
         near = rng.uniform(0.0, 0.10)
         tone = np.clip(0.54 + 2.4 * near + rng.uniform(-0.06, 0.06), 0.5, 0.94)
-        mesh.card("crown_b" if rng.uniform() < 0.66 else "crown_a", at + front * near, aim, up, leaf * rng.uniform(0.84, 1.12), lambda p: front * 0.45 + UP * 0.60, tone, 170 + 600 * near, 0.08, bool(rng.integers(2)))
+        mesh.card("bloom_a" if rng.uniform() < 0.80 else "bloom_b", at + front * near, aim, up, leaf * rng.uniform(0.84, 1.12), lambda p: front * 0.45 + UP * 0.60, tone, 170 + 600 * near, 0.08, bool(rng.integers(2)))
     for k, (at, front) in enumerate(spots(pink, bunches, 9)):
         rng = np.random.default_rng(500 + k)
         fall = np.array([rng.uniform(-0.45, 0.45), 0, -1.0]) if front[1] > 0.5 else np.array([rng.uniform(-0.45, 0.45) * (front[0] < 0.5), -1.0, 0])
