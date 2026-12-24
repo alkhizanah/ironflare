@@ -9,7 +9,7 @@ const grid = @import("grid.zig");
 const Vec3 = math.Vec3;
 
 pub const lasts: f32 = 2.05;
-pub const hard: f32 = 26;
+pub const hard: f32 = 46;
 pub const blunt: f32 = 15;
 pub const belly: f32 = 12;
 
@@ -77,7 +77,7 @@ fn soft(v: f32) f32 {
 }
 
 pub fn wrecks(speed: f32, into: f32) bool {
-    return into > hard or (into > blunt and into > speed * 0.72);
+    return into > hard or (into > blunt and into > speed * 0.76);
 }
 
 pub fn begin(s: *Smash, box: Box, com: Vec3, pose: Pose, vel: Vec3, n: Vec3, into: f32, cause: Cause) void {

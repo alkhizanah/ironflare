@@ -17,6 +17,7 @@ const speedfx = @import("speedfx.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
+const settings = @import("settings.zig");
 const math = shared.math;
 const terrain = shared.terrain;
 const world = shared.world;
@@ -708,7 +709,11 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 const chase_idle: f32 = 0.7;
 const race_idle: f32 = 2;
 const race_look_up: f32 = 0.22;
-const race_low_orbit: f32 = -0.1;
+const race_low_orbit: f32 = -0.19;
+const tilt_highest: f32 = -0.42;
+const tilt_lowest: f32 = -0.12;
+var tilt_moved = false;
+var tilt_unsaved = false;
 const chase_follow: f32 = 4.5;
 const chase_return: f32 = 0.9;
 const chase_course: f32 = 0.6;
@@ -726,8 +731,24 @@ fn ramp(x: f32) f32 {
     return u * u * (3 - 2 * u);
 }
 
-fn followPitch() f32 {
-    return if (camera == .chase) -0.10 + 0.085 * speedfeel.cruise() else -0.12;
+pub fn followPitch() f32 {
+    return if (camera == .chase) std.math.clamp(settings.race_tilt, tilt_highest, tilt_lowest) else -0.12;
+}
+
+fn keepTilt(g: *const Game) void {
+    if (!tilt_moved) return;
+
+    tilt_moved = false;
+    settings.race_tilt = std.math.clamp(g.pitch, tilt_highest, tilt_lowest);
+    tilt_unsaved = true;
+}
+
+fn saveTilt() void {
+    if (!tilt_unsaved) return;
+
+    tilt_unsaved = false;
+
+    if (std.c.getenv("DF_TEST") == null) settings.save();
 }
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
@@ -768,6 +789,10 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     if (camera == .chase and place == 0 and !leaning) {
         g.pitch = @min(g.pitch, race_look_up);
 
+        if (@abs(g.pitch - last_pitch) > 0.0015) tilt_moved = true;
+
+        if (look_idle > race_idle) keepTilt(g);
+
         if (look_idle <= race_idle and v.speed > 3) g.yaw += std.math.atan2(@sin(heading - last_heading), @cos(heading - last_heading));
     }
 
@@ -807,6 +832,8 @@ fn restFov() f32 {
 }
 
 pub fn resetRace() void {
+    saveTilt();
+    tilt_moved = false;
     seat = null;
     place = 0;
     camera = .chase;
@@ -847,7 +874,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     whirl_view = 0;
     last_yaw = v.yaw;
     last_heading = v.yaw;
-    last_pitch = 0;
+    last_pitch = followPitch();
     speedfeel.reset();
 }
 
@@ -1394,7 +1421,8 @@ pub fn start(g: *Game, index: usize) void {
     g.player.pos = v.pos.sub(v.right().scale(v.spec().width * 0.5 + 0.6));
     g.prev_pos = g.player.pos;
     g.yaw = v.yaw;
-    g.pitch = -0.12;
+    g.pitch = followPitch();
+    last_pitch = g.pitch;
     g.bots_off = true;
 
     if (vtest and std.c.getenv("DF_VYAW") != null) {

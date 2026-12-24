@@ -1176,6 +1176,8 @@ test "a vehicle above a rail flies over it and one below its top wrecks" {
 
             var low = leaping(kind, spot, 4, -0.4, 30, 0);
 
+            low.speed = 20;
+
             for (0..20) |_| {
                 vehicle.step(&low, .{}, world.pieces, 1.0 / 60.0);
 

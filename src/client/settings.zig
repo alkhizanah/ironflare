@@ -57,6 +57,7 @@ pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
 pub var touch_auto_gas = true;
 pub var race_stick = false;
+pub var race_tilt: f32 = -0.17;
 pub var gyro_mode: u8 = 0;
 pub var gyro_sens: f32 = 1;
 pub var gyro_invert = false;
@@ -190,6 +191,7 @@ pub fn reset() void {
     touch_assist = 0.5;
     touch_auto_gas = true;
     race_stick = false;
+    race_tilt = -0.17;
     gyro_mode = 0;
     gyro_sens = 1;
     gyro_invert = false;
@@ -253,7 +255,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [67 + character_count]Field {
+fn fields() [68 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -297,6 +299,7 @@ fn fields() [67 + character_count]Field {
         .{ .name = "touch_assist", .ptr = .{ .f = &touch_assist } },
         .{ .name = "touch_auto_gas", .ptr = .{ .b = &touch_auto_gas } },
         .{ .name = "race_stick", .ptr = .{ .b = &race_stick } },
+        .{ .name = "race_tilt", .ptr = .{ .f = &race_tilt } },
         .{ .name = "gyro_mode", .ptr = .{ .u = &gyro_mode } },
         .{ .name = "gyro_sens", .ptr = .{ .f = &gyro_sens } },
         .{ .name = "gyro_invert", .ptr = .{ .b = &gyro_invert } },

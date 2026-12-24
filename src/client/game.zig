@@ -1220,7 +1220,7 @@ pub const Game = struct {
                     const car = g.vehicles[race_rules.player_slot];
 
                     g.yaw = car.yaw;
-                    g.pitch = -0.12;
+                    g.pitch = driving.followPitch();
                     driving.recenterRace(car);
                 }
             } else {
@@ -2728,6 +2728,13 @@ pub const Game = struct {
         return best;
     }
 
+    fn markHit(g: *Game, index: usize, amount: f32, at: Vec3) void {
+        g.bots.items[index].flash = 0.12;
+        g.hit_marker = 0.15;
+        g.hit_kill = false;
+        g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
+    }
+
     pub fn damageBot(g: *Game, index: usize, amount: f32, at: Vec3, head: bool) void {
         const b = &g.bots.items[index];
 
@@ -2747,17 +2754,16 @@ pub const Game = struct {
         if (b.remote) {
             if (net_hit) |send| send(index, amount, at, head, splash_hit);
 
+            g.markHit(index, amount, at);
+
             return;
         }
 
         b.hp -= amount;
-        b.flash = 0.12;
         b.seen = @max(b.seen, botReaction());
         b.attacker = you;
         b.hurt_t = 0;
-        g.hit_marker = 0.15;
-        g.hit_kill = false;
-        g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
+        g.markHit(index, amount, at);
 
         if (b.hp > 0) return;
 
@@ -4003,7 +4009,7 @@ pub const Game = struct {
         driving.place = 0;
         g.vehicles[race_rules.player_slot].occupied = true;
         g.yaw = g.vehicles[race_rules.player_slot].yaw;
-        g.pitch = -0.12;
+        g.pitch = driving.followPitch();
         brawl.start(g);
         nitro.start(g);
     }

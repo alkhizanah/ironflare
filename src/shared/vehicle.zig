@@ -1905,7 +1905,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     if (v.grounded) {
         const was = v.ground_pitch;
-        const hold: f32 = if (v.racing and ramps.under(v.pos.x, v.pos.z)) 32 else 12;
+        const hold: f32 = if (v.racing and ramps.under(v.pos.x, v.pos.z)) 18 else 12;
         const follow: f32 = if (v.racing and !two and !touch.paved) 12 + 90 * @abs(touch.roll - v.ground_roll) else 12;
 
         v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * hold);

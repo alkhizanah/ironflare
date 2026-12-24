@@ -75,7 +75,7 @@ const land_settle: f32 = 0.9;
 pub const roll_tail: f32 = 0.04;
 pub const roll_cap: f32 = 3;
 pub const air_gravity: f32 = 12.1;
-pub const air_gravity_cap: f32 = 22;
+pub const air_gravity_cap: f32 = 14;
 pub const hop_gravity: f32 = 16;
 pub const hop_from: f32 = 5;
 const hop_full: f32 = 12;
@@ -83,12 +83,13 @@ const flip_rate: f32 = 6;
 const flip_early: f32 = 0.16;
 const flip_ease: f32 = 1.35;
 const flip_cap: f32 = 11;
-const hop_rise: f32 = 3.6;
+const hop_rise: f32 = 1.3;
 const hop_ahead: f32 = 0.3;
 const hang: f32 = 0.03;
-const pitch_spring: f32 = 5;
-const tail_slow: f32 = -0.1;
-const tail_fast: f32 = 0.09;
+const glide_share: f32 = 0.8;
+const glide_rate: f32 = 4;
+const level_time: f32 = 0.35;
+const level_keep: f32 = 0.4;
 const spin_up: f32 = 0.16;
 const reach_room: f32 = 0.85;
 const tick: f32 = 1.0 / 60.0;
@@ -700,17 +701,16 @@ fn rebound(v: *Vehicle) void {
 pub fn flightPitch(v: *Vehicle, dt: f32) void {
     const s = &v.rush;
     const pace = @max(@abs(v.speed), 8);
-    const path = std.math.clamp(std.math.atan2(v.vy, pace) * 0.7, -0.3, 0.45);
-    const near = math.clamp01(1 - s.air_left / 0.8);
-    const mix = near * near * (3 - 2 * near);
+    const glide = std.math.clamp(std.math.atan2(v.vy, pace) * glide_share, -0.45, 0.45);
+    const near = math.clamp01(1 - s.air_left / level_time);
     const at = v.pos.add(v.forward().scale(pace * s.air_left));
     const step = v.forward().scale(1.5);
     const slope = std.math.atan2(terrain.height(at.x + step.x, at.z + step.z) - terrain.height(at.x - step.x, at.z - step.z), 3);
-    const quick = math.clamp01((v.speed - 18) / 14);
-    const want = path + (slope + tail_slow + (tail_fast - tail_slow) * quick - path) * mix;
+    const want = glide + (slope - glide) * (1 - level_keep) * near;
+    const was = v.ground_pitch;
 
-    s.pitch_v += (pitch_spring * pitch_spring * (want - v.ground_pitch) - 2 * pitch_spring * s.pitch_v) * dt;
-    v.ground_pitch += s.pitch_v * dt;
+    v.ground_pitch += (want - v.ground_pitch) * @min(1, dt * (glide_rate + 6 * near));
+    s.pitch_v = (v.ground_pitch - was) / dt;
 }
 
 pub fn regaining(s: State) bool {
@@ -1850,14 +1850,14 @@ fn landRamp(kind: u8, index: usize, speed: f32, throttle: f32) Landing {
     return out;
 }
 
-test "a hard landing leaves the ground once more and settles within a second" {
+test "a hard landing gives one short low bounce and settles within a second" {
     for ([_]u8{ 0, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 }) |kind| {
         for (0..2) |index| {
             const f = landRamp(kind, index, 45, 1);
 
             try std.testing.expect(f.squash < -0.03);
             try std.testing.expectEqual(@as(u8, 1), f.hops);
-            try std.testing.expect(f.hop > 0.06 and f.hop < f.rise * 0.25);
+            try std.testing.expect(f.hop > 0 and f.hop < 0.15);
             try std.testing.expect(f.calm <= 1);
             try std.testing.expect(f.after >= f.touch - 0.5);
         }
@@ -1890,12 +1890,12 @@ test "a small drop only dips the springs" {
     }
 }
 
-test "a car leaves a ramp at the angle of its deck" {
+test "a car leaves a ramp climbing and never steeper than its deck" {
     for ([_]u8{ 0, 11, 18 }) |kind| {
         for ([_]f32{ 28, 36, 45 }) |speed| {
             const f = landRamp(kind, 0, speed, 1);
 
-            try std.testing.expect(@abs(f.path - f.deck) < 0.06);
+            try std.testing.expect(f.path > 0.04 and f.path < f.deck + 0.06);
         }
     }
 }
