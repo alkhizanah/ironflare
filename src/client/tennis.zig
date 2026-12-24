@@ -85,14 +85,20 @@ pub const State = struct {
 
 pub var on = false;
 pub var auto = false;
+pub var duel = false;
 pub var state: State = .{};
 pub var spread: f32 = 0;
 var found_court: Court = .{};
 var court_map: ?shared.terrain.Map = null;
+var court_duel = false;
 var floor: [floor_along + 1][floor_across + 1]f32 = @splat(@splat(0));
 
 pub fn active() bool {
     return on and !game_mod.online;
+}
+
+pub fn teamSize() usize {
+    return if (duel) 1 else 3;
 }
 
 pub fn playing(g: *const Game) bool {
@@ -107,8 +113,8 @@ pub fn home(slot: u8) Vec3 {
     const row: f32 = @floatFromInt(slot / 2 % 3);
     const mine = slot == game_mod.you;
     const out = half_width * 0.575;
-    const x: f32 = if (mine) 0 else if (row == 0) -out else if (row == 1) out else 0;
-    const z: f32 = if (mine) 9.2 else if (row == 2) 9.6 else 6.6;
+    const x: f32 = if (mine or duel) 0 else if (row == 0) -out else if (row == 1) out else 0;
+    const z: f32 = if (mine or duel) 9.2 else if (row == 2) 9.6 else 6.6;
 
     return state.court.spot(x, z * sign(team.of(slot)));
 }
@@ -265,14 +271,14 @@ pub fn findCourt(limit: f32) ?Court {
 
 fn widestCourt() ?Court {
     for ([_]f32{ roughest, 1.5, 3 }) |limit| {
-        for (widths) |w| {
+        for (if (duel) widths[widths.len - 1 ..] else &widths) |w| {
             half_width = w;
 
             if (findCourt(limit)) |c| return c;
         }
     }
 
-    half_width = widths[0];
+    half_width = if (duel) widths[widths.len - 1] else widths[0];
 
     return null;
 }
@@ -280,9 +286,10 @@ fn widestCourt() ?Court {
 pub fn start(g: *Game) void {
     const map = shared.terrain.current;
 
-    if (court_map != map) {
+    if (court_map != map or court_duel != duel) {
         found_court = widestCourt() orelse .{ .at = .{ .y = shared.terrain.height(0, 0) } };
         court_map = map;
+        court_duel = duel;
         measure(found_court);
     }
 

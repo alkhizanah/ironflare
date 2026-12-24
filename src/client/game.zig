@@ -4578,7 +4578,7 @@ pub const Game = struct {
         if (survival.active()) {
             survival.start();
         } else if (team_mode.active()) {
-            const size: usize = team_mode.size();
+            const size: usize = if (tennis.active()) tennis.teamSize() else team_mode.size();
             const mine = team.of(you);
 
             for (0..2) |side| {

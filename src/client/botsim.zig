@@ -730,6 +730,14 @@ test "offline bot matches" {
 }
 
 test "grenade tennis plays out on every map" {
+    try tennisMatches(false);
+}
+
+test "grenade tennis plays out one against one" {
+    try tennisMatches(true);
+}
+
+fn tennisMatches(duel: bool) !void {
     const tennis = @import("tennis.zig");
     const deep = c.getenv("DF_TENNISSIM") != null;
     const trace = c.getenv("DF_TENNISLOG") != null;
@@ -737,10 +745,12 @@ test "grenade tennis plays out on every map" {
 
     jobs.enabled = false;
     tennis.on = true;
+    tennis.duel = duel;
     game_mod.team_mode = .tdm3;
 
     defer {
         tennis.on = false;
+        tennis.duel = false;
         game_mod.team_mode = .ffa;
         game_mod.difficulty = level;
     }
