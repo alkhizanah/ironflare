@@ -43,6 +43,7 @@ pub var down_for: f32 = 0;
 pub var kind: dronemodels.Kind = .lite;
 pub var chase = false;
 pub var orbit: ?f32 = null;
+var watch: ?[5]f32 = null;
 pub var fire = false;
 pub var missile = false;
 
@@ -69,6 +70,7 @@ pub fn start(g: *Game) void {
 
     chase = std.c.getenv("DF_DRONE_TPS") != null;
     orbit = if (std.c.getenv("DF_DRONE_ORBIT")) |o| std.fmt.parseFloat(f32, std.mem.sliceTo(o, 0)) catch null else null;
+    watch = watched();
     if (std.c.getenv("DF_MISSION")) |m| @import("dronemissions.zig").picked = std.fmt.parseInt(usize, std.mem.sliceTo(m, 0), 10) catch 0;
 
     dronemodels.load(kind);
@@ -140,7 +142,7 @@ fn sync(g: *Game) void {
 }
 
 pub fn altitude() f32 {
-    return state.pos.y - drone.radius - terrain.height(state.pos.x, state.pos.z);
+    return state.pos.y - drone.radius - (terrain.waterSurface(state.pos.x, state.pos.z) orelse terrain.height(state.pos.x, state.pos.z));
 }
 
 pub fn read(c: Controls, captured: bool, pad: ?c_int) void {
@@ -258,8 +260,39 @@ pub fn update(g: *Game, dt: f32) void {
     spin = @mod(spin + dt * (if (state.destroyed) @as(f32, 4) else 40 + state.speed() * 1.5), std.math.tau);
 }
 
+fn watched() ?[5]f32 {
+    const raw = std.c.getenv("DF_DRONE_WATCH") orelse return null;
+    var out = [5]f32{ 0, 9, 0.6, 3, 1e9 };
+    var parts = std.mem.splitScalar(u8, std.mem.sliceTo(raw, 0), ',');
+
+    for (&out) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse break) catch v.*;
+
+    return out;
+}
+
+fn watchView(w: [5]f32) ?View {
+    const i: usize = @intFromFloat(@max(0, w[0]));
+
+    if (i >= dronematch.field.count) return null;
+
+    const t = &dronematch.field.targets[i];
+
+    if (dronematch.clock > w[4] and t.active()) _ = dronematch.field.damage(i, t.hp, 0);
+
+    const at = t.center();
+    const from = at.add(math.flatDir(t.yaw + w[2]).scale(w[1])).add(.{ .y = w[3] });
+    const look = at.sub(from).normalize();
+    const side = look.cross(math.up).normalize();
+
+    return .{ .eye = from, .forward = look, .right = side, .up = side.cross(look), .muzzle = from };
+}
+
 pub fn view(g: *const Game) ?View {
     if (!active) return null;
+
+    if (watch) |w| {
+        if (watchView(w)) |v| return v;
+    }
 
     const alpha = g.accumulator / movement.dt;
     const eye = state.prev.lerp(state.pos, alpha);

@@ -19,8 +19,10 @@ const drone = shared.drone;
 const strike = shared.dronestrike;
 const plan = shared.dronemission;
 const Game = game_mod.Game;
+const Vec3 = shared.math.Vec3;
 
 const plate_alpha: f32 = 0.72;
+const map_reach: f32 = 45;
 const ally_ink = ui.rgba(120, 184, 255, 255);
 const foe_ink = ui.rgba(255, 92, 84, 255);
 const shield_ink = ui.rgba(120, 184, 255, 255);
@@ -112,7 +114,7 @@ fn boostWord() struct { [:0]const u8, rl.Color } {
 
     if (s.energy < 0.15) return .{ "RECHARGING", ui.fade(kit.cream, 0.5) };
 
-    return .{ "BOOST READY", kit.cream };
+    return .{ "READY", kit.cream };
 }
 
 fn flight(font: rl.Font, right: f32, y: f32, h: f32, u: f32) void {
@@ -206,11 +208,12 @@ pub fn draw(g: *const Game, font: rl.Font) void {
     const cx = w / 2;
     const cy = h / 2;
     const v = theme.screenView();
-    const edge = 36 * u;
+    const edge = 22 * u;
+    const top_y = if (touch.shown) @max(v.top, 0) + 24 * u else edge;
 
     if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
 
-    targets(g, font, u);
+    targets(g, u);
     markers(g, font, u);
 
     if (dronemode.state.destroyed and !dronematch.over()) downed(cx, cy, u) else if (dronemode.orbit == null and !dronemode.state.destroyed and !dronematch.over()) {
@@ -224,8 +227,10 @@ pub fn draw(g: *const Game, font: rl.Font) void {
 
     const map = minimap.combat(g);
 
-    score(font, cx, @max(v.top, 0) + 24 * u, u);
-    killFeed(font, if (map) |m| m.x + m.width else w - edge, if (map) |m| m.y + m.height + 12 * u else @max(v.top, 0) + 24 * u, u);
+    if (map) |m| blips(g, m, u);
+
+    score(font, cx, top_y, u);
+    killFeed(font, if (map) |m| m.x + m.width else w - edge, if (map) |m| m.y + m.height + 12 * u else top_y, u);
     waveBanner(cx, cy, u);
 
     if (touch.shown) {
@@ -245,7 +250,7 @@ pub fn draw(g: *const Game, font: rl.Font) void {
 
     _ = vitals(font, edge, bottom - tall, u);
     flight(font, w - edge, bottom - tall, tall, u);
-    modeTag(font, edge, @max(v.top, 0) + 24 * u, u);
+    modeTag(font, edge, top_y, u);
 }
 
 fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
@@ -322,10 +327,10 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
         const life = drone.life(&f.state);
         var nbuf: [24]u8 = undefined;
         const label = print(&nbuf, "{s}", .{dronematch.name(i)});
-        const size = 12 * u;
+        const size = 14 * u;
         const tw = ui.width(theme.bold, label, size);
 
-        ui.text(theme.bold, label, p.x - tw / 2, p.y - 18 * u, size, ui.fade(ink, 0.95));
+        ui.text(theme.bold, label, p.x - tw / 2, p.y - 20 * u, size, ui.fade(ink, 0.95));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w, .height = 3 * u }, ui.fade(kit.navy, 0.6));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w * std.math.clamp(life, 0, 1), .height = 3 * u }, ink);
         _ = font;
@@ -338,7 +343,7 @@ fn targetInk(k: strike.Kind, goal: bool) rl.Color {
     return if (strike.spec(k).range > 0) foe_ink else ui.fade(kit.cream, 0.8);
 }
 
-fn targets(g: *const Game, font: rl.Font, u: f32) void {
+fn targets(g: *const Game, u: f32) void {
     if (!dronematch.striking() or dronematch.over()) return;
 
     const v = dronemode.last_view orelse return;
@@ -347,13 +352,24 @@ fn targets(g: *const Game, font: rl.Font, u: f32) void {
     const sh: f32 = @floatFromInt(rl.GetScreenHeight());
     const goals = plan.objectiveKinds(dronemissions.current().goal);
     const f = &dronematch.field;
+    const middle: rl.Vector2 = .{ .x = sw / 2, .y = sh / 2 };
+    var aimed: ?Tag = null;
+    var goal_shown = false;
+    var next: ?Vec3 = null;
+    var next_d: f32 = std.math.inf(f32);
 
     for (f.targets[0..f.count]) |*t| {
         if (!t.used or t.dead or t.escaped) continue;
 
+        const goal = std.mem.indexOfScalar(strike.Kind, goals, t.kind) != null;
         const at = t.center().add(.{ .y = strike.spec(t.kind).radius * 0.9 });
         const to = at.sub(v.eye);
         const d = to.length();
+
+        if (goal and d < next_d) {
+            next = at;
+            next_d = d;
+        }
 
         if (d > 420 or to.dot(v.forward) <= 0.15 * d) continue;
 
@@ -361,7 +377,8 @@ fn targets(g: *const Game, font: rl.Font, u: f32) void {
 
         if (p.x < 0 or p.y < 0 or p.x > sw or p.y > sh) continue;
 
-        const goal = std.mem.indexOfScalar(strike.Kind, goals, t.kind) != null;
+        if (goal) goal_shown = true;
+
         const ink = targetInk(t.kind, goal);
         const r = (if (goal) @as(f32, 8) else 6) * u;
         const hp = std.math.clamp(t.hp / strike.spec(t.kind).hp, 0, 1);
@@ -374,16 +391,97 @@ fn targets(g: *const Game, font: rl.Font, u: f32) void {
 
         if (d > 160 and !goal) continue;
 
-        var buf: [32]u8 = undefined;
-        const label = print(&buf, "{s} {d} M", .{ strike.spec(t.kind).label, @as(u32, @intFromFloat(@round(d))) });
-        const size = 11 * u;
-        const tw = ui.width(font, label, size);
         const bw = 30 * u;
+        const off = std.math.hypot(p.x - middle.x, p.y - middle.y);
 
-        ui.text(font, label, p.x - tw / 2, p.y + r + 4 * u, size, ui.fade(kit.cream, 0.8));
         rl.DrawRectangleRec(.{ .x = p.x - bw / 2, .y = p.y - r - 7 * u, .width = bw, .height = 3 * u }, ui.fade(kit.navy, 0.6));
         rl.DrawRectangleRec(.{ .x = p.x - bw / 2, .y = p.y - r - 7 * u, .width = bw * hp, .height = 3 * u }, ink);
+
+        if (aimed == null or off < aimed.?.off) aimed = .{ .kind = t.kind, .x = p.x, .y = p.y + r + 4 * u, .d = d, .off = off };
     }
+
+    if (aimed) |t| {
+        var buf: [32]u8 = undefined;
+        const label = print(&buf, "{s} {d} M", .{ strike.spec(t.kind).label, @as(u32, @intFromFloat(@round(t.d))) });
+        const size = 14 * u;
+
+        ui.text(theme.bold, label, t.x - ui.width(theme.bold, label, size) / 2, t.y, size, kit.cream);
+    }
+
+    if (goal_shown or dronemode.state.destroyed) return;
+
+    if (next) |at| bearing(at.sub(v.eye), v, next_d, middle, u);
+}
+
+const Tag = struct { kind: strike.Kind, x: f32, y: f32, d: f32, off: f32 };
+
+fn bearing(to: Vec3, v: game_mod.View, d: f32, middle: rl.Vector2, u: f32) void {
+    const x = to.dot(v.right);
+    const y = -to.dot(v.up);
+    const long = std.math.hypot(x, y);
+
+    if (long < 0.01) return;
+
+    const dx = x / long;
+    const dy = y / long;
+    const cx = middle.x + dx * 250 * u;
+    const cy = middle.y + dy * 250 * u;
+    const long_side = 13 * u;
+    const wide = 10 * u;
+    var buf: [16]u8 = undefined;
+    const label = print(&buf, "{d} M", .{@as(u32, @intFromFloat(@round(d)))});
+    const size = 14 * u;
+
+    rl.DrawTriangle(.{ .x = cx + dx * long_side, .y = cy + dy * long_side }, .{ .x = cx + dy * wide, .y = cy - dx * wide }, .{ .x = cx - dy * wide, .y = cy + dx * wide }, kit.yellow);
+    ui.text(theme.bold, label, cx - dx * 28 * u - ui.width(theme.bold, label, size) / 2, cy - dy * 20 * u - size / 2, size, kit.cream);
+}
+
+fn blips(g: *const Game, r: rl.Rectangle, u: f32) void {
+    const ahead = shared.math.flatDir(g.yaw);
+    const right = ahead.cross(shared.math.up);
+    const cx = r.x + r.width / 2;
+    const cy = r.y + r.height / 2;
+    const scale = r.width / (map_reach * 2);
+    const dot = 8 * u;
+    const edge = r.width / 2 - dot;
+
+    if (dronematch.striking()) {
+        const goals = plan.objectiveKinds(dronemissions.current().goal);
+        const f = &dronematch.field;
+
+        for (f.targets[0..f.count]) |*t| {
+            if (!t.used or t.dead or t.escaped) continue;
+
+            const goal = std.mem.indexOfScalar(strike.Kind, goals, t.kind) != null;
+
+            blip(t.pos.sub(g.player.pos), ahead, right, cx, cy, scale, edge, dot, targetInk(t.kind, goal), goal);
+        }
+    }
+
+    if (!dronematch.on()) return;
+
+    for (1..dronematch.count) |i| {
+        if (!dronematch.alive(i)) continue;
+
+        const f = &dronematch.fighters[i];
+        const foe = dronematch.enemy(0, i);
+
+        if (foe and !f.seen) continue;
+
+        blip(f.state.pos.sub(g.player.pos), ahead, right, cx, cy, scale, edge, dot, if (foe) foe_ink else ally_ink, false);
+    }
+}
+
+fn blip(away: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, scale: f32, edge: f32, dot: f32, ink: rl.Color, keep: bool) void {
+    const x = away.dot(right) * scale;
+    const y = -away.dot(ahead) * scale;
+    const far = @max(1, @max(@abs(x), @abs(y)) / edge);
+
+    if (far > 1 and !keep) return;
+
+    const size = if (far > 1) dot * 0.75 else dot;
+
+    rl.DrawRectangleRec(.{ .x = @round(cx + x / far - size / 2), .y = @round(cy + y / far - size / 2), .width = size, .height = size }, ink);
 }
 
 fn warning(font: rl.Font, cx: f32, cy: f32, u: f32) void {
@@ -405,7 +503,7 @@ fn dive(font: rl.Font, cx: f32, cy: f32, u: f32) void {
     const fast = std.math.clamp(s.speed() / 30, 0, 1);
     const r = 26 * u;
     const ink = if (fast > 0.7) foe_ink else kit.yellow;
-    const word: [:0]const u8 = "CLICK TO DETONATE";
+    const word: [:0]const u8 = if (touch.shown) "FIRE TO DETONATE" else if (theme.pad_live) "RT TO DETONATE" else "CLICK TO DETONATE";
 
     rl.DrawRing(.{ .x = cx, .y = cy }, r - 2 * u, r, -90, -90 + 360 * fast, 40, ui.fade(ink, 0.85));
     ui.caps(font, word, cx - ui.width(font, word, 11 * u) / 2, cy + 34 * u, 11 * u, ui.fade(kit.cream, 0.6));
@@ -586,7 +684,7 @@ pub fn results(pad: bool) Action {
     const ready = now - results_since > 0.6;
 
     frame.dim(1);
-    frame.dialog(r, s, 1);
+    frame.card(r, s, 1);
 
     const title_cy = r.y + hd.title_cy;
     const title_end = frame.title(left + u, title_cy, s, headline(), 1);

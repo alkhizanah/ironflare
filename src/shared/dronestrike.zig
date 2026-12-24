@@ -43,7 +43,7 @@ pub const specs = [kind_count]Spec{
 };
 
 pub fn spec(k: Kind) Spec {
-    return specs[@intFromEnum(k)];
+    return specs[@backingInt(k)];
 }
 
 pub const max_targets = 32;
@@ -56,6 +56,7 @@ pub const convoy_delay: f32 = 4;
 pub const chain_share: f32 = 0.4;
 pub const convoy_crawl: f32 = 1.4;
 pub const convoy_share: f32 = 0.55;
+pub const convoy_pace: f32 = 2.2;
 pub const convoy_lead: f32 = 15;
 pub const bypass: f32 = 3.6;
 pub const disable_at: f32 = 0.35;
@@ -97,6 +98,33 @@ pub const Target = struct {
         const s = spec(t.kind);
 
         return t.pos.add(.{ .y = s.center + 0.6 }).add(math.lookDir(t.aim_yaw, t.aim_pitch).scale(s.radius * 0.8));
+    }
+
+    pub fn lift(t: *const Target) f32 {
+        return if (t.kind == .tank) @min(t.aim_pitch, 0.6) else t.aim_pitch;
+    }
+
+    pub fn barrel(t: *const Target) Vec3 {
+        const Mount = struct { ring: f32, high: f32, ahead: f32, long: f32 };
+        const m: Mount = switch (t.kind) {
+            .tank => .{ .ring = -0.65, .high = 1.98, .ahead = 1.76, .long = 3.7 },
+            .aa => .{ .ring = -0.52, .high = 0.95, .ahead = -0.12, .long = 2.3 },
+            .artillery => .{ .ring = -1, .high = 1.2, .ahead = 0, .long = 4.85 },
+            .apc => .{ .ring = 1.3, .high = 2.25, .ahead = 0, .long = 0.6 },
+            .truck, .fuel => return t.muzzle(),
+        };
+
+        return t.pos.add(.{ .y = m.high }).add(math.lookDir(t.yaw, 0).scale(m.ring)).add(math.lookDir(t.aim_yaw, 0).scale(m.ahead)).add(math.lookDir(t.aim_yaw, t.lift()).scale(m.long));
+    }
+
+    fn clearMouth(t: *const Target, from: Vec3) Vec3 {
+        const tip = t.barrel();
+        const gap = tip.sub(from);
+        const d = gap.length();
+
+        if (d < 1e-3 or dronebot.clearance(from, gap.scale(1 / d), d) < d) return from;
+
+        return tip;
     }
 };
 
@@ -222,7 +250,7 @@ pub const Field = struct {
 
         f.targets[i] = .{ .used = true, .kind = kind, .hp = spec(kind).hp, .pos = pos, .yaw = yaw, .aim_yaw = yaw, .cool = 1 + @as(f32, @floatFromInt(i % 5)) * 0.4 };
         f.count += 1;
-        f.placed[@intFromEnum(kind)] += 1;
+        f.placed[@backingInt(kind)] += 1;
 
         return i;
     }
@@ -297,7 +325,7 @@ pub const Field = struct {
         t.dead = true;
         t.moving = false;
         t.burn = 0;
-        f.destroyed[@intFromEnum(t.kind)] += 1;
+        f.destroyed[@backingInt(t.kind)] += 1;
         f.score += s.points;
         f.emit(.{ .kind = .wreck, .target = @intCast(i), .from = t.center(), .to = t.center(), .radius = s.radius, .by = by });
 
@@ -504,12 +532,14 @@ pub const Field = struct {
 
         t.flash = 0.06;
 
+        const mouth = t.clearMouth(from);
+
         if (s.shell) {
             for (&f.shells) |*sh| {
                 if (sh.active) continue;
 
-                sh.* = .{ .active = true, .from = @intCast(i), .pos = from, .vel = shot.scale(s.shell_speed), .arc = t.kind == .artillery, .life = 6 };
-                f.emit(.{ .kind = .shell, .target = @intCast(i), .from = from, .to = from.add(shot) });
+                sh.* = .{ .active = true, .from = @intCast(i), .pos = mouth, .vel = shot.scale(s.shell_speed), .arc = t.kind == .artillery, .life = 6 };
+                f.emit(.{ .kind = .shell, .target = @intCast(i), .from = mouth, .to = mouth.add(shot) });
 
                 break;
             }
@@ -531,7 +561,7 @@ pub const Field = struct {
 
         const end = from.add(shot.scale(reach_t));
 
-        f.emit(.{ .kind = .tracer, .target = @intCast(i), .from = from, .to = end });
+        f.emit(.{ .kind = .tracer, .target = @intCast(i), .from = mouth, .to = end });
 
         if (victim) |n| f.emit(.{ .kind = .hit, .target = @intCast(i), .victim = @intCast(n), .from = from, .to = end, .damage = s.damage });
     }
@@ -632,7 +662,7 @@ pub fn open(x: f32, z: f32) bool {
         }
 
         if (d.sea) |sea| {
-            if (h < sea.top + 0.2) return false;
+            if (if (sea.open) h < sea.top + 0.2 else sea.offshore(x, z) > -3) return false;
         }
     }
 
@@ -1038,21 +1068,23 @@ fn sites(g: *const Grid, f: *Field, want: usize, out: []Vec3, avoid_route: bool,
     return picks;
 }
 
-fn around(g: *const Grid, f: *Field, center: Vec3, r0: f32, r1: f32) ?Vec3 {
+fn around(g: *const Grid, f: *Field, center: Vec3, r0: f32, r1: f32, gap: f32) ?Vec3 {
     var tries: usize = 0;
 
-    while (tries < 200) : (tries += 1) {
+    while (tries < 600) : (tries += 1) {
+        const strict = tries < 400;
         const a = f.rand() * std.math.tau;
         const r = r0 + (r1 - r0) * f.rand();
         const p: Vec3 = .{ .x = center.x + @cos(a) * r, .z = center.z + @sin(a) * r };
         const i = g.index(p.x, p.z) orelse continue;
 
-        if (!g.free[i]) continue;
+        if (!g.free[i] or (strict and !g.roomy(i))) continue;
 
+        const apart = if (strict) gap else 5.5;
         var ok = true;
 
         for (f.targets[0..f.count]) |*t| {
-            if (t.pos.sub(p).flatLength() < 5.5) ok = false;
+            if (t.pos.sub(p).flatLength() < apart) ok = false;
         }
 
         if (!ok) continue;
@@ -1061,6 +1093,59 @@ fn around(g: *const Grid, f: *Field, center: Vec3, r0: f32, r1: f32) ?Vec3 {
     }
 
     return null;
+}
+
+fn retraces(route: *const Route, leg: *const Route, head: f32) bool {
+    var close: usize = 0;
+
+    for (leg.pts[0..leg.n], leg.acc[0..leg.n]) |p, along| {
+        for (route.pts[0..route.n], route.acc[0..route.n]) |q, passed| {
+            const lag = route.len + along - passed;
+
+            if (lag < 20 or lag > head or q.sub(p).flatLength() > 6) continue;
+
+            close += 1;
+
+            break;
+        }
+    }
+
+    return close > 3;
+}
+
+fn joined(first: *const Route, second: *const Route, head: f32) ?Route {
+    if (first.n < 2 or second.n < 2) return null;
+
+    const heading = first.dirAt(first.n - 2);
+
+    if (second.at(12).pos.sub(second.pts[0]).dot(heading) < -4 or retraces(first, second, head)) return null;
+
+    var out = first.*;
+
+    for (second.pts[1..second.n]) |p| out.push(p);
+
+    return out;
+}
+
+fn detour(gpa: std.mem.Allocator, g: *const Grid, route: *const Route, spots: []const Vec3, head: f32) Route {
+    const from = route.pts[0];
+    const to = route.pts[route.n - 1];
+    var best = route.*;
+
+    for (spots) |spot| {
+        if (spot.sub(from).flatLength() < 20 or spot.sub(to).flatLength() < 20) continue;
+
+        var first: Route = .{};
+        var second: Route = .{};
+
+        if (!planOn(gpa, g, from, spot, &first) or !planOn(gpa, g, first.pts[first.n - 1], to, &second)) continue;
+
+        const out = joined(&first, &second, head) orelse continue;
+
+        if (out.len > best.len) best = out;
+    }
+
+    return best;
 }
 
 fn facing(f: *Field) f32 {
@@ -1080,6 +1165,7 @@ pub fn setup(gpa: std.mem.Allocator, f: *Field, order: Order) void {
             const n = groundSpawns(&spots);
             var pairs: [8][2]usize = undefined;
             var pair_n: usize = 0;
+            var longest: Route = .{};
 
             for (0..8) |_| {
                 var a: usize = 0;
@@ -1111,10 +1197,14 @@ pub fn setup(gpa: std.mem.Allocator, f: *Field, order: Order) void {
                 pairs[pair_n] = .{ a, b };
                 pair_n += 1;
 
-                if (planOn(gpa, &g, spots[a], spots[b], &f.route)) break;
-
-                f.route = .{};
+                if (planOn(gpa, &g, spots[a], spots[b], &f.route) and f.route.len > longest.len) longest = f.route;
             }
+
+            f.route = longest;
+
+            const head = @as(f32, @floatFromInt(order.vehicles)) * convoy_gap;
+
+            if (longest.n >= 2 and longest.len < head + order.seconds * convoy_share * convoy_pace) f.route = detour(gpa, &g, &longest, spots[0..n], head);
 
             if (f.route.n < 2 and n >= 2) {
                 f.route = .{};
@@ -1123,10 +1213,11 @@ pub fn setup(gpa: std.mem.Allocator, f: *Field, order: Order) void {
             }
 
             if (order.seconds > 0) {
-                const head = @as(f32, @floatFromInt(order.vehicles)) * convoy_gap;
-
-                f.depart = convoy_lead;
                 f.speed = std.math.clamp((f.route.len - head) / (order.seconds * convoy_share), convoy_crawl, convoy_speed);
+
+                const travel = @max(0, f.route.len - head * 0.7) / f.speed;
+
+                f.depart = std.math.clamp(order.seconds * 0.45 - travel, convoy_lead, convoy_lead * 4);
             }
 
             const total = @as(usize, order.vehicles);
@@ -1171,11 +1262,11 @@ pub fn setup(gpa: std.mem.Allocator, f: *Field, order: Order) void {
             const c = hub[0];
 
             for (0..order.fuel) |_| {
-                if (around(&g, f, c, 11, 26)) |p| _ = f.add(.fuel, p, facing(f));
+                if (around(&g, f, c, 11, 26, 7)) |p| _ = f.add(.fuel, p, facing(f));
             }
 
             for (0..order.guards) |_| {
-                if (around(&g, f, c, 22, 34)) |p| _ = f.add(.aa, p, facing(f));
+                if (around(&g, f, c, 22, 34, 8)) |p| _ = f.add(.aa, p, facing(f));
             }
 
             f.focus = c;
@@ -1189,11 +1280,11 @@ pub fn setup(gpa: std.mem.Allocator, f: *Field, order: Order) void {
             const yaw = facing(f);
 
             for (0..order.sites) |_| {
-                if (around(&g, f, c, 4, 16)) |p| _ = f.add(.artillery, p, yaw + (f.rand() - 0.5) * 0.4);
+                if (around(&g, f, c, 4, 16, 8.5)) |p| _ = f.add(.artillery, p, yaw + (f.rand() - 0.5) * 0.4);
             }
 
             for (0..order.guards) |_| {
-                if (around(&g, f, c, 20, 32)) |p| _ = f.add(.aa, p, facing(f));
+                if (around(&g, f, c, 20, 32, 8)) |p| _ = f.add(.aa, p, facing(f));
             }
 
             f.focus = c;
@@ -1243,7 +1334,7 @@ pub fn pack(t: *const Target) NetTarget {
     if (t.flash > 0) flags |= NetTarget.flash_bit;
 
     return .{
-        .kind = @intFromEnum(t.kind),
+        .kind = @backingInt(t.kind),
         .flags = flags,
         .hp = @intFromFloat(std.math.clamp(t.hp / spec(t.kind).hp * 255, 0, 255)),
         .x = qpos(t.pos.x),
@@ -1256,7 +1347,7 @@ pub fn pack(t: *const Target) NetTarget {
 }
 
 pub fn unpack(n: NetTarget, t: *Target) void {
-    const kind: Kind = if (n.kind < kind_count) @enumFromInt(n.kind) else .truck;
+    const kind: Kind = if (n.kind < kind_count) @fromBackingInt(@intCast(n.kind)) else .truck;
 
     t.used = n.flags & NetTarget.used_bit != 0;
     t.kind = kind;
@@ -1287,7 +1378,7 @@ test "fuel tanks chain explode and score every target" {
     try testing.expect(f.targets[1].dead);
     try testing.expect(f.targets[2].hp < spec(.tank).hp);
     try testing.expect(!f.targets[3].dead);
-    try testing.expectEqual(@as(u16, 2), f.destroyed[@intFromEnum(Kind.fuel)]);
+    try testing.expectEqual(@as(u16, 2), f.destroyed[@backingInt(Kind.fuel)]);
     try testing.expect(f.score >= 150);
 }
 

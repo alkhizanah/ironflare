@@ -42,7 +42,7 @@ const titles = [maps.len][per_map][:0]const u8{
     .{ "Coast road convoy", "Harbour air defense", "Island fuel depot", "Cliff battery" },
     .{ "Mountain pass convoy", "Summit radar", "Lodge fuel dump", "Ridge battery" },
     .{ "Site road convoy", "Crane yard AA", "Gravel fuel depot", "Quarry battery" },
-    .{ "Hill road convoy", "Castle hill AA", "Harbour fuel store", "Terrace battery" },
+    .{ "Main road convoy", "Crossroads air defense", "Garden fuel store", "Park battery" },
     .{ "Logging road convoy", "Canopy radar", "Lumber yard fuel", "Clearing battery" },
 };
 
@@ -249,4 +249,40 @@ test "stars reward speed and a clean run" {
     try testing.expectEqual(@as(u8, 1), score(&f, m, true, 5, 1, 2).stars);
     try testing.expectEqual(@as(u8, 0), score(&f, m, false, 5, 0, 3).stars);
     try testing.expect(score(&f, m, true, 60, 3, 0).total > 900);
+}
+
+test "every map holds every target its missions ask for" {
+    const world = @import("world.zig");
+    const gpa = std.heap.page_allocator;
+    const before = terrain.current;
+    const f = try testing.allocator.create(Field);
+
+    defer testing.allocator.destroy(f);
+    defer {
+        terrain.current = before;
+        terrain.configure();
+    }
+
+    for (maps) |m| {
+        terrain.current = m;
+        terrain.configure();
+        world.reset(gpa);
+        world.build(gpa);
+
+        for (0..per_map) |i| {
+            const mission = get(m, i);
+            const wanted = switch (mission.goal) {
+                .convoy => mission.need,
+                .defense, .artillery => mission.sites,
+                .depot => mission.fuel,
+            };
+
+            f.* = .{};
+            strike.setup(gpa, f, order(m, i));
+
+            try testing.expectEqual(@as(u16, wanted), tally(f, mission).total);
+
+            if (mission.goal == .convoy) try testing.expect(f.depart + (f.route.len - @as(f32, @floatFromInt(mission.vehicles)) * strike.convoy_gap) / f.speed > 60);
+        }
+    }
 }

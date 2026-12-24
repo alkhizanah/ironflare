@@ -238,10 +238,12 @@ fn sweep(s: *State, from: Vec3, delta: Vec3) Vec3 {
 
 fn settle(s: *State) void {
     const ground = terrain.height(s.pos.x, s.pos.z);
+    const wet = terrain.waterSurface(s.pos.x, s.pos.z);
+    const floor = wet orelse ground;
 
-    if (s.pos.y - radius < ground) {
-        s.pos.y = ground + radius;
-        hit(s, terrain.normal(s.pos.x, s.pos.z));
+    if (s.pos.y - radius < floor) {
+        s.pos.y = floor + radius;
+        hit(s, if (wet == null) terrain.normal(s.pos.x, s.pos.z) else .{ .y = 1 });
     }
 
     const top = ground + ceiling;
@@ -464,4 +466,25 @@ test "a fast dive into the ground hurts and a shallow graze does not" {
     step(&d, .{}, tick);
 
     try testing.expect(d.shield < 100);
+}
+
+test "a drone stays above open water" {
+    const previous = terrain.current;
+
+    defer {
+        terrain.current = previous;
+        terrain.configure();
+    }
+
+    terrain.current = .islands;
+    terrain.configure();
+
+    const top = terrain.waterSurface(32, -64) orelse return error.MissingWater;
+    var s: State = .{};
+
+    reset(&s, .{ .x = 32, .y = top + 0.5, .z = -64 }, 0);
+
+    for (0..240) |_| step(&s, .{ .climb = -1 }, 1.0 / 60.0);
+
+    try testing.expect(s.pos.y - radius >= top - 1e-3);
 }

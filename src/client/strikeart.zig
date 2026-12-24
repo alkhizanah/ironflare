@@ -7,6 +7,7 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const gunart = @import("gunart.zig");
 const pvs = @import("pvs.zig");
+const vehicleart = @import("vehicleart.zig");
 
 const strike = shared.dronestrike;
 const math = shared.math;
@@ -18,7 +19,8 @@ const Builder = mesh.Builder;
 const slot_count = strike.kind_count + 1;
 const tank2_slot = strike.kind_count;
 const reach: f32 = 340;
-const lod_reach = [_]f32{ 35, 100 };
+const shade_reach: f32 = 140;
+const lod_reach = [_]f32{ 32, 90 };
 const max_mats = 24;
 
 const Part = struct {
@@ -28,8 +30,16 @@ const Part = struct {
     at: Vec3 = .{},
 };
 
+const Axles = struct {
+    lods: [2]?rl.Model = .{ null, null },
+    at: [4]Vec3 = @splat(.{}),
+    count: usize = 0,
+    radius: f32 = 1,
+};
+
 const Art = struct {
     body: Part = .{},
+    axles: Axles = .{},
     turret: Part = .{},
     gun: Part = .{},
     tried: bool = false,
@@ -44,7 +54,7 @@ var lod_len: [max_mats]usize = @splat(0);
 fn folder(slot: usize) []const u8 {
     if (slot == tank2_slot) return "strike_tank2";
 
-    return switch (@as(Kind, @enumFromInt(slot))) {
+    return switch (@as(Kind, @fromBackingInt(@intCast(slot)))) {
         .truck => "strike_truck",
         .apc => "strike_apc",
         .tank => "strike_tank",
@@ -57,7 +67,7 @@ fn folder(slot: usize) []const u8 {
 pub fn slotOf(kind: Kind) usize {
     if (kind == .tank and (shared.terrain.current == .forest or shared.terrain.current == .alpine or shared.terrain.current == .japan)) return tank2_slot;
 
-    return @intFromEnum(kind);
+    return @backingInt(kind);
 }
 
 fn readNames(path: [:0]const u8, out: *[max_mats][48]u8, lens: *[max_mats]usize) void {
@@ -120,7 +130,7 @@ fn borrow(full: rl.Model, part: rl.Model) void {
 
             if (!same) continue;
 
-            for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |map| {
+            for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS }) |map| {
                 const dst = &part.materials[j].maps[@intCast(map)];
                 const src = full.materials[k].maps[@intCast(map)].texture;
 
@@ -128,6 +138,8 @@ fn borrow(full: rl.Model, part: rl.Model) void {
 
                 dst.texture = src;
             }
+
+            for ([_]usize{ rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_METALNESS }) |map| part.materials[j].maps[map].value = full.materials[k].maps[map].value;
 
             break;
         }
@@ -199,6 +211,56 @@ fn loadPart(dir: []const u8, name: []const u8, base: []const u8) Part {
     }
 
     return p;
+}
+
+fn loadGun(dir: []const u8, name: []const u8, turret: *const Part) Part {
+    var p: Part = .{ .maps = turret.maps };
+    const full = turret.lods[0] orelse return p;
+    const files = [_][]const u8{ "gun", "gun.lod1", "gun.lod2" };
+
+    for (files, &p.lods) |file, *slot| {
+        const m = model(dir, name, file, true) orelse continue;
+
+        borrow(full, m);
+        mesh.dropCpu(m);
+        slot.* = m;
+    }
+
+    return p;
+}
+
+fn loadAxles(dir: []const u8, name: []const u8, body: *const Part) Axles {
+    var a: Axles = .{};
+    var buf: [512]u8 = undefined;
+    const full = body.lods[0] orelse return a;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}/wheels.txt", .{ dir, name }, 0) catch return a;
+
+    if (!assets.exists(path)) return a;
+
+    const text = rl.LoadFileText(path.ptr) orelse return a;
+
+    defer rl.UnloadFileText(text);
+
+    var it = std.mem.tokenizeAny(u8, std.mem.span(text), " \r\n\t");
+
+    a.radius = std.fmt.parseFloat(f32, it.next() orelse return a) catch return a;
+
+    const y = std.fmt.parseFloat(f32, it.next() orelse return a) catch return a;
+
+    for (&a.at) |*at| {
+        at.* = .{ .y = y, .z = std.fmt.parseFloat(f32, it.next() orelse break) catch break };
+        a.count += 1;
+    }
+
+    for ([_][]const u8{ "wheels", "wheels.lod1" }, &a.lods) |file, *slot| {
+        const m = model(dir, name, file, true) orelse continue;
+
+        borrow(full, m);
+        mesh.dropCpu(m);
+        slot.* = m;
+    }
+
+    return a;
 }
 
 fn box(b: *Builder, paint: shared.map.Paint, lo: Vec3, hi: Vec3) void {
@@ -319,8 +381,9 @@ pub fn load(kind: Kind) void {
     const green = slot == tank2_slot;
 
     a.body = loadPart(dir, name, "body");
+    a.axles = loadAxles(dir, name, &a.body);
     a.turret = loadPart(dir, name, "turret");
-    a.gun = loadPart(dir, name, "gun");
+    a.gun = loadGun(dir, name, &a.turret);
 
     if (a.body.lods[0] == null) {
         a.body.block = blockBody(kind, green);
@@ -339,6 +402,77 @@ pub fn prepare(f: *const strike.Field) void {
 
 fn yawBasis(yaw: f32) Basis {
     return Basis.yawed(yaw + std.math.pi);
+}
+
+const Stance = struct { at: Vec3 = .{ .y = -1e9 }, yaw: f32 = 0, base: f32 = 0, rolled: f32 = 0, body: Basis = Basis.world };
+
+var stances: [strike.max_targets]Stance = @splat(.{});
+
+fn footprint(kind: Kind) [3]f32 {
+    return switch (kind) {
+        .truck => .{ 1.2, 2.4, 2.4 },
+        .apc => .{ 1.2, 2.4, 2.4 },
+        .tank => .{ 1.6, 1.6, 3.3 },
+        .aa => .{ 0.6, 0.2, 1.1 },
+        .artillery => .{ 1.2, 1.4, 1.4 },
+        .fuel => .{ 1.6, 1.9, 1.9 },
+    };
+}
+
+fn footing(x: f32, z: f32) f32 {
+    const h = shared.terrain.height(x, z);
+    const from = Vec3{ .x = x, .y = h + 0.6, .z = z };
+    var top = h;
+    var near = shared.grid.ray(shared.world.pieces, from, .{ .y = -1 }, 0.6);
+
+    while (near.next()) |piece| {
+        const hit = piece.shape.raycast(from, .{ .y = -1 }, 0.6) orelse continue;
+
+        if (hit.t > 0) top = @max(top, from.y - hit.t);
+    }
+
+    return top;
+}
+
+fn stance(i: usize, t: *const strike.Target) Stance {
+    const kept = stances[i];
+
+    if (kept.yaw == t.yaw and kept.at.x == t.pos.x and kept.at.z == t.pos.z) return kept;
+
+    const flat = yawBasis(t.yaw);
+    const foot = footprint(t.kind);
+    const nose = t.pos.sub(flat.z.scale(foot[1]));
+    const tail = t.pos.add(flat.z.scale(foot[2]));
+    const side = flat.x.scale(foot[0]);
+    const nr = footing(nose.x + side.x, nose.z + side.z);
+    const nl = footing(nose.x - side.x, nose.z - side.z);
+    const tr = footing(tail.x + side.x, tail.z + side.z);
+    const tl = footing(tail.x - side.x, tail.z - side.z);
+    const moved = t.pos.sub(kept.at);
+    const step = if (moved.length() < 3) -moved.dot(flat.z) else 0;
+    const front = (nr + nl) * 0.5;
+    const back = (tr + tl) * 0.5;
+    const along = flat.z.scale(foot[1] + foot[2]).add(.{ .y = back - front }).normalize();
+    const across = flat.x.scale(foot[0] * 2).add(.{ .y = (nr + tr - nl - tl) * 0.5 });
+    const up = along.cross(across).normalize();
+    const out: Stance = .{
+        .at = t.pos,
+        .yaw = t.yaw,
+        .rolled = @mod(kept.rolled + step, 1000),
+        .base = front + (back - front) * foot[1] / (foot[1] + foot[2]),
+        .body = .{ .x = up.cross(along), .y = up, .z = along },
+    };
+
+    stances[i] = out;
+
+    return out;
+}
+
+fn turned(b: Basis, yaw: f32) Basis {
+    const c = @cos(yaw);
+    const s = @sin(yaw);
+
+    return .{ .x = b.x.scale(c).sub(b.z.scale(s)), .y = b.y, .z = b.x.scale(s).add(b.z.scale(c)) };
 }
 
 fn pitched(b: Basis, pitch: f32) Basis {
@@ -366,6 +500,28 @@ fn charred(r: *gfx.Renderer, m: rl.Model, transform: rl.Matrix) void {
     for (0..n) |i| m.materials[i].maps[0].color = saved[i];
 }
 
+fn drawAxles(r: *gfx.Renderer, a: *const Axles, lod: usize, at: Vec3, body: Basis, rolled: f32, dead: bool) void {
+    if (lod > 1) return;
+
+    const m = a.lods[lod] orelse return;
+    const turn = rolled / a.radius;
+    const c = @cos(turn);
+    const s = @sin(turn);
+    const spun: Basis = .{ .x = body.x, .y = body.y.scale(c).sub(body.z.scale(s)), .z = body.y.scale(s).add(body.z.scale(c)) };
+
+    for (0..@min(a.count, @as(usize, @intCast(m.meshCount)))) |i| {
+        var one = m;
+
+        one.meshCount = 1;
+        one.meshes = m.meshes + i;
+        one.meshMaterial = m.meshMaterial + i;
+
+        const part: Part = .{ .lods = .{ one, null, null } };
+
+        drawPart(r, &part, 0, mesh.transform(place(at, body, a.at[i]), spun, 1), dead);
+    }
+}
+
 fn drawPart(r: *gfx.Renderer, p: *const Part, lod: usize, transform: rl.Matrix, dead: bool) void {
     if (p.lods[0]) |full| {
         const m = p.lods[@min(lod, 2)] orelse p.lods[1] orelse full;
@@ -386,12 +542,54 @@ fn drawPart(r: *gfx.Renderer, p: *const Part, lod: usize, transform: rl.Matrix, 
     if (p.block) |m| r.draw(m, transform, true);
 }
 
+fn plate(kind: Kind) [2]f32 {
+    return switch (kind) {
+        .truck, .apc => .{ 1.9, 4.6 },
+        .tank => .{ 2.5, 4.7 },
+        .aa => .{ 1.3, 1.5 },
+        .artillery => .{ 1.9, 2.3 },
+        .fuel => .{ 2.4, 2.7 },
+    };
+}
+
+fn shade(r: *gfx.Renderer, f: *const strike.Field, eye: Vec3) void {
+    for (f.targets[0..f.count], 0..) |*t, i| {
+        if (!t.used or t.escaped) continue;
+
+        const c = t.center();
+        const d = c.sub(eye).length();
+
+        if (d > shade_reach or !gfx.sphereVisible(c, strike.spec(t.kind).radius * 1.6)) continue;
+
+        const ground = stance(i, t);
+        const foot = footprint(t.kind);
+        const size = plate(t.kind);
+        const middle = ground.body.z.scale((foot[2] - foot[1]) * 0.5);
+        const fade = std.math.clamp((shade_reach - d) / 30, 0, 1);
+
+        const at = Vec3.add(.{ .x = t.pos.x, .y = ground.base, .z = t.pos.z }, middle);
+        const parts: usize = if (size[1] > 3) 4 else 2;
+        const step = 2 * size[1] / @as(f32, @floatFromInt(parts + 1));
+
+        for (0..parts) |k| {
+            const along = (@as(f32, @floatFromInt(k)) - @as(f32, @floatFromInt(parts - 1)) * 0.5) * step;
+
+            vehicleart.plateShadow(at.add(ground.body.z.scale(along)), ground.body, size[0], step, 120 * fade);
+        }
+    }
+
+    vehicleart.eye = eye;
+    vehicleart.flushShadows(r);
+}
+
 pub fn draw(r: *gfx.Renderer, f: *const strike.Field, eye: Vec3) void {
+    if (r.phase == .main) shade(r, f, eye);
+
     r.fillBoost(gfx.vehicle_fill);
 
     defer r.fillBoost(1);
 
-    for (f.targets[0..f.count]) |*t| {
+    for (f.targets[0..f.count], 0..) |*t, i| {
         if (!t.used or t.escaped) continue;
 
         const s = strike.spec(t.kind);
@@ -408,24 +606,25 @@ pub fn draw(r: *gfx.Renderer, f: *const strike.Field, eye: Vec3) void {
 
         const lod: usize = if (d < lod_reach[0]) 0 else if (d < lod_reach[1]) 1 else 2;
         const sink: f32 = if (t.dead) @min(0.35, t.burn * 0.1) else 0;
-        var body = yawBasis(t.yaw);
+        const ground = stance(i, t);
+        var body = ground.body;
 
         if (t.dead) body = pitched(body, 0.06);
 
-        const at = t.pos.sub(.{ .y = sink });
+        const at = Vec3{ .x = t.pos.x, .y = ground.base - sink, .z = t.pos.z };
 
         drawPart(r, &a.body, lod, mesh.transform(at, body, 1), t.dead);
+        drawAxles(r, &a.axles, lod, at, body, ground.rolled, t.dead);
 
-        if (lod >= 2 and !t.dead and a.turret.lods[0] != null) continue;
-
-        const turn = if (t.dead) t.yaw + 0.5 else t.aim_yaw;
+        const turn = if (t.dead) 0.5 else t.aim_yaw - t.yaw;
+        const lift = if (t.dead) -0.1 else t.lift();
         const top = place(at, body, a.turret.at);
-        var turret = yawBasis(turn);
+        var turret = turned(body, turn);
 
-        if (a.gun.lods[0] == null and a.gun.block == null) turret = pitched(turret, if (t.dead) -0.1 else t.aim_pitch);
+        if (a.gun.lods[0] == null and a.gun.block == null) turret = pitched(turret, lift);
 
         drawPart(r, &a.turret, lod, mesh.transform(top, turret, 1), t.dead);
 
-        if (a.gun.lods[0] != null) drawPart(r, &a.gun, lod, mesh.transform(place(top, turret, a.gun.at), pitched(turret, if (t.dead) -0.1 else t.aim_pitch), 1), t.dead);
+        if (a.gun.lods[0] != null) drawPart(r, &a.gun, lod, mesh.transform(place(top, turret, a.gun.at), pitched(turret, lift), 1), t.dead);
     }
 }

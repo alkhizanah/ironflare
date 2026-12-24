@@ -77,7 +77,7 @@ fn layout(c: frame.Chrome, keyed: bool) Layout {
     const s = c.s;
     const head = 106 * s;
     const foot: f32 = if (keyed) 72 * s else 40 * s;
-    const side = 40 * s;
+    const side = c.back.x - c.card.x;
     const between = 40 * s;
     const list_w = 430 * s;
     const top = c.card.y + head;
@@ -306,7 +306,7 @@ pub fn run(online: bool) ?Map {
         const l = layout(c, v.keyed());
         const s = l.s;
 
-        frame.page(c, 1);
+        frame.openPage(c, 1);
 
         if (header(c)) back = true;
         sky.draw(c);
@@ -374,11 +374,21 @@ pub fn run(online: bool) ?Map {
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Mode" },
                 .{ .key = if (theme.pad_live) "X / Y" else "Z / C", .label = "Mission" },
                 .{ .key = if (theme.pad_live) "LT / RT" else "R / F", .label = "Drone" },
-                .{ .key = if (theme.pad_live) "A" else "Enter", .label = "Fly" },
+                .{ .key = if (theme.pad_live) "A" else "Enter", .label = if (online_room) "Create room" else "Fly" },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
             };
 
-            frame.footer(c, &keys, theme.reveal(4).a);
+            var shown: [keys.len]theme.Hint = undefined;
+            var n: usize = 0;
+
+            for (keys, 0..) |hint, i| {
+                if (i == 3 and modes[mode_sel].mode != .missions) continue;
+
+                shown[n] = hint;
+                n += 1;
+            }
+
+            frame.footer(c, shown[0..n], theme.reveal(4).a);
         }
 
         if (std.c.getenv("DF_DRONESHOT")) |shot| {
