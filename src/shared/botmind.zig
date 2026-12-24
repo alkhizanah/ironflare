@@ -5,6 +5,7 @@ const movement = @import("movement.zig");
 const weapons = @import("weapons.zig");
 const terrain = @import("terrain.zig");
 const net = @import("net.zig");
+const nav = @import("nav.zig");
 const Vec3 = math.Vec3;
 
 pub const none = net.none;
@@ -18,6 +19,10 @@ pub const track_s: f32 = 1.5;
 pub var retreats = true;
 
 const forget_s: f32 = 7;
+const chase_s: f32 = 4;
+const flicker_s: f32 = 0.35;
+const beside_mate: f32 = 9;
+const beside_hub: f32 = 5.5;
 const commit_s: f32 = 1.4;
 const close_s: f32 = 8;
 const warm_s: f32 = 1.3;
@@ -27,6 +32,7 @@ const torso_top: f32 = 1.48;
 const warm_loose: f32 = 0.45;
 const lag_stiffness: f32 = 18;
 const lag_limit: f32 = 1.5;
+const safe_drop: f32 = 9;
 const cover_probes = [_]struct { turn: f32, reach: f32 }{
     .{ .turn = 0, .reach = 7 },
     .{ .turn = 0.8, .reach = 6 },
@@ -57,7 +63,7 @@ pub const Persona = struct {
 };
 
 pub fn persona(slot: usize) Persona {
-    const trait: Trait = @enumFromInt((slot * 5 + 1) % 3);
+    const trait: Trait = @fromBackingInt(@intCast((slot * 5 + 1) % 3));
     var mix = std.Random.SplitMix64.init(@as(u64, slot) *% 0x9e3779b97f4a7c15 +% 77);
     var p: Persona = switch (trait) {
         .aggressive => .{ .trait = trait, .retreat_hp = 0.3, .resume_hp = 0.65, .reach = 0.8, .crowd = 2, .reload_at = 0.2, .hop = 0.3, .push = 0.3 },
@@ -211,6 +217,14 @@ pub const Mind = struct {
     quiet: f32 = 0,
     spot: Vec3 = .{},
     tally: Tally = .{},
+    turn_v: f32 = 0,
+    tilt_v: f32 = 0,
+    skirt: f32 = 1,
+    swayed: f32 = 0,
+    bend: Vec3 = .{},
+    bend_t: f32 = 0,
+    drift: Vec3 = .{},
+    backing: bool = false,
 
     pub const Tally = struct {
         peeks: u32 = 0,
@@ -301,7 +315,7 @@ pub const Mind = struct {
     pub fn chase(m: Mind) ?u8 {
         return switch (m.mode) {
             .fight => m.foe,
-            .hunt => if (m.foe != none and m.known[m.foe].age < track_s and (m.tactic == .duel or m.tactic == .push)) m.foe else null,
+            .hunt => if (m.foe != none and m.known[m.foe].age < chase_s and (m.tactic == .duel or m.tactic == .push)) m.foe else null,
             .roam => if (m.roam_slot != none and m.known[m.roam_slot].age < track_s) m.roam_slot else null,
             .fall_back => null,
         };
@@ -914,6 +928,8 @@ pub const Mind = struct {
         var tries: u8 = 0;
         var far = m.goal.sub(me.pos).flatLength();
 
+        if (far > 2) far = 1e9;
+
         const budget: u8 = if (m.mode_t < 0.3) 5 else 2;
 
         while (tries < budget) : (tries += 1) {
@@ -1055,22 +1071,30 @@ pub const Mind = struct {
         return true;
     }
 
-    pub fn steer(m: *Mind, me: Me, yaw: *f32, pitch: *f32, sight_at: ?Vec3, route: ?Vec3, dt: f32, rng: std.Random) movement.Input {
+    pub fn steer(m: *Mind, me: Me, yaw: *f32, pitch: *f32, sight_at: ?Vec3, path: ?Vec3, dt: f32, rng: std.Random) movement.Input {
+        m.goal = nav.inside(m.goal);
+
+        const near: f32 = if (m.mode != .roam) 0 else if (m.escort_slot != none) beside_mate else if (m.hub != none) beside_hub else 0;
+        const route = if (m.goal.sub(me.pos).flatLength() < near) null else path;
         const struck = me.hurt < m.last_hurt;
 
         m.last_hurt = me.hurt;
         m.strafe_t -= dt;
 
-        if (struck and m.strafe_t < 0.9 and rng.float(f32) < 1.1 - me.hp * 0.5) {
+        m.swayed += dt;
+
+        if (struck and m.strafe_t < 0.9 and m.swayed > 0.45 and rng.float(f32) < 1.1 - me.hp * 0.5) {
             m.strafe = if (m.strafe == 0) (if (rng.boolean()) @as(f32, -1) else 1) else -m.strafe;
             m.strafe_t = 0.8 + rng.float(f32) * 1.2;
+            m.swayed = 0;
             m.hop = rng.float(f32) < m.persona.hop * 2;
         } else if (m.strafe_t <= 0) {
-            const plant = me.hurt > 2 and rng.float(f32) < 0.15 + 0.2 * @as(f32, @floatFromInt(@intFromEnum(m.persona.trait)));
+            const plant = me.hurt > 2 and rng.float(f32) < 0.15 + 0.2 * @as(f32, @floatFromInt(@backingInt(m.persona.trait)));
 
             const pressed = me.hurt < 1.2;
 
             m.strafe = if (plant) 0 else if (rng.boolean()) -1 else 1;
+            m.swayed = 0;
             m.strafe_t = if (pressed) 0.5 + rng.float(f32) * 0.6 else 1.2 + rng.float(f32) * 1.6;
         }
 
@@ -1096,14 +1120,15 @@ pub const Mind = struct {
             const dir = mark.scale(1 / @max(mark.length(), 0.01));
             const turn = 6 * m.persona.tracking / @sqrt(me.ease);
 
-            yaw.* = turnToward(yaw.*, std.math.atan2(dir.x, dir.z), dt * turn);
-            pitch.* = turnToward(pitch.*, std.math.asin(std.math.clamp(dir.y, -1, 1)), dt * turn * 0.7);
+            m.turnTo(yaw, dir, dt, turn);
+            pitch.* = swing(&m.tilt_v, pitch.*, std.math.asin(std.math.clamp(dir.y, -1, 1)), dt, turn * 0.7);
 
             const fwd = math.flatDir(yaw.*);
             const side = fwd.cross(math.up);
             const b = band(me.spec, m.persona);
             const sway = side.scale(m.strafe);
             var wish: Vec3 = .{};
+            var back = false;
 
             if (m.mode == .fall_back) {
                 const go = m.goal.sub(me.pos);
@@ -1117,18 +1142,20 @@ pub const Mind = struct {
                 if (go.flatLength() > 1) wish = flatUnit(go).scale(0.8);
 
                 wish = wish.add(sway.scale(0.4));
-            } else if (m.tactic == .push and d > @max(2.5, b.near * 0.5)) {
-                wish = flat.add(sway.scale(0.3));
+            } else if (m.tactic == .push) {
+                wish = if (d > @max(2.5, b.near * 0.5)) flat.add(sway.scale(0.3)) else sway.scale(0.85);
             } else if (d > b.far) {
                 wish = (if (route) |r| flatUnit(r) else flat).add(sway.scale(0.4));
-            } else if (d < b.near) {
+            } else if (d < b.near * @as(f32, if (m.backing) 1.25 else 1)) {
                 wish = flat.scale(-0.8).add(sway.scale(0.85));
+                back = true;
             } else {
                 wish = flat.scale(m.persona.push).add(sway.scale(0.85));
             }
 
-            in.forward = std.math.clamp(wish.dot(fwd), -1, 1);
-            in.right = std.math.clamp(wish.dot(side), -1, 1);
+            m.backing = back;
+            m.drift = wish;
+            m.tread(&in, me.pos, wish, yaw.*);
             in.jump = m.hop;
             m.hop = false;
             const precise = me.spec.class == .dmr or me.spec.class == .sniper or me.spec.look.optic == .scope12;
@@ -1137,21 +1164,21 @@ pub const Mind = struct {
 
             m.aim = off < gate and (!m.paused or me.spec.interval >= 0.45 or d < 4);
             m.scope = if (m.aim) scoped_for + dt else 0;
+        } else if (m.mode == .fight and m.aimed != none and m.aimed == m.foe and m.away < flicker_s) {
+            const mark = m.ghost.sub(me.eye);
+
+            if (mark.flatLength() > 0.5) m.turnTo(yaw, mark, dt, 6);
+
+            m.tread(&in, me.pos, m.drift, yaw.*);
         } else if (watched) |at| {
             const face = at.sub(me.pos);
             const go = route orelse m.goal.sub(me.pos);
 
-            if (face.flatLength() > 0.5) yaw.* = turnToward(yaw.*, std.math.atan2(face.x, face.z), dt * 4);
+            if (face.flatLength() > 0.5) m.turnTo(yaw, face, dt, 4);
 
-            if (go.flatLength() > 1) {
-                const fwd = math.flatDir(yaw.*);
-                const wish = flatUnit(go).scale(if (m.persona.trait == .careful) 0.5 else 0.85);
+            if (go.flatLength() > 1) m.tread(&in, me.pos, flatUnit(go).scale(if (m.persona.trait == .careful) 0.5 else 0.85), yaw.*);
 
-                in.forward = std.math.clamp(wish.dot(fwd), -1, 1);
-                in.right = std.math.clamp(wish.dot(fwd.cross(math.up)), -1, 1);
-            }
-
-            pitch.* *= 0.9;
+            m.level(pitch, dt);
         } else {
             const go = m.goal.sub(me.pos);
             const settled = (m.mode == .fall_back and m.cover and go.flatLength() < 1.2) or (m.mode == .hunt and m.tactic == .hold);
@@ -1162,30 +1189,77 @@ pub const Mind = struct {
             if (settled or sidestep) {
                 const face = m.threat.sub(me.pos);
 
-                if (face.flatLength() > 0.5) yaw.* = turnToward(yaw.*, std.math.atan2(face.x, face.z), dt * 4);
+                if (face.flatLength() > 0.5) m.turnTo(yaw, face, dt, 4);
 
-                if (sidestep and go.flatLength() > 0.3) {
-                    const fwd = math.flatDir(yaw.*);
-                    const wish = flatUnit(go);
+                if (sidestep and go.flatLength() > 0.3) m.tread(&in, me.pos, flatUnit(go), yaw.*);
+            } else if (go.flatLength() > 0.5) {
+                const way = if (route) |r| m.trail(r) else m.bendAround(me.pos, flatUnit(go), @min(1.6, go.flatLength()), dt);
+                const pace: f32 = if (m.mode == .hunt and m.persona.trait == .careful and go.flatLength() < 8) 0.7 else 1;
 
-                    in.forward = std.math.clamp(wish.dot(fwd), -1, 1);
-                    in.right = std.math.clamp(wish.dot(fwd.cross(math.up)), -1, 1);
-                }
-            } else {
-                const way = route orelse go;
+                if (way.flatLength() > 0.05) m.turnTo(yaw, way, dt, 6);
 
-                if (way.flatLength() > 0.05) yaw.* = turnToward(yaw.*, std.math.atan2(way.x, way.z), dt * 7);
-
-                in.forward = if (m.mode == .hunt and m.persona.trait == .careful and go.flatLength() < 8) 0.7 else 1;
-                in.sprint = flee or (m.mode != .fight and go.flatLength() > 18);
+                lean(&in, way.scale(pace), yaw.*);
+                in.sprint = in.forward > 0.7 and (flee or (m.mode != .fight and go.flatLength() > 18));
             }
 
-            pitch.* *= 0.9;
+            m.level(pitch, dt);
         }
 
         in.yaw = yaw.*;
 
         return in;
+    }
+
+    pub fn turnTo(m: *Mind, yaw: *f32, to: Vec3, dt: f32, rate: f32) void {
+        yaw.* = swing(&m.turn_v, yaw.*, std.math.atan2(to.x, to.z), dt, rate);
+    }
+
+    fn level(m: *Mind, pitch: *f32, dt: f32) void {
+        pitch.* = swing(&m.tilt_v, pitch.*, 0, dt, 3);
+    }
+
+    fn trail(m: *Mind, route: Vec3) Vec3 {
+        m.bend = flatUnit(route);
+        m.bend_t = 0.45;
+
+        return m.bend;
+    }
+
+    fn bendAround(m: *Mind, pos: Vec3, dir: Vec3, reach: f32, dt: f32) Vec3 {
+        m.bend_t -= dt;
+
+        if (m.bend_t > 0 and nav.free(pos, m.bend, reach)) return m.bend;
+
+        const way = nav.around(pos, dir, reach, &m.skirt);
+
+        if (way.dot(dir) < 0.95) {
+            m.bend = way;
+            m.bend_t = 0.45;
+        }
+
+        return way;
+    }
+
+    fn tread(m: *Mind, in: *movement.Input, pos: Vec3, wish: Vec3, yaw: f32) void {
+        const pace = @min(wish.flatLength(), 1);
+
+        if (pace < 0.05) return;
+
+        const dir = flatUnit(wish);
+        const way = nav.around(pos, dir, 1.2, &m.skirt);
+        const along = way.dot(dir);
+
+        if (along < 0.55) {
+            if (m.swayed > 0.5) {
+                m.strafe = -m.strafe;
+                m.swayed = 0;
+                m.strafe_t = @max(m.strafe_t, 0.7);
+            }
+
+            return;
+        }
+
+        lean(in, way.scale(pace), yaw);
     }
 
     fn follow(m: *Mind, me: Me, sight_at: ?Vec3, dt: f32, rng: std.Random) void {
@@ -1323,7 +1397,13 @@ fn flatUnit(v: Vec3) Vec3 {
 }
 
 fn dropAt(pieces: []const map.Piece, at: Vec3, from_y: f32) bool {
-    return terrain.height(at.x, at.z) < from_y - 5 and movement.raycast(pieces, at.add(.{ .y = 1 }), .{ .y = -1 }, 7) == null;
+    const ground = terrain.height(at.x, at.z);
+
+    if (ground >= from_y - 5) return false;
+
+    if (ground > from_y - safe_drop and ground > movement.kill_y + 6 and !movement.adrift(pieces, .{ .x = at.x, .y = ground, .z = at.z })) return false;
+
+    return movement.raycast(pieces, at.add(.{ .y = 1 }), .{ .y = -1 }, 7) == null;
 }
 
 pub fn edgeAhead(pieces: []const map.Piece, pos: Vec3, input: movement.Input) bool {
@@ -1334,6 +1414,30 @@ pub fn edgeAhead(pieces: []const map.Piece, pos: Vec3, input: movement.Input) bo
     if (wish.flatLength() < 0.1) return false;
 
     return dropAt(pieces, pos.add(wish.normalize().scale(1.8)), pos.y);
+}
+
+fn lean(in: *movement.Input, way: Vec3, yaw: f32) void {
+    const fwd = math.flatDir(yaw);
+
+    in.forward = std.math.clamp(way.dot(fwd), -1, 1);
+    in.right = std.math.clamp(way.dot(fwd.cross(math.up)), -1, 1);
+}
+
+const swing_gain: f32 = 16;
+const swing_push: f32 = 14;
+
+pub fn swing(speed: *f32, current: f32, target: f32, dt: f32, rate: f32) f32 {
+    const tau = std.math.pi * 2;
+    const diff = @mod(target - current + std.math.pi, tau) - std.math.pi;
+    const push = rate * swing_push;
+    const gap = @abs(diff);
+    const want = std.math.sign(diff) * @min(rate, @min(gap * swing_gain, @sqrt(2 * push * gap) * 0.8));
+
+    speed.* += std.math.clamp(want - speed.*, -push * dt, push * dt);
+
+    const step = speed.* * dt;
+
+    return if (step * diff > 0 and @abs(step) > gap) current + diff else current + step;
 }
 
 pub fn turnToward(current: f32, target: f32, max_step: f32) f32 {
@@ -1350,7 +1454,7 @@ test {
 test "personalities differ across slots" {
     var seen: [3]bool = @splat(false);
 
-    for (0..6) |s| seen[@intFromEnum(persona(s).trait)] = true;
+    for (0..6) |s| seen[@backingInt(persona(s).trait)] = true;
 
     try std.testing.expect(seen[0] and seen[1] and seen[2]);
     try std.testing.expect(persona(0).retreat_hp != persona(1).retreat_hp);

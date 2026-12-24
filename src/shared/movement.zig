@@ -33,6 +33,8 @@ pub const max_fall: f32 = 45;
 const snap_distance: f32 = step_height;
 const coyote_time: f32 = 0.1;
 const skin: f32 = 0.002;
+const max_nudge: f32 = 0.4;
+const max_eject: f32 = 3;
 pub const kill_y: f32 = -20;
 
 pub const Input = struct {
@@ -81,6 +83,42 @@ fn blocks(piece: map.Piece, pos: Vec3) bool {
     if (top <= pos.y + step_height) return false;
 
     return pos.y + height > piece.shape.bottom() and pos.y < top;
+}
+
+fn blockedBy(pieces: []const map.Piece, pos: Vec3) ?map.Piece {
+    var near = grid.rect(pieces, footprint(pos));
+
+    while (near.next()) |piece| {
+        if (blocks(piece.*, pos)) return piece.*;
+    }
+
+    return null;
+}
+
+fn eject(p: *Player, pieces: []const map.Piece, piece: map.Piece) void {
+    const b = piece.shape.bounds();
+    const out = radius + skin;
+    const exits = [5]Vec3{
+        .{ .x = b.min.x - out - p.pos.x },
+        .{ .x = b.max.x + out - p.pos.x },
+        .{ .z = b.min.z - out - p.pos.z },
+        .{ .z = b.max.z + out - p.pos.z },
+        .{ .y = (piece.shape.topOver(footprint(p.pos)) orelse b.max.y) + skin - p.pos.y },
+    };
+    var best: Vec3 = .{};
+    var least: f32 = 1e9;
+
+    for (exits) |e| {
+        const clean = e.length() < max_eject and blockedBy(pieces, p.pos.add(e)) == null;
+        const cost = e.length() + @as(f32, if (clean) 0 else 100);
+
+        if (cost >= least) continue;
+
+        least = cost;
+        best = e;
+    }
+
+    p.pos = p.pos.add(best);
 }
 
 pub fn solidAt(pieces: []const map.Piece, pos: Vec3) bool {
@@ -171,6 +209,7 @@ fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f
     if (delta == 0) return;
 
     const from = p.pos;
+    var pushed = false;
 
     if (along_x) p.pos.x += delta else p.pos.z += delta;
 
@@ -181,6 +220,17 @@ fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f
         if (!blocks(piece, p.pos)) continue;
 
         pushOut(p, piece, along_x, delta);
+        pushed = true;
+    }
+
+    if (pushed and (p.pos.sub(from).flatLength() > @abs(delta) + max_nudge or blockedBy(pieces, p.pos) != null)) {
+        p.pos = from;
+
+        if (along_x) p.vel.x = 0 else p.vel.z = 0;
+
+        if (blockedBy(pieces, from)) |piece| eject(p, pieces, piece);
+
+        return;
     }
 
     if (p.jetpack or !adrift(pieces, p.pos) or adrift(pieces, from)) return;
@@ -503,4 +553,43 @@ test "a regular jump lifts the player without engaging the jetpack" {
     step(&p, .{ .jump = true }, &.{});
     try std.testing.expect(!p.grounded and !p.jetpack);
     try std.testing.expect(p.pos.y > ground and p.vel.y > 0);
+}
+
+test "a round post beside a thin wall never throws the player through the wall" {
+    const wall: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = 0, .z = -4 }, .max = .{ .x = 6, .y = 3, .z = 4 } } } };
+    const thin: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = 0, .z = -4 }, .max = .{ .x = 0.2, .y = 3, .z = 4 } } } };
+
+    for ([_]map.Piece{ wall, thin }) |side| {
+        for ([_]f32{ -0.2, -0.45, -0.7, -0.95 }) |post_x| {
+            const pieces = [_]map.Piece{ .{ .shape = .{ .cylinder = .{ .base = .{ .x = post_x }, .radius = 0.2, .height = 3 } } }, side };
+
+            for (0..32) |turn| {
+                const angle = @as(f32, @floatFromInt(turn)) * std.math.tau / 32;
+                var p = Player.spawn(.{ .x = -0.4, .z = -1.5 });
+
+                for (0..240) |tick| {
+                    const was = p.pos;
+                    const yaw = if (tick < 90) angle else angle + 0.6 * @sin(@as(f32, @floatFromInt(tick)) * 0.2);
+
+                    step(&p, .{ .forward = 1, .sprint = true, .yaw = yaw }, &pieces);
+
+                    try std.testing.expect(p.pos.sub(was).flatLength() < 0.4);
+
+                    if (@abs(p.pos.z) < 3.5) try std.testing.expect(p.pos.x < 0);
+
+                    if (@abs(p.pos.z) > 3) break;
+                }
+            }
+        }
+    }
+}
+
+test "a body caught inside a piece leaves by the nearest open face" {
+    const pieces = [_]map.Piece{.{ .shape = .{ .box = .{ .min = .{ .x = -8, .z = -1 }, .max = .{ .x = 8, .y = 3, .z = 1 } } } }};
+    var p = Player.spawn(.{ .x = 0, .z = 0.8 });
+
+    step(&p, .{ .forward = 1, .yaw = std.math.pi / 2.0 }, &pieces);
+
+    try std.testing.expect(p.pos.z >= 1 + radius);
+    try std.testing.expect(@abs(p.pos.x) < 0.5);
 }

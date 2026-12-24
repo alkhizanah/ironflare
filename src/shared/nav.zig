@@ -17,6 +17,11 @@ const blocked: f32 = -1e9;
 const no_pad: u8 = 0xff;
 const max_pads: usize = 4;
 const pad_cells: usize = 25;
+const far_look: usize = 8;
+const post_gap: f32 = 0.12;
+const deck_rise: f32 = 2.4;
+const keep_ticks: u64 = 20;
+const free_key: u32 = 0xffffffff;
 
 const gpa = std.heap.page_allocator;
 
@@ -55,8 +60,42 @@ fn release() void {
     rows_done = 0;
 }
 
+fn deckOver(pieces: []const map.Piece, x: f32, ground: f32, z: f32) f32 {
+    const foot = geom.Rect.around(.{ .x = x, .y = ground, .z = z }, 0.05);
+    var deck = ground;
+    var near = grid.rect(pieces, foot);
+
+    while (near.next()) |p| {
+        if (p.shape.bottom() > ground - 1) continue;
+
+        const top = p.shape.topOver(foot) orelse continue;
+
+        if (top > deck and top <= ground + deck_rise) deck = top;
+    }
+
+    return deck;
+}
+
+fn besidePost(pieces: []const map.Piece, at: Vec3) bool {
+    const reach = movement.radius + post_gap;
+    var near = grid.rect(pieces, geom.Rect.around(at, reach));
+
+    while (near.next()) |p| {
+        const post = switch (p.shape) {
+            .cylinder => |c| c,
+            else => continue,
+        };
+
+        if (post.radius > 0.4 or post.base.y > at.y + 1 or post.base.y + post.height < at.y + climb + 0.05) continue;
+
+        if (post.base.sub(at).flatLength() < reach + post.radius) return true;
+    }
+
+    return false;
+}
+
 fn standOn(pieces: []const map.Piece, x: f32, z: f32) f32 {
-    const ground = terrain.height(x, z);
+    const ground = deckOver(pieces, x, terrain.height(x, z), z);
     const foot = geom.Rect.around(.{ .x = x, .y = ground, .z = z }, movement.radius);
     var best = ground;
     var pass: u8 = 0;
@@ -79,7 +118,7 @@ fn standOn(pieces: []const map.Piece, x: f32, z: f32) f32 {
 
     const at: Vec3 = .{ .x = x, .y = best, .z = z };
 
-    if (best < movement.kill_y + 6 or movement.solidAt(pieces, at) or movement.adrift(pieces, at)) return blocked;
+    if (best < movement.kill_y + 6 or movement.solidAt(pieces, at) or movement.adrift(pieces, at) or besidePost(pieces, at)) return blocked;
 
     return best;
 }
@@ -192,6 +231,10 @@ fn centre(i: usize) f32 {
     return origin + (@as(f32, @floatFromInt(i)) + 0.5) * cell;
 }
 
+fn spotOf(i: usize) Vec3 {
+    return .{ .x = centre(i % side), .y = floor_y[i], .z = centre(i / side) };
+}
+
 fn cellOf(v: f32) ?usize {
     const f = @floor((v - origin) / cell);
 
@@ -292,6 +335,139 @@ fn close(a: usize, b: usize) bool {
     return @abs(ax - bx) < settle_cells and @abs(az - bz) < settle_cells;
 }
 
+pub fn sideCells() usize {
+    return side;
+}
+
+pub fn cellAt(pos: Vec3) ?usize {
+    return if (ready()) nearestOpen(pos, 1) else null;
+}
+
+pub fn standable(i: usize) bool {
+    return open(i);
+}
+
+pub fn exits(i: usize, out: *[12]usize) []const usize {
+    var n: usize = 0;
+
+    if (pad_of[i] < link_count) {
+        if (links[pad_of[i]].land) |to| {
+            out[0] = to;
+            n = 1;
+        }
+
+        return out[0..n];
+    }
+
+    for (0..steps.len) |k| {
+        const to = neighbour(i, k) orelse continue;
+
+        if (!passable(i, to)) continue;
+
+        out[n] = to;
+        n += 1;
+    }
+
+    return out[0..n];
+}
+
+fn walkable(from: usize, to: usize) bool {
+    if (!passable(from, to)) return false;
+
+    const x = from % side;
+    const z = from / side;
+    const nx = to % side;
+    const nz = to / side;
+
+    if (x == nx or z == nz) return true;
+
+    return open(z * side + nx) and open(nz * side + x);
+}
+
+fn clearLine(at: usize, from: Vec3, to: Vec3) bool {
+    const line = to.sub(from);
+    const d = line.flatLength();
+    const count: usize = @intFromFloat(@ceil(d / (cell * 0.45)));
+    var last = at;
+
+    for (1..count + 1) |i| {
+        const p = from.add(line.scale(@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(count))));
+        const next = index(p) orelse return false;
+
+        if (next == last) continue;
+
+        if (!walkable(last, next)) return false;
+
+        last = next;
+    }
+
+    return true;
+}
+
+const turns = [_]f32{ 0.45, 0.9, 1.35, 1.8 };
+
+pub fn around(pos: Vec3, dir: Vec3, reach: f32, side_pick: *f32) Vec3 {
+    if (!ready()) return dir;
+
+    const edge = -origin - cell;
+
+    if (@abs(pos.x) > edge or @abs(pos.z) > edge) return if (dir.x * pos.x + dir.z * pos.z > 0) (Vec3{ .x = -pos.x, .z = -pos.z }).normalize() else dir;
+
+    const at = nearestOpen(pos, 1) orelse return dir;
+
+    if (padFree(at, pos, pos.add(dir.scale(reach)))) return dir;
+
+    const pick: f32 = if (side_pick.* < 0) -1 else 1;
+
+    for ([_]f32{ pick, -pick }) |s| {
+        for (turns) |t| {
+            const c = @cos(t * s);
+            const k = @sin(t * s);
+            const way: Vec3 = .{ .x = dir.x * c + dir.z * k, .z = dir.z * c - dir.x * k };
+
+            if (!padFree(at, pos, pos.add(way.scale(reach)))) continue;
+
+            side_pick.* = s;
+
+            return way;
+        }
+    }
+
+    return dir;
+}
+
+pub fn inside(at: Vec3) Vec3 {
+    const rim = -origin - cell * 3;
+
+    if (!ready() or rim <= 0) return at;
+
+    return .{ .x = std.math.clamp(at.x, -rim, rim), .y = at.y, .z = std.math.clamp(at.z, -rim, rim) };
+}
+
+pub fn free(pos: Vec3, dir: Vec3, reach: f32) bool {
+    if (!ready()) return true;
+
+    const at = nearestOpen(pos, 1) orelse return true;
+
+    return padFree(at, pos, pos.add(dir.scale(reach)));
+}
+
+fn padFree(at: usize, from: Vec3, to: Vec3) bool {
+    const end = index(to) orelse return false;
+
+    return pad_of[end] == no_pad and clearLine(at, from, to);
+}
+
+pub fn floorAt(x: f32, z: f32) ?Vec3 {
+    if (!ready()) return null;
+
+    const i = index(.{ .x = x, .z = z }) orelse return null;
+
+    if (!open(i) or pad_of[i] != no_pad) return null;
+
+    return spotOf(i);
+}
+
 pub fn goalFor(target: Vec3) Vec3 {
     if (!ready() or nearestOpen(target, 3) != null) return target;
 
@@ -327,6 +503,7 @@ pub const Field = struct {
     serial: u32 = 0,
     pend: [max_pads]u16 = @splat(unknown),
     next_pad: u16 = unknown,
+    spent: usize = 0,
 
     fn own(f: *Field) bool {
         const n = side * side;
@@ -346,6 +523,8 @@ pub const Field = struct {
     }
 
     pub fn update(f: *Field, target: Vec3, budget: usize) void {
+        f.spent = 0;
+
         if (!ready() or !f.own()) return;
 
         const seed = nearestOpen(target, 3);
@@ -397,6 +576,8 @@ pub const Field = struct {
                 }
             }
         }
+
+        f.spent = budget - left;
 
         if (f.head < f.tail) return;
 
@@ -474,6 +655,44 @@ pub const Field = struct {
         return .{ .x = to.x, .z = to.z };
     }
 
+    pub fn ahead(f: *const Field, pos: Vec3) ?Vec3 {
+        if (!f.valid or f.serial != serial) return null;
+
+        const start = nearestOpen(pos, 2) orelse return null;
+
+        if (f.dist[start] == unknown) return null;
+
+        var path: [far_look]usize = undefined;
+        var count: usize = 0;
+        var at = start;
+
+        while (count < far_look) {
+            var best = at;
+
+            for (0..8) |k| {
+                const n = neighbour(at, k) orelse continue;
+
+                if (f.dist[n] < f.dist[best] and passable(at, n)) best = n;
+            }
+
+            if (best == at) break;
+
+            at = best;
+            path[count] = at;
+            count += 1;
+        }
+
+        if (count == 0) return null;
+
+        var pick = count;
+
+        while (pick > 1) : (pick = pick / 2) {
+            if (clearLine(start, pos, spotOf(path[pick - 1]))) break;
+        }
+
+        return spotOf(path[pick - 1]);
+    }
+
     pub fn detour(pos: Vec3, pick: f32) ?Vec3 {
         if (!ready()) return null;
 
@@ -506,7 +725,7 @@ pub fn Pool(comptime count: usize) type {
         per_field: usize,
         per_tick: usize,
 
-        const Slot = struct { key: u32 = 0xffffffff, seen: u64 = 0, stepped: u64 = 0, field: Field = .{} };
+        const Slot = struct { key: u32 = free_key, seen: u64 = 0, stepped: u64 = 0, field: Field = .{} };
         const Self = @This();
 
         pub fn get(p: *Self, key: u32, goal: Vec3, tick: u64) ?*Field {
@@ -514,6 +733,11 @@ pub fn Pool(comptime count: usize) type {
 
             const now = tick +% 1;
             var pick: *Slot = &p.slots[0];
+
+            if (p.tick != now) {
+                p.tick = now;
+                p.left = p.per_tick;
+            }
 
             for (&p.slots) |*s| {
                 if (s.key == key) {
@@ -524,6 +748,8 @@ pub fn Pool(comptime count: usize) type {
 
                 if (s.seen < pick.seen) pick = s;
             } else {
+                if (pick.seen + keep_ticks > now and pick.key != free_key) return null;
+
                 pick.key = key;
                 pick.field.valid = false;
                 pick.field.running = false;
@@ -532,22 +758,28 @@ pub fn Pool(comptime count: usize) type {
 
             pick.seen = now;
 
-            if (p.tick != now) {
-                p.tick = now;
-                p.left = p.per_tick;
-            }
-
             if (pick.stepped != now and p.left > 0) {
                 const share = @min(p.left, p.per_field);
 
                 pick.stepped = now;
                 pick.field.update(goal, share);
-                p.left -= share;
+                p.left -= pick.field.spent;
             }
 
             return &pick.field;
         }
     };
+}
+
+test "goals stay as they are until the grid is built" {
+    const old_origin = origin;
+    defer origin = old_origin;
+
+    origin = 0;
+
+    const far: Vec3 = .{ .x = 90, .y = 2, .z = -90 };
+
+    try std.testing.expectEqual(far, inside(far));
 }
 
 test "reverse navigation respects drops, jump pads, corners and map edges" {
