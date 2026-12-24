@@ -231,5 +231,14 @@ These files were in the game before this file was written, so their source is no
 only re-levelled: bot_down, bot_hit, boom1, boom2, bounce, engine, fire_blast, hurt, jump, land, skid,
 step_sand_*, step_stone_*, switch, tank_engine.
 
+Drone mode loops, all recorded in the field and released CC0 1.0 on freesound.org. Cut, filtered,
+evened out and crossfaded into loops:
+  drone_motor: "FPV Drone Flight 3" by qubodup, https://freesound.org/s/854466/
+  drone_whine: "Tiny Hawk 2 short flight" by Sadiquecat, https://freesound.org/s/677833/
+  drone_wind: "Car Strong Wind Noise" by FunWithSound, https://freesound.org/s/439242/
+  drone_birds: "calm ambient in countryside, late afternoon" by alessandrozangrossi,
+    https://freesound.org/s/636911/
+  drone_field: "wind open field" by Globofonia, https://freesound.org/s/553733/
+
 Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
 Mono Ogg Vorbis, 44.1 kHz for guns, blades and reloads, 22.05 kHz for the rest.

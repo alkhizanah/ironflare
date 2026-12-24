@@ -38,6 +38,7 @@ const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
 const dronematch = @import("dronematch.zig");
 const dronehud = @import("dronehud.zig");
+const fpvcam = @import("fpvcam.zig");
 const dronemissions = @import("dronemissions.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
@@ -1482,7 +1483,7 @@ fn bufferNativeScene() bool {
 }
 
 fn sceneTarget() ?rl.RenderTexture2D {
-    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene()) return null;
+    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene() and !fpvcam.wanted()) return null;
 
     const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
     const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
@@ -3253,7 +3254,7 @@ fn session(ui_dir: []const u8) bool {
             const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
             if (render.skip & 512 == 0) {
-                if (bufferNativeScene()) {
+                if (fpvcam.present(rt.texture)) {} else if (bufferNativeScene()) {
                     gfx.blitNativeScene(rt);
                 } else if (!nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) {
                     rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);

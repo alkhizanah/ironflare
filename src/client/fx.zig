@@ -14,6 +14,7 @@ const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
 const speedfx = @import("speedfx.zig");
+const dronecrash = @import("dronecrash.zig");
 const dronemodels = @import("dronemodels.zig");
 const energy = @import("energy.zig");
 const surface = @import("surface.zig");
@@ -285,7 +286,7 @@ pub const Fx = struct {
         rlgl.rlDisableDepthMask();
         rlgl.rlDisableBackfaceCulling();
         rl.BeginBlendMode(rl.BLEND_ALPHA);
-        propDiscs(fx, v);
+        propDiscs();
         rl.EndBlendMode();
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
         armGlow(fx, v);
@@ -706,22 +707,25 @@ fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     rlgl.rlSetTexture(0);
 }
 
-fn propDiscs(fx: Fx, v: View) void {
+fn propDiscs() void {
     for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
         var discs: [4]dronemodels.Prop = undefined;
         const n = dronemodels.props(d, &discs);
-        const rx = d.b.x;
-        const rz = d.b.z;
 
-        for (discs[0..n]) |p| {
+        if (d.whirl < 0.1) continue;
+
+        for (discs[0..n], 0..) |p, i| {
+            const turn = if (i % 3 == 0) d.spin else -d.spin;
+            const rx = d.b.x.scale(@cos(turn)).add(d.b.z.scale(-@sin(turn)));
+            const rz = d.b.x.scale(@sin(turn)).add(d.b.z.scale(@cos(turn)));
             const a = p.at.sub(rx.scale(p.r)).sub(rz.scale(p.r));
             const b = p.at.add(rx.scale(p.r)).sub(rz.scale(p.r));
             const c = p.at.add(rx.scale(p.r)).add(rz.scale(p.r));
             const e = p.at.sub(rx.scale(p.r)).add(rz.scale(p.r));
 
-            rlgl.rlSetTexture(fx.soft.id);
+            rlgl.rlSetTexture(dronecrash.whirlTexture().id);
             rlgl.rlBegin(rlgl.RL_QUADS);
-            rlgl.rlColor4ub(52, 54, 58, 60);
+            rlgl.rlColor4ub(255, 255, 255, byte(@min(1, d.whirl * 1.4)));
             rlgl.rlTexCoord2f(0, 1);
             rlgl.rlVertex3f(a.x, a.y, a.z);
             rlgl.rlTexCoord2f(1, 1);
@@ -734,8 +738,6 @@ fn propDiscs(fx: Fx, v: View) void {
             rlgl.rlSetTexture(0);
         }
     }
-
-    _ = v;
 }
 
 fn armGlow(fx: Fx, v: View) void {
@@ -745,8 +747,16 @@ fn armGlow(fx: Fx, v: View) void {
         var k: usize = 0;
 
         while (k + 1 < n) : (k += 2) {
-            streak(fx, v, spots[k], spots[k + 1], 0.03, .{ 60, 225, 255 }, 0.85);
+            streak(fx, v, spots[k], spots[k + 1], 0.03 * d.b.x.length(), .{ 60, 225, 255 }, 0.85);
         }
+    }
+
+    for (&dronecrash.sparks) |*s| {
+        if (s.life <= 0) continue;
+
+        const hot = std.math.clamp(s.life / s.total, 0, 1);
+
+        streak(fx, v, s.pos, s.pos.sub(s.vel.scale(0.035)), 0.035, .{ 255, 150 + 90 * hot, 60 + 140 * hot * hot }, hot);
     }
 
     dronemodels.drawn_count = 0;

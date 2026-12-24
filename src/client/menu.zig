@@ -12,6 +12,8 @@ const sound = @import("audio.zig");
 const kit = @import("kit.zig");
 const gyro = @import("gyro.zig");
 const updater = @import("updater.zig");
+const dronecfg = @import("dronecfg.zig");
+const dronemode = @import("dronemode.zig");
 
 const v2 = @import("ui.zig").v2;
 
@@ -137,6 +139,35 @@ const touch_gyro = touch ++ [_]Item{
     .{ .label = "Invert gyro", .kind = .{ .toggle = &settings.gyro_invert } },
 };
 
+const drone_flight = [_]Item{
+    .{ .label = "Climb where you look", .kind = .{ .toggle = &dronecfg.v.climb_look } },
+    .{ .label = "Look smoothing", .kind = .{ .slider = .{ .ptr = &dronecfg.v.smoothing, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Stick size", .kind = .{ .slider = .{ .ptr = &dronecfg.v.stick_size, .min = 0.7, .max = 1.4, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Stick opacity", .kind = .{ .slider = .{ .ptr = &dronecfg.v.stick_opacity, .min = 0.2, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Left stick sensitivity", .kind = .{ .slider = .{ .ptr = &dronecfg.v.move_sens, .min = 0.4, .max = 2, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Right stick sensitivity", .kind = .{ .slider = .{ .ptr = &dronecfg.v.look_sens, .min = 0.3, .max = 2.5, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Motor volume", .kind = .{ .slider = .{ .ptr = &dronecfg.v.motor, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Wind volume", .kind = .{ .slider = .{ .ptr = &dronecfg.v.wind, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Surroundings volume", .kind = .{ .slider = .{ .ptr = &dronecfg.v.ambient, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Show speed", .kind = .{ .toggle = &dronecfg.v.show_speed } },
+    .{ .label = "Show height", .kind = .{ .toggle = &dronecfg.v.show_height } },
+    .{ .label = "Show signal", .kind = .{ .toggle = &dronecfg.v.show_signal } },
+    .{ .label = "Show battery", .kind = .{ .toggle = &dronecfg.v.show_battery } },
+    .{ .label = "Show map in matches", .kind = .{ .toggle = &dronecfg.v.show_map } },
+};
+
+const drone_camera = [_]Item{
+    .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &dronecfg.v.fov, .min = 70, .max = 105, .step = 1, .fmt = .degrees } } },
+    .{ .label = "Lens distortion", .kind = .{ .slider = .{ .ptr = &dronecfg.v.distortion, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Rolling shutter", .kind = .{ .slider = .{ .ptr = &dronecfg.v.rolling, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Vibration", .kind = .{ .slider = .{ .ptr = &dronecfg.v.vibration, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Auto exposure", .kind = .{ .slider = .{ .ptr = &dronecfg.v.exposure, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Noise", .kind = .{ .slider = .{ .ptr = &dronecfg.v.noise, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Compression blocks", .kind = .{ .slider = .{ .ptr = &dronecfg.v.blocks, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Motion blur", .kind = .{ .slider = .{ .ptr = &dronecfg.v.blur, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Lean in turns", .kind = .{ .slider = .{ .ptr = &dronecfg.v.bank, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+};
+
 const Tab = struct {
     name: [:0]const u8,
     icon: theme.Icon,
@@ -144,7 +175,7 @@ const Tab = struct {
     buttons: bool = false,
 };
 
-const max_rows = touch_gyro.len;
+const max_rows = drone_flight.len;
 const max_tabs = 6;
 const card_side = 36;
 
@@ -191,6 +222,7 @@ pub const Menu = struct {
         m.open = false;
         m.drag = null;
         settings.save();
+        dronecfg.save();
     }
 
     pub fn wantsOpen(m: *Menu, pad: ?c_int) bool {
@@ -281,7 +313,7 @@ pub const Menu = struct {
 
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) {
                 sound.ui(.click);
-                settings.reset();
+                resetAll();
                 m.flash = 1;
             }
         }
@@ -358,7 +390,7 @@ pub const Menu = struct {
 
             if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
                 sound.ui(.click);
-                settings.reset();
+                resetAll();
                 m.flash = 1;
 
                 return;
@@ -674,8 +706,22 @@ fn adjust(it: Item, dir: i32) void {
     if (it.custom) settings.preset = .custom;
 }
 
+fn resetAll() void {
+    settings.reset();
+
+    if (dronemode.active) dronecfg.reset();
+}
+
 fn tabsFor(touch_enabled: bool) []const Tab {
     const all = struct {
+        const flying = [_]Tab{
+            .{ .name = "DRONE", .icon = .gamepad_solid, .items = &drone_flight },
+            .{ .name = "CAMERA", .icon = .monitor, .items = &drone_camera },
+            .{ .name = "GAMEPLAY", .icon = .gamepad, .items = &gameplay },
+            .{ .name = "GRAPHICS", .icon = .monitor, .items = if (assets.mobile) &graphics_mobile else &graphics_desktop },
+            .{ .name = "AUDIO", .icon = .volume_solid, .items = &audio },
+            .{ .name = "TOUCH", .icon = .pointer, .items = &touch },
+        };
         const desktop = [_]Tab{
             .{ .name = "GAMEPLAY", .icon = .gamepad_solid, .items = &gameplay },
             .{ .name = "CONTROLLER", .icon = .gamepad, .items = &controller, .buttons = true },
@@ -693,6 +739,8 @@ fn tabsFor(touch_enabled: bool) []const Tab {
         };
         const tilt = mobile[0..5].* ++ [_]Tab{.{ .name = "TOUCH", .icon = .pointer, .items = &touch_gyro }};
     };
+
+    if (dronemode.active) return if (touch_enabled) &all.flying else all.flying[0..5];
 
     if (touch_enabled) return if (gyro.present()) &all.tilt else &all.mobile;
 

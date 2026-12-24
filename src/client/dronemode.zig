@@ -6,6 +6,11 @@ const game_mod = @import("game.zig");
 const haptics = @import("haptics.zig");
 const dronemodels = @import("dronemodels.zig");
 const dronematch = @import("dronematch.zig");
+const dronecrash = @import("dronecrash.zig");
+const cfg = @import("dronecfg.zig");
+const fpvcam = @import("fpvcam.zig");
+const render = @import("render.zig");
+const settings = @import("settings.zig");
 
 const math = shared.math;
 const drone = shared.drone;
@@ -22,9 +27,18 @@ pub const Mode = shared.droneroom.Mode;
 pub const spawn_height: f32 = 4;
 pub const respawn_delay: f32 = 3;
 
-const bank_share: f32 = 0.35;
-const bank_cap: f32 = 0.21;
-const bank_rate: f32 = 6;
+const bank_share: f32 = 1.1;
+const bank_cap: f32 = 0.52;
+const bank_rate: f32 = 7;
+const turn_lean: f32 = 0.012;
+const look_lag: f32 = 0.13;
+const stick_yaw: f32 = 2.7;
+const stick_pitch: f32 = 1.8;
+const battery_idle: f32 = 1.0 / 700.0;
+const battery_push: f32 = 1.0 / 480.0;
+const battery_boost: f32 = 1.0 / 260.0;
+const signal_reach: f32 = 260;
+const spent_wait: f32 = 1.6;
 const auto_turn: f32 = 0.22;
 const auto_cruise: f32 = 18;
 const chase_back: f32 = 1.05;
@@ -51,13 +65,35 @@ var aim_was = false;
 
 pub var last_view: ?View = null;
 
+pub const Flight = struct { time: f32 = 0, distance: f32 = 0, top: f32 = 0, high: f32 = 0 };
+
+pub const End = enum { none, crash, battery };
+
+pub var stick: [2]f32 = .{ 0, 0 };
+pub var battery: f32 = 1;
+pub var signal: f32 = 1;
+pub var power: f32 = 0;
+pub var flight: Flight = .{};
+pub var ended: End = .none;
+
+var look: [2]f32 = .{ 0, 0 };
+var seen: [2]f32 = .{ 0, 0 };
+var home: Vec3 = .{};
+var probe_wait: f32 = 0;
+var blocked: f32 = 0;
+var light: f32 = 1;
+var light_want: f32 = 1;
+var sun: Vec3 = .{ .y = 1 };
+var idle_for: f32 = 0;
+var whirl: f32 = 0;
 var bank: f32 = 0;
 var spin: f32 = 0;
 var widen: f32 = 0;
-var shake: f32 = 0;
 
 pub fn start(g: *Game) void {
+    cfg.load();
     active = true;
+    state.inertia = true;
     mode = pending orelse .free;
     pending = null;
     g.bots_off = true;
@@ -98,7 +134,33 @@ pub fn stop() void {
     bank = 0;
     fire = false;
     missile = false;
+    stick = .{ 0, 0 };
+    fpvcam.on = false;
+    fpvcam.motion = .{};
+    dronecrash.stop();
     dronematch.stop();
+}
+
+pub fn snapLook(g: *const Game) void {
+    look = .{ g.yaw, g.pitch };
+    seen = look;
+}
+
+pub fn fresh(g: *const Game) void {
+    dronecrash.stop();
+    snapLook(g);
+    battery = 1;
+    signal = 1;
+    blocked = 0;
+    probe_wait = 0;
+    idle_for = 0;
+    whirl = 0;
+    flight = .{};
+    ended = .none;
+    home = state.pos;
+    down_for = 0;
+    bank = 0;
+    widen = 0;
 }
 
 fn clearAbove(at: Vec3) bool {
@@ -127,9 +189,7 @@ fn respawn(g: *Game) void {
     dronematch.equipPlayer();
     g.yaw = yaw;
     g.pitch = if (autopilot) -0.12 else 0;
-    down_for = 0;
-    bank = 0;
-    widen = 0;
+    fresh(g);
     sync(g);
     g.prev_pos = g.player.pos;
 }
@@ -177,6 +237,7 @@ pub fn read(c: Controls, captured: bool, pad: ?c_int) void {
         .climb = up - down,
         .boost = boost,
         .brake = brake,
+        .follow = cfg.v.climb_look,
     };
 }
 
@@ -211,8 +272,9 @@ pub fn tick(g: *Game) void {
     in.yaw = 0;
     in.pitch = 0;
     g.pitch = std.math.clamp(g.pitch, -drone.look_limit, drone.look_limit);
-    state.yaw = g.yaw;
-    state.pitch = g.pitch;
+    state.yaw = look[0];
+    state.pitch = look[1];
+    state.spent = battery <= 0;
 
     const was = state.destroyed;
     const shield = state.shield;
@@ -229,22 +291,111 @@ pub fn tick(g: *Game) void {
 
     if (state.destroyed and !was and !dronematch.crashed(g)) dronematch.killed(g, 0, 0);
 
-    const aim = math.lookDir(g.yaw, g.pitch);
+    if (!state.destroyed) travelled(in, movement.dt);
+
+    const aim = math.lookDir(look[0], look[1]);
     const side = aim.cross(math.up).normalize();
 
     dronematch.playerFire(g, shooting, launching, state.pos, aim, side, side.cross(aim));
     dronematch.tick(g, movement.dt);
 
+    if (state.destroyed and !dronecrash.on) dronecrash.begin(g, &state, kind, cockpit(), dronematch.fighters[0].sacrificed);
+
+    if (!state.destroyed and dronecrash.on) fresh(g);
+
+    dronecrash.step(g, &state, movement.dt);
+
     if (state.destroyed) {
         down_for += movement.dt;
 
-        if (down_for >= dronematch.respawnDelay() and dronematch.mayRespawn()) respawn(g);
+        if (solo()) {
+            if (down_for >= dronecrash.card_after) finish(.crash);
+        } else if (down_for >= dronematch.respawnDelay() and dronematch.mayRespawn()) respawn(g);
+    } else if (solo() and state.spent and altitude() < 0.25 and state.speed() < 1) {
+        idle_for += movement.dt;
+
+        if (idle_for >= spent_wait) finish(.battery);
     }
 
     sync(g);
 }
 
+fn solo() bool {
+    return mode == .free and !dronematch.online;
+}
+
+fn finish(why: End) void {
+    if (ended != .none) return;
+
+    ended = why;
+    dronematch.phase = .over;
+}
+
+fn cockpit() @import("mesh.zig").Basis {
+    if (last_view) |v| return .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
+
+    return dronemodels.basis(state);
+}
+
+fn travelled(in: drone.Input, dt: f32) void {
+    const push = @min(1, @abs(in.forward) + @abs(in.strafe) * 0.7 + @max(0, in.climb));
+
+    flight.time += dt;
+    flight.distance += state.speed() * dt;
+    flight.top = @max(flight.top, state.speed());
+    flight.high = @max(flight.high, altitude());
+    battery = @max(0, battery - dt * (battery_idle + battery_push * push + @as(f32, if (state.boosting) battery_boost else 0)));
+
+    const heave = 0.32 + 0.4 * push + std.math.clamp(state.push.y / 30, -0.2, 0.25) + @as(f32, if (state.boosting) 0.25 else 0);
+    const want = if (state.spent) 0.22 else std.math.clamp(heave, 0.12, 1);
+
+    power += (want - power) * @min(1, dt / drone.motor_lag);
+    probe_wait -= dt;
+
+    if (probe_wait > 0) return;
+
+    probe_wait = 0.2;
+    probe();
+}
+
+fn probe() void {
+    const mast = home.add(.{ .y = 5 });
+    const to = state.pos.sub(mast);
+    const far = to.length();
+    const hidden = far > 4 and movement.raycast(world.pieces, mast, to.scale(1 / far), far - 0.5) != null;
+    const roofed = movement.raycast(world.pieces, state.pos, .{ .y = 1 }, 14) != null;
+    const ahead = math.lookDir(look[0], look[1]);
+    const glare = std.math.pow(f32, math.clamp01(ahead.dot(sun)), 5);
+    const bright = if (glare > 0.05 and movement.raycast(world.pieces, state.pos, sun, 60) == null) glare else 0;
+    const sky = math.clamp01((ahead.y + 0.25) / 0.9);
+
+    blocked = if (hidden) 0.32 else 0;
+
+    const reach = std.math.pow(f32, math.clamp01(far / signal_reach), 1.6) * 0.8;
+    const low = 0.1 * math.clamp01(1 - altitude() / 3) * math.clamp01(far / 40);
+
+    signal += (std.math.clamp(1 - reach - blocked - low, 0.06, 1) - signal) * 0.35;
+    light_want = 1 - 0.13 * sky - 0.34 * bright + @as(f32, if (roofed) 0.28 else 0);
+}
+
+fn follow(g: *Game, dt: f32) void {
+    if (state.destroyed) return;
+
+    const upside: f32 = if (settings.invert_y) -1 else 1;
+
+    g.yaw -= stick[0] * stick_yaw * cfg.v.look_sens * dt;
+    g.pitch = std.math.clamp(g.pitch - stick[1] * upside * stick_pitch * cfg.v.look_sens * dt, -drone.look_limit, drone.look_limit);
+    stick = .{ 0, 0 };
+
+    const lag = look_lag * cfg.v.smoothing;
+    const k = if (lag < 0.004) 1 else 1 - @exp(-dt / lag);
+
+    look[0] += (g.yaw - look[0]) * k;
+    look[1] += (g.pitch - look[1]) * k;
+}
+
 pub fn update(g: *Game, dt: f32) void {
+    follow(g, dt);
     g.time += dt;
     g.tps = 0;
     g.hit_marker = @max(0, g.hit_marker - dt);
@@ -258,7 +409,9 @@ pub fn update(g: *Game, dt: f32) void {
     g.trails.age(dt);
     g.puffs.age(dt);
     g.feed.age(dt);
-    spin = @mod(spin + dt * (if (state.destroyed) @as(f32, 4) else 40 + state.speed() * 1.5), std.math.tau);
+    whirl = if (state.destroyed) 0 else @min(1, whirl + dt * 1.6);
+    spin = @mod(spin + dt * (if (whirl < 0.5) 8 + 60 * whirl else 13 + 16 * power), std.math.tau);
+    light += (light_want - light) * @min(1, dt * @as(f32, if (light_want < light) 4 else 1.6));
 }
 
 fn watched() ?[5]f32 {
@@ -282,10 +435,10 @@ fn watchView(w: [5]f32) ?View {
 
     const at = t.center();
     const from = at.add(math.flatDir(t.yaw + w[2]).scale(w[1])).add(.{ .y = w[3] });
-    const look = at.sub(from).normalize();
-    const side = look.cross(math.up).normalize();
+    const toward = at.sub(from).normalize();
+    const side = toward.cross(math.up).normalize();
 
-    return .{ .eye = from, .forward = look, .right = side, .up = side.cross(look), .muzzle = from };
+    return .{ .eye = from, .forward = toward, .right = side, .up = side.cross(toward), .muzzle = from };
 }
 
 pub fn view(g: *const Game) ?View {
@@ -297,30 +450,22 @@ pub fn view(g: *const Game) ?View {
 
     const alpha = g.accumulator / movement.dt;
     const eye = state.prev.lerp(state.pos, alpha);
-    const forward = math.lookDir(g.yaw, std.math.clamp(g.pitch, -drone.look_limit, drone.look_limit));
+    const forward = math.lookDir(look[0], std.math.clamp(look[1], -drone.look_limit, drone.look_limit));
     const right = forward.cross(math.up).normalize();
 
     if (orbit) |d| {
         const turn = g.time * 0.35 + 0.6;
         const from = eye.add(.{ .x = @cos(turn) * d, .y = d * 0.45, .z = @sin(turn) * d });
-        const look = eye.sub(from).normalize();
-        const side = look.cross(math.up).normalize();
+        const toward = eye.sub(from).normalize();
+        const side = toward.cross(math.up).normalize();
 
-        return .{ .eye = from, .forward = look, .right = side, .up = side.cross(look), .muzzle = eye };
+        return .{ .eye = from, .forward = toward, .right = side, .up = side.cross(toward), .muzzle = eye };
     }
 
-    if (state.destroyed) {
-        const k = @min(down_for / 0.6, 1);
-        const back = math.lookDir(g.yaw, 0);
-        const from = eye.sub(back.scale(2 + 6 * k)).add(.{ .y = 1.5 + 6 * k });
-        const look = eye.sub(from).normalize();
-        const side = look.cross(math.up).normalize();
-
-        return .{ .eye = from, .forward = look, .right = side, .up = side.cross(look), .muzzle = eye };
-    }
+    if (dronecrash.on) return dronecrash.view(eye);
 
     if (chase) {
-        const flat = math.lookDir(g.yaw, std.math.clamp(g.pitch, -0.6, 0.6));
+        const flat = math.lookDir(look[0], std.math.clamp(look[1], -0.6, 0.6));
         const from = eye.sub(flat.scale(chase_back)).add(.{ .y = chase_up });
         const side = flat.cross(math.up).normalize();
 
@@ -343,10 +488,30 @@ fn rotate(v: Vec3, axis: Vec3, angle: f32) Vec3 {
     return v.scale(c).add(axis.cross(v).scale(s)).add(axis.scale(axis.dot(v) * (1 - c)));
 }
 
-pub fn smooth(raw: View, dt: f32) View {
-    const want = std.math.clamp(-state.roll * bank_share, -bank_cap, bank_cap);
+pub fn firstPerson() bool {
+    return !chase and orbit == null and watch == null and !dronecrash.outside();
+}
 
-    bank += (want - bank) * @min(1, dt * bank_rate);
+pub fn smooth(raw: View, dt: f32) View {
+    const step = @max(dt, 1e-4);
+    const rate: [2]f32 = .{ (look[0] - seen[0]) / step, (look[1] - seen[1]) / step };
+
+    seen = look;
+    fpvcam.on = firstPerson();
+
+    var out = raw;
+
+    if (dronecrash.on) {
+        fpvcam.motion = .{ .gain = dronecrash.gain() * (1 + 1.6 * dronecrash.flash()), .signal = signal, .static = dronecrash.static() };
+        out.shoulder_fov = if (fpvcam.on) fpvcam.fovy(0) - render.base_fov else -30;
+
+        return out;
+    }
+
+    const lean = -state.roll * bank_share - rate[0] * state.speed() * turn_lean;
+    const want = std.math.clamp(lean, -1, 1) * cfg.v.bank;
+
+    bank += (std.math.clamp(want, -bank_cap, bank_cap) - bank) * @min(1, dt * bank_rate);
 
     const diving = dronematch.kamikaze(0) and !state.destroyed;
     const fast = math.clamp01((state.speed() - dive_speed) / dive_speed);
@@ -354,14 +519,18 @@ pub fn smooth(raw: View, dt: f32) View {
     const want_fov = if (diving) dive_fov * fast * (0.55 + 0.45 * down) else if (state.boosting) rush_fov * fast else 0;
 
     widen += (want_fov - widen) * @min(1, dt * 5);
-    shake = if (diving) fast * fast * 0.012 else 0;
+    fpvcam.motion = .{
+        .yaw = std.math.clamp(rate[0], -6, 6),
+        .pitch = std.math.clamp(rate[1], -6, 6),
+        .rush = math.clamp01((state.speed() - 9) / 22),
+        .throttle = power,
+        .gain = 1 + (light - 1) * cfg.v.exposure,
+        .signal = signal,
+    };
 
-    const jitter = if (shake > 0) @sin(@as(f32, @floatCast(rl.GetTime())) * 61) * shake else 0;
-    var out = raw;
-
-    out.up = rotate(raw.up, raw.forward, bank + jitter);
+    out.up = rotate(raw.up, raw.forward, bank);
     out.right = raw.forward.cross(out.up).normalize();
-    out.shoulder_fov = widen;
+    out.shoulder_fov = if (fpvcam.on) fpvcam.fovy(widen) - render.base_fov else widen;
 
     return out;
 }
@@ -371,13 +540,16 @@ pub fn drawBody(r: *gfx.Renderer, g: *const Game, v: View) void {
 
     if (r.phase == .main) last_view = v;
 
+    sun = r.sun_dir;
     dronematch.draw(r, alpha, v.eye);
-
-    if (!dronemodels.ready(kind) or state.destroyed) return;
 
     const pos = state.prev.lerp(state.pos, alpha);
 
+    dronecrash.draw(r, pos, v.eye);
+
+    if (!dronemodels.ready(kind) or state.destroyed) return;
+
     if (chase or orbit != null) return dronemodels.drawWorld(r, kind, pos, dronemodels.basis(state), spin, v.eye);
 
-    if (r.phase == .main and watch == null) dronemodels.drawMounted(r, kind, v.eye, .{ .x = v.right, .y = v.up, .z = v.forward.neg() }, spin);
+    if (r.phase == .main and watch == null) dronemodels.drawMounted(r, kind, v.eye, .{ .x = v.right, .y = v.up, .z = v.forward.neg() }, .{ .spin = spin, .whirl = whirl });
 }

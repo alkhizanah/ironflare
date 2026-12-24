@@ -17,6 +17,7 @@ const brawlview = @import("brawlview.zig");
 const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
 const parry = @import("parry.zig");
+const dronecfg = @import("dronecfg.zig");
 const tennis = @import("tennis.zig");
 
 const Controls = game_mod.Controls;
@@ -79,6 +80,7 @@ pub var shown = false;
 const Role = union(enum) {
     move,
     look,
+    turn,
     board,
     slot: u8,
     pack,
@@ -507,7 +509,7 @@ fn edgeEase(d: f32) f32 {
 
 pub var thumbs: [2]Thumb = .{ .{ .rest_x = left_in, .rest_y = left_up, .pivot_y = left_up - 22 }, .{} };
 
-pub const Place = enum { foot, ride, jet, car, racecar, racebike, autocar, autoracecar, autobike };
+pub const Place = enum { foot, ride, jet, car, racecar, racebike, autocar, autoracecar, autobike, drone };
 
 pub const Tweak = struct { dx: f32 = 0, dy: f32 = 0, size: f32 = 1, alpha: f32 = 1 };
 
@@ -520,7 +522,7 @@ pub fn preview(place: Place) void {
     state = .{ .usable = true, .gun = true, .mode = switch (place) {
         .foot => .foot,
         .ride => .ride,
-        .jet => .jet,
+        .jet, .drone => .jet,
         .car, .autocar => .car,
         else => .race,
     }, .bike = place == .racebike or place == .autobike, .auto = place == .autocar or place == .autoracecar or place == .autobike };
@@ -574,6 +576,7 @@ fn plan(place: Place) Plan {
         .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jet_ascend, .jet_descend, .reload, .grenade, .jump, .use, .parry } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .aims = true },
+        .drone => .{ .right = .{ .stick = true }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
         .racecar => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .fire, .aim, .jump, .spin } }, .race = true },
         .racebike => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .right, .kick, .jump, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .block, .grab, .target } }, .race = true },
@@ -770,6 +773,39 @@ fn footPlan(t: *Table, scale: f32, side: [2]f32, below: f32) void {
     t.sticks[@backingInt(Place.foot)] = .{ .x = @max(foot_base / 2, foot_stick[0] + left[0] - side[0]), .y = foot_stick[1] + left[1] - below };
 }
 
+const drone_base: f32 = 12.5;
+const drone_knob: f32 = 4.6;
+const drone_stick: [2]f32 = .{ 21, 19 };
+
+const drone_spots = [_]FootSpot{
+    .{ .b = .fire, .x = 21, .y = 40.5, .d = 10.6 },
+    .{ .b = .boost, .x = 33.5, .y = 37, .d = 8.4 },
+    .{ .b = .aim, .x = 8.6, .y = 37, .d = 8.4 },
+    .{ .b = .jet_ascend, .x = 42, .y = 26.5, .d = 8.4 },
+    .{ .b = .jet_descend, .x = 42, .y = 15.5, .d = 8.4 },
+    .{ .b = .fire2, .x = 21, .y = 40.5, .d = 10.6, .anchor = .left },
+};
+
+fn dronePlan(t: *Table, high: f32) void {
+    const into = &t.spots[@backingInt(Place.drone)];
+    const k = dronecfg.v.stick_size;
+
+    into.* = @splat(null);
+
+    for (drone_spots) |s| {
+        const x = drone_stick[0] + (s.x - drone_stick[0]) * k;
+        const y = drone_stick[1] + (s.y - drone_stick[1]) * k;
+
+        seat(into, s.b, @max(s.d / 2 + 1, x + (k - 1) * drone_base), std.math.clamp(y, s.d / 2 + 1, high - s.d / 2 - 1), s.d, s.anchor);
+    }
+
+    t.sticks[@backingInt(Place.drone)] = .{ .x = drone_stick[0] + (k - 1) * drone_base, .y = drone_stick[1] + (k - 1) * drone_base * 0.6 };
+}
+
+fn piloting() bool {
+    return current() == .drone;
+}
+
 fn footed() bool {
     return current() == .foot and !legacy_foot;
 }
@@ -777,7 +813,7 @@ fn footed() bool {
 fn table(w: f32, h: f32, u: f32) *const Table {
     const floor = h - theme.bottomInset();
     const edge = theme.sideInsets();
-    const key: [4]f32 = .{ w, h, u, if (settings.race_stick) 1 else 0 };
+    const key: [4]f32 = .{ w, h, u, (if (settings.race_stick) @as(f32, 1) else 0) + dronecfg.v.stick_size * 4 };
 
     if (table_cache) |t| {
         if (std.mem.eql(f32, &t.key, &key)) return &table_cache.?;
@@ -811,6 +847,8 @@ fn table(w: f32, h: f32, u: f32) *const Table {
         padPlan(&t.spots[@backingInt(Place.autobike)], true);
     }
 
+    dronePlan(&t, high);
+
     if (!legacy_foot) footPlan(&t, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
 
     table_cache = t;
@@ -824,7 +862,7 @@ fn current() Place {
     return switch (state.mode) {
         .foot => .foot,
         .ride => .ride,
-        .jet => .jet,
+        .jet => if (state.drone) .drone else .jet,
         .car => if (state.auto) .autocar else .car,
         .race => if (state.bike) (if (state.auto) .autobike else .racebike) else if (state.auto) .autoracecar else .racecar,
     };
@@ -888,8 +926,8 @@ fn arrange(w: f32, h: f32) Layout {
         .armed = state.armed(),
         .dock = floor - 2.5 * u,
         .stick_on = !state.pads(),
-        .base = (if (footed()) foot_base else knob_mm) * u,
-        .knob = (if (footed()) foot_knob else 2.7) * u,
+        .base = (if (piloting()) drone_base * dronecfg.v.stick_size else if (footed()) foot_base else knob_mm) * u,
+        .knob = (if (piloting()) drone_knob * dronecfg.v.stick_size else if (footed()) foot_knob else 2.7) * u,
     };
 
     for (buttons) |b| {
@@ -1077,6 +1115,9 @@ pub const Touch = struct {
     origin: rl.Vector2 = .{},
     knob: rl.Vector2 = .{},
     thumb: rl.Vector2 = .{},
+    turn_origin: rl.Vector2 = .{},
+    turn_knob: rl.Vector2 = .{},
+    turning: bool = false,
     aiming: bool = false,
     aim_stick: bool = false,
     steering: bool = false,
@@ -1158,6 +1199,8 @@ pub const Touch = struct {
             }
         }
 
+        if (state.drone) return if (p.y < h * 0.2) .spent else if (p.x < w * 0.5) .move else .turn;
+
         if (!state.aim_stick and p.x < w * 0.4 and p.y > h * 0.3) return if (state.pads()) .spent else .move;
 
         return .look;
@@ -1213,6 +1256,7 @@ pub const Touch = struct {
 
                 switch (finger.role) {
                     .move => t.knob = p,
+                    .turn => t.turn_knob = p,
                     .board, .slot, .pack, .gun, .spent => {},
                     .look => {
                         out.look_x += dx;
@@ -1260,6 +1304,10 @@ pub const Touch = struct {
                     t.origin = p;
                     t.knob = p;
                     t.locked = false;
+                },
+                .turn => {
+                    t.turn_origin = settle(p, l, w);
+                    t.turn_knob = p;
                 },
                 .look, .spent => {},
                 .board => net.board_open = !net.board_open,
@@ -1325,6 +1373,7 @@ pub const Touch = struct {
 
         t.moving = false;
         t.steering = false;
+        t.turning = false;
 
         var lean: f32 = 0;
 
@@ -1344,6 +1393,7 @@ pub const Touch = struct {
                     t.moving = true;
                     t.steering = true;
                 },
+                .turn => t.turning = true,
                 .look, .board, .slot, .pack, .gun, .spent => {},
                 .button => |b| {
                     t.press[@backingInt(b)] = 1;
@@ -1428,6 +1478,8 @@ pub const Touch = struct {
             t.thumb = t.origin;
         }
 
+        if (state.drone) t.aimStick(l, &out);
+
         if (state.auto and out.controls.brake_pedal == 0 and (state.mode == .race or !out.controls.jump)) out.controls.gas = 1;
 
         if (t.aiming) out.controls.aim = true;
@@ -1445,6 +1497,49 @@ pub const Touch = struct {
         for (buttons, &t.fades) |b, *f| f.step(t.lookOf(l, b), keep);
 
         return out;
+    }
+
+    fn aimStick(t: *Touch, l: Layout, out: *Result) void {
+        const gain = dronecfg.v.move_sens;
+
+        out.controls.forward = std.math.clamp(out.controls.forward * gain, -1, 1);
+        out.controls.right = std.math.clamp(out.controls.right * gain, -1, 1);
+        dronemode.stick = .{ 0, 0 };
+
+        const ahead = t.origin.y - t.knob.y;
+
+        if (t.moving and ahead > l.stick.r * 1.12 and ahead > @abs(t.knob.x - t.origin.x) * 1.6) out.controls.boost = true;
+
+        if (!t.turning) return;
+
+        const reach = l.base;
+        const dx = t.turn_knob.x - t.turn_origin.x;
+        const dy = t.turn_knob.y - t.turn_origin.y;
+        const len = std.math.hypot(dx, dy);
+
+        if (len > reach * 1.35) {
+            const pull = 1 - reach * 1.35 / len;
+
+            t.turn_origin.x += dx * pull;
+            t.turn_origin.y += dy * pull;
+        }
+
+        const tilt = std.math.clamp((len / reach - 0.07) / 0.93, 0, 1);
+
+        if (tilt <= 0) return;
+
+        const strength = tilt * (0.4 + 0.6 * tilt * tilt);
+
+        dronemode.stick = .{ dx / len * strength, dy / len * strength };
+    }
+
+    fn twin(t: *const Touch, l: Layout, w: f32) void {
+        const edge = theme.sideInsets();
+        const rest: rl.Vector2 = .{ .x = w - edge[1] - (l.stick.x - edge[0]), .y = l.stick.y };
+        const at = if (t.turning) t.turn_origin else rest;
+
+        gimbal(l, if (t.moving) t.origin else .{ .x = l.stick.x, .y = l.stick.y }, if (t.moving) t.thumb else .{ .x = l.stick.x, .y = l.stick.y }, t.moving);
+        gimbal(l, at, if (t.turning) t.turn_knob else at, t.turning);
     }
 
     fn lookOf(t: *const Touch, l: Layout, b: Button) ?Look {
@@ -1483,7 +1578,7 @@ pub const Touch = struct {
 
         art.prepare(u);
 
-        if (l.stick_on) joystick(l, center, knob, rest);
+        if (state.drone) t.twin(l, w) else if (l.stick_on) joystick(l, center, knob, rest);
 
         if (t.sprinting or t.arming or t.locked) {
             const above = center.y - l.base - (btn_gap + btn_d / 2) * u;
@@ -1515,6 +1610,27 @@ pub const Touch = struct {
         }
     }
 };
+
+fn settle(p: rl.Vector2, l: Layout, w: f32) rl.Vector2 {
+    const edge = theme.sideInsets();
+    const rest: rl.Vector2 = .{ .x = w - edge[1] - (l.stick.x - edge[0]), .y = l.stick.y };
+
+    return if (std.math.hypot(p.x - rest.x, p.y - rest.y) < l.base * 0.55) rest else p;
+}
+
+fn gimbal(l: Layout, center: rl.Vector2, knob: rl.Vector2, held: bool) void {
+    const op = dronecfg.v.stick_opacity;
+    const dx = knob.x - center.x;
+    const dy = knob.y - center.y;
+    const len = std.math.hypot(dx, dy);
+    const k = if (len > 0) @min(len, l.base - l.knob * 0.6) / len else 0;
+    const x = center.x + dx * k;
+    const y = center.y + dy * k;
+
+    art.disc(center.x, center.y, l.base, 1, ui.fade(shade, (if (held) @as(f32, 0.4) else 0.28) * op));
+    art.ring(center.x, center.y, l.base, 0.3 * l.unit, 1, ui.fade(kit.cream, (if (held) @as(f32, 0.7) else 0.45) * op));
+    art.disc(x, y, l.knob, 1, ui.fade(kit.cream, (if (held) @as(f32, 0.62) else 0.36) * op));
+}
 
 fn joystick(l: Layout, center: rl.Vector2, knob: rl.Vector2, rest: bool) void {
     const u = l.unit;

@@ -10,6 +10,9 @@ const hud = @import("hud.zig");
 const game_mod = @import("game.zig");
 const dronemode = @import("dronemode.zig");
 const dronematch = @import("dronematch.zig");
+const dronecrash = @import("dronecrash.zig");
+const fpvcam = @import("fpvcam.zig");
+const cfg = @import("dronecfg.zig");
 const dronemissions = @import("dronemissions.zig");
 const droneweapons = shared.droneweapons;
 const frame = @import("frame.zig");
@@ -21,7 +24,6 @@ const plan = shared.dronemission;
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
 
-const plate_alpha: f32 = 0.72;
 const map_reach: f32 = 45;
 const ally_ink = ui.rgba(120, 184, 255, 255);
 const foe_ink = ui.rgba(255, 92, 84, 255);
@@ -29,15 +31,15 @@ const shield_ink = ui.rgba(120, 184, 255, 255);
 const energy_ink = kit.yellow;
 
 const keyboard = [_]hud.Key{
-    .{ .k = "WASD", .a = "Move" },     .{ .k = "Mouse", .a = "Look" },
-    .{ .k = "Space", .a = "Climb" },   .{ .k = "Ctrl / C", .a = "Descend" },
-    .{ .k = "Shift", .a = "Boost" },   .{ .k = "X", .a = "Brake" },
-    .{ .k = "LMB", .a = "Blaster" },   .{ .k = "RMB / F", .a = "Missile" },
+    .{ .k = "WASD", .a = "Move" },      .{ .k = "Mouse", .a = "Look" },
+    .{ .k = "Space", .a = "Climb" },    .{ .k = "Ctrl / C", .a = "Descend" },
+    .{ .k = "Shift", .a = "Boost" },    .{ .k = "X", .a = "Brake" },
+    .{ .k = "LMB", .a = "Blaster" },    .{ .k = "RMB / F", .a = "Missile" },
     .{ .k = "Esc", .a = "Free mouse" },
 };
 
 const controller = [_]hud.Key{
-    .{ .k = "LS", .a = "Move" },     .{ .k = "RS", .a = "Look" },
+    .{ .k = "LS", .a = "Move" },      .{ .k = "RS", .a = "Look" },
     .{ .k = "RB / A", .a = "Climb" }, .{ .k = "LB", .a = "Descend" },
     .{ .k = "L3 / B", .a = "Boost" }, .{ .k = "X", .a = "Brake" },
     .{ .k = "RT", .a = "Blaster" },   .{ .k = "LT", .a = "Missile" },
@@ -45,15 +47,15 @@ const controller = [_]hud.Key{
 };
 
 const keyboard_dive = [_]hud.Key{
-    .{ .k = "WASD", .a = "Move" },     .{ .k = "Mouse", .a = "Look" },
-    .{ .k = "Space", .a = "Climb" },   .{ .k = "Ctrl / C", .a = "Dive" },
-    .{ .k = "Shift", .a = "Boost" },   .{ .k = "X", .a = "Brake" },
-    .{ .k = "LMB", .a = "Detonate" },  .{ .k = "RMB / F", .a = "Detonate" },
+    .{ .k = "WASD", .a = "Move" },      .{ .k = "Mouse", .a = "Look" },
+    .{ .k = "Space", .a = "Climb" },    .{ .k = "Ctrl / C", .a = "Dive" },
+    .{ .k = "Shift", .a = "Boost" },    .{ .k = "X", .a = "Brake" },
+    .{ .k = "LMB", .a = "Detonate" },   .{ .k = "RMB / F", .a = "Detonate" },
     .{ .k = "Esc", .a = "Free mouse" },
 };
 
 const controller_dive = [_]hud.Key{
-    .{ .k = "LS", .a = "Move" },     .{ .k = "RS", .a = "Look" },
+    .{ .k = "LS", .a = "Move" },      .{ .k = "RS", .a = "Look" },
     .{ .k = "RB / A", .a = "Climb" }, .{ .k = "LB", .a = "Dive" },
     .{ .k = "L3 / B", .a = "Boost" }, .{ .k = "X", .a = "Brake" },
     .{ .k = "RT", .a = "Detonate" },  .{ .k = "LT", .a = "Detonate" },
@@ -76,70 +78,128 @@ fn modeName() [:0]const u8 {
     };
 }
 
-fn plate(x: f32, y: f32, w: f32, h: f32, u: f32) void {
-    kit.rounded(.{ .x = x, .y = y, .width = w, .height = h }, 10 * u, kit.navy, plate_alpha);
+fn shade(ink: rl.Color) rl.Color {
+    return ui.fade(kit.navy, 0.72 * @as(f32, @floatFromInt(ink.a)) / 255);
 }
 
-fn meter(font: rl.Font, x: f32, y: f32, w: f32, u: f32, label: [:0]const u8, value: f32, total: f32, ink: rl.Color) void {
-    var buf: [16]u8 = undefined;
-    const frac = std.math.clamp(value / total, 0, 1);
-    const shown = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(@max(0, value))))}, 0) catch return;
-    const size = 15 * u;
+fn say(font: rl.Font, text: [:0]const u8, x: f32, y: f32, size: f32, u: f32, ink: rl.Color) void {
+    const off = @max(1, u);
 
-    ui.caps(font, label, x, y, 12 * u, ui.fade(kit.cream, 0.6));
-    ui.text(theme.bold, shown, x + w - ui.width(theme.bold, shown, size), y - 2 * u, size, kit.cream);
-    ui.bar(x, y + 18 * u, w, 5 * u, frac, ink);
+    ui.text(font, text, x + off, y + off, size, shade(ink));
+    ui.text(font, text, x - off * 0.6, y + off * 0.3, size, ui.fade(shade(ink), 0.6));
+    ui.text(font, text, x, y, size, ink);
 }
 
-fn vitals(font: rl.Font, x: f32, y: f32, u: f32) f32 {
+fn sayMid(font: rl.Font, text: [:0]const u8, cx: f32, y: f32, size: f32, u: f32, ink: rl.Color) void {
+    say(font, text, cx - ui.width(font, text, size) / 2, y, size, u, ink);
+}
+
+fn strip(x: f32, y: f32, w: f32, h: f32, frac: f32, ink: rl.Color) void {
+    rl.DrawRectangleRec(.{ .x = x - h * 0.15, .y = y - h * 0.15, .width = w + h * 0.3, .height = h * 1.3 }, ui.fade(kit.navy, 0.6));
+    rl.DrawRectangleRec(.{ .x = x, .y = y, .width = w * std.math.clamp(frac, 0, 1), .height = h }, ink);
+}
+
+fn speedAndHeight(cx: f32, cy: f32, u: f32) void {
     const s = dronemode.state;
-    const w: f32 = 250 * u;
-    const pad = 16 * u;
-    const pitch = 34 * u;
-    const h = pad * 2 + pitch * 3 - 10 * u;
+    const out = 300 * u;
+    const size = 36 * u;
+    const note = 20 * u;
+    var a: [16]u8 = undefined;
+    var b: [16]u8 = undefined;
+
+    if (cfg.v.show_speed) {
+        const text = print(&a, "{d}", .{@as(u32, @intFromFloat(@round(s.speed() * 3.6)))});
+        const unit: [:0]const u8 = "km/h";
+        const right = cx - out;
+
+        say(theme.bold, text, right - ui.width(theme.bold, text, size), cy - size / 2, size, u, if (s.boosting) energy_ink else kit.cream);
+        say(theme.body, unit, right - ui.width(theme.body, unit, note), cy + size / 2 + 2 * u, note, u, kit.cream);
+    }
+
+    if (cfg.v.show_height) {
+        const alt = dronemode.altitude();
+        const top = alt >= drone.ceiling - 0.6;
+        const text = print(&b, "{d}", .{@as(i32, @intFromFloat(@round(@max(0, alt))))});
+        const ink = if (top) kit.yellow else kit.cream;
+
+        say(theme.bold, text, cx + out, cy - size / 2, size, u, ink);
+        say(theme.body, if (top) "m, ceiling" else "m", cx + out, cy + size / 2 + 2 * u, note, u, ink);
+    }
+}
+
+fn signalMark(x: f32, y: f32, u: f32) f32 {
+    var buf: [8]u8 = undefined;
+    const level = dronemode.signal;
+    const ink = if (level < 0.3) foe_ink else kit.cream;
+    const text = print(&buf, "{d}%", .{@as(u32, @intFromFloat(@round(level * 100)))});
+    const size = 21 * u;
+
+    for (0..4) |i| {
+        const k: f32 = @floatFromInt(i);
+        const h = (6 + 4 * k) * u;
+        const lit = level > 0.05 + 0.24 * k;
+        const bar: rl.Rectangle = .{ .x = x + 7 * u * k, .y = y + 19 * u - h, .width = 4.8 * u, .height = h };
+
+        rl.DrawRectangleRec(.{ .x = bar.x - u, .y = bar.y - u, .width = bar.width + 2 * u, .height = bar.height + 2 * u }, ui.fade(kit.navy, 0.5));
+        rl.DrawRectangleRec(bar, if (lit) ink else ui.fade(kit.cream, 0.3));
+    }
+
+    say(theme.bold, text, x + 36 * u, y, size, u, ink);
+
+    return 36 * u + ui.width(theme.bold, "100%", size);
+}
+
+fn batteryMark(x: f32, y: f32, u: f32) f32 {
+    var buf: [8]u8 = undefined;
+    const level = dronemode.battery;
+    const low = level < 0.2;
+    const blink = low and @mod(rl.GetTime(), 0.8) < 0.3;
+    const ink = if (low) foe_ink else kit.cream;
+    const text = print(&buf, "{d}%", .{@as(u32, @intFromFloat(@ceil(level * 100)))});
+    const size = 21 * u;
+    const box: rl.Rectangle = .{ .x = x, .y = y + 3 * u, .width = 30 * u, .height = 16 * u };
+
+    rl.DrawRectangleRec(.{ .x = box.x - u, .y = box.y - u, .width = box.width + 5 * u, .height = box.height + 2 * u }, ui.fade(kit.navy, 0.55));
+    rl.DrawRectangleLinesEx(box, @max(1, 1.5 * u), ink);
+    rl.DrawRectangleRec(.{ .x = box.x + box.width, .y = box.y + 4.5 * u, .width = 3 * u, .height = box.height - 9 * u }, ink);
+
+    if (!blink) rl.DrawRectangleRec(.{ .x = box.x + 3 * u, .y = box.y + 3 * u, .width = (box.width - 6 * u) * level, .height = box.height - 6 * u }, ink);
+
+    say(theme.bold, text, x + 40 * u, y, size, u, ink);
+
+    return 40 * u + ui.width(theme.bold, "100%", size);
+}
+
+fn gauges(x: f32, y: f32, u: f32) void {
+    const s = dronemode.state;
+    const w = 150 * u;
+    const row = 25 * u;
     const low = s.health / s.hull_max < 0.3;
+    const names = [_][:0]const u8{ "Hull", "Shield", "Boost" };
+    const fracs = [_]f32{ s.health / s.hull_max, s.shield / s.shield_max, s.energy };
+    const inks = [_]rl.Color{ if (low) foe_ink else kit.cream, shield_ink, energy_ink };
 
-    plate(x, y, w + pad * 2, h, u);
-    meter(font, x + pad, y + pad, w, u, "HULL", s.health, s.hull_max, if (low) ui.red else kit.cream);
-    meter(font, x + pad, y + pad + pitch, w, u, "SHIELD", s.shield, s.shield_max, shield_ink);
-    meter(font, x + pad, y + pad + pitch * 2, w, u, "ENERGY", s.energy * 100, 100, energy_ink);
+    for (names, fracs, inks, 0..) |name, frac, ink, i| {
+        const at = y + row * @as(f32, @floatFromInt(i));
 
-    return h;
+        say(theme.bold, name, x, at, 19 * u, u, kit.cream);
+        strip(x + 68 * u, at + 7 * u, w, 7 * u, frac, ink);
+    }
 }
 
-fn boostWord() struct { [:0]const u8, rl.Color } {
-    const s = dronemode.state;
+fn status(x: f32, y: f32, u: f32) void {
+    var at = x;
 
-    if (s.boosting) return .{ "BOOSTING", energy_ink };
-
-    if (s.energy < 0.15) return .{ "RECHARGING", ui.fade(kit.cream, 0.5) };
-
-    return .{ "READY", kit.cream };
+    if (cfg.v.show_battery) at += batteryMark(at, y, u) + 20 * u;
+    if (cfg.v.show_signal) _ = signalMark(at, y, u);
 }
 
-fn flight(font: rl.Font, right: f32, y: f32, h: f32, u: f32) void {
-    const s = dronemode.state;
-    var buf: [24]u8 = undefined;
-    var abuf: [24]u8 = undefined;
-    const pad = 16 * u;
-    const w = 236 * u;
-    const x = right - w;
-    const speed = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(@round(s.speed() * 3.6)))}, 0) catch return;
-    const alt = dronemode.altitude();
-    const height = std.fmt.bufPrintSentinel(&abuf, "{d} M", .{@as(i32, @intFromFloat(@round(@max(0, alt))))}, 0) catch return;
-    const big = 40 * u;
-    const top = alt >= drone.ceiling - 0.6;
-    const word = boostWord();
-    const col = x + 120 * u;
+fn batteryNote(cx: f32, cy: f32, u: f32) void {
+    if (!cfg.v.show_battery or dronemode.battery > 0.2) return;
 
-    plate(x, y, w, h, u);
-    ui.caps(font, "SPEED", x + pad, y + pad, 12 * u, ui.fade(kit.cream, 0.6));
-    ui.text(theme.heavy, speed, x + pad, y + pad + 18 * u, big, kit.cream);
-    ui.caps(font, "KM/H", x + pad, y + pad + 18 * u + big + 2 * u, 12 * u, ui.fade(kit.cream, 0.5));
-    ui.caps(font, if (top) "CEILING" else "ALTITUDE", col, y + pad, 12 * u, if (top) kit.yellow else ui.fade(kit.cream, 0.6));
-    ui.text(theme.bold, height, col, y + pad + 16 * u, 22 * u, if (top) kit.yellow else kit.cream);
-    ui.caps(font, "BOOST", col, y + pad + 50 * u, 12 * u, ui.fade(kit.cream, 0.6));
-    ui.text(theme.bold, word[0], col, y + pad + 66 * u, 14 * u, word[1]);
+    const word: [:0]const u8 = if (dronemode.battery <= 0) "Battery empty, coming down" else "Battery low";
+
+    sayMid(theme.bold, word, cx, cy + 96 * u, 22 * u, u, foe_ink);
 }
 
 fn upper(buf: []u8, text: []const u8) [:0]const u8 {
@@ -152,21 +212,15 @@ fn upper(buf: []u8, text: []const u8) [:0]const u8 {
     return buf[0..n :0];
 }
 
-fn modeTag(font: rl.Font, x: f32, y: f32, u: f32) void {
+fn modeTag(x: f32, y: f32, u: f32) void {
     var obuf: [48]u8 = undefined;
     var tbuf: [48]u8 = undefined;
     const mission = dronemode.mode == .missions;
     const title = if (mission) upper(&tbuf, dronemissions.current().name) else modeName();
     const map = if (mission) plan.objective(&dronematch.field, dronemissions.current(), &obuf) else if (shared.maps.current()) |d| d.name else "";
-    const size = 15 * u;
-    const pad = 14 * u;
-    const tw = ui.width(theme.bold, title, size);
-    const mw = ui.width(font, map, 13 * u);
-    const w = pad * 2 + @max(tw, mw);
 
-    plate(x, y, w, 52 * u, u);
-    ui.text(theme.bold, title, x + pad, y + 9 * u, size, kit.cream);
-    ui.text(font, map, x + pad, y + 29 * u, 13 * u, ui.fade(kit.cream, 0.55));
+    say(theme.bold, title, x, y, 23 * u, u, kit.cream);
+    say(theme.bold, map, x, y + 26 * u, 19 * u, u, kit.cream);
 }
 
 fn hurt(g: *const Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
@@ -186,71 +240,67 @@ fn hurt(g: *const Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
 }
 
 fn downed(cx: f32, cy: f32, u: f32) void {
+    if (dronecrash.on and !dronecrash.outside()) return;
+
     var buf: [40]u8 = undefined;
     const me = dronematch.fighters[0];
     const spent = me.out or (!dronematch.online and !dronematch.mayRespawn());
-    const title: [:0]const u8 = if (me.sacrificed) "DETONATED" else if (spent) "OUT OF DRONES" else "DRONE DOWN";
+    const title: [:0]const u8 = if (me.sacrificed) "DETONATED" else if (spent) "OUT OF DRONES" else "DRONE LOST";
     const left = @max(0, dronematch.respawnDelay() - dronemode.down_for);
-    const note = if (spent and dronematch.mode == .survival) "Back when the wave is cleared" else if (spent) "Your wingmen fight on" else std.fmt.bufPrintSentinel(&buf, "Back in {d}", .{@as(u32, @intFromFloat(@ceil(left)))}, 0) catch return;
-    const size = 30 * u;
-    const nsize = 15 * u;
-    const w = @max(ui.width(theme.heavy, title, size), ui.width(theme.bold, note, nsize)) + 48 * u;
+    const note = if (dronemode.mode == .free and !dronematch.online) "" else if (spent and dronematch.mode == .survival) "Back when the wave is cleared" else if (spent) "Your wingmen fight on" else print(&buf, "Back in {d}", .{@as(u32, @intFromFloat(@ceil(left)))});
 
-    plate(cx - w / 2, cy - 120 * u, w, 78 * u, u);
-    ui.text(theme.heavy, title, cx - ui.width(theme.heavy, title, size) / 2, cy - 108 * u, size, kit.cream);
-    ui.text(theme.bold, note, cx - ui.width(theme.bold, note, nsize) / 2, cy - 70 * u, nsize, ui.fade(kit.cream, 0.6));
+    sayMid(theme.heavy, title, cx, cy - 210 * u, 34 * u, u, kit.cream);
+    sayMid(theme.bold, note, cx, cy - 164 * u, 16 * u, u, ui.fade(kit.cream, 0.85));
 }
 
 pub fn draw(g: *const Game, font: rl.Font) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
-    const u = @min(h / 900, w / 1500);
+    const u = @min(h / 900, w / 1500) * @as(f32, if (touch.shown) 1.25 else 1);
     const cx = w / 2;
     const cy = h / 2;
     const v = theme.screenView();
-    const edge = 22 * u;
+    const edge = 26 * u;
     const top_y = if (touch.shown) v.top else edge;
+    const flying = dronemode.orbit == null and !dronemode.state.destroyed and !dronematch.over();
+    const flash = dronecrash.flash();
 
-    if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
+    if (flash > 0) rl.DrawRectangleRec(.{ .x = 0, .y = 0, .width = w, .height = h }, ui.fade(ui.rgba(255, 244, 222, 255), flash * 0.7));
+
+    if (g.hurt_flash > 0 and !dronecrash.on) hurt(g, w, h, u, cx, cy);
+
+    if (dronematch.over()) return;
 
     targets(g, u);
     markers(g, font, u);
 
-    if (dronemode.state.destroyed and !dronematch.over()) downed(cx, cy, u) else if (dronemode.orbit == null and !dronemode.state.destroyed and !dronematch.over()) {
+    if (dronemode.state.destroyed) downed(cx, cy, u) else if (flying) {
         hud.hipMark(cx, cy, u, 6 * u, kit.cream);
         hitMark(g, cx, cy, u);
 
-        if (dronematch.kamikaze(0)) dive(font, cx, cy, u) else weapon(font, cx, cy, u);
+        if (dronematch.kamikaze(0)) dive(cx, cy, u) else weapon(font, cx, cy, u);
 
         warning(font, cx, cy, u);
+        speedAndHeight(cx, cy, u);
+        batteryNote(cx, cy, u);
     }
 
-    const map = minimap.combat(g);
+    const map = if (cfg.v.show_map and dronematch.on()) minimap.combat(g) else null;
 
     if (map) |m| blips(g, m, u);
 
-    score(font, cx, top_y, u);
+    score(cx, top_y, u);
     killFeed(font, if (map) |m| m.x + m.width else w - edge, if (map) |m| m.y + m.height + 12 * u else top_y, u);
     waveBanner(cx, cy, u);
 
-    if (touch.shown) {
-        const left = hud.touchHealthLeft(w, h, u);
-        const top = v.top;
-        const tall = vitals(font, left, top, u);
-        const right = if (map) |r| r.x - 12 * u else v.right - edge;
+    const left = if (touch.shown) hud.touchHealthLeft(w, h, u) else edge;
 
-        flight(font, right, top, tall, u);
-        modeTag(font, left, top + tall + 10 * u, u);
+    modeTag(left, top_y, u);
 
-        return;
-    }
+    if (!flying) return;
 
-    const tall = 2 * 16 * u + 3 * 34 * u - 10 * u;
-    const bottom = h - edge;
-
-    _ = vitals(font, edge, bottom - tall, u);
-    flight(font, w - edge, bottom - tall, tall, u);
-    modeTag(font, edge, top_y, u);
+    status(left, top_y + 60 * u, u);
+    gauges(left, top_y + 92 * u, u);
 }
 
 fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
@@ -281,7 +331,7 @@ fn weapon(font: rl.Font, cx: f32, cy: f32, u: f32) void {
         if (gun.jammed) {
             const word: [:0]const u8 = "OVERHEAT";
 
-            ui.caps(font, word, cx - ui.width(font, word, 11 * u) / 2, y + 8 * u, 11 * u, foe_ink);
+            ui.caps(font, word, cx - ui.width(font, word, 17 * u) / 2, y + 6 * u, 17 * u, foe_ink);
         }
     }
 
@@ -315,7 +365,7 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
 
         if (d > 150 or to.dot(v.forward) <= 0.2) continue;
 
-        const raw = rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam);
+        const raw = fpvcam.place(rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam));
 
         if (raw.x < 0 or raw.y < 0 or raw.x > sw or raw.y > sh) continue;
 
@@ -327,10 +377,10 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
         const life = drone.life(&f.state);
         var nbuf: [24]u8 = undefined;
         const label = print(&nbuf, "{s}", .{dronematch.name(i)});
-        const size = 14 * u;
+        const size = 19 * u;
         const tw = ui.width(theme.bold, label, size);
 
-        ui.text(theme.bold, label, p.x - tw / 2, p.y - 20 * u, size, ui.fade(ink, 0.95));
+        say(theme.bold, label, p.x - tw / 2, p.y - 20 * u, size, u, ui.fade(ink, 0.95));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w, .height = 3 * u }, ui.fade(kit.navy, 0.6));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w * std.math.clamp(life, 0, 1), .height = 3 * u }, ink);
         _ = font;
@@ -373,7 +423,7 @@ fn targets(g: *const Game, u: f32) void {
 
         if (d > 420 or to.dot(v.forward) <= 0.15 * d) continue;
 
-        const p = rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam);
+        const p = fpvcam.place(rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam));
 
         if (p.x < 0 or p.y < 0 or p.x > sw or p.y > sh) continue;
 
@@ -403,9 +453,9 @@ fn targets(g: *const Game, u: f32) void {
     if (aimed) |t| {
         var buf: [32]u8 = undefined;
         const label = print(&buf, "{s} {d} M", .{ strike.spec(t.kind).label, @as(u32, @intFromFloat(@round(t.d))) });
-        const size = 14 * u;
+        const size = 19 * u;
 
-        ui.text(theme.bold, label, t.x - ui.width(theme.bold, label, size) / 2, t.y, size, kit.cream);
+        say(theme.bold, label, t.x - ui.width(theme.bold, label, size) / 2, t.y, size, u, kit.cream);
     }
 
     if (goal_shown or dronemode.state.destroyed) return;
@@ -430,10 +480,10 @@ fn bearing(to: Vec3, v: game_mod.View, d: f32, middle: rl.Vector2, u: f32) void 
     const wide = 10 * u;
     var buf: [16]u8 = undefined;
     const label = print(&buf, "{d} M", .{@as(u32, @intFromFloat(@round(d)))});
-    const size = 14 * u;
+    const size = 19 * u;
 
     rl.DrawTriangle(.{ .x = cx + dx * long_side, .y = cy + dy * long_side }, .{ .x = cx + dy * wide, .y = cy - dx * wide }, .{ .x = cx - dy * wide, .y = cy + dx * wide }, kit.yellow);
-    ui.text(theme.bold, label, cx - dx * 28 * u - ui.width(theme.bold, label, size) / 2, cy - dy * 20 * u - size / 2, size, kit.cream);
+    say(theme.bold, label, cx - dx * 28 * u - ui.width(theme.bold, label, size) / 2, cy - dy * 20 * u - size / 2, size, u, kit.cream);
 }
 
 fn blips(g: *const Game, r: rl.Rectangle, u: f32) void {
@@ -487,18 +537,18 @@ fn blip(away: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, scale: f32, edge
 fn warning(font: rl.Font, cx: f32, cy: f32, u: f32) void {
     if (dronematch.threat <= 0) return;
 
-    const word: [:0]const u8 = if (dronematch.threat >= 1) "AA LOCK" else "AIR DEFENSE IN RANGE";
-    const size = 13 * u;
+    const word: [:0]const u8 = if (dronematch.threat >= 1) "Locked on" else "Air defense in range";
+    const size = 18 * u;
     const w = ui.width(theme.bold, word, size);
     const blink = dronematch.threat < 1 or @mod(rl.GetTime(), 0.5) < 0.3;
 
     if (!blink) return;
 
-    ui.text(theme.bold, word, cx - w / 2, cy + 58 * u, size, if (dronematch.threat >= 1) foe_ink else kit.yellow);
+    say(theme.bold, word, cx - w / 2, cy + 58 * u, size, u, if (dronematch.threat >= 1) foe_ink else kit.yellow);
     _ = font;
 }
 
-fn dive(font: rl.Font, cx: f32, cy: f32, u: f32) void {
+fn dive(cx: f32, cy: f32, u: f32) void {
     const s = dronemode.state;
     const fast = std.math.clamp(s.speed() / 30, 0, 1);
     const r = 26 * u;
@@ -506,7 +556,7 @@ fn dive(font: rl.Font, cx: f32, cy: f32, u: f32) void {
     const word: [:0]const u8 = if (touch.shown) "FIRE TO DETONATE" else if (theme.pad_live) "RT TO DETONATE" else "CLICK TO DETONATE";
 
     rl.DrawRing(.{ .x = cx, .y = cy }, r - 2 * u, r, -90, -90 + 360 * fast, 40, ui.fade(ink, 0.85));
-    ui.caps(font, word, cx - ui.width(font, word, 11 * u) / 2, cy + 34 * u, 11 * u, ui.fade(kit.cream, 0.6));
+    sayMid(theme.bold, word, cx, cy + 34 * u, 19 * u, u, kit.cream);
 }
 
 fn clock(buf: []u8) [:0]const u8 {
@@ -515,71 +565,64 @@ fn clock(buf: []u8) [:0]const u8 {
     return print(buf, "{d}:{d:0>2}", .{ whole / 60, whole % 60 });
 }
 
-fn cell(font: rl.Font, x: f32, y: f32, w: f32, h: f32, u: f32, label: [:0]const u8, value: [:0]const u8, ink: rl.Color) void {
-    const size = 22 * u;
-    const vw = ui.width(theme.heavy, value, size);
-    const lw = ui.width(font, label, 11 * u);
-
-    ui.caps(font, label, x + (w - lw) / 2, y + 9 * u, 11 * u, ui.fade(kit.cream, 0.6));
-    ui.text(theme.heavy, value, x + (w - vw) / 2, y + h - size - 8 * u, size, ink);
+fn cell(x: f32, y: f32, w: f32, u: f32, label: [:0]const u8, value: [:0]const u8, ink: rl.Color) void {
+    sayMid(theme.heavy, value, x + w / 2, y, 30 * u, u, ink);
+    sayMid(theme.bold, label, x + w / 2, y + 33 * u, 18 * u, u, ui.fade(kit.cream, 0.8));
 }
 
-fn score(font: rl.Font, cx: f32, y: f32, u: f32) void {
-    if (!dronematch.on() or dronematch.over() or dronematch.mode == .free) return;
+fn score(cx: f32, y: f32, u: f32) void {
+    if (!dronematch.on() or dronematch.mode == .free) return;
 
-    const cw = 92 * u;
-    const h = 58 * u;
+    const cw = 96 * u;
     const x = cx - cw * 1.5;
     var a: [16]u8 = undefined;
     var b: [16]u8 = undefined;
     var c: [16]u8 = undefined;
 
-    plate(x, y, cw * 3, h, u);
-
     switch (dronematch.mode) {
         .deathmatch => {
             const mine = dronematch.fighters[0].team & 1;
 
-            cell(font, x, y, cw, h, u, "YOUR TEAM", print(&a, "{d}", .{dronematch.scores[mine]}), ally_ink);
-            cell(font, x + cw, y, cw, h, u, "TIME", clock(&b), kit.cream);
-            cell(font, x + cw * 2, y, cw, h, u, "ENEMY", print(&c, "{d}", .{dronematch.scores[1 - mine]}), foe_ink);
+            cell(x, y, cw, u, "Your team", print(&a, "{d}", .{dronematch.scores[mine]}), ally_ink);
+            cell(x + cw, y, cw, u, "Time", clock(&b), kit.cream);
+            cell(x + cw * 2, y, cw, u, "Enemy", print(&c, "{d}", .{dronematch.scores[1 - mine]}), foe_ink);
         },
         .ffa => {
             var top: u16 = 0;
 
             for (dronematch.fighters[1..dronematch.count]) |f| top = @max(top, f.kills);
 
-            cell(font, x, y, cw, h, u, "YOU", print(&a, "{d}", .{dronematch.fighters[0].kills}), kit.cream);
-            cell(font, x + cw, y, cw, h, u, "TIME", clock(&b), kit.cream);
-            cell(font, x + cw * 2, y, cw, h, u, "LEADER", print(&c, "{d}", .{top}), foe_ink);
+            cell(x, y, cw, u, "You", print(&a, "{d}", .{dronematch.fighters[0].kills}), kit.cream);
+            cell(x + cw, y, cw, u, "Time", clock(&b), kit.cream);
+            cell(x + cw * 2, y, cw, u, "Leader", print(&c, "{d}", .{top}), foe_ink);
         },
         .missions => {
             const m = dronemissions.current();
             const t = plan.tally(&dronematch.field, m);
             const what: [:0]const u8 = switch (m.goal) {
-                .convoy => "CONVOY",
-                .defense => "AIR DEFENSE",
-                .depot => "DEPOT",
-                .artillery => "BATTERY",
+                .convoy => "Convoy",
+                .defense => "Air defense",
+                .depot => "Depot",
+                .artillery => "Battery",
             };
 
-            cell(font, x, y, cw, h, u, "TIME", clock(&a), if (dronematch.left < 30) foe_ink else kit.cream);
-            cell(font, x + cw, y, cw, h, u, what, print(&b, "{d}/{d}", .{ t.done, t.total }), kit.yellow);
-            cell(font, x + cw * 2, y, cw, h, u, "DRONES", print(&c, "{d}", .{dronematch.lives}), kit.cream);
+            cell(x, y, cw, u, "Time", clock(&a), if (dronematch.left < 30) foe_ink else kit.cream);
+            cell(x + cw, y, cw, u, what, print(&b, "{d}/{d}", .{ t.done, t.total }), kit.yellow);
+            cell(x + cw * 2, y, cw, u, "Drones", print(&c, "{d}", .{dronematch.lives}), kit.cream);
         },
         .survival => {
-            cell(font, x, y, cw, h, u, "WAVE", print(&a, "{d}", .{dronematch.wave}), kit.cream);
-            cell(font, x + cw, y, cw, h, u, "HOSTILES", print(&b, "{d}", .{dronematch.wave_left}), foe_ink);
-            cell(font, x + cw * 2, y, cw, h, u, "LIVES", print(&c, "{d}", .{dronematch.lives}), kit.cream);
+            cell(x, y, cw, u, "Wave", print(&a, "{d}", .{dronematch.wave}), kit.cream);
+            cell(x + cw, y, cw, u, "Hostiles", print(&b, "{d}", .{dronematch.wave_left}), foe_ink);
+            cell(x + cw * 2, y, cw, u, "Lives", print(&c, "{d}", .{dronematch.lives}), kit.cream);
         },
         else => {},
     }
 }
 
 fn killFeed(font: rl.Font, right: f32, top: f32, u: f32) void {
-    const size = 13 * u;
+    const size = 18 * u;
     const row = 28 * u;
-    const pad = 10 * u;
+    const pad: f32 = 0;
 
     for (dronematch.feed[0..dronematch.feed_count], 0..) |e, k| {
         var kb: [24]u8 = undefined;
@@ -597,21 +640,19 @@ fn killFeed(font: rl.Font, right: f32, top: f32, u: f32) void {
         const a = std.math.clamp(e.life, 0, 1);
         const x = right - w;
 
-        kit.rounded(.{ .x = x, .y = y, .width = w, .height = row - 4 * u }, 7 * u, kit.navy, plate_alpha * a);
-
         const ty = y + (row - 4 * u - size) / 2;
         var at = x + pad;
 
         if (crash) {
-            ui.text(theme.bold, victim, at, ty, size, ui.fade(if (ground) foe_ink else side(e.victim), a));
+            say(theme.bold, victim, at, ty, size, u, ui.fade(if (ground) foe_ink else side(e.victim), a));
             at += vw + 8 * u;
-            ui.text(font, verb, at, ty, size, ui.fade(kit.cream, 0.6 * a));
+            say(font, verb, at, ty, size, u, ui.fade(kit.cream, 0.8 * a));
         } else {
-            ui.text(theme.bold, killer, at, ty, size, ui.fade(side(e.killer), a));
+            say(theme.bold, killer, at, ty, size, u, ui.fade(side(e.killer), a));
             at += kw;
-            ui.text(font, verb, at, ty, size, ui.fade(kit.cream, 0.6 * a));
+            say(font, verb, at, ty, size, u, ui.fade(kit.cream, 0.8 * a));
             at += ww + 8 * u;
-            ui.text(theme.bold, victim, at, ty, size, ui.fade(if (ground) foe_ink else side(e.victim), a));
+            say(theme.bold, victim, at, ty, size, u, ui.fade(if (ground) foe_ink else side(e.victim), a));
         }
     }
 }
@@ -629,11 +670,8 @@ fn waveBanner(cx: f32, cy: f32, u: f32) void {
 
     var buf: [32]u8 = undefined;
     const title = print(&buf, "WAVE {d} INCOMING", .{dronematch.wave + 1});
-    const size = 28 * u;
-    const w = ui.width(theme.heavy, title, size) + 48 * u;
 
-    plate(cx - w / 2, cy - 130 * u, w, 56 * u, u);
-    ui.text(theme.heavy, title, cx - (w - 48 * u) / 2, cy - 130 * u + 14 * u, size, kit.cream);
+    sayMid(theme.heavy, title, cx, cy - 130 * u, 28 * u, u, kit.cream);
 }
 
 pub const Action = enum { none, again, menu };
@@ -641,7 +679,13 @@ pub const Action = enum { none, again, menu };
 var results_seen: f64 = 0;
 var results_since: f64 = 0;
 
+fn alone() bool {
+    return dronematch.mode == .free and !dronematch.online;
+}
+
 fn headline() [:0]const u8 {
+    if (alone()) return if (dronemode.ended == .battery) "BATTERY EMPTY" else "DRONE LOST";
+
     if (dronematch.mode == .survival) return if (dronemissions.record) "NEW BEST" else "DRONES LOST";
 
     if (dronematch.mode == .missions) return if (dronematch.outcome == .won) "MISSION COMPLETE" else "MISSION FAILED";
@@ -661,7 +705,8 @@ pub fn results(pad: bool) Action {
     const n = dronematch.count;
     const mission = dronematch.mode == .missions;
     const lines = if (mission) breakdown() else &[_]Line{};
-    const shown_rows = if (mission) lines.len + 1 else livePilots();
+    const free = alone();
+    const shown_rows = if (free) flight_rows else if (mission) lines.len + 1 else livePilots();
     const hd = frame.head(s, "VICTORY", 34 * s, 0);
     const button_h = frame.rowHeight();
     const labels_h: f32 = 13 * s + 2 * u;
@@ -694,7 +739,7 @@ pub fn results(pad: bool) Action {
         .ffa => print(&sub_buf, "Placed {d} of {d}", .{ dronematch.rank(0), livePilots() }),
         .missions => if (dronematch.outcome == .won) print(&sub_buf, "{s}", .{dronemissions.current().name}) else print(&sub_buf, "{s}", .{dronemissions.fail_reason}),
         .survival => print(&sub_buf, "Reached wave {d}  Best {d}", .{ dronematch.wave, @max(dronemissions.bestWave(), dronematch.wave -| 1) }),
-        .free => print(&sub_buf, "Free flight", .{}),
+        .free => print(&sub_buf, "{s}", .{if (shared.maps.current()) |d| d.name else "Free flight"}),
     };
     const sub_w = @min(frame.width(theme.bold, sub, 18 * s), right - title_end);
 
@@ -706,20 +751,22 @@ pub fn results(pad: bool) Action {
     const col_kills = left + wide * 0.62;
     const col_deaths = left + wide * 0.8;
     const rows_y = r.y + rows_top;
-    const heads = if (mission) [_][:0]const u8{ "TARGET", "DESTROYED", "POINTS" } else if (dronematch.mode == .survival) [_][:0]const u8{ "PILOT", "KILLS", "LOSSES" } else [_][:0]const u8{ "PILOT", "KILLS", "DEATHS" };
+    const heads = if (free) [_][:0]const u8{ "THIS FLIGHT", "", "" } else if (mission) [_][:0]const u8{ "TARGET", "DESTROYED", "POINTS" } else if (dronematch.mode == .survival) [_][:0]const u8{ "PILOT", "KILLS", "LOSSES" } else [_][:0]const u8{ "PILOT", "KILLS", "DEATHS" };
 
     for (heads, [_]f32{ col_name, col_kills, col_deaths }) |label, x| {
         frame.text(theme.bold, label, x, rows_y - 2 * u - 6.5 * s, 13 * s, wide * 0.2, kit.muted);
     }
 
-    if (mission) {
+    if (free) {
+        flightRows(left, wide, rows_y, row_h, s, col_name, col_deaths);
+    } else if (mission) {
         missionRows(lines, left, wide, rows_y, row_h, s, col_name, col_kills, col_deaths);
     } else pilotRows(n, left, wide, rows_y, row_h, s, col_team, col_name, col_kills, col_deaths);
 
     const button_y = r.y + r.height - frame.footPad(s, true) - button_h;
     const buttons = frame.slimRow(2, r.x + r.width / 2, button_y, s, bw, button_h);
     var wait_buf: [24]u8 = undefined;
-    const first: [:0]const u8 = if (dronematch.online) print(&wait_buf, "NEXT ROUND {d}", .{@as(u32, @intFromFloat(@ceil(@max(0, dronematch.left))))}) else "PLAY AGAIN";
+    const first: [:0]const u8 = if (dronematch.online) print(&wait_buf, "NEXT ROUND {d}", .{@as(u32, @intFromFloat(@ceil(@max(0, dronematch.left))))}) else if (free) "FLY AGAIN" else "PLAY AGAIN";
     const names = [_][:0]const u8{ first, "MAIN MENU" };
     const marks = [_]theme.Icon{ if (dronematch.online) .timer else .refresh, .home };
     const acts = [_]Action{ if (dronematch.online) .none else .again, .menu };
@@ -746,6 +793,32 @@ pub fn results(pad: bool) Action {
     }
 
     return action;
+}
+
+const flight_rows = 5;
+
+fn flightRows(left: f32, wide: f32, rows_y: f32, row_h: f32, s: f32, col_name: f32, col_value: f32) void {
+    const f = dronemode.flight;
+    var bufs: [flight_rows][24]u8 = undefined;
+    const whole: u32 = @intFromFloat(@round(f.time));
+    const names = [flight_rows][:0]const u8{ "Time in the air", "Distance", "Top speed", "Highest point", "Battery left" };
+    const values = [flight_rows][:0]const u8{
+        print(&bufs[0], "{d}:{d:0>2}", .{ whole / 60, whole % 60 }),
+        print(&bufs[1], "{d} m", .{@as(u32, @intFromFloat(@round(f.distance)))}),
+        print(&bufs[2], "{d} km/h", .{@as(u32, @intFromFloat(@round(f.top * 3.6)))}),
+        print(&bufs[3], "{d} m", .{@as(u32, @intFromFloat(@round(f.high)))}),
+        print(&bufs[4], "{d}%", .{@as(u32, @intFromFloat(@ceil(dronemode.battery * 100)))}),
+    };
+
+    for (names, values, 0..) |name, value, i| {
+        const row: rl.Rectangle = .{ .x = left, .y = rows_y + row_h * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
+        const mid = row.y + row_h / 2;
+
+        if (i % 2 == 0) frame.stripe(row, s, 1);
+
+        frame.text(theme.bold, name, col_name, mid, 17 * s, wide * 0.5, kit.cream);
+        frame.text(theme.bold, value, col_value, mid, 17 * s, wide * 0.2, kit.cream);
+    }
 }
 
 fn before(a: usize, b: usize) bool {

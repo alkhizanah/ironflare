@@ -131,9 +131,9 @@ fn mirror(net_strike: *const dr.Strike) void {
 
         if (!t.used) continue;
 
-        f.placed[@intFromEnum(t.kind)] += 1;
+        f.placed[@backingInt(t.kind)] += 1;
 
-        if (t.dead) f.destroyed[@intFromEnum(t.kind)] += 1;
+        if (t.dead) f.destroyed[@backingInt(t.kind)] += 1;
     }
 
     if (fresh) strikeart.prepare(f);
@@ -383,7 +383,7 @@ fn own(g: *Game, p: dr.Pilot) void {
             dronematch.equipPlayer();
             g.yaw = p.yaw;
             g.pitch = 0;
-            dronemode.down_for = 0;
+            dronemode.fresh(g);
             g.prev_pos = p.pos;
         }
 

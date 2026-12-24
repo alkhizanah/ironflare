@@ -490,11 +490,11 @@ pub fn killed(g: *Game, victim: usize, killer: usize) void {
         g.explosions.spawn(.{ .pos = s.pos, .radius = 1.8, .life = 0.9, .total = 0.9, .fire = true });
         audio.cue(.boom_big, if (victim == 0) null else s.pos, if (victim == 0) 0.9 else 1.2, 1.1 + rand() * 0.15);
 
-        for (0..4) |k| {
+        if (victim != 0) for (0..4) |k| {
             const a = @as(f32, @floatFromInt(k)) * 1.57 + rand();
 
             g.puffs.spawn(.{ .pos = s.pos, .vel = .{ .x = @cos(a) * 1.5, .y = 1.2, .z = @sin(a) * 1.5 }, .life = 1.6, .total = 1.6, .size = 0.4, .grow = 3, .shade = 70 });
-        }
+        };
     }
 
     if (victim == 0) {

@@ -2,68 +2,111 @@ const std = @import("std");
 const shared = @import("shared");
 const dronemode = @import("dronemode.zig");
 const dronematch = @import("dronematch.zig");
+const cfg = @import("dronecfg.zig");
 
 const drone = shared.drone;
 const Vec3 = shared.math.Vec3;
 
 pub const Mix = struct {
     pitch: f32 = 1,
-    volume: f32 = 0,
+    motor: f32 = 0,
+    high_pitch: f32 = 1,
+    high: f32 = 0,
     other_pitch: f32 = 1,
-    other_volume: f32 = 0,
+    other: f32 = 0,
+    wind_pitch: f32 = 1,
     wind: f32 = 0,
+    birds: f32 = 0,
+    field_pitch: f32 = 1,
+    field: f32 = 0,
 };
 
-var throttle: f32 = 0;
+const motor_gain: f32 = 0.95;
+const high_gain: f32 = 0.6;
+const wind_gain: f32 = 1.1;
+const bed_gain: f32 = 0.9;
+const hear_other: f32 = 45;
+
+var rush: f32 = 0;
+var load: f32 = 0;
+var clock: f32 = 0;
+
+fn green() bool {
+    return switch (shared.terrain.current) {
+        .forest, .forest_race, .islands, .japan, .valley, .coast => true,
+        else => false,
+    };
+}
+
+fn bed(out: *Mix) void {
+    const high = std.math.clamp(dronemode.altitude() / 45, 0, 1);
+    const level = cfg.v.ambient * bed_gain;
+    const leafy = green();
+
+    out.birds = if (leafy) level * (1 - 0.6 * high) else 0;
+    out.field = level * (if (leafy) 0.25 + 0.45 * high else 0.55 + 0.35 * high);
+    out.field_pitch = 0.96 + 0.06 * @sin(clock * 0.13);
+}
+
+fn nearest(out: *Mix, ear: Vec3) void {
+    var near: f32 = hear_other;
+    var who: ?usize = null;
+
+    for (1..dronematch.count) |i| {
+        if (!dronematch.alive(i)) continue;
+
+        const d = dronematch.fighters[i].state.pos.sub(ear).length();
+
+        if (d >= near) continue;
+
+        near = d;
+        who = i;
+    }
+
+    const i = who orelse return;
+    const st = dronematch.fighters[i].state;
+    const k = 1 - near / hear_other;
+
+    out.other = 0.75 * k * k * cfg.v.motor;
+    out.other_pitch = 0.92 + std.math.clamp(st.speed() / drone.top_speed, 0, 1.4) * 0.3;
+}
+
+pub fn mix(dt: f32) Mix {
+    if (!dronemode.active) return .{};
+
+    clock = @mod(clock + dt, 3600);
+
+    const s = dronemode.state;
+    const pace = std.math.clamp(s.speed() / drone.top_speed, 0, 1.6);
+    const pull = std.math.clamp(dronemode.power - load, -0.4, 0.4);
+
+    rush += ((if (s.destroyed) 0 else pace) - rush) * @min(1, dt * 4);
+    load += (dronemode.power - load) * @min(1, dt * 2.5);
+
+    var out: Mix = .{};
+
+    bed(&out);
+    nearest(&out, s.pos);
+
+    out.wind = std.math.pow(f32, std.math.clamp((rush - 0.12) / 1.1, 0, 1), 1.4) * wind_gain * cfg.v.wind;
+    out.wind_pitch = 0.78 + 0.4 * rush;
+
+    if (s.destroyed or dronematch.over()) return out;
+
+    const p = dronemode.power;
+
+    out.pitch = 0.74 + 0.5 * p + 0.12 * pull;
+    out.motor = (0.34 + 0.5 * p) * motor_gain * cfg.v.motor;
+    out.high_pitch = 0.62 + 0.62 * p + 0.16 * pull;
+    out.high = (0.12 + 0.75 * p * p + 0.5 * @max(0, pull)) * high_gain * cfg.v.motor;
+
+    return out;
+}
 
 fn noise(seed: *u32) f32 {
     seed.* = seed.* *% 1664525 +% 1013904223;
 
     return @as(f32, @floatFromInt(seed.* >> 9)) / 4194304.0 - 1;
-}
-
-fn motors(out: []f32, rate: f32, base: f32, spread: f32, air: f32) void {
-    const tones = [4]f32{ base, base + spread, base + spread * 2.2, base + spread * 3.1 };
-    var phase = [4]f32{ 0, 0.3, 0.6, 0.9 };
-    var seed: u32 = 0x9e3779b9;
-    var low: f32 = 0;
-    var band: f32 = 0;
-    const a_low = 1 - @exp(-std.math.tau * 900 / rate);
-    const a_band = 1 - @exp(-std.math.tau * 3500 / rate);
-    var peak: f32 = 1e-6;
-
-    for (out, 0..) |*s, n| {
-        var v: f32 = 0;
-
-        for (&phase, tones) |*p, f| {
-            p.* = @mod(p.* + f / rate, 1);
-
-            const saw = 2 * p.* - 1;
-            const blade = @sin(std.math.tau * p.* * 2);
-            const t: f32 = @floatFromInt(n);
-            const beat = 0.85 + 0.15 * @sin(std.math.tau * t / rate * 2.5 + f);
-
-            v += (saw * 0.35 + blade * 0.65) * beat;
-        }
-
-        const w = noise(&seed);
-
-        low += (w - low) * a_low;
-        band += (w - band) * a_band;
-        v = v * 0.22 + (band - low) * air;
-        s.* = v;
-        peak = @max(peak, @abs(v));
-    }
-
-    for (out) |*s| s.* /= peak;
-}
-
-pub fn fillWhine(out: []f32, rate: f32) void {
-    motors(out, rate, 210, 3.5, 0.9);
-}
-
-pub fn fillWhineFar(out: []f32, rate: f32) void {
-    motors(out, rate, 190, 4.5, 1.3);
 }
 
 pub fn fillLaunch(out: []f32, rate: f32) void {
@@ -80,45 +123,4 @@ pub fn fillLaunch(out: []f32, rate: f32) void {
         p = @mod(p + (90 + 160 * t) / rate, 1);
         s.* = (low * 1.6 + @sin(std.math.tau * p) * 0.4) * env;
     }
-}
-
-pub fn mix(dt: f32) Mix {
-    if (!dronemode.active) return .{};
-
-    const s = dronemode.state;
-    const in = dronemode.input;
-    const push = @min(1, @abs(in.forward) + @abs(in.strafe) * 0.6 + @abs(in.climb) * 0.8 + @as(f32, if (s.boosting) 0.6 else 0));
-    const want = if (s.destroyed) 0 else 0.25 + 0.55 * push + 0.2 * std.math.clamp(s.speed() / drone.top_speed, 0, 1.4);
-
-    throttle += (want - throttle) * @min(1, dt * 5);
-
-    var out: Mix = .{
-        .pitch = 0.75 + throttle * 0.75,
-        .volume = if (s.destroyed) 0 else 0.22 + throttle * 0.28,
-        .wind = std.math.clamp((s.speed() - 6) / 30, 0, 1),
-    };
-
-    var near: f32 = 40;
-    var who: ?usize = null;
-
-    for (1..dronematch.count) |i| {
-        if (!dronematch.alive(i)) continue;
-
-        const d = dronematch.fighters[i].state.pos.sub(s.pos).length();
-
-        if (d >= near) continue;
-
-        near = d;
-        who = i;
-    }
-
-    if (who) |i| {
-        const o = dronematch.fighters[i].state;
-        const k = 1 - near / 40;
-
-        out.other_volume = 0.35 * k * k;
-        out.other_pitch = 0.8 + std.math.clamp(o.speed() / drone.top_speed, 0, 1.4) * 0.35;
-    }
-
-    return out;
 }

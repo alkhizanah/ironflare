@@ -283,6 +283,10 @@ var nitro_loop: ?rl.Music = null;
 var scrape_loop: ?rl.Music = null;
 var drone_whine: ?rl.Music = null;
 var drone_other: ?rl.Music = null;
+var drone_high: ?rl.Music = null;
+var drone_air: ?rl.Music = null;
+var drone_birds: ?rl.Music = null;
+var drone_field: ?rl.Music = null;
 var rain_loop: ?rl.Music = null;
 var water_loop: ?rl.Music = null;
 var jet_loop: ?rl.Music = null;
@@ -290,7 +294,7 @@ var jet_other: ?rl.Music = null;
 var tyre_loop: ?rl.Music = null;
 var gravel_loop: ?rl.Music = null;
 pub var rainfall: f32 = 0;
-var synth_bytes: [12]?[]u8 = @splat(null);
+var synth_bytes: [16]?[]u8 = @splat(null);
 var audio_log: ?bool = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
@@ -483,8 +487,14 @@ fn load() void {
     synthClip(.drone_launch, dronesound.fillLaunch, 0.6, 0.9);
     synthClip(.water_splash, @import("watersound.zig").fill, 0.34, 0.92);
     synthClip(.whizz, soundfx.fillWhizz, 0.16, 0.9);
-    drone_whine = synthLoop(dronesound.fillWhine, 2);
-    drone_other = synthLoop(dronesound.fillWhineFar, 3);
+    const rotor_bytes = wholeLoop(&buf, "sounds/drone_motor.ogg", 2);
+
+    drone_whine = memoryLoop(rotor_bytes);
+    drone_other = memoryLoop(rotor_bytes);
+    drone_high = memoryLoop(wholeLoop(&buf, "sounds/drone_whine.ogg", 3));
+    drone_air = memoryLoop(wholeLoop(&buf, "sounds/drone_wind.ogg", 12));
+    drone_birds = memoryLoop(wholeLoop(&buf, "sounds/drone_birds.ogg", 13));
+    drone_field = memoryLoop(wholeLoop(&buf, "sounds/drone_field.ogg", 14));
     const motor_bytes = pcmLoop(&buf, "sounds/engine.ogg", 5);
 
     engine = memoryLoop(motor_bytes);
@@ -630,6 +640,18 @@ fn pcmLoop(buf: []u8, rel: []const u8, slot: usize) ?[]u8 {
     for (src, raw) |s, *out| out.* = @as(f32, @floatFromInt(s)) / 32768;
 
     return pcmBytes(soundfx.closeLoop(raw, wave.sampleRate / 16, wave.sampleRate / 20), wave.sampleRate, slot);
+}
+
+fn wholeLoop(buf: []u8, rel: []const u8, slot: usize) ?[]u8 {
+    const wave = loadWave(buf, rel) orelse return null;
+    defer rl.UnloadWave(wave);
+    const src = @as([*]const i16, @ptrCast(@alignCast(wave.data)))[0..wave.frameCount];
+    const raw = std.heap.page_allocator.alloc(f32, src.len) catch return null;
+    defer std.heap.page_allocator.free(raw);
+
+    for (src, raw) |s, *out| out.* = @as(f32, @floatFromInt(s)) / 32768;
+
+    return pcmBytes(raw, wave.sampleRate, slot);
 }
 
 fn memoryLoop(bytes: ?[]u8) ?rl.Music {
@@ -795,7 +817,7 @@ pub fn deinit() void {
     wind_bytes = null;
     bot_engines = @splat(null);
 
-    inline for (.{ &engine, &tank_engine, &wind, &nitro_loop, &scrape_loop, &drone_whine, &drone_other, &rain_loop, &water_loop, &jet_loop, &jet_other, &tyre_loop, &gravel_loop }) |slot| slot.* = null;
+    inline for (.{ &engine, &tank_engine, &wind, &nitro_loop, &scrape_loop, &drone_whine, &drone_other, &drone_high, &drone_air, &drone_birds, &drone_field, &rain_loop, &water_loop, &jet_loop, &jet_other, &tyre_loop, &gravel_loop }) |slot| slot.* = null;
 
     rl.DetachAudioMixedProcessor(limiter);
     rl.CloseAudioDevice();
@@ -1302,7 +1324,7 @@ fn droneLog(g: *const Game, dt: f32) void {
 
     const d = dronesound.mix(0.5);
 
-    std.debug.print("AUDIO t={d:.1} whine pitch={d:.2} vol={d:.2} other pitch={d:.2} vol={d:.2} wind={d:.2}\n", .{ g.time, d.pitch, d.volume, d.other_pitch, d.other_volume, d.wind });
+    std.debug.print("AUDIO t={d:.1} motor pitch={d:.2} vol={d:.2} high={d:.2} other pitch={d:.2} vol={d:.2} wind={d:.2} birds={d:.2} field={d:.2}\n", .{ g.time, d.pitch, d.motor, d.high, d.other_pitch, d.other, d.wind, d.birds, d.field });
 }
 
 pub fn update(g: *const Game, dt: f32) void {
@@ -2172,8 +2194,7 @@ fn leaveFeet() void {
 fn onFoot(g: *const Game, vol: f32, dt: f32) void {
     still(engine);
     still(tank_engine);
-    still(drone_whine);
-    still(drone_other);
+    for ([_]?rl.Music{ drone_whine, drone_other, drone_high, drone_air, drone_birds, drone_field }) |maybe| still(maybe);
     leaveSeat();
     mem.clock += dt;
 
@@ -2344,9 +2365,15 @@ fn vehicles(g: *const Game, dt: f32) void {
         const d = dronesound.mix(dt);
         const vol = settings.volume(.sfx);
 
-        loop(&drone_whine, &engine, d.pitch, d.volume * vol);
-        loop(&drone_other, &tank_engine, d.other_pitch, d.other_volume * vol);
-        breeze(d.wind, vol);
+        still(engine);
+        still(tank_engine);
+        breeze(0, vol);
+        layer(drone_whine, d.motor, vol, d.pitch);
+        layer(drone_high, d.high, vol, d.high_pitch);
+        layer(drone_other, d.other, vol, d.other_pitch);
+        layer(drone_air, d.wind, vol, d.wind_pitch);
+        layer(drone_birds, d.birds, vol, 1);
+        layer(drone_field, d.field, vol, d.field_pitch);
 
         return;
     }
@@ -2438,8 +2465,8 @@ fn still(maybe: ?rl.Music) void {
     if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
 }
 
-fn allLoops() [13 + ea.bot_voices]?rl.Music {
-    return [_]?rl.Music{ engine, tank_engine, wind, drone_whine, drone_other, rain_loop, nitro_loop, scrape_loop, water_loop, jet_loop, jet_other, tyre_loop, gravel_loop } ++ bot_engines;
+fn allLoops() [17 + ea.bot_voices]?rl.Music {
+    return [_]?rl.Music{ engine, tank_engine, wind, drone_whine, drone_other, drone_high, drone_air, drone_birds, drone_field, rain_loop, nitro_loop, scrape_loop, water_loop, jet_loop, jet_other, tyre_loop, gravel_loop } ++ bot_engines;
 }
 
 fn quietExtras() void {
