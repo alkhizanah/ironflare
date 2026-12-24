@@ -68,6 +68,9 @@ pub const rejoin_fade: f32 = 0.35;
 pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
 pub const flown_margin: f32 = 12;
+const home_inset: f32 = 2.4;
+const drown_depth: f32 = 0.6;
+const home_turn: f32 = 0.9;
 pub const sunk_depth: f32 = 1.5;
 pub const flight_limit: f32 = 4;
 pub const wall_give: f32 = 0.25;
@@ -162,6 +165,12 @@ pub const State = struct {
 
         if (t.count == 0) return;
 
+        if (car.over) {
+            racer.around = true;
+
+            return;
+        }
+
         var pr = t.project(car.pos, racer.hint, 6);
 
         if (pr.gap > 144) pr = t.locate(car.pos);
@@ -177,6 +186,10 @@ pub const State = struct {
         }
 
         if (side <= reach) racer.around = false;
+
+        if (route.railAt(t, pr)) |rail| {
+            if (car.pos.y > rail.crest) return;
+        }
 
         if (side > reach + far_off) return;
 
@@ -376,7 +389,10 @@ pub const State = struct {
 
             if (!s.external[slot] and s.smashing(racer, car, slot, dt)) continue;
 
-            if (!s.external[slot]) s.fence(racer, car, slot);
+            if (!s.external[slot]) {
+                bringHome(car, dt);
+                s.fence(racer, car, slot);
+            }
 
             racer.reset_cooldown = @max(0, racer.reset_cooldown - dt);
             racer.lock = @max(0, racer.lock - dt);
@@ -421,7 +437,7 @@ pub const State = struct {
             racer.airborne = if (car.grounded) 0 else racer.airborne + dt;
             racer.astray = if (astray(racer, car)) racer.astray + dt else 0;
 
-            if (racer.astray > astray_time) {
+            if (racer.astray > astray_time or drowned(car)) {
                 racer.astray = 0;
                 racer.airborne = 0;
                 rescue(racer, car, slot);
@@ -612,6 +628,12 @@ fn crossed(prev: Vec3, now: Vec3, g: route.Gate) bool {
     return @abs(at.sub(g.pos).dot(right)) <= g.half_width;
 }
 
+fn drowned(car: *const vehicle.Vehicle) bool {
+    const surface = terrain.waterSurface(car.pos.x, car.pos.z) orelse return false;
+
+    return car.pos.y < surface - drown_depth;
+}
+
 fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
     if (car.righting > 0) return false;
 
@@ -619,7 +641,11 @@ fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
 
     if (racer.airborne > flight_limit) return true;
 
-    const margin: f32 = if (car.grounded and car.rush.air == .none) astray_margin else flown_margin;
+    const landed = car.grounded and car.rush.air == .none;
+
+    if (landed and car.over) return true;
+
+    const margin: f32 = if (landed) astray_margin else flown_margin;
     const t = &route.track;
     const near = t.at(racer.hint);
 
@@ -629,6 +655,34 @@ fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
     const o = t.at(p.index);
 
     return @max(-p.lateral - o.left, p.lateral - o.width_right) > margin;
+}
+
+fn bringHome(car: *vehicle.Vehicle, dt: f32) void {
+    const t = &route.track;
+    const time = car.rush.air_left;
+
+    if (t.count == 0 or car.grounded or car.rush.air == .none or time < 0.05) return;
+
+    const flat = car.forward().scale(car.speed).add(car.right().scale(car.side));
+    const now = t.project(car.pos, car.rush.hint, 24);
+    const window = @as(usize, @intFromFloat(flat.flatLength() * time / t.spacing)) + 8;
+    const landing = t.project(car.pos.add(flat.scale(time)), now.index, window);
+    const sample = t.at(landing.index);
+    const low = @min(-sample.left + home_inset, 0);
+    const high = @max(sample.width_right - home_inset, 0);
+
+    if (landing.lateral >= low and landing.lateral <= high) return;
+
+    const to = t.point(landing.distance, std.math.clamp(landing.lateral, low, high)).sub(car.pos);
+    const want = std.math.atan2(to.x, to.z);
+    const off = std.math.atan2(@sin(want - car.yaw), @cos(want - car.yaw));
+
+    if (@abs(off) > 0.9) return;
+
+    const turn = std.math.clamp(off * 8, -home_turn, home_turn) * dt;
+
+    car.yaw += turn;
+    car.rush.heading += turn;
 }
 
 fn rejoin(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
@@ -1063,7 +1117,199 @@ test "no car ends a step inside a rock, trunk or rail at top speed" {
                         const rail = terrain.rail(at.x, at.z);
 
                         try std.testing.expectEqual(@as(u32, 0), solids.overlap(at, 0.2, 1.1));
-                        try std.testing.expect(rail > -0.3 or rail < -60 or at.y > terrain.height(at.x, at.z) + 0.8);
+                        try std.testing.expect(rail > -0.3 or rail < -60 or car.over or at.y > terrain.height(at.x, at.z) + 0.8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+const Barrier = struct { distance: f32, side: f32 };
+
+fn barrierOf(m: terrain.Map) Barrier {
+    return if (m == .desert_race) .{ .distance = 200, .side = -1 } else .{ .distance = 700, .side = 1 };
+}
+
+fn leaping(kind: u8, spot: Barrier, inset: f32, lift: f32, out: f32, vy: f32) vehicle.Vehicle {
+    const t = &route.track;
+    const i = t.indexAt(spot.distance);
+    const s = t.at(i);
+    const line = if (spot.side < 0) s.line_left else s.line_right;
+    const crest = if (spot.side < 0) s.crest_left else s.crest_right;
+    var pos = t.point(spot.distance, spot.side * (line - inset));
+
+    pos.y = crest + lift;
+
+    var car = vehicle.spawn(kind, pos, t.yawAt(i));
+
+    car.racing = true;
+    car.occupied = true;
+    car.grounded = false;
+    car.speed = 40;
+    car.side = out * spot.side;
+    car.vy = vy;
+
+    return car;
+}
+
+test "a vehicle above a rail flies over it and one below its top wrecks" {
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        raceMap(m);
+
+        const spot = barrierOf(m);
+
+        for ([_]u8{ 0, 5, 11, 12 }) |kind| {
+            var high = leaping(kind, spot, 4, 0.7, 30, 3);
+            var passed = false;
+
+            for (0..20) |_| {
+                vehicle.step(&high, .{}, world.pieces, 1.0 / 60.0);
+
+                try std.testing.expect(!high.smash.on());
+
+                if (route.railBeside(&route.track, high.pos)) |rail| passed = passed or rail.past > 1;
+                if (passed) break;
+            }
+
+            try std.testing.expect(passed);
+
+            var low = leaping(kind, spot, 4, -0.4, 30, 0);
+
+            for (0..20) |_| {
+                vehicle.step(&low, .{}, world.pieces, 1.0 / 60.0);
+
+                if (low.smash.on()) break;
+            }
+
+            try std.testing.expect(low.smash.on());
+        }
+    }
+}
+
+test "a vehicle that lands on a rail wrecks or slides off and never sticks" {
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        raceMap(m);
+
+        const spot = barrierOf(m);
+
+        for ([_]u8{ 0, 5, 11, 12 }) |kind| {
+            for ([_]f32{ -0.8, -0.3, 0, 0.3, 0.8 }) |inset| {
+                for ([_]f32{ 0, 12 }) |pace| {
+                    var car = leaping(kind, spot, inset, 0.3, 0, -4);
+
+                    car.speed = pace;
+
+                    for (0..90) |_| {
+                        vehicle.step(&car, .{}, world.pieces, 1.0 / 60.0);
+
+                        if (car.smash.on()) break;
+                    }
+
+                    if (car.smash.on()) continue;
+
+                    const rail = route.railBeside(&route.track, car.pos) orelse continue;
+                    const box = car.spec();
+                    const half = @abs(car.forward().dot(rail.out)) * box.length * 0.5 + @abs(car.right().dot(rail.out)) * box.width * 0.5;
+
+                    try std.testing.expect(rail.past + half < 0.5 or rail.past - half > -0.5);
+                }
+            }
+        }
+    }
+}
+
+test "a car that jumped a rail is put back on the road after a second on the ground" {
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        raceMap(m);
+
+        const spot = barrierOf(m);
+        var state = State.init(.{ .laps = 2 });
+        var cars: [racer_count]vehicle.Vehicle = undefined;
+
+        testCars(&cars);
+
+        state.phase = .running;
+        cars[0] = leaping(0, spot, 2, 0.9, 16, 3);
+        cars[0].speed = 0;
+        state.racers[0].hint = @intCast(route.track.indexAt(spot.distance));
+
+        for (0..360) |_| {
+            vehicle.step(&cars[0], .{}, world.pieces, 1.0 / 60.0);
+            state.step(&cars, 1.0 / 60.0);
+
+            if (state.racers[0].resets > 0) break;
+        }
+
+        try std.testing.expect(state.racers[0].resets > 0 or cars[0].smash.on());
+        try std.testing.expect(cars[0].smash.on() or !cars[0].over);
+        try std.testing.expect(cars[0].smash.on() or terrain.roadDistance(cars[0].pos.x, cars[0].pos.z) < terrain.road_half);
+    }
+}
+
+test "a car that goes into the river is put back at once" {
+    raceMap(.forest_race);
+
+    const t = &route.track;
+    var spot: ?Vec3 = null;
+    var distance: f32 = 0;
+
+    while (distance < t.length and spot == null) : (distance += 4) {
+        for ([_]f32{ -24, -18, 18, 24 }) |lateral| {
+            const p = t.point(distance, lateral);
+            const surface = terrain.waterSurface(p.x, p.z) orelse continue;
+
+            if (terrain.height(p.x, p.z) < surface - 2) spot = .{ .x = p.x, .y = surface - 1, .z = p.z };
+        }
+    }
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+
+    state.phase = .running;
+    cars[0].pos = spot orelse return error.NoRiver;
+    cars[0].grounded = false;
+    state.step(&cars, 1.0 / 60.0);
+
+    try std.testing.expectEqual(@as(u32, 1), state.racers[0].resets);
+    try std.testing.expect(terrain.roadDistance(cars[0].pos.x, cars[0].pos.z) < terrain.road_half);
+}
+
+test "every ramp jump lands on the road before the put back can cut it short" {
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        raceMap(m);
+        ramps.load(m);
+
+        for (ramps.active()) |ramp| {
+            for ([_]u8{ 0, 5, 11, 12 }) |kind| {
+                for ([_]f32{ 40, 55, 68, 80 }) |pace| {
+                    for ([_]bool{ false, true }) |boost| {
+                        var state = State.init(.{ .laps = 2 });
+                        var cars: [racer_count]vehicle.Vehicle = undefined;
+
+                        testCars(&cars);
+
+                        cars[0] = vehicle.spawn(kind, ramp.point(-14, 0), std.math.atan2(ramp.fwd.x, ramp.fwd.z));
+                        cars[0].racing = true;
+                        cars[0].occupied = true;
+                        cars[0].speed = pace;
+                        cars[0].nitro = 1;
+                        state.phase = .running;
+                        state.racers[0].hint = @intCast(route.track.indexAt(ramp.distance - 14));
+
+                        for (0..300) |k| {
+                            vehicle.step(&cars[0], .{ .throttle = 1, .boost = boost and k % 16 == 0 }, world.pieces, 1.0 / 60.0);
+                            state.step(&cars, 1.0 / 60.0);
+
+                            try std.testing.expectEqual(@as(u32, 0), state.racers[0].resets);
+
+                            if (cars[0].rush.lands > 0) break;
+                        }
+
+                        try std.testing.expect(cars[0].rush.lands > 0);
+                        try std.testing.expect(terrain.roadDistance(cars[0].pos.x, cars[0].pos.z) < terrain.road_half + 1.55);
                     }
                 }
             }

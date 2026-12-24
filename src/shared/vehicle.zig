@@ -428,6 +428,7 @@ pub const Vehicle = struct {
     rush: rush.State = .{},
     flat: [4]f32 = @splat(0),
     smash: smash.Smash = .{},
+    over: bool = false,
 
     pub fn wheelCount(v: Vehicle) usize {
         return if (v.twoWheeled()) 2 else 4;
@@ -1178,6 +1179,16 @@ pub fn jams(v: *Vehicle, lost: Vec3) bool {
     return into > 1 and crashes(v, lost.scale(-1 / into), into, .wall);
 }
 
+fn halts(v: *Vehicle, entry: Vec3) bool {
+    const pace = entry.flatLength();
+
+    if (pace < 1) return false;
+
+    const lost = entry.sub(v.forward().scale(v.speed).add(v.right().scale(v.side)));
+
+    return smash.wrecks(pace, lost.dot(entry) / pace) and jams(v, lost);
+}
+
 fn mirror(v: *Vehicle) void {
     const s = &v.smash;
     const flat_x = Vec3{ .x = s.pose.z.z, .z = -s.pose.z.x };
@@ -1256,7 +1267,7 @@ fn cliff(v: Vehicle, travel: Vec3) ?Vec3 {
 fn touchdown(v: *Vehicle, perched: bool) bool {
     const edge = terrain.roadDistance(v.pos.x, v.pos.z) - terrain.road_half;
     const rail = terrain.rail(v.pos.x, v.pos.z);
-    const over = perched or (rail < -0.4 and rail > -90);
+    const over = perched or (rail < -0.4 and rail > -90 and !v.over);
 
     if (edge < 2.5 and !over) return false;
 
@@ -1318,6 +1329,43 @@ fn pushOut(v: *Vehicle) bool {
     return crashes(v, math.up, 3, .landing);
 }
 
+fn mounts(v: *Vehicle, from: f32) bool {
+    const s = v.spec();
+
+    if (v.vy >= 0 or @abs(terrain.rail(v.pos.x, v.pos.z)) > (s.length + s.width) * 0.5) return false;
+
+    const rail = race_route.railBeside(&race_route.track, v.pos) orelse return false;
+
+    if (from <= rail.crest or v.pos.y > rail.crest or rail.past > rail_thick) return false;
+
+    const reach = @abs(v.nose().dot(rail.out)) * s.length * 0.5 + @abs(v.flank().dot(rail.out)) * s.width * 0.5;
+
+    return rail.past + reach > mount_bite and crashes(v, math.up, @max(-v.vy, 3), .landing);
+}
+
+fn pushBehind(v: *Vehicle, rail: race_route.Rail) f32 {
+    const s = v.spec();
+    const reach = @abs(v.nose().dot(rail.out)) * s.length * 0.5 + @abs(v.flank().dot(rail.out)) * s.width * 0.5;
+    const deep = rail_thick + reach - rail.past;
+
+    if (deep <= 0) return 0;
+
+    v.pos = v.pos.add(rail.out.scale(@min(deep, if (deep > rail_deep) rail_ease else deep)));
+
+    const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+    const into = -vel.dot(rail.out);
+
+    if (into <= 0 or crashes(v, rail.out, into, .wall)) return 0;
+
+    return scrapeWall(v, vel, rail.out, into);
+}
+
+const rail_thick: f32 = 0.3;
+const mount_bite: f32 = 0.35;
+const rail_lost: f32 = 1.5;
+const rail_deep: f32 = 0.6;
+const rail_ease: f32 = 0.12;
+
 fn railPush(v: *Vehicle) f32 {
     const s = v.spec();
     const hl = s.length * 0.5;
@@ -1330,7 +1378,29 @@ fn railPush(v: *Vehicle) f32 {
     const links = if (v.racing) solids.fencesNear(v.pos) else &.{};
     const centre = v.pos;
 
-    if (links.len == 0 and terrain.rail(v.pos.x, v.pos.z) > hl + hw + 2) return 0;
+    const room = terrain.rail(v.pos.x, v.pos.z);
+    const near = room <= hl + hw + 2;
+    var clear = !near;
+
+    if (v.racing and near and (v.over or !v.grounded or room < hl + hw + margin)) {
+        const rail = race_route.railBeside(&race_route.track, v.pos);
+
+        if (rail) |b| {
+            const high = v.pos.y > b.crest;
+
+            v.over = b.past > 0 and (v.over or high or b.past > rail_lost);
+            clear = high or v.over;
+
+            if (v.over and !high) hit_speed = pushBehind(v, b);
+
+            if (v.smash.on()) return 0;
+        } else {
+            v.over = false;
+            clear = true;
+        }
+    } else if (!near) v.over = false;
+
+    if (links.len == 0 and clear) return hit_speed;
 
     for (0..6) |_| {
         const fwd = v.forward();
@@ -1346,7 +1416,7 @@ fn railPush(v: *Vehicle) f32 {
             const sd = terrain.rail(p.x, p.z);
             const pen = margin - sd;
 
-            if (sd < 50 and pen > deepest) {
+            if (!clear and sd < 50 and pen > deepest) {
                 deepest = pen;
                 at = p;
                 plank = null;
@@ -1366,6 +1436,7 @@ fn railPush(v: *Vehicle) f32 {
         if (deepest <= 0) break;
 
         var n = plank orelse railNormal(at.x, at.z);
+        const astride = v.racing and plank == null and deepest > rail_deep;
 
         if (v.racing and plank == null) {
             if (inward == null) inward = roadward(v.pos, hw);
@@ -1377,8 +1448,10 @@ fn railPush(v: *Vehicle) f32 {
 
         if (n.x == 0 and n.z == 0) break;
 
-        v.pos.x += n.x * deepest;
-        v.pos.z += n.z * deepest;
+        const shift = if (astride) rail_ease else deepest;
+
+        v.pos.x += n.x * shift;
+        v.pos.z += n.z * shift;
 
         const vel = fwd.scale(v.speed).add(right.scale(v.side));
         const into = vel.x * n.x + vel.z * n.z;
@@ -1396,6 +1469,8 @@ fn railPush(v: *Vehicle) f32 {
             v.yaw_rate *= 0.7;
             hit_speed = @max(hit_speed, -into);
         }
+
+        if (astride) break;
     }
 
     return hit_speed;
@@ -1656,6 +1731,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const steps: usize = @intFromFloat(@min(8, @ceil(dist / 0.35) + 1));
     var part = travel.scale(1 / @as(f32, @floatFromInt(steps)));
     const dir_sign: f32 = if (v.speed < -0.2) -1 else 1;
+    const entry = fwd.scale(v.speed).add(right.scale(v.side));
     var stopped = false;
     var normal_speed: f32 = 0;
 
@@ -1678,13 +1754,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             v.pos.x = full.x;
             v.pos.z = full.z;
 
-            if (!v.rush.soaring(v.pos)) {
-                const wall = railPush(v);
+            const wall = railPush(v);
 
-                if (v.smash.on()) return;
+            if (v.smash.on()) return;
 
-                if (v.racing) thud(v, wall) else normal_speed = @max(normal_speed, wall * 0.6);
-            }
+            if (v.racing) thud(v, wall) else normal_speed = @max(normal_speed, wall * 0.6);
 
             continue;
         }
@@ -1732,6 +1806,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
         break;
     }
+
+    if (v.racing and halts(v, entry)) return;
 
     if (stopped) {
         if (v.racing) thud(v, normal_speed) else hit(v, if (normal_speed > 0) normal_speed * dir_sign else 0, v.side);
@@ -1781,8 +1857,12 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     }
 
     if (!v.grounded) {
+        const high = v.pos.y;
+
         v.vy -= (if (v.racing) v.rush.weight else gravity) * dt;
         v.pos.y += v.vy * dt;
+
+        if (v.racing and mounts(v, high)) return;
 
         if (v.pos.y <= ground) {
             if (v.racing and touchdown(v, crown != null and ground > base)) return;
@@ -2018,11 +2098,17 @@ fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     const travel = v.forward().scale(v.speed * dt).add(v.right().scale(v.side * dt));
     const next = Vec3{ .x = v.pos.x + travel.x, .y = v.pos.y, .z = v.pos.z + travel.z };
     const rail_to = terrain.rail(next.x, next.z);
-    const into_rail = rail_to < 0.4 and rail_to < terrain.rail(v.pos.x, v.pos.z);
+    const into_rail = !v.over and rail_to < 0.4 and rail_to < terrain.rail(v.pos.x, v.pos.z);
 
     if (!into_rail and !hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
         v.pos.x = next.x;
         v.pos.z = next.z;
+
+        if (v.over) if (race_route.railBeside(&race_route.track, v.pos)) |rail| {
+            _ = pushBehind(v, rail);
+
+            if (v.smash.on()) return true;
+        };
     } else if (v.racing and into_rail) {
         const n = railNormal(next.x, next.z);
         const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
@@ -2124,6 +2210,7 @@ pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
     v.lean = if (v.twoWheeled() and !v.occupied) stand_lean else 0;
     v.wheelie = 0;
     v.down = 0;
+    v.over = false;
 }
 
 pub fn reset(v: *Vehicle) void {

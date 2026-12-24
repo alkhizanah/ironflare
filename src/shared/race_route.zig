@@ -22,6 +22,10 @@ pub const Sample = struct {
     wall_right: f32 = 0,
     reach_left: f32 = 0,
     reach_right: f32 = 0,
+    crest_left: f32 = 0,
+    crest_right: f32 = 0,
+    line_left: f32 = 0,
+    line_right: f32 = 0,
 };
 
 pub const Projection = struct {
@@ -214,6 +218,7 @@ pub fn load(route: *const api.Route) void {
     }
 
     findWalls(t);
+    findCrests(t, route);
 
     t.gate_count = 0;
 
@@ -342,6 +347,114 @@ fn findWalls(t: *Track) void {
             s.reach_right = 0;
         }
     }
+}
+
+pub const rail_margin: f32 = 0.1;
+
+const rail_out: f32 = 1.55;
+const steel_top: f32 = 0.79;
+const gallery_top: f32 = 6.4;
+const gallery_reach: usize = 8;
+const truss_top: f32 = 6.1;
+const truss_drop: f32 = 2.6;
+
+fn galleried(samples: []const api.RouteSample, i: usize) bool {
+    const n = samples.len;
+
+    if (samples[i].zone != .cut) return false;
+
+    for (1..gallery_reach) |k| {
+        if (samples[(i + k) % n].zone != .cut or samples[(i + n - k) % n].zone != .cut) return false;
+    }
+
+    return true;
+}
+
+fn barrierTop(s: *const Sample, samples: []const api.RouteSample, i: usize, side: f32, width: f32) f32 {
+    const zone = samples[i].zone;
+
+    if (terrain.current == .desert_race) {
+        const kind = @import("maps/desert_race_roadside.zig").barrier(zone) orelse return steel_top;
+
+        return switch (kind) {
+            .cast => 0.92,
+            .masonry => 0.80,
+        };
+    }
+
+    if (terrain.current != .forest_race) return steel_top;
+
+    if (galleried(samples, i)) return gallery_top;
+
+    if (zone != .open) return steel_top;
+
+    const deck = s.pos.add(s.right.scale(side * (width + 1.75)));
+    const below = s.pos.add(s.right.scale(side * (width + 7)));
+
+    return if (terrain.height(deck.x, deck.z) - terrain.height(below.x, below.z) < truss_drop) steel_top else truss_top;
+}
+
+fn findCrests(t: *Track, route: *const api.Route) void {
+    const samples = route.samples[0..t.count];
+
+    for (t.samples[0..t.count], 0..) |*s, i| {
+        const decked = terrain.current == .forest_race and samples[i].zone == .open;
+
+        for ([_]f32{ -1, 1 }) |side| {
+            const width = if (side < 0) s.left else s.width_right;
+            const foot = s.pos.add(s.right.scale(side * (width + rail_out)));
+            const base = if (decked) s.pos.y else terrain.height(foot.x, foot.z);
+            const crest = base + barrierTop(s, samples, i, side, width) + rail_margin;
+
+            const line = lineAlong(s.*, side, width);
+
+            if (side < 0) {
+                s.crest_left = crest;
+                s.line_left = line;
+            } else {
+                s.crest_right = crest;
+                s.line_right = line;
+            }
+        }
+    }
+}
+
+fn lineAlong(s: Sample, side: f32, width: f32) f32 {
+    var e = width;
+
+    while (e < width + rail_out + 2) : (e += wall_probe) {
+        const p = s.pos.add(s.right.scale(side * e));
+        const gap = terrain.rail(p.x, p.z);
+
+        if (gap <= 0) return e + gap;
+    }
+
+    return 0;
+}
+
+pub const Rail = struct { crest: f32, past: f32, out: Vec3 };
+
+pub fn railBeside(t: *const Track, pos: Vec3) ?Rail {
+    return if (t.count == 0) null else railAt(t, t.locate(pos));
+}
+
+pub fn railAt(t: *const Track, p: Projection) ?Rail {
+    const a = t.at(p.index);
+    const b = t.at(p.index + 1);
+    const left = p.lateral < 0;
+    const near = if (left) a.line_left else a.line_right;
+    const far = if (left) b.line_left else b.line_right;
+
+    if (near <= 0 and far <= 0) return null;
+
+    const k = std.math.clamp((p.distance - a.distance) / t.spacing, 0, 1);
+    const line = if (near <= 0) far else if (far <= 0) near else near + (far - near) * k;
+
+    return .{
+        .crest = if (left) @max(a.crest_left, b.crest_left) else @max(a.crest_right, b.crest_right),
+        .past = @abs(p.lateral) - line,
+        .out = a.right.lerp(b.right, k).normalize().scale(if (left) -1 else 1),
+    };
 }
 
 const reach_window = 8;
