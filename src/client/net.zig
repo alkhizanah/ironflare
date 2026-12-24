@@ -18,6 +18,7 @@ const creds = @import("creds.zig");
 const netblock = @import("netblock.zig");
 const matchboard = @import("matchboard.zig");
 const raceonline = @import("raceonline.zig");
+const droneonline = @import("droneonline.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -106,6 +107,7 @@ pub var status: Status = .idle;
 pub var reason: net.Reason = .no_room;
 pub var code: u16 = 0;
 pub var map: u8 = 0;
+pub var environment: shared.environment.Id = .midday;
 pub var slot: u8 = 0;
 pub var ping_ms: f32 = 0;
 pub var lost = false;
@@ -115,10 +117,15 @@ pub var length: u8 = net.default_minutes;
 pub var bots: u8 = 0;
 pub var sniper_want = false;
 pub var sniper_only = false;
+pub var mode_want: shared.team.Mode = .ffa;
 pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
 pub var race_want = false;
+pub var drone_room = false;
+pub var drone_want = false;
+pub var drone_mode: shared.droneroom.Mode = .deathmatch;
+pub var drone_pick: u8 = 0;
 
 var token: u32 = 0;
 var fd: Sock = no_sock;
@@ -154,6 +161,7 @@ var looks: [net.max_slots]u8 = @splat(net.none);
 var outfits: [net.max_slots]u16 = @splat(0);
 var seen_shots: [net.max_slots]u8 = @splat(0);
 var seen_deaths: [net.max_slots]u8 = @splat(0);
+var seen_health: [net.max_slots]@import("hitfeedback.zig").Health = @splat(.{});
 var known: [net.max_slots]bool = @splat(false);
 var my_deaths: u8 = 0;
 var my_warp: u8 = 0;
@@ -376,7 +384,11 @@ fn sendAsk() void {
 
             for (sealed) |b| w.u8v(b);
 
-            if (ask == .create and (bots > 0 or sniper_want)) w.u8v(bots | if (sniper_want) net.sniper_only_bit else 0);
+            if (ask == .create and drone_want) {
+                w.u8v(shared.droneroom.createBits(drone_mode, drone_pick, bots));
+            } else if (ask == .create and (bots > 0 or sniper_want or mode_want.active())) {
+                w.u8v(bots | (if (sniper_want) net.sniper_only_bit else 0) | shared.team.bits(mode_want));
+            }
         },
     }
 
@@ -395,7 +407,7 @@ fn onChallenge(r: *net.Reader) void {
     if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
 
     var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
-    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else shared.environment.Id.fromByte(settings.environment), .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
 
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
@@ -433,6 +445,13 @@ fn begin(kind: Ask) void {
 }
 
 pub fn create(m: u8) void {
+    if (m == @backingInt(shared.terrain.Map.retired_lab)) {
+        status = .rejected;
+        reason = .bad_map;
+
+        return;
+    }
+
     ask_map = m;
     creator = true;
     gave_up = false;
@@ -489,6 +508,8 @@ pub fn reset() void {
     sniper_only = false;
     game_mod.sniper_only = false;
     active = false;
+    game_mod.team_mode = .ffa;
+    game_mod.my_slot = game_mod.you;
     lost = false;
     in_match = false;
     board_open = false;
@@ -497,7 +518,10 @@ pub fn reset() void {
     placed = false;
     race_room = false;
     race_want = false;
+    drone_room = false;
+    drone_want = false;
     raceonline.reset();
+    droneonline.reset();
     resetMatch();
 }
 
@@ -603,6 +627,8 @@ pub fn localSync(g: *const Game, fresh: bool) void {
 
     board.ents[board.count] = .{ .slot = you, .kills = @intCast(@min(255, g.kills)), .deaths = g.deaths };
     board.count += 1;
+    board.mode = game_mod.team_mode;
+    board.score = .{ @intCast(@min(255, g.score[0])), @intCast(@min(255, g.score[1])) };
     localBoard(board, g.deaths);
     localClock(g.match_phase, g.match_left, net.default_minutes);
 
@@ -611,6 +637,17 @@ pub fn localSync(g: *const Game, fresh: bool) void {
     } else if (!local_awarded) {
         local_awarded = true;
         if (game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
+
+        if (game_mod.team_mode.active()) {
+            const mine_side = shared.team.of(you);
+
+            if (g.score[mine_side] > g.score[1 - mine_side]) {
+                settings.offline_podiums +|= 1;
+                settings.save();
+            }
+
+            return;
+        }
 
         const mine: shared.economy.Score = .{ .kills = g.kills, .deaths = g.deaths, .slot = you };
         var place: u8 = 1;
@@ -661,6 +698,7 @@ pub fn clockText(buf: []u8, seconds: f64) [:0]const u8 {
 fn onJoined(r: *net.Reader, h: net.Header) void {
     const s = r.u8v();
     const m = r.u8v();
+    const sky = r.u8v();
     const n = r.u32v();
     const k = net.Clock.read(r);
     const complete = r.ok;
@@ -669,14 +707,31 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (!complete or status != .waiting or n != nonce) return;
 
+    if (sky >= shared.environment.choices.len or (active and (sky != @backingInt(environment) or m != map)) or m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
+        code = h.code;
+        token = h.token;
+        leave();
+        status = .rejected;
+        reason = .bad_map;
+        return;
+    }
+
     race_room = rules & 2 != 0;
+    drone_room = rules & shared.droneroom.rules_drone != 0;
 
     if (race_room) race_rules = race_byte;
+
+    if (drone_room) {
+        drone_mode = shared.droneroom.joinMode(race_byte);
+        drone_pick = shared.droneroom.joinPick(race_byte);
+    }
 
     code = h.code;
     token = h.token;
     slot = s;
+    game_mod.my_slot = s;
     map = m;
+    environment = shared.environment.Id.fromByte(sky);
     sniper_only = rules & 1 != 0;
     game_mod.sniper_only = sniper_only;
     status = .joined;
@@ -717,6 +772,7 @@ fn store(s: net.Snapshot) void {
         if (s.time <= last.time) return;
     }
 
+    game_mod.team_mode = s.mode;
     snaps[snap_head] = s;
     snap_head = (snap_head + 1) % ring;
     snap_count = @min(snap_count + 1, ring);
@@ -883,6 +939,11 @@ pub fn pump() void {
             .roster => onRoster(&r, h),
             .race_state => onRaceState(&r, h),
             .race_roster => if (h.token == token and status == .joined) raceonline.onRoster(shared.raceroom.Roster.read(&r)),
+            .drone_state => if (h.token == token and status == .joined) {
+                last_recv = now();
+                lost = false;
+                droneonline.onState(&r, now());
+            },
             else => {},
         }
     }
@@ -904,6 +965,16 @@ pub fn pump() void {
         keep_at = t;
         sendInput(.{ .time = ms(), .flags = net.InFlag.loading });
     }
+}
+
+pub fn droneSend(in: shared.droneroom.Input) void {
+    if (status != .joined) return;
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .drone_input, .code = code, .token = token });
+    in.write(&w);
+    sendBytes(w.bytes());
 }
 
 fn sendInput(in: net.Input) void {
@@ -1321,7 +1392,7 @@ fn feedKill(killer: u8, victim: u8) void {
 
 fn faceSpawn(g: *Game, pos: Vec3) void {
     for (shared.world.spawns, 0..) |at, i| {
-        if (at.distance(pos) < 1 and i < shared.world.spawn_yaws.len) g.yaw = shared.world.spawn_yaws[i];
+        if (at.distance(pos) < 1 and i < shared.world.spawn_yaws.len) g.yaw = Game.openView(g.player.eye(), shared.world.spawn_yaws[i]);
     }
 }
 
@@ -1440,7 +1511,13 @@ fn applyOthers(g: *Game, dt: f32) void {
             known[i] = true;
             seen_shots[i] = now_e.shots;
             seen_deaths[i] = now_e.deaths;
+            seen_health[i] = .{};
             b.* = .{ .remote = true, .active = true, .anim = @floatFromInt(i) };
+        }
+
+        if (seen_health[i].update(now_e.hp, now_e.attacker, slot)) {
+            g.confirmHit();
+            b.flash = 0.12;
         }
 
         if (now_e.deaths != seen_deaths[i]) {
@@ -1553,6 +1630,8 @@ pub fn frame(g: *Game, dt: f32) void {
     if (status != .joined) return;
 
     if (race_room) return raceonline.frame(g, dt);
+
+    if (drone_room) return droneonline.frame(g, dt);
 
     if (round_fresh) {
         round_fresh = false;
@@ -1861,7 +1940,49 @@ pub fn scoreboardHeld(pad: ?c_int) bool {
     return false;
 }
 
-pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+pub fn teamMode() shared.team.Mode {
+    return game_mod.team_mode;
+}
+
+const Standing = struct { ally: u8, foe: u8 };
+
+fn standing() Standing {
+    const latest = newest() orelse return .{ .ally = 0, .foe = 0 };
+    const mine = shared.team.of(slot);
+
+    return .{ .ally = latest.score[mine], .foe = latest.score[1 - mine] };
+}
+
+fn teamCells(text: *[112]u8, cells: *[4]kit.Cell, remaining: f64, urgent: bool, blink: bool) []const kit.Cell {
+    const sc = standing();
+    const ending = clock.phase == .results or remaining <= 0;
+
+    cells[0] = .{ .text = print(text[48..64], "BLUE {d}", .{sc.ally}), .dot = kit.ally, .min = "BLUE 00" };
+    cells[1] = .{ .text = clockText(text[96..112], remaining), .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
+    cells[2] = .{ .text = print(text[64..80], "RED {d}", .{sc.foe}), .dot = kit.red, .min = "RED 00" };
+
+    if (!active) return cells[0..3];
+
+    cells[3] = .{ .text = print(text[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))}), .dot = pingColor() };
+
+    return cells[0..4];
+}
+
+fn teamStrip(x: f32, y: f32, w: f32, u: f32) void {
+    const sc = standing();
+    const goal: f32 = @floatFromInt(@max(1, game_mod.team_mode.winScore()));
+    const half = w / 2;
+    const h = @max(2, @round(3 * u));
+    const left = std.math.clamp(@as(f32, @floatFromInt(sc.ally)) / goal, 0, 1);
+    const right = std.math.clamp(@as(f32, @floatFromInt(sc.foe)) / goal, 0, 1);
+
+    kit.fill(.{ .x = x, .y = y, .width = w, .height = h }, kit.slab, 0.9);
+    kit.fill(.{ .x = x + half - half * left, .y = y, .width = half * left, .height = h }, kit.ally, 1);
+    kit.fill(.{ .x = x + half, .y = y, .width = half * right, .height = h }, kit.red, 1);
+    kit.fill(.{ .x = x + half - 1, .y = y, .width = 2, .height = h }, kit.cream, 0.6);
+}
+
+pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     if (!active and !local) return &.{};
 
     if (lost) {
@@ -1877,6 +1998,9 @@ pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell
     const remaining = if (clock.phase == .results) 0 else timeLeft();
     const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
+
+    if (game_mod.team_mode.active()) return teamCells(text, cells, remaining, urgent, blink);
+
     const time_text = clockText(text[96..112], remaining);
 
     cells[0] = .{ .text = time_text, .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
@@ -1894,7 +2018,7 @@ pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell
     return cells[0..4];
 }
 
-pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
+pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
     board_rect = null;
     board_dialog = null;
 
@@ -1904,7 +2028,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
 
     if ((!active and !local) or paused) return;
 
-    if (race_room) {
+    if (race_room or drone_room) {
         if (lost) drawLost();
 
         return;
@@ -1915,7 +2039,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
     const u = @min(h / 900, w / 1500);
     const y = @round(22 * u);
 
-    if (!over() and !lost and !board_open and hud.scopeFilled(&g) and !scoreboardHeld(pad)) return;
+    if (!over() and !lost and !board_open and hud.scopeFilled(g) and !scoreboardHeld(pad)) return;
 
     if (!over() and !lost) {
         var text: [112]u8 = undefined;
@@ -1924,6 +2048,8 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
         const total = kit.infoWidth(u, cells);
 
         kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
+
+        if (game_mod.team_mode.active()) teamStrip(@round(w / 2 - total / 2), y + @round(34 * u), total, u);
 
         if (active and netstatOn()) drawNetStat(w, y + 40 * u, u);
 
@@ -1986,19 +2112,33 @@ fn ranked(order: *[net.max_slots]net.Ent) usize {
         n += 1;
     }
 
-    std.mem.sort(net.Ent, order[0..n], {}, struct {
-        fn more(_: void, a: net.Ent, b: net.Ent) bool {
+    const Order = struct {
+        tdm: bool,
+        mine: u8,
+
+        fn more(o: @This(), a: net.Ent, b: net.Ent) bool {
+            if (o.tdm) {
+                const a_mine = shared.team.of(a.slot) == o.mine;
+                const b_mine = shared.team.of(b.slot) == o.mine;
+
+                if (a_mine != b_mine) return a_mine;
+            }
+
             const left: shared.economy.Score = .{ .kills = a.kills, .deaths = a.deaths, .slot = a.slot };
             return left.ahead(.{ .kills = b.kills, .deaths = b.deaths, .slot = b.slot });
         }
-    }.more);
+    };
+
+    std.mem.sort(net.Ent, order[0..n], Order{ .tdm = game_mod.team_mode.active(), .mine = shared.team.of(slot) }, Order.more);
 
     return n;
 }
 
 fn boardRows(order: []const net.Ent, text: *[net.max_slots][24]u8, out: *[net.max_slots]matchboard.Row) []const matchboard.Row {
     for (order, 0..) |e, i| {
-        out[i] = .{ .name = print(&text[i], "{s}", .{net.nameSlice(&names[e.slot])}), .kills = e.kills, .deaths = e.deaths, .you = e.slot == slot };
+        const side: u8 = if (!game_mod.team_mode.active()) 2 else if (shared.team.of(e.slot) == shared.team.of(slot)) 0 else 1;
+
+        out[i] = .{ .name = print(&text[i], "{s}", .{net.nameSlice(&names[e.slot])}), .kills = e.kills, .deaths = e.deaths, .you = e.slot == slot, .team = side };
     }
 
     return out[0..order.len];
@@ -2015,10 +2155,12 @@ fn drawResults(pad: ?c_int) void {
     var buf: [128]u8 = undefined;
     var shout: [net.name_len]u8 = undefined;
     const top = order[0];
+    const sc = standing();
+    const tdm = game_mod.team_mode.active();
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
     const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
-    const winner = if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
-    const score = print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
+    const winner = if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
+    const score = if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
     var room_buf: [48]u8 = undefined;
     const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";
     const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";

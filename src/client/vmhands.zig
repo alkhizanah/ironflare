@@ -14,11 +14,11 @@ const soldier = @import("soldier.zig");
 const weapons = shared.weapons;
 const Vec3 = shared.math.Vec3;
 
-pub const Pose = enum { grip_r, guard_l, cup_l, fist_r, mag_l, grip_low_r, vgrip_low_l, vgrip_l, guard_liner };
+pub const Pose = enum { grip_r, guard_l, cup_l, fist_r, mag_l, grip_low_r, pistol_r, vgrip_l, guard_liner, stock_r };
 
 pub fn left(pose: Pose) bool {
     return switch (pose) {
-        .grip_r, .fist_r, .grip_low_r => false,
+        .grip_r, .fist_r, .grip_low_r, .pistol_r, .stock_r => false,
         else => true,
     };
 }
@@ -26,10 +26,10 @@ pub fn left(pose: Pose) bool {
 pub fn wrist(pose: Pose) Vec3 {
     // Wrist pivots for the full-body carry sockets in weapon coordinates.
     return switch (pose) {
-        .grip_r, .grip_low_r => .{ .x = 0.0550, .y = -0.0324, .z = 0.0367 },
+        .grip_r, .grip_low_r, .pistol_r, .stock_r => .{ .x = 0.0550, .y = -0.0324, .z = 0.0367 },
         .guard_l => .{ .x = -0.0490, .y = -0.0330, .z = 0.0560 },
         .guard_liner => .{ .x = -0.0470, .y = -0.0390, .z = 0.0720 },
-        .vgrip_l, .vgrip_low_l => .{ .x = -0.0550, .y = -0.0324, .z = 0.0367 },
+        .vgrip_l => .{ .x = -0.0550, .y = -0.0324, .z = 0.0367 },
         .cup_l => .{ .x = -0.0560, .y = -0.0300, .z = 0.0280 },
         .fist_r => .{ .x = 0.0169, .y = -0.0618, .z = 0.0040 },
         .mag_l => .{ .x = -0.0330, .y = -0.0120, .z = 0.0700 },
@@ -44,10 +44,26 @@ pub fn palm(pose: Pose) Palm {
         .guard_l => .{ .fingers = .{ .x = 0.7330, .y = 0.1882, .z = -0.6537 }, .thumb = .{ .x = -0.6801, .y = 0.1842, .z = -0.7096 } },
         .guard_liner => .{ .fingers = .{ .x = 0.6778, .y = 0.1595, .z = -0.7177 }, .thumb = .{ .x = -0.6917, .y = 0.4693, .z = -0.5490 } },
         .cup_l => .{ .fingers = .{ .x = -0.0540, .y = -0.4722, .z = -0.8798 }, .thumb = .{ .x = 0.2414, .y = 0.8488, .z = -0.4704 } },
-        .vgrip_l, .vgrip_low_l => .{ .fingers = .{ .x = 0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = 0.1866, .y = 0.9609, .z = -0.2047 } },
+        .vgrip_l => .{ .fingers = .{ .x = 0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = 0.1866, .y = 0.9609, .z = -0.2047 } },
         .fist_r => .{ .fingers = .{ .x = -0.3397, .y = 0.9285, .z = -0.1502 }, .thumb = .{ .x = 0.1470, .y = -0.1053, .z = -0.9835 } },
         else => .{ .fingers = .{ .x = -0.3429, .y = -0.2589, .z = -0.9030 }, .thumb = .{ .x = -0.1866, .y = 0.9609, .z = -0.2047 } },
     };
+}
+
+pub fn pivot(pose: Pose) Vec3 {
+    return binds[@backingInt(pose)].joint;
+}
+
+pub fn guard(h: Hold) Pose {
+    return if (h.slim) .guard_liner else .guard_l;
+}
+
+pub fn grip(h: Hold) Pose {
+    return if (h.stock) .stock_r else .grip_r;
+}
+
+pub fn hilt(weapon: usize) Vec3 {
+    return if (std.mem.eql(u8, weapons.specs[weapon].name, "Scimitar")) .{ .y = 0.215 } else .{};
 }
 
 pub const model_rake: f32 = 16.0 * std.math.pi / 180.0;
@@ -58,8 +74,12 @@ pub const Hold = struct {
     fore: Vec3,
     fps_fore_setback: f32 = 0,
     hip_offset: Vec3 = .{},
+    tuck: f32 = 0,
     support: Pose = .guard_l,
+    slim: bool = false,
+    stock: bool = false,
     vertical: bool = false,
+    under: ?Vec3 = null,
     fore_rake: f32 = model_rake,
 };
 
@@ -79,37 +99,73 @@ pub fn adjusted(weapon: usize) ?Hold {
 }
 
 const files = [_][:0]const u8{
-    "characters/vmhand_grip_r.glb",      "characters/vmhand_guard_l.glb", "characters/vmhand_cup_l.glb",
-    "characters/vmhand_fist_r.glb",      "characters/vmhand_mag_l.glb",   "characters/vmhand_grip_low_r.glb",
-    "characters/vmhand_vgrip_low_l.glb", "characters/vmhand_vgrip_l.glb", "characters/vmhand_guard_liner.glb",
+    "characters/vmhand_grip_r.glb",   "characters/vmhand_guard_l.glb", "characters/vmhand_cup_l.glb",
+    "characters/vmhand_fist_r.glb",   "characters/vmhand_mag_l.glb",   "characters/vmhand_grip_low_r.glb",
+    "characters/vmhand_pistol_r.glb", "characters/vmhand_vgrip_l.glb", "characters/vmhand_guard_liner.glb",
+    "characters/vmhand_stock_r.glb",
 };
 const pose_count = files.len;
 
 var models: [pose_count]rl.Model = undefined;
 var rigs: [pose_count]?Sleeve = @splat(null);
 var state: enum { untried, ready, missing } = .untried;
-var look: ?usize = null;
 var texture: ?rl.Texture2D = null;
 var mask: ?rl.Texture2D = null;
 var mean = [3]f32{ 0.5, 0.5, 0.5 };
 
 const Sleeve = struct { joint: Vec3, axis: Vec3, seam: ?Vec3 };
 
-// Directions from the wrist into the authored sleeve, in the exported GLB axes.
-const sleeve_axes = [pose_count]Vec3{
-    .{ .x = 0.4192, .y = -0.2296, .z = 0.8784 },
-    .{ .x = -0.6476, .y = -0.3288, .z = 0.6874 },
-    .{ .x = -0.3491, .y = -0.3990, .z = 0.8479 },
-    .{ .x = -0.6064, .y = 0.0112, .z = 0.7950 },
-    .{ .x = -0.2996, .y = -0.6492, .z = 0.6991 },
-    .{ .x = 0.2501, .y = -0.9205, .z = 0.3002 },
-    .{ .x = -0.2501, .y = -0.9205, .z = 0.3002 },
-    .{ .x = -0.5025, .y = -0.2613, .z = 0.8241 },
-    .{ .x = -0.6476, .y = -0.3288, .z = 0.6874 },
+const binds = [pose_count]Sleeve{
+    .{ .joint = .{ .x = 0.0585, .y = -0.0523, .z = 0.0849 }, .axis = .{ .x = 0.3519, .y = -0.3820, .z = 0.8545 }, .seam = .{ .x = -0.0343, .y = 0.9994, .z = -0.0067 } },
+    .{ .joint = .{ .x = -0.1040, .y = -0.0057, .z = 0.0697 }, .axis = .{ .x = -0.7232, .y = -0.4520, .z = 0.5223 }, .seam = .{ .x = -0.4222, .y = 0.7847, .z = -0.4538 } },
+    .{ .joint = .{ .x = -0.0676, .y = -0.0747, .z = 0.0576 }, .axis = .{ .x = -0.3995, .y = -0.4494, .z = 0.7990 }, .seam = .{ .x = -0.1896, .y = 0.9710, .z = 0.1452 } },
+    .{ .joint = .{ .x = 0.0491, .y = 0.1164, .z = -0.0440 }, .axis = .{ .x = 0.3505, .y = 0.8211, .z = 0.4506 }, .seam = .{ .x = -0.1611, .y = 0.0890, .z = -0.9829 } },
+    .{ .joint = .{ .x = -0.0626, .y = -0.0775, .z = 0.0772 }, .axis = .{ .x = -0.4508, .y = -0.6411, .z = 0.6211 }, .seam = .{ .x = -0.1550, .y = 0.8941, .z = 0.4201 } },
+    .{ .joint = .{ .x = 0.0426, .y = -0.0736, .z = 0.0942 }, .axis = .{ .x = 0.2999, .y = -0.5199, .z = 0.7998 }, .seam = .{ .x = 0.0112, .y = 0.9940, .z = 0.1089 } },
+    .{ .joint = .{ .x = 0.0454, .y = -0.0397, .z = 0.0913 }, .axis = .{ .x = 0.2009, .y = -0.4620, .z = 0.8638 }, .seam = .{ .x = 0.0206, .y = 0.9993, .z = 0.0318 } },
+    .{ .joint = .{ .x = -0.0633, .y = -0.0657, .z = 0.0869 }, .axis = .{ .x = -0.4194, .y = -0.5792, .z = 0.6990 }, .seam = .{ .x = 0.0193, .y = 0.9772, .z = 0.2114 } },
+    .{ .joint = .{ .x = -0.0983, .y = -0.0280, .z = 0.0673 }, .axis = .{ .x = -0.7232, .y = -0.4520, .z = 0.5223 }, .seam = .{ .x = -0.3112, .y = 0.9350, .z = -0.1699 } },
+    .{ .joint = .{ .x = 0.0562, .y = -0.0809, .z = 0.0710 }, .axis = .{ .x = 0.3563, .y = -0.4581, .z = 0.8144 }, .seam = .{ .x = -0.2053, .y = 0.3481, .z = 0.9147 } },
 };
 
 const forearm: f32 = 0.255;
 const upper_arm: f32 = 0.315;
+pub const swing: f32 = 0.22;
+pub const support_swing_start: f32 = 0.9;
+pub var support_swing = support_swing_start;
+
+const Garment = struct { sleeve: [3]f32, palm: ?[3]f32 = null, back: ?[3]f32 = null };
+
+const garments = [soldier.looks.len]Garment{
+    .{ .sleeve = .{ 104, 140, 119 } },
+    .{ .sleeve = .{ 72, 73, 51 } },
+    .{ .sleeve = .{ 146, 102, 68 }, .palm = .{ 58, 38, 30 }, .back = .{ 66, 43, 33 } },
+    .{ .sleeve = .{ 21, 46, 134 }, .back = .{ 25, 47, 126 } },
+    .{ .sleeve = .{ 68, 40, 88 } },
+    .{ .sleeve = .{ 78, 53, 53 } },
+    .{ .sleeve = .{ 40, 53, 61 } },
+    .{ .sleeve = .{ 118, 115, 111 } },
+    .{ .sleeve = .{ 74, 60, 50 } },
+    .{ .sleeve = .{ 152, 124, 98 }, .palm = .{ 55, 43, 38 }, .back = .{ 63, 49, 43 } },
+};
+
+fn dye(rgb: ?[3]f32) [4]f32 {
+    const c = rgb orelse return .{ 0, 0, 0, -1 };
+    const peak = @max(c[0], c[1], c[2]) / 255;
+
+    return .{ c[0] / 255, c[1] / 255, c[2] / 255, std.math.clamp((peak - 0.55) * 1.9, 0, 0.72) };
+}
+
+fn tints(colors: u16) [3][4]f32 {
+    const worn = garments[@min(settings.character, garments.len - 1)];
+    const chosen = soldier.tints(colors);
+
+    return .{
+        if (chosen[0][3] >= 0) chosen[0] else dye(worn.sleeve),
+        if (chosen[2][3] >= 0) chosen[2] else dye(worn.palm),
+        if (chosen[2][3] >= 0) chosen[2] else dye(worn.back),
+    };
+}
 
 fn smooth(t: f32) f32 {
     const k = std.math.clamp(t, 0, 1);
@@ -136,7 +192,9 @@ fn bindSleeve(model: rl.Model, bind: Sleeve) bool {
             const along = p.sub(bind.joint).dot(bind.axis);
             // Include the cuff lip in the transition. Both meshes receive
             // the same weights through their overlapping wrist seam.
-            const sleeve = smooth(along / 0.085);
+            // Keep the palm rigid at the socket, then distribute the bend
+            // along the cuff instead of hinging at the glove edge.
+            const sleeve = smooth((along + 0.008) / 0.118);
             const elbow = smooth((along - (forearm - 0.067)) / 0.134);
             joints.* = .{ 0, 1, 2, 0 };
             w.* = .{ 1 - sleeve, sleeve * (1 - elbow), sleeve * elbow, 0 };
@@ -165,7 +223,7 @@ fn projected(v: Vec3, axis: Vec3) Vec3 {
     return v.sub(axis.scale(v.dot(axis))).normalize();
 }
 
-fn segment(from: Vec3, to: Vec3, bind_axis: Vec3, axis: Vec3, seam: ?Vec3) rl.Matrix {
+fn segment(from: Vec3, to: Vec3, bind_axis: Vec3, axis: Vec3, seam: ?Vec3, stretch: f32) rl.Matrix {
     var q = rm.QuaternionFromVector3ToVector3(v3(bind_axis), v3(axis));
     if (seam) |side| {
         // Register the cuff cross-section to the palm after the forearm
@@ -175,6 +233,19 @@ fn segment(from: Vec3, to: Vec3, bind_axis: Vec3, axis: Vec3, seam: ?Vec3) rl.Ma
         q = rm.QuaternionMultiply(rm.QuaternionFromVector3ToVector3(old, wanted), q);
     }
     var mat = rm.QuaternionToMatrix(q);
+    const extra = axis.scale(stretch - 1);
+    const x = extra.scale(bind_axis.x);
+    const y = extra.scale(bind_axis.y);
+    const z = extra.scale(bind_axis.z);
+    mat.m0 += x.x;
+    mat.m1 += x.y;
+    mat.m2 += x.z;
+    mat.m4 += y.x;
+    mat.m5 += y.y;
+    mat.m6 += y.z;
+    mat.m8 += z.x;
+    mat.m9 += z.y;
+    mat.m10 += z.z;
     const p = rm.Vector3Transform(v3(from), mat);
     mat.m12 = to.x - p.x;
     mat.m13 = to.y - p.y;
@@ -182,26 +253,36 @@ fn segment(from: Vec3, to: Vec3, bind_axis: Vec3, axis: Vec3, seam: ?Vec3) rl.Ma
     return @as(*const rl.Matrix, @ptrCast(&mat)).*;
 }
 
-fn bend(bind: Sleeve, shoulder: Vec3, pole: Vec3, stocked: f32) [3]rl.Matrix {
+fn bend(bind: Sleeve, shoulder: Vec3, pole: Vec3, stocked: f32, follow: f32) [3]rl.Matrix {
     const joint = bind.joint;
     const reach = shoulder.sub(joint);
-    const axis = reach.normalize();
-    const d = std.math.clamp(reach.length(), @abs(upper_arm - forearm) + 0.01, upper_arm + forearm - 0.012);
+    const distance = reach.length();
+    const axis = if (distance > 0.0001) reach.scale(1 / distance) else bind.axis;
+    // Ease into full extension. A hard clamp makes the elbow flick as
+    // movement or a reload takes the shoulder just through the reach limit.
+    const start = upper_arm + forearm - 0.065;
+    const excess = @max(0, distance - start);
+    const d = @max(@abs(upper_arm - forearm) + 0.01, @min(distance, start) + 0.055 * excess / (0.055 + excess));
     var offset = projected(pole, axis);
+    if (offset.dot(offset) < 0.5) offset = projected(bind.axis, axis);
     // Select an elbow on the reach circle that follows the authored wrist
     // more closely. Keep a downward pole for stability through other poses.
     if (bind.seam != null and stocked > 0) {
         const wrist_plane = projected(bind.axis, axis);
-        const agreement = smooth((wrist_plane.dot(offset) + 0.2) / 0.42);
-        offset = offset.lerp(wrist_plane, 0.82 * stocked * agreement).normalize();
+        const agreement = smooth((wrist_plane.dot(offset) + 0.35) / 0.88);
+        offset = offset.lerp(wrist_plane, 0.72 * stocked * agreement).normalize();
     }
     const along = (forearm * forearm - upper_arm * upper_arm + d * d) / (2 * d);
     const elbow = joint.add(axis.scale(along)).add(offset.scale(@sqrt(@max(0, forearm * forearm - along * along))));
-    const root = joint.add(axis.scale(d));
+    const fore = bind.axis.lerp(elbow.sub(joint).normalize(), follow).normalize();
+    const bent = joint.add(fore.scale(forearm));
+    const upper = shoulder.sub(bent);
+    const span = upper.length();
+
     return .{
         mesh.identity,
-        segment(joint, joint, bind.axis, elbow.sub(joint).normalize(), bind.seam),
-        segment(joint.add(bind.axis.scale(forearm)), elbow, bind.axis, root.sub(elbow).normalize(), null),
+        segment(joint, joint, bind.axis, fore, bind.seam, 1),
+        segment(joint.add(bind.axis.scale(forearm)), bent, bind.axis, upper.normalize(), null, std.math.clamp(span / upper_arm, 1, 2.5)),
     };
 }
 
@@ -230,46 +311,28 @@ fn load() bool {
 
         if (model.meshCount == 0) return false;
 
-        const pose: Pose = @fromBackingInt(@intCast(i));
-        const seam = switch (pose) {
-            .guard_l => palm(pose).thumb,
-            .guard_liner => Vec3{ .x = -0.7263, .y = 0.2968, .z = -0.6200 },
-            .grip_r => Vec3{ .x = -0.1866, .y = 0.9765, .z = -0.1077 },
-            else => null,
-        };
-        const wrist_joint = if (pose == .guard_liner) Vec3{ .x = -0.0410, .y = -0.0360, .z = 0.0740 } else wrist(pose);
-        const bind: Sleeve = .{ .joint = wrist_joint, .axis = sleeve_axes[i], .seam = seam };
+        const bind = binds[i];
         if (bindSleeve(model, bind)) rigs[i] = bind;
         mesh.dropCpu(model);
         models[i] = model;
     }
 
-    var dir_buf: [512]u8 = undefined;
-    mask = soldier.loadMask(assets.dir(&dir_buf, "characters"), "vmhands");
+    dress();
     state = .ready;
 
     return true;
 }
 
 pub fn warm() void {
-    if (load()) dress();
+    _ = load();
 }
 
-fn loadTexture(name: []const u8) ?rl.Texture2D {
-    var sub: [128]u8 = undefined;
+fn loadTexture(comptime stem: []const u8) ?rl.Texture2D {
     var buf: [512]u8 = undefined;
-
-    if (assets.mobile) {
-        const file = std.fmt.bufPrint(&sub, "characters/vmhands_{s}.etc", .{name}) catch return null;
-        const path = assets.file(&buf, file);
-
-        if (assets.exists(path)) return etc.load(path);
-    }
-
-    const file = std.fmt.bufPrint(&sub, "characters/vmhands_{s}.jpg", .{name}) catch return null;
-    const path = assets.file(&buf, file);
+    const path = assets.file(&buf, "characters/" ++ stem ++ if (assets.mobile) ".etc" else ".jpg");
 
     if (!assets.exists(path)) return null;
+    if (assets.mobile) return etc.load(path);
 
     var t = rl.LoadTexture(path.ptr);
 
@@ -277,61 +340,55 @@ fn loadTexture(name: []const u8) ?rl.Texture2D {
 
     rl.GenTextureMipmaps(&t);
     rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
 
     return t;
 }
 
 fn dress() void {
-    const want = @min(settings.character, soldier.looks.len - 1);
-
-    if (look == want) return;
-
-    look = want;
-
-    if (texture) |t| rl.UnloadTexture(t);
-
-    texture = loadTexture(soldier.looks[want]);
     var dir_buf: [512]u8 = undefined;
-    var name_buf: [96]u8 = undefined;
-    const stem = std.fmt.bufPrint(&name_buf, "vmhands_{s}", .{soldier.looks[want]}) catch unreachable;
-    mean = soldier.loadMeans(assets.dir(&dir_buf, "characters"), stem);
+    const dir = assets.dir(&dir_buf, "characters");
 
+    texture = loadTexture("vmhands");
+    mask = soldier.loadMask(dir, "vmhands");
+    mean = soldier.loadMeans(dir, "vmhands");
+
+    const relief = if (assets.mobile) null else loadTexture("vmhands.normal");
     const fallback: rl.Texture2D = .{ .id = rlgl.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
     for (&models) |*m| {
-        for (m.materials[0..@intCast(m.materialCount)]) |*mat| mat.maps[rl.MATERIAL_MAP_ALBEDO].texture = texture orelse fallback;
+        for (m.materials[0..@intCast(m.materialCount)]) |*mat| {
+            mat.maps[rl.MATERIAL_MAP_ALBEDO].texture = texture orelse fallback;
+            if (relief) |t| mat.maps[rl.MATERIAL_MAP_NORMAL].texture = t;
+        }
     }
 }
 
-pub fn draw(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, shoulder: Vec3, pole: Vec3, stocked: f32) bool {
+pub fn draw(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, shoulder: Vec3, pole: Vec3, stocked: f32, follow: f32) bool {
     if (!load()) return false;
 
-    dress();
-    const colors = settings.outfit();
-    const tinted = colors != 0 and texture != null and mask != null and r.phase != .shadow;
-    if (tinted) r.setParts(r.lit_open, mask, soldier.tints(colors), mean);
+    const tinted = texture != null and mask != null and r.phase != .shadow;
+    if (tinted) r.setParts(r.lit_open, mask, tints(settings.outfit()), mean);
     defer if (tinted) soldier.undress(r);
 
     const i = @backingInt(pose);
     var model = models[i];
     var bones: [3]rl.Matrix = undefined;
     if (rigs[i]) |bind| {
-        bones = bend(bind, shoulder, pole, stocked);
+        bones = bend(bind, shoulder, pole, stocked, follow);
+        if (r.drawHands(model, transform, &bones)) return true;
         model.skeleton.boneCount = bones.len;
         model.boneMatrices = &bones;
     }
+
+    r.gloveLight(true);
+    defer r.gloveLight(false);
     r.drawModel(model, transform);
 
     return true;
 }
 
 const slices = 96;
-
-const Window = struct { name: []const u8, from: f32, to: f32 };
-
-const windows = [_]Window{
-    .{ .name = "Hunter", .from = 0.5, .to = 0.65 },
-};
 
 fn isMag(m: rl.Mesh, mag: ?gunmag.Mag) bool {
     const g = mag orelse return false;
@@ -461,10 +518,10 @@ const fixed = [_]Fixed{
     .{ .name = "Nine", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.024 }, .rake = 0.33, .fore = .{ .x = 0, .y = 0.022, .z = -0.124 } } },
     .{ .name = "Hand Cannon", .hold = .{ .grip = .{ .x = 0, .y = 0.022, .z = -0.026 }, .rake = 0.33, .fore = .{ .x = 0, .y = 0.022, .z = -0.126 } } },
     .{ .name = "Wheelgun", .hold = .{ .grip = .{ .x = 0, .y = 0.006, .z = -0.022 }, .rake = 0.42, .fore = .{ .x = 0, .y = 0.006, .z = -0.122 } } },
-    .{ .name = "Buzz", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.245 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.040, .z = -0.440 } } },
+    .{ .name = "Buzz", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.245 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.040, .z = -0.440 } } },
     .{ .name = "Whip", .hold = .{ .grip = .{ .x = 0.004, .y = 0.075, .z = -0.237 }, .rake = 0.32, .fore = .{ .x = 0.006, .y = 0.035, .z = -0.478 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Hornet", .hold = .{ .grip = .{ .x = 0, .y = 0.038, .z = -0.128 }, .rake = 0.02, .fore = .{ .x = 0, .y = 0.042, .z = -0.290 } } },
-    .{ .name = "Tri-Shot", .hold = .{ .grip = .{ .x = -0.003, .y = -0.012, .z = -0.312 }, .rake = 0.55, .fore = .{ .x = -0.006, .y = 0.005, .z = -0.560 } } },
+    .{ .name = "Hornet", .hold = .{ .grip = .{ .x = 0, .y = 0.038, .z = -0.128 }, .rake = 0.02, .fore = .{ .x = -0.002, .y = 0.042, .z = -0.290 }, .slim = true } },
+    .{ .name = "Tri-Shot", .hold = .{ .grip = .{ .x = -0.003, .y = -0.012, .z = -0.312 }, .rake = 0.55, .fore = .{ .x = -0.009, .y = 0.005, .z = -0.560 } } },
     .{ .name = "Liner", .hold = .{
         .grip = .{ .x = -0.004, .y = 0.028, .z = -0.283 },
         .rake = 0.34,
@@ -473,44 +530,67 @@ const fixed = [_]Fixed{
         .hip_offset = .{ .x = 0.024, .y = 0.035, .z = -0.030 },
         .support = .guard_liner,
     } },
-    .{ .name = "Brick", .hold = .{ .grip = .{ .x = -0.007, .y = 0.030, .z = -0.260 }, .rake = 0.28, .fore = .{ .x = -0.009, .y = 0.058, .z = -0.550 } } },
-    .{ .name = "Relic", .hold = .{ .grip = .{ .x = 0, .y = 0.042, .z = -0.265 }, .rake = 0.5, .fore = .{ .x = 0, .y = 0.083, .z = -0.550 } } },
-    .{ .name = "Marksman", .hold = .{ .grip = .{ .x = -0.003, .y = 0, .z = -0.160 }, .rake = 0.32, .fore = .{ .x = -0.003, .y = 0.010, .z = -0.520 } } },
+    .{ .name = "Brick", .hold = .{ .grip = .{ .x = -0.007, .y = 0.030, .z = -0.260 }, .rake = 0.28, .fore = .{ .x = -0.008, .y = 0.058, .z = -0.550 }, .fps_fore_setback = 0.05, .tuck = 0.032, .slim = true } },
+    .{ .name = "Scout Carbine", .hold = .{ .grip = .{ .x = -0.006, .y = 0.002, .z = -0.246 }, .rake = 0.52, .fore = .{ .x = -0.006, .y = 0.012, .z = -0.521 }, .vertical = true, .fore_rake = 0 } },
+    .{ .name = "Bruiser", .hold = .{ .grip = .{ .x = 0, .y = 0.0478, .z = -0.2291 }, .rake = 0.3735, .fore = .{ .x = -0.011, .y = 0.0563, .z = -0.5539 }, .slim = true } },
+    .{ .name = "Relic", .hold = .{ .grip = .{ .x = 0, .y = 0.042, .z = -0.265 }, .rake = 0.5, .fore = .{ .x = 0.002, .y = 0.083, .z = -0.550 }, .slim = true } },
+    .{ .name = "Marksman", .hold = .{ .grip = .{ .x = -0.003, .y = 0, .z = -0.160 }, .rake = 0.32, .fore = .{ .x = 0.002, .y = 0.010, .z = -0.520 }, .slim = true } },
     .{ .name = "Tapper", .hold = .{ .grip = .{ .x = -0.004, .y = -0.008, .z = -0.140 }, .rake = 0.52, .fore = .{ .x = -0.004, .y = 0, .z = -0.500 } } },
-    .{ .name = "Hush", .hold = .{ .grip = .{ .x = -0.009, .y = 0.012, .z = -0.310 }, .rake = 0.3, .fore = .{ .x = -0.011, .y = 0.020, .z = -0.540 } } },
-    .{ .name = "Ranger", .hold = .{ .grip = .{ .x = -0.005, .y = 0, .z = -0.258 }, .rake = 0.2, .fore = .{ .x = -0.006, .y = 0.012, .z = -0.600 } } },
-    .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = 0, .y = 0.028, .z = -0.620 } } },
-    .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = 0, .y = 0.018, .z = -0.620 } } },
-    .{ .name = "Breacher", .hold = .{ .grip = .{ .x = -0.008, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.008, .y = 0.010, .z = -0.610 } } },
-    .{ .name = "Barrel Roll", .hold = .{ .grip = .{ .x = 0.008, .y = 0.032, .z = -0.280 }, .rake = 0.3, .fore = .{ .x = 0.008, .y = 0.022, .z = -0.715 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Anchor", .hold = .{ .grip = .{ .x = -0.017, .y = -0.035, .z = -0.260 }, .rake = 0.35, .fore = .{ .x = 0.035, .y = -0.045, .z = -0.550 } } },
-    .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.005, .y = -0.022, .z = -0.580 } } },
-    .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .fore_rake = 0 } },
-    .{ .name = "Farsight", .hold = .{ .grip = .{ .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .y = 0.004, .z = -0.66 } } },
-    .{ .name = "Static", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.17 }, .rake = 0.12, .fore = .{ .x = 0, .y = 0.006, .z = -0.325 } } },
+    .{ .name = "Hush", .hold = .{ .grip = .{ .x = -0.009, .y = 0.012, .z = -0.310 }, .rake = 0.3, .fore = .{ .x = -0.013, .y = 0.020, .z = -0.540 }, .slim = true } },
+    .{ .name = "Ranger", .hold = .{ .grip = .{ .x = -0.005, .y = 0, .z = -0.258 }, .rake = 0.2, .fore = .{ .x = -0.003, .y = 0.012, .z = -0.600 } } },
+    .{ .name = "Longshot", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.300 }, .rake = 0.25, .fore = .{ .x = -0.008, .y = 0.028, .z = -0.620 } } },
+    .{ .name = "Scatter", .hold = .{ .grip = .{ .x = 0.015, .y = 0.012, .z = -0.27 }, .rake = 0.45, .fore = .{ .x = -0.001, .y = 0.018, .z = -0.620 }, .fps_fore_setback = 0.05, .tuck = 0.022, .slim = true, .stock = true } },
+    .{ .name = "Breacher", .hold = .{ .grip = .{ .x = 0.006, .y = 0, .z = -0.270 }, .rake = 0.38, .fore = .{ .x = -0.005, .y = 0.010, .z = -0.610 }, .fps_fore_setback = 0.03, .tuck = 0.018, .slim = true } },
+    .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.003, .y = -0.022, .z = -0.580 } } },
+    .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .under = .{ .x = -0.075, .y = -0.1, .z = -0.56 }, .fore_rake = 0 } },
+    .{ .name = "Bazooka", .hold = .{ .grip = .{ .x = 0, .y = -0.0065, .z = -0.5318 }, .rake = -0.05, .fore = .{ .x = 0, .y = -0.0065, .z = -0.8118 }, .fps_fore_setback = 0.14, .hip_offset = .{ .y = -0.045 }, .slim = true } },
+    .{ .name = "Farsight", .hold = .{ .grip = .{ .x = 0.010, .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .x = 0.012, .y = 0.004, .z = -0.66 }, .fps_fore_setback = 0.03, .tuck = 0.034 } },
 };
 
-const Foregrip = struct { name: []const u8, at: Vec3, rake: f32 };
+fn hug(at: Vec3, p: Vec3, size: Vec3) f32 {
+    const d = p.sub(at);
+    const x = d.x / size.x;
+    const y = d.y / size.y;
+    const z = d.z / size.z;
 
-const foregrips = [_]Foregrip{
-    .{ .name = "Scout Carbine", .at = .{ .y = 0.003, .z = -0.416 }, .rake = 0 },
-};
+    return @exp(-(x * x + y * y + z * z));
+}
 
-pub fn measure(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, mag: ?gunmag.Mag) void {
-    measureGrip(weapon, body, box, spec, mag);
+pub fn contact(weapon: usize, model: rl.Model) void {
+    const spec = weapons.specs[weapon];
+    const h = adjusted(weapon) orelse return;
 
-    const h = if (holds[weapon]) |*held| held else return;
+    if (spec.class == .melee) return;
 
-    for (foregrips) |f| {
-        if (!std.mem.eql(u8, f.name, spec.name)) continue;
+    const color = rlgl.RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR;
 
-        h.fore = .{ .x = h.grip.x, .y = f.at.y, .z = f.at.z };
-        h.vertical = true;
-        h.fore_rake = f.rake;
+    for (model.meshes[0..@intCast(model.meshCount)]) |m| {
+        if (m.vaoId == 0 or m.vboId == null or m.vertices == null or m.colors != null) continue;
+
+        const n: usize = @intCast(m.vertexCount);
+        const shade = std.heap.page_allocator.alloc([4]u8, n) catch return;
+        defer std.heap.page_allocator.free(shade);
+
+        for (shade, 0..) |*c, i| {
+            const p: Vec3 = .{ .x = m.vertices[3 * i], .y = m.vertices[3 * i + 1], .z = m.vertices[3 * i + 2] };
+            const grip_at = hug(h.grip.add(.{ .y = 0.004 }), p, .{ .x = 0.09, .y = 0.05, .z = 0.05 });
+            const fore_at = if (spec.class == .pistol) 0 else hug(h.fore.add(.{ .y = -0.006, .z = h.fps_fore_setback }), p, .{ .x = 0.09, .y = 0.036, .z = 0.062 });
+            const k = 1 - 0.55 * @max(grip_at, fore_at);
+            const level: u8 = @intFromFloat(@round(k * 255));
+            c.* = .{ level, level, level, 255 };
+        }
+
+        if (!rlgl.rlEnableVertexArray(m.vaoId)) return;
+
+        m.vboId[color] = rlgl.rlLoadVertexBuffer(shade.ptr, @intCast(n * @sizeOf([4]u8)), false);
+        rlgl.rlSetVertexAttribute(color, 4, rlgl.RL_UNSIGNED_BYTE, true, 0, 0);
+        rlgl.rlEnableVertexAttribute(color);
+        rlgl.rlDisableVertexArray();
+        rlgl.rlDisableVertexBuffer();
     }
 }
 
-fn measureGrip(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, mag: ?gunmag.Mag) void {
+pub fn measure(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, mag: ?gunmag.Mag) void {
     if (spec.class == .melee) return;
 
     for (fixed) |f| {
@@ -537,15 +617,8 @@ fn measureGrip(weapon: usize, body: rl.Model, box: rl.BoundingBox, spec: weapons
 
     const low = &profile.low;
     const pistol = spec.class == .pistol;
-    var from: usize = if (pistol) slices * 3 / 10 else slices / 4;
-    var to: usize = if (pistol) slices else slices * 82 / 100;
-
-    for (windows) |w| {
-        if (!std.mem.eql(u8, w.name, spec.name)) continue;
-
-        from = @intFromFloat(w.from * slices);
-        to = @intFromFloat(w.to * slices);
-    }
+    const from: usize = if (pistol) slices * 3 / 10 else slices / 4;
+    const to: usize = if (pistol) slices else slices * 82 / 100;
 
     var width: Width = .{ .box = box, .xc = xc, .low = low };
 

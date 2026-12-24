@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Build and validate per-map lighting shared by all client targets."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "lighting-cache"
+HOST = ROOT / "zig-out/bake-host"
+REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
+VERSION = 1
+SAME_BAKE = {
+    "acd1ca3b61996af4a0309f51521c7b04c23e1c065cb3d3d8a51fd7be619b1555":
+        "4a7e064a224c3f398bd859b3a691805287c7e3811a4f68168436ebbb34904219",
+    "e0e69ccb81d5ebfd0b04c0e5ad86930e7a00298f41686e6e19c9f7b5108fc55d":
+        "f6cb41c7913c1700c75cb2459b502f8deae2def7922226d5583e96cc9cac8343",
+    "5bd000450bd212789d787a63f58518e8bdb9e39325ab0993802c6813c62a29ba":
+        "e311d5d4bc0db4bb14514db525f12ee185fd8347d080e6e5d88730ecdbb1e23c",
+    "0eea223adadda8512ad7920c1cb1bcbf55efd89c3b2abe5870442e345af72600":
+        "f4561a120f0a1a656631d2e788acc3c213205f30450a47f2e512d91a1e8fc4fa",
+    "55434d5102d8415f2c6b9422ded50bf8abb73400219ba4f2a2a500ded2e90f24":
+        "e74e4b25f90ea675e6d954253c00217c162d9b0d19fb16cc884b4adb3bba9bb6",
+    "38ecbb872d5e706e6ad424cec38e5291518179bfb9aef1f14d4b3d4ee3c5671a":
+        "1535645dbce61801e9a0ae890ec4490eafa6ca7d2fa0f024a874e31f38aae3f3",
+    "346d837f7a9baabdbd375491ba99eba64b575a3abc1eeac28303c105c06e168d":
+        "3f570f488de77ef066aade6d055cc818f8178d562ff96b1c6b63a1bcc67094a4",
+    "e5866375ce66f14c30ca4e08a8c101d83d380030ff1c27530925d18420ecccba":
+        "438c46d1c993acb601481046dad16eb22a3fb074c68b5181df49ed4c612ade8d",
+}
+MAPS = re.findall(r'pub const (\w+) = @import\("\1\.zig"\);', REGISTRY)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def owned(name):
+    folder = ROOT / "src/shared/maps"
+    found, queue = set(), [folder / f"{name}.zig"]
+    while queue:
+        path = queue.pop()
+        if path in found or path.name == "registry.zig" or not path.is_file():
+            continue
+        found.add(path)
+        queue.extend(folder / rel for rel in re.findall(r'@import\("([\w/]+\.zig)"\)', path.read_text()))
+
+    kits = {kit for path in found for kit in re.findall(r'"(\w+)/[^"]+\.glb"', path.read_text())}
+    for kit in kits:
+        found.update(p for p in (ROOT / "src/client/assets/props" / kit).rglob("*") if p.is_file())
+
+    return found
+
+
+def keys(maps):
+    common = hashlib.sha256(f"lighting {VERSION}".encode())
+    inputs = [
+        "tools/bake.sh", "tools/bake_stitch.py", "tools/rebake.sh", "tools/rebake.py",
+        "src/client/cover_biomes/*.zig", "src/client/baked/*.r8", "src/client/baked/*.txt",
+        "src/client/assets/props/**/*", "src/client/assets/sky/*",
+        "src/client/assets/textures/**/*", "src/client/assets/tracks/*",
+        "src/shared/maps/**/*",
+    ]
+    for folder, modules in [
+        ("client", "buildingfinish cover daysh frontier_circuit frontier_roadside groundbake lightbake matlib occlude pbrmat propao shadowbounds skyao skysh terrainlib track trackside"),
+        ("shared", "courtyard_layout floor geom jumppads map props race_route ramps terrain world"),
+    ]:
+        inputs.extend(f"src/{folder}/{name}.zig" for name in modules.split())
+
+    everyone = MAPS or maps
+    owners = {name: owned(name) | owned(name.removesuffix("_race")) for name in {*everyone, *maps}}
+    claimed = set().union(*owners.values())
+    own = {name: common.copy() for name in owners}
+    for path in sorted({p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file()}):
+        rel = path.relative_to(ROOT).as_posix()
+        if "assets/" in rel and path.suffix in {".etc", ".md", ".txt"}:
+            continue
+        entry = rel.encode() + b"\0" + digest(path).encode()
+        for name in maps:
+            if path not in claimed or path in owners[name]:
+                own[name].update(entry)
+
+    for name in maps:
+        yield name, own[name].hexdigest()
+
+
+def files(path, name):
+    probes = f"tracks/{name}.probes"
+    count = len((path / probes).read_text().strip().splitlines())
+    if not 1 <= count <= 16:
+        raise ValueError(f"{name}: invalid probe count")
+    yield probes
+    yield f"tracks/{name}.ao.png"
+    yield f"tracks/{name}.sky.png"
+    for i in range(count):
+        yield f"tracks/{name}.probe{i}.jpg"
+    for stem in (["lit", "road_lit"] if name.endswith("_race") else ["lit"]):
+        yield f"textures/{name}_{stem}.etc"
+        yield f"textures/{name}_{stem}.bin.zst"
+
+
+def checksums(path, name):
+    result = {}
+    for rel in files(path, name):
+        if not (path / rel).stat().st_size:
+            raise ValueError(f"empty lighting file: {rel}")
+        result[rel] = digest(path / rel)
+    return result
+
+
+def valid(name, key):
+    path = CACHE / name
+    try:
+        manifest = json.loads((path / "manifest.json").read_text())
+        baked = SAME_BAKE.get(manifest["key"], manifest["key"])
+
+        return baked == key and manifest["files"] == checksums(path, name)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def workers():
+    return max(1, int(os.environ.get("LIGHTING_JOBS", 3)))
+
+
+def generate(name, key):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DF_")}
+    env.setdefault("GAME_SLOTS", str(workers()))
+    env.update(PYTHON=sys.executable, LIT_SIZE="1024", DF_PROBES="9")
+    scratch = Path(os.environ.get("TMPDIR") or ROOT / ".zig-cache/lighting").resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        env.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))
+        env.update(BAKE_OUTPUT=tmp, TMPDIR=str(scratch),
+                   XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp, XDG_STATE_HOME=tmp)
+        command = ["bash", "tools/bake.sh", name, HOST, "--lighting"]
+        if not env.get("DISPLAY"):
+            command = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24 -nolisten tcp", *command]
+            env.update(LIBGL_ALWAYS_SOFTWARE="true", GALLIUM_DRIVER="llvmpipe")
+        subprocess.run(command, env=env, check=True)
+        sums = checksums(Path(tmp), name)
+        path = CACHE / name
+        path.mkdir(parents=True, exist_ok=True)
+        for rel in sums:
+            (path / rel).parent.mkdir(exist_ok=True)
+            shutil.copyfile(Path(tmp) / rel, path / rel)
+        (path / "manifest.json").write_text(json.dumps({"key": key, "files": sums}, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--list", action="store_true", help="print map names for the release matrix")
+    parser.add_argument("--map", choices=MAPS)
+    parser.add_argument("--key", action="store_true")
+    parser.add_argument("--check", action="store_true", help="fail instead of baking missing or stale files")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--zig", default="zig")
+    args = parser.parse_args()
+    if args.output:
+        args.output = args.output.resolve()
+    os.chdir(ROOT)
+    if not MAPS:
+        parser.error("no maps in the registry")
+    if args.list:
+        print(json.dumps(MAPS))
+        return
+    maps = [args.map] if args.map else MAPS
+    expected = dict(keys(maps))
+    if args.key:
+        print(*expected.values(), sep="\n")
+        return
+
+    missing = [name for name, key in expected.items() if not valid(name, key)]
+    if missing:
+        print("Lighting cache miss:", ", ".join(missing), flush=True)
+        if args.check or os.environ.get("IRONFLARE_LIGHTING_READONLY") == "1":
+            sys.exit("Run python3 tools/lighting.py on a Linux bake host or restore lighting-cache/")
+        if not sys.platform.startswith("linux"):
+            sys.exit("Generate lighting-cache/ on Linux first. See README.md.")
+        if not shutil.which("zstd"):
+            sys.exit("Lighting requires the zstd executable on PATH. Install the zstd package.")
+        if not os.environ.get("DISPLAY") and not shutil.which("xvfb-run"):
+            sys.exit("Lighting requires an X display or xvfb-run with Mesa llvmpipe")
+        # Concurrent desktop and Android builds share a single native install.
+        import fcntl
+        CACHE.mkdir(exist_ok=True)
+        with (CACHE / ".lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            missing = [name for name in missing if not valid(name, expected[name])]
+            if missing:
+                import assetdeps
+                assetdeps.ensure()
+                temporary_host = not HOST.exists()
+                try:
+                    subprocess.run([args.zig, "build", "bake-host", "-Drelease", "-p", "zig-out"], check=True)
+                    with ThreadPoolExecutor(workers()) as pool:
+                        for done in [pool.submit(generate, name, expected[name]) for name in missing]:
+                            done.result()
+                finally:
+                    if temporary_host and HOST.is_dir():
+                        shutil.rmtree(HOST)
+
+    if args.output:
+        for name in maps:
+            for rel in files(CACHE / name, name):
+                dest = args.output / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(CACHE / name / rel, dest)
+
+
+if __name__ == "__main__":
+    main()

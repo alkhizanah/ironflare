@@ -161,18 +161,10 @@ const raw_specs = [_]Spec{
 
     dmr("Marksman", 45, 0.25, 10, 0.022, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .guard = true }),
     dmr("Tapper", 38, 0.2, 20, 0.018, .{ .body = 0.17, .barrel = 0.22, .stock = 0.13, .optic = .scope2 }),
-    dmr("Hunter", 62, 0.4, 5, 0.03, .{ .body = 0.19, .barrel = 0.3, .stock = 0.16, .optic = .scope4, .mag = .none }),
 
     sniper("Longshot", 115, 1.2, 5, 2.5, 0.06, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8 }),
 
     shotgun("Scatter", 9, 11, 0.75, 6, 2.2, 0.085, .{ .body = 0.13, .barrel = 0.3, .stock = 0.12, .mag = .tube }),
-    blk: {
-        var s = shotgun("Barrel Roll", 6, 9, 0.3, 20, 3.0, 0.09, .{ .body = 0.16, .barrel = 0.2, .stock = 0.1, .mag = .drum });
-
-        s.auto = true;
-
-        break :blk s;
-    },
 
     lmg("Chatter", 20, 0.085, 100, 4.2, 0.03, .{ .body = 0.22, .height = 0.04, .barrel = 0.24, .stock = 0.14, .mag = .belt }),
     blk: {
@@ -183,7 +175,6 @@ const raw_specs = [_]Spec{
 
         break :blk s;
     },
-    lmg("Anchor", 27, 0.12, 60, 3.4, 0.024, .{ .body = 0.22, .height = 0.04, .barrel = 0.26, .stock = 0.15, .mag = .box, .optic = .scope2, .guard = true }),
 
     .{ .name = "Bazooka", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
 
@@ -208,13 +199,6 @@ const raw_specs = [_]Spec{
     dmr("Hush", 34, 0.16, 20, 0.012, .{ .body = 0.17, .barrel = 0.2, .stock = 0.15, .optic = .scope4, .mag = .curved, .irons = true }),
     sniper("Ranger", 98, 0.95, 6, 2.3, 0.05, .{ .body = 0.2, .barrel = 0.38, .stock = 0.17, .optic = .scope8 }),
     shotgun("Breacher", 8, 10, 0.4, 7, 2.5, 0.08, .{ .body = 0.14, .barrel = 0.28, .stock = 0.13, .mag = .tube }),
-    blk: {
-        var s = smg("Static", 10, 0.042, 30, 0.034, 0.0035, .{ .body = 0.12, .height = 0.034, .barrel = 0.04, .stock = 0.05, .optic = .dot });
-
-        s.range = 55;
-
-        break :blk s;
-    },
 };
 
 pub const count = specs.len;

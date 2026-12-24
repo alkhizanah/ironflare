@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "blender", "carlab"))
 sys.path.insert(0, os.environ.get("PYLIB", os.path.expanduser("~/.cache/battle/pylib")))
 
+import hall
 import studioenv
 
 W, H = 1024, 512
@@ -262,6 +263,12 @@ class Babylon:
         return (top * (1 - fv) + bot * fv) * self.gain
 
 
+class Painted(Hdri):
+    def __init__(self, img):
+        self.img = img
+        self.rot = 0
+
+
 def radiance(params, w, h, sub=1):
     x, y, z, _ = directions(w, h, sub)
 
@@ -373,8 +380,12 @@ def write_levels(levels, rng, name, folder):
         print("etcpak missing, .etc not written")
 
 
+HALL_GAIN = 1.0
+
+
 def fleet_studio():
-    room = Hdri(os.path.join(HERE, "blender", "carlab", "sketchfab_default.hdr"), 1, 0)
+    x, y, z, _ = directions(2048, 1024)
+    room = Painted(hall.radiance(x, y, z, HALL_GAIN))
     grey = room.img @ np.array([0.2126, 0.7152, 0.0722])
     room.img = grey[..., None] + 0.33 * (room.img - grey[..., None])
     room.img = room.img / (1 + room.img / 17) + 0.035
@@ -488,4 +499,5 @@ def main():
     print(name, W, H, LEVELS, "range", round(rng, 3), "rot", round(np.degrees(src.rot), 1))
 
 
-main()
+if __name__ == "__main__":
+    main()

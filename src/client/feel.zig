@@ -11,32 +11,32 @@ const Vec3 = math.Vec3;
 pub var muzzle_seen: ?Vec3 = null;
 
 pub const Tuning = struct {
-    bob_side: f32 = 0.008,
+    bob_side: f32 = 0.009,
     bob_up: f32 = 0.005,
     bob_roll: f32 = 0.015,
-    bob_yaw: f32 = 0.012,
-    sprint_bob: f32 = 1.45,
+    bob_yaw: f32 = 0.006,
+    sprint_bob: f32 = 4,
     sway_gain: f32 = 0.03,
-    sway_max: f32 = 0.1,
+    sway_max: f32 = 0.07,
     sway_hz: f32 = 3.2,
-    sway_damping: f32 = 0.5,
+    sway_damping: f32 = 0.72,
     strafe_roll: f32 = 0.075,
     strafe_shift: f32 = 0.014,
     move_hz: f32 = 4,
-    sprint_drop: f32 = 0.025,
-    sprint_in: f32 = 0.02,
+    sprint_drop: f32 = 0.045,
+    sprint_in: f32 = 0.03,
     sprint_pitch: f32 = -0.05,
-    sprint_tip: f32 = 0.25,
-    sprint_cant: f32 = 0.21,
-    sprint_rate: f32 = 7,
-    sprint_out_rate: f32 = 10,
+    sprint_tip: f32 = 0.6,
+    sprint_cant: f32 = 0.4,
+    sprint_rate: f32 = 13,
+    sprint_out_rate: f32 = 16,
     sprint_fire_hold: f32 = 0.15,
     air_lag: f32 = 0.0045,
     air_max: f32 = 0.03,
     land_dip: f32 = 0.006,
     land_max: f32 = 0.06,
     land_hz: f32 = 4.5,
-    land_damping: f32 = 0.45,
+    land_damping: f32 = 0.6,
     camera_land: f32 = 0.003,
     camera_land_max: f32 = 0.035,
     camera_hz: f32 = 3.5,
@@ -45,7 +45,7 @@ pub const Tuning = struct {
     breath_up: f32 = 0.0022,
     breath_pitch: f32 = 0.004,
     breath_rate: f32 = 1.7,
-    ads_keep: f32 = 0.07,
+    ads_keep: f32 = 0.04,
     camera_kick: f32 = 0.02,
 };
 
@@ -246,17 +246,20 @@ pub fn gun(s: State, phase: f32) Offset {
     const swing = s.stride * (1 + (t.sprint_bob - 1) * s.dash) * calm;
     const idle = (1 - s.stride) * calm;
     const breath = @sin(s.time * t.breath_rate);
-    const across = @cos(phase);
-    const bounce = -@cos(2 * phase);
+    // The hands trail each weight transfer. Keep a shared stride phase
+    // with the camera, with a smaller, delayed response at the wrists.
+    const across = @cos(phase - 0.22);
+    const bounce = -@cos(2 * phase - 0.48);
+    const follow = @cos(phase - 0.54);
 
     return .{
-        .x = across * t.bob_side * swing - s.shift.x * calm - t.sprint_in * s.sprint,
-        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
+        .x = across * t.bob_side * swing * 0.78 - s.shift.x * calm - t.sprint_in * s.sprint,
+        .y = bounce * t.bob_up * swing * 0.82 + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
         .z = -k.back,
         .rise = k.rise,
         .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
-        .yaw = -s.sway_yaw.x * calm + across * t.bob_yaw * swing,
-        .roll = across * t.bob_roll * swing + s.roll.x * calm,
+        .yaw = -s.sway_yaw.x * calm + follow * t.bob_yaw * swing * 0.58,
+        .roll = follow * t.bob_roll * swing * 0.62 + s.roll.x * calm,
         .cant = t.sprint_cant * s.sprint + k.roll,
         .tip = t.sprint_tip * s.sprint + k.yaw,
     };
@@ -267,14 +270,28 @@ pub const Camera = struct {
     roll: f32 = 0,
 };
 
-pub fn camera(s: State, phase: f32, head_bob: bool) Camera {
+pub fn camera(s: State, phase: f32, head_bob: bool, steady_aim: bool) Camera {
     const t = tuning;
-    const on: f32 = if (head_bob) s.stride * (1 - s.ads) else 0;
+    const hip = 1 - s.ads;
+    const on = if (head_bob) s.stride * hip else 0;
+    const dip = s.camera_dip.x * (if (steady_aim) hip else 1);
 
     return .{
-        .y = s.camera_dip.x - @cos(2 * phase) * t.head_bob_up * on,
+        .y = dip - @cos(2 * phase) * t.head_bob_up * on,
         .roll = @cos(phase) * t.head_bob_roll * on,
     };
+}
+
+test "aiming damps the cosmetic landing offset without changing hip or flight motion" {
+    var s: State = .{ .camera_dip = .{ .x = -0.03 }, .stride = 1 };
+    const expect = std.testing.expectApproxEqAbs;
+
+    try expect(@as(f32, -0.03), camera(s, 0, false, true).y, 0.00001);
+    s.ads = 0.5;
+    try expect(@as(f32, -0.015), camera(s, 0, false, true).y, 0.00001);
+    s.ads = 1;
+    try std.testing.expectEqual(Camera{}, camera(s, 0, true, true));
+    try expect(@as(f32, -0.03), camera(s, 0, true, false).y, 0.00001);
 }
 
 fn wrap(a: f32) f32 {

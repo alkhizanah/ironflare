@@ -18,12 +18,14 @@ const driving = @import("driving.zig");
 const thirdcam = @import("thirdcam.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const jobs = @import("jobs.zig");
 const feel = @import("feel.zig");
 const settings = @import("settings.zig");
 const haptics = @import("haptics.zig");
 const sniper = @import("sniper.zig");
 const aimhold = @import("aimhold.zig");
+const mouselook = @import("mouselook.zig");
 const aimdebug = @import("aimdebug.zig");
 
 var pieces: []const map.Piece = &.{};
@@ -87,6 +89,8 @@ pub var bots_passive = false;
 pub const Difficulty = enum { easy, normal, hard };
 
 pub var difficulty: Difficulty = .normal;
+pub var team_mode: shared.team.Mode = .ffa;
+pub var my_slot: u8 = you;
 pub var online = false;
 pub var on_kill: ?*const fn (killer: u8, victim: u8) void = null;
 pub var on_match: ?*const fn (g: *const Game, fresh: bool) void = null;
@@ -115,6 +119,33 @@ fn botSpread() f32 {
         .normal => 1,
         .hard => 0.72,
     };
+}
+
+const team = shared.team;
+var side_map: ?terrain.Map = null;
+var side_cache: team.Sides = .{};
+
+fn sideLists() *const team.Sides {
+    if (side_map == null or side_map.? != terrain.current) {
+        side_cache = team.Sides.build(world.spawns);
+        side_map = terrain.current;
+    }
+
+    return &side_cache;
+}
+
+pub fn friendly(slot: usize) bool {
+    return team_mode.active() and slot < shared.net.max_slots and team.allied(team_mode, my_slot, @intCast(slot));
+}
+
+pub fn hostileSlot(a: usize, b: usize) bool {
+    return a < shared.net.max_slots and b < shared.net.max_slots and team.hostile(team_mode, @intCast(a), @intCast(b));
+}
+
+pub fn winScore() u16 {
+    if (std.c.getenv("DF_TDMWIN")) |v| return std.fmt.parseInt(u16, std.mem.sliceTo(v, 0), 10) catch team_mode.winScore();
+
+    return team_mode.winScore();
 }
 
 fn killed(killer: u8, victim: u8) void {
@@ -231,6 +262,7 @@ pub const Explosion = struct {
     life: f32 = 0,
     total: f32 = 0,
     fire: bool = false,
+    fuel: bool = false,
 };
 
 pub const Popup = struct {
@@ -552,12 +584,19 @@ pub const View = struct {
     shoulder: Vec3 = .{},
     shoulder_distance: f32 = 0,
     shoulder_fov: f32 = 0,
+    shoulder_frame: f32 = 0,
+    shoulder_width: f32 = 82,
+    shoulder_wide: f32 = 0,
     boom_clearance: f32 = 1,
     shoulder_sight: ?Game.SightHit = null,
     flight_camera: bool = false,
 
     pub fn thirdPerson(v: View) bool {
         return v.flight_camera or thirdcam.visible(v.shoulder_distance);
+    }
+
+    fn hasSteadyAim(v: View) bool {
+        return v.steady.dot(v.steady) >= 0.25;
     }
 
     pub fn shoulderWeaponAim(v: View) ?Vec3 {
@@ -681,6 +720,7 @@ pub const Game = struct {
     tps: f32 = 0,
     tps_motion: thirdcam.Motion = .{},
     tps_clearance: f32 = 1,
+    tps_drift: thirdcam.Drift = .{},
     shoulder_aim: bool = false,
     flight_scope: bool = false,
     hp: f32 = max_hp,
@@ -705,6 +745,7 @@ pub const Game = struct {
     feed: Pool(Feed, 5) = .{},
     near_drop: ?usize = null,
     bots_off: bool = false,
+    score: [2]u16 = .{ 0, 0 },
     match_phase: shared.net.Phase = .waiting,
     match_left: f32 = 0,
     match_sync: f32 = 0,
@@ -745,7 +786,7 @@ pub const Game = struct {
             .prng = std.Random.DefaultPrng.init(seed),
             .player = movement.Player.spawn(start),
             .prev_pos = start,
-            .yaw = world.spawn_yaws[0],
+            .yaw = openView(start.add(.{ .y = movement.eye_height }), world.spawn_yaws[0]),
         };
     }
 
@@ -753,7 +794,7 @@ pub const Game = struct {
         return g.prng.random().float(f32);
     }
 
-    pub fn maxZoom(g: Game) f32 {
+    pub fn maxZoom(g: *const Game) f32 {
         const spec = g.arsenal.spec();
 
         return switch (spec.class) {
@@ -766,50 +807,50 @@ pub const Game = struct {
         };
     }
 
-    pub fn magnified(g: Game) bool {
+    pub fn magnified(g: *const Game) bool {
         return weapons.magnified(g.arsenal.spec().look.optic);
     }
 
-    fn scopeTrim(g: Game) f32 {
+    fn scopeTrim(g: *const Game) f32 {
         if (!g.magnified()) return 1;
 
         return 1 + (scope_look - 1) * g.ads;
     }
 
-    pub fn currentZoom(g: Game) f32 {
+    pub fn currentZoom(g: *const Game) f32 {
         if (!g.magnified()) return g.arsenal.spec().ads_zoom;
 
         return @min(2 + 2 * @as(f32, @floatFromInt(g.scope_level)), g.maxZoom());
     }
 
-    pub fn scopeMultiplier(g: Game) f32 {
+    pub fn scopeMultiplier(g: *const Game) f32 {
         if (!g.hasScope()) return 1;
 
         return @max(1, g.currentZoom() / 2);
     }
 
-    pub fn hasScope(g: Game) bool {
+    pub fn hasScope(g: *const Game) bool {
         return g.maxZoom() >= 2;
     }
 
-    pub fn flightAimLimited(g: Game) bool {
+    pub fn flightAimLimited(g: *const Game) bool {
         return g.player.jetpack and g.arsenal.spec().class != .sniper;
     }
 
-    pub fn zoom(g: Game) f32 {
+    pub fn zoom(g: *const Game) f32 {
         const full = if (g.hasScope()) g.currentZoom() else g.arsenal.spec().ads_zoom;
         const limit = if (g.flightAimLimited()) @min(full, 1.7) else full;
 
         return 1 + (limit - 1) * g.ads;
     }
 
-    pub fn scopeCover(g: Game) f32 {
+    pub fn scopeCover(g: *const Game) f32 {
         if (g.dead > 0 or g.arsenal.spec().class != .sniper) return 0;
 
         return sniper.cover(g.ads);
     }
 
-    pub fn sinceShot(g: Game) ?f32 {
+    pub fn sinceShot(g: *const Game) ?f32 {
         const spec = g.arsenal.spec();
 
         if (spec.class != .sniper or g.arsenal.cooldown <= 0) return null;
@@ -817,15 +858,15 @@ pub const Game = struct {
         return spec.interval - g.arsenal.cooldown;
     }
 
-    pub fn scoped(g: Game) bool {
+    pub fn scoped(g: *const Game) bool {
         return g.zooming() and g.currentZoom() >= 4;
     }
 
-    pub fn zooming(g: Game) bool {
+    pub fn zooming(g: *const Game) bool {
         return !g.flightAimLimited() and g.hasScope() and g.magnified() and g.ads > 0.85;
     }
 
-    pub fn aimSpread(g: Game) f32 {
+    pub fn aimSpread(g: *const Game) f32 {
         const moving = math.clamp01(g.player.vel.flatLength() / movement.combat_walk_speed);
 
         return weapons.spreadFor(g.arsenal.spec(), g.ads, moving, g.player.grounded);
@@ -836,8 +877,13 @@ pub const Game = struct {
 
         const s = sensitivity / g.zoom() * g.scopeTrim();
 
-        g.yaw -= dx * s;
-        g.pitch = std.math.clamp(g.pitch - dy * s, -1.5, 1.5);
+        mouselook.apply(&g.yaw, &g.pitch, dx, dy, s);
+    }
+
+    pub fn lookMouse(g: *Game, dx: f32, dy: f32, sensitivity: f32, unzoomed_fov: f32) void {
+        if (g.dead > 0) return;
+
+        mouselook.apply(&g.yaw, &g.pitch, dx, dy, mouselook.projectedGain(sensitivity, unzoomed_fov, g.zoom()));
     }
 
     pub fn turn(g: *Game, dyaw: f32, dpitch: f32) void {
@@ -988,7 +1034,7 @@ pub const Game = struct {
                     haptics.play(.launch, 0.45);
                 }
 
-                if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
+                if (dronemode.active) dronemode.tick(g) else if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
 
                 input.jump = alive and c.jump;
                 g.jump_latch = false;
@@ -1068,15 +1114,89 @@ pub const Game = struct {
         v.deaths +|= 1;
         g.bots.items[from].kills +|= 1;
 
-        if (g.match_phase == .live) killed(@intCast(from), @intCast(vi));
+        if (g.match_phase == .live) {
+            killed(@intCast(from), @intCast(vi));
+            g.scoreKill(@intCast(from), @intCast(vi));
+        }
+    }
+
+    fn scoreKill(g: *Game, killer: u8, victim: u8) void {
+        if (!team_mode.active() or online or !hostileSlot(killer, victim)) return;
+
+        g.score[team.of(killer)] += 1;
+
+        if (g.score[team.of(killer)] >= winScore() and g.match_phase == .live) {
+            g.match_phase = .results;
+            g.match_left = shared.net.results_s;
+            g.match_sync = 0;
+        }
+    }
+
+    fn sideSpawn(g: *Game, side: u8) Vec3 {
+        const list = sideLists().list(side);
+
+        if (list.len == 0) return g.spawnSpot();
+
+        var best: usize = 0;
+        var best_score: f32 = -1e9;
+
+        for (list, 0..) |si, k| {
+            const at = world.spawns[si];
+            var nearest: f32 = 1e9;
+            var crowd: f32 = 1e9;
+
+            for (g.bots.items, 0..) |o, j| {
+                if (!o.alive()) continue;
+
+                crowd = @min(crowd, o.body.pos.distance(at));
+
+                if (team.of(@intCast(j)) != side) nearest = @min(nearest, o.body.pos.distance(at));
+            }
+
+            if (g.dead <= 0) {
+                crowd = @min(crowd, g.player.pos.distance(at));
+
+                if (team.of(my_slot) != side) nearest = @min(nearest, g.player.pos.distance(at));
+            }
+
+            const blocked: f32 = if (crowd < 3) 200 else 0;
+            const score = @min(nearest, 80) + g.rand() * 14 - blocked;
+
+            if (score > best_score) {
+                best_score = score;
+                best = k;
+            }
+        }
+
+        return world.spawns[list[best]];
+    }
+
+    fn faceFoes(side: u8, at: Vec3) f32 {
+        const list = sideLists().list(1 - side);
+
+        if (list.len == 0) return 0;
+
+        var x: f32 = 0;
+        var z: f32 = 0;
+
+        for (list) |si| {
+            x += world.spawns[si].x;
+            z += world.spawns[si].z;
+        }
+
+        const n: f32 = @floatFromInt(list.len);
+
+        return std.math.atan2(x / n - at.x, z / n - at.z);
     }
 
     fn respawnBot(g: *Game, b: *Bot) void {
-        const at = g.spawnSpot();
+        const side = team.of(@intCast(bot_index(g, b)));
+        const at = if (team_mode.active()) g.sideSpawn(side) else g.spawnSpot();
         const weapon = g.botWeapon();
 
         b.body = movement.Player.spawn(at);
         b.prev = at;
+        if (team_mode.active()) b.yaw = faceFoes(side, at);
         b.hp = b.max_hp;
         b.dead = -1;
         b.weapon = weapon;
@@ -1117,7 +1237,9 @@ pub const Game = struct {
         }
     }
 
-    pub fn view(g: Game) View {
+    pub fn view(g: *const Game) View {
+        if (dronemode.view(g)) |v| return v;
+
         if (air.view(g)) |v| return v;
 
         if (driving.view(g)) |v| return v;
@@ -1137,12 +1259,13 @@ pub const Game = struct {
         var shoulder: Vec3 = .{};
         var shoulder_distance: f32 = 0;
         var shoulder_fov: f32 = 0;
+        var shoulder_frame: f32 = 0;
         var clearance: f32 = 1;
         const flight_camera = g.player.jetpack and !g.flight_scope;
         const boom = if (g.flight_scope) @min(g.tps, 1 - g.ads) else g.tps;
         if (boom > 0 and !g.racing) {
             const p = thirdcam.normal.moved(g.tps_motion);
-            const pivot_shift: Vec3 = .{ .y = p.pivot };
+            const pivot_shift: Vec3 = .{ .y = p.pivot - g.tps_drift.lag };
             // Orbit and check clearance from the upper torso. The aim ray
             // still follows player look input as the camera moves around it.
             const pivot = eye.add(pivot_shift);
@@ -1165,9 +1288,10 @@ pub const Game = struct {
 
             clearance = allowed / want;
             shoulder_distance = thirdcam.distance(@min(allowed, want * g.tps_clearance), boom);
-            shoulder_fov = p.fov_extra * shoulder_distance / want;
+            shoulder_frame = thirdcam.framed(shoulder_distance);
+            shoulder_fov = g.tps_motion.fov * shoulder_frame;
             if (shoulder_distance > 0) {
-                const bob = feel.camera(g.feel, g.bob, settings.head_bob).y * 0.35;
+                const bob = feel.camera(g.feel, g.bob, settings.head_bob, !g.player.jetpack).y * 0.35;
                 const orbit = pivot_shift.scale(thirdcam.eased(shoulder_distance / thirdcam.shown_from));
                 shoulder = orbit.add(direction.scale(shoulder_distance)).add(up.scale(bob));
             }
@@ -1190,6 +1314,9 @@ pub const Game = struct {
             .shoulder = shoulder,
             .shoulder_distance = shoulder_distance,
             .shoulder_fov = shoulder_fov,
+            .shoulder_frame = shoulder_frame,
+            .shoulder_width = thirdcam.normal.width,
+            .shoulder_wide = g.tps_motion.wide,
             .boom_clearance = clearance,
             .flight_camera = flight_camera,
         };
@@ -1206,6 +1333,8 @@ pub const Game = struct {
             return;
         }
 
+        if (dronemode.active) return dronemode.update(g, dt);
+
         g.time += dt;
 
         if (c.third) settings.third_person = !settings.third_person;
@@ -1219,9 +1348,13 @@ pub const Game = struct {
         if (g.tps > 0) {
             g.tps_motion.step(motion, dt);
             g.tps_clearance = thirdcam.recover(g.tps_clearance, v.boom_clearance, dt);
+            g.tps_drift.step(v.eye.y, dt);
+
+            if (g.player.jetpack) g.tps_drift.lag = 0;
         } else {
             g.tps_motion = .{};
             g.tps_clearance = 1;
+            g.tps_drift = .{};
         }
         g.hit_marker = @max(0, g.hit_marker - dt);
         g.hurt_flash = @max(0, g.hurt_flash - dt);
@@ -1293,7 +1426,15 @@ pub const Game = struct {
 
         const speed = g.player.vel.flatLength();
 
-        if (g.player.grounded and speed > 0.5) g.bob += dt * speed * 1.5;
+        if (g.player.grounded and speed > 0.5) {
+            // Footstep sounds, camera and wrist animation share a distance clock.
+            const forward = math.flatDir(g.yaw);
+            const along = g.player.vel.dot(forward) / speed;
+            const side = @abs(g.player.vel.x * forward.z - g.player.vel.z * forward.x) / speed;
+            const turned = g.tps > 0.5 and !g.shoulder_aim and !c.fire_down;
+            const stride = @import("locomotion.zig").strideLength(speed, if (turned) 0 else side, @max(-along, 0), g.feel.dash);
+            g.bob += dt * speed * (2 * std.math.pi) / stride;
+        }
 
         g.feel.update(.{
             .yaw = g.yaw,
@@ -1550,7 +1691,7 @@ pub const Game = struct {
     }
 
     pub fn shotView(seen: View) View {
-        if (seen.steady.length() < 0.5) return seen;
+        if (!seen.hasSteadyAim()) return seen;
 
         const right = seen.steady.cross(math.up).normalize();
 
@@ -1564,7 +1705,7 @@ pub const Game = struct {
         if (seen.shoulder_distance > 0 and (spec.fire == .hitscan or spec.fire == .rocket) and spec.range > 0) {
             const origin = seen.eye.add(seen.shoulder);
             const sight = g.sightHit(origin, seen.forward, spec.range, true);
-            if (aimFromEye(seen, sight.distance)) |forward| {
+            if (thirdcam.aimFromEye(seen.shoulder, seen.forward, sight.distance)) |forward| {
                 v.forward = forward;
                 v.right = forward.cross(math.up).normalize();
                 v.up = v.right.cross(forward);
@@ -1694,7 +1835,7 @@ pub const Game = struct {
         g.melee_state.shake = @max(g.melee_state.shake, near * near * (1.2 + radius * 0.25));
     }
 
-    pub fn meleeShake(g: Game) [2]f32 {
+    pub fn meleeShake(g: *const Game) [2]f32 {
         const k = if (aimdebug.force_shake > 0) aimdebug.force_shake else g.melee_state.shake;
 
         return .{ @sin(g.time * 53) * k * 0.025, @sin(g.time * 41 + 1.3) * k * 0.025 };
@@ -1706,7 +1847,14 @@ pub const Game = struct {
         haptics.play(.kill, 1);
     }
 
-    pub fn meleeBlocking(g: Game) bool {
+    pub fn confirmHit(g: *Game) void {
+        if (g.hit_kill and g.hit_marker > 0) return;
+
+        g.hit_marker = 0.15;
+        g.hit_kill = false;
+    }
+
+    pub fn meleeBlocking(g: *const Game) bool {
         return g.melee_state.block >= 0;
     }
 
@@ -2165,13 +2313,6 @@ pub const Game = struct {
         return @min(@max(b.hp, b.max_hp), 400);
     }
 
-    fn aimFromEye(v: View, distance: f32) ?Vec3 {
-        const target = v.shoulder.add(v.forward.scale(distance));
-
-        // The camera can see geometry behind the player.
-        return if (target.dot(v.forward) > 0.1) target.normalize() else null;
-    }
-
     const SightHit = struct { distance: f32, enemy: bool = false };
 
     fn sightHit(g: *const Game, origin: Vec3, forward: Vec3, range: f32, aircraft: bool) SightHit {
@@ -2193,11 +2334,13 @@ pub const Game = struct {
         if (g.dead > 0 or spec.fire == .melee or spec.range <= 0) return false;
 
         const sight = v.shoulder_sight orelse {
-            return g.sightHit(v.eye, v.forward, spec.range, false).enemy;
+            const forward = if (v.hasSteadyAim()) v.steady else v.forward;
+
+            return g.sightHit(v.eye, forward, spec.range, false).enemy;
         };
         if (!sight.enemy) return false;
 
-        const forward = aimFromEye(v, sight.distance) orelse return false;
+        const forward = thirdcam.aimFromEye(v.shoulder, v.forward, sight.distance) orelse return false;
 
         return g.sightHit(v.eye, forward, spec.range, true).enemy;
     }
@@ -2218,7 +2361,7 @@ pub const Game = struct {
         var reach = limit;
 
         for (g.bots.items, 0..) |b, i| {
-            if (!b.alive()) continue;
+            if (!b.alive() or friendly(i)) continue;
 
             const base = b.body.pos;
             const parts = [_]struct { y: f32, r: f32, zone: weapons.Zone }{
@@ -2243,13 +2386,19 @@ pub const Game = struct {
 
         if (!b.alive()) return;
 
+        if (friendly(index)) {
+            if (amount < 1e5) return;
+
+            b.hp = 0;
+            b.dead = 0;
+            b.anim = 0;
+            b.deaths +|= 1;
+
+            return;
+        }
+
         if (b.remote) {
             if (net_hit) |send| send(index, amount, at, head, splash_hit);
-
-            b.flash = 0.12;
-            g.hit_marker = 0.15;
-            g.hit_kill = false;
-            g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
 
             return;
         }
@@ -2272,7 +2421,10 @@ pub const Game = struct {
         g.hit_kill = true;
         haptics.play(.kill, 1);
 
-        if (g.match_phase == .live) killed(you, @intCast(index));
+        if (g.match_phase == .live) {
+            killed(you, @intCast(index));
+            g.scoreKill(you, @intCast(index));
+        }
     }
 
     fn hurt(g: *Game, amount: f32, from: Vec3) void {
@@ -2304,6 +2456,7 @@ pub const Game = struct {
             if (g.hit_by < g.bots.items.len) {
                 g.bots.items[g.hit_by].kills +|= 1;
                 killed(g.hit_by, you);
+                g.scoreKill(g.hit_by, you);
             } else {
                 killed(nobody, you);
             }
@@ -2944,6 +3097,18 @@ pub const Game = struct {
             count += 1;
         }
 
+        var by_team: [2][shared.net.max_slots]shared.botmind.Other = undefined;
+        var n_team: [2]usize = .{ 0, 0 };
+
+        if (team_mode.active()) {
+            for (others[0..count]) |o| {
+                const side = team.of(o.slot);
+
+                by_team[side][n_team[side]] = o;
+                n_team[side] += 1;
+            }
+        }
+
         for (&g.bots.items, 0..) |*b, bot_i| {
             if (!b.active) continue;
 
@@ -3018,7 +3183,7 @@ pub const Game = struct {
             if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
-            const me: shared.botmind.Me = .{
+            var me: shared.botmind.Me = .{
                 .slot = @intCast(bot_i),
                 .pos = b.body.pos,
                 .eye = b.body.eye(),
@@ -3033,7 +3198,17 @@ pub const Game = struct {
                 .hubs = hubs[0..hub_count],
             };
 
-            b.mind.update(me, others[0..count], pieces, g.prng.random(), dt);
+            const side = team.of(@intCast(bot_i));
+            var sight_list: []const shared.botmind.Other = others[0..count];
+            var mate_list: []const shared.botmind.Other = &.{};
+
+            if (team_mode.active()) {
+                sight_list = by_team[1 - side][0..n_team[1 - side]];
+                mate_list = by_team[side][0..n_team[side]];
+            }
+
+            me.mates = mate_list;
+            b.mind.update(me, sight_list, pieces, g.prng.random(), dt);
             b.foe = b.mind.foe;
 
             const target = g.foeAt(b.foe);
@@ -3047,7 +3222,7 @@ pub const Game = struct {
             var input: movement.Input = .{};
             const chase = b.mind.chase();
             const chase_at = if (chase) |c| g.foeAt(c) else null;
-            const field = if (chase_at != null and (!los or dist > 24) and b.mind.trusts(chase.?, chase_at.?)) chases.get(chase.?, shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
+            const field = if (chase_at != null and (!los or dist > 24) and b.mind.trusts(chase.?, chase_at.?)) chases.get(chase.?, shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (b.mind.escort()) |mate| (if (g.foeAt(mate)) |at| chases.get(mate, shared.nav.goalFor(at.sub(.{ .y = movement.height / 2 })), nav_frame) else null) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
             const route = if (field) |f| f.toward(b.body.pos, 2) else null;
 
             b.mark_t += dt;
@@ -3077,7 +3252,7 @@ pub const Game = struct {
                 if (g.playerSees(b.body.center())) {
                     b.mark_t -= 1;
                 } else {
-                    const spot = g.spawnSpot();
+                    const spot = if (team_mode.active()) g.sideSpawn(team.of(@intCast(bot_i))) else g.spawnSpot();
 
                     b.body = movement.Player.spawn(spot);
                     b.prev = spot;
@@ -3478,6 +3653,40 @@ pub const Game = struct {
         }
     }
 
+    pub fn openView(eye: Vec3, wanted: f32) f32 {
+        const enough = 12;
+        const ahead = viewReach(eye, wanted);
+
+        if (ahead >= enough) return wanted;
+
+        var best = wanted;
+        var reach = ahead;
+
+        for (1..16) |i| {
+            const yaw = wanted + tau * @as(f32, @floatFromInt(i)) / 16;
+            const seen = viewReach(eye, yaw);
+
+            if (seen <= reach) continue;
+
+            best = yaw;
+            reach = seen;
+        }
+
+        return best;
+    }
+
+    fn viewReach(eye: Vec3, yaw: f32) f32 {
+        var least: f32 = 60;
+
+        for ([_]f32{ -0.35, 0, 0.35 }) |off| {
+            const hit = movement.raycast(pieces, eye, math.flatDir(yaw + off), 60) orelse continue;
+
+            least = @min(least, hit.t);
+        }
+
+        return least;
+    }
+
     fn spawnSpot(g: *Game) Vec3 {
         var at: Vec3 = g.player.pos;
         var found = false;
@@ -3514,6 +3723,26 @@ pub const Game = struct {
         const d = to.length();
 
         return d < 90 and movement.raycast(pieces, eye, to.scale(1 / @max(d, 0.01)), d - 0.5) == null;
+    }
+
+    fn spawnTeamBot(g: *Game, index: usize) void {
+        const side = team.of(@intCast(index));
+        const at = g.sideSpawn(side);
+        const weapon = g.botWeapon();
+        const hp = 100 * botToughness();
+
+        g.bots.items[index] = .{
+            .active = true,
+            .body = movement.Player.spawn(at),
+            .prev = at,
+            .yaw = faceFoes(side, at),
+            .hp = hp,
+            .max_hp = hp,
+            .weapon = weapon,
+            .mag = weapons.specs[weapon].mag,
+            .fire_cd = 1 + g.rand(),
+            .anim = g.rand() * 3,
+        };
     }
 
     fn spawnBot(g: *Game) void {
@@ -3572,7 +3801,7 @@ pub const Game = struct {
         g.match_sync -= dt;
 
         if (g.match_phase == .live) {
-            if (g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
+            if (!team_mode.active() and g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
 
             if (g.match_left <= 0) {
                 g.match_phase = .results;
@@ -3602,7 +3831,21 @@ pub const Game = struct {
         g.banner = 0;
         g.banner_kind = .none;
 
-        for (0..shared.net.offline_bots) |_| g.spawnBot();
+        g.score = .{ 0, 0 };
+        my_slot = you;
+
+        if (team_mode.active()) {
+            const size: usize = team_mode.size();
+            const mine = team.of(you);
+
+            for (0..2) |side| {
+                const count = if (side == mine) size - 1 else size;
+
+                for (0..count) |k| g.spawnTeamBot(k * 2 + side);
+            }
+        } else {
+            for (0..shared.net.offline_bots) |_| g.spawnBot();
+        }
 
         g.respawn();
 
@@ -3611,9 +3854,32 @@ pub const Game = struct {
 
     pub fn respawn(g: *Game) void {
         var best: usize = 0;
-        var best_score: f32 = -1;
+        var best_score: f32 = -1e9;
+        const mine = team.of(my_slot);
+        const list = if (team_mode.active()) sideLists().list(mine) else &[_]u16{};
 
-        for (world.spawns, 0..) |s, i| {
+        if (list.len > 0) {
+            for (list) |i| {
+                var nearest: f32 = 1e9;
+
+                var crowd: f32 = 1e9;
+
+                for (g.bots.items, 0..) |d, j| {
+                    if (!d.alive()) continue;
+
+                    crowd = @min(crowd, d.body.pos.distance(world.spawns[i]));
+
+                    if (team.of(@intCast(j)) != mine) nearest = @min(nearest, d.body.pos.distance(world.spawns[i]));
+                }
+
+                nearest = @min(nearest, 80) + g.rand() * 14 - @as(f32, if (crowd < 3) 200 else 0);
+
+                if (nearest > best_score) {
+                    best_score = nearest;
+                    best = i;
+                }
+            }
+        } else for (world.spawns, 0..) |s, i| {
             var nearest: f32 = 1e9;
 
             for (g.bots.items) |d| {
@@ -3631,7 +3897,7 @@ pub const Game = struct {
         g.step_offset = 0;
         g.jump_latch = false;
         g.jetpack_latch = false;
-        g.yaw = world.spawn_yaws[best];
+        g.yaw = openView(g.player.eye(), world.spawn_yaws[best]);
         g.pitch = 0;
         g.recoil = 0;
         g.recoil_yaw = 0;

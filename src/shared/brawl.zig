@@ -96,18 +96,14 @@ const gun_table = [_]Gun{
     .{ .name = "Marksman", .damage = 19, .interval = 0.55, .mag = 10, .spare = 20, .reload = 2.3, .spread = 0.012, .range = 60, .wobble = 0.16, .rarity = 2.5 },
     .{ .name = "Tapper", .damage = 15, .interval = 0.42, .mag = 20, .spare = 20, .reload = 2.2, .spread = 0.016, .range = 55, .wobble = 0.12, .rarity = 2.5 },
     .{ .name = "Hush", .damage = 14, .interval = 0.4, .mag = 20, .spare = 20, .reload = 2.2, .spread = 0.014, .range = 55, .wobble = 0.11, .rarity = 2.5 },
-    .{ .name = "Hunter", .damage = 27, .interval = 0.85, .mag = 5, .spare = 15, .reload = 2.4, .spread = 0.01, .range = 60, .wobble = 0.2, .rarity = 2 },
     .{ .name = "Longshot", .damage = 44, .interval = 1.4, .mag = 5, .spare = 10, .reload = 2.8, .spread = 0.008, .range = 70, .wobble = 0.26, .rarity = 1.4 },
     .{ .name = "Ranger", .damage = 38, .interval = 1.15, .mag = 6, .spare = 12, .reload = 2.6, .spread = 0.009, .range = 70, .wobble = 0.24, .rarity = 1.4 },
     .{ .name = "Farsight", .damage = 60, .interval = 0.9, .mag = 1, .spare = 6, .reload = 2, .spread = 0.006, .range = 70, .wobble = 0.3, .rarity = 1 },
     .{ .name = "Scatter", .damage = 4.4, .interval = 0.85, .mag = 6, .spare = 18, .reload = 2.4, .spread = 0.085, .range = 20, .wobble = 0.24, .rarity = 4, .pellets = 9 },
     .{ .name = "Breacher", .damage = 3.8, .interval = 0.55, .mag = 7, .spare = 21, .reload = 2.6, .spread = 0.075, .range = 20, .wobble = 0.2, .rarity = 3, .pellets = 8 },
-    .{ .name = "Barrel Roll", .damage = 3, .interval = 0.32, .mag = 20, .spare = 20, .reload = 3, .spread = 0.09, .range = 18, .wobble = 0.14, .rarity = 2, .pellets = 6 },
     .{ .name = "Chatter", .damage = 4.4, .interval = 0.095, .mag = 100, .spare = 100, .reload = 3.5, .spread = 0.06, .range = 45, .wobble = 0.045, .rarity = 2 },
-    .{ .name = "Anchor", .damage = 6.4, .interval = 0.14, .mag = 60, .spare = 60, .reload = 3.2, .spread = 0.045, .range = 50, .wobble = 0.06, .rarity = 2 },
     .{ .name = "Spinner", .damage = 3, .interval = 0.06, .mag = 150, .spare = 150, .reload = 3.5, .spread = 0.065, .range = 40, .wobble = 0.03, .rarity = 1, .spinup = 0.7 },
     .{ .name = "Bazooka", .damage = 60, .interval = 0.9, .mag = 1, .spare = 3, .reload = 2.4, .spread = 0, .range = 60, .wobble = 0.5, .rarity = 0.8, .pose = .shoulder, .rocket = true },
-    .{ .name = "Static", .damage = 3.3, .interval = 0.07, .mag = 30, .spare = 60, .reload = 1.5, .spread = 0.048, .range = 26, .wobble = 0.028, .rarity = 6, .pose = .hand },
 };
 
 pub const gun_count = gun_table.len;

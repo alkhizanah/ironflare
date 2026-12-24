@@ -9,11 +9,25 @@ on:
         default: "0"
 
 jobs:
+  lighting:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/lighting.yml
+
   macos:
+    needs: lighting
+    if: "!cancelled() && (needs.lighting.result == 'success' || needs.lighting.result == 'skipped')"
+    env:
+      IRONFLARE_LIGHTING_READONLY: "1"
     runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lighting-*
+          path: lighting-cache
+          merge-multiple: true
 
       - uses: mlugg/setup-zig@v2
         with:

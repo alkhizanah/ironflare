@@ -14,7 +14,7 @@ Everything that makes the first-person gun move lives in three small files:
 
 - **Visual only.** Nothing here touches `Game.view()`, so shots, tracers and aim assist use the same eye and direction as before. The camera dip and head bob are applied in `render.camera`, after the aim has been taken.
 - **Frame-rate independent.** Smoothing uses `1 - exp(-dt * rate)`, and springs (`feel.Spring`) are stepped in fixed 1/240 s slices, so 30, 60 and 120 FPS look the same.
-- **Aiming stays steady.** Every offset is multiplied by `calm = 1 - (1 - ads_keep) * ads`. At full ADS only 7% of the motion is left, and sprinting is off.
+- **Aiming stays steady.** Every offset is multiplied by `calm = 1 - (1 - ads_keep) * ads`. At full ADS only 4% of the motion is left, and sprinting is off.
 - **Cheap.** A few springs and sin/cos per frame, no allocations. Reload parts reuse meshes already on the GPU.
 
 ## How the motion is built
@@ -30,9 +30,9 @@ Everything that makes the first-person gun move lives in three small files:
 `render.moved` applies them in that order: the gun turns around its grip, then around the eye, then slides.
 
 - **Walk bob:** a figure 8. `x = cos(phase)` and `y = -cos(2 * phase)`, so the gun dips at each footstep and swings side to side once per two steps. `phase` is `g.bob`, which also drives footsteps in `audio.zig` (one step every pi), so sound and bob stay in sync. Sprinting multiplies the bob by `sprint_bob`.
-- **Look sway:** the turn speed (rad/s) times `sway_gain`, clamped to `sway_max`, is the target for an under-damped spring (`sway_hz`, `sway_damping`). The gun lags behind fast turns and springs back with a small overshoot. This is the main weight cue.
+- **Look sway:** the turn speed (rad/s) times `sway_gain`, clamped to `sway_max`, is the target for an under-damped spring (`sway_hz`, `sway_damping`). The gun lags behind fast turns and settles with barely any overshoot. This is the main weight cue.
 - **Strafe tilt:** sideways speed rolls the gun toward the move (`strafe_roll`) and slides it the other way (`strafe_shift`).
-- **Sprint pose:** blended in by speed above walk speed, only when moving forward on the ground and not aiming. The gun drops, moves toward the centre and cants (`sprint_*`). Firing blends it out (`sprint_out_rate`, about 300 ms) into the aimed hip pose and holds it off for the recoil hold plus `sprint_fire_hold`; it comes back at `sprint_rate` after the last shot.
+- **Sprint pose:** blended in by speed above walk speed, only when moving forward on the ground and not aiming. The gun drops, moves toward the centre and cants (`sprint_*`). Firing blends it out (`sprint_out_rate`, about 190 ms) into the aimed hip pose and holds it off for the recoil hold plus `sprint_fire_hold`; it comes back at `sprint_rate` after the last shot.
 - **Jump and landing:** in the air the gun lags vertical speed (`air_lag`). On landing the `lift` spring gets a downward kick sized by fall speed (`land_dip` per m/s, capped at `land_max`), and the camera gets a smaller dip (`camera_land`, capped at `camera_land_max`).
 - **Breathing:** a slow sine on height and pitch while standing still.
 - **Head bob:** off by default (Settings, Gameplay, "Head bob"). When on, the camera moves up and down by `head_bob_up` with a tiny roll. The landing dip is always on.
@@ -43,21 +43,21 @@ All values are in `feel.Tuning`. Distances are metres, angles radians, frequenci
 
 | Name | Value | Effect |
 | --- | --- | --- |
-| `bob_side` / `bob_up` | 0.011 / 0.007 | walk bob size |
-| `bob_roll` / `bob_yaw` | 0.022 / 0.012 | walk bob rotation |
-| `sprint_bob` | 1.9 | bob multiplier at full sprint |
-| `sway_gain` / `sway_max` | 0.03 / 0.1 | lag per rad/s of turning, and its limit |
-| `sway_hz` / `sway_damping` | 3.2 / 0.5 | sway spring: lower damping, more overshoot |
+| `bob_side` / `bob_up` | 0.009 / 0.005 | walk bob size |
+| `bob_roll` / `bob_yaw` | 0.015 / 0.006 | walk bob rotation |
+| `sprint_bob` | 4 | bob multiplier at full sprint |
+| `sway_gain` / `sway_max` | 0.03 / 0.07 | lag per rad/s of turning, and its limit |
+| `sway_hz` / `sway_damping` | 3.2 / 0.72 | sway spring: lower damping, more overshoot |
 | `strafe_roll` / `strafe_shift` | 0.075 / 0.014 | strafe tilt |
-| `sprint_drop` / `sprint_in` | 0.025 / 0.02 | sprint pose slide |
-| `sprint_pitch` / `sprint_tip` / `sprint_cant` | -0.05 / 0.38 / 0.32 | sprint pose turn |
-| `sprint_rate` / `sprint_out_rate` / `sprint_fire_hold` | 7 / 10 / 0.15 | blend in, blend out on fire, extra seconds held after the last shot |
+| `sprint_drop` / `sprint_in` | 0.045 / 0.03 | sprint pose slide |
+| `sprint_pitch` / `sprint_tip` / `sprint_cant` | -0.05 / 0.6 / 0.4 | sprint pose turn |
+| `sprint_rate` / `sprint_out_rate` / `sprint_fire_hold` | 13 / 16 / 0.15 | blend in, blend out on fire, extra seconds held after the last shot |
 | `air_lag` / `air_max` | 0.0045 / 0.03 | gun lag in the air |
 | `land_dip` / `land_max` | 0.006 / 0.06 | gun dip per m/s of fall |
 | `camera_land` / `camera_land_max` | 0.003 / 0.035 | camera dip per m/s of fall |
 | `head_bob_up` / `head_bob_roll` | 0.012 / 0.0035 | head bob when the setting is on |
 | `breath_up` / `breath_pitch` / `breath_rate` | 0.0022 / 0.004 / 1.7 | idle breathing |
-| `ads_keep` | 0.07 | share of motion left while aiming |
+| `ads_keep` | 0.04 | share of motion left while aiming |
 
 To try values quickly, edit the defaults and rebuild; nothing else needs to change.
 
@@ -125,6 +125,21 @@ The viewmodel has its own 54 degree projection (`gfx.viewmodelProjection`), wide
 | `pistol_reach` | 0.1 | pistols sit a little further out |
 
 The target is a rifle entering from the lower-right corner, the barrel reaching toward the centre (about 40 to 45% of the screen width), the sight just below and right of the crosshair. The `DF_VMREACH`, `DF_VMDOWN`, `DF_VMYAW` and `DF_PREACH` environment variables override these for quick tests.
+
+### Hands
+
+Hands are pose-baked models, `characters/vmhand_<pose>.glb`, one per grip shape. `tools/blender/characters/vmhandposes.py` places each palm against a proxy of the held part and closes every finger until it touches.
+
+| Pose | Used for |
+| --- | --- |
+| `grip_r`, `grip_low_r` | right hand on a rifle or launcher grip |
+| `pistol_r`, `cup_l` | two-hand pistol hold |
+| `guard_l`, `guard_liner` | support hand, thumb forward, on a wide or slim handguard (`Hold.slim`) |
+| `vgrip_l` | support hand on a vertical grip or magwell |
+| `mag_l` | off-hand on a magazine |
+| `fist_r` | blades |
+
+`vmhands.binds` holds each pose's wrist, forearm and seam direction from the same recipe, so re-exporting a pose means updating its row. The author's forearm direction should match the one the arm solver reaches in game, or the cuff stretches. Shoulders and elbows are `neutral`, `brace` and `tucked` in `render.viewHandWithStance`.
 
 ## Controls
 

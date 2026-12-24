@@ -105,7 +105,7 @@ pub const table = [_]api.Info{
     .{ .file = "alpine/cannon.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -4.471, 0.000, -1.391 }, .max = .{ 4.471, 4.022, 1.391 } },
     .{ .file = "alpine/flood.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.920, 0.000, -0.844 }, .max = .{ 0.920, 6.087, 0.844 } },
     .{ .file = "alpine/pylon.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -1.980, 0.000, -1.000 }, .max = .{ 1.980, 9.680, 1.000 } },
-    .{ .file = "alpine/rope.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -1.841, 0.000, -6.000 }, .max = .{ 1.841, 0.462, 6.000 } },
+    .{ .file = "alpine/rope.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -1.844, -0.594, -5.997 }, .max = .{ 1.844, 0.593, 5.997 } },
     .{ .file = "alpine/chair.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.999, 0.000, -0.599 }, .max = .{ 0.999, 3.947, 0.599 } },
     .{ .file = "alpine/gondola.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.800, 0.000, -0.813 }, .max = .{ 0.800, 4.553, 0.813 } },
     .{ .file = "alpine/tow.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.970, 0.000, -0.826 }, .max = .{ 0.970, 2.740, 0.826 } },

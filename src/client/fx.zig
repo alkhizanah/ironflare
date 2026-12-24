@@ -5,10 +5,12 @@ const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
+const waterfx = @import("waterfx.zig");
 const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
 const speedfx = @import("speedfx.zig");
+const dronemodels = @import("dronemodels.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -50,9 +52,13 @@ pub const View = struct {
 
 pub const Fx = struct {
     soft: rl.Texture2D,
+    plumes: rl.Texture2D,
+    billow: rl.Texture2D,
+    mist: rl.Texture2D,
 
     pub fn init() Fx {
         const n = 64;
+        const noise = @import("nitrofx.zig").valueNoise;
         var img = rl.GenImageColor(n, n, .{ .r = 255, .g = 255, .b = 255, .a = 0 });
         var y: c_int = 0;
 
@@ -63,7 +69,7 @@ pub const Fx = struct {
                 const dx = (@as(f32, @floatFromInt(x)) + 0.5) / n * 2 - 1;
                 const dy = (@as(f32, @floatFromInt(y)) + 0.5) / n * 2 - 1;
                 const d = @sqrt(dx * dx + dy * dy);
-                const wob = 0.86 + 0.14 * @sin(std.math.atan2(dy, dx) * 5 + d * 9);
+                const wob = 0.74 + 0.26 * (0.65 * noise((dx + 1) * 2, (dy + 1) * 2, 4) + 0.35 * noise((dx + 1) * 4.5, (dy + 1) * 4.5, 9));
                 const a = std.math.clamp(1 - d / wob, 0, 1);
 
                 rl.ImageDrawPixel(&img, x, y, .{ .r = 255, .g = 255, .b = 255, .a = @intFromFloat(a * a * (3 - 2 * a) * 255) });
@@ -75,29 +81,53 @@ pub const Fx = struct {
         rl.UnloadImage(img);
         rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_BILINEAR);
 
-        return .{ .soft = tex };
+        // A second falloff for fire and soot. Bake the broken edge on
+        // the CPU once so the particle pass still samples a single texture.
+        var cloud = rl.GenImageColor(n, n, rl.BLANK);
+        defer rl.UnloadImage(cloud);
+        for (0..n) |j| {
+            for (0..n) |i| {
+                const u = (@as(f32, @floatFromInt(i)) + 0.5) / n;
+                const v = (@as(f32, @floatFromInt(j)) + 0.5) / n;
+                const dx = u * 2 - 1;
+                const dy = v * 2 - 1;
+                const radial = @sqrt(dx * dx + dy * dy);
+                const grain = 0.52 * noise(u * 6, v * 6, 6) + 0.31 * noise(u * 13, v * 13, 13) + 0.17 * noise(u * 29, v * 29, 29);
+                const edge = std.math.clamp((0.35 + 0.63 * grain - radial) * 3.8, 0, 1);
+                const density = edge * edge * (3 - 2 * edge) * (0.40 + 0.6 * grain);
+                rl.ImageDrawPixel(&cloud, @intCast(i), @intCast(j), .{ .r = 255, .g = 255, .b = 255, .a = byte(density) });
+            }
+        }
+        const billow = rl.LoadTextureFromImage(cloud);
+        rl.SetTextureFilter(billow, rl.TEXTURE_FILTER_BILINEAR);
+        return .{ .soft = tex, .plumes = makePlumes(), .billow = billow, .mist = makeMist() };
     }
 
-    pub fn flash(fx: Fx, v: View, g: game_mod.Game) void {
+    pub fn flash(fx: Fx, v: View, g: *const game_mod.Game) void {
         flashAt(fx, v, g);
         muzzleSmoke(fx, v, g);
     }
 
-    pub fn draw(fx: Fx, r: *gfx.Renderer, g: game_mod.Game, v: View) void {
+    pub fn draw(fx: Fx, r: *gfx.Renderer, g: *const game_mod.Game, v: View) void {
         if (r.phase == .shadow) return;
 
+        setAir(r.environment.id);
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlDisableDepthMask();
         rlgl.rlDisableBackfaceCulling();
 
         rl.BeginBlendMode(rl.BLEND_ALPHA);
 
-        for (g.explosions.items) |e| {
+        var blast = fx;
+        blast.soft = fx.billow;
+        for (g.explosions.items) |raw| {
+            const e = surfaced(raw);
+
             if (!e.active or e.radius < 0.6) continue;
 
-            smoke(fx, v, e, r.sun_dir);
+            smoke(blast, v, e, r.sun_dir);
 
-            if (rocket_smoke) debris(fx, v, e);
+            if (rocket_smoke) debris(blast, v, e);
         }
 
         if (rocket_smoke) {
@@ -114,12 +144,16 @@ pub const Fx = struct {
 
         if (g.racing) launchSmoke(fx, v);
 
-        if (shared.terrain.current == .desert) motes(fx, v, g.time);
+        if (shared.terrain.current == .desert and dust_wet == 1) motes(fx, v, g.time);
+
+        if (!g.racing) drawPlumes(fx, v, g.time);
 
         rl.EndBlendMode();
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
 
-        for (g.explosions.items) |e| {
+        for (g.explosions.items) |raw| {
+            const e = surfaced(raw);
+
             if (!e.active) continue;
 
             if (e.radius < 0.6) {
@@ -128,7 +162,7 @@ pub const Fx = struct {
                 continue;
             }
 
-            fire(fx, v, e);
+            fire(blast, v, e);
         }
 
         for (g.vehicles, 0..) |car, i| {
@@ -138,7 +172,7 @@ pub const Fx = struct {
         }
 
         if (!g.racing) {
-            for (jets[0..jet_count], 0..) |jet, i| plume(fx, v, jet, g.time + @as(f32, @floatFromInt(i)) * 0.3);
+            for (jets[0..jet_count]) |jet| plumeGlow(fx, v, jet);
         }
 
         for (g.tracers.items) |t| {
@@ -147,8 +181,8 @@ pub const Fx = struct {
             tracer(fx, v, t);
         }
 
-        for (g.impacts.items) |im| {
-            if (!im.active) continue;
+        for (g.impacts.items, 0..) |im, index| {
+            if (!im.active or waterfx.wetHit(index) != null) continue;
 
             hit(fx, v, im);
         }
@@ -195,31 +229,152 @@ pub const Fx = struct {
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();
     }
+
+    pub fn droneParts(fx: Fx, r: *gfx.Renderer, v: View) void {
+        if (r.phase == .shadow) return;
+
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlDisableDepthMask();
+        rlgl.rlDisableBackfaceCulling();
+        rl.BeginBlendMode(rl.BLEND_ALPHA);
+        propDiscs(fx, v);
+        rl.EndBlendMode();
+        rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+        armGlow(fx, v);
+        rl.EndBlendMode();
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlEnableDepthMask();
+        rlgl.rlEnableBackfaceCulling();
+    }
 };
 
-fn plume(fx: Fx, v: View, jet: Jet, time: f32) void {
+// Build a small, cyclic sheet once. The shock cells stay locked to the
+// nozzle while the hot shear layer rolls downstream. No particle history.
+const plume_frames = 12;
+const plume_width = 32;
+const plume_height = 96;
+
+fn byte(x: f32) u8 {
+    return @intFromFloat(std.math.clamp(x, 0, 1) * 255 + 0.5);
+}
+
+fn makePlumes() rl.Texture2D {
+    var img = rl.GenImageColor(plume_frames * plume_width, plume_height, rl.BLANK);
+    defer rl.UnloadImage(img);
+    for (0..plume_frames) |frame| {
+        const phase = @as(f32, @floatFromInt(frame)) * (std.math.tau / @as(f32, plume_frames));
+        for (0..plume_height) |j| {
+            const t = (@as(f32, @floatFromInt(j)) + 0.5) / plume_height;
+            const tail = 1 - t;
+            const roll = @sin(22 * t - phase) + 0.46 * @sin(47 * t - 2 * phase + 1.7);
+            const axis = t * t * (0.19 * roll + 0.12 * @sin(11 * t - phase));
+            const shock = @cos(t * (32 + 19 * t) + 0.16 * roll);
+            const radius = 0.40 * (1 - 0.62 * t) * (0.86 + 0.14 * @min(1, t * 9)) + 0.05 * shock * tail;
+            for (0..plume_width) |i| {
+                const x = (@as(f32, @floatFromInt(i)) + 0.5) * (2.0 / @as(f32, plume_width)) - 1;
+                const ripple = @sin(15 * x + 38 * t - phase * 2) * @sin(7 * x - 17 * t + phase);
+                const r = @abs(x - axis + t * 0.115 * ripple) / radius;
+                const beam = @max(0, 1 - r * r);
+                const hot = std.math.clamp(beam * (0.92 - 1.3 * t + 0.19 * shock) + t * 0.22 * ripple, 0, 1);
+                const blue = @max(0, 1 - t * 4.7);
+                const edge = @max(0, 1 - @abs(x) * 1.1);
+                const wisps = @max(0, 1 - r * 0.65 + t * (0.29 * roll + 0.21 * ripple));
+                const root = std.math.clamp(t * 26 - (1 - beam) * 0.6, 0, 1);
+                const alpha = (beam * 0.72 + wisps * 0.44) * tail * @sqrt(tail) * @min(1, edge * 2.2) * root;
+                rl.ImageDrawPixel(&img, @intCast(frame * plume_width + i), @intCast(j), .{
+                    .r = byte(1 - blue * (0.84 - hot * 0.48)),
+                    .g = byte(0.25 + hot * 0.72 + blue * 0.24),
+                    .b = byte(0.035 + hot * hot * 0.64 + blue),
+                    .a = byte(alpha),
+                });
+            }
+        }
+    }
+    const texture = rl.LoadTextureFromImage(img);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
+    return texture;
+}
+
+// Give the plume a visible colour even against a sunlit wall. All packs
+// share this texture and batch. The additive pass only supplies the bloom.
+fn surfaced(e: anytype) @TypeOf(e) {
+    var shown = e;
+
+    if (e.active) if (shared.terrain.waterSurface(e.pos.x, e.pos.z)) |level| {
+        shown.pos.y = @max(e.pos.y, level);
+    };
+
+    return shown;
+}
+
+fn makeMist() rl.Texture2D {
+    const n = 64;
+    var image = rl.GenImageColor(n, n, rl.BLANK);
+    defer rl.UnloadImage(image);
+
+    for (0..n) |j| {
+        for (0..n) |i| {
+            const u = (@as(f32, @floatFromInt(i)) + 0.5) / n * 2 - 1;
+            const v = (@as(f32, @floatFromInt(j)) + 0.5) / n * 2 - 1;
+            const m = @import("nitrofx.zig").mistAt(u, v);
+            const shade = byte(m[1]);
+
+            rl.ImageDrawPixel(&image, @intCast(i), @intCast(j), .{ .r = shade, .g = shade, .b = shade, .a = byte(m[0]) });
+        }
+    }
+
+    const texture = rl.LoadTextureFromImage(image);
+
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
+
+    return texture;
+}
+
+fn drawPlumes(fx: Fx, v: View, time: f32) void {
+    if (jet_count == 0) return;
+    rlgl.rlSetTexture(fx.plumes.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    for (jets[0..jet_count], 0..) |jet, index| {
+        const normal = jet.down.cross(v.eye.sub(jet.at));
+        const side = if (normal.dot(normal) < 0.0001) jet.side else normal.normalize();
+        for ([_]f32{ -1, 1 }) |sign| {
+            const clock = time * 32 + sign * 2 + @as(f32, @floatFromInt(index)) * 5;
+            const frame = @floor(@mod(clock, @as(f32, plume_frames)));
+            const u = (frame + 0.5 / @as(f32, plume_width)) / plume_frames;
+            const end_u = (frame + 1 - 0.5 / @as(f32, plume_width)) / plume_frames;
+            const root = jet.at.add(jet.side.scale(sign * 0.150));
+            const scale = jet.thrust * (0.97 + 0.055 * @sin(clock) + 0.035 * @sin(clock * 1.63));
+            const tip = root.add(jet.down.scale(0.18 + 0.91 * scale)).add(jet.side.scale(0.035 * sign * scale));
+            const mouth = root.sub(jet.down.scale(0.075));
+            const a = mouth.sub(side.scale(0.117));
+            const b = mouth.add(side.scale(0.117));
+            const c = tip.add(side.scale(0.115));
+            const d = tip.sub(side.scale(0.115));
+            rlgl.rlColor4ub(255, 255, 255, byte(jet.thrust));
+            rlgl.rlTexCoord2f(u, 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(a.x, a.y, a.z);
+            rlgl.rlTexCoord2f(end_u, 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(b.x, b.y, b.z);
+            rlgl.rlTexCoord2f(end_u, 1 - 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(c.x, c.y, c.z);
+            rlgl.rlTexCoord2f(u, 1 - 0.5 / @as(f32, plume_height));
+            rlgl.rlVertex3f(d.x, d.y, d.z);
+        }
+    }
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+}
+
+fn plumeGlow(fx: Fx, v: View, jet: Jet) void {
     for ([_]f32{ -1, 1 }) |sign| {
         const start = jet.at.add(jet.side.scale(sign * 0.150));
-        const flicker = 0.94 + 0.045 * @sin(time * 43 + sign * 2) + 0.035 * @sin(time * 67);
-        const reach = (0.26 + 1.0 * jet.thrust) * flicker;
-        const end = start.add(jet.down.scale(reach)).add(jet.side.scale(sign * 0.05));
-
-        ribbon(fx, v, start, end, 0.155, 0.24, .{ 234, 129, 17 }, 0.58 * jet.thrust, 0);
-        ribbon(fx, v, start, start.lerp(end, 0.65), 0.085, 0.055, .{ 255, 197, 49 }, 0.70 * jet.thrust, 0);
-        sprite(fx, v, start.add(jet.down.scale(0.045)), 0.12, .{ 255, 229, 130 }, 0.58 * jet.thrust);
-
-        for (0..3) |k| {
-            const particle: f32 = @floatFromInt(k);
-            const age = @mod(time * 3.3 + particle / 3 + sign * 0.07, 1);
-            const taper = @sin(age * std.math.pi);
-            const at = start.lerp(end, age).add(jet.side.scale(taper * @sin(time * 17 + particle * 5) * 0.066));
-
-            sprite(fx, v, at, 0.105 - 0.065 * age, .{ 251, 176, 36 }, taper * 0.58 * jet.thrust);
-        }
+        const end = start.add(jet.down.scale(0.16 + 0.60 * jet.thrust));
+        ribbon(fx, v, start, end, 0.17, 0.2, .{ 255, 126, 42 }, 0.22 * jet.thrust, 0);
+        sprite(fx, v, start.add(jet.down.scale(0.033)), 0.17, .{ 96, 160, 255 }, 0.42 * jet.thrust);
     }
 }
 
-fn exhaust(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
+fn exhaust(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle) void {
     if (!car.boosting) return;
 
     const s = car.spec();
@@ -240,7 +395,7 @@ fn exhaust(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void 
     }
 }
 
-fn nitro(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
+fn nitro(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle) void {
     const s = car.spec();
     const basis = vehicleart.bodyBasis(car);
     const alpha = g.accumulator / shared.movement.dt;
@@ -332,6 +487,52 @@ fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     rlgl.rlSetTexture(0);
 }
 
+fn propDiscs(fx: Fx, v: View) void {
+    for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
+        var discs: [4]dronemodels.Prop = undefined;
+        const n = dronemodels.props(d, &discs);
+        const rx = d.b.x;
+        const rz = d.b.z;
+
+        for (discs[0..n]) |p| {
+            const a = p.at.sub(rx.scale(p.r)).sub(rz.scale(p.r));
+            const b = p.at.add(rx.scale(p.r)).sub(rz.scale(p.r));
+            const c = p.at.add(rx.scale(p.r)).add(rz.scale(p.r));
+            const e = p.at.sub(rx.scale(p.r)).add(rz.scale(p.r));
+
+            rlgl.rlSetTexture(fx.soft.id);
+            rlgl.rlBegin(rlgl.RL_QUADS);
+            rlgl.rlColor4ub(52, 54, 58, 60);
+            rlgl.rlTexCoord2f(0, 1);
+            rlgl.rlVertex3f(a.x, a.y, a.z);
+            rlgl.rlTexCoord2f(1, 1);
+            rlgl.rlVertex3f(b.x, b.y, b.z);
+            rlgl.rlTexCoord2f(1, 0);
+            rlgl.rlVertex3f(c.x, c.y, c.z);
+            rlgl.rlTexCoord2f(0, 0);
+            rlgl.rlVertex3f(e.x, e.y, e.z);
+            rlgl.rlEnd();
+            rlgl.rlSetTexture(0);
+        }
+    }
+
+    _ = v;
+}
+
+fn armGlow(fx: Fx, v: View) void {
+    for (dronemodels.drawn[0..dronemodels.drawn_count]) |d| {
+        var spots: [4]Vec3 = undefined;
+        const n = dronemodels.strips(d, &spots);
+        var k: usize = 0;
+
+        while (k + 1 < n) : (k += 2) {
+            streak(fx, v, spots[k], spots[k + 1], 0.03, .{ 60, 225, 255 }, 0.85);
+        }
+    }
+
+    dronemodels.drawn_count = 0;
+}
+
 fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor: f32) void {
     const reach = size * 0.5 * v.up.y;
 
@@ -384,13 +585,28 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
     const t = 1 - e.life / e.total;
     const seed = e.pos.x * 0.37 + e.pos.z * 0.61;
     const r = e.radius;
+    // Secondary fuel vents overlap. Only the initial pressure wave gets
+    // a flash, a dust ring and fragments.
+    if (e.fuel) {
+        for (0..8) |k| {
+            const fk: f32 = @floatFromInt(k + 80);
+            const d = dir(seed, fk);
+            const u = std.math.clamp((t - 0.18 * hash(seed, fk + 1)) * 1.24, 0, 1);
+            const heat = 4 * u * (1 - u);
+            const spread = r * (0.06 + 0.1 * u);
+            const at = e.pos.add(.{ .x = d.x * spread, .y = r * (0.13 * u * u - 0.055), .z = d.z * spread });
+            const tip = at.add(.{ .x = d.x * 0.26, .y = r * (0.24 + (0.41 + 0.32 * @abs(d.y)) * heat), .z = d.z * 0.26 });
+            ribbon(fx, v, at, tip, r * 0.35 * heat, r * 0.055 * heat, ramp(0.23 + 0.69 * u), 0.50 * heat, 0);
+        }
+        return;
+    }
     const burn = @min(1, t / 0.55);
     const floor = @max(shared.terrain.height(e.pos.x, e.pos.z) + 0.1, e.pos.y - 0.5);
 
     if (t < 0.12) {
-        const size = r * (2.2 + t * 10);
+        const size = r * (1.3 + t * 12);
 
-        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * 0.9, floor);
+        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * (1 - t / 0.12) * 0.82, floor);
     }
 
     if (burn < 1) {
@@ -404,7 +620,7 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
             const lt = @min(1, burn / life);
             const size = r * (0.55 + hash(seed, fk + 3.3) * 0.5) * (0.6 + lt * 0.9) * (1 - lt * lt * 0.7);
 
-            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(lt), (1 - lt) * 0.95, floor);
+            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(0.13 + 0.87 * lt), (1 - lt) * 0.44, floor);
         }
     }
 
@@ -414,9 +630,11 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
             const d = dir(seed, fk);
             const st = t / 0.6;
             const speed = r * (2.2 + hash(seed, fk) * 1.6);
-            const at = e.pos.add(d.scale(speed * st)).add(.{ .y = -6 * st * st * 0.6 });
-
-            sprite(fx, v, at, 0.09 + r * 0.03, .{ 255, 200, 120 }, (1 - st) * 1.2);
+            const travel = d.scale(speed);
+            const at = e.pos.add(travel.scale(st)).add(.{ .y = -4.9 * st * st });
+            if (at.y < floor) continue;
+            const tail = at.sub(travel.add(.{ .y = -9.8 * st }).scale(@min(st, 0.028)));
+            streak(fx, v, at, tail, 0.045 + r * 0.008, ramp(0.1 + st * 0.64), (1 - st) * 1.2);
         }
     }
 
@@ -432,14 +650,33 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
     }
 }
 
+var air: [3]f32 = @splat(1);
+var dust_wet: f32 = 1;
+
+pub fn setAir(id: shared.environment.Id) void {
+    air = switch (id) {
+        .midday => .{ 1, 1, 1 },
+        .dawn => .{ 0.82, 0.76, 0.8 },
+        .golden_hour => .{ 0.88, 0.77, 0.7 },
+        .overcast => .{ 0.72, 0.73, 0.75 },
+        .rainy => .{ 0.55, 0.58, 0.62 },
+        .moonlight => .{ 0.5, 0.56, 0.66 },
+        .aurora => .{ 0.42, 0.55, 0.59 },
+        .galaxy => .{ 0.42, 0.47, 0.58 },
+    };
+    dust_wet = if (id == .rainy) 0.4 else 1;
+}
+
+pub fn inAir(col: [3]f32) [3]f32 {
+    return .{ col[0] * air[0], col[1] * air[1], col[2] * air[2] };
+}
+
 pub fn dustColor() [3]f32 {
     return switch (shared.terrain.current) {
-        .alpine, .alpine_race => .{ 201, 211, 218 },
-        .islands, .islands_race, .coast, .coast_race => .{ 195, 184, 160 },
-        .forest, .forest_race, .japan, .japan_race => .{ 146, 138, 113 },
-        .lab, .lab_race, .construction, .construction_race => .{ 172, 167, 153 },
-        .scifi => .{ 111, 117, 127 },
-        .racing, .highway_race => .{ 152, 150, 140 },
+        .alpine => .{ 201, 211, 218 },
+        .islands => .{ 195, 184, 160 },
+        .forest, .forest_race, .japan => .{ 146, 138, 113 },
+        .construction => .{ 172, 167, 153 },
         else => .{ 191, 164, 131 },
     };
 }
@@ -449,9 +686,19 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
     const seed = e.pos.x * 0.71 + e.pos.z * 0.29 + 3;
     const r = e.radius;
 
-    if (t < 0.12) return;
+    if (e.fuel) {
+        const alpha = t * (1 - t);
+        for (0..4) |k| {
+            const d = dir(seed, @floatFromInt(k));
+            const at = e.pos.add(d.scale(r * 0.23)).add(.{ .y = r * (0.16 + 1.25 * t) });
+            const size = r * (0.42 + 0.68 * t);
+            sprite(fx, v, at, size, inAir(.{ 54, 48, 43 }), alpha * 1.8 * nearFade(v, at, size));
+        }
+        return;
+    }
+    if (t < 0.045) return;
 
-    const st = (t - 0.12) / 0.88;
+    const st = (t - 0.045) / 0.955;
 
     for (0..12) |k| {
         const fk: f32 = @floatFromInt(k);
@@ -464,11 +711,11 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
         // the lower soot stays warm while the dissipating edge picks up skylight.
         const shade = 55 + 20 * st + 22 * @max(0, d.dot(sun));
 
-        sprite(fx, v, at, size, .{ shade, shade * (0.94 + 0.04 * st), shade * (0.89 + 0.13 * st) }, (1 - st) * (1 - st) * 0.62 * @min(1, st * 6) * nearFade(v, at, size));
+        sprite(fx, v, at, size, inAir(.{ shade, shade * (0.94 + 0.04 * st), shade * (0.89 + 0.13 * st) }), (1 - st) * (1 - st) * 0.46 * @min(1, st * 6) * nearFade(v, at, size));
     }
 
     if (st < 0.6) {
-        const dust_tint = dustColor();
+        const dust_tint = inAir(dustColor());
 
         for (0..14) |k| {
             const fk: f32 = @floatFromInt(k);
@@ -477,7 +724,7 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion, sun: Vec3) void {
             const at = e.pos.add(.{ .x = @cos(a) * rr, .y = 0.25, .z = @sin(a) * rr });
             const k2 = st / 0.6;
 
-            sprite(fx, v, at, r * 0.7 * (0.6 + k2), dust_tint, (1 - k2) * 0.45 * nearFade(v, at, r * 0.7 * (0.6 + k2)));
+            sprite(fx, v, at, r * 0.7 * (0.6 + k2), dust_tint, @min(1, st * 15) * (1 - k2) * 0.45 * dust_wet * nearFade(v, at, r * 0.7 * (0.6 + k2)));
         }
     }
 }
@@ -504,18 +751,19 @@ fn trail(fx: Fx, v: View, t: game_mod.Trail) void {
     const a = waft(t.a, age_a);
     const b = waft(t.b, age_b);
     const shade = 232 - @min(1, age_b / t.total) * 50;
-    const col: [3]f32 = .{ shade, shade * 0.98, shade * 0.94 };
+    const col = inAir(.{ shade, shade * 0.98, shade * 0.94 });
     const wa = trailWidth(age_a);
     const wb = trailWidth(age_b);
     const alpha_b = trailAlpha(age_b, t.total) * nearFade(v, b, wb);
     const span = b.sub(a);
     const len = span.length();
 
-    ribbon(fx, v, a, b, wa, wb, col, trailAlpha(age_a, t.total) * nearFade(v, a, wa), alpha_b);
-
     if (len < 1e-3) return;
 
     const facing = @abs(span.scale(1 / len).dot(v.eye.sub(b).normalize()));
+    const broad = std.math.clamp((0.97 - facing) / 0.22, 0, 1);
+
+    ribbon(fx, v, a, b, wa, wb, col, trailAlpha(age_a, t.total) * nearFade(v, a, wa) * broad, alpha_b * broad);
 
     if (facing > 0.7) sprite(fx, v, b, wb * 1.4, col, alpha_b * 0.6 * (facing - 0.7) / 0.3);
 }
@@ -572,7 +820,7 @@ fn puffSmoke(fx: Fx, v: View, p: game_mod.Puff) void {
 
     const alpha = (1 - k) * (1 - k) * 0.92 * std.math.clamp(age * 14, 0, 1) * nearFade(v, p.pos, size);
     const seed = p.vel.x * 3.1 + p.total * 17.3;
-    const col: [3]f32 = .{ p.shade, p.shade * 0.97, p.shade * 0.92 };
+    const col = inAir(.{ p.shade, p.shade * 0.97, p.shade * 0.92 });
 
     sprite(fx, v, p.pos, size, col, alpha);
 
@@ -589,7 +837,7 @@ fn puffSmoke(fx: Fx, v: View, p: game_mod.Puff) void {
 
 var shot_at: f32 = -10;
 
-fn muzzleSmoke(fx: Fx, v: View, g: game_mod.Game) void {
+fn muzzleSmoke(fx: Fx, v: View, g: *const game_mod.Game) void {
     const a = g.arsenal;
     const spec = a.spec();
 
@@ -616,7 +864,7 @@ fn muzzleSmoke(fx: Fx, v: View, g: game_mod.Game) void {
             const reach = (0.05 + fi * 0.07) * (0.4 + b * 1.6);
             const at = m.add(f.scale(reach)).add(v.up.scale(b * 0.06 * fi)).add(v.right.scale((hash(3, fi) - 0.5) * 0.06 * b));
 
-            sprite(fx, v, at, (0.08 + fi * 0.05) * (0.6 + b * 1.4), .{ 112, 108, 102 }, (1 - b) * (1 - b) * 0.7);
+            sprite(fx, v, at, (0.08 + fi * 0.05) * (0.6 + b * 1.4), inAir(.{ 112, 108, 102 }), (1 - b) * (1 - b) * 0.7);
         }
     }
 
@@ -627,7 +875,7 @@ fn muzzleSmoke(fx: Fx, v: View, g: game_mod.Game) void {
         const curl = @sin(t * 9 + fi * 2.1) * 0.012 * (1 + fi);
         const at = m.add(v.up.scale(rise)).add(v.right.scale(curl)).add(f.scale(0.01 * fi));
 
-        sprite(fx, v, at, 0.05 + w * 0.08 + fi * 0.02, .{ 168, 164, 158 }, 0.55 * (1 - t) * std.math.clamp(t * 8, 0, 1));
+        sprite(fx, v, at, 0.05 + w * 0.08 + fi * 0.02, inAir(.{ 168, 164, 158 }), 0.55 * (1 - t) * std.math.clamp(t * 8, 0, 1));
     }
 
     rl.EndBlendMode();
@@ -789,23 +1037,70 @@ fn motes(fx: Fx, v: View, time: f32) void {
         const d = at.sub(v.eye).length();
         const fade = std.math.clamp(1 - d / (box * 0.5), 0, 1) * std.math.clamp((d - 0.8) / 1.5, 0, 1);
 
-        sprite(fx, v, at, 0.035 + hash(fi, 6) * 0.04, .{ 236, 218, 180 }, fade * 0.45);
+        sprite(fx, v, at, 0.035 + hash(fi, 6) * 0.04, inAir(.{ 236, 218, 180 }), fade * 0.45);
     }
 }
 
 fn launchSmoke(fx: Fx, v: View) void {
-    for (speedfeel.puffs) |p| {
-        const shape = speedfeel.puffShape(p) orelse continue;
+    rlgl.rlSetTexture(fx.mist.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
 
-        sprite(fx, v, shape.at, shape.size, .{ 214, 210, 204 }, shape.alpha);
+    for (speedfeel.puffs, 0..) |p, i| {
+        const shape = speedfeel.puffShape(p) orelse continue;
+        const across = p.along.cross(shape.at.sub(v.eye)).normalize();
+        const side = if (across.dot(v.up) < 0) across.neg() else across;
+        const half = [2]Vec3{ p.along.scale(shape.length * 0.5), side.scale(shape.width * 0.5) };
+        const col = inAir(.{ 214, 210, 204 });
+        const near: f32 = if (i % 4 < 2) 0 else 1;
+        const low: f32 = if (i % 3 == 0) 0 else 1;
+        const a = shape.at.sub(half[0]).sub(half[1]);
+        const b = shape.at.add(half[0]).sub(half[1]);
+        const c = shape.at.add(half[0]).add(half[1]);
+        const d = shape.at.sub(half[0]).add(half[1]);
+
+        rlgl.rlColor4ub(@intFromFloat(@min(255, col[0])), @intFromFloat(@min(255, col[1])), @intFromFloat(@min(255, col[2])), byte(shape.alpha));
+        rlgl.rlTexCoord2f(near, low);
+        rlgl.rlVertex3f(a.x, a.y, a.z);
+        rlgl.rlTexCoord2f(1 - near, low);
+        rlgl.rlVertex3f(b.x, b.y, b.z);
+        rlgl.rlTexCoord2f(1 - near, 1 - low);
+        rlgl.rlVertex3f(c.x, c.y, c.z);
+        rlgl.rlTexCoord2f(near, 1 - low);
+        rlgl.rlVertex3f(d.x, d.y, d.z);
     }
+
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
 }
 
-pub fn dust(fx: Fx, v: View, g: game_mod.Game) void {
-    const tint = dustColor();
+pub fn drawnOut(eye: Vec3, up: Vec3, at: Vec3, along: Vec3, length: f32, width: f32) [2]Vec3 {
+    const ray = at.sub(eye).normalize();
+    const flat = along.sub(ray.scale(along.dot(ray)));
+    const reach = flat.length();
+    const axis = (if (reach > 0.02) flat else up.sub(ray.scale(up.dot(ray)))).normalize();
+    const across = ray.cross(axis);
+    const flip: f32 = if (across.dot(up) < 0) -0.5 else 0.5;
 
-    for (g.impacts.items) |im| {
+    return .{ axis.scale(@max(reach * length, width) * 0.5), across.scale(width * flip) };
+}
+
+pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
+    const tint = inAir(dustColor());
+
+    for (g.impacts.items, 0..) |im, index| {
         if (!im.active) continue;
+        if (waterfx.wetHit(index)) |contact| {
+            const t = shared.math.clamp01((contact.initial_life - im.life) / 0.23);
+            if (t >= 1) continue;
+            const at = Vec3{ .x = im.pos.x, .y = contact.level, .z = im.pos.z };
+            // Reuse the dust batch for a short, translucent fan of mist.
+            const drift = dir(im.seed * 59, 0).scale(0.035 + 0.15 * t);
+            const tip = at.add(.{ .x = drift.x, .y = 0.58 * t * (1 - t), .z = drift.z });
+
+            sprite(fx, v, tip, 0.105 + 0.13 * t, inAir(.{ 184, 216, 224 }), (1 - t) * 0.52);
+
+            continue;
+        }
 
         const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
         const seed = im.seed * 53.0;
@@ -815,14 +1110,14 @@ pub fn dust(fx: Fx, v: View, g: game_mod.Game) void {
             const d = dir(seed, fi);
             const at = im.pos.add(d.scale(0.12 + age * 0.35)).add(.{ .y = age * 0.4 });
 
-            sprite(fx, v, at, 0.22 + age * 0.55, tint, (1 - age) * (1 - age) * 0.5);
+            sprite(fx, v, at, 0.22 + age * 0.55, tint, (1 - age) * (1 - age) * 0.5 * dust_wet);
         }
 
         sprite(fx, v, im.pos, 0.16, .{ 28, 26, 24 }, (1 - age * age) * 0.85);
     }
 }
 
-pub fn flashAt(fx: Fx, v: View, g: game_mod.Game) void {
+pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
     if (g.arsenal.flash <= 0 or (g.scoped() and !g.arsenal.spec().look.irons)) return;
 
     rlgl.rlDrawRenderBatchActive();
@@ -845,7 +1140,9 @@ pub fn flashAt(fx: Fx, v: View, g: game_mod.Game) void {
         const ang = fi * 1.5708 + hash(seed, fi) * 0.6;
         const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
 
-        streak(fx, v, m.add(f.scale(0.03)), m.add(f.scale(0.05)).add(out.scale(0.1 * s)), 0.04, .{ 255, 200, 110 }, 0.7);
+        const reach = 0.06 + hash(seed, fi + 7) * 0.09;
+
+        ribbon(fx, v, m.add(f.scale(0.03)), m.add(f.scale(0.09)).add(out.scale(reach * s)), 0.055, 0.004, .{ 255, 184, 92 }, 0.75, 0);
     }
 
     rl.EndBlendMode();

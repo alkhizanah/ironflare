@@ -20,4 +20,8 @@ for f in "$out"/*.ao; do
     if [ -d "$dest" ]; then cp "$f" "$dest/${name#*.}"; fi
 done
 
+if [ "$map" = islands ] && ls "$out"/islands.*.ao > /dev/null 2>&1; then
+    PYTHONPATH=$(ls -d .zig-cache/asset-python/cpython-*/ | head -1) python3 tools/blender/islandkit/open_shade.py src/client/assets/props/islands
+fi
+
 echo "$(ls "$out"/*.ao 2>/dev/null | wc -l) files baked for $map"

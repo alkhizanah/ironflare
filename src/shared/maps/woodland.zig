@@ -29,7 +29,7 @@ pub fn rootY(x: f32, z: f32, half: f32, scale: f32) f32 {
     return @min(api.terrain.height(x, z), ground) - 0.17 * scale;
 }
 
-pub fn populate(b: *api.Builder, half: f32, spacing: f32, species: Species, density: *const fn (f32, f32) f32) void {
+pub fn populate(b: *api.Builder, half: f32, spacing: f32, species: Species, density: *const fn (f32, f32) f32, thin: f32) void {
     var rng: api.Rng = .{ .state = 0x776f_6f64_6c61_6e64 };
     var x = -half;
     while (x + spacing <= half) : (x += spacing) {
@@ -55,11 +55,13 @@ pub fn populate(b: *api.Builder, half: f32, spacing: f32, species: Species, dens
             else
                 species.conifer;
             const scale = rng.range(0.85, 1.32) * (0.87 + cover * 0.29);
+            const yaw = rng.range(0, std.math.tau);
+            if (cover < 0.12 + thin) continue;
             // Decorative hillside coverage leaves the authored course colliders intact.
             b.scenery.append(b.gpa, .{
                 .kind = kind,
                 .pos = api.vec(px, rootY(px, pz, half, scale), pz),
-                .yaw = rng.range(0, std.math.tau),
+                .yaw = yaw,
                 .scale = scale * api.props.info(kind).scale,
             }) catch return;
         }

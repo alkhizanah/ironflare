@@ -54,9 +54,11 @@ pub const Racer = struct {
     crashes: u16 = 0,
     astray: f32 = 0,
     airborne: f32 = 0,
+    around: bool = false,
 };
 
 pub const respawn_time: f32 = 2.5;
+pub const respawn_speed: f32 = 12;
 pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
 pub const sunk_depth: f32 = 1.5;
@@ -161,9 +163,19 @@ pub const State = struct {
         const reach = route.reachAt(t, pr);
         const side = @abs(pr.lateral);
 
-        if (reach <= 0 or side > reach + far_off) return;
+        if (reach <= 0) {
+            racer.around = true;
+
+            return;
+        }
+
+        if (side <= reach) racer.around = false;
+
+        if (side > reach + far_off) return;
 
         if (side > reach + escape_margin) {
+            if (racer.around) return;
+
             s.escapes += 1;
             std.log.warn("race wall escape: slot {d} at {d:.0} m, {d:.1} m past the wall, pos {d:.1} {d:.1} {d:.1}", .{ slot, pr.distance, side - reach, car.pos.x, car.pos.y, car.pos.z });
             s.putBack(racer, car, slot, pr);
@@ -597,8 +609,9 @@ fn resetCar(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
     car.occupied = occupied;
     car.racing = true;
     vehicle.settle(car, world.pieces);
+    car.speed = respawn_speed;
     racer.reset_cooldown = 2;
-    racer.lock = 0.6;
+    racer.lock = 0.25;
     racer.wrong_time = 0;
     racer.wrong_way = false;
     racer.resets += 1;
@@ -617,7 +630,7 @@ fn cross(state: *State, cars: []vehicle.Vehicle, g: route.Gate, sign: f32) void 
 }
 
 test "ordered gates reject shortcuts and reverse crossings" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 1 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -642,7 +655,7 @@ test "ordered gates reject shortcuts and reverse crossings" {
 }
 
 test "manual reset keeps the last valid gate" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -662,7 +675,7 @@ test "manual reset keeps the last valid gate" {
 }
 
 test "sustained reverse travel raises wrong way" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -685,7 +698,7 @@ test "sustained reverse travel raises wrong way" {
 }
 
 test "all gates complete a lap and finish the player" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 1 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -703,7 +716,7 @@ test "all gates complete a lap and finish the player" {
 }
 
 test "a crash respawns at the last gate after the respawn time" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;
@@ -728,7 +741,7 @@ test "a crash respawns at the last gate after the respawn time" {
 }
 
 test "grid starts behind the line with the player last" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     const state = State.init(.{});
 
@@ -737,7 +750,7 @@ test "grid starts behind the line with the player last" {
 }
 
 test "a lapped car ahead on the road does not lead the race" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{});
     state.phase = .running;
@@ -769,8 +782,49 @@ test {
     _ = @import("raceroom.zig");
 }
 
+test "a car that drives around the end of a barrier is not a wall escape" {
+    const before = terrain.current;
+
+    defer {
+        terrain.current = before;
+        route.load(route.current());
+    }
+
+    terrain.current = .desert_race;
+    route.load(route.current());
+
+    const t = &route.track;
+    var open: usize = 0;
+
+    while (open + 1 < t.count and !(t.samples[open].reach_left == 0 and t.samples[open + 1].reach_left > 0)) open += 1;
+
+    try std.testing.expect(open + 1 < t.count);
+
+    var s: State = .{};
+    var car = vehicle.spawn(0, t.samples[open].pos, 0);
+    const beyond = -(t.samples[open + 1].reach_left + 4);
+
+    for (0..3) |k| {
+        const at = t.samples[open + k];
+
+        car.pos = at.pos.add(at.right.scale(beyond));
+        s.fence(&s.racers[0], &car, 0);
+    }
+
+    try std.testing.expectEqual(@as(u16, 0), s.escapes);
+
+    const walled = t.samples[open + 2];
+
+    car.pos = walled.pos.add(walled.right.scale(-2));
+    s.fence(&s.racers[0], &car, 0);
+    car.pos = walled.pos.add(walled.right.scale(beyond));
+    s.fence(&s.racers[0], &car, 0);
+
+    try std.testing.expectEqual(@as(u16, 1), s.escapes);
+}
+
 test "a car stranded off the track is put back on it facing forward" {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     var state = State.init(.{ .laps = 2 });
     var cars: [racer_count]vehicle.Vehicle = undefined;

@@ -81,26 +81,28 @@ ARROWS Choose    ENTER Select    ESC Back
 
 Only the active input family appears in the footer: keyboard keys, gamepad glyphs or touch labels. Touch targets retain the existing physical-size scaling and safe-area insets.
 
-The car picker uses the same card language, not a second visual theme. Car choices filter out every `.bike` entry rather than relying on asset names. Every Racing race, including the Highway development route, offers every current car kind. Racing never reads a Combat map's vehicle list; Combat maps may now contain bikes only. The picker shows no speed or acceleration figures because every racer shares one handling profile, and does not load a second set of vehicle art merely for a menu preview.
+Race Setup has separate car and bike tabs. Each preview shows the model’s specialty and its unboosted paved top speed on the same scale as the race HUD. Combat spawn lists do not restrict the race roster.
 
 ## Race rules
 
-### Shared handling
+### Vehicle handling
 
-Every car and bike races on one profile, `vehicle.racing_handling` in `src/shared/vehicle.zig`; only collision size follows the model. A vehicle uses it while `Vehicle.racing` is set (race start and race resets). Combat maps keep the per-vehicle figures.
+Each model has a race setup in `src/shared/racetune.zig`. The order is checked against the vehicle specs at compile time. Players, server simulation and bots use the same setup when `Vehicle.racing` is set. Combat keeps its own handling. Bots scale the shared route plan by the grip and braking available to their vehicle.
+
+Run `zig test -lc -O ReleaseFast --dep shared -Mroot=tools/race_roster.zig -Mshared=src/shared/root.zig` to compare the roster. Each RUN row gives the model index, seconds to 20 m/s, stopping distance from 30 m/s in metres, degrees turned after 0.25 s at a starting speed of 24 m/s, and the extra m/s gained with nitro over the same interval. LAP rows give the faster of two solo hard-bot laps in seconds. A reset fails the run.
 
 | Value | Setting |
 | --- | --- |
-| Top speed, acceleration, brake | 34 m/s, 15 m/s², 15 m/s²; boost comes from the nitro tiers |
-| Steering | input is a share of the tightest turn the speed allows (`yawLimit`), up to 115% of lateral grip 1.05 g (gravity 22) |
-| Stability | the nose is pulled toward the travel direction when sliding without the handbrake |
-| Handbrake drift | holds 20° of slip, steer into it up to 32°, counter-steer down to 9°; 3 m/s² plus slide scrub 0.35 m/s² per m/s |
-| Cornering past the grip limit | up to 6 m/s², from 95% to 115% of lateral grip |
-| Off road | top speed x0.6, slowing at 12 m/s² |
+| Top speed | 53.7–60.3 m/s before boost, up to 1.30 times that with nitro. The HUD scales km/h by 1.53 |
+| Acceleration and braking | Launch assistance fades to zero at 34 m/s. Each model has its own sustained thrust, nitro thrust and braking deceleration |
+| Steering | Input requests a share of the tightest turn available at the current speed. Grip and yaw response vary by model |
+| Stability | The nose is pulled toward the travel direction when sliding without the handbrake |
+| Handbrake drift | Base slip target of 0.25–0.50 radians adjusted by up to 0.10 radians with steering |
+| Off road | 55–80% of paved top speed, with dirt bikes retaining the most speed |
 | Walls | glancing hits keep the tangential speed, lose 1.2% per m/s of impact (max 35%) once and turn the car along the wall; bikes fall above 25 m/s into a wall; a pinned car is eased free after 0.5 s |
 | Landing | a crooked landing (not a stunt) turns the nose 75% toward travel |
-| Collision mass, curb climb | equal, 0.36 m |
-| Bike lean | into the turn, up to 0.59 rad (34°), 0.2 rad at low speed, eased at 2.2 rad/s |
+| Collision mass, curb climb | Relative mass varies from 0.79 to 1.18. All models climb 0.36 m |
+| Bike lean | The lean follows lateral acceleration with a response rate specific to each bike |
 
 Player input is shaped per device in `src/shared/steering.zig`; bots feed the sim directly.
 
@@ -112,7 +114,7 @@ Player input is shaped per device in `src/shared/steering.zig`; bots feed the si
 
 Wall assist steers away from a barrier the vehicle is about to reach. The chase camera follows heading blended 60% toward travel, looks slightly into turns and recentres 0.7 s after the last look input. `DF_LAB=1 zig test src/shared/handlinglab.zig -lc` prints the handling measurements and casual-driver laps.
 
-Hits scrub speed by the same rules for everyone and bikes still fall. `zig build test-net` checks that all vehicles lap T6 within 1.5% with the same driver, and that a casual keyboard driver laps it without spinning, falling or resetting.
+Lap balance is track-specific. Compare cars and bikes within their own class on both Frontier and Forest Camp. The CSL Hommage favors tight corners while the Venom F5 trades braking distance for speed on long straights.
 
 ### Grid and countdown
 
@@ -234,25 +236,16 @@ camera, sound and input).
 
 ### Nitro
 
-Boost is a tap, not a hold. It runs until the bar is empty or the driver brakes. Two taps within
-0.32 s are a double tap, also while yellow or blue is already burning. Every key press is queued, so
-a tap shorter than a simulation step is not lost. The numbers are the
-same for every car and bike.
+Tap once to start nitro. Braking cancels boost. Each tier multiplies the vehicle’s top speed and applies its base thrust times the model’s nitro multiplier. The multiplier changes acceleration while the burn time stays the same across the roster.
 
-| State | How | Top speed | Extra acceleration | A full bar lasts |
+| State | How | Top speed | Base thrust | Full bar |
 | --- | --- | --- | --- | --- |
-| Yellow | one tap | x1.22 | x1.0 | 6.0 s |
-| Blue (perfect) | tap again while the bar is inside the blue marker | x1.33 | x1.5 | 4.6 s |
-| Orange | double tap (0.32 s) with at least 20% | x1.43 | x2.0 | 3.2 s |
-| Shockwave | double tap with a full bar | x1.56 | x3.0 | 3.4 s |
+| Yellow | One tap | ×1.22 | 9 m/s² | 10.5 s |
+| Blue (perfect) | Tap again inside the blue marker | ×1.26 | 10.8 m/s² | 7.5 s |
+| Orange | Double tap within 0.32 s with fuel remaining | ×1.28 | 12 m/s² | 5.5 s |
+| Shockwave | Double tap starting with a full bar | ×1.30 | 17 m/s² | 4 s |
 
-The gauge flashes on every tap and blinks red when a tap does nothing (braking or empty). The marker sits 13% to 28% below the fill at the moment of the first tap, so it is reached about 0.8 s
-later and stays open for 0.9 s. A shockwave cannot be braked off in its first 1.2 s.
-
-The bar starts at 45%. It fills from drifting (+14% per second), air time (+12% per second), each
-barrel turn (+10%), a flat spin (+6%), a near miss (+7%), a knockdown (+28%), a bottle (+30%) and,
-after 1.5 s without nitro, slowly by itself (+2.2% per second). A respawn or reset keeps the fill the
-racer had, and gives 2 s of protection.
+The bar starts at 45%. Drifting, airtime, stunts, near misses, knockdowns and bottles restore nitro. After 1.5 s without boost the bar recovers 5% per second. A respawn or reset keeps the fill the racer had and gives 2 s of protection.
 
 Bottles stand in pairs about every 125 m, away from ramps, and return 7 s after being taken.
 
@@ -306,8 +299,8 @@ and fails if any vehicle drops below the ground. To add a ramp, add a spot and r
   ramp). The height in the launch step continues the climb exactly, so there is no pop. In the air
   gravity is the game's normal 22 m/s2, horizontal speed is not touched, and the nose follows the
   flight path (pitch eases to 0.8 x the path angle). Air time and distance grow with speed: on a
-  straight ramp about 0.7 s and 12 m at 100 km/h, 0.9 s and 23 m at 150, 1.15 s and 44 m at 220,
-  1.5 s and 77 m at 300 (speedometer km/h).
+  straight ramp about 0.7 s and 12 m at 120 km/h, 0.9 s and 23 m at 175, 1.15 s and 44 m at 260,
+  1.5 s and 77 m at 355 (speedometer km/h).
 - A deck point is accepted as ground when the deck 2 m behind it is within the step-up height of
   the vehicle (`ramps.height`), so fast vehicles ride the deck instead of dropping their front
   contacts and lagging below it.
@@ -320,7 +313,7 @@ and fails if any vehicle drops below the ground. To add a ramp, add a spot and r
   about the length axis at one constant rate from the lip and ends `roll_tail` (0.22 s) before
   touchdown, never faster than one turn in `roll_turn` (0.6 s), at most `roll_cap` (3) turns. Short
   flights give none (the bank levels out instead), a centred car gets one turn from about
-  150 km/h and two near 300 km/h. The direction follows the tilt. If the landing comes earlier than
+  175 km/h and two near 355 km/h. The direction follows the tilt. If the landing comes earlier than
   predicted the rate rises just enough to finish; a touchdown that is still rolled completes the
   last part on the ground.
 - Near the foot of a ramp a vehicle that is roughly lined up is steered onto it, unless the driver

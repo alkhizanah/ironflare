@@ -117,7 +117,18 @@ fn work() void {
 
 extern "c" fn sched_setaffinity(pid: c_int, size: usize, mask: *const [16]u8) c_int;
 
+extern "c" fn setpriority(which: c_int, who: c_uint, nice: c_int) c_int;
+
+pub fn background() void {
+    if (@import("builtin").os.tag != .linux) return;
+
+    pin(0xffff);
+    _ = setpriority(0, 0, 8);
+}
+
 pub fn pin(mask: u16) void {
+    if (@import("builtin").os.tag != .linux) return;
+
     var set: [16]u8 = @splat(0);
 
     set[0] = @truncate(mask);

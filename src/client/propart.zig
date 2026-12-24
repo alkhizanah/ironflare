@@ -24,21 +24,30 @@ const glEndQuery = @import("glproc.zig").endQuery;
 const glGetQueryObjectuiv = @import("glproc.zig").getQueryObjectuiv;
 extern fn glColorMask(r: u8, g: u8, b: u8, a: u8) void;
 extern fn glDepthMask(f: u8) void;
+extern fn glDepthFunc(f: c_uint) void;
 
 const kind_count = props.kind_capacity;
 const max_steps = 7;
 pub var steps_allowed: usize = 5;
 const far_level = max_steps + 1;
-const level_count = max_steps + 2;
+const distant_level = far_level + 1;
+const grove_level = distant_level + 1;
+const level_count = grove_level + 1;
 
 const Slot = struct {
     model: ?rl.Model = null,
     lod: ?rl.Model = null,
+    distant: ?rl.Model = null,
+    grove: ?rl.Model = null,
     impostor_pixels: f32 = 0,
+    distant_pixels: f32 = distant_card_pixels,
     steps: [max_steps]u16 = @splat(0),
     step_err: [max_steps]f32 = @splat(0),
+    card_step: [max_steps + 1]u8 = @splat(0),
     chain: bool = false,
     soft: bool = false,
+    leafy: bool = false,
+    kit_material: f32 = -1,
     all: []rl.Matrix = &.{},
     spots: []Vec3 = &.{},
     visible: []rl.Matrix = &.{},
@@ -50,6 +59,7 @@ const Slot = struct {
 };
 
 const Bounds = struct {
+    mesh_boxes: [level_count]rl.BoundingBox = undefined,
     spheres: []Sphere = &.{},
     flat: [][16]f32 = &.{},
     min: Vec3 = .{},
@@ -63,13 +73,38 @@ var bounds: [kind_count]Bounds = @splat(.{});
 const Sphere = struct {
     center: Vec3,
     radius: f32,
+    scale: f32,
+    card_scale: f32,
+    card_bottom: f32,
+    card_top: f32,
+    grove: bool,
 };
 
 const Batch = struct {
     kind: u16,
     level: u8,
+    fading: bool = false,
     start: u32,
     count: u32,
+    opaque_prefix: u32 = 0,
+    depth: u32 = 0,
+
+    fn nearer(_: void, a: Batch, b: Batch) bool {
+        if (a.depth == b.depth) return a.start < b.start;
+        return a.depth < b.depth;
+    }
+
+    // One fading instance otherwise forces the coverage shader and late
+    // depth writes on the entire draw. Partition the existing upload in
+    // place. Keep the order of the fully covered instances.
+    fn splitOpaque(b: *Batch) void {
+        const items = stage[b.start..][0..b.count];
+        for (items, 0..) |*inst, i| {
+            if (inst[15] != 1) continue;
+            if (i != b.opaque_prefix) std.mem.swap([16]f32, &items[b.opaque_prefix], inst);
+            b.opaque_prefix += 1;
+        }
+    }
 };
 
 var stage: [][16]f32 = &.{};
@@ -82,10 +117,23 @@ const Batches = struct { list: [kind_count * level_count]Batch = undefined, n: u
 
 var batches: [2]Batches = @splat(.{});
 var batches_ready = false;
+
+const Staging = struct {
+    eye: Vec3 = .{},
+    forward: Vec3 = .{},
+    origin: f32 = 0,
+    group: [kind_count]u8 = @splat(0),
+    cards: [kind_count]usize = @splat(0),
+    offsets: [kind_count][level_count]usize = undefined,
+    batch_index: [kind_count][level_count]usize = undefined,
+};
+
+var stage_jobs: Staging = .{};
+
 const Picks = struct {
     index: []u32 = &.{},
     level: []u8 = &.{},
-    scale: []f32 = &.{},
+    coverage: []f32 = &.{},
 
     fn alloc(gpa: std.mem.Allocator, total: usize) Picks {
         const index = gpa.alloc(u32, total) catch return .{};
@@ -94,20 +142,20 @@ const Picks = struct {
 
             return .{};
         };
-        const scale = gpa.alloc(f32, total) catch {
+        const coverage = gpa.alloc(f32, total) catch {
             gpa.free(index);
             gpa.free(level);
 
             return .{};
         };
 
-        return .{ .index = index, .level = level, .scale = scale };
+        return .{ .index = index, .level = level, .coverage = coverage };
     }
 
     fn free(list: *Picks, gpa: std.mem.Allocator) void {
         gpa.free(list.index);
         gpa.free(list.level);
-        gpa.free(list.scale);
+        gpa.free(list.coverage);
         list.* = .{};
     }
 };
@@ -131,7 +179,194 @@ pub var shrink_band: f32 = 0.25;
 pub var reach_scale: f32 = 1;
 pub var far_cap: f32 = 1e9;
 
+// Keep the padded visibility test for LOD history. Only the final draw
+// uses these four clip planes, derived from the actual projection (including
+// off-axis views). Each SIMD lane tests a different side of the viewport.
+const DrawFrustum = struct {
+    const Lanes = @Vector(4, f32);
+    x: Lanes,
+    y: Lanes,
+    z: Lanes,
+    d: Lanes,
+    far: Vec3,
+    far_d: f32,
+
+    fn init(m: rl.Matrix) DrawFrustum {
+        const x = Lanes{ m.m3 + m.m0, m.m3 - m.m0, m.m3 + m.m1, m.m3 - m.m1 };
+        const y = Lanes{ m.m7 + m.m4, m.m7 - m.m4, m.m7 + m.m5, m.m7 - m.m5 };
+        const z = Lanes{ m.m11 + m.m8, m.m11 - m.m8, m.m11 + m.m9, m.m11 - m.m9 };
+        const d = Lanes{ m.m15 + m.m12, m.m15 - m.m12, m.m15 + m.m13, m.m15 - m.m13 };
+        const length = @sqrt(x * x + y * y + z * z);
+        // w - z is nonnegative on the visible side of the far clip plane.
+        // Derive it from the active projection, including off-axis cameras.
+        const far = Vec3{ .x = m.m3 - m.m2, .y = m.m7 - m.m6, .z = m.m11 - m.m10 };
+        const norm = far.length();
+        return .{
+            .x = x / length,
+            .y = y / length,
+            .z = z / length,
+            .d = d / length,
+            .far = if (norm > 0) far.scale(1 / norm) else .{},
+            .far_d = if (norm > 0) (m.m15 - m.m14 + 0.001) / norm else 0,
+        };
+    }
+
+    fn dot(f: *const DrawFrustum, a: f32, b: f32, c: f32) Lanes {
+        return f.x * @as(Lanes, @splat(a)) + f.y * @as(Lanes, @splat(b)) + f.z * @as(Lanes, @splat(c));
+    }
+
+    fn visible(f: *const DrawFrustum, sp: Sphere, basis: *const [16]f32, box: rl.BoundingBox, sway: f32, facing: bool, eye: Vec3) bool {
+        const sides = f.dot(sp.center.x, sp.center.y, sp.center.z) + f.d;
+        if (@reduce(.Min, sides) > sp.radius) return true;
+
+        var card: [16]f32 = undefined;
+        const m = if (facing) blk: {
+            card = basis.*;
+            faceCard(&card, eye, sp.card_scale);
+            break :blk &card;
+        } else basis;
+        const dx = f.dot(m[0], m[1], m[2]);
+        const dy = f.dot(m[4], m[5], m[6]);
+        const dz = f.dot(m[8], m[9], m[10]);
+        // Max projection of the oriented box, with a world-space guard
+        // for the vertex shader's independent X and Z wind displacements.
+        const wind = @abs(gfx.sway_boost) * sway * @max(box.max.y, 0) * 0.014;
+        const edge = f.dot(m[12], m[13], m[14]) + f.d +
+            @max(dx * @as(Lanes, @splat(box.min.x)), dx * @as(Lanes, @splat(box.max.x))) +
+            @max(dy * @as(Lanes, @splat(box.min.y)), dy * @as(Lanes, @splat(box.max.y))) +
+            @max(dz * @as(Lanes, @splat(box.min.z)), dz * @as(Lanes, @splat(box.max.z))) +
+            (@abs(f.x) + @abs(f.z)) * @as(Lanes, @splat(wind));
+        return !@reduce(.Or, edge < @as(Lanes, @splat(-0.04)));
+    }
+};
+
+// Each entry certifies that rays between two slopes cross a continuous
+// patch of the terrain drawn this frame. Use only complete 28 x 28 patches
+// of the fine Forest Camp terrain. Low LOD transitions and skirts are
+// never assumed to cover the view.
+const Ridge = struct {
+    const bins = 80;
+    const half = 32;
+    const Band = struct { low: f32 = 1e8, high: f32 = -1e8, depth: f32 = 0 };
+    slices: [4][bins]Band = @splat(@splat(.{})),
+    skyline: [4][bins]Band = @splat(@splat(.{})),
+
+    // Combine only overlapping slope intervals. Use the farther depth so
+    // every possible ray crosses a submitted patch before the object.
+    fn extend(sky: *Band, low: f32, high: f32, z: f32) void {
+        if (low >= high) return;
+        if (low < sky.high and high > sky.low) {
+            if (low >= sky.low and high <= sky.high) return;
+            sky.* = .{ .low = @min(sky.low, low), .high = @max(sky.high, high), .depth = @max(z, sky.depth) };
+        } else if (high > sky.high) {
+            sky.* = .{ .low = low, .high = high, .depth = z };
+        }
+    }
+
+    fn add(self: *Ridge, eye: Vec3, box: rl.BoundingBox, rows: *const [5][29]f32, comptime swap: bool) void {
+        const lo = if (swap) box.min.z else box.min.x;
+        const hi = if (swap) box.max.z else box.max.x;
+        const side = if (swap) box.min.x else box.min.z;
+        const end = if (swap) box.max.x else box.max.z;
+        if (hi - lo != 84 or end - side != 84) return;
+        const e = if (swap) eye.z else eye.x;
+        const cross = if (swap) eye.x else eye.z;
+        const neg = e > (lo + hi) * 0.5;
+        const axis = @as(usize, if (swap) 2 else 0) + @as(usize, @intFromBool(neg));
+        const stripe = &self.slices[axis];
+        var start: [bins]f32 = @splat(1e8);
+        // Sample mesh edges along the grid. For each angular bin bound the
+        // entire interval using all vertices of overlapping linear segments.
+        for (0..5) |k| {
+            const shift: f32 = @floatFromInt(21 * k);
+            const along = if (neg) hi - shift else lo + shift;
+            const z = if (neg) e - along else along - e;
+            if (z < 3) continue;
+            const gain = half / z;
+            const left = @ceil((side - cross + 0.1) * gain + bins / 2);
+            const right = @floor((end - cross - 0.1) * gain + bins / 2);
+            if (left >= right or left >= bins or right <= 0) continue;
+            const heights = &rows[if (neg) 4 - k else k];
+            const first: usize = @intFromFloat(@max(left, 0));
+            const last: usize = @intFromFloat(@min(right, bins));
+            for (first..last) |i| {
+                const x = cross - side + (@as(f32, @floatFromInt(i)) - bins / 2) * z / half;
+                const a: usize = @intFromFloat(@max(0, @floor((x - 0.05) / 3)));
+                const b: usize = @intFromFloat(@min(28, @ceil((x + z / half + 0.05) / 3)));
+                var low = heights[a];
+                var high = low;
+                for (heights[a + 1 .. b + 1]) |h| {
+                    low = @min(low, h);
+                    high = @max(high, h);
+                }
+                // An earlier point on every ray must be above this mesh and
+                // a later point below it, well away from depth ties.
+                const slope = (low - eye.y - 0.15) / z;
+                extend(&self.skyline[axis][i], start[i], slope, z);
+                const band = &stripe[i];
+                if (slope > start[i] and slope - start[i] > band.high - band.low) {
+                    band.* = .{ .low = start[i], .high = slope, .depth = z };
+                }
+                start[i] = @min(start[i], (high - eye.y + 0.15) / z);
+            }
+        }
+    }
+
+    // Pick the dominant horizontal axis, then test every angular bin
+    // touched by the card. A partial intersection must stay visible.
+    fn hidden(self: *const Ridge, p: Vec3, radius: f32, ymin: f32, ymax: f32) bool {
+        const swap = @abs(p.z) > @abs(p.x);
+        const along = if (swap) p.z else p.x;
+        const cross = if (swap) p.x else p.z;
+        const depth = @abs(along);
+        if (depth < 40 or depth <= radius + 1) return false;
+        const axis = 2 * @as(usize, @intFromBool(swap)) + @as(usize, @intFromBool(along < 0));
+        const close = depth - radius;
+        const far = depth + radius;
+        const inv_close = 1 / close;
+        const inv_far = 1 / far;
+        const left = (cross - radius) * (if (cross - radius > 0) inv_far else inv_close);
+        const right = (cross + radius) * (if (cross + radius > 0) inv_close else inv_far);
+        const top = (p.y + ymax) * (if (p.y + ymax > 0) inv_close else inv_far);
+        const bottom = (p.y + ymin) * (if (p.y + ymin > 0) inv_far else inv_close);
+        const a = @floor(left * half + bins / 2);
+        const b = @floor(right * half + bins / 2);
+        if (a < 0 or b >= bins) return false;
+        for (@as(usize, @intFromFloat(a))..@as(usize, @intFromFloat(b)) + 1) |i| {
+            const cut = self.slices[axis][i];
+            if (close > cut.depth + 1 and bottom > cut.low and top < cut.high) continue;
+            const sky = self.skyline[axis][i];
+            if (close <= sky.depth + 1 or bottom <= sky.low or top >= sky.high) return false;
+        }
+        return true;
+    }
+};
+var ridge: Ridge = .{};
+pub var use_ridge = false;
+
+pub fn beginRidge(enable: bool) void {
+    use_ridge = enable and assets.mobile and shared.terrain.current == .forest_race and shared.terrain.facet == 3;
+    if (use_ridge) ridge = .{};
+}
+
+pub fn addRidge(eye: Vec3, box: rl.BoundingBox, samples: *const [2][5][29]f32) void {
+    ridge.add(eye, box, &samples[0], false);
+    ridge.add(eye, box, &samples[1], true);
+}
+
+// Ridge.hidden tests a square in XZ and the full vertical interval.
+// Enclose the mesh bounds, including any skirts, with a small margin.
+pub fn ridgeHidesBox(eye: Vec3, box: rl.BoundingBox) bool {
+    const center = Vec3{
+        .x = (box.min.x + box.max.x) * 0.5 - eye.x,
+        .z = (box.min.z + box.max.z) * 0.5 - eye.z,
+    };
+    const radius = 0.5 * @max(box.max.x - box.min.x, box.max.z - box.min.z) + 0.1;
+    return ridge.hidden(center, radius, box.min.y - eye.y - 0.1, box.max.y - eye.y + 0.1);
+}
+
 const Pass = struct {
+    frustum: DrawFrustum,
     p: *Props,
     eye: Vec3,
     visibility: pvs.View,
@@ -140,11 +375,37 @@ const Pass = struct {
 };
 
 var picks: Picks = .{};
+
+const PickTask = struct {
+    kind: u16,
+    first: u32,
+    last: u32,
+    out: u32,
+    found: u32 = 0,
+    blends: u32 = 0,
+    levels: [level_count]u32 = @splat(0),
+};
+
+const max_pick_tasks = 4096;
+const pick_chunk = 192;
+var pick_tasks: [max_pick_tasks]PickTask = undefined;
+var pick_task_count: usize = 0;
+// Jobs use a dense index. Only loaded, non-glass kinds own pick ranges.
+var pick_kinds: [kind_count]u16 = undefined;
+var pick_kind_count: usize = 0;
+// Adjacent tasks belong to one kind and retain cell order, even if
+// workers finish them out of order. The last entry ends the final range.
+var pick_task_starts: [kind_count + 1]usize = undefined;
+
+const TaskPass = struct {
+    pass: *const Pass,
+};
 var occluders: Picks = .{};
 var picked: [kind_count]u32 = @splat(0);
+var blends: [kind_count]u32 = @splat(0);
 var occluder_count: [kind_count]u32 = @splat(0);
 var level_counts: [kind_count][level_count]u32 = undefined;
-const max_cells = 256;
+const max_cells = 1600;
 var chosen: [kind_count][max_cells]u8 = undefined;
 
 const Cell = struct {
@@ -159,10 +420,17 @@ const Cell = struct {
 const cell_size: f32 = 32;
 const min_pixels: f32 = 5;
 pub var lod_pixels: f32 = 100;
+pub var prepass_on = true;
+const distant_card_pixels: f32 = 20;
 pub var lod_tolerance: f32 = 1;
 pub var far_tolerance: f32 = 8;
 pub var chain_min_pixels: f32 = 24;
 pub var lod_ref = false;
+const forest_tree_lod_start: f32 = 0.45;
+pub const default_race_foliage_lod: f32 = 2.4;
+pub const default_race_detail_radius: f32 = 8;
+pub var race_foliage_lod = default_race_foliage_lod;
+pub var race_detail_radius = default_race_detail_radius;
 const keep_near: f32 = 15;
 const near_occluders: f32 = 40;
 
@@ -283,11 +551,44 @@ fn loadSeen(p: *const Props, total: usize) void {
 
     const gpa = std.heap.page_allocator;
 
+    const next = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
+
+    @memcpy(std.mem.sliceAsBytes(next), raw[@sizeOf(Seen.Header)..len]);
     gpa.free(Seen.bits);
-    Seen.bits = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
-    @memcpy(std.mem.sliceAsBytes(Seen.bits), raw[@sizeOf(Seen.Header)..len]);
+    Seen.bits = next;
     Seen.ready = true;
+    rl.TraceLog(rl.LOG_INFO, "Prop visibility loaded (%u instances)", head.count);
 }
+
+const buried_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\in mat4 instanceTransform;
+    \\uniform mat4 mvp;
+    \\flat out int vid;
+    \\out vec2 uv;
+    \\void main() {
+    \\    mat4 m = instanceTransform;
+    \\    vid = int(m[0][3] + 0.5);
+    \\    m[0][3] = 0.0;
+    \\    uv = vertexTexCoord;
+    \\    gl_Position = mvp * m * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const buried_fs =
+    \\#version 330
+    \\flat in int vid;
+    \\in vec2 uv;
+    \\uniform sampler2D texture0;
+    \\uniform float cut;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    if (cut > 0.0 && texture(texture0, uv).a < 0.45) discard;
+    \\    finalColor = vec4(float(vid & 255), float((vid >> 8) & 255), float((vid >> 16) & 255), 255.0) / 255.0;
+    \\}
+;
 
 const id_vs =
     \\#version 330
@@ -434,28 +735,86 @@ fn buildCells(gpa: std.mem.Allocator, slot: *Slot, scales: []const f32) void {
     slot.cells = cells.toOwnedSlice(gpa) catch &.{};
 }
 
-fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finish: ?buildingfinish.Finish) void {
+const Crown = struct {
+    width: f32 = 1,
+    sink: f32 = 0,
+    grove: bool = false,
+};
+
+// Choose from the fixed road field, never the camera distance. Leave pines
+// along the route tall and broaden individual crowns on the lower slopes.
+fn shapePine(m: *rl.Matrix, scale: f32, has_groves: bool) Crown {
+    const distance = shared.terrain.roadDistance(m.m12, m.m14);
+    if (distance <= 26) return .{};
+
+    const stand = groveNoise(m.m12 / 34, m.m14 / 34);
+    const spread = shared.terrain.smooth(26, 56, distance) * (0.20 + 0.10 * stand);
+    var crown: Crown = .{ .width = 1 + spread };
+    var height = 1 - spread;
+
+    // Keep some taller individuals between the groups. Sink the baked roots
+    // on sloping ground, retaining individual trees on the steepest banks.
+    if (has_groves and (distance - 94) * scale > 26 * @abs(m.m2) and @abs(m.m0) < 0.984 * scale) {
+        const n = shared.terrain.normal(m.m12, m.m14);
+        if (n.y > 0.86) {
+            const slope = @sqrt(n.x * n.x + n.z * n.z) / n.y;
+            const width = 1.58 + 0.24 * stand - 0.36 * slope;
+            crown = .{ .width = width, .sink = scale * width * slope * 1.96, .grove = true };
+            // The broader cutout has 1.17 times the original mesh area.
+            // Keep its projected area below the single mobile card.
+            height = 0.82 / width;
+        }
+    }
+
+    m.m0 *= crown.width;
+    m.m2 *= crown.width;
+    m.m8 *= crown.width;
+    m.m10 *= crown.width;
+    m.m5 *= height;
+    return crown;
+}
+
+fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finish: ?buildingfinish.Finish, race_pine: bool) void {
     const spheres = gpa.alloc(Sphere, slot.count) catch return;
     const flat = gpa.alloc([16]f32, slot.count) catch return gpa.free(spheres);
 
-    for (slot.all[0..slot.count], spheres, flat) |m, *s, *f| {
-        const c = bound.min.add(bound.max).scale(0.5);
+    const c = bound.min.add(bound.max).scale(0.5);
+    const radius = bound.max.sub(bound.min).length() / 2 + slot.extent * 0.021;
+
+    const card = if (slot.distant != null) bound.mesh_boxes[distant_level] else std.mem.zeroes(rl.BoundingBox);
+    for (slot.all[0..slot.count], spheres, flat) |*m, *s, *f| {
         const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
+        const crown = if (race_pine) shapePine(m, scale, slot.grove != null and !lod_ref) else Crown{};
+        const box = if (crown.grove) bound.mesh_boxes[grove_level] else card;
+        // Reflect alternate groups. Double-sided foliage corrects the normal
+        // on the reverse winding just as it does on crossed tree cards.
+        const mirror: f32 = if (crown.grove and m.m2 < 0) -1 else 1;
 
         s.* = .{
             .center = .{
                 .x = m.m0 * c.x + m.m4 * c.y + m.m8 * c.z + m.m12,
-                .y = m.m1 * c.x + m.m5 * c.y + m.m9 * c.z + m.m13,
+                .y = m.m1 * c.x + m.m5 * c.y + m.m9 * c.z + m.m13 - crown.sink,
                 .z = m.m2 * c.x + m.m6 * c.y + m.m10 * c.z + m.m14,
             },
-            .radius = (bound.max.sub(bound.min).length() / 2 + slot.extent * 0.021) * scale + 0.1,
+            .radius = radius * scale + 0.1,
+            .scale = scale,
+            .card_scale = scale * crown.width * mirror,
+            .card_bottom = box.min.y * m.m5 - crown.sink - 0.25,
+            .card_top = box.max.y * m.m5 - crown.sink + 0.25,
+            .grove = crown.grove,
         };
-        f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
+        f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13 - crown.sink, m.m14, m.m15 };
         if (finish) |palette| {
             // The lit instance shader uses the unused last row of the affine basis.
-            f[3] = buildingfinish.pigment(m.m12, m.m14);
+            if (slot.count > 1) f[3] = if (palette.plaster) buildingfinish.plaster(m.m12, m.m14) else buildingfinish.pigment(m.m12, m.m14);
             f[7] = @floatFromInt(palette.surfaces);
-            f[11] = palette.rows;
+            f[11] = if (palette.pane) |cell| -3 - @as(f32, @floatFromInt(cell)) else palette.rows;
+            // Adjacent 4.4 m terraces alternate full bloom and leafy growth.
+            // Keep the same carrier, baked wall contact and shadow geometry.
+            if (palette.rows == -1 and shared.terrain.current == .japan)
+                f[11] = -1 - (@as(f32, @floatFromInt(buildingfinish.shop(m.m12, m.m14))) + 1) / 16;
+            if (palette.climber and @mod(@round(m.m12 / 4.4) + @round(m.m14 / 4.4), 2.0) != 0)
+                f[11] = 2.75;
         }
     }
 
@@ -463,8 +822,9 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
     bound.flat = flat;
 }
 
-fn widen(bound: *Bounds, model: rl.Model) void {
+fn widen(bound: *Bounds, level: usize, model: rl.Model) void {
     const box = rl.GetModelBoundingBox(model);
+    bound.mesh_boxes[level] = box;
 
     bound.min = .{ .x = @min(bound.min.x, box.min.x), .y = @min(bound.min.y, box.min.y), .z = @min(bound.min.z, box.min.z) };
     bound.max = .{ .x = @max(bound.max.x, box.max.x), .y = @max(bound.max.y, box.max.y), .z = @max(bound.max.z, box.max.z) };
@@ -489,14 +849,76 @@ fn isLocal(file: []const u8, local: []const props.Info) bool {
 }
 
 fn deepLods(stem: []const u8) bool {
+    if (!assets.mobile) return false;
+
+    const name_only = std.fs.path.basename(stem);
+
     for ([_][]const u8{ "tower", "apartment", "corner", "shop2", "shop3", "wide", "parlour" }) |name| {
-        if (std.mem.eql(u8, stem, name)) return true;
+        if (std.mem.eql(u8, name_only, name)) return true;
     }
 
     return false;
 }
 
-fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, bound: *Bounds, solid: bool, ao: ?*propao.Source) void {
+fn borrowTextures(step: rl.Model, owner: rl.Model) void {
+    if (step.materialCount != owner.materialCount) return;
+
+    const default = rlgl.rlGetTextureIdDefault();
+
+    for (step.materials[1..@intCast(step.materialCount)], owner.materials[1..@intCast(owner.materialCount)]) |*mine, theirs| {
+        const albedo = theirs.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture;
+
+        if (albedo.id == 0 or albedo.id == default) continue;
+
+        if (mine.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture.id != default) continue;
+
+        mine.maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = albedo;
+        mine.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture = theirs.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture;
+    }
+}
+
+fn loadDistantCard(bound: *Bounds, dir: []const u8, stem: []const u8, impostor: rl.Model) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.distant.glb", .{ dir, stem }, 0) catch return null;
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+    if (model.meshCount == 0) return null;
+
+    borrowTextures(model, impostor);
+    if (shared.maps.forest_race.noon) noonPines(model, stem);
+    bound.mesh_boxes[distant_level] = rl.GetModelBoundingBox(model);
+    mesh.dropCpu(model);
+    return model;
+}
+
+fn loadGrove(bound: *Bounds, dir: []const u8, info: props.Info) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/forest/pine_hp.grove.glb", .{dir}, 0) catch return null;
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+    if (model.meshCount == 0) return null;
+
+    etc.apply(model, path);
+    tint(model, info, true);
+    bound.mesh_boxes[grove_level] = rl.GetModelBoundingBox(model);
+    mesh.dropCpu(model);
+    return model;
+}
+
+fn faceCard(transform: *[16]f32, eye: Vec3, scale: f32) void {
+    const x = eye.x - transform[12];
+    const z = eye.z - transform[14];
+    const k = scale / @sqrt(x * x + z * z);
+
+    transform[0] = z * k;
+    transform[2] = -x * k;
+    transform[8] = x * k;
+    transform[10] = z * k;
+}
+
+fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, bound: *Bounds, solid: bool, ao: ?*propao.Source, owner: rl.Model) void {
     const file = info.file;
     var buf: [512]u8 = undefined;
     const errs_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lods", .{ dir, stem }, 0) catch return;
@@ -509,10 +931,39 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
 
     defer rl.UnloadFileText(text);
 
+    slot.leafy = std.mem.indexOf(u8, std.mem.sliceTo(text, 0), "foliage") != null;
+
     var it = std.mem.tokenizeAny(u8, std.mem.sliceTo(text, 0), " \n");
     var k: usize = 0;
 
-    while (it.next()) |tok| : (k += 1) {
+    while (it.next()) |tok| : (k +%= 1) {
+        // Entries after this marker are extra distance levels for Android.
+        if (std.mem.eql(u8, tok, "mobile")) {
+            if (!assets.mobile) break;
+            k -%= 1;
+            continue;
+        }
+
+        if (std.mem.eql(u8, tok, "foliage")) {
+            slot.leafy = true;
+            k -%= 1;
+            continue;
+        }
+
+        if (std.mem.eql(u8, tok, "impostor")) {
+            const pixels = std.fmt.parseFloat(f32, it.next() orelse "") catch 0;
+
+            slot.impostor_pixels = @max(info.impostor_pixels, pixels);
+            k -%= 1;
+            continue;
+        }
+
+        if (std.mem.eql(u8, tok, "distant")) {
+            slot.distant_pixels = std.fmt.parseFloat(f32, it.next() orelse "") catch distant_card_pixels;
+            k -%= 1;
+            continue;
+        }
+
         if (std.mem.eql(u8, tok, "chain")) {
             slot.chain = true;
             slot.soft = std.mem.indexOf(u8, file, "japan/cherry") != null or std.mem.indexOf(u8, file, "japan/maple") != null or std.mem.indexOf(u8, file, "japan/tree") != null or std.mem.indexOf(u8, file, "japan/bush") != null;
@@ -532,16 +983,17 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
         if (model.meshCount == 0) break;
 
         etc.apply(model, path);
+        borrowTextures(model, owner);
 
         if (step_used == step_pool.len) break;
 
-        tint(model, info);
+        tint(model, info, slot.leafy);
 
-        if (ao) |src| propao.transfer(model, src, path);
+        propao.transfer(model, ao, path);
 
         if (solid) bound.rects[k + 1] = occlude.extract(std.heap.page_allocator, model);
 
-        widen(bound, model);
+        widen(bound, k + 1, model);
         mesh.dropCpu(model);
         step_pool[step_used] = model;
         step_used += 1;
@@ -560,22 +1012,20 @@ fn tolerance(slot: *const Slot, flat: f32) f32 {
     return (lod_tolerance + (@min(far_tolerance, far_cap) - lod_tolerance) * t) * bias;
 }
 
-fn choose(slot: *const Slot, flat: f32, lod_from: f32, before: u8) usize {
-    const level = pickLevel(slot, flat, lod_from);
+fn choose(slot: *const Slot, flat: f32, lod_from: f32, scale: f32, before: u8) usize {
+    const level = pickLevel(slot, flat, lod_from, scale);
 
     if (before == none or before == level) return level;
 
-    const nearer = pickLevel(slot, flat * (1 - hysteresis), lod_from);
-    const farther = pickLevel(slot, flat * (1 + hysteresis), lod_from);
+    const nearer = pickLevel(slot, flat * (1 - hysteresis), lod_from, scale);
+    const farther = pickLevel(slot, flat * (1 + hysteresis), lod_from, scale);
 
     return if (before >= nearer and before <= farther) before else level;
 }
 
-fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f32, limit: f32, f: *const Shown) u8 {
+fn wanted(slot: *const Slot, model: rl.Model, flat: f32, lod_from: f32, limit: f32, scale: f32, f: *const Shown) u8 {
     if (lod_ref) return 0;
 
-    const d = sp.center.sub(eye);
-    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
     const before = if (shown_frame -% f.seen <= 8) f.level else none;
     const keep: f32 = if (before == none) 1 else 1 + hysteresis;
 
@@ -585,26 +1035,9 @@ fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f
 
     if (slot.chain and flat > keep_near and slot.size * keep < chain_min_pixels * gfx.pixelAngle() * flat) return none;
 
-    const level = choose(slot, flat, lod_from, before);
+    const level = choose(slot, flat, lod_from, scale, before);
 
     return if (levelModel(slot, model, level) == null) none else @intCast(level);
-}
-
-fn cellLevel(slot: *const Slot, model: rl.Model, level: u8) u8 {
-    return if (levelModel(slot, model, level) == null) none else level;
-}
-
-fn shrink(slot: *const Slot, sp: Sphere, eye: Vec3, limit: f32) f32 {
-    if (shrink_band <= 0 or lod_ref) return 1;
-
-    const d = sp.center.sub(eye);
-    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
-    const pixel = gfx.pixelAngle();
-    var cull = @min(limit, slot.size / (pixel * min_pixels));
-
-    if (slot.chain) cull = @min(cull, @max(keep_near, slot.size / (pixel * chain_min_pixels)));
-
-    return std.math.clamp((cull - flat) / (cull * shrink_band), 0, 1);
 }
 
 fn track(f: *Shown, want: u8) void {
@@ -612,20 +1045,29 @@ fn track(f: *Shown, want: u8) void {
     f.seen = shown_frame;
 }
 
+fn raceFoliageScale(slot: *const Slot) f32 {
+    if (assets.mobile and slot.impostor_pixels > 0 and shared.terrain.current == .forest_race) return race_foliage_lod;
+    return 1;
+}
+
 fn farDistance(slot: *const Slot) f32 {
     if (slot.lod == null) return 1e9;
     const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels else lod_pixels;
-    return slot.size / (gfx.pixelAngle() * pixels * coarse);
+    return slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
 }
 
-fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32) usize {
+fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     if (lod_ref) return 0;
 
-    if ((!slot.chain or slot.impostor_pixels > 0) and flat >= lod_from) return far_level;
+    const bias = raceFoliageScale(slot);
+    const near_band = bias > 1 and flat < race_detail_radius;
+    const far_at = if (near_band) lod_from * bias else lod_from;
 
-    const scale = slot.size / @max(slot.extent, 0.001);
-    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat);
-    var level: usize = 0;
+    if ((!slot.chain or slot.impostor_pixels > 0) and flat >= far_at) return far_level;
+
+    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat) * (if (near_band) @as(f32, 1) else bias);
+    const forest_race_foliage = assets.mobile and shared.terrain.current == .forest_race and slot.leafy and slot.impostor_pixels > 0;
+    var level: usize = if (forest_race_foliage and steps_allowed > 0 and slot.steps[0] != 0 and flat >= far_at * forest_tree_lod_start) 1 else 0;
 
     for (slot.steps[0..steps_allowed], slot.step_err[0..steps_allowed], 0..) |step, err, k| {
         if (step != 0 and err * scale <= allowed) level = k + 1;
@@ -665,6 +1107,8 @@ fn levelModel(slot: *const Slot, model: rl.Model, level: usize) ?rl.Model {
     return switch (level) {
         0 => model,
         far_level => slot.lod,
+        distant_level => slot.distant,
+        grove_level => slot.grove,
         else => if (slot.steps[level - 1] == 0) null else step_pool[slot.steps[level - 1] - 1],
     };
 }
@@ -675,7 +1119,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { islands_harbour, frontier, boardwalk, forest_camp, lab_surfaces, japan_shopfront, alpine, cargo_steel };
+const KitAtlas = enum { plants, islands_harbour, islands_climbers, frontier, frontier_rock, frontier_bend_brush, forest_camp, japan_shopfront, japan_shops, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -684,9 +1128,11 @@ fn harbourKit(file: []const u8) bool {
     const name = file[prefix.len..];
     if (std.mem.startsWith(u8, name, "cube") or std.mem.startsWith(u8, name, "dome")) return true;
     for ([_][]const u8{
-        "quay.glb", "swall.glb", "stair.glb", "block.glb", "parapet.glb", "boathouse.glb", "cave1.glb", "arch.glb", "windmill.glb", "parasol.glb",
-        "olive.glb", "pine.glb", "cypress.glb", "bush.glb", "rbush.glb", "shrub.glb", "basil.glb", "geranium.glb", "bougain.glb", "lemon.glb",
-        "outcrop.glb", "rock.glb", "pot.glb", "jar.glb", "sack.glb", "barrel.glb", "chair.glb", "kafe.glb", "taverna.glb",
+        "quay.glb",    "swall.glb",  "stair.glb",   "block.glb", "parapet.glb", "boathouse.glb", "cave1.glb", "arch.glb",     "windmill.glb", "parasol.glb",
+        "olive.glb",   "pine.glb",   "cypress.glb", "bush.glb",  "rbush.glb",   "shrub.glb",     "basil.glb", "geranium.glb", "bougain.glb",  "lemon.glb",
+        "outcrop.glb", "rock.glb",   "pot.glb",     "jar.glb",   "sack.glb",    "barrel.glb",    "chair.glb", "kafe.glb",     "taverna.glb",  "ac.glb",
+        "crates.glb",  "awning.glb", "pipes.glb",   "wire.glb",  "tank.glb",    "haystack.glb",  "rope.glb",  "bollard.glb",  "lamp.glb",     "light.glb",
+        "laundry.glb", "solar.glb",  "hay.glb",
     }) |part| {
         if (std.mem.eql(u8, name, part)) return true;
     }
@@ -700,41 +1146,93 @@ fn namedModel(file: []const u8, names: []const []const u8) bool {
     return false;
 }
 
-fn kitAtlas(file: []const u8) ?KitAtlas {
+fn kitAtlas(info: props.Info) ?KitAtlas {
+    const file = info.file;
     const separator = std.mem.indexOfScalar(u8, file, '/') orelse return null;
     const kit = file[0..separator];
     const name = file[separator + 1 ..];
     if (std.mem.eql(u8, kit, "frontier")) return .frontier;
+    if (std.mem.eql(u8, kit, "frontier_bend") and info.group == .rock) return .frontier_rock;
+    if (std.mem.eql(u8, kit, "frontier_bend") and std.mem.startsWith(u8, name, "bend_brush.")) return .frontier_bend_brush;
+    if (std.mem.eql(u8, kit, "frontier_ph") and info.group == .rock) return .frontier_rock;
+    if (std.mem.eql(u8, kit, "frontier_sections") and (std.mem.startsWith(u8, name, "cut.") or std.mem.startsWith(u8, name, "buttress."))) return .frontier_rock;
     if (std.mem.eql(u8, kit, "alpine")) return .alpine;
-    if (std.mem.eql(u8, kit, "construction") and std.mem.startsWith(u8, name, "box_")) return .cargo_steel;
-    if (std.mem.eql(u8, kit, "coast") and !namedModel(name, &.{ "foam.glb", "ripple.glb" })) return .boardwalk;
+    if (std.mem.eql(u8, kit, "construction") and
+        (std.mem.startsWith(u8, name, "box_") or namedModel(name, &.{ "hoarding.glb", "barrier.glb", "pedbar.glb" }))) return .cargo_steel;
     if (std.mem.eql(u8, kit, "forest") and !std.mem.endsWith(u8, name, ".impostor.glb") and !namedModel(name, &.{
-        "pine.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
+        "pine.glb", "pine_hp.glb", "pines.glb", "oak.glb", "maple.glb", "birch.glb", "young.glb", "tent.glb", "walltent.glb", "flower.glb",
     })) return .forest_camp;
-    if (std.mem.eql(u8, kit, "lab") and (std.mem.startsWith(u8, name, "lab_") or namedModel(name, &.{
-        "lockers.glb", "hood.glb", "freezer.glb", "bsc.glb", "reactor.glb", "ctower.glb", "otower.glb", "glass.glb",
-        "gmod.glb", "dome.glb", "genset.glb", "hvac.glb", "tank.glb", "island.glb", "wallbench.glb", "desk.glb", "fridge.glb", "shelf.glb", "kiosk.glb",
-    }))) return .lab_surfaces;
     if (std.mem.eql(u8, kit, "japan") and namedModel(name, &.{ "board.glb", "noren.glb", "kanji.glb", "vending.glb" })) return .japan_shopfront;
+    if (std.mem.eql(u8, kit, "japan") and namedModel(name, &.{ "shop2.glb", "corner.glb", "shop3.glb", "konbini.glb", "wide.glb", "parlour.glb", "barhut.glb" })) return .japan_shops;
     if (harbourKit(file)) return .islands_harbour;
     return null;
 }
 
+fn islandClimber(file: []const u8) bool {
+    return namedModel(file, &.{ "islands/cube1p.glb", "islands/cube2c.glb", "islands/bougain.glb", "islands/lemon.glb", "islands/basil.glb", "islands/geranium.glb" });
+}
+
+fn leafCards(file: []const u8) bool {
+    return namedModel(file, &.{
+        "japan/bush.glb",  "japan/potted.glb",  "japan/olive.glb",   "japan/planter.glb",       "japan/bed.glb", "japan/sunflower.glb",
+        "forest/fern.glb", "forest/flower.glb", "frontier/sage.glb", "frontier/tumbleweed.glb",
+    });
+}
+
+fn plantMaterials(model: rl.Model) void {
+    if (model.materialCount < 2) return;
+
+    var leaves = model;
+    leaves.materials += @as(usize, @intCast(model.materialCount - 1));
+    leaves.materialCount = 1;
+
+    if (leaves.materials[0].maps[0].texture.id != rlgl.rlGetTextureIdDefault()) return;
+
+    plantSheet(leaves);
+    if (model.materialCount == 3) model.materials[1].params[gfx.one_sided_material_param] = 1;
+}
+
+pub fn plantSheet(model: rl.Model) void {
+    atlasMaterial(model, .plants);
+}
+
+fn cutoutAtlas(atlas: KitAtlas) bool {
+    return atlas == .plants or atlas == .frontier_bend_brush or atlas == .islands_climbers;
+}
+
+fn climberMaterials(model: rl.Model) void {
+    var leaves = model;
+
+    atlasMaterial(model, .islands_harbour);
+    if (model.materialCount < 3) return;
+
+    leaves.materials += 2;
+    leaves.materialCount = 1;
+    atlasMaterial(leaves, .islands_climbers);
+    model.materials[1].params[gfx.one_sided_material_param] = 1;
+}
+
 fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
-    const texture = &atlas_textures[@intFromEnum(atlas)];
+    const texture = &atlas_textures[@backingInt(atlas)];
     if (texture.id == 0) {
         var path: [512]u8 = undefined;
         var name_buf: [96]u8 = undefined;
-        const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ @tagName(atlas), if (assets.mobile) "etc" else "jpg" }) catch return;
+        const extension = if (assets.mobile) "etc" else if (cutoutAtlas(atlas)) "png" else "jpg";
+        const sheet = if (atlas == .frontier_rock and !shared.maps.forest_race.noon) "frontier_rock_pale" else @tagName(atlas);
+        const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ sheet, extension }) catch return;
         if (assets.mobile) {
             texture.* = etc.load(assets.file(&path, name)) orelse return;
         } else {
-            texture.* = rl.LoadTexture(assets.file(&path, name).ptr);
+            texture.* = if (cutoutAtlas(atlas)) @import("mips.zig").load(assets.file(&path, name).ptr) else rl.LoadTexture(assets.file(&path, name).ptr);
             if (texture.id == 0) return;
-            rl.GenTextureMipmaps(texture);
+            if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
         }
         rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
-        rl.SetTextureWrap(texture.*, rl.TEXTURE_WRAP_CLAMP);
+        if (atlas == .frontier_rock) {
+            rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        }
+        if (atlas == .japan_shops) @import("mips.zig").limit(texture.*, 5);
+        rl.SetTextureWrap(texture.*, if (atlas == .frontier_rock) rl.TEXTURE_WRAP_REPEAT else rl.TEXTURE_WRAP_CLAMP);
     }
     for (model.materials[0..@intCast(model.materialCount)]) |*material| {
         material.maps[0].texture = texture.*;
@@ -767,6 +1265,7 @@ var load_next: usize = 0;
 
 pub const Props = struct {
     slots: [kind_count]Slot = @splat(.{}),
+    has_glass: bool = false,
 
     pub fn unload(p: *Props, gpa: std.mem.Allocator) void {
         batches_ready = false;
@@ -774,6 +1273,9 @@ pub const Props = struct {
         for (&p.slots) |*slot| {
             if (slot.model) |m| dropModel(m);
 
+            // The distant card borrows the main impostor's textures.
+            if (slot.distant) |m| rl.UnloadModel(m);
+            if (slot.grove) |m| dropModel(m);
             if (slot.lod) |m| dropModel(m);
 
             if (slot.vbo != 0) rlgl.rlUnloadVertexBuffer(slot.vbo);
@@ -875,12 +1377,12 @@ pub const Props = struct {
         if (std.mem.endsWith(u8, std.mem.sliceTo(file, 0), ".glb")) {
             var lod_buf: [512]u8 = undefined;
             const name = std.mem.sliceTo(file, 0);
-            const suffix: []const u8 = if (info.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
-            const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
-
             own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
 
-            loadSteps(slot, dir, name[0 .. name.len - 4], info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null);
+            loadSteps(slot, dir, name[0 .. name.len - 4], info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
+
+            const suffix: []const u8 = if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
+            const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
 
             if (lod_path.len > 0 and assets.exists(lod_path)) {
                 const lod = rl.LoadModel(lod_path.ptr);
@@ -888,22 +1390,39 @@ pub const Props = struct {
                 if (lod.meshCount > 0) {
                     etc.apply(lod, lod_path);
 
-                    tint(lod, info);
+                    tint(lod, info, slot.leafy);
 
-                    if (info.impostor_pixels > 0) {
-                        slot.impostor_pixels = info.impostor_pixels;
-                    } else if (ao) |*src| propao.transfer(lod, src, lod_path);
+                    if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) {
+                        slot.impostor_pixels = @max(slot.impostor_pixels, info.impostor_pixels);
+                        if (shared.terrain.current != .forest_race) mesh.roundCards(lod);
+                    } else propao.transfer(lod, if (ao) |*src| src else null, lod_path);
 
                     if (occluder(i) and own == null) bounds[i].rects[far_level] = occlude.extract(gpa, lod);
 
-                    widen(&bounds[i], lod);
+                    widen(&bounds[i], far_level, lod);
                     mesh.dropCpu(lod);
                     slot.lod = lod;
+
+                    // A transition may borrow a cheaper mesh only if that mesh
+                    // plus the billboard fits the original single-mesh budget.
+                    if (slot.impostor_pixels > 0) {
+                        const card_tris = modelTris(lod);
+                        for (&slot.card_step, 0..) |*step, l| {
+                            const fine = levelModel(slot, model, l) orelse continue;
+                            const next = levelModel(slot, model, l + 1) orelse continue;
+                            if (l + 1 < far_level and modelTris(next) + card_tris <= modelTris(fine)) step.* = @intCast(l + 1);
+                        }
+                    }
+
+                    if (assets.mobile and shared.terrain.current == .forest_race and slot.impostor_pixels > 0)
+                        slot.distant = loadDistantCard(&bounds[i], dir, name[0 .. name.len - 4], lod);
+                    if (shared.terrain.current == .forest_race and std.mem.eql(u8, file, "forest/pine_hp.glb"))
+                        slot.grove = loadGrove(&bounds[i], dir, info);
                 }
             }
         }
 
-        tint(model, info);
+        tint(model, info, slot.leafy);
 
         if (ao) |*src| propao.shade(model, src);
 
@@ -914,7 +1433,7 @@ pub const Props = struct {
             for (&bounds[i].rects, 0..) |*r, level| r.* = if (level == 0) boxes else gpa.dupe(occlude.Box, boxes) catch &.{};
         } else if (occluder(i)) bounds[i].rects[0] = occlude.extract(gpa, model);
 
-        widen(&bounds[i], model);
+        widen(&bounds[i], 0, model);
         mesh.dropCpu(model);
         slot.model = model;
         slot.all = gpa.alloc(rl.Matrix, count) catch return;
@@ -930,12 +1449,28 @@ pub const Props = struct {
             if (slot.model != null) scales[i] = gpa.alloc(f32, slot.all.len) catch &.{};
         }
 
+        const walkcam = @import("walkcam.zig");
+        const keep = std.math.clamp(walkcam.setting("DF_TREEKEEP", "debug.df.treekeep") orelse 1, 0, 1);
+        const near = walkcam.setting("DF_TREENEAR", "debug.df.treenear") orelse 30;
+        grove_size = walkcam.setting("DF_GROVE", "debug.df.grove") orelse 70;
+        const ground_keep = std.math.clamp(walkcam.setting("DF_GROUNDKEEP", "debug.df.groundkeep") orelse 1, 0, 1);
+        const ground_near = walkcam.setting("DF_GROUNDNEAR", "debug.df.groundnear") orelse 12;
+
         for ([_][]const world.Placement{ world.placements, world.scenery }) |group| {
             for (group) |pl| {
                 const k = @backingInt(pl.kind);
                 const slot = &p.slots[k];
 
                 if (slot.model == null or slot.count >= slot.all.len) continue;
+
+                const kind_group = props.info(pl.kind).group;
+                const ground = kind_group == .ground or kind_group == .bush;
+                const share = if (kind_group == .tree) keep else if (ground) ground_keep else 1;
+                const spare = if (ground) ground_near else near;
+
+                if (share < 1 and shared.terrain.roadDistance(pl.pos.x, pl.pos.z) > spare) {
+                    if (groveNoise(pl.pos.x / grove_size, pl.pos.z / grove_size) >= share) continue;
+                }
 
                 slot.all[slot.count] = mesh.transform(pl.pos, mesh.Basis.yawed(pl.yaw), pl.scale);
                 slot.spots[slot.count] = pl.pos;
@@ -948,12 +1483,18 @@ pub const Props = struct {
 
         for (&p.slots, 0..) |*slot, i| {
             const model = slot.model orelse continue;
-            if (glassy(i)) continue;
+            slot.kit_material = kitMaterial(i);
+            if (glassy(i)) {
+                p.has_glass = true;
+                continue;
+            }
 
             buildCells(gpa, slot, scales[i]);
             const width = model.materials[0].maps[0].texture.width;
-            const finish = if (slot.count > 1) buildingfinish.forFile(props.info(@fromBackingInt(@intCast(i))).file, width) else null;
-            buildSpheres(gpa, slot, &bounds[i], finish);
+            const file = props.info(@fromBackingInt(@intCast(i))).file;
+            const finish = buildingfinish.forFile(file, width);
+            const race_pine = shared.terrain.current == .forest_race and std.mem.eql(u8, file, "forest/pine_hp.glb");
+            buildSpheres(gpa, slot, &bounds[i], finish, race_pine);
         }
 
         var total: usize = 0;
@@ -974,6 +1515,9 @@ pub const Props = struct {
             if (slot.model != null and !glassy(i)) next += @intCast(bounds[i].spheres.len);
         }
 
+        // Cell membership and pick ranges are fixed until the next load.
+        // Only task results and the visibility decisions change each frame.
+        p.planPicks();
         loadSeen(p, next);
 
         for (scales) |sc| gpa.free(sc);
@@ -981,6 +1525,7 @@ pub const Props = struct {
 
     pub var shadow_reach: f32 = 75;
     pub var shadow_bush: f32 = 30;
+    pub var cast_min: f32 = small_cast;
 
     fn tooSmallToCast(i: usize, slot: *const Slot) bool {
         if (slot.count == 0) return false;
@@ -989,7 +1534,7 @@ pub const Props = struct {
         const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
         const size = bounds[i].max.sub(bounds[i].min);
 
-        return @max(size.x, @max(size.y, size.z)) * scale < small_cast;
+        return @max(size.x, @max(size.y, size.z)) * scale < cast_min;
     }
 
     fn reach(group: props.Group, shadow: bool) f32 {
@@ -1002,8 +1547,138 @@ pub const Props = struct {
         };
 
         const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
+        const cast: f32 = if (group == .rock or group == .street) 1000 else base;
 
-        return if (shadow) @min(base, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
+        return if (shadow) @min(cast, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
+    }
+
+    pub fn bakeBuried(p: *Props, out: []const u8) void {
+        const gpa = std.heap.page_allocator;
+        const w = 960;
+        const h = 432;
+        var total: usize = 0;
+
+        for (&p.slots, bounds, 0..) |*slot, b, i| {
+            if (slot.model != null and !glassy(i)) total += b.spheres.len;
+        }
+
+        const staging = gpa.alloc([16]f32, total) catch return;
+        const most = gpa.alloc(f32, total) catch return;
+        const sum = gpa.alloc(f64, total) catch return;
+        const cost = gpa.alloc(f64, total) catch return;
+        const now = gpa.alloc(u32, total) catch return;
+        @memset(most, 0);
+        @memset(sum, 0);
+        @memset(cost, 0);
+
+        var shader = rl.LoadShaderFromMemory(buried_vs, buried_fs);
+        const cut_loc = rl.GetShaderLocation(shader, "cut");
+        shader.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(shader, "instanceTransform");
+        shader.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)] = rl.GetShaderLocation(shader, "mvp");
+
+        const target = rl.LoadRenderTexture(w, h);
+        const vbo = rlgl.rlLoadVertexBuffer(null, @intCast(total * 64), true);
+        const lap = shared.maps.current().?.route.?;
+        const n = lap.samples.len;
+        const step: usize = @max(1, @as(usize, @intFromFloat(5 / lap.spacing)));
+        const t0 = rl.GetTime();
+        var at: usize = 0;
+        var views: usize = 0;
+
+        while (at < n) : (at += step) {
+            const a = lap.samples[at];
+            const c = lap.samples[(at + 2) % n];
+            const along = Vec3{ .x = c.x - a.x, .y = 0, .z = c.z - a.z };
+            const run = along.scale(1 / @sqrt(along.x * along.x + along.z * along.z));
+            const right = Vec3{ .x = run.z, .y = 0, .z = -run.x };
+
+            for ([_]f32{ -1, 1 }) |way| for ([_]f32{ -0.6, 0, 0.6 }) |lane| for ([_]f32{ -0.45, 0, 0.45 }) |turn| {
+                const spot = Vec3{ .x = a.x, .y = 0, .z = a.z };
+                const flat = spot.add(right.scale(lane * a.left));
+                const eye = Vec3{ .x = flat.x, .y = shared.terrain.height(flat.x, flat.z) + 2.4, .z = flat.z };
+                const dir = run.scale(way * @cos(turn)).add(right.scale(@sin(turn)));
+                const side = Vec3{ .x = -dir.z, .y = 0, .z = dir.x };
+                var used: usize = 0;
+
+                rl.BeginTextureMode(target);
+                rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                rl.BeginMode3D(.{ .position = toRl(eye), .target = toRl(eye.add(dir)), .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = 62, .projection = rl.CAMERA_PERSPECTIVE });
+                rlgl.rlDrawRenderBatchActive();
+                rlgl.rlDisableBackfaceCulling();
+
+                for (&p.slots, 0..) |*slot, i| {
+                    if (slot.model == null or glassy(i)) continue;
+
+                    const start = used;
+                    for (bounds[i].spheres, 0..) |sp, k| {
+                        const to = sp.center.sub(eye);
+                        const depth = to.dot(dir);
+                        if (depth < -sp.radius or depth > 700 or @abs(to.dot(side)) > @max(depth, 0) * 1.36 + sp.radius * 1.7) continue;
+
+                        staging[used] = bounds[i].flat[k];
+                        staging[used][3] = @floatFromInt(first_id[i] + k + 1);
+                        staging[used][7] = 0;
+                        staging[used][11] = 0;
+                        used += 1;
+                        const near = @max(depth, 4);
+                        cost[first_id[i] + k] += @min(1, sp.radius * sp.radius * 1.4 / (near * near));
+                    }
+                    if (used == start) continue;
+
+                    rlgl.rlUpdateVertexBuffer(vbo, staging.ptr + start, @intCast((used - start) * 64), @intCast(start * 64));
+                    const cut: f32 = if (slot.leafy) 1 else 0;
+                    rl.SetShaderValue(shader, cut_loc, &cut, rl.SHADER_UNIFORM_FLOAT);
+                    drawWith(slot.model.?, shader, vbo, start, used - start);
+                }
+
+                rlgl.rlEnableBackfaceCulling();
+                rl.EndMode3D();
+                rl.EndTextureMode();
+
+                const image = rl.LoadImageFromTexture(target.texture);
+                const px: [*]const u8 = @ptrCast(image.data.?);
+                @memset(now, 0);
+
+                for (0..w * h) |q| {
+                    const id = @as(u32, px[q * 4]) | (@as(u32, px[q * 4 + 1]) << 8) | (@as(u32, px[q * 4 + 2]) << 16);
+                    if (id > 0 and id <= total) now[id - 1] += 1;
+                }
+
+                rl.UnloadImage(image);
+
+                for (now, 0..) |v, id| {
+                    const part = @as(f32, @floatFromInt(v)) / (w * h);
+                    most[id] = @max(most[id], part);
+                    sum[id] += part;
+                }
+
+                views += 1;
+            };
+        }
+
+        const file = std.c.fopen(out.ptr[0..out.len :0], "w") orelse return;
+        defer _ = std.c.fclose(file);
+        var ordinal: usize = 0;
+
+        for (world.scenery) |pl| {
+            const info = props.info(pl.kind);
+            if (!std.mem.startsWith(u8, info.file, "forest_race_road/")) continue;
+
+            defer ordinal += 1;
+            const i = @backingInt(pl.kind);
+            const slot = &p.slots[i];
+            for (slot.spots[0..slot.count], 0..) |spot, k| {
+                if (spot.x != pl.pos.x or spot.z != pl.pos.z) continue;
+
+                const id = first_id[i] + k;
+                var buf: [256]u8 = undefined;
+                const line = std.fmt.bufPrint(&buf, "{d},{s},{d:.5},{d:.5},{d:.2},{d:.1},{d:.8},{d:.8},{d:.6}\n", .{ ordinal, info.file, pl.pos.x, pl.pos.z, pl.scale, shared.terrain.roadDistance(pl.pos.x, pl.pos.z), most[id], sum[id] / @as(f64, @floatFromInt(views)), cost[id] / @as(f64, @floatFromInt(views)) }) catch continue;
+                _ = std.c.fwrite(line.ptr, 1, line.len, file);
+                break;
+            }
+        }
+
+        std.debug.print("buried {d} views {d:.0} s\n", .{ views, rl.GetTime() - t0 });
     }
 
     pub fn bakeSeen(p: *Props, out_dir: []const u8) void {
@@ -1193,7 +1868,7 @@ pub const Props = struct {
     }
 
     pub fn drawGlass(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
-        if (r.phase == .shadow) return;
+        if (!p.has_glass or r.phase == .shadow) return;
 
         r.setGlass(0.22);
         p.drawWhere(r, eye, forward, true, false);
@@ -1204,25 +1879,41 @@ pub const Props = struct {
         p.drawWhere(r, eye, forward, false, false);
     }
 
+    pub fn castExtra(p: *Props, r: *gfx.Renderer, list: []const world.Placement) void {
+        var batch: [128]rl.Matrix = undefined;
+        var i: usize = 0;
+
+        while (i < list.len) {
+            const kind = list[i].kind;
+            var n: usize = 0;
+
+            while (i < list.len and n < batch.len and list[i].kind == kind) : (i += 1) {
+                batch[n] = mesh.transform(list[i].pos, mesh.Basis.yawed(list[i].yaw), list[i].scale);
+                n += 1;
+            }
+
+            const model = p.slots[@backingInt(kind)].model orelse continue;
+
+            r.drawInstanced(model, batch[0..n], true);
+        }
+    }
+
     pub fn drawFootings(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         p.drawWhere(r, eye, forward, false, true);
     }
 
-    fn pickCells(pass: *const Pass, i: usize) void {
+    fn pickCells(pass: *const Pass, index: usize) void {
+        const i = pick_kinds[index];
         const slot = &pass.p.slots[i];
         const bound = &bounds[i];
-
-        occluder_count[i] = 0;
-
-        const model = slot.model orelse return;
-        const info = props.info(@fromBackingInt(@intCast(i)));
-
-        if (glassy(i) or bound.spheres.len == 0) return;
+        const model = slot.model.?;
+        const info = props.info(@fromBackingInt(i));
 
         const eye = pass.eye;
         const limit = reach(info.group, false) * settings.view_dist;
         const pixel_limit = gfx.pixelAngle() * min_pixels * coarse;
         const lod_from = farDistance(slot);
+        const scale = slot.size / @max(slot.extent, 0.001);
         const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
         const out_index = occluders.index[first_id[i]..][0..bound.spheres.len];
         const out_level = occluders.level[first_id[i]..][0..bound.spheres.len];
@@ -1238,7 +1929,7 @@ pub const Props = struct {
 
             if (!(flat < limit * band and slot.size * band > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius))) continue;
 
-            const level = pickLevel(slot, flat, lod_from);
+            const level = pickLevel(slot, flat, lod_from, scale);
 
             if (levelModel(slot, model, level) == null) continue;
 
@@ -1261,20 +1952,24 @@ pub const Props = struct {
         occluder_count[i] = found;
     }
 
-    fn pickInstances(pass: *const Pass, i: usize) void {
+    fn pickTask(job: *const TaskPass, t: usize) void {
+        const task = &pick_tasks[t];
+
+        task.found = 0;
+        task.blends = 0;
+        task.levels = @splat(0);
+        pickRange(job.pass, task);
+    }
+
+    fn pickRange(pass: *const Pass, task: *PickTask) void {
+        const i: usize = task.kind;
         const slot = &pass.p.slots[i];
         const bound = &bounds[i];
-
-        picked[i] = 0;
-        level_counts[i] = @splat(0);
-
         const model = slot.model orelse return;
         const info = props.info(@fromBackingInt(@intCast(i)));
 
-        if (glassy(i) or bound.spheres.len == 0) return;
-
         const eye = pass.eye;
-        const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+        const cells = slot.cells[task.first..task.last];
         const sway: f32 = switch (info.group) {
             .tree => 1.0,
             .bush => 0.8,
@@ -1286,21 +1981,34 @@ pub const Props = struct {
         const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
         const lod_from = farDistance(slot);
         const limit = reach(info.group, false) * settings.view_dist;
-        const out_index = picks.index[first_id[i]..][0..bound.spheres.len];
-        const out_level = picks.level[first_id[i]..][0..bound.spheres.len];
-        const out_scale = picks.scale[first_id[i]..][0..bound.spheres.len];
-        const has_lods = slot.lod != null or slot.steps[0] != 0;
+        const out_index = picks.index[task.out..];
+        const out_level = picks.level[task.out..];
+        const out_coverage = picks.coverage[task.out..];
+        const has_lods = slot.chain or slot.lod != null or slot.steps[0] != 0;
+        const fade_limit = @min(limit, slot.size / (gfx.pixelAngle() * min_pixels));
+        const cull = if (slot.chain) @min(fade_limit, @max(keep_near, slot.size / (gfx.pixelAngle() * chain_min_pixels))) else fade_limit;
+        const fade_start = cull * (1 - shrink_band);
+        const max_scale = slot.size / @max(slot.extent, 0.001);
+        const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
+        const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * slot.distant_pixels * raceFoliageScale(slot)) else 0;
+        // The billboard rotates about the tree base. Its XZ support,
+        // full vertical extent and wind envelope bound every orientation.
+        const card = if (slot.distant != null) bound.mesh_boxes[distant_level] else if (slot.grove != null) bound.mesh_boxes[grove_level] else std.mem.zeroes(rl.BoundingBox);
+        const card_width = @max(@abs(card.min.x), @abs(card.max.x)) + @max(@abs(card.min.z), @abs(card.max.z));
+        const wind = @abs(gfx.sway_boost) * sway * @max(0, card.max.y) * 0.02 + 0.25;
+        const reach_card = card_width + @max(@abs(card.min.y), @abs(card.max.y));
         var found: u32 = 0;
 
-        for (cells, 0..) |c, ci| {
-            if (chosen[i][ci] == 255) continue;
+        for (cells, task.first..) |c, ci| {
+            const cell_level = chosen[i][ci];
+            if (cell_level == none) continue;
             // A cell leaving the PVS can still provide an occluder. Track its
             // LOD history so it reappears at the same detail as a continuous view.
             const in_pvs = pass.visibility.visible(c.bound, c.bound_radius);
-            const far_cards = if (slot.impostor_pixels > 0 and chosen[i][ci] == far_level) blk: {
+            const far_cards = if (slot.impostor_pixels > 0 and cell_level == far_level) blk: {
                 const d = c.center.sub(eye);
                 const distance = @sqrt(d.x * d.x + d.z * d.z);
-                const fade = @min(limit, slot.size / (gfx.pixelAngle() * min_pixels)) * (1 - shrink_band);
+                const fade = fade_limit * (1 - shrink_band);
                 break :blk distance - c.radius > lod_from / (1 - hysteresis) and distance + c.radius < fade;
             } else false;
 
@@ -1322,29 +2030,252 @@ pub const Props = struct {
 
                 const f = &shown[first_id[i] + k];
 
-                // Cells reject groups of objects, but visible meshes switch at their own thresholds.
-                const individual = !far_cards and (slot.chain or has_lods);
-                track(f, if (individual) wanted(slot, model, sp, eye, lod_from, limit, f) else cellLevel(slot, model, chosen[i][ci]));
+                // pickCells already validated the shared level. Non-card
+                // instances reuse one distance for LOD, coverage and card blends.
+                const d = sp.center.sub(eye);
+                const flat2 = d.x * d.x + d.z * d.z;
+                const flat = if (far_cards) 0 else @sqrt(flat2) - sp.radius;
+                const scale = if (assets.mobile) sp.scale else max_scale;
+                const lod_distance = if (impostor_distance > 0) impostor_distance * scale else lod_from;
 
-                const level = f.level;
+                track(f, if (!far_cards and has_lods) wanted(slot, model, flat, lod_distance, limit, scale, f) else cell_level);
+
+                var level = f.level;
 
                 if (!in_pvs or level == none) continue;
 
+                if (sp.grove) {
+                    level = grove_level;
+                } else if (level == far_level and distant_distance > 0) {
+                    const outer = @max(distant_distance * sp.scale, race_detail_radius) + sp.radius;
+                    if (flat2 > outer * outer) level = distant_level;
+                }
+
+                if (use_ridge and level >= distant_level and reuse_every <= 1) {
+                    // Test the rotating billboard at its original anchor
+                    // before touching its full matrix or computing fades.
+                    const origin = slot.spots[k];
+                    if (pass.frustum.far.dot(origin) + pass.frustum.far_d < -reach_card * scale - wind) continue;
+                    if (ridge.hidden(origin.sub(eye), card_width * @abs(sp.card_scale) + wind, sp.card_bottom, sp.card_top)) continue;
+                }
+                // Keep the authored transform. Fading the footprint avoids
+                // trees, roadside debris and buildings growing out of the ground.
+                var coverage: f32 = if (far_cards or shrink_band <= 0 or lod_ref) 1 else 1 - shared.terrain.smooth(fade_start, cull, flat);
+                if (coverage <= 0) continue;
+
+                if (coverage == 1 and level < far_level and slot.card_step[level] != 0 and !lod_ref) {
+                    const bias = raceFoliageScale(slot);
+                    const edge = std.math.clamp(race_detail_radius, lod_distance, lod_distance * bias) / (1 + hysteresis);
+                    // Stay inside the approach threshold even when travelling
+                    // outwards. Use the same spatial transition in both directions.
+                    if (flat >= edge) {
+                        level = far_level;
+                    } else if (flat > edge * 0.84) {
+                        level = slot.card_step[level];
+                        coverage = -@max(0.0001, 1 - shared.terrain.smooth(edge * 0.84, edge, flat));
+                        task.blends += 1;
+                    }
+                }
+
+                // Blends submit two different meshes. Keep the pair intact.
+                if (assets.mobile and coverage >= 0 and reuse_every <= 1 and
+                    !pass.frustum.visible(sp, &bound.flat[k], bound.mesh_boxes[level], sway, level >= distant_level, eye)) continue;
+
+                // The existing ridge bands also cover rocks and low roadside props.
+                // Test only the selected mesh, after visibility history and fades.
+                if (use_ridge and reuse_every <= 1 and coverage >= 0 and level < distant_level) {
+                    const box = bound.mesh_boxes[level];
+                    const bend_pad = @abs(gfx.sway_boost) * sway * @max(0, box.max.y) * 0.02 + 0.05;
+                    const base_y = slot.spots[k].y - eye.y;
+                    if (ridge.hidden(.{ .x = sp.center.x - eye.x, .y = base_y, .z = sp.center.z - eye.z }, sp.radius + bend_pad, box.min.y * scale - 0.05, box.max.y * scale + 0.05)) continue;
+                }
+
                 out_index[found] = @intCast(k);
                 out_level[found] = level;
-                out_scale[found] = if (!far_cards and (slot.chain or slot.impostor_pixels > 0)) @max(shrink(slot, sp, eye, limit), 0.001) else 1;
-                level_counts[i][level] += 1;
+                out_coverage[found] = coverage;
+                task.levels[level] += 1;
                 found += 1;
             }
         }
 
-        picked[i] = found;
+        task.found = found;
+    }
+
+    fn planPicks(p: *Props) void {
+        pick_task_count = 0;
+        pick_kind_count = 0;
+
+        var out: u32 = 0;
+
+        for (&p.slots, 0..) |*slot, i| {
+            if (slot.model == null or glassy(i) or bounds[i].spheres.len == 0) continue;
+            pick_task_starts[pick_kind_count] = pick_task_count;
+            pick_kinds[pick_kind_count] = @intCast(i);
+            pick_kind_count += 1;
+            if (pick_task_count == max_pick_tasks) continue;
+
+            const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+            var first: u32 = 0;
+            var weight: u32 = 0;
+            var span: u32 = 0;
+
+            for (cells, 0..) |c, ci| {
+                weight += c.count;
+                span += c.count;
+
+                if (weight < pick_chunk and ci + 1 < cells.len) continue;
+
+                if (pick_task_count == max_pick_tasks) {
+                    if (pick_tasks[pick_task_count - 1].kind == i) pick_tasks[pick_task_count - 1].last = @intCast(cells.len);
+
+                    span = 0;
+
+                    break;
+                }
+
+                pick_tasks[pick_task_count] = .{ .kind = @intCast(i), .first = first, .last = @intCast(ci + 1), .out = out };
+                pick_task_count += 1;
+                out += span;
+                span = 0;
+                weight = 0;
+                first = @intCast(ci + 1);
+            }
+
+            if (span > 0) {
+                pick_tasks[pick_task_count - 1].last = @intCast(cells.len);
+            }
+        }
+        pick_task_starts[pick_kind_count] = pick_task_count;
+    }
+
+    fn countPicks() void {
+        picked = @splat(0);
+        blends = @splat(0);
+
+        for (&level_counts) |*l| l.* = @splat(0);
+
+        for (pick_tasks[0..pick_task_count]) |*task| {
+            const i: usize = task.kind;
+            picked[i] += task.found;
+            blends[i] += task.blends;
+
+            for (&level_counts[i], task.levels) |*total, part| total.* += part;
+        }
+    }
+
+    fn stageKind(job: *Staging, index: usize) void {
+        const i = pick_kinds[index];
+        if (picked[i] == 0) return;
+
+        const bound = &bounds[i];
+        const group = &batches[job.group[i]];
+        const batch_index = job.batch_index[i];
+        var offsets = job.offsets[i];
+        var cards = job.cards[i];
+        var nearest: [level_count]f32 = @splat(std.math.inf(f32));
+
+        // Read the pick workers' slices in place. Keep the projected depth
+        // while the transform is hot. Facing a card only changes its basis.
+        for (pick_tasks[pick_task_starts[index]..pick_task_starts[index + 1]]) |*task| {
+            const start = task.out;
+            const end = start + task.found;
+            for (picks.index[start..end], picks.level[start..end], picks.coverage[start..end]) |k, level, coverage| {
+                const at = offsets[level];
+                offsets[level] += 1;
+                const t = bound.flat[k];
+                stage[at] = t;
+                const depth = job.forward.x * t[12] + job.forward.y * t[13] + job.forward.z * t[14];
+                if (assets.mobile) nearest[level] = @min(nearest[level], depth);
+                if (level >= distant_level) faceCard(&stage[at], job.eye, bound.spheres[k].card_scale);
+
+                if (coverage == 1) continue;
+                if (coverage < 0) {
+                    if (cards == 0) continue;
+                    cards -= 1;
+                    const card = offsets[far_level];
+                    offsets[far_level] += 1;
+                    stage[card] = t;
+                    stage[card][15] = coverage;
+                    if (assets.mobile) nearest[far_level] = @min(nearest[far_level], depth);
+                    group.list[batch_index[far_level]].fading = true;
+                }
+
+                group.list[batch_index[level]].fading = true;
+                stage[at][15] = @abs(coverage);
+            }
+        }
+
+        // Two depth bands per octave. The upper bit puts cutouts after
+        // opaque batches. Equal depths retain the original stream order.
+        if (assets.mobile) {
+            for (nearest, 0..) |near, level| {
+                if (level_counts[i][level] == 0) continue;
+                const z: u32 = @bitCast(@max(near - job.origin, 1.0));
+                group.list[batch_index[level]].depth |= z >> 22;
+            }
+        }
+    }
+
+    fn cutoutBatch(p: *Props, b: Batch) bool {
+        const slot = &p.slots[b.kind];
+        const info = props.info(@fromBackingInt(@intCast(b.kind)));
+
+        return info.foliage or slot.leafy or (slot.impostor_pixels > 0 and b.level >= far_level);
+    }
+
+    fn prepass(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, only_cutout: bool) void {
+        rlgl.rlDrawRenderBatchActive();
+        glColorMask(0, 0, 0, 0);
+        rlgl.rlDisableBackfaceCulling();
+
+        for (list) |b| {
+            if (!p.cutoutBatch(b)) continue;
+
+            const slot = &p.slots[b.kind];
+            const model = slot.model orelse continue;
+            const info = props.info(@fromBackingInt(@intCast(b.kind)));
+            const m = levelModel(slot, model, b.level) orelse continue;
+
+            const sway: f32 = switch (info.group) {
+                .tree => 1.0,
+                .bush => 0.8,
+                .ground => 0.6,
+                else => 0,
+            };
+
+            r.prepassRange(m, vbo, b.start, b.count, sway, only_cutout, b.fading);
+        }
+
+        rlgl.rlEnableBackfaceCulling();
+        glColorMask(1, 1, 1, 1);
     }
 
     fn drawBatches(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint) void {
+        const early = prepass_on and r.phase == .main;
+        const opaque_first = early and (assets.mobile or shared.terrain.current == .forest_race);
+        const saved_clock = gfx.clock;
+
+        defer gfx.clock = saved_clock;
+
+        if (early) {
+            gfx.clock = saved_clock orelse @floatCast(rl.GetTime());
+            p.prepass(r, list, vbo, opaque_first);
+            if (opaque_first) p.drawBatchColors(r, list, vbo, false, .opaque_mesh);
+        }
+
+        p.drawBatchColors(r, list, vbo, early, if (opaque_first) .cutout else .all);
+    }
+
+    fn drawBatchColors(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, early: bool, filter: gfx.Renderer.PropSurface) void {
         var last: usize = kind_count;
+        var last_sway: f32 = -1;
+        var last_layer: f32 = -1;
+        var last_material: f32 = -2;
 
         for (list) |b| {
+            const cutout = p.cutoutBatch(b);
+            if (filter == .cutout and !cutout) continue;
+
             const slot = &p.slots[b.kind];
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(b.kind)));
@@ -1352,48 +2283,74 @@ pub const Props = struct {
 
             if (last != b.kind) {
                 last = b.kind;
-                r.setSway(switch (info.group) {
+                // Different models often share all three uniforms. The
+                // prepass pins wind time across both colour passes.
+                const sway: f32 = switch (info.group) {
                     .tree => 1.0,
                     .bush => 0.8,
                     .ground => 0.6,
                     else => 0,
-                });
-                r.setMatId(kitMaterial(b.kind));
-                r.setLayered(layered(info));
+                };
+                const layer = layered(info);
+                if (gfx.clock == null or sway != last_sway) r.setSway(sway);
+                if (slot.kit_material != last_material) r.setMatId(slot.kit_material);
+                if (layer != last_layer) r.setLayered(layer);
+                last_sway = sway;
+                last_material = slot.kit_material;
+                last_layer = layer;
             }
 
-            const card = slot.impostor_pixels > 0 and b.level == far_level;
-            r.drawStaticRange(m, vbo, b.start, b.count, info.foliage or card);
+            const card = slot.impostor_pixels > 0 and b.level >= far_level;
+            const equal = early and cutout;
+
+            if (equal != r.equal_cut) {
+                glDepthFunc(if (equal) 0x0202 else 0x0203);
+                glDepthMask(@intFromBool(!equal));
+                r.equal_cut = equal;
+            }
+
+            if (b.opaque_prefix != 0) r.drawPropRange(m, vbo, b.start, b.opaque_prefix, false, filter, false, if (b.opaque_prefix == 1) &stage[b.start] else null);
+            const start = b.start + b.opaque_prefix;
+            const count = b.count - b.opaque_prefix;
+            r.drawPropRange(m, vbo, start, count, info.foliage or slot.leafy or card, filter, b.fading, if (count == 1) &stage[start] else null);
+        }
+
+        if (r.equal_cut) {
+            glDepthFunc(0x0203);
+            glDepthMask(1);
+            r.equal_cut = false;
         }
 
         r.setMatId(-1);
         r.setLayered(0);
     }
 
-    fn prepareBatches(p: *Props, r: *gfx.Renderer, eye: Vec3) void {
+    fn prepareBatches(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         reuse_tick +%= 1;
         if (reuse_every > 1 and batches_ready and reuse_tick % reuse_every != 0) return;
 
         for (&batches) |*group| group.n = 0;
-        if (picks.index.len < stage.len or shown.len < stage.len) return;
+        if (stage.len == 0 or picks.index.len < stage.len or occluders.index.len < stage.len or shown.len < stage.len) return;
 
         shown_frame +%= 1;
         const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
         const h: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
         seen_cell = Seen.at(eye);
 
-        occlude.begin(r.viewProjection(), eye, w / h);
+        const view_proj = r.viewProjection();
+        occlude.begin(view_proj, eye, w / h);
 
         const pass = Pass{
+            .frustum = DrawFrustum.init(view_proj),
             .p = p,
             .eye = eye,
             .visibility = pvs.fromEye(eye),
             .seen = seen_cell,
             .occluder_reach = if (seen_cell == null) 1e9 else near_occluders,
         };
-        jobs.each(kind_count, &pass, pickCells);
+        jobs.each(pick_kind_count, &pass, pickCells);
 
-        for (0..kind_count) |i| {
+        for (pick_kinds[0..pick_kind_count]) |i| {
             const base = first_id[i];
 
             for (occluders.index[base..][0..occluder_count[i]], occluders.level[base..][0..occluder_count[i]]) |k, level| {
@@ -1402,55 +2359,73 @@ pub const Props = struct {
         }
 
         occlude.flush();
-        jobs.each(kind_count, &pass, pickInstances);
+
+        const task_pass = TaskPass{ .pass = &pass };
+
+        jobs.each(pick_task_count, &task_pass, pickTask);
+        countPicks();
+
+        // Cross-fades use only vacant entries in the existing instance buffer.
+        var spare = stage.len;
+        for (picked) |count| spare -= count;
 
         // Both passes use the same frustum and occluders. Upload their transforms together.
         var n: usize = 0;
-        for (&p.slots, 0..) |*slot, i| {
-            const model = slot.model orelse continue;
-            const bound = &bounds[i];
-
-            if (glassy(i) or bound.spheres.len == 0) continue;
-
+        for (pick_kinds[0..pick_kind_count]) |i| {
             tri_count[i] = 0;
-
-            const group = &batches[@intFromBool(drawnLate(i))];
-            const base = first_id[i];
-            const kind_index = picks.index[base..][0..picked[i]];
-            const kind_level = picks.level[base..][0..picked[i]];
-            const kind_scale = picks.scale[base..][0..picked[i]];
+            if (picked[i] == 0) continue;
+            const slot = &p.slots[i];
+            const model = slot.model.?;
+            const group_index = @intFromBool(drawnLate(i));
+            const group = &batches[group_index];
+            var offsets: [level_count]usize = undefined;
+            var batch_index: [level_count]usize = undefined;
+            const cards = @min(spare, blends[i]);
+            spare -= cards;
+            level_counts[i][far_level] += @intCast(cards);
 
             for (0..level_count) |level| {
                 if (level_counts[i][level] == 0) continue;
 
                 const m = levelModel(slot, model, level) orelse continue;
+                const count = level_counts[i][level];
 
-                const start = n;
-
-                for (kind_index, kind_level, kind_scale) |k, l, scale| {
-                    if (l != level or n >= stage.len) continue;
-
-                    stage[n] = bound.flat[k];
-
-                    if (scale < 1) {
-                        inline for (.{ 0, 4, 8 }) |column| {
-                            for (stage[n][column..][0..3]) |*v| v.* *= scale;
-                        }
-                    }
-
-                    n += 1;
-                }
-
-                if (n == start) continue;
-
-                tri_count[i] += (n - start) * modelTris(m);
-                group.list[group.n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(start), .count = @intCast(n - start) };
+                offsets[level] = n;
+                batch_index[level] = group.n;
+                tri_count[i] += count * modelTris(m);
+                group.list[group.n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(n), .count = count };
+                if (assets.mobile and p.cutoutBatch(group.list[group.n])) group.list[group.n].depth = 1 << 10;
                 group.n += 1;
+                n += count;
             }
+
+            stage_jobs.group[i] = group_index;
+            stage_jobs.offsets[i] = offsets;
+            stage_jobs.batch_index[i] = batch_index;
+            stage_jobs.cards[i] = cards;
         }
+
+        stage_jobs.eye = eye;
+        stage_jobs.forward = forward;
+        stage_jobs.origin = forward.dot(eye);
+        jobs.each(pick_kind_count, &stage_jobs, stageKind);
 
         batches_ready = true;
         if (n == 0) return;
+
+        if (assets.mobile) {
+            for (&batches) |*group| {
+                const list = group.list[0..group.n];
+                // A fading neighbour must not force the entire building batch
+                // through the coverage shader. Reuse the existing stream.
+                if (shared.terrain.current == .forest_race or gfx.combatMap()) {
+                    for (list) |*b| {
+                        if (b.fading and b.count > 1 and !p.cutoutBatch(b.*)) b.splitOpaque();
+                    }
+                }
+                std.mem.sort(Batch, list, {}, Batch.nearer);
+            }
+        }
 
         stream_frame = (stream_frame + 1) % stream.len;
         const vbo = &stream[stream_frame];
@@ -1463,9 +2438,10 @@ pub const Props = struct {
         const shadow = r.phase == .shadow;
 
         if (!glass and !shadow) {
-            if (!late) p.prepareBatches(r, eye);
+            if (!late) p.prepareBatches(r, eye, forward);
 
             const group = &batches[@intFromBool(late)];
+            if (group.n == 0) return;
             return drawBatches(p, r, group.list[0..group.n], stream[stream_frame]);
         }
 
@@ -1498,24 +2474,42 @@ pub const Props = struct {
                 n += 1;
             }
 
+            if (n == 0) continue;
+            if (shadow and noonCrown(info.file)) slideCasters(slot.visible[0..n], r.sun_dir);
             r.setSway(switch (info.group) {
                 .tree => 1.0,
                 .bush => 0.8,
                 .ground => 0.6,
                 else => 0,
             });
-            r.setMatId(kitMaterial(i));
+            r.setMatId(slot.kit_material);
             // The shadow shader writes solid depth. Keep the inexpensive three-dimensional
             // canopy here so the transparent parts of a card cannot cast rectangular shadows.
             const shadow_model = if (slot.impostor_pixels > 0)
                 levelModel(slot, model, 2) orelse levelModel(slot, model, 1) orelse model
             else
                 slot.lod orelse model;
-            r.drawInstanced(if (shadow and r.coarse) shadow_model else model, slot.visible[0..n], info.foliage or glass);
+            r.drawInstanced(if (shadow and r.coarse) shadow_model else model, slot.visible[0..n], info.foliage or slot.leafy or glass);
             r.setMatId(-1);
         }
     }
 };
+
+fn noonCrown(file: []const u8) bool {
+    if (shared.terrain.current != .forest or shared.maps.forest.hour != .day) return false;
+
+    return std.mem.eql(u8, file, "forest/birch.glb") or std.mem.eql(u8, file, "forest/maple.glb") or std.mem.eql(u8, file, "forest/oak.glb");
+}
+
+fn slideCasters(list: []rl.Matrix, sun: Vec3) void {
+    const back = sun.normalize().scale(-2.4);
+
+    for (list) |*m| {
+        m.m12 += back.x;
+        m.m13 += back.y;
+        m.m14 += back.z;
+    }
+}
 
 const KitMat = struct { prefix: []const u8, side: u8, top: u8 };
 
@@ -1587,6 +2581,7 @@ fn layered(info: props.Info) f32 {
     if (!d.layers) return 0;
 
     if (info.foliage) return 4;
+    if (kitAtlas(info) == .cargo_steel) return if (info.group == .building) 1 + gfx.sheet_layer else 2 + gfx.sheet_layer;
 
     return switch (info.group) {
         .building => 1,
@@ -1642,9 +2637,183 @@ fn blossomPatches(model: rl.Model) void {
     }
 }
 
-fn tint(model: rl.Model, info: props.Info) void {
+// A material can be shared by multiple meshes. Only bypass the layer
+// lookup when every one of their vertex colors has unit alpha. Missing
+// colors keep the original path, including its fallback attributes.
+fn markUnlayered(model: rl.Model) void {
+    const mats = model.materials[0..@intCast(model.materialCount)];
+    for (mats) |*mat| mat.params[gfx.unlayered_material_param] = 1;
+    for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+        const flag = &mats[@intCast(model.meshMaterial[i])].params[gfx.unlayered_material_param];
+        if (flag.* == 0) continue;
+        if (part.colors == null) {
+            flag.* = 0;
+            continue;
+        }
+        for (0..@as(usize, @intCast(part.vertexCount))) |v| {
+            if (part.colors[v * 4 + 3] >= @import("finish.zig").lowest_alpha) continue;
+            flag.* = 0;
+            break;
+        }
+    }
+}
+
+fn noonPines(model: rl.Model, file: []const u8) void {
+    const amber = std.mem.indexOf(u8, file, "scotch") != null;
+    const shade: rl.Color = if (amber) .{ .r = 116, .g = 134, .b = 88, .a = 255 } else .{ .r = 128, .g = 142, .b = 86, .a = 255 };
+    const part = model.meshes[0];
+    const n: usize = @intCast(part.vertexCount);
+
+    const bark = rl.Color{ .r = 138, .g = 118, .b = 102, .a = 255 };
+
+    if (model.materialCount != 2 or n < 150 or part.colors == null or part.texcoords == null) {
+        if (model.materialCount == 2 and part.colors != null) return noonCards(part, shade);
+        if (model.materialCount == 3) model.materials[1].maps[0].color = bark;
+        model.materials[@intCast(model.materialCount - 1)].maps[0].color = shade;
+        return;
+    }
+
+    for (0..n) |v| {
+        const c = part.colors[v * 4 ..];
+        const wood = part.texcoords[v * 2 + 1] > 0.8;
+        const paint = if (wood) bark else shade;
+
+        for (c[0..3], [3]u8{ paint.r, paint.g, paint.b }) |*channel, k| {
+            const value = @as(f32, @floatFromInt(channel.*)) / 255;
+            const deep = if (wood) value else @min(1, std.math.pow(f32, value, 2.5) * 1.42);
+
+            channel.* = @intFromFloat(deep * @as(f32, @floatFromInt(k)));
+        }
+    }
+
+    rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+}
+
+fn noonCards(part: rl.Mesh, shade: rl.Color) void {
+    const n: usize = @intCast(part.vertexCount);
+    var low: f32 = std.math.floatMax(f32);
+    var high: f32 = -std.math.floatMax(f32);
+
+    for (0..n) |v| {
+        low = @min(low, part.vertices[v * 3 + 1]);
+        high = @max(high, part.vertices[v * 3 + 1]);
+    }
+
+    for (0..n) |v| {
+        const rise = @min(1, (part.vertices[v * 3 + 1] - low) / @max(0.01, (high - low) * 0.6));
+        const c = part.colors[v * 4 ..];
+
+        for (c[0..3], [3]u8{ shade.r, shade.g, shade.b }, [3]f32{ 150, 134, 118 }) |*channel, leaf, trunk| {
+            const k = trunk + (@as(f32, @floatFromInt(leaf)) - trunk) * rise;
+            channel.* = @intFromFloat(@as(f32, @floatFromInt(channel.*)) * k / 255);
+        }
+    }
+
+    rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+}
+
+fn weatheredRoofs(model: rl.Model) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |part| {
+        if (part.colors == null or part.texcoords == null) continue;
+
+        const n: usize = @intCast(part.vertexCount);
+        var changed = false;
+
+        for (0..n) |v| {
+            const at = [2]f32{ part.texcoords[v * 2], part.texcoords[v * 2 + 1] };
+            if (at[0] < 0.5 or at[1] < 0.3125 or at[1] > 0.5) continue;
+
+            const c = part.colors[v * 4 ..];
+            c[0] = @intFromFloat(@as(f32, @floatFromInt(c[0])) * 0.52);
+            c[1] = @intFromFloat(@as(f32, @floatFromInt(c[1])) * 0.415);
+            c[2] = @intFromFloat(@as(f32, @floatFromInt(c[2])) * 0.445);
+            changed = true;
+        }
+
+        if (changed) rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+    }
+}
+
+fn noonTimber(model: rl.Model) void {
+    const Wash = struct { box: [4]f32, scale: [3]f32 };
+    const washes = [_]Wash{
+        .{ .box = .{ 0.5, 0, 1, 0.3125 }, .scale = .{ 0.42, 0.5, 0.66 } },
+        .{ .box = .{ 0, 0, 0.25, 0.25 }, .scale = .{ 0.82, 0.78, 0.58 } },
+        .{ .box = .{ 0.5, 0.3125, 1, 0.5 }, .scale = .{ 1, 0.8, 0.9 } },
+        .{ .box = .{ 0, 0.25, 0.25, 0.375 }, .scale = .{ 0.6, 0.65, 0.6 } },
+        .{ .box = .{ 0.75, 0.8125, 1, 1 }, .scale = .{ 0.74, 0.72, 0.56 } },
+        .{ .box = .{ 0.25, 0, 0.5, 0.25 }, .scale = .{ 1.25, 1.02, 0.76 } },
+    };
+
+    for (model.meshes[0..@intCast(model.meshCount)]) |part| {
+        if (part.colors == null or part.texcoords == null) continue;
+
+        const n: usize = @intCast(part.vertexCount);
+        var changed = false;
+
+        for (0..n) |v| {
+            const at = [2]f32{ part.texcoords[v * 2], part.texcoords[v * 2 + 1] };
+
+            for (washes) |wash| {
+                if (at[0] < wash.box[0] or at[1] < wash.box[1] or at[0] > wash.box[2] or at[1] > wash.box[3]) continue;
+
+                for (part.colors[v * 4 ..][0..3], wash.scale) |*channel, k| channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * k));
+                changed = true;
+
+                break;
+            }
+        }
+
+        if (changed) rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+    }
+}
+
+fn paleBark(model: rl.Model) void {
+    for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+        if (part.colors == null or model.meshMaterial[i] == model.materialCount - 1) continue;
+
+        const n: usize = @intCast(part.vertexCount);
+
+        for (0..n) |v| {
+            for (part.colors[v * 4 ..][0..3]) |*channel| channel.* += (255 - channel.*) / 2;
+        }
+
+        rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+    }
+}
+
+fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
+    const forest_noon = shared.terrain.current == .forest and shared.maps.forest.hour == .day;
+    if (shared.terrain.current == .forest_race and std.mem.startsWith(u8, info.file, "forest/") and info.group != .tree) weatheredRoofs(model);
+    if (forest_noon and !leafy and kitAtlas(info) == .forest_camp) noonTimber(model);
+    if (forest_noon and std.mem.startsWith(u8, info.file, "forest/birch") and model.materialCount > 1) paleBark(model);
+    if (!leafy and kitAtlas(info) != null) @import("finish.zig").assign(model, info.file);
+    if (assets.mobile) markUnlayered(model);
+
     const file = info.file;
-    if (kitAtlas(file)) |atlas| atlasMaterial(model, atlas);
+
+    if (leafCards(file)) {
+        plantMaterials(model);
+    } else if (kitAtlas(info)) |atlas| {
+        if (islandClimber(file)) climberMaterials(model) else if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
+    }
+    if (std.mem.eql(u8, file, "forest/maple.glb") and model.materialCount > 2) model.materials[1].maps[0].color = .{ .r = 232, .g = 194, .b = 156, .a = 255 };
+    const frontier_mesa = std.mem.startsWith(u8, file, "frontier/mesa_");
+
+    if (shared.terrain.current == .desert and (frontier_mesa or std.mem.startsWith(u8, file, "frontier/house_"))) {
+        const shed = std.mem.startsWith(u8, file, "frontier/house_8") or std.mem.startsWith(u8, file, "frontier/house_10") or std.mem.startsWith(u8, file, "frontier/house_11");
+        const shade = if (frontier_mesa) shared.maps.desert.mesa_shade else if (shed) shared.maps.desert.shed_shade else shared.maps.desert.house_shade;
+
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = shade, .g = shade, .b = shade, .a = 255 };
+    }
+    if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
+    if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
+        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 166, .g = 204, .b = 100, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
+    if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and info.group == .tree) noonPines(model, file);
+    if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 126, .g = 148, .b = 88, .a = 255 };
+    }
+    if (leafy) return;
     const leaf: ?rl.Color = if (std.mem.indexOf(u8, file, "Pine") != null)
         .{ .r = 150, .g = 178, .b = 128, .a = 255 }
     else if (std.mem.indexOf(u8, file, "CommonTree") != null)
@@ -1658,6 +2827,66 @@ fn tint(model: rl.Model, info: props.Info) void {
     else
         null;
     const mats = model.materials[0..@intCast(model.materialCount)];
+    if (@import("frontier_circuit.zig").rockUsesSediment(info)) {
+        for (mats) |*material| material.params[gfx.sediment_material_param] = 2;
+
+        if (assets.mobile) for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+            if (part.colors == null) continue;
+
+            const material = &mats[@intCast(model.meshMaterial[i])];
+            const n: usize = @intCast(part.vertexCount);
+            for (0..n) |v| {
+                if (part.colors[v * 4 + 3] >= 248) continue;
+
+                material.params[gfx.sediment_material_param] = 1;
+                break;
+            }
+        };
+    }
+
+    if (shared.terrain.current == .desert_race and shared.maps.forest_race.noon and (std.mem.startsWith(u8, file, "desert_race_road/sage") or std.mem.startsWith(u8, file, "desert_race_road/straw"))) {
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * 206 / 255);
+            c.g = @intCast(@as(u16, c.g) * 236 / 255);
+            c.b = @intCast(@as(u16, c.b) * 214 / 255);
+        }
+    }
+
+    if (shared.terrain.current == .desert_race and info.group == .rock) {
+        // Skyline placements explicitly use the coarse mesa and escarpment
+        // files. Normal LOD switches retain the source kind's pigment.
+        const photographed = std.mem.indexOf(u8, file, "bedrock") != null or std.mem.indexOf(u8, file, "debris") != null;
+        const oxide: [3]u8 = if (photographed and shared.maps.forest_race.noon) .{ 244, 226, 206 } else if (shared.maps.forest_race.dusk) .{ 255, 224, 178 } else if (!shared.maps.forest_race.noon) .{ 255, 255, 255 } else .{ 255, 255, 255 };
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * oxide[0] / 255);
+            c.g = @intCast(@as(u16, c.g) * oxide[1] / 255);
+            c.b = @intCast(@as(u16, c.b) * oxide[2] / 255);
+        }
+    }
+
+    if (shared.terrain.current == .desert_race and shared.maps.forest_race.noon and std.mem.startsWith(u8, file, "desert_race_road/mesa")) {
+        const oxide: [3]u8 = if (std.mem.indexOf(u8, file, "mesa_b") != null) .{ 222, 216, 212 } else .{ 236, 222, 208 };
+
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * oxide[0] / 255);
+            c.g = @intCast(@as(u16, c.g) * oxide[1] / 255);
+            c.b = @intCast(@as(u16, c.b) * oxide[2] / 255);
+        }
+    }
+
+    if (shared.terrain.current == .desert and info.group == .rock) {
+        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 250, 226, 200 } else .{ 255, 236, 220 };
+
+        for (mats) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * wash[0] / 255);
+            c.g = @intCast(@as(u16, c.g) * wash[1] / 255);
+            c.b = @intCast(@as(u16, c.b) * wash[2] / 255);
+        }
+    }
 
     if (std.mem.startsWith(u8, file, "forest/") and (info.group == .tree or info.group == .bush)) {
         for (mats) |*material| {
@@ -1672,13 +2901,13 @@ fn tint(model: rl.Model, info: props.Info) void {
         for (mats) |*m| m.maps[0].color = .{ .r = 222, .g = 188, .b = 146, .a = 255 };
     }
 
-    if (std.mem.indexOf(u8, file, "japan/cherry") != null) {
+    if (std.mem.indexOf(u8, file, "japan/cherry") != null and mats.len <= 2) {
         if (shared.terrain.menu_extras) {
             for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 208, .b = 226, .a = 255 };
 
             blossomPatches(model);
         } else {
-            for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 202, .b = 216, .a = 255 };
+            for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 236, .b = 240, .a = 255 };
         }
     }
 
@@ -1701,4 +2930,31 @@ fn tint(model: rl.Model, info: props.Info) void {
     if (plant) |c| {
         for (mats[1..]) |*m| m.maps[0].color = c;
     }
+}
+
+var grove_size: f32 = 70;
+
+fn groveHash(x: i32, z: i32) f32 {
+    var h = @as(u32, @bitCast(x)) *% 0x9E3779B1 ^ @as(u32, @bitCast(z)) *% 0x85EBCA77;
+    h ^= h >> 13;
+    h *%= 0xC2B2AE35;
+    h ^= h >> 16;
+
+    return @as(f32, @floatFromInt(h & 0xFFFF)) / 65536.0;
+}
+
+fn groveNoise(x: f32, z: f32) f32 {
+    const fx = @floor(x);
+    const fz = @floor(z);
+    const ix: i32 = @intFromFloat(fx);
+    const iz: i32 = @intFromFloat(fz);
+    const tx = x - fx;
+    const tz = z - fz;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sz = tz * tz * (3 - 2 * tz);
+    const a = std.math.lerp(groveHash(ix, iz), groveHash(ix + 1, iz), sx);
+    const b = std.math.lerp(groveHash(ix, iz + 1), groveHash(ix + 1, iz + 1), sx);
+    const v = std.math.lerp(a, b, sz);
+
+    return std.math.clamp((v - 0.5) * 1.8 + 0.5, 0, 1);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const ahead = @import("ahead.zig");
 
 pub var tick: ?*const fn () void = null;
 const rl = @import("raylib");
@@ -53,13 +54,14 @@ const HeroArt = struct {
     rear_shine: ?gfx.CarMaps = null,
     mid_solid: ?rl.Model = null,
     far_solid: ?rl.Model = null,
+    shade: ?rl.Model = null,
     mid_lamp: ?rl.Model = null,
     far_lamp: ?rl.Model = null,
     mobile_lods: [3]?Lod = @splat(null),
     mobile_distant: bool = false,
     desktop_bike_mid: ?Lod = null,
 
-    fn bodyAt(a: HeroArt, level: u8) ?rl.Model {
+    fn bodyAt(a: *const HeroArt, level: u8) ?rl.Model {
         return switch (level) {
             0 => a.body,
             1 => a.mid,
@@ -79,7 +81,7 @@ const HeroArt = struct {
         return body;
     }
 
-    fn wheelTriangles(a: HeroArt, detail: WheelDetail, bike: bool) usize {
+    fn wheelTriangles(a: *const HeroArt, detail: WheelDetail, bike: bool) usize {
         if (detail == .tyre) return tyre_triangles * @as(usize, if (bike) 2 else 4);
 
         const front = if (detail == .full) a.wheel else a.wheel_far;
@@ -98,7 +100,7 @@ const HeroArt = struct {
         for (&a.mobile_lods, 0..) |*lod_choice, wanted| {
             // The triangle cap can already put the nearest car on its middle mesh.
             // Start the next choice at the next available body mesh.
-            const first = if (wanted == 1 and a.mobile_lods[0] != null and a.mobile_lods[0].?.body > 0) 2 else wanted;
+            const first = if (wanted == 1 and a.mobile_lods[0] != null and a.mobile_lods[0].?.body > 0) 2 else if (wanted == 1) h.phone_mid else wanted;
             const wheel_order: [3]WheelDetail = if (wanted == 0) .{ .full, .far, .tyre } else .{ .far, .full, .tyre };
             var detail_pass: usize = 0;
             search: while (detail_pass < 2) : (detail_pass += 1) {
@@ -127,8 +129,8 @@ const HeroArt = struct {
 
     fn setDesktopBikeMid(a: *HeroArt, removed: [3]usize) void {
         const choices = [_]Lod{
-            .{ .body = 1, .wheels = .full },
             .{ .body = 1, .wheels = .far },
+            .{ .body = 1, .wheels = .full },
             .{ .body = 2, .wheels = .far },
             .{ .body = 1, .wheels = .tyre },
             .{ .body = 2, .wheels = .tyre },
@@ -166,9 +168,17 @@ pub const Art = struct {
         warm_pending = true;
 
         for (heroes) |h| {
+            if (want[h.kind]) ahead.start("car {s}", .{h.dir});
+        }
+
+        for (heroes) |h| {
             if (!want[h.kind]) continue;
 
             if (tick) |t| t();
+
+            const tag = ahead.tag("car {s}", .{h.dir});
+
+            defer tag.end();
 
             if (!a.addBody(cars_dir, h.kind)) continue;
 
@@ -187,7 +197,7 @@ pub const Art = struct {
             return false;
         };
 
-        rl.SetTextureFilter(albedo(body).*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        if (assets.mobile) rl.SetTextureFilter(albedo(body).*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
         a.models[kind] = .{ .body = body };
 
         return true;
@@ -263,6 +273,8 @@ pub const Art = struct {
 
             art.shine = gfx.CarMaps.load(cars_dir, h.dir, "body");
 
+            if (art.shine) |*maps| maps.mask_flipped = flipped_masks.has(h.dir);
+
             if (car and art.wheel != null and !art.multi) art.wheel_shine = gfx.CarMaps.load(cars_dir, h.dir, "wheel");
 
             if (car and art.rear != null and !art.multi) art.rear_shine = gfx.CarMaps.load(cars_dir, h.dir, "wheelR");
@@ -306,7 +318,7 @@ pub const Art = struct {
 
     fn release(art: HeroArt) void {
         // Lamp VAOs reference the original mid/far vertex buffers.
-        for ([_]?rl.Model{ art.mid_lamp, art.far_lamp, art.mid_solid, art.far_solid }) |l| {
+        for ([_]?rl.Model{ art.mid_lamp, art.far_lamp, art.mid_solid, art.far_solid, art.shade }) |l| {
             if (l) |m| rl.UnloadModel(m);
         }
 
@@ -365,9 +377,19 @@ fn forcedLod() ?u8 {
         forced_read = true;
 
         if (std.c.getenv("DF_CARLOD")) |t| forced_lod = std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch null;
+        if (@import("walkcam.zig").setting("DF_CARLOD", "debug.df.carlod")) |f| forced_lod = @intFromFloat(f);
+        if (@import("walkcam.zig").setting("DF_CARFAR", "debug.df.carfar")) |f| car_far_px = f;
     }
 
     return forced_lod;
+}
+
+var whole_px: ?f32 = null;
+
+fn wholePx() f32 {
+    if (whole_px == null) whole_px = @import("walkcam.zig").setting("DF_CARWHOLE", "debug.df.carwhole") orelse 95;
+
+    return whole_px.?;
 }
 
 var spin_test: ?bool = null;
@@ -441,11 +463,21 @@ fn loadStripped(dir: []const u8, name: []const u8, part: []const u8, wheels_of: 
 
     const merged = if (model.materialCount > 2) model else mesh.mergeFlat(model);
 
+    if (!assets.mobile) crisp(merged, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+
     if (salvage) |hook| hook(path, merged);
 
     if (!retain_vertices and (!keep_cpu or model.materialCount <= 2)) mesh.dropCpu(merged);
 
     return merged;
+}
+
+pub fn crisp(model: rl.Model, filter: c_int) void {
+    for (0..@intCast(model.materialCount)) |i| {
+        const texture = model.materials[i].maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+        if (@import("mips.zig").pictured(texture.id)) rl.SetTextureFilter(texture, filter);
+    }
 }
 
 var keep_cpu = false;
@@ -518,16 +550,30 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
             part.* = mergeMaterials(m, &masks, slot, maps != null, &flat_used);
 
             if (part == &art.mid) {
-                art.mid_solid = solidCopy(part.*.?);
+                art.mid_solid = solidCopy(part.*.?, null);
                 art.mid_lamp = rearLampCopy(part.*.?, hero);
             }
             if (part == &art.far) {
-                art.far_solid = solidCopy(part.*.?);
+                art.far_solid = solidCopy(part.*.?, null);
                 art.far_lamp = rearLampCopy(part.*.?, hero);
             }
 
-            mesh.dropCpu(part.*.?);
+            if (part != &art.far and part != &art.wheel_far and part != &art.rear_far) mesh.dropCpu(part.*.?);
         }
+    }
+
+    if (assets.mobile and art.distant == null and vehicle.specs[hero.kind].class != .bike) {
+        if (art.far) |far| if (art.wheel_far) |front| {
+            art.distant = distantCopy(far, front, art.rear_far orelse front, hero);
+        };
+    }
+
+    if (assets.mobile and vehicle.specs[hero.kind].class != .bike) {
+        if (art.far) |far| art.shade = shadeCopy(far, hero);
+    }
+
+    for ([_]?rl.Model{ art.far, art.wheel_far, art.rear_far }) |part| {
+        if (part) |m| mesh.dropCpu(m);
     }
 
     art.body = mergeMaterials(art.body, &masks, slot, maps != null, &flat_used);
@@ -552,7 +598,115 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
     m.masks[slot] = atlas;
 }
 
-fn solidCopy(model: rl.Model) ?rl.Model {
+const round_segments = 12;
+const shade_grid: f32 = 0.06;
+
+const Round = struct {
+    vertices: [round_segments * 2 * 3]f32,
+    indices: [(round_segments * 4 - 4) * 3]c_ushort,
+
+    fn init(center: Vec3, radius: f32, half: f32) Round {
+        var out: Round = undefined;
+        var n: usize = 0;
+
+        for (0..round_segments) |i| {
+            const a = std.math.tau * @as(f32, @floatFromInt(i)) / round_segments;
+
+            for ([_]f32{ -half, half }, 0..) |x, side| {
+                const v = (i * 2 + side) * 3;
+
+                out.vertices[v] = center.x + x;
+                out.vertices[v + 1] = center.y + @cos(a) * radius;
+                out.vertices[v + 2] = center.z + @sin(a) * radius;
+            }
+        }
+
+        for (0..round_segments) |i| {
+            const a = i * 2;
+            const b = (i + 1) % round_segments * 2;
+
+            for ([_]usize{ a, a + 1, b, b, a + 1, b + 1 }) |v| {
+                out.indices[n] = @intCast(v);
+                n += 1;
+            }
+        }
+
+        for (1..round_segments - 1) |i| {
+            for ([_]usize{ 0, i * 2, i * 2 + 2, 1, i * 2 + 3, i * 2 + 1 }) |v| {
+                out.indices[n] = @intCast(v);
+                n += 1;
+            }
+        }
+
+        return out;
+    }
+
+    fn piece(round: *Round) rl.Mesh {
+        var m: rl.Mesh = std.mem.zeroes(rl.Mesh);
+
+        m.vertexCount = round.vertices.len / 3;
+        m.triangleCount = round.indices.len / 3;
+        m.vertices = &round.vertices;
+        m.indices = &round.indices;
+
+        return m;
+    }
+};
+
+fn shadeCopy(far: rl.Model, h: Hero) ?rl.Model {
+    var meshes: [260]rl.Mesh = undefined;
+    var owners: [260]c_int = undefined;
+    const n: usize = @intCast(far.meshCount);
+
+    if (n + 5 > meshes.len) return null;
+
+    var rounds: [4]Round = undefined;
+    var panel: [12]f32 = undefined;
+    var panel_faces = [6]c_ushort{ 0, 1, 2, 0, 2, 3 };
+    var total = n + 4;
+
+    @memcpy(meshes[0..n], far.meshes[0..n]);
+    @memcpy(owners[0..n], far.meshMaterial[0..n]);
+
+    const solid = for (0..n) |i| {
+        if (far.materials[@intCast(owners[i])].maps[0].color.a >= 250) break owners[i];
+    } else return null;
+
+    for ([_]Vec3{ h.front, h.rear }, h.tread, 0..) |base, tread, axle| {
+        for ([_]f32{ 1, -1 }, 0..) |side, k| {
+            const i = axle * 2 + k;
+            const radius = @max(base.y, tread);
+
+            rounds[i] = .init(vec(base.x * side, base.y, base.z).scale(1 / h.scale), radius / h.scale, base.y * 0.4 / h.scale);
+            meshes[n + i] = rounds[i].piece();
+            owners[n + i] = solid;
+        }
+    }
+
+    if (h.under_wing) |u| {
+        panel = .{ -u.half, u.low, u.z, u.half, u.low, u.z, u.half, u.high, u.z, -u.half, u.high, u.z };
+
+        for (&panel) |*c| c.* /= h.scale;
+
+        meshes[total] = std.mem.zeroes(rl.Mesh);
+        meshes[total].vertexCount = 4;
+        meshes[total].triangleCount = 2;
+        meshes[total].vertices = &panel;
+        meshes[total].indices = &panel_faces;
+        owners[total] = solid;
+        total += 1;
+    }
+
+    var model = far;
+
+    model.meshCount = @intCast(total);
+    model.meshes = &meshes;
+    model.meshMaterial = &owners;
+
+    return solidCopy(model, shade_grid / h.scale);
+}
+
+fn solidCopy(model: rl.Model, grid: ?f32) ?rl.Model {
     const n: usize = @intCast(model.meshCount);
     var members: [256]usize = undefined;
     var count: usize = 0;
@@ -588,7 +742,7 @@ fn solidCopy(model: rl.Model) ?rl.Model {
             verts += vc;
         }
 
-        meshes[out_n] = positions(model, members[start..end]);
+        meshes[out_n] = positions(model, members[start..end], grid);
         out_n += 1;
         start = end;
     }
@@ -625,7 +779,62 @@ fn opaqueCopy(transform: rl.Matrix, meshes: []const rl.Mesh) ?rl.Model {
     return out;
 }
 
-fn positions(model: rl.Model, members: []const usize) rl.Mesh {
+fn snap(out: *rl.Mesh, grid: f32) !void {
+    const Cell = struct { first: c_ushort, sum: Vec3, count: f32 };
+    const verts: usize = @intCast(out.vertexCount);
+    const tris: usize = @intCast(out.triangleCount);
+    const alloc = std.heap.page_allocator;
+
+    var cells: std.AutoArrayHashMapUnmanaged([3]i32, Cell) = .empty;
+    var seen: std.AutoHashMapUnmanaged([3]c_ushort, void) = .empty;
+    const owner = try alloc.alloc(c_ushort, verts);
+
+    defer cells.deinit(alloc);
+    defer seen.deinit(alloc);
+    defer alloc.free(owner);
+
+    for (owner, 0..) |*first, v| {
+        const p = vec(out.vertices[v * 3], out.vertices[v * 3 + 1], out.vertices[v * 3 + 2]);
+        const key = [3]i32{ @intFromFloat(@round(p.x / grid)), @intFromFloat(@round(p.y / grid)), @intFromFloat(@round(p.z / grid)) };
+        const slot = try cells.getOrPut(alloc, key);
+
+        if (!slot.found_existing) slot.value_ptr.* = .{ .first = @intCast(v), .sum = .{}, .count = 0 };
+
+        slot.value_ptr.sum = slot.value_ptr.sum.add(p);
+        slot.value_ptr.count += 1;
+        first.* = slot.value_ptr.first;
+    }
+
+    try seen.ensureTotalCapacity(alloc, @intCast(tris));
+
+    for (cells.values()) |cell| {
+        const p = cell.sum.scale(1 / cell.count);
+        const v = @as(usize, cell.first) * 3;
+
+        out.vertices[v] = p.x;
+        out.vertices[v + 1] = p.y;
+        out.vertices[v + 2] = p.z;
+    }
+
+    var kept: usize = 0;
+
+    for (0..tris) |t| {
+        const face = [3]c_ushort{ owner[out.indices[t * 3]], owner[out.indices[t * 3 + 1]], owner[out.indices[t * 3 + 2]] };
+        var key = face;
+
+        std.mem.sort(c_ushort, &key, {}, std.sort.asc(c_ushort));
+
+        if (key[0] == key[1] or key[1] == key[2] or seen.contains(key)) continue;
+
+        seen.putAssumeCapacity(key, {});
+        for (face, 0..) |v, corner| out.indices[kept * 3 + corner] = v;
+        kept += 1;
+    }
+
+    out.triangleCount = @intCast(kept);
+}
+
+fn positions(model: rl.Model, members: []const usize, grid: ?f32) rl.Mesh {
     var verts: usize = 0;
     var tris: usize = 0;
 
@@ -651,16 +860,15 @@ fn positions(model: rl.Model, members: []const usize) rl.Mesh {
 
         @memcpy(out.vertices[vbase * 3 .. (vbase + vc) * 3], m.vertices[0 .. vc * 3]);
 
-        for (0..tc * 3) |q| {
-            const idx: usize = if (m.indices != null) m.indices[q] else q;
-
-            out.indices[ibase + q] = @intCast(vbase + idx);
+        for (0..tc) |t| {
+            for (lampFace(m, t), 0..) |idx, corner| out.indices[ibase + t * 3 + corner] = @intCast(vbase + idx);
         }
 
         vbase += vc;
         ibase += tc * 3;
     }
 
+    if (grid) |size| snap(&out, size) catch {};
     rl.UploadMesh(&out, false);
     rl.MemFree(out.vertices);
     out.vertices = null;
@@ -938,6 +1146,207 @@ fn mergeMaterials(model: rl.Model, masks: *const Masks, slot: usize, can_flat: b
     return result;
 }
 
+const material_maps = 12;
+
+const Piece = struct {
+    mesh: rl.Mesh,
+    owner: usize,
+    flip: bool,
+    offset: Vec3,
+};
+
+fn sameLook(a: rl.Material, b: rl.Material) bool {
+    const x = a.maps[0];
+    const y = b.maps[0];
+
+    return x.texture.id == y.texture.id and std.meta.eql(x.color, y.color);
+}
+
+fn distantCopy(far: rl.Model, front: rl.Model, rear: rl.Model, h: Hero) ?rl.Model {
+    var pieces: [192]Piece = undefined;
+    var n: usize = 0;
+    var looks: [64]?rl.Material = @splat(null);
+    const s = h.scale;
+
+    for (0..@intCast(far.meshCount)) |i| {
+        if (n == pieces.len) return null;
+
+        pieces[n] = .{ .mesh = far.meshes[i], .owner = @intCast(far.meshMaterial[i]), .flip = false, .offset = .{} };
+        n += 1;
+    }
+
+    for ([_]rl.Model{ front, rear }, [_]Vec3{ h.front, h.rear }) |wheel, base| {
+        for ([_]f32{ 1, -1 }) |side| {
+            for (0..@intCast(wheel.meshCount)) |i| {
+                if (n == pieces.len) return null;
+
+                pieces[n] = .{ .mesh = wheel.meshes[i], .owner = @intCast(wheel.meshMaterial[i]), .flip = side < 0, .offset = vec(base.x * side / s, base.y / s, base.z / s) };
+                n += 1;
+            }
+        }
+    }
+
+    for ([_]rl.Model{ far, front, rear }) |model| {
+        for (0..@intCast(model.meshCount)) |i| {
+            const owner: usize = @intCast(model.meshMaterial[i]);
+            const material = model.materials[owner];
+
+            if (owner >= looks.len) return null;
+
+            if (looks[owner]) |seen| {
+                if (!sameLook(seen, material)) return null;
+            } else {
+                looks[owner] = material;
+            }
+        }
+    }
+
+    for (pieces[0..n]) |p| {
+        if (p.mesh.vertices == null or p.mesh.normals == null or p.mesh.boneIndices != null) return null;
+    }
+
+    var meshes: [64]rl.Mesh = undefined;
+    var owners: [64]c_int = undefined;
+    var out_n: usize = 0;
+    var taken: [192]bool = @splat(false);
+
+    for (0..n) |i| {
+        if (taken[i]) continue;
+
+        if (out_n == meshes.len) return null;
+
+        var members: [192]usize = undefined;
+        var count: usize = 0;
+        var verts: usize = 0;
+
+        for (i..n) |k| {
+            if (taken[k] or pieces[k].owner != pieces[i].owner) continue;
+
+            const vc: usize = @intCast(pieces[k].mesh.vertexCount);
+
+            if (count > 0 and verts + vc > 65535) continue;
+
+            members[count] = k;
+            count += 1;
+            verts += vc;
+            taken[k] = true;
+        }
+
+        meshes[out_n] = placed(pieces[0..n], members[0..count]);
+        owners[out_n] = @intCast(pieces[i].owner);
+        out_n += 1;
+    }
+
+    var mat_n: usize = 0;
+
+    for (looks, 0..) |l, k| {
+        if (l != null) mat_n = k + 1;
+    }
+
+    var result = far;
+
+    result.meshCount = @intCast(out_n);
+    result.materialCount = @intCast(mat_n);
+    result.meshes = @ptrCast(@alignCast(rl.MemAlloc(@intCast(out_n * @sizeOf(rl.Mesh)))));
+    result.materials = @ptrCast(@alignCast(rl.MemAlloc(@intCast(mat_n * @sizeOf(rl.Material)))));
+    result.meshMaterial = @ptrCast(@alignCast(rl.MemAlloc(@intCast(out_n * @sizeOf(c_int)))));
+
+    for (0..mat_n) |k| {
+        var material = looks[k] orelse far.materials[0];
+        const maps: [*]rl.MaterialMap = @ptrCast(@alignCast(rl.MemAlloc(@intCast(material_maps * @sizeOf(rl.MaterialMap)))));
+
+        @memcpy(maps[0..material_maps], material.maps[0..material_maps]);
+        material.maps = maps;
+        result.materials[k] = material;
+    }
+
+    for (0..out_n) |k| {
+        result.meshes[k] = meshes[k];
+        result.meshMaterial[k] = owners[k];
+    }
+
+    rl.TraceLog(rl.LOG_INFO, "Distant vehicle %s: %d draws from %d", h.dir.ptr, @as(c_int, @intCast(out_n)), @as(c_int, @intCast(n)));
+
+    return result;
+}
+
+fn placed(pieces: []const Piece, members: []const usize) rl.Mesh {
+    var verts: usize = 0;
+    var tris: usize = 0;
+    var tangents = true;
+    var colors = false;
+
+    for (members) |k| {
+        const m = pieces[k].mesh;
+
+        verts += @intCast(m.vertexCount);
+        tris += @intCast(m.triangleCount);
+        if (m.tangents == null) tangents = false;
+        if (m.colors != null) colors = true;
+    }
+
+    var out: rl.Mesh = std.mem.zeroes(rl.Mesh);
+
+    out.vertexCount = @intCast(verts);
+    out.triangleCount = @intCast(tris);
+    out.vertices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 3 * 4))));
+    out.normals = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 3 * 4))));
+    out.texcoords = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 2 * 4))));
+    if (tangents) out.tangents = @ptrCast(@alignCast(rl.MemAlloc(@intCast(verts * 4 * 4))));
+    if (colors) out.colors = @ptrCast(rl.MemAlloc(@intCast(verts * 4)));
+    out.indices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(@max(1, tris * 3) * @sizeOf(c_ushort)))));
+
+    var vbase: usize = 0;
+    var ibase: usize = 0;
+
+    for (members) |k| {
+        const p = pieces[k];
+        const m = p.mesh;
+        const vc: usize = @intCast(m.vertexCount);
+        const tc: usize = @intCast(m.triangleCount);
+        const sign: f32 = if (p.flip) -1 else 1;
+
+        for (0..vc) |v| {
+            const dst = vbase + v;
+
+            out.vertices[dst * 3] = m.vertices[v * 3] * sign + p.offset.x;
+            out.vertices[dst * 3 + 1] = m.vertices[v * 3 + 1] + p.offset.y;
+            out.vertices[dst * 3 + 2] = m.vertices[v * 3 + 2] * sign + p.offset.z;
+            out.normals[dst * 3] = m.normals[v * 3] * sign;
+            out.normals[dst * 3 + 1] = m.normals[v * 3 + 1];
+            out.normals[dst * 3 + 2] = m.normals[v * 3 + 2] * sign;
+            out.texcoords[dst * 2] = if (m.texcoords != null) m.texcoords[v * 2] else 0;
+            out.texcoords[dst * 2 + 1] = if (m.texcoords != null) m.texcoords[v * 2 + 1] else 0;
+
+            if (tangents) {
+                out.tangents[dst * 4] = m.tangents[v * 4] * sign;
+                out.tangents[dst * 4 + 1] = m.tangents[v * 4 + 1];
+                out.tangents[dst * 4 + 2] = m.tangents[v * 4 + 2] * sign;
+                out.tangents[dst * 4 + 3] = m.tangents[v * 4 + 3];
+            }
+
+            if (colors) {
+                const src: [4]u8 = if (m.colors != null) .{ m.colors[v * 4], m.colors[v * 4 + 1], m.colors[v * 4 + 2], m.colors[v * 4 + 3] } else .{ 255, 255, 255, 255 };
+
+                @memcpy(out.colors[dst * 4 .. dst * 4 + 4], &src);
+            }
+        }
+
+        for (0..tc * 3) |q| {
+            const idx: usize = if (m.indices != null) m.indices[q] else q;
+
+            out.indices[ibase + q] = @intCast(vbase + idx);
+        }
+
+        vbase += vc;
+        ibase += tc * 3;
+    }
+
+    rl.UploadMesh(&out, false);
+
+    return out;
+}
+
 fn joined(model: rl.Model, members: []const usize, flat: bool, slot: usize) rl.Mesh {
     var verts: usize = 0;
     var tris: usize = 0;
@@ -1146,16 +1555,22 @@ fn earthBasis(v: vehicle.Vehicle) Basis {
     return rotateBasis(b, b.z, v.ground_roll);
 }
 
-pub fn roadLift(v: vehicle.Vehicle, base: Vec3) f32 {
-    if (!v.racing or terrain.current != .forest_race) return 0;
+fn asphaltLift(x: f32, z: f32) f32 {
+    // Both circuits draw the asphalt above the collision surface. The road
+    // distance field normalizes each circuit's edge to terrain.road_half.
+    if (terrain.current != .forest_race and terrain.current != .desert_race) return 0;
 
-    const shoulder = terrain.roadDistance(base.x, base.z);
-    if (shoulder >= terrain.road_half + 1.55) return 0;
+    const shoulder = terrain.roadDistance(x, z);
+    return models.race_asphalt_lift * (1 - terrain.smooth(terrain.road_half, terrain.road_half + 1.55, shoulder));
+}
+
+pub fn roadLift(v: vehicle.Vehicle, base: Vec3) f32 {
+    if (!v.racing) return 0;
+    const lift = asphaltLift(base.x, base.z);
+    if (lift == 0) return 0;
 
     const above = base.y - terrain.height(base.x, base.z);
-    return models.race_asphalt_lift *
-        (1 - terrain.smooth(terrain.road_half, terrain.road_half + 1.55, shoulder)) *
-        (1 - terrain.smooth(0.07, 0.33, above));
+    return lift * (1 - terrain.smooth(0.07, 0.33, above));
 }
 
 fn groundBasis(v: vehicle.Vehicle) Basis {
@@ -1266,25 +1681,74 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
     drawOccupied(r, art, raw, alpha, .{});
 }
 
+// Stock race cars are opaque except for the separate glass meshes.
+// Keep those meshes until the road and scenery behind them have depth.
+const Pane = struct {
+    kind: usize,
+    model: rl.Model,
+    pose: rl.Matrix,
+    opening: Opening,
+    distant: bool,
+};
+pub const Panes = struct {
+    list: [vehicle.count]Pane = undefined,
+    count: usize = 0,
+
+    pub fn draw(panes: *const Panes, r: *gfx.Renderer, art: *const Art) void {
+        for (0..panes.count) |i| {
+            const pane = panes.list[panes.count - 1 - i];
+            const ha = if (art.models[pane.kind]) |*model| model else continue;
+            gfx.race_vehicle = true;
+            gfx.race_car_distant = pane.distant;
+            gfx.car_look = finishes[pane.kind];
+            gfx.car_lamps = 0;
+            gfx.car_flake = flakes[pane.kind];
+            ha.windows.draw(r, pane.model, pane.pose, pane.opening);
+        }
+        gfx.race_vehicle = false;
+        gfx.race_car_distant = false;
+    }
+};
+
 pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32, opening: Opening) void {
+    drawBody(r, art, raw, alpha, opening, null);
+}
+
+pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32, opening: Opening, panes: ?*Panes) void {
     const v = raw.eased(alpha);
 
     if (v.rush.wrecked()) return;
 
-    const ha = art.models[v.kind] orelse return;
+    const ha = if (art.models[v.kind]) |*model| model else return;
     const h = heroes[v.kind];
     var basis = bodyBasis(v);
 
+    gfx.race_vehicle = v.racing;
+    defer gfx.race_vehicle = false;
+
     gfx.car_look = finishes[v.kind];
+    gfx.car_lamps = if (v.kind == 2 or v.kind == 10) 0 else 1;
+    gfx.car_flake = flakes[v.kind];
     const age = vehicle.wreck_time - v.wreck;
 
     if (!v.alive()) {
         if (age > 10 or v.wreck > vehicle.wreck_time) return;
 
+        // Visual impulse only. Keep the wreck and damage origin fixed in
+        // the simulation. The rebound follows the slope of the chassis.
         const sink = @max(0, age - 8) * 0.6;
+        var lift: f32 = 0;
+        if (age < 0.84 and !v.twoWheeled()) {
+            const rebound = age > 0.62;
+            const t = if (rebound) (age - 0.62) / 0.22 else age / 0.62;
+            const arc = 4 * t * (1 - t);
+            lift = arc * (if (rebound) @as(f32, 0.059) else 0.47);
+            basis = rotateBasis(basis, basis.x, lift * (0.28 - 0.42 * t));
+            basis = rotateBasis(basis, basis.z, lift * (if (rebound) @as(f32, -0.32) else 0.24));
+        }
 
         const wreck_body = if (assets.mobile) ha.bodyAt((ha.mobile_lods[1] orelse return).body) orelse return else ha.mid orelse ha.body;
-        charred(r, wreck_body, mesh.transform(v.pos.add(basis.y.scale(-h.ground - sink)), basis, h.scale));
+        charred(r, wreck_body, mesh.transform(v.pos.add(basis.y.scale(lift - h.ground - sink)), basis, h.scale));
 
         return;
     }
@@ -1299,17 +1763,20 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     const shadow = r.phase == .shadow;
     const px = gfx.pixelSize(pos, v.spec().length);
     const small_rival = assets.mobile and v.racing and draw_slot != shared.race.player_slot;
+    gfx.race_car_distant = small_rival and px < 90;
+    defer gfx.race_car_distant = false;
     const full_px = if (small_rival) car_full_px * 1.35 else car_full_px;
     const mid_px = if (small_rival) car_mid_px * 1.35 else car_mid_px;
     const wanted: u8 = if (shadow) (if (!assets.mobile and far2 < shadow_mid * shadow_mid) 1 else 2) else if (forcedLod()) |f| @min(f, 2) else capped(v, sizeLevel(&car_level[draw_slot % car_level.len], px, full_px, mid_px));
     const choice = if (assets.mobile) ha.mobile_lods[wanted] orelse return else Lod{ .body = wanted, .wheels = if (wanted < 2) .full else if (ha.wheel_far != null) .far else .tyre };
     const level = choice.body;
     const tiny = (shadow and level == 2) or (if (forcedLod()) |f| f == 3 else px < car_far_px);
-    const body = switch (level) {
+    const leveled = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,
-        else => (if (tiny and (!assets.mobile or ha.mobile_distant)) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
+        else => (if ((tiny or (assets.mobile and !shadow)) and (!assets.mobile or ha.mobile_distant)) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
     };
+    const body = if (assets.mobile and !shadow and small_rival and ha.mobile_distant and level < 2 and px < wholePx()) ha.distant orelse leveled else leveled;
     const whole = ha.distant != null and body.meshes == ha.distant.?.meshes;
 
     if (!shadow and far2 < soft_reach * soft_reach) contactShadow(pos.add(basis.y.scale(h.ground)), nitro.spun(v, alpha), h);
@@ -1331,10 +1798,26 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
     var tilt = basis;
 
     sagged(v, &shell, &tilt);
-    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), ha.shine);
+    if (shadow and body_only) {
+        if (ha.shade) |shape| {
+            rlgl.rlDisableBackfaceCulling();
+            drawPart(r, shape, mesh.transform(shell, tilt, h.scale), &ha.shine);
+            rlgl.rlEnableBackfaceCulling();
+
+            return r.setSurface(.{ .roughness = 0.5 });
+        }
+    }
+
+    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
     if (ha.glass) |g| {
-        if (!shadow and far2 < 14 * 14) ha.windows.draw(r, g, mesh.transform(shell, tilt, h.scale), opening);
+        if (!shadow and far2 < 14 * 14) {
+            const pose = mesh.transform(shell, tilt, h.scale);
+            if (panes) |pending| {
+                pending.list[pending.count] = .{ .kind = v.kind, .model = g, .pose = pose, .opening = opening, .distant = gfx.race_car_distant };
+                pending.count += 1;
+            } else ha.windows.draw(r, g, pose, opening);
+        }
     }
 
     if (whole or body_only) return r.setSurface(.{ .roughness = 0.5 });
@@ -1379,8 +1862,11 @@ pub fn drawOccupied(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alp
         if (choice.wheels != .tyre) {
             const fw = if (choice.wheels == .full) w else ha.wheel_far.?;
             const back = if (choice.wheels == .full) ha.rear orelse w else ha.rear_far orelse fw;
-            const rear_maps = if (ha.multi) ha.shine else if (ha.rear == null) ha.wheel_shine else ha.rear_shine;
-            const front_maps = if (ha.multi) ha.shine else ha.wheel_shine;
+            const rear_maps = if (ha.multi) &ha.shine else if (ha.rear == null) &ha.wheel_shine else &ha.rear_shine;
+            const front_maps = if (ha.multi) &ha.shine else &ha.wheel_shine;
+
+            gfx.car_wheel = true;
+            defer gfx.car_wheel = false;
 
             if (shine(front_maps)) |maps| {
                 r.drawCarCopies(fw, &front, maps);
@@ -1606,7 +2092,7 @@ fn wheelieLift(v: vehicle.Vehicle, h: Hero) Vec3 {
     return at(.{}, flat, back).sub(at(.{}, raised, back));
 }
 
-fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
+fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
     const basis = bodyBasis(v);
     const base = v.prev.lerp(v.pos, alpha);
     const road_lift = roadLift(v, base);
@@ -1638,7 +2124,7 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     var tilt = basis;
 
     sagged(v, &shell, &tilt);
-    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), ha.shine);
+    drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
     const head = h.head orelse h.front;
     const steer = pose_steer orelse v.steer;
@@ -1652,7 +2138,7 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     const rear_spot = if (follow_ground) aboveTerrain(rear, basis.x.y, rear_radius, road_lift) else rear;
 
     if (level == 0) {
-        if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), ha.shine);
+        if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), &ha.shine);
     }
 
     if (choice.wheels == .tyre) {
@@ -1660,11 +2146,11 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
         tyreAt(r, rear_spot, basis, h.rear.y);
     } else {
         if (if (choice.wheels == .far) ha.wheel_far else ha.wheel) |w| {
-            drawPart(r, w, squashed(mesh.transform(front_spot, rotateBasis(turned, turned.x, v.spin + spinTest()), h.scale), basis, front_spot.sub(basis.y.scale(front_radius)), softness(v, 0), v), ha.shine);
+            drawPart(r, w, squashed(mesh.transform(front_spot, rotateBasis(turned, turned.x, v.spin + spinTest()), h.scale), basis, front_spot.sub(basis.y.scale(front_radius)), softness(v, 0), v), &ha.shine);
         }
 
         if (if (choice.wheels == .far) ha.rear_far else ha.rear) |w| {
-            drawPart(r, w, squashed(mesh.transform(rear_spot, rotateBasis(basis, basis.x, v.spin * h.rear_spin + spinTest()), h.scale), basis, rear_spot.sub(basis.y.scale(rear_radius)), softness(v, 1), v), ha.shine);
+            drawPart(r, w, squashed(mesh.transform(rear_spot, rotateBasis(basis, basis.x, v.spin * h.rear_spin + spinTest()), h.scale), basis, rear_spot.sub(basis.y.scale(rear_radius)), softness(v, 1), v), &ha.shine);
         }
     }
 
@@ -1681,35 +2167,7 @@ const Finish = struct {
 // Match the exposure and chroma of the credited viewer scenes. Bake the lookup
 // by asset directory so roster changes do not move a finish to another car.
 pub const finishes = blk: {
-    const by_name = std.StaticStringMap(Finish).initComptime(.{
-        .{ "trevita", Finish{ .exposure = 1.32 } },
-        .{ "vayanne", Finish{ .reflection = 0.82, .softbox = true } },
-        .{ "supercargt", Finish{ .exposure = 1.35, .saturation = 0.94 } },
-        .{ "one77", Finish{ .exposure = 1.22 } },
-        .{ "zerouno", Finish{ .exposure = 1.32 } },
-        .{ "f488", Finish{ .exposure = 0.88, .saturation = 1.01 } },
-        .{ "veneno", Finish{ .exposure = 0.83 } },
-        .{ "zonda", Finish{ .exposure = 0.83, .saturation = 0.7 } },
-        .{ "p918", Finish{ .exposure = 0.91, .reflection = 1.34, .softbox = true } },
-        .{ "chiron", Finish{ .exposure = 1.16, .saturation = 0.96 } },
-        .{ "huayra", Finish{ .exposure = 1.52 } },
-        .{ "veyron", Finish{ .exposure = 0.78 } },
-        .{ "nevera", Finish{ .exposure = 0.72, .reflection = 0.62, .saturation = 0.99, .softbox = true } },
-        .{ "cslhommage", Finish{ .exposure = 1.15, .saturation = 1.08 } },
-        .{ "evox", Finish{ .exposure = 0.94, .saturation = 0.88 } },
-        .{ "w1", Finish{ .exposure = 1.04, .saturation = 1.2 } },
-        .{ "venomf5", Finish{ .exposure = 0.92, .saturation = 0.96 } },
-        .{ "carry", Finish{ .exposure = 1.5 } },
-        .{ "gsxr", Finish{ .exposure = 1.45, .saturation = 0.82 } },
-        .{ "xdiavel", Finish{ .exposure = 1.45 } },
-        .{ "iron883", Finish{ .exposure = 1.2 } },
-        .{ "motocompo", Finish{ .exposure = 1.44, .saturation = 0.95 } },
-        .{ "dt125", Finish{ .exposure = 0.9 } },
-        .{ "fatboy", Finish{ .exposure = 0.82 } },
-        .{ "sx125", Finish{ .exposure = 1.26, .saturation = 0.73 } },
-        .{ "fz16", Finish{ .exposure = 0.71, .saturation = 0.9 } },
-        .{ "nightrod", Finish{ .exposure = 0.94 } },
-    });
+    const by_name = std.StaticStringMap(Finish).initComptime(.{});
     var table: [heroes.len][4]f32 = undefined;
     for (heroes, 0..) |hero, i| {
         const f = by_name.get(hero.dir) orelse Finish{};
@@ -1718,20 +2176,40 @@ pub const finishes = blk: {
     break :blk table;
 };
 
+const flipped_masks = std.StaticStringMap(void).initComptime(.{ .{"chiron"}, .{"trevita"}, .{"venomf5"}, .{"zonda"} });
+
+const flakes = blk: {
+    var table: [heroes.len]f32 = undefined;
+    const by_name = std.StaticStringMap(f32).initComptime(.{
+        .{ "trevita", 0.6 },
+        .{ "supercargt", 0.25 },
+        .{ "vayanne", 0.45 },
+        .{ "w1", 0.25 },
+        .{ "venomf5", 0.25 },
+        .{ "zonda", 0.25 },
+        .{ "chiron", 0.25 },
+    });
+    for (heroes, 0..) |hero, i| table[i] = by_name.get(hero.dir) orelse if (vehicle.specs[hero.kind].class == .bike) 0.5 else 1;
+    break :blk table;
+};
+
 pub var eye: Vec3 = .{};
 pub var warm_pending = true;
 pub var shine_on = true;
 
-fn shine(maps: ?gfx.CarMaps) ?gfx.CarMaps {
-    return if (shine_on) maps else null;
+fn shine(maps: *const ?gfx.CarMaps) ?*const gfx.CarMaps {
+    if (!shine_on) return null;
+
+    return if (maps.*) |*m| m else null;
 }
 
-fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
+fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: *const ?gfx.CarMaps) void {
     if (shine(maps)) |m| r.drawCar(model, transform, m) else r.drawModelLit(model, transform);
 }
 
 pub fn warm(r: *gfx.Renderer, art: *const Art) void {
     warm_pending = false;
+    r.warmRacePaint();
 
     const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
 
@@ -1742,19 +2220,19 @@ pub fn warm(r: *gfx.Renderer, art: *const Art) void {
             if (m) |model| r.drawModelLit(model, t);
         }
 
-        if (shine(ha.shine)) |m| r.drawCar(ha.body, t, m);
+        if (shine(&ha.shine)) |m| r.drawCar(ha.body, t, m);
 
         const bike = vehicle.specs[heroes[kind].kind].class == .bike;
 
-        if (shine(if (bike) ha.shine else ha.wheel_shine)) |m| {
+        if (shine(if (bike) &ha.shine else &ha.wheel_shine)) |m| {
             if (ha.wheel) |w| r.drawCar(w, t, m);
         }
 
-        if (shine(if (bike) ha.shine else ha.rear_shine)) |m| {
+        if (shine(if (bike) &ha.shine else &ha.rear_shine)) |m| {
             if (ha.rear) |w| r.drawCar(w, t, m);
         }
 
-        if (shine(ha.shine)) |m| {
+        if (shine(&ha.shine)) |m| {
             if (ha.fork) |f| r.drawCar(f, t, m);
         }
     }
@@ -1827,7 +2305,11 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
         return;
     }
 
-    soften(base, ground, s.width * 0.64, s.length * 0.63, 160 * fade, false);
+    if (v.racing) {
+        soften(base, ground, s.width * 0.6, s.length * 0.55, 205 * fade, false);
+    } else {
+        soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
+    }
 
     for ([_]Vec3{ h.front, h.rear }) |axle| {
         for ([_]f32{ 1, -1 }) |side| {
@@ -1847,9 +2329,15 @@ pub fn footShadow(pos: Vec3, yaw: f32) void {
     soften(pos, Basis.yawed(yaw), 0.42, 0.42, 130, false);
 }
 
+pub fn footContact(pos: Vec3, yaw: f32) void {
+    soften(pos, Basis.yawed(yaw), 0.5, 0.5, 105, false);
+}
+
 fn underfoot(p: Vec3) Vec3 {
     const from = p.y + 0.4;
-    var y = terrain.height(p.x, p.z);
+    // Reproject each corner onto the visible road. Snapping to the collision
+    // terrain cuts a hard diagonal through the soft quad on banked turns.
+    var y = terrain.height(p.x, p.z) + asphaltLift(p.x, p.z);
 
     if (shared.floor.height(p.x, p.z, from)) |top| y = @max(y, top);
     if (shared.ramps.height(p.x, p.z, from)) |top| y = @max(y, top);

@@ -91,10 +91,28 @@ pub fn segment(a: Vec3, b: Vec3, radius: f32) rl.Matrix {
 
 const max_vertices = 180_000;
 
-var positions: []f32 = &.{};
-var normals: []f32 = &.{};
-var colors: []u8 = &.{};
-var outlines: []f32 = &.{};
+threadlocal var positions: []f32 = &.{};
+threadlocal var normals: []f32 = &.{};
+threadlocal var colors: []u8 = &.{};
+threadlocal var outlines: []f32 = &.{};
+
+pub threadlocal var hold_uploads = false;
+
+pub fn uploadHeld(m: *rl.Mesh) void {
+    if (m.vertices == null or m.vboId != null) return;
+
+    rl.UploadMesh(m, false);
+    rl.MemFree(m.vertices);
+    rl.MemFree(m.normals);
+    rl.MemFree(m.colors);
+    rl.MemFree(m.tangents);
+    rl.MemFree(m.texcoords);
+    m.vertices = null;
+    m.normals = null;
+    m.colors = null;
+    m.tangents = null;
+    m.texcoords = null;
+}
 
 fn reserve() bool {
     if (positions.len != 0) return true;
@@ -124,9 +142,21 @@ pub fn releaseScratch() void {
 }
 
 pub fn smoothModel(model: rl.Model, max_angle_deg: f32) void {
-    var i: usize = 0;
+    const Parts = struct {
+        meshes: []rl.Mesh,
+        angle: f32,
 
-    while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) smoothMesh(@ptrCast(&model.meshes[i]), max_angle_deg);
+        fn smooth(parts: *const @This(), i: usize) void {
+            smoothMesh(&parts.meshes[i], parts.angle);
+        }
+    };
+    const parts: Parts = .{ .meshes = model.meshes[0..@intCast(model.meshCount)], .angle = max_angle_deg };
+
+    @import("jobs.zig").each(parts.meshes.len, &parts, Parts.smooth);
+
+    for (parts.meshes) |m| {
+        if (m.vboId != null and m.normals != null) rl.UpdateMeshBuffer(m, 2, m.normals, @intCast(@as(usize, @intCast(m.vertexCount)) * 3 * @sizeOf(f32)), 0);
+    }
 }
 
 const Spot = struct {
@@ -213,8 +243,38 @@ fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
     }
 
     @memcpy(nor, out);
+}
 
-    if (m.vboId != null) rl.UpdateMeshBuffer(m.*, 2, m.normals, @intCast(n * 3 * @sizeOf(f32)), 0);
+pub fn roundCards(model: rl.Model) void {
+    for (model.meshes[0..@intCast(model.meshCount)]) |m| {
+        if (m.vboId == null or m.normals == null or m.vertices == null) continue;
+
+        const count: usize = @intCast(m.vertexCount);
+        const flat = for (0..count) |v| {
+            const n = m.normals[v * 3 ..][0..3];
+            if (@abs(n[1]) > 0.01 or @max(@abs(n[0]), @abs(n[2])) < 0.99) break false;
+        } else true;
+
+        if (!flat) continue;
+
+        const box = rl.GetMeshBoundingBox(m);
+        const middle = (box.min.y + box.max.y) / 2;
+        const tall = @max((box.max.y - box.min.y) / 2, 0.01);
+
+        for (0..count) |v| {
+            const p = m.vertices[v * 3 ..][0..3];
+            const n = m.normals[v * 3 ..][0..3];
+            const across = @abs(n[2]) > 0.5;
+            const low = if (across) box.min.x else box.min.z;
+            const high = if (across) box.max.x else box.max.z;
+            const at = if (across) p[0] else p[2];
+            const side = std.math.clamp((at * 2 - low - high) / @max(high - low, 0.01), -1, 1);
+
+            n.* = .{ if (across) side else 0, 2 + std.math.clamp((p[1] - middle) / tall, -0.45, 1), if (across) 0 else side };
+        }
+
+        rl.UpdateMeshBuffer(m, 2, m.normals, m.vertexCount * 3 * @sizeOf(f32), 0);
+    }
 }
 
 pub fn dropCpu(model: rl.Model) void {
@@ -225,6 +285,7 @@ pub fn dropCpu(model: rl.Model) void {
 
         if (m.animVertices != null or m.vboId == null) continue;
 
+        @import("gfx.zig").rememberCast(m.*);
         rl.MemFree(m.vertices);
         rl.MemFree(m.texcoords);
         rl.MemFree(m.texcoords2);
@@ -292,6 +353,42 @@ pub const Builder = struct {
 
     pub fn full(b: *Builder) bool {
         return b.count + 2000 > max_vertices;
+    }
+
+    // Check the original triangles before upload. Identical per-triangle
+    // alpha prevents interpolation from inventing a different layer code.
+    pub fn roadsideLayers(b: *const Builder) bool {
+        if (b.count == 0 or b.count % 3 != 0) return false;
+        var i: usize = 0;
+        while (i < b.count * 4) : (i += 12) {
+            const a = colors[i + 3];
+            if (a != colors[i + 7] or a != colors[i + 11]) return false;
+            if (a == 255) continue;
+            // Accept only canonical matlib bytes. Keep asphalt, paint and
+            // the Frontier shoulder treatment on the full material shader.
+            const code = (@as(u16, a) * 64 + 127) / 255;
+            if ((code * 255 + 32) / 64 != a) return false;
+            switch (code) {
+                11, 13, 26, 31, 35 => return false,
+                else => {},
+            }
+        }
+        return true;
+    }
+
+    pub fn bounds(b: *const Builder) rl.BoundingBox {
+        const inf = std.math.inf(f32);
+        var low: rl.Vector3 = .{ .x = inf, .y = inf, .z = inf };
+        var high: rl.Vector3 = .{ .x = -inf, .y = -inf, .z = -inf };
+
+        for (0..b.count) |i| {
+            const p = positions[i * 3 ..][0..3];
+
+            low = .{ .x = @min(low.x, p[0]), .y = @min(low.y, p[1]), .z = @min(low.z, p[2]) };
+            high = .{ .x = @max(high.x, p[0]), .y = @max(high.y, p[1]), .z = @max(high.z, p[2]) };
+        }
+
+        return .{ .min = low, .max = high };
     }
 
     pub fn bevelBox(b: *Builder, lo: Vec3, hi: Vec3, bevel_in: f32) void {
@@ -485,6 +582,20 @@ pub const Builder = struct {
         for (order) |k| {
             b.style.color = c[k];
             b.vertex(p[k], n);
+        }
+    }
+
+    pub fn shadedQuad(b: *Builder, p: [4]Vec3, n: [4]Vec3, c: [4]palette.Rgb, hint: Vec3) void {
+        for ([_][3]usize{ .{ 0, 1, 2 }, .{ 0, 2, 3 } }) |corner| {
+            if (b.count + 3 > max_vertices) return;
+
+            const face = p[corner[1]].sub(p[corner[0]]).cross(p[corner[2]].sub(p[corner[0]]));
+            const order: [3]usize = if (face.dot(hint) >= 0) corner else .{ corner[0], corner[2], corner[1] };
+
+            for (order) |k| {
+                b.style.color = c[k];
+                b.vertex(p[k], n[k]);
+            }
         }
     }
 
@@ -700,6 +811,8 @@ pub const Builder = struct {
 
         defer map.deinit(gpa);
 
+        map.ensureTotalCapacity(gpa, @intCast(n / 4 + 8)) catch return;
+
         var i: usize = 0;
 
         while (i < n) : (i += 1) {
@@ -732,6 +845,14 @@ pub const Builder = struct {
     }
 
     pub fn finish(b: *Builder) rl.Mesh {
+        return b.finishMesh(false);
+    }
+
+    pub fn finishIndexed(b: *Builder) rl.Mesh {
+        return b.finishMesh(true);
+    }
+
+    fn finishMesh(b: *Builder, indexed: bool) rl.Mesh {
         const n = b.count;
 
         smoothOutlines(n);
@@ -763,20 +884,75 @@ pub const Builder = struct {
             .texcoords = uvs,
         };
 
-        rl.UploadMesh(&mesh, false);
-        rl.MemFree(mesh.vertices);
-        rl.MemFree(mesh.normals);
-        rl.MemFree(mesh.colors);
-        rl.MemFree(mesh.tangents);
-        rl.MemFree(mesh.texcoords);
-        mesh.vertices = null;
-        mesh.normals = null;
-        mesh.colors = null;
-        mesh.tangents = null;
-        mesh.texcoords = null;
+        if (indexed) indexTerrain(&mesh);
+
+        if (!hold_uploads) uploadHeld(&mesh);
+
         b.count = 0;
 
         return mesh;
+    }
+
+    fn indexTerrain(m: *rl.Mesh) void {
+        const count: usize = @intCast(m.vertexCount);
+
+        if (count == 0 or count > std.math.maxInt(u16)) return;
+
+        const Vertex = struct {
+            position: [3]u32,
+            normal: [3]u32,
+            tangent: [4]u32,
+            uv: [2]u32,
+            color: [4]u8,
+        };
+        var vertices: std.AutoHashMapUnmanaged(Vertex, u16) = .empty;
+        const gpa = std.heap.page_allocator;
+
+        defer vertices.deinit(gpa);
+        vertices.ensureTotalCapacity(gpa, @intCast(count)) catch return;
+
+        const data = rl.MemAlloc(@intCast(count * @sizeOf(u16))) orelse return;
+        const indices: [*]u16 = @ptrCast(@alignCast(data));
+        var unique: u16 = 0;
+
+        for (indices[0..count], 0..) |*index, i| {
+            const attributes: Vertex = .{
+                .position = @bitCast(m.vertices[i * 3 ..][0..3].*),
+                .normal = @bitCast(m.normals[i * 3 ..][0..3].*),
+                .tangent = @bitCast(m.tangents[i * 4 ..][0..4].*),
+                .uv = @bitCast(m.texcoords[i * 2 ..][0..2].*),
+                .color = m.colors[i * 4 ..][0..4].*,
+            };
+            const entry = vertices.getOrPutAssumeCapacity(attributes);
+
+            if (!entry.found_existing) {
+                entry.value_ptr.* = unique;
+                unique += 1;
+            }
+            index.* = entry.value_ptr.*;
+        }
+
+        if (@as(usize, unique) * 10 > count * 9) {
+            rl.MemFree(data);
+
+            return;
+        }
+
+        var entries = vertices.iterator();
+
+        while (entries.next()) |entry| {
+            const i: usize = entry.value_ptr.*;
+            const attributes = entry.key_ptr.*;
+
+            m.vertices[i * 3 ..][0..3].* = @bitCast(attributes.position);
+            m.normals[i * 3 ..][0..3].* = @bitCast(attributes.normal);
+            m.tangents[i * 4 ..][0..4].* = @bitCast(attributes.tangent);
+            m.texcoords[i * 2 ..][0..2].* = @bitCast(attributes.uv);
+            m.colors[i * 4 ..][0..4].* = attributes.color;
+        }
+
+        m.indices = indices;
+        m.vertexCount = unique;
     }
 };
 

@@ -413,6 +413,21 @@ pub const Loadout = struct {
         menu.pauseButton(0, .blaster, "LOADOUT", if (pad) "LB" else "L", 1 - (1 - l.t) * (1 - hidden));
     }
 
+    // The lobby only needs the current carousel and equipped slots. Gameplay
+    // prepares the full set during loading so picking up a gun never blocks.
+    pub fn prepareMenu(l: *const Loadout, g: *const Game, comptime prepare: fn (u8) void) void {
+        const list = listFor(l.tab);
+        const n = list.len;
+        if (n > 0) prepare(list.items[l.sel]);
+        if (n > 1) {
+            prepare(list.items[(l.sel + n - 1) % n]);
+            prepare(list.items[(l.sel + 1) % n]);
+        }
+        for (0..slotLimit()) |i| {
+            if (heldIn(g, @intCast(i))) |held| prepare(held.weapon);
+        }
+    }
+
     pub fn draw(l: *const Loadout, icons: *const icons_mod.Icons, g: *const Game, pad: bool) void {
         if (l.t <= 0.001) return;
 

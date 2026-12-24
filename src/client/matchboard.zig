@@ -11,6 +11,7 @@ pub const Row = struct {
     kills: u32,
     deaths: u32,
     you: bool,
+    team: u8 = 2,
 };
 
 pub const Result = struct {
@@ -75,6 +76,8 @@ fn rows(t: Table, list: []const Row, r: rl.Rectangle, top: f32, s: f32) void {
         var deaths: [12]u8 = undefined;
 
         if (at % 2 == 0) frame.stripe(row, s, 1);
+
+        if (entry.team < 2) kit.fill(.{ .x = row.x, .y = row.y + s, .width = 4 * s, .height = row.height - 2 * s }, if (entry.team == 0) kit.ally else kit.red, 1);
 
         if (entry.you) frame.selected(.{ .x = row.x, .y = row.y + s, .width = row.width, .height = row.height - 2 * s }, @min(s, row.height / 70), 1);
 

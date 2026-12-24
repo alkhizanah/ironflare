@@ -321,9 +321,9 @@ def old_bounds(path):
     data = open(path, "rb").read()
     n = struct.unpack_from("<I", data, 12)[0]
     doc = json.loads(data[20 : 20 + n])
-    acc = doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    acc = [doc["accessors"][pr["attributes"]["POSITION"]] for m in doc["meshes"] for pr in m["primitives"]]
 
-    return np.array(acc["min"]), np.array(acc["max"])
+    return np.min([a["min"] for a in acc], 0), np.max([a["max"] for a in acc], 0)
 
 
 def index_islands(n, idx):
@@ -891,6 +891,10 @@ def write_multi(path, name, m, mats, images):
 
             mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": seen[key]}
 
+            if images.get("emissive"):
+                mat["emissiveTexture"] = {"index": seen[key]}
+                mat["emissiveFactor"] = [1, 1, 1]
+
         if not doc["images"]:
             for k in ("images", "textures", "samplers"):
                 doc.pop(k)
@@ -909,6 +913,11 @@ def source_material(doc, base, k):
     lin = pbr.get("baseColorFactor", [1, 1, 1, 1])
     srgb = [float(max(c, 0.0) ** (1 / 2.2)) for c in lin[:3]] + [float(lin[3]) if len(lin) > 3 else 1.0]
     out = {"name": m.get("name", f"m{k}"), "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": srgb, "metallicFactor": 0, "roughnessFactor": 1}}
+
+    if m.get("alphaMode") == "MASK":
+        srgb[3] = 252 / 255
+        out["alphaMode"] = "MASK"
+        out["alphaCutoff"] = m.get("alphaCutoff", 0.5)
     tex = pbr.get("baseColorTexture")
     file = None
 
@@ -943,19 +952,30 @@ def mask_texture(doc, base, k, path):
     metal = pbr.get("metallicFactor", 1.0) * arr("mr", 2, 1.0)
     ao = arr("occ", 0, 1.0)
 
-    if cc:
-        w = cc.get("clearcoatFactor", 0) * arr("cc", 0, 1.0)
-        top = max(cc.get("clearcoatRoughnessFactor", 0), COAT_ROUGH_FLOOR)
-        rough = rough + (top - rough) * w
-
     # Constant paint properties leave only occlusion detail in the ETC2 mask.
     if occ and np.ptp(rough) == 0 and np.ptp(metal) == 0:
         ao = np.minimum(np.rint(ao * 255 / 8) * 8, 255) / 255
 
     Image.fromarray(np.clip(np.stack((np.maximum(rough, COAT_ROUGH_FLOOR), metal, ao), -1) * 255 + 0.5, 0, 255).astype(np.uint8)).save(path)
 
+    if cc and cc.get("clearcoatFactor", 0) > 0:
+        return cc.get("clearcoatFactor", 0), cc.get("clearcoatRoughnessFactor", 0)
 
-def emit_multi(doc, base, args, body, glass, wheels, wheel_parts):
+    return None
+
+
+def normal_texture(doc, base, k, path):
+    ref = doc["materials"][k].get("normalTexture")
+
+    if ref is None:
+        return False
+
+    Image.open(os.path.join(base, doc["images"][doc["textures"][ref["index"]]["source"]]["uri"])).convert("RGB").save(path)
+
+    return True
+
+
+def emit_multi(doc, base, args, body, glass, wheels, wheel_parts, lamps=()):
     mats = sorted({i["material"] for i in body + wheel_parts})
     info = {"materials": {}, "files": {}, "samplers": doc.get("samplers", [{}]) or [{}], "embed": True}
 
@@ -992,8 +1012,8 @@ def emit_multi(doc, base, args, body, glass, wheels, wheel_parts):
 
     body_now = len(body_m["idx"]) // 3
 
-    body_lods = [int(v) for v in args.mid.split(",")] if args.mid else [body_now // 2, body_now // 4]
-    lod_slack = 1.1 if args.mid else 3.0
+    body_lods = [int(v) for v in args.mid.split(",")] if args.mid else [int(body_now * float(f)) for f in args.lod_frac.split(",")]
+    lod_slack = 1.1 if args.mid or args.lod_frac != "0.5,0.25" else 3.0
 
     for lvl, target in zip(("body.lod1", "body.lod2"), body_lods, strict=True):
         report[lvl] = write_multi(f"{args.dest}/{lvl}.glb", lvl, tag_simplify(body_m, target, lod_slack), mats, bare)
@@ -1026,8 +1046,33 @@ def emit_multi(doc, base, args, body, glass, wheels, wheel_parts):
         glass_m["mat"][:] = -1
         report["glass"] = write_multi(f"{args.dest}/glass.glb", "glass", glass_m, [-1], {"materials": {-1: {"name": "glass_mat", "alphaMode": "BLEND", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": gm.get("baseColorFactor", [1, 1, 1, 0.5]), "metallicFactor": gm.get("metallicFactor", 0), "roughnessFactor": gm.get("roughnessFactor", 0.5)}}}, "files": {}})
 
+    coats = []
+
     for j, k in enumerate(mats):
-        mask_texture(doc, base, k, f"{args.dest}/body.k{j + 1}.png")
+        coat = mask_texture(doc, base, k, f"{args.dest}/body.k{j + 1}.png")
+
+        if coat:
+            coats.append(f"{j + 1} {coat[0]:g} {coat[1]:g}")
+
+        if normal_texture(doc, base, k, f"{args.dest}/body.n{j + 1}.png"):
+            report.setdefault("normals", []).append(j + 1)
+
+    if coats:
+        open(f"{args.dest}/body.coat", "w").write("\n".join(coats) + "\n")
+
+    if lamps:
+        lamp_m = tag_merge(lamps)
+        lamp_mats = sorted({i["material"] for i in lamps})
+        lamp_info = {"materials": {}, "files": {}, "samplers": info["samplers"], "embed": True, "emissive": True}
+
+        for k in lamp_mats:
+            lamp_info["materials"][k], f = source_material(doc, base, k)
+            lamp_info["materials"][k]["alphaMode"] = "BLEND"
+
+            if f:
+                lamp_info["files"][k] = f
+
+        report["lamps"] = write_multi(f"{args.dest}/lamps.glb", "lamps", lamp_m, lamp_mats, lamp_info)
 
     Image.fromarray(np.full((4, 4, 3), (209, 0, 255), np.uint8)).save(f"{args.dest}/body.mat.png")
     Image.fromarray(np.full((4, 4, 3), 128, np.uint8)).save(f"{args.dest}/body.nrm.png")
@@ -1052,6 +1097,9 @@ def main():
     ap.add_argument("--wheel-r", default="")
     ap.add_argument("--mid", help="Triangle targets for the two reduced body meshes")
     ap.add_argument("--distant", type=int, default=1327)
+    ap.add_argument("--lamps", default="")
+    ap.add_argument("--lod-frac", default="0.5,0.25")
+    ap.add_argument("--fit-tol", type=float, default=0.05)
     args = ap.parse_args()
 
     doc, blob, base = load(args.gltf)
@@ -1110,7 +1158,7 @@ def main():
         saved = [dict(i, pos=i["pos"].copy(), nrm=i["nrm"].copy()) for i in items]
         rest, fronts, s, t, resid = name_fit(items, rest, corners, front, rear, args)
 
-        if resid > 0.05 and args.old:
+        if resid > args.fit_tol and args.old:
             print("name fit residual", resid, "falling back to the axle cut", file=sys.stderr)
             items = saved
             wr = [float(v) for v in args.wheel_r.split(",")]
@@ -1128,7 +1176,9 @@ def main():
             c = next(c for c in corners if (c in fronts) == want_front and c["centre"][0] < 0)
             wheels[label] = ([dict(i, pos=i["pos"] - c["centre"]) for i in c["items"]], c)
 
-        report = emit_multi(doc, base, args, [i for i in rest if i["material"] not in glassy], [i for i in rest if i["material"] in glassy], wheels, [i for c in corners for i in c["items"]])
+        lamps = [i for i in rest if args.lamps and re.search(args.lamps, i["name"])]
+        rest = [i for i in rest if not any(i is l for l in lamps)]
+        report = emit_multi(doc, base, args, [i for i in rest if i["material"] not in glassy], [i for i in rest if i["material"] in glassy], wheels, [i for c in corners for i in c["items"]], lamps)
         report.update({"scale": float(s), "axle_residual": float(resid), "dropped": dropped, "junk_tris": junk})
         print(json.dumps(report, indent=1))
 

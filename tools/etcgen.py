@@ -6,7 +6,10 @@ import struct
 import sys
 from multiprocessing import Pool
 
-if os.environ.get("PYLIB"):
+if __name__ == "__main__":
+    import assetdeps
+    assetdeps.ensure()
+elif os.environ.get("PYLIB"):
     sys.path.insert(0, os.environ["PYLIB"])
 
 import numpy as np
@@ -110,11 +113,23 @@ def float_chain(image, count):
 
 
 def mip_chain(image, count, mode):
+    if mode == "J":
+        from blender.suburb.ground import road_chain
+        return road_chain(image, count)
+
     if mode == "P":
         return float_chain(image, count)
 
     if mode == "F":
         return coverage_chain(image, count)
+
+    if mode == "D":
+        out = [image]
+
+        while len(out) < count:
+            out.append(out[-1].reduce(2))
+
+        return out
 
     out = [image]
 
@@ -141,10 +156,14 @@ def encode(entry, root):
         image = image.resize((w, h), FILTERS[entry["rf"]])
 
     chain = mip_chain(image, entry["n"], entry["mf"])
-    out = bytearray(b"DFE2") + struct.pack("<HHBB", w, h, len(chain), entry["flag"])
+    return encode_chain(chain, entry["rgba"], entry["flag"])
+
+
+def encode_chain(chain, rgba, flag):
+    out = bytearray(b"DFE2") + struct.pack("<HHBB", *chain[0].size, len(chain), flag)
 
     for level in chain:
-        if entry["rgba"]:
+        if rgba:
             data = etcpak.compress_etc2_rgba(level.tobytes(), *level.size)
         else:
             data = etcpak.compress_etc2_rgb(level.tobytes(), *level.size)
@@ -155,13 +174,16 @@ def encode(entry, root):
 
 
 def work(job):
-    root, out_root, entry = job
+    root, out_root, entry, strict = job
     data = encode(entry, root)
-    target = os.path.join(out_root, entry["p"])
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    open(target, "wb").write(data)
+    matches = sha(data) == entry["o"]
 
-    return entry["p"], sha(data) == entry["o"]
+    if matches or not (strict or entry.get("required")):
+        target = os.path.join(out_root, entry["p"])
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        open(target, "wb").write(data)
+
+    return entry["p"], matches
 
 
 def plan(root, entries):
@@ -170,8 +192,12 @@ def plan(root, entries):
     candidates = set()
 
     for entry in entries:
-        if os.path.exists(os.path.join(root, entry["p"])):
-            continue
+        # Imported sidecars can predate a texture or a change in its mip chain.
+        # A matching, pinned recipe takes precedence over stale local copies.
+        existing = os.path.join(root, entry["p"])
+        if os.path.exists(existing):
+            if not entry.get("required") or sha(open(existing, "rb").read()) == entry["o"]:
+                continue
 
         src = os.path.join(root, entry["src"][0])
 
@@ -201,10 +227,17 @@ def main():
     manifest = json.load(open(MANIFEST))
     jobs, stale = plan(root, manifest["entries"])
     workers = int(os.environ.get("ETCGEN_JOBS", os.cpu_count() or 1))
+    required = {entry["p"] for entry in manifest["entries"] if entry.get("required")}
+    needed = {entry["p"] for entry in jobs}
+    missing = sorted(path for path in required - needed if not os.path.isfile(os.path.join(root, path)))
+
+    if missing:
+        sys.exit("etcgen: required textures have missing or changed sources: " + ", ".join(missing))
+
     bad = []
 
     with Pool(workers) as pool:
-        for path, ok in pool.imap_unordered(work, [(root, out_root, e) for e in jobs], chunksize=1):
+        for path, ok in pool.imap_unordered(work, [(root, out_root, e, strict) for e in jobs], chunksize=1):
             if not ok:
                 bad.append(path)
 
@@ -216,7 +249,7 @@ def main():
     for path in sorted(bad):
         print(f"etcgen: checksum mismatch {path}")
 
-    if bad and strict:
+    if bad and (strict or required.intersection(bad)):
         sys.exit(1)
 
 

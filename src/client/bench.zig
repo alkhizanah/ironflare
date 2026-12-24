@@ -36,19 +36,23 @@ const list = blk: {
 
 pub const seed: u64 = 4242;
 pub const step: f32 = 1.0 / 45.0;
-pub const scale: f32 = 0.85;
+// Set once at startup so configuration, rendering and reporting agree.
+pub var scale: f32 = 0.85;
 
 const warm_frames = 120;
 const run_frames = 900;
 const crowd_warm = 120;
 const crowd_frames = 450;
 const crowd = 16;
-const magic: u32 = 0x42463106;
+const magic: u32 = 0x42463107;
 
 const Stats = extern struct {
     fps: f32 = 0,
     low: f32 = 0,
     worst: f32 = 0,
+    median: f32 = 0,
+    p95: f32 = 0,
+    p99: f32 = 0,
     cpu: f32 = 0,
     gpu: f32 = -1,
     sim: f32 = 0,
@@ -434,6 +438,9 @@ fn finishStats() Stats {
     return .{
         .fps = n / total,
         .low = @as(f32, @floatFromInt(tail)) / slow,
+        .median = (times[(count - 1) / 2] + times[count / 2]) * 500,
+        .p95 = times[count / 20] * 1000,
+        .p99 = times[count / 100] * 1000,
         .worst = times[0] * 1000,
         .cpu = sums.cpu / n,
         .gpu = if (gpu_n > 0 and gpu_sum / @as(f64, @floatFromInt(gpu_n)) > 0.5) @floatCast(gpu_sum / @as(f64, @floatFromInt(gpu_n))) else -1,
@@ -576,6 +583,7 @@ fn optional(buf: []u8, len: *usize, name: []const u8, v: f32) void {
 
 fn stats(buf: []u8, len: *usize, name: []const u8, s: Stats) void {
     line(buf, len, "\"{s}\":{{\"avg_fps\":{d:.2},\"low1_fps\":{d:.2},\"worst_ms\":{d:.2},\"cpu_ms\":{d:.2},", .{ name, s.fps, s.low, s.worst, s.cpu });
+    line(buf, len, "\"median_ms\":{d:.2},\"p95_ms\":{d:.2},\"p99_ms\":{d:.2},", .{ s.median, s.p95, s.p99 });
     optional(buf, len, "gpu_ms", s.gpu);
     line(buf, len, ",\"sim_ms\":{d:.2},\"soldiers_ms\":{d:.2},\"triangles\":{d:.0},\"draws\":{d:.0},\"bots\":{d:.1}}}", .{ s.sim, s.soldiers, s.tris, s.draws, s.bots });
 }
@@ -598,8 +606,10 @@ fn write() void {
     const buf = &report;
     var len: usize = 0;
     var prop: [92]u8 = @splat(0);
+    const override = if (assets.mobile) @import("walkcam.zig").setting("DF_SCALE", "debug.df.scale") orelse 0 else 0;
+    const reported_scale = if (override > 0) override else scale;
 
-    line(buf, &len, "{{\n\"device\":\"{s}\",\"gpu\":\"{s}\",\"screen\":[{d},{d}],\"refresh_hz\":{d:.0},\"render_scale\":{d:.2},\"build\":\"{s}\",", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), scale, info.commit });
+    line(buf, &len, "{{\n\"device\":\"{s}\",\"gpu\":\"{s}\",\"screen\":[{d},{d}],\"refresh_hz\":{d:.0},\"render_scale\":{d:.2},\"build\":\"{s}\",", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), reported_scale, info.commit });
     optional(buf, &len, "battery_c_start", state.started);
     line(buf, &len, ",", .{});
     optional(buf, &len, "battery_c_end", state.ended);

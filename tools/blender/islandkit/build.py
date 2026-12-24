@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import ck
+import detail
 import nature
 import street
 import village
@@ -18,7 +19,7 @@ ERRORS = tuple(float(e) for e in os.environ.get("LOD_ERRORS", "0.012 0.055").spl
 
 REG = {}
 
-for mod in (village, nature, street):
+for mod in (village, nature, street, detail):
     REG.update(mod.ALL)
 
 

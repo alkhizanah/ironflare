@@ -1,0 +1,4 @@
+title: FPV kamikaze drone Low-poly
+source: https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7
+author: Kvasovich (https://sketchfab.com/Kvasovich)
+license: CC Attribution

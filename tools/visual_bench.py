@@ -37,10 +37,8 @@ BRIDGE = "lib/arm64-v8a/libbnch.so"
 SDK = Path.home() / ".local/opt/android"
 DEVICE = "192.168.0.242:37343"
 LOGCAT_TIME_FORMAT = "+%m-%d %H:%M:%S.%3N"
-COMBAT = ("desert", "islands", "alpine", "coast", "construction", "japan",
-          "forest", "racing", "lab", "scifi")
-RACING = ("forest_race", "desert_race", "islands_race", "alpine_race", "coast_race",
-          "construction_race", "japan_race", "highway_race", "lab_race")
+COMBAT = ("desert", "islands", "alpine", "construction", "japan", "forest")
+RACING = ("forest_race", "desert_race")
 PHASES = {"normal": (120, 1020), "crowded": (1140, 1590)}
 PACKING = r"""
 #include <android/log.h>
@@ -407,6 +405,37 @@ def dump_apk(sdk, apk):
     return re.search(r"package: name='([^']+)'", info)[1]
 
 
+def wrapper_manifest(sdk, source, original, package, tmp):
+    # A relative UpdateProvider name resolves under the wrapper package,
+    # but classes.dex stays byte-identical and uses the production name.
+    if ".UpdateProvider".encode("utf-16le") not in original:
+        return replace_once(replace_once(original, PRODUCTION, package), "main", "bnch")
+
+    root = Path(__file__).resolve().parents[1]
+    block = (root / "build.zig").read_text().split("const manifest_xml =", 1)[1].split("\n;", 1)[0]
+    template = "\n".join(line.strip()[2:] for line in block.splitlines() if line.strip())
+    aapt = sdk / "build-tools/aapt2"
+    version = re.search(r"versionCode='(\d+)'", output(aapt, "dump", "badging", source))[1]
+    template = template.replace("@VERSION_CODE@", version)
+    resources = tmp / "res.zip"
+    command(aapt, "compile", "--dir", root / "src/client/android/res", "-o", resources)
+
+    def compile_manifest(xml):
+        manifest = tmp / "AndroidManifest.xml"
+        manifest.write_text(xml)
+        compiled = tmp / "manifest.apk"
+        command(aapt, "link", "-o", compiled, "--manifest", manifest,
+                "-I", sdk / "platform/android.jar", resources)
+        with zipfile.ZipFile(compiled) as apk:
+            return apk.read("AndroidManifest.xml")
+
+    if compile_manifest(template) != original:
+        raise ValueError(f"Current Android manifest template does not match {source}")
+    xml = template.replace(PRODUCTION, package).replace(
+        'android:name=".UpdateProvider"', f'android:name="{PRODUCTION}.UpdateProvider"')
+    return compile_manifest(xml.replace('android:value="main"', 'android:value="bnch"'))
+
+
 def wrap(args):
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
@@ -433,8 +462,7 @@ def wrap(args):
                     if name.startswith("META-INF/"):
                         continue
                     if name == "AndroidManifest.xml":
-                        manifest = replace_once(original.read(entry), PRODUCTION, package)
-                        clone.writestr(entry, replace_once(manifest, "main", "bnch"))
+                        clone.writestr(entry, wrapper_manifest(sdk, source, original.read(entry), package, tmp))
                     elif name == "resources.arsc":
                         clone.writestr(entry, replace_once(original.read(entry), PRODUCTION, package))
                     else:

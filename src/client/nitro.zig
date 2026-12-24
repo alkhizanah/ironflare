@@ -34,9 +34,10 @@ var sent = false;
 var pinch_view: f32 = 0;
 var rise_view: f32 = 0;
 var sway_view: f32 = 0;
-var sway_clock: f32 = 0;
 var lift_view: f32 = 0;
 var air_view: f32 = 0;
+var dive_view: f32 = 0;
+var rolled: u8 = 0;
 var lag_y: f32 = 0;
 var height_view: f32 = 0;
 var kick: f32 = 0;
@@ -45,6 +46,7 @@ var slow_left: f32 = 0;
 var punch_view: f32 = 0;
 
 const slow_time: f32 = 0.9;
+const drift_called: f32 = 0.45;
 
 pub fn start(g: *Game) void {
     field.start(g.vehicles[0..race.racer_count]);
@@ -66,6 +68,8 @@ pub fn start(g: *Game) void {
     rise_view = 0;
     lift_view = 0;
     air_view = 0;
+    dive_view = 0;
+    rolled = 0;
     kick = 0;
     jolt = 0;
     slow_left = 0;
@@ -150,7 +154,7 @@ pub fn botInput(g: *Game, slot: usize, input: *vehicle.Input, dt: f32) void {
 
     const scripted = slot == race.player_slot and std.c.getenv("DF_NITRO") != null;
 
-    if (!scripted) field.botInput(&g.race, g.vehicles[0..race.racer_count], slot, input, g.race_bots.speed[t.indexAt(ahead)], dt);
+    if (!scripted) field.botInput(&g.race, g.vehicles[0..race.racer_count], slot, input, g.race_bots.plannedSpeed(g.vehicles[slot].kind, t.indexAt(ahead)), dt);
 
     stress(g, slot, input);
 
@@ -301,15 +305,21 @@ fn drain(g: *Game) void {
                 audio.cue(.land, if (mine) null else e.at, 0.9, 0.8);
 
                 if (mine) {
-                    if (e.value > 0.5) nitroview.callout(.air, e.value);
-                    if (e.to > 0 and e.to != rush.none) nitroview.callout(.roll, @floatFromInt(e.to));
                     jolt = @max(jolt, 0.25);
                     haptics.play(.vehicle_land, std.math.clamp(0.45 + e.value * 0.4, 0, 1));
                 }
             },
             .spin => if (mine) {
-                nitroview.callout(.spin, 0);
+                nitroview.callout(.spin, e.value);
                 haptics.play(.spin, 1);
+            },
+            .drift => if (mine and e.value >= drift_called) {
+                if (e.tier == .blue) {
+                    audio.cue(.charge, null, 0.55, 1.6);
+                    nitroview.callout(.perfect, e.value);
+                    nitroview.filled();
+                    haptics.play(.near_miss, 1);
+                }
             },
             .stray => {},
             .knock => {
@@ -362,13 +372,33 @@ pub fn wreckFeedback(g: *const Game, e: rush.Event) void {
     }
 }
 
+var drift_run: f32 = 0;
+var slip_run: f32 = 0;
+var air_run: f32 = 0;
+
+fn runs(v: vehicle.Vehicle, dt: f32) void {
+    const s = v.rush;
+    const step = @abs(v.speed) * dt;
+    const out = s.wrecked();
+
+    drift_run = if (v.drift_dir != 0 and !out) drift_run + step else 0;
+    slip_run = if (s.draft_time > 0 and !out) slip_run + step else 0;
+    air_run = if (s.air == .jump and !v.grounded and !out) air_run + dt else 0;
+
+    if (air_run > 0.5) {
+        nitroview.tallyUp(.air, air_run);
+    } else if (drift_run > 0 and v.drift_time >= drift_called) {
+        nitroview.tallyUp(.drift, drift_run);
+    } else if (s.draft_time > 0.6) nitroview.tallyUp(.slip, slip_run);
+}
+
 pub fn update(g: *Game, dt: f32) void {
     const v = g.vehicles[race.player_slot];
     const s = v.rush;
     const tier: rush.Tier = if (s.wrecked()) .off else s.tier;
 
     punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);
-    pinch_view = if (tier == .off or tier == .shock) 0 else std.math.clamp(1 - (s.since + g.accumulator) / speedfx.pinch_time, 0, 1);
+    pinch_view = if (tier == .off or tier == .shock or !v.twoWheeled()) 0 else std.math.clamp(1 - (s.since + g.accumulator) / speedfx.pinch_time, 0, 1);
 
     const flying = s.air != .none and !v.grounded;
     const height = v.pos.y;
@@ -378,10 +408,17 @@ pub fn update(g: *Game, dt: f32) void {
     height_view = height;
 
     lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
-    air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 3 else 6);
+    air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 7 else 3);
+
+    const path = if (flying) std.math.atan2(v.vy, @max(v.speed, 8)) else 0;
+
+    dive_view += (std.math.clamp(path * (if (path < 0) @as(f32, 0.3) else 0.15), -0.09, 0.06) - dive_view) * ease(dt, 8);
+
+    if (s.turns > rolled and s.air == .barrel) nitroview.callout(.roll, @floatFromInt(s.turns));
+
+    rolled = if (s.air == .barrel) s.turns else 0;
     rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
     sway_view += ((if (tier == .shock) @as(f32, 1) else 0) - sway_view) * ease(dt, if (tier == .shock) 5 else 1.25);
-    sway_clock += dt;
 
     const lift: f32 = switch (tier) {
         .off => 0,
@@ -395,7 +432,9 @@ pub fn update(g: *Game, dt: f32) void {
     kick = @max(0, kick - dt * 2.4);
     jolt = @max(0, jolt - dt * 2.2);
 
-    nitroview.feed(tier, s.since + g.accumulator, v.nitro, v.speed, g.racing, dt);
+    runs(v, dt);
+
+    nitroview.feed(tier, s.since + g.accumulator, v.nitro, @abs(v.speed) / v.topSpeed(), g.racing, dt);
     nitrofx.update(g, dt);
     nitroview.update(dt);
 }
@@ -405,7 +444,7 @@ fn ease(dt: f32, rate: f32) f32 {
 }
 
 pub fn fov() f32 {
-    const widen: f32 = if (driving.camera == .chase) 24 else 6;
+    const widen: f32 = if (driving.camera == .chase) 14 else 6;
     return punch_view * widen + pinch_view * speedfx.punch_fov;
 }
 
@@ -427,13 +466,13 @@ pub fn shockPulse() f32 {
 pub fn swayRoll() f32 {
     const k = sway_view * sway_view * (3 - 2 * sway_view);
 
-    return k * (0.1 + 0.025 * @sin(sway_clock * 1.3)) + k * 0.004 * @sin(sway_clock * 23);
+    return k * 0.035;
 }
 
 pub fn swayYaw() f32 {
     const k = sway_view * sway_view * (3 - 2 * sway_view);
 
-    return k * (0.07 + 0.02 * @sin(sway_clock * 0.9 + 1));
+    return k * 0.07;
 }
 
 pub fn raise() f32 {
@@ -444,8 +483,12 @@ pub fn airborne() f32 {
     return air_view;
 }
 
+pub fn dive() f32 {
+    return dive_view;
+}
+
 pub fn drop() f32 {
-    return std.math.clamp(height_view - lag_y, -0.5, 2.4) * 0.85 * air_view + lift_view * (1 - air_view);
+    return std.math.clamp(height_view - lag_y, -0.5, 0.6) * 0.85 * air_view + lift_view * (1 - air_view);
 }
 
 pub fn shake(v: vehicle.Vehicle) f32 {
@@ -499,12 +542,21 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
     if (roll != 0) next = vehicleart.rotateBasis(next, next.z, roll);
     if (spin != 0) next = vehicleart.rotateBasis(next, .{ .y = 1 }, -spin);
 
-    pos.* = pivot.add(next.x.scale(local.x)).add(next.y.scale(local.y)).add(next.z.scale(local.z));
+    const lean = rush.leaning(v, spin);
+    var heart = pivot;
+
+    if (lean != 0) {
+        next = vehicleart.rotateBasis(next, shared.math.flatDir(v.yaw - spin), lean);
+        heart = pivot.add(.{ .y = v.spec().width * 0.42 * @sin(@abs(lean)) });
+    }
+
+    pos.* = heart.add(next.x.scale(local.x)).add(next.y.scale(local.y)).add(next.z.scale(local.z));
     basis.* = next;
 }
 
 pub fn release() void {
     nitrofx.release();
+    @import("look.zig").dropRaceLut();
 }
 
 var record_frame: u32 = 0;

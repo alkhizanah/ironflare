@@ -237,12 +237,20 @@ pub fn load(map_name: []const u8) void {
     const gpa = std.heap.page_allocator;
 
     gpa.free(bits);
-    bits = gpa.alloc(u64, n * n * words) catch return;
+    bits = gpa.alloc(u64, n * n * words) catch {
+        bits = &.{};
+
+        return;
+    };
     @memcpy(std.mem.sliceAsBytes(bits), raw[@sizeOf(Header)..len]);
     ready = true;
     if (std.c.getenv("DF_TEST") != null) {
         std.debug.print("pvs loaded {s}: {d}x{d}, {d} pieces\n", .{ map_name, n, n, world.pieces.len });
     }
+}
+
+pub fn loaded() bool {
+    return ready;
 }
 
 pub const View = struct {

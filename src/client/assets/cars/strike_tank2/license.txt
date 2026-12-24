@@ -1,0 +1,11 @@
+Model Information:
+* title:	Leopard 2A4 Main Battle Tank
+* source:	https://sketchfab.com/3d-models/leopard-2a4-main-battle-tank-99122ebcf2154a74ad6556b6f20ccb9c
+* author:	Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Leopard 2A4 Main Battle Tank" (https://sketchfab.com/3d-models/leopard-2a4-main-battle-tank-99122ebcf2154a74ad6556b6f20ccb9c) by Muhamad Mirza Arrafi (https://sketchfab.com/nazidefenseforceofficial) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

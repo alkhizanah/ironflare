@@ -39,7 +39,7 @@ var loaded = false;
 var sentinel: [1]u16 = .{0};
 var roads = false;
 var detail: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
-const detail_slot: c_int = 10;
+const detail_slot = gfx.layer_slot;
 var order: []u16 = &.{};
 var keys: []f32 = &.{};
 

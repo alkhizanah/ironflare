@@ -2,9 +2,11 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-zig=${ZIG:-$HOME/.local/opt/zig-x86_64-linux-0.17.1/zig}
+zig=${ZIG:-zig}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+python3 "$root/tools/lighting.py" --check --output "$work/lighting"
 
 lock=()
 
@@ -21,7 +23,7 @@ if [ $# -gt 0 ]; then
 	"${lock[@]}" "$zig" build-exe -O ReleaseFast -Mroot="$root/tools/assetpack/main.zig" --cache-dir "$HOME/.cache/dfassetcheck" -femit-bin="$work/assetpack"
 fi
 
-maps=$(sed -n 's/^ *pub const \([a-z0-9_]*\) = @import("\1\.zig");$/\1/p' "$root/src/shared/maps/registry.zig")
+maps=$(sed -n '/^const all = struct {$/,/^};$/s/^ *pub const \([a-z0-9_]*\) = @import("\1\.zig");$/\1/p' "$root/src/shared/maps/registry.zig")
 
 [ -n "$maps" ] || { echo "assetcheck: no maps in registry.zig" >&2; exit 1; }
 
@@ -30,10 +32,12 @@ for map in $maps; do
 done
 
 python3 -I - "$root" "$work" "$maps" "$@" <<'PY'
+import hashlib
 import json
 import os
 import posixpath
 import re
+import shutil
 import struct
 import sys
 import zipfile
@@ -60,8 +64,13 @@ def want(rel, why):
     need.setdefault(posixpath.normpath(rel), set()).add(why)
 
 
+def asset_path(rel):
+    baked = os.path.join(work, "lighting", rel)
+    return baked if os.path.isfile(baked) else os.path.join(assets, rel)
+
+
 def has(rel):
-    path = os.path.join(assets, rel)
+    path = asset_path(rel)
 
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
@@ -96,6 +105,25 @@ def model(rel, why):
         if uri and not uri.startswith("data:"):
             want(posixpath.join(posixpath.dirname(rel), uri.replace("%20", " ")), why)
 
+    if rel.startswith("props/") and rel.endswith(".glb"):
+        sidecar = rel[:-4] + ".ao"
+        path = os.path.join(assets, sidecar)
+
+        if os.path.isfile(path):
+            want(sidecar, why)
+            with open(path, "rb") as f:
+                version = f.read(1)
+
+            vertices = sum(
+                doc["accessors"][prim["attributes"]["POSITION"]]["count"]
+                for node in doc.get("nodes", []) if "mesh" in node
+                for prim in doc["meshes"][node["mesh"]]["primitives"]
+                if prim.get("mode", 4) == 4 and "POSITION" in prim["attributes"]
+            )
+
+            if version != b"\x02" or os.path.getsize(path) != vertices + 1:
+                errors.append(f"invalid vertex AO {sidecar} ({why})")
+
 
 placed = 0
 
@@ -117,10 +145,25 @@ for name in maps:
             want(stem + ".lods", name)
 
             with open(os.path.join(assets, stem + ".lods")) as f:
-                steps = [t for t in f.read().split() if t != "chain"]
+                tokens = iter(f.read().split())
 
-            for k in range(len(steps)):
-                model(f"{stem}.lod{k + 1}.glb", name)
+                level = 0
+                for token in tokens:
+                    if token in ("foliage", "mobile"):
+                        continue
+                    if token == "impostor":
+                        next(tokens, None)
+                        if has(stem + ".impostor.glb"):
+                            model(stem + ".impostor.glb", name)
+                        continue
+                    if token == "chain":
+                        break
+
+                    level += 1
+                    if level > 5 and posixpath.basename(stem) not in {"tower", "apartment", "corner", "shop2", "shop3", "wide", "parlour"}:
+                        continue
+
+                    model(f"{stem}.lod{level}.glb", name)
         elif has(stem + ".lod1.glb"):
             errors.append(f"{stem}.lods missing but {stem}.lod1.glb exists ({name})")
 
@@ -132,9 +175,26 @@ for name in maps:
 
     want(f"pvs/{name}.bin", name)
 
-    if has(f"pvs/{name}.props"):
+    if name in {"japan", "desert", "islands"} or has(f"pvs/{name}.props"):
         want(f"pvs/{name}.props", name)
-    want(f"ui/maps/{name}.png", name)
+
+    # A package built from incomplete inputs can still pass a package CRC
+    # comparison. Check the generated bakes and all referenced probes too.
+    for suffix in ("ao.png", "sky.png", "probes"):
+        want(f"tracks/{name}.{suffix}", name)
+    stems = ["lit", "road_lit"] if name in {"desert_race", "forest_race"} else ["lit"]
+    for stem in stems:
+        want(f"textures/{name}_{stem}.etc", name)
+        want(f"textures/{name}_{stem}.bin.zst", name)
+
+    probes = f"tracks/{name}.probes"
+    if has(probes):
+        with open(asset_path(probes)) as f:
+            positions = [line for line in f if line.strip()]
+        if not positions:
+            errors.append(f"{probes}: no reflection probes")
+        for i in range(len(positions)):
+            want(f"tracks/{name}.probe{i}.jpg", name)
 
 fleet = source("fleet.zig")
 heroes = re.findall(r'\.dir = "(\w+)".*?\.split = (true|false)', fleet)
@@ -143,7 +203,12 @@ for folder, split in heroes:
     model(f"cars/{folder}/body.glb", "vehicle")
 
     if split == "true":
-        model(f"cars/{folder}/wheel.glb", "vehicle")
+        front = f"cars/{folder}/wheelF.glb"
+        if has(front):
+            model(front, "vehicle")
+            model(f"cars/{folder}/wheelR.glb", "vehicle")
+        else:
+            model(f"cars/{folder}/wheel.glb", "vehicle")
 
     if has(f"cars/{folder}/wheelR.glb"):
         model(f"cars/{folder}/wheelR.glb", "vehicle")
@@ -167,9 +232,14 @@ for gun in sorted(guns):
         if re.fullmatch(re.escape(gun) + r"\.m\d+\.etc", extra):
             want("guns/" + extra, "weapon")
 
-clips = re.search(r"pub const Clip = enum \{(.*?)\};", source("audio.zig"), re.S).group(1)
+audio = source("audio.zig")
+clips = re.search(r"pub const Clip = enum \{(.*?)\};", audio, re.S).group(1)
+synthesized = {"horn", *re.findall(r"synthClip\(\.(\w+),", audio)}
 
 for clip in re.findall(r"^\s*(\w+),", clips, re.M):
+    if clip in synthesized:
+        continue
+
     want(f"sounds/{'switch' if clip == 'swap' else clip}.ogg", "sound")
 
 for path in os.listdir(client):
@@ -205,13 +275,90 @@ for folder, _, files in os.walk(assets):
                 if "indices" in prim and count > 65536:
                     errors.append(f"{os.path.relpath(path, assets)}: {count} indexed vertices in one primitive, raylib truncates to 16 bit (tools/glbsplit.py)")
 
+# A clean checkout can omit ETC files generated during Android staging.
+# Match etcgen.plan's source checksum rule and require the actual APK entry.
+missing_etc = {rel for rel in need if rel.endswith(".etc") and not has(rel)}
+generated_etc = set()
+if missing_etc:
+    with open(os.path.join(root, "tools/etcgen.json")) as manifest:
+        for recipe in json.load(manifest)["entries"]:
+            rel = recipe["p"]
+            if rel not in missing_etc or os.path.exists(os.path.join(assets, rel)):
+                continue
+            src = recipe["src"][0]
+            if has(src):
+                with open(os.path.join(assets, src), "rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() == recipe["s"]:
+                        generated_etc.add(rel)
+
 for rel, why in sorted(need.items()):
-    if not has(rel):
+    if not has(rel) and rel not in generated_etc:
         errors.append(f"missing {rel} ({', '.join(sorted(why))})")
 
 def crc(path):
     with open(path, "rb") as f:
         return zlib.crc32(f.read())
+
+
+def unpacked_crc(path, data):
+    if not path.endswith(".glb") or data[:4] not in (b"DFI1", b"DFI2"):
+        return zlib.crc32(data)
+
+    padded = data[:4] == b"DFI2"
+    padding_flag = 1 << 31
+
+    def invalid():
+        raise ValueError(f"{path}: invalid GLB geometry table")
+
+    if len(data) < 28:
+        invalid()
+
+    version, size, json_size = struct.unpack_from("<III", data, 4)
+    start = 28 + json_size
+
+    if (version != 2 or not start <= size < len(data) or
+            json_size % 4 or (len(data) - size) % 8 or
+            data[16:20] != b"JSON" or data[start - 4:start] != b"BIN\0" or
+            struct.unpack_from("<I", data, start - 8)[0] != size - start):
+        invalid()
+
+    restored = bytearray(data[:size])
+    restored[:4] = b"glTF"
+    end = start
+
+    found_padding = False
+    for offset, entry in struct.iter_unpack("<II", data[size:]):
+        padding = bool(entry & padding_flag)
+        count = entry & ~padding_flag
+        stride = 8 if padding else 2
+        if (padding and not padded or offset < end or offset % 2 or
+                count < 128 or count > (size - offset) // stride):
+            invalid()
+        end = offset + stride * count
+
+        if padding:
+            if any(data[offset + 6 * count:end]):
+                invalid()
+            found_padding = True
+            for i in range(count):
+                src = offset + 6 * i
+                dst = offset + 8 * i
+                restored[dst:dst + 8] = data[src:src + 6] + b"\0\0"
+            continue
+
+        previous = 0
+        for i in range(0, count, 512):
+            n = min(512, count - i)
+            block = offset + 2 * i
+            for j in range(n):
+                word = data[block + j] | (data[block + n + j] << 8)
+                previous = (previous + ((word >> 1) ^ -(word & 1))) & 65535
+                struct.pack_into("<H", restored, block + 2 * j, previous)
+
+    if padded and not found_padding:
+        invalid()
+
+    return zlib.crc32(restored)
 
 
 def packaged(read, names):
@@ -224,9 +371,13 @@ def packaged(read, names):
             with tarfile.open(fileobj=io.BytesIO(compression.zstd.decompress(data))) as t:
                 for m in t.getmembers():
                     if m.isfile():
-                        sums[name[: -len(".tar.zst")] + "/" + m.name] = zlib.crc32(t.extractfile(m).read())
+                        path = name[: -len(".tar.zst")] + "/" + m.name
+                        sums[path] = unpacked_crc(path, t.extractfile(m).read())
+        elif name.endswith(".zst"):
+            path = name[:-4]
+            sums.setdefault(path, unpacked_crc(path, compression.zstd.decompress(data)))
         else:
-            sums[name] = zlib.crc32(data)
+            sums[name] = unpacked_crc(name, data)
 
     return sums
 
@@ -235,9 +386,25 @@ def expected(platform):
     out = os.path.join(work, platform)
 
     if not os.path.isdir(out):
-        subprocess.run([os.path.join(work, "assetpack"), platform, assets, out, "loose"], check=True, stdout=subprocess.DEVNULL)
+        with open(os.path.join(root, "build.zig")) as f:
+            manifest = re.search(r"const game_assets = \[_\]\[\]const u8\{([^}]+)\};", f.read()).group(1)
 
-    return lambda rel: crc(os.path.join(out, rel))
+        staged = os.path.join(work, "staged-" + platform)
+        for folder in re.findall(r'"([^"]+)"', manifest):
+            shutil.copytree(os.path.join(assets, folder), os.path.join(staged, folder))
+
+        shutil.copytree(os.path.join(work, "lighting"), staged, dirs_exist_ok=True)
+
+        if platform == "android":
+            generated = os.path.join(work, "generated-etc")
+            subprocess.run([sys.executable, os.path.join(root, "tools/etcgen.py"), staged, generated], check=True, stdout=subprocess.DEVNULL)
+            shutil.copytree(generated, staged, dirs_exist_ok=True)
+
+        subprocess.run([os.path.join(work, "assetpack"), platform, staged, out, "loose"], check=True, stdout=subprocess.DEVNULL)
+        shutil.rmtree(staged)
+
+    names = [os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs]
+    return packaged(lambda name: open(os.path.join(out, name), "rb").read(), names)
 
 
 for target in targets:
@@ -246,21 +413,20 @@ for target in targets:
         names = [i.filename[len("assets/"):] for i in z.infolist() if i.filename.startswith("assets/")]
         sums = packaged(lambda name: z.read("assets/" + name), names)
         want_crc = expected("android")
+        for rel in sorted(generated_etc - want_crc.keys()):
+            errors.append(f"{target}: generation failed for {rel}")
     else:
         base = os.path.join(target, "share", "ironflare")
         names = [os.path.relpath(os.path.join(d, f), base) for d, _, fs in os.walk(base) for f in fs]
         sums = packaged(lambda name: open(os.path.join(base, name), "rb").read(), names)
         want_crc = expected("desktop")
 
-    for rel in sorted(need):
-        if not has(rel) or (rel.endswith(".etc") and not target.endswith(".apk")):
-            continue
-
+    for rel, checksum in sorted(want_crc.items()):
         got = sums.get(rel)
 
         if got is None:
             errors.append(f"{target}: missing {rel}")
-        elif got != want_crc(rel):
+        elif got != checksum:
             errors.append(f"{target}: stale {rel}")
 
 for e in errors:

@@ -13,7 +13,12 @@ const rush = shared.rush;
 const race = shared.race;
 const Tier = rush.Tier;
 
-pub const Call = enum { knockdown, knocked, wrecked, near, air, roll, spin };
+pub const Call = enum { knockdown, knocked, wrecked, near, roll, spin, perfect };
+pub const Run = enum { drift, slip, air };
+
+const Tally = struct { kind: Run = .drift, value: f32 = 0, age: f32 = 9 };
+
+const tally_hold: f32 = 1.2;
 
 const Note = struct { kind: Call = .near, value: f32 = 0, age: f32 = 9 };
 
@@ -21,15 +26,32 @@ const note_cap = 4;
 const note_life: f32 = 1.9;
 
 var notes: [note_cap]Note = @splat(.{});
+var tally: Tally = .{};
 var flash_age: f32 = 9;
 pub var gauge_bottom: f32 = 0;
 var flash_tier: Tier = .off;
 var fill_age: f32 = 9;
 var knock_age: f32 = 9;
 var clock: f32 = 0;
+var baked_grade = false;
 
 pub fn reset() void {
+    grading.dropRaceLut();
+    baked_grade = @import("assets.zig").mobile and (@import("walkcam.zig").setting("DF_RACELUT", "debug.df.racelut") orelse 1) > 0 and grading.bakeRaceLut(grading.uniforms());
+    if (baked_grade) {
+        _ = passer(.plain, .whole, true);
+        _ = passer(.smear, .whole, true);
+    }
+    if (@import("assets.zig").mobile) {
+        // The violet grade bypasses the LUT. A boost can reach all four
+        // variants in consecutive frames, including the first visible dome.
+        for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
+            _ = passer(kind, .whole, false);
+        }
+        _ = flarer();
+    }
     notes = @splat(.{});
+    tally = .{};
     racing = false;
     smear_level = 0;
     burst_level = 0;
@@ -72,8 +94,36 @@ pub fn callout(kind: Call, value: f32) void {
     notes[oldest] = .{ .kind = kind, .value = if (kind == .knockdown) 1 else value, .age = 0 };
 }
 
+pub fn tallyUp(kind: Run, value: f32) void {
+    tally = .{ .kind = kind, .value = value, .age = 0 };
+}
+
+pub fn counter(left: f32, right: f32, cy: f32) void {
+    if (tally.age >= tally_hold) return;
+
+    const v = theme.view();
+    const a = std.math.clamp((tally_hold - tally.age) / 0.3, 0, 1);
+    const big = v.fs(24);
+    const small = v.fs(16);
+    const base = cy + theme.capHeight(theme.heavy, big) / 2 - theme.capHeight(theme.body, small) / 2;
+    const unit_right = right - theme.inkWidth(theme.body, "M", small) - v.sp(6);
+    const timed = tally.kind == .air;
+    var buf: [16]u8 = undefined;
+    const text = (if (timed) std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{tally.value}, 0) else std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(tally.value))}, 0)) catch return;
+    const label: [:0]const u8 = switch (tally.kind) {
+        .drift => "DRIFT",
+        .slip => "SLIPSTREAM",
+        .air => "AIR TIME",
+    };
+
+    theme.writeInk(theme.body, label, left, base, small, theme.fade(kit.cream, 0.9 * a));
+    theme.writeInkRight(theme.heavy, text, unit_right, cy, big, theme.fade(kit.cream, a));
+    theme.writeInkRight(theme.body, if (timed) "S" else "M", right, base, small, theme.fade(kit.cream, 0.9 * a));
+}
+
 pub fn update(dt: f32) void {
     clock += dt;
+    tally.age += dt;
     flash_age += dt;
     fill_age += dt;
     tap_age += dt;
@@ -109,7 +159,7 @@ fn point(x: f32, y: f32) rl.Vector2 {
     return .{ .x = x, .y = y };
 }
 
-fn streaks(g: Game, v: theme.View) void {
+fn streaks(g: *const Game, v: theme.View) void {
     const car = g.vehicles[race.player_slot];
     const s = car.rush;
 
@@ -188,7 +238,7 @@ fn streaks(g: Game, v: theme.View) void {
     }
 }
 
-fn rays(g: Game, v: theme.View) void {
+fn rays(g: *const Game, v: theme.View) void {
     const car = g.vehicles[race.player_slot];
 
     if (car.rush.wrecked() or car.rush.tier != .shock or smear_since > 0.5) return;
@@ -523,16 +573,23 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
     };
 }
 
-fn passer(kind: Kind, stage: Stage) Pass {
-    const slot = &passes[@intFromEnum(stage)][@intFromEnum(kind)];
+var lut_passes: [2]?Pass = @splat(null);
+
+fn passer(kind: Kind, stage: Stage, lut: bool) Pass {
+    const slot = if (lut) &lut_passes[@backingInt(kind)] else &passes[@backingInt(stage)][@backingInt(kind)];
 
     if (slot.*) |p| return p;
 
-    const sh = switch (kind) {
+    const sh = if (lut) switch (kind) {
+        inline .plain, .smear => |k| @import("gfx.zig").mediumShader(pass_vs, comptime "#version 330\n#define RACE_GRADE_LUT" ++ passSource(k, .whole)["#version 330".len..]),
+        else => unreachable,
+    } else switch (kind) {
         inline else => |k| switch (stage) {
             inline else => |st| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, st)),
         },
     };
+
+    if (lut) grading.bindRaceLut(sh);
 
     slot.* = .{ .shader = sh, .cg = rl.GetShaderLocation(sh, "cg"), .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
 
@@ -572,11 +629,10 @@ fn flarer() Flare {
     return flare_state.?;
 }
 
-pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f32) void {
+pub fn feed(t: Tier, since: f32, fill: f32, pace: f32, racing_now: bool, dt: f32) void {
     const ending = smoothstep(0, 0.8, fill * rush.tune(t).burn);
     const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) * ending else 0;
     const rate: f32 = if (want > smear_level) 12 else 5;
-    const pace = @abs(speed) / shared.vehicle.racing_handling.top;
     const rise = smoothstep(0.4, 1.0, pace);
     const over = std.math.clamp((pace - 1) / 0.48, 0, 1);
 
@@ -781,15 +837,21 @@ fn flat(x: f32, y: f32) Node {
 fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl.Texture2D) void {
     var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
     var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
-    const moving = f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
+    var used = [4]bool{ true, false, false, false };
+    const moving = fieldMoving(f);
 
     if (moving) {
+        used[0] = false;
+
         for (&nodes, 0..) |*row, j| {
             for (row, 0..) |*n, i| n.* = node(f, @as(f32, @floatFromInt(i)) / grid_x, @as(f32, @floatFromInt(j)) / grid_y);
         }
 
         for (&kinds, 0..) |*row, j| {
-            for (row, 0..) |*k, i| k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.dome[3] > 0.003 and covered(f, i, j));
+            for (row, 0..) |*k, i| {
+                k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.dome[3] > 0.003 and covered(f, i, j));
+                used[@backingInt(k.*)] = true;
+            }
         }
     }
 
@@ -808,8 +870,14 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grade[2][2] *= 1 + 0.10 * wash;
     }
 
-    for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
-        const p = passer(kind, stage);
+    const use_lut = baked_grade and stage == .whole and violet_now == 0;
+
+    if (use_lut) grading.useRaceLut();
+
+    for ([_]Kind{ .plain, .smear, .shock, .dome }, used) |kind, active| {
+        if (!active) continue;
+
+        const p = passer(kind, stage, use_lut and (kind == .plain or kind == .smear));
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
@@ -854,30 +922,34 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         rlgl.rlSetTexture(scene.id);
         rlgl.rlBegin(rlgl.RL_QUADS);
 
-        for (0..grid_y) |j| {
-            var i: usize = 0;
+        if (!moving) {
+            for ([_]Node{ flat(0, 0), flat(0, 1), flat(1, 1), flat(1, 0) }) |n| corner(n, w, h);
+        } else {
+            for (0..grid_y) |j| {
+                var i: usize = 0;
 
-            while (i < grid_x) : (i += 1) {
-                if (kinds[j][i] != kind) continue;
+                while (i < grid_x) : (i += 1) {
+                    if (kinds[j][i] != kind) continue;
 
-                _ = rlgl.rlCheckRenderBatchLimit(4);
+                    _ = rlgl.rlCheckRenderBatchLimit(4);
 
-                if (kind != .plain) {
-                    for ([_]Node{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }) |n| corner(n, w, h);
+                    if (kind != .plain) {
+                        for ([_]Node{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }) |n| corner(n, w, h);
 
-                    continue;
+                        continue;
+                    }
+
+                    const first = i;
+
+                    while (i + 1 < grid_x and kinds[j][i + 1] == .plain) i += 1;
+
+                    const left = @as(f32, @floatFromInt(first)) / grid_x;
+                    const right = @as(f32, @floatFromInt(i + 1)) / grid_x;
+                    const top = @as(f32, @floatFromInt(j)) / grid_y;
+                    const low = @as(f32, @floatFromInt(j + 1)) / grid_y;
+
+                    for ([_]Node{ flat(left, top), flat(left, low), flat(right, low), flat(right, top) }) |n| corner(n, w, h);
                 }
-
-                const first = i;
-
-                while (i + 1 < grid_x and kinds[j][i + 1] == .plain) i += 1;
-
-                const left = @as(f32, @floatFromInt(first)) / grid_x;
-                const right = @as(f32, @floatFromInt(i + 1)) / grid_x;
-                const top = @as(f32, @floatFromInt(j)) / grid_y;
-                const low = @as(f32, @floatFromInt(j + 1)) / grid_y;
-
-                for ([_]Node{ flat(left, top), flat(left, low), flat(right, low), flat(right, top) }) |n| corner(n, w, h);
             }
         }
 
@@ -975,8 +1047,8 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
     }
 
     for ([_]Kind{ .plain, .smear, .shock }) |kind| {
-        _ = passer(kind, .early);
-        _ = passer(kind, .late);
+        _ = passer(kind, .early, false);
+        _ = passer(kind, .late, false);
     }
 
     if (!fieldMoving(field) or scene.width >= rl.GetScreenWidth()) {
@@ -1152,7 +1224,7 @@ fn flicker(x0: f32, x1: f32, y: f32, amp: f32, thick: f32, color: rl.Color) void
     }
 }
 
-pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: bool) void {
+pub fn gauge(g: *const Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: bool) void {
     if (nitro.skip & 64 != 0) return;
 
     const v = theme.view();
@@ -1303,17 +1375,17 @@ fn calls(v: theme.View) void {
             .knocked => "KNOCKED",
             .wrecked => "WRECKED",
             .near => "NEAR MISS",
-            .air => std.fmt.bufPrintSentinel(&buf, "AIR TIME  {d:.1} s", .{n.value}, 0) catch "AIR TIME",
             .roll => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "BARREL ROLL  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "BARREL ROLL") else "BARREL ROLL",
-            .spin => "360 SPIN",
+            .spin => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "360 SPIN  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "360 SPIN") else "360 SPIN",
+            .perfect => "PERFECT DRIFT",
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
             .knocked, .wrecked => kit.red,
             .near => kit.yellow,
-            .air => hue(.blue, 1),
             .roll => hue(.orange, 1),
             .spin => kit.yellow,
+            .perfect => hue(.blue, 1),
         };
         const in = std.math.clamp(n.age / 0.14, 0, 1);
         const out = std.math.clamp((note_life - n.age) / 0.3, 0, 1);
@@ -1347,7 +1419,7 @@ fn calls(v: theme.View) void {
     }
 }
 
-pub fn under(g: Game) void {
+pub fn under(g: *const Game) void {
     const v = theme.view();
 
     if (g.race.phase == .results or nitro.skip & 64 != 0) return;

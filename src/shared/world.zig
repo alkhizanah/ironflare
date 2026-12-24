@@ -6,6 +6,7 @@ const props = @import("props.zig");
 const terrain = @import("terrain.zig");
 const floor = @import("floor.zig");
 const movement = @import("movement.zig");
+const jumppads = @import("jumppads.zig");
 const courtyard = @import("courtyard_layout.zig");
 const registry = @import("maps/registry.zig");
 
@@ -921,6 +922,14 @@ pub fn autoSpots(gpa: std.mem.Allocator, opt: AutoSpots) void {
     spawn_yaws = gpa.dupe(f32, &yaws) catch &.{};
 }
 
+fn nearPad(p: Vec3) bool {
+    for (jumppads.list()) |pad| {
+        if (pad.pos().sub(p).flatLength() < 10) return true;
+    }
+
+    return false;
+}
+
 pub fn safeSpawns(gpa: std.mem.Allocator) void {
     var list: std.ArrayList(Vec3) = .empty;
     var yaws: std.ArrayList(f32) = .empty;
@@ -934,7 +943,7 @@ pub fn safeSpawns(gpa: std.mem.Allocator) void {
 
         if (1 - terrain.normal(x, z).y > 0.25 or terrain.oasisDistance(x, z) < 15) continue;
 
-        if (clearance(p) < 4) continue;
+        if (clearance(p) < 4 or nearPad(p)) continue;
 
         var spread = true;
 

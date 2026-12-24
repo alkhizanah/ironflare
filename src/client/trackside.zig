@@ -439,7 +439,7 @@ fn loadTextures() bool {
         glTexParameteri(tex_array, 0x2803, wrap);
         glTexParameteri(tex_array, 0x2800, 0x2601);
         glTexParameteri(tex_array, 0x2801, 0x2703);
-        glTexParameteri(tex_array, 0x84FE, if (set == @intFromEnum(Set.ground)) 4 else 2);
+        glTexParameteri(tex_array, 0x84FE, if (!assets.mobile) 16 else if (set == @intFromEnum(Set.ground)) 4 else 2);
         glBindTexture(tex_array, 0);
     }
 

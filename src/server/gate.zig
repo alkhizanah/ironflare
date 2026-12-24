@@ -15,9 +15,12 @@ pub const Go = struct {
     intent: login.Intent,
     code: u16,
     map: u8,
+    environment: shared.environment.Id = .midday,
     minutes: u8 = net.default_minutes,
     bots: u8 = 0,
     sniper_only: bool = false,
+    mode: shared.team.Mode = .ffa,
+    drone: bool = false,
     nonce: u32,
     account: u32,
     name: [net.name_len]u8,
@@ -173,7 +176,7 @@ pub const Gate = struct {
 
                 if (req.intent == .create or req.intent == .join) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = if (shared.raceroom.isRaceMapIndex(req.map) and req.intent == .create) req.minutes else net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .environment = req.environment, .minutes = if (shared.raceroom.isRaceMapIndex(req.map) and req.intent == .create) req.minutes else net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .mode = net.roomMode(bots), .drone = bots & net.drone_bit != 0, .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },

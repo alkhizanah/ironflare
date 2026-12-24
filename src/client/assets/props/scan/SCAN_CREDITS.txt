@@ -1,0 +1,120 @@
+Props made from these Sketchfab models (tools/foliage/scan.py):
+
+* title: Realistic HD Joshua tree (7/30)
+* source: https://sketchfab.com/3d-models/realistic-hd-joshua-tree-730-0da4ba781b37449087dfd34162eb4184
+* author: PlantCatalog
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	joshua_a
+
+* title: Realistic HD Joshua tree (18/30)
+* source: https://sketchfab.com/3d-models/realistic-hd-joshua-tree-1830-12a199cf93654b2294f636eefc6dd7d8
+* author: PlantCatalog
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	joshua_b
+
+* title: Realistic Saguaro Cactus 1 3d model free
+* source: https://sketchfab.com/3d-models/realistic-saguaro-cactus-1-3d-model-free-8808e3bb642748e999f214d7002aec0e
+* author: iGauravRajput
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	saguaro_a
+
+* title: Realistic Saguaro Cactus 3d model free
+* source: https://sketchfab.com/3d-models/realistic-saguaro-cactus-3d-model-free-671a886b17e14085a78d57e6caec1c92
+* author: iGauravRajput
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	saguaro_b
+
+* title: Realistic HD Saguaro cactus (9/30)
+* source: https://sketchfab.com/3d-models/realistic-hd-saguaro-cactus-930-98c0ece0c70b40e09c9c69446047cab5
+* author: PlantCatalog
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	saguaro_c
+
+* title: Dried Sagebrush
+* source: https://sketchfab.com/3d-models/dried-sagebrush-ae45c39f0550467394f4629ce39c45f7
+* author: yanix
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	sagebrush
+
+* title: Rock Scan - 12
+* source: https://sketchfab.com/3d-models/rock-scan-12-462ba9c87ce1445191899a6b74f4203c
+* author: norgeotloic
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	rock_e
+
+* title: Rock Scan - 11
+* source: https://sketchfab.com/3d-models/rock-scan-11-6195afc03d5f4c539273aa24873ef808
+* author: norgeotloic
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	rock_a
+
+* title: Rock Scan - 13
+* source: https://sketchfab.com/3d-models/rock-scan-13-8ffb23ed14824fc29f53dde52398e22b
+* author: norgeotloic
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	rock_b
+
+* title: Rock Scan - 15
+* source: https://sketchfab.com/3d-models/rock-scan-15-b7722c2409d847e38bfc35d6b4384f8f
+* author: norgeotloic
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	rock_c
+
+* title: Rock Scan - 14
+* source: https://sketchfab.com/3d-models/rock-scan-14-ed7bfef316d74dc9aaddcad37bcf33a3
+* author: norgeotloic
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	rock_d
+
+* title: Desert Rock Formation, Makhtesh Ramon, Israel
+* source: https://sketchfab.com/3d-models/desert-rock-formation-makhtesh-ramon-israel-b2c2ed2d5dee4362ace6ec38338da284
+* author: doron_altaratz
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	cliff_b
+
+* title: Sandstone Pillar
+* source: https://sketchfab.com/3d-models/sandstone-pillar-ecb7cf38d77b4ae6b8a650d809ceb6d3
+* author: megalitharchive
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	pillar
+
+* title: Rock Stone 14 .::RAWscan::.
+* source: https://sketchfab.com/3d-models/rock-stone-14-rawscan-3b8de09bc6344f46a493d86e4e4d9678
+* author: spogna
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	grey_a
+
+* title: Rock Stone 15 .::RAWscan::.
+* source: https://sketchfab.com/3d-models/rock-stone-15-rawscan-3189bb396f8b4847afd3cb821dc4b919
+* author: spogna
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	grey_b
+
+* title: Gray Big Rock
+* source: https://sketchfab.com/3d-models/gray-big-rock-70b586d54a1e46ab9398f25369a39df3
+* author: 3dhdscan
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	grey_c
+
+* title: Frymburk Rock
+* source: https://sketchfab.com/3d-models/frymburk-rock-64559527f6824ce08c81c8bb7c0f785d
+* author: 3dhdscan
+* license: CC Attribution
+* changes:	rescaled, trimmed with meshoptimizer, LODs, impostors and ETC2 textures added
+* used for:	grey_d

@@ -208,7 +208,8 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
 
     if (go.intent == .create) {
         w.u8v(go.minutes);
-        w.u8v(go.bots | if (go.sniper_only) net.sniper_only_bit else 0);
+        w.u8v(go.bots | (if (go.sniper_only) net.sniper_only_bit else 0) | shared.team.bits(go.mode) | (if (go.drone) net.drone_bit else 0));
+        w.u8v(@backingInt(go.environment));
     }
 
     deliver(addr, w.buf[0..w.len]);
@@ -261,7 +262,7 @@ fn deliver(addr: Addr, data: []u8) void {
 
             if (!r.ok) return;
 
-            if (map >= map_count) return reject(addr, 0, .bad_map, nonce);
+            if (map >= map_count or map == @backingInt(Map.retired_lab)) return reject(addr, 0, .bad_map, nonce);
 
             var code: ?u16 = null;
 

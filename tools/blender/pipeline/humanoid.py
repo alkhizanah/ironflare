@@ -80,11 +80,12 @@ def build(low, ctx, targets, name, out):
     mod = low.modifiers.new("fit", "ARMATURE")
     mod.object = fit
     drive(fit, rig)
+    dump_fit(low, fit, fit_bones)
     rest = bake_copy(low, "Rest")
     bad, E = stretch(low, rest)
     rounds = 0
 
-    while os.environ.get("READY", "0") == "1" and bad.any() and rounds < 30:
+    while os.environ.get("READY", "0") == "1" and bad.any() and rounds < int(os.environ.get("BRIDGE_ROUNDS", "30")):
         moved = follow_limb(low, E[bad])
 
         if moved == 0:
@@ -129,6 +130,24 @@ def build(low, ctx, targets, name, out):
         export(ob, rig, os.path.join(out, name + ("" if k == 0 else f".lod{k}") + ".glb"), k < BUMPED)
 
     return lods
+
+
+def dump_fit(low, fit, fit_bones):
+    names = [g.name for g in low.vertex_groups]
+    W = np.zeros((len(low.data.vertices), len(names)), np.float32)
+
+    for v in low.data.vertices:
+        for g in v.groups:
+            W[v.index, g.group] = g.weight
+
+    bpy.context.view_layer.update()
+    pose = fit.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose.bones
+    kept = [n for n in names if n in fit.data.bones]
+    move = np.array([np.array(pose[n].matrix @ fit.data.bones[n].matrix_local.inverted()) for n in kept])
+    low.data.calc_loop_triangles()
+    tri = np.array([t.vertices[:] for t in low.data.loop_triangles])
+    ends = np.array([fit_bones[n] for n in kept])
+    np.savez(os.path.join(os.environ.get("WORK", "."), "fit.npz"), P=coords(low), W=W, names=names, tri=tri, bones=kept, ends=ends, move=move)
 
 
 def load_proxy():
@@ -436,6 +455,19 @@ def weights(low, src, fit, fit_bones, neck, S, regions):
             gd = geo(np.flatnonzero(D[n] < seed_r * k))
             W[gd > reach * k, col[n]] = 0
 
+    waist = geo(np.flatnonzero((np.abs(P[:, 2] - 0.56 * HEIGHT) < 0.03 * k) & (np.abs(P[:, 0]) < 0.12 * k)))
+
+    for side, sgn in (("L", 1), ("R", -1)):
+        if side not in {"L" if s > 0 else "R" for s in regions}:
+            continue
+
+        pit = regions[sgn][2]
+        wrist = geo(np.flatnonzero(D["DEF-hand." + side] < 0.03 * k))
+        trunk = (P[:, 0] * sgn > 0) & (P[:, 2] < pit) & (waist < wrist)
+        mine = [col["DEF-" + b + "." + side] for b in ("upper_arm", "forearm", "hand", "shoulder")]
+        print("WEIGHTS trunk", side, "pit", round(float(pit), 3), "verts", int(trunk.sum()), "had arm", int((W[trunk][:, mine].sum(1) > 0.05).sum()), flush=True)
+        W[np.ix_(np.flatnonzero(trunk), mine)] = 0
+
     arm_cols = [col[n] for n in names if n[4:].startswith(("hand", "forearm", "upper_arm"))]
 
     for kk in np.unique(lab):
@@ -674,6 +706,9 @@ def fill_weights(ob):
 
 def finish(ob, mat, rig):
     set_active([ob], ob)
+    if "root" in ob.vertex_groups:
+        ob.vertex_groups.remove(ob.vertex_groups["root"])
+
     bpy.ops.object.vertex_group_clean(group_select_mode="ALL", limit=0.004)
     fixed = fill_weights(ob)
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)

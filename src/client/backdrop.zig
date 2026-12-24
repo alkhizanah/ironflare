@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const models = @import("models.zig");
@@ -13,11 +14,12 @@ const plate = @import("plate.zig");
 const soldier = @import("soldier.zig");
 const mips = @import("mips.zig");
 const memlog = @import("memlog.zig");
+const programcache = @import("programcache.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
 
-const map: Map = .coast;
+const map: Map = .desert;
 
 const Stage = enum { idle, renderer, ground, operator, ready };
 
@@ -29,6 +31,7 @@ var previous: Map = .facility;
 var facet: f32 = 0;
 var clock: f32 = 0;
 var shown: f32 = 0;
+var frames: u32 = 0;
 var ground_path: [1024]u8 = undefined;
 var ground_image: rl.Image = std.mem.zeroes(rl.Image);
 var ground_job: ?std.Thread = null;
@@ -39,7 +42,7 @@ pub fn name() [:0]const u8 {
     return if (shared.maps.get(map)) |d| d.name else "";
 }
 
-pub fn begin() void {
+pub fn begin(show_operator: bool) void {
     if (stage != .idle or std.c.getenv("DF_NOBACKDROP") != null) return;
 
     previous = shared.terrain.current;
@@ -50,6 +53,15 @@ pub fn begin() void {
     shown = 0;
 
     if (reuse == null) decodeGround();
+
+    // The home plate is static. Present it together with the selected operator
+    // on the first swap, and finish the unrelated terrain upload afterwards.
+    if (show_operator) {
+        step();
+        if (ground_job == null and reuse == null) loadGround();
+        prepareRenderer();
+        loadOperator();
+    }
 }
 
 fn decodeGround() void {
@@ -86,20 +98,35 @@ fn loadGround() void {
         renderer.loadGround(assets.dir(&ground, "textures"));
     }
 
+    memlog.at("backdrop ground");
+}
+
+fn prepareRenderer() void {
     pristine = renderer;
     renderer.setGroundMap(null, 0);
-
     if (shared.maps.get(map)) |d| renderer.applyPalette(d.palette);
-
     renderer.post = false;
-
-    memlog.at("backdrop ground");
     stage = .operator;
+}
+
+fn loadOperator() void {
+    menustage.load(&renderer);
+    pack.release();
+    mesh.releaseScratch();
+    memlog.at("backdrop operator");
+    stage = .ready;
 }
 
 fn step() void {
     switch (stage) {
-        .idle, .ready => {},
+        .idle => {},
+        .ready => {
+            if (shown > 0.8) programcache.menu();
+            if (ground_job != null and ground_done.load(.acquire)) {
+                loadGround();
+                pristine.ground_detail = renderer.ground_detail;
+            }
+        },
         .renderer => {
             var sky_path: [1024]u8 = undefined;
 
@@ -121,15 +148,12 @@ fn step() void {
             if (ground_job != null and !ground_done.load(.acquire)) return;
 
             loadGround();
+            prepareRenderer();
         },
         .operator => {
             if (!soldier.animsReady()) return;
 
-            menustage.load(&renderer);
-            pack.release();
-            mesh.releaseScratch();
-            memlog.at("backdrop operator");
-            stage = .ready;
+            loadOperator();
         },
     }
 }
@@ -177,7 +201,22 @@ pub fn open(dt: f32) void {
     draw(dt);
 }
 
+fn capture() void {
+    const path = std.c.getenv("DF_UISHOT") orelse return;
+    const wanted = if (std.c.getenv("DF_UISHOT_FRAME")) |at| std.fmt.parseInt(u32, std.mem.span(at), 10) catch 300 else 300;
+
+    frames += 1;
+
+    if (frames < @max(1, wanted)) return;
+
+    rlgl.rlDrawRenderBatchActive();
+    theme.screenshot(path);
+    std.c.exit(0);
+}
+
 pub fn close(dt: f32) void {
+    capture();
+
     const drawn = rl.GetTime();
 
     game.dropDepth(true);
@@ -191,7 +230,13 @@ pub fn finish() ?gfx.Renderer {
 
     if (stage == .idle) return null;
 
-    if (stage == .ground) loadGround();
+    if (stage == .ground) {
+        loadGround();
+        prepareRenderer();
+    } else if (stage == .ready and ground_job != null) {
+        loadGround();
+        pristine.ground_detail = renderer.ground_detail;
+    }
 
     if (ground_job) |t| {
         t.join();

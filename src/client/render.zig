@@ -4,6 +4,7 @@ const track = @import("track.zig");
 const trackside = @import("trackside.zig");
 const occlude = @import("occlude.zig");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
@@ -21,11 +22,13 @@ const nitrofx = @import("nitrofx.zig");
 const startlights = @import("startlights.zig");
 const nitro = @import("nitro.zig");
 const assets = @import("assets.zig");
+const groundbake = @import("groundbake.zig");
 
 var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const reload = @import("reload.zig");
 const sniper = @import("sniper.zig");
@@ -60,9 +63,9 @@ fn thirdView(v: View) View {
     return out;
 }
 
-pub fn camera(g: Game, v: View) rl.Camera3D {
-    const riding = driving.driving() or air.flying();
-    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
+pub fn camera(g: *const Game, v: View) rl.Camera3D {
+    const riding = driving.driving() or air.flying() or dronemode.active;
+    const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob, !g.racing and !g.player.jetpack);
     const away = v.shoulder_distance;
     const eye = v.eye.add(if (away > 0) v.shoulder else v.up.scale(c.y));
     const close: f32 = if (g.racing) brawl.push else 0;
@@ -80,11 +83,14 @@ pub fn camera(g: Game, v: View) rl.Camera3D {
         }
     }
 
+    const aspect = @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(rl.GetScreenHeight(), 1)));
+    const lens = base_fov + (thirdcam.fovy(v.shoulder_width, base_fov, aspect, v.shoulder_wide) - base_fov) * v.shoulder_frame;
+
     return .{
         .position = v3(from),
         .target = v3(at),
         .up = v3(rotate(v.up, v.forward, c.roll * (if (away > 0) @as(f32, 0.35) else 1))),
-        .fovy = (base_fov + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
+        .fovy = (lens + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 }
@@ -134,7 +140,8 @@ const SwordPose = struct {
     y: f32,
 };
 
-const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.2, .x = 0.2, .y = -0.155 };
+const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.35, .x = 0.31, .y = -0.205 };
+const knife_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.8, .roll = -0.75, .x = 0.31, .y = -0.215 };
 const sword_block: SwordPose = .{ .yaw = 0.05, .pitch = 0.3, .roll = -1.45, .x = 0.06, .y = -0.17 };
 const sword_staggered: SwordPose = .{ .yaw = 0.6, .pitch = 1.6, .roll = 0.3, .x = 0.3, .y = -0.1 };
 
@@ -161,9 +168,10 @@ fn mixPose(a: SwordPose, b: SwordPose, t: f32) SwordPose {
     };
 }
 
-fn swordPose(g: Game, v: View) Pose {
+fn swordPose(g: *const Game, v: View) Pose {
     const m = g.melee_state;
-    var p = sword_idle;
+    const idle = if (g.arsenal.current().weapon == weapons.knife) knife_idle else sword_idle;
+    var p = idle;
     var reach: f32 = 0.42;
 
     if (m.kind != .none) {
@@ -171,23 +179,23 @@ fn swordPose(g: Game, v: View) Pose {
         const t = m.progress();
 
         if (t < 0.3) {
-            p = mixPose(sword_idle, arc[0], easeInOut(t / 0.3));
+            p = mixPose(idle, arc[0], easeInOut(t / 0.3));
         } else if (t < 0.47) {
             const k = easeInOut((t - 0.3) / 0.17);
 
             p = mixPose(arc[0], arc[1], k);
             reach += @sin(k * std.math.pi) * 0.12;
         } else {
-            p = mixPose(arc[1], sword_idle, easeInOut((t - 0.47) / 0.53));
+            p = mixPose(arc[1], idle, easeInOut((t - 0.47) / 0.53));
         }
     } else if (m.stagger > 0) {
-        p = mixPose(sword_idle, sword_staggered, math.clamp01(m.stagger / 0.3));
+        p = mixPose(idle, sword_staggered, math.clamp01(m.stagger / 0.3));
     } else if (m.block >= 0) {
-        p = mixPose(sword_idle, sword_block, easeInOut(m.block / 0.09));
+        p = mixPose(idle, sword_block, easeInOut(m.block / 0.09));
     } else if (m.holding) {
         const c = m.charging();
 
-        p = mixPose(sword_idle, sword_arcs[3][0], easeInOut(math.clamp01(m.hold / 0.25)) * (0.55 + 0.45 * c));
+        p = mixPose(idle, sword_arcs[3][0], easeInOut(math.clamp01(m.hold / 0.25)) * (0.55 + 0.45 * c));
 
         if (c >= 1) p.x += @sin(g.time * 70) * 0.004;
     }
@@ -201,25 +209,30 @@ fn swordPose(g: Game, v: View) Pose {
     basis = rotateBasis(basis, basis.z, p.roll);
 
     return .{
-        .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)),
+        .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)).sub(basis.y.scale(vmhands.hilt(g.arsenal.current().weapon).y)),
         .basis = basis,
     };
 }
 
-fn gunPose(g: Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
+fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose {
     if (g.dead > 0) return null;
 
     const spec = g.arsenal.spec();
     const hold = if (art.stock != null) vmhands.adjusted(g.arsenal.current().weapon) else null;
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
-    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
+    const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art)).add(longShift(hold, stock))) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
     var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob), animation_intensity);
 
     // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
     off.rise += vm_rotation.x * hip;
     off.tip += vm_rotation.y * hip;
     off.cant += vm_rotation.z * hip;
+
+    if (art.stock != null) {
+        off.rise += fps_rise * hip;
+        off.tip += fps_tip * hip;
+    }
 
     if (rp) |p| off = off.add(p.gun);
 
@@ -406,6 +419,9 @@ pub const CarrySockets = struct {
     stock: ?Vec3,
 };
 
+const palm_seat: Vec3 = .{ .y = -0.055, .z = 0.02 };
+const palm_lift: f32 = 0.52;
+
 fn carryPalm(hand: vmhands.Pose, rake: f32) vmhands.Palm {
     const palm = vmhands.palm(hand);
     return .{ .fingers = rotate(palm.fingers, Basis.world.x, rake), .thumb = rotate(palm.thumb, Basis.world.x, rake) };
@@ -437,10 +453,13 @@ pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySoc
     };
     const clearance: Vec3 = if (left == .guard_l or left == .guard_liner) .{ .x = -0.003, .y = -0.005 } else .{};
 
+    const seat: Vec3 = if (right == .fist_r) .{} else palm_seat;
+    const lift: f32 = if (right == .fist_r) 0 else palm_lift;
+
     return .{
-        .right = grip.add(rotate(vmhands.wrist(right), Basis.world.x, rake)),
+        .right = grip.add(rotate(vmhands.wrist(right).add(seat), Basis.world.x, rake)),
         .left = front.add(rotate(vmhands.wrist(left).add(clearance), Basis.world.x, fore_rake)),
-        .right_palm = carryPalm(right, rake),
+        .right_palm = carryPalm(right, rake + lift),
         .left_palm = carryPalm(left, fore_rake),
         .upright = h.vertical or class == .pistol,
         .stock = arts[weapon].stock,
@@ -449,7 +468,7 @@ pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySoc
 
 pub const CarryReload = struct { hand: Vec3, weight: f32 };
 
-pub fn carryReload(g: Game, art: gunart.Art) ?CarryReload {
+pub fn carryReload(g: *const Game, art: gunart.Art) ?CarryReload {
     const a = g.arsenal;
     const t = g.feel.reloadPhase(a.reloading) orelse return null;
     const spec = a.spec();
@@ -559,7 +578,7 @@ pub fn gripDepth(arts: *const [weapons.count]gunart.Art, weapon: u8) f32 {
     return -gripOf(arts[weapon], spec).z;
 }
 
-fn reloadPose(g: Game, art: gunart.Art) ?reload.Pose {
+fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
     const a = g.arsenal;
     const spec = a.spec();
 
@@ -586,21 +605,41 @@ fn reloadPose(g: Game, art: gunart.Art) ?reload.Pose {
     return p;
 }
 
-const fps_shoulder: Vec3 = .{ .x = 0.146, .y = -0.186, .z = 0.054 };
+// The hip lens sits behind the shoulder plane. Moving the two shoulder
+// anchors together preserves reach while reducing near-hand foreshortening.
+const eye_relief: f32 = 0.056;
+const fps_shoulder: Vec3 = .{ .x = 0.151, .y = -0.284, .z = -0.054 + eye_relief };
+const fps_rise: f32 = 0.06;
+const fps_tip: f32 = 0.12;
+const short_shift: Vec3 = .{ .x = -0.05, .y = 0.035, .z = 0.055 };
+const support_reach: f32 = 0.515;
+
+fn shortness(art: gunart.Art) f32 {
+    const box = art.box orelse return 0;
+
+    return math.clamp01((0.8 - (box.max.z - box.min.z)) / 0.35);
+}
+
+fn longShift(hold: ?vmhands.Hold, stock: Vec3) Vec3 {
+    const h = hold orelse return .{};
+    const reach = stock.z - h.fore.z - h.fps_fore_setback;
+
+    return .{ .y = -h.tuck, .z = -std.math.clamp(reach - support_reach, 0, 0.09) };
+}
 
 fn fromView(v: View, p: Vec3) Vec3 {
     return v.right.scale(p.x).add(v.up.scale(p.y)).add(v.forward.scale(p.z));
 }
 
-fn shoulderRest(g: Game, v: View, top: ?f32, stock: Vec3) Pose {
+fn shoulderRest(g: *const Game, v: View, top: ?f32, stock: Vec3, shift: Vec3) Pose {
     const a = g.arsenal;
     // The recoil pad sits at the firing shoulder. The bore rises from that
     // contact toward the cheek line, with a slight inward angle across the view.
     var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
     basis = rotateBasis(basis, v.up, 0.034);
-    basis = rotateBasis(basis, basis.x, 0.047);
+    basis = rotateBasis(basis, basis.x, 0.033);
     basis = rotateBasis(basis, basis.z, -0.035);
-    const shoulder = fps_shoulder.add(vm_position).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
+    const shoulder = fps_shoulder.add(vm_position).add(shift).add(.{ .y = -a.switching * 0.8 - 0.095 * thirdcam.eased(v.shoulder_distance / thirdcam.shown_from) });
     const pose: Pose = .{ .origin = v.eye.add(fromView(v, shoulder)).sub(local(.{ .origin = .{}, .basis = basis }, stock)), .basis = basis };
     if (g.ads <= 0.001) return pose;
     if (ads_irons) |sights| return downSights(pose, v, sights, g.ads, a.switching);
@@ -608,7 +647,7 @@ fn shoulderRest(g: Game, v: View, top: ?f32, stock: Vec3) Pose {
     return mixGunPose(pose, restPose(g, v, top, 1), g.ads);
 }
 
-fn restPose(g: Game, v: View, top: ?f32, ads_amount: f32) Pose {
+fn restPose(g: *const Game, v: View, top: ?f32, ads_amount: f32) Pose {
     const a = g.arsenal;
     const spec = a.spec();
     const ads = if (spec.class == .special or ads_irons != null) 0 else ads_amount;
@@ -625,8 +664,9 @@ fn restPose(g: Game, v: View, top: ?f32, ads_amount: f32) Pose {
     // Frame the receiver from a little farther back in the lens. Grip and
     // forearm geometry remain in the weapon's original model space.
     const mount: Vec3 = switch (spec.class) {
-        .launcher => .{ .y = -0.025, .z = 0.035 },
-        .pistol => .{ .x = -0.025, .y = -0.025, .z = 0.035 },
+        .launcher => .{ .y = -0.15, .z = -0.01 },
+        .pistol => .{ .x = -0.035, .y = -0.045, .z = 0.035 },
+        .special => .{ .x = 0.02, .y = -0.12, .z = 0.06 },
         else => .{ .x = -0.012, .y = -0.088, .z = 0.105 },
     };
     reach += (mount.z + vm_position.z) * hip;
@@ -730,6 +770,22 @@ pub var skin: weapons.Rarity = .common;
 var cosmetic_finish: ?shared.economy.Skin = null;
 pub var yaw_side: f32 = 0.26;
 pub var vm_position: Vec3 = .{};
+pub const support_roll_start: f32 = 0.52;
+pub const support_elbow_start: f32 = -0.3;
+pub const support_shoulder_start: Vec3 = .{ .x = 0.05, .y = -0.9, .z = 0.3 };
+const support_aim_roll: f32 = 0.32;
+const stock_aim_roll: f32 = 0.52;
+const stock_aim_drop: f32 = 0.1;
+pub var support_roll = support_roll_start;
+pub var support_elbow = support_elbow_start;
+pub var support_shoulder = support_shoulder_start;
+const guard_radius: f32 = 0.024;
+pub const pistol_swing_start: f32 = 1;
+pub const pistol_ads_reach_start: f32 = 0.14;
+pub const pistol_shoulder_start: Vec3 = .{ .x = 0.03, .y = -0.7, .z = 0.3 };
+pub var pistol_swing = pistol_swing_start;
+pub var pistol_ads_reach = pistol_ads_reach_start;
+pub var pistol_shoulder = pistol_shoulder_start;
 pub var vm_rotation: Vec3 = .{};
 pub var animation_intensity: f32 = 1;
 pub var show_hands = true;
@@ -751,8 +807,7 @@ pub var l_roll: f32 = 0;
 pub var melee_tilt: f32 = -1.57;
 pub var l_roll_far: f32 = 0;
 pub var pistol_reach: f32 = 0.1;
-const pistol_ads_reach: f32 = 0.34;
-const pistol_ads_slide: f32 = 0.048;
+const pistol_ads_slide: f32 = 0.014;
 const shotgun_ads_reach: f32 = 0.1;
 pub var pistol_down: f32 = 0.03;
 pub var roll_side: f32 = -0.05;
@@ -834,7 +889,22 @@ fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art
 
     const vm_hold = if (kind == .rocket) hold else item.add(down.scale(0.012));
 
-    if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
+    if (h != null and art.stock != null) {
+        const mount = h.?;
+        const anchor = supportPose(pose, mount, 0);
+        const start_hand = if (mount.vertical) vmhands.Pose.vgrip_l else vmhands.guard(mount);
+        const hand_pose = if (k < 0.5) start_hand else vmhands.Pose.mag_l;
+        // Both hand poses have different local origins. Interpolate wrists
+        // in the same space so the sleeve doesn't jump at the handoff.
+        const target: Pose = .{ .origin = vm_hold, .basis = pose.basis };
+        const start = local(anchor, vmhands.pivot(start_hand));
+        const end = local(target, vmhands.pivot(.mag_l));
+        const arc = 4 * k * (1 - k);
+        const joint = start.lerp(end, k).add(pose.basis.x.scale(-0.044 * arc)).add(pose.basis.y.scale(-0.042 * arc));
+        const basis = mixGunPose(anchor, target, k).basis;
+        const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.pivot(hand_pose)));
+        if (viewHandWithStance(r, v, hand_pose, origin, basis, gfx.vm_hip * (1 - k), mount.fps_fore_setback * (1 - k))) return;
+    } else if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
 
     if (!blocky_hands) {
         if (armModels()) |am| r.drawModel(am[1], mesh.transform(hand, pose.basis, arm_scale));
@@ -876,7 +946,7 @@ fn drawSkinned(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, weapon: 
     if (tier < 9 or r.phase != .main) return r.drawAuthoredModel(model, transform);
 
     for (model.materials[0..@intCast(model.materialCount)]) |m| {
-        if (m.maps[0].texture.id > 1) return r.drawAuthoredModel(model, transform);
+        if (@import("mips.zig").pictured(m.maps[0].texture.id)) return r.drawAuthoredModel(model, transform);
     }
 
     const set = skin_colors[(@as(usize, weapon) + tier) % skin_colors.len];
@@ -909,6 +979,10 @@ pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.co
 }
 
 fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, pose: Pose, rp: ?reload.Pose, kind: reload.Kind, loaded: bool) void {
+    if (rp == null and (kind != .rocket or loaded)) {
+        if (art.view) |m| return drawArt(r, models, art, m, weapon, pose.origin, pose.basis, 1);
+    }
+
     if (kind == .single) {
         const b = art.bolt orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
         const p = rp orelse return drawArt(r, models, art, art.body, weapon, pose.origin, pose.basis, 1);
@@ -1092,17 +1166,46 @@ fn viewHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: 
 fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis, stocked: f32, fore_setback: f32) bool {
     const left = vmhands.left(hand);
     const side: f32 = if (left) -1 else 1;
-    const neutral: Vec3 = .{ .x = side * 0.168, .y = -0.305, .z = 0.145 };
+    const neutral: Vec3 = if (left) .{ .x = 0.1, .y = -0.9, .z = -0.12 } else .{ .x = 0.19, .y = -0.44, .z = -0.12 };
     // The support shoulder leads the firing shoulder by the turn of the
     // chest. Its pivot stays near the chest so the elbow can open naturally.
-    const brace: Vec3 = if (left) .{ .x = -0.118, .y = -0.253, .z = 0.115 } else .{ .x = 0.181, .y = -0.252, .z = -0.095 };
+    const brace: Vec3 = if (left) support_shoulder else .{ .x = 0.2, .y = -0.45, .z = -0.206 + eye_relief };
     // As the support hand draws back on the guard, the shoulder draws
     // back with it to maintain a comfortable elbow bend.
     const shoulder = v.eye.add(fromView(v, neutral.lerp(brace, stocked).sub(.{ .z = 0.84 * fore_setback })));
-    const tucked: Vec3 = if (left) .{ .x = -0.31, .y = -1, .z = 0.12 } else .{ .x = 0.52, .y = -0.84, .z = -0.18 };
-    const elbow_pole = fromView(v, (Vec3{ .x = side * 0.18, .y = -1 }).lerp(tucked, stocked));
+    const tucked: Vec3 = if (left) .{ .x = support_elbow, .y = -1, .z = 0.1 } else .{ .x = 0.3, .y = -1, .z = 0.1 };
+    const elbow_pole = fromView(v, (Vec3{ .x = side * 0.3, .y = -1 }).lerp(tucked, stocked));
 
-    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked);
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked, if (left) vmhands.support_swing else vmhands.swing);
+}
+
+fn viewLowHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
+    const shoulder = v.eye.add(fromView(v, .{ .x = 0.3, .y = -0.9, .z = -0.1 }));
+    const pole = fromView(v, .{ .x = 0.3, .y = -1 });
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, 0.9);
+}
+
+fn viewPistolHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
+    const side: f32 = if (vmhands.left(hand)) -1 else 1;
+    const shoulder = v.eye.add(fromView(v, .{ .x = 0.02 + side * pistol_shoulder.x, .y = pistol_shoulder.y, .z = pistol_shoulder.z }));
+    const pole = fromView(v, .{ .x = side * 0.05, .y = -1, .z = 0.2 });
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, pistol_swing);
+}
+
+fn supportPose(pose: Pose, h: vmhands.Hold, aim: f32) Pose {
+    const roll = support_roll + @as(f32, if (h.stock) stock_aim_roll else support_aim_roll) * aim;
+    // Rotate around the authored palm contact. The wrist can follow the
+    // forearm while the fingers stay registered to the moving model.
+    var basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake);
+    if (!h.vertical) basis = rotateBasis(basis, basis.y, -0.095);
+
+    const at = h.fore.add(.{ .x = 0.012, .y = 0.012, .z = h.fps_fore_setback + if (h.stock) 0.09 * aim else 0 });
+    const core: Vec3 = .{ .y = guard_radius };
+    const rolled = core.sub(rotate(core, .{ .z = 1 }, roll));
+
+    return .{ .origin = local(pose, at.add(rolled)), .basis = rotateBasis(basis, pose.basis.z, roll) };
 }
 
 fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
@@ -1124,9 +1227,9 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         const grip = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
         if (!viewHand(r, v, .grip_low_r, local(pose, h.grip), grip)) return false;
 
-        const rest = local(pose, h.fore.add(.{ .x = -0.015, .y = -0.025 }));
-        const hand = if (rocket_grab) |gb| rest.lerp(gb.at, gb.k) else rest;
-        if (!left_busy) _ = viewHand(r, v, .guard_l, hand, rotateBasis(pose.basis, pose.basis.x, -h.fore_rake + vmhands.model_rake));
+        const support = supportPose(pose, h, 0);
+        const hand = if (rocket_grab) |gb| support.origin.lerp(gb.at, gb.k) else support.origin;
+        if (!left_busy) _ = viewHandWithStance(r, v, vmhands.guard(h), hand, support.basis, 1, h.fps_fore_setback);
 
         return true;
     }
@@ -1135,12 +1238,31 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
     const grip = local(pose, slid);
     const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
 
-    if (!viewHandWithStance(r, v, .grip_r, grip, grip_basis, stocked, 0)) return false;
+    if (spec.class == .pistol) {
+        if (!viewPistolHand(r, v, .pistol_r, grip, grip_basis)) return false;
+        if (!left_busy) _ = viewPistolHand(r, v, .cup_l, grip, grip_basis);
+
+        return true;
+    }
+
+    const held = if (h.stock) local(pose, slid.sub(.{ .y = stock_aim_drop * (1 - stocked) })) else grip;
+
+    const shown = if (h.under != null) viewLowHand(r, v, .grip_r, held, grip_basis) else viewHandWithStance(r, v, vmhands.grip(h), held, grip_basis, stocked, 0);
+
+    if (!shown) return false;
 
     if (left_busy) return true;
 
-    if (spec.class == .pistol) {
-        _ = viewHand(r, v, .cup_l, grip, grip_basis);
+    if (h.under) |at| {
+        var low = h;
+
+        low.fore = at;
+        low.vertical = false;
+        low.fore_rake = 0.28;
+
+        const under = supportPose(pose, low, 0.5);
+
+        _ = viewHandWithStance(r, v, .guard_l, under.origin, under.basis, 1, 0);
 
         return true;
     }
@@ -1151,13 +1273,13 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         return true;
     }
 
-    const hand = local(pose, h.fore.add(.{ .z = h.fps_fore_setback }));
-    _ = viewHandWithStance(r, v, h.support, hand, rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, h.fps_fore_setback);
+    const support = supportPose(pose, h, 1 - stocked);
+    _ = viewHandWithStance(r, v, vmhands.guard(h), support.origin, support.basis, stocked, h.fps_fore_setback);
 
     return true;
 }
 
-fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View, pose: Pose) void {
+fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, pose: Pose) void {
     const held = g.arsenal.current();
     const spec = held.spec();
     const art = arts[held.weapon];
@@ -1167,7 +1289,7 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
     const low = box.min.y;
     const grip_local: Vec3 = switch (spec.class) {
         .pistol => .{ .x = -0.008, .y = low * 0.4, .z = box.max.z - len * 0.25 },
-        .melee => .{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) },
+        .melee => vmhands.hilt(held.weapon).add(.{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) }),
         else => .{ .x = -0.012, .y = low * 0.28, .z = box.max.z - len * 0.3 },
     };
     const fore_local: Vec3 = switch (spec.class) {
@@ -1266,60 +1388,262 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     const flen = fwd.length();
     const f = if (flen > 0.01) fwd.scale(1 / flen) else Vec3{ .z = 1 };
     const shadow = r.phase == .shadow;
-    const visibility = pvs.fromEye(v.eye);
+    const visibility = if (shadow) pvs.View{} else pvs.fromEye(v.eye);
+    const test_ridges = !shadow and propart.use_ridge and gfx.matchesCullEye(v.eye);
 
-    var order: [512]u16 = undefined;
-    var keys: [512]f32 = undefined;
-    var distances: [512]f32 = undefined;
+    const Entry = struct {
+        key: f32,
+        dist: f32,
+        index: u16,
+        ground_visible: bool,
+
+        fn less(_: void, a: @This(), b: @This()) bool {
+            return a.key < b.key;
+        }
+    };
+    var order: [512]Entry = undefined;
     var n: usize = 0;
 
-    for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |c, i| {
+    for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |*c, i| {
         const d = Vec3{ .x = c.cx - v.eye.x, .z = c.cz - v.eye.z };
-        const dist = d.length();
-
-        if (dist > 760) continue;
+        const key = d.dot(d);
+        if (key > 760 * 760) continue;
+        const dist = @sqrt(key);
         if (shadow) {
-            if (dist > 200 + c.r) continue;
+            if (dist > @max(200, propart.Props.shadow_reach) + c.r) continue;
         } else {
             if (dist > c.r * 1.2 and d.scale(1 / dist).dot(f) < -0.35) continue;
             if (!gfx.sphereVisible(.{ .x = c.cx, .y = 20, .z = c.cz }, c.r + 45)) continue;
             if (!visibility.visible(.{ .x = c.cx, .z = c.cz }, c.r)) continue;
         }
 
-        order[n] = @intCast(i);
-        keys[i] = d.x * d.x + d.z * d.z;
-        distances[i] = dist;
+        // Reject empty terrain-only chunks before sorting. The coarse
+        // sphere also covers tall structures and extends beyond the mesh.
+        const hi = dist < chunk_near + c.r and c.hi.triangleCount > 0;
+        const ground_visible = on(4096) and (if (hi) gfx.boxVisible(c.hi_bounds) else c.lo.triangleCount > 0 and gfx.boxVisible(c.lo_bounds));
+        if (!ground_visible and (c.things_n == 0 or dist >= chunk_things + c.r)) continue;
+
+        order[n] = .{ .key = key, .dist = dist, .index = @intCast(i), .ground_visible = ground_visible };
         n += 1;
     }
 
-    std.mem.sort(u16, order[0..n], &keys, struct {
-        fn less(k: *[512]f32, a: u16, b: u16) bool {
-            return k[a] < k[b];
-        }
-    }.less);
+    std.mem.sort(Entry, order[0..n], {}, Entry.less);
 
-    for (order[0..n]) |ci| {
+    var deco = false;
+
+    defer if (deco) r.setDeco(false);
+    r.beginWorldBatch();
+    defer r.endWorldBatch();
+
+    for (order[0..n]) |entry| {
+        const ci = entry.index;
         const c = &models_mod.chunks[ci];
-        const dist = distances[ci];
+        const dist = entry.dist;
         const near = dist < chunk_near + c.r;
+        const hi = near and c.hi.triangleCount > 0;
+        // Only already submitted fine terrain can hide a distant mesh.
+        // Keep the fine patches themselves and all shadow passes intact.
+        const behind_ridge = test_ridges and !near;
 
-        const ground = if (near) c.hi else c.lo;
+        const ground = if (hi) c.hi else c.lo;
+        const bounds = if (hi) c.hi_bounds else c.lo_bounds;
 
-        if (ground.triangleCount > 0) {
-            r.setChunkGround(true, c.wet or !dry_skip);
-            r.draw(ground, mesh.identity, near);
-            r.setChunkGround(false, false);
+        // On the mobile circuits the opaque road is the first split mesh.
+        // Populate depth before shading the terrain it covers. Paint and
+        // roadside details keep their normal ordering after the terrain.
+        const draw_things = c.things_n > 0 and dist < chunk_things + c.r;
+        const road_first = assets.mobile and !shadow and draw_things and c.road_surface;
+        if (road_first and gfx.boxVisible(c.things_bounds[0]) and !(behind_ridge and propart.ridgeHidesBox(v.eye, c.things_bounds[0]))) {
+            if (!deco) {
+                r.setDeco(true);
+                deco = true;
+            }
+            r.drawRoadSurface(c.things[0], mesh.identity, dist < 220 + c.r);
         }
 
-        if (c.things_n > 0 and dist < chunk_things + c.r) {
-            r.setDeco(true);
+        const slabs_first = !shadow and shared.terrain.current == .japan;
 
-            for (c.things[0..c.things_n]) |m| r.draw(m, mesh.identity, dist < 220 + c.r);
+        for ([_]bool{ !slabs_first, slabs_first }) |terrain_turn| {
+            if (terrain_turn) {
+                if (entry.ground_visible and !(behind_ridge and propart.ridgeHidesBox(v.eye, bounds))) {
+                    r.drawTerrain(ground, mesh.identity, near, bounds.min.y, c.wet or !dry_skip, c.outside_study, dist - c.r > frontier_bake_distance, gfx.castTouches(bounds));
+                    if (hi and propart.use_ridge and c.whole and ci < models_mod.ridge_sections.len) {
+                        propart.addRidge(v.eye, bounds, &models_mod.ridge_sections[ci]);
+                    }
+                }
 
-            r.setDeco(false);
+                continue;
+            }
+
+            if (draw_things) {
+                const first: usize = @intFromBool(road_first);
+                for (c.things[first..c.things_n], c.things_bounds[first..c.things_n], first..) |m, piece, i| {
+                    if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece))) continue;
+
+                    if (!deco) {
+                        r.setDeco(true);
+                        deco = true;
+                    }
+
+                    const cast = shadow or dist < 220 + c.r;
+                    const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
+                    const road = i == 0 and c.road_surface;
+                    if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
+                    if (road or structure)
+                        r.drawRoadSurface(m, mesh.identity, cast)
+                    else if (assets.mobile and c.roadside[i])
+                        r.drawRoadside(m, mesh.identity, cast)
+                    else
+                        r.draw(m, mesh.identity, cast);
+                }
+            }
         }
     }
 }
+
+pub fn bakeGround(r: *gfx.Renderer) void {
+    const e = models_mod.ground_extent;
+    const started = rl.GetTime();
+    const generate = std.c.getenv("DF_GROUNDGEN");
+    const frontier = @import("terrainlib.zig").even[3] > 0.5;
+
+    r.dropGround();
+
+    if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
+    if (frontier and !r.canBakeFrontier(generate != null)) return;
+
+    if (r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
+        if (groundbake.load(!frontier)) |b| {
+            r.useGroundLit(b.color, b.code, b.expanded_chroma);
+            groundTime("loaded", started);
+
+            return;
+        }
+    }
+    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = e * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
+    const had_post = r.post;
+
+    r.post = false;
+    defer r.post = had_post;
+
+    const bed = models_mod.racewayBed();
+
+    defer if (bed) |m| rl.UnloadMesh(m);
+
+    if (r.beginRoadBake()) |receiver| {
+        // Match tools/rebake.py's road color resolution. Keep only the
+        // mipmapped color texture after this pass, never a CPU copy.
+        const road = rl.LoadRenderTexture(1024, 1024);
+        if (road.id != 0 and road.texture.id != 0 and rlgl.rlFramebufferComplete(road.id)) {
+            drawGroundBake(r, cam, road, bed, true);
+            r.endRoadBake(receiver, finishGroundBake(road));
+        } else {
+            if (road.id != 0) rl.UnloadRenderTexture(road);
+            r.endRoadBake(receiver, .{});
+        }
+    }
+
+    if (frontier and generate == null and (!assets.mobile or !r.canBakeFrontier(true))) return;
+    // Frontier's receiver only needs the same color map as the packaged
+    // bake. Other maps keep the full resolution classifier in alpha.
+    const size = if (frontier and generate == null) 1024 else ground_lit_size;
+    const target = rl.LoadRenderTexture(size, size);
+    if (target.id == 0) return;
+    if (target.texture.id == 0 or !rlgl.rlFramebufferComplete(target.id)) {
+        rl.UnloadRenderTexture(target);
+        return;
+    }
+
+    r.ground_bake = .baking;
+    drawGroundBake(r, cam, target, bed, false);
+
+    if (generate) |dir| {
+        const folder = std.mem.sliceTo(dir, 0);
+        groundbake.save(target.texture, folder);
+
+        if (r.bakingRoad()) {
+            drawGroundBake(r, cam, target, bed, true);
+            groundbake.saveRoad(target.texture, folder);
+        }
+
+        std.process.exit(0);
+    }
+
+    const color = finishGroundBake(target);
+    r.useGroundLit(color, if (frontier) .{} else color, false);
+    groundTime("baked", started);
+}
+
+fn finishGroundBake(target: rl.RenderTexture2D) rl.Texture2D {
+    // The framebuffer owns the temporary depth buffer. Detach color before
+    // releasing it so the receiver can own just the mip chain.
+    rlgl.rlFramebufferAttach(target.id, 0, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
+    rlgl.rlUnloadFramebuffer(target.id);
+    var color = target.texture;
+    rl.GenTextureMipmaps(&color);
+    rl.SetTextureFilter(color, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(color, rl.TEXTURE_WRAP_CLAMP);
+    return color;
+}
+
+fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D, bed: ?rl.Mesh, road: bool) void {
+    rl.BeginTextureMode(target);
+    rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+    r.begin(cam, 0);
+    rlgl.rlDisableColorBlend();
+
+    if (shared.terrain.current == .alpine and !road) {
+        const stretch = models_mod.ground_extent / shared.terrain.half;
+
+        rlgl.rlDisableDepthMask();
+        drawBakeChunks(r, .{ .m0 = stretch, .m5 = 1, .m10 = stretch, .m15 = 1 }, road);
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlEnableDepthMask();
+    }
+
+    drawBakeChunks(r, mesh.identity, road);
+
+    if (bed) |m| {
+        if (road)
+            r.drawRoadSurface(m, mesh.identity, false)
+        else
+            r.drawTerrain(m, mesh.identity, true, 0, !dry_skip, false, false, true);
+    }
+
+    rlgl.rlEnableColorBlend();
+    r.end();
+    rl.EndTextureMode();
+}
+
+fn drawBakeChunks(r: *gfx.Renderer, transform: rl.Matrix, road: bool) void {
+    for (models_mod.chunks) |c| {
+        const hi = c.hi.triangleCount > 0;
+        const ground = if (hi) c.hi else c.lo;
+        const bounds = if (hi) c.hi_bounds else c.lo_bounds;
+
+        if (ground.triangleCount == 0) continue;
+
+        if (road)
+            r.drawRoadSurface(ground, transform, false)
+        else
+            r.drawTerrain(ground, transform, true, bounds.min.y, c.wet or !dry_skip, false, false, true);
+    }
+}
+
+fn groundTime(how: []const u8, started: f64) void {
+    var line: [96]u8 = undefined;
+
+    rlgl.rlDrawRenderBatchActive();
+    glFinish();
+
+    const text = std.fmt.bufPrintSentinel(&line, "GROUND: {s} {s} in {d:.1} ms", .{ how, @tagName(shared.terrain.current), (rl.GetTime() - started) * 1000 }, 0) catch return;
+
+    rl.TraceLog(rl.LOG_INFO, text.ptr);
+}
+
+extern fn glFinish() callconv(.c) void;
+
+const ground_lit_size: c_int = 2048;
 
 fn dust(eye: Vec3, t: f32) void {
     const cur = shared.terrain.current;
@@ -1396,25 +1720,44 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
-    r.setSea(true);
-
-    if (on(256)) r.draw(set.backdrop, mesh.identity, false);
-
-    r.setSea(false);
-
-    if (on(1)) r.drawSky();
+    drawBackdrop(r, set.backdrop);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
 }
 
+fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
+    if (shared.terrain.sea() == null) {
+        if (on(256)) r.draw(backdrop, mesh.identity, false);
+        if (on(1)) r.drawSky();
+        return;
+    }
+
+    if (on(1)) r.drawSky();
+    if (!on(256) or r.phase == .shadow) return;
+
+    // Resolve over the opaque bed, feet and wheels, leaving the original
+    // scene depth available to transparent effects and the shoreline.
+    r.setSea(true);
+    r.blend(true);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    r.draw(backdrop, mesh.identity, false);
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    r.blend(false);
+    r.setSea(false);
+}
+
 pub var clean_shot = false;
 pub var chunk_near: f32 = 140;
+const frontier_bake_distance: f32 = 85;
 pub var dry_skip = false;
 pub var chunk_things: f32 = 480;
 
 pub var part_ms: [7]f32 = @splat(0);
 pub var test_models: [6]?rl.Model = @splat(null);
 pub var test_spots: [6]rl.Matrix = undefined;
+pub var test_authored = false;
 pub var skip: u32 = 0;
 
 const race_gun = weapons.indexOf("Nine");
@@ -1491,6 +1834,9 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         if (gap > 4 and r.phase != .shadow and !gfx.sphereVisible(car.pos.add(.{ .y = 1 }), 2)) continue;
 
         const basis = vehicleart.bodyBasis(car);
+
+        if (!two and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
+
         var seat_at = driving.riderPoint(car, alpha, 0, basis);
         var body = basis;
         var brace: f32 = 0;
@@ -1548,7 +1894,7 @@ pub fn updateGaits(rig: *soldier.Rig, g: *const Game, dt: f32) void {
 }
 
 fn selfOf(g: *const Game) ?game_mod.Bot {
-    if (g.racing or driving.driving() or air.flying() or g.dead > 0) return null;
+    if (g.racing or driving.driving() or air.flying() or dronemode.active or g.dead > 0) return null;
 
     const a = g.arsenal;
 
@@ -1562,7 +1908,7 @@ fn selfOf(g: *const Game) ?game_mod.Bot {
         .weapon = a.current().weapon,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,
-        .seen = if (g.shoulder_aim) 1 else 0,
+        .seen = if (g.shoulder_aim or a.swing > 0) 1 else 0,
         .look = settings.character,
         .colors = settings.outfit(),
     };
@@ -1589,7 +1935,66 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
-pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, view: View, rider_aim: Vec3, dt: f32) void {
+fn nearestCars(g: *const Game, eye: Vec3) [shared.vehicle.count]usize {
+    var order: [shared.vehicle.count]usize = undefined;
+    var gaps: [shared.vehicle.count]f32 = undefined;
+
+    for (g.vehicles, 0..) |car, i| {
+        const away = car.pos.sub(eye);
+        const gap = away.dot(away);
+        var at = i;
+
+        while (at > 0 and gaps[at - 1] > gap) : (at -= 1) {
+            gaps[at] = gaps[at - 1];
+            order[at] = order[at - 1];
+        }
+
+        gaps[at] = gap;
+        order[at] = i;
+    }
+
+    return order;
+}
+
+fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes) void {
+    const casting = r.phase == .shadow;
+    vehicleart.eye = v.eye;
+    vehicleart.soft_on = on(2048);
+
+    if (r.phase == .main) vehicleart.rank(&g.vehicles);
+
+    const cars_from = gfx.draw_tris;
+
+    if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
+
+    for (nearestCars(g, v.eye)) |car_i| {
+        if (!on(1024)) break;
+
+        const car = g.vehicles[car_i];
+
+        if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
+
+        if (nitrofx.pass == .world and r.phase == .main and car_i == driving.seat) continue;
+
+        const to = car.pos.sub(v.eye);
+        const dist = to.length();
+        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
+
+        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
+
+        if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
+
+        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
+
+        vehicleart.draw_slot = car_i;
+        const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
+        vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
+    }
+
+    if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
+}
+
+pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: *const Game, view: View, rider_aim: Vec3, dt: f32) void {
     mark(0);
 
     const third = view.thirdPerson();
@@ -1597,14 +2002,54 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     const casting = r.phase == .shadow;
 
+    // On mobile the opaque foreground can reject covered scene fragments
+    // in the same depth attachment. Keep blended effects after the world.
+    const handheld = !casting and !dronemode.active and !driving.driving() and !air.flying() and
+        !clean_shot and on(64) and g.scopeCover() < 1 and !third;
+    const early = assets.mobile and gfx.combatMap() and r.phase == .main and
+        !r.in_post and !g.racing and handheld and !aimdebug.on and g.arsenal.spec().class != .launcher;
+    var pending_flash: ?Vec3 = null;
+    if (early) {
+        const projection = rlgl.rlGetMatrixProjection();
+        feel.muzzle_seen = null;
+        pending_flash = drawForeground(r, models, arts, g, v, true);
+        r.resumeWorld(projection);
+        mark(7);
+    }
+
+    // Only the opaque cars write depth here. Contact shadows and windows
+    // still need the world underneath, and keep their usual late pass.
+    var panes: vehicleart.Panes = .{};
+    const early_cars = assets.mobile and g.racing and r.phase == .main and
+        (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
+    if (early_cars) {
+        r.setDetailMode(0);
+        r.setSurface(.{ .roughness = 0.5 });
+        r.setSheen(0.75);
+        drawVehicles(r, cars, g, v, &panes);
+        r.setSheen(0);
+        mark(4);
+    }
+    propart.beginRidge(g.racing and r.phase == .main and !r.skip and on(2) and gfx.matchesCullEye(v.eye) and !rlgl.rlIsStereoRenderEnabled());
+    defer propart.use_ridge = false;
+    const props_after_ground = assets.mobile and g.racing and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race);
+
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
     r.setPropDetail(true);
-    if (on(4) and !casting) scenery.draw(r, v.eye, v.forward);
+    if (on(4) and !casting and !props_after_ground) scenery.draw(r, v.eye, v.forward);
 
     for (test_models, test_spots) |m, at| {
-        if (m) |model| r.drawModel(model, at);
+        if (m) |model| {
+            if (test_authored) {
+                r.fillBoost(gfx.vehicle_fill);
+                r.gunMaps(true);
+                r.drawAuthoredModel(model, at);
+                r.gunMaps(false);
+                r.fillBoost(1);
+            } else r.drawModel(model, at);
+        }
     }
     mark(2);
     if (on(8)) cover.draw(r, v.eye);
@@ -1629,6 +2074,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         r.setDetailMode(0);
         r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
         r.setPropDetail(true);
+        if (props_after_ground) {
+            mark(1);
+            scenery.draw(r, v.eye, v.forward);
+            mark(2);
+        }
         scenery.drawFootings(r, v.eye, v.forward);
         r.setPropDetail(false);
     }
@@ -1668,49 +2118,22 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     r.setSheen(0.75);
 
-    vehicleart.eye = v.eye;
-    vehicleart.soft_on = on(2048);
-
-    if (r.phase == .main) vehicleart.rank(&g.vehicles);
-
-    const cars_from = gfx.draw_tris;
-
-    if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
-
     air.view_eye = v.eye;
+    const late_from = gfx.draw_tris;
+    if (early_cars) panes.draw(r, cars) else drawVehicles(r, cars, g, v, null);
 
-    for (g.vehicles, 0..) |car, car_i| {
-        if (!on(1024)) break;
-
-        if (g.racing and driving.camera == .hood and driving.place == 0 and driving.seat == car_i) continue;
-
-        if (nitrofx.pass == .world and r.phase == .main and car_i == driving.seat) continue;
-
-        const to = car.pos.sub(v.eye);
-        const dist = to.length();
-        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
-
-        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
-
-        if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
-
-        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
-
-        vehicleart.draw_slot = car_i;
-        const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
-        vehicleart.drawOccupied(r, cars, shown, g.accumulator / movement.dt, windowOpening(&g, car_i));
+    if (r.phase == .main) {
+        const shadows_from = if (early_cars) late_from else gfx.draw_tris;
+        vehicleart.flushShadows(r);
+        car_tris += gfx.draw_tris -| shadows_from;
     }
 
-    if (r.phase == .main) vehicleart.flushShadows(r);
-
-    if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
-
-    if (g.racing) nitrofx.solid(r, cars, &g, v.eye);
+    if (g.racing) nitrofx.solid(r, cars, g, v.eye);
 
     air.draw(r, models, g.accumulator / movement.dt);
     r.setSheen(0);
 
-    if (driving.current(&g)) |raw| {
+    if (driving.current(g)) |raw| {
         const alpha = g.accumulator / movement.dt;
         const car = raw.eased(alpha);
         const basis = vehicleart.bodyBasis(car);
@@ -1755,7 +2178,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         defer brawlart.racing = false;
 
         if (show_rider and std.c.getenv("DF_NORIDER") == null) {
-            soldier.drawRider(r, rig, kit, models, arts, settings.character, settings.outfit(), seat_at, body, drop, driving.riderPose(&g, driving.seat.?, driving.place), held_gun, if (aiming) rider_aim else null, kick, brace, dt);
+            soldier.drawRider(r, rig, kit, models, arts, settings.character, settings.outfit(), seat_at, body, drop, driving.riderPose(g, driving.seat.?, driving.place), held_gun, if (aiming) rider_aim else null, kick, brace, dt);
 
             if (g.racing and car.twoWheeled()) brawlart.draw(r, driving.seat.?, rig.grips, body);
         }
@@ -1763,7 +2186,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     const riders_from = gfx.draw_tris;
 
-    if (g.racing and !brawl.disabled) raceRiders(r, rig, kit, models, arts, cars, &g, v.eye, dt);
+    if (g.racing and !brawl.disabled) raceRiders(r, rig, kit, models, arts, cars, g, v.eye, dt);
 
     if (r.phase == .main) rider_tris += gfx.draw_tris -| riders_from;
 
@@ -1783,7 +2206,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const basis = vehicleart.bodyBasis(car);
 
         rig.aim_w = 0;
-        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(&g, k, b.place), b.weapon, null, 0, 0, 0);
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(g, k, b.place), b.weapon, null, 0, 0, 0);
     }
 
     rig.aim_w = aim_w;
@@ -1794,7 +2217,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     mark(4);
     if (r.phase == .main) fx_mod.resetJetpacks();
     const show_self = thirdcam.visible(view.shoulder_distance);
-    if (on(32)) drawSoldiers(r, rig, kit, models, arts, &g, v.eye, selfOf(&g), show_self, view.shoulderWeaponAim());
+    if (on(32)) drawSoldiers(r, rig, kit, models, arts, g, v.eye, selfOf(g), show_self, view.shoulderWeaponAim());
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
 
@@ -1813,15 +2236,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
-    r.setSea(true);
-
-    if (on(256)) r.draw(models.backdrop, mesh.identity, false);
-
-    r.setSea(false);
-
     if (casting) return;
-
-    if (on(1)) r.drawSky();
+    drawBackdrop(r, models.backdrop);
     scenery.drawGlass(r, v.eye, v.forward);
 
     if (fx_state == null) fx_state = fx_mod.Fx.init();
@@ -1830,13 +2246,23 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     fx_mod.rocket_smoke = on(1024);
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
 
+    if (r.phase == .main and on(256) and shared.terrain.sea() != null) @import("waterfx.zig").draw(r);
+    if (r.phase != .shadow and r.environment.rain > 0) @import("rain.zig").draw(v.eye, g.time);
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
 
     if (g.racing) startlights.gantry(r, &g.race, v.eye);
 
-    if (g.racing) nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+    if (g.racing) nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
     mark(6);
+
+    if (early) {
+        if (pending_flash) |at| {
+            r.viewmodelProjection();
+            drawFlash(r, g, v, at);
+        }
+        return;
+    }
 
     if (r.phase == .main) feel.muzzle_seen = null;
 
@@ -1844,8 +2270,29 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (g.racing and on(64) and !clean_shot and r.phase != .shadow) leanGun(r, models, arts, g, v);
 
-    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1 or third) return;
+    if (dronemode.active) {
+        if (!clean_shot and on(64)) dronemode.drawBody(r, g, v);
 
+        r.blend(true);
+        fx_state.?.droneParts(r, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
+        r.blend(false);
+
+        return;
+    }
+
+    if (!handheld) return;
+
+    _ = drawForeground(r, models, arts, g, v, false);
+}
+
+fn drawFlash(r: *gfx.Renderer, g: *const Game, v: View, at: Vec3) void {
+    r.blend(true);
+    fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
+    r.blend(false);
+}
+
+fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, early: bool) ?Vec3 {
+    var pending_flash: ?Vec3 = null;
     gfx.vm_hip = 1 - g.ads;
     r.clearDepth();
     r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
@@ -1877,12 +2324,15 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const spec = held.spec();
         const kind = if (rp != null and a.reloading <= 0 and force_reload == null) reload.Kind.bolt else reload.kind(spec, held_art.mag != null);
 
+        gunart.hold(arts, held.weapon, if (a.slots[a.previous]) |p| p.weapon else null);
         skin = held.rarity;
-        r.setSheen(0.64);
+        r.setSheen(0);
+        r.gunMaps(true);
         optic_see_through = g.ads > 0.5;
         aim_optic = if (g.ads > 0.5) aim_art.optic else null;
         cosmetic_finish = profile.equippedFinish(held.weapon);
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
+        r.gunMaps(false);
         cosmetic_finish = null;
         aim_optic = null;
         optic_see_through = false;
@@ -1905,9 +2355,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
             if (aimdebug.on) barrelDebug(v, pose, muzzle_at);
 
-            r.blend(true);
-            fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = muzzle }, g);
-            r.blend(false);
+            if (!early) {
+                drawFlash(r, g, v, muzzle);
+            } else if (g.arsenal.flash > 0) {
+                pending_flash = muzzle;
+            }
         }
 
         r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
@@ -1918,12 +2370,13 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
             r.draw(models.bands[@backingInt(held.rarity)], mesh.transform(band_at, pose.basis, 1), false);
         }
     }
+    return pending_flash;
 }
 
-fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: Game, v: View) void {
+fn leanGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View) void {
     if (driving.camera != .hood or driving.place != 0 or driving.lean <= 0.05) return;
 
-    const car = driving.current(&g) orelse return;
+    const car = driving.current(g) orelse return;
     const slot = shared.race.player_slot;
 
     if (car.twoWheeled() or g.race.crashed(slot) or g.race.phase == .results) return;
@@ -2055,7 +2508,7 @@ const Projector = struct {
     }
 };
 
-pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
+pub fn overlay(g: *const Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
     const pr = Projector.init(cam, v);
     const u: f32 = @as(f32, @floatFromInt(rl.GetScreenHeight())) / 900;
 
@@ -2081,7 +2534,7 @@ pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
     }
 }
 
-pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game) void {
+pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
     const alpha = g.accumulator / movement.dt;
 
     vehicleart.body_only = true;
@@ -2096,7 +2549,16 @@ pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game) void {
     }
 }
 
-pub fn forestRaceShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
+pub fn racerSpots(g: *const Game) [shared.race.racer_count]Vec3 {
+    const alpha = g.accumulator / movement.dt;
+    var spots: [shared.race.racer_count]Vec3 = undefined;
+
+    for (g.vehicles[0..shared.race.racer_count], &spots) |car, *spot| spot.* = car.prev.lerp(car.pos, alpha).add(.{ .y = 0.6 });
+
+    return spots;
+}
+
+pub fn raceBodyShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game) void {
     const alpha = g.accumulator / movement.dt;
     vehicleart.body_only = true;
     defer vehicleart.body_only = false;
@@ -2110,11 +2572,11 @@ pub fn forestRaceShadows(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *cons
     }
 }
 
-pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game, v: View) void {
+pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View) void {
     const seat = driving.seat orelse return;
 
     vehicleart.draw_slot = seat;
-    vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(&g, seat));
+    vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(g, seat));
     vehicleart.flushShadows(r);
-    nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
+    nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
 }

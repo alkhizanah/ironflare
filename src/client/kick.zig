@@ -41,10 +41,10 @@ const Base = struct { back: f32, rise: f32, yaw: f32, roll: f32, climb: f32, rec
 fn base(h: Heft) Base {
     return switch (h) {
         .pistol => .{ .back = 0.03, .rise = 0.11, .yaw = 0.014, .roll = 0.035, .climb = 0, .recoil = 0.03 },
-        .smg => .{ .back = 0.022, .rise = 0.045, .yaw = 0.01, .roll = 0.022, .climb = 0.045, .recoil = 0.0045 },
-        .rifle => .{ .back = 0.035, .rise = 0.06, .yaw = 0.012, .roll = 0.026, .climb = 0.06, .recoil = 0.009 },
+        .smg => .{ .back = 0.024, .rise = 0.034, .yaw = 0.01, .roll = 0.022, .climb = 0.045, .recoil = 0.0045 },
+        .rifle => .{ .back = 0.037, .rise = 0.044, .yaw = 0.012, .roll = 0.026, .climb = 0.06, .recoil = 0.009 },
         .dmr => .{ .back = 0.05, .rise = 0.09, .yaw = 0.014, .roll = 0.035, .climb = 0, .recoil = 0.022 },
-        .lmg => .{ .back = 0.032, .rise = 0.05, .yaw = 0.014, .roll = 0.03, .climb = 0.055, .recoil = 0.006 },
+        .lmg => .{ .back = 0.034, .rise = 0.04, .yaw = 0.014, .roll = 0.03, .climb = 0.055, .recoil = 0.006 },
         .light => .{ .back = 0.015, .rise = 0.022, .yaw = 0.01, .roll = 0.015, .climb = 0.03, .recoil = 0.04 },
         .shotgun => .{ .back = 0.085, .rise = 0.18, .yaw = 0.02, .roll = 0.06, .climb = 0, .recoil = 0.045 },
         .sniper => .{ .back = 0.085, .rise = 0.17, .yaw = 0.016, .roll = 0.06, .climb = 0, .recoil = 0.055 },

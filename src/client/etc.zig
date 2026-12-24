@@ -15,6 +15,8 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     if (!std.mem.endsWith(u8, path, ".glb")) return;
 
     const stem = path[0 .. path.len - 4];
+    const sandstone_scan = std.mem.indexOf(u8, stem, "/frontier_study/") != null or
+        std.mem.indexOf(u8, stem, "/frontier_sections/") != null;
 
     for (1..@intCast(model.materialCount)) |j| {
         for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
@@ -25,18 +27,28 @@ pub fn apply(model: rl.Model, path: []const u8) void {
                 var buf: [512]u8 = undefined;
                 const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}{s}.etc", .{ stem, j, tag }, 0) catch break :compressed;
 
-                if (!assets.exists(file)) break :compressed;
-
                 const texture = load(file) orelse break :compressed;
 
                 if (map.texture.id != 0 and map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
 
                 map.texture = texture;
+                if (sandstone_scan) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+                if (std.mem.indexOf(u8, stem, "/forest_race_road/") != null) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
 
                 continue;
             }
 
+            const pictured = @import("mips.zig").pictured(map.texture.id);
+            const needles = slot == rl.MATERIAL_MAP_ALBEDO and pictured and std.mem.indexOf(u8, stem, "/forest_race_road/") != null;
+
+            if (needles and map.texture.mipmaps <= 1) @import("mips.zig").cutout(&map.texture, 0.45);
+
             filtered(&map.texture);
+
+            if (needles) rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+            if (sandstone_scan and pictured) {
+                rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+            }
         }
     }
 }

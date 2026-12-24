@@ -23,14 +23,19 @@ pub fn feel(d: Device) Feel {
     };
 }
 
-const fast_speed: f32 = 32;
+const fast_speed: f32 = 45;
 const tap_time: f32 = 0.12;
+const calm: f32 = 0.66;
+const lock_from: f32 = 0.35;
+const lock_time: f32 = 0.6;
+const lock_back: f32 = 4;
 
 pub const Pilot = struct {
     value: f32 = 0,
     held: f32 = 0,
+    lock: f32 = 0,
 
-    pub fn shape(p: *Pilot, raw: f32, device: Device, speed: f32, dt: f32) f32 {
+    pub fn shape(p: *Pilot, raw: f32, device: Device, speed: f32, sliding: bool, dt: f32) f32 {
         const f = feel(device);
         const x = std.math.clamp(raw, -1, 1);
         const target = std.math.sign(x) * std.math.pow(f32, @abs(x), f.curve);
@@ -45,7 +50,13 @@ pub const Pilot = struct {
 
         p.value = math.approach(p.value, target, dt * rate);
 
-        return p.value;
+        const digging = sliding or (@abs(x) > 0.8 and p.held > lock_from);
+
+        p.lock = math.approach(p.lock, if (digging) 1 else 0, dt * (if (digging) 1 / lock_time else lock_back));
+
+        const quick = math.clamp01((@abs(speed) - 8) / 12);
+
+        return p.value * (1 - (1 - calm) * (1 - p.lock) * quick);
     }
 };
 
@@ -53,15 +64,15 @@ test "a keyboard tap eases in and returns quickly" {
     var p: Pilot = .{};
     const dt: f32 = 1.0 / 60.0;
 
-    for (0..6) |_| _ = p.shape(1, .keys, 33, dt);
+    for (0..6) |_| _ = p.shape(1, .keys, 46, false, dt);
 
     try std.testing.expect(p.value > 0.4 and p.value < 0.7);
 
-    for (0..12) |_| _ = p.shape(1, .keys, 33, dt);
+    for (0..12) |_| _ = p.shape(1, .keys, 46, false, dt);
 
     try std.testing.expect(p.value > 0.95);
 
-    for (0..9) |_| _ = p.shape(0, .keys, 33, dt);
+    for (0..9) |_| _ = p.shape(0, .keys, 46, false, dt);
 
     try std.testing.expectEqual(@as(f32, 0), p.value);
 }
@@ -70,15 +81,15 @@ test "a short pad tap is a small correction and a hold reaches full lock" {
     var p: Pilot = .{};
     const dt: f32 = 1.0 / 60.0;
 
-    for (0..5) |_| _ = p.shape(1, .pads, 33, dt);
+    for (0..5) |_| _ = p.shape(1, .pads, 46, false, dt);
 
     try std.testing.expect(p.value > 0.2 and p.value < 0.35);
 
-    for (0..10) |_| _ = p.shape(0, .pads, 33, dt);
+    for (0..10) |_| _ = p.shape(0, .pads, 46, false, dt);
 
     try std.testing.expectEqual(@as(f32, 0), p.value);
 
-    for (0..18) |_| _ = p.shape(1, .pads, 33, dt);
+    for (0..18) |_| _ = p.shape(1, .pads, 46, false, dt);
 
     try std.testing.expectEqual(@as(f32, 1), p.value);
 }
@@ -87,15 +98,44 @@ test "a held key bites on the first tick and reaches full lock in about a quarte
     var p: Pilot = .{};
     const dt: f32 = 1.0 / 60.0;
 
-    _ = p.shape(1, .keys, 33, dt);
+    _ = p.shape(1, .keys, 46, false, dt);
 
     try std.testing.expect(p.value >= 0.1);
 
-    for (0..2) |_| _ = p.shape(1, .keys, 33, dt);
+    for (0..2) |_| _ = p.shape(1, .keys, 46, false, dt);
 
     try std.testing.expect(p.value < 0.4);
 
-    for (0..11) |_| _ = p.shape(1, .keys, 33, dt);
+    for (0..11) |_| _ = p.shape(1, .keys, 46, false, dt);
 
     try std.testing.expectEqual(@as(f32, 1), p.value);
+}
+
+test "a short press at speed stays calm and a long hold gives the whole wheel" {
+    var p: Pilot = .{};
+    const dt: f32 = 1.0 / 60.0;
+    var out: f32 = 0;
+
+    for (0..18) |_| out = p.shape(1, .keys, 46, false, dt);
+
+    try std.testing.expect(out > 0.6 and out < 0.7);
+
+    for (0..60) |_| out = p.shape(1, .keys, 46, false, dt);
+
+    try std.testing.expectEqual(@as(f32, 1), out);
+}
+
+test "slow cars and slides get the whole wheel" {
+    const dt: f32 = 1.0 / 60.0;
+    var slow: Pilot = .{};
+    var slide: Pilot = .{};
+    var out: f32 = 0;
+
+    for (0..18) |_| out = slow.shape(1, .keys, 6, false, dt);
+
+    try std.testing.expectEqual(@as(f32, 1), out);
+
+    for (0..42) |_| out = slide.shape(1, .keys, 46, true, dt);
+
+    try std.testing.expect(out > 0.98);
 }

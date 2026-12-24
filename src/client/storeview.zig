@@ -6,7 +6,10 @@ const frame = @import("frame.zig");
 const settingsart = @import("settingsart.zig");
 const settings = @import("settings.zig");
 const profile = @import("profile.zig");
+const icons = @import("icons.zig");
 const menustage = @import("menustage.zig");
+const mesh = @import("mesh.zig");
+const rlgl = @import("rlgl");
 const gunart = @import("gunart.zig");
 const kit = @import("kit.zig");
 
@@ -17,6 +20,7 @@ const amber = kit.yellow;
 pub const Action = enum { none, back, sign_in };
 var selected: usize = 0;
 var confirm = false;
+var shader: ?rl.Shader = null;
 
 pub fn open() void {
     confirm = false;
@@ -45,8 +49,26 @@ fn paintPreview(r: rl.Rectangle, finish: economy.Skin) void {
     const center: Vec3 = .{ .x = (box.min.x + box.max.x) / 2, .y = (box.min.y + box.max.y) / 2, .z = (box.min.z + box.max.z) / 2 };
     const pos = offset.sub(center.scale(scale));
 
+    const sh = shader orelse icons.loadShader();
+    const facing = direction.normalize();
+
+    shader = sh;
+    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "viewDir"), &[3]f32{ facing.x, facing.y, facing.z }, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "rimColor"), &[3]f32{ 0.75, 0.8, 0.9 }, rl.SHADER_UNIFORM_VEC3);
+
     rl.BeginMode3D(cam);
-    rl.DrawModel(model, .{ .x = pos.x, .y = pos.y, .z = pos.z }, scale, gunart.finishTint(finish));
+    rlgl.rlEnableDepthTest();
+
+    for (0..@intCast(model.meshCount)) |i| {
+        var material = model.materials[@intCast(model.meshMaterial[i])];
+        const color = material.maps[rl.MATERIAL_MAP_ALBEDO].color;
+
+        material.shader = sh;
+        material.maps[rl.MATERIAL_MAP_ALBEDO].color = rl.ColorTint(color, gunart.finishTint(finish));
+        rl.DrawMesh(model.meshes[i], material, mesh.transform(pos, mesh.Basis.world, scale));
+        material.maps[rl.MATERIAL_MAP_ALBEDO].color = color;
+    }
+
     rl.EndMode3D();
 }
 

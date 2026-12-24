@@ -1,0 +1,11 @@
+Model Information:
+* title:	Game-ready asset "Antiaircraft gun 25Mm Type 96"
+* source:	https://sketchfab.com/3d-models/game-ready-asset-antiaircraft-gun-25mm-type-96-ae14b1a65be444f0a01f41844e142529
+* author:	Daniel_Bakunin (https://sketchfab.com/Daniel_Baku)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Game-ready asset "Antiaircraft gun 25Mm Type 96"" (https://sketchfab.com/3d-models/game-ready-asset-antiaircraft-gun-25mm-type-96-ae14b1a65be444f0a01f41844e142529) by Daniel_Bakunin (https://sketchfab.com/Daniel_Baku) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

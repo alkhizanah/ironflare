@@ -8,6 +8,7 @@ const assets = @import("assets.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
 const net = @import("net.zig");
@@ -45,12 +46,11 @@ const State = struct {
     dead: bool = false,
     jetpack: bool = false,
     nades: bool = true,
-    speed: f32 = 0,
     surge: bool = false,
     perfect: bool = false,
-    sniper: sniper.Gun = .{},
     slot: u8 = 0,
     weapons: u8 = 1,
+    drone: bool = false,
 
     fn flying(s: State) bool {
         return s.mode == .jet;
@@ -91,7 +91,6 @@ const Finger = struct {
     start: rl.Vector2,
     sliding: bool = false,
     seen: bool = true,
-    scoped: bool = false,
 };
 
 pub const Circle = struct {
@@ -163,9 +162,13 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
 
         const car = g.vehicles[shared.race.player_slot];
 
-        state.speed = car.speed;
         state.surge = car.nitro >= shared.rush.shock_need and car.rush.tier == .off;
         state.perfect = car.rush.perfectReady(car.nitro);
+    } else if (dronemode.active) {
+        state.mode = .jet;
+        state.drone = true;
+        state.usable = false;
+        state.aims = true;
     } else if (air.current() != null) {
         state.mode = .jet;
     } else if (driving.current(g) != null) {
@@ -201,7 +204,6 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
 
     state.auto = state.mode == .race or (settings.touch_auto_gas and state.mode == .car);
     state.slot = g.arsenal.active;
-    state.sniper = sniperGun(g, state.mode == .foot);
 }
 
 pub fn sniperGun(g: *const game_mod.Game, on_foot: bool) sniper.Gun {
@@ -334,6 +336,47 @@ const crate_base = rl.Color{ .r = 84, .g = 132, .b = 94, .a = 255 };
 const crate_light = rl.Color{ .r = 112, .g = 160, .b = 120, .a = 255 };
 const crate_dark = rl.Color{ .r = 62, .g = 104, .b = 74, .a = 255 };
 
+const CrateCache = struct {
+    target: ?rl.RenderTexture2D = null,
+    width: f32 = 0,
+    height: f32 = 0,
+    fx: f32 = 0,
+    fy: f32 = 0,
+};
+
+var crate_cache: CrateCache = .{};
+
+fn drawCrate(tile: rl.Rectangle, settled: bool) void {
+    const c = &crate_cache;
+    const fx = tile.x - @floor(tile.x);
+    const fy = tile.y - @floor(tile.y);
+    const same = c.target != null and c.width == tile.width and c.height == tile.height and c.fx == fx and c.fy == fy;
+
+    if (!same and (settled or c.target == null)) {
+        if (c.target) |t| rl.UnloadRenderTexture(t);
+
+        const w: c_int = @intFromFloat(@ceil(fx + tile.width) + 1);
+        const h: c_int = @intFromFloat(@ceil(fy + tile.height) + 1);
+        const t = rl.LoadRenderTexture(w, h);
+
+        rl.SetTextureFilter(t.texture, rl.TEXTURE_FILTER_BILINEAR);
+        rl.BeginTextureMode(t);
+        rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+        paintCrate(.{ .x = fx, .y = fy, .width = tile.width, .height = tile.height });
+        rl.EndTextureMode();
+        c.* = .{ .target = t, .width = tile.width, .height = tile.height, .fx = fx, .fy = fy };
+    }
+
+    const t = c.target orelse return;
+    const tw: f32 = @floatFromInt(t.texture.width);
+    const th: f32 = @floatFromInt(t.texture.height);
+    const k = tile.width / c.width;
+    const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = tw, .height = -th };
+    const dst: rl.Rectangle = .{ .x = tile.x - c.fx * k, .y = tile.y - c.fy * k, .width = tw * k, .height = th * k };
+
+    rl.DrawTexturePro(t.texture, src, dst, .{}, 0, rl.WHITE);
+}
+
 fn paintCrate(tile: rl.Rectangle) void {
     const side = @min(tile.width, tile.height) * 0.8;
     const g = side / 24;
@@ -384,7 +427,7 @@ pub fn drawPack(rect: rl.Rectangle, fade: f32) void {
 
     rl.DrawRectangleRounded(box, round, 6, ui.fade(if (pack_press > 0.05) kit.raised else kit.navy, (0.38 + 0.3 * pack_press) * fade));
     rl.DrawRectangleRoundedLinesEx(box, round, 6, 1, ui.fade(if (pack_press > 0.05) kit.cream else kit.line, (0.7 + 0.25 * pack_press) * fade));
-    paintCrate(box);
+    drawCrate(box, pack_press < 0.001);
 }
 
 pub fn pxPerMm() f32 {
@@ -526,13 +569,13 @@ fn plan(place: Place) Plan {
     return switch (place) {
         .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jet_ascend, .jet_descend, .reload, .grenade, .jump, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
-        .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use } }, .aims = true },
+        .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
         .racecar => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .fire, .aim, .jump, .spin } }, .race = true },
         .racebike => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .right, .kick, .jump, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .block, .grab, .target } }, .race = true },
         .autocar => .{ .right = .{ .core = .brake, .list = &.{ .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
-        .autoracecar => .{ .right = .{ .core = .boost, .list = &.{ .fire, .aim, .spin } }, .left = .{ .stick = true, .list = &.{.brake} }, .race = true },
-        .autobike => .{ .right = .{ .core = .boost, .list = &.{ .right, .kick, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .brake, .block, .grab, .target } }, .race = true },
+        .autoracecar => .{ .right = .{ .core = .boost, .list = &.{ .jump, .fire, .aim, .spin } }, .left = .{ .stick = true, .list = &.{.brake} }, .race = true },
+        .autobike => .{ .right = .{ .core = .boost, .list = &.{ .jump, .right, .kick, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .brake, .block, .grab, .target } }, .race = true },
     };
 }
 
@@ -654,6 +697,8 @@ fn padPlan(into: *[buttons.len]?Spot, bike: bool) void {
     seat(into, .brake, pad_x, row0, big_d, .left);
     seat(into, .boost, pad_x, row0, big_d, .right);
 
+    seat(into, .jump, inner, row0, small_d, .right);
+
     if (bike) {
         seat(into, .kick, inner, row1, small_d, .right);
         seat(into, .spin, pad_x, row1, small_d, .right);
@@ -663,9 +708,9 @@ fn padPlan(into: *[buttons.len]?Spot, bike: bool) void {
         seat(into, .block, pad_x, row1, small_d, .left);
         seat(into, .grab, inner, row1, small_d, .left);
     } else {
-        seat(into, .fire, inner, row0, small_d, .right);
+        seat(into, .fire, inner, row1, small_d, .right);
         seat(into, .spin, pad_x, row1, small_d, .right);
-        seat(into, .aim, inner, row1, small_d, .right);
+        seat(into, .aim, pad_x, row2, small_d, .right);
     }
 }
 
@@ -799,12 +844,12 @@ fn offered(b: Button) bool {
     return switch (b) {
         .use => state.usable,
         .target => state.gun,
-        .aim => !state.sniper.equipped and (state.aims or state.guards),
+        .aim => state.aims or state.guards,
         .reload => state.reloads,
         .grenade => state.nades,
         .jump => state.mode != .foot or (!state.dead and !state.jetpack) or editing == .foot,
-        .jet_ascend => state.mode == .foot and !state.dead,
-        .jet_descend => state.mode == .foot and !state.dead and (state.jetpack or editing == .foot),
+        .jet_ascend => state.drone or (state.mode == .foot and !state.dead),
+        .jet_descend => state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
         else => true,
     };
 }
@@ -1031,7 +1076,6 @@ pub const Touch = struct {
     press: [buttons.len]f32 = @splat(0),
     fades: [buttons.len]Fade = @splat(.{}),
     guarding: bool = false,
-    trigger: sniper.Trigger = .{},
 
     fn find(t: *Touch, id: i32, p: rl.Vector2, dt: f32) ?*Finger {
         const reach = @max(18, 2500 * dt) * pxPerMm();
@@ -1129,7 +1173,7 @@ pub const Touch = struct {
 
         t.guarding = state.guards;
 
-        if (!state.toggles() or !state.aims or state.sniper.equipped) t.aiming = false;
+        if (!state.toggles() or !state.aims) t.aiming = false;
 
         for (&t.fingers) |*f| {
             if (f.*) |*finger| {
@@ -1178,7 +1222,7 @@ pub const Touch = struct {
                             }
                         }
 
-                        if (!steers(b) and !finger.scoped) continue;
+                        if (!steers(b)) continue;
 
                         const threshold = if (state.race_aim and b == .fire) 0.65 else slide_mm;
 
@@ -1198,15 +1242,7 @@ pub const Touch = struct {
 
             const role = roleAt(l, p, w, h);
 
-            const scoped = state.sniper.equipped and role == .button and (role.button == .fire or role.button == .fire2);
-
-            t.add(.{ .id = id, .role = role, .last = p, .start = p, .scoped = scoped });
-
-            if (scoped) {
-                if (state.empty) out.controls.fire_pressed = true else t.trigger.press(state.sniper, id);
-
-                continue;
-            }
+            t.add(.{ .id = id, .role = role, .last = p, .start = p });
 
             switch (role) {
                 .move => {
@@ -1279,7 +1315,6 @@ pub const Touch = struct {
         t.steering = false;
 
         var lean: f32 = 0;
-        var holding = false;
 
         for (&t.fingers) |*f| {
             const finger = f.* orelse continue;
@@ -1301,12 +1336,10 @@ pub const Touch = struct {
                 .button => |b| {
                     t.press[@backingInt(b)] = 1;
 
-                    if (finger.scoped and finger.id == t.trigger.finger) holding = true;
-
                     switch (b) {
                         .fire, .fire2 => if (state.mode == .race and state.bike) {
                             out.controls.strike_down[0] = true;
-                        } else if (!finger.scoped and !state.sniper.equipped) {
+                        } else {
                             out.controls.fire_down = true;
                         },
                         .right => out.controls.strike_down[1] = true,
@@ -1339,13 +1372,6 @@ pub const Touch = struct {
             out.controls.right = std.math.clamp(lean, -1, 1);
             out.controls.steer_from = .pads;
         }
-
-        if (state.mode == .race and out.controls.brake_pedal > 0 and @abs(state.speed) > 12 and (lean != 0 or t.moving)) {
-            out.controls.brake_pedal = 0;
-            out.controls.jump = true;
-        }
-
-        if (state.auto and out.controls.brake_pedal == 0 and (state.mode == .race or !out.controls.jump)) out.controls.gas = 1;
 
         if (t.moving) {
             var dx = t.knob.x - t.origin.x;
@@ -1390,20 +1416,9 @@ pub const Touch = struct {
             t.thumb = t.origin;
         }
 
+        if (state.auto and out.controls.brake_pedal == 0 and (state.mode == .race or !out.controls.jump)) out.controls.gas = 1;
+
         if (t.aiming) out.controls.aim = true;
-
-        const swapping = out.controls.cycle != 0 or (out.controls.select != null and out.controls.select.? != state.slot);
-
-        if (out.pause or out.controls.reload or out.controls.enter or swapping) _ = t.trigger.drop();
-
-        const pull = t.trigger.step(state.sniper, holding, rl.GetFrameTime());
-
-        if (pull.aim) out.controls.aim = true;
-
-        if (pull.fire) {
-            out.controls.fire_pressed = true;
-            out.controls.fire_down = true;
-        }
 
         out.controls.jetpack = out.controls.jet_ascend and !state.jetpack;
 
@@ -1642,7 +1657,8 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
     const solid = @max(settings.touch_opacity * c.alpha, 0.5 * c.alpha);
 
     if (look.word) |word| {
-        const size = theme.fit(theme.heavy, word, 2.9 * u, icon_mm * 0.95 * u) * grow;
+        const room = if (word.len > 3) c.r * 1.5 else icon_mm * 0.95 * u;
+        const size = theme.fit(theme.heavy, word, 2.9 * u, room) * grow;
 
         theme.center(theme.heavy, word, c.x, c.y, size, mix(ui.fade(kit.cream, 0.96 * solid * level), ui.fade(shade, 0.95 * level), on));
 
@@ -1661,8 +1677,8 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else if (state.sniper.equipped) .aim else .fire,
-        .fire2 => if (state.blade and state.armed()) .knife else if (state.sniper.equipped) .aim else .fire,
+        .fire => if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else .fire,
+        .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
         .kick => .kick,
         .grab => if (state.gun) .fire else .grab,
@@ -1718,7 +1734,13 @@ pub fn racePack(v: theme.View, strip: rl.Rectangle) rl.Rectangle {
 }
 
 fn wordFor(b: Button) ?[:0]const u8 {
-    return if (state.mode == .race and b == .spin) "360" else null;
+    if (state.mode != .race) return null;
+
+    return switch (b) {
+        .spin => "360",
+        .jump => "DRIFT",
+        else => null,
+    };
 }
 
 pub fn boardButton(left: f32, middle: f32, on: bool) rl.Rectangle {

@@ -7,6 +7,7 @@ const mesh = @import("mesh.zig");
 const models = @import("models.zig");
 const palette = @import("palette.zig");
 const assets = @import("assets.zig");
+const propart = @import("propart.zig");
 
 const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
@@ -90,161 +91,153 @@ fn scaled(c: palette.Rgb, k: f32) palette.Rgb {
     };
 }
 
-fn stoneFace(b: *mesh.Builder, p0: Vec3, p1: Vec3, p2: Vec3, mid: Vec3) void {
-    const n = p1.sub(p0).cross(p2.sub(p0)).normalize();
-    const out = p0.add(p1).add(p2).scale(1.0 / 3.0).sub(mid);
-
-    b.tri(p0, p1, p2, n, n, n, out);
-}
-
 fn pebbleModel(base: palette.Rgb) rl.Model {
     var b: mesh.Builder = .{};
+    const sides = 6;
 
     for (0..3) |i| {
         const fi: f32 = @floatFromInt(i);
-        const cx = @cos(fi * 2.1) * 0.13 * fi;
-        const cz = @sin(fi * 2.1) * 0.11 * fi;
-        const s = 0.1 - fi * 0.022;
-        const h = s * (0.5 + hash(@intCast(i), 41, 7) * 0.25);
-        const tint = 0.82 + hash(@intCast(i), 43, 7) * 0.22;
-        const mid: Vec3 = .{ .x = cx, .y = h * 0.3, .z = cz };
-        var low: [4]Vec3 = undefined;
-        var high: [4]Vec3 = undefined;
+        const middle: Vec3 = .{ .x = @cos(fi * 2.1) * 0.10 * fi, .z = @sin(fi * 2.1) * 0.09 * fi };
+        const s = 0.066 - fi * 0.014;
+        const h = s * (0.62 + hash(@intCast(i), 41, 7) * 0.2);
+        const tint = 0.84 + hash(@intCast(i), 43, 7) * 0.2;
+        const turn = fi * 1.3;
+        const apex: Vec3 = .{ .x = middle.x + s * 0.08, .y = h, .z = middle.z - s * 0.06 };
+        const top = scaled(base, tint);
+        const foot = scaled(base, tint * 0.58);
 
-        for (0..4) |k| {
-            const a = @as(f32, @floatFromInt(k)) * 1.5708 + fi * 1.3 + hash(@intCast(i), @intCast(k), 47) * 0.6;
-            const r = s * (0.85 + hash(@intCast(i), @intCast(k), 49) * 0.4);
-            const t = 0.5 + hash(@intCast(i), @intCast(k), 51) * 0.2;
+        for (0..sides) |k| {
+            var p: [3]Vec3 = .{ apex, undefined, undefined };
+            var n: [3]Vec3 = .{ .{ .y = 1 }, undefined, undefined };
 
-            low[k] = .{ .x = cx + @cos(a) * r, .y = -0.025, .z = cz + @sin(a) * r * 0.8 };
-            high[k] = .{ .x = cx + @cos(a + 0.2) * r * t, .y = h * (0.55 + hash(@intCast(i), @intCast(k), 53) * 0.3), .z = cz + @sin(a + 0.2) * r * t * 0.8 };
-        }
+            for (0..2) |e| {
+                const at = (k + e) % sides;
+                const a = @as(f32, @floatFromInt(at)) * 6.2832 / @as(f32, sides) + turn;
+                const r = s * (0.9 + hash(@intCast(i), @intCast(at), 49) * 0.22);
+                const out: Vec3 = .{ .x = @cos(a), .z = @sin(a) * 0.8 };
 
-        const apex: Vec3 = .{ .x = cx + s * 0.12, .y = h, .z = cz - s * 0.08 };
+                p[e + 1] = .{ .x = middle.x + out.x * r, .y = -0.004, .z = middle.z + out.z * r };
+                n[e + 1] = (Vec3{ .x = out.x, .y = 0.35, .z = out.z }).normalize();
+            }
 
-        for (0..4) |k| {
-            const j = (k + 1) % 4;
+            if (i > 0) {
+                b.smoothTri(p, n, .{ top, foot, foot });
+                continue;
+            }
 
-            b.style = .{ .color = scaled(base, tint * (0.6 + 0.06 * @as(f32, @floatFromInt(k)))) };
-            stoneFace(&b, low[k], low[j], high[j], mid);
-            stoneFace(&b, low[k], high[j], high[k], mid);
-            b.style = .{ .color = scaled(base, tint * (0.92 + 0.05 * @as(f32, @floatFromInt(k % 2)))) };
-            stoneFace(&b, high[k], high[j], apex, mid);
+            const bulge: Vec3 = .{ .y = h * 0.34 };
+            const q = [2]Vec3{ p[1].lerp(apex, 0.42).add(bulge), p[2].lerp(apex, 0.42).add(bulge) };
+            const u = [2]Vec3{ n[1].add(.{ .y = 0.8 }).normalize(), n[2].add(.{ .y = 0.8 }).normalize() };
+
+            b.smoothTri(.{ apex, q[0], q[1] }, .{ n[0], u[0], u[1] }, .{ top, top, top });
+            b.smoothTri(.{ q[0], p[1], p[2] }, .{ u[0], n[1], n[2] }, .{ top, foot, foot });
+            b.smoothTri(.{ q[0], p[2], q[1] }, .{ u[0], n[2], u[1] }, .{ top, foot, top });
         }
     }
 
     return rl.LoadModelFromMesh(b.finish());
 }
 
-fn flowerModel(petal: palette.Rgb, stem: palette.Rgb, seed: u32) rl.Model {
+const sheet_size: f32 = 512;
+const Cell = struct { x: f32, y: f32, w: f32, h: f32 };
+
+fn sheetCard(b: *mesh.Builder, corners: [4]Vec3, normal: Vec3, cell_at: Cell, tint: palette.Rgb) void {
+    const left = cell_at.x / sheet_size;
+    const top = cell_at.y / sheet_size;
+    const right = (cell_at.x + cell_at.w) / sheet_size;
+    const low = (cell_at.y + cell_at.h) / sheet_size;
+
+    b.smoothUvTri(.{ corners[0], corners[1], corners[2] }, @splat(normal), @splat(tint), .{ .{ left, low }, .{ right, low }, .{ right, top } });
+    b.smoothUvTri(.{ corners[0], corners[2], corners[3] }, @splat(normal), @splat(tint), .{ .{ left, low }, .{ right, top }, .{ left, top } });
+}
+
+fn tuftModel(cards: usize, cell_at: Cell, height: f32, lean: f32, seed: u32) rl.Model {
     var b: mesh.Builder = .{};
-    const up: Vec3 = .{ .y = 1 };
+    const half = height * cell_at.w / cell_at.h / 2;
 
-    for (0..5) |i| {
-        const ang = @as(f32, @floatFromInt(i)) * 2.39996 + @as(f32, @floatFromInt(seed));
-        const rad = 0.05 + hash(@intCast(i), 21, seed) * 0.16;
-        const cx = @cos(ang) * rad;
-        const cz = @sin(ang) * rad;
-        const h = 0.12 + hash(@intCast(i), 23, seed) * 0.14;
-        const w: f32 = 0.012;
+    for (0..cards) |i| {
+        const a = (@as(f32, @floatFromInt(i)) + 0.3 * hash(@intCast(i), 21, seed)) * 3.1416 / @as(f32, @floatFromInt(cards));
+        const across: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
+        const out: Vec3 = .{ .x = -across.z, .z = across.x };
+        const root = out.scale(-height * 0.06);
+        const top = root.add(out.scale(height * lean)).add(.{ .y = height });
+        const side = across.scale(half);
+        const light: u8 = @intFromFloat(226 + 28 * hash(@intCast(i), 25, seed));
 
-        b.style = .{ .color = stem };
-        b.tri(.{ .x = cx - w, .z = cz }, .{ .x = cx + w, .z = cz }, .{ .x = cx, .y = h, .z = cz }, up, up, up, up);
-        b.style = .{ .color = scaled(petal, 0.92 + hash(@intCast(i), 25, seed) * 0.16) };
-
-        const p: f32 = 0.045;
-
-        for (0..5) |k| {
-            const a0 = @as(f32, @floatFromInt(k)) * 1.2566;
-            const a1 = a0 + 0.9;
-
-            b.tri(.{ .x = cx, .y = h, .z = cz }, .{ .x = cx + @cos(a0) * p, .y = h + 0.012, .z = cz + @sin(a0) * p }, .{ .x = cx + @cos(a1) * p, .y = h + 0.012, .z = cz + @sin(a1) * p }, up, up, up, up);
-        }
+        sheetCard(&b, .{ root.sub(side), root.add(side), top.add(side), top.sub(side) }, out.scale(-1).add(.{ .y = 0.2 }).normalize(), cell_at, @splat(light));
     }
 
-    return rl.LoadModelFromMesh(b.finish());
+    const model = rl.LoadModelFromMesh(b.finish());
+
+    propart.plantSheet(model);
+
+    return model;
 }
 
 fn litterModel(seed: u32) rl.Model {
     var b: mesh.Builder = .{};
-    const up: Vec3 = .{ .y = 1 };
-    const tones = [_]palette.Rgb{ .{ 150, 96, 48 }, .{ 178, 128, 56 }, .{ 120, 84, 46 }, .{ 160, 140, 70 } };
+    const leaves = [_]Cell{ .{ .x = 254, .y = 450, .w = 36, .h = 62 }, .{ .x = 318, .y = 450, .w = 36, .h = 62 }, .{ .x = 382, .y = 450, .w = 36, .h = 62 } };
 
     for (0..7) |i| {
         const ang = @as(f32, @floatFromInt(i)) * 2.1 + @as(f32, @floatFromInt(seed));
         const rad = hash(@intCast(i), 31, seed) * 0.35;
-        const cx = @cos(ang) * rad;
-        const cz = @sin(ang) * rad;
+        const middle: Vec3 = .{ .x = @cos(ang) * rad, .y = 0.026 + @as(f32, @floatFromInt(i)) * 0.002, .z = @sin(ang) * rad };
         const rot = hash(@intCast(i), 33, seed) * 6.283;
-        const l: f32 = 0.06 + hash(@intCast(i), 35, seed) * 0.04;
-        const w = l * 0.45;
-        const fx = @cos(rot);
-        const fz = @sin(rot);
-        const y: f32 = 0.015 + @as(f32, @floatFromInt(i)) * 0.002;
+        const l: f32 = 0.036 + hash(@intCast(i), 35, seed) * 0.022;
+        const along: Vec3 = .{ .x = @cos(rot) * l, .z = @sin(rot) * l };
+        const across: Vec3 = .{ .x = -along.z * 0.58, .z = along.x * 0.58 };
+        const curl: Vec3 = .{ .y = l * (0.2 + 0.3 * hash(@intCast(i), 37, seed)) };
+        const light: u8 = @intFromFloat(196 + 58 * hash(@intCast(i), 39, seed));
 
-        b.style = .{ .color = tones[i % tones.len] };
-        b.tri(.{ .x = cx - fx * l, .y = y, .z = cz - fz * l }, .{ .x = cx - fz * w, .y = y, .z = cz + fx * w }, .{ .x = cx + fx * l, .y = y, .z = cz + fz * l }, up, up, up, up);
-        b.tri(.{ .x = cx - fx * l, .y = y, .z = cz - fz * l }, .{ .x = cx + fx * l, .y = y, .z = cz + fz * l }, .{ .x = cx + fz * w, .y = y, .z = cz - fx * w }, up, up, up, up);
+        sheetCard(&b, .{ middle.sub(along).sub(across), middle.sub(along).add(across).add(curl), middle.add(along).add(across), middle.add(along).sub(across).add(curl) }, .{ .y = 1 }, leaves[i % leaves.len], @splat(light));
     }
 
-    return rl.LoadModelFromMesh(b.finish());
-}
+    const model = rl.LoadModelFromMesh(b.finish());
 
-fn dryGrassModel() rl.Model {
-    var b: mesh.Builder = .{};
-    const tones = [_]palette.Rgb{ .{ 163, 133, 79 }, .{ 187, 156, 102 }, .{ 125, 110, 71 } };
-    const up: Vec3 = .{ .y = 1 };
+    propart.plantSheet(model);
 
-    // Reuse the litter slot's fourteen triangles. Each blade has a broad,
-    // slightly curved base and a narrow tip so the clump reads from either side.
-    for (0..7) |blade| {
-        const i: i32 = @intCast(blade);
-        const a = @as(f32, @floatFromInt(i)) * 2.39996;
-        const direction: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
-        const across: Vec3 = .{ .x = -direction.z, .z = direction.x };
-        const height = 0.12 + 0.21 * hash(i, 29, 17);
-        const root = direction.scale(0.035 + 0.05 * hash(i, 32, 17));
-        const bend = root.add(direction.scale(height * 0.23)).add(.{ .y = height * 0.64 });
-        const tip = root.add(direction.scale(height * 0.65)).add(.{ .y = height });
-        const width = 0.006 + 0.008 * hash(i, 39, 17);
-        const left = root.sub(across.scale(width));
-        const right = root.add(across.scale(width));
-        const shoulder = bend.add(across.scale(width * 0.78));
-        const normal = across.cross(tip.sub(root)).add(up.scale(0.23)).normalize();
-        b.style = .{ .color = tones[blade % tones.len] };
-        b.tri(left, right, shoulder, normal, normal, normal, normal);
-        b.tri(left, shoulder, tip, normal, normal, normal, normal);
-    }
-
-    return rl.LoadModelFromMesh(b.finish());
+    return model;
 }
 
 fn frontier() bool {
     return terrain.current == .desert or terrain.current == .desert_race;
 }
 
+var biome_size: usize = 0;
+
 fn loadBiome() ?rl.Image {
     if (shared.maps.stage != null or models.ground_n == 0) return null;
 
     // Stock arena cover uses its original biomes regardless of later material edits.
     const png: []const u8 = switch (terrain.current) {
-        inline .alpine, .coast, .construction, .desert, .forest, .islands, .japan, .lab, .racing => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
+        inline .alpine, .construction, .desert, .forest, .islands, .japan => |map| @embedFile("cover_biomes/" ++ @tagName(map) ++ ".png"),
         else => return null,
     };
     const image = rl.LoadImageFromMemory(".png", png.ptr, @intCast(png.len));
     if (image.data == null) return null;
-    const size: c_int = @intCast(models.ground_n);
-    if (image.width != size or image.height != size or image.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) {
+    if (image.width != image.height or image.format != rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) {
         rl.UnloadImage(image);
         return null;
     }
 
+    biome_size = @intCast(image.width);
+
     return image;
+}
+
+fn biomeTexel(x: f32, z: f32) ?usize {
+    const n: f32 = @floatFromInt(biome_size);
+    const fx = (x + models.ground_extent) / (2 * models.ground_extent) * n;
+    const fz = (z + models.ground_extent) / (2 * models.ground_extent) * n;
+
+    if (fx < 0 or fz < 0 or fx >= n or fz >= n) return null;
+
+    return @as(usize, @intFromFloat(fz)) * biome_size + @as(usize, @intFromFloat(fx));
 }
 
 fn groundClass(x: f32, z: f32, biome: ?[*]const u8) Class {
     if (biome) |pixels| {
-        if (models.groundTexel(x, z)) |i| return @fromBackingInt(@intCast(pixels[i]));
+        if (biomeTexel(x, z)) |i| return @fromBackingInt(@intCast(pixels[i]));
     }
 
     return classify(models.groundAt(x, z) orelse models.groundColor(x, z));
@@ -317,14 +310,6 @@ fn buildMask() void {
 
         markBox(pl.pos.x - r, pl.pos.z - r, pl.pos.x + r, pl.pos.z + r);
     }
-
-    if (terrain.current == .racing and shared.maps.stage == null) {
-        // The removed Badlands billboards still define the original scatter boundaries.
-        const r: f32 = 4.15 * 0.85;
-        for ([_][2]f32{ .{ -54, -66.5 }, .{ 54, -66.5 }, .{ 44, -24 }, .{ -62, 60 }, .{ 62, 60 } }) |p| {
-            markBox(p[0] - r, p[1] - r, p[0] + r, p[1] + r);
-        }
-    }
 }
 
 fn blocked(x: f32, z: f32) bool {
@@ -348,33 +333,15 @@ fn init() void {
 
     if (terrain.current == .prism or terrain.current == .courtyard) return;
 
-    var sum: [3]f32 = .{ 0, 0, 0 };
-    var count: f32 = 0;
-    var k: i32 = 0;
-
-    while (k < 900) : (k += 1) {
-        const x = (hash(k, 1, 5) * 2 - 1) * terrain.play;
-        const z = (hash(k, 2, 5) * 2 - 1) * terrain.play;
-        const c = models.groundColor(x, z);
-
-        if (classify(c) != .grass) continue;
-
-        for (0..3) |i| sum[i] += @floatFromInt(c[i]);
-
-        count += 1;
-    }
-
-    const grass: palette.Rgb = if (count > 10) .{ @intFromFloat(sum[0] / count), @intFromFloat(sum[1] / count), @intFromFloat(sum[2] / count) } else .{ 122, 122, 85 };
-
     if (shared.maps.current()) |d| conf = d.scatter;
 
     if (terrain.current == .facility) conf.enabled = false;
 
-    pebbles.model = pebbleModel(.{ 196, 172, 130 });
-    stones.model = pebbleModel(.{ 150, 148, 142 });
-    flowers[0].model = flowerModel(conf.flower_colors[0], scaled(grass, 0.8), 3);
-    flowers[1].model = flowerModel(conf.flower_colors[1], scaled(grass, 0.8), 4);
-    litter.model = if (frontier()) dryGrassModel() else litterModel(5);
+    pebbles.model = pebbleModel(.{ 122, 108, 86 });
+    stones.model = pebbleModel(.{ 96, 94, 90 });
+    flowers[0].model = tuftModel(3, .{ .x = 0, .y = 256, .w = 96, .h = 96 }, 0.27, 0.22, 3);
+    flowers[1].model = tuftModel(3, .{ .x = 96, .y = 256, .w = 96, .h = 96 }, 0.25, 0.22, 4);
+    litter.model = if (frontier()) tuftModel(3, .{ .x = 240, .y = 352, .w = 128, .h = 96 }, 0.30, 0.18, 17) else litterModel(5);
     buildMask();
 }
 
@@ -641,12 +608,12 @@ fn drawSet(r: *gfx.Renderer, k: u8, two_sided: bool) void {
             continue;
         }
 
-        r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+        r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided, .all);
         start = sp.start;
         len = sp.count;
     }
 
-    r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+    r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided, .all);
 }
 
 pub fn reset() void {
@@ -695,5 +662,5 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     r.setSway(0);
     drawSet(r, 2, false);
     drawSet(r, 3, false);
-    drawSet(r, 4, false);
+    drawSet(r, 4, true);
 }

@@ -420,9 +420,12 @@ fn apply(g: *Game, li: usize, c: rr.Car, m: rr.Motion, dt: f32) void {
     v.rush.tier = @fromBackingInt(@intCast(m.tier));
     v.rush.air = @fromBackingInt(@intCast(m.air));
     v.rush.roll = m.trick;
+    v.rush.roll_prev = m.trick;
     v.rush.spin = m.spin;
+    v.rush.spin_prev = m.spin;
+    v.rush.whirl_road = if (m.air != 0) 0 else @min(v.rush.whirl_road + dt, 9);
     v.nitro = m.nitro;
-    v.spin += m.speed * dt / @max(v.spec().wheel, 0.1);
+    v.spin += m.speed * (if (two) @as(f32, 1) else @cos(m.spin)) * dt / @max(v.spec().wheel, 0.1);
 }
 
 fn targetOf(s: *const rr.State, c: rr.Car) rr.Motion {

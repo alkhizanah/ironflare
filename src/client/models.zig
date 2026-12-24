@@ -8,6 +8,7 @@ const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
 const track = @import("track.zig");
 const matlib = @import("matlib.zig");
+const gfx = @import("gfx.zig");
 
 const Vec3 = shared.math.Vec3;
 const vec = shared.math.vec;
@@ -21,13 +22,25 @@ pub const race_asphalt_lift: f32 = 0.065;
 pub const Chunk = struct {
     hi: rl.Mesh,
     lo: rl.Mesh,
+    hi_bounds: rl.BoundingBox,
+    lo_bounds: rl.BoundingBox,
     things: [6]rl.Mesh = undefined,
+    things_bounds: [6]rl.BoundingBox = undefined,
+    painted: [6]bool = @splat(false),
+    roadside: [6]bool = @splat(false),
     things_n: usize = 0,
+    road_surface: bool = false,
     wet: bool = true,
+    outside_study: bool = false,
+    whole: bool = false,
     cx: f32,
     cz: f32,
     r: f32,
 };
+
+// Rows across complete, fine-resolution terrain patches, in draw order.
+const RidgeSections = [2][5][29]f32;
+pub var ridge_sections: [512]RidgeSections = undefined;
 
 pub var chunks: []Chunk = &.{};
 pub var hi_focus: ?[3]f32 = null;
@@ -46,14 +59,131 @@ pub fn buildScenery() Scenery {
     return sceneryFinish();
 }
 
+const ChunkCrew = struct {
+    next: std.atomic.Value(usize) = .init(0),
+    ready: []std.atomic.Value(bool),
+
+    fn work(crew: *ChunkCrew) void {
+        @import("jobs.zig").background();
+        mesh.hold_uploads = true;
+
+        defer {
+            mesh.hold_uploads = false;
+            mesh.releaseScratch();
+        }
+
+        while (true) {
+            const i = crew.next.fetchAdd(1, .monotonic);
+
+            if (i >= pending.len) return;
+
+            pending[i] = chunkAt(i / pending_n, i % pending_n);
+            crew.ready[i].store(true, .release);
+        }
+    }
+};
+
 fn buildChunks() void {
     if (!chunksBegin()) return;
+
+    if (buildChunksTogether()) return;
 
     while (true) {
         assets.pace();
 
         if (!chunksStep()) break;
     }
+}
+
+fn buildChunksTogether() bool {
+    const cpus = std.Thread.getCpuCount() catch 1;
+
+    if (!@import("jobs.zig").enabled or cpus < 2) return false;
+
+    const gpa = std.heap.page_allocator;
+    const ready = gpa.alloc(std.atomic.Value(bool), pending.len) catch return false;
+
+    defer gpa.free(ready);
+
+    for (ready) |*flag| flag.* = .init(false);
+
+    for (0..17) |i| {
+        for (0..17) |j| {
+            const x = (@as(f32, @floatFromInt(i)) / 8 - 1) * shared.terrain.half * 0.99;
+            const z = (@as(f32, @floatFromInt(j)) / 8 - 1) * shared.terrain.half * 0.99;
+
+            _ = groundColor(x, z);
+        }
+    }
+
+    var crew: ChunkCrew = .{ .ready = ready };
+    var hands: [8]std.Thread = undefined;
+    var hired: usize = 0;
+
+    for (0..@min(cpus, hands.len)) |_| {
+        hands[hired] = std.Thread.spawn(.{}, ChunkCrew.work, .{&crew}) catch break;
+        hired += 1;
+    }
+
+    if (hired == 0) return false;
+
+    while (pending_next < pending.len) {
+        if (!ready[pending_next].load(.acquire)) {
+            assets.pace();
+            rl.WaitTime(0.0005);
+
+            continue;
+        }
+
+        const chunk = &pending[pending_next];
+
+        mesh.uploadHeld(&chunk.hi);
+        mesh.uploadHeld(&chunk.lo);
+
+        for (chunk.things[0..chunk.things_n]) |*thing| mesh.uploadHeld(thing);
+
+        pending_next += 1;
+        assets.pace();
+    }
+
+    for (hands[0..hired]) |hand| hand.join();
+
+    chunks = pending;
+    pending = &.{};
+
+    return true;
+}
+
+const GroundPoint = struct {
+    x: f32 = 0,
+    z: f32 = 0,
+    e: f32 = 0,
+    round: u32 = 0,
+    normal: Vec3 = .{},
+    color: palette.Rgb = .{ 0, 0, 0 },
+    corner: Vec3 = .{},
+};
+
+threadlocal var known_points: [2048]GroundPoint = @splat(.{});
+threadlocal var known_round: u32 = 1;
+
+fn pointAt(x: f32, z: f32, e: f32) GroundPoint {
+    const hash = (@as(u32, @bitCast(x)) *% 0x9e3779b1) ^ (@as(u32, @bitCast(z)) *% 0x85ebca77) ^ (@as(u32, @bitCast(e)) *% 0xc2b2ae3d);
+    const known = &known_points[(hash ^ (hash >> 15)) >> 5 & (known_points.len - 1)];
+
+    if (known.round != known_round or known.x != x or known.z != z or known.e != e) {
+        known.* = .{
+            .x = x,
+            .z = z,
+            .e = e,
+            .round = known_round,
+            .normal = smoothNormal(x, z, e),
+            .color = smoothCorner(x, z),
+            .corner = terrainCorner(x, z),
+        };
+    }
+
+    return known.*;
 }
 
 pub fn sceneryBegin() bool {
@@ -348,10 +478,24 @@ fn openSea(x: f32, z: f32, cell: f32) bool {
 fn shoreByte(x: f32, z: f32) u8 {
     const t = shared.terrain;
     const s = t.sea() orelse return 255;
-    const off = s.offshore(x, z);
+    // Share one channel between dry shoreline distance and submerged
+    // thickness. The offshore cut has no visible substrate to blend with.
+    const distance = s.offshore(x, z);
+    const depth = if (distance > 0) @max(0, s.level - t.height(x, z)) else 0;
+    const off = if (distance <= 0) distance else 4 * depth + if (s.open) 10 * t.smooth(0.5, 3.0, distance) else 0;
     const code = if (off < 6) (off + 4) * 0.08 else 0.8 + (off - 6) / 110;
 
     return @intFromFloat(std.math.clamp(code, 0, 1) * 255 + 0.5);
+}
+
+fn terrainCorner(x: f32, z: f32) Vec3 {
+    const t = shared.terrain;
+    const bed = if (t.current == .desert_race)
+        0.10 * (1 - t.smooth(8.6, 11.0, t.roadDistance(x, z)))
+    else
+        0;
+
+    return vec(x, t.height(x, z) - bed, z);
 }
 
 fn terrainCell(b: *Builder, x: f32, z: f32, cell: f32) void {
@@ -359,30 +503,26 @@ fn terrainCell(b: *Builder, x: f32, z: f32, cell: f32) void {
 
     if (openSea(x, z, cell)) return;
 
-    const p00 = vec(x, t.height(x, z), z);
-    const p10 = vec(x + cell, t.height(x + cell, z), z);
-    const p01 = vec(x, t.height(x, z + cell), z + cell);
-    const p11 = vec(x + cell, t.height(x + cell, z + cell), z + cell);
-
     if (smoothTerrain()) {
         const e = @max(cell * 0.8, 1.2);
-        const n00 = smoothNormal(x, z, e);
-        const n10 = smoothNormal(x + cell, z, e);
-        const n01 = smoothNormal(x, z + cell, e);
-        const n11 = smoothNormal(x + cell, z + cell, e);
-        const c00 = smoothCorner(x, z);
-        const c10 = smoothCorner(x + cell, z);
-        const c01 = smoothCorner(x, z + cell);
-        const c11 = smoothCorner(x + cell, z + cell);
+        const a = pointAt(x, z, e);
+        const d = pointAt(x + cell, z, e);
+        const g = pointAt(x, z + cell, e);
+        const f = pointAt(x + cell, z + cell, e);
         const low = t.void_floor + 1;
         const skip_low = t.current == .islands or t.current == .valley;
 
-        if (!skip_low or (p00.y > low and p01.y > low and p11.y > low)) b.smoothTri(.{ p00, p01, p11 }, .{ n00, n01, n11 }, .{ c00, c01, c11 });
+        if (!skip_low or (a.corner.y > low and g.corner.y > low and f.corner.y > low)) b.smoothTri(.{ a.corner, g.corner, f.corner }, .{ a.normal, g.normal, f.normal }, .{ a.color, g.color, f.color });
 
-        if (!skip_low or (p00.y > low and p11.y > low and p10.y > low)) b.smoothTri(.{ p00, p11, p10 }, .{ n00, n11, n10 }, .{ c00, c11, c10 });
+        if (!skip_low or (a.corner.y > low and f.corner.y > low and d.corner.y > low)) b.smoothTri(.{ a.corner, f.corner, d.corner }, .{ a.normal, f.normal, d.normal }, .{ a.color, f.color, d.color });
 
         return;
     }
+
+    const p00 = terrainCorner(x, z);
+    const p10 = terrainCorner(x + cell, z);
+    const p01 = terrainCorner(x, z + cell);
+    const p11 = terrainCorner(x + cell, z + cell);
 
     if (t.current == .islands or t.current == .valley) {
         const low = t.void_floor + 1;
@@ -470,13 +610,16 @@ pub fn chunksCancel() void {
 
 fn chunkAt(ci: usize, cj: usize) Chunk {
     const t = shared.terrain;
+
+    known_round +%= 1;
+
     const per: f32 = t.facet * 28;
     const x0 = -t.half + @as(f32, @floatFromInt(ci)) * per;
     const z0 = -t.half + @as(f32, @floatFromInt(cj)) * per;
     const x1 = @min(x0 + per, t.half);
     const z1 = @min(z0 + per, t.half);
     const road = if (shared.maps.current()) |d| d.route else null;
-    const keep_hi = if (hi_focus) |f| @sqrt((f[0] - (x0 + x1) / 2) * (f[0] - (x0 + x1) / 2) + (f[1] - (z0 + z1) / 2) * (f[1] - (z0 + z1) / 2)) < f[2] + per * 0.72 else true;
+    const keep_hi = if (hi_focus) |f| @sqrt((f[0] - (x0 + x1) / 2) * (f[0] - (x0 + x1) / 2) + (f[1] - (z0 + z1) / 2) * (f[1] - (z0 + z1) / 2)) < f[2] + per * 0.72 else if (road != null and t.half > 300) t.roadDistance((x0 + x1) / 2, (z0 + z1) / 2) < per * 0.72 + 90 else true;
     var b: Builder = .{};
     var x = x0;
 
@@ -484,12 +627,24 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         var z = z0;
 
         while (z < z1 - 0.01) : (z += t.facet) {
-            if (!underHangar(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
+            if (!underHangar(x, z, t.facet) and !underRaceway(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
         }
     }
 
-    const hi: rl.Mesh = if (keep_hi) b.finish() else std.mem.zeroes(rl.Mesh);
+    const hi_bounds = b.bounds();
+    const hi: rl.Mesh = if (keep_hi) b.finishIndexed() else std.mem.zeroes(rl.Mesh);
     var lb: Builder = .{};
+    const id = ci * pending_n + cj;
+    var whole = false;
+    if (assets.mobile and t.current == .forest_race and t.facet == 3 and id < ridge_sections.len and hi.triangleCount > 0) {
+        whole = true;
+        for (0..5) |k| for (0..29) |j| {
+            const a: f32 = @floatFromInt(21 * k);
+            const across: f32 = @floatFromInt(3 * j);
+            ridge_sections[id][0][k][j] = terrainCorner(x0 + a, z0 + across).y;
+            ridge_sections[id][1][k][j] = terrainCorner(x0 + across, z0 + a).y;
+        };
+    }
     const coarse = t.facet * 4;
 
     x = x0;
@@ -515,8 +670,8 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     while (x < x1 - 0.01) : (x += coarse) {
         const xe = @min(x + coarse, x1);
 
-        skirt(&lb, vec(x, t.height(x, z0), z0), vec(xe, t.height(xe, z0), z0), .{ .z = -1 });
-        skirt(&lb, vec(x, t.height(x, z1), z1), vec(xe, t.height(xe, z1), z1), .{ .z = 1 });
+        skirt(&lb, terrainCorner(x, z0), terrainCorner(xe, z0), .{ .z = -1 });
+        skirt(&lb, terrainCorner(x, z1), terrainCorner(xe, z1), .{ .z = 1 });
     }
 
     var z = z0;
@@ -524,11 +679,26 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     while (z < z1 - 0.01) : (z += coarse) {
         const ze = @min(z + coarse, z1);
 
-        skirt(&lb, vec(x0, t.height(x0, z), z), vec(x0, t.height(x0, ze), ze), .{ .x = -1 });
-        skirt(&lb, vec(x1, t.height(x1, z), z), vec(x1, t.height(x1, ze), ze), .{ .x = 1 });
+        skirt(&lb, terrainCorner(x0, z), terrainCorner(x0, ze), .{ .x = -1 });
+        skirt(&lb, terrainCorner(x1, z), terrainCorner(x1, ze), .{ .x = 1 });
     }
 
-    var ch: Chunk = .{ .hi = hi, .lo = lb.finish(), .cx = (x0 + x1) / 2, .cz = (z0 + z1) / 2, .r = per * 0.72 + if (road != null) @as(f32, 10) else 0 };
+    const lo_bounds = lb.bounds();
+    var ch: Chunk = .{
+        .hi = hi,
+        .lo = lb.finishIndexed(),
+        .hi_bounds = hi_bounds,
+        .lo_bounds = lo_bounds,
+        .cx = (x0 + x1) / 2,
+        .cz = (z0 + z1) / 2,
+        .r = per * 0.72 + if (road != null) @as(f32, 10) else 0,
+        .whole = whole,
+    };
+
+    if (t.current == .desert_race) {
+        ch.outside_study = true;
+    }
+
     if (t.sea()) |sea| {
         ch.wet = false;
 
@@ -545,32 +715,61 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
 
     var sb: Builder = .{};
 
-    if (road) |route| raceRoad(&sb, route, x0, z0, x1, z1);
-
-    for (shared.world.structures, 0..) |st, i| {
-        const cx = (st.min.x + st.max.x) / 2;
-        const cz = (st.min.z + st.max.z) / 2;
-
-        if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
-
-        if (indoor(cx, cz)) continue;
-
-        if (sb.full() and ch.things_n < ch.things.len - 1) {
-            ch.things[ch.things_n] = sb.finish();
-            ch.things_n += 1;
-        }
-
-        if (sharpMap() and outreaches(st)) continue;
-
-        chunkPiece(&sb, i, st);
+    if (road) |route| {
+        if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and (t.current == .desert_race or t.current == .forest_race)) {
+            raceRoad(&sb, route, x0, z0, x1, z1, .surface);
+            if (sb.count != 0) {
+                finishChunkPiece(&ch, &sb);
+                ch.road_surface = true;
+            }
+            raceRoad(&sb, route, x0, z0, x1, z1, .details);
+        } else raceRoad(&sb, route, x0, z0, x1, z1, .all);
     }
 
-    if (sb.count > 0 and ch.things_n < ch.things.len) {
-        ch.things[ch.things_n] = sb.finish();
-        ch.things_n += 1;
+    // Only markings sample the ground through the paint. Keep those
+    // triangles together so the rest can use the simpler surface program.
+    const separate_paint = assets.mobile and t.current == .japan;
+    for (0..if (separate_paint) @as(usize, 2) else 1) |pass| {
+        const paint = pass == 1;
+        for (shared.world.structures, 0..) |st, i| {
+            const cx = (st.min.x + st.max.x) / 2;
+            const cz = (st.min.z + st.max.z) / 2;
+
+            if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
+
+            if (indoor(cx, cz)) continue;
+
+            if (separate_paint and (decoLayer(st, st.max.sub(st.min)) == 13) != paint) continue;
+
+            if (sb.full() and ch.things_n < ch.things.len - 1) {
+                finishChunkPiece(&ch, &sb);
+            }
+
+            if (sharpMap() and outreaches(st)) continue;
+
+            if (paint) ch.painted[ch.things_n] = true;
+            chunkPiece(&sb, i, st);
+        }
+
+        if (sb.count > 0 and (paint or !separate_paint or ch.things_n < ch.things.len - 1)) {
+            finishChunkPiece(&ch, &sb);
+        }
     }
 
     return ch;
+}
+
+fn finishChunkPiece(chunk: *Chunk, builder: *Builder) void {
+    const slot = chunk.things_n;
+    chunk.things_bounds[slot] = builder.bounds();
+    if (assets.mobile and (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race)) {
+        chunk.roadside[slot] = builder.roadsideLayers();
+    }
+    // Share identical vertices without changing UV seams or triangle order.
+    // On the A21s this also helped Forest Camp's roads over a complete race.
+    const indexed = assets.mobile and (gfx.combatMap() or shared.terrain.current == .forest_race);
+    chunk.things[slot] = if (indexed) builder.finishIndexed() else builder.finish();
+    chunk.things_n += 1;
 }
 
 const RaceRoadFrame = struct {
@@ -590,7 +789,7 @@ const RaceRoadFrame = struct {
         const x = frame.sample.x + frame.right.x * offset;
         const z = frame.sample.z + frame.right.z * offset;
         // Keep the paved deck on its centreline grade where the riverbank cuts down beside it.
-        const river_straight = t.current == .forest_race and frame.sample.z < -130 and frame.sample.x > -178 and frame.sample.x < -10;
+        const river_straight = t.current == .forest_race and frame.sample.zone == .open;
         const on_deck = offset <= frame.sample.right + 1.56 and offset >= -frame.sample.left - 1.56;
         const y = if (river_straight and on_deck) t.height(frame.sample.x, frame.sample.z) else t.height(x, z);
 
@@ -619,131 +818,56 @@ fn raceStrip(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f3
     b.tri(p0, p2, p3, n0, n2, n3, up);
 }
 
-fn racePaving(p: Vec3) palette.Rgb {
+fn raceCharcoal(p: Vec3) palette.Rgb {
     const t = shared.terrain;
     const wear = t.fbm(p.x * 0.055, p.z * 0.055);
-    const patch = t.fbm(p.x * 0.026 + 11, p.z * 0.031 - 9);
-    // Cold chipseal on the exposed crest. Behind the west headland the logging
-    // road has older, warmer aggregate; the launch straight was resurfaced.
-    const ridge = t.smooth(95, 190, p.x);
-    const headland = t.smooth(45, 112, p.z) * (1 - t.smooth(-160, -77, p.x));
-    const fresh = (1 - t.smooth(-141, -117, p.z)) * (1 - t.smooth(2, 44, p.x));
-    const base = mix3(.{ 83, 84, 81 }, .{ 98, 87, 74 }, headland);
-    const stone = mix3(base, .{ 89, 96, 97 }, ridge);
-    return shade(mix3(stone, .{ 72, 77, 79 }, fresh), 0.82 + wear * 0.25 + patch * 0.18);
+    const patch = t.fbm(p.x * 0.021 + 11, p.z * 0.026 - 9);
+    const tone: [3]f32 = switch (t.current) {
+        .desert_race => if (shared.maps.forest_race.noon) .{ 39.4, 39.7, 40.6 } else .{ 54, 53, 52 },
+        .forest_race => if (shared.maps.forest_race.noon) .{ 31.5, 31.2, 30.4 } else if (shared.maps.forest_race.dusk) .{ 62, 60, 62 } else if (shared.maps.forest_race.dawn) .{ 66, 61, 61 } else .{ 52, 52, 55 },
+        else => .{ 84, 82, 84 },
+    };
+
+    const along = t.fbm(p.x * 0.009 - 31, p.z * 0.011 + 17);
+    const relaid = t.smooth(0.56, 0.6, along) * (1 - t.smooth(0.74, 0.78, along));
+    const bleached = t.smooth(0.3, 0.46, 1 - along);
+
+    const resurfacing: f32 = if (t.current == .desert_race) 0.12 else 0.155;
+    const mottle: f32 = if (t.current == .desert_race and shared.maps.forest_race.noon) 0.30 else 0.2;
+
+    return shade(tone, 1 - mottle + wear * mottle + patch * mottle + bleached * 0.02 - relaid * resurfacing);
 }
 
-// Follow the apex through the lake and the crest instead of laying straight
-// wheel paths along the road centre for the entire lap.
-fn forestWearOffset(frame: RaceRoadFrame) f32 {
-    const t = shared.terrain;
-    const x = frame.sample.x;
-    const z = frame.sample.z;
-    const apex = t.smooth(140, 208, x) * (1 - t.smooth(16, 96, z));
-    const lake = (1 - t.smooth(24, 92, x)) * t.smooth(60, 122, z);
-    return 0.075 * apex - 0.088 * lake;
-}
-
-// Painted onto the existing three longitudinal strips at chunk build time.
-fn alpinePaving(p: Vec3, across: f32, width: f32) palette.Rgb {
-    const t = shared.terrain;
-    const slush = t.fbm(p.x * 0.073 + p.z * 0.022, p.z * 0.083);
-    const village = 1 - t.smooth(-134, -96, p.z);
-    const summit = t.smooth(65, 132, p.z);
-    const forest_cut = 1 - t.smooth(-151, -90, p.x);
-    const frost = t.smooth(0.30, 0.68, slush + 0.16 * summit - 0.19 * village);
-    const edge = t.smooth(0.43, 0.99, @abs(across) / width);
-    const cleared = mix3(.{ 63, 71, 77 }, .{ 96, 89, 81 }, village);
-    const glaze = mix3(.{ 109, 134, 146 }, .{ 152, 170, 175 }, summit);
-    const lane = mix3(cleared, glaze, frost * (0.25 + summit * 0.23 + forest_cut * 0.20));
-    const salt = mix3(.{ 136, 137, 127 }, .{ 191, 207, 211 }, frost);
-    return shade(mix3(lane, salt, edge * (0.38 + 0.52 * frost)), 0.93 + 0.15 * slush);
-}
-
-fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, road_uv: ?[2]f32) void {
+fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, road_uv: ?[2]f32, dim: [2]f32) void {
     const points = [4]Vec3{ a.point(lo, race_asphalt_lift), next.point(lo, race_asphalt_lift), next.point(hi, race_asphalt_lift), a.point(hi, race_asphalt_lift) };
-    const offsets = [4]f32{ lo, lo, hi, hi };
     var colors: [4]palette.Rgb = undefined;
     var normals: [4]Vec3 = undefined;
 
-    for (points, offsets, &colors, &normals) |p, across, *color, *normal| {
-        color.* = if (shared.terrain.current == .alpine_race) alpinePaving(p, across, width) else if (shared.terrain.current == .japan_race) shared.maps.suburb_circuit.pavement(p.x, p.z, across / width) else if (shared.terrain.current == .coast_race) @import("boardwalk_circuit.zig").paving(p) else if (road_uv != null) racePaving(p) else blk: {
-            const wear = shared.terrain.fbm(p.x * 0.055, p.z * 0.055);
-            const edge = shared.terrain.smooth(0.47, 1, @abs(across) / width);
-            if (shared.terrain.current == .lab_race) break :blk shared.maps.lab_circuit.paving(p.x, p.z, across, width, wear);
-            if (shared.terrain.current == .desert_race) break :blk @import("frontier_circuit.zig").paving(p.x, p.z, across, width, wear);
-            if (shared.terrain.current == .highway_race) break :blk @import("highway_circuit.zig").paving(p.x, p.z, across, width, wear);
-            if (shared.terrain.current == .islands_race) {
-                const upland = shared.terrain.smooth(-70, 100, p.z);
-                const aggregate = mix3(.{ 75, 80, 80 }, .{ 96, 93, 84 }, upland);
-                break :blk shade(mix3(aggregate, .{ 144, 132, 107 }, edge * (0.35 + wear * 0.30)), 0.89 + wear * 0.23);
-            }
-            const value: u8 = @intFromFloat(74 + wear * 15 + edge * 10);
-            break :blk .{ value, value + 1, value };
-        };
+    for (points, &colors, &normals, [4]f32{ dim[0], dim[1], dim[1], dim[0] }) |p, *color, *normal, k| {
+        color.* = raceCharcoal(p);
+        if (k != 1) color.* = shade(.{ @floatFromInt(color[0]), @floatFromInt(color[1]), @floatFromInt(color[2]) }, k);
         normal.* = roadNormal(p);
     }
 
     if (road_uv) |along| {
-        const forest = shared.terrain.current == .forest_race;
-        const start_shift = if (forest) forestWearOffset(a) else 0;
-        const end_shift = if (forest) forestWearOffset(next) else 0;
+        const start_shift: f32 = 0;
+        const end_shift: f32 = 0;
         const left_uv = (lo / width + 1) * 0.5;
         const right_uv = (hi / width + 1) * 0.5;
         const from = [2]f32{ left_uv + start_shift, along[0] };
         const to = [2]f32{ left_uv + end_shift, along[1] };
         const across_to = [2]f32{ right_uv + end_shift, along[1] };
         const across_from = [2]f32{ right_uv + start_shift, along[0] };
-        b.style = .{ .layer = matlib.road_wear_layer };
+        b.style = .{ .layer = switch (shared.terrain.current) {
+            .forest_race, .desert_race => matlib.highway_asphalt_layer,
+            else => matlib.road_wear_layer,
+        } };
         b.smoothUvTri(.{ points[0], points[1], points[2] }, .{ normals[0], normals[1], normals[2] }, .{ colors[0], colors[1], colors[2] }, .{ from, to, across_to });
         b.smoothUvTri(.{ points[0], points[2], points[3] }, .{ normals[0], normals[2], normals[3] }, .{ colors[0], colors[2], colors[3] }, .{ from, across_to, across_from });
     } else {
         b.style = .{ .layer = matlib.asphalt_layer };
         b.smoothTri(.{ points[0], points[1], points[2] }, .{ normals[0], normals[1], normals[2] }, .{ colors[0], colors[1], colors[2] });
         b.smoothTri(.{ points[0], points[2], points[3] }, .{ normals[0], normals[2], normals[3] }, .{ colors[0], colors[2], colors[3] });
-    }
-}
-
-// The south crane apron is poured concrete. Haul trucks carry its limestone
-// dust onto the eastern curve; the northern return has a darker seal coat.
-fn worksPaving(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, width: f32, i: usize) void {
-    const t = shared.terrain;
-    const slab = i < 59 or i >= 458;
-    const v: f32 = @floatFromInt(i % 12);
-    // Alternating pours follow the straight and join at the timing stripe.
-    const pour: f32 = if (slab and ((if (i >= 458) i + 6 else i) / 4) % 2 == 0) 0.965 else 1;
-    const bands = [_]f32{ -1, -0.42, 0.42, 1 };
-    b.style = .{ .layer = if (slab) 5 else matlib.road_wear_layer };
-    for (bands[0..3], bands[1..]) |left, right| {
-        const offsets = [4]f32{ left, left, right, right };
-        var points: [4]Vec3 = undefined;
-        var colors: [4]palette.Rgb = undefined;
-        var normals: [4]Vec3 = undefined;
-        var coords: [4][2]f32 = undefined;
-        for (offsets, 0..) |offset, k| {
-            const end = k == 1 or k == 2;
-            const frame = if (end) next else a;
-            const pt = frame.point(offset * width, race_asphalt_lift);
-            points[k] = pt;
-            normals[k] = roadNormal(pt);
-            const grain = t.fbm(pt.x * 0.055, pt.z * 0.055);
-            const yard = t.smooth(20, 130, pt.x) * (1 - t.smooth(8, 89, pt.z));
-            const spoil = t.smooth(40, 88, pt.z) * (1 - t.smooth(-118, -10, pt.x));
-            const tar = mix3(.{ 72, 76, 77 }, .{ 102, 95, 83 }, spoil);
-            const base: [3]f32 = if (slab) .{ 139, 138, 128 } else mix3(tar, .{ 108, 104, 95 }, yard);
-            const dust = t.smooth(0.42, 1, @abs(offset)) * (0.17 + yard * 0.36);
-            colors[k] = shade(mix3(base, .{ 160, 143, 114 }, dust), (0.87 + grain * 0.26) * pour);
-            const along: f32 = if (end) 1 else 0;
-            coords[k] = .{ (offset + 1) * 0.5, (v + along) / 12 };
-        }
-        // Concrete uses the material library's world projection.
-        if (slab) {
-            b.smoothTri(.{ points[0], points[1], points[2] }, .{ normals[0], normals[1], normals[2] }, .{ colors[0], colors[1], colors[2] });
-            b.smoothTri(.{ points[0], points[2], points[3] }, .{ normals[0], normals[2], normals[3] }, .{ colors[0], colors[2], colors[3] });
-            continue;
-        }
-        b.smoothUvTri(.{ points[0], points[1], points[2] }, .{ normals[0], normals[1], normals[2] }, .{ colors[0], colors[1], colors[2] }, .{ coords[0], coords[1], coords[2] });
-        b.smoothUvTri(.{ points[0], points[2], points[3] }, .{ normals[0], normals[2], normals[3] }, .{ colors[0], colors[2], colors[3] }, .{ coords[0], coords[2], coords[3] });
     }
 }
 
@@ -914,6 +1038,10 @@ fn forestChevron(b: *Builder, a: RaceRoadFrame, offset: f32) void {
     }
 }
 
+fn forestBend(route: *const shared.maps.api.Route, i: usize) bool {
+    return shared.maps.forest_race.dress.bend(@as(f32, @floatFromInt(i)) * route.spacing);
+}
+
 fn raceVerge(b: *Builder, a: RaceRoadFrame, shoulder: f32, i: usize) void {
     const t = shared.terrain;
     const side: f32 = if (shoulder < 0) -1 else 1;
@@ -922,67 +1050,51 @@ fn raceVerge(b: *Builder, a: RaceRoadFrame, shoulder: f32, i: usize) void {
     if (at.y < 0 or t.normal(at.x, at.z).y < 0.57) return;
 
     const forward = vec(-a.right.z, 0, a.right.x);
-    if (i % 28 == 8) {
-        const face = RaceSign.facing(at, forward.neg().add(a.right.scale(-side * 0.30)).normalize());
-        b.style = .{ .color = .{ 194, 187, 162 }, .layer = 15 };
-        face.rect(b, -0.105, 0, 0.21, 0.92);
-        b.style = .{ .color = .{ 60, 65, 58 }, .layer = 15 };
-        face.raised(0.008).rect(b, -0.105, 0.58, 0.21, 0.23);
-        b.style = .{ .color = if (side < 0) .{ 211, 104, 53 } else .{ 233, 214, 160 } };
-        face.raised(0.016).rect(b, -0.07, 0.65, 0.14, 0.10);
-    }
-
     if (variation < 0.30 or i % 7 == 4) return;
-    if (i >= 192 and i <= 238) {
-        const cover = t.fbm(a.sample.x * 0.065 + 17, a.sample.z * 0.07 - 9);
-        const root = shade(mix3(.{ 50, 65, 41 }, .{ 67, 76, 47 }, cover), 1);
-        const blade = shade(mix3(.{ 76, 105, 58 }, .{ 125, 129, 70 }, cover), 1);
-        const tip = shade(mix3(.{ 103, 127, 67 }, .{ 147, 136, 83 }, cover), 1);
-        const twist = (variation - 0.5) * 0.8;
-        for ([_]f32{ -0.85, 0.10, 0.94 }, 0..) |spread, index| {
-            const direction = a.right.scale(side).add(forward.scale(spread + twist)).normalize();
-            const width = vec(-direction.z, 0, direction.x).scale(0.15 + cover * 0.11);
-            const size: f32 = if (index == 1) 1 else 0.76;
-            const reach = (0.52 + cover * 0.58) * size;
-            const center = at.add(forward.scale(spread * variation)).add(direction.scale(reach * 0.45)).add(.{ .y = 0.30 * size + variation * 0.29 });
-            const peak = center.add(direction.scale(reach * 0.55)).add(.{ .y = 0.065 - variation * 0.13 });
-            const base = at.add(forward.scale(spread * variation));
-            const normal = t.normal(center.x, center.z);
-            b.style = .{ .layer = 32 };
-            b.smoothTri(.{ base, center.sub(width), center.add(width) }, .{ normal, normal, normal }, .{ root, blade, blade });
-            b.smoothTri(.{ center.sub(width), peak, center.add(width) }, .{ normal, normal, normal }, .{ blade, tip, blade });
-        }
-        return;
-    }
-
-    const tint = mix3(.{ 101, 119, 72 }, .{ 164, 143, 88 }, variation);
-    for ([_]Vec3{ a.right, forward, a.right.add(forward).scale(0.707) }) |axis| {
-        for ([_]f32{ -1, 1 }) |flank| {
-            const along = axis.scale(flank);
-            const start = at.add(along.scale(0.30 + variation * 0.55));
-            const base = vec(start.x, t.height(start.x, start.z) - 0.08, start.z);
-            const cross = vec(-along.z, 0, along.x).scale(0.20);
-            const tip = base.add(along.scale(0.43)).add(.{ .y = 0.43 + variation * 0.49 });
-            b.style = .{ .color = shade(tint, 0.94 + flank * 0.08), .layer = 36 };
-            b.flat(base.sub(cross), base.add(cross), tip, along.neg().add(.{ .y = 0.4 }));
-        }
+    const cover = t.fbm(at.x * 0.16 + 17, at.z * 0.15 - 9);
+    const root = shade(mix3(.{ 47, 65, 34 }, .{ 71, 93, 45 }, cover), 1);
+    const tip = shade(mix3(.{ 110, 129, 57 }, .{ 169, 157, 80 }, cover), 1);
+    b.style = .{ .layer = 32 };
+    for ([_]f32{ -1.0, -0.62, -0.26, 0.15, 0.52, 0.89 }, 0..) |spread, blade| {
+        const direction = a.right.scale(side).add(forward.scale(spread + (variation - 0.5) * 0.9)).normalize();
+        const start = at.add(forward.scale(spread * (0.48 + cover * 0.45))).add(a.right.scale(side * @abs(spread) * 0.32));
+        const base = vec(start.x, t.height(start.x, start.z) - 0.035, start.z);
+        const width = vec(-direction.z, 0, direction.x).scale(0.039 + cover * 0.043);
+        const reach = [_]f32{ 0.48, 0.93, 0.73, 1.0, 0.56, 0.81 };
+        const height = (0.29 + cover * 0.34) * reach[blade];
+        const peak = base.add(direction.scale(height * (0.15 + variation * 0.41 + @abs(spread) * 0.63))).add(.{ .y = height });
+        const normal = t.normal(base.x, base.z);
+        b.smoothTri(.{ base.sub(width), base.add(width), peak }, .{ normal, normal, normal }, .{ root, root, tip });
     }
 }
 
-fn raceRockCut(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32, i: usize) void {
+fn forestMarker(b: *Builder, a: RaceRoadFrame, shoulder: f32) void {
+    const side: f32 = if (shoulder < 0) -1 else 1;
+    const forward = vec(-a.right.z, 0, a.right.x);
+    const face = RaceSign.facing(a.point(shoulder + side * 0.22, 0), forward.neg().add(a.right.scale(-side * 0.30)).normalize());
+
+    b.style = .{ .color = .{ 168, 164, 148 }, .layer = 15 };
+    face.rect(b, -0.09, 0.40, 0.18, 0.86);
+    b.style = .{ .color = if (side < 0) .{ 150, 62, 34 } else .{ 52, 55, 50 }, .layer = 15 };
+    face.raised(0.012).rect(b, -0.09, 0.97, 0.18, 0.17);
+}
+
+fn raceRockCut(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32, end: usize) void {
     const side: f32 = if (shoulder < 0) -1 else 1;
     const depth = shoulder + side * 2.8;
     const p = a.point(depth, -0.38);
     const q = next.point(depth, -0.38);
     const ph = std.math.clamp((a.point(depth + side * 3, 0).y - p.y) * 0.72, 0.09, 1.38);
     const qh = std.math.clamp((next.point(depth + side * 3, 0).y - q.y) * 0.72, 0.09, 1.38);
-    const end = @min(@min(i - 192, 238 - i), 6);
     const taper = @as(f32, @floatFromInt(end)) / 6;
-    const up = p.add(.{ .y = ph * taper });
-    const uq = q.add(.{ .y = qh * taper });
     const t = shared.terrain;
+    // Give both ends a shared fracture profile so neighbouring strips meet.
+    const pf = t.fbm(p.x * 0.14, p.z * 0.16);
+    const qf = t.fbm(q.x * 0.14, q.z * 0.16);
+    const up = p.add(.{ .y = ph * taper * (0.74 + pf * 0.81) }).add(a.right.scale(side * pf * 0.64));
+    const uq = q.add(.{ .y = qh * taper * (0.74 + qf * 0.81) }).add(next.right.scale(side * qf * 0.64));
     const retreat = a.right.scale(side * 0.52);
-    const low = shade(mix3(.{ 67, 78, 75 }, .{ 104, 112, 105 }, t.fbm(p.x * 0.14, p.z * 0.16)), 1);
+    const low = shade(mix3(.{ 49, 54, 52 }, .{ 80, 85, 74 }, pf), 1);
     const high = shade(mix3(.{ 127, 135, 125 }, .{ 161, 152, 124 }, t.fbm(q.x * 0.22, q.z * 0.19)), 1);
     const normal = a.right.scale(-side);
     b.style = .{ .layer = 20 };
@@ -998,7 +1110,7 @@ fn raceFlag(b: *Builder, a: RaceRoadFrame, offset: f32) void {
     const face = RaceSign.facing(a.point(offset, 0), forward.neg().sub(a.right.scale(side * 0.42)).normalize());
     b.style = .{ .color = .{ 121, 128, 119 }, .layer = 3 };
     face.rect(b, -0.035, -0.15, 0.07, 4.1);
-    b.style = .{ .color = .{ 137, 149, 137 }, .layer = 7 };
+    b.style = .{ .color = .{ 196, 52, 40 }, .layer = 7 };
     face.rect(b, 0.03, 2.56, 0.94, 1.36);
 }
 
@@ -1042,9 +1154,8 @@ fn forestRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: Rac
     const normal = a.right.scale(-side);
     const lo = a.point(shoulder, 0.51);
     const hi = next.point(shoulder, 0.51);
-    const crown = vec(0, 0.20, 0).add(normal.scale(0.10));
-    const paddock = i < 30 or i >= samples.len - 26;
-    const wall = (i >= 302 and i < 347) or (i >= 450 and i < 478);
+    const paddock = a.sample.zone == .town;
+    const wall = a.sample.zone == .cut;
     const painted = paddock and ((i / 6 + @intFromBool(side > 0)) % 3 != 0);
 
     if (painted or wall) {
@@ -1055,15 +1166,118 @@ fn forestRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: Rac
         return;
     }
 
-    // Timber-faced rails on the lake drive and worn galvanized steel on the
-    // exposed descent share the folded beam and its original posts.
-    const timber = i >= 327 and i < 449;
-    b.style = if (timber) .{ .color = .{ 111, 98, 80 }, .layer = 11 } else .{ .color = .{ 119, 132, 132 }, .layer = 3 };
+    const timber = a.sample.zone == .yard;
+    const joined = !timber and i % 4 == 0 and forestSteelRun(route, i, shoulder);
+
+    if (!timber and i % 4 == 2 and forestSteelRun(route, i - 2, shoulder)) return;
+
+    const last = if (joined) RaceRoadFrame.at(route, (i + 4) % samples.len) else next;
+
+    if (timber) forestTimber(b, a, next, shoulder, normal) else forestSteel(b, a, last, shoulder, normal);
+    if (i % 4 == 0) forestPost(b, a, shoulder, normal, timber);
+}
+
+fn forestSteelRun(route: *const shared.maps.api.Route, i: usize, shoulder: f32) bool {
+    const samples = route.samples;
+
+    if (i + 4 >= samples.len) return false;
+
+    for (samples[i .. i + 5]) |sample| {
+        if (sample.zone == .town or sample.zone == .cut or sample.zone == .yard) return false;
+    }
+
+    const from = RaceRoadFrame.at(route, i).point(shoulder, 0);
+    const middle = RaceRoadFrame.at(route, i + 2).point(shoulder, 0);
+    const to = RaceRoadFrame.at(route, i + 4).point(shoulder, 0);
+
+    return from.add(to).scale(0.5).sub(middle).length() < 0.16;
+}
+
+fn railTone(c: [3]f32) palette.Rgb {
+    return shade(c, if (shared.maps.forest_race.noon) 1 else 1.22);
+}
+
+fn forestSteel(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32, normal: Vec3) void {
+    const far = next.right.scale(if (shoulder < 0) 1 else -1);
+    const rows = [5][2]f32{ .{ 0.46, 0.015 }, .{ 0.545, 0.095 }, .{ 0.625, 0.010 }, .{ 0.705, 0.095 }, .{ 0.79, 0.015 } };
+    const tones = [4][2][3]f32{
+        .{ .{ 62, 64, 65 }, .{ 94, 97, 98 } },
+        .{ .{ 136, 140, 140 }, .{ 84, 87, 88 } },
+        .{ .{ 58, 60, 61 }, .{ 100, 103, 104 } },
+        .{ .{ 158, 162, 162 }, .{ 128, 132, 132 } },
+    };
+
+    b.style = .{ .layer = 15 };
+
+    for (tones, rows[0..4], rows[1..5]) |tone, low, high| {
+        const tilt = vec(0, if (high[1] > low[1]) -0.7 else 0.9, 0);
+        const n = normal.add(tilt).normalize();
+        const m = far.add(tilt).normalize();
+        const foot = railTone(tone[0]);
+        const head = railTone(tone[1]);
+
+        b.shadedQuad(.{
+            a.point(shoulder, low[0]).add(normal.scale(low[1])),
+            next.point(shoulder, low[0]).add(far.scale(low[1])),
+            next.point(shoulder, high[0]).add(far.scale(high[1])),
+            a.point(shoulder, high[0]).add(normal.scale(high[1])),
+        }, .{ n, m, m, n }, .{ foot, foot, head, head }, normal);
+    }
+}
+
+fn forestTimber(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32, normal: Vec3) void {
+    const far = next.right.scale(if (shoulder < 0) 1 else -1);
+    const p = a.point(shoulder, 0.47).add(normal.scale(0.07));
+    const q = next.point(shoulder, 0.47).add(far.scale(0.07));
+    const tall = vec(0, 0.29, 0);
+    const low = railTone(.{ 44, 33, 23 });
+    const high = railTone(.{ 92, 71, 49 });
+
+    b.style = .{ .layer = 11 };
+    b.flatBlend(.{ p, q, q.add(tall) }, .{ low, low, high }, normal);
+    b.flatBlend(.{ p, q.add(tall), p.add(tall) }, .{ low, high, high }, normal);
+    b.style.color = railTone(.{ 104, 85, 63 });
+    b.quad(p.add(tall), q.add(tall), q.add(tall).sub(far.scale(0.15)), p.add(tall).sub(normal.scale(0.15)), .{ .y = 1 });
+}
+
+fn forestPost(b: *Builder, a: RaceRoadFrame, shoulder: f32, normal: Vec3, timber: bool) void {
+    const foot_at = a.point(shoulder, -0.08);
+    const front = vec(-a.right.z, 0, a.right.x).scale(0.095);
+    const height = vec(0, 0.78, 0);
+    const foot = railTone(if (timber) .{ 40, 33, 25 } else .{ 34, 34, 31 });
+    const head = railTone(if (timber) .{ 74, 56, 39 } else .{ 62, 65, 66 });
+    const back = foot_at.add(front).sub(normal.scale(0.15));
+
+    b.style = .{ .layer = if (timber) 11 else 15 };
+    b.flatBlend(.{ foot_at.sub(front), foot_at.add(front), foot_at.add(front).add(height) }, .{ foot, foot, head }, normal);
+    b.flatBlend(.{ foot_at.sub(front), foot_at.add(front).add(height), foot_at.sub(front).add(height) }, .{ foot, head, head }, normal);
+    b.flatBlend(.{ foot_at.add(front), back, back.add(height) }, .{ foot, foot, head }, front);
+    b.flatBlend(.{ foot_at.add(front), back.add(height), foot_at.add(front).add(height) }, .{ foot, head, head }, front);
+
+    if (timber) return;
+
+    const plate = foot_at.add(.{ .y = 0.69 }).add(normal.scale(0.032));
+    const wide = front.scale(1.7);
+    const tall = vec(0, 0.032, 0);
+
+    b.style.color = railTone(.{ 13, 13, 14 });
+    b.quad(plate.sub(wide).sub(tall), plate.add(wide).sub(tall), plate.add(wide).add(tall), plate.sub(wide).add(tall), normal);
+}
+
+fn foldedGuardrail(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, shoulder: f32, timber: bool, with_post: bool) void {
+    const side: f32 = if (shoulder < 0) -1 else 1;
+    const normal = a.right.scale(-side);
+    const lo = a.point(shoulder, 0.51);
+    const hi = next.point(shoulder, 0.51);
+    const crown = vec(0, 0.20, 0).add(normal.scale(0.10));
+
+    b.style = if (timber) .{ .color = .{ 84, 73, 60 }, .layer = 11 } else .{ .color = .{ 119, 132, 132 }, .layer = 3 };
     b.quad(lo, hi, hi.add(crown), lo.add(crown), normal);
-    b.style = if (timber) .{ .color = .{ 144, 133, 110 }, .layer = 11 } else .{ .color = .{ 155, 162, 153 }, .layer = 3 };
+    b.style = if (timber) .{ .color = .{ 108, 97, 80 }, .layer = 11 } else .{ .color = .{ 155, 162, 153 }, .layer = 3 };
     const lip = vec(0, 0.25, 0).sub(normal.scale(0.045));
     b.quad(lo.add(crown), hi.add(crown), hi.add(lip), lo.add(lip), .{ .y = 1 });
-    if (i % 4 != 0) return;
+    if (!with_post) return;
+
     const post = a.point(shoulder, -0.08);
     const front = vec(-a.right.z, 0, a.right.x).scale(0.095);
     const height = vec(0, 0.78, 0);
@@ -1073,56 +1287,284 @@ fn forestRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: Rac
     b.quad(post.add(front), post.add(front).add(flange), post.add(front).add(flange).add(height), post.add(front).add(height), front);
 }
 
-const CircuitRoadside = struct {
-    beam: mesh.Style = .{ .color = .{ 108, 110, 103 }, .layer = 3 },
-    post: mesh.Style = .{ .color = .{ 93, 80, 62 }, .layer = 4 },
-    shoulder: palette.Rgb = .{ 112, 105, 88 },
+fn frontierRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, shoulder: f32, side: f32) void {
+    const barrier = @import("frontier_circuit.zig").barrier;
+    const count = route.samples.len;
+    const previous_guarded = barrier(route.samples[(i + count - 1) % count].zone, side);
+    if (i % 2 != 0 and previous_guarded) return;
+
+    const next_guarded = barrier(route.samples[(i + 1) % count].zone, side);
+    const span: usize = if (i % 2 == 0 and next_guarded) 2 else 1;
+    const next = RaceRoadFrame.at(route, (i + span) % count);
+    foldedGuardrail(b, a, next, shoulder, false, i % 4 == 0 or !previous_guarded or !next_guarded);
+
+    if (i % 12 == 0) {
+        const inward = a.right.scale(-side);
+        const tab = RaceSign.facing(a.point(shoulder, 0).add(inward.scale(0.105)), inward);
+        b.style = .{ .color = if (side < 0) .{ 214, 148, 50 } else .{ 224, 222, 208 }, .layer = 15 };
+        tab.rect(b, -0.05, 0.56, 0.10, 0.11);
+    }
+}
+
+fn forestZoneReach(route: *const shared.maps.api.Route, i: usize, zone: shared.maps.api.Zone, reach: usize) usize {
+    const samples = route.samples;
+    if (samples[i].zone != zone) return 0;
+
+    for (1..reach + 1) |step| {
+        if (samples[(i + step) % samples.len].zone != zone or samples[(i + samples.len - step) % samples.len].zone != zone) return step;
+    }
+
+    return reach;
+}
+
+fn forestCourse(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, next: RaceRoadFrame, width: f32) void {
+    _ = next;
+    const n = route.samples.len;
+    switch (i) {
+        9 => forestTerrace(b, a, 1),
+        5, 23 => raceFlag(b, a, -(width + 5)),
+        14, 30 => raceFlag(b, a, width + 5),
+        else => {},
+    }
+    if (i + 14 == n) forestMarshal(b, a, width + 9);
+
+    if (forestZoneReach(route, i, .cut, 16) >= forest_gallery) forestGallery(b, route, i, a, width);
+
+    if (a.sample.zone == .yard and i % 11 == 3 and forestZoneReach(route, i, .yard, 5) >= 5) forestLogDeck(b, a, width + 8.5, i);
+    if (a.sample.zone == .yard and i % 11 == 8 and forestZoneReach(route, i, .yard, 5) >= 5) forestLogDeck(b, a, -(width + 9.5), i);
+}
+
+const forest_gallery: usize = 8;
+
+fn forestGalleryDim(route: *const shared.maps.api.Route, i: usize) f32 {
+    const reach = forestZoneReach(route, i, .cut, 16);
+    if (reach < forest_gallery) return 1;
+    return 1 - 0.22 * std.math.clamp(@as(f32, @floatFromInt(reach - forest_gallery + 1)) / 3, 0, 1);
+}
+
+fn forestGridLift(route: *const shared.maps.api.Route, i: usize) f32 {
+    const from_line: f32 = @floatFromInt(@min(i, route.samples.len - i));
+
+    return 1 + 0.3 * (1 - shared.terrain.smooth(24, 40, from_line));
+}
+
+fn forestGallery(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, width: f32) void {
+    const next = RaceRoadFrame.at(route, (i + 1) % route.samples.len);
+    const forward = vec(-a.right.z, 0, a.right.x);
+    const span = width + 2.3;
+    const roof: f32 = 6.4;
+    const crown = a.point(0, 0).y;
+    const portal = forestZoneReach(route, i, .cut, 16) == forest_gallery;
+    for ([_]f32{ -1, 1 }) |side| {
+        const lo = a.point(side * span, 0);
+        const hi = next.point(side * span, 0);
+        const inward = a.right.scale(-side);
+        const base = @min(lo.y, hi.y) - 0.6;
+        if (side > 0) {
+            const depth = a.right.scale(0.55);
+            const run = hi.sub(lo);
+            b.style = .{ .color = .{ 108, 107, 101 }, .layer = 5 };
+            b.quad(vec(lo.x, base, lo.z), vec(hi.x, base, hi.z), vec(hi.x, hi.y + 0.95, hi.z), vec(lo.x, lo.y + 0.95, lo.z), inward);
+            b.quad(vec(lo.x, lo.y + 0.95, lo.z), vec(hi.x, hi.y + 0.95, hi.z), vec(hi.x, hi.y + 0.95, hi.z).add(depth), vec(lo.x, lo.y + 0.95, lo.z).add(depth), .{ .y = 1 });
+            b.quad(vec(lo.x, crown + roof - 0.9, lo.z), vec(hi.x, crown + roof - 0.9, hi.z), vec(hi.x, crown + roof, hi.z), vec(lo.x, crown + roof, lo.z), inward);
+            if (i % 3 != 0 and !portal) continue;
+
+            const foot = lo.add(run.scale(0.5)).add(depth.scale(0.5));
+            const tall = (crown + roof - base) * 0.5;
+            b.box(vec(foot.x, base + tall, foot.z), .{ .x = a.right, .y = .{ .y = 1 }, .z = forward }, vec(0.42, tall, 0.42));
+            continue;
+        }
+
+        b.style = .{ .color = .{ 96, 95, 90 }, .layer = 5 };
+        b.quad(vec(lo.x, base, lo.z), vec(hi.x, base, hi.z), vec(hi.x, crown + roof, hi.z), vec(lo.x, crown + roof, lo.z), inward);
+        b.style = .{ .color = .{ 58, 57, 54 }, .layer = 5 };
+        b.quad(vec(lo.x, lo.y + 0.2, lo.z).add(inward.scale(0.02)), vec(hi.x, hi.y + 0.2, hi.z).add(inward.scale(0.02)), vec(hi.x, hi.y + 1.1, hi.z).add(inward.scale(0.02)), vec(lo.x, lo.y + 1.1, lo.z).add(inward.scale(0.02)), inward);
+        if (i % 6 == 0) {
+            b.style = .{ .color = .{ 255, 236, 196 }, .layer = 0 };
+            const lamp = a.point(side * (span - 0.05), 4.6);
+            b.quad(lamp.sub(forward.scale(0.5)), lamp.add(forward.scale(0.5)), lamp.add(forward.scale(0.5)).add(.{ .y = 0.22 }), lamp.sub(forward.scale(0.5)).add(.{ .y = 0.22 }), inward);
+        }
+    }
+    const basis: Basis = .{ .x = a.right, .y = .{ .y = 1 }, .z = forward };
+    const middle = a.point(0, 0).lerp(next.point(0, 0), 0.5);
+    b.style = .{ .color = .{ 84, 83, 78 }, .layer = 13 };
+    b.box(vec(middle.x, crown + roof + 0.4, middle.z), basis, vec(span + 0.6, 0.4, a.point(0, 0).sub(next.point(0, 0)).length() * 0.5 + 0.02));
+    if (portal) {
+        b.style = .{ .color = .{ 122, 119, 110 }, .layer = 13 };
+        b.box(vec(middle.x, crown + roof + 0.5, middle.z), basis, vec(span + 1.4, 1.1, 1.3));
+    }
+}
+
+fn forestLog(b: *Builder, center: Vec3, along: Vec3, length: f32, radius: f32, tone: f32) void {
+    const side = vec(along.z, 0, -along.x);
+    const sides = 7;
+    const half = along.scale(length * 0.5);
+    var ring: [sides]Vec3 = undefined;
+    for (&ring, 0..) |*r, k| {
+        const angle = std.math.tau * @as(f32, @floatFromInt(k)) / sides;
+        r.* = side.scale(@cos(angle) * radius).add(.{ .y = @sin(angle) * radius });
+    }
+    b.style = .{ .color = shade(.{ 92, 74, 56 }, tone), .layer = 29 };
+    for (0..sides) |k| {
+        const p = ring[k];
+        const q = ring[(k + 1) % sides];
+        const out = p.add(q).normalize();
+        b.quad(center.sub(half).add(p), center.add(half).add(p), center.add(half).add(q), center.sub(half).add(q), out);
+    }
+    b.style = .{ .color = shade(.{ 176, 142, 98 }, tone), .layer = 12 };
+    for ([_]f32{ -1, 1 }) |end| {
+        const cap = center.add(half.scale(end));
+        for (1..sides - 1) |k| b.flat(cap.add(ring[0]), cap.add(ring[k]), cap.add(ring[k + 1]), along.scale(end));
+    }
+}
+
+fn forestLogDeck(b: *Builder, a: RaceRoadFrame, offset: f32, i: usize) void {
+    const t = shared.terrain;
+    const forward = vec(-a.right.z, 0, a.right.x);
+    const base = a.point(offset, 0);
+    const ground = t.height(base.x, base.z);
+    if (@abs(ground - a.point(0, 0).y) > 2.5) return;
+
+    const length: f32 = 7.5 + @as(f32, @floatFromInt(i % 3)) * 0.8;
+    var y = ground + 0.05;
+    var count: usize = 5 + i % 2;
+    var layer: usize = 0;
+    while (count > 1 and layer < 3) : ({
+        count -= 1;
+        layer += 1;
+    }) {
+        const radius: f32 = 0.34 - @as(f32, @floatFromInt(layer)) * 0.02;
+        y += radius;
+        for (0..count) |k| {
+            const spread = (@as(f32, @floatFromInt(k)) - @as(f32, @floatFromInt(count - 1)) * 0.5) * 0.7;
+            const jitter = t.fbm(base.x * 3.1 + @as(f32, @floatFromInt(k * 7 + layer)), base.z * 2.7);
+            const center = vec(base.x, y, base.z).add(a.right.scale(spread)).add(forward.scale((jitter - 0.5) * 0.9));
+            forestLog(b, center, forward, length + (jitter - 0.5) * 0.8, radius * (0.9 + jitter * 0.22), 0.86 + jitter * 0.28);
+        }
+        y += radius * 0.72;
+    }
+}
+
+fn forestBridge(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, side: f32, width: f32) void {
+    const t = shared.terrain;
+    const rail = side * (width + 1.75);
+    const deck = a.point(rail, 0);
+    const below = a.point(side * (width + 7), 0);
+    if (deck.y - t.height(below.x, below.z) < 2.6) return;
+
+    const next = RaceRoadFrame.at(route, (i + 1) % route.samples.len);
+    const out = a.right.scale(side);
+    const top: f32 = 5.6;
+    const lo = a.point(rail, 0);
+    const hi = next.point(rail, 0);
+    b.style = .{ .color = .{ 62, 68, 66 }, .layer = 27 };
+    b.quad(lo.add(out.scale(0.25)), hi.add(out.scale(0.25)), hi.add(out.scale(0.25)).add(.{ .y = -1.6 }), lo.add(out.scale(0.25)).add(.{ .y = -1.6 }), out);
+    b.style = .{ .color = .{ 74, 80, 78 }, .layer = 27 };
+    b.quad(lo.add(.{ .y = top }), hi.add(.{ .y = top }), hi.add(.{ .y = top + 0.5 }), lo.add(.{ .y = top + 0.5 }), out);
+    b.quad(lo.add(.{ .y = top }), hi.add(.{ .y = top }), hi.add(.{ .y = top + 0.5 }), lo.add(.{ .y = top + 0.5 }), out.neg());
+    b.style = .{ .color = .{ 58, 63, 61 }, .layer = 27 };
+    b.quad(lo.add(.{ .y = top + 0.5 }), hi.add(.{ .y = top + 0.5 }), hi.add(.{ .y = top + 0.5 }).add(out.scale(0.3)), lo.add(.{ .y = top + 0.5 }).add(out.scale(0.3)), .{ .y = 1 });
+    if (i % 2 != 0) return;
+
+    const forward = vec(-a.right.z, 0, a.right.x);
+    const basis: Basis = .{ .x = a.right, .y = .{ .y = 1 }, .z = forward };
+    b.style = .{ .color = .{ 70, 76, 74 }, .layer = 27 };
+    b.box(lo.add(.{ .y = top * 0.5 }), basis, vec(0.16, top * 0.5, 0.2));
+    const ahead = RaceRoadFrame.at(route, (i + 2) % route.samples.len).point(rail, 0);
+    const from = if (i % 4 == 0) lo else ahead;
+    const to = if (i % 4 == 0) ahead.add(.{ .y = top }) else lo.add(.{ .y = top });
+    const run = to.sub(from);
+    const brace: Basis = .{ .x = a.right, .y = run.normalize(), .z = a.right.cross(run.normalize()).normalize() };
+    b.style = .{ .color = .{ 66, 72, 70 }, .layer = 27 };
+    b.box(from.add(run.scale(0.5)), brace, vec(0.1, run.length() * 0.5, 0.14));
+    if (side > 0 and i % 4 == 0) {
+        const left = a.point(-(width + 1.75), top + 0.25);
+        const right = lo.add(.{ .y = top + 0.25 });
+        b.style = .{ .color = .{ 64, 70, 68 }, .layer = 27 };
+        b.box(left.add(right).scale(0.5), basis, vec(width + 1.75, 0.2, 0.16));
+    }
+}
+
+const PoleLine = struct {
+    side: f32 = 0,
+    span: usize = 22,
+    phase: usize = 0,
+    setback: f32 = 4.6,
+    height: f32 = 8.6,
+    skip: []const shared.maps.api.Zone = &.{},
+    wood: [3]f32 = .{ 92, 78, 62 },
 };
 
-fn circuitRoadside(map_tag: shared.terrain.Map) CircuitRoadside {
+fn poleLine(map_tag: shared.terrain.Map) PoleLine {
     return switch (map_tag) {
-        .desert_race => .{
-            .beam = .{ .color = .{ 119, 88, 58 }, .layer = 4 },
-            .post = .{ .color = .{ 100, 73, 52 }, .layer = 4 },
-            .shoulder = .{ 135, 109, 82 },
-        },
-        .islands_race => .{
-            .beam = .{ .color = .{ 182, 177, 151 }, .layer = 14 },
-            .post = .{ .color = .{ 156, 151, 126 }, .layer = 14 },
-            .shoulder = .{ 146, 134, 111 },
-        },
-        .alpine_race => .{
-            .beam = .{ .color = .{ 116, 134, 143 }, .layer = 3 },
-            .post = .{ .color = .{ 112, 80, 55 }, .layer = 4 },
-            .shoulder = .{ 153, 159, 156 },
-        },
-        .coast_race => .{
-            .beam = .{ .color = .{ 159, 176, 165 }, .layer = 4 },
-            .post = .{ .color = .{ 120, 142, 130 }, .layer = 4 },
-            .shoulder = .{ 133, 119, 98 },
-        },
-        .construction_race => .{
-            .beam = .{ .color = .{ 137, 111, 61 }, .layer = 15 },
-            .post = .{ .color = .{ 102, 91, 75 }, .layer = 3 },
-            .shoulder = .{ 125, 117, 102 },
-        },
-        .japan_race => .{
-            .beam = .{ .color = .{ 174, 181, 171 }, .layer = 15 },
-            .post = .{ .color = .{ 139, 153, 144 }, .layer = 15 },
-            .shoulder = .{ 129, 124, 112 },
-        },
-        .highway_race => .{
-            .beam = .{ .color = .{ 124, 126, 119 }, .layer = 3 },
-            .post = .{ .color = .{ 104, 93, 77 }, .layer = 3 },
-            .shoulder = .{ 136, 113, 81 },
-        },
-        .lab_race => .{
-            .beam = .{ .color = .{ 97, 116, 118 }, .layer = 3 },
-            .post = .{ .color = .{ 73, 88, 89 }, .layer = 3 },
-            .shoulder = .{ 142, 145, 131 },
-        },
+        .forest_race => .{ .side = 1, .span = 23, .skip = &.{ .town, .cut, .open }, .wood = if (shared.maps.forest_race.noon) .{ 84, 67, 50 } else .{ 66, 58, 50 } },
         else => .{},
     };
+}
+
+fn polePoint(route: *const shared.maps.api.Route, j: usize, line: PoleLine) ?Vec3 {
+    const t = shared.terrain;
+    const a = RaceRoadFrame.at(route, j);
+    for (line.skip) |zone| {
+        if (a.sample.zone == zone) return null;
+    }
+
+    const width = @min(a.sample.left, a.sample.right);
+    const reach = 1.55 + line.setback;
+    const p = a.point(line.side * (width + reach), 0);
+    const road = a.point(0, 0);
+    if (t.roadDistance(p.x, p.z) - 7 < reach - 1.2) return null;
+    if (@abs(p.y - road.y) > 3.2 or t.normal(p.x, p.z).y < 0.72) return null;
+    if (t.sea() != null and p.y < road.y - 1.6) return null;
+
+    return p;
+}
+
+fn raceWire(b: *Builder, from: Vec3, to: Vec3, sag: f32, facing: Vec3) void {
+    const segments = 5;
+    var prev = from;
+    for (1..segments + 1) |s| {
+        const k = @as(f32, @floatFromInt(s)) / segments;
+        const p = from.add(to.sub(from).scale(k)).sub(.{ .y = 4 * sag * k * (1 - k) });
+        b.quad(prev.sub(.{ .y = 0.026 }), p.sub(.{ .y = 0.026 }), p.add(.{ .y = 0.026 }), prev.add(.{ .y = 0.026 }), facing);
+        prev = p;
+    }
+}
+
+fn racePole(b: *Builder, route: *const shared.maps.api.Route, i: usize, line: PoleLine) void {
+    const base = polePoint(route, i, line) orelse return;
+    const next = polePoint(route, (i + line.span) % route.samples.len, line);
+    const a = RaceRoadFrame.at(route, i);
+    const toward = if (next) |q| vec(q.x - base.x, 0, q.z - base.z).normalize() else vec(-a.right.z, 0, a.right.x);
+    const across = vec(toward.z, 0, -toward.x);
+    const basis: Basis = .{ .x = across, .y = .{ .y = 1 }, .z = toward };
+    const h = line.height + shared.terrain.fbm(base.x * 0.3, base.z * 0.3) * 0.8;
+    const grain = shared.terrain.fbm(base.x * 0.7, base.z * 0.7);
+
+    b.style = .{ .color = shade(line.wood, 0.9 + grain * 0.2), .layer = 11 };
+    b.box(base.add(.{ .y = h * 0.5 - 0.35 }), basis, vec(0.125, h * 0.5 + 0.35, 0.125));
+    b.style = .{ .color = shade(line.wood, 0.78), .layer = 11 };
+    b.box(base.add(.{ .y = h - 0.62 }), basis, vec(1.18, 0.065, 0.075));
+    b.style = .{ .color = .{ 70, 70, 66 }, .layer = 3 };
+    for ([_]f32{ -1, 1 }) |s| b.box(base.add(across.scale(s * 0.445)).add(.{ .y = h - 0.995 }), .{ .x = across.scale(s).add(.{ .y = 1 }).normalize(), .y = vec(0, 1, 0).sub(across.scale(s)).normalize(), .z = toward }, vec(0.43, 0.025, 0.025));
+    b.style = .{ .color = .{ 168, 160, 142 }, .layer = 15 };
+    const tops = [_]f32{ -1.0, -0.38, 1.0 };
+    for (tops) |x| b.box(base.add(across.scale(x)).add(.{ .y = h - 0.46 }), basis, vec(0.045, 0.1, 0.045));
+    b.style = .{ .color = .{ 58, 58, 54 }, .layer = 3 };
+    b.box(base.add(across.scale(0.17)).add(.{ .y = h - 2.1 }), basis, vec(0.06, 0.05, 0.05));
+
+    if ((i / line.span) % 4 == 1) {
+        b.style = .{ .color = .{ 112, 116, 112 }, .layer = 15 };
+        b.cylinder(base.add(across.scale(-0.38)).add(.{ .y = h - 3.2 }), base.add(across.scale(-0.38)).add(.{ .y = h - 2.15 }), 0.27, 8, true);
+    }
+
+    const q = next orelse return;
+    const qh = line.height + shared.terrain.fbm(q.x * 0.3, q.z * 0.3) * 0.8;
+    const sag = 0.011 * vec(q.x - base.x, 0, q.z - base.z).length() + 0.15;
+    const toward_road = a.right.scale(-line.side);
+    b.style = .{ .color = .{ 34, 35, 33 }, .layer = 3 };
+    for (tops) |x| raceWire(b, base.add(across.scale(x)).add(.{ .y = h - 0.36 }), q.add(across.scale(x)).add(.{ .y = qh - 0.36 }), sag, toward_road);
+    raceWire(b, base.add(across.scale(0.2)).add(.{ .y = h - 2.1 }), q.add(across.scale(0.2)).add(.{ .y = qh - 2.1 }), sag * 1.2, toward_road);
 }
 
 fn raceWearPhase(i: usize, samples: usize, repeats: usize) [2]f32 {
@@ -1133,10 +1575,97 @@ fn raceWearPhase(i: usize, samples: usize, repeats: usize) [2]f32 {
     return .{ phase, phase + @as(f32, @floatFromInt(repeats)) / count };
 }
 
-fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, x1: f32, z1: f32) void {
+fn frontierPhase(along: [2]f32, lo: f32) [2]f32 {
+    if (shared.terrain.current != .desert_race or lo < 0) return along;
+
+    return .{ along[0] + 0.43, along[1] + 0.43 };
+}
+
+fn raceStripUv(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, phase: [2]f32, lift: f32) void {
+    const along = frontierPhase(phase, lo);
+    const points = [4]Vec3{ a.point(lo, lift), next.point(lo, lift), next.point(hi, lift), a.point(hi, lift) };
+    const n = [4]Vec3{ roadNormal(points[0]), roadNormal(points[1]), roadNormal(points[2]), roadNormal(points[3]) };
+    const c = b.style.color;
+    const left = (lo / width + 1) * 0.5;
+    const right = (hi / width + 1) * 0.5;
+
+    b.smoothUvTri(.{ points[0], points[1], points[2] }, .{ n[0], n[1], n[2] }, .{ c, c, c }, .{ .{ left, along[0] }, .{ left, along[1] }, .{ right, along[1] } });
+    b.smoothUvTri(.{ points[0], points[2], points[3] }, .{ n[0], n[2], n[3] }, .{ c, c, c }, .{ .{ left, along[0] }, .{ right, along[1] }, .{ right, along[0] } });
+}
+
+fn gravelTone(i: usize, row: f32) f32 {
+    const at: f32 = @floatFromInt(i);
+
+    return 1 + (shared.terrain.fbm(at * 0.83 + row * 37.1, row * 11.7 + 4.3) - 0.47) * 1.15;
+}
+
+fn raceGravel(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, i: usize, lo: f32, hi: f32, width: f32, along: [2]f32, gravel: [3]f32) void {
+    const points = [4]Vec3{ a.point(lo, 0.051), next.point(lo, 0.051), next.point(hi, 0.051), a.point(hi, 0.051) };
+    const n = [4]Vec3{ roadNormal(points[0]), roadNormal(points[1]), roadNormal(points[2]), roadNormal(points[3]) };
+    const inner = @floor(lo) + 40;
+    const outer = @floor(hi) + 40;
+    const c = [4]palette.Rgb{ shade(gravel, gravelTone(i, inner)), shade(gravel, gravelTone(i + 1, inner)), shade(gravel, gravelTone(i + 1, outer)), shade(gravel, gravelTone(i, outer)) };
+    const left = (lo / width + 1) * 0.5;
+    const right = (hi / width + 1) * 0.5;
+
+    b.smoothUvTri(.{ points[0], points[1], points[2] }, .{ n[0], n[1], n[2] }, .{ c[0], c[1], c[2] }, .{ .{ left, along[0] }, .{ left, along[1] }, .{ right, along[1] } });
+    b.smoothUvTri(.{ points[0], points[2], points[3] }, .{ n[0], n[2], n[3] }, .{ c[0], c[2], c[3] }, .{ .{ left, along[0] }, .{ right, along[1] }, .{ right, along[0] } });
+}
+
+fn secondLine(route: *const shared.maps.api.Route, i: usize) bool {
+    const n = route.samples.len;
+
+    return i % 8 < 5 or RaceRoadFrame.at(route, (i + 1) % n).right.dot(RaceRoadFrame.at(route, i % n).right) < 0.99995;
+}
+
+fn raceCentreLine(b: *Builder, route: *const shared.maps.api.Route, a: RaceRoadFrame, next: RaceRoadFrame, i: usize, variation: u8, width: f32, along: [2]f32, starts: bool, inside: bool) void {
     const forest = shared.terrain.current == .forest_race;
-    const japan = shared.terrain.current == .japan_race;
-    const base_roadside = circuitRoadside(shared.terrain.current);
+    const second = secondLine(route, i);
+    b.style = .{
+        .color = if (forest and shared.maps.forest_race.noon) .{ 160 - variation, 122 - variation, 0 } else if (forest) .{ 196 - variation, 149 - variation, 45 } else .{ 176 - variation, 126 - variation, 34 },
+        .layer = matlib.highway_paint_layer,
+    };
+
+    if (!inside) paintStrip(b, route, i, a, next, if (forest) -0.215 else -0.17, -0.065, width, along, 0.086, starts);
+    if (second and !(inside and secondLine(route, i - 1))) paintStrip(b, route, i, a, next, 0.065, if (forest) 0.215 else 0.17, width, along, 0.086, starts and secondLine(route, i + 1));
+    if (i % 6 >= 2 or inside) return;
+
+    b.style.color = if (forest and shared.maps.forest_race.noon) .{ 160 + variation, 161 + variation, 160 + variation } else .{ 192 + variation, 191 + variation, 182 + variation };
+    for ([_]f32{ -0.5, 0.5 }) |lane| paintStrip(b, route, i, a, next, width * lane - 0.08, width * lane + 0.08, width, along, 0.086, starts);
+}
+
+fn paintJoined(route: *const shared.maps.api.Route, i: usize, width: f32) bool {
+    if (i % 2 != 0 or i < 2 or i + 2 >= route.samples.len) return false;
+
+    const a = RaceRoadFrame.at(route, i);
+    const middle = RaceRoadFrame.at(route, i + 1);
+    const c = RaceRoadFrame.at(route, i + 2);
+
+    for ([_]f32{ -width, -width * 0.5, 0, width * 0.5, width }) |offset| {
+        const drift = a.point(offset, 0).add(c.point(offset, 0)).scale(0.5).sub(middle.point(offset, 0));
+
+        if (@abs(drift.y) > 0.009 or drift.flatLength() > 0.03) return false;
+    }
+
+    return true;
+}
+
+fn paintStrip(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: f32, width: f32, along: [2]f32, lift: f32, joined: bool) void {
+    if (!joined) return raceStripUv(b, a, next, lo, hi, width, along, lift);
+
+    raceStripUv(b, a, RaceRoadFrame.at(route, i + 2), lo, hi, width, .{ along[0], 2 * along[1] - along[0] }, lift);
+}
+
+const RoadPart = enum { all, surface, details };
+
+fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, x1: f32, z1: f32, comptime road_part: RoadPart) void {
+    const frontier = shared.terrain.current == .desert_race;
+    const frontier_road = @import("frontier_circuit.zig");
+    const frontier_roadside = @import("frontier_roadside.zig");
+    const forest = shared.terrain.current == .forest_race;
+    const pole_line = poleLine(shared.terrain.current);
+    var zoned = false;
+    for (route.samples) |sample| zoned = zoned or sample.zone != .open;
     for (route.samples, 0..) |sample, i| {
         if (sample.x < x0 or sample.x >= x1 or sample.z < z0 or sample.z >= z1) continue;
 
@@ -1145,141 +1674,82 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
         const width = @min(sample.left, sample.right);
         const variation: u8 = @intFromFloat(shared.terrain.fbm(sample.x * 0.09, sample.z * 0.09) * 10);
 
-        if (forest or shared.terrain.current == .coast_race) {
-            const samples = route.samples.len;
-            raceAsphalt(b, a, next, -width, width, width, raceWearPhase(i, samples, @max(1, samples / 21)));
-        } else if (shared.terrain.current == .construction_race) {
-            worksPaving(b, a, next, width, i);
-        } else {
-            const wheel_paths = [_]f32{ -width, -width * 0.42, width * 0.42, width };
-            const uv: ?[2]f32 = if (japan or shared.terrain.current == .alpine_race) raceWearPhase(i, route.samples.len, 17) else null;
-            for (wheel_paths[0..3], wheel_paths[1..]) |lo, hi| raceAsphalt(b, a, next, lo, hi, width, uv);
+        const dim: [2]f32 = if (forest) .{ forestGalleryDim(route, i), forestGalleryDim(route, (i + 1) % route.samples.len) } else .{ 1, 1 };
+        const along = raceWearPhase(i, route.samples.len, @max(1, route.samples.len / @as(usize, if (frontier) 10 else 21)));
+        const starts = road_part != .details and paintJoined(route, i, width);
+        const inside = road_part != .details and i % 2 == 1 and paintJoined(route, i - 1, width);
+        const lift: [2]f32 = if (forest and shared.maps.forest_race.noon) .{ forestGridLift(route, i), forestGridLift(route, (i + 1) % route.samples.len) } else .{ 1, 1 };
+        if (road_part != .details) {
+            if (frontier) {
+                raceAsphalt(b, a, next, -width, 0, width, along, dim);
+                raceAsphalt(b, a, next, 0, width, width, frontierPhase(along, 0), dim);
+            } else raceAsphalt(b, a, next, -width, width, width, along, .{ dim[0] * lift[0], dim[1] * lift[1] });
         }
 
-        if (forest) switch (i) {
-            15 => forestTerrace(b, a, -1),
-            8 => forestTerrace(b, a, 1),
-            28 => forestMarshal(b, a, -33),
-            5, 23 => raceFlag(b, a, -32),
-            12, 32 => raceFlag(b, a, 29),
-            198 => forestMarshal(b, a, -14.5),
-            218 => raceViewingDeck(b, a, 20, -0.17),
-            343 => forestMarshal(b, a, 14.5),
-            349 => raceViewingDeck(b, a, -21, 0.12),
-            175, 197, 284, 313, 455, 600 => forestChevron(b, a, width + 2.64),
-            347 => forestChevron(b, a, -width - 2.64),
-            else => {},
-        };
+        if (forest and road_part != .surface) forestCourse(b, route, i, a, next, width);
 
         for ([_]f32{ -1, 1 }) |side| {
             const edge = side * width;
             const shoulder = side * (width + 1.55);
-            const paint = edge - side * 0.4;
-            const taper = next.right.dot(a.right) < 0.9994;
-
-            var roadside = base_roadside;
-            if (shared.terrain.current == .desert_race) @import("frontier_circuit.zig").barrier(sample.x, sample.z, side, i, &roadside.beam, &roadside.post, &roadside.shoulder);
-            if (shared.terrain.current == .highway_race) @import("highway_circuit.zig").barrier(sample.x, sample.z, side, i, &roadside.beam, &roadside.post, &roadside.shoulder);
+            const paint = edge - side * (if (frontier) @as(f32, 0.16) else 0.4);
+            const stripe: f32 = if (forest) 0.085 else 0.07;
             const race_curb = forest and (i < 31 or i >= route.samples.len - 26);
-            b.style = .{
-                .color = if (race_curb) (if (i % 2 == 0) .{ 177, 167, 144 } else .{ 108, 106, 96 }) else if (taper) (if (i % 4 < 2) .{ 152, 65, 52 } else .{ 185, 176, 154 }) else roadside.shoulder,
-                .layer = if (taper or race_curb) 5 else matlib.asphalt_layer,
-            };
-            if (shared.terrain.current == .lab_race and taper) {
-                b.style.color = if (i % 4 < 2) .{ 48, 109, 113 } else .{ 187, 185, 161 };
+            if (frontier and road_part != .surface) {
+                const seal = edge + side * 0.48;
+                const gravel: [3]f32 = if (sample.zone == .cut) .{ 108, 75, 52 } else .{ 115, 80, 56 };
+                const color = shade(gravel, 0.89 + @as(f32, @floatFromInt(variation)) * 0.022);
+                // The opening has its own bank shader. Elsewhere both strips
+                // share the same gravel ramp from the white line to the soil.
+                const opening = sample.x >= 15 and sample.x <= 96 and @abs(sample.z + 120) < 20;
+                b.style = .{
+                    .color = if (opening) .{ 63, 59, 54 } else color,
+                    .layer = if (opening) matlib.asphalt_layer else matlib.forest_shoulder_layer,
+                };
+                const split = if (opening) seal else edge;
+                if (opening) raceStripUv(b, a, next, @min(edge, seal), @max(edge, seal), width, along, 0.051);
+                b.style.color = color;
+                raceGravel(b, a, next, i, @min(split, shoulder), @max(split, shoulder), width, along, gravel);
+            } else if (!frontier and road_part != .surface and forest and !race_curb) {
+                b.style = .{ .layer = matlib.forest_shoulder_layer };
+                raceGravel(b, a, next, i, @min(edge, shoulder), @max(edge, shoulder), width, along, if (shared.maps.forest_race.noon) .{ 62, 53, 40 } else .{ 125, 118, 103 });
+            } else if (!frontier and road_part != .surface) {
+                b.style = .{ .color = if (i % 2 == 0) .{ 125, 120, 110 } else .{ 106, 104, 98 }, .layer = 5 };
+                raceStrip(b, a, next, @min(edge, shoulder), @max(edge, shoulder), 0.051);
             }
-            if (forest and !race_curb and !taper) {
-                // Fine dark ballast at the channel bridge, crushed granite on
-                // the north cut, and soil washed off the wooded return.
-                const color: [3]f32 = if (i < 120 or i >= 601) .{ 91, 95, 87 } else if (i < 285) .{ 141, 142, 130 } else if (i < 449) .{ 128, 120, 101 } else .{ 119, 102, 77 };
-                b.style.color = shade(color, 0.95 + @as(f32, @floatFromInt(variation)) * 0.009);
-            }
-            if (shared.terrain.current == .alpine_race) {
-                const summit = shared.terrain.smooth(65, 132, sample.z);
-                const ballast = mix3(.{ 128, 120, 107 }, .{ 200, 214, 216 }, summit);
-                b.style.color = if (taper)
-                    (if (i % 4 < 2) .{ 164, 69, 43 } else .{ 207, 206, 184 })
-                else
-                    shade(ballast, 0.92 + @as(f32, @floatFromInt(variation)) * 0.017);
-            }
-            if (shared.terrain.current == .construction_race) {
-                // Precast kerbs at the crane yard, amber/charcoal hazard blocks
-                // on bends and loose crushed stone by the haul road.
-                const yard = i < 59 or i >= 458;
-                b.style = if (taper)
-                    .{ .layer = 5, .color = if (i % 4 < 2) .{ 169, 136, 66 } else .{ 73, 76, 74 } }
-                else if (yard)
-                    .{ .layer = 13, .color = .{ 112, 116, 113 } }
-                else
-                    .{ .layer = matlib.asphalt_layer, .color = .{ 141, 130, 111 } };
-            }
-            if (shared.terrain.current == .desert_race and taper) {
-                // Ochre warning blocks at the mine, red oxide and chalk on the canyon bends.
-                const warning: palette.Rgb = if (sample.x < -118) .{ 167, 132, 73 } else .{ 146, 69, 48 };
-                b.style.color = if (i % 6 < 3) warning else .{ 177, 164, 138 };
-            }
-            if (shared.terrain.current == .coast_race) b.style = @import("boardwalk_circuit.zig").apron(i, taper, variation);
-            if (japan) b.style.color = shared.maps.suburb_circuit.shoulder(i, taper);
-            raceStrip(b, a, next, @min(edge, shoulder), @max(edge, shoulder), 0.051);
 
-            b.style = .{ .color = .{ 194 + variation, 192 + variation, 178 + variation }, .layer = matlib.asphalt_layer };
-            raceStrip(b, a, next, paint - 0.07, paint + 0.07, 0.082);
+            if (road_part != .details) {
+                b.style = .{ .color = if (forest and shared.maps.forest_race.noon) .{ 160 + variation, 161 + variation, 160 + variation } else .{ 194 + variation, 192 + variation, 178 + variation }, .layer = matlib.highway_paint_layer };
+                if (!inside) paintStrip(b, route, i, a, next, paint - stripe, paint + stripe, width, along, 0.082, starts);
+            }
+            if (road_part == .surface) continue;
+
+            if (pole_line.side == side and (i + pole_line.phase) % pole_line.span == 0) racePole(b, route, i, pole_line);
 
             if (forest) {
                 forestRail(b, route, i, a, shoulder);
-                if (side < 0 and i >= 192 and i <= 238) raceRockCut(b, a, next, shoulder, i);
+                const cut = forestZoneReach(route, i, .cut, 6);
+                if (cut > 0) raceRockCut(b, a, next, shoulder, cut);
+                if (sample.zone == .open) forestBridge(b, route, i, a, side, width);
                 const paddock = i < 34 or i >= route.samples.len - 27;
                 const phase: usize = if (side < 0) 0 else 2;
-                if (!paddock and (i + phase) % 4 == 0) raceVerge(b, a, shoulder, i + phase);
+                if (!paddock and sample.zone != .open and sample.zone != .cut and (i + phase) % 4 == 0 and !forestBend(route, i)) raceVerge(b, a, shoulder, i + phase);
+                if (!paddock and sample.zone != .open and sample.zone != .cut and i % 5 == 0) forestMarker(b, a, shoulder);
                 continue;
             }
 
-            if (shared.terrain.current == .coast_race) {
-                @import("boardwalk_circuit.zig").roadside(b, a, next, i, side, shoulder);
-                continue;
-            }
-
-            // Reuse the rail face and coping for limewashed quay walls.
-            // Inland lanes retain the open beam and its view through the grove.
-            const island = shared.terrain.current == .islands_race;
-            const quay_wall = island and ((sample.z < -103 and side > 0) or (sample.x > 107 and sample.z > 19 and sample.z < 96));
-            const base_y: f32 = if (quay_wall) 0.035 else 0.49;
-            const lo = a.point(shoulder, base_y);
-            const hi = next.point(shoulder, base_y);
-            const up = Vec3{ .y = 0.73 - base_y };
-            const out = a.right.scale(-side);
-            b.style = roadside.beam;
-            if (japan) {
-                b.style.color = shared.maps.suburb_circuit.rail(i);
-                if (i >= 190 and i < 344) b.style.layer = 4;
-            }
-            if (island) {
-                b.style = if (quay_wall) .{ .color = .{ 187, 181, 161 }, .layer = 14 } else .{ .color = .{ 123, 137, 131 }, .layer = 3 };
-            }
-            for (&b.style.color) |*channel| channel.* += variation;
-            b.quad(lo, hi, hi.add(up), lo.add(up), out);
-            if (quay_wall) b.style = .{ .color = .{ 153, 147, 127 }, .layer = 14 };
-            raceStrip(b, a, next, shoulder - 0.055, shoulder + 0.055, 0.73);
-
-            if (i % 4 == 0) {
-                const post = a.point(shoulder, 0);
-
-                b.style = roadside.post;
-                b.box(post.add(.{ .y = 0.345 }), Basis.world, .{ .x = 0.10, .y = 0.345, .z = 0.10 });
+            if (frontier_road.barrier(sample.zone, side)) {
+                if (shared.maps.desert_roadside.barrier(sample.zone)) |kind| {
+                    frontier_roadside.barrier(b, route, i, side, kind);
+                } else frontierRail(b, route, i, a, shoulder, side);
+            } else if (!frontier and (i + @as(usize, if (side < 0) 0 else 6)) % 13 == 0) {
+                const marker = a.point(shoulder + side * 0.7, 0);
+                b.style = .{ .color = .{ 176, 169, 145 }, .layer = 15 };
+                b.box(marker.add(.{ .y = 0.32 }), Basis.world, .{ .x = 0.032, .y = 0.32, .z = 0.032 });
             }
         }
 
-        const bend = forest and next.right.dot(a.right) < 0.99995;
-        if (i != 0 and (bend or i % 5 < 2)) {
-            b.style = .{ .color = if (forest) .{ 215 - variation, 207 - variation, 182 - variation } else .{ 210, 186, 108 } };
-            if (bend) {
-                raceStrip(b, a, next, -0.20, -0.085, 0.086);
-                raceStrip(b, a, next, 0.085, 0.20, 0.086);
-            } else {
-                const half_line: f32 = if (forest) 0.10 else 0.07;
-                raceStrip(b, a, next, -half_line, half_line, 0.086);
-            }
-        }
+        if (i != 0 and road_part != .details) raceCentreLine(b, route, a, next, i, variation, width, along, starts, inside);
+        if (road_part == .surface) continue;
 
         if (i == 0) {
             for (0..16) |tile| {
@@ -1300,7 +1770,14 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
             if (forest) forestGantry(b, a, width);
         }
 
-        if (!forest and (i < 36 or (i >= 302 and i < 347) or (i >= 450 and i < 478) or i >= route.samples.len - 14)) {
+        if (zoned and i % 5 == 0) {
+            const ahead = RaceRoadFrame.at(route, (i + 6) % route.samples.len);
+            const bend = a.right.x * ahead.right.z - a.right.z * ahead.right.x;
+            if (@abs(bend) > 0.16) forestChevron(b, a, if (bend > 0) width + 2.64 else -width - 2.64);
+        }
+
+        const walled = if (zoned) false else i < 36 or (i >= 302 and i < 347) or (i >= 450 and i < 478) or i + 14 >= route.samples.len;
+        if (!forest and walled) {
             for ([_]f32{ -1, 1 }) |side| {
                 const offset = side * (width + 1.52);
                 const lo = a.point(offset, 0.15);
@@ -1308,11 +1785,13 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
                 const up = Vec3{ .y = 0.81 };
 
                 b.style = .{ .color = if (i % 7 < 4) .{ 43, 58, 55 } else .{ 176, 169, 141 }, .layer = 15 };
-                if (shared.terrain.current == .lab_race) b.style.color = shared.maps.lab_circuit.yardBarrier(i);
                 b.quad(lo, hi, hi.add(up), lo.add(up), a.right.scale(-side));
             }
         }
     }
+
+    if (frontier and road_part != .surface) frontier_roadside.build(b, route, x0, z0, x1, z1);
+    if (forest and road_part != .surface) @import("forest_roadside.zig").build(b, route, x0, z0, x1, z1);
 
     b.style = .{};
 }
@@ -1339,6 +1818,8 @@ fn outreaches(st: shared.world.Structure) bool {
 }
 
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
+    if (st.tone == .tarmac and shared.terrain.current == .japan) return;
+
     const gc = groundColor((st.min.x + st.max.x) / 2, (st.min.z + st.max.z) / 2);
     const gk: f32 = if (st.tone == .blob) 0.72 else 0.86;
     const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else decoColor(st);
@@ -1361,6 +1842,14 @@ fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     b.style = .{ .color = shade(base, vary), .glow = glow, .layer = decoLayer(st, size) };
     b.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
     defer b.grime = null;
+
+    if (shared.terrain.current == .japan and size.y < 0.05 and st.min.y < 0.02) {
+        const y = st.max.y;
+
+        b.quad(vec(st.min.x, y, st.min.z), vec(st.min.x, y, st.max.z), vec(st.max.x, y, st.max.z), vec(st.max.x, y, st.min.z), .{ .y = 1 });
+
+        return;
+    }
 
     if (big > 0.12) b.bevelBox(st.min, st.max, if (sharpMap()) 0 else @min(0.08, big * 0.2)) else b.box(st.min.add(st.max).scale(0.5), Basis.world, size.scale(0.5));
 }
@@ -1475,6 +1964,42 @@ fn indoor(x: f32, z: f32) bool {
 
 fn underHangar(x: f32, z: f32, cell: f32) bool {
     return indoor(x, z) and indoor(x + cell, z + cell);
+}
+
+const buried_road: f32 = 5.6;
+
+fn underRaceway(x: f32, z: f32, cell: f32) bool {
+    const t = shared.terrain;
+
+    if (t.current != .forest_race and t.current != .desert_race) return false;
+
+    return t.roadDistance(x, z) < buried_road and
+        t.roadDistance(x + cell, z) < buried_road and
+        t.roadDistance(x, z + cell) < buried_road and
+        t.roadDistance(x + cell, z + cell) < buried_road;
+}
+
+pub fn racewayBed() ?rl.Mesh {
+    const t = shared.terrain;
+
+    if (t.current != .forest_race and t.current != .desert_race) return null;
+
+    known_round +%= 1;
+
+    const cells: usize = @intFromFloat(@ceil(t.half * 2 / t.facet));
+    var b: Builder = .{};
+
+    for (0..cells) |i| {
+        const x = -t.half + @as(f32, @floatFromInt(i)) * t.facet;
+
+        for (0..cells) |j| {
+            const z = -t.half + @as(f32, @floatFromInt(j)) * t.facet;
+
+            if (underRaceway(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
+        }
+    }
+
+    return b.finish();
 }
 
 fn prismColor(x: f32, z: f32) palette.Rgb {
@@ -2015,16 +2540,24 @@ fn buildBackdrop() rl.Mesh {
         else => .{ 150, 140, 120 },
     } };
 
-    const floor_y: f32 = if (def) |d| (if (shared.terrain.current == .islands) d.floor_y else shared.maps.api.floorBelow(d)) else switch (shared.terrain.current) {
+    // On wet maps the backdrop is the actual water surface. A single
+    // horizontal sheet replaces the capped cylinder and its buried sides.
+    if (shared.terrain.sea()) |s| {
+        const radius = if (s.open) @max(708, shared.terrain.half * 2.4) else shared.terrain.half;
+        const y = s.level;
+        floor_level = y;
+        b.quad(vec(-radius, y, -radius), vec(-radius, y, radius), vec(radius, y, radius), vec(radius, y, -radius), .{ .y = 1 });
+        return b.finish();
+    }
+
+    const floor_y: f32 = if (def) |d| shared.maps.api.floorBelow(d) else switch (shared.terrain.current) {
         .valley => -8,
         else => -0.2,
     };
 
     floor_level = floor_y + 0.15;
 
-    // The hilltop looks down on open water. Keep its outer edge close to the
-    // horizon even from the highest mill, using the same backdrop triangles.
-    const sea_radius: f32 = if (shared.terrain.current == .islands) 708 else @max(260, shared.terrain.half * 2.4);
+    const sea_radius: f32 = @max(260, shared.terrain.half * 2.4);
     b.cylinder(vec(0, floor_y, 0), vec(0, floor_y + 0.15, 0), sea_radius, 48, true);
 
     while (i < 0) : (i += 1) {
@@ -2613,7 +3146,8 @@ const GroundGrid = struct {
     fn crispRows(g: *GroundGrid, r0: usize, r1: usize) void {
         const reach: f32 = g.reach / g.texel;
         const k: i32 = @max(2, @as(i32, @intFromFloat(@round(reach * 0.5))));
-        const texture_detail = shared.terrain.current != .forest and shared.terrain.current != .forest_race;
+        const fine = shared.terrain.current == .alpine or (shared.terrain.current == .japan and shared.maps.japan.noon);
+        const texture_detail = shared.terrain.current != .desert and shared.terrain.current != .forest and shared.terrain.current != .forest_race;
 
         for (r0..r1) |j| {
             const z = g.pos(j);
@@ -2632,7 +3166,7 @@ const GroundGrid = struct {
                 const gz = sub3(za, zb);
                 const e = if (dot3(gx, gz) >= 0) add3(gx, gz) else sub3(gx, gz);
 
-                if (l1(e) > 0.05 and std.c.getenv("DF_GROUNDRAW") == null) {
+                if (l1(e) > 0.05 and !fine and std.c.getenv("DF_GROUNDRAW") == null) {
                     var dx = dot3(gx, e);
                     var dz = dot3(gz, e);
                     const len = @sqrt(dx * dx + dz * dz);
@@ -2667,6 +3201,8 @@ const GroundGrid = struct {
                         }
                     }
                 }
+
+                if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon) out = shared.maps.forest_race.turf(x, z, out);
 
                 const ao = 1 - 0.42 * blobSmooth(x, z);
                 const detail = if (texture_detail) (shared.terrain.fbm(x * 0.36 + z * 0.14, z * 0.64) - 0.46875) * 0.26 else 0;
@@ -2742,12 +3278,10 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
     }
 }
 
-pub fn buildGroundMap() void {
+pub fn dropGroundMap() void {
     if (ground_map) |m| rl.UnloadTexture(m);
 
     ground_map = null;
-
-    if (groundBake()) groundUpload();
 }
 
 pub fn groundBake() bool {
@@ -2756,13 +3290,14 @@ pub fn groundBake() bool {
     if (chunks.len == 0 or t.current == .prism or t.current == .courtyard) return false;
 
     const extent = t.half + 2;
-    const n: usize = @intFromFloat(@min(1024, @ceil(extent * 2 / 0.48)));
+    const fine = t.current == .alpine or (t.current == .japan and shared.maps.japan.noon);
+    const n: usize = @intFromFloat(@min(@as(f32, if (t.half > 300) 1536 else 1024), @ceil(extent * 2 / if (fine) @as(f32, 0.25) else if (t.current == .desert) @as(f32, 0.3) else 0.48)));
     const gpa = std.heap.page_allocator;
     const raw = gpa.alloc(f32, n * n * 3) catch return false;
     defer gpa.free(raw);
     // Frontier already has a world-space pigment bake. Sample it on the
     // output grid so compacted tracks and wet edges survive the ground bake.
-    const direct_paint = t.current == .desert;
+    const direct_paint = (t.current == .desert_race and !assets.mobile) or t.current == .desert or t.current == .construction or t.current == .forest or t.current == .alpine or fine;
     const cn = if (direct_paint) n else n / 2 + 1;
     const coarse = if (direct_paint) raw else gpa.alloc(f32, cn * cn * 3) catch return false;
     defer if (!direct_paint) gpa.free(coarse);
@@ -2787,12 +3322,31 @@ pub fn groundBake() bool {
     runRows(&g, cn, groundRaw);
     if (!direct_paint) runRows(&g, n, groundUp);
     runRows(&g, n, groundCrisp);
+    if (t.current == .desert_race) @import("frontier_circuit.zig").bakeSediment(out, n, extent);
 
     ground_pixels = out;
     ground_n = n;
     ground_extent = extent;
 
     return true;
+}
+
+pub fn groundSample(out: []u8, n: usize) void {
+    const texel = ground_extent * 2 / @as(f32, @floatFromInt(n));
+
+    for (0..n) |j| {
+        const z = (@as(f32, @floatFromInt(j)) + 0.5) * texel - ground_extent;
+
+        for (0..n) |i| {
+            const x = (@as(f32, @floatFromInt(i)) + 0.5) * texel - ground_extent;
+            const o = (j * n + i) * 4;
+
+            out[o..][0..3].* = groundColor(x, z);
+            out[o + 3] = 255;
+        }
+    }
+
+    @import("frontier_circuit.zig").bakeSediment(out, n, ground_extent);
 }
 
 pub fn groundUpload() void {

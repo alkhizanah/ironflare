@@ -75,10 +75,13 @@ const glass_fs_src =
     \\    vec3 n = normalize(nrm);
     \\    float facing = abs(dot(n, viewDir));
     \\    float rim = 1.0 - facing;
-    \\    float overhead = smoothstep(-0.25, 0.85, reflect(viewDir, n).y);
+    \\    if (dot(n, viewDir) > 0.0) n = -n;
+    \\    float lift = reflect(viewDir, n).y;
+    \\    float overhead = smoothstep(-0.12, 0.4, lift);
+    \\    float card = smoothstep(0.6, 0.7, lift) * (1.0 - smoothstep(0.86, 0.94, lift));
     \\    vec3 smoked = colDiffuse.rgb * 0.075;
-    \\    float reflection = 0.04 + 0.55 * rim * rim;
-    \\    vec3 reflected = mix(vec3(0.20), vec3(0.62), overhead);
+    \\    float reflection = 0.09 + 0.55 * rim * rim;
+    \\    vec3 reflected = mix(vec3(0.10), vec3(0.56, 0.60, 0.66), overhead) + 0.32 * card;
     \\    finalColor = vec4(sqrt(mix(smoked * smoked, reflected * reflected, reflection)), mix(colDiffuse.a, 1.0, reflection));
     \\}
 ;
@@ -106,10 +109,10 @@ pub const Icons = struct {
     arts: *const [weapons.count]gunart.Art,
     models: ?*const models_mod.Models,
 
-    pub fn build(arts: *const [weapons.count]gunart.Art, models: ?*const models_mod.Models) Icons {
+    pub fn init(arts: *const [weapons.count]gunart.Art, models: ?*const models_mod.Models) Icons {
         const sh = loadShader();
-        var icons: Icons = .{
-            .tex = undefined,
+        const icons: Icons = .{
+            .tex = std.mem.zeroes([weapons.count]rl.RenderTexture2D),
             .live = rl.LoadRenderTexture(live_w, live_h),
             .shader = sh,
             .view_loc = rl.GetShaderLocation(sh, "viewDir"),
@@ -120,10 +123,23 @@ pub const Icons = struct {
 
         rl.SetTextureFilter(icons.live.texture, rl.TEXTURE_FILTER_BILINEAR);
 
-        for (&icons.tex, 0..) |*t, i| {
-            t.* = rl.LoadRenderTexture(icon_w, icon_h);
-            rl.SetTextureFilter(t.texture, rl.TEXTURE_FILTER_BILINEAR);
-            icons.render(t.*, @intCast(i), 0.42, 0.18, .{ 0.75, 0.8, 0.9 });
+        return icons;
+    }
+
+    pub fn prepare(icons: *Icons, weapon: u8) void {
+        const t = &icons.tex[weapon];
+        if (t.id != 0) return;
+
+        t.* = rl.LoadRenderTexture(icon_w, icon_h);
+        rl.SetTextureFilter(t.texture, rl.TEXTURE_FILTER_BILINEAR);
+        icons.render(t.*, weapon, 0.42, 0.18, .{ 0.75, 0.8, 0.9 });
+    }
+
+    pub fn build(arts: *const [weapons.count]gunart.Art, models: ?*const models_mod.Models) Icons {
+        var icons = init(arts, models);
+
+        for (0..weapons.count) |i| {
+            icons.prepare(@intCast(i));
             assets.pace();
         }
 
@@ -131,7 +147,7 @@ pub const Icons = struct {
     }
 
     pub fn unload(icons: Icons) void {
-        for (icons.tex) |t| rl.UnloadRenderTexture(t);
+        for (icons.tex) |t| if (t.id != 0) rl.UnloadRenderTexture(t);
 
         rl.UnloadRenderTexture(icons.live);
         rl.UnloadShader(icons.shader);

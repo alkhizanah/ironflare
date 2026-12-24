@@ -455,15 +455,15 @@ def rope():
         pts = []
 
         for i in range(n + 1):
-            y = -6.0 + 12.0 * i / n
-            z = 0.035 + 0.4 * (y / 6.0) ** 2
-            pts.append((s * 1.82, y, z))
+            y = -5.994 + 11.988 * i / n
+            z = -0.375 + 0.4 * (y / 6.0) ** 2 - 0.09 * y
+            pts.append((s * 1.799, y, z))
 
         out.append(tube(pts, [0.028] * len(pts), 4 if ak.LOD == 0 else 3, "steel_d", caps=(False, False), smooth=False, d=2))
 
         for y in (-5.2, 5.2):
-            z = 0.035 + 0.4 * (y / 6.0) ** 2
-            out.append(box(s * 1.82 - 0.045, y - 0.18, z - 0.035, s * 1.82 + 0.045, y + 0.18, z + 0.035, "black", d=1))
+            z = -0.375 + 0.4 * (y / 6.0) ** 2 - 0.09 * y
+            out.append(box(s * 1.799 - 0.045, y - 0.18, z - 0.035, s * 1.799 + 0.045, y + 0.18, z + 0.035, "black", d=1))
 
     return out
 
@@ -1077,4 +1077,5 @@ ALL = {n: (f, dict(OPT)) for n, f in (("logs", logs), ("cordwood", cordwood), ("
 ALL.update({n: (f, dict(TALL)) for n, f in (("exploder", exploder), ("cannon", cannon), ("flood", flood), ("pylon", pylon), ("gondola", gondola), ("tow", tow), ("mast", mast), ("trailsign", trailsign))})
 ALL.update({n: (f, dict(OPT, ground=False)) for n, f in (("rope", rope), ("chair", chair))})
 ALL["pylon"][1]["errors"] = (0.012, 0.07)
+ALL["rope"][1]["errors"] = (0.00798, 0.0299)
 ALL["fort"][1].update(top=1.1, speckle=0.06)

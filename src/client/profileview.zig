@@ -31,7 +31,7 @@ pub const Nav = struct {
 };
 
 const tab_names = [_][:0]const u8{ "Overview", "Character", "Guns" };
-const theatres: [settings.character_count][:0]const u8 = .{ "Urban", "Biohazard", "Storm", "Void", "Ronin", "Deep sea", "Nomad", "Heavy", "Gunslinger", "Revenant", "Signals", "Storm" };
+const theatres: [settings.character_count][:0]const u8 = .{ "Street", "Jungle", "Frontier", "Alpine", "Night city", "Industrial", "Coast", "Arctic", "Forest", "Desert" };
 const operator_count = settings.character_count;
 const operator_row = soldier.part_names.len;
 const swatch_count = soldier.swatches.len + 1;
@@ -450,9 +450,11 @@ fn partsLeft(h: Shell) f32 {
 }
 
 pub fn stand(v: View) ?homeview.Stand {
-    _ = v;
+    const h = shell();
+    const foot = operatorStrip(h).y - 40 * h.s;
+    const head = @max(v.top, h.card.y + 112 * h.s);
 
-    return null;
+    return .{ .feet = .{ .x = (h.left + partsLeft(h)) / 2 - 14 * h.s, .y = foot }, .height = foot - head };
 }
 
 fn pose(h: Shell, x: f32, width: f32, top: f32, bottom: f32) f32 {

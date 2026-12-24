@@ -13,6 +13,8 @@ const gunmag = @import("gunmag.zig");
 const fight_state = @import("brawl.zig");
 const haptics = @import("haptics.zig");
 const enginemodel = @import("enginemodel.zig");
+const dronesound = @import("dronesound.zig");
+const dronemode = @import("dronemode.zig");
 
 const Vec3 = shared.math.Vec3;
 const weapons = shared.weapons;
@@ -37,16 +39,13 @@ pub const Clip = enum {
     gun_relic,
     gun_marksman,
     gun_tapper,
-    gun_hunter,
     gun_hush,
     gun_longshot,
     gun_ranger,
     gun_farsight,
     gun_scatter,
     gun_breacher,
-    gun_barrel_roll,
     gun_chatter,
-    gun_anchor,
     gun_spinner,
     gun_boomer,
     nitro,
@@ -148,6 +147,9 @@ pub const Clip = enum {
     horn,
     shift_pop,
     low_thump,
+    drone_zap,
+    drone_launch,
+    water_splash,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -184,22 +186,18 @@ const reports = [_]Report{
     .{ .weapon = "Relic", .near = .gun_relic, .far = .rifle_far },
     .{ .weapon = "Marksman", .near = .gun_marksman, .far = .dmr_far },
     .{ .weapon = "Tapper", .near = .gun_tapper, .far = .dmr_far },
-    .{ .weapon = "Hunter", .near = .gun_hunter, .far = .dmr_far },
     .{ .weapon = "Hush", .near = .gun_hush, .far = .hush_far },
     .{ .weapon = "Longshot", .near = .gun_longshot, .far = .sniper_far },
     .{ .weapon = "Ranger", .near = .gun_ranger, .far = .sniper_far },
     .{ .weapon = "Farsight", .near = .gun_farsight, .far = .sniper_far },
     .{ .weapon = "Scatter", .near = .gun_scatter, .far = .shotgun_far },
     .{ .weapon = "Breacher", .near = .gun_breacher, .far = .shotgun_far },
-    .{ .weapon = "Barrel Roll", .near = .gun_barrel_roll, .far = .shotgun_far },
     .{ .weapon = "Chatter", .near = .gun_chatter, .far = .lmg_far },
-    .{ .weapon = "Anchor", .near = .gun_anchor, .far = .lmg_far },
     .{ .weapon = "Spinner", .near = .gun_spinner, .far = .spinner_far },
     .{ .weapon = "Bazooka", .near = .gun_boomer, .far = .rocket_far },
     .{ .weapon = "Edge", .near = .swing_edge, .far = .swing_edge },
     .{ .weapon = "Machete", .near = .swing_machete, .far = .swing_machete },
     .{ .weapon = "Scimitar", .near = .swing_scimitar, .far = .swing_scimitar },
-    .{ .weapon = "Static", .near = .gun_whip, .far = .smg_far },
 };
 
 const weapon_reports: [weapons.count]Report = blk: {
@@ -237,7 +235,12 @@ var wind_bytes: ?[]u8 = null;
 var bot_engines: [ea.bot_voices]?rl.Music = @splat(null);
 var nitro_loop: ?rl.Music = null;
 var scrape_loop: ?rl.Music = null;
-var synth_bytes: [2]?[]u8 = @splat(null);
+var drone_whine: ?rl.Music = null;
+var drone_other: ?rl.Music = null;
+var rain_tried = false;
+var rain_loop: ?rl.Music = null;
+pub var rainfall: f32 = 0;
+var synth_bytes: [5]?[]u8 = @splat(null);
 var audio_log: ?bool = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
@@ -351,7 +354,7 @@ fn load() void {
     var buf: [512]u8 = undefined;
 
     for (std.enums.values(Clip), 0..) |c, i| {
-        if (c == .horn or c == .shift_pop or c == .low_thump) continue;
+        if (c == .horn or c == .shift_pop or c == .low_thump or c == .drone_zap or c == .drone_launch or c == .water_splash) continue;
 
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
@@ -380,6 +383,11 @@ fn load() void {
     hornSound();
     synthClip(.shift_pop, enginemodel.fillPop, 0.09, 1);
     synthClip(.low_thump, enginemodel.fillThump, 0.7, 0.9);
+    synthClip(.drone_zap, dronesound.fillZap, 0.14, 0.8);
+    synthClip(.drone_launch, dronesound.fillLaunch, 0.6, 0.9);
+    synthClip(.water_splash, @import("watersound.zig").fill, 0.34, 0.92);
+    drone_whine = synthLoop(dronesound.fillWhine, 2);
+    drone_other = synthLoop(dronesound.fillWhineFar, 3);
     engine = loadLoop(&buf, "sounds/engine.ogg");
     tank_engine = loadLoop(&buf, "sounds/tank_engine.ogg");
     wind = windLoop();
@@ -646,8 +654,16 @@ pub fn deinit() void {
     if (tank_engine) |m| rl.UnloadMusicStream(m);
 
     if (wind) |m| rl.UnloadMusicStream(m);
+    releaseRain();
 
     if (wind_bytes) |b| std.heap.page_allocator.free(b);
+
+    if (drone_whine) |m| rl.UnloadMusicStream(m);
+
+    if (drone_other) |m| rl.UnloadMusicStream(m);
+
+    drone_whine = null;
+    drone_other = null;
 
     for (extraLoops()) |loop_stream| {
         if (loop_stream) |m| rl.UnloadMusicStream(m);
@@ -717,11 +733,27 @@ fn at(c: Clip, pos: Vec3, volume: f32, reach: f32, vary: f32) void {
     emit(c, volume * fall * settings.volume(.sfx), pitch, pan);
 }
 
+pub fn waterSplash(position: Vec3, strength: f32) void {
+    if (!ready.load(.acquire)) return;
+    const k = shared.math.clamp01(strength);
+    const to = position.sub(listener.pos);
+    const distance = to.length();
+    const pan = to.dot(listener.right) / @max(1, distance) * 0.72;
+    const range = 3.5 + 5.5 * k;
+    const fall = 1 / (1 + distance * distance / (range * range));
+    const pitch = 1.25 - 0.44 * k + (rand() - 0.5) * 0.20;
+    emit(.water_splash, settings.volume(.sfx) * fall * (0.18 + 0.64 * k), pitch, pan);
+}
+
+const skid_drift_gap: f32 = 0.24;
+
 fn near(c: Clip, volume: f32, vary: f32) void {
     emit(c, volume * settings.volume(.sfx), 1 + (rand() - 0.5) * vary, 0);
 }
 
 pub fn cue(c: Clip, pos: ?Vec3, volume: f32, pitch: f32) void {
+    if (dronemode.active and logging()) std.debug.print("AUDIO cue {s} vol={d:.2} pitch={d:.2} dist={d:.1}\n", .{ @tagName(c), volume, pitch, if (pos) |p| p.sub(dronemode.state.pos).length() else 0 });
+
     const p = pos orelse return emit(c, volume * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.04), 0);
     const to = p.sub(listener.pos);
     const d = to.length();
@@ -1020,8 +1052,24 @@ pub fn hold(on: bool) void {
     }
 }
 
+var drone_log_t: f32 = 0;
+
+fn droneLog(g: *const Game, dt: f32) void {
+    drone_log_t += dt;
+
+    if (drone_log_t < 0.5) return;
+
+    drone_log_t = 0;
+
+    const d = dronesound.mix(0.5);
+
+    std.debug.print("AUDIO t={d:.1} whine pitch={d:.2} vol={d:.2} other pitch={d:.2} vol={d:.2} wind={d:.2}\n", .{ g.time, d.pitch, d.volume, d.other_pitch, d.other_volume, d.wind });
+}
+
 pub fn update(g: *const Game, dt: f32) void {
     driveModel(g, dt);
+
+    if (dronemode.active and logging()) droneLog(g, dt);
 
     if (!ready.load(.acquire)) {
         reloadSounds(g);
@@ -1033,6 +1081,13 @@ pub fn update(g: *const Game, dt: f32) void {
         return;
     }
 
+    if (rainfall > 0) {
+        if (!rain_tried) {
+            rain_tried = true;
+            rain_loop = synthLoop(@import("rainsound.zig").fill, 4);
+        }
+        layer(rain_loop, rainfall, 0.18 * settings.volume(.sfx), 1);
+    }
     const v = g.view();
 
     listener = .{ .pos = v.eye, .right = v.right };
@@ -1272,13 +1327,17 @@ fn player(g: *const Game) void {
         const step: i64 = @intFromFloat(@floor(g.bob / std.math.pi));
         const feet = g.player.pos;
 
-        if (step != mem.bob_step and g.player.grounded) near(stepClip(onStone(feet), @mod(step, 2) == 0), 0.5, 0.12);
+        const footfall = g.player.grounded and step != mem.bob_step;
+        const landing = g.player.grounded and !mem.grounded and mem.fall < -4;
+        if (footfall or landing) {
+            const wet = if (terrain.waterSurface(feet.x, feet.z)) |surface| feet.y <= surface + 0.035 else false;
+            if (!wet and footfall) near(stepClip(onStone(feet), @mod(step, 2) == 0), 0.5, 0.12);
+            if (!wet and landing) near(.land, std.math.clamp(-mem.fall / 14, 0.3, 1), 0.08);
+        }
 
         mem.bob_step = step;
 
         if (mem.grounded and !g.player.grounded and g.player.vel.y > 2) near(.jump, 0.55, 0.1);
-
-        if (!mem.grounded and g.player.grounded and mem.fall < -4) near(.land, std.math.clamp(-mem.fall / 14, 0.3, 1), 0.08);
 
         if (g.player.boost and !mem.boost) padWhoosh(null);
 
@@ -1689,6 +1748,17 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     honk(g, dt);
 
+    if (dronemode.active) {
+        const d = dronesound.mix(dt);
+        const vol = settings.volume(.sfx);
+
+        loop(&drone_whine, &engine, d.pitch, d.volume * vol);
+        loop(&drone_other, &tank_engine, d.other_pitch, d.other_volume * vol);
+        breeze(d.wind, vol);
+
+        return;
+    }
+
     if (air.flying()) {
         const k = air.engineLevel();
         const vol = settings.volume(.sfx);
@@ -1726,9 +1796,12 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     if (!drive.active and mem.speed - speed > 7) near(.crash_metal, std.math.clamp((mem.speed - speed) / 18, 0.4, 1), 0.1);
 
-    if (@abs(v.side) > 3 and speed > 8 and mem.skid_cd <= 0) {
-        near(.skid, 0.6, 0.1);
-        mem.skid_cd = 0.35;
+    if ((@abs(v.side) > 3 or v.whirling()) and speed > 8 and v.grounded and mem.skid_cd <= 0) {
+        const drifting = v.drift_dir != 0 or v.whirling();
+        const bite = std.math.clamp((@abs(v.side) - 3) / 12, 0, 1);
+
+        near(.skid, (if (drifting) @as(f32, 0.5) else 0.4) + 0.3 * bite, 0.12);
+        mem.skid_cd = if (drifting) skid_drift_gap else 0.35;
     }
 
     mem.speed = speed;
@@ -1762,8 +1835,18 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
     rl.UpdateMusicStream(m);
 }
 
+fn releaseRain() void {
+    rainfall = 0;
+    rain_tried = false;
+    if (rain_loop) |m| rl.UnloadMusicStream(m);
+    if (synth_bytes[4]) |b| std.heap.page_allocator.free(b);
+    rain_loop = null;
+    synth_bytes[4] = null;
+}
+
 pub fn reset() void {
     hold(false);
+    releaseRain();
     drive = .{};
 
     if (ready.load(.acquire)) stopLoops();
@@ -1783,6 +1866,12 @@ fn stopLoops() void {
         if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
     }
 
+    for ([_]?rl.Music{ drone_whine, drone_other }) |dm| {
+        if (dm) |m| {
+            if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
+        }
+    }
+
     quietExtras();
 }
 
@@ -1797,14 +1886,17 @@ fn extraLoops() [2 + ea.bot_voices]?rl.Music {
     return out;
 }
 
-fn allLoops() [3 + 2 + ea.bot_voices]?rl.Music {
-    var out: [3 + 2 + ea.bot_voices]?rl.Music = undefined;
+fn allLoops() [6 + 2 + ea.bot_voices]?rl.Music {
+    var out: [6 + 2 + ea.bot_voices]?rl.Music = undefined;
 
     out[0] = engine;
     out[1] = tank_engine;
     out[2] = wind;
+    out[3] = drone_whine;
+    out[4] = drone_other;
 
-    for (extraLoops(), 0..) |m, i| out[3 + i] = m;
+    out[5] = rain_loop;
+    for (extraLoops(), 0..) |m, i| out[6 + i] = m;
 
     return out;
 }

@@ -15,10 +15,10 @@ const pack = @import("pack.zig");
 const plate = @import("plate.zig");
 const ride = @import("ride.zig");
 const homeview = @import("homeview.zig");
-const slant = @import("slant.zig");
 const kit_ui = @import("kit.zig");
 const diorama = @import("diorama.zig");
 const render = @import("render.zig");
+const menushadow = @import("menushadow.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -54,7 +54,6 @@ const tall: f32 = 2.1;
 const dist: f32 = 60.5;
 const lift: f32 = 11;
 const lamp_turns = [_]f32{ -0.66, 0.66 };
-const fog_density: f32 = 0.077;
 const stand: f32 = 0.06;
 const model_height: f32 = 1.86;
 const home_share: f32 = 0.755;
@@ -107,14 +106,6 @@ pub fn finishArts(dir: []const u8) void {
     }
 
     gunart.loadOptics(dir);
-}
-
-pub fn loadArts() void {
-    const tick = gunart.tick;
-
-    gunart.tick = null;
-    finishArts(assets.dir(&gun_buf, "guns"));
-    gunart.tick = tick;
 }
 
 pub fn weaponArt(index: u8) ?gunart.Art {
@@ -241,13 +232,14 @@ pub fn load(r: *gfx.Renderer) void {
 
     loaded = true;
 
-    preload();
-
+    // Prepare the held weapon while the animation worker is still running.
+    if (app.kept_arts == null) app.kept_arts = @splat(.{});
     const first = weapon();
 
     if (app.kept_arts.?[first].body == null) gunart.loadWeapon(assets.dir(&gun_buf, "guns"), &app.kept_arts.?, first);
 
     tried[first] = true;
+    preload();
     r.enableSkinning(&app.kept_rig.?.model);
 
     var b: mesh.Builder = .{};
@@ -276,10 +268,6 @@ fn spin(p: Vec3, angle: f32) rl.Vector3 {
     const s = @sin(angle);
 
     return .{ .x = p.x * c + p.z * s, .y = p.y, .z = -p.x * s + p.z * c };
-}
-
-fn tone(c: rl.Color) [3]f32 {
-    return .{ @as(f32, @floatFromInt(c.r)) / 255, @as(f32, @floatFromInt(c.g)) / 255, @as(f32, @floatFromInt(c.b)) / 255 };
 }
 
 const View = struct {
@@ -331,12 +319,12 @@ pub fn standing() homeview.Stand {
 }
 
 pub fn scene(w: f32, h: f32) rl.Rectangle {
-    if (closeup and spot == null) return plate.place(w, h, homeview.plateAnchor(w, h));
+    if (closeup and spot == null) return plate.place(w, h, homeview.plateAnchor(w, h), plate.yard);
 
     const at = standing();
 
-    if (spot != null) return plate.around(w, h, at.feet, at.height / home_share);
-    return plate.place(w, h, at.feet);
+    if (spot != null) return plate.around(w, h, at.feet, at.height / home_share, plate.street);
+    return plate.place(w, h, at.feet, plate.street);
 }
 
 fn outdoors(w: f32, h: f32) View {
@@ -344,14 +332,16 @@ fn outdoors(w: f32, h: f32) View {
     const focal = plate.focal * scene(w, h).height;
     const away = focal * model_height / at.height;
     const feet = at.feet;
-    const eye = away * @tan(std.math.atan((feet.y - h / 2) / focal) + plate.pitch);
+    const below = std.math.atan((feet.y - h / 2) / focal);
+    const down = if (closeup and spot == null) plate.yard.pitch else plate.street.footAngle() - below;
+    const eye = away * @tan(below + down);
     const shift = (w / 2 - feet.x) * away / focal;
     const settled_shift = (w / 2 - at.feet.x) * away / focal;
 
     return .{
         .camera = .{
             .position = .{ .x = shift, .y = eye, .z = away },
-            .target = .{ .x = shift, .y = eye - away * @tan(plate.pitch), .z = 0 },
+            .target = .{ .x = shift, .y = eye - away * @tan(down), .z = 0 },
             .up = .{ .x = 0, .y = 1, .z = 0 },
             .fovy = std.math.radiansToDegrees(2 * std.math.atan(h / (2 * focal))),
             .projection = rl.CAMERA_PERSPECTIVE,
@@ -423,37 +413,52 @@ fn planted(pos: Vec3, yaw: f32) [2]Vec3 {
     return out;
 }
 
-fn shadow(camera: rl.Camera3D, feet: [2]Vec3) void {
-    const tall_px = standing().height;
-    var soles: [2]rl.Vector2 = undefined;
+fn golden() bool {
+    return scenic and closeup and spot == null;
+}
 
-    for (&soles, feet) |*at, foot| at.* = rl.GetWorldToScreen(.{ .x = foot.x, .y = foot.y, .z = foot.z }, camera);
+fn showcase(azimuth: f32) gfx.Stage {
+    const basis = Basis.yawed(azimuth);
 
-    const middle: rl.Vector2 = .{ .x = (soles[0].x + soles[1].x) / 2 + tall_px * 0.07, .y = (soles[0].y + soles[1].y) / 2 - tall_px * 0.008 };
+    if (golden()) return .{
+        .dir = basis.x.scale(0.86).add(.{ .y = 0.29 }).add(basis.z.scale(0.4)).normalize(),
+        .key = .{ 1.62, 1.24, 0.9 },
+        .sky = .{ 0.16, 0.18, 0.27 },
+        .ground = .{ 0.095, 0.068, 0.055 },
+        .fill = .{ 0.075, 0.09, 0.15 },
+        .fill_dir = basis.x.scale(-0.85).add(.{ .y = 0.25 }).add(basis.z.scale(0.35)).normalize(),
+        .rim = .{ 0.15, 0.09, 0.058 },
+        .wrap = 0.05,
+    };
 
-    slant.ellipse(middle, tall_px * 0.34, tall_px * 0.05, theme.fade(.{ .r = 39, .g = 40, .b = 42, .a = 255 }, 0.46));
-
-    for (soles) |at| {
-        const sole: rl.Vector2 = .{ .x = at.x + tall_px * 0.012, .y = at.y + tall_px * 0.004 };
-
-        slant.ellipse(sole, tall_px * 0.11, tall_px * 0.024, theme.fade(.{ .r = 29, .g = 29, .b = 31, .a = 255 }, 0.72));
-        slant.ellipse(sole, tall_px * 0.06, tall_px * 0.013, theme.fade(.{ .r = 21, .g = 21, .b = 22, .a = 255 }, 0.73));
-    }
+    return .{
+        .dir = basis.x.scale(-0.765).add(.{ .y = 0.613 }).add(basis.z.scale(0.195)).normalize(),
+        .key = .{ 1.44, 1.35, 1.21 },
+        .sky = .{ 0.2, 0.225, 0.275 },
+        .ground = .{ 0.075, 0.07, 0.075 },
+        .fill = .{ 0.11, 0.12, 0.16 },
+        .fill_dir = basis.x.scale(0.8).add(.{ .y = 0.1 }).add(basis.z.scale(0.5)).normalize(),
+        .rim = .{ 0.055, 0.057, 0.068 },
+        .wrap = 0.2,
+    };
 }
 
 fn dusk(r: *gfx.Renderer) void {
-    r.sun_dir = (Vec3{ .x = -0.66, .y = 0.6, .z = 0.46 }).normalize();
-    r.sun_light = .{ 0.98, 0.82, 0.70 };
-    r.sky_fill = .{ 0.68, 0.71, 0.83 };
-    r.ground_fill = .{ 0.54, 0.49, 0.45 };
     r.fog = 0;
 
-    if (closeup) {
-        r.sun_dir = (Vec3{ .x = -0.78, .y = 0.55, .z = 0.31 }).normalize();
-        r.sun_light = .{ 1.12, 0.98, 0.83 };
-        r.sky_fill = .{ 0.61, 0.64, 0.75 };
-        r.ground_fill = .{ 0.46, 0.46, 0.51 };
+    if (golden()) {
+        r.sun_dir = (Vec3{ .x = 0.86, .y = 0.29, .z = 0.4 }).normalize();
+        r.sun_light = .{ 0.88, 0.75, 0.62 };
+        r.sky_fill = .{ 0.25, 0.26, 0.35 };
+        r.ground_fill = .{ 0.16, 0.13, 0.12 };
+
+        return;
     }
+
+    r.sun_dir = (Vec3{ .x = -0.765, .y = 0.613, .z = 0.195 }).normalize();
+    r.sun_light = .{ 0.80, 0.77, 0.77 };
+    r.sky_fill = .{ 0.27, 0.29, 0.35 };
+    r.ground_fill = .{ 0.14, 0.14, 0.17 };
 }
 
 pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
@@ -490,12 +495,11 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     if (outside) {
         if (!static_scene) diorama.draw(r, scene(w, h), feetInView(view.camera), clock, dt);
-        if (!closeup or spot != null) shadow(view.camera, planted(.{ .y = view.feet }, yaw));
+        if (!golden()) menushadow.draw(rig, view.camera, .{ .y = view.feet }, yaw, held.aim.normalize(), showcase(view.azimuth).dir, .{});
         rlgl.rlDrawRenderBatchActive();
         dusk(r);
     } else {
-        r.fog = fog_density;
-        r.fog_color = tone(studio_color);
+        r.fog = 0;
     }
 
     if (!outside) {
@@ -508,6 +512,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     r.haze = 0;
     r.keep_color = true;
+    r.stage = showcase(view.azimuth);
     r.begin(view.camera, clock);
     r.ambientBoost(1);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
@@ -523,6 +528,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     r.end();
 
     r.keep_color = false;
+    r.stage = null;
     r.fog = before.fog;
     r.fog_color = before.fog_color;
     r.haze = before.haze;

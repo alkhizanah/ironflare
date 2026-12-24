@@ -16,7 +16,8 @@ pub const Info = props.Info;
 pub const Tone = world.Tone;
 pub const Rgb = [3]u8;
 pub const Mode = enum { combat, racing };
-pub const RouteSample = struct { x: f32, z: f32, left: f32, right: f32 };
+pub const Zone = enum(u8) { open, town, cut, shelf, yard, grove, crest, water };
+pub const RouteSample = struct { x: f32, z: f32, left: f32, right: f32, zone: Zone = .open };
 pub const GridSlot = struct { x: f32, z: f32, yaw: f32 };
 
 pub const Route = struct {
@@ -62,6 +63,7 @@ pub fn arenaEdge(x: f32, z: f32) f32 {
 
 pub const Palette = struct {
     sun_dir: [3]f32 = .{ 0.55, 0.64, 0.53 },
+    sun_elevation: ?f32 = null,
     sun_tint: [3]f32 = .{ 1.15, 1.0, 0.86 },
     grade_tint: [3]f32 = .{ 1.03, 1.0, 0.96 },
     grade_sat: f32 = 1.12,
@@ -89,6 +91,7 @@ pub const Palette = struct {
 pub const Look = struct {
     on: bool = false,
     contrast: f32 = 0,
+    mute: f32 = 0,
     sat: f32 = 1,
     gamma: f32 = 1,
     vignette: f32 = 0,
@@ -112,6 +115,9 @@ pub const Scatter = struct {
 };
 
 pub const Sea = struct {
+    // The free surface in world metres. The separate top value only
+    // bounds the terrain chunks that can receive wet shoreline shading.
+    level: f32,
     offshore: *const fn (x: f32, z: f32) f32,
     top: f32 = 1.2,
     tone: f32 = 0,
@@ -147,6 +153,7 @@ pub const Def = struct {
     layers: bool = false,
     uv_scale: f32 = 1,
     street_contrast: f32 = 1.6,
+    street_macro: f32 = 0.26,
     occluders: bool = false,
     deco_layer: ?*const fn (st: world.Structure) ?u8 = null,
     deco_color: ?*const fn (st: world.Structure) ?Rgb = null,

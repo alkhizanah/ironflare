@@ -39,7 +39,7 @@ pub fn build(b: *std.Build) void {
     const raylib_dep = b.dependency("raylib", .{
         .target = target,
         .optimize = optimize,
-        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1"),
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1"),
     });
 
     const client = b.createModule(.{
@@ -83,23 +83,18 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    // A clean checkout needs a runnable native client before it has any lighting.
+    // Keep this install separate from the target, including Android and cross builds.
+    const host = b.step("bake-host", "Install the native lighting baker without generated lighting");
+    host.dependOn(&b.addInstallArtifact(exe, .{
+        .dest_dir = .{ .override = .{ .custom = "bake-host/bin" } },
+    }).step);
+    installAssets(b, host, packAssets(b, "desktop", "loose", null), "bake-host/share/ironflare");
+
     const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
-    const mode = packMode(b, true);
-    const clean = assetTool(b);
-
-    clean.addArg("clean");
-    clean.addDirectoryArg(b.graph.path(.install_prefix, "share/ironflare"));
-    clean.has_side_effects = true;
-
-    const install_assets = b.addInstallDirectory(.{
-        .source_dir = packAssets(b, "desktop", mode),
-        .install_dir = .prefix,
-        .install_subdir = "share/ironflare",
-    });
-
-    install_assets.step.dependOn(&clean.step);
-
-    if (with_assets) b.getInstallStep().dependOn(&install_assets.step);
+    const mode = packMode(b, release_number != 0);
+    const python = assetPython(b);
+    if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, "desktop", mode, python), "share/ironflare");
 
     const run = b.addRunArtifact(exe);
 
@@ -178,12 +173,14 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/race.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const brawl_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/brawl.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const botmind_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -196,6 +193,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/raceroom.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows" } });
 
     const shared_mod = b.createModule(.{
@@ -260,13 +258,14 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
-    const test_input = b.step("test-input", "Run gamepad and haptics tests");
+    const test_input = b.step("test-input", "Run input and haptics tests");
 
-    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig", "src/client/enginemodel.zig", "src/client/thirdcam.zig" }) |path| {
+    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/mouselook.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig", "src/client/enginemodel.zig", "src/client/thirdcam.zig", "src/client/feel.zig", "src/client/hitfeedback.zig", "src/client/aimreplay.zig" }) |path| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(path),
             .target = b.graph.host,
             .optimize = .debug,
+            .imports = &.{.{ .name = "shared", .module = shared_mod }},
         }) });
 
         test_input.dependOn(&b.addRunArtifact(tests).step);
@@ -275,10 +274,13 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
 const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" };
 
-fn packMode(b: *std.Build, default: bool) []const u8 {
-    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse default;
+fn packMode(b: *std.Build, release: bool) []const u8 {
+    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
+    const small = b.option(bool, "small", "Compress assets as far as possible, which takes minutes (default: only with -Drelease-number)") orelse release;
 
-    return if (pack) "pack" else "loose";
+    if (!pack) return "loose";
+
+    return if (small) "small" else "pack";
 }
 
 fn assetTool(b: *std.Build) *std.Build.Step.Run {
@@ -294,21 +296,51 @@ fn assetTool(b: *std.Build) *std.Build.Step.Run {
     return b.addRunArtifact(tool);
 }
 
-fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8) std.Build.LazyPath {
+fn assetPython(b: *std.Build) []const u8 {
+    return b.option([]const u8, "python", "Python 3 for map lighting and Android textures") orelse "python3";
+}
+
+fn installAssets(b: *std.Build, step: *std.Build.Step, source: std.Build.LazyPath, subdir: []const u8) void {
+    const clean = assetTool(b);
+    clean.addArg("clean");
+    clean.addDirectoryArg(b.graph.path(.install_prefix, subdir));
+    clean.has_side_effects = true;
+    // Preserve the previous installation if generating or packing assets fails.
+    source.addStepDependencies(&clean.step);
+
+    const install = b.addInstallDirectory(.{
+        .source_dir = source,
+        .install_dir = .prefix,
+        .install_subdir = subdir,
+    });
+    install.step.dependOn(&clean.step);
+    step.dependOn(&install.step);
+}
+
+fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]const u8) std.Build.LazyPath {
     const staged = b.addWriteFiles();
 
     for (game_assets) |name| {
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
     }
 
+    if (python) |interpreter| {
+        const bake = b.addSystemCommand(&.{interpreter});
+        bake.addFileArg(b.path("tools/lighting.py"));
+        bake.addArgs(&.{ "--zig", b.graph.zig_exe, "--output" });
+        bake.has_side_effects = true;
+        _ = staged.addCopyDirectory(bake.addOutputDirectoryArg("lighting"), ".", .{});
+    }
+
     const run = assetTool(b);
     var source = staged.getDirectory();
 
     if (std.mem.eql(u8, platform, "android")) {
-        const python = b.option([]const u8, "python", "Python 3 with etcpak, Pillow and numpy, used to generate the Android .etc textures") orelse "python3";
-        const generate = b.addSystemCommand(&.{python});
+        const generate = b.addSystemCommand(&.{python.?});
 
         generate.addFileArg(b.path("tools/etcgen.py"));
+        generate.addFileInput(b.path("tools/etcgen.json"));
+        generate.addFileInput(b.path("tools/blender/suburb/ground.py"));
         generate.addDirectoryArg(staged.getDirectory());
 
         const generated = generate.addOutputDirectoryArg("etc");
@@ -377,7 +409,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
         .platform = .android,
         .android_ndk = ndk,
         .android_api_version = @as([]const u8, "24"),
-        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DGRAPHICS_API_OPENGL_ES3"),
+        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1 -DGRAPHICS_API_OPENGL_ES3"),
     });
 
     const headers = [_][]const u8{ "raylib", "rlgl", "raymath" };
@@ -456,7 +488,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, release_number != 0), assetPython(b)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
     pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
 

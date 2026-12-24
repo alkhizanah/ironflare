@@ -1,11 +1,26 @@
 #!/usr/bin/env bash
 set -eu
 
-prefix=${1:-zig-out}
-out=src/client/assets/pvs
-maps=(desert islands alpine coast construction japan forest racing lab scifi forest_race
-      desert_race islands_race alpine_race coast_race construction_race japan_race highway_race lab_race)
+root=$(cd "$(dirname "$0")/.." && pwd)
+prefix=${1:-"$root/zig-out"}
+out="$root/src/client/assets/pvs"
+maps=(desert islands alpine construction japan forest forest_race desert_race)
+if [ "$#" -gt 1 ]; then
+    maps=("${@:2}")
+fi
 
+stage=$(mktemp -d "${TMPDIR:-$HOME/ssd/tmp}/ironflare-pvs.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+export DF_MUTE=1 DF_HIDDEN=1 DF_TEST=1 DF_WIN=640x360
 for map in "${maps[@]}"; do
-    DF_MAP="$map" DF_MUTE=1 DF_PVSGEN="$out" "$prefix/bin/ironflare"
+    DF_MAP="$map" DF_PVSGEN="$stage" nice -n 19 "$root/tools/gamelock.sh" "$prefix/bin/ironflare"
+    test -s "$stage/$map.bin"
+
+    # World and per-instance visibility have separate layout fingerprints.
+    if [[ $map == japan || $map == desert || $map == islands || -f "$out/$map.props" ]]; then
+        DF_MAP="$map" DF_SEENGEN="$stage" nice -n 19 "$root/tools/gamelock.sh" "$prefix/bin/ironflare"
+        test -s "$stage/$map.props"
+    fi
 done
+
+cp "$stage"/* "$out/"

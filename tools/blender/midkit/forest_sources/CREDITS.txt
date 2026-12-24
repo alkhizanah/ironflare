@@ -1,0 +1,30 @@
+Photographic sources for forest_surfaces.py, all CC0 1.0 from Poly Haven (https://polyhaven.com):
+wood_trunk_wall: https://polyhaven.com/a/wood_trunk_wall
+weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks
+dark_planks: https://polyhaven.com/a/dark_planks
+old_planks_02: https://polyhaven.com/a/old_planks_02
+roof_slates_02: https://polyhaven.com/a/roof_slates_02
+bark_brown_02: https://polyhaven.com/a/bark_brown_02
+rock_boulder_dry: https://polyhaven.com/a/rock_boulder_dry
+mossy_rock: https://polyhaven.com/a/mossy_rock
+castle_wall_slates: https://polyhaven.com/a/castle_wall_slates
+
+Photographic sources for forest_plates.py (the 2048x1024 atlas), all CC0 1.0.
+From Poly Haven (https://polyhaven.com):
+bark_brown_01: https://polyhaven.com/a/bark_brown_01
+bark_brown_02: https://polyhaven.com/a/bark_brown_02
+rough_wood: https://polyhaven.com/a/rough_wood
+dark_planks: https://polyhaven.com/a/dark_planks
+weathered_brown_planks: https://polyhaven.com/a/weathered_brown_planks
+weathered_planks: https://polyhaven.com/a/weathered_planks
+old_planks_02: https://polyhaven.com/a/old_planks_02
+roof_slates_02: https://polyhaven.com/a/roof_slates_02
+rock_boulder_dry: https://polyhaven.com/a/rock_boulder_dry
+rock_boulder_cracked: https://polyhaven.com/a/rock_boulder_cracked
+mossy_rock: https://polyhaven.com/a/mossy_rock
+moss_wood: https://polyhaven.com/a/moss_wood
+castle_wall_slates: https://polyhaven.com/a/castle_wall_slates
+rusty_metal_02: https://polyhaven.com/a/rusty_metal_02
+green_metal_rust: https://polyhaven.com/a/green_metal_rust
+From ambientCG (https://ambientcg.com):
+tree_end_005.jpg: TreeEnd005, https://ambientcg.com/view?id=TreeEnd005

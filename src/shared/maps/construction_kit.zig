@@ -58,6 +58,7 @@ pub const K = enum {
     city_office,
     city_slab,
     city_prewar,
+    sand,
 };
 
 pub const kit = api.Kit(K);
@@ -120,6 +121,7 @@ pub const table = [_]api.Info{
     .{ .file = "construction/city_office.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.490, 0.000, -5.490 }, .max = .{ 5.490, 44.000, 5.490 } },
     .{ .file = "construction/city_slab.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -8.310, 0.000, -6.233 }, .max = .{ 8.310, 52.000, 6.233 } },
     .{ .file = "construction/city_prewar.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -7.793, 0.000, -5.845 }, .max = .{ 7.793, 40.000, 5.845 } },
+    .{ .file = "construction/sand.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.700, 0.000, -1.610 }, .max = .{ 1.710, 1.600, 1.650 } },
 };
 
 pub const buildings = [_]api.Building{

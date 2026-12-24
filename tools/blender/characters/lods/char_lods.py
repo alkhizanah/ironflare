@@ -80,6 +80,29 @@ if mask_only:
         tex.image = image
         material.node_tree.nodes.active = tex
 
+albedo_cards = os.environ.get("ALBEDO_CARDS") == "1" and not mask_only
+
+if albedo_cards:
+    sc.render.engine = "BLENDER_EEVEE"
+
+    for material in body.data.materials:
+        nt = material.node_tree
+        shader = next((node for node in nt.nodes if node.type == "BSDF_PRINCIPLED"), None)
+        out = next((node for node in nt.nodes if node.type == "OUTPUT_MATERIAL"), None)
+
+        if shader is None or out is None:
+            continue
+
+        glow = nt.nodes.new("ShaderNodeEmission")
+        source = shader.inputs["Base Color"]
+
+        if source.links:
+            nt.links.new(source.links[0].from_socket, glow.inputs["Color"])
+        else:
+            glow.inputs["Color"].default_value = source.default_value
+
+        nt.links.new(glow.outputs["Emission"], out.inputs["Surface"])
+
 for k in range(8):
     aim(360 * k / 8, 0.0, (0, 0, 1.0))
     sc.render.filepath = os.path.join(card, f"f{k}.png")
@@ -88,6 +111,8 @@ for k in range(8):
 if mask_only or os.environ.get("CARDS_ONLY") == "1":
     print("RENDERED", NAME)
     sys.exit(0)
+
+sc.render.engine = "BLENDER_WORKBENCH"
 
 if os.environ.get("POSES", "1") == "1":
     sh.light = "STUDIO"

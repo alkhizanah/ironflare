@@ -84,9 +84,16 @@ const forest_camp = [_]Spot{
     .{ .distance = 156, .lateral = 3.6, .kind = .barrel, .side = 1, .clear = 100 },
 };
 
+const frontier_road = [_]Spot{
+    .{ .distance = 306, .lateral = 4, .kind = .barrel, .side = 1, .clear = 85 },
+    .{ .distance = 468, .lateral = 4, .kind = .jump, .clear = 110 },
+    .{ .distance = 840, .lateral = 4, .kind = .jump, .clear = 110 },
+};
+
 pub fn spots(map: terrain.Map) []const Spot {
     return switch (map) {
         .forest_race => &forest_camp,
+        .desert_race => &frontier_road,
         else => &.{},
     };
 }

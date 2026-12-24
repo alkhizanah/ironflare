@@ -47,7 +47,7 @@ fn blockUse(i: usize, j: usize) Use {
 
 pub const def: api.Def = .{
     .name = "Suburb",
-    .note = "Shop streets, blossoms and alleys",
+    .note = "Shop streets and blossoms",
     .tint = .{ 226, 150, 170 },
     .ready = true,
     .half = api.arena_half + api.arena_rim,
@@ -56,13 +56,18 @@ pub const def: api.Def = .{
     .height = height,
     .ground = ground,
     .water = pondWater,
-    .sea = .{ .offshore = pondDepth, .pond = true },
+    .sea = .{ .level = -0.008, .offshore = pondDepth, .pond = true },
     .layers = true,
+    .street_macro = 0.07,
+    .street_contrast = 2.1,
+    .deco_layer = padLayer,
+    .deco_color = padColor,
     .build = build,
     .spots = pinned,
     .props = &k.table,
     .palette = .{
-        .sun_dir = .{ 0.52, 0.62, 0.58 },
+        .sun_dir = .{ 0.5721, 0.55, 0.8202 },
+        .sun_elevation = 0.43,
         .sun_tint = .{ 1.13, 1.04, 0.94 },
         .grade_tint = .{ 1.02, 1.0, 0.99 },
         .grade_sat = 1.08,
@@ -73,9 +78,9 @@ pub const def: api.Def = .{
         .shade_tint = .{ 1.0, 0.99, 1.03 },
         .zenith = .{ 0.14, 0.36, 0.68 },
         .ao = 0.62,
-        .sun_light = .{ 0.87, 0.78, 0.69 },
-        .sky_fill = .{ 0.66, 0.70, 0.75 },
-        .ground_fill = .{ 0.62, 0.60, 0.55 },
+        .sun_light = .{ 1.0, 0.875, 0.73 },
+        .sky_fill = .{ 0.50, 0.55, 0.73 },
+        .ground_fill = .{ 0.52, 0.46, 0.42 },
         .haze = 0.52,
         .fog_start = 33,
         .cloud_horizon = 0.21,
@@ -111,6 +116,8 @@ fn hash(x: f32, z: f32) f32 {
 }
 
 fn height(x: f32, z: f32) f32 {
+    const depth = pondDepth(x, z);
+    if (depth > 0) return -0.64 * t.smooth(0, 2.7, depth);
     const e = @max(@abs(x), @abs(z));
     const rim = t.smooth(t.play + 3, t.half, e);
 
@@ -128,7 +135,7 @@ fn near(v: f32, lines: []const Line) ?Line {
 fn sidewalk(l: Line) f32 {
     return switch (l.kind) {
         .main => 3,
-        .secondary => 1.6,
+        .secondary => 2.0,
         else => 0,
     };
 }
@@ -137,15 +144,199 @@ fn mix(a: [3]f32, c: [3]f32, f: f32) [3]f32 {
     return api.mix3(a, c, f);
 }
 
+pub var noon = true;
+
+fn hour(day: [3]f32, other: [3]f32) [3]f32 {
+    return if (noon) day else other;
+}
+
+const sun_flat = [2]f32{ 0.5721, 0.8202 };
+const sun_reach: f32 = 2.18;
+
+const Canopy = struct { x: f32, z: f32, s: f32, petals: bool };
+
+const plot: f32 = 12;
+const plots = 18;
+var canopies: [320]Canopy = undefined;
+var canopy_n: usize = 0;
+var plot_list: [plots * plots][10]u16 = undefined;
+var plot_n: [plots * plots]u8 = @splat(0);
+
+fn plotAt(v: f32) usize {
+    return @intFromFloat(std.math.clamp(@floor(v / plot + plots / 2), 0, plots - 1));
+}
+
+fn remember(e: K, x: f32, z: f32, s: f32) void {
+    if (canopy_n == canopies.len or (e != .cherry and e != .maple and e != .tree)) return;
+
+    canopies[canopy_n] = .{ .x = x, .z = z, .s = s, .petals = e == .cherry };
+
+    const reach = 13 * s;
+    const px = x - sun_flat[0] * 6 * s;
+    const pz = z - sun_flat[1] * 6 * s;
+
+    for (plotAt(pz - reach)..plotAt(pz + reach) + 1) |j| {
+        for (plotAt(px - reach)..plotAt(px + reach) + 1) |i| {
+            const at = j * plots + i;
+
+            if (plot_n[at] == plot_list[at].len) continue;
+
+            plot_list[at][plot_n[at]] = @intCast(canopy_n);
+            plot_n[at] += 1;
+        }
+    }
+
+    canopy_n += 1;
+}
+
+fn leaves(x: f32, z: f32) f32 {
+    const wide = t.fbm(x * 0.8 + 3, z * 0.8 - 9);
+    const fine = t.fbm(x * 2.3 - 5, z * 2.3 + 8);
+
+    return 0.45 * wide + 0.55 * fine;
+}
+
+fn sprays(x: f32, z: f32) f32 {
+    return 0.6 * t.fbm(x * 0.55 + 21, z * 0.55 - 14) + 0.4 * t.fbm(x * 1.7 - 5, z * 1.7 + 8);
+}
+
+fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
+    const at = plotAt(z) * plots + plotAt(x);
+    var dense: f32 = 0;
+    var fallen: f32 = 0;
+
+    for (plot_list[at][0..plot_n[at]]) |k_at| {
+        const c = canopies[k_at];
+        const dx = x - c.x;
+        const dz = z - c.z;
+        const along = -(dx * sun_flat[0] + dz * sun_flat[1]) - 4.2 * c.s * sun_reach;
+        const across = dx * sun_flat[1] - dz * sun_flat[0];
+
+        dense = @max(dense, 1.6 - std.math.hypot(along / (4.9 * c.s), across / (2.6 * c.s)));
+
+        if (c.petals) fallen = @max(fallen, 1 - std.math.hypot(dx + 0.9 * c.s, dz + 0.8 * c.s) / (4.6 * c.s));
+    }
+
+    var out = [3]f32{ @floatFromInt(raw[0]), @floatFromInt(raw[1]), @floatFromInt(raw[2]) };
+    const lum = (out[0] * 0.2126 + out[1] * 0.7152 + out[2] * 0.0722) / 255;
+    const green = out[1] > out[0] * 0.98 and out[1] > out[2] * 1.2;
+
+    if (dense > 0) {
+        const leaf = leaves(x, z);
+        const inner = t.smooth(0.42, 0.62, dense);
+        const lit = t.smooth(0.54, 0.585, sprays(x, z)) * inner;
+        const dim = t.smooth(0.0, 0.03, dense * 0.42 + 0.31 - leaf) * (1 - inner);
+        var k_shade = 1 + @as(f32, if (green) 0.2 else 0.36) * lit - 0.42 * dim;
+
+        if (!green and lum > 0.385) k_shade = @max(k_shade, 0.395 / lum);
+        if (!green and lum <= 0.385) k_shade = @min(k_shade, 0.38 / lum);
+
+        for (&out) |*v| v.* *= k_shade;
+        if (green and lit > 0) out[2] *= 1 - 0.12 * lit;
+    }
+
+    if (fallen > 0) {
+        const petal = hash(@floor(x / 0.25) * 1.7 + 0.3, @floor(z / 0.25) * 2.3 - 0.7);
+
+        if (petal < 0.1 * fallen) out = mix(out, .{ 232, 184, 194 }, if (green) 0.3 else 0.42);
+    }
+
+    return .{ @intFromFloat(std.math.clamp(out[0], 0, 255)), @intFromFloat(std.math.clamp(out[1], 0, 255)), @intFromFloat(std.math.clamp(out[2], 0, 255)) };
+}
+
+const Crown = struct { dome: f32 = 0, light: f32 = 0.34, tone: f32 = 0.2 };
+
+fn crownAt(x: f32, z: f32) Crown {
+    const wide: f32 = 3.7;
+    const cx = @floor(x / wide);
+    const cz = @floor(z / wide);
+    const ragged = 1 + 1.1 * (leaves(x, z) - 0.5);
+    const tufts = leaves(x + 0.3 * sun_flat[0], z + 0.3 * sun_flat[1]) - leaves(x - 0.3 * sun_flat[0], z - 0.3 * sun_flat[1]);
+    var top: f32 = 0;
+    var best: Crown = .{};
+    var i: f32 = -1;
+
+    while (i <= 1) : (i += 1) {
+        var j: f32 = -1;
+
+        while (j <= 1) : (j += 1) {
+            const pick_at = hash(cx + i + 211, cz + j - 97);
+
+            if (pick_at < 0.1) continue;
+
+            const at_x = (cx + i + 0.15 + 0.7 * hash(cx + i, cz + j)) * wide;
+            const at_z = (cz + j + 0.15 + 0.7 * hash(cz + j + 31, cx + i - 17)) * wide;
+            const reach = wide * (0.42 + 0.34 * hash(cx + i + 71, cz + j + 5));
+            const dx = (x - at_x) / reach;
+            const dz = (z - at_z) / reach;
+            const crown = 1 - (dx * dx + dz * dz) * ragged;
+
+            if (crown <= 0) continue;
+
+            const dome = @sqrt(crown);
+            const lift = dome * reach + pick_at * 0.9;
+
+            if (lift <= top) continue;
+
+            top = lift;
+            best = .{
+                .dome = dome,
+                .light = std.math.clamp(0.4 + 0.5 * dome + 0.72 * (dx * sun_flat[0] + dz * sun_flat[1]) - 1.9 * tufts, 0.24, 1.5),
+                .tone = hash(cx + i - 41, cz + j + 63),
+            };
+        }
+    }
+
+    return best;
+}
+
+fn clearing(x: f32, z: f32) f32 {
+    const grove = t.fbm(x * 0.045 + 41, z * 0.045 + 7);
+    const hollow = 0.5 - t.fbm(x * 0.03, z * 0.03);
+
+    return 1 - t.smooth(0.56, 0.61, grove + 0.45 * hollow + 0.05 * (leaves(x, z) - 0.5));
+}
+
+fn woods(x: f32, z: f32, meadow: [3]f32, l: f32) api.Rgb {
+    const crown = crownAt(x, z);
+    const open = clearing(x, z);
+    const leaf = mix(.{ 44, 61, 23 }, .{ 68, 84, 30 }, crown.tone);
+    const warm = t.smooth(0.9, 1.6, crown.light);
+    const lit = mix(leaf, .{ 80, 90, 36 }, warm * 0.6);
+    const swell = t.fbm(x * 0.09 - 12, z * 0.09 + 27);
+    const sward = mix(meadow, .{ 91, 96, 43 }, t.smooth(0.42, 0.6, swell) * 0.55);
+    const tuft = 0.9 + 0.2 * leaves(x, z);
+
+    return api.shade(mix(lit, sward, open), l * (crown.light + (tuft - crown.light) * open));
+}
+
 fn ground(x: f32, z: f32) api.Rgb {
+    const raw = surface(x, z);
+
+    return if (noon and canopy_n > 0) dappled(raw, x, z) else raw;
+}
+
+fn surface(x: f32, z: f32) api.Rgb {
     const l = api.light(x, z);
     const e = @max(@abs(x), @abs(z));
     const n = t.fbm(x * 0.07 + 5, z * 0.07 - 3);
 
-    if (e > edge) return api.shade(mix(.{ 96, 120, 79 }, .{ 120, 135, 95 }, n), l);
+    if (e > edge) {
+        const dry = t.smooth(0.45, 0.7, t.fbm(x * 0.025 + 13, z * 0.025 - 8));
+        const meadow = mix(hour(.{ 44, 61, 24 }, .{ 92, 114, 76 }), hour(.{ 60, 70, 29 }, .{ 116, 128, 90 }), n);
+
+        const field = mix(meadow, hour(.{ 78, 78, 40 }, .{ 138, 134, 98 }), dry * @as(f32, if (noon) 0.3 else 0.7));
+
+        return if (noon) woods(x, z, field, l) else api.shade(field, l);
+    }
 
     const sx = near(x, &xs);
-    const sz = near(z, &zs);
+    const under = if (sx) |s| @abs(x - s.at) <= s.hw - sidewalk(s) else false;
+    const sz: ?Line = if (near(z, &zs)) |s| blk: {
+        const over = if (sx) |o| rank(o.kind) > rank(s.kind) or (under and @abs(z - s.at) > s.hw - sidewalk(s)) else false;
+
+        break :blk if (over) null else s;
+    } else null;
 
     if (sz) |s| {
         const cross = @abs(z - s.at);
@@ -166,12 +357,43 @@ fn ground(x: f32, z: f32) api.Rgb {
     const i = cell(x, &xs);
     const j = cell(z, &zs);
 
-    return switch (blockUse(i, j)) {
+    const use = blockUse(i, j);
+
+    if (use != .row) {
+        if (fronting(x, z, i, j)) |d| {
+            if (d < 1.3) return forecourt(x, z, d, l);
+        }
+    }
+
+    return switch (use) {
         .park => parkGround(x, z, l),
-        .parking => api.shade(mix(.{ 112, 140, 80 }, .{ 128, 118, 92 }, t.smooth(0.4, 0.6, t.fbm(x * 0.08, z * 0.08))), l),
+        .parking => api.shade(mix(hour(.{ 47, 65, 15 }, .{ 104, 122, 80 }), hour(.{ 108, 96, 76 }, .{ 132, 120, 98 }), t.smooth(0.45, 0.7, t.fbm(x * 0.08, z * 0.08))), l),
         .lot => yard(x, z, l, n),
-        .row => yard(x, z, l, n),
+        .row => if (fronting(x, z, i, j)) |d| forecourt(x, z, d, l) else yard(x, z, l, n),
     };
+}
+
+const front_depth: f32 = 4.6;
+
+fn fronting(x: f32, z: f32, i: usize, j: usize) ?f32 {
+    var d: f32 = 1e9;
+
+    if (xs[i].kind != .edge) d = @min(d, x - (xs[i].at + xs[i].hw));
+    if (xs[i + 1].kind != .edge) d = @min(d, xs[i + 1].at - xs[i + 1].hw - x);
+    if (zs[j].kind != .edge) d = @min(d, z - (zs[j].at + zs[j].hw));
+    if (zs[j + 1].kind != .edge) d = @min(d, zs[j + 1].at - zs[j + 1].hw - z);
+
+    return if (d < front_depth) d else null;
+}
+
+fn forecourt(x: f32, z: f32, d: f32, l: f32) api.Rgb {
+    const stain = t.fbm(x * 0.35 + 7, z * 0.35 - 2);
+    const tile = hash(@floor(x / 1.8), @floor(z / 1.8));
+    const worn = mix(hour(.{ 117, 106, 95 }, .{ 146, 143, 134 }), hour(.{ 107, 98, 88 }, .{ 128, 126, 119 }), stain * 0.8 + tile * 0.25);
+    const moss = t.smooth(0.62, 0.8, t.fbm(x * 0.5 - 3, z * 0.5 + 9)) * t.smooth(2.6, front_depth, d);
+    const lip = 1 - t.smooth(0.0, 0.45, d);
+
+    return api.shade(mix(mix(worn, hour(.{ 84, 94, 62 }, .{ 112, 118, 96 }), moss * 0.55), hour(.{ 113, 105, 96 }, .{ 158, 156, 150 }), lip * 0.5), l);
 }
 
 const park_x0: f32 = -side_at + 4.5;
@@ -233,13 +455,16 @@ fn pathDist(x: f32, z: f32) f32 {
 fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const stripe = @mod(@floor(z / 4), 2);
     const n = t.fbm(x * 0.6 + 3, z * 0.6 - 7);
-    const lawn = mix(.{ 77, 106, 80 }, .{ 131, 141, 89 }, n * 0.80 + stripe * 0.20);
-    const gravel = mix(.{ 185, 167, 139 }, .{ 146, 133, 114 }, n);
-    const shore = mix(.{ 131, 133, 103 }, .{ 91, 101, 87 }, t.fbm(x * 0.9 - 4, z * 0.9 + 2));
+    const lawn = mix(hour(.{ 41, 61, 14 }, .{ 77, 106, 80 }), hour(.{ 69, 79, 21 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
+    const gravel = mix(hour(.{ 146, 136, 122 }, .{ 185, 167, 139 }), hour(.{ 118, 110, 99 }, .{ 146, 133, 114 }), n);
+    const shore = mix(hour(.{ 100, 106, 68 }, .{ 131, 133, 103 }), hour(.{ 74, 86, 56 }, .{ 91, 101, 87 }), t.fbm(x * 0.9 - 4, z * 0.9 + 2));
     const rim = 1.0 + (t.fbm(x * 1.7, z * 1.7) - 0.5) * 0.25;
     const on_path = 1 - t.smooth(rim - 0.1, rim + 0.1, pathDist(x, z));
-    const on_shore = t.smooth(-1.2, -0.8, pondDepth(x, z) + (n - 0.5) * 0.4);
-    const c = mix(mix(lawn, gravel, on_path), shore, on_shore);
+    const depth = pondDepth(x, z);
+    const on_shore = t.smooth(-1.2, -0.8, depth + (n - 0.5) * 0.4);
+    const silt = mix(.{ 124, 110, 83 }, .{ 81, 74, 63 }, n);
+    const bank = mix(shore, silt, t.smooth(-0.26, 0.58, depth + (n - 0.5) * 0.5));
+    const c = mix(mix(lawn, gravel, on_path), bank, on_shore);
 
     return api.shade(c, l);
 }
@@ -258,31 +483,76 @@ fn paver(along: f32, inward: f32, l: f32) api.Rgb {
     // Contrasting curb stones follow the street through the shop entrances.
     const bay = @floor((along + 1.2) / 4.8);
     const c = hash(bay, @floor(inward * 1.6));
-    const stone = mix(.{ 155, 148, 132 }, .{ 185, 170, 146 }, c);
-    const edge_stone = mix(.{ 182, 162, 125 }, .{ 195, 182, 149 }, c);
-    const walked = t.smooth(0.4, 1.1, inward);
-    return api.shade(mix(edge_stone, stone, walked), l);
+    const grime = t.fbm(along * 0.21 + 4, inward * 0.9 - 6);
+    const stone = mix(hour(.{ 125, 113, 102 }, .{ 170, 156, 134 }), hour(.{ 113, 103, 93 }, .{ 158, 146, 128 }), c * 0.6 + grime * 0.5);
+    const curb = mix(hour(.{ 137, 127, 116 }, .{ 176, 174, 166 }), hour(.{ 124, 115, 106 }, .{ 160, 158, 151 }), c);
+    const walked = t.smooth(0.3, 0.75, inward);
+
+    return api.shade(mix(curb, stone, walked), l);
 }
 
 fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
     const n = t.fbm(along * 0.1 - 2, cross * 0.17 + 8);
-    const wheel = 1 - t.smooth(0.35, 1.2, @abs(@mod(cross, 3.2) - 1.62));
     const apron = 1 - t.smooth(0.2, 1.12, curb - cross);
-    if (kind == .alley) {
-        const base = mix(.{ 151, 142, 125 }, .{ 116, 116, 105 }, n);
-        return api.shade(mix(base, .{ 97, 104, 101 }, apron * 0.55), l);
+    if (kind == .alley and !noon) {
+        const base = mix(hour(.{ 124, 117, 107 }, .{ 151, 142, 125 }), hour(.{ 114, 108, 99 }, .{ 116, 116, 105 }), n);
+        return api.shade(mix(base, hour(.{ 84, 84, 81 }, .{ 97, 104, 101 }), apron * 0.55), l);
     }
 
-    const tar = mix(.{ 77, 82, 83 }, .{ 97, 97, 91 }, n);
-    const rolled = mix(tar, .{ 64, 70, 74 }, wheel * 0.72);
-    return api.shade(mix(rolled, .{ 106, 104, 92 }, apron * 0.78), l);
+    // Match the avenue's paired five-metre lanes and the single lanes
+    // on side streets. Keep the wheel paths distinct under the baked mips.
+    const lane_width = std.math.clamp(curb, 2.5, 5);
+    const lane = @mod(cross, lane_width);
+    const drift = (n - 0.5) * 0.52;
+    const track = @abs(@abs(lane - lane_width * 0.5 + drift) - 0.83);
+    const wheel = 1 - t.smooth(0.09, 0.64, track);
+    const joint = 1 - t.smooth(0.035, 0.18, @min(lane, lane_width - lane));
+    const tar = mix(hour(.{ 48, 46, 47 }, .{ 50, 51, 47 }), hour(.{ 57, 55, 55 }, .{ 62, 63, 55 }), n);
+    const rolled = mix(tar, hour(.{ 39, 38, 39 }, .{ 42, 43, 40 }), wheel * (0.8 - 0.35 * n));
+    const inset = curb - cross;
+    const chipped = t.fbm(along * 0.9 + 3, cross * 0.4 - 7);
+    const worn = 1 - t.smooth(0.18, 0.34 + 0.5 * chipped, inset);
+    const gutter = 1 - t.smooth(0.06, 0.2, inset);
+    const kerbed = mix(mix(rolled, hour(.{ 60, 58, 56 }, .{ 68, 67, 59 }), worn * 0.62), hour(.{ 33, 32, 33 }, .{ 37, 37, 35 }), gutter * 0.7);
+
+    return api.shade(kerbed, l * (1 - joint * 0.16));
 }
 
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
-    const g = t.smooth(0.45, 0.62, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
-    const dirt = mix(.{ 160, 150, 132 }, .{ 146, 136, 118 }, n);
+    const g = t.smooth(0.3, 0.46, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
+    const dirt = mix(hour(.{ 97, 93, 87 }, .{ 150, 138, 118 }), hour(.{ 84, 81, 75 }, .{ 128, 118, 100 }), n);
+    const lawn = mix(hour(.{ 44, 63, 14 }, .{ 98, 118, 78 }), hour(.{ 68, 78, 21 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
 
-    return api.shade(mix(dirt, .{ 112, 138, 82 }, g * 0.8), l);
+    return api.shade(mix(dirt, lawn, g * 0.96), l);
+}
+
+fn padLayer(st: wd.Structure) ?u8 {
+    return switch (st.tone) {
+        .blob, .blob_soft, .tarmac => 11,
+        .f_floor => if (st.max.y - st.min.y > 0.1) 1 else if (noon) 5 else null,
+        .f_grey => 1,
+        else => null,
+    };
+}
+
+fn padColor(st: wd.Structure) ?api.Rgb {
+    if (st.max.y - st.min.y > 0.1) {
+        return switch (st.tone) {
+            .f_floor => if (noon) .{ 156, 149, 139 } else .{ 190, 187, 181 },
+            .concrete => if (noon) .{ 146, 139, 130 } else .{ 172, 169, 163 },
+            .f_grey => if (noon) .{ 142, 135, 126 } else .{ 168, 165, 159 },
+            else => null,
+        };
+    }
+
+    return switch (st.tone) {
+        .mud => if (noon) .{ 100, 80, 61 } else .{ 126, 108, 87 },
+        .tarmac => if (noon) .{ 17, 20, 22 } else .{ 20, 28, 33 },
+        .f_grey_dark => .{ 88, 87, 84 },
+        .f_floor => if (noon) .{ 109, 99, 89 } else .{ 116, 112, 104 },
+        .concrete => if (noon) .{ 112, 107, 98 } else .{ 142, 139, 131 },
+        else => null,
+    };
 }
 
 fn place(b: *Builder, e: K, x: f32, z: f32, yaw: f32, scale: f32) void {
@@ -322,6 +592,7 @@ fn thin(x: f32, z: f32) bool {
 }
 
 fn grow(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    remember(e, x, z, s);
     b.put(kit.of(e), x, z, yaw, s);
 }
 
@@ -428,7 +699,7 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     } else if (r < 0.26) {
         if (!bare) put(b, .board, p[0], p[1], yaw);
     } else if (r < 0.3) {
-        if (!bare) put(b, .bin, p[0], p[1], yaw);
+        if (!bare) put(b, if (p[0] > 0 and p[1] > 0) .crate else .bin, p[0], p[1], yaw);
     } else if (r < 0.42) {
         const sh = local(s, along, front + 0.3);
 
@@ -457,6 +728,192 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
 
         putY(b, .ac, ap[0], if (b.rng.next() < 0.5) 0 else 3.4, ap[1], yaw);
     }
+}
+
+fn roll(x: f32, z: f32, n: f32) f32 {
+    return hash(x * 1.37 + n * 17.1, z * 0.91 - n * 5.3);
+}
+
+fn faceOut(e: K) f32 {
+    var m: f32 = 0;
+
+    for (k.solids[@backingInt(e)]) |q| {
+        if (q[4] < 1) m = @max(m, q[3]);
+    }
+
+    return -2 + m;
+}
+
+fn slab(b: *Builder, s: Side, a0: f32, a1: f32, o0: f32, o1: f32, y0: f32, y1: f32, tone: api.Tone) void {
+    const p = local(s, a0, o0);
+    const q = local(s, a1, o1);
+
+    b.deco(vec(@min(p[0], q[0]), y0, @min(p[1], q[1])), vec(@max(p[0], q[0]), y1, @max(p[1], q[1])), tone);
+}
+
+fn shadeUnder(b: *Builder, x: f32, z: f32, rx: f32, rz: f32) void {
+    b.deco(vec(x - rx, 0.006, z - rz), vec(x + rx, 0.016, z + rz), .blob);
+}
+
+fn stack(b: *Builder, x: f32, z: f32, yaw: f32, n: usize) void {
+    put(b, .crate, x, z, yaw);
+
+    if (n > 1) putY(b, .crate, x, 0.36, z, yaw + 0.3);
+    if (n > 2) put(b, .crate, x + @cos(yaw) * 0.55, z - @sin(yaw) * 0.55, yaw - 0.2);
+
+    shadeUnder(b, x, z, 0.7, 0.7);
+}
+
+fn signed(b: *const Builder, x: f32, z: f32) bool {
+    for (b.placed.items) |q| {
+        if (q.kind == kit.of(.kanji) and @abs(q.pos.x - x) < 0.3 and @abs(q.pos.z - z) < 0.3) return true;
+    }
+
+    return false;
+}
+
+fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
+    const c = local(s, mid, 0);
+
+    if (underBridge(c[0], c[1])) return;
+
+    const h = wallHeight(e);
+    const w = width(e);
+    const f = faceOut(e);
+    const l = mid - w / 2;
+    const r = mid + w / 2;
+    const yaw = s.yaw;
+    const r0 = roll(c[0], c[1], 1);
+    const r1 = roll(c[0], c[1], 2);
+    const r2 = roll(c[0], c[1], 3);
+
+    if (h >= 3) {
+        const pipe = if (r0 < 0.5) l + 0.2 else r - 0.2;
+        const meter = if (r0 < 0.5) l + 0.75 else r - 0.75;
+
+        slab(b, s, pipe - 0.055, pipe + 0.055, f, f + 0.12, 0, h - 0.05, .f_pipe);
+        slab(b, s, l + 0.1, r - 0.1, f, f + 0.035, 2.98, 3.02, .char);
+        slab(b, s, meter - 0.02, meter + 0.02, f, f + 0.035, 1.5, 2.98, .char);
+
+        const mp = local(s, meter, f + 0.2);
+
+        put(b, .meter, mp[0], mp[1], yaw);
+
+        if (r1 < 0.6) {
+            const ax = if (r0 < 0.5) r - 1.0 else l + 1.0;
+            const ap = local(s, ax, f + 0.35);
+
+            putY(b, .ac, ap[0], 3.4, ap[1], yaw);
+        }
+    }
+
+    if (e == .barhut) return;
+
+    const near_l = local(s, l + 0.7, 0.75);
+    const near_r = local(s, r - 0.8, 0.6);
+
+    if (r2 < 0.4) {
+        stack(b, near_l[0], near_l[1], yaw + r1, if (r1 < 0.5) 3 else 2);
+    } else if (r2 < 0.6) {
+        put(b, .bikerack, near_r[0], near_r[1], yaw + hp);
+        shadeUnder(b, near_r[0], near_r[1], 1.0, 1.0);
+    } else if (r2 < 0.75) {
+        put(b, .board, near_r[0], near_r[1], yaw);
+    } else if (home(e)) {
+        const vp = local(s, r - 0.9, 0.55);
+        const pp = local(s, l + 0.8, 0.5);
+
+        if (r1 < 0.55) {
+            put(b, .vending, vp[0], vp[1], yaw);
+            shadeUnder(b, vp[0], vp[1], 0.95, 0.95);
+        }
+
+        put(b, .potted, pp[0], pp[1], r0 * 6);
+        shadeUnder(b, pp[0], pp[1], 0.9, 0.9);
+    }
+
+    if (shopfront(e) and e != .shop2 and e != .corner and r1 < 0.5) {
+        const np = local(s, l + 1.4, f + 0.05);
+
+        putY(b, .noren, np[0], 1.55, np[1], yaw);
+    }
+
+    if (home(e) and r0 > 0.5) {
+        const pp = local(s, r - 0.5, 0.45);
+
+        put(b, .potted, pp[0], pp[1], r2 * 6);
+    }
+
+    if ((e == .shop2 or e == .konbini or e == .shop3 or e == .corner) and r0 > 0.45) {
+        const kp = local(s, r - 0.6, 0.15);
+
+        if (!signed(b, kp[0], kp[1])) putY(b, .kanji, kp[0], 3.2, kp[1], yaw + hp);
+    }
+
+    const rh = roofHeight(e);
+
+    if (rh > 0) {
+        const ant = wd.rotPoint(c[0], c[1], yaw, -w / 2 + 1.0 + r1 * (w - 2), -0.6 - 2);
+        const ax = ant[0];
+        const az = ant[1];
+
+        if (r2 > 0.35) {
+            b.deco(vec(ax - 0.3, rh, az - 0.3), vec(ax + 0.3, rh + 0.12, az + 0.3), .f_grey_dark);
+            b.deco(vec(ax - 0.04, rh, az - 0.04), vec(ax + 0.04, rh + 3.2, az + 0.04), .f_metal);
+            b.deco(vec(ax - 0.07, rh + 3.2, az - 0.07), vec(ax + 0.07, rh + 3.5, az + 0.07), .f_grey);
+        } else {
+            b.deco(vec(ax - 0.7, rh, az - 0.7), vec(ax + 0.7, rh + 0.25, az + 0.7), .f_grey_dark);
+            b.deco(vec(ax - 0.55, rh + 0.25, az - 0.55), vec(ax + 0.55, rh + 1.6, az + 0.55), .tank);
+        }
+    }
+}
+
+fn home(e: K) bool {
+    return e == .apartment or e == .tower or e == .parlour;
+}
+
+fn shopfront(e: K) bool {
+    return e == .shop2 or e == .shop3 or e == .wide;
+}
+
+fn edgeLines(b: *Builder, l: Line, along_z: bool) void {
+    const inset = if (l.kind == .alley) l.hw - 0.45 else l.hw - sidewalk(l) - 0.3;
+    const cross = if (along_z) &zs else &xs;
+    var a: f32 = -edge;
+
+    for (cross) |o| {
+        if (o.hw == 0 and o.at > -edge) {
+            edgeRun(b, l, along_z, inset, a, o.at);
+            continue;
+        }
+
+        if (o.hw == 0) continue;
+
+        const stop = o.at - o.hw - 1.0;
+
+        edgeRun(b, l, along_z, inset, a, stop);
+
+        if (rank(o.kind) > rank(l.kind)) {
+            bar(b, l, along_z, stop - 0.5, 0, inset);
+            bar(b, l, along_z, o.at + o.hw + 1.0, -inset, 0);
+        }
+
+        a = o.at + o.hw + 1.0;
+    }
+}
+
+fn edgeRun(b: *Builder, l: Line, along_z: bool, inset: f32, a0: f32, a1: f32) void {
+    if (a1 - a0 < 1) return;
+
+    for ([_]f32{ -1, 1 }) |sd| {
+        const c = l.at + sd * inset;
+
+        if (along_z) paint(b, c - 0.075, a0, c + 0.075, a1, .marking) else paint(b, a0, c - 0.075, a1, c + 0.075, .marking);
+    }
+}
+
+fn bar(b: *Builder, l: Line, along_z: bool, a: f32, o0: f32, o1: f32) void {
+    if (along_z) paint(b, l.at + o0, a, l.at + o1, a + 0.45, .marking) else paint(b, a, l.at + o0, a + 0.45, l.at + o1, .marking);
 }
 
 fn roofHeight(e: K) f32 {
@@ -546,6 +1003,26 @@ fn backWindows(b: *Builder, s: Side, e: K, along: f32) void {
     }
 }
 
+const Later = struct { s: Side, e: K, along: f32 };
+
+var pending: [640]Later = undefined;
+var pending_n: usize = 0;
+
+fn later(s: Side, e: K, along: f32) void {
+    if (pending_n == pending.len) return;
+
+    pending[pending_n] = .{ .s = s, .e = e, .along = along };
+    pending_n += 1;
+}
+
+fn flush(b: *Builder) void {
+    for (pending[0..pending_n]) |q| {
+        if (q.e == .roof) gapExtra(b, q.s, q.along) else dress(b, q.s, q.e, q.along);
+    }
+
+    pending_n = 0;
+}
+
 fn gapDress(b: *Builder, s: Side, along: f32) void {
     for ([_]f32{ -1, 1 }) |sd| {
         const p = local(s, along + sd * 2.15, -1.5);
@@ -562,6 +1039,27 @@ fn gapDress(b: *Builder, s: Side, along: f32) void {
     const q = local(s, along, -3.2);
 
     if (!thin(q[0], q[1])) put(b, .potted, q[0], q[1], 0);
+
+    later(s, .roof, along);
+}
+
+fn gapExtra(b: *Builder, s: Side, along: f32) void {
+    const c = local(s, along, -1.5);
+
+    if (underBridge(c[0], c[1])) return;
+
+    slab(b, s, along - 2.2, along + 2.2, -4.2, 0.3, 0, 0.012, .blob);
+
+    const wb = local(s, along - 1.55, -2.6);
+    const cr = local(s, along + 1.5, -3.6);
+
+    put(b, .wheelie, wb[0], wb[1], s.yaw + hp);
+    stack(b, cr[0], cr[1], s.yaw, 2);
+
+    for ([_]f32{ -1, 1 }) |sd| slab(b, s, along + sd * 2.2 - 0.05, along + sd * 2.2 + 0.05, -3.5, -3.4, 0.2, 5.4, .f_pipe);
+
+    slab(b, s, along - 2.25, along + 2.25, -0.6, -0.58, 4.4, 4.43, .char);
+    slab(b, s, along - 2.25, along + 2.25, -2.1, -2.08, 4.8, 4.83, .char);
 }
 
 fn lineSide(b: *Builder, s: Side, gap: bool) void {
@@ -587,6 +1085,7 @@ fn lineSide(b: *Builder, s: Side, gap: bool) void {
         place(b, e, c[0], c[1], s.yaw, 1);
         rooftop(b, e, c[0], c[1], s.yaw);
         frontage(b, s, e, a + w / 2);
+        later(s, e, a + w / 2);
         a += w;
     }
 
@@ -718,6 +1217,8 @@ fn scatterPlot(b: *Builder, p: Plot, kinds: []const K, want: usize, pad: f32) vo
     var tries: usize = 0;
     const anchor = spot(b, p, 0.9);
 
+    shadeUnder(b, anchor[0], anchor[1], 2.2, 2.2);
+
     while (i < want and tries < want * 16) : (tries += 1) {
         const q = [2]f32{
             std.math.clamp(anchor[0] + jitter(b, 2.4), p.x0 + 0.7, p.x1 - 0.7),
@@ -843,9 +1344,9 @@ fn paths(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
 
-    b.deco(vec(cx - 1.2, 0.004, z0), vec(cx + 1.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - 1.2), vec(cx - 1.2, 0.03, cz + 1.2), .concrete);
-    b.deco(vec(cx + 1.2, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .concrete);
+    b.deco(vec(cx - 1.2, 0.004, z0), vec(cx + 1.2, 0.03, z1), .f_floor);
+    b.deco(vec(x0, 0.004, cz - 1.2), vec(cx - 1.2, 0.03, cz + 1.2), .f_floor);
+    b.deco(vec(cx + 1.2, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .f_floor);
 }
 
 fn edges(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32) void {
@@ -928,6 +1429,24 @@ fn nightMarket(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
 
     lanternString(b, cx - 5.8, cx + 5.8, cz - 3.4);
     lanternString(b, cx - 5.8, cx + 5.8, cz + 3.6);
+    lanternString(b, cx - 5.8, cx + 5.8, cz + 0.1);
+    b.deco(vec(cx - 6.4, 0.006, cz - 6.0), vec(cx + 6.4, 0.02, cz + 6.0), .blob_soft);
+
+    for ([_][3]f32{ .{ -8.6, -7.0, 0.3 }, .{ 7.8, -6.8, 1.2 }, .{ 8.2, 7.6, 2.0 }, .{ -7.4, 8.8, 0.7 }, .{ 0.4, -9.8, 1.6 } }) |q| {
+        stack(b, cx + q[0], cz + q[1], q[2], 3);
+        put(b, .drum, cx + q[0] + 0.9, cz + q[1] + 0.4, 0);
+    }
+
+    for ([_][3]f32{ .{ -5.4, -2.0, 0 }, .{ 5.6, 2.2, pi }, .{ -1.0, 6.4, hp }, .{ 1.2, -6.2, -hp } }) |q| {
+        put(b, .board, cx + q[0], cz + q[1], q[2]);
+        put(b, .potted, cx + q[0] + 0.7, cz + q[1] + 0.5, 0);
+    }
+
+    putY(b, .awning, cx + 3.2, 2.3, cz + 7.2, pi);
+    putY(b, .awning, cx - 4.8, 2.3, cz - 6.6, 0);
+    put(b, .cone, cx - 6.2, cz + 0.4, 0);
+    put(b, .cone, cx - 6.0, cz + 1.1, 0);
+    put(b, .bikerack, x0 + 2.2, cz + 5.0, hp);
 
     put(b, .ramen, cx + 3.2, cz + 8.4, pi);
     put(b, .ramen, cx - 4.8, cz - 8.6, 0);
@@ -961,9 +1480,9 @@ fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, theme: Theme) void 
         if (q != first and q != second) break q;
     } else 0;
 
-    b.deco(vec(cx - lane + 0.2, 0.004, z0), vec(cx + lane - 0.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(cx - lane + 0.2, 0.03, cz + lane - 0.2), .concrete);
-    b.deco(vec(cx + lane - 0.2, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .concrete);
+    b.deco(vec(cx - lane + 0.2, 0.004, z0), vec(cx + lane - 0.2, 0.03, z1), .f_floor);
+    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(cx - lane + 0.2, 0.03, cz + lane - 0.2), .f_floor);
+    b.deco(vec(cx + lane - 0.2, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .f_floor);
 
     for ([_]usize{ first, second }, [_]Fill{ theme.a, theme.b }, 0..) |qi, f, order| {
         const q = quads[qi];
@@ -1061,7 +1580,15 @@ fn streets(b: *Builder) void {
         poles(b, l.at - l.hw + 0.4, -edge + 4, l.at - l.hw + 0.4, edge - 4, true);
         lamps(b, l.at + l.hw - 0.5, -edge + 8, l.at + l.hw - 0.5, edge - 8, true);
 
-        if (l.kind != .alley) dashes(b, l.at, true);
+        if (l.kind != .alley) {
+            dashes(b, l.at, true);
+            zebra(b, l);
+            patches(b, l, true);
+        }
+
+        kerbs(b, l, true);
+
+        if (l.kind == .secondary) edgeLines(b, l, true);
     }
 
     for (zs) |l| {
@@ -1071,6 +1598,11 @@ fn streets(b: *Builder) void {
         lamps(b, -edge + 8, l.at - l.hw + 0.5, edge - 8, l.at - l.hw + 0.5, false);
 
         if (l.kind == .secondary) dashes(b, l.at, false);
+
+        if (l.kind != .alley) kerbs(b, l, false);
+        if (l.kind == .main) patches(b, l, false);
+
+        if (l.kind == .alley) edgeLines(b, l, false);
     }
 
     avenueLines(b);
@@ -1100,9 +1632,13 @@ fn streets(b: *Builder) void {
 
     for (xs) |lx| {
         for (zs) |lz| {
-            if (lx.kind != .alley and lz.kind != .alley) continue;
-
             if (lx.kind == .edge or lz.kind == .edge) continue;
+
+            if (lx.kind != .alley and lz.kind != .alley) {
+                put(b, .mirror, lx.at - lx.hw - 0.4, lz.at - lz.hw - 0.4, pi * 0.25);
+
+                continue;
+            }
 
             put(b, .mirror, lx.at + lx.hw + 0.4, lz.at + lz.hw + 0.4, -pi * 0.75);
         }
@@ -1131,11 +1667,48 @@ fn island(b: *Builder, x: f32, z: f32) void {
     for (b.placed.items[b.placed.items.len - 2 ..]) |*q| q.pos.y = 1.05;
 }
 
+const crossing_half: f32 = 1.3;
+const crossings = [_]f32{ -alley_at, -11.5, 11.5, alley_at };
+
+fn zebra(b: *Builder, l: Line) void {
+    const curb = l.hw - sidewalk(l);
+    const count = @floor((curb * 2 - 0.5) / 0.9);
+
+    for (crossings) |at| {
+        var i: f32 = 0;
+
+        while (i < count) : (i += 1) {
+            const c = l.at + (i - (count - 1) / 2) * 0.9;
+
+            b.deco(vec(c - 0.23, 0.012, at - crossing_half), vec(c + 0.23, 0.04, at + crossing_half), .marking);
+        }
+    }
+}
+
+fn patches(b: *Builder, l: Line, along_z: bool) void {
+    const lane = (l.hw - sidewalk(l)) / 2;
+    var a: f32 = -edge + 6;
+
+    while (a < edge - 6) : (a += 12) {
+        const r = hash(a * 0.7 + l.at, l.at * 1.3 - 4);
+
+        if (r > 0.24) continue;
+
+        const long = 1.1 + hash(a + 3, l.at) * 1.1;
+        const wide = 0.55 + hash(a - 9, l.at + 2) * 0.35;
+        const c = l.at + (if (r < 0.12) lane else -lane) * 0.9;
+        const m = a + r * 5;
+
+        if (along_z) b.deco(vec(c - wide, 0.004, m - long), vec(c + wide, 0.012, m + long), .tarmac) else b.deco(vec(m - long, 0.004, c - wide), vec(m + long, 0.012, c + wide), .tarmac);
+    }
+}
+
 fn dashes(b: *Builder, at: f32, along_z: bool) void {
     var a: f32 = -edge;
 
     while (a < edge) : (a += 8) {
         if (@abs(a) < 16 and along_z) continue;
+        if (along_z and @abs(@abs(a + 2) - alley_at) < 2.4 + crossing_half) continue;
 
         if (along_z) paint(b, at - 0.08, a, at + 0.08, a + 4, .marking) else paint(b, a, at - 0.08, a + 4, at + 0.08, .marking);
     }
@@ -1156,6 +1729,42 @@ fn poles(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool) void {
         }
 
         put(b, .pole, x, z, if (along_z) 0 else hp);
+
+        if (near(if (along_z) x else z, if (along_z) &xs else &zs)) |l| {
+            const far = 2 * l.hw - 0.8;
+
+            for ([_]f32{ 6.15, 6.55 }) |y| {
+                if (along_z) b.deco(vec(x, y, z - 0.01), vec(x + far, y + 0.02, z + 0.01), .char) else b.deco(vec(x - 0.01, y, z - far), vec(x + 0.01, y + 0.02, z), .char);
+            }
+        }
+    }
+}
+
+fn kerbs(b: *Builder, l: Line, along_z: bool) void {
+    const curb = l.hw - sidewalk(l);
+    var a: f32 = -edge + 5;
+    var n: f32 = 0;
+
+    while (a < edge - 5) : (a += 9) {
+        n += 1;
+
+        if (near(a, if (along_z) &zs else &xs)) |o| {
+            if (o.hw > 0) continue;
+        }
+
+        for ([_]f32{ -1, 1 }) |sd| {
+            if (@mod(n, 2) == 0) continue;
+
+            const c = l.at + sd * (curb - 0.32);
+
+            if (along_z) b.deco(vec(c - 0.2, 0.004, a - 0.3), vec(c + 0.2, 0.022, a + 0.3), .char) else b.deco(vec(a - 0.3, 0.004, c - 0.2), vec(a + 0.3, 0.022, c + 0.2), .char);
+        }
+
+        if (@mod(n, 3) == 0) {
+            const c = l.at + (if (l.kind == .main) @as(f32, 3.2) else @as(f32, 1.2));
+
+            if (along_z) b.deco(vec(c - 0.36, 0.004, a + 2 - 0.36), vec(c + 0.36, 0.02, a + 2 + 0.36), .f_grey_dark) else b.deco(vec(a + 2 - 0.36, 0.004, c - 0.36), vec(a + 2 + 0.36, 0.02, c + 0.36), .f_grey_dark);
+        }
     }
 }
 
@@ -1176,14 +1785,15 @@ fn lamps(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool) void {
 }
 
 fn footbridge(b: *Builder, x: f32) void {
+    const parapet: wd.Tone = .f_floor;
     const deck: f32 = 5.4;
     const hw: f32 = 1.5;
     const z0: f32 = -13;
     const z1: f32 = 13;
 
     b.mass(vec(x - hw, deck - 0.35, z0), vec(x + hw, deck, z1), .concrete);
-    b.deco(vec(x - hw, deck, z0), vec(x - hw + 0.12, deck + 1.1, z1), .f_metal);
-    b.deco(vec(x + hw - 0.12, deck, z0), vec(x + hw, deck + 1.1, z1), .f_metal);
+    b.deco(vec(x - hw, deck, z0), vec(x - hw + 0.12, deck + 1.1, z1), parapet);
+    b.deco(vec(x + hw - 0.12, deck, z0), vec(x + hw, deck + 1.1, z1), parapet);
     b.solid(.{ .box = .{ .min = vec(x - hw - 0.05, deck, z0), .max = vec(x - hw + 0.12, deck + 1.1, z1) } });
     b.solid(.{ .box = .{ .min = vec(x + hw - 0.12, deck, z0), .max = vec(x + hw + 0.05, deck + 1.1, z1) } });
 
@@ -1207,16 +1817,11 @@ fn footbridge(b: *Builder, x: f32) void {
             const sb = sa - run / @as(f32, @floatFromInt(n));
             const y = deck * (f + 1 / @as(f32, @floatFromInt(n)));
 
-            b.deco(vec(sb, y - 0.12, za + 0.1), vec(sa, y, zb - 0.1), .concrete);
-            b.deco(vec(sb, y - 0.6, za), vec(sa, y - 0.1, za + 0.12), .f_grey_dark);
-            b.deco(vec(sb, y - 0.6, zb - 0.12), vec(sa, y - 0.1, zb), .f_grey_dark);
-            b.deco(vec(sb, y + 0.95, za), vec(sa, y + 1.05, za + 0.06), .f_metal);
-            b.deco(vec(sb, y + 0.95, zb - 0.06), vec(sa, y + 1.05, zb), .f_metal);
+            const foot = @max(y - 0.75, 0);
 
-            if (i % 4 == 0) {
-                b.deco(vec(sa - 0.06, y, za), vec(sa, y + 1.0, za + 0.06), .f_metal);
-                b.deco(vec(sa - 0.06, y, zb - 0.06), vec(sa, y + 1.0, zb), .f_metal);
-            }
+            b.deco(vec(sb, foot, za + 0.12), vec(sa, y, zb - 0.12), .concrete);
+            b.deco(vec(sb - 0.02, foot, za), vec(sa, y + 1.05, za + 0.12), parapet);
+            b.deco(vec(sb - 0.02, foot, zb - 0.12), vec(sa, y + 1.05, zb), parapet);
         }
 
         b.mass(vec(xb - 0.5, 0, za), vec(xb, 0.2, zb), .concrete);
@@ -1298,6 +1903,69 @@ fn perimeter(b: *Builder) void {
     }
 }
 
+var shade_list: [6400]wd.Placement = undefined;
+var shade_n: usize = 0;
+
+fn overhang(x: f32, y: f32, z: f32, away: f32) void {
+    const boughs = 8;
+    const twigs = 6;
+
+    if (shade_n + boughs * twigs > shade_list.len) return;
+
+    const seed = hash(x * 1.9 + 7, z * 1.3 - 5);
+    const centre = vec(x + sun_flat[0] * away, y + away / sun_reach, z + sun_flat[1] * away);
+    const across = vec(sun_flat[1], 0, -sun_flat[0]);
+    const up = vec(-0.417 * sun_flat[0], 0.909, -0.417 * sun_flat[1]);
+
+    for (0..boughs) |b| {
+        const bf: f32 = @floatFromInt(b);
+        const angle = seed * 6.28 + bf * 2.4;
+        const reach = 2.9 + 1.7 * hash(seed * 91 + bf, 3);
+
+        for (0..twigs) |spray| {
+            const kf: f32 = @floatFromInt(spray);
+            const at = seed * 57 + bf * 11 + kf;
+            const along = (kf + 1.6) / 7;
+            const u = @cos(angle) * reach * along + hash(at, 17) - 0.5;
+            const v = @sin(angle) * reach * along * 0.8 + hash(at, 29) - 0.5;
+            const s = (0.62 + 0.5 * hash(at, 41)) * (1.2 - 0.4 * along) * @as(f32, if (away > 10) 1.1 else 0.8);
+
+            shade_list[shade_n] = .{ .kind = kit.of(.bush), .pos = centre.add(across.scale(u)).add(up.scale(v)), .yaw = hash(at, 53) * 6.28, .scale = s };
+            shade_n += 1;
+        }
+    }
+}
+
+pub fn casters() []const wd.Placement {
+    if (!noon or t.current != .japan) return &.{};
+
+    shade_n = 0;
+
+    var a: f32 = -edge + 4;
+
+    while (a < edge - 4) : (a += 7.2) {
+        const r = hash(a * 0.37 + 2, 11);
+
+        for ([_]Line{ xs[1], xs[2], xs[3] }) |l| {
+            const chance_at = hash(a + 3, l.at);
+
+            if (chance_at < 0.5) overhang(l.at - l.hw, 4 + 3 * r, a + 4 * r, 5 + 3 * chance_at);
+            if (chance_at > 0.5) overhang(l.at + (r - 0.5) * l.hw, 0, a + 3, 15 + 4 * r);
+        }
+
+        for ([_]Line{ zs[1], zs[3] }) |l| {
+            if (hash(a - 8, l.at) < 0.45) overhang(a + 3 * r, 4 + 2 * r, l.at - l.hw, 5);
+        }
+
+        const along = hash(a + 21, 5);
+
+        if (along < 0.5) overhang(a, 4 + 3 * r, -zs[2].hw, 6 + 3 * r);
+        if (along > 0.45) overhang(a + 4, 0, (hash(a, 31) - 0.5) * 21, 15 + 5 * r);
+    }
+
+    return shade_list[0..shade_n];
+}
+
 const row_seeds = [_]u64{ 1670008377635102, 1867195292745940145, 16704648981387224159, 13303748417017364142, 14974360110103937712, 9617697299377629974, 1125020103235071087, 5844539011571435871, 564349637353296543, 10585336316639266456, 17427755974453435622, 9826780961174629340, 8272593028893898440 };
 
 test "jetpacks can land on the perimeter towers" {
@@ -1332,6 +2000,9 @@ test "jetpacks can land on the perimeter towers" {
 }
 
 fn build(b: *Builder) void {
+    pending_n = 0;
+    canopy_n = 0;
+    plot_n = @splat(0);
     streets(b);
     avenue(b);
 
@@ -1361,4 +2032,5 @@ fn build(b: *Builder) void {
     }
 
     perimeter(b);
+    flush(b);
 }

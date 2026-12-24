@@ -3,7 +3,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const theme = @import("theme.zig");
-const mips = @import("mips.zig");
+const jpeg = @import("jpeg.zig");
 const backdrop = @import("backdrop.zig");
 const kit = @import("kit.zig");
 const frame = @import("frame.zig");
@@ -11,8 +11,9 @@ const slant = @import("slant.zig");
 const garage = @import("garage.zig");
 
 const Map = shared.terrain.Map;
+pub const standard_columns: usize = 4;
 
-const Entry = struct {
+pub const Entry = struct {
     map: Map,
     name: [:0]const u8,
     note: [:0]const u8,
@@ -30,7 +31,7 @@ var dir_buf: [512]u8 = undefined;
 var dir_len: usize = 0;
 var picked: usize = 0;
 
-fn collect(mode: shared.maps.Mode) []const Entry {
+pub fn collect(mode: shared.maps.Mode) []const Entry {
     var n: usize = 0;
 
     inline for (@typeInfo(Map).@"enum".field_names) |tag| {
@@ -69,7 +70,7 @@ pub fn thumb(m: Map) ?rl.Texture2D {
 
     var buf: [640]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return null;
-    const tex = mips.load(path.ptr);
+    const tex = jpeg.loadTexture(path);
 
     if (tex.id == 0) return null;
 
@@ -94,7 +95,7 @@ fn sharp(m: Map) ?rl.Texture2D {
 
     var buf: [640]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/large/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return thumb(m);
-    const tex = mips.load(path.ptr);
+    const tex = jpeg.loadTexture(path);
 
     if (tex.id == 0) return thumb(m);
 
@@ -122,8 +123,8 @@ pub fn release(keep: ?Map) void {
     }
 }
 
-const shade = 0.75;
-const lit_shade = 0.9;
+const shade = 0.94;
+const lit_shade = 1.0;
 
 fn dimmed(light: f32, a: f32) rl.Color {
     return theme.fade(theme.mix(.{ .r = 0, .g = 0, .b = 0, .a = 255 }, rl.WHITE, light), a);
@@ -183,7 +184,7 @@ const Layout = struct {
     ink: f32,
 };
 
-fn layout(count: usize) Layout {
+fn layout(count: usize, fixed_cols: ?usize) Layout {
     const v = theme.view();
     const inset = theme.safeInsets();
     const tall = v.h - inset[1] - inset[3];
@@ -209,7 +210,9 @@ fn layout(count: usize) Layout {
     };
     var best: f32 = 0;
 
-    for (1..@min(count, 6) + 1) |cols| {
+    const max_cols = @min(count, fixed_cols orelse 6);
+    const min_cols = if (fixed_cols != null) max_cols else 1;
+    for (min_cols..max_cols + 1) |cols| {
         const rows = (count + cols - 1) / cols;
         const nc: f32 = @floatFromInt(cols);
         const nr: f32 = @floatFromInt(rows);
@@ -322,7 +325,7 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
     const h = @max(45 * s, if (v.touch) 9.2 * v.mm else 0);
     const w = @max(105 * s, h * 1.55);
     const gap = 6 * s;
-    const right = c.card.x + c.card.width - 32 * s;
+    const right = c.card.x + c.card.width - 620 * s;
     const y = @max(c.card.y + 5 * s, c.middle() - h / 2);
     var r: rl.Rectangle = .{ .x = right - 3 * w - 2 * gap, .y = y, .width = w, .height = h };
     const a = theme.reveal(0).a;
@@ -344,6 +347,7 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
 pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize) ?Map {
     const entries = collect(mode);
     var cool: f32 = 0;
+    var sky = @import("environmentpicker.zig").Picker.init();
 
     if (entries.len == 0) return null;
 
@@ -397,7 +401,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
 
         const v = theme.view();
         const screen = theme.screenView();
-        const l = layout(entries.len);
+        const l = layout(entries.len, if (mode == .combat) standard_columns else null);
         const cols = l.cols;
         const ch = l.image + l.text;
         const n: i32 = @intCast(entries.len);
@@ -419,6 +423,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         frame.page(c, 1);
 
         if (header(c)) back = true;
+        sky.draw(c);
         if (difficulty) |value| difficultyRow(c, v, value, diff);
 
         for (entries, 0..) |e, i| {
@@ -445,12 +450,13 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
 
         if (v.keyed()) {
             const keys = [_]theme.Hint{
+                .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Choose" },
                 .{ .key = if (theme.pad_live) "A" else "Enter", .label = verb },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Difficulty" },
             };
-            frame.footer(c, keys[0..if (difficulty == null) 3 else keys.len], theme.reveal(4).a);
+            frame.footer(c, keys[0..if (difficulty == null) 4 else keys.len], theme.reveal(4).a);
         }
 
         if (std.c.getenv("DF_MAPSHOT")) |shot| {
@@ -468,6 +474,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         if (back) return null;
 
         if (choose) {
+            sky.accept();
             picked = sel;
             rl.DisableCursor();
 
@@ -513,7 +520,7 @@ var loading_phase: f32 = 0;
 var loading_time: f64 = 0;
 
 pub fn loading(label: [:0]const u8, progress: f32) void {
-    const l = layout(1);
+    const l = layout(1, null);
     const s = l.s;
     const card = l.card;
     const p = std.math.clamp(progress, 0, 1);

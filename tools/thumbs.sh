@@ -20,16 +20,12 @@ trap cleanup EXIT
 mkdir -p "$work/home/.config/ironflare" "$out" "$out/large"
 
 views="
-desert 45 118 44 -0.28
-islands 0 128 44 -0.27
-alpine 180 100 74 -0.54
-coast -40 118 44 -0.28
-construction 45 112 42 -0.28
-japan 45 112 46 -0.30
-forest 0 100 74 -0.54
-racing 45 118 44 -0.28
-lab 45 112 42 -0.28
-scifi 35 112 44 -0.30
+desert 45 80 16 -0.14
+islands 12 74 15 0.02
+alpine 180 85 18 -0.12
+construction 45 66 9 0.06
+japan 45 60 18 -0.18
+forest 0 85 22 -0.16
 "
 
 xvfb_log=$work/display

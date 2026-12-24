@@ -7,6 +7,7 @@ const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const dronemode = @import("dronemode.zig");
 const bench = @import("bench.zig");
 const touch = @import("touch.zig");
 const art = @import("touchart.zig");
@@ -69,7 +70,7 @@ fn wanted(g: *const Game) ?Set {
         return if (g.vehicles[shared.race.player_slot].twoWheeled()) .bike else .car;
     }
 
-    if (g.dead > 0 or driving.driving() or air.flying()) return null;
+    if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active) return null;
 
     return .combat;
 }

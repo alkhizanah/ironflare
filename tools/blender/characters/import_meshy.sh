@@ -17,10 +17,10 @@ out=$work/out
 review=${REVIEW:-$HOME/review}
 mkdir -p "$work" "$review"
 
-TRIS=${TRIS:-5000} READY=${READY:-1} CULL=${CULL:-0} SHOTS=0 INSTALL=0 WORK=$work "$here/../pipeline/make_asset.sh" --class character "$name" "$input"
+TRIS=${TRIS:-5000} READY=${READY:-1} WELD=${WELD:-1} BRIDGE_ROUNDS=${BRIDGE_ROUNDS:-0} CULL=${CULL:-0} SHOTS=0 INSTALL=0 WORK=$work "$here/../pipeline/make_asset.sh" --class character "$name" "$input"
 PYTHONPATH=${PYLIB:-$HOME/.cache/battle/pylib} python3 "$here/lods/downsize.py" "$out" "$name" "${TEX:-1024}"
-python3 "$here/lods/glblod.py" "$out" "$out" "$name"
-POSES=1 env PATH=/usr/bin:/bin nice -n 10 /usr/bin/blender -b --factory-startup --python-exit-code 1 --python "$here/lods/char_lods.py" -- "$chars/soldier.glb" "$out" "$name" "$work/render" | grep -E "^RENDERED"
+python3 "$here/lods/chartlod.py" "$out" "$name"
+POSES=1 env PATH=/usr/bin:/bin nice -n 10 "${BLENDER:-/usr/bin/blender}" -b --factory-startup --python-exit-code 1 --python "$here/lods/char_lods.py" -- "$chars/soldier.glb" "$out" "$name" "$work/render" | grep -E "^RENDERED"
 PYTHONPATH=${PYLIB:-$HOME/.cache/battle/pylib} python3 "$here/lods/card_pack.py" "$work/render" "$out" "$name"
 python3 "$here/lods/pose_sheet.py" "$work/render" "$review/import-$name-poses.png" "$name"
 

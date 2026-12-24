@@ -1,6 +1,14 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const assets = @import("assets.zig");
+
+extern fn glBindTexture(target: c_uint, texture: c_uint) void;
+extern fn glTexParameterf(target: c_uint, pname: c_uint, param: f32) void;
+
+pub fn pictured(id: c_uint) bool {
+    return id != 0 and id != rlgl.rlGetTextureIdDefault();
+}
 
 fn channels(format: c_int) usize {
     return switch (format) {
@@ -79,6 +87,67 @@ pub fn upload(image: rl.Image) rl.Texture2D {
     return rl.LoadTextureFromImage(full);
 }
 
+pub fn cutout(texture: *allowzero rl.Texture2D, cut: f32) void {
+    var image = rl.LoadImageFromTexture(texture.*);
+
+    if (image.data == null) return;
+
+    defer rl.UnloadImage(image);
+
+    rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    rl.ImageMipmaps(&image);
+
+    const pixels: [*]u8 = @ptrCast(image.data);
+    var w: usize = @intCast(image.width);
+    var h: usize = @intCast(image.height);
+    var at: usize = 0;
+    var target: f32 = 0;
+
+    for (0..@intCast(image.mipmaps)) |level| {
+        const count = w * h;
+        const alpha = pixels[at..][0 .. count * 4];
+
+        if (level == 0) target = covered(alpha, 1, cut) else if (@min(w, h) >= 4) {
+            var low: f32 = 0.25;
+            var high: f32 = 8;
+
+            for (0..16) |_| {
+                const gain = (low + high) / 2;
+                if (covered(alpha, gain, cut) < target) low = gain else high = gain;
+            }
+
+            for (0..count) |k| alpha[k * 4 + 3] = @intFromFloat(@min(@as(f32, @floatFromInt(alpha[k * 4 + 3])) * high, 255));
+        }
+
+        at += count * 4;
+        w = @max(1, w / 2);
+        h = @max(1, h / 2);
+    }
+
+    const next = rl.LoadTextureFromImage(image);
+
+    if (next.id == 0) return;
+
+    rl.UnloadTexture(texture.*);
+    texture.* = next;
+}
+
+fn covered(pixels: []const u8, gain: f32, cut: f32) f32 {
+    var seen: usize = 0;
+
+    for (0..pixels.len / 4) |k| {
+        if (@as(f32, @floatFromInt(pixels[k * 4 + 3])) * gain > cut * 255) seen += 1;
+    }
+
+    return @as(f32, @floatFromInt(seen)) / @as(f32, @floatFromInt(pixels.len / 4));
+}
+
+pub fn limit(texture: rl.Texture2D, last: f32) void {
+    glBindTexture(0x0DE1, texture.id);
+    glTexParameterf(0x0DE1, 0x813D, last);
+    glBindTexture(0x0DE1, 0);
+}
+
 pub fn load(path: [*c]const u8) rl.Texture2D {
     const image = rl.LoadImage(path);
 
@@ -105,6 +174,9 @@ pub fn font(data: []const u8, px: c_int, points: [*c]c_int, count: c_int) rl.Fon
     if (!assets.mobile) {
         out.texture = rl.LoadTextureFromImage(atlas);
         rl.GenTextureMipmaps(&out.texture);
+        glBindTexture(0x0DE1, out.texture.id);
+        glTexParameterf(0x0DE1, 0x8501, -0.75);
+        glBindTexture(0x0DE1, 0);
 
         return out;
     }

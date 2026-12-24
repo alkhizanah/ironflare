@@ -6,6 +6,7 @@ const Vec3 = shared.math.Vec3;
 
 pub var on = false;
 pub var force_shake: f32 = 0;
+var trace = false;
 
 var eye: Vec3 = .{};
 var aim: Vec3 = .{};
@@ -49,13 +50,15 @@ fn drawBarrel(w: f32, h: f32) void {
 
 pub fn setup() void {
     const env = std.c.getenv("DF_AIMDEBUG") orelse return;
+    const value = std.mem.span(env);
 
     on = true;
-    force_shake = std.fmt.parseFloat(f32, std.mem.sliceTo(env, 0)) catch 0;
+    trace = std.mem.eql(u8, value, "trace");
+    force_shake = std.fmt.parseFloat(f32, value) catch 0;
 }
 
 fn mrad(a: Vec3, b: Vec3) f32 {
-    return std.math.acos(std.math.clamp(a.dot(b), -1, 1)) * 1000;
+    return std.math.atan2(a.cross(b).length(), a.dot(b)) * 1000;
 }
 
 pub fn shot(from: Vec3, aimed: Vec3, view_dir: Vec3) void {
@@ -73,11 +76,22 @@ pub fn impact(dir: Vec3, at: Vec3) void {
     std.debug.print("AIMDEBUG shot {d} shake_mrad {d:.2} spread_mrad {d:.2} impact_vs_aim_mrad {d:.2} impact_vs_view_mrad {d:.2} dist {d:.1}\n", .{ count, mrad(shown, aim), mrad(aim, dir), mrad(aim, went), mrad(shown, went), at.distance(eye) });
 }
 
-fn offset(dir: Vec3, cx: f32, cy: f32, px: f32) rl.Vector2 {
-    const right = aim.cross(.{ .y = 1 }).normalize();
-    const up = right.cross(aim);
+fn project(at: Vec3, cam: rl.Camera3D) ?rl.Vector2 {
+    const from: Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const to: Vec3 = .{ .x = cam.target.x, .y = cam.target.y, .z = cam.target.z };
 
-    return .{ .x = cx + dir.dot(right) * px, .y = cy - dir.dot(up) * px };
+    if (at.sub(from).dot(to.sub(from)) <= 0.001) return null;
+
+    return rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam);
+}
+
+pub fn frame(index: u32, mouse: rl.Vector2, accepted: bool, yaw: f32, pitch: f32, ads: f32, view_eye: Vec3, cam: rl.Camera3D) void {
+    if (!trace) return;
+
+    std.debug.print("AIMFRAME {d} {d:.3} {d:.3} {} {d:.6} {d:.6} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4} {d:.4}\n", .{
+        index,      mouse.x,    mouse.y,    accepted,       yaw,            pitch,          ads, cam.fovy,
+        view_eye.x, view_eye.y, view_eye.z, cam.position.x, cam.position.y, cam.position.z,
+    });
 }
 
 fn cross(at: rl.Vector2, size: f32, color: rl.Color) void {
@@ -96,22 +110,22 @@ pub fn draw(cam: rl.Camera3D) void {
     if (count == 0) return;
     const cx = w / 2;
     const cy = h / 2;
-    const px = h / 2 / @tan(cam.fovy * std.math.pi / 360);
     const went = end.sub(eye).normalize();
+    const depth = end.distance(eye);
     const red: rl.Color = .{ .r = 255, .g = 80, .b = 80, .a = 255 };
     const blue: rl.Color = .{ .r = 90, .g = 200, .b = 255, .a = 255 };
     const green: rl.Color = .{ .r = 120, .g = 255, .b = 120, .a = 255 };
-    const old = offset(shown, cx, cy, px);
-    const hit = offset(went, cx, cy, px);
     var buf: [200]u8 = undefined;
 
-    rl.DrawLineEx(.{ .x = cx, .y = cy }, old, 1, red);
-    cross(old, 7, red);
-    rl.DrawCircleLinesV(.{ .x = cx, .y = cy }, 9, blue);
-    rl.DrawCircleV(hit, 4, green);
+    if (project(eye.add(shown.scale(depth)), cam)) |old| cross(old, 7, red);
+    if (project(eye.add(aim.scale(depth)), cam)) |at| {
+        rl.DrawLineEx(.{ .x = cx, .y = cy }, at, 1, blue);
+        rl.DrawCircleLinesV(at, 9, blue);
+    }
+    if (project(end, cam)) |hit| rl.DrawCircleV(hit, 4, green);
 
     const line = std.fmt.bufPrintSentinel(&buf, "shot {d}  shake {d:.1} mrad  impact from aim {d:.1} mrad  impact from shaken view {d:.1} mrad", .{ count, mrad(shown, aim), mrad(aim, went), mrad(shown, went) }, 0) catch return;
 
     rl.DrawText(line.ptr, 16, 16, 20, rl.Color{ .r = 255, .g = 255, .b = 255, .a = 255 });
-    rl.DrawText("blue ring: shot aim (recoil, no shake)   red x: old shot centre (with shake)   green: actual impact", 16, 40, 20, rl.Color{ .r = 255, .g = 255, .b = 255, .a = 255 });
+    rl.DrawText("Blue: aim at shot time    Red: view at shot time    Green: impact", 16, 40, 20, rl.Color{ .r = 255, .g = 255, .b = 255, .a = 255 });
 }

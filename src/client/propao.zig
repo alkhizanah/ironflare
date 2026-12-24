@@ -8,8 +8,8 @@ const reach: f32 = 1.4;
 const min_hit: f32 = 0.06;
 const cell: f32 = 0.6;
 const ground_weight: f32 = 0.3;
-const strength: f32 = 0.6;
-const floor: f32 = 0.62;
+const strength: f32 = 0.72;
+const floor: f32 = 0.52;
 const splash: f32 = 0.8;
 const streak_reach: f32 = 3;
 const grime_strength: f32 = 0.3;
@@ -44,10 +44,10 @@ pub fn source(model: rl.Model, path: []const u8) ?Source {
 
     if (total == 0) return null;
 
-    const gpa = std.heap.page_allocator;
-    const values = gpa.alloc(u8, total) catch return null;
     var buf: [512]u8 = undefined;
     const ao_path = std.fmt.bufPrintSentinel(&buf, "{s}.ao", .{path[0 .. path.len - 4]}, 0) catch return null;
+    const gpa = std.heap.page_allocator;
+    const values = gpa.alloc(u8, total) catch return null;
 
     if (std.c.getenv("DF_PROPAO")) |dir| {
         var at: usize = 0;
@@ -55,7 +55,11 @@ pub fn source(model: rl.Model, path: []const u8) ?Source {
         for (meshes(model)) |m| {
             const n: usize = @intCast(m.vertexCount);
 
-            bakeMesh(m, values[at .. at + n]);
+            bakeMesh(m, values[at .. at + n]) catch {
+                rl.TraceLog(rl.LOG_WARNING, "PROP AO: failed to bake %s", ao_path.ptr);
+                gpa.free(values);
+                return null;
+            };
             at += n;
         }
 
@@ -82,10 +86,10 @@ pub fn shade(model: rl.Model, src: *const Source) void {
     }
 }
 
-pub fn transfer(model: rl.Model, src: *Source, path: []const u8) void {
+pub fn transfer(model: rl.Model, base: ?*Source, path: []const u8) void {
     const total = vertexTotal(model);
 
-    if (total == 0 or !std.mem.endsWith(u8, path, ".glb")) return;
+    if (total == 0 or !std.mem.endsWith(u8, path, ".glb") or std.c.getenv("DF_NOPROPAO") != null) return;
 
     const gpa = std.heap.page_allocator;
     const values = gpa.alloc(u8, total) catch return;
@@ -96,8 +100,10 @@ pub fn transfer(model: rl.Model, src: *Source, path: []const u8) void {
     const ao_path = std.fmt.bufPrintSentinel(&buf, "{s}.ao", .{path[0 .. path.len - 4]}, 0) catch return;
     const baking = std.c.getenv("DF_PROPAO");
 
-    if (baking != null or !read(ao_path, values)) {
-        if (src.points.len == 0 and !index(src)) return;
+    if ((baking != null and base != null) or !read(ao_path, values)) {
+        const src = base orelse return;
+
+        if (src.points.len == 0) index(src) catch return;
 
         var at: usize = 0;
 
@@ -159,13 +165,16 @@ fn save(dir: []const u8, ao_path: []const u8, values: []const u8) void {
     _ = rl.SaveFileData(out_path.ptr, data.ptr, @intCast(data.len));
 }
 
-fn index(src: *Source) bool {
+fn index(src: *Source) !void {
     const gpa = std.heap.page_allocator;
     const total = src.values.len;
-    const points = gpa.alloc(V, total) catch return false;
-    const normals = gpa.alloc(V, total) catch return false;
-    const keys = gpa.alloc(u64, total) catch return false;
-    const order = gpa.alloc(u32, total) catch return false;
+    const points = try gpa.alloc(V, total);
+    errdefer gpa.free(points);
+    const normals = try gpa.alloc(V, total);
+    errdefer gpa.free(normals);
+    const keys = try gpa.alloc(u64, total);
+    errdefer gpa.free(keys);
+    const order = try gpa.alloc(u32, total);
     var at: usize = 0;
 
     for (meshes(src.model)) |m| {
@@ -185,8 +194,6 @@ fn index(src: *Source) bool {
     src.normals = normals;
     src.keys = keys;
     src.order = order;
-
-    return true;
 }
 
 fn byKey(points: []V, a: u32, b: u32) bool {
@@ -359,11 +366,13 @@ const Grid = struct {
     }
 };
 
-fn bakeMesh(m: rl.Mesh, out: []u8) void {
+fn bakeMesh(m: rl.Mesh, out: []u8) !void {
     const gpa = std.heap.page_allocator;
     const n: usize = @intCast(m.vertexCount);
     const tri_count: usize = @intCast(m.triangleCount);
-    const tris = gpa.alloc(Tri, tri_count) catch return;
+    if (n == 0) return;
+
+    const tris = try gpa.alloc(Tri, tri_count);
 
     defer gpa.free(tris);
 
@@ -384,7 +393,7 @@ fn bakeMesh(m: rl.Mesh, out: []u8) void {
 
     const size = hi - lo;
     const dims: [3]usize = .{ cells(size[0], cell), cells(size[1], cell), cells(size[2], cell) };
-    const heads = gpa.alloc(std.ArrayList(u32), dims[0] * dims[1] * dims[2]) catch return;
+    const heads = try gpa.alloc(std.ArrayList(u32), dims[0] * dims[1] * dims[2]);
 
     defer {
         for (heads) |*h| h.deinit(gpa);
@@ -400,11 +409,11 @@ fn bakeMesh(m: rl.Mesh, out: []u8) void {
         const a1 = cellOf(@max(t.a, @max(b, c)) - lo, dims, cell);
 
         for (a0[0]..a1[0] + 1) |x| for (a0[1]..a1[1] + 1) |y| for (a0[2]..a1[2] + 1) |z| {
-            heads[cellId(.{ x, y, z }, dims)].append(gpa, @intCast(i)) catch {};
+            try heads[cellId(.{ x, y, z }, dims)].append(gpa, @intCast(i));
         };
     }
 
-    const stamp = gpa.alloc(u32, tri_count) catch return;
+    const stamp = try gpa.alloc(u32, tri_count);
 
     defer gpa.free(stamp);
 

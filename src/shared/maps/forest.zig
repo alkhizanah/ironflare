@@ -13,8 +13,132 @@ const hp = api.half_pi;
 
 const water: f32 = -0.9;
 
-pub const meadow_shade = [3]f32{ 66, 94, 69 };
-pub const meadow_light = [3]f32{ 110, 127, 84 };
+pub const Hour = enum { day, dusk, dim };
+pub var hour: Hour = .day;
+
+const Paint = struct {
+    shade: [3]f32,
+    light: [3]f32,
+    deep: [3]f32,
+    dry: [3]f32,
+    under: [3]f32,
+    trodden: [3]f32,
+    trodden_dry: [3]f32,
+    verge: [3]f32,
+    trail: [3]f32,
+    trail_dry: [3]f32,
+    rut: [3]f32,
+    clearing: [3]f32,
+    yard_turf: [3]f32,
+    yard_edge: [3]f32,
+    yard: [3]f32,
+    pitch: [3]f32,
+    hearth: [3]f32,
+    hearth_dry: [3]f32,
+    seat: [3]f32,
+    seat_deep: [3]f32,
+    beach: [3]f32,
+    beach_wet: [3]f32,
+    mud: [3]f32,
+    mud_dry: [3]f32,
+    bank: [3]f32,
+    slope: [3]f32,
+    granite: [3]f32,
+    granite_dry: [3]f32,
+    foot: [3]f32,
+    ledge: [3]f32,
+};
+
+const day_paint: Paint = .{
+    .shade = .{ 29, 42, 11 },
+    .light = .{ 42, 61, 20 },
+    .deep = .{ 22, 32, 8 },
+    .dry = .{ 64, 74, 28 },
+    .under = .{ 35, 49, 11 },
+    .trodden = .{ 66, 56, 38 },
+    .trodden_dry = .{ 86, 71, 50 },
+    .verge = .{ 43, 59, 15 },
+    .trail = .{ 84, 65, 49 },
+    .trail_dry = .{ 114, 89, 68 },
+    .rut = .{ 62, 46, 34 },
+    .clearing = .{ 76, 58, 43 },
+    .yard_turf = .{ 52, 65, 17 },
+    .yard_edge = .{ 62, 54, 37 },
+    .yard = .{ 92, 73, 58 },
+    .pitch = .{ 72, 63, 46 },
+    .hearth = .{ 78, 62, 49 },
+    .hearth_dry = .{ 104, 83, 67 },
+    .seat = .{ 66, 52, 38 },
+    .seat_deep = .{ 50, 40, 30 },
+    .beach = .{ 108, 94, 76 },
+    .beach_wet = .{ 88, 76, 61 },
+    .mud = .{ 52, 45, 36 },
+    .mud_dry = .{ 78, 67, 53 },
+    .bank = .{ 41, 54, 13 },
+    .slope = .{ 35, 53, 14 },
+    .granite = .{ 104, 107, 103 },
+    .granite_dry = .{ 134, 133, 122 },
+    .foot = .{ 112, 110, 96 },
+    .ledge = .{ 34, 54, 12 },
+};
+
+const dim_paint: Paint = .{
+    .shade = .{ 62, 84, 40 },
+    .light = .{ 91, 118, 50 },
+    .deep = .{ 46, 58, 35 },
+    .dry = .{ 108, 109, 66 },
+    .under = .{ 58, 68, 41 },
+    .trodden = .{ 96, 91, 59 },
+    .trodden_dry = .{ 114, 101, 79 },
+    .verge = .{ 88, 88, 54 },
+    .trail = .{ 120, 106, 85 },
+    .trail_dry = .{ 154, 139, 118 },
+    .rut = .{ 108, 92, 69 },
+    .clearing = .{ 114, 102, 79 },
+    .yard_turf = .{ 96, 99, 56 },
+    .yard_edge = .{ 100, 96, 60 },
+    .yard = .{ 155, 140, 119 },
+    .pitch = .{ 102, 92, 60 },
+    .hearth = .{ 118, 105, 84 },
+    .hearth_dry = .{ 154, 139, 118 },
+    .seat = .{ 109, 99, 76 },
+    .seat_deep = .{ 90, 82, 64 },
+    .beach = .{ 146, 130, 98 },
+    .beach_wet = .{ 126, 110, 82 },
+    .mud = .{ 68, 60, 47 },
+    .mud_dry = .{ 104, 91, 69 },
+    .bank = .{ 56, 66, 40 },
+    .slope = .{ 62, 74, 44 },
+    .granite = .{ 119, 120, 119 },
+    .granite_dry = .{ 131, 129, 125 },
+    .foot = .{ 131, 126, 115 },
+    .ledge = .{ 68, 73, 45 },
+};
+
+const dusk_paint = blk: {
+    var p = dim_paint;
+
+    p.shade = .{ 47, 74, 36 };
+    p.light = .{ 64, 94, 42 };
+    p.deep = .{ 40, 60, 33 };
+    p.dry = .{ 80, 90, 46 };
+    p.slope = .{ 82, 88, 52 };
+    p.ledge = .{ 126, 104, 76 };
+    p.trail = .{ 124, 113, 82 };
+    p.trail_dry = .{ 156, 143, 106 };
+    p.rut = .{ 106, 95, 67 };
+    p.yard = .{ 154, 141, 106 };
+    p.hearth = .{ 122, 110, 80 };
+    p.hearth_dry = .{ 156, 143, 106 };
+    p.beach = .{ 154, 142, 110 };
+    p.beach_wet = .{ 134, 121, 93 };
+    p.mud_dry = .{ 108, 97, 74 };
+    p.granite = .{ 134, 122, 111 };
+    p.granite_dry = .{ 145, 132, 119 };
+    p.foot = .{ 140, 129, 116 };
+
+    break :blk p;
+};
 
 pub const race_palette: api.Palette = .{
     .sun_dir = .{ 0.31, 0.53, 0.79 },
@@ -49,15 +173,15 @@ pub const def: api.Def = .{
     .ground = ground,
     .build = build,
     .spots = setSpots,
-    .sea = .{ .offshore = shore, .lake = true, .calm = 0.18 },
+    .sea = .{ .level = water, .offshore = shore, .lake = true, .calm = 0.18, .tone = 0.12 },
     .layers = true,
     .uv_scale = 64,
     .props = &k.table,
     .palette = .{
-        .sun_dir = .{ -0.56, 0.69, 0.46 },
+        .sun_dir = .{ 0.15, 0.69, 0.99 },
         .sun_tint = .{ 1.11, 1.01, 0.88 },
         .grade_tint = .{ 1, 1, 1 },
-        .grade_sat = 1.07,
+        .grade_sat = 0.97,
         .fog = 0.0026,
         .fog_color = .{ 0.56, 0.65, 0.69 },
         .amb_sky = .{ 0.82, 0.91, 1.08 },
@@ -67,16 +191,17 @@ pub const def: api.Def = .{
         .ao = 0.75,
         .sun_light = .{ 0.85, 0.71, 0.55 },
         .sky_fill = .{ 0.62, 0.69, 0.74 },
-        .ground_fill = .{ 0.58, 0.58, 0.46 },
+        .ground_fill = .{ 0.40, 0.44, 0.35 },
         .haze = 0.59,
         .sun_disk = 0.24,
         .fog_start = 28,
         .cloud_horizon = 0.23,
+        .sun_elevation = 0.79,
     },
     .backdrop = .{ 52, 104, 110 },
     .floor_y = water,
     .grip = 0.84,
-    .scatter = .{ .flowers = 0, .litter = 0.32, .pebbles = 0.49 },
+    .scatter = .{ .flowers = 0.5, .litter = 0.7, .pebbles = 0.8, .flower_colors = .{ .{ 214, 196, 104 }, .{ 206, 200, 214 } } },
 };
 
 const cell: f32 = 2;
@@ -147,6 +272,64 @@ fn shadeAt(x: f32, z: f32) f32 {
     const c = std.math.lerp(shade_grid[(j + 1) * grid_n + i], shade_grid[(j + 1) * grid_n + i + 1], ux);
 
     return std.math.lerp(a, c, uz);
+}
+
+const seat_cell: f32 = 0.5;
+const seat_half: f32 = api.arena_half + 12;
+const seat_n: comptime_int = @intFromFloat(seat_half * 2 / seat_cell);
+
+var seat_grid: [seat_n * seat_n]u8 = @splat(0);
+
+const Print = struct { x: f32, z: f32, yaw: f32, w: f32, d: f32, round: bool, reach: f32, weight: f32 };
+
+fn press(p: Print) void {
+    const c = @cos(p.yaw);
+    const s = @sin(p.yaw);
+    const r = @sqrt(p.w * p.w + p.d * p.d) + p.reach;
+    const x0: i32 = @intFromFloat(@floor((p.x - r + seat_half) / seat_cell));
+    const x1: i32 = @intFromFloat(@ceil((p.x + r + seat_half) / seat_cell));
+    const z0: i32 = @intFromFloat(@floor((p.z - r + seat_half) / seat_cell));
+    const z1: i32 = @intFromFloat(@ceil((p.z + r + seat_half) / seat_cell));
+    var j = @max(z0, 0);
+
+    while (j <= @min(z1, seat_n - 1)) : (j += 1) {
+        var i = @max(x0, 0);
+
+        while (i <= @min(x1, seat_n - 1)) : (i += 1) {
+            const dx = @as(f32, @floatFromInt(i)) * seat_cell - seat_half - p.x;
+            const dz = @as(f32, @floatFromInt(j)) * seat_cell - seat_half - p.z;
+            const lx = @abs(dx * c - dz * s);
+            const lz = @abs(dx * s + dz * c);
+            const ox = @max(lx - p.w, 0);
+            const oz = @max(lz - p.d, 0);
+            const off = if (p.round) @max(@sqrt(dx * dx + dz * dz) - p.w, 0) else @sqrt(ox * ox + oz * oz);
+
+            if (off >= p.reach) continue;
+
+            const idx: usize = @intCast(j * seat_n + i);
+            const v: u8 = @intFromFloat((1 - off / p.reach) * p.weight * 255);
+
+            seat_grid[idx] = @max(seat_grid[idx], v);
+        }
+    }
+}
+
+fn contactAt(x: f32, z: f32) f32 {
+    const fx = (x + seat_half) / seat_cell;
+    const fz = (z + seat_half) / seat_cell;
+
+    if (fx < 0 or fz < 0 or fx >= seat_n - 1 or fz >= seat_n - 1) return 0;
+
+    const i: usize = @intFromFloat(fx);
+    const j: usize = @intFromFloat(fz);
+    const ux = fx - @as(f32, @floatFromInt(i));
+    const uz = fz - @as(f32, @floatFromInt(j));
+    const row0 = seat_grid[j * seat_n + i ..][0..2];
+    const row1 = seat_grid[(j + 1) * seat_n + i ..][0..2];
+    const a = std.math.lerp(@as(f32, @floatFromInt(row0[0])), @as(f32, @floatFromInt(row0[1])), ux);
+    const c = std.math.lerp(@as(f32, @floatFromInt(row1[0])), @as(f32, @floatFromInt(row1[1])), ux);
+
+    return std.math.lerp(a, c, uz) / 255;
 }
 
 fn segDist(px: f32, pz: f32, s: [4]f32) f32 {
@@ -285,8 +468,16 @@ fn height(x: f32, z: f32) f32 {
         const spur = ridged * ridged * ridged;
         const gullies = @sin(x * 0.146 - z * 0.083 + n2 * 3);
         const crest = m * m * (9 + 30 * spur + 8 * n2 + 4 * gullies);
+        const jag = 1 - @abs(2 * t.fbm(x * 0.041 - 6, z * 0.041 + 13) - 1);
+        const rough = crest + m * m * m * jag * jag * 9;
+        const craggy = t.smooth(0.34, 0.6, t.fbm(x * 0.021 + 17, z * 0.021 - 8));
+        const step: f32 = 8.5;
+        const q = rough / step + n2 * 0.6;
+        const lift = q - @floor(q);
+        const ledges = (@floor(q) + t.smooth(0.35, 0.9, lift) - n2 * 0.6) * step;
+        const shaped = std.math.lerp(rough, ledges, (0.55 + 0.4 * craggy) * m * (1 - t.smooth(24, 40, rough)));
 
-        h += (crest - foothill) * rim;
+        h += (shaped - foothill) * rim;
     }
 
     const ld = lakeDist(x, z);
@@ -305,98 +496,151 @@ fn height(x: f32, z: f32) f32 {
 fn shore(x: f32, z: f32) f32 {
     if (api.arenaEdge(x, z) > def.play + 30) return -100;
 
-    return (water - t.height(x, z)) * 4.5;
+    const d = (water - t.height(x, z)) * 4.5;
+
+    return d + @max(d - 2.5, 0) * 1.6;
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
+    const paint = switch (hour) {
+        .day => &day_paint,
+        .dusk => &dusk_paint,
+        .dim => &dim_paint,
+    };
+    const day = hour == .day;
     const n = t.normal(x, z);
     const slope = 1 - n.y;
     const h = t.height(x, z);
-    const vary = 0.94 + t.fbm(x * 0.11, z * 0.11) * 0.12;
+
+    if (h < water - 0.6) return .{ 66, 66, 50 };
+
+    const vary = 0.95 + t.fbm(x * 0.11, z * 0.11) * 0.1;
     const p1 = t.fbm(x * 0.03 + 11, z * 0.03 - 4);
     const p2 = t.fbm(x * 0.09 - 3, z * 0.09 + 8);
-    var c = mix3(meadow_shade, meadow_light, t.smooth(0.3, 0.6, p1));
-
-    c = mix3(c, .{ 137, 141, 99 }, t.smooth(0.6, 0.78, p2) * 0.7);
-    c = mix3(c, .{ 67, 94, 76 }, t.smooth(0.55, 0.7, t.fbm(x * 0.2, z * 0.2)) * 0.4);
-
+    const grit = t.fbm(x * 1.53 + 9, z * 1.53 - 12);
+    const fray = t.fbm(x * 0.43 - 21, z * 0.43 + 6);
     const under = shadeAt(x, z);
+    var c = mix3(paint.shade, paint.light, t.smooth(0.36, 0.64, p1 + (p2 - 0.47) * 0.5));
 
-    c = mix3(c, mix3(.{ 64, 88, 73 }, .{ 113, 91, 64 }, t.smooth(0.4, 0.7, p2)), t.smooth(0.15, 0.6, under));
-    const glade = t.smooth(0.43, 0.73, p1 + (p2 - 0.5) * 0.38);
-    c = mix3(c, .{ 139, 143, 92 }, glade * (1 - t.smooth(0.12, 0.42, under)) * 0.42);
+    c = mix3(c, paint.deep, t.smooth(0.42, 0.68, fray + (p2 - 0.47) * 0.5) * 0.5);
+    c = mix3(c, paint.dry, t.smooth(0.48, 0.3, fray + (grit - 0.47) * 0.25) * t.smooth(0.36, 0.56, p1) * 0.45);
+    c = mix3(c, paint.under, t.smooth(0.15, 0.6, under) * 0.7);
+
+    if (day) {
+        const clump = t.fbm(x * 0.21 + 4, z * 0.27 - 9) - t.fbm(x * 0.21 + 4 + 0.42, z * 0.27 - 9);
+        const tuft = t.fbm(x * 1.25 + 4, z * 0.95 - 9) - t.fbm(x * 1.25 + 4 + 0.5, z * 0.95 - 9);
+        const lit = std.math.clamp(1 - clump * 1.35 - tuft * 0.9, 0.55, 1.55);
+
+        for (&c) |*channel| channel.* *= lit;
+    }
 
     const td = trailDist(x, z);
+    const tread = td + (p2 - 0.5) * 2.4 + if (day) (fray - 0.47) * 2.6 + (grit - 0.47) * 1.5 else (fray - 0.47) * 1.6;
+    const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8;
+    const trodden = mix3(paint.trodden, paint.trodden_dry, t.smooth(0.42, 0.56, grit));
 
-    const tread = td + (p2 - 0.5) * 2.4;
-    const grit = t.fbm(x * 1.53 + 9, z * 1.53 - 12);
-    const needles = t.smooth(0.27, 0.56, under) * t.smooth(2.8, 4.5, tread) * t.smooth(0.43, 0.72, grit);
-    c = mix3(c, .{ 133, 108, 71 }, needles * 0.5);
-    c = mix3(c, .{ 119, 113, 77 }, 1 - t.smooth(2.4, 4.8, tread));
-    c = mix3(c, mix3(.{ 153, 112, 77 }, .{ 184, 148, 102 }, p1), 1 - t.smooth(1.1, 2.9, tread));
-    const rut = 1 - t.smooth(0.10, 0.40, @abs(tread - 1.34));
-    c = mix3(c, mix3(.{ 111, 85, 63 }, .{ 157, 125, 93 }, grit), rut * (0.25 + p1 * 0.37));
-    const gravel = t.smooth(0.53, 0.77, grit) * (1 - t.smooth(2.7, 4.3, tread));
-    c = mix3(c, .{ 192, 171, 137 }, gravel * 0.44);
+    c = mix3(c, trodden, worn);
+    c = mix3(c, paint.verge, 1 - t.smooth(2.6, 5.4, tread));
+    const dust = if (day) t.smooth(0.28, 0.62, p2 * 0.45 + fray * 0.25 + grit * 0.3) else t.smooth(0.3, 0.46, p2 * 0.7 + fray * 0.22 + grit * 0.08);
+
+    c = mix3(c, mix3(paint.trail, paint.trail_dry, dust), 1 - if (day) t.smooth(0.7, 2.7, tread) else t.smooth(0.9, 2.5, tread));
+    if (day) c = mix3(c, paint.light, t.smooth(0.52, 0.6, grit * 0.65 + fray * 0.35) * t.smooth(0.1, 1.5, tread) * (1 - t.smooth(2.7, 5.4, tread)) * 0.8);
+
+    const clod = if (day) std.math.clamp(1 - (t.fbm(x * 1.9 - 6, z * 1.9 + 3) - t.fbm(x * 1.9 - 6 + 0.5, z * 1.9 + 3)) * 1.1, 0.66, 1.34) else 1;
+    const rut = 1 - t.smooth(0.10, 0.45, @abs(tread - 1.34));
+
+    c = mix3(c, paint.rut, rut * (0.2 + p1 * 0.4));
 
     const cm = clearingMask(x, z);
 
-    c = mix3(c, .{ 150, 126, 86 }, cm * t.smooth(0.5, 0.75, t.fbm(x * 0.15 + 2, z * 0.15)) * 0.8);
+    const yard = 1 - t.smooth(12.5, 18.5, @sqrt((x - 42) * (x - 42) + (z + 42) * (z + 42)) + (fray - 0.47) * 6);
+    const patch = t.fbm(x * 0.17 - 5, z * 0.17 + 1) + (fray - 0.47) * 0.16 + (grit - 0.47) * 0.07;
+    const spur = @min(segDist(x, z, .{ 41, -43, 45.5, -47 }), segDist(x, z, .{ 45.5, -47, 51, -50.5 })) + (p2 - 0.47) * 1.7 + (fray - 0.47) * 1.6 + (grit - 0.47) * 0.5;
 
-    const yard = 1 - t.smooth(10, 17, @sqrt((x - 42) * (x - 42) + (z + 42) * (z + 42)));
-    const chips = t.smooth(0.4, 0.62, t.fbm(x * 0.24 - 5, z * 0.24 + 1));
+    c = mix3(c, paint.clearing, cm * (1 - yard) * t.smooth(0.5, 0.64, fray * 0.6 + p2 * 0.4) * (1 - t.smooth(2, 4.6, tread)) * 0.7);
 
-    c = mix3(c, mix3(.{ 158, 134, 96 }, .{ 190, 164, 116 }, chips), yard * (0.55 + 0.4 * chips));
+    const chips = t.smooth(0.36, 0.44, patch);
+
+    c = mix3(c, paint.yard_turf, yard * t.smooth(0.47, 0.53, patch) * 0.55);
+    c = mix3(c, paint.yard_edge, yard * (1 - t.smooth(1.1, 2.1, spur)) * 0.8);
+    c = mix3(c, paint.yard, yard * (1 - if (day) t.smooth(0.5, 1.5, spur + (grit - 0.47) * 1.2) else t.smooth(0.8, 1.25, spur)));
 
     const pitch = 1 - t.smooth(8, 15, @sqrt((x + 52) * (x + 52) + (z + 46) * (z + 46)));
 
-    c = mix3(c, .{ 132, 130, 84 }, pitch * t.smooth(0.35, 0.6, t.fbm(x * 0.3 + 9, z * 0.3)) * 0.7);
+    c = mix3(c, paint.pitch, pitch * t.smooth(0.48, 0.62, fray) * 0.6);
 
-    // Bare mineral soil around the two communal hearths feathers into the meadow.
     const hearth = @min((x + 38) * (x + 38) + (z - 8) * (z - 8), (x + 52) * (x + 52) + (z + 46) * (z + 46));
     const trampled = 1 - t.smooth(6, 49, hearth + (p2 - 0.5) * 18);
-    c = mix3(c, mix3(.{ 117, 95, 74 }, .{ 162, 140, 107 }, chips), trampled * 0.86);
-    c = mix3(c, .{ 79, 76, 70 }, (1 - t.smooth(1, 8, hearth)) * 0.79);
+
+    c = mix3(c, mix3(paint.hearth, paint.hearth_dry, chips), trampled * 0.86);
+    c = mix3(c, .{ 66, 62, 56 }, (1 - t.smooth(1, 8, hearth)) * 0.79);
+
+    const seat = contactAt(x, z);
+
+    if (seat > 0) {
+        const edge = seat + if (day) (grit - 0.47) * 1.3 + (fray - 0.47) * 0.7 else (grit - 0.47) * 0.36;
+
+        c = mix3(c, mix3(paint.seat, paint.seat_deep, seat), if (day) t.smooth(0.42, 1.05, edge) * 0.62 else t.smooth(0.34, 0.6, edge) * 0.92);
+        c = mix3(c, .{ 40, 34, 27 }, if (day) t.smooth(0.7, 1, seat) * 0.4 else t.smooth(0.62, 1, seat) * 0.55);
+    }
 
     const bx = lake[0] + @cos(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
     const bz = lake[1] + @sin(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
     const beach = 1 - t.smooth(5, 10, @sqrt((x - bx) * (x - bx) + (z - bz) * (z - bz)));
 
-    c = mix3(c, mix3(.{ 168, 152, 112 }, .{ 150, 136, 100 }, t.fbm(x * 0.5, z * 0.5)), beach * 0.85);
+    c = mix3(c, mix3(paint.beach, paint.beach_wet, fray), beach * 0.85);
 
-    const wet = @min(lakeDist(x, z), riverDist(x, z) - riverHalf(x, z));
+    const lift = h - water;
 
-    c = mix3(c, .{ 76, 113, 84 }, 1 - t.smooth(2, 7, wet));
-    c = mix3(c, .{ 179, 159, 118 }, 1 - t.smooth(-1.5, 2.5, wet));
-    const silt = (1 - t.smooth(0.1, 1.9, @abs(wet + (grit - 0.5) * 1.3))) * t.smooth(0.27, 0.65, p2);
-    c = mix3(c, .{ 107, 107, 79 }, silt * 0.54);
+    if (lift < 1.8) {
+        const bank = lift + @max(lift - 0.65, 0) * 1.8 + (fray - 0.47) * 1.5 + (grit - 0.47) * 0.7;
+        const mud = mix3(paint.mud, paint.mud_dry, t.smooth(0.1, 0.85, bank));
 
-    if (h < water + 0.05) c = .{ 73, 102, 94 };
+        c = mix3(c, paint.bank, (1 - t.smooth(0.7, 1.15, bank)) * 0.6);
+        c = mix3(c, mud, if (day) (1 - t.smooth(0.0, 0.5, bank)) * 0.75 else 1 - t.smooth(0.5, 0.9, bank));
+        c = mix3(c, .{ 104, 100, 90 }, (1 - t.smooth(0.05, 0.4, @abs(bank - 0.35))) * t.smooth(0.52, 0.6, grit) * 0.85);
+    }
 
-    // Broad granite bands and darker gullies are baked into the ground colors.
-    const bed = h * 0.42 + x * 0.13 - z * 0.083 + p1 * 8 + p2 * 2;
-    const slate = mix3(.{ 83, 96, 110 }, .{ 137, 136, 126 }, t.smooth(0.28, 0.73, p2));
-    const granite = mix3(.{ 149, 143, 132 }, .{ 185, 170, 146 }, t.smooth(0.37, 0.69, p1));
-    // Interrupted mineral beds follow the pitching rock. Dark talus gathers
-    // below exposed shelves, leaving the grassy shoulders unbroken.
-    const outcrop = t.smooth(0.28, 0.62, p1 + p2 * 0.16);
-    const shelf = t.smooth(-0.24, 0.65, @sin(bed)) * outcrop;
-    const cleavage = t.smooth(0.50, 0.94, @sin(bed * 1.76 - p1 * 3)) * outcrop;
-    const rock = mix3(mix3(slate, granite, shelf * 0.88), .{ 84, 98, 111 }, cleavage * 0.34);
+    if (day and c[0] > c[1]) for (&c) |*channel| {
+        channel.* *= clod;
+    };
+
+    const green = c[1] - @max(c[0] * 0.97, c[2] * 1.12);
+    const seam = t.smooth(-9, 1, green) * (1 - t.smooth(5, 11, green));
+
+    if (day) c = mix3(c, .{ c[0] * 0.68, c[1] * 0.72, c[2] * 0.68 }, seam);
 
     const rim = t.smooth(def.play - 14, def.half - 30, rimEdge(x, z));
 
-    c = mix3(c, mix3(c, .{ 77, 105, 81 }, 0.6), t.smooth(0.2, 0.32, slope));
-    // Exposed talus climbs the outer mountains in broad, irregular tongues.
+    c = mix3(c, paint.slope, t.smooth(0.18, 0.32, slope) * 0.65);
+
     const talus = t.smooth(0.38, 0.75, p1 + (p2 - 0.5) * 0.55) * rim;
-    const alpine_rock = mix3(rock, .{ 131, 133, 109 }, (1 - shelf) * 0.29);
-    const face = t.smooth(0.32 + p1 * 0.16, 0.54 + p1 * 0.18, slope + (p2 - 0.42) * 0.33 * rim + talus * 0.22);
+    const face = t.smooth(0.32 + p1 * 0.16 - rim * 0.05, 0.54 + p1 * 0.18 - rim * 0.07, slope + (p2 - 0.42) * 0.33 * rim + talus * 0.22);
     const treeline = t.smooth(10, 28, h + (p1 - 0.5) * 25) * rim;
     const scree = t.smooth(0.28, 0.66, p2 + n.x * 0.15);
-    c = mix3(c, alpine_rock, @max(face, treeline * (0.48 + scree * 0.52)));
-    c = mix3(c, .{ 138, 137, 96 }, t.smooth(0.66, 0.8, t.fbm(x * 0.018 + 30, z * 0.018)) * 0.45 * (1 - under));
+    const ledge = 0.35 + 0.65 * t.smooth(0.1, 0.3, slope);
+    const bare = @max(face, treeline * (0.48 + scree * 0.52) * ledge);
 
-    const ao = 1 - 0.4 * under;
+    if (bare > 0) {
+        const granite = mix3(paint.granite, paint.granite_dry, t.smooth(0.34, 0.62, p1));
+        const sheer = t.smooth(0.3, 0.6, slope);
+        const foot = (1 - t.smooth(3, 13, h + (p2 - 0.47) * 8)) * sheer;
+        const rock = mix3(granite, paint.foot, foot * 0.6);
+        const turf = t.smooth(0.44, 0.49, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.46, 0.62, slope));
+
+        const weight = bare * (1 - turf);
+
+        c = mix3(c, paint.ledge, t.smooth(0, 0.3, weight));
+        c = mix3(c, rock, t.smooth(0.42, 0.62, weight + (grit - 0.47) * 0.3));
+
+        if (day) {
+            const shelf = t.fbm(x * 0.045 + z * 0.03 + 7, h * 0.4 + (x - z) * 0.05);
+
+            c = mix3(c, paint.ledge, t.smooth(0.63, 0.68, shelf + (fray - 0.47) * 0.16) * (1 - t.smooth(0.42, 0.56, slope)));
+        }
+    }
+
+    const ao = 1 - 0.32 * under;
 
     return api.shade(c, vary * ao + n.x * 0.04 - n.z * 0.03);
 }
@@ -409,8 +653,21 @@ fn bld(e: K) api.Building {
     return k.buildings[0];
 }
 
+const Lot = struct { x: f32, z: f32, yaw: f32, w: f32, d: f32 };
+
+var lots: [24]Lot = undefined;
+var lot_n: usize = 0;
+
+var groves: [24][2]f32 = undefined;
+var grove_n: usize = 0;
+
 fn house(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
     const info = bld(e);
+
+    if (lot_n < lots.len) {
+        lots[lot_n] = .{ .x = x, .z = z, .yaw = yaw, .w = info.w * 0.5, .d = info.d * 0.5 };
+        lot_n += 1;
+    }
 
     claim(x, z, @max(info.w, info.d) * 0.5 + 1);
     _ = api.building(b, info, x, z, yaw);
@@ -688,7 +945,10 @@ fn forestDensity(x: f32, z: f32) f32 {
 }
 
 fn treeKind(b: *Builder, x: f32, z: f32) K {
-    const conifer = @max(t.smooth(0.35, 0.65, t.fbm(x * 0.012 - 20, z * 0.012 + 5)), t.smooth(def.play - 30, def.play, rimEdge(x, z)) * 0.8);
+    const wet = 1 - t.smooth(5, 18, @min(lakeDist(x, z), riverDist(x, z) - riverHalf(x, z)));
+    const climb = t.smooth(1.5, 6, t.height(x, z)) * 0.45 + (1 - t.normal(x, z).y) * 2;
+    const score = t.fbm(x * 0.012 - 20, z * 0.012 + 5) - 0.1 + t.smooth(def.play - 34, def.play - 4, rimEdge(x, z)) * 0.8 + climb - wet * 0.9;
+    const conifer = t.smooth(0.25, 0.45, score);
     const roll = b.rng.next();
 
     if (roll < 0.04) return .dead;
@@ -697,7 +957,7 @@ fn treeKind(b: *Builder, x: f32, z: f32) K {
         return if (roll < 0.45) .pine else if (roll < 0.75) .pines else .young;
     }
 
-    return if (roll < 0.52) .oak else if (roll < 0.8) .birch else if (roll < 0.87) .maple else .young;
+    return if (roll < 0.3) .oak else if (roll < 0.72) .birch else if (roll < 0.86) .maple else .young;
 }
 
 fn stand(b: *Builder, cx: f32, cz: f32, edge: bool) void {
@@ -778,6 +1038,12 @@ fn forest(b: *Builder) void {
 
         spots[n] = .{ x, z };
         stand(b, x, z, edge);
+
+        if (!edge and grove_n < groves.len) {
+            groves[grove_n] = .{ x, z };
+            grove_n += 1;
+        }
+
         n += 1;
     }
 }
@@ -901,6 +1167,292 @@ fn trailside(b: *Builder) void {
     }
 }
 
+fn soft(x: f32, z: f32, pad: f32) bool {
+    return dry(x, z, 0.6) and trailDist(x, z) > pad and open(x, z, 0.4) and api.arenaEdge(x, z) < def.play - 2;
+}
+
+fn tuck(b: *Builder, x: f32, z: f32) void {
+    const roll = b.rng.next();
+
+    if (roll < 0.18) {
+        sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(0.22, 0.36), 0.14);
+    }
+}
+
+fn skirts(b: *Builder) void {
+    for (lots[0..lot_n]) |l| {
+        const c = @cos(l.yaw);
+        const s = @sin(l.yaw);
+        var side: usize = 0;
+
+        while (side < 4) : (side += 1) {
+            const along = if (side % 2 == 0) l.w else l.d;
+            const off = (if (side % 2 == 0) l.d else l.w) + 0.55;
+            const sg: f32 = if (side < 2) 1 else -1;
+            var u = -along + b.rng.range(0.3, 1.2);
+
+            while (u < along) : (u += b.rng.range(1.6, 3.0)) {
+                const lx = if (side % 2 == 0) u else off * sg;
+                const lz = if (side % 2 == 0) off * sg else u;
+                const wx = l.x + lx * c + lz * s;
+                const wz = l.z - lx * s + lz * c;
+
+                if (side == 0 and @abs(u) < 1.6) continue;
+
+                if (!dry(wx, wz, 0.5) or trailDist(wx, wz) < 1.8) continue;
+
+                const roll = b.rng.next();
+
+                if (roll < 0.25) {
+                    put(b, .bush, wx, wz, b.rng.range(0, 6), b.rng.range(0.55, 0.8));
+                } else if (roll < 0.45) {
+                    sink(b, .rock, wx, wz, b.rng.range(0, 6), b.rng.range(0.28, 0.42), 0.12);
+                }
+            }
+        }
+
+        const back = -(l.d + 0.75);
+        const bx = l.x + b.rng.range(-0.4, 0.4) * l.w * c + back * s;
+        const bz = l.z - b.rng.range(-0.4, 0.4) * l.w * s + back * c;
+
+        if (trailDist(bx, bz) > 2.4 and dry(bx, bz, 1) and b.rng.next() < 0.4) {
+            put(b, .barrel, bx + 1.6 * c, bz - 1.6 * s, b.rng.range(0, 6), 1);
+        }
+    }
+}
+
+fn drop(b: *Builder, e: K, x: f32, z: f32, yaw: f32, r: f32) void {
+    if (trailDist(x, z) < 2.4 or !dry(x, z, 1) or !open(x, z, r)) return;
+
+    put(b, e, x, z, yaw, 1);
+    claim(x, z, r);
+}
+
+fn ring(b: *Builder, kinds: []const K, cx: f32, cz: f32, r0: f32, r1: f32, n: usize) void {
+    var i: usize = 0;
+    var tries: usize = 0;
+
+    while (i < n and tries < n * 10) : (tries += 1) {
+        const a = b.rng.range(0, std.math.tau);
+        const r = b.rng.range(r0, r1);
+        const x = cx + @cos(a) * r;
+        const z = cz + @sin(a) * r;
+
+        if (trailDist(x, z) < 2.6 or !dry(x, z, 1) or !open(x, z, 0.9)) continue;
+
+        put(b, kinds[i % kinds.len], x, z, b.rng.range(0, std.math.tau), b.rng.range(0.9, 1.1));
+        claim(x, z, 0.9);
+        i += 1;
+    }
+}
+
+fn yards(b: *Builder) void {
+    for ([_][4]f32{ .{ -44, 0, -32, 2 }, .{ -46, 16, -34, 18 }, .{ -30, 20, -20, 14 }, .{ -58, -40, -46, -38 }, .{ -58, -52, -48, -56 }, .{ -8, 50, 4, 48 } }) |w| {
+        const mx = (w[0] + w[2]) * 0.5;
+        const mz = (w[1] + w[3]) * 0.5;
+
+        if (!open(mx, mz, 0.5)) continue;
+
+        put(b, .lights, mx, mz, std.math.atan2(w[2] - w[0], w[3] - w[1]) + hp, 1);
+    }
+
+    ring(b, &.{ .stump, .roots, .stump, .fallen, .stump }, 42, -42, 9, 15, 7);
+    ring(b, &.{ .barrel, .stump, .barrel }, -54, 56, 4.5, 7.5, 4);
+    ring(b, &.{ .cooler, .barrel }, -52, -46, 13, 18, 3);
+    ring(b, &.{ .barrel, .bench }, -40, 10, 14, 22, 3);
+    ring(b, &.{ .roots, .stump }, 12, -56, 3, 7, 3);
+
+    for (lots[0..lot_n]) |l| {
+        const c = @cos(l.yaw);
+        const s = @sin(l.yaw);
+
+        drop(b, .barrel, l.x - (l.w + 0.8) * c + (l.d - 0.6) * s, l.z + (l.w + 0.8) * s + (l.d - 0.6) * c, b.rng.range(0, 6), 0.5);
+    }
+}
+
+fn shoreline(b: *Builder) void {
+    var a: f32 = 0;
+
+    while (a < std.math.tau) : (a += b.rng.range(0.16, 0.3)) {
+        if (@abs(a - 2.6) < 0.35) continue;
+
+        const edge = lakeEdge(lake[0] + @cos(a) * 30, lake[1] + @sin(a) * 30);
+        const r = edge + b.rng.range(1.2, 3.4);
+        const x = lake[0] + @cos(a) * r;
+        const z = lake[1] + @sin(a) * r;
+
+        if (t.height(x, z) > water + 0.15 and trailDist(x, z) > 2.6 and open(x, z, 0.4)) {
+            const roll = b.rng.next();
+
+            if (roll < 0.35) {
+                sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(0.35, 0.55), 0.15);
+            } else if (roll < 0.7) {
+                put(b, .bush, x, z, b.rng.range(0, 6), b.rng.range(0.55, 0.8));
+            } else if (roll < 0.82) {
+                sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(0.5, 0.8), 0.25);
+            } else {
+                put(b, .bush, x, z, b.rng.range(0, 6), b.rng.range(0.7, 1.0));
+            }
+        }
+
+        if (b.rng.next() < 0.45) {
+            const lr = edge - b.rng.range(1.5, 4.5);
+            const lx = lake[0] + @cos(a) * lr;
+            const lz = lake[1] + @sin(a) * lr;
+
+            if (t.height(lx, lz) < water - 0.3) {
+                b.putAt(kit.of(.lily), vec(lx, water + 0.03, lz), b.rng.range(0, 6), b.rng.range(0.8, 1.3));
+            }
+        }
+    }
+}
+
+fn banks(b: *Builder) void {
+    var i: usize = 0;
+
+    while (i + 1 < river.len) : (i += 1) {
+        const dx = river[i + 1][0] - river[i][0];
+        const dz = river[i + 1][1] - river[i][1];
+        const len = @sqrt(dx * dx + dz * dz);
+        var d: f32 = b.rng.range(0, 3);
+
+        while (d < len) : (d += b.rng.range(2.4, 4.2)) {
+            const cx = river[i][0] + dx * d / len;
+            const cz = river[i][1] + dz * d / len;
+            var near = false;
+
+            for (crossings) |q| {
+                if ((q[0] - cx) * (q[0] - cx) + (q[1] - cz) * (q[1] - cz) < 64) near = true;
+            }
+
+            if (near or api.arenaEdge(cx, cz) > def.play - 3) continue;
+
+            const sg: f32 = if (b.rng.next() < 0.5) 1 else -1;
+            var o = riverHalf(cx, cz) + 0.6;
+            var x = cx + dz / len * o * sg;
+            var z = cz - dx / len * o * sg;
+            var tries: usize = 0;
+
+            while (t.height(x, z) < water + 0.15 and tries < 12) : (tries += 1) {
+                o += 0.5;
+                x = cx + dz / len * o * sg;
+                z = cz - dx / len * o * sg;
+            }
+
+            if (trailDist(x, z) < 2.4 or !open(x, z, 0.4)) continue;
+
+            const roll = b.rng.next();
+
+            if (roll < 0.5) {
+                sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(0.3, 0.5), 0.15);
+            } else if (roll < 0.8) {
+                put(b, .bush, x, z, b.rng.range(0, 6), b.rng.range(0.55, 0.8));
+            } else {
+                sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(0.45, 0.7), 0.25);
+            }
+        }
+    }
+}
+
+fn verges(b: *Builder) void {
+    for (trails) |s| {
+        const dx = s[2] - s[0];
+        const dz = s[3] - s[1];
+        const len = @sqrt(dx * dx + dz * dz);
+        var d: f32 = b.rng.range(1, 4);
+
+        while (d < len) : (d += b.rng.range(2.6, 5.0)) {
+            const sg: f32 = if (b.rng.next() < 0.5) 1 else -1;
+            const o = b.rng.range(3.1, 4.2);
+            const x = s[0] + dx * d / len + dz / len * o * sg;
+            const z = s[1] + dz * d / len - dx / len * o * sg;
+
+            if (trailDist(x, z) < 2.6 or !soft(x, z, 2.6)) continue;
+
+            tuck(b, x, z);
+        }
+    }
+}
+
+fn understory(b: *Builder) void {
+    for (groves[0..grove_n]) |g| {
+        var j: usize = 0;
+        const n = 4 + @as(usize, @intFromFloat(b.rng.next() * 3.99));
+
+        while (j < n) : (j += 1) {
+            const a = b.rng.range(0, std.math.tau);
+            const r = b.rng.range(1.6, 6.5);
+            const x = g[0] + @cos(a) * r;
+            const z = g[1] + @sin(a) * r;
+
+            if (!soft(x, z, 3)) continue;
+
+            tuck(b, x, z);
+        }
+    }
+}
+
+fn patches(b: *Builder) void {
+    var placed: usize = 0;
+    var tries: usize = 0;
+
+    while (placed < 48 and tries < 6000) : (tries += 1) {
+        const x = b.rng.range(-def.play + 4, def.play - 4);
+        const z = b.rng.range(-def.play + 4, def.play - 4);
+
+        if (!soft(x, z, 3.5) or 1 - t.normal(x, z).y > 0.3) continue;
+
+        placed += 1;
+        put(b, .bush, x, z, b.rng.range(0, std.math.tau), b.rng.range(0.6, 0.95));
+
+        var j: usize = 0;
+
+        while (j < 3) : (j += 1) {
+            const a = b.rng.range(0, std.math.tau);
+            const r = b.rng.range(1.0, 2.4);
+
+            tuck(b, x + @cos(a) * r, z + @sin(a) * r);
+        }
+    }
+}
+
+fn timberline(b: *Builder) void {
+    var placed: usize = 0;
+    var tries: usize = 0;
+
+    while (placed < 34 and tries < 8000) : (tries += 1) {
+        const x = b.rng.range(-def.half + 8, def.half - 8);
+        const z = b.rng.range(-def.half + 8, def.half - 8);
+        const e = api.arenaEdge(x, z);
+
+        if (e < def.play + 9 or e > def.half - 8) continue;
+
+        if (1 - t.normal(x, z).y > 0.5 or t.height(x, z) < water + 1) continue;
+
+        if (!open(x, z, 5.5)) continue;
+
+        claim(x, z, 5.5);
+        placed += 1;
+
+        const n = 2 + @as(usize, @intFromFloat(b.rng.next() * 2.99));
+        var j: usize = 0;
+
+        while (j < n) : (j += 1) {
+            const a = b.rng.range(0, std.math.tau);
+            const r = if (j == 0) 0 else b.rng.range(2.2, 6);
+            const px = x + @cos(a) * r;
+            const pz = z + @sin(a) * r;
+
+            if (1 - t.normal(px, pz).y > 0.55) continue;
+
+            const roll = b.rng.next();
+            const e2: K = if (roll < 0.45) .pine else if (roll < 0.8) .pines else if (roll < 0.95) .young else .dead;
+
+            sink(b, e2, px, pz, b.rng.range(0, std.math.tau), b.rng.range(1.0, 1.6), 0.3);
+        }
+    }
+}
+
 fn shadeProps(b: *Builder) void {
     for (b.placed.items) |pl| {
         const info = api.props.info(pl.kind);
@@ -913,14 +1465,56 @@ fn shadeProps(b: *Builder) void {
             .building => splat(pl.pos.x, pl.pos.z, std.math.clamp(ext * 0.7, 2, 12), 0.5),
             .rock => splat(pl.pos.x, pl.pos.z, std.math.clamp(ext * 0.7, 1, 8), 0.35),
             .street => if (ext > 1.5) splat(pl.pos.x, pl.pos.z, std.math.clamp(ext * 0.6, 1, 4), 0.3),
+            .bush => splat(pl.pos.x, pl.pos.z, std.math.clamp(ext * 0.6, 1, 3), 0.25),
             else => {},
         }
     }
 }
 
+fn seatProps(b: *Builder) void {
+    for (b.placed.items) |pl| {
+        const info = api.props.info(pl.kind);
+
+        if (@abs(pl.pos.y - t.height(pl.pos.x, pl.pos.z)) > 1.2) continue;
+
+        const w = (info.max[0] - info.min[0]) * 0.5 * pl.scale;
+        const d = (info.max[2] - info.min[2]) * 0.5 * pl.scale;
+        var print: Print = .{ .x = pl.pos.x, .z = pl.pos.z, .yaw = pl.yaw, .w = w, .d = d, .round = false, .reach = std.math.clamp(@min(w, d) * 1.1, 0.35, 0.75), .weight = 1 };
+
+        for (k.buildings) |known| {
+            if (known.kind != pl.kind) continue;
+
+            print.w = known.w * 0.5;
+            print.d = known.d * 0.5;
+        }
+
+        if (info.group == .tree) {
+            print = .{ .x = pl.pos.x, .z = pl.pos.z, .yaw = 0, .w = 0.3 * pl.scale, .d = 0.3 * pl.scale, .round = true, .reach = if (pl.kind == kit.of(.bush)) 0.7 else 1.3, .weight = if (pl.kind == kit.of(.bush)) 0.5 else 0.8 };
+        } else if (info.group == .rock) {
+            print.w *= 0.72;
+            print.d *= 0.72;
+            print.round = w < d * 1.4 and d < w * 1.4;
+            print.weight = if (@min(w, d) < 0.5) 0.4 else 0.85;
+        } else if (info.group == .street) {
+            const thin = pl.kind == kit.of(.lights) or pl.kind == kit.of(.sign) or pl.kind == kit.of(.lantern) or pl.kind == kit.of(.dock) or pl.kind == kit.of(.bridge);
+
+            if (thin) continue;
+
+            print.round = pl.kind == kit.of(.stump) or pl.kind == kit.of(.roots) or pl.kind == kit.of(.barrel) or pl.kind == kit.of(.well);
+
+            if (print.round) print.w = @min(w, d) * 0.85;
+        } else if (info.group != .building) continue;
+
+        press(print);
+    }
+}
+
 fn build(b: *Builder) void {
     claim_n = 0;
+    lot_n = 0;
+    grove_n = 0;
     @memset(&shade_grid, 0);
+    @memset(&seat_grid, 0);
 
     camp(b);
     lakeshore(b);
@@ -931,7 +1525,16 @@ fn build(b: *Builder) void {
     trailside(b);
     meadow(b);
     forest(b);
+    skirts(b);
+    yards(b);
+    shoreline(b);
+    banks(b);
+    verges(b);
+    understory(b);
+    timberline(b);
+    patches(b);
     shadeProps(b);
+    seatProps(b);
 }
 
 fn keepDry(gpa: std.mem.Allocator, list: []api.Vec3) []api.Vec3 {

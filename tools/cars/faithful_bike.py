@@ -56,6 +56,7 @@ def main():
     ap.add_argument("--crop", action="store_true")
     ap.add_argument("--atlas-cap", type=int, default=2048)
     ap.add_argument("--mid", default="9376,5000")
+    ap.add_argument("--lamps", default="")
     args = ap.parse_args()
 
     front = np.array([float(v) for v in args.front.split(",")])
@@ -71,7 +72,9 @@ def main():
     lo, hi = whole.min(0), whole.max(0)
     target_vox = cells(whole, 0)
     doc, blob, base = f.load(args.gltf)
-    items = [it for it in f.parts(doc, blob) if not (args.drop and re.search(args.drop, it["name"]))]
+    every = f.parts(doc, blob)
+    lamps = [it for it in every if args.lamps and re.search(args.lamps, it["name"])]
+    items = [it for it in every if not (args.drop and re.search(args.drop, it["name"])) and not any(it is l for l in lamps)]
     items, junk = f.drop_junk(items)
     glassy = {i for i, m in enumerate(doc["materials"]) if m.get("alphaMode") == "BLEND"}
     def footprint(items):
@@ -150,7 +153,7 @@ def main():
         if sc > score and sc > upright + 0.03:
             score, turn, s, t = sc, cand, s2, t2
 
-    for it in items:
+    for it in items + lamps:
         it["pos"] = (it["pos"] @ turn.T) * s + t
         it["nrm"] = it["nrm"] @ turn.T
 
@@ -173,6 +176,9 @@ def main():
         for _ in range(3):
             low = min(i["pos"][np.unique(i["idx"]), 1].min() for i in items)
             kept = []
+
+            for it in lamps:
+                it["pos"] = it["pos"] - np.array([0, low - lo[1], 0])
 
             for it in items:
                 it["pos"] = it["pos"] - np.array([0, low - lo[1], 0])
@@ -283,7 +289,7 @@ def main():
         t2 = np.mean([a - g * s2 for a, g in zip(axles, found)], 0)
         t2[0] = 0
 
-        for it in items:
+        for it in items + lamps:
             it["pos"] = it["pos"] * s2 + t2
 
         parts = cut(not loose, picked)
@@ -349,6 +355,22 @@ def main():
 
     for j, k in enumerate(mats):
         f.mask_texture(doc, base, k, f"{args.dest}/body.k{j + 1}.png")
+
+        if f.normal_texture(doc, base, k, f"{args.dest}/body.n{j + 1}.png"):
+            report.setdefault("normals", []).append(j + 1)
+
+    if lamps:
+        lamp_mats = sorted({i["material"] for i in lamps})
+        lamp_info = {"materials": {}, "files": {}, "samplers": info["samplers"], "embed": True, "emissive": True}
+
+        for k in lamp_mats:
+            lamp_info["materials"][k], fl = f.source_material(doc, base, k)
+            lamp_info["materials"][k]["alphaMode"] = "BLEND"
+
+            if fl:
+                lamp_info["files"][k] = fl
+
+        report["lamps"] = f.write_multi(f"{args.dest}/lamps.glb", "lamps", f.tag_merge(lamps), lamp_mats, lamp_info)
 
     Image.fromarray(np.full((4, 4, 3), (209, 0, 255), np.uint8)).save(f"{args.dest}/body.mat.png")
     Image.fromarray(np.full((4, 4, 3), 128, np.uint8)).save(f"{args.dest}/body.nrm.png")

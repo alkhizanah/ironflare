@@ -3,10 +3,8 @@ Converted to glb, re-oriented, materials recoloured with multi-tone skins on som
 
 Scout Carbine: "Low-Poly AAC Honey Badger" by TastyTony, https://sketchfab.com/3d-models/cb2f959d048944c7bc5bde2f2be8bae4
 Bruiser: "Low-Poly FN SCAR H" by TastyTony, https://sketchfab.com/3d-models/c52bc2a8ddaa47caa34e94d69ff72d96
-Hunter: "Low-Poly M1A" by TastyTony, https://sketchfab.com/3d-models/bc6c4e2fd889498dbafe1c213289ea33
 ScoutCarbine: "M4 Sopmod" by Frostoise, CC Attribution, https://sketchfab.com/3d-models/ca5066f44f6a4ec98f68f84c65706932
 Bruiser: "AK 103" by Frostoise, CC Attribution, https://sketchfab.com/3d-models/863dbd7b0aa54a839ccdfe43d98c778a
-Hunter: "FAMAS" by Frostoise, CC Attribution, https://sketchfab.com/3d-models/7d35e14ad8874d148ce9cc46e5765a6b
 Farsight: "AWM" by ErhanMatur, CC Attribution, https://sketchfab.com/3d-models/awm-bacc05ad5c074c9daa3aa7ca02766a6c (scope removed, serial marking painted out, simplified)
 Nine: "G19 Pistol, Game Ready, Free version" by Rotuma, CC BY 4.0, https://sketchfab.com/3d-models/none-e3412d9803f04bdaa97ad9b68ed665d7 (parts removed, markings painted out, lighting baked into the texture, simplified)
 Hand Cannon: "Kimber 1911" by m.daneshyab, CC BY 4.0, https://sketchfab.com/3d-models/none-12b70050f764456fb4db69a37a96c505 (parts removed, markings painted out, lighting baked into the texture, simplified)
@@ -25,9 +23,6 @@ Ranger: "M40A3 Sniper Rifle" by 3danalyst, CC BY 4.0, https://sketchfab.com/3d-m
 Longshot: "Modern Sniper Rifle | Free Lowpoly" by dan741vlasov, CC BY 4.0, https://sketchfab.com/3d-models/none-45c99509f1ee4c2a8c9c3336d3e2ff5a (parts removed, markings painted out, lighting baked into the texture, simplified)
 Scatter: "Remigton 870" by alx-tr-jr-LDN, CC BY 4.0, https://sketchfab.com/3d-models/none-3670589e70d144ef9d5563adfe119a60 (parts removed, markings painted out, lighting baked into the texture, simplified)
 Breacher: "M4 Super 90 (JW2) Brand-Friendly version" by haoliu95, CC BY 4.0, https://sketchfab.com/3d-models/none-7e472e24152246708cac8b6f1613c7a8 (parts removed, markings painted out, lighting baked into the texture, simplified)
-Barrel Roll: "KOMRAD 12 SAIGA 12" by dsamuta, CC BY 4.0, https://sketchfab.com/3d-models/none-2bd3f94f5ba34188a7dfb02fe45445c1 (parts removed, markings painted out, lighting baked into the texture, simplified)
-Anchor: "M60 Light Machine Gun" by Badboy17Aiden, CC BY 4.0, https://sketchfab.com/3d-models/none-cbf408387dc94a30abe11afb3698ac13 (parts removed, markings painted out, lighting baked into the texture, simplified)
 Chatter: "LMG" by bumstrum, CC BY 4.0, https://sketchfab.com/3d-models/none-8c24d7374ea64bdab1c30f49c69d5ed8 (parts removed, markings painted out, lighting baked into the texture, simplified)
 Spinner: "Minigun M-134" by nik_vega, CC BY 4.0, https://sketchfab.com/3d-models/none-2961cd5d09844921b045761108956470 (parts removed, markings painted out, lighting baked into the texture, simplified)
 Bazooka (Mid_Boomer): "RPG7" by MaX3Dd (https://sketchfab.com/MaX3Dd), Sketchfab Standard licence, https://sketchfab.com/3d-models/rpg7-e83a4ec772cf4a1a93b5b1f36bb0caaa (rocket seated in the tube, serial and stamp painted out, warhead tinted, lighting baked into the texture, simplified)
-Static: "Vector 98 - SMG" by xivxiy (https://sketchfab.com/xivxiy), Sketchfab uid 0c757a8b61c04fbcac35c774608a5814, licence Free Standard (https://sketchfab.com/licenses), https://sketchfab.com/3d-models/vector-98-smg-0c757a8b61c04fbcac35c774608a5814 (sling removed, markings painted out, lighting baked into the texture)

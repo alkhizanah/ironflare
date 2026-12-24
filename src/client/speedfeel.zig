@@ -9,14 +9,12 @@ const rlgl = @import("rlgl");
 const vehicle = shared.vehicle;
 const Vec3 = shared.math.Vec3;
 
-
-const fastest: f32 = vehicle.racing_handling.top * 1.3;
 const accel_full: f32 = 8;
 const accel_smooth: f32 = 0.12;
 const lag_time: f32 = 0.2;
 const launch_arm: f32 = 3.5;
 
-pub const Puff = struct { pos: Vec3 = .{}, age: f32 = 9, size: f32 = 1 };
+pub const Puff = struct { pos: Vec3 = .{}, along: Vec3 = .{ .z = 1 }, gap: f32 = 0, age: f32 = 9, size: f32 = 1 };
 
 pub var puffs: [fx.puff_cap]Puff = @splat(.{});
 var puff_next: usize = 0;
@@ -30,6 +28,7 @@ var lag: f32 = 0;
 var fov_now: f32 = 0;
 var pace: f32 = 0;
 var slow_speed: f32 = 0;
+var travel: f32 = 0;
 var show: f32 = 0;
 var clock: f32 = 0;
 var ready = false;
@@ -41,6 +40,7 @@ pub fn reset() void {
     fov_now = 0;
     pace = 0;
     slow_speed = 0;
+    travel = 0;
     show = 0;
     kick = 0;
     armed = true;
@@ -70,20 +70,39 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     }
 
     kick *= @exp(-dt / fx.kick_fall);
-    smoke(v, dt);
     slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
-    pace = std.math.clamp(slow_speed / fastest, 0, 1.2);
-    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed));
+    const inv_top = 1 / @max(v.topSpeed(), 1);
+    const speed = slow_speed * inv_top;
+    travel = fx.smoothstep(0.04, 1, speed);
 
-    const fov_want = fx.fov_speed * std.math.pow(f32, pace, fx.fov_exponent) + fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
-
+    // Use ordinary top speed for the lens. Reserve the last few degrees
+    // for nitro and keep the short acceleration response separate.
+    const transient = fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
+    const fov_want = std.math.clamp(fx.fov_speed * speed + transient, 0, fx.fov_cap);
     fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
+    if (!v.racing) return;
+    smoke(v, dt);
+    pace = std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
+    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
 }
 
+pub fn blur() f32 {
+    return std.math.clamp((pace - 0.42) / 0.5, 0, 1);
+}
+
 pub fn fov() f32 {
-    return @min(fx.fov_cap, fov_now);
+    return fov_now;
+}
+
+pub fn cruise() f32 {
+    return travel;
+}
+
+// Let the car pull away briefly under throttle and catch it under braking.
+pub fn pullback() f32 {
+    return lag * 0.16 + kick * 0.1;
 }
 
 pub fn lines(v: vehicle.Vehicle) void {
@@ -175,15 +194,20 @@ fn smoke(v: vehicle.Vehicle, dt: f32) void {
     for ([_]f32{ -1, 1 }) |side| {
         const at = v.pos.add(basis.x.scale(side * s.width * 0.42)).add(rear.scale(s.length * 0.36)).add(.{ .y = 0.18 });
 
-        puffs[puff_next] = .{ .pos = at, .age = 0, .size = (0.7 + kick * 0.6) * fx.puff_size };
+        puffs[puff_next] = .{ .pos = at, .along = basis.z, .gap = @abs(v.speed) * (fx.puff_every + dt), .age = 0, .size = (0.7 + kick * 0.6) * fx.puff_size };
         puff_next = (puff_next + 1) % fx.puff_cap;
     }
 }
 
-pub fn puffShape(p: Puff) ?struct { at: Vec3, size: f32, alpha: f32 } {
+pub fn puffShape(p: Puff) ?struct { at: Vec3, length: f32, width: f32, alpha: f32 } {
     if (p.age >= fx.puff_life) return null;
 
     const u = p.age / fx.puff_life;
 
-    return .{ .at = p.pos.add(.{ .y = u * 0.5 }), .size = p.size * (0.5 + u * 1.6), .alpha = (1 - u) * (1 - u) * fx.puff_alpha };
+    const size = p.size * (0.5 + u * 1.6);
+
+    const length = @max(size * 1.25, p.gap * 1.7);
+    const width = @min(size * 0.72, @max(size * size / length, size * 0.48));
+
+    return .{ .at = p.pos.add(.{ .y = u * 0.3 + width * 0.5 }), .length = length, .width = width, .alpha = (1 - u) * (1 - u) * fx.puff_alpha };
 }

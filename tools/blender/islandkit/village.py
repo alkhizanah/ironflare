@@ -87,6 +87,28 @@ def chimney(cx, cy, top, wall):
     return out
 
 
+def eave(p0, p1, top, wall, drop=0.62):
+    width = W * 2
+    band = arch.flat(0.0, width, top - drop, top + 0.2, -0.006, wall, ao=False)
+    band.vcol = [ck.shade(wall, 0.97), ck.shade(wall, 0.97), ck.shade(wall, 0.62), ck.shade(wall, 0.62)]
+
+    return arch.orient(ck.Part([band]), p0, p1)
+
+
+def vault_strip(a, b, col, lo=0.5, hi=0.9):
+    out = ck.Part()
+    ys = (-W, -W * 0.45, W * 0.45, W)
+    ks = (hi, lo, lo, hi)
+
+    for i in range(3):
+        y0, y1 = ys[i], ys[i + 1]
+        pts = [(a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1])]
+        vc = [ck.shade(col, ks[i]), ck.shade(col, ks[i]), ck.shade(col, ks[i + 1]), ck.shade(col, ks[i + 1])]
+        out.append(ck.Poly(pts, col, False, True, True, vc))
+
+    return out
+
+
 def flat_roof(top, wall, seed):
     out = arch.flags(-1.94, -1.94, 1.94, 1.94, top, ("pave_lt", "pave", "wall_dk"), seed, rows=3, per=3, grout=0.035, gcol="pave_dk")
 
@@ -215,6 +237,9 @@ def house(floors, spin, accent, wall, dome=False, pergo=False, seed=0):
 
     for f in range(1, floors):
         out += arch.ring(2.19, W - 0.01, f * TIER - 0.08, f * TIER + 0.04, "trim", "trim", c=0.025)
+
+    for p0, p1 in arch.faces(W):
+        out += eave(p0, p1, top, wall)
 
     out += flat_roof(top, wall, seed + 5)
 
@@ -387,16 +412,12 @@ def passage():
 
     for s in (-1, 1):
         x = s * half
-        jamb = [(x, -W, 0.0), (x, W, 0.0), (x, W, spring), (x, -W, spring)]
-
-        if s > 0:
-            jamb.reverse()
-
-        out.append(quad(jamb, "wall_dk"))
+        jamb = vault_strip((x, spring), (x, 0.0), "wall_dk") if s < 0 else vault_strip((x, 0.0), (x, spring), "wall_dk")
+        out += jamb
 
     for i in range(n):
         (xa, za), (xb, zb) = curve[i], curve[i + 1]
-        out.append(quad([(xa, -W, za), (xb, -W, zb), (xb, W, zb), (xa, W, za)], ck.shade("wall_dk", 1.03 if i % 2 else 0.97)))
+        out += vault_strip((xa, za), (xb, zb), ck.shade("wall_dk", 1.03 if i % 2 else 0.97), lo=0.52, hi=0.86)
 
     sides = arch.faces(W)
 

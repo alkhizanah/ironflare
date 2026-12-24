@@ -55,6 +55,7 @@ const Seat = struct {
 };
 
 pub const Room = struct {
+    environment: shared.environment.Id = .midday,
     code: u16,
     rules: rr.Rules,
     empty_since: f64,
@@ -493,6 +494,7 @@ pub const Room = struct {
         car.side = m.side;
         car.vy = m.vy;
         car.steer = m.steer;
+        car.rush.spin = m.spin;
         car.grounded = true;
         s.motion = m;
         s.motion.speed = car.speed;
@@ -570,7 +572,7 @@ pub const Room = struct {
             var input = r.bots.drive(&r.state, &r.cars, i, dt);
             const ahead = r.state.racers[i].route_distance + @max(r.cars[i].speed, 10) * 1.3;
 
-            r.nitro.botInput(&r.state, &r.cars, i, &input, r.bots.speed[t.indexAt(ahead)], dt);
+            r.nitro.botInput(&r.state, &r.cars, i, &input, r.bots.plannedSpeed(r.cars[i].kind, t.indexAt(ahead)), dt);
             vehicle.step(&r.cars[i], input, world.pieces, dt);
         }
 
@@ -794,7 +796,7 @@ pub const Room = struct {
 fn extent(v: vehicle.Vehicle, n: Vec3) f32 {
     const s = v.spec();
 
-    return @abs(n.dot(v.forward())) * s.length * 0.46 + @abs(n.dot(v.right())) * s.width * 0.48;
+    return @abs(n.dot(v.nose())) * s.length * 0.46 + @abs(n.dot(v.flank())) * s.width * 0.48;
 }
 
 fn velocityOf(v: vehicle.Vehicle) Vec3 {
@@ -819,7 +821,7 @@ pub fn push(a: *vehicle.Vehicle, b: *vehicle.Vehicle, move_a: f32, move_b: f32) 
     const n = flat.scale(1 / dist);
     const overlap = extent(a.*, n) + extent(b.*, n) - dist;
 
-    if (overlap <= 0) return;
+    if (overlap <= 0 or rush.ghosting(a, b)) return;
 
     const ma = vehicle.massOf(a.*) * (2 - move_a);
     const mb = vehicle.massOf(b.*) * (2 - move_b);
@@ -852,6 +854,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.start(.{ .kind = .joined, .code = r.code, .token = r.seats[slot].token });
     w.u8v(@intCast(slot));
     w.u8v(@backingInt(terrain.current));
+    w.u8v(@backingInt(r.environment));
     w.u32v(nonce);
     (net.Clock{}).write(&w);
     w.u8v(2);
@@ -924,9 +927,11 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const name = rd.name();
             const acct = rd.u32v();
             const rules = rr.Rules.decode(rd.u8v());
+            _ = rd.u8v(); // Combat room flags.
 
             if (rooms[h.code] == null) {
                 rooms[h.code] = newRoom(h.code, rules, now, seed_rng.random().int(u64)) orelse return refuse(addr, 0, .busy, nonce);
+                rooms[h.code].?.environment = shared.environment.Id.fromByte(rd.u8v());
                 server.log("race room {d}: {d} laps, {s}, bots {s}", .{ h.code, rules.laps, if (rules.bike) "bikes" else "cars", if (rules.bots) @tagName(rules.level) else "off" });
             }
 
@@ -1050,7 +1055,7 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int) void {
 const test_addr: Addr = .{ .port = 4000, .addr = 0x0100007f };
 
 fn testRoom(rules: rr.Rules) !*Room {
-    terrain.current = .racing;
+    terrain.current = .courtyard;
 
     return newRoom(42, rules, 0, 7) orelse error.OutOfMemory;
 }

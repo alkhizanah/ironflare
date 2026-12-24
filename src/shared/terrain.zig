@@ -13,12 +13,20 @@ pub const road_half: f32 = 7;
 
 pub const Map = enum {
     town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
-    construction, japan, forest, racing, lab, scifi, forest_race,
-    desert_race, islands_race, alpine_race, coast_race, construction_race, japan_race, highway_race, lab_race,
+    construction, japan, forest, racing, retired_lab, scifi, forest_race,
+    desert_race,
 };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");
+
+test "the retired Lab slot preserves the remaining map IDs" {
+    try std.testing.expectEqual(@as(u8, 14), @backingInt(Map.retired_lab));
+    try std.testing.expect(registry.get(.retired_lab) == null);
+    try std.testing.expectEqual(@as(u8, 15), @backingInt(Map.scifi));
+    try std.testing.expectEqual(@as(u8, 16), @backingInt(Map.forest_race));
+    try std.testing.expectEqual(@as(u8, 17), @backingInt(Map.desert_race));
+}
 
 pub const villageMask = islands_map.villageMask;
 pub fn offshore(x: f32, z: f32) f32 {
@@ -31,6 +39,42 @@ pub fn sea() ?registry.Sea {
     const d = registry.current() orelse return null;
 
     return d.sea;
+}
+
+// The same shoreline used by the water mesh and the ground-map mask.
+// Decks and raised objects are filtered at the caller's actual contact Y.
+pub fn waterSurface(x: f32, z: f32) ?f32 {
+    const s = sea() orelse return null;
+    if (s.offshore(x, z) <= 0 or height(x, z) >= s.level) return null;
+    return s.level;
+}
+
+test "water level is above the bed and excludes dry ground and piers" {
+    const previous = current;
+    defer {
+        current = previous;
+        configure();
+    }
+    const Sample = struct { map: Map, x: f32, z: f32 };
+    for ([_]Sample{
+        .{ .map = .japan, .x = -24.25, .z = -29 },
+        .{ .map = .desert, .x = -58, .z = 57 },
+        .{ .map = .islands, .x = 32, .z = -64 },
+        .{ .map = .forest, .x = 36, .z = 38 },
+    }) |site| {
+        current = site.map;
+        configure();
+        const surface = waterSurface(site.x, site.z) orelse return error.MissingWater;
+        try std.testing.expect(surface > height(site.x, site.z) + 0.25);
+        try std.testing.expectEqual(sea().?.level, surface);
+        if (site.map == .islands) try std.testing.expect(waterSurface(46, -64) == null);
+    }
+    current = .japan;
+    configure();
+    try std.testing.expect(waterSurface(0, 0) == null);
+    current = .construction;
+    configure();
+    try std.testing.expect(waterSurface(-24.25, -29) == null);
 }
 
 pub var current: Map = .facility;

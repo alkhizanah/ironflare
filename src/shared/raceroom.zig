@@ -3,6 +3,7 @@ const brawl = @import("brawl.zig");
 const math = @import("math.zig");
 const net = @import("net.zig");
 const race = @import("race.zig");
+const rush = @import("rush.zig");
 const terrain = @import("terrain.zig");
 const vehicle = @import("vehicle.zig");
 const maps = @import("maps/registry.zig");
@@ -27,8 +28,6 @@ pub const roster_every: u64 = net.tick_hz / 2;
 pub const Phase = enum(u8) { lobby, countdown, running, results, _ };
 
 pub fn isRaceMap(m: terrain.Map) bool {
-    if (m == .racing) return true;
-
     const d = maps.get(m) orelse return false;
 
     return d.mode == .racing;
@@ -114,6 +113,18 @@ fn dturn(v: u8) f32 {
     return @as(f32, @floatFromInt(v)) / 256 * tau;
 }
 
+fn qspin(a: f32) u8 {
+    const size: u8 = @intFromFloat(@round(@min(@abs(a) / tau, 1) * 127));
+
+    return if (a < 0 and size > 0) size | 128 else size;
+}
+
+fn dspin(v: u8) f32 {
+    const size = @as(f32, @floatFromInt(v & 127)) / 127 * tau;
+
+    return if (v & 128 != 0) -size else size;
+}
+
 fn qs8(v: f32, scale: f32) i8 {
     return @intFromFloat(std.math.clamp(@round(v * scale), -127, 127));
 }
@@ -176,6 +187,7 @@ pub const Motion = struct {
 
         out.pos = m.pos.add(fwd.scale(m.speed * t)).add(right.scale(m.side * t));
         out.yaw = yaw;
+        out.spin = rush.whirlNext(m.spin, t, m.air != 0);
 
         return out;
     }
@@ -191,7 +203,7 @@ pub const Motion = struct {
         w.i8v(qs8(m.steer, 100));
         w.u8v((m.tier & 15) | (m.air & 15) << 4);
         w.u8v(qturn(m.trick));
-        w.u8v(qturn(m.spin));
+        w.u8v(qspin(m.spin));
         w.u8v(qu8(m.nitro, 250));
     }
 
@@ -212,7 +224,7 @@ pub const Motion = struct {
         m.tier = @min(4, packed_tier & 15);
         m.air = @min(2, packed_tier >> 4);
         m.trick = dturn(r.u8v());
-        m.spin = dturn(r.u8v());
+        m.spin = dspin(r.u8v());
         m.nitro = @as(f32, @floatFromInt(r.u8v())) / 250;
 
         return m;
@@ -231,7 +243,7 @@ pub const Motion = struct {
         w.i8v(qs8(m.steer, 100));
         w.u8v((m.tier & 15) | (m.air & 15) << 4);
         w.u8v(qturn(m.trick));
-        w.u8v(qturn(m.spin));
+        w.u8v(qspin(m.spin));
         w.u8v(qu8(m.nitro, 250));
     }
 
@@ -254,7 +266,7 @@ pub const Motion = struct {
         m.tier = @min(4, packed_tier & 15);
         m.air = @min(2, packed_tier >> 4);
         m.trick = dturn(r.u8v());
-        m.spin = dturn(r.u8v());
+        m.spin = dspin(r.u8v());
         m.nitro = @as(f32, @floatFromInt(r.u8v())) / 250;
 
         return m;
@@ -672,6 +684,11 @@ pub const Smooth = struct {
 
         out.pos = target.pos.add(err.scale(keep));
         out.yaw = target.yaw + yaw_err * keep;
+
+        const whirl = if (target.spin == 0) s.shown.spin else rush.whirlNext(s.shown.spin, dt, target.air != 0);
+        const whirl_err = std.math.atan2(@sin(whirl - target.spin), @cos(whirl - target.spin));
+
+        out.spin = if (@abs(whirl_err) * keep < 0.004) target.spin else target.spin + whirl_err * keep;
         s.shown = out;
 
         return out;

@@ -1,12 +1,19 @@
 const std = @import("std");
 const shared = @import("shared");
+const rlgl = @import("rlgl");
 
 pub const Look = shared.maps.api.Look;
 
 pub const glsl =
     \\uniform vec4 cg[5];
+    \\#ifdef RACE_GRADE_LUT
+    \\uniform mediump sampler3D raceGradeLut;
+    \\#endif
     \\vec3 colorGrade(vec3 c, vec2 q) {
     \\    if (cg[1].w < 0.5) return c;
+    \\#ifdef RACE_GRADE_LUT
+    \\    c = textureLod(raceGradeLut, c * (31.0 / 32.0) + (0.5 / 32.0), 0.0).rgb;
+    \\#else
     \\    vec3 graded = max(c * cg[2].rgb + cg[1].rgb * (1.0 - c), 0.0);
     \\    if (cg[1].w > 1.5) {
     \\        float white = smoothstep(0.68, 0.98, min(c.r, min(c.g, c.b)));
@@ -20,12 +27,111 @@ pub const glsl =
     \\    l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     \\    c += cg[3].rgb * (1.0 - smoothstep(0.0, 0.5, l)) + cg[4].rgb * smoothstep(0.4, 1.0, l);
     \\    c += max(c - 0.72, 0.0) * cg[2].w;
+    \\    float top = max(c.r, max(c.g, c.b));
+    \\    float vivid = (top - min(c.r, min(c.g, c.b))) / max(top, 0.001);
+    \\    float leaf = smoothstep(0.0, 0.05, c.g - c.b) * smoothstep(-0.06, 0.0, c.g - c.r) * (1.0 - smoothstep(0.32, 0.55, top)) * (1.0 - smoothstep(0.52, 0.72, vivid));
+    \\    c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), leaf * cg[3].w);
+    \\#endif
     \\    vec2 d = (q - 0.5) * vec2(1.0, 0.75);
     \\    c *= 1.0 - cg[0].w * smoothstep(0.08, 0.42, dot(d, d) * 2.0);
     \\    return clamp(c, 0.0, 1.0);
     \\}
     \\
 ;
+
+extern fn glGenTextures(n: c_int, texture: *c_uint) callconv(.c) void;
+extern fn glBindTexture(target: c_uint, texture: c_uint) callconv(.c) void;
+extern fn glTexParameteri(target: c_uint, key: c_uint, value: c_int) callconv(.c) void;
+extern fn glGetError() callconv(.c) c_uint;
+
+const lut_target: c_uint = 0x806F;
+const lut_slot: c_int = 1;
+const lut_size = 32;
+const Rgb = @Vector(3, f32);
+const luminance: Rgb = .{ 0.2126, 0.7152, 0.0722 };
+var lut_id: c_uint = 0;
+
+pub fn dropRaceLut() void {
+    if (lut_id != 0) rlgl.rlUnloadTexture(lut_id);
+    lut_id = 0;
+}
+
+pub fn bakeRaceLut(grade: [5][4]f32) bool {
+    if (grade[1][3] != 1) return false;
+
+    const pixels = std.heap.page_allocator.alloc([4]f16, lut_size * lut_size * lut_size) catch return false;
+    defer std.heap.page_allocator.free(pixels);
+
+    var curve: [3][lut_size]f32 = undefined;
+    for (&curve, 0..) |*channel, i| {
+        for (channel, 0..) |*sample, x| {
+            const c = @as(f32, @floatFromInt(x)) / (lut_size - 1);
+            const lifted = @max(c * grade[2][i] + grade[1][i] * (1 - c), 0);
+            sample.* = if (grade[0][2] == 1) lifted else std.math.pow(f32, lifted, grade[0][2]);
+        }
+    }
+
+    const shadows: Rgb = grade[3][0..3].*;
+    const highlights: Rgb = grade[4][0..3].*;
+    const saturation: Rgb = @splat(grade[0][1]);
+    const contrast: Rgb = @splat(grade[0][0]);
+    const glow: Rgb = @splat(grade[2][3]);
+    const zero: Rgb = @splat(0);
+    const one: Rgb = @splat(1);
+    const two: Rgb = @splat(2);
+    const three: Rgb = @splat(3);
+
+    for (pixels, 0..) |*pixel, i| {
+        var c: Rgb = .{ curve[0][i % lut_size], curve[1][(i / lut_size) % lut_size], curve[2][i / (lut_size * lut_size)] };
+        const gray: Rgb = @splat(@reduce(.Add, c * luminance));
+        c = @min(one, @max(zero, gray + (c - gray) * saturation));
+        c += (c * c * (three - two * c) - c) * contrast;
+        const value = @reduce(.Add, c * luminance);
+        c += shadows * @as(Rgb, @splat(1 - shared.terrain.smooth(0, 0.5, value)));
+        c += highlights * @as(Rgb, @splat(shared.terrain.smooth(0.4, 1, value)));
+        c += @max(c - @as(Rgb, @splat(0.72)), zero) * glow;
+
+        const smooth = shared.terrain.smooth;
+        const top = @reduce(.Max, c);
+        const vivid = (top - @reduce(.Min, c)) / @max(top, 0.001);
+        const leaf = smooth(0, 0.05, c[1] - c[2]) * smooth(-0.06, 0, c[1] - c[0]) * (1 - smooth(0.32, 0.55, top)) * (1 - smooth(0.52, 0.72, vivid));
+        const plain: Rgb = @splat(@reduce(.Add, c * luminance));
+
+        c += (plain - c) * @as(Rgb, @splat(leaf * grade[3][3]));
+        pixel.* = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), 1 };
+    }
+
+    glGenTextures(1, &lut_id);
+    if (lut_id == 0) return false;
+
+    rlgl.rlActiveTextureSlot(lut_slot);
+    glBindTexture(lut_target, lut_id);
+    @import("glproc.zig").texImage3D(lut_target, 0, 0x881A, lut_size, lut_size, lut_size, 0, 0x1908, 0x140B, pixels.ptr);
+    glTexParameteri(lut_target, 0x2800, 0x2601);
+    glTexParameteri(lut_target, 0x2801, 0x2601);
+    glTexParameteri(lut_target, 0x2802, 0x812F);
+    glTexParameteri(lut_target, 0x2803, 0x812F);
+    glTexParameteri(lut_target, 0x8072, 0x812F);
+    glBindTexture(lut_target, 0);
+    rlgl.rlActiveTextureSlot(0);
+
+    if (glGetError() == 0) return true;
+
+    rlgl.rlUnloadTexture(lut_id);
+    lut_id = 0;
+    return false;
+}
+
+pub fn bindRaceLut(shader: @import("raylib").Shader) void {
+    const rl = @import("raylib");
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "raceGradeLut"), &lut_slot, rl.SHADER_UNIFORM_INT);
+}
+
+pub fn useRaceLut() void {
+    rlgl.rlActiveTextureSlot(lut_slot);
+    glBindTexture(lut_target, lut_id);
+    rlgl.rlActiveTextureSlot(0);
+}
 
 var override: ?Look = null;
 var override_read = false;
@@ -40,7 +146,29 @@ pub fn current() Look {
 
     const def = shared.maps.current() orelse return .{};
 
-    return def.palette.look;
+    var look = def.palette.look;
+
+    if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon) {
+        look.gamma = 1.05;
+        look.sat = 0.80;
+        look.lift = .{ 0, 0, 0 };
+        look.shadow = .{ 0, 0.004, 0.006 };
+    }
+
+    if (shared.terrain.current == .desert_race) look.sat = if (shared.maps.forest_race.noon) 0.74 else if (shared.maps.forest_race.dusk) look.sat * 0.80 else look.sat * 1.05;
+
+    if (shared.terrain.current == .forest_race) {
+        look.mute = if (shared.maps.forest_race.noon) 0.55 else 0.35;
+
+        if (shared.maps.forest_race.dusk) look.sat *= 0.76;
+
+        if (shared.maps.forest_race.dawn) look.sat *= 0.86;
+
+        look.lift = .{ 0, 0, 0 };
+        look.shadow = .{ 0, 0.004, 0.006 };
+    }
+
+    return look;
 }
 
 fn parse() ?Look {
@@ -84,7 +212,7 @@ pub fn uniforms() [5][4]f32 {
         .{ l.contrast, l.sat, l.gamma, l.vignette },
         .{ l.lift[0], l.lift[1], l.lift[2], if (l.on) 1 else 0 },
         .{ l.gain[0], l.gain[1], l.gain[2], l.glow },
-        .{ l.shadow[0], l.shadow[1], l.shadow[2], 0 },
+        .{ l.shadow[0], l.shadow[1], l.shadow[2], l.mute },
         .{ l.high[0], l.high[1], l.high[2], 0 },
     };
 }
