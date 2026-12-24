@@ -8,8 +8,13 @@ const kit = @import("kit.zig");
 const frame = @import("frame.zig");
 const slant = @import("slant.zig");
 const mapselect = @import("mapselect.zig");
+const game_mod = @import("game.zig");
+const survival = @import("survival.zig");
 
 const Map = shared.terrain.Map;
+const weapons = shared.weapons;
+
+pub const Picture = *const fn (index: u8, make: bool) ?rl.Texture2D;
 
 const Choice = struct {
     name: [:0]const u8,
@@ -22,10 +27,19 @@ const modes = [_]Choice{
     .{ .name = "FREE FOR ALL", .note = "Every soldier alone", .icon = .crosshair },
     .{ .name = "TEAM 3V3", .note = "First team to 20 kills", .digits = "3v3" },
     .{ .name = "TEAM 5V5", .note = "First team to 30 kills", .digits = "5v5" },
+    .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
 };
 
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
+const team_modes = modes.len - 1;
+const cells = weapons.count + 1;
+const wide_cells = 7;
+
+var surviving = false;
+var only: ?u8 = null;
+var picking = false;
+var cell_sel: usize = 0;
 var map_sel: usize = 0;
 var shot_frames: u32 = 0;
 
@@ -55,6 +69,134 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
     return @intCast(i);
 }
 
+pub fn clear() void {
+    survival.on = false;
+    game_mod.only_weapon = null;
+}
+
+pub fn apply() void {
+    survival.on = surviving;
+    game_mod.only_weapon = only;
+
+    if (surviving) game_mod.team_mode = .ffa;
+}
+
+fn cellName(cell: usize, buf: []u8) [:0]const u8 {
+    if (cell == 0) return "All weapons";
+
+    return std.fmt.bufPrintSentinel(buf, "{s}", .{weapons.specs[cell - 1].name}, 0) catch "";
+}
+
+fn gun(tex: rl.Texture2D, cx: f32, cy: f32, w: f32, a: f32) void {
+    const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = -@as(f32, @floatFromInt(tex.height)) };
+
+    rl.DrawTexturePro(tex, src, .{ .x = cx - w / 2, .y = cy - w / 4, .width = w, .height = w / 2 }, .{ .x = 0, .y = 0 }, 0, theme.fade(rl.WHITE, a));
+}
+
+fn weaponRow(r: rl.Rectangle, s: f32, key: [:0]const u8, picture: Picture, hover: bool, a: f32) void {
+    const cy = r.y + r.height / 2;
+    const ink = theme.fade(kit.cream, a);
+    const chip: f32 = if (key.len > 0) frame.keyWidth(key, s) else 0;
+    var buf: [40]u8 = undefined;
+    var x = r.x + 20 * s;
+
+    frame.framed(r, 9 * s, (if (only != null) @as(f32, 2.5) else 1.5) * s, theme.fade(if (only != null) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a), theme.fade(theme.mix(kit.navy, kit.cream, if (hover) 0.1 else 0.045), a));
+
+    if (only) |w| {
+        if (picture(w, false)) |tex| gun(tex, r.x + 66 * s, cy, 100 * s, a);
+
+        x = r.x + 126 * s;
+    }
+
+    frame.text(theme.bold, cellName(if (only) |w| @as(usize, w) + 1 else 0, &buf), x, cy, 17 * s, r.x + r.width - 60 * s - chip - x, ink);
+
+    if (chip > 0) _ = frame.keyChip(r.x + r.width - 48 * s - chip, cy, s, key, kit.line, a);
+
+    theme.iconWeighted(.chevron, r.x + r.width - 24 * s, cy, @round(22 * s), 3 * s, ink);
+}
+
+fn weaponPage(c: frame.Chrome, keyed: bool, picture: Picture, dx: i32, dy: i32, choose: bool, back: bool) void {
+    const s = c.s;
+    const e = theme.reveal(0);
+    const side = c.back.x - c.card.x;
+    const top = c.card.y + 106 * s;
+    const foot: f32 = if (keyed) 72 * s else 36 * s;
+    const gap = @round(12 * s);
+    const rows = (cells + wide_cells - 1) / wide_cells;
+    const w = @floor((c.card.width - side * 2 - gap * (wide_cells - 1)) / wide_cells);
+    const h = @floor((c.card.y + c.card.height - foot - top - gap * @as(f32, @floatFromInt(rows - 1))) / @as(f32, @floatFromInt(rows)));
+
+    frame.openPage(c, 1);
+
+    const leave = frame.back(c, e);
+
+    frame.heading(c, c.titleX(), "WEAPONS", "Everyone uses only the one you pick", 600 * s, e);
+
+    if (dx != 0 or dy != 0) cell_sel = moveMap(cell_sel, dx, dy, wide_cells, cells);
+
+    var chosen: ?usize = if (choose) cell_sel else null;
+
+    for (0..cells) |i| {
+        const col: f32 = @floatFromInt(i % wide_cells);
+        const row: f32 = @floatFromInt(i / wide_cells);
+        const r: rl.Rectangle = .{ .x = c.card.x + side + (w + gap) * col, .y = top + (h + gap) * row, .width = w, .height = h };
+        const feel = theme.touched(theme.tag("match-gun", i), r, kit.hovering(r));
+        const current = i == if (only) |g| @as(usize, g) + 1 else 0;
+        const at = i == cell_sel and keyed;
+        const lit = at or feel.lit > 0.15;
+        const cx = r.x + r.width / 2;
+        var buf: [40]u8 = undefined;
+
+        if (theme.pointer.moved and theme.pointer.over(r)) cell_sel = i;
+        if (feel.click) chosen = i;
+
+        frame.framed(r, 10 * s, (if (current or at) @as(f32, 2.5) else 1.5) * s, theme.fade(if (current) kit.yellow else if (at) kit.cream else theme.mix(kit.navy, kit.line, 0.95), e.a), theme.fade(theme.mix(kit.navy, if (current) kit.yellow else kit.cream, if (lit) 0.11 else 0.05), e.a));
+
+        if (i == 0) {
+            theme.iconWeighted(.grid, cx, r.y + (h - 34 * s) / 2, @round(40 * s), 3 * s, theme.fade(kit.cream, e.a));
+        } else if (picture(@intCast(i - 1), false)) |tex| {
+            gun(tex, cx, r.y + (h - 30 * s) / 2, @min(w * 0.9, (h - 36 * s) * 2), e.a);
+        }
+
+        frame.centred(theme.bold, cellName(i, &buf), cx, r.y + h - 20 * s, 15 * s, w - 16 * s, theme.fade(kit.cream, e.a));
+    }
+
+    if (keyed) {
+        const pad = theme.pad_live;
+        const keys = [_]theme.Hint{
+            .{ .key = if (pad) "D-pad" else "Arrows", .label = "Weapon" },
+            .{ .key = if (pad) "A" else "Enter", .label = "Pick" },
+            .{ .key = if (pad) "B" else "Esc", .label = "Back" },
+        };
+
+        frame.footer(c, &keys, e.a);
+    }
+
+    if (chosen) |i| only = if (i == 0) null else @intCast(i - 1);
+
+    if (chosen != null or leave or back) picking = false;
+}
+
+fn makePicture(picture: Picture) void {
+    if (only) |w| {
+        if (picture(w, false) == null) {
+            _ = picture(w, true);
+
+            return;
+        }
+    }
+
+    if (!picking) return;
+
+    for (0..weapons.count) |i| {
+        if (picture(@intCast(i), false) != null) continue;
+
+        _ = picture(@intCast(i), true);
+
+        return;
+    }
+}
+
 const Layout = struct {
     s: f32,
     grid: rl.Rectangle,
@@ -71,7 +213,7 @@ fn layout(c: frame.Chrome, keyed: bool, count: usize) Layout {
     const s = c.s;
     const head = 106 * s;
     const foot: f32 = if (keyed) 72 * s else 40 * s;
-    const side = 40 * s;
+    const side = c.back.x - c.card.x;
     const between = 40 * s;
     const list_w = 430 * s;
     const label_h = 40 * s;
@@ -135,6 +277,32 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
     frame.text(theme.body, m.note, r.x + 74 * s, cy + 13 * s, 13 * s, r.width - 100 * s, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
 }
 
+fn shoot() void {
+    const shot = std.c.getenv("DF_MAPSHOT") orelse return;
+
+    shot_frames += 1;
+
+    if (shot_frames != 200) return;
+
+    rlgl.rlDrawRenderBatchActive();
+    theme.screenshot(shot);
+    std.c.exit(0);
+}
+
+fn weaponNamed(name: []const u8) ?u8 {
+    for (weapons.specs, 0..) |spec, i| {
+        if (std.ascii.eqlIgnoreCase(spec.name, name)) return @intCast(i);
+    }
+
+    return null;
+}
+
+pub fn env() void {
+    if (std.c.getenv("DF_ONLY")) |name| only = weaponNamed(std.mem.sliceTo(name, 0));
+
+    if (std.c.getenv("DF_SURVIVAL") != null) surviving = true;
+}
+
 fn header(c: frame.Chrome) bool {
     const e = theme.reveal(0);
     const clicked = frame.back(c, e);
@@ -144,7 +312,7 @@ fn header(c: frame.Chrome) bool {
     return clicked;
 }
 
-pub fn run(difficulty: *usize, team: *usize) ?Map {
+pub fn run(difficulty: *usize, team: *usize, picture: Picture) ?Map {
     const entries = mapselect.collect(.combat);
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();
@@ -152,7 +320,8 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
     if (entries.len == 0) return null;
 
     map_sel = @min(map_sel, entries.len - 1);
-    team.* = @min(team.*, modes.len - 1);
+    team.* = @min(team.*, team_modes - 1);
+    picking = std.c.getenv("DF_PICKGUN") != null;
     difficulty.* = @min(difficulty.*, levels.len - 1);
 
     if (std.c.getenv("DF_MAP")) |name| {
@@ -173,6 +342,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
         var dy: i32 = 0;
         var turn: i32 = 0;
         var level: i32 = 0;
+        var guns = false;
 
         cool = @max(0, cool - dt);
 
@@ -184,6 +354,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
         if (rl.IsKeyPressed(rl.KEY_E) or rl.IsKeyPressed(rl.KEY_TAB)) turn = 1;
         if (rl.IsKeyPressed(rl.KEY_R)) level = -1;
         if (rl.IsKeyPressed(rl.KEY_F)) level = 1;
+        if (rl.IsKeyPressed(rl.KEY_G)) guns = true;
         if (rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_SPACE)) choose = true;
         if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) back = true;
 
@@ -200,16 +371,25 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_2)) level = -1;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_2)) level = 1;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) choose = true;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) guns = true;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) back = true;
 
             if ((@abs(ax) > 0.6 or @abs(ay) > 0.6) and cool == 0) cool = 0.22;
         }
 
-        if (turn != 0) team.* = cycle(team.*, turn, modes.len);
-        if (level != 0) difficulty.* = cycle(difficulty.*, level, levels.len);
+        if (turn != 0 and !picking) {
+            const row = cycle(if (surviving) team_modes else team.*, turn, modes.len);
 
+            surviving = row == team_modes;
+
+            if (!surviving) team.* = row;
+        }
+
+        if (level != 0 and !picking) difficulty.* = cycle(difficulty.*, level, levels.len);
+
+        makePicture(picture);
         backdrop.open(dt);
-        theme.enterScene(theme.tag("matchsetup", 0));
+        theme.enterScene(theme.tag("matchsetup", @intFromBool(picking)));
 
         const v = theme.view();
         const screen = theme.screenView();
@@ -217,12 +397,21 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
         kit.fill(.{ .x = 0, .y = 0, .width = screen.w, .height = screen.h }, kit.dusk, 1);
 
         const c = frame.chrome();
+
+        if (picking) {
+            weaponPage(c, v.keyed(), picture, dx, dy, choose, back);
+            shoot();
+            backdrop.close(dt);
+
+            continue;
+        }
+
         const l = layout(c, v.keyed(), entries.len);
         const s = l.s;
 
         map_sel = moveMap(map_sel, dx, dy, l.cols, entries.len);
 
-        frame.page(c, 1);
+        frame.openPage(c, 1);
 
         if (header(c)) back = true;
         sky.draw(c);
@@ -245,8 +434,8 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
             mapCard(e, f, l, i == map_sel, feel.lit > 0.15, in.a);
         }
 
-        const row_h = 68 * s;
-        const row_gap = 8 * s;
+        const row_h = std.math.clamp(@floor((l.list.height - 272 * s) / modes.len), 50 * s, 66 * s);
+        const row_gap = 6 * s;
 
         for (modes, 0..) |m, i| {
             const fi: f32 = @floatFromInt(i);
@@ -255,15 +444,19 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
             const f = in.move(r);
             const feel = theme.touched(theme.tag("match-mode", i), f, kit.hovering(f));
 
-            if (feel.click) team.* = i;
+            if (feel.click) {
+                surviving = i == team_modes;
 
-            modeRow(m, f, s, i == team.*, feel.lit > 0.15, in.a);
+                if (!surviving) team.* = i;
+            }
+
+            modeRow(m, f, s, i == if (surviving) team_modes else team.*, feel.lit > 0.15, in.a);
         }
 
-        const tab_h = 52 * s;
+        const tab_h = 46 * s;
         const tab_gap = 8 * s;
         const tab_w = @floor((l.list.width - tab_gap * (levels.len - 1)) / levels.len);
-        const level_y = l.list.y + (row_h + row_gap) * modes.len + 40 * s;
+        const level_y = l.list.y + (row_h + row_gap) * modes.len + 34 * s;
         const level_in = theme.reveal(3);
 
         section(l.list.x, level_y, s, "DIFFICULTY", level_in.a);
@@ -278,9 +471,23 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
             frame.tab(r, s, name, .{ .on = i == difficulty.*, .hover = feel.lit > 0.15 }, level_in.a);
         }
 
-        const play_h = 56 * s;
+        const gun_y = level_y + tab_h + 40 * s;
+        const gun_h = 58 * s;
+        const gun_in = theme.reveal(3.5);
+        const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
+        const gun_feel = theme.touched(theme.tag("match-guns", 0), gun_r, kit.hovering(gun_r));
+
+        section(l.list.x, gun_y, s, "WEAPONS", gun_in.a);
+        weaponRow(gun_r, s, if (v.keyed()) (if (theme.pad_live) "X" else "G") else "", picture, gun_feel.lit > 0.15, gun_in.a);
+
+        if (gun_feel.click or guns) {
+            picking = true;
+            cell_sel = if (only) |w| @as(usize, w) + 1 else 0;
+        }
+
+        const play_h = 54 * s;
         const grid_end = l.grid.y + l.card_h * @as(f32, @floatFromInt(l.rows)) + l.gap * @as(f32, @floatFromInt(l.rows - 1));
-        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(level_y + tab_h + 24 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
+        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(gun_y + gun_h + 16 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
         const play_in = theme.reveal(4);
         const play_r = play_in.move(play);
         const play_feel = theme.touched(theme.tag("match-play", 0), kit.hit(play_r), kit.hovering(play_r));
@@ -302,16 +509,7 @@ pub fn run(difficulty: *usize, team: *usize) ?Map {
             frame.footer(c, &keys, theme.reveal(4).a);
         }
 
-        if (std.c.getenv("DF_MAPSHOT")) |shot| {
-            shot_frames += 1;
-
-            if (shot_frames == 200) {
-                rlgl.rlDrawRenderBatchActive();
-                theme.screenshot(shot);
-                std.c.exit(0);
-            }
-        }
-
+        shoot();
         backdrop.close(dt);
 
         if (back) return null;

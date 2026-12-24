@@ -55,6 +55,7 @@ const settings = @import("settings.zig");
 const menu_mod = @import("menu.zig");
 const loadout_mod = @import("loadout.zig");
 const lobby = @import("lobby.zig");
+const matchsetup = @import("matchsetup.zig");
 const backdrop = @import("backdrop.zig");
 const theme = @import("theme.zig");
 const pads = @import("pads.zig");
@@ -71,6 +72,8 @@ const kit_ui = @import("kit.zig");
 const walkcam = @import("walkcam.zig");
 const menuscene = @import("menuscene.zig");
 const cliprec = @import("cliprec.zig");
+const crash = @import("crash.zig");
+const parry = @import("parry.zig");
 const keyrepeat = @import("keyrepeat.zig");
 const adslog = @import("adslog.zig");
 const tags = @import("tags.zig");
@@ -261,12 +264,13 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
         .trick = rl.IsKeyPressed(rl.KEY_X),
         .horn = rl.IsKeyDown(rl.KEY_H),
         .camera = rl.IsKeyPressed(rl.KEY_C),
+        .parry = rl.IsKeyPressed(rl.KEY_C),
         .third = rl.IsKeyPressed(rl.KEY_V),
         .seat = seat,
     };
 }
 
-fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Frame {
+fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usable: bool) Frame {
     const id = p.id orelse return .{};
     const zones = if (p.hall) padshape.hall else padshape.worn;
     const move = padshape.stick(rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_LEFT_X), rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_LEFT_Y), padshape.pick(settings.move_deadzone, zones.left), settings.left_curve);
@@ -411,6 +415,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
             .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
             .enter = enter,
+            .parry = enter and !riding and !usable,
             .reset = reset,
             .horn = driver and p.down(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .camera = driver and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP),
@@ -457,6 +462,7 @@ fn merge(a: Controls, b: Controls) Controls {
         .horn = a.horn or b.horn,
         .camera = a.camera or b.camera,
         .third = a.third or b.third,
+        .parry = a.parry or b.parry,
         .seat = a.seat orelse b.seat,
         .strike = .{ a.strike[0] or b.strike[0], a.strike[1] or b.strike[1] },
         .strike_down = .{ a.strike_down[0] or b.strike_down[0], a.strike_down[1] or b.strike_down[1] },
@@ -1101,8 +1107,10 @@ fn nearUsable(g: *Game) bool {
 
     if (g.dead > 0) return false;
 
-    if (g.near_drop != null) return true;
+    return g.near_drop != null or nearRide(g);
+}
 
+fn nearRide(g: *Game) bool {
     if (air.nearest(g) != null) return true;
 
     const at = g.player.center();
@@ -1989,11 +1997,11 @@ fn session(ui_dir: []const u8) bool {
         .moonlight => 80,
     };
     shared.maps.desert.mesa_shade = switch (selected) {
-        .midday => 255,
-        .golden_hour, .dawn => 226,
-        .overcast => 206,
-        .rainy => 228,
-        .galaxy, .aurora, .moonlight => 226,
+        .midday => .{ 255, 252, 255 },
+        .golden_hour, .dawn => .{ 222, 216, 216 },
+        .overcast => .{ 202, 198, 198 },
+        .rainy => .{ 220, 215, 216 },
+        .galaxy, .aurora, .moonlight => .{ 220, 215, 214 },
     };
     shared.maps.forest.hour = switch (selected) {
         .midday => .day,
@@ -2496,6 +2504,15 @@ fn session(ui_dir: []const u8) bool {
     driving.autoboost = std.c.getenv("DF_AUTOBOOST") != null;
     driving.lean_test = std.c.getenv("DF_LEAN") != null;
 
+    if (std.c.getenv("DF_RACE_LOOK")) |spec| {
+        var parts = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
+        var look: [3]f32 = @splat(0);
+
+        for (&look) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse "0") catch 0;
+
+        driving.look_test = look;
+    }
+
     if (std.c.getenv("DF_AIM_TEST")) |spec| {
         var parts = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
         const yaw = std.fmt.parseFloat(f32, parts.next() orelse "0") catch 0;
@@ -2506,6 +2523,7 @@ fn session(ui_dir: []const u8) bool {
 
     boom_test = std.c.getenv("DF_BOOM") != null;
     cliprec.init();
+    parry.stage.init();
 
     if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
@@ -2517,6 +2535,11 @@ fn session(ui_dir: []const u8) bool {
 
     if (!net.active) {
         if (std.c.getenv("DF_TDM")) |v| game_mod.team_mode = if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3;
+
+        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_ONLY") != null)) {
+            matchsetup.env();
+            matchsetup.apply();
+        }
     }
 
     net.local = false;
@@ -2869,7 +2892,7 @@ fn session(ui_dir: []const u8) bool {
         // Only suppress the capture frame and the first frame back in focus.
         const mouse_ready = captured and (if (combat_mouse) settle < 3 and was_focused else settle == 0);
         was_focused = focused;
-        const pad_frame: Frame = if (playing) readPad(&pad, frame_dt, game.arsenal.active == game_mod.knife_slot, game.zooming(), shared.weapons.isMelee(game.arsenal.spec())) else .{};
+        const pad_frame: Frame = if (playing) readPad(&pad, frame_dt, game.arsenal.active == game_mod.knife_slot, game.zooming(), shared.weapons.isMelee(game.arsenal.spec()), nearRide(&game)) else .{};
         const mouse = theme.mouseDelta();
 
         if (!playing or menu.open or loadout.open) pad.active = theme.pad_live and pad.id != null;
@@ -3056,7 +3079,7 @@ fn session(ui_dir: []const u8) bool {
 
         bench.hold = game.racing and game.race.phase == .countdown;
 
-        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) else if (dronemode.active and !net.active) sim_dt * droneWarp() else sim_dt;
+        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) * crash.timeScale(&game) else if (dronemode.active and !net.active) sim_dt * droneWarp() else parry.slowed(&game, sim_dt);
 
         game.simulate(step_dt, controls);
 
@@ -3106,7 +3129,7 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const now = cliprec.view(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) driving.smooth(player_view, frame_dt) else player_view);
+        const now = cliprec.view(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view);
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3298,8 +3321,8 @@ fn session(ui_dir: []const u8) bool {
             if (game.racing) {
                 if (!showing_results and !menu.open) {
                     if (!net.active) menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
-                    menu_mod.pauseButton(4, .target, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
-                    menu_mod.pauseButton(5, .signal, "HORN", "H", menu.t);
+                    menu_mod.pauseButton(4, .camera, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
+                    menu_mod.pauseButton(5, .volume, "HORN", "H", menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
             } else if (!dronemode.active) {

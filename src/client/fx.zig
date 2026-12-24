@@ -6,6 +6,7 @@ const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
 const waterfx = @import("waterfx.zig");
+const parry = @import("parry.zig");
 const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
 const speedfeel = @import("speedfeel.zig");
@@ -191,6 +192,10 @@ pub const Fx = struct {
             if (!sh.active) continue;
 
             shatter(fx, v, sh);
+        }
+
+        for (g.parry.sparks.items) |s| {
+            if (s.active) clash(fx, v, s);
         }
 
         if (rocket_smoke) {
@@ -1018,6 +1023,22 @@ fn hit(fx: Fx, v: View, im: game_mod.Impact) void {
 
             sprite(fx, v, at, 0.05, .{ 255, 200, 120 }, (1 - k) * 1.2);
         }
+    }
+}
+
+fn clash(fx: Fx, v: View, s: parry.Spark) void {
+    const k = std.math.clamp(1 - s.life / parry.spark_s, 0, 1);
+    const seed = s.seed * 83.0;
+    const fade = 1 - k * k;
+
+    if (k < 0.35) sprite(fx, v, s.pos, 0.11 * s.size, .{ 255, 236, 200 }, (1 - k / 0.35) * 0.8);
+
+    for (0..9) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const d = dir(seed, fi).scale((0.10 + 0.24 * hash(seed, fi + 2)) * s.size);
+        const drop = Vec3{ .y = -k * k * 0.07 * s.size };
+
+        streak(fx, v, s.pos.add(d.scale(k * 0.7)).add(drop), s.pos.add(d.scale(0.18 + k)).add(drop), 0.008 * s.size, .{ 255, 214, 140 }, fade);
     }
 }
 

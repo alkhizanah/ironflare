@@ -381,15 +381,16 @@ fn pageScale(v: View) f32 {
 }
 
 fn pageHead(v: View, title: [:0]const u8, sub: [:0]const u8) bool {
-    return pageHeadTint(v, title, sub, theme.mix(kit.cream, kit.muted, 0.5));
+    return pageHeadTint(v, title, sub, theme.mix(kit.cream, kit.muted, 0.5), false);
 }
 
-fn pageHeadTint(v: View, title: [:0]const u8, sub: [:0]const u8, tint: rl.Color) bool {
+fn pageHeadTint(v: View, title: [:0]const u8, sub: [:0]const u8, tint: rl.Color, open: bool) bool {
     const c = frame.chrome();
     const e = theme.reveal(0);
 
     kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 1);
-    frame.page(c, 1);
+
+    if (open) frame.openPage(c, 1) else frame.page(c, 1);
 
     const click = frame.back(c, e);
 
@@ -404,10 +405,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
     const c = frame.chrome();
     const s = c.s;
     const e = theme.reveal(0);
-    const w = 156 * s;
-    const gap = 12 * s;
-    const h = 54 * s;
-    const x = c.card.x + c.card.width - 30 * s - (3 * w + 2 * gap);
+    const w = 176 * s;
     var chosen: ?OnlineMode = null;
 
     for (std.enums.values(OnlineMode), 0..) |option, i| {
@@ -421,7 +419,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
             .race => .car,
             .drone => .drone,
         };
-        const r: rl.Rectangle = .{ .x = x + @as(f32, @floatFromInt(i)) * (w + gap), .y = c.middle() - h / 2, .width = w, .height = h };
+        const r = frame.headTab(c, std.enums.values(OnlineMode).len, i, w);
 
         if (theme.press(theme.tag("onlinemode", i), r)) chosen = option;
 
@@ -472,8 +470,8 @@ const lean_u: f32 = 2;
 const pad_u: f32 = 2;
 const head_u: f32 = 13;
 const icon_u: f32 = 12;
-const title_cap: f32 = 21;
-const note_cap: f32 = 13;
+const title_cap: f32 = 22;
+const note_cap: f32 = 15;
 const row_u: f32 = 9;
 
 fn footU(v: View) f32 {
@@ -506,7 +504,7 @@ fn notesWidth(g: Grid) f32 {
 fn cardWidth(g: Grid, page: rl.Rectangle) f32 {
     const need = @ceil((notesWidth(g) + g.n(3 * pad_u)) / g.u / 3) * 3;
     const wide = @floor((page.width * 0.62 - g.n(2 * gap_u)) / 3 / g.u / 3) * 3;
-    const tall = @floor(page.height * 0.4 * 0.75 / g.u / 3) * 3;
+    const tall = @floor(page.height * 0.5 * 0.75 / g.u / 3) * 3;
 
     return g.n(@min(@max(27, need), @min(wide, tall)));
 }
@@ -515,11 +513,11 @@ fn cardRow(v: View, count: usize, extra: f32) Row {
     const g = Grid.of();
     const page = frame.chrome().card;
     const n: f32 = @floatFromInt(count);
-    const cw = cardWidth(g, page);
-    const height = cw / 3 * 4;
-    const width = cw * n + (g.n(gap_u) - g.n(lean_u)) * (n - 1);
     const top = page.y + g.n(head_u);
     const space = page.y + page.height - g.n(footU(v)) - top;
+    const cw = @min(cardWidth(g, page), g.n(@floor((space - extra) * 0.75 / g.u / 3) * 3));
+    const height = cw / 3 * 4;
+    const width = cw * n + (g.n(gap_u) - g.n(lean_u)) * (n - 1);
 
     return .{ .x = @round(page.x + (page.width - width) / 2), .y = top + @floor((space - height - extra) / 2), .width = width, .height = height, .cw = cw, .g = g };
 }
@@ -632,7 +630,7 @@ const Setup = struct {
 
 const setup_gap_u: f32 = 2;
 const setup_side_u: f32 = 5;
-const setup_tab_u: f32 = 8;
+const setup_tab_u: f32 = 7;
 
 fn setupLayout(v: View) Setup {
     const c = frame.chrome();
@@ -640,9 +638,9 @@ fn setupLayout(v: View) Setup {
     const page = c.card;
     const keyed = v.keyed();
     const gap = g.n(setup_gap_u);
-    const left = page.x + g.n(setup_side_u);
-    const right = page.x + page.width - g.n(setup_side_u);
-    const mid = c.headerMiddle();
+    const left = c.back.x;
+    const right = c.right();
+    const mid = c.middle();
     const tab_h = g.n(setup_tab_u);
     const top = mid + tab_h / 2 + frame.headGap();
     const bottom = page.y + page.height - g.n(if (keyed) 10 else 7);
@@ -658,7 +656,7 @@ fn setupLayout(v: View) Setup {
     l.s = @min(page.width / 736, page.height / @as(f32, if (keyed) 498 else 468));
     l.g = g;
     l.card = page;
-    l.thumb = .{ .x = right - g.n(15), .y = @round(mid - tab_h / 2), .width = g.n(15), .height = tab_h };
+    l.thumb = .{ .x = right - g.n(14), .y = @round(mid - tab_h / 2), .width = g.n(14), .height = tab_h };
     l.tabs = .{ .x = l.thumb.x - gap - g.n(48), .y = l.thumb.y, .width = g.n(48), .height = tab_h };
     l.grid = .{ .x = left, .y = top, .width = grid_w, .height = grid_h };
     l.stage = .{ .x = right - stage_w, .y = top, .width = stage_w, .height = grid_h };
@@ -667,6 +665,18 @@ fn setupLayout(v: View) Setup {
     l.start = .{ .x = right - stage_w, .y = action_y, .width = stage_w, .height = action_h };
 
     return l;
+}
+
+fn garageRow(card: f32, gap: f32, rows: usize, room: f32) f32 {
+    const count: f32 = @floatFromInt(rows);
+    const least = @round(card * 0.62);
+    const fitted = @floor((room - gap * (count - 1)) / count);
+
+    if (fitted >= least) return @min(card, fitted);
+
+    const shown = @max(1, @floor((room - least / 2) / (least + gap)));
+
+    return @floor((room - gap * shown) / (shown + 0.5));
 }
 
 fn racePlate(r: rl.Rectangle, s: f32, inner: rl.Color, a: f32) void {
@@ -774,7 +784,7 @@ fn raceCard(r: rl.Rectangle, s: f32, kind: usize, chosen: bool, focused: bool, a
 
     const pad = @round(card_pad * s);
     const cap = @round(card_cap * s);
-    const shot: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - 2 * pad, .height = r.height - 2 * pad - cap };
+    const shot: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - 2 * pad, .height = r.height - 2 * pad - cap - @round(6 * s) };
 
     garage.picture(kind, shot, a);
     frame.centred(theme.body, shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height - pad - cap / 2, cap, r.width - 2 * pad, theme.fade(kit.cream, a));
@@ -816,7 +826,7 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
     const speed_w = frame.width(theme.bold, speed, speed_cap);
     const y = bottom - pad - name_cap / 2;
 
-    frame.text(theme.bold, setup.style, r.x + pad, bottom - pad - name_cap - 9 * s, 9 * s, r.width - 2 * pad, hot);
+    frame.text(theme.bold, setup.style, r.x + pad, bottom - pad - name_cap - 11 * s, 9 * s, r.width - 2 * pad, hot);
     frame.text(theme.body, setup.name, r.x + pad, y, name_cap, r.width - 3 * pad - speed_w, theme.fade(kit.cream, a));
     frame.text(theme.bold, speed, right - pad - speed_w, y, speed_cap, speed_w + s, theme.fade(kit.cream, a));
 
@@ -900,7 +910,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     const c = frame.chrome();
 
     kit.fill(.{ .x = 0, .y = 0, .width = screen.w, .height = screen.h }, kit.dusk, 1);
-    frame.page(c, 1);
+    frame.openPage(c, 1);
 
     if (frame.back(c, head) or in.back) return .back;
 
@@ -918,24 +928,25 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     const class = shared.vehicle.specs[ride.*].class;
     const gap = @round(l.g.n(setup_gap_u));
     const card = @floor((l.grid.width - gap * (car_cols - 1)) / car_cols);
-    const step = card + gap;
     const rows = (rosterCount(class) + car_cols - 1) / car_cols;
-    const height = step * @as(f32, @floatFromInt(rows)) - gap;
+    const tall = garageRow(card, gap, rows, l.grid.height);
+    const step = (l.grid.width + gap) / car_cols;
+    const drop = tall + gap;
+    const height = drop * @as(f32, @floatFromInt(rows)) - gap;
     const limit = @max(0, height - l.grid.height);
-    const inset = @round((l.grid.width - (step * car_cols - gap)) / 2);
     const pointer = theme.pointer;
     const inside = pointer.over(l.grid);
 
     if (class != shared.vehicle.specs[previous].class) scroll.* = .{};
 
     if (scroll.follow or previous != ride.* or in.dx != 0 or in.dy != 0) {
-        const y = step * @as(f32, @floatFromInt(rosterIndex(ride.*) / car_cols));
-        scroll.offset = @max(@min(scroll.offset, y), y + card - l.grid.height);
+        const y = drop * @as(f32, @floatFromInt(rosterIndex(ride.*) / car_cols));
+        scroll.offset = @max(@min(scroll.offset, y), y + tall - l.grid.height);
         scroll.follow = false;
     }
 
     if (limit > 0) {
-        if (inside) scroll.offset -= rl.GetMouseWheelMove() * step * 0.65;
+        if (inside) scroll.offset -= rl.GetMouseWheelMove() * drop * 0.65;
 
         if (pointer.pressed and inside) {
             scroll.drag = pointer.at.y;
@@ -963,11 +974,13 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
     for (0..rosterCount(class)) |i| {
         const row = i / car_cols;
-        const x = @round(l.grid.x + inset + step * @as(f32, @floatFromInt(i % car_cols)));
-        const y = @round(l.grid.y + step * @as(f32, @floatFromInt(row)) - scroll.offset);
+        const col: f32 = @floatFromInt(i % car_cols);
+        const x = @round(l.grid.x + step * col);
+        const w = @round(l.grid.x + step * (col + 1)) - gap - x;
+        const y = @round(l.grid.y + drop * @as(f32, @floatFromInt(row)) - scroll.offset);
         const kind = rosterKind(class, i);
         const e = theme.reveal(0.5 + @as(f32, @floatFromInt(row + i % car_cols)) * 0.3);
-        const f = e.move(.{ .x = x, .y = y, .width = card, .height = card });
+        const f = e.move(.{ .x = x, .y = y, .width = w, .height = tall });
 
         if (limit > 0 and (f.y >= l.grid.y + l.grid.height or f.y + f.height <= l.grid.y)) continue;
 
@@ -1023,8 +1036,8 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     if (v.keyed()) {
-        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } };
-        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } };
+        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q / E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } };
+        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB / RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } };
 
         frame.footer(c, if (theme.pad_live) &buttons else &keys, theme.reveal(4).a);
     }
@@ -1054,13 +1067,13 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 fn routePreview(l: Setup, map: Map) void {
     if (mapselect.thumb(map) == null) return;
 
-    mapselect.picture(map, l.thumb, @round(6 * l.s), kit.navy, theme.reveal(1).a);
+    mapselect.photo(map, l.thumb, @splat(5 * l.s), true, theme.reveal(1).a);
 }
 
 fn sniperRow(r: rl.Rectangle, g: Grid, focused: bool, knob: f32, a: f32) bool {
     const s = g.s;
-    const x = r.x + g.n(pad_u);
-    const right = r.x + r.width - g.n(pad_u);
+    const x = r.x + g.n(3);
+    const right = r.x + r.width - g.n(3);
     const mid = r.y + r.height / 2;
     const inner = if (focused) theme.mix(kit.navy, kit.yellow, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
 
@@ -1073,8 +1086,8 @@ fn sniperRow(r: rl.Rectangle, g: Grid, focused: bool, knob: f32, a: f32) bool {
 
 fn botsRow(r: rl.Rectangle, g: Grid, focused: bool, drag: *bool, count: u8, a: f32) u8 {
     const s = g.s;
-    const x = r.x + g.n(pad_u);
-    const right = r.x + r.width - g.n(pad_u);
+    const x = r.x + g.n(3);
+    const right = r.x + r.width - g.n(3);
     const mid = r.y + r.height / 2;
     const value_w = @ceil((frame.width(theme.bold, "Off", 20 * s) + g.n(2)) / g.u) * g.u;
     const track_w = @floor(r.width * 0.55 / g.u) * g.u;
@@ -1139,8 +1152,8 @@ fn keyFace(r: rl.Rectangle, s: f32, label: [:0]const u8, cap: f32, o: KeyLook, a
 fn drawField(f: rl.Rectangle, g: Grid, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
     const s = g.s;
     const mid = f.y + f.height / 2;
-    const tx = f.x + g.n(2);
-    const right = f.x + f.width - g.n(2) - trail;
+    const tx = f.x + g.n(3);
+    const right = f.x + f.width - g.n(3) - trail;
     const count_w = if (focused) frame.width(theme.body, cap_text, 14 * s) else 0;
     const room = right - tx - (if (focused) count_w + g.n(2) else 0);
     const quiet = theme.mix(kit.cream, kit.muted, 0.75);
@@ -1200,7 +1213,7 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const spare = bottom - keys_top - kh * rows - gap * (rows - 1);
     const lift = if (compact) 0 else @floor(spare / 2 / g.u) * g.u;
     const top = keys_top + lift;
-    const inner = page.width - g.n(2 * setup_side_u);
+    const inner = if (compact) c.right() - c.back.x else page.width - g.n(2 * setup_side_u);
     const widest = @floor((inner - gap * (key_cols - 1)) / key_cols);
     const kw = if (compact) widest else @min(@floor(kh * 1.35 / g.u) * g.u, widest);
     const span = kw * key_cols + gap * (key_cols - 1);
@@ -1210,13 +1223,13 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
 
     const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else theme.mix(kit.cream, kit.muted, 0.5);
 
-    back.* = pageHeadTint(v, "ACCOUNT", if (compact) "" else note, tint);
+    back.* = pageHeadTint(v, "ACCOUNT", if (compact) "" else note, tint, compact);
 
     const field_x = if (compact) @round(frame.title(c.titleX(), c.middle(), c.s, "ACCOUNT", 0) + gap) else kx;
 
-    if (note.len > 0 and compact) frame.text(theme.body, note, field_x + g.n(1), below + note_h / 2 - gap / 2, 16 * s, page.x + page.width - g.n(5) - field_x, theme.fade(tint, intro.a));
+    if (note.len > 0 and compact) frame.text(theme.body, note, field_x + g.n(1), below + note_h / 2 - gap / 2, 16 * s, c.right() - field_x, theme.fade(tint, intro.a));
 
-    const field_w = if (compact) page.x + page.width - g.n(17) - field_x else span;
+    const field_w = if (compact) c.right() - field_x else span;
     const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) @round(c.middle() - field_h / 2) else below + lift, .width = field_w, .height = field_h };
     const e = theme.reveal(1);
     const f = e.move(field);
@@ -1229,7 +1242,7 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
     const eye_size = g.n(4);
-    const eye_x = pass_box.x + pass_box.width - g.n(2) - eye_size / 2;
+    const eye_x = pass_box.x + pass_box.width - g.n(3) - eye_size / 2;
     const eye_y = pass_box.y + pass_box.height / 2;
     const eye_side = @max(kit.reach(v), eye_size + g.n(2));
     const eye_hit: rl.Rectangle = .{ .x = eye_x - eye_side / 2, .y = @min(eye_y - eye_side / 2, top - eye_side), .width = eye_side, .height = eye_side };
@@ -1298,12 +1311,12 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
     const top = page.y + g.n(head_u);
     const space = page.y + page.height - g.n(footU(v)) - top;
     const space_u = @floor(space / g.u);
-    const fit_u = if (beside) (space_u - 3) / 4 else (space_u - 3 * gap_u - 3 - 3) / 5;
+    const fit_u = if (beside) (space_u - 3) / 4 else (space_u - 3 * gap_u - 4 - 3) / 5;
     const key_u = @max(@ceil(kit.reach(v) / g.u), @min(12, @floor(fit_u)));
     const k = g.n(key_u);
     const grid_w = k * 3 + gap * 2;
     const grid_h = k * 4 + gap * 3;
-    const label_h = g.n(3);
+    const label_h = g.n(4);
     const between = g.n(6);
     const stack_h = label_h + k + g.n(gap_u) + grid_h;
     const lead = @floor((space - (if (beside) grid_h else stack_h)) / 2);
@@ -1318,7 +1331,7 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
 
     const e = theme.reveal(1);
 
-    frame.centred(theme.body, "Room code", bx + grid_w / 2, by - g.n(2) + e.dy, 17 * s, grid_w, theme.fade(quiet, e.a));
+    frame.centred(theme.body, "Room code", bx + grid_w / 2, by - g.n(3) + e.dy, 17 * s, grid_w, theme.fade(quiet, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(i)) * 0.5);
@@ -1334,7 +1347,7 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
         }
     }
 
-    if (err) |msg| frame.centred(theme.body, msg, bx + grid_w / 2, by + k + g.n(2), 17 * s, if (beside) grid_w + between else page.width * 0.7, theme.fade(theme.mix(kit.red, kit.cream, 0.35), theme.reveal(0).a));
+    if (err) |msg| frame.centred(theme.body, msg, bx + grid_w / 2, by + k + g.n(3), 17 * s, if (beside) grid_w + between else page.width * 0.7, theme.fade(theme.mix(kit.red, kit.cream, 0.35), theme.reveal(0).a));
 
     for (keypad, 0..) |label, i| {
         const col: f32 = @floatFromInt(i % 3);
@@ -1422,8 +1435,8 @@ fn connecting(v: View, joining: bool) Connect {
     const e = theme.reveal(0);
     const failed = net.status == .timeout or net.status == .rejected;
     const blocked = cutOff();
-    const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
-    const note: [:0]const u8 = if (blocked) netblock.note else if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
+    const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.dropped) "CONNECTION LOST" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
+    const note: [:0]const u8 = if (blocked) netblock.note else if (net.status == .rejected) reasonText(net.reason) else if (net.dropped) "The server did not answer for 30 seconds, so you left the match" else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
     const g = Grid.of();
     const s = g.s;
     const c = frame.chrome();
@@ -1434,8 +1447,8 @@ fn connecting(v: View, joining: bool) Connect {
     const bh = rowHeight(g);
     const title_cap_px = 40 * s;
     const sub_cap = 19 * s;
-    const note_off = g.n(17.5) + (title_cap_px + sub_cap) / 2 + theme.gapAfter(label, title_cap_px / theme.capRatio(theme.body));
-    const block = note_off + sub_cap / 2 + g.n(3) + bh;
+    const note_off = g.n(17.5) + (title_cap_px + sub_cap) / 2 + theme.gapAfter(label, title_cap_px / theme.capRatio(theme.body)) + @round(7 * s);
+    const block = note_off + sub_cap / 2 + g.n(4) + bh;
     const y0 = top + @floor((space - block) / 2) + e.dy;
     const room = page.width - g.n(12);
     const bw = g.n(24);
@@ -1501,22 +1514,37 @@ fn roomClockBase(buf: []u8) [:0]const u8 {
     };
 }
 
+fn foundText() [:0]const u8 {
+    if (net.race_room) {
+        return switch (net.race_phase orelse .lobby) {
+            .lobby => "The race has not started, ready up on the grid",
+            .results => "A race just ended, the next one is coming up",
+            else => "A race is running, you join the next one",
+        };
+    }
+
+    if (net.clockKnown() and net.clock.phase == .waiting) return "The round starts when the first player enters";
+
+    return "The match is already running, jump in";
+}
+
 fn codeScreen(v: View, joining: bool) Code {
     var out: Code = .none;
     const g = Grid.of();
     const s = g.s;
     const page = frame.chrome().card;
-    const close = pageHead(v, if (joining) "ROOM FOUND" else "ROOM READY", if (joining) "The match is already running, jump in" else "Share this code with your friends");
+    const close = pageHead(v, if (joining) "ROOM FOUND" else "ROOM READY", if (joining) foundText() else "Share this code with your friends");
     const e = theme.reveal(1);
     const gap = g.n(gap_u);
     const cell_w = g.n(14);
     const bh = rowHeight(g);
     const left_w = g.n(64);
-    const rw = cell_w * 3 + g.u * 2 + g.n(2 * pad_u);
+    const rim = g.n(3);
+    const rw = cell_w * 3 + g.u * 2 + 2 * rim;
     const pad = g.n(pad_u);
-    const label_h = (note_cap + 4) * s;
-    const inner = g.n(1.5);
-    const code_h = pad + label_h + inner + cell_w + inner + label_h + pad;
+    const label_h = 17 * s;
+    const inner = g.n(2.5);
+    const code_h = rim + label_h + inner + cell_w + inner + label_h + rim;
     const ph = code_h + gap + bh;
     const top = page.y + g.n(head_u);
     const space = page.y + page.height - g.n(footU(v)) - top;
@@ -1552,11 +1580,11 @@ fn codeScreen(v: View, joining: bool) Code {
     var buf: [8]u8 = undefined;
     const room = std.fmt.bufPrintSentinel(&buf, "{d:0>3}", .{net.code}, 0) catch "---";
 
-    frame.centred(theme.body, "Room code", mid, code_r.y + pad + label_h / 2, label_h, rw, theme.fade(kit.cream, e.a));
+    frame.centred(theme.body, "Room code", mid, code_r.y + rim + label_h / 2, label_h, rw, theme.fade(kit.cream, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(2 + @as(f32, @floatFromInt(i)));
-        const cell = in.move(.{ .x = right + pad + (cell_w + g.u) * @as(f32, @floatFromInt(i)), .y = y + pad + label_h + inner, .width = cell_w, .height = cell_w });
+        const cell = in.move(.{ .x = right + rim + (cell_w + g.u) * @as(f32, @floatFromInt(i)), .y = y + rim + label_h + inner, .width = cell_w, .height = cell_w });
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
         frame.cut(cell, g.u, theme.fade(theme.mix(kit.navy, kit.cream, 0.1), in.a));
@@ -1568,7 +1596,7 @@ fn codeScreen(v: View, joining: bool) Code {
     const info_in = theme.reveal(2.5);
     const urgent = net.clockKnown() and net.clock.phase == .live and net.timeLeft() <= 30;
 
-    frame.centred(theme.body, info, mid, y + pad + label_h + inner + cell_w + inner + label_h / 2 + info_in.dy, label_h, rw - g.n(2 * pad_u), theme.fade(if (urgent) kit.red else theme.mix(kit.cream, kit.muted, 0.5), info_in.a));
+    frame.centred(theme.body, info, mid, y + rim + label_h + inner + cell_w + inner + label_h / 2 + info_in.dy, label_h, rw - 2 * rim, theme.fade(if (urgent) kit.red else theme.mix(kit.cream, kit.muted, 0.5), info_in.a));
 
     const start = theme.reveal(3);
 
@@ -1580,11 +1608,9 @@ fn codeScreen(v: View, joining: bool) Code {
 
     if (!theme.pointer.over(back) and theme.press(theme.tag("anywhere", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h })) out = .start;
 
-    if (joining) {
-        typeHints(v, &.{ .{ .key = "Enter", .label = "Join" }, .{ .key = "Esc", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = "Join" }, .{ .key = "B", .label = "Leave the room" } });
-    } else {
-        typeHints(v, &.{ .{ .key = "Enter", .label = "Start" }, .{ .key = "Esc", .label = "Close the room" } }, &.{ .{ .key = "A", .label = "Start" }, .{ .key = "B", .label = "Close the room" } });
-    }
+    const enter: [:0]const u8 = if (joining) "Join" else "Start";
+
+    typeHints(v, &.{ .{ .key = "Enter", .label = enter }, .{ .key = "Esc", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = enter }, .{ .key = "B", .label = "Leave the room" } });
 
     return out;
 }
@@ -1602,9 +1628,23 @@ fn prepareWeapon(index: u8) void {
     icons.prepare(index);
 }
 
-fn openLoadout() void {
+fn readyIcons() void {
     if (app.kept_arts == null) app.kept_arts = @splat(.{});
     if (kit_icons == null) kit_icons = icons_mod.Icons.init(&app.kept_arts.?, null);
+}
+
+fn gunPicture(index: u8, make: bool) ?rl.Texture2D {
+    readyIcons();
+
+    if (make) prepareWeapon(index);
+
+    const t = kit_icons.?.tex[index];
+
+    return if (t.id == 0) null else t.texture;
+}
+
+fn openLoadout() void {
+    readyIcons();
 
     stand_in.arsenal = menustage.arsenal;
     gear.show(&stand_in, false);
@@ -1679,6 +1719,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     defer garage.release();
 
     mapselect.setDir(ui_dir);
+    matchsetup.clear();
+    matchsetup.env();
 
     if (std.c.getenv("DF_THUMBS")) |out| {
         garage.bake(std.mem.sliceTo(out, 0));
@@ -1691,7 +1733,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
     }
 
-    if (std.c.getenv("DF_ONLINE")) |spec| return auto(std.mem.sliceTo(spec, 0));
+    if (std.c.getenv("DF_ONLINE")) |spec| {
+        if (!net.dropped) return auto(std.mem.sliceTo(spec, 0));
+    }
 
     var screen: Screen = if (race.reopen_setup) .race_setup else .home;
 
@@ -1778,6 +1822,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
     if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
 
+    if (net.dropped) {
+        net.status = .timeout;
+        joining = true;
+        screen = .connecting;
+    }
+
     var came_from: ?Screen = null;
 
     backdrop.begin(screen == .home);
@@ -1789,6 +1839,35 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             test_gun = false;
             openTestLoadout();
             screen = .loadout;
+        }
+
+        if (backdrop.tourStop()) |stop| {
+            var parts = std.mem.splitScalar(u8, stop, '.');
+            const want = parts.first();
+            const extra = parts.next() orelse "";
+
+            screen = std.meta.stringToEnum(Screen, want) orelse .home;
+            net.status = std.meta.stringToEnum(@TypeOf(net.status), extra) orelse .idle;
+            net.map = @backingInt(Map.desert);
+            menu.open = false;
+            entry.load();
+
+            if (std.fmt.parseInt(usize, extra, 10)) |n| {
+                menu.tab = n;
+                ride_sel = @min(shared.vehicle.count - 1, n);
+
+                if (screen == .profile) {
+                    profileview.open();
+                    profileview.select(@fromBackingInt(@as(u2, @intCast(@min(2, n)))));
+                }
+
+                if (screen == .loadout) openLoadout();
+                if (std.mem.eql(u8, want, "settings")) menu.show();
+            } else |_| {}
+
+            if (screen == .leaderboard) leaderboardview.open();
+            if (screen == .store) storeview.open();
+            if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
         }
 
         const dt = @min(rl.GetFrameTime(), 0.05);
@@ -1957,7 +2036,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
                 }
 
-                const back = pageHead(v, "ONLINE", "");
+                const back = pageHeadTint(v, "ONLINE", "", kit.cream, racing_available);
                 const mode_click = if (racing_available) onlineModes(online_mode, mode_focused) else null;
                 if (mode_click) |chosen| {
                     if (chosen != online_mode) audio.ui(.toast);
@@ -2204,7 +2283,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 if (in.back or action == .cancel) {
                     net.cancel();
-                    next = if (joining) .join else .online;
+                    next = if (net.dropped) .home else if (joining) .join else .online;
+                    net.dropped = false;
                     err = null;
                 } else if (net.status == .rejected and net.loginFailure(net.reason)) {
                     err = reasonText(net.reason);
@@ -2362,7 +2442,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             menustage.scenic = false;
 
             if (screen != .online and screen != .length and screen != .mode) {
-                const local = matchsetup.run(&diff_sel, &mode_sel) orelse {
+                const local = matchsetup.run(&diff_sel, &mode_sel, gunPicture) orelse {
                     if (rl.WindowShouldClose()) return null;
 
                     continue;
@@ -2370,6 +2450,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 game_mod.difficulty = @fromBackingInt(@intCast(diff_sel));
                 game_mod.team_mode = @fromBackingInt(@intCast(mode_sel));
+                matchsetup.apply();
 
                 return local;
             }

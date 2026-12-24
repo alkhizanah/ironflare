@@ -5,6 +5,7 @@ const shared = @import("shared");
 const game_mod = @import("game.zig");
 const sniper = @import("sniper.zig");
 const touch_mod = @import("touch.zig");
+const parry = @import("parry.zig");
 
 const Vec3 = shared.math.Vec3;
 const Game = game_mod.Game;
@@ -213,13 +214,15 @@ pub fn drive(g: *Game, c: *Controls) void {
         }
     }
 
-    pinBot(g);
+    if (!parry.stage.active) pinBot(g);
 
     c.* = .{};
 
     if (frame < warm) return;
 
     const f = frame - warm;
+
+    if (parry.stage.active) parry.stage.run(g, f, c);
 
     for (fires[0..fire_count]) |at| {
         if (f == at) {

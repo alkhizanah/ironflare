@@ -68,6 +68,7 @@ pub var hints_seen: u8 = 0;
 pub const race_laps = [_]u8{ 1, 3, 5 };
 pub var best_lap: [2]f32 = @splat(0);
 pub var best_race: [2][race_laps.len]f32 = @splat(@splat(0));
+pub var best_run: [3]u16 = @splat(0);
 
 pub var player_name: [16]u8 = @splat(0);
 pub var known_name: [16]u8 = @splat(0);
@@ -252,7 +253,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [64 + character_count]Field {
+fn fields() [67 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -304,6 +305,9 @@ fn fields() [64 + character_count]Field {
         .{ .name = "hints_seen", .ptr = .{ .u = &hints_seen } },
         .{ .name = "best_lap_car", .ptr = .{ .f = &best_lap[0] } },
         .{ .name = "best_lap_bike", .ptr = .{ .f = &best_lap[1] } },
+        .{ .name = "best_run_easy", .ptr = .{ .w = &best_run[0] } },
+        .{ .name = "best_run_normal", .ptr = .{ .w = &best_run[1] } },
+        .{ .name = "best_run_hard", .ptr = .{ .w = &best_run[2] } },
         .{ .name = "best_race_car_1", .ptr = .{ .f = &best_race[0][0] } },
         .{ .name = "best_race_car_3", .ptr = .{ .f = &best_race[0][1] } },
         .{ .name = "best_race_car_5", .ptr = .{ .f = &best_race[0][2] } },

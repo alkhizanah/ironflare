@@ -136,14 +136,14 @@ pub fn roundOver(list: []const Row, o: Result) void {
     const title_cy = r.y + frame.padY() + title / 2;
 
     frame.dim(0.9);
-    frame.dialog(r, s, 1);
+    frame.card(r, s, 1);
 
     const title_end = frame.title(left + u, title_cy, s, "ROUND OVER", 1);
     const next_w = @min(frame.width(theme.bold, o.next, 19 * s), right - title_end);
 
     if (o.room.len > 0) {
         const room_w = @min(frame.width(theme.body, o.room, 14 * s), right - title_end);
-        const top = title_cy - (33 * s + u) / 2 + @max(0, 27 * s + u - (title_cy - (33 * s + u) / 2 - r.y));
+        const top = title_cy - (33 * s + u) / 2;
 
         frame.text(theme.bold, o.next, right - next_w, top + 9.5 * s, 19 * s, next_w + s, kit.cream);
         frame.text(theme.body, o.room, right - room_w, top + 19 * s + u + 7 * s, 14 * s, room_w + s, kit.muted);
@@ -168,6 +168,55 @@ pub fn roundOver(list: []const Row, o: Result) void {
     if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - chip / 2, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
 }
 
+pub const Run = struct {
+    kills: [:0]const u8,
+    best: [:0]const u8,
+    time: [:0]const u8,
+    record: bool,
+    next: [:0]const u8,
+    key: ?[:0]const u8,
+};
+
+pub fn runOver(o: Run) void {
+    const s = frame.scale();
+    const u = frame.unit();
+    const title = 34 * s;
+    const chip = 36 * s;
+    const tall = 18 * u;
+    const gap = 2 * u;
+    const head = frame.padY() + title + frame.headGap();
+    const foot = if (o.key != null) frame.footGap() + chip + frame.footPad(s, true) else frame.footPad(s, true);
+    const r = frame.middle(96 * u, head + tall + foot);
+    const left = r.x + 5 * u;
+    const right = r.x + r.width - 5 * u;
+    const title_cy = r.y + frame.padY() + title / 2;
+    const cells = [_][2][:0]const u8{
+        .{ "KILLS", o.kills },
+        .{ if (o.record) "NEW BEST" else "BEST", o.best },
+        .{ "TIME", o.time },
+    };
+    const w = @floor((right - left - gap * (cells.len - 1)) / cells.len);
+
+    frame.dim(0.9);
+    frame.card(r, s, 1);
+
+    const title_end = frame.title(left + u, title_cy, s, "RUN OVER", 1);
+    const next_w = @min(frame.width(theme.bold, o.next, 19 * s), right - title_end);
+
+    frame.text(theme.bold, o.next, right - next_w, title_cy, 19 * s, next_w + s, kit.cream);
+
+    for (cells, 0..) |cell, i| {
+        const box: rl.Rectangle = .{ .x = left + (w + gap) * @as(f32, @floatFromInt(i)), .y = r.y + head, .width = w, .height = tall };
+        const lit = i == 1 and o.record;
+
+        frame.framed(box, 9 * s, if (lit) 2.5 * s else 1.5 * s, if (lit) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), theme.mix(kit.navy, if (lit) kit.yellow else kit.cream, if (lit) 0.1 else 0.045));
+        frame.centred(theme.bold, cell[1], box.x + w / 2, box.y + tall * 0.42, 44 * s, w - 4 * u, kit.cream);
+        frame.centred(theme.bold, cell[0], box.x + w / 2, box.y + tall * 0.78, 14 * s, w - 4 * u, kit.muted);
+    }
+
+    if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - chip / 2, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
+}
+
 pub fn lost(note: [:0]const u8, resuming: bool) void {
     const s = frame.scale();
     const u = frame.unit();
@@ -176,7 +225,8 @@ pub fn lost(note: [:0]const u8, resuming: bool) void {
     const line = 17 * s;
     const air = frame.padY() + u;
     const title: [:0]const u8 = if (resuming) "RECONNECTING" else "CONNECTION LOST";
-    const r = frame.middle(88 * u, air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line + air);
+    const gap = theme.gapAfter(title, head / theme.capRatio(theme.body)) + @round(7 * s);
+    const r = frame.middle(88 * u, air + 2 * ring + frame.headGap() + head + gap + line + air);
     const cx = r.x + r.width / 2;
     const room = r.width - 10 * u;
     const wide = @min(frame.slantedWidth(theme.body, title, head), room);
@@ -185,5 +235,5 @@ pub fn lost(note: [:0]const u8, resuming: bool) void {
     frame.dialog(r, s, 1);
     mapselect.spinner(cx, r.y + air + ring, ring, 1);
     frame.slanted(theme.body, title, cx - wide / 2, r.y + air + 2 * ring + frame.headGap() + head / 2, head, room, kit.cream);
-    frame.centred(theme.body, note, cx, r.y + air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line / 2, line, room, theme.mix(kit.cream, kit.muted, 0.5));
+    frame.centred(theme.body, note, cx, r.y + air + 2 * ring + frame.headGap() + head + gap + line / 2, line, room, theme.mix(kit.cream, kit.muted, 0.5));
 }

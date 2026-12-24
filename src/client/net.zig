@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
+const survival = @import("survival.zig");
 const ui = @import("ui.zig");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
@@ -73,8 +74,12 @@ const give_up: f64 = 6;
 const lost_after: f64 = 4;
 const away_gap: f64 = 1;
 const resume_window: f64 = 10;
-const create_after: f64 = 9;
+const create_after: f64 = 4;
+const room_retry: f64 = 7;
 const rejoin_give_up: f64 = 30;
+const knock_every: f64 = 0.25;
+const drone_hold: f64 = 10;
+const reject_quiet: f64 = 0.5;
 const ring = 32;
 const settle_after_exit: f64 = 3;
 const event_repeats: u8 = 4;
@@ -113,6 +118,7 @@ pub var ping_ms: f32 = 0;
 pub var lost = false;
 pub var resuming = false;
 pub var gave_up = false;
+pub var dropped = false;
 pub var length: u8 = net.default_minutes;
 pub var bots: u8 = 0;
 pub var sniper_want = false;
@@ -122,6 +128,7 @@ pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
 pub var race_want = false;
+pub var race_phase: ?shared.raceroom.Phase = null;
 pub var drone_room = false;
 pub var drone_want = false;
 pub var drone_mode: shared.droneroom.Mode = .deathmatch;
@@ -171,6 +178,8 @@ var kill_count: usize = 0;
 var prng = std.Random.DefaultPrng.init(0x5eed);
 var rejoin_at: f64 = 0;
 var lost_since: f64 = 0;
+var seat_gone = false;
+var held_car: ?shared.raceroom.Car = null;
 var prev_frame: f64 = 0;
 var resume_until: f64 = 0;
 var creator = false;
@@ -452,9 +461,12 @@ pub fn create(m: u8) void {
         return;
     }
 
+    if (!lost) code = 0;
+
     ask_map = m;
     creator = true;
     gave_up = false;
+    dropped = false;
     begin(.create);
 }
 
@@ -462,6 +474,7 @@ pub fn join(room: u16) void {
     code = room;
     creator = false;
     gave_up = false;
+    dropped = false;
     begin(.join);
 }
 
@@ -472,6 +485,10 @@ fn rejoin(room: u16) void {
 
 fn awayBetween(prev: f64, t: f64) bool {
     return prev > 0 and t - prev > away_gap;
+}
+
+fn holdsSeat(gone: bool, drones: bool, waited: f64) bool {
+    return !gone and (!drones or waited < drone_hold);
 }
 
 fn rejoinAction(is_creator: bool, waited: f64) enum { retry, create, give_up } {
@@ -511,6 +528,9 @@ pub fn reset() void {
     game_mod.team_mode = .ffa;
     game_mod.my_slot = game_mod.you;
     lost = false;
+    seat_gone = false;
+    held_car = null;
+    race_phase = null;
     in_match = false;
     board_open = false;
     kill_count = 0;
@@ -619,7 +639,7 @@ pub fn localSync(g: *const Game, fresh: bool) void {
     var board: net.Snapshot = .{};
 
     for (g.bots.items, 0..) |b, i| {
-        if (!b.active or i >= you) continue;
+        if (!b.active or i >= you or survival.active()) continue;
 
         board.ents[board.count] = .{ .slot = @intCast(i), .kills = b.kills, .deaths = b.deaths };
         board.count += 1;
@@ -636,7 +656,7 @@ pub fn localSync(g: *const Game, fresh: bool) void {
         local_awarded = false;
     } else if (!local_awarded) {
         local_awarded = true;
-        if (game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
+        if (survival.active() or game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
 
         if (game_mod.team_mode.active()) {
             const mine_side = shared.team.of(you);
@@ -705,7 +725,17 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     const rules = r.u8v();
     const race_byte = r.u8v();
 
-    if (!complete or status != .waiting or n != nonce) return;
+    if (!complete or n != nonce) return;
+
+    if (status == .joined and h.code == code) {
+        token = h.token;
+        slot = s;
+        game_mod.my_slot = s;
+
+        return;
+    }
+
+    if (status != .waiting) return;
 
     if (sky >= shared.environment.choices.len or (active and (sky != @backingInt(environment) or m != map)) or m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
         code = h.code;
@@ -738,6 +768,17 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     confirmLogin(&tried);
     last_recv = now();
     lost = false;
+    seat_gone = false;
+    held_car = null;
+    race_phase = null;
+
+    if (in_match and race_room) {
+        raceonline.reset();
+        raceonline.configure(race_rules);
+    }
+
+    if (in_match and drone_room) droneonline.reset();
+
     resetMatch();
     syncClock(k);
 }
@@ -746,7 +787,7 @@ fn onReject(r: *net.Reader) void {
     const why: net.Reason = @fromBackingInt(@intCast(r.u8v()));
     const n = r.u32v();
 
-    if (status == .waiting and (n == nonce or n == 0)) {
+    if (status == .waiting and (n == nonce or (n == 0 and why != .no_room))) {
         status = .rejected;
         reason = why;
 
@@ -759,10 +800,19 @@ fn onReject(r: *net.Reader) void {
         return;
     }
 
-    if (status == .joined and why == .no_room and n == 0) {
-        lost = true;
-        last_recv = 0;
-    }
+    if (status == .joined and n == 0 and (why == .no_room or why == .bad_version) and now() - last_recv > reject_quiet) seat_gone = true;
+}
+
+fn heard() void {
+    last_recv = now();
+    seat_gone = false;
+
+    if (!lost) return;
+
+    lost = false;
+    interp.reset();
+    claim_count = 0;
+    outbox_count = 0;
 }
 
 fn store(s: net.Snapshot) void {
@@ -796,8 +846,7 @@ fn onSnapshot(r: *net.Reader, h: net.Header) void {
 
     if (!r.ok) return;
 
-    last_recv = now();
-    lost = false;
+    heard();
 
     if (s.echo != 0) {
         const rtt = @as(f32, @floatFromInt(ms() -% s.echo)) - @as(f32, @floatFromInt(s.held));
@@ -844,8 +893,12 @@ fn onRaceState(r: *net.Reader, h: net.Header) void {
 
     if (!r.ok) return;
 
-    last_recv = now();
-    lost = false;
+    if (lost and s.phase == .running) {
+        if (s.find(s.you)) |car| held_car = car.*;
+    }
+
+    heard();
+    race_phase = s.phase;
     raceonline.onState(s, now());
 }
 
@@ -940,8 +993,7 @@ pub fn pump() void {
             .race_state => onRaceState(&r, h),
             .race_roster => if (h.token == token and status == .joined) raceonline.onRoster(shared.raceroom.Roster.read(&r)),
             .drone_state => if (h.token == token and status == .joined) {
-                last_recv = now();
-                lost = false;
+                heard();
                 droneonline.onState(&r, now());
             },
             else => {},
@@ -1597,7 +1649,8 @@ pub fn frame(g: *Game, dt: f32) void {
 
     if (awayBetween(prev_frame, t)) {
         last_recv = t;
-        lost = false;
+        lost = status != .joined or (race_room and t - prev_frame > shared.raceroom.human_ghost - 0.25);
+        lost_since = 0;
         interp.reset();
         resume_until = t + resume_window;
         send_at = 0;
@@ -1613,12 +1666,12 @@ pub fn frame(g: *Game, dt: f32) void {
         kill_count -= 1;
     }
 
-    if (status == .joined and t - last_recv > lost_after) lost = true;
+    if (status == .joined and (seat_gone or t - last_recv > lost_after)) lost = true;
 
     if (!lost) lost_since = 0 else if (lost_since == 0) lost_since = t;
 
     if (lost) {
-        reconnect(t);
+        reconnect(g, t, dt);
 
         for (&g.bots.items) |*b| {
             if (b.remote) b.active = false;
@@ -1629,7 +1682,11 @@ pub fn frame(g: *Game, dt: f32) void {
 
     if (status != .joined) return;
 
-    if (race_room) return raceonline.frame(g, dt);
+    if (race_room) {
+        takeCar(g);
+
+        return raceonline.frame(g, dt);
+    }
 
     if (drone_room) return droneonline.frame(g, dt);
 
@@ -1718,16 +1775,57 @@ pub fn frame(g: *Game, dt: f32) void {
     sendInput(in);
 }
 
-fn reconnect(t: f64) void {
-    const action = rejoinAction(creator, t - lost_since);
+fn takeCar(g: *Game) void {
+    const car = held_car orelse return;
+
+    held_car = null;
+
+    if (!g.racing or car.place > 0 or car.fight.out or car.flags & shared.raceroom.CarFlag.watching != 0) return;
+
+    const track = &shared.race.route.track;
+    const at = track.locate(car.motion.pos);
+    const v = &g.vehicles[shared.race.player_slot];
+    const nitro = v.nitro;
+
+    v.* = shared.vehicle.spawn(car.kind, car.motion.pos, track.yawAt(at.index));
+    v.occupied = true;
+    v.racing = true;
+    v.nitro = nitro;
+    shared.vehicle.settle(v, shared.world.pieces);
+    v.prev = v.pos;
+    v.speed = @max(0, car.motion.speed);
+    g.race.racers[shared.race.player_slot].hint = at.index;
+    g.yaw = v.yaw;
+    driving.recenterRace(v.*);
+}
+
+fn knock(g: *Game, t: f64, dt: f32) void {
+    if (drone_room) return droneonline.frame(g, dt);
+
+    if (t - keep_at < knock_every) return;
+
+    keep_at = t;
+    sendInput(.{ .time = ms(), .flags = net.InFlag.loading });
+}
+
+fn reconnect(g: *Game, t: f64, dt: f32) void {
+    const waited = t - lost_since;
+    const action = rejoinAction(creator, waited);
 
     if (action == .give_up) {
         gave_up = true;
+        dropped = true;
 
         return;
     }
 
     if (status == .waiting) return;
+
+    if (status == .joined) {
+        if (holdsSeat(seat_gone, drone_room, waited)) return knock(g, t, dt);
+
+        leave();
+    }
 
     if (t < rejoin_at) return;
 
@@ -1740,6 +1838,8 @@ fn reconnect(t: f64) void {
 
         return;
     }
+
+    if (status == .rejected and t - first_ask < room_retry) return;
 
     rejoin(code);
 }
@@ -1982,6 +2082,16 @@ fn teamStrip(x: f32, y: f32, w: f32, u: f32) void {
     kit.fill(.{ .x = x + half - 1, .y = y, .width = 2, .height = h }, kit.cream, 0.6);
 }
 
+fn survivalCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+    const r = survival.run;
+
+    cells[0] = .{ .text = clockText(text[0..16], @floor(r.time)), .min = "00:00", .dot = kit.muted };
+    cells[1] = .{ .text = print(text[16..48], "KILLS {d}", .{r.kills}), .dot = kit.red, .min = "KILLS 000" };
+    cells[2] = .{ .text = print(text[48..80], "BEST {d}", .{survival.best()}), .color = kit.muted };
+
+    return cells[0..3];
+}
+
 pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     if (!active and !local) return &.{};
 
@@ -1993,11 +2103,13 @@ pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const k
 
     const room = print(text[0..24], "ROOM {d:0>3}", .{code});
     const ping = print(text[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))});
-    const score = print(text[48..96], "{d} K   {d} D", .{ g.kills, my_deaths });
+    const score = print(text[48..96], "KILLS {d}   DEATHS {d}", .{ g.kills, my_deaths });
     const ending = clock.phase == .results or timeLeft() <= 0;
     const remaining = if (clock.phase == .results) 0 else timeLeft();
     const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
+
+    if (survival.active()) return survivalCells(text, cells);
 
     if (game_mod.team_mode.active()) return teamCells(text, cells, remaining, urgent, blink);
 
@@ -2037,7 +2149,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
-    const y = @round(22 * u);
+    const y = if (touch_ui) @round(touch.besidePause(w, h).y - 17 * u) else @round(22 * u);
 
     if (!over() and !lost and !board_open and hud.scopeFilled(g) and !scoreboardHeld(pad)) return;
 
@@ -2049,18 +2161,18 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
 
         kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
-        if (game_mod.team_mode.active()) teamStrip(@round(w / 2 - total / 2), y + @round(34 * u), total, u);
+        if (game_mod.team_mode.active()) teamStrip(@round(w / 2 - total / 2), y + @round(38 * u), total, u);
 
         if (active and netstatOn()) drawNetStat(w, y + 40 * u, u);
 
         if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
 
-        const kill_left = if (touch_ui and !board_open) hud.touchHealthLeft(w, h, u) else if (touch_ui) touch.feedLeft(w, h) else 36 * u;
-        const kill_top = if (touch_ui and !board_open) @max(76 * u, hud.touchHealthBase(u) + 18 * u) else 76 * u;
+        const kill_left = if (touch_ui and !board_open) hud.touchHealthLeft(w, h, u) else if (touch_ui) touch.feedLeft(w, h) else 22 * u;
+        const kill_top = if (touch_ui and !board_open) @max(76 * u, hud.touchHealthBase(u) + 18 * u) else if (touch_ui) 76 * u else 68 * u;
         drawKills(font, u, hud.left_edge orelse kill_left, kill_top);
     }
 
-    if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
+    if (over() and survival.active()) drawRun(pad) else if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
 }
@@ -2168,6 +2280,21 @@ fn drawResults(pad: ?c_int) void {
     matchboard.roundOver(boardRows(order[0..n], &text, &list), .{ .winner = winner, .score = score, .next = next, .room = room, .key = key });
 }
 
+fn drawRun(pad: ?c_int) void {
+    var text: [5][32]u8 = undefined;
+    const r = survival.run;
+    const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";
+
+    matchboard.runOver(.{
+        .kills = print(&text[0], "{d}", .{r.kills}),
+        .best = print(&text[1], "{d}", .{survival.best()}),
+        .time = clockText(&text[2], @floor(r.time)),
+        .record = r.record,
+        .next = print(&text[3], "New run {s}", .{clockText(&text[4], timeLeft())}),
+        .key = key,
+    });
+}
+
 fn drawBoard(under: f32) void {
     var order: [net.max_slots]net.Ent = undefined;
     const n = ranked(&order);
@@ -2187,7 +2314,7 @@ fn drawBoardPreview() void {
 
     for (0..count) |i| rows[i] = .{ .name = sample[i], .kills = @intCast(20 - i), .deaths = @intCast(2 + i), .you = i == 0 };
 
-    _ = matchboard.board(rows[0..count], 90 * theme.layoutScale());
+    board_dialog = matchboard.board(rows[0..count], 90 * theme.layoutScale());
 }
 
 fn drawRoundPreview() void {
@@ -2213,6 +2340,13 @@ test "a long gap between frames counts as a suspend, a short one does not" {
     try std.testing.expect(awayBetween(10, 25));
     try std.testing.expect(!awayBetween(10, 10.05));
     try std.testing.expect(!awayBetween(0, 500));
+}
+
+test "a player who lost the network keeps knocking for the held seat until the server says it is gone" {
+    try std.testing.expect(holdsSeat(false, false, 25));
+    try std.testing.expect(!holdsSeat(true, false, 1));
+    try std.testing.expect(holdsSeat(false, true, 5));
+    try std.testing.expect(!holdsSeat(false, true, 11));
 }
 
 test "a lost room is only recreated by its creator after the grace" {

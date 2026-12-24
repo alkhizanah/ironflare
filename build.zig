@@ -96,6 +96,19 @@ pub fn build(b: *std.Build) void {
     const python = assetPython(b);
     if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, "desktop", mode, python), "share/ironflare");
 
+    const match_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/botsim.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
+    for ([_][]const u8{ "shared", "raylib", "rlgl", "raymath", "build_info" }) |name| match_mod.addImport(name, client.import_table.get(name).?);
+
+    addZstd(b, match_mod);
+
+    b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival" } })).step);
+
     const run = b.addRunArtifact(exe);
 
     run.step.dependOn(b.getInstallStep());
@@ -189,6 +202,12 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .optimize = .debug,
     }) });
 
+    const parry_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/parry.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
     const raceroom_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/raceroom.zig"),
         .target = b.graph.host,
@@ -223,7 +242,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
     addSqlite(b, room_mod);
 
-    const room_tests = b.addTest(.{ .root_module = room_mod, .filters = &.{ "race room", "racer", "host can start", "laps count only", "room's class", "bots push off" } });
+    const room_tests = b.addTest(.{ .root_module = room_mod, .filters = &.{ "race room", "racer", "host can start", "laps count only", "room's class", "bots push off", "keepalive", "repeated create" } });
 
     const test_room = b.step("test-room", "Run the race room tests (shared and server)");
 
@@ -255,6 +274,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(race_tests).step);
     test_net.dependOn(&b.addRunArtifact(brawl_tests).step);
     test_net.dependOn(&b.addRunArtifact(botmind_tests).step);
+    test_net.dependOn(&b.addRunArtifact(parry_tests).step);
     test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
