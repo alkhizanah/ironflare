@@ -10,7 +10,7 @@ const Vec3 = math.Vec3;
 const Basis = mesh.Basis;
 const Game = game_mod.Game;
 
-pub const sweet: f32 = 0.375;
+pub const sweet: f32 = 0.415;
 
 const depth: f32 = 0.6;
 const wind_s: f32 = 0.07;

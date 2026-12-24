@@ -11,9 +11,10 @@ import dfkit as k
 from mathutils import Vector, noise
 
 OUT = os.environ.get("OUT", "/tmp/dfkit")
-HEAD = Vector((0, 0.375, 0))
-LONG = 0.158
-WIDE = 0.122
+HEAD = Vector((0, 0.415, 0))
+LONG = 0.141
+WIDE = 0.108
+SQUARE = 0.84
 X = Vector((1, 0, 0))
 
 GRAPHITE = (0.105, 0.115, 0.13)
@@ -75,7 +76,13 @@ def tube(points, sides, half, thick, rgb, closed=False, cap=False, wear=0.18, tu
 
 
 def oval(t, grow=0):
-    return HEAD + Vector((0, -(LONG + grow) * math.cos(t), (WIDE + grow) * math.sin(t)))
+    c, s = math.cos(t), math.sin(t)
+
+    return HEAD + Vector((0, -(LONG + grow) * math.copysign(abs(c) ** SQUARE, c), (WIDE + grow) * math.copysign(abs(s) ** SQUARE, s)))
+
+
+def span(at):
+    return max(0, 1 - abs(at) ** (2 / SQUARE)) ** (SQUARE / 2)
 
 
 def band(i, n):
@@ -87,30 +94,21 @@ def band(i, n):
 SEG = 56
 EDGES = (0.17, 0.27, 0.295, 0.705, 0.73, 0.83)
 steps = sorted([i / SEG for i in range(SEG) if min(abs(i / SEG - e) for e in EDGES) > 0.006] + [e + d for e in EDGES for d in (-0.0012, 0.0012)])
-tube([oval(2 * math.pi * t) for t in steps], 10, 0.0085, 0.0125, lambda i: band(steps[i], 1), closed=True)
+tube([oval(2 * math.pi * t) for t in steps], 8, 0.0052, 0.0066, lambda i: band(steps[i], 1), closed=True)
 
-for side in (-1, 1):
-    a = oval(side * 0.72)
-    pts = []
+neck = [Vector((0, y, 0)) for y in (0.262, 0.268, 0.274, 0.2795)]
+tube(neck, 8, lambda i: (0.0042, 0.0068, 0.0105, 0.0125)[i], lambda i: (0.0042, 0.0052, 0.006, 0.0062)[i], GRAPHITE)
 
-    for i in range(9):
-        t = i / 8
-        b = Vector((0, 0.108, side * 0.011))
-        c1 = a + Vector((0, -0.05, -side * 0.022))
-        c2 = b + Vector((0, 0.05, 0))
-        pts.append(a * (1 - t) ** 3 + c1 * 3 * t * (1 - t) ** 2 + c2 * 3 * t * t * (1 - t) + b * t ** 3)
-
-    tube(pts, 8, 0.0082, 0.0115, lambda i: AMBER if i in (3, 4) else GRAPHITE)
-
-shaft = [Vector((0, y, 0)) for y in (0.092, 0.1, 0.118, 0.128)]
-tube(shaft, 8, lambda i: (0.0175, 0.0195, 0.0195, 0.014)[i], lambda i: (0.0145, 0.0155, 0.0148, 0.0115)[i], GRAPHITE, cap=True, turn=0.5)
+shaft = [Vector((0, 0.128 + 0.138 * i / 8, 0)) for i in range(9)]
+tube(shaft, 8, 0.0041, 0.0041, lambda i: AMBER if i in (6, 7) else GRAPHITE)
+tube([Vector((0, y, 0)) for y in (0.092, 0.1, 0.116, 0.13, 0.133)], 8, lambda i: (0.0142, 0.0148, 0.0098, 0.0062, 0.0042)[i], lambda i: (0.0128, 0.0134, 0.0092, 0.006, 0.0042)[i], CREAM, cap=True)
 
 turns = 34
 grip = [Vector((0, -0.098 + 0.192 * i / turns, 0)) for i in range(turns + 1)]
-tube(grip, 8, lambda i: 0.0168 + (0.0014 if i % 3 else -0.0004), lambda i: 0.0138 + (0.0014 if i % 3 else -0.0004), lambda i: tuple(c * (1 if i % 3 else 0.45) for c in WRAP), wear=0.3, turn=0.5)
+tube(grip, 8, lambda i: 0.0142 + (0.0013 if i % 3 else -0.0004), lambda i: 0.0125 + (0.0013 if i % 3 else -0.0004), lambda i: tuple(c * (1 if i % 3 else 0.45) for c in WRAP), wear=0.3, turn=0.5)
 
-tube([Vector((0, y, 0)) for y in (-0.118, -0.115, -0.1, -0.094)], 8, lambda i: (0.0165, 0.0205, 0.0205, 0.0175)[i], lambda i: (0.0135, 0.0172, 0.0172, 0.0145)[i], GRAPHITE, cap=True, turn=0.5)
-tube([Vector((0, y, 0)) for y in (0.086, 0.088, 0.093, 0.095)], 8, lambda i: (0.017, 0.0196, 0.0196, 0.0175)[i], lambda i: (0.014, 0.0166, 0.0166, 0.0145)[i], AMBER, cap=True, turn=0.5)
+tube([Vector((0, y, 0)) for y in (-0.118, -0.115, -0.1, -0.094)], 8, lambda i: (0.0145, 0.0178, 0.0178, 0.0152)[i], lambda i: (0.0128, 0.0158, 0.0158, 0.0134)[i], GRAPHITE, cap=True, turn=0.5)
+tube([Vector((0, y, 0)) for y in (0.086, 0.088, 0.093, 0.095)], 8, lambda i: (0.0148, 0.0166, 0.0166, 0.0148)[i], lambda i: (0.0132, 0.0149, 0.0149, 0.0132)[i], AMBER, cap=True, turn=0.5)
 
 
 def cord(a, b, n, lead):
@@ -118,23 +116,23 @@ def cord(a, b, n, lead):
 
     for i in range(n + 1):
         p = a.lerp(b, i / n)
-        p.x = 0.0009 * (1 if (i + lead) % 2 else -1)
+        p.x = 0.0005 * (1 if (i + lead) % 2 else -1)
         pts.append(p)
 
-    tube(pts, 4, 0.0011, 0.0011, lambda i: tuple(c * (0.7 if i in (0, n) else 1) for c in CORD), wear=0.12)
+    tube(pts, 4, 0.00062, 0.00062, lambda i: tuple(c * (0.7 if i in (0, n) else 1) for c in CORD), wear=0.12)
 
 
-MAIN = 14
-CROSS = 17
+MAIN = 20
+CROSS = 21
 
 for i in range(MAIN):
     z = WIDE * 0.93 * (2 * (i + 0.5) / MAIN - 1)
-    h = LONG * math.sqrt(max(0, 1 - (z / WIDE) ** 2))
+    h = LONG * span(z / WIDE)
     cord(HEAD + Vector((0, -h, z)), HEAD + Vector((0, h, z)), 2, i)
 
 for i in range(CROSS):
     y = LONG * 0.94 * (2 * (i + 0.5) / CROSS - 1)
-    w = WIDE * math.sqrt(max(0, 1 - (y / LONG) ** 2))
+    w = WIDE * span(y / LONG)
     cord(HEAD + Vector((0, y, -w)), HEAD + Vector((0, y, w)), 2, i + 1)
 
 me = bpy.data.meshes.new("Racket")

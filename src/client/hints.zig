@@ -44,7 +44,7 @@ const pages = std.EnumArray(Set, Page).init(.{
     .tennis = .{
         .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "LMB", .action = "Hold, let go to hit" }, .{ .key = "RMB", .action = "Lob" }, .{ .key = "C", .action = "Drop shot" } },
         .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "RT", .action = "Hold, let go to hit" }, .{ .key = "LT", .action = "Lob" }, .{ .key = "Y", .action = "Drop shot" } },
-        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Hold, let go to hit"), tap(.aim, .aim, "Lob") },
+        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Hold, let go to hit"), tap(.aim, .aim, "Clear, high and deep") },
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },

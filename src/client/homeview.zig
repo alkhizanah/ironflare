@@ -794,7 +794,7 @@ pub fn draw(sel: *Choice) ?Choice {
     rankMark(l, &p, a);
     shortcut(l, &p, .drone, .drone, "DRONES", drone_slot, a);
     shortcut(l, &p, .racing, .flag, "RACING", race_slot, a);
-    shortcut(l, &p, .tennis, .swap, "TENNIS", tennis_slot, a);
+    shortcut(l, &p, .tennis, .swap, "BADMINTON", tennis_slot, a);
     shortcut(l, &p, .garage, .car, "GARAGE", garage_slot, a);
     shortcut(l, &p, .loadout, .blaster, "LOADOUT", loadout_slot, a);
     offlineButton(l, &p, offline_slot, a);

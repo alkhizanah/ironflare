@@ -1930,11 +1930,18 @@ fn painted(a: Vec3, b: Vec3, side: Vec3, width: f32) void {
     for ([_]Vec3{ a.sub(out), a.add(out), b.add(out), b.sub(out) }) |p| rlgl.rlVertex3f(p.x, p.y, p.z);
 }
 
-fn hung(a: Vec3, b: Vec3, top: f32) void {
-    rlgl.rlVertex3f(a.x, a.y, a.z);
-    rlgl.rlVertex3f(b.x, b.y, b.z);
-    rlgl.rlVertex3f(b.x, top, b.z);
-    rlgl.rlVertex3f(a.x, top, a.z);
+fn marked(c: tennis.Court, a: [2]f32, b: [2]f32, lift: Vec3) void {
+    const steps: usize = @intFromFloat(@ceil(@max(@abs(b[0] - a[0]) / 1.2, @abs(b[1] - a[1]) / 1.8)));
+    const wide = if (@abs(b[0] - a[0]) > @abs(b[1] - a[1])) c.along else c.across;
+    var from = tennis.ground(a[0], a[1]).add(lift);
+
+    for (1..steps + 1) |i| {
+        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
+        const to = tennis.ground(std.math.lerp(a[0], b[0], t), std.math.lerp(a[1], b[1], t)).add(lift);
+
+        painted(from, to, wide, 0.09);
+        from = to;
+    }
 }
 
 fn inked(col: [3]f32, alpha: f32) void {
@@ -1954,7 +1961,7 @@ fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
     for (0..tennis.floor_along) |j| {
         const side = teamColor(if (j < tennis.floor_along / 2) 0 else 1);
 
-        inked(side, 0.1);
+        inked(side, 0.14);
 
         for (0..tennis.floor_across) |i| {
             const cell = [_]Vec3{ tennis.corner(i, j), tennis.corner(i + 1, j), tennis.corner(i + 1, j + 1), tennis.corner(i, j + 1) };
@@ -1962,44 +1969,50 @@ fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
             for (cell) |p| rlgl.rlVertex3f(p.x, p.y + lift.y * 0.7, p.z);
         }
 
-        inked(side, 0.95);
-
-        for ([_]usize{ 0, tennis.floor_across }) |i| painted(tennis.corner(i, j).add(lift), tennis.corner(i, j + 1).add(lift), c.across, 0.14);
     }
 
-    for (0..tennis.floor_across) |i| {
-        for ([_]usize{ 0, tennis.floor_along }, 0..) |j, team| {
-            inked(teamColor(@intCast(team)), 0.95);
-            painted(tennis.corner(i, j).add(lift), tennis.corner(i + 1, j).add(lift), c.along, 0.14);
-        }
+    const far = tennis.half_length;
+    const short = far * tennis.short_line;
 
-        const mid = tennis.floor_along / 2;
+    inked(cream, 0.92);
 
-        inked(cream, 0.85);
-        painted(tennis.corner(i, mid).add(lift), tennis.corner(i + 1, mid).add(lift), c.along, 0.1);
-        inked(.{ 16, 18, 22 }, 0.5);
-        hung(tennis.corner(i, mid), tennis.corner(i + 1, mid), c.spot(0, 0).y + tennis.net_height);
+    for ([_]f32{ -1, 1 }) |end| {
+        marked(c, .{ -wide, end * far }, .{ wide, end * far }, lift);
+        marked(c, .{ -wide, end * short }, .{ wide, end * short }, lift);
+        marked(c, .{ 0, end * short }, .{ 0, end * far }, lift);
+        marked(c, .{ end * wide, -far }, .{ end * wide, far }, lift);
+
+        if (tennis.duel) continue;
+
+        marked(c, .{ -wide, end * far * tennis.long_line }, .{ wide, end * far * tennis.long_line }, lift);
+        marked(c, .{ end * wide * tennis.single_line, -far }, .{ end * wide * tennis.single_line, far }, lift);
     }
 
-    inked(cream, 0.95);
-    painted(c.spot(-wide, 0).add(top), c.spot(wide, 0).add(top), shared.math.up, 0.1);
+    const low = tennis.net_height - tennis.net_drop;
 
-    for ([_]f32{ -wide, wide }, [_]usize{ 0, tennis.floor_across }) |x, i| {
-        painted(tennis.corner(i, tennis.floor_along / 2), c.spot(x, 0).add(top.scale(1.08)), c.across, 0.12);
+    inked(cream, 0.98);
+    painted(c.spot(-wide, 0).add(top), c.spot(wide, 0).add(top), shared.math.up, 0.08);
+
+    for ([_]f32{ -wide, wide }) |x| {
+        inked(.{ 28, 30, 34 }, 1);
+        painted(tennis.ground(x, 0), c.spot(x, 0).add(top.scale(1.03)), c.across, 0.07);
+        painted(tennis.ground(x, 0), c.spot(x, 0).add(top.scale(1.03)), c.along, 0.07);
     }
 
-    inked(cream, 0.3);
+    inked(.{ 40, 24, 18 }, 0.75);
 
-    for (0..3) |i| {
-        const up = top.scale((@as(f32, @floatFromInt(i)) + 1) / 4);
+    for (0..9) |i| {
+        const up: Vec3 = .{ .y = low + tennis.net_drop * @as(f32, @floatFromInt(i)) / 9 };
 
-        painted(c.spot(-wide, 0).add(up), c.spot(wide, 0).add(up), shared.math.up, 0.02);
+        painted(c.spot(-wide, 0).add(up), c.spot(wide, 0).add(up), shared.math.up, 0.012);
     }
 
-    for (0..32) |i| {
-        const x = (@as(f32, @floatFromInt(i)) / 16 - 1) * wide;
+    const cords: usize = @intFromFloat(wide * 2 / 0.09);
 
-        painted(c.spot(x, 0), c.spot(x, 0).add(top), c.across, 0.02);
+    for (0..cords + 1) |i| {
+        const x = (@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(cords)) * 2 - 1) * wide;
+
+        painted(c.spot(x, 0).add(.{ .y = low }), c.spot(x, 0).add(top), c.across, 0.01);
     }
 
     rlgl.rlEnd();

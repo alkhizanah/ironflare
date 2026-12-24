@@ -729,11 +729,11 @@ test "offline bot matches" {
     }
 }
 
-test "grenade tennis plays out on every map" {
+test "tennis.zig: grenade badminton plays out on every map" {
     try tennisMatches(false);
 }
 
-test "grenade tennis plays out one against one" {
+test "tennis.zig: grenade badminton plays out one against one" {
     try tennisMatches(true);
 }
 

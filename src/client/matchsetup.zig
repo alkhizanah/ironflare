@@ -345,7 +345,7 @@ fn header(c: frame.Chrome) bool {
 
     switch (kind) {
         .fight => frame.heading(c, c.titleX(), "PLAY OFFLINE", "Against bots", 600 * c.s, e),
-        .tennis => frame.heading(c, c.titleX(), "GRENADE TENNIS", "Knock the grenade back, first to 7", 600 * c.s, e),
+        .tennis => frame.heading(c, c.titleX(), "GRENADE BADMINTON", "Keep it off your floor, first to 7", 600 * c.s, e),
     }
 
     return clicked;
