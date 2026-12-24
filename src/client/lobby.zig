@@ -1623,10 +1623,14 @@ var stand_in: game_mod.Game = undefined;
 fn prepareWeapon(index: u8) void {
     const icons = &kit_icons.?;
     if (icons.tex[index].id != 0) return;
+    if (!menustage.ready(index) or rl.GetTime() - prepared_at < 0.01) return;
 
     _ = menustage.weaponArt(index);
     icons.prepare(index);
+    prepared_at = rl.GetTime();
 }
+
+var prepared_at: f64 = -1;
 
 fn readyIcons() void {
     if (app.kept_arts == null) app.kept_arts = @splat(.{});
@@ -1652,10 +1656,8 @@ fn openLoadout() void {
 }
 
 fn updateLoadout(dt: f32) void {
-    const tab = gear.tab;
-    const sel = gear.sel;
     gear.update(dt, padId(), &stand_in);
-    if (gear.tab != tab or gear.sel != sel) gear.prepareMenu(&stand_in, prepareWeapon);
+    gear.prepareMenu(&stand_in, prepareWeapon);
 }
 
 fn gunsTab(v: View, entered: bool) void {

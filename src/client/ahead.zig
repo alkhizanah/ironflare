@@ -65,30 +65,47 @@ pub fn tag(comptime format: []const u8, args: anytype) Tag {
     return before;
 }
 
+fn section(comptime format: []const u8, args: anytype) ?[]const u8 {
+    var name_buf: [66]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "\n@" ++ format ++ "\n", args) catch return null;
+    const from = if (std.mem.startsWith(u8, lists, name[1..])) name.len - 1 else name.len + (std.mem.indexOf(u8, lists, name) orelse return null);
+    const rest = lists[from..];
+
+    return rest[0 .. std.mem.indexOfScalar(u8, rest, '@') orelse rest.len];
+}
+
 pub fn start(comptime format: []const u8, args: anytype) void {
     if (!enabled()) return;
 
-    var name_buf: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&name_buf, "@" ++ format ++ "\n", args) catch return;
-    const at = if (std.mem.startsWith(u8, lists, name)) 0 else 1 + (std.mem.indexOf(u8, lists, blk: {
-        var lead: [66]u8 = undefined;
-
-        break :blk std.fmt.bufPrint(&lead, "\n{s}", .{name}) catch return;
-    }) orelse return);
-
-    var it = std.mem.splitScalar(u8, lists[at + name.len ..], '\n');
+    var it = std.mem.tokenizeScalar(u8, section(format, args) orelse return, '\n');
 
     mutex.lockUncancelable(io);
 
-    while (it.next()) |line| {
-        if (line.len == 0) continue;
-        if (line[0] == '@') break;
-
-        queue(line) catch break;
-    }
+    while (it.next()) |line| queue(line) catch break;
 
     mutex.unlock(io);
     hire();
+}
+
+pub fn settled(comptime format: []const u8, args: anytype) bool {
+    if (!enabled()) return true;
+
+    var it = std.mem.tokenizeScalar(u8, section(format, args) orelse return true, '\n');
+
+    mutex.lockUncancelable(io);
+
+    defer mutex.unlock(io);
+
+    while (it.next()) |line| {
+        const item = known.get(line) orelse continue;
+
+        switch (item.state.load(.acquire)) {
+            .waiting, .busy => return false,
+            .ready, .gone => {},
+        }
+    }
+
+    return true;
 }
 
 fn enabled() bool {

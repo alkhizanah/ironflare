@@ -6,6 +6,7 @@ const mesh = @import("mesh.zig");
 const rlgl = @import("rlgl");
 const soldier = @import("soldier.zig");
 const gunart = @import("gunart.zig");
+const ahead_files = @import("ahead.zig");
 const assets = @import("assets.zig");
 const game_mod = @import("game.zig");
 const theme = @import("theme.zig");
@@ -118,32 +119,74 @@ pub fn weaponArt(index: u8) ?gunart.Art {
     return if (arts[index].body != null) arts[index] else null;
 }
 
+var asked: [shared.weapons.count]bool = @splat(false);
+var asked_looks = false;
+var asked_optics = false;
+
+pub fn ready(index: usize) bool {
+    if (tried[index] or (app.kept_arts != null and app.kept_arts.?[index].body != null)) return true;
+
+    const name = shared.weapons.specs[index].name;
+
+    if (!asked[index]) {
+        asked[index] = true;
+        ahead_files.start("gun {s}", .{name});
+    }
+
+    return ahead_files.settled("gun {s}", .{name});
+}
+
 fn loadNext() bool {
     const rig = &app.kept_rig.?;
     const arts = &app.kept_arts.?;
 
+    if (!asked_looks) {
+        asked_looks = true;
+        soldier.Rig.startLooks(rig.looks_loaded);
+    }
+
+    if (!rig.nextLookReady()) return false;
     if (rig.loadMoreLooks(char_path)) return true;
+
+    var pending: usize = 0;
 
     for (0..shared.weapons.count) |i| {
         if (tried[i]) continue;
 
+        if (!ready(i)) {
+            pending += 1;
+
+            if (pending == in_flight) return false;
+
+            continue;
+        }
+
         tried[i] = true;
 
-        if (arts[i].body == null) gunart.loadWeapon(assets.dir(&gun_buf, "guns"), arts, i);
+        if (arts[i].body != null) continue;
+
+        gunart.loadWeapon(assets.dir(&gun_buf, "guns"), arts, i);
 
         return true;
     }
 
-    if (!gunart.optics_loaded) {
-        gunart.loadOptics(assets.dir(&gun_buf, "guns"));
-        pack.release();
+    if (pending > 0 or gunart.optics_loaded) return false;
 
-        return true;
+    if (!asked_optics) {
+        asked_optics = true;
+        ahead_files.start("optics", .{});
     }
 
-    return false;
+    if (!ahead_files.settled("optics", .{})) return false;
+
+    gunart.stepOptics(assets.dir(&gun_buf, "guns"));
+
+    if (gunart.optics_loaded) pack.release();
+
+    return true;
 }
 
+const in_flight = if (assets.mobile) 2 else 4;
 var quiet: f32 = 0;
 var pumped_at: f32 = 0;
 
@@ -151,7 +194,7 @@ fn pump(dt: f32) void {
     settled += dt;
     quiet = if (theme.pointer.down or theme.pointer.pressed) 0 else quiet + dt;
 
-    if (settled < 3 or quiet < 2 or settled - pumped_at < 0.25) return;
+    if (settled < 3 or quiet < 2 or settled - pumped_at < 0.12) return;
 
     if (loadNext()) pumped_at = settled;
 }

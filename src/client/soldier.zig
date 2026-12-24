@@ -345,6 +345,14 @@ pub const Rig = struct {
         return false;
     }
 
+    pub fn nextLookReady(rig: *const Rig) bool {
+        for (looks, 0..) |name, i| {
+            if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) == 0) return ahead.settled("look {s}", .{name});
+        }
+
+        return true;
+    }
+
     pub fn startLooks(done: u32) void {
         if (oldWanted()) return;
 

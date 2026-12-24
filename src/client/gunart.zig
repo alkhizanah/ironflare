@@ -1198,31 +1198,42 @@ pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void
 }
 
 pub fn loadOptics(dir: []const u8) void {
+    while (!optics_loaded) stepOptics(dir);
+}
+
+var next_optic: usize = 0;
+
+pub fn stepOptics(dir: []const u8) void {
     if (optics_loaded) return;
 
     const tag = ahead.tag("optics", .{});
 
     defer tag.end();
 
-    optics_loaded = true;
-    grenade = .{ load(dir, "Grenade"), loadGlb(dir, "Grenade.lod1") };
+    if (next_optic == 0) {
+        grenade = .{ load(dir, "Grenade"), loadGlb(dir, "Grenade.lod1") };
 
-    for (grenade) |model| if (model) |m| mesh.dropCpu(m);
-
-    for (optic_info, 0..) |info, i| {
-        if (load(dir, info.file)) |m| {
-            const bare = merge.one(m, "");
-
-            optic_open[i] = lensFree(i, m);
-            mesh.dropCpu(m);
-            mesh.dropCpu(bare);
-            anodized(m);
-            solidSurfaces(m);
-            optic_models[i] = m;
-            optic_bare[i] = bare;
-            optic_lods[i] = loadLods(dir, info.file, null);
-        }
+        for (grenade) |model| if (model) |m| mesh.dropCpu(m);
     }
+
+    const i = next_optic;
+    const info = optic_info[i];
+
+    if (load(dir, info.file)) |m| {
+        const bare = merge.one(m, "");
+
+        optic_open[i] = lensFree(i, m);
+        mesh.dropCpu(m);
+        mesh.dropCpu(bare);
+        anodized(m);
+        solidSurfaces(m);
+        optic_models[i] = m;
+        optic_bare[i] = bare;
+        optic_lods[i] = loadLods(dir, info.file, null);
+    }
+
+    next_optic += 1;
+    optics_loaded = next_optic == optic_info.len;
 }
 
 fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
