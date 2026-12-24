@@ -4,6 +4,7 @@ const game_mod = @import("game.zig");
 const net_mod = @import("net.zig");
 const audio = @import("audio.zig");
 const dronemode = @import("dronemode.zig");
+const dronereplay = @import("dronereplay.zig");
 const dronematch = @import("dronematch.zig");
 const dronemodels = @import("dronemodels.zig");
 const strikeart = @import("strikeart.zig");
@@ -252,6 +253,7 @@ fn play(g: *Game, e: dr.Event) void {
         .shot => {
             if (e.a != me) {
                 g.tracers.spawn(.{ .from = e.from, .to = e.to, .life = 0.06 });
+                dronereplay.trace(e.from, e.to);
                 audio.cue(.drone_zap, e.from, 0.7, 1);
             }
 

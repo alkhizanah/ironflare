@@ -8,6 +8,7 @@ const dronemodels = @import("dronemodels.zig");
 const droneweapons = shared.droneweapons;
 const dronemode = @import("dronemode.zig");
 const dronemissions = @import("dronemissions.zig");
+const dronereplay = @import("dronereplay.zig");
 const droneonline = @import("droneonline.zig");
 const strikeart = @import("strikeart.zig");
 
@@ -81,6 +82,9 @@ pub var online = false;
 pub var field: strike.Field = .{};
 pub var threat: f32 = 0;
 pub var over_for: f32 = 0;
+
+const linger: f32 = 1.2;
+
 pub var clock: f32 = 0;
 
 var wave_queue: u16 = 0;
@@ -104,6 +108,10 @@ fn rand() f32 {
 
 pub fn on() bool {
     return phase != .off;
+}
+
+pub fn settled() bool {
+    return over() and (mode == .free or over_for > linger);
 }
 
 pub fn over() bool {
@@ -373,6 +381,7 @@ pub fn blast(g: *Game, at: Vec3) void {
 }
 
 pub fn bigBlast(g: *Game, at: Vec3, radius: f32) void {
+    dronereplay.note(.{ .what = .blast, .pos = at, .size = radius });
     g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.2, .total = 1.2, .fire = true });
     audio.cue(.boom_big, at, 1.5, 0.85 + rand() * 0.1);
     audio.cue(.fire_blast, at, 1.0, 1);
@@ -390,6 +399,7 @@ pub fn bigBlast(g: *Game, at: Vec3, radius: f32) void {
 }
 
 pub fn noteKill(killer: usize, victim: usize) void {
+    dronereplay.note(.{ .what = .kill, .pos = stateOf(victim).pos, .who = @intCast(@min(victim, 255)), .by = @intCast(@min(killer, 255)) });
     pushFeed(.{ .killer = @intCast(@min(killer, 255)), .victim = @intCast(victim), .life = 5 });
 }
 
@@ -607,6 +617,7 @@ pub fn shoot(g: *Game, i: usize, from: Vec3, dir: Vec3, muzzle: Vec3) void {
     if (online and i == 0) droneonline.shot(.blaster, from, dir);
 
     g.tracers.spawn(.{ .from = muzzle, .to = end, .life = 0.06 });
+    dronereplay.trace(muzzle, end);
     audio.cue(.drone_zap, if (i == 0) null else muzzle, if (i == 0) 0.35 else 0.7, 0.95 + rand() * 0.1);
 
     if (online) {
@@ -774,6 +785,7 @@ fn flyMissiles(g: *Game, dt: f32) void {
 
         m.pos = m.pos.add(step);
         g.tracers.spawn(.{ .from = m.pos.sub(dir.scale(1.4)), .to = m.pos, .life = dt * 1.5 });
+        dronereplay.trace(m.pos.sub(dir.scale(1.4)), m.pos);
         m.smoke -= dt;
 
         if (m.smoke <= 0) {
@@ -989,6 +1001,7 @@ pub fn groundEvent(g: *Game, e: strike.Event) void {
     switch (e.kind) {
         .tracer => {
             g.tracers.spawn(.{ .from = e.from, .to = e.to, .life = 0.05 });
+            dronereplay.trace(e.from, e.to);
 
             const near = e.from.sub(stateOf(0).pos).length();
 
@@ -1017,6 +1030,7 @@ pub fn groundEvent(g: *Game, e: strike.Event) void {
 
             bigBlast(g, e.from, @max(2.5, e.radius));
             noteWreck(e.by, t.kind);
+            dronereplay.note(.{ .what = .wreck, .pos = e.from, .by = @intCast(@min(e.by, 255)) });
 
             if (e.by == 0 and !online) g.popups.spawn(.{ .pos = e.from.add(.{ .y = 2 }), .value = strike.spec(t.kind).points, .life = 1.2 });
         },
@@ -1147,7 +1161,12 @@ pub fn tick(g: *Game, dt: f32) void {
     }
 
     switch (phase) {
-        .over, .off => return,
+        .over => {
+            if (!settled()) for (1..count) |i| botTick(g, i, dt);
+
+            return;
+        },
+        .off => return,
         .between => {
             between_for -= dt;
 

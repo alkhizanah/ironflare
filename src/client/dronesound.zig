@@ -2,6 +2,8 @@ const std = @import("std");
 const shared = @import("shared");
 const dronemode = @import("dronemode.zig");
 const dronematch = @import("dronematch.zig");
+const dronereplay = @import("dronereplay.zig");
+const dronetitle = @import("dronetitle.zig");
 const cfg = @import("dronecfg.zig");
 
 const drone = shared.drone;
@@ -71,10 +73,28 @@ fn nearest(out: *Mix, ear: Vec3) void {
     out.other_pitch = 0.92 + std.math.clamp(st.speed() / drone.top_speed, 0, 1.4) * 0.3;
 }
 
+fn staged(dt: f32, h: dronereplay.Heard) Mix {
+    var out: Mix = .{};
+
+    rush += (std.math.clamp(h.wind / drone.top_speed, 0, 1.6) - rush) * @min(1, dt * 6);
+    bed(&out);
+    out.wind = std.math.pow(f32, std.math.clamp((rush - 0.12) / 1.1, 0, 1), 1.4) * wind_gain * cfg.v.wind;
+    out.wind_pitch = 0.78 + 0.4 * rush;
+    out.pitch = (0.74 + 0.5 * h.power) * h.pitch;
+    out.motor = (0.34 + 0.5 * h.power) * motor_gain * cfg.v.motor * h.level;
+    out.high_pitch = (0.62 + 0.62 * h.power) * h.pitch;
+    out.high = (0.12 + 0.75 * h.power * h.power) * high_gain * cfg.v.motor * h.level;
+
+    return out;
+}
+
 pub fn mix(dt: f32) Mix {
     if (!dronemode.active) return .{};
 
     clock = @mod(clock + dt, 3600);
+
+    if (dronetitle.up) return staged(dt, .{ .power = dronetitle.power(), .wind = 0, .level = 1 / (1 + dronetitle.distance() / 4), .pitch = 1 });
+    if (dronereplay.playing) return staged(dt, dronereplay.heard());
 
     const s = dronemode.state;
     const pace = std.math.clamp(s.speed() / drone.top_speed, 0, 1.6);

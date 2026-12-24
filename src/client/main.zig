@@ -40,6 +40,7 @@ const dronematch = @import("dronematch.zig");
 const dronehud = @import("dronehud.zig");
 const fpvcam = @import("fpvcam.zig");
 const dronemissions = @import("dronemissions.zig");
+const dronereplay = @import("dronereplay.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
 const pack = @import("pack.zig");
@@ -1483,7 +1484,7 @@ fn bufferNativeScene() bool {
 }
 
 fn sceneTarget() ?rl.RenderTexture2D {
-    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene() and !fpvcam.wanted()) return null;
+    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene() and !fpvcam.wanted() and !dronereplay.split()) return null;
 
     const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
     const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
@@ -2731,7 +2732,7 @@ fn session(ui_dir: []const u8) bool {
         }
 
         const run_over = playing and survival.active() and !game.racing and !dronemode.active and net.over();
-        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronematch.over());
+        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering());
         const race_lobby = game.racing and raceonline.lobbyUp();
         const free_cursor = showing_results or race_lobby;
 
@@ -3254,7 +3255,7 @@ fn session(ui_dir: []const u8) bool {
             const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
             if (render.skip & 512 == 0) {
-                if (fpvcam.present(rt.texture)) {} else if (bufferNativeScene()) {
+                if (dronereplay.presentSplit(rt.texture) or fpvcam.present(rt.texture)) {} else if (bufferNativeScene()) {
                     gfx.blitNativeScene(rt);
                 } else if (!nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) {
                     rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
@@ -3310,7 +3311,7 @@ fn session(ui_dir: []const u8) bool {
                     .menu => go_home = true,
                 }
             } else if (showing_results and dronemode.active) {
-                switch (dronehud.results(pad.active and pad.id != null)) {
+                switch (dronehud.screens(&game, pad.active and pad.id != null)) {
                     .none => {},
                     .again => dronemode.restart(&game),
                     .menu => go_home = true,

@@ -11,6 +11,9 @@ const game_mod = @import("game.zig");
 const dronemode = @import("dronemode.zig");
 const dronematch = @import("dronematch.zig");
 const dronecrash = @import("dronecrash.zig");
+const dronereplay = @import("dronereplay.zig");
+const dronespec = @import("dronespec.zig");
+const dronetitle = @import("dronetitle.zig");
 const fpvcam = @import("fpvcam.zig");
 const cfg = @import("dronecfg.zig");
 const dronemissions = @import("dronemissions.zig");
@@ -68,7 +71,7 @@ pub fn binds(pad: bool) []const hud.Key {
     return if (pad) &controller else &keyboard;
 }
 
-fn modeName() [:0]const u8 {
+pub fn modeName() [:0]const u8 {
     return switch (dronemode.mode) {
         .free => "FREE FLIGHT",
         .deathmatch => "TEAM DEATHMATCH",
@@ -202,7 +205,7 @@ fn batteryNote(cx: f32, cy: f32, u: f32) void {
     sayMid(theme.bold, word, cx, cy + 96 * u, 22 * u, u, foe_ink);
 }
 
-fn upper(buf: []u8, text: []const u8) [:0]const u8 {
+pub fn upper(buf: []u8, text: []const u8) [:0]const u8 {
     const n = @min(text.len, buf.len - 1);
 
     for (text[0..n], buf[0..n]) |ch, *out| out.* = std.ascii.toUpper(ch);
@@ -239,7 +242,22 @@ fn hurt(g: *const Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
     rl.DrawRing(.{ .x = cx, .y = cy }, 84 * u, 88 * u, ang - 18, ang + 18, 16, ui.fade(kit.red, a * 0.7));
 }
 
+fn watching(cx: f32, cy: f32, u: f32) void {
+    var buf: [48]u8 = undefined;
+    const i = dronespec.who;
+    const st = dronematch.stateOf(i);
+    const name = print(&buf, "{s}", .{dronematch.name(i)});
+    const y = 2 * cy - 170 * u;
+    const w = 180 * u;
+
+    sayMid(theme.body, "Watching", cx, y, 18 * u, u, ui.fade(kit.cream, 0.85));
+    sayMid(theme.heavy, name, cx, y + 24 * u, 30 * u, u, if (dronematch.enemy(0, i)) foe_ink else ally_ink);
+    strip(cx - w / 2, y + 66 * u, w, 6 * u, st.health / st.hull_max, kit.cream);
+    sayMid(theme.body, "Fire for the next pilot", cx, y + 84 * u, 16 * u, u, ui.fade(kit.cream, 0.85));
+}
+
 fn downed(cx: f32, cy: f32, u: f32) void {
+    if (dronespec.on) return watching(cx, cy, u);
     if (dronecrash.on and !dronecrash.outside()) return;
 
     var buf: [40]u8 = undefined;
@@ -254,6 +272,8 @@ fn downed(cx: f32, cy: f32, u: f32) void {
 }
 
 pub fn draw(g: *const Game, font: rl.Font) void {
+    if (dronetitle.up or dronereplay.playing) return;
+
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500) * @as(f32, if (touch.shown) 1.25 else 1);
@@ -447,7 +467,7 @@ fn targets(g: *const Game, u: f32) void {
         rl.DrawRectangleRec(.{ .x = p.x - bw / 2, .y = p.y - r - 7 * u, .width = bw, .height = 3 * u }, ui.fade(kit.navy, 0.6));
         rl.DrawRectangleRec(.{ .x = p.x - bw / 2, .y = p.y - r - 7 * u, .width = bw * hp, .height = 3 * u }, ink);
 
-        if (aimed == null or off < aimed.?.off) aimed = .{ .kind = t.kind, .x = p.x, .y = p.y + r + 4 * u, .d = d, .off = off };
+        if (aimed == null or off < aimed.?.off) aimed = .{ .kind = t.kind, .x = p.x, .y = if (off < 60 * u) middle.y - 62 * u else p.y + r + 4 * u, .d = d, .off = off };
     }
 
     if (aimed) |t| {
@@ -676,6 +696,8 @@ fn waveBanner(cx: f32, cy: f32, u: f32) void {
 
 pub const Action = enum { none, again, menu };
 
+const Pick = enum { none, again, replay, menu };
+
 var results_seen: f64 = 0;
 var results_since: f64 = 0;
 
@@ -697,7 +719,30 @@ fn headline() [:0]const u8 {
     };
 }
 
-pub fn results(pad: bool) Action {
+pub fn covering() bool {
+    return dronetitle.up or dronematch.settled();
+}
+
+pub fn screens(g: *Game, pad: bool) Action {
+    if (dronetitle.up) return if (dronetitle.overlay(pad) == .home) .menu else .none;
+
+    if (dronereplay.playing) {
+        dronereplay.overlay(pad);
+
+        return .none;
+    }
+
+    switch (results(pad)) {
+        .none => {},
+        .again => return .again,
+        .menu => return .menu,
+        .replay => dronereplay.begin(g),
+    }
+
+    return .none;
+}
+
+fn results(pad: bool) Pick {
     const v = theme.view();
     const s = frame.scale();
     const u = frame.unit();
@@ -713,13 +758,14 @@ pub fn results(pad: bool) Action {
     const foot_h = frame.footGap() + button_h + frame.footPad(s, true);
     const row_h = 38 * s;
     const rows_top = hd.content + labels_h;
+    const again = dronereplay.ready();
     const bw = frame.slimWidth(s, &.{ .{ .label = "PLAY AGAIN", .key = "Enter" }, .{ .label = "MAIN MENU", .key = "Esc" } });
-    const r = frame.middle(@max(900 * s, 2 * bw + 40 * u), rows_top + @as(f32, @floatFromInt(shown_rows)) * row_h + foot_h);
+    const r = frame.middle(@max(900 * s, @as(f32, if (again) 3 else 2) * bw + 50 * u), rows_top + @as(f32, @floatFromInt(shown_rows)) * row_h + foot_h);
     const left = r.x + 5 * u;
     const wide = r.width - 10 * u;
     const right = left + wide;
     const now = rl.GetTime();
-    var action: Action = .none;
+    var action: Pick = .none;
     var sub_buf: [48]u8 = undefined;
 
     if (now - results_seen > 0.25) results_since = now;
@@ -764,18 +810,30 @@ pub fn results(pad: bool) Action {
     } else pilotRows(n, left, wide, rows_y, row_h, s, col_team, col_name, col_kills, col_deaths);
 
     const button_y = r.y + r.height - frame.footPad(s, true) - button_h;
-    const buttons = frame.slimRow(2, r.x + r.width / 2, button_y, s, bw, button_h);
+    var buttons: [3]rl.Rectangle = undefined;
     var wait_buf: [24]u8 = undefined;
     const first: [:0]const u8 = if (dronematch.online) print(&wait_buf, "NEXT ROUND {d}", .{@as(u32, @intFromFloat(@ceil(@max(0, dronematch.left))))}) else if (free) "FLY AGAIN" else "PLAY AGAIN";
-    const names = [_][:0]const u8{ first, "MAIN MENU" };
-    const marks = [_]theme.Icon{ if (dronematch.online) .timer else .refresh, .home };
-    const acts = [_]Action{ if (dronematch.online) .none else .again, .menu };
+    const names = [_][:0]const u8{ first, "REPLAY", "MAIN MENU" };
+    const marks = [_]theme.Icon{ if (dronematch.online) .timer else .refresh, .play, .home };
+    const acts = [_]Pick{ if (dronematch.online) .none else .again, .replay, .menu };
+    const pads = [_][:0]const u8{ "A", "X", "B" };
+    const keys = [_][:0]const u8{ "Enter", "R", "Esc" };
+
+    if (again) {
+        buttons = frame.slimRow(3, r.x + r.width / 2, button_y, s, bw, button_h);
+    } else {
+        const pair = frame.slimRow(2, r.x + r.width / 2, button_y, s, bw, button_h);
+
+        buttons = .{ pair[0], pair[0], pair[1] };
+    }
 
     for (names, marks, acts, 0..) |label, mark, act, i| {
+        if (act == .replay and !again) continue;
+
         const e = theme.reveal(@floatFromInt(i));
         const reach = kit.hit(e.move(buttons[i]));
         const click = theme.press(theme.tag("droneresult", i), reach);
-        const hint: [:0]const u8 = if (dronematch.online and i == 0) "" else if (pad) ([_][:0]const u8{ "A", "B" })[i] else ([_][:0]const u8{ "Enter", "Esc" })[i];
+        const hint: [:0]const u8 = if (dronematch.online and i == 0) "" else if (pad) pads[i] else keys[i];
 
         frame.slim(e.move(buttons[i]), s, label, .{ .icon = mark, .key = if (keyed) hint else "", .primary = i == 0 and !dronematch.online, .hover = kit.hovering(reach) }, e.a);
 
@@ -785,11 +843,13 @@ pub fn results(pad: bool) Action {
     if (!ready) return .none;
 
     if (rl.IsKeyPressed(rl.KEY_ENTER) and !dronematch.online) action = .again;
+    if (rl.IsKeyPressed(rl.KEY_R) and again) action = .replay;
     if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) action = .menu;
 
     if (@import("pads.zig").find()) |id| {
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN) and !dronematch.online) action = .again;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) action = .menu;
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT) and again) action = .replay;
     }
 
     return action;

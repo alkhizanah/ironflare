@@ -7,6 +7,9 @@ const haptics = @import("haptics.zig");
 const dronemodels = @import("dronemodels.zig");
 const dronematch = @import("dronematch.zig");
 const dronecrash = @import("dronecrash.zig");
+const dronereplay = @import("dronereplay.zig");
+const dronespec = @import("dronespec.zig");
+const dronetitle = @import("dronetitle.zig");
 const cfg = @import("dronecfg.zig");
 const fpvcam = @import("fpvcam.zig");
 const render = @import("render.zig");
@@ -113,6 +116,15 @@ pub fn start(g: *Game) void {
     if (@import("net.zig").drone_room) dronematch.beginOnline(mode) else dronematch.begin(mode);
 
     respawn(g);
+    dronereplay.reset();
+
+    if (titled()) dronetitle.begin();
+}
+
+fn titled() bool {
+    if (dronematch.online or !cfg.v.title) return false;
+
+    return std.c.getenv("DF_DRONE") == null or std.c.getenv("DF_DRONE_TITLE") != null;
 }
 
 pub fn restart(g: *Game) void {
@@ -134,6 +146,9 @@ pub fn stop() void {
     stick = .{ 0, 0 };
     fpvcam.on = false;
     fpvcam.motion = .{};
+    dronetitle.stop();
+    dronespec.stop();
+    dronereplay.reset();
     dronecrash.stop();
     dronematch.stop();
 }
@@ -222,6 +237,11 @@ pub fn read(c: Controls, captured: bool, pad: ?c_int) void {
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_THUMB)) chase = !chase;
     }
 
+    if (dronespec.on) {
+        if (c.fire_down and !fire) dronespec.step(1);
+        if (c.aim and !aim_was) dronespec.step(-1);
+    }
+
     fire = c.fire_down;
     missile = c.aim and !aim_was;
     aim_was = c.aim;
@@ -247,6 +267,8 @@ fn steer(g: *Game, in: *drone.Input) void {
 }
 
 pub fn tick(g: *Game) void {
+    if (dronetitle.up) return dronetitle.tick(g);
+
     var in = input;
     var shooting = fire;
     var launching = missile;
@@ -300,7 +322,9 @@ pub fn tick(g: *Game) void {
 
     if (!state.destroyed and dronecrash.on) fresh(g);
 
-    dronecrash.step(g, &state, movement.dt);
+    if (!dronereplay.playing) dronecrash.step(g, &state, movement.dt);
+
+    dronereplay.record(look, bank);
 
     if (state.destroyed) {
         down_for += movement.dt;
@@ -315,6 +339,8 @@ pub fn tick(g: *Game) void {
     }
 
     sync(g);
+
+    if (dronereplay.playing) g.player.pos = dronereplay.listener();
 }
 
 fn solo() bool {
@@ -391,7 +417,20 @@ fn follow(g: *Game, dt: f32) void {
     look[1] += (g.pitch - look[1]) * k;
 }
 
-pub fn update(g: *Game, dt: f32) void {
+pub fn update(g: *Game, real: f32) void {
+    if (dronetitle.up) {
+        g.time += real;
+
+        return dronetitle.update(real);
+    }
+
+    if (dronematch.settled()) dronereplay.offer(g);
+
+    dronereplay.step(g, real);
+    dronespec.update(g, real);
+
+    const dt = real * dronereplay.pace();
+
     follow(g, dt);
     g.time += dt;
     g.tps = 0;
@@ -441,6 +480,10 @@ fn watchView(w: [5]f32) ?View {
 pub fn view(g: *const Game) ?View {
     if (!active) return null;
 
+    if (dronetitle.up) return dronetitle.view();
+    if (dronereplay.playing) return dronereplay.view();
+    if (dronespec.on) return dronespec.view();
+
     if (watch) |w| {
         if (watchView(w)) |v| return v;
     }
@@ -486,10 +529,16 @@ fn rotate(v: Vec3, axis: Vec3, angle: f32) Vec3 {
 }
 
 pub fn firstPerson() bool {
+    if (dronetitle.up or dronespec.on) return false;
+    if (dronereplay.playing) return dronereplay.firstPerson();
+
     return !chase and orbit == null and watch == null and !dronecrash.outside();
 }
 
 pub fn smooth(raw: View, dt: f32) View {
+    if (dronetitle.up) return dronetitle.finish(raw);
+    if (dronereplay.playing) return dronereplay.finish(raw, dt);
+
     const step = @max(dt, 1e-4);
     const rate: [2]f32 = .{ (look[0] - seen[0]) / step, (look[1] - seen[1]) / step };
 
@@ -538,6 +587,10 @@ pub fn drawBody(r: *gfx.Renderer, g: *const Game, v: View) void {
     if (r.phase == .main) last_view = v;
 
     sun = r.sun_dir;
+
+    if (dronetitle.up) return dronetitle.draw(r, v);
+    if (dronereplay.playing) return dronereplay.draw(r, v);
+
     dronematch.draw(r, alpha, v.eye);
 
     const pos = state.prev.lerp(state.pos, alpha);

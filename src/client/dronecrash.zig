@@ -7,6 +7,7 @@ const audio = @import("audio.zig");
 const haptics = @import("haptics.zig");
 const game_mod = @import("game.zig");
 const dronemodels = @import("dronemodels.zig");
+const dronetape = @import("dronetape.zig");
 
 const math = shared.math;
 const drone = shared.drone;
@@ -38,6 +39,7 @@ var body: Basis = .world;
 var turn: Vec3 = .{};
 var blades: [dronemodels.max_hubs]Blade = @splat(.{});
 var flung: usize = 0;
+var loose = false;
 var burst = false;
 var normal: Vec3 = .{ .y = 1 };
 var seat: ?Vec3 = null;
@@ -95,11 +97,27 @@ pub fn begin(g: *Game, st: *const drone.State, of: dronemodels.Kind, look: Basis
 
     if (rate > 11) turn = turn.scale(11 / rate);
 
-    flung = dronemodels.blades(of);
+    @import("dronereplay.zig").note(.{ .what = .crash, .pos = st.pos, .dir = speed, .normal = hit, .size = if (blown) 0 else 1.8 });
+    shatter(g, st.pos, speed, hit, look);
+
+    if (!blown) thud();
+
+    haptics.play(.wreck, 1);
+}
+
+fn thud() void {
+    audio.cue(.crash, null, 0.95, 1.05);
+    audio.cue(.crash_metal, null, 0.8, 1.25);
+    audio.cue(.glass_break, null, 0.35, 1.3);
+}
+
+fn shatter(g: *Game, pos: Vec3, speed: Vec3, hit: Vec3, look: Basis) void {
+    flung = dronemodels.blades(kind);
+    loose = true;
 
     for (blades[0..flung], 0..) |*b, i| {
-        const at = dronemodels.hubAt(of, i, st.pos, look);
-        const out = at.sub(st.pos).normalize();
+        const at = dronemodels.hubAt(kind, i, pos, look);
+        const out = at.sub(pos).normalize();
 
         b.* = .{ .pos = at, .b = dronemodels.hubBasis(kind, i, look), .axis = any(1).add(.{ .y = 0.2 }).normalize(), .spin = 14 + rand() * 26, .vel = speed.scale(0.25).add(out.scale(3 + rand() * 4)).add(hit.scale(3 + rand() * 4)).add(.{ .y = 1.5 + rand() * 2.5 }) };
     }
@@ -107,26 +125,57 @@ pub fn begin(g: *Game, st: *const drone.State, of: dronemodels.Kind, look: Basis
     for (&sparks) |*s| {
         const life = 0.35 + rand() * 0.75;
 
-        s.* = .{ .pos = st.pos, .vel = hit.scale(2 + rand() * 6).add(any(5)).add(speed.sub(hit.scale(speed.dot(hit))).scale(0.35)), .life = life, .total = life };
+        s.* = .{ .pos = pos, .vel = hit.scale(2 + rand() * 6).add(any(5)).add(speed.sub(hit.scale(speed.dot(hit))).scale(0.35)), .life = life, .total = life };
     }
 
     for (0..7) |_| {
-        g.puffs.spawn(.{ .pos = st.pos.add(any(0.25)), .vel = hit.scale(1 + rand() * 2).add(any(1.6)), .life = 1.1 + rand(), .total = 2, .size = 0.25 + rand() * 0.2, .grow = 3.4, .shade = 60 + rand() * 60, .drag = 3, .rise = 0.7 });
+        g.puffs.spawn(.{ .pos = pos.add(any(0.25)), .vel = hit.scale(1 + rand() * 2).add(any(1.6)), .life = 1.1 + rand(), .total = 2, .size = 0.25 + rand() * 0.2, .grow = 3.4, .shade = 60 + rand() * 60, .drag = 3, .rise = 0.7 });
     }
+}
 
-    if (!blown) {
-        audio.cue(.crash, null, 0.95, 1.05);
-        audio.cue(.crash_metal, null, 0.8, 1.25);
-        audio.cue(.glass_break, null, 0.35, 1.3);
+pub fn pose() Basis {
+    return body;
+}
+
+pub fn wipe() void {
+    loose = false;
+    sparks = @splat(.{});
+}
+
+pub fn splash(g: *Game, pos: Vec3, speed: Vec3, hit: Vec3, look: Basis, of: dronemodels.Kind) void {
+    kind = of;
+    shatter(g, pos, speed, hit, look);
+    thud();
+}
+
+pub fn glow(dt: f32) void {
+    if (loose) for (blades[0..flung]) |*b| flyBlade(b, dt);
+
+    fall(dt);
+}
+
+fn fall(dt: f32) void {
+    for (&sparks) |*s| {
+        if (s.life <= 0) continue;
+
+        s.life -= dt;
+        s.vel.y -= gravity * dt;
+        s.pos = s.pos.add(s.vel.scale(dt));
+
+        const floor = land(s.pos) + 0.02;
+
+        if (s.pos.y < floor) {
+            s.pos.y = floor;
+            s.vel = .{ .x = s.vel.x * 0.5, .y = @abs(s.vel.y) * 0.35, .z = s.vel.z * 0.5 };
+        }
     }
-
-    haptics.play(.wreck, 1);
 }
 
 pub fn stop() void {
     on = false;
     sparks = @splat(.{});
     flung = 0;
+    loose = false;
 }
 
 fn land(pos: Vec3) f32 {
@@ -168,23 +217,7 @@ pub fn step(g: *Game, st: *const drone.State, dt: f32) void {
 
     age += dt;
 
-    for (blades[0..flung]) |*b| flyBlade(b, dt);
-
-    for (&sparks) |*s| {
-        if (s.life <= 0) continue;
-
-        s.life -= dt;
-        s.vel.y -= gravity * dt;
-        s.pos = s.pos.add(s.vel.scale(dt));
-
-        const floor = land(s.pos) + 0.02;
-
-        if (s.pos.y < floor) {
-            s.pos.y = floor;
-            s.vel = .{ .x = s.vel.x * 0.5, .y = @abs(s.vel.y) * 0.35, .z = s.vel.z * 0.5 };
-        }
-    }
-
+    glow(dt);
     body = rolled(body, turn, dt);
 
     if (st.impact > 0.3) {
@@ -297,17 +330,23 @@ pub fn gain() f32 {
     return 1 - 0.85 * math.clamp01((age - inside_for + 0.16) / 0.16);
 }
 
-pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3) void {
-    if (!on) return;
+pub fn drawBlades(r: *gfx.Renderer) void {
+    if (!loose) return;
 
     for (blades[0..flung], 0..) |b, i| {
         if (gfx.sphereVisible(b.pos, 0.3)) dronemodels.drawBlade(r, kind, i, b.pos, b.b);
     }
+}
+
+pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3) void {
+    if (!on) return;
+
+    drawBlades(r);
 
     if (burst) return;
 
     if (outside()) {
-        if (gfx.sphereVisible(at, 0.6)) dronemodels.drawWith(r, kind, at.sub(.{ .y = drone.radius - 0.12 }), body, .{ .gone = true }, if (at.sub(eye).length() < 9) 0 else 1);
+        if (gfx.sphereVisible(at, 0.6)) dronemodels.drawWith(r, kind, at.sub(.{ .y = drone.radius - 0.12 }), body, .{ .gone = true }, dronetape.wreckLod(at.sub(eye).length()));
 
         return;
     }

@@ -154,6 +154,8 @@ const drone_flight = [_]Item{
     .{ .label = "Show signal", .kind = .{ .toggle = &dronecfg.v.show_signal } },
     .{ .label = "Show battery", .kind = .{ .toggle = &dronecfg.v.show_battery } },
     .{ .label = "Show map in matches", .kind = .{ .toggle = &dronecfg.v.show_map } },
+    .{ .label = "Replay after a round", .kind = .{ .toggle = &dronecfg.v.replays } },
+    .{ .label = "Title screen", .kind = .{ .toggle = &dronecfg.v.title } },
 };
 
 const drone_camera = [_]Item{
