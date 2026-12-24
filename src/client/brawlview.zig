@@ -281,8 +281,8 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
     const strip = touch.rack(v, bike);
     const size = if (touching) strip.height else v.sp(68);
     const gap = if (touching) (strip.width - size * 4) / 3 else v.sp(6);
-    const right = v.w - v.sp(28);
-    const bottom = if (touching) strip.y + size else v.h - v.sp(96);
+    const right = v.w - v.sp(32);
+    const bottom = if (touching) strip.y + size else v.h - 98 * @min(v.h / 900, v.w / 1500);
     const order = [_]rules.Category{ .blunt, .blade, .guns, .fists };
 
     if (touching) pack_rect = touch.racePack(v, strip);
@@ -320,7 +320,7 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
                 var art = r;
                 if (showing_ammo and touching) art.height *= 0.68;
                 picture(icons, t, art, 1);
-            } else icon(t, r, theme.fade(if (on) kit.cream else kit.muted, if (on) 1 else 0.74));
+            } else icon(t, if (touching) r else theme.grow(r, -v.sp(4)), theme.fade(if (on) kit.cream else kit.muted, if (on) 1 else 0.74));
         }
 
         if (showing_ammo and touching) {
@@ -398,7 +398,7 @@ fn gunPlace(me: rules.Fighter, tool: rules.Tool) u32 {
 fn countdown(g: *const Game, v: theme.View) void {
     const slot = race.player_slot;
 
-    if (g.race.phase != .running or !g.vehicles[slot].rush.wrecked()) return;
+    if (g.race.phase != .running or !g.vehicles[slot].rush.wrecked() or g.vehicles[slot].smash.on()) return;
 
     const left = g.race.racers[slot].out;
 

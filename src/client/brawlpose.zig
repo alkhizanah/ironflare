@@ -84,7 +84,7 @@ const trail_len = 14;
 const near_range: f32 = 45;
 const trail_life: f32 = 0.16;
 
-const Bit = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, floor: f32 = 0, life: f32 = 0, size: f32 = 0.03 };
+const Bit = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, floor: f32 = 0, life: f32 = 0, size: f32 = 0.03, turn: f32 = 0, curl: f32 = 0 };
 
 var bits: [48]Bit = @splat(.{});
 var bit_head: usize = 0;
@@ -278,7 +278,6 @@ fn separate(cars: []const vehicle.Vehicle, i: usize, j: usize, dt: f32) void {
             if (k == 0) a.elbow_fix = a.elbow_fix.add(local);
             if (n != 2) b.neck_fix = b.neck_fix.sub(push.scale(if (k == 0) 0.45 else 0.2));
         }
-
     }
 
     a.clear = .{ -worst[0], -worst[1], -worst[2] };
@@ -758,7 +757,7 @@ fn tyres(s: *State, car: vehicle.Vehicle, slot: usize, dt: f32) void {
 
         const side = car.right().scale(@as(f32, if (w % 2 == 0) -1 else 1) * (0.8 + scatter(seed, 1) * 1.6));
 
-        bits[bit_head] = .{ .pos = touch.add(.{ .y = 0.1 }), .vel = flung.scale(0.65 + scatter(seed, 2) * 0.25).add(side).add(.{ .y = 1.5 + scatter(seed, 3) * 2 }), .floor = car.pos.y + 0.02, .life = 0.7, .size = 0.025 + scatter(seed, 4) * 0.035 };
+        bits[bit_head] = .{ .pos = touch.add(.{ .y = 0.1 }), .vel = flung.scale(0.65 + scatter(seed, 2) * 0.25).add(side).add(.{ .y = 1.5 + scatter(seed, 3) * 2 }), .floor = car.pos.y + 0.02, .life = 0.7, .size = 0.03 + scatter(seed, 4) * 0.028, .turn = scatter(seed, 5) * std.math.tau, .curl = scatter(seed, 6) * 0.7 - 0.35 };
         bit_head = (bit_head + 1) % bits.len;
     }
 }
@@ -1009,8 +1008,8 @@ pub fn draw(soft: rl.Texture2D, view: fx_mod.View) void {
     for (sparks) |p| {
         if (p.life <= 0) continue;
 
-        const tail = p.pos.sub(p.vel.sub(p.drift).scale(0.034));
-        const side = p.pos.sub(tail).cross(view.eye.sub(p.pos)).normalize().scale(0.019);
+        const tail = p.pos.sub(p.vel.sub(p.drift).scale(0.05));
+        const side = p.pos.sub(tail).cross(view.eye.sub(p.pos)).normalize().scale(0.008);
         const a = p.life / p.total;
         const color: [3]u8 = if (p.hot) .{ 255, 132, 28 } else .{ 205, 200, 188 };
 
@@ -1051,15 +1050,18 @@ pub fn draw(soft: rl.Texture2D, view: fx_mod.View) void {
     for (bits) |b| {
         if (b.life <= 0) continue;
 
-        const to = view.eye.sub(b.pos).normalize();
-        const right = to.cross(.{ .y = 1 }).normalize().scale(b.size);
-        const up = right.cross(to);
+        const air = clamp01((b.pos.y - b.floor) * 6);
+        const face = (Vec3{ .y = 1 }).lerp(view.eye.sub(b.pos).normalize(), air).normalize();
+        const turn = b.turn + air * b.life * 9;
+        const flat = face.cross(.{ .x = @cos(turn), .y = 0.01, .z = @sin(turn) }).normalize();
+        const long = flat.scale(b.size);
+        const wide = flat.cross(face).scale(b.size);
         const a = clamp01(b.life / 0.25);
 
-        corner(b.pos.sub(right).sub(up), a, 0.5, 0.5, .{ 22, 20, 19 });
-        corner(b.pos.add(right).sub(up.scale(0.3)), a, 0.5, 0.5, .{ 22, 20, 19 });
-        corner(b.pos.add(right.scale(0.4)).add(up), a, 0.5, 0.5, .{ 30, 27, 25 });
-        corner(b.pos.sub(right).add(up.scale(0.5)), a, 0.5, 0.5, .{ 22, 20, 19 });
+        corner(b.pos.add(long.scale(b.curl)).add(wide.scale(0.52)), a, 0.5, 0.5, .{ 74, 70, 67 });
+        corner(b.pos.add(long).sub(wide.scale(0.34 + b.curl * 0.4)), a, 0.5, 0.5, .{ 44, 41, 39 });
+        corner(b.pos.add(long.scale(b.curl * 0.6 + 0.12)).add(wide.scale(0.1)), a, 0.5, 0.5, .{ 27, 25, 24 });
+        corner(b.pos.sub(long).sub(wide.scale(0.3 - b.curl * 0.5)), a, 0.5, 0.5, .{ 56, 52, 50 });
     }
 
     rlgl.rlEnd();

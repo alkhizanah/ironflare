@@ -55,6 +55,24 @@ pub const Ready = struct {
 
 const hip_height = 0.1;
 
+pub fn follow(t: *Targets, v: shared.vehicle.Vehicle) void {
+    const setup = shared.vehicle.rideOf(v.kind);
+    const s = v.rush;
+    const sag = std.math.clamp((s.front / setup.front + s.rear / setup.rear) * 0.5, -1, 0.4);
+    const stand = @max(sag, 0) / 0.4;
+    const crouch = @max(-sag, 0);
+    const lift = std.math.clamp(v.wheelie / 0.35, 0, 1);
+    const tuck = std.math.clamp(-v.wheelie / 0.15, 0, 1);
+    const dive = std.math.clamp((s.rear - s.front) / setup.front, 0, 1) * (if (v.grounded) @as(f32, 1) else 0);
+    const lean = std.math.clamp(v.lean, -0.6, 0.6);
+    const inside: usize = if (lean > 0) 1 else 0;
+
+    t.act.hips = t.act.hips.add(.{ .x = -lean * 0.16, .y = 0.075 * stand - 0.02 * crouch, .z = -0.04 * stand - 0.05 * dive - 0.05 * tuck + 0.03 * lift });
+    t.lean += 0.12 * stand + 0.22 * crouch + 0.3 * lift - 0.16 * dive - 0.12 * tuck;
+    t.act.torso.z -= lean * 0.22;
+    t.knees[inside] += @abs(lean) * 0.7;
+}
+
 const Limb = struct { root: usize = 0, mid: usize = 0, end: usize = 0 };
 
 const Hand = struct {

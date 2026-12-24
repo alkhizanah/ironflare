@@ -976,7 +976,7 @@ test "bike lean eases and stays under its limit at full lock" {
                 deepest = @max(deepest, @abs(bike.lean));
 
                 try std.testing.expect(bike.down <= 0);
-                try std.testing.expect(@abs(bike.lean - before) <= vehicle.lean_rate * dt + 1e-4);
+                try std.testing.expect(@abs(bike.lean - before) <= vehicle.rideOf(@intCast(kind)).roll_in * dt + 1e-4);
                 try std.testing.expect(@abs(bike.lean) <= vehicle.leanLimit(s, pace + 0.5) + 1e-3);
             }
 
@@ -986,6 +986,43 @@ test "bike lean eases and stays under its limit at full lock" {
             if (pace < 5) try std.testing.expect(deepest < 0.3);
         }
     }
+}
+
+test "every bike has its own top speed, turn in and suspension" {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var turned: [vehicle.race_setups.len]f32 = undefined;
+
+    for (vehicle.race_setups, 0..) |setup, i| {
+        if (vehicle.specs[i].class != .bike) continue;
+
+        var car = vehicle.spawn(@intCast(i), .{ .z = -20 }, 0);
+
+        car.racing = true;
+        car.occupied = true;
+        vehicle.settle(&car, &.{});
+        car.speed = 25;
+
+        for (0..15) |_| vehicle.step(&car, .{ .throttle = 1, .steer = 1 }, &.{}, 1.0 / 60.0);
+
+        turned[i] = @abs(car.lean);
+
+        const ride = vehicle.rideOf(@intCast(i));
+
+        for (0..i) |j| {
+            if (vehicle.specs[j].class != .bike) continue;
+
+            const other = vehicle.rideOf(@intCast(j));
+
+            try std.testing.expect(setup.top != vehicle.race_setups[j].top);
+            try std.testing.expect(@abs(turned[i] - turned[j]) > 1e-3);
+            try std.testing.expect(ride.front != other.front or ride.front_rate != other.front_rate);
+            try std.testing.expect(ride.rear != other.rear or ride.rear_rate != other.rear_rate);
+        }
+    }
+
+    try std.testing.expect(turned[11] > turned[17] * 1.3);
 }
 
 test "bots finish a race on every difficulty without cutting gates" {

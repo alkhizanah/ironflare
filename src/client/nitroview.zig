@@ -13,7 +13,7 @@ const rush = shared.rush;
 const race = shared.race;
 const Tier = rush.Tier;
 
-pub const Call = enum { knockdown, knocked, wrecked, near, roll, spin, perfect };
+pub const Call = enum { knockdown, knocked, wrecked, near, roll, spin, flip, whip, perfect };
 pub const Run = enum { drift, slip, air };
 
 const Tally = struct { kind: Run = .drift, value: f32 = 0, age: f32 = 9 };
@@ -98,10 +98,14 @@ pub fn tallyUp(kind: Run, value: f32) void {
     tally = .{ .kind = kind, .value = value, .age = 0 };
 }
 
-pub fn counter(left: f32, right: f32, cy: f32) void {
+pub fn counter(left: f32, right: f32, line: f32) void {
     if (tally.age >= tally_hold) return;
 
     const v = theme.view();
+    const pad = v.sp(16);
+    const high = pad * 2 + theme.capHeight(theme.heavy, v.fs(24));
+    const plate: rl.Rectangle = .{ .x = left - pad, .y = @round(line + v.sp(10) - high), .width = right - left + pad * 2, .height = high };
+    const cy = plate.y + high / 2;
     const a = std.math.clamp((tally_hold - tally.age) / 0.3, 0, 1);
     const big = v.fs(24);
     const small = v.fs(16);
@@ -116,6 +120,7 @@ pub fn counter(left: f32, right: f32, cy: f32) void {
         .air => "AIR TIME",
     };
 
+    theme.round(plate, v.sp(12), theme.fade(kit.navy, 0.66 * a));
     theme.writeInk(theme.body, label, left, base, small, theme.fade(kit.cream, 0.9 * a));
     theme.writeInkRight(theme.heavy, text, unit_right, cy, big, theme.fade(kit.cream, a));
     theme.writeInkRight(theme.body, if (timed) "S" else "M", right, base, small, theme.fade(kit.cream, 0.9 * a));
@@ -1377,14 +1382,16 @@ fn calls(v: theme.View) void {
             .near => "NEAR MISS",
             .roll => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "BARREL ROLL  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "BARREL ROLL") else "BARREL ROLL",
             .spin => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "360 SPIN  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "360 SPIN") else "360 SPIN",
+            .flip => if (n.value > 1) "DOUBLE BACKFLIP" else "BACKFLIP",
+            .whip => "WHIP",
             .perfect => "PERFECT DRIFT",
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
             .knocked, .wrecked => kit.red,
             .near => kit.yellow,
-            .roll => hue(.orange, 1),
-            .spin => kit.yellow,
+            .roll, .flip => hue(.orange, 1),
+            .spin, .whip => kit.yellow,
             .perfect => hue(.blue, 1),
         };
         const in = std.math.clamp(n.age / 0.14, 0, 1);

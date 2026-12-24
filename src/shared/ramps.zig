@@ -143,6 +143,16 @@ pub fn active() []const Ramp {
     return if (loaded == terrain.current) list[0..count] else &.{};
 }
 
+pub fn under(x: f32, z: f32) bool {
+    for (active()) |r| {
+        const q = r.local(x, z);
+
+        if (q[0] > -2.5 and q[0] < r.length + overhang and @abs(q[1]) < r.width * 0.5 + 0.1) return true;
+    }
+
+    return false;
+}
+
 pub fn height(x: f32, z: f32, from: f32) ?f32 {
     for (active()) |r| {
         const dx = x - r.origin.x;

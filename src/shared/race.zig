@@ -3,7 +3,9 @@ const math = @import("math.zig");
 const terrain = @import("terrain.zig");
 const vehicle = @import("vehicle.zig");
 const world = @import("world.zig");
+const ramps = @import("ramps.zig");
 pub const route = @import("race_route.zig");
+pub const solids = @import("solids.zig");
 
 const Vec3 = math.Vec3;
 
@@ -55,10 +57,14 @@ pub const Racer = struct {
     astray: f32 = 0,
     airborne: f32 = 0,
     around: bool = false,
+    smashed: bool = false,
 };
 
 pub const respawn_time: f32 = 2.5;
 pub const respawn_speed: f32 = 12;
+pub const rejoin_speed: f32 = 24;
+pub const rejoin_back: f32 = 8;
+pub const rejoin_fade: f32 = 0.35;
 pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
 pub const sunk_depth: f32 = 1.5;
@@ -207,6 +213,54 @@ pub const State = struct {
         car.side = vel.dot(right);
     }
 
+    fn smashing(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize, dt: f32) bool {
+        if (!car.smash.on() and !car.smash.spent()) {
+            racer.smashed = false;
+
+            return false;
+        }
+
+        racer.reset_cooldown = @max(0, racer.reset_cooldown - dt);
+        racer.lock = @max(0, racer.lock - dt);
+        racer.pinned = 0;
+        racer.astray = 0;
+        racer.airborne = 0;
+
+        const racing_now = racer.finish_place == 0;
+
+        if (racing_now) {
+            racer.current_lap += dt;
+            racer.total += dt;
+        }
+
+        if (car.smash.on()) {
+            if (!racer.smashed) {
+                racer.smashed = true;
+                racer.out = 0;
+                s.crash(slot);
+            }
+
+            if (racing_now) racer.out = car.smash.left + dt;
+
+            _ = track(racer, car);
+
+            return true;
+        }
+
+        racer.smashed = false;
+        racer.out = 0;
+        rejoin(racer, car, slot);
+
+        if (slot == player_slot) {
+            s.reset_notice = true;
+            s.fade = @max(s.fade, rejoin_fade);
+        }
+
+        if (racing_now) s.updateProgress(racer, car, slot, dt);
+
+        return true;
+    }
+
     fn putBack(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize, pr: route.Projection) void {
         const t = &route.track;
         const keep_pos = racer.reset_pos;
@@ -316,6 +370,8 @@ pub const State = struct {
 
         for (s.racers[0..n], vehicles[0..n], 0..) |*racer, *car, slot| {
             if (s.ignored[slot]) continue;
+
+            if (!s.external[slot] and s.smashing(racer, car, slot, dt)) continue;
 
             if (!s.external[slot]) s.fence(racer, car, slot);
 
@@ -571,6 +627,19 @@ fn astray(racer: *Racer, car: *const vehicle.Vehicle) bool {
     const o = t.at(p.index);
 
     return @max(-p.lateral - o.left, p.lateral - o.width_right) > astray_margin;
+}
+
+fn rejoin(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
+    var d = racer.route_distance - rejoin_back;
+
+    for (ramps.active()) |ramp| {
+        if (d > ramp.distance - 14 and d < ramp.distance + ramp.length + 4) d = ramp.distance - 14;
+    }
+
+    racer.route_distance = d;
+    rescue(racer, car, slot);
+    car.speed = rejoin_speed;
+    racer.lock = 0.1;
 }
 
 fn rescue(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
@@ -866,4 +935,132 @@ test "a car stranded off the track is put back on it facing forward" {
     try std.testing.expect(@abs(std.math.atan2(@sin(car.yaw - yaw), @cos(car.yaw - yaw))) < 0.3);
     try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
     try std.testing.expect(state.takeResetNotice());
+}
+
+fn raceMap(m: terrain.Map) void {
+    terrain.current = m;
+    terrain.configure();
+    world.build(std.heap.page_allocator);
+    route.load(route.current());
+    ramps.load(m);
+    solids.load();
+}
+
+fn aimed(distance: f32, side: f32, angle: f32, speed: f32) vehicle.Vehicle {
+    const t = &route.track;
+    var pos = t.point(distance, 0);
+
+    pos.y = terrain.height(pos.x, pos.z);
+
+    var car = vehicle.spawn(0, pos, t.yawAt(t.indexAt(distance)) - angle * side);
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, world.pieces);
+    car.speed = speed;
+
+    return car;
+}
+
+test "a head-on hit wrecks the car within one step" {
+    raceMap(.forest_race);
+
+    var car = aimed(700, 1, 1.4, 60);
+    var before = car.speed;
+
+    for (0..120) |_| {
+        before = @abs(car.speed);
+        vehicle.step(&car, .{ .throttle = 1 }, world.pieces, 1.0 / 60.0);
+
+        if (before - @sqrt(car.speed * car.speed + car.side * car.side) > 8) break;
+    }
+
+    try std.testing.expect(car.smash.on());
+    try std.testing.expect(car.smash.age == 0);
+    try std.testing.expect(car.smash.vel.flatLength() < before * 0.5);
+}
+
+test "a glancing hit scrapes along the rail without a wreck" {
+    raceMap(.forest_race);
+
+    var car = aimed(700, 1, 0.12, 60);
+    var touched = false;
+
+    for (0..180) |_| {
+        vehicle.step(&car, .{ .throttle = 1 }, world.pieces, 1.0 / 60.0);
+
+        if (terrain.rail(car.pos.x, car.pos.z) < car.spec().width) touched = true;
+
+        try std.testing.expect(!car.smash.on());
+    }
+
+    try std.testing.expect(touched);
+    try std.testing.expect(car.speed > 25);
+}
+
+test "no car ends a step inside a rock, trunk or rail at top speed" {
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |m| {
+        raceMap(m);
+
+        var distance: f32 = 5;
+
+        while (distance < route.track.length) : (distance += 70) {
+            for ([_]f32{ -1, 1 }) |side| {
+                for ([_]f32{ 0.4, 1.2 }) |angle| {
+                    var car = aimed(distance, side, angle, 68);
+
+                    for (0..150) |_| {
+                        vehicle.step(&car, .{ .throttle = 1 }, world.pieces, 1.0 / 60.0);
+
+                        const at = if (car.smash.on()) car.smash.at.sub(.{ .y = 0.7 }) else car.pos;
+                        const rail = terrain.rail(at.x, at.z);
+
+                        try std.testing.expectEqual(@as(u32, 0), solids.overlap(at, 0.2, 1.1));
+                        try std.testing.expect(rail > -0.3 or rail < -60 or at.y > terrain.height(at.x, at.z) + 0.8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a wrecked car is back on the road and moving within three seconds" {
+    raceMap(.desert_race);
+
+    var state = State.init(.{ .laps = 2 });
+    var cars: [racer_count]vehicle.Vehicle = undefined;
+
+    testCars(&cars);
+    state.phase = .running;
+
+    const car = &cars[player_slot];
+
+    car.* = aimed(700, -1, 0.8, 65);
+    state.racers[player_slot].hint = @intCast(route.track.indexAt(700));
+
+    var since: f32 = -1;
+
+    for (0..400) |_| {
+        const was = car.smash.on();
+
+        vehicle.step(car, .{ .throttle = 1 }, world.pieces, 1.0 / 60.0);
+        state.step(&cars, 1.0 / 60.0);
+
+        if (car.smash.on() and !was and since < 0) since = 0;
+
+        if (since < 0) continue;
+
+        since += 1.0 / 60.0;
+
+        if (state.takeResetNotice()) break;
+    }
+
+    const at = route.track.locate(car.pos);
+    const road = route.track.at(at.index);
+
+    try std.testing.expect(since > 1.5 and since < 3);
+    try std.testing.expect(at.lateral > -road.left and at.lateral < road.width_right);
+    try std.testing.expect(car.speed > 15);
+    try std.testing.expect(!car.smash.on());
+    try std.testing.expectEqual(@as(u16, 1), state.racers[player_slot].crashes);
 }

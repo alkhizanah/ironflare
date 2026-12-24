@@ -11,6 +11,7 @@ const pvs = @import("pvs.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const fxlib = @import("fx.zig");
+const crash = @import("crash.zig");
 
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
@@ -122,7 +123,7 @@ const wrap_fs =
 ;
 
 const Spark = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, total: f32 = 1, size: f32 = 0.05, color: Rgb = .{ 255, 200, 120 }, fall: f32 = 14, ember: bool = false, cool: f32 = 1, spin: f32 = 0, tail: f32 = 0.045 };
-const Puff = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, total: f32 = 1, size: f32 = 0.5, grow: f32 = 1, shade: Rgb = .{ 120, 112, 104 }, alpha: f32 = 0.6, soft: bool = false, kind: u8 = 0, angle: f32 = 0, turn: f32 = 0, warm: f32 = 0 };
+const Puff = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, total: f32 = 1, size: f32 = 0.5, grow: f32 = 1, shade: Rgb = .{ 120, 112, 104 }, alpha: f32 = 0.6, soft: bool = false, kind: u8 = 0, angle: f32 = 0, turn: f32 = 0, warm: f32 = 0, low: bool = false };
 const Burst = struct { slot: u8 = 0, tier: Tier = .off, age: f32 = 9, seed: f32 = 0 };
 const Blast = struct { pos: Vec3 = .{}, age: f32 = 9, color: Rgb = .{ 255, 220, 180 }, size: f32 = 1 };
 
@@ -204,7 +205,7 @@ const Chunks = struct { items: [chunk_cap]Chunk = undefined, count: usize = 0 };
 var chunks: [vehicle.count]Chunks = @splat(.{});
 
 const piece_cap = chunk_cap + 4;
-const Piece = struct { part: u8 = 0, pos: Vec3 = .{}, vel: Vec3 = .{}, axis: Vec3 = .{ .y = 1 }, angle: f32 = 0, rate: f32 = 0, basis: Basis = Basis.world, radius: f32 = 0.3, resting: bool = false };
+const Piece = struct { part: u8 = 0, pos: Vec3 = .{}, vel: Vec3 = .{}, axis: Vec3 = .{ .y = 1 }, angle: f32 = 0, rate: f32 = 0, basis: Basis = Basis.world, radius: f32 = 0.3, resting: bool = false, size: f32 = 1 };
 const Wreck = struct { age: f32 = 9, kind: u8 = 0, count: usize = 0, pieces: [piece_cap]Piece = @splat(.{}), smoke: f32 = 0 };
 
 const wreck_cap = 4;
@@ -246,7 +247,7 @@ fn drawn(slot: usize) bool {
 }
 var spark_clock: f32 = 0;
 
-fn rand() f32 {
+pub fn rand() f32 {
     rng ^= rng << 13;
     rng ^= rng >> 17;
     rng ^= rng << 5;
@@ -254,7 +255,7 @@ fn rand() f32 {
     return @as(f32, @floatFromInt(rng & 0xFFFFFF)) / 16777216.0;
 }
 
-fn spread(k: f32) f32 {
+pub fn spread(k: f32) f32 {
     return (rand() * 2 - 1) * k;
 }
 
@@ -286,6 +287,7 @@ pub fn reset() void {
     auras = @splat(.{});
     ramps_stale = true;
     vehicleart.salvage = &salvage;
+    crash.reset();
     // Prepare the shader and its noise texture before a visible boost.
     if (@import("assets.zig").mobile) _ = wrapper();
 }
@@ -310,12 +312,12 @@ fn hotColor(t: Tier) Rgb {
     };
 }
 
-fn spark(s: Spark) void {
+pub fn spark(s: Spark) void {
     sparks[spark_head % spark_cap] = s;
     spark_head +%= 1;
 }
 
-fn puffAt(p: Puff) void {
+pub fn puffAt(p: Puff) void {
     puffs[puff_head % puff_cap] = p;
     puff_head +%= 1;
 }
@@ -325,7 +327,7 @@ fn blast(pos: Vec3, color: Rgb, size: f32) void {
     blast_head +%= 1;
 }
 
-fn shower(pos: Vec3, vel: Vec3, count: usize, color: Rgb, speed: f32, life: f32) void {
+pub fn shower(pos: Vec3, vel: Vec3, count: usize, color: Rgb, speed: f32, life: f32) void {
     for (0..count) |_| {
         const d = (Vec3{ .x = spread(1), .y = rand() * 1.1 - 0.1, .z = spread(1) }).normalize();
 
@@ -342,7 +344,7 @@ pub fn damage(at: Vec3, vel: Vec3, hurt: f32) void {
     if (heavy and rand() < 0.45) spark(.{ .pos = at, .vel = vel.scale(0.6).add(.{ .x = spread(1), .y = 0.5 + rand() * 1.5, .z = spread(1) }), .life = 0.2 + rand() * 0.2, .total = 0.4, .size = 0.35 + rand() * 0.25, .fall = -2, .ember = true, .cool = 0.8, .spin = rand() * 6.28 });
 }
 
-const soft_kind: u8 = @backingInt(Tile.fire) - @backingInt(Tile.cloud);
+pub const soft_kind: u8 = @backingInt(Tile.fire) - @backingInt(Tile.cloud);
 
 pub fn explode(at: Vec3, vel: Vec3, scale: f32) void {
     blast(at.add(.{ .y = 0.4 }), .{ 255, 206, 140 }, 0.5 * scale);
@@ -419,7 +421,7 @@ pub fn event(g: *const Game, e: rush.Event) void {
                 const k: f32 = if (i % 2 == 0) -1 else 1;
                 const at = car.pos.add(side.scale(k * car.spec().width * 0.5)).add(car.forward().scale(spread(car.spec().length * 0.45))).add(.{ .y = 0.2 });
 
-                puffAt(.{ .pos = at, .vel = car.forward().scale(car.speed * 0.45).add(side.scale(k * (1.5 + rand() * 3))).add(.{ .y = rand() * 1.4 }), .life = 0.6 + rand() * 0.4, .total = 1, .size = 0.5, .grow = 2.4, .shade = dust, .alpha = 0.5 });
+                puffAt(.{ .pos = at, .vel = car.forward().scale(car.speed * 0.45).add(side.scale(k * (1.5 + rand() * 3))).add(.{ .y = rand() * 1.4 }), .life = 0.6 + rand() * 0.4, .total = 1, .size = 0.5, .grow = 2.4, .shade = dust, .alpha = 0.5, .low = true });
             }
         },
         .knock => {
@@ -609,6 +611,55 @@ fn shatter(g: *const Game, e: rush.Event) void {
         };
         w.count += 1;
     }
+}
+
+pub fn shed(car: vehicle.Vehicle, lost: ?u8, count: usize, force: f32) void {
+    const s = car.smash;
+    const hero = vehicleart.heroes[car.kind];
+    const basis: Basis = .{ .x = s.pose.x, .y = s.pose.y, .z = s.pose.z };
+    const set = &chunks[car.kind];
+    const w: *Wreck = &wrecks[wreck_head % wreck_cap];
+
+    wreck_head +%= 1;
+    w.* = .{ .age = 0, .kind = car.kind, .smoke = -9 };
+
+    if (set.count > 0) {
+        for (0..@min(count, piece_cap - 1)) |i| {
+            const part = i % set.count;
+            const size = 0.14 + rand() * 0.18;
+            const out = s.first.n.scale(2 + rand() * 4).add(.{ .x = spread(3.5), .y = 2.5 + rand() * 4.5, .z = spread(3.5) });
+
+            w.pieces[w.count] = .{
+                .part = @intCast(part),
+                .pos = s.first.at.add(.{ .x = spread(0.4), .y = 0.2 + rand() * 0.4, .z = spread(0.4) }),
+                .vel = s.vel.scale(0.75).add(out),
+                .axis = (Vec3{ .x = spread(1), .y = spread(0.6), .z = spread(1) }).normalize(),
+                .rate = 6 + rand() * 13,
+                .basis = basis,
+                .radius = @max(0.08, set.items[part].radius * hero.scale * 0.2 * size),
+                .size = size,
+            };
+            w.count += 1;
+        }
+    }
+
+    const k = lost orelse return;
+    const front = k < 2;
+    const base = if (front) hero.front else hero.rear;
+    const side: f32 = if (k % 2 == 0) 1 else -1;
+    const box = vehicle.boxOf(car);
+    const at = s.at.sub(basis.y.scale(box.hy + box.ride + hero.ground)).add(basis.x.scale(base.x * side)).add(basis.y.scale(base.y)).add(basis.z.scale(base.z));
+
+    w.pieces[w.count] = .{
+        .part = if (front) front_wheel else rear_wheel,
+        .pos = at,
+        .vel = s.vel.scale(0.9).add(basis.x.scale(side * (2.5 + rand() * 2))).add(s.first.n.scale(3)).add(.{ .y = 3.5 + force * 0.07 }),
+        .axis = basis.x,
+        .rate = 14 + rand() * 10,
+        .basis = if (side < 0) vehicleart.rotateBasis(basis, basis.y, std.math.pi) else basis,
+        .radius = car.spec().wheel,
+    };
+    w.count += 1;
 }
 
 const Region = struct {
@@ -809,6 +860,7 @@ pub fn release() void {
 
     wrecks = @splat(.{});
     vehicleart.salvage = null;
+    crash.release();
 }
 
 fn exhaustSpot(kind: usize, meshes: []const rl.Mesh) ?Vec3 {
@@ -879,7 +931,7 @@ fn frame(g: *const Game, car: vehicle.Vehicle) Frame {
     var pos = car.prev.lerp(car.pos, alpha);
     var basis = vehicleart.bodyBasis(car);
 
-    pos.y += vehicleart.roadLift(car, pos);
+    pos = pos.add(if (car.twoWheeled()) vehicleart.bikeLift(car, pos) else Vec3{ .y = vehicleart.roadLift(car, pos) });
     nitro.pose(car, alpha, &pos, &basis);
 
     return .{ .pos = pos, .basis = basis };
@@ -1038,6 +1090,8 @@ pub fn update(g: *Game, dt: f32) void {
         }
     }
 
+    crash.update(g, dt);
+
     for (&wrecks) |*w| {
         if (w.age >= wreck_life) continue;
 
@@ -1096,7 +1150,7 @@ fn sparksFrom(car: vehicle.Vehicle, wheel: Vec3) void {
     for (0..5) |_| {
         const vel = way.scale(car.speed * (0.45 + rand() * 0.25)).add(car.right().scale(spread(4))).add(.{ .y = 0.3 + rand() * 1.8 });
 
-        spark(.{ .pos = low.add(.{ .x = spread(0.14), .z = spread(0.14) }), .vel = vel, .life = 0.2 + rand() * 0.16, .total = 0.2, .size = 0.07 + rand() * 0.05, .tail = 0.11 + rand() * 0.06, .color = .{ 255, 246, 226 } });
+        spark(.{ .pos = low.add(.{ .x = spread(0.14), .z = spread(0.14) }), .vel = vel, .life = 0.2 + rand() * 0.16, .total = 0.36, .size = 0.012 + rand() * 0.012, .tail = 0.03 + rand() * 0.03, .color = .{ 255, 176, 92 } });
     }
 }
 
@@ -1444,64 +1498,129 @@ fn paintQuad(b: *Builder, p: [4]Vec3, c: [4][3]u8, hint: Vec3) void {
     b.flatBlend(.{ p[0], p[2], p[3] }, .{ c[0], c[2], c[3] }, hint);
 }
 
+fn rampNormal(r: ramps.Ramp, s: f32, u: f32) Vec3 {
+    const ahead = r.point(@min(s + 0.2, r.length), u).sub(r.point(@max(s - 0.2, 0.01), u));
+    const across = r.point(s, u + 0.2).sub(r.point(s, u - 0.2));
+    const n = across.cross(ahead).normalize();
+
+    return if (n.y < 0) n.neg() else n;
+}
+
+fn rampSheet(b: *Builder, r: ramps.Ramp, q: [4][2]f32, base: Rgb, lift: f32) void {
+    var p: [4]Vec3 = undefined;
+    var n: [4]Vec3 = undefined;
+    var c: [4][3]u8 = undefined;
+
+    for (q, &p, &n, &c) |at, *point, *normal, *color| {
+        const lane = 1 - smooth(0.25, 0.75, @abs(@abs(at[1]) - 1.05));
+        const wear = 0.9 + 0.2 * hash(at[0] * 1.7, at[1] * 3.1) - 0.2 * lane;
+
+        point.* = r.point(at[0], at[1]).add(.{ .y = lift });
+        normal.* = rampNormal(r, at[0], at[1]);
+        color.* = tint(base, wear);
+    }
+
+    b.shadedQuad(p, n, c, .{ .y = 1 });
+}
+
+fn rampWall(b: *Builder, p: [4]Vec3, low: Rgb, high: Rgb, out: Vec3) void {
+    const dark = tint(low, 1);
+    const light = tint(high, 1);
+
+    b.shadedQuad(p, @splat(out), .{ dark, dark, light, light }, out);
+}
+
+fn rampFoot(p: Vec3, reach: f32) Vec3 {
+    return .{ .x = p.x, .y = @max(terrain.height(p.x, p.z) - 0.1, p.y - reach), .z = p.z };
+}
+
+const ramp_plate = 27;
+const ramp_paint = 15;
+const ramp_edge = 0.42;
+const ramp_rows = [_]f32{ 0, 1.6, 2.1, 4.1, 4.6, 6.6, 7.1 };
+
 fn buildRamp(r: ramps.Ramp) rl.Mesh {
-    const along = 8;
-    const across = 8;
+    const jump = r.kind == .jump;
+    const bright: Rgb = if (jump) .{ 178, 128, 20 } else .{ 118, 20, 14 };
+    const second: Rgb = if (jump) .{ 26, 26, 29 } else .{ 142, 137, 126 };
+    const plate: Rgb = if (jump) .{ 62, 64, 68 } else .{ 54, 54, 54 };
+    const inner = r.width * 0.5 - ramp_edge;
+    const end = r.length - 0.34;
+    const blocks = 16;
     var b: Builder = .{};
-    const bright: Rgb = if (r.kind == .jump) .{ 211, 169, 74 } else .{ 167, 75, 52 };
-    const second: Rgb = if (r.kind == .jump) .{ 40, 40, 44 } else .{ 221, 211, 185 };
-    const deck: Rgb = if (r.kind == .jump) .{ 74, 76, 82 } else .{ 67, 66, 64 };
 
-    b.style = .{ .color = .{ 80, 80, 80 }, .layer = 15 };
+    b.style = .{ .color = .{ 80, 80, 80 } };
 
-    for (0..along) |i| {
-        const s0 = r.length * @as(f32, @floatFromInt(i)) / along;
-        const s1 = r.length * @as(f32, @floatFromInt(i + 1)) / along;
+    for (ramp_rows, 0..) |from, i| {
+        const last = i == ramp_rows.len - 1;
+        const painted = i % 2 == 1;
 
-        for (0..across) |j| {
-            const left = r.width * (@as(f32, @floatFromInt(j)) / across - 0.5);
-            const right = r.width * (@as(f32, @floatFromInt(j + 1)) / across - 0.5);
-            const rim = j == 0 or j == across - 1;
-            const lip = i >= along - 1;
-            const panel: f32 = if ((i / 2 + j / 3) % 2 == 0) 1 else 0.84;
-            const stripe = if (j < across / 2) j else across - 1 - j;
-            const arrow = (i + stripe) % 4 == 0;
-            const base = if (rim) (if ((i / 2) % 2 == 0) bright else second) else if (lip or arrow) bright else deck;
-            var c: [4][3]u8 = undefined;
+        b.style.layer = if (painted) ramp_paint else ramp_plate;
 
-            for (&c, [4][2]f32{ .{ s0, left }, .{ s1, left }, .{ s1, right }, .{ s0, right } }) |*out, q| {
-                const wear = 0.86 + 0.2 * hash(q[0] * 1.7, q[1] * 3.1) + 0.12 * (q[0] / r.length);
+        for (0..4) |j| {
+            const left = (inner + 0.1) * (@as(f32, @floatFromInt(j)) * 0.5 - 1);
+            const right = left + (inner + 0.1) * 0.5;
+            const near = [2]f32{ 0.9 * (1 - @abs(left) / inner), 0.9 * (1 - @abs(right) / inner) };
+            const start: [2]f32 = if (i == 0) .{ 0, 0 } else .{ from + near[0], from + near[1] };
+            const stop: [2]f32 = if (last) .{ end, end } else .{ ramp_rows[i + 1] + near[0], ramp_rows[i + 1] + near[1] };
 
-                out.* = tint(base, wear * (if (rim or lip) 1 else panel));
-            }
-
-            paintQuad(&b, .{ r.point(s0, left).add(.{ .y = 0.035 }), r.point(s1, left).add(.{ .y = 0.035 }), r.point(s1, right).add(.{ .y = 0.035 }), r.point(s0, right).add(.{ .y = 0.035 }) }, c, .{ .y = 1 });
-        }
-
-        for ([_]f32{ -0.5, 0.5 }) |side| {
-            const u = r.width * side;
-            const a = r.point(s0, u).add(.{ .y = 0.035 });
-            const d = r.point(s1, u).add(.{ .y = 0.035 });
-            const low_a = Vec3{ .x = a.x, .y = terrain.height(a.x, a.z) - 0.1, .z = a.z };
-            const low_d = Vec3{ .x = d.x, .y = terrain.height(d.x, d.z) - 0.1, .z = d.z };
-            const upper = tint(bright, 0.5 + 0.3 * (s0 / r.length));
-            const lower = tint(.{ 36, 34, 40 }, 0.9 + 0.2 * hash(s0, side));
-
-            paintQuad(&b, .{ low_a, low_d, d, a }, .{ lower, lower, upper, upper }, r.right.scale(side));
+            rampSheet(&b, r, .{ .{ start[0], left }, .{ stop[0], left }, .{ stop[1], right }, .{ start[1], right } }, if (painted) bright else plate, 0.035);
         }
     }
 
-    for (0..across) |j| {
-        const left = r.width * (@as(f32, @floatFromInt(j)) / across - 0.5);
-        const right = r.width * (@as(f32, @floatFromInt(j + 1)) / across - 0.5);
-        const a = r.point(r.length, left).add(.{ .y = 0.035 });
-        const d = r.point(r.length, right).add(.{ .y = 0.035 });
-        const low_a = Vec3{ .x = a.x, .y = terrain.height(a.x, a.z) - 0.1, .z = a.z };
-        const low_d = Vec3{ .x = d.x, .y = terrain.height(d.x, d.z) - 0.1, .z = d.z };
-        const upper = tint(.{ 62, 58, 70 }, if (j % 2 == 0) 1 else 0.8);
-        const lower = tint(.{ 28, 26, 32 }, 1);
+    b.style.layer = ramp_paint;
+    rampSheet(&b, r, .{ .{ end, -inner - 0.1 }, .{ r.length, -inner - 0.1 }, .{ r.length, inner + 0.1 }, .{ end, inner + 0.1 } }, second, 0.035);
 
-        paintQuad(&b, .{ low_a, low_d, d, a }, .{ lower, lower, upper, upper }, r.fwd);
+    for ([_]f32{ -1, 1 }) |side| {
+        const rim = r.width * 0.5 * side;
+        const out = r.right.scale(side);
+        const step = r.length / @as(f32, blocks);
+
+        for (0..blocks) |i| {
+            const s0 = step * @as(f32, @floatFromInt(i));
+            const s1 = s0 + step;
+            const lean0: f32 = if (i == 0) 0 else 0.36;
+            const lean1: f32 = if (i == blocks - 1) 0 else 0.36;
+
+            rampSheet(&b, r, .{ .{ s0, rim }, .{ s1, rim }, .{ s1 + lean1, inner * side }, .{ s0 + lean0, inner * side } }, if (i % 2 == 0) bright else second, 0.065);
+        }
+
+        for (0..4) |i| {
+            const a = r.point(r.length * @as(f32, @floatFromInt(i)) / 4, rim).add(.{ .y = 0.065 });
+            const d = r.point(r.length * @as(f32, @floatFromInt(i + 1)) / 4, rim).add(.{ .y = 0.065 });
+
+            rampWall(&b, .{ rampFoot(a, 0.26), rampFoot(d, 0.26), d, a }, .{ 62, 62, 64 }, .{ 104, 103, 101 }, out);
+        }
+
+        for (0..2) |i| {
+            const a = r.point(r.length * @as(f32, @floatFromInt(i)) / 2, rim - 0.12 * side);
+            const d = r.point(r.length * @as(f32, @floatFromInt(i + 1)) / 2, rim - 0.12 * side);
+
+            rampWall(&b, .{ rampFoot(a, 9), rampFoot(d, 9), d, a }, .{ 38, 37, 38 }, .{ 24, 24, 26 }, out);
+        }
+
+        for ([_]f32{ 0.42, 0.62, 0.82 }) |k| {
+            const foot = rampFoot(r.point(r.length * k, rim - 0.06 * side), 9);
+            const head = r.point(r.length * (k + 0.16), rim - 0.06 * side);
+            const wide = r.fwd.scale(0.07);
+
+            rampWall(&b, .{ foot.sub(wide), foot.add(wide), head.add(wide), head.sub(wide) }, .{ 70, 69, 68 }, .{ 88, 87, 85 }, out);
+        }
+    }
+
+    const back = r.point(r.length, -r.width * 0.5).add(.{ .y = 0.065 });
+    const other = r.point(r.length, r.width * 0.5).add(.{ .y = 0.065 });
+    const inset = r.fwd.scale(-0.12);
+
+    rampWall(&b, .{ rampFoot(back, 0.26), rampFoot(other, 0.26), other, back }, .{ 62, 62, 64 }, .{ 104, 103, 101 }, r.fwd);
+    rampWall(&b, .{ rampFoot(back, 9).add(inset), rampFoot(other, 9).add(inset), other.add(inset), back.add(inset) }, .{ 38, 37, 38 }, .{ 24, 24, 26 }, r.fwd);
+
+    for ([_]f32{ -0.44, 0, 0.44 }) |k| {
+        const head = r.point(r.length, r.width * k).add(r.fwd.scale(-0.05));
+        const wide = r.right.scale(0.09);
+        const foot = rampFoot(head, 9);
+
+        rampWall(&b, .{ foot.sub(wide), foot.add(wide), head.add(wide), head.sub(wide) }, .{ 70, 69, 68 }, .{ 88, 87, 85 }, r.fwd);
     }
 
     return b.finish();
@@ -1564,7 +1683,8 @@ pub fn solid(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, eye: 
         for (ramps.active(), 0..) |ramp, i| ramp_meshes[i] = buildRamp(ramp);
     }
 
-    r.setSurface(.{ .roughness = 0.55, .metallic = 0.15 });
+    r.setSurface(.{ .roughness = 0.88 });
+    r.setDeco(true);
 
     for (ramps.active(), 0..) |ramp, i| {
         const m = ramp_meshes[i] orelse continue;
@@ -1577,6 +1697,9 @@ pub fn solid(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, eye: 
 
         r.draw(m, mesh.identity, true);
     }
+
+    r.setDeco(false);
+    r.setSurface(.{ .roughness = 0.55, .metallic = 0.15 });
 
     if (!shadow) {
         if (bottle_mesh == null) bottle_mesh = buildBottle();
@@ -1617,7 +1740,7 @@ fn debris(r: *gfx.Renderer, art: *const vehicleart.Art, eye: Vec3) void {
             if (!shadow and gap > 4 and !gfx.sphereVisible(p.pos, 1.6)) continue;
 
             const basis = vehicleart.rotateBasis(p.basis, p.axis, p.angle);
-            const transform = mesh.transform(p.pos, basis, hero.scale * shrink);
+            const transform = mesh.transform(p.pos, basis, hero.scale * shrink * p.size);
 
             if (p.part >= front_wheel) {
                 const wheel = if (p.part == front_wheel) ha.wheel else (ha.rear orelse ha.wheel);
@@ -2523,7 +2646,7 @@ pub fn glow(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, v: Vie
             continue;
         }
 
-        sprite(v, .smoke, p.pos, size, fxlib.inAir(p.shade), p.alpha * (1 - k) * smooth(0, 0.08, k + 0.02));
+        facingOver(v, .smoke, p.pos, size, fxlib.inAir(p.shade), p.alpha * (1 - k) * smooth(0, 0.08, k + 0.02), if (p.low) @min(p.pos.y - 0.06, terrain.height(p.pos.x, p.pos.z) + 0.08) else p.pos.y - 0.5);
     }
 
     rlgl.rlDrawRenderBatchActive();

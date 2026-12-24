@@ -137,7 +137,7 @@ pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
 
     const hero = vehicleart.heroes[v.kind];
     const fit = hero.fit;
-    const turn = vehicleart.pose_steer orelse v.steer;
+    const turn = vehicleart.barTurn(v);
     const seat_at = bikeSeat(v, slot);
 
     if (slot != 0) {
@@ -180,9 +180,13 @@ pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
         pose.knees[0] = fit.knee + (0.9 - fit.knee) * down;
     }
 
-    if (g.racing) return brawl.posed(i, pose);
+    if (!g.racing) return pose;
 
-    return pose;
+    var posed = brawl.posed(i, pose);
+
+    ride.follow(&posed, v);
+
+    return posed;
 }
 
 fn mirrored(p: Vec3) Vec3 {
@@ -747,6 +751,14 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     const v = g.vehicles[i].eased(g.accumulator / movement.dt);
     const leaning = place == 0 and brawl.fighter(i).leaning();
 
+    if (look_test) |l| {
+        if (g.time >= l[0]) {
+            g.yaw += l[1];
+            g.pitch += l[2];
+            look_test = null;
+        }
+    }
+
     const turned = @abs(g.yaw - last_yaw) > 0.0015 or @abs(g.pitch - last_pitch) > 0.0015;
     const heading = chaseYaw(v);
 
@@ -1072,6 +1084,7 @@ var roll_want: f32 = 0;
 pub var lean: f32 = 0;
 pub var lean_test = false;
 pub var aim_test: ?[2]f32 = null;
+pub var look_test: ?[3]f32 = null;
 var lean_hold: f32 = 0;
 
 fn propHit(origin: Vec3, dir: Vec3, limit: f32) ?f32 {

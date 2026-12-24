@@ -16,6 +16,35 @@ pub const Setup = struct {
     loose: f32,
 };
 
+pub const Ride = struct {
+    name: [:0]const u8,
+    base: f32,
+    roll_in: f32,
+    front: f32,
+    rear: f32,
+    front_rate: f32,
+    rear_rate: f32,
+    damp: f32,
+    lift: f32,
+    tuck: f32,
+    hop: f32,
+    flip: f32,
+    whip: f32,
+};
+
+pub const rides = [_]Ride{
+    .{ .name = "GSX-R750", .base = 2.05, .roll_in = 3.5, .front = 0.085, .rear = 0.075, .front_rate = 20, .rear_rate = 19, .damp = 0.36, .lift = 0.30, .tuck = 0.13, .hop = 1.0, .flip = 1.0, .whip = 0.75 },
+    .{ .name = "GSX-R 750", .base = 1.95, .roll_in = 3.7, .front = 0.08, .rear = 0.07, .front_rate = 21, .rear_rate = 20, .damp = 0.34, .lift = 0.36, .tuck = 0.15, .hop = 1.05, .flip = 1.04, .whip = 0.8 },
+    .{ .name = "XDiavel S", .base = 2.2, .roll_in = 2.4, .front = 0.07, .rear = 0.06, .front_rate = 17, .rear_rate = 16, .damp = 0.46, .lift = 0.16, .tuck = 0.03, .hop = 0.72, .flip = 0.9, .whip = 0.5 },
+    .{ .name = "Iron 883", .base = 2.15, .roll_in = 2.2, .front = 0.065, .rear = 0.05, .front_rate = 16, .rear_rate = 18, .damp = 0.5, .lift = 0.07, .tuck = 0.02, .hop = 0.7, .flip = 0.88, .whip = 0.45 },
+    .{ .name = "Motocompo", .base = 1.15, .roll_in = 3.9, .front = 0.05, .rear = 0.05, .front_rate = 25, .rear_rate = 26, .damp = 0.24, .lift = 0.26, .tuck = 0.17, .hop = 1.15, .flip = 1.1, .whip = 0.7 },
+    .{ .name = "DT 125", .base = 1.9, .roll_in = 3.2, .front = 0.15, .rear = 0.13, .front_rate = 12.8, .rear_rate = 13.2, .damp = 0.4, .lift = 0.28, .tuck = 0.09, .hop = 0.86, .flip = 1.3, .whip = 1.05 },
+    .{ .name = "Fat Boy", .base = 2.2, .roll_in = 1.9, .front = 0.07, .rear = 0.05, .front_rate = 14.5, .rear_rate = 15, .damp = 0.55, .lift = 0.05, .tuck = 0.01, .hop = 0.6, .flip = 0.85, .whip = 0.4 },
+    .{ .name = "SX 125", .base = 1.8, .roll_in = 3.6, .front = 0.17, .rear = 0.16, .front_rate = 13.5, .rear_rate = 13.5, .damp = 0.38, .lift = 0.40, .tuck = 0.11, .hop = 0.86, .flip = 1.4, .whip = 1.2 },
+    .{ .name = "FZ 16", .base = 1.75, .roll_in = 3.4, .front = 0.075, .rear = 0.07, .front_rate = 18, .rear_rate = 18, .damp = 0.38, .lift = 0.18, .tuck = 0.12, .hop = 0.95, .flip = 1.05, .whip = 0.75 },
+    .{ .name = "Night Rod", .base = 2.2, .roll_in = 2.1, .front = 0.06, .rear = 0.055, .front_rate = 18, .rear_rate = 17, .damp = 0.48, .lift = 0.13, .tuck = 0.02, .hop = 0.75, .flip = 0.9, .whip = 0.5 },
+};
+
 // Vehicle order is checked against the model names at compile time.
 pub const roster = [_]Setup{
     .{ .name = "Trevita", .style = "Balanced", .top = 64.4, .drive = 6.00, .launch = 9.4, .grip = 2.32, .brake = 34.7, .response = 10, .angle = 0.44, .nitro = 1, .mass = 1, .loose = 0.60 },
@@ -29,14 +58,14 @@ pub const roster = [_]Setup{
     .{ .name = "CSL Hommage", .style = "Tight turns", .top = 62.7, .drive = 6.88, .launch = 11.9, .grip = 2.60, .brake = 40.6, .response = 13.4, .angle = 0.48, .nitro = 1.14, .mass = 0.9, .loose = 0.65 },
     .{ .name = "W1", .style = "Fast turn-in", .top = 66.8, .drive = 5.81, .launch = 10.4, .grip = 2.29, .brake = 35.8, .response = 12, .angle = 0.40, .nitro = 0.95, .mass = 0.94, .loose = 0.57 },
     .{ .name = "Venom F5", .style = "Straight-line speed", .top = 69.3, .drive = 5.57, .launch = 7.5, .grip = 2.07, .brake = 31.4, .response = 8.5, .angle = 0.46, .nitro = 0.97, .mass = 1.05, .loose = 0.55 },
-    .{ .name = "GSX-R750", .style = "Top-end power", .top = 59.1, .drive = 5.31, .launch = 11.3, .grip = 2.23, .brake = 34.0, .response = 11, .angle = 0.27, .nitro = 1.04, .mass = 0.92, .loose = 0.57 },
-    .{ .name = "GSX-R 750", .style = "Sprint launch", .top = 58.7, .drive = 5.81, .launch = 14.6, .grip = 2.25, .brake = 35.3, .response = 12.7, .angle = 0.31, .nitro = 0.92, .mass = 0.91, .loose = 0.59 },
-    .{ .name = "XDiavel S", .style = "Strong acceleration", .top = 57.8, .drive = 6.02, .launch = 12.9, .grip = 2.32, .brake = 35.8, .response = 9.4, .angle = 0.34, .nitro = 1.01, .mass = 1.04, .loose = 0.61 },
-    .{ .name = "Iron 883", .style = "Stable slides", .top = 55.6, .drive = 6.2, .launch = 10.7, .grip = 2.49, .brake = 38.6, .response = 9.1, .angle = 0.38, .nitro = 1.12, .mass = 1.09, .loose = 0.65 },
-    .{ .name = "Motocompo", .style = "Agile lightweight", .top = 53.7, .drive = 7, .launch = 15.7, .grip = 2.73, .brake = 43.0, .response = 14.7, .angle = 0.28, .nitro = 1.18, .mass = 0.79, .loose = 0.66 },
+    .{ .name = "GSX-R750", .style = "Top-end power", .top = 59.1, .drive = 5.31, .launch = 11.3, .grip = 2.23, .brake = 34.0, .response = 13.2, .angle = 0.27, .nitro = 1.04, .mass = 0.92, .loose = 0.57 },
+    .{ .name = "GSX-R 750", .style = "Sprint launch", .top = 58.7, .drive = 5.81, .launch = 14.6, .grip = 2.25, .brake = 35.3, .response = 14.2, .angle = 0.31, .nitro = 0.92, .mass = 0.91, .loose = 0.59 },
+    .{ .name = "XDiavel S", .style = "Strong acceleration", .top = 57.8, .drive = 6.02, .launch = 15.4, .grip = 2.32, .brake = 35.8, .response = 8.2, .angle = 0.34, .nitro = 1.01, .mass = 1.04, .loose = 0.61 },
+    .{ .name = "Iron 883", .style = "Stable slides", .top = 55.6, .drive = 6.2, .launch = 10.7, .grip = 2.49, .brake = 38.6, .response = 8.6, .angle = 0.38, .nitro = 1.12, .mass = 1.09, .loose = 0.65 },
+    .{ .name = "Motocompo", .style = "Agile lightweight", .top = 53.7, .drive = 7, .launch = 15.7, .grip = 2.73, .brake = 43.0, .response = 16, .angle = 0.28, .nitro = 1.18, .mass = 0.79, .loose = 0.66 },
     .{ .name = "DT 125", .style = "Loose surfaces", .top = 55.2, .drive = 6.47, .launch = 13.2, .grip = 2.54, .brake = 39.1, .response = 12.8, .angle = 0.33, .nitro = 1.09, .mass = 0.87, .loose = 0.80 },
-    .{ .name = "Fat Boy", .style = "Heavy cruiser", .top = 56.8, .drive = 6.19, .launch = 12.3, .grip = 2.41, .brake = 36.7, .response = 8.1, .angle = 0.35, .nitro = 1.13, .mass = 1.16, .loose = 0.63 },
+    .{ .name = "Fat Boy", .style = "Heavy cruiser", .top = 56.8, .drive = 6.19, .launch = 15.0, .grip = 2.41, .brake = 36.7, .response = 7.1, .angle = 0.35, .nitro = 1.13, .mass = 1.16, .loose = 0.63 },
     .{ .name = "SX 125", .style = "Quick transitions", .top = 55.9, .drive = 6.09, .launch = 11.7, .grip = 2.46, .brake = 37.2, .response = 14.1, .angle = 0.37, .nitro = 1.02, .mass = 0.86, .loose = 0.76 },
-    .{ .name = "FZ 16", .style = "Precision braking", .top = 55.5, .drive = 6.24, .launch = 14.4, .grip = 2.55, .brake = 42.3, .response = 12, .angle = 0.25, .nitro = 1.06, .mass = 0.88, .loose = 0.68 },
-    .{ .name = "Night Rod", .style = "Nitro surge", .top = 58.3, .drive = 5.53, .launch = 10.2, .grip = 2.29, .brake = 33.5, .response = 8.8, .angle = 0.32, .nitro = 1.20, .mass = 1.1, .loose = 0.60 },
+    .{ .name = "FZ 16", .style = "Precision braking", .top = 55.5, .drive = 6.24, .launch = 14.4, .grip = 2.55, .brake = 42.3, .response = 13.4, .angle = 0.25, .nitro = 1.06, .mass = 0.88, .loose = 0.68 },
+    .{ .name = "Night Rod", .style = "Nitro surge", .top = 58.3, .drive = 5.53, .launch = 14.4, .grip = 2.29, .brake = 33.5, .response = 7.7, .angle = 0.32, .nitro = 1.20, .mass = 1.1, .loose = 0.60 },
 };

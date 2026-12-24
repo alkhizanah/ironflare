@@ -40,6 +40,7 @@ var dive_view: f32 = 0;
 var rolled: u8 = 0;
 var lag_y: f32 = 0;
 var height_view: f32 = 0;
+var hop_view: f32 = 0;
 var kick: f32 = 0;
 var jolt: f32 = 0;
 var slow_left: f32 = 0;
@@ -310,7 +311,7 @@ fn drain(g: *Game) void {
                 }
             },
             .spin => if (mine) {
-                nitroview.callout(.spin, e.value);
+                nitroview.callout(if (whipping(g.vehicles[me])) .whip else .spin, e.value);
                 haptics.play(.spin, 1);
             },
             .drift => if (mine and e.value >= drift_called) {
@@ -401,7 +402,11 @@ pub fn update(g: *Game, dt: f32) void {
     pinch_view = if (tier == .off or tier == .shock or !v.twoWheeled()) 0 else std.math.clamp(1 - (s.since + g.accumulator) / speedfx.pinch_time, 0, 1);
 
     const flying = s.air != .none and !v.grounded;
-    const height = v.pos.y;
+    const at = v.prev.lerp(v.pos, g.accumulator / shared.movement.dt);
+
+    hop_view = if (s.hopping) @max(0, at.y - shared.terrain.height(at.x, at.z)) else 0;
+
+    const height = v.pos.y - hop_view;
 
     if (!flying and air_view < 0.01) lag_y = height;
 
@@ -414,7 +419,7 @@ pub fn update(g: *Game, dt: f32) void {
 
     dive_view += (std.math.clamp(path * (if (path < 0) @as(f32, 0.3) else 0.15), -0.09, 0.06) - dive_view) * ease(dt, 8);
 
-    if (s.turns > rolled and s.air == .barrel) nitroview.callout(.roll, @floatFromInt(s.turns));
+    if (s.turns > rolled and s.air == .barrel) nitroview.callout(if (v.twoWheeled()) .flip else .roll, @floatFromInt(s.turns));
 
     rolled = if (s.air == .barrel) s.turns else 0;
     rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
@@ -488,7 +493,7 @@ pub fn dive() f32 {
 }
 
 pub fn drop() f32 {
-    return std.math.clamp(height_view - lag_y, -0.5, 0.6) * 0.85 * air_view + lift_view * (1 - air_view);
+    return std.math.clamp(height_view - lag_y, -0.5, 0.6) * 0.85 * air_view + lift_view * (1 - air_view) + hop_view;
 }
 
 pub fn shake(v: vehicle.Vehicle) f32 {
@@ -516,6 +521,33 @@ pub fn timeScale(dt: f32) f32 {
     return 1 - 0.78 * std.math.clamp(@sin(k * std.math.pi) * 1.6, 0, 1);
 }
 
+pub fn whipping(v: vehicle.Vehicle) bool {
+    return v.twoWheeled() and (if (v.remote) v.rush.air != .none else v.rush.whirl_flying);
+}
+
+fn trickPose(v: vehicle.Vehicle, roll: f32, spin: f32, next: mesh.Basis) mesh.Basis {
+    var b = next;
+
+    if (roll != 0) b = vehicleart.rotateBasis(b, b.x, -roll);
+
+    if (spin == 0) return b;
+
+    const side: f32 = std.math.sign(spin);
+    const swell = @sin(@abs(spin) * 0.5);
+
+    if (whipping(v)) {
+        const out = vehicle.rideOf(v.kind).whip * swell * swell;
+
+        b = vehicleart.rotateBasis(b, .{ .y = 1 }, -side * out);
+
+        return vehicleart.rotateBasis(b, b.z, side * out * 0.95);
+    }
+
+    b = vehicleart.rotateBasis(b, .{ .y = 1 }, -spin);
+
+    return vehicleart.rotateBasis(b, b.z, side * 0.5 * swell);
+}
+
 pub fn spun(v: vehicle.Vehicle, alpha: f32) vehicle.Vehicle {
     var turned = v;
 
@@ -534,13 +566,16 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
 
     const roll = s.roll_prev + (s.roll - s.roll_prev) * alpha;
     const spin = s.spin_prev + (s.spin - s.spin_prev) * alpha;
-    const pivot = v.prev.lerp(v.pos, alpha).add(basis.y.scale(v.spec().height * 0.5));
+    const two = v.twoWheeled();
+    const pivot = v.prev.lerp(v.pos, alpha).add(basis.y.scale(if (two and spin != 0 and !whipping(v)) 0 else v.spec().height * 0.5));
     const off = pos.sub(pivot);
     const local = Vec3{ .x = off.dot(basis.x), .y = off.dot(basis.y), .z = off.dot(basis.z) };
     var next = basis.*;
 
-    if (roll != 0) next = vehicleart.rotateBasis(next, next.z, roll);
-    if (spin != 0) next = vehicleart.rotateBasis(next, .{ .y = 1 }, -spin);
+    if (two) next = trickPose(v, roll, spin, next) else {
+        if (roll != 0) next = vehicleart.rotateBasis(next, next.z, roll);
+        if (spin != 0) next = vehicleart.rotateBasis(next, .{ .y = 1 }, -spin);
+    }
 
     const lean = rush.leaning(v, spin);
     var heart = pivot;
@@ -703,6 +738,11 @@ fn script(g: *Game, input: *vehicle.Input) void {
             },
             'n' => if (t >= at and t < at + 0.05) {
                 g.vehicles[race.player_slot].nitro = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+            },
+            't' => {
+                const length = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+
+                if (t >= at and t < at + length) input.throttle = std.fmt.parseFloat(f32, fields.next() orelse "-1") catch -1;
             },
             'k', 's' => {
                 const length = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;

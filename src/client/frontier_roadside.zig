@@ -141,7 +141,6 @@ fn strand(b: *Builder, from: Vec3, to: Vec3, half: f32, sag: f32, segments: usiz
 
 fn conductor(b: *Builder, route: *const Route, from: Vec3, to: Vec3, sag: f32) void {
     const side = vec(to.z - from.z, 0, from.x - to.x).normalize();
-    const lit = [4]Vec3{ up, up, up, up };
     const c = b.style.color;
     var prev = from;
     var prev_half = conductorHalf(route, from);
@@ -152,8 +151,8 @@ fn conductor(b: *Builder, route: *const Route, from: Vec3, to: Vec3, sag: f32) v
         const half = conductorHalf(route, p);
         const corners = [4]Vec3{ prev.sub(up.scale(prev_half)), p.sub(up.scale(half)), p.add(up.scale(half)), prev.add(up.scale(prev_half)) };
 
-        b.shadedQuad(corners, lit, .{ c, c, c, c }, side);
-        b.shadedQuad(corners, lit, .{ c, c, c, c }, side.neg());
+        b.shadedQuad(corners, @splat(side), @splat(c), side);
+        b.shadedQuad(corners, @splat(side.neg()), @splat(c), side.neg());
         prev = p;
         prev_half = half;
     }
@@ -177,7 +176,7 @@ fn conductorHalf(route: *const Route, p: Vec3) f32 {
 
     for (route.samples) |sample| clear = @min(clear, vec(sample.x - p.x, 0, sample.z - p.z).length());
 
-    return std.math.lerp(@as(f32, 0.075), 0.16, t.smooth(10, 60, clear));
+    return std.math.lerp(@as(f32, 0.045), 0.13, t.smooth(14, 80, clear));
 }
 
 fn cable(b: *Builder, from: Vec3, to: Vec3, half: f32, sag: f32, segments: usize, facing: Vec3) void {
@@ -511,6 +510,16 @@ fn utilityPole(b: *Builder, route: *const Route, n: usize) void {
     }
 }
 
+fn lampSide(route: *const Route, i: usize, side: f32) f32 {
+    const distance = @as(f32, @floatFromInt(i)) * route.spacing;
+
+    for (shared.ramps.spots(.desert_race)) |spot| {
+        if (distance > spot.distance - 40 and distance < spot.distance + 135) return if (spot.lateral > 0) 1 else -1;
+    }
+
+    return side;
+}
+
 fn streetLamp(b: *Builder, route: *const Route, i: usize, side: f32) void {
     const f = Frame.of(route, i);
     const foot = f.ground(side * (f.half + 2.5));
@@ -525,6 +534,24 @@ fn streetLamp(b: *Builder, route: *const Route, i: usize, side: f32) void {
     b.box(head.add(inward.scale(0.35)).sub(up.scale(0.02)), .{ .x = inward, .y = up, .z = f.along }, vec(0.46, 0.07, 0.15));
     use(b, cast, 0.9);
     stake(b, foot.sub(up.scale(0.1)), 0.42, 0.24, f.basis());
+}
+
+const skyline = [_][2]f32{ .{ -1, 0.31 }, .{ -0.76, 0.36 }, .{ -0.66, 0.7 }, .{ -0.26, 0.67 }, .{ -0.15, 0.36 }, .{ 0.22, 0.33 }, .{ 0.31, 0.57 }, .{ 0.64, 0.59 }, .{ 0.74, 0.37 }, .{ 1, 0.31 } };
+
+fn mixed(a: [3]f32, c: [3]f32, k: f32) [3]f32 {
+    return .{ std.math.lerp(a[0], c[0], k), std.math.lerp(a[1], c[1], k), std.math.lerp(a[2], c[2], k) };
+}
+
+fn toned(c: [3]f32, k: f32) palette.Rgb {
+    var out: palette.Rgb = undefined;
+
+    for (&out, c) |*channel, value| channel.* = @intFromFloat(std.math.clamp(value * k, 0, 255));
+
+    return out;
+}
+
+fn skyTone(y: f32, age: f32) palette.Rgb {
+    return toned(mixed(.{ 206, 150, 96 }, .{ 78, 118, 130 }, std.math.clamp((y - 0.3) / 0.7, 0, 1)), age);
 }
 
 fn billboard(b: *Builder, route: *const Route, sign: layout.Billboard) void {
@@ -550,7 +577,14 @@ fn billboard(b: *Builder, route: *const Route, sign: layout.Billboard) void {
 
     use(b, timber, 0.9);
 
-    for ([_]f32{ 0.12, 0.5, 0.88 }) |y| b.box(vec(foot.x, lo + sign.height * y, foot.z).sub(facing.scale(0.2)), basis, vec(w, 0.07, 0.07));
+    for ([_]f32{ 0.12, 0.5, 0.88 }) |y| {
+        const rail = vec(foot.x, lo + sign.height * y, foot.z).sub(facing.scale(0.27));
+        const left = rail.sub(across.scale(w));
+        const right = rail.add(across.scale(w));
+
+        b.quad(left.sub(up.scale(0.07)), right.sub(up.scale(0.07)), right.add(up.scale(0.07)), left.add(up.scale(0.07)), facing.neg());
+        b.quad(left.add(up.scale(0.07)), right.add(up.scale(0.07)), right.add(up.scale(0.07)).add(facing.scale(0.14)), left.add(up.scale(0.07)).add(facing.scale(0.14)), up);
+    }
 
     const At = struct {
         origin: Vec3,
@@ -561,31 +595,43 @@ fn billboard(b: *Builder, route: *const Route, sign: layout.Billboard) void {
         }
     };
     const face: At = .{ .origin = vec(foot.x, lo, foot.z).sub(facing.scale(0.1)), .across = across };
-    const columns = 6;
+    const tall = sign.height;
 
-    for (0..columns) |c| {
-        const x0 = -w + 2 * w * @as(f32, @floatFromInt(c)) / columns;
-        const x1 = x0 + 2 * w / @as(f32, columns);
-        const key = foot.add(vec(@floatFromInt(c * 7), 0, 0));
-        const missing = sign.torn and c == 4;
-        const faded = varied(key, 0.36);
-        const y1: f32 = sign.height;
-        const ridge0 = y1 * (0.36 + 0.24 * t.fbm(x0 * 0.31 + sign.half_width, 4.2));
-        const ridge1 = y1 * (0.36 + 0.24 * t.fbm(x1 * 0.31 + sign.half_width, 4.2));
+    for (skyline[0 .. skyline.len - 1], skyline[1..], 0..) |p0, p1, c| {
+        const x0 = p0[0] * w;
+        const x1 = p1[0] * w;
 
-        if (missing) {
+        if (sign.torn and c == 6) {
             use(b, .{ .color = .{ 122, 88, 60 }, .layer = planks }, 0.8);
-            b.quad(face.p(x0, 0), face.p(x1, 0), face.p(x1, y1), face.p(x0, y1), facing);
+            b.quad(face.p(x0, 0), face.p(x1, 0), face.p(x1, tall), face.p(x0, tall), facing);
             continue;
         }
 
-        use(b, .{ .color = .{ 176, 176, 166 }, .layer = paint }, faded);
-        b.quad(face.p(x0, ridge0), face.p(x1, ridge1), face.p(x1, y1), face.p(x0, y1), facing);
-        use(b, .{ .color = sign.ridge, .layer = paint }, faded);
-        b.quad(face.p(x0, y1 * 0.2), face.p(x1, y1 * 0.2), face.p(x1, ridge1), face.p(x0, ridge0), facing);
-        use(b, .{ .color = .{ 164, 144, 112 }, .layer = paint }, faded);
-        b.quad(face.p(x0, 0), face.p(x1, 0), face.p(x1, y1 * 0.2), face.p(x0, y1 * 0.2), facing);
+        const age0 = varied(foot.add(vec(p0[0] * 11, 0, 0)), 0.5) * 0.94;
+        const age1 = varied(foot.add(vec(p1[0] * 11, 0, 0)), 0.5) * 0.94;
+        const lit: f32 = if (p1[1] > p0[1] + 0.1) 1.25 else if (p1[1] < p0[1] - 0.1) 0.66 else 1;
+        const rock = [3]f32{ @floatFromInt(sign.ridge[0]), @floatFromInt(sign.ridge[1]), @floatFromInt(sign.ridge[2]) };
+        const cliff = mixed(rock, .{ 158, 78, 46 }, 0.72);
+        const shade = mixed(cliff, .{ 74, 46, 52 }, 0.55);
+
+        b.style = .{ .color = .{ 0, 0, 0 }, .layer = paint };
+        b.shadedQuad(.{ face.p(x0, p0[1] * tall), face.p(x1, p1[1] * tall), face.p(x1, tall), face.p(x0, tall) }, @splat(facing), .{ skyTone(p0[1], age0), skyTone(p1[1], age1), skyTone(1, age1), skyTone(1, age0) }, facing);
+        b.shadedQuad(.{ face.p(x0, tall * 0.2), face.p(x1, tall * 0.2), face.p(x1, p1[1] * tall), face.p(x0, p0[1] * tall) }, @splat(facing), .{ toned(shade, age0), toned(shade, age1), toned(cliff, age1 * lit), toned(cliff, age0 * lit) }, facing);
+        b.shadedQuad(.{ face.p(x0, 0), face.p(x1, 0), face.p(x1, tall * 0.2), face.p(x0, tall * 0.2) }, @splat(facing), .{ toned(.{ 96, 66, 44 }, age0), toned(.{ 96, 66, 44 }, age1), toned(.{ 176, 124, 74 }, age1), toned(.{ 176, 124, 74 }, age0) }, facing);
     }
+
+    const sun = face.p(0.03 * w, 0.56 * tall).add(facing.scale(0.03));
+    var disc: [8]Vec3 = undefined;
+
+    for (&disc, 0..) |*p, i| {
+        const angle = (@as(f32, @floatFromInt(i)) + 0.5) * std.math.tau / 8;
+
+        p.* = sun.add(across.scale(@cos(angle) * 0.17 * tall)).add(up.scale(@sin(angle) * 0.17 * tall));
+    }
+
+    b.style = .{ .color = .{ 226, 176, 92 }, .layer = paint };
+
+    for ([_][4]usize{ .{ 0, 1, 2, 3 }, .{ 0, 3, 4, 7 }, .{ 4, 5, 6, 7 } }) |q| b.quad(disc[q[0]], disc[q[1]], disc[q[2]], disc[q[3]], facing);
 
     use(b, .{ .color = .{ 74, 66, 58 }, .layer = planks }, 1);
 
@@ -680,7 +726,7 @@ fn powerLine(b: *Builder, route: *const Route, n: usize) void {
     const there = vec(after[0], t.height(after[0], after[1]), after[1]);
     const h = layout.pylon_height;
 
-    b.style = .{ .color = .{ 84, 86, 90 }, .layer = paint };
+    b.style = .{ .color = .{ 44, 45, 48 }, .layer = metal };
 
     for ([_]f32{ 0.58, 0.72, 0.86 }, [_]f32{ 6.0, 7.4, 5.2 }) |k, reach| {
         for ([_]f32{ -1, 1 }) |s| {
@@ -1039,7 +1085,7 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
         }
 
         for (layout.lamps) |run| {
-            if (i >= run.first and i <= run.last and (i - run.first) % run.every == 0) streetLamp(b, route, i, run.side);
+            if (i >= run.first and i <= run.last and (i - run.first) % run.every == 0) streetLamp(b, route, i, lampSide(route, i, run.side));
         }
 
         for ([_]f32{ -1, 1 }) |side| {
