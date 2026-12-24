@@ -232,7 +232,7 @@ fn flowerModel(kind: usize, height: f32, seed: u32) rl.Model {
 
                 for (part, 0..) |at, k| {
                     const arm = right.scale((at[0] - bloom.middle[0]) * size).add(ahead.scale((at[1] - bloom.middle[1]) * size));
-                    const lift = if (cupped) @abs(at[0] - bloom.middle[0]) * size * 0.62 else 0.006;
+                    const lift = if (cupped) @abs(at[0] - bloom.middle[0]) * size * 0.30 else 0.006;
 
                     p[k] = spot.add(face.scale(lift)).add(arm);
                     n[k] = face.sub(arm.scale(0.45 / (size * 36))).normalize();

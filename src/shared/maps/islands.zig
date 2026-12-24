@@ -1604,6 +1604,7 @@ const moves = [_]Move{
     .{ .kind = .bush, .from = .{ 15.46, 35.19 }, .to = .{ 12.6, 38.6 }, .scale = 1.0 },
     .{ .kind = .bush, .from = .{ 13.85, 35.5 }, .to = .{ 30.5, 17.5 }, .scale = 0.5 },
     .{ .kind = .bougain, .from = .{ 30.8, -25.1 }, .to = .{ 28.1, -38.06 }, .scale = 1.15, .yaw = std.math.pi, .y = 4.6 },
+    .{ .kind = .bougain, .from = .{ 39.6, -20.7 }, .to = .{ 35.2, -20.7 }, .scale = 1.0, .y = 11.2 },
 };
 
 fn rearrange(b: *Builder) void {

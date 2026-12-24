@@ -346,7 +346,7 @@ def basal():
     return page
 
 
-TUFT = ((14, 9), (78, 20), (46, 2))
+TUFT = ((15, 12), (78, 20), (46, 2))
 
 
 def tuft():
@@ -364,7 +364,7 @@ def tuft():
         mid = (root + at) / 2 + [(root[0] - at[0]) * 0.16, 0]
         t = np.linspace(0, 1, 10)[:, None]
         line = (1 - t) ** 2 * root + 2 * t * (1 - t) * mid + t * t * at
-        page.stem(line, 2.2, (102, 132, 58), 0.3)
+        page.stem(line, 5.0, (122, 152, 66), 0.3)
         for spot, side in ((0.45, 1), (0.62, -1)):
             foot, heading = along(line, spot)
             page.stamp(blade(page.h * 0.13, page.h * 0.035, np.array(grass[1]) * rng.uniform(0.9, 1.1), vein=0.1), foot, heading + side * 0.7, 0.3)
