@@ -223,14 +223,19 @@ pub fn draw(g: *const Game, top: f32) void {
 }
 
 const board_gap: f32 = 2.64;
-const board_half: f32 = 1.3;
-const board_low: f32 = 1.1;
-const board_high: f32 = 2.75;
+const board_half: f32 = 0.9;
+const board_low: f32 = 0.95;
+const board_high: f32 = 2.1;
+const boards_each = 3;
 const aim_back = 22;
+
+fn signed(bend: bends.Bend) bool {
+    return bend.posted() and @intFromEnum(bend.grade) >= @intFromEnum(bends.Grade.sharp);
+}
 
 pub fn posted(c: *const bends.Course, i: usize, side: f32) bool {
     for (c.list()) |bend| {
-        if (!bend.posted() or bend.right() != (side > 0)) continue;
+        if (!signed(bend) or bend.right() != (side > 0)) continue;
 
         const first: usize = @intFromFloat(@round(bend.entry / c.spacing));
         const span: usize = @intFromFloat((bend.to - bend.from) / c.spacing);
@@ -261,15 +266,13 @@ pub fn boards(b: *Builder, c: *const bends.Course, route: *const Route, x0: f32,
     const n = route.samples.len;
 
     for (c.list()) |bend| {
-        if (!bend.posted()) continue;
+        if (!signed(bend)) continue;
 
         const first: usize = @intFromFloat(@round(bend.entry / c.spacing));
         const span: usize = @intFromFloat((bend.to - bend.from) / c.spacing);
-        const stride: usize = if (bend.radius < 80) 6 else 14;
-        var into: usize = 2;
 
-        while (into + 4 < span) : (into += stride) {
-            var i = (first + into) % n;
+        for (0..boards_each) |k| {
+            var i = (first + span * (k + 1) / (boards_each + 2)) % n;
 
             if (byLamp(i)) i = (i + 2) % n;
 
@@ -333,21 +336,21 @@ fn board(b: *Builder, route: *const Route, i: usize, right: bool) void {
     const tilt: f32 = if (dusk) 0.3 else if (shared.maps.forest_race.night) 0.2 else 0.45;
     const light = front.scale(tilt).add(vec(0, 1, 0)).normalize();
 
-    b.style = .{ .color = if (dusk) .{ 140, 86, 0 } else .{ 255, 200, 44 }, .layer = 15 };
+    b.style = .{ .color = .{ 26, 28, 32 }, .layer = 15 };
     panel(b, .{ point(at, across, -board_half, low), point(at, across, board_half, low), point(at, across, board_half, high), point(at, across, -board_half, high) }, light, front);
     b.style = .{ .color = .{ 92, 94, 92 }, .layer = 15 };
     b.quad(point(at, across, board_half, low), point(at, across, -board_half, low), point(at, across, -board_half, high), point(at, across, board_half, high), front.neg());
 
     const face = at.add(front.scale(0.05));
-    const tip = side * 0.95;
-    const tail = -side * 0.1;
-    const wide = side * 0.85;
+    const tip = side * 0.6;
+    const tail = -side * 0.08;
+    const wide = side * 0.5;
     const upper = high - 0.16;
     const lower = low + 0.16;
 
-    b.style = .{ .color = .{ 9, 9, 10 }, .layer = 15 };
+    b.style = .{ .color = if (dusk) .{ 150, 146, 136 } else .{ 226, 222, 208 }, .layer = 15 };
 
     for ([_]f32{ upper, lower }) |end| {
-        panel(b, .{ point(face, across, tip, mid), point(face, across, tail, end), point(face, across, tail - wide, end), point(face, across, tip - wide, mid) }, if (dusk) vec(0, -1, 0) else front, front);
+        panel(b, .{ point(face, across, tip, mid), point(face, across, tail, end), point(face, across, tail - wide, end), point(face, across, tip - wide, mid) }, light, front);
     }
 }
