@@ -900,13 +900,12 @@ fn math01(v: f32) f32 {
 }
 
 fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
-    const right = w - 22 * u;
     const slot_w = 84 * u;
     const slot_h = 42 * u;
     const gap = 4 * u;
-    const row_x = right - slot_w * 5 - gap * 4;
+    const below: f32 = if (game_mod.lockedSlot() != null) 0 else @floatFromInt(game_mod.knife_slot - i);
 
-    return .{ .x = if (game_mod.lockedSlot() != null) right - slot_w else row_x + @as(f32, @floatFromInt(i)) * (slot_w + gap), .y = h - 22 * u - slot_h, .width = slot_w, .height = slot_h };
+    return .{ .x = w - 22 * u - slot_w, .y = h - 22 * u - slot_h - below * (slot_h + gap), .width = slot_w, .height = slot_h };
 }
 
 pub fn slotAt(p: rl.Vector2) ?u8 {
@@ -927,7 +926,7 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
 
 fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     inventoryRow(g, font, icons, u, w, h, buf);
-    ammo(g, font, u, w - 36 * u, inventoryRect(0, u, w, h).y - 2 * u, buf);
+    ammo(g, font, u, inventoryRect(game_mod.knife_slot, u, w, h).x - 22 * u, h - 16 * u, buf);
 }
 
 fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {

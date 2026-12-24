@@ -1034,7 +1034,7 @@ pub const Game = struct {
     }
 
     pub fn flightAimLimited(g: *const Game) bool {
-        return g.player.jetpack and g.arsenal.spec().class != .sniper;
+        return settings.jetpack_third and g.player.jetpack and g.arsenal.spec().class != .sniper;
     }
 
     pub fn zoom(g: *const Game) f32 {
@@ -1228,7 +1228,7 @@ pub const Game = struct {
                     g.player.jetpack = true;
                     g.jetpack_latch = false;
                     const limited = g.flightAimLimited();
-                    if (limited or (!c.aim and g.ads < 0.02)) g.tps = @max(g.tps, 0.3);
+                    if (settings.jetpack_third and (limited or (!c.aim and g.ads < 0.02))) g.tps = @max(g.tps, 0.3);
                     if (limited) g.ads = @min(g.ads, flight_aim);
 
                     haptics.play(.launch, 0.45);
@@ -1582,7 +1582,7 @@ pub const Game = struct {
         if (c.third) settings.third_person = !settings.third_person;
 
         const riding = driving.driving() or air.flying();
-        g.flight_scope = g.player.jetpack and !g.flightAimLimited() and (c.aim or g.ads >= 0.02);
+        g.flight_scope = g.player.jetpack and (!settings.jetpack_third or (!g.flightAimLimited() and (c.aim or g.ads >= 0.02)));
         const third = !riding and ((g.player.jetpack and !g.flight_scope) or (settings.third_person and !c.aim and g.ads < 0.02)) and g.dead <= 0;
         g.shoulder_aim = third and c.shoulder_aim and !g.player.jetpack;
         g.tps = thirdcam.blend(g.tps, third, dt);
@@ -2028,7 +2028,8 @@ pub const Game = struct {
 
         if (spec.class == .sniper) {
             g.recoil += spec.recoil * 0.4 * g.ads;
-            g.feel.fire(1);
+
+            if (spec.recoil > 0) g.feel.fire(1);
 
             if (g.hit_marker > 0.1) g.hit_marker = 0.35;
         }

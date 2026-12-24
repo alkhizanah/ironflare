@@ -40,6 +40,7 @@ pub var vibration = true;
 pub var vibration_strength: f32 = 1;
 pub var head_bob = false;
 pub var third_person = false;
+pub var jetpack_third = true;
 
 pub var preset: Preset = .high;
 pub var effects: u8 = if (assets.mobile) 0 else 1;
@@ -181,6 +182,7 @@ pub fn reset() void {
     vibration_strength = 1;
     head_bob = false;
     third_person = false;
+    jetpack_third = true;
     msaa = true;
     vsync = true;
     fullscreen = false;
@@ -255,7 +257,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [68 + character_count]Field {
+fn fields() [69 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -285,6 +287,7 @@ fn fields() [68 + character_count]Field {
         .{ .name = "vibration_strength", .ptr = .{ .f = &vibration_strength } },
         .{ .name = "head_bob", .ptr = .{ .b = &head_bob } },
         .{ .name = "third_person", .ptr = .{ .b = &third_person } },
+        .{ .name = "jetpack_third", .ptr = .{ .b = &jetpack_third } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
         .{ .name = "soft_shadows", .ptr = .{ .b = &soft_shadows } },
         .{ .name = "msaa", .ptr = .{ .b = &msaa } },

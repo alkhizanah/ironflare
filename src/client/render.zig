@@ -234,20 +234,13 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
     const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art)).add(longShift(hold, stock)).add(if (hold) |h| h.hip_shift else .{})) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
+    const posed = aimedHold(rest, v, art, spec, grip, hip);
     var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob, sprintCarry(spec)), animation_intensity);
 
     // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
     off.rise += vm_rotation.x * hip;
     off.tip += vm_rotation.y * hip;
     off.cant += vm_rotation.z * hip;
-
-    if (art.stock != null) {
-        off.rise += fps_rise * hip;
-        off.tip += fps_tip * hip;
-        off.cant += fps_cant * hip;
-    } else if (spec.class == .pistol) {
-        off = off.add(pistol_flank.scaled(hip));
-    } else if (spec.class != .melee and spec.class != .special) off = off.add(heavy_flank.scaled(hip));
 
     if (rp) |p| {
         const open = hip * easeInOut(math.clamp01(@abs(p.gun.cant) / 0.45));
@@ -268,7 +261,17 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
 
     if (tossPhase(g)) |t| off = off.add(toss_dip.scaled(@sin(t * std.math.pi)));
 
-    return tuckHands(g, v, art, moved(rest, v, off, local(rest, grip)), rp);
+    return tuckHands(g, v, art, moved(posed, v, off, local(posed, grip)), rp);
+}
+
+fn aimedHold(rest: Pose, v: View, art: gunart.Art, spec: weapons.Spec, grip: Vec3, hip: f32) Pose {
+    const flank: feel.Offset = if (art.stock != null) long_flank else switch (spec.class) {
+        .pistol => pistol_flank,
+        .melee, .special => return rest,
+        else => heavy_flank,
+    };
+
+    return converge(moved(rest, v, flank.scaled(hip), local(rest, grip)), v, grip, muzzleOf(art, spec), hip);
 }
 
 const draw_time: f32 = 0.32;
@@ -762,13 +765,11 @@ fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
 // The hip lens sits behind the shoulder plane. Moving the two shoulder
 // anchors together preserves reach while reducing near-hand foreshortening.
 const eye_relief: f32 = 0.056;
-const fps_shoulder: Vec3 = .{ .x = 0.216, .y = -0.164, .z = -0.054 + eye_relief };
-const fps_rise: f32 = 0.03;
-const fps_tip: f32 = 0.24;
-const fps_cant: f32 = -0.25;
+const fps_shoulder: Vec3 = .{ .x = 0.171, .y = -0.146, .z = -0.054 + eye_relief };
+const long_flank: feel.Offset = .{ .cant = -0.25 };
 const load_room: feel.Offset = .{ .x = -0.05, .y = -0.115, .z = 0.05, .tip = -0.12, .cant = 0.22 };
-const pistol_flank: feel.Offset = .{ .tip = 0.1, .cant = -0.13 };
-const heavy_flank: feel.Offset = .{ .rise = -0.02, .tip = 0.14, .cant = -0.2 };
+const pistol_flank: feel.Offset = .{ .cant = -0.13 };
+const heavy_flank: feel.Offset = .{ .cant = -0.2 };
 const short_shift: Vec3 = .{ .x = -0.05, .y = 0.035, .z = 0.055 };
 const support_reach: f32 = 0.515;
 

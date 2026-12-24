@@ -180,7 +180,7 @@ pub const State = struct {
     }
 
     pub fn shot(s: *State, spec: weapons.Spec, steady: bool) void {
-        s.recoil.fire(if (steady) humProfile(spec) else kickProfile(spec));
+        s.recoil.fire(if (spec.recoil <= 0) stillProfile(spec) else if (steady) humProfile(spec) else kickProfile(spec));
     }
 
     pub fn reloadPhase(s: State, reloading: f32) ?f32 {
@@ -257,6 +257,12 @@ pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
     p.hz /= @sqrt(@sqrt(spec.punch));
 
     return p;
+}
+
+fn stillProfile(spec: weapons.Spec) kick_mod.Profile {
+    const p = kickProfile(spec);
+
+    return .{ .hz = p.hz, .hold = p.hold };
 }
 
 pub fn humProfile(spec: weapons.Spec) kick_mod.Profile {

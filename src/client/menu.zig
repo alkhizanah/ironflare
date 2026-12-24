@@ -58,6 +58,7 @@ const gameplay = [_]Item{
     .{ .label = "Crosshair colour", .kind = .{ .choice = .{ .ptr = &settings.crosshair_color, .names = &settings.crosshair_names, .swatch = true } } },
     .{ .label = "Crosshair size", .kind = .{ .slider = .{ .ptr = &settings.crosshair_size, .min = 0.6, .max = 1.6, .step = 0.05, .fmt = .times } } },
     .{ .label = "Head bob", .kind = .{ .toggle = &settings.head_bob } },
+    .{ .label = "Jetpack third-person camera", .kind = .{ .toggle = &settings.jetpack_third } },
     .{ .label = "Show FPS", .kind = .{ .toggle = &settings.show_fps } },
     .{ .label = "Minimap", .kind = .{ .toggle = &settings.minimap } },
     .{ .label = "Show hints again", .kind = .hints },

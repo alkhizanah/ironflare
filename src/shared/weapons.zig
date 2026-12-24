@@ -299,6 +299,14 @@ fn defaultOptic(s: Spec) ?Optic {
 fn outfit(comptime raw: []const Spec) [raw.len]Spec {
     var out: [raw.len]Spec = raw[0..raw.len].*;
 
+    var laser = false;
+
+    for (&out) |*s| {
+        laser = laser or std_eql(s.name, "Prism");
+
+        if (laser) s.recoil = 0;
+    }
+
     for (&out) |*s| {
         if (defaultOptic(s.*)) |o| {
             s.look.optic = o;
@@ -455,4 +463,12 @@ test "a magazine empties and reloads forever whatever the old reserve was" {
         try std.testing.expectEqual(@as(u32, 100) * s.mag, shots);
         try std.testing.expect(!canReload(s.mag, s.mag));
     }
+}
+
+test "energy guns have no recoil and bullet guns keep theirs" {
+    for (specs, 0..) |s, i| {
+        if (scifi(i)) try std.testing.expectEqual(@as(f32, 0), s.recoil);
+    }
+
+    try std.testing.expect(specs[comptime indexOf("Liner")].recoil > 0);
 }
