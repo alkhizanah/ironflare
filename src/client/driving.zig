@@ -710,6 +710,7 @@ const race_idle: f32 = 2;
 const race_look_up: f32 = 0.22;
 const race_low_orbit: f32 = -0.1;
 const chase_follow: f32 = 4.5;
+const chase_return: f32 = 0.9;
 const chase_course: f32 = 0.6;
 const chase_lead: f32 = 0.1;
 const drift_look: f32 = 0.13;
@@ -786,8 +787,10 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
         const want = heading - drift_view * drift_look;
         const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
 
-        g.yaw += diff * @min(1, dt * chase_follow);
-        g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2);
+        const eased = ramp((look_idle - race_idle) / chase_return);
+
+        g.yaw += diff * @min(1, dt * chase_follow * eased);
+        g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2 * eased);
     }
 
     if (aim_test) |a| {

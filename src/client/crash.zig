@@ -706,7 +706,9 @@ pub fn camera(g: *const Game, now: View, dt: f32) View {
     const k = t * t * (3 - 2 * t);
     const start = shot.from.eye.sub(shot.focus);
     const goal = eye.sub(shot.focus);
-    const span = start.length() + (goal.length() - start.length()) * k;
+    const u = math.clamp01(shot.time / 0.12);
+    const out_k = @max(k, u * (2 - u));
+    const span = start.length() + (goal.length() - start.length()) * out_k;
     const bow = start.normalize().lerp(goal.normalize(), k);
 
     if (k < 1) eye = shot.focus.add((if (bow.length() > 0.1) bow.normalize() else goal.normalize()).scale(span));

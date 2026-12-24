@@ -51,6 +51,8 @@ pub const Track = struct {
     grid: [11]api.GridSlot = undefined,
     gates: [max_gates]Gate = undefined,
     gate_count: usize = 0,
+    deck: [max_samples][lanes]f32 = undefined,
+    decked: ?terrain.Map = null,
 
     pub fn at(t: *const Track, i: usize) *const Sample {
         return &t.samples[i % t.count];
@@ -131,6 +133,87 @@ pub const Track = struct {
         };
     }
 
+    pub fn smoothed(t: *const Track) bool {
+        return t.decked == terrain.current;
+    }
+
+    pub fn level(t: *const Track, i: usize) f32 {
+        return if (t.smoothed()) t.deck[i % t.count][lanes / 2] else t.at(i).pos.y;
+    }
+
+    fn walk(t: *const Track, x: f32, z: f32, from: usize) ?Foot {
+        var i = from % t.count;
+
+        for (0..12) |_| {
+            const a = t.at(i);
+            const b = t.at(i + 1);
+            const rx = x - a.pos.x;
+            const rz = z - a.pos.z;
+            const sx = b.pos.x - a.pos.x;
+            const sz = b.pos.z - a.pos.z;
+            const start = rx * a.tangent.x + rz * a.tangent.z;
+
+            if (start < 0) {
+                i = (i + t.count - 1) % t.count;
+
+                continue;
+            }
+
+            if ((rx - sx) * b.tangent.x + (rz - sz) * b.tangent.z >= 0) {
+                i = (i + 1) % t.count;
+
+                continue;
+            }
+
+            const tx = b.tangent.x - a.tangent.x;
+            const tz = b.tangent.z - a.tangent.z;
+            const slope = rx * tx + rz * tz - sx * a.tangent.x - sz * a.tangent.z;
+            const bow = -(sx * tx + sz * tz);
+            var k = math.clamp01(start / t.spacing);
+
+            for (0..3) |_| k = math.clamp01(k - (start + k * (slope + k * bow)) / @min(slope + 2 * k * bow, -0.1));
+
+            const right = a.right.lerp(b.right, k);
+
+            return .{ .index = @intCast(i), .k = k, .lateral = (rx - sx * k) * right.x + (rz - sz * k) * right.z };
+        }
+
+        return null;
+    }
+
+    pub fn onto(t: *const Track, x: f32, z: f32, hint: usize) ?u16 {
+        if (!t.smoothed()) return null;
+
+        if (t.walk(x, z, hint)) |f| {
+            if (@abs(f.lateral) < stray) return f.index;
+        }
+
+        return t.locate(.{ .x = x, .z = z }).index;
+    }
+
+    pub fn surface(t: *const Track, x: f32, z: f32, hint: usize, soil: f32) f32 {
+        const f = t.walk(x, z, hint) orelse return soil;
+        const a = t.at(f.index);
+        const b = t.at(f.index + 1);
+        const width = if (f.lateral < 0) a.left + (b.left - a.left) * f.k else a.width_right + (b.width_right - a.width_right) * f.k;
+        const share = terrain.smooth(0, deck_fade, width - @abs(f.lateral));
+
+        if (share <= 0) return soil;
+
+        const u = (f.lateral / width + 1) * (lanes - 1) / 2;
+        const lane: usize = @intFromFloat(std.math.clamp(@floor(u), 0, lanes - 2));
+        const across = u - @as(f32, @floatFromInt(lane));
+        var rows: [4]f32 = undefined;
+
+        for (&rows, 0..) |*row, k| {
+            const deck = &t.deck[(f.index + t.count + k - 1) % t.count];
+
+            row.* = curved(.{ deck[lane -| 1], deck[lane], deck[lane + 1], deck[@min(lane + 2, lanes - 1)] }, across);
+        }
+
+        return soil + (curved(rows, f.k) - soil) * share;
+    }
+
     pub fn yawAt(t: *const Track, i: usize) f32 {
         const tan = t.at(i).tangent;
 
@@ -138,7 +221,73 @@ pub const Track = struct {
     }
 };
 
+const lanes = 5;
+const deck_fade: f32 = 1;
+const deck_reach: f32 = 12;
+const stray: f32 = 14;
+
+const Foot = struct { index: u16, k: f32, lateral: f32 };
+
+fn curved(p: [4]f32, k: f32) f32 {
+    const m0 = (p[2] - p[0]) * 0.5;
+    const m1 = (p[3] - p[1]) * 0.5;
+    const d = p[1] - p[2];
+
+    return p[1] + k * (m0 + k * (-3 * d - 2 * m0 - m1 + k * (2 * d + m0 + m1)));
+}
+
 pub var track: Track = .{};
+
+var rough: [max_samples * 2][lanes]f32 = undefined;
+
+fn layDeck(t: *Track) void {
+    t.decked = null;
+
+    const d = registry.current() orelse return;
+
+    if (d.mode != .racing or t.count < 32) return;
+
+    const n = t.count * 2;
+    const step = t.spacing * 0.5;
+
+    for (rough[0..n], 0..) |*row, i| {
+        const a = t.at(i / 2);
+        const b = t.at(i / 2 + 1);
+        const k: f32 = if (i % 2 == 0) 0 else 0.5;
+        const centre = a.pos.lerp(b.pos, k);
+        const right = a.right.lerp(b.right, k);
+        const left_edge = a.left + (b.left - a.left) * k;
+        const right_edge = a.width_right + (b.width_right - a.width_right) * k;
+
+        for (row, 0..) |*y, lane| {
+            const u = @as(f32, @floatFromInt(lane)) * 2 / (lanes - 1) - 1;
+            const p = centre.add(right.scale(u * (if (u < 0) left_edge else right_edge)));
+
+            y.* = terrain.height(p.x, p.z);
+        }
+    }
+
+    const span: usize = @intFromFloat(@floor(deck_reach / step));
+
+    for (t.deck[0..t.count], 0..) |*row, i| {
+        var sum: [lanes]f32 = @splat(0);
+        var total: f32 = 0;
+
+        for (0..span * 2 + 1) |k| {
+            const off = (@as(f32, @floatFromInt(k)) - @as(f32, @floatFromInt(span))) * step;
+            const weight = 0.5 + 0.5 * @cos(std.math.pi * off / deck_reach);
+            const from = &rough[(i * 2 + n + k - span) % n];
+
+            total += weight;
+
+            for (&sum, from) |*to, y| to.* += y * weight;
+        }
+
+        for (row, sum) |*to, y| to.* = y / total;
+    }
+
+    t.decked = terrain.current;
+}
 
 var oval_samples: [512]api.RouteSample = undefined;
 var oval_route: api.Route = undefined;
@@ -219,6 +368,7 @@ pub fn load(route: *const api.Route) void {
 
     findWalls(t);
     findCrests(t, route);
+    layDeck(t);
 
     t.gate_count = 0;
 
@@ -547,4 +697,77 @@ test "a race wall only stands where the map has one" {
             if (s.wall_right > 0 or s.reach_right > 0) try std.testing.expect(wallAlong(s, 1) > 0);
         }
     }
+}
+
+test "the road rides smoothly at race speed and stays on the drawn ground" {
+    const before = terrain.current;
+
+    defer {
+        terrain.current = before;
+        load(current());
+    }
+
+    for ([_]terrain.Map{ .desert_race, .forest_race }) |kind| {
+        terrain.current = kind;
+        load(current());
+
+        const t = &track;
+        const pace: f32 = 45;
+        const laterals = [_]f32{ -4, 0, 4 };
+
+        try std.testing.expect(t.smoothed());
+
+        for (laterals) |lateral| {
+            var sum: f32 = 0;
+            var count: f32 = 0;
+            var distance: f32 = 0;
+
+            while (distance < t.length) : (distance += 1) {
+                var y: [3]f32 = undefined;
+
+                for (&y, 0..) |*to, k| {
+                    const p = t.point(distance + @as(f32, @floatFromInt(k)) - 1, lateral);
+
+                    to.* = t.surface(p.x, p.z, t.indexAt(distance), terrain.height(p.x, p.z));
+                }
+
+                const p = t.point(distance, lateral);
+                const heave = @abs(y[0] - 2 * y[1] + y[2]) * pace * pace;
+
+                sum += heave;
+                count += 1;
+
+                try std.testing.expect(heave < 8);
+                try std.testing.expect(@abs(y[1] - terrain.height(p.x, p.z)) < 0.045);
+            }
+
+            try std.testing.expect(sum / count < 3);
+        }
+    }
+}
+
+test "the smoothed road meets the ground at its edge and ends there" {
+    const before = terrain.current;
+
+    defer {
+        terrain.current = before;
+        load(current());
+    }
+
+    terrain.current = .desert_race;
+    load(current());
+
+    const t = &track;
+
+    for (0..t.count) |i| {
+        const s = t.at(i);
+        const outer = s.pos.add(s.right.scale(s.width_right + 0.2));
+        const soil = terrain.height(outer.x, outer.z);
+
+        try std.testing.expectEqual(soil, t.surface(outer.x, outer.z, i, soil));
+    }
+
+    const spot = t.point(t.spacing * 300.5, 0);
+
+    try std.testing.expectEqual(@as(?u16, 300), t.onto(spot.x, spot.z, 0));
 }

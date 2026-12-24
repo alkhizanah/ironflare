@@ -121,9 +121,9 @@ pub const Field = struct {
             for (0..5) |w| sum += @abs(t.samples[(i + n + w - 2) % n].curve);
 
             const curve = @max(@max(sum / 5, @abs(t.samples[i].curve) * 0.85), 1e-4);
-            const lo = t.samples[(i + n - 4) % n].pos.y;
-            const mid = t.samples[i].pos.y;
-            const hi = t.samples[(i + 4) % n].pos.y;
+            const lo = t.level(i + n - 4);
+            const mid = t.level(i);
+            const hi = t.level(i + 4);
             const bend = (2 * mid - lo - hi) / (crest_span * crest_span);
 
             f.curve[i] = curve;
@@ -193,12 +193,15 @@ pub const Field = struct {
         var limit: f32 = 1e9;
         var ahead_gap: f32 = 1e9;
         var block_speed: f32 = 1e9;
+        var crowd: f32 = 0;
 
         for (cars[0..race.racer_count], 0..) |other, j| {
             if (j == slot) continue;
 
             const o = state.racers[j];
             const delta = wrapped(o.route_distance - racer.route_distance, t.length);
+
+            if (@abs(delta) < beside and !person(state, j) and !state.crashed(j)) crowd += elbow(racer.lateral - o.lateral, berthOf(s, other.spec()), slot < j);
 
             if (delta <= 0 or delta > 30) continue;
 
@@ -235,6 +238,20 @@ pub const Field = struct {
 
         f.hunt(state, cars, slot, dt);
 
+        if (crowd != 0 and b.dodge_time <= 0) {
+            b.want = racer.lateral + crowd;
+            b.hold = @max(b.hold, 0.3);
+        }
+
+        const flying = car.rush.air != .none;
+
+        if (flying) {
+            b.dodge_time = 0;
+            b.want = racer.lateral;
+            b.offset = racer.lateral;
+            b.hold = @max(b.hold, landing_hold);
+        }
+
         if (b.dodge_time > 0) {
             b.dodge_time -= dt;
             b.want = racer.lateral + b.dodge_side * 2.5;
@@ -248,7 +265,7 @@ pub const Field = struct {
 
         b.offset = std.math.clamp(b.offset, -left, right);
 
-        const steer = routeSteer(&car, racer.route_distance, b.offset);
+        const steer = if (flying) 0 else routeSteer(&car, racer.route_distance, b.offset);
 
         const ahead_i = t.indexAt(racer.route_distance + @max(0, v) * 0.3 + 2);
         var target = f.plannedSpeed(car.kind, ahead_i) * b.pace;
@@ -259,6 +276,10 @@ pub const Field = struct {
         if (!car.paved) target *= @sqrt(offroadGrip());
         if (bike and !car.paved and offroadGrip() < 0.9) target = @min(target, @sqrt(bike_loose_grip / @max(f.curve[ahead_i], 1e-4)));
         if (b.dodge_time > 0) target *= 0.9;
+
+        const wide = (b.offset - racer.lateral) * steer;
+
+        if (@abs(steer) > 0.9 and wide > wide_from) target = @min(target, v * (1 - math.clamp01((wide - wide_from) / 4) * 0.2));
 
         target = @min(target, limit);
 
@@ -325,7 +346,7 @@ pub const Field = struct {
 
                 if (delta < -6 or delta > 35) continue;
 
-                const room = (width + other.spec().width) * 0.5 + 0.7;
+                const room = if (person(state, j)) (width + other.spec().width) * 0.5 + 0.7 else berthOf(cars[slot].spec(), other.spec());
                 const lat = @abs(o.lateral - c);
 
                 if (lat < room) score -= if (delta > 0) 8 - delta * 0.15 else 6;
@@ -498,7 +519,7 @@ pub const Field = struct {
 
         if (best != no_target) b.target_side = f.fits(state, cars, slot, best).?;
 
-        if (cars[slot].spec().class != .bike or chase == no_target or b.blocked or b.dodge_time > 0) return;
+        if (cars[slot].spec().class != .bike or chase == no_target or !person(state, chase) or b.blocked or b.dodge_time > 0) return;
 
         const o = state.racers[chase];
         const side: f32 = if (racer.lateral >= o.lateral) 1 else -1;
@@ -544,6 +565,26 @@ pub const Field = struct {
         f.tick +%= 1;
     }
 };
+
+fn person(state: *const race.State, slot: usize) bool {
+    return if (state.referee) state.external[slot] else slot == race.player_slot;
+}
+
+const beside: f32 = 6;
+const wide_from: f32 = 2;
+const landing_hold: f32 = 0.4;
+
+fn berthOf(a: vehicle.Spec, b: vehicle.Spec) f32 {
+    return @max((a.width + b.width) * 0.5 + 0.7, 4);
+}
+
+fn elbow(gap: f32, room: f32, first: bool) f32 {
+    if (@abs(gap) >= room) return 0;
+
+    const side: f32 = if (gap > 0 or (gap == 0 and first)) 1 else -1;
+
+    return side * (room - @abs(gap));
+}
 
 fn offroadGrip() f32 {
     if (registry.current()) |d| return d.grip;

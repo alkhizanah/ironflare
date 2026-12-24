@@ -179,6 +179,7 @@ pub const tyre_damage: f32 = 0.5;
 pub const wheel_look_bike: f32 = -0.24;
 pub const wheel_look_car: f32 = 0.06;
 pub const no_wheel: u8 = 255;
+const rival_damage: f32 = 0.35;
 pub const bot_damage = [3]f32{ 0.55, 0.75, 1 };
 pub const arsenal_spare: u16 = 999;
 
@@ -1212,7 +1213,7 @@ pub const Field = struct {
 
         if (target.out or target.guard > 0 or cars[to].rush.immune()) return;
 
-        const mercy: f32 = if (!state.referee and to == race.player_slot and from != to) bot_damage[@backingInt(state.config.difficulty)] else 1;
+        const mercy: f32 = if (state.referee or from == to or from == race.player_slot) 1 else if (to == race.player_slot) bot_damage[@backingInt(state.config.difficulty)] else rival_damage;
 
         target.hull = @max(0, target.hull - amount * mercy / hullOf(cars[to]));
         target.last_hit_by = @intCast(from);

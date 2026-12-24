@@ -33,8 +33,8 @@ pub const Ride = struct {
 };
 
 pub const rides = [_]Ride{
-    .{ .name = "GSX-R750", .base = 2.05, .roll_in = 3.5, .front = 0.085, .rear = 0.075, .front_rate = 20, .rear_rate = 19, .damp = 0.36, .lift = 0.30, .tuck = 0.13, .hop = 1.0, .flip = 1.0, .whip = 0.75 },
-    .{ .name = "GSX-R 750", .base = 1.95, .roll_in = 3.7, .front = 0.08, .rear = 0.07, .front_rate = 21, .rear_rate = 20, .damp = 0.34, .lift = 0.36, .tuck = 0.15, .hop = 1.05, .flip = 1.04, .whip = 0.8 },
+    .{ .name = "GSX-R750", .base = 2.05, .roll_in = 3.35, .front = 0.075, .rear = 0.065, .front_rate = 20, .rear_rate = 19, .damp = 0.42, .lift = 0.16, .tuck = 0.18, .hop = 0.85, .flip = 0.95, .whip = 0.6 },
+    .{ .name = "GSX-R750 Sprint", .base = 1.95, .roll_in = 4.2, .front = 0.095, .rear = 0.085, .front_rate = 21, .rear_rate = 20, .damp = 0.3, .lift = 0.44, .tuck = 0.11, .hop = 1.1, .flip = 1.12, .whip = 0.95 },
     .{ .name = "XDiavel S", .base = 2.2, .roll_in = 2.4, .front = 0.07, .rear = 0.06, .front_rate = 17, .rear_rate = 16, .damp = 0.46, .lift = 0.16, .tuck = 0.03, .hop = 0.72, .flip = 0.9, .whip = 0.5 },
     .{ .name = "Iron 883", .base = 2.15, .roll_in = 2.2, .front = 0.065, .rear = 0.05, .front_rate = 16, .rear_rate = 18, .damp = 0.5, .lift = 0.07, .tuck = 0.02, .hop = 0.7, .flip = 0.88, .whip = 0.45 },
     .{ .name = "Motocompo", .base = 1.15, .roll_in = 3.9, .front = 0.05, .rear = 0.05, .front_rate = 25, .rear_rate = 26, .damp = 0.24, .lift = 0.26, .tuck = 0.17, .hop = 1.15, .flip = 1.1, .whip = 0.7 },
@@ -58,8 +58,8 @@ pub const roster = [_]Setup{
     .{ .name = "CSL Hommage", .style = "Tight turns", .top = 62.7, .drive = 6.88, .launch = 11.9, .grip = 2.60, .brake = 40.6, .response = 13.4, .angle = 0.48, .nitro = 1.14, .mass = 0.9, .loose = 0.65 },
     .{ .name = "W1", .style = "Fast turn-in", .top = 66.8, .drive = 5.81, .launch = 10.4, .grip = 2.29, .brake = 35.8, .response = 12, .angle = 0.40, .nitro = 0.95, .mass = 0.94, .loose = 0.57 },
     .{ .name = "Venom F5", .style = "Straight-line speed", .top = 69.3, .drive = 5.57, .launch = 7.5, .grip = 2.07, .brake = 31.4, .response = 8.5, .angle = 0.46, .nitro = 0.97, .mass = 1.05, .loose = 0.55 },
-    .{ .name = "GSX-R750", .style = "Top-end power", .top = 59.1, .drive = 5.31, .launch = 11.3, .grip = 2.23, .brake = 34.0, .response = 13.2, .angle = 0.27, .nitro = 1.04, .mass = 0.92, .loose = 0.57 },
-    .{ .name = "GSX-R 750", .style = "Sprint launch", .top = 58.7, .drive = 5.81, .launch = 14.6, .grip = 2.25, .brake = 35.3, .response = 14.2, .angle = 0.31, .nitro = 0.92, .mass = 0.91, .loose = 0.59 },
+    .{ .name = "GSX-R750", .style = "Top-end power", .top = 60.6, .drive = 5.12, .launch = 9.6, .grip = 2.2, .brake = 33.2, .response = 12.4, .angle = 0.25, .nitro = 1.08, .mass = 0.94, .loose = 0.57 },
+    .{ .name = "GSX-R750 Sprint", .style = "Sprint launch", .top = 57.4, .drive = 6.25, .launch = 17, .grip = 2.38, .brake = 37.4, .response = 15.2, .angle = 0.33, .nitro = 0.92, .mass = 0.91, .loose = 0.59 },
     .{ .name = "XDiavel S", .style = "Strong acceleration", .top = 57.8, .drive = 6.02, .launch = 15.4, .grip = 2.32, .brake = 35.8, .response = 8.2, .angle = 0.34, .nitro = 1.01, .mass = 1.04, .loose = 0.61 },
     .{ .name = "Iron 883", .style = "Stable slides", .top = 55.6, .drive = 6.2, .launch = 10.7, .grip = 2.49, .brake = 38.6, .response = 8.6, .angle = 0.38, .nitro = 1.12, .mass = 1.09, .loose = 0.65 },
     .{ .name = "Motocompo", .style = "Agile lightweight", .top = 53.7, .drive = 7, .launch = 15.7, .grip = 2.73, .brake = 43.0, .response = 16, .angle = 0.28, .nitro = 1.18, .mass = 0.79, .loose = 0.66 },

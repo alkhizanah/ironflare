@@ -1383,7 +1383,9 @@ pub const Field = struct {
 
         if (level != .easy and state.clock > bot_spin_after and v.grounded and v.rush.spin_wait <= 0 and v.speed > 14 and f.tick % 12 == slot % 12) {
             for (cars[0..@min(slots, cars.len)], 0..) |other, j| {
-                if (j == slot or other.rush.wrecked() or other.rush.immune()) continue;
+                const person = if (state.referee) state.external[j] else j == race.player_slot;
+
+                if (j == slot or !person or other.rush.wrecked() or other.rush.immune()) continue;
 
                 if (other.pos.sub(v.pos).flatLength() < 3.6) {
                     input.trick = f.roll(slot, 5) < @as(f32, if (level == .hard) 0.35 else 0.15);

@@ -176,6 +176,16 @@ pub fn height(x: f32, z: f32, from: f32) ?f32 {
     return null;
 }
 
+pub fn entry(x: f32, z: f32) f32 {
+    for (active()) |r| {
+        const q = r.local(x, z);
+
+        if (q[0] >= 0 and q[0] <= r.length + overhang and @abs(q[1]) <= r.width * 0.5 + 0.1) return math.clamp01(q[0] / 4);
+    }
+
+    return 1;
+}
+
 const step_up: f32 = 0.62;
 const deck_reach: f32 = 2;
 

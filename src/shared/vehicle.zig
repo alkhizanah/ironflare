@@ -142,7 +142,7 @@ pub const specs = [_]Spec{
     .{ .name = "W1", .length = 4.64, .width = 2.06, .height = 1.17, .seat = 0.33, .wheel = 0.351, .top_speed = 48.5, .accel = 16.2, .steer = 0.5, .grip = 10.5, .hp = 720 },
     .{ .name = "Venom F5", .length = 4.72, .width = 1.98, .height = 1.13, .seat = 0.33, .wheel = 0.337, .top_speed = 49.0, .accel = 16.0, .steer = 0.5, .grip = 10.3, .hp = 760 },
     .{ .name = "GSX-R750", .class = .bike, .length = 2.04, .width = 0.78, .height = 1.15, .seat = 0.83, .wheel = 0.302, .top_speed = 56.0, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
-    .{ .name = "GSX-R 750", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 55.5, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
+    .{ .name = "GSX-R750 Sprint", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 55.5, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
     .{ .name = "XDiavel S", .class = .bike, .length = 2.27, .width = 0.95, .height = 1.27, .seat = 0.76, .wheel = 0.310, .top_speed = 46.0, .accel = 16.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
     .{ .name = "Iron 883", .class = .bike, .length = 2.185, .width = 0.89, .height = 1.19, .seat = 0.74, .wheel = 0.319, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
     .{ .name = "Motocompo", .class = .bike, .length = 1.185, .width = 0.49, .height = 0.93, .seat = 0.61, .wheel = 0.166, .top_speed = 30.0, .accel = 10.0, .steer = 0.55, .grip = 8.0, .hp = 260, .tilt = 0.5 },
@@ -411,6 +411,7 @@ pub const Vehicle = struct {
     lean_v: f32 = 0,
     loose: f32 = 0,
     wheelie: f32 = 0,
+    lane: u16 = 0,
     down: f32 = 0,
     down_side: f32 = 1,
     slip: f32 = 0,
@@ -575,8 +576,10 @@ const Ground = struct {
     piece: bool,
 };
 
-fn groundAt(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32) Ground {
-    var best = terrain.height(p.x, p.z);
+fn groundAt(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32, lane: ?u16) Ground {
+    const soil = terrain.height(p.x, p.z);
+    const road = if (lane) |i| race_route.track.surface(p.x, p.z, i, soil) else soil;
+    var best = road;
     var piece = false;
     const box: @import("geom.zig").Rect = .{ .min_x = p.x - r, .max_x = p.x + r, .min_z = p.z - r, .max_z = p.z + r };
 
@@ -593,7 +596,9 @@ fn groundAt(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32) Ground {
 
     if (floor.height(p.x, p.z, p.y + climb)) |top| best = @max(best, top);
 
-    if (ramps.height(p.x, p.z, p.y)) |top| {
+    if (ramps.height(p.x, p.z, p.y)) |deck| {
+        const top = deck + (road - soil) * (1 - ramps.entry(p.x, p.z));
+
         if (top > best) {
             best = top;
             piece = true;
@@ -623,12 +628,13 @@ const Contact = struct {
     roll: f32,
     paved: bool,
     feet: [4]f32 = @splat(0),
+    lane: ?u16 = null,
 };
 
-fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32) f32 {
+fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32, lane: ?u16) f32 {
     const side = v.right().scale(0.45);
-    const left = groundAt(pieces, base.sub(side), 0.05, climb);
-    const right = groundAt(pieces, base.add(side), 0.05, climb);
+    const left = groundAt(pieces, base.sub(side), 0.05, climb, lane);
+    const right = groundAt(pieces, base.add(side), 0.05, climb, lane);
 
     if (left.piece != right.piece) return 0;
 
@@ -646,18 +652,20 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const f = v.nose().scale(half_l);
     const r = v.flank().scale(half_w);
     const pr: f32 = if (two) 0.12 else 0.18;
-    const bank = if (two) bankAt(pieces, v, base, climb) else 0;
-    const fl = groundAt(pieces, base.add(f).sub(r), pr, climb);
-    const fr = groundAt(pieces, base.add(f).add(r), pr, climb);
-    const bl = groundAt(pieces, base.sub(f).sub(r), pr, climb);
-    const br = groundAt(pieces, base.sub(f).add(r), pr, climb);
+    const shoulder = terrain.roadDistance(base.x, base.z);
+    const lane = if (v.racing and shoulder < terrain.road_half + 3) race_route.track.onto(base.x, base.z, v.lane) else null;
+    const bank = if (two) bankAt(pieces, v, base, climb, lane) else 0;
+    const fl = groundAt(pieces, base.add(f).sub(r), pr, climb, lane);
+    const fr = groundAt(pieces, base.add(f).add(r), pr, climb, lane);
+    const bl = groundAt(pieces, base.sub(f).sub(r), pr, climb, lane);
+    const br = groundAt(pieces, base.sub(f).add(r), pr, climb, lane);
     const front = (fl.y + fr.y) * 0.5;
     const back = (bl.y + br.y) * 0.5;
     const left = (fl.y + bl.y) * 0.5;
     const right_y = (fr.y + br.y) * 0.5;
     const mean = (front + back) * 0.5;
     const pitch = std.math.clamp(std.math.atan2(front - back, half_l * 2), -0.6, 0.6);
-    const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
+    const road = shoulder < terrain.road_half + 1;
     const steepest: f32 = if (v.racing and !road) bank_limit else 0.5;
     const roll = if (two) bank else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -steepest, steepest);
     const rise = @tan(pitch) * half_l;
@@ -670,6 +678,7 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
         .roll = roll,
         .paved = fl.piece or br.piece or road or terrain.current == .facility or terrain.current == .prism,
         .feet = .{ fl.y, fr.y, bl.y, br.y },
+        .lane = lane,
     };
 }
 
@@ -1831,6 +1840,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     v.pos.z = std.math.clamp(v.pos.z, -bound, bound);
 
     const touch = contact(pieces, v.*, v.pos);
+
+    if (touch.lane) |i| v.lane = i;
+
     const crown = if (v.racing) solids.crown(v.pos, if (v.grounded) 0.4 else 0.8) else null;
     const base = if (v.rush.clearing()) @min(touch.y, terrain.height(v.pos.x, v.pos.z)) else touch.y;
     const ground = if (crown) |y| @max(base, y) else base;
@@ -2131,6 +2143,8 @@ fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
 
     const touch = contact(pieces, v.*, v.pos);
 
+    if (touch.lane) |i| v.lane = i;
+
     if (v.pos.y > touch.y + 0.05) {
         v.vy -= gravity * dt;
         v.pos.y = @max(touch.y, v.pos.y + v.vy * dt);
@@ -2193,6 +2207,8 @@ pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
 
     const touch = contact(pieces, v.*, v.pos);
 
+    if (touch.lane) |i| v.lane = i;
+
     v.pos.y = touch.y;
     v.ground_pitch = touch.pitch;
     v.ground_roll = touch.roll;
@@ -2251,6 +2267,8 @@ fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     v.down = 0;
 
     const touch = contact(pieces, v.*, v.pos);
+
+    if (touch.lane) |i| v.lane = i;
 
     v.pos.y += (touch.y + 0.6 * (v.righting / 0.6) - v.pos.y) * k;
 

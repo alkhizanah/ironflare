@@ -1270,7 +1270,7 @@ var ram_done = false;
 fn raceRam(game: *Game) void {
     const spec = std.c.getenv("DF_RACE_RAM") orelse return;
 
-    if (ram_done or game.race.phase != .running) return;
+    if (ram_done or game.race.phase != .running or game.race.clock < 2.5) return;
 
     var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
     const d = std.fmt.parseFloat(f32, it.next() orelse "200") catch 200;
