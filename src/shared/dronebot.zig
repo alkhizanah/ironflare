@@ -14,6 +14,8 @@ pub const stuck_time: f32 = 1.5;
 pub const recover_time: f32 = 1.2;
 pub const phases: u32 = 3;
 pub const ram_trigger: f32 = 2.4;
+pub const ram_contact: f32 = 1.3;
+const tick_dt: f32 = 1.0 / 60.0;
 
 pub const Output = struct {
     input: drone.Input = .{},
@@ -35,6 +37,9 @@ pub const Bot = struct {
     recover: f32 = 0,
     heading: f32 = 0,
     turns: u32 = 0,
+    last: Vec3 = .{},
+    pace: Vec3 = .{},
+    seen: u32 = 0,
 
     pub fn init(skill: f32, index: usize) Bot {
         return .{
@@ -201,12 +206,21 @@ pub fn ram(b: *Bot, s: *const drone.State, target: Vec3, tick: u32) Output {
 
     if (b.due(tick)) look(b, s, target, false);
 
-    const to = target.sub(s.pos);
-    const dist = to.length();
+    const gap = target.sub(s.pos);
+    const pace = target.sub(b.last).scale(1 / tick_dt);
+    const fresh = b.seen +% 1 == tick and pace.length() < 60;
+    const eta = std.math.clamp(gap.length() / @max(s.speed(), 14), 0, 1.2);
+    const to = if (s.inertia and fresh) gap.add(b.pace.scale(eta)) else gap;
+
+    b.pace = if (fresh) b.pace.add(pace.sub(b.pace).scale(0.2)) else .{};
+    b.last = target;
+    b.seen = tick;
+
+    const dist = gap.length();
     const flat = @max(to.flatLength(), 0.1);
     const reach = 8 + s.vel.flatLength() * 0.7;
     const off = wrapAngle(std.math.atan2(to.x, to.z) - s.yaw);
-    var want_y = target.y;
+    var want_y = s.pos.y + to.y;
     var out: Output = .{};
 
     if (b.ahead < reach and b.ahead + 1 < flat) want_y = @max(want_y, s.pos.y + 6);
@@ -215,8 +229,16 @@ pub fn ram(b: *Bot, s: *const drone.State, target: Vec3, tick: u32) Output {
     out.input.forward = if (@abs(off) < 1.1) 1 else 0.25;
     out.input.climb = std.math.clamp((want_y - s.pos.y) * 0.6, -1, 1);
     out.input.pitch = std.math.clamp((std.math.atan2(to.y, flat) - s.pitch) * 4, -1, 1);
+    if (s.inertia) {
+        const drift = s.vel.dot(s.right()) / @max(s.vel.flatLength(), 4);
+
+        out.input.strafe = std.math.clamp(-drift * 2.2, -1, 1);
+    }
+
     out.input.boost = @abs(off) < 0.3 and b.ahead >= reach and s.energy > 0.2 and dist > 8;
-    out.fire = dist <= ram_trigger;
+    const closing = s.vel.sub(b.pace).dot(gap) > 0;
+
+    out.fire = dist <= ram_contact or (dist <= ram_trigger and !closing);
 
     return out;
 }
@@ -311,5 +333,38 @@ test "a ramming bot closes to trigger range in the open" {
 
     }
 
+    try testing.expect(hit);
+}
+
+test "a ramming bot catches a drone that crosses its path" {
+    terrain.current = .facility;
+
+    const saved = world.pieces;
+
+    world.pieces = &.{};
+    defer world.pieces = saved;
+
+    const y = terrain.height(0, 0) + 14;
+    var target: Vec3 = .{ .x = 25, .y = y, .z = -20 };
+    var s: drone.State = .{};
+
+    drone.reset(&s, .{ .x = -25, .y = y, .z = 0 }, std.math.pi / 2.0);
+    drone.equip(&s, drone.kamikaze);
+
+    var b = Bot.init(0.7, 1);
+    var hit = false;
+    var tick: u32 = 0;
+    const dt: f32 = 1.0 / 60.0;
+
+    while (tick < 8 * 60 and !hit) : (tick += 1) {
+        target.z += 9 * dt;
+
+        const out = ram(&b, &s, target, tick);
+
+        drone.step(&s, out.input, dt);
+        hit = out.fire and target.sub(s.pos).length() <= ram_trigger;
+    }
+
+    try testing.expect(s.inertia);
     try testing.expect(hit);
 }

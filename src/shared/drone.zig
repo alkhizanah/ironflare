@@ -55,6 +55,7 @@ pub const Class = struct {
     damage: f32,
     gap: f32,
     ram: bool = false,
+    grip: f32 = 1,
 };
 
 pub const heavy: u8 = 0;
@@ -65,7 +66,7 @@ pub const class_count = 3;
 pub const classes = [class_count]Class{
     .{ .hull = 140, .shield = 120, .pace = 0.85, .damage = 1.2, .gap = 0.12 },
     .{ .hull = 75, .shield = 80, .pace = 1.18, .damage = 0.8, .gap = 0.075 },
-    .{ .hull = 80, .shield = 60, .pace = 1.12, .damage = 0.7, .gap = 0.11, .ram = true },
+    .{ .hull = 80, .shield = 60, .pace = 1.12, .damage = 0.7, .gap = 0.11, .ram = true, .grip = 1.8 },
 };
 
 pub fn class(code: u8) Class {
@@ -100,6 +101,7 @@ pub const State = struct {
     hull_max: f32 = max_health,
     shield_max: f32 = max_shield,
     pace: f32 = 1,
+    grip: f32 = 1,
     boosting: bool = false,
     destroyed: bool = false,
     inertia: bool = false,
@@ -135,6 +137,8 @@ pub fn equip(s: *State, code: u8) void {
     s.hull_max = c.hull;
     s.shield_max = c.shield;
     s.pace = c.pace;
+    s.grip = c.grip;
+    s.inertia = s.inertia or c.ram;
     s.health = c.hull;
     s.shield = c.shield;
 }
@@ -477,11 +481,11 @@ pub fn step(s: *State, in: Input, dt: f32) void {
 
 fn fly(s: *State, target: Vec3, in: Input, dt: f32) void {
     const held = @min(1, @abs(in.forward) + @abs(in.strafe));
-    const flat_tau = if (in.brake) stop_response else coast_response + (steer_response - coast_response) * held;
+    const flat_tau = if (in.brake) stop_response else (coast_response + (steer_response - coast_response) * held) / s.grip;
     const lift_tau = if (in.brake) stop_response else lift_response;
     const off = target.sub(s.vel);
     var want: Vec3 = .{ .x = off.x / flat_tau, .y = off.y / lift_tau, .z = off.z / flat_tau };
-    const most = if (in.brake) max_stop_push else if (s.boosting) max_boost_push else max_push * @max(1, s.pace);
+    const most = if (in.brake) max_stop_push else if (s.boosting) max_boost_push * s.grip else max_push * @max(1, s.pace) * s.grip;
     const len = want.length();
 
     if (len > most) want = want.scale(most / len);
