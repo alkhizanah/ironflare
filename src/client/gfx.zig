@@ -198,6 +198,18 @@ fn weatherContrast(map: shared.terrain.Map, id: Environment.Id) [2]f32 {
 
 const Daylight = struct { sun: f32 = 1, sky: f32 = 1, ground: f32 = 1, lobe: f32 = 1, sheen: f32 = 1, shade: [3]f32 = .{ 1, 1, 1 } };
 
+const roof_shade: f32 = 0.65;
+
+fn attachSky(sh: rl.Shader) void {
+    lightbake.attach(sh);
+
+    if (sh.id == 0 or std.c.getenv("DF_SKYK") != null) return;
+
+    const look = [4]f32{ roof_shade, 0.35, 0, 1.5 };
+
+    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyLook"), &look, rl.SHADER_UNIFORM_VEC4);
+}
+
 fn middayLight(r: *const Renderer) Daylight {
     if (!world_look or r.environment.id != .midday) return .{};
 
@@ -2547,11 +2559,14 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\    const float held = 1.0;
-    \\    float heldFill = 1.0 + 1.3 * (1.0 - vis * min(4.0 * ndl, 1.0));
+    \\    float heldFill = 1.0 + 1.3 * (1.0 - staticVary(dist));
     \\    amb *= heldFill;
     \\#elif defined(HELD_LOOK)
     \\    float held = max(step(0.5, gunMr), step(0.5, skinned)) * step(dist, 1.6);
-    \\    float heldFill = 1.0 + 1.3 * held * (1.0 - vis * min(4.0 * ndl, 1.0));
+    \\    float facing = mix(1.0, smoothstep(0.0, 0.45, dot(normalize(worldNormal), sunDir)), held);
+    \\    key *= facing;
+    \\    vis *= facing;
+    \\    float heldFill = 1.0 + 1.3 * held * (1.0 - staticVary(dist));
     \\    amb *= heldFill;
     \\#endif
     \\    amb *= bounceOcc;
@@ -2643,6 +2658,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    rough *= 1.0 - damp * mix(0.23,0.41,orm.b);
     \\    rough = mix(rough, mix(0.56, 0.94, terrainEven.w), matteAsphalt);
     \\    float mtl = clamp(orm.b, 0.0, 1.0);
+    \\#ifdef VIEWMODEL_GUN
+    \\    mtl *= mix(0.45, 1.0, smoothstep(0.06, 0.2, alb.g));
+    \\#elif defined(HELD_LOOK)
+    \\    mtl *= 1.0 - 0.55 * held * step(0.5, gunMr) * (1.0 - smoothstep(0.06, 0.2, alb.g));
+    \\#endif
     \\#ifdef TERRAIN_BAKE
     \\    vec3 v = vec3(0.0, 1.0, 0.0);
     \\#else
@@ -2751,10 +2771,10 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#else
     \\        float open = specOcc;
     \\#endif
+    \\#if !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN) || defined(HELD_LOOK)
     \\        open *= heldFill;
     \\#endif
-    \\#if !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
     \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
     \\#endif
     \\        envSpec = reflectedSky(normalize(mix(r, n, a)), rough) * fss * (open * max(lightLook.z, 0.0));
@@ -3551,7 +3571,7 @@ const Scenery = struct {
             if (self.wantsLeaf(i)) {
                 const program = sceneryProgram(leaf_sources[0..leaf_variants], i, assets.mobile, self.mode);
 
-                lightbake.attach(program.shader);
+                attachSky(program.shader);
                 self.leaf_programs[i] = program;
                 self.leaf_locs[i] = locsFor(program.shader);
                 self.leaf_done[i] = true;
@@ -3568,7 +3588,7 @@ const Scenery = struct {
             if (self.wantsProp(i)) {
                 const program = sceneryProgram(prop_sources[0..prop_variants], i, false, self.mode);
 
-                lightbake.attach(program.shader);
+                attachSky(program.shader);
                 self.prop_programs[i] = program;
                 self.prop_locs[i] = locsFor(program.shader);
                 self.prop_done[i] = true;
@@ -4460,7 +4480,7 @@ const ActorProgram = struct {
 
         sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneIndices");
         sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
-        lightbake.attach(sh);
+        attachSky(sh);
 
         const bones = rl.GetShaderLocation(sh, "boneMatrices");
 
@@ -4533,7 +4553,7 @@ const HandProgram = struct {
         const sh = sceneShader(vertex, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(sh, "vertexBoneWeights");
-        lightbake.attach(sh);
+        attachSky(sh);
         const bones = rl.GetShaderLocation(sh, "boneMatrices");
         if (bones < 0 or sh.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] < 0) {
             rl.UnloadShader(sh);
@@ -4562,7 +4582,7 @@ const GunProgram = struct {
         const sh = if (assets.mobile) sceneShader(vertex_sky ++ lit_rigid_vs["#version 330".len..], vertex_sky ++ fragment["#version 330".len..], mode) else sceneShader(lit_rigid_vs, fragment, mode);
         if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
         const locs = locsFor(sh);
-        lightbake.attach(sh);
+        attachSky(sh);
         const mask_unit: c_int = part_slot;
         const glow_unit: c_int = emission_slot;
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "partMask"), &mask_unit, rl.SHADER_UNIFORM_INT);
@@ -5661,6 +5681,15 @@ fn asMat(comptime T: type, m: anytype) T {
     return @as(*const T, @ptrCast(&m)).*;
 }
 
+fn shadeAt(m: rl.Matrix, at: [3]f32) rl.Matrix {
+    return .{
+        .m12 = m.m0 * at[0] + m.m4 * at[1] + m.m8 * at[2] + m.m12,
+        .m13 = m.m1 * at[0] + m.m5 * at[1] + m.m9 * at[2] + m.m13,
+        .m14 = m.m2 * at[0] + m.m6 * at[1] + m.m10 * at[2] + m.m14,
+        .m15 = 1,
+    };
+}
+
 fn flatMatrix(m: rl.Matrix) [16]f32 {
     return .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
 }
@@ -5844,6 +5873,7 @@ pub const Renderer = struct {
     scenery: Scenery,
     other_scenery: ?Scenery = null,
     leaf_bound: [leaf_program_count]?[inst_names.len]f32 = @splat(null),
+    world_params: ?LightingParams = null,
     inst_lighting: ?InstanceLighting = null,
     prop_bound: [prop_program_count]?[inst_names.len]f32 = @splat(null),
     surface: ?Surface = null,
@@ -6036,9 +6066,9 @@ pub const Renderer = struct {
         lit_terrain[open_baked_terrain] = lit_terrain[baked_terrain];
         lit_terrain[open_dry_baked_terrain] = lit_terrain[dry_baked_terrain];
 
-        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| lightbake.attach(sh);
+        inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| attachSky(sh);
 
-        for (lit_terrain[0..terrain_variants.len]) |sh| lightbake.attach(sh);
+        for (lit_terrain[0..terrain_variants.len]) |sh| attachSky(sh);
 
         assets.pace();
 
@@ -7297,7 +7327,9 @@ pub const Renderer = struct {
 
     fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, lighting: *const LightingParams) void {
         rlgl.rlEnableShader(sh.id);
-        if (l.light_vp >= 0) rlgl.rlSetUniformMatrix(l.light_vp, asMat(rlgl.Matrix, r.light_vp));
+        const held = r.world_params != null;
+
+        if (l.light_vp >= 0) rlgl.rlSetUniformMatrix(l.light_vp, asMat(rlgl.Matrix, if (held) shadeAt(r.light_vp, view) else r.light_vp));
         litUniform(l.sun_dir, &sun, rl.SHADER_UNIFORM_VEC3);
         const p = r.environment;
         const response = [4]f32{ p.fill[0], p.fill[1], p.fill[2], p.rain };
@@ -7373,7 +7405,7 @@ pub const Renderer = struct {
 
         litUniform(l.probe_on, &probe_on, rl.SHADER_UNIFORM_FLOAT);
 
-        const dyn = r.dynBias();
+        const dyn = if (held) @as(@TypeOf(r.dynBias()), @splat(0)) else r.dynBias();
 
         if (l.dyn_vp >= 0) rlgl.rlSetUniformMatrix(l.dyn_vp, asMat(rlgl.Matrix, r.dyn_vp));
         litUniform(l.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4);
@@ -7597,7 +7629,7 @@ pub const Renderer = struct {
         const defines = std.fmt.bufPrint(&buf, "{s}#define STATIC_INTERIOR\n", .{flags}) catch unreachable;
         const sh = mapShader(vs, lit_fs_opaque, defines);
         if (sh.id == 0) return;
-        lightbake.attach(sh);
+        attachSky(sh);
         r.static_chunk = .{ .shader = sh, .locs = locsFor(sh), .soft = soft };
     }
 
@@ -7673,7 +7705,7 @@ pub const Renderer = struct {
             const street_vs = "#version 330\n#define FLAT_STRUCTURE" ++ lit_rigid_vs["#version 330".len..];
             const sh = mapShader(street_vs, lit_fs_opaque, street_flags);
             if (sh.id != 0) {
-                lightbake.attach(sh);
+                attachSky(sh);
                 r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .soft = soft };
                 r.loadStaticChunk(street_vs, street_flags, soft);
             }
@@ -7689,7 +7721,7 @@ pub const Renderer = struct {
                 const flags_roadside = std.fmt.bufPrint(&roadside_buf, "{s}#define ROADSIDE\n{s}{s}", .{ fixed, unlit, surface_flags }) catch unreachable;
                 const roadside = mapShader(lit_rigid_vs, lit_fs_opaque, flags_roadside);
                 if (roadside.id != 0) {
-                    lightbake.attach(roadside);
+                    attachSky(roadside);
                     r.roadside = .{ .shader = roadside, .locs = locsFor(roadside), .soft = soft };
                     r.loadStaticChunk(lit_rigid_vs, flags_roadside, soft);
                 }
@@ -7712,7 +7744,7 @@ pub const Renderer = struct {
             if (lightmap != null and !lightmap_ok) rl.UnloadTexture(lightmap.?);
             if (sh.id == 0 and !generate and (assets.mobile or std.c.getenv("DF_LITFILE") != null)) sh = mapShader(lit_rigid_vs, lit_fs_race_surface, fixed);
             if (sh.id != 0) {
-                lightbake.attach(sh);
+                attachSky(sh);
                 if (lightmap_ok) {
                     // The bake uses the selected sky. Evaluate its upward SH
                     // once per map, including toneLinear's dark-surface slope.
@@ -7786,7 +7818,7 @@ pub const Renderer = struct {
         if (sh.id == 0 or sh.id == r.lit_solid.id) return;
         if (r.lit_solid.id != r.solid_generic.id) rl.UnloadShader(r.lit_solid);
 
-        lightbake.attach(sh);
+        attachSky(sh);
         r.lit_solid = sh;
         r.solid_locs = locsFor(sh);
         r.solid_material.shader = sh;
@@ -7806,7 +7838,7 @@ pub const Renderer = struct {
         if (sh.id == 0 or sh.id == r.lit_terrain[k].id) return;
         if (r.lit_terrain[k].id != r.terrain_generic[k].id) rl.UnloadShader(r.lit_terrain[k]);
 
-        lightbake.attach(sh);
+        attachSky(sh);
         r.lit_terrain[k] = sh;
         r.terrain_locs[k] = locsFor(sh);
         r.terrain_material[k].shader = sh;
@@ -8354,7 +8386,7 @@ pub const Renderer = struct {
         const defines = mapDefines(&buf, if (softShadows()) "#define SOFT_STATIC\n" else "") orelse return null;
         const sh = mapShader(lit_rigid_vs, lit_fs_road_bake, defines);
         if (sh.id == 0) return null;
-        lightbake.attach(sh);
+        attachSky(sh);
         r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .baking = true };
         return receiver;
     }
@@ -8745,6 +8777,50 @@ pub const Renderer = struct {
         return true;
     }
 
+    fn balance(r: *const Renderer, key: *[3]f32, irr: *[9][3]f32, sun: f32, sky: f32) void {
+        if (r.environment.id != .midday or sun <= 0) return;
+
+        const lift = @max(1, sun / @max(luminance(key.*), 0.001));
+        const fill = std.math.clamp(sky / @max(luminance(irr[0]), 0.001), 0.6, 1.6);
+
+        for (key) |*v| v.* *= lift;
+        for (irr) |*row| {
+            for (row) |*v| v.* *= fill;
+        }
+    }
+
+    fn luminance(c: [3]f32) f32 {
+        return c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    }
+
+    fn raise(r: *const Renderer, p: *LightingParams, sun: f32, sky: f32) void {
+        var key: [3]f32 = undefined;
+
+        for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * p.look[1], 0), 2.2) * p.pbr[0];
+
+        const before = key[1];
+
+        r.balance(&key, &p.irradiance, sun, sky);
+        p.pbr[0] *= key[1] / @max(before, 0.001);
+        p.irradiance_down = irrDown(p.irradiance);
+    }
+
+    fn heldLight(r: *Renderer, on: bool) void {
+        const lighting = if (r.inst_lighting) |*l| l else return;
+
+        if (on) {
+            r.world_params = lighting.params;
+            r.raise(&lighting.params, 10, 1);
+        } else {
+            lighting.params = r.world_params orelse return;
+            r.world_params = null;
+        }
+
+        if (assets.mobile) return;
+
+        for ([_]rl.Shader{ r.lit, r.lit_open }, [_]Locs{ r.locs, r.open_locs }) |sh, l| r.setLit(sh, l, lighting.view, lighting.sun, lighting.texel, &lighting.params);
+    }
+
     fn actorLight(r: *Renderer, prog: *const ActorProgram) void {
         const params = &r.inst_lighting.?.params;
         var irr = if (r.stage) |s| s.irradiance() else params.irradiance;
@@ -8752,19 +8828,21 @@ pub const Renderer = struct {
         var rim: [3]f32 = undefined;
         const night = r.environment.night > 0;
         const gain: f32 = if (night) 1.1 else 1.03 + 0.19 * r.environment.rain;
-        var form = [4]f32{ 0.35, 1.25, 0.2, if (night) 1.2 else 1.6 };
+        var form = [4]f32{ 0.15, 1.5, 0.2, if (night) 1.2 else 1.6 };
         var side = [3]f32{ r.sun_dir.x, @max(r.sun_dir.y, 0) + 0.8, r.sun_dir.z };
         const length = @sqrt(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
 
         for (&side) |*v| v.* /= length;
+
+        for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * params.look[1], 0), 2.2) * params.pbr[0] * gain;
+
+        if (r.stage == null) r.balance(&key, &irr, 7, 0.75);
 
         for (&irr) |*row| {
             for (row) |*v| v.* *= r.fill_gain;
         }
 
         for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * 0.28;
-
-        for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * params.look[1], 0), 2.2) * params.pbr[0] * gain;
 
         if (r.stage) |s| {
             const dir = [3]f32{ s.dir.x, s.dir.y, s.dir.z };
@@ -9063,7 +9141,7 @@ pub const Renderer = struct {
                 else => if (phonePaint()) carProgram(lit_fs_race_car, wheels, mode) else carProgram(lit_fs_car, wheels, mode),
             };
 
-            lightbake.attach(sh);
+            attachSky(sh);
 
             const mask_unit: c_int = rl.MATERIAL_MAP_METALNESS;
             rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "texture1"), &mask_unit, rl.SHADER_UNIFORM_INT);
@@ -9135,6 +9213,8 @@ pub const Renderer = struct {
 
             for (&lighting.irradiance_down) |*v| v.* *= lift;
         }
+
+        if (combatMap()) r.raise(&lighting, 2.8, 0.9);
 
         r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, &lighting);
 
@@ -9578,6 +9658,7 @@ pub const Renderer = struct {
         }
 
         r.drawing_viewmodel = true;
+        r.heldLight(true);
         if (r.scenery.hands) |*hands| hands.ready = false;
         for (&r.scenery.gun_programs) |*slot| {
             if (slot.*) |*prog| prog.ready = false;
@@ -9590,11 +9671,14 @@ pub const Renderer = struct {
         rlgl.rlSetMatrixProjection(projection);
         glproc.depthRange(0, 1);
         r.drawing_viewmodel = false;
+        r.heldLight(false);
     }
 
     pub fn end(r: *Renderer) void {
         r.drawing_viewmodel = false;
         if (r.phase == .shadow) return;
+
+        r.heldLight(false);
 
         rlgl.rlDrawRenderBatchActive();
         glproc.depthRange(0, 1);
