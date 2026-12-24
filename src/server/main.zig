@@ -8,6 +8,7 @@ const c = std.c;
 const net = shared.net;
 const Map = shared.terrain.Map;
 const map_count = std.enums.values(Map).len;
+const reclaim_s = 60;
 
 extern "c" fn signal(sig: c_int, handler: ?*const anyopaque) ?*const anyopaque;
 extern "c" fn recv(fd: c_int, buf: [*]u8, len: usize, flags: c_int) isize;
@@ -48,6 +49,8 @@ const Route = struct {
     nonce: u32 = 0,
     addr: u32 = 0,
     port: u16 = 0,
+    owner: u32 = 0,
+    held_until: f64 = 0,
 };
 
 const Worker = struct {
@@ -77,7 +80,7 @@ fn reject(addr: Addr, code: u16, reason: net.Reason, nonce: u32) void {
 fn spawnWorker(map: u8) ?Worker {
     var pair: [2]c.fd_t = undefined;
 
-    if (c.socketpair(c.AF.UNIX, c.SOCK.DGRAM, 0, &pair) != 0) return null;
+    if (c.socketpair(c.AF.UNIX, c.SOCK.SEQPACKET, 0, &pair) != 0) return null;
 
     const pid = c.fork();
 
@@ -118,20 +121,39 @@ fn forward(map: u8, addr: Addr, data: []const u8) bool {
     return send(w.fd, &buf, @sizeOf(Addr) + data.len, c.MSG.DONTWAIT) > 0;
 }
 
-fn freeCode() ?u16 {
+fn heldCode(code: usize, t: f64) bool {
+    return routes[code].map == null and t < routes[code].held_until;
+}
+
+fn freeCode(t: f64) ?u16 {
     var tries: u32 = 0;
 
     while (tries < 400) : (tries += 1) {
         const code = prng.random().intRangeAtMost(u16, 100, 999);
 
-        if (routes[code].map == null) return code;
+        if (routes[code].map == null and !heldCode(code, t)) return code;
     }
 
     for (100..1000) |code| {
-        if (routes[code].map == null) return @intCast(code);
+        if (routes[code].map == null and !heldCode(code, t)) return @intCast(code);
     }
 
     return null;
+}
+
+fn pickCode(wanted: u16, account: u32, t: f64) ?u16 {
+    if (account != 0 and wanted < routes.len and heldCode(wanted, t) and routes[wanted].owner == account) return wanted;
+
+    return freeCode(t);
+}
+
+fn holdLostRooms() void {
+    var lost: [routes.len]auth_mod.LostRoom = undefined;
+    const t = now();
+
+    for (accounts.lostRooms(wallTime(), reclaim_s, &lost)) |l| {
+        if (l.code < routes.len) routes[l.code] = .{ .owner = l.account, .held_until = t + @as(f64, @floatFromInt(l.left)) };
+    }
 }
 
 fn wallTime() i64 {
@@ -190,7 +212,7 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
         .profile => return sendProfile(addr, go),
         .buy_skin => return buySkin(addr, go),
         .create => {
-            w.start(.{ .kind = .create });
+            w.start(.{ .kind = .create, .code = go.code });
             w.u8v(go.map);
             w.u32v(go.nonce);
             w.name(go.name);
@@ -260,19 +282,26 @@ fn deliver(addr: Addr, data: []u8) void {
             const map = r.u8v();
             const nonce = r.u32v();
 
+            _ = r.name();
+
+            const account = r.u32v();
+
             if (!r.ok) return;
 
             if (map >= map_count or map == @backingInt(Map.retired_lab)) return reject(addr, 0, .bad_map, nonce);
 
             var code: ?u16 = null;
+            var before: Route = .{};
 
             for (routes, 0..) |route, i| {
                 if (route.map != null and route.nonce == nonce and route.addr == addr.addr and route.port == addr.port) code = @intCast(i);
             }
 
             if (code == null) {
-                code = freeCode() orelse return reject(addr, 0, .busy, nonce);
-                routes[code.?] = .{ .map = map, .nonce = nonce, .addr = addr.addr, .port = addr.port };
+                code = pickCode(h.code, account, now()) orelse return reject(addr, 0, .busy, nonce);
+                before = routes[code.?];
+                routes[code.?] = .{ .map = map, .nonce = nonce, .addr = addr.addr, .port = addr.port, .owner = account };
+                accounts.openRoom(code.?, account);
 
                 var text: [32]u8 = undefined;
 
@@ -282,7 +311,10 @@ fn deliver(addr: Addr, data: []u8) void {
             std.mem.writeInt(u16, data[4..6], code.?, .little);
 
             if (!forward(map, addr, data)) {
-                routes[code.?] = .{};
+                routes[code.?] = before;
+
+                if (before.owner == 0) accounts.closeRoom(code.?);
+
                 reject(addr, 0, .busy, nonce);
             }
         },
@@ -290,7 +322,7 @@ fn deliver(addr: Addr, data: []u8) void {
             if (h.code >= routes.len) return;
 
             const map = routes[h.code].map orelse {
-                if (h.kind == .join or h.kind == .input or h.kind == .race_input) {
+                if (h.kind == .join or h.kind == .input or h.kind == .race_input or h.kind == .drone_input) {
                     const nonce = if (h.kind == .join) blk: {
                         _ = r.name();
 
@@ -321,7 +353,7 @@ fn workerMessage(map: u8) void {
             workers[map] = null;
 
             for (&routes) |*route| {
-                if (route.map == map) route.* = .{};
+                if (route.map == map) route.* = .{ .owner = route.owner, .held_until = now() + reclaim_s };
             }
 
             return;
@@ -349,6 +381,7 @@ fn workerMessage(map: u8) void {
 
             if (code < routes.len and routes[code].map == map) {
                 routes[code] = .{};
+                accounts.closeRoom(code);
                 log("room {d} closed", .{code});
             }
         }
@@ -448,6 +481,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         c._exit(1);
     };
     gate = .{ .auth = accounts };
+    holdLostRooms();
     log("accounts in {s}", .{data_path});
 
     _ = signal(17, @ptrFromInt(1));
@@ -500,4 +534,27 @@ pub fn main(init: std.process.Init.Minimal) void {
             if (f.revents != 0) workerMessage(@intCast(m));
         }
     }
+}
+
+test "a lost room code only goes back to the account that made the room" {
+    routes = @splat(.{});
+    prng = std.Random.DefaultPrng.init(4);
+
+    defer routes = @splat(.{});
+
+    routes[321] = .{ .owner = 7, .held_until = 60 };
+    routes[322] = .{ .map = 0, .owner = 7 };
+
+    try std.testing.expectEqual(@as(?u16, 321), pickCode(321, 7, 10));
+    try std.testing.expect(pickCode(321, 8, 10).? != 321);
+    try std.testing.expect(pickCode(321, 0, 10).? != 321);
+    try std.testing.expect(pickCode(322, 7, 10).? != 322);
+    try std.testing.expect(pickCode(400, 7, 10).? != 400);
+
+    for (routes[100..], 100..) |*route, code| {
+        if (code != 321) route.map = 0;
+    }
+
+    try std.testing.expect(freeCode(10) == null);
+    try std.testing.expectEqual(@as(?u16, 321), freeCode(61));
 }

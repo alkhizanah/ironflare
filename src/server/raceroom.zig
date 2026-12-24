@@ -282,6 +282,14 @@ pub const Room = struct {
         return out;
     }
 
+    fn seated(r: *const Room, addr: Addr, nonce: u32) bool {
+        for (r.seats) |s| {
+            if (s.used and !s.bot and s.nonce == nonce and s.addr.addr == addr.addr and s.addr.port == addr.port) return true;
+        }
+
+        return false;
+    }
+
     pub fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
         for (r.seats, 0..) |s, i| {
             if (s.used and !s.bot and s.nonce == nonce and s.addr.addr == addr.addr and s.addr.port == addr.port) return i;
@@ -299,7 +307,7 @@ pub const Room = struct {
         if (r.humans() >= rr.max_humans) return null;
 
         const slot = r.free() orelse r.worstBot() orelse return null;
-        var seat: Seat = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .name = name, .joined_at = now, .seen_at = now, .input_at = now, .token = r.prng.random().int(u32) | 1, .kind = r.rules.firstKind() };
+        var seat: Seat = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .name = name, .joined_at = now, .seen_at = now, .input_at = now, .token = shared.login.seatToken(), .kind = r.rules.firstKind() };
 
         if (seat.name[0] == 0) seat.name = net.nameOf("player");
 
@@ -384,6 +392,7 @@ pub const Room = struct {
 
         if (s.ghost) {
             s.ghost = false;
+            s.motion = rr.Motion.of(r.cars[slot]);
             r.syncFlags();
             server.log("race room {d}: {s} is back and gets the car", .{ r.code, net.nameSlice(&s.name) });
         }
@@ -529,7 +538,7 @@ pub const Room = struct {
     fn updateGhosts(r: *Room, now: f64) void {
         var changed = false;
 
-        for (&r.seats) |*s| {
+        for (&r.seats, 0..) |*s, i| {
             if (!s.used or s.bot or s.watching) continue;
 
             const silent = r.phase == .running and now - s.seen_at > rr.human_ghost;
@@ -538,6 +547,8 @@ pub const Room = struct {
 
             s.ghost = silent;
             changed = true;
+
+            if (!silent) s.motion = rr.Motion.of(r.cars[i]);
 
             if (silent) server.log("race room {d}: {s} went quiet, a bot drives the car", .{ r.code, net.nameSlice(&s.name) });
         }
@@ -935,9 +946,10 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
                 server.log("race room {d}: {d} laps, {s}, bots {s}", .{ h.code, rules.laps, if (rules.bike) "bikes" else "cars", if (rules.bots) @tagName(rules.level) else "off" });
             }
 
-            if (acct != 0) evict(acct);
-
             const r = rooms[h.code].?;
+
+            if (acct != 0 and !r.seated(addr, nonce)) evict(acct);
+
             const slot = r.join(addr, name, acct, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
 
             joined(addr, r, slot, nonce);
@@ -1350,6 +1362,7 @@ test "a racer who goes quiet becomes a ghost a bot drives and gets the car back 
 
     try std.testing.expect(!r.seats[b].ghost);
     try std.testing.expect(r.state.external[b]);
+    try std.testing.expect(r.carOf(b, now).flags & rr.CarFlag.watching == 0);
 
     while (silent < 3 + rr.human_timeout + 1) : (silent += movement.dt) {
         now += movement.dt;
@@ -1358,6 +1371,74 @@ test "a racer who goes quiet becomes a ghost a bot drives and gets the car back 
     }
 
     try std.testing.expect(r.seats[b].used and r.seats[b].bot);
+}
+
+test "a keepalive hands a held car back where the bot left it" {
+    const r = try testRoom(.{ .laps = 2 });
+
+    defer dropRoom(r);
+
+    var now: f64 = 1;
+    const a = r.join(peer(1), net.nameOf("alpha"), 1, 11, now).?;
+    const b = r.join(peer(2), net.nameOf("bravo"), 2, 12, now).?;
+
+    ready(r, a, rr.InFlag.ready, now);
+    ready(r, b, rr.InFlag.ready, now);
+    runFor(r, rr.countdown_s + 0.2, &now);
+
+    var silent: f32 = 0;
+
+    while (silent < 9) : (silent += movement.dt) {
+        now += movement.dt;
+        r.seats[a].seen_at = now;
+        r.step(now);
+    }
+
+    try std.testing.expect(r.seats[b].ghost);
+
+    r.seats[b].seen_at = now;
+    r.updateGhosts(now);
+
+    const back = r.carOf(b, now);
+
+    try std.testing.expect(!r.seats[b].ghost and !r.seats[b].watching);
+    try std.testing.expectApproxEqAbs(r.cars[b].yaw, back.motion.yaw, 0.001);
+    try std.testing.expectApproxEqAbs(r.cars[b].speed, back.motion.speed, 0.001);
+}
+
+test "a repeated create packet keeps the seat it already gave" {
+    terrain.current = .courtyard;
+    seed_rng = std.Random.DefaultPrng.init(3);
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .create, .code = 77 });
+    w.u8v(0);
+    w.u32v(501);
+    w.name(net.nameOf("alpha"));
+    w.u32v(9);
+    w.u8v((rr.Rules{ .laps = 1 }).encode());
+    w.u8v(0);
+    w.u8v(0);
+
+    onPacket(peer(1), w.bytes(), 1);
+
+    const r = rooms[77].?;
+
+    defer {
+        rooms[77] = null;
+        dropRoom(r);
+    }
+
+    const slot = for (r.seats, 0..) |s, i| {
+        if (s.used and !s.bot) break i;
+    } else return error.TestUnexpectedResult;
+    const token = r.seats[slot].token;
+
+    onPacket(peer(1), w.bytes(), 1.3);
+
+    try std.testing.expectEqual(@as(u8, 1), r.humans());
+    try std.testing.expectEqual(token, r.seats[slot].token);
 }
 
 test "only cars of the room's class are accepted in the lobby" {

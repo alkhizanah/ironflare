@@ -86,7 +86,7 @@ fn seat(udp: c_int, r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, non
 
     const slot = r.match.addHuman(name) orelse return false;
 
-    r.humans[slot] = .{ .addr = addr, .token = prng.random().int(u32) | 1, .nonce = nonce, .acct = acct, .seen = now };
+    r.humans[slot] = .{ .addr = addr, .token = shared.login.seatToken(), .nonce = nonce, .acct = acct, .seen = now };
     joined(udp, addr, r, slot, nonce);
     server.log("drone room {d}: {s} joined slot {d}", .{ r.code, net.nameSlice(&name), slot });
 
@@ -116,16 +116,28 @@ pub fn join(udp: c_int, code: u16, addr: Addr, name: [net.name_len]u8, acct: u32
     return seat(udp, r, addr, name, acct, nonce, now);
 }
 
-pub fn input(code: u16, token: u32, addr: Addr, rd: *net.Reader, now: f64) void {
-    const r = rooms[code] orelse return;
-    const slot = r.find(token) orelse return;
+pub fn keep(code: u16, token: u32, addr: Addr, now: f64) bool {
+    const r = rooms[code] orelse return false;
+    const slot = r.find(token) orelse return false;
+
+    r.humans[slot].?.addr = addr;
+    r.humans[slot].?.seen = now;
+
+    return true;
+}
+
+pub fn input(code: u16, token: u32, addr: Addr, rd: *net.Reader, now: f64) bool {
+    const r = rooms[code] orelse return false;
+    const slot = r.find(token) orelse return false;
     const in = dr.Input.read(rd);
 
-    if (!rd.ok) return;
+    if (!rd.ok) return true;
 
     r.humans[slot].?.addr = addr;
     r.humans[slot].?.seen = now;
     r.match.input(slot, in);
+
+    return true;
 }
 
 pub fn leave(code: u16, token: u32) void {

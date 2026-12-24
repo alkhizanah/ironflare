@@ -50,6 +50,18 @@ pub fn randomBytes(buf: []u8) void {
     io().randomSecure(buf) catch io().random(buf);
 }
 
+pub fn seatToken() u32 {
+    var bytes: [4]u8 = undefined;
+
+    while (true) {
+        randomBytes(&bytes);
+
+        const token = std.mem.readInt(u32, &bytes, .little);
+
+        if (token != 0) return token;
+    }
+}
+
 pub fn newKeyPair() X25519.KeyPair {
     var seed: [X25519.seed_length]u8 = undefined;
 
@@ -210,6 +222,17 @@ test "handshake round trip" {
     try std.testing.expectEqual(@as(u8, 15), got.minutes);
     try std.testing.expectEqual(Intent.join, got.intent);
     try std.testing.expectEqual(Environment.galaxy, got.environment);
+}
+
+test "seat tokens are never zero and do not repeat" {
+    var seen: [256]u32 = undefined;
+
+    for (&seen, 0..) |*token, i| {
+        token.* = seatToken();
+
+        try std.testing.expect(token.* != 0);
+        try std.testing.expect(std.mem.indexOfScalar(u32, seen[0..i], token.*) == null);
+    }
 }
 
 test "tamper and wrong binding fail" {

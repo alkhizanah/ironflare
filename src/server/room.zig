@@ -778,7 +778,7 @@ const Room = struct {
             slot = r.free() orelse return null;
         }
 
-        var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .joined_at = now, .seen_at = now, .input_at = now, .name = name, .token = r.prng.random().int(u32) | 1 };
+        var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .joined_at = now, .seen_at = now, .input_at = now, .name = name, .token = shared.login.seatToken() };
 
         if (e.name[0] == 0) e.name = net.nameOf("Player");
 
@@ -1402,6 +1402,12 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             joined(addr, r, slot, nonce);
         },
         .input => {
+            if (droneroom.has(h.code)) {
+                if (!droneroom.keep(h.code, h.token, addr, now)) refuse(addr, h.code, .no_room, 0);
+
+                return;
+            }
+
             const r = rooms[h.code] orelse return refuse(addr, h.code, .no_room, 0);
             const slot = findByToken(r, h.token) orelse return refuse(addr, h.code, .no_room, 0);
             const in = net.Input.read(&rd);
@@ -1410,7 +1416,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 
             r.onInput(slot, addr, in, now);
         },
-        .drone_input => droneroom.input(h.code, h.token, addr, &rd, now),
+        .drone_input => if (!droneroom.input(h.code, h.token, addr, &rd, now)) refuse(addr, h.code, .no_room, 0),
         .leave => {
             if (droneroom.has(h.code)) return droneroom.leave(h.code, h.token);
 

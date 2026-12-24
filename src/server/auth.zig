@@ -64,6 +64,10 @@ const schema =
     \\ level_points INTEGER NOT NULL,
     \\ coins INTEGER NOT NULL DEFAULT 0,
     \\ skins INTEGER NOT NULL DEFAULT 0);
+    \\CREATE TABLE IF NOT EXISTS rooms(
+    \\ code INTEGER PRIMARY KEY,
+    \\ account INTEGER NOT NULL,
+    \\ lost INTEGER NOT NULL DEFAULT 0);
 ;
 
 const schema_version = 2;
@@ -93,6 +97,12 @@ const migrate_names = "UPDATE accounts SET name = lower(name) WHERE name <> lowe
 pub const Account = struct {
     id: u32,
     name: [net.name_len]u8,
+};
+
+pub const LostRoom = struct {
+    code: u16,
+    account: u32,
+    left: i64,
 };
 
 pub const Outcome = union(enum) {
@@ -228,6 +238,11 @@ pub const Auth = struct {
     wallet_init: *Stmt,
     wallet_credit: *Stmt,
     wallet_buy: *Stmt,
+    room_open: *Stmt,
+    room_close: *Stmt,
+    room_lose: *Stmt,
+    room_prune: *Stmt,
+    room_list: *Stmt,
     ranks: [sort_count]Ranking,
     cache: [sort_count]Cached = @splat(.{}),
 
@@ -265,6 +280,11 @@ pub const Auth = struct {
             .wallet_init = try prepare(h, "INSERT OR IGNORE INTO wallet(account, level_points) VALUES(?1, ?2)"),
             .wallet_credit = try prepare(h, "UPDATE wallet SET coins = MIN(4294967295, coins + ?2), level_points = MIN(?4, level_points + ?3) WHERE account = ?1"),
             .wallet_buy = try prepare(h, "UPDATE wallet SET coins = coins - ?2, skins = skins | ?3 WHERE account = ?1 AND coins >= ?2 AND (skins & ?3) = 0"),
+            .room_open = try prepare(h, "INSERT INTO rooms(code, account) VALUES(?1, ?2) ON CONFLICT(code) DO UPDATE SET account = ?2, lost = 0"),
+            .room_close = try prepare(h, "DELETE FROM rooms WHERE code = ?1"),
+            .room_lose = try prepare(h, "UPDATE rooms SET lost = ?1 WHERE lost = 0 OR lost > ?1"),
+            .room_prune = try prepare(h, "DELETE FROM rooms WHERE lost <= ?1"),
+            .room_list = try prepare(h, "SELECT code, account, lost FROM rooms"),
             .ranks = undefined,
         };
 
@@ -283,6 +303,11 @@ pub const Auth = struct {
         _ = sqlite3_finalize(a.wallet_init);
         _ = sqlite3_finalize(a.wallet_credit);
         _ = sqlite3_finalize(a.wallet_buy);
+        _ = sqlite3_finalize(a.room_open);
+        _ = sqlite3_finalize(a.room_close);
+        _ = sqlite3_finalize(a.room_lose);
+        _ = sqlite3_finalize(a.room_prune);
+        _ = sqlite3_finalize(a.room_list);
         for (&a.ranks) |*r| r.finalize();
         _ = sqlite3_close(a.db);
         std.heap.c_allocator.destroy(a);
@@ -352,6 +377,44 @@ pub const Auth = struct {
         if (rc != done) return a.failed(ip, name, now);
 
         return .{ .ok = .{ .id = @intCast(sqlite3_last_insert_rowid(a.db)), .name = lowered } };
+    }
+
+    fn runRoom(stmt: *Stmt, values: []const i64) void {
+        _ = sqlite3_reset(stmt);
+
+        for (values, 1..) |v, i| _ = sqlite3_bind_int64(stmt, @intCast(i), v);
+
+        _ = stepRetry(stmt);
+        _ = sqlite3_reset(stmt);
+    }
+
+    pub fn openRoom(a: *Auth, code: u16, account: u32) void {
+        runRoom(a.room_open, &.{ code, account });
+    }
+
+    pub fn closeRoom(a: *Auth, code: u16) void {
+        runRoom(a.room_close, &.{code});
+    }
+
+    pub fn lostRooms(a: *Auth, wall: i64, keep: i64, out: []LostRoom) []LostRoom {
+        runRoom(a.room_lose, &.{wall});
+        runRoom(a.room_prune, &.{wall - keep});
+
+        var n: usize = 0;
+
+        _ = sqlite3_reset(a.room_list);
+
+        defer _ = sqlite3_reset(a.room_list);
+
+        while (n < out.len and stepRetry(a.room_list) == row) : (n += 1) {
+            out[n] = .{
+                .code = @intCast(std.math.clamp(sqlite3_column_int64(a.room_list, 0), 0, 65535)),
+                .account = profile.clamp32(sqlite3_column_int64(a.room_list, 1)),
+                .left = keep - (wall - sqlite3_column_int64(a.room_list, 2)),
+            };
+        }
+
+        return out[0..n];
     }
 
     pub fn noteLogin(a: *Auth, id: u32, wall: i64) void {
@@ -694,10 +757,27 @@ pub fn benchHash() void {
     _ = std.c.write(1, line.ptr, line.len);
 }
 
-const test_path = "/tmp/df-auth-test.db";
+pub fn testFile(buf: *[64]u8, tag: []const u8) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "/tmp/df-{s}-{d}.db", .{ tag, std.c.getpid() }, 0) catch unreachable;
+}
+
+pub fn wipeFile(path: [:0]const u8) void {
+    for ([_][]const u8{ "", "-wal", "-shm" }) |suffix| {
+        var buf: [72]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ path, suffix }, 0) catch unreachable;
+
+        _ = std.c.unlink(file);
+    }
+}
+
+var test_name: [64]u8 = undefined;
+
+fn testPath() [:0]const u8 {
+    return testFile(&test_name, "auth");
+}
 
 fn wipeTest() void {
-    inline for (.{ "", "-wal", "-shm" }) |suffix| _ = std.c.unlink(test_path ++ suffix);
+    wipeFile(testPath());
 }
 
 test "create, login, wrong password, case insensitive, persistence, rate limit" {
@@ -705,7 +785,7 @@ test "create, login, wrong password, case insensitive, persistence, rate limit" 
 
     defer wipeTest();
 
-    var a = try Auth.open(test_path);
+    var a = try Auth.open(testPath());
     const ip: u32 = 0x0100007f;
 
     const created = a.attempt(ip, "Rex", "hunter22", 1, 1000);
@@ -748,7 +828,7 @@ test "create, login, wrong password, case insensitive, persistence, rate limit" 
 
     a.close();
 
-    var b = try Auth.open(test_path);
+    var b = try Auth.open(testPath());
 
     defer b.close();
 
@@ -771,22 +851,57 @@ test "create, login, wrong password, case insensitive, persistence, rate limit" 
     try std.testing.expect(later == .ok);
 }
 
+test "a room code survives a restart for its creator and is forgotten after a minute" {
+    wipeTest();
+
+    defer wipeTest();
+
+    var out: [8]LostRoom = undefined;
+    var a = try Auth.open(testPath());
+
+    a.openRoom(321, 7);
+    a.openRoom(500, 8);
+    a.closeRoom(500);
+    a.close();
+
+    a = try Auth.open(testPath());
+
+    const back = a.lostRooms(1000, 60, &out);
+
+    try std.testing.expectEqual(@as(usize, 1), back.len);
+    try std.testing.expectEqual(LostRoom{ .code = 321, .account = 7, .left = 60 }, back[0]);
+
+    a.close();
+
+    a = try Auth.open(testPath());
+
+    defer a.close();
+
+    try std.testing.expectEqual(@as(i64, 40), a.lostRooms(1020, 60, &out)[0].left);
+
+    a.openRoom(321, 9);
+
+    try std.testing.expectEqual(LostRoom{ .code = 321, .account = 9, .left = 60 }, a.lostRooms(5000, 60, &out)[0]);
+    try std.testing.expectEqual(@as(usize, 0), a.lostRooms(5060, 60, &out).len);
+}
+
 test "backup copy opens" {
     wipeTest();
 
     defer wipeTest();
 
-    const copy = "/tmp/df-auth-copy.db";
+    var copy_name: [64]u8 = undefined;
+    const copy = testFile(&copy_name, "copy");
 
-    _ = std.c.unlink(copy);
+    wipeFile(copy);
 
-    defer _ = std.c.unlink(copy);
+    defer wipeFile(copy);
 
-    var a = try Auth.open(test_path);
+    var a = try Auth.open(testPath());
 
     try std.testing.expect(a.attempt(1, "Zed", "hunter22", 0, 1) == .ok);
 
-    try std.testing.expect(backup(test_path, copy));
+    try std.testing.expect(backup(testPath(), copy));
 
     a.close();
 
@@ -802,7 +917,7 @@ test "ip lock covers other names" {
 
     defer wipeTest();
 
-    var a = try Auth.open(test_path);
+    var a = try Auth.open(testPath());
 
     defer a.close();
 
@@ -860,7 +975,7 @@ test "migrates a version 1 database" {
 
     var raw: ?*Db = null;
 
-    try std.testing.expect(sqlite3_open_v2(test_path, &raw, open_rw_create, null) == ok);
+    try std.testing.expect(sqlite3_open_v2(testPath().ptr, &raw, open_rw_create, null) == ok);
     const v1 = schema ++
         \\PRAGMA user_version=1;
         \\INSERT INTO accounts(name, pass_hash, created, last_seen) VALUES('Old', 'x', 500, 600), ('New', 'y', 700, 700);
@@ -871,7 +986,7 @@ test "migrates a version 1 database" {
 
     _ = sqlite3_close(raw.?);
 
-    var a = try Auth.open(test_path);
+    var a = try Auth.open(testPath());
 
     try std.testing.expectEqual(@as(i64, schema_version), try userVersion(a.db));
 
@@ -900,7 +1015,7 @@ test "migrates a version 1 database" {
 
     a.close();
 
-    var b = try Auth.open(test_path);
+    var b = try Auth.open(testPath());
 
     defer b.close();
 
@@ -913,7 +1028,7 @@ test "leaderboard ranks per sort, ties, kd floor and players outside the top" {
 
     defer wipeTest();
 
-    var a = try Auth.open(test_path);
+    var a = try Auth.open(testPath());
 
     defer a.close();
 

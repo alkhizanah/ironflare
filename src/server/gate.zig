@@ -7,7 +7,8 @@ const net = shared.net;
 
 const challenged_ttl: f64 = 30;
 const settled_ttl: f64 = 60;
-const per_ip = 8;
+const per_ip = 32;
+const pending_max = 512;
 
 const State = enum { free, challenged, accepted, refused };
 
@@ -48,7 +49,7 @@ const Pending = struct {
 
 pub const Gate = struct {
     auth: *auth.Auth,
-    pending: [128]Pending = @splat(.{}),
+    pending: [pending_max]Pending = @splat(.{}),
 
     fn find(g: *Gate, ip: u32, port: u16, nonce: u32, now: f64) ?*Pending {
         for (&g.pending) |*p| {
@@ -190,10 +191,14 @@ pub const Gate = struct {
     }
 };
 
-const test_path = "/tmp/df-gate-test.db";
+var test_name: [64]u8 = undefined;
+
+fn testPath() [:0]const u8 {
+    return auth.testFile(&test_name, "gate");
+}
 
 fn wipeTest() void {
-    inline for (.{ "", "-wal", "-shm" }) |suffix| _ = std.c.unlink(test_path ++ suffix);
+    auth.wipeFile(testPath());
 }
 
 const Client = struct {
@@ -250,7 +255,7 @@ test "the bot choice is an optional trailing byte of the login packet" {
 
     defer wipeTest();
 
-    var a = try auth.Auth.open(test_path);
+    var a = try auth.Auth.open(testPath());
 
     defer a.close();
 
@@ -311,7 +316,7 @@ test "full handshake: create, login, wrong password, bad name, restart" {
     defer wipeTest();
 
     const ip: u32 = 0x0100007f;
-    var a = try auth.Auth.open(test_path);
+    var a = try auth.Auth.open(testPath());
     var g: Gate = .{ .auth = a };
 
     const first = try run(&g, ip, 1000, "Rex", "hunter22", 1);
@@ -331,7 +336,7 @@ test "full handshake: create, login, wrong password, bad name, restart" {
 
     a.close();
 
-    a = try auth.Auth.open(test_path);
+    a = try auth.Auth.open(testPath());
     g = .{ .auth = a };
 
     defer a.close();
@@ -355,7 +360,7 @@ test "wrong password reply carries bad_login and replay is cached" {
 
     defer wipeTest();
 
-    var a = try auth.Auth.open(test_path);
+    var a = try auth.Auth.open(testPath());
 
     defer a.close();
 
@@ -391,4 +396,34 @@ test "wrong password reply carries bad_login and replay is cached" {
     _ = lr.header().?;
 
     try std.testing.expect(g.login_(ip, 77, &lr, 6, 1, &out) == .reply);
+}
+
+test "friends behind one address all get an answer and a flood does not" {
+    wipeTest();
+
+    defer wipeTest();
+
+    var a = try auth.Auth.open(testPath());
+
+    defer a.close();
+
+    var g: Gate = .{ .auth = a };
+    const kp = login.newKeyPair();
+    const home: u32 = 0x0100007f;
+    var answered: usize = 0;
+
+    for (0..per_ip * 3) |i| {
+        const c: Client = .{ .kp = kp, .nonce = @intCast(i + 1), .name = net.nameOf("Rex") };
+        var pkt = c.helloPacket();
+        var r: net.Reader = .{ .data = pkt.bytes() };
+        var out: net.Writer = .{};
+
+        _ = r.header().?;
+
+        if (g.hello(home, @intCast(1000 + i), &r, 1, &out) == .reply) answered += 1;
+    }
+
+    try std.testing.expectEqual(@as(usize, per_ip), answered);
+    try std.testing.expect((try run(&g, home + 1, 9000, "Amy", "hunter22", 1)) == .go);
+    try std.testing.expect((try run(&g, home, 9001, "Zed", "hunter22", 2 + challenged_ttl)) == .go);
 }
