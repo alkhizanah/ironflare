@@ -179,7 +179,7 @@ pub fn load() void {
 
         if (registry.current()) |d| {
             if (d.route) |r| {
-                if (terrain.current == .desert_race) frontier(r) else camps(r);
+                if (terrain.current == .desert_race) frontier(r);
             }
         }
     }
@@ -332,14 +332,6 @@ fn lampSide(route: *const api.Route, i: usize, side: f32) f32 {
     }
 
     return side;
-}
-
-fn camps(route: *const api.Route) void {
-    for (registry.forest_race.dress.huts) |hut| {
-        const f = Frame.of(route, @as(usize, @intFromFloat(@round(hut.at / route.spacing))));
-
-        f.slab(hut.side * (f.half + hut.gap), 0, 2.3 * hut.size, 3.3 * hut.size, 3.2 * hut.size);
-    }
 }
 
 fn fence(a: Vec3, b: Vec3) void {

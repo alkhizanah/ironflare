@@ -18,6 +18,8 @@ HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
 VERSION = 1
 SAME_BAKE = {
+    "415d008f326c0a796fc267fb667ca78d2ca5bc883f1b170c9aa0c5ff43d15aa3":
+        "fb5ab20564fa1a775b06d5c566c7253b24c5ccc2960e5525cfe86ff8d18f6323",
     "acd1ca3b61996af4a0309f51521c7b04c23e1c065cb3d3d8a51fd7be619b1555":
         "4a7e064a224c3f398bd859b3a691805287c7e3811a4f68168436ebbb34904219",
     "e0e69ccb81d5ebfd0b04c0e5ad86930e7a00298f41686e6e19c9f7b5108fc55d":

@@ -11,10 +11,6 @@ const dress = shared.maps.forest_race.dress;
 
 const rock_layer: u8 = 24;
 const timber_layer: u8 = 11;
-const canvas_layer: u8 = 23;
-const plank_layer: u8 = 17;
-const sheet_layer: u8 = 19;
-const glass_layer: u8 = 15;
 const up: Vec3 = .{ .y = 1 };
 const sunward: Vec3 = .{ .x = 0.27, .y = 0.60, .z = 0.75 };
 
@@ -282,195 +278,6 @@ fn fence(b: *Builder, route: *const Route, index: usize, side: f32, gap: f32) vo
     }
 }
 
-fn board(b: *Builder, from: Vec3, to: Vec3, foot: f32, head: f32, low: [3]f32, high: [3]f32, facing: Vec3) void {
-    const a = vec(from.x, from.y + foot, from.z);
-    const c = vec(to.x, to.y + foot, to.z);
-    const d = vec(to.x, to.y + head, to.z);
-    const e = vec(from.x, from.y + head, from.z);
-
-    b.flatBlend(.{ a, c, d }, .{ rgb(low, 1), rgb(low, 1), rgb(high, 1) }, facing);
-    b.flatBlend(.{ a, d, e }, .{ rgb(low, 1), rgb(high, 1), rgb(high, 1) }, facing);
-}
-
-fn picket(b: *Builder, route: *const Route, index: usize, side: f32, gap: f32) void {
-    const here = Spot.of(route, index, side, gap);
-    const next = Spot.of(route, index + 2, side, gap);
-
-    if (!clear(here.at, 3.4, 0.74) or !clear(next.at, 3.4, 0.74)) return;
-
-    const slats = 11;
-    const run = next.at.sub(here.at);
-    const front = here.out.neg();
-    const step = vec(run.x, 0, run.z).normalize();
-    const shade: [3]f32 = .{ 39, 30, 21 };
-
-    b.style = .{ .layer = timber_layer };
-
-    for ([_]f32{ 0.34, 0.86 }) |lift| {
-        const inward = here.out.scale(0.03);
-
-        board(b, here.at.add(inward), next.at.add(inward), lift, lift + 0.11, .{ 52, 37, 24 }, .{ 70, 50, 32 }, front);
-    }
-
-    for (0..slats) |k| {
-        const s = @as(f32, @floatFromInt(k)) / slats;
-        const draw = t.fbm(here.at.x * 1.3 + s * 23.7, here.at.z * 1.7 - s * 11.3) - 0.47;
-        const thick: f32 = if (k == 0) 0.115 else 0.085;
-        const tall: f32 = (if (k == 0) @as(f32, 1.36) else 1.22) + draw * 0.12;
-        const foot = here.at.add(run.scale(s));
-        const a = foot.sub(step.scale(thick));
-        const c = foot.add(step.scale(thick));
-        const tone = 1 + draw * 1.1;
-        const light: [3]f32 = .{ 84 * tone, 69 * tone, 51 * tone };
-
-        board(b, a, c, 0.02, tall - 0.12, shade, light, front);
-        b.flatBlend(.{ a.add(.{ .y = tall - 0.12 }), c.add(.{ .y = tall - 0.12 }), foot.add(.{ .y = tall + 0.03 }) }, .{ rgb(light, 1), rgb(light, 1), rgb(light, 1.2) }, front);
-
-        if (k % 2 == 0) board(b, a, a.add(here.out.scale(0.07)), 0.02, tall - 0.12, .{ 30, 21, 14 }, .{ 58 * tone, 44 * tone, 29 * tone }, step.neg());
-    }
-}
-
-const Plan = struct {
-    centre: Vec3,
-    long: Vec3,
-    front: Vec3,
-
-    fn point(p: Plan, along: f32, toward: f32, y: f32) Vec3 {
-        const q = p.centre.add(p.long.scale(along)).add(p.front.scale(toward));
-
-        return vec(q.x, p.centre.y + y, q.z);
-    }
-};
-
-fn pane(b: *Builder, origin: Vec3, across: Vec3, facing: Vec3, wide: f32, tall: f32, door: bool) void {
-    const half = across.scale(wide / 2);
-    const trim = across.scale(wide / 2 + 0.09);
-    const rim = origin.add(facing.scale(0.03));
-    const face = origin.add(facing.scale(0.05));
-
-    b.style = .{ .layer = plank_layer };
-    board(b, rim.sub(trim), rim.add(trim), -0.09, tall + 0.10, .{ 62, 44, 28 }, .{ 86, 62, 40 }, facing);
-
-    if (door) {
-        board(b, face.sub(half), face.add(half), 0, tall, .{ 48, 34, 23 }, .{ 78, 56, 37 }, facing);
-
-        return;
-    }
-
-    b.style = .{ .layer = glass_layer };
-    board(b, face.sub(half), face.add(half), 0, tall, .{ 24, 27, 28 }, .{ 78, 92, 98 }, facing);
-
-    const bar = across.scale(0.03);
-
-    b.style = .{ .layer = plank_layer };
-    board(b, face.add(facing.scale(0.02)).sub(bar), face.add(facing.scale(0.02)).add(bar), 0, tall, .{ 72, 52, 33 }, .{ 96, 70, 45 }, facing);
-}
-
-fn plan(route: *const Route, hut: dress.Hut) ?struct { Plan, f32 } {
-    const index: usize = @intFromFloat(@round(hut.at / route.spacing));
-    const s = Spot.of(route, index % route.samples.len, hut.side, hut.gap);
-    const c = @cos(hut.turn);
-    const k = @sin(hut.turn);
-    const long = s.along.scale(c).add(s.out.scale(k));
-    var p: Plan = .{ .centre = s.at, .long = long, .front = s.out.neg().scale(c).add(s.along.scale(k)) };
-    var low = s.at.y;
-    var high = s.at.y;
-
-    for ([_][2]f32{ .{ -3.3, -2.2 }, .{ 3.3, -2.2 }, .{ 3.3, 2.2 }, .{ -3.3, 2.2 } }) |corner| {
-        const q = p.point(corner[0] * hut.size, corner[1] * hut.size, 0);
-        const h = t.height(q.x, q.z);
-
-        low = @min(low, h);
-        high = @max(high, h);
-    }
-
-    if (high - low > 2.2) return null;
-
-    p.centre.y = std.math.lerp(low, high, 0.7) + 0.06;
-
-    return .{ p, low - p.centre.y - 0.2 };
-}
-
-fn cabin(b: *Builder, route: *const Route, hut: dress.Hut) void {
-    const p, const base = plan(route, hut) orelse return;
-    const x = 3.2 * hut.size;
-    const z = 2.1 * hut.size;
-    const eave = 2.35 * hut.size;
-    const ridge = eave + 1.45 * hut.size;
-    const tone = 1 + (t.fbm(p.centre.x * 0.9, p.centre.z * 0.9) - 0.47) * 0.7;
-    const low: [3]f32 = .{ 60 * tone, 50 * tone, 36 * tone };
-    const high: [3]f32 = .{ 116 * tone, 97 * tone, 66 * tone };
-
-    b.style = .{ .layer = plank_layer };
-
-    for ([_][2][2]f32{ .{ .{ -x, z }, .{ x, z } }, .{ .{ x, z }, .{ x, -z } }, .{ .{ -x, -z }, .{ -x, z } } }, [_]Vec3{ p.front, p.long, p.long.neg() }) |run, facing| board(b, p.point(run[0][0], run[0][1], 0), p.point(run[1][0], run[1][1], 0), base, eave, low, high, facing);
-
-    for ([_]f32{ -1, 1 }) |end| b.flatBlend(.{ p.point(end * x, -z, eave), p.point(end * x, z, eave), p.point(end * x, 0, ridge) }, .{ rgb(high, 1), rgb(high, 1), rgb(high, 0.82) }, p.long.scale(end));
-
-    const lap = 0.42 * hut.size;
-    const drop = lap * (ridge - eave) / z;
-    const far = x + 0.38;
-    const sheet: [3]f32 = .{ 104 * tone, 89 * tone, 65 * tone };
-
-    for ([_]f32{ 1, -1 }) |half| {
-        const facing = p.front.scale(half * (ridge - eave)).add(up.scale(z)).normalize();
-        const a = p.point(-far, half * (z + lap), eave - drop + 0.08);
-        const c = p.point(far, half * (z + lap), eave - drop + 0.08);
-        const d = p.point(far, 0, ridge + 0.08);
-        const e = p.point(-far, 0, ridge + 0.08);
-
-        b.style = .{ .layer = sheet_layer };
-        b.flatBlend(.{ a, c, d }, .{ rgb(sheet, 0.82), rgb(sheet, 0.82), rgb(sheet, 1.12) }, facing);
-        b.flatBlend(.{ a, d, e }, .{ rgb(sheet, 0.82), rgb(sheet, 1.12), rgb(sheet, 1.12) }, facing);
-        b.style = .{ .layer = timber_layer };
-
-        for ([_]f32{ -1, 1 }) |end| {
-            const lower = p.point(end * far, half * (z + lap), eave - drop + 0.10);
-            const upper = p.point(end * far, 0, ridge + 0.10);
-
-            board(b, lower, upper, -0.17, 0, .{ 60, 42, 26 }, .{ 88, 63, 39 }, p.long.scale(end));
-        }
-
-        board(b, a, c, -0.15, 0.02, .{ 60, 42, 26 }, .{ 92, 66, 41 }, p.front.scale(half));
-    }
-
-    pane(b, p.point(-x * 0.55, z, 0.95 * hut.size), p.long, p.front, 1.05 * hut.size, 0.95 * hut.size, false);
-    pane(b, p.point(x * 0.62, z, 0.95 * hut.size), p.long, p.front, 1.05 * hut.size, 0.95 * hut.size, false);
-    pane(b, p.point(x * 0.08, z, 0.05), p.long, p.front, 0.95 * hut.size, 1.9 * hut.size, true);
-    pane(b, p.point(-x, 0, 0.95 * hut.size), p.front, p.long.neg(), 1.0 * hut.size, 0.95 * hut.size, false);
-}
-
-fn tent(b: *Builder, route: *const Route, hut: dress.Hut) void {
-    const p, const base = plan(route, hut) orelse return;
-    const x = 2.7 * hut.size;
-    const z = 1.9 * hut.size;
-    const skirt = 0.7 * hut.size;
-    const ridge = 2.35 * hut.size;
-    const cloth: [3]f32 = .{ 122, 112, 88 };
-
-    b.style = .{ .layer = canvas_layer };
-
-    for ([_]f32{ 1, -1 }) |half| {
-        const facing = p.front.scale(half * (ridge - skirt)).add(up.scale(z)).normalize();
-        const a = p.point(-x, half * z, skirt);
-        const c = p.point(x, half * z, skirt);
-        const d = p.point(x, 0, ridge);
-        const middle = p.point(0, 0, ridge - 0.12);
-        const e = p.point(-x, 0, ridge);
-
-        b.flatBlend(.{ a, c, middle }, .{ rgb(cloth, 0.78), rgb(cloth, 0.78), rgb(cloth, 1.08) }, facing);
-        b.flatBlend(.{ a, middle, e }, .{ rgb(cloth, 0.78), rgb(cloth, 1.08), rgb(cloth, 1.16) }, facing);
-        b.flatBlend(.{ c, d, middle }, .{ rgb(cloth, 0.78), rgb(cloth, 1.16), rgb(cloth, 1.08) }, facing);
-        board(b, p.point(-x, half * z, 0), p.point(x, half * z, 0), base, skirt, .{ 56, 52, 40 }, .{ 92, 85, 66 }, p.front.scale(half));
-    }
-
-    const back = p.long.neg();
-
-    board(b, p.point(-x, -z, 0), p.point(-x, z, 0), base, skirt, .{ 58, 53, 41 }, .{ 94, 87, 67 }, back);
-    b.flatBlend(.{ p.point(-x, -z, skirt), p.point(-x, z, skirt), p.point(-x, 0, ridge) }, .{ rgb(cloth, 0.8), rgb(cloth, 0.8), rgb(cloth, 1) }, back);
-    b.flatBlend(.{ p.point(-x - 0.03, -0.62 * hut.size, base), p.point(-x - 0.03, 0.62 * hut.size, base), p.point(-x - 0.03, 0, ridge - 0.42) }, .{ .{ 20, 18, 14 }, .{ 20, 18, 14 }, .{ 40, 36, 28 } }, back);
-}
-
 fn cluster(b: *Builder, s: Spot, roll: *Roll) void {
     const size = roll.range(0.80, 1.30) + 1.0 * std.math.pow(f32, roll.next(), 3);
 
@@ -515,11 +322,10 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
         for ([_]f32{ 1, -1 }) |side| {
             const kind = dress.roadside(at, side) orelse continue;
 
-            if (paddock and kind != .picket and (side > 0 or i < 12 or kind != .rubble)) continue;
+            if (paddock and (side > 0 or i < 12 or kind != .rubble)) continue;
 
             switch (kind) {
                 .fence => if (i % 2 == 0) fence(b, route, i, side, 2.6),
-                .picket => if (i % 2 == 0) picket(b, route, i, side, 2.6),
                 .woodpile => {
                     const s = Spot.of(route, i, side, 4.6);
 
@@ -534,14 +340,6 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
                 },
             }
         }
-    }
-
-    for (dress.huts) |hut| {
-        const spot = samples[@as(usize, @intFromFloat(@round(hut.at / route.spacing))) % samples.len];
-
-        if (spot.x < x0 or spot.x >= x1 or spot.z < z0 or spot.z >= z1) continue;
-
-        if (hut.tent) tent(b, route, hut) else cabin(b, route, hut);
     }
 
     b.style = .{};

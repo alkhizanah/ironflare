@@ -22,11 +22,11 @@ const Mood = enum { woods, pass, shore, camp, bare };
 const Stretch = struct { to: f32, left: Mood, right: Mood, wall: i8 = 0 };
 
 const lap = [_]Stretch{
-    .{ .to = 60, .left = .camp, .right = .woods },
-    .{ .to = 205, .left = .camp, .right = .camp },
+    .{ .to = 60, .left = .woods, .right = .woods },
+    .{ .to = 205, .left = .woods, .right = .camp },
     .{ .to = 392, .left = .bare, .right = .bare },
     .{ .to = 610, .left = .woods, .right = .woods, .wall = -1 },
-    .{ .to = 740, .left = .camp, .right = .woods },
+    .{ .to = 740, .left = .woods, .right = .woods },
     .{ .to = 930, .left = .woods, .right = .camp, .wall = 1 },
     .{ .to = 1130, .left = .woods, .right = .woods, .wall = -1 },
     .{ .to = 1420, .left = .pass, .right = .pass },
@@ -39,7 +39,7 @@ const lap = [_]Stretch{
     .{ .to = 2735, .left = .woods, .right = .woods, .wall = -1 },
     .{ .to = 2900, .left = .woods, .right = .shore },
     .{ .to = 3090, .left = .woods, .right = .shore },
-    .{ .to = 3270, .left = .camp, .right = .shore, .wall = -1 },
+    .{ .to = 3270, .left = .woods, .right = .shore, .wall = -1 },
     .{ .to = 3500, .left = .woods, .right = .woods },
 };
 
@@ -55,18 +55,14 @@ fn mood(at: f32, side: f32) Mood {
     return if (side > 0) s.left else s.right;
 }
 
-pub const Roadside = enum { rubble, fence, woodpile, picket };
+pub const Roadside = enum { rubble, fence, woodpile };
 
 const Run = struct { from: f32, to: f32, side: f32, kind: Roadside = .fence };
 
 const runs = [_]Run{
-    .{ .from = 6, .to = 56, .side = 1, .kind = .picket },
-    .{ .from = 62, .to = 98, .side = 1, .kind = .picket },
-    .{ .from = 106, .to = 158, .side = 1, .kind = .picket },
     .{ .from = 262, .to = 266, .side = -1, .kind = .woodpile },
     .{ .from = 440, .to = 470, .side = 1 },
     .{ .from = 496, .to = 500, .side = 1, .kind = .woodpile },
-    .{ .from = 628, .to = 668, .side = 1, .kind = .picket },
     .{ .from = 700, .to = 730, .side = -1 },
     .{ .from = 812, .to = 816, .side = -1, .kind = .woodpile },
     .{ .from = 934, .to = 958, .side = 1 },
@@ -79,7 +75,6 @@ const runs = [_]Run{
     .{ .from = 2440, .to = 2470, .side = -1 },
     .{ .from = 2486, .to = 2490, .side = -1, .kind = .woodpile },
     .{ .from = 2650, .to = 2680, .side = 1 },
-    .{ .from = 3110, .to = 3174, .side = 1, .kind = .picket },
     .{ .from = 3330, .to = 3334, .side = -1, .kind = .woodpile },
     .{ .from = 3350, .to = 3380, .side = -1 },
 };
@@ -139,24 +134,6 @@ const sites = [_]Site{
     .{ .at = 2026, .side = 1, .gap = 18, .kind = forest.of(.lookout), .scale = 1.2 },
     .{ .at = 2850, .side = -1, .gap = 31, .kind = forest.of(.dock), .scale = 1.4 },
     .{ .at = 2985, .side = -1, .gap = 33, .kind = forest.of(.dock), .scale = 1.3 },
-};
-
-pub const Hut = struct { at: f32, side: f32, gap: f32, turn: f32 = 0, size: f32 = 1, tent: bool = false };
-
-pub const huts = [_]Hut{
-    .{ .at = 27, .side = 1, .gap = 8.2, .turn = 0.10, .size = 0.92, .tent = true },
-    .{ .at = 41, .side = 1, .gap = 8.8, .turn = -0.06, .size = 1.10 },
-    .{ .at = 56, .side = 1, .gap = 9.4, .turn = 0.16, .tent = true },
-    .{ .at = 71, .side = 1, .gap = 8.4, .turn = 0.05 },
-    .{ .at = 90, .side = 1, .gap = 10.6, .turn = -0.12, .size = 0.88 },
-    .{ .at = 112, .side = 1, .gap = 8.8, .turn = 0.08, .size = 1.06 },
-    .{ .at = 129, .side = 1, .gap = 9.2, .turn = -0.18, .tent = true },
-    .{ .at = 146, .side = 1, .gap = 9.6, .turn = -0.05, .size = 0.94 },
-    .{ .at = 638, .side = 1, .gap = 8.6, .turn = 0.08 },
-    .{ .at = 654, .side = 1, .gap = 9.0, .turn = -0.12, .tent = true },
-    .{ .at = 3122, .side = 1, .gap = 8.8, .turn = 0.06 },
-    .{ .at = 3140, .side = 1, .gap = 9.2, .turn = -0.14, .tent = true },
-    .{ .at = 3160, .side = 1, .gap = 9.0, .turn = -0.05, .size = 0.94 },
 };
 
 const buried = @embedFile("circuits/forest_race_buried.bin");
@@ -257,8 +234,6 @@ const Dresser = struct {
             if (i % 11 == 3) d.reserve(at, 1, 8.5, 5.4);
             if (i % 11 == 8) d.reserve(at, -1, 9.5, 5.4);
         }
-
-        for (huts) |hut| d.reserve(hut.at, hut.side, hut.gap, 5.6 * hut.size);
     }
 
     fn settle(d: *Dresser) void {
@@ -382,7 +357,7 @@ const Dresser = struct {
                         .camp => api.terrain.smooth(0.34, 0.58, group) * (if (out < 12) @as(f32, 0.22) else 0.7),
                         .bare => 0,
                     };
-                    if (roll > (if (along < 260) cover * 0.72 else cover)) continue;
+                    if (roll > (if (along < 260) cover * (if (side > 0) @as(f32, 0.46) else 0.72) else cover)) continue;
                     const share: f32 = if (at > 900 and at < 1130) 0.38 else if (side < 0 and at > 1470 and at < 1640) 0.72 else 0.38;
                     if (!d.clear(p[0], p[1], 3.9, 0.52) or thinned(yaw, share)) continue;
                     const edge = cover < 0.36 or out < 6.4;

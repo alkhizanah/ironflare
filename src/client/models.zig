@@ -956,74 +956,6 @@ fn forestGantry(b: *Builder, a: RaceRoadFrame, width: f32) void {
     for (0..5) |i| lamps.rect(b, -0.79 + @as(f32, @floatFromInt(i)) * 0.33, -0.10, 0.22, 0.20);
 }
 
-fn forestTerrace(b: *Builder, a: RaceRoadFrame, side: f32) void {
-    const forward = vec(-a.right.z, 0, a.right.x);
-    const front = a.right.scale(-side).sub(forward.scale(0.27)).normalize();
-    const setback: f32 = if (side < 0) 36.0 else 34.5;
-    const face = RaceSign.facing(a.point(side * setback, 0.20), front);
-    const back = front.neg();
-    const basis: Basis = .{ .x = back, .y = .{ .y = 1 }, .z = face.across };
-    const half_length: f32 = if (side > 0) 10.4 else 9.1;
-
-    // A shallow precast deck on timber piers follows the uneven spectator bank at its ends.
-    b.style = .{ .color = .{ 119, 119, 103 }, .layer = 13 };
-    b.box(face.center.add(.{ .y = 0.12 }), basis, vec(2.83, 0.20, half_length));
-    for ([_]f32{ -half_length + 0.48, 0, half_length - 0.48 }) |along| {
-        for ([_]f32{ -2.3, 2.3 }) |depth| {
-            const cap = face.point(along, -0.08).add(back.scale(depth));
-            const pier = cap.y - shared.terrain.height(cap.x, cap.z) + 0.18;
-            if (pier < 0.12) continue;
-            b.style = .{ .color = .{ 88, 79, 62 }, .layer = 4 };
-            b.box(cap.sub(.{ .y = pier * 0.5 }), basis, vec(0.20, pier * 0.5, 0.23));
-        }
-    }
-    // Five terraces of seat backs, with a stepped aisle and faded club colours in blocks.
-    const seats = [_]palette.Rgb{ .{ 91, 73, 58 }, .{ 127, 91, 68 }, .{ 152, 133, 99 }, .{ 65, 84, 84 }, .{ 80, 82, 71 }, .{ 117, 115, 91 }, .{ 132, 114, 89 } };
-    for (0..5) |row| {
-        const tier: f32 = @floatFromInt(row);
-        const deck = face.center.add(back.scale(tier * 1.08 - 2.16)).add(.{ .y = 0.52 + tier * 0.48 });
-        b.style = .{ .color = .{ 105, 91, 71 }, .layer = 17 };
-        b.box(deck, basis, vec(0.55, 0.24, half_length - 0.15));
-        for (0..10) |seat| {
-            const pitch = (half_length - 0.26) / 5.5;
-            const seat_side: f32 = if (seat < 5) -1 else 1;
-            const x = seat_side * (1.1 + @as(f32, @floatFromInt(seat % 5))) * pitch;
-            const mix = (seat * 5 + row / 2 + @as(usize, @intFromBool((seat + 2 * row) % 7 == 0))) % seats.len;
-            const seat_face = RaceSign.facing(deck.add(back.scale(0.12)), front);
-            b.style = .{ .color = seats[mix], .layer = 17 };
-            seat_face.rect(b, x - pitch * 0.49, 0.24, pitch * 0.98, 0.43);
-        }
-    }
-
-    // Open steel canopy: its higher front edge exposes the seats from the starting grid.
-    for ([_]f32{ -half_length + 0.55, 0, half_length - 0.55 }) |along| {
-        b.style = .{ .color = .{ 70, 83, 79 }, .layer = 3 };
-        b.box(face.point(along, 2.62).add(back.scale(2.42)), basis, vec(0.11, 2.29, 0.13));
-    }
-    const roof_basis: Basis = .{ .x = back.scale(0.994).add(.{ .y = -0.11 }), .y = back.scale(0.11).add(.{ .y = 0.994 }), .z = face.across };
-    b.style = .{ .color = if (side > 0) .{ 106, 134, 126 } else .{ 153, 89, 58 }, .layer = 19 };
-    b.box(face.point(0, 5.10), roof_basis, vec(3.18, 0.10, half_length + 0.4));
-    b.style = .{ .color = .{ 46, 63, 64 }, .layer = 15 };
-    b.box(face.point(0, 5.38).add(front.scale(3.1)), basis, vec(0.10, 0.15, half_length + 0.4));
-}
-
-fn forestMarshal(b: *Builder, a: RaceRoadFrame, offset: f32) void {
-    const forward = vec(-a.right.z, 0, a.right.x);
-    const front = a.right.scale(if (offset > 0) -1 else 1).sub(forward.scale(0.37)).normalize();
-    const face = RaceSign.facing(a.point(offset, 0), front);
-    const basis: Basis = .{ .x = front, .y = .{ .y = 1 }, .z = face.across };
-    b.style = .{ .color = .{ 112, 110, 96 }, .layer = 5 };
-    b.box(face.point(0, -0.31), basis, vec(1.42, 0.63, 2.39));
-    b.style = .{ .color = .{ 156, 128, 84 }, .layer = 17 };
-    b.box(face.point(0, 0.84), basis, vec(1.26, 0.53, 2.23));
-    b.style = .{ .color = .{ 48, 71, 76 }, .layer = 9 };
-    b.box(face.point(0, 1.93), basis, vec(1.23, 0.56, 2.19));
-    b.style = .{ .color = .{ 57, 63, 58 }, .layer = 3 };
-    for ([_]f32{ -2.16, -0.62, 0.88, 2.16 }) |x| b.box(face.raised(1.23).point(x, 1.92), basis, vec(0.038, 0.56, 0.044));
-    b.style = .{ .color = .{ 113, 78, 59 }, .layer = 19 };
-    b.box(face.point(0, 2.57), basis, vec(1.67, 0.11, 2.53));
-}
-
 fn forestBend(route: *const shared.maps.api.Route, i: usize) bool {
     return shared.maps.forest_race.dress.bend(@as(f32, @floatFromInt(i)) * route.spacing);
 }
@@ -1098,35 +1030,6 @@ fn raceFlag(b: *Builder, a: RaceRoadFrame, offset: f32) void {
     face.rect(b, -0.035, -0.15, 0.07, 4.1);
     b.style = .{ .color = .{ 196, 52, 40 }, .layer = 7 };
     face.rect(b, 0.03, 2.56, 0.94, 1.36);
-}
-
-fn raceViewingDeck(b: *Builder, a: RaceRoadFrame, offset: f32, roof_slope: f32) void {
-    const forward = vec(-a.right.z, 0, a.right.x);
-    const side: f32 = if (offset < 0) -1 else 1;
-    const front = a.right.scale(-side).sub(forward.scale(0.40)).normalize();
-    const face = RaceSign.facing(a.point(offset, 0.82), front);
-    const back = front.neg();
-    const basis: Basis = .{ .x = back, .y = .{ .y = 1 }, .z = face.across };
-    const ground = shared.terrain;
-    b.style = .{ .color = .{ 107, 106, 83 }, .layer = 17 };
-    b.box(face.center, basis, vec(2.2, 0.22, 5.25));
-    for ([_]f32{ -4.72, 0, 4.72 }) |along| {
-        for ([_]f32{ -1.66, 1.66 }) |depth| {
-            const cap = face.point(along, 0.04).add(back.scale(depth));
-            const pier = @max(0.12, cap.y - ground.height(cap.x, cap.z) + 0.35);
-            b.style = .{ .color = .{ 83, 81, 68 }, .layer = 14 };
-            b.box(cap.sub(.{ .y = pier * 0.5 }), basis, vec(0.14, pier * 0.5, 0.16));
-            const post = 1.69 + roof_slope * depth * 0.5;
-            b.style = .{ .color = .{ 71, 79, 66 }, .layer = 4 };
-            b.box(cap.add(.{ .y = post }), basis, vec(0.11, post, 0.12));
-        }
-    }
-    const roof: Basis = .{ .x = back.add(.{ .y = roof_slope }).normalize(), .y = vec(0, 1, 0).sub(back.scale(roof_slope)).normalize(), .z = face.across };
-    b.style = .{ .color = if (roof_slope < 0) .{ 156, 88, 52 } else .{ 68, 111, 105 }, .layer = 19 };
-    b.box(face.point(0, 3.53), roof, vec(2.55, 0.14, 5.58));
-    const apron = face.raised(2.23);
-    b.style = .{ .color = .{ 118, 91, 64 }, .layer = 17 };
-    apron.rect(b, -5.22, 0.29, 10.44, 0.64);
 }
 
 // Run each folded steel beam across two road samples. Its open channel and post flange are
@@ -1305,14 +1208,11 @@ fn forestZoneReach(route: *const shared.maps.api.Route, i: usize, zone: shared.m
 
 fn forestCourse(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: RaceRoadFrame, next: RaceRoadFrame, width: f32) void {
     _ = next;
-    const n = route.samples.len;
     switch (i) {
-        9 => forestTerrace(b, a, 1),
         5, 23 => raceFlag(b, a, -(width + 5)),
         14, 30 => raceFlag(b, a, width + 5),
         else => {},
     }
-    if (i + 14 == n) forestMarshal(b, a, width + 9);
 
     if (forestZoneReach(route, i, .cut, 16) >= forest_gallery) forestGallery(b, route, i, a, width);
 
