@@ -133,23 +133,23 @@ fn adsDrop(spec: weapons.Spec, top: ?f32) f32 {
 }
 
 const SwordPose = struct {
-    yaw: f32,
-    pitch: f32,
-    roll: f32,
+    blade: Vec3,
+    arm: Vec3,
     x: f32,
     y: f32,
 };
 
-const sword_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.95, .roll = -0.35, .x = 0.31, .y = -0.205 };
-const knife_idle: SwordPose = .{ .yaw = 0.12, .pitch = 0.8, .roll = -0.75, .x = 0.31, .y = -0.215 };
-const sword_block: SwordPose = .{ .yaw = 0.05, .pitch = 0.3, .roll = -1.45, .x = 0.06, .y = -0.17 };
-const sword_staggered: SwordPose = .{ .yaw = 0.6, .pitch = 1.6, .roll = 0.3, .x = 0.3, .y = -0.1 };
+const sword_idle: SwordPose = .{ .blade = .{ .x = -0.58, .y = 0.74, .z = 0.35 }, .arm = .{ .x = 0, .y = -0.9, .z = -0.45 }, .x = 0.26, .y = -0.18 };
+const knife_idle: SwordPose = .{ .blade = .{ .x = -0.6, .y = 0.7, .z = 0.4 }, .arm = .{ .x = 0, .y = -0.9, .z = -0.45 }, .x = 0.2, .y = -0.17 };
+const sword_run: SwordPose = .{ .blade = .{ .x = -0.62, .y = 0.74, .z = 0.26 }, .arm = .{ .x = 0, .y = -0.9, .z = -0.45 }, .x = 0.22, .y = -0.2 };
+const sword_block: SwordPose = .{ .blade = .{ .x = -0.93, .y = 0.3, .z = 0.2 }, .arm = .{ .x = 0.35, .y = -0.6, .z = -0.7 }, .x = 0.2, .y = -0.15 };
+const sword_staggered: SwordPose = .{ .blade = .{ .x = 0.5, .y = 0.82, .z = -0.2 }, .arm = .{ .x = 0.5, .y = -0.5, .z = -0.7 }, .x = 0.28, .y = -0.14 };
 
 const sword_arcs = [4][2]SwordPose{
-    .{ .{ .yaw = 1.1, .pitch = 0.15, .roll = -1.45, .x = 0.28, .y = -0.14 }, .{ .yaw = -1.15, .pitch = 0.05, .roll = -1.5, .x = -0.16, .y = -0.2 } },
-    .{ .{ .yaw = -0.85, .pitch = 0.7, .roll = 0.9, .x = -0.08, .y = -0.05 }, .{ .yaw = 0.95, .pitch = -0.35, .roll = 1.2, .x = 0.26, .y = -0.33 } },
-    .{ .{ .yaw = 0.05, .pitch = 2.1, .roll = -0.1, .x = 0.12, .y = 0.02 }, .{ .yaw = -0.05, .pitch = -0.7, .roll = -0.1, .x = 0.05, .y = -0.38 } },
-    .{ .{ .yaw = 0.7, .pitch = 1.9, .roll = -0.6, .x = 0.3, .y = 0.0 }, .{ .yaw = -1.1, .pitch = -0.6, .roll = -0.9, .x = -0.2, .y = -0.36 } },
+    .{ .{ .blade = .{ .x = 0.55, .y = 0.7, .z = 0.45 }, .arm = .{ .x = 0.5, .y = -0.5, .z = -0.7 }, .x = 0.28, .y = -0.12 }, .{ .blade = .{ .x = -0.85, .y = 0, .z = 0.5 }, .arm = .{ .x = 0.3, .y = -0.8, .z = -0.5 }, .x = -0.06, .y = -0.16 } },
+    .{ .{ .blade = .{ .x = -0.86, .y = 0.36, .z = 0.36 }, .arm = .{ .x = 0.45, .y = -0.56, .z = -0.68 }, .x = -0.04, .y = -0.14 }, .{ .blade = .{ .x = 0.86, .y = 0.1, .z = 0.5 }, .arm = .{ .x = 0.4, .y = -0.62, .z = -0.66 }, .x = 0.24, .y = -0.16 } },
+    .{ .{ .blade = .{ .x = 0.05, .y = 0.97, .z = -0.2 }, .arm = .{ .x = 0.34, .y = -0.34, .z = -0.87 }, .x = 0.16, .y = -0.08 }, .{ .blade = .{ .x = -0.22, .y = -0.18, .z = 0.96 }, .arm = .{ .x = 0.3, .y = -0.82, .z = -0.48 }, .x = 0.06, .y = -0.16 } },
+    .{ .{ .blade = .{ .x = 0.36, .y = 0.92, .z = -0.12 }, .arm = .{ .x = 0.46, .y = -0.36, .z = -0.8 }, .x = 0.28, .y = -0.08 }, .{ .blade = .{ .x = -0.88, .y = -0.2, .z = 0.45 }, .arm = .{ .x = 0.28, .y = -0.7, .z = -0.62 }, .x = -0.08, .y = -0.16 } },
 };
 
 fn easeInOut(t: f32) f32 {
@@ -160,17 +160,20 @@ fn easeInOut(t: f32) f32 {
 
 fn mixPose(a: SwordPose, b: SwordPose, t: f32) SwordPose {
     return .{
-        .yaw = a.yaw + (b.yaw - a.yaw) * t,
-        .pitch = a.pitch + (b.pitch - a.pitch) * t,
-        .roll = a.roll + (b.roll - a.roll) * t,
+        .blade = a.blade.lerp(b.blade, t),
+        .arm = a.arm.lerp(b.arm, t),
         .x = a.x + (b.x - a.x) * t,
         .y = a.y + (b.y - a.y) * t,
     };
 }
 
+fn turnedTo(way: Vec3, axis: Vec3) Vec3 {
+    return way.sub(axis.scale(way.dot(axis))).normalize();
+}
+
 fn swordPose(g: *const Game, v: View) Pose {
     const m = g.melee_state;
-    const idle = if (g.arsenal.current().weapon == weapons.knife) knife_idle else sword_idle;
+    const idle = mixPose(if (g.arsenal.current().weapon == weapons.knife) knife_idle else sword_idle, sword_run, g.feel.sprint);
     var p = idle;
     var reach: f32 = 0.42;
 
@@ -202,11 +205,11 @@ fn swordPose(g: *const Game, v: View) Pose {
 
     if (g.arsenal.switching > 0) p.y -= g.arsenal.switching * 0.8;
 
-    var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
-
-    basis = rotateBasis(basis, v.up, p.yaw);
-    basis = rotateBasis(basis, basis.x, p.pitch);
-    basis = rotateBasis(basis, basis.z, p.roll);
+    const z = fromView(v, p.blade).normalize().neg();
+    const wrist = vmhands.wristAxis(.fist_r);
+    const out = turnedTo(fromView(v, p.arm), z);
+    const y = out.scale(wrist.y).add(z.cross(out).scale(wrist.x)).normalize();
+    const basis: Basis = .{ .x = y.cross(z), .y = y, .z = z };
 
     return .{
         .origin = v.eye.add(v.right.scale(p.x)).add(v.up.scale(p.y)).add(v.forward.scale(reach)).sub(basis.y.scale(vmhands.hilt(g.arsenal.current().weapon).y)),
@@ -222,7 +225,7 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
     const grip = if (hold) |h| h.grip else gripOf(art, spec);
     const hip = if (spec.class == .special) 1 else 1 - g.ads;
     const rest = if (spec.class == .melee) swordPose(g, v) else if (art.stock) |stock| shoulderRest(g, v, top, stock, short_shift.scale(shortness(art)).add(longShift(hold, stock))) else converge(restPose(g, v, top, g.ads), v, grip, muzzleOf(art, spec), hip);
-    var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob), animation_intensity);
+    var off = feel.Offset.mix(.{}, feel.gun(g.feel, g.bob, sprintCarry(spec)), animation_intensity);
 
     // Apply developer offsets after visual muzzle convergence so each axis can be tuned independently.
     off.rise += vm_rotation.x * hip;
@@ -236,7 +239,89 @@ fn gunPose(g: *const Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose
 
     if (rp) |p| off = off.add(p.gun);
 
-    return moved(rest, v, off, local(rest, grip));
+    if (g.arsenal.switching > 0) off = off.add(draw_tilt.scaled(easeInOut(g.arsenal.switching / draw_time)));
+
+    return tuckHands(g, v, art, moved(rest, v, off, local(rest, grip)), rp);
+}
+
+const draw_time: f32 = 0.32;
+const draw_tilt: feel.Offset = .{ .rise = -0.5, .cant = 0.3 };
+const cuff_soft: f32 = 0.01;
+const aim_slide_max: f32 = 0.09;
+
+fn past(shown: f32, rate: f32) f32 {
+    if (shown <= 0) return 0;
+
+    return if (rate > 0.05) shown / rate else 1e3;
+}
+
+fn cuffShown(v: View, hand: Hand, way: Vec3) f32 {
+    const cuff = vmhands.rim(hand.shape);
+    const axis = hand.at.basis.x.scale(cuff.axis.x).add(hand.at.basis.y.scale(cuff.axis.y)).add(hand.at.basis.z.scale(cuff.axis.z));
+    const at = local(hand.at, cuff.at).sub(v.eye);
+    const lens = gfx.vmLens();
+    const floor = v.up.add(v.forward.scale((1 + lens.sy) / lens.ky));
+    const wall = v.forward.scale((1 - lens.sx) / lens.kx).sub(v.right);
+    var least: f32 = 1e3;
+
+    for ([_]Vec3{ floor, wall }) |edge| {
+        const rim = edge.sub(axis.scale(edge.dot(axis))).length() * vmhands.rim_radius;
+
+        least = @min(least, past(at.dot(edge) + rim, -way.dot(edge)));
+    }
+
+    return least;
+}
+
+fn eased(d: f32) f32 {
+    if (d <= -cuff_soft) return 0;
+
+    return if (d < cuff_soft) (d + cuff_soft) * (d + cuff_soft) / (4 * cuff_soft) else d;
+}
+
+fn tuckHands(g: *const Game, v: View, art: gunart.Art, pose: Pose, rp: ?reload.Pose) Pose {
+    const weapon = g.arsenal.current().weapon;
+    const spec = weapons.specs[weapon];
+    const sockets = handLocals(art, spec, weapon);
+    const stocked: f32 = if (art.stock != null) 1 - g.ads else 0;
+    const kind = if (rp != null and g.arsenal.reloading <= 0 and force_reload == null) reload.Kind.bolt else reload.kind(spec, art.mag != null);
+    const hands = handsOn(spec, weapon, pose, sockets.grip, sockets.fore, stocked);
+    const carried = if (rp) |p| reloadHand(v, pose, art, weapon, p, kind) else null;
+    var left: ?Hand = if (carried) |c| c.hand else hands.left;
+
+    if (kind == .rocket and art.mag != null) {
+        if (rocketGrab(pose, art, spec, rp)) |grab| {
+            if (left) |*l| l.at.origin = l.at.origin.lerp(grab.at, grab.k);
+        }
+    }
+
+    if (spec.class == .melee) {
+        const way = v.right.scale(0.5).sub(v.up.scale(0.87));
+
+        return .{ .origin = pose.origin.add(way.scale(eased(cuffShown(v, hands.right, way)))), .basis = pose.basis };
+    }
+
+    const down = v.up.neg();
+    const back = v.forward.neg();
+    var drop = eased(cuffShown(v, hands.right, down));
+    var slide = eased(cuffShown(v, hands.right, back));
+
+    if (left) |l| {
+        drop = @max(drop, eased(cuffShown(v, l, down)));
+        slide = @max(slide, eased(cuffShown(v, l, back)));
+    }
+
+    if (scope_eyepiece != null) slide = 0;
+
+    return .{ .origin = pose.origin.add(down.scale(drop * (1 - g.ads))).add(back.scale(@min(slide, aim_slide_max) * g.ads)), .basis = pose.basis };
+}
+
+fn sprintCarry(spec: weapons.Spec) feel.Carry {
+    return switch (spec.class) {
+        .melee => feel.tuning.carry_blade,
+        .pistol => feel.tuning.carry_hand,
+        else => feel.tuning.carry_long,
+    };
 }
 
 pub const converge_at: f32 = 30;
@@ -857,6 +942,47 @@ fn rocketGrab(pose: Pose, art: gunart.Art, spec: weapons.Spec, rp: ?reload.Pose)
     return .{ .at = local(item, seat.add(.{ .z = -grab_ahead, .y = -grab_below })), .k = k };
 }
 
+const Carried = struct { hand: Hand, stocked: f32, setback: f32 };
+
+fn reloadHold(v: View, pose: Pose, art: gunart.Art, item: Vec3, kind: reload.Kind) Vec3 {
+    const down = v.up.neg();
+
+    return switch (kind) {
+        .rocket => if (art.mag != null) item.add(pose.basis.z.scale(0.05)).add(down.scale(0.03)).add(v.right.scale(-0.012)) else item.add(pose.basis.z.scale(0.2 * rocket_scale)).add(down.scale(0.035)),
+        .bolt, .single => item,
+        else => item.add(down.scale(0.045)),
+    };
+}
+
+fn reloadHand(v: View, pose: Pose, art: gunart.Art, weapon: usize, p: reload.Pose, kind: reload.Kind) ?Carried {
+    const spec = weapons.specs[weapon];
+
+    if (p.hand < 0.01 or (kind == .rocket and art.mag != null)) return null;
+
+    const item = local(pose, reloadAnchor(kind, art, spec).add(p.item));
+    const k = p.hand * p.hand * (3 - 2 * p.hand);
+    const h = vmhands.adjusted(weapon) orelse return null;
+
+    if (kind == .rocket) return .{ .hand = .{ .shape = .guard_l, .at = .{ .origin = local(pose, h.fore).lerp(reloadHold(v, pose, art, item, kind), k), .basis = pose.basis } }, .stocked = 0, .setback = 0 };
+
+    const pistol = spec.class == .pistol;
+    const start_shape = if (pistol) vmhands.Pose.cup_l else if (h.vertical) vmhands.Pose.vgrip_l else vmhands.guard(h);
+    const anchor: Pose = if (pistol) gripPose(pose, h) else supportPose(pose, h, 0);
+    // Both hand poses have different local origins. Interpolate wrists
+    // in the same space so the sleeve doesn't jump at the handoff.
+    const target: Pose = .{ .origin = item.sub(v.up.scale(0.012)), .basis = pose.basis };
+    const shape = if (k < 0.5) start_shape else vmhands.Pose.mag_l;
+    const start = local(anchor, vmhands.pivot(start_shape));
+    const end = local(target, vmhands.pivot(.mag_l));
+    const arc = 4 * k * (1 - k);
+    const joint = start.lerp(end, k).add(pose.basis.x.scale(-0.044 * arc)).add(pose.basis.y.scale(-0.042 * arc));
+    const basis = mixGunPose(anchor, target, k).basis;
+    const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.pivot(shape)));
+    const stocked: f32 = if (art.stock != null) gfx.vm_hip * (1 - k) else 0;
+
+    return .{ .hand = .{ .shape = shape, .at = .{ .origin = origin, .basis = basis } }, .stocked = stocked, .setback = if (art.stock != null) h.fps_fore_setback * (1 - k) else 0 };
+}
+
 fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art: gunart.Art, weapon: u8, rp: ?reload.Pose, kind: reload.Kind) void {
     const p = rp orelse reload.Pose{};
     const spec = weapons.specs[weapon];
@@ -873,38 +999,18 @@ fn reloadItems(r: *gfx.Renderer, models: *const Models, v: View, pose: Pose, art
 
     if (rp == null or p.hand < 0.01 or !show_hands or rocket_grab != null) return;
 
-    const down = v.up.neg();
-    const hold = switch (kind) {
-        .rocket => if (art.mag != null) item.add(pose.basis.z.scale(0.05)).add(down.scale(0.03)).add(v.right.scale(-0.012)) else item.add(pose.basis.z.scale(0.2 * rocket_scale)).add(down.scale(0.035)),
-        .bolt, .single => item,
-        else => item.add(down.scale(0.045)),
-    };
-    const h = vmhands.adjusted(weapon);
-    const rest = if (h) |mount| local(pose, if (spec.class == .pistol) mount.grip else mount.fore) else pose.origin.add(v.right.scale(-0.3)).add(down.scale(0.5));
-    const k = p.hand * p.hand * (3 - 2 * p.hand);
-    const hand = rest.lerp(hold, k);
-    const elbow = if (kind == .rocket) hand.add(down.scale(0.26)).add(v.right.scale(-0.14)).add(v.forward.scale(-0.3)) else hand.add(down.scale(0.4)).add(v.right.scale(-0.2)).add(v.forward.scale(-0.15));
-
     r.setSurface(.{ .roughness = 0.9 });
 
-    const vm_hold = if (kind == .rocket) hold else item.add(down.scale(0.012));
+    if (reloadHand(v, pose, art, weapon, p, kind)) |c| {
+        if (viewHandWithStance(r, v, c.hand.shape, c.hand.at.origin, c.hand.at.basis, c.stocked, c.setback)) return;
+    }
 
-    if (h != null and art.stock != null) {
-        const mount = h.?;
-        const anchor = supportPose(pose, mount, 0);
-        const start_hand = if (mount.vertical) vmhands.Pose.vgrip_l else vmhands.guard(mount);
-        const hand_pose = if (k < 0.5) start_hand else vmhands.Pose.mag_l;
-        // Both hand poses have different local origins. Interpolate wrists
-        // in the same space so the sleeve doesn't jump at the handoff.
-        const target: Pose = .{ .origin = vm_hold, .basis = pose.basis };
-        const start = local(anchor, vmhands.pivot(start_hand));
-        const end = local(target, vmhands.pivot(.mag_l));
-        const arc = 4 * k * (1 - k);
-        const joint = start.lerp(end, k).add(pose.basis.x.scale(-0.044 * arc)).add(pose.basis.y.scale(-0.042 * arc));
-        const basis = mixGunPose(anchor, target, k).basis;
-        const origin = joint.sub(local(.{ .origin = .{}, .basis = basis }, vmhands.pivot(hand_pose)));
-        if (viewHandWithStance(r, v, hand_pose, origin, basis, gfx.vm_hip * (1 - k), mount.fps_fore_setback * (1 - k))) return;
-    } else if (viewHand(r, v, if (kind == .rocket) .guard_l else .mag_l, rest.lerp(vm_hold, k), pose.basis)) return;
+    const down = v.up.neg();
+    const hold = reloadHold(v, pose, art, item, kind);
+    const h = vmhands.adjusted(weapon);
+    const rest = if (h) |mount| local(pose, if (spec.class == .pistol) mount.grip else mount.fore) else pose.origin.add(v.right.scale(-0.3)).add(down.scale(0.5));
+    const hand = rest.lerp(hold, p.hand * p.hand * (3 - 2 * p.hand));
+    const elbow = if (kind == .rocket) hand.add(down.scale(0.26)).add(v.right.scale(-0.14)).add(v.forward.scale(-0.3)) else hand.add(down.scale(0.4)).add(v.right.scale(-0.2)).add(v.forward.scale(-0.15));
 
     if (!blocky_hands) {
         if (armModels()) |am| r.drawModel(am[1], mesh.transform(hand, pose.basis, arm_scale));
@@ -1176,7 +1282,9 @@ fn viewHandWithStance(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec
     const tucked: Vec3 = if (left) .{ .x = support_elbow, .y = -1, .z = 0.1 } else .{ .x = 0.3, .y = -1, .z = 0.1 };
     const elbow_pole = fromView(v, (Vec3{ .x = side * 0.3, .y = -1 }).lerp(tucked, stocked));
 
-    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked, if (left) vmhands.support_swing else vmhands.swing);
+    const follow = if (left) vmhands.support_swing else if (hand == .fist_r) vmhands.fist_swing else vmhands.swing;
+
+    return vmhands.draw(r, hand, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, elbow_pole), stocked, follow);
 }
 
 fn viewLowHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
@@ -1208,13 +1316,20 @@ fn supportPose(pose: Pose, h: vmhands.Hold, aim: f32) Pose {
     return .{ .origin = local(pose, at.add(rolled)), .basis = rotateBasis(basis, pose.basis.z, roll) };
 }
 
-fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
-    r.setSurface(.{ .roughness = 0.9 });
+const Hand = struct { shape: vmhands.Pose, at: Pose };
+const Hands = struct { right: Hand, left: ?Hand = null };
+const Sockets = struct { grip: Vec3, fore: Vec3 };
+
+fn gripPose(pose: Pose, h: vmhands.Hold) Pose {
+    const slid = h.grip.add(.{ .y = -ads_slide, .z = ads_slide * @tan(h.rake) });
+
+    return .{ .origin = local(pose, slid), .basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake) };
+}
+
+fn handsOn(spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) Hands {
     const tweak = vmhands.adjustments[weapon];
 
-    if (spec.class == .melee) {
-        return viewHand(r, v, .fist_r, local(pose, grip_local.add(tweak.grip)), rotateBasis(pose.basis, pose.basis.x, -tweak.rake));
-    }
+    if (spec.class == .melee) return .{ .right = .{ .shape = .fist_r, .at = .{ .origin = local(pose, grip_local.add(tweak.grip)), .basis = rotateBasis(pose.basis, pose.basis.x, -tweak.rake) } } };
 
     const h = vmhands.adjusted(weapon) orelse vmhands.Hold{
         .grip = grip_local.add(tweak.grip),
@@ -1223,35 +1338,18 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         .fore_rake = vmhands.model_rake + tweak.fore_rake,
     };
 
-    if (spec.class == .launcher) {
-        const grip = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
-        if (!viewHand(r, v, .grip_low_r, local(pose, h.grip), grip)) return false;
+    if (spec.class == .launcher) return .{
+        .right = .{ .shape = .grip_low_r, .at = .{ .origin = local(pose, h.grip), .basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake) } },
+        .left = .{ .shape = vmhands.guard(h), .at = supportPose(pose, h, 0) },
+    };
 
-        const support = supportPose(pose, h, 0);
-        const hand = if (rocket_grab) |gb| support.origin.lerp(gb.at, gb.k) else support.origin;
-        if (!left_busy) _ = viewHandWithStance(r, v, vmhands.guard(h), hand, support.basis, 1, h.fps_fore_setback);
+    var right = gripPose(pose, h);
 
-        return true;
-    }
+    if (spec.class == .pistol) return .{ .right = .{ .shape = .pistol_r, .at = right }, .left = .{ .shape = .cup_l, .at = right } };
 
-    const slid = h.grip.add(.{ .y = -ads_slide, .z = ads_slide * @tan(h.rake) });
-    const grip = local(pose, slid);
-    const grip_basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.rake);
+    if (h.stock) right.origin = right.origin.sub(pose.basis.y.scale(stock_aim_drop * (1 - stocked)));
 
-    if (spec.class == .pistol) {
-        if (!viewPistolHand(r, v, .pistol_r, grip, grip_basis)) return false;
-        if (!left_busy) _ = viewPistolHand(r, v, .cup_l, grip, grip_basis);
-
-        return true;
-    }
-
-    const held = if (h.stock) local(pose, slid.sub(.{ .y = stock_aim_drop * (1 - stocked) })) else grip;
-
-    const shown = if (h.under != null) viewLowHand(r, v, .grip_r, held, grip_basis) else viewHandWithStance(r, v, vmhands.grip(h), held, grip_basis, stocked, 0);
-
-    if (!shown) return false;
-
-    if (left_busy) return true;
+    const held: Hand = .{ .shape = if (h.under != null) .grip_r else vmhands.grip(h), .at = right };
 
     if (h.under) |at| {
         var low = h;
@@ -1260,23 +1358,70 @@ fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Po
         low.vertical = false;
         low.fore_rake = 0.28;
 
-        const under = supportPose(pose, low, 0.5);
-
-        _ = viewHandWithStance(r, v, .guard_l, under.origin, under.basis, 1, 0);
-
-        return true;
+        return .{ .right = held, .left = .{ .shape = .guard_l, .at = supportPose(pose, low, 0.5) } };
     }
 
-    if (h.vertical) {
-        _ = viewHandWithStance(r, v, .vgrip_l, local(pose, h.fore), rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake), stocked, 0);
+    if (h.vertical) return .{ .right = held, .left = .{ .shape = .vgrip_l, .at = .{ .origin = local(pose, h.fore), .basis = rotateBasis(pose.basis, pose.basis.x, vmhands.model_rake - h.fore_rake) } } };
 
-        return true;
+    return .{ .right = held, .left = .{ .shape = vmhands.guard(h), .at = supportPose(pose, h, 1 - stocked) } };
+}
+
+fn vmArms(r: *gfx.Renderer, v: View, spec: weapons.Spec, weapon: usize, pose: Pose, grip_local: Vec3, fore_local: Vec3, stocked: f32) bool {
+    r.setSurface(.{ .roughness = 0.9 });
+
+    const hands = handsOn(spec, weapon, pose, grip_local, fore_local, stocked);
+    const right = hands.right;
+    const setback = if (vmhands.adjusted(weapon)) |h| h.fps_fore_setback else 0;
+    const under = if (vmhands.adjusted(weapon)) |h| h.under != null else false;
+    const upright = if (vmhands.adjusted(weapon)) |h| h.vertical else false;
+
+    switch (spec.class) {
+        .melee => return viewHand(r, v, right.shape, right.at.origin, right.at.basis),
+        .launcher => {
+            if (!viewHand(r, v, right.shape, right.at.origin, right.at.basis)) return false;
+
+            const left = hands.left orelse return true;
+            const origin = if (rocket_grab) |gb| left.at.origin.lerp(gb.at, gb.k) else left.at.origin;
+
+            if (!left_busy) _ = viewHandWithStance(r, v, left.shape, origin, left.at.basis, 1, setback);
+        },
+        .pistol => {
+            if (!viewPistolHand(r, v, right.shape, right.at.origin, right.at.basis)) return false;
+
+            const left = hands.left orelse return true;
+
+            if (!left_busy) _ = viewPistolHand(r, v, left.shape, left.at.origin, left.at.basis);
+        },
+        else => {
+            const shown = if (under) viewLowHand(r, v, right.shape, right.at.origin, right.at.basis) else viewHandWithStance(r, v, right.shape, right.at.origin, right.at.basis, stocked, 0);
+
+            if (!shown) return false;
+
+            const left = hands.left orelse return true;
+
+            if (!left_busy) _ = viewHandWithStance(r, v, left.shape, left.at.origin, left.at.basis, if (under) 1 else stocked, if (under or upright) 0 else setback);
+        },
     }
-
-    const support = supportPose(pose, h, 1 - stocked);
-    _ = viewHandWithStance(r, v, vmhands.guard(h), support.origin, support.basis, stocked, h.fps_fore_setback);
 
     return true;
+}
+
+fn handLocals(art: gunart.Art, spec: weapons.Spec, weapon: usize) Sockets {
+    const box: rl.BoundingBox = art.box orelse .{ .min = .{ .x = -0.02, .y = art.bottom, .z = -spec.reach() }, .max = .{ .x = 0.02, .y = art.top, .z = 0.05 } };
+    const len = box.max.z - box.min.z;
+    const low = box.min.y;
+
+    return .{
+        .grip = switch (spec.class) {
+            .pistol => .{ .x = -0.008, .y = low * 0.4, .z = box.max.z - len * 0.25 },
+            .melee => vmhands.hilt(weapon).add(.{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) }),
+            else => .{ .x = -0.012, .y = low * 0.28, .z = box.max.z - len * 0.3 },
+        },
+        .fore = switch (spec.class) {
+            .pistol => .{ .x = -0.025, .y = low * 0.55, .z = box.max.z - len * 0.32 },
+            else => .{ .x = -0.01, .y = low * 0.04, .z = box.min.z + len * 0.3 },
+        },
+    };
 }
 
 fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, v: View, pose: Pose) void {
@@ -1286,16 +1431,9 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
     const down = v.up.neg();
     const box: rl.BoundingBox = art.box orelse .{ .min = .{ .x = -0.02, .y = art.bottom, .z = -spec.reach() }, .max = .{ .x = 0.02, .y = art.top, .z = 0.05 } };
     const len = box.max.z - box.min.z;
-    const low = box.min.y;
-    const grip_local: Vec3 = switch (spec.class) {
-        .pistol => .{ .x = -0.008, .y = low * 0.4, .z = box.max.z - len * 0.25 },
-        .melee => vmhands.hilt(held.weapon).add(.{ .y = -0.01, .z = @min(0.06, box.max.z * 0.5) }),
-        else => .{ .x = -0.012, .y = low * 0.28, .z = box.max.z - len * 0.3 },
-    };
-    const fore_local: Vec3 = switch (spec.class) {
-        .pistol => .{ .x = -0.025, .y = low * 0.55, .z = box.max.z - len * 0.32 },
-        else => .{ .x = -0.01, .y = low * 0.04, .z = box.min.z + len * 0.3 },
-    };
+    const sockets = handLocals(art, spec, held.weapon);
+    const grip_local = sockets.grip;
+    const fore_local = sockets.fore;
     const at = struct {
         fn p(o: Vec3, b: Basis, l: Vec3) Vec3 {
             return o.add(b.x.scale(l.x)).add(b.y.scale(l.y)).add(b.z.scale(l.z));

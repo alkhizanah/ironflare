@@ -10,6 +10,16 @@ const Vec3 = math.Vec3;
 
 pub var muzzle_seen: ?Vec3 = null;
 
+pub const Carry = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    z: f32 = 0,
+    pitch: f32 = 0,
+    rise: f32 = 0,
+    tip: f32 = 0,
+    cant: f32 = 0,
+};
+
 pub const Tuning = struct {
     bob_side: f32 = 0.009,
     bob_up: f32 = 0.005,
@@ -23,11 +33,9 @@ pub const Tuning = struct {
     strafe_roll: f32 = 0.075,
     strafe_shift: f32 = 0.014,
     move_hz: f32 = 4,
-    sprint_drop: f32 = 0.045,
-    sprint_in: f32 = 0.03,
-    sprint_pitch: f32 = -0.05,
-    sprint_tip: f32 = 0.6,
-    sprint_cant: f32 = 0.4,
+    carry_long: Carry = .{ .x = 0.01, .y = 0.015, .rise = 0.36, .tip = 0.42, .cant = -0.1 },
+    carry_hand: Carry = .{ .x = 0, .y = 0.01, .rise = 0.45, .tip = 0.12, .cant = 0 },
+    carry_blade: Carry = .{},
     sprint_rate: f32 = 13,
     sprint_out_rate: f32 = 16,
     sprint_fire_hold: f32 = 0.15,
@@ -205,6 +213,10 @@ pub const Offset = struct {
         };
     }
 
+    pub fn scaled(a: Offset, k: f32) Offset {
+        return mix(.{}, a, k);
+    }
+
     pub fn mix(a: Offset, b: Offset, k: f32) Offset {
         return .{
             .x = a.x + (b.x - a.x) * k,
@@ -239,7 +251,7 @@ pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
     return kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
 }
 
-pub fn gun(s: State, phase: f32) Offset {
+pub fn gun(s: State, phase: f32, carry: Carry) Offset {
     const t = tuning;
     const k = s.recoil.out(s.ads);
     const calm = 1 - (1 - t.ads_keep) * s.ads;
@@ -253,15 +265,15 @@ pub fn gun(s: State, phase: f32) Offset {
     const follow = @cos(phase - 0.54);
 
     return .{
-        .x = across * t.bob_side * swing * 0.78 - s.shift.x * calm - t.sprint_in * s.sprint,
-        .y = bounce * t.bob_up * swing * 0.82 + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
-        .z = -k.back,
-        .rise = k.rise,
-        .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
+        .x = across * t.bob_side * swing * 0.78 - s.shift.x * calm + carry.x * s.sprint,
+        .y = bounce * t.bob_up * swing * 0.82 + breath * t.breath_up * idle + s.lift.x * calm + carry.y * s.sprint + k.rise * 0.06,
+        .z = -k.back + carry.z * s.sprint,
+        .rise = k.rise + carry.rise * s.sprint,
+        .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + carry.pitch * s.sprint,
         .yaw = -s.sway_yaw.x * calm + follow * t.bob_yaw * swing * 0.58,
         .roll = follow * t.bob_roll * swing * 0.62 + s.roll.x * calm,
-        .cant = t.sprint_cant * s.sprint + k.roll,
-        .tip = t.sprint_tip * s.sprint + k.yaw,
+        .cant = carry.cant * s.sprint + k.roll,
+        .tip = carry.tip * s.sprint + k.yaw,
     };
 }
 

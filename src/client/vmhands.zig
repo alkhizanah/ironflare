@@ -54,6 +54,16 @@ pub fn pivot(pose: Pose) Vec3 {
     return binds[@backingInt(pose)].joint;
 }
 
+pub const Rim = struct { at: Vec3, axis: Vec3 };
+
+pub fn rim(pose: Pose) Rim {
+    return rims[@backingInt(pose)];
+}
+
+pub fn wristAxis(pose: Pose) Vec3 {
+    return binds[@backingInt(pose)].axis;
+}
+
 pub fn guard(h: Hold) Pose {
     return if (h.slim) .guard_liner else .guard_l;
 }
@@ -128,9 +138,24 @@ const binds = [pose_count]Sleeve{
     .{ .joint = .{ .x = 0.0562, .y = -0.0809, .z = 0.0710 }, .axis = .{ .x = 0.3563, .y = -0.4581, .z = 0.8144 }, .seam = .{ .x = -0.2053, .y = 0.3481, .z = 0.9147 } },
 };
 
+const rims = [pose_count]Rim{
+    .{ .at = .{ .x = 0.0643, .y = -0.0609, .z = 0.0995 }, .axis = .{ .x = 0.1092, .y = 0.0377, .z = 0.9933 } },
+    .{ .at = .{ .x = -0.1147, .y = -0.0156, .z = 0.0792 }, .axis = .{ .x = -0.791, .y = -0.0191, .z = 0.6115 } },
+    .{ .at = .{ .x = -0.0739, .y = -0.0854, .z = 0.0696 }, .axis = .{ .x = -0.2761, .y = -0.1493, .z = 0.9495 } },
+    .{ .at = .{ .x = 0.0553, .y = 0.1304, .z = -0.0342 }, .axis = .{ .x = 0.0409, .y = 0.9971, .z = 0.0645 } },
+    .{ .at = .{ .x = -0.0706, .y = -0.09, .z = 0.086 }, .axis = .{ .x = -0.2608, .y = -0.4131, .z = 0.8725 } },
+    .{ .at = .{ .x = 0.0473, .y = -0.0846, .z = 0.1078 }, .axis = .{ .x = 0.0665, .y = -0.0916, .z = 0.9936 } },
+    .{ .at = .{ .x = 0.0489, .y = -0.0499, .z = 0.1059 }, .axis = .{ .x = 0.0142, .y = -0.0046, .z = 0.9999 } },
+    .{ .at = .{ .x = -0.07, .y = -0.0776, .z = 0.0986 }, .axis = .{ .x = -0.2031, .y = -0.1786, .z = 0.9627 } },
+    .{ .at = .{ .x = -0.11, .y = -0.037, .z = 0.0759 }, .axis = .{ .x = -0.6842, .y = -0.0555, .z = 0.7272 } },
+    .{ .at = .{ .x = 0.0609, .y = -0.088, .z = 0.0863 }, .axis = .{ .x = 0.2708, .y = -0.8071, .z = 0.5247 } },
+};
+
 const forearm: f32 = 0.255;
 const upper_arm: f32 = 0.315;
+pub const rim_radius: f32 = 0.044;
 pub const swing: f32 = 0.22;
+pub const fist_swing: f32 = 0.6;
 pub const support_swing_start: f32 = 0.9;
 pub var support_swing = support_swing_start;
 
