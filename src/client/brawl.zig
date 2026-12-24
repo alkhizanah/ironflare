@@ -898,7 +898,7 @@ pub fn drain(g: *Game) void {
                 const heft = std.math.clamp(stats.wobble * 4, 0.15, 1);
 
                 brawlpose.recoil(e.from);
-                g.tracers.spawn(.{ .from = mouth, .to = e.dir, .life = energy.shotLife(e.tool.weapon(), 0.07), .gun = e.tool.weapon() });
+                g.tracers.spawn(.{ .from = mouth, .to = e.dir, .life = energy.shotLife(e.tool.weapon(), 0.07, mouth.distance(e.dir)), .gun = e.tool.weapon() });
 
                 if (mine) {
                     haptics.play(shotFeel(e.tool), 1);

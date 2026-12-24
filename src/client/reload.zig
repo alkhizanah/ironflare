@@ -144,6 +144,37 @@ const simple_dip = [_]Key{
     .{ .t = 1 },
 };
 
+const cell_tilt: Offset = .{ .x = -0.05, .y = 0.055, .rise = 0.2, .cant = -0.48 };
+const cell_drift: Offset = .{ .x = -0.056, .y = 0.062, .z = 0.008, .rise = 0.235, .cant = -0.54 };
+
+const cell_swap = [_]Key{
+    .{ .t = 0 },
+    .{ .t = 0.13, .gun = cell_tilt, .hand = 0.96 },
+    .{ .t = 0.22, .gun = cell_drift, .item = .{ .y = -0.035 }, .hand = 1 },
+    .{ .t = 0.4, .gun = cell_drift, .item = .{ .x = -0.05, .y = -0.4 }, .hand = 1 },
+    .{ .t = 0.57, .gun = cell_tilt, .item = .{ .x = -0.012, .y = -0.1 }, .hand = 1 },
+    .{ .t = 0.67, .gun = .{ .x = -0.054, .y = 0.07, .rise = 0.27, .cant = -0.47 }, .hand = 1 },
+    .{ .t = 0.74, .gun = .{ .x = -0.042, .y = 0.05, .rise = 0.2, .cant = -0.36 }, .hand = 0.9 },
+    .{ .t = 0.88, .gun = .{ .x = -0.006, .y = 0.006, .rise = 0.02, .cant = -0.05 }, .hand = 0.12 },
+    .{ .t = 1 },
+};
+
+const recharge = [_]Key{
+    .{ .t = 0 },
+    .{ .t = 0.2, .gun = .{ .x = -0.03, .y = 0.03, .z = 0.03, .rise = 0.16, .cant = -0.42 } },
+    .{ .t = 0.5, .gun = .{ .x = -0.035, .y = 0.036, .z = 0.035, .rise = 0.19, .cant = -0.5 } },
+    .{ .t = 0.72, .gun = .{ .x = -0.03, .y = 0.034, .z = 0.05, .rise = 0.21, .cant = -0.4 } },
+    .{ .t = 0.82, .gun = .{ .x = -0.012, .y = 0.012, .z = -0.012, .rise = 0.05, .cant = -0.14 } },
+    .{ .t = 1 },
+};
+
+pub fn fluid(k: Kind, t: f32, has_mag: bool) ?Pose {
+    return switch (k) {
+        .mag, .pistol => flow(if (has_mag) &cell_swap else &recharge, t),
+        else => null,
+    };
+}
+
 const scope_tilt: Offset = .{ .x = -0.015, .y = 0.006, .z = 0.05, .rise = 0.22, .tip = 0.03, .cant = -0.34 };
 
 pub fn tilted(t: f32) Pose {
@@ -271,6 +302,24 @@ fn pose(v: [14]f32) Pose {
         .hand = std.math.clamp(v[12], 0, 1),
         .item_pitch = v[13],
     };
+}
+
+test "a cell swap never stops dead between grabbing and seating the cell" {
+    var last = fluid(.mag, 0, true).?;
+    var i: usize = 1;
+
+    while (i <= 200) : (i += 1) {
+        const t = @as(f32, @floatFromInt(i)) / 200;
+        const now = fluid(.mag, t, true).?;
+        const step = now.item.distance(last.item) + @abs(now.gun.rise - last.gun.rise) + @abs(now.gun.cant - last.gun.cant) + @abs(now.hand - last.hand);
+
+        if (t > 0.05 and t < 0.92) try std.testing.expect(step > 0.0002);
+
+        try std.testing.expect(now.item.distance(last.item) < 0.03);
+        last = now;
+    }
+
+    try std.testing.expectApproxEqAbs(@as(f32, 0), last.item.length(), 1e-4);
 }
 
 fn smooth(t: f32) f32 {

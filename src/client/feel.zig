@@ -177,8 +177,8 @@ pub const State = struct {
         s.camera_dip.kick(-tuning.camera_kick * strength, tuning.camera_hz);
     }
 
-    pub fn shot(s: *State, spec: weapons.Spec) void {
-        s.recoil.fire(kickProfile(spec));
+    pub fn shot(s: *State, spec: weapons.Spec, steady: bool) void {
+        s.recoil.fire(if (steady) humProfile(spec) else kickProfile(spec));
     }
 
     pub fn reloadPhase(s: State, reloading: f32) ?f32 {
@@ -249,6 +249,19 @@ pub fn heft(class: weapons.Class) kick_mod.Heft {
 
 pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
     return kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
+}
+
+pub fn humProfile(spec: weapons.Spec) kick_mod.Profile {
+    var p = kickProfile(spec);
+    const share = std.math.clamp(spec.interval * 2.2, 0.1, 0.24);
+
+    p.back *= share;
+    p.rise *= share;
+    p.yaw *= share;
+    p.roll *= share;
+    p.hz = kick_mod.settleHz(0.3);
+
+    return p;
 }
 
 pub fn gun(s: State, phase: f32, carry: Carry) Offset {

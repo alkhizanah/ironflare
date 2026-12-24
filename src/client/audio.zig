@@ -1016,7 +1016,7 @@ fn revolverCues(empty: bool, buf: *[8]Cue) []const Cue {
     return buf[0 .. steps.len + 1];
 }
 
-fn cellCues(weapon: u8, kind: reload.Kind, empty: bool, buf: *[8]Cue) []const Cue {
+fn cellCues(weapon: u8, buf: *[8]Cue) []const Cue {
     if (weapons.specs[weapon].cooling > 0) {
         buf[0] = .{ .t = 0.04, .clip = .vent };
         buf[1] = .{ .t = 0.93, .clip = .cell_ready };
@@ -1024,11 +1024,10 @@ fn cellCues(weapon: u8, kind: reload.Kind, empty: bool, buf: *[8]Cue) []const Cu
         return buf[0..2];
     }
 
-    const k: f32 = if (!empty) 1 else if (kind == .pistol) 0.86 else 0.84;
-    const steps: [2]f32 = if (kind == .pistol) .{ 0.24, 0.69 } else .{ 0.22, 0.67 };
+    const steps = [2]f32{ 0.2, 0.67 };
 
-    buf[0] = .{ .t = steps[0] * k, .clip = .cell_out };
-    buf[1] = .{ .t = steps[1] * k, .clip = .cell_in };
+    buf[0] = .{ .t = steps[0], .clip = .cell_out };
+    buf[1] = .{ .t = steps[1], .clip = .cell_in };
     buf[2] = .{ .t = 0.9, .clip = .cell_ready };
 
     return buf[0..3];
@@ -1057,7 +1056,7 @@ fn reloadCues(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, total: f3
 fn contacts(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const Cue {
     if (weapon == wheelgun and kind == .pistol) return revolverCues(empty, buf);
 
-    if (energy.of(weapon) != null) return cellCues(weapon, kind, empty, buf);
+    if (energy.of(weapon) != null) return cellCues(weapon, buf);
 
     var n: usize = 0;
 

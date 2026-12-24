@@ -32,6 +32,7 @@ const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
 const reload = @import("reload.zig");
+const energy = @import("energy.zig");
 const sniper = @import("sniper.zig");
 const brawlpose = @import("brawlpose.zig");
 const settings = @import("settings.zig");
@@ -605,7 +606,7 @@ pub fn carryReload(g: *const Game, art: gunart.Art) ?CarryReload {
     const t = g.feel.reloadPhase(a.reloading) orelse return null;
     const spec = a.spec();
     const kind = reload.kind(spec, art.mag != null);
-    const p = reload.sample(kind, t, g.feel.reload_empty, spec.mag -| a.current().mag);
+    const p = cellPose(a.current().weapon, art, t) orelse reload.sample(kind, t, g.feel.reload_empty, spec.mag -| a.current().mag);
     const hand = reloadAnchor(kind, art, spec).add(p.item).add(.{ .x = -0.047, .y = -0.039, .z = 0.026 });
 
     return .{ .hand = hand, .weight = p.hand };
@@ -710,15 +711,22 @@ pub fn gripDepth(arts: *const [weapons.count]gunart.Art, weapon: u8) f32 {
     return -gripOf(arts[weapon], spec).z;
 }
 
+fn cellPose(weapon: u8, art: gunart.Art, t: f32) ?reload.Pose {
+    if (energy.of(weapon) == null) return null;
+
+    return reload.fluid(reload.kind(weapons.specs[weapon], art.mag != null), t, art.mag != null);
+}
+
 fn reloadPose(g: *const Game, art: gunart.Art) ?reload.Pose {
     const a = g.arsenal;
     const spec = a.spec();
 
     const long = spec.class == .sniper;
 
-    if (force_reload) |t| return if (long) reload.tilted(t) else reload.sample(reload.kind(spec, art.mag != null), t, false, spec.mag);
+    if (force_reload) |t| return if (cellPose(a.current().weapon, art, t)) |p| p else if (long) reload.tilted(t) else reload.sample(reload.kind(spec, art.mag != null), t, false, spec.mag);
 
     if (g.feel.reloadPhase(a.reloading)) |t| {
+        if (cellPose(a.current().weapon, art, t)) |p| return p;
         if (long) return reload.tilted(t);
 
         const missing = spec.mag -| a.current().mag;
@@ -2601,7 +2609,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
 
             if (!early) {
                 drawFlash(r, g, v, muzzle);
-            } else if (g.arsenal.flash > 0) {
+            } else if (g.arsenal.flash > 0 or g.stream.glow(g.arsenal.current().weapon) > 0.01 or g.arsenal.spin > 0) {
                 pending_flash = muzzle;
             }
         }

@@ -256,6 +256,7 @@ pub const Tracer = struct {
     to: Vec3 = .{},
     life: f32 = 0,
     gun: u8 = energy.bullet,
+    mine: bool = false,
 };
 
 pub const Impact = struct {
@@ -795,6 +796,7 @@ pub const Game = struct {
     melee_auto: bool = false,
     melee_auto_down: bool = false,
     tracers: Pool(Tracer, 64) = .{},
+    stream: energy.Stream = .{},
     impacts: Pool(Impact, 48) = .{},
     shards: Pool(Impact, 16) = .{},
     explosions: Pool(Explosion, 16) = .{},
@@ -1523,6 +1525,8 @@ pub const Game = struct {
 
             if (!air.flying() and !driving.driver()) g.updateArsenal(dt, gun_c, v);
 
+            g.updateStream(dt, v);
+
             if (!driving.driver()) g.updateFireball(dt, gun_c, v);
         }
 
@@ -1820,10 +1824,9 @@ pub const Game = struct {
         return .{ .eye = seen.eye, .forward = seen.steady, .right = right, .up = right.cross(seen.steady), .muzzle = seen.muzzle, .steady = seen.steady };
     }
 
-    fn shoot(g: *Game, seen: View, spec: weapons.Spec, held: *Held, power: f32) void {
-        const a = &g.arsenal;
-        const damage = weapons.gunDamage(spec, held.rarity, power);
+    fn firingView(g: *const Game, seen: View, spec: weapons.Spec) View {
         var v = shotView(seen);
+
         if (seen.shoulder_distance > 0 and spec.fire != .grenade and spec.fire != .melee and spec.range > 0) {
             const origin = seen.eye.add(seen.shoulder);
             const sight = g.sightHit(origin, seen.forward, spec.range, true);
@@ -1833,6 +1836,28 @@ pub const Game = struct {
                 v.up = v.right.cross(forward);
             }
         }
+
+        return v;
+    }
+
+    fn updateStream(g: *Game, dt: f32, seen: View) void {
+        const spec = g.arsenal.spec();
+        const gun = g.arsenal.current().weapon;
+
+        g.stream.update(gun, spec.interval, dt);
+
+        if (!g.stream.streaming(gun)) return;
+
+        const v = g.firingView(seen, spec);
+        const way = v.forward.add(v.right.scale(g.stream.x)).add(v.up.scale(g.stream.y)).normalize();
+
+        g.stream.to = v.eye.add(way.scale(g.sightHit(v.eye, way, spec.range, true).distance));
+    }
+
+    fn shoot(g: *Game, seen: View, spec: weapons.Spec, held: *Held, power: f32) void {
+        const a = &g.arsenal;
+        const damage = weapons.gunDamage(spec, held.rarity, power);
+        const v = g.firingView(seen, spec);
 
         if (aimdebug.on) aimdebug.shot(v.eye, v.forward, seen.forward);
 
@@ -1845,7 +1870,7 @@ pub const Game = struct {
         a.cooldown = weapons.rearm(a.cooldown, spec.interval);
         a.kick = 1;
         a.flash = 0.05;
-        g.feel.shot(spec);
+        g.feel.shot(spec, if (energy.of(held.weapon)) |style| style.held else false);
         g.recoil += spec.recoil * (1 - 0.4 * g.ads);
         g.recoil_yaw += (g.rand() - 0.5) * spec.recoil * 0.6 * (1 - g.ads);
         haptics.play(gunFeel(spec), 1);
@@ -1923,7 +1948,9 @@ pub const Game = struct {
 
             const far = if (spec.pierce > 0 and struck != null) v.eye.add(dir.scale(cover_t)) else end;
 
-            if (pellet < 3 or g.rand() < 0.4) g.tracers.spawn(.{ .from = v.muzzle, .to = far, .life = energy.shotLife(gun, 0.07), .gun = gun });
+            if (pellet == 0) g.stream.shot(gun, dir.dot(v.right) / dir.dot(v.forward), dir.dot(v.up) / dir.dot(v.forward));
+
+            if (pellet < 3 or g.rand() < 0.4) g.tracers.spawn(.{ .from = v.muzzle, .to = far, .life = energy.shotLife(gun, 0.07, v.muzzle.distance(far)), .gun = gun, .mine = true });
 
             if (struck) |hit| {
                 g.damageBot(hit.index, weapons.zoneHit(spec, damage, limit, hit.zone, g.killHealth(hit.index, hit.zone)), end, hit.head);
@@ -1935,7 +1962,7 @@ pub const Game = struct {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
                 } else {
-                    g.impacts.spawn(.{ .pos = end, .life = energy.markLife(gun, 1.6), .seed = g.rand(), .gun = gun, .normal = if (wall_hit) |h| h.normal else .{} });
+                    g.impacts.spawn(.{ .pos = end, .life = energy.markLife(gun, 1.6, limit), .seed = g.rand(), .gun = gun, .normal = if (wall_hit) |h| h.normal else .{} });
                 }
             }
         }
@@ -1954,7 +1981,7 @@ pub const Game = struct {
             at = reach + 0.8;
         }
 
-        if (normal) |n| g.impacts.spawn(.{ .pos = eye.add(dir.scale(cover)), .life = energy.markLife(gun, 1.6), .seed = g.rand(), .gun = gun, .normal = n });
+        if (normal) |n| g.impacts.spawn(.{ .pos = eye.add(dir.scale(cover)), .life = energy.markLife(gun, 1.6, cover), .seed = g.rand(), .gun = gun, .normal = n });
     }
 
     fn ignite(g: *Game, index: usize, total: f32) void {
@@ -3604,7 +3631,7 @@ pub const Game = struct {
                 const past: f32 = if (b.foe == you and parry.stops(g, shot_dir)) -1.2 else 0.5;
                 const end = muzzle.add(shot_dir.scale(@min(reach, @max(0, along + past))));
 
-                g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(aim_at) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = energy.shotLife(b.weapon, 0.07), .gun = b.weapon });
+                g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(aim_at) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = energy.shotLife(b.weapon, 0.07, reach), .gun = b.weapon });
 
                 if (closest.distance(aim_at) < 0.5 and along < reach) {
                     const one_shot = b.foe == you and difficulty != .easy;
@@ -3619,7 +3646,7 @@ pub const Game = struct {
                         g.hurt(amount, muzzle);
                     } else g.botHurtBot(b.foe, amount, bot_i);
                 } else if (wall != null) {
-                    g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = energy.markLife(b.weapon, 1.2), .seed = g.rand(), .gun = b.weapon, .normal = if (wall) |h| h.normal else .{} });
+                    g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = energy.markLife(b.weapon, 1.2, reach), .seed = g.rand(), .gun = b.weapon, .normal = if (wall) |h| h.normal else .{} });
                 }
             }
         }

@@ -12,7 +12,7 @@ const Game = game_mod.Game;
 const View = game_mod.View;
 const Controls = game_mod.Controls;
 
-pub const step: f32 = 1.0 / 30.0;
+pub var step: f32 = 1.0 / 30.0;
 
 var warm: u32 = 90;
 const Span = struct { from: u32, to: u32 };
@@ -67,6 +67,7 @@ pub fn init() void {
     frames = std.fmt.parseInt(u32, std.mem.sliceTo(n, 0), 10) catch return;
     active = frames > 0;
 
+    if (std.c.getenv("DF_RECHZ")) |t| step = 1 / (std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 30);
     if (std.c.getenv("DF_RECPLAN")) |t| parsePlan(std.mem.sliceTo(t, 0));
     if (std.c.getenv("DF_RECCAM")) |t| cam = floats(5, std.mem.sliceTo(t, 0));
     if (std.c.getenv("DF_RECBOT")) |t| bot = floats(3, std.mem.sliceTo(t, 0));

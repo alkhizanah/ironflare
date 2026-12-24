@@ -144,6 +144,15 @@ pub const Fx = struct {
 
         dust(fx, v, g);
 
+        staining = true;
+
+        for (g.tracers.items) |t| {
+            if (t.active and energy.of(t.gun) != null) tracer(fx, v, t);
+        }
+
+        streaming(fx, v, g);
+        staining = false;
+
         if (g.racing) launchSmoke(fx, v);
 
         if (shared.terrain.current == .desert and dust_wet == 1) motes(fx, v, g.time);
@@ -182,6 +191,8 @@ pub const Fx = struct {
 
             tracer(fx, v, t);
         }
+
+        streaming(fx, v, g);
 
         for (g.impacts.items, 0..) |im, index| {
             if (!im.active or waterfx.wetHit(index) != null) continue;
@@ -972,92 +983,276 @@ fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha: f32
     rlgl.rlSetTexture(0);
 }
 
+fn ease(t: f32) f32 {
+    const k = std.math.clamp(t, 0, 1);
+
+    return k * k * (3 - 2 * k);
+}
+
+fn deep(col: [3]f32) [3]f32 {
+    return .{ col[0] * 0.86, col[1] * 0.72, col[2] * 0.72 };
+}
+
+fn seenWidth(v: View, at: Vec3, width: f32) f32 {
+    return @max(width, at.distance(v.eye) * 0.0021);
+}
+
+var staining = false;
+
+fn glowBeam(fx: Fx, v: View, from: Vec3, to: Vec3, width: f32, style: energy.Style, power: f32, core: f32) void {
+    const len = from.distance(to);
+
+    if (len < 0.02 or power <= 0.004) return;
+
+    const knee = @min(len * 0.5, 1.6);
+    const mid = from.lerp(to, knee / len);
+    const at = [_]Vec3{ from, mid, to };
+    const wide = [_]f32{ width * 0.34, seenWidth(v, mid, width), seenWidth(v, to, width) };
+
+    for (0..2) |i| {
+        const a = at[i];
+        const b = at[i + 1];
+        const wa = wide[i];
+        const wb = wide[i + 1];
+
+        if (staining) {
+            ribbon(fx, v, a, b, wa * 3, wb * 3, deep(style.edge), 0.85 * power, 0.85 * power);
+
+            continue;
+        }
+
+        ribbon(fx, v, a, b, wa * 6.5, wb * 6.5, style.edge, 0.2 * power, 0.2 * power);
+        ribbon(fx, v, a, b, wa * 2.6, wb * 2.6, style.edge, 0.55 * power, 0.55 * power);
+        ribbon(fx, v, a, b, wa * 1.5, wb * 1.5, style.edge, 0.8 * power, 0.8 * power);
+        ribbon(fx, v, a, b, wa * 0.95 * core, wb * 0.95 * core, style.core, power, power);
+    }
+}
+
+fn flow(fx: Fx, v: View, from: Vec3, to: Vec3, width: f32, style: energy.Style, power: f32, time: f32) void {
+    const len = from.distance(to);
+
+    if (len < 1.5 or power <= 0.02 or staining) return;
+
+    const gap: f32 = 7;
+    const long: f32 = 3.2;
+    const reach = @min(len, 56);
+    const count: usize = @intFromFloat(@ceil(reach / gap));
+
+    for (0..count) |i| {
+        const head = @mod(time * 48 + @as(f32, @floatFromInt(i)) * gap, @as(f32, @floatFromInt(count)) * gap);
+        const a = @min(len, head);
+        const b = @min(len, head + long);
+
+        if (b - a < 0.05) continue;
+
+        const peak = from.lerp(to, (a + b) * 0.5 / len);
+        const w = seenWidth(v, peak, width) * 2.1;
+        const k = power * 0.6 * std.math.clamp(a / 2, 0, 1);
+
+        ribbon(fx, v, from.lerp(to, a / len), peak, w * 0.5, w, style.core, 0, k);
+        ribbon(fx, v, peak, from.lerp(to, b / len), w, w * 0.5, style.core, k, 0);
+    }
+}
+
+fn landing(fx: Fx, v: View, at: Vec3, style: energy.Style, power: f32) void {
+    const size = seenWidth(v, at, 0.05) * 5.5 * style.mark;
+
+    if (staining) return sprite(fx, v, at, size * 1.5, deep(style.edge), 0.7 * power);
+
+    sprite(fx, v, at, size * 2.6, style.edge, 0.5 * power);
+    sprite(fx, v, at, size * 1.1, style.edge, 0.8 * power);
+    sprite(fx, v, at, size * 0.55, style.core, power);
+}
+
+fn streaming(fx: Fx, v: View, g: *const game_mod.Game) void {
+    const gun = g.arsenal.current().weapon;
+
+    if (!g.stream.streaming(gun)) return;
+
+    const style = energy.of(gun).?;
+    const way = g.stream.to.sub(v.muzzle);
+    const len = way.length();
+
+    if (len < 0.2) return;
+
+    const level = ease(g.stream.level);
+
+    if (style.shape == .heat) return torch(fx, v, v.muzzle, g.stream.to, style, level, g.time);
+
+    const right = way.cross(shared.math.up).normalize().cross(way).normalize().scale(style.apart * 0.5);
+    const rails: usize = if (style.apart > 0) 2 else 1;
+
+    for (0..rails) |rail| {
+        const turn: f32 = if (rail == 0) -1 else 1;
+        const shift = if (rails == 1) Vec3{} else right.scale(turn);
+        const beat = @sin(g.time * 34 + @as(f32, @floatFromInt(rail)) * std.math.pi);
+        const width = style.width * (0.35 + 0.65 * level) * (1 + 0.09 * beat);
+        const from = v.muzzle.add(shift);
+        const to = g.stream.to.add(shift.scale(0.1));
+
+        glowBeam(fx, v, from, to, width, style, level, 0.92 + 0.08 * beat);
+        flow(fx, v, from, to, width, style, level, g.time + @as(f32, @floatFromInt(rail)) * 0.07);
+        landing(fx, v, to, style, level * (0.9 + 0.1 * beat));
+    }
+}
+
+fn torch(fx: Fx, v: View, from: Vec3, to: Vec3, style: energy.Style, power: f32, time: f32) void {
+    const len = from.distance(to);
+    const way = to.sub(from).scale(1 / len);
+    const side = way.cross(shared.math.up).normalize();
+    const up = side.cross(way);
+    const near = @min(len, 5);
+
+    if (staining) return ribbon(fx, v, from, from.lerp(to, near / len), style.width * 0.4, style.width * 2.4, deep(style.edge), 0.8 * power, 0);
+
+    ribbon(fx, v, from, from.lerp(to, near / len), style.width * 0.5, style.width * 3, style.edge, 0.85 * power, 0.25 * power);
+    ribbon(fx, v, from, from.lerp(to, near * 0.55 / len), style.width * 0.3, style.width * 0.9, style.core, power, 0);
+
+    for (0..26) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const phase = time * 2.6 + fi / 26.0;
+        const t = phase - @floor(phase);
+        const lane = fi * 2.399 + @floor(phase) * 1.7;
+        const out = (0.05 + 0.5 * hash(fi, 3)) * t;
+        const curl = lane + t * 2.2;
+        const at = from.lerp(to, t).add(side.scale(@cos(curl) * out)).add(up.scale(@sin(curl) * out + t * t * 0.16));
+        const fade = std.math.clamp(t * 9, 0, 1) * (1 - t) * power;
+
+        sprite(fx, v, at, 0.07 + 0.62 * t, ramp(0.08 + 0.72 * t), fade * 0.62);
+    }
+
+    sprite(fx, v, to, 0.5, style.edge, 0.3 * power);
+}
+
+fn bolt(fx: Fx, v: View, from: Vec3, to: Vec3, len: f32, life: f32, style: energy.Style) void {
+    const journey = energy.travel(len);
+    const age = journey + energy.bolt_fade - life;
+    const gone = std.math.clamp(age / journey, 0, 1.4);
+    const tip = len * std.math.pow(f32, gone, 1.9) + 1.4;
+    const head = @min(len, tip);
+    const tail = std.math.clamp(tip - @min(len * 0.6, 1.8 + tip * 0.4), 0, len);
+    const spent = std.math.clamp((age - journey) / energy.bolt_fade, 0, 1);
+    const a = from.lerp(to, tail / len);
+    const b = from.lerp(to, head / len);
+    const wa = @max(style.width, a.distance(v.eye) * 0.0042);
+    const wb = @max(style.width, b.distance(v.eye) * 0.0042);
+    const live = head - tail > 0.02;
+
+    if (staining) {
+        if (live) {
+            ribbon(fx, v, a, b, wa, wb * 2.8, deep(style.edge), 0, 0.95);
+            sprite(fx, v, b, wb * 3.2, deep(style.edge), 0.9);
+        }
+
+        return;
+    }
+
+    const wake = 0.42 * (1 - ease(gone / 1.4));
+
+    ribbon(fx, v, from, a, style.width * 0.4, wa * 0.9, style.edge, wake * 0.5, wake);
+
+    if (live) {
+        ribbon(fx, v, a, b, wa * 2, wb * 5, style.edge, 0, 0.35);
+        ribbon(fx, v, a, b, wa * 0.8, wb * 2.2, style.edge, 0, 0.9);
+        ribbon(fx, v, a.lerp(b, 0.3), b, wa * 0.4, wb * 0.95, style.core, 0, 1);
+        sprite(fx, v, b, wb * 5.5, style.edge, 0.5);
+        sprite(fx, v, b, wb * 1.7, style.core, 1);
+    }
+
+    if (age > journey) landing(fx, v, to, style, 1 - ease(spent));
+}
+
+fn embers(fx: Fx, v: View, from: Vec3, to: Vec3, len: f32, style: energy.Style, t: f32) void {
+    if (staining) return;
+
+    const seed = to.x * 3.7 + to.z * 1.9;
+    const reach = @min(len, 34);
+    const k = std.math.clamp(t * 5, 0, 1) * (1 - ease(t));
+
+    for (0..18) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const along = (fi + hash(seed, fi)) / 18.0;
+        const drift = dir(seed, fi).scale((0.05 + 0.2 * hash(seed, fi + 9)) * ease(t));
+        const at = from.lerp(to, @max(1.2, along * reach) / @max(len, 1.3)).add(drift);
+
+        sprite(fx, v, at, seenWidth(v, at, 0.045), style.edge, k * 0.9);
+    }
+}
+
 fn lance(fx: Fx, v: View, t: game_mod.Tracer, style: energy.Style) void {
     const start = if (t.from.distance(v.muzzle) < 0.7) v.muzzle else t.from;
     const d = t.to.sub(start);
     const len = d.length();
 
-    if (len < 0.01) return;
+    if (len < 0.05) return;
+
+    if (style.shape == .pulse) return bolt(fx, v, start, t.to, len, t.life, style);
 
     const way = d.scale(1 / len);
-    const left = std.math.clamp(t.life / style.life, 0, 1);
-    const glow = mix3(style.edge, .{ 255, 255, 255 }, 0.12);
-    const right = way.cross(shared.math.up).normalize().scale(style.apart * 0.5);
+    const k = std.math.clamp(1 - t.life / style.life, 0, 1);
+    const right = way.cross(shared.math.up).normalize().cross(way).normalize().scale(style.apart * 0.5);
     const rails: usize = if (style.apart > 0) 2 else 1;
+
+    if (style.shape == .heat) return torch(fx, v, start, t.to, style, 1 - ease(k), t.to.x + k * style.life);
+
+    const hold: f32 = if (style.held) 0.2 else 0.16;
+    const fade = 1 - ease((k - hold) / (1 - hold));
+    const swell = 1 + 0.9 * @exp(-k * 14);
+    const width = style.width * swell * (0.25 + 0.75 * fade);
 
     for (0..rails) |rail| {
         const shift = if (rails == 1) Vec3{} else right.scale(if (rail == 0) @as(f32, -1) else 1);
         const from = start.add(shift);
-        const to = t.to.add(shift.scale(0.6));
+        const to = t.to.add(shift.scale(0.1));
 
-        switch (style.shape) {
-            .beam => {
-                const width = style.width * (0.55 + 0.45 * left);
-
-                ribbon(fx, v, from, to, width * 2.6, width * 2.6, glow, 0.42 * left, 0.5 * left);
-                ribbon(fx, v, from, to, width, width, glow, 0.95 * left, 0.95 * left);
-                ribbon(fx, v, from, to, width * 0.42, width * 0.42, style.core, left, left);
-            },
-            .pulse => {
-                const head = @min(len, (1 - left) * 1.35 * len + 1.2);
-                const tail = @max(0, head - @min(4.5, len * 0.45));
-                const a = from.add(to.sub(from).scale(tail / len));
-                const b = from.add(to.sub(from).scale(head / len));
-
-                ribbon(fx, v, a, b, style.width * 1.4, style.width * 2.4, glow, 0.1, 0.6);
-                ribbon(fx, v, a, b, style.width * 0.5, style.width, glow, 0.35, 1);
-                ribbon(fx, v, a.lerp(b, 0.35), b, style.width * 0.2, style.width * 0.45, style.core, 0.6, 1);
-                ribbon(fx, v, from, a, style.width * 0.4, style.width * 0.6, glow, 0.05 * left, 0.22 * left);
-            },
-            .heat => {
-                const seed = t.from.x * 3.1 + t.to.z * 5.7 + t.life * 41;
-                const flare = style.width * (1.2 + 0.8 * hash(seed, 2));
-
-                ribbon(fx, v, from, to, style.width * 0.8, flare * 4.6, style.edge, 0.5 * left, 0.22 * left);
-                ribbon(fx, v, from, to, style.width * 0.6, flare * 2, glow, 0.8 * left, 0.5 * left);
-                ribbon(fx, v, from, to, style.width * 0.3, flare * 0.6, style.core, left, 0.8 * left);
-
-                for (0..4) |i| {
-                    const fi: f32 = @floatFromInt(i);
-                    const along = hash(seed, fi + 4);
-                    const drift = dir(seed, fi).scale(along * style.width * 3.2);
-
-                    sprite(fx, v, from.lerp(to, along).add(drift).add(.{ .y = (1 - left) * 0.12 }), 0.03 + 0.05 * along, style.edge, left);
-                }
-            },
-            .slug => {
-                const flash = left * left;
-
-                ribbon(fx, v, from, to, style.width * 3.4, style.width * 3.4, glow, 0.5 * flash, 0.6 * flash);
-                ribbon(fx, v, from, to, style.width * 0.9, style.width * 0.9, style.core, flash, flash);
-
-                const turns = @min(28, @max(6, len * 1.4));
-                const count: usize = @intFromFloat(turns);
-                const side = way.cross(shared.math.up).normalize();
-                const up = side.cross(way);
-                var last = from;
-
-                for (1..count + 1) |i| {
-                    const k = @as(f32, @floatFromInt(i)) / turns;
-                    const ang = k * turns * 1.5 + (1 - left) * 3;
-                    const reach = style.width * (1.1 + 2.6 * (1 - left)) * @min(1, k * 8);
-                    const next = from.lerp(to, @min(1, k)).add(side.scale(@cos(ang) * reach)).add(up.scale(@sin(ang) * reach));
-
-                    ribbon(fx, v, last, next, style.width * 0.5, style.width * 0.5, style.edge, 0.7 * left, 0.7 * left);
-                    last = next;
-                }
-            },
+        if (style.shape == .slug) {
+            coil(fx, v, from, to, len, way, style, k);
+            glowBeam(fx, v, from, to, width, style, 1 - ease(k / 0.45), 1);
+        } else {
+            glowBeam(fx, v, from, to, width, style, fade, 1 - ease(k * 1.5));
         }
 
-        const spot: f32 = if (style.shape == .pulse) std.math.clamp((0.62 - left) * 5, 0, 1) * left * 2 else left;
-        const size = 0.16 + style.width * 4 * style.mark;
+        if (!style.held) embers(fx, v, from, to, len, style, k);
 
-        sprite(fx, v, to, size * 2.2, style.edge, 0.55 * spot);
-        sprite(fx, v, to, size * 0.8, style.core, 0.9 * spot);
+        landing(fx, v, to, style, fade * fade);
+    }
+}
+
+fn coil(fx: Fx, v: View, from: Vec3, to: Vec3, len: f32, way: Vec3, style: energy.Style, k: f32) void {
+    const side = way.cross(shared.math.up).normalize();
+    const up = side.cross(way);
+    const reach = @min(len, 22);
+    const count: usize = 110;
+    const open = 1 - (1 - k) * (1 - k);
+    var last = from;
+    var last_fade: f32 = 0;
+
+    for (1..count + 1) |i| {
+        const u = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(count));
+        const ang = u * reach * 4.6 - k * 6;
+        const out = (0.025 + 0.055 * open + 0.004 * u * reach) * @min(1, u * 16);
+        const next = from.lerp(to, u * reach / len).add(side.scale(@cos(ang) * out)).add(up.scale(@sin(ang) * out));
+        const fade = (1 - ease(k * 2)) * (1 - u * u);
+        const wide = seenWidth(v, next, style.width * 0.3);
+
+        if (staining) {
+            ribbon(fx, v, last, next, wide * 1.6, wide * 1.6, deep(style.edge), last_fade * 0.8, fade * 0.8);
+            last = next;
+            last_fade = fade;
+
+            continue;
+        }
+
+        ribbon(fx, v, last, next, wide * 2.4, wide * 2.4, style.edge, last_fade * 0.35, fade * 0.35);
+        ribbon(fx, v, last, next, wide, wide, style.edge, last_fade, fade);
+        last = next;
+        last_fade = fade;
     }
 }
 
 fn scorched(fx: Fx, v: View, im: game_mod.Impact, style: energy.Style) void {
+    if (im.life > energy.mark_life) return;
+
     const age = std.math.clamp(1 - im.life / energy.mark_life, 0, 1);
     const size = 0.17 * style.mark;
 
@@ -1076,6 +1271,8 @@ fn scorched(fx: Fx, v: View, im: game_mod.Impact, style: energy.Style) void {
 }
 
 fn ember(fx: Fx, v: View, im: game_mod.Impact, style: energy.Style) void {
+    if (im.life > energy.mark_life) return;
+
     const age = std.math.clamp(1 - im.life / energy.mark_life, 0, 1);
     const size = 0.17 * style.mark;
 
@@ -1139,24 +1336,27 @@ fn charging(fx: Fx, v: View, g: *const game_mod.Game) void {
     if (spec.charge <= 0 or g.arsenal.spin <= 0 or g.scoped()) return;
 
     const k = std.math.clamp(g.arsenal.spin / spec.charge, 0, 1);
+    const swell = ease(k);
     const at = v.muzzle.add(v.forward.scale(0.02));
 
-    sprite(fx, v, at, 0.05 + 0.2 * k, style.edge, 0.35 + 0.6 * k);
-    sprite(fx, v, at, 0.02 + 0.07 * k, style.core, k);
+    sprite(fx, v, at, 0.05 + 0.24 * swell, style.edge, 0.7 * swell);
+    sprite(fx, v, at, 0.03 + 0.09 * swell, style.edge, swell);
+    sprite(fx, v, at, 0.01 + 0.05 * swell, style.core, swell);
 
-    for (0..6) |i| {
+    for (0..10) |i| {
         const fi: f32 = @floatFromInt(i);
-        const phase = g.time * 5 + fi * 0.37;
+        const phase = k * 2.4 + fi * 0.137;
         const t = phase - @floor(phase);
-        const ang = fi * 2.4 + @floor(phase) * 1.7;
+        const ang = fi * 2.399 + t * 1.5;
+        const far = 0.2 * (1 - ease(t));
         const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
 
-        streak(fx, v, at.add(out.scale(0.16 * (1 - t))), at.add(out.scale(0.16 * (1 - t) + 0.03)), 0.007, style.edge, k * t);
+        ribbon(fx, v, at.add(out.scale(far + 0.035)), at.add(out.scale(far)), 0.002, 0.009, style.edge, 0, @sin(t * std.math.pi) * swell);
     }
 }
 
 fn tracer(fx: Fx, v: View, t: game_mod.Tracer) void {
-    if (energy.of(t.gun)) |style| return lance(fx, v, t, style);
+    if (energy.of(t.gun)) |style| return if (t.mine and style.held) {} else lance(fx, v, t, style);
 
     const k = 1 - std.math.clamp(t.life / 0.07, 0, 1);
     const d = t.to.sub(t.from);
@@ -1353,25 +1553,44 @@ fn powder(fx: Fx, v: View, s: f32, seed: f32) void {
     }
 }
 
-fn burstOut(fx: Fx, v: View, k: f32, style: energy.Style) void {
-    const m = v.muzzle;
-    const f = v.forward;
+fn burstOut(fx: Fx, v: View, glow: f32, time: f32, style: energy.Style) void {
+    const rail = v.up.scale(style.apart * 0.5);
+    const m = v.muzzle.add(v.forward.scale(0.02)).add(rail);
 
-    sprite(fx, v, m.add(f.scale(0.03)), 0.3 * k, style.edge, 0.8);
-    sprite(fx, v, m.add(f.scale(0.03)), 0.12 * k, style.core, 1);
+    if (style.apart > 0) {
+        var low = style;
+        low.apart = 0;
 
-    for (0..4) |i| {
-        const ang = @as(f32, @floatFromInt(i)) * 1.5708 + 0.785;
+        var under = v;
+        under.muzzle = v.muzzle.sub(rail);
+
+        burstOut(fx, under, glow, time, low);
+    }
+
+    const k = std.math.clamp(glow, 0, 1);
+    const size = style.flash * (0.55 + 0.45 * k) * (if (style.held) 0.72 + 0.05 * @sin(time * 34) else @as(f32, 1));
+
+    sprite(fx, v, m, 0.3 * size, style.edge, 0.42 * k);
+    sprite(fx, v, m, 0.14 * size, style.edge, 0.8 * k);
+    sprite(fx, v, m, 0.065 * size, style.core, k);
+
+    if (style.held) return;
+
+    const spread = 0.05 + 0.1 * (1 - k);
+
+    for (0..6) |i| {
+        const ang = @as(f32, @floatFromInt(i)) * std.math.tau / 6.0 + 0.5;
         const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
 
-        ribbon(fx, v, m.add(f.scale(0.01)), m.add(f.scale(0.05)).add(out.scale(0.11 * k)), 0.03 * k, 0.003, style.edge, 0.8, 0);
+        ribbon(fx, v, m.add(out.scale(spread * 0.5 * size)), m.add(out.scale((spread + 0.05) * size)), 0.014 * size, 0.002, style.edge, 0.7 * k, 0);
     }
 }
 
 pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
     const loading = g.arsenal.spec().charge > 0 and g.arsenal.spin > 0;
+    const glow = g.stream.glow(g.arsenal.current().weapon);
 
-    if ((g.arsenal.flash <= 0 and !loading) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
+    if ((g.arsenal.flash <= 0 and !loading and glow <= 0.01) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
 
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlDisableDepthTest();
@@ -1385,7 +1604,7 @@ pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game) void {
     if (energy.of(g.arsenal.current().weapon)) |style| {
         charging(fx, v, g);
 
-        if (g.arsenal.flash > 0) burstOut(fx, v, s * style.flash, style);
+        if (glow > 0.01) burstOut(fx, v, glow, g.time, style);
     } else {
         powder(fx, v, s, seed);
     }

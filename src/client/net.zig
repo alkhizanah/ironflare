@@ -1629,7 +1629,7 @@ fn applyOthers(g: *Game, dt: f32) void {
 
                 b.shot = 0.12;
 
-                g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = energy.shotLife(b.weapon, 0.07), .gun = b.weapon });
+                g.tracers.spawn(.{ .from = muzzle, .to = muzzle.add(aim.scale(reach)), .life = energy.shotLife(b.weapon, 0.07, reach), .gun = b.weapon });
             }
         }
     }
