@@ -8828,6 +8828,10 @@ pub const Renderer = struct {
         for ([_]rl.Shader{ r.lit, r.lit_open }, [_]Locs{ r.locs, r.open_locs }) |sh, l| r.setLit(sh, l, lighting.view, lighting.sun, lighting.texel, &lighting.params);
     }
 
+    const people_sun: f32 = 1.5;
+    const people_fill: f32 = 0.45;
+    const people_pale: f32 = 0.4;
+
     fn actorLight(r: *Renderer, prog: *const ActorProgram) void {
         const params = &r.inst_lighting.?.params;
         var irr = if (r.stage) |s| s.irradiance() else params.irradiance;
@@ -8843,7 +8847,22 @@ pub const Renderer = struct {
 
         for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * params.look[1], 0), 2.2) * params.pbr[0] * gain;
 
-        if (r.stage == null) r.balance(&key, &irr, 7, 0.75);
+        if (r.stage == null and !night) {
+            const midday = r.environment.id == .midday;
+            const bright = luminance(key);
+            const sun = people_sun / @max(bright, 0.001);
+            const fill = people_fill / @max(luminance(irr[0]), 0.001);
+            const gain_sun = if (midday) sun else @min(sun, 1);
+            const gain_fill = if (midday) std.math.clamp(fill, 0.25, 1.6) else std.math.clamp(fill, 0.4, 1);
+            const pale: f32 = if (midday) 0 else people_pale;
+
+            for (&key) |*v| v.* = std.math.lerp(v.*, bright, pale) * gain_sun;
+            for (&irr) |*row| {
+                for (row) |*v| v.* *= gain_fill;
+            }
+
+            form[3] = 0.9;
+        }
 
         for (&irr) |*row| {
             for (row) |*v| v.* *= r.fill_gain;
