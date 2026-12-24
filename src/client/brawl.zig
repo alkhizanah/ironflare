@@ -268,6 +268,7 @@ var ghost: rules.Field = .{};
 var ghost_race: race.State = .{};
 var ghost_cars: [race.racer_count]shared.vehicle.Vehicle = undefined;
 var still: f32 = 9;
+var was_bound = false;
 const settle_after: f32 = 0.6;
 
 pub fn foreseen(kind: rules.EventKind) bool {
@@ -290,7 +291,11 @@ fn foresee(g: *Game, intent: rules.Intent, dt: f32) void {
 
     const bound = confirmed.held_by != rules.none or confirmed.move == .grab or confirmed.move == .throw or confirmed.move == .slam;
 
-    if (still > settle_after or bound or confirmed.out) {
+    const freed = was_bound and !bound;
+
+    was_bound = bound;
+
+    if (still > settle_after or bound or freed or confirmed.out) {
         const lean = own.lean;
 
         own.* = confirmed;
