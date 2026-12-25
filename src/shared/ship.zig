@@ -20,8 +20,14 @@ pub const Spec = struct {
     top: f32,
     astern: f32,
     push: f32,
+    coast: f32,
+    spool: f32,
+    helm: f32,
     turn: f32,
+    answer: f32,
     grip: f32,
+    scrub: f32,
+    pivot: f32,
     hp: f32,
     missiles: u8,
     big: bool,
@@ -35,18 +41,27 @@ pub const Spec = struct {
     launch_at: [2]Vec3,
     roll: f32,
     squat: f32,
+    dig: f32,
     sink: f32,
     float: f32,
-    bob: f32,
     rise: f32,
+    sway: [3]f32,
+    calm: f32,
+    feel: f32,
+    slam: f32,
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 23, .astern = 7, .push = 6.5, .turn = 0.85, .grip = 1.5, .hp = 1300, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .roll = 0.2, .squat = 0.075, .sink = 9, .float = 0.36, .bob = 0.55, .rise = 0.16 },
-    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 15.5, .astern = 5, .push = 1.9, .turn = 0.24, .grip = 0.6, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 0.9, .gun_rate = 0.9, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .roll = 0.075, .squat = 0.012, .sink = 15, .float = 0, .bob = 0.4, .rise = 0 },
+    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 40, .astern = 13, .push = 17, .coast = 0.3, .spool = 5, .helm = 5, .turn = 1.3, .answer = 4.5, .grip = 2.6, .scrub = 0.45, .pivot = 0.16, .hp = 1300, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .roll = -0.36, .squat = 0.13, .dig = 0.05, .sink = 9, .float = 0.36, .rise = 0.3, .sway = .{ 6, 5.2, 5 }, .calm = 0.4, .feel = 1.25, .slam = 1.5 },
+    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 27, .astern = 9, .push = 5.6, .coast = 0.09, .spool = 2.4, .helm = 2, .turn = 0.47, .answer = 1.5, .grip = 1.5, .scrub = 0.8, .pivot = 0.14, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 0.9, .gun_rate = 0.9, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .roll = 0.17, .squat = 0.014, .dig = 0.012, .sink = 15, .float = 0, .rise = 0, .sway = .{ 1.7, 1.3, 1.4 }, .calm = 0.4, .feel = 2.4, .slam = 0.75 },
 };
 
-pub const Tick = struct { ahead: f32 = 0, turn: f32 = 0, push: f32 = 0 };
+pub const Tick = struct { ahead: f32 = 0, turn: f32 = 0, push: f32 = 0, boost: bool = false };
+
+pub const surge_time: f32 = 5;
+pub const surge_rest: f32 = 11;
+const surge_least: f32 = 0.3;
+const surge_gain: f32 = 0.2;
 
 pub const lock_need: f32 = 1.5;
 pub const lock_reach: f32 = 1500;
@@ -78,8 +93,23 @@ pub const Ship = struct {
     side: f32 = 0,
     spin: f32 = 0,
     rudder: f32 = 0,
+    throttle: f32 = 0,
+    drive: f32 = 0,
+    swing: f32 = 0,
     heel: f32 = 0,
     trim: f32 = 0,
+    rise: f32 = 0,
+    heel_rate: f32 = 0,
+    trim_rate: f32 = 0,
+    rise_rate: f32 = 0,
+    prev_heel: f32 = 0,
+    prev_trim: f32 = 0,
+    dip: f32 = 0,
+    slam: f32 = 0,
+    slam_wait: f32 = 0,
+    fuel: f32 = 1,
+    surge: f32 = 0,
+    surging: bool = false,
     list: f32 = 0,
     stuck: f32 = 0,
     clock: f32 = 0,
@@ -112,7 +142,7 @@ pub const Ship = struct {
     }
 
     pub fn vel(s: Ship) Vec3 {
-        return s.forward().scale(s.ahead).add(s.across().scale(s.side));
+        return s.forward().scale(s.ahead).add(s.across().scale(s.side + s.swing));
     }
 
     pub fn aground(s: Ship) bool {
@@ -136,9 +166,18 @@ pub const Water = struct {
     ctx: *const anyopaque,
     depth: *const fn (*const anyopaque, f32, f32) f32,
     free: *const fn (*const anyopaque, Vec3) bool,
+    wave: ?*const fn (*const anyopaque, f32, f32) f32 = null,
+
+    fn waveAt(w: Water, p: Vec3) f32 {
+        const f = w.wave orelse return 0;
+
+        return f(w.ctx, p.x, p.z);
+    }
 };
 
-const thruster: f32 = 0.3;
+const thruster: f32 = 0.17;
+const wash: f32 = 0.5;
+const weight: f32 = 10.5;
 const push_speed: f32 = 2.2;
 const probes = [_][2]f32{ .{ 0, 0.5 }, .{ 0.62, 0.36 }, .{ -0.62, 0.36 }, .{ 1, 0.12 }, .{ -1, 0.12 }, .{ 1, -0.14 }, .{ -1, -0.14 }, .{ 0.95, -0.36 }, .{ -0.95, -0.36 }, .{ 0.8, -0.5 }, .{ -0.8, -0.5 }, .{ 0, -0.5 } };
 
@@ -194,30 +233,113 @@ pub fn step(s: *Ship, w: Water, c: Tick, dt: f32) void {
     s.prev_yaw = s.yaw;
     s.clock += dt;
 
-    const weak = s.crippled();
-    const top = sp.top * (1 - 0.4 * weak);
     const want = std.math.clamp(c.ahead, -1, 1);
-    const goal = if (want >= 0) want * top else want * sp.astern;
-    const braking = goal * s.ahead < 0 or @abs(goal) < @abs(s.ahead);
-    const pull = if (braking) @abs(s.ahead) / sp.top * sp.push * 0.7 + sp.push * (if (want != 0) @as(f32, 0.55) else 0.12) else sp.push * (1.08 - math.clamp01(@abs(s.ahead) / @max(top, 1)));
 
-    s.ahead = math.approach(s.ahead, goal, pull * dt);
-    s.rudder = math.approach(s.rudder, std.math.clamp(c.turn, -1, 1), dt * 2.4);
+    burn(s, c.boost and want > 0.2, dt);
 
-    const way = std.math.clamp(s.ahead / sp.top, -1, 1);
-    const bite = @min(1, @abs(way) * 2.4) * std.math.sign(way) * (1 - 0.35 * @abs(way));
+    s.throttle = math.approach(s.throttle, want, sp.spool * dt);
+    s.rudder = math.approach(s.rudder, std.math.clamp(c.turn, -1, 1), sp.helm * dt);
 
-    const thrust = thruster * (1 - @min(1, @abs(way) * 3));
-    const hold = if (@abs(bite) < thrust) thrust else bite;
+    const before = s.ahead;
 
-    s.spin += (-s.rudder * sp.turn * hold - s.spin) * @min(1, dt * sp.grip * 1.6);
-    s.side += s.spin * s.ahead * dt * 0.55;
-    s.side += (c.push * push_speed - s.side) * @min(1, dt * sp.grip);
+    s.ahead += propel(s.*) * dt;
+
+    if (want == 0 and @abs(s.ahead) < 0.05) s.ahead = 0;
+
+    const way = s.ahead / sp.top;
+    const flow = math.clamp01(@abs(way) * 3);
+    const bite = flow * (1 - 0.22 * math.clamp01(way * way));
+    const still = (thruster + wash * @max(0, s.throttle)) * (1 - flow);
+    const hold = (bite + still) * (if (s.ahead < -0.4) @as(f32, -1) else 1);
+
+    s.spin += (-s.rudder * sp.turn * hold - s.spin) * @min(1, dt * sp.answer);
+    s.swing = -s.spin * sp.pivot * sp.length * flow;
 
     move(s, w, dt);
 
-    s.heel += (std.math.clamp(s.spin * s.ahead / (sp.turn * sp.top), -1, 1) * sp.roll + s.list * weak * list_most - s.heel) * @min(1, dt * 2.2);
-    s.trim += (@max(0, way) * sp.squat - s.trim) * @min(1, dt * 1.6);
+    const turned = wrap(s.yaw - s.prev_yaw);
+    const ahead = s.ahead;
+
+    s.ahead += (ahead * (@cos(turned) - 1) + s.side * @sin(turned)) * sp.scrub;
+    s.side += -ahead * @sin(turned) + s.side * (@cos(turned) - 1);
+    s.side += (c.push * push_speed - s.side) * @min(1, dt * sp.grip);
+    s.drive += ((s.ahead - before) / dt / sp.push - s.drive) * @min(1, dt * 7);
+
+    ride(s, w, dt);
+}
+
+fn burn(s: *Ship, asked: bool, dt: f32) void {
+    if (!asked or s.fuel <= 0) s.surging = false else if (s.fuel > surge_least) s.surging = true;
+
+    s.fuel = if (s.surging) @max(0, s.fuel - dt / surge_time) else @min(1, s.fuel + dt / surge_rest);
+    s.surge = math.approach(s.surge, if (s.surging) 1 else 0, dt * 3);
+}
+
+fn propel(s: Ship) f32 {
+    const sp = s.spec();
+    const drag = sp.push / (sp.top * sp.top);
+    const top = sp.top * (1 - 0.4 * s.crippled()) * (1 + surge_gain * s.surge);
+    const water = -drag * s.ahead * @abs(s.ahead) - sp.coast * s.ahead * (1 - @abs(s.throttle));
+
+    if (s.throttle >= 0) return drag * top * top * s.throttle * (if (s.ahead < 0) @as(f32, 1.4) else 1) + water;
+
+    if (s.ahead > 0) return sp.push * 0.95 * s.throttle + water;
+
+    return sp.push * 0.5 * s.throttle * (1 - math.clamp01(s.ahead * s.ahead / (sp.astern * sp.astern)));
+}
+
+fn hump(p: f32) f32 {
+    const climb = math.clamp01(p / 0.32);
+    const over = math.clamp01((p - 0.32) / 0.45);
+
+    return climb * climb * (3 - 2 * climb) * (1 - 0.6 * over * over * (3 - 2 * over));
+}
+
+fn spring(gap: f32, rate: f32, quick: f32, calm: f32) f32 {
+    return quick * quick * gap - 2 * calm * quick * rate;
+}
+
+fn ride(s: *Ship, w: Water, dt: f32) void {
+    const sp = s.spec();
+    const long = sp.length * 0.42;
+    const wide = sp.beam * 0.45;
+    const f = s.forward().scale(long);
+    const r = s.across().scale(wide);
+    const fore = w.waveAt(s.pos.add(f)) * sp.feel;
+    const aft = w.waveAt(s.pos.sub(f)) * sp.feel;
+    const left = w.waveAt(s.pos.add(r)) * sp.feel;
+    const right = w.waveAt(s.pos.sub(r)) * sp.feel;
+    const way = s.ahead / sp.top;
+    const quick = math.clamp01(way);
+    const lean = std.math.clamp(s.spin * s.ahead / (sp.turn * sp.top), -1, 1) * sp.roll;
+
+    s.prev_heel = s.heel;
+    s.prev_trim = s.trim;
+
+    const rise_goal = (fore + aft + left + right) * 0.25 + sp.rise * quick * quick;
+    const trim_goal = (fore - aft) / (2 * long) + sp.squat * hump(quick) + sp.dig * std.math.clamp(s.drive, -1.2, 1.2);
+    const heel_goal = (left - right) / (2 * wide) * 0.7 + lean + s.list * s.crippled() * list_most;
+
+    s.rise_rate += std.math.clamp(spring(rise_goal - s.rise, s.rise_rate, sp.sway[0], sp.calm), -weight, 60) * dt;
+    s.trim_rate += spring(trim_goal - s.trim, s.trim_rate, sp.sway[1], sp.calm) * dt;
+    s.heel_rate += spring(heel_goal - s.heel, s.heel_rate, sp.sway[2], sp.calm + 0.1) * dt;
+    s.rise += s.rise_rate * dt;
+    s.trim += s.trim_rate * dt;
+    s.heel += s.heel_rate * dt;
+
+    const dip = fore - s.rise - long * (s.trim - sp.squat * hump(quick));
+    const closing = (dip - s.dip) / dt;
+
+    s.dip = dip;
+    s.slam = @max(0, s.slam - dt * 2.5);
+    s.slam_wait = @max(0, s.slam_wait - dt);
+
+    if (dip < 0 or s.slam_wait > 0 or closing < sp.slam or quick < 0.35) return;
+
+    s.slam = math.clamp01(0.3 + (closing - sp.slam) / (sp.slam * 2.2));
+    s.slam_wait = if (sp.big) 2.4 else 0.55;
+    s.trim_rate += s.slam * (if (sp.big) @as(f32, 0.012) else 0.35);
+    s.ahead *= 1 - 0.03 * s.slam;
 }
 
 fn free(s: *Ship, w: Water, dt: f32) bool {
@@ -258,7 +380,7 @@ fn move(s: *Ship, w: Water, dt: f32) void {
 
     if (!touching(s.*, w, s.pos.add(slide), s.yaw).hit) s.pos = s.pos.add(slide);
 
-    s.ahead *= @max(0, 1 - dt * (if (first.soft) @as(f32, 3.2) else 5));
+    s.ahead *= @max(0, 1 - dt * (s.spec().push * 0.4 + (if (first.soft) @as(f32, 2.6) else 5)));
     s.side *= 0.8;
 
     const loose = s.pos.add(first.normal.scale(dt * 1.2));
@@ -341,7 +463,7 @@ pub fn wrap(a: f32) f32 {
 }
 
 pub fn swell(x: f32, z: f32, t: f32) f32 {
-    return 0.1 * @sin(x * 0.09 + t * 0.9) + 0.08 * @sin(z * 0.12 - t * 1.1 + 1.3) + 0.05 * @sin((x + z) * 0.21 + t * 1.7);
+    return 0.3 * @sin(x * 0.094 + z * 0.076 - t * 1.09) + 0.17 * @sin(z * 0.19 - x * 0.071 - t * 1.41 + 1.3) + 0.08 * @sin(x * 0.3 - z * 0.217 - t * 1.9 + 4.1);
 }
 
 const Pool = struct {
@@ -403,7 +525,7 @@ test "a ship left in water that is too shallow slides back out" {
 }
 
 test "a pier stops a ship at any speed" {
-    for ([_]f32{ 10, 23, 90, 400 }) |speed| {
+    for ([_]f32{ 10, 40, 90, 400 }) |speed| {
         const pool: Pool = .{ .wall = 80 };
         var s = spawn(.patrol, .{}, 0.4);
 
@@ -428,7 +550,7 @@ test "the frigate is slower and heavier than the patrol boat" {
         step(&b, pool.water(), .{ .ahead = 1, .turn = 1 }, tick);
     }
 
-    try std.testing.expect(a.ahead > b.ahead * 1.6);
+    try std.testing.expect(a.ahead > b.ahead * 1.3);
     try std.testing.expect(@abs(a.yaw) > @abs(b.yaw) * 2);
 
     for (0..60 * 40) |_| step(&b, pool.water(), .{ .ahead = 1 }, tick);
@@ -582,4 +704,100 @@ test "a ship turns slowly on the spot and thrusters push it off a quay" {
     for (0..600) |_| step(&s, still.water(), .{ .push = 1 }, tick);
 
     try std.testing.expect(@abs(s.pos.dot(s.across())) > 14 and @abs(s.yaw) < 0.01);
+}
+
+test "both ships reach full speed and come about in the time a player expects" {
+    const Case = struct { kind: Kind, up: [2]f32, about: [2]f32 };
+
+    for ([_]Case{ .{ .kind = .patrol, .up = .{ 3, 5 }, .about = .{ 2.4, 4.5 } }, .{ .kind = .frigate, .up = .{ 7, 11 }, .about = .{ 7, 11 } } }) |case| {
+        const pool: Pool = .{};
+        var s = spawn(case.kind, .{}, 0);
+        var t: f32 = 0;
+
+        while (s.ahead < s.spec().top * 0.95) : (t += tick) step(&s, pool.water(), .{ .ahead = 1 }, tick);
+
+        try std.testing.expect(t > case.up[0] and t < case.up[1]);
+
+        for (0..240) |_| step(&s, pool.water(), .{ .ahead = 1 }, tick);
+
+        const from = s.yaw;
+
+        t = 0;
+
+        while (@abs(s.yaw - from) < std.math.pi) : (t += tick) step(&s, pool.water(), .{ .ahead = 1, .turn = 1 }, tick);
+
+        try std.testing.expect(t > case.about[0] and t < case.about[1]);
+        try std.testing.expect(s.ahead > s.spec().top * 0.6);
+    }
+}
+
+test "the stern slides out of a turn and each hull leans its own way" {
+    const pool: Pool = .{};
+
+    for (std.enums.values(Kind)) |kind| {
+        var s = spawn(kind, .{}, 0);
+
+        for (0..900) |_| step(&s, pool.water(), .{ .ahead = 1 }, tick);
+        for (0..240) |_| step(&s, pool.water(), .{ .ahead = 1, .turn = 1 }, tick);
+
+        const drift = std.math.atan2(@abs(s.side + s.swing), s.ahead);
+
+        try std.testing.expect(s.side > 0 and drift > 0.08 and drift < 0.6);
+        try std.testing.expect(if (kind == .patrol) s.heel > 0.08 else s.heel < -0.05);
+    }
+}
+
+test "the boost adds speed, runs dry and fills again" {
+    const pool: Pool = .{};
+    var s = spawn(.patrol, .{}, 0);
+
+    for (0..600) |_| step(&s, pool.water(), .{ .ahead = 1 }, tick);
+
+    const plain = s.ahead;
+
+    for (0..240) |_| step(&s, pool.water(), .{ .ahead = 1, .boost = true }, tick);
+
+    try std.testing.expect(s.ahead > plain * 1.12);
+
+    for (0..240) |_| step(&s, pool.water(), .{ .ahead = 1, .boost = true }, tick);
+
+    try std.testing.expect(s.fuel < 0.35 and !s.surging);
+
+    for (0..60 * 12) |_| step(&s, pool.water(), .{ .ahead = 1 }, tick);
+
+    try std.testing.expect(s.fuel == 1);
+}
+
+fn choppy(_: *const anyopaque, x: f32, z: f32) f32 {
+    return swell(x, z, sea_clock);
+}
+
+var sea_clock: f32 = 0;
+
+test "ships ride the swell, slam at speed and never leave the water for long" {
+    for (std.enums.values(Kind)) |kind| {
+        const pool: Pool = .{};
+        var s = spawn(kind, .{}, 2.2);
+        var w = pool.water();
+        var slams: usize = 0;
+        var most: [3]f32 = @splat(0);
+
+        w.wave = choppy;
+        sea_clock = 0;
+
+        for (0..60 * 60) |_| {
+            const was = s.slam;
+
+            sea_clock += tick;
+            step(&s, w, .{ .ahead = 1 }, tick);
+
+            if (s.slam > was) slams += 1;
+
+            most = .{ @max(most[0], @abs(s.rise)), @max(most[1], @abs(s.trim)), @max(most[2], @abs(s.heel)) };
+        }
+
+        try std.testing.expect(slams > 0 and slams < 70);
+        try std.testing.expect(most[0] > 0.15 and most[0] < 2.5);
+        try std.testing.expect(most[1] < 0.35 and most[2] < 0.3);
+    }
 }

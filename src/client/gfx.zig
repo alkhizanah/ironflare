@@ -2344,6 +2344,11 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\#endif
     \\    float near = 1.0 - smoothstep(60.0, 280.0, dist);
     \\    vec2 g = (vec2(sa * 0.2, 0.0) + vec2(0.6, 0.8) * (sb * 0.14)) * amp * mix(0.5, 1.0, near);
+    \\#ifdef SHELF_TINT
+    \\    highp vec3 roll = vec3(dot(p, vec2(0.094, 0.076)), dot(p, vec2(-0.071, 0.19)), dot(p, vec2(0.3, -0.217))) - t * vec3(1.09, 1.41, 1.9) + vec3(0.0, 1.3, 4.1);
+    \\    vec3 lift = cos(roll) * vec3(0.3, 0.17, 0.08) * smoothstep(6.0, 40.0, off) * near * near;
+    \\    g += vec2(dot(lift, vec3(0.094, -0.071, 0.3)), dot(lift, vec3(0.076, 0.19, -0.217)));
+    \\#endif
     \\    if (RAIN_AMOUNT > 0.0 && dist < 13.0) g += drops(p*1.75,dropAway(p*1.75),dist,1.0) * 0.6;
     \\    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
     \\    vec3 v = normalize(viewPos - worldPos);

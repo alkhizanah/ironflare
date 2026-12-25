@@ -269,6 +269,10 @@ pub fn smooth(raw: View, dt: f32) View {
     return if (ships.seat != null) ships.smooth(raw, dt) else samtruck.smooth(raw, dt);
 }
 
+pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
+    if (live()) ships.shade(r, eye);
+}
+
 pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     if (!live()) return;
 

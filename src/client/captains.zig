@@ -284,8 +284,8 @@ fn open(i: usize, yaw: f32) bool {
     const w = ground.water();
     const f = vec(@sin(yaw), 0, @cos(yaw));
 
-    for ([_]f32{ 0.55, 0.9, 1.5, 2.3 }) |k| {
-        const p = s.pos.add(f.scale(k * long + 14 * k));
+    for ([_]f32{ 0.4, 0.75, 1.1, 1.5, 1.9, 2.3 }) |k| {
+        const p = s.pos.add(f.scale(k * (long + 14 + @abs(s.ahead) * 1.1)));
 
         if (w.depth(w.ctx, p.x, p.z) < s.spec().draft + 1 or !w.free(w.ctx, p.add(.{ .y = 0.8 }))) return false;
 
@@ -307,7 +307,7 @@ fn roam(g: *Game, i: usize) ?Vec3 {
         const at = vec(ring.x + @sin(turn) * out, 0, ring.z + @cos(turn) * out);
         const d = at.sub(s.pos).flatLength();
 
-        if (d > 750 or ships.levelAt(at.x, at.z) - terrain.height(at.x, at.z) < s.spec().draft + 5) continue;
+        if (d > 1100 or ships.levelAt(at.x, at.z) - terrain.height(at.x, at.z) < s.spec().draft + 5) continue;
 
         return at;
     }
@@ -338,7 +338,9 @@ fn wanted(g: *Game, i: usize, dt: f32) ?f32 {
         c.goal_left = 50;
     }
 
-    const goal = c.goal orelse return if (outside) null else c.heading;
+    if (c.goal == null and outside) return null;
+
+    const goal = c.goal orelse vec(now.next.x, 0, now.next.z);
     const to = goal.sub(s.pos);
 
     return std.math.atan2(to.x, to.z);
@@ -392,7 +394,7 @@ fn steer(g: *Game, i: usize, dt: f32) void {
         return;
     }
 
-    c.order = .{ .ahead = if (@abs(off) > 1.4) 0.45 else if (@abs(off) > 0.7) 0.7 else 1, .turn = std.math.clamp(-off * 1.7, -1, 1) };
+    c.order = .{ .ahead = if (@abs(off) > 1.4) 0.4 else if (@abs(off) > 0.7) 0.6 else 0.85, .turn = std.math.clamp(-off * 1.7, -1, 1) };
 }
 
 fn fight(g: *Game, i: usize, dt: f32) void {

@@ -19,6 +19,8 @@ const haptics = @import("haptics.zig");
 const fx = @import("guidedfx.zig");
 const worldfx = @import("fx.zig");
 const foam = @import("shipfoam.zig");
+const paint = @import("shippaint.zig");
+const matlib = @import("matlib.zig");
 const game_mod = @import("game.zig");
 
 const rules = shared.ship;
@@ -43,11 +45,17 @@ const parts = std.enums.values(Part).len;
 
 const Shell = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, by: u8 = 0, owner: u8 = game_mod.you };
 const Ripple = struct { at: Vec3 = .{}, way: Vec3 = .{}, born: f32 = -99, strength: f32 = 0, along: f32 = 0 };
-const Wake = struct { points: [wake_count]Ripple = @splat(.{}), next: usize = 0, spray: f32 = 0 };
+const Wake = struct { points: [wake_count]Ripple = @splat(.{}), next: usize = 0, spray: f32 = 0, slam: f32 = 0 };
 
 const fires = [_]f32{ 0.03, -0.2 };
 const finish = [kinds][2]f32{ .{ 0.55, 0 }, .{ 0.74, 0.55 } };
-const wake_count = 44;
+const fine = [kinds]usize{ 128, 240 };
+const wet = [kinds]f32{ 0.32, 0.85 };
+const plates = [kinds]f32{ 3.4, 1.25 };
+const glass_line = [kinds]f32{ 1.5, 4.5 };
+const shade_reach: f32 = 420;
+const chop_side = 128;
+const wake_count = 56;
 const wake_life: f32 = 11;
 const foam_reach: f32 = 1500;
 const shell_speed: f32 = 380;
@@ -69,6 +77,12 @@ pub var seat: ?usize = null;
 
 var homes: [count]struct { kind: rules.Kind, pos: Vec3, yaw: f32 } = @splat(.{ .kind = .patrol, .pos = .{}, .yaw = 0 });
 var looks: [kinds][parts]Look = @splat(@splat(.{}));
+var rooms: [kinds]paint.Room = @splat(.{});
+var shades: [paint.shade_count]paint.Shade = @splat(.{});
+var sun: Vec3 = .{ .y = 1 };
+var chop: [chop_side * chop_side]f32 = @splat(0);
+var sea_time: f32 = 0;
+var eager: f32 = 0;
 var loaded = false;
 var shells: [24]Shell = @splat(.{});
 var wakes: [count]Wake = @splat(.{});
@@ -120,11 +134,175 @@ pub fn load() void {
                 }
 
                 mesh.smoothModel(m, 38);
-                mesh.dropCpu(m);
                 looks[i][j].lods[k] = m;
             }
         }
+
+        var room: [part_most]paint.Piece = undefined;
+
+        rooms[i] = paint.survey(pieces(rules.spawn(@fromBackingInt(@intCast(i)), .{}, 0), 1, &room), vec(-s.beam * 0.56, -0.4, -s.length * 0.505), vec(s.beam * 0.66, s.top_side, s.length * 0.505), fine[i]);
+
+        for (looks[i]) |l| {
+            for (l.lods) |m| mesh.dropCpu(m orelse continue);
+        }
     }
+
+    stir();
+}
+
+fn stir() void {
+    var slope: [matlib.size * matlib.size]u8 = undefined;
+
+    matlib.paint(matlib.water_slope_slice, &slope);
+
+    const each = matlib.size / chop_side;
+
+    for (0..chop_side) |y| {
+        var run: f32 = 0;
+        var mean: f32 = 0;
+        var tilt: f32 = 0;
+        const row = slope[y * each * matlib.size ..][0..matlib.size];
+
+        for (row) |v| tilt += (@as(f32, @floatFromInt(v)) / 127.5 - 1) / matlib.size;
+
+        for (0..chop_side) |x| {
+            for (0..each) |k| run += (@as(f32, @floatFromInt(row[x * each + k])) / 127.5 - 1 - tilt) / matlib.size;
+
+            chop[y * chop_side + x] = run;
+            mean += run / chop_side;
+        }
+
+        for (chop[y * chop_side ..][0..chop_side]) |*v| v.* -= mean;
+    }
+}
+
+fn ruffle(x: f32, z: f32) f32 {
+    const px = x + 2.6 * @sin(z * 0.071);
+    const pz = z + 2.6 * @sin(x * 0.071 + 1.3);
+    const u = @mod(px * 0.13 + sea_time * 0.022, 1) * chop_side;
+    const v = @mod(pz * 0.17 + sea_time * 0.004, 1) * chop_side;
+    const i: usize = @intFromFloat(@min(u, chop_side - 1));
+    const j: usize = @intFromFloat(@min(v, chop_side - 1));
+
+    return chop[j * chop_side + i] * 0.2 / 0.13;
+}
+
+pub fn waves(x: f32, z: f32) f32 {
+    return (rules.swell(x, z, sea_time) + ruffle(x, z)) * math.clamp01((levelAt(x, z) - terrain.height(x, z)) / 6);
+}
+
+const part_most = 2 + 2 * rules.mounts;
+
+fn pieces(s: rules.Ship, lod: usize, out: *[part_most]paint.Piece) []const paint.Piece {
+    const look = &looks[@backingInt(s.kind)];
+    const sp = s.spec();
+    const split = look[@backingInt(Part.barrel)].lods[0] != null;
+    var n: usize = 0;
+
+    if (pick(look[0], lod)) |m| {
+        out[n] = .{ .model = m };
+        n += 1;
+    }
+
+    for (sp.guns, 0..) |_, k| {
+        const a = gun(s, .{}, Basis.world, k);
+
+        if (pick(look[@backingInt(Part.gun)], lod)) |m| {
+            out[n] = .{ .model = m, .at = a.base, .basis = if (split) a.ring else a.barrel };
+            n += 1;
+        }
+
+        if (split) {
+            out[n] = .{ .model = pick(look[@backingInt(Part.barrel)], lod).?, .at = a.root, .basis = a.barrel };
+            n += 1;
+        }
+    }
+
+    if (sp.radar_at) |at| if (pick(look[@backingInt(Part.radar)], lod)) |m| {
+        out[n] = .{ .model = m, .at = at, .basis = Basis.yawed(@mod(clock * radar_turn, std.math.tau)) };
+        n += 1;
+    };
+
+    return out[0..n];
+}
+
+fn pick(l: Look, lod: usize) ?rl.Model {
+    return l.lods[lod] orelse l.lods[0];
+}
+
+fn local(b: Basis, v: Vec3) Vec3 {
+    return vec(b.x.dot(v), b.y.dot(v), b.z.dot(v));
+}
+
+fn aimSum(s: rules.Ship) f32 {
+    return s.gun_yaw[0] + s.gun_yaw[1] * 1.7;
+}
+
+pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
+    if (!loaded) return;
+
+    sun = r.sun_dir;
+
+    var near: [paint.shade_count]usize = @splat(255);
+    var far: [paint.shade_count]f32 = @splat(shade_reach);
+
+    for (ships, 0..) |s, i| {
+        if (!s.active) continue;
+
+        var d = s.pos.distance(eye) - s.spec().length * 0.5;
+        var who = i;
+
+        for (&near, &far) |*n, *f| {
+            if (d >= f.*) continue;
+
+            std.mem.swap(usize, n, &who);
+            std.mem.swap(f32, f, &d);
+        }
+    }
+
+    for (&shades) |*h| {
+        if (h.owner != 255 and std.mem.indexOfScalar(usize, &near, h.owner) == null) h.owner = 255;
+    }
+
+    var worst: f32 = if (assets.mobile) 0.022 else 0.004;
+    var chosen: ?*paint.Shade = null;
+    var whose: usize = 0;
+
+    for (near) |i| {
+        if (i == 255) continue;
+
+        const s = ships[i];
+        const toward = local(leaned(s, s.yaw), sun);
+        const own = for (&shades) |*h| {
+            if (h.owner == i) break h;
+        } else null;
+        const off = if (own) |h| h.sun.distance(toward) + 0.4 * @abs(h.pose - aimSum(s)) else 10;
+
+        if (off <= worst) continue;
+
+        chosen = own orelse for (&shades) |*h| {
+            if (h.owner == 255) break h;
+        } else continue;
+        worst = off;
+        whose = i;
+    }
+
+    const h = chosen orelse return;
+    const s = ships[whose];
+    const sp = s.spec();
+    var room: [part_most]paint.Piece = undefined;
+
+    h.owner = whose;
+    h.pose = aimSum(s);
+    paint.cast(r, h, local(leaned(s, s.yaw), sun), vec(-sp.beam * 0.56, -0.5, -sp.length * 0.505), vec(sp.beam * 0.66, sp.top_side, sp.length * 0.505), pieces(s, if (assets.mobile) 2 else 1, &room));
+}
+
+fn shadeOf(i: usize) ?*const paint.Shade {
+    for (&shades) |*h| {
+        if (h.owner == i) return h;
+    }
+
+    return null;
 }
 
 pub fn unload() void {
@@ -145,6 +323,10 @@ pub fn unload() void {
         }
     }
 
+    for (&rooms) |*room| paint.dropRoom(room);
+    for (&shades) |*h| paint.dropShade(h);
+
+    paint.drop();
     foam.unload();
     loaded = false;
     clear();
@@ -246,7 +428,7 @@ pub fn moor(i: usize) void {
 pub fn engine() f32 {
     const i = seat orelse return 0;
 
-    return math.clamp01(@abs(ships[i].ahead) / ships[i].spec().top);
+    return math.clamp01(@abs(ships[i].ahead) / ships[i].spec().top * 0.8 + @abs(ships[i].throttle) * 0.12 + ships[i].surge * 0.08);
 }
 
 pub const Ground = struct {
@@ -273,21 +455,44 @@ pub const Ground = struct {
         return true;
     }
 
+    fn waveAt(_: *const anyopaque, x: f32, z: f32) f32 {
+        return waves(x, z);
+    }
+
     pub fn water(g: *const Ground) rules.Water {
-        return .{ .ctx = g, .depth = depthAt, .free = freeAt };
+        return .{ .ctx = g, .depth = depthAt, .free = freeAt, .wave = waveAt };
     }
 };
 
 fn leaned(s: rules.Ship, yaw: f32) Basis {
-    const small = if (s.spec().big) @as(f32, 0.3) else 1;
-    var b = arms.tipped(Basis.yawed(yaw), s.trim + 0.014 * small * @sin(s.clock * 1.1 + s.pos.x * 0.05));
-    const roll = s.heel + 0.022 * small * @sin(s.clock * 0.83 + s.pos.z * 0.05);
-    const c = @cos(roll);
-    const n = @sin(roll);
+    const b = arms.tipped(Basis.yawed(yaw), s.trim);
+    const c = @cos(s.heel);
+    const n = @sin(s.heel);
 
-    b = .{ .x = b.x.scale(c).add(b.y.scale(n)), .y = b.y.scale(c).sub(b.x.scale(n)), .z = b.z };
+    return .{ .x = b.x.scale(c).add(b.y.scale(n)), .y = b.y.scale(c).sub(b.x.scale(n)), .z = b.z };
+}
 
-    return b;
+fn heave(s: rules.Ship) f32 {
+    return s.rise * (if (s.rise < 0 and !s.spec().big) @as(f32, 0.2) else 0.55);
+}
+
+fn lifted(s: rules.Ship) f32 {
+    const sp = s.spec();
+
+    if (sp.big or !s.alive()) return 0;
+
+    return (@max(0, s.trim) * sp.length * 0.3 + @abs(s.heel) * sp.beam * 0.34) * math.clamp01(@abs(s.ahead) / sp.top * 2.5);
+}
+
+fn eased(s: rules.Ship, alpha: f32) rules.Ship {
+    var out = s;
+
+    out.pos = s.prev.lerp(s.pos, alpha);
+    out.yaw = s.prev_yaw + rules.wrap(s.yaw - s.prev_yaw) * alpha;
+    out.heel = std.math.lerp(s.prev_heel, s.heel, alpha);
+    out.trim = std.math.lerp(s.prev_trim, s.trim, alpha);
+
+    return out;
 }
 
 pub fn hull(s: rules.Ship) arms.Box {
@@ -389,8 +594,16 @@ pub fn exit(g: *Game) void {
     step_off(g, spot);
 }
 
-pub fn tick(_: *Game, c: Controls) void {
+fn hurry(c: Controls, dt: f32) bool {
+    eager = if (touch.shown and c.forward > 0.97) eager + dt else 0;
+
+    return c.boost or eager > 1.2;
+}
+
+pub fn tick(g: *Game, c: Controls) void {
     const dt = movement.dt;
+
+    sea_time = g.time;
 
     for (&ships, 0..) |*s, i| {
         if (!s.active) continue;
@@ -400,6 +613,8 @@ pub fn tick(_: *Game, c: Controls) void {
 
             s.prev = s.pos;
             s.prev_yaw = s.yaw;
+            s.prev_heel = s.heel;
+            s.prev_trim = s.trim;
             s.clock += dt;
             s.pos.y = levelAt(s.pos.x, s.pos.z) + s.spec().float - s.spec().sink * 1.6 * gone * gone;
             s.heel = math.approach(s.heel, if (s.list < 0) @as(f32, -0.5) else 0.5, dt * 0.05);
@@ -411,11 +626,11 @@ pub fn tick(_: *Game, c: Controls) void {
         const mine = seat == i;
         const ground: Ground = .{ .me = i };
 
-        var order: rules.Tick = if (mine) .{ .ahead = std.math.clamp(c.forward + c.gas - c.brake_pedal, -1, 1), .turn = c.right } else captains.order(i);
+        var order: rules.Tick = if (mine) .{ .ahead = std.math.clamp(c.forward + c.gas - c.brake_pedal, -1, 1), .turn = c.right, .boost = hurry(c, dt) } else captains.order(i);
 
         order.push = shove(i, s.*, order.ahead);
         rules.step(s, ground.water(), order, dt);
-        s.pos.y = levelAt(s.pos.x, s.pos.z) + s.spec().float + rules.swell(s.pos.x, s.pos.z, s.clock) * s.spec().bob + s.spec().rise * math.clamp01(s.ahead / s.spec().top) - s.crippled() * rules.settle_most * s.spec().draft;
+        s.pos.y = levelAt(s.pos.x, s.pos.z) + s.spec().float + heave(s.*) + lifted(s.*) - s.crippled() * rules.settle_most * s.spec().draft;
 
         for (&ships, 0..) |*o, k| {
             if (k == i or !o.active or o.spec().length >= s.spec().length) continue;
@@ -911,22 +1126,24 @@ pub fn view(g: *const Game) ?View {
     const s = ships[i];
     const sp = s.spec();
     const alpha = g.accumulator / movement.dt;
-    const pos = s.prev.lerp(s.pos, alpha);
+    const now = s.prev.lerp(s.pos, alpha);
+    const level = levelAt(now.x, now.z);
+    const pos = vec(now.x, level + sp.float + (now.y - level - sp.float) * 0.35, now.z);
+    const quick = math.clamp01(@abs(s.ahead) / sp.top);
     const pitch = std.math.clamp(g.pitch, -0.75, 1.25);
     const dir = math.lookDir(g.yaw, pitch);
     const right = dir.cross(math.up).normalize();
-    const level = levelAt(pos.x, pos.z);
     const muzzle = gunNow(s, 0).root;
-
     const target = pos.add(.{ .y = 1.6 + sp.length * 0.15 + (if (sp.big) @as(f32, 6) else 1.4) * math.clamp01(pitch) });
-    const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.17, -0.62, 0.05)).neg();
-    var eye = target.add(back.scale(8 + sp.length * 0.75));
+    const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.17 + 0.035 * quick, -0.62, 0.05)).neg();
+    var eye = target.add(back.scale((if (sp.big) 9 + sp.length * 0.76 - 3 * quick else (7 + sp.length * 0.6) * (1 + 0.06 * quick))));
 
+    eye.y -= s.slam * s.slam * (if (sp.big) @as(f32, 0.3) else 0.13);
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 1);
     eye.y = @max(eye.y, level + 1.1);
     cam_focus = target;
 
-    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle };
+    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle, .shoulder_fov = (if (sp.big) @as(f32, 5) else 10) * quick * quick + 5 * s.surge };
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -947,50 +1164,53 @@ pub fn smooth(raw: View, dt: f32) View {
     return out;
 }
 
-fn drawPart(r: *gfx.Renderer, l: Look, lod: usize, at: Vec3, b: Basis, burnt: bool) void {
-    const m = l.lods[lod] orelse l.lods[0] orelse return;
+fn drawPart(r: *gfx.Renderer, m: rl.Model, at: Vec3, b: Basis, burnt: bool) void {
+    if (r.phase != .main) return r.drawModelLit(m, mesh.transform(at, b, 1));
 
-    if (!burnt) return r.drawModelLit(m, mesh.transform(at, b, 1));
+    const tint = &m.materials[@intCast(m.materialCount - 1)].maps[0].color;
+    const kept = tint.*;
 
-    const kept = m.materials[@intCast(m.materialCount - 1)].maps[0].color;
+    if (burnt) tint.* = soot;
 
-    m.materials[@intCast(m.materialCount - 1)].maps[0].color = soot;
-    r.drawModelLit(m, mesh.transform(at, b, 1));
-    m.materials[@intCast(m.materialCount - 1)].maps[0].color = kept;
+    paint.draw(m, mesh.transform(at, b, 1));
+    tint.* = kept;
+}
+
+fn joined(b: Basis, own: Basis) Basis {
+    return .{ .x = arms.placed(.{}, b, own.x), .y = arms.placed(.{}, b, own.y), .z = arms.placed(.{}, b, own.z) };
 }
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     const shadow = r.phase == .shadow;
+    var ready = shadow;
 
-    for (ships) |s| {
-        if (!s.active) continue;
+    if (r.skip) return;
 
+    for (ships, 0..) |raw, i| {
+        if (!raw.active) continue;
+
+        const s = eased(raw, alpha);
         const k = @backingInt(s.kind);
         const sp = s.spec();
-        const pos = s.prev.lerp(s.pos, alpha);
-        const d = pos.distance(eye);
+        const d = s.pos.distance(eye);
 
-        if (d > 600 + sp.length * 33 or (shadow and (d > 110 or sp.big or !gfx.inDynamic(pos, sp.length / 2)))) continue;
+        if (d > 600 + sp.length * 33 or (shadow and (d > 110 or !gfx.inDynamic(s.pos, sp.length / 2)))) continue;
 
-        if (!shadow and !gfx.sphereVisible(pos.add(.{ .y = sp.top_side * 0.3 }), sp.length * 0.56)) continue;
+        if (!shadow and !gfx.sphereVisible(s.pos.add(.{ .y = sp.top_side * 0.3 }), sp.length * 0.56)) continue;
 
         const lod: usize = if (shadow) 2 else if (d < 25 + sp.length * 1.9) 0 else if (d < 75 + sp.length * 5.4) 1 else 2;
-        const b = leaned(s, s.prev_yaw + rules.wrap(s.yaw - s.prev_yaw) * alpha);
+        const b = leaned(s, s.yaw);
 
-        const burnt = !s.alive();
-        const split = looks[k][@backingInt(Part.barrel)].lods[0] != null;
-
-        drawPart(r, looks[k][0], lod, pos, b, burnt);
-
-        for (sp.guns, 0..) |_, n| {
-            const a = gun(s, pos, b, n);
-
-            drawPart(r, looks[k][@backingInt(Part.gun)], lod, a.base, if (split) a.ring else a.barrel, burnt);
-
-            if (split) drawPart(r, looks[k][@backingInt(Part.barrel)], lod, a.root, a.barrel, burnt);
+        if (!ready) {
+            paint.begin(r, eye);
+            ready = true;
         }
 
-        if (sp.radar_at) |at| drawPart(r, looks[k][@backingInt(Part.radar)], lod, arms.placed(pos, b, at), arms.turned(b, if (burnt) 0.6 else @mod(clock * radar_turn, std.math.tau)), burnt);
+        if (!shadow) paint.ship(rooms[k], shadeOf(i), paint.undo(s.pos, b), .{ .deck = glass_line[k], .level = levelAt(s.pos.x, s.pos.z), .wet = wet[k], .plate = plates[k] });
+
+        var room: [part_most]paint.Piece = undefined;
+
+        for (pieces(s, lod, &room)) |p| drawPart(r, p.model, arms.placed(s.pos, b, p.at), joined(b, p.basis), !s.alive());
     }
 }
 
@@ -1009,25 +1229,54 @@ fn trail(g: *Game, i: usize, dt: f32) void {
     const f = s.forward();
     const stern = vec(s.pos.x, level + 0.12, s.pos.z).sub(f.scale(sp.length * 0.42 * std.math.sign(s.ahead + 0.01)));
     const last = w.points[(w.next + wake_count - 1) % wake_count];
-    const space = sp.length * 0.14 + 1.6;
+    const space = (sp.length * 0.14 + 1.6) * (1 + 0.8 * quick / sp.top);
 
     if (s.alive() and quick > 0.8 and stern.sub(last.at).flatLength() > space) {
         w.points[w.next] = .{ .at = stern, .way = f, .born = clock, .strength = math.clamp01(quick / sp.top * 1.25), .along = last.along + stern.sub(last.at).flatLength() };
         w.next = (w.next + 1) % wake_count;
     }
 
-    w.spray += dt * quick / sp.top * (if (assets.mobile) @as(f32, 44) else 64);
+    if (s.slam > w.slam + 0.15) burst(g, s.*, level);
+
+    w.slam = s.slam;
+    w.spray += dt * quick / sp.top * (if (assets.mobile) @as(f32, 44) else if (sp.big) @as(f32, 150) else 110);
 
     while (w.spray > 1) : (w.spray -= 1) {
         const hand: f32 = if (g.rand() < 0.5) 1 else -1;
 
         const lift = quick / sp.top;
         const fore = g.rand() * g.rand();
-        const big = 0.55 + sp.beam * 0.1;
+        const big = 0.55 + sp.beam * (if (sp.big) @as(f32, 0.17) else 0.1);
+
+        if (g.rand() < 0.28 * lift) {
+            const size = big * (0.35 + 0.45 * g.rand());
+            const tail = vec(s.pos.x, level + 0.15, s.pos.z).sub(f.scale(sp.length * 0.49)).add(s.across().scale(hand * sp.beam * 0.36 * g.rand()));
+
+            fx.puff(.{ .at = tail, .vel = s.vel().scale(0.45).add(s.across().scale(hand * g.rand() * 1.6)).add(.{ .y = (2.2 + 2.6 * g.rand()) * lift }), .drag = 0.9, .lift = -6, .life = 0.4 + 0.35 * g.rand(), .from = size * 0.35, .to = size, .tint = white(1), .late = white(0.95), .alpha = 0.26 * lift, .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
+
+            continue;
+        }
+
         const to = (0.45 + 0.4 * g.rand()) * big;
         const at = vec(s.pos.x, level + to * 0.75, s.pos.z).add(f.scale(sp.length * (0.475 - 0.24 * fore))).add(s.across().scale(hand * sp.beam * (0.08 + 0.42 * @min(1, @sqrt(fore * 1.3)))));
 
         fx.puff(.{ .at = at, .vel = s.vel().scale(0.62).add(s.across().scale(hand * (2.4 + 3 * g.rand()) * lift)).add(.{ .y = (1.2 + 2.2 * g.rand()) * lift }), .drag = 0.8, .lift = -5, .life = 0.35 + 0.3 * g.rand(), .from = to * 0.35, .to = to, .tint = white(1), .late = white(0.95), .alpha = 0.5 * lift, .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
+    }
+}
+
+fn burst(g: *Game, s: rules.Ship, level: f32) void {
+    const sp = s.spec();
+    const f = s.forward();
+    const quick = math.clamp01(@abs(s.ahead) / sp.top);
+    const size = 0.7 + sp.beam * 0.16;
+
+    for (0..if (assets.mobile) 14 else 26) |n| {
+        const hand: f32 = if (n % 2 == 0) 1 else -1;
+        const fore = g.rand();
+        const at = vec(s.pos.x, level + 0.2, s.pos.z).add(f.scale(sp.length * (0.46 - 0.2 * fore))).add(s.across().scale(hand * sp.beam * (0.16 + 0.34 * fore)));
+        const out = s.across().scale(hand * (3 + 4 * g.rand() + sp.beam * 0.25));
+
+        fx.puff(.{ .at = at, .vel = s.vel().scale(0.55).add(out).add(.{ .y = (2.6 + 3.4 * g.rand()) * (0.6 + s.slam * 0.6) + sp.beam * 0.12 }), .drag = 0.9, .lift = -7, .life = 0.55 + 0.45 * g.rand(), .from = size * 0.3, .to = size * (0.8 + 0.6 * g.rand()), .tint = white(1), .late = white(0.95), .alpha = 0.55 * (0.4 + 0.6 * quick), .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
     }
 }
 
@@ -1037,8 +1286,33 @@ fn edge(at: Vec3, side: Vec3, half: f32, along: f32, alpha: f32, eye: Vec3) foam
     return .{ .left = at.add(side.scale(half)).add(.{ .y = up }), .right = at.sub(side.scale(half)).add(.{ .y = up }), .along = along, .alpha = alpha };
 }
 
+fn pool(i: usize, eye: Vec3) void {
+    const s = ships[i];
+    const sp = s.spec();
+    const d = s.pos.distance(eye);
+
+    if (!s.active or d > shade_reach + sp.length or !gfx.sphereVisible(s.pos, sp.length)) return;
+
+    const level = levelAt(s.pos.x, s.pos.z);
+    const yawed = Basis.yawed(s.yaw);
+    const toward = local(yawed, sun);
+    const slide = vec(toward.x, 0, toward.z).scale(-1 / @max(0.16, sun.y));
+    const tall = sp.top_side * 0.95;
+    const low = vec(@min(0, slide.x * tall) - sp.beam * 0.5 - 2.5, 0, @min(0, slide.z * tall) - sp.length * 0.5 - 2.5);
+    const high = vec(@max(0, slide.x * tall) + sp.beam * 0.5 + 2.5, 0, @max(0, slide.z * tall) + sp.length * 0.5 + 2.5);
+    const mid = arms.placed(vec(s.pos.x, level + 0.03 + @min(0.7, d * 0.001), s.pos.z), yawed, low.add(high).scale(0.5));
+    var at = mesh.transform(mid, .{ .x = yawed.x.scale(high.x - low.x), .y = yawed.y, .z = yawed.z.scale(high.z - low.z) }, 1);
+
+    at.m15 = 1;
+    paint.pool(shadeOf(i), at, paint.undo(s.pos, leaned(s, s.yaw)), .{ sp.beam * 0.44, sp.length * 0.48 }, worldfx.inAir(.{ 0.015, 0.07, 0.115 }), if (sp.big) 4.5 else 1.8);
+}
+
 pub fn surface(eye: Vec3) void {
-    if (eye.y < levelAt(eye.x, eye.z) or !foam.begin()) return;
+    if (eye.y < levelAt(eye.x, eye.z)) return;
+
+    for (0..count) |i| pool(i, eye);
+
+    if (!foam.begin()) return;
 
     defer foam.end();
 
@@ -1071,7 +1345,7 @@ pub fn surface(eye: Vec3) void {
             const at = vec(p.at.x, level, p.at.z);
             const out = beam * 0.42 + age * (0.8 + beam * 0.14);
             const rows = [3]foam.Side{
-                edge(at, side, beam * (0.44 + 0.42 * k), p.along * scale, 0.95 * p.strength * near_by * (1 - k) * (1 - k), eye),
+                edge(at, side, beam * (0.5 + 0.5 * k), p.along * scale, 0.95 * p.strength * near_by * (1 - k) * (1 - k), eye),
                 edge(at.add(side.scale(out)), side, beam * 0.14 + age * 0.22, p.along * scale * 1.4, 0.7 * p.strength * near_by * (1 - k) * @min(1, 0.35 + age), eye),
                 edge(at.sub(side.scale(out)), side, beam * 0.14 + age * 0.22, p.along * scale * 1.4 + 0.37, 0.7 * p.strength * near_by * (1 - k) * @min(1, 0.35 + age), eye),
             };
@@ -1095,11 +1369,11 @@ pub fn surface(eye: Vec3) void {
                 const q = @as(f32, @floatFromInt(n)) / 7;
                 const z = 0.47 - 0.89 * q;
                 const wide = beam * 0.5 * @min(1, @sqrt(q * 2.6));
-                const reach = beam * (0.05 + (0.06 + 0.24 * q) * strong);
+                const reach = beam * (0.06 + (0.1 + 0.3 * q) * strong);
                 const at = vec(s.pos.x, level, s.pos.z).add(f.scale(z * sp.length)).add(r.scale(hand * (wide + reach * 0.45)));
-                var now = edge(at, r.scale(hand), reach, (s.clock * s.ahead * 0.35 - z * sp.length) * scale * 1.6, 0.8 * strong * near_by * @min(1, q * 7) * math.clamp01((1 - q) * 2.6), eye);
+                var now = edge(at, r.scale(hand), reach, (s.clock * s.ahead * 0.35 - z * sp.length) * scale * 1.6, 0.98 * strong * near_by * @min(1, q * 9) * math.clamp01((1 - q) * 2.6), eye);
 
-                now.right.y += power * beam * 0.17 * @exp(-q * 5);
+                now.right.y += power * beam * 0.2 * @exp(-q * 4);
 
                 if (old) |a| foam.strip(a, now);
 
@@ -1169,6 +1443,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, "KM/H", x, base + 6 * u, 13 * u, ui.fade(ui.white, 0.6));
     ui.text(font, sp.name, x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(s.hp / sp.hp), if (s.hp < sp.hp * 0.3) ui.red else amber);
+
+    ui.bar(x + 84 * u, base + 24 * u, 200 * u, 4 * u, s.fuel, if (s.surging) ui.white else ui.blue);
 
     const full = sp.missiles;
     const left = s.missiles;
