@@ -2624,6 +2624,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
             r.viewmodelProjection();
             drawFlash(r, g, v, at);
         }
+
+        heldStrings(r, v);
+
         return;
     }
 
@@ -2649,6 +2652,20 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 }
 
 var scene_fovy: f32 = 70;
+
+fn heldStrings(r: *gfx.Renderer, v: View) void {
+    const strings = @import("strings.zig");
+
+    if (!strings.waiting(.held)) return;
+
+    r.viewmodelProjection();
+    r.blend(true);
+    rlgl.rlDisableDepthMask();
+    strings.finish(r, v.eye, .held);
+    rlgl.rlEnableDepthMask();
+    rlgl.rlEnableBackfaceCulling();
+    r.blend(false);
+}
 
 fn drawFlash(r: *gfx.Renderer, g: *const Game, v: View, at: Vec3) void {
     r.blend(true);
@@ -2703,6 +2720,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
 
         if (racket.used(held.weapon)) @import("strings.zig").draw(r, game_mod.you, pose.origin, pose.basis, true);
+        if (!early) heldStrings(r, v);
 
         barrel_turn = 0;
         r.gunMaps(false);

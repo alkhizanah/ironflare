@@ -8,6 +8,7 @@ const vehicleart = @import("vehicleart.zig");
 const waterfx = @import("waterfx.zig");
 const parry = @import("parry.zig");
 const courtfx = @import("courtfx.zig");
+const strings = @import("strings.zig");
 const feel = @import("feel.zig");
 const render = @import("render.zig");
 const brawlpose = @import("brawlpose.zig");
@@ -134,7 +135,9 @@ pub const Fx = struct {
         marks(fx, v, g, false);
         @import("parachute.zig").streaks(v.eye);
 
+        strings.finish(r, v.eye, .beyond);
         courtfx.under(r, fx, v, g);
+        strings.finish(r, v.eye, .rest);
         @import("pointshud.zig").ground(g, v.eye);
 
         var blast = fx;
