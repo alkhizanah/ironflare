@@ -335,7 +335,7 @@ pub fn leave(k: usize, at: Vec3, vel: Vec3, size: f32) void {
 pub fn loose(k: usize, at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
     shots[k].size = size;
     shots[k].lit = true;
-    fx.ignite(at, back, vel, size);
+    fx.ignite(at, back, vel, 0.72 * size);
 }
 
 fn chip(g: *Game, at: Vec3, vel: Vec3) void {
@@ -795,7 +795,7 @@ fn fly(g: *Game, dt: f32) void {
 
         const own = if (air.seat) |k| guided.same(s.from, .{ .jet = @intCast(k) }) else false;
         const roof = if (carguns.armed(g)) |k| guided.same(s.from, .{ .vehicle = @intCast(k) }) else false;
-        const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else if (roof) std.math.clamp((m.pos.distance(driving.eyeNow()) - 30) / 420, 0.03, 0.4) else 1;
+        const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else if (roof) std.math.clamp((m.pos.distance(driving.eyeNow()) - 8) / 110, 0.16, 0.75) else 1;
 
         const tail = m.pos.sub(m.vel.normalize().scale((missileart.missile_tail + 0.5) * s.size));
 

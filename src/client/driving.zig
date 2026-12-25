@@ -428,6 +428,8 @@ fn raceTick(g: *Game, c: Controls) void {
 }
 
 fn ejectFallen(g: *Game) void {
+    vehicle.seated = battle.active();
+
     for (&g.vehicles, 0..) |*v, i| {
         if (!v.twoWheeled()) continue;
 

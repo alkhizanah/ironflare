@@ -5,15 +5,9 @@ const rlgl = @import("rlgl");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const battle = @import("battle.zig");
-const assets = @import("assets.zig");
-const etc = @import("etc.zig");
 const gfx = @import("gfx.zig");
-const gunart = @import("gunart.zig");
 const mesh = @import("mesh.zig");
-const models_mod = @import("models.zig");
-const occlude = @import("occlude.zig");
 const palette = @import("palette.zig");
-const pvs = @import("pvs.zig");
 const render = @import("render.zig");
 
 const math = shared.math;
@@ -24,7 +18,6 @@ const Basis = mesh.Basis;
 const Builder = mesh.Builder;
 const Game = game_mod.Game;
 
-const plane_scale: f32 = 0.95;
 const cells = 9;
 const slices = 3;
 const ribs = 7;
@@ -32,7 +25,6 @@ const half_span: f32 = 4;
 const chord: f32 = 2.9;
 const arc: f32 = 0.66;
 const lift: f32 = 6.4;
-const loot_reach: f32 = 75;
 const canopy_reach: f32 = 600;
 const fine_ground: f32 = 400;
 const dyes = [_][2][3]f32{
@@ -42,11 +34,9 @@ const dyes = [_][2][3]f32{
     .{ .{ 150, 122, 84 }, .{ 92, 74, 54 } },
 };
 
-var plane: [3]?rl.Model = @splat(null);
 var built = false;
 var canopies: [dyes.len]rl.Mesh = undefined;
 var cords: rl.Mesh = undefined;
-var supplies: [4]?rl.Model = @splat(null);
 
 fn vec(x: f32, y: f32, z: f32) Vec3 {
     return .{ .x = x, .y = y, .z = z };
@@ -204,7 +194,6 @@ pub fn ensure() void {
     if (built) return;
 
     built = true;
-    load();
 
     for (&canopies, dyes) |*c, dye| {
         var b: Builder = .{};
@@ -217,72 +206,6 @@ pub fn ensure() void {
 
     rig(&lines);
     cords = lines.finish();
-}
-
-fn partPath(buf: []u8, part: []const u8) ?[:0]const u8 {
-    var name: [64]u8 = undefined;
-    const path = assets.file(buf, std.fmt.bufPrint(&name, "air/duskwing/{s}.glb", .{part}) catch return null);
-
-    return if (assets.exists(path)) path else null;
-}
-
-fn load() void {
-    for (&supplies, [_][]const u8{ "ammo", "bandage", "light", "heavy" }) |*slot, item| {
-        var name: [64]u8 = undefined;
-        var buf: [512]u8 = undefined;
-        const path = assets.file(&buf, std.fmt.bufPrint(&name, "supply/{s}.glb", .{item}) catch continue);
-
-        if (!assets.exists(path)) continue;
-
-        const m = rl.LoadModel(path.ptr);
-
-        if (m.meshCount == 0) continue;
-
-        rl.GenTextureMipmaps(&m.materials[@intCast(m.meshMaterial[0])].maps[0].texture);
-        rl.SetTextureFilter(m.materials[@intCast(m.meshMaterial[0])].maps[0].texture, rl.TEXTURE_FILTER_TRILINEAR);
-        mesh.dropCpu(m);
-        slot.* = m;
-    }
-
-    for ([_][]const u8{ "body", "body.lod1", "body.lod2" }, 0..) |part, i| {
-        var buf: [512]u8 = undefined;
-        const path = partPath(&buf, part) orelse continue;
-        const m = rl.LoadModel(path.ptr);
-
-        if (m.meshCount == 0) continue;
-
-        if (i == 0) etc.apply(m, path) else if (plane[0]) |body| {
-            const mat = &m.materials[@intCast(m.meshMaterial[0])];
-
-            mat.maps[0].texture = body.materials[@intCast(body.meshMaterial[0])].maps[0].texture;
-        }
-
-        mesh.smoothModel(m, 38);
-        mesh.dropCpu(m);
-        plane[i] = m;
-    }
-}
-
-fn banked() Basis {
-    const f = &battle.state.flight;
-
-    return Basis.yawed(f.heading());
-}
-
-fn drawPlane(r: *gfx.Renderer, g: *const Game, eye: Vec3) void {
-    const f = &battle.state.flight;
-
-    if (f.over()) return;
-
-    const at = battle.planeAt(g);
-    const gap = at.sub(eye).length();
-
-    if (gap > 900 or !gfx.sphereVisible(at, 24)) return;
-
-    const pick: usize = if (gap < 90) 0 else if (gap < 260) 1 else 2;
-    const model = plane[pick] orelse plane[0] orelse return;
-
-    r.drawModelLit(model, mesh.transform(at, banked(), plane_scale));
 }
 
 pub const Pose = struct { basis: Basis, shift: Vec3 };
@@ -414,50 +337,7 @@ fn drawCanopies(r: *gfx.Renderer, g: *const Game, eye: Vec3) void {
     }
 }
 
-fn drawLoot(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, eye: Vec3) void {
-    const casting = r.phase == .shadow;
-
-    for (battle.state.loot[0..battle.state.count]) |l| {
-        if (!l.active) continue;
-
-        const to = l.pos.sub(eye);
-
-        if (@abs(to.x) > loot_reach or @abs(to.z) > loot_reach) continue;
-
-        const gap = to.length();
-        const mid = l.pos.add(.{ .y = 0.4 });
-
-        if (gap > loot_reach or (casting and !gfx.inDynamic(mid, 1))) continue;
-
-        if (gap > 3 and !casting and (!gfx.sphereVisible(mid, 1) or !pvs.visible(eye, mid, 1))) continue;
-
-        if (r.phase == .main and gap > 3 and occlude.around(mid, 0.8, 0.6, 1)) continue;
-
-        const face = Basis.yawed(l.phase);
-
-        if (l.item.kind == .gun) {
-            const lying: Basis = .{ .x = face.y, .y = face.x.neg(), .z = face.z };
-
-            render.skin = if (gap < 40) l.item.rarity else .common;
-            render.drawGun(r, models, arts, l.item.weapon, l.pos.add(.{ .y = 0.09 }), lying, 1.35 * render.shownScale(l.item.weapon));
-            render.skin = .common;
-
-            if (gap < 45 and !casting) r.draw(models.beams[@backingInt(l.item.rarity)], mesh.transform(l.pos.add(.{ .y = 0.05 }), Basis.world, 0.8), false);
-
-            continue;
-        }
-
-        const body = switch (l.item.kind) {
-            .ammo => supplies[0],
-            .heal => supplies[1],
-            else => if (l.item.rarity == .common) supplies[2] else supplies[3],
-        } orelse continue;
-
-        r.drawModelLit(body, mesh.transform(l.pos, face, 1));
-    }
-}
-
-pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const Game, eye: Vec3) void {
+pub fn draw(r: *gfx.Renderer, g: *const Game, eye: Vec3) void {
     if (battle.airborne()) render.chunk_near = fine_ground else if (render.chunk_near == fine_ground) render.chunk_near = 140;
 
     if (!battle.active() or !battle.state.live) return;
@@ -465,12 +345,8 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const [sh
     ensure();
 
     r.setDetailMode(0);
-    r.setSurface(.{ .roughness = 0.55 });
-    drawPlane(r, g, eye);
     r.setSurface(.{ .roughness = 0.85 });
     drawCanopies(r, g, eye);
-    r.setSurface(.{ .roughness = 0.6 });
-    drawLoot(r, models, arts, eye);
 }
 
 const streak_count = 130;

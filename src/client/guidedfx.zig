@@ -565,14 +565,14 @@ pub fn ignite(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
         puff(.{ .at = at.add(back.scale(0.6 * luck())), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 1.4 * luck(), .from = 0.35 * size, .to = (1.7 + 1.3 * luck()) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 5) 0.8 else 0.1, .glow = 0.16, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing(), .blow = 1 });
     }
 
-    embers(at, back, vel, 10, 22 * size);
+    embers(at, back, vel, 10, 22 * size, @min(1, size));
 }
 
-fn embers(at: Vec3, way: Vec3, vel: Vec3, count: usize, pace: f32) void {
+fn embers(at: Vec3, way: Vec3, vel: Vec3, count: usize, pace: f32, size: f32) void {
     for (0..count) |_| {
         const out = way.add(anyWay().scale(0.7)).scale(pace * (0.35 + luck()));
 
-        puff(.{ .at = at, .vel = vel.add(out), .drag = 1.7, .lift = -14, .life = 0.3 + 0.55 * luck(), .from = 0.07, .to = 0.025, .tint = .{ 1, 0.84, 0.5 }, .late = .{ 1, 0.42, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.035 });
+        puff(.{ .at = at, .vel = vel.add(out), .drag = 1.7, .lift = -14, .life = 0.3 + 0.55 * luck(), .from = 0.07 * size * size, .to = 0.025 * size, .tint = .{ 1, 0.84, 0.5 }, .late = .{ 1, 0.42, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.035 });
     }
 }
 
@@ -585,7 +585,7 @@ pub fn wash(at: Vec3, way: Vec3, vel: Vec3) void {
         puff(.{ .at = at.add(way.scale(luck())), .vel = vel.add(out), .drag = 1.9, .lift = 0.5, .life = 3 + 2.6 * luck(), .from = 0.5, .to = 2.8 + 2.4 * luck(), .tint = .{ 0.93, 0.9, 0.86 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 9) 1 else 0.15, .glow = 0.3, .shade = 0.75, .alpha = 0.82, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 0.8, .blow = 1 });
     }
 
-    embers(at, way, vel, 14, 26);
+    embers(at, way, vel, 14, 26, 1);
 }
 
 pub fn hatch(at: Vec3, vel: Vec3, size: f32) void {
@@ -598,7 +598,7 @@ pub fn hatch(at: Vec3, vel: Vec3, size: f32) void {
         puff(.{ .at = at, .vel = vel.add(up.scale(size * (6 + 15 * luck()))), .drag = 2.3, .lift = 0.4, .life = 0.42 + 0.4 * luck(), .from = 0.5 * size, .to = (1.5 + luck()) * size, .tint = .{ 0.5, 0.36, 0.26 }, .late = .{ 0.72, 0.7, 0.68 }, .heat = 1, .glow = 0.26, .shade = 0.4, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 1.6 });
     }
 
-    embers(at, .{ .y = 1 }, vel, 18, 24 * size);
+    embers(at, .{ .y = 1 }, vel, 18, 24 * size, 1);
 }
 
 pub fn vent(at: Vec3, vel: Vec3, size: f32, left: f32) void {
@@ -711,7 +711,7 @@ pub fn put(at: Vec3, half: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell,
 
     const rel = at.sub(eye);
     const d = rel.length();
-    const near = if (heat > 0) math.clamp01((d - half * 1.2) / (half * 1.8 + 6)) else math.clamp01((d - half * 0.55) / (half * 0.7 + 1));
+    const near = if (heat > 0) math.clamp01((d - half * 0.9) / (half * 0.9 + 3)) else math.clamp01((d - half * 0.55) / (half * 0.7 + 1));
 
     if (near <= 0) return;
 

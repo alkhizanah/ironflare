@@ -2175,8 +2175,17 @@ fn raceLift(v: Vehicle, input: Input, long_accel: f32) f32 {
 const bike_slide: f32 = 0.3;
 const bike_spin: f32 = 1.0;
 
+pub var seated = false;
+
 pub fn fall(v: *Vehicle) void {
     if (!v.twoWheeled() or v.down > 0 or v.righting > 0) return;
+
+    if (seated) {
+        v.slip = 0;
+        v.wheelie = 0;
+
+        return;
+    }
 
     v.down = fall_time;
     v.down_side = if (v.lean > 0.05) 1 else if (v.lean < -0.05) -1 else if (@sin(v.pos.x * 5.3 + v.pos.z * 2.9) > 0) 1 else -1;

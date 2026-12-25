@@ -182,7 +182,10 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 
     _ = rules.fire(&racks[i]);
     rules.aim(&racks[i], way);
-    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (v.twoWheeled()) 0.42 else 0.55);
+    const size: f32 = if (v.twoWheeled()) 0.42 else 0.55;
+
+    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (owner == you) 0.22 else size);
+    arms.shots[k].size = size;
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = owner == you, .at = root });
 
@@ -271,7 +274,10 @@ fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
 
     const end = from.add(dir.scale(t));
 
-    g.tracers.spawn(.{ .from = from, .to = end, .life = 0.07 });
+    const low = owner == you and driving.camera == .hood;
+    const start = if (low) driving.eyeNow().add(dir.scale(3)).add(g.vehicles[i].right().scale(0.9)).add(.{ .y = -0.55 }) else from;
+
+    g.tracers.spawn(.{ .from = start, .to = end, .life = 0.07 });
 
     if (big) |h| arms.shot(g, h, rules.kindOf(g.vehicles[i].kind).gun, from) else if (jet) |h| {
         air.damage(g, h.index, rules.kindOf(g.vehicles[i].kind).gun);
@@ -380,6 +386,8 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     const way = eye.add(look.scale(@max(ray_far, 12))).sub(root).normalize();
 
     rules.aim(r, way);
+
+    if (battle.holding()) return;
 
     if (c.fire_down) {
         recent = 0;
@@ -509,9 +517,12 @@ pub fn bars(g: *const Game, x: f32, y: f32, wide: f32, high: f32, u: f32, font: 
         ui.bar(x + @as(f32, @floatFromInt(n)) * each, y, each - 4 * u, high, fill, if (n < r.rounds) ui.white else ui.fade(ui.white, 0.45));
     }
 
-    ui.text(font, "MISSILE", x + wide + 8 * u, y - 3 * u, 12 * u, ui.fade(ui.white, if (r.rounds > 0) 0.9 else 0.5));
+    const nudge = note_left > 0;
+
+    if (r.rounds > 0) ui.text(font, "MISSILE", x + wide + 8 * u, y - 3 * u, 12 * u, ui.fade(ui.white, 0.9)) else ui.text(font, "RELOAD", x + wide + 8 * u, y - 3 * u, 12 * u, if (nudge and note == .empty) amber else ui.fade(ui.white, 0.6));
+
     ui.bar(x, y + 13 * u, wide - 4 * u, high, 1 - r.heat, if (r.hot) ui.red else amber);
-    ui.text(font, "GUN", x + wide + 8 * u, y + 10 * u, 12 * u, ui.fade(if (r.hot) ui.red else amber, 0.9));
+    ui.text(font, if (r.hot) "TOO HOT" else "GUN", x + wide + 8 * u, y + 10 * u, 12 * u, if (r.hot) ui.red else ui.fade(amber, 0.9));
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
@@ -542,16 +553,5 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
     const middle = g.vehicles[i].center();
 
-    if (arms.threatTo(.{ .vehicle = @intCast(i) }, middle)) |danger| return jetarms.warn(font, cam, middle, danger, w, h, u);
-
-    if (note_left <= 0) return;
-
-    const line: [:0]const u8 = switch (note) {
-        .empty => "Missiles reloading",
-        .hot => "Gun too hot",
-        .none => return,
-    };
-    const s = 20 * u;
-
-    ui.text(font, line, (w - ui.width(font, line, s)) / 2, h / 2 + 74 * u, s, amber);
+    if (arms.threatTo(.{ .vehicle = @intCast(i) }, middle)) |danger| jetarms.warn(font, cam, middle, danger, w, h, u);
 }

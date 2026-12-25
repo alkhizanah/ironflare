@@ -2484,7 +2484,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (g.racing) nitrofx.solid(r, cars, g, v.eye);
 
     air.draw(r, models, g.accumulator / movement.dt);
-    parachute.draw(r, models, arts, g, v.eye);
+    parachute.draw(r, g, v.eye);
     arms_mod.draw(r, v.eye, g.accumulator / movement.dt);
     r.setSheen(0);
 
