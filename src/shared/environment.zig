@@ -107,7 +107,7 @@ pub const choices = [_]Preset{
     .{ .id = .overcast, .label = "Overcast", .angle = 0.86, .direct = .{ 0.2, 0.215, 0.235 }, .fill = .{ 0.965, 0.98, 1.0 }, .top = .{ 0.36, 0.385, 0.42 }, .rim = .{ 0.56, 0.58, 0.6 }, .ambient = 0.8705, .clouds = 1, .glow = .{ 0.062, 0.064, 0.068 } },
     .{ .id = .rainy, .label = "Rainy", .angle = 0.42, .azimuth = -0.2125, .direct = .{ 0.5, 0.52, 0.58 }, .fill = .{ 1.0, 1.03, 1.07 }, .top = .{ 0.095, 0.135, 0.18 }, .rim = .{ 0.379, 0.3904, 0.3919 }, .ambient = 0.9738, .clouds = 1, .rain = 1, .lamps = 0.62, .glow = .{ 0.0291, 0.0354, 0.0266 } },
     .{ .id = .moonlight, .label = "Moonlight", .angle = 0.39, .direct = .{ 0.56, 0.67, 0.84 }, .fill = .{ 0.64, 0.75, 0.88 }, .top = .{ 0.0017, 0.0171, 0.0862 }, .rim = .{ 0.05, 0.2, 0.36 }, .ambient = 0.5, .night = 1, .lamps = 1.14, .glow = .{ 0.0165, 0.0198, 0.02 } },
-    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.36, 0.53, 0.76 }, .fill = .{ 0.44, 0.67, 0.96 }, .top = .{ 0.0, 0.02, 0.105 }, .rim = .{ 0.012, 0.1, 0.21 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.8, .glow = .{ 0.012, 0.022, 0.045 } },
+    .{ .id = .aurora, .label = "Aurora", .angle = 0.39, .direct = .{ 0.36, 0.53, 0.76 }, .fill = .{ 0.44, 0.67, 0.96 }, .top = .{ 0.0, 0.02, 0.105 }, .rim = .{ 0.012, 0.1, 0.21 }, .ambient = 0.324, .night = 1, .curtain = 1, .lamps = 1.45, .glow = .{ 0.012, 0.022, 0.045 } },
     .{ .id = .galaxy, .label = "Galaxy", .angle = 0.48, .direct = .{ 0.32, 0.375, 0.49 }, .fill = .{ 0.92, 1.01, 1.16 }, .top = .{ 0.020, 0.043, 0.098 }, .rim = .{ 0.112, 0.2, 0.3476 }, .ambient = 0.1942, .night = 1, .dust = 1, .lamps = 0.55, .glow = .{ 0.033, 0.0341, 0.0273 } },
 };
 

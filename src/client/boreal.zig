@@ -29,13 +29,13 @@ pub fn stars(out: *[star_count]Star) void {
 
         const m = random.float(f32);
         const warmth = random.float(f32);
-        const light = 0.26 + 0.42 * m + 7.5 * @max(m - 0.90, 0);
-        const tone: [3]f32 = if (warmth < 0.62) .{ 0.72, 0.84, 1 } else if (warmth < 0.86) .{ 1, 0.97, 0.92 } else .{ 1, 0.78, 0.55 };
+        const light = 0.24 + 0.80 * m * m + 7 * @max(m - 0.84, 0);
+        const tone: [3]f32 = if (warmth < 0.62) .{ 0.80, 0.88, 1 } else if (warmth < 0.95) .{ 0.96, 0.97, 1 } else .{ 1, 0.86, 0.70 };
 
         out[count] = .{
             .position = d,
             .color = .{ @min(tone[0] * light, 1), @min(tone[1] * light, 1), @min(tone[2] * light, 1) },
-            .size = 1 + 0.45 * m + step(0.965, 1, m),
+            .size = 0.8 + 0.2 * m + 0.35 * step(0.965, 1, m),
             .seed = random.float(f32),
         };
         count += 1;

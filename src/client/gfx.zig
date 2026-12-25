@@ -468,6 +468,12 @@ const frontier_midday = blk: {
     p.fill = .{ 1.05, 0.88, 0.72 };
     break :blk p;
 };
+const alpine_aurora = blk: {
+    var p = Environment.Id.aurora.definition().*;
+    p.direct = .{ 0.12, 0.38, 0.48 };
+    p.fill = .{ 0.18, 0.8, 0.98 };
+    break :blk p;
+};
 const frontier_moonlight = frontierNight(.moonlight);
 const frontier_aurora = frontierNight(.aurora);
 const frontier_galaxy = frontierNight(.galaxy);
@@ -509,6 +515,7 @@ fn mapEnvironment(own: shared.terrain.Map, id: Environment.Id) *const Environmen
     if (map == .alpine and id == .golden_hour) return &alpine_golden_hour;
     if (map == .alpine and id == .moonlight) return &alpine_moonlight;
     if (map == .alpine and id == .dawn) return &alpine_dawn;
+    if (map == .alpine and id == .aurora) return &alpine_aurora;
     if (map == .islands and id == .midday) return &islands_midday;
     if (map == .islands and id == .golden_hour) return &islands_golden_hour;
     if (map == .desert_race and id == .golden_hour) return &frontier_race_golden_hour;

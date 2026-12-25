@@ -59,7 +59,7 @@ vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
     float aa = 0.65*pixel;
     float rim = max(angle-radius,0.0);
     float halo = (0.115 - 0.071*weather.z)*exp2(-38.0*angle*angle) + 0.125*exp2(-580.0*rim*rim) + 0.20*exp2(-rim*168.0);
-    sky += mix(vec3(0.54,0.69,0.92),vec3(0.04,0.43,0.55),weather.z)*halo;
+    sky += mix(vec3(0.54,0.69,0.92),vec3(0.05,0.28,0.36),weather.z)*halo;
     if (angle >= radius+aa) return sky;
 
     vec2 uv = vec2(dot(d.xz,vec2(-axis.y,axis.x)),
@@ -84,7 +84,7 @@ vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
     albedo += 0.12*exp2(-basin(uv,vec2(-0.14,-0.68),vec2(11.0)));
     vec3 disk = vec3(0.965,0.982,1.0)*albedo*(0.70+0.30*smoothstep(-0.12,0.57,light))
               + vec3(0.018,0.028,0.048);
-    disk = mix(disk, disk*vec3(0.80,0.90,0.90),weather.z);
+    disk = mix(disk, disk*vec3(0.61,0.84,0.87),weather.z);
     return mix(disk,sky,smoothstep(radius-aa,radius+aa,angle));
 }
 

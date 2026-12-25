@@ -18,7 +18,7 @@ float fixture(highp vec3 point, out vec3 l) {
 float diffusePool(vec3 l, float kind, vec3 normal) {
     float rr = dot(l.xz,l.xz);
     float power = kind == 3.0 ? 1.0 : kind == 1.0 ? 0.26 : 0.78;
-    float radius2 = 3.0 + power * 22.0 + max(l.y,0.0) * 3.6;
+    float radius2 = (3.0 + power * 22.0 + max(l.y,0.0) * 3.6) * max(lampGrid.w - 0.14, 1.0);
     if (rr >= radius2) return 0.0;
     float cone = max(0.0,1.0 - rr / radius2);
     float face = max(0.0,dot(normal,l) * inversesqrt(dot(l,l) + 0.22));
