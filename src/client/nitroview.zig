@@ -560,7 +560,11 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
         \\    finalColor = vec4(colorGrade(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), uv), 1.0);
         \\}
     else
-        \\    finalColor = vec4(colorGrade(outc, uv), 1.0);
+        \\    vec3 graded = colorGrade(outc, uv);
+        \\#ifndef RACE_GRADE_LUT
+        \\    graded = mix(graded, vec3(1.0), smoothstep(0.9, 1.0, min(outc.r, min(outc.g, outc.b))) * cg[4].w);
+        \\#endif
+        \\    finalColor = vec4(graded, 1.0);
         \\}
     ;
     const early_out =
@@ -874,6 +878,7 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grade[2][0] *= 1 - 0.12 * wash;
         grade[2][1] *= 1 - 0.46 * wash;
         grade[2][2] *= 1 + 0.10 * wash;
+        grade[4][3] = @min(0.85, wash * 2);
     }
 
     const use_lut = baked_grade and stage == .whole and violet_now == 0;

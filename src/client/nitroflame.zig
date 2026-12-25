@@ -32,25 +32,18 @@ const flame_fs =
     \\    highp float seed = floor(uv.x * 0.5);
     \\    float x = uv.x - seed * 2.0;
     \\    float u = x * 2.0 - 1.0;
-    \\    float n = texture(texture0, vec2(x * 0.45 + seed * 0.37, uv.y * 0.62 - clock)).r - 0.5;
-    \\    float cool = smoothstep(0.3, 0.6, col.b);
-    \\    float left = 1.0 - v;
-    \\    float ph = abs(fract(v * 5.2 + 0.42) - 0.5) * 2.0;
-    \\    float swell = 1.0 - ph * ph;
-    \\    float wide = (0.22 + 0.13 * smoothstep(0.0, 0.2, v)) * pow(left, mix(0.5, 0.8, cool)) * (1.0 + 0.16 * swell * left) + 0.004;
-    \\    float d = max(abs(u + n * 0.75 * v) / wide + n * 0.9 * v, 0.0);
-    \\    float dd = min(d * d, 30.0);
-    \\    float fade = 1.0 - smoothstep(mix(0.5, 0.22, cool), mix(1.0, 0.9, cool), v + n * mix(0.6, 0.35, cool));
-    \\    float veil = exp(-dd * 0.4) * fade;
-    \\    float body = exp(-dd * 1.35) * fade * (mix(1.2, 0.95, cool) + 0.9 * n * smoothstep(0.0, 0.4, v) + 0.2 * swell * left);
-    \\    float core = exp(-dd * 4.5) * (1.0 - smoothstep(0.06, mix(0.3, 0.62, cool), v));
-    \\    float bead = mix(exp(-ph * ph * 3.2), 0.45 + 0.4 * swell, cool) * exp(-dd * 5.0) * left * smoothstep(0.04, 0.14, v) * fade;
-    \\    vec3 tip = mix(vec3(0.85, 0.16, 0.03), vec3(0.42, 0.16, 0.95), col.b);
-    \\    vec3 c = mix(col.rgb, tip, smoothstep(0.2, 0.85, v)) * veil * mix(0.78, 0.4, cool) + mix(col.rgb, tip, smoothstep(0.5, 1.0, v)) * body * 0.95;
-    \\    c += mix(col.rgb, vec3(1.0), 0.85) * (core * 1.1 + bead * mix(0.55, 0.34, cool));
-    \\    float a = clamp(veil * 0.25 + body * 0.5 + core, 0.0, 1.0) * (1.0 - smoothstep(0.8, 1.0, abs(u)));
-    \\    c *= (1.0 - smoothstep(0.8, 1.0, abs(u)));
-    \\    finalColor = vec4(min(c, 1.0) * col.a, a * col.a);
+    \\    float n = texture(texture0, vec2(x * 0.3 + seed * 0.37, uv.y * 0.9 - clock)).r - 0.5;
+    \\    float d = u + n * 0.3 * smoothstep(0.02, 0.3, v);
+    \\    float dd = d * d;
+    \\    float thick = mix(0.27, 0.12, smoothstep(0.0, 0.26, v)) + 0.1 * exp(-v * 24.0);
+    \\    float w = thick * thick;
+    \\    float core = exp(-min(dd * 1.5 / w, 20.0)) * (1.0 - smoothstep(0.08, 0.4, v + n * 0.4));
+    \\    float body = exp(-min(dd * 0.4 / w, 20.0)) * (1.0 - smoothstep(0.35, 1.0, v + n * 0.3));
+    \\    float veil = exp(-u * u * 4.0) * (1.0 - v) * (0.8 + 0.6 * n);
+    \\    float side = (1.0 - smoothstep(0.7, 1.0, abs(u))) * smoothstep(0.0, 0.022, v);
+    \\    vec3 c = col.rgb * veil * 0.5 + mix(col.rgb, vec3(1.0), 0.22) * body * (0.9 - 0.3 * v) + vec3(1.0, 0.97, 0.98) * core * 1.15;
+    \\    float a = clamp(veil * 0.22 + body * 0.5 + core, 0.0, 1.0);
+    \\    finalColor = vec4(min(c, 1.0), a) * (side * col.a);
     \\}
 ;
 
@@ -68,7 +61,7 @@ pub fn begin(clock: f32, noise: rl.Texture2D) void {
     warm();
 
     const p = program.?;
-    const flow = @mod(clock * 3.1, 1);
+    const flow = @mod(clock * 2.6, 1);
 
     rlgl.rlDrawRenderBatchActive();
     rl.BeginShaderMode(p.shader);
@@ -84,26 +77,41 @@ pub fn end() void {
     rlgl.rlSetBlendMode(rl.BLEND_ADDITIVE);
 }
 
-pub const Jet = struct { from: Vec3, to: Vec3, half: f32, color: [3]f32, level: f32, seed: f32 };
+pub const beam_steps = 5;
+pub const Beam = struct { path: [beam_steps]Vec3, half: f32, color: [2][3]f32, level: f32, seed: f32 };
 
-pub fn jet(eye: Vec3, noise: rl.Texture2D, j: Jet) void {
-    const along = j.to.sub(j.from);
-    const side = along.cross(eye.sub(j.from.lerp(j.to, 0.35))).normalize().scale(j.half);
-    const p = [4]Vec3{ j.from.sub(side), j.from.add(side), j.to.add(side), j.to.sub(side) };
-    const base = j.seed * 2;
-    const uv = [4][2]f32{ .{ base, 0 }, .{ base + 1, 0 }, .{ base + 1, 1 }, .{ base, 1 } };
+pub fn beam(eye: Vec3, noise: rl.Texture2D, b: Beam) void {
+    const base = b.seed * 2;
+    var sides: [beam_steps]Vec3 = undefined;
 
-    _ = rlgl.rlCheckRenderBatchLimit(4);
+    for (&sides, 0..) |*side, i| {
+        const along = b.path[@min(i + 1, beam_steps - 1)].sub(b.path[@max(i, 1) - 1]);
+
+        side.* = along.cross(eye.sub(b.path[i])).normalize().scale(b.half);
+    }
+
+    _ = rlgl.rlCheckRenderBatchLimit(4 * beam_steps);
     rlgl.rlSetTexture(noise.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
-    rlgl.rlColor4ub(byte(j.color[0]), byte(j.color[1]), byte(j.color[2]), byte(j.level * 255));
 
-    for (p, uv) |q, t| {
-        rlgl.rlTexCoord2f(t[0], t[1]);
-        rlgl.rlVertex3f(q.x, q.y, q.z);
+    for (0..beam_steps - 1) |i| {
+        for ([4][2]usize{ .{ i, 0 }, .{ i, 1 }, .{ i + 1, 1 }, .{ i + 1, 0 } }) |c| {
+            const v = run(c[0]);
+            const at = if (c[1] == 0) b.path[c[0]].sub(sides[c[0]]) else b.path[c[0]].add(sides[c[0]]);
+            const near = b.color[0];
+            const far = b.color[1];
+
+            rlgl.rlColor4ub(byte(near[0] + (far[0] - near[0]) * v), byte(near[1] + (far[1] - near[1]) * v), byte(near[2] + (far[2] - near[2]) * v), byte(b.level * 255));
+            rlgl.rlTexCoord2f(base + @as(f32, @floatFromInt(c[1])), v);
+            rlgl.rlVertex3f(at.x, at.y, at.z);
+        }
     }
 
     rlgl.rlEnd();
+}
+
+pub fn run(i: usize) f32 {
+    return ([beam_steps]f32{ 0, 0.1, 0.3, 0.6, 1 })[i];
 }
 
 fn byte(c: f32) u8 {

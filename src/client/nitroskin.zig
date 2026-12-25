@@ -20,6 +20,8 @@ pub const Paint = struct {
     clock: f32 = 0,
     heat: [4]f32 = .{ 0, 0, 0, 2.4 },
     pipe: [4]f32 = .{ 0, 0, 0, 0 },
+    lane: [4]f32 = .{ 0, 0, 0, 1 },
+    cast: [3]f32 = .{ 0, 0, 0 },
 };
 
 const Skin = struct {
@@ -34,7 +36,7 @@ const Raw = struct { verts: []f32, norms: []f32 };
 var skins: [vehicle.count]?Skin = @splat(null);
 var waiting: [vehicle.count]?Raw = @splat(null);
 
-const Program = struct { shader: rl.Shader, material: rl.Material, eye: c_int, sweep: c_int, tint: c_int, hot: c_int, shape: c_int, heat: c_int, pipe: c_int };
+const Program = struct { shader: rl.Shader, material: rl.Material, eye: c_int, sweep: c_int, tint: c_int, hot: c_int, shape: c_int, heat: c_int, pipe: c_int, lane: c_int, cast: c_int };
 
 var cached: ?Program = null;
 
@@ -70,26 +72,37 @@ const fill_fs =
     \\uniform highp vec4 shape;
     \\uniform vec4 heat;
     \\uniform vec4 pipe;
+    \\uniform vec4 lane;
+    \\uniform vec3 second;
     \\void main() {
     \\    vec3 n = normalize(ln.xyz);
     \\    vec3 e = normalize(eyeLocal - lp);
-    \\    float flow = texture(texture0, vec2(lp.x * 0.5 + lp.y * 0.45, lp.z * 0.11 - shape.z)).r;
+    \\    float flow = texture(texture0, vec2(lp.x * 0.42 + lp.y * 0.38, lp.z * 0.13 - shape.z)).r;
     \\    float s = 0.5 - (lp.z - shape.y) / shape.x;
     \\    float at = s + (flow - 0.5) * 0.16;
     \\    float wave = smoothstep(0.0, 0.07, sweep.x - at) * smoothstep(0.0, 0.07, at - sweep.y);
     \\    float crest = wave * max(1.0 - abs(sweep.x - at - 0.08) * 7.0, 0.0);
     \\    float lit = max(wave, sweep.z) * sweep.w;
-    \\    float turn = smoothstep(0.62, 1.0, 1.0 - abs(dot(n, e))) * firm * smoothstep(-0.55, 0.05, n.y);
-    \\    float live = smoothstep(0.3, 0.72, flow);
-    \\    float rear = 0.45 + 0.55 * smoothstep(0.3, 1.0, s);
-    \\    float glow = turn * turn * (0.3 + 0.9 * live) * rear;
-    \\    float run = smoothstep(0.6, 0.78, flow) * turn * shape.w;
-    \\    float k = (glow * 1.2 + run * 0.5 + crest * turn * 0.5) * lit;
+    \\    float sky = smoothstep(-0.55, 0.05, n.y);
+    \\    float rim = (1.0 - abs(dot(n, e))) * (0.35 + 0.65 * firm) * sky;
+    \\    float turn = smoothstep(0.52, 0.95, rim);
+    \\    float glow = rim * rim * 0.95 + turn * (0.5 + 0.8 * flow) + (1.0 - firm) * sky * (0.12 + 0.3 * flow);
+    \\    float wind = abs(lp.x) * 1.25 + lp.y * 0.5 + 0.22 * sin(lp.z * 1.5 + shape.z * 6.2832) + (flow - 0.5) * 0.12;
+    \\    float vein = max(1.0 - abs(fract(wind) - 0.5) * 15.0, 0.0) * (0.35 + 0.9 * smoothstep(0.3, 0.6, flow));
+    \\    float vein2 = vein * vein * (0.25 + rim) * sky * shape.w;
+    \\    float flat1 = 1.0 - smoothstep(0.45, 0.8, abs(n.x));
+    \\    float wob = (flow - 0.5) * 0.1;
+    \\    float ax = abs(lp.x);
+    \\    vec2 off = vec2(ax - lane.x + wob, ax - lane.y - wob);
+    \\    off *= off;
+    \\    vec2 band = exp(-min(off * 330.0, 16.0)) * (0.35 + 0.95 * smoothstep(0.32, 0.66, flow));
+    \\    band *= lane.z * flat1 * sky * smoothstep(0.12, 0.42, s);
+    \\    float k = glow * lane.w + vein2 * 0.8 + band.y * 0.8 + crest * (0.3 + 0.7 * turn);
     \\    vec3 d = vec3(abs(lp.x) - pipe.x, lp.y - pipe.y, (lp.z - pipe.z) * 0.6);
     \\    float q = max(1.0 - dot(d, d) * heat.w, 0.0);
     \\    float warm = pipe.w * q * q * (0.3 + 0.7 * max(-ln.w, 0.0));
-    \\    vec3 c = tint.rgb * k + hot * (glow * glow * 0.3 + crest * turn * 0.2) * lit + heat.rgb * warm;
-    \\    float a = clamp(k * 0.35 + warm * 0.3, 0.0, 0.6);
+    \\    vec3 c = (tint.rgb * k + second * band.x + hot * (turn * turn * 0.4 + vein2 * 0.55 + band.x * 0.12 + crest * 0.15)) * lit + heat.rgb * warm;
+    \\    float a = clamp((k * 0.85 + band.x * 0.6) * lit + warm * 0.3, 0.0, 0.76);
     \\    finalColor = vec4(min(c, 1.0), a);
     \\}
 ;
@@ -112,6 +125,8 @@ fn program(noise: rl.Texture2D) Program {
         .shape = rl.GetShaderLocation(shader, "shape"),
         .heat = rl.GetShaderLocation(shader, "heat"),
         .pipe = rl.GetShaderLocation(shader, "pipe"),
+        .lane = rl.GetShaderLocation(shader, "lane"),
+        .cast = rl.GetShaderLocation(shader, "second"),
     };
 
     return cached.?;
@@ -324,6 +339,8 @@ pub fn draw(kind: usize, transform: rl.Matrix, eye: Vec3, paint: Paint, close: b
     rl.SetShaderValue(p.shader, p.shape, &shape, rl.SHADER_UNIFORM_VEC4);
     rl.SetShaderValue(p.shader, p.heat, &paint.heat, rl.SHADER_UNIFORM_VEC4);
     rl.SetShaderValue(p.shader, p.pipe, &paint.pipe, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(p.shader, p.lane, &paint.lane, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(p.shader, p.cast, &paint.cast, rl.SHADER_UNIFORM_VEC3);
 
     if (close) {
         rlgl.rlColorMask(false, false, false, false);
