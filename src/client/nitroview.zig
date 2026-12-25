@@ -878,7 +878,7 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grade[2][0] *= 1 - 0.12 * wash;
         grade[2][1] *= 1 - 0.46 * wash;
         grade[2][2] *= 1 + 0.10 * wash;
-        grade[4][3] = @min(0.85, wash * 2);
+        grade[4][3] = @min(0.85, wash * 2) * smoothstep(0.2, 0.32, smear_since);
     }
 
     const use_lut = baked_grade and stage == .whole and violet_now == 0;

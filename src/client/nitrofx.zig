@@ -2805,37 +2805,18 @@ fn sheet(p: [4]Vec3, col: Rgb, foot: [2]f32) void {
     quads += 2;
 }
 
-const burst_time: f32 = 0.15;
+const shard_wait: f32 = 0.19;
 const shard_time: f32 = 0.5;
 const shard_count = 44;
 
-fn starburst(v: View, g: *const Game, slot: usize, car: vehicle.Vehicle, age: f32) void {
-    if (age >= burst_time) return;
-
-    const racer = g.race.racers[slot];
-    const t = age / burst_time;
-    const lit = smooth(0, 0.25, t) * (1 - smooth(0.55, 1, t));
-    const at = roadAhead(car, frameNow(car), racer.route_distance, racer.lateral, 11, 0).add(.{ .y = 2.7 });
-    const size = 5 + 9 * @sqrt(t);
-
-    sprite(v, .glow, at, size, .{ 255, 222, 248 }, lit);
-    sprite(v, .glow, at, size * 0.5, .{ 255, 250, 255 }, lit);
-
-    for (0..14) |i| {
-        const n: f32 = @floatFromInt(i);
-        const ang = (n + hash(5.1, n) * 0.8) / 14 * std.math.tau;
-        const way = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang)));
-        const from = at.add(way.scale(size * 0.03));
-
-        ribbon(v, .ribbon, from, from.add(way.scale(size * (0.4 + 0.45 * hash(9.3, n)))), 0.9, 0.2, .{ 255, 240, 252 }, 0.8 * lit, 0);
-    }
-}
-
 fn shards(v: View, g: *const Game, slot: usize, car: vehicle.Vehicle, s: Shine) void {
-    if (s.age < 0.05 or s.age >= shard_time) return;
+    const pink = s.hue == .pink;
+    const wait: f32 = if (pink) shard_wait else 0;
+    const age = s.age - wait;
+
+    if (age < 0.05 or age >= shard_time) return;
 
     const racer = g.race.racers[slot];
-    const pink = s.hue == .pink;
     const f = frameNow(car);
     const far = roadAhead(car, f, racer.route_distance, racer.lateral, 40, 0).add(.{ .y = 1.9 });
     const to = far.sub(v.eye);
@@ -2849,7 +2830,7 @@ fn shards(v: View, g: *const Game, slot: usize, car: vehicle.Vehicle, s: Shine) 
     for (0..count) |i| {
         const n: f32 = @floatFromInt(i);
         const seed = s.seed + n * 3.7;
-        const t = (s.age - 0.05 - hash(seed, 1) * (shard_time - 0.26)) / (0.15 + 0.09 * hash(seed, 2));
+        const t = (age - 0.05 - hash(seed, 1) * (shard_time - 0.26)) / (0.15 + 0.09 * hash(seed, 2));
 
         if (t <= 0 or t >= 1) continue;
 
@@ -3059,7 +3040,6 @@ pub fn glow(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, v: Vie
 
                 if (pass != .hero) {
                     shockwave(v, g, seat, g.vehicles[seat], shines[seat].age);
-                    starburst(v, g, seat, g.vehicles[seat], shines[seat].age);
                 }
             },
         };
