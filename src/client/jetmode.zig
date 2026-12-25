@@ -19,6 +19,7 @@ const fx = @import("guidedfx.zig");
 const jetart = @import("jetart.zig");
 const jetparts = @import("jetparts.zig");
 const jetrush = @import("jetrush.zig");
+const jetpaint = @import("jetpaint.zig");
 
 const math = shared.math;
 const movement = shared.movement;
@@ -968,6 +969,25 @@ fn projection() [16]f32 {
     return out;
 }
 
+pub fn shade(r: *gfx.Renderer) void {
+    var near: [jetpaint.shade_count]jetpaint.Body = undefined;
+    var n: usize = 0;
+
+    for (&fight.fighters, 0..) |*p, i| {
+        if (!p.active or !p.alive) continue;
+
+        const d = if (i == jetfight.you) 0 else p.fly.pos.sub(shown.eye).length();
+
+        if (d > 160) continue;
+
+        const model = air.casterOf(p.kind) orelse continue;
+
+        jetpaint.keep(&near, &n, .{ .who = i, .kind = p.kind, .basis = poseOf(p, 1).basis, .model = model, .far = d });
+    }
+
+    jetpaint.cast(r, near[0..n]);
+}
+
 pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game) void {
     if (r.phase != .main) return;
 
@@ -982,14 +1002,14 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
     r.setDetailMode(0);
     r.setSheen(0.75);
     r.ambientBoost(1.35);
-    @import("jetpaint.zig").begin(r, from);
+    jetpaint.begin(r, from, 9, 0.15);
 
     for (&fight.fighters, 0..) |*p, i| {
         if (!p.active or !p.alive or i == jetfight.you) continue;
 
         const pose = shaken(i, poseOf(p, alpha), alpha);
 
-        air.drawBody(r, p.kind, pose.pos, pose.basis, from);
+        air.drawBody(r, i, p.kind, pose.pos, pose.basis, from);
 
         if (gfx.sphereVisible(pose.pos, 12)) {
             spots[hidden] = .{ pose.pos.x, pose.pos.y, pose.pos.z, air.specs[p.kind].radius * 1.15 };
@@ -1002,7 +1022,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
 
         const at = w.prev.lerp(w.pos, alpha);
 
-        air.drawBody(r, w.kind, at, basisOf(w.fwd, w.up), from);
+        air.drawBody(r, null, w.kind, at, basisOf(w.fwd, w.up), from);
 
         if (gfx.sphereVisible(at, 12)) {
             spots[hidden] = .{ at.x, at.y, at.z, 11 };
@@ -1051,7 +1071,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
         }
 
         rlgl.rlEnableDepthTest();
-        air.drawBody(r, p.kind, pose.pos, pose.basis, from);
+        air.drawBody(r, jetfight.you, p.kind, pose.pos, pose.basis, from);
         rlgl.rlDrawRenderBatchActive();
         clouds.bindCover();
     }

@@ -40,7 +40,7 @@ fn worth(way: [3]i32) f32 {
     return 0.3 + 0.7 * @max(0, @as(f32, @floatFromInt(way[1])) / span(way));
 }
 
-const shares = blk: {
+pub const shares = blk: {
     var all: f32 = 0;
     var up: f32 = 0;
     var side: f32 = 0;

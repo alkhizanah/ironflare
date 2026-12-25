@@ -3279,6 +3279,8 @@ fn session(ui_dir: []const u8) bool {
 
         arms.shade(&renderer, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });
 
+        if (jetmode.active) jetmode.shade(&renderer);
+
         if (jetmode.active) renderer.dyn_on = false else if (dynamicWanted()) {
             const eye = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
             const ahead = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };

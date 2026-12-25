@@ -110,6 +110,8 @@ fn clearNose(a: Craft) f32 {
         const p = a.pos.add(way.scale(far));
         const over = @max(terrain.height(p.x, p.z), if (terrain.sea()) |w| w.level else -1e9) + skim;
 
+        if (t > 0.8 and over < a.pos.y) continue;
+
         need = @max(need, std.math.atan2(over - a.pos.y, far));
     }
 
@@ -453,7 +455,10 @@ fn loadKind(i: usize) void {
     a.rear = -box.min.z * s.scale;
     hulls[i] = measure(a.body, box, s.scale);
 
+    jetpaint.learn(i, a.body, box);
+
     if (assets.mobile) mesh.smoothModel(a.body, 38);
+
     mesh.dropCpu(a.body);
     assets.pace();
     a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked() or arms_mod.live()) i else null);
@@ -483,6 +488,7 @@ pub fn unload() void {
 
     jetparts.drop();
 
+    jetpaint.dropShades();
     freeUnused(false);
     seat = null;
     missiles = @splat(.{});
@@ -517,6 +523,7 @@ fn freeUnused(keep: bool) void {
         dropModel(a.body);
 
         dropLod(a.gear);
+        jetpaint.forget(i);
 
         slot.* = null;
         hulls[i] = .{};
@@ -1947,6 +1954,31 @@ fn gearDown(a: Craft) bool {
 
 var warm_pending = true;
 
+pub fn casterOf(kind: usize) ?rl.Model {
+    const a = art[kind] orelse return null;
+
+    return a.mid orelse a.body;
+}
+
+pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
+    var near: [jetpaint.shade_count]jetpaint.Body = undefined;
+    var n: usize = 0;
+
+    for (crafts, 0..) |a, i| {
+        if (!a.active or !a.alive()) continue;
+
+        const d = if (seat == i) 0 else a.pos.distance(eye);
+
+        if (d > 90) continue;
+
+        const model = casterOf(a.kind) orelse continue;
+
+        jetpaint.keep(&near, &n, .{ .who = i, .kind = a.kind, .basis = a.shown(shown_alpha), .model = model, .far = d });
+    }
+
+    jetpaint.cast(r, near[0..n]);
+}
+
 pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void {
     shown_alpha = alpha;
 
@@ -1963,6 +1995,8 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void
             }
         }
     }
+
+    var begun = false;
 
     for (crafts, 0..) |a, index| {
         if (!a.active) continue;
@@ -1993,10 +2027,19 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void
         const parked = a.grounded and seat != index;
         const body = if (shadow or d2 > reach * reach * 196 or (parked and d2 > reach * reach * 36)) ar.far orelse ar.mid orelse ar.body else if (d2 > reach * reach * 36) ar.mid orelse ar.body else ar.body;
 
-        r.drawModelLit(body, at);
+        if (shadow) {
+            r.drawModelLit(body, at);
+            continue;
+        }
+
+        if (!begun) jetpaint.begin(r, view_eye, 2.9, 0.6);
+
+        begun = true;
+        jetpaint.set(index, a.kind, pos, b);
+        jetpaint.draw(r, body, at);
 
         if (ar.gear) |gear| {
-            if (!shadow and d2 < 120 * 120 and gearDown(a)) r.drawModelLit(gear, at);
+            if (d2 < 120 * 120 and gearDown(a)) jetpaint.draw(r, gear, at);
         }
     }
 
@@ -2011,7 +2054,7 @@ pub fn middleOf(kind: usize) f32 {
     return specs[kind].height * 0.4;
 }
 
-pub fn drawBody(r: *gfx.Renderer, kind: usize, center: Vec3, basis: Basis, eye: Vec3) void {
+pub fn drawBody(r: *gfx.Renderer, who: ?usize, kind: usize, center: Vec3, basis: Basis, eye: Vec3) void {
     const ar = art[kind] orelse return;
     const s = specs[kind];
     const reach = s.radius * 1.25;
@@ -2021,9 +2064,13 @@ pub fn drawBody(r: *gfx.Renderer, kind: usize, center: Vec3, basis: Basis, eye: 
 
     const body = if (d2 > reach * reach * 400) ar.far orelse ar.mid orelse ar.body else if (d2 > reach * reach * 64) ar.mid orelse ar.body else ar.body;
 
-    const at = mesh.transform(center.sub(basis.y.scale(middleOf(kind))), basis, s.scale);
+    const origin = center.sub(basis.y.scale(middleOf(kind)));
+    const at = mesh.transform(origin, basis, s.scale);
 
-    if (r.phase == .main) jetpaint.draw(r, body, at) else r.drawModelLit(body, at);
+    if (r.phase != .main) return r.drawModelLit(body, at);
+
+    jetpaint.set(who, kind, origin, basis);
+    jetpaint.draw(r, body, at);
 }
 
 pub fn painted(model: rl.Model, on: bool) void {

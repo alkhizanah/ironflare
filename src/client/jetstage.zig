@@ -8,6 +8,8 @@ const mesh = @import("mesh.zig");
 const theme = @import("theme.zig");
 const garagepaint = @import("garagepaint.zig");
 const air = @import("air.zig");
+const gl = @import("skygl.zig");
+const shipped = @import("shippaint.zig");
 
 const vec = shared.math.vec;
 const count = air.count;
@@ -26,7 +28,9 @@ const vs_src =
     \\out vec3 nrm;
     \\out vec3 world;
     \\out vec4 tint;
+    \\out vec3 spot;
     \\void main() {
+    \\    spot = vertexPosition;
     \\    uv = vertexTexCoord;
     \\    world = vec3(matModel * vec4(vertexPosition, 1.0));
     \\    nrm = vec3(matNormal * vec4(vertexNormal, 0.0));
@@ -44,6 +48,12 @@ const fs_src =
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\uniform vec3 eye;
+    \\in vec3 spot;
+    \\uniform mediump sampler3D openMap;
+    \\uniform vec4 roomLow;
+    \\uniform vec3 roomFit;
+    \\uniform vec3 shares;
+    \\uniform vec4 pipe;
     \\out vec4 finalColor;
     \\const vec3 key = vec3(0.532, 0.774, 0.339);
     \\const vec3 kick = vec3(-0.755, 0.252, -0.604);
@@ -73,19 +83,29 @@ const fs_src =
     \\    if (dot(n, v) < 0.0) n = -n;
     \\    vec3 paint = pow(texture(texture0, uv).rgb * colDiffuse.rgb * tint.rgb, vec3(2.2));
     \\    float lum = dot(paint, vec3(0.3, 0.59, 0.11));
+    \\    float wide = dot(pow(texture(texture0, uv, 3.5).rgb * colDiffuse.rgb * tint.rgb, vec3(2.2)), vec3(0.3, 0.59, 0.11));
+    \\    paint *= clamp(pow((lum + 0.004) / (wide + 0.004), 1.1), 0.5, 1.35);
+    \\    float full = mix(shares.y, n.y > 0.0 ? shares.x : shares.z, abs(n.y));
+    \\    float open = clamp(texture(openMap, (spot + n * roomLow.w * 1.15 - roomLow.xyz) * roomFit).r / full, 0.0, 1.0);
+    \\    open *= open;
     \\    n = raised(n, sqrt(lum));
+    \\    float off = length(vec2(abs(spot.x) - pipe.x, spot.y - pipe.y)) / pipe.w;
+    \\    float metal = smoothstep(3.2, 0.4, (spot.z - pipe.z) / pipe.w) * smoothstep(1.75, 1.35, off);
+    \\    float ring = 0.5 + 0.5 * sin((spot.z - pipe.z) / pipe.w * 4.2);
+    \\    paint = mix(paint, max(paint, vec3(0.05)) * mix(vec3(1.25, 0.86, 0.6), vec3(0.72, 0.82, 1.15), ring), metal * 0.8);
     \\    float rough = mix(0.16, 0.46, smoothstep(0.015, 0.2, lum));
     \\    float nv = max(dot(n, v), 0.0);
     \\    vec3 h = normalize(key + v);
     \\    float under = mix(0.42, 1.0, smoothstep(-0.9, 0.35, n.y));
-    \\    vec3 lit = mix(vec3(0.07, 0.07, 0.08), vec3(0.32, 0.38, 0.5), n.y * 0.5 + 0.5) * under;
-    \\    lit += vec3(1.85, 1.72, 1.52) * max(dot(n, key), 0.0);
-    \\    lit += vec3(0.4, 0.58, 0.9) * max(dot(n, kick), 0.0);
+    \\    vec3 lit = mix(vec3(0.07, 0.07, 0.08), vec3(0.32, 0.38, 0.5), n.y * 0.5 + 0.5) * under * open;
+    \\    lit += vec3(1.85, 1.72, 1.52) * max(dot(n, key), 0.0) * mix(0.3, 1.0, open);
+    \\    lit += vec3(0.4, 0.58, 0.9) * max(dot(n, kick), 0.0) * mix(0.2, 1.0, open);
     \\    float a2 = rough * rough * rough * rough;
     \\    float nh = max(dot(n, h), 0.0);
     \\    float d = nh * nh * (a2 - 1.0) + 1.0;
-    \\    float sun = min(a2 / (3.1416 * d * d), 14.0) * max(dot(n, key), 0.0) * 0.16;
+    \\    float sun = min(a2 / (3.1416 * d * d), 14.0) * max(dot(n, key), 0.0) * 0.16 * open;
     \\    float mirror = 0.055 + 0.75 * pow(1.0 - nv, 5.0) * (1.0 - rough * 0.8);
+    \\    mirror = mix(mirror, 0.3, metal) * mix(0.2, 1.0, open);
     \\    vec3 c = paint * lit + studio(reflect(-v, n), rough) * mirror * under + vec3(1.0, 0.95, 0.86) * sun;
     \\    c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
     \\    finalColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
@@ -93,7 +113,11 @@ const fs_src =
 ;
 
 var shader: ?rl.Shader = null;
-var eye_loc: c_int = 0;
+const names = [_][:0]const u8{ "eye", "openMap", "roomLow", "roomFit", "shares", "pipe" };
+const room_unit = 9;
+
+var locs: [names.len]c_int = undefined;
+var rooms: [count]shipped.Room = @splat(.{});
 var bodies: [count]?rl.Model = @splat(null);
 var sizes: [count]f32 = @splat(1);
 var middles: [count]f32 = @splat(0);
@@ -129,6 +153,8 @@ fn ready(kind: usize) bool {
     centers[kind] = (box.max.y + box.min.y) / 2;
     measure(kind, model);
 
+    rooms[kind] = shipped.survey(&.{.{ .model = model }}, vec(box.min.x, box.min.y, box.min.z), vec(box.max.x, box.max.y, box.max.z), if (assets.mobile) 84 else 128);
+
     if (assets.mobile) mesh.smoothModel(model, 38);
 
     mesh.dropCpu(model);
@@ -163,7 +189,8 @@ fn render(kind: usize, to: rl.RenderTexture2D) void {
     const sh = shader orelse make: {
         const made = if (assets.mobile) rl.LoadShaderFromMemory(comptime es(vs_src), comptime es(fs_src)) else rl.LoadShaderFromMemory(vs_src, fs_src);
 
-        eye_loc = rl.GetShaderLocation(made, "eye");
+        for (names, &locs) |name, *loc| loc.* = rl.GetShaderLocation(made, name.ptr);
+
         shader = made;
 
         break :make made;
@@ -178,7 +205,18 @@ fn render(kind: usize, to: rl.RenderTexture2D) void {
     const at = [3]f32{ eye.x, eye.y, eye.z };
     const model = bodies[kind].?;
 
-    rl.SetShaderValue(sh, eye_loc, &at, rl.SHADER_UNIFORM_VEC3);
+    const near = rooms[kind];
+    const low = [4]f32{ near.low.x, near.low.y, near.low.z, near.cell };
+    const size = [3]f32{ 1 / @max(near.size.x, 0.01), 1 / @max(near.size.y, 0.01), 1 / @max(near.size.z, 0.01) };
+
+    rl.SetShaderValue(sh, locs[0], &at, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(sh, locs[1], &@as(c_int, room_unit), rl.SHADER_UNIFORM_INT);
+    rl.SetShaderValue(sh, locs[2], &low, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(sh, locs[3], &size, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(sh, locs[4], &shipped.shares, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(sh, locs[5], &shared.jetshapes.all[kind].pipe, rl.SHADER_UNIFORM_VEC4);
+    gl.bind(room_unit, gl.volume, near.texture);
+    gl.bind(0, gl.flat, 0);
     rl.BeginTextureMode(to);
     samples.begin(to.texture.width, to.texture.height);
     rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
@@ -244,6 +282,8 @@ pub fn release() void {
 
         slot.* = null;
     }
+
+    for (&rooms) |*near| shipped.dropRoom(near);
 
     if (target) |t| rl.UnloadRenderTexture(t);
     if (shader) |s| rl.UnloadShader(s);

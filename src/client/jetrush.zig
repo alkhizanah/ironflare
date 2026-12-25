@@ -91,7 +91,7 @@ pub fn kickUp(moved: *f32, pos: Vec3, vel: Vec3, side: Vec3, floor: f32, wet: bo
     if (high > reach or speed < 60) return;
 
     const strength = math.clamp01(1.15 - high / reach);
-    const stride = span * (if (assets.mobile) @as(f32, 1.1) else 0.55);
+    const stride = span * (if (assets.mobile) @as(f32, 1) else 0.42);
     const size = span / 8;
     const c = worldfx.inAir(worldfx.dustColor());
     const tint: [3]f32 = if (wet) .{ 0.94, 0.97, 1 } else .{ c[0] / 255, c[1] / 255, c[2] / 255 };
@@ -101,15 +101,15 @@ pub fn kickUp(moved: *f32, pos: Vec3, vel: Vec3, side: Vec3, floor: f32, wet: bo
     while (moved.* > stride) {
         moved.* -= stride;
 
-        const back = pos.sub(vel.scale((moved.* + span * 0.6) / speed));
+        const back = pos.add(vel.scale((span * 0.7 - moved.*) / speed));
 
         for ([_]f32{ 1, -1 }) |way| {
             const roll: u32 = @intFromFloat(@mod(@abs(back.x * 13.7 + back.z * 7.3) + way * 31 + 50, 100000));
             const r = part(roll);
-            const at = vec(back.x, floor + 0.3 * size, back.z).add(side.scale(way * span * (0.22 + 0.3 * r)));
-            const rise = if (wet) 7 + 7 * r else 3 + 4 * r;
+            const at = vec(back.x, floor + (if (wet) 0.3 else 1.1 + 0.8 * r) * size, back.z).add(side.scale(way * span * (0.22 + 0.3 * r)));
+            const rise = if (wet) 7 + 7 * r else 5 + 5 * r;
 
-            fx.puff(.{ .at = at, .vel = side.scale(way * (3 + 6 * r) * size).add(vec(vel.x * 0.14, rise * size, vel.z * 0.14)), .drag = 1.6, .lift = if (wet) -12 * size else 0.6, .life = if (wet) 0.8 + 0.5 * r else 1.3 + 0.8 * r, .from = 0.6 * size, .to = (if (wet) 3.2 + 2 * r else 4.5 + 3 * r) * size, .tint = tint, .late = tint, .alpha = strength * (if (wet) @as(f32, 0.75) else 0.6), .shade = 0.5, .cell = @fromBackingInt(@as(u8, @intCast(roll % 4))), .turn = r * std.math.tau });
+            fx.puff(.{ .at = at, .vel = side.scale(way * (6 + 8 * r) * size).add(vec(vel.x * 0.72, rise * size, vel.z * 0.72)), .drag = 1.1, .lift = if (wet) -12 * size else 0.6, .life = if (wet) 0.8 + 0.5 * r else 1.3 + 0.8 * r, .from = (if (wet) @as(f32, 1) else 1.5) * size, .to = (if (wet) 3 + 1.8 * r else 5 + 3 * r) * size, .tint = tint, .late = tint, .alpha = strength * (if (wet) @as(f32, 0.5) else 0.55), .shade = 0.5, .cell = @fromBackingInt(@as(u8, @intCast(roll % 4))), .turn = r * std.math.tau });
         }
     }
 }

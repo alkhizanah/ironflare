@@ -394,7 +394,10 @@ fn smoke() void {
 }
 
 pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
-    if (live()) ships.shade(r, eye);
+    if (!live()) return;
+
+    ships.shade(r, eye);
+    air.shade(r, eye);
 }
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
