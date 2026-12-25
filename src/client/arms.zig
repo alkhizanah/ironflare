@@ -105,7 +105,8 @@ const sputter: f32 = 0.5;
 const Blast = struct { at: Vec3 = .{}, vel: Vec3 = .{}, size: f32 = 0, seed: f32 = 0, age: f32 = blast_life };
 
 const blast_life: f32 = 4.2;
-const blast_lobes = 9;
+const lean = @import("assets.zig").mobile;
+const blast_lobes = if (lean) 6 else 9;
 
 var blasts: [10]Blast = @splat(.{});
 var clear: gl.Id = 0;
@@ -482,7 +483,7 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
 
     gl.bind(2, gl.flat, clear);
     gl.bind(3, gl.flat, clear);
-    fx.draw(.{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up, .sun = r.sun_dir, .project = turnOnly(), .size = .{ @floatFromInt(seen[2]), @floatFromInt(seen[3]) }, .light = smokeLight(r.environment.id) });
+    fx.draw(.{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up, .sun = r.sun_dir, .project = turnOnly(), .size = .{ @floatFromInt(seen[2]), @floatFromInt(seen[3]) }, .light = smokeLight(r.environment.id), .clouds = false });
     gl.bind(2, gl.flat, @intCast(held[0]));
     gl.bind(3, gl.flat, @intCast(held[1]));
     gl.enable(gl.blending, true);
@@ -891,10 +892,10 @@ pub fn fireball(g: *Game, at: Vec3, vel: Vec3, size: f32) void {
         chip(g, at.add(out.scale(size * 0.3)), vel.add(out.scale(size * (2.6 + 3.4 * g.rand()))).add(.{ .y = size * 0.5 }));
     };
 
-    for (0..@intFromFloat(@min(10, size))) |i| {
+    for (0..@intFromFloat(@min(if (lean) 4 else 10, size))) |i| {
         const out = anyWay(g);
 
-        fx.puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.scale(0.5).add(out.scale(size * (0.5 + 0.9 * g.rand()))), .drag = 1.3, .lift = 0.25, .life = 5 + 4 * g.rand(), .from = size * 0.35, .to = size * (0.8 + 0.5 * g.rand()), .tint = .{ 0.2, 0.19, 0.185 }, .late = .{ 0.46, 0.46, 0.48 }, .alpha = 0.6, .shade = 0.85, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.3, .blow = 1 });
+        fx.puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.scale(0.5).add(out.scale(size * (0.5 + 0.9 * g.rand()))), .drag = 1.3, .lift = 0.25, .life = if (lean) 3 + 1.5 * g.rand() else 5 + 4 * g.rand(), .from = size * 0.35, .to = size * (0.8 + 0.5 * g.rand()), .tint = .{ 0.2, 0.19, 0.185 }, .late = .{ 0.46, 0.46, 0.48 }, .alpha = 0.6, .shade = 0.85, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.3, .blow = 1 });
     }
 
     for (0..14) |_| {
@@ -947,7 +948,7 @@ fn drawBlast(b: Blast, eye: Vec3) void {
 
     if (a < 0.13) fx.light(lens, b.size * (2.2 + a * 9), .{ 1, 0.94, 0.78 }, 1 - a / 0.13);
 
-    if (a < 0.75) fx.light(lens, b.size * (1.05 + 0.55 * grow), .{ 1, 0.58, 0.2 }, 0.85 * (1 - a / 0.75));
+    if (a < 0.75) fx.light(lens, b.size * (if (lean) 0.7 + 0.3 * grow else 1.05 + 0.55 * grow), .{ 1, 0.58, 0.2 }, 0.85 * (1 - a / 0.75));
 }
 
 pub fn burn(g: *Game, at: Vec3, strength: f32) void {
@@ -998,6 +999,10 @@ pub fn floorOf(p: Vec3) f32 {
     return @max(shared.terrain.height(p.x, p.z), shared.terrain.waterSurface(p.x, p.z) orelse -1e9);
 }
 
+const ring_puffs = if (lean) 9 else 26;
+const ring_start = if (lean) 0.5 else 0.3;
+const clods = if (lean) 5 else 12;
+
 pub fn groundBlast(g: *Game, at: Vec3, size: f32) void {
     const wet = (shared.terrain.waterSurface(at.x, at.z) orelse -1e9) > shared.terrain.height(at.x, at.z);
     const low = at.y - floorOf(at) < 3;
@@ -1009,20 +1014,20 @@ pub fn groundBlast(g: *Game, at: Vec3, size: f32) void {
 
     if (wet and low) fx.plunge(base, size * 0.55);
 
-    for (0..26) |i| {
-        const turn = (@as(f32, @floatFromInt(i)) + g.rand() * 0.7) / 26 * std.math.tau;
+    for (0..ring_puffs) |i| {
+        const turn = (@as(f32, @floatFromInt(i)) + g.rand() * 0.7) / ring_puffs * std.math.tau;
         const out = Vec3{ .x = @cos(turn), .y = 0.05, .z = @sin(turn) };
 
-        fx.puff(.{ .at = base.add(out.scale(size * 0.3)), .vel = out.scale(size * 5.4), .drag = 3.1, .lift = 0.7, .life = 1.5 + 0.7 * g.rand(), .from = size * 0.12, .to = size * (0.46 + 0.16 * g.rand()), .tint = soil, .late = soil, .alpha = if (wet and !low) 0.3 else 0.62, .shade = if (wet) 0.25 else 0.55, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
+        fx.puff(.{ .at = base.add(out.scale(size * ring_start)), .vel = out.scale(size * 5.4), .drag = 3.1, .lift = 0.7, .life = if (lean) 1.5 + 0.4 * g.rand() else 1.5 + 0.7 * g.rand(), .from = size * 0.12, .to = size * ((if (lean) 0.4 else 0.46) + 0.16 * g.rand()), .tint = soil, .late = soil, .alpha = if (wet and !low) 0.3 else if (lean) 0.85 else 0.62, .shade = if (wet) 0.25 else 0.55, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
     }
 
     if (wet) return;
 
-    for (0..12) |i| {
+    for (0..clods) |i| {
         const turn = g.rand() * std.math.tau;
         const out = Vec3{ .x = @cos(turn) * (0.15 + 0.45 * g.rand()), .y = 1, .z = @sin(turn) * (0.15 + 0.45 * g.rand()) };
 
-        fx.puff(.{ .at = base, .vel = out.scale(size * (1.6 + 2.2 * g.rand())), .drag = 0.8, .lift = -18, .life = 1.5 + g.rand(), .from = size * 0.1, .to = size * (0.3 + 0.2 * g.rand()), .tint = .{ soil[0] * 0.6, soil[1] * 0.56, soil[2] * 0.52 }, .late = soil, .alpha = 0.9, .shade = 0.75, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() * 2 - 1 });
+        fx.puff(.{ .at = base, .vel = out.scale(size * (1.6 + 2.2 * g.rand())), .drag = 0.8, .lift = -18, .life = if (lean) 1.5 + 0.5 * g.rand() else 1.5 + g.rand(), .from = size * 0.1, .to = size * (if (lean) 0.24 + 0.14 * g.rand() else 0.3 + 0.2 * g.rand()), .tint = .{ soil[0] * 0.6, soil[1] * 0.56, soil[2] * 0.52 }, .late = soil, .alpha = 0.9, .shade = 0.75, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() * 2 - 1 });
     }
 }
 

@@ -8,7 +8,7 @@ const Vec3 = math.Vec3;
 
 pub const Look = enum { missile, boost, coast, flare, black, damage, tip, debris, shard };
 
-pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3, sun: Vec3, project: [16]f32, size: [2]f32, far: f32 = 52000, light: [3]f32 = .{ 1, 1, 1 } };
+pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3, sun: Vec3, project: [16]f32, size: [2]f32, far: f32 = 52000, light: [3]f32 = .{ 1, 1, 1 }, clouds: bool = true };
 
 pub const Cell = enum(u8) { puff_a, puff_b, puff_c, puff_d, glow, plume, streak, sheet };
 
@@ -45,7 +45,10 @@ const Shape = struct {
 
 pub var wind: Vec3 = .{};
 
-const fine: u32 = if (@import("assets.zig").mobile) 4 else 8;
+const lean = @import("assets.zig").mobile;
+const fine: u32 = if (lean) 4 else 8;
+const corners = 8;
+const budget: f32 = 2;
 
 fn shape(look: Look) Shape {
     return switch (look) {
@@ -111,6 +114,9 @@ var dice: u32 = 0x9e3779b9;
 var eye: Vec3 = .{};
 
 var program: gl.Id = 0;
+var near_program: gl.Id = 0;
+var rims: [8 * corners / 2][4]f32 = undefined;
+var near_locs: [5]c_int = @splat(-1);
 var mask_program: gl.Id = 0;
 var atlas: gl.Id = 0;
 var array: gl.Id = 0;
@@ -136,6 +142,30 @@ const over_lib =
     \\
 ;
 
+const open_lib =
+    \\vec4 cloudAt(highp float dist) {
+    \\    return vec4(0.0);
+    \\}
+    \\
+;
+
+const square_lib =
+    \\vec2 cornerOf(float cell) {
+    \\    return vec2(gl_VertexID == 1 || gl_VertexID == 2 ? 1.0 : -1.0, gl_VertexID >= 2 ? 1.0 : -1.0);
+    \\}
+    \\
+;
+
+const rim_lib =
+    \\uniform vec4 rims[32];
+    \\vec2 cornerOf(float cell) {
+    \\    int i = int(cell) * 8 + gl_VertexID;
+    \\    vec4 two = rims[i / 2];
+    \\    return (i & 1) == 0 ? two.xy : two.zw;
+    \\}
+    \\
+;
+
 const vs =
     \\layout(location = 0) in highp vec4 center;
     \\layout(location = 1) in highp vec4 axis;
@@ -148,9 +178,9 @@ const vs =
     \\flat out vec4 look;
     \\flat out vec2 turn;
     \\void main() {
-    \\    vec2 c = vec2(gl_VertexID == 1 || gl_VertexID == 2 ? 1.0 : -1.0, gl_VertexID >= 2 ? 1.0 : -1.0);
     \\    highp vec3 p = center.xyz;
     \\    float cell = floor(extra.x * 255.0 + 0.5);
+    \\    vec2 c = cornerOf(cell);
     \\    vec2 spin = axis.w > 1000.0 ? vec2(1.0, 0.0) : vec2(cos(axis.w), sin(axis.w));
     \\    if (dot(axis.xyz, axis.xyz) > 0.0001) {
     \\        highp vec3 side = normalize(cross(axis.xyz, p) + vec3(0.00001));
@@ -237,7 +267,10 @@ fn refill(bytes: []const u8) void {
 pub fn load(gpa: std.mem.Allocator) void {
     if (ready) return;
 
-    program = gl.program(&.{vs}, &.{ over_lib, fs });
+    const corner_lib = if (lean) rim_lib else square_lib;
+
+    program = gl.program(&.{ corner_lib, vs }, &.{ over_lib, fs });
+    near_program = if (lean) gl.program(&.{ corner_lib, vs }, &.{ open_lib, fs }) else 0;
     mask_program = gl.program(&.{mask_vs}, &.{ over_lib, mask_fs });
 
     if (program == 0 or mask_program == 0) return;
@@ -252,6 +285,13 @@ pub fn load(gpa: std.mem.Allocator) void {
         mask_locs[i] = gl.locate(mask_program, name);
     }
 
+    if (near_program != 0) {
+        gl.use(near_program);
+        gl.set1i(gl.locate(near_program, "atlas"), 0);
+
+        for ([_][*:0]const u8{ "project", "view", "screen" }, 0..) |name, i| near_locs[i] = gl.locate(near_program, name);
+    }
+
     gl.use(mask_program);
     gl.set1i(gl.locate(mask_program, "cover"), 2);
     gl.set1i(gl.locate(mask_program, "reach"), 3);
@@ -262,6 +302,20 @@ pub fn load(gpa: std.mem.Allocator) void {
     defer gpa.free(pixels);
 
     gl.aside(pixels, paintAtlas);
+
+    if (lean) {
+        traceRims(pixels);
+
+        for ([_]gl.Id{ program, near_program }) |id| {
+            if (id == 0) continue;
+
+            gl.use(id);
+            gl.set4(gl.locate(id, "rims"), &rims);
+        }
+
+        gl.use(0);
+    }
+
     atlas = gl.genTexture();
     gl.bind(0, gl.flat, atlas);
     gl.image2(gl.flat, gl.rgba8, atlas_w, atlas_h, gl.rgba, gl.byte, pixels.ptr);
@@ -283,7 +337,7 @@ pub fn load(gpa: std.mem.Allocator) void {
 
     for (0..4) |i| gl.divisor(@intCast(i), 1);
 
-    quads = gl.buffer(gl.indices, std.mem.sliceAsBytes(&[_]u16{ 0, 1, 2, 0, 2, 3 }));
+    quads = gl.buffer(gl.indices, std.mem.sliceAsBytes(&fan));
     gl.array(0);
     gl.bindBuffer(gl.vertices, 0);
     gl.bindBuffer(gl.indices, 0);
@@ -295,6 +349,7 @@ pub fn drop() void {
     ready = false;
     gl.dropTexture(&atlas);
     gl.dropProgram(&program);
+    gl.dropProgram(&near_program);
     gl.dropProgram(&mask_program);
     gl.dropArray(&array);
     gl.dropArray(&blank);
@@ -445,6 +500,88 @@ fn paintAtlas(out: []u8) void {
         }
     }
 }
+
+const fan = if (lean) [_]u16{ 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7 } else [_]u16{ 0, 1, 2, 0, 2, 3 };
+
+fn traceRims(pixels: []const u8) void {
+    for (0..8) |cell| {
+        var reach: [corners]f32 = @splat(0);
+
+        for (0..cell_px) |y| {
+            for (0..cell_px) |x| {
+                const px = (cell / 4 * cell_px + y) * atlas_w + cell % 4 * cell_px + x;
+
+                if (pixels[px * 4 + 3] < 4) continue;
+
+                const u = (@as(f32, @floatFromInt(x)) + 0.5) / cell_px * 2 - 1;
+                const v = (@as(f32, @floatFromInt(y)) + 0.5) / cell_px * 2 - 1;
+
+                for (&reach, 0..) |*r, i| {
+                    const way = compass(i);
+
+                    r.* = @max(r.*, u * way[0] + v * way[1] + 0.03);
+                }
+            }
+        }
+
+        for (0..corners) |i| {
+            const a = compass(i);
+            const b = compass(i + 1);
+            const area = a[0] * b[1] - a[1] * b[0];
+            const p = reach[i];
+            const q = reach[(i + 1) % corners];
+            const n = cell * corners + i;
+
+            rims[n / 2][n % 2 * 2] = std.math.clamp((p * b[1] - q * a[1]) / area, -1, 1);
+            rims[n / 2][n % 2 * 2 + 1] = std.math.clamp((a[0] * q - b[0] * p) / area, -1, 1);
+        }
+    }
+}
+
+fn compass(i: usize) [2]f32 {
+    const turn = @as(f32, @floatFromInt(i)) / corners * std.math.tau;
+
+    return .{ @cos(turn), @sin(turn) };
+}
+
+fn onScreen(mid: f32, half: f32) f32 {
+    return @max(0, @min(1, mid + half) - @max(-1, mid - half)) * 0.5;
+}
+
+fn covers(s: *const Sprite, m: *const [16]f32) f32 {
+    const c = s.center;
+
+    if (s.axis[0] != 0 or s.axis[1] != 0 or s.axis[2] != 0) return 0;
+
+    const w = m[3] * c[0] + m[7] * c[1] + m[11] * c[2] + m[15];
+
+    if (w < 0.1) return 0;
+
+    const x = (m[0] * c[0] + m[4] * c[1] + m[8] * c[2] + m[12]) / w;
+    const y = (m[1] * c[0] + m[5] * c[1] + m[9] * c[2] + m[13]) / w;
+    const wide = @sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]) * c[3] / w;
+    const tall = @sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]) * c[3] / w;
+
+    return onScreen(x, wide) * onScreen(y, tall) * 0.7;
+}
+
+fn thin(m: *const [16]f32) void {
+    for (0..3) |_| {
+        var sum: f32 = 0;
+
+        for (sprites[0..used]) |*s| sum += covers(s, m);
+
+        covered = sum;
+
+        if (sum <= budget) return;
+
+        const less = @max(0.6, @sqrt(budget / sum));
+
+        for (sprites[0..used]) |*s| s.center[3] *= 1 + (less - 1) * smooth(0.01, 0.12, covers(s, m));
+    }
+}
+
+pub var covered: f32 = 0;
 
 fn luck() f32 {
     dice = dice *% 1664525 +% 1013904223;
@@ -702,15 +839,17 @@ pub fn plunge(at: Vec3, size: f32) void {
     }
 }
 
-pub fn put(at: Vec3, half: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell, heat: f32, shade: f32, glow: f32) void {
+pub fn put(at: Vec3, whole: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell, heat: f32, shade: f32, glow: f32) void {
     if (used == sprite_count or tint[3] <= 0.004) return;
 
-    const size = half + axis.length();
+    const size = whole + axis.length();
 
     if (!gfx.sphereVisible(at, size)) return;
 
     const rel = at.sub(eye);
     const d = rel.length();
+    const round = @backingInt(cell) < 4 and axis.length() == 0;
+    const half = if (lean and round) @min(whole, @max(0.5, d * 0.42)) else whole;
     const near = if (heat > 0) math.clamp01((d - half * 0.9) / (half * 0.9 + 3)) else math.clamp01((d - half * 0.55) / (half * 0.7 + 1));
 
     if (near <= 0) return;
@@ -909,6 +1048,8 @@ fn restore() void {
 pub fn draw(v: View) void {
     if (!ready or used == 0) return;
 
+    if (lean and !v.clouds) thin(&v.project);
+
     var counts: [bins + 1]u32 = @splat(0);
 
     for (keys[0..used]) |k| counts[bins - 1 - @as(usize, k) + 1] += 1;
@@ -928,10 +1069,14 @@ pub fn draw(v: View) void {
     gl.depthTest(gl.less_equal);
     gl.depthWrites(false);
     blendOver(true);
-    frameOf(program, &locs, v, .{ v.light[0], v.light[1], v.light[2], 0 });
+    if (near_program != 0 and !v.clouds)
+        frameOf(near_program, &near_locs, v, .{ v.light[0], v.light[1], v.light[2], 0 })
+    else
+        frameOf(program, &locs, v, .{ v.light[0], v.light[1], v.light[2], 0 });
+
     gl.bind(0, gl.flat, atlas);
     gl.array(array);
-    gl.drawInstanced(6, @intCast(used));
+    gl.drawInstanced(fan.len, @intCast(used));
     restore();
     gl.bindBuffer(gl.vertices, 0);
     gl.bind(0, gl.flat, 0);
