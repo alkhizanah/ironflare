@@ -562,7 +562,14 @@ fn hold(r: *gfx.Renderer, list: []Batch, n: *usize, k: usize, level: usize, run:
     n.* += 1;
 }
 
+const group_depth: f32 = 96;
+
 fn nearer(_: void, a: Batch, b: Batch) bool {
+    const first = @floor(a.gap / group_depth);
+    const second = @floor(b.gap / group_depth);
+
+    if (first == second and a.kind != b.kind) return a.kind < b.kind;
+
     return a.gap < b.gap;
 }
 
@@ -571,6 +578,9 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
 
     if (groups.len == 0) load(scenery);
     if (fixed == 0 or stage.len == 0) return;
+
+    gfx.beginDrawRun();
+    defer gfx.endDrawRun();
 
     var used: u32 = 0;
     var edge: [kind_n]Run = @splat(.{});
@@ -745,6 +755,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
             mixed[k][level].count = used - mixed[k][level].start;
         }
     }
+
+    gfx.beginDrawRun();
+    defer gfx.endDrawRun();
 
     for (0..level_n) |level| {
         const batches = queue[level][0..queued[level]];

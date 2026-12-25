@@ -501,7 +501,13 @@ fn roadLines(at: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, half: f32, me
 
             if (@min(p.flatLength(), q.flatLength()) > far) continue;
 
-            rl.DrawLineEx(.{ .x = cx + p.dot(right) / metres, .y = cy - (p.x * ahead.x + p.z * ahead.z) / metres }, .{ .x = cx + q.dot(right) / metres, .y = cy - (q.x * ahead.x + q.z * ahead.z) / metres }, thick, if (road.paved) ui.rgba(232, 226, 210, 235) else ui.rgba(214, 192, 146, 235));
+            const from: rl.Vector2 = .{ .x = p.dot(right) / metres, .y = -(p.x * ahead.x + p.z * ahead.z) / metres };
+            const to: rl.Vector2 = .{ .x = q.dot(right) / metres, .y = -(q.x * ahead.x + q.z * ahead.z) / metres };
+            const edge = half + thick;
+
+            if (@min(from.x, to.x) > edge or @max(from.x, to.x) < -edge or @min(from.y, to.y) > edge or @max(from.y, to.y) < -edge) continue;
+
+            rl.DrawLineEx(.{ .x = cx + from.x, .y = cy + from.y }, .{ .x = cx + to.x, .y = cy + to.y }, thick, if (road.paved) ui.rgba(232, 226, 210, 235) else ui.rgba(214, 192, 146, 235));
         }
     }
 }
@@ -521,11 +527,12 @@ pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
 
     for (rides(g, &all)) |v| {
         const to = v.pos.sub(at);
-        const face = math.flatDir(v.yaw);
         const x = to.dot(right) / metres;
         const y = -(to.x * ahead.x + to.z * ahead.z) / metres;
 
-        if (@abs(x) > r.width or @abs(y) > r.height) continue;
+        if (@abs(x) > r.width * 0.56 or @abs(y) > r.height * 0.56) continue;
+
+        const face = math.flatDir(v.yaw);
 
         sign(v.class, .{ .x = cx + x, .y = cy + y }, .{ .x = face.dot(right), .y = -face.dot(ahead) }, r.width * 0.026);
     }

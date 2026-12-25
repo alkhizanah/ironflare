@@ -393,6 +393,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         lay(eye);
     }
 
+    gfx.beginDrawRun();
+    defer gfx.endDrawRun();
+
     r.setMatId(-1);
     r.setLayered(0);
 

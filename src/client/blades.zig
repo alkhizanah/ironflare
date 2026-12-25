@@ -329,6 +329,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     if (n == 0) return;
 
     std.mem.sort(Shown, shown[0..n], {}, nearer);
+    gfx.beginDrawRun();
+    defer gfx.endDrawRun();
+
     r.setSway(1);
     r.setMatId(-1);
     r.setLayered(0);

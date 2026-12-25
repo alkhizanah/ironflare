@@ -2440,6 +2440,9 @@ pub const Props = struct {
 
         defer gfx.clock = saved_clock;
 
+        gfx.beginDrawRun();
+        defer gfx.endDrawRun();
+
         if (early) {
             gfx.clock = saved_clock orelse @floatCast(rl.GetTime());
             p.prepass(r, list, vbo, opaque_first);

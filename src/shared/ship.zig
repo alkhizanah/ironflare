@@ -382,9 +382,18 @@ fn move(s: *Ship, w: Water, dt: f32) void {
 
     const turned = s.yaw + s.spin * dt;
 
-    if (!touching(s.*, w, s.pos, turned).hit) s.yaw = turned else s.spin *= -0.2;
+    if (turned != s.yaw) {
+        if (!touching(s.*, w, s.pos, turned).hit) s.yaw = turned else s.spin *= -0.2;
+    }
 
     const go = s.vel().scale(dt);
+
+    if (go.x == 0 and go.y == 0 and go.z == 0) {
+        s.stuck = @max(0, s.stuck - dt);
+
+        return;
+    }
+
     const first = touching(s.*, w, s.pos.add(go), s.yaw);
 
     s.stuck = if (first.hit and first.soft) 0.7 else @max(0, s.stuck - dt);

@@ -8029,6 +8029,80 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
     drawFromStream(mesh, material, vbo, base, count, null);
 }
 
+const DrawRun = struct {
+    const Program = struct { id: c_uint, tint: rl.Color };
+    const Stand = struct { run: u32 = 0, vao: c_uint = 0, loc: c_int = -1 };
+
+    depth: u32 = 0,
+    number: u32 = 0,
+    programs: [32]Program = undefined,
+    count: usize = 0,
+    stands: [512]Stand = @splat(.{}),
+    vao: c_uint = 0,
+    skin: ?c_uint = null,
+    bump: c_uint = 0,
+
+    fn program(d: *DrawRun, id: c_uint) ?*Program {
+        for (d.programs[0..d.count]) |*p| {
+            if (p.id == id) return p;
+        }
+
+        return null;
+    }
+
+    fn remember(d: *DrawRun, id: c_uint, tint: rl.Color) void {
+        if (d.count == d.programs.len) return;
+
+        d.programs[d.count] = .{ .id = id, .tint = tint };
+        d.count += 1;
+    }
+
+    fn ready(d: *DrawRun, vao: c_uint, loc: c_int) bool {
+        const stand = &d.stands[vao % d.stands.len];
+
+        if (stand.run == d.number and stand.vao == vao and stand.loc == loc) return true;
+
+        stand.* = .{ .run = d.number, .vao = vao, .loc = loc };
+
+        return false;
+    }
+};
+
+var draw_run: DrawRun = .{};
+
+pub fn beginDrawRun() void {
+    draw_run.depth += 1;
+
+    if (draw_run.depth > 1) return;
+
+    draw_run.number +%= 1;
+    draw_run.count = 0;
+    draw_run.vao = 0;
+    draw_run.skin = null;
+    draw_run.bump = 0;
+}
+
+pub fn endDrawRun() void {
+    draw_run.depth -= 1;
+
+    if (draw_run.depth > 0) return;
+
+    if (draw_run.bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlDisableTexture();
+    }
+
+    rlgl.rlActiveTextureSlot(0);
+    rlgl.rlDisableTexture();
+    rlgl.rlDisableVertexArray();
+    rlgl.rlDisableVertexBuffer();
+    rlgl.rlDisableShader();
+}
+
+fn sameTint(a: rl.Color, b: rl.Color) bool {
+    return a.r == b.r and a.g == b.g and a.b == b.b and a.a == b.a;
+}
+
 fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize, count: usize, single: ?*const [16]f32) void {
     const sh = material.shader;
     const inst_loc = sh.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)];
@@ -8036,58 +8110,81 @@ fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize
     rlgl.rlEnableShader(sh.id);
 
     const diffuse = material.maps[@intCast(rl.MATERIAL_MAP_DIFFUSE)];
+    const running = draw_run.depth > 0;
+    const known = if (running) draw_run.program(sh.id) else null;
+    const fresh = known == null;
     const col_loc = sh.locs[@intCast(rl.SHADER_LOC_COLOR_DIFFUSE)];
 
-    if (col_loc != -1) {
+    if (col_loc != -1 and (fresh or !sameTint(known.?.tint, diffuse.color))) {
         const c = diffuse.color;
         const v = [4]f32{ @as(f32, @floatFromInt(c.r)) / 255, @as(f32, @floatFromInt(c.g)) / 255, @as(f32, @floatFromInt(c.b)) / 255, @as(f32, @floatFromInt(c.a)) / 255 };
 
         rlgl.rlSetUniform(col_loc, &v, rl.SHADER_UNIFORM_VEC4, 1);
+
+        if (known) |p| p.tint = diffuse.color;
     }
 
-    const view = rlgl.rlGetMatrixModelview();
-    const proj = rlgl.rlGetMatrixProjection();
-    const view_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_VIEW)];
-    const proj_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_PROJECTION)];
-    const normal_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_NORMAL)];
+    if (fresh) {
+        const view = rlgl.rlGetMatrixModelview();
+        const proj = rlgl.rlGetMatrixProjection();
+        const view_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_VIEW)];
+        const proj_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_PROJECTION)];
+        const normal_loc = sh.locs[@intCast(rl.SHADER_LOC_MATRIX_NORMAL)];
 
-    if (view_loc != -1) rlgl.rlSetUniformMatrix(view_loc, view);
-    if (proj_loc != -1) rlgl.rlSetUniformMatrix(proj_loc, proj);
-    if (normal_loc != -1) rlgl.rlSetUniformMatrix(normal_loc, asMat(rlgl.Matrix, rm.MatrixIdentity()));
+        if (view_loc != -1) rlgl.rlSetUniformMatrix(view_loc, view);
+        if (proj_loc != -1) rlgl.rlSetUniformMatrix(proj_loc, proj);
+        if (normal_loc != -1) rlgl.rlSetUniformMatrix(normal_loc, asMat(rlgl.Matrix, rm.MatrixIdentity()));
+
+        rlgl.rlSetUniformMatrix(sh.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)], asMat(rlgl.Matrix, rm.MatrixMultiply(rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixTransform()), asMat(rm.Matrix, view)), asMat(rm.Matrix, proj))));
+
+        if (running) draw_run.remember(sh.id, diffuse.color);
+    }
 
     if (diffuse.texture.id > 0) {
         const slot: c_int = 0;
 
+        if (!running or draw_run.skin != diffuse.texture.id) {
+            rlgl.rlActiveTextureSlot(0);
+            rlgl.rlEnableTexture(diffuse.texture.id);
+            draw_run.skin = diffuse.texture.id;
+        }
+
+        if (fresh) rlgl.rlSetUniform(sh.locs[@intCast(rl.SHADER_LOC_MAP_DIFFUSE)], &slot, rl.SHADER_UNIFORM_INT, 1);
+    } else if (running and draw_run.skin != 0) {
         rlgl.rlActiveTextureSlot(0);
-        rlgl.rlEnableTexture(diffuse.texture.id);
-        rlgl.rlSetUniform(sh.locs[@intCast(rl.SHADER_LOC_MAP_DIFFUSE)], &slot, rl.SHADER_UNIFORM_INT, 1);
+        rlgl.rlDisableTexture();
+        draw_run.skin = 0;
     }
 
     const bump = if (sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] >= 0) material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id else 0;
 
-    if (bump > 0) {
+    if (bump > 0 and (!running or draw_run.bump != bump)) {
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
         rlgl.rlEnableTexture(bump);
+    } else if (bump == 0 and running and draw_run.bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlDisableTexture();
     }
 
-    _ = rlgl.rlEnableVertexArray(mesh.vaoId);
+    if (!running or draw_run.vao != mesh.vaoId) _ = rlgl.rlEnableVertexArray(mesh.vaoId);
+
     if (assets.mobile and inst_loc < 0 and single != null) {
         // The staging buffer already holds column-major data, including
         // all three finish fields. Send exactly those 64 bytes once.
         glUniformMatrix4fv(sh.locs[@intCast(rl.SHADER_LOC_MATRIX_MODEL)], 1, 0, single.?);
     } else {
+        const ready = running and draw_run.ready(mesh.vaoId, inst_loc);
+
         rlgl.rlEnableVertexBuffer(vbo);
 
         for (0..4) |i| {
             const loc: c_uint = @intCast(inst_loc + @as(c_int, @intCast(i)));
 
-            rlgl.rlEnableVertexAttribute(loc);
+            if (!ready) rlgl.rlEnableVertexAttribute(loc);
             rlgl.rlSetVertexAttribute(loc, 4, rlgl.RL_FLOAT, false, 64, @intCast(base + i * 16));
-            rlgl.rlSetVertexAttributeDivisor(loc, 1);
+            if (!ready) rlgl.rlSetVertexAttributeDivisor(loc, 1);
         }
     }
-
-    rlgl.rlSetUniformMatrix(sh.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)], asMat(rlgl.Matrix, rm.MatrixMultiply(rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixTransform()), asMat(rm.Matrix, view)), asMat(rm.Matrix, proj))));
 
     tally(mesh, count);
 
@@ -8095,6 +8192,13 @@ fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize
         rlgl.rlDrawVertexArrayElementsInstanced(0, mesh.triangleCount * 3, null, @intCast(count));
     } else {
         rlgl.rlDrawVertexArrayInstanced(0, mesh.vertexCount, @intCast(count));
+    }
+
+    if (running) {
+        draw_run.vao = mesh.vaoId;
+        draw_run.bump = bump;
+
+        return;
     }
 
     if (bump > 0) {
