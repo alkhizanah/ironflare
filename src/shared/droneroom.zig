@@ -53,7 +53,7 @@ pub const Reason = enum(u8) { none, drone_lost, time_out, escaped };
 pub const ShotKind = enum(u8) { blaster, missile, detonate };
 
 pub fn modeFrom(v: u8) Mode {
-    return if (v < 5) @enumFromInt(v) else .ffa;
+    return if (v < 5) @fromBackingInt(@intCast(v)) else .ffa;
 }
 
 pub fn createBits(mode: Mode, pick: u8, bots: u8) u8 {
@@ -86,7 +86,7 @@ pub fn pickOf(raw: u8) u8 {
 }
 
 pub fn joinByte(mode: Mode, pick: u8) u8 {
-    return @intFromEnum(mode) | ((pick & 3) << 4);
+    return @backingInt(mode) | ((pick & 3) << 4);
 }
 
 pub fn joinMode(b: u8) Mode {
@@ -178,7 +178,7 @@ pub const Shot = struct {
 
     pub fn write(s: Shot, w: *Writer) void {
         w.u16v(s.seq);
-        w.u8v(@intFromEnum(s.kind));
+        w.u8v(@backingInt(s.kind));
         w.vec(s.from);
         w.i16v(qdir(s.dir.x));
         w.i16v(qdir(s.dir.y));
@@ -191,7 +191,7 @@ pub const Shot = struct {
         const from = r.vec();
         const dir: Vec3 = .{ .x = ddir(r.i16v()), .y = ddir(r.i16v()), .z = ddir(r.i16v()) };
 
-        return .{ .seq = seq, .kind = if (raw <= 2) @enumFromInt(raw) else .blaster, .from = from, .dir = dir };
+        return .{ .seq = seq, .kind = if (raw <= 2) @fromBackingInt(@intCast(raw)) else .blaster, .from = from, .dir = dir };
     }
 };
 
@@ -409,7 +409,7 @@ pub const State = struct {
     pub fn write(s: *const State, w: *Writer) void {
         w.u32v(s.time);
         w.u8v(@backingInt(s.phase));
-        w.u8v(@intFromEnum(s.mode));
+        w.u8v(@backingInt(s.mode));
         w.u8v(s.pick);
         w.u16v(s.left_ds);
         w.u8v(s.scores[0]);
@@ -421,8 +421,8 @@ pub const State = struct {
         w.u8v(s.foes);
         w.u8v(s.lives);
         w.u8v(s.downs);
-        w.u8v(@intFromEnum(s.outcome));
-        w.u8v(@intFromEnum(s.reason));
+        w.u8v(@backingInt(s.outcome));
+        w.u8v(@backingInt(s.reason));
         w.u8v(s.count);
 
         for (s.pilots[0..s.count]) |p| p.write(w);
@@ -458,8 +458,8 @@ pub const State = struct {
         const outcome = r.u8v();
         const reason = r.u8v();
 
-        s.outcome = if (outcome <= 3) @enumFromInt(outcome) else .none;
-        s.reason = if (reason <= 3) @enumFromInt(reason) else .none;
+        s.outcome = if (outcome <= 3) @fromBackingInt(@intCast(outcome)) else .none;
+        s.reason = if (reason <= 3) @fromBackingInt(@intCast(reason)) else .none;
         s.count = @min(r.u8v(), slots);
 
         for (s.pilots[0..s.count]) |*p| p.* = Pilot.read(r);

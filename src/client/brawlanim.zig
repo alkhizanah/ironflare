@@ -10,7 +10,7 @@ pub const Id = clips.Id;
 pub const Frame = [clips.width]f32;
 
 pub fn frameOf(id: Id, time: f32) Frame {
-    const frames = clips.clips[@intFromEnum(id)].frames;
+    const frames = clips.clips[@backingInt(id)].frames;
     const at = std.math.clamp(time * clips.rate, 0, @as(f32, @floatFromInt(frames.len - 1)));
     const k: usize = @intFromFloat(at);
     const next = @min(k + 1, frames.len - 1);

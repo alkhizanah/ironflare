@@ -330,7 +330,6 @@ test "a ramming bot closes to trigger range in the open" {
 
         drone.step(&s, out.input, dt);
         hit = out.fire;
-
     }
 
     try testing.expect(hit);

@@ -124,7 +124,7 @@ pub fn present() bool {
 pub fn frame(g: *Game, live: bool, aiming: bool) void {
     if (!assets.mobile) return;
 
-    const mode: Mode = @enumFromInt(@min(settings.gyro_mode, 2));
+    const mode: Mode = @fromBackingInt(@intCast(@min(settings.gyro_mode, 2)));
     const want = live and mode != .off and (mode == .always or aiming);
 
     if (!want) {

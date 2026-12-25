@@ -302,10 +302,9 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
         if (game) |*renderer| if (std.c.getenv("DF_SHOT") != null) {
             const look = renderer.pbrLook(gfx.light_look[1]);
             std.debug.print("VIEW eye {d:.4} {d:.4} {d:.4} target {d:.4} {d:.4} {d:.4} fovy {d:.2} sun {d:.4} {d:.4} {d:.4} light {d:.4} {d:.4} {d:.4} gain {d:.4} look {d:.4} yaw {d:.4} ground {d:.4} {d:.4} {d:.4} sky {s} scale {d:.6}\n", .{
-                cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, fovy,
-                renderer.sun_dir.x, renderer.sun_dir.y, renderer.sun_dir.z,
-                renderer.sun_light[0], renderer.sun_light[1], renderer.sun_light[2], look[0], gfx.light_look[1], renderer.envYaw(),
-                renderer.ground_fill[0], renderer.ground_fill[1], renderer.ground_fill[2], gfx.Renderer.skyName(), scale,
+                cam.position.x,     cam.position.y,     cam.position.z,          target.x,                target.y,                target.z,               fovy,
+                renderer.sun_dir.x, renderer.sun_dir.y, renderer.sun_dir.z,      renderer.sun_light[0],   renderer.sun_light[1],   renderer.sun_light[2],  look[0],
+                gfx.light_look[1],  renderer.envYaw(),  renderer.ground_fill[0], renderer.ground_fill[1], renderer.ground_fill[2], gfx.Renderer.skyName(), scale,
             });
         };
         if (std.c.getenv("DF_SHOT")) |file| {

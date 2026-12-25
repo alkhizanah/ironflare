@@ -140,8 +140,8 @@ pub fn tally(f: *const Field, m: Mission) Tally {
     var out: Tally = .{ .done = 0, .total = 0 };
 
     for (objectiveKinds(m.goal)) |k| {
-        out.done += f.destroyed[@intFromEnum(k)];
-        out.total += f.placed[@intFromEnum(k)];
+        out.done += f.destroyed[@backingInt(k)];
+        out.total += f.placed[@backingInt(k)];
     }
 
     if (m.goal == .convoy) out.total = @min(out.total, m.need);
@@ -160,7 +160,7 @@ pub fn lostConvoy(f: *const Field, m: Mission) bool {
 
     var placed: u16 = 0;
 
-    for (objectiveKinds(.convoy)) |k| placed += f.placed[@intFromEnum(k)];
+    for (objectiveKinds(.convoy)) |k| placed += f.placed[@backingInt(k)];
 
     const spare = placed -| @min(placed, m.need);
 
@@ -226,15 +226,15 @@ test "convoy missions are won by kills and lost by escapes" {
     var f: Field = .{};
     const m = get(.desert, 0);
 
-    f.placed[@intFromEnum(strike.Kind.truck)] = m.vehicles;
+    f.placed[@backingInt(strike.Kind.truck)] = m.vehicles;
 
     try testing.expect(!won(&f, m));
 
-    f.destroyed[@intFromEnum(strike.Kind.truck)] = m.need;
+    f.destroyed[@backingInt(strike.Kind.truck)] = m.need;
 
     try testing.expect(won(&f, m));
 
-    f.destroyed[@intFromEnum(strike.Kind.truck)] = 0;
+    f.destroyed[@backingInt(strike.Kind.truck)] = 0;
     f.escaped = m.vehicles - m.need + 1;
 
     try testing.expect(lostConvoy(&f, m));
