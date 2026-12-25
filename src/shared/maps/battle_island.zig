@@ -86,6 +86,14 @@ pub const battle: maps.Map = .{
     },
 };
 
+const garage = blk: {
+    var all: [@import("../vehicle.zig").count]u8 = undefined;
+
+    for (&all, 0..) |*slot, i| slot.* = i;
+
+    break :blk all;
+};
+
 pub const def: api.Def = .{
     .name = "Battle Island",
     .mode = .battle,
@@ -95,6 +103,7 @@ pub const def: api.Def = .{
     .play = play,
     .facet = land.facet,
     .car_top = 1e9,
+    .cars = &garage,
     .configure = land.prepare,
     .height = land.height,
     .ground = ground,

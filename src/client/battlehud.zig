@@ -212,9 +212,9 @@ fn cell(v: f32) usize {
     return @intFromFloat(std.math.clamp((v + battle.span) / (battle.span * 2) * cells_wide, 0, cells_wide - 1));
 }
 
-const Class = enum { jet, ship, truck, car };
-const class_names = [_][:0]const u8{ "JET", "SHIP", "MISSILE TRUCK", "CAR" };
-const class_colors = [_]rl.Color{ kit.yellow, sky, ui.rgba(126, 214, 132, 255), kit.cream };
+const Class = enum { jet, ship, truck, car, bike };
+const class_names = [_][:0]const u8{ "JET", "SHIP", "MISSILE TRUCK", "CAR", "BIKE" };
+const class_colors = [_]rl.Color{ kit.yellow, sky, ui.rgba(126, 214, 132, 255), kit.cream, ui.rgba(240, 150, 86, 255) };
 
 const Ride = struct { class: Class, pos: Vec3, yaw: f32 };
 
@@ -236,7 +236,7 @@ fn rides(g: *const Game, out: *[96]Ride) []const Ride {
         for (samtruck.trucks, 0..) |t, i| if (t.alive() and samtruck.seat != i) add(out, &n, .{ .class = .truck, .pos = t.pos, .yaw = t.yaw });
     }
 
-    for (g.vehicles) |v| if (v.alive() and !v.occupied) add(out, &n, .{ .class = .car, .pos = v.pos, .yaw = v.yaw });
+    for (g.vehicles) |v| if (v.alive() and !v.occupied) add(out, &n, .{ .class = if (v.spec().class == .bike) .bike else .car, .pos = v.pos, .yaw = v.yaw });
 
     return out[0..n];
 }
@@ -269,6 +269,7 @@ fn shape(class: Class, at: rl.Vector2, d: rl.Vector2, s: f32, color: rl.Color) v
             rl.DrawLineEx(away(at, d, s * 0.5), away(at, d, s * 0.95), s * 0.72, color);
         },
         .car => rl.DrawLineEx(away(at, d, -s * 0.7), away(at, d, s * 0.7), s * 0.62, color),
+        .bike => rl.DrawLineEx(away(at, d, -s * 0.6), away(at, d, s * 0.6), s * 0.3, color),
     }
 }
 
@@ -412,7 +413,7 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
     kit.rounded(.{ .x = r.x, .y = y, .width = r.width, .height = 30 * u }, 8 * u, kit.navy, 0.92);
 
     for (class_names, 0..) |label, i| {
-        sign(@fromBackingInt(@as(u2, @intCast(i))), .{ .x = x, .y = y + 15 * u }, .{ .x = 0, .y = -1 }, 6 * u);
+        sign(@fromBackingInt(@as(u3, @intCast(i))), .{ .x = x, .y = y + 15 * u }, .{ .x = 0, .y = -1 }, 6 * u);
         ui.caps(theme.bold, label, x + 11 * u, y + 9 * u, 12 * u, kit.cream);
         x += 11 * u + ui.capsWidth(theme.bold, label, 12 * u) + 20 * u;
     }
