@@ -184,6 +184,7 @@ pub const State = struct {
     cam_x: f32 = 0,
     cam_z: f32 = 0,
     cam_up: f32 = 0,
+    head: f32 = 0,
     cam_room: f32 = 1,
 
     pub fn due(s: *const State) f32 {
@@ -1466,7 +1467,13 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
     if (parried) g.parry.swat = .{};
 }
 
-fn follow(g: *const Game, dt: f32) void {
+fn glance(to: Vec3, pitch: f32) f32 {
+    if (state.phase != .rally) return 0;
+
+    return std.math.clamp(std.math.atan2(to.y, @max(0.6, to.flatLength())) - pitch - 0.3, 0, 0.5);
+}
+
+fn follow(g: *Game, dt: f32) void {
     const spot = state.court.local(g.player.pos);
     const near = @max(1, spot[1] * sign(team.of(game_mod.you)));
     const k = 1 - @exp(-dt * 7);
@@ -1485,6 +1492,23 @@ fn follow(g: *const Game, dt: f32) void {
     const rise = @min(wanted, @max(0, room));
 
     state.cam_up += (rise - state.cam_up) * (1 - @exp(-dt * 6));
+
+    if (chase(g)) {
+        state.head = 0;
+
+        return;
+    }
+
+    if (state.hit_by == game_mod.you and state.hit_age < state.held_for + 0.05) return;
+
+    const eye = g.player.eye();
+    const above = if (ball(g)) |p| glance(p.pos.add(p.vel.scale(0.1)).sub(eye), g.pitch - state.head) else 0;
+    const was = state.head;
+
+    const speed: f32 = if (above > was) 7 else 3.5;
+
+    state.head += (above - was) * (1 - @exp(-dt * speed));
+    g.pitch += state.head - was;
 }
 
 const cam_back: f32 = 3.7;
