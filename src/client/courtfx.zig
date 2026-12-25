@@ -1,49 +1,33 @@
 const std = @import("std");
-const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const gfx = @import("gfx.zig");
-const palette = @import("palette.zig");
 const game_mod = @import("game.zig");
 const tennis = @import("tennis.zig");
 const fx_mod = @import("fx.zig");
 const strokes = @import("swing.zig");
 const cover = @import("cover.zig");
 const models = @import("models.zig");
+const courtnet = @import("courtnet.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
 const Basis = mesh.Basis;
-const Builder = mesh.Builder;
 const Fx = fx_mod.Fx;
 const View = fx_mod.View;
 const Game = game_mod.Game;
 
-const apron: f32 = 0.95;
-const line_half: f32 = 0.032;
-const mat_up: f32 = 0.035;
-const cell: f32 = 0.62;
-const cuts_most = 64;
-const net_cells: f32 = 0.055;
-const net_pixels = 64;
-const net_squares = 4;
-const mat_layer: u8 = 23;
-
-const turf: [3]f32 = .{ 28, 92, 78 };
-const border: [3]f32 = .{ 40, 49, 58 };
-const chalk: [3]f32 = .{ 236, 236, 228 };
 const amber: [3]f32 = .{ 255, 196, 74 };
 const cream: [3]f32 = .{ 245, 245, 246 };
 const ripe: [3]f32 = .{ 120, 255, 150 };
 const danger: [3]f32 = .{ 255, 38, 26 };
 const white: [3]f32 = .{ 255, 252, 240 };
 
-const Key = struct { at: Vec3 = .{ .y = -999 }, along: Vec3 = .{}, wide: f32 = 0 };
+const apron: f32 = 0.95;
 
-var built: Key = .{};
-var mat: ?rl.Mesh = null;
-var netting: ?rl.Texture2D = null;
+var dressed: tennis.Court = .{};
+var dressed_wide: f32 = 0;
 
 pub fn colorOf(shot: tennis.Shot) [3]f32 {
     return switch (shot) {
@@ -66,180 +50,13 @@ fn hash(x: f32, z: f32) f32 {
     return s - @floor(s);
 }
 
-fn noise(x: f32, z: f32) f32 {
-    const ix = @floor(x);
-    const iz = @floor(z);
-    const fx = x - ix;
-    const fz = z - iz;
-    const ux = fx * fx * (3 - 2 * fx);
-    const uz = fz * fz * (3 - 2 * fz);
-
-    return std.math.lerp(std.math.lerp(hash(ix, iz), hash(ix + 1, iz), ux), std.math.lerp(hash(ix, iz + 1), hash(ix + 1, iz + 1), ux), uz);
-}
-
-const Cuts = struct {
-    at: [cuts_most]f32 = undefined,
-    n: usize = 0,
-
-    fn edge(c: *Cuts, x: f32) void {
-        for (c.at[0..c.n]) |have| if (@abs(have - x) < 0.001) return;
-
-        if (c.n == cuts_most) return;
-
-        c.at[c.n] = x;
-        c.n += 1;
-    }
-
-    fn line(c: *Cuts, x: f32) void {
-        c.edge(x - line_half);
-        c.edge(x + line_half);
-    }
-
-    fn fill(c: *Cuts, far: f32) void {
-        c.edge(-far);
-        c.edge(far);
-        std.mem.sort(f32, c.at[0..c.n], {}, std.sort.asc(f32));
-
-        const had = c.n;
-
-        for (0..had - 1) |i| {
-            const a = c.at[i];
-            const b = c.at[i + 1];
-            const parts: usize = @intFromFloat(@ceil((b - a) / cell));
-
-            for (1..@max(1, parts)) |k| c.edge(std.math.lerp(a, b, @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(parts))));
-        }
-
-        std.mem.sort(f32, c.at[0..c.n], {}, std.sort.asc(f32));
-    }
-};
-
-fn near(x: f32, line: f32) bool {
-    return @abs(x - line) < line_half;
-}
-
-fn paintAt(x: f32, z: f32) [3]f32 {
-    const wide = tennis.half_width - line_half;
-    const far = tennis.half_length - line_half;
-    const ax = @abs(x);
-    const az = @abs(z);
-    const short = far * tennis.short_line;
-
-    if (ax > wide + line_half or az > far + line_half) return border;
-    if (near(ax, wide) or near(az, far) or near(az, short)) return chalk;
-    if (az > short and near(x, 0)) return chalk;
-    if (!tennis.duel and (near(ax, wide * tennis.single_line) or near(az, far * tennis.long_line))) return chalk;
-
-    return turf;
-}
-
-fn worn(rgb: [3]f32, x: f32, z: f32) palette.Rgb {
-    const soft = noise(x * 0.8 + 40, z * 0.8 + 40) * 0.6 + noise(x * 2.7 + 9, z * 2.7 + 9) * 0.4;
-    const scuff = std.math.clamp(1 - @abs(@abs(z) - tennis.half_length * 0.42) / 2.2, 0, 1) * std.math.clamp(1 - @abs(x) / 2.6, 0, 1);
-    const k = 0.9 + 0.2 * soft + 0.07 * scuff * noise(x * 4.1, z * 4.1);
-
-    return .{
-        @intFromFloat(std.math.clamp(rgb[0] * k, 0, 255)),
-        @intFromFloat(std.math.clamp(rgb[1] * k, 0, 255)),
-        @intFromFloat(std.math.clamp(rgb[2] * k, 0, 255)),
-    };
-}
-
-fn build() void {
-    if (mat) |m| rl.UnloadMesh(m);
+fn dress() void {
+    const c = tennis.state.court;
 
     cover.refresh();
-    models.coverPaint(.{ .at = tennis.state.court.at, .along = tennis.state.court.along, .across = tennis.state.court.across, .wide = tennis.half_width + apron, .long = tennis.half_length + apron });
-
-    const wide = tennis.half_width - line_half;
-    const far = tennis.half_length - line_half;
-    const c = tennis.state.court;
-    var xs: Cuts = .{};
-    var zs: Cuts = .{};
-
-    xs.line(0);
-
-    for ([_]f32{ -1, 1 }) |end| {
-        xs.line(end * wide);
-        zs.line(end * far);
-        zs.line(end * far * tennis.short_line);
-
-        if (tennis.duel) continue;
-
-        xs.line(end * wide * tennis.single_line);
-        zs.line(end * far * tennis.long_line);
-    }
-
-    zs.edge(0);
-    xs.fill(tennis.half_width + apron);
-    zs.fill(tennis.half_length + apron);
-
-    var high: [cuts_most][cuts_most]Vec3 = undefined;
-
-    for (zs.at[0..zs.n], high[0..zs.n]) |z, *row| {
-        for (xs.at[0..xs.n], row[0..xs.n]) |x, *p| {
-            p.* = c.spot(x, z);
-            p.y = tennis.surface(x, z) + mat_up;
-        }
-    }
-
-    var b: Builder = .{ .style = .{ .layer = mat_layer } };
-
-    for (0..zs.n - 1) |j| {
-        for (0..xs.n - 1) |i| {
-            const x = [2]f32{ xs.at[i], xs.at[i + 1] };
-            const z = [2]f32{ zs.at[j], zs.at[j + 1] };
-            const rgb = paintAt((x[0] + x[1]) / 2, (z[0] + z[1]) / 2);
-            const q = [4]Vec3{ high[j][i], high[j][i + 1], high[j + 1][i + 1], high[j + 1][i] };
-            const k = [4]palette.Rgb{ worn(rgb, x[0], z[0]), worn(rgb, x[1], z[0]), worn(rgb, x[1], z[1]), worn(rgb, x[0], z[1]) };
-            const n = [3]Vec3{ math.up, math.up, math.up };
-
-            b.smoothTri(.{ q[0], q[2], q[1] }, n, .{ k[0], k[2], k[1] });
-            b.smoothTri(.{ q[0], q[3], q[2] }, n, .{ k[0], k[3], k[2] });
-        }
-    }
-
-    for ([_]f32{ -1, 1 }) |end| {
-        const x = end * (tennis.half_width + 0.03);
-        const foot = tennis.ground(x, 0);
-
-        b.style = .{ .color = .{ 46, 50, 56 } };
-        b.cylinder(foot, .{ .x = foot.x, .y = c.at.y + tennis.net_height + 0.03, .z = foot.z }, 0.028, 10, true);
-        b.cylinder(foot, foot.add(.{ .y = 0.09 }), 0.13, 12, true);
-        b.style = .{ .color = .{ 216, 170, 62 } };
-        b.cylinder(.{ .x = foot.x, .y = c.at.y + tennis.net_height - 0.1, .z = foot.z }, .{ .x = foot.x, .y = c.at.y + tennis.net_height + 0.045, .z = foot.z }, 0.034, 10, true);
-    }
-
-    mat = b.finish();
-    built = .{ .at = c.at, .along = c.along, .wide = tennis.half_width };
-}
-
-fn weave() rl.Texture2D {
-    var img = rl.GenImageColor(net_pixels, net_pixels, .{ .r = 30, .g = 28, .b = 28, .a = 0 });
-
-    defer rl.UnloadImage(img);
-
-    const square = net_pixels / net_squares;
-
-    for (0..net_pixels) |y| {
-        for (0..net_pixels) |x| {
-            const thick: usize = 3;
-
-            if (x % square >= thick and y % square >= thick) continue;
-
-            const lit: u8 = if (x % square == 0 or y % square == 0) 74 else 40;
-
-            rl.ImageDrawPixel(&img, @intCast(x), @intCast(y), .{ .r = lit, .g = lit - 4, .b = lit - 6, .a = 235 });
-        }
-    }
-
-    var tex = rl.LoadTextureFromImage(img);
-
-    rl.GenTextureMipmaps(&tex);
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_REPEAT);
-
-    return tex;
+    models.coverPaint(.{ .at = c.at, .along = c.along, .across = c.across, .wide = tennis.half_width + apron, .long = tennis.half_length + apron });
+    dressed = c;
+    dressed_wide = tennis.half_width;
 }
 
 fn showing(g: *const Game) bool {
@@ -256,11 +73,9 @@ pub fn solid(r: *gfx.Renderer, g: *const Game) void {
 
     const c = &tennis.state.court;
 
-    if (mat == null or !models.covered() or built.wide != tennis.half_width or built.at.distance(c.at) > 0.001 or built.along.distance(c.along) > 0.001) build();
+    if (!models.covered() or dressed_wide != tennis.half_width or dressed.at.distance(c.at) > 0.001 or dressed.along.distance(c.along) > 0.001) dress();
 
-    r.setSurface(.{ .roughness = 0.86 });
-    r.draw(mat.?, mesh.identity, false);
-    r.setSurface(.{ .roughness = 0.5 });
+    courtnet.solid(r);
 }
 
 pub fn ballBasis(p: game_mod.Projectile) Basis {
@@ -413,44 +228,6 @@ fn swooshes(g: *const Game) void {
     rlgl.rlSetTexture(0);
 }
 
-fn net(v: View) void {
-    const c = &tennis.state.court;
-    const tex = netting orelse return;
-    const wide = tennis.half_width + 0.03;
-    const low = tennis.net_height - tennis.net_drop;
-    const a = c.spot(-wide, 0);
-    const b = c.spot(wide, 0);
-    const span = wide * 2 / (net_cells * net_squares);
-    const tall = tennis.net_drop / (net_cells * net_squares);
-    const dark = fx_mod.inAir(.{ 255, 255, 255 });
-    const bright = fx_mod.inAir(chalk);
-
-    _ = v;
-
-    rlgl.rlSetTexture(tex.id);
-    rlgl.rlBegin(rlgl.RL_QUADS);
-    tint(dark, 1);
-    vertex(a.add(.{ .y = low }), 0, tall);
-    vertex(b.add(.{ .y = low }), span, tall);
-    vertex(b.add(.{ .y = tennis.net_height }), span, 0);
-    vertex(a.add(.{ .y = tennis.net_height }), 0, 0);
-    rlgl.rlEnd();
-
-    rlgl.rlSetTexture(rlgl.rlGetTextureIdDefault());
-    rlgl.rlBegin(rlgl.RL_QUADS);
-
-    for ([_][3]f32{ .{ tennis.net_height - 0.07, tennis.net_height, 1 }, .{ low - 0.012, low + 0.012, 0.75 } }) |band| {
-        tint(bright, band[2]);
-        vertex(a.add(.{ .y = band[0] }), 0, 0);
-        vertex(b.add(.{ .y = band[0] }), 0, 0);
-        vertex(b.add(.{ .y = band[1] }), 0, 0);
-        vertex(a.add(.{ .y = band[1] }), 0, 0);
-    }
-
-    rlgl.rlEnd();
-    rlgl.rlSetTexture(0);
-}
-
 fn pool(fx: Fx, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     const c = &tennis.state.court;
     const x = c.across.scale(size);
@@ -468,7 +245,7 @@ fn pool(fx: Fx, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
 }
 
 fn floorBelow(p: Vec3) Vec3 {
-    return .{ .x = p.x, .y = tennis.floorY(p) + mat_up + 0.03, .z = p.z };
+    return .{ .x = p.x, .y = tennis.floorY(p) + 0.03, .z = p.z };
 }
 
 fn marks(fx: Fx, v: View, h: Heat) void {
@@ -534,12 +311,10 @@ fn burst(fx: Fx, v: View, additive: bool) void {
     if (k < 0.45) fx_mod.sprite(fx, v, at, 0.5 * size, white, 1 - k / 0.45);
 }
 
-pub fn under(fx: Fx, v: View, g: *const Game) void {
+pub fn under(r: *gfx.Renderer, fx: Fx, v: View, g: *const Game) void {
     if (!showing(g)) return;
 
-    if (netting == null) netting = weave();
-
-    if (seen()) net(v);
+    if (seen()) courtnet.draw(r, g.time);
 
     swooshes(g);
 
@@ -591,13 +366,13 @@ pub fn glow(fx: Fx, v: View, g: *const Game) void {
 test "the court mat has a line wherever a badminton court has one" {
     tennis.duel = false;
 
-    const wide = tennis.half_width - line_half;
-    const far = tennis.half_length - line_half;
+    const wide = tennis.half_width - tennis.line_half;
+    const far = tennis.half_length - tennis.line_half;
 
-    try std.testing.expectEqual(chalk, paintAt(wide, 1));
-    try std.testing.expectEqual(chalk, paintAt(1, -far));
-    try std.testing.expectEqual(chalk, paintAt(1, far * tennis.short_line));
-    try std.testing.expectEqual(chalk, paintAt(0, far * 0.6));
-    try std.testing.expectEqual(turf, paintAt(0, far * 0.1));
-    try std.testing.expectEqual(border, paintAt(wide + 0.5, 0));
+    try std.testing.expect(tennis.nearLine(wide, 1, 0.03));
+    try std.testing.expect(tennis.nearLine(1, -far, 0.03));
+    try std.testing.expect(tennis.nearLine(1, far * tennis.short_line, 0.03));
+    try std.testing.expect(tennis.nearLine(0, far * 0.6, 0.03));
+    try std.testing.expect(!tennis.nearLine(0, far * 0.1, 0.03));
+    try std.testing.expect(!tennis.nearLine(wide + 0.5, 0, 0.03));
 }

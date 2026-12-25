@@ -1,63 +1,40 @@
-All vehicles are prepared for Ironflare with tools/blender/vehicles/fleet: hidden parts removed, sources over 30,000
-triangles reduced with meshoptimizer, wheels split (bikes also split the fork and bars to steer), maps baked onto one body atlas
-with normal and roughness/metal/occlusion maps, LODs made with gltfpack. Licence plates are blank.
+Cars are imported with tools/cars/faithful.py: source materials and textures kept, meshes reduced with meshoptimizer to fit 30,000
+triangles, wheels, glass and lamps split into their own parts, lower detail versions made with meshoptimizer. tools/cars/shade.py
+adds contact shading and tail lamp masks as vertex data. Licence plates are blank.
+Bikes are prepared with tools/blender/vehicles/fleet and tools/cars/faithful_bike.py: hidden parts removed, wheels, fork and bars split to steer.
 
 "Trevita" (trevita) is based on "a8 koenigsegg ccxr trevita" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14), CC-BY-4.0. Source mesh and textures kept:
-light flare cards removed, body trimmed with meshoptimizer to fit 30000 triangles, source textures packed unchanged into one
-atlas (tools/cars/faithful.py).
+(https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14), CC-BY-4.0. Light flare cards removed.
 This work is based on "a8 koenigsegg ccxr trevita" (https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Vayanne" (vayanne) is based on "Deus Vayanne Concept 2022 | www.vecarz.com" by vecarz (https://sketchfab.com/heynic)
-(https://sketchfab.com/3d-models/deus-vayanne-concept-2022-wwwvecarzcom-37e0cb314d194d5bbac8e5232029a3ea), CC-BY-4.0.
-Source materials and badges kept. Glow cards removed and each tire, rim, and carbon insert exported together as a rotating wheel
-with reduced meshes for gameplay (tools/cars/faithful.py).
+(https://sketchfab.com/3d-models/deus-vayanne-concept-2022-wwwvecarzcom-37e0cb314d194d5bbac8e5232029a3ea), CC-BY-4.0. Badges kept, glow cards removed.
 This work is based on "Deus Vayanne Concept 2022 | www.vecarz.com" (https://sketchfab.com/3d-models/deus-vayanne-concept-2022-wwwvecarzcom-37e0cb314d194d5bbac8e5232029a3ea) by vecarz (https://sketchfab.com/heynic) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Supercar GT" (supercargt) is based on "3d model Supercar GT" by zizian (https://sketchfab.com/zizian)
-(https://sketchfab.com/3d-models/3d-model-supercar-gt-7900878b89b24523a4cafdb4eeb3b9c1), CC-BY-4.0. Source mesh kept,
-hidden interior faces and stacked duplicate faces removed, lamp cover glass removed, maps baked from the model onto one body
-atlas and two wheel atlases (tools/blender/vehicles/fleet/car02bake.py, car02paint.py). Badges kept.
+(https://sketchfab.com/3d-models/3d-model-supercar-gt-7900878b89b24523a4cafdb4eeb3b9c1), CC-BY-4.0. Textures unchanged.
 This work is based on "3d model Supercar GT" (https://sketchfab.com/3d-models/3d-model-supercar-gt-7900878b89b24523a4cafdb4eeb3b9c1) by zizian (https://sketchfab.com/zizian) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Zerouno" (zerouno) is based on "Italdesign Zerouno 2017 | www.vecarz.com" by vecarz (https://sketchfab.com/heynic)
-(https://sketchfab.com/3d-models/italdesign-zerouno-2017-wwwvecarzcom-0106bcb6d4554d4b9228d2a3aa1ec0ec), CC-BY-4.0. Source mesh kept,
-faces never seen from outside removed, maps baked from the model onto one body atlas and two wheel atlases
-(tools/blender/vehicles/fleet/zerounobake.py, zerounopaint.py). Badges and tricolore stripe kept.
+(https://sketchfab.com/3d-models/italdesign-zerouno-2017-wwwvecarzcom-0106bcb6d4554d4b9228d2a3aa1ec0ec), CC-BY-4.0. Textures unchanged.
 This work is based on "Italdesign Zerouno 2017 | www.vecarz.com" (https://sketchfab.com/3d-models/italdesign-zerouno-2017-wwwvecarzcom-0106bcb6d4554d4b9228d2a3aa1ec0ec) by vecarz (https://sketchfab.com/heynic) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Veneno" (veneno) is based on "lamborghini veneno" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/lamborghini-veneno-9cd645e26c4148ebabb2e760673f0900), CC-BY-4.0. Source mesh kept,
-headlight beam cards, lens flare sprites and brake glow cards removed, headlight internals baked into the lamp lenses, maps
-baked from the model onto one body atlas and two wheel atlases (tools/blender/vehicles/fleet/venenobake.py, venenopaint.py). Badges kept.
+(https://sketchfab.com/3d-models/lamborghini-veneno-9cd645e26c4148ebabb2e760673f0900), CC-BY-4.0. Light grey source paint darkened to graphite, light beam and glow cards removed.
 This work is based on "lamborghini veneno" (https://sketchfab.com/3d-models/lamborghini-veneno-9cd645e26c4148ebabb2e760673f0900) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Zonda R" (zonda) is based on "pagani zonda r decals version" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/pagani-zonda-r-decals-version-a9297be584814f4dafddb72c4c517207), CC-BY-4.0. Source mesh kept,
-headlight beam cards, light glow cards and tail lamp covers removed, unseen faces culled, maps baked from the model onto one
-body atlas and two wheel atlases (tools/blender/vehicles/fleet/zondabake.py, zondapaint.py). Source decal livery kept.
+(https://sketchfab.com/3d-models/pagani-zonda-r-decals-version-a9297be584814f4dafddb72c4c517207), CC-BY-4.0. Textures unchanged, source decal livery kept.
 This work is based on "pagani zonda r decals version" (https://sketchfab.com/3d-models/pagani-zonda-r-decals-version-a9297be584814f4dafddb72c4c517207) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "918 Spyder" (p918) is based on "Porsche 918 Spyder" by Car2022 (https://sketchfab.com/Car2022)
-(https://sketchfab.com/3d-models/porsche-918-spyder-23ad6f237d2c4c048e31fe6cc0ca418b), CC-BY-4.0. Source mesh kept, hidden faces
-culled, lamp internals baked into the lamp lenses, badge cards baked into the body, maps baked from the model onto one body atlas
-and two wheel atlases (tools/blender/vehicles/fleet/car09bake.py, car09paint.py). Source carbon kept. Badges kept.
+(https://sketchfab.com/3d-models/porsche-918-spyder-23ad6f237d2c4c048e31fe6cc0ca418b), CC-BY-4.0. Textures unchanged.
 This work is based on "Porsche 918 Spyder" (https://sketchfab.com/3d-models/porsche-918-spyder-23ad6f237d2c4c048e31fe6cc0ca418b) by Car2022 (https://sketchfab.com/Car2022) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Chiron" (chiron) is based on "bugatti chiron" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/bugatti-chiron-034696f82a6449af91a0e3538d16a08c), CC-BY-4.0. Source mesh kept without decimation,
-headlight beam and flare cards and rear glow cards removed, headlamp LEDs baked into the lamp lenses, licence plate blanked, two-tone
-blue and black paint restored, maps baked onto one body atlas and two wheel atlases (tools/blender/vehicles/fleet/chironbake.py, chironpaint.py).
+(https://sketchfab.com/3d-models/bugatti-chiron-034696f82a6449af91a0e3538d16a08c), CC-BY-4.0. Source paint tinted blue and black, plate artwork blanked.
 This work is based on "bugatti chiron" (https://sketchfab.com/3d-models/bugatti-chiron-034696f82a6449af91a0e3538d16a08c) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "CSL Hommage" (cslhommage) is based on "bmw 3.0 csl hommage concept" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/bmw-30-csl-hommage-concept-bd775e7cf7204147b351ada3a7b0b841), CC-BY-4.0. Source mesh kept,
-headlight beam and glow cards and stacked tail lamp layers removed, lamp internals baked into the headlight glass, paint tinted
-lime green from the source clear coat mask, plate artwork blanked, maps baked from the model onto one body atlas and two wheel
-atlases (tools/blender/vehicles/fleet/car16bake.py, car16paint.py). Badges kept.
+(https://sketchfab.com/3d-models/bmw-30-csl-hommage-concept-bd775e7cf7204147b351ada3a7b0b841), CC-BY-4.0. Source paint tinted lime green, plate artwork blanked.
 This work is based on "bmw 3.0 csl hommage concept" (https://sketchfab.com/3d-models/bmw-30-csl-hommage-concept-bd775e7cf7204147b351ada3a7b0b841) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "W1" (w1) is based on "Mclaren W1" by Ricy (https://sketchfab.com/ngon_3d)
-(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0. Source mesh kept, hidden faces
-removed, headlight internals baked into the headlight covers, maps baked from the model onto one body atlas and two wheel
-atlases (tools/blender/vehicles/fleet/w1bake.py, w1paint.py). Badges kept.
+(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0. Textures unchanged.
 This work is based on "Mclaren W1" (https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119) by Ricy (https://sketchfab.com/ngon_3d) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Venom F5" (venomf5) is based on "hennessey venom f5 roadster" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
-(https://sketchfab.com/3d-models/hennessey-venom-f5-roadster-d8c93b88444f491a8409bff9c52e6f32), CC-BY-4.0. Source mesh kept,
-hidden faces, stacked duplicate faces, lamp cover glass and headlight glow cards removed, source colours applied as tints, game
-logo plate blanked, maps baked from the model onto one body atlas and two wheel atlases (tools/blender/vehicles/fleet/car21bake.py,
-car21paint.py). Badges kept.
+(https://sketchfab.com/3d-models/hennessey-venom-f5-roadster-d8c93b88444f491a8409bff9c52e6f32), CC-BY-4.0. Source paint tinted blue and dark grey, plate artwork blanked.
 This work is based on "hennessey venom f5 roadster" (https://sketchfab.com/3d-models/hennessey-venom-f5-roadster-d8c93b88444f491a8409bff9c52e6f32) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
 "GSX-R750" (gsxr) is based on "suzuki gsx-r750" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)

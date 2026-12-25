@@ -549,6 +549,7 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     if (rel.len != source.len and ctx.platform != .android) return;
     if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
     if (ctx.platform == .android and std.mem.startsWith(u8, rel, "guns/") and std.mem.endsWith(u8, rel, ".near.glb")) return;
+    if (ctx.platform == .android and std.mem.eql(u8, rel, "characters/vmhands.normal.jpg")) return;
 
     if (ctx.platform == .desktop and std.mem.endsWith(u8, rel, ".short")) return;
 

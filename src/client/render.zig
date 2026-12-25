@@ -2331,6 +2331,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     mark(0);
 
+    if (r.phase == .main) vehicleart.stepBrakes(dt);
+
     const third = view.thirdPerson();
     const v = if (view.shoulder_distance > 0) thirdView(view) else view;
 
@@ -2605,6 +2607,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (r.phase != .shadow and r.environment.rain > 0) @import("rain.zig").draw(v.eye, g.time);
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
+
+    if (r.phase == .main) vehicleart.flushGlows(r);
 
     if (g.racing) startlights.gantry(r, &g.race, v.eye);
 
@@ -2948,5 +2952,6 @@ pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: Vi
     vehicleart.draw_slot = seat;
     vehicleart.drawOccupied(r, cars, g.vehicles[seat], g.accumulator / movement.dt, windowOpening(g, seat));
     vehicleart.flushShadows(r);
+    vehicleart.flushGlows(r);
     nitrofx.glow(r, cars, g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
 }

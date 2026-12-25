@@ -62,6 +62,7 @@ const HeroArt = struct {
     mobile_lods: [3]?Lod = @splat(null),
     mobile_distant: bool = false,
     desktop_bike_mid: ?Lod = null,
+    lamps: [2]?Lamp = @splat(null),
 
     fn bodyAt(a: *const HeroArt, level: u8) ?rl.Model {
         return switch (level) {
@@ -581,6 +582,7 @@ fn mergeParts(art: *HeroArt, dir: []const u8, hero: Hero) void {
     }
 
     art.body = mergeMaterials(art.body, &masks, slot, maps != null, &flat_used);
+    art.lamps = markedLamps(art.body);
     mesh.dropCpu(art.body);
 
     if (!flat_used) return;
@@ -878,6 +880,76 @@ fn positions(model: rl.Model, members: []const usize, grid: ?f32) rl.Mesh {
     out.vertices = null;
 
     return out;
+}
+
+const classic_kind = 0;
+const lamp_mark = 38;
+
+const Lamp = struct { at: Vec3, wide: f32, tall: f32 };
+
+fn markedLamps(model: rl.Model) [2]?Lamp {
+    var low: [2]Vec3 = @splat(.{ .x = 9, .y = 9, .z = 9 });
+    var high: [2]Vec3 = @splat(.{ .x = -9, .y = -9, .z = -9 });
+
+    for (model.meshes[0..@intCast(model.meshCount)]) |m| {
+        if (m.colors == null or m.vertices == null) continue;
+
+        for (0..@intCast(m.vertexCount)) |i| {
+            if (m.colors[i * 4 + 3] >= lamp_mark) continue;
+
+            const p = vec(m.vertices[i * 3], m.vertices[i * 3 + 1], m.vertices[i * 3 + 2]);
+
+            for ([_]f32{ 1, -1 }, 0..) |side, k| {
+                if (p.x * side < -0.02) continue;
+
+                low[k] = .{ .x = @min(low[k].x, p.x), .y = @min(low[k].y, p.y), .z = @min(low[k].z, p.z) };
+                high[k] = .{ .x = @max(high[k].x, p.x), .y = @max(high[k].y, p.y), .z = @max(high[k].z, p.z) };
+            }
+        }
+    }
+
+    var out: [2]?Lamp = @splat(null);
+
+    for (&out, low, high) |*lamp, a, b| {
+        if (b.x < a.x) continue;
+
+        const wide = @min((b.x - a.x) * 0.5, 0.26);
+
+        lamp.* = .{ .at = vec(if (a.x + b.x > 0) b.x - wide else a.x + wide, (a.y + b.y) * 0.5, a.z), .wide = wide, .tall = (b.y - a.y) * 0.5 };
+    }
+
+    return out;
+}
+
+const Slowing = struct { trail: f32 = 0, level: f32 = 0, turn: u32 = 0 };
+
+var slowing: [32]Slowing = @splat(.{});
+var turn: u32 = 0;
+var turn_time: f32 = 0;
+
+pub fn stepBrakes(dt: f32) void {
+    turn +%= 1;
+    turn_time = @min(dt, 0.05);
+}
+
+fn braking(v: vehicle.Vehicle) f32 {
+    const s = &slowing[draw_slot % slowing.len];
+
+    if (@abs(v.speed) < 0.2) return 0;
+    if (s.turn == turn) return s.level;
+
+    s.turn = turn;
+
+    const speed = @abs(v.speed);
+    const dt = turn_time;
+
+    s.trail += (speed - s.trail) * (1 - @exp(-dt / 0.12));
+
+    const wanted: f32 = if (v.occupied and s.trail - speed > 0.65) 1 else 0;
+
+    s.level += (wanted - s.level) * @min(1, dt * (if (wanted > s.level) @as(f32, 22) else 9));
+
+    return s.level;
 }
 
 const LampBounds = struct {
@@ -1706,11 +1778,14 @@ pub const Panes = struct {
             gfx.race_car_distant = pane.distant;
             gfx.car_look = finishes[pane.kind];
             gfx.car_lamps = 0;
+            gfx.car_brake = 0;
             gfx.car_flake = flakes[pane.kind];
+            gfx.car_classic = pane.kind == classic_kind;
             ha.windows.draw(r, pane.model, pane.pose, pane.opening);
         }
         gfx.race_vehicle = false;
         gfx.race_car_distant = false;
+        gfx.car_classic = false;
     }
 };
 
@@ -1731,8 +1806,11 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     defer gfx.race_vehicle = false;
 
     gfx.car_look = finishes[v.kind];
-    gfx.car_lamps = if (v.kind == 2 or v.kind == 10) 0 else 1;
+    gfx.car_lamps = 1;
+    gfx.car_brake = if (r.phase == .main) braking(raw) else 0;
     gfx.car_flake = flakes[v.kind];
+    gfx.car_classic = v.kind == classic_kind;
+    defer gfx.car_classic = false;
 
     if (v.smash.on() and !v.twoWheeled()) return smashed(r, ha, h, raw, alpha);
 
@@ -1815,6 +1893,8 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     }
 
     drawPart(r, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
+
+    if (r.phase == .main and v.occupied) lampGlow(r, ha, shell, tilt, h.scale);
 
     if (ha.glass) |g| {
         if (!shadow and far2 < 14 * 14) {
@@ -2294,7 +2374,7 @@ fn drawPart(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, maps: *cons
 
 pub fn warm(r: *gfx.Renderer, art: *const Art) void {
     warm_pending = false;
-    r.warmRacePaint();
+    r.warmRacePaint(art.models[classic_kind] != null);
 
     const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
 
@@ -2461,6 +2541,68 @@ fn underfoot(p: Vec3, reach: f32) Vec3 {
 
 pub var soft_on = true;
 pub var body_only = false;
+
+const Glow = struct { at: Vec3, wide: f32, tall: f32, side: Vec3, up: Vec3, strength: f32 };
+
+var glows: [64]Glow = undefined;
+var glow_count: usize = 0;
+
+fn lampGlow(r: *const gfx.Renderer, ha: *const HeroArt, pos: Vec3, basis: Basis, scale: f32) void {
+    for (ha.lamps) |found| {
+        const lamp = found orelse continue;
+        const p = at(pos, basis, lamp.at.scale(scale));
+        const toward = eye.sub(p);
+        const dist = @max(@sqrt(toward.dot(toward)), 0.1);
+        const facing = std.math.clamp(-basis.z.dot(toward) / dist * 1.6 - 0.1, 0, 1);
+        const strength = facing * (0.1 + 0.4 * gfx.car_brake + 0.3 * r.environment.night) * std.math.clamp((160 - dist) / 60, 0, 1);
+
+        if (strength < 0.02 or glow_count == glows.len) continue;
+
+        glows[glow_count] = .{
+            .at = p.add(toward.scale(0.12 / dist)),
+            .wide = lamp.wide * scale * 0.6 + 0.07 + 0.05 * gfx.car_brake,
+            .tall = @min(lamp.tall * scale, 0.07) + 0.07 + 0.04 * gfx.car_brake,
+            .side = basis.x,
+            .up = basis.y,
+            .strength = strength,
+        };
+        glow_count += 1;
+    }
+}
+
+pub fn flushGlows(r: *gfx.Renderer) void {
+    if (glow_count == 0) return;
+
+    r.blend(true);
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlSetBlendMode(rl.BLEND_ADDITIVE);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rlgl.rlSetTexture(softTexture().id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+
+    for (glows[0..glow_count]) |q| {
+        rlgl.rlColor4ub(255, 26, 14, @intFromFloat(255 * @min(q.strength, 1)));
+
+        for ([_][2]f32{ .{ -1, -1 }, .{ -1, 1 }, .{ 1, 1 }, .{ 1, -1 } }) |c| {
+            const p = q.at.add(q.side.scale(c[0] * q.wide)).add(q.up.scale(c[1] * q.tall));
+
+            rlgl.rlTexCoord2f(0.5 + (c[0] + 1) * 0.25, (c[1] + 1) * 0.5);
+            rlgl.rlVertex3f(p.x, p.y, p.z);
+        }
+    }
+
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlSetBlendMode(rl.BLEND_ALPHA);
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    r.blend(false);
+    gfx.draw_calls += 1;
+    gfx.draw_tris += glow_count * 2;
+    glow_count = 0;
+}
 
 pub fn flushShadows(r: *gfx.Renderer) void {
     if (!soft_on) soft_count = 0;

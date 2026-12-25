@@ -134,7 +134,7 @@ pub const Fx = struct {
         marks(fx, v, g, false);
         @import("parachute.zig").wall(v.eye, g.time);
 
-        courtfx.under(fx, v, g);
+        courtfx.under(r, fx, v, g);
         @import("pointshud.zig").ground(g, v.eye);
 
         var blast = fx;

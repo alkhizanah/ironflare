@@ -23,6 +23,7 @@ pub const net_drop = shuttle.net_drop;
 pub const short_line: f32 = 0.295;
 pub const long_line: f32 = 0.885;
 pub const single_line: f32 = 0.85;
+pub const line_half: f32 = 0.032;
 pub const goal = shuttle.goal;
 
 const serve_wait: f32 = 1.4;
@@ -135,7 +136,12 @@ const Plan = struct {
     pressed: bool = false,
 };
 
+pub const Tap = struct { x: f32 = 0, y: f32 = 0, push: f32 = 0, time: f32 = -99 };
+
 pub const State = struct {
+    tap: Tap = .{},
+    tap_due: ?f32 = null,
+    tap_push: f32 = 0,
     swings: [slots]Swing = @splat(.{}),
     plans: [2]Plan = @splat(.{}),
     flight: shuttle.Flight = .{},
@@ -505,7 +511,45 @@ pub fn matted(x: f32, z: f32) bool {
 
     const l = state.court.local(.{ .x = x, .y = state.court.at.y, .z = z });
 
-    return @abs(l[0]) < half_width + 1.05 and @abs(l[1]) < half_length + 1.05;
+    return nearLine(l[0], l[1], 0.13);
+}
+
+pub const Line = struct { a: [2]f32, b: [2]f32 };
+
+pub fn lines(out: *[12]Line) []Line {
+    const wide = half_width - line_half;
+    const far = half_length - line_half;
+    var n: usize = 0;
+
+    for ([_]f32{ -1, 1 }) |end| {
+        const own = [_]Line{
+            .{ .a = .{ end * wide, -far }, .b = .{ end * wide, far } },
+            .{ .a = .{ -wide, end * far }, .b = .{ wide, end * far } },
+            .{ .a = .{ -wide, end * far * short_line }, .b = .{ wide, end * far * short_line } },
+            .{ .a = .{ 0, end * far * short_line }, .b = .{ 0, end * far } },
+            .{ .a = .{ end * wide * single_line, -far }, .b = .{ end * wide * single_line, far } },
+            .{ .a = .{ -wide, end * far * long_line }, .b = .{ wide, end * far * long_line } },
+        };
+        const used: usize = if (duel) 4 else own.len;
+
+        @memcpy(out[n..][0..used], own[0..used]);
+        n += used;
+    }
+
+    return out[0..n];
+}
+
+pub fn nearLine(x: f32, z: f32, gap: f32) bool {
+    var all: [12]Line = undefined;
+
+    for (lines(&all)) |l| {
+        const lo = [2]f32{ @min(l.a[0], l.b[0]), @min(l.a[1], l.b[1]) };
+        const hi = [2]f32{ @max(l.a[0], l.b[0]), @max(l.a[1], l.b[1]) };
+
+        if (x > lo[0] - gap and x < hi[0] + gap and z > lo[1] - gap and z < hi[1] + gap) return true;
+    }
+
+    return false;
 }
 
 pub fn floorY(p: Vec3) f32 {
@@ -836,7 +880,16 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
     state.last_t = state.t;
     state.last_shot = state.shot;
     state.flight = flight;
+    state.tap_due = null;
     state.t = 0;
+
+    if (fails) {
+        const due = flight.timeAt(@max(0.05, net_far - 0.06)) orelse 0;
+
+        state.tap_due = due;
+        state.tap_push = std.math.clamp(flight.velocity(due * 0.9).flatLength() * 0.016, 0.1, 0.34) * -sign(side);
+    }
+
     state.shot = shot;
     state.hitter = side;
     state.held = false;
@@ -892,6 +945,7 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
     state.fell = at;
     state.best = @max(state.best, state.hits);
     g.score[state.winner] += 1;
+    state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
     g.explosions.spawn(.{ .pos = at.add(.{ .y = 0.15 }), .radius = blast, .life = 1.5, .total = 1.5 });
     g.brand(.{ .pos = at, .normal = math.up, .size = 1.9, .life = 6, .total = 6, .seed = g.rand(), .big = true });
     g.feelBlast(at, blast);
@@ -936,6 +990,13 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
     state.t = next;
     p.pos = state.flight.at(next);
     p.vel = state.flight.velocity(next);
+
+    if (state.tap_due) |due| if (next >= due) {
+        const l = state.court.local(p.pos);
+
+        state.tap = .{ .x = l[0], .y = p.pos.y - state.court.at.y, .push = state.tap_push, .time = g.time };
+        state.tap_due = null;
+    };
 
     if (next >= state.flight.lasts()) return point(g, p, state.flight.landing());
 
