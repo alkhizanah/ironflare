@@ -30,6 +30,7 @@ var crops: [extra.len]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 1, .heig
 
 pub fn load() void {
     jetpics.open();
+    garage.ready();
 
     for (extra, 0..) |name, i| {
         if (pictures[i] != null) continue;

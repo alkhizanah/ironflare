@@ -60,6 +60,7 @@ pub const target_count = air.crafts.len + car_count + samtruck.count + ships.cou
 
 const fall_trail = 32;
 const fall_pull: f32 = 13;
+const climb_drag: f32 = 0.9;
 const fall_most: f32 = 14;
 
 pub var on = false;
@@ -90,8 +91,10 @@ const Piece = struct {
     axis: Vec3 = .{ .x = 1 },
     spin: f32 = 0,
     age: f32 = 0,
+    down: f32 = 0,
 };
 
+const piece_rest: f32 = 9;
 const piece_trail = fall_trail + 6;
 const piece_most: f32 = 12;
 const chip_trail = 64;
@@ -107,6 +110,7 @@ const blast_lobes = 9;
 var blasts: [10]Blast = @splat(.{});
 var clear: gl.Id = 0;
 var falls: [6]Fall = @splat(.{});
+var broke: [air.crafts.len]u8 = @splat(0);
 var chips: [28]Chip = @splat(.{});
 var chip_next: usize = 0;
 var jolt: f32 = 0;
@@ -155,6 +159,7 @@ pub fn unload() void {
 pub fn park(g: *Game) void {
     shots = @splat(.{});
     falls = @splat(.{});
+    broke = @splat(0);
     pieces = @splat(.{});
     blasts = @splat(.{});
     chips = @splat(.{});
@@ -163,6 +168,7 @@ pub fn park(g: *Game) void {
     bombs.reset();
     jetarms.reset();
     missilecam.reset();
+    @import("downcam.zig").reset();
     samtruck.park(g);
     carguns.park(g);
     ships.clear();
@@ -586,6 +592,8 @@ pub fn launch(m: guided.Missile, amount: f32) bool {
 }
 
 pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
+    @import("battle.zig").fired(m.owner);
+
     for (&shots, 0..) |*s, i| {
         if (s.m.active) continue;
 
@@ -641,7 +649,15 @@ pub fn waterOn(from: Vec3, to: Vec3) ?Vec3 {
     return if (shared.terrain.waterSurface(at.x, at.z) != null) at else null;
 }
 
+pub fn forget(t: guided.Target) void {
+    for (&shots) |*s| {
+        if (s.m.active and guided.same(s.m.target, t)) s.m.target = .none;
+    }
+}
+
 pub fn targetPos(g: *const Game, t: guided.Target) ?Vec3 {
+    if (@import("battle.zig").warded(t)) return null;
+
     return switch (t) {
         .jet => |k| if (k < air.crafts.len and air.crafts[k].alive()) air.crafts[k].center() else null,
         .vehicle => |k| if (k >= truck_base) samtruck.middle(k - truck_base) else if (k < g.vehicles.len and g.vehicles[k].alive()) g.vehicles[k].center() else null,
@@ -959,8 +975,8 @@ fn burst(g: *Game, s: *Shot, at: Vec3) void {
 }
 
 fn shoveAround(g: *Game, at: Vec3) void {
-    for (&g.vehicles) |*v| {
-        if (!v.alive() or v.remote) continue;
+    for (&g.vehicles, 0..) |*v, i| {
+        if (!v.alive() or v.remote or @import("battle.zig").warded(.{ .vehicle = @intCast(i) })) continue;
 
         const off = v.center().sub(at);
         const f = shared.weapons.splashFalloff(off.length(), 7);
@@ -975,7 +991,7 @@ fn shoveAround(g: *Game, at: Vec3) void {
     }
 }
 
-fn floorOf(p: Vec3) f32 {
+pub fn floorOf(p: Vec3) f32 {
     return @max(shared.terrain.height(p.x, p.z), shared.terrain.waterSurface(p.x, p.z) orelse -1e9);
 }
 
@@ -1025,7 +1041,9 @@ fn strike(g: *Game, t: guided.Target, amount: f32, at: Vec3) void {
 pub fn hitJet(g: *Game, k: u8, amount: f32) void {
     const before = air.crafts[k];
 
+    midair = before.alive() and !before.grounded;
     air.damage(g, k, amount);
+    midair = false;
 
     if (!before.alive() or before.grounded or air.crafts[k].hp > 0) return;
 
@@ -1036,11 +1054,49 @@ pub fn hitJet(g: *Game, k: u8, amount: f32) void {
         f.lost = if (g.rand() < 0.5) 0 else 1;
         f.spin = if (f.lost == 0) 1 else -1;
         shed(g, before, f.lost);
+        broke[k] = @as(u8, 1) << @intCast(f.lost);
         air.crafts[k].pos = before.pos;
         air.crafts[k].prev = before.pos;
 
         return;
     }
+}
+
+var midair = false;
+
+pub fn crash(g: *Game, i: usize, at: Vec3) void {
+    const a = air.crafts[i];
+
+    broke[i] = 0;
+
+    if (midair) return fireball(g, at, a.vel.scale(0.1), 5);
+
+    if (a.grounded and a.speed < 12) return fireball(g, at.add(.{ .y = 1 }), .{ .y = 7 }, 7);
+
+    if (at.y - floorOf(at) > 9) return fireball(g, at, a.vel.scale(0.1), 8);
+
+    groundBlast(g, at, 7.5);
+
+    var flung = a;
+
+    flung.pos.y = floorOf(a.pos) + 2;
+    flung.vel = .{ .x = a.vel.x * 0.16, .y = 4, .z = a.vel.z * 0.16 };
+    flung.pitch = 0;
+    flung.roll = 0;
+
+    for ([_]u8{ 0, 1 }) |part| shed(g, flung, part);
+
+    broke[i] = 3;
+}
+
+pub fn wreckage(g: *Game, i: usize, dt: f32) void {
+    const a = air.crafts[i];
+
+    if (falling(i) != null or a.wreck <= 0 or g.rand() > dt * 16) return;
+
+    const at = a.center().add(a.forward().scale((g.rand() - 0.5) * a.spec().radius * 0.8));
+
+    if (at.y > floorOf(at) - 0.5) burn(g, at, math.clamp01(a.wreck / 9));
 }
 
 fn wingAt(kind: usize, part: u8) Vec3 {
@@ -1077,6 +1133,17 @@ fn tumble(g: *Game, dt: f32) void {
         if (!p.active) continue;
 
         p.age += dt;
+
+        if (p.down > 0) {
+            p.down += dt;
+
+            if (g.rand() < dt * 6) burn(g, p.center, 0.7 * math.clamp01(1 - p.down / piece_rest));
+
+            if (p.down > piece_rest) p.active = false;
+
+            continue;
+        }
+
         p.vel.y -= fall_pull * dt;
         p.vel = p.vel.scale(@exp(-dt * 0.35));
         p.center = p.center.add(p.vel.scale(dt));
@@ -1091,11 +1158,14 @@ fn tumble(g: *Game, dt: f32) void {
 
         if (p.center.y > soil and p.age < piece_most) continue;
 
-        p.active = false;
+        const wet = shared.terrain.waterSurface(p.center.x, p.center.z) != null;
+
+        p.active = !wet and p.age < piece_most;
 
         if (p.center.y > soil + 1) continue;
 
-        p.center.y = soil;
+        p.center.y = soil + 0.35;
+        p.down = 0.01;
         groundBlast(g, p.center, 2.6);
     }
 }
@@ -1105,17 +1175,16 @@ pub fn drawTorn(r: *gfx.Renderer, jet: usize, pos: Vec3, b: Basis) bool {
 
     if (!jetparts.ready(kind)) return false;
 
-    for (falls) |f| {
-        if (!f.active or f.jet != jet) continue;
+    if (broke[jet] == 0) return false;
 
-        for (0..jetparts.count) |k| {
-            if (k != f.lost) jetparts.draw(r, kind, k, pos, b, air.specs[kind].scale);
-        }
+    jetparts.burnt = falling(jet) == null;
+    defer jetparts.burnt = false;
 
-        return true;
+    for (0..jetparts.count) |k| {
+        if (broke[jet] & (@as(u8, 1) << @intCast(k)) == 0) jetparts.draw(r, kind, k, pos, b, air.specs[kind].scale);
     }
 
-    return false;
+    return true;
 }
 
 fn drop(g: *Game, dt: f32) void {
@@ -1132,7 +1201,7 @@ fn drop(g: *Game, dt: f32) void {
 
         f.age += dt;
         f.vel.y -= fall_pull * dt;
-        f.vel = f.vel.scale(@exp(-dt * 0.12));
+        f.vel = f.vel.scale(@exp(-dt * (if (f.vel.y > 0) climb_drag else 0.12)));
 
         const before = f.pos;
 

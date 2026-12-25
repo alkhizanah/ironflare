@@ -18,6 +18,7 @@ const Set = struct {
     ready: bool = false,
 };
 
+pub var burnt = false;
 var sets: [air.count]Set = @splat(.{});
 
 fn piece(x: f32, z: f32, span: f32, split: f32) usize {
@@ -141,5 +142,12 @@ pub fn draw(r: *gfx.Renderer, kind: usize, part: usize, at: Vec3, basis: Basis, 
     if (!s.ready or s.models[part].meshCount == 0) return;
 
     air.painted(s.models[part], true);
+
+    const paint = &s.models[part].materials[@intCast(s.first)].maps[0].color;
+    const was = paint.*;
+
+    if (burnt) paint.* = .{ .r = 52, .g = 47, .b = 44, .a = was.a };
+
     r.drawModelLit(s.models[part], mesh.transform(at, basis, scale));
+    paint.* = was;
 }

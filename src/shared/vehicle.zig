@@ -1600,7 +1600,7 @@ fn openWay(v: Vehicle, pieces: []const map.Piece, steer: f32) ?f32 {
 fn squeezeOut(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     if (fits(v.*, pieces)) return false;
 
-    for ([_]f32{ 0.2, 0.4, 0.6, 0.9, 1.2 }) |far| for (0..16) |k| {
+    for ([_]f32{ 0.2, 0.4, 0.6, 0.9, 1.2, 1.6, 2, 2.5, 3, 3.5 }) |far| for (0..16) |k| {
         const dir = math.flatDir(@as(f32, @floatFromInt(k)) * std.math.pi / 8.0);
         const to = v.pos.add(dir.scale(far));
 

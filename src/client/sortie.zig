@@ -1,6 +1,7 @@
 const std = @import("std");
 const shared = @import("shared");
 const air = @import("air.zig");
+const arms = @import("arms.zig");
 const battle = @import("battle.zig");
 const captains = @import("captains.zig");
 const crews = @import("crews.zig");
@@ -25,6 +26,7 @@ pub const Choice = struct { class: Class = .car, kind: u8 = 0 };
 const row_gap: f32 = 46;
 const lane: f32 = 12;
 const take_off: f32 = 390;
+const ship_room: f32 = 600;
 
 pub var choice: Choice = .{};
 
@@ -70,7 +72,7 @@ pub fn deploy(g: *Game) bool {
         .ship => {
             const i = shipFor(g) orelse return false;
 
-            putShip(i);
+            putShip(g, i, true);
             g.respawn();
             ships.board(g, i);
             g.yaw = ships.ships[i].yaw;
@@ -123,7 +125,7 @@ pub fn enlist(g: *Game, bot: u8) bool {
             for ([_]usize{ 2, 0, 3, 1 }) |i| {
                 if (i >= ships.count or !ships.ships[i].alive() or captains.manned(i) or ships.seat == i) continue;
 
-                putShip(i);
+                putShip(g, i, false);
                 captains.board(g, i, bot);
 
                 return true;
@@ -221,11 +223,47 @@ pub fn road(g: *Game, mine: bool, open: bool) ?shared.maps.battle.Spot {
 
         if (score <= most) continue;
 
-        most = score;
+        const risk = if (start) 0 else 170 * @as(f32, @floatFromInt(watchers(g, s.pos.add(.{ .y = 1.6 }), mine)));
+
+        if (score - risk <= most) continue;
+
+        most = score - risk;
         best = s;
     }
 
     return best;
+}
+
+const watch_far: f32 = 700;
+
+fn foePos(g: *const Game, slot: usize, mine: bool) ?Vec3 {
+    if (slot == you) return if (mine or g.dead > 0) null else g.player.pos;
+
+    const b = &g.bots.items[slot];
+
+    return if (b.alive()) b.body.pos else null;
+}
+
+fn watchers(g: *const Game, at: Vec3, mine: bool) usize {
+    var n: usize = 0;
+
+    for (0..you + 1) |k| {
+        const p = (foePos(g, k, mine) orelse continue).add(.{ .y = 2 });
+
+        if (p.distance(at) < watch_far and arms.sees(p, at)) n += 1;
+    }
+
+    return n;
+}
+
+fn nearestFoe(g: *const Game, at: Vec3, mine: bool) f32 {
+    var far: f32 = 1e9;
+
+    for (0..you + 1) |k| {
+        if (foePos(g, k, mine)) |p| far = @min(far, p.distance(at));
+    }
+
+    return far;
 }
 
 fn putCar(g: *Game, i: usize, mine: bool) bool {
@@ -256,23 +294,38 @@ fn putTruck(g: *Game, i: usize, mine: bool) void {
     samtruck.reset(i);
 }
 
-fn putShip(i: usize) void {
+fn putShip(g: *const Game, i: usize, mine: bool) void {
     ships.reset(i);
 
     const s = ships.ships[i];
     const out = s.pos.flatLength();
     const from = std.math.atan2(s.pos.x, s.pos.z);
 
-    for (0..22) |n| {
-        for ([_]f32{ 0, 0.12, -0.12, 0.24, -0.24, 0.4, -0.4 }) |turn| {
+    var best: ?shared.maps.battle.Spot = null;
+    var most: f32 = -1e9;
+    var found: usize = 0;
+
+    search: for (0..22) |n| {
+        for ([_]f32{ 0, 0.24, -0.24, 0.5, -0.5, 0.8, -0.8 }) |turn| {
             const dir = math.flatDir(from + turn);
             const at = dir.scale(out + 90 + 30 * @as(f32, @floatFromInt(n)));
 
             if (!clearSea(i, at, from + turn + std.math.pi)) continue;
 
-            return ships.stationAt(i, at, from + turn + std.math.pi);
+            const room = @min(ship_room, nearestFoe(g, at, mine)) - 8 * @as(f32, @floatFromInt(n));
+
+            if (room > most) {
+                most = room;
+                best = .{ .pos = at, .yaw = from + turn + std.math.pi };
+            }
+
+            found += 1;
+
+            if (found > 8 or room > ship_room - 1) break :search;
         }
     }
+
+    if (best) |b| ships.stationAt(i, b.pos, b.yaw);
 }
 
 fn clearSea(i: usize, at: Vec3, yaw: f32) bool {

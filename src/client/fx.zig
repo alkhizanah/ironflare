@@ -772,7 +772,8 @@ fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor
     const uy = v.up.scale(size * 0.5);
     const cut = @min((floor - at.y) / reach, 0.6);
     const low = at.add(uy.scale(cut));
-    const mid = at.add(uy.scale(@max(cut, 0)));
+    const full = @min(cut + 0.55, 0.95);
+    const mid = at.add(uy.scale(full));
     const top = at.add(uy);
     const a: u8 = @intFromFloat(std.math.clamp(alpha, 0, 1) * 255);
     const r: u8 = @intFromFloat(@min(255, col[0]));
@@ -782,9 +783,8 @@ fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor
     rlgl.rlSetTexture(fx.soft.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
 
-    if (cut < 0) band(low, mid, rx, cut, 0, .{ r, g, b, 0 }, .{ r, g, b, a });
-
-    band(mid, top, rx, @max(cut, 0), 1, .{ r, g, b, if (cut < 0) a else 0 }, .{ r, g, b, a });
+    band(low, mid, rx, cut, full, .{ r, g, b, 0 }, .{ r, g, b, a });
+    band(mid, top, rx, full, 1, .{ r, g, b, a }, .{ r, g, b, a });
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
 }

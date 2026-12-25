@@ -1336,48 +1336,46 @@ const battle_keys = [_]Key{
 };
 
 const jet_keys = [_]Key{
-    .{ .k = "W S", .a = "Speed" },   .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
-    .{ .k = "Ctrl", .a = "Down" },   .{ .k = "Shift", .a = "Boost" }, .{ .k = "LMB", .a = "Guns" },
-    .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },      .{ .k = "X", .a = "Flares" },
-    .{ .k = "F", .a = "Jump out" },  .{ .k = "Mouse", .a = "Look" },
+    .{ .k = "W S", .a = "Speed" },  .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
+    .{ .k = "Ctrl", .a = "Down" },  .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Jump out" },
+    .{ .k = "Mouse", .a = "Look" },
 };
 
 const jet_mouse_keys = jet_keys[0 .. jet_keys.len - 1].* ++ [_]Key{ .{ .k = "Mouse", .a = "Steer" }, .{ .k = "C", .a = "Look" } };
 
 const jet_pad = [_]Key{
-    .{ .k = "LS", .a = "Speed" },   .{ .k = "RS", .a = "Steer" },   .{ .k = "RT", .a = "Guns" },
-    .{ .k = "LT", .a = "Missile" }, .{ .k = "RB", .a = "Bomb" },    .{ .k = "A", .a = "Up" },
-    .{ .k = "X", .a = "Flares" },   .{ .k = "Y", .a = "Jump out" },
+    .{ .k = "LS", .a = "Speed" }, .{ .k = "RS", .a = "Steer" },
+    .{ .k = "A", .a = "Up" },     .{ .k = "Y", .a = "Jump out" },
 };
 
 const ship_keys = [_]Key{
-    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" },   .{ .k = "LMB", .a = "Guns" },
-    .{ .k = "RMB", .a = "Missile" }, .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Exit" },
+    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" },
+    .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Exit" },
 };
 
 const ship_pad = [_]Key{
-    .{ .k = "LS", .a = "Sail" },    .{ .k = "RS", .a = "Aim" },   .{ .k = "RT", .a = "Guns" },
-    .{ .k = "LT", .a = "Missile" }, .{ .k = "L3", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
+    .{ .k = "LS", .a = "Sail" },  .{ .k = "RS", .a = "Aim" },
+    .{ .k = "L3", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
 };
 
 const truck_keys = [_]Key{
-    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "LMB", .a = "Missile" }, .{ .k = "F", .a = "Exit" },
+    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "F", .a = "Exit" },
 };
 
 const truck_pad = [_]Key{
-    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "RT", .a = "Missile" }, .{ .k = "Y", .a = "Exit" },
+    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "Y", .a = "Exit" },
 };
 
 const armed_keys = [_]Key{
-    .{ .k = "W", .a = "Gas" },    .{ .k = "S", .a = "Brake" },     .{ .k = "Shift", .a = "Boost" },
-    .{ .k = "Space", .a = "Handbrake" },
-    .{ .k = "C", .a = "Camera" }, .{ .k = "R", .a = "Reset" },     .{ .k = "F", .a = "Exit" },
+    .{ .k = "W", .a = "Gas" },           .{ .k = "S", .a = "Brake" },  .{ .k = "Shift", .a = "Boost" },
+    .{ .k = "Space", .a = "Handbrake" }, .{ .k = "C", .a = "Camera" }, .{ .k = "R", .a = "Reset" },
+    .{ .k = "F", .a = "Exit" },
 };
 
 const armed_pad = [_]Key{
-    .{ .k = "RT", .a = "Gas" },    .{ .k = "LT", .a = "Brake" },     .{ .k = "B", .a = "Boost" },
-    .{ .k = "A", .a = "Handbrake" },
-    .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "Y", .a = "Exit" },
+    .{ .k = "RT", .a = "Gas" },      .{ .k = "LT", .a = "Brake" },  .{ .k = "B", .a = "Boost" },
+    .{ .k = "A", .a = "Handbrake" }, .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" },
+    .{ .k = "Y", .a = "Exit" },
 };
 
 const foot_keys = [_]Key{

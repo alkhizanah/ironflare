@@ -418,8 +418,10 @@ pub fn load() void {
     }
 }
 
+pub var bare = false;
+
 pub fn ready(kind: usize) bool {
-    return art[kind] != null;
+    return bare or art[kind] != null;
 }
 
 pub fn fetch(kind: usize) void {
@@ -861,7 +863,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
             a.wreck = @max(0, a.wreck - dt);
             a.respawn -= dt;
 
-            if (a.wreck > wreck_time - 2 and g.rand() < dt * 8) g.explosions.spawn(.{ .pos = a.center().add(.{ .x = (g.rand() - 0.5) * a.spec().radius, .y = g.rand() * 2, .z = (g.rand() - 0.5) * a.spec().radius }), .radius = 2 + g.rand() * 2, .life = 0.7, .total = 0.7, .fire = true });
+            if (a.wreck > wreck_time - 2 and arms_mod.falling(i) == null and g.rand() < dt * 8) g.explosions.spawn(.{ .pos = a.center().add(.{ .x = (g.rand() - 0.5) * a.spec().radius, .y = g.rand() * 2, .z = (g.rand() - 0.5) * a.spec().radius }), .radius = 2 + g.rand() * 2, .life = 0.7, .total = 0.7, .fire = true });
+
+            if (arms_mod.live()) arms_mod.wreckage(g, i, dt);
 
             if (a.respawn <= 0) if (battle.active() and i >= battle.parked()) {
                 a.active = false;
@@ -1281,6 +1285,7 @@ pub fn damage(g: *Game, i: usize, amount: f32) void {
     const a = &crafts[i];
 
     if (!a.alive() or a.remote) return;
+    if (amount < 1e5 and @import("battle.zig").warded(.{ .jet = @intCast(i) })) return;
 
     a.since_hurt = 0;
     crews.hit(.jet, i);
@@ -1304,7 +1309,10 @@ fn destroy(g: *Game, i: usize) void {
     g.explode(at, 7, 0, 18);
     g.explosions.spawn(.{ .pos = at, .radius = a.spec().radius * 0.8, .life = 2.2, .total = 2.2, .fire = true });
 
+    if (arms_mod.live()) arms_mod.crash(g, i, at);
+
     if (seat == i) {
+        @import("downcam.zig").mark(g, .{ .jet = @intCast(i) });
         haptics.play(.wreck, 1);
         exit(g);
         battle.wrecked(g, at);
@@ -1967,11 +1975,9 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void
 
         if (a.wreck > 0) b = orient(a.yaw, -0.15, 0.6);
 
-        if (arms_mod.falling(index)) |f| {
-            b = orient(f.yaw, f.pitch, f.roll);
+        if (arms_mod.falling(index)) |f| b = orient(f.yaw, f.pitch, f.roll);
 
-            if (arms_mod.drawTorn(r, index, pos, b)) continue;
-        }
+        if (a.wreck > 0 and arms_mod.drawTorn(r, index, pos, b)) continue;
 
         const at = mesh.transform(pos, b, a.spec().scale);
         const d2 = pos.sub(view_eye).dot(pos.sub(view_eye));
@@ -2078,12 +2084,14 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
     const a = current() orelse return;
     const s = a.spec();
-    const x = if (hud_touch.shown) w / 2 - 195 * u else 36 * u;
+    const armed = arms_mod.live();
+    const wide_card = hud_touch.shown and !armed;
+    const x = if (!hud_touch.shown) 36 * u else w / 2 - @as(f32, if (armed) 136 else 195) * u;
     const base = if (hud_touch.shown) @import("hud.zig").dockBase(w, h, u) - 112 * u else h - 150 * u;
     const kmh = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(a.speed * 3.6))}, 0) catch return;
     const size = 40 * u;
 
-    ui.card(x - 14 * u, base - 60 * u, @as(f32, if (hud_touch.shown) 418 else 300) * u, 114 * u, 1);
+    ui.card(x - 14 * u, base - 60 * u, @as(f32, if (wide_card) 418 else 300) * u, 114 * u, 1);
 
     ui.text(font, kmh, x, base - size, size, ui.white);
     ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(ui.white, 0.6));
@@ -2094,7 +2102,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, alt, x + 150 * u, base - 28 * u, 22 * u, ui.white);
     ui.text(font, s.name, x + 150 * u, base - 52 * u, 15 * u, ui.fade(ui.white, 0.6));
 
-    const bar_w = 220 * u;
+    const bar_w = @as(f32, if (armed) 272 else 220) * u;
 
     ui.bar(x, base + 22 * u, bar_w, 8 * u, math01(a.hp / s.hp), if (a.hp / s.hp < 0.3) ui.red else ui.rgba(255, 196, 90, 255));
 
@@ -2115,7 +2123,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         ui.text(font, warn, (w - ui.width(font, warn, ws)) / 2, h * 0.24, ws, ui.rgba(255, 196, 90, 255));
     }
 
-    if (arms_mod.live()) return jetarms.hud(g, font, cam, x, base, u);
+    if (armed) return jetarms.hud(g, font, cam, x, base, u);
 
     var wbuf: [64]u8 = undefined;
     const arms = std.fmt.bufPrintSentinel(&wbuf, "GUN   MSL {d}", .{a.missiles}, 0) catch return;

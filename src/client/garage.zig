@@ -103,6 +103,13 @@ pub fn allow(n: u8) void {
     budget = n;
 }
 
+pub fn ready() void {
+    for (0..thumbs.len) |i| {
+        budget = 1;
+        _ = thumb(i);
+    }
+}
+
 pub fn thumb(kind: usize) ?rl.Texture2D {
     if (thumbs[kind]) |t| return t;
 

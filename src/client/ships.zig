@@ -45,7 +45,7 @@ const parts = std.enums.values(Part).len;
 
 const Shell = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, by: u8 = 0, owner: u8 = game_mod.you };
 const Ripple = struct { at: Vec3 = .{}, way: Vec3 = .{}, born: f32 = -99, strength: f32 = 0, along: f32 = 0 };
-const Wake = struct { points: [wake_count]Ripple = @splat(.{}), next: usize = 0, spray: f32 = 0, slam: f32 = 0 };
+const Wake = struct { points: [wake_count]Ripple = @splat(.{}), next: usize = 0, spray: f32 = 0, slam: f32 = 0, run: f32 = 0 };
 
 const fires = [_]f32{ 0.03, -0.2 };
 const finish = [kinds][2]f32{ .{ 0.55, 0 }, .{ 0.74, 0.55 } };
@@ -55,8 +55,11 @@ const plates = [kinds]f32{ 3.4, 1.25 };
 const glass_line = [kinds]f32{ 1.5, 4.5 };
 const shade_reach: f32 = 420;
 const chop_side = 128;
-const wake_count = 56;
-const wake_life: f32 = 11;
+const wake_count = 72;
+const wake_life: f32 = 15;
+const spray_reach: f32 = 700;
+const follow_after: f32 = 1.1;
+const follow_rate: f32 = 2.4;
 const foam_reach: f32 = 1500;
 const shell_speed: f32 = 380;
 const shell_pull: f32 = 9.8;
@@ -91,6 +94,10 @@ var was_aim = false;
 var cam_offset: Vec3 = .{};
 var cam_focus: Vec3 = .{};
 var cam_ready = false;
+var cam_yaw: f32 = 0;
+var hull_yaw: f32 = 0;
+var free_look: f32 = 0;
+var owed: f32 = 0;
 var sight_wait: f32 = 0;
 var seen: ?guided.Target = null;
 var note: [:0]const u8 = "";
@@ -473,7 +480,7 @@ fn leaned(s: rules.Ship, yaw: f32) Basis {
 }
 
 fn heave(s: rules.Ship) f32 {
-    return s.rise * (if (s.rise < 0 and !s.spec().big) @as(f32, 0.2) else 0.55);
+    return s.rise * (if (s.rise < 0 and !s.spec().big) @as(f32, 0.2) else 0.6);
 }
 
 fn lifted(s: rules.Ship) f32 {
@@ -481,7 +488,7 @@ fn lifted(s: rules.Ship) f32 {
 
     if (sp.big or !s.alive()) return 0;
 
-    return (@max(0, s.trim) * sp.length * 0.3 + @abs(s.heel) * sp.beam * 0.34) * math.clamp01(@abs(s.ahead) / sp.top * 2.5);
+    return @min(0.8, @max(0, s.trim) * sp.length * 0.3 + @abs(s.heel) * sp.beam * 0.34) * math.clamp01(@abs(s.ahead) / sp.top * 2.5);
 }
 
 fn eased(s: rules.Ship, alpha: f32) rules.Ship {
@@ -545,6 +552,27 @@ pub fn board(g: *Game, i: usize) void {
     was_aim = true;
     g.yaw = ships[i].yaw;
     g.pitch = -0.02;
+    cam_yaw = g.yaw;
+    hull_yaw = g.yaw;
+    free_look = 0;
+    owed = 0;
+}
+
+fn follow(g: *Game, s: rules.Ship, busy: bool, dt: f32) void {
+    const now = s.prev_yaw + rules.wrap(s.yaw - s.prev_yaw) * math.clamp01(g.accumulator / movement.dt);
+    const turned = rules.wrap(now - hull_yaw);
+
+    free_look = if (busy or @abs(rules.wrap(g.yaw - cam_yaw)) > 0.0004) 0 else free_look + dt;
+    hull_yaw = now;
+
+    if (free_look == 0) owed = 0 else if (@abs(turned) < 0.3) owed += turned * math.clamp01((free_look - follow_after) * 2);
+
+    const paid = owed * (1 - @exp(-dt * follow_rate));
+
+    owed -= paid;
+    g.yaw += paid;
+
+    cam_yaw = g.yaw;
 }
 
 pub fn stationAt(i: usize, at: Vec3, yaw: f32) void {
@@ -731,6 +759,8 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     const i = seat orelse return used;
     const s = &ships[i];
 
+    follow(g, s.*, c.fire_down or c.aim, dt);
+
     const eye = view(g).?;
     const target = eye.eye.add(eye.forward.scale(reachOf(eye)));
 
@@ -848,6 +878,8 @@ fn shoot(g: *Game, i: usize, k: usize) void {
     const dir = a.barrel.z;
     const mine = seat == i;
 
+    @import("battle.zig").fired(captains.slotOf(i));
+
     if (mine) {
         g.shots +%= 1;
         haptics.play(if (sp.big) .rocket else .aircraft_gun, 0.8);
@@ -910,7 +942,7 @@ fn fly(g: *Game, dt: f32) void {
         if (driving.hitVehicle(g, before, dir, t orelse len)) |h| t = h.t;
         if (air.hitCraft(before, dir, t orelse len, null)) |h| {
             t = h.t;
-            air.damage(g, h.index, shell_damage);
+            arms.hitJet(g, @intCast(h.index), shell_damage);
             if (q.owner == game_mod.you) g.hit_marker = 0.15;
         }
 
@@ -1039,6 +1071,7 @@ pub fn damage(g: *Game, i: usize, raw: f32, from: Vec3) void {
     const amount = if (s.spec().big and raw < small_hit) raw * armour else raw;
 
     if (!s.alive()) return;
+    if (raw < 1e5 and @import("battle.zig").warded(.{ .ship = @intCast(i) })) return;
 
     if (seat == i) {
         const to = from.sub(s.pos);
@@ -1067,6 +1100,7 @@ pub fn damage(g: *Game, i: usize, raw: f32, from: Vec3) void {
     if (s.spec().big) for ([_]f32{ -0.3, 0.27 }) |k| arms.fireball(g, mid.add(s.forward().scale(wide * k)), .{ .y = 5 }, 8);
 
     if (seat == i) {
+        @import("downcam.zig").mark(g, .{ .ship = @intCast(i) });
         haptics.play(.wreck, 1);
         exit(g);
 
@@ -1146,9 +1180,9 @@ pub fn view(g: *const Game) ?View {
     const dir = math.lookDir(g.yaw, pitch);
     const right = dir.cross(math.up).normalize();
     const muzzle = gunNow(s, 0).root;
-    const target = pos.add(.{ .y = 1.6 + sp.length * 0.15 + (if (sp.big) @as(f32, 6) else 1.4) * math.clamp01(pitch) });
-    const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.17 + 0.035 * quick, -0.62, 0.05)).neg();
-    const far = if (sp.big) 9 + sp.length * 0.76 - 3 * quick else (7 + sp.length * 0.6) * (1 + 0.06 * quick);
+    const target = pos.add(.{ .y = (if (sp.big) @as(f32, 14.5) else 4.3) + (if (sp.big) @as(f32, 6) else 1.4) * math.clamp01(pitch) });
+    const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.19 + 0.03 * quick, -0.62, 0.05)).neg();
+    const far = (if (sp.big) @as(f32, 68) else 16.5) * (1 + 0.14 * quick + 0.06 * s.surge);
     const wall = if (movement.raycast(world.pieces, target, back, far)) |hit| hit.t else far;
     var eye = target.add(back.scale(@max(sp.length * 0.3, wall - 1.5)));
 
@@ -1157,7 +1191,7 @@ pub fn view(g: *const Game) ?View {
     eye.y = @max(eye.y, level + 1.1);
     cam_focus = target;
 
-    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle, .shoulder_fov = (if (sp.big) @as(f32, 5) else 10) * quick * quick + 5 * s.surge };
+    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle, .shoulder_fov = (if (sp.big) @as(f32, 6) else 12) * quick * quick + 7 * s.surge };
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -1253,7 +1287,8 @@ fn trail(g: *Game, i: usize, dt: f32) void {
     if (s.slam > w.slam + 0.15) burst(g, s.*, level);
 
     w.slam = s.slam;
-    w.spray += dt * quick / sp.top * (if (assets.mobile) @as(f32, 44) else if (sp.big) @as(f32, 150) else 110);
+    w.run = @mod(w.run + s.ahead * dt, 4096);
+    w.spray += dt * quick / sp.top * (if (g.player.pos.distance(s.pos) > spray_reach) @as(f32, 0) else if (assets.mobile) @as(f32, 48) else if (sp.big) @as(f32, 320) else 230) * (1 + 0.5 * s.surge);
 
     while (w.spray > 1) : (w.spray -= 1) {
         const hand: f32 = if (g.rand() < 0.5) 1 else -1;
@@ -1262,20 +1297,31 @@ fn trail(g: *Game, i: usize, dt: f32) void {
         const fore = g.rand() * g.rand();
         const big = 0.55 + sp.beam * (if (sp.big) @as(f32, 0.17) else 0.1);
 
-        if (g.rand() < 0.28 * lift) {
-            const size = big * (0.35 + 0.45 * g.rand());
+        if (g.rand() < 0.3 * lift) {
             const tail = vec(s.pos.x, level + 0.15, s.pos.z).sub(f.scale(sp.length * 0.49)).add(s.across().scale(hand * sp.beam * 0.36 * g.rand()));
+            const up = (2 + (if (sp.big) @as(f32, 3) else 4.5) * g.rand()) * lift;
 
-            fx.puff(.{ .at = tail, .vel = s.vel().scale(0.45).add(s.across().scale(hand * g.rand() * 1.6)).add(.{ .y = (2.2 + 2.6 * g.rand()) * lift }), .drag = 0.9, .lift = -6, .life = 0.4 + 0.35 * g.rand(), .from = size * 0.35, .to = size, .tint = white(1), .late = white(0.95), .alpha = 0.26 * lift, .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
+            spatter(g, tail, s.vel().scale(0.5).add(s.across().scale(hand * g.rand() * 2.2)).add(.{ .y = up }), big * 0.85, lift);
 
             continue;
         }
 
-        const to = (0.45 + 0.4 * g.rand()) * big;
-        const at = vec(s.pos.x, level + to * 0.75, s.pos.z).add(f.scale(sp.length * (0.475 - 0.24 * fore))).add(s.across().scale(hand * sp.beam * (0.08 + 0.42 * @min(1, @sqrt(fore * 1.3)))));
+        const at = vec(s.pos.x, level + 0.12, s.pos.z).add(f.scale(sp.length * (0.475 - 0.24 * fore))).add(s.across().scale(hand * sp.beam * (0.08 + 0.42 * @min(1, @sqrt(fore * 1.3)))));
+        const out = (2.6 + 5.4 * g.rand()) * (if (sp.big) @as(f32, 1.35) else 1) * lift;
+        const up = (1.6 + (if (sp.big) @as(f32, 6) else 3.6) * g.rand() * (1 - 0.6 * fore)) * lift;
 
-        fx.puff(.{ .at = at, .vel = s.vel().scale(0.62).add(s.across().scale(hand * (2.4 + 3 * g.rand()) * lift)).add(.{ .y = (1.2 + 2.2 * g.rand()) * lift }), .drag = 0.8, .lift = -5, .life = 0.35 + 0.3 * g.rand(), .from = to * 0.35, .to = to, .tint = white(1), .late = white(0.95), .alpha = 0.5 * lift, .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
+        spatter(g, at, s.vel().scale(0.8).add(s.across().scale(hand * out)).add(.{ .y = up }), big, lift);
     }
+}
+
+fn spatter(g: *Game, at: Vec3, vel: Vec3, size: f32, strength: f32) void {
+    const life = 0.4 + 0.5 * g.rand();
+
+    if (g.rand() < 0.4) return fx.puff(.{ .at = at, .vel = vel, .drag = 0.7, .lift = -9.8, .life = life, .from = size * 0.03, .to = size * (0.035 + 0.03 * g.rand()), .tint = white(1), .late = white(0.85), .alpha = @min(1, 0.95 * strength), .shade = 0, .cell = .streak, .axial = 0.006 });
+
+    const to = size * (0.2 + 0.32 * g.rand());
+
+    fx.puff(.{ .at = at.add(.{ .y = to * 0.3 }), .vel = vel, .drag = 0.5, .lift = -9, .life = life * 0.75, .from = to * 0.3, .to = to, .tint = white(1), .late = white(0.95), .alpha = @min(1, 0.8 * strength), .shade = 0.04, .cell = if (g.rand() < 0.5) .puff_b else .puff_c, .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
 }
 
 fn burst(g: *Game, s: rules.Ship, level: f32) void {
@@ -1284,13 +1330,13 @@ fn burst(g: *Game, s: rules.Ship, level: f32) void {
     const quick = math.clamp01(@abs(s.ahead) / sp.top);
     const size = 0.7 + sp.beam * 0.16;
 
-    for (0..if (assets.mobile) 14 else 26) |n| {
+    for (0..if (assets.mobile) 18 else 54) |n| {
         const hand: f32 = if (n % 2 == 0) 1 else -1;
         const fore = g.rand();
         const at = vec(s.pos.x, level + 0.2, s.pos.z).add(f.scale(sp.length * (0.46 - 0.2 * fore))).add(s.across().scale(hand * sp.beam * (0.16 + 0.34 * fore)));
         const out = s.across().scale(hand * (3 + 4 * g.rand() + sp.beam * 0.25));
 
-        fx.puff(.{ .at = at, .vel = s.vel().scale(0.55).add(out).add(.{ .y = (2.6 + 3.4 * g.rand()) * (0.6 + s.slam * 0.6) + sp.beam * 0.12 }), .drag = 0.9, .lift = -7, .life = 0.55 + 0.45 * g.rand(), .from = size * 0.3, .to = size * (0.8 + 0.6 * g.rand()), .tint = white(1), .late = white(0.95), .alpha = 0.55 * (0.4 + 0.6 * quick), .shade = 0.35, .cell = .puff_b, .turn = g.rand() * 6 });
+        spatter(g, at, s.vel().scale(0.6).add(out).add(.{ .y = (2.6 + 4.4 * g.rand()) * (0.6 + s.slam * 0.6) + sp.beam * 0.16 }), size * 1.25, 0.5 + 0.7 * quick);
     }
 }
 
@@ -1383,11 +1429,11 @@ pub fn surface(eye: Vec3) void {
                 const q = @as(f32, @floatFromInt(n)) / 7;
                 const z = 0.47 - 0.89 * q;
                 const wide = beam * 0.5 * @min(1, @sqrt(q * 2.6));
-                const reach = beam * (0.06 + (0.1 + 0.3 * q) * strong);
+                const reach = beam * (0.08 + (0.14 + 0.38 * q) * strong);
                 const at = vec(s.pos.x, level, s.pos.z).add(f.scale(z * sp.length)).add(r.scale(hand * (wide + reach * 0.45)));
-                var now = edge(at, r.scale(hand), reach, (s.clock * s.ahead * 0.35 - z * sp.length) * scale * 1.6, 0.98 * strong * near_by * @min(1, q * 9) * math.clamp01((1 - q) * 2.6), eye);
+                var now = edge(at, r.scale(hand), reach, (w.run * 0.35 - z * sp.length) * scale * 1.6, 0.98 * strong * near_by * @min(1, q * 9) * math.clamp01((1 - q) * 2.6), eye);
 
-                now.right.y += power * beam * 0.2 * @exp(-q * 4);
+                now.right.y += power * beam * 0.26 * @exp(-q * 4);
 
                 if (old) |a| foam.strip(a, now);
 
@@ -1400,13 +1446,29 @@ pub fn surface(eye: Vec3) void {
 
             for (0..9) |n| {
                 const q = @as(f32, @floatFromInt(n)) / 8;
+                const z = 0.45 - 0.62 * q;
+                const wide = beam * 0.5 * @min(1, @sqrt(q * 2.6 + 0.02));
+                const arch = @sin(@min(1, q * 1.25) * std.math.pi) * power * (1 + 0.35 * s.surge);
+                const foot = vec(s.pos.x, level + 0.03, s.pos.z).add(f.scale(z * sp.length)).add(r.scale(hand * wide));
+                const lip = foot.add(r.scale(hand * beam * (0.1 + 0.42 * q + 0.16 * arch))).add(.{ .y = beam * (if (sp.big) @as(f32, 0.34) else 0.27) * arch });
+                const now: foam.Side = .{ .left = foot, .right = lip, .along = (w.run * 0.8 - z * sp.length) * scale * 1.8, .alpha = 0.9 * arch * near_by };
+
+                if (old) |a| foam.strip(a, now);
+
+                old = now;
+            }
+
+            old = null;
+
+            for (0..9) |n| {
+                const q = @as(f32, @floatFromInt(n)) / 8;
                 const z = 0.475 - 0.7 * q;
                 const out = beam * (0.5 * @min(1, @sqrt(q * 2.9)) + 0.05 + 0.95 * q * q);
-                const half = beam * (0.07 + 0.2 * q);
+                const half = beam * (0.1 + 0.26 * q);
                 const at = vec(s.pos.x, level, s.pos.z).add(f.scale(z * sp.length)).add(r.scale(hand * (out + half * 0.5)));
-                var now = edge(at, r.scale(hand), half, (s.clock * s.ahead * 0.5 - z * sp.length) * scale * 1.3, 0.95 * power * near_by * @min(1, q * 10 + 0.35) * (1 - q), eye);
+                var now = edge(at, r.scale(hand), half, (w.run * 0.5 - z * sp.length) * scale * 1.3, 0.95 * power * near_by * @min(1, q * 10 + 0.35) * (1 - q), eye);
 
-                now.right.y += power * beam * 0.1 * @exp(-q * 4);
+                now.right.y += power * beam * 0.16 * @exp(-q * 4);
 
                 if (old) |a| foam.strip(a, now);
 
@@ -1458,18 +1520,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, sp.name, x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(s.hp / sp.hp), if (s.hp < sp.hp * 0.3) ui.red else amber);
 
-    ui.bar(x + 84 * u, base + 24 * u, 200 * u, 4 * u, s.fuel, if (s.surging) ui.white else ui.blue);
-
-    const full = sp.missiles;
-    const left = s.missiles;
-    const part = s.missile_load / rules.missile_reload;
-    const each = 204 * u / @as(f32, @floatFromInt(full));
-
-    for (0..full) |k| {
-        const fill: f32 = if (k < left) 1 else if (k == left) part else 0;
-
-        ui.bar(x + 84 * u + @as(f32, @floatFromInt(k)) * each, base + 10 * u, each - 4 * u, 7 * u, fill, if (k < left) ui.white else ui.fade(ui.white, 0.45));
-    }
+    ui.bar(x + 84 * u, base + 10 * u, 200 * u, 6 * u, s.fuel, if (s.surging) ui.white else ui.blue);
 
     rl.DrawCircleLinesV(mid, 30 * u, ui.fade(ui.white, 0.85));
     rl.DrawCircleV(mid, 2.2 * u, ui.fade(ui.white, 0.85));

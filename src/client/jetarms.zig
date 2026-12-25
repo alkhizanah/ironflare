@@ -260,6 +260,8 @@ fn cannon(g: *Game, i: usize) void {
 }
 
 pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
+    @import("battle.zig").fired(arms.by);
+
     var t = far;
     var wall = false;
 
@@ -308,7 +310,7 @@ pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
     if (armed) |h| {
         arms.shot(g, h, 40, from);
     } else if (jet) |h| {
-        air.damage(g, h.index, 30);
+        arms.hitJet(g, @intCast(h.index), 30);
 
         if (arms.by == game_mod.you) g.hit_marker = 0.12;
     } else if (car) |h| {
@@ -402,22 +404,11 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
     const i = air.seat orelse return;
     const a = air.crafts[i];
     const amber = ui.rgba(255, 196, 90, 255);
-    const stock = [_]struct { name: [:0]const u8, left: u8, most: u8 }{
-        .{ .name = "Missiles", .left = a.missiles, .most = a.spec().missiles },
-        .{ .name = "Bombs", .left = bombs.racks[i].left, .most = shared.bombs.carried },
-        .{ .name = "Flares", .left = flares_left, .most = flare_loads },
-    };
-    const wide = 150 * u;
-    const left = if (touch.shown) x + 240 * u else w - 36 * u - wide;
-    const top = if (touch.shown) base - 48 * u else h - 146 * u;
-
-    if (!touch.shown) ui.card(left - 14 * u, top - 10 * u, wide + 28 * u, 124 * u, 1);
 
     const low = fuel[i] < 0.2;
-    const last = top + 28 * stock.len * u;
 
-    ui.text(font, "Fuel", left, last, 15 * u, if (low) ui.red else ui.fade(ui.white, 0.85));
-    ui.bar(left + 72 * u, last + 4 * u, wide - 76 * u, 8 * u, fuel[i], if (low) ui.red else amber);
+    ui.text(font, "FUEL", x + 150 * u, base + 3 * u, 12 * u, if (low) ui.red else ui.fade(ui.white, 0.6));
+    ui.bar(x + 184 * u, base + 5 * u, 88 * u, 6 * u, fuel[i], if (low) ui.red else amber);
 
     if (low) {
         const line: [:0]const u8 = if (fuel[i] <= 0) "Out of fuel, glide down" else "Low fuel, land at the airfield";
@@ -434,17 +425,6 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
 
         ui.card((w - long) / 2 - 18 * u, h * 0.19 - 11 * u, long + 36 * u, 48 * u, 1);
         ui.text(font, line, (w - long) / 2, h * 0.19, 26 * u, ui.white);
-    }
-
-    for (stock, 0..) |s, k| {
-        const y = top + @as(f32, @floatFromInt(k)) * 28 * u;
-
-        ui.text(font, s.name, left, y, 15 * u, ui.fade(ui.white, if (s.left > 0) 0.85 else 0.4));
-
-        const room = wide - 72 * u;
-        const each = @min(16 * u, room / @as(f32, @floatFromInt(@max(1, s.most))));
-
-        for (0..s.most) |n| ui.bar(left + 72 * u + @as(f32, @floatFromInt(n)) * each, y + 4 * u, each - 4 * u, 8 * u, if (n < s.left) 1 else 0, ui.white);
     }
 
     bombs.marker(g, cam, u);

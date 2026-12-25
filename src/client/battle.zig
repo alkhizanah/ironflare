@@ -4,6 +4,9 @@ const shared = @import("shared");
 const game_mod = @import("game.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const captains = @import("captains.zig");
+const downcam = @import("downcam.zig");
+const guided = shared.guided;
 const sortie = @import("sortie.zig");
 const battleplay = @import("battleplay.zig");
 const driving = @import("driving.zig");
@@ -37,6 +40,7 @@ const back_time: f32 = 4;
 const pick_time: f32 = 1.4;
 const wait_most: f32 = 15;
 const count_time: f32 = 3;
+pub var guard_time: f32 = 3;
 const solo_goal: u16 = 15;
 const team_goal: u16 = 40;
 const round_time: f32 = 600;
@@ -116,6 +120,7 @@ pub const State = struct {
     watch_pitch: f32 = 0,
     left: bool = false,
     kills: [rules.fighters]u16 = @splat(0),
+    guard: [rules.fighters]f32 = @splat(0),
     deaths: [rules.fighters]u16 = @splat(0),
     picking: bool = false,
     go: bool = false,
@@ -241,6 +246,8 @@ pub fn wrecked(g: *Game, from: Vec3) void {
     if (!playing(g)) return;
 
     const by = @import("arms.zig").by;
+
+    fired(you);
 
     if (by != you and by != rules.nobody) g.hit_by = by;
 
@@ -557,6 +564,30 @@ pub fn soak(slot: usize, amount: f32) f32 {
     return rules.soak(&state.souls[slot].armour, amount);
 }
 
+pub fn protect(slot: usize) void {
+    if (!active() or slot >= rules.fighters) return;
+
+    state.guard[slot] = guard_time;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+
+        if (captains.pilotOf(t) == @as(u8, @intCast(slot))) arms.forget(t);
+    }
+}
+
+pub fn protected(slot: usize) bool {
+    return active() and slot < rules.fighters and state.guard[slot] > 0;
+}
+
+pub fn warded(t: guided.Target) bool {
+    return if (captains.pilotOf(t)) |slot| protected(slot) else false;
+}
+
+pub fn fired(slot: usize) void {
+    if (slot < rules.fighters) state.guard[slot] = 0;
+}
+
 pub fn struck(by: u8) void {
     state.taken_by = by;
     state.hit_by = by;
@@ -619,7 +650,11 @@ fn enlist(g: *Game, i: usize) bool {
     b.* = .{ .active = true, .weapon = weapon, .mag = weapons.specs[weapon].mag, .hp = rules.max_health, .max_hp = rules.max_health, .fire_cd = 1 + g.rand(), .anim = g.rand() * 3, .kills = kills, .deaths = deaths };
     b.body = movement.Player.spawn(g.player.pos);
 
-    if (sortie.enlist(g, @intCast(i))) return true;
+    if (sortie.enlist(g, @intCast(i))) {
+        protect(i);
+
+        return true;
+    }
 
     b.active = false;
 
@@ -637,6 +672,12 @@ pub fn tick(g: *Game, dt: f32) void {
 
     if (!holding() and state.ended == 0) state.clock = @max(0, state.clock - dt);
 
+    if (!holding()) for (&state.guard) |*left| {
+        left.* = @max(0, left.* - dt);
+    };
+
+    battleplay.fell(g, dt);
+    downcam.step(dt);
     scorch(g, dt);
     reckon(g);
     aim(dt);
@@ -664,14 +705,15 @@ pub fn tick(g: *Game, dt: f32) void {
     if (s.stage == .out) {
         state.back += dt;
 
-        if (state.back > pick_time and !state.picking and state.ended == 0) state.picking = true;
-        if (auto or state.back > wait_most) state.go = true;
+        if (state.back > pick_time and !downcam.busy() and !state.picking and state.ended == 0) state.picking = true;
+        if ((auto and !downcam.busy()) or state.back > wait_most) state.go = true;
     }
 
     if (state.picking or state.go) if (state.go and wait() <= 0 and state.ended == 0 and sortie.deploy(g)) {
         state.picking = false;
         state.go = false;
         me().* = .{ .stage = .ground };
+        protect(you);
 
         if (state.first) state.lead_in = count_time;
 

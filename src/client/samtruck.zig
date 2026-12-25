@@ -417,6 +417,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
     const t = &trucks[i];
 
     if (!t.alive()) return;
+    if (amount < 1e5 and @import("battle.zig").warded(arms.truckTarget(i))) return;
 
     t.hp -= amount;
     crews.hit(.truck, i);
@@ -434,6 +435,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
     t.speed = 0;
 
     if (seat == i) {
+        @import("downcam.zig").mark(g, arms.truckTarget(i));
         haptics.play(.wreck, 1);
         exit(g);
         @import("battle.zig").wrecked(g, from);
@@ -664,14 +666,6 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, "KM/H", x, base + 6 * u, 13 * u, ui.fade(ui.white, 0.6));
     ui.text(font, rules.name, x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(t.hp / rules.max_hp), if (t.hp < rules.max_hp * 0.3) ui.red else amber);
-
-    for (0..rules.max_rounds) |k| {
-        const fk: f32 = @floatFromInt(k);
-        const px = x + 84 * u + fk * 51 * u;
-        const full: f32 = if (k < t.rounds) 1 else if (k == t.rounds) t.reload / rules.reload_time else 0;
-
-        ui.bar(px, base + 10 * u, 47 * u, 7 * u, full, if (k < t.rounds) ui.white else ui.fade(ui.white, 0.45));
-    }
 
     const mid = ui.v2(w / 2, h / 2);
     const line = ui.fade(ui.white, 0.85);

@@ -2126,7 +2126,7 @@ pub const Game = struct {
 
             if (struck == null) {
                 if (jet_hit) |h| {
-                    air.damage(g, h.index, damage);
+                    arms.hitJet(g, @intCast(h.index), damage);
                     g.hit_marker = 0.12;
                 } else if (car_hit) |h| driving.damage(g, h.index, damage, v.eye.add(dir.scale(h.t))) else if (arms_hit) |h| arms.shot(g, h, damage, v.eye);
             }
@@ -2852,7 +2852,7 @@ pub const Game = struct {
 
         if (driving.absorb(g, amount, from)) return;
 
-        if (god_mode or online or points.safe(you)) return;
+        if (god_mode or online or points.safe(you) or battle.protected(you)) return;
 
         battle.struck(g.hit_by);
         g.hp -= battle.soak(you, amount);

@@ -4,6 +4,8 @@ const air = @import("air.zig");
 const arms = @import("arms.zig");
 const battle = @import("battle.zig");
 const captains = @import("captains.zig");
+const carguns = @import("carguns.zig");
+const jetarms = @import("jetarms.zig");
 const crews = @import("crews.zig");
 const driving = @import("driving.zig");
 const samtruck = @import("samtruck.zig");
@@ -46,6 +48,72 @@ fn nearest(g: *const Game, from: Vec3, jets: bool, ground: bool) ?Vec3 {
     }
 
     return best;
+}
+
+var quarry: shared.guided.Target = .none;
+var kept_for: f32 = 0;
+var slip: [2]f32 = .{ 0, 0 };
+var slip_for: f32 = 0;
+
+fn pick(g: *Game, from: Vec3, reach: f32, jets: bool, ground: bool, dt: f32) ?Vec3 {
+    kept_for += dt;
+
+    if (kept_for < 0.4 or (kept_for < 3 and quarry != .none)) if (arms.targetPos(g, quarry)) |p| {
+        if (p.distance(from) < reach and (kept_for < 0.4 or arms.sees(from, p))) return lead(g, from, p);
+    };
+
+    if (kept_for < 0.4) return null;
+
+    kept_for = 0;
+    quarry = .none;
+
+    var near = reach;
+    var best: ?Vec3 = null;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+        const who = captains.pilotOf(t) orelse continue;
+
+        if (who == game_mod.you or battle.mates(game_mod.you, who)) continue;
+        if (if (t == .jet) !jets else !ground) continue;
+
+        const p = arms.targetPos(g, t) orelse continue;
+        const d = p.distance(from);
+
+        if (d >= near or d < 14 or !arms.sees(from, p)) continue;
+
+        near = d;
+        best = p;
+        quarry = t;
+    }
+
+    return lead(g, from, best orelse return null);
+}
+
+fn lead(g: *Game, from: Vec3, p: Vec3) Vec3 {
+    const d = p.distance(from);
+
+    return p.add(arms.targetVel(g, quarry).scale(@min(0.25, d / 1500)));
+}
+
+fn track(g: *Game, from: Vec3, at: Vec3, dt: f32) f32 {
+    slip_for -= dt;
+
+    if (slip_for <= 0) {
+        slip_for = 0.35;
+        slip = .{ (g.rand() - 0.5) * 0.03, (g.rand() - 0.5) * 0.02 };
+    }
+
+    const to = at.sub(from);
+    const yaw = std.math.atan2(to.x, to.z) + slip[0];
+    const pitch = std.math.atan2(to.y, to.flatLength()) + slip[1];
+    const off = std.math.atan2(@sin(yaw - g.yaw), @cos(yaw - g.yaw));
+    const step = dt * 3;
+
+    g.yaw += std.math.clamp(off * 0.2, -step, step);
+    g.pitch += std.math.clamp((pitch - g.pitch) * 0.2, -step, step);
+
+    return @abs(off) + @abs(pitch - g.pitch);
 }
 
 fn look(g: *Game, from: Vec3, at: Vec3, dt: f32) f32 {
@@ -101,6 +169,35 @@ fn parade(g: *Game, dt: f32) void {
     shown_for = 0;
 }
 
+var fell_at: ?f32 = null;
+var fell_read = false;
+var fell_clock: f32 = 0;
+
+pub fn fell(g: *Game, dt: f32) void {
+    if (!fell_read) {
+        fell_read = true;
+
+        if (std.c.getenv("DF_FELL")) |raw| fell_at = std.fmt.parseFloat(f32, std.mem.sliceTo(raw, 0)) catch null;
+    }
+
+    const at = fell_at orelse return;
+
+    fell_clock += dt;
+
+    if (fell_clock < at) return;
+
+    fell_at = null;
+
+    const was = arms.by;
+
+    arms.by = 0;
+    defer arms.by = was;
+
+    battle.fired(game_mod.you);
+
+    if (air.seat) |i| arms.hitJet(g, @intCast(i), 9e4) else if (ships.seat) |i| ships.damage(g, i, 9.9e4, ships.ships[i].pos.add(ships.ships[i].across().scale(20))) else if (samtruck.seat) |i| samtruck.damage(g, i, 9e4, samtruck.trucks[i].pos.add(.{ .x = 5 })) else if (driving.seat) |i| driving.damage(g, i, 9e4, g.vehicles[i].pos.add(.{ .x = 5 }));
+}
+
 pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
     clock += dt;
 
@@ -140,40 +237,48 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
             return;
         }
 
-        const p = nearest(g, a.pos, true, true) orelse return;
-        const off = look(g, a.center(), p, dt);
+        const p = pick(g, a.center(), 1600, true, true, dt) orelse nearest(g, a.pos, true, true) orelse return;
+        const off = track(g, a.center(), p, dt);
 
         if (low < 130) g.pitch = @max(g.pitch, 0.1);
 
-        c.fire_down = off < 0.12;
-        c.aim = pulse and off < 0.3;
+        c.fire_down = off < 0.08 and p.distance(a.pos) < 700;
+        c.aim = pulse and jetarms.locked();
+        c.trick = pulse and arms.hunted(.{ .jet = @intCast(i) });
     } else if (ships.seat) |i| {
-        const from = ships.ships[i].pos.add(.{ .y = 6 });
+        const from = eyeOf(g, ships.ships[i].pos.add(.{ .y = 6 }));
 
         c.forward = 0.6;
 
-        const off = look(g, from, nearest(g, from, true, true) orelse return, dt);
+        const off = track(g, from, pick(g, from, 1200, true, true, dt) orelse return, dt);
 
-        c.fire_down = off < 0.1;
-        c.aim = pulse and off < 0.2;
+        c.fire_down = off < 0.08;
+        c.aim = pulse and ships.ships[i].lock.full;
     } else if (samtruck.seat) |i| {
-        const from = samtruck.trucks[i].pos.add(.{ .y = 3 });
-        const off = look(g, from, nearest(g, from, true, false) orelse return, dt);
+        const from = eyeOf(g, samtruck.trucks[i].pos.add(.{ .y = 3 }));
 
-        c.fire_down = pulse and off < 0.12;
+        _ = track(g, from, pick(g, from, 1500, true, false, dt) orelse return, dt);
+
+        c.fire_down = pulse and samtruck.trucks[i].lock.full;
         c.fire_pressed = c.fire_down;
     } else if (driving.driver()) {
         const i = driving.seat.?;
         const hands = crews.chase(g, i, dt);
-        const from = g.vehicles[i].center().add(.{ .y = 1 });
+        const from = driving.eyeNow();
 
         c.forward = hands.throttle;
         c.right = hands.steer;
         c.reset = crews.jammed();
 
-        const off = look(g, from, nearest(g, from, false, true) orelse return, dt);
+        const p = pick(g, from, 500, true, true, dt) orelse return;
+        const off = track(g, from, p, dt);
 
-        c.fire_down = off < 0.1;
-        c.aim = pulse and off < 0.2;
+        c.fire_down = off < 0.07 and p.distance(from) < 260;
+        c.turret = c.fire_down;
+        c.aim = pulse and carguns.racks[i].lock.full;
     }
+}
+
+fn eyeOf(g: *const Game, fallback: Vec3) Vec3 {
+    return if (arms.view(g)) |v| v.eye else fallback;
 }

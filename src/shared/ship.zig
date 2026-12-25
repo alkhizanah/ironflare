@@ -52,8 +52,8 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 40, .astern = 13, .push = 17, .coast = 0.3, .spool = 5, .helm = 5, .turn = 1.3, .answer = 4.5, .grip = 2.6, .scrub = 0.45, .pivot = 0.16, .hp = 1300, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .roll = -0.36, .squat = 0.13, .dig = 0.05, .sink = 9, .float = 0.36, .rise = 0.3, .sway = .{ 6, 5.2, 5 }, .calm = 0.4, .feel = 1.25, .slam = 1.5 },
-    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 27, .astern = 9, .push = 5.6, .coast = 0.09, .spool = 2.4, .helm = 2, .turn = 0.47, .answer = 1.5, .grip = 1.5, .scrub = 0.8, .pivot = 0.14, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 0.9, .gun_rate = 0.9, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .roll = 0.17, .squat = 0.014, .dig = 0.012, .sink = 15, .float = 0, .rise = 0, .sway = .{ 1.7, 1.3, 1.4 }, .calm = 0.4, .feel = 2.4, .slam = 0.75 },
+    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 42, .astern = 16, .push = 24, .coast = 0.3, .spool = 9, .helm = 11, .turn = 1.62, .answer = 8, .grip = 1.9, .scrub = 0.34, .pivot = 0.16, .hp = 1300, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .roll = -0.42, .squat = 0.15, .dig = 0.07, .sink = 9, .float = 0.36, .rise = 0.3, .sway = .{ 6.5, 5.6, 7 }, .calm = 0.42, .feel = 1.6, .slam = 3.1 },
+    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 31, .astern = 11, .push = 8.6, .coast = 0.09, .spool = 5, .helm = 5, .turn = 0.6, .answer = 2.8, .grip = 1.25, .scrub = 0.6, .pivot = 0.14, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 0.9, .gun_rate = 0.9, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .roll = 0.21, .squat = 0.014, .dig = 0.012, .sink = 15, .float = 0, .rise = 0, .sway = .{ 1.8, 1.4, 1.9 }, .calm = 0.4, .feel = 3, .slam = 1.2 },
 };
 
 pub const Tick = struct { ahead: f32 = 0, turn: f32 = 0, push: f32 = 0, boost: bool = false };
@@ -61,7 +61,8 @@ pub const Tick = struct { ahead: f32 = 0, turn: f32 = 0, push: f32 = 0, boost: b
 pub const surge_time: f32 = 5;
 pub const surge_rest: f32 = 11;
 const surge_least: f32 = 0.3;
-const surge_gain: f32 = 0.2;
+const surge_gain: f32 = 0.32;
+const surge_kick: f32 = 0.09;
 
 pub const lock_need: f32 = 1.5;
 pub const lock_reach: f32 = 1500;
@@ -176,7 +177,7 @@ pub const Water = struct {
 };
 
 const thruster: f32 = 0.17;
-const wash: f32 = 0.5;
+const wash: f32 = 0.75;
 const weight: f32 = 10.5;
 const push_speed: f32 = 2.2;
 const probes = [_][2]f32{ .{ 0, 0.5 }, .{ 0.62, 0.36 }, .{ -0.62, 0.36 }, .{ 1, 0.12 }, .{ -1, 0.12 }, .{ 1, -0.14 }, .{ -1, -0.14 }, .{ 0.95, -0.36 }, .{ -0.95, -0.36 }, .{ 0.8, -0.5 }, .{ -0.8, -0.5 }, .{ 0, -0.5 } };
@@ -269,7 +270,11 @@ pub fn step(s: *Ship, w: Water, c: Tick, dt: f32) void {
 }
 
 fn burn(s: *Ship, asked: bool, dt: f32) void {
+    const was = s.surging;
+
     if (!asked or s.fuel <= 0) s.surging = false else if (s.fuel > surge_least) s.surging = true;
+
+    if (s.surging and !was) s.ahead += s.spec().top * surge_kick;
 
     s.fuel = if (s.surging) @max(0, s.fuel - dt / surge_time) else @min(1, s.fuel + dt / surge_rest);
     s.surge = math.approach(s.surge, if (s.surging) 1 else 0, dt * 3);
@@ -709,7 +714,7 @@ test "a ship turns slowly on the spot and thrusters push it off a quay" {
 test "both ships reach full speed and come about in the time a player expects" {
     const Case = struct { kind: Kind, up: [2]f32, about: [2]f32 };
 
-    for ([_]Case{ .{ .kind = .patrol, .up = .{ 3, 5 }, .about = .{ 2.4, 4.5 } }, .{ .kind = .frigate, .up = .{ 7, 11 }, .about = .{ 7, 11 } } }) |case| {
+    for ([_]Case{ .{ .kind = .patrol, .up = .{ 2, 4 }, .about = .{ 1.8, 3.6 } }, .{ .kind = .frigate, .up = .{ 4.5, 8 }, .about = .{ 5, 9 } } }) |case| {
         const pool: Pool = .{};
         var s = spawn(case.kind, .{}, 0);
         var t: f32 = 0;
@@ -742,7 +747,7 @@ test "the stern slides out of a turn and each hull leans its own way" {
 
         const drift = std.math.atan2(@abs(s.side + s.swing), s.ahead);
 
-        try std.testing.expect(s.side > 0 and drift > 0.08 and drift < 0.6);
+        try std.testing.expect(s.side > 0 and drift > 0.08 and drift < 0.75);
         try std.testing.expect(if (kind == .patrol) s.heel > 0.08 else s.heel < -0.05);
     }
 }

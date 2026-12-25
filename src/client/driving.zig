@@ -680,6 +680,8 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
                 g.explosions.spawn(.{ .pos = vent, .radius = 1.6 + g.rand() * 1.4, .life = 0.6, .total = 0.6, .fire = true, .fuel = true });
             }
 
+            if (arms.live() and v.wreck > vehicle.wreck_time - 9 and g.rand() < dt * 15) arms.burn(g, v.center().add(v.forward().scale((g.rand() - 0.5) * v.spec().length * 0.5)).add(.{ .y = 0.3 }), math.clamp01((v.wreck - vehicle.wreck_time + 9) / 9));
+
             if (v.wreck <= 0) {
                 v.* = vehicle.spawn(v.kind, v.home, v.home_yaw);
                 vehicle.settle(v, world.pieces);
@@ -1449,6 +1451,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
     if (!v.alive()) return;
 
     if ((seat != i and !arms.live()) or v.remote) return;
+    if (amount < 1e5 and battle.warded(.{ .vehicle = @intCast(i) })) return;
 
     v.hp -= amount;
     v.since_hurt = 0;
@@ -1465,7 +1468,10 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     const blast = v.center();
 
+    if (arms.live()) arms.fireball(g, blast.add(.{ .y = 0.8 }), .{ .y = 6 }, if (v.twoWheeled()) 2.6 else 4.5);
+
     if (seat == i) {
+        @import("downcam.zig").mark(g, .{ .vehicle = @intCast(i) });
         haptics.play(.wreck, 1);
         exit(g);
         movement.launch(&g.player, v.right().scale(-4).add(.{ .y = 7 }));

@@ -6,6 +6,8 @@ const mesh = @import("mesh.zig");
 const ui = @import("ui.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const battle = @import("battle.zig");
+const captains = @import("captains.zig");
 const game_mod = @import("game.zig");
 
 const rules = shared.bombs;
@@ -94,6 +96,8 @@ pub fn drop(i: usize) bool {
         if (!racks[i].take()) return false;
 
         b.* = .{ .active = true, .from = belly(a), .vel = velocity(a), .owner = @intCast(i) };
+
+        if (captains.pilotOf(.{ .jet = @intCast(i) })) |who| battle.fired(who);
 
         return true;
     }

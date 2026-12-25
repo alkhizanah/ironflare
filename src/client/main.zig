@@ -2848,7 +2848,7 @@ fn session(ui_dir: []const u8) bool {
         const run_over = playing and (survival.active() or battle.active()) and !game.racing and !dronemode.active and net.over();
         const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
         const race_lobby = game.racing and raceonline.lobbyUp();
-        const choosing = battle.picking() and !showing_results;
+        var choosing = battle.picking() and !showing_results;
         const free_cursor = showing_results or race_lobby or choosing;
 
         menu_mod.race_pause = game.racing;
@@ -3262,7 +3262,7 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const now = cliprec.view(@import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt));
+        const now = cliprec.view(@import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt));
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3412,6 +3412,8 @@ fn session(ui_dir: []const u8) bool {
         if (parading()) paradelabels.draw(&game, cam);
 
         if (!render.clean_shot) {
+            choosing = choosing or (battle.picking() and !showing_results);
+
             const uncovered = playing and !net.dialogUp() and !bench.screen and !choosing;
 
             if (render.skip & 128 == 0 and uncovered and !@import("tennis.zig").active()) tags.draw(&game, cam, frame_dt);

@@ -108,7 +108,7 @@ fn loadOf(g: *const Game, k: usize) Load {
 }
 
 fn rounds(left: u8, most: u8, done: f32, full: f32) Load {
-    return .{ .left = left, .most = most, .wait = if (left == 0) @max(0.1, full - done) else 0, .fill = if (left == 0) done / full else 1 };
+    return .{ .left = left, .most = most, .wait = if (left == 0) @max(0.1, full - done) else 0, .fill = if (left < most) done / full else 1 };
 }
 
 pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
@@ -118,11 +118,11 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
 
     const u = @min(h / 900, w / 1500);
     const mobile = touch.shown;
-    const each: f32 = (if (mobile) @as(f32, 158) else 214) * u;
+    const each: f32 = (if (mobile) @as(f32, 158) else if (list.len > 3) @as(f32, 204) else 236) * u;
     const gap = 8 * u;
-    const high: f32 = (if (mobile) @as(f32, 48) else 80) * u;
+    const high: f32 = 32 * u;
     const total = each * @as(f32, @floatFromInt(list.len)) + gap * @as(f32, @floatFromInt(list.len - 1));
-    const y = if (mobile) h * 0.79 - high else h - 74 * u - high;
+    const y = if (mobile) h * 0.79 - high else h - 65 * u - high;
     var x = (w - total) / 2;
 
     for (list, 0..) |k, n| {
@@ -152,13 +152,14 @@ fn tile(font: rl.Font, x: f32, y: f32, w: f32, h: f32, u: f32, k: Key, load: Loa
         std.fmt.bufPrintSentinel(&buf, "{d}/{d}", .{ n, load.most }, 0) catch return
     else
         "";
-    const top = y + (if (mobile) pad else 42 * u);
+    const top = y + 5 * u;
+    var left = x + pad;
 
     ui.card(x, y, w, h, 1);
 
-    if (!mobile) _ = ui.keycap(font, if (theme.pad_live) k.pad else k.key, x + pad, y + 8 * u, 18 * u, 1);
+    if (!mobile) left += ui.keycap(font, if (theme.pad_live) k.pad else k.key, left, y + 4 * u, 15 * u, 1) + 8 * u;
 
-    ui.text(font, k.name, x + pad, top, 21 * u, ink);
-    ui.text(font, amount, x + w - pad - ui.width(font, amount, 21 * u), top, 21 * u, ink);
-    ui.bar(x + pad, y + h - 9 * u, w - 2 * pad, 4 * u, load.fill, ink);
+    ui.text(font, k.name, left, top, 18 * u, ink);
+    ui.text(font, amount, x + w - pad - ui.width(font, amount, 18 * u), top, 18 * u, ink);
+    ui.bar(x + pad, y + h - 4 * u, w - 2 * pad, 2 * u, load.fill, ink);
 }

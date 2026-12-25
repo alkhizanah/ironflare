@@ -265,6 +265,8 @@ fn shove(v: *vehicle.Vehicle, way: Vec3) void {
 }
 
 fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
+    @import("battle.zig").fired(owner);
+
     const was = arms.by;
     var t = rules.gun_reach;
     var wall: ?shared.geom.Hit = null;
@@ -313,7 +315,7 @@ fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
     g.tracers.spawn(.{ .from = start, .to = end, .life = 0.07 });
 
     if (big) |h| arms.shot(g, h, rules.kindOf(g.vehicles[i].kind).gun, from) else if (jet) |h| {
-        air.damage(g, h.index, rules.kindOf(g.vehicles[i].kind).gun);
+        arms.hitJet(g, @intCast(h.index), rules.kindOf(g.vehicles[i].kind).gun);
 
         if (owner == you) g.hit_marker = 0.12;
     } else if (car) |h| {

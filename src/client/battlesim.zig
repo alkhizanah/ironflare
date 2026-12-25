@@ -1,5 +1,8 @@
 const std = @import("std");
 const shared = @import("shared");
+const air = @import("air.zig");
+const arms = @import("arms.zig");
+const carguns = @import("carguns.zig");
 const battle = @import("battle.zig");
 const game_mod = @import("game.zig");
 const jobs = @import("jobs.zig");
@@ -62,6 +65,7 @@ test "battle matches end with a winner" {
     battle.on = true;
     battle.auto = true;
     samtruck.bare = true;
+    air.bare = true;
     @import("battleplay.zig").on = c.getenv("DF_BATTLEPLAY") != null;
     battle.teams = c.getenv("DF_BATTLETEAMS") != null;
     game_mod.team_mode = .ffa;
@@ -71,9 +75,11 @@ test "battle matches end with a winner" {
         battle.auto = false;
         battle.teams = false;
         samtruck.bare = false;
+        air.bare = false;
     }
 
     load(if (c.getenv("DF_BATTLEMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .battle_island else .battle_island);
+    battle.guard_time = @floatFromInt(number("DF_GUARD", 3));
 
     for (0..matches) |seed| {
         const g = try gpa.create(Game);
@@ -87,6 +93,10 @@ test "battle matches end with a winner" {
         var moved: [rules.fighters]f32 = @splat(0);
         var idle: [rules.fighters]f32 = @splat(0);
         var last: [rules.fighters]Vec3 = @splat(.{});
+        var life: [rules.fighters]f32 = @splat(-1);
+        var lives: [5]f32 = @splat(0);
+        var ended: [5]f32 = @splat(0);
+        var early: [5]f32 = @splat(0);
         var burnt: u32 = 0;
 
         while (tick < 60 * 900 and g.match_phase != .results) : (tick += 1) {
@@ -97,10 +107,26 @@ test "battle matches end with a winner" {
             const start = clock();
             const seen = g.view();
 
+            if (air.flying()) _ = air.smooth(seen, dt) else if (driving.driving()) _ = driving.smooth(seen, dt);
+
             g.simulate(dt, con);
             g.update(dt, con, seen);
 
             const spent = clock() - start;
+
+            for (0..rules.fighters) |i| {
+                const up = battle.state.souls[i].stage == .ground;
+
+                if (up and !battle.holding()) life[i] = @max(0, life[i]) + dt;
+                if (up or life[i] < 0) continue;
+
+                const class = @backingInt(if (i == game_mod.you) sortie.choice.class else sortie.classOf(i));
+
+                lives[class] += life[i];
+                ended[class] += 1;
+                early[class] += @floatFromInt(@intFromBool(life[i] < 8));
+                life[i] = -1;
+            }
 
             cost += spent;
             worst = @max(worst, spent);
@@ -128,6 +154,10 @@ test "battle matches end with a winner" {
         }
 
         std.debug.print("match {d}: {d} s, {d:.2} ms a tick, worst {d:.1} ms, place {d}, in lava {d} s\n", .{ seed, tick / 60, cost * 1000 / @as(f64, @floatFromInt(@max(1, tick))), worst * 1000, battle.placing(), burnt });
+
+        for (std.enums.values(sortie.Class), 0..) |class, k| {
+            if (ended[k] > 0) std.debug.print("  LIFE {s:<5} ended {d:>3}, mean {d:>5.1} s, under 8 s {d:>2}\n", .{ @tagName(class), ended[k], lives[k] / ended[k], early[k] });
+        }
 
         for (0..rules.fighters) |i| std.debug.print("  {d:>2} {s:<5} kills {d:>2} deaths {d:>2} travelled {d:>6.0} m still {d:>4.0} s\n", .{ i, rideName(i), battle.state.kills[i], battle.state.deaths[i], moved[i], idle[i] });
 
@@ -173,7 +203,7 @@ test "battle matches: lava wrecks whoever drives into it" {
         if (crews.pilotOf(.car, i) != null) break i;
     } else return error.NoDriver;
 
-    for (0..60 * 6) |_| {
+    for (0..60 * 8) |_| {
         for ([_]usize{ mine, other }, 0..) |i, n| {
             if (g.vehicles[i].alive()) g.vehicles[i].pos = .{ .x = pool.x + 12 * @as(f32, @floatFromInt(n)), .y = pool.y, .z = pool.z };
         }
@@ -349,4 +379,132 @@ test "a brush at speed never spins a car or bike on any slanted island wall" {
     try std.testing.expect(brushes > 100);
     try std.testing.expectEqual(0, spun);
     try std.testing.expect(quickest < 12);
+}
+
+fn coast(g: *Game) void {
+    const con: game_mod.Controls = .{};
+
+    g.simulate(dt, con);
+    g.update(dt, con, g.view());
+}
+
+test "a fresh start takes no damage for three seconds or until the first shot" {
+    jobs.enabled = false;
+    battle.on = true;
+    air.bare = true;
+    samtruck.bare = true;
+
+    defer {
+        jobs.enabled = true;
+        battle.on = false;
+        air.bare = false;
+        samtruck.bare = false;
+    }
+
+    load(.battle_island);
+    sortie.choice = .{ .class = .car, .kind = 0 };
+
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+
+    g.* = Game.init(5);
+    battle.auto = true;
+    defer battle.auto = false;
+
+    coast(g);
+
+    while (battle.holding()) coast(g);
+
+    const i = driving.seat.?;
+    const full = g.vehicles[i].hp;
+    const own: shared.guided.Target = .{ .vehicle = @intCast(i) };
+
+    try std.testing.expect(battle.protected(game_mod.you));
+    try std.testing.expect(arms.targetPos(g, own) == null);
+
+    driving.damage(g, i, 100, g.vehicles[i].pos);
+    try std.testing.expectEqual(full, g.vehicles[i].hp);
+
+    battle.fired(game_mod.you);
+    try std.testing.expect(arms.targetPos(g, own) != null);
+
+    driving.damage(g, i, 100, g.vehicles[i].pos);
+    try std.testing.expect(g.vehicles[i].hp < full);
+
+    battle.protect(game_mod.you);
+
+    for (0..185) |_| coast(g);
+
+    try std.testing.expect(!battle.protected(game_mod.you));
+}
+
+test "a fresh start ends with the bazooka and stops enemy rockets" {
+    jobs.enabled = false;
+    battle.on = true;
+    air.bare = true;
+    samtruck.bare = true;
+
+    defer {
+        jobs.enabled = true;
+        battle.on = false;
+        air.bare = false;
+        samtruck.bare = false;
+    }
+
+    load(.battle_island);
+    sortie.choice = .{ .class = .car, .kind = 0 };
+
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+
+    g.* = Game.init(5);
+    battle.auto = true;
+    defer battle.auto = false;
+
+    coast(g);
+
+    while (battle.holding()) coast(g);
+
+    const i = driving.seat.?;
+    const full = g.vehicles[i].hp;
+    const up: Vec3 = .{ .y = 1 };
+
+    try std.testing.expect(battle.protected(game_mod.you));
+
+    const side = g.vehicles[i].right();
+
+    for ([_]bool{ true, false }) |safe| {
+        if (safe) battle.protect(game_mod.you) else battle.fired(game_mod.you);
+
+        const before = g.vehicles[i];
+        const aim = before.center();
+        const m = shared.guided.launchMade(.air, shared.carguns.shell, aim.add(side.scale(6)), side.scale(-shared.carguns.shell_speed), 3, .none);
+        const k = arms.launchAs(m, shared.carguns.shell_damage, .none).?;
+
+        arms.shots[k].rocket = true;
+
+        var push: f32 = 0;
+
+        for (0..12) |_| {
+            coast(g);
+            push = @max(push, @abs(g.vehicles[i].side) + @abs(g.vehicles[i].speed));
+        }
+
+        try std.testing.expect(!arms.shots[k].m.active);
+
+        if (safe) {
+            try std.testing.expectEqual(full, g.vehicles[i].hp);
+            try std.testing.expect(push < 0.5);
+            try std.testing.expect(battle.protected(game_mod.you));
+        } else {
+            try std.testing.expect(g.vehicles[i].hp < full);
+            try std.testing.expect(push > 0.5 or !g.vehicles[i].alive());
+        }
+    }
+
+    g.vehicles[i].hp = full;
+    battle.protect(game_mod.you);
+
+    try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, g.vehicles[i].forward().add(up.scale(0.3))));
+    try std.testing.expect(!battle.protected(game_mod.you));
 }
