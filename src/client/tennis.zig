@@ -174,6 +174,7 @@ pub const State = struct {
     nudge: f32 = 0,
     since: f32 = 0,
     cam_x: f32 = 0,
+    cam_z: f32 = 0,
     cam_up: f32 = 0,
     cam_room: f32 = 1,
 
@@ -1252,34 +1253,46 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
 }
 
 fn follow(g: *const Game, dt: f32) void {
-    const x = state.court.local(g.player.pos)[0];
-    const k = 1 - @exp(-dt * 4);
+    const spot = state.court.local(g.player.pos);
+    const near = @max(1, spot[1] * sign(team.of(game_mod.you)));
+    const k = 1 - @exp(-dt * 7);
 
-    state.cam_x += (x * 0.42 - state.cam_x) * k;
+    if (state.cam_z == 0) {
+        state.cam_x = spot[0] * 0.9;
+        state.cam_z = near;
+    }
+
+    state.cam_x += (spot[0] * 0.9 - state.cam_x) * k;
+    state.cam_z += (@min(near, half_length + 0.6) - state.cam_z) * k;
 
     const wanted = if (ball(g)) |p| lifted(p.pos.add(p.vel.scale(0.14))) else 0;
-    const me = g.player.pos.sub(cameraSpot(state.cam_x));
+    const me = g.player.pos.sub(cameraSpot(state.cam_x, state.cam_z));
     const room = std.math.atan2(me.y + 0.7, @max(1, me.flatLength())) - cam_pitch + cam_edge;
     const rise = @min(wanted, @max(0, room));
 
     state.cam_up += (rise - state.cam_up) * (1 - @exp(-dt * 6));
 }
 
-const cam_back: f32 = 4.9;
-const cam_high: f32 = 4.0;
-const cam_pitch: f32 = -0.28;
-const cam_tall: f32 = 50;
+const cam_back: f32 = 3.7;
+const cam_high: f32 = 2.35;
+const cam_pitch: f32 = -0.1;
+const cam_tall: f32 = 56;
+const cam_side: f32 = 0.7;
 const cam_edge: f32 = std.math.degreesToRadians(cam_tall * 0.5 - 5);
 
 fn lifted(p: Vec3) f32 {
-    const to = p.sub(cameraSpot(state.cam_x));
+    const to = p.sub(cameraSpot(state.cam_x, state.cam_z));
     const over = std.math.atan2(to.y, @max(2.5, to.flatLength())) - (cam_pitch + cam_edge);
 
-    return std.math.clamp(over, 0, 0.3);
+    return std.math.clamp(over, 0, 0.42);
 }
 
-fn cameraSpot(x: f32) Vec3 {
-    return state.court.spot(x, (half_length + cam_back) * sign(team.of(game_mod.you))).add(.{ .y = cam_high });
+fn courtWay() Vec3 {
+    return state.court.along.scale(-sign(team.of(game_mod.you)));
+}
+
+fn cameraSpot(x: f32, z: f32) Vec3 {
+    return state.court.spot(x, (z + cam_back) * sign(team.of(game_mod.you))).add(courtWay().cross(math.up).normalize().scale(cam_side)).add(.{ .y = cam_high });
 }
 
 fn cameraRoom() f32 {
@@ -1287,7 +1300,7 @@ fn cameraRoom() f32 {
     var room: f32 = 1;
 
     for ([_]f32{ -1, 0, 1 }) |x| {
-        const to = cameraSpot(x * half_width * 0.42).sub(from);
+        const to = cameraSpot(x * half_width * 0.9, half_length + 0.6).sub(from);
         const len = to.length();
         const hit = movement.raycast(world.pieces, from, to.scale(1 / len), len + 0.4) orelse continue;
 
@@ -1301,10 +1314,10 @@ pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
     if (!active() or g.racing or !chase(g) or g.dead > 0) return null;
 
     const side = sign(team.of(game_mod.you));
-    const from = state.court.spot(0, (half_length - 1) * side).add(.{ .y = 2.4 });
+    const from = state.court.spot(state.cam_x, state.cam_z * side).add(.{ .y = 2.1 });
     const push = state.hit_way.scale(0.1 * state.nudge);
-    const at = from.lerp(cameraSpot(state.cam_x), state.cam_room).add(push);
-    const target = state.court.spot(state.cam_x * 0.55, 0.14 * half_length * side);
+    const at = from.lerp(cameraSpot(state.cam_x, state.cam_z), state.cam_room).add(push);
+    const target = state.court.spot(state.cam_x * 0.7, -0.6 * half_length * side).add(courtWay().cross(math.up).normalize().scale(cam_side * 0.5));
     const flat = (Vec3{ .x = target.x - at.x, .z = target.z - at.z }).normalize();
     const pitch = cam_pitch + state.cam_up;
     const forward = flat.scale(@cos(pitch)).add(.{ .y = @sin(pitch) });
