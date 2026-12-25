@@ -113,7 +113,7 @@ original textures and materials; the propellers are split out to spin, two brand
 This work is based on "FPV Drone" (https://sketchfab.com/3d-models/fpv-drone-92152c31ec9a4a87b2a0478bd114d293) by PinaPipe (https://sketchfab.com/PinaPipe) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Heavy drone" (drone_heavy) is based on "Hexacopter UAV – Six-Rotor Multirotor Drone 3D" by mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18)
 (https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d), CC-BY-4.0. 487,824 triangles in the source, reduced with meshoptimizer,
-original textures and materials; faces hidden inside the body are left out, the propellers are split out to spin and the bomb to drop.
+original textures and materials; faces hidden inside the body are left out, the propellers are split out to spin and the bomb to drop. The model page also asks for prior written permission from the maker for commercial use.
 This work is based on "Hexacopter UAV – Six-Rotor Multirotor Drone 3D" (https://sketchfab.com/3d-models/hexacopter-uav-six-rotor-multirotor-drone-3d-43df10838f2c475db8fd6c89b809345d) by mikaillbayramm18 (https://sketchfab.com/mikaillbayramm18) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Racer drone" (drone_racer) is based on "Dji FPV by SDC -  High performance drone" by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04)
 (https://sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783), CC-BY-4.0. 429,806 triangles in the source, reduced with meshoptimizer,
