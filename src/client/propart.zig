@@ -2996,6 +2996,18 @@ fn paleBark(model: rl.Model) void {
     }
 }
 
+fn basaltStone(model: rl.Model, file: []const u8) void {
+    if (shared.terrain.current != .battle_volcano) return;
+
+    const pale = std.mem.eql(u8, file, "islands/rock.glb") or std.mem.eql(u8, file, "islands/outcrop.glb");
+
+    if (!pale and !std.mem.eql(u8, file, "forest/boulder.glb")) return;
+
+    const shade: rl.Color = if (pale) .{ .r = 60, .g = 62, .b = 72, .a = 255 } else .{ .r = 104, .g = 102, .b = 110, .a = 255 };
+
+    for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = shade;
+}
+
 fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     const forest_noon = shared.terrain.current == .forest and shared.maps.forest.hour == .day;
     if (shared.terrain.current == .forest_race and std.mem.startsWith(u8, info.file, "forest/") and info.group != .tree) weatheredRoofs(model);
@@ -3012,6 +3024,8 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         if (islandClimber(file)) climberMaterials(model) else if (!leafy or atlas == .frontier_bend_brush) atlasMaterial(model, atlas);
     }
     if (std.mem.eql(u8, file, "forest/maple.glb") and model.materialCount > 2) model.materials[1].maps[0].color = .{ .r = 232, .g = 194, .b = 156, .a = 255 };
+    basaltStone(model, file);
+
     const frontier_mesa = std.mem.startsWith(u8, file, "frontier/mesa_");
 
     if (shared.terrain.current == .desert and (frontier_mesa or std.mem.startsWith(u8, file, "frontier/house_"))) {

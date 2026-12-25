@@ -7,6 +7,7 @@ const Vec3 = api.Vec3;
 
 const all = struct {
     pub const battle_island = @import("battle_island.zig");
+    pub const battle_volcano = @import("battle_volcano.zig");
 };
 
 pub const half: f32 = 2048;

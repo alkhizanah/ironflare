@@ -15,7 +15,7 @@ pub const Map = enum {
     town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
     construction, japan, forest, racing, retired_lab, scifi, forest_race,
     desert_race,
-    airspace, battle_island,
+    airspace, battle_island, battle_fjord, battle_volcano,
 };
 
 const registry = @import("maps/registry.zig");
@@ -44,6 +44,19 @@ pub fn sea() ?registry.Sea {
 
 // The same shoreline used by the water mesh and the ground-map mask.
 // Decks and raised objects are filtered at the caller's actual contact Y.
+pub fn footing(x: f32, z: f32) registry.Footing {
+    const d = registry.current() orelse return .ground;
+
+    return if (d.footing) |f| f(x, z) else .ground;
+}
+
+pub fn tread(x: f32, z: f32) f32 {
+    return switch (footing(x, z)) {
+        .deck => |y| y,
+        else => height(x, z),
+    };
+}
+
 pub fn waterSurface(x: f32, z: f32) ?f32 {
     const s = sea() orelse return null;
     if (s.offshore(x, z) <= 0 or height(x, z) >= s.level) return null;

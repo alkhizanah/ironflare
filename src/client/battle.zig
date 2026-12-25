@@ -7,7 +7,9 @@ const arms = @import("arms.zig");
 const sortie = @import("sortie.zig");
 const battleplay = @import("battleplay.zig");
 const driving = @import("driving.zig");
+const samtruck = @import("samtruck.zig");
 const haptics = @import("haptics.zig");
+const lava = @import("lava.zig");
 
 const rules = shared.battle;
 const math = shared.math;
@@ -122,6 +124,7 @@ pub const State = struct {
     clock: f32 = round_time,
     back: f32 = 0,
     taken_by: u8 = rules.nobody,
+    sear: f32 = 0,
 };
 
 pub var on = false;
@@ -275,7 +278,7 @@ pub fn height(pos: Vec3) f32 {
 pub fn dry(x: f32, z: f32) bool {
     const y = terrain.height(x, z);
 
-    if (y < movement.kill_y + 6 or terrain.waterSurface(x, z) != null) return false;
+    if (y < movement.kill_y + 6 or terrain.waterSurface(x, z) != null or lava.beside(x, z)) return false;
 
     return !movement.adrift(world.pieces, .{ .x = x, .y = y, .z = z });
 }
@@ -560,6 +563,31 @@ pub fn struck(by: u8) void {
     state.hit_t = 0;
 }
 
+fn scorch(g: *Game, dt: f32) void {
+    if (!lava.active() or state.ended > 0) return;
+
+    state.sear += dt;
+
+    if (state.sear < lava.sear_step) return;
+
+    state.sear -= lava.sear_step;
+
+    const was = arms.by;
+
+    arms.by = rules.nobody;
+    defer arms.by = was;
+
+    for (g.vehicles, 0..) |v, i| {
+        if (v.alive() and lava.touches(v.pos)) driving.damage(g, i, v.spec().hp * lava.sear_share, v.pos);
+    }
+
+    for (samtruck.trucks, 0..) |t, i| {
+        if (t.active and t.alive() and lava.touches(t.pos)) samtruck.damage(g, i, shared.samtruck.max_hp * lava.sear_share, t.pos);
+    }
+
+    if (me().stage == .ground and g.dead <= 0 and !driving.driving() and lava.touches(g.player.pos)) g.hurt(rules.max_health * lava.sear_share, g.player.pos.sub(.{ .y = 1 }));
+}
+
 fn reckon(g: *Game) void {
     for (0..rules.fighters) |i| {
         const s = &state.souls[i];
@@ -609,6 +637,7 @@ pub fn tick(g: *Game, dt: f32) void {
 
     if (!holding() and state.ended == 0) state.clock = @max(0, state.clock - dt);
 
+    scorch(g, dt);
     reckon(g);
     aim(dt);
 

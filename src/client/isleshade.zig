@@ -8,6 +8,7 @@ const render = @import("render.zig");
 const propart = @import("propart.zig");
 const bigground = @import("bigground.zig");
 const isleforest = @import("isleforest.zig");
+const lava = @import("lava.zig");
 
 const plants = shared.maps.battle_plants;
 const parts = shared.maps.battle_parts;
@@ -15,10 +16,10 @@ const Vec3 = shared.math.Vec3;
 
 const tiles: usize = if (assets.mobile) 3 else 4;
 const width: c_int = if (assets.mobile) 2048 else 4096;
-const lean: f32 = 40;
 
 pub fn bake(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     const started = rl.GetTime();
+    const lean: f32 = if (lava.active()) 130 else 40;
     const half = bigground.map().paint_half;
     const tile = 2 * half / @as(f32, @floatFromInt(tiles));
     const target = rl.LoadRenderTexture(width, width);
@@ -27,7 +28,7 @@ pub fn bake(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void
 
     if (target.texture.id == 0 or !rlgl.rlFramebufferComplete(target.id)) return rl.UnloadRenderTexture(target);
 
-    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = half * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
+    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = @max(400, bigground.peak() + 60), .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = half * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
     const flat = (Vec3{ .x = r.sun_dir.x, .z = r.sun_dir.z }).normalize();
     const span = tile + 2 * lean + 40;
     const had_post = r.post;
@@ -69,6 +70,7 @@ pub fn bake(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void
     }
 
     bigground.window = null;
+    lava.glow(r, cam, target);
 
     const bare = rl.LoadRenderTexture(2048, 2048);
     const with_bare = bare.id != 0 and bare.texture.id != 0 and rlgl.rlFramebufferComplete(bare.id);

@@ -496,6 +496,7 @@ pub fn Houses(comptime land: type, comptime roads: type, comptime look: type) ty
                 const up = (hd + 0.35) * 0.4;
 
                 f.put(.{ x0, y, -hd + 0.02 }, .{ x0 + wide, y + high, hd - 0.02 }, tone.mat, tone.color, .{});
+                f.put(.{ x0, y, -hd + 0.02 }, .{ x0 + wide, y + high, hd - 0.02 }, tone.mat, tone.color, parts.distant);
                 f.put(.{ x0, y + high, -hd + 0.02 }, .{ x0 + wide, y + high + hd * 0.4, hd - 0.02 }, tone.mat, tone.color, .{ .shape = .gable, .rise = .pos_z, .solid = false });
                 f.put(.{ x0 - 0.25, y + high - 0.14, 0 }, .{ x0 + wide + 0.25, y + high - 0.14 + up, hd + 0.35 }, .tile, roof, .{ .shape = .slope, .rise = .neg_z });
                 f.put(.{ x0 - 0.25, y + high - 0.14, -hd - 0.35 }, .{ x0 + wide + 0.25, y + high - 0.14 + up, 0 }, .tile, roof, .{ .shape = .slope, .rise = .pos_z });

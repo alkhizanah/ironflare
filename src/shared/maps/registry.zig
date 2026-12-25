@@ -12,6 +12,7 @@ pub const airspace_clouds = @import("airspace_clouds.zig");
 pub const airspace = @import("airspace.zig");
 pub const airspace_places = @import("airspace_places.zig");
 pub const battle_island = @import("battle_island.zig");
+pub const battle_volcano = @import("battle_volcano.zig");
 pub const battle = @import("battle_maps.zig");
 pub const battle_parts = @import("battle_parts.zig");
 pub const battle_plants = @import("battle_plants.zig");
@@ -23,6 +24,7 @@ pub const PlaneSlot = api.PlaneSlot;
 pub const Palette = api.Palette;
 pub const Scatter = api.Scatter;
 pub const Sea = api.Sea;
+pub const Footing = api.Footing;
 
 const all = struct {
     pub const desert = @import("desert.zig");
@@ -35,6 +37,7 @@ const all = struct {
     pub const desert_race = @import("desert_race.zig");
     pub const airspace = @import("airspace.zig");
     pub const battle_island = @import("battle_island.zig");
+    pub const battle_volcano = @import("battle_volcano.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

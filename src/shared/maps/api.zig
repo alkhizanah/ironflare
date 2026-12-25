@@ -53,6 +53,8 @@ pub const arena_half: f32 = 75;
 pub const arena_rim: f32 = 25;
 pub const arena_car_top: f32 = 30;
 
+pub const Footing = union(enum) { ground, shut, deck: f32 };
+
 pub fn inArena(x: f32, z: f32, margin: f32) bool {
     return @abs(x) <= arena_half - margin and @abs(z) <= arena_half - margin;
 }
@@ -149,6 +151,7 @@ pub const Def = struct {
     rail: ?*const fn (x: f32, z: f32) f32 = null,
     flat: ?*const fn (x: f32, z: f32) f32 = null,
     water: ?*const fn (x: f32, z: f32) bool = null,
+    footing: ?*const fn (x: f32, z: f32) Footing = null,
     sea: ?Sea = null,
     layers: bool = false,
     uv_scale: f32 = 1,

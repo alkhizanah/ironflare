@@ -22,6 +22,8 @@ const skysh = @import("skysh.zig");
 const daysh = @import("daysh.zig");
 const lightbake = @import("lightbake.zig");
 const bigground = @import("bigground.zig");
+const lava = @import("lava.zig");
+const lavacrust = @import("lavacrust.zig");
 const battlesea = @import("battlesea.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -3545,6 +3547,9 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\#ifdef BIG_GROUND
     \\    vec4 fray = texture(groundDetail, puv * 0.31, 4.0) - 0.5;
+    \\#ifdef CLIFF_ROCK
+    \\    fray *= 1.0 - 0.8 * side;
+    \\#endif
     \\    buv += (fray.rg + fray.ba) * (3.8 * groundXf.y * (1.0 - smoothstep(45.0, 86.0, dist)));
     \\#ifndef FAR_GROUND
     \\#ifdef RAIN_FILM
@@ -3597,6 +3602,12 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    float l = floor(code * 0.0625 + 0.02);
     \\    float w = clamp((code - l * 16.0) * (1.0 / 15.0), 0.0, 1.0);
+    \\#ifdef CLIFF_ROCK
+    \\    if (n.y < terrainScree.y + 0.06) {
+    \\        l = 0.0;
+    \\        w = 1.0;
+    \\    }
+    \\#endif
     \\#ifdef BIG_GROUND
     \\    w *= l < 13.5 && abs(l - terrainPick.z) < 0.5 ? 1.0 - smoothstep(6.0, 38.0, dist) : 1.0 - smoothstep(38.0, 89.0, dist);
     \\#endif
@@ -3668,6 +3679,37 @@ const lit_fs_open_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\}
 ;
 
+const lit_fs_molten = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
+    \\float crustAt(highp vec2 q) {
+    \\    return texture(matLib, vec3(q, 31.0)).r;
+    \\}
+    \\void main() {
+    \\    highp float dist = length(viewPos - worldPos);
+    \\    float core = tint.r;
+    \\    float steep = tint.g;
+    \\    float pace = mix(0.15, 0.7, core) * (0.6 + 4.0 * steep);
+    \\    highp float c0 = fract(sea.y * 0.04);
+    \\    highp float c1 = fract(sea.y * 0.04 + 0.5);
+    \\    highp vec2 q = uv * vec2(1.0, mix(1.0, 0.4, steep));
+    \\    highp vec2 qa = q - vec2(0.0, pace * 25.0 * (c0 - 0.5));
+    \\    highp vec2 qb = q - vec2(0.0, pace * 25.0 * (c1 - 0.5)) + 3.7;
+    \\    float turn = abs(c0 * 2.0 - 1.0);
+    \\    float plate = mix(crustAt(qa * 0.075), crustAt(qb * 0.075), turn);
+    \\    float broad = mix(texture(matLib, vec3(qa * 0.019, 24.0)).r, texture(matLib, vec3(qb * 0.019, 24.0)).r, turn) - 0.5;
+    \\    float crack = mix(1.0 - smoothstep(0.30, 0.48, plate), 0.24, smoothstep(50.0, 220.0, dist));
+    \\    float skin = smoothstep(0.22, 0.66, 0.80 - core * 0.36 + broad * 3.1 - steep * 0.42);
+    \\    float hot = mix(0.62 + 0.3 * core + broad * 0.8 + crack * 0.2, crack * (0.35 + 0.5 * core), skin);
+    \\    hot *= smoothstep(0.0, 0.12, core);
+    \\    vec3 crust = vec3(0.075, 0.066, 0.066) * waterLight() * (0.35 + 1.2 * plate + broad);
+    \\    vec3 fire = vec3(0.86, 0.075, 0.01) * smoothstep(0.03, 0.36, hot) + vec3(0.16, 0.36, 0.025) * smoothstep(0.3, 0.72, hot) + vec3(0.0, 0.34, 0.16) * smoothstep(0.72, 1.05, hot);
+    \\    vec3 c = mix(crust, fire, smoothstep(0.02, 0.24, hot));
+    \\    finalColor = vec4(airFog(clamp(c, 0.0, 1.0), dist), 1.0);
+    \\}
+;
+
+const crust_vs = replaceAll(replaceAll(replaceAll(lit_rigid_vs, "    vec4 p = vec4(vertexPosition, 1.0);\n    vec3 n = vertexNormal;\n", lavacrust.vs_move), "    uv = vertexTexCoord;\n", "    uv = spot;\n"), "void main() {\n", lavacrust.vs_head ++ "void main() {\n") ++ "";
+const lit_fs_crust = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++ lavacrust.fs;
+
 const baked_terrain = 7;
 const dry_baked_terrain = 10;
 const frontier_terrain = 2;
@@ -3736,7 +3778,8 @@ const frontier_baked_detail_terrain = terrain_variants.len + 3;
 const open_baked_terrain = terrain_variants.len + 4;
 const open_dry_baked_terrain = terrain_variants.len + 5;
 const open_sea = terrain_variants.len + 6;
-const terrain_program_count = terrain_variants.len + 7;
+const molten = terrain_variants.len + 7;
+const terrain_program_count = terrain_variants.len + 8;
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -7204,6 +7247,7 @@ pub const Renderer = struct {
         lit_terrain[open_baked_terrain] = lit_terrain[baked_terrain];
         lit_terrain[open_dry_baked_terrain] = lit_terrain[dry_baked_terrain];
         lit_terrain[open_sea] = lit_terrain[baked_terrain];
+        lit_terrain[molten] = lit_terrain[baked_terrain];
 
         inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| attachSky(sh);
 
@@ -7811,6 +7855,8 @@ pub const Renderer = struct {
         low -= 2;
         high += 24;
 
+        if (lava.active()) high = @max(high, bigground.peak() + 24);
+
         var corners: [8]Vec3 = undefined;
 
         for (&corners, 0..) |*p, k| {
@@ -8056,7 +8102,7 @@ pub const Renderer = struct {
         const open_wet = openTerrain(wet);
 
         for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
-            if (!(k == open_sea and bigground.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail) continue;
+            if (!(k == open_sea and bigground.active()) and !(k == molten and lava.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail) continue;
 
             r.setLit(sh, l, view, sun, texel, &lighting);
             litUniform(l.detail, &terrain_detail, rl.SHADER_UNIFORM_FLOAT);
@@ -8846,6 +8892,7 @@ pub const Renderer = struct {
             std.fmt.bufPrint(&solid_buf, "{s}{s}", .{ fixed, water }) catch unreachable;
         r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, solid_flags));
         if (bigground.active()) r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_open_sea, solid_flags));
+        if (lava.active()) r.useTerrain(molten, if (assets.mobile) mapShader(lit_rigid_vs, lit_fs_molten, solid_flags) else mapShader(crust_vs, lit_fs_crust, solid_flags));
 
         // Chunk structures are opaque boxes with flat normals. Only Suburb
         // splits out paint. Other maps must have no paint or custom layers.
@@ -8944,12 +8991,12 @@ pub const Renderer = struct {
             cast_view = !assets.mobile and std.c.getenv("DF_CASTVIEW") != null;
 
             // The bake can only emit layer 14 or 15 when paving is enabled.
-            var baked_buf: [384]u8 = undefined;
+            var baked_buf: [448]u8 = undefined;
             const baked = std.fmt.bufPrint(&baked_buf, "{s}{s}{s}{s}{s}{s}{s}", .{
                 if (r.rain_film.id != 0) "#define RAIN_FILM\n" else "",
                 weather,
                 // Only midday can load a separate classifier or expanded chroma.
-                if (r.environment.id != .midday or bigground.active()) (if (bigground.active()) "#define RUNTIME_GROUND\n#define BIG_GROUND\n" else "#define RUNTIME_GROUND\n") else "",
+                if (r.environment.id != .midday or bigground.active()) (if (bigground.active()) (if (lava.active()) "#define RUNTIME_GROUND\n#define BIG_GROUND\n#define CLIFF_ROCK\n" else "#define RUNTIME_GROUND\n#define BIG_GROUND\n") else "#define RUNTIME_GROUND\n") else "",
                 if (terrainlib.even[1] <= 0) "#define BAKED_NO_PEBBLES\n" else "",
                 if (terrainlib.normal[2] >= 1) "#define NO_PAVEMENT\n" else "",
                 if (frayedGround() and (@import("walkcam.zig").setting("DF_GROUNDFRAY", "debug.df.groundfray") orelse 1) > 0) "#define GROUND_FRAY\n" else if (shared.terrain.current == .alpine) "#define SNOW_GROUND\n" else "",
@@ -9678,6 +9725,18 @@ pub const Renderer = struct {
 
         tally(m, 1);
         rl.DrawMesh(m, r.terrain_material[open_sea], transform);
+    }
+
+    pub fn crustSkin(r: *Renderer, t: rl.Texture2D) void {
+        r.terrain_material[molten].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = t;
+    }
+
+    pub fn drawMolten(r: *Renderer, m: rl.Mesh, transform: rl.Matrix) void {
+        if (r.skip or r.phase == .shadow or r.lit_terrain[molten].id == r.terrain_generic[molten].id) return;
+        if (r.seaUniform(true)) |v| rl.SetShaderValue(r.lit_terrain[molten], r.terrain_locs[molten].sea, &v, rl.SHADER_UNIFORM_VEC4);
+
+        tally(m, 1);
+        rl.DrawMesh(m, r.terrain_material[molten], transform);
     }
 
     pub fn drawTerrain(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, floor: f32, wet: bool, outside_study: bool, distant: bool, shaded: bool) void {

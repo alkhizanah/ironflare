@@ -19,6 +19,7 @@ const no_part: u16 = 0xffff;
 const unit: f32 = 0.5;
 const hop_most = 48;
 const near_goal: f32 = 20;
+const shut_low: f32 = -2e9;
 const hop_reach: f32 = 9;
 const look_ahead: f32 = 42;
 const pops_per_tick = 800;
@@ -184,7 +185,10 @@ pub fn reset() void {
     search.who = null;
     tick_now = 0;
 
-    for (&tiles) |*t| t.key = std.math.maxInt(u32);
+    for (&tiles) |*t| {
+        t.key = std.math.maxInt(u32);
+        t.seen = 0;
+    }
 }
 
 pub fn ready() bool {
@@ -249,7 +253,7 @@ fn settle(x: usize, z: usize) void {
         const pz = at.z + (0.5 + s[1]) * cell;
         const y = nav.standOn(pieces, px, pz);
 
-        low = @min(low, y);
+        low = @min(low, if (terrain.footing(px, pz) == .ground) y else shut_low);
 
         if (y < -1e8) continue;
 
@@ -274,7 +278,7 @@ fn flatSpot(i: usize) Vec3 {
 fn spotOf(i: usize) Vec3 {
     const at = flatSpot(i);
 
-    return .{ .x = at.x, .y = terrain.height(at.x, at.z), .z = at.z };
+    return .{ .x = at.x, .y = terrain.tread(at.x, at.z), .z = at.z };
 }
 
 fn beside(i: usize, k: usize) ?usize {
@@ -304,7 +308,7 @@ fn join(x: usize, z: usize) void {
 }
 
 fn wetAt(x: f32, z: f32) bool {
-    return terrain.waterSurface(x, z) != null or terrain.height(x, z) < movement.kill_y + 6;
+    return terrain.footing(x, z) == .shut or terrain.waterSurface(x, z) != null or terrain.height(x, z) < movement.kill_y + 6;
 }
 
 fn price(a: Vec3, b: Vec3, built_up: bool) u8 {
@@ -318,9 +322,9 @@ fn price(a: Vec3, b: Vec3, built_up: bool) u8 {
     for (1..legs + 1) |k| {
         const p = a.add(to.scale(@as(f32, @floatFromInt(k)) / legs));
 
-        if (!built_up and wetAt(p.x, p.z)) return no_link;
+        if (terrain.footing(p.x, p.z) == .shut or (!built_up and wetAt(p.x, p.z))) return no_link;
 
-        const y = terrain.height(p.x, p.z);
+        const y = terrain.tread(p.x, p.z);
         const rise = @abs(y - last);
         const road: f32 = if (terrain.roadDistance(p.x, p.z) < 6) 0.8 else 1;
 
@@ -360,11 +364,11 @@ fn blockage(a: Vec3, b: Vec3) usize {
 fn walled(a: Vec3, b: Vec3) bool {
     const line = b.sub(a);
     const parts_of = 4;
-    var from: Vec3 = .{ .x = a.x, .y = terrain.height(a.x, a.z) + chest, .z = a.z };
+    var from: Vec3 = .{ .x = a.x, .y = terrain.tread(a.x, a.z) + chest, .z = a.z };
 
     for (1..parts_of + 1) |k| {
         const at = a.add(line.scale(@as(f32, @floatFromInt(k)) / parts_of));
-        const next: Vec3 = .{ .x = at.x, .y = terrain.height(at.x, at.z) + chest, .z = at.z };
+        const next: Vec3 = .{ .x = at.x, .y = terrain.tread(at.x, at.z) + chest, .z = at.z };
         const way = next.sub(from);
         const len = way.length();
 
@@ -840,7 +844,7 @@ fn floorTile(tx: i32, tz: i32) ?*const Tile {
             continue;
         }
 
-        const soil: i16 = if (y - terrain.height(x, z) < 0.02) 1 else 0;
+        const soil: i16 = if (y - terrain.tread(x, z) < 0.02) 1 else 0;
 
         oldest.floors[i] = @as(i16, @intFromFloat(std.math.clamp(y * fine, -32000, 32000))) & ~@as(i16, 1) | soil;
         oldest.fences[i] = @as(u2, @intFromBool(fenced(x + 0.5, y, z))) | @as(u2, @intFromBool(fenced(x, y, z + 0.5))) << 1;

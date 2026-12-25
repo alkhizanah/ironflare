@@ -7,6 +7,7 @@ const carguns = @import("carguns.zig");
 const driving = @import("driving.zig");
 const captains = @import("captains.zig");
 const jetarms = @import("jetarms.zig");
+const lava = @import("lava.zig");
 const samtruck = @import("samtruck.zig");
 const game_mod = @import("game.zig");
 
@@ -630,6 +631,10 @@ fn follow(g: *Game, j: *Job, at: Vec3, ahead: f32) ?Vec3 {
 }
 
 fn fork(g: *Game, j: *Job, roads: []const shared.maps.battle.Road, end: Vec3) void {
+    if (!join(g, j, roads, end, 18) and !(lava.active() and join(g, j, roads, end, 90))) j.onward = !j.onward;
+}
+
+fn join(g: *Game, j: *Job, roads: []const shared.maps.battle.Road, end: Vec3, reach: f32) bool {
     const old = j.road;
     const goal = j.goal orelse end;
     var best: f32 = 1e9;
@@ -639,7 +644,7 @@ fn fork(g: *Game, j: *Job, roads: []const shared.maps.battle.Road, end: Vec3) vo
 
         const pts = r.points();
         var near: usize = 0;
-        var gap: f32 = 18;
+        var gap: f32 = reach;
 
         for (pts, 0..) |p, n| {
             const d = p.sub(end).flatLength();
@@ -650,7 +655,7 @@ fn fork(g: *Game, j: *Job, roads: []const shared.maps.battle.Road, end: Vec3) vo
             near = n;
         }
 
-        if (gap >= 18) continue;
+        if (gap >= reach) continue;
 
         for ([_]bool{ true, false }) |onward| {
             const far = if (onward) @min(near + 14, pts.len - 1) else near -| 14;
@@ -668,7 +673,7 @@ fn fork(g: *Game, j: *Job, roads: []const shared.maps.battle.Road, end: Vec3) vo
         }
     }
 
-    if (best > 1e8) j.onward = !j.onward;
+    return best < 1e8;
 }
 
 fn hunters(j: *const Job, who: u8) usize {
@@ -746,8 +751,9 @@ fn shut(pos: Vec3, yaw: f32, far: f32) bool {
 
     for ([_]f32{ 0.35, 0.7, 1 }) |k| {
         const p = pos.add(dir.scale(far * k));
-        const y = terrain.height(p.x, p.z);
+        const y = terrain.tread(p.x, p.z);
 
+        if (lava.closes(p.x, p.z) and terrain.footing(p.x, p.z) != .deck) return true;
         if (terrain.waterSurface(p.x, p.z) != null and y < pos.y - 0.6) return true;
 
         if (@abs(y - last) > far * 0.35 * 0.55) return true;

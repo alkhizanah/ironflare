@@ -1851,7 +1851,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
             return;
         }
     }
-    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = e * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
+    const cam: rl.Camera3D = .{ .position = .{ .x = 0, .y = if (bigground.active()) @max(400, bigground.peak() + 60) else 400, .z = 0 }, .target = .{ .x = 0, .y = 0, .z = 0 }, .up = .{ .x = 0, .y = 0, .z = -1 }, .fovy = e * 2, .projection = rl.CAMERA_ORTHOGRAPHIC };
     const had_post = r.post;
 
     r.post = false;
@@ -1894,6 +1894,7 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     drawGroundBake(r, cam, target, bed, false);
     r.lamps.params = lamp_grid;
 
+    if (bigground.active()) @import("lava.zig").glow(r, cam, target);
     if (pools) @import("lampwash.zig").pour(target, cam);
 
     if (generate) |dir| {

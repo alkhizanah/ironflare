@@ -8,6 +8,7 @@ const jetparts = @import("jetparts.zig");
 const driving = @import("driving.zig");
 const samtruck = @import("samtruck.zig");
 const carguns = @import("carguns.zig");
+const lava = @import("lava.zig");
 const ships = @import("ships.zig");
 const captains = @import("captains.zig");
 const crews = @import("crews.zig");
@@ -116,7 +117,7 @@ pub fn live() bool {
 }
 
 pub fn load() void {
-    if (!live() or clear != 0) return;
+    if ((!live() and !lava.active()) or clear != 0) return;
 
     samtruck.load();
     carguns.load();
@@ -411,10 +412,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
 }
 
 pub fn effects(r: *gfx.Renderer, v: View) void {
-    if (!live() or r.phase != .main) return;
+    if ((!live() and !lava.active()) or r.phase != .main) return;
 
     ships.surface(v.eye);
     fx.collect(v.eye);
+    lava.steam(@floatCast(@mod(rl.GetTime(), 8160)));
 
     for (shots, 0..) |s, k| {
         if (!s.m.active or !s.m.lit()) continue;

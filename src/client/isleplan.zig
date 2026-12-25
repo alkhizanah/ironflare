@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const bigground = @import("bigground.zig");
+const lava = @import("lava.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -89,6 +90,7 @@ pub fn earth(x: f32, z: f32) ?[3]f32 {
 
     const island = bigground.map();
 
+    if (lava.under(x, z)) return .{ 236, 98, 34 };
     if (island.roadGap(x, z) < 7) return .{ 158, 152, 140 };
 
     if (island.runway) |run| {

@@ -5,6 +5,7 @@ const shared = @import("shared");
 const assets = @import("assets.zig");
 const gfx = @import("gfx.zig");
 const battlesea = @import("battlesea.zig");
+const lava = @import("lava.zig");
 const isleforest = @import("isleforest.zig");
 const isletown = @import("isletown.zig");
 const isleplan = @import("isleplan.zig");
@@ -347,6 +348,7 @@ pub fn unload() void {
 
     isleplan.reset();
     isletown.unload();
+    lava.unload();
     isleturf.unload();
     isleforest.unload();
 
@@ -394,7 +396,10 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     var n: usize = 0;
     var stack: [160][3]u16 = undefined;
     var top: usize = 0;
-    const limit = tolerance_px * gfx.pixelAngle();
+    const steep = assets.mobile and lava.active();
+    const limit = (if (steep) 3 else tolerance_px) * gfx.pixelAngle();
+    const cell_now: f32 = if (steep) 16 else cell_px;
+    const rough_now: f32 = if (steep) 14 else rough_px;
 
     for (0..across(level_n - 1)) |j| {
         for (0..across(level_n - 1)) |i| {
@@ -429,7 +434,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
         const need = node.err > @max(gap, 1) * limit * if (node.split) 1 - slack else 1 + slack;
         const pixel = @max(gap + w * 0.25, 1) * gfx.pixelAngle();
-        const dense = w / (2 * cells) < cell_px * pixel * (if (node.split) 1 - slack else 1) and node.err < rough_px * pixel;
+        const dense = w / (2 * cells) < cell_now * pixel * (if (node.split) 1 - slack else 1) and node.err < rough_now * pixel;
         const deeper = level > 0 and node.err >= useless and ((need and !dense) or (shadow and level > 1));
 
         if (!shadow) node.split = deeper;
@@ -469,6 +474,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     }
 
     r.endWorldBatch();
+    lava.draw(r, eye);
 }
 
 pub var relight = false;
@@ -667,6 +673,14 @@ pub fn clip(eye: Vec3) [2]f32 {
     return .{ 0.1 + 0.5 * shared.terrain.smooth(15, 90, over), horizon * 1.05 };
 }
 
+pub fn peak() f32 {
+    var high: f32 = 0;
+
+    for (nodes[@min(nodes.len, base[level_n - 1])..]) |n| high = @max(high, n.high);
+
+    return if (std.math.isFinite(high)) high else 0;
+}
+
 pub const Growth = enum(u8) { bare, stony, lawn, wood, worn, straw };
 
 const growth_n = 2048;
@@ -762,9 +776,11 @@ pub fn paintMap() ?struct { pixels: []u8, n: usize, extent: f32 } {
                     const x = (@as(f32, @floatFromInt(i)) + 0.5) * texel - island.paint_half;
                     const c = island.ground(x, z);
 
-                    target[(j * n + i) * 4 ..][0..4].* = .{ c[0], c[1], c[2], shore(island, x, z) };
+                    const edge = shore(island, x, z);
 
-                    if (growth.len > 0) growth[j * n + i] = @backingInt(growing(island, c, x, z));
+                    target[(j * n + i) * 4 ..][0..4].* = .{ c[0], c[1], c[2], edge };
+
+                    if (growth.len > 0) growth[j * n + i] = @backingInt(if (edge > 74) Growth.bare else growing(island, c, x, z));
 
                     if (chart.len > 0 and i % coarse == coarse / 2 and j % coarse == coarse / 2) chart[j / coarse * chart_n + i / coarse] = isleplan.outline(x, z, coarse * texel);
                 }

@@ -397,7 +397,7 @@ fn gable(p: Part) void {
 
 fn gapTo(s: *const Sheet, eye: Vec3) f32 {
     const dx = @max(0, s.x - eye.x, eye.x - s.x - cell);
-    const dy = @max(0, eye.y - 45);
+    const dy = @max(0, eye.y - @max(45, s.box.max.y + 15));
     const dz = @max(0, s.z - eye.z, eye.z - s.z - cell);
 
     return @sqrt(dx * dx + dy * dy + dz * dz);

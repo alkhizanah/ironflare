@@ -4,8 +4,10 @@ const battle = @import("battle.zig");
 const game_mod = @import("game.zig");
 const jobs = @import("jobs.zig");
 const crews = @import("crews.zig");
+const driving = @import("driving.zig");
 const samtruck = @import("samtruck.zig");
 const sortie = @import("sortie.zig");
+const lava = @import("lava.zig");
 const c = std.c;
 
 const rules = shared.battle;
@@ -71,7 +73,7 @@ test "battle matches end with a winner" {
         samtruck.bare = false;
     }
 
-    load(.battle_island);
+    load(if (c.getenv("DF_BATTLEMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .battle_island else .battle_island);
 
     for (0..matches) |seed| {
         const g = try gpa.create(Game);
@@ -85,6 +87,7 @@ test "battle matches end with a winner" {
         var moved: [rules.fighters]f32 = @splat(0);
         var idle: [rules.fighters]f32 = @splat(0);
         var last: [rules.fighters]Vec3 = @splat(.{});
+        var burnt: u32 = 0;
 
         while (tick < 60 * 900 and g.match_phase != .results) : (tick += 1) {
             var con: game_mod.Controls = .{};
@@ -109,6 +112,7 @@ test "battle matches end with a winner" {
                 const step = at.sub(last[i]).flatLength();
 
                 if (battle.state.souls[i].stage == .ground and !battle.holding()) {
+                    burnt += @intFromBool(lava.touches(at.sub(.{ .y = 1.2 })));
                     if (step < 1) idle[i] += 1;
                     if (step < 150) moved[i] += step;
                 }
@@ -123,12 +127,63 @@ test "battle matches end with a winner" {
             for (0..rules.fighters) |i| std.debug.print("  {d:>2} {s:<5} {s:<7} at {d:>5.0} {d:>4.0} {d:>5.0} {s}\n", .{ i, rideName(i), @tagName(battle.state.souls[i].stage), last[i].x, last[i].y, last[i].z, if (i < game_mod.you) crews.note(i) else "" });
         }
 
-        std.debug.print("match {d}: {d} s, {d:.2} ms a tick, worst {d:.1} ms, place {d}\n", .{ seed, tick / 60, cost * 1000 / @as(f64, @floatFromInt(@max(1, tick))), worst * 1000, battle.placing() });
+        std.debug.print("match {d}: {d} s, {d:.2} ms a tick, worst {d:.1} ms, place {d}, in lava {d} s\n", .{ seed, tick / 60, cost * 1000 / @as(f64, @floatFromInt(@max(1, tick))), worst * 1000, battle.placing(), burnt });
 
         for (0..rules.fighters) |i| std.debug.print("  {d:>2} {s:<5} kills {d:>2} deaths {d:>2} travelled {d:>6.0} m still {d:>4.0} s\n", .{ i, rideName(i), battle.state.kills[i], battle.state.deaths[i], moved[i], idle[i] });
 
         try std.testing.expect(g.match_phase == .results);
     }
+}
+
+test "battle matches: lava wrecks whoever drives into it" {
+    jobs.enabled = false;
+    battle.on = true;
+    battle.auto = true;
+    samtruck.bare = true;
+    game_mod.team_mode = .ffa;
+
+    defer {
+        battle.on = false;
+        battle.auto = false;
+        samtruck.bare = false;
+    }
+
+    load(.battle_volcano);
+
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+
+    g.* = Game.init(5);
+
+    for (0..60 * 30) |_| {
+        var con: game_mod.Controls = .{};
+
+        battle.drive(g, &con, dt);
+        g.simulate(dt, con);
+        g.update(dt, con, g.view());
+
+        if (!battle.holding()) break;
+    }
+
+    try std.testing.expect(driving.seat != null);
+
+    const pool = shared.maps.battle_volcano.lava.pool;
+    const mine = driving.seat.?;
+    const other: usize = for (0..g.vehicles.len) |i| {
+        if (crews.pilotOf(.car, i) != null) break i;
+    } else return error.NoDriver;
+
+    for (0..60 * 6) |_| {
+        for ([_]usize{ mine, other }, 0..) |i, n| {
+            if (g.vehicles[i].alive()) g.vehicles[i].pos = .{ .x = pool.x + 12 * @as(f32, @floatFromInt(n)), .y = pool.y, .z = pool.z };
+        }
+
+        g.simulate(dt, .{});
+        g.update(dt, .{}, g.view());
+    }
+
+    try std.testing.expect(battle.state.deaths[game_mod.you] == 1);
+    try std.testing.expect(!g.vehicles[other].alive() or crews.pilotOf(.car, other) == null);
 }
 
 test "a car scrapes along every slanted island wall without stopping" {
