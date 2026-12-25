@@ -140,7 +140,7 @@ fn mapGain(map: shared.terrain.Map) f32 {
 }
 
 fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
-    if (id == .aurora and shared.maps.battle.get(map) != null) return 1.3;
+    if (id == .aurora and shared.maps.battle.get(map) != null) return if (map == .battle_volcano) 2.4 else 1.3;
 
     return switch (shared.maps.battle.kin(map)) {
         .alpine => switch (id) {
