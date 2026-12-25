@@ -632,7 +632,7 @@ fn staticSide() c_int {
     if (assets.mobile) return static_res;
 
     return switch (shared.terrain.current) {
-        .japan => static_res * 2,
+        .japan, .construction => static_res * 2,
         else => static_res,
     };
 }

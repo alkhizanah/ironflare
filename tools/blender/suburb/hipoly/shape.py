@@ -196,17 +196,48 @@ def weld(P, N, U, C, F):
     return P[first][ranked], N[first][ranked], U[first][ranked], C[first][ranked], order[F]
 
 
-def save(path, name, arrays, shift):
+def settle(P, N, U, C, F):
+    T = P[F]
+    face = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    size = np.linalg.norm(face, axis=1)
+    flat = np.linalg.norm(N, axis=1) < 0.5
+    if flat.any():
+        _, spot = np.unique(np.round(P, 4), axis=0, return_inverse=True)
+        spot = spot.reshape(-1)
+        pull = np.zeros((spot.max() + 1, 3))
+        for k in range(3):
+            np.add.at(pull, spot[F[:, k]], face)
+        N = N.copy()
+        N[flat] = pull[spot[flat]]
+        still = np.linalg.norm(N, axis=1) < 1e-9
+        N[still] = (0, 1, 0)
+        N /= np.linalg.norm(N, axis=1, keepdims=True)
+    unit = face / np.maximum(size, 1e-12)[:, None]
+    lean = np.einsum("ij,ikj->ik", unit, N[F])
+    span = np.ptp(P, axis=0).max()
+    turned = (lean < -0.25) & (size > 8e-5 * span * span)[:, None]
+    t, k = np.nonzero(turned)
+    if len(t) and len(P) + len(t) <= 65535:
+        old = F[t, k]
+        F = F.copy()
+        F[t, k] = len(P) + np.arange(len(t))
+        P, U, C = np.concatenate([P, P[old]]), np.concatenate([U, U[old]]), np.concatenate([C, C[old]])
+        N = np.concatenate([N, unit[t]])
+    return P, N, U, C, F
+
+
+def save(path, name, arrays, shift, placed=False):
     P, N, U, C, F = arrays
     P = np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1) + shift
     N = np.stack([N[:, 0], N[:, 2], -N[:, 1]], 1)
+    P, N, U, C, F = settle(P, N, U, C, F)
     P = np.round(P * 4096) / 4096
     N = np.round(N * 127) / 127
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
     N = np.round(N * 1024) / 1024
     layered = (C[:, 3] < 62) & (C[:, 3] != 41)
     U = U.copy()
-    if layered.any():
+    if layered.any() and not placed:
         U[layered] += np.maximum(np.ceil(1.05 - U[layered].min(0)), 0)
     U = np.round(U * 2048) / 2048
     rgb = np.clip(np.round(C[:, :3]), 0, 255) * 257

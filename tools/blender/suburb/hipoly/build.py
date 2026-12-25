@@ -12,19 +12,20 @@ import props
 import civic
 import heavy
 import plant
+import refine
 import works
 import street
 
 STEPS = ((0.010, 0), (0.030, 0), (0.080, 1), (0.200, 2), (0.500, 2))
 
-ALL = {**street.ALL, **props.ALL, **works.ALL, **plant.ALL, **heavy.ALL, **civic.ALL}
+ALL = {**street.ALL, **props.ALL, **works.ALL, **plant.ALL, **heavy.ALL, **civic.ALL, **refine.ALL}
 
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 total = 0
 for name in sys.argv[2:] or [*street.ALL, *props.ALL]:
     full, shift = {}, None
-    for level in {0} | {q for _, q in STEPS}:
+    for level in {0} | {q for _, q in STEPS + refine.STEPS}:
         parts.QUALITY["level"] = level
         mesh, shift = ALL[name]()
         full[level] = weld(*mesh.arrays())
@@ -32,14 +33,14 @@ for name in sys.argv[2:] or [*street.ALL, *props.ALL]:
     P, N, U, C, F = full[0]
     counts = []
     room = sorted(np.ptp(P, axis=0))[1] * 0.09
-    steps = [(e, q) for e, q in STEPS if e <= room]
+    steps = [(e, q) for e, q in (refine.STEPS if name in refine.NAMES else STEPS) if e <= room]
     whole, slack = lod.compact(P, N, U, C, lod.order(F, len(P))), 0.001
     while len(whole[0]) > 65535:
         whole, slack = lod.simplify(full[0], slack), slack * 1.25
     chain = [(f"{name}.pc", whole)]
     chain += [(f"{name}.pc.lod{i + 1}", lod.simplify(full[q], e)) for i, (e, q) in enumerate(steps)]
     for file, arrays in chain:
-        tris, verts, size = save(os.path.join(out, file + ".glb"), file, arrays, shift)
+        tris, verts, size = save(os.path.join(out, file + ".glb"), file, arrays, shift, name in refine.NAMES)
         counts.append(tris)
         total += size
     open(os.path.join(out, name + ".pc.lods"), "w").write(" ".join("%.5f" % (4 * e) for e, _ in steps) + " chain\n")

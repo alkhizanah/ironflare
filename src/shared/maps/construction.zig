@@ -610,7 +610,7 @@ fn excavation(x: f32, z: f32, h: f32, fine: f32, grit: f32, n: api.Vec3) [3]f32 
     floor_c = mixc(floor_c, .{ 112, 96, 79 }, t.smooth(pit[3] - 6, pit[3] - 2.6, z) * 0.2);
     c = mixc(c, .{ 116, 99, 81 }, toe * 0.2);
 
-    if (noon) c = .{ c[0] * 0.98, c[1] * 0.98, c[2] * 0.98 };
+    if (noon) c = .{ c[0] * 0.85, c[1] * 0.87, c[2] * 0.9 };
 
     return mixc(worked(floor_c, x, z, fine, grit), c, wall);
 }
@@ -638,8 +638,8 @@ fn hills(x: f32, z: f32) api.Rgb {
         const verge = 1 - t.smooth(5, 24, out + (t.fbm(x * 0.09 + 3, z * 0.09 - 6) - 0.5) * 22);
         const tuft = t.smooth(0.44, 0.6, t.fbm(x * 0.55 - 7, z * 0.55 + 15));
 
-        c = mixc(mixc(.{ 130, 118, 72 }, .{ 106, 110, 60 }, turf), .{ 78, 88, 44 }, sward * 0.9);
-        c = mixc(c, .{ 126, 101, 72 }, @max(scrape * 0.85, verge) * (1 - tuft * 0.4));
+        c = mixc(mixc(.{ 138, 128, 70 }, .{ 112, 121, 56 }, turf), .{ 84, 100, 42 }, sward * 0.9);
+        c = mixc(c, .{ 138, 110, 74 }, @max(scrape * 0.5, verge * 0.8) * (1 - tuft * 0.55));
     }
 
     return api.shade(c, vary * (1 + n.x * 0.05 - n.z * 0.03));
@@ -756,7 +756,10 @@ fn ground(x: f32, z: f32) api.Rgb {
         occ = @min(occ, 0.72 + 0.28 * t.smooth(0, 1.4, @sqrt(dx * dx + dz * dz)));
     }
 
-    return api.shade(c, 0.84 * vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
+    const earthy = t.smooth(0.08, 0.16, 1 - c[2] / @max(c[0], 1));
+    const lift = if (noon) mixc(.{ 1.05, 1.03, 1 }, .{ 1.12, 1.07, 0.98 }, earthy) else [3]f32{ 1, 1, 1 };
+
+    return api.shade(.{ c[0] * lift[0], c[1] * lift[1], c[2] * lift[2] }, 0.84 * vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
 }
 
 fn segDist(x: f32, z: f32, ax: f32, az: f32, bx: f32, bz: f32) f32 {

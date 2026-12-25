@@ -1128,7 +1128,7 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
 
     if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return plain;
 
-    if (shared.terrain.current == .japan and @import("strain.zig").weak) return plain;
+    if ((shared.terrain.current == .japan or shared.terrain.current == .construction) and @import("strain.zig").weak) return plain;
 
     var path_buf: [512]u8 = undefined;
 

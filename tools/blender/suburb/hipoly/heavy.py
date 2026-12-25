@@ -12,8 +12,8 @@ from shape import Mesh
 from works import bar
 
 KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../src/client/assets/props/construction")
-PILE = (104, 58, 34)
-BEAM = (104, 60, 34)
+PILE = (74, 79, 83)
+BEAM = (116, 71, 38)
 
 
 def beam(m, axis, at, a, b, h, w, rgb, code=54, tf=0.018, tw=0.012, up=(0, 0, 1), out=(0, 1, 0)):
@@ -51,11 +51,11 @@ def pilewall():
             P, C = np.array(P), np.array(C)
             i = np.arange(len(zs) - 1) * 2
             F = np.concatenate([np.stack([i, i + 1, i + 3], 1), np.stack([i, i + 3, i + 2], 1)])
-            m.add(P.reshape(-1, 3), [n] * len(zs) * 2, F, C.reshape(-1, 3), 54)
+            m.add(P.reshape(-1, 3), [n] * len(zs) * 2, F, C.reshape(-1, 3), 30)
         x = x0 + 0.4065
         for s in (-1, 1):
-            m.tube([(x + s * 0.012, -0.207 - 0.004 * (s > 0), -7.2), (x + s * 0.012, -0.207 - 0.004 * (s > 0), 0.33)], 0.013, tone(sheet, 0.8), 54, 6)
-        m.box((x - 0.006, x + 0.03), (-0.226, -0.2), (-7.2, 0.33), tone(sheet, 0.9), 54, 0.006)
+            m.tube([(x + s * 0.012, -0.207 - 0.004 * (s > 0), -7.2), (x + s * 0.012, -0.207 - 0.004 * (s > 0), 0.33)], 0.013, tone(sheet, 0.8), 30, 6)
+        m.box((x - 0.006, x + 0.03), (-0.226, -0.2), (-7.2, 0.33), tone(sheet, 0.9), 30, 0.006)
         with m.at(x0 + 0.0985, 0.12, 0.17, 0, 90):
             m.lathe([(0.03, 0.001), (0, 0.001)], (26, 20, 17), 54, 14)
     m.box((-4, 4), (-0.235, 0.135), (0.315, 0.335), tone(BEAM, 1.0), 54, 0.004)
@@ -284,7 +284,7 @@ def heap(name, seed, code, pebbles):
         high = grid[kx, ky + 1] * (1 - f[..., 0]) + grid[kx + 1, ky + 1] * f[..., 0]
         rill = rill + amp * (low * (1 - f[..., 1]) + high * f[..., 1])
     H += slope * rill - slope * 0.03
-    base = np.array({"sand": (148, 122, 87), "spoil": (112, 90, 67)}[name], float)
+    base = np.array({"sand": (148, 122, 87), "spoil": (86, 73, 57)}[name], float)
     lum = 1 + rill * slope * 1.5 + r.normal(0, 0.025, H.shape)
     lum = np.repeat(lum[..., None], 3, 2) * (0.9 + 0.16 * J[..., None])
     G = np.concatenate([np.concatenate([XY, H[..., None]], 2), np.concatenate([XY[:, :1], H[:, :1, None]], 2)], 1)
@@ -316,7 +316,7 @@ def core():
     m = Mesh(107)
     r = m.rng
     ply = (118, 86, 58)
-    for z0, z1, c in ((0.0, 3.25, (157, 157, 146)), (3.32, 6.4, (188, 188, 176))):
+    for z0, z1, c in ((0.0, 3.25, (160, 164, 138)), (3.32, 6.4, (172, 174, 148))):
         for i in range(4):
             x0, x1 = -1.996 + i, -1.004 + i
             m.box((x0, x1), (-0.15, 0.15), (z0, z1), tone(c, r.uniform(0.95, 1.04)), 10, 0.009)
@@ -325,8 +325,9 @@ def core():
                     for z in (z0 + 0.55, z0 + 1.55, z0 + 2.55):
                         with m.at(x, s * 0.15, z, 0 if s < 0 else 180, 90):
                             m.lathe([(0.034, 0.0), (0.03, 0.004), (0.024, 0.002), (0.02, 0.0006), (0, 0.0006)], tone(c, 0.5), 10, 18)
-                for z in (z0 + 1.05, z0 + 2.1):
-                    m.box((x0 + 0.01, x1 - 0.01), sorted((s * 0.149, s * 0.1525)), (z, z + 0.006), tone(c, 0.86), 10, 0.001)
+                for z in (z0 + 0.8, z0 + 1.6, z0 + 2.4):
+                    m.box((x0 + 0.004, x1 - 0.004), sorted((s * 0.149, s * 0.154)), (z - 0.012, z + 0.012), tone(c, 0.62), 10, 0.001)
+                m.box((x0 + 0.482, x0 + 0.506), sorted((s * 0.149, s * 0.154)), (z0 + 0.01, z1 - 0.01), tone(c, 0.62), 10, 0.001)
     m.box((-2, 2), (-0.125, 0.125), (3.24, 3.33), (132, 131, 120), 10, 0)
     for s in (-1, 1):
         for x in (-1.5, 0.0, 1.5):
@@ -343,7 +344,7 @@ def core():
 def framebay():
     m = Mesh(108)
     r = m.rng
-    red = (104, 60, 42)
+    red = (106, 69, 42)
     H = 3.07
     for sx in (-1, 1):
         for sy in (-1, 1):

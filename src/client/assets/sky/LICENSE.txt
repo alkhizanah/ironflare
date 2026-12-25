@@ -12,6 +12,6 @@ lab_partly (only the source of mesa_cumulus): sunflowers_puresky by Poly Haven (
 forest_range: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, graded a clearer blue with painted mountains, made by tools/tracks/forest_sky.py, then tools/tracks/forest_noon.py
 The seven skies above are baked from the 4k HDRIs with tools/tracks/sky.py (ACES with a log highlight shoulder, 4096x1024 strip, ETC2 with mips).
 suburb_noon: painted from scratch (blue gradient and thin cirrus), made by tools/blender/suburb/noon_sky.py
-noon_cumulus: sunflowers_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py
+noon_cumulus: the clouds of sunflowers_puresky by Poly Haven (polyhaven.com), CC0, on a clear blue, made by tools/sky/clear_cumulus.py
 mesa_cumulus: the clouds of sunflowers_puresky (Poly Haven, CC0), first version of noon_cumulus with a deeper blue and brighter clouds, made by tools/blender/desert_race_road/mesa_sky.py
 harbour_noon: kloofendal_48d_partly_cloudy_puresky by Poly Haven (polyhaven.com), CC0, graded with tools/sky/photo.py

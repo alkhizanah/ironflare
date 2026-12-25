@@ -3,6 +3,7 @@ import math
 import numpy as np
 
 from parts import tone
+from refine import pieces, read
 from shape import Mesh
 from works import YELLOW, ZINC, bar, nail, plank
 
@@ -33,63 +34,6 @@ def extrude(m, prof, x0, x1, rgb, code, ends=True, smooth=False):
         n = len(prof)
         for e, x in ((-1, x0), (1, x1)):
             m.add([(x, *c)] + [(x, *p) for p in prof], [(e, 0, 0)] * (n + 1), [(0, i + 1, (i + 1) % n + 1) for i in range(n)], rgb, code)
-
-
-def barrier():
-    m = Mesh(81)
-    r = m.rng
-    prof = [(0.3, 0.0), (0.3, 0.17), (0.285, 0.2), (0.21, 0.36), (0.195, 0.4), (0.18, 0.58), (0.165, 0.59), (0.158, 0.81), (0.168, 0.82), (0.135, 0.985), (0.115, 1.02), (0.085, 1.038), (0.0, 1.04)]
-    for i in range(4):
-        x0 = -1.98 + i
-        w = 0.96
-        rgb = tone(ORANGE if i % 2 == 0 else CREAM, r.uniform(0.93, 1.02))
-        other = CREAM if i % 2 == 0 else ORANGE
-        xs = [0.0, 0.012, 0.035]
-        cuts = [(0.10, 0.36), (0.60, 0.86)]
-        for s in (-1, 1):
-            grid = []
-            stations = [0, 0.012, 0.04, 0.1, 0.12, 0.34, 0.36, 0.48, 0.6, 0.62, 0.84, 0.86, 0.92, 0.948, 0.96]
-            zs = [(y, z) for y, z in prof]
-            zs[1:1] = [(0.3, 0.05), (0.3, 0.065), (0.3, 0.145), (0.3, 0.16)]
-            for t in stations:
-                edge = min(t, w - t)
-                pull = max(0, 0.03 - edge) * 0.8
-                col = []
-                for y, z in zs:
-                    pocket = 0.0
-                    if any(a + 0.015 < t < b - 0.015 for a, b in cuts) and 0.06 < z < 0.15:
-                        pocket = 0.09
-                    col.append((x0 + t, s * max(y - pull * (y > 0.02) - pocket, 0), z - pull * (z > 0.9) * 0.6))
-                grid.append(col)
-            m.grid(grid, rgb, 2, flip=s > 0)
-            for a, b in ((0.1, 0.86),):
-                m.box((x0 + a, x0 + b), sorted((s * 0.155, s * 0.176)), (0.61, 0.79), other, 2, 0.006, "+y" if s < 0 else "-y")
-            for q in (0.17, 0.29, 0.42, 0.54, 0.67, 0.79):
-                with m.at(x0 + q, 0, 0):
-                    a, b = np.array((0.284, 0.205)), np.array((0.213, 0.352))
-                    n = np.array((b[1] - a[1], a[0] - b[0]))
-                    n /= np.linalg.norm(n)
-                    P = []
-                    for dx, k in ((-0.02, 0.0), (-0.012, 0.012), (0.012, 0.012), (0.02, 0.0)):
-                        P.append([(dx, s * (a + n * k)[0], (a + n * k)[1]), (dx, s * (b + n * k)[0], (b + n * k)[1])])
-                    m.grid(P, tone(rgb, 1.02), 2, flip=s > 0)
-        for e, x in ((-1, x0), (1, x0 + w)):
-            half = [(y - 0.024 if y > 0.02 else 0, z) for y, z in prof]
-            ring = [(x, y, z) for y, z in half] + [(x, -y, z) for y, z in half[-2::-1]]
-            m.add([(x, 0, 0.4)] + ring, [(e, 0, 0)] * (len(ring) + 1), [(0, k + 1, k + 2) for k in range(len(ring) - 1)] + [(0, len(ring), 1)], tone(rgb, 0.86), 2)
-            for z in (0.24, 0.7):
-                if e > 0 and i < 3:
-                    with m.at(x + 0.02, 0, z):
-                        m.lathe([(0.055, -0.05), (0.06, -0.045), (0.06, 0.045), (0.055, 0.05), (0, 0.05)], tone(rgb, 0.9), 2, 16)
-        for a in (0.25, 0.71):
-            with m.at(x0 + a, 0, 1.03):
-                m.lathe([(0.088, 0), (0.088, 0.035), (0.075, 0.045), (0.075, 0.1), (0.068, 0.118), (0.05, 0.126), (0, 0.126)], tone(other, 0.92), 2, 24)
-        with m.at(x0 + 0.48, 0, 1.03):
-            m.lathe([(0.05, 0), (0.05, 0.012), (0.04, 0.015), (0.04, 0.045), (0.034, 0.05), (0, 0.05)], (45, 45, 46), 1, 18)
-        if i in (0, 2):
-            with m.at(x0 + 0.48, 0, 1.08):
-                m.lathe([(0.03, 0), (0.03, 0.07), (0.055, 0.075), (0.066, 0.09), (0.07, 0.13), (0.055, 0.155), (0.03, 0.165), (0, 0.168)], (236, 178, 72), 2, 22)
-    return m, (0, 0, 0)
 
 
 def coupler(m, x, y, z, rgb=(122, 78, 44)):
@@ -446,76 +390,6 @@ def frame(m, x0, x1, y0, y1, z0, z1, t, rgb, code=30, b=0.004):
     m.box((x0 + t, x1 - t), (y0, y1), (z1 - t, z1), rgb, code, b)
 
 
-def hoarding():
-    m = Mesh(90)
-    r = m.rng
-    wood = (184, 144, 92)
-    prof = [(-0.05, 0.0), (0.04, 0.0), (0.04, 0.232), (0.032, 0.24), (-0.042, 0.24), (-0.05, 0.232)]
-    extrude(m, prof, -2, 2, (124, 101, 69), 22)
-    for x in (-1.96, -0.65, 0.65, 1.96):
-        m.box((x - 0.04, x + 0.04), (0.034, 0.12), (0, 2.29), tone(wood, r.uniform(0.88, 1.05)), 22, 0.006)
-    for z in (0.36, 1.1, 2.2):
-        m.box((-1.99, 1.99), (0.03, 0.07), (z - 0.04, z + 0.04), tone(wood, r.uniform(0.86, 1.02)), 22, 0.005)
-    for x in (-0.65, 0.65):
-        with m.at(x, 0.1, 1.5):
-            d = np.array((0.34, -1.42))
-            l = np.linalg.norm(d)
-            n = np.array((-d[1], d[0])) / l * 0.036
-            a, b = np.array((0.0, 0.03)), np.array((0.0, 0.03)) + d
-            q = [a + n, b + n, b - n, a - n]
-            extrude(m, q, -0.036, 0.036, tone(wood, 0.95), 22)
-        m.box((x - 0.03, x + 0.03), (0.1, 0.42), (0.09, 0.15), tone(wood, 0.85), 22, 0.005)
-        m.box((x - 0.12, x + 0.12), (0.34, 0.47), (0, 0.09), (164, 134, 90), 46, 0.02)
-        for z in (0.4, 1.42):
-            bolt(m, x + 0.036, 0.09, z, 0.012, (96, 92, 86), 90)
-    for x in (-1.3, 0, 1.3):
-        with m.at(x, -0.26, 0):
-            rows = []
-            nu, nv = 24, 10
-            ph = r.uniform(0, 6)
-            for i in range(nu + 1):
-                t = i / nu
-                s = 2 * t - 1
-                e = max(1 - abs(s) ** 5, 0) ** 0.5
-                ring = []
-                for j in range(nv + 1):
-                    a = 2 * math.pi * (j % nv) / nv
-                    c, sn = math.cos(a), math.sin(a)
-                    f = 1 + 0.03 * math.sin(3 * a + 6 * t + ph)
-                    ring.append((-0.24 + 0.48 * t, math.copysign(abs(c) ** 0.8, c) * 0.2 * (0.75 + 0.25 * e) * f, 0.1 + math.copysign(abs(sn) ** 0.75, sn) * 0.1 * (0.35 + 0.65 * e) * min(f, 1)))
-                rows.append(ring)
-            m.grid(rows, tone((164, 134, 90), r.uniform(0.92, 1.06)), 46, flip=True)
-            for e in (-0.232, 0.232):
-                m.box((e - 0.008, e + 0.008), (-0.14, 0.14), (0.055, 0.145), (134, 108, 72), 46, 0.006)
-    for i in range(4):
-        x0, x1 = -1.99 + i, -1.01 + i
-        blue = tone((54, 98, 138), r.uniform(0.9, 1.08))
-        n = 14
-        pts = []
-        w = (x1 - x0) / n
-        for k in range(n):
-            a = x0 + k * w
-            pts += [(a, -0.018), (a + w * 0.28, -0.018), (a + w * 0.4, -0.031), (a + w * 0.88, -0.031)]
-        pts.append((x1, -0.018))
-        for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
-            m.quad([(xa, ya, 0.24), (xb, yb, 0.24), (xb, yb, 1.08), (xa, ya, 1.08)], (yb - ya, xa - xb, 0), blue, 30)
-        m.quad([(x0, 0.03, 0.24), (x1, 0.03, 0.24), (x1, 0.03, 1.08), (x0, 0.03, 1.08)], (0, 1, 0), tone(blue, 0.7), 30)
-        m.box((x0, x1), (-0.034, 0.03), (1.075, 1.155), tone((142, 137, 124), r.uniform(0.9, 1.1)), 30, 0.005)
-        m.box((x0, x1), (-0.03, 0.03), (1.16, 2.29), tone((210, 168, 107), r.uniform(0.92, 1.04)), 52, 0.004)
-        for x in (x0 + 0.08, x0 + 0.49, x1 - 0.08):
-            for z in (0.36, 0.98):
-                bolt(m, x, -0.03, z, 0.0095, tone(blue, 0.8))
-            for z in (1.22, 1.75, 2.22):
-                bolt(m, x, -0.03, z, 0.0075, (120, 104, 78))
-    for x in (-1, 0, 1):
-        m.box((x - 0.035, x + 0.035), (-0.016, 0.05), (0.24, 2.29), tone(wood, 0.72), 22, 0.004)
-    cap = [(-0.06, 2.29), (0.13, 2.29), (0.13, 2.375), (0.035, 2.4), (-0.06, 2.375)]
-    extrude(m, cap, -2, 2, (212, 167, 106), 22)
-    for x in (-1, 0, 1):
-        m.box((x - 0.05, x + 0.05), (-0.064, -0.056), (2.3, 2.365), (130, 130, 126), 6, 0.002)
-    return m, (0, 0, 0)
-
-
 def skip():
     m = Mesh(91)
     r = m.rng
@@ -655,7 +529,15 @@ def formwork():
         if s > 0:
             A2, B2 = np.array((x, 0.78, 0.09)), np.array((x, 0.19, 0.7))
             pipe(m, A2, B2, 0.022, rgb, 30, 12)
+    P, N, U, C, F = read("formwork")
+    for own in pieces(P, F):
+        v = np.unique(own)
+        if P[v][:, 2].max() < 2.75 or P[v][:, 1].max() < 0.3 or P[v][:, 2].min() < 1.9:
+            continue
+        back = np.full(len(P), -1)
+        back[v] = np.arange(len(v))
+        m.add(P[v], N[v], back[own], C[v][:, :3], int(round(C[v][:, 3].mean())))
     return m, (0, 0, 0)
 
 
-ALL = {f.__name__: f for f in (barrier, scaffold, scafstack, genset, lamp, cone, pedbar, blocks, tplate, hoarding, skip, formwork)}
+ALL = {f.__name__: f for f in (scaffold, scafstack, genset, lamp, cone, pedbar, blocks, tplate, skip, formwork)}
