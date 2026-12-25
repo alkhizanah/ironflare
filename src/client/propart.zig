@@ -1126,8 +1126,16 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
 
     if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return plain;
 
-    const dense = std.fmt.bufPrint(buf, "{s}.pc", .{plain}) catch return plain;
     var path_buf: [512]u8 = undefined;
+
+    if (shared.terrain.current == .battle_island) {
+        const own = std.fmt.bufPrint(buf, "{s}.isle.pc", .{plain}) catch return plain;
+        const at = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, own }, 0) catch return plain;
+
+        if (assets.exists(at)) return own;
+    }
+
+    const dense = std.fmt.bufPrint(buf, "{s}.pc", .{plain}) catch return plain;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, dense }, 0) catch return plain;
 
     return if (assets.exists(path)) dense else plain;

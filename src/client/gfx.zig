@@ -2176,10 +2176,18 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        // Two spare codes route Suburb footways and roads to their own
     \\        // existing relief channels. No extra sample in the gameplay shader.
     \\        bakeLayer = terrainPave.x > 1.0 && lum > 0.385 ? 14.0 : 15.0;
+    \\#ifdef GL_ES
     \\        if (abs(terrainPave.x - 0.08) < 0.001 && g.b > g.r * 0.985) {
     \\            bakeLayer = 14.0;
     \\            col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.80), pave);
     \\        }
+    \\#else
+    \\        float cool = g.b / max(g.r, 0.001);
+    \\        if (abs(terrainPave.x - 0.08) < 0.001 && (cool > 0.985 || (cool > 0.86 && dot(g.rgb, vec3(0.3333)) > 0.47))) {
+    \\            bakeLayer = 14.0;
+    \\            col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.80), pave * smoothstep(0.84, 0.985, cool));
+    \\        }
+    \\#endif
     \\        bakeDetail = pave;
     \\    }
     \\#endif
@@ -3503,6 +3511,47 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\uniform vec4 codePick;
     \\uniform vec4 terrainInvMean[5];
+    \\#if defined(BIG_GROUND) && !defined(GL_ES)
+    \\vec4 evenDetail(highp vec2 uv, float cells) {
+    \\    highp vec2 at = uv * cells;
+    \\    highp vec2 low = floor(at);
+    \\    vec2 f = smoothstep(0.0, 1.0, vec2(at - low));
+    \\    vec4 a = textureLod(groundDetail, (low + 0.5) / cells, 0.0);
+    \\    vec4 b = textureLod(groundDetail, (low + vec2(1.5, 0.5)) / cells, 0.0);
+    \\    vec4 c = textureLod(groundDetail, (low + vec2(0.5, 1.5)) / cells, 0.0);
+    \\    vec4 d = textureLod(groundDetail, (low + 1.5) / cells, 0.0);
+    \\    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
+    \\}
+    \\#endif
+    \\#if defined(BIG_GROUND) && !defined(GL_ES) && !defined(FAR_GROUND)
+    \\vec4 chips(highp vec2 p) {
+    \\    highp vec2 c = mod(p, 1024.0);
+    \\    highp vec4 h = fract(vec4(c.xyx, c.y) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    \\    h += dot(h, h.wzxy + 33.33);
+    \\    return fract((h.xxyz + h.yzzw) * h.zywx);
+    \\}
+    \\float crumbs(highp vec2 p) {
+    \\    highp vec2 low = floor(p);
+    \\    vec2 f = smoothstep(0.0, 1.0, vec2(p - low));
+    \\    return mix(mix(chips(low).x, chips(low + vec2(1.0, 0.0)).x, f.x), mix(chips(low + vec2(0.0, 1.0)).x, chips(low + 1.0).x, f.x), f.y);
+    \\}
+    \\vec3 gravelOn(vec3 under, vec3 other, highp vec2 at, float scale, float amount, float blur) {
+    \\    highp vec2 q = at * scale;
+    \\    highp vec2 c = floor(q);
+    \\    vec4 h = chips(c);
+    \\    if (h.w > amount) return under;
+    \\    vec4 g = chips(c + 71.0);
+    \\    vec2 o = vec2(q - c) - 0.5 - (h.xy - 0.5) * 0.44;
+    \\    o = vec2(o.x * (0.8 + 0.4 * g.x) + o.y * (g.y - 0.5) * 0.7, o.y);
+    \\    float size = 0.13 + 0.17 * h.z;
+    \\    float soft = min(blur * scale / size, 0.9);
+    \\    float on = 1.0 - smoothstep(1.0 - soft * 0.5 - 0.08, 1.0 + soft, length(o) / size);
+    \\    float under_it = 1.0 - smoothstep(0.7, 1.65, length(o - vec2(0.05, 0.06)) / size);
+    \\    float tone = dot(mix(under, other, 0.6), vec3(0.3, 0.59, 0.11));
+    \\    vec3 stone = tone * mix(vec3(1.12, 1.02, 0.88), vec3(1.0, 1.0, 0.98), g.z) * (0.62 + 0.42 * g.w - 0.3 * dot(o, vec2(0.6, 0.8)) / size);
+    \\    return mix(under * (1.0 - 0.42 * under_it), stone, on);
+    \\}
+    \\#endif
     \\void main() {
     \\    highp float dist = length(viewPos - worldPos);
     \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
@@ -3546,12 +3595,107 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    puv = worldPos.xz - mix(vec2(0.0, sign(n.z)), vec2(sign(n.x), 0.0), step(an.z + 0.2 * sin(worldPos.y * 5.0 + worldPos.x * 3.0), an.x)) * (min(worldPos.y, 0.0) * 0.6 * step(n.y, 0.86));
     \\#endif
     \\#ifdef BIG_GROUND
+    \\#if !defined(GL_ES) && !defined(FAR_GROUND)
+    \\#define PICKED_GROUND
+    \\#ifdef RUNTIME_GROUND
+    \\    highp vec2 room = vec2(textureSize(groundLit, 0));
+    \\#else
+    \\    highp vec2 room = vec2(textureSize(groundCode, 0));
+    \\#endif
+    \\    vec4 sway = evenDetail(puv * 0.051, 32.0);
+    \\    vec4 torn = mix(evenDetail(puv * 0.27, 32.0), evenDetail(puv * 0.27, 8.0), smoothstep(14.0, 50.0, dist));
+    \\    highp vec2 spot = buv * room - 0.5 + (sway.rg + sway.ba) * (1.0 - smoothstep(45.0, 86.0, dist));
+    \\    highp vec2 corner = floor(spot);
+    \\    vec2 part = smoothstep(0.0, 1.0, vec2(spot - corner));
+    \\    vec4 share = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+    \\    vec4 kinds;
+    \\    vec4 codes;
+    \\    vec3 tints[4];
+    \\    for (int k = 0; k < 4; k++) {
+    \\        ivec2 at = clamp(ivec2(corner) + ivec2(k & 1, k >> 1), ivec2(0), ivec2(room) - 1);
+    \\#ifdef RUNTIME_GROUND
+    \\        vec4 here = texelFetch(groundLit, at, 0);
+    \\        codes[k] = here.a * 255.0;
+    \\#else
+    \\        vec4 here = texelFetch(groundCode, at, 0);
+    \\        codes[k] = dot(here.ra, codePick.xw) * 255.0;
+    \\#endif
+    \\        kinds[k] = floor(codes[k] * 0.0625 + 0.02);
+    \\#ifdef RAIN_FILM
+    \\        tints[k] = textureLod(groundLit, (vec2(at) + 0.5) / room, 0.0).rgb;
+    \\#else
+    \\        tints[k] = textureLod(groundCode, (vec2(at) + 0.5) / room, 0.0).rgb;
+    \\#endif
+    \\    }
+    \\    vec4 slab = step(abs(kinds - 14.0), vec4(0.5));
+    \\    float slabs = dot(slab, vec4(1.0));
+    \\    if (slabs > 0.5 && slabs < 3.5) {
+    \\        vec4 pale = vec4(dot(tints[0], vec3(0.33)), dot(tints[1], vec3(0.33)), dot(tints[2], vec3(0.33)), dot(tints[3], vec3(0.33)));
+    \\        vec4 swap = step(vec4(14.5), kinds) * step(vec4(dot(pale, slab) / slabs * 0.74), pale);
+    \\        kinds -= swap;
+    \\        codes -= swap * 16.0;
+    \\    }
+    \\    float ragged = max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
+    \\    float best = -9.0;
+    \\    float next = -9.0;
+    \\    vec4 mine = vec4(0.0);
+    \\    vec4 theirs = vec4(0.0);
+    \\    for (int k = 0; k < 4; k++) {
+    \\        vec4 same = share * step(abs(kinds - kinds[k]), vec4(0.5));
+    \\        float turn = kinds[k] * 1.7;
+    \\        float score = dot(same, vec4(1.0)) + dot(torn, vec4(cos(turn), sin(turn), cos(turn * 1.9), sin(turn * 1.9))) * ragged;
+    \\        if (score > best + 0.0001) {
+    \\            next = best;
+    \\            theirs = mine;
+    \\            best = score;
+    \\            mine = same;
+    \\        } else if (score < best - 0.0001 && score > next) {
+    \\            next = score;
+    \\            theirs = same;
+    \\        }
+    \\    }
+    \\    mine /= max(dot(mine, vec4(1.0)), 0.0001);
+    \\    float picked = dot(mine, codes);
+    \\    vec4 lit = vec4(tints[0] * mine.x + tints[1] * mine.y + tints[2] * mine.z + tints[3] * mine.w, picked / 255.0);
+    \\    float hem = 1.0;
+    \\    if (next > -8.0) {
+    \\        theirs /= max(dot(theirs, vec4(1.0)), 0.0001);
+    \\        vec3 other = tints[0] * theirs.x + tints[1] * theirs.y + tints[2] * theirs.z + tints[3] * theirs.w;
+    \\        hem = smoothstep(0.0, 0.05 + dist * 0.004, best - next);
+    \\        lit.rgb = mix((lit.rgb + other) * 0.5, lit.rgb, hem);
+    \\        lit.rgb *= 1.0 - 0.10 * (1.0 - smoothstep(0.0, 0.22, best - next)) * (1.0 - smoothstep(20.0, 60.0, dist));
+    \\        float close = 1.0 - smoothstep(22.0, 52.0, dist);
+    \\        if (close > 0.0) {
+    \\            float border = 1.0 - smoothstep(0.0, 0.66, best - next);
+    \\            float cloud = crumbs(puv * 2.3) * 0.45 + crumbs(puv * 7.1) * 0.35 + crumbs(puv * 19.0) * 0.2;
+    \\            float rough = 0.03 + dist * 0.004;
+    \\            float spill = smoothstep(0.52 - rough, 0.52 + rough, cloud * 0.9 + border * 0.55 - 0.48) * close;
+    \\            if (spill > 0.5) {
+    \\                picked = dot(theirs, codes);
+    \\                lit.a = picked / 255.0;
+    \\            }
+    \\            lit.rgb = mix(lit.rgb, other, spill * 0.92);
+    \\            float small = 1.0 - smoothstep(9.0, 26.0, dist);
+    \\            if (small > 0.0) {
+    \\                vec3 strewn = gravelOn(lit.rgb, other, puv, 15.0, border * 0.62, dist * 0.0011);
+    \\                strewn = gravelOn(strewn, other, puv + 3.7, 7.5, border * 0.42, dist * 0.0011);
+    \\                lit.rgb = mix(lit.rgb, strewn, small);
+    \\            }
+    \\        }
+    \\    }
+    \\#ifndef RAIN_FILM
+    \\    if (dist > 58.0) lit.rgb = mix(lit.rgb, textureLod(groundLit, buv, 0.0).rgb, smoothstep(58.0, 88.0, dist));
+    \\#endif
+    \\    vec3 baked = lit.rgb;
+    \\#else
     \\    vec4 fray = texture(groundDetail, puv * 0.31, 4.0) - 0.5;
     \\#ifdef CLIFF_ROCK
     \\    fray *= 1.0 - 0.8 * side;
     \\#endif
     \\    buv += (fray.rg + fray.ba) * (3.8 * groundXf.y * (1.0 - smoothstep(45.0, 86.0, dist)));
+    \\#endif
     \\#ifndef FAR_GROUND
+    \\#ifndef PICKED_GROUND
     \\#ifdef RAIN_FILM
     \\    vec4 lit = textureLod(groundLit, buv, 0.0);
     \\#else
@@ -3559,6 +3703,7 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    if (dist > 58.0) lit.rgb = mix(lit.rgb, textureLod(groundLit, buv, 0.0).rgb, smoothstep(58.0, 88.0, dist));
     \\#endif
     \\    vec3 baked = lit.rgb;
+    \\#endif
     \\    highp vec2 broad = vec2(dot(worldPos.xz, vec2(0.0461, 0.0287)), dot(worldPos.xz, vec2(-0.0287, 0.0461)));
     \\    highp vec2 broadX = dFdx(broad);
     \\    highp vec2 broadY = dFdy(broad);
@@ -3581,7 +3726,9 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    // Filtering a packed layer ID with its neighbours selects unrelated materials.
     \\    // The phone loads groundCode on its own with nearest filtering.
-    \\#if defined(RUNTIME_GROUND) || !defined(GL_ES)
+    \\#ifdef PICKED_GROUND
+    \\    float code = picked;
+    \\#elif defined(RUNTIME_GROUND) || !defined(GL_ES)
     \\#ifdef RUNTIME_GROUND
     \\    highp ivec2 size = textureSize(groundLit, 0);
     \\#else
@@ -3629,6 +3776,15 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\        float pd = mix(dot(surface.ga, vec2(0.24, 0.65)), surface.b * 1.06, 15.0 - l);
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
+    \\#if defined(PICKED_GROUND) && defined(PAVE_SCALE)
+    \\        if (l < 14.5 && dist < 48.0) {
+    \\            float joint = 1.0 - smoothstep(-0.58, -0.22, surface.b);
+    \\            float wild = smoothstep(0.42, 0.62, crumbs(puv * 0.55) * 0.6 + crumbs(puv * 3.4) * 0.4);
+    \\            float blade = crumbs(puv * 34.0) * 0.6 + crumbs(puv * 71.0) * 0.4;
+    \\            vec3 green = mix(vec3(0.24, 0.29, 0.11), vec3(0.45, 0.46, 0.20), blade) * (0.45 + 0.9 * dot(baked, vec3(0.33)));
+    \\            col = mix(col, green, joint * wild * 0.85 * (1.0 - smoothstep(26.0, 48.0, dist)));
+    \\        }
+    \\#endif
     \\    } else
     \\#endif
     \\    {

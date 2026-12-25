@@ -72,7 +72,7 @@ pub fn bake(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void
     bigground.window = null;
     lava.glow(r, cam, target);
 
-    const bare = rl.LoadRenderTexture(2048, 2048);
+    const bare = rl.LoadRenderTexture(width, width);
     const with_bare = bare.id != 0 and bare.texture.id != 0 and rlgl.rlFramebufferComplete(bare.id);
 
     if (with_bare) {
