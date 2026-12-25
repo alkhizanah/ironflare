@@ -2016,7 +2016,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
 
     shared.terrain.configure();
-    if (!assets.mobile and (shared.terrain.current == .battle_island or shared.terrain.current == .japan)) @import("strain.zig").probe();
+    if (!assets.mobile and (shared.maps.battle.current() != null or shared.terrain.current == .japan)) @import("strain.zig").probe();
     buildWorldAnimated();
     if (!assets.mobile) @import("flora.zig").prepare();
     memlog.at("world built");
