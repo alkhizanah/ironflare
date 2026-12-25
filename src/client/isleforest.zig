@@ -18,15 +18,16 @@ const cell: f32 = 64;
 const across = 36;
 const kind_n = 8;
 const level_n = 4;
-const max_moving = 3600;
+const max_moving = 8000;
 const spare_trees = 14;
 
 pub const near_cast: f32 = 110;
 
 const Crown = battle.Crown;
-const Group = struct { start: u32 = 0, count: u32 = 0, low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 } };
+const Group = struct { start: u32 = 0, count: u32 = 0, low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 }, scale: f32 = 0 };
 const Plot = struct { low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 }, at: u16 = 0 };
-const Sight = struct { seen: bool = false, fades: bool = false, close: bool = false, level: u8 = 0, gap: f32 = 0 };
+const Sight = struct { seen: bool = false, near: f32 = 0, far: f32 = 0 };
+const Band = struct { from: f32, to: f32 };
 const Run = struct { start: u32 = 0, count: u32 = 0 };
 const Batch = struct { gap: f32, kind: u8, run: Run };
 
@@ -338,6 +339,7 @@ fn load(scenery: *const propart.Props) void {
 
         stems[g.start + g.count] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, 1 };
         g.count += 1;
+        g.scale = @max(g.scale, p.scale);
         g.low = .{ .x = @min(g.low.x, p.pos.x - wide), .y = @min(g.low.y, p.pos.y), .z = @min(g.low.z, p.pos.z - wide) };
         g.high = .{ .x = @max(g.high.x, p.pos.x + wide), .y = @max(g.high.y, p.pos.y + trees[k].crown.top * p.scale), .z = @max(g.high.z, p.pos.z + wide) };
     }
@@ -546,20 +548,16 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     moonlit(scenery, r.environment.night != 0);
 
     const island = bigground.map();
-    const up = eye.y - @max(island.height(eye.x, eye.z), island.sea_level);
-    const full = island.look.tree_reach;
-    const wide = full + (85 - full) * smooth(14, 70, up);
+    const up = @max(0, eye.y - @max(island.height(eye.x, eye.z), island.sea_level));
+    const reach = island.look.tree_reach * settings.view_dist;
+    const high = 1 - smooth(20, 130, up) * @as(f32, if (assets.mobile) 0.35 else 0);
+    const wood = band(reach * wood_fade[0] * high, reach * wood_fade[1] * high, up);
 
-    propart.tree_reach = @max(1, wide * (1 - smooth(70, 170, up)));
-
-    const reach = propart.tree_reach * settings.view_dist;
-    const inner = reach * 0.93;
-    const outer = reach * 0.95;
-
-    propart.tree_band = 0.045;
+    propart.tree_reach = @max(1, wood.to / settings.view_dist);
+    propart.tree_band = 1 - @max(0, wood.from) / @max(1, wood.to);
 
     var used: u32 = 0;
-    var mixed: [kind_n]Run = @splat(.{});
+    var mixed: [kind_n][level_n]Run = @splat(@splat(.{}));
     var queue: [level_n][240]Batch = undefined;
     var queued: [level_n]usize = @splat(0);
 
@@ -570,89 +568,85 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
 
     for (plots[0..plot_n]) |*plot| {
         const size = plot.high.sub(plot.low).scale(0.5);
-        const middle = plot.low.add(size);
         const gap = span(eye, plot);
-        const away = middle.sub(eye).length();
 
-        sights[plot.at] = .{
-            .seen = gap[1] >= inner and gfx.sphereVisible(middle, size.length()),
-            .fades = gap[0] < outer,
-            .close = gap[1] < inner or gap[0] < outer,
-            .level = if (away < steps[0]) 0 else if (away < steps[1]) 1 else if (away < steps[2]) 2 else 3,
-            .gap = gap[0],
-        };
+        sights[plot.at] = .{ .seen = gfx.sphereVisible(plot.low.add(size), size.length()), .near = gap[0], .far = gap[1] };
     }
 
     for (0..kind_n) |k| {
         if (models[k][0] == null) continue;
 
-        var run: Run = .{};
-        var held: usize = 0;
-        var close: f32 = 0;
+        const fade = scenery.treeFade(@backingInt(island.trees[k].prop));
+        var bands: [level_n]Band = undefined;
+        var first: usize = 0;
 
-        mixed[k].start = used;
+        bands[0] = if (wood.to < 1) closed else .{ .from = fade.from, .to = fade.to };
 
-        for (plots[0..plot_n]) |*plot| {
-            const sight = &sights[plot.at];
-            const g = &groups[k * across * across + plot.at];
+        for (steps, 1..) |far, i| {
+            const outer = far * step_reach[i - 1];
 
-            if (g.count == 0) continue;
+            bands[i] = band(outer * 0.82, outer, up);
 
-            if (sight.close and run.count > 0) {
-                hold(r, &queue[held], &queued[held], k, held, run, close);
-                run = .{};
-            }
-
-            if (!sight.seen) continue;
-
-            if (sight.fades) {
-                for (stems[g.start..][0..g.count]) |m| {
-                    const dx = m[12] - eye.x;
-                    const dz = m[14] - eye.z;
-                    const cover = smooth(inner, outer, @sqrt(dx * dx + dz * dz));
-
-                    if (cover <= 0.01 or used >= stage.len) continue;
-
-                    stage[used] = m;
-                    stage[used][15] = @max(cover, 0.02);
-                    used += 1;
-                }
-
-                continue;
-            }
-
-            const level: usize = sight.level;
-
-            const slack: u32 = if (level >= 2) spare_trees else 0;
-
-            if (run.count > 0 and level == held and g.start - (run.start + run.count) <= slack) {
-                run.count = g.start + g.count - run.start;
-                close = @min(close, sight.gap);
-
-                continue;
-            }
-
-            hold(r, &queue[held], &queued[held], k, held, run, close);
-            run = .{ .start = g.start, .count = g.count };
-            close = sight.gap;
-            held = level;
+            if (bands[i].from < bands[0].to) first = i;
         }
 
-        hold(r, &queue[held], &queued[held], k, held, run, close);
-        mixed[k].count = used - mixed[k].start;
-    }
+        for (first..level_n) |level| {
+            const in = if (level == first) bands[0] else bands[level];
+            const out: Band = if (level + 1 < level_n) bands[level + 1] else .{ .from = 1e9, .to = 2e9 };
+            var run: Run = .{};
+            var close: f32 = 0;
 
-    if (used > 0) {
-        now = (now + 1) % moving.len;
-        rlgl.rlUpdateVertexBuffer(moving[now], stage.ptr, @intCast(used * 64), 0);
+            mixed[k][level].start = used;
 
-        for (mixed, 0..) |m, k| {
-            if (m.count == 0) continue;
+            for (plots[0..plot_n]) |*plot| {
+                const sight = &sights[plot.at];
+                const g = &groups[k * across * across + plot.at];
 
-            const level: usize = if (up > 30 or !assets.mobile) 0 else 1;
+                if (g.count == 0 or !sight.seen) continue;
 
-            r.drawPropRange(models[k][level].?, moving[now], m.start, m.count, true, .all, true, null);
-            triangles += faces(k, level) * m.count;
+                const near = sight.near - fade.radius * g.scale;
+                const whole = near >= in.to and sight.far <= out.from;
+
+                if (!whole and run.count > 0) {
+                    hold(r, &queue[level], &queued[level], k, level, run, close);
+                    run = .{};
+                }
+
+                if (sight.far <= in.from or near >= out.to) continue;
+
+                if (!whole) {
+                    for (stems[g.start..][0..g.count]) |m| {
+                        const dx = m[12] - eye.x;
+                        const dz = m[14] - eye.z;
+                        const away = @sqrt(dx * dx + dz * dz) - fade.radius * @sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                        const cover = coverage(in, out, away);
+
+                        if (cover == 0 or used >= stage.len) continue;
+
+                        stage[used] = m;
+                        stage[used][15] = cover;
+                        used += 1;
+                    }
+
+                    continue;
+                }
+
+                const slack: u32 = if (level >= 2) spare_trees else 0;
+
+                if (run.count > 0 and g.start - (run.start + run.count) <= slack) {
+                    run.count = g.start + g.count - run.start;
+                    close = @min(close, sight.near);
+
+                    continue;
+                }
+
+                hold(r, &queue[level], &queued[level], k, level, run, close);
+                run = .{ .start = g.start, .count = g.count };
+                close = sight.near;
+            }
+
+            hold(r, &queue[level], &queued[level], k, level, run, close);
+            mixed[k][level].count = used - mixed[k][level].start;
         }
     }
 
@@ -663,4 +657,47 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
 
         for (batches) |b| emit(r, b.kind, level, b.run);
     }
+
+    if (used == 0) return;
+
+    now = (now + 1) % moving.len;
+    rlgl.rlUpdateVertexBuffer(moving[now], stage.ptr, @intCast(used * 64), 0);
+
+    for (mixed, 0..) |row, k| {
+        for (row, 0..) |m, level| {
+            if (m.count == 0) continue;
+
+            r.drawPropRange(models[k][level].?, moving[now], m.start, m.count, true, .all, true, null);
+            triangles += faces(k, level) * m.count;
+        }
+    }
+}
+
+const closed: Band = .{ .from = -1001, .to = -1000 };
+
+const wood_fade: [2]f32 = if (assets.mobile) .{ 0.84, 0.96 } else .{ 0.78, 0.98 };
+const step_reach: [3]f32 = if (assets.mobile) .{ 0.88, 0.9, 0.9 } else .{ 1, 1, 1 };
+
+fn band(from: f32, to: f32, up: f32) Band {
+    if (to <= up + 0.5) return closed;
+
+    const outer = @sqrt(to * to - up * up);
+
+    return .{ .from = @min(@sqrt(@max(from * from - up * up, 0)), outer * 0.95), .to = outer };
+}
+
+fn coverage(in: Band, out: Band, away: f32) f32 {
+    if (away <= in.from or away >= out.to) return 0;
+
+    if (away < in.to) {
+        const left = 1 - smooth(in.from, in.to, away);
+
+        return if (left < 0.003) 1 else if (left > 0.997) 0 else -left;
+    }
+
+    if (away <= out.from) return 1;
+
+    const left = 1 - smooth(out.from, out.to, away);
+
+    return if (left > 0.997) 1 else if (left < 0.003) 0 else left;
 }

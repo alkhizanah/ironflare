@@ -1,5 +1,6 @@
 const std = @import("std");
 const isleforest = @import("isleforest.zig");
+const bigground = @import("bigground.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
@@ -166,7 +167,16 @@ const none: u8 = 255;
 const Shown = struct {
     level: u8 = none,
     seen: u32 = 0,
+    now: u8 = none,
+    past: u8 = none,
+    drawn: u32 = 0,
+    began: f32 = 0,
 };
+
+const Ghost = struct { index: u32 = 0, level: u8 = 0, coverage: f32 = 0 };
+const ghost_room = 14;
+const blend_time: f32 = 0.6;
+var haunted: [kind_count]u32 = @splat(0);
 
 var shown: []Shown = &.{};
 var shown_frame: u32 = 1;
@@ -375,6 +385,7 @@ const Pass = struct {
     visibility: pvs.View,
     seen: ?usize,
     occluder_reach: f32,
+    time: f32,
 };
 
 var picks: Picks = .{};
@@ -387,6 +398,9 @@ const PickTask = struct {
     found: u32 = 0,
     blends: u32 = 0,
     levels: [level_count]u32 = @splat(0),
+    ghosts: u32 = 0,
+    booked: u32 = 0,
+    ghost: [ghost_room]Ghost = @splat(.{}),
 };
 
 const max_pick_tasks = 4096;
@@ -1054,10 +1068,20 @@ fn raceFoliageScale(slot: *const Slot) f32 {
     return 1;
 }
 
+const card_from: f32 = 120;
+
+fn closer(slot: *const Slot) f32 {
+    if (assets.mobile or !bigground.active()) return 1;
+
+    return if (slot.size < 3.6) 0.5 else 0.32;
+}
+
 fn farDistance(slot: *const Slot) f32 {
     if (slot.lod == null) return 1e9;
-    const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels else lod_pixels;
-    return slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
+    const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels * closer(slot) else lod_pixels * closer(slot);
+    const away = slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
+
+    return if (closer(slot) < 1) @max(away, card_from) else away;
 }
 
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
@@ -1069,7 +1093,7 @@ fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
 
     if ((!slot.chain or slot.impostor_pixels > 0) and flat >= far_at) return far_level;
 
-    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat) * (if (near_band) @as(f32, 1) else bias);
+    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat) * closer(slot) * (if (near_band) @as(f32, 1) else bias);
     const forest_race_foliage = assets.mobile and shared.terrain.current == .forest_race and slot.leafy and slot.impostor_pixels > 0;
     var level: usize = if (forest_race_foliage and steps_allowed > 0 and slot.steps[0] != 0 and flat >= far_at * forest_tree_lod_start) 1 else 0;
 
@@ -1997,11 +2021,51 @@ pub const Props = struct {
         occluder_count[i] = found;
     }
 
+    fn settle(pass: *const Pass, task: *PickTask, f: *Shown, k: u32, level: u8, flat: f32, coverage: *f32) u8 {
+        const fresh = shown_frame -% f.drawn > 8 or f.now == none;
+
+        f.drawn = shown_frame;
+
+        if (fresh or coverage.* != 1) {
+            f.now = level;
+            f.past = none;
+
+            return level;
+        }
+
+        if (f.past == none and f.now != level and task.booked < ghost_room) {
+            task.booked += 1;
+            f.past = f.now;
+            f.now = level;
+            f.began = pass.time;
+        }
+
+        if (f.past == none) return f.now;
+
+        const along = (pass.time - f.began) / (blend_time * std.math.clamp(flat / 28, 0.3, 1));
+
+        if (along >= 1 or along < 0 or task.ghosts >= ghost_room) {
+            f.past = none;
+
+            return f.now;
+        }
+
+        const share = std.math.clamp(shared.terrain.smooth(0, 1, along), 0.004, 0.996);
+
+        task.ghost[task.ghosts] = .{ .index = k, .level = f.past, .coverage = -share };
+        task.ghosts += 1;
+        coverage.* = share;
+
+        return f.now;
+    }
+
     fn pickTask(job: *const TaskPass, t: usize) void {
         const task = &pick_tasks[t];
 
         task.found = 0;
         task.blends = 0;
+        task.booked = task.ghosts;
+        task.ghosts = 0;
         task.levels = @splat(0);
         pickRange(job.pass, task);
     }
@@ -2108,7 +2172,15 @@ pub const Props = struct {
                 var coverage: f32 = if (far_cards or shrink_band <= 0 or lod_ref) 1 else 1 - shared.terrain.smooth(fade_start, cull, flat);
                 if (coverage <= 0) continue;
 
-                if (coverage == 1 and level < far_level and slot.card_step[level] != 0 and !lod_ref) {
+                if (pass.time >= 0 and has_lods and level < distant_level) {
+                    const edge = lod_distance / (if (f.now == far_level) 1 + 2 * hysteresis else 1 + hysteresis);
+
+                    if (slot.impostor_pixels > 0 and level < far_level) {
+                        if (flat >= edge) level = far_level else if (flat > edge * 0.84 and slot.card_step[level] != 0) level = slot.card_step[level];
+                    }
+
+                    level = settle(pass, task, f, @intCast(k), level, flat, &coverage);
+                } else if (coverage == 1 and level < far_level and slot.card_step[level] != 0 and !lod_ref) {
                     const bias = raceFoliageScale(slot);
                     const edge = std.math.clamp(race_detail_radius, lod_distance, lod_distance * bias) / (1 + hysteresis);
                     // Stay inside the approach threshold even when travelling
@@ -2144,6 +2216,17 @@ pub const Props = struct {
         }
 
         task.found = found;
+    }
+
+    pub const TreeFade = struct { from: f32, to: f32, radius: f32 };
+
+    pub fn treeFade(p: *const Props, k: usize) TreeFade {
+        const slot = &p.slots[k];
+        const limit = @min(reach(.tree, false) * settings.view_dist, slot.size / (gfx.pixelAngle() * min_pixels));
+        const cull = if (slot.chain) @min(limit, @max(keep_near, slot.size / (gfx.pixelAngle() * chain_min_pixels))) else limit;
+        const spheres = bounds[k].spheres;
+
+        return .{ .from = cull * (1 - @min(shrink_band, tree_band)), .to = cull, .radius = if (spheres.len > 0) spheres[0].radius / @max(spheres[0].scale, 0.01) else 0 };
     }
 
     fn planPicks(p: *Props) void {
@@ -2196,6 +2279,7 @@ pub const Props = struct {
     fn countPicks() void {
         picked = @splat(0);
         blends = @splat(0);
+        haunted = @splat(0);
 
         for (&level_counts) |*l| l.* = @splat(0);
 
@@ -2203,6 +2287,7 @@ pub const Props = struct {
             const i: usize = task.kind;
             picked[i] += task.found;
             blends[i] += task.blends;
+            haunted[i] += task.ghosts;
 
             for (&level_counts[i], task.levels) |*total, part| total.* += part;
         }
@@ -2247,6 +2332,19 @@ pub const Props = struct {
 
                 group.list[batch_index[level]].fading = true;
                 stage[at][15] = @abs(coverage);
+            }
+
+            if (haunted[i] == 0) continue;
+
+            for (task.ghost[0..task.ghosts]) |g| {
+                const at = offsets[g.level];
+
+                offsets[g.level] += 1;
+                stage[at] = bound.flat[g.index];
+                stage[at][15] = g.coverage;
+                group.list[batch_index[g.level]].fading = true;
+
+                if (assets.mobile) nearest[g.level] = @min(nearest[g.level], job.forward.x * stage[at][12] + job.forward.y * stage[at][13] + job.forward.z * stage[at][14]);
             }
         }
 
@@ -2392,6 +2490,7 @@ pub const Props = struct {
             .visibility = pvs.fromEye(eye),
             .seen = seen_cell,
             .occluder_reach = if (seen_cell == null) 1e9 else near_occluders,
+            .time = if (bigground.active() and !lod_ref) gfx.clock orelse @floatCast(rl.GetTime()) else -1,
         };
         jobs.each(pick_kind_count, &pass, pickCells);
 
@@ -2416,7 +2515,7 @@ pub const Props = struct {
 
         // Both passes use the same frustum and occluders. Upload their transforms together.
         var n: usize = 0;
-        for (pick_kinds[0..pick_kind_count]) |i| {
+        for (pick_kinds[0..pick_kind_count], 0..) |i, job_at| {
             tri_count[i] = 0;
             if (picked[i] == 0) continue;
             const slot = &p.slots[i];
@@ -2428,6 +2527,14 @@ pub const Props = struct {
             const cards = @min(spare, blends[i]);
             spare -= cards;
             level_counts[i][far_level] += @intCast(cards);
+
+            if (haunted[i] > 0 and haunted[i] <= spare) {
+                spare -= haunted[i];
+
+                for (pick_tasks[pick_task_starts[job_at]..pick_task_starts[job_at + 1]]) |*task| {
+                    for (task.ghost[0..task.ghosts]) |g| level_counts[i][g.level] += 1;
+                }
+            } else haunted[i] = 0;
 
             for (0..level_count) |level| {
                 if (level_counts[i][level] == 0) continue;
