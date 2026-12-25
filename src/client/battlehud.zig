@@ -505,7 +505,7 @@ fn roadLines(at: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, half: f32, me
 pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
     if (!playing(g)) return;
 
-    const ahead = math.flatDir(g.yaw);
+    const ahead = math.flatDir(if (air.current()) |a| a.yaw else g.yaw);
     const right = ahead.cross(math.up);
     const at = g.player.pos;
     const cx = r.x + r.width / 2;

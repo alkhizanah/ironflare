@@ -190,7 +190,9 @@ pub const gun_speed: f32 = 1080;
 pub const gun_reach: f32 = 1500;
 pub const gun_every: f32 = 0.05;
 pub const lock_reach: f32 = 3400;
-pub const lock_cone: f32 = 0.34;
+pub const lock_cone: f32 = 0.42;
+pub const help_cone: f32 = 0.07;
+const help_bend: f32 = 0.05;
 pub const respawn_after: f32 = 5;
 pub const field: f32 = 9000;
 pub const spawn_guard: f32 = 3;
@@ -524,11 +526,22 @@ pub const Fight = struct {
 
         const spread: f32 = if (p.bot) p.mind.spread() else 0.0022;
         const s = p.fly;
-        const dir = s.fwd.add(s.up.scale((f.roll() - 0.5) * 2 * spread)).add(s.right().scale((f.roll() - 0.5) * 2 * spread)).normalize();
+        const line = if (p.bot) s.fwd else f.bent(i);
+        const dir = line.add(s.up.scale((f.roll() - 0.5) * 2 * spread)).add(s.right().scale((f.roll() - 0.5) * 2 * spread)).normalize();
         const from = s.pos.add(s.fwd.scale(shapes[p.kind].front() * 0.92)).sub(s.up.scale(0.6));
 
         f.bullets[f.bullet_next] = .{ .active = true, .pos = from, .prev = from, .vel = s.vel().add(dir.scale(gun_speed)), .life = gun_life, .owner = @intCast(i) };
         f.bullet_next = (f.bullet_next + 1) % bullet_cap;
+    }
+
+    fn bent(f: *const Fight, i: usize) Vec3 {
+        const p = &f.fighters[i];
+        const at = f.lead(i, p.want orelse return p.fly.fwd) orelse return p.fly.fwd;
+        const to = at.sub(p.fly.pos);
+
+        if (guided.angle(p.fly.fwd, to) > help_cone) return p.fly.fwd;
+
+        return guided.turned(p.fly.fwd, to.normalize(), help_bend);
     }
 
     fn pair(f: *Fight, i: usize) void {

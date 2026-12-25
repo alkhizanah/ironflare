@@ -53,7 +53,7 @@ const lift_low: f32 = 0.02;
 const lift_high: f32 = 1.15;
 const volley_gap: f32 = 0.9;
 
-pub const make: guided.Make = .{ .top = 235, .push = 150, .turn = 0.36, .fuel = 9, .view = 1.35, .reach = 5 };
+pub const make: guided.Make = .{ .top = 320, .push = 230, .turn = 0.4, .fuel = 7.5, .view = 1.35, .reach = 5 };
 
 pub const Input = struct {
     throttle: f32 = 0,
@@ -486,7 +486,7 @@ test "only a jet near the middle of the view and in range is seen" {
     try std.testing.expect(sees(.{}, look, vec(0, 0, 3000)) == null);
 }
 
-fn chased(turning: f32) f32 {
+fn chased(turning: f32, late: f32) f32 {
     var m = guided.launchMade(.air, make, .{}, vec(0, 30, 30), 0, .{ .jet = 0 });
     var at = vec(0, 220, 620);
     var yaw: f32 = 1.4;
@@ -494,9 +494,9 @@ fn chased(turning: f32) f32 {
     var t: f32 = 0;
 
     while (t < 10 and m.active) : (t += tick) {
-        if (at.distance(m.pos) < 300) yaw += turning * tick;
+        if (at.distance(m.pos) < late) yaw += turning * tick;
 
-        const vel = math.flatDir(yaw).scale(84);
+        const vel = math.flatDir(yaw).scale(160);
 
         at = at.add(vel.scale(tick));
         guided.step(&m, at, vel, tick);
@@ -507,9 +507,10 @@ fn chased(turning: f32) f32 {
 }
 
 test "a missile reaches a jet that flies straight and a late hard turn can lose it" {
-    try std.testing.expect(chased(0) < make.reach);
-    try std.testing.expect(chased(0.7) < make.reach);
-    try std.testing.expect(chased(-1.3) > make.reach + 4);
+    try std.testing.expect(chased(0, 500) < make.reach);
+    try std.testing.expect(chased(-0.4, 500) < make.reach);
+    try std.testing.expect(chased(-0.8, 500) > make.reach + 4);
+    try std.testing.expect(chased(-0.8, 90) < make.reach);
 }
 
 fn wallAt(z: f32) map.Piece {

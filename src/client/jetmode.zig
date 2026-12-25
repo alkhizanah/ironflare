@@ -18,6 +18,7 @@ const render = @import("render.zig");
 const fx = @import("guidedfx.zig");
 const jetart = @import("jetart.zig");
 const jetparts = @import("jetparts.zig");
+const jetrush = @import("jetrush.zig");
 
 const math = shared.math;
 const movement = shared.movement;
@@ -39,8 +40,10 @@ pub const Tell = struct { killer: ?u8, dead: u8, left: f32 = 0, gun: bool = fals
 
 const aim_most: f32 = 1.15;
 const lens: f32 = 62;
-const boost_lens: f32 = 3;
-const speed_lens: f32 = 5;
+const boost_lens: f32 = 9;
+const speed_lens: f32 = 9;
+const look_rest: f32 = 1;
+const help_near: f32 = 0.15;
 const wreck_trail = jetfight.missile_cap;
 const jet_trail = wreck_trail + jetfight.seats;
 const tip_trail = jet_trail + jetfight.seats;
@@ -72,6 +75,10 @@ var axes: [2]f32 = .{ 0, 0 };
 var rudder: f32 = 0;
 var barrel: f32 = 0;
 var glance: [2]f32 = .{ 0, 0 };
+var idle: f32 = 9;
+var held_for: [2]f32 = .{ 0, 0 };
+var by_keys = false;
+var skimmed: [jetfight.seats]f32 = @splat(0);
 var chase_dir: Vec3 = .{ .z = 1 };
 var cam_dir: Vec3 = .{ .z = 1 };
 var cam_up: Vec3 = .{ .y = 1 };
@@ -230,29 +237,42 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int) void {
     watching = false;
 
     var order: jetfight.Order = .{};
+    var looking = false;
+    var free_look = false;
+
+    by_keys = false;
 
     if (captured) {
         const mouse = rl.GetMouseDelta();
 
-        if (mouse.x != 0 or mouse.y != 0) scheme = .mouse;
+        const c_down = rl.IsKeyDown(rl.KEY_C);
+
+        looking = settings.mouse_jet and c_down;
+        free_look = pad == null;
+
+        if (!settings.mouse_jet) scheme = .stick else if (!looking and (mouse.x != 0 or mouse.y != 0)) scheme = .mouse;
         if (rl.IsKeyDown(rl.KEY_W) or rl.IsKeyDown(rl.KEY_LEFT_SHIFT)) gas = 1;
-        if (rl.IsKeyDown(rl.KEY_S) or rl.IsKeyDown(rl.KEY_LEFT_CONTROL)) brake = 1;
-        if (rl.IsKeyDown(rl.KEY_A)) barrel -= 1;
-        if (rl.IsKeyDown(rl.KEY_D)) barrel += 1;
-        if (rl.IsKeyDown(rl.KEY_Q)) rudder -= 1;
-        if (rl.IsKeyDown(rl.KEY_E)) rudder += 1;
-        if (rl.IsKeyDown(rl.KEY_RIGHT)) axes[0] += 1;
-        if (rl.IsKeyDown(rl.KEY_LEFT)) axes[0] -= 1;
-        if (rl.IsKeyDown(rl.KEY_DOWN)) axes[1] += 1;
-        if (rl.IsKeyDown(rl.KEY_UP)) axes[1] -= 1;
+        if (rl.IsKeyDown(rl.KEY_S)) brake = 1;
+        if (rl.IsKeyDown(rl.KEY_Q)) barrel -= 1;
+        if (rl.IsKeyDown(rl.KEY_E)) barrel += 1;
+        if (rl.IsKeyDown(rl.KEY_RIGHT) or rl.IsKeyDown(rl.KEY_D)) axes[0] += 1;
+        if (rl.IsKeyDown(rl.KEY_LEFT) or rl.IsKeyDown(rl.KEY_A)) axes[0] -= 1;
+        if (rl.IsKeyDown(rl.KEY_DOWN) or rl.IsKeyDown(rl.KEY_SPACE)) axes[1] += 1;
+        if (rl.IsKeyDown(rl.KEY_UP) or rl.IsKeyDown(rl.KEY_LEFT_CONTROL)) axes[1] -= 1;
         if (axes[0] != 0 or axes[1] != 0) scheme = .stick;
 
-        held.in.hard = rl.IsKeyDown(rl.KEY_SPACE);
+        by_keys = scheme == .stick;
+
+        for (&axes, &held_for) |*x, *t| {
+            t.* = if (x.* == 0) 0 else t.* + rl.GetFrameTime();
+            x.* *= air.firmness(t.*);
+        }
+
         order.gun = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
         order.missile = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT) or rl.IsKeyPressed(rl.KEY_F);
         order.flare = rl.IsKeyPressed(rl.KEY_X) or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_MIDDLE);
         order.next = rl.IsKeyPressed(rl.KEY_R) or rl.IsKeyPressed(rl.KEY_TAB);
-        watching = rl.IsKeyDown(rl.KEY_C);
+        watching = c_down and !settings.mouse_jet;
     }
 
     if (pad) |id| {
@@ -261,6 +281,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int) void {
 
         if (x != 0 or y != 0) {
             scheme = .stick;
+            by_keys = false;
             axes = .{ x, y * flip };
         }
 
@@ -311,28 +332,40 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int) void {
 
     if (trick != .none) perform();
 
-    if (scheme == .mouse) {
+    if (scheme == .mouse and !looking) {
         aim = turn(aim, cam_up, swing);
         aim = turn(aim, cam_dir.cross(cam_up).normalize(), lift).normalize();
-        glance = .{ 0, 0 };
+        easeBack(1);
     } else {
         const lively = swing != 0 or lift != 0;
 
-        glance[0] = std.math.clamp(glance[0] + swing, -2.6, 2.6);
+        glance[0] = std.math.atan2(@sin(glance[0] + swing), @cos(glance[0] + swing));
         glance[1] = std.math.clamp(glance[1] + lift, -0.9, 0.9);
 
-        if (!lively) {
-            const k = @exp(-rl.GetFrameTime() * 4);
+        idle = if (order.gun or order.missile) 9 else if (lively) 0 else idle + rl.GetFrameTime();
 
-            glance[0] *= k;
-            glance[1] *= k;
-        }
+        if (!looking) easeBack(if (free_look) math.clamp01((idle - look_rest) * 2.5) else if (lively) 0 else 1);
     }
 
     held.gun = order.gun;
     tapped.missile = tapped.missile or order.missile;
     tapped.flare = tapped.flare or order.flare;
     tapped.next = tapped.next or order.next;
+}
+
+fn easeBack(strength: f32) void {
+    const k = @exp(-rl.GetFrameTime() * 4.2 * strength);
+
+    for (&glance) |*x| x.* = if (@abs(x.*) < 0.0004) 0 else x.* * k;
+}
+
+fn helped(p: *const jetfight.Fighter) ?jetflight.Input {
+    if (!by_keys or axes[0] != 0 or axes[1] != 0) return null;
+
+    const at = fight.lead(jetfight.you, p.want orelse return null) orelse return null;
+    const to = at.sub(p.fly.pos).normalize();
+
+    return if (guided.angle(p.fly.fwd, to) < help_near) jetflight.toward(p.fly, to, 0.6) else null;
 }
 
 var was: [3]bool = @splat(false);
@@ -397,7 +430,7 @@ pub fn tick(g: *Game) void {
     }
 
     if (!p.bot) {
-        var in = if (scheme == .stick) jetflight.stick(p.fly, axes[0], axes[1]) else jetflight.toward(p.fly, aim, 1.1);
+        var in = if (helped(p)) |help| help else if (scheme == .stick) jetflight.stick(p.fly, axes[0], axes[1]) else jetflight.toward(p.fly, aim, 1.1);
 
         if (barrel != 0) in.roll = barrel;
         if (rudder != 0) in.yaw = rudder;
@@ -503,6 +536,15 @@ fn feedTrails() void {
         }
 
         if (p.smoking()) fx.feed(jet_trail + i, if (p.aflame()) .black else .damage, jetart.rear(pose), p.fly.vel().scale(0.04), if (p.aflame()) 0.75 else 1);
+    }
+
+    for (&fight.fighters, &skimmed) |*p, *far| {
+        if (!p.active or !p.alive or p.fly.pos.y > 400) continue;
+
+        const land = fight.ground(p.fly.pos.x, p.fly.pos.z);
+        const side = p.fly.right();
+
+        jetrush.kickUp(far, p.fly.pos, p.fly.vel(), vec(side.x, 0, side.z), @max(0, land), land <= 0.5, 17, 75, movement.dt);
     }
 
     for (fight.wrecks, 0..) |w, i| {
@@ -759,10 +801,10 @@ pub fn smooth(raw: View, dt: f32) View {
     cam_up = cam_up.sub(cam_dir.scale(cam_up.dot(cam_dir))).normalize();
 
     const size = @max(6.8, shared.jetshapes.all[p.kind].reach() * 0.86);
-    const far_want = size * (1.6 + 0.35 * math.clamp01(felt_alpha * 1.6)) + 5.8 + burn_look[jetfight.you] * 3.4 + size * 0.22 * math.clamp01(heave) + (if (lost) @as(f32, 34) else 0);
+    const far_want = size * (1.6 + 0.35 * math.clamp01(felt_alpha * 1.6)) + 5.8 + burn_look[jetfight.you] * 5 + size * 0.22 * math.clamp01(heave) + (if (lost) @as(f32, 34) else 0);
 
-    cam_far += (far_want - cam_far) * ease(1.6, dt);
-    widen += (burn_look[jetfight.you] * boost_lens + speed_lens * std.math.clamp((p.fly.speed - 330) / 230, -0.4, 1.1) - widen) * ease(1.8, dt);
+    cam_far += (far_want - cam_far) * ease(2.4, dt);
+    widen += (burn_look[jetfight.you] * boost_lens + speed_lens * std.math.clamp((p.fly.speed - 330) / 230, -0.4, 1.1) - widen) * ease(2.8, dt);
 
     var look = cam_dir;
     var up = cam_up;
@@ -802,7 +844,11 @@ pub fn smooth(raw: View, dt: f32) View {
 
     out.eye = pose.pos.sub(back.scale(cam_far)).add(up.scale(size * 0.5));
 
-    if (gone < 0.001 and !watching and glance[0] == 0 and glance[1] == 0) {
+    const calm = 1 - math.clamp01(@max(@abs(glance[0]), @abs(glance[1])) / 0.4);
+
+    if (gone < 0.001 and !watching and calm > 0) {
+        const plain = out.eye;
+
         out.eye = out.eye.sub(pose.basis.y.scale(size * 0.34 * heave));
 
         const to = pose.pos.sub(out.eye);
@@ -824,6 +870,7 @@ pub fn smooth(raw: View, dt: f32) View {
         const rest = spill(p.kind, pose, out.eye, look, right, up, broad, room);
 
         out.eye = out.eye.sub(look.scale(@max(0, @max(@max(rest[0], rest[1]) / broad, @max(rest[2], rest[3]) / room))));
+        out.eye = plain.lerp(out.eye, calm);
     }
 
     out.eye.y = @max(3, out.eye.y);
@@ -1017,6 +1064,10 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
 
 fn collect(alpha: f32, from: Vec3) void {
     fx.collect(from);
+
+    const own = me();
+
+    if (own.alive) jetrush.passing(from, own.fly.vel(), (own.fly.speed - 200) / 260 + 0.25 * burn_look[jetfight.you], 0, .{ .wide = 2400, .size = 46, .low = 260 });
 
     for (&fight.fighters, 0..) |*p, i| {
         if (!p.active or !p.alive) continue;

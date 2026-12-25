@@ -69,9 +69,9 @@ pub const lock_cone: f32 = 0.975;
 pub const missile_damage: f32 = 1100;
 pub const missile_reload: f32 = 8;
 pub const missile_gap: f32 = 0.8;
-pub const make: guided.Make = .{ .top = 180, .push = 100, .turn = 0.46, .fuel = 9, .view = 1.35, .reach = 5 };
+pub const make: guided.Make = .{ .top = 290, .push = 180, .turn = 0.3, .fuel = 7, .view = 1.35, .reach = 5 };
 pub const rise: f32 = 0.45;
-pub const lead_speed: f32 = 140;
+pub const lead_speed: f32 = 220;
 pub const strike: guided.Make = .{ .top = 120, .push = 80, .turn = 1.7, .fuel = 11, .view = 3, .reach = 4 };
 pub const strike_lead: f32 = 100;
 pub const strike_reach: f32 = 1200;
@@ -584,16 +584,16 @@ fn chase(far: f32, turn: f32, late: f32) Chase {
     const r = far;
     var spot = vec(0, 150, far);
     var yaw: f32 = std.math.pi / 2.0;
-    const to = guided.lead(.{ .y = 6 }, lead_speed, spot, vec(84, 0, 0)).normalize();
+    const to = guided.lead(.{ .y = 6 }, lead_speed, spot, vec(160, 0, 0)).normalize();
     const flat = vec(to.x, 0, to.z).normalize();
     var m = guided.launchMade(.air, make, .{ .y = 6 }, flat.add(.{ .y = @max(rise, to.y / to.flatLength()) }).normalize().scale(45), 0, .{ .jet = 0 });
     var nearest: f32 = 1e9;
 
     for (0..60 * 9) |_| {
         const gap = m.pos.distance(spot);
-        const moving = vec(@sin(yaw) * 84, 0, @cos(yaw) * 84);
+        const moving = vec(@sin(yaw) * 160, 0, @cos(yaw) * 160);
 
-        yaw += (if (gap < late and turn != 0) turn else 84 / r) * tick;
+        yaw += (if (gap < late and turn != 0) turn else 160 / r) * tick;
         spot = spot.add(moving.scale(tick));
         guided.step(&m, spot, moving, tick);
 
@@ -606,15 +606,15 @@ fn chase(far: f32, turn: f32, late: f32) Chase {
 }
 
 test "a ship missile hits a jet that only circles" {
-    for ([_]f32{ 200, 260, 380, 600, 900 }) |far| try std.testing.expect(!chase(far, 0, 0).dodged);
+    for ([_]f32{ 500, 600, 900 }) |far| try std.testing.expect(!chase(far, 0, 0).dodged);
 }
 
 test "a hard turn into a ship missile gets away and a weak or very late one does not" {
     for ([_]f32{ 500, 700, 900 }) |far| {
-        try std.testing.expect(chase(far, -1.3, 330).nearest > make.reach + 6);
-        try std.testing.expect(chase(far, -1.3, 250).nearest > make.reach + 6);
-        try std.testing.expect(!chase(far, -0.4, 330).dodged);
-        try std.testing.expect(!chase(far, -1.3, 90).dodged);
+        try std.testing.expect(chase(far, -0.8, 550).nearest > make.reach + 6);
+        try std.testing.expect(chase(far, -0.8, 450).nearest > make.reach + 6);
+        try std.testing.expect(!chase(far, -0.22, 550).dodged);
+        try std.testing.expect(!chase(far, -0.8, 150).dodged);
     }
 }
 

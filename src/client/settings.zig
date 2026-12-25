@@ -16,6 +16,7 @@ pub var ui: f32 = 0.8;
 pub var mouse_sens: f32 = 1;
 pub var ads_sens: f32 = 0.95;
 pub var invert_y = false;
+pub var mouse_jet = false;
 pub var fov: f32 = 80;
 pub var tuning: u8 = tuning_level;
 pub var crosshair_style: u8 = 0;
@@ -163,6 +164,7 @@ pub fn reset() void {
     mouse_sens = 1;
     ads_sens = 0.95;
     invert_y = false;
+    mouse_jet = false;
     fov = 80;
     tuning = tuning_level;
     crosshair_style = 0;
@@ -262,7 +264,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [75 + character_count]Field {
+fn fields() [76 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -271,6 +273,7 @@ fn fields() [75 + character_count]Field {
         .{ .name = "mouse_sens", .ptr = .{ .f = &mouse_sens } },
         .{ .name = "ads_sens", .ptr = .{ .f = &ads_sens } },
         .{ .name = "invert_y", .ptr = .{ .b = &invert_y } },
+        .{ .name = "mouse_jet", .ptr = .{ .b = &mouse_jet } },
         .{ .name = "fov", .ptr = .{ .f = &fov } },
         .{ .name = "crosshair_style", .ptr = .{ .u = &crosshair_style } },
         .{ .name = "crosshair_color", .ptr = .{ .u = &crosshair_color } },

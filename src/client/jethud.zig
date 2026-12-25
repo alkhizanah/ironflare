@@ -29,13 +29,16 @@ pub const names = [jetfight.seats][:0]const u8{ "You", "Flint", "Vapor", "Slate"
 const radar_reach: f32 = 6000;
 
 const keyboard = [_]hud.Key{
-    .{ .k = "Mouse", .a = "Fly" },           .{ .k = "W", .a = "Afterburner" },
-    .{ .k = "S", .a = "Air brake" },         .{ .k = "Space", .a = "Hard turn" },
-    .{ .k = "A / D", .a = "Roll" },          .{ .k = "Q / E", .a = "Rudder" },
-    .{ .k = "Arrows", .a = "Stick" },        .{ .k = "LMB", .a = "Gun" },
+    .{ .k = "A / D", .a = "Turn" },          .{ .k = "Space", .a = "Nose up" },
+    .{ .k = "Ctrl", .a = "Nose down" },      .{ .k = "W / Shift", .a = "Afterburner" },
+    .{ .k = "S", .a = "Air brake" },         .{ .k = "W + S", .a = "Hard turn" },
+    .{ .k = "Q / E", .a = "Roll" },          .{ .k = "LMB", .a = "Gun" },
     .{ .k = "RMB / F", .a = "Missiles" },    .{ .k = "X", .a = "Flares" },
     .{ .k = "R / Tab", .a = "Next target" }, .{ .k = "C", .a = "Look at target" },
+    .{ .k = "Mouse", .a = "Look round" },
 };
+
+const keyboard_mouse = keyboard[0..keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Steer" } };
 
 const controller = [_]hud.Key{
     .{ .k = "LS", .a = "Fly" },            .{ .k = "RS", .a = "Look" },
@@ -47,7 +50,7 @@ const controller = [_]hud.Key{
 };
 
 pub fn binds(pad: bool) []const hud.Key {
-    return if (pad) &controller else &keyboard;
+    return if (pad) &controller else if (@import("settings.zig").mouse_jet) &keyboard_mouse else &keyboard;
 }
 
 fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {

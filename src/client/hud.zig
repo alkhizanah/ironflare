@@ -1336,11 +1336,13 @@ const battle_keys = [_]Key{
 };
 
 const jet_keys = [_]Key{
-    .{ .k = "Mouse", .a = "Fly" }, .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
-    .{ .k = "Ctrl", .a = "Down" }, .{ .k = "W S", .a = "Speed" },   .{ .k = "Shift", .a = "Boost" },
-    .{ .k = "LMB", .a = "Guns" },  .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },
-    .{ .k = "X", .a = "Flares" },  .{ .k = "F", .a = "Jump out" },
+    .{ .k = "W S", .a = "Speed" },   .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
+    .{ .k = "Ctrl", .a = "Down" },   .{ .k = "Shift", .a = "Boost" }, .{ .k = "LMB", .a = "Guns" },
+    .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },      .{ .k = "X", .a = "Flares" },
+    .{ .k = "F", .a = "Jump out" },  .{ .k = "Mouse", .a = "Look" },
 };
+
+const jet_mouse_keys = jet_keys[0 .. jet_keys.len - 1].* ++ [_]Key{ .{ .k = "Mouse", .a = "Steer" }, .{ .k = "C", .a = "Look" } };
 
 const jet_pad = [_]Key{
     .{ .k = "LS", .a = "Speed" },   .{ .k = "RS", .a = "Steer" },   .{ .k = "RT", .a = "Guns" },
@@ -1391,7 +1393,7 @@ pub fn armedKeys(pad: bool) ?[]const Key {
 
     if (!armed.live()) return null;
 
-    if (@import("air.zig").flying()) return if (pad) &jet_pad else &jet_keys;
+    if (@import("air.zig").flying()) return if (pad) &jet_pad else if (@import("settings.zig").mouse_jet) &jet_mouse_keys else &jet_keys;
 
     if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else &armed_keys) else null;
 

@@ -412,7 +412,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
 
     j.flare = @max(0, j.flare - dt);
 
-    if (arms.threat(i)) |t| if (t.distance < 420 and j.flares > 0 and j.flare <= 0) {
+    if (arms.threat(i)) |t| if (t.distance < 600 and j.flares > 0 and j.flare <= 0) {
         j.flares -= 1;
         j.flare = 5;
         j.hand = -j.hand;
@@ -428,7 +428,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
 
         j.lead = .{ .yaw = a.yaw + 0.55 * j.hand, .pitch = if (low < 150) 0.42 else 0.05, .throttle = 1 };
 
-        if (j.phase_t > 3.5 and (d > 620 or j.phase_t > 9)) turnTo(j, .hunt);
+        if (j.phase_t > 3.5 and (d > 780 or j.phase_t > 9)) turnTo(j, .hunt);
 
         return;
     }
@@ -452,7 +452,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     const yaw = std.math.atan2(line.x, line.z);
     const pitch = std.math.atan2(line.y, line.flatLength());
 
-    if (d < @as(f32, if (flying) 90 else 250) or (!flying and low < 55)) {
+    if (d < @as(f32, if (flying) 110 else 320) or (!flying and low < 60)) {
         if (g.rand() < 0.5) j.hand = -j.hand;
 
         turnTo(j, .away);

@@ -68,6 +68,7 @@ const matchsetup = @import("matchsetup.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
 const keytest = @import("keytest.zig");
+const jetlog = @import("jetlog.zig");
 const ridepick = @import("ridepick.zig");
 const battlehud = @import("battlehud.zig");
 const backdrop = @import("backdrop.zig");
@@ -2766,6 +2767,7 @@ fn session(ui_dir: []const u8) bool {
         const frame_dt = if (cliprec.active) cliprec.step else brawl.fixedStep() orelse fixed_step orelse rl.GetFrameTime();
 
         keytest.feed(&game, frame_dt);
+        jetlog.feed(&game, frame_dt);
 
         if (rl.IsKeyPressed(rl.KEY_F5)) restart(app_dir);
 
@@ -3269,6 +3271,7 @@ fn session(ui_dir: []const u8) bool {
         if (game.racing) brawl.setAimCamera(cam);
 
         camLog(&game, cam);
+        jetlog.write(cam);
 
         if (carlab.active()) carlab.frame(&renderer, &cars, &game);
 

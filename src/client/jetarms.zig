@@ -11,6 +11,7 @@ const touch = @import("touch.zig");
 const haptics = @import("haptics.zig");
 const fx = @import("guidedfx.zig");
 const worldfx = @import("fx.zig");
+const jetrush = @import("jetrush.zig");
 const game_mod = @import("game.zig");
 
 const math = shared.math;
@@ -24,12 +25,14 @@ const Controls = game_mod.Controls;
 
 const gun_reach: f32 = 1100;
 const gun_spread: f32 = 0.009;
-const lock_reach: f32 = 1500;
-const lock_need: f32 = 0.9;
-const lock_cone: f32 = 0.945;
+const lock_reach: f32 = 1900;
+const lock_need: f32 = 0.7;
+const lock_cone: f32 = 0.9;
 const keep_cone: f32 = 0.9;
-const at_ground: guided.Make = .{ .top = 250, .push = 150, .turn = 1.2, .fuel = 9, .view = 1.3, .reach = 3, .drop = 0.26 };
-const at_jets: guided.Make = .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
+const help_cone: f32 = 0.11;
+const help_bend: f32 = 0.08;
+const at_ground: guided.Make = .{ .top = 380, .push = 260, .turn = 1.5, .fuel = 8, .view = 1.3, .reach = 3, .drop = 0.26 };
+const at_jets: guided.Make = .{ .top = 460, .push = 320, .turn = 1.05, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
 const missile_damage: f32 = 1100;
 pub const flare_loads: u8 = 3;
 const flare_burst = 5;
@@ -137,7 +140,7 @@ fn launch(g: *const Game, i: usize) void {
     const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
     const target: guided.Target = if (lock.full) lock.target else .none;
     const jet = target == .jet or target == .none;
-    const push = if (target == .none) math.lookDir(g.yaw, g.pitch).scale(a.speed + 12) else a.vel.add(b.z.scale(6)).sub(b.y.scale(5));
+    const push = if (target == .none) a.forward().scale(a.speed + 12) else a.vel.add(b.z.scale(6)).sub(b.y.scale(5));
     const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, push, game_mod.you, target);
 
     fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
@@ -163,6 +166,8 @@ pub fn scatter(g: *Game, a: air.Craft) void {
 }
 
 pub fn step(dt: f32) void {
+    jetrush.step(dt);
+
     for (air.crafts, &fuel) |a, *f| {
         if (!a.active) f.* = 1 else if (a.grounded and a.speed < 8 and atBase(a.pos)) f.* = @min(1, f.* + dt / refuel_time);
     }
@@ -184,6 +189,8 @@ fn atBase(p: Vec3) bool {
 }
 
 pub fn effects(eye: Vec3) void {
+    jetrush.draw(eye, air.shown_alpha);
+
     for (flares, 0..) |f, i| {
         if (!f.active) continue;
 
@@ -222,9 +229,32 @@ pub fn loose(i: usize, by: u8, at: guided.Target) bool {
     return true;
 }
 
+pub fn chasing() bool {
+    return switch (lock.target) {
+        .jet => |k| !air.crafts[k].grounded,
+        else => false,
+    };
+}
+
+pub fn mark(g: *const Game) ?Vec3 {
+    return switch (lock.target) {
+        .none, .point => null,
+        else => arms.targetPos(g, lock.target),
+    };
+}
+
+fn bent(g: *const Game, a: air.Craft) Vec3 {
+    const fwd = a.forward();
+    const to = (mark(g) orelse return fwd).sub(a.center().add(a.basis().z.scale(a.spec().radius * 0.7)));
+
+    if (to.length() > gun_reach * 1.1 or guided.angle(fwd, to) > help_cone) return fwd;
+
+    return guided.turned(fwd, to.normalize(), help_bend);
+}
+
 fn cannon(g: *Game, i: usize) void {
     const a = air.crafts[i];
-    const dir = a.forward().add(vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(gun_spread)).normalize();
+    const dir = bent(g, a).add(vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(gun_spread)).normalize();
 
     round(g, a.center().add(a.basis().z.scale(a.spec().radius * 0.7)), dir, gun_reach, i);
 }
@@ -396,6 +426,14 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
 
         ui.card((w - long) / 2 - 14 * u, h * 0.16 - 9 * u, long + 28 * u, 38 * u, 1);
         ui.text(font, line, (w - long) / 2, h * 0.16, 20 * u, if (fuel[i] <= 0) ui.red else amber);
+    }
+
+    if (a.grounded and a.speed < a.spec().stall and fuel[i] > 0) {
+        const line: [:0]const u8 = if (touch.shown) "Push the throttle up to take off" else if (@import("theme.zig").pad_live) "Hold LS up to take off" else "Hold W to take off";
+        const long = ui.width(font, line, 26 * u);
+
+        ui.card((w - long) / 2 - 18 * u, h * 0.19 - 11 * u, long + 36 * u, 48 * u, 1);
+        ui.text(font, line, (w - long) / 2, h * 0.19, 26 * u, ui.white);
     }
 
     for (stock, 0..) |s, k| {
