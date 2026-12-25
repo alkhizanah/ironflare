@@ -148,7 +148,7 @@ pub var means: [max_materials][4]f32 = @splat(.{ 0.5, 0.5, 0.5, 1 });
 var loaded_set: ?Set = null;
 
 pub fn load(map: shared.terrain.Map) void {
-    const set = setFor(map);
+    const set = setFor(if (shared.maps.battle.get(map)) |b| b.look.soil orelse map else map);
 
     if (texture != 0 and loaded_set != null and std.meta.eql(loaded_set.?, set)) return;
 

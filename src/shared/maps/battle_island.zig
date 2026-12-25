@@ -1,0 +1,375 @@
+const std = @import("std");
+const api = @import("api.zig");
+const land = @import("battle_island_land.zig");
+const look = @import("battle_island_look.zig");
+const roads_map = @import("battle_island_roads.zig");
+const maps = @import("battle_maps.zig");
+const places_map = @import("battle_island_places.zig");
+const town_map = @import("battle_island_town.zig");
+pub const parts = @import("battle_parts.zig");
+pub const plants = @import("battle_island_plants.zig");
+
+const tr = api.terrain;
+const Vec3 = api.Vec3;
+const Rgb = api.Rgb;
+const mix3 = api.mix3;
+
+fn tarmac(wear: f32) [3]f32 {
+    var tone = mix3(look.paint.asphalt, look.paint.worn, std.math.clamp(wear, 0, 1));
+
+    if (@import("desert.zig").rain) for (&tone) |*t| {
+        t.* *= 1.45;
+    };
+
+    return tone;
+}
+
+pub const sea_level = land.sea_level;
+pub const half = land.half;
+pub const play = land.play;
+pub const paint_half: f32 = 1152;
+
+pub const places = places_map.places;
+pub const runway = places_map.runway;
+pub const jets = places_map.jets;
+pub const ships = places_map.ships;
+pub const trucks = places_map.trucks;
+pub const final_zones = places_map.final_zones;
+pub const roads = roads_map.roads;
+pub const loot = places_map.loot;
+pub const cars = places_map.cars;
+pub const height = land.height;
+pub const fingerprint = land.fingerprint;
+
+const shelf = "#define SLOPE_TILES\n#define PAVE_SCALE 2.1\n#define ISLAND_SWELL\n#define SHELF 400.0\n#define SEA_CLEAR 0.42\n#define SHELF_TINT(clear, blue) mix(clear, blue, smoothstep(9.0, 46.0, off + 5.0 * sa))\n";
+
+pub const battle: maps.Map = .{
+    .def = &def,
+    .sea_level = sea_level,
+    .play = play,
+    .paint_half = paint_half,
+    .places = &places,
+    .runway = runway,
+    .jets = &jets,
+    .ships = &ships,
+    .trucks = &trucks,
+    .final_zones = &final_zones,
+    .roads = roads,
+    .trees = &plants.trees,
+    .loot = loot,
+    .cars = cars,
+    .height = land.height,
+    .ground = ground,
+    .wooded = land.forest,
+    .paved = land.paved,
+    .roadGap = roads_map.distance,
+    .roadNear = roads_map.near,
+    .look = .{
+        .like = .islands,
+        .ground = .{
+            .look = .{ 1.0 / 11.0, 1.0 / 3.2, 0.09, 0.12 },
+            .normal = .{ 1, 1, 0, 0.45 },
+            .pave = .{ 0.085, 0.125, 0, 0 },
+            .grass_contrast = 1,
+        },
+        .noon = .{ .sun = 1.03, .sky = 1.5, .ground = 1.1, .grey = 0.55 },
+        .night = .{ .sun = 0.95, .sky = 3.2, .ground = 1.8 },
+        .depth = .{ 0.44, 90, 0.07 },
+        .haze = 0.00042,
+        .sea = .{
+            .noon = shelf ++ "#define OPEN_SEA\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.22, 0.42, 0.61) * (1.0 + 0.16 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(vec3(0.03, 0.42, 0.40) * (0.9 + 0.4 * sa) + vec3(0.16, 0.30, 0.26) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.014, 0.20, 0.36) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
+            .dim = shelf ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(vec3(0.05, 0.30, 0.30), vec3(0.025, 0.145, 0.255))\n",
+            .shoal = .{ 0.075, 0.34, 0.36 },
+            .abyss = .{ 0.012, 0.10, 0.17 },
+            .air = maps.seaAir,
+        },
+    },
+};
+
+pub const def: api.Def = .{
+    .name = "Battle Island",
+    .mode = .battle,
+    .note = "One big island and the open sea",
+    .tint = .{ 96, 150, 110 },
+    .half = half,
+    .play = play,
+    .facet = land.facet,
+    .car_top = 1e9,
+    .configure = land.prepare,
+    .height = land.height,
+    .ground = ground,
+    .road = roads_map.distance,
+    .flat = flat,
+    .water = water,
+    .sea = .{ .level = sea_level, .offshore = land.offshore, .open = true },
+    .layers = true,
+    .uv_scale = 64,
+    .street_contrast = 1.2,
+    .build = build,
+    .props = look.kit,
+    .spots = places_map.setSpots,
+    .runway = .{ runway.x, runway.z, runway.length / 2, runway.width / 2 },
+    .aircraft = true,
+    .palette = look.palette,
+    .backdrop = look.backdrop,
+    .grip = 0.84,
+    .scatter = look.scatter,
+};
+
+pub fn depth(x: f32, z: f32) f32 {
+    return battle.depth(x, z);
+}
+
+pub fn onLand(x: f32, z: f32) bool {
+    return battle.onLand(x, z);
+}
+
+pub fn walkable(x: f32, z: f32) bool {
+    return battle.walkable(x, z);
+}
+
+fn water(x: f32, z: f32) bool {
+    return land.height(x, z) < sea_level;
+}
+
+fn flat(x: f32, z: f32) f32 {
+    return @max(land.padMask(x, z), 1 - tr.smooth(roads_map.half_width, roads_map.half_width + 6, roads_map.distance(x, z)));
+}
+
+fn build(b: *api.Builder) void {
+    places_map.build(b);
+}
+
+fn ringGap(x: f32, z: f32) f32 {
+    var best: f32 = 1000;
+
+    for ([_][4]f32{ .{ -297, 14, 46, 20 }, .{ -668, -642, 40, 30 } }) |b| {
+        const dx = @abs(x - b[0]) - b[2] + 12;
+        const dz = @abs(z - b[1]) - b[3] + 12;
+        const gap = @sqrt(@max(dx, 0) * @max(dx, 0) + @max(dz, 0) * @max(dz, 0)) + @min(@max(dx, dz), 0) - 12;
+
+        if (@abs(gap) < @abs(best)) best = gap;
+    }
+
+    return best;
+}
+
+fn camped(x: f32, z: f32, ragged: f32) f32 {
+    var on: f32 = 0;
+
+    for ([_][4]f32{ .{ -297, 11, 66, 56 }, .{ -670, -640, 72, 66 }, .{ 640, -606, 26, 26 } }) |b| {
+        const past = @max(@abs(x - b[0]) - b[2], @abs(z - b[1]) - b[3]);
+
+        on = @max(on, 1 - tr.smooth(-7, 7, past + ragged * 16));
+    }
+
+    return on;
+}
+
+fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
+    const paint = look.paint;
+    const run = places_map.runway;
+    const along = x - run.x;
+    const side = @abs(z - run.z);
+    const past = @max(@abs(along) - run.length / 2, side - run.width / 2);
+    const apron = @max(@max(@abs(x + 400) - 178, @abs(z - 452) - 34), -side + run.width / 2);
+    const link = @max(@min(@abs(x + 472) - 10, @abs(x + 250) - 10), @abs(z - 508) - 32);
+    var c = mix3(base, paint.yard, (1 - tr.smooth(-1, 2, @min(apron, link) + fine * 4)) * (0.86 + patch));
+
+    if (past > 3) return c;
+
+    const tar = tarmac(0.45 + patch * 1.8);
+
+    c = mix3(c, tar, 1 - tr.smooth(-0.8, 0.8, past + fine * 2));
+
+    const chipped = 0.78 * tr.smooth(-0.34, 0.0, fine + patch * 0.6);
+    const from_end = run.length / 2 - @abs(along);
+    const lines = @abs(side - run.width / 2 + 1.8) < 0.7;
+    const dashes = side < 0.8 and from_end > 60 and @mod(along, 44) < 24;
+    const bars = from_end > 8 and from_end < 34 and side > 2 and side < 18.5 and @mod(side, 3.6) < 1.8;
+    const aims = from_end > 92 and from_end < 122 and side > 6 and side < 11;
+
+    if (past < 0 and (lines or dashes or bars or aims)) c = mix3(c, paint.line, chipped);
+
+    return c;
+}
+
+pub fn ground(x: f32, z: f32) Rgb {
+    const h = land.height(x, z);
+    const e: f32 = 3;
+    const dx = land.height(x + e, z) - land.height(x - e, z);
+    const dz = land.height(x, z + e) - land.height(x, z - e);
+    const slope = @sqrt(dx * dx + dz * dz) / (2 * e);
+    const broad = tr.fbm(x * 0.006 + 71, z * 0.006 - 23) - 0.47;
+    const patch = tr.fbm(x * 0.0243 - z * 0.0139 - 9, z * 0.0243 + x * 0.0139 + 41) - 0.47;
+    const fine = tr.fbm(x * 0.0508 + z * 0.0366 + 5, z * 0.0508 - x * 0.0366 + 2) - 0.47;
+    const paint = look.paint;
+    const wild = land.jungle(x, z);
+    const dry = tr.smooth(-0.16, 0.16, broad + patch * 0.5);
+    const green = mix3(mix3(paint.lush, paint.dry, dry), paint.wood, land.forest(x, z) * 0.85);
+    const parched = mix3(paint.straw, paint.dust, tr.smooth(-0.04, 0.20, patch + fine * 0.5 - broad * 0.4));
+    var c = mix3(parched, green, tr.smooth(0.22, 0.78, wild + patch * 0.6 + fine * 0.3));
+
+    c = mix3(c, paint.soil, tr.smooth(0.19, 0.28, patch * 0.7 + fine * 0.7) * 0.42 * wild);
+
+    const field = land.field(x, z);
+
+    if (field.on > 0) c = mix3(c, field.color, field.on);
+
+    const beach = 1 - tr.smooth(3.0, 5.0, h - sea_level + patch * 3 + fine * 1.4);
+    const stone = mix3(paint.chalk, paint.rock, tr.smooth(0.15, 0.9, wild + patch * 0.5));
+
+    c = mix3(c, paint.sand, beach * (1 - tr.smooth(0.42, 0.62, slope)));
+    c = mix3(c, stone, tr.smooth(0.62, 0.92, slope + fine * 0.4 + patch * 0.3));
+    c = mix3(c, stone, tr.smooth(150, 190, h + patch * 60) * 0.7);
+
+    const road = roads_map.distance(x, z);
+
+    const town = town_map.floor(x, z, patch + fine * 0.6);
+    const verge = town_map.verge(x, z);
+
+    if (town > 0) {
+        c = mix3(c, mix3(paint.dust, paint.track, 0.35 + patch), town * 0.9);
+        c = mix3(c, mix3(paint.soil, paint.straw, tr.smooth(-0.1, 0.12, fine - patch)), town * 0.55 * tr.smooth(0.03, 0.16, @abs(fine * 0.9 + patch * 0.5)));
+        c = mix3(c, paint.street, town_map.street(x, z) * tr.smooth(-0.3, 0.05, fine + patch) * town);
+    }
+
+    c = mix3(c, mix3(paint.dust, paint.track, wild), 1 - tr.smooth(roads_map.half_width - 0.4, roads_map.half_width + 2.4 + fine * 3, road));
+
+    if (road < roads_map.half_width + 1 and roads_map.pavedAt(x, z)) {
+        const seat = @abs(@abs(road - 1.0) - 0.9);
+        const tar = tarmac(0.35 + patch * 1.6 - seat * 0.25);
+        const fray = (1 - verge) * (fine - 0.5);
+
+        c = mix3(c, tar, 1 - tr.smooth(roads_map.half_width - 0.6 + fray, roads_map.half_width + 0.1 + fray, road));
+    }
+
+    if (verge > 0.1 and road > roads_map.half_width - 0.2 and road < roads_map.half_width + 3 and roads_map.pavedAt(x, z)) {
+        const walk = tr.smooth(roads_map.half_width - 0.1, roads_map.half_width + 0.3, road) * (1 - tr.smooth(roads_map.half_width + 1.7, roads_map.half_width + 2.3 + fine * 2, road));
+
+        c = mix3(c, mix3(look.slabs, paint.worn, std.math.clamp(0.4 + patch * 2, 0, 1)), walk * tr.smooth(0.1, 0.4, verge) * 0.85);
+    }
+
+    const beaten = camped(x, z, patch + fine);
+
+    if (beaten > 0) {
+        const loose = tr.fbm(x * 0.09 + 31, z * 0.09 + 12) - 0.47;
+        const tufts = tr.smooth(0.10, 0.2, patch * 0.8 + loose * 0.7) * 0.85;
+        const ruts = (1 - tr.smooth(0.5, 1.3, @abs(@abs(ringGap(x, z) + loose * 3) - 1.1))) * 0.85;
+
+        c = mix3(c, mix3(paint.track, paint.dust, std.math.clamp(0.5 + patch * 2.4 + loose * 2, 0, 1)), beaten * 0.92);
+        c = mix3(c, mix3(paint.dry, paint.straw, 0.4), beaten * tufts);
+        c = mix3(c, paint.soil, beaten * ruts);
+    }
+
+    const slab = land.paved(x, z);
+
+    if (slab > 0) {
+        const cell = tr.fbm(@floor(x / 9.2) * 3.7 + 11, @floor(z / 12.5) * 5.3 + 4) - 0.47;
+        const oil = tr.smooth(0.12, 0.24, fine * 0.8 + patch * 0.7);
+        const worked = 1 - tr.smooth(1.2, 3.4, @abs(@abs(x - 772) - 2.2) + fine * 5);
+
+        var yard = mix3(.{ 154, 150, 141 }, paint.worn, std.math.clamp(0.42 + cell * 5, 0, 1));
+
+        yard = mix3(yard, paint.asphalt, @max(oil * 0.8, worked * 0.6));
+        c = mix3(c, yard, slab);
+    }
+
+    c = strip(c, x, z, patch, fine);
+
+    if (h < sea_level + 0.5) {
+        c = mix3(c, paint.wet, 1 - tr.smooth(-0.1, 0.5, h - sea_level));
+        c = mix3(c, paint.bed, tr.smooth(0.6, 4, sea_level - h));
+        c = mix3(c, paint.deep, tr.smooth(0.05, 0.13, patch + fine * 0.3) * tr.smooth(1.5, 4, sea_level - h) * 0.75);
+        c = mix3(c, paint.deep, tr.smooth(9, 34, sea_level - h));
+    }
+
+    const k = 1 + fine * 0.22 + patch * 0.16;
+
+    return api.shade(c, k);
+}
+
+test {
+    _ = land;
+    _ = roads_map;
+    _ = places_map;
+}
+
+test "battle island keeps its spots on ground and in deep water" {
+    const previous = tr.current;
+    defer {
+        tr.current = previous;
+        tr.configure();
+    }
+
+    tr.current = .battle_island;
+    tr.configure();
+
+    for (places) |p| try std.testing.expect(onLand(p.x, p.z));
+
+    for (final_zones) |f| {
+        try std.testing.expect(onLand(f[0], f[1]));
+        try std.testing.expect(walkable(f[0], f[1]));
+    }
+
+    for (ships) |s| {
+        for ([_][2]f32{ .{ 0, 0 }, .{ 40, 0 }, .{ -40, 0 } }) |o| {
+            const x = s.x + @sin(s.yaw) * o[0];
+            const z = s.z + @cos(s.yaw) * o[0];
+
+            std.testing.expect(depth(x, z) >= 12) catch |err| {
+                std.debug.print("ship {d:.0},{d:.0} depth {d:.1}\n", .{ x, z, depth(x, z) });
+
+                return err;
+            };
+        }
+    }
+
+    for (jets) |j| try std.testing.expectApproxEqAbs(runway.y, height(j.x, j.z), 0.05);
+
+    for (trucks) |t| try std.testing.expect(walkable(t.x, t.z));
+}
+
+test "battle island runway is flat and the edge of play is deep sea" {
+    land.prepare();
+
+    var t: f32 = -runway.length / 2;
+
+    while (t <= runway.length / 2) : (t += 7) {
+        for ([_]f32{ -runway.width / 2, 0, runway.width / 2 }) |s| try std.testing.expectApproxEqAbs(runway.y, height(runway.x + t, runway.z + s), 0.02);
+    }
+
+    var a: f32 = -half + 4;
+
+    while (a < half - 4) : (a += 60) {
+        for ([_][2]f32{ .{ a, half - 8 }, .{ a, -half + 8 }, .{ half - 8, a }, .{ -half + 8, a }, .{ a, play }, .{ -play, a } }) |p| {
+            try std.testing.expect(depth(p[0], p[1]) > 30);
+        }
+    }
+}
+
+test "battle island roads are dry, gentle and join up" {
+    land.prepare();
+
+    for (roads_map.roads) |*road| {
+        const pts = road.points();
+
+        try std.testing.expect(pts.len > 8);
+
+        for (pts[1..], pts[0 .. pts.len - 1]) |p, q| {
+            const run = @sqrt((p.x - q.x) * (p.x - q.x) + (p.z - q.z) * (p.z - q.z));
+
+            try std.testing.expect(p.y > sea_level + 1);
+            std.testing.expect(@abs(p.y - q.y) <= run * 0.14) catch |err| {
+                std.debug.print("{s} grade {d:.2} at {d:.0},{d:.0}\n", .{ road.name, @abs(p.y - q.y) / run, p.x, p.z });
+
+                return err;
+            };
+            std.testing.expect(@abs(height(p.x, p.z) - p.y) < 0.9) catch |err| {
+                std.debug.print("{s} ground {d:.2} road {d:.2} at {d:.0},{d:.0}\n", .{ road.name, height(p.x, p.z), p.y, p.x, p.z });
+
+                return err;
+            };
+        }
+    }
+}

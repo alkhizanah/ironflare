@@ -1794,6 +1794,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var drones_first = false;
     var jets_first = false;
     var tennis_first = false;
+    var battle_first = false;
     var drone_online = false;
     var name_return: Screen = .online;
 
@@ -1813,6 +1814,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         drones_first = std.mem.eql(u8, want, "drones");
         jets_first = std.mem.eql(u8, want, "jets");
         tennis_first = std.mem.eql(u8, want, "tennis");
+        battle_first = std.mem.eql(u8, want, "battle");
         entry.load();
 
         if (std.mem.startsWith(u8, want, "settings")) {
@@ -1898,9 +1900,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var pick_drone = drones_first;
         var pick_jet = jets_first;
         var pick_tennis = tennis_first;
+        var pick_battle = battle_first;
 
         maps_first = false;
         tennis_first = false;
+        battle_first = false;
 
         if (rl.IsCursorHidden()) rl.EnableCursor();
 
@@ -1964,6 +1968,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     switch (c) {
                         .offline => pick = true,
                         .tennis => pick_tennis = true,
+                        .battle => pick_battle = true,
                         .drone => pick_drone = true,
                         .jet => pick_jet = true,
                         .racing, .garage => {
@@ -2494,12 +2499,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             continue;
         }
 
-        if (pick or pick_tennis) {
+        if (pick or pick_tennis or pick_battle) {
             menustage.visible = false;
             menustage.scenic = false;
 
-            if (pick_tennis or (screen != .online and screen != .length and screen != .mode)) {
-                const local = matchsetup.run(if (pick_tennis) .tennis else .fight, &diff_sel, &mode_sel, gunPicture) orelse {
+            if (pick_tennis or pick_battle or (screen != .online and screen != .length and screen != .mode)) {
+                const local = matchsetup.run(if (pick_battle) .battle else if (pick_tennis) .tennis else .fight, &diff_sel, &mode_sel, gunPicture) orelse {
                     if (rl.WindowShouldClose()) return null;
 
                     continue;

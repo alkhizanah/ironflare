@@ -1,6 +1,9 @@
 const std = @import("std");
 const pvs = @import("pvs.zig");
 const track = @import("track.zig");
+const bigground = @import("bigground.zig");
+const isleforest = @import("isleforest.zig");
+const isleturf = @import("isleturf.zig");
 const trackside = @import("trackside.zig");
 const occlude = @import("occlude.zig");
 const rl = @import("raylib");
@@ -30,6 +33,7 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
 const parachute = @import("parachute.zig");
+const arms_mod = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
@@ -1706,6 +1710,7 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
 
 fn drawChunks(r: *gfx.Renderer, v: View) void {
     if (track.active()) return track.draw(r, v.eye);
+    if (bigground.active()) return bigground.draw(r, v.eye);
 
     const fwd = Vec3{ .x = v.forward.x, .z = v.forward.z };
     const flen = fwd.length();
@@ -1830,9 +1835,9 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     const generate = std.c.getenv("DF_GROUNDGEN");
     const frontier = @import("terrainlib.zig").even[3] > 0.5;
 
-    r.dropGround();
+    if (!bigground.active() or bigground.relight) r.dropGround();
 
-    if (models_mod.ground_n == 0 or e <= 0 or models_mod.chunks.len == 0 or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
+    if (models_mod.ground_n == 0 or e <= 0 or (if (bigground.active()) !bigground.relight else models_mod.chunks.len == 0) or (@import("walkcam.zig").setting("DF_NOBAKE", "debug.df.nobake") orelse 0) > 0) return;
     if (frontier and !r.canBakeFrontier(generate != null)) return;
 
     if (r.environment.id == .midday and (assets.mobile or std.c.getenv("DF_LITFILE") != null) and generate == null) {
@@ -1939,6 +1944,8 @@ fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D
 }
 
 fn drawBakeChunks(r: *gfx.Renderer, transform: rl.Matrix, road: bool) void {
+    if (bigground.active()) return bigground.drawBake(r);
+
     for (models_mod.chunks) |c| {
         const hi = c.hi.triangleCount > 0;
         const ground = if (hi) c.hi else c.lo;
@@ -2055,6 +2062,7 @@ fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
         return;
     }
 
+    if (bigground.active() and r.phase != .shadow) return bigground.backdrop(r, gfx.cullEye(), on(1), on(256));
     if (on(1)) r.drawSky();
     if (!on(256) or r.phase == .shadow) return;
 
@@ -2378,7 +2386,10 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         }
     }
     mark(2);
-    if (on(8)) cover.draw(r, v.eye);
+    const crowns = on(4) and bigground.active();
+    const crowns_late = crowns and assets.mobile and !casting and isleforest.behind(v.eye);
+    if (crowns and !crowns_late) isleforest.draw(r, v.eye, scenery);
+    if (on(8)) if (bigground.active()) isleturf.draw(r, v.eye) else cover.draw(r, v.eye);
     mark(3);
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
@@ -2393,6 +2404,14 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setDeco(false);
 
     if (shared.terrain.current != .courtyard and on(2) and !casting) drawChunks(r, v);
+
+    if (crowns_late) {
+        r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+        r.setPropDetail(true);
+        isleforest.draw(r, v.eye, scenery);
+        r.setPropDetail(false);
+        r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    }
 
     if (casting and on(2)) trackside.drawShadow(r);
 
@@ -2460,6 +2479,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     air.draw(r, models, g.accumulator / movement.dt);
     parachute.draw(r, models, arts, g, v.eye);
+    arms_mod.draw(r, v.eye, g.accumulator / movement.dt);
     r.setSheen(0);
 
     if (driving.current(g)) |raw| {
@@ -2577,6 +2597,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.blend(true);
     fx_mod.rocket_smoke = on(1024);
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
+    arms_mod.effects(r, v);
 
     if (r.phase == .main) if (own_muzzle) |at| fx_state.?.bodyFlash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
 

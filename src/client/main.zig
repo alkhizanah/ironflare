@@ -18,6 +18,8 @@ const game_mod = @import("game.zig");
 const models_mod = @import("models.zig");
 const render = @import("render.zig");
 const track = @import("track.zig");
+const bigground = @import("bigground.zig");
+const isleforest = @import("isleforest.zig");
 const trackside = @import("trackside.zig");
 const hud = @import("hud.zig");
 const aimdebug = @import("aimdebug.zig");
@@ -35,6 +37,7 @@ const soldier = @import("soldier.zig");
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const arms = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
 const jetmode = @import("jetmode.zig");
 const jethud = @import("jethud.zig");
@@ -575,6 +578,39 @@ var race_body_shadows = assets.mobile;
 
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
+
+    if (bigground.active()) {
+        if (staticWanted()) {
+            const whole = 2 * bigground.map().paint_half;
+
+            propart.Props.shadow_reach = whole;
+            propart.Props.shadow_bush = whole;
+            r.beginStatic(.{}, whole);
+            propart.Props.shadow_tree = 0;
+            render.statics(r, set, scenery, bigground.overhead(now));
+            isleforest.cast(r, scenery, .{}, 0, whole);
+            r.endShadow();
+            bigground.relight = true;
+            render.bakeGround(r);
+            bigground.relight = false;
+        }
+
+        const area = bigground.shadeArea(now.eye);
+
+        propart.Props.shadow_reach = area.span * 0.75;
+        propart.Props.shadow_bush = area.span * 0.4;
+        propart.Props.shadow_tree = isleforest.near_cast;
+        r.beginStatic(area.focus, area.span);
+        render.statics(r, set, scenery, now);
+        isleforest.cast(r, scenery, now.eye, isleforest.near_cast, area.span * 0.75);
+        r.endShadow();
+        propart.Props.shadow_tree = 1e9;
+        propart.Props.shadow_reach = 75;
+        propart.Props.shadow_bush = 30;
+        static_map = shared.terrain.current;
+
+        return;
+    }
 
     const play = if (shared.maps.current()) |d| d.play else 75;
     const span = 2 * (play + 10);
@@ -1124,7 +1160,7 @@ fn nearUsable(g: *Game) bool {
 }
 
 fn nearRide(g: *Game) bool {
-    if (air.nearest(g) != null) return true;
+    if (air.nearest(g) != null or arms.near(g)) return true;
 
     const at = g.player.center();
 
@@ -2063,7 +2099,7 @@ fn session(ui_dir: []const u8) bool {
 
     const pristine = renderer;
 
-    const ground_file: ?[:0]const u8 = switch (shared.terrain.current) {
+    const ground_file: ?[:0]const u8 = switch (shared.maps.battle.kin(shared.terrain.current)) {
         .alpine => if (assets.mobile) "textures/alpine_ground.etc" else "textures/alpine_ground.png",
         .construction => if (assets.mobile) "textures/construction_ground.etc" else "textures/construction_ground.png",
         .desert => if (assets.mobile) "textures/frontier_ground.etc" else "textures/frontier_ground.png",
@@ -2277,6 +2313,10 @@ fn session(ui_dir: []const u8) bool {
     if (!race.active) air.load();
 
     defer air.unload();
+
+    arms.load();
+
+    defer arms.unload();
 
     const font = theme.body;
     const test_seed = if (!assets.mobile and std.c.getenv("DF_TEST") != null) std.c.getenv("DF_TEST_SEED") else null;
@@ -3163,7 +3203,7 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const now = cliprec.view(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view);
+        const now = cliprec.view(@import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt));
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3215,7 +3255,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
-        if (staticWanted()) {
+        if (staticWanted() or bigground.shadeDue(now.eye)) {
             bakeStatic(&renderer, &models, scenery, now);
             render.bakeGround(&renderer);
         }
@@ -3317,6 +3357,8 @@ fn session(ui_dir: []const u8) bool {
             if (!game.racing and uncovered) render.overlay(&game, now, cam, font);
             if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(&game, font, pad.active and pad.id != null);
             if (uncovered and !dronemode.active) air.hud(&game, font, cam);
+
+            if (uncovered) arms.hud(&game, font, cam);
             if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
             if (aimdebug.on) {
                 aimdebug.frame(loop_frames, mouse, mouse_ready and !round_over and game.dead <= 0, game.yaw, game.pitch, game.ads, now.eye, cam);

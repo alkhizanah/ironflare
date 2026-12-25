@@ -10,6 +10,8 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
+const arms_mod = @import("arms.zig");
+const jetarms = @import("jetarms.zig");
 const models_mod = @import("models.zig");
 const haptics = @import("haptics.zig");
 
@@ -267,8 +269,10 @@ fn orient(yaw: f32, pitch: f32, roll: f32) Basis {
     return .{ .x = x0.scale(c).add(up0.scale(s)), .y = up0.scale(c).sub(x0.scale(s)), .z = f };
 }
 
-fn listed(kind: usize) bool {
+pub fn listed(kind: usize) bool {
     if (jetmode.booked()) return jetmode.wanted(kind);
+
+    if (arms_mod.hosting()) return arms_mod.hangared(kind);
 
     const d = shared.maps.current() orelse return false;
 
@@ -389,7 +393,7 @@ pub fn load() void {
         if (assets.mobile) mesh.smoothModel(a.body, 38);
         mesh.dropCpu(a.body);
         assets.pace();
-        a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked()) i else null);
+        a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked() or arms_mod.live()) i else null);
         a.far = loadLod(s.dir, "body.lod2", a.body, null);
 
         const gear_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/gear.glb", .{s.dir}) catch continue);
@@ -534,6 +538,10 @@ fn place(slot: usize, kind: u8, pos: Vec3, yaw: f32) void {
         .missiles = s.missiles,
         .active = true,
     };
+}
+
+pub fn stand(slot: usize, kind: u8, x: f32, z: f32, yaw: f32) void {
+    place(slot, kind, vec(x, rest(kind, x, z, yaw), z), yaw);
 }
 
 pub fn clearOf(pos: Vec3, r: f32) bool {
@@ -1015,12 +1023,11 @@ pub fn damage(g: *Game, i: usize, amount: f32) void {
 
     if (!a.alive() or a.remote) return;
 
-    a.hp -= amount;
     a.since_hurt = 0;
 
     if (seat == i) haptics.play(.hurt, 0.3 + amount / 70);
 
-    if (a.hp <= 0) destroy(g, i);
+    if (a.hp > amount) a.hp -= amount else destroy(g, i);
 }
 
 fn destroy(g: *Game, i: usize) void {
@@ -1373,7 +1380,12 @@ fn muzzle(a: Craft) Vec3 {
 }
 
 fn weapons(g: *Game, i: usize, c: Controls, dt: f32) void {
-    _ = dt;
+    if (arms_mod.live()) {
+        jetarms.weapons(g, i, c, c.aim and !last_aim, dt);
+        last_aim = c.aim;
+
+        return;
+    }
 
     const a = &crafts[i];
     const s = a.spec();
@@ -1464,6 +1476,8 @@ fn targetPos(g: *Game, t: Target) ?Vec3 {
 }
 
 fn updateLock(g: *Game, i: usize, dt: f32) void {
+    if (arms_mod.live()) return jetarms.aim(g, i, dt);
+
     const a = crafts[i];
 
     const fwd = a.forward();
@@ -1517,6 +1531,8 @@ fn updateLock(g: *Game, i: usize, dt: f32) void {
 }
 
 pub fn locked() bool {
+    if (arms_mod.live()) return jetarms.locked();
+
     return lock != null and lock_time > 0.8;
 }
 
@@ -1660,6 +1676,12 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void
 
         if (a.wreck > 0) b = orient(a.yaw, -0.15, 0.6);
 
+        if (arms_mod.falling(index)) |f| {
+            b = orient(f.yaw, f.pitch, f.roll);
+
+            if (arms_mod.drawTorn(r, index, pos, b)) continue;
+        }
+
         const at = mesh.transform(pos, b, a.spec().scale);
         const d2 = pos.sub(view_eye).dot(pos.sub(view_eye));
         const reach = a.spec().radius * 1.2;
@@ -1738,7 +1760,7 @@ pub fn prompt(g: *const Game) ?[:0]const u8 {
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
-    if (jetmode.active) return;
+    if (jetmode.active or @import("missilecam.zig").riding()) return;
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
@@ -1793,6 +1815,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
         ui.text(font, warn, (w - ui.width(font, warn, ws)) / 2, h * 0.24, ws, ui.rgba(255, 196, 90, 255));
     }
+
+    if (arms_mod.live()) return jetarms.hud(g, font, cam, x, base, u);
 
     var wbuf: [64]u8 = undefined;
     const arms = std.fmt.bufPrintSentinel(&wbuf, "GUN   MSL {d}", .{a.missiles}, 0) catch return;

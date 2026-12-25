@@ -18,6 +18,7 @@ const driving = @import("driving.zig");
 const thirdcam = @import("thirdcam.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
+const arms = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
 const jobs = @import("jobs.zig");
 const feel = @import("feel.zig");
@@ -1297,7 +1298,7 @@ pub const Game = struct {
     fn stepBot(g: *Game, i: usize) void {
         const b = &g.bots.items[i];
 
-        if (!b.active or battle.carried(i)) return;
+        if (!b.active or battle.carried(i) or arms.carries(i)) return;
 
         b.prev = b.body.pos;
 
@@ -1338,7 +1339,7 @@ pub const Game = struct {
         g.blast_by = local_owner;
     }
 
-    fn botHurtBot(g: *Game, vi: usize, amount: f32, from: usize) void {
+    pub fn botHurtBot(g: *Game, vi: usize, amount: f32, from: usize) void {
         const v = &g.bots.items[vi];
 
         if (!v.alive() or points.safe(vi)) return;
@@ -1706,6 +1707,8 @@ pub const Game = struct {
         var car_c = c;
 
         if (air.update(g, dt, c) or air.flying()) car_c.enter = false;
+
+        if (arms.update(g, dt, car_c)) car_c.enter = false;
 
         driving.update(g, dt, car_c);
 
@@ -2109,7 +2112,8 @@ pub const Game = struct {
         while (pellet < spec.pellets) : (pellet += 1) {
             const dir = g.spreadDir(v, spread);
             const wall_hit = movement.raycast(pieces, v.eye, dir, spec.range);
-            const wall_t = if (wall_hit) |h| h.t else spec.range;
+            const arms_hit = arms.ray(v.eye, dir, if (wall_hit) |h| h.t else spec.range);
+            const wall_t = if (arms_hit) |h| h.t else if (wall_hit) |h| h.t else spec.range;
 
             const car_hit = driving.hitVehicle(g, v.eye, dir, wall_t);
             const cover_t = if (car_hit) |h| h.t else wall_t;
@@ -2121,11 +2125,11 @@ pub const Game = struct {
                 if (jet_hit) |h| {
                     air.damage(g, h.index, damage);
                     g.hit_marker = 0.12;
-                } else if (car_hit) |h| driving.damage(g, h.index, damage, v.eye.add(dir.scale(h.t)));
+                } else if (car_hit) |h| driving.damage(g, h.index, damage, v.eye.add(dir.scale(h.t))) else if (arms_hit) |h| arms.shot(g, h, damage, v.eye);
             }
 
             const end = v.eye.add(dir.scale(limit));
-            const landed = struck != null or jet_hit != null or car_hit != null or wall_hit != null;
+            const landed = struck != null or jet_hit != null or car_hit != null or arms_hit != null or wall_hit != null;
 
             if (aimdebug.on and pellet == 0) aimdebug.impact(dir, end);
 
@@ -2885,6 +2889,8 @@ pub const Game = struct {
         }
 
         if (driving.passenger()) driving.exit(g);
+
+        if (arms.riding()) arms.exit(g);
     }
 
     pub fn explode(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32) void {
@@ -3088,7 +3094,7 @@ pub const Game = struct {
         g.blastShake(at, radius);
 
         for (g.bots.items, 0..) |d, i| {
-            if (!d.alive() or struck.slot == @as(u8, @intCast(i))) continue;
+            if (!d.alive() or struck.slot == @as(u8, @intCast(i)) or arms.carries(i)) continue;
 
             const f = weapons.splashFalloff(d.chest().distance(at), radius + 0.5);
 
@@ -3099,7 +3105,7 @@ pub const Game = struct {
             splash_hit = false;
         }
 
-        if (g.dead > 0) return;
+        if (g.dead > 0 or arms.riding()) return;
 
         const center = g.player.center();
         const f = weapons.splashFalloff(center.distance(at), radius);
@@ -3259,7 +3265,7 @@ pub const Game = struct {
             if (len < 1e-6) continue;
 
             const dir = travel.scale(1 / len);
-            const wall = air.block(p.pos, dir, len, movement.raycast(pieces, p.pos, dir, len));
+            const wall = arms.block(p.pos, dir, len, air.block(p.pos, dir, len, movement.raycast(pieces, p.pos, dir, len)));
             var limit = if (wall) |h| h.t else len;
             var struck: ?usize = null;
 
@@ -3517,7 +3523,7 @@ pub const Game = struct {
         if (len < 1e-6) return;
 
         const dir = travel.scale(1 / len);
-        const wall = air.block(p.pos, dir, len, movement.raycast(pieces, p.pos, dir, len));
+        const wall = arms.block(p.pos, dir, len, air.block(p.pos, dir, len, movement.raycast(pieces, p.pos, dir, len)));
         var limit = if (wall) |h| h.t else len;
         var struck = false;
 
@@ -3783,7 +3789,7 @@ pub const Game = struct {
         }
 
         for (g.bots.items, 0..) |o, j| {
-            if (j >= you or !o.alive() or o.remote) continue;
+            if (j >= you or !o.alive() or o.remote or arms.carries(j)) continue;
 
             others[count] = .{ .slot = @intCast(j), .center = o.body.center(), .look = math.flatDir(o.yaw), .hp = o.hp / o.max_hp, .loud = o.mind.isLoud() };
             count += 1;
@@ -3863,6 +3869,8 @@ pub const Game = struct {
 
                 continue;
             }
+
+            if (arms.carries(bot_i)) continue;
 
             if (tennis.playing(g)) {
                 tennis.steer(g, bot_i, dt);
@@ -4146,6 +4154,7 @@ pub const Game = struct {
         if (lockedWeapon() != null or points.active()) return driving.putAway(g);
 
         air.park(g);
+        arms.park(g);
         driving.park(g);
     }
 

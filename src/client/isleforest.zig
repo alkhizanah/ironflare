@@ -1,0 +1,531 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const shared = @import("shared");
+const mesh = @import("mesh.zig");
+const gfx = @import("gfx.zig");
+const assets = @import("assets.zig");
+const propart = @import("propart.zig");
+const settings = @import("settings.zig");
+
+const bigground = @import("bigground.zig");
+const battle = shared.maps.battle;
+const plants = shared.maps.battle_plants;
+const Vec3 = shared.math.Vec3;
+const smooth = shared.terrain.smooth;
+
+const cell: f32 = 64;
+const across = 36;
+const kind_n = 8;
+const level_n = 4;
+const max_moving = 3600;
+
+pub const near_cast: f32 = 110;
+
+const Crown = battle.Crown;
+const Group = struct { start: u32 = 0, count: u32 = 0, low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 } };
+const Plot = struct { low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 }, at: u16 = 0 };
+const Sight = struct { seen: bool = false, fades: bool = false, level: u8 = 0, gap: f32 = 0 };
+const Run = struct { start: u32 = 0, count: u32 = 0 };
+const Batch = struct { gap: f32, kind: u8, run: Run };
+
+pub var solid_from: usize = 2;
+pub var triangles: u64 = 0;
+
+const steps = if (assets.mobile) [3]f32{ 170, 420, 640 } else [3]f32{ 260, 520, 1200 };
+
+const gpa = std.heap.page_allocator;
+
+var groups: []Group = &.{};
+var plots: [across * across]Plot = undefined;
+var plot_n: usize = 0;
+var sights: [across * across]Sight = @splat(.{});
+var stems: [][16]f32 = &.{};
+var fixed: c_uint = 0;
+var moving: [3]c_uint = @splat(0);
+var now: usize = 0;
+var stage: [][16]f32 = &.{};
+var models: [kind_n][level_n]?rl.Model = @splat(@splat(null));
+
+fn jitter(k: usize, seed: usize) f32 {
+    const h: u32 = (@as(u32, @intCast(k)) *% 0x9e3779b1 ^ @as(u32, @intCast(seed)) *% 0x85ebca77) *% 0x2c1b3c6d;
+
+    return @as(f32, @floatFromInt((h ^ (h >> 15)) & 1023)) / 1023.0;
+}
+
+const Ring = struct { n: usize, r: f32, y: f32, tone: f32 };
+const Lobe = struct { x: f32 = 0, z: f32 = 0, y: f32 = 0, size: f32 = 1 };
+
+fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: usize, trunk: bool) rl.Model {
+    var b: mesh.Builder = .{};
+
+    for (lobes, 0..) |lobe, k| {
+        var part = c;
+
+        part.w *= fit;
+        part.h *= fit;
+        part.reach *= lobe.size;
+        part.top = c.base + (c.top - c.base) * (1 - lobe.y);
+        part.x = lobe.x * c.reach;
+        part.z = lobe.z * c.reach;
+        dome(&b, part, rings, seed + k * 41);
+    }
+
+    if (trunk and c.base > 1.5) stem(&b, c);
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+fn shade(tint: [3]f32, lit: f32) [3]u8 {
+    var out: [3]u8 = undefined;
+
+    for (&out, tint) |*o, t| o.* = @intFromFloat(t * lit);
+
+    return out;
+}
+
+fn dome(b: *mesh.Builder, c: Crown, rings: []const Ring, seed: usize) void {
+    const tall = c.top - c.base;
+
+    const Point = struct { p: Vec3, n: Vec3, tone: [3]u8 };
+    const at = struct {
+        fn at(k: Crown, ring: Ring, i: usize, salt: usize, high: f32) Point {
+            const a = (@as(f32, @floatFromInt(i % ring.n)) + 0.4 * jitter(i % ring.n, salt)) / @as(f32, @floatFromInt(ring.n)) * std.math.tau;
+            const r = k.reach * ring.r * (0.84 + 0.3 * jitter(i % ring.n, salt + 9));
+            const out: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
+            const lit = 255 * ring.tone * (0.9 + 0.1 * jitter(i % ring.n, salt + 5));
+
+            return .{
+                .p = .{ .x = k.x + out.x * r, .y = k.base + high * (ring.y + 0.09 * (jitter(i % ring.n, salt + 3) - 0.5)), .z = k.z + out.z * r },
+                .n = out.scale(ring.r).add(.{ .y = 0.35 + ring.y }).normalize(),
+                .tone = shade(k.tint, lit),
+            };
+        }
+    }.at;
+    const top: Point = .{ .p = .{ .x = c.x, .y = c.top, .z = c.z }, .n = .{ .y = 1 }, .tone = shade(c.tint, 255) };
+    const near = c.v - c.h;
+    const far = c.v + c.h * 0.5;
+
+    for (0..rings[0].n) |i| {
+        const p = at(c, rings[0], i, seed, tall);
+        const q = at(c, rings[0], i + 1, seed, tall);
+        const side: f32 = if ((i + seed) % 2 == 0) c.w else -c.w;
+
+        b.smoothUvTri(.{ top.p, q.p, p.p }, .{ top.n, q.n, p.n }, .{ top.tone, q.tone, p.tone }, .{ .{ c.u, far }, .{ c.u + side, near }, .{ c.u - side, near } });
+    }
+
+    for (rings[1..], 0..) |low, k| {
+        const high = rings[k];
+
+        for (0..low.n) |i| {
+            const p = at(c, high, i, seed + k * 17, tall);
+            const q = at(c, high, i + 1, seed + k * 17, tall);
+            const s = at(c, low, i, seed + (k + 1) * 17, tall);
+            const t = at(c, low, i + 1, seed + (k + 1) * 17, tall);
+            const side: f32 = if ((i + seed) % 2 == 0) c.w else -c.w;
+            const l = c.u - side;
+            const r = c.u + side;
+
+            b.smoothUvTri(.{ p.p, q.p, s.p }, .{ p.n, q.n, s.n }, .{ p.tone, q.tone, s.tone }, .{ .{ l, near }, .{ r, near }, .{ l, far } });
+            b.smoothUvTri(.{ q.p, t.p, s.p }, .{ q.n, t.n, s.n }, .{ q.tone, t.tone, s.tone }, .{ .{ r, near }, .{ r, far }, .{ l, far } });
+        }
+    }
+}
+
+fn stem(b: *mesh.Builder, c: Crown) void {
+    const tip: Vec3 = .{ .y = c.base + 1.2 };
+
+    for (0..3) |i| {
+        const a = @as(f32, @floatFromInt(i)) * 2.0944;
+        const e = a + 2.0944;
+        const p: Vec3 = .{ .x = @cos(a) * 0.24, .z = @sin(a) * 0.24 };
+        const q: Vec3 = .{ .x = @cos(e) * 0.24, .z = @sin(e) * 0.24 };
+        const n = p.add(q).normalize();
+
+        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(.{ 206, 138, 116 }), @splat(.{ c.u, c.v }));
+    }
+}
+
+fn star(fronds: usize, segs: usize) rl.Model {
+    var b: mesh.Builder = .{};
+    const crown: Vec3 = .{ .x = 0.85, .y = 7.4, .z = 0.1 };
+
+    for (0..fronds) |i| {
+        const turn = 2.39996 * @as(f32, @floatFromInt(i));
+        const out: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
+        const side: Vec3 = .{ .x = -out.z * 0.62, .z = out.x * 0.62 };
+        const rise = ([3]f32{ 1.3, 0.75, 0.15 })[i % 3];
+
+        for (0..segs) |j| {
+            const ends = [2]f32{ @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(segs)), @as(f32, @floatFromInt(j + 1)) / @as(f32, @floatFromInt(segs)) };
+            var p: [2]Vec3 = undefined;
+            var v: [2]f32 = undefined;
+
+            for (ends, 0..) |t, e| {
+                p[e] = crown.add(out.scale(2.8 * t)).add(.{ .y = rise * t * 1.6 - 1.9 * t * t });
+                v[e] = (497 - 141 * t) / 512;
+            }
+
+            const n = out.scale(0.4).add(.{ .y = 1 }).normalize();
+            const l: f32 = 94.5 / 512.0;
+            const r: f32 = 153.5 / 512.0;
+
+            b.smoothUvTri(.{ p[0].sub(side), p[0].add(side), p[1].add(side) }, @splat(n), @splat(.{ 206, 204, 172 }), .{ .{ l, v[0] }, .{ r, v[0] }, .{ r, v[1] } });
+            b.smoothUvTri(.{ p[0].sub(side), p[1].add(side), p[1].sub(side) }, @splat(n), @splat(.{ 206, 204, 172 }), .{ .{ l, v[0] }, .{ r, v[1] }, .{ l, v[1] } });
+        }
+    }
+
+    for ([_]Vec3{ .{ .x = 0.17 }, .{ .z = 0.17 } }) |half| {
+        const n: Vec3 = .{ .x = half.z, .y = 0.4, .z = half.x };
+
+        b.smoothUvTri(.{ half, half.scale(-1), crown }, @splat(n.normalize()), @splat(.{ 235, 225, 200 }), .{ .{ 0.75, 0.86 }, .{ 0.8, 0.86 }, .{ 0.78, 0.7 } });
+    }
+
+    const model = rl.LoadModelFromMesh(b.finishIndexed());
+
+    propart.plantSheet(model);
+
+    return model;
+}
+
+fn column(v: f32) usize {
+    return @intFromFloat(std.math.clamp(@floor(v / cell) + across / 2, 0, across - 1));
+}
+
+fn load(scenery: *const propart.Props) void {
+    const all = plants.list.items;
+    const trees = bigground.map().trees;
+
+    groups = gpa.alloc(Group, kind_n * across * across) catch return;
+
+    for (groups) |*g| g.* = .{};
+
+    var total: usize = 0;
+
+    for (all) |p| {
+        const k: usize = p.kind;
+
+        if (k >= trees.len) continue;
+
+        groups[(k * across + column(p.pos.z)) * across + column(p.pos.x)].count += 1;
+        total += 1;
+    }
+
+    var at: u32 = 0;
+
+    for (groups) |*g| {
+        g.start = at;
+        at += g.count;
+        g.count = 0;
+    }
+
+    stems = gpa.alloc([16]f32, total) catch return;
+    stage = gpa.alloc([16]f32, max_moving) catch return;
+
+    for (all) |p| {
+        const k: usize = p.kind;
+
+        if (k >= trees.len) continue;
+
+        const g = &groups[(k * across + column(p.pos.z)) * across + column(p.pos.x)];
+        const m = mesh.transform(p.pos, mesh.Basis.yawed(p.yaw), p.scale);
+        const wide = trees[k].crown.reach * p.scale;
+
+        stems[g.start + g.count] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, 1 };
+        g.count += 1;
+        g.low = .{ .x = @min(g.low.x, p.pos.x - wide), .y = @min(g.low.y, p.pos.y), .z = @min(g.low.z, p.pos.z - wide) };
+        g.high = .{ .x = @max(g.high.x, p.pos.x + wide), .y = @max(g.high.y, p.pos.y + trees[k].crown.top * p.scale), .z = @max(g.high.z, p.pos.z + wide) };
+    }
+
+    plot_n = 0;
+
+    for (0..across * across) |i| {
+        var plot: Plot = .{ .at = @intCast(i) };
+
+        for (0..kind_n) |k| {
+            const g = &groups[k * across * across + i];
+
+            if (g.count == 0) continue;
+
+            plot.low = .{ .x = @min(plot.low.x, g.low.x), .y = @min(plot.low.y, g.low.y), .z = @min(plot.low.z, g.low.z) };
+            plot.high = .{ .x = @max(plot.high.x, g.high.x), .y = @max(plot.high.y, g.high.y), .z = @max(plot.high.z, g.high.z) };
+        }
+
+        if (plot.high.x < plot.low.x) continue;
+
+        plots[plot_n] = plot;
+        plot_n += 1;
+    }
+
+    fixed = rlgl.rlLoadVertexBuffer(stems.ptr, @intCast(stems.len * 64), false);
+
+    for (&moving) |*v| v.* = rlgl.rlLoadVertexBuffer(null, max_moving * 64, true);
+
+    for (models[0..trees.len], trees, 0..) |*set, tree, k| {
+        if (tree.form == .palm) {
+            set.* = .{ star(11, 2), star(8, 2), star(7, 1), star(5, 1) };
+
+            continue;
+        }
+
+        const card = scenery.slots[@backingInt(tree.prop)].lod orelse continue;
+        const c = tree.crown;
+        const slim = tree.form == .slim;
+        const cone = tree.form == .cone;
+        const bushy: []const Lobe = if (cone) &.{ .{}, .{ .y = 0.34, .size = 1.12 } } else if (slim) &.{.{}} else &.{ .{ .x = -0.3, .z = 0.18, .size = 0.78 }, .{ .x = 0.36, .z = 0.3, .y = 0.17, .size = 0.68 }, .{ .x = 0.08, .z = -0.38, .y = 0.27, .size = 0.7 } };
+        const full = [_]Ring{ .{ .n = 6, .r = 0.66, .y = 0.84, .tone = 0.97 }, .{ .n = 6, .r = 1, .y = 0.4, .tone = 0.7 } };
+        const low = [_]Ring{ .{ .n = 5, .r = 0.68, .y = 0.86, .tone = 0.97 }, .{ .n = 5, .r = 0.98, .y = 0.4, .tone = 0.7 } };
+
+        const spire = [_]Ring{ .{ .n = 6, .r = 0.34, .y = 0.60, .tone = 0.95 }, .{ .n = 7, .r = 1, .y = 0.03, .tone = 0.52 } };
+        const plain = [_]Ring{.{ .n = 5, .r = 0.98, .y = 0.04, .tone = 0.62 }};
+        const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = 0.74 }};
+        const near: []const Ring = if (cone) &spire else &full;
+        const far: []const Ring = if (cone) &plain else &low;
+
+        set[0] = canopy(c, bushy, near, 0.7, k * 7 + 1, true);
+        set[1] = canopy(c, &.{.{}}, near, 0.5, k * 7 + 2, true);
+        set[2] = canopy(c, &.{.{}}, far, 0.4, k * 7 + 3, !assets.mobile);
+        set[3] = canopy(c, &.{.{}}, if (cone) &plain else &hat, 0.4, k * 7 + 4, false);
+
+        for (set) |m| m.?.materials[0].maps[0].texture = card.materials[@intCast(card.meshMaterial[0])].maps[0].texture;
+    }
+}
+
+pub fn unload() void {
+    for (&models) |*set| {
+        for (set) |*m| {
+            if (m.*) |model| {
+                model.materials[0].maps[0].texture.id = rlgl.rlGetTextureIdDefault();
+                rl.UnloadModel(model);
+            }
+
+            m.* = null;
+        }
+    }
+
+    if (fixed != 0) rlgl.rlUnloadVertexBuffer(fixed);
+
+    for (&moving) |*v| {
+        if (v.* != 0) rlgl.rlUnloadVertexBuffer(v.*);
+
+        v.* = 0;
+    }
+
+    gpa.free(groups);
+    gpa.free(stems);
+    gpa.free(stage);
+    groups = &.{};
+    stems = &.{};
+    stage = &.{};
+    fixed = 0;
+    propart.tree_reach = 1000;
+}
+
+fn span(eye: Vec3, g: anytype) [2]f32 {
+    const nx = @max(@max(g.low.x - eye.x, eye.x - g.high.x), 0);
+    const nz = @max(@max(g.low.z - eye.z, eye.z - g.high.z), 0);
+    const fx = @max(@abs(g.low.x - eye.x), @abs(g.high.x - eye.x));
+    const fz = @max(@abs(g.low.z - eye.z), @abs(g.high.z - eye.z));
+
+    return .{ @sqrt(nx * nx + nz * nz), @sqrt(fx * fx + fz * fz) };
+}
+
+fn emit(r: *gfx.Renderer, k: usize, level: usize, run: Run) void {
+    if (run.count == 0) return;
+
+    const palm = bigground.map().trees[k].form == .palm;
+
+    r.leaf_solid = !palm and level >= solid_from;
+    r.drawPropRange(models[k][level].?, fixed, run.start, run.count, level == 0 or palm, .all, false, null);
+    r.leaf_solid = false;
+    triangles += faces(k, level) * run.count;
+}
+
+fn faces(k: usize, level: usize) u64 {
+    return @intCast(models[k][level].?.meshes[0].triangleCount);
+}
+
+pub fn behind(eye: Vec3) bool {
+    const island = bigground.map();
+
+    return eye.y - @max(island.height(eye.x, eye.z), island.sea_level) < 30;
+}
+
+fn hold(r: *gfx.Renderer, list: []Batch, n: *usize, k: usize, level: usize, run: Run, gap: f32) void {
+    if (run.count == 0) return;
+    if (n.* == list.len) return emit(r, k, level, run);
+
+    list[n.*] = .{ .gap = gap, .kind = @intCast(k), .run = run };
+    n.* += 1;
+}
+
+fn nearer(_: void, a: Batch, b: Batch) bool {
+    return a.gap < b.gap;
+}
+
+pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f32, outer: f32) void {
+    if (groups.len == 0) load(scenery);
+    if (fixed == 0 or stage.len == 0) return;
+
+    var used: u32 = 0;
+    var edge: [kind_n]Run = @splat(.{});
+
+    r.setSway(1);
+
+    for (0..kind_n) |k| {
+        if (models[k][2] == null) continue;
+
+        edge[k].start = used;
+
+        for (groups[k * across * across ..][0 .. across * across]) |*g| {
+            if (g.count == 0) continue;
+
+            const gap = span(eye, g);
+
+            if (gap[0] > outer or gap[1] < inner) continue;
+
+            if (gap[0] >= inner) {
+                r.drawPropRange(models[k][2].?, fixed, g.start, g.count, true, .all, false, null);
+                continue;
+            }
+
+            for (stems[g.start..][0..g.count]) |m| {
+                const dx = m[12] - eye.x;
+                const dz = m[14] - eye.z;
+
+                if (dx * dx + dz * dz <= inner * inner or used >= stage.len) continue;
+
+                stage[used] = m;
+                used += 1;
+            }
+        }
+
+        edge[k].count = used - edge[k].start;
+    }
+
+    r.setSway(0);
+
+    if (used == 0) return;
+
+    now = (now + 1) % moving.len;
+    rlgl.rlUpdateVertexBuffer(moving[now], stage.ptr, @intCast(used * 64), 0);
+
+    for (edge, 0..) |m, k| {
+        if (m.count > 0) r.drawPropRange(models[k][2].?, moving[now], m.start, m.count, true, .all, false, null);
+    }
+}
+
+pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
+    if (r.phase == .shadow) return;
+    if (groups.len == 0) load(scenery);
+    if (fixed == 0 or stage.len == 0) return;
+
+    const island = bigground.map();
+    const up = eye.y - @max(island.height(eye.x, eye.z), island.sea_level);
+    const full = island.look.tree_reach;
+    const wide = full + (85 - full) * smooth(14, 70, up);
+
+    propart.tree_reach = @max(1, wide * (1 - smooth(70, 170, up)));
+
+    const reach = propart.tree_reach * settings.view_dist;
+    const inner = reach * 0.7;
+    const outer = reach * 0.86;
+    var used: u32 = 0;
+    var mixed: [kind_n]Run = @splat(.{});
+    var queue: [level_n][240]Batch = undefined;
+    var queued: [level_n]usize = @splat(0);
+
+    triangles = 0;
+    r.setSway(1);
+    r.setMatId(-1);
+    r.setLayered(0);
+
+    for (plots[0..plot_n]) |*plot| {
+        const size = plot.high.sub(plot.low).scale(0.5);
+        const middle = plot.low.add(size);
+        const gap = span(eye, plot);
+        const away = middle.sub(eye).length();
+
+        sights[plot.at] = .{
+            .seen = gap[1] >= inner and gfx.sphereVisible(middle, size.length()),
+            .fades = gap[0] < outer,
+            .level = if (away < steps[0]) 0 else if (away < steps[1]) 1 else if (away < steps[2]) 2 else 3,
+            .gap = gap[0],
+        };
+    }
+
+    for (0..kind_n) |k| {
+        if (models[k][0] == null) continue;
+
+        var run: Run = .{};
+        var held: usize = 0;
+        var close: f32 = 0;
+
+        mixed[k].start = used;
+
+        for (plots[0..plot_n]) |*plot| {
+            const sight = &sights[plot.at];
+
+            if (!sight.seen) continue;
+
+            const g = &groups[k * across * across + plot.at];
+
+            if (g.count == 0) continue;
+
+            if (sight.fades) {
+                for (stems[g.start..][0..g.count]) |m| {
+                    const dx = m[12] - eye.x;
+                    const dz = m[14] - eye.z;
+                    const cover = smooth(inner, outer, @sqrt(dx * dx + dz * dz));
+
+                    if (cover <= 0.01 or used >= stage.len) continue;
+
+                    stage[used] = m;
+                    stage[used][15] = @max(cover, 0.02);
+                    used += 1;
+                }
+
+                continue;
+            }
+
+            const level: usize = sight.level;
+
+            if (run.count > 0 and level == held and run.start + run.count == g.start) {
+                run.count += g.count;
+                close = @min(close, sight.gap);
+
+                continue;
+            }
+
+            hold(r, &queue[held], &queued[held], k, held, run, close);
+            run = .{ .start = g.start, .count = g.count };
+            close = sight.gap;
+            held = level;
+        }
+
+        hold(r, &queue[held], &queued[held], k, held, run, close);
+        mixed[k].count = used - mixed[k].start;
+    }
+
+    if (used > 0) {
+        now = (now + 1) % moving.len;
+        rlgl.rlUpdateVertexBuffer(moving[now], stage.ptr, @intCast(used * 64), 0);
+
+        for (mixed, 0..) |m, k| {
+            if (m.count == 0) continue;
+
+            const level: usize = if (up > 30) 0 else 1;
+
+            r.drawPropRange(models[k][level].?, moving[now], m.start, m.count, true, .all, true, null);
+            triangles += faces(k, level) * m.count;
+        }
+    }
+
+    for (0..level_n) |level| {
+        const batches = queue[level][0..queued[level]];
+
+        std.mem.sort(Batch, batches, {}, nearer);
+
+        for (batches) |b| emit(r, b.kind, level, b.run);
+    }
+}

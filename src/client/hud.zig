@@ -1591,6 +1591,8 @@ fn raceSpeed(v: shared.vehicle.Vehicle) void {
 }
 
 pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
+    if (@import("arms.zig").covers(g)) return;
+
     const driving = @import("driving.zig");
     const vehicle = shared.vehicle;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());

@@ -177,6 +177,7 @@ pub var near_start: f32 = 10;
 pub var near_ramp: f32 = 8;
 pub var shrink_band: f32 = 0.25;
 pub var reach_scale: f32 = 1;
+pub var tree_reach: f32 = 1000;
 pub var far_cap: f32 = 1e9;
 
 // Keep the padded visibility test for LOD history. Only the final draw
@@ -1176,6 +1177,7 @@ fn leafCards(file: []const u8) bool {
     return namedModel(file, &.{
         "japan/bush.glb",  "japan/potted.glb",  "japan/olive.glb",   "japan/planter.glb",       "japan/bed.glb", "japan/sunflower.glb",
         "forest/fern.glb", "forest/flower.glb", "frontier/sage.glb", "frontier/tumbleweed.glb",
+        "battle/palm.glb",
     });
 }
 
@@ -1525,6 +1527,7 @@ pub const Props = struct {
 
     pub var shadow_reach: f32 = 75;
     pub var shadow_bush: f32 = 30;
+    pub var shadow_tree: f32 = 1e9;
     pub var cast_min: f32 = small_cast;
 
     fn tooSmallToCast(i: usize, slot: *const Slot) bool {
@@ -1543,13 +1546,14 @@ pub const Props = struct {
             .bush => 90,
             .rock => 220,
             .street => 160,
+            .tree => tree_reach,
             else => 1000,
         };
 
         const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
         const cast: f32 = if (group == .rock or group == .street) 1000 else base;
 
-        return if (shadow) @min(cast, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
+        return if (shadow) @min(cast, if (group == .bush) shadow_bush else if (group == .tree) @min(shadow_tree, shadow_reach) else shadow_reach) else base * stretch;
     }
 
     pub fn bakeBuried(p: *Props, out: []const u8) void {
@@ -2712,6 +2716,67 @@ fn noonCards(part: rl.Mesh, shade: rl.Color) void {
     rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
 }
 
+fn dapple(model: rl.Model, file: []const u8) void {
+    if (model.materialCount < 2) return;
+
+    const bare: f32 = if (std.mem.startsWith(u8, file, "forest/oak")) 2.7 else 0;
+
+    for (0..@intCast(model.meshCount)) |m| {
+        const part = model.meshes[m];
+        const n: usize = @intCast(part.vertexCount);
+
+        if (model.meshMaterial[m] != model.materialCount - 1 or part.colors == null or part.indices == null) continue;
+
+        const card = std.heap.page_allocator.alloc(u16, n) catch return;
+        defer std.heap.page_allocator.free(card);
+
+        for (card, 0..) |*c, v| c.* = @intCast(v);
+
+        for (0..4) |_| {
+            for (0..@intCast(part.triangleCount)) |t| {
+                const k = part.indices[t * 3 ..][0..3];
+                const least = @min(card[k[0]], card[k[1]], card[k[2]]);
+
+                for (k) |v| card[v] = least;
+            }
+        }
+
+        const box = rl.GetMeshBoundingBox(part);
+        const tall = @max(0.01, box.max.y - box.min.y);
+
+        for (0..n) |v| {
+            const at = part.vertices[v * 3 ..][0..3];
+            const roll = @as(f32, @floatFromInt((@as(u32, card[v]) *% 0x9e3779b1) >> 22)) / 1023;
+            const rise = (at[1] - box.min.y) / tall;
+            const tip = @as(f32, @floatFromInt((@as(u32, @intCast(v)) *% 0x85ebca77) >> 22)) / 1023;
+            const thin = std.math.clamp(1.25 - rise * 1.5, 0, 1) * roll;
+            const k = 0.82 + 0.5 * roll * roll + 0.2 * tip + 0.25 * thin;
+
+            for (part.colors[v * 4 ..][0..3], [3]f32{ 0.22, 0.16, -0.1 }) |*channel, warm| {
+                channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * k * (1 + warm * thin)));
+            }
+        }
+
+        rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+
+        if (bare == 0) continue;
+
+        for (0..n) |v| {
+            const lead = card[v];
+
+            if (part.vertices[v * 3 + 1] < bare) part.vertices[@as(usize, lead) * 3 + 1] = -1;
+        }
+
+        for (0..n) |v| {
+            const lead = @as(usize, card[v]) * 3;
+
+            if (part.vertices[lead + 1] < 0) @memcpy(part.vertices[v * 3 ..][0..3], &[3]f32{ part.vertices[lead], -1, part.vertices[lead + 2] });
+        }
+
+        rl.UpdateMeshBuffer(part, 0, part.vertices, @intCast(n * 12), 0);
+    }
+}
+
 fn weatheredRoofs(model: rl.Model) void {
     for (model.meshes[0..@intCast(model.meshCount)]) |part| {
         if (part.colors == null or part.texcoords == null) continue;
@@ -2809,6 +2874,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
         model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 166, .g = 204, .b = 100, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
+    if (info.group == .tree and shared.maps.battle.current() != null) dapple(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and info.group == .tree) noonPines(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {
         for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 126, .g = 148, .b = 88, .a = 255 };

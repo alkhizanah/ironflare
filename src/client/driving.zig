@@ -15,6 +15,7 @@ const haptics = @import("haptics.zig");
 const speedfeel = @import("speedfeel.zig");
 const gfx = @import("gfx.zig");
 const speedfx = @import("speedfx.zig");
+const arms = @import("arms.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -78,11 +79,11 @@ pub fn drawn(v: vehicle.Vehicle, alpha: f32) vehicle.Vehicle {
 }
 
 pub fn driving() bool {
-    return seat != null;
+    return seat != null or arms.riding();
 }
 
 pub fn driver() bool {
-    return seat != null and place == 0;
+    return (seat != null and place == 0) or arms.riding();
 }
 
 pub fn passenger() bool {
@@ -212,6 +213,8 @@ pub fn windowSide(slot: u8) f32 {
 }
 
 pub fn canShoot(g: *const Game, dir: Vec3) bool {
+    if (arms.riding()) return false;
+
     const i = seat orelse return true;
 
     if (place == 0) return false;
@@ -270,6 +273,8 @@ pub fn current(g: *const Game) ?vehicle.Vehicle {
 
 pub fn tick(g: *Game, c: Controls) void {
     if (g.racing) return raceTick(g, c);
+
+    arms.tick(g, c);
 
     const dt = movement.dt;
 
@@ -617,6 +622,8 @@ fn shove(walker: *movement.Player, v: vehicle.Vehicle) void {
 }
 
 pub fn solid(g: *Game) void {
+    arms.solid(g);
+
     for (g.vehicles, 0..) |v, i| {
         if (!v.alive()) continue;
 
@@ -977,6 +984,8 @@ pub fn exit(g: *Game) void {
 }
 
 pub fn view(g: *const Game) ?View {
+    if (arms.view(g)) |v| return v;
+
     const i = seat orelse return null;
     const alpha = g.accumulator / movement.dt;
     const v = g.vehicles[i].eased(alpha);
@@ -1256,6 +1265,8 @@ fn slab(o: [3]f32, d: [3]f32, lo: [3]f32, hi: [3]f32, limit: f32) ?f32 {
 }
 
 pub fn smooth(raw: View, dt: f32) View {
+    if (arms.riding()) return arms.smooth(raw, dt);
+
     const offset = raw.eye.sub(cam_focus);
     const length = offset.length();
     const attached = place == 0 and camera == .hood;
@@ -1359,14 +1370,14 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     if (!v.alive()) return;
 
-    if (seat != i or v.remote) return;
+    if ((seat != i and !arms.live()) or v.remote) return;
 
     v.hp -= amount;
     v.since_hurt = 0;
 
     const to = at.sub(g.player.center());
 
-    haptics.playFrom(.hurt, 0.3 + amount / 70, haptics.bearing(to.x, to.z, g.yaw) * 0.8);
+    if (seat == i) haptics.playFrom(.hurt, 0.3 + amount / 70, haptics.bearing(to.x, to.z, g.yaw) * 0.8);
 
     if (v.hp > 0) return;
 
@@ -1404,6 +1415,8 @@ pub fn wreckRemote(g: *Game, i: usize) void {
 }
 
 pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
+    arms.splash(g, at, radius, amount);
+
     for (g.vehicles, 0..) |v, i| {
         if (!v.alive()) continue;
 
@@ -1417,6 +1430,8 @@ pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
 }
 
 pub fn absorb(g: *Game, amount: f32, from: Vec3) bool {
+    if (arms.absorb(g, amount, from)) return true;
+
     const i = seat orelse return false;
 
     if (place > 0 or g.vehicles[i].twoWheeled()) return false;

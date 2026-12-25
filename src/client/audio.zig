@@ -2424,6 +2424,18 @@ fn vehicles(g: *const Game, dt: f32) void {
         return;
     }
 
+    if (@import("arms.zig").engine()) |k| {
+        const vol = settings.volume(.sfx);
+
+        leaveFeet();
+        leaveSeat();
+        quietExtras();
+        loop(&tank_engine, &engine, 0.62 + k * 0.5, (0.34 + k * 0.3) * vol);
+        breeze(0, vol);
+
+        return;
+    }
+
     const seat = driving.seat;
 
     if (seat != mem.seat) {

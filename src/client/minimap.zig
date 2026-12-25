@@ -9,6 +9,8 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
+const isleplan = @import("isleplan.zig");
+const arms = @import("arms.zig");
 
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
@@ -17,6 +19,7 @@ const race = shared.race;
 
 const cells = 256;
 const reach: f32 = 45;
+const far_reach: f32 = 900;
 const memory: f32 = 2.5;
 const arc = 6;
 
@@ -186,9 +189,9 @@ fn rim(r: rl.Rectangle, k: f32) [4 * (arc + 1)][2]f32 {
 }
 
 pub fn combat(g: *const Game) ?rl.Rectangle {
-    if (!settings.minimap or g.match_phase == .results or air.flying() or battle.aboard() or battle.watching()) return null;
+    if (!settings.minimap or g.match_phase == .results or (air.flying() and !arms.hosting()) or battle.aboard() or battle.watching()) return null;
 
-    bakePlan();
+    if (!isleplan.active()) bakePlan();
 
     const v = theme.screenView();
     const size = side(v);
@@ -199,7 +202,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     const at = if (driving.current(g)) |car| car.pos else g.player.pos;
     const ahead = shared.math.flatDir(g.yaw);
     const right = ahead.cross(shared.math.up);
-    const metres = reach * 2 / size;
+    const high = isleplan.active() and (air.flying() or arms.sailing() or battle.falling());
+    const metres = @as(f32, if (high) far_reach else reach) * 2 / size;
     const half = terrain.half;
     const cx = r.x + size / 2;
     const cy = r.y + size / 2;
@@ -208,7 +212,11 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     kit.rounded(r, corner, kit.navy, 0.72);
 
-    rlgl.rlSetTexture(plan.texture.id);
+    const window = if (high) isleplan.whole() else if (isleplan.active()) isleplan.window(at) else null;
+    const reach_x = if (window) |f| f.half else half;
+    const middle: [2]f32 = if (window) |f| .{ f.x, f.z } else .{ 0, 0 };
+
+    rlgl.rlSetTexture(if (window) |f| f.texture else plan.texture.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
     rlgl.rlColor4ub(kit.cream.r, kit.cream.g, kit.cream.b, 82);
 
@@ -220,7 +228,7 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
         for ([_][2]f32{ .{ cx, cy }, from, to, to }) |point| {
             const world = at.add(right.scale((point[0] - cx) * metres)).add(ahead.scale((cy - point[1]) * metres));
 
-            rlgl.rlTexCoord2f((world.x + half) / (half * 2), (world.z + half) / (half * 2));
+            rlgl.rlTexCoord2f((world.x - middle[0] + reach_x) / (reach_x * 2), (world.z - middle[1] + reach_x) / (reach_x * 2));
             rlgl.rlVertex2f(point[0], point[1]);
         }
     }

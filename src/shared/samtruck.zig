@@ -1,0 +1,521 @@
+const std = @import("std");
+const math = @import("math.zig");
+const map = @import("map.zig");
+const grid = @import("grid.zig");
+const geom = @import("geom.zig");
+const terrain = @import("terrain.zig");
+const floor = @import("floor.zig");
+const guided = @import("guided.zig");
+
+const Vec3 = math.Vec3;
+const vec = math.vec;
+
+pub const name = "Porcupine";
+pub const length: f32 = 8.5;
+pub const width: f32 = 3.2;
+pub const height: f32 = 2.4;
+pub const max_hp: f32 = 520;
+pub const max_rounds: u8 = 4;
+pub const lock_need: f32 = 2;
+pub const lock_near: f32 = 60;
+pub const lock_far: f32 = 1700;
+pub const lock_cone: f32 = 0.16;
+pub const reload_time: f32 = 14;
+pub const wreck_time: f32 = 18;
+pub const damage: f32 = 1100;
+
+pub const wheel_radius: f32 = 0.65;
+pub const wheel_side: f32 = 1.5615;
+pub const axles = [_]f32{ 2.999, -1.424, -3.144 };
+
+const top: f32 = 16;
+const reverse: f32 = 5;
+const push: f32 = 4.2;
+const brake: f32 = 11;
+const roll_drag: f32 = 1.3;
+const rough: f32 = 0.72;
+const wheelbase: f32 = 5.3;
+const steer_most: f32 = 0.56;
+const steer_rate: f32 = 1.1;
+const gravity: f32 = 22;
+const climb: f32 = 0.75;
+const steepest: f32 = 0.62;
+const wade: f32 = 1;
+const probe_r: f32 = 0.25;
+const keel_r: f32 = 1.45;
+const keel = [_]f32{ 2.75, 0, -2.75 };
+const stride: f32 = 0.35;
+const still: f32 = 0.6;
+const settle_time: f32 = 0.5;
+const slew: f32 = 1.7;
+const lift_rate: f32 = 1.1;
+const lift_low: f32 = 0.02;
+const lift_high: f32 = 1.15;
+const volley_gap: f32 = 0.9;
+
+pub const make: guided.Make = .{ .top = 235, .push = 150, .turn = 0.36, .fuel = 9, .view = 1.35, .reach = 5 };
+
+pub const Input = struct {
+    throttle: f32 = 0,
+    steer: f32 = 0,
+    brake: bool = false,
+};
+
+pub const Truck = struct {
+    active: bool = false,
+    pos: Vec3 = .{},
+    prev: Vec3 = .{},
+    yaw: f32 = 0,
+    prev_yaw: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    speed: f32 = 0,
+    steer: f32 = 0,
+    fall: f32 = 0,
+    rolled: f32 = 0,
+    radar: f32 = 0,
+    turret: f32 = 0,
+    lift: f32 = lift_low,
+    parked: f32 = 0,
+    hp: f32 = max_hp,
+    wreck: f32 = 0,
+    rounds: u8 = max_rounds,
+    reload: f32 = 0,
+    gap: f32 = 0,
+    lock: guided.Lock = .{},
+
+    pub fn alive(t: Truck) bool {
+        return t.active and t.hp > 0;
+    }
+
+    pub fn forward(t: Truck) Vec3 {
+        return math.flatDir(t.yaw);
+    }
+
+    pub fn center(t: Truck) Vec3 {
+        return t.pos.add(.{ .y = height * 0.6 });
+    }
+
+    pub fn steady(t: Truck) bool {
+        return t.parked >= settle_time;
+    }
+};
+
+pub fn spawn(pos: Vec3, yaw: f32) Truck {
+    return .{ .active = true, .pos = pos, .prev = pos, .yaw = yaw, .prev_yaw = yaw };
+}
+
+pub fn wrap(a: f32) f32 {
+    return std.math.atan2(@sin(a), @cos(a));
+}
+
+fn ground(pieces: []const map.Piece, x: f32, z: f32, y: f32) f32 {
+    var best = terrain.height(x, z);
+    const box: geom.Rect = .{ .min_x = x - probe_r, .max_x = x + probe_r, .min_z = z - probe_r, .max_z = z + probe_r };
+    var near = grid.rect(pieces, box);
+
+    while (near.next()) |pc| {
+        const t = pc.shape.topOver(box) orelse continue;
+
+        if (t <= y + climb and t > best) best = t;
+    }
+
+    if (floor.height(x, z, y + climb)) |t| best = @max(best, t);
+
+    return best;
+}
+
+fn walled(pieces: []const map.Piece, p: Vec3) bool {
+    const box: geom.Rect = .{ .min_x = p.x - keel_r, .max_x = p.x + keel_r, .min_z = p.z - keel_r, .max_z = p.z + keel_r };
+    var near = grid.rect(pieces, box);
+
+    while (near.next()) |pc| {
+        const t = pc.shape.topOver(box) orelse continue;
+
+        if (t > p.y + climb and pc.shape.bottom() < p.y + height) return true;
+    }
+
+    return false;
+}
+
+fn closed(pieces: []const map.Piece, p: Vec3, from_y: f32) bool {
+    if (@max(@abs(p.x), @abs(p.z)) > terrain.play - keel_r) return true;
+
+    const soil = terrain.height(p.x, p.z);
+
+    if (terrain.waterSurface(p.x, p.z)) |level| {
+        if (level - soil > wade and ground(pieces, p.x, p.z, from_y) < level - wade) return true;
+    }
+
+    return walled(pieces, vec(p.x, from_y, p.z));
+}
+
+fn fits(t: Truck, pieces: []const map.Piece, pos: Vec3, yaw: f32) bool {
+    const f = math.flatDir(yaw);
+    const rise = @tan(t.pitch);
+
+    for (keel) |k| {
+        if (closed(pieces, pos.add(f.scale(k)), pos.y + rise * k)) return false;
+    }
+
+    return true;
+}
+
+fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
+    const f = t.forward();
+    const side = vec(f.z, 0, -f.x);
+    var front: f32 = 0;
+    var back: f32 = 0;
+    var left: f32 = 0;
+    var right: f32 = 0;
+
+    for ([_]f32{ -1, 1 }) |s| {
+        for (axles, 0..) |z, i| {
+            const p = t.pos.add(f.scale(z)).add(side.scale(s * wheel_side));
+            const y = ground(pieces, p.x, p.z, t.pos.y + @tan(t.pitch) * z);
+
+            if (i == 0) front += y * 0.5 else back += y * 0.25;
+
+            if (s > 0) left += y / 3 else right += y / 3;
+        }
+    }
+
+    const rear_z = (axles[1] + axles[2]) * 0.5;
+    const pitch = std.math.clamp(std.math.atan2(front - back, axles[0] - rear_z), -steepest, steepest);
+    const roll = std.math.clamp(std.math.atan2(left - right, wheel_side * 2), -0.5, 0.5);
+    const y = back + (front - back) * (-rear_z / (axles[0] - rear_z));
+    const k = if (snap) 1 else 1 - @exp(-dt * 11);
+
+    t.pitch += (pitch - t.pitch) * k;
+    t.roll += (roll - t.roll) * k;
+
+    if (snap) {
+        t.pos.y = y;
+        t.fall = 0;
+
+        return;
+    }
+
+    if (t.pos.y > y + 0.06) {
+        t.fall -= gravity * dt;
+        t.pos.y = @max(y, t.pos.y + t.fall * dt);
+    } else {
+        t.fall = 0;
+        t.pos.y += (y - t.pos.y) * (1 - @exp(-dt * 16));
+    }
+}
+
+pub fn settle(t: *Truck, pieces: []const map.Piece) void {
+    for (0..3) |_| rest(t, pieces, 0, true);
+
+    t.prev = t.pos;
+    t.prev_yaw = t.yaw;
+}
+
+pub fn free(pieces: []const map.Piece, pos: Vec3, yaw: f32) bool {
+    var t = spawn(pos, yaw);
+
+    settle(&t, pieces);
+
+    return fits(t, pieces, t.pos, yaw) and @abs(t.pitch) < 0.2 and @abs(t.roll) < 0.2;
+}
+
+pub fn drive(t: *Truck, input: Input, pieces: []const map.Piece, dt: f32) void {
+    t.prev = t.pos;
+    t.prev_yaw = t.yaw;
+
+    const planted = t.fall == 0;
+    const paved = terrain.roadDistance(t.pos.x, t.pos.z) < terrain.road_half + 1;
+    const limit = if (paved) top else top * rough;
+    const gas = std.math.clamp(input.throttle, -1, 1);
+
+    if (planted) {
+        t.speed -= gravity * 0.35 * @sin(t.pitch) * dt;
+
+        if (gas > 0 and t.speed > -0.3) {
+            t.speed += gas * push * (1 - math.clamp01(t.speed / limit)) * dt * 1.6;
+        } else if (gas < 0 and t.speed < 0.3) {
+            t.speed = @max(-reverse, t.speed + gas * push * dt);
+        } else if (gas != 0) {
+            t.speed = math.approach(t.speed, 0, brake * @abs(gas) * dt);
+        } else {
+            t.speed = math.approach(t.speed, 0, (roll_drag + gravity * 0.35 * @abs(@sin(t.pitch))) * dt);
+        }
+
+        if (input.brake) t.speed = math.approach(t.speed, 0, brake * dt);
+
+        if (t.speed > limit) t.speed = math.approach(t.speed, limit, 5 * dt);
+    }
+
+    const want = std.math.clamp(input.steer, -1, 1) * steer_most / (1 + @abs(t.speed) / 14);
+
+    t.steer = math.approach(t.steer, want, steer_rate * dt);
+    travel(t, pieces, dt);
+    rest(t, pieces, dt, false);
+    t.rolled += t.speed * dt / wheel_radius;
+    t.parked = if (@abs(t.speed) < still) t.parked + dt else 0;
+}
+
+fn travel(t: *Truck, pieces: []const map.Piece, dt: f32) void {
+    const way = t.speed * @cos(t.pitch) * dt;
+    const parts = @max(1, @ceil(@abs(way) / stride));
+    const step = way / parts;
+    const turn = -t.speed * @tan(t.steer) / wheelbase * dt / parts;
+
+    for (0..@intFromFloat(parts)) |_| {
+        const yaw = wrap(t.yaw + turn);
+        const move = math.flatDir(yaw).scale(step);
+
+        if (fits(t.*, pieces, t.pos.add(move), yaw)) {
+            t.pos = t.pos.add(move);
+            t.yaw = yaw;
+
+            continue;
+        }
+
+        if (!fits(t.*, pieces, t.pos, t.yaw)) {
+            const out = t.pos.add(math.flatDir(t.yaw).scale(step));
+
+            if (depth(t.*, pieces, out) < depth(t.*, pieces, t.pos)) {
+                t.pos = out;
+
+                continue;
+            }
+        }
+
+        const slides = [_]Vec3{ vec(move.x, 0, 0), vec(0, 0, move.z) };
+        const first: usize = if (@abs(move.x) > @abs(move.z)) 0 else 1;
+
+        for ([_]usize{ first, 1 - first }) |k| {
+            if (slides[k].length() < @abs(step) * 0.35 or !fits(t.*, pieces, t.pos.add(slides[k]), t.yaw)) continue;
+
+            t.pos = t.pos.add(slides[k]);
+            t.speed *= 0.97;
+
+            break;
+        } else {
+            t.speed = 0;
+
+            return;
+        }
+    }
+}
+
+fn depth(t: Truck, pieces: []const map.Piece, pos: Vec3) usize {
+    const f = math.flatDir(t.yaw);
+    var n: usize = 0;
+
+    for (keel) |k| n += @intFromBool(closed(pieces, pos.add(f.scale(k)), pos.y + @tan(t.pitch) * k));
+
+    return n;
+}
+
+pub fn aim(t: *Truck, yaw: f32, pitch: f32, dt: f32) void {
+    const off = wrap(yaw - t.yaw - t.turret);
+
+    t.turret = wrap(t.turret + std.math.clamp(off, -slew * dt, slew * dt));
+    t.lift = math.approach(t.lift, std.math.clamp(pitch, lift_low, lift_high), lift_rate * dt);
+}
+
+pub fn idle(t: *Truck, dt: f32) void {
+    aim(t, t.yaw, lift_low, dt * 0.4);
+}
+
+pub fn clock(t: *Truck, dt: f32) void {
+    t.radar = wrap(t.radar + dt * 2.1);
+    t.gap = @max(0, t.gap - dt);
+
+    if (t.rounds >= max_rounds) {
+        t.reload = 0;
+
+        return;
+    }
+
+    t.reload += dt;
+
+    if (t.reload < reload_time) return;
+
+    t.reload = 0;
+    t.rounds += 1;
+}
+
+pub fn sees(from: Vec3, look: Vec3, at: Vec3) ?f32 {
+    const to = at.sub(from);
+    const d = to.length();
+
+    if (d < lock_near or d > lock_far) return null;
+
+    const off = guided.angle(look, to);
+
+    return if (off < lock_cone) off else null;
+}
+
+pub const Trouble = enum { none, moving, empty, locking, waiting };
+
+pub fn trouble(t: Truck, gunner: bool) Trouble {
+    if (t.rounds == 0) return .empty;
+
+    if (!gunner and !t.steady()) return .moving;
+
+    if (!t.lock.full) return .locking;
+
+    return if (t.gap > 0) .waiting else .none;
+}
+
+pub fn fire(t: *Truck, muzzle: Vec3, dir: Vec3, owner: u8, gunner: bool) ?guided.Missile {
+    if (trouble(t.*, gunner) != .none) return null;
+
+    t.rounds -= 1;
+    t.gap = volley_gap;
+
+    return guided.launchMade(.air, make, muzzle, dir.scale(45), owner, t.lock.target);
+}
+
+const tick: f32 = 1.0 / 60.0;
+
+test "the truck must stand still to shoot unless a gunner rides along" {
+    var t = spawn(.{}, 0);
+
+    t.lock = .{ .target = .{ .jet = 1 }, .held = lock_need, .full = true };
+    t.speed = 8;
+
+    try std.testing.expect(trouble(t, false) == .moving);
+    try std.testing.expect(trouble(t, true) == .none);
+
+    t.speed = 0;
+    t.parked = 1;
+
+    try std.testing.expect(fire(&t, .{}, vec(0, 1, 0), 0, false) != null);
+    try std.testing.expect(t.rounds == max_rounds - 1);
+    try std.testing.expect(trouble(t, false) == .waiting);
+}
+
+test "four missiles, then one comes back at a time" {
+    var t = spawn(.{}, 0);
+
+    t.lock = .{ .target = .{ .jet = 1 }, .held = lock_need, .full = true };
+    t.parked = 1;
+
+    var fired: usize = 0;
+
+    for (0..600) |_| {
+        t.gap = 0;
+
+        if (fire(&t, .{}, vec(0, 1, 0), 0, false) != null) fired += 1;
+    }
+
+    try std.testing.expectEqual(@as(usize, max_rounds), fired);
+
+    var s: f32 = 0;
+
+    while (s < reload_time + 0.1) : (s += tick) clock(&t, tick);
+
+    try std.testing.expect(t.rounds == 1);
+}
+
+test "a lock takes two seconds" {
+    var t = spawn(.{}, 0);
+
+    for (0..115) |_| guided.lockStep(&t.lock, .{ .jet = 0 }, lock_need, tick);
+
+    try std.testing.expect(!t.lock.full);
+
+    for (0..10) |_| guided.lockStep(&t.lock, .{ .jet = 0 }, lock_need, tick);
+
+    try std.testing.expect(t.lock.full);
+}
+
+test "only a jet near the middle of the view and in range is seen" {
+    const look = vec(0, 0, 1);
+
+    try std.testing.expect(sees(.{}, look, vec(0, 20, 600)) != null);
+    try std.testing.expect(sees(.{}, look, vec(300, 20, 600)) == null);
+    try std.testing.expect(sees(.{}, look, vec(0, 0, 30)) == null);
+    try std.testing.expect(sees(.{}, look, vec(0, 0, 3000)) == null);
+}
+
+fn chased(turning: f32) f32 {
+    var m = guided.launchMade(.air, make, .{}, vec(0, 30, 30), 0, .{ .jet = 0 });
+    var at = vec(0, 220, 620);
+    var yaw: f32 = 1.4;
+    var least: f32 = 1e9;
+    var t: f32 = 0;
+
+    while (t < 10 and m.active) : (t += tick) {
+        if (at.distance(m.pos) < 300) yaw += turning * tick;
+
+        const vel = math.flatDir(yaw).scale(84);
+
+        at = at.add(vel.scale(tick));
+        guided.step(&m, at, vel, tick);
+        least = @min(least, guided.passed(m, at, vel, tick));
+    }
+
+    return least;
+}
+
+test "a missile reaches a jet that flies straight and a late hard turn can lose it" {
+    try std.testing.expect(chased(0) < make.reach);
+    try std.testing.expect(chased(0.7) < make.reach);
+    try std.testing.expect(chased(-1.3) > make.reach + 4);
+}
+
+fn wallAt(z: f32) map.Piece {
+    return .{ .shape = .{ .box = .{ .min = vec(-20, 0, z), .max = vec(20, 6, z + 0.4) } } };
+}
+
+fn hitWall(speed: f32, steer: f32, step: f32) Truck {
+    const pieces = [_]map.Piece{wallAt(20)};
+
+    grid.prepare(&pieces);
+
+    var t = spawn(vec(0, terrain.height(0, 0), 0), 0);
+
+    settle(&t, &pieces);
+
+    var s: f32 = 0;
+
+    while (s < 6) : (s += step) {
+        if (s < 0.1) t.speed = speed;
+
+        drive(&t, .{ .throttle = 1, .steer = steer }, &pieces, step);
+    }
+
+    return t;
+}
+
+test "a wall stops the truck at any speed" {
+    for ([_]f32{ 4, 16, 60, 200 }) |speed| {
+        for ([_]f32{ 1.0 / 60.0, 1.0 / 20.0 }) |step| {
+            const t = hitWall(speed, 0, step);
+
+            try std.testing.expect(t.pos.z < 20 - keel[0]);
+            try std.testing.expect(t.pos.z > 8);
+        }
+    }
+}
+
+test "turning into a wall never puts a corner through it" {
+    for ([_]f32{ -1, -0.4, 0.4, 1 }) |steer| {
+        const t = hitWall(16, steer, tick);
+
+        for (keel) |k| try std.testing.expect(t.pos.add(t.forward().scale(k)).z < 20);
+    }
+}
+
+test "the truck backs away from a wall" {
+    const pieces = [_]map.Piece{wallAt(20)};
+
+    grid.prepare(&pieces);
+
+    var t = spawn(vec(0, terrain.height(0, 0), 0), 0);
+
+    for (0..400) |_| drive(&t, .{ .throttle = 1 }, &pieces, tick);
+
+    const stuck = t.pos.z;
+
+    for (0..180) |_| drive(&t, .{ .throttle = -1 }, &pieces, tick);
+
+    try std.testing.expect(t.pos.z < stuck - 3);
+    try std.testing.expect(@abs(t.speed) <= reverse + 0.01);
+}

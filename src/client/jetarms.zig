@@ -1,0 +1,434 @@
+const std = @import("std");
+const rl = @import("raylib");
+const shared = @import("shared");
+const ui = @import("ui.zig");
+const air = @import("air.zig");
+const arms = @import("arms.zig");
+const missilecam = @import("missilecam.zig");
+const bombs = @import("bombs.zig");
+const driving = @import("driving.zig");
+const touch = @import("touch.zig");
+const haptics = @import("haptics.zig");
+const fx = @import("guidedfx.zig");
+const worldfx = @import("fx.zig");
+const game_mod = @import("game.zig");
+
+const math = shared.math;
+const guided = shared.guided;
+const movement = shared.movement;
+const terrain = shared.terrain;
+const Vec3 = math.Vec3;
+const vec = math.vec;
+const Game = game_mod.Game;
+const Controls = game_mod.Controls;
+
+const gun_reach: f32 = 1100;
+const gun_spread: f32 = 0.009;
+const lock_reach: f32 = 1500;
+const lock_need: f32 = 0.9;
+const lock_cone: f32 = 0.945;
+const keep_cone: f32 = 0.9;
+const at_ground: guided.Make = .{ .top = 250, .push = 150, .turn = 1.2, .fuel = 9, .view = 1.3, .reach = 3 };
+const at_jets: guided.Make = .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6 };
+const missile_damage: f32 = 1100;
+const flare_loads: u8 = 3;
+const flare_burst = 5;
+const flare_rearm: f32 = 14;
+const fuel_time: f32 = 200;
+const refuel_time: f32 = 12;
+const refuel_reach: f32 = 260;
+
+var lock: guided.Lock = .{};
+var side: f32 = 1;
+var held_flare = false;
+var owner: ?usize = null;
+var flares_left: u8 = flare_loads;
+var flare_wait: f32 = 0;
+var flare_next: usize = 0;
+
+pub var flares: [24]guided.Flare = @splat(.{});
+pub var fired: ?usize = null;
+pub var fuel: [air.crafts.len]f32 = @splat(1);
+
+pub fn reset() void {
+    lock = .{};
+    owner = null;
+    fired = null;
+    fuel = @splat(1);
+    flares = @splat(.{});
+    flares_left = flare_loads;
+    flare_wait = 0;
+}
+
+pub fn locked() bool {
+    return lock.full;
+}
+
+pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
+    const a = &air.crafts[i];
+
+    if (owner != i) {
+        owner = i;
+        lock = .{};
+        flares_left = flare_loads;
+        flare_wait = 0;
+        held_flare = c.jump;
+    }
+
+    if (c.fire_down and a.gun_cd <= 0) {
+        a.gun_cd = a.spec().gun;
+        haptics.play(.aircraft_gun, 1);
+        cannon(g, i);
+    }
+
+    if (pressed and a.missiles > 0 and lock.full and a.missile_cd <= 0) {
+        haptics.play(.rocket, 0.8);
+        launch(g, i);
+    }
+
+    if (c.grenade and bombs.drop(i)) haptics.play(.rocket, 0.5);
+
+    if (c.jump and !held_flare and flares_left > 0) {
+        flares_left -= 1;
+        scatter(g, a.*);
+        haptics.play(.rocket, 0.3);
+    }
+
+    held_flare = c.jump;
+
+    if (!a.grounded) fuel[i] = @max(0, fuel[i] - dt / fuel_time * (0.35 + 0.65 * a.throttle));
+
+    if (fuel[i] <= 0) glide(a, dt);
+
+    if (flares_left < flare_loads) {
+        flare_wait += dt;
+
+        if (flare_wait > flare_rearm) {
+            flare_wait = 0;
+            flares_left += 1;
+        }
+    } else flare_wait = 0;
+
+    if (a.missiles < a.spec().missiles) {
+        a.reload += dt;
+
+        if (a.reload > 7) {
+            a.reload = 0;
+            a.missiles += 1;
+        }
+    }
+}
+
+fn glide(a: *air.Craft, dt: f32) void {
+    a.throttle = 0;
+
+    if (a.grounded) return;
+
+    const stall = a.spec().stall;
+    const most = std.math.clamp((a.speed - stall * 1.15) / stall * 0.8, -0.16, 0.5);
+
+    a.pitch = @min(a.pitch, @max(most, a.pitch - dt * 2.4));
+}
+
+fn launch(g: *const Game, i: usize) void {
+    const a = &air.crafts[i];
+    const b = a.basis();
+    const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
+    const jet = lock.target == .jet;
+    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(25)).sub(b.y.scale(5)), game_mod.you, lock.target);
+
+    fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
+    missilecam.start(g, fired.?, .aim);
+    side = -side;
+    a.missiles -= 1;
+    a.missile_cd = 0.6;
+}
+
+fn scatter(g: *Game, a: air.Craft) void {
+    const b = a.basis();
+
+    for (0..flare_burst) |k| {
+        const out = (@as(f32, @floatFromInt(k)) - (flare_burst - 1) / 2) * 11;
+
+        flares[flare_next] = guided.dropFlare(a.center().sub(b.z.scale(a.spec().radius * 0.8)), a.vel.scale(0.55).add(b.x.scale(out)).sub(b.y.scale(12 + 6 * g.rand())));
+        flare_next = (flare_next + 1) % flares.len;
+    }
+}
+
+pub fn step(dt: f32) void {
+    for (air.crafts, &fuel) |a, *f| {
+        if (!a.active) f.* = 1 else if (a.grounded and a.speed < 8 and atBase(a.pos)) f.* = @min(1, f.* + dt / refuel_time);
+    }
+
+    for (&flares) |*f| {
+        if (!f.active) continue;
+
+        guided.flareStep(f, dt);
+
+        if (f.active) fx.puff(.{ .at = f.pos, .vel = f.vel.scale(0.2), .drag = 1, .lift = 0.6, .life = 1.5, .from = 0.35, .to = 1.7, .tint = .{ 0.95, 0.95, 0.95 }, .late = .{ 0.8, 0.8, 0.82 }, .alpha = 0.4, .shade = 0.4, .cell = .puff_b, .turn = f.life * 9 });
+    }
+}
+
+fn atBase(p: Vec3) bool {
+    const m = shared.maps.battle.current() orelse return true;
+    const spots = m.jets;
+
+    return spots.len == 0 or p.sub(.{ .x = spots[0].x, .z = spots[0].z }).flatLength() < refuel_reach;
+}
+
+pub fn effects(eye: Vec3) void {
+    for (flares) |f| {
+        if (!f.active) continue;
+
+        const d = f.pos.sub(eye).length();
+        const k = math.clamp01(f.life * 2);
+
+        fx.light(f.pos, @max(1.5, d * 0.008), .{ 1, 0.72, 0.4 }, 0.8 * k);
+        fx.light(f.pos, @max(0.5, d * 0.0028), .{ 1, 0.97, 0.88 }, k);
+    }
+}
+
+fn cannon(g: *Game, i: usize) void {
+    const a = air.crafts[i];
+    const dir = a.forward().add(vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(gun_spread)).normalize();
+
+    round(g, a.center().add(a.basis().z.scale(a.spec().radius * 0.7)), dir, gun_reach, i);
+}
+
+pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
+    var t = far;
+    var wall = false;
+
+    if (arms.hits(from, dir, t)) |h| {
+        t = h.t;
+        wall = true;
+    }
+
+    var bot: ?usize = null;
+
+    for (g.bots.items, 0..) |b, k| {
+        if (!b.alive()) continue;
+
+        if (b.riding or k == arms.by) continue;
+
+        t = shared.geom.raySphere(from, dir, t, b.body.pos.add(.{ .y = 1 }), 0.9) orelse continue;
+        bot = k;
+    }
+
+    var me = false;
+
+    if (arms.by != game_mod.you and g.dead <= 0 and !arms.riding() and !air.flying() and !driving.driving()) if (shared.geom.raySphere(from, dir, t, g.player.center(), 0.9)) |d| {
+        t = d;
+        me = true;
+    };
+
+    const car = driving.hitVehicle(g, from, dir, t);
+
+    if (car) |h| t = h.t;
+
+    const jet = air.hitCraft(from, dir, t, own);
+
+    if (jet) |h| t = h.t;
+
+    const armed = arms.ray(from, dir, t);
+
+    if (armed) |h| t = h.t;
+
+    const end = from.add(dir.scale(t));
+    const sea = arms.waterOn(from, end);
+
+    g.tracers.spawn(.{ .from = from, .to = sea orelse end, .life = 0.09 });
+
+    if (sea) |at| return splashUp(g, at);
+
+    if (armed) |h| {
+        arms.shot(g, h, 40, from);
+    } else if (jet) |h| {
+        air.damage(g, h.index, 30);
+
+        if (arms.by == game_mod.you) g.hit_marker = 0.12;
+    } else if (car) |h| {
+        driving.damage(g, h.index, 40, end);
+    } else if (bot) |k| {
+        if (arms.by == game_mod.you) g.damageBot(k, 34, end, false) else g.botHurtBot(k, 34, arms.by);
+
+        return;
+    } else if (me) {
+        g.hit_by = arms.by;
+        g.hurt(11, from);
+
+        return;
+    } else if (!wall) return;
+
+    if (armed != null or jet != null or car != null) fx.spark(end, .{}) else kick(g, end);
+}
+
+fn kick(g: *Game, at: Vec3) void {
+    const c = worldfx.inAir(worldfx.dustColor());
+    const tint = [3]f32{ c[0] / 255 * 0.72, c[1] / 255 * 0.72, c[2] / 255 * 0.72 };
+
+    g.impacts.spawn(.{ .pos = at, .life = 1.6, .seed = g.rand() });
+
+    for (0..2) |k| {
+        const f: f32 = @floatFromInt(k);
+
+        fx.puff(.{ .at = at, .vel = vec((g.rand() - 0.5) * 3, 7 + 9 * g.rand() - f * 4, (g.rand() - 0.5) * 3), .drag = 2.4, .lift = -4, .life = 0.7 + 0.6 * g.rand(), .from = 0.3, .to = 1.6 + g.rand() + f, .tint = tint, .late = tint, .alpha = 0.8, .shade = 0.6, .cell = .puff_b, .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
+    }
+}
+
+fn splashUp(g: *Game, at: Vec3) void {
+    fx.puff(.{ .at = at, .vel = vec(0, 9 + 5 * g.rand(), 0), .drag = 1.4, .lift = -14, .life = 0.8, .from = 0.25, .to = 1.5, .tint = .{ 0.95, 0.98, 1 }, .late = .{ 0.88, 0.93, 0.96 }, .alpha = 0.85, .shade = 0.4, .cell = .puff_b, .turn = g.rand() * 6 });
+}
+
+pub fn buildingAhead(from: Vec3, dir: Vec3) ?Vec3 {
+    const h = movement.raycast(shared.world.pieces, from, dir, lock_reach) orelse return null;
+    const at = from.add(dir.scale(h.t));
+
+    return if (@abs(h.normal.y) < 0.95 and at.y > terrain.height(at.x, at.z) + 1.5 or at.y > terrain.height(at.x, at.z) + 3) at else null;
+}
+
+pub fn aim(g: *Game, i: usize, dt: f32) void {
+    const a = air.crafts[i];
+    const from = a.center();
+    const fwd = a.forward();
+    var best: ?guided.Target = null;
+    var score = lock_cone;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+
+        if (guided.same(t, .{ .jet = @intCast(i) })) continue;
+
+        const p = arms.targetPos(g, t) orelse continue;
+        const to = p.sub(from);
+        const d = to.length();
+
+        if (d > lock_reach or d < 12) continue;
+
+        const near = to.dot(fwd) / d + (if (guided.same(t, lock.target)) @as(f32, 0.02) else 0);
+
+        if (near > score) {
+            score = near;
+            best = t;
+        }
+    }
+
+    if (best) |t| if (!arms.sees(from, arms.targetPos(g, t).?)) {
+        best = null;
+    };
+
+    if (best == null) best = building(from, fwd);
+
+    guided.lockStep(&lock, best, lock_need, dt);
+}
+
+fn building(from: Vec3, fwd: Vec3) ?guided.Target {
+    if (lock.target == .point) {
+        const to = lock.target.point.sub(from);
+
+        if (to.length() > 60 and to.normalize().dot(fwd) > keep_cone + 0.07) return lock.target;
+    }
+
+    return if (buildingAhead(from, fwd)) |p| .{ .point = p } else null;
+}
+
+pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u: f32) void {
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const i = air.seat orelse return;
+    const a = air.crafts[i];
+    const amber = ui.rgba(255, 196, 90, 255);
+    const stock = [_]struct { name: [:0]const u8, left: u8, most: u8 }{
+        .{ .name = "Missiles", .left = a.missiles, .most = a.spec().missiles },
+        .{ .name = "Bombs", .left = bombs.racks[i].left, .most = shared.bombs.carried },
+        .{ .name = "Flares", .left = flares_left, .most = flare_loads },
+    };
+    const wide = 150 * u;
+    const left = if (touch.shown) x + 240 * u else w - 36 * u - wide;
+    const top = if (touch.shown) base - 48 * u else h - 146 * u;
+
+    if (!touch.shown) ui.card(left - 14 * u, top - 10 * u, wide + 28 * u, 124 * u, 1);
+
+    const low = fuel[i] < 0.2;
+    const last = top + 28 * stock.len * u;
+
+    ui.text(font, "Fuel", left, last, 15 * u, if (low) ui.red else ui.fade(ui.white, 0.85));
+    ui.bar(left + 72 * u, last + 4 * u, wide - 76 * u, 8 * u, fuel[i], if (low) ui.red else amber);
+
+    if (low) {
+        const line: [:0]const u8 = if (fuel[i] <= 0) "Out of fuel, glide down" else "Low fuel, land at the airfield";
+
+        const long = ui.width(font, line, 20 * u);
+
+        ui.card((w - long) / 2 - 14 * u, h * 0.16 - 9 * u, long + 28 * u, 38 * u, 1);
+        ui.text(font, line, (w - long) / 2, h * 0.16, 20 * u, if (fuel[i] <= 0) ui.red else amber);
+    }
+
+    for (stock, 0..) |s, k| {
+        const y = top + @as(f32, @floatFromInt(k)) * 28 * u;
+
+        ui.text(font, s.name, left, y, 15 * u, ui.fade(ui.white, if (s.left > 0) 0.85 else 0.4));
+
+        const room = wide - 72 * u;
+        const each = @min(16 * u, room / @as(f32, @floatFromInt(@max(1, s.most))));
+
+        for (0..s.most) |n| ui.bar(left + 72 * u + @as(f32, @floatFromInt(n)) * each, y + 4 * u, each - 4 * u, 8 * u, if (n < s.left) 1 else 0, ui.white);
+    }
+
+    bombs.marker(g, cam, u);
+
+    const fwd = a.forward();
+    const ahead = a.center().add(fwd.scale(400));
+    const pipper = rl.GetWorldToScreen(.{ .x = ahead.x, .y = ahead.y, .z = ahead.z }, cam);
+
+    rl.DrawCircleLinesV(pipper, 14 * u, ui.fade(ui.white, 0.85));
+    rl.DrawCircleV(pipper, 2.5 * u, ui.white);
+
+    if (lock.target != .none) if (arms.targetPos(g, lock.target)) |p| {
+        const look = Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
+        const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+
+        if (p.sub(eye).dot(look) > 0) {
+            const s = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
+            const box = (44 - 18 * math.clamp01(lock.held / lock_need)) * u;
+            const ink = if (lock.full) ui.red else amber;
+
+            corners(s, box, 2.5 * u, ink);
+
+            if (lock.full) ui.text(font, "LOCK", s.x - ui.width(font, "LOCK", 16 * u) / 2, s.y + box + 4 * u, 16 * u, ink);
+        }
+    };
+
+    warning(font, cam, i, w, h, u);
+}
+
+pub fn corners(s: rl.Vector2, box: f32, thick: f32, ink: rl.Color) void {
+    for ([_]f32{ -1, 1 }) |sx| {
+        for ([_]f32{ -1, 1 }) |sy| {
+            const at = ui.v2(s.x + sx * box, s.y + sy * box);
+
+            rl.DrawLineEx(at, ui.v2(at.x - sx * box * 0.55, at.y), thick, ink);
+            rl.DrawLineEx(at, ui.v2(at.x, at.y - sy * box * 0.55), thick, ink);
+        }
+    }
+}
+
+fn warning(font: rl.Font, cam: rl.Camera3D, i: usize, w: f32, h: f32, u: f32) void {
+    const danger = arms.threat(i) orelse return;
+    const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const look = (Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z }).normalize();
+    const right = look.cross(math.up).normalize();
+    const up = right.cross(look);
+    const to = danger.pos.sub(air.crafts[i].center()).normalize();
+    const across = to.dot(right);
+    const high = if (to.dot(look) < 0 and @abs(to.dot(up)) < 0.35) -@max(0.35, @abs(to.dot(up))) else to.dot(up);
+    const turn = std.math.atan2(-high, across) * 180 / std.math.pi;
+    const mid = ui.v2(w / 2, h / 2);
+
+    rl.DrawRing(mid, 128 * u, 136 * u, turn - 20, turn + 20, 20, ui.red);
+
+    var buf: [32]u8 = undefined;
+    const text = std.fmt.bufPrintSentinel(&buf, "MISSILE {d} M", .{@as(u32, @intFromFloat(danger.distance / 10)) * 10}, 0) catch return;
+
+    ui.text(font, text, (w - ui.width(font, text, 24 * u)) / 2, h * 0.24, 24 * u, ui.red);
+}

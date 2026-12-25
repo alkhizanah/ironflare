@@ -7,6 +7,7 @@ const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
 const track = @import("track.zig");
+const bigground = @import("bigground.zig");
 const matlib = @import("matlib.zig");
 const gfx = @import("gfx.zig");
 const bendsign = @import("bendsign.zig");
@@ -220,6 +221,7 @@ pub fn dropMap() void {
     const gpa = std.heap.page_allocator;
 
     track.unload();
+    bigground.unload();
 
     for (chunks) |c| {
         rl.UnloadMesh(c.hi);
@@ -395,6 +397,7 @@ fn buildBlobs() void {
     const t = shared.terrain;
 
     if (t.current != .valley and t.current != .islands and shared.maps.current() == null) return;
+    if (bigground.active()) return;
 
     blob_n = @intFromFloat(@ceil(t.half * 2));
     blob = std.heap.page_allocator.alloc(f32, blob_n * blob_n) catch {
@@ -570,6 +573,12 @@ fn chunksBegin() bool {
 
             return false;
         }
+    }
+
+    if (bigground.active()) {
+        bigground.load();
+
+        return false;
     }
 
     const t = shared.terrain;
@@ -3507,6 +3516,18 @@ pub fn dropGroundMap() void {
 
 pub fn groundBake() bool {
     const t = shared.terrain;
+
+    if (bigground.active()) {
+        const paint = bigground.paintMap() orelse return false;
+
+        if (ground_pixels.len > 0) std.heap.page_allocator.free(ground_pixels);
+
+        ground_pixels = paint.pixels;
+        ground_n = paint.n;
+        ground_extent = paint.extent;
+
+        return true;
+    }
 
     if (chunks.len == 0 or t.current == .prism or t.current == .courtyard) return false;
 

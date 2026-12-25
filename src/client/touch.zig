@@ -10,6 +10,7 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
 const battlehud = @import("battlehud.zig");
+const arms = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -19,8 +20,8 @@ const brawlview = @import("brawlview.zig");
 const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
 const parry = @import("parry.zig");
-const dronecfg = @import("dronecfg.zig");
 const tennis = @import("tennis.zig");
+const dronecfg = @import("dronecfg.zig");
 
 const Controls = game_mod.Controls;
 
@@ -65,7 +66,7 @@ const State = struct {
     }
 
     fn armed(s: State) bool {
-        return (s.mode == .foot and !s.court) or s.mode == .ride;
+        return (s.mode == .foot and !s.court) or (s.mode == .ride and !arms.riding());
     }
 
     fn toggles(s: State) bool {
@@ -185,6 +186,8 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
         state.aims = true;
     } else if (air.current() != null) {
         state.mode = .jet;
+    } else if (arms.riding()) {
+        state.mode = .ride;
     } else if (driving.current(g) != null) {
         state.mode = if (driving.driver()) .car else .ride;
     } else if (tennis.active()) {
@@ -927,7 +930,42 @@ fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
     return table(w, h, u).spots[@backingInt(current())][@backingInt(b)];
 }
 
+fn armsOffers(b: Button) ?bool {
+    if (editing != null or !arms.live()) return null;
+
+    if (arms.sailing()) return switch (b) {
+        .fire, .aim, .use, .pause => true,
+        else => false,
+    };
+
+    if (!state.flying() or state.drone) return null;
+
+    return switch (b) {
+        .grenade, .jump => true,
+        .jet_ascend, .jet_descend => false,
+        else => null,
+    };
+}
+
+fn armsSpot(b: Button) Button {
+    if (editing != null or !arms.live()) return b;
+
+    if (arms.sailing()) return b;
+
+    if (arms.riding()) return if (b == .use) .aim else b;
+
+    if (!state.flying() or state.drone) return b;
+
+    return switch (b) {
+        .grenade => .jet_descend,
+        .jump => .jet_ascend,
+        else => b,
+    };
+}
+
 fn offered(b: Button) bool {
+    if (armsOffers(b)) |yes| return yes;
+
     if (state.court) return switch (b) {
         .drive, .smash, .drop, .clear, .dash, .jump, .pause => true,
         else => false,
@@ -954,7 +992,7 @@ pub fn layout(w: f32, h: f32) Layout {
     var l = arrange(w, h);
 
     for (buttons) |b| {
-        if (!offered(b)) l.buttons[@backingInt(b)] = null;
+        if (!offered(b) or (arms.riding() and !arms.sailing() and editing == null and b != .fire and b != .use and b != .pause)) l.buttons[@backingInt(b)] = null;
     }
 
     return l;
@@ -978,7 +1016,7 @@ fn arrange(w: f32, h: f32) Layout {
     };
 
     for (buttons) |b| {
-        const s = spot(b, w, h, u) orelse continue;
+        const s = spot(armsSpot(b), w, h, u) orelse continue;
 
         l.buttons[@backingInt(b)] = .{
             .x = if (s.anchor == .right) w - edge[1] - s.x * u else if (s.anchor == .left) edge[0] + s.x * u else s.x * u,
@@ -1474,7 +1512,7 @@ pub const Touch = struct {
                             t.steering = true;
                             lean += if (b == .steer_l) -1 else 1;
                         },
-                        .aim => if (state.flying() or state.guards) {
+                        .aim => if (state.flying() or state.guards or arms.sailing()) {
                             out.controls.aim = true;
                         },
                         else => {},
@@ -1876,7 +1914,7 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else .fire,
+        .fire => if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else .fire,
         .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
         .kick => .kick,
@@ -1884,8 +1922,8 @@ fn glyphFor(b: Button) art.Icon {
         .block => .block,
         .target => .target,
         .spin => .swap,
-        .aim => if (state.flying()) .missile else if (state.guards) .block else .aim,
-        .jump => if (state.mode == .foot) .jump else .handbrake,
+        .aim => if (state.flying() or arms.sailing()) .missile else if (state.guards) .block else .aim,
+        .jump => if (arms.live() and state.flying()) .sprint else if (state.mode == .foot) .jump else .handbrake,
         .gas => .gas,
         .brake => .brake,
         .horn => .horn,
@@ -1953,6 +1991,12 @@ fn labelFor(b: Button) ?[:0]const u8 {
 }
 
 fn wordFor(b: Button) ?[:0]const u8 {
+    if (armsOffers(b) == true) switch (b) {
+        .jump => return "FLARE",
+        .grenade => return "BOMB",
+        else => {},
+    };
+
     if (state.mode != .race) return null;
 
     return switch (b) {

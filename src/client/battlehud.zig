@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const battle = @import("battle.zig");
+const isleplan = @import("isleplan.zig");
 const frame = @import("frame.zig");
 const game_mod = @import("game.zig");
 const hud = @import("hud.zig");
@@ -160,7 +161,9 @@ fn bake() void {
             const slope = terrain.height(x + step, z) - terrain.height(x - step, z) + terrain.height(x, z + step) - terrain.height(x, z - step);
             const k = std.math.clamp(1 + slope / step * 0.22, 0.72, 1.3);
 
-            pixels[row * cells_wide + col] = if (wet) .{ .r = 34, .g = 58, .b = 78, .a = 255 } else .{ .r = byte(92 * k), .g = byte(96 * k), .b = byte(80 * k), .a = 255 };
+            const tone: ?[3]f32 = if (wet) null else isleplan.earth(x, z);
+
+            pixels[row * cells_wide + col] = if (wet) .{ .r = 34, .g = 58, .b = 78, .a = 255 } else if (tone) |t| .{ .r = byte(t[0] * k), .g = byte(t[1] * k), .b = byte(t[2] * k), .a = 255 } else .{ .r = byte(92 * k), .g = byte(96 * k), .b = byte(80 * k), .a = 255 };
         }
     }
 
@@ -174,6 +177,7 @@ fn bake() void {
 
         if (box.min.y > ground + 1.4 or box.max.y < ground + 1.1) continue;
         if ((box.max.x - box.min.x) * (box.max.z - box.min.z) > battle.span * battle.span * 0.4) continue;
+        if (isleplan.active() and @min(box.max.x - box.min.x, box.max.z - box.min.z) < 4) continue;
         if (box.max.x < -battle.span or box.min.x > battle.span or box.max.z < -battle.span or box.min.z > battle.span) continue;
 
         const x0 = cell(box.min.x);

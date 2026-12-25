@@ -35,16 +35,17 @@ fn pt(x: f32, y: f32) Point {
     return .{ .x = x, .y = y };
 }
 
-pub const Choice = enum { play, offline, drone, jet, racing, tennis, garage, leaderboard, store, settings, coins, profile, loadout };
+pub const Choice = enum { play, offline, battle, drone, jet, racing, tennis, garage, leaderboard, store, settings, coins, profile, loadout };
 
 pub fn step(sel: Choice, dx: i32, dy: i32) Choice {
     if (dy != 0) {
         return switch (sel) {
             .leaderboard, .store => if (dy < 0) .profile else .play,
-            .settings, .coins => if (dy < 0) .profile else .drone,
+            .settings, .coins => if (dy < 0) .profile else .battle,
             .play => if (dy > 0) .profile else .loadout,
             .offline => if (dy > 0) .profile else .store,
-            .drone => if (dy > 0) .jet else .settings,
+            .battle => if (dy > 0) .drone else .settings,
+            .drone => if (dy > 0) .jet else .battle,
             .jet => if (dy > 0) .racing else .drone,
             .racing => if (dy > 0) .tennis else .jet,
             .tennis => if (dy > 0) .garage else .racing,
@@ -58,7 +59,7 @@ pub fn step(sel: Choice, dx: i32, dy: i32) Choice {
     return switch (sel) {
         .play => if (dx < 0) .offline else .play,
         .offline => if (dx < 0) .profile else .play,
-        .drone, .jet, .racing, .tennis, .garage, .loadout => if (dx < 0) .leaderboard else sel,
+        .battle, .drone, .jet, .racing, .tennis, .garage, .loadout => if (dx < 0) .leaderboard else sel,
         .profile => if (dx < 0) .profile else .offline,
         .leaderboard => if (dx < 0) .profile else .store,
         .store => if (dx < 0) .leaderboard else .settings,
@@ -675,10 +676,12 @@ fn offlineButton(l: Layout, p: *Picker, r: rl.Rectangle, a: f32) void {
     slant.italic(theme.body, label, left + icon_w + gap, mid, size, 0.15, fade(cream, a));
 }
 
+const tile_step: f32 = 46;
+
 fn shortcut(l: Layout, p: *Picker, choice: Choice, icon: theme.Icon, label: [:0]const u8, r: rl.Rectangle, a: f32) void {
     const u = l.u;
     var hit = headerTouch(l, r);
-    hit.height = @min(hit.height, 53 * l.scale);
+    hit.height = @min(hit.height, tile_step * l.scale);
     hit.y = r.y + (r.height - hit.height) / 2;
     const feel = p.touch(choice, hit, l.v);
     const face = theme.offset(theme.grow(r, -2 * u * feel.sunk), 0, 2 * u * feel.sunk);
@@ -787,13 +790,15 @@ pub fn draw(sel: *Choice) ?Choice {
 
     footer(l, play_slot, a);
     header(l, &p, theme.reveal(0).a);
-    const race_slot = l.at(.{ .x = 819, .y = 245, .width = 179, .height = 42 }, true);
-    const tennis_slot = theme.offset(race_slot, 0, 53 * l.scale);
-    const garage_slot = theme.offset(race_slot, 0, 106 * l.scale);
-    const loadout_slot = theme.offset(race_slot, 0, 159 * l.scale);
-    const drone_slot = theme.offset(race_slot, 0, -106 * l.scale);
-    const jet_slot = theme.offset(race_slot, 0, -53 * l.scale);
+    const race_slot = l.at(.{ .x = 819, .y = 268, .width = 179, .height = 39 }, true);
+    const tennis_slot = theme.offset(race_slot, 0, tile_step * l.scale);
+    const garage_slot = theme.offset(race_slot, 0, 2 * tile_step * l.scale);
+    const loadout_slot = theme.offset(race_slot, 0, 3 * tile_step * l.scale);
+    const drone_slot = theme.offset(race_slot, 0, -2 * tile_step * l.scale);
+    const jet_slot = theme.offset(race_slot, 0, -tile_step * l.scale);
+    const battle_slot = theme.offset(race_slot, 0, -3 * tile_step * l.scale);
     rankMark(l, &p, a);
+    shortcut(l, &p, .battle, .trophy, "BATTLE", battle_slot, a);
     shortcut(l, &p, .drone, .drone, "DRONES", drone_slot, a);
     shortcut(l, &p, .jet, .jet, "FIGHTER JETS", jet_slot, a);
     shortcut(l, &p, .racing, .flag, "RACING", race_slot, a);

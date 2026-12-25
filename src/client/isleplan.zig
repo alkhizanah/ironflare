@@ -1,0 +1,203 @@
+const std = @import("std");
+const rl = @import("raylib");
+const shared = @import("shared");
+const bigground = @import("bigground.zig");
+
+const Vec3 = shared.math.Vec3;
+
+pub const cells = 256;
+pub const span: f32 = 384;
+const per: f32 = cells / span;
+const drift: f32 = 60;
+const rows_a_frame = 16;
+
+pub const Window = struct { texture: c_uint, x: f32, z: f32, half: f32 = span / 2 };
+
+var pixels: [cells * cells * 2]u8 = undefined;
+var texture: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
+var shown: ?[2]f32 = null;
+var next: [2]f32 = .{ 0, 0 };
+var row: usize = cells;
+var whole_map: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
+var whole_ready = false;
+
+pub fn active() bool {
+    return bigground.active();
+}
+
+pub fn reset() void {
+    shown = null;
+    row = cells;
+    whole_ready = false;
+}
+
+pub fn whole() ?Window {
+    const tones = bigground.chartPixels();
+    const n = bigground.chart_n;
+
+    if (tones.len != n * n) return null;
+
+    if (!whole_ready) {
+        const out = std.heap.page_allocator.alloc(u8, n * n * 2) catch return null;
+
+        defer std.heap.page_allocator.free(out);
+
+        for (tones, 0..) |t, i| out[i * 2 ..][0..2].* = .{ 255, t };
+
+        if (whole_map.id == 0) {
+            whole_map = rl.LoadTextureFromImage(.{ .data = out.ptr, .width = n, .height = n, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA });
+            rl.SetTextureFilter(whole_map, rl.TEXTURE_FILTER_BILINEAR);
+            rl.SetTextureWrap(whole_map, rl.TEXTURE_WRAP_CLAMP);
+        } else rl.UpdateTexture(whole_map, out.ptr);
+
+        whole_ready = true;
+    }
+
+    return .{ .texture = whole_map.id, .x = 0, .z = 0, .half = bigground.map().paint_half };
+}
+
+pub fn outline(x: f32, z: f32, pace: f32) u8 {
+    const island = bigground.map();
+    const plan = island.look.plan;
+
+    if (island.height(x, z) < island.sea_level) return 0;
+
+    for ([_][2]f32{ .{ pace, 0 }, .{ -pace, 0 }, .{ 0, pace }, .{ 0, -pace } }) |d| {
+        if (island.height(x + d[0], z + d[1]) < island.sea_level) return plan.wall;
+    }
+
+    if (island.roadGap(x, z) < pace * 0.6) return plan.road;
+
+    if (island.runway) |run| {
+        const dx = x - run.x;
+        const dz = z - run.z;
+
+        if (@abs(dx * @sin(run.yaw) + dz * @cos(run.yaw)) < run.length / 2 and @abs(dx * @cos(run.yaw) - dz * @sin(run.yaw)) < run.width / 2) return plan.road;
+    }
+
+    if (island.paved(x, z) > 0.5) return plan.yard;
+
+    return if (island.wooded(x, z) > 0.4) plan.wood else plan.land;
+}
+
+pub fn earth(x: f32, z: f32) ?[3]f32 {
+    if (!active()) return null;
+
+    const island = bigground.map();
+
+    if (island.roadGap(x, z) < 7) return .{ 158, 152, 140 };
+
+    if (island.runway) |run| {
+        const dx = x - run.x;
+        const dz = z - run.z;
+
+        if (@abs(dx * @sin(run.yaw) + dz * @cos(run.yaw)) < run.length / 2 and @abs(dx * @cos(run.yaw) - dz * @sin(run.yaw)) < run.width / 2) return .{ 164, 160, 152 };
+    }
+
+    if (island.paved(x, z) > 0.5) return .{ 132, 128, 118 };
+
+    const wood = std.math.clamp(island.wooded(x, z), 0, 1);
+
+    return .{ 122 - 66 * wood, 118 - 38 * wood, 84 - 34 * wood };
+}
+
+pub fn window(at: Vec3) ?Window {
+    if (row < cells) step(rows_a_frame) else if (shown == null or @max(@abs(at.x - shown.?[0]), @abs(at.z - shown.?[1])) > drift) {
+        next = .{ @round(at.x * per) / per, @round(at.z * per) / per };
+        row = 0;
+        step(if (shown == null) cells else rows_a_frame);
+    }
+
+    const c = shown orelse return null;
+
+    return .{ .texture = texture.id, .x = c[0], .z = c[1] };
+}
+
+fn step(count: usize) void {
+    const to = @min(cells, row + count);
+    const west = next[0] - span / 2;
+    const north = next[1] - span / 2;
+
+    for (row..to) |j| {
+        const z = north + (@as(f32, @floatFromInt(j)) + 0.5) / per;
+
+        for (0..cells) |i| {
+            const x = west + (@as(f32, @floatFromInt(i)) + 0.5) / per;
+
+            pixels[(j * cells + i) * 2] = 255;
+            pixels[(j * cells + i) * 2 + 1] = tone(x, z);
+        }
+    }
+
+    walls(west, north, row, to);
+    row = to;
+
+    if (row < cells) return;
+
+    if (texture.id == 0) {
+        texture = rl.LoadTextureFromImage(.{ .data = &pixels, .width = cells, .height = cells, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA });
+        rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
+        rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_CLAMP);
+    } else rl.UpdateTexture(texture, &pixels);
+
+    shown = next;
+}
+
+fn tone(x: f32, z: f32) u8 {
+    const island = bigground.map();
+    const plan = island.look.plan;
+    const h = island.height(x, z);
+
+    if (h < island.sea_level) return 0;
+    if (h < island.sea_level + 0.5) return plan.bank;
+    if (island.roadGap(x, z) < 4) return plan.road;
+
+    if (island.runway) |run| {
+        const dx = x - run.x;
+        const dz = z - run.z;
+        const along = @abs(dx * @sin(run.yaw) + dz * @cos(run.yaw));
+        const side = @abs(dx * @cos(run.yaw) - dz * @sin(run.yaw));
+
+        if (along < run.length / 2 and side < run.width / 2) return plan.road;
+    }
+
+    if (island.paved(x, z) > 0.5) return plan.yard;
+
+    const level = @floor(h / plan.contour);
+    const step_x = @floor(island.height(x + 1 / per, z) / plan.contour);
+    const step_z = @floor(island.height(x, z + 1 / per) / plan.contour);
+
+    if (level != step_x or level != step_z) return plan.line;
+
+    return if (island.wooded(x, z) > 0.4) plan.wood else plan.land;
+}
+
+fn walls(west: f32, north: f32, from: usize, to: usize) void {
+    const island = bigground.map();
+    const top = north + @as(f32, @floatFromInt(from)) / per;
+    const bottom = north + @as(f32, @floatFromInt(to)) / per;
+    var near = shared.grid.rect(shared.world.pieces, .{ .min_x = west, .min_z = top, .max_x = west + span, .max_z = bottom });
+
+    while (near.next()) |p| {
+        const box = p.shape.bounds();
+
+        if (box.max.x < west or box.min.x > west + span or box.max.z < top or box.min.z > bottom) continue;
+
+        const ground = island.height((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2);
+
+        if (box.min.y > ground + 2.2 or box.max.y < ground + 1.1) continue;
+
+        const x0 = column((box.min.x - west) * per, 0, cells - 1);
+        const x1 = column((box.max.x - west) * per, 0, cells - 1);
+        const z0 = column((box.min.z - north) * per, from, to - 1);
+        const z1 = column((box.max.z - north) * per, from, to - 1);
+
+        for (z0..z1 + 1) |j| {
+            for (x0..x1 + 1) |i| pixels[(j * cells + i) * 2 + 1] = island.look.plan.wall;
+        }
+    }
+}
+
+fn column(v: f32, low: usize, high: usize) usize {
+    return @intFromFloat(std.math.clamp(v, @as(f32, @floatFromInt(low)), @as(f32, @floatFromInt(high))));
+}

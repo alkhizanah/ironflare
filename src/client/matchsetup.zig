@@ -33,7 +33,6 @@ const modes = [_]Choice{
     .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
     .{ .name = "KING OF THE HILL", .note = "Hold the point longest", .icon = .flag },
     .{ .name = "CONTROL POINTS", .note = "Attack or defend A, B, C", .icon = .target },
-    .{ .name = "BATTLE", .note = "Jump in, last one standing wins", .icon = .trophy },
 };
 
 const sizes = [_]Choice{
@@ -41,14 +40,17 @@ const sizes = [_]Choice{
     .{ .name = "TEAM 3V3", .note = "Two bots on your side", .digits = "3v3" },
 };
 
-pub const Kind = enum { fight, tennis };
+const parties = [_]Choice{
+    .{ .name = "SOLO", .note = "Sixteen in, one wins", .icon = .person },
+    .{ .name = "TEAMS OF 3", .note = "Two bots on your side", .digits = "3" },
+};
+
+pub const Kind = enum { fight, tennis, battle };
 
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
 const team_modes = 3;
 const survival_row = 3;
-const squads = [_][:0]const u8{ "Solo", "Teams of 3" };
-const battle_row = 6;
 const hill_row = 4;
 const push_row = 5;
 const cells = weapons.count + 1;
@@ -62,6 +64,8 @@ var picking = false;
 var cell_sel: usize = 0;
 var map_sel: usize = 0;
 var drop_buf: [16]mapselect.Entry = undefined;
+var court_buf: [16]mapselect.Entry = undefined;
+var drop_n: usize = 0;
 var shot_frames: u32 = 0;
 
 fn padId() ?c_int {
@@ -100,7 +104,7 @@ pub fn clear() void {
 
 pub fn apply() void {
     survival.on = kind == .fight and special == survival_row;
-    battle.on = kind == .fight and special == battle_row;
+    battle.on = kind == .battle;
     tennis.on = kind == .tennis;
     points.on = kind == .fight and (special == hill_row or special == push_row);
     points.mode = if (special == push_row) .push else .hill;
@@ -352,7 +356,7 @@ pub fn env() void {
     if (std.c.getenv("DF_ONLY")) |name| only = weaponNamed(std.mem.sliceTo(name, 0));
 
     if (std.c.getenv("DF_SURVIVAL") != null) special = survival_row;
-    if (std.c.getenv("DF_BATTLE") != null) special = battle_row;
+    if (std.c.getenv("DF_BATTLE") != null) kind = .battle;
     if (std.c.getenv("DF_BATTLETEAMS") != null) squad = 1;
 
     if (std.c.getenv("DF_POINTS")) |name| special = if (std.mem.eql(u8, std.mem.sliceTo(name, 0), "push")) push_row else hill_row;
@@ -375,6 +379,7 @@ fn header(c: frame.Chrome) bool {
 
     switch (kind) {
         .fight => frame.heading(c, c.titleX(), "PLAY OFFLINE", "Against bots", 600 * c.s, e),
+        .battle => frame.heading(c, c.titleX(), "BATTLE", "Jump in, loot, last one standing wins", 600 * c.s, e),
         .tennis => frame.heading(c, c.titleX(), "GRENADE BADMINTON", "Keep it off your floor, first to 7", 600 * c.s, e),
     }
 
@@ -385,11 +390,16 @@ fn rowsOf() []const Choice {
     return switch (kind) {
         .fight => &modes,
         .tennis => &sizes,
+        .battle => &parties,
     };
 }
 
 fn rowNow(team: usize) usize {
-    return if (kind == .tennis) @intFromBool(!tennis.duel) else special orelse team;
+    return switch (kind) {
+        .tennis => @intFromBool(!tennis.duel),
+        .battle => squad,
+        .fight => special orelse team,
+    };
 }
 
 fn pickRow(row: usize, team: *usize) void {
@@ -399,32 +409,32 @@ fn pickRow(row: usize, team: *usize) void {
         return;
     }
 
+    if (kind == .battle) {
+        squad = row;
+
+        return;
+    }
+
     special = if (row >= team_modes) row else null;
 
     if (special == null) team.* = row;
 }
 
-fn dropsInto(map: Map) bool {
-    const d = shared.maps.get(map) orelse return false;
-
-    return if (d.sea) |s| s.open else false;
-}
-
 fn placesNow(all: []const mapselect.Entry) []const mapselect.Entry {
-    if (kind != .tennis and (kind != .fight or special != battle_row)) return all;
+    if (kind == .tennis) {
+        var n: usize = 0;
 
-    var n: usize = 0;
-
-    for (all) |e| {
-        const fits = if (kind == .tennis) e.map != .islands else dropsInto(e.map);
-
-        if (n < drop_buf.len and fits) {
-            drop_buf[n] = e;
-            n += 1;
+        for (all) |e| {
+            if (n < court_buf.len and e.map != .islands) {
+                court_buf[n] = e;
+                n += 1;
+            }
         }
+
+        return court_buf[0..n];
     }
 
-    return if (n > 0) drop_buf[0..n] else all;
+    return if (kind == .battle and drop_n > 0) drop_buf[0..drop_n] else all;
 }
 
 fn keepMap(entries: []const mapselect.Entry, map: Map) void {
@@ -439,6 +449,11 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
     kind = want_kind;
 
     const rows = rowsOf();
+    const drops = mapselect.collect(.battle);
+
+    drop_n = @min(drops.len, drop_buf.len);
+    @memcpy(drop_buf[0..drop_n], drops[0..drop_n]);
+
     const all = mapselect.collect(.combat);
     var entries = placesNow(all);
     var cool: f32 = 0;
@@ -529,7 +544,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
 
         const places = placesNow(all);
 
-        if (places.len != entries.len) {
+        if (places.ptr != entries.ptr) {
             const was = entries[map_sel].map;
 
             entries = places;
@@ -549,7 +564,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
         const lead = theme.reveal(1).a;
 
         section(l.grid.x, l.grid.y, s, "MAP", lead);
-        section(l.list.x, l.list.y, s, if (kind == .tennis) "PLAYERS" else "MODE", lead);
+        section(l.list.x, l.list.y, s, if (kind == .fight) "MODE" else "PLAYERS", lead);
 
         for (entries, 0..) |e, i| {
             const col: f32 = @floatFromInt(i % l.cols);
@@ -601,9 +616,8 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             frame.tab(r, s, name, .{ .on = i == difficulty.*, .hover = feel.lit > 0.15 }, level_in.a);
         }
 
-        const dropping = kind == .fight and special == battle_row;
-        const armed = kind == .fight and !dropping;
-        const gun_y = if (kind == .fight) level_y + tab_h + 50 * s else level_y;
+        const armed = kind == .fight;
+        const gun_y = if (armed) level_y + tab_h + 50 * s else level_y;
         const gun_h = if (armed) 58 * s else tab_h;
         const gun_in = theme.reveal(3.5);
         const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
@@ -618,23 +632,6 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
                 picking = true;
                 cell_sel = if (only) |w| @as(usize, w) + 1 else 0;
             }
-        }
-
-        if (dropping) {
-            const pair_w = @floor((l.list.width - tab_gap) / 2);
-
-            section(l.list.x, gun_y, s, "TEAM", gun_in.a);
-
-            for (squads, 0..) |name, i| {
-                const r = gun_in.move(.{ .x = l.list.x + (pair_w + tab_gap) * @as(f32, @floatFromInt(i)), .y = gun_y, .width = pair_w, .height = tab_h });
-                const feel = theme.touched(theme.tag("match-squad", i), kit.hit(r), kit.hovering(r));
-
-                if (feel.click) squad = i;
-
-                frame.tab(r, s, name, .{ .on = i == squad, .hover = feel.lit > 0.15 }, gun_in.a);
-            }
-
-            if (guns) squad = 1 - squad;
         }
 
         const play_h = 54 * s;
@@ -652,7 +649,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             const keys = [_]theme.Hint{
                 .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Map" },
-                .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = if (kind == .tennis) "Players" else "Mode" },
+                .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = if (kind == .fight) "Mode" else "Players" },
                 .{ .key = if (theme.pad_live) "LT / RT" else "R / F", .label = "Difficulty" },
                 .{ .key = if (theme.pad_live) "A" else "Enter", .label = "Play" },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
