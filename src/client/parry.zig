@@ -42,10 +42,12 @@ pub var net_claim: ?*const fn (c: Claim) void = null;
 pub const spark_s: f32 = 0.26;
 
 pub const Note = struct {
-    kind: enum { swing, bullet, grenade, rocket } = .swing,
+    kind: enum { swing, bullet, grenade, rocket, strings } = .swing,
     at: Vec3 = .{},
     own: bool = false,
     pitch: f32 = 1,
+    shot: u8 = 0,
+    force: f32 = 1,
 };
 
 pub const Claim = struct {
@@ -212,6 +214,16 @@ fn handOver(p: *Projectile, kind: rules.Kind, to: u8, way: Vec3) void {
     p.vel = way;
 
     if (kind == .rocket) p.heading = way.normalize();
+}
+
+pub fn strings(g: *Game, at: Vec3, own: bool, kind: u8, force: f32) void {
+    g.parry.note(.{ .kind = .strings, .at = at, .own = own, .shot = kind, .pitch = 0.96 + g.rand() * 0.08, .force = force });
+
+    if (own) haptics.play(.parry, @min(1, 0.4 + 0.5 * force));
+}
+
+pub fn whoosh(g: *Game) void {
+    g.parry.note(.{ .kind = .swing, .own = true, .pitch = 0.8 });
 }
 
 pub fn rang(g: *Game, p: Projectile, own: bool) void {

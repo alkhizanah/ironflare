@@ -7,7 +7,7 @@ const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
 const waterfx = @import("waterfx.zig");
 const parry = @import("parry.zig");
-const tennis = @import("tennis.zig");
+const courtfx = @import("courtfx.zig");
 const feel = @import("feel.zig");
 const render = @import("render.zig");
 const brawlpose = @import("brawlpose.zig");
@@ -134,7 +134,7 @@ pub const Fx = struct {
         marks(fx, v, g, false);
         @import("parachute.zig").wall(v.eye, g.time);
 
-        if (tennis.active() and !g.racing) court(fx, v, g);
+        courtfx.under(fx, v, g);
         @import("pointshud.zig").ground(g, v.eye);
 
         var blast = fx;
@@ -187,6 +187,7 @@ pub const Fx = struct {
         rl.EndBlendMode();
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
         marks(fx, v, g, true);
+        courtfx.glow(fx, v, g);
 
         for (g.explosions.items) |raw| {
             const e = surfaced(raw);
@@ -684,7 +685,7 @@ fn ramp(t: f32) [3]f32 {
     return mix3(.{ 250, 120, 30 }, .{ 120, 24, 8 }, @min(1, (t - 0.45) / 0.55));
 }
 
-fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
+pub fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     if (alpha <= 0.003 or size <= 0) return;
 
     const rx = v.right.scale(size * 0.5);
@@ -1164,7 +1165,7 @@ fn neonBody(fx: Fx, v: View, e: game_mod.Explosion, style: energy.Style) void {
     }
 }
 
-fn ring(fx: Fx, v: View, at: Vec3, x: Vec3, y: Vec3, radius: f32, width: f32, col: [3]f32, alpha: f32) void {
+pub fn ring(fx: Fx, v: View, at: Vec3, x: Vec3, y: Vec3, radius: f32, width: f32, col: [3]f32, alpha: f32) void {
     if (alpha <= 0.003) return;
 
     const count = 48;
@@ -1297,7 +1298,7 @@ fn puff(fx: Fx, v: View, e: game_mod.Explosion) void {
     sprite(fx, v, e.pos, e.radius * (1 + t * 2), .{ 255, 200, 120 }, (1 - t) * 0.8);
 }
 
-fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha: f32) void {
+pub fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha: f32) void {
     const d = b.sub(a);
     const len = d.length();
 
@@ -1915,140 +1916,6 @@ fn hit(fx: Fx, v: View, im: game_mod.Impact) void {
             sprite(fx, v, at, 0.05, .{ 255, 200, 120 }, (1 - k) * 1.2);
         }
     }
-}
-
-const cream: [3]f32 = .{ 245, 245, 246 };
-const ours: [3]f32 = .{ 74, 146, 255 };
-const theirs: [3]f32 = .{ 231, 50, 56 };
-const warning: [3]f32 = .{ 243, 189, 91 };
-
-fn teamColor(side: u8) [3]f32 {
-    return if (side == shared.team.of(game_mod.you)) ours else theirs;
-}
-
-fn painted(a: Vec3, b: Vec3, side: Vec3, width: f32) void {
-    const out = side.scale(width * 0.5);
-
-    for ([_]Vec3{ a.sub(out), a.add(out), b.add(out), b.sub(out) }) |p| rlgl.rlVertex3f(p.x, p.y, p.z);
-}
-
-fn marked(c: tennis.Court, a: [2]f32, b: [2]f32, lift: Vec3) void {
-    const steps: usize = @intFromFloat(@ceil(@max(@abs(b[0] - a[0]) / 1.2, @abs(b[1] - a[1]) / 1.8)));
-    const wide = if (@abs(b[0] - a[0]) > @abs(b[1] - a[1])) c.along else c.across;
-    var from = tennis.ground(a[0], a[1]).add(lift);
-
-    for (1..steps + 1) |i| {
-        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
-        const to = tennis.ground(std.math.lerp(a[0], b[0], t), std.math.lerp(a[1], b[1], t)).add(lift);
-
-        painted(from, to, wide, 0.09);
-        from = to;
-    }
-}
-
-fn inked(col: [3]f32, alpha: f32) void {
-    rlgl.rlColor4ub(@intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]), byte(alpha));
-}
-
-fn court(fx: Fx, v: View, g: *const game_mod.Game) void {
-    const s = tennis.state;
-    const c = s.court;
-    const lift: Vec3 = .{ .y = 0.05 };
-    const wide = tennis.half_width;
-    const top: Vec3 = .{ .y = tennis.net_height };
-
-    rlgl.rlSetTexture(rlgl.rlGetTextureIdDefault());
-    rlgl.rlBegin(rlgl.RL_QUADS);
-
-    for (0..tennis.floor_along) |j| {
-        const side = teamColor(if (j < tennis.floor_along / 2) 0 else 1);
-
-        inked(side, 0.14);
-
-        for (0..tennis.floor_across) |i| {
-            const cell = [_]Vec3{ tennis.corner(i, j), tennis.corner(i + 1, j), tennis.corner(i + 1, j + 1), tennis.corner(i, j + 1) };
-
-            for (cell) |p| rlgl.rlVertex3f(p.x, p.y + lift.y * 0.7, p.z);
-        }
-
-    }
-
-    const far = tennis.half_length;
-    const short = far * tennis.short_line;
-
-    inked(cream, 0.92);
-
-    for ([_]f32{ -1, 1 }) |end| {
-        marked(c, .{ -wide, end * far }, .{ wide, end * far }, lift);
-        marked(c, .{ -wide, end * short }, .{ wide, end * short }, lift);
-        marked(c, .{ 0, end * short }, .{ 0, end * far }, lift);
-        marked(c, .{ end * wide, -far }, .{ end * wide, far }, lift);
-
-        if (tennis.duel) continue;
-
-        marked(c, .{ -wide, end * far * tennis.long_line }, .{ wide, end * far * tennis.long_line }, lift);
-        marked(c, .{ end * wide * tennis.single_line, -far }, .{ end * wide * tennis.single_line, far }, lift);
-    }
-
-    const low = tennis.net_height - tennis.net_drop;
-
-    inked(cream, 0.98);
-    painted(c.spot(-wide, 0).add(top), c.spot(wide, 0).add(top), shared.math.up, 0.08);
-
-    for ([_]f32{ -wide, wide }) |x| {
-        inked(.{ 28, 30, 34 }, 1);
-        painted(tennis.ground(x, 0), c.spot(x, 0).add(top.scale(1.03)), c.across, 0.07);
-        painted(tennis.ground(x, 0), c.spot(x, 0).add(top.scale(1.03)), c.along, 0.07);
-    }
-
-    inked(.{ 40, 24, 18 }, 0.75);
-
-    for (0..9) |i| {
-        const up: Vec3 = .{ .y = low + tennis.net_drop * @as(f32, @floatFromInt(i)) / 9 };
-
-        painted(c.spot(-wide, 0).add(up), c.spot(wide, 0).add(up), shared.math.up, 0.012);
-    }
-
-    const cords: usize = @intFromFloat(wide * 2 / 0.09);
-
-    for (0..cords + 1) |i| {
-        const x = (@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(cords)) * 2 - 1) * wide;
-
-        painted(c.spot(x, 0).add(.{ .y = low }), c.spot(x, 0).add(top), c.across, 0.01);
-    }
-
-    rlgl.rlEnd();
-
-    const p = tennis.ball(g) orelse return;
-    const incoming = s.hitter != shared.team.of(game_mod.you);
-    const col = teamColor(s.hitter);
-    const left = std.math.clamp(s.due / s.flight, 0, 1);
-    const mark = if (incoming) warning else cream;
-    const at = s.landing.add(lift);
-
-    if (s.phase == .rally) {
-        ring(fx, v, at, c.across, c.along, 0.55, 0.16, mark, if (incoming) 1 else 0.5);
-        ring(fx, v, at, c.across, c.along, 0.55 + left * 2.2, 0.1, mark, if (incoming) 0.85 else 0.3);
-    }
-
-    if (tennis.arrival(g)) |t| if (t < 0.75 and t > -0.2) {
-        const ripe = @abs(t) < 0.075;
-
-        ring(fx, v, p.pos, v.right, v.up, 0.34, 0.05, if (ripe) .{ 120, 255, 150 } else cream, 0.95);
-        if (t > 0) ring(fx, v, p.pos, v.right, v.up, 0.34 + t * 1.7, 0.045, if (ripe) .{ 120, 255, 150 } else warning, 0.95);
-    };
-
-    for (1..9) |i| {
-        const back = @as(f32, @floatFromInt(i)) * 0.022;
-
-        if (back > p.leg or s.strike.active) break;
-
-        const was = p.pos.sub(p.vel.scale(back)).sub(.{ .y = p.gravity * back * back * 0.5 });
-
-        sprite(fx, v, was, (0.62 - back * 2.2) * (1 + 0.4 * s.force), if (s.force > 0.6) .{ 255, 210, 110 } else col, 0.5 - back * 2.2);
-    }
-
-    sprite(fx, v, p.pos, 1.15 + 0.5 * s.force, col, 0.55);
 }
 
 fn clash(fx: Fx, v: View, s: parry.Spark) void {

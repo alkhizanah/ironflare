@@ -23,6 +23,7 @@ pub const Set = enum(u3) { combat, car, bike, tennis };
 
 const delay: f32 = 0.8;
 const life: f32 = 18;
+const start_life: f32 = 9;
 
 const Row = struct { key: [:0]const u8, action: [:0]const u8 };
 
@@ -43,9 +44,9 @@ const pages = std.EnumArray(Set, Page).init(.{
         .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.parry, .parry, "Parry") },
     },
     .tennis = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "LMB", .action = "Swing" }, .{ .key = "RMB", .action = "Lob" }, .{ .key = "C", .action = "Drop shot" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "RT", .action = "Swing" }, .{ .key = "LT", .action = "Lob" }, .{ .key = "Y", .action = "Drop shot" } },
-        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.fire, .knife, "Swing"), tap(.aim, .aim, "Clear, high and deep") },
+        .keys = &.{ .{ .key = "WASD", .action = "Move and aim" }, .{ .key = "LMB", .action = "Drive" }, .{ .key = "RMB", .action = "Smash" }, .{ .key = "E", .action = "Drop" }, .{ .key = "F", .action = "Clear" }, .{ .key = "Space", .action = "Jump" }, .{ .key = "Shift", .action = "Dash" } },
+        .pad = &.{ .{ .key = "LS", .action = "Move and aim" }, .{ .key = "X", .action = "Drive" }, .{ .key = "RT", .action = "Smash" }, .{ .key = "B", .action = "Drop" }, .{ .key = "Y", .action = "Clear" }, .{ .key = "A", .action = "Jump" }, .{ .key = "RB", .action = "Dash" } },
+        .taps = &.{ .{ .press = .stick, .action = "Move and aim" }, tap(.drive, .drive, "Drive"), tap(.smash, .smash, "Smash"), tap(.drop, .drop, "Drop"), tap(.clear, .clear, "Clear"), tap(.jump, .jump, "Jump"), tap(.dash, .dash, "Dash") },
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },
@@ -117,7 +118,9 @@ pub fn update(g: *const Game, playing: bool, pad: ?c_int, dt: f32) bool {
 
     const set = current orelse return false;
 
-    if (!playing or seen(set)) {
+    const again = set == .tennis and tennis.state.since < start_life;
+
+    if (!playing or (seen(set) and !again)) {
         rect = null;
 
         return false;
@@ -134,13 +137,14 @@ pub fn update(g: *const Game, playing: bool, pad: ?c_int, dt: f32) bool {
 
     if (pad) |id| by_pad = rl.IsGamepadButtonReleased(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT);
 
-    if (touch.shown) close = close or tapped();
+    if (touch.shown) close = close or tapped() or (set == .tennis and tennis.state.phase == .rally);
 
     if (close or by_pad or age > delay + life) {
         settings.hints_seen |= @as(u8, 1) << @backingInt(set);
         settings.save();
         rect = null;
         live = false;
+        tennis.state.since = start_life;
     }
 
     return by_pad;
@@ -241,10 +245,11 @@ pub fn draw(g: *const Game, pad: bool) void {
     const high = key_h + inside * 2;
     const wide = @round(natural * k);
     const lift = @min(v.h / 900, v.w / 1500) * 80;
-    const top = @round(if (g.racing and touching) v.h - theme.bottomInset() - lift - v.sp(14) - high else v.h * (if (g.racing) @as(f32, 0.16) else 0.12));
+    const top = @round(if (set == .tennis and !touching) v.h - theme.bottomInset() - v.sp(28) - high else if (g.racing and touching) v.h - theme.bottomInset() - lift - v.sp(14) - high else v.h * (if (g.racing) @as(f32, 0.16) else 0.12));
     const r: rl.Rectangle = .{ .x = @round(v.cx() - wide / 2), .y = top, .width = wide, .height = high };
     const mid = r.y + high / 2;
-    const a = shared.math.clamp01(@min(age - delay, delay + life - age) * 4);
+    const left = if (set == .tennis and seen(set)) start_life - tennis.state.since else delay + life - age;
+    const a = shared.math.clamp01(@min(age - delay, left) * 4);
     const s = high / 60;
     var x = r.x + @round(edge * k);
 

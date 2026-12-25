@@ -230,6 +230,7 @@ pub fn dropMap() void {
 
     gpa.free(chunks);
     chunks = &.{};
+    covering = null;
 
     for (extra[0..extra_n]) |e| rl.UnloadMesh(e);
 
@@ -714,13 +715,21 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
         }
     }
 
+    buildThings(&ch, x0, z0, x1, z1);
+
+    return ch;
+}
+
+fn buildThings(ch: *Chunk, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const t = shared.terrain;
+    const road = if (shared.maps.current()) |d| d.route else null;
     var sb: Builder = .{};
 
     if (road) |route| {
         if ((assets.mobile or std.c.getenv("DF_LITFILE") != null) and (t.current == .desert_race or t.current == .forest_race)) {
             raceRoad(&sb, route, x0, z0, x1, z1, .surface);
             if (sb.count != 0) {
-                finishChunkPiece(&ch, &sb);
+                finishChunkPiece(ch, &sb);
                 ch.road_surface = true;
             }
             raceRoad(&sb, route, x0, z0, x1, z1, .details);
@@ -743,21 +752,169 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
             if (separate_paint and (decoLayer(st, st.max.sub(st.min)) == 13) != paint) continue;
 
             if (sb.full() and ch.things_n < ch.things.len - 1) {
-                finishChunkPiece(&ch, &sb);
+                finishChunkPiece(ch, &sb);
             }
 
             if (sharpMap() and outreaches(st)) continue;
 
             if (paint) ch.painted[ch.things_n] = true;
-            chunkPiece(&sb, i, st);
+
+            const left = uncovered(st);
+
+            for (left.parts[0..left.n]) |piece| chunkPiece(&sb, i, piece);
         }
 
         if (sb.count > 0 and (paint or !separate_paint or ch.things_n < ch.things.len - 1)) {
-            finishChunkPiece(&ch, &sb);
+            finishChunkPiece(ch, &sb);
         }
     }
+}
 
-    return ch;
+pub const Cover = struct { at: Vec3, along: Vec3, across: Vec3, wide: f32, long: f32 };
+
+var covering: ?Cover = null;
+
+const Left = struct { parts: [2]shared.world.Structure = undefined, n: usize = 0 };
+
+fn flatPaint(st: shared.world.Structure) bool {
+    return switch (st.tone) {
+        .marking, .paint_line, .scuff, .f_stain, .f_line => true,
+        else => false,
+    };
+}
+
+fn uncovered(st: shared.world.Structure) Left {
+    return if (covering) |c| cutPaint(c, st) else all(st);
+}
+
+fn all(st: shared.world.Structure) Left {
+    var left: Left = .{ .n = 1 };
+
+    left.parts[0] = st;
+
+    return left;
+}
+
+fn cutPaint(c: Cover, st: shared.world.Structure) Left {
+    if (!flatPaint(st)) return all(st);
+
+    const mid = st.min.add(st.max).scale(0.5);
+    const half = st.max.sub(st.min).scale(0.5);
+
+    if (@abs(mid.y - c.at.y) > 1.5) return all(st);
+
+    const by_x = half.x > half.z;
+    const long = if (by_x) half.x else half.z;
+    const thin = if (by_x) half.z else half.x;
+    const from = mid.sub(c.at);
+    var t0 = -long;
+    var t1 = long;
+
+    for ([_]Vec3{ c.across, c.along }, [_]f32{ c.wide, c.long }) |axis, reach| {
+        const start = from.x * axis.x + from.z * axis.z;
+        const step = if (by_x) axis.x else axis.z;
+        const room = reach + thin * @abs(if (by_x) axis.z else axis.x);
+
+        if (@abs(step) < 0.001) {
+            if (@abs(start) > room) return all(st);
+
+            continue;
+        }
+
+        const a = (-room - start) / step;
+        const b = (room - start) / step;
+
+        t0 = @max(t0, @min(a, b));
+        t1 = @min(t1, @max(a, b));
+    }
+
+    if (t0 >= t1) return all(st);
+
+    var left: Left = .{};
+
+    for ([_][2]f32{ .{ -long, t0 }, .{ t1, long } }) |span| {
+        if (span[1] - span[0] < 0.05) continue;
+
+        var piece = st;
+
+        if (by_x) {
+            piece.min.x = mid.x + span[0];
+            piece.max.x = mid.x + span[1];
+        } else {
+            piece.min.z = mid.z + span[0];
+            piece.max.z = mid.z + span[1];
+        }
+
+        left.parts[left.n] = piece;
+        left.n += 1;
+    }
+
+    return left;
+}
+
+pub fn covered() bool {
+    return covering != null;
+}
+
+pub fn coverPaint(next: ?Cover) void {
+    const was = covering;
+
+    covering = next;
+
+    if (chunks.len == 0) return;
+    if (shared.maps.current()) |d| if (d.route != null) return;
+
+    const t = shared.terrain;
+    const per: f32 = t.facet * 28;
+    const n: usize = @intFromFloat(@ceil(t.half * 2 / per));
+
+    if (chunks.len != n * n) return;
+
+    var stale: [1024]bool = @splat(false);
+
+    for (shared.world.structures) |st| {
+        const touched = for ([_]?Cover{ was, next }) |c| {
+            const k = cutPaint(c orelse continue, st);
+
+            if (k.n != 1 or k.parts[0].min.distance(st.min) + k.parts[0].max.distance(st.max) > 0.001) break true;
+        } else false;
+
+        if (!touched) continue;
+
+        const i: usize = @intFromFloat(std.math.clamp(@floor(((st.min.x + st.max.x) / 2 + t.half) / per), 0, @as(f32, @floatFromInt(n - 1))));
+        const j: usize = @intFromFloat(std.math.clamp(@floor(((st.min.z + st.max.z) / 2 + t.half) / per), 0, @as(f32, @floatFromInt(n - 1))));
+
+        if (i * n + j < stale.len) stale[i * n + j] = true;
+    }
+
+    for (chunks, 0..) |*c, id| {
+        if (id >= stale.len or !stale[id]) continue;
+
+        for (c.things[0..c.things_n]) |m| rl.UnloadMesh(m);
+
+        c.things_n = 0;
+        c.painted = @splat(false);
+
+        const x0 = -t.half + @as(f32, @floatFromInt(id / n)) * per;
+        const z0 = -t.half + @as(f32, @floatFromInt(id % n)) * per;
+
+        buildThings(c, x0, z0, @min(x0 + per, t.half), @min(z0 + per, t.half));
+    }
+}
+
+test "street paint stops at the edge of the court" {
+    const c: Cover = .{ .at = .{}, .along = .{ .z = 1 }, .across = .{ .x = 1 }, .wide = 4, .long = 7 };
+    const inside = cutPaint(c, .{ .min = vec(-0.2, 0, -1.5), .max = vec(0.2, 0.04, 1.5), .tone = .marking });
+    const through = cutPaint(c, .{ .min = vec(-20, 0, 1), .max = vec(20, 0.04, 1.2), .tone = .marking });
+    const beside = cutPaint(c, .{ .min = vec(6, 0, -9), .max = vec(6.2, 0.04, 9), .tone = .marking });
+    const crate = cutPaint(c, .{ .min = vec(-0.2, 0, -1.5), .max = vec(0.2, 0.04, 1.5), .tone = .wood });
+
+    try std.testing.expectEqual(@as(usize, 0), inside.n);
+    try std.testing.expectEqual(@as(usize, 2), through.n);
+    try std.testing.expectApproxEqAbs(@as(f32, -4), through.parts[0].max.x, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 4), through.parts[1].min.x, 0.001);
+    try std.testing.expectEqual(@as(usize, 1), beside.n);
+    try std.testing.expectEqual(@as(usize, 1), crate.n);
 }
 
 fn finishChunkPiece(chunk: *Chunk, builder: *Builder) void {

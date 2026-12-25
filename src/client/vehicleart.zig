@@ -2434,6 +2434,13 @@ pub fn footShadow(pos: Vec3, yaw: f32) void {
     soften(pos, Basis.yawed(yaw), 0.42, 0.42, 130, false);
 }
 
+pub fn courtShadow(pos: Vec3, floor: f32) void {
+    const height = @max(0, pos.y - floor);
+    const spread = 0.62 + @min(height, 1.5) * 0.2;
+
+    soften(.{ .x = pos.x, .y = floor + 0.02, .z = pos.z }, Basis.yawed(0), spread, spread, 170 * std.math.clamp(1 - height * 0.5, 0.35, 1), true);
+}
+
 pub fn footContact(pos: Vec3, yaw: f32) void {
     soften(pos, Basis.yawed(yaw), 0.5, 0.5, 105, false);
 }

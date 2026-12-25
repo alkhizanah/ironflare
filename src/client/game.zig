@@ -751,6 +751,8 @@ pub const Controls = struct {
     trick: bool = false,
     shock: bool = false,
     parry: bool = false,
+    shots: [4]bool = @splat(false),
+    dash: bool = false,
 };
 
 pub const View = struct {
@@ -1300,6 +1302,8 @@ pub const Game = struct {
         b.prev = b.body.pos;
 
         if (b.dead < 0 and !b.remote) movement.step(&b.body, b.input, pieces);
+
+        tennis.guide(i, &b.body);
     }
 
     fn lookBot(g: *Game, i: usize) void {
@@ -1492,6 +1496,7 @@ pub const Game = struct {
         const sink = -g.player.vel.y;
 
         movement.step(&g.player, input, pieces);
+        tennis.guide(you, &g.player);
 
         if (!was and g.player.grounded) haptics.landing(sink);
 
@@ -1523,6 +1528,9 @@ pub const Game = struct {
         const alpha = g.accumulator / movement.dt;
         const pos = g.prev_pos.lerp(g.player.pos, alpha);
         const shake = g.meleeShake();
+
+        if (tennis.view(g, pos.add(.{ .y = movement.eye_height - g.step_offset }))) |v| return v;
+
         const pitch = std.math.clamp(g.pitch + g.recoil + g.sway_y + shake[1], -1.55, 1.55);
         const forward = math.lookDir(g.yaw + g.recoil_yaw + g.sway_x + shake[0], pitch);
         const right = forward.cross(math.up).normalize();
@@ -1622,7 +1630,7 @@ pub const Game = struct {
 
         const riding = driving.driving() or air.flying();
         g.flight_scope = g.player.jetpack and (!settings.jetpack_third or (!g.flightAimLimited() and (c.aim or g.ads >= 0.02)));
-        const third = !riding and ((g.player.jetpack and !g.flight_scope) or (settings.third_person and !c.aim and g.ads < 0.02)) and g.dead <= 0;
+        const third = !riding and ((g.player.jetpack and !g.flight_scope) or (settings.third_person and !tennis.active() and !c.aim and g.ads < 0.02)) and g.dead <= 0;
         g.shoulder_aim = third and c.shoulder_aim and !g.player.jetpack;
         g.tps = thirdcam.blend(g.tps, third, dt);
         const motion: thirdcam.Motion = if (g.player.jetpack) .flight else if (g.shoulder_aim or (settings.third_person and c.aim and g.tps > 0)) .aim else if (!g.player.grounded) .jump else if (g.feel.dash > 0.45) .sprint else .{};
@@ -1673,6 +1681,9 @@ pub const Game = struct {
         battle.filter(g, &gun_c);
 
         tennis.filter(g, &gun_c);
+
+        if (tennis.active()) g.arsenal.switching = 0;
+
         points.filter(g, &gun_c);
 
         if (driving.driver()) {
@@ -2928,7 +2939,7 @@ pub const Game = struct {
         return .{ .t = t, .normal = shared.terrain.normal(at.x, at.z) };
     }
 
-    fn brand(g: *Game, mark: Mark) void {
+    pub fn brand(g: *Game, mark: Mark) void {
         if (submerged(mark.pos) or mark.pos.distance(g.player.eye()) > 95) return;
 
         var made = mark;

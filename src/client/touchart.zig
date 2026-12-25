@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife, handbrake, rocket_up, rocket_down, parry };
+pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife, handbrake, rocket_up, rocket_down, parry, drive, smash, drop, clear, dash };
 
 const Shape = union(enum) {
     disc: i32,
@@ -141,7 +141,7 @@ fn paint(shape: Shape, x: f32, y: f32) [2]u8 {
 
     switch (shape) {
         .icon => |i| {
-            if (sheetPixels()) |pixels| return sample(pixels, i.kind, i.pressed, x, y, @floatFromInt(i.size));
+            if (@backingInt(i.kind) <= @backingInt(Icon.parry)) if (sheetPixels()) |pixels| return sample(pixels, i.kind, i.pressed, x, y, @floatFromInt(i.size));
 
             return .{ if (i.pressed) 22 else 255, cover };
         },
@@ -526,7 +526,52 @@ fn glyph(kind: Icon, p: P) f32 {
 
             return @min(@min(back, cushion), @min(head, rail));
         },
+        .drive => {
+            const arrow = @min(line(p, .{ 0.04, -0.12 }, .{ 0.56, -0.12 }, 0.17), poly(p, &.{ .{ 0.96, -0.12 }, .{ 0.5, -0.46 }, .{ 0.5, 0.22 } }));
+
+            return @min(racket(p, .{ -0.5, -0.12 }, .{ -0.62, 0.88 }), arrow);
+        },
+        .smash => {
+            const arrow = @min(line(p, .{ 0.06, -0.34 }, .{ 0.46, 0.4 }, 0.19), poly(p, &.{ .{ 0.72, 0.9 }, .{ 0.12, 0.5 }, .{ 0.74, 0.18 } }));
+
+            return @min(racket(p, .{ -0.32, -0.52 }, .{ -0.86, 0.34 }), arrow);
+        },
+        .drop => {
+            const fall = path(p, &.{ .{ -0.1, -0.52 }, .{ 0.12, -0.66 }, .{ 0.36, -0.62 }, .{ 0.54, -0.36 }, .{ 0.6, 0.02 } }, 0.15);
+            const tip = poly(p, &.{ .{ 0.63, 0.46 }, .{ 0.33, 0 }, .{ 0.88, -0.05 } });
+            const net = @min(line(p, .{ 0.16, 0.0 }, .{ 0.16, 0.86 }, 0.13), line(p, .{ -0.08, 0.86 }, .{ 0.88, 0.86 }, 0.12));
+
+            return @min(@min(racket(p, .{ -0.52, -0.42 }, .{ -0.66, 0.56 }), net), @min(fall, tip));
+        },
+        .clear => {
+            const high = path(p, &.{ .{ -0.34, -0.12 }, .{ -0.18, -0.54 }, .{ 0.08, -0.8 }, .{ 0.38, -0.78 }, .{ 0.6, -0.5 }, .{ 0.7, -0.06 } }, 0.16);
+            const tip = poly(p, &.{ .{ 0.76, 0.42 }, .{ 0.42, -0.06 }, .{ 0.98, -0.14 } });
+
+            return @min(racket(p, .{ -0.42, 0.34 }, .{ -0.86, 0.94 }), @min(high, tip));
+        },
+        .dash => {
+            const first = path(p, &.{ .{ -0.1, -0.56 }, .{ 0.34, 0 }, .{ -0.1, 0.56 } }, 0.2);
+            const second = path(p, &.{ .{ 0.36, -0.56 }, .{ 0.8, 0 }, .{ 0.36, 0.56 } }, 0.2);
+            const wake = @min(line(p, .{ -0.86, -0.3 }, .{ -0.36, -0.3 }, 0.14), @min(line(p, .{ -0.7, 0 }, .{ -0.16, 0 }, 0.14), line(p, .{ -0.86, 0.3 }, .{ -0.36, 0.3 }, 0.14)));
+
+            return @min(@min(first, second), wake);
+        },
     }
+}
+
+fn racket(p: P, head: P, end: P) f32 {
+    const way: P = .{ end[0] - head[0], end[1] - head[1] };
+    const far = length(way[0], way[1]);
+    const along: P = .{ way[0] / far, way[1] / far };
+    const q: P = .{ (p[0] - head[0]) * along[0] + (p[1] - head[1]) * along[1], (p[1] - head[1]) * along[0] - (p[0] - head[0]) * along[1] };
+    const oval: P = .{ q[0] * 0.84, q[1] };
+    const frame = hoop(oval, 0, 0, 0.3, 0.12);
+    const inside = circle(oval, 0, 0, 0.3);
+    const strings = @min(@min(@abs(q[0] - 0.12), @abs(q[0] + 0.12)), @min(@abs(q[1] - 0.1), @abs(q[1] + 0.1))) - 0.022;
+    const shaft = line(q, .{ 0.38, 0 }, .{ far * 0.7, 0 }, 0.1);
+    const grip = line(q, .{ far * 0.7, 0 }, .{ far, 0 }, 0.18);
+
+    return @min(@min(frame, @max(inside, strings)), @min(shaft, grip));
 }
 
 fn swingGlyph(p: P) f32 {

@@ -4,6 +4,7 @@ const game_mod = @import("game.zig");
 const tennis = @import("tennis.zig");
 const mesh = @import("mesh.zig");
 const kick = @import("kick.zig");
+const swing = @import("swing.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
@@ -48,6 +49,10 @@ fn strung(blade: Vec3, face: Vec3) Basis {
     return .{ .x = x, .y = z.cross(x), .z = z };
 }
 
+pub fn bladeOf(b: Basis) Vec3 {
+    return b.z.neg();
+}
+
 fn soft(t: f32) f32 {
     const k = math.clamp01(t);
 
@@ -87,67 +92,56 @@ fn swung(age: f32, window: f32, from: Grip, drawn: Grip, air: Grip, past: Grip) 
 }
 
 pub fn grip(g: *const Game, scene: kick.Lens, held: kick.Lens) Grip {
-    const s = tennis.state;
-    const swat = g.parry.swat;
-    const drawn = drawn_right.mix(drawn_left, s.lean);
-    const past = past_right.mix(past_left, s.lean);
-    const ready = idle.mix(drawn, 0.4 * soft(s.lift));
-    const air = struck(seen(scene, held, .{ .x = 0.1 - 0.4 * s.lean, .y = 0.05, .z = 1 }));
+    const st = &tennis.state;
+    const s = st.swings[game_mod.you];
+    const left = s.stroke == .backhand or s.stroke == .low_backhand;
+    const back_full = soft((s.lead - 0.04) / 0.26);
+    const past = if (left) past_left else past_right;
+    const ready = idle.mix(drawn_right, 0.3 * soft(tennis.closing(g)));
+    const drawn = ready.mix(if (left) drawn_left else drawn_right, back_full);
 
-    if (s.strike.active and s.strike.by == game_mod.you) {
-        const k = math.clamp01(s.strike.t / s.strike.span);
-        const from = swung(@max(0, swat.age - s.strike.t), swat.window, ready, drawn, air, past);
+    if (s.t >= s.lead + through_s + home_s) return ready;
 
-        return from.mix(struck(seen(scene, held, s.strike.spot)), k);
+    const spot = if (s.met) st.own_spot else if (s.live) tennis.seenSpot(g, s.at) else Vec3{ .x = if (left) -0.3 else 0.1, .y = 0.05, .z = 1 };
+    const hit = struck(seen(scene, held, spot));
+
+    if (s.t < s.lead) {
+        const k = s.t / s.lead;
+
+        if (s.lead < 0.12) return ready.mix(hit, k);
+
+        const back = @min(0.55, @max(0.3, wind_s / s.lead));
+
+        if (k < back) return ready.mix(drawn, soft(k / back));
+
+        return drawn.mix(hit, soft((k - back) / (1 - back)));
     }
 
-    if (s.own_age < through_s + home_s) {
-        const hit = struck(seen(scene, held, s.own_spot));
-        const after = if (s.own_spot.x > -0.12) past_right else past_left;
+    const gone = s.t - s.lead;
 
-        if (s.own_age < through_s) return hit.mix(after, slowing(s.own_age / through_s));
+    if (gone < through_s) return hit.mix(past, slowing(gone / through_s));
 
-        return after.mix(ready, soft((s.own_age - through_s) / home_s));
-    }
-
-    if (swat.caught == null and swat.age < swat.window + through_s + home_s) return swung(swat.age, swat.window, ready, drawn, air, past);
-
-    return ready;
+    return past.mix(ready, soft((gone - through_s) / home_s));
 }
 
 pub fn loose() f32 {
-    const s = tennis.state;
+    const s = tennis.state.swings[game_mod.you];
 
-    if (s.strike.active and s.strike.by == game_mod.you) return 0;
+    if (s.t < s.lead) return 0;
 
-    return math.clamp01((s.own_age - through_s) / home_s);
+    return math.clamp01((s.t - s.lead - through_s) / home_s);
 }
 
-pub fn carried(g: *const Game, slot: usize, yaw: f32, hand: Vec3) Basis {
-    const s = tennis.state;
-    const by: usize = if (slot < game_mod.you) slot else game_mod.you;
-    const ahead = math.flatDir(yaw);
-    const side = ahead.cross(math.up);
-    const rest = ahead.scale(0.45).add(math.up.scale(0.85)).add(side.scale(0.2)).normalize();
-    const to = s.hit_at.sub(hand).normalize();
-    const lean: f32 = if (to.dot(side) > -0.1) 1 else -1;
-    const back = side.scale(0.8 * lean).add(math.up.scale(0.7)).sub(ahead.scale(0.35)).normalize();
-    const past = side.scale(-0.85 * lean).add(math.up.scale(0.25)).add(ahead.scale(0.45)).normalize();
-    var blade = rest;
+pub fn carried(a: swing.Act, basis: Basis, hand: Vec3) Basis {
+    const blade = turned(basis, a.blade).normalize();
+    const face = turned(basis, a.face);
+    const aim = a.aim orelse return strung(blade, face);
 
-    if (s.strike.active and s.strike.by == by) {
-        const k = math.clamp01(s.strike.t / s.strike.span);
+    return strung(blade.lerp(aim.sub(hand).normalize(), a.pull), face);
+}
 
-        blade = back.lerp(to, k * k);
-    } else if (s.hit_by == by and s.hit_age < through_s) {
-        blade = to.lerp(past, slowing(s.hit_age / through_s));
-    } else if (s.hit_by == by and s.hit_age < through_s + home_s) {
-        blade = past.lerp(rest, soft((s.hit_age - through_s) / home_s));
-    } else if (by < g.parry.bots.len and g.parry.bots[by].swinging()) {
-        blade = rest.lerp(back, soft(g.parry.bots[by].age / wind_s));
-    }
-
-    return strung(blade, ahead);
+fn turned(b: Basis, p: Vec3) Vec3 {
+    return b.x.scale(p.x).add(b.y.scale(p.y)).add(b.z.scale(p.z));
 }
 
 test "the racket face meets the point it swings at" {

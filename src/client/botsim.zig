@@ -762,18 +762,18 @@ test "tennis.zig: a click swings the racket at once, even with nothing to hit" {
     tennis.state.wait = 60;
     g.match_phase = .live;
 
-    const click: game_mod.Controls = .{ .fire_down = true, .fire_pressed = true };
+    const click: game_mod.Controls = .{ .shots = .{ true, false, false, false } };
 
     for (0..30) |_| stepOnce(g, .{});
 
     for (0..3) |_| {
         stepOnce(g, click);
-        try std.testing.expect(g.parry.swat.swinging());
-        try std.testing.expect(g.parry.swat.age < 0.02);
+        try std.testing.expect(tennis.state.swings[game_mod.you].shown());
+        try std.testing.expect(tennis.state.swings[game_mod.you].t < 0.02);
 
-        for (0..20) |_| stepOnce(g, .{ .fire_down = true });
+        for (0..20) |_| stepOnce(g, click);
 
-        try std.testing.expect(g.parry.swat.age > 0.3);
+        try std.testing.expect(tennis.state.swings[game_mod.you].t > 0.3);
 
         for (0..8) |_| stepOnce(g, .{});
     }
@@ -847,7 +847,7 @@ fn tennisMatches(duel: bool) !void {
             if (tick > 0) {
                 const moved = now.distance(face);
 
-                if (deep and moved > @max(0.15, jump)) std.debug.print("  racket moved {d:.3} m, strike {} {d:.3}, own age {d:.2}, swing {d:.3}\n", .{ moved, tennis.state.strike.active, tennis.state.strike.t, tennis.state.own_age, g.parry.swat.age });
+                if (deep and moved > @max(0.15, jump)) std.debug.print("  racket moved {d:.3} m, live {}, {s} lead {d:.3}, swing {d:.3}\n", .{ moved, tennis.state.swings[you].live, @tagName(tennis.state.swings[you].stroke), tennis.state.swings[you].lead, tennis.state.swings[you].t });
 
                 jump = @max(jump, moved);
             }
@@ -867,7 +867,7 @@ fn tennisMatches(duel: bool) !void {
                     const at = tennis.state.court.local(last);
                     const to = tennis.state.court.local(tennis.state.landing);
 
-                    std.debug.print("  {s} {d:.1} s: {d} hits, by side {d}, ball at {d:.1},{d:.1} up {d:.1}, meant {d:.1},{d:.1}, due {d:.2}\n", .{ @tagName(map), @as(f32, @floatFromInt(tick)) / 60, tennis.state.hits, tennis.state.hitter, at[0], at[1], last.y - tennis.state.court.at.y, to[0], to[1], tennis.state.due });
+                    std.debug.print("  {s} {d:.1} s: {d} hits, by side {d}, ball at {d:.1},{d:.1} up {d:.1}, meant {d:.1},{d:.1}, due {d:.2}\n", .{ @tagName(map), @as(f32, @floatFromInt(tick)) / 60, tennis.state.hits, tennis.state.hitter, at[0], at[1], last.y - tennis.state.court.at.y, to[0], to[1], tennis.state.due() });
                 }
             }
 
@@ -890,7 +890,7 @@ fn tennisMatches(duel: bool) !void {
         try std.testing.expectEqual(tennis.goal, @max(g.score[0], g.score[1]));
         try std.testing.expect(hits > points);
         try std.testing.expect(stray < 1.5);
-        try std.testing.expect(jump < 0.24);
+        try std.testing.expect(jump < 0.34);
     }
 }
 

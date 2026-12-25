@@ -8,6 +8,7 @@ const models = @import("models.zig");
 const palette = @import("palette.zig");
 const assets = @import("assets.zig");
 const propart = @import("propart.zig");
+const tennis = @import("tennis.zig");
 
 const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
@@ -611,6 +612,7 @@ fn rebuild(eye: Vec3) void {
                 const dz = it.z - eye.z;
 
                 if (dx * dx + dz * dz > radius * radius) continue;
+                if (tennis.matted(it.x, it.z)) continue;
 
                 const st = sets(it.set);
 
@@ -691,6 +693,10 @@ fn drawSet(r: *gfx.Renderer, k: u8, two_sided: bool) void {
     }
 
     r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided, .all);
+}
+
+pub fn refresh() void {
+    centre = .{ .y = -1e6 };
 }
 
 pub fn reset() void {

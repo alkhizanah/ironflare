@@ -82,6 +82,13 @@ pub fn framed(d: f32) f32 {
     return eased((d - frame_from) / (frame_full - frame_from));
 }
 
+pub fn widthFor(tall: f32, aspect: f32) f32 {
+    const square = std.math.clamp((phone_aspect - aspect) / (phone_aspect - 16.0 / 9.0), 0, 1);
+    const across = std.math.radiansToDegrees(2 * std.math.atan(@tan(std.math.degreesToRadians(tall * 0.5)) * aspect));
+
+    return across - square * square_extra;
+}
+
 pub fn fovy(width: f32, setting: f32, aspect: f32, wide: f32) f32 {
     const square = std.math.clamp((phone_aspect - aspect) / (phone_aspect - 16.0 / 9.0), 0, 1);
     const across = std.math.clamp(width + square * square_extra + (setting - 80) * 0.6, 60, 108);

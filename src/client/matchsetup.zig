@@ -363,6 +363,7 @@ pub fn env() void {
     }
 
     tennis.auto = std.c.getenv("DF_TENNISAUTO") != null;
+    if (std.c.getenv("DF_TENNISFP") != null) @import("settings.zig").badminton_third = false;
     battle.auto = std.c.getenv("DF_BATTLEAUTO") != null;
     points.auto = std.c.getenv("DF_POINTSAUTO") != null;
     if (std.c.getenv("DF_POINTSIDE")) |side| points.first = if (std.mem.eql(u8, std.mem.sliceTo(side, 0), "defend")) 1 - points.mine() else points.mine();
@@ -410,12 +411,14 @@ fn dropsInto(map: Map) bool {
 }
 
 fn placesNow(all: []const mapselect.Entry) []const mapselect.Entry {
-    if (kind != .fight or special != battle_row) return all;
+    if (kind != .tennis and (kind != .fight or special != battle_row)) return all;
 
     var n: usize = 0;
 
     for (all) |e| {
-        if (n < drop_buf.len and dropsInto(e.map)) {
+        const fits = if (kind == .tennis) e.map != .islands else dropsInto(e.map);
+
+        if (n < drop_buf.len and fits) {
             drop_buf[n] = e;
             n += 1;
         }

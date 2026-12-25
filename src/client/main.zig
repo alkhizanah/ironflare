@@ -272,6 +272,8 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
         .horn = rl.IsKeyDown(rl.KEY_H),
         .camera = rl.IsKeyPressed(rl.KEY_C),
         .parry = rl.IsKeyPressed(rl.KEY_C),
+        .shots = .{ left, right, rl.IsKeyDown(rl.KEY_E), rl.IsKeyDown(rl.KEY_F) },
+        .dash = rl.IsKeyDown(rl.KEY_LEFT_SHIFT),
         .third = rl.IsKeyPressed(rl.KEY_V),
         .seat = seat,
     };
@@ -423,6 +425,8 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
             .enter = enter,
             .parry = enter and !riding and !usable,
+            .shots = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), fire, p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
+            .dash = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
             .reset = reset,
             .horn = driver and p.down(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .camera = driver and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP),
@@ -470,6 +474,8 @@ fn merge(a: Controls, b: Controls) Controls {
         .camera = a.camera or b.camera,
         .third = a.third or b.third,
         .parry = a.parry or b.parry,
+        .shots = .{ a.shots[0] or b.shots[0], a.shots[1] or b.shots[1], a.shots[2] or b.shots[2], a.shots[3] or b.shots[3] },
+        .dash = a.dash or b.dash,
         .seat = a.seat orelse b.seat,
         .strike = .{ a.strike[0] or b.strike[0], a.strike[1] or b.strike[1] },
         .strike_down = .{ a.strike_down[0] or b.strike_down[0], a.strike_down[1] or b.strike_down[1] },
@@ -3306,7 +3312,7 @@ fn session(ui_dir: []const u8) bool {
         if (!render.clean_shot) {
             const uncovered = playing and !net.dialogUp() and !bench.screen;
 
-            if (render.skip & 128 == 0 and uncovered) tags.draw(&game, cam, frame_dt);
+            if (render.skip & 128 == 0 and uncovered and !@import("tennis.zig").active()) tags.draw(&game, cam, frame_dt);
 
             if (!game.racing and uncovered) render.overlay(&game, now, cam, font);
             if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(&game, font, pad.active and pad.id != null);

@@ -45,6 +45,7 @@ const vmkick = @import("kick.zig");
 const aimdebug = @import("aimdebug.zig");
 const thirdcam = @import("thirdcam.zig");
 const jumppadart = @import("jumppadart.zig");
+const courtfx = @import("courtfx.zig");
 
 const math = shared.math;
 const map = shared.map;
@@ -1222,7 +1223,7 @@ fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
 }
 
 const grenade_scale = 1.8;
-const ball_scale = 4.2;
+const ball_scale = 2.7;
 
 fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis, scale: f32) void {
     const near = gfx.pixelSize(at, 0.1 * scale) >= 40;
@@ -2436,6 +2437,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (!g.racing) jumppadart.solid(r, v.eye);
 
+    courtfx.solid(r, g);
+
     if (g.racing and !brawl.disabled) {
         brawlart.pickups(r, models, arts, v.eye, g.time);
         brawlart.rockets(r, models, arts, g.accumulator, g.time);
@@ -2555,7 +2558,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         switch (p.kind) {
             .rocket => drawRocket(r, models, arts, p),
-            .grenade => drawGrenade(r, models, p.pos, Basis.yawed(p.spin), if (p.ball) ball_scale else grenade_scale),
+            .grenade => drawGrenade(r, models, p.pos, if (p.ball) courtfx.ballBasis(p) else Basis.yawed(p.spin), if (p.ball) ball_scale else grenade_scale),
             .orb => r.draw(models.orb, mesh.transform(p.pos, Basis.world, 1), true),
             .fireball => {},
             .gun => if (p.item) |item| drawGun(r, models, arts, item.weapon, p.pos, rotateBasis(Basis.facing(p.heading), Basis.facing(p.heading).x, p.spin * 1.5), 1.4 * shownScale(item.weapon)),

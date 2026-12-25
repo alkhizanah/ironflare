@@ -25,6 +25,8 @@ const fx = @import("fx.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
 const racket = @import("racket.zig");
+const tennis = @import("tennis.zig");
+const strokes = @import("swing.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -1148,6 +1150,7 @@ const Posing = struct {
     pitches: []const f32,
     near: []const bool,
     skin: bool,
+    acts: []const strokes.Act,
 };
 
 fn weaponOffset(basis: Basis, point: Vec3) Vec3 {
@@ -1500,6 +1503,8 @@ fn pose(job: *const Posing, n: usize) void {
             plantFeet(rig, joints, walk, c.sockets.stock != null);
             applyLocalCarry(rig, joints, walk, c, palms);
         }
+
+        strokes.apply(&rig.sit, rig.model.skeleton.bindPose, joints, job.acts[n]);
     }
 
     if (job.skin) skin(rig, posedModel(rig, n), n);
@@ -1658,7 +1663,7 @@ pub fn updateGaits(rig: *Rig, g: *const game_mod.Game, me: ?game_mod.Bot, dt: f3
     for (0..g.bots.items.len + 1) |i| {
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
-        if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha), i == g.bots.items.len), &lengths, dt);
+        if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha), i == g.bots.items.len and !tennis.active()), &lengths, dt);
 
         const lowered = &rig.lowered[i % rig.gaits.len];
 
@@ -1742,6 +1747,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     var carries: [poses.len]?LocalCarry = @splat(null);
     var pitches: [poses.len]f32 = @splat(0);
     var near_enough: [poses.len]bool = @splat(true);
+    var acts: [poses.len]strokes.Act = @splat(.{});
 
     for (shown[0..count], 0..) |i, n| {
         const who = slotBot(g, me, i);
@@ -1749,6 +1755,8 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         near_enough[n] = i == g.bots.items.len or sizes[n] > clavicle_pixels;
 
         if (who.dead >= 0) continue;
+
+        if (racket.used(who.weapon)) acts[n] = strokes.actOf(g, i, &who.body, who.prev.lerp(who.body.pos, alpha), Basis.yawed(who.yaw + rig.gaits[i % rig.gaits.len].face), scale);
 
         pitches[n] = -std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit);
 
@@ -1773,7 +1781,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         };
     }
 
-    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel }, pose);
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel, .acts = acts[0..count] }, pose);
 
     for (shown[0..count], levels[0..count], 0..) |i, level, n| {
         const b = slotBot(g, me, i);
@@ -1801,7 +1809,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const close = i == g.bots.items.len or pos.sub(eye).length() <= dynamic_reach;
 
         if (r.phase == .main) {
-            if (close) vehicleart.footContact(pos, b.yaw) else vehicleart.footShadow(pos, b.yaw);
+            if (tennis.active()) vehicleart.courtShadow(pos, tennis.floorY(pos)) else if (close) vehicleart.footContact(pos, b.yaw) else vehicleart.footShadow(pos, b.yaw);
         }
 
         const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;
@@ -1861,7 +1869,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (b.dead < 0) {
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
                 if (racket.used(b.weapon)) {
-                    render.drawGunBare(r, models, arts, b.weapon, hand, racket.carried(g, i, b.yaw, hand), 1, level == 0);
+                    const swung = racket.carried(acts[n], basis, hand);
+
+                    if (r.phase == .main) strokes.swept(i, hand, racket.bladeOf(swung), g.time);
+
+                    render.drawGunBare(r, models, arts, b.weapon, hand, swung, 1, level == 0);
 
                     continue;
                 }

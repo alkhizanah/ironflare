@@ -120,9 +120,11 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     const in_air = @import("air.zig").flying() or battle.airborne();
     const at_wheel = @import("driving.zig").driver();
 
-    if (!in_air and !at_wheel and !bare) crosshair(g, view, cx, cy, u);
+    const on_court = tennis.active();
 
-    if (!in_air and !at_wheel and !bare) ammoCue(g, cx, cy, u, pad);
+    if (!in_air and !at_wheel and !bare and !on_court) crosshair(g, view, cx, cy, u);
+
+    if (!in_air and !at_wheel and !bare and !on_court) ammoCue(g, cx, cy, u, pad);
 
     if (bare or battle.watching()) {} else if (touch.shown) {
         const hp = print(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
@@ -147,6 +149,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     eliminated(g, u, cx, cy, &buf);
     banner(g, font, u, cx, h, &buf);
     shotCall(g, u, cx, cy, &buf);
+    verdict(g, view, u);
     prompt(g, font, u, cx, cy, pad, &buf);
 
     if (settings.show_fps) {
@@ -1210,14 +1213,35 @@ fn shotCall(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
         .good => kit.cream,
         .early, .late => kit.red,
     };
-    const size = 30 * u;
+    const size = 26 * u;
     const speed = print(buf, "{d} KM/H", .{@as(u32, @intFromFloat(c.kmh))});
     const gap = 14 * u;
-    const x = cx - (ui.width(theme.heavy, c.text, size) + gap + ui.width(theme.heavy, speed, size)) / 2;
-    const y = cy - 140 * u;
+    const wide = ui.width(theme.heavy, c.text, size) + gap + ui.width(theme.heavy, speed, size);
+    const high = 38 * u;
+    const x = cx - wide / 2;
+    const y = cy * 0.19;
+
+    kit.rounded(.{ .x = @round(x - 16 * u), .y = @round(y - high / 2), .width = @round(wide + 32 * u), .height = @round(high) }, 8 * u, kit.navy, 0.92 * c.alpha);
 
     theme.write(theme.heavy, c.text, x, y, size, theme.fade(color, c.alpha));
     theme.write(theme.heavy, speed, x + ui.width(theme.heavy, c.text, size) + gap, y, size, theme.fade(kit.cream, c.alpha));
+}
+
+fn verdict(g: *const Game, view: game_mod.View, u: f32) void {
+    const c = tennis.verdict(g) orelse return;
+    const cam = @import("render.zig").camera(g, view);
+    const at = rl.GetWorldToScreen(.{ .x = c.at.x, .y = c.at.y, .z = c.at.z }, cam);
+    const size = 30 * u;
+    const pop = 1 - (1 - c.k) * (1 - c.k);
+    const wide = ui.width(theme.heavy, c.text, size) + 36 * u;
+    const high = 46 * u * pop;
+    const r: rl.Rectangle = .{ .x = @round(at.x - wide / 2), .y = @round(at.y - high - 12 * u), .width = @round(wide), .height = @round(high) };
+
+    kit.rounded(r, 8 * u, kit.navy, 0.92 * c.alpha);
+
+    if (c.k < 0.9) return;
+
+    theme.write(theme.heavy, c.text, r.x + 18 * u, r.y + r.height / 2, size, theme.fade(if (c.mine) kit.ally else kit.red, c.alpha));
 }
 
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {

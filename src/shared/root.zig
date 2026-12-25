@@ -5,6 +5,7 @@ pub const map = @import("map.zig");
 pub const movement = @import("movement.zig");
 pub const weapons = @import("weapons.zig");
 pub const parry = @import("parry.zig");
+pub const badminton = @import("badminton.zig");
 pub const flight = @import("flight.zig");
 pub const terrain = @import("terrain.zig");
 pub const props = @import("props.zig");

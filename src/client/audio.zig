@@ -1762,6 +1762,30 @@ fn projectiles(g: *const Game) void {
     }
 }
 
+fn strings(n: anytype) void {
+    const spot = if (n.own) null else n.at;
+    const kind: shared.badminton.Shot = @fromBackingInt(@intCast(n.shot));
+    const loud: f32 = if (n.own) 1 else 0.8;
+
+    switch (kind) {
+        .smash => {
+            cue(.thwack, spot, loud, 0.84 * n.pitch);
+            cue(.punch, spot, 0.75 * loud, 1.25 * n.pitch);
+            cue(.swing3, spot, 0.6 * loud, 1.2);
+        },
+        .drive => {
+            cue(.thwack, spot, 0.85 * loud, 1.12 * n.pitch);
+            cue(.swing1, spot, 0.35 * loud, 1.3);
+        },
+        .clear, .lift => {
+            cue(.thwack, spot, 0.8 * loud, 0.95 * n.pitch);
+            cue(.swing2, spot, 0.5 * loud, 0.9);
+        },
+        .drop => cue(.thwack, spot, 0.42 * loud, 1.36 * n.pitch),
+        .net => cue(.thwack, spot, 0.3 * loud, 1.55 * n.pitch),
+    }
+}
+
 fn parries(g: *const Game) void {
     const s = &g.parry;
 
@@ -1769,21 +1793,28 @@ fn parries(g: *const Game) void {
 
     while (mem.parries != s.noted) : (mem.parries +%= 1) {
         const n = s.notes[mem.parries % s.notes.len];
+
+        if (n.kind == .strings) {
+            strings(n);
+
+            continue;
+        }
+
         const c: Clip = switch (n.kind) {
             .swing => .parry_swing,
             .bullet => .parry_bullet,
             .grenade => .parry_grenade,
             .rocket => .parry_rocket,
+            .strings => unreachable,
         };
         const level: f32 = switch (n.kind) {
             .swing => 0.32,
             .bullet => 0.7,
             .grenade, .rocket => 0.95,
+            .strings => unreachable,
         };
 
         cue(c, if (n.own) null else n.at, level, n.pitch);
-
-        if (n.kind == .grenade and @import("tennis.zig").active()) cue(.thwack, if (n.own) null else n.at, 1, n.pitch);
     }
 }
 

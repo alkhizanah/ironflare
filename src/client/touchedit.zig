@@ -7,9 +7,9 @@ const touch = @import("touch.zig");
 const ui = @import("ui.zig");
 const kit = @import("kit.zig");
 
-const Tab = enum { foot, bike, car };
+const Tab = enum { foot, court, bike, car };
 
-const tab_names = [_][:0]const u8{ "Foot", "Bike", "Car" };
+const tab_names = [_][:0]const u8{ "Foot", "Badminton", "Bike", "Car" };
 const pause_slot = @backingInt(touch.Button.pause);
 const size_min: f32 = 0.6;
 const size_max: f32 = 1.6;
@@ -19,6 +19,7 @@ const snap_mm: f32 = 1.5;
 fn placeOf(t: Tab) touch.Place {
     return switch (t) {
         .foot => .foot,
+        .court => .court,
         .bike => .autobike,
         .car => .autoracecar,
     };
@@ -132,7 +133,7 @@ fn pointer() Pointer {
 }
 
 const Ui = struct {
-    tabs: [3]rl.Rectangle,
+    tabs: [tab_names.len]rl.Rectangle,
     reset: rl.Rectangle,
     done: rl.Rectangle,
     keys: [6]rl.Rectangle,
@@ -152,7 +153,7 @@ fn panel(w: f32, mm: f32) Ui {
     const top = @max(edge, v.top - v.sp(16));
     var out: Ui = undefined;
 
-    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 1.5 * bw - between + @as(f32, @floatFromInt(i)) * (bw + between)), .y = top, .width = bw, .height = bh };
+    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 2 * bw - 1.5 * between + @as(f32, @floatFromInt(i)) * (bw + between)), .y = top, .width = bw, .height = bh };
 
     out.reset = .{ .x = w - edge - 2 * bw - between, .y = top, .width = bw, .height = bh };
     out.done = .{ .x = w - edge - bw, .y = top, .width = bw, .height = bh };
