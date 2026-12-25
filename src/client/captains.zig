@@ -346,13 +346,15 @@ fn fight(g: *Game, i: usize, dt: f32) void {
     c.miss = c.miss.scale(@exp(-dt * 0.35));
     ships.point(s, at, dt);
 
+    const high = c.prey == .jet and s.spec().big;
+
     if (c.burst > 0) {
         c.burst -= dt;
 
         if (c.burst <= 0) c.rest = if (s.spec().big) 1.4 + 1.6 * g.rand() else 1 + 1.4 * g.rand();
-    } else if (c.rest <= 0 and c.seen and d < @as(f32, if (s.spec().big) 700 else 260)) c.burst = if (s.spec().big) 3.6 else 0.9 + 0.7 * g.rand();
+    } else if (c.rest <= 0 and c.seen and d < @as(f32, if (s.spec().big) 700 else 260)) c.burst = if (high) 1.6 else if (s.spec().big) 3.6 else 0.9 + 0.7 * g.rand();
 
-    if (c.burst > 0 and c.seen) ships.fire(g, i, at);
+    if (c.burst > 0 and c.seen) if (high) ships.flak(g, i, spot.add(motion(g, c.*).scale(d / rules.flak_speed)).add(c.miss.scale(0.7)), 0.03) else ships.fire(g, i, at);
 
     const lockable = c.foot == null and c.seen and ships.fair(s.*, g, c.prey);
 

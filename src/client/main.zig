@@ -417,7 +417,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .shoulder_aim = !riding and p.down(rl.GAMEPAD_BUTTON_RIGHT_THUMB),
             .aim_pull = if (analog_aim) @min(1, padshape.bend(lt, settings.lt_curve) / 0.7) else 1,
             .reload = reload,
-            .turret = driver and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
+            .turret = (driver or arms.sailing()) and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
             .grenade = !in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
             .gas = if (in_car) gas else 0,
             .brake_pedal = if (in_car) brake else 0,

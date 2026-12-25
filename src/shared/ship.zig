@@ -39,6 +39,7 @@ pub const Spec = struct {
     gun_apart: f32,
     radar_at: ?Vec3 = null,
     launch_at: [2]Vec3,
+    flak_at: [2]Vec3,
     roll: f32,
     squat: f32,
     dig: f32,
@@ -52,8 +53,8 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 42, .astern = 16, .push = 24, .coast = 0.3, .spool = 9, .helm = 11, .turn = 1.62, .answer = 8, .grip = 1.9, .scrub = 0.34, .pivot = 0.16, .hp = 1300, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .roll = -0.42, .squat = 0.15, .dig = 0.07, .sink = 9, .float = 0.36, .rise = 0.3, .sway = .{ 6.5, 5.6, 7 }, .calm = 0.42, .feel = 1.6, .slam = 3.1 },
-    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 31, .astern = 11, .push = 8.6, .coast = 0.09, .spool = 5, .helm = 5, .turn = 0.6, .answer = 2.8, .grip = 1.25, .scrub = 0.6, .pivot = 0.14, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 0.9, .gun_rate = 0.9, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .roll = 0.21, .squat = 0.014, .dig = 0.012, .sink = 15, .float = 0, .rise = 0, .sway = .{ 1.8, 1.4, 1.9 }, .calm = 0.4, .feel = 3, .slam = 1.2 },
+    .{ .name = "Skimmer", .dir = "ship_patrol", .length = 12, .beam = 4.4, .draft = 0.91, .top_side = 4.6, .deck = 1.0, .top = 42, .astern = 16, .push = 24, .coast = 0.3, .spool = 9, .helm = 11, .turn = 1.62, .answer = 8, .grip = 1.9, .scrub = 0.34, .pivot = 0.16, .hp = 1700, .missiles = 2, .big = false, .guns = &.{.{ .at = vec(-0.01, 1.28, 3.43), .arc = 2.5 }}, .gun_gap = 0.075, .gun_rate = 2.6, .gun_up = vec(0, 0.25, 0), .gun_long = 1.8, .gun_apart = 0.12, .launch_at = .{ vec(0.7, 2.6, -1.5), vec(-0.7, 2.6, -1.5) }, .flak_at = .{ vec(0.12, 2.1, -3.9), vec(-0.12, 2.1, -3.9) }, .roll = -0.42, .squat = 0.15, .dig = 0.07, .sink = 9, .float = 0.36, .rise = 0.3, .sway = .{ 6.5, 5.6, 7 }, .calm = 0.42, .feel = 1.6, .slam = 3.1 },
+    .{ .name = "Grimtide", .dir = "ship_frigate", .length = 72, .beam = 8.2, .draft = 2.4, .top_side = 17, .deck = 2.7, .top = 31, .astern = 11, .push = 8.6, .coast = 0.09, .spool = 5, .helm = 5, .turn = 0.6, .answer = 2.8, .grip = 1.25, .scrub = 0.6, .pivot = 0.14, .hp = 4200, .missiles = 6, .big = true, .guns = &.{ .{ .at = vec(0, 4.849, 19.25), .arc = 2.3 }, .{ .at = vec(0, 3.3, -18.833), .rest = std.math.pi, .arc = 2.3 } }, .gun_gap = 2.3, .gun_rate = 1.25, .gun_up = vec(0.079, 1.842, -0.65), .gun_long = 5.45, .gun_apart = 0.284, .radar_at = vec(0, 14.28, 1.802), .launch_at = .{ vec(2.7, 8, 11.6), vec(-2.7, 8, 11.6) }, .flak_at = .{ vec(2.4, 4.9, -27), vec(-2.4, 4.9, -27) }, .roll = 0.21, .squat = 0.014, .dig = 0.012, .sink = 15, .float = 0, .rise = 0, .sway = .{ 1.8, 1.4, 1.9 }, .calm = 0.4, .feel = 3, .slam = 1.2 },
 };
 
 pub const Tick = struct { ahead: f32 = 0, turn: f32 = 0, push: f32 = 0, boost: bool = false };
@@ -76,12 +77,21 @@ pub const lead_speed: f32 = 220;
 pub const strike: guided.Make = .{ .top = 120, .push = 80, .turn = 1.7, .fuel = 11, .view = 3, .reach = 4 };
 pub const strike_lead: f32 = 100;
 pub const strike_reach: f32 = 1200;
-pub const list_most: f32 = 0.11;
+pub const list_most: f32 = 0.17;
 pub const settle_most: f32 = 0.22;
 pub const wreck_time: f32 = 22;
 
 pub const mounts = 2;
-pub const gun_stagger: f32 = 0.4;
+pub const gun_stagger: f32 = 0.08;
+pub const shell_speed: f32 = 270;
+pub const shell_pull: f32 = 15;
+pub const flak_speed: f32 = 620;
+pub const flak_reach: f32 = 900;
+pub const flak_near: f32 = 13;
+pub const flak_damage: f32 = 40;
+const flak_gap: f32 = 0.1;
+const flak_heat: f32 = 0.034;
+const flak_cool: f32 = 0.26;
 
 pub const Ship = struct {
     active: bool = false,
@@ -124,6 +134,11 @@ pub const Ship = struct {
     gun_lift: [mounts]f32 = @splat(0),
     gun_wait: [mounts]f32 = @splat(0),
     gun_side: bool = false,
+    kick: [mounts]f32 = @splat(0),
+    flak_wait: f32 = 0,
+    flak_heat: f32 = 0,
+    flak_hot: bool = false,
+    flak_side: bool = false,
     rail: bool = false,
 
     pub fn spec(s: Ship) Spec {
@@ -395,6 +410,12 @@ fn move(s: *Ship, w: Water, dt: f32) void {
 
 pub fn arm(s: *Ship, dt: f32) void {
     for (&s.gun_wait) |*w| w.* = @max(0, w.* - dt);
+    for (&s.kick) |*k| k.* *= @exp(-dt * 3.4);
+
+    s.flak_wait = @max(0, s.flak_wait - dt);
+    s.flak_heat = @max(0, s.flak_heat - dt * flak_cool);
+
+    if (s.flak_heat < 0.25) s.flak_hot = false;
 
     s.missile_wait = @max(0, s.missile_wait - dt);
 
@@ -431,6 +452,43 @@ pub fn takeRound(s: *Ship, k: usize) bool {
     return true;
 }
 
+pub fn takeFlak(s: *Ship) bool {
+    if (!s.alive() or s.flak_hot or s.flak_wait > 0) return false;
+
+    s.flak_wait = flak_gap;
+    s.flak_heat += flak_heat + flak_cool * flak_gap;
+    s.flak_side = !s.flak_side;
+
+    if (s.flak_heat >= 1) {
+        s.flak_heat = 1;
+        s.flak_hot = true;
+    }
+
+    return true;
+}
+
+pub fn recoil(s: *Ship, k: usize) void {
+    const way = s.spec().guns[k].rest + s.gun_yaw[k];
+
+    s.kick[k] = 1;
+
+    if (!s.spec().big) return;
+
+    s.heel_rate += @sin(way) * 0.075;
+    s.trim_rate += @cos(way) * 0.012;
+}
+
+pub const Lob = struct { lift: f32, time: f32 };
+
+pub fn lob(far: f32, up: f32) Lob {
+    const v = shell_speed * shell_speed;
+    const x = @max(1, far);
+    const inside = v * v - shell_pull * (shell_pull * x * x + 2 * up * v);
+    const lift = if (inside <= 0) std.math.pi / 4.0 else std.math.atan((v - @sqrt(inside)) / (shell_pull * x));
+
+    return .{ .lift = lift, .time = x / (shell_speed * @cos(lift)) };
+}
+
 pub fn blastOn(gap: f32, radius: f32, amount: f32) f32 {
     return if (gap < radius) amount * (1 - gap / radius) else 0;
 }
@@ -456,7 +514,7 @@ pub fn aim(s: *Ship, k: usize, yaw: f32, lift: f32, dt: f32) void {
     const ok = bears(s.*, k, yaw);
 
     s.gun_yaw[k] = math.approach(s.gun_yaw[k], if (ok) off(s.*, k, yaw) else 0, sp.gun_rate * dt);
-    s.gun_lift[k] = math.approach(s.gun_lift[k], if (ok) std.math.clamp(lift, -0.12, 1.1) else 0, sp.gun_rate * 0.7 * dt);
+    s.gun_lift[k] = math.approach(s.gun_lift[k], if (ok) std.math.clamp(lift, -0.25, 1.1) else 0, sp.gun_rate * 0.7 * dt);
 }
 
 pub fn settled(s: Ship, k: usize, yaw: f32) bool {
@@ -683,7 +741,54 @@ test "both gun houses turn to a target abeam and only the near one takes a targe
     try std.testing.expect(!bears(s, 0, 0.4 + std.math.pi) and bears(s, 1, 0.4 + std.math.pi));
 }
 
-test "the two gun houses take turns" {
+test "a lobbed shell comes down on its target" {
+    for ([_]f32{ 60, 300, 900, 1500 }) |far| {
+        for ([_]f32{ -8, 0, 40 }) |up| {
+            const l = lob(far, up);
+            const y = shell_speed * @sin(l.lift) * l.time - 0.5 * shell_pull * l.time * l.time;
+
+            try std.testing.expect(@abs(y - up) < 0.5);
+        }
+    }
+}
+
+test "the anti-air guns overheat when held and cool down again" {
+    var s = spawn(.frigate, .{}, 0);
+    var shots: usize = 0;
+    var t: f32 = 0;
+
+    while (!s.flak_hot) : (t += tick) {
+        arm(&s, tick);
+        shots += @intFromBool(takeFlak(&s));
+    }
+
+    try std.testing.expect(shots > 20 and t > 2.4 and t < 6);
+    try std.testing.expect(!takeFlak(&s));
+
+    for (0..200) |_| arm(&s, tick);
+
+    try std.testing.expect(takeFlak(&s));
+}
+
+test "a broadside rolls the hull away from the guns" {
+    const pool: Pool = .{};
+    var s = spawn(.frigate, .{}, 0);
+
+    s.gun_yaw = .{ std.math.pi / 2.0, -std.math.pi / 2.0 };
+    recoil(&s, 0);
+    recoil(&s, 1);
+
+    var most: f32 = 0;
+
+    for (0..90) |_| {
+        step(&s, pool.water(), .{}, tick);
+        most = @max(most, s.heel);
+    }
+
+    try std.testing.expect(most > 0.02 and most < 0.12);
+}
+
+test "both gun houses fire as one broadside" {
     var s = spawn(.frigate, .{}, 0);
 
     try std.testing.expect(takeRound(&s, 0));

@@ -938,7 +938,7 @@ fn armsOffers(b: Button) ?bool {
     if (editing != null or !arms.live()) return null;
 
     if (arms.sailing()) return switch (b) {
-        .fire, .aim, .use, .pause => true,
+        .fire, .aim, .use, .pause, .jet_ascend, .jet_descend => true,
         else => false,
     };
 
@@ -1516,8 +1516,16 @@ pub const Touch = struct {
                         .jump => if (state.mode != .foot) {
                             out.controls.jump = true;
                         },
-                        .jet_ascend => out.controls.jet_ascend = true,
-                        .jet_descend => out.controls.jet_descend = true,
+                        .jet_ascend => if (arms.sailing()) {
+                            out.controls.turret = true;
+                        } else {
+                            out.controls.jet_ascend = true;
+                        },
+                        .jet_descend => if (arms.sailing()) {
+                            out.controls.boost = true;
+                        } else {
+                            out.controls.jet_descend = true;
+                        },
                         .boost => out.controls.boost = true,
                         .drive => out.controls.shots[0] = true,
                         .smash => out.controls.shots[1] = true,
@@ -1964,8 +1972,8 @@ fn glyphFor(b: Button) art.Icon {
         .drop => .drop,
         .clear => .clear,
         .dash => .dash,
-        .jet_ascend => if (state.sortie) .rocket_down else .rocket_up,
-        .jet_descend => if (state.sortie) .brake else .rocket_down,
+        .jet_ascend => if (arms.sailing()) .fire else if (state.sortie) .rocket_down else .rocket_up,
+        .jet_descend => if (arms.sailing()) .boost else if (state.sortie) .brake else .rocket_down,
         .use => if (state.sortie) .target else if (state.mode != .foot) .exit else if (state.pickup) .pickup else .enter,
         .pause => .pause,
     };
@@ -2005,6 +2013,8 @@ fn weaponName(b: Button) ?[:0]const u8 {
     if (arms.sailing()) return switch (b) {
         .fire => "GUNS",
         .aim => "MISSILE",
+        .jet_ascend => "ANTI-AIR",
+        .jet_descend => "BOOST",
         else => null,
     };
 

@@ -44,6 +44,8 @@ const kinds = rules.specs.len;
 const parts = std.enums.values(Part).len;
 
 const Shell = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, by: u8 = 0, owner: u8 = game_mod.you };
+const Flak = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, by: u8 = 0, owner: u8 = game_mod.you };
+const Mark = struct { who: guided.Target, at: Vec3, far: f32, time: f32 };
 const Ripple = struct { at: Vec3 = .{}, way: Vec3 = .{}, born: f32 = -99, strength: f32 = 0, along: f32 = 0 };
 const Wake = struct { points: [wake_count]Ripple = @splat(.{}), next: usize = 0, spray: f32 = 0, slam: f32 = 0, run: f32 = 0 };
 
@@ -61,10 +63,13 @@ const spray_reach: f32 = 700;
 const follow_after: f32 = 1.1;
 const follow_rate: f32 = 2.4;
 const foam_reach: f32 = 1500;
-const shell_speed: f32 = 380;
-const shell_pull: f32 = 9.8;
-const shell_damage: f32 = 130;
-const shell_blast: f32 = 6;
+const shell_speed = rules.shell_speed;
+const shell_pull = rules.shell_pull;
+const shell_damage: f32 = 240;
+const shell_blast: f32 = 13;
+const mark_cone: f32 = 0.9;
+const mark_on: f32 = 0.9995;
+const flak_cone: f32 = 0.985;
 const enter_reach: f32 = 5;
 const small_hit: f32 = 45;
 const armour: f32 = 0.45;
@@ -87,7 +92,9 @@ var chop: [chop_side * chop_side]f32 = @splat(0);
 var sea_time: f32 = 0;
 var eager: f32 = 0;
 var loaded = false;
-var shells: [24]Shell = @splat(.{});
+var shells: [40]Shell = @splat(.{});
+var flaks: [48]Flak = @splat(.{});
+var mark: ?Mark = null;
 var wakes: [count]Wake = @splat(.{});
 var clock: f32 = 0;
 var was_aim = false;
@@ -342,6 +349,8 @@ pub fn unload() void {
 pub fn clear() void {
     ships = @splat(.{});
     shells = @splat(.{});
+    flaks = @splat(.{});
+    mark = null;
     wakes = @splat(.{});
     captains.clear();
     seat = null;
@@ -741,6 +750,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     }
 
     fly(g, dt);
+    flyFlak(g, dt);
     captains.step(g, dt);
 
     if (c.enter and g.dead <= 0 and !air.flying()) {
@@ -759,16 +769,20 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     const i = seat orelse return used;
     const s = &ships[i];
 
-    follow(g, s.*, c.fire_down or c.aim, dt);
+    follow(g, s.*, c.fire_down or c.aim or c.turret, dt);
 
     const eye = view(g).?;
-    const target = eye.eye.add(eye.forward.scale(reachOf(eye)));
+
+    sight(g, s, eye, dt);
+    track(g, s.*, eye);
+
+    const target = ranged(eye);
 
     point(s, target, dt);
-    sight(g, s, eye, dt);
     guided.lockStep(&s.lock, seen, rules.lock_need, dt);
 
     if (c.fire_down) fire(g, i, target);
+    if (c.turret and !battle.holding()) flak(g, i, flakAim(g, s.*, eye), 0.02);
 
     if (c.aim and !was_aim) launch(g, i);
 
@@ -803,23 +817,32 @@ pub fn gun(s: rules.Ship, pos: Vec3, b: Basis, k: usize) Aim {
     const m = sp.guns[k];
     const ring = arms.turned(b, m.rest + s.gun_yaw[k]);
     const base = arms.placed(pos, b, m.at);
+    const barrel = arms.tipped(ring, s.gun_lift[k]);
 
-    return .{ .ring = ring, .barrel = arms.tipped(ring, s.gun_lift[k]), .base = base, .root = arms.placed(base, ring, sp.gun_up) };
+    return .{ .ring = ring, .barrel = barrel, .base = base, .root = arms.placed(base, ring, sp.gun_up).sub(barrel.z.scale(s.kick[k] * (if (sp.big) @as(f32, 0.95) else 0.1))) };
 }
 
 fn gunNow(s: rules.Ship, k: usize) Aim {
     return gun(s, s.pos, leaned(s, s.yaw), k);
 }
 
-fn drop(s: rules.Ship, far: f32) f32 {
-    return if (s.spec().big) shell_pull * @min(far, 1200) / (2 * shell_speed * shell_speed) else 0;
+fn laid(s: rules.Ship, k: usize, target: Vec3) struct { yaw: f32, lift: f32 } {
+    const to = target.sub(gunNow(s, k).root);
+    const flat = to.flatLength();
+    const lift = if (s.spec().big) rules.lob(flat, to.y).lift else std.math.atan2(to.y, flat);
+    const dir = vec(to.x, flat * @tan(lift), to.z);
+    const b = leaned(s, s.yaw);
+    const x = dir.dot(b.x);
+    const z = dir.dot(b.z);
+
+    return .{ .yaw = s.yaw + std.math.atan2(x, z), .lift = std.math.atan2(dir.dot(b.y), std.math.hypot(x, z)) };
 }
 
 pub fn point(s: *rules.Ship, target: Vec3, dt: f32) void {
     for (s.spec().guns, 0..) |_, k| {
-        const to = target.sub(gunNow(s.*, k).root);
+        const way = laid(s.*, k, target);
 
-        rules.aim(s, k, std.math.atan2(to.x, to.z), std.math.atan2(to.y, to.flatLength()) + drop(s.*, to.length()), dt);
+        rules.aim(s, k, way.yaw, way.lift, dt);
     }
 }
 
@@ -827,15 +850,202 @@ pub fn fire(g: *Game, i: usize, target: Vec3) void {
     const s = &ships[i];
 
     for (s.spec().guns, 0..) |_, k| {
-        const to = target.sub(gunNow(s.*, k).root);
-        const yaw = std.math.atan2(to.x, to.z);
+        const way = laid(s.*, k, target);
 
-        if ((if (s.spec().big) rules.settled(s.*, k, yaw) else rules.bears(s.*, k, yaw)) and rules.takeRound(s, k)) shoot(g, i, k);
+        if ((if (s.spec().big) rules.settled(s.*, k, way.yaw) and @abs(way.lift - s.gun_lift[k]) < 0.02 else rules.bears(s.*, k, way.yaw)) and rules.takeRound(s, k)) {
+            shoot(g, i, k);
+            rules.recoil(s, k);
+        }
     }
 }
 
 pub fn shellTime(s: rules.Ship, far: f32) f32 {
-    return far / (if (s.spec().big) shell_speed else 900);
+    return if (s.spec().big) rules.lob(far, 0).time else far / 900;
+}
+
+fn leadOn(g: *const Game, t: guided.Target, from: Vec3, s: ?rules.Ship) ?Mark {
+    const middle_at = arms.targetPos(g, t) orelse return null;
+    const low: f32 = if (s != null and t == .ship) ships[t.ship].spec().deck * 0.65 else 0;
+    const p = middle_at.sub(.{ .y = low });
+    const v = arms.targetVel(g, t);
+    var at = p;
+    var time: f32 = 0;
+
+    for (0..3) |_| {
+        time = if (s) |own| shellTime(own, at.distance(from)) else at.distance(from) / rules.flak_speed;
+        at = p.add(v.scale(time));
+    }
+
+    return .{ .who = t, .at = at, .far = p.distance(from), .time = time };
+}
+
+fn track(g: *const Game, s: rules.Ship, eye: View) void {
+    var best = mark_cone;
+    var who: ?guided.Target = null;
+    const was: guided.Target = if (mark) |m| m.who else .none;
+
+    mark = null;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+
+        if (guided.same(t, .{ .ship = @intCast(seat.?) }) or !fair(s, g, t)) continue;
+
+        const near = arms.targetPos(g, t).?.sub(eye.eye).normalize().dot(eye.forward) + (if (guided.same(t, was)) @as(f32, 0.01) else 0);
+
+        if (near < best) continue;
+
+        best = near;
+        who = t;
+    }
+
+    const t = who orelse return;
+
+    mark = leadOn(g, t, gunNow(s, 0).root, if (t == .jet) null else s);
+}
+
+fn ranged(eye: View) Vec3 {
+    if (mark) |m| {
+        const to = m.at.sub(eye.eye);
+        const near = to.normalize().dot(eye.forward);
+
+        if (near > mark_on) return m.at;
+        if (near > 0.994) return eye.eye.add(eye.forward.scale(to.length()));
+    }
+
+    return eye.eye.add(eye.forward.scale(reachOf(eye)));
+}
+
+fn flakAim(g: *const Game, s: rules.Ship, eye: View) Vec3 {
+    var best = flak_cone;
+    var at = ranged(eye);
+
+    for (0..air.crafts.len) |k| {
+        const t: guided.Target = .{ .jet = @intCast(k) };
+        const p = arms.targetPos(g, t) orelse continue;
+
+        if (air.crafts[k].grounded or p.distance(s.pos) > rules.flak_reach) continue;
+
+        const m = leadOn(g, t, bridge(s), null).?;
+        const near = @max(p.sub(eye.eye).normalize().dot(eye.forward), m.at.sub(eye.eye).normalize().dot(eye.forward));
+
+        if (near < best) continue;
+
+        best = near;
+        at = m.at;
+    }
+
+    return at;
+}
+
+pub fn flak(g: *Game, i: usize, target: Vec3, spread: f32) void {
+    const s = &ships[i];
+
+    if (!rules.takeFlak(s)) return;
+
+    battle.fired(captains.slotOf(i));
+
+    const from = arms.placed(s.pos, leaned(s.*, s.yaw), s.spec().flak_at[@intFromBool(s.flak_side)]);
+    const to = target.sub(from);
+    const dir = to.normalize().add(vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(spread)).normalize();
+
+    fx.spark(from.add(dir.scale(1.4)), s.vel());
+
+    if (seat == i) {
+        g.shots +%= 1;
+        haptics.play(.aircraft_gun, 0.7);
+    }
+
+    for (&flaks) |*q| {
+        if (q.active) continue;
+
+        q.* = .{ .active = true, .pos = from.add(dir.scale(1.4)), .vel = dir.scale(rules.flak_speed), .life = std.math.clamp(to.length() + 40, 200, rules.flak_reach) / rules.flak_speed, .by = @intCast(i), .owner = captains.slotOf(i) };
+
+        break;
+    }
+}
+
+fn puffUp(g: *Game, at: Vec3) void {
+    fx.puff(.{ .at = at, .vel = .{}, .life = 0.1, .from = 1.2, .to = 3.4, .tint = .{ 1, 0.8, 0.45 }, .late = .{ 1, 0.5, 0.2 }, .shade = 0, .cell = .glow });
+    fx.puff(.{ .at = at, .vel = vec(1.5, 0.6, 0.4), .drag = 0.6, .life = 1.5 + 0.7 * g.rand(), .from = 1.1, .to = 3.1 + g.rand(), .tint = .{ 0.12, 0.115, 0.11 }, .late = .{ 0.36, 0.36, 0.37 }, .shade = 0.8, .alpha = 0.8, .cell = .puff_b, .turn = g.rand() * 6 });
+}
+
+fn burstFlak(g: *Game, q: *Flak, before: Vec3, len: f32, dir: Vec3) bool {
+    for (&air.crafts, 0..) |*a, k| {
+        if (!a.alive() or a.grounded or a.remote) continue;
+
+        const who = captains.pilotOf(.{ .jet = @intCast(k) });
+
+        if (who) |w| if (w == q.owner or battle.mates(w, q.owner)) continue;
+
+        const to = a.center().sub(before);
+        const spot = before.add(dir.scale(std.math.clamp(to.dot(dir), 0, len)));
+        const off = @max(0, spot.distance(a.center()) - a.spec().radius * 0.4);
+
+        if (off > rules.flak_near) continue;
+
+        puffUp(g, spot);
+        arms.hitJet(g, @intCast(k), rules.flak_damage * (1 - 0.7 * off / rules.flak_near));
+
+        if (q.owner == game_mod.you) g.hit_marker = 0.12;
+
+        return true;
+    }
+
+    for (&arms.shots) |*m| {
+        if (!m.m.active or !guided.same(m.m.target, .{ .ship = q.by })) continue;
+
+        const spot = before.add(dir.scale(std.math.clamp(m.m.pos.sub(before).dot(dir), 0, len)));
+
+        if (spot.distance(m.m.pos) > 6) continue;
+
+        m.m.active = false;
+        arms.fireball(g, m.m.pos, m.m.vel.scale(0.15), 3);
+
+        return true;
+    }
+
+    return false;
+}
+
+fn flyFlak(g: *Game, dt: f32) void {
+    for (&flaks) |*q| {
+        if (!q.active) continue;
+
+        const before = q.pos;
+        const dir = q.vel.normalize();
+        const len = rules.flak_speed * dt;
+
+        q.pos = q.pos.add(q.vel.scale(dt));
+        q.life -= dt;
+        arms.by = q.owner;
+
+        defer arms.by = game_mod.you;
+
+        if (burstFlak(g, q, before, len, dir)) {
+            q.active = false;
+
+            continue;
+        }
+
+        if (arms.hits(before, dir, len) != null or arms.waterOn(before, q.pos) != null) {
+            q.active = false;
+            fx.spark(q.pos, .{});
+
+            continue;
+        }
+
+        if (q.life > 0) continue;
+
+        q.active = false;
+        puffUp(g, q.pos);
+    }
+}
+
+pub fn gunLoad(i: usize) f32 {
+    const s = ships[i];
+
+    return if (s.spec().big) 1 - math.clamp01(@max(s.gun_wait[0], s.gun_wait[1]) / s.spec().gun_gap) else 1;
 }
 
 fn girth(s: rules.Ship) f32 {
@@ -843,13 +1053,14 @@ fn girth(s: rules.Ship) f32 {
 }
 
 fn smoke(g: *Game, s: rules.Ship, dt: f32) void {
-    const weak = s.crippled();
+    const weak = math.clamp01((s.hurt() - 0.3) / 0.6);
 
-    if (weak <= 0 or g.rand() > dt * (2 + 5 * weak)) return;
+    if (weak <= 0 or g.rand() > dt * (4 + 9 * weak)) return;
 
-    const at = arms.placed(s.pos, leaned(s, s.yaw), vec(0, s.spec().deck + 1.5, fires[1] * s.spec().length));
+    const spot = if (weak > 0.45 and g.rand() < 0.45) fires[0] else fires[1];
+    const at = arms.placed(s.pos, leaned(s, s.yaw), vec(0, s.spec().deck + 1.5, spot * s.spec().length));
 
-    if (weak > 0.55) arms.smoulder(g, at, girth(s) * (0.35 + 0.35 * weak)) else arms.burn(g, at, girth(s) * weak);
+    if (weak > 0.4) arms.smoulder(g, at, girth(s) * (0.35 + 0.45 * weak) * (if (!s.spec().big and seat != null and s.pos.distance(ships[seat.?].pos) < 1) @as(f32, 0.55) else 1)) else arms.burn(g, at, girth(s) * weak);
 }
 
 fn churn(g: *Game, s: rules.Ship, dt: f32) void {
@@ -874,11 +1085,11 @@ fn shoot(g: *Game, i: usize, k: usize) void {
     const sp = s.spec();
     const a = gunNow(s.*, k);
     const side: f32 = if (s.gun_side) 1 else -1;
-    const front = a.root.add(a.barrel.z.scale(sp.gun_long)).add(a.barrel.x.scale(side * sp.gun_apart));
+    const front = a.root.add(a.barrel.z.scale(sp.gun_long)).add(a.barrel.x.scale(if (sp.big) 0 else side * sp.gun_apart));
     const dir = a.barrel.z;
     const mine = seat == i;
 
-    @import("battle.zig").fired(captains.slotOf(i));
+    battle.fired(captains.slotOf(i));
 
     if (mine) {
         g.shots +%= 1;
@@ -894,16 +1105,45 @@ fn shoot(g: *Game, i: usize, k: usize) void {
         return;
     }
 
-    fx.puff(.{ .at = front, .vel = dir.scale(12), .drag = 5, .life = 0.12, .from = 0.9, .to = 2.7, .tint = .{ 1, 0.86, 0.6 }, .late = .{ 1, 0.5, 0.2 }, .shade = 0, .cell = .glow });
+    if (mine) arms.kick(0.3);
 
-    for (0..4) |n| fx.puff(.{ .at = front, .vel = dir.scale(6 + 7 * @as(f32, @floatFromInt(n))).add(.{ .y = 1 }), .drag = 2.6, .lift = 0.6, .life = 0.9 + 0.5 * g.rand(), .from = 0.4, .to = 2.1, .tint = .{ 0.5, 0.49, 0.47 }, .late = .{ 0.75, 0.75, 0.76 }, .heat = 0.25, .alpha = 0.55, .shade = 0.5, .cell = .puff_b, .turn = g.rand() * 6 });
+    fx.puff(.{ .at = front.add(dir.scale(1.2)), .vel = s.vel(), .life = 0.17, .from = 3.4, .to = 9, .tint = .{ 1, 0.86, 0.6 }, .late = .{ 1, 0.5, 0.2 }, .shade = 0, .cell = .glow });
 
-    for (&shells) |*q| {
-        if (q.active) continue;
+    for (0..3) |_| fx.puff(.{ .at = front, .vel = dir.scale(26 + 22 * g.rand()).add(s.vel()), .drag = 7, .lift = 1, .life = 0.3 + 0.15 * g.rand(), .from = 1.1, .to = 4.2, .tint = .{ 0.4, 0.3, 0.22 }, .late = .{ 0.25, 0.24, 0.23 }, .heat = 1, .shade = 0.3, .cell = .puff_c, .turn = g.rand() * 6 });
 
-        q.* = .{ .active = true, .pos = front, .vel = dir.scale(shell_speed).add(s.vel()), .life = 6, .by = @intCast(i), .owner = captains.slotOf(i) };
+    for (0..if (assets.mobile) 5 else 9) |n| {
+        const out = vec(g.rand() - 0.5, 0.35 * g.rand(), g.rand() - 0.5).scale(5);
 
-        break;
+        fx.puff(.{ .at = front, .vel = dir.scale(5 + 5 * @as(f32, @floatFromInt(n))).add(out).add(s.vel().scale(0.4)), .drag = 2.2, .lift = 0.5, .life = 1.5 + 1.1 * g.rand(), .from = 1.3, .to = 5.6 + 2.4 * g.rand(), .tint = .{ 0.52, 0.5, 0.47 }, .late = .{ 0.76, 0.76, 0.77 }, .heat = 0.2, .alpha = 0.6, .shade = 0.55, .cell = if (n % 2 == 0) .puff_a else .puff_b, .turn = g.rand() * 6, .spin = g.rand() - 0.5, .blow = 0.5 });
+    }
+
+    for ([_]f32{ -1, 1 }) |hand| {
+        const off = vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(0.009);
+
+        for (&shells) |*q| {
+            if (q.active) continue;
+
+            q.* = .{ .active = true, .pos = front.add(a.barrel.x.scale(hand * sp.gun_apart)), .vel = dir.add(off).normalize().scale(shell_speed), .life = 12, .by = @intCast(i), .owner = captains.slotOf(i) };
+
+            break;
+        }
+    }
+}
+
+fn column(g: *Game, at: Vec3, tall: f32) void {
+    for (0..if (assets.mobile) 9 else 16) |n| {
+        const k = @as(f32, @floatFromInt(n)) / 15;
+        const turn = g.rand() * std.math.tau;
+        const out = vec(@cos(turn), 0, @sin(turn)).scale((1 - k) * 4 + 0.6);
+
+        fx.puff(.{ .at = at.add(out.scale(0.1)), .vel = out.add(.{ .y = tall * (0.45 + 1.05 * k) }), .drag = 0.35, .lift = -tall * 0.72, .life = 1.5 + 0.8 * k, .from = tall * 0.045, .to = tall * (0.15 - 0.06 * k), .tint = white(1), .late = white(0.94), .alpha = 0.85, .shade = 0.3, .cell = if (n % 2 == 0) .puff_b else .puff_c, .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
+    }
+
+    for (0..if (assets.mobile) 8 else 22) |_| {
+        const turn = g.rand() * std.math.tau;
+        const wide = 2 + 7 * g.rand();
+
+        spatter(g, at, vec(@cos(turn) * wide, tall * (0.5 + 0.7 * g.rand()), @sin(turn) * wide), 2.4, 1);
     }
 }
 
@@ -938,7 +1178,10 @@ fn fly(g: *Game, dt: f32) void {
 
         var t: ?f32 = if (arms.hits(before, dir, len)) |h| h.t else null;
 
-        if (arms.waterOn(before, q.pos)) |p| t = @min(t orelse len, p.distance(before));
+        const sea = arms.waterOn(before, q.pos);
+        var struck = false;
+
+        if (sea) |p| t = @min(t orelse len, p.distance(before));
         if (driving.hitVehicle(g, before, dir, t orelse len)) |h| t = h.t;
         if (air.hitCraft(before, dir, t orelse len, null)) |h| {
             t = h.t;
@@ -948,13 +1191,19 @@ fn fly(g: *Game, dt: f32) void {
 
         if (arms.ray(before, dir, t orelse len)) |h| if (!(h.ship and h.index == q.by)) {
             t = h.t;
+            struck = true;
             arms.shot(g, h, shell_damage, before);
         };
 
         const at = before.add(dir.scale(@max(0, (t orelse continue) - 0.3)));
 
         q.active = false;
-        arms.groundBlast(g, at, 4);
+
+        const splashed = if (sea) |p| p.distance(at) < 1 else false;
+
+        if (splashed) column(g, sea.?, 21) else arms.groundBlast(g, at, 5.5);
+        if (!struck) arms.splash(g, at, shell_blast, shell_damage * 0.6);
+
         g.explode(at, shell_blast, shell_damage, 14);
         arms.shrink(g, at);
     }
@@ -1484,7 +1733,14 @@ pub fn effects(eye: Vec3) void {
 
         const d = q.pos.distance(eye);
 
-        fx.streak(q.pos, q.vel.scale(0.012), @max(0.16, d * 0.0016), .{ 1, 0.8, 0.45 }, 0.95);
+        fx.streak(q.pos, q.vel.scale(0.03), @max(0.24, d * 0.0018), .{ 1, 0.72, 0.36 }, 1);
+        fx.light(q.pos, @max(0.7, d * 0.004), .{ 1, 0.6, 0.25 }, 0.8);
+    }
+
+    for (flaks) |q| {
+        if (!q.active) continue;
+
+        fx.streak(q.pos, q.vel.scale(0.012), @max(0.1, q.pos.distance(eye) * 0.0012), .{ 1, 0.85, 0.5 }, 0.95);
     }
 }
 
@@ -1528,13 +1784,16 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const look = math.lookDir(g.yaw, g.pitch);
 
-    const far = @min(500, reachOf(.{ .eye = eye, .forward = look, .right = .{}, .up = .{}, .muzzle = .{} }));
+    const gaze: View = .{ .eye = eye, .forward = look, .right = .{}, .up = .{}, .muzzle = .{} };
+    const aimed = ranged(gaze);
 
     for (sp.guns, 0..) |_, k| {
         if (sp.guns.len > 1 and !rules.bears(s, k, g.yaw)) continue;
 
         const a = gunNow(s, k);
-        const p = a.root.add(a.barrel.z.scale(far));
+        const far = if (sp.big) aimed.distance(a.root) else @min(500, reachOf(gaze));
+        const fall = if (sp.big) 0.5 * shell_pull * (far / shell_speed) * (far / shell_speed) else 0;
+        const p = a.root.add(a.barrel.z.scale(far)).sub(.{ .y = fall });
 
         if (p.sub(eye).dot(look) <= 0) continue;
 
@@ -1543,6 +1802,17 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         rl.DrawLineEx(ui.v2(at.x - 9 * u, at.y), ui.v2(at.x + 9 * u, at.y), 2 * u, amber);
         rl.DrawLineEx(ui.v2(at.x, at.y - 9 * u), ui.v2(at.x, at.y + 9 * u), 2 * u, amber);
     }
+
+    if (mark) |m| if (m.at.sub(eye).dot(look) > 0) {
+        const at = rl.GetWorldToScreen(.{ .x = m.at.x, .y = m.at.y, .z = m.at.z }, cam);
+        const on = m.at.sub(eye).normalize().dot(look) > mark_on;
+        const ink = if (on) ui.red else amber;
+        const metres = std.fmt.bufPrintSentinel(&buf, "{d} m", .{@as(u32, @intFromFloat(m.far))}, 0) catch return;
+
+        rl.DrawRing(at, 8 * u, 11 * u, 0, 360, 28, ink);
+        rl.DrawCircleV(at, 2.5 * u, ink);
+        ui.text(font, metres, mid.x + 38 * u, mid.y - 9 * u, 18 * u, ui.white);
+    };
 
     if (s.lock.target != .none) if (arms.targetPos(g, s.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
         const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);

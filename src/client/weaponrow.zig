@@ -34,6 +34,7 @@ const truck = [_]Key{
 const ship = [_]Key{
     .{ .key = "Left click", .pad = "RT", .name = "GUNS" },
     .{ .key = "Right click", .pad = "LT", .name = "MISSILE" },
+    .{ .key = "Hold G", .pad = "X", .name = "ANTI-AIR" },
 };
 
 const jet = [_]Key{
@@ -87,7 +88,11 @@ fn loadOf(g: *const Game, k: usize) Load {
         const s = ships.ships[i];
         const full = shared.ship.missile_reload;
 
-        return if (k == 0) .{} else rounds(s.missiles, s.spec().missiles, s.missile_load, full);
+        return switch (k) {
+            0 => .{ .fill = ships.gunLoad(i) },
+            1 => rounds(s.missiles, s.spec().missiles, s.missile_load, full),
+            else => .{ .fill = 1 - s.flak_heat, .hot = s.flak_hot },
+        };
     }
 
     if (samtruck.seat) |i| {
