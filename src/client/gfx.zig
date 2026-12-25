@@ -4591,6 +4591,87 @@ const veil_move =
 
 const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\nin highp vec3 veilSpot;\nuniform highp vec4 veilBurn[3];\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ veil_char ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
 
+const lean_veil_vs = "#version 330\n#define VERTEX_SKY" ++ replaceAll(replaceAll(veil_vs["#version 330".len..], "void main() {\n", lean_veil_out ++ "void main() {\n"), "    tint = vertexColor;\n", lean_veil_light ++ "    tint = vertexColor;\n") ++ "";
+const lean_veil_fs = "#version 330\n#define VERTEX_SKY" ++ veil_fs["#version 330".len..std.mem.indexOf(u8, veil_fs, lit_fs_start).?] ++ lean_veil_in ++ lit_fs_start ++ "\n" ++ veil_char ++ lean_veil_shade ++ veil_blend ++ "}\n";
+
+const lean_veil_out =
+    \\uniform mediump vec3 irrSH[9];
+    \\uniform highp vec4 lightLook;
+    \\uniform mediump vec4 skyResponse;
+    \\out mediump vec4 veilSky;
+    \\out mediump vec4 veilGlow;
+    \\out mediump vec4 veilOpen;
+    \\out mediump vec4 veilSun;
+    \\
+;
+
+const lean_veil_in =
+    \\in mediump vec4 veilSky;
+    \\in mediump vec4 veilGlow;
+    \\in mediump vec4 veilOpen;
+    \\in mediump vec4 veilSun;
+    \\
+;
+
+const lean_veil_light =
+    \\    {
+    \\        highp vec3 g = worldNormal;
+    \\        highp vec3 v = normalize(veilEye - worldPos);
+    \\        highp float face = dot(g, sunDir);
+    \\        highp float ndl = max(face, 0.0);
+    \\        highp float nv = max(dot(g, v), 0.001);
+    \\        highp float ao = 1.0;
+    \\        if (groundXf.z >= 0.5) ao = mix(1.0, clamp(2.0 * skyAt.r + 3.0 * dot(skyAt.gba - 0.5, g), 0.0, skyLook.w), skyLook.x);
+    \\        ao = mix(ao, 1.0, lampGrid.w * 0.36);
+    \\        highp float damp = skyResponse.w * (0.13 + 0.87 * max(0.0, g.y)) * ao;
+    \\        highp float rough = 0.9 * (1.0 - 0.23 * damp);
+    \\        highp float a = rough * rough;
+    \\        highp vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    \\        highp float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    \\        highp vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    \\        highp float fss = 0.04 * ab.x + ab.y;
+    \\        highp float lost = 1.0 - ab.x - ab.y;
+    \\        highp float fms = fss * 0.085714 / (1.0 - lost * 0.085714);
+    \\        highp vec3 odd = irrSH[1] * g.x + irrSH[2] * g.y + irrSH[3] * g.z;
+    \\        highp vec3 even = irrSH[0] + irrSH[4] * (g.x * g.z) + irrSH[5] * (g.x * g.y) + irrSH[6] * (g.y * g.z) + irrSH[7] * (3.0 * g.y * g.y - 1.0) + irrSH[8] * (g.x * g.x - g.z * g.z);
+    \\        highp vec3 near = max(even + odd, vec3(0.0));
+    \\        highp vec3 h = normalize(sunDir + v);
+    \\        highp float nh = max(dot(g, h), 0.0);
+    \\        highp float k = min(a / (1.0 - nh * nh + nh * nh * a * a), 453.5);
+    \\        highp float dim = 1.0 - max(dot(v, h), 0.0);
+    \\        highp float gloss = (0.04 + 0.96 * dim * dim * dim * dim * dim) * min(k * k * 0.31831 * 0.5 / max(mix(2.0 * ndl * nv, ndl + nv, a), 0.0001), 64.0) * 3.14159 * ndl;
+    \\        highp float web = kind > 0.5 && kind < 1.5 ? 1.0 : 0.0;
+    \\        highp float back = max(dot(-v, sunDir), 0.0);
+    \\        back *= back;
+    \\        highp float full = step(1.125, lightLook.w);
+    \\        veilSky = vec4(mix(near, mix(near, max(even - odd, vec3(0.0)), 0.35) * 0.65, web), fms * lost + 0.022);
+    \\        veilGlow = vec4(near * (fss * max(lightLook.z, 0.0)), 1.0 - fss);
+    \\        veilOpen = vec4(((2.0404 * ao - 4.7951) * ao + 2.7552) * ao, ((0.6417 - 0.3324 * ao) * ao + 0.6903) * ao, ao, damp);
+    \\        veilSun = vec4(mix(face, clamp((face + 0.15) / 1.15, 0.0, 1.0) * 1.2, web), gloss * mix(1.0, 0.5 + 0.18 * damp, web), (0.08 + 0.08 * full) * back * back + (0.05 + 0.06 * full) * max(-face, 0.0), mix(face, face + 0.15, web));
+    \\    }
+    \\
+;
+
+const lean_veil_shade =
+    \\    vec3 kd = toLinear(tint.rgb * colDiffuse.rgb * texel.rgb);
+    \\    float dist = length(viewPos - worldPos);
+    \\    float vis = sunShadow(worldNormal, veilSun.w, dist);
+    \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
+    \\    vec3 amb = veilSky.rgb * max(kd * veilOpen.x + veilOpen.y, vec3(veilOpen.z));
+    \\    vec3 lin = amb * (veilSky.w + kd * veilGlow.w) + kd * min(sunL * (max(veilSun.x, 0.0) * vis), vec3(8.0));
+    \\    vec3 shine = sunL * (veilSun.y * vis);
+    \\    if (veilKind.x > 0.0) {
+    \\        vec3 hue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
+    \\        shine = (min(shine, lin * (0.4 + 0.6 * veilOpen.w)) + veilGlow.rgb) * (0.15 + 0.85 * hue);
+    \\        lin = lin * (1.0 - 0.2 * veilOpen.w) + shine + kd * hue * sunL * (vis * veilSun.z);
+    \\    } else {
+    \\        shine += veilGlow.rgb;
+    \\        lin = (lin + mix(shine, min(shine, lin * 0.5), RAIN_AMOUNT)) * (1.0 - 0.4 * veilOpen.w);
+    \\    }
+    \\    vec3 col = airFog(mapLook(displayTone(lin, veilKind.x > 0.0 ? 0.0 : 0.85)), dist);
+    \\
+;
+
 const veil_char =
     \\    if (texel.a * tint.a < 0.006) discard;
     \\    vec3 scorch = vec3(1.0);
@@ -10525,7 +10606,7 @@ pub const Renderer = struct {
         }
 
         if (r.veil == null) {
-            const sh = if (assets.mobile) sceneShader(vertex_sky ++ veil_vs["#version 330".len..], vertex_sky ++ veil_fs["#version 330".len..], mode) else fastShader(veil_vs, veil_fs);
+            const sh = if (assets.mobile) sceneShader(lean_veil_vs, lean_veil_fs, mode) else fastShader(veil_vs, veil_fs);
 
             attachSky(sh);
 

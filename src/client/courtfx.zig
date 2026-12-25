@@ -617,7 +617,7 @@ fn netFire(fx: Fx, v: View, time: f32) void {
         const heart = c.spot(b.x, 0).add(.{ .y = b.y + 0.12 });
         const waver = 0.88 + 0.12 * @sin(age * 23) * @sin(age * 13.7);
 
-        fx_mod.sprite(shine, v, heart, 1.9 * waver, steel_red, 0.42 * power);
+        fx_mod.sprite(shine, v, heart, 0.95 * waver, steel_red, 0.24 * power);
         pool(shine, floorBelow(heart), 1.5, steel_orange, 0.4 * power * waver);
 
         for (0..14) |i| {
@@ -626,10 +626,10 @@ fn netFire(fx: Fx, v: View, time: f32) void {
             const turn = age / life + hash(fi, 9.1);
             const k = turn - @floor(turn);
             const from = rimOf(b, age, fi + @floor(turn) * 31);
-            const tall = (0.32 + 0.4 * hash(fi, 2.3)) * (0.45 + 0.55 * @sin(k * std.math.pi)) * (0.5 + 0.5 * power);
-            const base = from.add(.{ .y = 0.3 * k * k - 0.1 });
+            const tall = (0.17 + 0.19 * hash(fi, 2.3)) * (0.45 + 0.55 * @sin(k * std.math.pi)) * (0.5 + 0.5 * power);
+            const base = from.add(.{ .y = 0.12 * k * k - 0.05 });
 
-            lick(fx, v, base, tall, tall * (0.34 + 0.12 * hash(fi, 6.6)), time * 9 + fi * 2.1, @sin(k * std.math.pi) * power);
+            lick(fx, v, base, tall, tall * (0.3 + 0.1 * hash(fi, 6.6)), time * 9 + fi * 2.1, @sin(k * std.math.pi) * power);
         }
 
         for (0..8) |i| {
