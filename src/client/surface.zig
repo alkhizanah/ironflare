@@ -774,7 +774,16 @@ pub fn trace(from: Vec3, way: Vec3, reach: f32) ?Spot {
 
 pub const Patch = struct {
     faces: [2048]Flat = undefined,
+    kept: [512]u16 = undefined,
+    bits: [2][384]Rim = undefined,
+    pieces: [1024]Piece = undefined,
+    cover: f32 = 0.25,
+    half: f32 = 0,
     count: usize = 0,
+    held: usize = 0,
+    turn: usize = 0,
+    made: usize = 0,
+    work: usize = 0,
 
     const Flat = struct {
         lo: [2]f32,
@@ -784,12 +793,89 @@ pub const Patch = struct {
         ac: [2]f32,
         level: f32,
         climb: [2]f32,
+
+        fn slope(f: Flat) [2]f32 {
+            return .{ f.climb[0] * f.ac[0] + f.climb[1] * f.ab[0], f.climb[0] * f.ac[1] + f.climb[1] * f.ab[1] };
+        }
+
+        fn over(f: Flat, at: [2]f32) f32 {
+            const lean = f.slope();
+
+            return f.level + (at[0] - f.spots[0][0]) * lean[0] + (at[1] - f.spots[0][1]) * lean[1];
+        }
+
+        fn within(f: Flat, half: f32) Rim {
+            const box = [4][2]f32{ .{ -half, -half }, .{ half, -half }, .{ half, half }, .{ -half, half } };
+            var rim: Rim = .{ .n = 3 };
+
+            for (f.spots, rim.at[0..3]) |spot, *r| r.* = spot;
+
+            for (box, 0..) |corner, i| rim = rim.side(corner, box[(i + 1) % 4], true);
+
+            return rim;
+        }
+
+        fn hides(g: Flat, f: *const Flat, rim: Rim, crumb: f32, cover: f32, first: bool) ?Edges {
+            var both = rim;
+            var edges: Edges = .{ .n = 3 };
+
+            for (0..3) |edge| {
+                edges.at[edge] = .{ g.spots[edge], g.spots[(edge + 1) % 3] };
+                both = both.side(edges.at[edge][0], edges.at[edge][1], true);
+            }
+
+            if (both.area() < crumb) return null;
+
+            var least: f32 = 1e9;
+            var most: f32 = -1e9;
+
+            for (both.at[0..both.n]) |at| {
+                const gap = g.over(at) - f.over(at);
+
+                least = @min(least, gap);
+                most = @max(most, gap);
+            }
+
+            if (least > -0.001 and most < 0.001) return if (first) edges else null;
+            if (most <= 0 or least >= cover) return null;
+            if (least >= 0) return edges;
+
+            const a = g.slope();
+            const b = f.slope();
+            const lean = [2]f32{ a[0] - b[0], a[1] - b[1] };
+            const steep = lean[0] * lean[0] + lean[1] * lean[1];
+
+            if (steep < 1e-12) return if (most + least > 0) edges else null;
+
+            const mid = both.mid();
+            const push = -(g.over(mid) - f.over(mid)) / steep;
+            const from = [2]f32{ mid[0] + lean[0] * push, mid[1] + lean[1] * push };
+            const size = @sqrt(steep);
+
+            edges.at[3] = .{ from, .{ from[0] + lean[1] / size, from[1] - lean[0] / size } };
+            edges.n = 4;
+
+            return edges;
+        }
+
+        fn holds(f: Flat, at: [2]f32) bool {
+            const slack = 2e-3;
+            const x = at[0] - f.spots[0][0];
+            const y = at[1] - f.spots[0][1];
+            const u = x * f.ac[0] + y * f.ac[1];
+            const v = x * f.ab[0] + y * f.ab[1];
+
+            return u >= -slack and v >= -slack and u + v <= 1 + slack;
+        }
     };
 
+    const Piece = struct { face: u16, share: f32, rim: Rim };
+    const Edges = struct { at: [4][2][2]f32 = undefined, n: usize };
     const Frame = struct { at: Vec3, side: [2]Vec3, normal: Vec3, half: f32, depth: f32 };
 
     pub fn gather(p: *Patch, at: Vec3, side: [2]Vec3, normal: Vec3, half: f32, depth: f32) void {
         p.count = 0;
+        p.cover = if (@abs(normal.y) < 0.6) 2 * depth else 0.25;
 
         const reach = half * 1.42 + depth;
         const frame: Frame = .{ .at = at, .side = side, .normal = normal, .half = half, .depth = depth };
@@ -929,47 +1015,274 @@ pub const Patch = struct {
         return if (found) best else null;
     }
 
-    pub fn cut(p: *const Patch, half: f32, out: [][4][3]f16) usize {
-        for ([_]f32{ 0, 0.002, 0.01, 0.05 }) |least| return p.slice(half, least, out) orelse continue;
+    pub fn begin(p: *Patch, half: f32) void {
+        p.half = half;
+        p.held = p.keep(half).len;
+        p.turn = 0;
+        p.made = 0;
+    }
+
+    pub fn split(p: *Patch, budget: usize) bool {
+        const all = p.kept[0..p.held];
+
+        const crumb: f32 = if (all.len > 128) p.half * p.half * 0.0005 else sliver;
+
+        p.work = 0;
+
+        while (p.turn < all.len and p.work < budget) : (p.turn += 1) {
+            const i = all[p.turn];
+
+            for (p.bare(all, i, p.half, crumb)) |rim| {
+                if (rim.n < 3) continue;
+                if (p.made == p.pieces.len) return true;
+
+                p.pieces[p.made] = .{ .face = i, .share = rim.area() / outward(rim.at[0..rim.n], p.half), .rim = rim };
+                p.made += 1;
+            }
+        }
+
+        return p.turn == all.len;
+    }
+
+    pub fn finish(p: *const Patch, out: [][4][3]f16) usize {
+        const all = p.kept[0..p.held];
+        const pieces = p.pieces[0..p.made];
+
+        for ([_]f32{ 0, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1 }) |least| {
+            var need: usize = 0;
+
+            for (pieces) |piece| {
+                if (piece.share >= least) need += (piece.rim.n - 1) / 2;
+            }
+
+            if (need > out.len) continue;
+
+            var count: usize = 0;
+
+            for (pieces) |piece| {
+                if (piece.share >= least) count = p.lay(all, p.faces[piece.face], piece.rim, out, count) orelse return count;
+            }
+
+            return count;
+        }
 
         return 0;
     }
 
-    fn slice(p: *const Patch, half: f32, least: f32, out: [][4][3]f16) ?usize {
+    fn keep(p: *Patch, half: f32) []const u16 {
         const steep = 8;
         var count: usize = 0;
 
-        for (p.faces[0..p.count]) |f| {
-            const lean = [2]f32{ f.climb[0] * f.ac[0] + f.climb[1] * f.ab[0], f.climb[0] * f.ac[1] + f.climb[1] * f.ab[1] };
+        for (p.faces[0..p.count], 0..) |f, i| {
+            const lean = f.slope();
 
             if (lean[0] * lean[0] + lean[1] * lean[1] > steep) continue;
 
-            var rim: [8][2]f32 = undefined;
-            var n: usize = 3;
+            const rim = f.within(half);
 
-            for (f.spots, rim[0..3]) |spot, *r| r.* = spot;
+            if (rim.n < 3 or rim.area() < half * half * 0.0002) continue;
+            if (count == p.kept.len) break;
 
-            for ([_]usize{ 0, 0, 1, 1 }, [_]f32{ 1, -1, 1, -1 }) |axis, sign| n = trim(&rim, n, axis, sign, half);
+            p.kept[count] = @intCast(i);
+            count += 1;
+        }
 
-            if (n < 3 or spread(rim[0..n]) < least * outward(rim[0..n], half)) continue;
+        std.mem.sort(u16, p.kept[0..count], p, wider);
 
-            var i: usize = 1;
+        return p.kept[0..count];
+    }
 
-            while (i + 1 < n) : (i += 2) {
-                if (count == out.len) return null;
+    fn wider(p: *Patch, a: u16, b: u16) bool {
+        const x = spread(&p.faces[a].spots);
+        const y = spread(&p.faces[b].spots);
 
-                for ([_]usize{ 0, i, i + 1, @min(i + 2, n - 1) }, &out[count]) |k, *o| {
-                    const level = f.level + (rim[k][0] - f.spots[0][0]) * lean[0] + (rim[k][1] - f.spots[0][1]) * lean[1];
+        return if (x == y) a < b else x > y;
+    }
 
-                    o.* = .{ @floatCast(rim[k][0]), @floatCast(rim[k][1]), @floatCast(level) };
+    fn bare(p: *Patch, all: []const u16, i: u16, half: f32, crumb: f32) []const Rim {
+        const f = &p.faces[i];
+        const full = f.within(half);
+        var bits = &p.bits[0];
+        var next = &p.bits[1];
+        var n: usize = 1;
+
+        bits[0] = full;
+
+        covers: for (all) |j| {
+            const g = &p.faces[j];
+
+            if (n == 0) break;
+
+            p.work += 1;
+
+            if (j == i) continue;
+            if (g.lo[0] >= f.hi[0] or g.hi[0] <= f.lo[0] or g.lo[1] >= f.hi[1] or g.hi[1] <= f.lo[1]) continue;
+
+            const edges = g.hides(f, full, crumb, p.cover, j < i) orelse continue;
+
+            var made: usize = 0;
+
+            p.work += n * 16;
+
+            for (bits[0..n]) |*bit| {
+                var rest = bit.*;
+
+                if (all.len > 128 and !bit.meets(g, edges)) {
+                    if (made == next.len) continue :covers;
+
+                    next[made] = bit.*;
+                    made += 1;
+
+                    continue;
                 }
 
-                count += 1;
+                for (edges.at[0..edges.n]) |edge| {
+                    const off = rest.side(edge[0], edge[1], false);
+
+                    if (off.area() > sliver) {
+                        if (made == next.len) continue :covers;
+
+                        next[made] = off;
+                        made += 1;
+                    }
+
+                    rest = rest.side(edge[0], edge[1], true);
+
+                    if (rest.n < 3) break;
+                }
             }
+
+            std.mem.swap(*[384]Rim, &bits, &next);
+            n = made;
+        }
+
+        return bits[0..n];
+    }
+
+    fn lay(p: *const Patch, all: []const u16, f: Flat, rim: Rim, out: [][4][3]f16, from: usize) ?usize {
+        var levels: [14]f32 = undefined;
+        var count = from;
+        var i: usize = 1;
+
+        const box = rim.bounds();
+        var near: [96]u16 = undefined;
+        var found: usize = 0;
+
+        for (all) |j| {
+            const g = &p.faces[j];
+
+            if (box[0][0] > g.hi[0] + 0.002 or box[1][0] < g.lo[0] - 0.002 or box[0][1] > g.hi[1] + 0.002 or box[1][1] < g.lo[1] - 0.002) continue;
+            if (found == near.len) break;
+
+            near[found] = j;
+            found += 1;
+        }
+
+        for (rim.at[0..rim.n], levels[0..rim.n]) |at, *level| level.* = p.hem(near[0..found], at, f.over(at));
+
+        while (i + 1 < rim.n) : (i += 2) {
+            if (count == out.len) return null;
+
+            for ([_]usize{ 0, i, i + 1, @min(i + 2, rim.n - 1) }, &out[count]) |k, *o| o.* = .{ @floatCast(rim.at[k][0]), @floatCast(rim.at[k][1]), @floatCast(levels[k]) };
+
+            count += 1;
         }
 
         return count;
     }
+
+    fn hem(p: *const Patch, all: []const u16, at: [2]f32, level: f32) f32 {
+        var top = level;
+
+        for (all) |j| {
+            const g = &p.faces[j];
+
+            if (at[0] < g.lo[0] - 0.002 or at[0] > g.hi[0] + 0.002 or at[1] < g.lo[1] - 0.002 or at[1] > g.hi[1] + 0.002) continue;
+            if (!g.holds(at)) continue;
+
+            const other = g.over(at);
+
+            if (other < level + seam) top = @max(top, other);
+        }
+
+        return top;
+    }
+
+    const seam: f32 = 0.08;
+    const sliver: f32 = 1e-4;
+
+    const Rim = struct {
+        at: [14][2]f32 = undefined,
+        n: usize = 0,
+
+        fn area(r: Rim) f32 {
+            return if (r.n < 3) 0 else spread(r.at[0..r.n]);
+        }
+
+        fn bounds(r: *const Rim) [2][2]f32 {
+            var lo = r.at[0];
+            var hi = r.at[0];
+
+            for (r.at[1..r.n]) |a| {
+                lo = .{ @min(lo[0], a[0]), @min(lo[1], a[1]) };
+                hi = .{ @max(hi[0], a[0]), @max(hi[1], a[1]) };
+            }
+
+            return .{ lo, hi };
+        }
+
+        fn meets(r: *const Rim, g: *const Flat, edges: Edges) bool {
+            const box = r.bounds();
+
+            if (box[0][0] >= g.hi[0] or box[1][0] <= g.lo[0] or box[0][1] >= g.hi[1] or box[1][1] <= g.lo[1]) return false;
+
+            var both = r.*;
+
+            for (edges.at[0..edges.n]) |edge| {
+                both = both.side(edge[0], edge[1], true);
+
+                if (both.n < 3) return false;
+            }
+
+            return both.area() > sliver;
+        }
+
+        fn mid(r: Rim) [2]f32 {
+            var sum: [2]f32 = .{ 0, 0 };
+
+            for (r.at[0..r.n]) |a| sum = .{ sum[0] + a[0], sum[1] + a[1] };
+
+            const share = 1 / @as(f32, @floatFromInt(r.n));
+
+            return .{ sum[0] * share, sum[1] * share };
+        }
+
+        fn side(r: Rim, from: [2]f32, to: [2]f32, inner: bool) Rim {
+            const way = [2]f32{ to[0] - from[0], to[1] - from[1] };
+            var out: Rim = .{};
+
+            for (r.at[0..r.n], 0..) |a, i| {
+                const b = r.at[(i + 1) % r.n];
+                const here = way[0] * (a[1] - from[1]) - way[1] * (a[0] - from[0]);
+                const next = way[0] * (b[1] - from[1]) - way[1] * (b[0] - from[0]);
+                const in = if (inner) here >= 0 else here <= 0;
+
+                if (in and out.n < out.at.len) {
+                    out.at[out.n] = a;
+                    out.n += 1;
+                }
+
+                if (here * next < 0 and out.n < out.at.len) {
+                    const k = here / (here - next);
+
+                    out.at[out.n] = .{ a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k };
+                    out.n += 1;
+                }
+            }
+
+            return out;
+        }
+    };
 
     fn outward(rim: []const [2]f32, half: f32) f32 {
         var nearest: f32 = 2;
@@ -989,33 +1302,6 @@ pub const Patch = struct {
         }
 
         return sum * 0.5;
-    }
-
-    fn trim(rim: *[8][2]f32, n: usize, axis: usize, sign: f32, half: f32) usize {
-        var kept: [8][2]f32 = undefined;
-        var count: usize = 0;
-
-        for (rim[0..n], 0..) |a, i| {
-            const b = rim[(i + 1) % n];
-            const in = half - a[axis] * sign;
-            const next = half - b[axis] * sign;
-
-            if (in >= 0) {
-                kept[count] = a;
-                count += 1;
-            }
-
-            if ((in >= 0) != (next >= 0)) {
-                const k = in / (in - next);
-
-                kept[count] = .{ a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k };
-                count += 1;
-            }
-        }
-
-        rim.* = kept;
-
-        return count;
     }
 };
 

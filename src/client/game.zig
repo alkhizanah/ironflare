@@ -314,18 +314,18 @@ pub const Mark = struct {
         return .{ flat.scale(@cos(turn)).add(rise.scale(@sin(turn))), rise.scale(@cos(turn)).sub(flat.scale(@sin(turn))) };
     }
 
-    fn settle(m: *Mark) void {
+    fn settle(m: *Mark, on: *surface.Patch) void {
         const n = m.across();
         const side = m.axes();
         const depth = m.reach();
 
-        patch.gather(m.pos, side, m.normal, m.size * 0.5, depth);
+        on.gather(m.pos, side, m.normal, m.size * 0.5, depth);
 
         for (m.spots[0 .. n * n], 0..) |*spot, i| {
             const a = (@as(f32, @floatFromInt(i % n)) / @as(f32, @floatFromInt(n - 1)) - 0.5) * m.size;
             const b = (@as(f32, @floatFromInt(i / n)) / @as(f32, @floatFromInt(n - 1)) - 0.5) * m.size;
             var share: f32 = 1;
-            var out = under(a, b, depth);
+            var out = under(on, a, b, depth);
 
             if (out == null) {
                 var step: f32 = 0.5;
@@ -333,7 +333,7 @@ pub const Mark = struct {
                 share = 0;
 
                 for (0..5) |_| {
-                    if (under(a * (share + step), b * (share + step), depth)) |rise| {
+                    if (under(on, a * (share + step), b * (share + step), depth)) |rise| {
                         share += step;
                         out = rise;
                     }
@@ -344,23 +344,39 @@ pub const Mark = struct {
 
             spot.* = .{ @floatCast(a * share), @floatCast(b * share), @floatCast(out orelse 0) };
         }
+    }
 
-        if (!m.big) return;
+    fn char(m: *Mark) bool {
+        if (cutting == null or cutting.? != m or m.pos.distance(cut_at) > 0.001 or m.size != cut_size) {
+            m.settle(&cutter);
+            cutter.begin(m.size * 0.5);
+            cutting = m;
+            cut_at = m.pos;
+            cut_size = m.size;
+
+            return false;
+        }
+
+        if (!cutter.split(4000)) return false;
+
+        cutting = null;
 
         const slot = &peels[(peeled + 1) % peels.len];
 
         slot.stamp = 0;
-        slot.count = patch.cut(m.size * 0.5, &slot.quads);
+        slot.count = cutter.finish(&slot.quads);
 
-        if (slot.count == 0) return;
+        if (slot.count == 0) return true;
 
         peeled += 1;
         slot.stamp = peeled;
         m.peel = peeled;
+
+        return true;
     }
 
-    fn under(a: f32, b: f32, depth: f32) ?f32 {
-        return patch.rise(a, b, depth) orelse if (surface.ready() or patch.count > 0) null else 0;
+    fn under(on: *const surface.Patch, a: f32, b: f32, depth: f32) ?f32 {
+        return on.rise(a, b, depth) orelse if (surface.ready() or on.count > 0) null else 0;
     }
 
     pub fn skin(m: *const Mark) ?[]const [4][3]f16 {
@@ -373,6 +389,10 @@ pub const Mark = struct {
 const Peel = struct { stamp: u32 = 0, count: usize = 0, quads: [288][4][3]f16 = undefined };
 
 var patch: surface.Patch = .{};
+var cutter: surface.Patch = .{};
+var cutting: ?*Mark = null;
+var cut_at: Vec3 = .{};
+var cut_size: f32 = 0;
 var peels: [16]Peel = @splat(.{});
 var peeled: u32 = 0;
 
@@ -2953,9 +2973,47 @@ pub const Game = struct {
 
         var made = mark;
 
-        if (made.big) made.raw = true else made.settle();
+        if (made.big and g.merged(mark)) return;
+
+        if (made.big) made.raw = true else made.settle(&patch);
 
         g.marks.spawn(made);
+    }
+
+    fn merged(g: *Game, mark: Mark) bool {
+        var oldest: ?*Mark = null;
+        var near: usize = 0;
+
+        for (&g.marks.items) |*m| {
+            if (!m.active or !m.big or m.normal.dot(mark.normal) < 0.9) continue;
+
+            const off = mark.pos.sub(m.pos);
+            const size = @min(m.size, mark.size);
+
+            if (@abs(off.dot(m.normal)) > 0.4 or off.length() > size * 0.6) continue;
+
+            if (off.length() < size * 0.3) {
+                if (m.size < mark.size * 0.9) {
+                    m.active = false;
+
+                    continue;
+                }
+
+                m.life = mark.life;
+                m.total = mark.total;
+                m.gun = mark.gun;
+
+                return true;
+            }
+
+            near += 1;
+
+            if (oldest == null or m.life < oldest.?.life) oldest = m;
+        }
+
+        if (near > 2) oldest.?.active = false;
+
+        return false;
     }
 
     pub fn ageMarks(g: *Game, dt: f32) void {
@@ -2966,8 +3024,8 @@ pub const Game = struct {
         for (&g.marks.items) |*m| {
             if (!m.active or !m.raw or !free) continue;
 
-            m.settle();
-            m.raw = false;
+            if (m.char()) m.raw = false;
+
             free = false;
         }
     }
