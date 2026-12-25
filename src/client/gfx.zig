@@ -624,6 +624,16 @@ const terrain_slot: c_int = 1;
 const probe_slot: c_int = 15;
 const emission_slot: c_int = 8;
 const static_res: c_int = 2048;
+const static_side_glsl = if (assets.mobile) std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) else "#define staticSize vec2(textureSize(shadowMap, 0))\n";
+
+fn staticSide() c_int {
+    if (assets.mobile) return static_res;
+
+    return switch (shared.terrain.current) {
+        .japan => static_res * 2,
+        else => static_res,
+    };
+}
 
 extern fn glInvalidateFramebuffer(target: c_uint, count: c_int, attachments: [*]const c_uint) callconv(.c) void;
 extern fn glClear(mask: c_uint) callconv(.c) void;
@@ -788,7 +798,7 @@ const tent_shadow =
     \\
 ;
 
-const held_sun_vs = "#ifdef HELD_SUN\n" ++ std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) ++ tent_shadow ++
+const held_sun_vs = "#ifdef HELD_SUN\n" ++ static_side_glsl ++ tent_shadow ++
     \\float sunOnHeld(highp vec3 sp) {
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
     \\    if (staticShadow < 0.5 || min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
@@ -1163,6 +1173,20 @@ const lit_inst_vs_tail =
     \\        else if (!shop && propData.y == 0.0) propData.y = -sky;
     \\#endif
     \\    }
+    \\#if !defined(WALL_VERTEX) && !defined(GL_ES)
+    \\    if (instanceTransform[2].w <= -1.0 && instanceTransform[2].w > -1.9) {
+    \\        uint paint = uint(instanceTransform[1].w);
+    \\        bool panel = glassLayer == 45;
+    \\        if ((((paint >> 22u) & 1u) != 0u && (panel || glassLayer == 4 || glassLayer == 39 || glassLayer == 60)) || (((paint >> 23u) & 1u) != 0u && panel)) tint.rgb *= vec3(0.67, 0.675, 0.585);
+    \\        if (panel && ((paint >> 21u) & 1u) != 0u) tint.a = 4.0 / 64.0;
+    \\        if (glassLayer == 41 && ((paint >> 21u) & 1u) != 0u) propData.y = -10.0;
+    \\    }
+    \\    if (glassLayer == 37 && instanceTransform[2].w <= -1.0 && instanceTransform[2].w > -1.9 && ((uint(instanceTransform[1].w) >> 21u) & 1u) != 0u) propData.y = -9.0;
+    \\    if (glassLayer == 44 && instanceTransform[2].w < -1.0 && instanceTransform[2].w > -1.9 && ((uint(instanceTransform[1].w) >> 21u) & 1u) != 0u) {
+    \\        tint.a = 46.0 / 64.0;
+    \\        if (int(-16.0 * instanceTransform[2].w - 16.5) == 7) wp = instanceTransform[3].xyz;
+    \\    }
+    \\#endif
     \\#ifdef LEAN_LEAF
     \\    leanLeaf();
     \\#endif
@@ -1754,7 +1778,7 @@ const light_functions =
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 0.58, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
     \\
-++ std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) ++
+++ static_side_glsl ++
     \\#if defined(GL_ES) && defined(GROUND_RECEIVER)
     \\#ifndef SINGLE_DYNAMIC_TAP
     \\#define SINGLE_DYNAMIC_TAP
@@ -2733,6 +2757,18 @@ const lit_fs_tint =
 ;
 
 const lit_fs_start =
+    \\#if defined(SURFACE_CLASS) && !defined(NO_GLASS_SKY) && !defined(GL_ES)
+    \\float paneCell(vec2 p) {
+    \\    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    \\    q += dot(q, q.yzx + 33.33);
+    \\    return fract((q.x + q.y) * q.z);
+    \\}
+    \\float paneBlur(vec2 p) {
+    \\    vec2 c = floor(p), f = p - c;
+    \\    f = f * f * (3.0 - 2.0 * f);
+    \\    return mix(mix(paneCell(c), paneCell(c + vec2(1.0, 0.0)), f.x), mix(paneCell(c + vec2(0.0, 1.0)), paneCell(c + vec2(1.0, 1.0)), f.x), f.y);
+    \\}
+    \\#endif
     \\void main() {
     \\#ifdef FXSW
     \\    vec4 texel = (fxBits & 8) != 0 ? vec4(0.6) : texture(texture0, uv);
@@ -2880,7 +2916,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\#endif
     \\#if defined(SURFACE_CLASS) && !defined(WALL_VERTEX) && !defined(GL_ES)
-    \\    if (propData.y < -4.0) interior = base * vec3(0.30, 0.21, 0.13) * ((-propData.y - 4.0) * 0.25 * lampGrid.w);
+    \\    if (propData.y < -8.5) interior = vec3(0.0);
+    \\    else if (propData.y < -4.0) {
+    \\        base = mix(base, vec3(0.80, 0.42, 0.41) * (0.6 + 0.6 * base.r), 0.6 * smoothstep(0.12, 0.35, base.r - max(base.g, base.b)));
+    \\        interior = base * vec3(0.30, 0.21, 0.13) * ((-propData.y - 4.0) * 0.25 * lampGrid.w);
+    \\    }
     \\    else if (propData.y < -1.5) interior = base * max(0.9 * lampGrid.w, 0.35);
     \\#endif
     \\#ifdef FLAT_STRUCTURE
@@ -3276,6 +3316,11 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    vec3 reflected = envSpec + sunL * (ndl * vis * (3.14159 / 8.0) * lobe * terrainEven.w);
     \\#elif defined(TERRAIN_BAKE)
     \\    vec3 reflected = envSpec;
+    \\#if defined(LIT_TERRAIN) && !defined(NO_PAVEMENT)
+    \\    float lawn = 0.65 * step(2.5, terrainPave.y) * smoothstep(0.7, 0.9, 1.0 - kd.b / max(kd.g, 1e-4)) * smoothstep(0.0, 0.12, 1.04 - kd.r / max(kd.g, 1e-4));
+    \\    diffuse = mix(diffuse, amb * kd + kd * min(sunL * key, vec3(8.0)), lawn);
+    \\    reflected *= 1.0 - lawn;
+    \\#endif
     \\#else
     \\#ifndef MOBILE_ENV
     \\    envSpec = mix(envSpec, min(envSpec, diffuse * 0.6), matteAsphalt * (1.0 - terrainEven.w));
@@ -3293,6 +3338,56 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#if !defined(NO_GLASS_SKY) && !defined(GL_ES)
     \\    float pane = propData.y < -4.0 ? 0.0 : propData.y < -1.5 ? -propData.y - 2.0 : max(-propData.y, 0.0);
     \\    lin = mix(lin, irrN * vec3(0.75, 0.95, 1.3) * max(lightLook.z, 0.0), pane * min(ao * ao, 1.0));
+    \\    if (propData.y < -9.5) {
+    \\        vec2 m = uv * uvScale - vec2(0.0, 2.0);
+    \\        bool roof = m.y > 10.0;
+    \\        vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), n) + vec3(1e-5, 0.0, 0.0));
+    \\        float turn = dot(dFdx(worldPos), along) * dFdx(m.x) + dot(dFdy(worldPos), along) * dFdy(m.x);
+    \\        vec2 lean = vec2(turn < 0.0 ? dot(v, along) : -dot(v, along), -v.y) / max(nv, 0.25);
+    \\        float ridge = m.x * 114.24;
+    \\        float crisp = 1.0 - smoothstep(0.9, 2.6, fwidth(ridge));
+    \\        float rib = sin(ridge) * crisp;
+    \\        float haze = paneBlur(vec2(m.x * 0.9 + 3.0, m.y * 0.55)) * 0.6 + paneBlur(vec2(m.x * 9.0, m.y * 0.5 + 7.0)) * 0.4;
+    \\        float glint = smoothstep(0.52, 0.86, haze + 0.05 * rib);
+    \\        vec3 light = irrN * max(lightLook.z, 0.0) + sunL * (0.24 + 0.55 * vis * max(ndl0, 0.0));
+    \\        vec3 scene;
+    \\        if (roof) {
+    \\            float low = smoothstep(12.0, 13.4, m.y + 0.4 * haze);
+    \\            scene = mix(vec3(0.19, 0.245, 0.31), vec3(0.215, 0.245, 0.18), 0.75 * low);
+    \\        } else {
+    \\            vec2 near = m + clamp(lean, -2.5, 2.5) * 0.35 + vec2(0.035 * cos(ridge) * crisp, 0.0);
+    \\            vec2 deep = m + clamp(lean, -2.5, 2.5) * 0.95 + vec2(0.05 * cos(ridge) * crisp, 0.0);
+    \\            float back = smoothstep(0.35, -0.35, deep.y - 1.15 - 0.9 * paneBlur(vec2(deep.x * 1.9 + 11.0, 4.0)));
+    \\            float crown = 0.98 + 0.75 * paneBlur(vec2(near.x * 2.6, 2.0));
+    \\            float leaf = smoothstep(0.24, -0.20, near.y - crown + 0.45 * (paneBlur(near * 8.0) - 0.5)) * smoothstep(0.76, 0.86, near.y);
+    \\            float under = smoothstep(0.14, -0.14, near.y - 0.36 - 0.3 * paneBlur(vec2(near.x * 3.1 + 5.0, 9.0)));
+    \\            float dab = 0.6 * paneBlur(near * 11.0 + 3.0) + 0.4 * paneBlur(near * 4.0 + 9.0);
+    \\            scene = mix(vec3(0.215, 0.24, 0.175), vec3(0.10, 0.13, 0.055), 0.8 * back);
+    \\            scene = mix(scene, vec3(0.24, 0.17, 0.10), smoothstep(0.055, 0.02, abs(near.y - 0.80)));
+    \\            scene = mix(scene, mix(vec3(0.052, 0.078, 0.028), vec3(0.215, 0.245, 0.042), smoothstep(0.32, 0.85, dab)), 0.80 * max(leaf, 0.75 * under));
+    \\        }
+    \\        float edge = 1.0 - nv;
+    \\        scene = mix(scene, vec3(0.52, 0.55, 0.55), (roof ? 0.10 : 0.08) + (roof ? 0.62 : 0.34) * glint + 0.35 * edge * edge * edge);
+    \\        lin = scene * light * (1.0 + 0.13 * rib) * mix(0.6, 1.0, min(ao, 1.0)) + sunSpec * 0.35;
+    \\    } else if (propData.y < -8.5) {
+    \\        float view = texture(matLib, vec3(uv * uvScale, 50.0)).r;
+    \\        vec3 ray = reflect(-v, n);
+    \\        ray = normalize(vec3(ray.x, 0.16 + 0.6 * abs(ray.y), ray.z));
+    \\        vec3 sky = toLinear(textureLod(envMap, vec2((atan(ray.z, ray.x) - envYaw) * 0.159155 + 0.5, acos(ray.y) * 0.572916), 2.0).rgb) * pbrLook.w;
+    \\        sky *= skyResponse.rgb * skyResponse.rgb;
+    \\        if (reflectedAir.w > 0.5) {
+    \\            vec3 air = irradiance(vec3(ray.x * 0.8, 0.35, ray.z * 0.8));
+    \\            sky = toLinear(mix(fogColor, reflectedAir.rgb, smoothstep(0.0, 0.6, ray.y)));
+    \\            sky = mix(sky, air * (dot(sky, vec3(0.2126, 0.7152, 0.0722)) / max(dot(air, vec3(0.2126, 0.7152, 0.0722)), 1e-4)), 0.5);
+    \\        }
+    \\        sky *= reflectedAir.w > 0.5 ? 1.7 : max(lightLook.z, 0.0);
+    \\        float bright = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+    \\        float puff = smoothstep(0.42, 0.74, view);
+    \\        float trees = 1.0 - smoothstep(0.17, 0.25, view);
+    \\        vec3 scene = mix(sky * (reflectedAir.w > 0.5 ? vec3(0.80, 0.94, 1.08) : vec3(0.66, 0.60, 0.88)), mix(sky, vec3(bright), reflectedAir.w > 0.5 ? 0.0 : 0.6) * 1.6, 0.6 * puff);
+    \\        scene = mix(scene, mix(sky, vec3(bright), 0.7) * vec3(0.17, 0.22, 0.13), 0.85 * trees);
+    \\        lin = scene * (0.62 + 0.38 * pow(1.0 - nv, 3.0)) * mix(0.55, 1.0, min(ao, 1.0)) + sunSpec;
+    \\    }
     \\#endif
     \\#else
     \\    lin *= 1.0 - 0.22 * damp;
@@ -8483,10 +8578,21 @@ pub const Renderer = struct {
         r.car_on = true;
     }
 
+    pub fn sizeStatic(r: *Renderer) void {
+        const side = staticSide();
+
+        if (r.static_size == side) return;
+        if (r.static_fbo != 0) freeTarget(.{ r.static_fbo, r.static_depth });
+
+        r.static_fbo = 0;
+        r.static_depth = 0;
+        r.static_size = side;
+    }
+
     fn staticTarget(r: *Renderer) void {
         if (r.static_fbo != 0) return;
 
-        const t = depthTarget(static_res);
+        const t = depthTarget(staticSide());
 
         r.static_fbo = t[0];
         r.static_depth = t[1];
@@ -8537,7 +8643,7 @@ pub const Renderer = struct {
     }
 
     pub fn beginFine(r: *Renderer, focus: Vec3, span: f32) void {
-        if (span > 400) return r.beginStatic(focus, span);
+        if (span > 400 or r.static_size > static_res) return r.beginStatic(focus, span);
 
         r.fine = depthTarget(static_res * 2);
         glBindTexture(gl_texture_2d, r.fine[1]);

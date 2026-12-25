@@ -182,6 +182,7 @@ var haunted: [kind_count]u32 = @splat(0);
 
 var shown: []Shown = &.{};
 var shown_frame: u32 = 1;
+pub var capturing = false;
 pub var hysteresis: f32 = 0.12;
 pub var coarse: f32 = 1;
 pub var coarse_from: f32 = 10;
@@ -826,7 +827,7 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
         if (finish) |palette| {
             // The lit instance shader uses the unused last row of the affine basis.
             if (slot.count > 1) f[3] = if (palette.plaster) buildingfinish.plaster(m.m12, m.m14) else buildingfinish.pigment(m.m12, m.m14);
-            f[7] = @floatFromInt(palette.surfaces);
+            f[7] = @floatFromInt(palette.surfaces | if (assets.mobile) 0 else buildingfinish.sage(palette.sage, m.m12, m.m14));
             f[11] = if (palette.pane) |cell| -3 - @as(f32, @floatFromInt(cell)) else palette.rows;
             // Adjacent 4.4 m terraces alternate full bloom and leafy growth.
             // Keep the same carrier, baked wall contact and shadow geometry.
@@ -1126,6 +1127,8 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
     const plain = name[0 .. name.len - 4];
 
     if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return plain;
+
+    if (shared.terrain.current == .japan and @import("strain.zig").weak) return plain;
 
     var path_buf: [512]u8 = undefined;
 
@@ -2512,7 +2515,7 @@ pub const Props = struct {
         for (&batches) |*group| group.n = 0;
         if (stage.len == 0 or picks.index.len < stage.len or occluders.index.len < stage.len or shown.len < stage.len) return;
 
-        shown_frame +%= 1;
+        shown_frame +%= if (capturing) 16 else 1;
 
         const clock: f64 = gfx.clock orelse rl.GetTime();
 

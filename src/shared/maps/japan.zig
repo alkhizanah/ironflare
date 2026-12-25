@@ -169,7 +169,7 @@ fn plotAt(v: f32) usize {
 fn remember(e: K, x: f32, z: f32, s: f32) void {
     if (canopy_n == canopies.len or (e != .cherry and e != .maple and e != .tree)) return;
 
-    canopies[canopy_n] = .{ .x = x, .z = z, .s = s, .petals = if (e == .cherry) .{ 232, 184, 194 } else if (e == .maple) .{ 204, 142, 164 } else null };
+    canopies[canopy_n] = .{ .x = x, .z = z, .s = s, .petals = if (e == .cherry) .{ 232, 184, 194 } else null };
 
     const reach = 13 * s;
     const px = x - sun_flat[0] * 6 * s;
@@ -347,7 +347,7 @@ fn surface(x: f32, z: f32) api.Rgb {
 
     if (e > edge) {
         const dry = t.smooth(0.45, 0.7, t.fbm(x * 0.025 + 13, z * 0.025 - 8));
-        const meadow = mix(hour(.{ 44, 61, 24 }, .{ 92, 114, 76 }), hour(.{ 60, 70, 29 }, .{ 116, 128, 90 }), n);
+        const meadow = mix(hour(.{ 40, 55, 11 }, .{ 92, 114, 76 }), hour(.{ 54, 63, 14 }, .{ 116, 128, 90 }), n);
 
         const field = mix(meadow, hour(.{ 78, 78, 40 }, .{ 138, 134, 98 }), dry * @as(f32, if (noon) 0.3 else 0.7));
 
@@ -479,7 +479,7 @@ fn pathDist(x: f32, z: f32) f32 {
 fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const stripe = @mod(@floor(z / 4), 2);
     const n = t.fbm(x * 0.6 + 3, z * 0.6 - 7);
-    const lawn = mix(hour(.{ 41, 61, 14 }, .{ 77, 106, 80 }), hour(.{ 69, 79, 21 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
+    const lawn = mix(hour(.{ 37, 54, 5 }, .{ 77, 106, 80 }), hour(.{ 62, 70, 9 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
     const gravel = mix(hour(.{ 146, 136, 122 }, .{ 185, 167, 139 }), hour(.{ 118, 110, 99 }, .{ 146, 133, 114 }), n);
     const shore = mix(hour(.{ 100, 106, 68 }, .{ 131, 133, 103 }), hour(.{ 74, 86, 56 }, .{ 91, 101, 87 }), t.fbm(x * 0.9 - 4, z * 0.9 + 2));
     const from_path = pathDist(x, z);
@@ -489,7 +489,7 @@ fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const on_shore = t.smooth(-1.2, -0.8, depth + (n - 0.5) * 0.4);
     const silt = mix(.{ 88, 100, 54 }, .{ 58, 72, 40 }, n);
     const bank = mix(shore, silt, t.smooth(-0.26, 0.58, depth + (n - 0.5) * 0.5));
-    const turf = mix(lawn, hour(.{ 27, 39, 11 }, .{ 58, 78, 52 }), cut * 0.75);
+    const turf = mix(lawn, hour(.{ 24, 35, 4 }, .{ 58, 78, 52 }), cut * 0.75);
     const c = mix(mix(turf, gravel, on_path), bank, on_shore);
 
     return api.shade(c, l);
@@ -533,13 +533,13 @@ fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
     const track = @abs(@abs(lane - lane_width * 0.5 + drift) - 0.83);
     const wheel = 1 - t.smooth(0.09, 0.64, track);
     const joint = 1 - t.smooth(0.035, 0.18, @min(lane, lane_width - lane));
-    const tar = mix(hour(.{ 48, 46, 47 }, .{ 50, 51, 47 }), hour(.{ 57, 55, 55 }, .{ 62, 63, 55 }), n);
-    const rolled = mix(tar, hour(.{ 39, 38, 39 }, .{ 42, 43, 40 }), wheel * (0.8 - 0.35 * n));
+    const tar = mix(hour(.{ 66, 62, 61 }, .{ 50, 51, 47 }), hour(.{ 76, 72, 70 }, .{ 62, 63, 55 }), n);
+    const rolled = mix(tar, hour(.{ 56, 53, 52 }, .{ 42, 43, 40 }), wheel * (0.8 - 0.35 * n));
     const inset = curb - cross;
     const chipped = t.fbm(along * 0.9 + 3, cross * 0.4 - 7);
     const worn = 1 - t.smooth(0.18, 0.34 + 0.5 * chipped, inset);
     const gutter = 1 - t.smooth(0.06, 0.2, inset);
-    const kerbed = mix(mix(rolled, hour(.{ 60, 58, 56 }, .{ 68, 67, 59 }), worn * 0.62), hour(.{ 33, 32, 33 }, .{ 37, 37, 35 }), gutter * 0.7);
+    const kerbed = mix(mix(rolled, hour(.{ 78, 74, 70 }, .{ 68, 67, 59 }), worn * 0.62), hour(.{ 46, 44, 43 }, .{ 37, 37, 35 }), gutter * 0.7);
 
     return api.shade(kerbed, l * (1 - joint * 0.16));
 }
@@ -547,7 +547,7 @@ fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
     const g = t.smooth(0.3, 0.46, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
     const dirt = mix(hour(.{ 97, 93, 87 }, .{ 150, 138, 118 }), hour(.{ 84, 81, 75 }, .{ 128, 118, 100 }), n);
-    const lawn = mix(hour(.{ 44, 63, 14 }, .{ 98, 118, 78 }), hour(.{ 68, 78, 21 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
+    const lawn = mix(hour(.{ 39, 55, 5 }, .{ 98, 118, 78 }), hour(.{ 61, 69, 9 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
 
     return api.shade(mix(dirt, lawn, g * 0.96), l);
 }
@@ -619,9 +619,41 @@ fn thin(x: f32, z: f32) bool {
     return hash(x * 3.7 + 11, z * 2.3 - 5) < 0.4;
 }
 
+const red_maples = [_][2]f32{
+    .{ 40.8, -80.7 },
+    .{ -10.3, -35.9 },
+    .{ -50.9, -32.4 },
+    .{ -27.2, -51.0 },
+    .{ 17.1, -64.2 },
+    .{ 48.8, -32.2 },
+    .{ 30.5, 16.1 },
+    .{ 66.2, -65.2 },
+    .{ 16.5, -30.3 },
+    .{ 81.5, -6.7 },
+    .{ -82.0, -4.7 },
+    .{ -64.3, 21.8 },
+    .{ -12.9, 22.3 },
+    .{ 4.2, 79.6 },
+};
+
+fn species(e: K, x: f32, z: f32, s: f32) K {
+    if (e != .maple and e != .cherry and e != .tree) return e;
+
+    for (red_maples) |p| {
+        if (@abs(x - p[0]) < 0.6 and @abs(z - p[1]) < 0.6) return .maple;
+    }
+
+    if (@abs(x - 40.8) < 3 and @abs(z + 81) < 5) return .tree;
+    if (e != .maple) return e;
+
+    return if (s > 1.1 and @max(@abs(x), @abs(z)) < t.play) .cherry else .tree;
+}
+
 fn grow(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
-    remember(e, x, z, s);
-    b.put(kit.of(e), x, z, yaw, s);
+    const kind = species(e, x, z, s);
+
+    remember(kind, x, z, s);
+    b.put(kit.of(kind), x, z, yaw, s);
 }
 
 fn clump(b: *Builder, e: K, x: f32, z: f32, n: usize, spread: f32, lo: f32, hi: f32) void {
@@ -1535,7 +1567,7 @@ fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, theme: Theme) void 
     const g = quads[grove];
     const gx = (g.x0 + g.x1) / 2;
     const gz = (g.z0 + g.z1) / 2;
-    const species: K = switch (theme.tree) {
+    const wanted: K = switch (theme.tree) {
         .blossom => .cherry,
         .maple => .maple,
         .green => .tree,
@@ -1548,8 +1580,8 @@ fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, theme: Theme) void 
 
         if (wd.covered(b, px, pz, 1.8)) continue;
 
-        grow(b, species, px, pz, b.rng.range(0, 6), if (theme.tree == .green) 1.15 else 1.4);
-        grow(b, species, px + 2.7, pz + 1.9, b.rng.range(0, 6), 0.8);
+        grow(b, wanted, px, pz, b.rng.range(0, 6), if (theme.tree == .green) 1.15 else 1.4);
+        grow(b, wanted, px + 2.7, pz + 1.9, b.rng.range(0, 6), 0.8);
         grow(b, .bush, px - 1.5, pz + 1.2, b.rng.range(0, 6), 1.5);
         put(b, .rock, px - 1.1, pz - 1.4, b.rng.range(0, 6));
 
@@ -1990,10 +2022,10 @@ fn perimeter(b: *Builder) void {
             if (!wooded(x, z)) continue;
 
             const r = b.rng.next();
-            const species: K = if (r < 0.55) .cherry else if (r < 0.75) .maple else .tree;
+            const wanted: K = if (r < 0.55) .cherry else if (r < 0.75) .maple else .tree;
             const n: usize = 2 + @as(usize, @intFromFloat(b.rng.range(0, 3.6)));
 
-            clump(b, species, x, z, n, 4.4, 0.7, b.rng.range(1.15, 1.65));
+            clump(b, wanted, x, z, n, 4.4, 0.7, b.rng.range(1.15, 1.65));
 
             const inner = near_ring + b.rng.range(0.5, 3);
             const bx = if (side < 2) a + 5 else sign * inner;

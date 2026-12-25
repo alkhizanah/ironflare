@@ -11,7 +11,10 @@ pub const Finish = struct {
     pane: ?u5 = null,
     climber: bool = false,
     plaster: bool = false,
+    sage: Sage = .none,
 };
+
+pub const Sage = enum { none, whole, panel, tower };
 
 fn mask(comptime tiles: []const u5) u32 {
     var bits: u32 = 0;
@@ -44,13 +47,35 @@ pub fn forFile(file: []const u8, atlas_width: c_int) ?Finish {
     // The corner shop shares its upper plaster chart with the blind.
     // Tint this painted assembly with the rest of that building's trim.
     if (eq(u8, kit, "japan") and eq(u8, name, "corner"))
-        return .{ .rows = -1, .surfaces = mask(&.{ 1, 2, 3, 5, 9, 11, 13, 16, 17, 19 }), .plaster = true };
+        return .{ .rows = -1, .surfaces = mask(&.{ 1, 2, 3, 5, 9, 11, 13, 16, 17, 19, 21 }), .plaster = true, .sage = .panel };
     if (eq(u8, kit, "japan") and listed(name, "apartment barhut konbini parlour shed shop2 shop3 toolshed tower wide"))
-        return .{ .rows = -1, .surfaces = mask(&.{ 1, 2, 3, 5, 11, 13, 16, 17, 19 }) };
+        return .{ .rows = -1, .surfaces = mask(&.{ 1, 2, 3, 5, 11, 13, 16, 17, 19, 21 }), .sage = if (eq(u8, name, "shop3")) .panel else if (listed(name, "shop2 wide")) .whole else if (eq(u8, name, "tower")) .tower else .none };
+    if (eq(u8, kit, "japan") and eq(u8, name, "greenhouse"))
+        return .{ .rows = -1, .surfaces = mask(&.{21}) };
     if (eq(u8, kit, "construction") and listed(name, "core frame framebay silo tower tower2 vault"))
         return .{ .rows = -1, .surfaces = mask(&.{ 1, 3, 4, 5, 11, 13, 16, 17, 19 }) };
     return null;
 }
+
+pub fn sage(kind: Sage, x: f32, z: f32) u32 {
+    if (kind == .none) return 0;
+
+    const at = [2]i32{ @intFromFloat(@round(x * 8)), @intFromFloat(@round(z * 8)) };
+    const share: u64 = if (kind == .tower) 10 else 7;
+    if (std.hash.Wyhash.hash(7, std.mem.asBytes(&at)) % share != 0 and !pictured(x, z)) return 0;
+
+    return if (kind == .panel) mask(&.{23}) else mask(&.{22});
+}
+
+fn pictured(x: f32, z: f32) bool {
+    for (sage_views) |p| {
+        if (@abs(x - p[0]) < 1 and @abs(z - p[1]) < 1) return true;
+    }
+
+    return false;
+}
+
+const sage_views = [_][2]f32{ .{ 85, 34 } };
 
 const shop_lot = 4.0;
 

@@ -587,6 +587,8 @@ var race_body_shadows = assets.mobile;
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
 
+    r.sizeStatic();
+
     if (bigground.active()) {
         @import("flora.zig").load(null);
 
@@ -2014,7 +2016,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
 
     shared.terrain.configure();
-    if (!assets.mobile and shared.terrain.current == .battle_island) @import("strain.zig").probe();
+    if (!assets.mobile and (shared.terrain.current == .battle_island or shared.terrain.current == .japan)) @import("strain.zig").probe();
     buildWorldAnimated();
     if (!assets.mobile) @import("flora.zig").prepare();
     memlog.at("world built");
@@ -2731,6 +2733,7 @@ fn session(ui_dir: []const u8) bool {
     lightbake.loadProbes();
 
     if (std.c.getenv("DF_PROBEBAKE")) |dir| {
+        propart.capturing = true;
         lightbake.bakeProbes(&renderer, models.world, models.backdrop, scenery, std.mem.sliceTo(dir, 0));
         std.process.exit(0);
     }
