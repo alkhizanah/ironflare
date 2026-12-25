@@ -1416,7 +1416,7 @@ characters/vmhands.parts
 pvs/forest.bin
 textures/terrain/forest_rock_a.etc
 textures/terrain/forest_rock_n.etc
-textures/terrain/forest_turf_a.etc
+textures/terrain/forest_lawn_a.etc
 textures/terrain/forest_grass_n.etc
 textures/terrain/dry_ground_a.etc
 textures/terrain/dry_ground_n.etc

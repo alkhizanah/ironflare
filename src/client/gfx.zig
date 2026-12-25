@@ -254,10 +254,10 @@ fn middayLight(r: *const Renderer) Daylight {
     if (shared.maps.battle.current()) |b| return .{ .sun = b.look.noon.sun, .sky = b.look.noon.sky, .ground = b.look.noon.ground, .grey = b.look.noon.grey };
 
     return switch (shared.terrain.current) {
-        .forest => .{ .sun = 3.4, .sky = 1.35, .ground = 1.6, .lobe = 2.0 },
+        .forest => .{ .sun = 3.4, .sky = 1.65, .ground = 1.85, .lobe = 2.0 },
         .alpine => .{ .sun = 0.88, .sky = 1.55, .ground = 2.8, .lobe = -2, .sheen = 0.2, .shade = .{ 0.97, 1.0, 1.05 } },
         .japan => .{ .sun = 2.35, .sky = 2.73, .ground = 1.2, .lobe = 0.8, .sheen = 0.2 },
-        .desert => .{ .sun = 0.88, .sky = 1.75, .ground = 1.8, .lobe = -0.4, .sheen = 0.3 },
+        .desert => .{ .sun = 0.98, .sky = 1.5, .ground = 1.6, .lobe = -0.4, .sheen = 0.3 },
         .desert_race => .{ .sun = 1.42, .sky = 0.57, .ground = 4.4, .lobe = 1.6, .sheen = 0.3 },
         .forest_race => .{ .sun = 1.78, .sky = 2.2, .ground = 1.4, .lobe = 1.2 },
         .construction => .{ .sun = 1.75, .sky = 0.88, .ground = 1.7, .lobe = 0.4 },

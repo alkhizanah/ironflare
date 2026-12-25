@@ -2073,11 +2073,11 @@ fn session(ui_dir: []const u8) bool {
         .moonlight => 80,
     };
     shared.maps.desert.mesa_shade = switch (selected) {
-        .midday => .{ 224, 182, 138 },
-        .golden_hour, .dawn => .{ 208, 197, 187 },
-        .overcast => .{ 212, 204, 193 },
-        .rainy => .{ 204, 195, 183 },
-        .galaxy, .aurora, .moonlight => .{ 194, 189, 179 },
+        .midday => .{ 255, 196, 142 },
+        .golden_hour, .dawn => .{ 250, 230, 214 },
+        .overcast => .{ 252, 238, 221 },
+        .rainy => .{ 244, 228, 210 },
+        .galaxy, .aurora, .moonlight => .{ 232, 221, 205 },
     };
     shared.maps.forest.hour = switch (selected) {
         .midday => .day,

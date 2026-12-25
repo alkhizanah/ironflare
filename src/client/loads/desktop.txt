@@ -896,7 +896,7 @@ ui/faces.png
 pvs/desert.bin
 textures/frontier_ground.png
 textures/terrain/frontier_cliff_a.jpg
-textures/terrain/forest_rock_n.jpg
+textures/terrain/frontier_cliff_n.jpg
 textures/terrain/frontier_town_a.jpg
 textures/terrain/frontier_town_n.jpg
 sky/tropic_cumulus.jpg
@@ -1516,7 +1516,7 @@ cars/venomf5/body.k8.png
 pvs/forest.bin
 textures/terrain/forest_rock_a.jpg
 textures/terrain/forest_rock_n.jpg
-textures/terrain/forest_turf_a.jpg
+textures/terrain/forest_lawn_a.jpg
 textures/terrain/forest_grass_n.jpg
 textures/terrain/dry_ground_a.jpg
 textures/terrain/dry_ground_n.jpg

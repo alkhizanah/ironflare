@@ -2819,15 +2819,15 @@ fn weatheredRoofs(model: rl.Model) void {
     }
 }
 
-fn noonTimber(model: rl.Model) void {
+fn noonTimber(model: rl.Model, crossing: bool) void {
     const Wash = struct { box: [4]f32, scale: [3]f32 };
     const washes = [_]Wash{
         .{ .box = .{ 0.5, 0, 1, 0.3125 }, .scale = .{ 0.42, 0.5, 0.66 } },
-        .{ .box = .{ 0, 0, 0.25, 0.25 }, .scale = .{ 0.82, 0.78, 0.58 } },
+        .{ .box = .{ 0, 0, 0.25, 0.25 }, .scale = .{ 0.84, 0.75, 0.46 } },
         .{ .box = .{ 0.5, 0.3125, 1, 0.5 }, .scale = .{ 1, 0.8, 0.9 } },
-        .{ .box = .{ 0, 0.25, 0.25, 0.375 }, .scale = .{ 0.6, 0.65, 0.6 } },
-        .{ .box = .{ 0.75, 0.8125, 1, 1 }, .scale = .{ 0.74, 0.72, 0.56 } },
-        .{ .box = .{ 0.25, 0, 0.5, 0.25 }, .scale = .{ 1.25, 1.02, 0.76 } },
+        .{ .box = .{ 0, 0.25, 0.25, 0.375 }, .scale = .{ 0.58, 0.58, 0.38 } },
+        .{ .box = .{ 0.75, 0.8125, 1, 1 }, .scale = .{ 0.76, 0.62, 0.36 } },
+        .{ .box = .{ 0.25, 0, 0.5, 0.25 }, .scale = if (crossing) .{ 1.25, 1.0, 0.7 } else .{ 1.6, 0.86, 0.24 } },
     };
 
     for (model.meshes[0..@intCast(model.meshCount)]) |part| {
@@ -2870,7 +2870,7 @@ fn paleBark(model: rl.Model) void {
 fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     const forest_noon = shared.terrain.current == .forest and shared.maps.forest.hour == .day;
     if (shared.terrain.current == .forest_race and std.mem.startsWith(u8, info.file, "forest/") and info.group != .tree) weatheredRoofs(model);
-    if (forest_noon and !leafy and kitAtlas(info) == .forest_camp) noonTimber(model);
+    if (forest_noon and !leafy and kitAtlas(info) == .forest_camp) noonTimber(model, std.mem.startsWith(u8, info.file, "forest/bridge") or std.mem.startsWith(u8, info.file, "forest/dock"));
     if (forest_noon and std.mem.startsWith(u8, info.file, "forest/birch") and model.materialCount > 1) paleBark(model);
     if (!leafy and kitAtlas(info) != null) @import("finish.zig").assign(model, info.file);
     if (assets.mobile) markUnlayered(model);
@@ -2893,7 +2893,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     }
     if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
-        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 166, .g = 204, .b = 100, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
+        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 110, .g = 130, .b = 40, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
     if (info.group == .tree and shared.maps.battle.current() != null) dapple(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and info.group == .tree) noonPines(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {

@@ -1102,7 +1102,18 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     }
 
     if (noon) {
-        for (&out, [_]f32{ 0.92, 0.90, 0.86 }, [_]f32{ 0.86, 0.86, 0.88 }, [_]f32{ 0.75, 0.62, 0.55 }) |*tone, flat, dust, rock| tone.* *= std.math.lerp(flat, std.math.lerp(dust, rock, seat[3]), hill);
+        const flatland = (1 - hill) * (1 - 0.6 * std.math.clamp(worn, 0, 1));
+        const patch = terrain.smooth(0.46, 0.66, terrain.fbm(x * 0.11 - 23, z * 0.14 + 31) + (terrain.fbm(x * 0.7 + 3, z * 0.7 - 19) - 0.47) * 0.3);
+        const crumb = terrain.smooth(0.55, 0.7, terrain.fbm(x * 1.7 + 13, z * 1.7 + 5));
+        const seam = terrain.smooth(0.5, 0.64, terrain.fbm(along * 0.5 - 14, terrain.height(x, z) * 0.06 + 3)) * seat[3];
+
+        for (&out, [_]f32{ 0.84, 0.815, 0.8 }, [_]f32{ 0.62, 0.5, 0.52 }) |*tone, damp, plum_tone| {
+            tone.* *= std.math.lerp(1, damp, patch * flatland);
+            tone.* *= 1 - 0.05 * crumb * flatland;
+            tone.* *= std.math.lerp(1, plum_tone, seam);
+        }
+
+        for (&out, [_]f32{ 1.04, 0.98, 0.92 }, [_]f32{ 0.9, 0.86, 0.84 }, [_]f32{ 0.72, 0.48, 0.35 }) |*tone, flat, dust, rock| tone.* *= std.math.lerp(flat, std.math.lerp(dust, rock, seat[3]), hill);
     }
 
     if (rain) {
@@ -1335,7 +1346,7 @@ fn cliffPaint(x: f32, z: f32, seat: [6]f32) CliffPaint {
     if (seat[3] < 0.01) return out;
 
     const y = terrain.height(x, z);
-    const beds = (terrain.fbm(y * 0.62 + 5, along * 0.018) - 0.47) * 0.34;
+    const beds = (terrain.fbm(y * 0.62 + 5, along * 0.018) - 0.47) * @as(f32, if (noon) 0.7 else 0.34);
     const reach = 3.2 + (terrain.fbm(along * 0.24 - 8, 1.3) - 0.47) * 9;
     const dust = 1 - terrain.smooth(reach * 0.35, reach + 2.6, y);
     const gully = terrain.smooth(0.47, 0.6, terrain.fbm(along * 0.62 + 31, y * 0.05)) * (1 - terrain.smooth(5, 11, y));

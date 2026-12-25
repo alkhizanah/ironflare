@@ -50,19 +50,19 @@ const Paint = struct {
 };
 
 const day_paint: Paint = .{
-    .shade = .{ 24, 41, 10 },
-    .light = .{ 35, 60, 15 },
-    .deep = .{ 18, 31, 8 },
-    .dry = .{ 51, 70, 22 },
-    .under = .{ 29, 47, 11 },
+    .shade = .{ 20, 38, 7 },
+    .light = .{ 33, 60, 11 },
+    .deep = .{ 13, 26, 5 },
+    .dry = .{ 50, 74, 17 },
+    .under = .{ 24, 42, 8 },
     .trodden = .{ 66, 56, 38 },
     .trodden_dry = .{ 86, 71, 50 },
-    .verge = .{ 36, 57, 13 },
+    .verge = .{ 32, 54, 10 },
     .trail = .{ 84, 65, 49 },
     .trail_dry = .{ 114, 89, 68 },
     .rut = .{ 62, 46, 34 },
     .clearing = .{ 76, 58, 43 },
-    .yard_turf = .{ 43, 63, 15 },
+    .yard_turf = .{ 38, 60, 12 },
     .yard_edge = .{ 62, 54, 37 },
     .yard = .{ 92, 73, 58 },
     .pitch = .{ 72, 63, 46 },
@@ -76,8 +76,8 @@ const day_paint: Paint = .{
     .mud_dry = .{ 78, 67, 53 },
     .bank = .{ 41, 54, 13 },
     .slope = .{ 35, 53, 14 },
-    .granite = .{ 74, 78, 80 },
-    .granite_dry = .{ 95, 96, 95 },
+    .granite = .{ 47, 50, 53 },
+    .granite_dry = .{ 63, 65, 65 },
     .foot = .{ 112, 110, 96 },
     .ledge = .{ 34, 54, 12 },
 };
@@ -640,10 +640,17 @@ fn ground(x: f32, z: f32) api.Rgb {
         const granite = mix3(paint.granite, paint.granite_dry, t.smooth(0.34, 0.62, p1));
         const sheer = t.smooth(0.3, 0.6, slope);
         const foot = (1 - t.smooth(3, 13, h + (p2 - 0.47) * 8)) * sheer;
-        const rock = mix3(granite, paint.foot, foot * 0.6);
+        var rock = mix3(granite, paint.foot, foot * 0.6);
         const turf = t.smooth(0.44, 0.49, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.46, 0.62, slope));
 
         const weight = bare * (1 - turf);
+
+        if (day) {
+            const along = if (@abs(n.x) > @abs(n.z)) z * std.math.sign(n.x) else -x * std.math.sign(n.z);
+            const bed = t.fbm((h * 0.894 + along * 0.447) * 0.035 + 17, (along * 0.894 - h * 0.447) * 0.3 + (fray - 0.47) * 0.5);
+
+            for (&rock) |*channel| channel.* *= std.math.clamp(1 + (bed - 0.47) * 1.3, 0.62, 1.3);
+        }
 
         c = mix3(c, paint.ledge, t.smooth(0, 0.3, weight));
         c = mix3(c, rock, t.smooth(0.42, 0.62, weight + (grit - 0.47) * 0.3));
