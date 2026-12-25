@@ -18,6 +18,7 @@ const speedfx = @import("speedfx.zig");
 const arms = @import("arms.zig");
 const battle = @import("battle.zig");
 const crews = @import("crews.zig");
+const propnear = @import("propnear.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -1089,17 +1090,7 @@ pub fn view(g: *const Game) ?View {
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit), pitch - tilt_down, out) else pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
-    var reach = dist;
-
-    if (movement.raycast(world.pieces, target, orbit.scale(-1), dist)) |hit| reach = @max(1.2, hit.t - 0.3);
-
-    if (propHit(target, orbit.scale(-1), reach)) |t| reach = @max(1.2, t - 0.4);
-
-    var tries: usize = 0;
-
-    const open = !insideProp(target, 0.9);
-
-    while (open and tries < 16 and reach > 1.2 and insideProp(target.sub(orbit.scale(reach)), 0.9)) : (tries += 1) reach = @max(1.2, reach - 0.45);
+    var reach = clearReach(g.time, target, orbit, dist);
 
     cam_want = reach;
     reach = @min(reach, cam_reach);
@@ -1200,11 +1191,48 @@ pub var aim_test: ?[2]f32 = null;
 pub var look_test: ?[3]f32 = null;
 var lean_hold: f32 = 0;
 
+const Sweep = struct {
+    time: f32,
+    target: Vec3,
+    orbit: Vec3,
+    dist: f32,
+    map: terrain.Map,
+    pieces: usize,
+};
+
+var sweep: ?Sweep = null;
+var sweep_reach: f32 = 0;
+
+fn clearReach(time: f32, target: Vec3, orbit: Vec3, dist: f32) f32 {
+    const now: Sweep = .{ .time = time, .target = target, .orbit = orbit, .dist = dist, .map = terrain.current, .pieces = @intFromPtr(world.pieces.ptr) };
+
+    if (sweep) |last| if (std.meta.eql(last, now)) return sweep_reach;
+
+    var reach = dist;
+
+    if (movement.raycast(world.pieces, target, orbit.scale(-1), dist)) |hit| reach = @max(1.2, hit.t - 0.3);
+
+    if (propHit(target, orbit.scale(-1), reach)) |t| reach = @max(1.2, t - 0.4);
+
+    var tries: usize = 0;
+
+    const open = !insideProp(target, 0.9);
+
+    while (open and tries < 16 and reach > 1.2 and insideProp(target.sub(orbit.scale(reach)), 0.9)) : (tries += 1) reach = @max(1.2, reach - 0.45);
+
+    sweep = now;
+    sweep_reach = reach;
+
+    return reach;
+}
+
 fn propHit(origin: Vec3, dir: Vec3, limit: f32) ?f32 {
     var best: ?f32 = null;
     var reach = limit;
 
-    for (world.placements) |pl| {
+    var near = propnear.around(origin, origin.add(dir.scale(limit)));
+
+    while (near.next()) |pl| {
         const info = props.info(pl.kind);
 
         switch (info.group) {
@@ -1256,7 +1284,9 @@ fn propHit(origin: Vec3, dir: Vec3, limit: f32) ?f32 {
 }
 
 fn insideProp(p: Vec3, margin: f32) bool {
-    for (world.placements) |pl| {
+    var near = propnear.around(p, p);
+
+    while (near.next()) |pl| {
         const info = props.info(pl.kind);
 
         switch (info.group) {
