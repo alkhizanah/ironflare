@@ -286,7 +286,7 @@ fn drawCard(r: *gfx.Renderer, h: Hung) void {
     r.drawVeil(if (pushed) moving else calm, cloth, .{
         .wind = @splat(0),
         .hit = @splat(0),
-        .burns = @splat(@splat(0)),
+        .burns = @splat(gfx.unburnt),
         .across = .{ 1, 0, 0 },
         .along = .{ 0, 0, 1 },
     });

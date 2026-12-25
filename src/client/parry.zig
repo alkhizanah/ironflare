@@ -219,7 +219,7 @@ fn handOver(p: *Projectile, kind: rules.Kind, to: u8, way: Vec3) void {
 pub fn strings(g: *Game, at: Vec3, own: bool, kind: u8, force: f32) void {
     g.parry.note(.{ .kind = .strings, .at = at, .own = own, .shot = kind, .pitch = 0.96 + g.rand() * 0.08, .force = force });
 
-    if (own) haptics.play(.parry, @min(1, 0.4 + 0.5 * force));
+    if (own) haptics.play(if (kind == @backingInt(shared.badminton.Shot.smash)) .hit_heavy else .parry, @min(1, 0.4 + 0.5 * force));
 }
 
 pub fn whoosh(g: *Game) void {

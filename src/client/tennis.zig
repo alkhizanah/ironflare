@@ -28,7 +28,7 @@ pub const goal = shuttle.goal;
 
 const serve_wait: f32 = 1.4;
 const point_wait: f32 = 1.9;
-const blast: f32 = 2.7;
+const blast = shared.weapons.grenade.splash;
 const inset: f32 = 0.45;
 const near_side: f32 = 0.45;
 const net_near: f32 = 1.05;
@@ -1072,9 +1072,12 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
     state.best = @max(state.best, state.hits);
     g.score[state.winner] += 1;
     state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
-    g.explosions.spawn(.{ .pos = at.add(.{ .y = 0.15 }), .radius = blast, .life = 1.5, .total = 1.5 });
-    g.brand(.{ .pos = at, .normal = math.up, .size = 1.9, .life = 6, .total = 6, .seed = g.rand(), .big = true });
-    g.feelBlast(at, blast);
+    const burst = at.add(.{ .y = 0.15 });
+
+    g.explosions.spawn(.{ .pos = burst, .radius = blast, .life = 1.8, .total = 1.8 });
+    g.scorch(burst, blast, @import("energy.zig").bullet);
+    g.feelBlast(burst, blast);
+    g.blastShake(burst, blast);
 }
 
 pub const Give = struct { strings: f32 = 0, frame: f32 = 0 };

@@ -104,7 +104,8 @@ pub const Fx = struct {
                 const radial = @sqrt(dx * dx + dy * dy);
                 const grain = 0.52 * noise(u * 6, v * 6, 6) + 0.31 * noise(u * 13, v * 13, 13) + 0.17 * noise(u * 29, v * 29, 29);
                 const edge = std.math.clamp((0.35 + 0.63 * grain - radial) * 3.8, 0, 1);
-                const density = edge * edge * (3 - 2 * edge) * (0.40 + 0.6 * grain);
+                const rim = std.math.clamp((1 - radial) * 4.5, 0, 1);
+                const density = edge * edge * (3 - 2 * edge) * (0.40 + 0.6 * grain) * rim * rim * (3 - 2 * rim);
                 rl.ImageDrawPixel(&cloud, @intCast(i), @intCast(j), .{ .r = 255, .g = 255, .b = 255, .a = byte(density) });
             }
         }
@@ -154,6 +155,8 @@ pub const Fx = struct {
             if (energy.of(e.gun)) |style| if (style.shape == .slug) {
                 fumes.radius *= 0.5;
             };
+
+            if (energy.of(e.gun) == null and !e.fuel) flameBody(blast, v, e);
 
             smoke(blast, v, fumes, r.sun_dir);
 
@@ -209,7 +212,7 @@ pub const Fx = struct {
                 continue;
             }
 
-            fire(blast, v, e);
+            fire(blast, fx, v, e);
         }
 
         for (g.vehicles, 0..) |car, i| {
@@ -806,7 +809,18 @@ fn band(lo: Vec3, hi: Vec3, rx: Vec3, s0: f32, s1: f32, c0: [4]u8, c1: [4]u8) vo
     rlgl.rlVertex3f(d.x, d.y, d.z);
 }
 
-fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
+fn flameBody(fx: Fx, v: View, e: game_mod.Explosion) void {
+    const seed = e.pos.x * 0.37 + e.pos.z * 0.61;
+    const floor = blastFloor(e);
+
+    for (0..12) |k| {
+        const ball = fireball(e, seed, k, floor) orelse return;
+
+        grounded(fx, v, ball.at, ball.size * 1.1, mix3(.{ 236, 122, 34 }, .{ 92, 30, 14 }, ball.age), (1 - ball.age) * 0.7 * nearFade(v, ball.at, ball.size), floor);
+    }
+}
+
+fn fire(fx: Fx, soft: Fx, v: View, e: game_mod.Explosion) void {
     const t = 1 - e.life / e.total;
     const seed = e.pos.x * 0.37 + e.pos.z * 0.61;
     const r = e.radius;
@@ -829,37 +843,38 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
     const floor = @max(shared.terrain.height(e.pos.x, e.pos.z) + 0.1, e.pos.y - 0.5);
 
     if (t < 0.12) {
-        const size = r * (1.3 + t * 12);
+        const size = r * (1 + t * 8);
 
-        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * (1 - t / 0.12) * 0.82, floor);
+        grounded(soft, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 206, 128 }, (1 - t / 0.12) * (1 - t / 0.12) * 0.7, floor);
     }
 
     if (burn < 1) {
-        for (0..18) |k| {
-            const fk: f32 = @floatFromInt(k);
-            const d = dir(seed, fk);
-            const speed = 0.55 + hash(seed, fk + 5.1) * 0.6;
-            const out = r * speed * (1 - (1 - burn) * (1 - burn) * (1 - burn));
-            const at = e.pos.add(d.scale(out)).add(.{ .y = r * burn * burn * 0.9 });
-            const life = 0.7 + hash(seed, fk + 9.7) * 0.3;
-            const lt = @min(1, burn / life);
-            const size = r * (0.55 + hash(seed, fk + 3.3) * 0.5) * (0.6 + lt * 0.9) * (1 - lt * lt * 0.7);
+        for (0..12) |k| {
+            const ball = fireball(e, seed, k, floor) orelse break;
+            const heart = k < 4;
+            const heat = ramp((if (heart) @as(f32, 0.13) else 0.34) + (if (heart) @as(f32, 0.87) else 0.66) * ball.age);
 
-            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(0.13 + 0.87 * lt), (1 - lt) * 0.44, floor);
+            grounded(fx, v, ball.at, ball.size * (if (heart) @as(f32, 0.62) else 0.92), heat, (1 - ball.age) * (if (heart) @as(f32, 0.46) else 0.24) * nearFade(v, ball.at, ball.size), floor);
         }
     }
 
     if (t < 0.6) {
-        for (0..14) |k| {
+        const st = t / 0.6;
+
+        for (0..22) |k| {
             const fk: f32 = @floatFromInt(k + 40);
             const d = dir(seed, fk);
-            const st = t / 0.6;
-            const speed = r * (2.2 + hash(seed, fk) * 1.6);
-            const travel = d.scale(speed);
-            const at = e.pos.add(travel.scale(st)).add(.{ .y = -4.9 * st * st });
+            const travel = Vec3{ .x = d.x, .y = @abs(d.y) * 0.8 + 0.15, .z = d.z };
+            const speed = r * (1.5 + hash(seed, fk) * 2.1);
+            const at = e.pos.add(travel.scale(speed * st)).add(.{ .y = -4.9 * st * st });
+
             if (at.y < floor) continue;
-            const tail = at.sub(travel.add(.{ .y = -9.8 * st }).scale(@min(st, 0.028)));
-            streak(fx, v, at, tail, 0.045 + r * 0.008, ramp(0.1 + st * 0.64), (1 - st) * 1.2);
+
+            const tail = at.sub(travel.scale(speed).add(.{ .y = -9.8 * st }).scale(@min(st, 0.05)));
+            const lit = (1 - st) * nearFade(v, at, 1.2);
+
+            ribbon(soft, v, at, tail, 0.11, 0.03, ramp(0.4 + st * 0.4), 0.8 * lit, 0);
+            ribbon(soft, v, at, tail, 0.04, 0.01, ramp(0.05 + st * 0.3), lit, 0);
         }
     }
 

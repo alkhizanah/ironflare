@@ -4008,7 +4008,8 @@ const veil_head =
     \\uniform highp vec3 veilAcross;
     \\uniform highp vec3 veilAlong;
     \\out mediump vec2 veilKind;
-    \\out highp vec2 veilSpot;
+    \\uniform highp vec4 veilBurn[3];
+    \\out highp vec3 veilSpot;
     \\highp float billow(highp vec2 q, highp float w) {
     \\    highp float t = veilWind.x;
     \\    highp float air = sin(q.x * 1.3 + t * 1.15) + 0.55 * sin(q.x * 3.1 - t * 1.9 + q.y * 3.4) + 0.3 * sin(q.x * 6.7 + t * 2.7 - q.y * 5.0);
@@ -4027,7 +4028,7 @@ const veil_move =
     \\    vec3 n = vertexNormal;
     \\    highp float kind = vertexTangent.w;
     \\    highp vec3 pull = vec3(0.0);
-    \\    veilSpot = (kind > 0.5 && kind < 1.5) || kind > 3.5 ? vertexTangent.xy : vec2(900.0);
+    \\    veilSpot = vec3((kind > 0.5 && kind < 1.5) || kind > 3.5 ? vertexTangent.xy : vec2(900.0), kind > 3.5 ? 1.0 : 0.0);
     \\    veilKind = vec2(kind > 0.5 && kind < 1.5 ? 1.0 : 0.0, kind > 2.5 && kind < 3.5 ? 1.0 : 0.0);
     \\    if (kind > 1.5 && kind < 3.5) {
     \\        highp vec3 back = veilEye - p.xyz;
@@ -4039,30 +4040,56 @@ const veil_move =
     \\        highp float at = billow(q, w);
     \\        highp vec2 lean = vec2(billow(q + vec2(0.05, 0.0), w) - at, billow(q + vec2(0.0, 0.05), w) - at) * 20.0;
     \\        p.xyz += veilAlong * at;
+    \\        highp float droop = 0.0;
+    \\        for (int i = 0; i < 3; i++) {
+    \\            highp float off = (q.x - veilBurn[i].x) * 3.6;
+    \\            droop = max(droop, veilBurn[i].z * exp(-off * off));
+    \\        }
+    \\        p.y -= 0.17 * droop * smoothstep(0.95, 1.5, q.y);
     \\        n = normalize(n - (dot(n, veilAlong) < 0.0 ? -1.0 : 1.0) * (veilAcross * lean.x + vec3(0.0, 1.0, 0.0) * lean.y));
     \\    }
     \\
 ;
 
-const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\nin highp vec2 veilSpot;\nuniform highp vec4 veilBurn[3];\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
+const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\nin highp vec3 veilSpot;\nuniform highp vec4 veilBurn[3];\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ veil_char ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
+
+const veil_char =
+    \\    if (texel.a * tint.a < 0.006) discard;
+    \\    vec3 scorch = vec3(1.0);
+    \\    vec3 ember = vec3(0.0);
+    \\    float whole = 1.0;
+    \\    highp vec2 cloth = veilSpot.xy;
+    \\    vec3 rim = vec3(length(cloth - veilBurn[0].xy), length(cloth - veilBurn[1].xy), length(cloth - veilBurn[2].xy)) - vec3(veilBurn[0].z, veilBurn[1].z, veilBurn[2].z);
+    \\    float gap = min(rim.x, min(rim.y, rim.z));
+    \\    if (gap < 0.33) {
+    \\        vec2 heat = gap == rim.x ? veilBurn[0].zw : (gap == rim.y ? veilBurn[1].zw : veilBurn[2].zw);
+    \\        float rag = 0.032 * sin(cloth.x * 23.0 + cloth.y * 17.0 + 2.0 * sin(cloth.y * 31.0)) + 0.02 * sin(cloth.x * 67.0 - cloth.y * 53.0 + 1.7 * sin(cloth.x * 19.0)) + 0.01 * sin(cloth.x * 139.0 + cloth.y * 97.0);
+    \\        gap += rag * min(heat.x * 5.0, 1.0);
+    \\        if (veilSpot.z > 0.5) {
+    \\            scorch = mix(vec3(0.46, 0.30, 0.18), vec3(1.0), smoothstep(-0.05, 0.26, gap)) * (0.45 + 0.55 * smoothstep(-0.10, 0.01, gap));
+    \\            ember = vec3(0.62, 0.19, 0.03) * (heat.y * (1.0 - smoothstep(0.0, 0.05, abs(gap + 0.05))));
+    \\            whole = smoothstep(-0.008, 0.008, gap + 0.080 + 0.012 * sin(cloth.x * 290.0) * sin(cloth.x * 113.0));
+    \\        } else {
+    \\            scorch = vec3(0.06 + 0.94 * smoothstep(0.01, 0.17, gap));
+    \\            ember = vec3(1.0, 0.36, 0.06) * (heat.y * (1.0 - smoothstep(0.0, 0.045, gap)));
+    \\            whole = smoothstep(-0.006, 0.006, gap);
+    \\        }
+    \\        if (texel.a * tint.a * whole < 0.006) discard;
+    \\    }
+    \\
+;
 
 const veil_blend =
-    \\    float cover = texel.a * tint.a;
+    \\    float cover = texel.a * tint.a * whole;
     \\    if (veilKind.y > 0.5) {
     \\        float direct = dot(sunL, vec3(0.3333)) * max(sunDir.y, 0.0) * vis;
     \\        cover *= direct / (direct + dot(amb, vec3(0.3333)) + 0.0001);
     \\    }
-    \\    highp float rag = 0.035 * sin(veilSpot.x * 41.0 + veilSpot.y * 29.0) + 0.025 * sin(veilSpot.x * 73.0 - veilSpot.y * 97.0);
-    \\    for (int i = 0; i < 3; i++) {
-    \\        highp float gap = distance(veilSpot, veilBurn[i].xy) + rag * min(veilBurn[i].z * 5.0, 1.0) - veilBurn[i].z;
-    \\        float lit = step(0.001, veilBurn[i].z);
-    \\        col *= 1.0 - 0.94 * lit * (1.0 - smoothstep(0.01, 0.17, gap));
-    \\        col += vec3(1.0, 0.36, 0.06) * veilBurn[i].w * (1.0 - smoothstep(0.0, 0.045, gap));
-    \\        cover *= 1.0 - lit * (1.0 - smoothstep(-0.006, 0.006, gap));
-    \\    }
-    \\    finalColor = vec4(col, cover);
+    \\    finalColor = vec4(col * scorch + ember, cover);
     \\
 ;
+
+pub const unburnt = [4]f32{ -900, -900, 0, 0 };
 
 pub const VeilMotion = struct {
     wind: [4]f32,
@@ -4073,6 +4100,7 @@ pub const VeilMotion = struct {
 };
 
 const Veil = struct {
+    mode: SceneryMode,
     shader: rl.Shader,
     locs: Locs,
     material: rl.Material,
@@ -9830,15 +9858,27 @@ pub const Renderer = struct {
     }
 
     pub fn readyVeil(r: *Renderer) *Veil {
+        const mode = r.scenery.mode;
+
+        const kept: ?rl.Material = if (r.veil) |old| old.material else null;
+
+        if (r.veil) |old| {
+            if (old.mode != mode) {
+                rl.UnloadShader(old.shader);
+                r.veil = null;
+            }
+        }
+
         if (r.veil == null) {
-            const sh = fastShader(veil_vs, veil_fs);
+            const sh = if (assets.mobile) sceneShader(vertex_sky ++ veil_vs["#version 330".len..], vertex_sky ++ veil_fs["#version 330".len..], mode) else fastShader(veil_vs, veil_fs);
 
             attachSky(sh);
 
-            var material = rl.LoadMaterialDefault();
+            var material = kept orelse rl.LoadMaterialDefault();
 
             material.shader = sh;
             r.veil = .{
+                .mode = mode,
                 .shader = sh,
                 .locs = locsFor(sh),
                 .material = material,

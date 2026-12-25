@@ -700,7 +700,7 @@ fn drape(s: *Sheet, half: f32) void {
             var row: [shape.len]u16 = undefined;
 
             for (&row, shape) |*id, q| {
-                id.* = s.put(.{ .p = c.spot(x, q.z * face).add(.{ .y = y + q.y }), .n = q.n.normalize(), .u = x / tape_m + 0.5 * face, .v = rowAt(canvas, q.v), .move = .{ x, y, slack(x, 0, half) }, .kind = .tape });
+                id.* = s.put(.{ .p = c.spot(x, q.z * face).add(.{ .y = y + q.y }), .n = q.n.normalize(), .u = x / tape_m + 0.5 * face, .v = rowAt(canvas, q.v), .move = .{ x, y + q.y, slack(x, 0, half) }, .kind = .tape });
             }
 
             if (i > 0) {
@@ -975,7 +975,7 @@ fn swung(push: f32) f32 {
 }
 
 fn scars(time: f32) [3][4]f32 {
-    var out: [3][4]f32 = @splat(@splat(0));
+    var out: [3][4]f32 = @splat(gfx.unburnt);
 
     for (&out, tennis.state.burns) |*o, b| {
         const age = time - b.time;
