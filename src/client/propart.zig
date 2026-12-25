@@ -171,6 +171,7 @@ const Shown = struct {
     past: u8 = none,
     drawn: u32 = 0,
     began: f32 = 0,
+    solid: f32 = 0,
 };
 
 const Ghost = struct { index: u32 = 0, level: u8 = 0, coverage: f32 = 0 };
@@ -1056,6 +1057,20 @@ fn wanted(slot: *const Slot, model: rl.Model, flat: f32, lod_from: f32, limit: f
     const level = choose(slot, flat, lod_from, scale, before);
 
     return if (levelModel(slot, model, level) == null) none else @intCast(level);
+}
+
+const fade_time: f32 = 0.45;
+var fade_step: f32 = 1;
+var fade_clock: f64 = 0;
+
+fn standing(f: *Shown, fresh: bool, flat: f32, cull: f32, vanish: f32) f32 {
+    const leave = @min(cull, vanish * 0.9);
+    const near_enough = flat < leave * @as(f32, if (f.solid > 0.5) 1 else 0.93);
+    const aim: f32 = if (near_enough) 1 else 0;
+
+    f.solid = if (fresh) aim else std.math.clamp(f.solid + if (near_enough) fade_step else -fade_step, 0, 1);
+
+    return @min(f.solid, 1 - shared.terrain.smooth(leave, vanish, flat));
 }
 
 fn track(f: *Shown, want: u8) void {
@@ -2097,6 +2112,10 @@ pub const Props = struct {
         const fade_limit = @min(limit, slot.size / (gfx.pixelAngle() * min_pixels));
         const cull = if (slot.chain) @min(fade_limit, @max(keep_near, slot.size / (gfx.pixelAngle() * chain_min_pixels))) else fade_limit;
         const fade_start = cull * (1 - if (info.group == .tree) @min(shrink_band, tree_band) else shrink_band);
+        const melts = info.group == .tree and bigground.active();
+        const slack: f32 = if (slot.chain or slot.impostor_pixels > 0) 1 + hysteresis else 1;
+        const widest = @min(limit, slot.size / (gfx.pixelAngle() * min_pixels * coarse)) * slack;
+        const vanish = if (slot.chain) @min(widest, @max(keep_near, slot.size * slack / (gfx.pixelAngle() * chain_min_pixels))) else widest;
         const max_scale = slot.size / @max(slot.extent, 0.001);
         const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
         const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * slot.distant_pixels * raceFoliageScale(slot)) else 0;
@@ -2147,6 +2166,8 @@ pub const Props = struct {
                 const scale = if (assets.mobile) sp.scale else max_scale;
                 const lod_distance = if (impostor_distance > 0) impostor_distance * scale else lod_from;
 
+                const fresh = shown_frame -% f.seen > 8;
+
                 track(f, if (!far_cards and has_lods) wanted(slot, model, flat, lod_distance, limit, scale, f) else cell_level);
 
                 var level = f.level;
@@ -2169,7 +2190,7 @@ pub const Props = struct {
                 }
                 // Keep the authored transform. Fading the footprint avoids
                 // trees, roadside debris and buildings growing out of the ground.
-                var coverage: f32 = if (far_cards or shrink_band <= 0 or lod_ref) 1 else 1 - shared.terrain.smooth(fade_start, cull, flat);
+                var coverage: f32 = if (far_cards or shrink_band <= 0 or lod_ref) 1 else if (melts) 1 - shared.terrain.smooth(fade_start, cull, flat) else standing(f, fresh, flat, cull, vanish);
                 if (coverage <= 0) continue;
 
                 if (pass.time >= 0 and has_lods and level < distant_level) {
@@ -2476,6 +2497,12 @@ pub const Props = struct {
         if (stage.len == 0 or picks.index.len < stage.len or occluders.index.len < stage.len or shown.len < stage.len) return;
 
         shown_frame +%= 1;
+
+        const clock: f64 = gfx.clock orelse rl.GetTime();
+
+        fade_step = @floatCast(std.math.clamp(clock - fade_clock, 0, 0.1) / fade_time);
+        fade_clock = clock;
+
         const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
         const h: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
         seen_cell = Seen.at(eye);
