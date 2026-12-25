@@ -335,26 +335,26 @@ fn squared(v: f32) f32 {
 }
 
 fn swell(x: f32, z: f32) f32 {
-    return 0.60 * tuft(x, z, 0.95) + 0.50 * tuft(x + 37, z - 11, 0.5) + 0.5 * tr.fbm(x * 0.9 + 17, z * 0.9 - 23);
+    return 0.50 * tuft(x, z, 0.72) + 0.50 * tuft(x + 37, z - 11, 0.38) + 0.38 * tr.fbm(x * 1.2 + 17, z * 1.2 - 23);
 }
 
 fn meadow(x: f32, z: f32, bare: f32) [3]f32 {
     const reach = 0.2;
     const patch = tr.fbm(x * 0.11 + 17, z * 0.11 - 3);
     const fine = tr.fbm(x * 0.9 - 7, z * 0.9 + 5);
-    const clump = tuft(x, z, 0.95);
-    const blade = tuft(x + 37, z - 11, 0.5);
+    const clump = tuft(x, z, 0.72);
+    const blade = tuft(x + 37, z - 11, 0.38);
     const soil = mix3(.{ 164, 135, 92 }, .{ 150, 121, 79 }, fine);
-    const straw = mix3(.{ 147, 120, 68 }, .{ 137, 112, 61 }, tr.smooth(0.3, 0.7, patch));
-    const green = mix3(.{ 110, 109, 55 }, .{ 124, 117, 60 }, fine);
+    const straw = mix3(.{ 151, 124, 74 }, .{ 139, 115, 65 }, tr.smooth(0.3, 0.7, patch));
+    const green = mix3(.{ 104, 108, 54 }, .{ 120, 117, 60 }, fine);
     const cover = tr.smooth(0.02, 0.36, @max(clump, blade * 0.85) + 0.24 + (patch - 0.5) * 0.6 - bare);
     const kind = speck(@intFromFloat(@floor(x / 1.9)), @intFromFloat(@floor(z / 1.9)));
     const fresh = tr.smooth(0.46, 0.62, patch * 0.72 + kind * 0.40) * tr.smooth(0.05, 0.35, clump);
-    var c = mix3(soil, mix3(straw, green, fresh * 0.55), cover);
+    var c = mix3(soil, mix3(straw, green, fresh * 0.72), cover);
 
     if (speck(@intFromFloat(@floor(x / 0.44)), @intFromFloat(@floor(z / 0.44))) > 0.965 - bare * 0.08) c = mix3(c, .{ 206, 190, 160 }, 0.6);
 
-    const lit = std.math.clamp((swell(x + reach * 0.706, z - reach * 0.708) - swell(x - reach * 0.706, z + reach * 0.708)) * -0.75, -0.30, 0.14);
+    const lit = std.math.clamp((swell(x + reach * 0.706, z - reach * 0.708) - swell(x - reach * 0.706, z + reach * 0.708)) * -0.6, -0.24, 0.12);
 
     return .{ c[0] * (1 + lit), c[1] * (1 + lit), c[2] * (1 + lit * 0.9) };
 }

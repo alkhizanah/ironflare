@@ -461,6 +461,8 @@ const islands_midday = blk: {
     break :blk p;
 };
 
+const islands_sky_tint = [3]f32{ 1.45, 1.58, 1.57 };
+
 const frontier_midday = blk: {
     var p = Environment.Id.midday.definition().*;
     p.fill = .{ 1.05, 0.88, 0.72 };
@@ -8071,7 +8073,8 @@ pub const Renderer = struct {
         const day_sky = if (r.environment.id == .midday) photo.sky else null;
         const soft = if (day_sky) |s| s.haze != null else false;
         const sky_mode: f32 = if (r.environment.id != .midday) -1 else if (photo.tex.id == 0) 0 else if (r.clear_horizon and !soft) 1 else 2;
-        const sky_tint = if (day_sky) |s| s.tint orelse r.grade_tint else r.grade_tint;
+        const island_noon = r.environment.id == .midday and shared.terrain.current == .islands;
+        const sky_tint = if (day_sky) |s| s.tint orelse r.grade_tint else if (island_noon) islands_sky_tint else r.grade_tint;
         const photo_yaw = photo.yaw(r.sun_dir);
         const prism_on: f32 = if (shared.terrain.current == .prism) 1 else 0;
 
@@ -10093,7 +10096,7 @@ pub const Renderer = struct {
         if (r.stage == null and !night) {
             const bright = luminance(key);
             const people = r.peopleGain(bright, luminance(irr[0]));
-            const pale: f32 = if (r.environment.id == .midday) 0 else people_pale;
+            const pale: f32 = if (r.environment.id == .midday) 0 else if (shared.terrain.current == .alpine and r.environment.id == .golden_hour) 0.72 else people_pale;
 
             for (&key) |*v| v.* = std.math.lerp(v.*, bright, pale) * people.sun;
             for (&irr) |*row| {
