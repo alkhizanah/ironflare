@@ -360,6 +360,10 @@ fn enemies(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
     var held: Shelf = .{};
     var buf: [32]u8 = undefined;
 
+    if (air.flying()) {
+        held.keep(hud.speedBox(w, h, u));
+    }
+
     for (near[0..n]) |s| {
         const text = print(&buf, "{s}  {d} M", .{ class_names[@backingInt(s.class)], @as(u32, @intFromFloat(s.d)) });
         _ = tagged(&held, u, s.p, text, ui.rgba(255, 112, 96, 255));

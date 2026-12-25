@@ -72,6 +72,10 @@ pub fn card(x: f32, y: f32, w: f32, h: f32, alpha: f32) void {
     rl.DrawRectangleRoundedLinesEx(rect, r, 8, 1, fade(edge, alpha));
 }
 
+pub fn flat(r: rl.Rectangle, radius: f32) void {
+    rl.DrawRectangleRounded(r, @min(1, radius * 2 / @max(1, @min(r.width, r.height))), 8, panel);
+}
+
 pub fn keycap(font: rl.Font, key: [:0]const u8, x: f32, y: f32, size: f32, alpha: f32) f32 {
     const tw = width(font, key, size);
     const w = @max(size * 1.4, tw + size * 0.8);

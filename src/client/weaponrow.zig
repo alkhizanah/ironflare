@@ -122,7 +122,7 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const gap = 8 * u;
     const high: f32 = 32 * u;
     const total = each * @as(f32, @floatFromInt(list.len)) + gap * @as(f32, @floatFromInt(list.len - 1));
-    const y = if (mobile) h * 0.79 - high else h - 65 * u - high;
+    const y = if (mobile) h * 0.135 else h - 65 * u - high;
     var x = (w - total) / 2;
 
     for (list, 0..) |k, n| {
@@ -136,9 +136,10 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{line[0..line_len]}, 0) catch return;
     const size = 24 * u;
     const wide = ui.width(font, text, size);
+    const box = if (mobile) y + high + gap else y - 50 * u;
 
-    ui.card((w - wide) / 2 - 14 * u, y - 50 * u, wide + 28 * u, 42 * u, 1);
-    ui.text(font, text, (w - wide) / 2, y - 41 * u, size, amber);
+    ui.card((w - wide) / 2 - 14 * u, box, wide + 28 * u, 42 * u, 1);
+    ui.text(font, text, (w - wide) / 2, box + 9 * u, size, amber);
 }
 
 fn tile(font: rl.Font, x: f32, y: f32, w: f32, h: f32, u: f32, k: Key, load: Load, mobile: bool) void {

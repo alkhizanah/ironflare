@@ -659,7 +659,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const t = trucks[i];
     const pads = if (touch.shown) touch.layout(w, h) else null;
     const x = if (pads) |l| l.stick.x + l.base + 30 * u else 36 * u;
-    const base = if (pads) |l| @min(l.stick.y + l.base, h - 46 * u) - 20 * u else h - 118 * u;
+    const base = if (pads) |l| @min(l.stick.y + l.base, h - 46 * u) - 20 * u else h - 130 * u;
     const kmh = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(t.speed) * 3.6))}, 0) catch return;
 
     ui.card(x - 14 * u, base - 50 * u, 312 * u, 84 * u, 1);

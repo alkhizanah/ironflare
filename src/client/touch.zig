@@ -1027,7 +1027,7 @@ fn arrange(w: f32, h: f32) Layout {
         .buttons = @splat(null),
         .stick = .{ .x = @round(edge[0] + rest.x * u), .y = @round(floor - rest.y * u), .r = @round(reach_mm * u) },
         .bar = null,
-        .armed = state.armed(),
+        .armed = state.armed() and !battle.active(),
         .dock = floor - 2.5 * u,
         .stick_on = !state.pads() and (editing != null or !(battle.aboard() or battle.watching())),
         .base = (if (piloting()) drone_base * dronecfg.v.stick_size else if (footed()) foot_base else knob_mm) * u,
@@ -1057,7 +1057,7 @@ fn arrange(w: f32, h: f32) Layout {
         l.buttons[@backingInt(Button.steer_r)] = null;
     }
 
-    if (!state.armed()) return l;
+    if (!l.armed) return l;
 
     const bu = u / @max(1, settings.touch_size);
     const top = floor - 10 * bu;

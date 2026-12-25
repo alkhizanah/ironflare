@@ -30,7 +30,7 @@ pub var low: f32 = 0;
 
 const Row = struct { key: [:0]const u8, action: [:0]const u8 };
 
-const Press = union(enum) { stick, drag, word: [:0]const u8, button: struct { which: touch.Button, icon: art.Icon } };
+pub const Press = union(enum) { stick, drag, word: [:0]const u8, button: struct { which: touch.Button, icon: art.Icon } };
 
 const Tap = struct { press: Press, action: [:0]const u8 };
 
@@ -175,7 +175,7 @@ fn available(l: touch.Layout, press: Press) bool {
     };
 }
 
-fn chipWidth(v: theme.View, press: Press) f32 {
+pub fn chipWidth(v: theme.View, press: Press) f32 {
     return switch (press) {
         .stick, .button => chipHeight(v, true),
         .drag => keyWidth(v, "Swipe"),
@@ -191,7 +191,7 @@ fn word(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, px: f32, color: rl.Co
     theme.writeInk(font, str, x, cy, px, color);
 }
 
-fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
+pub fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
     const cx = r.x + r.width / 2;
     const cy = r.y + r.height / 2;
     const ink = theme.fade(kit.cream, a);

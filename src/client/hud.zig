@@ -16,6 +16,8 @@ const icons_mod = @import("icons.zig");
 const kit = @import("kit.zig");
 const minimap = @import("minimap.zig");
 const battle = @import("battle.zig");
+const touchart = @import("touchart.zig");
+const hints = @import("hints.zig");
 const battlehud = @import("battlehud.zig");
 const records = @import("records.zig");
 const frame = @import("frame.zig");
@@ -136,7 +138,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
     if (!in_air and !at_wheel and !bare and !on_court) crosshair(g, view, cx, cy, u);
 
-    if (!in_air and !at_wheel and !bare and !on_court) ammoCue(g, cx, cy, u, pad);
+    if (!in_air and !at_wheel and !bare and !on_court and !battle.active()) ammoCue(g, cx, cy, u, pad);
 
     if (bare or battle.watching()) {} else if (touch.shown) {
         const hp = print(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
@@ -862,6 +864,13 @@ pub fn touchHealthBase(u: f32) f32 {
     return theme.screenView().top + 52 * u;
 }
 
+pub fn speedBox(w: f32, h: f32, u: f32) rl.Rectangle {
+    const x = if (touch.shown) w / 2 - 150 * u else 22 * u;
+    const y = h - @as(f32, if (touch.shown) 136 else 210) * u;
+
+    return .{ .x = x, .y = y, .width = 300 * u, .height = 114 * u };
+}
+
 pub fn dockBase(w: f32, h: f32, u: f32) f32 {
     const l = touch.layout(w, h);
 
@@ -870,7 +879,7 @@ pub fn dockBase(w: f32, h: f32, u: f32) f32 {
 
 fn dock(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
-    if (!l.armed or battle.airborne() or (battle.active() and g.dead > 0)) return;
+    if (!l.armed or battle.active()) return;
 
     const center = if (l.bar) |bar| bar.x + bar.width / 2 else w / 2;
     const ammo_w = compactWidth(g, font, u, buf);
@@ -903,7 +912,10 @@ fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, w
     const fill_color = if (low) ui.red else kit.cream;
     var i: f32 = 0;
 
-    ui.card(x - 14 * u, base - size - 8 * u, nw + bar_w + 42 * u, size + 18 * u, 1);
+    const box: rl.Rectangle = .{ .x = x - 14 * u, .y = base - size - 8 * u, .width = nw + bar_w + 42 * u, .height = size + 18 * u };
+
+    if (@import("air.zig").flying()) ui.flat(box, 10 * u) else ui.card(box.x, box.y, box.width, box.height, 1);
+
     ui.text(theme.heavy, hp, x, base - size + 2 * u, size, fill_color);
 
     while (i < segs) : (i += 1) {
@@ -958,7 +970,7 @@ fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
 }
 
 pub fn slotAt(p: rl.Vector2) ?u8 {
-    if (touch.shown or asking or menu.showing or net.dialogUp() or @import("air.zig").flying() or @import("driving.zig").driver()) return null;
+    if (touch.shown or asking or menu.showing or net.dialogUp() or @import("air.zig").flying() or @import("driving.zig").driver() or battle.active()) return null;
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
@@ -974,14 +986,14 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
 }
 
 fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
-    if (battle.active() and g.dead > 0) return;
+    if (battle.active()) return;
 
     inventoryRow(g, font, icons, u, w, h, buf);
     ammo(g, font, u, inventoryRect(game_mod.knife_slot, u, w, h).x - 22 * u, h - 16 * u, buf);
 }
 
 fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
-    if (tennis.active()) return;
+    if (tennis.active() or battle.active()) return;
 
     const only = game_mod.lockedSlot();
     var i: u8 = only orelse 0;
@@ -1318,6 +1330,8 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
 }
 
 fn prompt(g: *const Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, buf: []u8) void {
+    if (battle.active()) return;
+
     const index = g.near_drop orelse return;
     const d = g.drops.items[index];
 
@@ -1334,10 +1348,8 @@ fn prompt(g: *const Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, bu
 pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
 const battle_keys = [_]Key{
-    .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "LMB", .a = "Shoot" },
-    .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "1-3", .a = "Guns" },
-    .{ .k = "F", .a = "Get in, out" }, .{ .k = "G", .a = "Grenade" },             .{ .k = "M", .a = "Map" },
-    .{ .k = "Shift", .a = "Run" },     .{ .k = "V", .a = "Camera view" },         .{ .k = "5", .a = "Knife" },
+    .{ .k = "WASD", .a = "Move" }, .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "F", .a = "Get in, out" },
+    .{ .k = "Shift", .a = "Run" }, .{ .k = "V", .a = "Camera view" },         .{ .k = "M", .a = "Map" },
     .{ .k = "Esc", .a = "Pause" },
 };
 
@@ -1385,11 +1397,11 @@ const armed_pad = [_]Key{
 };
 
 const foot_keys = [_]Key{
-    .{ .k = "F", .a = "Get in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "R", .a = "Reload" }, .{ .k = "M", .a = "Map" },
+    .{ .k = "F", .a = "Get in" }, .{ .k = "M", .a = "Map" },
 };
 
 const foot_pad = [_]Key{
-    .{ .k = "Y", .a = "Get in" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "X", .a = "Reload" },
+    .{ .k = "Y", .a = "Get in" },
 };
 
 pub fn armedKeys(pad: bool) ?[]const Key {
@@ -1411,9 +1423,7 @@ pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
 }
 
 const battle_pad = [_]Key{
-    .{ .k = "LS", .a = "Move" },       .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "RT", .a = "Shoot" },
-    .{ .k = "LT", .a = "Aim" },        .{ .k = "X", .a = "Reload" },          .{ .k = "L3", .a = "Run" },
-    .{ .k = "RB", .a = "Grenade" },    .{ .k = "LB", .a = "Last weapon" },    .{ .k = "B", .a = "Knife" },
+    .{ .k = "LS", .a = "Move" },       .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "L3", .a = "Run" },
     .{ .k = "Y", .a = "Get in, out" }, .{ .k = "Start", .a = "Pause" },
 };
 
@@ -1469,7 +1479,7 @@ fn keyStrip(font: rl.Font, u: f32, x0: f32, y: f32, keys: []const Key) void {
     const ph = 38 * u;
     var x = x0 + 14 * u;
 
-    ui.card(x0, y, stripWidth(font, u, keys), ph, 1);
+    if (@import("air.zig").flying()) ui.flat(.{ .x = x0, .y = y, .width = stripWidth(font, u, keys), .height = ph }, 10 * u) else ui.card(x0, y, stripWidth(font, u, keys), ph, 1);
 
     for (keys) |key| {
         const kw = ui.keycap(font, key.k, x, y + (ph - ks * 1.4) / 2, ks, 1);
@@ -1546,6 +1556,9 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
     menu.drawResume();
 
     const area = l.controls orelse return;
+
+    if (touching) return tapList(area, s, tapRows(ride));
+
     const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (armedKeys(pad)) |list| list else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
@@ -1571,6 +1584,184 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
         cutKey(chip_x, mid, chips[col], s, b.k);
         frame.text(theme.bold, b.a, label_x, mid, 16 * s, cell.x + col_w - label_x - 8 * s, kit.cream);
+    }
+}
+
+const Tap = struct { press: hints.Press, action: [:0]const u8 };
+
+fn tapButton(which: touch.Button, icon: touchart.Icon, action: [:0]const u8) Tap {
+    return .{ .press = .{ .button = .{ .which = which, .icon = icon } }, .action = action };
+}
+
+fn tapWord(label: [:0]const u8, action: [:0]const u8) Tap {
+    return .{ .press = .{ .word = label }, .action = action };
+}
+
+fn tapStick(action: [:0]const u8) Tap {
+    return .{ .press = .stick, .action = action };
+}
+
+fn tapSwipe(action: [:0]const u8) Tap {
+    return .{ .press = .drag, .action = action };
+}
+
+const foot_taps = [_]Tap{
+    tapStick("Move"),                                 tapSwipe("Look"),
+    tapButton(.fire, .fire, "Shoot"),                 tapButton(.aim, .aim, "Aim"),
+    tapButton(.reload, .reload, "Reload"),            tapButton(.grenade, .grenade, "Grenade"),
+    tapButton(.jump, .jump, "Jump"),                  tapButton(.jet_ascend, .rocket_up, "Jetpack up"),
+    tapButton(.jet_descend, .rocket_down, "Descend"), tapButton(.use, .pickup, "Pick up"),
+    tapButton(.parry, .parry, "Parry"),
+};
+
+const battle_taps = [_]Tap{ tapStick("Move"), tapSwipe("Look"), tapButton(.jump, .jump, "Jump"), tapButton(.use, .enter, "Get in") };
+
+const jet_taps = [_]Tap{
+    tapStick("Turn and speed"),         tapSwipe("Steer"),
+    tapWord("UP", "Climb"),             tapButton(.boost, .boost, "Boost"),
+    tapButton(.fire, .fire, "Guns"),    tapButton(.aim, .missile, "Missile"),
+    tapWord("BOMB", "Bomb"),            tapWord("FLARE", "Flares"),
+    tapButton(.use, .exit, "Jump out"),
+};
+
+const ship_taps = [_]Tap{ tapStick("Sail"), tapSwipe("Aim"), tapButton(.fire, .fire, "Guns"), tapButton(.aim, .missile, "Missile") };
+
+const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.use, .exit, "Get out") };
+
+const armed_taps = [_]Tap{
+    tapStick("Steer"),                       tapButton(.gas, .gas, "Gas"),
+    tapButton(.brake, .brake, "Brake"),      tapButton(.boost, .boost, "Boost"),
+    tapButton(.fire, .rocket_up, "Bazooka"), tapButton(.aim, .missile, "Missile"),
+    tapButton(.horn, .fire, "Gun"),          tapButton(.jump, .handbrake, "Handbrake"),
+    tapButton(.camera, .camera, "Camera"),   tapButton(.use, .exit, "Get out"),
+};
+
+const wheel_taps = [_]Tap{
+    tapStick("Steer"),                         tapButton(.gas, .gas, "Gas"),
+    tapButton(.brake, .brake, "Brake"),        tapButton(.boost, .boost, "Boost"),
+    tapButton(.jump, .handbrake, "Handbrake"), tapButton(.horn, .horn, "Horn"),
+    tapButton(.camera, .camera, "Camera"),     tapButton(.flip, .flip, "Flip"),
+    tapButton(.seat, .seat, "Seat"),           tapButton(.use, .exit, "Get out"),
+};
+
+const armed_auto_taps = [_]Tap{armed_taps[0]} ++ armed_taps[2..].*;
+const wheel_auto_taps = [_]Tap{wheel_taps[0]} ++ wheel_taps[2..].*;
+
+const passenger_taps = [_]Tap{
+    tapSwipe("Look"),                tapButton(.fire, .fire, "Shoot"),
+    tapButton(.aim, .aim, "Aim"),    tapButton(.reload, .reload, "Reload"),
+    tapButton(.seat, .seat, "Seat"), tapButton(.use, .exit, "Get out"),
+};
+
+const car_taps = [_]Tap{
+    tapStick("Steer"),                  tapButton(.boost, .boost, "Nitro"),
+    tapButton(.brake, .brake, "Brake"), tapWord("DRIFT", "Drift"),
+    tapButton(.fire, .fire, "Shoot"),   tapButton(.aim, .aim, "Lean out"),
+    tapWord("360", "Spin or roll"),     tapWord("< >", "Change gun"),
+};
+
+const car_pedal_taps = [_]Tap{tapWord("<< >>", "Steer")} ++ car_taps[1..].*;
+
+const bike_taps = [_]Tap{
+    tapStick("Steer"),                       tapButton(.boost, .boost, "Nitro"),
+    tapButton(.brake, .brake, "Brake"),      tapWord("DRIFT", "Drift"),
+    tapButton(.fire, .hit_left, "Hit left"), tapButton(.right, .hit_right, "Hit right"),
+    tapButton(.kick, .kick, "Kick"),         tapButton(.block, .block, "Deflect"),
+    tapButton(.grab, .grab, "Grab"),         tapButton(.target, .target, "Next target"),
+    tapWord("360", "Spin"),
+};
+
+const court_taps = [_]Tap{
+    tapStick("Move and aim"),           tapButton(.drive, .drive, "Drive"),
+    tapButton(.smash, .smash, "Smash"), tapButton(.drop, .drop, "Drop"),
+    tapButton(.clear, .clear, "Clear"), tapButton(.jump, .jump, "Jump"),
+    tapButton(.dash, .dash, "Dash"),
+};
+
+const sortie_taps = [_]Tap{
+    tapStick("Fly"),                                tapSwipe("Look"),
+    tapButton(.fire, .fire, "Gun"),                 tapButton(.aim, .missile, "Missiles"),
+    tapButton(.jet_ascend, .rocket_down, "Flares"), tapButton(.jet_descend, .brake, "Air brake"),
+    tapButton(.boost, .boost, "Afterburner"),       tapButton(.use, .target, "Next target"),
+};
+
+const drone_taps = [_]Tap{
+    tapStick("Move"),                            tapStick("Look"),
+    tapButton(.fire, .fire, "Blaster"),          tapButton(.aim, .missile, "Missile"),
+    tapButton(.jet_ascend, .rocket_up, "Climb"), tapButton(.jet_descend, .rocket_down, "Descend"),
+    tapButton(.boost, .boost, "Boost"),
+};
+
+const dive_taps = [_]Tap{
+    tapStick("Move"),                              tapStick("Look"),
+    tapButton(.fire, .fire, "Detonate"),           tapButton(.jet_ascend, .rocket_up, "Climb"),
+    tapButton(.jet_descend, .rocket_down, "Dive"), tapButton(.boost, .boost, "Boost"),
+};
+
+fn tapRows(ride: Ride) []const Tap {
+    const armed = @import("arms.zig");
+    const driving = @import("driving.zig");
+
+    if (jetmode.active) return &sortie_taps;
+
+    if (dronemode.active) return if (@import("dronematch.zig").kamikaze(0)) &dive_taps else &drone_taps;
+
+    if (ride == .bike) return &bike_taps;
+
+    if (ride == .car) return if (settings.race_stick) &car_taps else &car_pedal_taps;
+
+    if (tennis.active()) return &court_taps;
+
+    if (armed.live()) {
+        if (@import("air.zig").flying()) return &jet_taps;
+
+        if (armed.riding()) return if (armed.sailing()) &ship_taps else &truck_taps;
+
+        if (driving.driver()) return if (settings.touch_auto_gas) &armed_auto_taps else &armed_taps;
+    }
+
+    if (driving.driver()) return if (settings.touch_auto_gas) &wheel_auto_taps else &wheel_taps;
+
+    if (driving.driving()) return &passenger_taps;
+
+    if (battle.active()) return &battle_taps;
+
+    return if (@import("parry.zig").listed()) &foot_taps else foot_taps[0 .. foot_taps.len - 1];
+}
+
+fn tapList(area: rl.Rectangle, s: f32, taps: []const Tap) void {
+    const v = theme.view();
+    const cols: usize = if (area.width >= 560 * s) 3 else 2;
+    const rows = (taps.len + cols - 1) / cols;
+    const between = 12 * s;
+    const col_w = (area.width - between * @as(f32, @floatFromInt(cols - 1))) / @as(f32, @floatFromInt(cols));
+    const head = 30 * s;
+    const row_h = @min(56 * s, (area.height - head) / @as(f32, @floatFromInt(rows)));
+    const tall = @min(32 * s, row_h - 4 * s);
+    const k = 14 * s / kit.size(v, .caption);
+    var chips: [3]f32 = @splat(tall);
+
+    for (taps, 0..) |t, i| {
+        if (t.press == .word or t.press == .drag) chips[i % cols] = @max(chips[i % cols], hints.chipWidth(v, t.press) * k);
+    }
+
+    touchart.prepare(touch.layout(@floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight())).unit);
+
+    frame.text(theme.bold, "CONTROLS", area.x + 8 * s, area.y + 10 * s, 14 * s, area.width, kit.muted);
+
+    for (taps, 0..) |t, i| {
+        const col = i % cols;
+        const row = i / cols;
+        const cell: rl.Rectangle = .{ .x = area.x + (col_w + between) * @as(f32, @floatFromInt(col)), .y = area.y + head + row_h * @as(f32, @floatFromInt(row)), .width = col_w, .height = row_h };
+        const mid = cell.y + row_h / 2;
+        const chip_x = cell.x + 8 * s;
+        const wide = if (t.press == .word or t.press == .drag) chips[col] else tall;
+        const label_x = chip_x + chips[col] + 10 * s;
+
+        if (row % 2 == 0) frame.stripe(cell, s, 1);
+
+        hints.chip(v, t.press, .{ .x = chip_x + (chips[col] - wide) / 2, .y = mid - tall / 2, .width = wide, .height = tall }, k, 1);
+        frame.text(theme.bold, t.action, label_x, mid, 16 * s, cell.x + col_w - label_x - 6 * s, kit.cream);
     }
 }
 
@@ -1729,8 +1920,9 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         }
 
         const s = v.spec();
-        const x = if (touch.shown) w / 2 - 160 * u else 36 * u;
-        const base = if (!touch.shown) h - 118 * u else dockBase(w, h, u) - 74 * u;
+        const pads = if (touch.shown) touch.layout(w, h) else null;
+        const x = if (pads) |l| l.stick.x + l.base + 30 * u else 36 * u;
+        const base = if (pads) |l| @min(l.stick.y + l.base, h - 22 * u) - 24 * u else h - 118 * u;
         const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6 * (if (shared.vehicle.openRoads()) race_dial else 1)))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);

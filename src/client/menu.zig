@@ -921,6 +921,7 @@ pub const PauseLayout = struct {
     card: rl.Rectangle,
     slots: [slot_total]rl.Rectangle,
     controls: ?rl.Rectangle,
+    tapped: bool = false,
 };
 
 pub fn pauseLayout() PauseLayout {
@@ -945,8 +946,13 @@ pub fn pauseLayout() PauseLayout {
         const w = @max(290 * s, frame.slimWidth(s, &.{ .{ .label = "RESTART" }, .{ .label = "SETTINGS" }, .{ .label = "MAIN MENU" }, .{ .label = "EXIT GAME" }, .{ .label = "HOOD VIEW" }, .{ .label = "LOADOUT" } }) + 2 * u);
         const between = frame.slimGap(s);
         const high = top + pitch * @as(f32, @floatFromInt(grid.len - 1)) + tall_touch + foot;
-        const card = frame.middle(2 * w + between + 10 * u, high);
-        const cx = card.x + card.width / 2;
+        const column = 2 * w + between;
+        const screen = theme.screenView();
+        const inset = theme.safeInsets();
+        const spare = @min(660 * s, screen.w - inset[0] - inset[2] - column - 15 * u - 20 * s);
+        const listed = if (spare >= 300 * s) spare else 0;
+        const card = frame.middle(column + 10 * u + if (listed > 0) listed + 5 * u else 0, high);
+        const cx = card.x + 5 * u + column / 2;
 
         for (grid, 0..) |pair, row| {
             const y = card.y + top + pitch * @as(f32, @floatFromInt(row));
@@ -958,11 +964,13 @@ pub fn pauseLayout() PauseLayout {
                 slots[left] = both[0];
                 slots[right] = both[1];
             } else {
-                slots[left] = frame.slimRow(1, cx, y, s, 2 * w + between, tall_touch)[0];
+                slots[left] = frame.slimRow(1, cx, y, s, column, tall_touch)[0];
             }
         }
 
-        return .{ .s = s, .u = u, .card = card, .slots = slots, .controls = null };
+        const controls: ?rl.Rectangle = if (listed > 0) .{ .x = card.x + column + 10 * u, .y = card.y + top, .width = listed, .height = high - top - foot } else null;
+
+        return .{ .s = s, .u = u, .card = card, .slots = slots, .controls = controls, .tapped = true };
     }
 
     const combat = [_]usize{ resume_slot, 0, 1, 2, 3 };
@@ -996,7 +1004,7 @@ pub fn pauseSlot(i: usize) rl.Rectangle {
     const l = pauseLayout();
     const r = l.slots[i];
 
-    if (r.width <= 0 or l.controls != null) return r;
+    if (r.width <= 0 or !l.tapped) return r;
 
     return kit.hit(r);
 }

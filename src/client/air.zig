@@ -2134,11 +2134,11 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const armed = arms_mod.live();
     const wide_card = hud_touch.shown and !armed;
     const x = if (!hud_touch.shown) 36 * u else w / 2 - @as(f32, if (armed) 136 else 195) * u;
-    const base = if (hud_touch.shown) @import("hud.zig").dockBase(w, h, u) - 112 * u else h - 150 * u;
+    const base = @import("hud.zig").speedBox(w, h, u).y + 60 * u;
     const kmh = std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(u32, @intFromFloat(a.speed * 3.6))}, 0) catch return;
     const size = 40 * u;
 
-    ui.card(x - 14 * u, base - 60 * u, @as(f32, if (wide_card) 418 else 300) * u, 114 * u, 1);
+    ui.flat(.{ .x = x - 14 * u, .y = base - 60 * u, .width = @as(f32, if (wide_card) 418 else 300) * u, .height = 114 * u }, 10 * u);
 
     ui.text(font, kmh, x, base - size, size, ui.white);
     ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(ui.white, 0.6));

@@ -494,7 +494,7 @@ fn target(g: *const Game, v: theme.View) void {
     const bar_h = v.sp(11);
     const height = v.sp(8) + head + v.sp(4) + bar_h * 2 + v.sp(6) + v.sp(12);
     const x = @round(v.cx() - w / 2);
-    const y = if (touch.shown) @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom, bendsign.bottom) + v.sp(12) else v.h - height - @as(f32, if (raceonline.active) 140 else 98) * @min(v.h / 900, v.w / 1500);
+    const y = @max(v.top + v.up(v.fs(26) * 1.9), nitroview.gauge_bottom, bendsign.bottom) + v.sp(12);
     const mid = y + v.sp(8) + head / 2;
     const start = @round(v.cx() - (name_w + between + tool_w) / 2);
     const k = f.health / rules.max_health;
