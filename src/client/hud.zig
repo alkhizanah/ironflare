@@ -1706,7 +1706,6 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
     if (@import("arms.zig").covers(g)) return;
 
     const driving = @import("driving.zig");
-    const vehicle = shared.vehicle;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
@@ -1780,13 +1779,7 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
 
     if (g.dead > 0) return;
 
-    const at = g.player.center();
+    const spot = driving.offered(g) orelse return;
 
-    for (g.vehicles) |v| {
-        if (!v.alive() or !vehicle.usableBy(at, v) or !vehicle.inView(at, g.yaw, v)) continue;
-
-        interact(font, u, w / 2, h / 2 + 90 * u, if (pad) "Y" else "F", "ENTER", print(&buf, "{s}", .{v.spec().name}), kit.yellow);
-
-        return;
-    }
+    interact(font, u, w / 2, h / 2 + 90 * u, if (pad) "Y" else "F", "ENTER", print(&buf, "{s}", .{g.vehicles[spot.car].spec().name}), kit.yellow);
 }

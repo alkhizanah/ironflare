@@ -367,6 +367,7 @@ const Memory = struct {
 
 const Bed = struct {
     jet: f32 = 0,
+    thrust: f32 = 0,
     other: f32 = 0,
     breeze: f32 = 0,
     water: f32 = 0,
@@ -2268,6 +2269,7 @@ fn onFoot(g: *const Game, vol: f32, dt: f32) void {
 }
 
 const jet_gain: f32 = 0.44;
+const jet_rush: f32 = 0.85;
 const jet_far_gain: f32 = 0.7;
 const breeze_gain: f32 = 0.26;
 const water_gain: f32 = 0.3;
@@ -2434,9 +2436,12 @@ fn vehicles(g: *const Game, dt: f32) void {
         quietExtras();
 
         const k = air.engineLevel();
+        const push = air.thrust();
         const vol = settings.volume(.sfx);
 
-        loop(&tank_engine, &engine, 1.3 + k * 1.1, 0.6 * vol);
+        bed.thrust = eased(bed.thrust, push, dt, 6, 3);
+        loop(&tank_engine, &engine, 0.8 + bed.thrust * 0.7 + k * 0.5, (0.22 + bed.thrust * 0.2) * vol);
+        layer(drone_air, 0.2 + bed.thrust * 0.5 + k * 0.3, jet_rush * vol, 0.72 + bed.thrust * 0.35 + k * 0.25);
         breeze(0, vol);
 
         return;
@@ -2448,6 +2453,7 @@ fn vehicles(g: *const Game, dt: f32) void {
         leaveFeet();
         leaveSeat();
         quietExtras();
+        still(drone_air);
         loop(&tank_engine, &engine, 0.62 + k * 0.5, (0.34 + k * 0.3) * vol);
         breeze(0, vol);
 
@@ -2467,6 +2473,7 @@ fn vehicles(g: *const Game, dt: f32) void {
     const i = seat orelse return onFoot(g, settings.volume(.sfx), dt);
 
     leaveFeet();
+    still(drone_air);
 
     driveVoices(g.vehicles[i], settings.volume(.sfx), dt);
 }

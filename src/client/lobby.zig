@@ -1960,6 +1960,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         if (rl.IsCursorHidden()) rl.EnableCursor();
 
+        @import("keytest.zig").home(dt);
         net.pump();
         menu.update(dt, padId());
         apply();

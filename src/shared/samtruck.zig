@@ -283,6 +283,8 @@ fn travel(t: *Truck, pieces: []const map.Piece, dt: f32) void {
             }
         }
 
+        if (graze(t, pieces, move, dt / parts)) continue;
+
         const slides = [_]Vec3{ vec(move.x, 0, 0), vec(0, 0, move.z) };
         const first: usize = if (@abs(move.x) > @abs(move.z)) 0 else 1;
 
@@ -299,6 +301,56 @@ fn travel(t: *Truck, pieces: []const map.Piece, dt: f32) void {
             return;
         }
     }
+}
+
+const graze_blunt: f32 = 0.8;
+const graze_loss: f32 = 0.35;
+const graze_turn: f32 = 0.9;
+const pivot_rate: f32 = 0.7;
+
+fn wallFace(t: Truck, pieces: []const map.Piece) ?Vec3 {
+    var out: Vec3 = .{};
+
+    for (0..12) |k| {
+        const dir = math.flatDir(@as(f32, @floatFromInt(k)) * std.math.pi / 6.0);
+
+        if (fits(t, pieces, t.pos.add(dir.scale(0.5)), t.yaw)) out = out.add(dir);
+    }
+
+    return if (out.length() > 0.3) out.normalize() else null;
+}
+
+fn graze(t: *Truck, pieces: []const map.Piece, move: Vec3, dt: f32) bool {
+    const n = wallFace(t.*, pieces) orelse return false;
+    const size = move.length();
+    const into = @max(0, -move.dot(n));
+
+    if (size < 1e-6) return false;
+
+    const way = if (move.dot(math.flatDir(t.yaw)) < 0) @as(f32, -1) else 1;
+    const blunt = into > size * graze_blunt;
+    const along = if (blunt) Vec3{} else move.add(n.scale(into));
+    const want = std.math.atan2(along.x * way, along.z * way);
+    const turn = if (blunt or @abs(t.speed) < 2) -t.steer / steer_most * pivot_rate * way * dt else std.math.clamp(wrap(want - t.yaw), -graze_turn * dt, graze_turn * dt);
+
+    for ([_]f32{ turn, 0 }) |spin| {
+        if (blunt and spin == 0) return false;
+
+        for ([_][2]f32{ .{ 1, 0 }, .{ 1, 0.03 }, .{ 1, 0.08 }, .{ 0.5, 0.1 }, .{ 0, 0.05 }, .{ 0, 0.12 }, .{ 0, 0.25 } }) |k| {
+            const to = t.pos.add(along.scale(k[0])).add(n.scale(k[1]));
+
+            if (!fits(t.*, pieces, to, wrap(t.yaw + spin))) continue;
+
+            t.pos.x = to.x;
+            t.pos.z = to.z;
+            t.yaw = wrap(t.yaw + spin);
+            t.speed = if (blunt) 0 else t.speed * (1 - graze_loss * dt);
+
+            return true;
+        }
+    }
+
+    return false;
 }
 
 fn depth(t: Truck, pieces: []const map.Piece, pos: Vec3) usize {
@@ -518,4 +570,48 @@ test "the truck backs away from a wall" {
 
     try std.testing.expect(t.pos.z < stuck - 3);
     try std.testing.expect(@abs(t.speed) <= reverse + 0.01);
+}
+
+test "the truck slides along a slanted wall and steers off a flat one" {
+    var store: [80]map.Piece = undefined;
+
+    for (&store, 0..) |*p, i| {
+        const z = @as(f32, @floatFromInt(i)) * 0.6;
+
+        p.* = .{ .shape = .{ .box = .{ .min = vec(3 - z * 0.2, 0, z), .max = vec(4 - z * 0.2, 6, z + 0.6) } } };
+    }
+
+    grid.reset();
+    defer grid.reset();
+
+    grid.prepare(&store);
+
+    var t = spawn(vec(0, terrain.height(0, 0), 0), 0);
+
+    settle(&t, &store);
+    t.speed = 14;
+
+    var least: f32 = 99;
+
+    for (0..150) |_| {
+        drive(&t, .{ .throttle = 1 }, &store, tick);
+        least = @min(least, t.speed);
+    }
+
+    try std.testing.expect(least > 8);
+    try std.testing.expect(t.pos.z > 20);
+
+    for ([_]f32{ -1, 1 }) |steer| {
+        const pieces = [_]map.Piece{wallAt(20)};
+
+        grid.reset();
+        grid.prepare(&pieces);
+
+        var b = spawn(vec(0, terrain.height(0, 0), 0), 0);
+
+        for (0..400) |_| drive(&b, .{ .throttle = 1 }, &pieces, tick);
+        for (0..360) |_| drive(&b, .{ .throttle = 1, .steer = steer }, &pieces, tick);
+
+        try std.testing.expect(-b.pos.x * steer > 5);
+    }
 }

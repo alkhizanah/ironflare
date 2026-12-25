@@ -590,7 +590,7 @@ fn plan(place: Place) Plan {
     return switch (place) {
         .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jet_ascend, .jet_descend, .reload, .grenade, .jump, .use, .parry } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
-        .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .aims = true },
+        .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .left = .{ .stick = true, .list = &.{.spin} }, .aims = true },
         .drone => .{ .right = .{ .stick = true }, .aims = true },
         .court => .{ .right = .{ .core = .smash, .list = &.{ .drive, .clear, .drop, .jump, .dash } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
@@ -951,7 +951,7 @@ fn armsOffers(b: Button) ?bool {
     if (!state.flying() or state.drone) return null;
 
     return switch (b) {
-        .grenade, .jump => true,
+        .grenade, .jump, .spin => true,
         .jet_ascend, .jet_descend => false,
         else => null,
     };
@@ -999,6 +999,7 @@ fn offered(b: Button) bool {
         .parry => (state.mode == .foot and state.parries) or (editing == .foot and parry.listed()),
         .jump => state.mode != .foot or (!state.dead and !state.jetpack) or editing == .foot,
         .drive, .smash, .drop, .clear, .dash => false,
+        .spin => !state.flying(),
         .jet_ascend => state.sortie or state.drone or (state.mode == .foot and !state.dead),
         .jet_descend => state.sortie or state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
         else => true,
@@ -1938,9 +1939,9 @@ fn glyphFor(b: Button) art.Icon {
         .grab => if (state.gun) .fire else .grab,
         .block => .block,
         .target => .target,
-        .spin => .swap,
+        .spin => if (state.flying()) .sprint else .swap,
         .aim => if (state.flying() or arms.sailing() or carArmed()) .missile else if (state.guards) .block else .aim,
-        .jump => if (arms.live() and state.flying()) .sprint else if (state.mode == .foot) .jump else .handbrake,
+        .jump => if (arms.live() and state.flying()) .rocket_up else if (state.mode == .foot) .jump else .handbrake,
         .gas => .gas,
         .brake => .brake,
         .horn => .horn,
@@ -2009,7 +2010,8 @@ fn labelFor(b: Button) ?[:0]const u8 {
 
 fn wordFor(b: Button) ?[:0]const u8 {
     if (armsOffers(b) == true) switch (b) {
-        .jump => return "FLARE",
+        .jump => return "UP",
+        .spin => return "FLARE",
         .grenade => return "BOMB",
         else => {},
     };

@@ -66,6 +66,7 @@ const lobby = @import("lobby.zig");
 const matchsetup = @import("matchsetup.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
+const keytest = @import("keytest.zig");
 const ridepick = @import("ridepick.zig");
 const battlehud = @import("battlehud.zig");
 const backdrop = @import("backdrop.zig");
@@ -1407,6 +1408,14 @@ var mask_keep: u32 = 0;
 fn timedShots(time: f32) void {
     const prefix = std.c.getenv("DF_SNAPS") orelse return;
 
+    if (keytest.shot()) {
+        var name: [512]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&name, "{s}_key{d}.png", .{ std.mem.sliceTo(prefix, 0), keytest.index() }, 0) catch return;
+
+        rlgl.rlDrawRenderBatchActive();
+        theme.screenshot(file.ptr);
+    }
+
     if (mask_step > 0) {
         var name: [512]u8 = undefined;
         const file = std.fmt.bufPrintSentinel(&name, "{s}_{d}{s}.png", .{ std.mem.sliceTo(prefix, 0), timed_taken - 1, if (mask_step == 1) "a" else "b" }, 0) catch return;
@@ -1611,14 +1620,20 @@ var show_loading = false;
 var world_done = std.atomic.Value(bool).init(false);
 
 fn buildWorldThread() void {
-    shared.world.build(std.heap.page_allocator);
+    buildWorld();
     world_done.store(true, .release);
 }
 
-fn buildWorldAnimated() void {
-    if (!show_loading) return shared.world.build(std.heap.page_allocator);
+fn buildWorld() void {
+    shared.world.build(std.heap.page_allocator);
 
-    const thread = std.Thread.spawn(.{}, buildWorldThread, .{}) catch return shared.world.build(std.heap.page_allocator);
+    if (std.mem.startsWith(u8, @tagName(shared.terrain.current), "battle_")) @import("wallfit.zig").fit();
+}
+
+fn buildWorldAnimated() void {
+    if (!show_loading) return buildWorld();
+
+    const thread = std.Thread.spawn(.{}, buildWorldThread, .{}) catch return buildWorld();
     var p: f32 = 0.1;
 
     while (!world_done.load(.acquire)) {
@@ -2741,6 +2756,8 @@ fn session(ui_dir: []const u8) bool {
 
     while (!rl.WindowShouldClose() and !go_home) {
         const frame_dt = if (cliprec.active) cliprec.step else brawl.fixedStep() orelse fixed_step orelse rl.GetFrameTime();
+
+        keytest.feed(&game, frame_dt);
 
         if (rl.IsKeyPressed(rl.KEY_F5)) restart(app_dir);
 

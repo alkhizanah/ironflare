@@ -1804,6 +1804,14 @@ pub fn engineLevel() f32 {
     return math.clamp01(a.speed / a.spec().top);
 }
 
+pub fn thrust() f32 {
+    if (jetmode.active) return jetmode.level();
+
+    const a = current() orelse return 0;
+
+    return a.throttle;
+}
+
 pub fn prompt(g: *const Game) ?[:0]const u8 {
     if (seat != null) return null;
 

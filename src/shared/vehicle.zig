@@ -920,7 +920,8 @@ fn turnToward(v: *Vehicle, course: Vec3, share: f32, cap: f32) void {
 
     if (@abs(diff) >= 1.4) return;
 
-    const limit = if (v.grounded and v.rush.air == .none and v.rush.tier == .off) cap else std.math.inf(f32);
+    const loose = v.racing or std.math.isInf(cap);
+    const limit = if (!loose or (v.grounded and v.rush.air == .none and v.rush.tier == .off)) cap else std.math.inf(f32);
 
     v.yaw += std.math.clamp(diff * share, -limit, limit);
 }
@@ -1538,6 +1539,176 @@ fn railPush(v: *Vehicle) f32 {
     return hit_speed;
 }
 
+pub fn fits(v: Vehicle, pieces: []const map.Piece) bool {
+    return !hull(pieces, v, v.pos, 1) and !hull(pieces, v, v.pos, -1);
+}
+
+const wriggle_wait: f32 = 0.5;
+const wriggle_most: f32 = 2;
+const wriggle_back: f32 = 2.4;
+const wriggle_spin: f32 = 2.4;
+
+fn openAhead(v: Vehicle, pieces: []const map.Piece, yaw: f32) bool {
+    var probe = v;
+
+    probe.yaw = yaw;
+
+    for ([_]f32{ 0.4, 1.1, 1.9, 2.7 }) |far| {
+        if (hull(pieces, probe, v.pos.add(math.flatDir(yaw).scale(far)), 1)) return false;
+    }
+
+    return true;
+}
+
+fn openWay(v: Vehicle, pieces: []const map.Piece, steer: f32) ?f32 {
+    if (openAhead(v, pieces, v.yaw)) return 0;
+
+    const steered = @abs(steer) > 0.2;
+    const side: f32 = if (steered) -std.math.sign(steer) else 1;
+    const angles = [_]f32{ 0.2, 0.4, 0.6, 0.8, 1, 1.2 };
+
+    for (angles) |a| {
+        if (openAhead(v, pieces, v.yaw + a * side)) return a * side;
+        if (!steered and openAhead(v, pieces, v.yaw - a * side)) return -a * side;
+    }
+
+    return null;
+}
+
+fn squeezeOut(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
+    if (fits(v.*, pieces)) return false;
+
+    for ([_]f32{ 0.2, 0.4, 0.6, 0.9, 1.2 }) |far| for (0..16) |k| {
+        const dir = math.flatDir(@as(f32, @floatFromInt(k)) * std.math.pi / 8.0);
+        const to = v.pos.add(dir.scale(far));
+
+        if (hull(pieces, v.*, to, 1) or hull(pieces, v.*, to, -1)) continue;
+
+        const move = dir.scale(@min(far, wriggle_back * dt));
+
+        v.pos.x += move.x;
+        v.pos.z += move.z;
+
+        return true;
+    };
+
+    return false;
+}
+
+fn wriggle(v: *Vehicle, pieces: []const map.Piece, steer: f32, throttle: f32, dt: f32) void {
+    if (@abs(throttle) < 0.5 or !v.grounded or @abs(v.speed) > 2.5) {
+        v.pinned = 0;
+
+        return;
+    }
+
+    if (v.pinned < wriggle_wait) {
+        const way: f32 = if (throttle < 0) -1 else 1;
+
+        v.pinned = if (hull(pieces, v.*, v.pos.add(v.forward().scale(0.3 * way)), way)) v.pinned + dt else @max(0, v.pinned - dt);
+
+        return;
+    }
+
+    v.pinned += dt;
+
+    if (squeezeOut(v, pieces, dt)) return;
+
+    if (throttle < 0) {
+        v.pinned = 0;
+
+        return;
+    }
+
+    const turn = openWay(v.*, pieces, steer);
+
+    if (v.pinned > wriggle_most or (turn orelse 1) == 0) {
+        v.pinned = 0;
+
+        return;
+    }
+
+    v.speed = 0;
+    v.side = 0;
+    v.yaw_rate = 0;
+
+    if (turn) |a| {
+        var spun = v.*;
+
+        spun.yaw += std.math.clamp(a, -wriggle_spin * dt, wriggle_spin * dt);
+
+        if (!hull(pieces, spun, v.pos, 1)) {
+            v.yaw = spun.yaw;
+
+            return;
+        }
+    }
+
+    const back = v.pos.sub(v.forward().scale(wriggle_back * dt));
+
+    if (!hull(pieces, v.*, back, -1)) {
+        v.pos.x = back.x;
+        v.pos.z = back.z;
+    }
+}
+
+const glide_blunt: f32 = 0.8;
+const glide_drag: f32 = 0.35;
+const glide_creep: f32 = 4;
+const glide_turn: f32 = 1.8;
+
+fn skirt(v: *Vehicle, pieces: []const map.Piece, part: *Vec3, dir_sign: f32, steer: f32, throttle: f32, dt: f32) bool {
+    const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
+    const pace = vel.flatLength();
+    const n = faceOf(pieces, v.*, v.pos, dir_sign);
+    const into = @max(0, -vel.dot(n));
+
+    if (pace > glide_creep and into > pace * glide_blunt) return false;
+
+    const flat = Vec3{ .x = part.x, .z = part.z };
+    const along = flat.sub(n.scale(@min(0, flat.dot(n))));
+
+    const free = for ([_][2]f32{ .{ 1, 0 }, .{ 1, 0.02 }, .{ 1, 0.05 }, .{ 1, 0.1 }, .{ 0.5, 0.1 }, .{ 0, 0.05 }, .{ 0, 0.1 }, .{ 0, 0.2 }, .{ 0, 0.35 } }) |way| {
+        const to = v.pos.add(along.scale(way[0])).add(n.scale(way[1]));
+
+        if (!hull(pieces, v.*, to, dir_sign)) break to;
+    } else return false;
+
+    v.pos.x = free.x;
+    v.pos.z = free.z;
+    part.x = along.x;
+    part.z = along.z;
+
+    const fresh = v.scrape <= 0;
+    const keep = if (fresh) 1 - wallLoss(into) else 1 - glide_drag * dt;
+    const out = vel.add(n.scale(into)).scale(keep);
+
+    turnToward(v, out, if (fresh) 0.5 else 0.12, wall_turn);
+
+    if (pace < glide_creep and @abs(throttle) > 0.2) {
+        const f = v.forward().scale(dir_sign);
+        const lean = f.x * n.z - f.z * n.x;
+        const swing = if (@abs(steer) > 0.2) -steer * dir_sign else -std.math.sign(lean) * @min(1, @abs(lean) * 2);
+
+        if (f.dot(n) < 0.1) v.yaw += swing * glide_turn * dt;
+    }
+
+    v.speed = out.dot(v.forward());
+    v.side = out.dot(v.right());
+    v.scrape = 0.25;
+
+    if (fresh and into > 2.5) {
+        const k = @min(1, into / 30);
+
+        v.impact = @max(v.impact, k);
+        v.jolt = -k * 0.08;
+
+        if (v.twoWheeled() and into > 13 and !v.rush.immune()) fall(v);
+    }
+
+    return true;
+}
+
 fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
     const s = v.spec();
     const climb = v.handling().climb;
@@ -1841,6 +2012,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             break;
         }
 
+        if (!v.racing and skirt(v, pieces, &part, dir_sign, input.steer, throttle, dt)) continue;
+
         const only_x = Vec3{ .x = v.pos.x + part.x, .y = v.pos.y, .z = v.pos.z };
         const only_z = Vec3{ .x = v.pos.x, .y = v.pos.y, .z = v.pos.z + part.z };
         const vel = fwd.scale(v.speed).add(right.scale(v.side));
@@ -1884,7 +2057,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     if (drifting and (stopped or v.scrape > 0.24)) v.drift_hit = true;
 
-    if (v.racing) pry(v, pieces, throttle, dt);
+    if (v.racing) pry(v, pieces, throttle, dt) else wriggle(v, pieces, input.steer, throttle, dt);
 
     const lat_accel = v.speed * v.yaw_rate;
     const bound = terrain.play - 2;
@@ -2399,4 +2572,91 @@ pub fn inView(pos: Vec3, yaw: f32, v: Vehicle) bool {
     const f = math.flatDir(yaw);
 
     return (dx * f.x + dz * f.z) / d > 0.5;
+}
+
+fn slantWall(out: *[80]map.Piece, slope: f32) []const map.Piece {
+    for (out, 0..) |*p, i| {
+        const z = @as(f32, @floatFromInt(i)) * 0.5 - 4;
+        const x = 3 - (z + 4) * slope + 4 * slope;
+
+        p.* = .{ .shape = .{ .box = .{ .min = .{ .x = x, .y = -2, .z = z }, .max = .{ .x = x + 1, .y = 1.4, .z = z + 0.5 } } } };
+    }
+
+    return out;
+}
+
+fn plainGround() terrain.Map {
+    const before = terrain.current;
+
+    terrain.current = .town;
+    terrain.bakeHeights(std.testing.allocator);
+    terrain.current = .facility;
+    terrain.configure();
+
+    return before;
+}
+
+test "a shallow touch slides along a wall and keeps its speed" {
+    var store: [80]map.Piece = undefined;
+    const before = plainGround();
+
+    defer {
+        terrain.current = before;
+        terrain.configure();
+    }
+
+    for ([_]u8{ 0, 7, 13 }) |kind| for ([_]f32{ 0, 0.12, 0.25 }) |slope| {
+        const pieces = slantWall(&store, slope);
+
+        grid.reset();
+        defer grid.reset();
+
+        var v = spawn(kind, .{}, 0.12);
+
+        seated = true;
+        defer seated = false;
+
+        settle(&v, pieces);
+        v.speed = 22;
+
+        var slowest: f32 = 99;
+        var touched = false;
+
+        for (0..90) |_| {
+            step(&v, .{ .throttle = 1 }, pieces, 1.0 / 60.0);
+            touched = touched or v.scrape > 0;
+            slowest = @min(slowest, v.speed);
+        }
+
+        try std.testing.expect(touched);
+        try std.testing.expect(slowest > 14);
+        try std.testing.expect(v.pos.z > 24);
+    };
+}
+
+test "steering frees a car that is pressed against a wall" {
+    const pieces = [_]map.Piece{.{ .shape = .{ .box = .{ .min = .{ .x = -40, .y = -2, .z = 4 }, .max = .{ .x = 40, .y = 1.4, .z = 5 } } } }};
+    const before = plainGround();
+
+    defer {
+        terrain.current = before;
+        terrain.configure();
+    }
+
+    for ([_]u8{ 0, 7, 13 }) |kind| for ([_]f32{ -1, 1 }) |steer| {
+        var v = spawn(kind, .{}, 0);
+
+        seated = true;
+        defer seated = false;
+
+        settle(&v, &pieces);
+
+        for (0..50) |_| step(&v, .{ .throttle = 1 }, &pieces, 1.0 / 60.0);
+
+        const from = v.pos;
+
+        for (0..120) |_| step(&v, .{ .throttle = 1, .steer = steer }, &pieces, 1.0 / 60.0);
+
+        try std.testing.expect(-(v.pos.x - from.x) * steer > 4);
+    };
 }

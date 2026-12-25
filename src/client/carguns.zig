@@ -77,7 +77,7 @@ pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{
 pub var cues: [16]Cue = @splat(.{});
 pub var cue_count: u32 = 0;
 
-var racks: [vehicle.count]rules.Rack = @splat(.{});
+pub var racks: [vehicle.count]rules.Rack = @splat(.{});
 var looks: [std.enums.values(Part).len]?rl.Model = @splat(null);
 var loaded = false;
 var held_aim = false;

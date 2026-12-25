@@ -24,7 +24,7 @@ const extra = [_][]const u8{ "skimmer", "grimtide", "porcupine" };
 var sel: [names.len]usize = @splat(0);
 var tab: usize = 0;
 var cool: f32 = 0;
-var shown: u64 = 0;
+var shown: u64 = std.math.maxInt(u64) - 30;
 var pictures: [extra.len]?rl.Texture2D = @splat(null);
 var crops: [extra.len]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 1, .height = 1 });
 

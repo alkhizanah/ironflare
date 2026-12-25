@@ -251,6 +251,12 @@ fn place(l: Layout) Slots {
     return out;
 }
 
+pub fn center(c: Choice) Point {
+    const r = place(layout()).get(c).r;
+
+    return .{ .x = r.x + r.width / 2, .y = r.y + r.height / 2 };
+}
+
 fn reach(l: Layout, r: rl.Rectangle) rl.Rectangle {
     const h = @max(r.height, @min(l.finger, r.height + 2 * 5 * l.s));
 

@@ -917,15 +917,17 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     landfx.reset();
 }
 
-fn enter(g: *Game) void {
+const Place = struct { car: usize, slot: u8 };
+
+pub fn offered(g: *const Game) ?Place {
     const at = g.player.center();
-    var best: ?usize = null;
+    var best: ?Place = null;
     var best_d: f32 = 1e9;
 
-    var best_slot: u8 = 0;
-
     for (g.vehicles, 0..) |v, i| {
-        if (!v.alive() or !vehicle.usableBy(at, v) or !vehicle.inView(at, g.yaw, v)) continue;
+        if (!v.alive() or !vehicle.usableBy(at, v)) continue;
+
+        if (!battle.active() and !vehicle.inView(at, g.yaw, v)) continue;
 
         if (crews.pilotOf(.car, i)) |by| if (!battle.mates(by, game_mod.you)) continue;
 
@@ -934,12 +936,17 @@ fn enter(g: *Game) void {
 
         if (d < best_d) {
             best_d = d;
-            best = i;
-            best_slot = slot;
+            best = .{ .car = i, .slot = slot };
         }
     }
 
-    board(g, best orelse return, best_slot);
+    return best;
+}
+
+fn enter(g: *Game) void {
+    const spot = offered(g) orelse return;
+
+    board(g, spot.car, spot.slot);
 }
 
 pub fn take(g: *Game, i: usize) void {
@@ -1193,7 +1200,7 @@ fn propHit(origin: Vec3, dir: Vec3, limit: f32) ?f32 {
             else => {},
         }
 
-        if (info.foliage) continue;
+        if (info.foliage or (battle.active() and info.group == .tree and info.collide == .trunk)) continue;
 
         const s = pl.scale;
         const lo_y = pl.pos.y + info.min[1] * s;
@@ -1245,7 +1252,7 @@ fn insideProp(p: Vec3, margin: f32) bool {
             else => {},
         }
 
-        if (info.foliage) continue;
+        if (info.foliage or (battle.active() and info.group == .tree and info.collide == .trunk)) continue;
 
         const s = pl.scale;
         const lo_y = pl.pos.y + info.min[1] * s - margin;

@@ -30,6 +30,7 @@ fn load(map: terrain.Map) void {
     terrain.configure();
     world.reset(gpa);
     world.build(gpa);
+    @import("wallfit.zig").fit();
     shared.grid.reset();
     battle.survey();
 }
@@ -128,4 +129,169 @@ test "battle matches end with a winner" {
 
         try std.testing.expect(g.match_phase == .results);
     }
+}
+
+test "a car scrapes along every slanted island wall without stopping" {
+    const vehicle = shared.vehicle;
+
+    load(.battle_island);
+
+    var walls: usize = 0;
+    var kept: usize = 0;
+    var slow: usize = 0;
+    var total: f32 = 0;
+
+    vehicle.seated = true;
+    defer vehicle.seated = false;
+
+    for (world.placements) |pl| {
+        const info = shared.props.info(pl.kind);
+
+        if (std.mem.indexOf(u8, info.file, "swall") == null or @min(@abs(@cos(pl.yaw)), @abs(@sin(pl.yaw))) < 0.2) continue;
+
+        const along = Vec3{ .x = @cos(pl.yaw), .z = -@sin(pl.yaw) };
+        const out = Vec3{ .x = @sin(pl.yaw), .z = @cos(pl.yaw) };
+        const from = pl.pos.add(out.scale(2.6)).sub(along.scale(4));
+        const at = Vec3{ .x = from.x, .y = terrain.height(from.x, from.z), .z = from.z };
+        const heading = along.scale(0.97).sub(out.scale(0.24));
+
+        var v = vehicle.spawn(if (walls % 2 == 0) 13 else 7, at, std.math.atan2(heading.x, heading.z));
+
+        if (!vehicle.fits(v, world.pieces)) continue;
+
+        vehicle.settle(&v, world.pieces);
+        v.speed = 22;
+        walls += 1;
+
+        var least: f32 = 99;
+
+        for (0..30) |_| {
+            vehicle.step(&v, .{ .throttle = 1 }, world.pieces, dt);
+            least = @min(least, @abs(v.speed));
+        }
+
+        total += least;
+
+        if (least > 13) kept += 1;
+        if (least < 4) slow += 1;
+    }
+
+    std.debug.print("walls {d}, kept speed {d}, near stop {d}, mean slowest {d:.1} m/s\n", .{ walls, kept, slow, total / @as(f32, @floatFromInt(@max(1, walls))) });
+    try std.testing.expect(walls > 20);
+    try std.testing.expect(kept * 10 > walls * 7);
+}
+
+test "steering frees a car or bike pressed into any slanted island wall" {
+    const vehicle = shared.vehicle;
+
+    load(.battle_island);
+
+    var tries: usize = 0;
+    var stuck: usize = 0;
+    var alone: usize = 0;
+
+    vehicle.seated = true;
+    defer vehicle.seated = false;
+
+    for (world.placements) |pl| {
+        if (std.mem.indexOf(u8, shared.props.info(pl.kind).file, "swall") == null) continue;
+
+        for ([_]u8{ 13, 7 }) |kind| for ([_]f32{ -0.5, 0, 0.5 }) |angle| {
+            const out = shared.math.flatDir(pl.yaw + angle);
+            const from = pl.pos.add(out.scale(5));
+            const at = Vec3{ .x = from.x, .y = terrain.height(from.x, from.z), .z = from.z };
+            var v = vehicle.spawn(kind, at, pl.yaw + angle + std.math.pi);
+
+            if (!vehicle.fits(v, world.pieces)) continue;
+
+            vehicle.settle(&v, world.pieces);
+            v.speed = 12;
+
+            for (0..120) |_| vehicle.step(&v, .{ .throttle = 1 }, world.pieces, dt);
+
+            const held = v.pos;
+            var best: f32 = 0;
+
+            for ([_]f32{ -1, 0, 1 }, 0..) |steer, k| {
+                var w = v;
+                var far: f32 = 0;
+
+                for (0..240) |_| {
+                    vehicle.step(&w, .{ .throttle = 1, .steer = steer }, world.pieces, dt);
+                    far = @max(far, w.pos.sub(held).flatLength());
+                }
+
+                best = @max(best, far);
+
+                if (k == 1 and far < 3) alone += 1;
+            }
+
+            tries += 1;
+
+            if (best < 3) stuck += 1;
+        };
+    }
+
+    std.debug.print("pressed {d}, still stuck {d}, stuck on throttle alone {d}\n", .{ tries, stuck, alone });
+    try std.testing.expect(tries > 100);
+    try std.testing.expect(stuck * 100 < tries * 3);
+}
+
+test "a brush at speed never spins a car or bike on any slanted island wall" {
+    const vehicle = shared.vehicle;
+
+    load(.battle_island);
+
+    vehicle.seated = true;
+    defer vehicle.seated = false;
+
+    var brushes: usize = 0;
+    var spun: usize = 0;
+    var most: f32 = 0;
+    var quickest: f32 = 0;
+
+    for (world.placements) |pl| {
+        if (std.mem.indexOf(u8, shared.props.info(pl.kind).file, "swall") == null) continue;
+
+        for ([_]u8{ 13, 7 }) |kind| for ([_]f32{ 0, std.math.pi }) |flip| for ([_]f32{ -0.45, -0.25, -0.12, 0.12, 0.25, 0.45 }) |angle| {
+            const face = pl.yaw + flip;
+            const way = face + std.math.pi / 2.0 + angle;
+            const from = pl.pos.add(shared.math.flatDir(face).scale(2.2)).sub(shared.math.flatDir(way).scale(5));
+            const at = Vec3{ .x = from.x, .y = terrain.height(from.x, from.z), .z = from.z };
+            var v = vehicle.spawn(kind, at, way);
+
+            if (!vehicle.fits(v, world.pieces)) continue;
+
+            vehicle.settle(&v, world.pieces);
+            v.speed = 22;
+
+            var last = v.yaw;
+            var turned: f32 = 0;
+            var far: f32 = 0;
+
+            for (0..90) |_| {
+                vehicle.step(&v, .{ .throttle = 1 }, world.pieces, dt);
+
+                const change = std.math.atan2(@sin(v.yaw - last), @cos(v.yaw - last));
+
+                last = v.yaw;
+
+                if (@abs(v.speed) < 5) continue;
+
+                turned += change;
+                far = @max(far, @abs(turned));
+                quickest = @max(quickest, @abs(change) / dt);
+            }
+
+            brushes += 1;
+            most = @max(most, far);
+
+            if (far > 1.2) spun += 1;
+        };
+    }
+
+    std.debug.print("brushes {d}, turned over 70 degrees {d}, most {d:.2} rad, quickest {d:.2} rad/s\n", .{ brushes, spun, most, quickest });
+    try std.testing.expect(brushes > 100);
+    try std.testing.expectEqual(0, spun);
+    try std.testing.expect(quickest < 12);
 }

@@ -1706,7 +1706,9 @@ pub const Game = struct {
         g.findNearDrop();
         var car_c = c;
 
-        if (air.update(g, dt, c) or air.flying()) car_c.enter = false;
+        if (battle.hops(g, c)) car_c.enter = true;
+
+        if (air.update(g, dt, car_c) or air.flying()) car_c.enter = false;
 
         if (arms.update(g, dt, car_c)) car_c.enter = false;
 

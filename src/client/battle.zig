@@ -1,4 +1,5 @@
 const std = @import("std");
+const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const air = @import("air.zig");
@@ -410,7 +411,7 @@ pub fn seat(_: *Game) void {
 
     state.go = auto;
 
-    if (auto) sortie.fromEnv();
+    if (auto or std.c.getenv("DF_KEYTEST") != null) sortie.fromEnv();
 }
 
 pub fn step(_: *Game) void {}
@@ -521,7 +522,7 @@ pub fn rescue(g: *Game, i: usize) void {
     }
 }
 
-pub fn filter(g: *Game, c: *game_mod.Controls) void {
+pub fn filter(_: *Game, c: *game_mod.Controls) void {
     if (!active()) return;
 
     c.fireball = false;
@@ -539,9 +540,12 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
         c.throw_gun = false;
     }
 
-    if (g.dead > 0 or me().stage != .ground or g.match_phase != .live) return;
+}
 
-    if (c.interact) c.enter = true;
+pub fn hops(g: *const Game, c: game_mod.Controls) bool {
+    if (!active() or !c.interact or g.dead > 0 or g.match_phase != .live) return false;
+
+    return me().stage == .ground and (rl.IsKeyPressed(rl.KEY_E) or !(air.flying() or driving.driving() or arms.riding()));
 }
 
 pub fn soak(slot: usize, amount: f32) f32 {

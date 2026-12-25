@@ -82,7 +82,7 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
         cannon(g, i);
     }
 
-    if (pressed and a.missiles > 0 and lock.full and a.missile_cd <= 0) {
+    if (pressed and a.missiles > 0 and a.missile_cd <= 0) {
         haptics.play(.rocket, 0.8);
         launch(g, i);
     }
@@ -135,12 +135,16 @@ fn launch(g: *const Game, i: usize) void {
     const a = &air.crafts[i];
     const b = a.basis();
     const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
-    const jet = lock.target == .jet;
-    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(6)).sub(b.y.scale(5)), game_mod.you, lock.target);
+    const target: guided.Target = if (lock.full) lock.target else .none;
+    const jet = target == .jet or target == .none;
+    const push = if (target == .none) math.lookDir(g.yaw, g.pitch).scale(a.speed + 12) else a.vel.add(b.z.scale(6)).sub(b.y.scale(5));
+    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, push, game_mod.you, target);
 
     fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
     arms.kick(0.5);
-    missilecam.start(g, fired.?, .aim);
+
+    if (target != .none) missilecam.start(g, fired.?, .aim);
+
     side = -side;
     a.missiles -= 1;
     a.missile_cd = 0.6;

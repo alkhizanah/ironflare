@@ -120,7 +120,7 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, battle_mod);
 
-    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{"battle matches"} }));
+    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{ "battle matches", "slanted island wall" } }));
 
     battle_sim.has_side_effects = true;
     b.step("battlesim", "Play whole Battle matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);
