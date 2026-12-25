@@ -486,18 +486,54 @@ fn height(x: f32, z: f32) f32 {
     return h + mountains(x, z) + driftAt(x, z);
 }
 
-fn dune(x: f32, z: f32) f32 {
-    const bend = @sin(x * 0.07 + z * 0.05) * 1.6;
-
-    return t.fbm((x * 0.86 + z * 0.51 + bend) * 0.105 + 7, (z * 0.86 - x * 0.51 + bend) * 0.23 - 4);
+fn brow(x: f32, z: f32) f32 {
+    return 1 - @abs(t.fbm(x, z) - 0.47) * 4;
 }
 
-fn ripple(x: f32, z: f32) f32 {
+fn drifts(x: f32, z: f32) f32 {
     const along = x * 0.86 + z * 0.51;
     const across = z * 0.86 - x * 0.51;
-    const bend = t.fbm(x * 0.09 + 21, z * 0.09 - 13) * 2.6;
+    const bend = t.fbm(x * 0.045 + 21, z * 0.045 - 13) * 3.2;
 
-    return t.fbm(along * 0.3 + 5, across * 0.56 + bend) + 0.45 * t.fbm(along * 0.95 - 8, across * 1.25 + bend);
+    return 1.5 * brow(along * 0.045 + 7, across * 0.1 + bend) + 0.42 * brow(along * 0.17 + 5, across * 0.38 + bend) + 0.2 * t.fbm(along * 0.75 - 8, across * 1.5 + bend);
+}
+
+fn folds(x: f32, z: f32) f32 {
+    return 3.4 * brow(x * 0.03 + 3, z * 0.03 - 8) + 1.1 * brow(x * 0.085 - 4, z * 0.085 + 6) + 0.2 * brow(x * 0.27 + 9, z * 0.27) + 0.07 * t.fbm(x * 0.9, z * 0.9);
+}
+
+const Cell = struct { gap: f32, u: f32, v: f32, id: f32 };
+
+fn scatter(i: f32, j: f32, salt: f32) f32 {
+    const n = @sin(i * 127.1 + j * 311.7 + salt * 74.7) * 43758.547;
+
+    return n - @floor(n);
+}
+
+fn cells(u: f32, v: f32) Cell {
+    const iu = @floor(u);
+    const iv = @floor(v);
+    var near: f32 = 9;
+    var next: f32 = 9;
+    var out: Cell = .{ .gap = 0, .u = 0, .v = 0, .id = 0 };
+
+    for (0..9) |at| {
+        const cu = iu + @as(f32, @floatFromInt(at % 3)) - 1;
+        const cv = iv + @as(f32, @floatFromInt(at / 3)) - 1;
+        const du = u - cu - 0.15 - 0.7 * scatter(cu, cv, 1);
+        const dv = v - cv - 0.15 - 0.7 * scatter(cu, cv, 2);
+        const d = @sqrt(du * du + dv * dv);
+
+        if (d < near) {
+            next = near;
+            near = d;
+            out = .{ .gap = 0, .u = du, .v = dv, .id = scatter(cu, cv, 3) };
+        } else next = @min(next, d);
+    }
+
+    out.gap = next - near;
+
+    return out;
 }
 
 fn crumbs(x: f32, z: f32) f32 {
@@ -508,10 +544,21 @@ fn facing(comptime field: fn (f32, f32) f32, x: f32, z: f32, reach: f32) f32 {
     return field(x - sun_x * reach, z - sun_z * reach) - field(x + sun_x * reach, z + sun_z * reach);
 }
 
-fn snowTone(v: f32) [3]f32 {
-    const low = mix3(.{ 156, 173, 212 }, .{ 210, 211, 224 }, t.smooth(-1.0, 0.0, v));
+var feet: [8][2]f32 = undefined;
+var feet_n: usize = 0;
 
-    return mix3(low, .{ 252, 240, 231 }, t.smooth(0.0, 0.8, v));
+fn footDistance(x: f32, z: f32) f32 {
+    var best: f32 = 100;
+
+    for (feet[0..@min(feet_n, feet.len)]) |f| best = @min(best, @sqrt((x - f[0]) * (x - f[0]) + (z - f[1]) * (z - f[1])));
+
+    return best;
+}
+
+fn snowTone(v: f32) [3]f32 {
+    const low = mix3(.{ 104, 134, 186 }, .{ 189, 191, 211 }, t.smooth(-1.0, 0.05, v));
+
+    return mix3(low, .{ 251, 239, 234 }, t.smooth(0.0, 0.95, v));
 }
 
 const Lane = struct { x: f32, half: f32, crosses: bool };
@@ -591,53 +638,82 @@ fn rimRun(x: f32, z: f32) f32 {
     return std.math.atan2(z, x) * 95 + (t.fbm(x * 0.045 + 2, z * 0.045 - 6) - 0.47) * 19 + (t.fbm(x * 0.13 - 9, z * 0.13 + 5) - 0.47) * 4;
 }
 
-fn crag(x: f32, z: f32) f32 {
-    const out = @max(@abs(x), @abs(z));
-    const a = rimRun(x, z) + out * 0.35;
-    const u = a + (t.fbm(a * 0.05 + 7, out * 0.06) - 0.47) * 16;
-    const big = 1 - @abs(t.fbm(u * 0.075 + 3, out * 0.06) - 0.47) * 5;
-    const mid = 1 - @abs(t.fbm(u * 0.31 - 8, out * 0.17 + 6) - 0.47) * 5;
-
-    return 0.58 * big + 0.42 * mid;
-}
-
 fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope {
     const out = @max(@abs(x), @abs(z));
     const a = rimRun(x, z);
     const lean = -(gx * sun_x + gz * sun_z);
-    const sunward = t.smooth(0.0, 0.55, lean);
     const cap = t.smooth(def.half - 5, def.half - 1.5, out);
-    const form = crag(x, z);
-    const side = facing(crag, x, z, 0.9);
-    const chips = t.fbm(a * 0.95 + h * 0.5, h * 0.8 - 3) - 0.47;
-    const lit = @max(t.smooth(-0.34, 0.2, side + chips * 0.7 + lean * 0.05), cap);
-    const cool = mix3(.{ 138, 157, 203 }, .{ 190, 199, 222 }, sunward);
-    const snow = mix3(cool, .{ 250, 239, 231 }, lit);
+    const far = @sqrt(x * x + z * z);
+    const along = (sun_z * x - sun_x * z) / far;
+    const wobble = t.fbm(x * 0.22 + 3, z * 0.22 - 9) - 0.47;
+
+    const block = cells(a * 0.15 + wobble * 0.8, h * 0.062 + wobble * 0.5 + 4);
+    const chunk = cells(a * 0.42 + wobble * 1.2 + 9, h * 0.17 + wobble - 3);
+    const grit = t.fbm(a * 1.3, h * 1.1 + 5) - 0.47;
 
     const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
-    const climb = t.smooth(0.7, 1.7, grad) * high * (1 - cap);
-    const bare = form * 0.62 + cluster * 2.1 + chips * 0.6 + climb * 0.42;
-    const wall = t.smooth(0.77, 0.81, bare) * t.smooth(0.12, 0.35, climb);
+    const climb = t.smooth(0.55, 1.5, grad) * high * (1 - cap);
+    const mass = 0.4 + cluster * 3.1 + climb * 0.55 + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
+    const shelf = t.smooth(0.16, 0.3, block.v + grit * 0.5) * t.smooth(0.3, 0.42, block.id) + t.smooth(0.24, 0.36, chunk.v + grit * 0.4) * t.smooth(0.55, 0.65, chunk.id) * 0.9;
+    const wall = t.smooth(0.8, 0.84, mass) * t.smooth(0.1, 0.3, climb) * (1 - t.smooth(0.4, 0.6, shelf));
 
-    const joint = t.fbm(a * 0.62 + h * 0.42 + 9, h * 0.34 - a * 0.1);
-    const crack = 1 - t.smooth(0.0, 0.05, @abs(joint - 0.47));
-    const bed = t.fbm(a * 0.1, h * 1.1 + a * 0.12);
-    const face = t.smooth(-0.22, 0.26, side + (joint - 0.47) * 0.9 + lean * 0.1);
-    const bright = (0.78 + 0.34 * bed) * (1 - 0.5 * crack);
-    const stone = mix3(.{ 72, 70, 74 }, .{ 146, 133, 120 }, face);
-    const rock = [3]f32{ stone[0] * bright, stone[1] * bright, stone[2] * bright };
+    const facet = 0.46 + (block.u * 1.1 + chunk.u * 0.75) * along * 1.25 + block.v * 0.35 + (chunk.id - 0.5) * 0.4 + grit * 0.7 + std.math.clamp(lean, -0.4, 0.4) * 0.45;
+    const crack = (1 - 0.62 * (1 - t.smooth(0.0, 0.2, block.gap + grit * 0.12))) * (1 - 0.34 * (1 - t.smooth(0.0, 0.16, chunk.gap + grit * 0.1)));
+    const stone = mix3(.{ 42, 47, 58 }, .{ 132, 124, 116 }, t.smooth(0.05, 0.95, facet));
+    const rock = [3]f32{ stone[0] * crack, stone[1] * crack, stone[2] * crack };
 
-    const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad + chips * 0.9);
-    const column = 0.62 * t.fbm(x * 0.5 + 4, h * 0.03) + 0.38 * t.fbm(x * 1.5 - 3, h * 0.05);
-    const drop = t.fbm(x * 0.5 - 7, 2.5);
-    const hang = t.smooth(0.0, 1.0, h - 9.5 - (drop - 0.47) * 13);
-    const sheet = t.smooth(0.3, 0.5, fall) * hang * t.smooth(0.29, 0.33, t.fbm(x * 0.3 + 21, h * 0.05));
-    const rib = t.smooth(0.36, 0.5, column);
-    const lump = 0.86 + 0.3 * t.fbm(x * 0.9 + 2, h * 0.42 - 5);
-    const tint = mix3(mix3(.{ 84, 174, 226 }, .{ 110, 188, 230 }, rib), .{ 178, 220, 240 }, t.smooth(0.5, 0.6, column));
-    const ribs = [3]f32{ tint[0] * lump, tint[1] * lump, tint[2] * lump };
+    const lee = (1 - t.smooth(0.0, 0.1, wall)) * t.smooth(0.55, 0.8, mass) * t.smooth(0.1, 0.3, climb);
+    const tone = facing(folds, x, z, 0.5) * 2.1 + std.math.clamp(lean, -0.7, 0.35) * 0.75 + 0.04 - lee * 0.3 + cap * 0.3;
+    const lit = snowTone(std.math.clamp(tone, -1, 1));
+    const dim = 1 - 0.1 * t.smooth(0.05, 0.5, lean);
+    const snow = [3]f32{ lit[0] * dim, lit[1] * dim, lit[2] * dim };
+
+    const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad + grit * 0.9);
+    const hang = t.smooth(0.0, 1.0, h - 9.5 - (t.fbm(x * 0.5 - 7, 2.5) - 0.47) * 13) * (1 - t.smooth(-1.2, 0.2, h - 25 + (t.fbm(x * 0.21 + 2, 8.5) - 0.47) * 22));
+    const sheet = t.smooth(0.3, 0.5, fall) * hang * t.smooth(0.33, 0.37, t.fbm(x * 0.2 + 21, h * 0.03));
+    const rib = cells(x * 0.62 + (t.fbm(x * 0.4, h * 0.16) - 0.47) * 1.6, h * 0.075 + 2);
+    const lump = 0.84 + 0.36 * t.fbm(x * 1.1 + 2, h * 0.5 - 5);
+    const glaze = mix3(mix3(.{ 44, 68, 90 }, .{ 80, 114, 136 }, t.smooth(0.02, 0.34, rib.gap)), .{ 146, 178, 196 }, t.smooth(0.1, 0.36, -rib.u * 0.8 + grit * 0.5) * 0.75);
+    const ribs = [3]f32{ glaze[0] * lump, glaze[1] * lump, glaze[2] * lump };
 
     return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall, sheet) };
+}
+
+pub fn crag(x: f32, z: f32) f32 {
+    const rim_at = rimEdge(x, z);
+
+    if (rim_at < def.play + 5) return 0;
+
+    const h = t.height(x, z);
+    const gx = (t.height(x + 3, z) - t.height(x - 3, z)) / 6;
+    const gz = (t.height(x, z + 3) - t.height(x, z - 3)) / 6;
+    const grad = @sqrt(gx * gx + gz * gz);
+    const high = t.smooth(def.play + 6, def.play + 14, rim_at);
+    const climb = t.smooth(0.45, 1.3, grad) * high;
+
+    if (climb <= 0) return 0;
+
+    const out = @max(@abs(x), @abs(z));
+    const reach = 1 + 5 / @max(out, 1);
+    const crest = 1 - t.smooth(0.25, 0.75, (t.height(x * reach, z * reach) - h) / 5);
+    const cap = @max(t.smooth(def.half - 5, def.half - 1.5, out), crest);
+    const a = rimRun(x, z);
+    const wobble = t.fbm(x * 0.22 + 3, z * 0.22 - 9) - 0.47;
+    const block = cells(a * 0.15 + wobble * 0.8, h * 0.062 + wobble * 0.5 + 4);
+    const chunk = cells(a * 0.42 + wobble * 1.2 + 9, h * 0.17 + wobble - 3);
+    const grit = t.fbm(a * 1.3, h * 1.1 + 5) - 0.47;
+    const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
+    const mass = 0.4 + cluster * 3.1 + climb * 0.55 * (1 - cap) + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
+    const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad);
+    const stone = t.smooth(0.62, 0.92, mass) * t.smooth(0.1, 0.4, climb) * (1 - fall);
+    const big = t.smooth(0.0, 0.3, block.gap);
+    const small = t.smooth(0.0, 0.24, chunk.gap);
+    const face = big * (1.0 + (block.id - 0.5) * 2.4 + block.u * 1.5 - block.v * 0.8) + small * (0.5 + (chunk.id - 0.5) * 1.3 + chunk.u * 0.8) + grit * 0.7 - 0.5;
+    const rib = cells(x * 0.62 + (t.fbm(x * 0.4, h * 0.16) - 0.47) * 1.6, h * 0.075 + 2);
+    const ice = t.smooth(0.0, 0.4, rib.gap) * (0.9 + rib.id) + t.fbm(x * 1.1 + 2, h * 0.5 - 5) * 0.5 - 0.6;
+    const drift = (folds(x, z) - folds(x + 5, z + 5)) * 0.5;
+
+    return high * (1 - 0.82 * cap) * (stone * face + fall * ice + (1 - stone) * (1 - fall) * climb * drift);
 }
 
 fn rockFoot(x: f32, z: f32) f32 {
@@ -676,10 +752,8 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     const drift = t.fbm(x * 0.022 + 4, z * 0.022);
     const wind = t.fbm(x * 0.052 + z * 0.019, z * 0.15 - drift * 4.0);
-    const swell = t.smooth(0.34, 0.66, dune(x, z));
-    const roll = facing(dune, x, z, 1.09) * 3.4;
-    const wave = facing(ripple, x, z, 0.4) * 2.5;
-    var c = snowTone(std.math.clamp(roll + wave + (swell - 0.5) * 0.4 + 0.14, -1, 1));
+    const lean_in = std.math.clamp(-(gx * sun_x + gz * sun_z), -0.5, 0.4);
+    var c = snowTone(std.math.clamp(facing(drifts, x, z, 0.45) * 1.55 + lean_in * 0.9 + 0.06, -1, 1));
 
     const pd = pisteDist(x, z);
     const lane = 1 - t.smooth(13, 19, pd + wind * 2);
@@ -736,14 +810,22 @@ fn ground(x: f32, z: f32) api.Rgb {
     const wall = wallDist(x, z) + (wind - 0.5) * 0.5;
     const drift_lip = t.smooth(0.5, 1.1, wall) * (1 - t.smooth(1.3, 2.6, wall));
 
-    c = mix3(c, .{ 128, 147, 182 }, (1 - t.smooth(0.0, 1.5, wall)) * 0.8);
+    c = mix3(c, .{ 134, 152, 186 }, (1 - t.smooth(0.0, 1.5, wall)) * 0.55);
     c = mix3(c, .{ 236, 232, 232 }, drift_lip * 0.5);
 
-    if (wall < 3) c = mix3(c, snowTone(std.math.clamp(facing(crumbs, x, z, 0.36) * 7, -1, 1)), (1 - t.smooth(1.4, 3.0, wall)) * 0.6);
+    if (wall < 3) c = mix3(c, snowTone(std.math.clamp(facing(crumbs, x, z, 0.36) * 2.6 + 0.1, -1, 1)), (1 - t.smooth(1.4, 3.0, wall)) * 0.6);
+
+    const post = footDistance(x, z);
+
+    if (post < 3.4) {
+        const clump = facing(crumbs, x, z, 0.36) * 2.8 + 0.2 - 0.9 * t.smooth(1.5, 0.95, post) + 0.35 * bell(post, 1.9, 0.5);
+
+        c = mix3(c, snowTone(std.math.clamp(clump, -1, 1)), 1 - t.smooth(2.0, 3.4, post + (crumbs(x, z) - 0.5)));
+    }
 
     const foot = rockFoot(x, z);
 
-    if (foot > 0) c = mix3(c, snowTone(std.math.clamp(facing(leeDrift, x, z, 0.8) * 3 + facing(crumbs, x, z, 0.36) * 4 + 0.1, -1, 1)), foot * 0.8);
+    if (foot > 0) c = mix3(c, snowTone(std.math.clamp(facing(leeDrift, x, z, 0.8) * 2.4 + facing(crumbs, x, z, 0.36) * 2 + 0.1, -1, 1)), foot * 0.8);
 
     if (slope) |at| {
         c = mix3(c, at.snow, reach);
@@ -754,11 +836,11 @@ fn ground(x: f32, z: f32) api.Rgb {
     const depth = 1 - t.smooth(-8.5, -0.6, pdist);
     const frost = t.fbm(x * 0.19 + 3, z * 0.27 - 6);
     const clear = t.smooth(0.44, 0.6, t.fbm(x * 0.11 - 5, z * 0.13 + 7) + depth * 0.05);
-    const ice = mix3(.{ 104, 182, 196 }, .{ 20, 88, 116 }, clear * (0.35 + 0.65 * depth));
-    const vein = @abs(t.fbm(x * 0.13 + 8, z * 0.13 + 3) - 0.47) * 12;
-    const hair = @abs(t.fbm(x * 0.31 - 4, z * 0.31 + 12) - 0.47) * 6;
-    const seam = @max(1 - t.smooth(0.05, 0.32, vein), (1 - t.smooth(0.03, 0.2, hair)) * 0.55);
-    var lakec = mix3(ice, .{ 158, 214, 224 }, t.smooth(0.5, 0.62, frost) * 0.32);
+    const ice = mix3(.{ 48, 132, 146 }, .{ 10, 70, 90 }, clear * (0.35 + 0.65 * depth));
+    const plate = cells(x * 0.13 + (frost - 0.47) * 0.5, z * 0.13 + 3);
+    const shard = cells(x * 0.34 + 5, z * 0.34 - (frost - 0.47) * 0.8);
+    const seam = @max(1 - t.smooth(0.012, 0.04, plate.gap), (1 - t.smooth(0.01, 0.05, shard.gap)) * t.smooth(0.4, 0.7, shard.id) * 0.5);
+    var lakec = mix3(ice, .{ 92, 164, 176 }, t.smooth(0.5, 0.62, frost) * 0.4);
 
     lakec = mix3(lakec, .{ 222, 242, 248 }, seam * 0.92);
     lakec = mix3(lakec, .{ 214, 226, 240 }, t.smooth(0.64, 0.7, frost + (rut - 0.47) * 0.35) * 0.6);
@@ -767,7 +849,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     c = mix3(c, lakec, 1 - t.smooth(-1.3, 0.48, shore));
     if (@abs(shore - 1) < 4) {
-        const lip = facing(pondLip, x, z, 0.5) * 2.4 + facing(crumbs, x, z, 0.36) * 4;
+        const lip = facing(pondLip, x, z, 0.5) * 1.1 + facing(crumbs, x, z, 0.36) * 4;
 
         c = mix3(c, snowTone(std.math.clamp(0.1 + lip, -1, 1)), t.smooth(-0.2, 0.5, shore) * (1 - t.smooth(2.6, 4.6, shore)));
         c = mix3(c, .{ 52, 104, 142 }, (1 - t.smooth(0.0, 0.55, @abs(shore + 0.45))) * t.smooth(0.0, 0.5, -facing(pondLip, x, z, 0.5)) * 0.75);
@@ -779,6 +861,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     if (lines > 0) {
         c = mix3(c, .{ 196, 200, 213 }, lines * 0.5);
+        c[0] += @max(c[2] - 22 - c[0], 0) * @min(lines * 4, 1);
         c[1] = 0.62 * c[0] + 0.38 * c[2] + 26 * lines;
     } else if (steps > 0.5) {
         c = mix3(c, .{ 178, 186, 206 }, 0.4);
@@ -1098,6 +1181,8 @@ const lift_x: f32 = -18;
 const lift_base_z: f32 = -15;
 
 fn lift(b: *Builder) void {
+    feet_n = 0;
+
     const lx = lift_x;
     const z0: f32 = 2;
     const z1: f32 = 50;
@@ -1118,6 +1203,8 @@ fn lift(b: *Builder) void {
         const z = z0 + (z1 - z0) * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n - 1));
         const y = api.world.lowest(lx, z, 2.6) + 0.34;
 
+        feet[feet_n % feet.len] = .{ lx, z };
+        feet_n += 1;
         b.putAt(kit.of(.pylon), vec(lx, y, z), 0, 1.3);
         api.box(b, lx - 0.7, y - 1, z - 0.7, lx + 0.7, y + 12.4, z + 0.7);
         tops[i + 1] = vec(lx, y + 12.0, z);

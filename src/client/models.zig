@@ -620,6 +620,93 @@ pub fn chunksCancel() void {
     pending_next = 0;
 }
 
+const Crags = struct {
+    const split = 3;
+    const side = 28 * split + 3;
+
+    x0: f32,
+    z0: f32,
+    lift: []f32,
+
+    fn over(x0: f32, z0: f32) ?Crags {
+        const t = shared.terrain;
+
+        if (assets.mobile or t.current != .alpine or std.c.getenv("DF_PHONEMODELS") != null) return null;
+
+        const lift = std.heap.page_allocator.alloc(f32, side * side) catch return null;
+        const step = t.facet / split;
+
+        for (0..side) |i| {
+            for (0..side) |j| {
+                const x = x0 + (@as(f32, @floatFromInt(i)) - 1) * step;
+                const z = z0 + (@as(f32, @floatFromInt(j)) - 1) * step;
+
+                lift[i * side + j] = shared.maps.alpine.crag(x, z);
+            }
+        }
+
+        return .{ .x0 = x0, .z0 = z0, .lift = lift };
+    }
+
+    fn cell(c: *const Crags, b: *Builder, x: f32, z: f32) bool {
+        const facet = shared.terrain.facet;
+        const step = facet / split;
+        const ri: usize = @as(usize, @intFromFloat(@round((x - c.x0) / step))) + 1;
+        const rj: usize = @as(usize, @intFromFloat(@round((z - c.z0) / step))) + 1;
+        var most: f32 = 0;
+
+        for (0..split + 1) |i| {
+            for (0..split + 1) |j| most = @max(most, @abs(c.lift[(ri + i) * side + rj + j]));
+        }
+
+        if (most < 0.002) return false;
+
+        const e = @max(facet * 0.8, 1.2);
+        const base = [4]GroundPoint{ pointAt(x, z, e), pointAt(x + facet, z, e), pointAt(x, z + facet, e), pointAt(x + facet, z + facet, e) };
+        var grid: [(split + 1) * (split + 1)]GroundPoint = undefined;
+
+        for (0..split + 1) |i| {
+            for (0..split + 1) |j| {
+                const u = @as(f32, @floatFromInt(i)) / split;
+                const v = @as(f32, @floatFromInt(j)) / split;
+                const w = if (v >= u) [4]f32{ 1 - v, 0, v - u, u } else [4]f32{ 1 - u, u - v, 0, v };
+                const k = (ri + i) * side + rj + j;
+                var y = c.lift[k];
+                var slope = [2]f32{ (c.lift[k + side] - c.lift[k - side]) / (2 * step), (c.lift[k + 1] - c.lift[k - 1]) / (2 * step) };
+
+                for (base, w) |p, share| {
+                    y += p.corner.y * share;
+                    slope[0] -= p.normal.x / p.normal.y * share;
+                    slope[1] -= p.normal.z / p.normal.y * share;
+                }
+
+                const at_x = x + u * facet;
+                const at_z = z + v * facet;
+
+                grid[i * (split + 1) + j] = .{
+                    .corner = vec(at_x, y, at_z),
+                    .normal = (Vec3{ .x = -slope[0], .y = 1, .z = -slope[1] }).normalize(),
+                    .color = smoothCorner(at_x, at_z),
+                };
+            }
+        }
+
+        for (0..split) |i| {
+            for (0..split) |j| {
+                const a = grid[i * (split + 1) + j];
+                const d = grid[(i + 1) * (split + 1) + j];
+                const g = grid[i * (split + 1) + j + 1];
+                const f = grid[(i + 1) * (split + 1) + j + 1];
+
+                b.smoothTri(.{ a.corner, g.corner, f.corner }, .{ a.normal, g.normal, f.normal }, .{ a.color, g.color, f.color });
+                b.smoothTri(.{ a.corner, f.corner, d.corner }, .{ a.normal, f.normal, d.normal }, .{ a.color, f.color, d.color });
+            }
+        }
+
+        return true;
+    }
+};
+
 fn chunkAt(ci: usize, cj: usize) Chunk {
     const t = shared.terrain;
 
@@ -633,12 +720,18 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     const road = if (shared.maps.current()) |d| d.route else null;
     const keep_hi = if (hi_focus) |f| @sqrt((f[0] - (x0 + x1) / 2) * (f[0] - (x0 + x1) / 2) + (f[1] - (z0 + z1) / 2) * (f[1] - (z0 + z1) / 2)) < f[2] + per * 0.72 else if (road != null and t.half > 300) t.roadDistance((x0 + x1) / 2, (z0 + z1) / 2) < per * 0.72 + 90 else true;
     var b: Builder = .{};
+    var crags = Crags.over(x0, z0);
+    defer if (crags) |c| std.heap.page_allocator.free(c.lift);
     var x = x0;
 
     while (keep_hi and x < x1 - 0.01) : (x += t.facet) {
         var z = z0;
 
         while (z < z1 - 0.01) : (z += t.facet) {
+            if (crags) |*c| {
+                if (c.cell(&b, x, z)) continue;
+            }
+
             if (!underHangar(x, z, t.facet) and !underRaceway(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
         }
     }

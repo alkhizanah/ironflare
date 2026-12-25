@@ -2100,6 +2100,18 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    float vsteep = 1.0 - smoothstep(0.2, 0.34, n.y);
     \\    float rockW = max(greyW * terrainNormal.z, steep * (1.0 - max(snowW, grassW) * (1.0 - vsteep)));
     \\    float rock = step(0.5, rockW + jit * 0.35);
+    \\#ifdef WET_SNOW
+    \\    rock = step(0.5, (1.0 - snowW) * (1.0 - smoothstep(0.1, 0.14, g.b - g.r))) * step(ny0, 0.88);
+    \\    if (max(abs(worldPos.x), abs(worldPos.z)) > 76.0 && g.r - g.b < 0.1 && g.g < g.r * 1.34) {
+    \\        float cold = g.b - g.r;
+    \\        float snowy = step(0.58, lum + cold * 0.6 + jit * 0.2 + smoothstep(0.7, 0.88, ny0) * 0.32);
+    \\        vec3 powder = max(g, mix(vec3(0.8, 0.775, 0.785), vec3(0.46, 0.565, 0.76), clamp(cold * 4.0, 0.0, 1.0)));
+    \\        vec3 crag = mix(g, lum * vec3(1.03, 1.0, 0.95), 0.65) * min(1.0, 0.44 / max(lum, 0.05));
+    \\        g = mix(crag, powder, snowy);
+    \\        lum = dot(g, vec3(0.3, 0.59, 0.11));
+    \\        rock = 1.0 - snowy;
+    \\    }
+    \\#endif
     \\    vec4 wv = vec4(grassW, dirtW + greyW, sandW, snowW) + vec4(jit, -jit, 0.5 * jit, -0.5 * jit) * 0.3;
     \\    float l = mix(terrainPick.x, terrainPick.y, step(wv.x, wv.y));
     \\    float best = max(wv.x, wv.y);
@@ -2110,6 +2122,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    if (terrainSnow.w > 0.0) l = mark > 0.05 ? terrainPick.x : mark < -0.045 ? terrainPick.z : lum < 0.53 && g.r > g.b ? terrainPick.y : terrainPick.w;
     \\#endif
     \\    float scree = rock * step(mix(terrainScree.y, terrainScree.z, 0.8) + jit * 0.04, ny0);
+    \\#ifdef WET_SNOW
+    \\    scree = 0.0;
+    \\#endif
     \\    rock -= scree;
     \\    l = mix(l, 0.0, rock);
     \\    l = mix(l, terrainScree.x, scree);
@@ -2131,6 +2146,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    vec3 mean = max(mean4.rgb, vec3(0.03));
     \\    // Keep the painted geology visible through the forest rock scan.
     \\    float rockTint = mix(0.9 - 0.31 * terrainNormal.z * (1.0 - terrainSnow.w), terrainLook.w, terrainEven.w);
+    \\#ifdef WET_SNOW
+    \\    rockTint = 0.22;
+    \\#endif
     \\    vec3 target = mix(g, mean, mix(terrainLook.w, rockTint, rock * steep)) * (1.0 - 0.115 * snowW * (1.0 - rock));
     \\#ifdef TERRAIN_BAKE
     \\    if (terrainScree.w == 0.0 && terrainSnow.w == 0.0 && l == terrainPick.x && terrainPick.x != terrainPick.y) {
@@ -2227,6 +2245,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    if (terrainSnow.w > 0.0) {
     \\        float ledge = smoothstep(0.16, 0.3, n.y - ny0 + jit * 0.05) * (1.0 - smoothstep(terrainScree.y - 0.1, terrainScree.z, ny0)) * rock * terrainSnow.w * 0.9;
     \\        ledge = max(ledge, (1.0 - smoothstep(0.8, 0.9, mv)) * smoothstep(0.15, 0.35, ny0) * rock * terrainSnow.w * 0.85);
+    \\#ifdef WET_SNOW
+    \\        ledge *= 0.12;
+    \\#endif
     \\        col = mix(col, terrainSnow.rgb * (0.92 + 0.08 * nt.b), ledge);
     \\#ifdef TERRAIN_BAKE
     \\        bakeDetail *= 1.0 - ledge;
@@ -8309,7 +8330,7 @@ pub const Renderer = struct {
     fn setSky(r: *Renderer, sun: [3]f32, time: f32) void {
         const day_sky = if (r.environment.id == .midday) photo.sky else null;
         const soft = if (day_sky) |s| s.haze != null else false;
-        const sky_mode: f32 = if (r.environment.id != .midday) -1 else if (photo.tex.id == 0) 0 else if (r.clear_horizon and !soft) 1 else 2;
+        const sky_mode: f32 = if (r.environment.id != .midday) -1 else if (photo.tex.id == 0) 0 else if (r.clear_horizon and !soft and shared.terrain.current != .alpine) 1 else 2;
         const island_noon = r.environment.id == .midday and shared.terrain.current == .islands;
         const sky_tint = if (day_sky) |s| s.tint orelse r.grade_tint else if (island_noon) islands_sky_tint else r.grade_tint;
         const photo_yaw = photo.yaw(r.sun_dir);
@@ -11297,6 +11318,8 @@ fn hazeColor(r: *const Renderer, cam: rl.Camera3D) [3]f32 {
     const delta = Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
     const span = delta.length();
     const look = if (span > 1e-4 and std.math.isFinite(span)) delta.scale(1 / span) else Vec3{ .z = 1 };
+
+    if (shared.terrain.current == .alpine and r.environment.id == .midday) return .{ 0.68, 0.84, 0.965 };
 
     if (photo.sky) |sky| {
         if (photo.tex.id != 0) {

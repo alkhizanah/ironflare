@@ -4,6 +4,7 @@ pub const api = @import("api.zig");
 pub const desert_roadside = @import("desert_race_roadside.zig");
 pub const construction = @import("construction.zig");
 pub const desert = @import("desert.zig");
+pub const alpine = @import("alpine.zig");
 pub const islands = @import("islands.zig");
 pub const japan = @import("japan.zig");
 pub const forest = @import("forest.zig");

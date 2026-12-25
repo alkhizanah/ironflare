@@ -19,9 +19,9 @@ REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const 
 VERSION = 1
 SAME_BAKE = {
     "9a459abe71a55001d5dc6dec780b4619dbfd6c307558d9ebabf9fdbdbabbe5ca":
-        "c5ede980b053d022fe8bd73a7336a87b4759d035ed04b440196fda912f02eaa3",
+        "b7b328785fa402f488cad4df577dca4139c3089196ec55ba66e2aa1fac113992",
     "1e70065ad1d036ccf4680719f0cee76732b1fd0434dd265d2de731fd26d6cfa0":
-        "b6da65c08aea83cd2b840d9e5e080898bc01d4307097c4769baa6f43b27dbb6d",
+        "943282c3fd4a0d6756fa4d5b27a42314cb210ed53d507e239c73292d5bedf144",
     "1324444525267f3d6385a9c31975d0b94a460d3e7246fb64af6f0b83ed2e0bf0":
         "d6bc9d16de120050407e1ced8aeffc8105ac89483f56177fc90834c4c05227cb",
     "bac735202dd81b80f49783905db467ab6a66384af54dfc6206e3576811c55110":
@@ -33,15 +33,15 @@ SAME_BAKE = {
     "c5450a70c779018322791b48610c2d8280dd8f3b5460a6813ab3e2024a4c6b99":
         "5bc4a31b0bc2f083f54f11586882bbeb586e8000725976aeff06c90566fdcbdd",
     "6e9154af17cad58ea65f1b6f0e9b94d2c03f510c023879ca2dcf6bff33d6bfc8":
-        "9cac7dce4231b1a29159ff6e9f841a83b464bb56520a395fb9443cd2ac53720d",
+        "8706f7a3657c727a50bb724e937f83a2bab05b19c4fe7c927ffa6426a4ebf40b",
     "ed6f02549f55c72800299e9fc195be3a3c1e76e9e1bb5e6d1d10d336cb58ef6d":
-        "24e9549aa089f35767c6cf82bb9d0b8bb16830ddd4a2959c2d985e154409af0d",
+        "ccfdebe2c4c0f2029aee34de856d74c58ec7c159439642892e20c7fbf08cb997",
     "e25ffbcc37668e9eab7444014d4b826cc26329860fd7b3e25f2370f80f0800ec":
         "466e06605bc0bc214941bf56ecaeb63cbddb714af6b8dc7262503b7da4b5a312",
     "a3e7e9dd741ab751ed3cf0d118f86d8a396dd7ba9f5510712e57b93864c3bbe6":
-        "30f5754f815a7c637610771f2a6fa04ab7fc9f3b24834ae7b53677edad5216fd",
+        "6870c5d359566111b85a681d2e7caac55610c1f4fa5567859184fdc9bab67995",
     "415d008f326c0a796fc267fb667ca78d2ca5bc883f1b170c9aa0c5ff43d15aa3":
-        "8d28e1c2b12be466fd2fa1ba00eb77ab5d54205059d422471782c8d994c9c596",
+        "9e283bf79b77bd60a550262d711850d0d47502c0925266205f1f5f924c5cb18a",
     "acd1ca3b61996af4a0309f51521c7b04c23e1c065cb3d3d8a51fd7be619b1555":
         "4a7e064a224c3f398bd859b3a691805287c7e3811a4f68168436ebbb34904219",
     "e0e69ccb81d5ebfd0b04c0e5ad86930e7a00298f41686e6e19c9f7b5108fc55d":
@@ -59,7 +59,7 @@ SAME_BAKE = {
     "e5866375ce66f14c30ca4e08a8c101d83d380030ff1c27530925d18420ecccba":
         "438c46d1c993acb601481046dad16eb22a3fb074c68b5181df49ed4c612ade8d",
     "19e975d9772fdc00f51e48b3e9d057fa2e7937f55080ddb6a7b87a3885c623be":
-        "32673236679f7327dfad2230de77a55eec3deefe4d739b00e688c22e9b3b8dee",
+        "6c723e37809935059493abfed8573c3f09263e5046d40b92d00b23385699f265",
     "d11f2aab430aac207df4dc2937bd0061dd0c232c43e2d79949f7fcc9f0015f4f":
         "fcb48e85580025b1c534068fcb17b2cdf7aa29e2cc33f8b3b39f3066756592d4",
 }
@@ -165,7 +165,7 @@ def workers():
 def generate(name, key):
     env = {k: v for k, v in os.environ.items() if not k.startswith("DF_")}
     env.setdefault("GAME_SLOTS", str(workers()))
-    env.update(PYTHON=sys.executable, LIT_SIZE="1024", DF_PROBES="9")
+    env.update(PYTHON=sys.executable, LIT_SIZE="1024", DF_PROBES="9", DF_PHONEMODELS="1")
     scratch = Path(os.environ.get("TMPDIR") or ROOT / ".zig-cache/lighting").resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
