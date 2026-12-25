@@ -1793,10 +1793,9 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
 
     pos = pos.add(axle_basis.y.scale(h.front.y)).sub(basis.y.scale(h.front.y));
 
-    if (v.racing and v.grounded) {
-        const squash = v.rush.squash_prev + (v.rush.squash - v.rush.squash_prev) * alpha;
-        if (@abs(squash) > 0.002) axle_pos = axle_pos.sub(axle_basis.y.scale(squash));
-    }
+    const squash = v.rush.squash_prev + (v.rush.squash - v.rush.squash_prev) * alpha;
+
+    if (@abs(squash) > 0.002) axle_pos = axle_pos.sub(axle_basis.y.scale(squash));
 
     nitro.pose(v, alpha, &axle_pos, &axle_basis);
     nitro.pose(v, alpha, &pos, &basis);
@@ -2194,7 +2193,7 @@ fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, a
 
     if (!shadow and !v.smash.on() and far2 < soft_reach * soft_reach) contactShadow(base, if (nitro.whipping(v)) v else nitro.spun(v, alpha), h);
 
-    if (v.racing) nitro.pose(v, alpha, &pos, &basis);
+    nitro.pose(v, alpha, &pos, &basis);
 
     if (h.two_sided) rlgl.rlDisableBackfaceCulling();
 
@@ -2210,9 +2209,9 @@ fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, a
     const steer = barTurn(v);
     const turned = rotateBasis(basis, steerAxis(basis, h), -steer);
     const follow_ground = v.grounded and far2 < soft_reach * soft_reach;
-    const squash = if (v.racing) v.rush.squash_prev + (v.rush.squash - v.rush.squash_prev) * alpha else 0;
-    const fork = if (v.racing) squash + v.body_pitch * h.front.z else 0;
-    const shock = if (v.racing) squash + v.body_pitch * h.rear.z else 0;
+    const squash = v.rush.squash_prev + (v.rush.squash - v.rush.squash_prev) * alpha;
+    const fork = squash + v.body_pitch * h.front.z;
+    const shock = squash + v.body_pitch * h.rear.z;
     const front = at(at(pos, basis, head), turned, h.front.sub(head)).sub(steerAxis(basis, h).scale(fork));
     const rear = at(pos, basis, h.rear.sub(.{ .y = shock }));
     const front_radius = if (choice.wheels == .tyre) h.front.y else @max(h.front.y, h.tread[0]);

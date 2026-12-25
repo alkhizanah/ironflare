@@ -55,6 +55,16 @@ pub const Ready = struct {
 
 const hip_height = 0.1;
 
+pub fn crouched(s: shared.rush.State) f32 {
+    if (s.landed <= 0) return 0;
+
+    const t = (shared.vehicle.landing_time - s.landed) / bend_peak;
+
+    return s.force * t * @exp(1 - t) * @min(1, s.landed * 6);
+}
+
+const bend_peak: f32 = 0.17;
+
 pub fn follow(t: *Targets, v: shared.vehicle.Vehicle) void {
     const setup = shared.vehicle.rideOf(v.kind);
     const s = v.rush;
@@ -66,10 +76,14 @@ pub fn follow(t: *Targets, v: shared.vehicle.Vehicle) void {
     const dive = std.math.clamp((s.rear - s.front) / setup.front, 0, 1) * (if (v.grounded) @as(f32, 1) else 0);
     const lean = std.math.clamp(v.lean, -0.6, 0.6);
     const inside: usize = if (lean > 0) 1 else 0;
+    const give = crouched(s);
 
-    t.act.hips = t.act.hips.add(.{ .x = -lean * 0.16, .y = 0.075 * stand - 0.02 * crouch, .z = -0.04 * stand - 0.05 * dive - 0.05 * tuck + 0.03 * lift });
-    t.lean += 0.12 * stand + 0.22 * crouch + 0.3 * lift - 0.16 * dive - 0.12 * tuck;
+    t.act.hips = t.act.hips.add(.{ .x = -lean * 0.16, .y = 0.075 * stand - 0.02 * crouch - 0.14 * give, .z = -0.04 * stand - 0.05 * dive - 0.05 * tuck + 0.03 * lift - 0.05 * give });
+    t.lean += 0.12 * stand + 0.22 * crouch + 0.3 * lift - 0.16 * dive - 0.12 * tuck + 0.34 * give;
     t.act.torso.z -= lean * 0.22;
+    t.act.head[1] += 0.2 * give;
+    t.knees[0] += 0.3 * give;
+    t.knees[1] += 0.3 * give;
     t.knees[inside] += @abs(lean) * 0.7;
 }
 

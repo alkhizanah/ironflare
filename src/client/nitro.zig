@@ -303,12 +303,11 @@ fn drain(g: *Game) void {
                 if (mine) haptics.play(.launch, 1);
             },
             .land => {
-                audio.cue(.land, if (mine) null else e.at, 0.9, 0.8);
+                const force = if (e.from < g.vehicles.len) g.vehicles[e.from].rush.force else 0.7;
 
-                if (mine) {
-                    jolt = @max(jolt, 0.25);
-                    haptics.play(.vehicle_land, std.math.clamp(0.45 + e.value * 0.4, 0, 1));
-                }
+                audio.cue(.land, if (mine) null else e.at, 0.35 + 0.6 * force, 0.8);
+
+                if (mine) haptics.play(.vehicle_land, 0.25 + 0.75 * force);
             },
             .spin => if (mine) {
                 nitroview.callout(if (whipping(g.vehicles[me])) .whip else .spin, e.value);
@@ -412,7 +411,7 @@ pub fn update(g: *Game, dt: f32) void {
 
     height_view = height;
 
-    lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
+    lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else if (s.landed > 0) @as(f32, 3.5) else 7);
     air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 7 else 3);
 
     const path = if (flying) std.math.atan2(v.vy, @max(v.speed, 8)) else 0;
@@ -443,6 +442,8 @@ pub fn update(g: *Game, dt: f32) void {
     nitrofx.update(g, dt);
     nitroview.update(dt);
 }
+
+const edge_most: f32 = 0.7;
 
 fn ease(dt: f32, rate: f32) f32 {
     return 1 - @exp(-dt * rate);
@@ -583,6 +584,12 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
     if (lean != 0) {
         next = vehicleart.rotateBasis(next, shared.math.flatDir(v.yaw - spin), lean);
         heart = pivot.add(.{ .y = v.spec().width * 0.42 * @sin(@abs(lean)) });
+    } else if (!two and roll != 0) {
+        const over = @abs(std.math.atan2(@sin(roll), @cos(roll)));
+        const at = v.prev.lerp(v.pos, alpha);
+        const need = if (over < edge_most) @sin(over) * v.spec().width * 0.42 else 0;
+
+        heart = pivot.add(.{ .y = std.math.clamp(need - @max(0, at.y - shared.terrain.height(at.x, at.z)), 0, need) });
     }
 
     pos.* = heart.add(next.x.scale(local.x)).add(next.y.scale(local.y)).add(next.z.scale(local.z));

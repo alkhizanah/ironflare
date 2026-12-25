@@ -59,15 +59,8 @@ pub const racephys = struct {
     pub const slip_soft: f32 = 0.8;
     pub const slip_hard: f32 = 0.87;
     pub const align_rate: f32 = 6;
-    pub const land_k: f32 = 289;
-    pub const land_c: f32 = 10.9;
-    pub const land_kick: f32 = 0.27;
-    pub const land_kick_cap: f32 = 3.2;
-    pub const land_dip: f32 = 0.16;
-    pub const land_rock: f32 = 7;
     pub const land_tilt: f32 = 2.4;
-    pub const bike_land: f32 = 2.4;
-    pub const rock_damp: f32 = 6.5;
+    pub const rock_damp: f32 = 5;
 
     pub fn slipGuard(gap: f32, dt: f32) f32 {
         const off = std.math.atan2(@sin(gap), @cos(gap));
@@ -277,6 +270,20 @@ pub const regen_rate: f32 = 0.08;
 pub const wreck_time: f32 = 14;
 
 pub const count = specs.len;
+
+pub const arches = [_][2]f32{
+    .{ 0.044, 0.055 },
+    .{ 0.06, 0.08 },
+    .{ 0.055, 0.06 },
+    .{ 0.045, 0.07 },
+    .{ 0.02, 0.03 },
+    .{ 0.035, 0.085 },
+    .{ 0.08, 0.085 },
+    .{ 0.065, 0.065 },
+    .{ 0.047, 0.085 },
+    .{ 0.055, 0.055 },
+    .{ 0.07, 0.085 },
+};
 
 pub const axles = [_][2]Vec3{
     .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
@@ -681,6 +688,27 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
         .lane = lane,
     };
 }
+
+fn footing(v: Vehicle, touch: Contact, ground: f32) f32 {
+    if (v.rush.clearing() or (v.grounded and v.rush.landed <= 0)) return ground;
+
+    const s = v.spec();
+    const flying = v.rush.air != .none;
+    const rise = @tan(v.ground_pitch) * s.length * 0.34;
+    const tilt = if (v.twoWheeled() or flying) 0 else @tan(v.ground_roll) * s.width * 0.4;
+    const front = @max(touch.feet[0] + tilt, touch.feet[1] - tilt) - rise;
+    const back = @max(touch.feet[2] + tilt, touch.feet[3] - tilt) + rise;
+    const share = if (v.grounded) @min(1, v.rush.landed / foot_ease) else 1;
+
+    return ground + std.math.clamp(@max(front, back) - ground, 0, foot_lift) * share;
+}
+
+const foot_ease: f32 = 0.25;
+const bump_stop: f32 = 1.35;
+const foot_lift: f32 = 0.6;
+const foot_rate: f32 = 23;
+const bike_limit: f32 = 22;
+const hard_landing: f32 = 14;
 
 fn clearance(v: Vehicle, touch: Contact) f32 {
     const s = v.spec();
@@ -1874,18 +1902,20 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     v.paved = touch.paved or v.rush.air != .none;
 
-    if (v.grounded) {
-        if (ground >= v.pos.y - 0.02) {
-            const rise = ground - v.pos.y;
+    const stand = footing(v.*, touch, ground);
 
-            v.pos.y = ground;
+    if (v.grounded) {
+        if (stand >= v.pos.y - 0.02) {
+            const rise = stand - v.pos.y;
+
+            v.pos.y = stand;
             v.vy = 0;
 
             const step_up = rise - @max(0, v.speed * dt * @tan(touch.pitch));
 
             if (step_up > 0.05) v.body_pitch_v += @min(step_up, 0.3) * 1.5 * std.math.sign(v.speed);
-        } else if (v.pos.y - ground < 0.08 + @abs(v.speed) * 0.006) {
-            v.pos.y = ground;
+        } else if (v.pos.y - stand < 0.08 + @abs(v.speed) * 0.006) {
+            v.pos.y = stand;
             v.vy = 0;
         } else {
             v.grounded = false;
@@ -1896,33 +1926,29 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     if (!v.grounded) {
         const high = v.pos.y;
 
-        v.vy -= (if (v.racing) v.rush.weight else gravity) * dt;
+        v.vy -= (if (v.racing or v.rush.hopping) v.rush.weight else gravity) * dt;
         v.pos.y += v.vy * dt;
 
         if (v.racing and mounts(v, high)) return;
 
-        if (v.pos.y <= ground) {
+        if (v.pos.y <= stand) {
             if (v.racing and touchdown(v, crown != null and ground > base)) return;
 
-            const landing = -v.vy;
+            const sink = v.speed * @tan(touch.pitch) - v.vy;
 
-            v.pos.y = ground;
+            v.pos.y = stand;
             v.grounded = true;
             v.vy = 0;
 
             if (v.racing) v.loose = racephys.regrip_time;
 
-            if (two and landing > 13 and v.rush.air == .none) fall(v);
+            if (two and sink > bike_limit and v.rush.air == .none) fall(v);
 
             if (v.racing and v.rush.air == .none) straighten(v);
 
-            if (v.racing) {
-                rush.touch(v, landing + v.speed * @tan(touch.pitch), touch.pitch, touch.roll);
-            } else if (landing > 3 and v.rush.air == .none) {
-                v.body_pitch_v -= landing * 0.05;
-                v.speed *= 1 - @min(0.25, landing * 0.015);
-                v.impact = @max(v.impact, @min(1, landing / 14));
-            }
+            if (!v.racing) v.speed *= 1 - std.math.clamp((sink - hard_landing) * 0.004, 0, 0.03);
+
+            rush.touch(v, sink, touch.pitch, touch.roll);
         }
     }
 
@@ -1933,9 +1959,17 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const hold: f32 = if (v.racing and ramps.under(v.pos.x, v.pos.z)) 18 else 12;
         const follow: f32 = if (v.racing and !two and !touch.paved) 12 + 90 * @abs(touch.roll - v.ground_roll) else 12;
 
-        v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * hold);
-        v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * follow);
-        v.rush.pitch_v = (v.ground_pitch - was) / dt;
+        if (v.rush.landed > 0) {
+            v.rush.pitch_v += ((touch.pitch - v.ground_pitch) * foot_rate - 2 * v.rush.pitch_v) * foot_rate * dt;
+            v.rush.roll_v += ((touch.roll - v.ground_roll) * foot_rate - 2 * v.rush.roll_v) * foot_rate * dt;
+            v.ground_pitch += v.rush.pitch_v * dt;
+            v.ground_roll += v.rush.roll_v * dt;
+        } else {
+            v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * hold);
+            v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * follow);
+            v.rush.pitch_v = (v.ground_pitch - was) / dt;
+            v.rush.roll_v = 0;
+        }
 
         if (v.racing and !two and !touch.paved) v.pos.y = @max(v.pos.y, clearance(v.*, touch));
     } else if (v.rush.air != .none) {
@@ -1944,17 +1978,22 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     } else {
         const glide = std.math.clamp(std.math.atan2(v.vy, @max(@abs(v.speed), 4)) * 0.8, -0.45, 0.45);
 
-        v.ground_pitch += (glide - v.ground_pitch) * @min(1, dt * 3);
+        const turn = (glide - v.ground_pitch) * @min(1, dt * 3);
+
+        v.ground_pitch += turn;
         v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 3);
+        v.rush.pitch_v = turn / dt;
+        v.rush.roll_v = 0;
     }
 
     const soft_body: f32 = if (v.racing) 0.012 * setup.mass else 0.012;
-    const pitch_target = if (v.grounded and !two) std.math.clamp(long_accel * soft_body, -0.09, 0.07) else 0;
+    const squat = 1 - math.clamp01(v.rush.landed / rush.land_time);
+    const pitch_target = if (v.grounded and !two) std.math.clamp(long_accel * soft_body, -0.09, 0.07) * squat else 0;
     const roll_target = if (v.grounded and !two) std.math.clamp(lat_accel * soft_body * 0.55, -0.08, 0.08) else 0;
     const k: f32 = 90;
-    const c: f32 = if (v.racing and v.rush.settle > 0) racephys.rock_damp else 13;
+    const c: f32 = if (v.rush.settle > 0 or v.rush.landed > 0) racephys.rock_damp else 13;
 
-    if (two and v.racing) bikeSprings(v, long_accel, dt) else {
+    if (two) bikeSprings(v, long_accel, dt) else {
         v.body_pitch_v += ((pitch_target - v.body_pitch) * k - v.body_pitch_v * c) * dt;
         v.body_pitch += v.body_pitch_v * dt;
     }
@@ -1970,7 +2009,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     const wobble = @sin(v.impact * 38) * v.impact * 0.5;
 
-    v.pitch = std.math.clamp(v.ground_pitch + v.body_pitch + v.jolt * (1 + wobble), -0.75, 0.75);
+    const rock = if (two) 0 else (v.rush.front - v.rush.rear) / (axles[v.kind][0].z - axles[v.kind][1].z);
+
+    v.pitch = std.math.clamp(v.ground_pitch + v.body_pitch + rock + v.jolt * (1 + wobble), -0.75, 0.75);
     v.roll = v.ground_roll + v.body_roll + v.jolt_roll * (1 - wobble);
 
     if (two) bikeLean(v, input, lat_accel, long_accel, mu, dt);
@@ -1983,7 +2024,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     if (v.tilt_time > 2) reset(v);
     v.spin += v.speed * (if (two) @as(f32, 1) else @cos(v.rush.spin)) * dt / @max(s.wheel, 0.1);
 
-    if (v.racing) rush.after(v, dt);
+    if (v.racing) rush.after(v, dt) else rush.springs(v, dt);
 }
 
 const Limp = struct { turn: f32 = 0, shimmy: f32 = 0, grip: f32 = 1 };
@@ -2014,19 +2055,45 @@ fn limp(v: Vehicle) Limp {
 const brake_decel: f32 = 15;
 const rear_brake: f32 = 9;
 
+pub const landing_time = rush.land_time;
+
+pub fn mimic(v: *Vehicle, fell: f32, dt: f32) void {
+    const span = @min(dt, 1.0 / 30.0);
+
+    v.ground_pitch = v.pitch;
+    v.ground_roll = v.roll;
+
+    if (fell > 2 and v.grounded) rush.touch(v, fell, v.pitch, v.roll);
+
+    v.rush.hop = 0;
+
+    if (v.twoWheeled()) bikeSprings(v, 0, span);
+
+    rush.springs(v, span);
+    v.rush.squash_prev = v.rush.squash;
+}
+
 fn bikeSprings(v: *Vehicle, long_accel: f32, dt: f32) void {
     const ride = rideOf(v.kind);
     const s = &v.rush;
     const axle = axles[v.kind];
+
+    s.squash_prev = s.squash;
+
     const push = std.math.clamp(long_accel, -35, 20);
     const lean = @abs(v.lean) * 0.25;
     const front_rest = if (!v.grounded) ride.front * 0.4 else if (push < 0) ride.front * (push / 45 - lean) else ride.front * (@min(push / 50, 0.3) - lean);
     const rear_rest = if (!v.grounded) ride.rear * 0.4 else if (push < 0) ride.rear * (@min(-push / 90, 0.35) - lean) else -ride.rear * (push / 32 + lean);
 
-    s.front_v += (ride.front_rate * ride.front_rate * (front_rest - s.front) - 2 * ride.damp * ride.front_rate * s.front_v) * dt;
-    s.rear_v += (ride.rear_rate * ride.rear_rate * (rear_rest - s.rear) - 2 * ride.damp * ride.rear_rate * s.rear_v) * dt;
-    s.front = std.math.clamp(s.front + s.front_v * dt, -ride.front, ride.front * 0.6);
-    s.rear = std.math.clamp(s.rear + s.rear_v * dt, -ride.rear, ride.rear * 0.6);
+    if (s.landed > 0) {
+        rush.sway(&s.front, &s.front_v, &s.struck[0], if (v.grounded or s.hopping) 0 else front_rest, rush.bike_rate, dt);
+        rush.sway(&s.rear, &s.rear_v, &s.struck[1], if (v.grounded or s.hopping) 0 else rear_rest, rush.bike_rate, dt);
+    } else {
+        s.front_v += (ride.front_rate * ride.front_rate * (front_rest - s.front) - 2 * ride.damp * ride.front_rate * s.front_v) * dt;
+        s.rear_v += (ride.rear_rate * ride.rear_rate * (rear_rest - s.rear) - 2 * ride.damp * ride.rear_rate * s.rear_v) * dt;
+        s.front = std.math.clamp(s.front + s.front_v * dt, -ride.front * bump_stop, ride.front * 0.6);
+        s.rear = std.math.clamp(s.rear + s.rear_v * dt, -ride.rear * bump_stop, ride.rear * 0.6);
+    }
 
     const share = axle[0].z / (axle[0].z - axle[1].z);
 

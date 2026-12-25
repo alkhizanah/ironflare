@@ -412,6 +412,7 @@ fn apply(g: *Game, li: usize, c: rr.Car, m: rr.Motion, dt: f32) void {
     }
 
     const two = v.twoWheeled();
+    const fell = if (v.grounded) 0 else -v.vy;
 
     v.remote = true;
     v.occupied = true;
@@ -475,6 +476,7 @@ fn apply(g: *Game, li: usize, c: rr.Car, m: rr.Motion, dt: f32) void {
     v.rush.whirl_road = if (m.air != 0) 0 else @min(v.rush.whirl_road + dt, 9);
     v.nitro = m.nitro;
     v.spin += m.speed * (if (two) @as(f32, 1) else @cos(m.spin)) * dt / @max(v.spec().wheel, 0.1);
+    vehicle.mimic(v, fell, dt);
 }
 
 fn targetOf(s: *const rr.State, c: rr.Car) rr.Motion {

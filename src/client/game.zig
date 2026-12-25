@@ -503,6 +503,8 @@ pub const Puff = struct {
     drag: f32 = 2,
     rise: f32 = 0.3,
     hot: bool = false,
+    tint: [3]f32 = .{ 1, 0.97, 0.92 },
+    alpha: f32 = 1,
 };
 
 pub const Trail = struct {

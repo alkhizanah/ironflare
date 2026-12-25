@@ -83,9 +83,9 @@ const flip_rate: f32 = 6;
 const flip_early: f32 = 0.16;
 const flip_ease: f32 = 1.35;
 const flip_cap: f32 = 11;
-const hop_rise: f32 = 1.3;
+const hop_rise: f32 = 0.9;
 const hop_ahead: f32 = 0.3;
-const hang: f32 = 0.03;
+const hang: f32 = 0.09;
 const glide_share: f32 = 0.8;
 const glide_rate: f32 = 4;
 const level_time: f32 = 0.35;
@@ -158,10 +158,17 @@ pub const State = struct {
     squash_v: f32 = 0,
     squash_prev: f32 = 0,
     settle: f32 = 0,
+    landed: f32 = 0,
+    force: f32 = 0,
+    bumps: u8 = 0,
     weight: f32 = air_gravity,
     hop: f32 = 0,
     hopping: bool = false,
+    first: u8 = 0,
+    second: f32 = 0,
+    struck: [2]bool = @splat(false),
     pitch_v: f32 = 0,
+    roll_v: f32 = 0,
     front: f32 = 0,
     front_v: f32 = 0,
     rear: f32 = 0,
@@ -244,6 +251,9 @@ pub const State = struct {
         s.rear_v = 0;
         s.hop = 0;
         s.hopping = false;
+        s.landed = 0;
+        s.pitch_v = 0;
+        s.roll_v = 0;
         s.weight = air_gravity;
     }
 
@@ -606,17 +616,7 @@ pub fn after(v: *Vehicle, dt: f32) void {
         v.yaw_kick = 0;
     }
 
-    s.settle = @max(0, s.settle - dt);
-    s.squash_prev = s.squash;
-
-    if (!v.twoWheeled()) {
-        const rest: f32 = if (v.grounded) 0 else hang;
-
-        s.squash_v += ((rest - s.squash) * vehicle.racephys.land_k - s.squash_v * vehicle.racephys.land_c) * dt;
-        s.squash = std.math.clamp(s.squash + s.squash_v * dt, -0.12, 0.12);
-    }
-
-    rebound(v);
+    springs(v, dt);
 
     if (s.air != .none and (s.roll_goal != 0 or s.bank != 0)) {
         const rest = @abs(s.roll_goal - s.roll);
@@ -655,31 +655,103 @@ pub fn after(v: *Vehicle, dt: f32) void {
     }
 }
 
+pub const land_time: f32 = 0.6;
+const land_soft: f32 = 1.8;
+const land_turn: f32 = 4;
+const land_rate: f32 = 10.5;
+pub const bike_rate: f32 = 19;
+const land_stiff: f32 = 21;
+const land_fall: f32 = 11;
+const land_damp: f32 = 0.08;
+const land_push: f32 = 1.12;
+const land_least: f32 = 0.2;
+const bike_travel: f32 = 1.3;
+const bike_deep: f32 = 0.16;
+const second_soon: f32 = 0.03;
+const second_slow: f32 = 0.7;
+const second_late: f32 = 0.045;
+
+pub fn springs(v: *Vehicle, dt: f32) void {
+    const s = &v.rush;
+
+    s.settle = @max(0, s.settle - dt);
+    s.landed = @max(0, s.landed - dt);
+
+    if (!v.twoWheeled()) {
+        const rest: f32 = if (v.grounded or s.hopping) 0 else hang;
+
+        s.squash_prev = s.squash;
+        sway(&s.front, &s.front_v, &s.struck[0], rest, land_rate, dt);
+        sway(&s.rear, &s.rear_v, &s.struck[1], rest, land_rate, dt);
+        s.squash = (s.front + s.rear) * 0.5;
+        s.squash_v = (s.front_v + s.rear_v) * 0.5;
+    }
+
+    if (s.second > 0) {
+        s.second -= dt;
+
+        if (s.second <= 0) compress(v, 1 - s.first, s.force);
+    }
+
+    rebound(v);
+}
+
+pub fn sway(x: *f32, speed: *f32, struck: *bool, rest: f32, lift: f32, dt: f32) void {
+    if (struck.* and x.* > 0) {
+        x.* += @min(speed.*, -x.* * land_fall) * dt;
+
+        return;
+    }
+
+    struck.* = false;
+
+    const off = x.* - rest;
+    const rate = if (off < 0 and rest <= 0) land_stiff else lift;
+    const share: f32 = if (rest > 0 or (off > 0 and speed.* < 0)) 1 else land_damp;
+
+    speed.* -= (rate * off + 2 * share * speed.*) * rate * dt;
+    x.* += speed.* * dt;
+}
+
+fn compress(v: *Vehicle, axle: u8, load: f32) void {
+    const s = &v.rush;
+    const depth = if (v.twoWheeled()) blk: {
+        const ride = vehicle.rideOf(v.kind);
+
+        break :blk @min((if (axle == 0) ride.front else ride.rear) * bike_travel, bike_deep);
+    } else vehicle.arches[v.kind][axle];
+    const push = -depth * land_stiff * land_push * (land_least + (1 - land_least) * load);
+
+    if (axle == 0) s.front_v = push else s.rear_v = push;
+
+    s.struck[axle] = true;
+}
+
 pub fn touch(v: *Vehicle, sink: f32, pitch: f32, roll: f32) void {
     const s = &v.rush;
     const p = vehicle.racephys;
     const flip = std.math.atan2(@sin(s.bank + s.roll), @cos(s.bank + s.roll));
     const two = v.twoWheeled();
-    const nose = std.math.clamp(v.pitch - pitch + (if (two) flip else 0), -0.2, 0.2);
     const side = std.math.clamp(if (two) 0 else flip + v.roll - v.ground_roll - roll, -0.4, 0.4);
     const load = math.clamp01(sink / hop_full);
 
     s.hop = if (s.hopping) 0 else hop_rise * math.clamp01((sink - hop_from) / (hop_full - hop_from));
     s.hopping = false;
     s.weight = air_gravity;
-    s.squash_v = @min(s.squash_v, -landingSquash(sink));
 
-    if (two) {
-        const ride = vehicle.rideOf(v.kind);
-        const lead = std.math.clamp(nose * 6, -0.8, 0.8);
+    if (sink > land_soft) {
+        const gap = pitch - v.ground_pitch;
 
-        s.hop *= ride.hop;
-        s.front_v = @min(s.front_v, -ride.front * ride.front_rate * p.bike_land * load * (1 - lead));
-        s.rear_v = @min(s.rear_v, -ride.rear * ride.rear_rate * p.bike_land * load * (1 + lead));
-    } else {
-        v.body_pitch_v += load * (nose * p.land_rock - p.land_dip);
-        v.body_roll_v += load * side * p.land_tilt;
+        s.first = if (gap >= 0) 0 else 1;
+        s.second = second_soon + @min(@abs(gap) * second_slow, second_late);
+        s.landed = land_time;
+        s.force = load;
+        s.bumps +%= 1;
+        s.pitch_v += std.math.clamp(gap * land_turn, -1, 1) * load;
+        compress(v, s.first, load);
     }
+
+    if (two) s.hop *= vehicle.rideOf(v.kind).hop else v.body_roll_v += load * side * p.land_tilt;
 }
 
 fn rebound(v: *Vehicle) void {
@@ -690,8 +762,9 @@ fn rebound(v: *Vehicle) void {
     if (s.hop <= 0 or !v.grounded or s.squash_v <= 0 or s.squash < -0.012) return;
 
     const next = v.pos.add(v.forward().scale(v.speed * hop_ahead));
+    const climb = if (v.racing) (terrain.height(next.x, next.z) - terrain.height(v.pos.x, v.pos.z)) / hop_ahead else v.speed * @tan(v.ground_pitch);
 
-    v.vy = (terrain.height(next.x, next.z) - terrain.height(v.pos.x, v.pos.z)) / hop_ahead + s.hop;
+    v.vy = climb + s.hop;
     v.grounded = false;
     s.weight = hop_gravity;
     s.hop = 0;
@@ -881,10 +954,6 @@ pub fn flipPlan(time: f32, quick: f32) Plan {
     const turns = std.math.clamp(@floor((window * flip_rate * quick + 0.6) / tau), 1, 2);
 
     return .{ .turns = turns, .rate = turns * tau / @max(time - flip_early, 0.1) };
-}
-
-pub fn landingSquash(sink: f32) f32 {
-    return std.math.clamp(sink * vehicle.racephys.land_kick, 0, vehicle.racephys.land_kick_cap);
 }
 
 pub const Climb = struct { up: f32, roll: f32 };
@@ -1887,6 +1956,164 @@ test "a small drop only dips the springs" {
         }
 
         try std.testing.expect(low < -0.005 and low > -0.12);
+    }
+}
+
+fn springTravel(kind: u8) f32 {
+    if (vehicle.specs[kind].class != .bike) return (vehicle.arches[kind][0] + vehicle.arches[kind][1]) / 2;
+
+    const ride = vehicle.rideOf(kind);
+
+    return (@min(ride.front * bike_travel, bike_deep) + @min(ride.rear * bike_travel, bike_deep)) / 2;
+}
+
+const Drop = struct { next: f32 = 0, dip: f32 = 0, springs: f32 = 0, axle: [2]f32 = @splat(0), calm: f32 = 9, hops: u8 = 0, high: f32 = 0, kept: f32 = 0, fell: bool = false };
+
+fn dropFlat(kind: u8, racing: bool, height: f32, speed: f32, side: f32, steer: f32, boost: bool) Drop {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var v = vehicle.spawn(kind, .{ .z = -20 }, 0);
+    var out: Drop = .{};
+    var landed: usize = 0;
+    var before: f32 = 0;
+
+    v.racing = racing;
+    v.occupied = true;
+    vehicle.settle(&v, &.{});
+    v.pos.y += height;
+    v.grounded = false;
+    v.speed = speed;
+    v.side = side;
+    v.nitro = if (boost) 1 else 0;
+
+    const floor_y = v.pos.y - height;
+
+    for (0..240) |_| {
+        const was = v;
+
+        vehicle.step(&v, .{ .throttle = 1, .steer = steer, .boost = boost }, &.{}, tick);
+
+        const body = v.pos.y + v.rush.squash - floor_y;
+        const prior = was.pos.y + was.rush.squash - floor_y;
+
+        out.fell = out.fell or v.down > 0 or v.smash.on();
+
+        if (landed == 0) {
+            if (!v.grounded) continue;
+
+            before = @sqrt(was.speed * was.speed + was.side * was.side);
+            out.kept = @sqrt(v.speed * v.speed + v.side * v.side) / before;
+            landed = 1;
+
+            continue;
+        }
+
+        if (landed == 1) out.next = prior - body;
+
+        const time = @as(f32, @floatFromInt(landed)) * tick;
+
+        out.dip = @min(out.dip, body);
+        out.springs = @min(out.springs, v.rush.squash);
+        out.axle[0] = @min(out.axle[0], v.rush.front);
+        out.axle[1] = @min(out.axle[1], v.rush.rear);
+        out.kept = @min(out.kept, @sqrt(v.speed * v.speed + v.side * v.side) / before);
+
+        if (was.grounded and !v.grounded) out.hops += 1;
+        if (out.hops > 0 and !v.grounded) out.high = @max(out.high, v.pos.y - floor_y);
+
+        const still = v.grounded and @abs(body - prior) < 0.003 and @abs(body) < 0.015;
+
+        if (!still) out.calm = 9 else if (out.calm == 9) out.calm = time;
+
+        landed += 1;
+
+        if (landed > 90) break;
+    }
+
+    return out;
+}
+
+test "every vehicle keeps moving on its springs after a hard landing in a race and in combat" {
+    for (vehicle.specs, 0..) |_, kind| {
+        for ([_]bool{ true, false }) |racing| {
+            const f = dropFlat(@intCast(kind), racing, 4, 24, 0, 0, false);
+
+            try std.testing.expect(f.next > 0.015);
+            const travel = springTravel(@intCast(kind));
+
+            try std.testing.expect(f.springs < -0.5 * travel);
+            try std.testing.expect(f.dip > -0.2);
+            if (vehicle.specs[kind].class != .bike) for (vehicle.arches[kind], f.axle) |room, low| try std.testing.expect(low > -room * 1.05);
+            try std.testing.expect(f.calm <= 1);
+            try std.testing.expect(f.hops <= 1 and f.high < 0.15);
+            try std.testing.expect(f.kept > 0.96);
+            try std.testing.expect(!f.fell);
+        }
+    }
+}
+
+test "a landing in combat keeps its speed when small, steered, sideways or under boost" {
+    for ([_]u8{ 0, 7, 11, 16, 18 }) |kind| {
+        for ([_]f32{ 0.5, 1, 2, 6 }) |height| {
+            try std.testing.expect(dropFlat(kind, false, height, 20, 0, 0, false).kept > 0.96);
+            try std.testing.expect(!dropFlat(kind, false, height, 20, 0, 1, false).fell);
+            try std.testing.expect(!dropFlat(kind, false, height, 30, 0, 0, true).fell);
+            try std.testing.expect(dropFlat(kind, false, height, 20, 4, 0, false).hops <= 1);
+        }
+    }
+}
+
+test "the second axle comes down over several ticks" {
+    for ([_]u8{ 0, 11 }) |kind| {
+        terrain.current = .facility;
+        terrain.configure();
+
+        var v = vehicle.spawn(kind, .{ .z = -20 }, 0);
+
+        v.occupied = true;
+        vehicle.settle(&v, &.{});
+        v.pos.y += 2;
+        v.grounded = false;
+        v.speed = 20;
+        v.ground_pitch = -0.2;
+
+        while (!v.grounded) vehicle.step(&v, .{ .throttle = 1 }, &.{}, tick);
+
+        const first = @abs(v.ground_pitch);
+        var ticks: usize = 0;
+
+        while (@abs(v.ground_pitch) > first * 0.2 and ticks < 60) : (ticks += 1) {
+            const was = v.ground_pitch;
+
+            vehicle.step(&v, .{ .throttle = 1 }, &.{}, tick);
+
+            try std.testing.expect(@abs(v.ground_pitch - was) < first * 0.3);
+        }
+
+        try std.testing.expect(first > 0.08);
+        try std.testing.expect(ticks >= 5 and ticks <= 20);
+    }
+}
+
+test "a mirrored rival dips on its springs and never hops" {
+    for ([_]u8{ 0, 11 }) |kind| {
+        var v = vehicle.spawn(kind, .{}, 0);
+        var low: f32 = 0;
+
+        v.remote = true;
+        v.grounded = true;
+        vehicle.mimic(&v, 10, tick);
+
+        for (0..60) |_| {
+            vehicle.mimic(&v, 0, tick);
+            low = @min(low, v.rush.squash);
+
+            try std.testing.expect(v.grounded and v.vy == 0);
+        }
+
+        try std.testing.expect(low < -0.03);
+        try std.testing.expect(@abs(v.rush.squash) < 0.01);
     }
 }
 

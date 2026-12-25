@@ -1229,6 +1229,9 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
                 v.hp = v.spec().hp;
             }
 
+            const fell = if (v.grounded or !v.remote) 0 else -v.vy;
+            const rate = if (dt > 0 and v.remote) std.math.clamp((d.pos.y - v.pos.y) / dt, -30, 30) else 0;
+
             v.remote = true;
             v.pos = d.pos;
             v.prev = d.pos;
@@ -1239,13 +1242,14 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
             v.wheelie = if (v.twoWheeled()) d.gun else 0;
             v.speed = d.speed;
             v.side = 0;
-            v.vy = 0;
             v.steer = d.steer;
             v.occupied = d.flags & net.RideFlag.occupied != 0;
             v.boosting = d.flags & net.RideFlag.boosting != 0;
             v.grounded = d.flags & net.RideFlag.grounded != 0;
             driving.honking[d.index] = d.flags & net.RideFlag.horn != 0;
+            v.vy = if (v.grounded) 0 else v.vy + (rate - v.vy) * 0.4;
             v.spin += d.speed * dt / @max(v.spec().wheel, 0.1);
+            shared.vehicle.mimic(v, fell, dt);
             ground_was[d.index] = true;
         },
         net.RideKind.air => {

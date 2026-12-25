@@ -322,6 +322,10 @@ pub fn puffAt(p: Puff) void {
     puff_head +%= 1;
 }
 
+pub fn landPuff(pos: Vec3, vel: Vec3, life: f32, size: f32, grow: f32, shade: Rgb, alpha: f32) void {
+    puffAt(.{ .pos = pos, .vel = vel, .life = life, .total = life, .size = size, .grow = grow, .shade = shade, .alpha = alpha, .soft = true, .kind = tyre_kind });
+}
+
 fn blast(pos: Vec3, color: Rgb, size: f32) void {
     blasts[blast_head % blast_cap] = .{ .pos = pos, .age = 0, .color = color, .size = size };
     blast_head +%= 1;
@@ -1158,7 +1162,8 @@ fn skid(i: usize, car: vehicle.Vehicle, dt: f32, near: bool) void {
     const t = &skids[i];
     const whirling = car.whirling();
     const slide = if (whirling) @max(@abs(car.side), @abs(car.speed * @sin(car.rush.spin))) else @abs(car.side);
-    const sliding = car.grounded and car.paved and car.rush.air == .none and !car.rush.wrecked() and @abs(car.speed) > 8 and (slide > 3 or (whirling and t.live));
+    const pressed = car.rush.landed > vehicle.landing_time - press_time and car.rush.force > 0.35;
+    const sliding = car.grounded and car.paved and car.rush.air == .none and !car.rush.wrecked() and @abs(car.speed) > 8 and (slide > 3 or pressed or (whirling and t.live));
 
     if (!sliding) {
         t.live = false;
@@ -1187,7 +1192,7 @@ fn skid(i: usize, car: vehicle.Vehicle, dt: f32, near: bool) void {
 
     if (t.live and last.pos[0].sub(pos[0]).flatLength() < skid_step) return;
 
-    const dark = smooth(3, 9, slide) * (if (car.drift_dir != 0 or whirling) @as(f32, if (whirling) 1.25 else 1) else 0.7);
+    const dark = @max(if (pressed) car.rush.force * 0.55 else 0, smooth(3, 9, slide) * (if (car.drift_dir != 0 or whirling) @as(f32, if (whirling) 1.25 else 1) else 0.7));
 
     t.marks[t.head % skid_cap] = .{ .pos = pos, .wheels = if (two) 1 else if (whirling) 4 else 2, .age = 0, .joined = t.live, .dark = dark };
     t.head = (t.head + 1) % skid_cap;
@@ -1209,6 +1214,7 @@ fn smokeTyres(car: vehicle.Vehicle, wheels: []const Vec3, slide: f32, dt: f32) v
 }
 
 const smoke_reach: f32 = 60;
+const press_time: f32 = 0.14;
 const tyre_kind: u8 = 254;
 
 fn skidsDraw(eye: Vec3) void {

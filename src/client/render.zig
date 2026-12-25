@@ -2489,7 +2489,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
             body = rotateBasis(body, basis.y, -turn * 0.7 * k2);
         }
 
-        if (g.racing) nitro.pose(car, alpha, &seat_at, &body);
+        nitro.pose(car, alpha, &seat_at, &body);
 
         const thrown = g.racing and car.twoWheeled() and (g.race.crashed(driving.seat.?) or brawl.tumbles[driving.seat.?].active);
         const show_rider = !thrown and !car.rush.wrecked() and !(g.racing and driving.place == 0 and driving.camera == .hood);
@@ -2530,9 +2530,10 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const car = g.vehicles[k];
 
         const basis = vehicleart.bodyBasis(car);
+        const seat_at = driving.riderPoint(car, 1, b.place, basis).add(basis.y.scale(car.rush.squash));
 
         rig.aim_w = 0;
-        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place, basis), basis, driving.riderDrop(car), driving.riderPose(g, k, b.place), b.weapon, null, 0, 0, 0);
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), seat_at, basis, driving.riderDrop(car), driving.riderPose(g, k, b.place), b.weapon, null, 0, 0, 0);
     }
 
     rig.aim_w = aim_w;

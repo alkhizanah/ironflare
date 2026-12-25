@@ -2,6 +2,7 @@ const std = @import("std");
 const shared = @import("shared");
 const rl = @import("raylib");
 const game_mod = @import("game.zig");
+const landfx = @import("landfx.zig");
 const carwindows = @import("carwindows.zig");
 const vehicleart = @import("vehicleart.zig");
 const render = @import("render.zig");
@@ -155,6 +156,7 @@ pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
             .knees = .{ fit.knee, fit.knee },
             .lean = if (held) 0.32 else 0.18,
             .hold = .waist,
+            .act = .{ .hips = .{ .y = -0.07 * ride.crouched(v.rush) } },
         };
     }
 
@@ -181,9 +183,7 @@ pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
         pose.knees[0] = fit.knee + (0.9 - fit.knee) * down;
     }
 
-    if (!g.racing) return pose;
-
-    var posed = brawl.posed(i, pose);
+    var posed = if (g.racing) brawl.posed(i, pose) else pose;
 
     ride.follow(&posed, v);
 
@@ -306,11 +306,12 @@ pub fn tick(g: *Game, c: Controls) void {
             boost_view = v.boosting;
             speedfeel.tick(v.*, dt);
             cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, if (v.boosting) 0.05 + v.boost_start * 0.35 else 0));
-        } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0)) {
+        } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0 or !v.grounded or v.rush.landed > 0)) {
             vehicle.step(v, .{}, world.pieces, dt);
         }
     }
 
+    landfx.tick(g, dt);
     collide(g);
     runOver(g);
     ejectFallen(g);
@@ -379,6 +380,7 @@ fn raceTick(g: *Game, c: Controls) void {
     }
 
     g.race_bots.step();
+    landfx.tick(g, dt);
 
     const t2 = rl.GetTime();
 
@@ -861,6 +863,7 @@ pub fn resetRace() void {
     lean = 0;
     lean_hold = 0;
     speedfeel.reset();
+    landfx.reset();
 }
 
 pub fn recenterRace(v: vehicle.Vehicle) void {
@@ -882,6 +885,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     last_heading = v.yaw;
     last_pitch = followPitch();
     speedfeel.reset();
+    landfx.reset();
 }
 
 fn enter(g: *Game) void {
@@ -911,6 +915,7 @@ fn board(g: *Game, i: usize, slot: u8) void {
     seat = i;
     place = slot;
     speedfeel.reset();
+    landfx.reset();
     boost_view = false;
     speed_fov = 0;
     honking[i] = false;
@@ -983,7 +988,7 @@ pub fn view(g: *const Game) ?View {
     const dive: f32 = if (g.racing and camera == .chase and place == 0) nitro.dive() * (1 - out) else 0;
     const pitch = std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
-    var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3));
+    var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3)).sub(.{ .y = landfx.dip(alpha) });
 
     if (g.racing and i < brawl.tumbles.len and brawl.tumbles[i].active) {
         const thrown = brawl.tumbles[i];
@@ -1043,6 +1048,8 @@ pub fn view(g: *const Game) ?View {
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 0.5);
 
     if (place == 0 and camera == .hood) eye = if (g.racing) driverEye(v, alpha).add(brawl.windowSide(v).scale(out * (s.width * 0.5 - 0.1))).add(.{ .y = out * 0.3 }) else hoodEye(v, alpha);
+
+    if (place == 0 and camera == .hood) eye = eye.add(vehicleart.bodyBasis(v).y.scale(v.rush.squash_prev + (v.rush.squash - v.rush.squash_prev) * alpha));
 
     const flat_right = dir.cross(math.up).normalize();
     const swung: f32 = if (g.racing and place == 0 and i == shared.race.player_slot) brawl.cam_kick else 0;

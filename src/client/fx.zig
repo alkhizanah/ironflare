@@ -1039,9 +1039,9 @@ fn puffSmoke(fx: Fx, v: View, p: game_mod.Puff) void {
         return;
     }
 
-    const alpha = (1 - k) * (1 - k) * 0.92 * std.math.clamp(age * 14, 0, 1) * nearFade(v, p.pos, size);
+    const alpha = p.alpha * (1 - k) * (1 - k) * 0.92 * std.math.clamp(age * 14, 0, 1) * nearFade(v, p.pos, size);
     const seed = p.vel.x * 3.1 + p.total * 17.3;
-    const col = inAir(.{ p.shade, p.shade * 0.97, p.shade * 0.92 });
+    const col = inAir(.{ p.shade * p.tint[0], p.shade * p.tint[1], p.shade * p.tint[2] });
 
     sprite(fx, v, p.pos, size, col, alpha);
 
