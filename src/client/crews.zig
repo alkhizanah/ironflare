@@ -745,7 +745,9 @@ fn shut(pos: Vec3, yaw: f32, far: f32) bool {
     const dir = math.flatDir(yaw);
     const eye = pos.add(.{ .y = 0.9 });
 
-    if (movement.raycast(world.pieces, eye, dir, far) != null) return true;
+    for ([_]f32{ -0.95, 0.95 }) |side| {
+        if (movement.raycast(world.pieces, eye.add(vec(dir.z, 0, -dir.x).scale(side)), dir, far) != null) return true;
+    }
 
     var last = pos.y;
 
@@ -801,7 +803,7 @@ fn drive(g: *Game, j: *Job, pos: Vec3, yaw: f32, speed: f32, dt: f32, most: f32,
     const to = aim.sub(pos);
     var want = std.math.atan2(to.x, to.z);
 
-    if (close or to.flatLength() > 40) {
+    if (close or j.stuck > 0 or to.flatLength() > 40) {
         const far = 9 + @abs(speed) * 0.8;
 
         for ([_]f32{ 0, 0.4, -0.4, 0.85, -0.85, 1.4, -1.4 }) |turn| {

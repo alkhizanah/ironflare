@@ -1,6 +1,7 @@
 const std = @import("std");
 const api = @import("api.zig");
 
+const props = api.props;
 const Vec3 = api.Vec3;
 const gpa = std.heap.page_allocator;
 
@@ -9,6 +10,20 @@ pub const reach = 1100;
 const side = reach * 2;
 
 pub const Plant = struct { kind: u8, pos: Vec3, yaw: f32, scale: f32 };
+const Trunk = struct { file: []const u8, radius: f32, at: [2]f32 = .{ 0, 0 } };
+
+const trunks = [_]Trunk{
+    .{ .file = "forest/oak.glb", .radius = 0.205, .at = .{ 0, 0.04 } },
+    .{ .file = "islands/pine.glb", .radius = 0.14, .at = .{ 0, 0.02 } },
+    .{ .file = "islands/cypress.glb", .radius = 0.125, .at = .{ 0, 0.02 } },
+    .{ .file = "islands/olive.glb", .radius = 0.13, .at = .{ 0, -0.02 } },
+    .{ .file = "islands/lemon.glb", .radius = 0.155, .at = .{ 0.03, 0.01 } },
+    .{ .file = "battle/palm.glb", .radius = 0.21, .at = .{ 0, -0.04 } },
+    .{ .file = "alpine/spruce.glb", .radius = 0.125, .at = .{ -0.27, -0.15 } },
+    .{ .file = "alpine/pine.glb", .radius = 0.12, .at = .{ -0.09, -0.04 } },
+    .{ .file = "forest/dead.glb", .radius = 0.13, .at = .{ 0, 0.04 } },
+};
+
 pub const Cell = struct { ix: i32, iz: i32, x: f32, z: f32 };
 
 pub var list: std.ArrayList(Plant) = .empty;
@@ -52,6 +67,29 @@ pub fn taken(x: f32, z: f32, r: f32) bool {
     }
 
     return false;
+}
+
+fn fit(piece: anytype, p: Plant) void {
+    const info = props.info(api.kind(p.kind));
+
+    if (info.collide != .trunk) return;
+
+    for (trunks) |t| {
+        if (!std.mem.eql(u8, t.file, info.file)) continue;
+
+        const s = info.scale * p.scale;
+        const x = t.at[0] * s;
+        const z = t.at[1] * s;
+        const c = @cos(p.yaw);
+        const n = @sin(p.yaw);
+        const post = &piece.shape.cylinder;
+
+        post.radius = t.radius * s;
+        post.base.x += x * c + z * n;
+        post.base.z += z * c - x * n;
+
+        return;
+    }
 }
 
 pub fn Bed(comptime K: type, comptime land: type) type {
@@ -110,7 +148,123 @@ pub fn Bed(comptime K: type, comptime land: type) type {
         }
 
         pub fn place(b: *api.Builder) void {
-            for (list.items) |p| b.putAt(api.kind(p.kind), p.pos, p.yaw, p.scale);
+            for (list.items) |p| {
+                const before = b.solids.items.len;
+
+                b.putAt(api.kind(p.kind), p.pos, p.yaw, p.scale);
+
+                if (b.solids.items.len > before) fit(&b.solids.items[before], p);
+            }
         }
     };
+}
+
+test "battle trees stop cars, bikes and shots at the bark" {
+    const world = @import("../world.zig");
+    const vehicle = @import("../vehicle.zig");
+    const movement = @import("../movement.zig");
+    const grid = @import("../grid.zig");
+    const tr = @import("../terrain.zig");
+    const previous = tr.current;
+
+    defer {
+        tr.current = previous;
+        tr.configure();
+        world.reset(gpa);
+        grid.reset();
+    }
+
+    inline for ([_][]const u8{ "battle_island", "battle_volcano", "battle_fjord" }) |name| {
+        if (!@hasField(tr.Map, name)) continue;
+
+        tr.current = @field(tr.Map, name);
+        tr.configure();
+        world.reset(gpa);
+        world.build(gpa);
+        grid.reset();
+
+        const pieces = world.pieces;
+
+        for (trunks) |t| {
+            var tried: usize = 0;
+            var turn: usize = 0;
+
+            for (world.placements) |p| {
+                const info = props.info(p.kind);
+
+                if (tried == 5) break;
+                if (info.collide != .trunk or !std.mem.eql(u8, info.file, t.file)) continue;
+
+                const s = p.scale;
+                const r = t.radius * s;
+                const c = @cos(p.yaw);
+                const n = @sin(p.yaw);
+                const x = p.pos.x + (t.at[0] * c + t.at[1] * n) * s;
+                const z = p.pos.z + (t.at[1] * c - t.at[0] * n) * s;
+                const kind: u8 = if (turn % 2 == 0) 0 else 11;
+                const wide = vehicle.specs[kind].width;
+                const long = vehicle.specs[kind].length;
+                const beside = r + @max(wide * 0.42, 0.3) + wide * 0.11 + 0.12;
+
+                turn += 1;
+
+                if (!lane(vehicle, pieces, kind, x, z, 0, 2.2 + long * 0.5) or !lane(vehicle, pieces, kind, x + beside, z, 0, 0)) continue;
+
+                var v = vehicle.spawn(kind, .{ .x = x, .y = tr.height(x, z - 14) + 0.2, .z = z - 14 }, 0);
+
+                vehicle.seated = true;
+                defer vehicle.seated = false;
+                vehicle.settle(&v, pieces);
+                v.speed = 9;
+
+                var frames: usize = 0;
+
+                while (frames < 240 and v.scrape <= 0 and v.impact <= 0.02) : (frames += 1) vehicle.step(&v, .{ .throttle = 0.6 }, pieces, 1.0 / 60.0);
+
+                const gap = z - r - (v.pos.z + long * 0.5);
+
+                std.testing.expect(frames < 240 and gap > -0.35 and gap < 0.45) catch |err| {
+                    std.debug.print("{s} {s} vehicle {d}: stopped after {d} frames, {d:.2} m from the bark\n", .{ name, t.file, kind, frames, gap });
+
+                    return err;
+                };
+
+                var by = vehicle.spawn(kind, .{ .x = x + beside, .y = tr.height(x + beside, z - 6) + 0.2, .z = z - 6 }, 0);
+
+                vehicle.settle(&by, pieces);
+                try std.testing.expect(vehicle.fits(by, pieces));
+
+                const y = p.pos.y + 1.3;
+
+                for ([_]f32{ 1, -1 }) |hand| {
+                    for ([_]f32{ -0.03, 0.04 }) |off| {
+                        const from: Vec3 = .{ .x = x + hand * (r + off), .y = y, .z = z - 3 };
+                        const hit = if (movement.raycast(pieces, from, .{ .z = 1 }, 3 + r)) |h| h.t < 3 + r and h.t > 3 - r - 0.02 else false;
+
+                        try std.testing.expectEqual(off < 0, hit);
+                    }
+                }
+
+                tried += 1;
+            }
+
+            if (tried > 0) std.debug.print("{s} {s}: {d} trees, radius {d:.3} x scale\n", .{ name, t.file, tried, t.radius });
+        }
+    }
+}
+
+fn lane(comptime vehicle: type, pieces: anytype, kind: u8, x: f32, z: f32, yaw: f32, stop: f32) bool {
+    const tr = @import("../terrain.zig");
+    var far: f32 = -15;
+
+    while (far < 8) : (far += 0.4) {
+        const at = z + far;
+
+        if (stop > 0 and @abs(far) < stop) continue;
+        if (stop > 0 and far > 0) return true;
+        if (@abs(tr.height(x, at) - tr.height(x, z)) > 0.9 or @abs(tr.height(x, at + 0.4) - tr.height(x, at)) > 0.1) return false;
+        if (!vehicle.fits(vehicle.spawn(kind, .{ .x = x, .y = tr.height(x, at) + 0.1, .z = at }, yaw), pieces)) return false;
+    }
+
+    return true;
 }

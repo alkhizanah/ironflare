@@ -526,14 +526,12 @@ test "bots can walk between the places and never step into lava" {
     const movement = @import("../movement.zig");
     const routes = @import("../routes.zig");
     const world = @import("../world.zig");
-    const grid = @import("../grid.zig");
     const previous = tr.current;
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 
     defer {
         routes.reset();
-        grid.reset();
-        world.pieces = &.{};
+        world.reset(arena.allocator());
         tr.current = previous;
         tr.configure();
         arena.deinit();
