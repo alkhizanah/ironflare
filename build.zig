@@ -123,7 +123,7 @@ pub fn build(b: *std.Build) void {
     const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{"battle matches"} }));
 
     battle_sim.has_side_effects = true;
-    b.step("battlesim", "Play whole last one standing matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);
+    b.step("battlesim", "Play whole Battle matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);
 
     const run = b.addRunArtifact(exe);
 

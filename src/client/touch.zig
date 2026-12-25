@@ -930,12 +930,22 @@ fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
     return table(w, h, u).spots[@backingInt(current())][@backingInt(b)];
 }
 
+fn carArmed() bool {
+    return state.mode == .car and editing == null and arms.live();
+}
+
 fn armsOffers(b: Button) ?bool {
     if (editing != null or !arms.live()) return null;
 
     if (arms.sailing()) return switch (b) {
         .fire, .aim, .use, .pause => true,
         else => false,
+    };
+
+    if (carArmed()) return switch (b) {
+        .fire, .aim => true,
+        .horn, .flip => false,
+        else => null,
     };
 
     if (!state.flying() or state.drone) return null;
@@ -953,6 +963,13 @@ fn armsSpot(b: Button) Button {
     if (arms.sailing()) return b;
 
     if (arms.riding()) return if (b == .use) .aim else b;
+
+    if (carArmed()) return switch (b) {
+        .aim => .jump,
+        .fire => .horn,
+        .jump => .flip,
+        else => b,
+    };
 
     if (!state.flying() or state.drone) return b;
 
@@ -1512,7 +1529,7 @@ pub const Touch = struct {
                             t.steering = true;
                             lean += if (b == .steer_l) -1 else 1;
                         },
-                        .aim => if (state.flying() or state.guards or arms.sailing()) {
+                        .aim => if (state.flying() or state.guards or arms.sailing() or carArmed()) {
                             out.controls.aim = true;
                         },
                         else => {},
@@ -1914,7 +1931,7 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else .fire,
+        .fire => if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
         .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
         .kick => .kick,
@@ -1922,7 +1939,7 @@ fn glyphFor(b: Button) art.Icon {
         .block => .block,
         .target => .target,
         .spin => .swap,
-        .aim => if (state.flying() or arms.sailing()) .missile else if (state.guards) .block else .aim,
+        .aim => if (state.flying() or arms.sailing() or carArmed()) .missile else if (state.guards) .block else .aim,
         .jump => if (arms.live() and state.flying()) .sprint else if (state.mode == .foot) .jump else .handbrake,
         .gas => .gas,
         .brake => .brake,

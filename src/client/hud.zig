@@ -911,7 +911,7 @@ fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, w
 
     ui.caps(font, "HEALTH", bar_x, bar_y - 21 * u, 13 * u, ui.fade(kit.cream, 0.85));
 
-    if (battle.active()) return battlehud.armour(u, bar_x, bar_y, bar_w);
+    if (battle.active()) return;
 
     const icon_y = bar_y - 14 * u;
     var f: f32 = 0;
@@ -945,7 +945,7 @@ fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
     const slot_w = 84 * u;
     const slot_h = 42 * u;
     const gap = 4 * u;
-    const row = if (battle.active() and i < shared.battle.gun_limit) i + game_mod.knife_slot - shared.battle.gun_limit else i;
+    const row = i;
     const below: f32 = if (game_mod.lockedSlot() != null) 0 else @floatFromInt(game_mod.knife_slot - row);
 
     return .{ .x = w - 22 * u - slot_w, .y = h - 22 * u - slot_h - below * (slot_h + gap), .width = slot_w, .height = slot_h };
@@ -979,8 +979,6 @@ fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u:
     var i: u8 = only orelse 0;
 
     while (i <= (only orelse game_mod.knife_slot)) : (i += 1) {
-        if (battle.active() and i >= shared.battle.gun_limit and i < game_mod.knife_slot) continue;
-
         const rect = inventoryRect(i, u, w, h);
         const key = print(buf, "{d}", .{i + 1});
 
@@ -1015,7 +1013,7 @@ fn slotCard(g: *const Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: 
 }
 
 fn reserveOf(held: game_mod.Held) u16 {
-    return if (battle.active()) held.reserve else held.spec().mag;
+    return held.spec().mag;
 }
 
 fn compactWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
@@ -1131,7 +1129,7 @@ fn ammoCue(g: *const Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     const a = g.arsenal;
     const held = a.current();
 
-    if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held) or (battle.active() and held.reserve == 0)) return;
+    if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held)) return;
 
     const v = theme.screenView();
     const key: [:0]const u8 = if (touch.shown) "" else if (pad) "X" else "R";
@@ -1329,17 +1327,85 @@ pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
 const battle_keys = [_]Key{
     .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "LMB", .a = "Shoot" },
-    .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "G", .a = "Grenade" },
-    .{ .k = "E", .a = "Pick up" },     .{ .k = "H", .a = "Heal" },                .{ .k = "M", .a = "Map" },
-    .{ .k = "F", .a = "Get in, out" }, .{ .k = "C", .a = "Parry" },               .{ .k = "V", .a = "Camera view" },
-    .{ .k = "5", .a = "Knife" },       .{ .k = "T", .a = "Throw gun" },           .{ .k = "Esc", .a = "Pause" },
+    .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "1-3", .a = "Guns" },
+    .{ .k = "E", .a = "Get in" },      .{ .k = "G", .a = "Grenade" },             .{ .k = "M", .a = "Map" },
+    .{ .k = "F", .a = "Get out" },     .{ .k = "Shift", .a = "Run" },             .{ .k = "V", .a = "Camera view" },
+    .{ .k = "5", .a = "Knife" },       .{ .k = "Esc", .a = "Pause" },
 };
+
+const jet_keys = [_]Key{
+    .{ .k = "W S", .a = "Speed" },   .{ .k = "Mouse", .a = "Steer" }, .{ .k = "LMB", .a = "Guns" },
+    .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },      .{ .k = "Space", .a = "Flares" },
+    .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Jump out" },
+};
+
+const jet_pad = [_]Key{
+    .{ .k = "LS", .a = "Speed" },   .{ .k = "RS", .a = "Steer" }, .{ .k = "RT", .a = "Guns" },
+    .{ .k = "LT", .a = "Missile" }, .{ .k = "RB", .a = "Bomb" },  .{ .k = "A", .a = "Flares" },
+    .{ .k = "Y", .a = "Jump out" },
+};
+
+const ship_keys = [_]Key{
+    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" }, .{ .k = "LMB", .a = "Guns" },
+    .{ .k = "RMB", .a = "Missile" }, .{ .k = "F", .a = "Leave" },
+};
+
+const ship_pad = [_]Key{
+    .{ .k = "LS", .a = "Sail" },    .{ .k = "RS", .a = "Aim" },  .{ .k = "RT", .a = "Guns" },
+    .{ .k = "LT", .a = "Missile" }, .{ .k = "Y", .a = "Leave" },
+};
+
+const truck_keys = [_]Key{
+    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "LMB", .a = "Missile" }, .{ .k = "F", .a = "Leave" },
+};
+
+const truck_pad = [_]Key{
+    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "RT", .a = "Missile" }, .{ .k = "Y", .a = "Leave" },
+};
+
+const armed_keys = [_]Key{
+    .{ .k = "W", .a = "Gas" },    .{ .k = "S", .a = "Brake" },     .{ .k = "Shift", .a = "Boost" },
+    .{ .k = "LMB", .a = "Gun" },  .{ .k = "RMB", .a = "Missile" }, .{ .k = "Space", .a = "Handbrake" },
+    .{ .k = "C", .a = "Camera" }, .{ .k = "R", .a = "Reset" },     .{ .k = "F", .a = "Exit" },
+};
+
+const armed_pad = [_]Key{
+    .{ .k = "RT", .a = "Gas" },    .{ .k = "LT", .a = "Brake" },     .{ .k = "B", .a = "Boost" },
+    .{ .k = "RB", .a = "Gun" },    .{ .k = "LB", .a = "Missile" },   .{ .k = "A", .a = "Handbrake" },
+    .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "Y", .a = "Exit" },
+};
+
+const foot_keys = [_]Key{
+    .{ .k = "E", .a = "Get in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "R", .a = "Reload" }, .{ .k = "M", .a = "Map" },
+};
+
+const foot_pad = [_]Key{
+    .{ .k = "Y", .a = "Get in" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "X", .a = "Reload" },
+};
+
+pub fn armedKeys(pad: bool) ?[]const Key {
+    const armed = @import("arms.zig");
+
+    if (!armed.live()) return null;
+
+    if (@import("air.zig").flying()) return if (pad) &jet_pad else &jet_keys;
+
+    if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else &armed_keys) else null;
+
+    return if (armed.sailing()) (if (pad) &ship_pad else &ship_keys) else if (pad) &truck_pad else &truck_keys;
+}
+
+pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
+    const keys = armedKeys(pad) orelse if (pad) @as([]const Key, &foot_pad) else &foot_keys;
+
+    keyStrip(font, u, cx - stripWidth(font, u, keys) / 2, y, keys);
+}
 
 const battle_pad = [_]Key{
     .{ .k = "LS", .a = "Move" },        .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "RT", .a = "Shoot" },
-    .{ .k = "LT", .a = "Aim" },         .{ .k = "X", .a = "Reload" },          .{ .k = "RB", .a = "Grenade" },
-    .{ .k = "Hold X", .a = "Pick up" }, .{ .k = "Down", .a = "Heal" },         .{ .k = "LB", .a = "Last weapon" },
-    .{ .k = "B", .a = "Knife" },        .{ .k = "Y", .a = "Parry" },           .{ .k = "Start", .a = "Pause" },
+    .{ .k = "LT", .a = "Aim" },         .{ .k = "X", .a = "Reload" },          .{ .k = "L3", .a = "Run" },
+    .{ .k = "RB", .a = "Grenade" },     .{ .k = "LB", .a = "Last weapon" },    .{ .k = "B", .a = "Knife" },
+    .{ .k = "Y", .a = "Get in, out" },  .{ .k = "Start", .a = "Pause" },
 };
 
 const badminton_keys = [_]Key{
@@ -1371,23 +1437,30 @@ const ride_keys = [_]Key{ .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "
 const ride_pad = [_]Key{ .{ .k = "R3", .a = "Seat" }, .{ .k = "Y", .a = "Exit" } };
 
 fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool, ride: Ride) void {
-    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) armedKeys(pad) orelse (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+    const total = stripWidth(font, u, keys);
+    const margin = @as(f32, if (ride != .none) 40 else 22) * u;
+
+    keyStrip(font, u, if (wheel) w - margin - total else w / 2 - total / 2, h - margin - 38 * u, keys);
+}
+
+fn stripWidth(font: rl.Font, u: f32, keys: []const Key) f32 {
+    const ks = 15 * u;
+    var total: f32 = 12 * u;
+
+    for (keys) |key| total += @max(ks * 1.4, ui.width(font, key.k, ks) + ks * 0.8) + 8 * u + ui.capsWidth(font, key.a, 14 * u) + 16 * u;
+
+    return total;
+}
+
+fn keyStrip(font: rl.Font, u: f32, x0: f32, y: f32, keys: []const Key) void {
     const ks = 15 * u;
     const ls = 14 * u;
     const gap = 16 * u;
-    const pad_x = 14 * u;
     const ph = 38 * u;
-    var total: f32 = pad_x * 2 - gap;
+    var x = x0 + 14 * u;
 
-    for (keys) |key| total += @max(ks * 1.4, ui.width(font, key.k, ks) + ks * 0.8) + 8 * u + ui.capsWidth(font, key.a, ls) + gap;
-
-    const margin = @as(f32, if (ride != .none) 40 else 22) * u;
-    const right = w - margin;
-    const x0 = if (wheel) right - total else w / 2 - total / 2;
-    const y = h - margin - ph;
-    var x = x0 + pad_x;
-
-    ui.card(x0, y, total, ph, 1);
+    ui.card(x0, y, stripWidth(font, u, keys), ph, 1);
 
     for (keys) |key| {
         const kw = ui.keycap(font, key.k, x, y + (ph - ks * 1.4) / 2, ks, 1);
@@ -1464,7 +1537,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
     menu.drawResume();
 
     const area = l.controls orelse return;
-    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
+    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (armedKeys(pad)) |list| list else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
     const between = 20 * s;
@@ -1648,8 +1721,9 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         }
 
         const s = v.spec();
+        const guns = @import("carguns.zig").armed(g) != null;
         const x = if (touch.shown) w / 2 - 160 * u else 36 * u;
-        const base = if (!touch.shown) h - 118 * u else dockBase(w, h, u) - 74 * u;
+        const base = if (!touch.shown) h - (if (guns) @as(f32, 146) else 118) * u else dockBase(w, h, u) - (if (guns) @as(f32, 102) else 74) * u;
         const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
@@ -1664,7 +1738,8 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         const seg_w = (bar_w - gap * (segs - 1)) / segs;
         var i: f32 = 0;
 
-        ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 1);
+        ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, (if (guns) @as(f32, 96) else 68) * u, 1);
+        @import("carguns.zig").bars(g, bar_x, bar_y + 27 * u, bar_w, 6 * u, u, font);
 
         ui.text(font, kmh, x, base - size, size, kit.cream);
         ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(kit.cream, 0.6));

@@ -310,6 +310,7 @@ const Memory = struct {
     parries: u32 = 0,
     weapon: u8 = 255,
     shots: u8 = 0,
+    car_cues: u32 = 0,
     reloading: bool = false,
     switching: bool = false,
     bob_step: i64 = 0,
@@ -1357,6 +1358,7 @@ pub fn update(g: *const Game, dt: f32) void {
     listener = .{ .pos = v.eye, .right = v.right };
 
     player(g);
+    launchers();
     motor(spinning(g));
     bots(g);
     blasts(g);
@@ -1560,6 +1562,21 @@ fn fightReload() void {
     }
 
     mem.fight_reload = t;
+}
+
+fn launchers() void {
+    const carguns = @import("carguns.zig");
+    const fresh = @min(carguns.cue_count -% mem.car_cues, carguns.cues.len);
+
+    for (0..fresh) |k| {
+        const c = carguns.cues[(carguns.cue_count -% fresh +% @as(u32, @intCast(k))) % carguns.cues.len];
+        const clip: Clip = if (c.missile) .gun_boomer else .gun_chatter;
+        const loud: f32 = if (c.missile) 0.9 else 0.45;
+
+        if (c.own) shot(clip, loud) else shotAt(clip, c.at, loud);
+    }
+
+    mem.car_cues = carguns.cue_count;
 }
 
 fn player(g: *const Game) void {

@@ -2324,6 +2324,7 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
         vehicleart.draw_slot = car_i;
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
         vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
+        @import("carguns.zig").draw(r, car, car_i, g.accumulator / movement.dt, dist);
     }
 
     if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;

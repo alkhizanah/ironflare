@@ -115,16 +115,20 @@ pub fn make(kind: usize, model: rl.Model) void {
     sets[kind].ready = true;
 }
 
-pub fn drop() void {
-    for (&sets) |*s| {
-        if (!s.ready) continue;
+pub fn forget(kind: usize) void {
+    const s = &sets[kind];
 
-        for (s.meshes) |m| {
-            if (m.vertexCount > 0) rl.UnloadMesh(m);
-        }
+    if (!s.ready) return;
 
-        s.ready = false;
+    for (s.meshes) |m| {
+        if (m.vertexCount > 0) rl.UnloadMesh(m);
     }
+
+    s.ready = false;
+}
+
+pub fn drop() void {
+    for (0..sets.len) |kind| forget(kind);
 }
 
 pub fn ready(kind: usize) bool {

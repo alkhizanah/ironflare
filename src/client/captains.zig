@@ -1,6 +1,7 @@
 const std = @import("std");
 const shared = @import("shared");
 const air = @import("air.zig");
+const crews = @import("crews.zig");
 const arms = @import("arms.zig");
 const ships = @import("ships.zig");
 const battle = @import("battle.zig");
@@ -19,8 +20,6 @@ const you = game_mod.you;
 
 const Captain = struct {
     bot: ?u8 = null,
-    called: ?u8 = null,
-    call: f32 = 1,
     aboard: f32 = 0,
     think: f32 = 0,
     look: f32 = 0,
@@ -41,8 +40,6 @@ const Captain = struct {
     order: rules.Tick = .{},
 };
 
-const walk_reach: f32 = 320;
-const call_most: f32 = 75;
 const lock_need: f32 = 3;
 const spread: f32 = 0.055;
 const turns = [_]f32{ 0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.2, -2.2, std.math.pi };
@@ -96,25 +93,13 @@ pub fn board(g: *Game, i: usize, bot: u8) void {
     b.input = .{};
 }
 
-fn leave(g: *Game, i: usize) void {
-    const slot = crew[i].bot orelse return;
-    const b = &g.bots.items[slot];
-
-    crew[i] = .{ .call = 45 };
-    b.riding = false;
-
-    if (ships.landing(ships.ships[i])) |spot| {
-        b.body = shared.movement.Player.spawn(spot);
-        b.prev = spot;
-    } else battle.rescue(g, slot);
-}
-
 pub fn sink(g: *Game, i: usize, from: Vec3) void {
     const slot = crew[i].bot orelse return;
 
-    leave(g, i);
+    crew[i] = .{};
+    g.bots.items[slot].riding = false;
 
-    if (arms.by == you) g.damageBot(slot, 65, from, false) else g.botHurtBot(slot, 65, arms.by);
+    if (arms.by == you) g.damageBot(slot, 1e6, from, false) else g.botHurtBot(slot, 1e6, arms.by);
 }
 
 fn whereBot(g: *const Game, slot: u8) ?Vec3 {
@@ -125,80 +110,27 @@ fn whereBot(g: *const Game, slot: u8) ?Vec3 {
     return if (b.alive()) b.body.pos else null;
 }
 
-fn walking(g: *const Game, slot: usize) bool {
+pub fn walking(g: *const Game, slot: usize) bool {
     const b = g.bots.items[slot];
 
     return b.alive() and !b.remote and !b.riding and !battle.carried(slot) and battle.state.souls[slot].stage == .ground;
 }
 
-fn recruit(g: *Game, i: usize, dt: f32) void {
-    const c = &crew[i];
-    const s = ships.ships[i];
+pub fn evict(g: *Game, i: usize) ?u8 {
+    const slot = crew[i].bot orelse return null;
 
-    c.call -= dt;
+    crew[i] = .{};
+    g.bots.items[slot].riding = false;
+    g.bots.items[slot].active = false;
 
-    if (c.called) |slot| {
-        const soul = &battle.state.souls[slot];
-
-        if (!walking(g, slot) or c.call <= 0 or soul.errand == .run) {
-            c.called = null;
-            c.call = 20;
-
-            return;
-        }
-
-        if (ships.gap(s, g.bots.items[slot].body.pos) < ships.boarding(s) + 2) return board(g, i, slot);
-
-        if (c.goal == null) return;
-
-        soul.errand = .roam;
-        soul.item = battle.loot_most;
-        soul.lost = 0;
-        soul.goal = c.goal.?;
-
-        return;
-    }
-
-    if (c.call > 0) return;
-
-    c.call = 1.5 + g.rand();
-
-    const spot = ships.landing(s) orelse return;
-
-    if (!battle.state.storm.now().next.holds(spot.x, spot.z)) return;
-
-    var best = walk_reach;
-
-    for (g.bots.items, 0..) |b, k| {
-        if (k >= you or !walking(g, k) or b.weapon == shared.weapons.knife or picked(k)) continue;
-
-        const d = b.body.pos.sub(spot).flatLength();
-
-        if (d > best) continue;
-
-        best = d;
-        c.called = @intCast(k);
-    }
-
-    if (c.called == null) return;
-
-    c.goal = spot;
-    c.call = call_most;
+    return slot;
 }
 
-fn picked(slot: usize) bool {
-    for (crew) |c| {
-        if (c.called) |k| if (k == slot) return true;
-    }
-
-    return false;
-}
-
-fn pilotOf(t: guided.Target) ?u8 {
+pub fn pilotOf(t: guided.Target) ?u8 {
     return switch (t) {
-        .jet => |k| if (air.seat == k) you else null,
+        .jet => |k| if (air.seat == k) you else crews.pilotOf(.jet, k),
         .ship => |k| if (ships.seat == k) you else crew[k].bot,
-        .vehicle => |k| if (samtruck.seat) |n| (if (guided.same(arms.truckTarget(n), t)) you else null) else if (driving.seat != null and driving.seat.? == k) you else null,
+        .vehicle => |k| if (k >= arms.truck_base) (if (samtruck.seat == k - arms.truck_base) you else crews.pilotOf(.truck, k - arms.truck_base)) else if (driving.seat != null and driving.seat.? == k) you else crews.pilotOf(.car, k),
         else => null,
     };
 }
@@ -238,12 +170,12 @@ fn choose(g: *Game, i: usize) void {
     }
 
     if (c.prey == .none) {
-        var near: f32 = if (s.spec().big) 420 else 230;
+        var near: f32 = if (s.spec().big) 300 else 180;
 
         for (0..you + 1) |k| {
             const who: u8 = @intCast(k);
 
-            if (who == slot or battle.mates(who, slot) or (who != you and !walking(g, who)) or (who == you and (battle.state.souls[you].stage != .ground or air.flying()))) continue;
+            if (who == slot or battle.mates(who, slot) or (who != you and !walking(g, who)) or (who == you and (battle.sheltered() or air.flying()))) continue;
 
             const p = whereBot(g, who) orelse continue;
             const d = p.distance(from);
@@ -297,14 +229,14 @@ fn open(i: usize, yaw: f32) bool {
     return true;
 }
 
+const sea_far: f32 = 1300;
+
 fn roam(g: *Game, i: usize) ?Vec3 {
     const s = ships.ships[i];
-    const ring = battle.state.storm.now().next;
-
     for (0..14) |_| {
         const turn = g.rand() * std.math.tau;
-        const out = @sqrt(g.rand()) * ring.r * 0.9;
-        const at = vec(ring.x + @sin(turn) * out, 0, ring.z + @cos(turn) * out);
+        const out = @sqrt(g.rand()) * sea_far;
+        const at = vec(@sin(turn) * out, 0, @cos(turn) * out);
         const d = at.sub(s.pos).flatLength();
 
         if (d > 1100 or ships.levelAt(at.x, at.z) - terrain.height(at.x, at.z) < s.spec().draft + 5) continue;
@@ -319,28 +251,27 @@ fn wanted(g: *Game, i: usize, dt: f32) ?f32 {
     const c = &crew[i];
     const s = ships.ships[i];
     const big = s.spec().big;
-    const now = battle.state.storm.now();
-    const outside = now.next.past(s.pos.x, s.pos.z) > -15 and (now.closing or now.left < 40);
+    const outside = s.pos.flatLength() > sea_far;
 
     c.goal_left -= dt;
 
-    if (!outside) if (aimed(g, c.*)) |p| {
+    if (outside) return std.math.atan2(-s.pos.x, -s.pos.z);
+
+    if (aimed(g, c.*)) |p| {
         const to = p.sub(s.pos);
         const d = to.flatLength();
         const face = std.math.atan2(to.x, to.z);
         const keep: f32 = if (big) 260 else 120;
 
         return if (d > keep * 1.3) face else if (d < keep * 0.65) face + 2.3 * c.hand else face + 1.45 * c.hand;
-    };
+    }
 
     if (c.goal == null or c.goal_left <= 0 or c.goal.?.sub(s.pos).flatLength() < s.spec().length + 25) {
         c.goal = roam(g, i);
         c.goal_left = 50;
     }
 
-    if (c.goal == null and outside) return null;
-
-    const goal = c.goal orelse vec(now.next.x, 0, now.next.z);
+    const goal = c.goal orelse return c.heading;
     const to = goal.sub(s.pos);
 
     return std.math.atan2(to.x, to.z);
@@ -355,7 +286,7 @@ fn steer(g: *Game, i: usize, dt: f32) void {
     if (c.look <= 0) {
         c.look = 0.3;
 
-        const want = wanted(g, i, 0.3) orelse return leave(g, i);
+        const want = wanted(g, i, 0.3) orelse s.yaw;
         var pick: ?f32 = null;
 
         for (turns) |t| {
@@ -434,26 +365,20 @@ fn fight(g: *Game, i: usize, dt: f32) void {
 }
 
 pub fn step(g: *Game, dt: f32) void {
-    if (!on or !battle.active() or !battle.playing(g)) return;
+    if (!on or !battle.active() or !battle.playing(g) or battle.holding()) return;
 
     for (&crew, 0..) |*c, i| {
         const s = ships.ships[i];
 
         if (!s.alive() or ships.seat == i) {
-            if (c.bot == null) c.* = .{ .call = 6 };
-
             continue;
         }
 
-        const slot = c.bot orelse {
-            recruit(g, i, dt);
-
-            continue;
-        };
+        const slot = c.bot orelse continue;
 
         if (!g.bots.items[slot].alive()) {
             g.bots.items[slot].riding = false;
-            c.* = .{ .call = 30 };
+            c.* = .{};
 
             continue;
         }

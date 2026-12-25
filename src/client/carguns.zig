@@ -1,0 +1,569 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const shared = @import("shared");
+const ui = @import("ui.zig");
+const gfx = @import("gfx.zig");
+const mesh = @import("mesh.zig");
+const etc = @import("etc.zig");
+const assets = @import("assets.zig");
+const air = @import("air.zig");
+const arms = @import("arms.zig");
+const battle = @import("battle.zig");
+const captains = @import("captains.zig");
+const driving = @import("driving.zig");
+const samtruck = @import("samtruck.zig");
+const jetarms = @import("jetarms.zig");
+const vehicleart = @import("vehicleart.zig");
+const haptics = @import("haptics.zig");
+const touch = @import("touch.zig");
+const fx = @import("guidedfx.zig");
+const game_mod = @import("game.zig");
+
+const math = shared.math;
+const guided = shared.guided;
+const movement = shared.movement;
+const vehicle = shared.vehicle;
+const rules = shared.carguns;
+const Vec3 = math.Vec3;
+const vec = math.vec;
+const Basis = mesh.Basis;
+const Game = game_mod.Game;
+const Controls = game_mod.Controls;
+const you = game_mod.you;
+
+const Mount = struct { y: f32, z: f32, x: f32 = 0 };
+
+const mounts = [vehicle.count]Mount{
+    .{ .y = 1.11, .z = 0.1 },
+    .{ .y = 1.155, .z = -0.1 },
+    .{ .y = 1.115, .z = -0.1 },
+    .{ .y = 1.2, .z = 0 },
+    .{ .y = 1.085, .z = 0.05 },
+    .{ .y = 1.15, .z = 0.1 },
+    .{ .y = 1.13, .z = 0.1 },
+    .{ .y = 1.245, .z = -0.2 },
+    .{ .y = 1.23, .z = -0.5 },
+    .{ .y = 1.18, .z = 0.1 },
+    .{ .y = 1.115, .z = -0.5 },
+    .{ .y = 0.98, .z = -0.62, .x = 0.31 },
+    .{ .y = 1, .z = -0.62, .x = 0.31 },
+    .{ .y = 0.85, .z = -0.6, .x = 0.33 },
+    .{ .y = 0.75, .z = -0.62, .x = 0.33 },
+    .{ .y = 0.64, .z = -0.35, .x = 0.29 },
+    .{ .y = 0.86, .z = -0.6, .x = 0.31 },
+    .{ .y = 0.78, .z = -0.62, .x = 0.35 },
+    .{ .y = 1.05, .z = -0.6, .x = 0.3 },
+    .{ .y = 0.92, .z = -0.62, .x = 0.31 },
+    .{ .y = 0.85, .z = -0.62, .x = 0.33 },
+};
+
+const seat_lift: f32 = 0.055;
+const head_at = vec(0, 0.215, 0);
+const tube_x: f32 = 0.205;
+const near_reach: f32 = if (assets.mobile) 14 else 32;
+const draw_reach: f32 = 220;
+const parked_cone: f32 = 0.05;
+const look_gap: f32 = 0.1;
+const ray_gap: f32 = 0.05;
+const amber = ui.rgba(255, 196, 90, 255);
+
+const Part = enum { seat, yoke, head, arm, single, nose, foot, tubes, tube };
+const Pose = struct { base: Vec3, body: Basis, ring: Basis, root: Vec3, head: Basis };
+const Note = enum { none, empty, hot };
+
+pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
+
+pub var cues: [16]Cue = @splat(.{});
+pub var cue_count: u32 = 0;
+
+var racks: [vehicle.count]rules.Rack = @splat(.{});
+var looks: [std.enums.values(Part).len]?rl.Model = @splat(null);
+var loaded = false;
+var held_aim = false;
+var sight_wait: f32 = 0;
+var ray_wait: f32 = 0;
+var ray_far: f32 = 400;
+var seen: ?guided.Target = null;
+var recent: f32 = 9;
+var note: Note = .none;
+var note_left: f32 = 0;
+var riding: ?usize = null;
+
+pub fn load() void {
+    if (loaded) return;
+
+    loaded = true;
+
+    for (std.enums.values(Part)) |p| {
+        var buf: [512]u8 = undefined;
+        const path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "cars/launcher/{s}.glb", .{@tagName(p)}) catch continue);
+
+        if (!assets.exists(path)) continue;
+
+        const m = rl.LoadModel(path.ptr);
+
+        if (m.meshCount == 0) continue;
+
+        if (p == .head) etc.apply(m, path);
+
+        mesh.dropCpu(m);
+        looks[@backingInt(p)] = m;
+    }
+
+    const skin = (looks[@backingInt(Part.head)] orelse return).materials[1].maps[0].texture;
+
+    rl.SetTextureFilter(skin, if (assets.mobile) rl.TEXTURE_FILTER_ANISOTROPIC_4X else rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+
+    for (looks) |m| if (m) |model| {
+        for (1..@intCast(model.materialCount)) |k| model.materials[k].maps[0].texture = skin;
+    };
+}
+
+pub fn unload() void {
+    if (looks[@backingInt(Part.head)]) |m| {
+        const t = m.materials[1].maps[0].texture;
+
+        if (t.id > 0 and t.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(t);
+    }
+
+    for (&looks) |*m| {
+        if (m.*) |model| rl.UnloadModel(model);
+
+        m.* = null;
+    }
+
+    loaded = false;
+}
+
+pub fn park(g: *const Game) void {
+    for (&racks, g.vehicles) |*r, v| r.* = rules.full(v.kind);
+
+    held_aim = false;
+    seen = null;
+    recent = 9;
+    note_left = 0;
+    riding = null;
+}
+
+pub fn armed(g: *const Game) ?usize {
+    const i = driving.seat orelse return null;
+
+    return if (arms.live() and !g.racing and driving.place == 0 and g.dead <= 0 and !arms.riding() and g.vehicles[i].alive()) i else null;
+}
+
+pub fn busy() bool {
+    const i = riding orelse return false;
+
+    return recent < 1.6 or racks[i].lock.held > 0.15;
+}
+
+pub fn ready(i: usize) bool {
+    return arms.live() and i < racks.len and racks[i].ready();
+}
+
+pub fn aimFor(i: usize, dir: Vec3) void {
+    if (i < racks.len) rules.aim(&racks[i], dir);
+}
+
+pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool {
+    if (!ready(i) or !g.vehicles[i].alive()) return false;
+
+    const v = g.vehicles[i];
+    const pose = poseOf(v, i, 1);
+    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].rounds % 2 == 0) -tube_x else tube_x;
+    const heading = arms.targetPos(g, at) orelse pose.root.add(dir.scale(500));
+    const root = arms.placed(pose.root, pose.head, vec(tube, 0.01, 0));
+    const way = clearWay(v, if (at == .none) dir.normalize() else guided.lead(root, rules.make.top, heading, arms.targetVel(g, at)).sub(root).normalize());
+    const long: f32 = if (v.twoWheeled()) 0.5 else 0.56;
+    const speed = v.forward().scale(v.speed);
+    const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48).add(speed), owner, at);
+    const k = arms.launchAs(m, rules.damage, .{ .vehicle = @intCast(i) }) orelse return false;
+
+    _ = rules.fire(&racks[i]);
+    rules.aim(&racks[i], way);
+    flash(root.sub(way.scale(0.48)), way.neg(), speed, if (owner == you) 0.22 else if (v.twoWheeled()) 0.42 else 0.55);
+    arms.shots[k].size = if (v.twoWheeled()) 0.42 else 0.55;
+    shove(&g.vehicles[i], way);
+    cue(.{ .missile = true, .own = owner == you, .at = root });
+
+    if (owner == you) {
+        haptics.play(.rocket, 0.9);
+        driving.jolt(0.5);
+    }
+
+    return true;
+}
+
+pub fn sprayFor(g: *Game, i: usize, owner: u8, dir: Vec3) void {
+    if (!arms.live() or i >= racks.len or !g.vehicles[i].alive() or !rules.spray(&racks[i])) return;
+
+    const v = g.vehicles[i];
+    const pose = poseOf(v, i, 1);
+    const from = arms.placed(pose.root, pose.head, if (v.twoWheeled()) vec(-0.075, 0.018, 0.47) else vec(0, -0.004, 0.63));
+    const loose = vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(rules.gun_spread);
+
+    rules.aim(&racks[i], dir);
+    fx.puff(.{ .at = from.add(dir.scale(0.12)), .vel = v.forward().scale(v.speed).add(dir.scale(6)), .life = 0.05, .from = 0.22, .to = 0.42, .tint = .{ 1, 0.88, 0.6 }, .late = .{ 1, 0.62, 0.28 }, .shade = 0, .cell = .glow });
+    round(g, i, owner, from, dir.add(loose).normalize());
+    cue(.{ .own = owner == you, .at = from });
+
+    if (owner == you) haptics.play(.aircraft_gun, 0.5);
+}
+
+fn cue(c: Cue) void {
+    cues[cue_count % cues.len] = c;
+    cue_count +%= 1;
+}
+
+fn clearWay(v: vehicle.Vehicle, way: Vec3) Vec3 {
+    const up = vehicleart.bodyBasis(v).y;
+    const down = way.dot(up);
+
+    return if (down < -0.12) way.add(up.scale(-0.12 - down)).normalize() else way;
+}
+
+fn shove(v: *vehicle.Vehicle, way: Vec3) void {
+    v.speed -= way.dot(v.forward()) * 0.6;
+    v.rush.front_v -= 0.16;
+    v.rush.rear_v -= 0.24;
+}
+
+fn flash(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
+    fx.puff(.{ .at = at, .vel = vel, .life = 0.11, .from = 1.6 * size, .to = 3.4 * size, .tint = .{ 1, 0.88, 0.66 }, .late = .{ 1, 0.55, 0.2 }, .shade = 0, .cell = .glow });
+
+    for (0..10) |i| {
+        const n: f32 = @floatFromInt(i);
+        const out = back.scale(5 + 1.4 * n).add(vec(@sin(n * 2.4), 0.5 + 0.5 * @sin(n * 3.7), @cos(n * 2.4)).scale(2.4));
+
+        fx.puff(.{ .at = at.add(back.scale(0.06 * n)), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 0.13 * n, .from = 0.35 * size, .to = (1.7 + 0.13 * n) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 4) 0.8 else 0.15, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = n * 1.7, .spin = @sin(n * 5) });
+    }
+}
+
+fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
+    const was = arms.by;
+    var t = rules.gun_reach;
+    var wall: ?shared.geom.Hit = null;
+
+    arms.by = owner;
+    defer arms.by = was;
+
+    if (arms.hits(from, dir, t)) |h| {
+        t = h.t;
+        wall = h;
+    }
+
+    var body: ?usize = null;
+
+    for (g.bots.items, 0..) |b, k| {
+        if (!b.alive() or b.riding or k == owner or b.body.pos.sub(from).dot(dir) > t + 2) continue;
+
+        t = shared.geom.raySphere(from, dir, t, b.body.pos.add(.{ .y = 1 }), 0.8) orelse continue;
+        body = k;
+    }
+
+    var me = false;
+
+    if (owner != you and g.dead <= 0 and !arms.riding() and !air.flying() and !driving.driving()) if (shared.geom.raySphere(from, dir, t, g.player.center(), 0.8)) |d| {
+        t = d;
+        me = true;
+    };
+
+    const car = driving.rayVehicles(g, from, dir, t, i);
+
+    if (car) |h| t = h.t;
+
+    const jet = air.hitCraft(from, dir, t, null);
+
+    if (jet) |h| t = h.t;
+
+    const big = arms.ray(from, dir, t);
+
+    if (big) |h| t = h.t;
+
+    const end = from.add(dir.scale(t));
+
+    g.tracers.spawn(.{ .from = from, .to = end, .life = 0.07 });
+
+    if (big) |h| arms.shot(g, h, rules.kindOf(g.vehicles[i].kind).gun, from) else if (jet) |h| {
+        air.damage(g, h.index, rules.kindOf(g.vehicles[i].kind).gun);
+
+        if (owner == you) g.hit_marker = 0.12;
+    } else if (car) |h| {
+        driving.damage(g, h.index, rules.kindOf(g.vehicles[i].kind).gun, end);
+
+        if (owner == you) g.hit_marker = 0.12;
+    } else if (me) {
+        g.hit_by = owner;
+        g.hurt(rules.kindOf(g.vehicles[i].kind).gun, from);
+
+        return;
+    } else if (body) |k| {
+        if (owner == you) g.damageBot(k, rules.kindOf(g.vehicles[i].kind).gun, end, false) else g.botHurtBot(k, rules.kindOf(g.vehicles[i].kind).gun, owner);
+
+        return;
+    } else {
+        const h = wall orelse return;
+
+        g.impacts.spawn(.{ .pos = end, .life = 1.6, .seed = g.rand(), .normal = h.normal });
+        fx.puff(.{ .at = end, .vel = h.normal.scale(3 + 2 * g.rand()), .drag = 3, .lift = -1, .life = 0.5 + 0.3 * g.rand(), .from = 0.14, .to = 0.7, .tint = .{ 0.55, 0.5, 0.43 }, .late = .{ 0.6, 0.56, 0.5 }, .alpha = 0.6, .shade = 0.5, .cell = .puff_b, .turn = g.rand() * 6 });
+
+        return;
+    }
+
+    fx.spark(end, .{});
+}
+
+fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
+    const m = mounts[raw.kind];
+    const r = racks[i];
+    const shell = vehicleart.shellPose(raw, alpha);
+    const bike = raw.twoWheeled();
+    const base = arms.placed(shell.pos, shell.basis, vec(m.x, m.y + (if (bike) @as(f32, 0) else seat_lift), m.z));
+    const ring = arms.turned(shell.basis, r.turn);
+    const head = arms.tipped(ring, r.lift);
+    const root = if (bike) base else arms.placed(base, ring, head_at);
+
+    return .{ .base = base, .body = shell.basis, .ring = ring, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
+}
+
+pub fn update(g: *Game, dt: f32, c: Controls) void {
+    recent += dt;
+    note_left = @max(0, note_left - dt);
+
+    const mine = armed(g);
+
+    if (mine != riding) {
+        riding = mine;
+        held_aim = c.aim;
+        seen = null;
+        ray_wait = 0;
+        sight_wait = 0;
+        recent = 9;
+
+        for (&racks) |*r| r.lock = .{};
+    }
+
+    if (mine) |i| drive(g, i, dt, c);
+
+    held_aim = c.aim;
+
+    for (&racks, g.vehicles) |*r, v| {
+        if (!v.alive()) {
+            r.* = rules.full(v.kind);
+
+            continue;
+        }
+
+        const k = rules.kindOf(v.kind);
+
+        rules.clock(r, k, dt);
+
+        if (r.aimed <= 0 and @abs(r.turn) < 0.002 and @abs(r.lift) < 0.002) continue;
+
+        const b = vehicleart.bodyBasis(v);
+
+        rules.swing(r, k, vec(r.want.dot(b.x), r.want.dot(b.y), r.want.dot(b.z)), dt);
+    }
+}
+
+fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
+    const r = &racks[i];
+    const eye = driving.eyeNow();
+    const look = math.lookDir(g.yaw, g.pitch);
+    const root = g.vehicles[i].pos.add(.{ .y = mounts[g.vehicles[i].kind].y + 0.3 });
+
+    ray_wait -= dt;
+
+    if (ray_wait <= 0) {
+        ray_wait = ray_gap;
+        ray_far = aimedAt(g, i, eye, look);
+    }
+
+    sight_wait -= dt;
+
+    if (sight_wait <= 0) {
+        sight_wait = look_gap;
+        seen = sight(g, i, eye, look, root);
+    }
+
+    guided.lockStep(&r.lock, seen, rules.lock_time, dt);
+
+    const way = eye.add(look.scale(@max(ray_far, 12))).sub(root).normalize();
+
+    rules.aim(r, way);
+
+    if (c.fire_down) {
+        recent = 0;
+
+        if (r.hot) say(.hot) else sprayFor(g, i, you, way);
+    }
+
+    if (!c.aim or held_aim) return;
+
+    recent = 0;
+
+    if (rules.trouble(r.*) == .empty) return say(.empty);
+
+    _ = fireFor(g, i, you, if (r.lock.full) r.lock.target else .none, way);
+}
+
+fn say(n: Note) void {
+    note = n;
+    note_left = 1.2;
+}
+
+fn aimedAt(g: *Game, i: usize, eye: Vec3, look: Vec3) f32 {
+    var t = rules.reach;
+
+    if (arms.hits(eye, look, t)) |h| t = h.t;
+
+    if (driving.rayVehicles(g, eye, look, t, i)) |h| t = h.t;
+
+    if (arms.ray(eye, look, t)) |h| t = h.t;
+
+    if (air.hitCraft(eye, look, t, null)) |h| t = h.t;
+
+    return t;
+}
+
+fn sight(g: *const Game, i: usize, eye: Vec3, look: Vec3, from: Vec3) ?guided.Target {
+    var best: ?guided.Target = null;
+    var least: f32 = 1e9;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+
+        if (guided.same(t, .{ .vehicle = @intCast(i) })) continue;
+
+        if (captains.pilotOf(t)) |who| if (battle.mates(you, who)) continue;
+
+        const p = arms.targetPos(g, t) orelse continue;
+        const parked = switch (t) {
+            .vehicle => |n| n < g.vehicles.len and !g.vehicles[n].occupied,
+            .jet => |n| air.crafts[n].grounded and captains.pilotOf(t) == null,
+            else => false,
+        };
+        const wide = rules.sees(eye, look, p, rules.reach) orelse continue;
+
+        if (parked and wide > parked_cone) continue;
+
+        const off = wide + (if (parked) @as(f32, 0.1) else 0) - (if (guided.same(t, racks[i].lock.target)) @as(f32, 0.04) else 0);
+
+        if (off >= least) continue;
+
+        least = off;
+        best = t;
+    }
+
+    for (g.bots.items, 0..) |b, k| {
+        if (!b.alive() or b.riding or battle.mates(you, k)) continue;
+
+        const off = (rules.sees(eye, look, b.chest(), rules.lock_foot) orelse continue) + 0.03;
+
+        if (off >= least) continue;
+
+        least = off;
+        best = .{ .soldier = @intCast(k) };
+    }
+
+    const t = best orelse return null;
+
+    return if (arms.sees(from, arms.targetPos(g, t) orelse return null)) t else null;
+}
+
+fn show(r: *gfx.Renderer, p: Part, at: Vec3, b: Basis) void {
+    if (looks[@backingInt(p)]) |m| r.drawModelLit(m, mesh.transform(at, b, 1));
+}
+
+pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: f32) void {
+    if (!loaded or !arms.live() or raw.racing or !raw.alive() or dist > draw_reach) return;
+
+    const p = poseOf(raw, i, alpha);
+    const far = r.phase == .shadow or dist > near_reach;
+
+    r.setSurface(.{ .roughness = 0.46, .metallic = 0.3 });
+    defer r.setSurface(.{ .roughness = 0.5 });
+
+    if (raw.twoWheeled()) {
+        if (far) return show(r, .tube, p.root, p.head);
+
+        show(r, .arm, p.base, p.body);
+        show(r, .single, p.root, p.head);
+
+        if (racks[i].rounds > 0) show(r, .nose, arms.placed(p.root, p.head, vec(0, 0, 0.42)), p.head);
+
+        return;
+    }
+
+    if (far) {
+        show(r, .foot, p.base, p.body);
+
+        return show(r, .tubes, p.root, p.head);
+    }
+
+    show(r, .seat, p.base, p.body);
+    show(r, .yoke, p.base, p.ring);
+    show(r, .head, p.root, p.head);
+
+    for (0..racks[i].rounds) |n| show(r, .nose, arms.placed(p.root, p.head, vec(if (n % 2 == 0) tube_x else -tube_x, 0.01, 0.47)), p.head);
+}
+
+pub fn bars(g: *const Game, x: f32, y: f32, wide: f32, high: f32, u: f32, font: rl.Font) void {
+    const i = armed(g) orelse return;
+    const r = racks[i];
+    const k = rules.kindOf(g.vehicles[i].kind);
+    const each = wide / @as(f32, @floatFromInt(k.tubes));
+
+    for (0..k.tubes) |n| {
+        const fill: f32 = if (n < r.rounds) 1 else if (n == r.rounds) r.reload / k.reload else 0;
+
+        ui.bar(x + @as(f32, @floatFromInt(n)) * each, y, each - 4 * u, high, fill, if (n < r.rounds) ui.white else ui.fade(ui.white, 0.45));
+    }
+
+    ui.text(font, "MISSILE", x + wide + 8 * u, y - 3 * u, 12 * u, ui.fade(ui.white, if (r.rounds > 0) 0.9 else 0.5));
+    ui.bar(x, y + 13 * u, wide - 4 * u, high, 1 - r.heat, if (r.hot) ui.red else amber);
+    ui.text(font, "GUN", x + wide + 8 * u, y + 10 * u, 12 * u, ui.fade(if (r.hot) ui.red else amber, 0.9));
+}
+
+pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
+    const i = armed(g) orelse return;
+    const r = racks[i];
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const u = @min(h / 900, w / 1500);
+    const mid = ui.v2(w / 2, h / 2);
+    const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const look = Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z };
+
+    rl.DrawCircleLinesV(mid, 26 * u, ui.fade(ui.white, 0.8));
+    rl.DrawCircleV(mid, 2.4 * u, ui.white);
+
+    if (r.lock.target != .none) if (arms.targetPos(g, r.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
+        const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
+        const box = (44 - 18 * math.clamp01(r.lock.held / rules.lock_time)) * u;
+        const ink = if (r.lock.full) ui.red else amber;
+        var buf: [32]u8 = undefined;
+        const far = std.fmt.bufPrintSentinel(&buf, "{d} m", .{@as(u32, @intFromFloat(p.distance(eye)))}, 0) catch return;
+
+        jetarms.corners(at, box, 2.5 * u, ink);
+        ui.text(font, far, at.x + box + 8 * u, at.y - 8 * u, 15 * u, ink);
+
+        if (r.lock.full) ui.text(font, "LOCK", at.x - ui.width(font, "LOCK", 16 * u) / 2, at.y + box + 4 * u, 16 * u, ink);
+    };
+
+    const middle = g.vehicles[i].center();
+
+    if (arms.threatTo(.{ .vehicle = @intCast(i) }, middle)) |danger| return jetarms.warn(font, cam, middle, danger, w, h, u);
+
+    if (note_left <= 0) return;
+
+    const line: [:0]const u8 = switch (note) {
+        .empty => "Missiles reloading",
+        .hot => "Gun too hot",
+        .none => return,
+    };
+    const s = 20 * u;
+
+    ui.text(font, line, (w - ui.width(font, line, s)) / 2, h / 2 - 66 * u, s, amber);
+}

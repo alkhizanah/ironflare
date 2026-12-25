@@ -2304,7 +2304,7 @@ fn drawKills(font: rl.Font, u: f32, x: f32, top: f32) void {
     for (kills[0..kill_count]) |k| {
         const size = 15 * u;
         const line = if (k.killer[0] == 0)
-            print(&buf, "{s} {s}", .{ net.nameSlice(&k.victim), if (battle.active()) "lost to the circle" else "fell" })
+            print(&buf, "{s} {s}", .{ net.nameSlice(&k.victim), if (battle.active()) "crashed" else "fell" })
         else
             print(&buf, "{s}  >  {s}", .{ net.nameSlice(&k.killer), net.nameSlice(&k.victim) });
         const tw = ui.width(font, line, size);

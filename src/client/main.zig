@@ -66,6 +66,7 @@ const lobby = @import("lobby.zig");
 const matchsetup = @import("matchsetup.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
+const ridepick = @import("ridepick.zig");
 const battlehud = @import("battlehud.zig");
 const backdrop = @import("backdrop.zig");
 const theme = @import("theme.zig");
@@ -2557,6 +2558,7 @@ fn session(ui_dir: []const u8) bool {
     if (jetmode.pending != null and !race.active) jetmode.start(&game, &renderer);
 
     driving.autodrive = std.c.getenv("DF_AUTODRIVE") != null;
+    @import("battleplay.zig").on = std.c.getenv("DF_BATTLEPLAY") != null;
     air.autofly = std.c.getenv("DF_AUTOFLY") != null;
     air.autofire = std.c.getenv("DF_AUTOFIRE") != null;
     driving.autoboost = std.c.getenv("DF_AUTOBOOST") != null;
@@ -2782,7 +2784,8 @@ fn session(ui_dir: []const u8) bool {
         const run_over = playing and (survival.active() or battle.active()) and !game.racing and !dronemode.active and net.over();
         const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
         const race_lobby = game.racing and raceonline.lobbyUp();
-        const free_cursor = showing_results or race_lobby;
+        const choosing = battle.picking() and !showing_results;
+        const free_cursor = showing_results or race_lobby or choosing;
 
         menu_mod.race_pause = game.racing;
 
@@ -2864,7 +2867,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !battle.active() and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !choosing and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
@@ -3061,7 +3064,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (pad.active) touch = .{};
 
-        if (touch_mod.active() and playing and !showing_results and !(pad.id != null and pad.active)) {
+        if (touch_mod.active() and playing and !showing_results and !choosing and !(pad.id != null and pad.active)) {
             const screen_w: f32 = @floatFromInt(rl.GetScreenWidth());
             const screen_h: f32 = @floatFromInt(rl.GetScreenHeight());
             touch_mod.context(&game, nearUsable(&game));
@@ -3343,7 +3346,7 @@ fn session(ui_dir: []const u8) bool {
         if (parading()) paradelabels.draw(&game, cam);
 
         if (!render.clean_shot) {
-            const uncovered = playing and !net.dialogUp() and !bench.screen;
+            const uncovered = playing and !net.dialogUp() and !bench.screen and !choosing;
 
             if (render.skip & 128 == 0 and uncovered and !@import("tennis.zig").active()) tags.draw(&game, cam, frame_dt);
 
@@ -3352,7 +3355,7 @@ fn session(ui_dir: []const u8) bool {
             if (uncovered and !dronemode.active) air.hud(&game, font, cam);
 
             if (uncovered) arms.hud(&game, font, cam);
-            if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
+            if (render.skip & (128 | 262144) == 0 and !bench.screen and !(choosing and playing)) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
             if (aimdebug.on) {
                 aimdebug.frame(loop_frames, mouse, mouse_ready and !round_over and game.dead <= 0, game.yaw, game.pitch, game.ads, now.eye, cam);
                 aimdebug.draw(cam);
@@ -3361,6 +3364,12 @@ fn session(ui_dir: []const u8) bool {
             if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 
             if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
+
+            if (choosing and playing and ridepick.draw(frame_dt)) {
+                skip_click = true;
+                settle = 3;
+                touch = .{};
+            }
 
             if (run_over) {
                 switch (if (battle.active()) battlehud.results(&game, pad.active and pad.id != null) else net.runResults(pad.active and pad.id != null)) {

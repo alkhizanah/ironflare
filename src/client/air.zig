@@ -9,6 +9,8 @@ const hud_touch = @import("touch.zig");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const game_mod = @import("game.zig");
+const crews = @import("crews.zig");
+const battle = @import("battle.zig");
 const driving = @import("driving.zig");
 const arms_mod = @import("arms.zig");
 const jetarms = @import("jetarms.zig");
@@ -113,6 +115,8 @@ pub fn leaving() bool {
     return outside(a.pos) > 0;
 }
 const respawn_time: f32 = 20;
+
+pub const Lead = struct { yaw: f32 = 0, pitch: f32 = 0, throttle: f32 = 0, pace: ?f32 = null };
 
 pub const Craft = struct {
     kind: u8,
@@ -421,7 +425,7 @@ pub fn unload() void {
 
     jetparts.drop();
 
-    dropUnused();
+    freeUnused(false);
     seat = null;
     missiles = @splat(.{});
     lock = null;
@@ -431,6 +435,10 @@ pub fn unload() void {
 }
 
 pub fn dropUnused() void {
+    if (!jetmode.booked()) freeUnused(true);
+}
+
+fn freeUnused(keep: bool) void {
     if (jetmode.booked()) return;
 
     var used: [count]bool = @splat(false);
@@ -440,9 +448,11 @@ pub fn dropUnused() void {
     }
 
     for (&art, 0..) |*slot, i| {
-        if (used[i]) continue;
+        if (used[i] or (keep and arms_mod.hosting() and listed(i))) continue;
 
         const a = slot.* orelse continue;
+
+        jetparts.forget(i);
 
         dropLod(a.mid);
         dropLod(a.far);
@@ -757,7 +767,7 @@ pub fn start(g: *Game, kind: usize) void {
     }
 }
 
-fn enter(g: *Game, i: usize) void {
+pub fn enter(g: *Game, i: usize) void {
     seat = i;
     cam_ready = false;
     lock = null;
@@ -775,6 +785,9 @@ pub fn exit(g: *Game) void {
     if (c.grounded) spot.y = @max(spot.y, groundAt(spot.x, spot.z) + 0.2);
 
     seat = null;
+
+    if (c.alive() and !c.grounded and battle.playing(g)) return battle.bail(g, game_mod.you, c.center().add(.{ .y = 2 }), c.vel);
+
     g.player.pos = spot;
     g.prev_pos = spot;
     g.player.vel = if (c.grounded) .{} else c.vel.scale(0.3);
@@ -793,7 +806,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
             if (a.wreck > wreck_time - 2 and g.rand() < dt * 8) g.explosions.spawn(.{ .pos = a.center().add(.{ .x = (g.rand() - 0.5) * a.spec().radius, .y = g.rand() * 2, .z = (g.rand() - 0.5) * a.spec().radius }), .radius = 2 + g.rand() * 2, .life = 0.7, .total = 0.7, .fire = true });
 
-            if (a.respawn <= 0) place(i, a.kind, a.home, a.home_yaw);
+            if (a.respawn <= 0) if (battle.active() and i >= battle.parked()) {
+                a.active = false;
+            } else place(i, a.kind, a.home, a.home_yaw);
 
             continue;
         }
@@ -838,7 +853,7 @@ pub fn nearest(g: *Game) ?usize {
     var best_d: f32 = 1e9;
 
     for (crafts, 0..) |a, i| {
-        if (!a.alive() or a.remote) continue;
+        if (!a.alive() or a.remote or crews.pilotOf(.jet, i) != null) continue;
 
         const d = at.distance(a.center());
 
@@ -863,7 +878,7 @@ pub fn tick(g: *Game, c: Controls) void {
 
         const mine = seat == i;
 
-        jetStep(g, a, if (mine) c else .{}, mine, dt);
+        jetStep(g, a, if (mine) c else .{}, mine, if (mine) null else crews.lead(i), dt);
 
         if (a.alive()) collideWorld(g, a, i);
     }
@@ -877,15 +892,16 @@ pub fn tick(g: *Game, c: Controls) void {
     }
 }
 
-fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, dt: f32) void {
+fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) void {
     const s = a.spec();
     const auto: f32 = if (mine and autofly) 1 else 0;
-    const push = std.math.clamp(c.forward + c.gas - c.brake_pedal + auto * 0.6, -1, 1);
+    const push = if (led) |l| std.math.clamp((l.throttle - a.throttle) * 8, -1, 1) else std.math.clamp(c.forward + c.gas - c.brake_pedal + auto * 0.6, -1, 1);
 
     a.throttle = std.math.clamp(a.throttle + push * dt * 0.6, 0, 1);
 
     const boost: f32 = if (mine and c.boost) 1.25 else 1;
-    const target = s.top * (0.25 + 0.75 * a.throttle) * boost;
+    const pace = if (led) |l| (if (a.grounded) l.pace else null) else null;
+    const target = @min(s.top * (0.25 + 0.75 * a.throttle) * boost, pace orelse 1e9);
 
     if (a.grounded) {
         a.speed = math.approach(a.speed, if (a.throttle > 0.05) target else 0, dt * (if (a.throttle > 0.05) @as(f32, 14) else 10));
@@ -894,13 +910,14 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, dt: f32) void {
         a.speed -= @sin(a.pitch) * 12 * dt;
     }
 
-    if (mine) {
-        var want_yaw = g.yaw;
-        var want_pitch = std.math.clamp(g.pitch + 0.1, -1.3, 1.3);
+    if (mine or led != null) {
+        const nose = if (led) |l| l.pitch else g.pitch;
+        var want_yaw = if (led) |l| l.yaw else g.yaw;
+        var want_pitch = if (led != null) nose else std.math.clamp(nose + 0.1, -1.3, 1.3);
 
         if (a.grounded and a.speed > s.stall * 1.05 and a.throttle > 0.4) want_pitch = @max(want_pitch, 0.16);
 
-        if (!a.grounded and a.pos.y - groundAt(a.pos.x, a.pos.z) < 35 and g.pitch > -0.3 and a.throttle > 0.3) want_pitch = @max(want_pitch, 0.2);
+        if (!a.grounded and a.pos.y - groundAt(a.pos.x, a.pos.z) < 35 and nose > -0.3 and a.throttle > 0.3) want_pitch = @max(want_pitch, 0.2);
 
         if (autofly) {
             want_yaw = std.math.atan2(-a.pos.x, -a.pos.z) + 0.5;
@@ -912,9 +929,9 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, dt: f32) void {
 
             const pull = math.clamp01((outside(a.pos) + 90) / 130);
 
-            if (pull > 0) g.yaw += std.math.atan2(@sin(a.yaw - g.yaw), @cos(a.yaw - g.yaw)) * @min(1, dt * 2.5 * pull);
+            if (mine and pull > 0) g.yaw += std.math.atan2(@sin(a.yaw - g.yaw), @cos(a.yaw - g.yaw)) * @min(1, dt * 2.5 * pull);
 
-            if (g.pitch > -0.45 and a.throttle > 0.35 and blocked(a.*)) want_pitch = @max(want_pitch, 0.7);
+            if (nose > -0.45 and a.throttle > 0.35 and blocked(a.*)) want_pitch = @max(want_pitch, 0.7);
         }
 
         const dyaw = std.math.atan2(@sin(want_yaw - a.yaw), @cos(want_yaw - a.yaw));
@@ -1024,6 +1041,7 @@ pub fn damage(g: *Game, i: usize, amount: f32) void {
     if (!a.alive() or a.remote) return;
 
     a.since_hurt = 0;
+    crews.hit(.jet, i);
 
     if (seat == i) haptics.play(.hurt, 0.3 + amount / 70);
 
@@ -1047,7 +1065,8 @@ fn destroy(g: *Game, i: usize) void {
     if (seat == i) {
         haptics.play(.wreck, 1);
         exit(g);
-    }
+        battle.wrecked(g, at);
+    } else crews.downed(g, .jet, i);
 
     a.pos.y = groundAt(a.pos.x, a.pos.z);
     a.vel = .{};
@@ -1750,8 +1769,8 @@ pub fn prompt(g: *const Game) ?[:0]const u8 {
 
     const at = g.player.center();
 
-    for (crafts) |a| {
-        if (!a.alive()) continue;
+    for (crafts, 0..) |a, i| {
+        if (!a.alive() or crews.pilotOf(.jet, i) != null) continue;
 
         if (at.distance(a.center()) < a.spec().radius * 0.7 + 3) return a.spec().name;
     }

@@ -16,6 +16,8 @@ const speedfeel = @import("speedfeel.zig");
 const gfx = @import("gfx.zig");
 const speedfx = @import("speedfx.zig");
 const arms = @import("arms.zig");
+const battle = @import("battle.zig");
+const crews = @import("crews.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -76,6 +78,14 @@ pub const Hit = struct {
 
 pub fn drawn(v: vehicle.Vehicle, alpha: f32) vehicle.Vehicle {
     return v.eased(alpha);
+}
+
+pub fn eyeNow() Vec3 {
+    return cam_pos;
+}
+
+pub fn jolt(strength: f32) void {
+    cam_shake = @max(cam_shake, strength);
 }
 
 pub fn driving() bool {
@@ -311,6 +321,8 @@ pub fn tick(g: *Game, c: Controls) void {
             boost_view = v.boosting;
             speedfeel.tick(v.*, dt);
             cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, if (v.boosting) 0.05 + v.boost_start * 0.35 else 0));
+        } else if (crews.wheel(i)) |hands| {
+            vehicle.step(v, hands, world.pieces, dt);
         } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0 or !v.grounded or v.rush.landed > 0)) {
             vehicle.step(v, .{}, world.pieces, dt);
         }
@@ -577,7 +589,12 @@ fn runOver(g: *Game) void {
 
             if (@abs(along) > half + 0.3 or across > wide or @abs(rel.y) > 1.5) continue;
 
-            g.damageBot(k, @abs(v.speed) * 9, b.chest(), false);
+            if (crews.pilotOf(.car, i)) |by| {
+                if (by == k or b.riding) continue;
+
+                g.botHurtBot(k, @abs(v.speed) * 9, by);
+            } else g.damageBot(k, @abs(v.speed) * 9, b.chest(), false);
+
             movement.launch(&g.bots.items[k].body, fwd.scale(v.speed * 0.6).add(.{ .y = 5 }));
             run_cd[i] = 0.15;
         }
@@ -710,7 +727,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
     look_idle = if (turned) 0 else look_idle + dt;
 
-    if (place == 0 and look_idle > 1.2 and @abs(v.speed) > 3) {
+    if (place == 0 and look_idle > 1.2 and @abs(v.speed) > 3 and !@import("carguns.zig").busy()) {
         const diff = std.math.atan2(@sin(v.yaw - g.yaw), @cos(v.yaw - g.yaw));
         const back: f32 = if (v.speed < 0) std.math.pi else 0;
 
@@ -905,6 +922,8 @@ fn enter(g: *Game) void {
     for (g.vehicles, 0..) |v, i| {
         if (!v.alive() or !vehicle.usableBy(at, v) or !vehicle.inView(at, g.yaw, v)) continue;
 
+        if (crews.pilotOf(.car, i)) |by| if (!battle.mates(by, game_mod.you)) continue;
+
         const slot = freeSeat(g, i, seats(v) - 1) orelse continue;
         const d = at.distance(v.pos);
 
@@ -916,6 +935,22 @@ fn enter(g: *Game) void {
     }
 
     board(g, best orelse return, best_slot);
+}
+
+pub fn take(g: *Game, i: usize) void {
+    g.yaw = g.vehicles[i].yaw;
+    g.pitch = followPitch();
+    board(g, i, 0);
+}
+
+pub fn set(g: *Game, i: usize, at: Vec3, yaw: f32) bool {
+    const was = g.vehicles[i];
+
+    if (tryPark(g, i, at, yaw, 1)) return true;
+
+    g.vehicles[i] = was;
+
+    return false;
 }
 
 fn board(g: *Game, i: usize, slot: u8) void {
@@ -998,6 +1033,8 @@ pub fn view(g: *const Game) ?View {
     const pitch = std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3)).sub(.{ .y = landfx.dip(alpha) });
+
+    if (place == 0 and !g.racing and arms.live()) target.y += if (v.twoWheeled()) 0.6 else 0.62;
 
     if (g.racing and i < brawl.tumbles.len and brawl.tumbles[i].active) {
         const thrown = brawl.tumbles[i];
@@ -1322,11 +1359,15 @@ pub fn smooth(raw: View, dt: f32) View {
 }
 
 pub fn hitVehicle(g: *const Game, origin: Vec3, dir: Vec3, limit: f32) ?Hit {
+    return rayVehicles(g, origin, dir, limit, seat);
+}
+
+pub fn rayVehicles(g: *const Game, origin: Vec3, dir: Vec3, limit: f32, skip: ?usize) ?Hit {
     var best: ?Hit = null;
     var reach = limit;
 
     for (g.vehicles, 0..) |v, i| {
-        if (!v.alive() or seat == i) continue;
+        if (!v.alive() or skip == i) continue;
 
         const s = v.spec();
         const f = v.forward();
@@ -1374,6 +1415,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     v.hp -= amount;
     v.since_hurt = 0;
+    crews.hit(.car, i);
 
     const to = at.sub(g.player.center());
 
@@ -1390,7 +1432,8 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
         haptics.play(.wreck, 1);
         exit(g);
         movement.launch(&g.player, v.right().scale(-4).add(.{ .y = 7 }));
-    }
+        battle.wrecked(g, at);
+    } else crews.downed(g, .car, i);
 
     v.speed = 0;
     g.explode(blast, 6, 90, 12);

@@ -2249,6 +2249,20 @@ fn wheelieLift(v: vehicle.Vehicle, h: Hero) Vec3 {
     return at(.{}, flat, back).sub(at(.{}, raised, back));
 }
 
+pub fn shellPose(raw: vehicle.Vehicle, alpha: f32) struct { pos: Vec3, basis: Basis } {
+    const v = raw.eased(alpha);
+    const h = heroes[v.kind];
+    const base = v.prev.lerp(v.pos, alpha);
+    var basis = bodyBasis(v);
+    var pos = if (v.twoWheeled()) base.add(wheelieLift(v, h)) else base.sub(basis.y.scale(h.ground + h.front.y)).add((if (v.remote) basis else earthBasis(v)).y.scale(h.front.y));
+
+    pos.y += roadLift(v, base);
+    nitro.pose(v, alpha, &pos, &basis);
+    sagged(v, &pos, &basis);
+
+    return .{ .pos = pos, .basis = basis };
+}
+
 fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
     var basis = if (v.smash.on()) tumbling(v, alpha) else bodyBasis(v);
     const base = v.prev.lerp(v.pos, alpha);

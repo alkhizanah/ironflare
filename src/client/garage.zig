@@ -99,6 +99,10 @@ pub const Warmup = struct {
     }
 };
 
+pub fn allow(n: u8) void {
+    budget = n;
+}
+
 pub fn thumb(kind: usize) ?rl.Texture2D {
     if (thumbs[kind]) |t| return t;
 

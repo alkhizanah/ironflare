@@ -4,8 +4,11 @@ const shared = @import("shared");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const battle = @import("battle.zig");
+const captains = @import("captains.zig");
+const crews = @import("crews.zig");
 const driving = @import("driving.zig");
 const render = @import("render.zig");
+const ridepick = @import("ridepick.zig");
 const samtruck = @import("samtruck.zig");
 const ships = @import("ships.zig");
 const isleplan = @import("isleplan.zig");
@@ -38,6 +41,9 @@ var sheet_map: ?terrain.Map = null;
 var sheet_row: usize = 0;
 var opened = false;
 var kit_rect: ?rl.Rectangle = null;
+var guide_for: u8 = 0;
+var guide_t: f32 = 0;
+const guide_time: f32 = 20;
 
 fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch "";
@@ -53,53 +59,18 @@ fn playing(g: *const Game) bool {
     return battle.active() and battle.state.live and g.match_phase == .live;
 }
 
-pub fn cells(g: *const Game, text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell {
-    out[0] = .{ .text = if (battle.teams) print(text[0..24], "{d} TEAMS", .{battle.state.roster.sidesLeft()}) else print(text[0..24], "{d} LEFT", .{battle.state.roster.left()}), .min = "16 LEFT", .dot = kit.cream };
-    out[1] = .{ .text = print(text[64..96], "KILLS {d}", .{g.kills}), .min = "KILLS 00", .dot = kit.red };
+pub fn cells(_: *const Game, text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell {
+    out[0] = .{ .text = clock(text[0..24], battle.state.clock), .min = "10:00", .dot = kit.cream };
+    out[1] = .{ .text = print(text[24..60], "KILLS {d}/{d}", .{ battle.score(you), battle.goal() }), .min = "KILLS 00/00", .dot = kit.ally };
+    out[2] = .{ .text = print(text[64..96], "{s} {d}", .{ if (battle.score(you) > battle.rivalScore()) "SECOND" else "LEADER", battle.rivalScore() }), .min = "LEADER 00", .dot = kit.red };
 
-    return out[0..2];
-}
-
-pub fn armour(u: f32, bar_x: f32, bar_y: f32, bar_w: f32) void {
-    const have = battle.me().armour;
-    const y = bar_y + 8 * u;
-    var buf: [16]u8 = undefined;
-
-    rl.DrawRectangleRec(.{ .x = bar_x, .y = y, .width = bar_w, .height = 3 * u }, ui.fade(kit.cream, 0.12));
-
-    if (have <= 0) return;
-
-    rl.DrawRectangleRec(.{ .x = bar_x, .y = y, .width = bar_w * math.clamp01(have / rules.max_armour), .height = 3 * u }, sky);
-
-    const text = print(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(have)))});
-    const size = 13 * u;
-    const wide = ui.capsWidth(theme.bold, text, size);
-
-    ui.caps(theme.bold, text, bar_x + bar_w - wide, bar_y - 21 * u, size, sky);
-    theme.icon(.shield, bar_x + bar_w - wide - 11 * u, bar_y - 14 * u, 13 * u, sky);
-}
-
-fn kits(u: f32, x: f32, base: f32) void {
-    const s = battle.me();
-    const tall = 62 * u;
-    const wide = 92 * u;
-    const r: rl.Rectangle = .{ .x = x, .y = base - 52 * u, .width = wide, .height = tall };
-    const some = s.packs > 0;
-    const color = if (some) kit.cream else kit.faint;
-    var buf: [8]u8 = undefined;
-
-    kit_rect = r;
-    ui.card(r.x, r.y, r.width, r.height, 1);
-    theme.icon(.heart, r.x + 26 * u, r.y + tall / 2, 24 * u, if (some) ui.green else kit.faint);
-    ui.text(theme.heavy, print(&buf, "{d}", .{s.packs}), r.x + 46 * u, r.y + 13 * u, 34 * u, color);
-
-    if (some and !touch.shown) ui.caps(theme.bold, if (theme.pad_live) "DOWN" else "H", r.x + wide - (if (theme.pad_live) @as(f32, 34) else 17) * u, r.y + 5 * u, 12 * u, ui.fade(kit.cream, 0.7));
+    return out[0..3];
 }
 
 pub fn shows(b: touch.Button) bool {
     return switch (b) {
         .pause => true,
-        .jet_ascend, .jet_descend, .grenade => false,
+        .jet_ascend, .jet_descend => false,
         .jump => !battle.watching() and (!battle.aboard() or battle.doorOpen()),
         else => !battle.watching() and !battle.airborne(),
     };
@@ -120,27 +91,6 @@ fn name(item: rules.Item) [:0]const u8 {
         .heal => "Bandage",
         .armour => if (item.rarity == .common) "Light armour" else "Heavy armour",
     };
-}
-
-fn tint(item: rules.Item) rl.Color {
-    return switch (item.kind) {
-        .gun => ui.rarity[@backingInt(item.rarity)],
-        .ammo => ui.orange,
-        .heal => ui.green,
-        .armour => sky,
-    };
-}
-
-fn prompt(font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool) void {
-    const i = battle.state.near orelse return;
-    const l = battle.state.loot[i];
-    var buf: [48]u8 = undefined;
-
-    if (!l.active) return;
-
-    const label = if (l.item.kind == .gun) print(&buf, "{s}", .{weapons.specs[l.item.weapon].name}) else name(l.item);
-
-    hud.interact(font, u, cx, cy + 90 * u, if (pad) "X" else "E", if (pad) "HOLD" else "PICK UP", label, tint(l.item));
 }
 
 fn bake() void {
@@ -212,6 +162,42 @@ fn cell(v: f32) usize {
     return @intFromFloat(std.math.clamp((v + battle.span) / (battle.span * 2) * cells_wide, 0, cells_wide - 1));
 }
 
+const Shelf = struct {
+    boxes: [128]rl.Rectangle = undefined,
+    count: usize = 0,
+
+    fn keep(s: *Shelf, box: rl.Rectangle) void {
+        if (s.count >= s.boxes.len) return;
+
+        s.boxes[s.count] = box;
+        s.count += 1;
+    }
+
+    fn free(s: *const Shelf, box: rl.Rectangle) bool {
+        for (s.boxes[0..s.count]) |b| {
+            if (box.x < b.x + b.width and b.x < box.x + box.width and box.y < b.y + b.height and b.y < box.y + box.height) return false;
+        }
+
+        return true;
+    }
+
+    fn settle(s: *Shelf, want: rl.Rectangle, step: f32) rl.Rectangle {
+        var box = want;
+
+        for (0..13) |i| {
+            const out = @as(f32, @floatFromInt((i + 1) / 2)) * step;
+
+            box.y = want.y + if (i % 2 == 1) -out else out;
+
+            if (s.free(box)) break;
+        } else box = want;
+
+        s.keep(box);
+
+        return box;
+    }
+};
+
 const Class = enum { jet, ship, truck, car, bike };
 const class_names = [_][:0]const u8{ "JET", "SHIP", "MISSILE TRUCK", "CAR", "BIKE" };
 const class_colors = [_]rl.Color{ kit.yellow, sky, ui.rgba(126, 214, 132, 255), kit.cream, ui.rgba(240, 150, 86, 255) };
@@ -231,9 +217,9 @@ fn rides(g: *const Game, out: *[96]Ride) []const Ride {
     }.one;
 
     if (arms.live()) {
-        for (air.crafts, 0..) |a, i| if (a.alive() and air.seat != i) add(out, &n, .{ .class = .jet, .pos = a.pos, .yaw = a.yaw });
-        for (ships.ships, 0..) |s, i| if (s.alive() and ships.seat != i) add(out, &n, .{ .class = .ship, .pos = s.pos, .yaw = s.yaw });
-        for (samtruck.trucks, 0..) |t, i| if (t.alive() and samtruck.seat != i) add(out, &n, .{ .class = .truck, .pos = t.pos, .yaw = t.yaw });
+        for (air.crafts, 0..) |a, i| if (a.alive() and air.seat != i and crews.pilotOf(.jet, i) == null) add(out, &n, .{ .class = .jet, .pos = a.pos, .yaw = a.yaw });
+        for (ships.ships, 0..) |s, i| if (s.alive() and ships.seat != i and !captains.manned(i)) add(out, &n, .{ .class = .ship, .pos = s.pos, .yaw = s.yaw });
+        for (samtruck.trucks, 0..) |t, i| if (t.alive() and samtruck.seat != i and crews.pilotOf(.truck, i) == null) add(out, &n, .{ .class = .truck, .pos = t.pos, .yaw = t.yaw });
     }
 
     for (g.vehicles) |v| if (v.alive() and !v.occupied) add(out, &n, .{ .class = if (v.spec().class == .bike) .bike else .car, .pos = v.pos, .yaw = v.yaw });
@@ -284,7 +270,8 @@ fn shaded(font: rl.Font, text: [:0]const u8, cx: f32, y: f32, size: f32, color: 
 }
 
 fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
-    if (driving.driving() or air.flying() or arms.riding()) return;
+    if (air.flying() or arms.riding()) return enemies(g, view, font, u, w, h);
+    if (driving.driving()) return;
 
     const cam = render.camera(g, view);
     var all: [96]Ride = undefined;
@@ -302,6 +289,8 @@ fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
         }
     }
 
+    var held: Shelf = .{};
+
     for (near, reach, class_names) |pick, d, label| {
         const r = pick orelse continue;
 
@@ -309,8 +298,12 @@ fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
 
         const p = onView(cam, view, r.pos.add(.{ .y = if (r.class == .ship) 9 else 4 }), w, h) orelse continue;
 
-        sign(r.class, .{ .x = p.x, .y = p.y }, .{ .x = 0, .y = -1 }, 9 * u);
-        shaded(font, print(&buf, "{s}  {d} M", .{ label, @as(u32, @intFromFloat(d)) }), p.x, p.y + 14 * u, 13 * u, kit.cream);
+        const text = print(&buf, "{s}  {d} M", .{ label, @as(u32, @intFromFloat(d)) });
+        const wide = ui.width(font, text, 19 * u) + 16 * u;
+        const box = held.settle(.{ .x = p.x - wide / 2, .y = p.y - 13 * u, .width = wide, .height = 50 * u }, 25 * u);
+
+        sign(r.class, .{ .x = p.x, .y = box.y + 13 * u }, .{ .x = 0, .y = -1 }, 11 * u);
+        shaded(font, text, p.x, box.y + 28 * u, 19 * u, kit.cream);
     }
 
     if (g.arsenal.current().weapon != weapons.knife) return;
@@ -332,7 +325,63 @@ fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
     const gun = best orelse return;
     const p = onView(cam, view, gun.add(.{ .y = 1.1 }), w, h) orelse return;
 
-    if (far > 2.5) shaded(font, print(&buf, "GUN  {d} M", .{@as(u32, @intFromFloat(far))}), p.x, p.y - 8 * u, 16 * u, kit.yellow);
+    if (far > 2.5) shaded(font, print(&buf, "GUN  {d} M", .{@as(u32, @intFromFloat(far))}), p.x, p.y - 9 * u, 19 * u, kit.yellow);
+}
+
+fn enemies(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
+    if (arms.riding() and !arms.sailing()) return;
+
+    const Seen = struct { class: Class, d: f32, p: rl.Vector2 };
+    const cam = render.camera(g, view);
+    var near: [6]Seen = undefined;
+    var n: usize = 0;
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+        const who = captains.pilotOf(t) orelse continue;
+
+        if (who == you or battle.mates(you, who)) continue;
+
+        const class: Class = switch (t) {
+            .jet => .jet,
+            .ship => .ship,
+            .vehicle => |i| if (i >= arms.truck_base) .truck else if (g.vehicles[i].spec().class == .bike) .bike else .car,
+            else => continue,
+        };
+        const at = arms.targetPos(g, t) orelse continue;
+        const d = at.sub(g.player.pos).length();
+
+        if (d > @as(f32, if (class == .car or class == .bike) 500 else 2000)) continue;
+
+        const p = onView(cam, view, at.add(.{ .y = if (class == .ship) 12 else 5 }), w, h) orelse continue;
+        var slot = n;
+
+        while (slot > 0 and near[slot - 1].d > d) slot -= 1;
+
+        if (slot >= near.len) continue;
+
+        n = @min(n + 1, near.len);
+
+        var k2 = n - 1;
+
+        while (k2 > slot) : (k2 -= 1) near[k2] = near[k2 - 1];
+
+        near[slot] = .{ .class = class, .d = d, .p = p };
+    }
+
+    var held: Shelf = .{};
+    var buf: [32]u8 = undefined;
+
+    for (near[0..n]) |s| {
+        const text = print(&buf, "{s}  {d} M", .{ class_names[@backingInt(s.class)], @as(u32, @intFromFloat(s.d)) });
+        const wide = ui.width(font, text, 17 * u) + 24 * u;
+        const box: rl.Rectangle = .{ .x = s.p.x - wide / 2, .y = s.p.y - 62 * u, .width = wide, .height = 34 * u };
+
+        if (!held.free(box)) continue;
+
+        held.keep(box);
+        shaded(font, text, s.p.x, box.y, 17 * u, kit.red);
+    }
 }
 
 fn onView(cam: rl.Camera3D, view: game_mod.View, at: Vec3, w: f32, h: f32) ?rl.Vector2 {
@@ -373,20 +422,29 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
 
     rl.BeginScissorMode(@intFromFloat(inner.x), @intFromFloat(inner.y), @intFromFloat(inner.width), @intFromFloat(inner.height));
 
-    if (shared.maps.battle.current()) |m| {
-        for (m.places) |p| {
-            const at = on(inner, k, p.x, p.z);
-
-            shaded(theme.bold, p.name, at.x, at.y - p.radius * k - 6 * u, (if (r.width > 420 * u) @as(f32, 14) else 11) * u, kit.cream);
-        }
-    }
-
     var all: [96]Ride = undefined;
+    var held: Shelf = .{};
+    const large = r.width > 420 * u;
 
     for (rides(g, &all)) |v| {
         const d = math.flatDir(v.yaw);
+        const at = on(inner, k, v.pos.x, v.pos.z);
+        const size = (if (v.class == .car) @as(f32, 4.5) else 6.5) * u * (if (large) @as(f32, 1.35) else 1);
 
-        sign(v.class, on(inner, k, v.pos.x, v.pos.z), .{ .x = d.x, .y = d.z }, (if (v.class == .car) @as(f32, 4.5) else 6.5) * u * (if (r.width > 420 * u) @as(f32, 1.35) else 1));
+        sign(v.class, at, .{ .x = d.x, .y = d.z }, size);
+        held.keep(.{ .x = at.x - size * 1.3, .y = at.y - size * 1.3, .width = size * 2.6, .height = size * 2.6 });
+    }
+
+    if (shared.maps.battle.current()) |m| {
+        const size = (if (large) @as(f32, 18) else 12) * u;
+
+        for (m.places) |p| {
+            const at = on(inner, k, p.x, p.z);
+            const wide = ui.width(theme.bold, p.name, size) + 6 * u;
+            const box = held.settle(.{ .x = std.math.clamp(at.x - wide / 2, inner.x + 4 * u, inner.x + inner.width - wide - 4 * u), .y = at.y - size / 2, .width = wide, .height = size * 1.05 }, size * 0.55);
+
+            shaded(theme.bold, p.name, box.x + wide / 2, box.y, size, kit.cream);
+        }
     }
 
     const f = &battle.state.flight;
@@ -496,38 +554,13 @@ fn altitude(g: *const Game, font: rl.Font, u: f32, x: f32, cy: f32) void {
     ui.caps(font, "M", x + 14 * u + ui.width(theme.heavy, print(&buf, "{d}", .{@as(u32, @intFromFloat(high))}), 26 * u) + 5 * u, std.math.clamp(at - 7 * u, top + 3 * u, top + tall - 17 * u), 18 * u, kit.cream);
 }
 
-fn healing(font: rl.Font, u: f32, cx: f32, y: f32) void {
-    const s = battle.me();
-
-    if (s.healing <= 0) return;
-
-    const wide = 240 * u;
-    const share = 1 - s.healing / rules.heal_time;
-
-    ui.card(cx - wide / 2 - 14 * u, y, wide + 28 * u, 46 * u, 1);
-    centred(font, "HEALING", cx, y + 9 * u, 14 * u, kit.cream);
-    rl.DrawRectangleRec(.{ .x = cx - wide / 2, .y = y + 32 * u, .width = wide, .height = 4 * u }, ui.fade(kit.cream, 0.16));
-    rl.DrawRectangleRec(.{ .x = cx - wide / 2, .y = y + 32 * u, .width = wide * share, .height = 4 * u }, ui.green);
-}
-
-pub fn mapOpen() bool {
-    return battle.active() and (opened or battle.aboard());
-}
-
 pub fn preload(tick: *const fn () void) void {
     battle.survey();
     parachute.ensure();
     tick();
 
-    for (0..600) |_| {
-        if (battle.readied()) break;
-
-        tick();
-    }
-
-    var prng = std.Random.DefaultPrng.init(@intFromFloat(rl.GetTime() * 1e6));
-
-    while (!battle.vet(prng.random(), 40)) tick();
+    ridepick.load();
+    tick();
 
     if (sheet_map != terrain.current) sheet_row = 0;
 
@@ -560,63 +593,6 @@ fn turner(r: rl.Rectangle, s: f32, key: [:0]const u8, forward: bool) bool {
     if (chip > 0) _ = frame.keyChip(if (forward) cx - total / 2 else cx + total / 2 - chip, cy, s, key, kit.line, 1);
 
     return tapped(r);
-}
-
-fn watchBar(g: *const Game, pad: bool) void {
-    const who = battle.state.watch;
-    const b = &g.bots.items[who];
-    const s = frame.scale();
-    const u = frame.unit();
-    const v = theme.screenView();
-    const keyed = !touch.shown;
-    const tall = frame.rowHeight();
-    const gap = 2 * u;
-    const inset = 3 * u;
-    const mid_w = 300 * s;
-    const side_w = @round((if (keyed) @as(f32, 86) else 74) * s);
-    const leave_w = frame.slimWidth(s, &.{.{ .label = "LEAVE", .key = if (keyed) "Enter" else "" }});
-    const wide = inset * 2 + side_w * 2 + mid_w + leave_w + gap * 3;
-    const card: rl.Rectangle = .{ .x = @round(v.w / 2 - wide / 2), .y = @round(v.h - 24 * s - tall - inset * 2), .width = wide, .height = tall + inset * 2 };
-    const y = card.y + inset;
-    const back: rl.Rectangle = .{ .x = card.x + inset, .y = y, .width = side_w, .height = tall };
-    const mid: rl.Rectangle = .{ .x = back.x + side_w + gap, .y = y, .width = mid_w, .height = tall };
-    const next: rl.Rectangle = .{ .x = mid.x + mid_w + gap, .y = y, .width = side_w, .height = tall };
-    const out: rl.Rectangle = .{ .x = next.x + side_w + gap, .y = y, .width = leave_w, .height = tall };
-    const cx = mid.x + mid_w / 2;
-    var text: [2][48]u8 = undefined;
-    var turn: i32 = 0;
-    var gone = false;
-
-    frame.framed(card, 10 * s, 1.5 * s, theme.mix(kit.navy, kit.line, 0.95), theme.fade(kit.navy, 0.94));
-
-    if (turner(back, s, if (!keyed) "" else if (pad) "LB" else "A", false)) turn = -1;
-    if (turner(next, s, if (!keyed) "" else if (pad) "RB" else "D", true)) turn = 1;
-    if (tapped(out)) gone = true;
-
-    frame.slim(out, s, "LEAVE", .{ .icon = .home, .key = if (!keyed) "" else if (pad) "B" else "Enter", .primary = true }, 1);
-
-    const kills = battle.state.roster.kills[who];
-
-    frame.centred(theme.bold, print(&text[0], "{s}", .{net.slotName(who)}), cx, y + tall * 0.3, 19 * s, mid_w - 4 * u, kit.cream);
-    frame.centred(theme.bold, print(&text[1], "{s}   {d} {s}", .{ if (battle.mates(you, who)) "TEAMMATE" else if (battle.state.roster.by[you] == who) "TOOK YOU OUT" else "WATCHING", kills, if (kills == 1) "KILL" else "KILLS" }), cx, y + tall * 0.68, 12 * s, mid_w - 4 * u, kit.muted);
-
-    const bar: rl.Rectangle = .{ .x = mid.x + mid_w * 0.2, .y = y + tall - 3 * s, .width = mid_w * 0.6, .height = 3 * s };
-
-    rl.DrawRectangleRec(bar, ui.fade(kit.cream, 0.14));
-    rl.DrawRectangleRec(.{ .x = bar.x, .y = bar.y, .width = bar.width * math.clamp01(b.hp / rules.max_health), .height = bar.height }, kit.cream);
-
-    if (rl.IsKeyPressed(rl.KEY_A) or rl.IsKeyPressed(rl.KEY_LEFT)) turn = -1;
-    if (rl.IsKeyPressed(rl.KEY_D) or rl.IsKeyPressed(rl.KEY_RIGHT)) turn = 1;
-    if (rl.IsKeyPressed(rl.KEY_ENTER)) gone = true;
-
-    if (@import("pads.zig").find()) |id| {
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) turn = -1;
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) turn = 1;
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) gone = true;
-    }
-
-    if (turn != 0) battle.follow(turn);
-    if (gone) battle.leave();
 }
 
 pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void {
@@ -664,36 +640,41 @@ pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void 
         chart(g, .{ .x = cx - size / 2, .y = cy - size / 2, .width = size, .height = size }, u);
     }
 
-    if (battle.watching()) watchBar(g, pad);
-
     if (g.dead > 0) return;
-
-    if (touch.shown) {
-        kits(u, hud.touchHealthLeft(w, h, u) + ui.width(theme.heavy, "100", 44 * u) + 232 * u, hud.touchHealthBase(u));
-    } else kits(u, 372 * u, h - 32 * u);
 
     if (!opened) markers(g, view, font, u, w, h);
 
+    guide(font, u, cx, h, pad);
+
     if (battle.falling()) return;
 
-    prompt(font, u, cx, cy, pad);
-    healing(font, u, cx, cy + 150 * u);
-
-    const held = g.arsenal.current();
-
-    if (held.weapon != weapons.knife and held.mag == 0 and held.reserve == 0) centred(theme.heavy, "NO AMMO", cx, cy + 40 * u, 18 * u, kit.red);
+    if (battle.holding()) centred(theme.heavy, print(&buf, "{d}", .{@as(u32, @intFromFloat(@max(1, @ceil(battle.state.lead_in))))}), cx, h * 0.26, 110 * u, kit.yellow);
 
     const t = battle.state.toast;
 
     if (t.life > 0) centred(font, t.text, cx, cy + 62 * u, 17 * u, ui.fade(kit.cream, @min(1, t.life * 2)));
 }
 
-pub fn results(g: *const Game, pad: bool) matchboard.Choice {
+fn guide(font: rl.Font, u: f32, cx: f32, h: f32, pad: bool) void {
+    const now: u8 = if (air.flying()) 1 else if (arms.sailing()) 2 else if (arms.riding()) 3 else if (driving.driving()) 4 else if (battle.falling()) 5 else 0;
+
+    if (now != guide_for) {
+        guide_for = now;
+        guide_t = 0;
+    }
+
+    guide_t += @min(rl.GetFrameTime(), 0.1);
+
+    if (touch.shown or opened or now > 3 or guide_t > guide_time or (now == 0 and battle.me().landed > guide_time)) return;
+
+    hud.battleKeys(font, u, cx, if (now == 0) h - 132 * u else h - 60 * u, pad);
+}
+
+pub fn results(_: *const Game, pad: bool) matchboard.Choice {
     const s = frame.scale();
     const u = frame.unit();
     const keyed = theme.view().keyed() or pad;
-    const roster = &battle.state.roster;
-    const place = roster.placing(you);
+    const place = battle.placing();
     const title = 34 * s;
     const button_h = frame.rowHeight();
     const tall = 18 * u;
@@ -706,12 +687,11 @@ pub fn results(g: *const Game, pad: bool) matchboard.Choice {
     const title_cy = r.y + frame.padY() + title / 2;
     const won = place == 1;
     var text: [4][40]u8 = undefined;
-    const by = roster.by[you];
-    const note = if (won) print(&text[0], "{s}", .{if (battle.teams) "Last team standing" else "Last one standing"}) else if (by < you) print(&text[0], "Taken out by {s}", .{net.slotName(by)}) else print(&text[0], "Lost to the circle", .{});
+    const note = print(&text[0], "First to {d} kills", .{battle.goal()});
     const stats = [_][2][:0]const u8{
         .{ "PLACE", print(&text[1], "#{d}", .{place}) },
-        .{ "KILLS", print(&text[2], "{d}", .{g.kills}) },
-        .{ "TIME", clock(&text[3], battle.state.lived) },
+        .{ "KILLS", print(&text[2], "{d}", .{battle.score(you)}) },
+        .{ "DEATHS", print(&text[3], "{d}", .{battle.state.deaths[you]}) },
     };
     const w = @floor((right - left - gap * (stats.len - 1)) / stats.len);
 

@@ -10,6 +10,7 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const haptics = @import("haptics.zig");
 const game_mod = @import("game.zig");
@@ -136,14 +137,20 @@ pub fn unload() void {
     seat = null;
 }
 
+pub var bare = false;
+
 pub fn ready() bool {
-    return looks[@backingInt(Part.body)].lods[0] != null;
+    return bare or looks[@backingInt(Part.body)].lods[0] != null;
 }
 
 pub fn put(index: usize, pos: Vec3, yaw: f32) void {
     trucks[index] = rules.spawn(pos, yaw);
     rules.settle(&trucks[index], world.pieces);
     homes[index] = .{ .pos = pos, .yaw = yaw };
+}
+
+pub fn reset(i: usize) void {
+    put(i, homes[i].pos, homes[i].yaw);
 }
 
 pub fn park(g: *Game) void {
@@ -179,7 +186,7 @@ pub fn nearest(g: *const Game) ?usize {
     const at = g.player.pos;
 
     for (trucks, 0..) |t, i| {
-        if (!t.alive()) continue;
+        if (!t.alive() or crews.pilotOf(.truck, i) != null) continue;
 
         const q = arms.within(boxOf(t), at.add(.{ .y = 0.9 }));
 
@@ -237,12 +244,12 @@ pub fn tick(g: *Game, c: Controls) void {
         const gas = c.forward + c.gas - c.brake_pedal;
         const before = t.pos;
 
-        if (!mine and t.speed == 0 and t.fall == 0 and @abs(t.steer) < 0.001) {
+        if (!mine and crews.haul(i) == null and t.speed == 0 and t.fall == 0 and @abs(t.steer) < 0.001) {
             t.prev = t.pos;
             t.prev_yaw = t.yaw;
             t.parked += dt;
         } else {
-            rules.drive(t, .{ .throttle = if (drives) gas else 0, .steer = if (drives) c.right else 0, .brake = (drives and c.jump) or !mine }, world.pieces, dt);
+            rules.drive(t, if (crews.haul(i)) |h| h else .{ .throttle = if (drives) gas else 0, .steer = if (drives) c.right else 0, .brake = (drives and c.jump) or !mine }, world.pieces, dt);
         }
 
         for (trucks, 0..) |o, k| {
@@ -255,7 +262,7 @@ pub fn tick(g: *Game, c: Controls) void {
             }
         }
 
-        if (mine) rules.aim(t, g.yaw, g.pitch, dt) else rules.idle(t, dt);
+        if (mine) rules.aim(t, g.yaw, g.pitch, dt) else if (crews.pilotOf(.truck, i) == null) rules.idle(t, dt);
     }
 
     if (seat) |i| {
@@ -297,7 +304,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         if (t.hp > 0) {
             rules.clock(t, dt);
 
-            if (seat != i) t.lock = .{};
+            if (seat != i and crews.pilotOf(.truck, i) == null) t.lock = .{};
 
             continue;
         }
@@ -332,7 +339,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     if (c.fire_pressed) {
         const why = rules.trouble(t.*, place == 1);
 
-        if (why == .none) shoot(g, t) else {
+        if (why == .none) shoot(g, t, game_mod.you) else {
             nope = why;
             nope_left = 1.4;
         }
@@ -374,18 +381,24 @@ fn sight(g: *const Game, t: *const rules.Truck, dt: f32) void {
     if (arms.hits(from, to.scale(1 / len), len - 6) != null) seen = null;
 }
 
-fn shoot(g: *Game, t: *rules.Truck) void {
+pub fn launchFor(g: *Game, i: usize, owner: u8) void {
+    shoot(g, &trucks[i], owner);
+}
+
+fn shoot(g: *Game, t: *rules.Truck, owner: u8) void {
     const tube = @min(tubes.len - 1, rules.max_rounds - t.rounds);
     const front = muzzleOf(t.*, tube, tube_front);
     const back = muzzleOf(t.*, tube, tube_back);
-    const m = rules.fire(t, front.at, front.dir, game_mod.you, place == 1) orelse return;
+    const m = rules.fire(t, front.at, front.dir, owner, place == 1 or owner != game_mod.you) orelse return;
 
     const shot = arms.launchAs(m, rules.damage, .none) orelse return;
 
-    missilecam.start(g, shot, .fire);
+    if (owner == game_mod.you) {
+        missilecam.start(g, shot, .fire);
+        haptics.play(.rocket, 1);
+        g.shots +%= 1;
+    }
 
-    haptics.play(.rocket, 1);
-    g.shots +%= 1;
     g.backblast(back.at, front.at, front.dir);
     g.explosions.spawn(.{ .pos = back.at.sub(front.dir.scale(1.2)), .radius = 1.9, .life = 0.5, .total = 0.5, .fire = true });
 }
@@ -404,6 +417,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
     if (!t.alive()) return;
 
     t.hp -= amount;
+    crews.hit(.truck, i);
 
     if (seat == i) {
         const to = from.sub(t.pos);
@@ -420,7 +434,8 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
     if (seat == i) {
         haptics.play(.wreck, 1);
         exit(g);
-    }
+        @import("battle.zig").wrecked(g, from);
+    } else crews.downed(g, .truck, i);
 
     arms.fireball(g, t.center().add(.{ .y = 1 }), .{ .y = 9 }, 6);
     g.explode(t.center(), 7, 110, 14);

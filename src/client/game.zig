@@ -1720,7 +1720,7 @@ pub const Game = struct {
                 g.dead = 0.01;
             } else g.respawn();
         } else {
-            if (!battle.active() and g.since_hurt > regen_delay) g.hp = @min(max_hp, g.hp + regen_rate * dt);
+            if (g.since_hurt > regen_delay) g.hp = @min(max_hp, g.hp + regen_rate * dt);
 
             if (c.interact and !driving.driving()) g.pickUp();
 
@@ -1902,7 +1902,7 @@ pub const Game = struct {
 
             if (a.reloading <= 0) {
                 a.reloading = 0;
-                if (battle.active()) battle.refill(held, spec.mag) else held.mag = weapons.reloaded(spec.mag);
+                held.mag = weapons.reloaded(spec.mag);
             }
         }
 
@@ -2794,7 +2794,7 @@ pub const Game = struct {
         g.bots.items[index].flash = 0.12;
         g.hit_marker = 0.15;
         g.hit_kill = false;
-        g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
+        if (amount < 1e4) g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
     }
 
     pub fn damageBot(g: *Game, index: usize, amount: f32, at: Vec3, head: bool) void {
@@ -3719,7 +3719,7 @@ pub const Game = struct {
         g.shove(at, radius, knockback);
     }
 
-    fn botWeapon(g: *Game) u8 {
+    pub fn botWeapon(g: *Game) u8 {
         var attempt: u32 = 0;
 
         if (lockedWeapon()) |gun| return gun;
@@ -3887,7 +3887,7 @@ pub const Game = struct {
 
             b.hurt_t += dt;
 
-            if (!battle.active() and b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
+            if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
             var me: shared.botmind.Me = .{

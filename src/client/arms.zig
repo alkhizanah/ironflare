@@ -7,8 +7,10 @@ const air = @import("air.zig");
 const jetparts = @import("jetparts.zig");
 const driving = @import("driving.zig");
 const samtruck = @import("samtruck.zig");
+const carguns = @import("carguns.zig");
 const ships = @import("ships.zig");
 const captains = @import("captains.zig");
+const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const missileart = @import("missileart.zig");
 const bombs = @import("bombs.zig");
@@ -34,11 +36,12 @@ const Shot = struct {
     m: guided.Missile = .{},
     damage: f32 = 0,
     from: guided.Target = .none,
+    size: f32 = 1,
 };
 
 const jet_size: f32 = 3;
 const missile_seen: f32 = 700;
-const truck_base = 200;
+pub const truck_base = 200;
 const jet_kinds = 4;
 const car_count = @typeInfo(@FieldType(Game, "vehicles")).array.len;
 
@@ -99,6 +102,7 @@ pub fn load() void {
     if (!live() or clear != 0) return;
 
     samtruck.load();
+    carguns.load();
     ships.load();
     bombs.load();
     fx.load(std.heap.page_allocator);
@@ -121,6 +125,7 @@ pub fn unload() void {
     }
 
     samtruck.unload();
+    carguns.unload();
     ships.unload();
     bombs.unload();
     hangar = null;
@@ -137,7 +142,9 @@ pub fn park(g: *Game) void {
     jetarms.reset();
     missilecam.reset();
     samtruck.park(g);
+    carguns.park(g);
     ships.clear();
+    crews.clear();
 
     const m = shared.maps.battle.current() orelse return;
 
@@ -180,7 +187,7 @@ pub fn hangared(kind: usize) bool {
         hangar = out;
     }
 
-    return std.mem.indexOfScalar(u8, &hangar.?, @intCast(kind)) != null;
+    return std.mem.indexOfScalar(u8, &shared.jetfight.fleet, @intCast(kind)) != null;
 }
 
 fn standJets(m: *const shared.maps.battle.Map) void {
@@ -210,7 +217,7 @@ pub fn exit(g: *Game) void {
 }
 
 pub fn carries(bot: usize) bool {
-    return live() and captains.carries(bot);
+    return live() and (captains.carries(bot) or crews.carries(bot));
 }
 
 pub fn sailing() bool {
@@ -225,6 +232,7 @@ pub fn tick(g: *Game, c: Controls) void {
     samtruck.tick(g, if (ships.seat != null) idle else c);
     ships.tick(g, c);
     ships.sit(g);
+    crews.sit(g);
 }
 
 pub fn update(g: *Game, dt: f32, c: Controls) bool {
@@ -245,6 +253,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
         break :blk ships.update(g, dt, rest) or first;
     };
+
+    carguns.update(g, dt, c);
+    crews.step(g, dt);
 
     for (&blasts) |*b| b.age = @min(b.age + dt, blast_life);
 
@@ -292,7 +303,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     for (shots) |s| {
         if (!s.m.active or !gfx.sphereVisible(s.m.pos, 3) or s.m.pos.distance(eye) > missile_seen) continue;
 
-        missileart.draw(r, s.m.pos, s.m.vel.normalize(), s.m.lived * 0.7, 1);
+        missileart.draw(r, s.m.pos, s.m.vel.normalize(), s.m.lived * 0.7, s.size);
     }
 }
 
@@ -306,7 +317,7 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
         if (!s.m.active or !s.m.burning()) continue;
 
         const back = s.m.vel.normalize().neg();
-        const at = s.m.pos.add(back.scale(missileart.missile_tail));
+        const at = s.m.pos.add(back.scale(missileart.missile_tail * s.size));
         const d = at.sub(v.eye).length();
 
         if (missilecam.ridden() == k) {
@@ -316,8 +327,8 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
             continue;
         }
 
-        fx.plume(at, back.scale(9), 0.75, .{ 1, 0.6, 0.26 }, 0.95);
-        fx.light(at, @max(1.6, d * 0.0045), .{ 1, 0.74, 0.42 }, 0.95);
+        fx.plume(at, back.scale(9 * s.size), 0.75 * s.size, .{ 1, 0.6, 0.26 }, 0.95);
+        fx.light(at, @max(1.6 * s.size, d * 0.0045), .{ 1, 0.74, 0.42 }, 0.95);
     }
 
     jetarms.effects(v.eye);
@@ -389,6 +400,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
     if (ships.seat == null) samtruck.hud(g, font, cam);
     if (samtruck.seat == null) ships.hud(g, font, cam);
+
+    carguns.hud(g, font, cam);
 }
 
 pub fn solid(g: *Game) void {
@@ -513,9 +526,20 @@ pub fn targetPos(g: *const Game, t: guided.Target) ?Vec3 {
         .jet => |k| if (k < air.crafts.len and air.crafts[k].alive()) air.crafts[k].center() else null,
         .vehicle => |k| if (k >= truck_base) samtruck.middle(k - truck_base) else if (k < g.vehicles.len and g.vehicles[k].alive()) g.vehicles[k].center() else null,
         .ship => |k| ships.middle(k),
+        .soldier => |k| soldierAt(g, k),
         .point => |p| p,
         else => null,
     };
+}
+
+fn soldierAt(g: *const Game, k: usize) ?Vec3 {
+    if (k == game_mod.you) return if (g.dead <= 0 and !driving.driving() and !air.flying()) g.player.center() else null;
+
+    if (k >= g.bots.items.len) return null;
+
+    const b = g.bots.items[k];
+
+    return if (b.alive() and !b.riding) b.chest() else null;
 }
 
 pub fn targetVel(g: *const Game, t: guided.Target) Vec3 {
@@ -523,6 +547,7 @@ pub fn targetVel(g: *const Game, t: guided.Target) Vec3 {
         .jet => |k| if (k < air.crafts.len) air.crafts[k].vel else .{},
         .vehicle => |k| if (k >= truck_base) samtruck.velocity(k - truck_base) else if (k < g.vehicles.len) g.vehicles[k].forward().scale(g.vehicles[k].speed) else .{},
         .ship => |k| ships.velocity(k),
+        .soldier => |k| if (k == game_mod.you) g.player.vel else if (k < g.bots.items.len) g.bots.items[k].body.vel else .{},
         else => .{},
     };
 }
@@ -550,11 +575,14 @@ pub fn hunted(t: guided.Target) bool {
 pub const Threat = struct { pos: Vec3, distance: f32 };
 
 pub fn threat(jet: usize) ?Threat {
+    return threatTo(.{ .jet = @intCast(jet) }, air.crafts[jet].center());
+}
+
+pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
     var best: ?Threat = null;
-    const at = air.crafts[jet].center();
 
     for (shots) |s| {
-        if (!s.m.active or s.m.fooled or !guided.same(s.m.target, .{ .jet = @intCast(jet) })) continue;
+        if (!s.m.active or s.m.fooled or !guided.same(s.m.target, who)) continue;
 
         if (!s.m.burning() or guided.angle(s.m.vel, at.sub(s.m.pos)) > s.m.made().view) continue;
 
@@ -620,6 +648,15 @@ fn fly(g: *Game, dt: f32) void {
             continue;
         };
 
+        if (len > 1e-4) if (driving.rayVehicles(g, before, way.scale(1 / len), len, ownCar(s.from))) |h| {
+            const spot = before.add(way.scale(h.t / len));
+
+            burst(g, s, spot);
+            strike(g, .{ .vehicle = @intCast(h.index) }, s.damage, spot);
+
+            continue;
+        };
+
         if (len > 1e-4) if (hits(before, way.scale(1 / len), len)) |h| {
             burst(g, s, before.add(way.scale(@max(0, h.t - 0.2) / len)));
 
@@ -633,10 +670,18 @@ fn fly(g: *Game, dt: f32) void {
         };
 
         const own = if (air.seat) |k| guided.same(s.from, .{ .jet = @intCast(k) }) else false;
-        const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else 1;
+        const roof = if (carguns.armed(g)) |k| guided.same(s.from, .{ .vehicle = @intCast(k) }) else false;
+        const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else if (roof) std.math.clamp((m.pos.distance(driving.eyeNow()) - 30) / 420, 0.03, 0.4) else 1;
 
-        if (m.burning()) fx.feed(i, .missile, m.pos.sub(m.vel.normalize().scale(2)), .{}, thick);
+        if (m.burning()) fx.feed(i, .missile, m.pos.sub(m.vel.normalize().scale(2 * s.size)), .{}, thick);
     }
+}
+
+fn ownCar(from: guided.Target) ?usize {
+    return switch (from) {
+        .vehicle => |k| if (k < truck_base) k else null,
+        else => null,
+    };
 }
 
 fn anyWay(g: *Game) Vec3 {
@@ -779,6 +824,10 @@ fn strike(g: *Game, t: guided.Target, amount: f32, at: Vec3) void {
         .jet => |k| hitJet(g, k, amount),
         .vehicle => |k| if (k >= truck_base) samtruck.damage(g, k - truck_base, amount, at) else driving.damage(g, k, amount, at),
         .ship => |k| ships.damage(g, k, amount, at),
+        .soldier => |k| if (k == game_mod.you) {
+            g.hit_by = by;
+            g.hurt(amount, at);
+        } else if (by == game_mod.you) g.damageBot(k, amount, at, false) else g.botHurtBot(k, amount, by),
         else => {},
     }
 

@@ -144,7 +144,7 @@ fn launch(g: *const Game, i: usize) void {
     a.missile_cd = 0.6;
 }
 
-fn scatter(g: *Game, a: air.Craft) void {
+pub fn scatter(g: *Game, a: air.Craft) void {
     const b = a.basis();
 
     for (0..flare_burst) |k| {
@@ -186,6 +186,30 @@ pub fn effects(eye: Vec3) void {
         fx.light(f.pos, @max(1.5, d * 0.008), .{ 1, 0.72, 0.4 }, 0.8 * k);
         fx.light(f.pos, @max(0.5, d * 0.0028), .{ 1, 0.97, 0.88 }, k);
     }
+}
+
+pub fn burst(g: *Game, i: usize, line: Vec3) void {
+    const a = air.crafts[i];
+    const fwd = a.forward();
+    const dir = if (line.dot(fwd) > 0.99) line else fwd.lerp(line, 0.3).normalize();
+
+    round(g, a.center().add(a.basis().z.scale(a.spec().radius * 0.7)), dir, gun_reach, i);
+}
+
+pub fn loose(i: usize, by: u8, at: guided.Target) bool {
+    const a = &air.crafts[i];
+    const b = a.basis();
+    const jet = at == .jet;
+    const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
+    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(25)).sub(b.y.scale(5)), by, at);
+
+    if (arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) == null) return false;
+
+    side = -side;
+    a.missiles -= 1;
+    a.missile_cd = 0.6;
+
+    return true;
 }
 
 fn cannon(g: *Game, i: usize) void {
@@ -414,12 +438,15 @@ pub fn corners(s: rl.Vector2, box: f32, thick: f32, ink: rl.Color) void {
 }
 
 fn warning(font: rl.Font, cam: rl.Camera3D, i: usize, w: f32, h: f32, u: f32) void {
-    const danger = arms.threat(i) orelse return;
+    warn(font, cam, air.crafts[i].center(), arms.threat(i) orelse return, w, h, u);
+}
+
+pub fn warn(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, w: f32, h: f32, u: f32) void {
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const look = (Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z }).normalize();
     const right = look.cross(math.up).normalize();
     const up = right.cross(look);
-    const to = danger.pos.sub(air.crafts[i].center()).normalize();
+    const to = danger.pos.sub(at).normalize();
     const across = to.dot(right);
     const high = if (to.dot(look) < 0 and @abs(to.dot(up)) < 0.35) -@max(0.35, @abs(to.dot(up))) else to.dot(up);
     const turn = std.math.atan2(-high, across) * 180 / std.math.pi;

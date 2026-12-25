@@ -82,7 +82,7 @@ fn wanted(g: *const Game) ?Set {
         return if (g.vehicles[shared.race.player_slot].twoWheeled()) .bike else .car;
     }
 
-    if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active or battle.airborne()) return null;
+    if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active or battle.active()) return null;
 
     return if (tennis.active()) .tennis else .combat;
 }

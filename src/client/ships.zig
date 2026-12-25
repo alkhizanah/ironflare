@@ -547,6 +547,17 @@ pub fn board(g: *Game, i: usize) void {
     g.pitch = -0.02;
 }
 
+pub fn stationAt(i: usize, at: Vec3, yaw: f32) void {
+    ships[i] = rules.spawn(ships[i].kind, vec(at.x, levelAt(at.x, at.z), at.z), yaw);
+    wakes[i] = .{};
+}
+
+pub fn reset(i: usize) void {
+    const h = homes[i];
+
+    put(i, h.kind, h.pos.x, h.pos.z, h.yaw);
+}
+
 pub fn landing(s: rules.Ship) ?Vec3 {
     const sp = s.spec();
     var r = sp.beam * 0.5 + 1.2;
@@ -1062,7 +1073,7 @@ pub fn damage(g: *Game, i: usize, raw: f32, from: Vec3) void {
 
         if (arms.by != game_mod.you) g.hit_by = arms.by;
 
-        g.hurt(65, from);
+        g.hurt(1e6, from);
         g.hit_by = was;
     }
 
@@ -1136,7 +1147,9 @@ pub fn view(g: *const Game) ?View {
     const muzzle = gunNow(s, 0).root;
     const target = pos.add(.{ .y = 1.6 + sp.length * 0.15 + (if (sp.big) @as(f32, 6) else 1.4) * math.clamp01(pitch) });
     const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.17 + 0.035 * quick, -0.62, 0.05)).neg();
-    var eye = target.add(back.scale((if (sp.big) 9 + sp.length * 0.76 - 3 * quick else (7 + sp.length * 0.6) * (1 + 0.06 * quick))));
+    const far = if (sp.big) 9 + sp.length * 0.76 - 3 * quick else (7 + sp.length * 0.6) * (1 + 0.06 * quick);
+    const wall = if (movement.raycast(world.pieces, target, back, far)) |hit| hit.t else far;
+    var eye = target.add(back.scale(@max(sp.length * 0.3, wall - 1.5)));
 
     eye.y -= s.slam * s.slam * (if (sp.big) @as(f32, 0.3) else 0.13);
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 1);
