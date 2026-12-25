@@ -13,7 +13,7 @@ const tr = api.terrain;
 const Vec3 = api.Vec3;
 const half_pi = api.half_pi;
 
-pub const K = enum { oak, pine, cypress, olive, palm, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb, laundry, lamp, kafe, chair, parasol, barrow, bench, rail, mesh, blocks, lights, skip, potted };
+pub const K = enum { oak, pine, cypress, olive, palm, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb, laundry, lamp, kafe, chair, parasol, barrow, bench, rail, mesh, blocks, lights, skip, potted, tank, cone, barrier };
 const kit = api.Kit(K);
 
 pub const trees = [_]maps.Tree{
@@ -73,6 +73,9 @@ pub const table = [_]api.Info{
     .{ .file = "construction/lights.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.620, 0.000, -0.505 }, .max = .{ 0.620, 2.400, 0.505 } },
     .{ .file = "construction/skip.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.801, 0.000, -0.850 }, .max = .{ 1.801, 1.316, 0.850 } },
     .{ .file = "japan/potted.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.454, 0.000, -0.445 }, .max = .{ 0.454, 1.412, 0.445 } },
+    .{ .file = "islands/tank.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.200, 0.000, -0.720 }, .max = .{ 1.054, 2.600, 0.670 } },
+    .{ .file = "construction/cone.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.175, 0.000, -0.175 }, .max = .{ 0.175, 0.750, 0.175 } },
+    .{ .file = "construction/barrier.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.300 }, .max = .{ 2.000, 1.235, 0.300 } },
 };
 
 const bed = beds.Bed(K, land);
@@ -296,7 +299,7 @@ fn dryland(c: Cell) void {
     const patch = tr.smooth(0.46, 0.68, tr.fbm(c.x * 0.013 + 51, c.z * 0.013 + 27));
     const h = land.height(c.x, c.z);
 
-    if (hash(c.ix, c.iz, 13) > (0.09 + patch * 0.74) * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or !open(c.x, c.z, 2.2)) return;
+    if (hash(c.ix, c.iz, 13) > (0.13 + patch * 0.7) * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or !open(c.x, c.z, 2.2)) return;
 
     const pick = hash(c.ix, c.iz, 14);
     const size = hash(c.ix, c.iz, 15);

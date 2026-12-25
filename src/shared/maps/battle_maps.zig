@@ -53,6 +53,7 @@ pub const Turf = struct {
     leaf: Tint = .{ .low = .{ 128, 132, 104 }, .high = .{ 240, 244, 214 } },
     pebble: [3]f32 = .{ 1, 1, 1 },
     flowers: f32 = 0.34,
+    dry_below: f32 = 0.985,
 };
 
 pub const Plan = struct { land: u8 = 70, wood: u8 = 40, line: u8 = 104, yard: u8 = 122, bank: u8 = 120, road: u8 = 150, wall: u8 = 255, contour: f32 = 10 };

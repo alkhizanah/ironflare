@@ -730,8 +730,10 @@ fn growing(island: *const battle.Map, c: [3]u8, x: f32, z: f32) Growth {
     const sat = 1 - @min(r, @min(g, b)) / @max(1, @max(r, @max(g, b)));
 
     if (sat < 0.17) return .stony;
-    if (g > r * 0.985) return if (island.wooded(x, z) > 0.3) .wood else .lawn;
-    if (r > g and g > b) return if (sat > 0.5 or r + g + b < 380) .worn else .straw;
+    const dry_below = if (island.look.turf) |t| t.dry_below else 0.985;
+
+    if (g > r * dry_below) return if (island.wooded(x, z) > 0.3) .wood else .lawn;
+    if (r * dry_below >= g and g > b) return if (if (dry_below > 1) g < r * 0.97 else sat > 0.5 or r + g + b < 380) .worn else .straw;
 
     return .bare;
 }

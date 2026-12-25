@@ -30,10 +30,12 @@ const Sight = struct { seen: bool = false, fades: bool = false, close: bool = fa
 const Run = struct { start: u32 = 0, count: u32 = 0 };
 const Batch = struct { gap: f32, kind: u8, run: Run };
 
+var dark: ?bool = null;
+
 pub var solid_from: usize = 2;
 pub var triangles: u64 = 0;
 
-const steps = if (assets.mobile) [3]f32{ 170, 420, 640 } else [3]f32{ 260, 520, 1200 };
+const steps = if (assets.mobile) [3]f32{ 170, 420, 640 } else [3]f32{ 420, 640, 1200 };
 
 const gpa = std.heap.page_allocator;
 
@@ -189,6 +191,108 @@ fn star(fronds: usize, segs: usize) rl.Model {
     return model;
 }
 
+pub fn stuff(model: rl.Model, info: shared.props.Info) void {
+    const island = battle.current() orelse return;
+
+    if (info.group != .tree or model.materialCount < 2) return;
+
+    for (island.trees) |tree| {
+        if (tree.form != .round or !std.mem.eql(u8, shared.props.info(tree.prop).file, info.file)) continue;
+
+        for (0..@intCast(model.meshCount)) |m| {
+            if (model.meshMaterial[m] == model.materialCount - 1) fillCrown(@ptrCast(&model.meshes[m]), tree.crown);
+        }
+
+        return;
+    }
+}
+
+fn longer(comptime T: type, from: [*c]T, had: usize, room: usize) [*c]T {
+    if (from == null) return null;
+
+    const to: [*]T = @ptrCast(@alignCast(rl.MemAlloc(@intCast(room * @sizeOf(T))) orelse return null));
+
+    @memcpy(to[0..had], from[0..had]);
+
+    return to;
+}
+
+fn fillCrown(part: *rl.Mesh, c: Crown) void {
+    const around = 6;
+    const extra = around * 2 + 2;
+    const had: usize = @intCast(part.vertexCount);
+    const faces_had: usize = @intCast(part.triangleCount);
+    const n = had + extra;
+    const faces_n = faces_had + around * 4;
+
+    if (part.vertices == null or part.normals == null or part.texcoords == null or part.colors == null or part.indices == null or n > 65535) return;
+
+    var next: rl.Mesh = .{ .vertexCount = @intCast(n), .triangleCount = @intCast(faces_n) };
+    const box = rl.GetMeshBoundingBox(part.*);
+    const low = @max(box.min.y, c.base);
+    const middle: Vec3 = .{ .x = (box.min.x + box.max.x) / 2, .y = low + (box.max.y - low) * 0.56, .z = (box.min.z + box.max.z) / 2 };
+    const half: Vec3 = .{ .x = (box.max.x - box.min.x) * 0.29, .y = (box.max.y - low) * 0.27, .z = (box.max.z - box.min.z) * 0.29 };
+
+    var mean = [3]f32{ 0, 0, 0 };
+
+    for (0..had) |v| {
+        for (&mean, part.colors[v * 4 ..][0..3]) |*sum, tone| sum.* += @floatFromInt(tone);
+    }
+
+    for (&mean) |*sum| sum.* /= @floatFromInt(had);
+
+    next.vertices = longer(f32, part.vertices, had * 3, n * 3);
+    next.normals = longer(f32, part.normals, had * 3, n * 3);
+    next.texcoords = longer(f32, part.texcoords, had * 2, n * 2);
+    next.texcoords2 = longer(f32, part.texcoords2, had * 2, n * 2);
+    next.tangents = longer(f32, part.tangents, had * 4, n * 4);
+    next.colors = longer(u8, part.colors, had * 4, n * 4);
+    next.indices = longer(u16, part.indices, faces_had * 3, faces_n * 3);
+
+    for (0..extra) |i| {
+        const v = had + i;
+        const ring = i / around;
+        const pole = i >= around * 2;
+        const a = (@as(f32, @floatFromInt(i % around)) + 0.5 * @as(f32, @floatFromInt(ring % 2)) + 0.3 * jitter(i, 71)) / around * std.math.tau;
+        const y: f32 = if (pole) (if (i == around * 2) 1 else -1) else ([2]f32{ 0.42, -0.38 })[ring];
+        const r = if (pole) 0 else @sqrt(1 - y * y) * (0.86 + 0.28 * jitter(i, 73));
+        const out: Vec3 = .{ .x = @cos(a) * r, .y = y, .z = @sin(a) * r };
+        const lit = 0.5 + 0.2 * (y + 1);
+
+        next.vertices[v * 3 ..][0..3].* = .{ middle.x + out.x * half.x, middle.y + out.y * half.y, middle.z + out.z * half.z };
+        next.normals[v * 3 ..][0..3].* = .{ out.x, out.y, out.z };
+        next.texcoords[v * 2 ..][0..2].* = .{ c.u + (if (i % 2 == 0) c.w else -c.w) * 0.6, c.v + (if (pole) c.h else -c.h) * 0.4 };
+
+        if (next.texcoords2 != null) next.texcoords2[v * 2 ..][0..2].* = part.texcoords2[0..2].*;
+        if (next.tangents != null) next.tangents[v * 4 ..][0..4].* = part.tangents[0..4].*;
+
+        for (next.colors[v * 4 ..][0..3], shade(mean, lit)) |*to, tone| to.* = tone;
+
+        next.colors[v * 4 + 3] = part.colors[3];
+    }
+
+    var at = faces_had * 3;
+
+    for (0..around) |i| {
+        const j = (i + 1) % around;
+        const tris = [4][3]usize{
+            .{ around * 2, j, i },          .{ i, j, around + i },
+            .{ j, around + j, around + i }, .{ around * 2 + 1, around + i, around + j },
+        };
+
+        for (tris) |t| {
+            for (t) |k| {
+                next.indices[at] = @intCast(had + k);
+                at += 1;
+            }
+        }
+    }
+
+    rl.UnloadMesh(part.*);
+    rl.UploadMesh(&next, false);
+    part.* = next;
+}
+
 fn column(v: f32) usize {
     return @intFromFloat(std.math.clamp(@floor(v / cell) + across / 2, 0, across - 1));
 }
@@ -319,7 +423,9 @@ pub fn unload() void {
     stems = &.{};
     stage = &.{};
     fixed = 0;
+    dark = null;
     propart.tree_reach = 1000;
+    propart.tree_band = 1;
 }
 
 fn span(eye: Vec3, g: anytype) [2]f32 {
@@ -416,10 +522,28 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
     }
 }
 
+fn moonlit(scenery: *const propart.Props, night: bool) void {
+    if (dark == night) return;
+
+    const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else rl.WHITE;
+
+    dark = night;
+
+    for (bigground.map().trees, 0..) |tree, k| {
+        scenery.leafHue(@backingInt(tree.prop), hue);
+
+        for (models[k]) |m| {
+            if (m) |model| model.materials[0].maps[0].color = hue;
+        }
+    }
+}
+
 pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     if (r.phase == .shadow) return;
     if (groups.len == 0) load(scenery);
     if (fixed == 0 or stage.len == 0) return;
+
+    moonlit(scenery, r.environment.night != 0);
 
     const island = bigground.map();
     const up = eye.y - @max(island.height(eye.x, eye.z), island.sea_level);
@@ -429,8 +553,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     propart.tree_reach = @max(1, wide * (1 - smooth(70, 170, up)));
 
     const reach = propart.tree_reach * settings.view_dist;
-    const inner = reach * 0.845;
-    const outer = reach * 0.86;
+    const inner = reach * 0.93;
+    const outer = reach * 0.95;
+
+    propart.tree_band = 0.045;
+
     var used: u32 = 0;
     var mixed: [kind_n]Run = @splat(.{});
     var queue: [level_n][240]Batch = undefined;
@@ -522,7 +649,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
         for (mixed, 0..) |m, k| {
             if (m.count == 0) continue;
 
-            const level: usize = if (up > 30) 0 else 1;
+            const level: usize = if (up > 30 or !assets.mobile) 0 else 1;
 
             r.drawPropRange(models[k][level].?, moving[now], m.start, m.count, true, .all, true, null);
             triangles += faces(k, level) * m.count;

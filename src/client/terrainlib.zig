@@ -130,6 +130,7 @@ fn setFor(map: shared.terrain.Map) Set {
         .forest => .{ .rock = .forest_rock, .grass = .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 23, .ground_tile = 2.4, .rock_normal = 0.5, .grey_rock = 1, .macro = 0.28, .ground_normal = if (shared.maps.forest.hour == .day) 1.05 else 0.72, .macro_mix = if (shared.maps.forest.hour == .day) 0.08 else 0.2, .scree = null },
         .construction => .{ .rock = .dry_ground, .grass = .dry_ground, .dirt = .dry_ground, .sand = .dry_ground, .snow = .gravel, .steep = .{ -1.2, 0.3 }, .rock_normal = if (shared.maps.construction.noon) 1.0 else 0.75, .macro_mix = if (shared.maps.construction.noon) 0.45 else 0.25 },
         .japan => .{ .rock = .rock_mossy, .grass = .forest_grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 }, .ground_tile = 1.3, .ground_normal = 1.05, .macro_mix = 0.2, .crunch = 1.25 },
+        .battle_island => .{ .rock = .rock_limestone, .grass = .forest_turf, .dirt = .dry_ground, .sand = .sand, .snow = .sand },
         else => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .snow },
     };
 }

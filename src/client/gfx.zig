@@ -913,7 +913,7 @@ const lean_leaf_light =
     \\    back *= back;
     \\    vec3 beam = sunLight.rgb * lightLook.y;
     \\    vec3 direct = beam * beam * max(beam * (0.593 - 0.213 * beam) + 0.624, 0.0) * pbrLook.x * leafSun();
-    \\    vec3 c = a * (0.65 * sky + direct * (diffuse + a * (((0.08 + 0.12 * step(1.125, lightLook.w)) * back * back + (0.05 + 0.09 * step(1.125, lightLook.w)) * max(-ndl, 0.0)) / max(max(a.r, a.g), max(a.b, 1e-4)))));
+    \\    vec3 c = a * (0.65 * sky + direct * (diffuse + a * (((0.08 + 0.08 * step(1.125, lightLook.w)) * back * back + (0.05 + 0.06 * step(1.125, lightLook.w)) * max(-ndl, 0.0)) / max(max(a.r, a.g), max(a.b, 1e-4)))));
     \\    float t = min(min(c.r, min(c.g, c.b)), 0.16);
     \\    float off = t * (0.20 - 0.625 * t);
     \\    float peak = max(c.r, max(c.g, c.b)) - off;
@@ -2165,7 +2165,7 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        // Two spare codes route Suburb footways and roads to their own
     \\        // existing relief channels. No extra sample in the gameplay shader.
     \\        bakeLayer = terrainPave.x > 1.0 && lum > 0.385 ? 14.0 : 15.0;
-    \\        if (abs(terrainPave.x - 0.08) < 0.001 && lum > 0.40 && g.b > g.r - 0.008) {
+    \\        if (abs(terrainPave.x - 0.08) < 0.001 && g.b > g.r * 0.985) {
     \\            bakeLayer = 14.0;
     \\            col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.80), pave);
     \\        }
@@ -3207,7 +3207,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        float back = clamp(dot(-v, sunDir), 0.0, 1.0);
     \\        lin = diffuse * (1.0 - 0.20*damp) + (min(sunSpec * (0.5 + 0.18*damp), diffuse * (0.40 + 0.60*damp)) + envSpec) * mix(vec3(1.0), leafHue, 0.85);
-    \\        lin += kd * leafHue * sunL * vis * ((0.08 + 0.12 * step(1.125, lightLook.w)) * back * back * back * back + (0.05 + 0.09 * step(1.125, lightLook.w)) * clamp(-ndl0, 0.0, 1.0));
+    \\        lin += kd * leafHue * sunL * vis * ((0.08 + 0.08 * step(1.125, lightLook.w)) * back * back * back * back + (0.05 + 0.06 * step(1.125, lightLook.w)) * clamp(-ndl0, 0.0, 1.0));
     \\    }
     \\#ifndef PACKED_VIEW
     \\    if (emissive.r + emissive.g + emissive.b > 0.0) {
@@ -3535,8 +3535,8 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    puv = worldPos.xz - mix(vec2(0.0, sign(n.z)), vec2(sign(n.x), 0.0), step(an.z + 0.2 * sin(worldPos.y * 5.0 + worldPos.x * 3.0), an.x)) * (min(worldPos.y, 0.0) * 0.6 * step(n.y, 0.86));
     \\#endif
     \\#ifdef BIG_GROUND
-    \\    vec4 fray = texture(groundDetail, puv * 0.31) - 0.5;
-    \\    buv += (fray.rg + fray.ba) * (2.1 * groundXf.y * (1.0 - smoothstep(45.0, 86.0, dist)));
+    \\    vec4 fray = texture(groundDetail, puv * 0.31, 4.0) - 0.5;
+    \\    buv += (fray.rg + fray.ba) * (3.8 * groundXf.y * (1.0 - smoothstep(45.0, 86.0, dist)));
     \\#ifndef FAR_GROUND
     \\#ifdef RAIN_FILM
     \\    vec4 lit = textureLod(groundLit, buv, 0.0);
@@ -8439,7 +8439,7 @@ pub const Renderer = struct {
     fn lightingParams(r: *Renderer) LightingParams {
         tuneOnce();
 
-        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2] * middayLight(r).sheen, if (bigground.active() and r.environment.night == 0) 1.13 else light_look[3] };
+        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2] * middayLight(r).sheen, if (bigground.active() and r.environment.night == 0 and r.environment.rain == 0) 1.13 else light_look[3] };
         const pbr = r.pbrLook(look[1]);
         const irradiance_sh = r.irradiance(pbr, look[1]);
 

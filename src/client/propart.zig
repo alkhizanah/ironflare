@@ -1,4 +1,5 @@
 const std = @import("std");
+const isleforest = @import("isleforest.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
@@ -178,6 +179,7 @@ pub var near_ramp: f32 = 8;
 pub var shrink_band: f32 = 0.25;
 pub var reach_scale: f32 = 1;
 pub var tree_reach: f32 = 1000;
+pub var tree_band: f32 = 1;
 pub var far_cap: f32 = 1e9;
 
 // Keep the padded visibility test for LOD history. Only the final draw
@@ -991,6 +993,7 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
         tint(model, info, slot.leafy);
 
         propao.transfer(model, ao, path);
+        isleforest.stuff(model, info);
 
         if (solid) bound.rects[k + 1] = occlude.extract(std.heap.page_allocator, model);
 
@@ -1427,6 +1430,7 @@ pub const Props = struct {
         tint(model, info, slot.leafy);
 
         if (ao) |*src| propao.shade(model, src);
+        isleforest.stuff(model, info);
 
         const box = rl.GetModelBoundingBox(model);
 
@@ -1442,6 +1446,21 @@ pub const Props = struct {
         slot.spots = gpa.alloc(Vec3, count) catch return;
         slot.visible = gpa.alloc(rl.Matrix, count) catch return;
         slot.count = 0;
+    }
+
+    pub fn leafHue(p: *const Props, kind: usize, hue: rl.Color) void {
+        const slot = &p.slots[kind];
+
+        if (slot.model) |model| model.materials[@intCast(model.materialCount - 1)].maps[0].color = hue;
+        if (slot.lod) |model| model.materials[@intCast(model.materialCount - 1)].maps[0].color = hue;
+
+        for (slot.steps) |step| {
+            if (step == 0) continue;
+
+            const model = step_pool[step - 1];
+
+            model.materials[@intCast(model.materialCount - 1)].maps[0].color = hue;
+        }
     }
 
     pub fn loadEnd(p: *Props, gpa: std.mem.Allocator) void {
@@ -1991,7 +2010,7 @@ pub const Props = struct {
         const has_lods = slot.chain or slot.lod != null or slot.steps[0] != 0;
         const fade_limit = @min(limit, slot.size / (gfx.pixelAngle() * min_pixels));
         const cull = if (slot.chain) @min(fade_limit, @max(keep_near, slot.size / (gfx.pixelAngle() * chain_min_pixels))) else fade_limit;
-        const fade_start = cull * (1 - shrink_band);
+        const fade_start = cull * (1 - if (info.group == .tree) @min(shrink_band, tree_band) else shrink_band);
         const max_scale = slot.size / @max(slot.extent, 0.001);
         const impostor_distance = if (assets.mobile and slot.impostor_pixels > 0) lod_from / @max(max_scale, 0.001) else 0;
         const distant_distance = if (slot.distant != null) slot.extent / (gfx.pixelAngle() * slot.distant_pixels * raceFoliageScale(slot)) else 0;
@@ -2720,7 +2739,7 @@ fn dapple(model: rl.Model, file: []const u8) void {
     if (model.materialCount < 2) return;
 
     const bare: f32 = if (std.mem.startsWith(u8, file, "forest/oak")) 2.7 else 0;
-    const fresh: [3]f32 = if (std.mem.startsWith(u8, file, "islands/pine")) .{ 2.3, 1.95, 1.6 } else if (std.mem.startsWith(u8, file, "islands/cypress")) .{ 2.1, 1.9, 1.6 } else if (std.mem.startsWith(u8, file, "islands/olive")) .{ 0.62, 0.70, 0.58 } else .{ 1, 1, 1 };
+    const fresh: [3]f32 = if (std.mem.startsWith(u8, file, "islands/pine")) .{ 2.3, 1.95, 1.6 } else if (std.mem.startsWith(u8, file, "islands/cypress")) .{ 2.1, 1.9, 1.6 } else if (std.mem.startsWith(u8, file, "islands/olive")) .{ 0.62, 0.70, 0.58 } else if (bare > 0) .{ 0.88, 0.94, 0.90 } else .{ 1, 1, 1 };
 
     for (0..@intCast(model.meshCount)) |m| {
         const part = model.meshes[m];
@@ -2753,14 +2772,14 @@ fn dapple(model: rl.Model, file: []const u8) void {
             const thin = std.math.clamp(1.25 - rise * 1.5, 0, 1) * roll;
             const k = 0.82 + 0.5 * roll * roll + 0.2 * tip + 0.25 * thin;
 
-            for (part.colors[v * 4 ..][0..3], [3]f32{ 0.22, 0.16, -0.1 }, fresh) |*channel, warm, lift| {
+            for (part.colors[v * 4 ..][0..3], [3]f32{ 0.22, 0.16, -0.1 }, if (bare > 0 and part.triangleCount <= 32) [3]f32{ 0.95, 0.93, 0.74 } else fresh) |*channel, warm, lift| {
                 channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * k * lift * (1 + warm * thin)));
             }
         }
 
         rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
 
-        if (bare == 0) continue;
+        if (bare == 0 or part.triangleCount <= 32) continue;
 
         for (0..n) |v| {
             const lead = card[v];

@@ -56,6 +56,7 @@ pub const Paint = struct {
     deep: [3]f32,
     rock: [3]f32,
     soil: [3]f32,
+    scrub: [3]f32,
     yard: [3]f32,
     straw: [3]f32,
     dust: [3]f32,
@@ -69,22 +70,23 @@ pub const Paint = struct {
 };
 
 pub const paint = Paint{
-    .lush = .{ 70, 96, 36 },
-    .dry = .{ 104, 114, 50 },
-    .wood = .{ 58, 71, 36 },
+    .lush = .{ 38, 61, 16 },
+    .dry = .{ 58, 76, 25 },
+    .wood = .{ 44, 60, 23 },
     .sand = .{ 214, 203, 176 },
     .wet = .{ 176, 158, 122 },
     .bed = .{ 168, 166, 132 },
     .deep = .{ 62, 84, 84 },
     .rock = .{ 138, 130, 114 },
-    .soil = .{ 122, 106, 78 },
+    .soil = .{ 98, 80, 56 },
+    .scrub = .{ 48, 66, 24 },
     .yard = .{ 134, 131, 124 },
     .asphalt = .{ 98, 97, 95 },
     .worn = .{ 116, 114, 109 },
     .setts = .{ 129, 132, 138 },
-    .mown = .{ 118, 124, 66 },
+    .mown = .{ 68, 85, 32 },
     .line = .{ 196, 194, 186 },
-    .straw = .{ 130, 131, 78 },
+    .straw = .{ 82, 92, 40 },
     .dust = .{ 172, 157, 124 },
     .chalk = .{ 190, 174, 146 },
     .track = .{ 142, 122, 97 },
@@ -94,16 +96,16 @@ pub const Crop = enum { stubble, green, grove };
 pub const Plot = struct { x: f32, z: f32, hx: f32, hz: f32, color: [3]f32, crop: Crop };
 
 pub const plots = [_]Plot{
-    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 168, 146, 78 }, .crop = .stubble },
+    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 122, 127, 62 }, .crop = .stubble },
     .{ .x = 130, .z = 556, .hx = 44, .hz = 58, .color = .{ 96, 112, 48 }, .crop = .green },
-    .{ .x = 380, .z = 440, .hx = 48, .hz = 44, .color = .{ 128, 100, 66 }, .crop = .grove },
-    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 142, 138, 66 }, .crop = .green },
-    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 176, 156, 88 }, .crop = .grove },
-    .{ .x = -560, .z = 748, .hx = 64, .hz = 42, .color = .{ 172, 150, 82 }, .crop = .stubble },
+    .{ .x = 380, .z = 440, .hx = 48, .hz = 44, .color = .{ 104, 86, 60 }, .crop = .grove },
+    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 88, 104, 42 }, .crop = .green },
+    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 104, 112, 52 }, .crop = .grove },
+    .{ .x = -560, .z = 748, .hx = 64, .hz = 42, .color = .{ 126, 130, 66 }, .crop = .stubble },
     .{ .x = -418, .z = 742, .hx = 54, .hz = 46, .color = .{ 104, 118, 52 }, .crop = .grove },
-    .{ .x = -676, .z = 716, .hx = 40, .hz = 44, .color = .{ 132, 106, 70 }, .crop = .grove },
-    .{ .x = 706, .z = -92, .hx = 34, .hz = 40, .color = .{ 164, 144, 80 }, .crop = .stubble },
-    .{ .x = 694, .z = -196, .hx = 32, .hz = 46, .color = .{ 124, 104, 66 }, .crop = .grove },
+    .{ .x = -676, .z = 716, .hx = 40, .hz = 44, .color = .{ 108, 90, 62 }, .crop = .grove },
+    .{ .x = 706, .z = -92, .hx = 34, .hz = 40, .color = .{ 122, 126, 64 }, .crop = .stubble },
+    .{ .x = 694, .z = -196, .hx = 32, .hz = 46, .color = .{ 104, 88, 60 }, .crop = .grove },
     .{ .x = -668, .z = -66, .hx = 34, .hz = 48, .color = .{ 108, 120, 54 }, .crop = .grove },
 };
 
@@ -132,7 +134,7 @@ pub const palette: api.Palette = .{
 };
 
 pub const backdrop: api.Rgb = .{ 34, 112, 150 };
-pub const scatter: api.Scatter = .{ .enabled = false, .flowers = 0.3, .litter = 0.4, .pebbles = 0.5 };
+pub const scatter: api.Scatter = .{ .enabled = false, .flowers = 0.55, .litter = 0.4, .pebbles = 0.5 };
 pub const kit: []const api.Info = &@import("battle_island_plants.zig").table;
 
 const Wall = @import("battle_parts.zig").Wall;

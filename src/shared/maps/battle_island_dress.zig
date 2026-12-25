@@ -331,6 +331,10 @@ pub fn apron() void {
         .{ .sandbags, -380, 486, 0 },   .{ .sandbags, -384.4, 486, 0 }, .{ .sandbags, -478, 486, 0 }, .{ .sandbags, -482.4, 486, 0 },
         .{ .pipes, -604, 470, 1.57 },   .{ .pipes, -330, 420, 0.1 },    .{ .barrel, -300, 470, 0 },   .{ .barrel, -299, 470.8, 0 },
         .{ .bench, -286, 494, 0 },      .{ .bench, -291, 474, 0 },      .{ .crates, -276, 470, 0.7 }, .{ .drums, -480, 434, 0.2 },
+        .{ .tank, -326, 428, 0 },       .{ .tank, -322.4, 428, 0 },     .{ .tank, -318.8, 428, 0 },   .{ .tank, -526, 422, 1.57 },
+        .{ .barrier, -330, 432, 1.57 }, .{ .barrier, -315, 432, 1.57 }, .{ .barrier, -324, 435, 0 },  .{ .barrier, -319.8, 435, 0 },
+        .{ .barrier, -400, 429, 0 },    .{ .barrier, -395.8, 429, 0 },  .{ .pallet, -418, 432, 0.4 }, .{ .crates, -415.6, 431, 1.1 },
+        .{ .genset, -462, 446, 1.57 },  .{ .spool, -466, 432, 0.4 },    .{ .ibc, -506, 432, 0 },      .{ .ibc, -507.6, 432.2, 0.1 },
     };
 
     for (spots) |s| {
@@ -340,7 +344,36 @@ pub fn apron() void {
     }
 }
 
+fn cones() void {
+    for ([_]f32{ -540, -495, -450, -405 }) |x| {
+        for ([_][2]f32{ .{ -9, 463 }, .{ 9, 463 }, .{ -9, 441 }, .{ 9, 441 } }) |o| {
+            if (!beds.taken(x + o[0], o[1], 0.2)) add(.cone, x + o[0], o[1], x, 1, 0, 0.2);
+        }
+    }
+
+    for (0..9) |i| add(.cone, -330 + 1.9 * @as(f32, @floatFromInt(i)), 438.4, 0.4, 1, 0, 0.2);
+}
+
+fn windsock(x: f32, z: f32) void {
+    const f = Frame{ .x = x, .z = z, .y = land.height(x, z) };
+
+    parts.owner += 1;
+    f.put(.{ -0.5, -0.3, -0.5 }, .{ 0.5, 0.25, 0.5 }, .concrete, look.footing, .{});
+    f.put(.{ -0.07, 0.25, -0.07 }, .{ 0.07, 6.6, 0.07 }, .metal, look.trim, .{ .solid = false });
+
+    for (0..5) |i| {
+        const k: f32 = @floatFromInt(i);
+        const r = 0.42 - 0.055 * k;
+        const drop = 0.07 * k * k;
+
+        f.put(.{ 0.1 + k * 0.62, 6.15 - r - drop, -r }, .{ 0.72 + k * 0.62, 6.15 + r - drop, r }, .canvas, if (i % 2 == 0) look.hazard else look.trim, .{ .solid = false });
+    }
+}
+
 fn airfield() void {
+    cones();
+    windsock(-404, 520);
+    windsock(-690, 520);
     run(.mesh, -480, 393, -210, 393, 4, 0.05, 251);
     run(.mesh, -210, 396, -210, 536, 4, 0.1, 252);
     run(.mesh, -604, 394, -604, 540, 4, 0.1, 253);

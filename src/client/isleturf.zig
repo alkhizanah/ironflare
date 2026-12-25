@@ -23,7 +23,7 @@ const nearest: f32 = if (assets.mobile) 9 else 13;
 const max_items: usize = if (assets.mobile) 3200 else 9000;
 const ceiling: f32 = reach + 3;
 
-const Kind = enum(u8) { straw, blade, fern, pink, pale, pebble, leaf };
+const Kind = enum(u8) { straw, blade, fern, pink, pale, pebble, short };
 const Item = struct { x: f32, y: f32, z: f32, yaw: f32, size: f32, kind: Kind, far: f32 };
 const Tile = struct { tx: i32 = std.math.maxInt(i32), tz: i32 = 0, n: u16 = 0, items: [tile_cells * tile_cells]Item = undefined };
 const Span = struct { start: u32 = 0, count: u32 = 0 };
@@ -60,11 +60,11 @@ fn card(b: *mesh.Builder, corners: [4]Vec3, foot: Vec3, crown: Vec3, cut: Cut, l
     b.smoothUvTri(.{ corners[0], corners[2], corners[3] }, .{ foot, crown, crown }, .{ low, high, high }, .{ .{ left, base }, .{ right, top }, .{ left, top } });
 }
 
-const Shape = struct { cut: Cut, cards: usize, height: f32, lean: f32, out: f32 = -0.06, low: [3]u8, high: [3]u8 };
+const Shape = struct { cut: Cut, cards: usize, height: f32, lean: f32, out: f32 = -0.06, wide: f32 = 1, low: [3]u8, high: [3]u8 };
 
 fn tuft(s: Shape, seed: u32) rl.Model {
     var b: mesh.Builder = .{};
-    const half = s.height * s.cut.w / s.cut.h / 2;
+    const half = s.height * s.wide * s.cut.w / s.cut.h / 2;
 
     for (0..s.cards) |i| {
         const k: i32 = @intCast(i);
@@ -129,13 +129,13 @@ fn load(turf: battle.Turf) void {
 
     const blades: Cut = .{ .x = 244, .y = 354, .w = 122, .h = 92 };
 
-    models[@backingInt(Kind.straw)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.44, .lean = 0.16, .low = turf.straw.low, .high = turf.straw.high }, 3);
+    models[@backingInt(Kind.straw)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.44, .lean = 0.2, .wide = 1.25, .low = turf.straw.low, .high = turf.straw.high }, 3);
     models[@backingInt(Kind.blade)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.42, .lean = 0.18, .low = turf.blade.low, .high = turf.blade.high }, 7);
     models[@backingInt(Kind.fern)] = tuft(.{ .cut = .{ .x = 94, .y = 356, .w = 60, .h = 154 }, .cards = 5, .height = 0.72, .lean = 0.75, .low = turf.fern.low, .high = turf.fern.high }, 11);
     models[@backingInt(Kind.pink)] = tuft(.{ .cut = .{ .x = 192, .y = 262, .w = 96, .h = 90 }, .cards = 2, .height = 0.4, .lean = 0.1, .low = .{ 190, 190, 190 }, .high = .{ 255, 255, 255 } }, 13);
     models[@backingInt(Kind.pale)] = tuft(.{ .cut = .{ .x = 290, .y = 262, .w = 92, .h = 90 }, .cards = 2, .height = 0.36, .lean = 0.1, .low = .{ 190, 190, 190 }, .high = .{ 255, 255, 255 } }, 17);
     models[@backingInt(Kind.pebble)] = pebble(turf.pebble);
-    models[@backingInt(Kind.leaf)] = tuft(.{ .cut = .{ .x = 2, .y = 134, .w = 92, .h = 118 }, .cards = 3, .height = 0.62, .lean = 0.12, .low = turf.leaf.low, .high = turf.leaf.high }, 19);
+    models[@backingInt(Kind.short)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.21, .lean = 0.3, .wide = 1.7, .low = turf.blade.low, .high = turf.blade.high }, 19);
 
     for (&vbos) |*v| v.* = rlgl.rlLoadVertexBuffer(null, @intCast(max_items * 64), true);
 }
@@ -173,33 +173,42 @@ fn choose(island: *const battle.Map, x: f32, z: f32, h: f32, ix: i32, iz: i32) ?
     if (growth == .stony) return if (roll < 0.05) .pebble else null;
     if (h < island.sea_level + 4.6) return if (roll < 0.03) .pebble else null;
 
+    const smooth = shared.terrain.smooth;
+    const fbm = shared.terrain.fbm;
     const pick = hash(ix, iz, 6);
-    const clump = shared.terrain.fbm(x * 0.17 + 5, z * 0.17 - 2);
-    const thick = shared.terrain.smooth(0.3, 0.58, clump);
+    const thick = smooth(0.36, 0.6, fbm(x * 0.17 + 5, z * 0.17 - 2));
 
     switch (growth) {
         .lawn, .wood => {
-            if (growth == .wood and pick < 0.42) return if (roll < 0.1 + 0.42 * thick) (if (pick < 0.26) .fern else .leaf) else null;
-            if (clump > 0.6 and pick < 0.16) return if (roll < island.look.turf.?.flowers) (if (hash(@divFloor(ix, 14), @divFloor(iz, 14), 9) < 0.5) .pink else .pale) else null;
+            if (growth == .wood and pick < 0.2 + 0.3 * thick) return if (roll < 0.06 + 0.4 * thick) .fern else null;
 
-            const parched = shared.terrain.smooth(0.42, 0.66, shared.terrain.fbm(x * 0.045 - 31, z * 0.045 + 17));
+            const bloom = smooth(0.55, 0.68, fbm(x * 0.062 + 9, z * 0.062 + 31));
 
-            return if (roll < 0.36 + 0.6 * thick) (if (pick > 0.94) .leaf else if (pick < 0.08 + 0.55 * parched) .straw else .blade) else null;
+            if (pick < 0.3 * bloom) return if (roll < island.look.turf.?.flowers * 1.6) (if (fbm(x * 0.021 - 7, z * 0.021 + 3) < 0.47) .pink else .pale) else null;
+            if (roll > 0.42 + 0.5 * thick) return null;
+
+            return if (pick > 0.97 - 0.42 * thick) .blade else .short;
         },
         else => {
-            const worn: f32 = if (growth == .worn) 0.12 else 0.72;
+            const cover: f32 = if (growth == .worn) 0.2 else 0.85;
 
-            if (roll < worn * (0.1 + 0.75 * thick)) return if (pick < 0.1) .leaf else if (pick < 0.3) .blade else .straw;
+            if (roll < cover * thick) return if (pick < 0.6 - 0.35 * thick) .short else .straw;
+            if (growth == .straw and roll < 0.5) return .short;
 
-            return if (roll > 0.975) .pebble else null;
+            return if (roll > 0.982) .pebble else null;
         },
     }
 }
 
-fn heft(x: f32, z: f32, roll: f32) f32 {
+fn heft(kind: Kind, x: f32, z: f32, roll: f32) f32 {
     const patch = shared.terrain.smooth(0.34, 0.62, shared.terrain.fbm(x * 0.09 + 40, z * 0.09 - 12));
 
-    return 0.5 + 0.42 * patch + roll * roll * (0.45 + 0.4 * patch);
+    return switch (kind) {
+        .short => 0.75 + 0.5 * roll + 0.25 * patch,
+        .straw => 0.34 + 0.24 * patch + roll * roll * roll * (0.35 + 0.6 * patch),
+        .pink, .pale => 0.45 + 0.3 * roll,
+        else => 0.5 + 0.42 * patch + roll * roll * (0.45 + 0.4 * patch),
+    };
 }
 
 fn fill(t: *Tile, tx: i32, tz: i32) void {
@@ -227,7 +236,10 @@ fn fill(t: *Tile, tx: i32, tz: i32) void {
 
             if (slope > 1.1) continue;
 
-            t.items[t.n] = .{ .x = x, .y = h - 0.02 - slope * 0.1, .z = z, .yaw = hash(ix, iz, 4) * 6.283, .size = heft(x, z, hash(ix, iz, 5)), .kind = kind, .far = nearest + (reach - nearest) * hash(ix, iz, 8) };
+            const size = heft(kind, x, z, hash(ix, iz, 5));
+            const limit = if (kind == .short) nearest + (reach - nearest) * 0.3 else reach;
+
+            t.items[t.n] = .{ .x = x, .y = h - 0.02 - slope * 0.1, .z = z, .yaw = hash(ix, iz, 4) * 6.283, .size = size, .kind = kind, .far = nearest + (limit - nearest) * hash(ix, iz, 8) };
             t.n += 1;
         }
     }

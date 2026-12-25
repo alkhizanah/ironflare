@@ -3,6 +3,7 @@ const api = @import("api.zig");
 const land = @import("battle_island_land.zig");
 const look = @import("battle_island_look.zig");
 const roads_map = @import("battle_island_roads.zig");
+const trails = @import("battle_island_trails.zig");
 const maps = @import("battle_maps.zig");
 const places_map = @import("battle_island_places.zig");
 const town_map = @import("battle_island_town.zig");
@@ -67,15 +68,21 @@ pub const battle: maps.Map = .{
     .look = .{
         .like = .islands,
         .ground = .{
-            .look = .{ 1.0 / 11.0, 1.0 / 3.2, 0.09, 0.12 },
-            .normal = .{ 1, 1, 0, 0.45 },
+            .look = .{ 1.0 / 11.0, 1.0 / 3.1, 0.09, 0.12 },
+            .normal = .{ 1, 0.85, 0, 0.16 },
             .pave = .{ 0.08, 0.125, 0, 0 },
-            .grass_contrast = 1,
+            .grass_contrast = 0.7,
         },
         .noon = .{ .sun = 1.45, .sky = 1.3, .ground = 1.0, .grey = 0.62 },
         .night = .{ .sun = 0.95, .sky = 3.2, .ground = 1.8 },
         .depth = .{ 0.44, 90, 0.07 },
+        .turf = .{
+            .straw = .{ .low = .{ 92, 108, 50 }, .high = .{ 178, 194, 110 } },
+            .blade = .{ .low = .{ 80, 104, 42 }, .high = .{ 152, 188, 88 } },
+            .dry_below = 1.1,
+        },
         .haze = 0.00042,
+        .tree_reach = 345,
         .sea = .{
             .noon = shelf ++ "#define OPEN_SEA\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.22, 0.42, 0.61) * (1.0 + 0.16 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(vec3(0.03, 0.42, 0.40) * (0.9 + 0.4 * sa) + vec3(0.16, 0.30, 0.26) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.014, 0.20, 0.36) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
             .dim = shelf ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(vec3(0.05, 0.30, 0.30), vec3(0.025, 0.145, 0.255))\n",
@@ -219,6 +226,7 @@ pub fn ground(x: f32, z: f32) Rgb {
     const broad = tr.fbm(x * 0.006 + 71, z * 0.006 - 23) - 0.47;
     const patch = tr.fbm(x * 0.0243 - z * 0.0139 - 9, z * 0.0243 + x * 0.0139 + 41) - 0.47;
     const fine = tr.fbm(x * 0.0508 + z * 0.0366 + 5, z * 0.0508 - x * 0.0366 + 2) - 0.47;
+    const clump = tr.fbm(x * 0.19 + 4, z * 0.23 - 9) - 0.47;
     const paint = look.paint;
     const wild = land.jungle(x, z);
     const dry = tr.smooth(-0.16, 0.16, broad + patch * 0.5);
@@ -226,7 +234,13 @@ pub fn ground(x: f32, z: f32) Rgb {
     const parched = mix3(paint.straw, paint.dust, tr.smooth(-0.04, 0.20, patch + fine * 0.5 - broad * 0.4));
     var c = mix3(parched, green, tr.smooth(0.22, 0.78, wild + patch * 0.6 + fine * 0.3));
 
-    c = mix3(c, paint.soil, tr.smooth(0.19, 0.28, patch * 0.7 + fine * 0.7) * 0.42 * wild);
+    c = mix3(c, paint.scrub, tr.smooth(0.03, 0.13, patch + clump * 0.55) * tr.smooth(0.06, 0.3, slope + wild * 0.2) * 0.65);
+
+    const swell = std.math.clamp(1 + clump * 1.5 - broad * 0.5, 0.74, 1.26);
+
+    for (&c) |*channel| channel.* *= swell;
+
+    c = mix3(c, paint.soil, tr.smooth(0.17, 0.23, patch * 0.4 + fine * 0.6 + clump * 0.5) * 0.9);
 
     const field = land.field(x, z);
 
@@ -238,6 +252,13 @@ pub fn ground(x: f32, z: f32) Rgb {
     c = mix3(c, paint.sand, beach * (1 - tr.smooth(0.42, 0.62, slope)));
     c = mix3(c, stone, tr.smooth(0.62, 0.92, slope + fine * 0.4 + patch * 0.3));
     c = mix3(c, stone, tr.smooth(150, 190, h + patch * 60) * 0.7);
+
+    const walked = trails.distance(x + patch * 9, z + broad * 14) + clump * 2.2 + fine * 1.6;
+
+    if (walked < 3.4 and h > sea_level + 1.2) {
+        c = mix3(c, mix3(paint.dry, paint.straw, 0.5), (1 - tr.smooth(1.4, 3.4, walked)) * 0.6);
+        c = mix3(c, mix3(paint.soil, paint.track, std.math.clamp(0.5 + clump * 3, 0, 1)), 1 - tr.smooth(0.5, 1.5, walked));
+    }
 
     const road = roads_map.distance(x, z);
     const mown = land.airside(x, z);
@@ -292,7 +313,7 @@ pub fn ground(x: f32, z: f32) Rgb {
         const oil = tr.smooth(0.12, 0.24, fine * 0.8 + patch * 0.7);
         const worked = 1 - tr.smooth(1.2, 3.4, if (x > 0) @abs(@abs(x - 772) - 2.2) + fine * 5 else @abs(@abs(z - 468) - 1.4) + fine * 4);
 
-        var yard = mix3(.{ 154, 150, 141 }, paint.worn, std.math.clamp(0.42 + cell * 5, 0, 1));
+        var yard = mix3(.{ 146, 146, 142 }, paint.worn, std.math.clamp(0.42 + cell * 5, 0, 1));
 
         yard = mix3(yard, paint.asphalt, @max(oil * 0.8, worked * 0.6));
         c = mix3(c, yard, slab);
