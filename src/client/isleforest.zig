@@ -676,7 +676,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
 const closed: Band = .{ .from = -1001, .to = -1000 };
 
 const wood_fade: [2]f32 = if (assets.mobile) .{ 0.84, 0.96 } else .{ 0.78, 0.98 };
-const step_reach: [3]f32 = if (assets.mobile) .{ 0.88, 0.9, 0.9 } else .{ 1, 1, 1 };
+const step_reach: [3]f32 = if (assets.mobile) .{ 0.88, 0.9, 1.22 } else .{ 1, 1, 1 };
 
 fn band(from: f32, to: f32, up: f32) Band {
     if (to <= up + 0.5) return closed;
