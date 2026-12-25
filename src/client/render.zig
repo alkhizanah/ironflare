@@ -2282,6 +2282,18 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
+fn riderHidden(r: *const gfx.Renderer, car: shared.vehicle.Vehicle, eye: Vec3, racing: bool) bool {
+    const dist = car.pos.distance(eye);
+
+    if (r.phase == .shadow) return dist > 80 or !gfx.inDynamic(car.pos, 3);
+
+    if (dist > @as(f32, if (racing) 650 else 220)) return true;
+
+    if (dist > 6 and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(eye, car.pos, 4))) return true;
+
+    return dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6);
+}
+
 fn nearestCars(g: *const Game, eye: Vec3) [shared.vehicle.count]usize {
     var order: [shared.vehicle.count]usize = undefined;
     var gaps: [shared.vehicle.count]f32 = undefined;
@@ -2572,6 +2584,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         if (k >= g.vehicles.len) continue;
 
         const car = g.vehicles[k];
+
+        if (riderHidden(r, car, v.eye, g.racing)) continue;
 
         const basis = vehicleart.bodyBasis(car);
         const seat_at = driving.riderPoint(car, 1, b.place, basis).add(basis.y.scale(car.rush.squash));
