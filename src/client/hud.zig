@@ -1331,29 +1331,30 @@ const battle_keys = [_]Key{
     .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "LMB", .a = "Shoot" },
     .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "1-3", .a = "Guns" },
     .{ .k = "F", .a = "Get in, out" }, .{ .k = "G", .a = "Grenade" },             .{ .k = "M", .a = "Map" },
-    .{ .k = "Shift", .a = "Run" },             .{ .k = "V", .a = "Camera view" },
-    .{ .k = "5", .a = "Knife" },       .{ .k = "Esc", .a = "Pause" },
+    .{ .k = "Shift", .a = "Run" },     .{ .k = "V", .a = "Camera view" },         .{ .k = "5", .a = "Knife" },
+    .{ .k = "Esc", .a = "Pause" },
 };
 
 const jet_keys = [_]Key{
-    .{ .k = "W S", .a = "Speed" },   .{ .k = "Mouse", .a = "Steer" }, .{ .k = "LMB", .a = "Guns" },
-    .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },      .{ .k = "Space", .a = "Flares" },
-    .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Jump out" },
+    .{ .k = "Mouse", .a = "Fly" }, .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
+    .{ .k = "Ctrl", .a = "Down" }, .{ .k = "W S", .a = "Speed" },   .{ .k = "Shift", .a = "Boost" },
+    .{ .k = "LMB", .a = "Guns" },  .{ .k = "RMB", .a = "Missile" }, .{ .k = "G", .a = "Bomb" },
+    .{ .k = "X", .a = "Flares" },  .{ .k = "F", .a = "Jump out" },
 };
 
 const jet_pad = [_]Key{
-    .{ .k = "LS", .a = "Speed" },   .{ .k = "RS", .a = "Steer" }, .{ .k = "RT", .a = "Guns" },
-    .{ .k = "LT", .a = "Missile" }, .{ .k = "RB", .a = "Bomb" },  .{ .k = "A", .a = "Flares" },
-    .{ .k = "Y", .a = "Jump out" },
+    .{ .k = "LS", .a = "Speed" },   .{ .k = "RS", .a = "Steer" },   .{ .k = "RT", .a = "Guns" },
+    .{ .k = "LT", .a = "Missile" }, .{ .k = "RB", .a = "Bomb" },    .{ .k = "A", .a = "Up" },
+    .{ .k = "X", .a = "Flares" },   .{ .k = "Y", .a = "Jump out" },
 };
 
 const ship_keys = [_]Key{
-    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" }, .{ .k = "LMB", .a = "Guns" },
+    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" },   .{ .k = "LMB", .a = "Guns" },
     .{ .k = "RMB", .a = "Missile" }, .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Exit" },
 };
 
 const ship_pad = [_]Key{
-    .{ .k = "LS", .a = "Sail" },    .{ .k = "RS", .a = "Aim" },  .{ .k = "RT", .a = "Guns" },
+    .{ .k = "LS", .a = "Sail" },    .{ .k = "RS", .a = "Aim" },   .{ .k = "RT", .a = "Guns" },
     .{ .k = "LT", .a = "Missile" }, .{ .k = "L3", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
 };
 
@@ -1404,10 +1405,10 @@ pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
 }
 
 const battle_pad = [_]Key{
-    .{ .k = "LS", .a = "Move" },        .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "RT", .a = "Shoot" },
-    .{ .k = "LT", .a = "Aim" },         .{ .k = "X", .a = "Reload" },          .{ .k = "L3", .a = "Run" },
-    .{ .k = "RB", .a = "Grenade" },     .{ .k = "LB", .a = "Last weapon" },    .{ .k = "B", .a = "Knife" },
-    .{ .k = "Y", .a = "Get in, out" },  .{ .k = "Start", .a = "Pause" },
+    .{ .k = "LS", .a = "Move" },       .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "RT", .a = "Shoot" },
+    .{ .k = "LT", .a = "Aim" },        .{ .k = "X", .a = "Reload" },          .{ .k = "L3", .a = "Run" },
+    .{ .k = "RB", .a = "Grenade" },    .{ .k = "LB", .a = "Last weapon" },    .{ .k = "B", .a = "Knife" },
+    .{ .k = "Y", .a = "Get in, out" }, .{ .k = "Start", .a = "Pause" },
 };
 
 const badminton_keys = [_]Key{

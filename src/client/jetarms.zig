@@ -73,7 +73,7 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
         lock = .{};
         flares_left = flare_loads;
         flare_wait = 0;
-        held_flare = c.jump;
+        held_flare = c.trick;
     }
 
     if (c.fire_down and a.gun_cd <= 0) {
@@ -89,13 +89,13 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
 
     if (c.grenade and bombs.drop(i)) haptics.play(.rocket, 0.5);
 
-    if (c.jump and !held_flare and flares_left > 0) {
+    if (c.trick and !held_flare and flares_left > 0) {
         flares_left -= 1;
         scatter(g, a.*);
         haptics.play(.rocket, 0.3);
     }
 
-    held_flare = c.jump;
+    held_flare = c.trick;
 
     if (!a.grounded) fuel[i] = @max(0, fuel[i] - dt / fuel_time * (0.35 + 0.65 * a.throttle));
 

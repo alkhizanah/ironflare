@@ -382,7 +382,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
                 .shock = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
                 .strike = strike,
                 .strike_down = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
-                .trick = race.active and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
+                .trick = (race.active or air.flying()) and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
                 .kick = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
                 .block = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
                 .shoot = fire,
@@ -418,7 +418,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .brake_pedal = if (in_car) brake else 0,
             .interact = if (race.active) p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT) else interact,
             .kick = race.active and p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
-            .trick = race.active and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
+            .trick = (race.active or air.flying()) and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
             .select = if (knife_button and !knife_active) game_mod.knife_slot else null,
             .cycle = cycle,
             .quick_swap = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or (knife_button and knife_active),
@@ -1245,6 +1245,38 @@ fn driveKeys(game: *const Game, controls: *game_mod.Controls, dt: f32) void {
     const n: u32 = @intFromFloat((drive_clock - start) / period);
 
     controls.right = if (n % 2 == 0) -1 else 1;
+}
+
+var press_clock: f32 = 0;
+
+fn pressKeys(controls: *game_mod.Controls, dt: f32) void {
+    const spec = std.c.getenv("DF_PRESS") orelse return;
+
+    press_clock += dt;
+
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+
+    while (it.next()) |step| {
+        var part = std.mem.tokenizeScalar(u8, step, ':');
+        const from = std.fmt.parseFloat(f32, part.next() orelse continue) catch continue;
+        const to = std.fmt.parseFloat(f32, part.next() orelse continue) catch continue;
+
+        if (press_clock < from or press_clock >= to) continue;
+
+        for (part.next() orelse continue) |key| switch (key) {
+            'W' => controls.forward = 1,
+            'S' => controls.forward = -1,
+            'A' => controls.right = -1,
+            'D' => controls.right = 1,
+            '_' => controls.jump = true,
+            'C' => controls.jet_descend = true,
+            '^' => controls.boost = true,
+            'L' => controls.fire_down = true,
+            'R' => controls.aim = true,
+            'X' => controls.trick = true,
+            else => {},
+        };
+    }
 }
 
 fn driveLog(game: *const Game, view: anytype, raw_dt: f32) void {
@@ -2601,7 +2633,6 @@ fn session(ui_dir: []const u8) bool {
 
     if (!net.active) {
         if (std.c.getenv("DF_TDM")) |v| game_mod.team_mode = if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3;
-
     }
 
     net.local = false;
@@ -3128,6 +3159,7 @@ fn session(ui_dir: []const u8) bool {
         if (round_over or frozen_now) controls = .{};
 
         driveKeys(&game, &controls, frame_dt);
+        pressKeys(&controls, frame_dt);
 
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 

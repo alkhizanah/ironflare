@@ -906,12 +906,36 @@ pub fn tick(g: *Game, c: Controls) void {
     }
 }
 
+const level_nose: f32 = -0.1;
+
+var keyed: ?f32 = null;
+
+fn steer(g: *Game, a: Craft, c: Controls, dt: f32) void {
+    const s = a.spec();
+    const rate = s.agility * (0.4 + 0.6 * math.clamp01(a.speed / s.top));
+    const climb = @as(f32, if (c.jump) 1 else 0) - @as(f32, if (c.jet_descend) 1 else 0);
+
+    if (!a.grounded or a.speed > s.stall) g.yaw -= std.math.clamp(c.right, -1, 1) * 0.86 * rate * dt;
+
+    if (climb != 0) {
+        g.pitch = math.approach(g.pitch, climb * 1.05, 0.9 * rate * dt);
+        keyed = g.pitch;
+    } else if (keyed) |p| {
+        if (@abs(g.pitch - p) > 0.0005 or @abs(p - level_nose) < 0.002) {
+            keyed = null;
+        } else {
+            g.pitch = math.approach(p, level_nose, 0.8 * rate * dt);
+            keyed = g.pitch;
+        }
+    }
+}
+
 fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) void {
     const s = a.spec();
     const auto: f32 = if (mine and autofly) 1 else 0;
     const push = if (led) |l| std.math.clamp((l.throttle - a.throttle) * 8, -1, 1) else std.math.clamp(c.forward + c.gas - c.brake_pedal + auto * 0.6, -1, 1);
 
-    a.throttle = std.math.clamp(a.throttle + push * dt * 0.6, 0, 1);
+    a.throttle = std.math.clamp(a.throttle + push * dt * (if (mine) @as(f32, 1.8) else 0.6), 0, 1);
 
     const boost: f32 = if (mine and c.boost) 1.25 else 1;
     const pace = if (led) |l| (if (a.grounded) l.pace else null) else null;
@@ -920,9 +944,11 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) vo
     if (a.grounded) {
         a.speed = math.approach(a.speed, if (a.throttle > 0.05) target else 0, dt * (if (a.throttle > 0.05) @as(f32, 14) else 10));
     } else {
-        a.speed = math.approach(a.speed, target, dt * 16);
+        a.speed = math.approach(a.speed, target, dt * (if (mine) @as(f32, 42) else 16));
         a.speed -= @sin(a.pitch) * 12 * dt;
     }
+
+    if (mine) steer(g, a.*, c, dt);
 
     if (mine or led != null) {
         const nose = if (led) |l| l.pitch else g.pitch;
@@ -954,12 +980,12 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) vo
 
         if (!a.grounded or a.speed > s.stall) {
             a.pitch += std.math.clamp(want_pitch - a.pitch, -1.2 * rate * dt, 1.2 * rate * dt);
-            a.yaw += std.math.clamp(dyaw, -0.9 * rate * dt, 0.9 * rate * dt) - roll_in * 0.35 * rate * dt;
+            a.yaw += std.math.clamp(dyaw, -0.9 * rate * dt, 0.9 * rate * dt);
         } else {
             a.yaw += std.math.clamp(dyaw, -0.5 * dt, 0.5 * dt);
         }
 
-        const want_roll = std.math.clamp(-dyaw * 1.6, -0.85, 0.85) + roll_in * 0.6;
+        const want_roll = std.math.clamp(-dyaw * 1.6, -0.85, 0.85) + roll_in * 0.75;
 
         a.roll += (want_roll - a.roll) * @min(1, dt * 4);
     } else if (!a.grounded) {
