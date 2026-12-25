@@ -144,7 +144,7 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
             .overcast => 1.15,
             .rainy => 1.2,
             .moonlight => 1.0,
-            .aurora => 1.15,
+            .aurora => 0.7,
             .galaxy => 1.3,
         },
         .desert, .desert_race => switch (id) {
@@ -2235,15 +2235,8 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
 ;
 
 const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib.water_slope_slice}) ++
-    \\vec3 borealGlow(vec3 d) {
-    \\    float side = d.z * sunDir.x - d.x * sunDir.z;
-    \\    float along = dot(d.xz, sunDir.xz);
-    \\    float wave = 0.12 + side * side * (0.8 + 0.25 * sin(9.0 * along + 1.3));
-    \\    float high = 3.0 * (d.y - 0.34 - 0.15 * along);
-    \\    return mix(vec3(0.02, 0.44, 0.24), vec3(0.18, 0.24, 0.42), smoothstep(0.25, 0.7, d.y)) * (exp2(-high * high) * smoothstep(0.0, 0.22, d.y) * wave);
-    \\}
     \\vec3 skyEnv(vec3 d, float lod) {
-    \\    if (reflectedAir.w > 0.5) return skyTint(d) + borealGlow(d) * (reflectedAir.w - 1.0);
+    \\    if (reflectedAir.w > 0.5) return skyTint(d);
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
     \\    return textureLod(envMap, euv, lod).rgb * skyResponse.rgb;
     \\}
@@ -8461,7 +8454,7 @@ pub const Renderer = struct {
         const response = [4]f32{ p.fill[0], p.fill[1], p.fill[2], p.rain };
         litUniform(l.sky_response, &response, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.lamp_grid, &r.lamps.params, rl.SHADER_UNIFORM_VEC4);
-        const air = [4]f32{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 + p.curtain };
+        const air = [4]f32{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 };
         litUniform(l.reflected_air, &air, rl.SHADER_UNIFORM_VEC4);
         if (p.rain > 0 and l.rain_time >= 0) {
             const t: f32 = clock orelse @floatCast(rl.GetTime());

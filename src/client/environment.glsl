@@ -119,22 +119,7 @@ float grain() {
 }
 
 vec3 borealAir(vec3 d, float h, vec2 axis) {
-    vec3 p = vec3(dot(d.xz,axis), d.y, dot(d.xz,vec2(-axis.y,axis.x)));
-    vec3 sky = mix(vec3(0.024,0.075,0.105), vec3(0.016,0.046,0.108), smoothstep(0.0,0.42,h));
-    sky = mix(sky, vec3(0.018,0.032,0.088), smoothstep(0.35,1.0,h));
-    sky += vec3(0.020,0.085,0.062)*exp2(-h*9.0);
-    float low = (h-0.30)*4.2, high = (h-0.62)*3.6;
-    vec2 q = p.xz/(1.0+h);
-    float veil = fbm(q*2.6 + vec2(0.7,3.1));
-    sky += vec3(0.006,0.100,0.096)*exp2(-low*low)*smoothstep(0.25,0.8,veil)*(0.8+0.2*p.x);
-    sky += vec3(0.046,0.012,0.062)*exp2(-high*high)*smoothstep(0.75,0.25,veil);
-    float band = dot(p, vec3(0.5214,0.4212,0.7421));
-    float cloud = fbm(q*7.0 + 2.3);
-    float dust = fbm(q.yx*21.0);
-    float lane = (band+0.2*(cloud-0.5))*13.0;
-    float way = exp2(-26.0*band*band)*(0.35+0.9*cloud)*(0.6+0.8*dust)*(1.0-0.62*exp2(-lane*lane));
-    sky += way*vec3(0.075,0.085,0.140)*smoothstep(0.03,0.4,h);
-    return sky + grain()/255.0;
+    return mix(vec3(0.001,0.066,0.180),vec3(0.0,0.024,0.128),smoothstep(0.0,0.46,h)) + grain()/255.0;
 }
 
 vec3 dayField(vec2 p, float h, float rise) {

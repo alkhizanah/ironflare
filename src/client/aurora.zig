@@ -5,7 +5,6 @@ const rm = @import("raymath");
 const assets = @import("assets.zig");
 const boreal = @import("boreal.zig");
 const gfx = @import("gfx.zig");
-const look = @import("look.zig");
 
 const head = "#version 330\n";
 const one = 1;
@@ -18,32 +17,15 @@ extern fn glDrawArrays(mode: c_uint, first: c_int, count: c_int) callconv(.c) vo
 extern fn glEnable(cap: c_uint) callconv(.c) void;
 extern fn glDisable(cap: c_uint) callconv(.c) void;
 
-const tones = [5][3]f32{
-    .{ 0.25, 1, 0.33 },
-    .{ 0.04, 0.92, 0.7 },
-    .{ 0.48, 0.28, 0.88 },
-    .{ 0.72, 0.16, 0.66 },
-    .{ 1, 0.1, 0.5 },
-};
-
-fn palette(rich: f32) [5][3]f32 {
-    var out = tones;
-
-    for (&out) |*tone| {
-        const grey = 0.2126 * tone[0] + 0.7152 * tone[1] + 0.0722 * tone[2];
-
-        for (tone) |*channel| channel.* = grey + (channel.* - grey) * rich;
-    }
-
-    return out;
-}
+const sides = 96;
+const rings = 10;
+const wall_height = 1.36;
 
 const Layer = struct {
     mesh: rl.Mesh,
     material: rl.Material,
     time: c_int,
     heading: c_int,
-    tint: c_int,
 
     fn init(mesh: rl.Mesh, shader: rl.Shader) Layer {
         var material = rl.LoadMaterialDefault();
@@ -55,7 +37,6 @@ const Layer = struct {
             .material = material,
             .time = rl.GetShaderLocation(shader, "time"),
             .heading = rl.GetShaderLocation(shader, "heading"),
-            .tint = rl.GetShaderLocation(shader, "tint"),
         };
     }
 
@@ -64,12 +45,6 @@ const Layer = struct {
 
         rl.SetShaderValue(sh, l.time, &time, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.heading, &heading, rl.SHADER_UNIFORM_VEC2);
-
-        if (l.tint >= 0) {
-            const tint = palette(if (look.current().on) 1.5 else 1);
-
-            rl.SetShaderValueV(sh, l.tint, &tint, rl.SHADER_UNIFORM_VEC3, tint.len);
-        }
 
         if (l.mesh.indices != null) return rl.DrawMesh(l.mesh, l.material, at);
 
@@ -105,8 +80,8 @@ pub fn load() void {
     if (show != null) return;
 
     const curtain_shader = gfx.mediumShader(
-        head ++ @embedFile("aurora/ribbon_vertex.glsl"),
-        head ++ @embedFile("aurora/ribbon_fragment.glsl"),
+        head ++ @embedFile("aurora/veil_vertex.glsl"),
+        head ++ @embedFile("aurora/veil_fragment.glsl"),
     );
     const star_shader = gfx.mediumShader(
         head ++ @embedFile("aurora/star_vertex.glsl"),
@@ -124,7 +99,7 @@ pub fn load() void {
         .stars = .init(sky.starMesh(), star_shader),
         .curtains = .init(sky.curtainMesh(), curtain_shader),
     };
-    show.?.curtains.material.maps[rl.MATERIAL_MAP_ALBEDO].texture = sky.rayTexture();
+    show.?.curtains.material.maps[rl.MATERIAL_MAP_ALBEDO].texture = veilTexture();
 }
 
 pub fn release() void {
@@ -152,46 +127,64 @@ pub fn draw(at: rl.Matrix, sun: [3]f32, time: f32) void {
     rlgl.rlDisableColorBlend();
 }
 
+fn veilTexture() rl.Texture2D {
+    const bytes = @embedFile("baked/aurora.jpg");
+    var image = rl.LoadImageFromMemory(".jpg", bytes, bytes.len);
+
+    if (image.data == null) return .{};
+
+    defer rl.UnloadImage(image);
+
+    if (assets.mobile) rl.ImageResize(&image, 4096, 1024);
+
+    var texture = rl.LoadTextureFromImage(image);
+
+    if (texture.id == 0) return .{};
+
+    rl.GenTextureMipmaps(&texture);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+
+    rlgl.rlTextureParameters(texture.id, rlgl.RL_TEXTURE_WRAP_S, rlgl.RL_TEXTURE_WRAP_REPEAT);
+    rlgl.rlTextureParameters(texture.id, rlgl.RL_TEXTURE_WRAP_T, rlgl.RL_TEXTURE_WRAP_CLAMP);
+
+    return texture;
+}
+
 const Build = struct {
-    pixels: [boreal.ray_width * boreal.ray_height][4]u8,
-    ribbon: [boreal.ribbon_vertices][3]f32,
+    wall: [(sides + 1) * (rings + 1)][3]f32,
     stars: [boreal.star_count]boreal.Star,
     positions: [boreal.star_count][3]f32,
     traits: [boreal.star_count][2]f32,
     colors: [boreal.star_count][4]u8,
 
-    fn rayTexture(b: *Build) rl.Texture2D {
-        boreal.rays(&b.pixels);
-
-        var texture = rl.LoadTextureFromImage(.{
-            .data = &b.pixels,
-            .width = boreal.ray_width,
-            .height = boreal.ray_height,
-            .mipmaps = 1,
-            .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8,
-        });
-
-        rl.GenTextureMipmaps(&texture);
-        rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
-
-        if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
-
-        rlgl.rlTextureParameters(texture.id, rlgl.RL_TEXTURE_WRAP_S, rlgl.RL_TEXTURE_WRAP_REPEAT);
-        rlgl.rlTextureParameters(texture.id, rlgl.RL_TEXTURE_WRAP_T, rlgl.RL_TEXTURE_WRAP_CLAMP);
-
-        return texture;
-    }
-
     fn curtainMesh(b: *Build) rl.Mesh {
-        const indices: *[boreal.ribbon_indices]u16 = @ptrCast(@alignCast(rl.MemAlloc(@sizeOf([boreal.ribbon_indices]u16)) orelse return std.mem.zeroes(rl.Mesh)));
+        const count = sides * rings * 6;
+        const indices: *[count]u16 = @ptrCast(@alignCast(rl.MemAlloc(@sizeOf([count]u16)) orelse return std.mem.zeroes(rl.Mesh)));
 
-        boreal.ribbon(&b.ribbon, indices);
+        for (0..rings + 1) |r| {
+            for (0..sides + 1) |s| {
+                const turn = @as(f32, @floatFromInt(s)) / sides;
+
+                b.wall[r * (sides + 1) + s] = .{ turn, wall_height * @as(f32, @floatFromInt(r)) / rings, 0 };
+            }
+        }
+
+        for (0..rings) |r| {
+            for (0..sides) |s| {
+                const at: u16 = @intCast(r * (sides + 1) + s);
+                const over = at + sides + 1;
+
+                indices[(r * sides + s) * 6 ..][0..6].* = .{ at, over, at + 1, at + 1, over, over + 1 };
+            }
+        }
 
         var mesh = std.mem.zeroes(rl.Mesh);
 
-        mesh.vertexCount = boreal.ribbon_vertices;
-        mesh.triangleCount = boreal.ribbon_indices / 3;
-        mesh.vertices = @ptrCast(&b.ribbon);
+        mesh.vertexCount = b.wall.len;
+        mesh.triangleCount = count / 3;
+        mesh.vertices = @ptrCast(&b.wall);
         mesh.indices = indices;
         rl.UploadMesh(&mesh, false);
         mesh.vertices = null;
