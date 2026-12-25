@@ -364,6 +364,8 @@ pub const Flight = struct {
             f.shut = t;
         }
 
+        f.time = @max(0, f.open - 2);
+
         return f;
     }
 
@@ -403,13 +405,13 @@ pub const Flight = struct {
     }
 };
 
-pub const dive_fall: f32 = 60;
-pub const flat_fall: f32 = 41;
+pub const dive_fall: f32 = 78;
+pub const flat_fall: f32 = 52;
 pub const dive_drift: f32 = 22;
-pub const canopy_fall: f32 = 6.2;
-pub const canopy_drift: f32 = 13;
+pub const canopy_fall: f32 = 11;
+pub const canopy_drift: f32 = 19;
 pub const canopy_flare: f32 = 3;
-pub const open_height: f32 = 120;
+pub const open_height: f32 = 80;
 const snatch: f32 = 30;
 pub const settle_height: f32 = 3;
 
@@ -441,16 +443,16 @@ pub const Steer = struct {
 };
 
 const gravity: f32 = 9.81;
-const trim_drag: f32 = 0.0204;
-const trim_lift: f32 = 0.0427;
+const trim_drag: f32 = 0.0076;
+const trim_lift: f32 = 0.0145;
 const brake_drag: f32 = 0.04;
 const brake_lift: f32 = 0.04;
-const track: f32 = 5.6;
+const track: f32 = 6.6;
 const most_pull: f32 = 46;
 const swing_rate: f32 = 2.3;
 const swing_calm: f32 = 0.2;
 const steepest: f32 = 0.9;
-pub const inflate: f32 = 1.45;
+pub const inflate: f32 = 1.1;
 
 fn turnBy(a: f32) f32 {
     return a - std.math.tau * @round(a / std.math.tau);
@@ -533,10 +535,10 @@ pub const Fall = struct {
         const course = std.math.atan2(f.air.x, f.air.z);
         const turn = if (asked < 0.1 or back) 0 else turnBy(std.math.atan2(wish.x, wish.z) - course);
         const lean = std.math.clamp(turn * 1.25, -steepest, steepest) * (0.25 + 0.75 * low) * s;
-        const brake: f32 = if (height < 8) 1 else if (back) 0.9 else if (asked < 0.1) 0.35 else 0.35 * (1 - asked) + @min(0.3, @abs(turn) * 0.12);
+        const brake: f32 = if (height < 14) 1 else if (back) 0.9 else if (asked < 0.1) 0.35 else 0.35 * (1 - asked) + @min(0.3, @abs(turn) * 0.12);
 
         f.bank = toward(f.bank, lean, 2.6, dt);
-        f.brake = toward(f.brake, brake, if (height < 8) 5 else 2.5, dt);
+        f.brake = toward(f.brake, brake, if (height < 14) 5 else 2.5, dt);
 
         const flat = Vec3{ .x = along.z, .z = -along.x };
         const side = flat.scale(1 / @max(flat.flatLength(), 0.05));
@@ -573,7 +575,7 @@ pub const Fall = struct {
         f.pull = force;
         f.vel = f.vel.add(force.add(rescue).add(.{ .y = -gravity }).scale(dt));
 
-        if (height < 12 and f.bloom > 0.6) f.vel.y = @max(f.vel.y, -5.6 - height * 0.35);
+        if (height < 16 and f.bloom > 0.6) f.vel.y = @max(f.vel.y, -5.4 - height * 0.45);
 
         f.pos = f.pos.add(f.vel.scale(dt));
 
@@ -1013,4 +1015,25 @@ test "teams of three share a place and win together" {
     try std.testing.expectEqual(@as(u8, 1), r.place[15]);
     try std.testing.expectEqual(@as(u8, 1), r.place[13]);
     try std.testing.expectEqual(@as(usize, 2), r.left());
+}
+
+test "a jump takes under twenty seconds and lands softly" {
+    var coast: Coast = .{};
+
+    coast.survey(1000, island);
+
+    for ([_]f32{ 0, 1 }) |push| {
+        var f = Fall.leave(.{ .y = 500 }, .{ .x = 60 });
+        var chute: f32 = 0;
+
+        while (f.pos.y > 0 and f.time < 60) {
+            if (f.canopy) chute += 1.0 / 60.0;
+
+            f.step(&coast, 0, .{ .forward = push }, 1.0 / 60.0);
+        }
+
+        try std.testing.expect(f.time < 20);
+        try std.testing.expect(chute < 8);
+        try std.testing.expect(f.vel.y > -7);
+    }
 }
