@@ -1,4 +1,5 @@
 const std = @import("std");
+const aimcam = @import("aimcam.zig");
 const shared = @import("shared");
 const rl = @import("raylib");
 const game_mod = @import("game.zig");
@@ -1055,11 +1056,14 @@ pub fn view(g: *const Game) ?View {
     const aim_limit = shared.brawl.aim_pitch_limit;
     const above = if (camera == .chase and place == 0) whirl_view * (1 - out) else 0;
     const dive: f32 = if (g.racing and camera == .chase and place == 0) nitro.dive() * (1 - out) else 0;
-    const pitch = std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
-    const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
+    const gunner = place == 0 and !g.racing and arms.live();
+    const aim = if (gunner) aimcam.aimed(g.pitch) else std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
+    const high = gunner and camera == .chase;
+    const pitch = if (high) aimcam.orbit(aim - 0.08) + 0.08 else aim;
+    const dir = if (gunner) math.lookDir(g.yaw, if (high) aimcam.tilt(aim) else aim) else math.lookDir(g.yaw + g.recoil_yaw, aim);
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3)).sub(.{ .y = landfx.dip(alpha) });
 
-    if (place == 0 and !g.racing and arms.live()) target.y += if (v.twoWheeled()) 0.6 else 0.62;
+    if (gunner) target.y += if (v.twoWheeled()) 0.6 else 0.62;
 
     if (g.racing and i < brawl.tumbles.len and brawl.tumbles[i].active) {
         const thrown = brawl.tumbles[i];
@@ -1084,7 +1088,7 @@ pub fn view(g: *const Game) ?View {
 
     const seen = @max(0, fov_widen + fov_extra + render.base_fov * speedfx.chase_narrow);
     const follow = chaseDistance(s, if (sized) rest_fov + speedfx.chase_hold * seen else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
-    const surge: f32 = if (chase) speedfeel.pullback() else 0;
+    const surge: f32 = if (chase) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
     const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
@@ -1126,6 +1130,7 @@ pub fn view(g: *const Game) ?View {
         .right = right,
         .up = up,
         .muzzle = seatPoint(v, 1, place).add(.{ .y = 0.55 }).add(dir.scale(0.6)),
+        .shoulder_fov = if (high) aimcam.widen(aim) else 0,
     };
 }
 

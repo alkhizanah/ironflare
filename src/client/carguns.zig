@@ -9,6 +9,7 @@ const etc = @import("etc.zig");
 const assets = @import("assets.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const aimcam = @import("aimcam.zig");
 const battle = @import("battle.zig");
 const captains = @import("captains.zig");
 const driving = @import("driving.zig");
@@ -396,6 +397,8 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 }
 
 fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
+    g.pitch = aimcam.aimed(g.pitch);
+
     const r = &racks[i];
     const eye = driving.eyeNow();
     const look = math.lookDir(g.yaw, g.pitch);
@@ -546,7 +549,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
-    const mid = ui.v2(w / 2, h / 2);
+    const mid = aimcam.place(cam, g.yaw, aimcam.aimed(g.pitch));
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const look = Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z };
 

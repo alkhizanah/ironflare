@@ -10,6 +10,7 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const aimcam = @import("aimcam.zig");
 const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const haptics = @import("haptics.zig");
@@ -521,7 +522,7 @@ pub fn view(g: *const Game) ?View {
     const alpha = g.accumulator / movement.dt;
     const pos = t.prev.lerp(t.pos, alpha);
     const pitch = std.math.clamp(g.pitch, -0.55, 1.25);
-    const dir = math.lookDir(g.yaw, pitch);
+    const dir = math.lookDir(g.yaw, aimcam.tilt(pitch));
     const target = pos.add(.{ .y = 4.3 + 1.1 * math.clamp01(pitch) });
     const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.45 - 0.14, -0.6, 0.06)).neg();
     var reach = boom;
@@ -545,7 +546,7 @@ pub fn view(g: *const Game) ?View {
 
     const right = dir.cross(math.up).normalize();
 
-    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzleOf(t, 0, tube_front).at };
+    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzleOf(t, 0, tube_front).at, .shoulder_fov = aimcam.widen(pitch) };
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -667,7 +668,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, rules.name, x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(t.hp / rules.max_hp), if (t.hp < rules.max_hp * 0.3) ui.red else amber);
 
-    const mid = ui.v2(w / 2, h / 2);
+    const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, -0.55, 1.25));
     const line = ui.fade(ui.white, 0.85);
 
     rl.DrawCircleLinesV(mid, 30 * u, line);
