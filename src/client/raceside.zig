@@ -1,0 +1,890 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const shared = @import("shared");
+const mesh = @import("mesh.zig");
+const gfx = @import("gfx.zig");
+const pvs = @import("pvs.zig");
+const mips = @import("mips.zig");
+const assets = @import("assets.zig");
+const palette = @import("palette.zig");
+const models_mod = @import("models.zig");
+const roadside = @import("forest_roadside.zig");
+
+const Vec3 = shared.math.Vec3;
+const Builder = mesh.Builder;
+const Route = shared.maps.api.Route;
+const terrain = shared.terrain;
+
+const levels = 3;
+const bay_samples = 8;
+const max_drawn = 60_000;
+const tarmac: f32 = 7;
+const steel_layer: u8 = 15;
+const timber_layer: u8 = 11;
+
+const Kind = enum(u8) {
+    rock_a,
+    rock_b,
+    rock_c,
+    rock_d,
+    stone_a,
+    stone_b,
+    stone_c,
+    stone_d,
+    log,
+    branch,
+    stump,
+    fern_a,
+    fern_b,
+    fern_c,
+    fern_d,
+    lush,
+    olive,
+    straw,
+    beam,
+    post,
+    plank,
+    pile,
+};
+
+const kind_count = @typeInfo(Kind).@"enum".field_names.len;
+const slot_count = kind_count * levels;
+
+const Scan = struct { file: []const u8, first: Kind, count: usize, tint: [3]u8 = @splat(255) };
+
+const scans = [_]Scan{
+    .{ .file = "forest_rocks", .first = .rock_a, .count = 4, .tint = .{ 152, 174, 194 } },
+    .{ .file = "forest_stones", .first = .stone_a, .count = 4, .tint = .{ 152, 174, 194 } },
+    .{ .file = "forest_log", .first = .log, .count = 1 },
+    .{ .file = "forest_branch", .first = .branch, .count = 1 },
+    .{ .file = "forest_stump", .first = .stump, .count = 1 },
+    .{ .file = "forest_fern", .first = .fern_a, .count = 4 },
+};
+
+const Item = struct { axis: [3]Vec3, at: Vec3, far: f32, detail: f32, radius: f32, kind: Kind };
+const Bay = struct { first: u32 = 0, count: u32 = 0, middle: Vec3 = .{}, radius: f32 = 0, far: f32 = 0 };
+const Pick = struct { item: u32, slot: u8, grow: f32 };
+const Span = struct { start: u32 = 0, count: u32 = 0 };
+
+var parts: [slot_count]?rl.Model = @splat(null);
+var owned: [scans.len]?rl.Model = @splat(null);
+var built: [slot_count]?rl.Model = @splat(null);
+var items: []Item = &.{};
+var bays: []Bay = &.{};
+var picks: []Pick = &.{};
+var flat: [][16]f32 = &.{};
+var vbos: [3]c_uint = @splat(0);
+var vbo_now: usize = 0;
+var spans: [slot_count]Span = @splat(.{});
+var ready = false;
+
+pub fn rich() bool {
+    if (assets.mobile or shared.terrain.current != .forest_race) return false;
+
+    for ([_][*:0]const u8{ "DF_GROUNDGEN", "DF_LITFILE", "DF_LIGHTBAKE", "DF_PROBEBAKE", "DF_PLAINROAD", "DF_PHONEMODELS" }) |name| {
+        if (std.c.getenv(name) != null) return false;
+    }
+
+    return true;
+}
+
+fn slotOf(kind: Kind, level: usize) usize {
+    return @as(usize, @backingInt(kind)) * levels + level;
+}
+
+fn vec(x: f32, y: f32, z: f32) Vec3 {
+    return .{ .x = x, .y = y, .z = z };
+}
+
+fn hash(x: usize, salt: u32) f32 {
+    var h: u32 = @as(u32, @truncate(x)) *% 0x9e3779b1 ^ salt *% 0xc2b2ae3d;
+
+    h = (h ^ (h >> 15)) *% 0x2c1b3c6d;
+    h = (h ^ (h >> 12)) *% 0x297a2d39;
+    h ^= h >> 15;
+
+    return @as(f32, @floatFromInt(h >> 8)) / 16777216.0;
+}
+
+fn tone(c: [3]f32, k: f32) palette.Rgb {
+    var out: palette.Rgb = undefined;
+
+    for (&out, c) |*channel, v| channel.* = @intFromFloat(std.math.clamp(v * k, 0, 255));
+
+    return out;
+}
+
+fn mixed(a: [3]f32, b: [3]f32, k: f32) [3]f32 {
+    var out: [3]f32 = undefined;
+
+    for (&out, a, b) |*channel, x, y| channel.* = std.math.lerp(x, y, k);
+
+    return out;
+}
+
+const Hue = struct { root: [3]f32, tip: [3]f32 };
+
+fn clump(hue: Hue, blades: usize, segments: usize, wide: f32, seed: u32) rl.Model {
+    var b: Builder = .{};
+
+    for (0..blades) |i| {
+        const turn = 2.39996 * @as(f32, @floatFromInt(i)) + hash(i, seed);
+        const away: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
+        const spread = @sqrt(@mod(@as(f32, @floatFromInt(i)) * 0.7548777 + 0.13, 1));
+        const facing = turn + 1.9 * hash(i, seed + 1);
+        const across = vec(@cos(facing), 0, @sin(facing));
+        const tall = (0.62 + 0.38 * hash(i, seed + 2)) * (1.12 - 0.42 * spread);
+        const lean = (0.10 + 0.52 * spread) * (0.6 + 0.8 * hash(i, seed + 3));
+        const droop = 0.10 + 0.34 * hash(i, seed + 4) * spread;
+        const foot = away.scale(0.33 * spread).sub(.{ .y = 0.06 });
+        const half = wide * (0.7 + 0.6 * hash(i, seed + 5));
+        const dry = hash(i, seed + 6);
+        const low = tone(hue.root, 0.75 + 0.35 * dry);
+        const tip = mixed(hue.tip, .{ 116, 100, 62 }, if (dry > 0.78) 0.7 else 0.1);
+        var before = [2]Vec3{ foot.sub(across.scale(half)), foot.add(across.scale(half)) };
+        var shade_before = low;
+        var normal_before = away.scale(0.35).add(.{ .y = 0.94 }).normalize();
+
+        for (1..segments + 1) |s| {
+            const k = @as(f32, @floatFromInt(s)) / @as(f32, @floatFromInt(segments));
+            const at = foot.add(away.scale(tall * (lean * k + droop * k * k))).add(.{ .y = tall * (k - 0.42 * droop * k * k) });
+            const shade = tone(mixed(hue.root, tip, k), 0.8 + 0.3 * dry);
+            const normal = away.scale(0.35 + 0.3 * k).add(.{ .y = 0.85 }).normalize();
+
+            if (s == segments) {
+                b.smoothTri(.{ before[0], before[1], at }, .{ normal_before, normal_before, normal }, .{ shade_before, shade_before, shade });
+                break;
+            }
+
+            const reach = half * (1 - 0.55 * k);
+            const now = [2]Vec3{ at.sub(across.scale(reach)), at.add(across.scale(reach)) };
+
+            b.smoothTri(.{ before[0], before[1], now[1] }, .{ normal_before, normal_before, normal }, .{ shade_before, shade_before, shade });
+            b.smoothTri(.{ before[0], now[1], now[0] }, .{ normal_before, normal, normal }, .{ shade_before, shade, shade });
+            before = now;
+            shade_before = shade;
+            normal_before = normal;
+        }
+    }
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+const Rail = struct { y: f32, out: f32 };
+
+const wave = [_]Rail{
+    .{ .y = 0.462, .out = -0.006 }, .{ .y = 0.462, .out = 0.012 }, .{ .y = 0.474, .out = 0.030 },  .{ .y = 0.496, .out = 0.058 },
+    .{ .y = 0.516, .out = 0.083 },  .{ .y = 0.540, .out = 0.092 }, .{ .y = 0.564, .out = 0.083 },  .{ .y = 0.588, .out = 0.052 },
+    .{ .y = 0.608, .out = 0.018 },  .{ .y = 0.626, .out = 0.008 }, .{ .y = 0.644, .out = 0.018 },  .{ .y = 0.664, .out = 0.052 },
+    .{ .y = 0.688, .out = 0.083 },  .{ .y = 0.712, .out = 0.092 }, .{ .y = 0.736, .out = 0.083 },  .{ .y = 0.756, .out = 0.058 },
+    .{ .y = 0.778, .out = 0.030 },  .{ .y = 0.790, .out = 0.012 }, .{ .y = 0.790, .out = -0.006 },
+};
+
+const wave_far = [_]Rail{ .{ .y = 0.462, .out = 0.012 }, .{ .y = 0.540, .out = 0.092 }, .{ .y = 0.626, .out = 0.008 }, .{ .y = 0.712, .out = 0.092 }, .{ .y = 0.790, .out = 0.012 } };
+
+fn swept(b: *Builder, profile: []const Rail, x0: f32, x1: f32, lift: f32, light: f32, back: bool) void {
+    for (profile[0 .. profile.len - 1], profile[1..], 0..) |low, high, i| {
+        const before = if (i == 0) low else profile[i - 1];
+        const after = if (i + 2 < profile.len) profile[i + 2] else high;
+        const flip: f32 = if (back) -1 else 1;
+        const n = vec(0, before.out - high.out, high.y - before.y).normalize().scale(flip);
+        const m = vec(0, low.out - after.out, after.y - low.y).normalize().scale(flip);
+        const sheen = [2]f32{ low.out, high.out };
+        var c: [2]palette.Rgb = undefined;
+
+        for (&c, sheen, [2]f32{ low.y, high.y }) |*rgb, out, y| {
+            const valley = 0.66 + 0.34 * std.math.clamp(out / 0.07, 0, 1);
+            const grime = 0.80 + 0.20 * std.math.clamp((y - 0.46) / 0.16, 0, 1);
+
+            rgb.* = tone(.{ 104, 108, 110 }, light * valley * grime * @as(f32, if (back) 0.62 else 1));
+        }
+
+        const p = [4]Vec3{ vec(x0, low.y, low.out + lift), vec(x1, low.y, low.out + lift), vec(x1, high.y, high.out + lift), vec(x0, high.y, high.out + lift) };
+
+        b.shadedQuad(p, .{ n, n, m, m }, .{ c[0], c[0], c[1], c[1] }, n.add(m));
+    }
+}
+
+fn bolt(b: *Builder, at: Vec3, radius: f32, c: [3]f32) void {
+    const sides = 6;
+    const crown = at.add(.{ .z = radius * 0.62 });
+
+    for (0..sides) |i| {
+        const a = std.math.tau * @as(f32, @floatFromInt(i)) / sides;
+        const e = a + std.math.tau / @as(f32, sides);
+        const p = at.add(vec(@cos(a) * radius, @sin(a) * radius, 0));
+        const q = at.add(vec(@cos(e) * radius, @sin(e) * radius, 0));
+        const n = vec(@cos(a), @sin(a), 0.5).normalize();
+        const m = vec(@cos(e), @sin(e), 0.5).normalize();
+        const lip = crown.add(vec(@cos(a), @sin(a), 0).scale(radius * 0.72));
+        const top = crown.add(vec(@cos(e), @sin(e), 0).scale(radius * 0.72));
+
+        b.shadedQuad(.{ p, q, top, lip }, .{ n, m, m, n }, .{ tone(c, 0.7), tone(c, 0.7), tone(c, 1), tone(c, 1) }, n.add(m));
+        b.shadedQuad(.{ lip, top, crown, crown }, @splat(.{ .z = 1 }), @splat(tone(c, 1.12)), .{ .z = 1 });
+    }
+}
+
+fn beamModel(level: usize) rl.Model {
+    var b: Builder = .{ .style = .{ .layer = steel_layer } };
+
+    if (level == 2) {
+        swept(&b, &wave_far, 0, 1, 0, 1, false);
+
+        return rl.LoadModelFromMesh(b.finishIndexed());
+    }
+
+    const steps: usize = if (level == 0) 4 else 1;
+
+    for (0..steps) |i| {
+        const from = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
+        const to = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(steps));
+
+        swept(&b, &wave, from, to, 0, if (i % 2 == 0) 1 else 0.97, false);
+        swept(&b, &wave, from, to, -0.006, 0.8, true);
+    }
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+fn postModel(level: usize) rl.Model {
+    var b: Builder = .{ .style = .{ .layer = steel_layer } };
+    const steel = [3]f32{ 104, 108, 109 };
+    const world = mesh.Basis.world;
+
+    for ([_][6]f32{
+        .{ 0, 0.30, -0.115, 0.055, 0.46, 0.006 },
+        .{ 0, 0.30, -0.235, 0.055, 0.46, 0.006 },
+        .{ 0, 0.30, -0.175, 0.005, 0.46, 0.060 },
+    }) |c| {
+        b.style.color = tone(steel, 0.72);
+        b.box(vec(c[0], c[1], c[2]), world, vec(c[3], c[4], c[5]));
+    }
+
+    b.style.color = tone(.{ 86, 70, 52 }, 1);
+    b.style.layer = timber_layer;
+    b.bevelBox(vec(-0.075, 0.455, -0.108), vec(0.075, 0.795, -0.004), if (level == 0) 0.012 else 0);
+    b.style.layer = steel_layer;
+
+    if (level == 2) return rl.LoadModelFromMesh(b.finishIndexed());
+
+    swept(&b, &wave, -0.16, 0.16, 0.007, 0.9, false);
+
+    if (level == 0) {
+        for ([_]f32{ -0.115, 0.115 }) |x| {
+            for ([_]f32{ 0.497, 0.583, 0.669, 0.755 }) |y| bolt(&b, vec(x, y, 0.064), 0.017, .{ 120, 98, 78 });
+        }
+
+        bolt(&b, vec(0, 0.626, 0.016), 0.024, .{ 134, 104, 78 });
+        b.style.color = tone(.{ 70, 72, 72 }, 1);
+        b.box(vec(0, 0.626, 0.016), world, vec(0.05, 0.022, 0.003));
+    }
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+const Grain = struct { y: f32, out: f32, tone: f32 };
+
+const log_full = [_]Grain{
+    .{ .y = 0.474, .out = -0.080, .tone = 0.40 }, .{ .y = 0.468, .out = 0.030, .tone = 0.46 },  .{ .y = 0.480, .out = 0.057, .tone = 0.58 },
+    .{ .y = 0.504, .out = 0.070, .tone = 0.74 },  .{ .y = 0.529, .out = 0.077, .tone = 0.66 },  .{ .y = 0.535, .out = 0.056, .tone = 0.20 },
+    .{ .y = 0.542, .out = 0.079, .tone = 0.92 },  .{ .y = 0.574, .out = 0.083, .tone = 0.76 },  .{ .y = 0.601, .out = 0.084, .tone = 0.94 },
+    .{ .y = 0.622, .out = 0.083, .tone = 0.70 },  .{ .y = 0.627, .out = 0.058, .tone = 0.18 },  .{ .y = 0.635, .out = 0.083, .tone = 0.98 },
+    .{ .y = 0.666, .out = 0.079, .tone = 0.80 },  .{ .y = 0.694, .out = 0.072, .tone = 1.00 },  .{ .y = 0.718, .out = 0.060, .tone = 0.78 },
+    .{ .y = 0.724, .out = 0.036, .tone = 0.24 },  .{ .y = 0.737, .out = 0.047, .tone = 1.04 },  .{ .y = 0.757, .out = 0.018, .tone = 0.92 },
+    .{ .y = 0.766, .out = -0.024, .tone = 1.08 }, .{ .y = 0.757, .out = -0.068, .tone = 0.86 },
+};
+
+const log_far = [_]Grain{
+    .{ .y = 0.468, .out = 0.030, .tone = 0.44 }, .{ .y = 0.529, .out = 0.077, .tone = 0.68 },  .{ .y = 0.627, .out = 0.083, .tone = 0.76 },
+    .{ .y = 0.718, .out = 0.060, .tone = 0.80 }, .{ .y = 0.766, .out = -0.024, .tone = 0.95 }, .{ .y = 0.757, .out = -0.068, .tone = 0.88 },
+};
+
+fn plankModel(level: usize) rl.Model {
+    var b: Builder = .{ .style = .{ .layer = timber_layer } };
+    const steps: usize = if (level == 0) 12 else if (level == 1) 4 else 1;
+    const ring: []const Grain = if (level == 2) &log_far else &log_full;
+
+    for (0..steps) |s| {
+        const x = [2]f32{ @as(f32, @floatFromInt(s)) / @as(f32, @floatFromInt(steps)), @as(f32, @floatFromInt(s + 1)) / @as(f32, @floatFromInt(steps)) };
+
+        for (ring[0 .. ring.len - 1], ring[1..], 0..) |low, high, i| {
+            var p: [4]Vec3 = undefined;
+            var c: [4]palette.Rgb = undefined;
+
+            for ([_]f32{ x[0], x[1], x[1], x[0] }, [_]Grain{ low, low, high, high }, [_]usize{ i, i, i + 1, i + 1 }, 0..) |at, r, row, k| {
+                const node: usize = @intFromFloat(at * 12 + 0.5);
+                const ends = at < 0.001 or at > 0.999;
+                const worn: f32 = if (ends or level == 2) 0 else 0.012 * (hash(node * 32 + row, 91) - 0.5);
+                const streak = if (level == 2) 1 else 0.86 + 0.28 * hash(node * 32 + row, 47);
+
+                p[k] = vec(at, r.y + worn * 0.6, r.out + worn);
+                c[k] = tone(.{ 80, 67, 53 }, r.tone * streak);
+            }
+
+            const n = vec(0, low.out - high.out, high.y - low.y).normalize();
+
+            b.shadedQuad(p, @splat(n), c, n);
+        }
+    }
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+fn pileModel(level: usize) rl.Model {
+    var b: Builder = .{ .style = .{ .layer = timber_layer } };
+    const sides: usize = if (level == 0) 14 else if (level == 1) 8 else 5;
+    const rings = [_][3]f32{ .{ -0.25, 0.102, 0.42 }, .{ 0.12, 0.100, 0.74 }, .{ 0.48, 0.097, 0.92 }, .{ 0.83, 0.096, 1.02 }, .{ 0.865, 0.082, 1.25 }, .{ 0.872, 0, 1.3 } };
+    const centre = vec(0, 0, -0.175);
+
+    for (rings[0 .. rings.len - 1], rings[1..], 0..) |low, high, row| {
+        for (0..sides) |i| {
+            var p: [4]Vec3 = undefined;
+            var n: [4]Vec3 = undefined;
+            var c: [4]palette.Rgb = undefined;
+
+            for ([_]usize{ i, i + 1, i + 1, i }, [_][3]f32{ low, low, high, high }, [_]usize{ row, row, row + 1, row + 1 }, 0..) |s, r, line, k| {
+                const step = s % sides;
+                const a = std.math.tau * @as(f32, @floatFromInt(step)) / @as(f32, @floatFromInt(sides));
+                const out = vec(@cos(a), 0, @sin(a));
+                const wide = r[1] * (0.96 + 0.08 * hash(step, 63));
+
+                p[k] = centre.add(out.scale(wide)).add(.{ .y = r[0] });
+                n[k] = if (line >= 4) vec(out.x * 0.3, 0.95, out.z * 0.3) else out;
+                c[k] = tone(.{ 78, 65, 51 }, r[2] * (0.78 + 0.42 * hash(step * 8 + line, 29)));
+            }
+
+            b.shadedQuad(p, n, c, n[0].add(n[1]).add(n[2]));
+        }
+    }
+
+    if (level == 0) bolt(&b, vec(0, 0.62, 0.075), 0.026, .{ 92, 84, 76 });
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+fn loadScan(index: usize) void {
+    const scan = scans[index];
+    var buf: [512]u8 = undefined;
+    var name: [128]u8 = undefined;
+    const path = assets.file(&buf, std.fmt.bufPrint(&name, "props/raceside/{s}.pc.glb", .{scan.file}) catch return);
+
+    if (!assets.exists(path)) return;
+
+    const model = rl.LoadModel(path);
+
+    if (model.meshCount < scan.count * levels) return;
+
+    for (model.materials[0..@intCast(model.materialCount)]) |*material| {
+        for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
+            const texture = &material.maps[@intCast(slot)].texture;
+
+            if (!mips.pictured(texture.id)) continue;
+
+            if (slot == rl.MATERIAL_MAP_ALBEDO and texture.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) mips.cutout(texture, 0.45) else rl.GenTextureMipmaps(texture);
+
+            rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+        }
+
+        material.maps[0].color = .{ .r = scan.tint[0], .g = scan.tint[1], .b = scan.tint[2], .a = 255 };
+    }
+
+    mesh.dropCpu(model);
+    owned[index] = model;
+
+    for (0..scan.count * levels) |k| {
+        var one = model;
+
+        one.meshes += k;
+        one.meshMaterial += k;
+        one.meshCount = 1;
+        parts[slotOf(scan.first, 0) + k] = one;
+    }
+}
+
+const hues = [3]Hue{
+    .{ .root = .{ 34, 44, 20 }, .tip = .{ 78, 94, 44 } },
+    .{ .root = .{ 46, 46, 24 }, .tip = .{ 98, 98, 52 } },
+    .{ .root = .{ 66, 56, 34 }, .tip = .{ 104, 92, 60 } },
+};
+
+fn loadModels() void {
+    for (0..scans.len) |i| loadScan(i);
+
+    for (hues, 0..) |hue, i| {
+        const first = slotOf(.lush, 0) + i * levels;
+        const seed: u32 = @intCast(100 + i * 17);
+
+        built[first] = clump(hue, 58, 3, 0.0085, seed);
+        built[first + 1] = clump(hue, 26, 2, 0.017, seed);
+        built[first + 2] = clump(hue, 10, 1, 0.042, seed);
+    }
+
+    for (0..levels) |level| {
+        built[slotOf(.beam, level)] = beamModel(level);
+        built[slotOf(.post, level)] = postModel(level);
+        built[slotOf(.plank, level)] = plankModel(level);
+        built[slotOf(.pile, level)] = pileModel(level);
+    }
+
+    for (built, &parts) |made, *part| {
+        if (made) |model| part.* = model;
+    }
+}
+
+const Planner = struct {
+    gpa: std.mem.Allocator,
+    route: *const Route,
+    list: std.ArrayList(Item) = .empty,
+    dice: usize = 0,
+    sea: f32,
+
+    fn roll(p: *Planner) f32 {
+        p.dice += 1;
+
+        return hash(p.dice, 5);
+    }
+
+    fn range(p: *Planner, lo: f32, hi: f32) f32 {
+        return lo + (hi - lo) * p.roll();
+    }
+
+    fn add(p: *Planner, item: Item) void {
+        if (parts[slotOf(item.kind, 0)] == null) return;
+
+        p.list.append(p.gpa, item) catch {};
+    }
+
+    fn free(p: *const Planner, x: f32, z: f32, room: f32) bool {
+        return terrain.roadDistance(x, z) >= tarmac + room and terrain.height(x, z) > p.sea + 0.35;
+    }
+
+    fn set(p: *Planner, kind: Kind, x: f32, z: f32, size: f32, sink: f32, lean: f32, far: f32, detail: f32) void {
+        const yaw = p.range(0, std.math.tau);
+        const normal = terrain.normal(x, z);
+        const up = vec(normal.x * lean, normal.y * lean + 1 - lean, normal.z * lean).normalize();
+        const ahead = vec(@cos(yaw), 0, @sin(yaw));
+        const side = up.cross(ahead).normalize();
+        const front = side.cross(up);
+        const slope = 1 - normal.y;
+
+        p.add(.{
+            .axis = .{ front.scale(size), up.scale(size), side.neg().scale(size) },
+            .at = vec(x, terrain.height(x, z) - sink * size - slope * size * (0.5 - 0.35 * lean), z),
+            .far = far,
+            .detail = detail,
+            .radius = 2.2 * size,
+            .kind = kind,
+        });
+    }
+
+    fn rock(p: *Planner, first: Kind, x: f32, z: f32, size: f32) void {
+        const kind: Kind = @fromBackingInt(@intCast(@backingInt(first) + @min(3, @as(usize, @intFromFloat(p.roll() * 4)))));
+
+        p.set(kind, x, z, size, 0.16, 0.6, std.math.clamp(size * 330, 46, 460), size);
+    }
+
+    fn laid(p: *Planner, kind: Kind, from: Vec3, to: Vec3, size: f32, sink: f32) void {
+        const middle = from.add(to).scale(0.5);
+        const ahead = to.sub(from).normalize();
+        const side = ahead.cross(.{ .y = 1 }).normalize();
+        const up = side.cross(ahead);
+        const turn = p.range(-0.6, 0.6);
+        const y = up.scale(@cos(turn)).add(side.scale(@sin(turn)));
+        const z = ahead.cross(y);
+
+        p.add(.{ .axis = .{ ahead.scale(size), y.scale(size), z.scale(size) }, .at = middle.sub(.{ .y = sink * size }), .far = 210, .detail = size, .radius = 2.4 * size, .kind = kind });
+    }
+};
+
+fn frameAt(route: *const Route, i: usize) struct { at: Vec3, along: Vec3, right: Vec3 } {
+    const samples = route.samples;
+    const n = samples.len;
+    const prev = samples[(i + n - 1) % n];
+    const next = samples[(i + 1) % n];
+    const right = vec(next.z - prev.z, 0, prev.x - next.x).normalize();
+
+    return .{ .at = vec(samples[i % n].x, 0, samples[i % n].z), .along = vec(-right.z, 0, right.x), .right = right };
+}
+
+fn plant(p: *Planner, i: usize, side: f32) void {
+    const f = frameAt(p.route, i);
+    const sample = p.route.samples[i];
+    const edge = @min(sample.left, sample.right);
+    const out = f.right.scale(side);
+    const spot = struct {
+        fn at(frame: anytype, away: Vec3, along: f32, off: f32) [2]f32 {
+            return .{ frame.at.x + away.x * off + frame.along.x * along, frame.at.z + away.z * off + frame.along.z * along };
+        }
+    }.at;
+    const place = @as(f32, @floatFromInt(i)) * p.route.spacing;
+    const damp = terrain.smooth(0.40, 0.58, terrain.fbm(place * 0.031 + side * 11, 2.7));
+
+    for (0..5) |_| {
+        const near = p.roll() < 0.42;
+        const off = edge + if (near) p.range(0.5, 1.7) else 1.8 + 5.5 * std.math.pow(f32, p.roll(), 1.7);
+        const at = spot(f, out, p.range(-1, 1), off);
+        const luck = p.roll();
+        const size = if (near) 0.022 + 0.045 * luck * luck else 0.04 + 0.17 * luck * luck * luck;
+
+        if (p.free(at[0], at[1], 0.4)) p.rock(.stone_a, at[0], at[1], size);
+    }
+
+    if (p.roll() < 0.10) {
+        const at = spot(f, out, p.range(-1, 1), edge + p.range(3.2, 12));
+
+        if (p.free(at[0], at[1], 2.6)) p.rock(if (p.roll() < 0.5) .rock_a else .stone_a, at[0], at[1], 0.24 + 0.55 * std.math.pow(f32, p.roll(), 2.2));
+    }
+
+    for (0..34) |k| {
+        const back = k >= 22;
+        const off = edge + if (back) p.range(14, 36) else 1.75 + 13.5 * std.math.pow(f32, p.roll(), 1.55);
+        const at = spot(f, out, p.range(-1, 1), off);
+        const thick = terrain.fbm(at[0] * 0.21 + 7, at[1] * 0.21 - 3);
+        const pick = p.roll();
+        const tall = p.roll();
+
+        if (pick > 1.15 * terrain.smooth(0.25, 0.52, thick) + 0.14) continue;
+        if (!p.free(at[0], at[1], 1.7) or terrain.normal(at[0], at[1]).y < 0.62) continue;
+
+        const dry = terrain.fbm(at[0] * 0.052 + 19, at[1] * 0.048 - 23) + (tall - 0.5) * 0.28;
+        const kind: Kind = if (dry < 0.42) .lush else if (dry < 0.56) .olive else .straw;
+        const size = (if (back) @as(f32, 0.42) else 0.30) + 0.30 * tall * tall + 0.22 * terrain.smooth(0.45, 0.65, thick);
+
+        p.set(kind, at[0], at[1], size, 0.02, 0.35, (if (back) @as(f32, 78) else 42) + 70 * p.roll(), 0.55 + size);
+    }
+
+    for (0..4) |_| {
+        const at = spot(f, out, p.range(-1, 1), edge + 2.1 + 11 * std.math.pow(f32, p.roll(), 1.3));
+        const patch = terrain.smooth(0.44, 0.60, terrain.fbm(at[0] * 0.058 - 31, at[1] * 0.055 + 17));
+
+        if (p.roll() > 0.10 + 0.85 * patch * (0.45 + 0.55 * damp)) continue;
+        if (!p.free(at[0], at[1], 1.9) or terrain.normal(at[0], at[1]).y < 0.6) continue;
+
+        const kind: Kind = @fromBackingInt(@intCast(@backingInt(Kind.fern_a) + @min(3, @as(usize, @intFromFloat(p.roll() * 4)))));
+        const size = p.range(0.85, 1.55);
+
+        p.set(kind, at[0], at[1], size, 0.03, 0.55, 70 + 60 * p.roll(), size * 0.8);
+    }
+
+    if (p.roll() < 0.030) {
+        const lead = spot(f, out, 0, edge + p.range(3.6, 9));
+        const turn = p.range(-0.5, 0.5) + if (p.roll() < 0.5) @as(f32, 0) else std.math.pi;
+        const size = p.range(0.55, 0.95);
+        const reach = 1.8 * size;
+        const dx = (f.along.x * @cos(turn) + out.x * @sin(turn)) * reach;
+        const dz = (f.along.z * @cos(turn) + out.z * @sin(turn)) * reach;
+
+        if (p.free(lead[0] - dx, lead[1] - dz, 2.6) and p.free(lead[0] + dx, lead[1] + dz, 2.6)) {
+            p.laid(.log, vec(lead[0] - dx, terrain.height(lead[0] - dx, lead[1] - dz), lead[1] - dz), vec(lead[0] + dx, terrain.height(lead[0] + dx, lead[1] + dz), lead[1] + dz), size, 0.10);
+        }
+    }
+
+    if (p.roll() < 0.11) {
+        const lead = spot(f, out, 0, edge + p.range(2.2, 9));
+        const turn = p.range(0, std.math.tau);
+        const size = p.range(0.35, 0.95);
+        const dx = @cos(turn) * 1.5 * size;
+        const dz = @sin(turn) * 1.5 * size;
+
+        if (p.free(lead[0] - dx, lead[1] - dz, 1.2) and p.free(lead[0] + dx, lead[1] + dz, 1.2)) {
+            p.laid(.branch, vec(lead[0] - dx, terrain.height(lead[0] - dx, lead[1] - dz), lead[1] - dz), vec(lead[0] + dx, terrain.height(lead[0] + dx, lead[1] + dz), lead[1] + dz), size, 0.03);
+        }
+    }
+
+    if (p.roll() < 0.028) {
+        const at = spot(f, out, 0, edge + p.range(4, 12));
+
+        if (p.free(at[0], at[1], 2.8)) p.set(.stump, at[0], at[1], p.range(0.7, 1.25), 0.06, 0.6, 210, 1);
+    }
+}
+
+pub fn rail(from: Vec3, to: Vec3, inward: Vec3, timber: bool, foot: ?Vec3) void {
+    const list = &(pending orelse return);
+    const along = to.sub(from);
+    const up: Vec3 = .{ .y = 1 };
+
+    list.add(.{ .axis = .{ along, up, inward }, .at = from, .far = 620, .detail = 1.15, .radius = along.length(), .kind = if (timber) .plank else .beam });
+
+    if (foot) |at| list.add(.{ .axis = .{ along.normalize(), up, inward }, .at = at, .far = 420, .detail = 0.8, .radius = 1, .kind = if (timber) .pile else .post });
+}
+
+var pending: ?Planner = null;
+
+fn farthest(_: void, a: Item, b: Item) bool {
+    return a.far > b.far;
+}
+
+fn plan(route: *const Route) void {
+    const gpa = std.heap.page_allocator;
+    const n = route.samples.len;
+
+    pending = .{ .gpa = gpa, .route = route, .sea = if (terrain.sea()) |s| s.level else -1e6 };
+
+    const p = &pending.?;
+
+    defer {
+        p.list.deinit(gpa);
+        pending = null;
+    }
+
+    bays = gpa.alloc(Bay, (n + bay_samples - 1) / bay_samples) catch return;
+
+    for (bays, 0..) |*bay, k| {
+        const from = k * bay_samples;
+        const to = @min(n, from + bay_samples);
+
+        bay.* = .{ .first = @intCast(p.list.items.len) };
+
+        for (from..to) |i| {
+            const zone = route.samples[i].zone;
+
+            for ([_]f32{ 1, -1 }) |side| {
+                models_mod.forestRailItems(route, i, side);
+
+                if (zone == .open or zone == .cut) continue;
+
+                var found: roadside.Rubble = .{};
+
+                if (roadside.rubble(route, i, side, &found)) {
+                    for (found.rocks[0..found.n]) |r| p.rock(if (p.roll() < 0.7) .rock_a else .stone_a, r.at.x, r.at.z, r.radius * 0.84);
+
+                    if (found.log) |ends| p.laid(.log, ends[0], ends[1], ends[0].sub(ends[1]).length() / 3.9, 0.32);
+                }
+
+                const paddock = i < 34 or i + 27 >= n or zone == .town;
+
+                if (!paddock) plant(p, i, side);
+            }
+        }
+
+        bay.count = @intCast(p.list.items.len - bay.first);
+
+        var low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 };
+        var high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 };
+
+        for (p.list.items[bay.first..]) |it| {
+            low = .{ .x = @min(low.x, it.at.x - it.radius), .y = @min(low.y, it.at.y - it.radius), .z = @min(low.z, it.at.z - it.radius) };
+            high = .{ .x = @max(high.x, it.at.x + it.radius), .y = @max(high.y, it.at.y + it.radius), .z = @max(high.z, it.at.z + it.radius) };
+            bay.far = @max(bay.far, it.far);
+        }
+
+        std.mem.sort(Item, p.list.items[bay.first..], {}, farthest);
+
+        bay.middle = low.add(high).scale(0.5);
+        bay.radius = high.sub(low).length() * 0.5;
+    }
+
+    items = gpa.dupe(Item, p.list.items) catch &.{};
+}
+
+fn load() void {
+    const started = rl.GetTime();
+
+    ready = true;
+    pace = .start();
+
+    const def = shared.maps.current() orelse return;
+    const route = def.route orelse return;
+    const gpa = std.heap.page_allocator;
+
+    loadModels();
+    plan(route);
+    picks = gpa.alloc(Pick, max_drawn) catch return;
+    flat = gpa.alloc([16]f32, max_drawn) catch return;
+
+    for (&vbos) |*v| v.* = rlgl.rlLoadVertexBuffer(null, max_drawn * 64, true);
+
+    std.log.info("raceside: {d} items in {d:.0} ms", .{ items.len, (rl.GetTime() - started) * 1000 });
+}
+
+pub fn unload() void {
+    const gpa = std.heap.page_allocator;
+
+    for (&built) |*made| {
+        if (made.*) |model| rl.UnloadModel(model);
+
+        made.* = null;
+    }
+
+    for (&owned) |*own| {
+        if (own.*) |model| {
+            for (model.materials[0..@intCast(model.materialCount)]) |material| {
+                for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
+                    const texture = material.maps[@intCast(slot)].texture;
+
+                    if (mips.pictured(texture.id)) rl.UnloadTexture(texture);
+                }
+            }
+
+            rl.UnloadModel(model);
+        }
+
+        own.* = null;
+    }
+
+    for (&vbos) |*v| {
+        if (v.* != 0) rlgl.rlUnloadVertexBuffer(v.*);
+
+        v.* = 0;
+    }
+
+    gpa.free(items);
+    gpa.free(bays);
+    gpa.free(picks);
+    gpa.free(flat);
+    items = &.{};
+    bays = &.{};
+    picks = &.{};
+    flat = &.{};
+    parts = @splat(null);
+    ready = false;
+}
+
+const step_at = [2]f32{ 22, 60 };
+
+const Pace = struct {
+    share: f32 = 1,
+    mean: f32 = 0.0167,
+    limit: f32 = 0.0185,
+    fixed: bool = false,
+
+    fn start() Pace {
+        const hz = rl.GetMonitorRefreshRate(rl.GetCurrentMonitor());
+
+        return .{
+            .limit = @max(0.0185, 1.11 / @as(f32, @floatFromInt(@max(hz, 30)))),
+            .fixed = std.c.getenv("DF_STEP") != null and std.c.getenv("DF_PACE") == null,
+        };
+    }
+
+    fn follow(p: *Pace) void {
+        if (p.fixed) return;
+
+        const dt = @min(rl.GetFrameTime(), 0.05);
+
+        p.mean += (dt - p.mean) * @min(dt * 0.7, 1);
+
+        const step: f32 = if (p.mean > p.limit) -0.05 else if (p.mean < p.limit - 0.0015) 0.02 else 0;
+
+        p.share = std.math.clamp(p.share + step * dt, 0.35, 1);
+    }
+};
+
+var pace: Pace = .{};
+
+fn railing(kind: Kind) bool {
+    return @backingInt(kind) >= @backingInt(Kind.beam);
+}
+
+fn stepFor(it: Item, away: f32) usize {
+    const d = away / (it.detail * @max(pace.share, 0.6));
+
+    return if (d < step_at[0]) 0 else if (d < step_at[1]) 1 else 2;
+}
+
+fn choose(eye: Vec3, casting: bool) usize {
+    const view = pvs.fromEye(eye);
+    var n: usize = 0;
+
+    for (bays) |bay| {
+        if (bay.count == 0) continue;
+
+        const gap = bay.middle.sub(eye).length() - bay.radius;
+
+        if (!casting and (gap > bay.far or !gfx.sphereVisible(bay.middle, bay.radius) or !view.visible(bay.middle, bay.radius))) continue;
+
+        for (items[bay.first..][0..bay.count], bay.first..) |it, index| {
+            if (!casting and gap > it.far) break;
+
+            const away = it.at.sub(eye).length();
+            const share = if (casting or railing(it.kind)) 1 else pace.share;
+
+            if (casting) {
+                if (it.detail < 0.45 or @backingInt(it.kind) >= @backingInt(Kind.fern_a) and @backingInt(it.kind) <= @backingInt(Kind.straw)) continue;
+            } else {
+                if (away >= it.far * share) continue;
+                if (gap < 60 and !gfx.sphereVisible(it.at, it.radius)) continue;
+            }
+
+            if (n == picks.len) return n;
+
+            picks[n] = .{ .item = @intCast(index), .slot = @intCast(slotOf(it.kind, if (casting) 1 else stepFor(it, away))), .grow = if (casting) 1 else 1 - terrain.smooth(it.far * share * 0.74, it.far * share, away) };
+            n += 1;
+        }
+    }
+
+    return n;
+}
+
+fn lay(n: usize) void {
+    spans = @splat(.{});
+
+    for (picks[0..n]) |pick| spans[pick.slot].count += 1;
+
+    var at: u32 = 0;
+
+    for (&spans) |*span| {
+        span.start = at;
+        at += span.count;
+        span.count = 0;
+    }
+
+    for (picks[0..n]) |pick| {
+        const it = items[pick.item];
+        const span = &spans[pick.slot];
+        const beam = it.kind == .beam or it.kind == .plank;
+        const k = @max(pick.grow, 0.02);
+        const x = if (beam) it.axis[0] else it.axis[0].scale(k);
+        const y = if (beam) it.axis[1] else it.axis[1].scale(k);
+        const z = if (beam) it.axis[2] else it.axis[2].scale(k);
+
+        flat[span.start + span.count] = .{ x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, it.at.x, it.at.y, it.at.z, 1 };
+        span.count += 1;
+    }
+
+    vbo_now = (vbo_now + 1) % vbos.len;
+
+    if (n > 0) rlgl.rlUpdateVertexBuffer(vbos[vbo_now], flat.ptr, @intCast(n * 64), 0);
+}
+
+fn emit(r: *gfx.Renderer) void {
+    for (0..kind_count) |k| {
+        const kind: Kind = @fromBackingInt(@intCast(k));
+        const grass = kind == .lush or kind == .olive or kind == .straw;
+        const leafy = grass or (k >= @backingInt(Kind.fern_a) and k <= @backingInt(Kind.fern_d));
+        const made = railing(kind);
+
+        r.setLayered(if (made) 2 else 0);
+        r.setSway(if (grass) 2.4 else if (leafy) 1.2 else 0);
+
+        for (0..levels) |step| {
+            const slot = slotOf(kind, step);
+
+            if (spans[slot].count > 0) r.drawStaticRange(parts[slot].?, vbos[vbo_now], spans[slot].start, spans[slot].count, leafy, .all);
+        }
+    }
+
+    r.setSway(0);
+    r.setLayered(0);
+}
+
+pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
+    if (!rich() or r.phase == .shadow or r.skip) return;
+    if (!ready) load();
+    if (items.len == 0 or flat.len == 0) return;
+
+    pace.follow();
+    lay(choose(eye, false));
+    r.setMatId(-1);
+    emit(r);
+}
+
+pub fn cast(r: *gfx.Renderer) void {
+    if (!rich()) return;
+    if (!ready) load();
+    if (items.len == 0 or flat.len == 0) return;
+
+    lay(choose(.{}, true));
+    emit(r);
+}

@@ -4,6 +4,7 @@ const track = @import("track.zig");
 const bigground = @import("bigground.zig");
 const isleforest = @import("isleforest.zig");
 const isleturf = @import("isleturf.zig");
+const raceside = @import("raceside.zig");
 const trackside = @import("trackside.zig");
 const occlude = @import("occlude.zig");
 const rl = @import("raylib");
@@ -2060,6 +2061,8 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
     if (on(4)) scenery.drawFootings(r, v.eye, v.forward);
 
+    if (on(8)) raceside.draw(r, v.eye);
+
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     drawBackdrop(r, set.backdrop);
@@ -2405,6 +2408,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const crowns_late = crowns and assets.mobile and !casting and isleforest.behind(v.eye);
     if (crowns and !crowns_late) isleforest.draw(r, v.eye, scenery);
     if (on(8)) if (bigground.active()) isleturf.draw(r, v.eye) else cover.draw(r, v.eye);
+    if (on(8)) raceside.draw(r, v.eye);
     mark(3);
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });

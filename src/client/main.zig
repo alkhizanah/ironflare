@@ -34,6 +34,7 @@ const gunart = @import("gunart.zig");
 const propart = @import("propart.zig");
 const icons_mod = @import("icons.zig");
 const cover = @import("cover.zig");
+const raceside = @import("raceside.zig");
 const soldier = @import("soldier.zig");
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
@@ -612,6 +613,7 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
     render.statics(r, set, scenery, centre);
     scenery.castExtra(r, shared.maps.islands.casters());
     scenery.castExtra(r, shared.maps.japan.casters());
+    raceside.cast(r);
     r.endFine();
     propart.Props.shadow_reach = 75;
     propart.Props.shadow_bush = 30;
@@ -2018,6 +2020,7 @@ fn session(ui_dir: []const u8) bool {
         net.reset();
         audio.reset();
         cover.reset();
+        raceside.unload();
         game_mod.online = false;
         game_mod.net_hit = null;
         game_mod.net_fire = null;

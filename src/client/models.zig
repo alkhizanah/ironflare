@@ -9,6 +9,7 @@ const palette = @import("palette.zig");
 const track = @import("track.zig");
 const bigground = @import("bigground.zig");
 const matlib = @import("matlib.zig");
+const raceside = @import("raceside.zig");
 const gfx = @import("gfx.zig");
 const bendsign = @import("bendsign.zig");
 
@@ -1228,8 +1229,35 @@ fn forestRail(b: *Builder, route: *const shared.maps.api.Route, i: usize, a: Rac
 
     const last = if (joined) RaceRoadFrame.at(route, (i + 4) % samples.len) else next;
 
+    if (raceside.rich()) return;
+
     if (timber) forestTimber(b, a, next, shoulder, normal) else forestSteel(b, a, last, shoulder, normal);
     if (i % 4 == 0) forestPost(b, a, shoulder, normal, timber);
+}
+
+pub fn forestRailItems(route: *const shared.maps.api.Route, i: usize, side: f32) void {
+    const samples = route.samples;
+    const sample = samples[i];
+
+    if (i % 2 != 0 or sample.zone == .cut) return;
+    if (sample.zone == .town and (i / 6 + @intFromBool(side > 0)) % 3 != 0) return;
+    if (forestZoneReach(route, i, .cut, 16) >= forest_gallery) return;
+
+    const a = RaceRoadFrame.at(route, i);
+    const shoulder = side * (@min(sample.left, sample.right) + 1.55);
+    const timber = sample.zone == .yard;
+    const joined = !timber and i % 4 == 0 and forestSteelRun(route, i, shoulder);
+
+    if (!timber and i % 4 == 2 and forestSteelRun(route, i - 2, shoulder)) return;
+
+    const last = RaceRoadFrame.at(route, @min(i + @as(usize, if (joined) 4 else 2), samples.len) % samples.len);
+    const from = a.point(shoulder, 0);
+    const to = last.point(shoulder, 0);
+    const run = to.sub(from);
+    const inward = vec(-run.z, 0, run.x).normalize().scale(side);
+    const foot: ?Vec3 = if (i % 4 == 0) from else null;
+
+    if (side > 0) raceside.rail(from, to, inward, timber, foot) else raceside.rail(to, from, inward, timber, foot);
 }
 
 fn forestSteelRun(route: *const shared.maps.api.Route, i: usize, shoulder: f32) bool {
@@ -1961,7 +1989,7 @@ fn raceRoad(b: *Builder, route: *const shared.maps.api.Route, x0: f32, z0: f32, 
                 if (sample.zone == .open) forestBridge(b, route, i, a, side, width);
                 const paddock = i < 34 or i >= route.samples.len - 27;
                 const phase: usize = if (side < 0) 0 else 2;
-                if (!paddock and sample.zone != .open and sample.zone != .cut and (i + phase) % 4 == 0 and !forestBend(route, i)) raceVerge(b, a, shoulder, i + phase);
+                if (!paddock and sample.zone != .open and sample.zone != .cut and (i + phase) % 4 == 0 and !raceside.rich() and !forestBend(route, i)) raceVerge(b, a, shoulder, i + phase);
                 if (!paddock and sample.zone != .open and sample.zone != .cut and i % 5 == 0 and !bendsign.posted(&course, i, side)) forestMarker(b, a, shoulder);
                 continue;
             }

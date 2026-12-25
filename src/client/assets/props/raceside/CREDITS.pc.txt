@@ -1,0 +1,8 @@
+Forest race roadside, desktop only. Source models from Poly Haven (https://polyhaven.com), CC0:
+forest_rocks: Rock Moss Set 01
+forest_stones: Rock Moss Set 02
+forest_log: Dead Tree Trunk 02
+forest_branch: Dead Tree Trunk
+forest_stump: Tree Stump 01
+forest_fern: Fern 02
+Triangles trimmed with meshoptimizer (tools/foliage/raceside.py). Textures are resized originals.

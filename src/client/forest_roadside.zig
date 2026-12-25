@@ -278,25 +278,68 @@ fn fence(b: *Builder, route: *const Route, index: usize, side: f32, gap: f32) vo
     }
 }
 
-fn cluster(b: *Builder, s: Spot, roll: *Roll) void {
+pub const Rock = struct { at: Vec3, radius: f32 };
+
+pub const Rubble = struct {
+    rocks: [4]Rock = undefined,
+    n: usize = 0,
+    log: ?[2]Vec3 = null,
+};
+
+const Heap = struct {
+    b: ?*Builder = null,
+    found: ?*Rubble = null,
+
+    fn stone(h: Heap, foot: Vec3, out: Vec3, radius: f32, height: f32, roll: *Roll) void {
+        if (h.b) |b| return boulder(b, foot, out, radius, height, roll);
+
+        h.keep(foot, radius);
+
+        for (0..39) |_| _ = roll.next();
+    }
+
+    fn chip(h: Heap, foot: Vec3, radius: f32, roll: *Roll) void {
+        if (h.b) |b| return pebble(b, foot, radius, roll);
+
+        h.keep(foot, radius);
+
+        for (0..6) |_| _ = roll.next();
+    }
+
+    fn keep(h: Heap, foot: Vec3, radius: f32) void {
+        const found = h.found orelse return;
+
+        if (found.n == found.rocks.len) return;
+
+        found.rocks[found.n] = .{ .at = foot, .radius = radius };
+        found.n += 1;
+    }
+
+    fn limb(h: Heap, from: Vec3, to: Vec3, radius: f32) void {
+        if (h.b) |b| return trunk(b, from, to, radius, true, true);
+        if (h.found) |found| found.log = .{ from, to };
+    }
+};
+
+fn cluster(b: Heap, s: Spot, roll: *Roll) void {
     const size = roll.range(0.80, 1.30) + 1.0 * std.math.pow(f32, roll.next(), 3);
 
     if (!clear(s.at, 2.3 + size, 0.60)) return;
 
-    boulder(b, s.at, s.out, size, size * roll.range(0.78, 1.12), roll);
+    b.stone(s.at, s.out, size, size * roll.range(0.78, 1.12), roll);
 
     const beside = s.move(-(size + roll.range(0.35, 0.8)), roll.range(-0.3, 0.7));
 
-    if (roll.next() < 0.80 and clear(beside, 3.0, 0.60)) boulder(b, beside, s.out, size * roll.range(0.42, 0.66), size * roll.range(0.36, 0.60), roll);
+    if (roll.next() < 0.80 and clear(beside, 3.0, 0.60)) b.stone(beside, s.out, size * roll.range(0.42, 0.66), size * roll.range(0.36, 0.60), roll);
 
     const behind = s.move(size * roll.range(0.7, 1.3), size * roll.range(1.0, 1.5));
 
-    if (roll.next() < 0.26 and clear(behind, 3.0, 0.60)) boulder(b, behind, s.out, size * roll.range(0.5, 0.8), size * roll.range(0.5, 0.85), roll);
+    if (roll.next() < 0.26 and clear(behind, 3.0, 0.60)) b.stone(behind, s.out, size * roll.range(0.5, 0.8), size * roll.range(0.5, 0.85), roll);
 
     for (0..1) |_| {
         const near = s.move(roll.range(-2.4, 2.4), -size * roll.range(0.6, 1.0));
 
-        if (clear(near, 2.3, 0.60)) pebble(b, near, roll.range(0.16, 0.36), roll);
+        if (clear(near, 2.3, 0.60)) b.chip(near, roll.range(0.16, 0.36), roll);
     }
 
     if (roll.next() > 0.30) return;
@@ -306,7 +349,35 @@ fn cluster(b: *Builder, s: Spot, roll: *Roll) void {
     const tail = s.move(size + 0.3 + reach * 1.7, roll.range(0.1, 1.1));
     const thick = roll.range(0.19, 0.29);
 
-    if (clear(lead, 2.8, 0.66) and clear(tail, 2.8, 0.66)) trunk(b, lead.add(.{ .y = thick * 0.85 }), tail.add(.{ .y = thick * 0.85 }), thick, true, true);
+    if (clear(lead, 2.8, 0.66) and clear(tail, 2.8, 0.66)) b.limb(lead.add(.{ .y = thick * 0.85 }), tail.add(.{ .y = thick * 0.85 }), thick);
+}
+
+fn rollAt(i: usize, side: f32) Roll {
+    var roll: Roll = .{ .state = @as(u32, @intCast(i)) *% 2654435761 +% (if (side > 0) @as(u32, 7919) else 104729) };
+
+    for (0..4) |_| _ = roll.next();
+
+    return roll;
+}
+
+pub fn rubble(route: *const Route, i: usize, side: f32, found: *Rubble) bool {
+    const sample = route.samples[i];
+
+    if (sample.zone == .open or sample.zone == .cut) return false;
+
+    const paddock = i < 34 or i + 27 >= route.samples.len or sample.zone == .town;
+
+    if (paddock and (side > 0 or i < 12)) return false;
+
+    const kind = dress.roadside(@as(f32, @floatFromInt(i)) * route.spacing, side) orelse return false;
+
+    if (kind != .rubble) return false;
+
+    var roll = rollAt(i, side);
+
+    cluster(.{ .found = found }, Spot.of(route, i, side, 3.2 + 0.8 * roll.next() + 4.2 * std.math.pow(f32, roll.next(), 3)), &roll);
+
+    return found.n > 0;
 }
 
 pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f32) void {
@@ -332,11 +403,11 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
                     if (clear(s.at, 4.0, 0.80)) woodpile(b, s);
                 },
                 .rubble => {
-                    var roll: Roll = .{ .state = @as(u32, @intCast(i)) *% 2654435761 +% (if (side > 0) @as(u32, 7919) else 104729) };
+                    if (@import("raceside.zig").rich()) continue;
 
-                    for (0..4) |_| _ = roll.next();
+                    var roll = rollAt(i, side);
 
-                    cluster(b, Spot.of(route, i, side, 3.2 + 0.8 * roll.next() + 4.2 * std.math.pow(f32, roll.next(), 3)), &roll);
+                    cluster(.{ .b = b }, Spot.of(route, i, side, 3.2 + 0.8 * roll.next() + 4.2 * std.math.pow(f32, roll.next(), 3)), &roll);
                 },
             }
         }
