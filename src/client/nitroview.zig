@@ -661,7 +661,6 @@ pub fn feed(t: Tier, since: f32, fill: f32, pace: f32, racing_now: bool, dt: f32
 }
 
 const cruise_build: f32 = 8;
-const dome_on = false;
 
 pub var racing = false;
 pub var feel: f32 = 0;
@@ -989,20 +988,20 @@ fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: 
     const calm = speed_level * 0.85 * calm_cap;
     const level = if (smear_on) @max(strong, calm) else 0;
     const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
-    const dome = if (dome_on and nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
+    const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
     const shell = bubble(g, cam, w, h, since, dome);
 
     const sd = (sun.x * -lz + sun.z * lx) / span;
 
     sun_side = std.math.clamp(sd * 2.5, -1, 1);
-    violet_now = if (grade_on) live * smoothstep(0.0, 0.17, since) * (1 - smoothstep(0.3, 0.8, since)) * 0.06 else 0;
+    violet_now = if (grade_on) live * smoothstep(0.0, 0.17, since) * (1 - smoothstep(0.52, 1.55, since)) * 0.3 else 0;
     const field = Field{
         .focus = .{ focus_x, focus_y },
         .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
         .level = level,
         .share = smoothstep(0, 0.12, strong - calm) * smoothstep(0, 0.6, smear_level),
         .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
-        .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0.25 else 0,
+        .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 1.1 else 0,
         .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
         .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) * violet_now else 0,
         .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade * 0.4, 0.25 * live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },

@@ -538,6 +538,8 @@ pub fn event(g: *const Game, e: rush.Event) void {
 
             if (e.tier == .shock) {
                 ignite(e.from, .pink);
+                ring(car, e.from == driving.seat);
+
                 if (nitro.skip & 4194304 == 0) rivals(g, e.from);
             }
         },
@@ -636,6 +638,46 @@ fn wreckFires(g: *const Game, v: View) void {
         spinSprite(v, .fire, anchor.add(.{ .y = grow * 0.55 }), 0.8 + grow * 1.6 + flicker, flicker, .{ 255, 126, 49 }, ignition * (0.54 + grow * 0.32));
         if (gap < 42) spinSprite(v, .fire, anchor.add(side.scale(0.37)).add(.{ .y = grow * 0.32 }), 0.55 + grow * 1.05 - flicker, -flicker, .{ 255, 204, 118 }, 0.72 * ignition);
     }
+}
+
+fn ring(car: vehicle.Vehicle, own: bool) void {
+    for (0..if (own) @as(usize, 4) else 2) |i| cloud(car, if (i % 2 == 0) -1 else 1, 1.0);
+    if (own) {
+        for (0..2) |i| wall(car, if (i == 0) -1 else 1);
+    }
+    for (0..2) |i| farBurst(car, if (i == 0) -1 else 1);
+}
+
+fn cloud(car: vehicle.Vehicle, flank: f32, scale: f32) void {
+    const fwd = car.forward();
+    const side = car.right();
+    const ahead = rand() < 0.7;
+    const reach = if (ahead) 1 + rand() * 5 else -2 + rand() * 4;
+    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (3.4 + rand() * 3))).add(.{ .y = 0.2 + rand() * 0.6 });
+    const life = 0.42 + rand() * 0.16;
+    const turn = (0.8 + rand() * 1.6) * (if (rand() < 0.5) @as(f32, -1) else 1);
+
+    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.3).add(side.scale(flank * (7 + rand() * 7))).add(.{ .y = 0.3 + rand() * 0.9 }), .life = life, .total = life, .size = (1.0 + rand() * 0.6) * (0.7 + 0.3 * scale), .grow = 1.6 + rand() * 1.0, .shade = .{ 240, 238, 252 }, .alpha = 0.42, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = turn });
+}
+
+fn farBurst(car: vehicle.Vehicle, flank: f32) void {
+    const fwd = car.forward();
+    const side = car.right();
+    const at = car.pos.add(fwd.scale(28 + rand() * 20)).add(side.scale(flank * (6 + rand() * 4))).add(.{ .y = 0.5 + rand() * 1.2 });
+    const life = 0.28 + rand() * 0.1;
+
+    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.3).add(side.scale(flank * (9 + rand() * 7))).add(.{ .y = 0.5 }), .life = life, .total = life, .size = 1.2 + rand() * 1.0, .grow = 4 + rand() * 3, .shade = .{ 244, 242, 252 }, .alpha = 0.42, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 3 });
+}
+
+fn wall(car: vehicle.Vehicle, flank: f32) void {
+    const fwd = car.forward();
+    const side = car.right();
+    const near = rand() < 0.4;
+    const reach = if (near) 3 + rand() * 5 else 12 + rand() * 24;
+    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (if (near) 4.5 + rand() * 2 else 6 + rand() * 5))).add(.{ .y = if (near) 1.4 + rand() else 0.9 + rand() * 1.6 });
+    const life = 0.36 + rand() * 0.1;
+
+    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.25).add(side.scale(flank * (2 + rand() * 3))).add(.{ .y = 0.4 }), .life = life, .total = life, .size = 1.5 + rand() * 1.2, .grow = 2 + rand() * 1.5, .shade = .{ 240, 238, 252 }, .alpha = 0.24, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 1.2 });
 }
 
 fn rivals(g: *const Game, from: u8) void {
@@ -1198,6 +1240,11 @@ pub fn update(g: *Game, dt: f32) void {
         if (painting) stamp(i, car) else trails[i].live = false;
 
         if (!emit) continue;
+
+        if (s.tier == .shock and i == driving.seat and s.since < 0.2 and @floor(s.since / 0.05) != @floor((s.since - dt) / 0.05)) {
+            cloud(car, -1, s.since);
+            cloud(car, 1, s.since);
+        }
 
         if (s.tier != .off and s.since < 0.16 and car.grounded) {
             const f = frame(g, car);
