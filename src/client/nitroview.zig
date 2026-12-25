@@ -35,19 +35,23 @@ var fill_age: f32 = 9;
 var knock_age: f32 = 9;
 var clock: f32 = 0;
 var baked_grade = false;
+var baked_violet = false;
 
 pub fn reset() void {
     grading.dropRaceLut();
     baked_grade = @import("assets.zig").mobile and (@import("walkcam.zig").setting("DF_RACELUT", "debug.df.racelut") orelse 1) > 0 and grading.bakeRaceLut(grading.uniforms());
     if (baked_grade) {
-        _ = passer(.plain, .whole, true);
-        _ = passer(.smear, .whole, true);
+        _ = passer(.plain, .whole, .day);
+        _ = passer(.smear, .whole, .day);
     }
+
+    baked_violet = baked_grade and grading.bakeVioletLut(grading.uniforms());
+
     if (@import("assets.zig").mobile) {
-        // The violet grade bypasses the LUT. A boost can reach all four
+        // A boost can reach all four
         // variants in consecutive frames, including the first visible dome.
         for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
-            _ = passer(kind, .whole, false);
+            _ = passer(kind, .whole, if (baked_violet) .violet else .none);
         }
         _ = flarer();
     }
@@ -560,7 +564,16 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
         \\    finalColor = vec4(colorGrade(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), uv), 1.0);
         \\}
     else
+        \\#ifdef RACE_VIOLET_LUT
+        \\    vec3 spot = outc * (31.0 / 32.0) + (0.5 / 32.0);
+        \\    vec4 deep = textureLod(raceVioletLut, spot, 0.0);
+        \\    vec3 graded = mix(textureLod(raceGradeLut, spot, 0.0).rgb, deep.rgb, cg[3].x);
+        \\    vec2 corner = (uv - 0.5) * vec2(1.0, 0.75);
+        \\    graded = clamp(graded * (1.0 - cg[0].w * smoothstep(0.08, 0.42, dot(corner, corner) * 2.0)), 0.0, 1.0);
+        \\    graded += (1.0 - graded) * (deep.a * cg[4].w);
+        \\#else
         \\    vec3 graded = colorGrade(outc, uv);
+        \\#endif
         \\#ifndef RACE_GRADE_LUT
         \\    graded = mix(graded, vec3(1.0), smoothstep(0.9, 1.0, min(outc.r, min(outc.g, outc.b))) * cg[4].w);
         \\#endif
@@ -583,14 +596,23 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
     };
 }
 
-var lut_passes: [2]?Pass = @splat(null);
+const Lut = enum { none, day, violet };
 
-fn passer(kind: Kind, stage: Stage, lut: bool) Pass {
-    const slot = if (lut) &lut_passes[@backingInt(kind)] else &passes[@backingInt(stage)][@backingInt(kind)];
+var lut_passes: [2]?Pass = @splat(null);
+var violet_passes: [4]?Pass = @splat(null);
+
+fn passer(kind: Kind, stage: Stage, lut: Lut) Pass {
+    const slot = switch (lut) {
+        .none => &passes[@backingInt(stage)][@backingInt(kind)],
+        .day => &lut_passes[@backingInt(kind)],
+        .violet => &violet_passes[@backingInt(kind)],
+    };
 
     if (slot.*) |p| return p;
 
-    const sh = if (lut) switch (kind) {
+    const sh = if (lut == .violet) switch (kind) {
+        inline else => |k| @import("gfx.zig").mediumShader(pass_vs, comptime "#version 330\n#define RACE_GRADE_LUT\n#define RACE_VIOLET_LUT" ++ passSource(k, .whole)["#version 330".len..]),
+    } else if (lut == .day) switch (kind) {
         inline .plain, .smear => |k| @import("gfx.zig").mediumShader(pass_vs, comptime "#version 330\n#define RACE_GRADE_LUT" ++ passSource(k, .whole)["#version 330".len..]),
         else => unreachable,
     } else switch (kind) {
@@ -599,7 +621,7 @@ fn passer(kind: Kind, stage: Stage, lut: bool) Pass {
         },
     };
 
-    if (lut) grading.bindRaceLut(sh);
+    if (lut != .none) grading.bindRaceLut(sh);
 
     slot.* = .{ .shader = sh, .cg = rl.GetShaderLocation(sh, "cg"), .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
 
@@ -872,23 +894,27 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
 
     if (stage != .early and violet_now > 0) {
         const wash = violet_now * 2.4;
-        grade[1][0] += 0.10 * wash;
-        grade[1][2] += 0.14 * wash;
+
+        grading.violet(&grade, wash);
+
         if (grade[1][3] == 0) grade[1][3] = 2;
-        grade[2][0] *= 1 - 0.12 * wash;
-        grade[2][1] *= 1 - 0.46 * wash;
-        grade[2][2] *= 1 + 0.10 * wash;
+
         grade[4][3] = @min(0.85, wash * 2) * smoothstep(0.2, 0.32, smear_since);
     }
 
-    const use_lut = baked_grade and stage == .whole and violet_now == 0;
+    const lut: Lut = if (!baked_grade or stage != .whole) .none else if (violet_now == 0) .day else if (baked_violet) .violet else .none;
 
-    if (use_lut) grading.useRaceLut();
+    if (lut != .none) grading.useRaceLut();
+
+    if (lut != .none and baked_violet) {
+        grading.useVioletLut();
+        grade[3][0] = violet_now * 2.4 / grading.violet_peak;
+    }
 
     for ([_]Kind{ .plain, .smear, .shock, .dome }, used) |kind, active| {
         if (!active) continue;
 
-        const p = passer(kind, stage, use_lut and (kind == .plain or kind == .smear));
+        const p = passer(kind, stage, if (lut == .day and kind != .plain and kind != .smear) (if (baked_violet) .violet else .none) else lut);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
@@ -1058,8 +1084,8 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
     }
 
     for ([_]Kind{ .plain, .smear, .shock }) |kind| {
-        _ = passer(kind, .early, false);
-        _ = passer(kind, .late, false);
+        _ = passer(kind, .early, .none);
+        _ = passer(kind, .late, .none);
     }
 
     if (!fieldMoving(field) or scene.width >= rl.GetScreenWidth()) {

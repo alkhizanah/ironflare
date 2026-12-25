@@ -9,6 +9,9 @@ pub const glsl =
     \\#ifdef RACE_GRADE_LUT
     \\uniform mediump sampler3D raceGradeLut;
     \\#endif
+    \\#ifdef RACE_VIOLET_LUT
+    \\uniform mediump sampler3D raceVioletLut;
+    \\#endif
     \\vec3 colorGrade(vec3 c, vec2 q) {
     \\    if (cg[1].w < 0.5) return c;
     \\#ifdef RACE_GRADE_LUT
@@ -49,17 +52,46 @@ const lut_slot: c_int = 1;
 const lut_size = 32;
 const Rgb = @Vector(3, f32);
 const luminance: Rgb = .{ 0.2126, 0.7152, 0.0722 };
+const violet_slot: c_int = 2;
+pub const violet_peak: f32 = 0.72;
 var lut_id: c_uint = 0;
+var violet_id: c_uint = 0;
 
 pub fn dropRaceLut() void {
     if (lut_id != 0) rlgl.rlUnloadTexture(lut_id);
+    if (violet_id != 0) rlgl.rlUnloadTexture(violet_id);
+
     lut_id = 0;
+    violet_id = 0;
+}
+
+pub fn violet(grade: *[5][4]f32, wash: f32) void {
+    grade[1][0] += 0.10 * wash;
+    grade[1][2] += 0.14 * wash;
+    grade[2][0] *= 1 - 0.12 * wash;
+    grade[2][1] *= 1 - 0.46 * wash;
+    grade[2][2] *= 1 + 0.10 * wash;
 }
 
 pub fn bakeRaceLut(grade: [5][4]f32) bool {
     if (grade[1][3] != 1) return false;
 
-    const pixels = std.heap.page_allocator.alloc([4]f16, lut_size * lut_size * lut_size) catch return false;
+    lut_id = bakeLut(grade, lut_slot);
+
+    return lut_id != 0;
+}
+
+pub fn bakeVioletLut(grade: [5][4]f32) bool {
+    var strong = grade;
+
+    violet(&strong, violet_peak);
+    violet_id = bakeLut(strong, violet_slot);
+
+    return violet_id != 0;
+}
+
+fn bakeLut(grade: [5][4]f32, slot: c_int) c_uint {
+    const pixels = std.heap.page_allocator.alloc([4]f16, lut_size * lut_size * lut_size) catch return 0;
     defer std.heap.page_allocator.free(pixels);
 
     var curve: [3][lut_size]f32 = undefined;
@@ -98,14 +130,18 @@ pub fn bakeRaceLut(grade: [5][4]f32) bool {
         const plain: Rgb = @splat(@reduce(.Add, c * luminance));
 
         c += (plain - c) * @as(Rgb, @splat(leaf * grade[3][3]));
-        pixel.* = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), 1 };
+        const least: f32 = @floatFromInt(@min(i % lut_size, @min((i / lut_size) % lut_size, i / (lut_size * lut_size))));
+
+        pixel.* = .{ @floatCast(c[0]), @floatCast(c[1]), @floatCast(c[2]), @floatCast(smooth(0.9, 1, least / (lut_size - 1))) };
     }
 
-    glGenTextures(1, &lut_id);
-    if (lut_id == 0) return false;
+    var id: c_uint = 0;
 
-    rlgl.rlActiveTextureSlot(lut_slot);
-    glBindTexture(lut_target, lut_id);
+    glGenTextures(1, &id);
+    if (id == 0) return 0;
+
+    rlgl.rlActiveTextureSlot(slot);
+    glBindTexture(lut_target, id);
     @import("glproc.zig").texImage3D(lut_target, 0, 0x881A, lut_size, lut_size, lut_size, 0, 0x1908, 0x140B, pixels.ptr);
     glTexParameteri(lut_target, 0x2800, 0x2601);
     glTexParameteri(lut_target, 0x2801, 0x2601);
@@ -115,16 +151,25 @@ pub fn bakeRaceLut(grade: [5][4]f32) bool {
     glBindTexture(lut_target, 0);
     rlgl.rlActiveTextureSlot(0);
 
-    if (glGetError() == 0) return true;
+    if (glGetError() == 0) return id;
 
-    rlgl.rlUnloadTexture(lut_id);
-    lut_id = 0;
-    return false;
+    rlgl.rlUnloadTexture(id);
+    return 0;
 }
 
 pub fn bindRaceLut(shader: @import("raylib").Shader) void {
     const rl = @import("raylib");
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "raceGradeLut"), &lut_slot, rl.SHADER_UNIFORM_INT);
+
+    const second = rl.GetShaderLocation(shader, "raceVioletLut");
+
+    if (second >= 0) rl.SetShaderValue(shader, second, &violet_slot, rl.SHADER_UNIFORM_INT);
+}
+
+pub fn useVioletLut() void {
+    rlgl.rlActiveTextureSlot(violet_slot);
+    glBindTexture(lut_target, violet_id);
+    rlgl.rlActiveTextureSlot(0);
 }
 
 pub fn useRaceLut() void {
