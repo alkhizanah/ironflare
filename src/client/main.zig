@@ -588,6 +588,8 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
     var centre = now;
 
     if (bigground.active()) {
+        @import("flora.zig").load(null);
+
         if (staticWanted()) isleshade.bake(r, set, scenery, now);
 
         const area = bigground.shadeArea(now.eye);
@@ -2014,6 +2016,7 @@ fn session(ui_dir: []const u8) bool {
     shared.terrain.configure();
     if (!assets.mobile and shared.terrain.current == .battle_island) @import("strain.zig").probe();
     buildWorldAnimated();
+    if (!assets.mobile) @import("flora.zig").prepare();
     memlog.at("world built");
 
     if (std.c.getenv("DF_WORLDHASH") != null) {

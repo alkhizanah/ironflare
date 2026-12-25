@@ -351,6 +351,8 @@ pub fn unload() void {
     lava.unload();
     isleturf.unload();
     isleforest.unload();
+    @import("flora.zig").unload();
+    @import("blades.zig").unload();
 
     for (nodes) |node| {
         if (node.mesh.vaoId != 0) rlgl.rlUnloadVertexArray(node.mesh.vaoId);

@@ -15,3 +15,5 @@ This work is based on "Advanced Combat Optical Gunsight | Game Ready" (https://s
 This work is based on "Holographic Sight (Game Model)" (https://sketchfab.com/3d-models/holographic-sight-game-model-cc0295f767894ac8a12e443ac59836f5) by Michael Makivic (https://sketchfab.com/makivic) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: new coated glass, lettering removed, fewer triangles.
 
 Skies on Forest Camp and Construction are made from "Sunflowers (Pure Sky)", and on Islands and Frontier from "Kloofendal 48d Partly Cloudy (Pure Sky)", both by Poly Haven (https://polyhaven.com/hdris). CC0.
+
+Tree bark on Battle Island (PC) is made from "Pine Bark", "Bark Brown 02", "Chinese Cedar Bark" and "Palm Tree Bark", all by Poly Haven (https://polyhaven.com/textures). CC0.

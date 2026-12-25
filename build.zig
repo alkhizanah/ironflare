@@ -385,6 +385,8 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
     }
 
+    if (!std.mem.eql(u8, platform, "android")) _ = staged.addCopyDirectory(b.path("src/client/assets/flora"), "flora", .{});
+
     _ = staged.addCopyDirectory(b.path("src/client/assets/air/duskwing"), "air/duskwing", .{ .exclude_extensions = &.{ "gear.glb", "gear.m1.etc" } });
 
     _ = staged.addCopyFile(b.path("src/client/assets/air/CREDITS.txt"), "air/CREDITS.txt");

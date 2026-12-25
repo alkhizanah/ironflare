@@ -4250,6 +4250,291 @@ const leaf_sources = [_][:0]const u8{
     lit_fs_leaf_diffuse_cut, lit_fs_leaf_diffuse_eq, unlayered_leaf,       unlayered_leaf_flat,
     lean_leaf_cut,           lean_leaf_solid,
 };
+const flora_define = "#version 330\n#define FLORA";
+const flora_card_define = flora_define ++ "\n#define FLORA_CARD";
+const flora_blade_define = flora_define ++ "\n#define FLORA_BLADE";
+const flora_bark_define = flora_define ++ "\n#define FLORA_BARK";
+const flora_vs_decl =
+    \\flat out vec4 floraSeed;
+    \\flat out highp float floraFoot;
+    \\#ifdef FLORA_CARD
+    \\uniform vec4 cardSpan;
+    \\uniform float cardFrames;
+    \\out highp vec4 cardAt;
+    \\out highp vec2 cardLast;
+    \\flat out vec3 cardMix;
+    \\flat out ivec4 cardCell;
+    \\flat out ivec2 cardCellLast;
+    \\flat out vec4 cardTurn;
+    \\vec3 cardDir(vec2 cell) {
+    \\    vec2 e = cell / (cardFrames - 1.0) * 2.0 - 1.0;
+    \\    vec2 p = vec2(e.x + e.y, e.x - e.y) * 0.5;
+    \\    return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+    \\}
+    \\vec2 cardSpot(vec2 cell, vec3 off) {
+    \\    vec3 d = cardDir(cell);
+    \\    vec3 side = d.y > 0.999 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), d));
+    \\    return vec2(dot(off, side), dot(off, cross(d, side))) * 0.5 + 0.5;
+    \\}
+    \\#endif
+    \\void main() {
+    \\
+;
+const flora_vs_move =
+    \\#ifdef FLORA_CARD
+    \\    {
+    \\        mat3 turn = mat3(instanceTransform);
+    \\        float big = length(turn[1]);
+    \\        vec3 mid = turn * cardSpan.xyz + instanceTransform[3].xyz;
+    \\        vec3 eye = normalize(viewPos - mid);
+    \\        vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), abs(eye.y) > 0.999 ? vec3(0.01, eye.y, 0.0) : eye));
+    \\        vec3 off = side * vertexPosition.x + cross(eye, side) * vertexPosition.y;
+    \\        wp = mid + off * cardSpan.w * big;
+    \\        vec3 from = transpose(turn) * eye / big;
+    \\        off = transpose(turn) * off / big;
+    \\        from.y = max(from.y, 0.0);
+    \\        vec2 p = from.xz / (abs(from.x) + abs(from.y) + abs(from.z));
+    \\        vec2 spot = clamp(vec2(p.x + p.y, p.x - p.y) * 0.5 + 0.5, 0.0, 0.9999) * (cardFrames - 1.0);
+    \\        vec2 a = floor(spot);
+    \\        vec2 f = spot - a;
+    \\        vec2 b = a + (f.x > f.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    \\        vec2 c = a + 1.0;
+    \\        cardMix = f.x > f.y ? vec3(1.0 - f.x, f.x - f.y, f.y) : vec3(1.0 - f.y, f.y - f.x, f.x);
+    \\        cardAt = vec4(cardSpot(a, off), cardSpot(b, off));
+    \\        cardLast = cardSpot(c, off);
+    \\        cardCell = ivec4(a, b);
+    \\        cardCellLast = ivec2(c);
+    \\        cardTurn = vec4(turn[0].xz, turn[2].xz) / big;
+    \\    }
+    \\#elif defined(FLORA_BLADE)
+    \\    {
+    \\        vec3 root = (instanceTransform * vec4(vertexPosition.x, 0.0, vertexPosition.z, 1.0)).xyz;
+    \\        float far = distance(viewPos, root);
+    \\        float keep = clamp(pow(7.0 / max(far, 0.1), 1.15), 0.0, 1.0);
+    \\        float grown = clamp((keep * 1.15 - vertexColor.r) / (0.15 * keep), 0.0, 1.0) * smoothstep(62.0, 44.0, far + 8.0 * vertexColor.g);
+    \\        float tall = instanceTransform[1].y * vertexPosition.y * grown;
+    \\        vec3 face = normalize(mat3(instanceTransform) * vertexNormal * vec3(1.0, 0.0, 1.0));
+    \\        float gust = 0.35 + 0.65 * sin(swayTime * 1.1 + root.x * 0.21 + root.z * 0.17) * sin(swayTime * 0.63 + root.x * 0.07 - root.z * 0.11);
+    \\        vec2 push = vec2(0.32, 0.20) * gust + 0.07 * vec2(sin(swayTime * 3.7 + vertexColor.g * 6.28), cos(swayTime * 3.1 + vertexColor.b * 6.28));
+    \\        float t = vertexTexCoord.y;
+    \\        float lean = vertexColor.a * 0.75;
+    \\        vec2 bend = (face.xz * lean + push) * (t * t * tall);
+    \\        wp = root + vec3(bend.x, tall * t * (1.0 - 0.28 * lean * t), bend.y);
+    \\        wp += cross(face, vec3(0.0, 1.0, 0.0)) * (vertexTexCoord.x * min(pow(keep, -0.85), 7.0) * smoothstep(0.0, 0.25, grown));
+    \\    }
+    \\#else
+    \\    if (instanceTransform[2].w > 0.0) {
+    \\        float rest = distance(viewPos, instanceTransform[3].xyz) / instanceTransform[2].w;
+    \\        float curl = clamp(length(wp.xz - instanceTransform[3].xz), 0.0, 1.0) * 0.25;
+    \\        wp.y -= 0.16 * smoothstep(0.55 + curl, 0.78 + curl, rest);
+    \\    }
+    \\#ifndef FLORA_BARK
+    \\    if (sway > 0.0) {
+    \\        float phase = vertexColor.b * 6.2832 + instanceTransform[1].w * 40.0;
+    \\        float gust = 0.55 + 0.45 * sin(swayTime * 0.7 + wp.x * 0.05 + wp.z * 0.04);
+    \\        wp += vec3(sin(swayTime * 2.3 + phase), 0.7 * sin(swayTime * 3.1 + phase * 1.7), cos(swayTime * 2.0 + phase * 1.3)) * (vertexColor.g * vertexColor.g * 0.045 * gust * sway);
+    \\    }
+    \\#endif
+    \\#endif
+    \\
+;
+const flora_vs_tint =
+    \\    floraSeed = vec4(fract(instanceTransform[1].w * 7.13), fract(instanceTransform[1].w * 3.71), fract(instanceTransform[1].w * 13.7), instanceTransform[2].w > 0.0 ? -1.0 : instanceTransform[0].w);
+    \\    floraFoot = instanceTransform[3].y;
+    \\#ifdef FLORA_BLADE
+    \\    {
+    \\        float code = instanceTransform[1].w;
+    \\        vec3 soil = vec3(mod(code, 256.0), mod(floor(code / 256.0), 256.0), floor(code / 65536.0)) / 255.0;
+    \\        float t = vertexTexCoord.y;
+    \\        vec3 face = normalize(mat3(instanceTransform) * vertexNormal * vec3(1.0, 0.0, 1.0));
+    \\        tint = vec4(soil * mix(vec3(0.80, 0.86, 0.74), vec3(1.28, 1.26, 1.05), t) * (0.80 + 0.40 * vertexColor.b), mix(0.22, 1.0, t));
+    \\        worldNormal = normalize(vec3(0.0, 1.0, 0.0) + face * (0.55 * vertexColor.a));
+    \\    }
+    \\#elif defined(FLORA_BARK)
+    \\    tint = vec4(vertexColor.rgb * (0.84 + 0.32 * floraSeed.y), vertexColor.a);
+    \\#else
+    \\    tint = vec4(mix(vec3(0.88, 0.94, 0.90), vec3(0.99, 1.01, 0.82), floraSeed.x * floraSeed.x) * (0.82 + 0.28 * floraSeed.y), vertexColor.r);
+    \\#ifndef FLORA_CARD
+    \\    tint.rgb *= 0.68 + 0.64 * vertexColor.a;
+    \\#endif
+    \\#endif
+    \\    gl_Position = mvp * vec4(wp, 1.0);
+    \\    return;
+    \\
+;
+const flora_vs_body = replaceAll(replaceAll(replaceAll(lit_inst_vs, "void main() {\n", flora_vs_decl), "#ifndef WALL_VERTEX\n    if (sway > 0.0) {\n", flora_vs_move ++ "#ifndef WALL_VERTEX\n    if (sway > 0.0) {\n"), "    tint = vertexColor;\n", flora_vs_tint) ++ "";
+const flora_vs = "#version 330\n#define LIT_LEAF\n#define FLORA" ++ flora_vs_body["#version 330".len..];
+const flora_blade_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_BLADE" ++ flora_vs_body["#version 330".len..];
+const flora_bark_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_BARK" ++ flora_vs_body["#version 330".len..];
+const flora_card_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_CARD" ++ flora_vs_body["#version 330".len..];
+const flora_fs_decl =
+    \\uniform float floraLay;
+    \\flat in vec4 floraSeed;
+    \\flat in highp float floraFoot;
+    \\#ifdef FLORA_BARK
+    \\#define FLORA_BUMP 2.3
+    \\#else
+    \\#define FLORA_BUMP 0.8
+    \\#endif
+    \\#ifdef FLORA_CARD
+    \\#define FLORA_GLOW 0.18
+    \\#else
+    \\#define FLORA_GLOW 0.42
+    \\#endif
+    \\#ifdef FLORA_CARD
+    \\in highp vec4 cardAt;
+    \\in highp vec2 cardLast;
+    \\flat in vec3 cardMix;
+    \\flat in ivec4 cardCell;
+    \\flat in ivec2 cardCellLast;
+    \\flat in vec4 cardTurn;
+    \\uniform float cardFrames;
+    \\vec2 cardUv(vec2 at, ivec2 cell) {
+    \\    return (vec2(cell) + clamp(at, 0.008, 0.992)) / cardFrames;
+    \\}
+    \\float cardIn(vec2 at) {
+    \\    return step(max(abs(at.x - 0.5), abs(at.y - 0.5)), 0.5);
+    \\}
+    \\#endif
+    \\
+;
+const flora_fs_start =
+    \\void main() {
+    \\#ifdef FLORA_BLADE
+    \\    const vec4 texel = vec4(1.0);
+    \\    const float leafCover = 1.0;
+    \\#elif defined(FLORA_BARK)
+    \\    vec4 texel = vec4(texture(texture0, uv).rgb, 1.0);
+    \\    const float leafCover = 1.0;
+    \\    if (!covered()) discard;
+    \\#else
+    \\#ifdef FLORA_CARD
+    \\    vec2 ua = cardUv(cardAt.xy, cardCell.xy);
+    \\    vec2 ub = cardUv(cardAt.zw, cardCell.zw);
+    \\    vec2 uc = cardUv(cardLast, cardCellLast);
+    \\    vec3 part = cardMix * vec3(cardIn(cardAt.xy), cardIn(cardAt.zw), cardIn(cardLast));
+    \\    vec4 ta = texture(texture0, ua);
+    \\    vec4 tb = texture(texture0, ub);
+    \\    vec4 tc = texture(texture0, uc);
+    \\    vec3 heft = part * (vec3(ta.a, tb.a, tc.a) + 0.02);
+    \\    vec4 texel = vec4((ta.rgb * heft.x + tb.rgb * heft.y + tc.rgb * heft.z) / max(heft.x + heft.y + heft.z, 1e-4), dot(part, vec3(ta.a, tb.a, tc.a)));
+    \\#else
+    \\    vec4 texel = texture(texture0, uv, -0.6);
+    \\#endif
+    \\#ifdef FLORA_CARD
+    \\    float small = 0.35;
+    \\#else
+    \\    highp vec2 step1 = dFdx(uv) * vec2(2048.0, 1024.0);
+    \\    highp vec2 step2 = dFdy(uv) * vec2(2048.0, 1024.0);
+    \\    float small = smoothstep(1.0, 3.2, 0.5 * log2(max(max(dot(step1, step1), dot(step2, step2)), 1e-6)));
+    \\#endif
+    \\    float leafCover = mix(clamp((texel.a - 0.42) / max(fwidth(texel.a), 0.002) + 0.5, 0.0, 1.0), smoothstep(0.18, 0.72, texel.a), small);
+    \\#ifndef FLORA_CARD
+    \\    highp vec3 plane = cross(dFdx(worldPos), dFdy(worldPos));
+    \\    leafCover *= smoothstep(0.05, 0.30, abs(dot(normalize(plane), normalize(viewPos - worldPos))));
+    \\#endif
+    \\    if (leafCover < 0.1 || !covered()) discard;
+    \\    if (floraLay > 0.5) {
+    \\        finalColor = vec4(0.0, 0.0, 0.0, leafCover);
+    \\        return;
+    \\    }
+    \\#endif
+    \\
+;
+const flora_fs_normal =
+    \\#ifdef FLORA_BLADE
+    \\    bakedOcc = tint.a;
+    \\#elif defined(FLORA_CARD)
+    \\    vec4 fa = texture(normalMap, ua);
+    \\    vec4 fb = texture(normalMap, ub);
+    \\    vec4 fc = texture(normalMap, uc);
+    \\    vec4 form = (fa * heft.x + fb * heft.y + fc * heft.z) / max(heft.x + heft.y + heft.z, 1e-4);
+    \\    vec3 fn = form.xyz * 2.0 - 1.0;
+    \\    n = normalize(vec3(cardTurn.x * fn.x + cardTurn.z * fn.z, fn.y, cardTurn.y * fn.x + cardTurn.w * fn.z));
+    \\    bakedOcc = form.a;
+    \\#else
+    \\    vec3 nmt = texture(normalMap, uv).xyz;
+    \\    bakedOcc = tint.a * (0.25 + 0.75 * nmt.z);
+    \\    if (dist < 60.0) {
+    \\        highp vec3 dp1 = dFdx(worldPos);
+    \\        highp vec3 dp2 = dFdy(worldPos);
+    \\        highp vec2 du1 = dFdx(uv);
+    \\        highp vec2 du2 = dFdy(uv);
+    \\        highp vec3 p2 = cross(dp2, n);
+    \\        highp vec3 p1 = cross(n, dp1);
+    \\        highp vec3 tt = p2 * du1.x + p1 * du2.x;
+    \\        highp vec3 bb = p2 * du1.y + p1 * du2.y;
+    \\        highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-12));
+    \\        vec2 nm = (nmt.xy * 2.0 - 1.0) * (1.0 - smoothstep(30.0, 60.0, dist));
+    \\        n = normalize((tt * nm.x + bb * nm.y) * im * FLORA_BUMP + n * sqrt(max(1.0 - 0.64 * dot(nm, nm), 0.05)));
+    \\    }
+    \\#endif
+    \\#ifndef FLORA_BLADE
+    \\    if (floraSeed.w > 0.0) {
+    \\#ifdef FLORA_CARD
+    \\        float grain = 0.5;
+    \\#else
+    \\        float grain = nmt.z;
+    \\#endif
+    \\        float lie = smoothstep(0.62, 1.05, n.y * 0.75 + bakedOcc * 0.45 + 0.35 * (grain - 0.5) + 0.2 * (floraSeed.z - 0.5));
+    \\        base = mix(base, vec3(0.86, 0.89, 0.93), lie * floraSeed.w);
+    \\    }
+    \\#endif
+    \\#ifdef FLORA_BARK
+    \\    {
+    \\        float rise = max(worldPos.y - floraFoot, 0.0);
+    \\        float shy = 0.5 - 0.5 * dot(normalize(n.xz + 1e-4), normalize(sunDir.xz + 1e-4));
+    \\        base = mix(vec3(dot(base, vec3(0.30, 0.59, 0.11))), base, 0.72);
+    \\        float ridge = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
+    \\        float wide = dot(textureLod(texture0, uv * 0.19 + floraSeed.xy, 3.0).rgb, vec3(0.30, 0.59, 0.11)) - 0.34;
+    \\        float broad = dot(textureLod(texture0, uv * 0.61 + floraSeed.yz, 2.0).rgb, vec3(0.30, 0.59, 0.11)) - 0.34;
+    \\        base *= mix(1.0, smoothstep(0.02, 0.55, ridge) * 1.25 + 0.12, 1.0 - smoothstep(18.0, 45.0, dist));
+    \\        base *= 1.0 - 0.22 * shy;
+    \\        float damp = 0.62 * shy + 0.30 * (1.0 - smoothstep(0.1, 2.6, rise)) + 0.35 * (floraSeed.z - 0.5) + 3.2 * wide + 2.2 * broad + 1.1 * (0.40 - ridge);
+    \\        float moss = smoothstep(0.62, 1.05, damp) * (1.0 - smoothstep(2.2, 4.6, rise)) * (1.0 - abs(floraSeed.w));
+    \\        base = mix(base, vec3(0.245, 0.265, 0.130) * (0.35 + 1.9 * ridge), moss * 0.62);
+    \\    }
+    \\    const float leafOpen = 1.0;
+    \\#else
+    \\#ifdef FLORA_BLADE
+    \\    const float green = 1.0;
+    \\#else
+    \\    float green = smoothstep(-0.03, 0.02, texel.g - max(texel.r, texel.b));
+    \\    base = mix(colDiffuse.rgb * texel.rgb * dot(tint.rgb, vec3(0.3333)), base, green);
+    \\    base = mix(vec3(dot(base, vec3(0.30, 0.59, 0.11))), base, mix(0.96, 0.76, green));
+    \\#endif
+    \\    float leafOpen = smoothstep(0.03, 0.42, bakedOcc);
+    \\    bakedOcc = 0.10 + 0.90 * sqrt(bakedOcc);
+    \\#endif
+    \\
+;
+const flora_fs_under =
+    \\#ifndef FLORA_CARD
+    \\    amb += sunL * vec3(0.070, 0.080, 0.042) * (1.0 - vis) * (0.35 + 0.65 * ao);
+    \\#endif
+    \\
+;
+const flora_fs_thru =
+    \\#ifndef FLORA_BARK
+    \\        float thin = 0.40 * back * back * back * back + 0.30 * clamp(0.25 - 0.75 * ndl0, 0.0, 1.0);
+    \\#ifdef FLORA_CARD
+    \\        thin *= 0.25;
+    \\#endif
+    \\        lin += kd * leafHue * mix(vec3(0.62, 0.55, 0.58), vec3(0.86, 1.12, 0.60), green) * sunL * mix(vis, 1.0, FLORA_GLOW) * leafOpen * thin * step(-0.5, floraSeed.w);
+    \\#endif
+    \\
+;
+const flora_fs_light = replaceAll(replaceAll(replaceAll(replaceAll(lit_fs_light, "    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;\n", "    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;\n" ++ flora_fs_under), "        lin += kd * leafHue * sunL * vis * ((0.08 + 0.08 * step(1.125, lightLook.w)) * back * back * back * back + (0.05 + 0.06 * step(1.125, lightLook.w)) * clamp(-ndl0, 0.0, 1.0));\n", flora_fs_thru), "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", "    finalColor = vec4(col, leafCover);\n"), "    if (sway > 0.0) key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * 1.2;\n", "#ifdef FLORA_BARK\n    key = ndl * vis * mix(0.5, 1.0, bakedOcc);\n#elif defined(FLORA_CARD)\n    key = ndl * vis * mix(0.12, 0.92, leafOpen);\n#else\n    key = clamp((ndl0 + 0.15) / 1.15, 0.0, 1.0) * vis * mix(0.35, 1.2, leafOpen);\n#endif\n") ++ "";
+const flora_fs_surface = replaceAll(lit_fs_surface, "    if (!gl_FrontFacing) n = sway > 0.0 ? vec3(-n.x, abs(n.y), -n.z) : -n;\n", "") ++ "";
+const flora_fs_body = lit_fs_leaf_head["#version 330".len..] ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ flora_fs_decl ++ flora_fs_start ++ flora_fs_surface ++ flora_fs_normal ++ flora_fs_light;
+const flora_leaf_fs = flora_define ++ flora_fs_body;
+const flora_card_fs = flora_card_define ++ flora_fs_body;
+const flora_blade_fs = flora_blade_define ++ flora_fs_body;
+const flora_bark_fs = flora_bark_define ++ flora_fs_body;
+const flora_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, flora_leaf_fs, flora_card_fs, flora_blade_fs, flora_bark_fs };
+const leaf_table = if (assets.mobile) leaf_sources else flora_sources;
+extern fn glEnable(cap: c_uint) callconv(.c) void;
+extern fn glDisable(cap: c_uint) callconv(.c) void;
 const wall_define = "#version 330\n#define WALL_VERTEX";
 const veil_vs = replaceAll(replaceAll(replaceAll(lit_rigid_vs, "    vec4 p = vec4(vertexPosition, 1.0);\n    vec3 n = vertexNormal;\n", veil_move), "    gl_Position = mvp * p;\n", "    gl_Position = mvp * vec4(p.xyz + pull, 1.0);\n"), "void main() {\n", veil_head ++ "void main() {\n") ++ "";
 
@@ -4395,7 +4680,7 @@ const leaf_lean = programIndex(&leaf_sources, lean_leaf_cut);
 const prop_plain = programIndex(&prop_sources, unlayered_static);
 const wall_plain = programIndex(&prop_sources, unlayered_wall);
 const wall_single = programIndex(&prop_sources, lit_fs_single_wall);
-const leaf_variants = if (assets.mobile) leaf_sources.len else 2;
+const leaf_variants = leaf_table.len;
 const prop_variants = if (assets.mobile) prop_sources.len else 1;
 const shadow_variants = if (assets.mobile) 2 else 1;
 const leaf_program_count = leaf_variants * shadow_variants;
@@ -4474,7 +4759,7 @@ const Scenery = struct {
             const kind = i % leaf_variants;
 
             if (self.wantsLeaf(i)) {
-                const program = sceneryProgram(leaf_sources[0..leaf_variants], i, assets.mobile, self.mode);
+                const program = sceneryProgram(leaf_table[0..leaf_variants], i, assets.mobile, self.mode);
 
                 attachSky(program.shader);
                 self.leaf_programs[i] = program;
@@ -4557,6 +4842,14 @@ fn sceneryShader(comptime sources: []const [:0]const u8, comptime i: usize, comp
 
     const vertex = comptime if (std.mem.startsWith(u8, source, lean_leaf_mark))
         lean_leaf_vs
+    else if (std.mem.startsWith(u8, source, flora_card_define))
+        flora_card_vs
+    else if (std.mem.startsWith(u8, source, flora_blade_define))
+        flora_blade_vs
+    else if (std.mem.startsWith(u8, source, flora_bark_define))
+        flora_bark_vs
+    else if (std.mem.startsWith(u8, source, flora_define))
+        flora_vs
     else if (assets.mobile and std.mem.eql(u8, source, lit_fs_single_wall))
         single_wall_define ++ lit_inst_vs["#version 330".len..]
     else if (assets.mobile and (std.mem.eql(u8, source, lit_fs_prop_wall) or std.mem.eql(u8, source, unlayered_wall)))
@@ -7334,6 +7627,10 @@ pub const Renderer = struct {
     other_scenery: ?Scenery = null,
     leaf_bound: [leaf_program_count]?[inst_names.len]f32 = @splat(null),
     leaf_solid: bool = false,
+    flora: bool = false,
+    flora_card: ?[4]f32 = null,
+    flora_blade: bool = false,
+    flora_lay: f32 = 0,
     world_params: ?LightingParams = null,
     inst_lighting: ?InstanceLighting = null,
     veil: ?Veil = null,
@@ -9553,6 +9850,51 @@ pub const Renderer = struct {
         return if (!r.static_shadow or fx_off & 4 != 0) 0 else if (fx_off & 64 != 0) 2 else if (fx_off & 16 != 0) 3 else if (fx_off & 8192 != 0) 4 else if (softShadows()) 3 else 1;
     }
 
+    pub fn floraOn(r: *Renderer) void {
+        r.flora = true;
+        rlgl.rlDrawRenderBatchActive();
+        glEnable(0x809E);
+    }
+
+    pub fn floraOff(r: *Renderer) void {
+        r.flora = false;
+        r.flora_card = null;
+        rlgl.rlDrawRenderBatchActive();
+        glDisable(0x809E);
+    }
+
+    pub fn floraCard(r: *Renderer, span: ?[4]f32) void {
+        r.flora_card = span;
+    }
+
+    fn floraShader(r: *Renderer, cutout: bool) ?rl.Shader {
+        const kind: usize = if (r.flora_blade) 4 else if (r.flora_card != null) 3 else if (cutout) 2 else 5;
+        const program = r.scenery.leaf_programs[kind];
+        const sh = program.shader;
+
+        if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
+
+        const cache = &r.leaf_bound[kind];
+        const v = r.inst_vals;
+
+        if (cache.* == null) r.setInstanceLighting(sh, r.scenery.leaf_locs[kind]);
+
+        rlgl.rlEnableShader(sh.id);
+        for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        cache.* = v;
+
+        litUniform(rl.GetShaderLocation(sh, "floraLay"), &r.flora_lay, rl.SHADER_UNIFORM_FLOAT);
+
+        if (r.flora_card) |span| {
+            const frames: f32 = 8;
+
+            litUniform(rl.GetShaderLocation(sh, "cardSpan"), &span, rl.SHADER_UNIFORM_VEC4);
+            litUniform(rl.GetShaderLocation(sh, "cardFrames"), &frames, rl.SHADER_UNIFORM_FLOAT);
+        }
+
+        return sh;
+    }
+
     fn leafShader(r: *Renderer, material: rl.Material, covered: bool, cutout: bool) ?rl.Shader {
         const v = r.inst_vals;
         const mode = r.staticMode();
@@ -9659,6 +10001,9 @@ pub const Renderer = struct {
         }
 
         const cutout = cutoutMaterial(material, two_sided);
+        if (!assets.mobile and r.flora) {
+            if (r.floraShader(cutout)) |leaf| return leaf;
+        }
         const equal = cutout and r.equal_cut;
         // Solid moving vegetation uses the same wind lighting as leaves.
         // Only real cutouts may use the race diffuse approximation.

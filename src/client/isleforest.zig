@@ -6,6 +6,7 @@ const mesh = @import("mesh.zig");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
 const propart = @import("propart.zig");
+const flora = @import("flora.zig");
 const settings = @import("settings.zig");
 
 const bigground = @import("bigground.zig");
@@ -294,6 +295,12 @@ fn fillCrown(part: *rl.Mesh, c: Crown) void {
     part.* = next;
 }
 
+fn owned(k: usize) bool {
+    const list = bigground.map().trees;
+
+    return k < list.len and flora.owns(shared.props.info(list[k].prop));
+}
+
 fn column(v: f32) usize {
     return @intFromFloat(std.math.clamp(@floor(v / cell) + across / 2, 0, across - 1));
 }
@@ -473,6 +480,8 @@ fn nearer(_: void, a: Batch, b: Batch) bool {
 }
 
 pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f32, outer: f32) void {
+    flora.cast(r, eye, outer);
+
     if (groups.len == 0) load(scenery);
     if (fixed == 0 or stage.len == 0) return;
 
@@ -482,7 +491,7 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
     r.setSway(1);
 
     for (0..kind_n) |k| {
-        if (models[k][2] == null) continue;
+        if (models[k][2] == null or owned(k)) continue;
 
         edge[k].start = used;
 
@@ -574,7 +583,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     }
 
     for (0..kind_n) |k| {
-        if (models[k][0] == null) continue;
+        if (models[k][0] == null or owned(k)) continue;
 
         const fade = scenery.treeFade(@backingInt(island.trees[k].prop));
         var bands: [level_n]Band = undefined;

@@ -2407,6 +2407,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const crowns = on(4) and bigground.active();
     const crowns_late = crowns and assets.mobile and !casting and isleforest.behind(v.eye);
     if (crowns and !crowns_late) isleforest.draw(r, v.eye, scenery);
+    if (crowns and !casting) @import("flora.zig").draw(r, v.eye);
+    if (crowns and !casting) @import("blades.zig").draw(r, v.eye);
     if (on(8)) if (bigground.active()) isleturf.draw(r, v.eye) else cover.draw(r, v.eye);
     if (on(8)) raceside.draw(r, v.eye);
     mark(3);

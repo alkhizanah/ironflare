@@ -1,5 +1,6 @@
 const std = @import("std");
 const isleforest = @import("isleforest.zig");
+const flora = @import("flora.zig");
 const bigground = @import("bigground.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
@@ -1335,6 +1336,7 @@ pub const Props = struct {
 
     pub fn unload(p: *Props, gpa: std.mem.Allocator) void {
         batches_ready = false;
+        if (!assets.mobile) flora.unload();
 
         for (&p.slots) |*slot| {
             if (slot.model) |m| dropModel(m);
@@ -1969,6 +1971,12 @@ pub const Props = struct {
 
     pub fn draw(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         p.drawWhere(r, eye, forward, false, false);
+
+        if (!assets.mobile and flora.gardens()) {
+            flora.load(p);
+
+            if (r.phase == .shadow) flora.cast(r, eye, 1e9) else flora.draw(r, eye);
+        }
     }
 
     pub fn castExtra(p: *Props, r: *gfx.Renderer, list: []const world.Placement) void {
@@ -2265,7 +2273,7 @@ pub const Props = struct {
         var out: u32 = 0;
 
         for (&p.slots, 0..) |*slot, i| {
-            if (slot.model == null or glassy(i) or bounds[i].spheres.len == 0) continue;
+            if (slot.model == null or glassy(i) or bounds[i].spheres.len == 0 or flora.owns(props.info(@fromBackingInt(@intCast(i))))) continue;
             pick_task_starts[pick_kind_count] = pick_task_count;
             pick_kinds[pick_kind_count] = @intCast(i);
             pick_kind_count += 1;
@@ -2636,7 +2644,7 @@ pub const Props = struct {
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(i)));
 
-            if (glassy(i) != glass or (!glass and drawnLate(i) != late)) continue;
+            if (glassy(i) != glass or (!glass and drawnLate(i) != late) or flora.owns(info)) continue;
             const limit = reach(info.group, shadow) * (if (shadow) @min(settings.view_dist, 1) else settings.view_dist);
             const limit2 = limit * limit;
             var n: usize = 0;

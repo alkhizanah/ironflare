@@ -5,6 +5,7 @@ const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
+const flora = @import("flora.zig");
 const propart = @import("propart.zig");
 
 const bigground = @import("bigground.zig");
@@ -132,6 +133,14 @@ fn load(turf: battle.Turf) void {
     models[@backingInt(Kind.straw)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.44, .lean = 0.2, .wide = 1.25, .low = turf.straw.low, .high = turf.straw.high }, 3);
     models[@backingInt(Kind.blade)] = tuft(.{ .cut = blades, .cards = 3, .height = 0.42, .lean = 0.18, .low = turf.blade.low, .high = turf.blade.high }, 7);
     models[@backingInt(Kind.fern)] = tuft(.{ .cut = .{ .x = 94, .y = 356, .w = 60, .h = 154 }, .cards = 5, .height = 0.72, .lean = 0.75, .low = turf.fern.low, .high = turf.fern.high }, 11);
+    if (!assets.mobile) {
+        if (flora.fern()) |real| {
+            if (models[@backingInt(Kind.fern)]) |plain| rl.UnloadModel(plain);
+
+            models[@backingInt(Kind.fern)] = real;
+        }
+    }
+
     models[@backingInt(Kind.pink)] = tuft(.{ .cut = .{ .x = 192, .y = 262, .w = 96, .h = 90 }, .cards = 2, .height = 0.4, .lean = 0.1, .low = .{ 190, 190, 190 }, .high = .{ 255, 255, 255 } }, 13);
     models[@backingInt(Kind.pale)] = tuft(.{ .cut = .{ .x = 290, .y = 262, .w = 92, .h = 90 }, .cards = 2, .height = 0.36, .lean = 0.1, .low = .{ 190, 190, 190 }, .high = .{ 255, 255, 255 } }, 17);
     models[@backingInt(Kind.pebble)] = pebble(turf.pebble);
@@ -227,6 +236,8 @@ fn fill(t: *Tile, tx: i32, tz: i32) void {
             if (h < island.sea_level + 1.6 or beds.taken(x, z, 0)) continue;
 
             const kind = choose(island, x, z, h, ix, iz) orelse continue;
+
+            if (!flora.off() and (kind == .short or kind == .blade or kind == .straw)) continue;
 
             if (island.roadGap(x, z) < 4.4) continue;
 
@@ -341,7 +352,9 @@ fn lay(eye: Vec3) void {
                     const grown = it.size * (1 - shared.terrain.smooth(it.far * 0.62, it.far, away));
                     const m = mesh.transform(.{ .x = it.x, .y = it.y, .z = it.z }, mesh.Basis.yawed(it.yaw), @max(grown, 0.02));
 
-                    flat[slot] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
+                    const seed = if (it.kind == .fern and !flora.off()) 0.02 + it.yaw * 0.15 else m.m7;
+
+                    flat[slot] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, seed, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
                     span.count += 1;
                 }
             }
@@ -386,7 +399,12 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     for (models, spans, 0..) |model, row, k| {
         const kind: Kind = @fromBackingInt(@intCast(k));
 
-        r.setSway(if (kind == .pebble) 0 else 4);
+        const real = kind == .fern and !flora.off();
+
+        r.setSway(if (kind == .pebble) 0 else if (real) 1 else 4);
+        if (real) r.floraOn();
+
+        defer if (real) r.floraOff();
 
         var start: u32 = 0;
         var len: u32 = 0;

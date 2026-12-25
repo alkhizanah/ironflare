@@ -193,7 +193,7 @@ fn crowns(s: Sheet, dim: []u8, litter: []u8) void {
                 const gap = std.math.hypot(s.at(i) - p.pos.x, s.at(j) - p.pos.z) / wide;
                 const ragged = plants.hash(@intCast(i), @intCast(j), 311) - 0.5;
 
-                deepen(&dim[j * s.n + i], dark * fade(0.1, 1.3, gap));
+                deepen(&dim[j * s.n + i], (if (@import("flora.zig").off()) dark else dark * 0.5) * fade(0.1, 1.3, gap));
                 deepen(&litter[j * s.n + i], leafy * fade(0.35, 1.3, gap + ragged * 0.5));
             }
         }
