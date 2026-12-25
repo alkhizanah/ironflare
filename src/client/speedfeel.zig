@@ -4,6 +4,7 @@ const shared = @import("shared");
 const theme = @import("theme.zig");
 const vehicleart = @import("vehicleart.zig");
 const fx = @import("speedfx.zig");
+const gfx = @import("gfx.zig");
 const rlgl = @import("rlgl");
 
 const vehicle = shared.vehicle;
@@ -45,6 +46,7 @@ pub fn reset() void {
     kick = 0;
     armed = true;
     puffs = @splat(.{});
+    gfx.road_run = .{ 0, 0 };
 }
 
 pub fn tick(v: vehicle.Vehicle, dt: f32) void {
@@ -81,11 +83,15 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     const fov_want = std.math.clamp(fx.fov_speed * speed + transient, 0, fx.fov_cap);
     fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
-    if (!v.racing) return;
-    smoke(v, dt);
+    if (v.racing) smoke(v, dt);
+
     pace = std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
     show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
+
+    const moved = v.forward().scale(v.speed / 60);
+
+    gfx.road_run = .{ moved.x, moved.z };
 }
 
 pub fn blur() f32 {

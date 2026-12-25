@@ -116,6 +116,7 @@ pub var vehicle_fill: f32 = 1.4;
 pub var env_desat: f32 = 0.6;
 pub var sky_desat: f32 = 0.22;
 pub var speed_blur: f32 = 0;
+pub var road_run: [2]f32 = .{ 0, 0 };
 pub var amb_shape = [4]f32{ 1.0, 0.1, 0.9, 0.5 };
 const world_exposure: f32 = 0.95;
 const world_amb: f32 = 1.14;
@@ -1352,6 +1353,40 @@ const common_fs =
     \\
 ;
 
+const road_motion = if (assets.mobile) "" else
+    \\uniform highp vec2 roadMotion;
+    \\float roadGrain(highp vec2 p, float scale, float slice) {
+    \\    highp vec2 dx = dFdx(p);
+    \\    highp vec2 dy = dFdy(p);
+    \\    float still = texture(matLib, vec3(p * scale, slice)).r;
+    \\    float run = length(roadMotion);
+    \\    if (run < 0.02) return still;
+    \\    highp vec2 along = roadMotion / run;
+    \\    highp vec2 side = vec2(-along.y, along.x);
+    \\    float thin = max(length(vec2(dot(side, dx), dot(side, dy))), 1e-5);
+    \\    float own = length(vec2(dot(along, dx), dot(along, dy)));
+    \\    float reach = min(run, thin * 40.0);
+    \\    if (reach < own) return still;
+    \\    highp vec2 step3 = along * reach * 0.333;
+    \\    highp vec2 g1 = along * max(own, min(reach * 0.4, thin * 14.0)) * scale;
+    \\    highp vec2 g2 = side * thin * scale;
+    \\    float sum = textureGrad(matLib, vec3(p * scale, slice), g1, g2).r;
+    \\    sum += textureGrad(matLib, vec3((p - step3) * scale, slice), g1, g2).r;
+    \\    sum += textureGrad(matLib, vec3((p + step3) * scale, slice), g1, g2).r;
+    \\    float streak = 0.5 + (sum / 3.0 - 0.5) * 2.1;
+    \\    return mix(still, streak, smoothstep(0.15, 0.8, run) * 0.85);
+    \\}
+    \\
+;
+
+const road_grain = if (assets.mobile)
+    \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(0.72, 0.64, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
+    \\
+else
+    \\            float aggregate = roadGrain(worldPos.xz, mix(0.72, 0.64, frontier), mix(47.0, 42.0, frontier)) - 0.5;
+    \\
+;
+
 const lit_fs_head =
     \\#version 330
     \\#ifndef HELD_SUN
@@ -1509,6 +1544,8 @@ const lit_fs_head =
     \\uniform highp vec2 shadowFar;
     \\uniform int fxBits;
     \\uniform mediump sampler2DArray matLib;
+    \\
+++ road_motion ++
     \\uniform sampler2D partMask;
     \\uniform vec4 partTint[3];
     \\uniform vec3 partMean;
@@ -2516,7 +2553,8 @@ const lit_fs_deco =
     \\#else
     \\            float frontier = terrainEven.w;
     \\#endif
-    \\            float aggregate = texture(matLib, vec3(worldPos.xz * mix(0.72, 0.64, frontier), mix(47.0, 42.0, frontier))).r - 0.5;
+    \\
+++ road_grain ++
     \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier)).r;
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
     \\            float cracks = clamp(1.35 - (0.825 - wear) * hairline, 0.0, 1.0) * min(1.0, 0.06 * hairline);
@@ -5873,6 +5911,7 @@ const Locs = struct {
     terrain_snow: c_int,
     terrain_pave: c_int,
     terrain_even: c_int,
+    road_motion: c_int,
     terrain_scree: c_int,
     mat_on: c_int,
     mat_id: c_int,
@@ -5981,6 +6020,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .terrain_snow = rl.GetShaderLocation(sh, "terrainSnow"),
         .terrain_pave = rl.GetShaderLocation(sh, "terrainPave"),
         .terrain_even = rl.GetShaderLocation(sh, "terrainEven"),
+        .road_motion = rl.GetShaderLocation(sh, "roadMotion"),
         .terrain_scree = rl.GetShaderLocation(sh, "terrainScree"),
         .mat_on = rl.GetShaderLocation(sh, "matOn"),
         .mat_id = rl.GetShaderLocation(sh, "matId"),
@@ -8834,6 +8874,7 @@ pub const Renderer = struct {
         const no_detail: f32 = 0;
 
         litUniform(l.post, &post_on, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(l.road_motion, &road_run, rl.SHADER_UNIFORM_VEC2);
         litUniform(l.fog_color, if (battlesea.air(r.environment.id)) |c| c else if (hazy or photo.sky != null) &r.haze_color else &r.fog_color, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.detail, &no_detail, rl.SHADER_UNIFORM_FLOAT);
 

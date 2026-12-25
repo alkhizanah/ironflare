@@ -67,6 +67,12 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
         return;
     }
 
+    const wheel = @import("driving.zig");
+
+    if (playing and @import("battle.zig").active() and wheel.place == 0) {
+        if (wheel.current(g)) |ridden| speedfeel.lines(ridden);
+    }
+
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
@@ -1725,7 +1731,7 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         const s = v.spec();
         const x = if (touch.shown) w / 2 - 160 * u else 36 * u;
         const base = if (!touch.shown) h - 118 * u else dockBase(w, h, u) - 74 * u;
-        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
+        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6 * (if (shared.vehicle.openRoads()) race_dial else 1)))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
         const bar_x = x + @max(nw, 60 * u) + 16 * u;
