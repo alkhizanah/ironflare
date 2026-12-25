@@ -8,9 +8,9 @@ const kit = @import("kit.zig");
 const frame = @import("frame.zig");
 const slant = @import("slant.zig");
 const air = @import("air.zig");
-const jetart = @import("jetart.zig");
 const jetmode = @import("jetmode.zig");
 const jetstage = @import("jetstage.zig");
+const jetpics = @import("jetpics.zig");
 
 const Map = shared.terrain.Map;
 const jetfight = shared.jetfight;
@@ -19,6 +19,8 @@ const fleet = jetfight.fleet;
 const sizes = [_]u8{ 1, 2, 3, 4, 6, 8 };
 const goals = [_]u8{ 5, 10, 15, 20, 30 };
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
+
+const across = 5;
 
 const Row = enum { size, goal, level };
 
@@ -39,15 +41,14 @@ fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {
 
 fn jetCard(i: usize, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) void {
     const path = frame.chamfer(frame.box(r), @splat(10 * s));
-    const lift: f32 = if (on) 0.07 else if (hover) 0.035 else 0;
-    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.045), kit.yellow, lift);
-    const ink = if (on) kit.yellow else kit.cream;
-    const room = r.height - 34 * s;
+    const lift: f32 = if (on) 0.1 else if (hover) 0.05 else 0;
+    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift);
+    const pad = 8 * s;
 
     slant.fill(path, .solid(theme.fade(face, a)));
-    jetart.outline(i, r.x + r.width / 2, r.y + 4 * s + room / 2, @min(room, r.width * 0.9) * 0.42, 1.6 * s, theme.fade(ink, a));
+    jetpics.draw(i, .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - pad * 2, .height = r.height - pad - 30 * s }, a);
     frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, theme.fade(if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a));
-    frame.centred(theme.bold, air.specs[i].name, r.x + r.width / 2, r.y + r.height - 20 * s, 15 * s, r.width - 12 * s, theme.fade(kit.cream, a));
+    frame.centred(theme.bold, air.specs[i].name, r.x + r.width / 2, r.y + r.height - 17 * s, 16 * s, r.width - 12 * s, theme.fade(if (on) kit.yellow else kit.cream, a));
 }
 
 fn figure(x: f32, cy: f32, w: f32, s: f32, name: [:0]const u8, value: [:0]const u8, part: f32, a: f32) void {
@@ -117,6 +118,9 @@ pub fn run() ?Map {
 
     rl.EnableCursor();
 
+    jetpics.open();
+
+    defer jetpics.close();
     defer jetstage.release();
 
     while (!rl.WindowShouldClose()) {
@@ -162,7 +166,7 @@ pub fn run() ?Map {
         }
 
         jet_sel = cycle(jet_sel, dx, fleet.len);
-        size_sel = cycle(size_sel, dy, sizes.len);
+        jet_sel = cycle(jet_sel, dy * across, fleet.len);
 
         backdrop.open(dt);
         theme.enterScene(theme.tag("jets", 0));
@@ -191,9 +195,11 @@ pub fn run() ?Map {
         const left = c.card.x + side;
         const grid_w = c.card.width - side * 2 - list_w - 40 * s;
         const gap = @round(14 * s);
-        const card_w = @floor((grid_w - gap * (fleet.len - 1)) / fleet.len);
-        const card_h = @floor(@min(tall * 0.27, card_w * 1.15));
-        const stage: rl.Rectangle = .{ .x = left, .y = top + 20 * s, .width = grid_w, .height = tall - card_h - gap - 20 * s };
+        const lines: f32 = @ceil(@as(f32, fleet.len) / across);
+        const card_w = @floor((grid_w - gap * (across - 1)) / across);
+        const card_h = @floor(@min(tall * 0.185, card_w * 0.68));
+        const cards_h = card_h * lines + gap * (lines - 1);
+        const stage: rl.Rectangle = .{ .x = left, .y = top + 20 * s, .width = grid_w, .height = tall - cards_h - gap - 20 * s };
         const list_x = left + grid_w + 40 * s;
         const lead = theme.reveal(1).a;
 
@@ -201,9 +207,10 @@ pub fn run() ?Map {
         jetstage.draw(fleet[jet_sel], stage, dt, lead);
 
         for (fleet, 0..) |kind, i| {
-            const col: f32 = @floatFromInt(i);
-            const in = theme.reveal(1 + col * 0.3);
-            const r = in.move(.{ .x = left + (card_w + gap) * col, .y = top + tall - card_h, .width = card_w, .height = card_h });
+            const col: f32 = @floatFromInt(i % across);
+            const line: f32 = @floatFromInt(i / across);
+            const in = theme.reveal(1 + col * 0.3 + line * 0.5);
+            const r = in.move(.{ .x = left + (card_w + gap) * col, .y = top + tall - cards_h + (card_h + gap) * line, .width = card_w, .height = card_h });
             const feel = theme.touched(theme.tag("jet-kind", i), kit.hit(r), kit.hovering(r));
 
             if (feel.click) jet_sel = i;
@@ -213,7 +220,7 @@ pub fn run() ?Map {
 
         const list_in = theme.reveal(2.5);
 
-                const figures_end = figures(list_x, top, list_w, s, list_in.a);
+        const figures_end = figures(list_x, top, list_w, s, list_in.a);
         const size_y = figures_end + 66 * s;
         const goal_y = size_y + 46 * s + 48 * s;
         const level_y = goal_y + 46 * s + 48 * s;
@@ -237,7 +244,7 @@ pub fn run() ?Map {
         if (v.keyed()) {
             const keys = [_]theme.Hint{
                 .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
-                .{ .key = if (theme.pad_live) "D-pad" else "Left / Right", .label = "Jet" },
+                .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Jet" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Sides" },
                 .{ .key = if (theme.pad_live) "X / Y" else "Z / C", .label = "Kills" },
                 .{ .key = if (theme.pad_live) "LT / RT" else "R / F", .label = "Difficulty" },

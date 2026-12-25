@@ -29,20 +29,20 @@ pub const names = [jetfight.seats][:0]const u8{ "You", "Flint", "Vapor", "Slate"
 const radar_reach: f32 = 6000;
 
 const keyboard = [_]hud.Key{
-    .{ .k = "Mouse", .a = "Fly" },       .{ .k = "W", .a = "Afterburner" },
-    .{ .k = "S", .a = "Air brake" },     .{ .k = "Space", .a = "Hard turn" },
-    .{ .k = "A / D", .a = "Roll" },      .{ .k = "Q / E", .a = "Rudder" },
-    .{ .k = "Arrows", .a = "Stick" },    .{ .k = "LMB", .a = "Gun" },
-    .{ .k = "RMB / F", .a = "Missiles" }, .{ .k = "X", .a = "Flares" },
+    .{ .k = "Mouse", .a = "Fly" },           .{ .k = "W", .a = "Afterburner" },
+    .{ .k = "S", .a = "Air brake" },         .{ .k = "Space", .a = "Hard turn" },
+    .{ .k = "A / D", .a = "Roll" },          .{ .k = "Q / E", .a = "Rudder" },
+    .{ .k = "Arrows", .a = "Stick" },        .{ .k = "LMB", .a = "Gun" },
+    .{ .k = "RMB / F", .a = "Missiles" },    .{ .k = "X", .a = "Flares" },
     .{ .k = "R / Tab", .a = "Next target" }, .{ .k = "C", .a = "Look at target" },
 };
 
 const controller = [_]hud.Key{
-    .{ .k = "LS", .a = "Fly" },        .{ .k = "RS", .a = "Look" },
-    .{ .k = "RT", .a = "Afterburner" }, .{ .k = "LT", .a = "Air brake" },
+    .{ .k = "LS", .a = "Fly" },            .{ .k = "RS", .a = "Look" },
+    .{ .k = "RT", .a = "Afterburner" },    .{ .k = "LT", .a = "Air brake" },
     .{ .k = "LT + RT", .a = "Hard turn" }, .{ .k = "RB", .a = "Gun" },
-    .{ .k = "LB", .a = "Missiles" },   .{ .k = "X", .a = "Flares" },
-    .{ .k = "Y", .a = "Next target" }, .{ .k = "B", .a = "Look at target" },
+    .{ .k = "LB", .a = "Missiles" },       .{ .k = "X", .a = "Flares" },
+    .{ .k = "Y", .a = "Next target" },     .{ .k = "B", .a = "Look at target" },
     .{ .k = "Start", .a = "Pause" },
 };
 
@@ -175,7 +175,7 @@ fn radio(w: f32, s: f32) void {
     const tall = 50 * s;
     const wide = tall + 14 * s + @max(widthOf(theme.body, text, size), widthOf(theme.bold, name, 14 * s)) + 18 * s;
     const x = if (touch.shown) w / 2 - wide / 2 else 40 * s;
-    const y = if (touch.shown) 62 * s else 40 * s;
+    const y = if (touch.shown) 62 * s else if (@import("settings.zig").show_fps) 72 * s else 40 * s;
     const inset = 9 * s;
 
     rl.DrawRectangleRec(.{ .x = x, .y = y, .width = wide, .height = tall }, theme.fade(plate, a));

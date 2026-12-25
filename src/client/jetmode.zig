@@ -860,6 +860,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
     r.setDetailMode(0);
     r.setSheen(0.75);
     r.ambientBoost(1.35);
+    @import("jetpaint.zig").begin(r, from);
 
     for (&fight.fighters, 0..) |*p, i| {
         if (!p.active or !p.alive or i == jetfight.you) continue;

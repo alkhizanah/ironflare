@@ -45,21 +45,49 @@ const fs_src =
     \\uniform vec4 colDiffuse;
     \\uniform vec3 eye;
     \\out vec4 finalColor;
+    \\const vec3 key = vec3(0.532, 0.774, 0.339);
+    \\const vec3 kick = vec3(-0.755, 0.252, -0.604);
+    \\vec3 studio(vec3 d, float rough) {
+    \\    vec3 c = mix(vec3(0.035, 0.035, 0.045), vec3(0.34, 0.42, 0.55), smoothstep(-0.2, 0.7, d.y));
+    \\    float band = (d.y - 0.1) / mix(0.09, 0.42, rough);
+    \\    c += vec3(1.05, 0.98, 0.88) * exp(-band * band) * mix(1.0, 0.5, rough);
+    \\    c += vec3(4.6, 4.3, 3.8) * smoothstep(0.95 - 0.34 * rough, 1.0, dot(d, key)) * mix(1.0, 0.45, rough);
+    \\    c += vec3(1.0, 1.35, 1.9) * smoothstep(0.86 - 0.3 * rough, 1.0, dot(d, kick));
+    \\    return c;
+    \\}
+    \\vec3 raised(vec3 n, float h) {
+    \\    vec3 px = dFdx(world);
+    \\    vec3 py = dFdy(world);
+    \\    vec3 a = cross(py, n);
+    \\    vec3 b = cross(n, px);
+    \\    float det = dot(px, a);
+    \\    vec3 g = sign(det) * (dFdx(h) * a + dFdy(h) * b) * 0.03;
+    \\    float len = length(g);
+    \\    float cap = abs(det) * 0.55;
+    \\    if (len > cap) g *= cap / max(len, 1e-9);
+    \\    return normalize(abs(det) * n - g);
+    \\}
     \\void main() {
     \\    vec3 n = normalize(nrm);
     \\    vec3 v = normalize(eye - world);
     \\    if (dot(n, v) < 0.0) n = -n;
     \\    vec3 paint = pow(texture(texture0, uv).rgb * colDiffuse.rgb * tint.rgb, vec3(2.2));
-    \\    vec3 key = normalize(vec3(0.55, 0.8, 0.35));
-    \\    vec3 kick = normalize(vec3(-0.75, 0.25, -0.6));
-    \\    float up = n.y * 0.5 + 0.5;
-    \\    vec3 lit = mix(vec3(0.16, 0.15, 0.15), vec3(0.55, 0.62, 0.74), up);
-    \\    lit += vec3(2.5, 2.35, 2.1) * max(dot(n, key), 0.0);
-    \\    lit += vec3(0.5, 0.65, 0.9) * max(dot(n, kick), 0.0);
-    \\    float gloss = pow(max(dot(n, normalize(key + v)), 0.0), 42.0) * 0.55;
-    \\    float edge = pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.22;
-    \\    vec3 c = paint * lit + vec3(1.0, 0.96, 0.9) * gloss + vec3(0.6, 0.72, 0.9) * edge;
-    \\    c = c * (1.0 + c * 0.12) / (1.0 + c * 0.62);
+    \\    float lum = dot(paint, vec3(0.3, 0.59, 0.11));
+    \\    n = raised(n, sqrt(lum));
+    \\    float rough = mix(0.16, 0.46, smoothstep(0.015, 0.2, lum));
+    \\    float nv = max(dot(n, v), 0.0);
+    \\    vec3 h = normalize(key + v);
+    \\    float under = mix(0.42, 1.0, smoothstep(-0.9, 0.35, n.y));
+    \\    vec3 lit = mix(vec3(0.07, 0.07, 0.08), vec3(0.32, 0.38, 0.5), n.y * 0.5 + 0.5) * under;
+    \\    lit += vec3(1.85, 1.72, 1.52) * max(dot(n, key), 0.0);
+    \\    lit += vec3(0.4, 0.58, 0.9) * max(dot(n, kick), 0.0);
+    \\    float a2 = rough * rough * rough * rough;
+    \\    float nh = max(dot(n, h), 0.0);
+    \\    float d = nh * nh * (a2 - 1.0) + 1.0;
+    \\    float sun = min(a2 / (3.1416 * d * d), 14.0) * max(dot(n, key), 0.0) * 0.16;
+    \\    float mirror = 0.055 + 0.75 * pow(1.0 - nv, 5.0) * (1.0 - rough * 0.8);
+    \\    vec3 c = paint * lit + studio(reflect(-v, n), rough) * mirror * under + vec3(1.0, 0.95, 0.86) * sun;
+    \\    c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
     \\    finalColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
     \\}
 ;

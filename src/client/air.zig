@@ -23,6 +23,7 @@ const Vec3 = math.Vec3;
 const vec = math.vec;
 const Basis = mesh.Basis;
 const jetmode = @import("jetmode.zig");
+const jetpaint = @import("jetpaint.zig");
 const jetparts = @import("jetparts.zig");
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -1701,9 +1702,9 @@ pub fn drawBody(r: *gfx.Renderer, kind: usize, center: Vec3, basis: Basis, eye: 
 
     const body = if (d2 > reach * reach * 400) ar.far orelse ar.mid orelse ar.body else if (d2 > reach * reach * 64) ar.mid orelse ar.body else ar.body;
 
-    painted(body, true);
-    r.drawModelLit(body, mesh.transform(center.sub(basis.y.scale(middleOf(kind))), basis, s.scale));
-    painted(body, false);
+    const at = mesh.transform(center.sub(basis.y.scale(middleOf(kind))), basis, s.scale);
+
+    if (r.phase == .main) jetpaint.draw(r, body, at) else r.drawModelLit(body, at);
 }
 
 pub fn painted(model: rl.Model, on: bool) void {

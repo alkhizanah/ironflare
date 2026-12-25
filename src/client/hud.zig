@@ -80,7 +80,10 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     if (jetmode.active) {
         if (!playing) return pause(g, pad, .none);
 
-        if (!net.dialogUp() and !jetmode.over()) jethud.draw(g);
+        if (!net.dialogUp() and !jetmode.over()) {
+            jethud.draw(g);
+            cornerFps(w, h, u);
+        }
 
         return;
     }
@@ -88,7 +91,10 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     if (dronemode.active) {
         if (!playing) return pause(g, pad, .none);
 
-        if (!net.dialogUp()) dronehud.draw(g, font);
+        if (!net.dialogUp()) {
+            dronehud.draw(g, font);
+            cornerFps(w, h, u);
+        }
 
         return;
     }
@@ -160,6 +166,14 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
         fpsBadge(@round(px), @round(py), u);
     }
+}
+
+fn cornerFps(w: f32, h: f32, u: f32) void {
+    if (!settings.show_fps) return;
+
+    const beside = touch.besidePause(w, h);
+
+    fpsBadge(@round(if (touch.shown) beside.x else 22 * u), @round(if (touch.shown) beside.y - 17 * u else 22 * u), u);
 }
 
 fn fpsBadge(x: f32, y: f32, u: f32) void {
