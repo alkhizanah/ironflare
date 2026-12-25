@@ -38,6 +38,7 @@ const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
 const racket = @import("racket.zig");
+const tennis = @import("tennis.zig");
 const reload = @import("reload.zig");
 const energy = @import("energy.zig");
 const sniper = @import("sniper.zig");
@@ -191,7 +192,9 @@ fn racketPose(g: *const Game, v: View) Pose {
     const drop: Vec3 = .{ .y = -g.arsenal.switching * 0.8 };
     const b = (racket.Grip{ .hand = held.hand, .blade = fromView(v, held.blade), .face = fromView(v, held.face) }).basis();
 
-    return .{ .origin = v.eye.add(fromView(v, held.hand.add(drop))), .basis = b };
+    const back = tennis.state.hit_way.scale(-0.35 * tennis.giveOf(game_mod.you).frame);
+
+    return .{ .origin = v.eye.add(fromView(v, held.hand.add(drop))).add(back), .basis = racket.given(b, game_mod.you) };
 }
 
 fn swordPose(g: *const Game, v: View) Pose {
@@ -2697,6 +2700,9 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
         cosmetic_finish = profile.equippedFinish(held.weapon);
         barrel_turn = a.turn;
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
+
+        if (racket.used(held.weapon)) @import("strings.zig").draw(r, game_mod.you, pose.origin, pose.basis, true);
+
         barrel_turn = 0;
         r.gunMaps(false);
         cosmetic_finish = null;

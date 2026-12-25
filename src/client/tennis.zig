@@ -175,6 +175,8 @@ pub const State = struct {
     last_shot: Shot = .drive,
     hit_at: Vec3 = .{},
     hit_age: f32 = 9,
+    hit_by: u8 = 0,
+    held_for: f32 = 0,
     hit_way: Vec3 = .{},
     own_spot: Vec3 = .{ .x = 0.1, .z = 1 },
     nudge: f32 = 0,
@@ -295,7 +297,7 @@ fn shaded(court: Court, mean: f32) bool {
         for (group) |pl| {
             const info = shared.props.info(pl.kind);
 
-            if (!info.foliage or info.group == .ground) continue;
+            if (info.group != .tree and (!info.foliage or info.group == .ground)) continue;
             if (pl.pos.y + info.max[1] * pl.scale < mean + 1.3 or pl.pos.y + info.min[1] * pl.scale > mean + 5) continue;
 
             const r = @max(@max(-info.min[0], info.max[0]), @max(-info.min[2], info.max[2])) * pl.scale + 0.4;
@@ -924,6 +926,8 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
     state.force = @min(1, @as(f32, if (shot == .smash) 0.65 else if (shot == .drive) 0.3 else 0.1) + @as(f32, if (grade == .perfect) 0.35 else 0));
     state.hit_at = at;
     state.hit_age = 0;
+    state.hit_by = @intCast(slot);
+    state.held_for = if (fails) 0.045 else 0.055 + 0.04 * state.force;
     state.hit_way = flight.velocity(0).normalize();
     p.pos = at;
     p.vel = flight.velocity(0);
@@ -945,7 +949,6 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
     state.call_t = 0;
     state.kmh = p.vel.length() * 3.6;
     state.nudge = 0.4 + 0.6 * state.force;
-    g.parry.hold = if (fails) 0 else 0.022 + 0.04 * state.force;
 }
 
 fn grounded(at: Vec3) Vec3 {
@@ -976,6 +979,26 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
     g.feelBlast(at, blast);
 }
 
+pub const Give = struct { strings: f32 = 0, frame: f32 = 0 };
+
+pub fn giveOf(slot: usize) Give {
+    if (!active() or slot != state.hit_by or state.hits == 0 or state.hit_age > 0.36) return .{};
+
+    const deep = 0.042 + 0.036 * state.force;
+    const back = 0.024 + 0.04 * state.force;
+
+    if (state.hit_age < state.held_for) {
+        const k = @sin(state.hit_age / state.held_for * std.math.pi);
+
+        return .{ .strings = deep * k, .frame = back * k };
+    }
+
+    const gone = state.hit_age - state.held_for;
+    const ring = -@sin(gone * 88) * @exp(-gone * 13);
+
+    return .{ .strings = deep * 0.45 * ring, .frame = back * 0.16 * ring };
+}
+
 pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
     if (state.phase == .serve) {
         const by = serverSlot();
@@ -992,6 +1015,15 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
 
     if (state.phase != .rally) {
         p.active = false;
+
+        return;
+    }
+
+    if (state.hit_age < state.held_for) {
+        const give = giveOf(state.hit_by);
+
+        p.pos = state.hit_at.sub(state.hit_way.scale(give.strings + give.frame));
+        p.vel = state.flight.velocity(0);
 
         return;
     }
@@ -1192,8 +1224,8 @@ pub fn tick(g: *Game, dt: f32) void {
     state.since += dt;
     state.nudge *= @exp(-dt * 14);
 
-    for (&state.swings) |*s| {
-        s.t += dt;
+    for (&state.swings, 0..) |*s, i| {
+        s.t += dt * @as(f32, if (i == state.hit_by and state.hit_age < state.held_for) 0.2 else 1);
         s.dash += dt;
     }
 

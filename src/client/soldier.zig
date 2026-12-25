@@ -1878,11 +1878,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (b.dead < 0 and falls[n] == null) {
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
                 if (racket.used(b.weapon)) {
-                    const swung = racket.carried(acts[n], basis, hand);
+                    const swung = racket.given(racket.carried(acts[n], basis, hand), i);
 
                     if (r.phase == .main) strokes.swept(i, hand, racket.bladeOf(swung), g.time);
 
                     render.drawGunBare(r, models, arts, b.weapon, hand, swung, 1, level == 0);
+                    @import("strings.zig").draw(r, i, hand, swung, false);
 
                     continue;
                 }

@@ -132,6 +132,14 @@ pub fn loose() f32 {
     return math.clamp01((s.t - s.lead - through_s) / home_s);
 }
 
+pub fn given(b: Basis, slot: usize) Basis {
+    const frame = tennis.giveOf(slot).frame;
+
+    if (@abs(frame) < 0.0005) return b;
+
+    return strung(bladeOf(b).sub(tennis.state.hit_way.scale(frame / sweet)), b.x);
+}
+
 pub fn carried(a: swing.Act, basis: Basis, hand: Vec3) Basis {
     const blade = turned(basis, a.blade).normalize();
     const face = turned(basis, a.face);

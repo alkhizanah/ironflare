@@ -1464,10 +1464,18 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     };
 }
 
+const racket_maps = 11;
+
 fn loadRacket(dir: []const u8) void {
     const model = loadGlb(dir, "Racket") orelse return;
 
-    racket = .{ .body = model, .bare = model, .hand = .{} };
+    const lods = loadLods(dir, "Racket", null, null, null);
+
+    for (lods) |lod| if (lod) |far| {
+        for (far.materials[1..@intCast(far.materialCount)]) |to| @memcpy(to.maps[0..racket_maps], model.materials[1].maps[0..racket_maps]);
+    };
+
+    racket = .{ .body = model, .bare = lods[0] orelse model, .lods = lods, .hand = .{} };
     mesh.dropCpu(model);
 }
 
