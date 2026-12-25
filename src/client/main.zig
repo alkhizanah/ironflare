@@ -1759,6 +1759,7 @@ pub fn main() void {
     memlog.at("main");
     walkcam.lodSwitch();
 
+    assets.settle();
     pack.install();
     theme.keepImmersive();
 

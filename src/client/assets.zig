@@ -9,6 +9,25 @@ pub const legacy_name = "dronefire";
 const share = "../share/ironflare";
 const legacy_share = "../share/" ++ legacy_name;
 var desktop_share: ?[]const u8 = null;
+var app_buf: [std.fs.max_path_bytes]u8 = undefined;
+var app_len: usize = 0;
+
+pub fn settle() void {
+    if (mobile) return;
+
+    const app = std.mem.span(rl.GetApplicationDirectory());
+
+    @memcpy(app_buf[0..app.len], app);
+    app_len = app.len;
+    _ = installedShare(app_buf[0..app_len]);
+    _ = relative("");
+}
+
+fn appDir() []const u8 {
+    if (app_len == 0) settle();
+
+    return app_buf[0..app_len];
+}
 
 fn installedShare(app: []const u8) []const u8 {
     if (builtin.os.tag == .macos) return "../Resources";
@@ -59,7 +78,7 @@ pub fn dir(buf: []u8, sub: []const u8) []const u8 {
     if (mobile) return sub;
     if (fromSource(sub)) |root| return std.fmt.bufPrint(buf, "{s}/{s}", .{ root, sub }) catch sub;
 
-    const app = std.mem.span(rl.GetApplicationDirectory());
+    const app = appDir();
 
     return std.fmt.bufPrint(buf, "{s}{s}/{s}", .{ app, installedShare(app), sub }) catch sub;
 }
@@ -68,7 +87,7 @@ pub fn file(buf: []u8, sub: []const u8) [:0]const u8 {
     if (mobile) return std.fmt.bufPrintSentinel(buf, "{s}", .{sub}, 0) catch "";
     if (fromSource(sub)) |root| return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root, sub }, 0) catch "";
 
-    const app = std.mem.span(rl.GetApplicationDirectory());
+    const app = appDir();
 
     return std.fmt.bufPrintSentinel(buf, "{s}{s}/{s}", .{ app, installedShare(app), sub }, 0) catch "";
 }
