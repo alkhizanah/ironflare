@@ -37,7 +37,7 @@ pub const table = [_]api.Info{
     .{ .file = "islands/bougain.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -2.235, 0.000, -0.256 }, .max = .{ 2.235, 3.540, 0.256 } },
     .{ .file = "islands/rock.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.202, 0.000, -0.866 }, .max = .{ 1.202, 1.542, 0.866 } },
     .{ .file = "islands/outcrop.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.000, 0.000, -2.000 }, .max = .{ 2.000, 3.275, 2.000 } },
-    .{ .file = "islands/outcrop.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -2.000, 0.000, -2.000 }, .max = .{ 2.000, 3.275, 2.000 } },
+    .{ .file = "islands/rock.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -1.202, 0.000, -0.866 }, .max = .{ 1.202, 1.542, 0.866 } },
     .{ .file = "forest/boulder.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.644, 0.000, -1.503 }, .max = .{ 2.644, 1.527, 1.503 } },
     .{ .file = "islands/swall.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.385 }, .max = .{ 2.000, 1.361, 0.385 } },
     .{ .file = "islands/barrel.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.444, 0.000, -0.444 }, .max = .{ 0.444, 0.920, 0.444 } },
@@ -360,9 +360,9 @@ fn stones(c: Cell) void {
     const near = roads.distance(c.x, c.z);
 
     if (steep > 0.35 and s > 0.5 and pick < 0.4 and near > 16) {
-        add(.crag, c.x, c.z, yaw, 1.3 + 1.6 * size * size, 0.9 + s * 2.2, 3);
+        add(.crag, c.x, c.z, yaw, 2.2 + 2.4 * size * size, 0.7 + s * 2.2, 3);
     } else if (pick < 0.62 and s > 0.45) {
-        add(.outcrop, c.x, c.z, yaw, 0.5 + 0.7 * size, 0.35 + s * 1.1, 1.5);
+        add(.boulder, c.x, c.z, yaw, 0.5 + 0.7 * size, 0.25 + s * 1.1, 1.5);
     } else if (pick < 0.82) {
         add(.rock, c.x, c.z, yaw, 0.7 + 1.1 * size, 0.2 + s * 0.8, 1.2);
     } else {

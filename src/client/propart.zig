@@ -2720,7 +2720,7 @@ fn dapple(model: rl.Model, file: []const u8) void {
     if (model.materialCount < 2) return;
 
     const bare: f32 = if (std.mem.startsWith(u8, file, "forest/oak")) 2.7 else 0;
-    const fresh: [3]f32 = if (std.mem.startsWith(u8, file, "islands/pine")) .{ 1.75, 1.5, 1.25 } else if (std.mem.startsWith(u8, file, "islands/cypress")) .{ 1.6, 1.5, 1.35 } else .{ 1, 1, 1 };
+    const fresh: [3]f32 = if (std.mem.startsWith(u8, file, "islands/pine")) .{ 2.3, 1.95, 1.6 } else if (std.mem.startsWith(u8, file, "islands/cypress")) .{ 2.1, 1.9, 1.6 } else if (std.mem.startsWith(u8, file, "islands/olive")) .{ 0.62, 0.70, 0.58 } else .{ 1, 1, 1 };
 
     for (0..@intCast(model.meshCount)) |m| {
         const part = model.meshes[m];

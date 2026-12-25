@@ -94,11 +94,11 @@ fn dome(b: *mesh.Builder, c: Crown, rings: []const Ring, seed: usize) void {
             const a = (@as(f32, @floatFromInt(i % ring.n)) + 0.4 * jitter(i % ring.n, salt)) / @as(f32, @floatFromInt(ring.n)) * std.math.tau;
             const r = k.reach * ring.r * (0.84 + 0.3 * jitter(i % ring.n, salt + 9));
             const out: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
-            const lit = 255 * ring.tone * (0.9 + 0.1 * jitter(i % ring.n, salt + 5));
+            const lit = 255 * ring.tone * (0.8 + 0.2 * jitter(i % ring.n, salt + 5));
 
             return .{
                 .p = .{ .x = k.x + out.x * r, .y = k.base + high * (ring.y + 0.09 * (jitter(i % ring.n, salt + 3) - 0.5)), .z = k.z + out.z * r },
-                .n = out.scale(ring.r).add(.{ .y = 0.35 + ring.y }).normalize(),
+                .n = out.scale(ring.r).add(.{ .y = 0.04 + ring.y * 0.9 }).normalize(),
                 .tone = shade(k.tint, lit),
             };
         }
@@ -274,12 +274,12 @@ fn load(scenery: *const propart.Props) void {
         const slim = tree.form == .slim;
         const cone = tree.form == .cone;
         const bushy: []const Lobe = if (cone) &.{ .{}, .{ .y = 0.34, .size = 1.12 } } else if (slim) &.{.{}} else &.{ .{ .x = -0.3, .z = 0.18, .size = 0.78 }, .{ .x = 0.36, .z = 0.3, .y = 0.17, .size = 0.68 }, .{ .x = 0.08, .z = -0.38, .y = 0.27, .size = 0.7 } };
-        const full = [_]Ring{ .{ .n = 6, .r = 0.66, .y = 0.84, .tone = 0.97 }, .{ .n = 6, .r = 1, .y = 0.4, .tone = 0.7 } };
-        const low = [_]Ring{ .{ .n = 5, .r = 0.68, .y = 0.86, .tone = 0.97 }, .{ .n = 5, .r = 0.98, .y = 0.4, .tone = 0.7 } };
+        const full = [_]Ring{ .{ .n = 6, .r = 0.66, .y = 0.84, .tone = 0.88 }, .{ .n = 6, .r = 1, .y = 0.4, .tone = 0.46 } };
+        const low = [_]Ring{ .{ .n = 5, .r = 0.68, .y = 0.86, .tone = 0.88 }, .{ .n = 5, .r = 0.98, .y = 0.4, .tone = 0.46 } };
 
         const spire = [_]Ring{ .{ .n = 6, .r = 0.34, .y = 0.60, .tone = 0.95 }, .{ .n = 7, .r = 1, .y = 0.03, .tone = 0.52 } };
         const plain = [_]Ring{.{ .n = 5, .r = 0.98, .y = 0.04, .tone = 0.62 }};
-        const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = 0.74 }};
+        const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = 0.56 }};
         const near: []const Ring = if (cone) &spire else &full;
         const far: []const Ring = if (cone) &plain else &low;
 
@@ -429,7 +429,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     propart.tree_reach = @max(1, wide * (1 - smooth(70, 170, up)));
 
     const reach = propart.tree_reach * settings.view_dist;
-    const inner = reach * 0.8;
+    const inner = reach * 0.845;
     const outer = reach * 0.86;
     var used: u32 = 0;
     var mixed: [kind_n]Run = @splat(.{});

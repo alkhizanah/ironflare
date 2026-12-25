@@ -8,6 +8,7 @@ const battlesea = @import("battlesea.zig");
 const isleforest = @import("isleforest.zig");
 const isletown = @import("isletown.zig");
 const isleplan = @import("isleplan.zig");
+const isleshade = @import("isleshade.zig");
 const isleturf = @import("isleturf.zig");
 const terrainlib = @import("terrainlib.zig");
 
@@ -28,7 +29,7 @@ const cell_px: f32 = if (assets.mobile) 13 else 9;
 const rough_px: f32 = 5;
 const hidden_bed: f32 = 5.5;
 const detail_reach: f32 = 90;
-const near_span: f32 = 380;
+const near_span: f32 = if (assets.mobile) 380 else 250;
 
 const Vertex = extern struct { x: f32, y: f32, z: f32, n: [4]i16 };
 
@@ -471,6 +472,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 }
 
 pub var relight = false;
+pub var window: ?[4]f32 = null;
 
 pub fn drawBake(r: *gfx.Renderer) void {
     for (0..across(level_n - 1)) |j| {
@@ -494,6 +496,7 @@ fn bakeCell(r: *gfx.Renderer, level: usize, i: usize, j: usize) void {
     const reach = map().paint_half;
 
     if (node.mesh.vaoId == 0 or at[0] > reach or at[1] > reach or at[0] + w < -reach or at[1] + w < -reach) return;
+    if (window) |v| if (at[0] > v[2] or at[1] > v[3] or at[0] + w < v[0] or at[1] + w < v[1]) return;
 
     if (level > 0 and node.err >= useless) {
         for ([4][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |c| bakeCell(r, level - 1, i * 2 + c[0], j * 2 + c[1]);
@@ -786,6 +789,7 @@ pub fn paintMap() ?struct { pixels: []u8, n: usize, extent: f32 } {
         if (hand) |t| t.join();
     }
 
+    isleshade.settle(out, n, map().paint_half);
     std.debug.print("big ground paint {d:.0} ms\n", .{(rl.GetTime() - started) * 1000});
 
     return .{ .pixels = out, .n = n, .extent = map().paint_half };

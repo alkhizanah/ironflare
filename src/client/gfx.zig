@@ -913,7 +913,7 @@ const lean_leaf_light =
     \\    back *= back;
     \\    vec3 beam = sunLight.rgb * lightLook.y;
     \\    vec3 direct = beam * beam * max(beam * (0.593 - 0.213 * beam) + 0.624, 0.0) * pbrLook.x * leafSun();
-    \\    vec3 c = a * (0.65 * sky + direct * (diffuse + a * ((0.08 * back * back + 0.05 * max(-ndl, 0.0)) / max(max(a.r, a.g), max(a.b, 1e-4)))));
+    \\    vec3 c = a * (0.65 * sky + direct * (diffuse + a * (((0.08 + 0.12 * step(1.125, lightLook.w)) * back * back + (0.05 + 0.09 * step(1.125, lightLook.w)) * max(-ndl, 0.0)) / max(max(a.r, a.g), max(a.b, 1e-4)))));
     \\    float t = min(min(c.r, min(c.g, c.b)), 0.16);
     \\    float off = t * (0.20 - 0.625 * t);
     \\    float peak = max(c.r, max(c.g, c.b)) - off;
@@ -1815,7 +1815,10 @@ const light_functions =
     \\    highp vec2 rim = min(dynPos.xy - dynRect.xy, dynRect.zw - dynPos.xy);
     \\    if (min(rim.x, rim.y) > 0.0) hidden = max(hidden, 1.0 - texture(dynMap, vec3(dynPos.x * shadowAtlas.x, dynPos.yz)));
     \\    vec3 dim = mix(groundShade, vec3(dot(groundShade, vec3(0.3333))), 0.5);
-    \\    return 1.0 - (1.0 - dim) * (0.9 * hidden * clamp(5.0 * dot(n, sunDir), 0.0, 1.0));
+    \\#ifdef RAIN_FILM
+    \\    hidden *= 0.6;
+    \\#endif
+    \\    return 1.0 - (1.0 - dim) * (hidden * clamp(5.0 * dot(n, sunDir), 0.0, 1.0));
     \\#endif
     \\    highp vec2 near = min(dynPos.xy - dynRect.xy, dynRect.zw - dynPos.xy);
     \\    if (min(near.x, near.y) <= 0.0) return vec3(1.0);
@@ -3199,7 +3202,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        vec3 leafHue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
     \\        float back = clamp(dot(-v, sunDir), 0.0, 1.0);
     \\        lin = diffuse * (1.0 - 0.20*damp) + (min(sunSpec * (0.5 + 0.18*damp), diffuse * (0.40 + 0.60*damp)) + envSpec) * mix(vec3(1.0), leafHue, 0.85);
-    \\        lin += kd * leafHue * sunL * vis * (0.08 * back * back * back * back + 0.05 * clamp(-ndl0, 0.0, 1.0));
+    \\        lin += kd * leafHue * sunL * vis * ((0.08 + 0.12 * step(1.125, lightLook.w)) * back * back * back * back + (0.05 + 0.09 * step(1.125, lightLook.w)) * clamp(-ndl0, 0.0, 1.0));
     \\    }
     \\#ifndef PACKED_VIEW
     \\    if (emissive.r + emissive.g + emissive.b > 0.0) {
@@ -3530,7 +3533,12 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    vec4 fray = texture(groundDetail, puv * 0.31) - 0.5;
     \\    buv += (fray.rg + fray.ba) * (2.1 * groundXf.y * (1.0 - smoothstep(45.0, 86.0, dist)));
     \\#ifndef FAR_GROUND
+    \\#ifdef RAIN_FILM
     \\    vec4 lit = textureLod(groundLit, buv, 0.0);
+    \\#else
+    \\    vec4 lit = textureLod(groundCode, buv, 0.0);
+    \\    if (dist > 58.0) lit.rgb = mix(lit.rgb, textureLod(groundLit, buv, 0.0).rgb, smoothstep(58.0, 88.0, dist));
+    \\#endif
     \\    vec3 baked = lit.rgb;
     \\    highp vec2 broad = vec2(dot(worldPos.xz, vec2(0.0461, 0.0287)), dot(worldPos.xz, vec2(-0.0287, 0.0461)));
     \\    highp vec2 broadX = dFdx(broad);
@@ -8426,7 +8434,7 @@ pub const Renderer = struct {
     fn lightingParams(r: *Renderer) LightingParams {
         tuneOnce();
 
-        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2] * middayLight(r).sheen, light_look[3] };
+        const look = [4]f32{ light_look[0], if (fx_off & 8 != 0) -1 else light_look[1], if (fx_off & 512 != 0) -1 else light_look[2] * middayLight(r).sheen, if (bigground.active() and r.environment.night == 0) 1.13 else light_look[3] };
         const pbr = r.pbrLook(look[1]);
         const irradiance_sh = r.irradiance(pbr, look[1]);
 

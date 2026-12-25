@@ -20,6 +20,7 @@ const render = @import("render.zig");
 const track = @import("track.zig");
 const bigground = @import("bigground.zig");
 const isleforest = @import("isleforest.zig");
+const isleshade = @import("isleshade.zig");
 const trackside = @import("trackside.zig");
 const hud = @import("hud.zig");
 const aimdebug = @import("aimdebug.zig");
@@ -580,20 +581,7 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
     var centre = now;
 
     if (bigground.active()) {
-        if (staticWanted()) {
-            const whole = 2 * bigground.map().paint_half;
-
-            propart.Props.shadow_reach = whole;
-            propart.Props.shadow_bush = whole;
-            r.beginStatic(.{}, whole);
-            propart.Props.shadow_tree = 0;
-            render.statics(r, set, scenery, bigground.overhead(now));
-            isleforest.cast(r, scenery, .{}, 0, whole);
-            r.endShadow();
-            bigground.relight = true;
-            render.bakeGround(r);
-            bigground.relight = false;
-        }
+        if (staticWanted()) isleshade.bake(r, set, scenery, now);
 
         const area = bigground.shadeArea(now.eye);
 

@@ -12,18 +12,19 @@ const battle = shared.maps.battle;
 const beds = shared.maps.battle_plants;
 const Vec3 = shared.math.Vec3;
 
-const step: f32 = 0.92;
-const tile_cells = 9;
+const step: f32 = 0.66;
+const tile_cells = 12;
 const tile: f32 = step * tile_cells;
 const ring = 16;
 const set_count = 7;
 const sectors = 8;
 const reach: f32 = if (assets.mobile) 27 else 46;
+const nearest: f32 = if (assets.mobile) 9 else 13;
 const max_items: usize = if (assets.mobile) 3200 else 9000;
 const ceiling: f32 = reach + 3;
 
 const Kind = enum(u8) { straw, blade, fern, pink, pale, pebble, leaf };
-const Item = struct { x: f32, y: f32, z: f32, yaw: f32, size: f32, kind: Kind };
+const Item = struct { x: f32, y: f32, z: f32, yaw: f32, size: f32, kind: Kind, far: f32 };
 const Tile = struct { tx: i32 = std.math.maxInt(i32), tz: i32 = 0, n: u16 = 0, items: [tile_cells * tile_cells]Item = undefined };
 const Span = struct { start: u32 = 0, count: u32 = 0 };
 
@@ -181,7 +182,9 @@ fn choose(island: *const battle.Map, x: f32, z: f32, h: f32, ix: i32, iz: i32) ?
             if (growth == .wood and pick < 0.42) return if (roll < 0.1 + 0.42 * thick) (if (pick < 0.26) .fern else .leaf) else null;
             if (clump > 0.6 and pick < 0.16) return if (roll < island.look.turf.?.flowers) (if (hash(@divFloor(ix, 14), @divFloor(iz, 14), 9) < 0.5) .pink else .pale) else null;
 
-            return if (roll < 0.36 + 0.6 * thick) (if (pick > 0.9) .leaf else .blade) else null;
+            const parched = shared.terrain.smooth(0.42, 0.66, shared.terrain.fbm(x * 0.045 - 31, z * 0.045 + 17));
+
+            return if (roll < 0.36 + 0.6 * thick) (if (pick > 0.94) .leaf else if (pick < 0.08 + 0.55 * parched) .straw else .blade) else null;
         },
         else => {
             const worn: f32 = if (growth == .worn) 0.12 else 0.72;
@@ -191,6 +194,12 @@ fn choose(island: *const battle.Map, x: f32, z: f32, h: f32, ix: i32, iz: i32) ?
             return if (roll > 0.975) .pebble else null;
         },
     }
+}
+
+fn heft(x: f32, z: f32, roll: f32) f32 {
+    const patch = shared.terrain.smooth(0.34, 0.62, shared.terrain.fbm(x * 0.09 + 40, z * 0.09 - 12));
+
+    return 0.5 + 0.42 * patch + roll * roll * (0.45 + 0.4 * patch);
 }
 
 fn fill(t: *Tile, tx: i32, tz: i32) void {
@@ -218,7 +227,7 @@ fn fill(t: *Tile, tx: i32, tz: i32) void {
 
             if (slope > 1.1) continue;
 
-            t.items[t.n] = .{ .x = x, .y = h - 0.02 - slope * 0.1, .z = z, .yaw = hash(ix, iz, 4) * 6.283, .size = 0.74 + hash(ix, iz, 5) * 0.72, .kind = kind };
+            t.items[t.n] = .{ .x = x, .y = h - 0.02 - slope * 0.1, .z = z, .yaw = hash(ix, iz, 4) * 6.283, .size = heft(x, z, hash(ix, iz, 5)), .kind = kind, .far = nearest + (reach - nearest) * hash(ix, iz, 8) };
             t.n += 1;
         }
     }
@@ -302,7 +311,7 @@ fn lay(eye: Vec3) void {
                     const dy = @max(0, eye.y - it.y - 3);
                     const away = @sqrt(dx * dx + dy * dy + dz * dz);
 
-                    if (away >= reach) continue;
+                    if (away >= it.far) continue;
 
                     const k = @backingInt(it.kind);
                     const s = sectorOf(dx, dz);
@@ -317,7 +326,7 @@ fn lay(eye: Vec3) void {
 
                     if (slot >= flat.len) continue;
 
-                    const grown = it.size * (1 - shared.terrain.smooth(reach * 0.62, reach, away));
+                    const grown = it.size * (1 - shared.terrain.smooth(it.far * 0.62, it.far, away));
                     const m = mesh.transform(.{ .x = it.x, .y = it.y, .z = it.z }, mesh.Basis.yawed(it.yaw), @max(grown, 0.02));
 
                     flat[slot] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };

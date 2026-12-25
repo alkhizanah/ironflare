@@ -419,6 +419,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
 
         if (whole) {
             if (s.tier != .far) continue;
+            if (@import("bigground.zig").window) |v| if (s.box.min.x > v[2] or s.box.min.z > v[3] or s.box.max.x < v[0] or s.box.max.z < v[1]) continue;
         } else {
             if (gap > reach[@backingInt(s.tier)]) continue;
             if (s.tier == .far and (shadow or gap <= reach[0])) continue;

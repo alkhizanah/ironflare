@@ -447,7 +447,10 @@ fn shore() void {
             const size = hash(ix, iz, 275);
             const yaw = hash(ix, iz, 276) * 6.28;
 
-            if (pick < 0.2) add(.crag, x, z, yaw, 0.9 + 1.5 * size * size, 0.5, 2) else if (pick < 0.5) add(.outcrop, x, z, yaw, 0.55 + 0.75 * size, 0.35, 1.4) else if (pick < 0.75) add(.rock, x, z, yaw, 0.8 + 1.2 * size, 0.2, 1) else add(.boulder, x, z, yaw, 0.55 + 0.75 * size, 0.2, 1.4);
+            if (pick < 0.34) {
+                add(.crag, x, z, yaw, 1.5 + 2.1 * size * size, 0.45, 2);
+                add(.rock, x + @cos(yaw) * (2.4 + size * 2), z + @sin(yaw) * (2.4 + size * 2), yaw * 1.7, 0.7 + 0.5 * size, 0.25, 0.6);
+            } else if (pick < 0.68) add(.rock, x, z, yaw, 0.7 + 1.1 * size, 0.2, 1) else if (pick < 0.94) add(.boulder, x, z, yaw, 0.55 + 0.75 * size, 0.2, 1.4) else add(.outcrop, x, z, yaw, 0.6 + 0.4 * size, 0.6, 1.4);
         }
     }
 }
