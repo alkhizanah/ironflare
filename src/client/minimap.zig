@@ -230,8 +230,6 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     if (battle.active()) @import("battlehud.zig").mini(g, r, metres);
 
-    @import("pointshud.zig").onMap(g, cx, cy, size, at, right, ahead, metres);
-
     const dot = v.sp(8);
     const edge = size / 2 - dot;
 
@@ -253,8 +251,10 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
         const y = -away.dot(ahead) / metres;
         const far = @max(1, @max(@abs(x), @abs(y)) / edge);
 
-        square(cx + x / far, cy + y / far, if (far > 1) dot * 0.75 else dot, theme.fade(kit.red, @min(1, (memory - age) * 1.5)));
+        square(cx + x / far, cy + y / far, if (far > 1) dot * 0.75 else dot, theme.fade(if (game_mod.friendly(i)) kit.ally else kit.red, @min(1, (memory - age) * 1.5)));
     }
+
+    @import("pointshud.zig").onMap(g, cx, cy, size, at, right, ahead, metres);
 
     const tip = v.sp(12);
 

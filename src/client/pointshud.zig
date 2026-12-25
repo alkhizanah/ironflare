@@ -8,6 +8,7 @@ const frame = @import("frame.zig");
 const audio = @import("audio.zig");
 const game_mod = @import("game.zig");
 const points = @import("points.zig");
+const hints = @import("hints.zig");
 const render = @import("render.zig");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
@@ -66,9 +67,9 @@ fn tone(side: ?u8) rl.Color {
 
 fn floorAt(x: f32, z: f32) f32 {
     const land = shared.terrain.height(x, z);
-    const top = @max(points.zone.at.y, land) + 1.3;
+    const top = @max(points.m.zone.at.y, land) + 1.3;
     const hit = shared.movement.raycast(shared.world.pieces, .{ .x = x, .y = top, .z = z }, .{ .y = -1 }, 4);
-    const floor = if (hit) |down| (if (down.t > 0.02) top - down.t else land) else land;
+    const floor = if (hit) |ray| (if (ray.t > 0.02) top - ray.t else land) else land;
 
     return if (shared.terrain.waterSurface(x, z)) |sea| @max(floor, sea) else floor;
 }
@@ -86,8 +87,8 @@ fn settled(lap: *Lap, reach: f32) void {
 
 fn rim(i: f32, reach: f32) Vec3 {
     const a = i * std.math.tau / around;
-    const x = points.zone.at.x + @sin(a) * reach;
-    const z = points.zone.at.z + @cos(a) * reach;
+    const x = points.m.zone.at.x + @sin(a) * reach;
+    const z = points.m.zone.at.z + @cos(a) * reach;
 
     return .{ .x = x, .y = floorAt(x, z), .z = z };
 }
@@ -103,7 +104,7 @@ fn split(i: usize) f32 {
 
     for (0..6) |_| {
         const mid = (low + high) / 2;
-        const y = rim(@as(f32, @floatFromInt(i)) + mid, points.zone.radius - trim / 2.0).y;
+        const y = rim(@as(f32, @floatFromInt(i)) + mid, points.m.zone.radius - trim / 2.0).y;
 
         if (@abs(y - a) < @abs(y - b)) low = mid else high = mid;
     }
@@ -148,10 +149,10 @@ fn settle(lap: *Lap, land: [around]f32) void {
 }
 
 fn measure() void {
-    if (measured != points.stage) {
-        const at = points.zone.at;
+    if (measured != points.m.stage) {
+        const at = points.m.zone.at;
 
-        measured = points.stage;
+        measured = points.m.stage;
         laps = 0;
         middle = .{ .x = at.x, .y = floorAt(at.x, at.z), .z = at.z };
     }
@@ -159,9 +160,9 @@ fn measure() void {
     if (laps > rings + 1) return;
 
     if (laps <= rings) {
-        settled(&spots[laps], points.zone.radius * @as(f32, @floatFromInt(laps)) / rings);
+        settled(&spots[laps], points.m.zone.radius * @as(f32, @floatFromInt(laps)) / rings);
     } else {
-        settled(&lip, points.zone.radius - trim);
+        settled(&lip, points.m.zone.radius - trim);
 
         for (&cuts, 0..) |*c, i| c.* = split(i);
     }
@@ -306,20 +307,20 @@ pub fn ground(g: *const Game, eye: Vec3) void {
 
     if (laps <= rings + 1) return;
 
-    const reach = points.zone.radius + 1;
+    const reach = points.m.zone.radius + 1;
 
     if (eye.sub(middle).length() > reach_far or !gfx.sphereVisible(middle, reach) or !pvs.visible(eye, middle, reach)) return;
 
-    const s = &points.state;
+    const s = &points.m.state;
     const p = s.point();
     const look: Look = .{
-        .stage = points.stage,
+        .stage = points.m.stage,
         .owner = p.owner,
         .taker = p.taker,
         .fill = if (p.taker != null) @intFromFloat(std.math.clamp(p.progress, 0, 1) * fill_steps) else 0,
         .open = s.open(),
-        .flash = p.contested and @mod(points.clock, 0.5) < 0.25,
-        .inside = g.player.pos.sub(points.zone.at).flatLength() < reach,
+        .flash = p.contested and @mod(points.m.clock, 0.5) < 0.25,
+        .inside = g.player.pos.sub(points.m.zone.at).flatLength() < reach,
     };
 
     if (shown == null or !std.meta.eql(shown.?, look)) {
@@ -383,19 +384,21 @@ fn mark(g: *const Game, view: View, u: f32, w: f32, h: f32) ?Mark {
         y /= out;
     }
 
-    return .{ .x = w / 2 + x, .y = h / 2 + y, .beside = beside, .away = points.zone.at.sub(g.player.pos).flatLength() };
+    return .{ .x = w / 2 + x, .y = h / 2 + y, .beside = beside, .away = points.m.zone.at.sub(g.player.pos).flatLength() };
 }
 
-fn callAt(u: f32, h: f32) f32 {
-    return @max(h * 0.27, (if (panel_rect) |r| r.y + r.height else 0) + 44 * u);
+fn callAt(g: *const Game, u: f32, h: f32) f32 {
+    if (!points.playing(g)) return h * 0.27;
+
+    return @max(h * 0.27, @max(hints.low, if (panel_rect) |r| r.y + r.height else 0) + 44 * u);
 }
 
-fn clear(at: Mark, size: f32, u: f32, w: f32, h: f32) f32 {
-    const preparing = points.state.phase == .prepare;
+fn clear(g: *const Game, at: Mark, size: f32, u: f32, w: f32, h: f32) f32 {
+    const preparing = points.m.state.phase == .prepare;
 
     if (!preparing and points.call.left <= 0) return at.y;
 
-    const y = callAt(u, h);
+    const y = callAt(g, u, h);
     const low = y + (if (preparing) @as(f32, 44) else 17) * u;
     const over = @abs(at.x - w / 2) < 270 * u and at.y + size / 2 + 30 * u > y - 21 * u and at.y - size / 2 < low;
 
@@ -405,23 +408,23 @@ fn clear(at: Mark, size: f32, u: f32, w: f32, h: f32) f32 {
 fn marker(g: *const Game, view: View, u: f32, w: f32, h: f32) void {
     mark_rect = null;
 
-    if (g.dead > 0 or points.zone.holds(g.player.pos)) return;
+    if (g.dead > 0 or points.m.zone.holds(g.player.pos)) return;
 
     measure();
 
     var m = mark(g, view, u, w, h) orelse return;
     const size = 40 * u;
 
-    m.y = clear(m, size, u, w, h);
+    m.y = clear(g, m, size, u, w, h);
     mark_rect = .{ .x = m.x - size * 0.75, .y = m.y - size / 2, .width = size * 1.5, .height = size + 32 * u };
 
     const centred = 1 - std.math.clamp(std.math.hypot(m.x - w / 2, m.y - h / 2) / (90 * u), 0, 1);
     const a = 1 - (1 - (if (g.ads > 0.5) @as(f32, 0.25) else 0.55)) * centred;
-    const p = points.state.point();
+    const p = points.m.state.point();
     var buf: [16]u8 = undefined;
-    const flash = p.contested and @mod(points.clock, 0.5) < 0.25;
+    const flash = p.contested and @mod(points.m.clock, 0.5) < 0.25;
 
-    tile(m.x, m.y, size, points.state.active, if (flash) kit.yellow else tone(p.owner), points.state.open(), a);
+    tile(m.x, m.y, size, points.m.state.active, if (flash) kit.yellow else tone(p.owner), points.m.state.open(), a);
 
     if (p.taker != null and p.progress > 0.01) {
         const bar: rl.Rectangle = .{ .x = @round(m.x - size / 2), .y = @round(m.y + size / 2 + 4 * u), .width = @round(size), .height = @max(3, @round(5 * u)) };
@@ -462,7 +465,7 @@ fn crowd(x: f32, cy: f32, u: f32, n: u8, way: f32, color: rl.Color) void {
 }
 
 fn status(buf: []u8) struct { text: [:0]const u8, color: rl.Color } {
-    const s = &points.state;
+    const s = &points.m.state;
     const p = s.point();
     const mine = points.mine();
 
@@ -478,7 +481,7 @@ fn status(buf: []u8) struct { text: [:0]const u8, color: rl.Color } {
 
 fn panel(given: f32, w: f32, top: f32) rl.Rectangle {
     const u = given * @as(f32, if (theme.screenView().touch) 1.35 else 1.1);
-    const s = &points.state;
+    const s = &points.m.state;
     const p = s.point();
     const push = points.mode == .push;
     const r: rl.Rectangle = .{ .x = @round(w / 2 - 150 * u), .y = @round(top), .width = @round(300 * u), .height = @round(76 * u) };
@@ -541,10 +544,10 @@ pub fn banner(g: *const Game, u: f32, w: f32, h: f32) bool {
 
     if (!points.playing(g)) return false;
 
-    const s = &points.state;
+    const s = &points.m.state;
     var buf: [32]u8 = undefined;
     const cap = 34 * u;
-    const y = callAt(u, h);
+    const y = callAt(g, u, h);
     const mine = points.mine();
 
     if (s.phase == .prepare) {
@@ -565,15 +568,22 @@ pub fn banner(g: *const Game, u: f32, w: f32, h: f32) bool {
     return g.dead <= 0;
 }
 
+pub fn down(g: *const Game, u: f32, w: f32, h: f32, line: [:0]const u8, a: f32) void {
+    const under: f32 = if (points.playing(g) and points.call.left > 0) 58 else 0;
+
+    shout(line, "", kit.red, w / 2, callAt(g, u, h) + under * u, 34 * u, u, a);
+}
+
 fn shout(line: [:0]const u8, sub: [:0]const u8, color: rl.Color, cx: f32, y: f32, cap: f32, u: f32, a: f32) void {
     const wide = frame.width(theme.heavy, line, cap);
     const low = y + cap / 2 + 20 * u;
     const span = @max(wide + 136 * u, if (sub.len > 0) frame.width(theme.heavy, sub, 14 * u) else 0);
 
-    call_rect = .{ .x = cx - span / 2, .y = y - cap / 2, .width = span, .height = if (sub.len > 0) low + 7 * u - y + cap / 2 else cap };
+    const box: rl.Rectangle = .{ .x = cx - span / 2, .y = y - cap / 2, .width = span, .height = if (sub.len > 0) low + 7 * u - y + cap / 2 else cap };
 
-    frame.centred(theme.heavy, line, cx + 2 * u, y + 2 * u, cap, 1200 * u, theme.fade(kit.navy, 0.55 * a));
-    frame.centred(theme.heavy, line, cx, y, cap, 1200 * u, theme.fade(kit.cream, a));
+    call_rect = if (call_rect) |r| .{ .x = @min(r.x, box.x), .y = r.y, .width = @max(r.width, box.width), .height = box.y + box.height - r.y } else box;
+
+    rimmed(line, cx, y, cap, 2 * u, u, a);
 
     for ([_]f32{ -1, 1 }) |way| {
         const x = cx + way * (wide / 2 + 44 * u);
@@ -583,12 +593,21 @@ fn shout(line: [:0]const u8, sub: [:0]const u8, color: rl.Color, cx: f32, y: f32
 
     if (sub.len == 0) return;
 
-    frame.centred(theme.heavy, sub, cx + 1, low + 1, 14 * u, 1200 * u, theme.fade(kit.navy, 0.55 * a));
-    frame.centred(theme.heavy, sub, cx, low, 14 * u, 1200 * u, theme.fade(kit.cream, a));
+    rimmed(sub, cx, low, 14 * u, @max(1, 1.2 * u), u, a);
+}
+
+fn rimmed(line: [:0]const u8, cx: f32, y: f32, cap: f32, edge: f32, u: f32, a: f32) void {
+    for (0..8) |i| {
+        const way = shared.math.flatDir(@as(f32, @floatFromInt(i)) * std.math.tau / 8).scale(edge);
+
+        frame.centred(theme.heavy, line, cx + way.x, y + way.z, cap, 1200 * u, theme.fade(kit.navy, 0.5 * a));
+    }
+
+    frame.centred(theme.heavy, line, cx, y, cap, 1200 * u, theme.fade(kit.cream, a));
 }
 
 pub fn cells(text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell {
-    const s = &points.state;
+    const s = &points.m.state;
     const mine = points.mine();
     const left: u32 = @intFromFloat(@ceil(@max(0, if (s.phase == .prepare) s.prepare else s.clock)));
     const urgent = s.phase == .live and left <= 30;
@@ -612,7 +631,7 @@ pub fn cells(text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell {
 pub fn onMap(g: *const Game, cx: f32, cy: f32, size: f32, at: Vec3, right: Vec3, ahead: Vec3, metres: f32) void {
     if (!points.playing(g)) return;
 
-    const s = &points.state;
+    const s = &points.m.state;
     const v = theme.screenView();
     const edge = size / 2 - v.sp(14);
 
@@ -620,13 +639,13 @@ pub fn onMap(g: *const Game, cx: f32, cy: f32, size: f32, at: Vec3, right: Vec3,
         if (i < s.captured()) continue;
 
         const here = i == s.active;
-        const away = (if (here) points.zone.at else shared.pointplaces.zone(.push, @intCast(i)).at).sub(at);
+        const away = (if (here) points.m.zone.at else shared.pointplaces.zone(.push, @intCast(i)).at).sub(at);
         const x = away.dot(right) / metres;
         const y = -away.dot(ahead) / metres;
         const far = @max(1, @max(@abs(x), @abs(y)) / edge);
 
         if (here and far <= 1) {
-            const reach = points.zone.radius / metres;
+            const reach = points.m.zone.radius / metres;
 
             if (@max(@abs(x), @abs(y)) + reach < size / 2) rl.DrawCircleV(.{ .x = cx + x, .y = cy + y }, reach, theme.fade(tone(s.points[i].owner), 0.3));
         }

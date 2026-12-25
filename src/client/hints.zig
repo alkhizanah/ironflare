@@ -16,6 +16,7 @@ const touch = @import("touch.zig");
 const art = @import("touchart.zig");
 const frame = @import("frame.zig");
 const slant = @import("slant.zig");
+const pointshud = @import("pointshud.zig");
 
 const Game = game_mod.Game;
 
@@ -24,6 +25,8 @@ pub const Set = enum(u3) { combat, car, bike, tennis };
 const delay: f32 = 0.8;
 const life: f32 = 18;
 const start_life: f32 = 9;
+
+pub var low: f32 = 0;
 
 const Row = struct { key: [:0]const u8, action: [:0]const u8 };
 
@@ -212,6 +215,8 @@ pub fn overhead() ?rl.Rectangle {
 }
 
 pub fn draw(g: *const Game, pad: bool) void {
+    low = 0;
+
     const set = current orelse return;
 
     if (!live) return;
@@ -245,8 +250,12 @@ pub fn draw(g: *const Game, pad: bool) void {
     const high = key_h + inside * 2;
     const wide = @round(natural * k);
     const lift = @min(v.h / 900, v.w / 1500) * 80;
-    const top = @round(if (set == .tennis and !touching) v.h - theme.bottomInset() - v.sp(28) - high else if (g.racing and touching) v.h - theme.bottomInset() - lift - v.sp(14) - high else v.h * (if (g.racing) @as(f32, 0.16) else 0.12));
+    const usual = @round(if (set == .tennis and !touching) v.h - theme.bottomInset() - v.sp(28) - high else if (g.racing and touching) v.h - theme.bottomInset() - lift - v.sp(14) - high else v.h * (if (g.racing) @as(f32, 0.16) else 0.12));
+    const top = if (set == .tennis) usual else @round(pointshud.below(g, usual, v.sp(1)));
     const r: rl.Rectangle = .{ .x = @round(v.cx() - wide / 2), .y = top, .width = wide, .height = high };
+
+    low = r.y + r.height;
+
     const mid = r.y + high / 2;
     const left = if (set == .tennis and seen(set)) start_life - tennis.state.since else delay + life - age;
     const a = shared.math.clamp01(@min(age - delay, left) * 4);

@@ -232,6 +232,7 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
         w.u8v(go.minutes);
         w.u8v(go.bots | (if (go.sniper_only) net.sniper_only_bit else 0) | shared.team.bits(go.mode) | (if (go.drone) net.drone_bit else 0));
         w.u8v(@backingInt(go.environment));
+        w.u8v(net.playByte(go.play));
     }
 
     deliver(addr, w.buf[0..w.len]);

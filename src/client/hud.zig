@@ -1277,6 +1277,9 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
         else => kit.yellow,
     };
     const alpha = if (call != null) 1 else @min(1, g.banner * 2);
+
+    if (call == null and sub.len == 0) return pointshud.down(g, u, cx * 2, h, line, alpha);
+
     const rise = (1 - alpha) * 10 * u;
     const size = 46 * u;
     const tw = ui.capsWidth(font, line, size);

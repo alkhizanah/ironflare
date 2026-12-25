@@ -79,6 +79,7 @@ pub const State = struct {
     fired: [2]bool = .{ false, false },
     overtime: bool = false,
     winner: ?u8 = null,
+    haste: f32 = 1,
 
     pub fn init(mode: Mode, attackers: u8) State {
         var s: State = .{ .mode = mode, .attackers = attackers & 1 };
@@ -240,7 +241,7 @@ pub const State = struct {
         }
 
         p.taker = side;
-        p.progress += gain;
+        p.progress += gain * s.haste;
 
         if (p.progress < 1) return null;
 
@@ -322,6 +323,89 @@ pub const State = struct {
     }
 };
 
+pub fn between(was: State, now: State) Events {
+    if (was.phase == .over and now.phase != .over) return .{};
+
+    var ev: Events = .{ .won = now.phase == .over and was.phase != .over };
+
+    for (was.points, now.points) |a, b| {
+        if (a.owner != b.owner) ev.taken = b.owner;
+    }
+
+    ev.opened = now.open() and !was.open() and !ev.won;
+    ev.overtime = now.overtime and !was.overtime;
+    ev.contested = now.point().contested and !was.point().contested;
+
+    return ev;
+}
+
+pub const wire_len = 14;
+
+fn sideByte(side: ?u8) u8 {
+    return if (side) |s| (s & 1) + 1 else 0;
+}
+
+fn byteSide(b: u8) ?u8 {
+    return if (b == 1 or b == 2) b - 1 else null;
+}
+
+fn tenths(comptime T: type, v: f32) T {
+    return @intFromFloat(std.math.clamp(@ceil(v * 10), 0, std.math.maxInt(T)));
+}
+
+fn whole(v: anytype) f32 {
+    return @as(f32, @floatFromInt(v)) / 10;
+}
+
+pub fn write(s: *const State, w: anytype) void {
+    const p = s.point();
+
+    w.u8v(@backingInt(s.mode) | @backingInt(s.phase) << 1 | s.attackers << 3 | @as(u8, @intFromBool(s.overtime)) << 4 | @as(u8, @intFromBool(p.contested)) << 5 | sideByte(s.winner) << 6);
+    w.u8v(s.active | sideByte(p.taker) << 2 | sideByte(p.owner) << 4);
+    w.u8v(@min(s.on[0], 15) | @as(u8, @min(s.on[1], 15)) << 4);
+    w.u8v(@intFromFloat(@round(std.math.clamp(p.progress, 0, 1) * 255)));
+    w.u8v(tenths(u8, s.prepare));
+    w.u8v(tenths(u8, s.regroup));
+    w.u16v(tenths(u16, s.clock));
+
+    for (s.hold) |v| w.u16v(@intFromFloat(std.math.clamp(@floor(v * 10), 0, 65535)));
+    for (s.wave) |v| w.u8v(tenths(u8, v));
+}
+
+pub fn read(r: anytype) State {
+    const a = r.u8v();
+    const b = r.u8v();
+    const on = r.u8v();
+    var s = State.init(if (a & 1 == 0) .hill else .push, a >> 3 & 1);
+
+    s.phase = switch (a >> 1 & 3) {
+        0 => .prepare,
+        1 => .live,
+        else => .over,
+    };
+    s.overtime = a & 0x10 != 0;
+    s.winner = byteSide(a >> 6);
+    s.active = @min(b & 3, s.rules().points);
+    s.on = .{ on & 15, on >> 4 };
+
+    if (s.mode == .push) {
+        for (s.points[0..s.active]) |*p| p.owner = s.attackers;
+    }
+
+    const p = &s.points[@min(s.active, max_points - 1)];
+
+    p.* = .{ .owner = byteSide(b >> 4 & 3), .taker = byteSide(b >> 2 & 3), .contested = a & 0x20 != 0 };
+    p.progress = @as(f32, @floatFromInt(r.u8v())) / 255;
+    s.prepare = whole(r.u8v());
+    s.regroup = whole(r.u8v());
+    s.clock = whole(r.u16v());
+
+    for (&s.hold) |*v| v.* = whole(r.u16v());
+    for (&s.wave) |*v| v.* = whole(r.u8v());
+
+    return s;
+}
+
 const dt_test: f32 = 1.0 / 60.0;
 
 fn run(s: *State, seconds: f32, on: [2]u8) Events {
@@ -348,6 +432,38 @@ fn started(mode: Mode) State {
     _ = run(&s, s.rules().prepare_s + 0.1, .{ 0, 0 });
 
     return s;
+}
+
+test "points events survive the trip as changes between two states" {
+    for ([_]Mode{ .hill, .push }) |mode| {
+        var s = State.init(mode, 0);
+        var heard: Events = .{};
+        var t: f32 = 0;
+
+        while (s.phase != .over and t < 900) : (t += 2 * dt_test) {
+            const was = s;
+            const on: [2]u8 = if (@mod(t, 9) < 3) .{ 1, 1 } else .{ 2, 0 };
+            const a = s.step(dt_test, on);
+            const b = s.step(dt_test, on);
+            const ev = between(was, s);
+
+            try std.testing.expectEqual(a.taken orelse b.taken, ev.taken);
+            try std.testing.expectEqual(a.opened or b.opened, ev.opened);
+            try std.testing.expectEqual(a.contested or b.contested, ev.contested);
+            try std.testing.expectEqual(a.overtime or b.overtime, ev.overtime);
+            try std.testing.expectEqual(a.won or b.won, ev.won);
+
+            heard.opened = heard.opened or ev.opened;
+            heard.contested = heard.contested or ev.contested;
+            heard.won = heard.won or ev.won;
+
+            if (ev.taken) |side| heard.taken = side;
+        }
+
+        try std.testing.expect(heard.opened and heard.contested and heard.won);
+        try std.testing.expectEqual(@as(?u8, 0), heard.taken);
+        try std.testing.expectEqual(@as(?u8, 0), s.winner);
+    }
 }
 
 test "points open after the preparation, and only the right team is held" {

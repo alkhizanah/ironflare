@@ -1,6 +1,7 @@
 const std = @import("std");
 const math = @import("math.zig");
 const team = @import("team.zig");
+const points = @import("points.zig");
 
 const Vec3 = math.Vec3;
 
@@ -673,6 +674,7 @@ pub const Snapshot = struct {
     clock: Clock = .{},
     mode: team.Mode = .ffa,
     score: [2]u8 = .{ 0, 0 },
+    points: ?points.State = null,
     you: u8 = 0,
     count: u8 = 0,
     ents: [max_slots]Ent = undefined,
@@ -689,6 +691,10 @@ pub const Snapshot = struct {
         w.u8v(@backingInt(s.mode));
         w.u8v(s.score[0]);
         w.u8v(s.score[1]);
+        w.u8v(@intFromBool(s.points != null));
+
+        if (s.points) |*p| points.write(p, w);
+
         w.u8v(s.you);
         w.u8v(s.count);
 
@@ -733,6 +739,9 @@ pub const Snapshot = struct {
         s.clock = Clock.read(r);
         s.mode = @fromBackingInt(@intCast(r.u8v()));
         s.score = .{ r.u8v(), r.u8v() };
+
+        if (r.u8v() != 0) s.points = points.read(r);
+
         s.you = r.u8v();
         s.count = @min(r.u8v(), max_slots);
 
@@ -774,6 +783,18 @@ pub fn roomBots(b: u8) u8 {
 
 pub fn roomMode(b: u8) team.Mode {
     return team.fromBits(b);
+}
+
+pub fn playByte(play: ?points.Mode) u8 {
+    return if (play) |m| @as(u8, @backingInt(m)) + 1 else 0;
+}
+
+pub fn playOf(b: u8) ?points.Mode {
+    return switch (b) {
+        1 => .hill,
+        2 => .push,
+        else => null,
+    };
 }
 
 pub fn roomSniperOnly(b: u8) bool {
@@ -1115,6 +1136,109 @@ test "snapshots carry the team mode and score" {
     try std.testing.expectEqual(@as(u8, 12), out.score[0]);
     try std.testing.expectEqual(@as(u8, 30), out.score[1]);
     try std.testing.expectEqual(@as(u8, 7), out.ents[0].slot);
+}
+
+test "snapshots carry the points of both modes" {
+    for ([_]points.Mode{ .hill, .push }) |mode| {
+        var p = points.State.init(mode, 1);
+
+        p.phase = .live;
+        p.prepare = 0;
+        p.clock = 91.4;
+        p.overtime = true;
+        p.on = .{ 2, 5 };
+        p.wave = .{ 3.5, 9.8 };
+
+        if (mode == .hill) {
+            p.hold = .{ 119.9, 12.5 };
+            p.points[0] = .{ .owner = 0, .taker = 1, .progress = 0.6, .contested = true };
+        } else {
+            p.points[0].owner = 1;
+            p.active = 1;
+            p.regroup = 7.25;
+            p.points[1] = .{ .owner = 0, .taker = 1, .progress = 0.6, .contested = true };
+        }
+
+        var s: Snapshot = .{ .time = 3, .mode = .tdm5, .points = p, .count = 1 };
+
+        s.ents[0] = .{ .slot = 7, .kills = 4 };
+
+        var w: Writer = .{};
+        var plain: Writer = .{};
+
+        w.start(.{ .kind = .snapshot });
+        s.write(&w);
+        s.points = null;
+        plain.start(.{ .kind = .snapshot });
+        s.write(&plain);
+
+        try std.testing.expectEqual(points.wire_len, w.len - plain.len);
+
+        var r: Reader = .{ .data = w.bytes() };
+
+        _ = r.header().?;
+
+        const out = Snapshot.read(&r);
+        const q = out.points.?;
+
+        try std.testing.expect(r.ok);
+        try std.testing.expectEqual(@as(u8, 7), out.ents[0].slot);
+        try std.testing.expectEqual(mode, q.mode);
+        try std.testing.expectEqual(points.Phase.live, q.phase);
+        try std.testing.expectEqual(p.attackers, q.attackers);
+        try std.testing.expectEqual(p.active, q.active);
+        try std.testing.expectEqual(p.on, q.on);
+        try std.testing.expect(q.overtime and q.point().contested);
+        try std.testing.expectEqual(@as(?u8, null), q.winner);
+        try std.testing.expectEqual(p.score(), q.score());
+        try std.testing.expectApproxEqAbs(p.clock, q.clock, 0.11);
+        try std.testing.expectApproxEqAbs(p.regroup, q.regroup, 0.11);
+        try std.testing.expectApproxEqAbs(p.wave[1], q.wave[1], 0.11);
+        try std.testing.expectApproxEqAbs(p.point().progress, q.point().progress, 0.003);
+
+        for (p.points, q.points) |a, b| try std.testing.expectEqual(a.owner, b.owner);
+
+        var full: Snapshot = .{ .mode = .tdm5, .points = p, .count = team.Mode.capacity(.tdm5), .event_count = max_events };
+        var big: Writer = .{};
+
+        for (&full.ents, 0..) |*e, i| e.* = .{ .slot = @intCast(i), .flags = EntFlag.alive | EntFlag.jetpack, .pos = .{ .y = 900 } };
+        for (&full.events, 0..) |*e, i| e.* = .{ .seq = @intCast(i), .kind = .back, .what = Shot.rocket };
+
+        big.start(.{ .kind = .snapshot });
+        full.write(&big);
+
+        try std.testing.expect(big.len < max_packet);
+
+        try std.testing.expectEqual(p.point().taker, q.point().taker);
+    }
+
+    p_over: {
+        var p = points.State.init(.push, 0);
+
+        p.phase = .over;
+        p.active = points.push.points;
+        p.winner = 0;
+
+        for (&p.points) |*k| k.owner = 0;
+
+        var w: Writer = .{};
+
+        points.write(&p, &w);
+
+        var r: Reader = .{ .data = w.bytes() };
+        const q = points.read(&r);
+
+        try std.testing.expectEqual(@as(?u8, 0), q.winner);
+        try std.testing.expectEqual(p.score(), q.score());
+
+        break :p_over;
+    }
+}
+
+test "the play byte round trips and unknown bytes mean a normal match" {
+    for ([_]?points.Mode{ null, .hill, .push }) |play| try std.testing.expectEqual(play, playOf(playByte(play)));
+
+    try std.testing.expectEqual(@as(?points.Mode, null), playOf(9));
 }
 
 test "room flags keep the bot count apart from the mode" {

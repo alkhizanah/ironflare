@@ -21,6 +21,7 @@ pub const Go = struct {
     bots: u8 = 0,
     sniper_only: bool = false,
     mode: shared.team.Mode = .ffa,
+    play: ?shared.points.Mode = null,
     drone: bool = false,
     nonce: u32,
     account: u32,
@@ -156,6 +157,7 @@ pub const Gate = struct {
         if (!r.ok) return .none;
 
         const bots = r.u8v();
+        const play = net.playOf(r.u8v());
         const p = g.find(ip, port, nonce, now) orelse return .none;
 
         switch (p.state) {
@@ -177,7 +179,7 @@ pub const Gate = struct {
 
                 if (req.intent == .create or req.intent == .join) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .environment = req.environment, .minutes = if (shared.raceroom.isRaceMapIndex(req.map) and req.intent == .create) req.minutes else net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .mode = net.roomMode(bots), .drone = bots & net.drone_bit != 0, .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .environment = req.environment, .minutes = if (shared.raceroom.isRaceMapIndex(req.map) and req.intent == .create) req.minutes else net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .mode = net.roomMode(bots), .play = play, .drone = bots & net.drone_bit != 0, .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },

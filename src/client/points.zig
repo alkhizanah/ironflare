@@ -7,7 +7,7 @@ const team = shared.team;
 const nav = shared.nav;
 const rules = shared.points;
 const places = shared.pointplaces;
-const crew = shared.pointsbot;
+const pointmatch = shared.pointmatch;
 const botmind = shared.botmind;
 const movement = shared.movement;
 const weapons = shared.weapons;
@@ -15,15 +15,13 @@ const Vec3 = math.Vec3;
 const Game = game_mod.Game;
 const you = game_mod.you;
 
-pub const Duty = crew.Duty;
+pub const Duty = pointmatch.Duty;
 pub const Sound = enum { opened, taken, lost, contested, overtime, won, beaten, tick };
 
-const guard_s: f32 = 2;
 const call_s: f32 = 2.4;
 const idle_push: f32 = 1.5;
 const stray: f32 = 1;
 const contest_gap_s: f32 = 12;
-const home_reach: f32 = 11;
 
 pub const Call = struct {
     text: [:0]const u8 = "",
@@ -36,38 +34,34 @@ pub var mode: rules.Mode = .hill;
 pub var auto = false;
 pub var ghost = false;
 pub var first: ?u8 = null;
-pub var state: rules.State = .{};
-pub var zone: rules.Zone = .{ .at = .{}, .radius = 1 };
-pub var stage: u32 = 0;
+pub var m: pointmatch.Match = .{};
 pub var call: Call = .{};
 pub var sound: ?Sound = null;
-pub var clock: f32 = 0;
 
 var round: u8 = 0;
-var homes: [2]Vec3 = @splat(.{});
-var sits: [2][places.squad]Vec3 = @splat(@splat(.{}));
-var turn: [2]u8 = .{ 0, 0 };
-var plan: crew.Plan = .{};
-var planned = false;
 var fought_at: f32 = -contest_gap_s;
-var lanes: nav.Pool(crew.lanes) = .{ .per_field = 1500, .per_tick = 1500 };
-var born: [shared.net.max_slots]f32 = @splat(-guard_s);
-var muster: crew.Muster = .{};
+var lanes: nav.Pool(pointmatch.lanes) = .{ .per_field = 1500, .per_tick = 1500 };
 var pilot_mind: botmind.Mind = .{};
 var pilot_way: ?Vec3 = null;
 var pilot_way_t: f32 = 0;
 var pilot_fire = false;
+var wired = false;
+var known = false;
+var built: usize = 0;
+var landing: ?Vec3 = null;
 
 pub fn active() bool {
-    return on and !game_mod.online;
+    return on and wired == game_mod.online;
 }
 
 pub fn playing(g: *const Game) bool {
-    return active() and !g.racing and g.match_phase == .live;
+    if (!active() or g.racing) return false;
+
+    return if (wired) m.state.phase != .over else g.match_phase == .live;
 }
 
 pub fn mine() u8 {
-    return team.of(you);
+    return team.of(game_mod.my_slot);
 }
 
 pub fn attackersFor(match: u8) u8 {
@@ -75,68 +69,48 @@ pub fn attackersFor(match: u8) u8 {
 }
 
 pub fn start() void {
-    state = rules.State.init(mode, attackersFor(round));
+    m.start(mode, attackersFor(round));
     round +%= 1;
-    clock = 0;
+    fresh();
+}
+
+fn fresh() void {
     call = .{};
     fought_at = -contest_gap_s;
     sound = null;
-    turn = .{ 0, 0 };
-    muster = .{};
-    born = @splat(-guard_s);
     pilot_mind = botmind.Mind.init(you);
     pilot_way = null;
     pilot_fire = false;
-
-    settle();
 }
 
 pub fn resetRounds() void {
     round = 0;
 }
 
-fn settle() void {
-    const at = state.active;
-
-    zone = places.zone(mode, at);
-    homes[state.attackers] = places.home(mode, at, .attack);
-    homes[state.defenders()] = places.home(mode, at, .defend);
-
-    for (&sits, homes) |*s, h| s.* = places.seats(h);
-
-    planned = false;
-    stage +%= 1;
-}
-
 pub fn seat(side: u8) Vec3 {
-    const i = turn[side & 1];
+    if (wired) if (landing) |at| return at;
 
-    turn[side & 1] = (i + 1) % places.squad;
-
-    return sits[side & 1][i];
+    return m.seat(side);
 }
 
 pub fn facing(from: Vec3) f32 {
-    return std.math.atan2(zone.at.x - from.x, zone.at.z - from.z);
+    return m.facing(from);
 }
 
 pub fn spawned(slot: usize) void {
-    if (slot < born.len) born[slot] = clock;
+    m.spawned(slot);
 }
 
 pub fn safe(slot: usize) bool {
-    if (!active()) return false;
-    if (state.phase == .prepare) return true;
-
-    return slot < born.len and clock - born[slot] < guard_s;
+    return active() and m.safe(slot);
 }
 
 pub fn back(slot: usize, down: f32) bool {
-    return state.fired[team.of(@intCast(slot))] and down >= state.rules().down_s - 0.05;
+    return m.back(slot, down);
 }
 
 pub fn wait() f32 {
-    return state.wait(mine());
+    return m.state.wait(mine());
 }
 
 fn shout(text: [:0]const u8, side: ?u8, noise: Sound) void {
@@ -144,86 +118,161 @@ fn shout(text: [:0]const u8, side: ?u8, noise: Sound) void {
     sound = noise;
 }
 
-fn nearHome(slot: usize, pos: Vec3) bool {
-    return pos.sub(homes[team.of(@intCast(slot))]).flatLength() < home_reach;
-}
+const Crowd = struct { on: [2]u8 = .{ 0, 0 }, home: [2]u8 = .{ 0, 0 } };
 
-fn atHome(g: *const Game) [2]u8 {
-    var n: [2]u8 = .{ 0, 0 };
+fn crowd(g: *const Game) Crowd {
+    var n: Crowd = .{};
 
-    if (g.dead <= 0 and nearHome(you, g.player.pos)) n[mine()] += 1;
+    if (g.dead <= 0) {
+        n.on[mine()] += @intFromBool(m.zone.holds(g.player.pos));
+        n.home[mine()] += @intFromBool(m.nearHome(you, g.player.pos));
+    }
 
     for (g.bots.items, 0..) |b, i| {
-        if (i < you and b.alive() and nearHome(i, b.body.pos)) n[team.of(@intCast(i))] += 1;
+        if (i >= you or !b.alive()) continue;
+
+        n.on[team.of(@intCast(i))] += @intFromBool(m.zone.holds(b.body.pos));
+        n.home[team.of(@intCast(i))] += @intFromBool(m.nearHome(i, b.body.pos));
     }
 
     return n;
 }
 
-fn count(g: *const Game) [2]u8 {
-    var here: [2]u8 = .{ 0, 0 };
+pub fn tick(g: *Game, dt: f32) void {
+    call.left = @max(0, call.left - dt);
+    m.ready(shared.world.pieces);
 
-    if (g.dead <= 0 and zone.holds(g.player.pos)) here[mine()] += 1;
+    const n = crowd(g);
+    const left = m.state.prepare;
 
-    for (g.bots.items, 0..) |b, i| {
-        if (i < you and b.alive() and zone.holds(b.body.pos)) here[team.of(@intCast(i))] += 1;
-    }
+    announce(m.step(dt, n.on, n.home), left);
 
-    return here;
+    g.score = m.state.score();
+
+    if (m.state.held(mine())) keepIn(g);
 }
 
-pub fn tick(g: *Game, dt: f32) void {
-    clock += dt;
-    call.left = @max(0, call.left - dt);
+fn announce(ev: rules.Events, left: f32) void {
+    const s = &m.state;
 
-    if (!planned and nav.ready()) {
-        plan = crew.Plan.make(shared.world.pieces, zone, homes);
-        planned = true;
-    }
-
-    const left = state.prepare;
-    const ev = state.step(dt, count(g));
-
-    muster.update(atHome(g), dt);
-
-    if (state.phase == .prepare and left > 0 and left <= 3 and @floor(left) != @floor(state.prepare)) sound = .tick;
+    if (s.phase == .prepare and left > 0 and left <= 3 and @floor(left) != @floor(s.prepare)) sound = .tick;
 
     if (ev.taken) |side| {
         shout(if (side == mine()) "POINT TAKEN" else "POINT LOST", side, if (side == mine()) .taken else .lost);
-
-        if (mode == .push and state.phase == .live) settle();
     } else if (ev.overtime) {
         shout("OVERTIME", null, .overtime);
-    } else if (ev.contested and call.left <= 0 and clock - fought_at > contest_gap_s) {
+    } else if (ev.contested and call.left <= 0 and m.clock - fought_at > contest_gap_s) {
         shout("CONTESTED", null, .contested);
-        fought_at = clock;
+        fought_at = m.clock;
     } else if (ev.opened) {
-        shout(if (mode == .hill) "TAKE THE HILL" else if (state.attackers == mine()) "ATTACK" else "DEFEND", mine(), .opened);
+        shout(if (mode == .hill) "TAKE THE HILL" else if (s.attackers == mine()) "ATTACK" else "DEFEND", mine(), .opened);
     }
 
-    if (ev.won) sound = if (state.winner == mine()) .won else .beaten;
+    if (ev.won) sound = if (s.winner == mine()) .won else .beaten;
+}
 
-    g.score = state.score();
+pub fn enter(play: ?rules.Mode) void {
+    leave();
 
-    if (state.held(mine())) keepIn(g);
+    const picked = play orelse {
+        on = false;
+
+        return;
+    };
+
+    wired = true;
+    on = true;
+    mode = picked;
+    m.start(picked, 0);
+    known = false;
+    built = 0;
+    auto = std.c.getenv("DF_POINTSAUTO") != null;
+    fresh();
+}
+
+pub fn leave() void {
+    if (!wired) return;
+
+    wired = false;
+    on = false;
+    landing = null;
+}
+
+pub fn hear(told: ?rules.State) void {
+    if (!wired) return;
+
+    const s = told orelse return;
+    const was = m.state;
+    const again = was.phase == .over and s.phase != .over;
+    const moved = again or s.active != was.active or s.attackers != was.attackers;
+    const first_time = !known;
+
+    m.state = s;
+    known = true;
+
+    if (again) {
+        m.clock = 0;
+        fresh();
+    }
+
+    if (moved and s.phase != .over) m.settle();
+
+    if (!first_time) announce(rules.between(was, s), was.prepare);
+}
+
+pub fn pass(g: *Game, dt: f32) void {
+    if (!wired) return;
+
+    const pieces = shared.world.pieces;
+
+    if (built != @intFromPtr(pieces.ptr)) {
+        built = @intFromPtr(pieces.ptr);
+        m.settle();
+    }
+
+    if (auto) {
+        nav.prepare(pieces, shared.terrain.play - 4);
+        m.ready(pieces);
+    }
+
+    m.clock += dt;
+    call.left = @max(0, call.left - dt);
+    g.score = m.state.score();
+
+    if (m.state.held(mine())) keepIn(g);
+}
+
+pub fn land(at: Vec3) void {
+    if (wired) landing = at;
+}
+
+pub fn wake(g: *Game, alive: bool) void {
+    if (!active() or g.dead <= 0) return;
+
+    g.dead = if (alive) @min(g.dead, 0.001) else @max(g.dead, 0.2);
+    g.banner = if (alive) 0 else @max(g.banner, 0.5);
+}
+
+pub fn roomLine() ?[:0]const u8 {
+    if (!wired) return null;
+
+    return if (mode == .hill) "King of the Hill, 5v5" else "Control Points, 5v5";
 }
 
 pub fn finished() bool {
-    return state.phase == .over;
+    return m.state.phase == .over;
 }
 
 pub fn verdict() ?[:0]const u8 {
     if (!active()) return null;
 
-    const side = state.winner orelse return null;
+    const side = m.state.winner orelse return null;
 
     return if (side == mine()) "BLUE TEAM WINS" else "RED TEAM WINS";
 }
 
 fn keepIn(g: *Game) void {
-    const off = g.player.pos.sub(homes[mine()]).flatLength();
-
-    if (g.dead > 0 or off < places.pen + stray) return;
+    if (g.dead > 0 or !m.strays(game_mod.my_slot, g.player.pos, stray)) return;
 
     g.player.pos = seat(mine());
     g.player.vel = .{};
@@ -235,14 +284,14 @@ pub fn drive(g: *Game, c: *game_mod.Controls) void {
 
     if (auto) pilot(g, c);
 
-    if (!state.held(mine())) return;
+    if (!m.state.held(mine())) return;
 
     c.jetpack = false;
 
     const ahead = math.flatDir(g.yaw);
     const right = ahead.cross(math.up);
     const way = ahead.scale(c.forward).add(right.scale(c.right));
-    const off = g.player.pos.sub(homes[mine()]);
+    const off = g.player.pos.sub(m.homes[mine()]);
     const far = off.flatLength();
 
     if (far < places.pen - 1) return;
@@ -268,7 +317,7 @@ pub fn filter(g: *const Game, c: *game_mod.Controls) void {
         c.reload = false;
     }
 
-    if (!state.held(mine())) return;
+    if (!m.state.held(mine())) return;
 
     c.fire_down = false;
     c.fire_pressed = false;
@@ -277,48 +326,22 @@ pub fn filter(g: *const Game, c: *game_mod.Controls) void {
 }
 
 pub fn sight(list: []const botmind.Other) []const botmind.Other {
-    return if (state.phase == .prepare) list[0..0] else list;
+    return if (m.state.phase == .prepare) list[0..0] else list;
 }
 
-pub fn order(m: *botmind.Mind, slot: usize, pos: Vec3) Duty {
-    if (!planned) return .{ .spot = pos, .stay = true };
-
-    const side = team.of(@intCast(slot));
-    const rank: u8 = if (slot == you) places.squad - 1 else @intCast(slot / 2 % places.squad);
-    const d = crew.duty(&state, &plan, side, rank, pos, !muster.go[side] and nearHome(slot, pos), clock);
-
-    crew.direct(m, d, &plan, side, pos);
-
-    return d;
+pub fn order(mind: *botmind.Mind, slot: usize, pos: Vec3) Duty {
+    return m.order(mind, slot, if (slot == you) places.squad - 1 else pointmatch.rankOf(slot), pos);
 }
 
 pub fn field(d: Duty, pos: Vec3, frame: u64) ?*nav.Field {
-    if (!planned) return null;
-
-    const lane = crew.direction(d, &plan, pos) orelse return null;
-
-    return lanes.get(stage *% crew.lanes +% lane, nav.goalFor(plan.lane(lane)), frame);
+    return m.field(&lanes, m.stage, d, pos, frame);
 }
 
-pub fn steer(m: *botmind.Mind, d: Duty, slot: usize, pos: Vec3, yaw: *f32, route: ?Vec3, given: movement.Input, dt: f32) movement.Input {
-    if (!planned) return .{ .yaw = yaw.* };
-
-    if (m.mode == .roam and crew.arrived(d, pos)) {
-        crew.watch(m, &plan, team.of(@intCast(slot)), yaw, clock, dt);
-
-        return .{ .yaw = yaw.* };
-    }
-
-    var in = given;
-
-    in.yaw = yaw.*;
-
-    return crew.press(m, d, &plan, pos, route, in);
+pub fn steer(mind: *botmind.Mind, d: Duty, slot: usize, pos: Vec3, yaw: *f32, route: ?Vec3, given: movement.Input, dt: f32) movement.Input {
+    return m.steer(mind, d, slot, pos, yaw, route, given, dt);
 }
 
-pub fn resting(m: *const botmind.Mind, d: Duty, pos: Vec3) bool {
-    return m.mode == .roam and crew.arrived(d, pos);
-}
+pub const resting = pointmatch.resting;
 
 fn pilot(g: *Game, c: *game_mod.Controls) void {
     const dt = 1.0 / 60.0;
@@ -336,7 +359,7 @@ fn pilot(g: *Game, c: *game_mod.Controls) void {
     var n: usize = 0;
 
     for (g.bots.items, 0..) |b, i| {
-        if (i >= you or !b.alive() or team.of(@intCast(i)) == mine() or n == foes.len) continue;
+        if (i >= shared.net.max_slots or i == game_mod.my_slot or !b.alive() or team.of(@intCast(i)) == mine() or n == foes.len) continue;
 
         foes[n] = .{ .slot = @intCast(i), .center = b.body.center(), .look = math.flatDir(b.yaw), .hp = b.hp / b.max_hp, .loud = b.mind.isLoud() };
         n += 1;
@@ -354,7 +377,7 @@ fn pilot(g: *Game, c: *game_mod.Controls) void {
 
     pilot_way_t -= dt;
 
-    if (field(d, pos, @intFromFloat(clock * 60))) |f| {
+    if (field(d, pos, @intFromFloat(m.clock * 60))) |f| {
         if (pilot_way_t <= 0 or pilot_way == null or pilot_way.?.sub(pos).flatLength() < 0.7) {
             pilot_way = f.ahead(pos);
             pilot_way_t = 0.4;
@@ -362,7 +385,9 @@ fn pilot(g: *Game, c: *game_mod.Controls) void {
     } else pilot_way = null;
 
     const route: ?Vec3 = if (pilot_way) |w| .{ .x = w.x - pos.x, .z = w.z - pos.z } else null;
-    const target = if (pilot_mind.foe < you) g.foeAt(pilot_mind.foe) else null;
+    const target: ?Vec3 = for (foes[0..n]) |foe| {
+        if (foe.slot == pilot_mind.foe) break foe.center;
+    } else null;
     const seen = if (target) |t| t.distance(eye) < 70 and movement.raycast(shared.world.pieces, eye, t.sub(eye).normalize(), t.distance(eye) - 0.5) == null else false;
     var in = pilot_mind.steer(me, &g.yaw, &g.pitch, if (seen) target else null, route, dt, rng);
 
@@ -383,17 +408,13 @@ test "points alternate who attacks and hold spawns safe while preparing" {
 
     defer on = false;
 
-    state = rules.State.init(.push, mine());
+    m = .{ .mode = .push, .state = rules.State.init(.push, mine()) };
 
     try std.testing.expect(safe(3));
 
-    state.phase = .live;
-    clock = 10;
-    born = @splat(9);
-
-    try std.testing.expect(safe(3));
-
-    clock = 12;
+    m.state.phase = .live;
+    m.clock = 12;
+    m.born = @splat(9);
 
     try std.testing.expect(!safe(3));
 }

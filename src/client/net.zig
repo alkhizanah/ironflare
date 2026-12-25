@@ -129,6 +129,7 @@ pub var bots: u8 = 0;
 pub var sniper_want = false;
 pub var sniper_only = false;
 pub var mode_want: shared.team.Mode = .ffa;
+pub var play_want: ?shared.points.Mode = null;
 pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
@@ -404,8 +405,9 @@ fn sendAsk() void {
 
             if (ask == .create and drone_want) {
                 w.u8v(shared.droneroom.createBits(drone_mode, drone_pick, bots));
-            } else if (ask == .create and (bots > 0 or sniper_want or mode_want.active())) {
+            } else if (ask == .create and (bots > 0 or sniper_want or mode_want.active() or play_want != null)) {
                 w.u8v(bots | (if (sniper_want) net.sniper_only_bit else 0) | shared.team.bits(mode_want));
+                w.u8v(net.playByte(play_want));
             }
         },
     }
@@ -551,6 +553,7 @@ pub fn reset() void {
     drone_want = false;
     raceonline.reset();
     droneonline.reset();
+    points.leave();
     resetMatch();
 }
 
@@ -670,7 +673,7 @@ pub fn localSync(g: *const Game, fresh: bool) void {
         if (game_mod.team_mode.active()) {
             const mine_side = shared.team.of(you);
 
-            if (if (points.active()) points.state.winner == mine_side else g.score[mine_side] > g.score[1 - mine_side]) {
+            if (if (points.active()) points.m.state.winner == mine_side else g.score[mine_side] > g.score[1 - mine_side]) {
                 settings.offline_podiums +|= 1;
                 settings.save();
             }
@@ -760,6 +763,8 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (race_room) race_rules = race_byte;
 
+    points.enter(if (race_room or drone_room) null else net.playOf(race_byte));
+
     if (drone_room) {
         drone_mode = shared.droneroom.joinMode(race_byte);
         drone_pick = shared.droneroom.joinPick(race_byte);
@@ -832,6 +837,7 @@ fn store(s: net.Snapshot) void {
     }
 
     game_mod.team_mode = s.mode;
+    points.hear(s.points);
     snaps[snap_head] = s;
     snap_head = (snap_head + 1) % ring;
     snap_count = @min(snap_count + 1, ring);
@@ -1504,6 +1510,8 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
         my_deaths = me.deaths;
         my_warp = me.warp;
 
+        points.land(me.pos);
+
         if (me.pos.distance(g.player.pos) > 3) {
             g.player.pos = me.pos;
             g.prev_pos = me.pos;
@@ -1517,6 +1525,9 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
         g.player.pos = me.pos;
         g.prev_pos = me.pos;
         g.player.vel = .{};
+        points.land(me.pos);
+
+        if (points.playing(g) and points.m.state.phase == .prepare) g.yaw = points.facing(me.pos);
     }
 
     g.kills = me.kills;
@@ -1527,14 +1538,16 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
 
         if (g.dead <= 0) {
             g.hp = 0;
-            g.dead = net.respawn_s;
-            g.banner = net.respawn_s;
+            g.dead = if (points.playing(g)) points.wait() else net.respawn_s;
+            g.banner = g.dead;
             g.banner_kind = .erased;
             haptics.play(.death, 1);
         }
 
         return;
     }
+
+    points.wake(g, me.flags & net.EntFlag.alive != 0);
 
     if (me.flags & net.EntFlag.alive == 0 or g.dead > 0) return;
 
@@ -1793,6 +1806,7 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     applyOthers(g, dt);
+    points.pass(g, dt);
 
     if (t - send_at < send_every) return;
 
@@ -2159,6 +2173,16 @@ fn teamStrip(x: f32, y: f32, w: f32, u: f32) void {
     kit.fill(.{ .x = x + half - 1, .y = y, .width = 2, .height = h }, kit.cream, 0.6);
 }
 
+fn pointCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+    const shown = @import("pointshud.zig").cells(text, cells);
+
+    if (!active) return shown;
+
+    cells[shown.len] = .{ .text = print(text[96..112], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))}), .dot = pingColor() };
+
+    return cells[0 .. shown.len + 1];
+}
+
 fn survivalCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     const r = survival.run;
 
@@ -2189,7 +2213,7 @@ pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const k
     if (survival.active()) return survivalCells(text, cells);
 
     if (battle.active()) return @import("battlehud.zig").cells(g, text, cells);
-    if (points.active() and clock.phase != .results) return @import("pointshud.zig").cells(text, cells);
+    if (points.active() and clock.phase != .results) return pointCells(text, cells);
 
     if (game_mod.team_mode.active()) return teamCells(text, cells, remaining, urgent, blink);
 

@@ -172,7 +172,7 @@ pub fn hostileSlot(a: usize, b: usize) bool {
 pub fn winScore() u16 {
     if (std.c.getenv("DF_TDMWIN")) |v| return std.fmt.parseInt(u16, std.mem.sliceTo(v, 0), 10) catch team_mode.winScore();
 
-    if (points.active()) return points.state.goal();
+    if (points.active()) return points.m.state.goal();
 
     return if (tennis.active()) tennis.goal else team_mode.winScore();
 }

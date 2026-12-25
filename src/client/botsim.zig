@@ -978,7 +978,7 @@ fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
     g.dead = 1e9;
 
     const con: game_mod.Controls = .{};
-    const s = &points.state;
+    const s = &points.m.state;
     var still: [people]f32 = @splat(0);
     var tick: u64 = 0;
     var first_at: ?f32 = null;
@@ -1004,14 +1004,14 @@ fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
             owner = s.point().owner;
             stage = s.captured();
 
-            if (first_at == null) first_at = points.clock;
-            if (trace) std.debug.print("  match {d} {d:.0} s: owner {any} stage {d} hold {d:.0}/{d:.0} clock {d:.0}\n", .{ m, points.clock, owner, stage, s.hold[0], s.hold[1], s.clock });
+            if (first_at == null) first_at = points.m.clock;
+            if (trace) std.debug.print("  match {d} {d:.0} s: owner {any} stage {d} hold {d:.0}/{d:.0} clock {d:.0}\n", .{ m, points.m.clock, owner, stage, s.hold[0], s.hold[1], s.clock });
         }
 
         overtime = overtime or s.overtime;
 
         if (trace and tick % 120 == 0) {
-            std.debug.print("  {d:5.0} s {s} on {d}/{d} p {d:.2} |", .{ points.clock, @tagName(s.phase), s.on[0], s.on[1], s.point().progress });
+            std.debug.print("  {d:5.0} s {s} on {d}/{d} p {d:.2} |", .{ points.m.clock, @tagName(s.phase), s.on[0], s.on[1], s.point().progress });
 
             for (0..2) |side| {
                 std.debug.print(" {s}:", .{if (side == s.attackers) "att" else "def"});
@@ -1019,7 +1019,7 @@ fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
                 for (0..5) |k| {
                     const b = g.bots.items[k * 2 + side];
 
-                    if (b.alive()) std.debug.print(" {d:.0}{s}", .{ b.body.pos.sub(points.zone.at).flatLength(), @tagName(b.mind.mode)[0..2] }) else std.debug.print(" x", .{});
+                    if (b.alive()) std.debug.print(" {d:.0}{s}", .{ b.body.pos.sub(points.m.zone.at).flatLength(), @tagName(b.mind.mode)[0..2] }) else std.debug.print(" x", .{});
                 }
             }
 
@@ -1050,7 +1050,7 @@ fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
     }
 
     t.games += 1;
-    t.seconds += points.clock;
+    t.seconds += points.m.clock;
     t.taken += taken;
     t.overtime += @intFromBool(overtime);
     t.undecided += @intFromBool(s.winner == null);

@@ -38,6 +38,7 @@ pub const battle = @import("battle.zig");
 pub const points = @import("points.zig");
 pub const pointplaces = @import("pointplaces.zig");
 pub const pointsbot = @import("pointsbot.zig");
+pub const pointmatch = @import("pointmatch.zig");
 pub const jumppads = @import("jumppads.zig");
 pub const floor = @import("floor.zig");
 pub const login = @import("login.zig");

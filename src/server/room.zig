@@ -17,6 +17,7 @@ const geom = shared.geom;
 const nav = shared.nav;
 const botmind = shared.botmind;
 const team = shared.team;
+const pointmatch = shared.pointmatch;
 const Vec3 = math.Vec3;
 const Addr = server.Addr;
 
@@ -30,6 +31,8 @@ const human_timeout: f64 = 60;
 const room_idle: f64 = 300;
 const history = 64;
 const bot_reaction: f32 = 0.45;
+const push_extra: f32 = 20;
+const push_haste: f32 = 1.8;
 var chases: nav.Pool(8) = .{ .per_field = 1500, .per_tick = 3000 };
 
 fn bounds() f32 {
@@ -40,6 +43,7 @@ fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
     return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), nav.goalFor(r.ents[slot].pos), r.tick);
 }
 
+var point_fields: nav.Pool(pointmatch.layouts * pointmatch.lanes) = .{ .per_field = 1500, .per_tick = 1500 };
 var sides: team.Sides = .{};
 var hubs: [4]Vec3 = undefined;
 var hub_count: usize = 0;
@@ -133,6 +137,9 @@ pub const Ent = struct {
     reload: f32 = 0,
     ride: net.Ride = .{},
     mind: botmind.Mind = .{},
+    way: ?Vec3 = null,
+    way_key: usize = 0,
+    way_at: u64 = 0,
     loud: f32 = 9,
     ev_ack: u16 = 0,
     ev_known: bool = false,
@@ -177,6 +184,7 @@ pub const Room = struct {
     phase_end: u64 = 0,
     mode: team.Mode = .ffa,
     score: [2]u16 = .{ 0, 0 },
+    points: ?pointmatch.Match = null,
     duel: parry.State = .{},
 
     fn roundTicks(r: Room) u64 {
@@ -190,6 +198,25 @@ pub const Room = struct {
         };
 
         return .{ .phase = r.phase, .minutes = r.minutes, .round = r.round, .left_ds = @intCast(@min(65535, (left * 10 + net.tick_hz - 1) / net.tick_hz)) };
+    }
+
+    pub fn openPoints(r: *Room, mode: shared.points.Mode) void {
+        if (std.mem.indexOfScalar(terrain.Map, &shared.pointplaces.maps, terrain.current) == null) return;
+
+        r.mode = .tdm5;
+        r.points = .{};
+        r.beginPoints(mode, 0);
+    }
+
+    fn beginPoints(r: *Room, mode: shared.points.Mode, attackers: u8) void {
+        const m = if (r.points) |*p| p else return;
+
+        m.start(mode, attackers);
+
+        if (mode == .hill) return;
+
+        m.state.clock += push_extra;
+        m.state.haste = push_haste;
     }
 
     fn startRound(r: *Room) void {
@@ -213,7 +240,9 @@ pub const Room = struct {
                 const other_score: shared.economy.Score = .{ .kills = other.kills, .deaths = other.deaths, .slot = j };
                 if (other_score.ahead(score)) place += 1;
             }
-            if (r.mode.active() and r.score[0] != r.score[1]) place = if (r.score[team.of(@intCast(i))] > r.score[1 - team.of(@intCast(i))]) 1 else 2;
+            if (r.points) |m| {
+                if (m.state.winner) |side| place = if (side == team.of(@intCast(i))) 1 else 2;
+            } else if (r.mode.active() and r.score[0] != r.score[1]) place = if (r.score[team.of(@intCast(i))] > r.score[1 - team.of(@intCast(i))]) 1 else 2;
             reportStats(e.*, place);
             e.scored = true;
         }
@@ -224,6 +253,9 @@ pub const Room = struct {
     fn restartRound(r: *Room, now: f64) void {
         r.round +%= 1;
         r.score = .{ 0, 0 };
+
+        if (r.points) |m| r.beginPoints(m.mode, @intCast(r.round & 1));
+
         parry.clear(r);
 
         for (&r.ents, 0..) |*e, i| {
@@ -358,7 +390,47 @@ pub const Room = struct {
         return if (b < a) 1 else 0;
     }
 
+    fn stepPoints(r: *Room, m: *pointmatch.Match, dt: f32) void {
+        var on: [2]u8 = .{ 0, 0 };
+        var home: [2]u8 = .{ 0, 0 };
+
+        m.ready(world.pieces);
+
+        for (r.ents, 0..) |e, i| {
+            if (!e.used or !e.alive or !e.spawned) continue;
+
+            const side = team.of(@intCast(i));
+
+            if (m.zone.holds(e.pos)) on[side] += 1;
+            if (m.nearHome(i, e.pos)) home[side] += 1;
+        }
+
+        _ = m.step(dt, on, home);
+
+        r.score = m.state.score();
+
+        if (m.state.phase == .over) return r.endRound();
+
+        r.phase_end = r.tick + 60 * net.tick_hz;
+    }
+
+    fn seatAt(r: *Room, slot: usize, now: f64) void {
+        const m = if (r.points) |*p| p else return;
+        const e = &r.ents[slot];
+
+        m.spawned(slot);
+
+        if (e.bot) return;
+
+        e.pos = m.seat(team.of(@intCast(slot)));
+        e.warp +%= 1;
+        e.pin_until = now + 1;
+        r.resetHistory(slot);
+    }
+
     fn scoreKill(r: *Room, side: u8) void {
+        if (r.points != null) return;
+
         r.score[side & 1] +|= 1;
 
         if (r.phase == .live and r.score[side & 1] >= r.mode.winScore()) r.phase_end = r.tick;
@@ -369,6 +441,8 @@ pub const Room = struct {
     }
 
     fn spawnFor(r: *Room, avoid_bots: bool, self: ?usize) Vec3 {
+        if (r.points) |*m| return m.seat(team.of(@intCast(self orelse 0)));
+
         if (world.spawns.len == 0) return .{ .y = 2 };
 
         const mine: ?u8 = if (r.mode.active() and self != null) team.of(@intCast(self.?)) else null;
@@ -475,7 +549,7 @@ pub const Room = struct {
         e.name = net.nameOf(net.callsigns[slot]);
         e.body = movement.Player.spawn(at);
         e.mag = weapons.specs[weapon].mag;
-        e.yaw = r.rand() * std.math.pi * 2;
+        e.yaw = if (r.points) |*m| m.facing(at) else r.rand() * std.math.pi * 2;
         e.mind = botmind.Mind.init(slot);
         r.ents[slot] = e;
         r.resetHistory(slot);
@@ -587,6 +661,8 @@ pub const Room = struct {
 
         if (r.mode.active() and from < r.ents.len and from != slot and !team.hostile(r.mode, from, @intCast(slot))) return;
 
+        if (r.points) |*m| if (from != slot and m.safe(slot)) return;
+
         e.hp -= amount;
         e.since_hurt = 0;
         e.attacker = from;
@@ -598,7 +674,7 @@ pub const Room = struct {
         e.hp = 0;
         e.alive = false;
         e.jetpack = false;
-        e.dead_t = if (e.bot) net.bot_respawn_s else net.respawn_s;
+        e.dead_t = if (r.points != null) 0 else if (e.bot) net.bot_respawn_s else net.respawn_s;
         e.deaths +|= 1;
         e.streak = 0;
 
@@ -734,6 +810,8 @@ pub const Room = struct {
 
         e.ride = if (in.ride.valid()) in.ride else .{};
 
+        if (r.points != null) e.ride = .{};
+
         if (e.ride.kind != net.RideKind.none) r.park(e.ride);
 
         if (!e.spawned) {
@@ -749,6 +827,8 @@ pub const Room = struct {
                 e.pin_until = now + 1;
             }
 
+            if (r.points) |*m| m.spawned(slot);
+
             r.resetHistory(slot);
 
             if (r.phase == .waiting) r.startRound();
@@ -762,6 +842,11 @@ pub const Room = struct {
         const foot_altitude = e.ride.kind == net.RideKind.none and
             (e.pos.y >= 1500 or e.jetpack or in.flags & net.InFlag.jetpack != 0);
         const inside = @abs(in.pos.x) < bound and @abs(in.pos.z) < bound and in.pos.y > -60 and (in.pos.y < 1500 or foot_altitude);
+
+        if (r.points) |*m| {
+            if (e.alive and now >= e.pin_until and m.strays(slot, in.pos, 2.5)) r.seatAt(slot, now);
+        }
+
         const moved = in.pos.distance(e.pos);
         var at_spawn = false;
 
@@ -855,6 +940,10 @@ pub const Room = struct {
             if (r.phase == .live) r.endRound() else r.restartRound(now);
         }
 
+        if (r.phase == .live) {
+            if (r.points) |*m| r.stepPoints(m, dt);
+        }
+
         if (r.trim and r.tick % net.tick_hz == 0) r.balance();
 
         for (&r.ents, 0..) |*e, i| {
@@ -876,6 +965,17 @@ pub const Room = struct {
             e.loud += dt;
 
             if (!e.alive) {
+                if (r.points) |*m| {
+                    e.dead_t += dt;
+
+                    if (m.back(i, e.dead_t)) {
+                        r.revive(i);
+                        r.seatAt(i, now);
+                    }
+
+                    continue;
+                }
+
                 e.dead_t -= dt;
 
                 if (e.dead_t <= 0) r.revive(i);
@@ -916,10 +1016,14 @@ pub const Room = struct {
 
         e.pos = r.spawnFor(true, slot);
         e.body = movement.Player.spawn(e.pos);
+
+        if (r.points) |*m| e.yaw = m.facing(e.pos);
+
         e.weapon = botWeapon(r);
         e.mag = weapons.specs[e.weapon].mag;
         e.seen = 0;
         e.mind.respawn();
+        e.way = null;
         r.resetHistory(slot);
     }
 
@@ -944,11 +1048,13 @@ pub const Room = struct {
     fn thinkBot(r: *Room, slot: usize, dt: f32) void {
         const b = &r.ents[slot];
         const eye = b.eye();
+        const match: ?*pointmatch.Match = if (r.points) |*m| m else null;
+        const blind = match != null and match.?.state.phase == .prepare;
         var others: [net.max_slots]botmind.Other = undefined;
         var count: usize = 0;
 
         for (&r.ents, 0..) |*o, i| {
-            if (!r.foeOk(slot, i)) continue;
+            if (blind or !r.foeOk(slot, i)) continue;
 
             others[count] = .{ .slot = @intCast(i), .center = o.center(), .look = math.flatDir(o.yaw), .hp = o.hp / max_hp, .loud = if (o.bot) o.mind.isLoud() else o.loud < botmind.loud_s };
             count += 1;
@@ -983,6 +1089,9 @@ pub const Room = struct {
         };
 
         b.mind.update(me, others[0..count], world.pieces, r.prng.random(), dt);
+
+        const duty: ?pointmatch.Duty = if (match) |m| m.order(&b.mind, slot, pointmatch.rankOf(slot), b.pos) else null;
+
         b.foe = b.mind.foe;
 
         const target: ?usize = if (b.foe != net.none and r.foeOk(slot, b.foe)) b.foe else null;
@@ -1001,12 +1110,12 @@ pub const Room = struct {
 
         var input: movement.Input = .{};
         const chase = b.mind.chase();
-        const field = if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.escort()) |mate| (if (r.mateOk(slot, mate)) chaseFor(r, mate) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
-        const route = if (field) |f| f.toward(b.pos, 2) else null;
+        const field = if (duty != null and (duty.?.urgent or chase == null or !r.foeOk(slot, chase.?))) match.?.field(&point_fields, match.?.layout(), duty.?, b.pos, r.tick) else if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.escort()) |mate| (if (r.mateOk(slot, mate)) chaseFor(r, mate) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
+        const route = if (field) |f| (if (duty != null) r.wayOf(slot, f) else f.toward(b.pos, 2)) else null;
 
         b.mark_t += dt;
 
-        if (b.pos.distance(b.mark) > 1.5 or b.mind.holding()) {
+        if (b.pos.distance(b.mark) > 1.5 or b.mind.holding() or (duty != null and pointmatch.resting(&b.mind, duty.?, b.pos))) {
             b.mark = b.pos;
             b.mark_t = 0;
             b.replanned = false;
@@ -1050,6 +1159,8 @@ pub const Room = struct {
             input = b.mind.steer(me, &b.yaw, &b.pitch, if (los) r.ents[target.?].center() else null, route, dt, r.prng.random());
             input.jump = input.jump or jump;
         }
+
+        if (duty) |d| input = match.?.steer(&b.mind, d, slot, b.pos, &b.yaw, route, input, dt);
 
         if (b.body.vel.flatLength() < 0.6 and (input.forward != 0 or input.right != 0)) b.stuck += dt else b.stuck = 0;
 
@@ -1139,6 +1250,21 @@ pub const Room = struct {
         }
     }
 
+    fn wayOf(r: *Room, slot: usize, f: *const nav.Field) ?Vec3 {
+        const b = &r.ents[slot];
+        const due = if (b.way) |w| w.sub(b.pos).flatLength() < 0.7 or r.tick - b.way_at > 24 else (r.tick + slot) % 4 == 0;
+
+        if (due or b.way_key != @intFromPtr(f)) {
+            b.way = f.ahead(b.pos);
+            b.way_key = @intFromPtr(f);
+            b.way_at = r.tick;
+        }
+
+        const to = (b.way orelse return null).sub(b.pos);
+
+        return if (to.flatLength() < 0.2) null else .{ .x = to.x, .z = to.z };
+    }
+
     fn botBlast(r: *Room, shooter: usize, struck: ?usize, spec: weapons.Spec, at: Vec3) void {
         for (r.ents, 0..) |e, i| {
             if (i == shooter or i == struck or !e.used or !e.alive or !e.spawned) continue;
@@ -1175,7 +1301,7 @@ pub const Room = struct {
     }
 
     fn snapshot(r: *Room, udp: c_int, now: f64) void {
-        var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock(), .mode = r.mode, .score = .{ @intCast(@min(255, r.score[0])), @intCast(@min(255, r.score[1])) } };
+        var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock(), .mode = r.mode, .score = .{ @intCast(@min(255, r.score[0])), @intCast(@min(255, r.score[1])) }, .points = if (r.points) |m| m.state else null };
 
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.spawned) continue;
@@ -1339,6 +1465,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.u32v(nonce);
     r.clock().write(&w);
     w.u8v(@intFromBool(r.sniper_only));
+    w.u8v(net.playByte(if (r.points) |m| m.mode else null));
     server.sendTo(udp_fd, addr, w.bytes());
 }
 
@@ -1422,6 +1549,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const minutes = net.matchMinutes(rd.u8v());
             const raw = rd.u8v();
             const environment = shared.environment.Id.fromByte(rd.u8v());
+            const play = net.playOf(rd.u8v());
             const wanted = net.roomBots(raw);
 
             if (shared.droneroom.isDrone(raw) or droneroom.has(h.code)) {
@@ -1435,6 +1563,8 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 
                 r.* = .{ .code = h.code, .environment = environment, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw), .mode = net.roomMode(raw) };
                 rooms[h.code] = r;
+
+                if (play) |mode| r.openPoints(mode);
             }
 
             const r = rooms[h.code].?;
@@ -3309,6 +3439,207 @@ test "bots in a team room only target the other team" {
             if (!o.used or !o.alive or !o.spawned) continue;
 
             try std.testing.expectEqual(team.of(@intCast(i)) != team.of(@intCast(j)), r.foeOk(i, j));
+        }
+    }
+}
+
+fn pointsWorld(map: terrain.Map) void {
+    terrain.current = map;
+    terrain.configure();
+    world.reset(std.heap.page_allocator);
+    world.build(std.heap.page_allocator);
+
+    nav.prepare(world.pieces, bounds());
+
+    while (!nav.ready()) nav.prepare(world.pieces, bounds());
+
+    prepareHubs();
+    sides = team.Sides.build(world.spawns);
+}
+
+fn walkIn(r: *Room, slot: usize, pos: Vec3, now: f64) void {
+    r.onInput(slot, r.ents[slot].addr, .{ .time = 1, .pos = pos }, now);
+}
+
+test "a points room holds the attackers, keeps everyone safe while preparing and sends the state" {
+    const was = terrain.current;
+
+    defer {
+        terrain.current = was;
+        terrain.configure();
+        world.reset(std.heap.page_allocator);
+    }
+
+    terrain.current = .desert;
+    terrain.configure();
+
+    const r = try testRoom(41, 10);
+
+    defer dropTestRoom(r);
+
+    r.openPoints(.push);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 71, 1, 0).?;
+    const m = &r.points.?;
+
+    try std.testing.expectEqual(@as(u8, 9), r.bots());
+    try std.testing.expectEqual(team.of(@intCast(a)), m.state.attackers);
+
+    walkIn(r, a, .{ .y = 2 }, 0);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expect(m.away(a, r.ents[a].pos) < shared.pointplaces.pen);
+
+    const warp = r.ents[a].warp;
+
+    walkIn(r, a, m.zone.at, 2);
+
+    try std.testing.expect(r.ents[a].warp != warp);
+    try std.testing.expect(m.away(a, r.ents[a].pos) < shared.pointplaces.pen);
+
+    r.damage(a, 500, 1, false);
+
+    try std.testing.expect(r.ents[a].alive);
+
+    var now: f64 = 3.5;
+
+    m.state.prepare = 0.01;
+    r.step(now);
+
+    try std.testing.expectEqual(shared.points.Phase.live, m.state.phase);
+
+    m.clock = 10;
+    m.born = @splat(0);
+    r.damage(a, 500, 1, false);
+
+    try std.testing.expect(!r.ents[a].alive);
+    try std.testing.expectEqual([2]u16{ 0, 3 }, r.score);
+
+    const seated = r.ents[a].warp;
+    var waited: f32 = 0;
+
+    while (!r.ents[a].alive and waited < 12) : (waited += movement.dt) {
+        now += movement.dt;
+        r.ents[a].seen_at = now;
+        r.step(now);
+    }
+
+    try std.testing.expect(r.ents[a].alive and waited > 2.9);
+    try std.testing.expect(r.ents[a].warp != seated);
+    try std.testing.expect(m.away(a, r.ents[a].pos) < shared.pointplaces.pen);
+    try std.testing.expect(m.safe(a));
+}
+
+test "a points round ends for the team that won and the next one swaps the attackers" {
+    const was = terrain.current;
+
+    defer {
+        terrain.current = was;
+        terrain.configure();
+        world.reset(std.heap.page_allocator);
+    }
+
+    terrain.current = .japan;
+    terrain.configure();
+
+    const r = try testRoom(42, 10);
+
+    defer dropTestRoom(r);
+
+    r.openPoints(.push);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 72, 1, 0).?;
+
+    enter(r, a, 0);
+
+    const m = &r.points.?;
+    const first = m.state.attackers;
+
+    m.state.phase = .live;
+    m.state.active = 2;
+    m.state.clock = 0.001;
+    m.state.points[0].owner = first;
+    m.state.points[1].owner = first;
+
+    var now: f64 = 0;
+    var ticks: u32 = 0;
+
+    while (r.phase == .live and ticks < 600) : (ticks += 1) {
+        now += movement.dt;
+        r.step(now);
+    }
+
+    try std.testing.expectEqual(net.Phase.results, r.phase);
+    try std.testing.expectEqual(@as(?u8, 1 - first), m.state.winner);
+    try std.testing.expect(r.ents[a].scored);
+
+    r.phase_end = r.tick;
+    r.step(now + 0.1);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(1 - first, r.points.?.state.attackers);
+    try std.testing.expectEqual(shared.points.Phase.prepare, r.points.?.state.phase);
+    try std.testing.expectEqual(@as(u8, 0), r.points.?.state.active);
+}
+
+test "bot sim points rooms" {
+    const text = std.c.getenv("DF_POINTSROOM") orelse return error.SkipZigTest;
+    const games = std.fmt.parseInt(u32, std.mem.span(text), 10) catch 4;
+
+    for (shared.pointplaces.maps) |map| {
+        pointsWorld(map);
+
+        for ([_]shared.points.Mode{ .hill, .push }) |mode| {
+            var won: u32 = 0;
+            var seconds: f32 = 0;
+            var taken: u32 = 0;
+            var kills: u32 = 0;
+            var moved: u32 = 0;
+            var ticks: u64 = 0;
+            const began = server.now();
+
+            for (0..games) |i| {
+                const r = try testRoom(@intCast(60 + i), 10);
+
+                defer dropTestRoom(r);
+
+                r.openPoints(mode);
+                r.beginPoints(mode, @intCast(i & 1));
+                r.prng = std.Random.DefaultPrng.init(300 + i);
+
+                for (0..10) |_| r.addBot();
+
+                r.startRound();
+
+                const m = &r.points.?;
+                var warps: [net.max_slots]u8 = @splat(0);
+                var state = m.state;
+                var now: f64 = 0;
+
+                while (r.phase == .live and now < 900) : (now += movement.dt) {
+                    r.step(now);
+                    ticks += 1;
+
+                    if (shared.points.between(state, m.state).taken != null) taken += 1;
+
+                    state = m.state;
+                }
+
+                for (r.ents, &warps) |e, *w| {
+                    moved += e.warp -% w.*;
+                    kills += e.kills;
+                }
+
+                try std.testing.expect(m.state.winner != null);
+
+                if (m.state.winner == m.state.attackers) won += 1;
+
+                seconds += m.clock;
+            }
+
+            const n: f32 = @floatFromInt(games);
+
+            std.debug.print("room {s:12} {s} {d} games: first side won {d}, {d:.0} s, captures {d:.1}, kills {d:.0}, relocated {d}, {d:.3} ms a tick\n", .{ @tagName(map), @tagName(mode), games, won, seconds / n, @as(f32, @floatFromInt(taken)) / n, @as(f32, @floatFromInt(kills)) / n, moved, (server.now() - began) * 1000 / @as(f64, @floatFromInt(ticks)) });
         }
     }
 }
