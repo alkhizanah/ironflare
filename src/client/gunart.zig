@@ -183,8 +183,9 @@ fn clearBore(part: rl.Mesh, info: OpticInfo) c_int {
 
         if (inside) continue;
 
-        @memcpy(indices[3 * t ..][0..3], indices[3 * kept ..][0..3]);
-        @memcpy(indices[3 * kept ..][0..3], &tri);
+        for (0..3) |k| indices[3 * t + k] = indices[3 * kept + k];
+        for (0..3) |k| indices[3 * kept + k] = tri[k];
+
         kept += 1;
     }
 
@@ -230,8 +231,9 @@ fn clearScope(part: rl.Mesh, eye: Vec3, scope: Scope) c_int {
 
         if (blocksScope(p, eye, scope)) continue;
 
-        @memcpy(indices[3 * t ..][0..3], indices[3 * kept ..][0..3]);
-        @memcpy(indices[3 * kept ..][0..3], &tri);
+        for (0..3) |k| indices[3 * t + k] = indices[3 * kept + k];
+        for (0..3) |k| indices[3 * kept + k] = tri[k];
+
         kept += 1;
     }
 

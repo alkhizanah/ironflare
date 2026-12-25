@@ -6,7 +6,7 @@ const gl = @import("skygl.zig");
 const math = shared.math;
 const Vec3 = math.Vec3;
 
-pub const Look = enum { missile, black, damage, tip, debris };
+pub const Look = enum { missile, boost, coast, flare, black, damage, tip, debris, shard };
 
 pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3, sun: Vec3, project: [16]f32, size: [2]f32, far: f32 = 52000, light: [3]f32 = .{ 1, 1, 1 } };
 
@@ -40,21 +40,31 @@ const Shape = struct {
     wild: f32 = 0,
     detail: u32 = 8,
     reach: f32 = 14000,
+    blow: f32 = 0,
 };
+
+pub var wind: Vec3 = .{};
+
+const fine: u32 = if (@import("assets.zig").mobile) 4 else 8;
 
 fn shape(look: Look) Shape {
     return switch (look) {
         .missile => .{ .space = 42, .life = 7.5, .from = 1.5, .to = 8.5, .grow = 4.2, .tint = .{ 1, 1, 1 }, .late = .{ 0.93, 0.95, 0.98 }, .alpha = 0.92, .fade = 0.42, .shade = 0.5, .wild = 0.32 },
-        .black => .{ .space = 16, .life = 9, .from = 2.8, .to = 15, .grow = 3.4, .tint = .{ 0.13, 0.12, 0.115 }, .late = .{ 0.34, 0.34, 0.35 }, .alpha = 0.94, .fade = 0.4, .shade = 0.8, .heat = 1, .heat_for = 0.42, .wild = 0.8, .detail = 4 },
-        .damage => .{ .space = 22, .life = 2.6, .from = 0.9, .to = 5, .grow = 2, .tint = .{ 0.3, 0.3, 0.31 }, .late = .{ 0.55, 0.56, 0.58 }, .alpha = 0.6, .fade = 0.25, .shade = 0.7, .wild = 0.6, .reach = 5000 },
+        .boost => .{ .space = 16, .life = 13, .from = 0.7, .to = 7.6, .grow = 4.4, .tint = .{ 0.97, 0.95, 0.92 }, .late = .{ 0.84, 0.86, 0.9 }, .alpha = 0.9, .fade = 0.25, .shade = 0.78, .heat = 0.85, .heat_for = 0.085, .wild = 0.42, .detail = fine, .reach = 6000, .blow = 1 },
+        .coast => .{ .space = 12, .life = 4, .from = 0.2, .to = 1.6, .grow = 3, .tint = .{ 0.6, 0.6, 0.61 }, .late = .{ 0.75, 0.76, 0.78 }, .alpha = 0.3, .fade = 0.1, .shade = 0.6, .wild = 0.4, .detail = 4, .reach = 2500, .blow = 1 },
+        .flare => .{ .space = 5, .life = 4.6, .from = 0.3, .to = 2.6, .grow = 3, .tint = .{ 0.98, 0.96, 0.93 }, .late = .{ 0.82, 0.83, 0.86 }, .alpha = 0.62, .fade = 0.15, .shade = 0.6, .heat = 0.9, .heat_for = 0.1, .wild = 0.5, .detail = fine, .reach = 4000, .blow = 1 },
+        .shard => .{ .space = 4, .life = 2.4, .from = 0.22, .to = 1.5, .grow = 2.4, .tint = .{ 0.3, 0.28, 0.27 }, .late = .{ 0.55, 0.55, 0.57 }, .alpha = 0.6, .fade = 0.1, .shade = 0.7, .heat = 1, .heat_for = 0.09, .wild = 0.3, .detail = 2, .reach = 2500, .blow = 1 },
+        .black => .{ .space = 16, .life = 9, .from = 2.8, .to = 15, .grow = 3.4, .tint = .{ 0.13, 0.12, 0.115 }, .late = .{ 0.34, 0.34, 0.35 }, .alpha = 0.94, .fade = 0.4, .shade = 0.8, .heat = 1, .heat_for = 0.42, .wild = 0.8, .detail = 4, .blow = 0.8 },
+        .damage => .{ .space = 22, .life = 2.6, .from = 0.9, .to = 5, .grow = 2, .tint = .{ 0.3, 0.3, 0.31 }, .late = .{ 0.55, 0.56, 0.58 }, .alpha = 0.6, .fade = 0.25, .shade = 0.7, .wild = 0.6, .reach = 5000, .blow = 0.6 },
         .tip => .{ .space = 17, .life = 1.7, .from = 0.13, .to = 0.5, .grow = 1.6, .tint = .{ 1, 1, 1 }, .late = .{ 1, 1, 1 }, .alpha = 0.62, .fade = 0.2, .shade = 0, .detail = 1, .reach = 2600 },
-        .debris => .{ .space = 12, .life = 3.4, .from = 0.55, .to = 3.6, .grow = 2.4, .tint = .{ 0.2, 0.19, 0.18 }, .late = .{ 0.42, 0.42, 0.43 }, .alpha = 0.7, .fade = 0.3, .shade = 0.7, .heat = 0.8, .heat_for = 0.12, .wild = 0.6, .detail = 8, .reach = 4500 },
+        .debris => .{ .space = 12, .life = 3.4, .from = 0.55, .to = 3.6, .grow = 2.4, .tint = .{ 0.2, 0.19, 0.18 }, .late = .{ 0.42, 0.42, 0.43 }, .alpha = 0.7, .fade = 0.3, .shade = 0.7, .heat = 0.8, .heat_for = 0.12, .wild = 0.6, .detail = 8, .reach = 4500, .blow = 0.6 },
     };
 }
 
 const Point = struct { at: Vec3 = .{}, drift: Vec3 = .{}, born: f32 = 0, strength: f32 = 0, joined: bool = false };
 
 const Trail = struct {
+    wide: f32 = 1,
     look: Look = .missile,
     points: [point_count]Point = undefined,
     next: u32 = 0,
@@ -83,6 +93,8 @@ const Puff = struct {
     turn: f32 = 0,
     spin: f32 = 0,
     axial: f32 = 0,
+    blow: f32 = 0,
+    glow: f32 = 0,
 };
 
 const Sprite = extern struct { center: [4]f32, axis: [4]f32, tint: [4]u8, extra: [4]u8 };
@@ -300,6 +312,7 @@ pub fn reset() void {
     puff_live = 0;
     used = 0;
     clock = 0;
+    wind = .{};
 }
 
 fn lattice(x: i32, y: i32, period: i32, seed: u32) f32 {
@@ -484,6 +497,10 @@ pub fn feed(id: usize, look: Look, at: Vec3, drift: Vec3, strength: f32) void {
     }
 }
 
+pub fn widen(id: usize, wide: f32) void {
+    if (id < trail_count) trails[id].wide = wide;
+}
+
 pub fn cut(id: usize) void {
     if (id < trail_count) trails[id].broken = true;
 }
@@ -505,11 +522,106 @@ pub fn puff(p: Puff) void {
     puff_live += 1;
 }
 
+fn open(at: Vec3, age: f32) f32 {
+    return 1 - smooth(0.5, 1.7, age) * (1 - smooth(34, 95, at.sub(eye).length()));
+}
+
+fn snug(half: f32, d: f32, room: f32) f32 {
+    return @min(half * (0.35 + 0.65 * room), @max(0.5, d * 0.17));
+}
+
+fn gust(at: Vec3) Vec3 {
+    const a = @sin(at.z * 0.043 + at.y * 0.031 + clock * 0.5);
+    const b = @sin(at.x * 0.051 - at.y * 0.027 + clock * 0.63);
+
+    return .{ .x = wind.x + 1.5 * a, .y = 0.5 + 0.9 * @sin(at.x * 0.037 + at.z * 0.029 + 1.7), .z = wind.z + 1.5 * b };
+}
+
+pub fn flicker(seed: f32) f32 {
+    return 0.5 + 0.28 * @sin(clock * 71 + seed * 5.1) + 0.22 * @sin(clock * 117 + seed * 2.3);
+}
+
+pub fn motor(at: Vec3, back: Vec3, size: f32, power: f32, seed: f32) void {
+    const d = at.sub(eye).length();
+    const f = flicker(seed);
+    const long = size * power * (0.84 + 0.32 * f);
+
+    plume(at, back.scale(8.4 * long), 0.62 * size, .{ 1, 0.42, 0.12 }, 0.6 * power);
+    plume(at, back.scale(5 * long), 0.4 * size, .{ 1, 0.7, 0.34 }, 0.85 * power);
+    plume(at.sub(back.scale(0.1)), back.scale(2.7 * long), 0.22 * size, .{ 1, 0.97, 0.88 }, power);
+
+    if (d < 260) for ([_]f32{ 0.95, 1.7, 2.35 }, [_]f32{ 0.2, 0.15, 0.11 }) |far, wide| light(at.add(back.scale(far * size)), wide * size, .{ 1, 0.92, 0.74 }, 0.5 * power * (0.6 + 0.4 * f));
+
+    light(at, @max(2.1 * size, d * 0.0062) * (0.9 + 0.2 * f), .{ 1, 0.46, 0.17 }, 0.36 * power);
+    light(at.add(back.scale(0.3 * size)), @max(0.62 * size, d * 0.0024), .{ 1, 0.86, 0.62 }, 0.95 * power);
+}
+
+pub fn ignite(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
+    puff(.{ .at = at, .vel = vel, .life = 0.11, .from = 1.6 * size, .to = 3.4 * size, .tint = .{ 1, 0.88, 0.66 }, .late = .{ 1, 0.55, 0.2 }, .shade = 0, .cell = .glow });
+
+    for (0..12) |i| {
+        const out = back.scale(5 + 14 * luck()).add(anyWay().scale(3.2));
+
+        puff(.{ .at = at.add(back.scale(0.6 * luck())), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 1.4 * luck(), .from = 0.35 * size, .to = (1.7 + 1.3 * luck()) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 5) 0.8 else 0.1, .glow = 0.16, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing(), .blow = 1 });
+    }
+
+    embers(at, back, vel, 10, 22 * size);
+}
+
+fn embers(at: Vec3, way: Vec3, vel: Vec3, count: usize, pace: f32) void {
+    for (0..count) |_| {
+        const out = way.add(anyWay().scale(0.7)).scale(pace * (0.35 + luck()));
+
+        puff(.{ .at = at, .vel = vel.add(out), .drag = 1.7, .lift = -14, .life = 0.3 + 0.55 * luck(), .from = 0.07, .to = 0.025, .tint = .{ 1, 0.84, 0.5 }, .late = .{ 1, 0.42, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.035 });
+    }
+}
+
+pub fn wash(at: Vec3, way: Vec3, vel: Vec3) void {
+    puff(.{ .at = at, .vel = vel, .life = 0.14, .from = 2.4, .to = 5.5, .tint = .{ 1, 0.88, 0.64 }, .late = .{ 1, 0.5, 0.18 }, .shade = 0, .cell = .glow });
+
+    for (0..30) |i| {
+        const out = way.add(anyWay().scale(0.55)).scale(5 + 17 * luck());
+
+        puff(.{ .at = at.add(way.scale(luck())), .vel = vel.add(out), .drag = 1.9, .lift = 0.5, .life = 3 + 2.6 * luck(), .from = 0.5, .to = 2.8 + 2.4 * luck(), .tint = .{ 0.93, 0.9, 0.86 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 9) 1 else 0.15, .glow = 0.3, .shade = 0.75, .alpha = 0.82, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 0.8, .blow = 1 });
+    }
+
+    embers(at, way, vel, 14, 26);
+}
+
+pub fn hatch(at: Vec3, vel: Vec3, size: f32) void {
+    puff(.{ .at = at.add(.{ .y = 1.2 * size }), .vel = vel, .life = 0.2, .from = 6 * size, .to = 12 * size, .tint = .{ 1, 0.93, 0.76 }, .late = .{ 1, 0.6, 0.25 }, .shade = 0, .cell = .glow });
+    puff(.{ .at = at.add(.{ .y = 0.6 * size }), .vel = vel, .life = 0.75, .from = 4 * size, .to = 8 * size, .tint = .{ 1, 0.62, 0.28 }, .late = .{ 1, 0.36, 0.1 }, .alpha = 0.8, .shade = 0, .cell = .glow });
+
+    for (0..12) |i| {
+        const up = Vec3{ .x = swing() * 0.22, .y = 1, .z = swing() * 0.22 };
+
+        puff(.{ .at = at, .vel = vel.add(up.scale(size * (6 + 15 * luck()))), .drag = 2.3, .lift = 0.4, .life = 0.42 + 0.4 * luck(), .from = 0.5 * size, .to = (1.5 + luck()) * size, .tint = .{ 0.5, 0.36, 0.26 }, .late = .{ 0.72, 0.7, 0.68 }, .heat = 1, .glow = 0.26, .shade = 0.4, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 1.6 });
+    }
+
+    embers(at, .{ .y = 1 }, vel, 18, 24 * size);
+}
+
+pub fn vent(at: Vec3, vel: Vec3, size: f32, left: f32) void {
+    for (0..2) |i| {
+        const turn = luck() * std.math.tau;
+        const out = Vec3{ .x = @cos(turn), .y = 0.12 + 0.3 * luck(), .z = @sin(turn) };
+        const hot = i == 0 and luck() < left;
+
+        puff(.{ .at = at.add(out.scale(0.7 * size * luck())), .vel = vel.scale(0.8).add(out.scale(size * (4 + 9 * luck() * (0.4 + left)))), .drag = 1.7, .lift = 0.35, .life = 3.4 + 3.4 * luck(), .from = 0.55 * size, .to = (2.6 + 2.6 * luck()) * size, .tint = .{ 0.95, 0.92, 0.88 }, .late = .{ 0.82, 0.84, 0.87 }, .heat = if (hot) 0.42 * left else 0, .glow = 0.15, .shade = 0.8, .alpha = 0.86, .cell = @fromBackingInt(@as(u8, @intFromFloat(luck() * 3.99))), .turn = luck() * 6, .spin = swing() * 0.7, .blow = 1 });
+    }
+
+    if (left > 0.35) puff(.{ .at = at, .vel = vel.add(.{ .x = swing() * 2, .y = size * (9 + 9 * luck()), .z = swing() * 2 }), .drag = 1.9, .life = 3 + 2.4 * luck(), .from = 0.45 * size, .to = (2.2 + 1.6 * luck()) * size, .tint = .{ 0.95, 0.92, 0.88 }, .late = .{ 0.83, 0.85, 0.88 }, .heat = 0.6 * left, .glow = 0.16, .shade = 0.8, .alpha = 0.84, .cell = @fromBackingInt(@as(u8, @intFromFloat(luck() * 3.99))), .turn = luck() * 6, .spin = swing() * 0.7, .blow = 1 });
+}
+
 pub fn step(dt: f32) void {
     clock += dt;
 
+    const windy = wind.x != 0 or wind.z != 0;
+
     for (&trails) |*t| {
-        const life = shape(t.look).life;
+        const s = shape(t.look);
+        const life = s.life;
+        const blow = s.blow;
 
         while (t.len > 0 and clock - t.points[(t.next + point_count - t.len) % point_count].born > life) t.len -= 1;
 
@@ -517,6 +629,8 @@ pub fn step(dt: f32) void {
             const p = &t.points[(t.next + point_count - 1 - i) % point_count];
 
             p.at = p.at.add(p.drift.scale(dt * @exp(-(clock - p.born) * 1.4)));
+
+            if (windy and blow > 0) p.at = p.at.add(gust(p.at).scale(blow * dt * @min(1, (clock - p.born) * 0.7)));
         }
     }
 
@@ -537,6 +651,9 @@ pub fn step(dt: f32) void {
         p.vel = p.vel.scale(@exp(-p.drag * dt));
         p.vel.y += p.lift * dt;
         p.at = p.at.add(p.vel.scale(dt));
+
+        if (p.blow > 0) p.at = p.at.add(gust(p.at).scale(p.blow * dt * @min(1, p.age * 0.8)));
+
         p.turn += p.spin * dt;
         i += 1;
     }
@@ -602,7 +719,7 @@ pub fn put(at: Vec3, half: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell,
         .center = .{ rel.x, rel.y, rel.z, half },
         .axis = .{ axis.x, axis.y, axis.z, turn },
         .tint = .{ byteOf(tint[0]), byteOf(tint[1]), byteOf(tint[2]), byteOf(tint[3] * near) },
-        .extra = .{ @backingInt(cell), byteOf(heat), byteOf(shade), byteOf(glow) },
+        .extra = .{ @backingInt(cell), byteOf(heat), byteOf(shade), byteOf(@max(glow, 0.9 * heat * (1 - near))) },
     };
     keys[used] = @intFromFloat(std.math.clamp(@log2(@max(1, d)) * 18, 0, bins - 1));
     used += 1;
@@ -683,6 +800,8 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
     const length = span.length();
     const real = @min(pieces, @max(1, @as(u32, @intFromFloat(@ceil(length / s.space * @as(f32, @floatFromInt(pieces)))))));
     const far = @min(1, (s.reach - d) / (s.reach * 0.15));
+    const stride = s.space / @as(f32, @floatFromInt(pieces));
+    const along = if (length > 0.01) span.scale(1 / length) else Vec3{ .y = 1 };
 
     for (0..real) |n| {
         const k = (@as(f32, @floatFromInt(n)) + 0.5) / @as(f32, @floatFromInt(pieces));
@@ -699,7 +818,12 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
         const r2 = hash(seed +% 154);
         const grown = 1 - @exp(-age * 2.6 / s.grow);
         const cover: f32 = if (skip > 1) @floatFromInt(skip) else @floatFromInt(s.detail / pieces);
-        const half = (s.from + (s.to - s.from) * grown) * (0.8 + 0.45 * r0) * (1 + 0.16 * @log2(cover));
+        const room = if (t.look == .boost) open(a.at.add(span.scale(k)), age) else 1;
+
+        if (room < 0.04) continue;
+
+        const full = (s.from + (s.to - s.from) * grown) * t.wide * (0.8 + 0.45 * r0) * (1 + 0.16 * @log2(cover));
+        const half = if (t.look == .boost) snug(full, d, room) else full;
         const off = Vec3{ .x = r0 - 0.5, .y = r1 - 0.5, .z = r2 - 0.5 };
         const at = a.at.add(span.scale(k)).add(off.scale(half * s.wild * 1.3));
         const strength = a.strength + (b.strength - a.strength) * k;
@@ -707,11 +831,14 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
         const fresh = math.clamp01(age * 14);
         const tint = mixed(s.tint, s.late, math.clamp01(age / s.life * 1.6));
         const heat = if (s.heat_for > 0) s.heat * math.clamp01(1 - age / s.heat_for) else 0;
-        const clear = if (id == own_trail) smooth(45, 130, d) else 1;
+        const clear = if (id == own_trail) smooth(45, 130, d) else room;
         const alpha = s.alpha * strength * fade * far * clear * (0.35 + 0.65 * fresh);
         const cell: Cell = @fromBackingInt(@as(u8, @intFromFloat(r2 * 3.99)));
 
-        put(at, half, .{}, r1 * std.math.tau, .{ tint[0], tint[1], tint[2], alpha }, cell, heat, s.shade, 0);
+        const joined = s.blow == 1 and half < stride * 1.05 and @abs(at.sub(eye).normalize().dot(along)) < 0.94;
+        const axis = if (joined) along.scale(@max(half, stride * 1.15) * (if (r0 > 0.5) @as(f32, 1) else -1)) else Vec3{};
+
+        put(at, half, axis, if (joined) 0 else r1 * std.math.tau, .{ tint[0], tint[1], tint[2], alpha }, cell, heat, s.shade, 0);
     }
 }
 
@@ -723,12 +850,17 @@ pub fn collect(from: Vec3) void {
 
     for (puffs[0..puff_live]) |p| {
         const k = p.age / p.life;
-        const size = p.from + (p.to - p.from) * (1 - (1 - k) * (1 - k));
+        const room = if (p.blow > 0) open(p.at, p.age) else 1;
+
+        if (room < 0.04) continue;
+
+        const full = p.from + (p.to - p.from) * (1 - (1 - k) * (1 - k));
+        const size = if (p.blow > 0) snug(full, p.at.sub(eye).length(), room) else full;
         const tint = mixed(p.tint, p.late, @min(1, k * 1.5));
         const lit = p.cell == .glow or p.cell == .streak;
-        const alpha = p.alpha * (if (lit) 1 - k else 1 - smooth(0.4, 1, k));
+        const alpha = p.alpha * (if (lit) 1 - k else 1 - smooth(0.4, 1, k)) * room;
 
-        put(p.at, size, if (p.axial > 0) p.vel.scale(p.axial) else .{}, p.turn, .{ tint[0], tint[1], tint[2], alpha }, p.cell, p.heat * math.clamp01(1 - k * 1.35), p.shade, if (lit) 1 else 0);
+        put(p.at, size, if (p.axial > 0) p.vel.scale(p.axial) else .{}, p.turn, .{ tint[0], tint[1], tint[2], alpha }, p.cell, p.heat * math.clamp01(1 - if (p.glow > 0) p.age / p.glow else k * 1.35), p.shade, if (lit) 1 else 0);
     }
 }
 

@@ -21,6 +21,7 @@ const net = @import("net.zig");
 const parachute = @import("parachute.zig");
 const theme = @import("theme.zig");
 const touch = @import("touch.zig");
+const tags = @import("tags.zig");
 const ui = @import("ui.zig");
 
 const rules = shared.battle;
@@ -31,8 +32,8 @@ const Vec3 = math.Vec3;
 const Game = game_mod.Game;
 
 const you: usize = game_mod.you;
-const cells_wide = 256;
-const rows_each = 16;
+const cells_wide = 512;
+const rows_each = 32;
 const sky = ui.rgba(96, 178, 255, 255);
 
 var pixels: [cells_wide * cells_wide]rl.Color = undefined;
@@ -269,8 +270,8 @@ fn shaded(font: rl.Font, text: [:0]const u8, cx: f32, y: f32, size: f32, color: 
     centred(font, text, cx, y, size, color);
 }
 
-fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
-    if (air.flying() or arms.riding()) return enemies(g, view, font, u, w, h);
+fn markers(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
+    if (air.flying() or arms.riding()) return enemies(g, view, u, w, h);
     if (driving.driving()) return;
 
     const cam = render.camera(g, view);
@@ -289,46 +290,33 @@ fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
         }
     }
 
+    var order: [class_names.len]usize = undefined;
+
+    for (&order, 0..) |*o, k| o.* = k;
+
+    std.mem.sort(usize, &order, reach, struct {
+        fn less(far: [class_names.len]f32, a: usize, b: usize) bool {
+            return far[a] < far[b];
+        }
+    }.less);
+
     var held: Shelf = .{};
 
-    for (near, reach, class_names) |pick, d, label| {
-        const r = pick orelse continue;
+    for (order) |k| {
+        const r = near[k] orelse continue;
+        const d = reach[k];
 
         if (d < 9) continue;
 
         const p = onView(cam, view, r.pos.add(.{ .y = if (r.class == .ship) 9 else 4 }), w, h) orelse continue;
 
-        const text = print(&buf, "{s}  {d} M", .{ label, @as(u32, @intFromFloat(d)) });
-        const wide = ui.width(font, text, 19 * u) + 16 * u;
-        const box = held.settle(.{ .x = p.x - wide / 2, .y = p.y - 13 * u, .width = wide, .height = 50 * u }, 25 * u);
+        if (!tagged(&held, u, p, print(&buf, "{s}  {d} M", .{ class_names[k], @as(u32, @intFromFloat(d)) }), kit.cream)) continue;
 
-        sign(r.class, .{ .x = p.x, .y = box.y + 13 * u }, .{ .x = 0, .y = -1 }, 11 * u);
-        shaded(font, text, p.x, box.y + 28 * u, 19 * u, kit.cream);
+        sign(r.class, .{ .x = p.x, .y = p.y - 80 * u }, .{ .x = 0, .y = -1 }, 10 * u);
     }
-
-    if (g.arsenal.current().weapon != weapons.knife) return;
-
-    var best: ?Vec3 = null;
-    var far: f32 = 160;
-
-    for (battle.state.loot[0..battle.state.count]) |l| {
-        if (!l.active or l.item.kind != .gun) continue;
-
-        const d = l.pos.sub(g.player.pos).length();
-
-        if (d < far) {
-            far = d;
-            best = l.pos;
-        }
-    }
-
-    const gun = best orelse return;
-    const p = onView(cam, view, gun.add(.{ .y = 1.1 }), w, h) orelse return;
-
-    if (far > 2.5) shaded(font, print(&buf, "GUN  {d} M", .{@as(u32, @intFromFloat(far))}), p.x, p.y - 9 * u, 19 * u, kit.yellow);
 }
 
-fn enemies(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
+fn enemies(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
     if (arms.riding() and !arms.sailing()) return;
 
     const Seen = struct { class: Class, d: f32, p: rl.Vector2 };
@@ -340,7 +328,7 @@ fn enemies(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
         const t = arms.targetAt(k);
         const who = captains.pilotOf(t) orelse continue;
 
-        if (who == you or battle.mates(you, who)) continue;
+        if (who == you or battle.mates(you, who) or tags.showing(who)) continue;
 
         const class: Class = switch (t) {
             .jet => .jet,
@@ -374,14 +362,23 @@ fn enemies(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h
 
     for (near[0..n]) |s| {
         const text = print(&buf, "{s}  {d} M", .{ class_names[@backingInt(s.class)], @as(u32, @intFromFloat(s.d)) });
-        const wide = ui.width(font, text, 17 * u) + 24 * u;
-        const box: rl.Rectangle = .{ .x = s.p.x - wide / 2, .y = s.p.y - 62 * u, .width = wide, .height = 34 * u };
-
-        if (!held.free(box)) continue;
-
-        held.keep(box);
-        shaded(font, text, s.p.x, box.y, 17 * u, kit.red);
+        _ = tagged(&held, u, s.p, text, ui.rgba(255, 112, 96, 255));
     }
+}
+
+fn tagged(held: *Shelf, u: f32, p: rl.Vector2, text: [:0]const u8, color: rl.Color) bool {
+    const size = 20 * u;
+    const wide = ui.capsWidth(theme.bold, text, size) + 20 * u;
+    const box: rl.Rectangle = .{ .x = p.x - wide / 2, .y = p.y - 66 * u, .width = wide, .height = 32 * u };
+    const room: rl.Rectangle = .{ .x = box.x - 4 * u, .y = box.y - 26 * u, .width = box.width + 8 * u, .height = box.height + 30 * u };
+
+    if (!held.free(room)) return false;
+
+    held.keep(room);
+    kit.rounded(box, 7 * u, kit.navy, 0.86);
+    centred(theme.bold, text, p.x, box.y + (box.height - size) / 2, size, color);
+
+    return true;
 }
 
 fn onView(cam: rl.Camera3D, view: game_mod.View, at: Vec3, w: f32, h: f32) ?rl.Vector2 {
@@ -477,6 +474,34 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
     }
 }
 
+pub fn sheetWindow() ?isleplan.Window {
+    if (sheet.id == 0 or sheet_map != terrain.current or sheet_row < cells_wide) return null;
+
+    return .{ .texture = sheet.id, .x = 0, .z = 0, .half = battle.span };
+}
+
+fn roadLines(at: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, half: f32, metres: f32) void {
+    const m = shared.maps.battle.current() orelse return;
+    const far = half * metres * 1.5;
+
+    for (m.roads) |*road| {
+        const pts = road.points();
+
+        if (pts.len < 2) continue;
+
+        const thick = std.math.clamp(@as(f32, if (road.paved) 9 else 6) / metres, half * 0.012, half * 0.09);
+
+        for (pts[0 .. pts.len - 1], pts[1..]) |a, b| {
+            const p = a.sub(at);
+            const q = b.sub(at);
+
+            if (@min(p.flatLength(), q.flatLength()) > far) continue;
+
+            rl.DrawLineEx(.{ .x = cx + p.dot(right) / metres, .y = cy - (p.x * ahead.x + p.z * ahead.z) / metres }, .{ .x = cx + q.dot(right) / metres, .y = cy - (q.x * ahead.x + q.z * ahead.z) / metres }, thick, if (road.paved) ui.rgba(232, 226, 210, 235) else ui.rgba(214, 192, 146, 235));
+        }
+    }
+}
+
 pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
     if (!playing(g)) return;
 
@@ -488,6 +513,7 @@ pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
     var all: [96]Ride = undefined;
 
     rl.BeginScissorMode(@intFromFloat(r.x + 1), @intFromFloat(r.y + 1), @intFromFloat(r.width - 2), @intFromFloat(r.height - 2));
+    roadLines(at, ahead, right, cx, cy, r.width / 2, metres);
 
     for (rides(g, &all)) |v| {
         const to = v.pos.sub(at);
@@ -498,6 +524,26 @@ pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
         if (@abs(x) > r.width or @abs(y) > r.height) continue;
 
         sign(v.class, .{ .x = cx + x, .y = cy + y }, .{ .x = face.dot(right), .y = -face.dot(ahead) }, r.width * 0.026);
+    }
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+        const who = captains.pilotOf(t) orelse continue;
+
+        if (who == you) continue;
+
+        const p = arms.targetPos(g, t) orelse continue;
+        const to = p.sub(at);
+        const x = to.dot(right) / metres;
+        const y = -(to.x * ahead.x + to.z * ahead.z) / metres;
+
+        if (@abs(x) > r.width / 2 or @abs(y) > r.height / 2) continue;
+
+        const dot = r.width * 0.026;
+        const color = if (battle.mates(you, who)) kit.ally else kit.red;
+
+        rl.DrawCircleV(.{ .x = cx + x, .y = cy + y }, dot * 1.35, ui.rgba(8, 10, 14, 220));
+        rl.DrawCircleV(.{ .x = cx + x, .y = cy + y }, dot, color);
     }
 
     rl.EndScissorMode();
@@ -642,7 +688,7 @@ pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void 
 
     if (g.dead > 0) return;
 
-    if (!opened) markers(g, view, font, u, w, h);
+    if (!opened) markers(g, view, u, w, h);
 
     guide(font, u, cx, h, pad);
 
@@ -665,9 +711,21 @@ fn guide(font: rl.Font, u: f32, cx: f32, h: f32, pad: bool) void {
 
     guide_t += @min(rl.GetFrameTime(), 0.1);
 
-    if (touch.shown or opened or now > 3 or guide_t > guide_time or (now == 0 and battle.me().landed > guide_time)) return;
+    if (touch.shown or opened or now > 3 or battle.holding() == false and battle.me().landed > guide_time and guide_t > guide_time) return;
 
     hud.battleKeys(font, u, cx, if (now == 0) h - 132 * u else h - 60 * u, pad);
+}
+
+fn winner(buf: []u8) [:0]const u8 {
+    const best = battle.rivalScore();
+
+    if (battle.teams) return print(buf, "Red team won with {d} kills", .{best});
+
+    for (0..shared.battle.fighters) |i| {
+        if (i != you and battle.state.roster.standing[i] and battle.score(i) == best) return print(buf, "{s} won with {d} kills", .{ @import("net.zig").slotName(i), best });
+    }
+
+    return "Time is up";
 }
 
 pub fn results(_: *const Game, pad: bool) matchboard.Choice {
@@ -686,8 +744,8 @@ pub fn results(_: *const Game, pad: bool) matchboard.Choice {
     const right = r.x + r.width - 5 * u;
     const title_cy = r.y + frame.padY() + title / 2;
     const won = place == 1;
-    var text: [4][40]u8 = undefined;
-    const note = print(&text[0], "First to {d} kills", .{battle.goal()});
+    var text: [4][48]u8 = undefined;
+    const note = if (!won) winner(&text[0]) else if (battle.score(you) >= battle.goal()) print(&text[0], "First to {d} kills", .{battle.goal()}) else "Time is up";
     const stats = [_][2][:0]const u8{
         .{ "PLACE", print(&text[1], "#{d}", .{place}) },
         .{ "KILLS", print(&text[2], "{d}", .{battle.score(you)}) },

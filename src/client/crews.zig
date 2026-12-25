@@ -65,6 +65,7 @@ const Job = struct {
     haul: shared.samtruck.Input = .{},
     back: f32 = 0,
     hit_by: ?u8 = null,
+    hit_at: f32 = 0,
     rested: f32 = 0,
 };
 
@@ -176,13 +177,16 @@ pub fn hit(class: Class, i: usize) void {
     const j = job(class, i);
     const bot = j.bot orelse return;
 
-    if (bot != arms.by) j.hit_by = arms.by;
+    if (bot == arms.by or arms.by == shared.battle.nobody) return;
+
+    j.hit_by = arms.by;
+    j.hit_at = j.time;
 }
 
 pub fn downed(g: *Game, class: Class, i: usize) void {
     const j = job(class, i);
     const bot = j.bot orelse return;
-    const by = j.hit_by orelse bot;
+    const by = if (j.time - j.hit_at < 12) j.hit_by orelse bot else bot;
     const from = switch (class) {
         .jet => air.crafts[i].center(),
         .truck => samtruck.trucks[i].center(),
@@ -564,7 +568,10 @@ fn recallFar(g: *Game, class: Class, i: usize) void {
     if (d < 40 or seen) {
         const from = at.add(.{ .y = 1 });
 
-        arms.by = pilotOf(class, i) orelse return;
+        const was = arms.by;
+
+        arms.by = shared.battle.nobody;
+        defer arms.by = was;
 
         switch (class) {
             .car => driving.damage(g, i, 1e6, from),
@@ -841,6 +848,14 @@ pub fn chase(g: *Game, i: usize, dt: f32) Hands {
     return drive(g, &demo, v.pos, v.yaw, v.speed, dt, 24, .{ .vehicle = @intCast(i) });
 }
 
+pub fn jammed() bool {
+    if (demo.stuck < 2) return false;
+
+    demo.stuck = 0;
+
+    return true;
+}
+
 fn chauffeur(g: *Game, i: usize, dt: f32) void {
     const j = &cars[i];
     const v = g.vehicles[i];
@@ -849,7 +864,7 @@ fn chauffeur(g: *Game, i: usize, dt: f32) void {
 
     const wet = terrain.waterSurface(v.pos.x, v.pos.z) != null and terrain.height(v.pos.x, v.pos.z) < v.pos.y - 1;
 
-    if (wet) return driving.damage(g, i, 1e6, v.pos);
+    if (wet) return driving.harm(g, i, 1e6, v.pos, shared.battle.nobody);
     if (j.stuck > 3) return recallFar(g, .car, i);
 
     const hands = drive(g, j, v.pos, v.yaw, v.speed, dt, if (v.twoWheeled()) 22 else 26, .{ .vehicle = @intCast(i) });

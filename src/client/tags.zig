@@ -132,6 +132,10 @@ fn underCross(g: *const Game, eye: Vec3, ahead: Vec3, spot: Spot, dist: f32) boo
     return open(g, eye, eye.add(ahead.scale(t)), spot);
 }
 
+pub fn showing(slot: usize) bool {
+    return slot < slots and tags[slot].alpha > 0.2;
+}
+
 pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
     if (!net.active and g.racing) return;
 
@@ -306,7 +310,7 @@ fn stack(g: *const Game, marks: []Mark, dt: f32) void {
 }
 
 fn label(b: game_mod.Bot, slot: usize, buf: *[24]u8) [:0]const u8 {
-    const named = if (net.active or game_mod.team_mode.active()) net.slotName(slot) else "";
+    const named = if (net.active or battle.active() or game_mod.team_mode.active()) net.slotName(slot) else "";
     const raw = if (named.len > 0) named else soldier.nameOf(b, slot);
     const len = @min(raw.len, buf.len - 1);
 

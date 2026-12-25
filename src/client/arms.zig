@@ -19,6 +19,7 @@ const worldfx = @import("fx.zig");
 const game_mod = @import("game.zig");
 const battle = @import("battle.zig");
 const fx = @import("guidedfx.zig");
+const haptics = @import("haptics.zig");
 const gl = @import("skygl.zig");
 const rlgl = @import("rlgl");
 
@@ -36,8 +37,15 @@ const Shot = struct {
     m: guided.Missile = .{},
     damage: f32 = 0,
     from: guided.Target = .none,
+    flare: ?u8 = null,
     size: f32 = 1,
+    vent: f32 = 0,
+    root: Vec3 = .{},
+    root_vel: Vec3 = .{},
+    lit: bool = false,
 };
+
+const Chip = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, age: f32 = 0, life: f32 = 1 };
 
 const jet_size: f32 = 3;
 const missile_seen: f32 = 700;
@@ -83,6 +91,10 @@ const Piece = struct {
 
 const piece_trail = fall_trail + 6;
 const piece_most: f32 = 12;
+const chip_trail = 64;
+const hurt_trail = 96;
+const vent_time: f32 = 0.6;
+const sputter: f32 = 0.5;
 
 const Blast = struct { at: Vec3 = .{}, vel: Vec3 = .{}, size: f32 = 0, seed: f32 = 0, age: f32 = blast_life };
 
@@ -92,6 +104,11 @@ const blast_lobes = 9;
 var blasts: [10]Blast = @splat(.{});
 var clear: gl.Id = 0;
 var falls: [6]Fall = @splat(.{});
+var chips: [28]Chip = @splat(.{});
+var chip_next: usize = 0;
+var jolt: f32 = 0;
+var jolt_age: f32 = 9;
+var alarm_wait: f32 = 0;
 var pieces: [6]Piece = @splat(.{});
 
 pub fn live() bool {
@@ -137,6 +154,8 @@ pub fn park(g: *Game) void {
     falls = @splat(.{});
     pieces = @splat(.{});
     blasts = @splat(.{});
+    chips = @splat(.{});
+    jolt_age = 9;
     fx.reset();
     bombs.reset();
     jetarms.reset();
@@ -187,7 +206,7 @@ pub fn hangared(kind: usize) bool {
         hangar = out;
     }
 
-    return std.mem.indexOfScalar(u8, &shared.jetfight.fleet, @intCast(kind)) != null;
+    return std.mem.indexOfScalar(u8, &hangar.?, @intCast(kind)) != null;
 }
 
 fn standJets(m: *const shared.maps.battle.Map) void {
@@ -259,9 +278,16 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
     for (&blasts) |*b| b.age = @min(b.age + dt, blast_life);
 
+    const breeze = shared.battle.wind(.{}, g.time);
+
+    fx.wind = .{ .x = breeze.x, .z = breeze.z };
+    jolt_age += dt;
     bombs.step(g, dt);
     jetarms.step(dt);
     fly(g, dt);
+    shards(dt);
+    smoke();
+    alarm(g, dt);
     missilecam.step(g, c, dt);
     drop(g, dt);
     tumble(g, dt);
@@ -277,7 +303,84 @@ pub fn view(g: *const Game) ?View {
 }
 
 pub fn smooth(raw: View, dt: f32) View {
-    return if (ships.seat != null) ships.smooth(raw, dt) else samtruck.smooth(raw, dt);
+    return jolted(if (ships.seat != null) ships.smooth(raw, dt) else samtruck.smooth(raw, dt));
+}
+
+pub fn kick(strength: f32) void {
+    jolt = strength;
+    jolt_age = 0;
+}
+
+fn jolted(v: View) View {
+    if (jolt_age > 0.7) return v;
+
+    const k = jolt * @exp(-jolt_age * 7);
+    var out = v;
+
+    out.eye = v.eye.sub(v.forward.scale(0.55 * k)).add(v.up.scale(0.3 * k * @cos(jolt_age * 34))).add(v.right.scale(0.12 * k * @sin(jolt_age * 27)));
+
+    return out;
+}
+
+pub fn leave(k: usize, at: Vec3, vel: Vec3, size: f32) void {
+    const s = &shots[k];
+
+    s.vent = vent_time;
+    s.root = at;
+    s.root_vel = vel;
+    s.size = 0.75 + 0.55 * size;
+    fx.hatch(at, vel, size);
+}
+
+pub fn loose(k: usize, at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
+    shots[k].size = size;
+    shots[k].lit = true;
+    fx.ignite(at, back, vel, size);
+}
+
+fn chip(g: *Game, at: Vec3, vel: Vec3) void {
+    fx.cut(chip_trail + chip_next);
+    chips[chip_next] = .{ .active = true, .pos = at, .vel = vel, .life = 1.1 + 1.5 * g.rand() };
+    chip_next = (chip_next + 1) % chips.len;
+}
+
+fn shards(dt: f32) void {
+    for (&chips, 0..) |*c, i| {
+        if (!c.active) continue;
+
+        c.age += dt;
+        c.vel = c.vel.scale(@exp(-dt * 0.9));
+        c.vel.y -= 9.8 * dt;
+        c.pos = c.pos.add(c.vel.scale(dt));
+
+        if (c.age > c.life or c.pos.y < floorOf(c.pos)) c.active = false else fx.feed(chip_trail + i, .shard, c.pos, .{}, 1 - c.age / c.life * 0.7);
+    }
+}
+
+fn alarm(g: *const Game, dt: f32) void {
+    const who: guided.Target = if (air.seat) |i| .{ .jet = @intCast(i) } else if (ships.seat) |i| .{ .ship = @intCast(i) } else if (samtruck.seat) |i| truckTarget(i) else if (driving.seat) |i| .{ .vehicle = @intCast(i) } else return;
+    const danger = threatTo(who, targetPos(g, who) orelse return) orelse {
+        alarm_wait = 0;
+
+        return;
+    };
+
+    alarm_wait -= dt;
+
+    if (alarm_wait > 0) return;
+
+    alarm_wait = 0.16 + 0.8 * math.clamp01(danger.distance / 800);
+    haptics.play(.bolt_close, 0.5);
+}
+
+fn smoke() void {
+    for (&air.crafts, 0..) |*a, i| {
+        if (!a.alive() or a.grounded) continue;
+
+        const left = a.hp / a.spec().hp;
+
+        if (left < 0.6) fx.feed(hurt_trail + i, if (left < 0.3) .black else .damage, a.center().sub(a.forward().scale(a.spec().radius * 0.45)), a.vel.scale(0.05), if (left < 0.3) 0.6 else 1);
+    }
 }
 
 pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
@@ -314,11 +417,10 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
     fx.collect(v.eye);
 
     for (shots, 0..) |s, k| {
-        if (!s.m.active or !s.m.burning()) continue;
+        if (!s.m.active or !s.m.lit()) continue;
 
         const back = s.m.vel.normalize().neg();
         const at = s.m.pos.add(back.scale(missileart.missile_tail * s.size));
-        const d = at.sub(v.eye).length();
 
         if (missilecam.ridden() == k) {
             fx.plume(at, back.scale(2.6), 0.24, .{ 1, 0.62, 0.3 }, 0.8);
@@ -327,12 +429,23 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
             continue;
         }
 
-        fx.plume(at, back.scale(9 * s.size), 0.75 * s.size, .{ 1, 0.6, 0.26 }, 0.95);
-        fx.light(at, @max(1.6 * s.size, d * 0.0045), .{ 1, 0.74, 0.42 }, 0.95);
+        const end = math.clamp01(s.m.fuel / sputter);
+        const cough = if (end < 1) 0.45 + 0.55 * fx.flicker(@floatFromInt(k * 3)) else 1;
+
+        fx.motor(at, back, s.size, (0.25 + 0.75 * end) * cough, @floatFromInt(k));
     }
 
     jetarms.effects(v.eye);
     ships.effects(v.eye);
+
+    for (chips) |c| {
+        if (!c.active) continue;
+
+        const k = 1 - c.age / c.life;
+
+        fx.streak(c.pos.sub(c.vel.scale(0.02)), c.vel.scale(0.026), 0.14, .{ 1, 0.62, 0.26 }, k);
+        fx.light(c.pos, 0.55, .{ 1, 0.55, 0.2 }, 0.8 * k * k);
+    }
 
     for (falls) |f| {
         if (f.active) fx.light(f.pos.add(.{ .y = 1 }), 5, .{ 1, 0.5, 0.18 }, 0.75);
@@ -471,6 +584,7 @@ pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
         if (s.m.active) continue;
 
         s.* = .{ .m = m, .damage = amount, .from = from };
+        fx.cut(i);
 
         return i;
     }
@@ -584,7 +698,7 @@ pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
     for (shots) |s| {
         if (!s.m.active or s.m.fooled or !guided.same(s.m.target, who)) continue;
 
-        if (!s.m.burning() or guided.angle(s.m.vel, at.sub(s.m.pos)) > s.m.made().view) continue;
+        if (!s.m.burning() or !s.m.tipping() and guided.angle(s.m.vel, at.sub(s.m.pos)) > s.m.made().view) continue;
 
         const d = s.m.pos.distance(at);
 
@@ -615,7 +729,13 @@ fn fly(g: *Game, dt: f32) void {
 
         if (guided.fooled(m.*, &jetarms.flares, targetPos(g, m.target) orelse m.pos)) |k| {
             m.fooled = true;
-            m.target = .{ .point = jetarms.flares[k].pos };
+            s.flare = @intCast(k);
+        }
+
+        if (s.flare) |k| {
+            const f = jetarms.flares[k];
+
+            if (f.active) m.target = .{ .point = f.pos } else s.flare = null;
         }
 
         const at = targetPos(g, m.target);
@@ -624,7 +744,9 @@ fn fly(g: *Game, dt: f32) void {
         guided.step(m, at, moving, dt);
 
         if (!m.active) {
+            fireball(g, before, m.vel.scale(0.2), 3.2 * @min(1, s.size));
             g.explode(before, 3, 0, 0);
+            shrink(g, before);
 
             continue;
         }
@@ -669,11 +791,29 @@ fn fly(g: *Game, dt: f32) void {
             continue;
         };
 
+        if (missilecam.ridden() == i) fx.own_trail = i else if (fx.own_trail == i) fx.own_trail = std.math.maxInt(usize);
+
         const own = if (air.seat) |k| guided.same(s.from, .{ .jet = @intCast(k) }) else false;
         const roof = if (carguns.armed(g)) |k| guided.same(s.from, .{ .vehicle = @intCast(k) }) else false;
         const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else if (roof) std.math.clamp((m.pos.distance(driving.eyeNow()) - 30) / 420, 0.03, 0.4) else 1;
 
-        if (m.burning()) fx.feed(i, .missile, m.pos.sub(m.vel.normalize().scale(2 * s.size)), .{}, thick);
+        const tail = m.pos.sub(m.vel.normalize().scale((missileart.missile_tail + 0.5) * s.size));
+
+        fx.widen(i, @min(1, 0.3 + 0.7 * s.size));
+
+        if (m.lit() and !s.lit) {
+            s.lit = true;
+
+            if (m.made().drop > 0) fx.ignite(tail, m.vel.normalize().neg(), m.vel, s.size);
+        }
+
+        if (s.vent > 0) {
+            s.vent -= dt;
+            s.root = s.root.add(s.root_vel.scale(dt));
+            fx.vent(s.root, s.root_vel, s.size, math.clamp01(s.vent / vent_time));
+        }
+
+        if (m.lit()) fx.feed(i, .boost, tail, m.vel.scale(-0.03), thick * (0.35 + 0.65 * math.clamp01(m.fuel / sputter))) else if (!m.burning()) fx.feed(i, .coast, tail, .{}, thick);
     }
 }
 
@@ -710,6 +850,18 @@ pub fn fireball(g: *Game, at: Vec3, vel: Vec3, size: f32) void {
     }
 
     slot.* = .{ .at = at, .vel = vel, .size = size, .seed = g.rand(), .age = 0 };
+
+    if (size > 6) for (0..7) |_| {
+        const out = anyWay(g);
+
+        chip(g, at.add(out.scale(size * 0.3)), vel.add(out.scale(size * (2.6 + 3.4 * g.rand()))).add(.{ .y = size * 0.5 }));
+    };
+
+    for (0..@intFromFloat(@min(10, size))) |i| {
+        const out = anyWay(g);
+
+        fx.puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.scale(0.5).add(out.scale(size * (0.5 + 0.9 * g.rand()))), .drag = 1.3, .lift = 0.25, .life = 5 + 4 * g.rand(), .from = size * 0.35, .to = size * (0.8 + 0.5 * g.rand()), .tint = .{ 0.2, 0.19, 0.185 }, .late = .{ 0.46, 0.46, 0.48 }, .alpha = 0.6, .shade = 0.85, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.3, .blow = 1 });
+    }
 
     for (0..14) |_| {
         const out = anyWay(g);
@@ -781,7 +933,9 @@ pub fn smoulder(g: *Game, at: Vec3, size: f32) void {
 fn burst(g: *Game, s: *Shot, at: Vec3) void {
     s.m.active = false;
 
-    if (at.y - floorOf(at) < 7) groundBlast(g, at, 9) else fireball(g, at, s.m.vel.scale(0.12), 11);
+    const big = 0.4 + 0.6 * @min(1, s.size);
+
+    if (at.y - floorOf(at) < 7) groundBlast(g, at, 9 * big) else fireball(g, at, s.m.vel.scale(0.12), 11 * big);
 
     g.explode(at, 6, 130, 12);
     shrink(g, at);
@@ -834,7 +988,7 @@ fn strike(g: *Game, t: guided.Target, amount: f32, at: Vec3) void {
     if (by == game_mod.you) g.hit_marker = 0.2;
 }
 
-fn hitJet(g: *Game, k: u8, amount: f32) void {
+pub fn hitJet(g: *Game, k: u8, amount: f32) void {
     const before = air.crafts[k];
 
     air.damage(g, k, amount);

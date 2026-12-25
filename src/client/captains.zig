@@ -99,7 +99,7 @@ pub fn sink(g: *Game, i: usize, from: Vec3) void {
     crew[i] = .{};
     g.bots.items[slot].riding = false;
 
-    if (arms.by == you) g.damageBot(slot, 1e6, from, false) else g.botHurtBot(slot, 1e6, arms.by);
+    if (arms.by == you) g.damageBot(slot, 1e6, from, false) else g.botHurtBot(slot, 1e6, if (arms.by == shared.battle.nobody) slot else arms.by);
 }
 
 fn whereBot(g: *const Game, slot: u8) ?Vec3 {

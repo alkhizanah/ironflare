@@ -864,7 +864,7 @@ pub fn dockBase(w: f32, h: f32, u: f32) f32 {
 
 fn dock(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
-    if (!l.armed or battle.airborne()) return;
+    if (!l.armed or battle.airborne() or (battle.active() and g.dead > 0)) return;
 
     const center = if (l.bar) |bar| bar.x + bar.width / 2 else w / 2;
     const ammo_w = compactWidth(g, font, u, buf);
@@ -968,6 +968,8 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
 }
 
 fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+    if (battle.active() and g.dead > 0) return;
+
     inventoryRow(g, font, icons, u, w, h, buf);
     ammo(g, font, u, inventoryRect(game_mod.knife_slot, u, w, h).x - 22 * u, h - 16 * u, buf);
 }
@@ -1328,8 +1330,8 @@ pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 const battle_keys = [_]Key{
     .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "LMB", .a = "Shoot" },
     .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "1-3", .a = "Guns" },
-    .{ .k = "E", .a = "Get in" },      .{ .k = "G", .a = "Grenade" },             .{ .k = "M", .a = "Map" },
-    .{ .k = "F", .a = "Get out" },     .{ .k = "Shift", .a = "Run" },             .{ .k = "V", .a = "Camera view" },
+    .{ .k = "F", .a = "Get in, out" }, .{ .k = "G", .a = "Grenade" },             .{ .k = "M", .a = "Map" },
+    .{ .k = "Shift", .a = "Run" },             .{ .k = "V", .a = "Camera view" },
     .{ .k = "5", .a = "Knife" },       .{ .k = "Esc", .a = "Pause" },
 };
 
@@ -1347,20 +1349,20 @@ const jet_pad = [_]Key{
 
 const ship_keys = [_]Key{
     .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" }, .{ .k = "LMB", .a = "Guns" },
-    .{ .k = "RMB", .a = "Missile" }, .{ .k = "F", .a = "Leave" },
+    .{ .k = "RMB", .a = "Missile" }, .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Exit" },
 };
 
 const ship_pad = [_]Key{
     .{ .k = "LS", .a = "Sail" },    .{ .k = "RS", .a = "Aim" },  .{ .k = "RT", .a = "Guns" },
-    .{ .k = "LT", .a = "Missile" }, .{ .k = "Y", .a = "Leave" },
+    .{ .k = "LT", .a = "Missile" }, .{ .k = "L3", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
 };
 
 const truck_keys = [_]Key{
-    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "LMB", .a = "Missile" }, .{ .k = "F", .a = "Leave" },
+    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "LMB", .a = "Missile" }, .{ .k = "F", .a = "Exit" },
 };
 
 const truck_pad = [_]Key{
-    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "RT", .a = "Missile" }, .{ .k = "Y", .a = "Leave" },
+    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "RT", .a = "Missile" }, .{ .k = "Y", .a = "Exit" },
 };
 
 const armed_keys = [_]Key{
@@ -1376,7 +1378,7 @@ const armed_pad = [_]Key{
 };
 
 const foot_keys = [_]Key{
-    .{ .k = "E", .a = "Get in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "R", .a = "Reload" }, .{ .k = "M", .a = "Map" },
+    .{ .k = "F", .a = "Get in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "R", .a = "Reload" }, .{ .k = "M", .a = "Map" },
 };
 
 const foot_pad = [_]Key{

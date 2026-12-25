@@ -371,53 +371,67 @@ fn contacts(gear: rl.Model, scale: f32, out: *[3]Vec3) usize {
 pub fn load() void {
     warm_pending = true;
 
-    for (specs, 0..) |s, i| {
-        if (!listed(i) and std.c.getenv("DF_JETSHOW") == null) continue;
-
-        var buf: [512]u8 = undefined;
-        const body_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/body.glb", .{s.dir}) catch continue);
-
-        if (!assets.exists(body_path)) continue;
-
-        var a: Art = .{ .body = rl.LoadModel(body_path.ptr) };
-
-        if (a.body.meshCount == 0) continue;
-
-        assets.pace();
-        etc.apply(a.body, body_path);
-        assets.pace();
-
-        const box = rl.GetModelBoundingBox(a.body);
-
-        a.span = @max(@abs(box.min.x), @abs(box.max.x)) * s.scale;
-        a.nose = box.max.z * s.scale;
-        a.rear = -box.min.z * s.scale;
-        hulls[i] = measure(a.body, box, s.scale);
-
-        if (assets.mobile) mesh.smoothModel(a.body, 38);
-        mesh.dropCpu(a.body);
-        assets.pace();
-        a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked() or arms_mod.live()) i else null);
-        a.far = loadLod(s.dir, "body.lod2", a.body, null);
-
-        const gear_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/gear.glb", .{s.dir}) catch continue);
-
-        if (assets.exists(gear_path)) {
-            const gear = rl.LoadModel(gear_path.ptr);
-
-            if (gear.meshCount > 0) {
-                assets.pace();
-                albedo(gear).* = albedo(a.body).*;
-                mesh.smoothModel(gear, 38);
-                a.legs = contacts(gear, s.scale, &a.stance);
-                mesh.dropCpu(gear);
-                a.gear = gear;
-                assets.pace();
-            }
-        }
-
-        art[i] = a;
+    for (0..specs.len) |i| {
+        if (listed(i) or std.c.getenv("DF_JETSHOW") != null) loadKind(i);
     }
+}
+
+pub fn ready(kind: usize) bool {
+    return art[kind] != null;
+}
+
+pub fn fetch(kind: usize) void {
+    if (ready(kind)) return;
+
+    dropUnused();
+    loadKind(kind);
+}
+
+fn loadKind(i: usize) void {
+    const s = specs[i];
+    var buf: [512]u8 = undefined;
+    const body_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/body.glb", .{s.dir}) catch return);
+
+    if (!assets.exists(body_path)) return;
+
+    var a: Art = .{ .body = rl.LoadModel(body_path.ptr) };
+
+    if (a.body.meshCount == 0) return;
+
+    assets.pace();
+    etc.apply(a.body, body_path);
+    assets.pace();
+
+    const box = rl.GetModelBoundingBox(a.body);
+
+    a.span = @max(@abs(box.min.x), @abs(box.max.x)) * s.scale;
+    a.nose = box.max.z * s.scale;
+    a.rear = -box.min.z * s.scale;
+    hulls[i] = measure(a.body, box, s.scale);
+
+    if (assets.mobile) mesh.smoothModel(a.body, 38);
+    mesh.dropCpu(a.body);
+    assets.pace();
+    a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked() or arms_mod.live()) i else null);
+    a.far = loadLod(s.dir, "body.lod2", a.body, null);
+
+    const gear_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/gear.glb", .{s.dir}) catch return);
+
+    if (assets.exists(gear_path)) {
+        const gear = rl.LoadModel(gear_path.ptr);
+
+        if (gear.meshCount > 0) {
+            assets.pace();
+            albedo(gear).* = albedo(a.body).*;
+            mesh.smoothModel(gear, 38);
+            a.legs = contacts(gear, s.scale, &a.stance);
+            mesh.dropCpu(gear);
+            a.gear = gear;
+            assets.pace();
+        }
+    }
+
+    art[i] = a;
 }
 
 pub fn unload() void {

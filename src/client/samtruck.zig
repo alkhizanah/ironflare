@@ -13,6 +13,7 @@ const arms = @import("arms.zig");
 const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const haptics = @import("haptics.zig");
+const fx = @import("guidedfx.zig");
 const game_mod = @import("game.zig");
 
 const rules = shared.samtruck;
@@ -394,13 +395,14 @@ fn shoot(g: *Game, t: *rules.Truck, owner: u8) void {
     const shot = arms.launchAs(m, rules.damage, .none) orelse return;
 
     if (owner == game_mod.you) {
+        arms.kick(1);
         missilecam.start(g, shot, .fire);
         haptics.play(.rocket, 1);
         g.shots +%= 1;
     }
 
-    g.backblast(back.at, front.at, front.dir);
-    g.explosions.spawn(.{ .pos = back.at.sub(front.dir.scale(1.2)), .radius = 1.9, .life = 0.5, .total = 0.5, .fire = true });
+    fx.wash(back.at, front.dir.neg(), .{});
+    fx.ignite(front.at, front.dir.neg(), .{}, 0.7);
 }
 
 pub fn middle(i: usize) ?Vec3 {
@@ -700,6 +702,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
         ui.text(font, far, at.x + 38 * u, at.y - 8 * u, 15 * u, tint);
     }
+
+    if (middle(i)) |at| if (arms.threatTo(arms.truckTarget(i), at)) |danger| @import("jetarms.zig").warn(font, cam, at, danger, w, h, u);
 
     const why = if (nope_left > 0) nope else if (t.lock.full) rules.trouble(t, place == 1) else .none;
     const line_text: [:0]const u8 = switch (why) {

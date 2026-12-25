@@ -17,6 +17,11 @@ const Vec3 = math.Vec3;
 const Game = game_mod.Game;
 
 pub var on = false;
+pub var gaze: ?[2]f32 = null;
+pub var parading = false;
+var shown: ?usize = null;
+var next_kind: u8 = 0;
+var shown_for: f32 = 0;
 var clock: f32 = 0;
 var said: f32 = 0;
 
@@ -56,6 +61,46 @@ fn look(g: *Game, from: Vec3, at: Vec3, dt: f32) f32 {
     return @abs(off) + @abs(pitch - g.pitch);
 }
 
+fn parade(g: *Game, dt: f32) void {
+    shown_for += dt;
+
+    const k = shown orelse {
+        if (shown_for < 3) return;
+
+        shown = for (air.crafts, 0..) |c, i| {
+            if (!c.active) break i;
+        } else return;
+        shown_for = 0;
+        air.fetch(next_kind);
+        air.stand(shown.?, next_kind, 0, 0, g.yaw + std.math.pi / 2.0);
+        std.debug.print("PARADE {s} at {d:.1}\n", .{ air.specs[next_kind].name, clock });
+        next_kind = (next_kind + 1) % @as(u8, @intCast(air.count));
+
+        return;
+    };
+    const c = &air.crafts[k];
+    const ahead = math.flatDir(g.yaw);
+    const side = Vec3{ .x = ahead.z, .y = 0, .z = -ahead.x };
+
+    if (shown_for < 1.8) {
+        const at = g.player.pos.add(ahead.scale(21));
+
+        return air.stand(k, c.kind, at.x, at.z, g.yaw + std.math.pi / 2.0);
+    }
+
+    c.pos = g.player.pos.add(ahead.scale(38)).add(side.scale(-24 + 16 * (shown_for - 1.8))).add(.{ .y = 11 });
+    c.prev = c.pos;
+    c.vel = side.scale(16);
+    c.speed = 40;
+    c.grounded = false;
+
+    if (shown_for < 3.6) return;
+
+    arms.hitJet(g, @intCast(k), 1e6);
+    shown = null;
+    shown_for = 0;
+}
+
 pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
     clock += dt;
 
@@ -72,7 +117,16 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         return;
     }
 
+    if (parading) parade(g, dt);
+
     const pulse = @mod(clock, 1.2) < 0.25;
+
+    if (gaze) |v| {
+        g.yaw = v[0];
+        g.pitch = v[1];
+
+        return;
+    }
 
     if (air.seat) |i| {
         const a = air.crafts[i];
@@ -115,6 +169,7 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
 
         c.forward = hands.throttle;
         c.right = hands.steer;
+        c.reset = crews.jammed();
 
         const off = look(g, from, nearest(g, from, false, true) orelse return, dt);
 

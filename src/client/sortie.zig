@@ -60,6 +60,8 @@ pub fn deploy(g: *Game) bool {
             driving.take(g, i);
         },
         .jet => {
+            air.fetch(choice.kind);
+
             const i = putJet(g, choice.kind, true) orelse return false;
 
             g.respawn();
@@ -107,8 +109,12 @@ fn leaveAll() void {
 pub fn enlist(g: *Game, bot: u8) bool {
     switch (classOf(bot)) {
         .jet => {
-            const fleet = shared.jetfight.fleet;
-            const kind = fleet[@intFromFloat(g.rand() * (@as(f32, @floatFromInt(fleet.len)) - 0.01))];
+            const first: usize = @intFromFloat(g.rand() * (@as(f32, air.count) - 0.01));
+            const kind: u8 = for (0..air.count) |n| {
+                const k = (first + n) % air.count;
+
+                if (air.ready(k)) break @intCast(k);
+            } else return enlistCar(g, bot, .car);
             const i = putJet(g, kind, false) orelse return false;
 
             crews.board(g, .jet, i, bot);
@@ -257,19 +263,27 @@ fn putShip(i: usize) void {
     const out = s.pos.flatLength();
     const from = std.math.atan2(s.pos.x, s.pos.z);
 
-    for (0..14) |n| {
+    for (0..22) |n| {
         for ([_]f32{ 0, 0.12, -0.12, 0.24, -0.24, 0.4, -0.4 }) |turn| {
             const dir = math.flatDir(from + turn);
             const at = dir.scale(out + 90 + 30 * @as(f32, @floatFromInt(n)));
 
-            if (!clearSea(i, at)) continue;
+            if (!clearSea(i, at, from + turn + std.math.pi)) continue;
 
             return ships.stationAt(i, at, from + turn + std.math.pi);
         }
     }
 }
 
-fn clearSea(i: usize, at: Vec3) bool {
+fn clearSea(i: usize, at: Vec3, yaw: f32) bool {
+    const floor = ships.ships[i].spec().draft + 4;
+
+    for ([_]f32{ 120, 170, 220 }) |far| {
+        const p = at.add(math.flatDir(yaw).scale(far));
+
+        if (ships.levelAt(p.x, p.z) - terrain.height(p.x, p.z) < floor) return false;
+    }
+
     for (ships.ships, 0..) |o, k| {
         if (k != i and o.active and o.pos.sub(at).flatLength() < 130) return false;
     }

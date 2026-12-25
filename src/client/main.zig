@@ -424,7 +424,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .quick_swap = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or (knife_button and knife_active),
             .zoom_step = zoom_step,
             .steady = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-            .boost = in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
+            .boost = (@import("arms.zig").sailing() and p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB)) or in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
             .shock = racing and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
             .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
@@ -2559,6 +2559,12 @@ fn session(ui_dir: []const u8) bool {
 
     driving.autodrive = std.c.getenv("DF_AUTODRIVE") != null;
     @import("battleplay.zig").on = std.c.getenv("DF_BATTLEPLAY") != null;
+    @import("battleplay.zig").parading = std.c.getenv("DF_BATTLEPARADE") != null;
+    if (std.c.getenv("DF_BATTLEGAZE")) |t| {
+        const v = parseVec(std.mem.sliceTo(t, 0));
+
+        @import("battleplay.zig").gaze = .{ v.x, v.y };
+    }
     air.autofly = std.c.getenv("DF_AUTOFLY") != null;
     air.autofire = std.c.getenv("DF_AUTOFIRE") != null;
     driving.autoboost = std.c.getenv("DF_AUTOBOOST") != null;

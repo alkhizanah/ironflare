@@ -203,7 +203,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     const ahead = shared.math.flatDir(g.yaw);
     const right = ahead.cross(shared.math.up);
     const high = isleplan.active() and (air.flying() or arms.sailing() or battle.falling());
-    const metres = @as(f32, if (high) far_reach else reach) * 2 / size;
+    const chart = if (battle.active()) @import("battlehud.zig").sheetWindow() else null;
+    const metres = @as(f32, if (chart != null) (if (high) 650 else if (driving.driving() or arms.riding()) 230 else 110) else if (high) far_reach else reach) * 2 / size;
     const half = terrain.half;
     const cx = r.x + size / 2;
     const cy = r.y + size / 2;
@@ -212,13 +213,13 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     kit.rounded(r, corner, kit.navy, 0.72);
 
-    const window = if (high) isleplan.whole() else if (isleplan.active()) isleplan.window(at) else null;
+    const window = if (chart) |f| f else if (high) isleplan.whole() else if (isleplan.active()) isleplan.window(at) else null;
     const reach_x = if (window) |f| f.half else half;
     const middle: [2]f32 = if (window) |f| .{ f.x, f.z } else .{ 0, 0 };
 
     rlgl.rlSetTexture(if (window) |f| f.texture else plan.texture.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
-    rlgl.rlColor4ub(kit.cream.r, kit.cream.g, kit.cream.b, 82);
+    rlgl.rlColor4ub(kit.cream.r, kit.cream.g, kit.cream.b, if (chart != null) 225 else 82);
 
     const edges = rim(r, corner);
 

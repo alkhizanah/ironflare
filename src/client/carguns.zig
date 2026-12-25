@@ -182,8 +182,7 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 
     _ = rules.fire(&racks[i]);
     rules.aim(&racks[i], way);
-    flash(root.sub(way.scale(0.48)), way.neg(), speed, if (owner == you) 0.22 else if (v.twoWheeled()) 0.42 else 0.55);
-    arms.shots[k].size = if (v.twoWheeled()) 0.42 else 0.55;
+    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (v.twoWheeled()) 0.42 else 0.55);
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = owner == you, .at = root });
 
@@ -227,17 +226,6 @@ fn shove(v: *vehicle.Vehicle, way: Vec3) void {
     v.speed -= way.dot(v.forward()) * 0.6;
     v.rush.front_v -= 0.16;
     v.rush.rear_v -= 0.24;
-}
-
-fn flash(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
-    fx.puff(.{ .at = at, .vel = vel, .life = 0.11, .from = 1.6 * size, .to = 3.4 * size, .tint = .{ 1, 0.88, 0.66 }, .late = .{ 1, 0.55, 0.2 }, .shade = 0, .cell = .glow });
-
-    for (0..10) |i| {
-        const n: f32 = @floatFromInt(i);
-        const out = back.scale(5 + 1.4 * n).add(vec(@sin(n * 2.4), 0.5 + 0.5 * @sin(n * 3.7), @cos(n * 2.4)).scale(2.4));
-
-        fx.puff(.{ .at = at.add(back.scale(0.06 * n)), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 0.13 * n, .from = 0.35 * size, .to = (1.7 + 0.13 * n) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 4) 0.8 else 0.15, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = n * 1.7, .spin = @sin(n * 5) });
-    }
 }
 
 fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
@@ -565,5 +553,5 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     };
     const s = 20 * u;
 
-    ui.text(font, line, (w - ui.width(font, line, s)) / 2, h / 2 - 66 * u, s, amber);
+    ui.text(font, line, (w - ui.width(font, line, s)) / 2, h / 2 + 74 * u, s, amber);
 }

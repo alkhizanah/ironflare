@@ -28,8 +28,8 @@ const lock_reach: f32 = 1500;
 const lock_need: f32 = 0.9;
 const lock_cone: f32 = 0.945;
 const keep_cone: f32 = 0.9;
-const at_ground: guided.Make = .{ .top = 250, .push = 150, .turn = 1.2, .fuel = 9, .view = 1.3, .reach = 3 };
-const at_jets: guided.Make = .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6 };
+const at_ground: guided.Make = .{ .top = 250, .push = 150, .turn = 1.2, .fuel = 9, .view = 1.3, .reach = 3, .drop = 0.26 };
+const at_jets: guided.Make = .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
 const missile_damage: f32 = 1100;
 const flare_loads: u8 = 3;
 const flare_burst = 5;
@@ -37,6 +37,7 @@ const flare_rearm: f32 = 14;
 const fuel_time: f32 = 200;
 const refuel_time: f32 = 12;
 const refuel_reach: f32 = 260;
+const flare_trail = 120;
 
 var lock: guided.Lock = .{};
 var side: f32 = 1;
@@ -135,9 +136,10 @@ fn launch(g: *const Game, i: usize) void {
     const b = a.basis();
     const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
     const jet = lock.target == .jet;
-    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(25)).sub(b.y.scale(5)), game_mod.you, lock.target);
+    const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(6)).sub(b.y.scale(5)), game_mod.you, lock.target);
 
     fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
+    arms.kick(0.5);
     missilecam.start(g, fired.?, .aim);
     side = -side;
     a.missiles -= 1;
@@ -150,7 +152,8 @@ pub fn scatter(g: *Game, a: air.Craft) void {
     for (0..flare_burst) |k| {
         const out = (@as(f32, @floatFromInt(k)) - (flare_burst - 1) / 2) * 11;
 
-        flares[flare_next] = guided.dropFlare(a.center().sub(b.z.scale(a.spec().radius * 0.8)), a.vel.scale(0.55).add(b.x.scale(out)).sub(b.y.scale(12 + 6 * g.rand())));
+        fx.cut(flare_trail + flare_next);
+        flares[flare_next] = guided.dropFlare(a.center().sub(b.z.scale(a.spec().radius * 0.8)), a.vel.scale(0.78).add(b.x.scale(out * 1.35)).add(b.y.scale(7 - 9 * g.rand())));
         flare_next = (flare_next + 1) % flares.len;
     }
 }
@@ -160,12 +163,12 @@ pub fn step(dt: f32) void {
         if (!a.active) f.* = 1 else if (a.grounded and a.speed < 8 and atBase(a.pos)) f.* = @min(1, f.* + dt / refuel_time);
     }
 
-    for (&flares) |*f| {
+    for (&flares, 0..) |*f, i| {
         if (!f.active) continue;
 
         guided.flareStep(f, dt);
 
-        if (f.active) fx.puff(.{ .at = f.pos, .vel = f.vel.scale(0.2), .drag = 1, .lift = 0.6, .life = 1.5, .from = 0.35, .to = 1.7, .tint = .{ 0.95, 0.95, 0.95 }, .late = .{ 0.8, 0.8, 0.82 }, .alpha = 0.4, .shade = 0.4, .cell = .puff_b, .turn = f.life * 9 });
+        if (f.active) fx.feed(flare_trail + i, .flare, f.pos, f.vel.scale(0.12), math.clamp01(f.life * 1.4)) else fx.cut(flare_trail + i);
     }
 }
 
@@ -177,14 +180,17 @@ fn atBase(p: Vec3) bool {
 }
 
 pub fn effects(eye: Vec3) void {
-    for (flares) |f| {
+    for (flares, 0..) |f, i| {
         if (!f.active) continue;
 
         const d = f.pos.sub(eye).length();
-        const k = math.clamp01(f.life * 2);
+        const flick = fx.flicker(@floatFromInt(i));
+        const k = math.clamp01(f.life * 2) * (0.8 + 0.2 * flick);
 
-        fx.light(f.pos, @max(1.5, d * 0.008), .{ 1, 0.72, 0.4 }, 0.8 * k);
-        fx.light(f.pos, @max(0.5, d * 0.0028), .{ 1, 0.97, 0.88 }, k);
+        fx.light(f.pos, @max(2.2, d * 0.009) * (0.85 + 0.3 * flick), .{ 1, 0.5, 0.2 }, 0.34 * k);
+        fx.light(f.pos, @max(0.9, d * 0.0042), .{ 1, 0.78, 0.46 }, 0.8 * k);
+        fx.light(f.pos, @max(0.38, d * 0.002), .{ 1, 0.98, 0.92 }, k);
+        fx.streak(f.pos.sub(f.vel.scale(0.022)), f.vel.scale(0.024), 0.16, .{ 1, 0.8, 0.5 }, 0.7 * k);
     }
 }
 
@@ -438,10 +444,16 @@ pub fn corners(s: rl.Vector2, box: f32, thick: f32, ink: rl.Color) void {
 }
 
 fn warning(font: rl.Font, cam: rl.Camera3D, i: usize, w: f32, h: f32, u: f32) void {
-    warn(font, cam, air.crafts[i].center(), arms.threat(i) orelse return, w, h, u);
+    const danger = arms.threat(i) orelse return;
+
+    alert(font, cam, air.crafts[i].center(), danger, if (danger.distance > 420) "" else if (flares_left > 0) "Drop flares" else "Turn hard", w, h, u);
 }
 
 pub fn warn(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, w: f32, h: f32, u: f32) void {
+    alert(font, cam, at, danger, "", w, h, u);
+}
+
+fn alert(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, hint: [:0]const u8, w: f32, h: f32, u: f32) void {
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const look = (Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z }).normalize();
     const right = look.cross(math.up).normalize();
@@ -449,13 +461,37 @@ pub fn warn(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, w: f
     const to = danger.pos.sub(at).normalize();
     const across = to.dot(right);
     const high = if (to.dot(look) < 0 and @abs(to.dot(up)) < 0.35) -@max(0.35, @abs(to.dot(up))) else to.dot(up);
-    const turn = std.math.atan2(-high, across) * 180 / std.math.pi;
+    const turn = std.math.atan2(-high, across);
+    const near = 1 - math.clamp01(danger.distance / 700);
+    const beat = 0.5 + 0.5 * @sin(@as(f32, @floatCast(rl.GetTime())) * (6 + 8 * near));
     const mid = ui.v2(w / 2, h / 2);
+    const r = (150 - 26 * near) * u;
+    const half = 0.2 + 0.3 * near;
+    const deg = 180.0 / std.math.pi;
+    const ink = ui.fade(ui.red, 0.72 + 0.28 * beat);
 
-    rl.DrawRing(mid, 128 * u, 136 * u, turn - 20, turn + 20, 20, ui.red);
+    rl.DrawRing(mid, r, r + (3 + 4 * near) * u, (turn - half) * deg, (turn + half) * deg, 24, ink);
+
+    const out = ui.v2(@cos(turn), @sin(turn));
+    const tip = r + (36 + 5 * beat) * u;
+    const foot = r + 13 * u;
+
+    rl.DrawTriangle(ui.v2(mid.x + out.x * tip, mid.y + out.y * tip), ui.v2(mid.x + out.x * foot + out.y * 9 * u, mid.y + out.y * foot - out.x * 9 * u), ui.v2(mid.x + out.x * foot - out.y * 9 * u, mid.y + out.y * foot + out.x * 9 * u), ink);
+
+    if (danger.pos.sub(eye).dot(look) > 0) {
+        const s = rl.GetWorldToScreen(.{ .x = danger.pos.x, .y = danger.pos.y, .z = danger.pos.z }, cam);
+
+        if (s.x > 0 and s.x < w and s.y > 0 and s.y < h) corners(s, (15 + 9 * near) * u, 2 * u, ink);
+    }
 
     var buf: [32]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "MISSILE {d} M", .{@as(u32, @intFromFloat(danger.distance / 10)) * 10}, 0) catch return;
+    const text = std.fmt.bufPrintSentinel(&buf, "Missile {d} m", .{@as(u32, @intFromFloat(danger.distance / 10)) * 10}, 0) catch return;
+    const wide = @max(ui.width(font, "Missile 1000 m", 22 * u), ui.width(font, hint, 16 * u));
+    const top = h * 0.2;
+    const tall: f32 = if (hint.len > 0) 58 else 36;
 
-    ui.text(font, text, (w - ui.width(font, text, 24 * u)) / 2, h * 0.24, 24 * u, ui.red);
+    ui.card((w - wide) / 2 - 14 * u, top - 8 * u, wide + 28 * u, tall * u, 1);
+    ui.text(font, text, (w - ui.width(font, text, 22 * u)) / 2, top, 22 * u, ui.red);
+
+    if (hint.len > 0) ui.text(font, hint, (w - ui.width(font, hint, 16 * u)) / 2, top + 26 * u, 16 * u, ui.white);
 }

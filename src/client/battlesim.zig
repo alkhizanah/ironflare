@@ -59,6 +59,7 @@ test "battle matches end with a winner" {
     battle.on = true;
     battle.auto = true;
     samtruck.bare = true;
+    @import("battleplay.zig").on = c.getenv("DF_BATTLEPLAY") != null;
     battle.teams = c.getenv("DF_BATTLETEAMS") != null;
     game_mod.team_mode = .ffa;
 

@@ -238,7 +238,7 @@ pub fn wrecked(g: *Game, from: Vec3) void {
 
     const by = @import("arms.zig").by;
 
-    if (by != you) g.hit_by = by;
+    if (by != you and by != rules.nobody) g.hit_by = by;
 
     g.hurt(1e6, from);
 }
@@ -541,7 +541,7 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
 
     if (g.dead > 0 or me().stage != .ground or g.match_phase != .live) return;
 
-    if (c.interact and !driving.driving() and !air.flying() and !arms.riding()) c.enter = true;
+    if (c.interact) c.enter = true;
 }
 
 pub fn soak(slot: usize, amount: f32) f32 {
@@ -567,7 +567,7 @@ fn reckon(g: *Game) void {
 
         if (!dead) continue;
 
-        const by: usize = if (b) |x| x.attacker else state.taken_by;
+        const by: usize = if (b) |x| x.attacker else if (state.hit_t < 12) state.taken_by else rules.nobody;
 
         s.* = .{ .stage = .out };
         state.deaths[i] += 1;

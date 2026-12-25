@@ -1004,20 +1004,21 @@ pub fn launch(g: *Game, i: usize) void {
     const moving = arms.targetVel(g, target);
     const jet = target == .jet;
     const to = guided.lead(at, rules.lead_speed, spot, moving).sub(at);
-    const dir = if (jet) vec(to.x, 0, to.z).normalize().add(.{ .y = @max(rules.rise, to.y / @max(1, to.flatLength())) }).normalize() else rules.strikeFrom(at, spot, moving);
-    const k = arms.launchAs(guided.launchMade(if (jet) .air else .surface, if (jet) rules.make else rules.strike, at.add(dir.scale(2)), dir.scale(45), captains.slotOf(i), target), rules.missile_damage, .{ .ship = @intCast(i) }) orelse return;
+    const dir = vec(to.x, 0, to.z).normalize().scale(0.1).add(.{ .y = 1 }).normalize();
+    var make = if (jet) rules.make else rules.strike;
+
+    make.climb = if (s.spec().big) 0.42 else 0.3;
+    make.tip = 2.5;
+
+    const k = arms.launchAs(guided.launchMade(if (jet) .air else .surface, make, at.add(dir.scale(1)), dir.scale(30).add(s.vel()), captains.slotOf(i), target), rules.missile_damage, .{ .ship = @intCast(i) }) orelse return;
+
+    arms.leave(k, at, s.vel(), if (s.spec().big) 1 else 0.7);
 
     if (mine) {
+        arms.kick(if (s.spec().big) 0.7 else 1);
         missilecam.start(g, k, .aim);
         haptics.play(.rocket, 1);
         g.shots +%= 1;
-    }
-
-    for (0..14) |n| {
-        const turn = @as(f32, @floatFromInt(n)) * 2.4;
-        const out = vec(@cos(turn), 0.25 * g.rand(), @sin(turn));
-
-        fx.puff(.{ .at = at, .vel = out.scale(5 + 6 * g.rand()).add(s.vel()), .drag = 2.2, .lift = 1, .life = 1.4 + g.rand(), .from = 0.6, .to = 2.8, .tint = .{ 0.92, 0.92, 0.92 }, .late = .{ 0.85, 0.86, 0.88 }, .alpha = 0.8, .shade = 0.5, .cell = .puff_b, .turn = turn });
     }
 }
 
@@ -1501,14 +1502,15 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         if (s.lock.full) ui.text(font, "LOCK", at.x - ui.width(font, "LOCK", 16 * u) / 2, at.y + box + 4 * u, 16 * u, ui.red);
     };
 
-    const danger = arms.hunted(.{ .ship = @intCast(i) });
-    const line: [:0]const u8 = if (danger) "Missile incoming" else if (note_left > 0) note else if (s.aground()) "Aground, back off" else "";
+    if (arms.threatTo(.{ .ship = @intCast(i) }, s.middle())) |danger| return jetarms.warn(font, cam, s.middle(), danger, w, h, u);
+
+    const line: [:0]const u8 = if (note_left > 0) note else if (s.aground()) "Aground, back off" else "";
 
     if (line.len > 0) {
         const wide = ui.width(font, line, 20 * u);
         const top = h * 0.2;
 
         ui.card((w - wide) / 2 - 14 * u, top - 9 * u, wide + 28 * u, 38 * u, 1);
-        ui.text(font, line, (w - wide) / 2, top, 20 * u, if (danger) ui.red else amber);
+        ui.text(font, line, (w - wide) / 2, top, 20 * u, amber);
     }
 }

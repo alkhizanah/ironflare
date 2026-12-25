@@ -22,6 +22,9 @@ pub const Make = struct {
     fuel: f32,
     view: f32,
     reach: f32,
+    drop: f32 = 0,
+    climb: f32 = 0,
+    tip: f32 = 0,
 };
 
 pub const Missile = struct {
@@ -42,6 +45,16 @@ pub const Missile = struct {
 
     pub fn burning(m: Missile) bool {
         return m.fuel > 0;
+    }
+
+    pub fn lit(m: Missile) bool {
+        return m.burning() and m.lived >= m.made().drop;
+    }
+
+    pub fn tipping(m: Missile) bool {
+        const make = m.made();
+
+        return make.tip > 0 and m.lived < make.climb + tip_time;
     }
 };
 
@@ -69,6 +82,9 @@ const coast_drag: f32 = 0.22;
 const coast_time: f32 = 1.2;
 const lead_limit: f32 = 2.5;
 const lock_fade: f32 = 2;
+const tip_time: f32 = 1.7;
+const tip_ease: f32 = 0.3;
+const rail_drop: f32 = 7;
 
 pub fn makeOf(kind: Kind) Make {
     return switch (kind) {
@@ -146,6 +162,13 @@ pub fn step(m: *Missile, at: ?Vec3, moving: Vec3, dt: f32) void {
 
     m.lived += dt;
 
+    if (m.lived < make.drop) {
+        m.vel.y -= rail_drop * dt;
+        m.pos = m.pos.add(m.vel.scale(dt));
+
+        return;
+    }
+
     if (m.burning()) {
         m.fuel = @max(0, m.fuel - dt);
         speed = if (speed < make.top) @min(make.top, speed + make.push * dt) else math.approach(speed, make.top, make.push * 0.5 * dt);
@@ -159,7 +182,11 @@ pub fn step(m: *Missile, at: ?Vec3, moving: Vec3, dt: f32) void {
 
         if (m.kind == .torpedo) goal.y = 0;
 
-        if (m.fuel >= 0 and goal.length() > 0.01 and angle(dir, p.sub(m.pos)) < make.view) dir = turned(dir, goal.normalize(), make.turn * dt);
+        const tipped = m.tipping();
+        const eased = math.clamp01((m.lived - make.climb) / tip_ease);
+        const rate = if (tipped) @max(make.turn, make.tip) * eased else make.turn;
+
+        if (m.lived >= make.climb and m.fuel >= 0 and goal.length() > 0.01 and (tipped or angle(dir, p.sub(m.pos)) < make.view)) dir = turned(dir, goal.normalize(), rate * dt);
     }
 
     m.vel = dir.scale(speed);
@@ -252,6 +279,42 @@ test "a missile chasing from behind hits after about two seconds" {
 
     try std.testing.expect(chase(&m, &at, vec(0, 0, 380), 6));
     try std.testing.expect(m.lived > 1.2 and m.lived < 2.6);
+}
+
+test "a missile sent straight up tips over and still catches a circling jet" {
+    const make: Make = .{ .top = 180, .push = 100, .turn = 0.46, .fuel = 9, .view = 1.35, .reach = 5, .climb = 0.4, .tip = 2.4 };
+
+    for ([_]f32{ 200, 380, 700, 1100 }) |far| {
+        var m = launchMade(.air, make, .{ .y = 8 }, vec(0, 28, 3), 0, .{ .jet = 0 });
+        var yaw: f32 = std.math.pi / 2.0;
+        var at = vec(0, 150, far);
+        var hit = false;
+
+        for (0..60 * 10) |_| {
+            const moving = math.flatDir(yaw).scale(84);
+
+            yaw += 84 / far * tick;
+            at = at.add(moving.scale(tick));
+            step(&m, at, moving, tick);
+
+            if (struck(m, at, moving, 3, tick)) hit = true;
+            if (hit or !m.active) break;
+        }
+
+        try std.testing.expect(hit);
+    }
+}
+
+test "a missile dropped from a wing falls first and then lights" {
+    var m = launchMade(.air, .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.3 }, .{ .y = 500 }, vec(0, 0, 90), 0, .none);
+
+    for (0..12) |_| step(&m, null, .{}, tick);
+
+    try std.testing.expect(!m.lit() and m.pos.y < 500 and m.vel.z < 91);
+
+    for (0..60) |_| step(&m, null, .{}, tick);
+
+    try std.testing.expect(m.lit() and m.vel.length() > 200);
 }
 
 test "a missile never turns faster than its make allows" {

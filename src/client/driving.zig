@@ -563,8 +563,11 @@ fn collide(g: *Game) void {
             }
 
             if (!g.racing and closing > 6) {
-                damage(g, i, closing * 6 * wa * 2, a.pos.add(n.scale(extent(a.*, n))));
-                damage(g, j, closing * 6 * wb * 2, b.pos.sub(n.scale(extent(b.*, n))));
+                const first = driverOf(i);
+                const second = driverOf(j);
+
+                harm(g, i, closing * 6 * wa * 2, a.pos.add(n.scale(extent(a.*, n))), second);
+                harm(g, j, closing * 6 * wb * 2, b.pos.sub(n.scale(extent(b.*, n))), first);
             }
         }
     }
@@ -1404,6 +1407,21 @@ pub fn rayVehicles(g: *const Game, origin: Vec3, dir: Vec3, limit: f32, skip: ?u
     }
 
     return best;
+}
+
+fn driverOf(i: usize) u8 {
+    if (seat == i) return game_mod.you;
+
+    return crews.pilotOf(.car, i) orelse shared.battle.nobody;
+}
+
+pub fn harm(g: *Game, i: usize, amount: f32, at: Vec3, who: u8) void {
+    const was = arms.by;
+
+    arms.by = who;
+    defer arms.by = was;
+
+    damage(g, i, amount, at);
 }
 
 pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
