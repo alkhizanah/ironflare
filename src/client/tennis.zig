@@ -196,6 +196,7 @@ pub var auto = false;
 pub var duel = false;
 pub var state: State = .{};
 pub var spread: f32 = 0;
+var picky: u2 = 3;
 var found_court: Court = .{};
 var court_map: ?shared.terrain.Map = null;
 var court_duel = false;
@@ -284,15 +285,17 @@ fn rough(court: Court, limit: f32) ?struct { spread: f32, mean: f32 } {
         if (movement.raycast(world.pieces, from, court.across, half_width * 2) != null) return null;
     }
 
-    if (blocked(court, mean, high + 0.3)) return null;
-    if (open_view and shaded(court, mean)) return null;
+    if (picky > 0 and blocked(court, half_width + 1, half_length + 1, mean, high + 0.06)) return null;
+    if (picky > 1 and blocked(cameraStrip(court), half_width * 0.95, cam_back / 2 + 0.6, mean, mean + 0.8)) return null;
+    if (picky > 1 and shaded(court, mean)) return null;
+    if (picky > 2 and overgrown(court, mean)) return null;
 
     return .{ .spread = high - low, .mean = mean };
 }
 
-var open_view = true;
-
 fn shaded(court: Court, mean: f32) bool {
+    const side = sign(team.of(game_mod.you));
+
     for ([_][]const world.Placement{ world.placements, world.scenery }) |group| {
         for (group) |pl| {
             const info = shared.props.info(pl.kind);
@@ -302,23 +305,30 @@ fn shaded(court: Court, mean: f32) bool {
 
             const r = @max(@max(-info.min[0], info.max[0]), @max(-info.min[2], info.max[2])) * pl.scale + 0.4;
             const at = court.local(pl.pos);
+            const back = at[1] * side;
 
-            if (@abs(at[0]) < half_width + 0.7 + r and @abs(at[1]) < half_length + cam_back + 1.2 + r) return true;
+            if (@abs(at[0]) < half_width + 0.7 + r and back > -(half_length + 0.3 + r) and back < half_length + cam_back + 1.2 + r) return true;
         }
     }
 
     return false;
 }
 
-fn blocked(court: Court, mean: f32, low: f32) bool {
-    const wide = half_width + 1;
-    const long = half_length + 1;
+fn cameraStrip(court: Court) Court {
+    var strip = court;
+
+    strip.at = court.spot(0, (half_length + 0.6 + cam_back / 2) * sign(team.of(game_mod.you)));
+
+    return strip;
+}
+
+fn blocked(court: Court, wide: f32, long: f32, mean: f32, low: f32) bool {
     var near = shared.grid.rect(world.pieces, shared.geom.Rect.around(court.at, @sqrt(wide * wide + long * long)));
 
     while (near.next()) |piece| {
         const b = piece.shape.bounds();
 
-        if (b.max.y < low or b.min.y > mean + 2.4) continue;
+        if (b.max.y < low or b.min.y > mean + 4.2) continue;
 
         const half = b.max.sub(b.min).scale(0.5);
         const from = b.min.add(half).sub(court.at);
@@ -334,10 +344,40 @@ fn blocked(court: Court, mean: f32, low: f32) bool {
     return false;
 }
 
+fn overgrown(court: Court, mean: f32) bool {
+    const side = sign(team.of(game_mod.you));
+
+    for (world.placements) |pl| {
+        const l = court.local(pl.pos);
+
+        if (@abs(l[0]) > 20 or @abs(l[1]) > 30) continue;
+
+        const info = shared.props.info(pl.kind);
+
+        if (info.collide != .none and !info.foliage) continue;
+
+        const wide = @max(info.max[0] - info.min[0], info.max[2] - info.min[2]) * pl.scale;
+        const top = pl.pos.y + info.max[1] * pl.scale - mean;
+
+        if (!info.foliage and wide > 6) continue;
+        if (top < 0.45 or pl.pos.y + info.min[1] * pl.scale > mean + 5) continue;
+
+        const reach = wide * 0.42;
+        const back = l[1] * side;
+
+        if (@abs(l[0]) > half_width + 0.6 + reach) continue;
+        if (back < -(half_length + 0.6 + reach) or back > half_length + (if (top > 1.3) cam_back + 1.2 else 0.6) + reach) continue;
+
+        return true;
+    }
+
+    return false;
+}
+
 fn levelAt(court: Court, p: Vec3) f32 {
     const y = floorAt(p.x, p.z, court.at.y) orelse return court.at.y;
 
-    return if (@abs(y - court.at.y) > spread + 0.35) court.at.y else y;
+    return if (@abs(y - court.at.y) > spread + 0.12) court.at.y else y;
 }
 
 fn measure(court: Court) void {
@@ -389,15 +429,21 @@ const Search = struct {
 
         for (0..turns) |t| {
             const along = math.flatDir(@as(f32, @floatFromInt(t)) / turns * std.math.pi);
-            const court: Court = .{ .at = .{ .x = x, .y = y, .z = z }, .along = along, .across = math.up.cross(along).normalize() };
-            const found = rough(court, s.least) orelse continue;
 
-            s.least = found.spread;
-            s.best = court;
-            s.best.?.at.y = found.mean;
-
-            if (s.done()) return;
+            if (s.tried(x, y, z, along)) return;
+            if (picky > 1 and s.tried(x, y, z, along.scale(-1))) return;
         }
+    }
+
+    fn tried(s: *Search, x: f32, y: f32, z: f32, along: Vec3) bool {
+        const court: Court = .{ .at = .{ .x = x, .y = y, .z = z }, .along = along, .across = math.up.cross(along).normalize() };
+        const found = rough(court, s.least) orelse return false;
+
+        s.least = found.spread;
+        s.best = court;
+        s.best.?.at.y = found.mean;
+
+        return s.done();
     }
 
     fn done(s: Search) bool {
@@ -441,20 +487,68 @@ pub fn findCourt(limit: f32) ?Court {
     return s.best;
 }
 
+const wide_sizes = [_]f32{ 1, 0.86, 0.78 };
+const slim_sizes = [_]f32{ 0.7, 0.65, 0.6 };
+const plaza: [2]f32 = .{ 46, -54 };
+
+fn plazaCourt(size: shuttle.Size) ?Court {
+    if (shared.terrain.current != .islands) return null;
+
+    for ([_]u2{ 3, 2 }) |care| {
+        picky = care;
+
+        for (wide_sizes ++ slim_sizes) |k| {
+            half_width = size.half_width * k;
+
+            var s: Search = .{ .least = roughest };
+
+            s.look(plaza[0], plaza[1], shared.terrain.height(plaza[0], plaza[1]));
+
+            if (s.best) |c| {
+                spread = s.least;
+
+                return c;
+            }
+        }
+    }
+
+    return null;
+}
+
+fn sizedCourt(size: shuttle.Size, sizes: []const f32, care: u2, limit: f32) ?Court {
+    picky = care;
+
+    for (sizes) |k| {
+        half_width = size.half_width * k;
+
+        if (findCourt(limit)) |c| return c;
+    }
+
+    return null;
+}
+
 fn widestCourt() ?Court {
     const size = if (duel) shuttle.single else shuttle.squad;
 
+    half_length = shuttle.single.half_length;
+
+    if (plazaCourt(size)) |c| return c;
+
+    for ([_][]const f32{ &wide_sizes, &slim_sizes }, [_]f32{ size.half_length, shuttle.single.half_length }) |sizes, long| {
+        half_length = long;
+
+        for ([_]u2{ 3, 2, 1 }) |care| {
+            for ([_]f32{ 0.12, roughest }) |limit| {
+                if (sizedCourt(size, sizes, care, limit)) |c| return c;
+            }
+        }
+    }
+
     half_length = size.half_length;
 
-    for ([_]bool{ true, false }) |clear| {
-        open_view = clear;
-
-        for ([_]f32{ roughest, 1.5, 3 }) |limit| {
-            for ([_]f32{ 1, 0.86 }) |k| {
-                half_width = size.half_width * k;
-
-                if (findCourt(limit)) |c| return c;
-            }
+    for ([_]f32{ roughest, 1.5, 3 }) |limit| {
+        for ([_]u2{ 1, 0 }) |care| {
+            if (sizedCourt(size, &wide_sizes, care, limit)) |c| return c;
         }
     }
 
@@ -1025,6 +1119,8 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
         p.pos = state.hit_at.sub(state.hit_way.scale(give.strings + give.frame));
         p.vel = state.flight.velocity(0);
 
+        if (state.hit_by == game_mod.you) state.own_spot = seenSpot(g, p.pos);
+
         return;
     }
 
@@ -1225,7 +1321,7 @@ pub fn tick(g: *Game, dt: f32) void {
     state.nudge *= @exp(-dt * 14);
 
     for (&state.swings, 0..) |*s, i| {
-        s.t += dt * @as(f32, if (i == state.hit_by and state.hit_age < state.held_for) 0.2 else 1);
+        s.t += dt * @as(f32, if (i == state.hit_by and state.hit_age < state.held_for) 0.04 else 1);
         s.dash += dt;
     }
 

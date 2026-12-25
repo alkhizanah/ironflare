@@ -64,7 +64,6 @@ var picking = false;
 var cell_sel: usize = 0;
 var map_sel: usize = 0;
 var drop_buf: [16]mapselect.Entry = undefined;
-var court_buf: [16]mapselect.Entry = undefined;
 var drop_n: usize = 0;
 var shot_frames: u32 = 0;
 
@@ -421,19 +420,6 @@ fn pickRow(row: usize, team: *usize) void {
 }
 
 fn placesNow(all: []const mapselect.Entry) []const mapselect.Entry {
-    if (kind == .tennis) {
-        var n: usize = 0;
-
-        for (all) |e| {
-            if (n < court_buf.len and e.map != .islands) {
-                court_buf[n] = e;
-                n += 1;
-            }
-        }
-
-        return court_buf[0..n];
-    }
-
     return if (kind == .battle and drop_n > 0) drop_buf[0..drop_n] else all;
 }
 

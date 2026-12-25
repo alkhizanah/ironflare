@@ -181,7 +181,7 @@ fn cloth(x: f32, y: f32) Texel {
     const ridge = 1 - @abs(folds * 2 - 1);
     const slope = grain((lean + 0.006) * 15 + warp * 0.5, v * 0.7, 15, 25) - grain((lean - 0.006) * 15 + warp * 0.5, v * 0.7, 15, 25);
     const fine = @sin(x * 1.57) * @sin(y * 1.57);
-    var shade: f32 = 0.92 - 0.42 * (0.25 + 0.75 * pull) * (1 - smooth(0.1, 0.9, ridge)) + 1.1 * slope * (0.3 + 0.7 * pull) + 0.02 * fine;
+    var shade: f32 = 0.94 - 0.24 * (0.25 + 0.75 * pull) * (1 - smooth(0.0, 1.0, ridge)) + 1.5 * slope * (0.3 + 0.7 * pull) + 0.02 * fine;
 
     shade -= 0.1 * smooth(0.9, 1.0, v);
 
@@ -195,7 +195,7 @@ fn cloth(x: f32, y: f32) Texel {
     }
 
     const stain = smooth(0.45, 0.9, grain(u * 3, v * 1.2, 3, 23) * 0.5 + grain(u * 34, v * 9, 34, 24) * 0.5);
-    const base = blend(.{ 208, 206, 199 }, .{ 158, 143, 119 }, stain * 0.24 + 0.12 * smooth(0.65, 1, v));
+    const base = blend(.{ 208, 206, 199 }, .{ 158, 143, 119 }, stain * 0.14 + 0.1 * smooth(0.65, 1, v));
 
     return .{ .rgb = .{ base[0] * shade, base[1] * shade, base[2] * shade } };
 }
@@ -533,8 +533,11 @@ fn onGround(x: f32, z: f32) Vec3 {
     return p;
 }
 
-fn snowy() bool {
-    return shared.terrain.current == .alpine;
+fn pale() bool {
+    return switch (shared.terrain.current) {
+        .alpine, .islands => true,
+        else => false,
+    };
 }
 
 fn scrawl(s: *Sheet, line: tennis.Line, index: usize) void {
@@ -550,7 +553,7 @@ fn scrawl(s: *Sheet, line: tennis.Line, index: usize) void {
     const parts: usize = @intFromFloat(@ceil(long / 0.55));
     const turn = hash(seed, 3.1);
     const flip = hash(seed, 5.7) > 0.5;
-    const tint: [3]u8 = if (snowy()) .{ 20, 40, 128 } else .{ 250, 249, 244 };
+    const tint: [3]u8 = if (pale()) .{ 20, 40, 128 } else .{ 250, 249, 244 };
     var last: [2]u16 = undefined;
 
     for (0..parts + 1) |i| {
@@ -594,9 +597,9 @@ fn hang(x: f32, down: f32, half: f32) struct { y: f32, z: f32 } {
 }
 
 fn slack(x: f32, down: f32, half: f32) f32 {
-    const edge = std.math.clamp((half - @abs(x)) / (half * 0.55), 0, 1);
+    const edge = std.math.clamp((half - @abs(x)) / (half * 0.36), 0, 1);
 
-    return edge * (2 - edge) * (0.1 + 0.9 * @min(1, down / 0.5));
+    return edge * (2 - edge) * (0.16 + 0.84 * @min(1, down / 0.45));
 }
 
 fn drape(s: *Sheet, half: f32) void {
@@ -965,6 +968,10 @@ pub fn solid(r: *gfx.Renderer) void {
     r.setSurface(.{ .roughness = 0.5 });
 }
 
+fn swung(push: f32) f32 {
+    return std.math.sign(push) * std.math.clamp(@abs(push) * 2.2, 0.28, 0.62);
+}
+
 pub fn draw(r: *gfx.Renderer, time: f32) void {
     const c = &tennis.state.court;
     const tap = tennis.state.tap;
@@ -972,7 +979,7 @@ pub fn draw(r: *gfx.Renderer, time: f32) void {
 
     r.drawVeil(veil orelse return, atlas orelse return, .{
         .wind = .{ @mod(time, 1000), 0.011 + 0.006 * @sin(time * 0.37), 0, 0 },
-        .hit = .{ tap.x, tap.y, std.math.clamp(age, 0, 6), if (age >= 0 and age < 5) tap.push else 0 },
+        .hit = .{ tap.x, tap.y, std.math.clamp(age, 0, 6), if (age >= 0 and age < 5) swung(tap.push) else 0 },
         .across = .{ c.across.x, c.across.y, c.across.z },
         .along = .{ c.along.x, c.along.y, c.along.z },
     });

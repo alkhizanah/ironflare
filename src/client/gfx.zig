@@ -3956,9 +3956,9 @@ const veil_head =
     \\    highp float air = sin(q.x * 1.3 + t * 1.15) + 0.55 * sin(q.x * 3.1 - t * 1.9 + q.y * 3.4) + 0.3 * sin(q.x * 6.7 + t * 2.7 - q.y * 5.0);
     \\    highp float r = distance(q, veilHit.xy);
     \\    highp float a = veilHit.z;
-    \\    highp float sag = exp(-r * r * 5.5) * exp(-a * 3.0) * cos(a * 10.5) * min(a * 22.0, 1.0);
+    \\    highp float sag = exp(-r * r * 5.5) * exp(-a * 2.4) * cos(a * 9.0) * min(a * 22.0, 1.0);
     \\    highp float front = (r - 2.7 * a) * 3.2;
-    \\    highp float wave = 0.42 * exp(-front * front) * exp(-a * 1.9) * cos(r * 9.0 - a * 24.0) * min(a * 9.0, 1.0);
+    \\    highp float wave = 0.55 * exp(-front * front) * exp(-a * 1.9) * cos(r * 9.0 - a * 24.0) * min(a * 9.0, 1.0);
     \\    return w * (veilWind.y * air + veilHit.w * (sag + wave));
     \\}
     \\

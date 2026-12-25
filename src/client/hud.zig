@@ -1253,9 +1253,9 @@ fn verdict(g: *const Game, view: game_mod.View, u: f32) void {
 
     kit.rounded(r, 8 * u, kit.navy, 0.92 * c.alpha);
 
-    if (c.k < 0.9) return;
+    if (pop < 0.6) return;
 
-    theme.write(theme.heavy, c.text, r.x + 18 * u, r.y + r.height / 2, size, theme.fade(if (c.mine) kit.ally else kit.red, c.alpha));
+    theme.write(theme.heavy, c.text, r.x + 18 * u, r.y + r.height / 2, size, theme.fade(if (c.mine) kit.ally else kit.red, c.alpha * (pop - 0.6) * 2.5));
 }
 
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
@@ -1285,6 +1285,13 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
     const tw = ui.capsWidth(font, line, size);
     const y = pointshud.below(g, h * 0.22, u) + rise;
 
+    if (tennis.active()) {
+        const wide = @max(tw, if (sub.len > 0) ui.capsWidth(font, sub, 26 * u) else 0) + 48 * u;
+        const high = size + 28 * u + if (sub.len > 0) 32 * u else 0;
+
+        kit.rounded(.{ .x = @round(cx - wide / 2), .y = @round(y - 14 * u), .width = @round(wide), .height = @round(high) }, 10 * u, kit.navy, 0.86 * alpha);
+    }
+
     if (sub.len > 0) {
         const ss = 26 * u;
         const sw = ui.capsWidth(font, sub, ss);
@@ -1294,6 +1301,8 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
 
     rl.DrawTextEx(font, line.ptr, v2(cx - tw / 2, y + 2 * u), size, size * 0.14, ui.fade(ui.ink, alpha * 0.35));
     ui.caps(font, line, cx - tw / 2, y, size, ui.fade(kit.cream, alpha));
+
+    if (tennis.active()) return;
 
     const lw = 60 * u;
     const ly = y + size * 0.55;
