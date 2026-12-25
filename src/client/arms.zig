@@ -8,6 +8,7 @@ const jetparts = @import("jetparts.zig");
 const driving = @import("driving.zig");
 const samtruck = @import("samtruck.zig");
 const carguns = @import("carguns.zig");
+const weaponrow = @import("weaponrow.zig");
 const lava = @import("lava.zig");
 const ships = @import("ships.zig");
 const captains = @import("captains.zig");
@@ -44,6 +45,7 @@ const Shot = struct {
     root: Vec3 = .{},
     root_vel: Vec3 = .{},
     lit: bool = false,
+    rocket: bool = false,
 };
 
 const Chip = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, age: f32 = 0, life: f32 = 1 };
@@ -274,6 +276,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         break :blk ships.update(g, dt, rest) or first;
     };
 
+    weaponrow.step(g, dt, c);
     carguns.update(g, dt, c);
     crews.step(g, dt);
 
@@ -517,6 +520,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     if (samtruck.seat == null) ships.hud(g, font, cam);
 
     carguns.hud(g, font, cam);
+    weaponrow.hud(g, font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 }
 
 pub fn solid(g: *Game) void {
@@ -763,11 +767,20 @@ fn fly(g: *Game, dt: f32) void {
         const way = m.pos.sub(before);
         const len = way.length();
 
-        if (len > 1e-4 and m.lived > 0.6) if (ray(before, way.scale(1 / len), len)) |h| if (!(h.ship and guided.same(s.from, .{ .ship = @intCast(h.index) }))) {
+        if (len > 1e-4 and (s.rocket or m.lived > 0.6)) if (ray(before, way.scale(1 / len), len)) |h| if (!(h.ship and guided.same(s.from, .{ .ship = @intCast(h.index) }))) {
             const spot = before.add(way.scale(h.t / len));
 
             burst(g, s, spot);
-            strike(g, if (h.ship) .{ .ship = @intCast(h.index) } else .{ .vehicle = @intCast(truck_base + h.index) }, s.damage, spot);
+            strike(g, if (h.ship) .{ .ship = @intCast(h.index) } else .{ .vehicle = @intCast(truck_base + h.index) }, if (s.rocket) shared.carguns.shell_heavy else s.damage, spot);
+
+            continue;
+        };
+
+        if (s.rocket and len > 1e-4) if (air.hitCraft(before, way.scale(1 / len), len, null)) |h| {
+            const spot = before.add(way.scale(h.t / len));
+
+            burst(g, s, spot);
+            strike(g, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot);
 
             continue;
         };
@@ -941,6 +954,25 @@ fn burst(g: *Game, s: *Shot, at: Vec3) void {
 
     g.explode(at, 6, 130, 12);
     shrink(g, at);
+
+    if (s.rocket) shoveAround(g, at);
+}
+
+fn shoveAround(g: *Game, at: Vec3) void {
+    for (&g.vehicles) |*v| {
+        if (!v.alive() or v.remote) continue;
+
+        const off = v.center().sub(at);
+        const f = shared.weapons.splashFalloff(off.length(), 7);
+
+        if (f <= 0) continue;
+
+        const way = Vec3{ .x = off.x, .z = off.z };
+        const flat = if (way.length() > 0.2) way.normalize() else v.forward();
+
+        v.speed += flat.dot(v.forward()) * 6 * f;
+        v.side += flat.dot(v.right()) * 5 * f;
+    }
 }
 
 fn floorOf(p: Vec3) f32 {

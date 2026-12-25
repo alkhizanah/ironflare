@@ -49,6 +49,7 @@ const Job = struct {
     burst: f32 = 0,
     held: f32 = 0,
     missile: f32 = 9,
+    rocket: f32 = 4,
     flares: u8 = 2,
     flare: f32 = 0,
     goal: ?Vec3 = null,
@@ -898,6 +899,7 @@ fn shootCar(g: *Game, i: usize, dt: f32) void {
 
     carguns.aimFor(i, dir);
     j.missile -= dt;
+    j.rocket -= dt;
     j.held = if (j.seen and d < car_lock) j.held + dt else 0;
 
     if (j.burst > 0) {
@@ -911,6 +913,12 @@ fn shootCar(g: *Game, i: usize, dt: f32) void {
     }
 
     if (j.burst > 0 and j.seen) carguns.sprayFor(g, i, j.bot.?, dir);
+
+    if (j.seen and j.held > 0.7 and j.rocket <= 0 and d > 12 and d < car_gun and carguns.primed(i)) {
+        const ahead = p.add(paceOf(g, j).scale(d / shared.carguns.shell_speed)).sub(from).add(j.aim.scale(0.6)).normalize();
+
+        if (carguns.rocketFor(g, i, j.bot.?, ahead)) j.rocket = 2.8 + 2.6 * g.rand();
+    }
 
     if (j.held < 1.6 or j.missile > 0 or d < 14 or !carguns.ready(i)) return;
 

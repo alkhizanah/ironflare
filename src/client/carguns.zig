@@ -18,6 +18,7 @@ const vehicleart = @import("vehicleart.zig");
 const haptics = @import("haptics.zig");
 const touch = @import("touch.zig");
 const fx = @import("guidedfx.zig");
+const weaponrow = @import("weaponrow.zig");
 const game_mod = @import("game.zig");
 
 const math = shared.math;
@@ -70,7 +71,6 @@ const amber = ui.rgba(255, 196, 90, 255);
 
 const Part = enum { seat, yoke, head, arm, single, nose, foot, tubes, tube };
 const Pose = struct { base: Vec3, body: Basis, ring: Basis, root: Vec3, head: Basis };
-const Note = enum { none, empty, hot };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
 
@@ -86,8 +86,6 @@ var ray_wait: f32 = 0;
 var ray_far: f32 = 400;
 var seen: ?guided.Target = null;
 var recent: f32 = 9;
-var note: Note = .none;
-var note_left: f32 = 0;
 var riding: ?usize = null;
 
 pub fn load() void {
@@ -142,7 +140,6 @@ pub fn park(g: *const Game) void {
     held_aim = false;
     seen = null;
     recent = 9;
-    note_left = 0;
     riding = null;
 }
 
@@ -192,6 +189,42 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     if (owner == you) {
         haptics.play(.rocket, 0.9);
         driving.jolt(0.5);
+    }
+
+    return true;
+}
+
+pub fn primed(i: usize) bool {
+    return arms.live() and i < racks.len and racks[i].loaded();
+}
+
+pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
+    if (!primed(i) or !g.vehicles[i].alive()) return false;
+
+    const v = g.vehicles[i];
+    const pose = poseOf(v, i, 1);
+    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].shells % 2 == 0) -tube_x else tube_x;
+    const root = arms.placed(pose.root, pose.head, vec(tube, 0.01, 0));
+    const way = clearWay(v, dir.normalize());
+    const mouth = root.add(way.scale(if (v.twoWheeled()) 1 else 1.1));
+    const speed = v.forward().scale(v.speed);
+    const pace = rules.shell_speed + @max(0, speed.dot(way));
+    const m = guided.launchMade(.air, rules.shell, mouth, way.scale(pace), owner, .none);
+    const k = arms.launchAs(m, rules.shell_damage, .{ .vehicle = @intCast(i) }) orelse return false;
+    const own = owner == you;
+
+    _ = rules.shoot(&racks[i]);
+    rules.aim(&racks[i], way);
+    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (own) 0.3 else 0.6);
+    arms.shots[k].size = 0.45;
+    arms.shots[k].rocket = true;
+    fx.puff(.{ .at = mouth, .vel = speed.add(way.scale(5)), .life = 0.09, .from = 0.9, .to = 2.1, .tint = .{ 1, 0.88, 0.6 }, .late = .{ 1, 0.5, 0.18 }, .shade = 0, .cell = .glow });
+    shove(&g.vehicles[i], way);
+    cue(.{ .missile = true, .own = own, .at = root });
+
+    if (own) {
+        haptics.play(.rocket, 0.8);
+        driving.jolt(0.45);
     }
 
     return true;
@@ -323,7 +356,6 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
 
 pub fn update(g: *Game, dt: f32, c: Controls) void {
     recent += dt;
-    note_left = @max(0, note_left - dt);
 
     const mine = armed(g);
 
@@ -392,21 +424,22 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     if (c.fire_down) {
         recent = 0;
 
-        if (r.hot) say(.hot) else sprayFor(g, i, you, way);
+        if (r.shells == 0) weaponrow.say("Bazooka reloading", .{}) else if (r.loaded() and !rocketFor(g, i, you, way)) weaponrow.say("Bazooka jammed, fire again", .{});
+    }
+
+    if (c.turret) {
+        recent = 0;
+
+        if (r.hot) weaponrow.say("Machine gun too hot, let it cool", .{}) else sprayFor(g, i, you, way);
     }
 
     if (!c.aim or held_aim) return;
 
     recent = 0;
 
-    if (rules.trouble(r.*) == .empty) return say(.empty);
+    if (rules.trouble(r.*) == .empty) return weaponrow.say("Missile reloading", .{});
 
     _ = fireFor(g, i, you, if (r.lock.full) r.lock.target else .none, way);
-}
-
-fn say(n: Note) void {
-    note = n;
-    note_left = 1.2;
 }
 
 fn aimedAt(g: *Game, i: usize, eye: Vec3, look: Vec3) f32 {
@@ -503,26 +536,6 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
     show(r, .head, p.root, p.head);
 
     for (0..racks[i].rounds) |n| show(r, .nose, arms.placed(p.root, p.head, vec(if (n % 2 == 0) tube_x else -tube_x, 0.01, 0.47)), p.head);
-}
-
-pub fn bars(g: *const Game, x: f32, y: f32, wide: f32, high: f32, u: f32, font: rl.Font) void {
-    const i = armed(g) orelse return;
-    const r = racks[i];
-    const k = rules.kindOf(g.vehicles[i].kind);
-    const each = wide / @as(f32, @floatFromInt(k.tubes));
-
-    for (0..k.tubes) |n| {
-        const fill: f32 = if (n < r.rounds) 1 else if (n == r.rounds) r.reload / k.reload else 0;
-
-        ui.bar(x + @as(f32, @floatFromInt(n)) * each, y, each - 4 * u, high, fill, if (n < r.rounds) ui.white else ui.fade(ui.white, 0.45));
-    }
-
-    const nudge = note_left > 0;
-
-    if (r.rounds > 0) ui.text(font, "MISSILE", x + wide + 8 * u, y - 3 * u, 12 * u, ui.fade(ui.white, 0.9)) else ui.text(font, "RELOAD", x + wide + 8 * u, y - 3 * u, 12 * u, if (nudge and note == .empty) amber else ui.fade(ui.white, 0.6));
-
-    ui.bar(x, y + 13 * u, wide - 4 * u, high, 1 - r.heat, if (r.hot) ui.red else amber);
-    ui.text(font, if (r.hot) "TOO HOT" else "GUN", x + wide + 8 * u, y + 10 * u, 12 * u, if (r.hot) ui.red else ui.fade(amber, 0.9));
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {

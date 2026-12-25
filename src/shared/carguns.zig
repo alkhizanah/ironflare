@@ -26,10 +26,17 @@ const cool_enough: f32 = 0.3;
 const slew: f32 = 11;
 const rest: f32 = 0.25;
 
-pub const Kind = struct { tubes: u8, gun: f32, reload: f32, low: f32, high: f32, side: f32 };
+pub const shell_gap: f32 = 0.4;
+pub const shell_speed: f32 = 130;
+pub const shell_damage: f32 = 60;
+pub const shell_heavy: f32 = 150;
+pub const shell_jet: f32 = 320;
+pub const shell: guided.Make = .{ .top = shell_speed, .push = 60, .turn = 0, .fuel = 3.4, .view = 0, .reach = 2.5 };
 
-pub const car: Kind = .{ .tubes = 2, .gun = gun_damage, .reload = 5, .low = -0.09, .high = 1.2, .side = std.math.pi };
-pub const bike: Kind = .{ .tubes = 1, .gun = light_damage, .reload = 6, .low = -0.1, .high = 1.2, .side = 2.4 };
+pub const Kind = struct { tubes: u8, shells: u8, shell_time: f32, gun: f32, reload: f32, low: f32, high: f32, side: f32 };
+
+pub const car: Kind = .{ .tubes = 2, .shells = 2, .shell_time = 1.4, .gun = gun_damage, .reload = 5, .low = -0.09, .high = 1.2, .side = std.math.pi };
+pub const bike: Kind = .{ .tubes = 1, .shells = 1, .shell_time = 1.5, .gun = light_damage, .reload = 6, .low = -0.1, .high = 1.2, .side = 2.4 };
 
 pub fn kindOf(index: usize) Kind {
     return if (vehicle.specs[index].class == .bike) bike else car;
@@ -37,6 +44,9 @@ pub fn kindOf(index: usize) Kind {
 
 pub const Rack = struct {
     rounds: u8 = 2,
+    shells: u8 = 2,
+    shell_load: f32 = 0,
+    shell_wait: f32 = 0,
     reload: f32 = 0,
     wait: f32 = 0,
     gun_wait: f32 = 0,
@@ -53,6 +63,10 @@ pub const Rack = struct {
         return r.rounds > 0 and r.wait <= 0;
     }
 
+    pub fn loaded(r: Rack) bool {
+        return r.shells > 0 and r.shell_wait <= 0;
+    }
+
     pub fn canSpray(r: Rack) bool {
         return !r.hot and r.gun_wait <= 0;
     }
@@ -61,7 +75,9 @@ pub const Rack = struct {
 pub const Trouble = enum { none, empty, waiting };
 
 pub fn full(index: usize) Rack {
-    return .{ .rounds = kindOf(index).tubes };
+    const k = kindOf(index);
+
+    return .{ .rounds = k.tubes, .shells = k.shells };
 }
 
 pub fn clock(r: *Rack, k: Kind, dt: f32) void {
@@ -72,6 +88,20 @@ pub fn clock(r: *Rack, k: Kind, dt: f32) void {
     r.aimed = @max(0, r.aimed - dt);
 
     if (r.hot and r.heat < cool_enough) r.hot = false;
+
+    r.shell_wait = @max(0, r.shell_wait - dt);
+
+    if (r.shells >= k.shells) {
+        r.shells = k.shells;
+        r.shell_load = 0;
+    } else {
+        r.shell_load += dt;
+
+        if (r.shell_load >= k.shell_time) {
+            r.shell_load = 0;
+            r.shells += 1;
+        }
+    }
 
     if (r.rounds >= k.tubes) {
         r.rounds = k.tubes;
@@ -120,6 +150,16 @@ pub fn fire(r: *Rack) bool {
 
     r.rounds -= 1;
     r.wait = gap;
+    r.punch = 1;
+
+    return true;
+}
+
+pub fn shoot(r: *Rack) bool {
+    if (!r.loaded()) return false;
+
+    r.shells -= 1;
+    r.shell_wait = shell_gap;
     r.punch = 1;
 
     return true;
@@ -279,4 +319,20 @@ test "a car missile hurts less than a truck missile and two of them finish any c
     try std.testing.expect(damage * 2 < truck.damage and reach < truck.lock_far);
 
     for (vehicle.specs) |s| try std.testing.expect(s.hp <= damage * 2);
+}
+
+test "the bazooka fires at once, waits between shells and reloads quickly" {
+    var r = full(0);
+
+    try std.testing.expect(shoot(&r));
+    try std.testing.expect(!shoot(&r));
+    clock(&r, car, shell_gap);
+    try std.testing.expect(shoot(&r));
+
+    var t: f32 = 0;
+
+    while (!r.loaded()) : (t += 1.0 / 60.0) clock(&r, car, 1.0 / 60.0);
+
+    try std.testing.expect(t < 1.5);
+    try std.testing.expectEqual(car.tubes, r.rounds);
 }

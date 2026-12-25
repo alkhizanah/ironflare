@@ -1368,13 +1368,13 @@ const truck_pad = [_]Key{
 
 const armed_keys = [_]Key{
     .{ .k = "W", .a = "Gas" },    .{ .k = "S", .a = "Brake" },     .{ .k = "Shift", .a = "Boost" },
-    .{ .k = "LMB", .a = "Gun" },  .{ .k = "RMB", .a = "Missile" }, .{ .k = "Space", .a = "Handbrake" },
+    .{ .k = "Space", .a = "Handbrake" },
     .{ .k = "C", .a = "Camera" }, .{ .k = "R", .a = "Reset" },     .{ .k = "F", .a = "Exit" },
 };
 
 const armed_pad = [_]Key{
     .{ .k = "RT", .a = "Gas" },    .{ .k = "LT", .a = "Brake" },     .{ .k = "B", .a = "Boost" },
-    .{ .k = "RB", .a = "Gun" },    .{ .k = "LB", .a = "Missile" },   .{ .k = "A", .a = "Handbrake" },
+    .{ .k = "A", .a = "Handbrake" },
     .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "Y", .a = "Exit" },
 };
 
@@ -1723,9 +1723,8 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         }
 
         const s = v.spec();
-        const guns = @import("carguns.zig").armed(g) != null;
         const x = if (touch.shown) w / 2 - 160 * u else 36 * u;
-        const base = if (!touch.shown) h - (if (guns) @as(f32, 146) else 118) * u else dockBase(w, h, u) - (if (guns) @as(f32, 102) else 74) * u;
+        const base = if (!touch.shown) h - 118 * u else dockBase(w, h, u) - 74 * u;
         const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
@@ -1740,8 +1739,7 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         const seg_w = (bar_w - gap * (segs - 1)) / segs;
         var i: f32 = 0;
 
-        ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, (if (guns) @as(f32, 96) else 68) * u, 1);
-        @import("carguns.zig").bars(g, bar_x, bar_y + 27 * u, bar_w, 6 * u, u, font);
+        ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 1);
 
         ui.text(font, kmh, x, base - size, size, kit.cream);
         ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(kit.cream, 0.6));

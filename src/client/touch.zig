@@ -943,8 +943,8 @@ fn armsOffers(b: Button) ?bool {
     };
 
     if (carArmed()) return switch (b) {
-        .fire, .aim => true,
-        .horn, .flip => false,
+        .fire, .aim, .horn => true,
+        .seat, .flip => false,
         else => null,
     };
 
@@ -967,6 +967,7 @@ fn armsSpot(b: Button) Button {
     if (carArmed()) return switch (b) {
         .aim => .jump,
         .fire => .horn,
+        .horn => .seat,
         .jump => .flip,
         else => b,
     };
@@ -1525,7 +1526,11 @@ pub const Touch = struct {
                         .dash => out.controls.dash = true,
                         .gas => out.controls.gas = 1,
                         .brake => out.controls.brake_pedal = 1,
-                        .horn => out.controls.horn = true,
+                        .horn => if (carArmed()) {
+                            out.controls.turret = true;
+                        } else {
+                            out.controls.horn = true;
+                        },
                         .steer_l, .steer_r => {
                             t.steering = true;
                             lean += if (b == .steer_l) -1 else 1;
@@ -1932,7 +1937,7 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
+        .fire => if (carArmed()) .rocket_up else if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
         .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
         .kick => .kick,
@@ -1944,7 +1949,7 @@ fn glyphFor(b: Button) art.Icon {
         .jump => if (arms.live() and state.flying()) .rocket_up else if (state.mode == .foot) .jump else .handbrake,
         .gas => .gas,
         .brake => .brake,
-        .horn => .horn,
+        .horn => if (carArmed()) .fire else .horn,
         .camera => .camera,
         .flip => .flip,
         .seat => .seat,
@@ -1994,7 +1999,38 @@ pub fn racePack(v: theme.View, strip: rl.Rectangle) rl.Rectangle {
     return .{ .x = strip.x - gap - strip.height, .y = strip.y, .width = strip.height, .height = strip.height };
 }
 
+fn weaponName(b: Button) ?[:0]const u8 {
+    if (editing != null or !arms.live()) return null;
+
+    if (arms.sailing()) return switch (b) {
+        .fire => "GUNS",
+        .aim => "MISSILE",
+        else => null,
+    };
+
+    if (arms.riding()) return if (b == .fire) "MISSILE" else null;
+
+    if (carArmed()) return switch (b) {
+        .fire => "BAZOOKA",
+        .aim => "MISSILE",
+        .horn => "GUN",
+        else => null,
+    };
+
+    if (!state.flying() or state.drone) return null;
+
+    return switch (b) {
+        .fire => "GUNS",
+        .aim => "MISSILE",
+        .grenade => "BOMB",
+        .spin => "FLARES",
+        else => null,
+    };
+}
+
 fn labelFor(b: Button) ?[:0]const u8 {
+    if (weaponName(b)) |name| return name;
+
     if (!state.court) return null;
 
     return switch (b) {

@@ -31,7 +31,7 @@ const keep_cone: f32 = 0.9;
 const at_ground: guided.Make = .{ .top = 250, .push = 150, .turn = 1.2, .fuel = 9, .view = 1.3, .reach = 3, .drop = 0.26 };
 const at_jets: guided.Make = .{ .top = 330, .push = 220, .turn = 0.75, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
 const missile_damage: f32 = 1100;
-const flare_loads: u8 = 3;
+pub const flare_loads: u8 = 3;
 const flare_burst = 5;
 const flare_rearm: f32 = 14;
 const fuel_time: f32 = 200;
@@ -498,4 +498,8 @@ fn alert(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, hint: [
     ui.text(font, text, (w - ui.width(font, text, 22 * u)) / 2, top, 22 * u, ui.red);
 
     if (hint.len > 0) ui.text(font, hint, (w - ui.width(font, hint, 16 * u)) / 2, top + 26 * u, 16 * u, ui.white);
+}
+
+pub fn flaresLeft() u8 {
+    return flares_left;
 }

@@ -721,6 +721,7 @@ pub const Controls = struct {
     jet_descend: bool = false,
     fire_down: bool = false,
     fire_pressed: bool = false,
+    turret: bool = false,
     aim: bool = false,
     shoulder_aim: bool = false,
     aim_pull: f32 = 1,
@@ -2985,7 +2986,7 @@ pub const Game = struct {
         return at.y <= level + 0.03;
     }
 
-    fn scorch(g: *Game, at: Vec3, radius: f32, gun: u8) void {
+    pub fn scorch(g: *Game, at: Vec3, radius: f32, gun: u8) void {
         const probes = [_]Vec3{ math.up.neg(), .{ .x = 1 }, .{ .x = -1 }, .{ .z = 1 }, .{ .z = -1 }, math.up };
         const back: f32 = 0.4;
         const reach = back + @max(0.7, radius * 0.45);
