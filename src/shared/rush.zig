@@ -65,6 +65,7 @@ pub const roll_spin: f32 = 5.76;
 pub const roll_cap_rate: f32 = 5.24;
 pub const roll_settle: f32 = 1.2;
 const roll_deck: f32 = 1.22;
+const jump_rise = [2]f32{ 1.4, 2 };
 const roll_over: f32 = 0.15;
 pub const roll_pay: f32 = 0.5;
 const roll_call: f32 = 270;
@@ -911,7 +912,7 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp, dt: f32) void {
     const half = 0.5 * (flight + tick);
 
     s.weight = std.math.clamp((climb.up - fall) / half, air_gravity, air_gravity_cap);
-    v.vy = std.math.clamp(climb.up, 0, @max(0, fall + s.weight * half));
+    v.vy = std.math.clamp(climb.up, 0, @min(@max(0, fall + s.weight * half), @sqrt(2 * s.weight * jump_rise[@backingInt(r.kind)])));
     s.hop = 0;
     s.hopping = false;
     v.pos.y = @max(v.pos.y, v.prev.y + v.vy * dt);
@@ -2114,6 +2115,18 @@ test "a mirrored rival dips on its springs and never hops" {
 
         try std.testing.expect(low < -0.03);
         try std.testing.expect(@abs(v.rush.squash) < 0.01);
+    }
+}
+
+test "a slow car never flies higher off a ramp than a fast one should" {
+    for ([_]u8{ 0, 7, 11, 18 }) |kind| {
+        for (0..2) |index| {
+            for ([_]f32{ 28, 36, 45, 60 }) |speed| {
+                const f = landRamp(kind, index, speed, 1);
+
+                try std.testing.expect(f.rise < @as(f32, if (index == 0) 3.8 else 4.6));
+            }
+        }
     }
 }
 
