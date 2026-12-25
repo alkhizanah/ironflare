@@ -8,6 +8,9 @@ pub const islands = @import("islands.zig");
 pub const japan = @import("japan.zig");
 pub const forest = @import("forest.zig");
 pub const forest_race = @import("forest_race.zig");
+pub const airspace_clouds = @import("airspace_clouds.zig");
+pub const airspace = @import("airspace.zig");
+pub const airspace_places = @import("airspace_places.zig");
 
 pub const Def = api.Def;
 pub const Mode = api.Mode;
@@ -26,6 +29,7 @@ const all = struct {
     pub const forest = @import("forest.zig");
     pub const forest_race = @import("forest_race.zig");
     pub const desert_race = @import("desert_race.zig");
+    pub const airspace = @import("airspace.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {
@@ -38,6 +42,14 @@ pub fn get(m: terrain.Map) ?*const Def {
             return null;
         },
     }
+}
+
+pub fn playable(index: u8) bool {
+    if (index >= @typeInfo(terrain.Map).@"enum".field_names.len) return false;
+
+    const d = get(@fromBackingInt(@intCast(index))) orelse return false;
+
+    return d.ready;
 }
 
 pub var stage: ?*const Def = null;

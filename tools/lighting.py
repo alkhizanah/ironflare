@@ -18,8 +18,22 @@ HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
 VERSION = 1
 SAME_BAKE = {
+    "c538b904c7f26028e27e2404fe203c018dfc9713aada6d959a732887254af907":
+        "c9921995bf718292753ce5f45dc1cb7f332eb61154d9bd80bbf1166d032d3066",
+    "5691f727baf6456f1f246e72bec556af2683e1e5067c95c40e07163bb9c2bc5f":
+        "5f7631bb5c9e7c0b0a70e33fbe0cd44ad8d9b87b201db0b180b7c01ac3a3c581",
+    "c5450a70c779018322791b48610c2d8280dd8f3b5460a6813ab3e2024a4c6b99":
+        "cc21038c892003612bd10d2af3ca9925d8b2504fe59281f50165687f8b0f7c62",
+    "6e9154af17cad58ea65f1b6f0e9b94d2c03f510c023879ca2dcf6bff33d6bfc8":
+        "293e95782b9b6b5ac26cadd0881bb9f15d302ba87239a64db78e5c513374967d",
+    "ed6f02549f55c72800299e9fc195be3a3c1e76e9e1bb5e6d1d10d336cb58ef6d":
+        "23ce438fae9fe381dc7cb8c4e14d1860d6c51a4dfd1f40b349302b557d7ae996",
+    "e25ffbcc37668e9eab7444014d4b826cc26329860fd7b3e25f2370f80f0800ec":
+        "5f11b1b2ed3df644589563a08d80e8de8a92f77f85779391e5da6a55f19b9df0",
+    "a3e7e9dd741ab751ed3cf0d118f86d8a396dd7ba9f5510712e57b93864c3bbe6":
+        "2dc2baf817338cb70b0a810791f21cdfff9d98aa1e5c99a40536ad7a2cebc720",
     "415d008f326c0a796fc267fb667ca78d2ca5bc883f1b170c9aa0c5ff43d15aa3":
-        "fb5ab20564fa1a775b06d5c566c7253b24c5ccc2960e5525cfe86ff8d18f6323",
+        "97fc5cf5f4ecbbad9d6b6a5d0c609681a3e42e8a316ce64e049407ce2bf714d9",
     "acd1ca3b61996af4a0309f51521c7b04c23e1c065cb3d3d8a51fd7be619b1555":
         "4a7e064a224c3f398bd859b3a691805287c7e3811a4f68168436ebbb34904219",
     "e0e69ccb81d5ebfd0b04c0e5ad86930e7a00298f41686e6e19c9f7b5108fc55d":
@@ -38,6 +52,8 @@ SAME_BAKE = {
         "438c46d1c993acb601481046dad16eb22a3fb074c68b5181df49ed4c612ade8d",
 }
 MAPS = re.findall(r'pub const (\w+) = @import\("\1\.zig"\);', REGISTRY)
+UNBAKED = ("airspace",)
+MAPS = [name for name in MAPS if name not in UNBAKED]
 
 
 def digest(path):
@@ -83,6 +99,8 @@ def keys(maps):
     for path in sorted({p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file()}):
         rel = path.relative_to(ROOT).as_posix()
         if "assets/" in rel and path.suffix in {".etc", ".md", ".txt"}:
+            continue
+        if rel.startswith("src/shared/maps/") and path.name.startswith(UNBAKED):
             continue
         entry = rel.encode() + b"\0" + digest(path).encode()
         for name in maps:

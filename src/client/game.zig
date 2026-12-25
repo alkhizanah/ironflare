@@ -1603,6 +1603,8 @@ pub const Game = struct {
 
         if (dronemode.active) return dronemode.update(g, dt);
 
+        if (@import("jetmode.zig").active) return @import("jetmode.zig").update(g, dt);
+
         g.time += dt;
 
         if (c.third) settings.third_person = !settings.third_person;

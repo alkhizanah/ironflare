@@ -1044,3 +1044,17 @@ test "extrapolation follows the heading" {
     try std.testing.expect(later.pos.distance(math.flatDir(0).scale(5)) < 0.01);
     try std.testing.expect(m.ahead(2, 0).pos.length() <= 50 * 0.3 + 0.01);
 }
+
+test "a room opens only on a map that is ready to play" {
+    for (std.enums.values(terrain.Map)) |m| {
+        const d = maps.get(m);
+
+        try std.testing.expectEqual(d != null and d.?.ready, maps.playable(@backingInt(m)));
+    }
+
+    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .forest_race, .desert_race }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+
+    for ([_]terrain.Map{ .airspace, .retired_lab, .town }) |m| try std.testing.expect(!maps.playable(@backingInt(m)));
+
+    for ([_]u8{ std.enums.values(terrain.Map).len, 200, 255 }) |m| try std.testing.expect(!maps.playable(m));
+}

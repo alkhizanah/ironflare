@@ -55,6 +55,7 @@ const State = struct {
     slot: u8 = 0,
     weapons: u8 = 1,
     drone: bool = false,
+    sortie: bool = false,
 
     fn flying(s: State) bool {
         return s.mode == .jet;
@@ -173,6 +174,11 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
         state.mode = .jet;
         state.drone = true;
         state.usable = false;
+        state.aims = true;
+    } else if (@import("jetmode.zig").active) {
+        state.mode = .jet;
+        state.sortie = true;
+        state.usable = true;
         state.aims = true;
     } else if (air.current() != null) {
         state.mode = .jet;
@@ -897,8 +903,8 @@ fn offered(b: Button) bool {
         .grenade => state.nades,
         .parry => (state.mode == .foot and state.parries) or (editing == .foot and parry.listed()),
         .jump => state.mode != .foot or (!state.dead and !state.jetpack) or editing == .foot,
-        .jet_ascend => state.drone or (state.mode == .foot and !state.dead),
-        .jet_descend => state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
+        .jet_ascend => state.sortie or state.drone or (state.mode == .foot and !state.dead),
+        .jet_descend => state.sortie or state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
         else => true,
     };
 }
@@ -1833,9 +1839,9 @@ fn glyphFor(b: Button) art.Icon {
         .swap => .swap,
         .grenade => .grenade,
         .parry => .parry,
-        .jet_ascend => .rocket_up,
-        .jet_descend => .rocket_down,
-        .use => if (state.mode != .foot) .exit else if (state.pickup) .pickup else .enter,
+        .jet_ascend => if (state.sortie) .rocket_down else .rocket_up,
+        .jet_descend => if (state.sortie) .brake else .rocket_down,
+        .use => if (state.sortie) .target else if (state.mode != .foot) .exit else if (state.pickup) .pickup else .enter,
         .pause => .pause,
     };
 }

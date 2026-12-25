@@ -1390,6 +1390,14 @@ tracks/japan.probe6.jpg
 tracks/japan.probe7.jpg
 tracks/japan.probe8.jpg
 ui/faces.png
+@map airspace
+props/forest/bush.impostor.glb
+props/forest/bush.impostor.m1.etc
+props/forest/oak.impostor.glb
+props/forest/oak.impostor.m1.etc
+props/forest/pines.impostor.glb
+props/forest/pines.impostor.m1.etc
+textures/terrain/grass_a.etc
 @hands
 characters/vmhand_grip_r.glb
 characters/vmhand_guard_l.glb

@@ -590,7 +590,7 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
     const gun_tag = ".vm12.phone.";
     const tag = if (std.mem.startsWith(u8, source, "guns/") and std.mem.indexOf(u8, source, gun_tag) != null) gun_tag else ".phone.";
 
-    if (!std.mem.startsWith(u8, source, "characters/") and !std.mem.startsWith(u8, source, "guns/") and !std.mem.startsWith(u8, source, "cars/drone_")) return source;
+    if (!std.mem.startsWith(u8, source, "characters/") and !std.mem.startsWith(u8, source, "guns/") and !std.mem.startsWith(u8, source, "cars/drone_") and !std.mem.startsWith(u8, source, "air/")) return source;
 
     const at = std.mem.indexOf(u8, source, tag) orelse return source;
 
@@ -600,7 +600,7 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
 fn hasPhone(ctx: *Ctx, rel: []const u8) bool {
     const gun = std.mem.startsWith(u8, rel, "guns/");
 
-    if (!gun and !std.mem.startsWith(u8, rel, "characters/") and !std.mem.startsWith(u8, rel, "cars/drone_")) return false;
+    if (!gun and !std.mem.startsWith(u8, rel, "characters/") and !std.mem.startsWith(u8, rel, "cars/drone_") and !std.mem.startsWith(u8, rel, "air/")) return false;
 
     const at = (if (gun) std.mem.lastIndexOfScalar(u8, rel, '.') else std.mem.indexOfScalar(u8, rel, '.')) orelse return false;
     const tags: []const []const u8 = if (gun) &.{ ".phone", ".vm12.phone" } else &.{".phone"};

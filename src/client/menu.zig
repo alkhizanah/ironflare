@@ -928,7 +928,7 @@ pub fn pauseLayout() PauseLayout {
     const u = frame.unit();
     const top = pauseHead(s, u).top;
     const foot = frame.footPad(s, true);
-    const first_slot = if (race_pause) !@import("net.zig").active else !@import("dronemode.zig").active;
+    const first_slot = if (race_pause) !@import("net.zig").active else !@import("dronemode.zig").active and !@import("jetmode.zig").active;
     var slots: [slot_total]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 
     if (v.touch and !theme.pad_live) {

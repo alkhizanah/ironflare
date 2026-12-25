@@ -252,6 +252,7 @@ fn middayLight(r: *const Renderer) Daylight {
         .forest_race => .{ .sun = 1.78, .sky = 2.2, .ground = 1.4, .lobe = 1.2 },
         .construction => .{ .sun = 1.75, .sky = 0.88, .ground = 1.7, .lobe = 0.4 },
         .islands => .{ .sun = 1.03, .sky = 1.40, .ground = 1.0 },
+        .airspace => .{ .sun = 1.1, .sky = 1.45, .ground = 1.5, .grey = 0.6 },
         else => .{},
     };
 }
@@ -7195,7 +7196,9 @@ pub const Renderer = struct {
 
         if (!r.keep_color) rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
 
-        rlgl.rlSetClipPlanes(near_plane, far_plane);
+        const planes = @import("jetmode.zig").planes() orelse [2]f32{ near_plane, far_plane };
+
+        rlgl.rlSetClipPlanes(planes[0], planes[1]);
         rl.BeginMode3D(cam);
         // The clear basin uses the colour of the distant mesas below the
         // panorama. Its fog and aerial terms remain zero.

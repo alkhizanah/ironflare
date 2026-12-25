@@ -220,7 +220,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .target = b.graph.host,
         .optimize = .debug,
         .link_libc = true,
-    }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows" } });
+    }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows", "a room opens only" } });
 
     const shared_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/root.zig"),
@@ -300,7 +300,15 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     }
 }
 
-const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" };
+const hangar_assets = blk: {
+    const folders = @import("src/shared/hangar.zig").folders;
+    var out: [folders.len][]const u8 = undefined;
+
+    for (&out, folders) |*slot, folder| slot.* = "air/" ++ folder;
+
+    break :blk out;
+};
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" } ++ hangar_assets;
 
 fn packMode(b: *std.Build, release: bool) []const u8 {
     const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
@@ -351,6 +359,8 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
     for (game_assets) |name| {
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
     }
+
+    _ = staged.addCopyFile(b.path("src/client/assets/air/CREDITS.txt"), "air/CREDITS.txt");
 
     if (python) |interpreter| {
         const bake = b.addSystemCommand(&.{interpreter});

@@ -24,6 +24,8 @@ const bendsign = @import("bendsign.zig");
 const pointshud = @import("pointshud.zig");
 const startlights = @import("startlights.zig");
 const dronemode = @import("dronemode.zig");
+const jetmode = @import("jetmode.zig");
+const jethud = @import("jethud.zig");
 const dronehud = @import("dronehud.zig");
 const scopeview = @import("scopeview.zig");
 
@@ -72,6 +74,14 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
     font_ref = font;
     left_edge = null;
+
+    if (jetmode.active) {
+        if (!playing) return pause(g, pad, .none);
+
+        if (!net.dialogUp() and !jetmode.over()) jethud.draw(g);
+
+        return;
+    }
 
     if (dronemode.active) {
         if (!playing) return pause(g, pad, .none);
@@ -1362,7 +1372,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
     menu.drawResume();
 
     const area = l.controls orelse return;
-    const binds: []const Bind = if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
+    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
     const between = 20 * s;

@@ -22,6 +22,8 @@ const vehicle = shared.vehicle;
 const Vec3 = math.Vec3;
 const vec = math.vec;
 const Basis = mesh.Basis;
+const jetmode = @import("jetmode.zig");
+const jetparts = @import("jetparts.zig");
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
 const View = game_mod.View;
@@ -41,19 +43,23 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Kestrel", .dir = "rafale", .hp = 850, .top = 84, .stall = 26, .agility = 1.3, .missiles = 3, .radius = 7.5, .height = 5.25 },
-    .{ .name = "Stingray", .dir = "stingray", .hp = 900, .top = 86, .stall = 27, .agility = 1.25, .missiles = 4, .radius = 9, .height = 4.79 },
-    .{ .name = "Wasp", .dir = "wasp", .hp = 800, .top = 88, .stall = 26, .agility = 1.35, .missiles = 2, .radius = 8.5, .height = 4.61 },
-    .{ .name = "Vortex", .dir = "vortex", .hp = 950, .top = 85, .stall = 28, .agility = 1.4, .missiles = 4, .radius = 10.5, .height = 6.19 },
-    .{ .name = "Duskwing", .dir = "duskwing", .hp = 2200, .top = 62, .stall = 22, .agility = 0.55, .missiles = 6, .radius = 9.2, .height = 2.2, .gun = 0.1, .scale = 0.42 },
-    .{ .name = "Gyrfalcon", .dir = "gyrfalcon", .hp = 880, .top = 86, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 8.5, .height = 4.57 },
-    .{ .name = "Foxhound", .dir = "foxhound", .hp = 1100, .top = 92, .stall = 30, .agility = 1.0, .missiles = 4, .radius = 11.4, .height = 5.28 },
-    .{ .name = "Raptor", .dir = "raptor", .hp = 950, .top = 90, .stall = 26, .agility = 1.45, .missiles = 4, .radius = 9.5, .height = 4.91 },
-    .{ .name = "Typhoon", .dir = "typhoon", .hp = 880, .top = 88, .stall = 25, .agility = 1.4, .missiles = 3, .radius = 8, .height = 5.51 },
-    .{ .name = "Falcon", .dir = "falcon", .hp = 820, .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.5, .height = 5.0 },
+    .{ .name = "Kestrel", .dir = "kestrel", .hp = 850, .top = 86, .stall = 26, .agility = 1.35, .missiles = 4, .radius = 7.61, .height = 5.75 },
+    .{ .name = "Lancer", .dir = "lancer", .hp = 780, .top = 92, .stall = 28, .agility = 1.2, .missiles = 2, .radius = 7.8, .height = 3.77 },
+    .{ .name = "Harrow", .dir = "harrow", .hp = 800, .top = 84, .stall = 24, .agility = 1.45, .missiles = 4, .radius = 7.3, .height = 4.45 },
+    .{ .name = "Monsoon", .dir = "monsoon", .hp = 860, .top = 85, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 7.45, .height = 5.22 },
+    .{ .name = "Gale", .dir = "gale", .hp = 880, .top = 89, .stall = 25, .agility = 1.42, .missiles = 4, .radius = 8, .height = 5.94 },
+    .{ .name = "Cobra", .dir = "cobra", .hp = 840, .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.6, .height = 5.22 },
+    .{ .name = "Sickle", .dir = "sickle", .hp = 980, .top = 90, .stall = 27, .agility = 1.5, .missiles = 6, .radius = 10.5, .height = 4.69 },
+    .{ .name = "Marlin", .dir = "marlin", .hp = 950, .top = 84, .stall = 25, .agility = 1.25, .missiles = 4, .radius = 8.55, .height = 4.54 },
+    .{ .name = "Specter", .dir = "specter", .hp = 900, .top = 96, .stall = 30, .agility = 1.4, .missiles = 3, .radius = 9.25, .height = 1.96 },
+    .{ .name = "Nightfall", .dir = "nightfall", .hp = 1700, .top = 70, .stall = 22, .agility = 0.7, .missiles = 6, .radius = 10.68, .height = 1.87, .gun = 0.08, .scale = 0.7 },
 };
 
 pub const count = specs.len;
+
+comptime {
+    for (specs, shared.hangar.folders) |s, folder| std.debug.assert(std.mem.eql(u8, s.dir, folder));
+}
 
 const wreck_time: f32 = 12;
 const airspace: f32 = 260;
@@ -236,7 +242,7 @@ var cam_ready = false;
 var last_aim = false;
 
 pub fn flying() bool {
-    return seat != null;
+    return jetmode.active or seat != null;
 }
 
 pub fn current() ?Craft {
@@ -261,6 +267,8 @@ fn orient(yaw: f32, pitch: f32, roll: f32) Basis {
 }
 
 fn listed(kind: usize) bool {
+    if (jetmode.booked()) return jetmode.wanted(kind);
+
     const d = shared.maps.current() orelse return false;
 
     if (driving.stress_cars) return d.aircraft and kind < 4;
@@ -276,7 +284,7 @@ fn blank() rl.Texture2D {
     return .{ .id = rlgl.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 }
 
-fn loadLod(dir: []const u8, part: []const u8, body: rl.Model) ?rl.Model {
+fn loadLod(dir: []const u8, part: []const u8, body: rl.Model, torn: ?usize) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/{s}.glb", .{ dir, part }) catch return null);
 
@@ -286,11 +294,17 @@ fn loadLod(dir: []const u8, part: []const u8, body: rl.Model) ?rl.Model {
 
     if (m.meshCount == 0) return null;
 
+    assets.pace();
+
     if (albedo(m).id > 0 and albedo(m).id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(albedo(m).*);
 
     albedo(m).* = albedo(body).*;
     mesh.smoothModel(m, 38);
+
+    if (torn) |kind| jetparts.make(kind, m);
+
     mesh.dropCpu(m);
+    assets.pace();
 
     return m;
 }
@@ -302,11 +316,13 @@ fn dropLod(m: ?rl.Model) void {
     rl.UnloadModel(model);
 }
 
-fn dropModel(model: rl.Model) void {
+pub fn dropModel(model: rl.Model) void {
     for (model.materials[0..@intCast(model.materialCount)]) |m| {
-        const t = m.maps[0].texture;
+        for ([_]usize{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
+            const t = m.maps[slot].texture;
 
-        if (t.id > 0 and t.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(t);
+            if (t.id > 0 and t.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(t);
+        }
     }
 
     rl.UnloadModel(model);
@@ -358,7 +374,9 @@ pub fn load() void {
 
         if (a.body.meshCount == 0) continue;
 
+        assets.pace();
         etc.apply(a.body, body_path);
+        assets.pace();
 
         const box = rl.GetModelBoundingBox(a.body);
 
@@ -367,10 +385,11 @@ pub fn load() void {
         a.rear = -box.min.z * s.scale;
         hulls[i] = measure(a.body, box, s.scale);
 
-        mesh.smoothModel(a.body, 38);
+        if (assets.mobile) mesh.smoothModel(a.body, 38);
         mesh.dropCpu(a.body);
-        a.mid = loadLod(s.dir, "body.lod1", a.body);
-        a.far = loadLod(s.dir, "body.lod2", a.body);
+        assets.pace();
+        a.mid = loadLod(s.dir, "body.lod1", a.body, if (jetmode.booked()) i else null);
+        a.far = loadLod(s.dir, "body.lod2", a.body, null);
 
         const gear_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/gear.glb", .{s.dir}) catch continue);
 
@@ -378,11 +397,13 @@ pub fn load() void {
             const gear = rl.LoadModel(gear_path.ptr);
 
             if (gear.meshCount > 0) {
-                etc.apply(gear, gear_path);
+                assets.pace();
+                albedo(gear).* = albedo(a.body).*;
                 mesh.smoothModel(gear, 38);
                 a.legs = contacts(gear, s.scale, &a.stance);
                 mesh.dropCpu(gear);
                 a.gear = gear;
+                assets.pace();
             }
         }
 
@@ -392,6 +413,8 @@ pub fn load() void {
 
 pub fn unload() void {
     for (&crafts) |*c| c.active = false;
+
+    jetparts.drop();
 
     dropUnused();
     seat = null;
@@ -403,6 +426,8 @@ pub fn unload() void {
 }
 
 pub fn dropUnused() void {
+    if (jetmode.booked()) return;
+
     var used: [count]bool = @splat(false);
 
     for (crafts) |c| {
@@ -418,7 +443,7 @@ pub fn dropUnused() void {
         dropLod(a.far);
         dropModel(a.body);
 
-        if (a.gear) |gear| dropModel(gear);
+        dropLod(a.gear);
 
         slot.* = null;
         hulls[i] = .{};
@@ -818,6 +843,8 @@ pub fn nearest(g: *Game) ?usize {
 }
 
 pub fn tick(g: *Game, c: Controls) void {
+    if (jetmode.active) return jetmode.tick(g);
+
     const dt = movement.dt;
 
     for (&crafts, 0..) |*a, i| {
@@ -1555,6 +1582,8 @@ fn hitTarget(g: *Game, m: *Missile, t: Target) void {
 }
 
 pub fn view(g: *const Game) ?View {
+    if (jetmode.active) return jetmode.view(g);
+
     const i = seat orelse return null;
     const a = crafts[i];
     const s = a.spec();
@@ -1579,6 +1608,8 @@ pub fn view(g: *const Game) ?View {
 }
 
 pub fn smooth(raw: View, dt: f32) View {
+    if (jetmode.active) return jetmode.smooth(raw, dt);
+
     const offset = raw.eye.sub(cam_focus);
 
     if (!cam_ready) {
@@ -1656,7 +1687,36 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, alpha: f32) void
     }
 }
 
+pub fn middleOf(kind: usize) f32 {
+    return specs[kind].height * 0.4;
+}
+
+pub fn drawBody(r: *gfx.Renderer, kind: usize, center: Vec3, basis: Basis, eye: Vec3) void {
+    const ar = art[kind] orelse return;
+    const s = specs[kind];
+    const reach = s.radius * 1.25;
+    const d2 = center.sub(eye).dot(center.sub(eye));
+
+    if (r.phase != .shadow and !gfx.sphereVisible(center, reach)) return;
+
+    const body = if (d2 > reach * reach * 400) ar.far orelse ar.mid orelse ar.body else if (d2 > reach * reach * 64) ar.mid orelse ar.body else ar.body;
+
+    painted(body, true);
+    r.drawModelLit(body, mesh.transform(center.sub(basis.y.scale(middleOf(kind))), basis, s.scale));
+    painted(body, false);
+}
+
+pub fn painted(model: rl.Model, on: bool) void {
+    for (model.materials[0..@intCast(model.materialCount)]) |m| {
+        const rough: f32 = if (m.maps[0].color.a < 250) 0.14 else 0.72;
+
+        m.maps[rl.MATERIAL_MAP_ROUGHNESS].value = if (on) rough else 0;
+    }
+}
+
 pub fn engineLevel() f32 {
+    if (jetmode.active) return jetmode.level();
+
     const a = current() orelse return 0;
 
     return math.clamp01(a.speed / a.spec().top);
@@ -1677,6 +1737,8 @@ pub fn prompt(g: *const Game) ?[:0]const u8 {
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
+    if (jetmode.active) return;
+
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);

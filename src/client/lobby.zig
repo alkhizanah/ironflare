@@ -1779,6 +1779,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var maps_first = false;
     var races_first = false;
     var drones_first = false;
+    var jets_first = false;
     var tennis_first = false;
     var drone_online = false;
     var name_return: Screen = .online;
@@ -1797,6 +1798,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         maps_first = std.mem.eql(u8, want, "maps");
         races_first = std.mem.eql(u8, want, "racemaps");
         drones_first = std.mem.eql(u8, want, "drones");
+        jets_first = std.mem.eql(u8, want, "jets");
         tennis_first = std.mem.eql(u8, want, "tennis");
         entry.load();
 
@@ -1881,6 +1883,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var pick = maps_first;
         var pick_race = races_first;
         var pick_drone = drones_first;
+        var pick_jet = jets_first;
         var pick_tennis = tennis_first;
 
         maps_first = false;
@@ -1949,6 +1952,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         .offline => pick = true,
                         .tennis => pick_tennis = true,
                         .drone => pick_drone = true,
+                        .jet => pick_jet = true,
                         .racing, .garage => {
                             setup_online = false;
                             net.race_want = false;
@@ -2411,6 +2415,20 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             } else if (rl.WindowShouldClose()) {
                 return null;
             }
+
+            continue;
+        }
+
+        if (pick_jet) {
+            menustage.visible = false;
+            menustage.scenic = false;
+            jets_first = false;
+
+            if (@import("jetsetup.zig").run()) |m| return m;
+
+            rl.EnableCursor();
+
+            if (rl.WindowShouldClose()) return null;
 
             continue;
         }

@@ -36,6 +36,8 @@ const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const dronemode = @import("dronemode.zig");
+const jetmode = @import("jetmode.zig");
+const jethud = @import("jethud.zig");
 const dronematch = @import("dronematch.zig");
 const dronehud = @import("dronehud.zig");
 const fpvcam = @import("fpvcam.zig");
@@ -531,7 +533,7 @@ fn bakeSky(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void 
 fn staticWanted() bool {
     const map = shared.terrain.current;
 
-    return std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
+    return std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility and !jetmode.active;
 }
 
 var shadow_draws: u64 = 0;
@@ -1854,6 +1856,8 @@ fn session(ui_dir: []const u8) bool {
 
         brawl.disabled = std.c.getenv("DF_NOBRAWL") != null;
 
+        jetmode.env();
+
         if (std.c.getenv("DF_DRONE")) |d| dronemode.pending = std.meta.stringToEnum(dronemode.Mode, std.mem.sliceTo(d, 0)) orelse .free;
 
         if (race.active) {
@@ -1947,6 +1951,7 @@ fn session(ui_dir: []const u8) bool {
         driving.boost_view = false;
         driving.lean = 0;
         dronemode.stop();
+        jetmode.stop();
         race.active = false;
         shared.world.reset(std.heap.page_allocator);
         mesh_mod.releaseScratch();
@@ -2506,6 +2511,8 @@ fn session(ui_dir: []const u8) bool {
 
     if (dronemode.pending != null and !race.active) dronemode.start(&game);
 
+    if (jetmode.pending != null and !race.active) jetmode.start(&game, &renderer);
+
     driving.autodrive = std.c.getenv("DF_AUTODRIVE") != null;
     air.autofly = std.c.getenv("DF_AUTOFLY") != null;
     air.autofire = std.c.getenv("DF_AUTOFIRE") != null;
@@ -2732,7 +2739,7 @@ fn session(ui_dir: []const u8) bool {
         }
 
         const run_over = playing and survival.active() and !game.racing and !dronemode.active and net.over();
-        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering());
+        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
         const race_lobby = game.racing and raceonline.lobbyUp();
         const free_cursor = showing_results or race_lobby;
 
@@ -2816,7 +2823,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !dronemode.active and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
@@ -3071,6 +3078,11 @@ fn session(ui_dir: []const u8) bool {
 
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 
+        if (jetmode.active) {
+            jetmode.read(&game, controls, captured, if (playing and !round_over and !frozen_now) pad.id else null);
+            controls = .{};
+        }
+
         if (dronemode.active) {
             dronemode.read(controls, captured, if (playing and !round_over and !frozen_now) pad.id else null);
             controls = .{};
@@ -3152,7 +3164,7 @@ fn session(ui_dir: []const u8) bool {
 
         render.updateGaits(&rig, &game, sim_dt);
 
-        if (dynamicWanted()) {
+        if (jetmode.active) renderer.dyn_on = false else if (dynamicWanted()) {
             const eye = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
             const ahead = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
 
@@ -3197,7 +3209,7 @@ fn session(ui_dir: []const u8) bool {
 
         lightbake.loadProbes();
 
-        if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility) renderer.static_shadow = false;
+        if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility or jetmode.active) renderer.static_shadow = false;
 
         adaptScale(frame_dt);
         renderer.render_scale = sceneScale();
@@ -3207,6 +3219,9 @@ fn session(ui_dir: []const u8) bool {
         renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
 
         const target = if (renderer.post) null else sceneTarget();
+
+        jetmode.prepass(if (target) |rt| rt.texture.width else rl.GetRenderWidth(), if (target) |rt| rt.texture.height else rl.GetRenderHeight());
+
         const boxed = playing and !render.clean_shot and !net.dialogUp() and !bench.screen and render.skip & (128 | 262144) == 0 and hud.scopeFilled(&game);
 
         if (target) |rt| {
@@ -3310,6 +3325,12 @@ fn session(ui_dir: []const u8) bool {
                     },
                     .menu => go_home = true,
                 }
+            } else if (showing_results and jetmode.active) {
+                switch (jethud.results(pad.active and pad.id != null)) {
+                    .none => {},
+                    .again => jetmode.restart(&game),
+                    .menu => go_home = true,
+                }
             } else if (showing_results and dronemode.active) {
                 switch (dronehud.screens(&game, pad.active and pad.id != null)) {
                     .none => {},
@@ -3345,7 +3366,7 @@ fn session(ui_dir: []const u8) bool {
                     menu_mod.pauseButton(5, .volume, "HORN", "H", menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
-            } else if (!dronemode.active) {
+            } else if (!dronemode.active and !jetmode.active) {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);
             }
         }
@@ -3398,6 +3419,7 @@ fn session(ui_dir: []const u8) bool {
 
         timedShots(game.time);
         droneShots();
+        jetmode.capture();
 
         if (std.c.getenv("DF_GOHOME")) |at| {
             if (game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 60)) go_home = true;

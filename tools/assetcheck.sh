@@ -217,7 +217,9 @@ crafts = re.findall(r'\.name = "[^"]+", \.dir = "(\w+)"', source("air.zig"))
 
 for folder in crafts:
     model(f"air/{folder}/body.glb", "aircraft")
-    model(f"air/{folder}/gear.glb", "aircraft")
+
+    if has(f"air/{folder}/gear.glb"):
+        model(f"air/{folder}/gear.glb", "aircraft")
 
 if not heroes or not crafts:
     errors.append("could not read vehicle lists from fleet.zig and air.zig")

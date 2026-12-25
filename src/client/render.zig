@@ -2316,6 +2316,8 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
 }
 
 pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: *const Game, view: View, rider_aim: Vec3, dt: f32) void {
+    if (@import("jetmode.zig").active) return @import("jetmode.zig").scene(r, models, g);
+
     mark(0);
 
     const third = view.thirdPerson();

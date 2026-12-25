@@ -15,6 +15,7 @@ pub const Map = enum {
     town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
     construction, japan, forest, racing, retired_lab, scifi, forest_race,
     desert_race,
+    airspace,
 };
 
 const registry = @import("maps/registry.zig");
