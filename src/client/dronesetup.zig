@@ -13,6 +13,7 @@ const dronemissions = @import("dronemissions.zig");
 const dronemodels = @import("dronemodels.zig");
 const dronecards = @import("dronecards.zig");
 const dronecfg = @import("dronecfg.zig");
+const settings = @import("settings.zig");
 
 const Map = shared.terrain.Map;
 const Mode = dronemode.Mode;
@@ -234,10 +235,36 @@ fn header(c: frame.Chrome) bool {
     return clicked;
 }
 
+fn recall() void {
+    for (maps, 0..) |m, i| {
+        if (@backingInt(m) == settings.home_maps[3]) map_sel = i;
+    }
+}
+
+pub fn place() Map {
+    recall();
+
+    return maps[map_sel];
+}
+
+pub fn ruleName() [:0]const u8 {
+    return modes[mode_sel].name;
+}
+
+pub fn quick() Map {
+    recall();
+    dronecfg.load();
+    dronemode.kind = dronemodels.fromCode(dronecfg.v.drone);
+    dronemode.pending = modes[mode_sel].mode;
+
+    return maps[map_sel];
+}
+
 pub fn run(online: bool) ?Map {
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();
 
+    recall();
     online_room = online;
     dronecfg.load();
     dronemode.kind = dronemodels.fromCode(dronecfg.v.drone);
@@ -429,6 +456,8 @@ pub fn run(online: bool) ?Map {
         if (choose) {
             sky.accept();
             dronemode.pending = modes[mode_sel].mode;
+            settings.home_maps[3] = @backingInt(maps[map_sel]);
+            settings.save();
             rl.DisableCursor();
 
             return maps[map_sel];

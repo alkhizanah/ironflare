@@ -239,6 +239,25 @@ pub fn fill(path: Path, paint: Paint) void {
     fringe(points, inner[0..points.len], out[0..points.len], feather, paint);
 }
 
+pub fn fillConvex(path: Path, paint: Paint) void {
+    const points = path.slice();
+
+    if (points.len < 3 or (paint.from.a == 0 and paint.to.a == 0)) return;
+
+    var out: [capacity]Point = undefined;
+    var inner: [capacity]Point = undefined;
+
+    normals(points, out[0..points.len]);
+
+    for (points, 0..) |p, i| inner[i] = shifted(p, out[i], -feather);
+
+    const first = inner[0];
+
+    for (1..points.len - 1) |i| triangle(first, paint.at(first), inner[i], paint.at(inner[i]), inner[i + 1], paint.at(inner[i + 1]));
+
+    fringe(points, inner[0..points.len], out[0..points.len], feather, paint);
+}
+
 fn fringe(points: []const Point, core: []const Point, out: []const Point, edge: f32, paint: Paint) void {
     for (points, 0..) |p, i| {
         const j = (i + 1) % points.len;

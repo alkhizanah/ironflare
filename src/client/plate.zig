@@ -1,6 +1,5 @@
 const std = @import("std");
 const rl = @import("raylib");
-const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const jpeg = @import("jpeg.zig");
@@ -16,14 +15,17 @@ pub const Shot = struct {
     }
 };
 
-pub const yard: Shot = .{ .anchor = .{ .x = 0.301, .y = 0.847 }, .pitch = -0.063 };
+pub const yard: Shot = .{ .anchor = .{ .x = 0.42, .y = 0.945 }, .pitch = 0.03 };
 pub const street: Shot = .{ .anchor = .{ .x = 0.301, .y = 0.7 }, .pitch = 0.06 };
 
 const aspect: f32 = 2.4;
 pub const focal: f32 = 1.7437;
 
 var texture: ?rl.Texture2D = null;
-var home_shader: ?rl.Shader = null;
+var soft_texture: ?rl.Texture2D = null;
+var soft_tried = false;
+var modes_texture: ?rl.Texture2D = null;
+var modes_tried = false;
 const Source = enum { home, background };
 var source: ?Source = null;
 
@@ -66,8 +68,14 @@ pub fn drop() void {
 
 pub fn unload() void {
     drop();
-    if (home_shader) |shader| rl.UnloadShader(shader);
-    home_shader = null;
+
+    for ([_]*?rl.Texture2D{ &soft_texture, &modes_texture }, [_]*bool{ &soft_tried, &modes_tried }) |t, tried| {
+        if (t.*) |held| rl.UnloadTexture(held);
+
+        t.* = null;
+        tried.* = false;
+    }
+
     diorama.release();
 }
 
@@ -99,60 +107,33 @@ pub fn picture(dst: rl.Rectangle, a: f32) void {
     paint(dst, theme.fade(rl.WHITE, a), .background);
 }
 
-// Grade the Construction plate in its texture draw. Screen coordinates keep the
-// edge falloff around the operator as the plate crops on different displays.
-const home_vs =
-    \\#version 330
-    \\in vec3 vertexPosition;
-    \\in vec2 vertexTexCoord;
-    \\in vec4 vertexColor;
-    \\uniform mat4 mvp;
-    \\out highp vec2 uv;
-    \\out vec2 screen;
-    \\out float opacity;
-    \\void main() {
-    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
-    \\    uv = vertexTexCoord;
-    \\    screen = gl_Position.xy * vec2(0.5, -0.5) + 0.5;
-    \\    opacity = vertexColor.a;
-    \\}
-;
-
-const home_fs =
-    \\#version 330
-    \\in highp vec2 uv;
-    \\in vec2 screen;
-    \\in float opacity;
-    \\uniform sampler2D texture0;
-    \\out vec4 finalColor;
-    \\void main() {
-    \\    vec3 source = texture(texture0, uv).rgb;
-    \\    vec3 color = (source - 0.30) * 1.32 + 0.30;
-    \\    vec2 edge = (screen - vec2(0.55, 0.47)) * vec2(1.4, 1.2);
-    \\    float light = 0.61 + 0.22 * smoothstep(0.075, 0.27, screen.y);
-    \\    light -= (0.21 + 0.25 * screen.x) * smoothstep(0.60, 0.85, screen.y) + 0.13 * dot(edge, edge);
-    \\    color *= light;
-    \\    vec2 cloud = (screen - vec2(0.62, 0.31)) * vec2(3.1, 6.0);
-    \\    float haze = max(1.0 - dot(cloud, cloud), 0.0) * smoothstep(0.015, 0.075, source.r - source.g);
-    \\    color += haze * 0.057;
-    \\    finalColor = vec4(color, opacity);
-    \\}
-;
-
 pub fn home(dst: rl.Rectangle, a: f32) void {
-    const t = image(.home) orelse return;
-    const tw: f32 = @floatFromInt(t.width);
-    const th: f32 = @floatFromInt(t.height);
-    const tint = theme.fade(rl.WHITE, a);
-    if (home_shader == null) home_shader = gfx.mediumShader(home_vs, home_fs);
-    rl.BeginShaderMode(home_shader.?);
-    defer rl.EndShaderMode();
+    paint(dst, theme.fade(rl.WHITE, a), .home);
+}
 
-    // Raise the horizon while keeping the whole foreground covered on wide screens.
-    const horizon = 0.68;
-    const seam = 0.628;
-    rl.DrawTexturePro(t, .{ .x = 0, .y = 0, .width = tw, .height = th * horizon }, .{ .x = dst.x, .y = dst.y, .width = dst.width, .height = dst.height * seam }, .{ .x = 0, .y = 0 }, 0, tint);
-    rl.DrawTexturePro(t, .{ .x = 0, .y = th * horizon, .width = tw, .height = th * (1 - horizon) }, .{ .x = dst.x, .y = dst.y + dst.height * seam, .width = dst.width, .height = dst.height * (1 - seam) }, .{ .x = 0, .y = 0 }, 0, tint);
+fn extra(slot: *?rl.Texture2D, tried: *bool, name: [:0]const u8) ?rl.Texture2D {
+    if (tried.*) return slot.*;
+
+    tried.* = true;
+
+    var buf: [512]u8 = undefined;
+    const t = jpeg.loadTexture(assets.file(&buf, name));
+
+    if (t.id == 0) return null;
+
+    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(t, rl.TEXTURE_WRAP_CLAMP);
+    slot.* = t;
+
+    return t;
+}
+
+pub fn soft() ?rl.Texture2D {
+    return extra(&soft_texture, &soft_tried, "ui/menu/home_soft.jpg");
+}
+
+pub fn modes() ?rl.Texture2D {
+    return extra(&modes_texture, &modes_tried, "ui/menu/modes.jpg");
 }
 
 fn paint(dst: rl.Rectangle, tint: rl.Color, which: Source) void {

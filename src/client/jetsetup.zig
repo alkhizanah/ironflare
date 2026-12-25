@@ -112,6 +112,16 @@ fn accept() void {
     jetmode.book(.{ .kind = fleet[jet_sel], .per_side = sizes[size_sel], .goal = goals[goal_sel], .level = @fromBackingInt(@intCast(level_sel)), .seed = seed });
 }
 
+pub fn ruleName(buf: []u8) [:0]const u8 {
+    return print(buf, "{d}v{d}, {s}", .{ sizes[size_sel], sizes[size_sel], air.specs[jet_sel].name });
+}
+
+pub fn quick() Map {
+    accept();
+
+    return map();
+}
+
 pub fn run() ?Map {
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();

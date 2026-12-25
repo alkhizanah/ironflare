@@ -456,6 +456,8 @@ fn planted(pos: Vec3, yaw: f32) [2]Vec3 {
     return out;
 }
 
+const daylight = (Vec3{ .x = -0.50, .y = 0.46, .z = 0.73 }).normalize();
+
 fn golden() bool {
     return scenic and closeup and spot == null;
 }
@@ -464,14 +466,14 @@ fn showcase(azimuth: f32) gfx.Stage {
     const basis = Basis.yawed(azimuth);
 
     if (golden()) return .{
-        .dir = basis.x.scale(0.86).add(.{ .y = 0.29 }).add(basis.z.scale(0.4)).normalize(),
-        .key = .{ 1.62, 1.24, 0.9 },
-        .sky = .{ 0.16, 0.18, 0.27 },
-        .ground = .{ 0.095, 0.068, 0.055 },
-        .fill = .{ 0.075, 0.09, 0.15 },
-        .fill_dir = basis.x.scale(-0.85).add(.{ .y = 0.25 }).add(basis.z.scale(0.35)).normalize(),
-        .rim = .{ 0.15, 0.09, 0.058 },
-        .wrap = 0.05,
+        .dir = daylight,
+        .key = .{ 1.92, 1.66, 1.36 },
+        .sky = .{ 0.33, 0.33, 0.44 },
+        .ground = .{ 0.19, 0.17, 0.14 },
+        .fill = .{ 0.17, 0.20, 0.26 },
+        .fill_dir = (Vec3{ .x = 0.8, .y = 0.2, .z = 0.55 }).normalize(),
+        .rim = .{ 0.10, 0.115, 0.14 },
+        .wrap = 0.12,
     };
 
     return .{
@@ -490,10 +492,10 @@ fn dusk(r: *gfx.Renderer) void {
     r.fog = 0;
 
     if (golden()) {
-        r.sun_dir = (Vec3{ .x = 0.86, .y = 0.29, .z = 0.4 }).normalize();
-        r.sun_light = .{ 0.88, 0.75, 0.62 };
-        r.sky_fill = .{ 0.25, 0.26, 0.35 };
-        r.ground_fill = .{ 0.16, 0.13, 0.12 };
+        r.sun_dir = daylight;
+        r.sun_light = .{ 1.12, 1.05, 0.94 };
+        r.sky_fill = .{ 0.36, 0.41, 0.50 };
+        r.ground_fill = .{ 0.24, 0.22, 0.19 };
 
         return;
     }
@@ -538,7 +540,8 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     if (outside) {
         if (!static_scene) diorama.draw(r, scene(w, h), feetInView(view.camera), clock, dt);
-        if (!golden()) menushadow.draw(rig, view.camera, .{ .y = view.feet }, yaw, held.aim.normalize(), showcase(view.azimuth).dir, .{});
+        menushadow.steady = golden();
+        menushadow.draw(rig, view.camera, .{ .y = view.feet }, yaw, held.aim.normalize(), showcase(view.azimuth).dir, .{});
         rlgl.rlDrawRenderBatchActive();
         dusk(r);
     } else {
@@ -565,7 +568,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     // The skinned shader already supplies a grazing highlight. A second
     // additive draw of the coarse body exposes its silhouette on the full rig.
-    if (render.skip & 32 == 0) soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), .{ .y = view.feet }, yaw, time, held.stance, weapon(), held.grip, held.aim, .{ .x = view.camera.position.x, .y = view.camera.position.y, .z = view.camera.position.z }, if (outside) .{ 0.92, 0.80, 0.72 } else .{ 1, 1, 1 });
+    if (render.skip & 32 == 0) soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), .{ .y = view.feet }, yaw, time, held.stance, weapon(), held.grip, held.aim, .{ .x = view.camera.position.x, .y = view.camera.position.y, .z = view.camera.position.z }, if (outside and !golden()) .{ 0.92, 0.80, 0.72 } else .{ 1, 1, 1 });
 
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.end();

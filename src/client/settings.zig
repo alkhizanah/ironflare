@@ -86,6 +86,9 @@ pub var character: u8 = 0;
 pub const character_count = 10;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
+pub var home_mode: u8 = 0;
+pub const unset_map = 255;
+pub var home_maps: [4]u8 = @splat(unset_map);
 pub const portrait_count = 25;
 
 pub fn outfit() u16 {
@@ -259,7 +262,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [70 + character_count]Field {
+fn fields() [75 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -331,6 +334,11 @@ fn fields() [70 + character_count]Field {
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
         .{ .name = "character", .ptr = .{ .u = &character } },
         .{ .name = "portrait", .ptr = .{ .u = &portrait } },
+        .{ .name = "home_mode", .ptr = .{ .u = &home_mode } },
+        .{ .name = "home_map_fight", .ptr = .{ .u = &home_maps[0] } },
+        .{ .name = "home_map_badminton", .ptr = .{ .u = &home_maps[1] } },
+        .{ .name = "home_map_race", .ptr = .{ .u = &home_maps[2] } },
+        .{ .name = "home_map_drone", .ptr = .{ .u = &home_maps[3] } },
         .{ .name = "colors_mint_cyclist", .ptr = .{ .w = &colors[0] } },
         .{ .name = "colors_olive_sentinel", .ptr = .{ .w = &colors[1] } },
         .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[2] } },
@@ -439,7 +447,7 @@ pub fn save() void {
     if (frozen) return;
 
     const path = writePath() orelse return;
-    var buf: [2048]u8 = undefined;
+    var buf: [3072]u8 = undefined;
     var len: usize = 0;
     const head = std.fmt.bufPrint(buf[len..], "preset={s}\n", .{@tagName(preset)}) catch return;
 

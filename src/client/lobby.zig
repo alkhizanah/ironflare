@@ -1659,6 +1659,57 @@ fn gunPicture(index: u8, make: bool) ?rl.Texture2D {
     return if (t.id == 0) null else t.texture;
 }
 
+const home_laps = [_]u8{ 1, 3, 5 };
+var note_buf: [64]u8 = undefined;
+
+fn fightKind(m: homeview.Mode) matchsetup.Kind {
+    return switch (m) {
+        .battle => .battle,
+        .badminton => .tennis,
+        else => .fight,
+    };
+}
+
+fn sentence(name: []const u8) [:0]const u8 {
+    const n = @min(name.len, note_buf.len - 1);
+
+    for (name[0..n], 0..) |ch, i| note_buf[i] = if (i == 0) std.ascii.toUpper(ch) else std.ascii.toLower(ch);
+
+    note_buf[n] = 0;
+
+    return note_buf[0..n :0];
+}
+
+fn homeCard(team: usize, ride: usize, laps: usize) void {
+    const m = homeview.mode();
+    const map: ?Map = switch (m) {
+        .combat, .battle, .badminton => if (matchsetup.place(fightKind(m))) |e| e.map else null,
+        .racing => blk: {
+            for (mapselect.collect(.racing)) |e| {
+                if (@backingInt(e.map) == settings.home_maps[2]) race_map = e.map;
+            }
+
+            break :blk race_map;
+        },
+        .drone => dronesetup.place(),
+        .jet => @import("jetsetup.zig").map(),
+    };
+    const held = menustage.weapon();
+
+    homeview.card = .{
+        .map = map,
+        .name = if (map) |at| (if (shared.maps.get(at)) |d| d.name else "") else "",
+        .note = switch (m) {
+            .combat, .battle, .badminton => sentence(matchsetup.ruleName(fightKind(m), @min(team, 2))),
+            .racing => std.fmt.bufPrintSentinel(&note_buf, "{s}, {d} {s}", .{ shared.vehicle.specs[ride].name, home_laps[laps], if (laps == 0) "lap" else "laps" }, 0) catch "",
+            .drone => sentence(dronesetup.ruleName()),
+            .jet => @import("jetsetup.zig").ruleName(&note_buf),
+        },
+    };
+    homeview.gear = .{ .gun = gunPicture(held, app.kept_arts != null and app.kept_rig != null), .gun_name = menustage.weaponName(), .ride = ride };
+    garage.allow(1);
+}
+
 fn openLoadout() void {
     readyIcons();
 
@@ -1895,6 +1946,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var in = readInput(dt, screen == .name);
         const was_open = menu.open;
         var next = screen;
+        var launch: ?Map = null;
         var pick = maps_first;
         var pick_race = races_first;
         var pick_drone = drones_first;
@@ -1920,6 +1972,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         menustage.closeup = screen == .home;
         menustage.spot = if (screen == .profile) profileview.stand(theme.view()) else null;
         menustage.turning = screen == .profile;
+        if (screen == .home) homeCard(mode_sel, ride_sel, lap_sel);
+
         backdrop.open(dt);
         theme.enterScene(theme.tag("screen", @backingInt(screen)));
 
@@ -1964,24 +2018,71 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (chosen) |c| {
                     audio.ui(.toast);
                     err = null;
+                    chosen = homeview.resolve(c);
+                }
+
+                if (chosen) |c| {
+                    if (c == .play or c == .map) settings.save();
 
                     switch (c) {
-                        .offline => pick = true,
-                        .tennis => pick_tennis = true,
-                        .battle => pick_battle = true,
-                        .drone => pick_drone = true,
-                        .jet => pick_jet = true,
-                        .racing, .garage => {
+                        .offline, .battle, .tennis, .drone, .jet, .racing => {},
+                        .map => switch (homeview.mode()) {
+                            .combat => pick = true,
+                            .badminton => pick_tennis = true,
+                            .battle => pick_battle = true,
+                            .drone => pick_drone = true,
+                            .jet => pick_jet = true,
+                            .racing => {
+                                setup_online = false;
+                                net.race_want = false;
+
+                                if (mapselect.has(.racing)) {
+                                    pick_race = true;
+                                } else {
+                                    race_focus = 0;
+                                    next = .race_setup;
+                                }
+                            },
+                        },
+                        .garage => {
                             setup_online = false;
                             net.race_want = false;
-                            if (c == .racing and mapselect.has(.racing)) {
-                                pick_race = true;
-                            } else {
-                                race_focus = 0;
-                                next = .race_setup;
-                            }
+                            race_focus = 0;
+                            next = .race_setup;
                         },
                         .play => {
+                            switch (homeview.mode()) {
+                                .combat, .badminton, .battle => {
+                                    launch = matchsetup.quick(fightKind(homeview.mode()));
+
+                                    if (launch != null) {
+                                        game_mod.difficulty = @fromBackingInt(@intCast(diff_sel));
+                                        game_mod.team_mode = @fromBackingInt(@intCast(mode_sel));
+                                        matchsetup.apply();
+                                    }
+                                },
+                                .drone => launch = dronesetup.quick(),
+                                .jet => launch = @import("jetsetup.zig").quick(),
+                                .racing => if (mapselect.has(.racing)) {
+                                    setup_online = false;
+                                    net.race_want = false;
+                                    race.config.player_car = @intCast(ride_sel);
+                                    race.config.laps = home_laps[lap_sel];
+                                    race.config.difficulty = @fromBackingInt(@intCast(race_diff_sel));
+                                    race.pending = true;
+                                    launch = race_map;
+                                } else {
+                                    race_focus = 0;
+                                    next = .race_setup;
+                                },
+                            }
+                        },
+                        .online => {
+                            online_mode = switch (homeview.mode()) {
+                                .racing => .race,
+                                .drone => .drone,
+                                else => .combat,
+                            };
                             mode_focused = false;
                             name_return = .online;
 
@@ -2434,6 +2535,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         backdrop.close(dt);
 
+        if (launch) |m| {
+            rl.DisableCursor();
+
+            return m;
+        }
+
         if (screen == .race_setup and next != .race_setup) garage_scroll = .{};
         screen = next;
 
@@ -2447,6 +2554,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
             if (chosen) |m| {
                 race_map = m;
+                settings.home_maps[2] = @backingInt(m);
+                settings.save();
                 race_focus = 0;
                 screen = .race_setup;
             } else if (rl.WindowShouldClose()) {

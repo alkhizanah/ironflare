@@ -25,6 +25,9 @@ pub const Look = struct {
 
 var pixels: [cols * rows * 4]u8 = undefined;
 var texture: ?rl.Texture2D = null;
+pub var steady = false;
+var painted_yaw: f32 = 100;
+var age: u8 = 0;
 
 fn unit(x: f32) f32 {
     const t = std.math.clamp(x, 0, 1);
@@ -181,7 +184,15 @@ pub fn draw(rig: *const soldier.Rig, camera: rl.Camera3D, pos: Vec3, yaw: f32, m
     const along = (Vec3{ .x = -light.x, .z = -light.z }).normalize();
     const across: Vec3 = .{ .x = -along.z, .z = along.x };
 
-    paint(rig, basis, muzzle, light, along, across, look);
+    age +%= 1;
+
+    const stale = !steady or texture == null or @abs(yaw - painted_yaw) > 0.012 or age >= 4;
+
+    if (stale) {
+        paint(rig, basis, muzzle, light, along, across, look);
+        painted_yaw = yaw;
+        age = 0;
+    }
 
     const tex = texture orelse made: {
         const image: rl.Image = .{ .data = &pixels, .width = cols, .height = rows, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
@@ -194,7 +205,7 @@ pub fn draw(rig: *const soldier.Rig, camera: rl.Camera3D, pos: Vec3, yaw: f32, m
         break :made t;
     };
 
-    rl.UpdateTexture(tex, &pixels);
+    if (stale) rl.UpdateTexture(tex, &pixels);
 
     const corners = [4]Vec3{
         pos.add(along.scale(near)).add(across.scale(-half)),

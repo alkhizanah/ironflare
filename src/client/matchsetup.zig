@@ -13,6 +13,7 @@ const survival = @import("survival.zig");
 const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
 const points = @import("points.zig");
+const settings = @import("settings.zig");
 
 const Map = shared.terrain.Map;
 const weapons = shared.weapons;
@@ -41,8 +42,8 @@ const sizes = [_]Choice{
 };
 
 const parties = [_]Choice{
-    .{ .name = "SOLO", .note = "Sixteen in, one wins", .icon = .person },
-    .{ .name = "TEAMS OF 3", .note = "Two bots on your side", .digits = "3" },
+    .{ .name = "SOLO", .note = "First to 15 kills", .icon = .person },
+    .{ .name = "TEAMS OF 3", .note = "First team to 40 kills", .digits = "3" },
 };
 
 pub const Kind = enum { fight, tennis, battle };
@@ -91,6 +92,41 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
     }
 
     return @intCast(i);
+}
+
+pub fn place(want: Kind) ?mapselect.Entry {
+    const drops = mapselect.collect(.battle).len > 0;
+    const last = if (want == .battle) settings.unset_map else settings.home_maps[@backingInt(want)];
+    var first: ?mapselect.Entry = null;
+
+    for (mapselect.collect(if (want == .battle and drops) .battle else .combat)) |e| {
+        if (want == .tennis and e.map == .islands) continue;
+        if (@backingInt(e.map) == last) return e;
+        if (first == null) first = e;
+    }
+
+    return first;
+}
+
+pub fn ruleName(want: Kind, team: usize) [:0]const u8 {
+    const was = kind;
+
+    defer kind = was;
+
+    kind = want;
+
+    if (want == .battle) return if (squad == 1) "Vehicle fight, teams of 3" else "Vehicle fight, first to 15 kills";
+
+    return rowsOf()[rowNow(team)].name;
+}
+
+pub fn quick(want: Kind) ?Map {
+    const e = place(want) orelse return null;
+
+    kind = want;
+    picking = false;
+
+    return e.map;
 }
 
 pub fn clear() void {
@@ -447,6 +483,8 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
 
     if (entries.len == 0) return null;
 
+    if (place(want_kind)) |e| keepMap(entries, e.map);
+
     map_sel = @min(map_sel, entries.len - 1);
     team.* = @min(team.*, team_modes - 1);
     picking = kind == .fight and std.c.getenv("DF_PICKGUN") != null;
@@ -652,6 +690,11 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
         if (choose) {
             sky.accept();
             rl.DisableCursor();
+
+            if (kind != .battle) {
+                settings.home_maps[@backingInt(kind)] = @backingInt(entries[map_sel].map);
+                settings.save();
+            }
 
             return entries[map_sel].map;
         }
