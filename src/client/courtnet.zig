@@ -4,6 +4,7 @@ const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
+const mips = @import("mips.zig");
 const tennis = @import("tennis.zig");
 
 const math = shared.math;
@@ -332,6 +333,7 @@ fn drawAtlas() ?rl.Texture2D {
 
     rl.SetTextureFilter(tex, if (assets.mobile) rl.TEXTURE_FILTER_TRILINEAR else rl.TEXTURE_FILTER_ANISOTROPIC_8X);
     rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_REPEAT);
+    mips.limit(tex, levels - 1);
 
     return tex;
 }
