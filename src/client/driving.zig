@@ -311,10 +311,17 @@ pub fn tick(g: *Game, c: Controls) void {
             const push = std.math.clamp(cc.forward + analog, -1, 1);
 
             const raw = std.math.clamp(cc.right, -1, 1);
-            const curved = std.math.sign(raw) * (0.35 * @abs(raw) + 0.65 * raw * raw);
-            const centering = @abs(curved) < @abs(steer_smooth) or curved * steer_smooth < 0;
 
-            steer_smooth = math.approach(steer_smooth, curved, dt * (if (centering) @as(f32, 9) else 4.5));
+            if (vehicle.openRoads()) {
+                if (raw != 0) steer_device = cc.steer_from;
+
+                steer_smooth = pilot.shape(raw, steer_device, v.speed, cc.jump, dt);
+            } else {
+                const curved = std.math.sign(raw) * (0.35 * @abs(raw) + 0.65 * raw * raw);
+                const centering = @abs(curved) < @abs(steer_smooth) or curved * steer_smooth < 0;
+
+                steer_smooth = math.approach(steer_smooth, curved, dt * (if (centering) @as(f32, 9) else 4.5));
+            }
 
             vehicle.step(v, .{ .throttle = push + auto, .steer = steer_smooth + auto * 0.4, .brake = cc.jump, .boost = cc.boost or autoboost }, world.pieces, dt);
 
@@ -733,10 +740,12 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
     look_idle = if (turned) 0 else look_idle + dt;
 
     if (place == 0 and look_idle > 1.2 and @abs(v.speed) > 3 and !@import("carguns.zig").busy()) {
-        const diff = std.math.atan2(@sin(v.yaw - g.yaw), @cos(v.yaw - g.yaw));
-        const back: f32 = if (v.speed < 0) std.math.pi else 0;
+        const open = vehicle.openRoads();
+        const want = if (open or v.speed < 0) chaseYaw(v) else v.yaw;
+        const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
+        const rate: f32 = if (open) chase_follow * ramp((look_idle - 1.2) / chase_return) else 2.5;
 
-        g.yaw += (diff + back) * @min(1, dt * 2.5);
+        g.yaw += diff * @min(1, dt * rate);
         g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2);
     }
 
@@ -968,6 +977,7 @@ pub fn set(g: *Game, i: usize, at: Vec3, yaw: f32) bool {
 fn board(g: *Game, i: usize, slot: u8) void {
     seat = i;
     place = slot;
+    pilot = .{};
     speedfeel.reset();
     landfx.reset();
     boost_view = false;
@@ -1059,7 +1069,7 @@ pub fn view(g: *const Game) ?View {
     const settle: f32 = if (chase) speedfeel.cruise() * (1 - out) else 0;
     const lens: f32 = if (chase) 1 else 0.5;
     fov_widen = if (driver_view) speedfeel.fov() * lens * (1 - out) * @min(1, 85 / render.base_fov) else 0;
-    gfx.speed_blur = if (g.racing and driver_view) speedfeel.blur() * (1 - out) else 0;
+    gfx.speed_blur = if ((g.racing or battle.active()) and driver_view) speedfeel.blur() * (1 - out) else 0;
 
     // Compensate only part of the wider lens so the scenery opens up while
     // the car stays readable. Apply inertia before the existing collision tests.

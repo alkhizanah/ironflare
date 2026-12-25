@@ -26,8 +26,8 @@ pub fn feel(d: Device) Feel {
 const fast_speed: f32 = 45;
 const tap_time: f32 = 0.12;
 const calm: f32 = 0.66;
-const lock_from: f32 = 0.35;
-const lock_time: f32 = 0.6;
+const lock_from: f32 = 0.1;
+const lock_time: f32 = 0.3;
 const lock_back: f32 = 4;
 
 pub const Pilot = struct {
@@ -50,9 +50,9 @@ pub const Pilot = struct {
 
         p.value = math.approach(p.value, target, dt * rate);
 
-        const digging = sliding or (@abs(x) > 0.8 and p.held > lock_from);
+        const dug: f32 = if (sliding) 1 else if (p.held > lock_from) math.clamp01((@abs(x) - 0.55) / 0.3) else 0;
 
-        p.lock = math.approach(p.lock, if (digging) 1 else 0, dt * (if (digging) 1 / lock_time else lock_back));
+        p.lock = math.approach(p.lock, dug, dt * (if (dug > p.lock) 1 / lock_time else lock_back));
 
         const quick = math.clamp01((@abs(speed) - 8) / 12);
 
@@ -111,16 +111,22 @@ test "a held key bites on the first tick and reaches full lock in about a quarte
     try std.testing.expectEqual(@as(f32, 1), p.value);
 }
 
-test "a short press at speed stays calm and a long hold gives the whole wheel" {
+test "a tap at speed stays calm and a held key keeps growing to the whole wheel" {
     var p: Pilot = .{};
     const dt: f32 = 1.0 / 60.0;
     var out: f32 = 0;
 
-    for (0..18) |_| out = p.shape(1, .keys, 46, false, dt);
+    for (0..6) |_| out = p.shape(1, .keys, 46, false, dt);
 
-    try std.testing.expect(out > 0.6 and out < 0.7);
+    try std.testing.expect(out > 0.25 and out < 0.4);
 
-    for (0..60) |_| out = p.shape(1, .keys, 46, false, dt);
+    for (0..20) |_| {
+        const last = out;
+
+        out = p.shape(1, .keys, 46, false, dt);
+
+        try std.testing.expect(out > last or out == 1);
+    }
 
     try std.testing.expectEqual(@as(f32, 1), out);
 }

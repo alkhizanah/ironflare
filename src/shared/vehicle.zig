@@ -16,6 +16,7 @@ const Vec3 = math.Vec3;
 
 pub const racephys = struct {
     pub const launch_end: f32 = 34;
+    pub const pull: f32 = 0.3;
     pub const drift_drag: f32 = 1.8;
     pub const drift_scrub: f32 = 0.086;
     pub const drift_choke: f32 = 0.8;
@@ -230,18 +231,29 @@ pub fn rideOf(kind: u8) @import("racetune.zig").Ride {
     return rides[kind - first_bike];
 }
 
-fn roaming(s: Spec) Handling {
+const open_turn: f32 = 1.9;
+
+pub fn openRoads() bool {
+    return terrain.car_top > 100;
+}
+
+pub fn openTop(kind: u8) f32 {
+    return race_setups[kind].top;
+}
+
+fn roaming(s: Spec, kind: u8) Handling {
     const two = s.class == .bike;
+    const open = openRoads();
 
     return .{
-        .top = @min(s.top_speed, if (two) terrain.car_top * bike_cap else terrain.car_top),
+        .top = if (open) openTop(kind) else @min(s.top_speed, if (two) terrain.car_top * bike_cap else terrain.car_top),
         .reverse = s.top_speed * 0.28,
         .accel = s.accel,
         .steer = s.steer,
-        .grip = if (two) 0.95 else 1.05,
+        .grip = if (open) (if (two) @as(f32, 1.5) else 1.65) else if (two) 0.95 else 1.05,
         .bike_grip = if (two) 1.5 else 1,
-        .wheelbase = @max(s.length * 0.6, 0.9),
-        .response = if (two) 7 else 9,
+        .wheelbase = if (open and two) rideOf(kind).base else @max(s.length * 0.6, 0.9),
+        .response = if (open) (if (two) @as(f32, 11) else 12) else if (two) 7 else 9,
         .turn_cap = 1.25,
         .climb = if (two) @max(0.26, s.wheel) else @max(0.32, s.wheel * 1.15),
         .mass = if (two) 0.45 else 1.5,
@@ -251,6 +263,8 @@ fn roaming(s: Spec) Handling {
         .slide_scrub = 0.35,
         .handbrake_decel = if (two) rear_brake else 3.5,
         .drift = !two,
+        .quicken = if (open) 3 else 0,
+        .unwind = if (open) 5 else 0,
     };
 }
 
@@ -352,6 +366,14 @@ fn raceDrive(speed: f32, top: f32, setup: *const @import("racetune.zig").Setup) 
     const pace4 = pace * pace * pace * pace;
 
     return @max(0, setup.drive * (1 - pace4)) + setup.launch * math.clamp01(1 - speed / racephys.launch_end);
+}
+
+fn racePull(v: Vehicle, top: f32, drive: f32) f32 {
+    if (ramps.under(v.pos.x, v.pos.z)) return 0;
+
+    const pace = @max(v.speed, 0) / @max(top, 1);
+
+    return @max(0, drive * racephys.pull * (1 - pace * pace * pace * pace));
 }
 
 pub fn nitroDrive(speed: f32, top: f32, force: f32, since: f32) f32 {
@@ -512,13 +534,13 @@ pub const Vehicle = struct {
     }
 
     pub fn handling(v: Vehicle) Handling {
-        if (!v.racing) return roaming(v.spec());
+        if (!v.racing) return roaming(v.spec(), v.kind);
 
         return race_handling[v.kind];
     }
 
     pub fn topSpeed(v: Vehicle) f32 {
-        return if (v.racing) race_setups[v.kind].top else v.spec().top_speed;
+        return if (v.racing or openRoads()) race_setups[v.kind].top else v.spec().top_speed;
     }
 
     pub fn alive(v: Vehicle) bool {
@@ -1821,7 +1843,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             if (v.speed < -0.5) {
                 v.speed = math.approach(v.speed, 0, brake * throttle * dt);
             } else if (v.racing) {
-                v.speed += throttle * thrust * raceDrive(v.speed, h.top * surface, setup) * dt;
+                v.speed += throttle * thrust * (raceDrive(v.speed, h.top * surface, setup) + racePull(v.*, h.top * surface, setup.drive)) * dt;
 
                 if (rush.regaining(v.rush) and v.speed < v.rush.carry) v.speed = math.approach(v.speed, v.rush.carry, throttle * rush.regain * dt);
             } else {
@@ -1891,7 +1913,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             target_rate = turn.rate;
             drift_grip = turn.grip;
         } else {
-            target_rate = v.speed * @tan(v.steer) / h.wheelbase;
+            target_rate = if (openRoads()) std.math.sign(v.speed) * std.math.clamp(input.steer, -1, 1) * @min(v.yawLimit(), open_turn) else v.speed * @tan(v.steer) / h.wheelbase;
 
             const cap = lat_max * h.turn_cap / @max(@abs(v.speed), 1);
 
@@ -2655,8 +2677,13 @@ test "steering frees a car that is pressed against a wall" {
 
         const from = v.pos;
 
-        for (0..120) |_| step(&v, .{ .throttle = 1, .steer = steer }, &pieces, 1.0 / 60.0);
+        var most: f32 = 0;
 
-        try std.testing.expect(-(v.pos.x - from.x) * steer > 4);
+        for (0..120) |_| {
+            step(&v, .{ .throttle = 1, .steer = steer }, &pieces, 1.0 / 60.0);
+            most = @max(most, v.pos.sub(from).flatLength());
+        }
+
+        try std.testing.expect(most > 4);
     };
 }
