@@ -389,7 +389,7 @@ fn duel(rig: Rig, head: f32) View {
     const b = widest(seen(out, 90, aspect, killer));
     const need = @max(a, @min(b, 0.55) * (1 - lost));
 
-    fov = std.math.clamp(std.math.radiansToDegrees(2 * std.math.atan(need / 0.74)), 34, duel_long);
+    fov = std.math.clamp(std.math.radiansToDegrees(2 * std.math.atan(need / 0.74)), 34 + 12 * pulled(rig.hot, head), duel_long);
 
     return out;
 }
@@ -405,6 +405,7 @@ pub fn duelSpot(foe: Foe, from: f32, to: f32, prefer: f32, tight: bool) Vec3 {
     line.y = 0;
 
     const base = std.math.atan2(line.x, line.z);
+    const room: f32 = if (foe.who < seats) 1 else 2;
     var best: Vec3 = .{ .y = 5 };
     var score: f32 = -1e9;
 
@@ -413,7 +414,7 @@ pub fn duelSpot(foe: Foe, from: f32, to: f32, prefer: f32, tight: bool) Vec3 {
             for ([_]f32{ 1, -1 }) |side| {
                 for ([_]f32{ 0.5, 1.7, 3.2 }) |rise| {
                     const a = base + bend * side;
-                    const off = Vec3{ .x = @sin(a) * d, .y = rise, .z = @cos(a) * d };
+                    const off = Vec3{ .x = @sin(a) * d * room, .y = rise * room, .z = @cos(a) * d * room };
                     var got = 0.8 * @cos(bend - prefer) - 0.3 * @as(f32, @floatFromInt(ring)) - 0.15 * rise;
 
                     for (0..7) |k| {
@@ -447,6 +448,12 @@ pub fn duelSpot(foe: Foe, from: f32, to: f32, prefer: f32, tight: bool) Vec3 {
     }
 
     return best;
+}
+
+fn pulled(hot: f32, head: f32) f32 {
+    const t = math.clamp01((head - hot + 0.12) / 0.3);
+
+    return t * t * (3 - 2 * t);
 }
 
 fn tele(far: f32, tall: f32) f32 {
@@ -495,7 +502,8 @@ pub fn view(rig: Rig, head: f32, ran: f32) View {
         .chase => {
             const ahead = heading(head - 0.16);
             const flat = (Vec3{ .x = ahead.x, .y = ahead.y * 0.45, .z = ahead.z }).normalize();
-            const eye = boom(at, at.sub(flat.scale(2)).add(.{ .y = 0.55 }));
+            const back: f32 = if (rig.hot < 0 or wholeAt(rig.hot + 0.1)) 0 else pulled(rig.hot, head);
+            const eye = boom(at, at.sub(flat.scale(2 + 3 * back)).add(.{ .y = 0.55 + 0.9 * back }));
 
             fov = 66;
 
@@ -504,7 +512,7 @@ pub fn view(rig: Rig, head: f32, ran: f32) View {
         .tripod => {
             const drift = Vec3{ .x = @sin(ran * 0.9) * 0.03, .y = @sin(ran * 0.7) * 0.03, .z = @cos(ran * 0.8) * 0.03 };
 
-            fov = tele(at.sub(rig.place).length(), 1.7);
+            fov = tele(at.sub(rig.place).length(), if (wholeAt(rig.hot + 0.1)) 1.7 else 1.7 + 2.1 * pulled(rig.hot, head));
 
             return aimed(rig.place.add(drift), at);
         },
