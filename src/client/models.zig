@@ -3433,6 +3433,7 @@ const GroundGrid = struct {
                 }
 
                 if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon) out = shared.maps.forest_race.turf(x, z, out);
+                if (fresh_snow and shared.terrain.current == .alpine) out = snowfall(x, z, out);
 
                 const ao = 1 - 0.42 * blobSmooth(x, z);
                 const detail = if (texture_detail) (shared.terrain.fbm(x * 0.36 + z * 0.14, z * 0.64) - 0.46875) * 0.26 else 0;
@@ -3506,6 +3507,25 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
     for (threads) |t| {
         if (t) |th| th.join();
     }
+}
+
+pub var fresh_snow = false;
+
+fn snowfall(x: f32, z: f32, c: [3]f32) [3]f32 {
+    const smooth = shared.terrain.smooth;
+    const light = luma(c);
+    const soil = smooth(0, 0.03, c[0] - c[2]) * (1 - smooth(0.52, 0.66, light)) * smooth(0.86, 0.93, shared.terrain.normal(x, z).y);
+
+    if (soil <= 0) return c;
+
+    const drift = shared.terrain.fbm(x * 0.16 + 3.1, z * 0.21 - 8.4) - 0.47;
+    const tone = std.math.clamp(1 + drift * 0.18 + (light - 0.38) * 0.45, 0.78, 1.12);
+    const snow = [3]f32{ 0.76 * tone, 0.785 * tone, 0.835 * tone };
+    var out = c;
+
+    for (&out, snow) |*v, s| v.* += (s - v.*) * soil;
+
+    return out;
 }
 
 pub fn dropGroundMap() void {

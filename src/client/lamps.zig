@@ -8,6 +8,18 @@ const Vec3 = shared.math.Vec3;
 const side = 256;
 const Pixel = [4]u8;
 
+pub const Source = struct { pos: Vec3, kind: u8 };
+
+pub var found: [160]Source = undefined;
+pub var found_n: usize = 0;
+
+fn keep(pos: Vec3, kind: u8) void {
+    if (found_n == found.len) return;
+
+    found[found_n] = .{ .pos = pos, .kind = kind };
+    found_n += 1;
+}
+
 pub const Grid = struct {
     texture: c_uint = 0,
     params: [4]f32 = @splat(0),
@@ -18,6 +30,8 @@ pub const Grid = struct {
     }
 
     pub fn build(strength: f32) Grid {
+        found_n = 0;
+
         if (strength == 0) return .{};
         const half = shared.terrain.half + 12;
         const cell = half * (2.0 / @as(f32, side));
@@ -47,6 +61,14 @@ pub const Grid = struct {
                     pos.y += @min(h * 0.61, 2.66 * pl.scale);
                     stamp(data, half, cell, pos, 5);
                     sources += 1;
+
+                    if (strength > 1.2 and std.mem.eql(u8, name, "washhouse")) {
+                        const along = shared.math.flatDir(pl.yaw + std.math.pi / 2.0).scale(3.3 * pl.scale);
+
+                        stamp(data, half, cell, pos.add(along), 5);
+                        stamp(data, half, cell, pos.sub(along), 5);
+                        sources += 2;
+                    }
                 } else if (named(name, &.{ "lamp", "lantern", "flood", "streetlight", "lamppost", "lights" })) {
                     if (strength < 1 and std.mem.eql(u8, info.file, "alpine/flood.glb")) continue;
                     var pos = pl.pos;
@@ -92,6 +114,8 @@ fn bound(v: f32) usize {
 }
 
 fn stamp(data: []Pixel, half: f32, cell: f32, pos: Vec3, kind: u8) void {
+    keep(pos, kind);
+
     const cx = (pos.x + half) / cell;
     const cz = (pos.z + half) / cell;
     const reach = 12 / cell;

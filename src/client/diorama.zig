@@ -200,6 +200,7 @@ fn groundWorker() void {
 }
 
 fn bakeGround() void {
+    models.fresh_snow = false;
     done.store(false, .release);
     stage = .ground;
     job = std.Thread.spawn(.{}, groundWorker, .{}) catch {

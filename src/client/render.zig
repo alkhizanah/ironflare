@@ -1886,7 +1886,15 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     }
 
     r.ground_bake = .baking;
+    const pools = @import("lampwash.zig").wanted(r);
+    const lamp_grid = r.lamps.params;
+
+    if (pools) r.lamps.params[2] = 0;
+
     drawGroundBake(r, cam, target, bed, false);
+    r.lamps.params = lamp_grid;
+
+    if (pools) @import("lampwash.zig").pour(target, cam);
 
     if (generate) |dir| {
         const folder = std.mem.sliceTo(dir, 0);

@@ -59,7 +59,7 @@ vec3 localLight(vec3 col) {
         source += vec3(1.5,0.86,0.34) * (glare*puddle*graze*graze*(1.0-smoothstep(30.0,110.0,dot(l.xz,l.xz))));
     }
 #endif
-    if (lampGrid.w > 1.0) source *= vec3(1.18,0.88,0.57);
+    if (lampGrid.w > 1.0) source *= lampGrid.w > 1.2 ? vec3(1.16,0.79,0.60) : vec3(1.18,0.88,0.57);
     float intensity = lampGrid.w;
     return col + intensity * source;
 }

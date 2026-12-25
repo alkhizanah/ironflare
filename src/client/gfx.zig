@@ -470,8 +470,8 @@ const frontier_midday = blk: {
 };
 const alpine_aurora = blk: {
     var p = Environment.Id.aurora.definition().*;
-    p.direct = .{ 0.12, 0.38, 0.48 };
-    p.fill = .{ 0.18, 0.8, 0.98 };
+    p.direct = .{ 0.06, 0.22, 0.28 };
+    p.fill = .{ 0.125, 0.7, 0.89 };
     break :blk p;
 };
 const frontier_moonlight = frontierNight(.moonlight);
