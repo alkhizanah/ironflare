@@ -22,6 +22,7 @@ pub const Paint = struct {
     pipe: [4]f32 = .{ 0, 0, 0, 0 },
     lane: [4]f32 = .{ 0, 0, 0, 1 },
     cast: [3]f32 = .{ 0, 0, 0 },
+    wing: f32 = 99,
 };
 
 const Skin = struct {
@@ -86,7 +87,9 @@ const fill_fs =
     \\    float sky = smoothstep(-0.55, 0.05, n.y);
     \\    float rim = (1.0 - abs(dot(n, e))) * (0.35 + 0.65 * firm) * sky;
     \\    float turn = smoothstep(0.52, 0.95, rim);
-    \\    float glow = rim * rim * 0.95 + turn * (0.5 + 0.8 * flow) + (1.0 - firm) * sky * (0.12 + 0.3 * flow);
+    \\    float edge = smoothstep(0.36, 0.94, rim);
+    \\    float wing = smoothstep(tint.w, tint.w + 0.02, lp.y) * smoothstep(0.87, 0.88, s);
+    \\    float glow = edge * edge * 0.8 + turn * (0.5 + 0.8 * flow) + wing * (0.06 + 0.3 * flow + 0.25 * edge);
     \\    float wind = abs(lp.x) * 1.25 + lp.y * 0.5 + 0.22 * sin(lp.z * 1.5 + shape.z * 6.2832) + (flow - 0.5) * 0.12;
     \\    float vein = max(1.0 - abs(fract(wind) - 0.5) * 15.0, 0.0) * (0.35 + 0.9 * smoothstep(0.3, 0.6, flow));
     \\    float vein2 = vein * vein * (0.25 + rim) * sky * shape.w;
@@ -327,7 +330,7 @@ pub fn draw(kind: usize, transform: rl.Matrix, eye: Vec3, paint: Paint, close: b
     const p = program(noise);
     const local = [3]f32{ eye.x, eye.y, eye.z };
     const sweep = [4]f32{ paint.sweep[0], paint.sweep[1], paint.floor, paint.level };
-    const tint = [4]f32{ paint.tint[0], paint.tint[1], paint.tint[2], 0 };
+    const tint = [4]f32{ paint.tint[0], paint.tint[1], paint.tint[2], paint.wing };
     const shape = [4]f32{ s.span, s.mid, @mod(paint.clock * 0.42, 1), paint.run };
 
     rlgl.rlSetBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
