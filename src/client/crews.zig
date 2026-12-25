@@ -31,7 +31,10 @@ const car_gun: f32 = 170;
 const cruise: f32 = 170;
 const gun_far: f32 = 760;
 const lock_far: f32 = 1150;
-const lock_need: f32 = 2.8;
+const lock_need: f32 = 1.8;
+const missile_gap: f32 = 12;
+const gun_wide: f32 = 0.024;
+const run_room: f32 = 900;
 
 const Job = struct {
     bot: ?u8 = null,
@@ -426,9 +429,11 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     if (j.phase == .away) {
         const d = if (target) |p| p.distance(a.pos) else 1e9;
 
-        j.lead = .{ .yaw = a.yaw + 0.55 * j.hand, .pitch = if (low < 150) 0.42 else 0.05, .throttle = 1 };
+        if (j.phase_t <= dt) j.face = a.yaw + 0.9 * j.hand;
 
-        if (j.phase_t > 3.5 and (d > 780 or j.phase_t > 9)) turnTo(j, .hunt);
+        j.lead = .{ .yaw = j.face, .pitch = if (low < 150) 0.42 else 0.05, .throttle = 1 };
+
+        if (j.phase_t > 2.5 and (d > run_room or j.phase_t > 7)) turnTo(j, .hunt);
 
         return;
     }
@@ -448,7 +453,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
 
     const flying = j.foot == null and j.prey == .jet and !air.crafts[j.prey.jet].grounded;
     const d = p.distance(a.center());
-    const line = p.add(paceOf(g, j).scale(@min(1.2, d / 900))).sub(a.center());
+    const line = p.sub(a.center());
     const yaw = std.math.atan2(line.x, line.z);
     const pitch = std.math.atan2(line.y, line.flatLength());
 
@@ -465,7 +470,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     if (j.look <= 0) {
         j.look = 0.25;
         j.seen = arms.sees(a.center(), p);
-        j.aim = vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(d * 0.03);
+        j.aim = vec(g.rand() - 0.5, g.rand() - 0.5, g.rand() - 0.5).scale(d * gun_wide);
     }
 
     const facing = a.forward().dot(line.normalize());
@@ -491,7 +496,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     if (j.held < lock_need or j.missile > 0 or a.missiles == 0) return;
 
     if (jetarms.loose(i, j.bot.?, j.prey)) {
-        j.missile = 15 + 9 * g.rand();
+        j.missile = missile_gap * (1 + 0.6 * g.rand());
         j.held = 0;
     }
 }

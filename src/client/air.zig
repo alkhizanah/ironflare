@@ -1366,12 +1366,27 @@ fn local(a: Craft, b: Basis, p: Vec3) Vec3 {
     return vec(rel.dot(b.x), rel.dot(b.y), rel.dot(b.z));
 }
 
+const plain_hulls: [count]Hull = made: {
+    var out: [count]Hull = @splat(.{});
+
+    for (&out, specs) |*h, s| {
+        const r = s.radius;
+
+        h.boxes[0] = .{ .lo = .{ .x = -1, .z = -r * 0.9 }, .hi = .{ .x = 1, .y = s.height * 0.55, .z = r * 0.9 } };
+        h.boxes[1] = .{ .lo = .{ .x = -r * 0.8, .y = s.height * 0.25, .z = -r * 0.5 }, .hi = .{ .x = r * 0.8, .y = s.height * 0.33, .z = r * 0.1 } };
+        h.len = 2;
+        h.reach = r * 1.2;
+    }
+
+    break :made out;
+};
+
 fn solidCraft(a: Craft) ?*const Hull {
     if (!a.alive()) return null;
 
     const h = &hulls[a.kind];
 
-    if (h.len == 0) return null;
+    if (h.len == 0) return if (bare) &plain_hulls[a.kind] else null;
 
     return h;
 }
