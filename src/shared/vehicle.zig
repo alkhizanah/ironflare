@@ -232,6 +232,7 @@ pub fn rideOf(kind: u8) @import("racetune.zig").Ride {
 }
 
 const open_turn: f32 = 1.9;
+const open_push: f32 = 23;
 
 pub fn openRoads() bool {
     return terrain.car_top > 100;
@@ -1834,7 +1835,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         if (v.boosting and v.racing) {
             v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
         } else if (v.boosting) {
-            v.speed += h.accel * 1.6 * dt * curve;
+            v.speed += (if (openRoads()) nitroDrive(v.speed, top, open_push, 0.35 - v.boost_start) else h.accel * 1.6 * curve) * dt;
         }
 
         if (throttle > 0) {

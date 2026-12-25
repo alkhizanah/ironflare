@@ -3601,7 +3601,7 @@ const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID
 ;
 const lit_fs_terrain = lit_fs_head ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tail;
 
-const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
+const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\#ifdef BIG_GROUND
     \\#define PAVE_SCALE 2.1
     \\#endif
@@ -3925,6 +3925,104 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    finalColor = vec4(airFog(col, dist), 1.0);
     \\}
 ;
+
+const swept_sweep =
+    \\#if defined(BIG_GROUND) && !defined(FAR_GROUND)
+    \\#define SWEPT
+    \\vec4 swept(mediump sampler2DArray t, highp vec2 q, float slice, highp vec2 move) {
+    \\    highp vec2 dx = dFdx(q);
+    \\    highp vec2 dy = dFdy(q);
+    \\    float run = length(move);
+    \\    if (run < 1e-4) return textureGrad(t, vec3(q, slice), dx, dy);
+    \\    highp vec2 along = move / run;
+    \\    highp vec2 across = vec2(-along.y, along.x);
+    \\    float thin = max(length(vec2(dot(across, dx), dot(across, dy))), 1e-5);
+    \\    float own = length(vec2(dot(along, dx), dot(along, dy)));
+    \\    float reach = max(own, min(run, thin * 48.0));
+    \\    highp vec2 hop = along * reach * 0.25;
+    \\    highp vec2 g1 = along * max(own, min(reach * 0.3, thin * 14.0));
+    \\    highp vec2 g2 = across * thin;
+    \\    vec4 sum = textureGrad(t, vec3(q - hop * 1.5, slice), g1, g2);
+    \\    sum += textureGrad(t, vec3(q - hop * 0.5, slice), g1, g2);
+    \\    sum += textureGrad(t, vec3(q + hop * 0.5, slice), g1, g2);
+    \\    sum += textureGrad(t, vec3(q + hop * 1.5, slice), g1, g2);
+    \\    return sum * 0.25;
+    \\}
+    \\#endif
+    \\void main() {
+    \\
+;
+
+const swept_small =
+    \\#ifdef SWEPT
+    \\    float small = (1.0 - smoothstep(9.0, 26.0, dist)) * (1.0 - smoothstep(0.2, 0.6, length(roadMotion)));
+    \\#else
+    \\    float small = 1.0 - smoothstep(9.0, 26.0, dist);
+    \\#endif
+    \\
+;
+
+const swept_albedo =
+    \\#ifdef SWEPT
+    \\        float rush = smoothstep(0.15, 0.6, length(roadMotion)) * (1.0 - side) * (1.0 - smoothstep(30.0, 60.0, dist));
+    \\        highp vec2 move = roadMotion * 1.3 * (l < 0.5 ? terrainLook.x : terrainLook.y);
+    \\        vec3 alb = rush > 0.0 ? mix(texture(terrainLib, vec3(tuv, l)).rgb, swept(terrainLib, tuv, l, move).rgb, rush) : texture(terrainLib, vec3(tuv, l)).rgb;
+    \\#else
+    \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
+    \\#endif
+    \\
+;
+
+const swept_even =
+    \\#ifdef SWEPT
+    \\        alb = max((alb - 1.0 / invMean.rgb) * (1.0 + 1.3 * rush) + 1.0 / invMean.rgb, 0.0);
+    \\#endif
+    \\        float e = w * min(1.0, 4.78 - 4.5 * baked.g);
+    \\
+;
+
+const swept_normal =
+    \\#ifdef SWEPT
+    \\        vec3 nt = rush > 0.0 ? mix(texture(terrainLib, vec3(tuv, l + 1.0)).rgb, swept(terrainLib, tuv, l + 1.0, move).rgb, rush) : texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
+    \\#else
+    \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
+    \\#endif
+    \\
+;
+
+const swept_close =
+    \\#ifdef SWEPT
+    \\        float close = (1.0 - smoothstep(22.0, 52.0, dist)) * (1.0 - smoothstep(0.15, 0.5, length(roadMotion)));
+    \\#else
+    \\        float close = 1.0 - smoothstep(22.0, 52.0, dist);
+    \\#endif
+    \\
+;
+
+const swept_hem =
+    \\#ifdef SWEPT
+    \\        hem = smoothstep(0.0, 0.05 + dist * 0.004 + 0.4 * smoothstep(0.15, 0.6, length(roadMotion)), best - next);
+    \\#else
+    \\        hem = smoothstep(0.0, 0.05 + dist * 0.004, best - next);
+    \\#endif
+    \\
+;
+
+const lit_fs_terrain_baked = if (assets.mobile) lit_fs_terrain_plain else blk: {
+    @setEvalBranchQuota(4_000_000);
+
+    var text: []const u8 = lit_fs_terrain_plain;
+
+    text = replaceAll(text, "void main() {\n", swept_sweep);
+    text = replaceAll(text, "            float small = 1.0 - smoothstep(9.0, 26.0, dist);\n", swept_small);
+    text = replaceAll(text, "        float close = 1.0 - smoothstep(22.0, 52.0, dist);\n", swept_close);
+    text = replaceAll(text, "        hem = smoothstep(0.0, 0.05 + dist * 0.004, best - next);\n", swept_hem);
+    text = replaceAll(text, "        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;\n", swept_albedo);
+    text = replaceAll(text, "        float e = w * min(1.0, 4.78 - 4.5 * baked.g);\n", swept_even);
+    text = replaceAll(text, "        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;\n", swept_normal);
+
+    break :blk text ++ "";
+};
 
 const lit_fs_open_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\void main() {
@@ -11975,7 +12073,7 @@ const Sun = struct {
 
 fn replaceAll(comptime src: []const u8, comptime from: []const u8, comptime to: []const u8) []const u8 {
     comptime {
-        @setEvalBranchQuota(200000);
+        @setEvalBranchQuota(4_000_000);
 
         var out: []const u8 = "";
         var rest = src;

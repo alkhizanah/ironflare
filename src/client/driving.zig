@@ -329,7 +329,7 @@ pub fn tick(g: *Game, c: Controls) void {
 
             boost_view = v.boosting;
             speedfeel.tick(v.*, dt);
-            cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, if (v.boosting) 0.05 + v.boost_start * 0.35 else 0));
+            cam_shake = @max(cam_shake * @exp(-dt * 7), v.impact * 0.6);
         } else if (crews.wheel(i)) |hands| {
             vehicle.step(v, hands, world.pieces, dt);
         } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0 or !v.grounded or v.rush.landed > 0)) {
@@ -338,6 +338,7 @@ pub fn tick(g: *Game, c: Controls) void {
     }
 
     landfx.tick(g, dt);
+    @import("wheelfx.zig").tick(g, dt);
     collide(g);
     runOver(g);
     ejectFallen(g);

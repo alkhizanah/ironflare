@@ -19,6 +19,14 @@ pub const fov_wobble: f32 = 0;
 pub const fov_spare: f32 = 0.8;
 pub const chase_hold: f32 = 0.84;
 
+pub const open_from: f32 = 9;
+pub const open_full: f32 = 50;
+pub const open_curve: f32 = 0.8;
+pub const open_fov: f32 = 24;
+pub const open_fov_cap: f32 = 27;
+pub const open_lines_from: f32 = 20;
+pub const open_lines_full: f32 = 38;
+
 pub const lines_from: f32 = 14;
 pub const lines_full: f32 = 38;
 pub const lines_min: f32 = 14;

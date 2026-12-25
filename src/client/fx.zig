@@ -184,7 +184,7 @@ pub const Fx = struct {
         streaming(fx, v, g);
         staining = false;
 
-        if (g.racing) launchSmoke(fx, v);
+        if (g.racing) launchSmoke(fx, v) else @import("wheelfx.zig").draw(fx, v, g);
 
         if (shared.terrain.current == .desert and dust_wet == 1) motes(fx, v, g.time);
 

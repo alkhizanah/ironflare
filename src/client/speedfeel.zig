@@ -75,18 +75,22 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
     const inv_top = 1 / @max(v.topSpeed(), 1);
     const speed = slow_speed * inv_top;
-    travel = fx.smoothstep(0.04, 1, speed);
+
+    const open = !v.racing and vehicle.openRoads();
+    const rush = std.math.pow(f32, std.math.clamp((slow_speed - fx.open_from) / (fx.open_full - fx.open_from), 0, 1), fx.open_curve);
+
+    travel = if (open) rush * fx.open_fov / fx.fov_speed else fx.smoothstep(0.04, 1, speed);
 
     // Use ordinary top speed for the lens. Reserve the last few degrees
     // for nitro and keep the short acceleration response separate.
     const transient = fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
-    const fov_want = std.math.clamp(fx.fov_speed * speed + transient, 0, fx.fov_cap);
+    const fov_want = std.math.clamp((if (open) fx.open_fov * rush else fx.fov_speed * speed) + transient, 0, if (open) fx.open_fov_cap else fx.fov_cap);
     fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
     if (v.racing) smoke(v, dt);
 
-    pace = std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
-    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
+    pace = if (open) rush else std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
+    show = if (open) fx.smoothstep(fx.open_lines_from, fx.open_lines_full, @abs(v.speed)) else fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
 
     const moved = v.forward().scale(v.speed / 60);
@@ -118,7 +122,7 @@ pub fn lines(v: vehicle.Vehicle) void {
     const cx = view.w * 0.5;
     const cy = view.h * 0.5;
     const surge = @max(lag, 0) + kick * 0.5;
-    const boost: f32 = if (v.rush.tier != .off) 1 else 0;
+    const boost: f32 = if (v.rush.tier != .off or (!v.racing and v.boosting)) 1 else 0;
     const p = @min(pace, 1);
     const want = fx.lines_min + (fx.lines_max - fx.lines_min) * p + fx.lines_nitro * boost;
     const count: usize = @min(fx.lines_cap, @as(usize, @intFromFloat(want * show)));
