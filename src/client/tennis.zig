@@ -138,8 +138,11 @@ const Plan = struct {
 
 pub const Tap = struct { x: f32 = 0, y: f32 = 0, push: f32 = 0, time: f32 = -99 };
 
+pub const Burn = struct { x: f32 = 0, y: f32 = 0, time: f32 = -99 };
+
 pub const State = struct {
     tap: Tap = .{},
+    burns: [3]Burn = @splat(.{}),
     tap_due: ?f32 = null,
     tap_push: f32 = 0,
     swings: [slots]Swing = @splat(.{}),
@@ -1149,6 +1152,7 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
         const l = state.court.local(p.pos);
 
         state.tap = .{ .x = l[0], .y = p.pos.y - state.court.at.y, .push = state.tap_push, .time = g.time };
+        state.burns = .{ .{ .x = state.tap.x, .y = std.math.clamp(state.tap.y, net_height - net_drop + 0.2, net_height - 0.28), .time = g.time }, state.burns[0], state.burns[1] };
         state.tap_due = null;
     };
 

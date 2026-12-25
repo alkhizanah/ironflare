@@ -3956,6 +3956,7 @@ const veil_head =
     \\uniform highp vec3 veilAcross;
     \\uniform highp vec3 veilAlong;
     \\out mediump vec2 veilKind;
+    \\out highp vec2 veilSpot;
     \\highp float billow(highp vec2 q, highp float w) {
     \\    highp float t = veilWind.x;
     \\    highp float air = sin(q.x * 1.3 + t * 1.15) + 0.55 * sin(q.x * 3.1 - t * 1.9 + q.y * 3.4) + 0.3 * sin(q.x * 6.7 + t * 2.7 - q.y * 5.0);
@@ -3974,6 +3975,7 @@ const veil_move =
     \\    vec3 n = vertexNormal;
     \\    highp float kind = vertexTangent.w;
     \\    highp vec3 pull = vec3(0.0);
+    \\    veilSpot = (kind > 0.5 && kind < 1.5) || kind > 3.5 ? vertexTangent.xy : vec2(900.0);
     \\    veilKind = vec2(kind > 0.5 && kind < 1.5 ? 1.0 : 0.0, kind > 2.5 && kind < 3.5 ? 1.0 : 0.0);
     \\    if (kind > 1.5 && kind < 3.5) {
     \\        highp vec3 back = veilEye - p.xyz;
@@ -3990,13 +3992,21 @@ const veil_move =
     \\
 ;
 
-const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
+const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\nin highp vec2 veilSpot;\nuniform highp vec4 veilBurn[3];\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
 
 const veil_blend =
     \\    float cover = texel.a * tint.a;
     \\    if (veilKind.y > 0.5) {
     \\        float direct = dot(sunL, vec3(0.3333)) * max(sunDir.y, 0.0) * vis;
     \\        cover *= direct / (direct + dot(amb, vec3(0.3333)) + 0.0001);
+    \\    }
+    \\    highp float rag = 0.035 * sin(veilSpot.x * 41.0 + veilSpot.y * 29.0) + 0.025 * sin(veilSpot.x * 73.0 - veilSpot.y * 97.0);
+    \\    for (int i = 0; i < 3; i++) {
+    \\        highp float gap = distance(veilSpot, veilBurn[i].xy) + rag * min(veilBurn[i].z * 5.0, 1.0) - veilBurn[i].z;
+    \\        float lit = step(0.001, veilBurn[i].z);
+    \\        col *= 1.0 - 0.94 * lit * (1.0 - smoothstep(0.01, 0.17, gap));
+    \\        col += vec3(1.0, 0.36, 0.06) * veilBurn[i].w * (1.0 - smoothstep(0.0, 0.045, gap));
+    \\        cover *= 1.0 - lit * (1.0 - smoothstep(-0.006, 0.006, gap));
     \\    }
     \\    finalColor = vec4(col, cover);
     \\
@@ -4005,6 +4015,7 @@ const veil_blend =
 pub const VeilMotion = struct {
     wind: [4]f32,
     hit: [4]f32,
+    burns: [3][4]f32,
     across: [3]f32,
     along: [3]f32,
 };
@@ -4016,6 +4027,7 @@ const Veil = struct {
     eye: c_int,
     wind: c_int,
     hit: c_int,
+    burn: c_int,
     across: c_int,
     along: c_int,
 };
@@ -9764,6 +9776,7 @@ pub const Renderer = struct {
                 .eye = rl.GetShaderLocation(sh, "veilEye"),
                 .wind = rl.GetShaderLocation(sh, "veilWind"),
                 .hit = rl.GetShaderLocation(sh, "veilHit"),
+                .burn = rl.GetShaderLocation(sh, "veilBurn"),
                 .across = rl.GetShaderLocation(sh, "veilAcross"),
                 .along = rl.GetShaderLocation(sh, "veilAlong"),
             };
@@ -9783,6 +9796,7 @@ pub const Renderer = struct {
         litUniform(v.eye, &lighting.view, rl.SHADER_UNIFORM_VEC3);
         litUniform(v.wind, &motion.wind, rl.SHADER_UNIFORM_VEC4);
         litUniform(v.hit, &motion.hit, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValueV(v.shader, v.burn, &motion.burns, rl.SHADER_UNIFORM_VEC4, 3);
         litUniform(v.across, &motion.across, rl.SHADER_UNIFORM_VEC3);
         litUniform(v.along, &motion.along, rl.SHADER_UNIFORM_VEC3);
         v.material.maps[0].texture = tex;

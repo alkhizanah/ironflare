@@ -974,6 +974,20 @@ fn swung(push: f32) f32 {
     return std.math.sign(push) * std.math.clamp(@abs(push) * 2.2, 0.28, 0.62);
 }
 
+fn scars(time: f32) [3][4]f32 {
+    var out: [3][4]f32 = @splat(@splat(0));
+
+    for (&out, tennis.state.burns) |*o, b| {
+        const age = time - b.time;
+
+        if (b.time < 0 or age < 0) continue;
+
+        o.* = .{ b.x, b.y, 0.03 + 0.25 * smooth(0, 3.4, age), smooth(0, 0.12, age) * (1 - smooth(3.6, 6.2, age)) };
+    }
+
+    return out;
+}
+
 pub fn draw(r: *gfx.Renderer, time: f32) void {
     const c = &tennis.state.court;
     const tap = tennis.state.tap;
@@ -982,6 +996,7 @@ pub fn draw(r: *gfx.Renderer, time: f32) void {
     r.drawVeil(veil orelse return, atlas orelse return, .{
         .wind = .{ @mod(time, 1000), 0.011 + 0.006 * @sin(time * 0.37), 0, 0 },
         .hit = .{ tap.x, tap.y, std.math.clamp(age, 0, 6), if (age >= 0 and age < 5) swung(tap.push) else 0 },
+        .burns = scars(time),
         .across = .{ c.across.x, c.across.y, c.across.z },
         .along = .{ c.along.x, c.along.y, c.along.z },
     });
