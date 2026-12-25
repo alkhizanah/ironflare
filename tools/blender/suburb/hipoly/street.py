@@ -5,13 +5,13 @@ from shape import Mesh
 
 D = 3.4
 FY = -D / 2
-CREAM = (146, 139, 127)
-SAGE = (141, 138, 131)
-OCHRE = (142, 136, 124)
-MINT = (147, 140, 127)
-PINK = (126, 123, 118)
-SLATE = (127, 125, 119)
-SAND = (138, 132, 121)
+CREAM = (152, 145, 132)
+SAGE = (152, 149, 142)
+OCHRE = (152, 145, 131)
+MINT = (153, 146, 132)
+PINK = (150, 148, 144)
+SLATE = (148, 146, 140)
+SAND = (150, 143, 130)
 CEDAR = (74, 53, 40)
 LITE = {"on": False}
 
@@ -89,26 +89,26 @@ def shop3():
     m = Mesh(22)
     w = 4.0
     p.plinth(m, w, D)
-    storey(m, w, 0, 3.1, MINT, front=[glass(-0.25, 3.0, 2.5)], back=[door(0.8)], left=[win(0.2, 1.3, 0.6, 0.7)])
+    storey(m, w, 0, 3.1, MINT, front=[glass(-0.25, 3.0, 2.5)], back=[door(0.8)], left=[win(0.2, 1.3, 0.6, 0.7)], code=2)
     with m.at(0, FY, 2.62):
         p.signboard(m, 3.6, 0.42)
     with m.at(-0.2, FY, 2.58):
         p.awning(m, 3.4, 0.8, 0.32, 0.22)
     for i, z in enumerate((3.1, 5.9)):
-        p.band(m, w, D, z, p.tone(MINT, 0.92), 0.18, 0.05)
-        storey(m, w, z + 0.18, 2.62, MINT, front=[win(-0.3, 0.85, 2.4, 1.3, screen=True, panes=3)], back=[win(0.5, 1.0, 1.0, 0.9)], left=[win(0.1, 1.0, 0.6, 0.8)], panel=(180, -90))
+        p.band(m, w, D, z, p.tone(MINT, 0.92), 0.18, 0.05, 2)
+        storey(m, w, z + 0.18, 2.62, MINT, front=[win(-0.3, 0.85, 2.4, 1.3, screen=True, panes=3)], back=[win(0.5, 1.0, 1.0, 0.9)], left=[win(0.1, 1.0, 0.6, 0.8)], panel=(180, -90), code=2)
         p.aircon(m, 1.35, FY - 0.15, z + 0.35)
         with m.at(0, -FY, z, 180):
             p.vent(m, 1.2, 2.2)
         with m.at(w / 2, 0, z, 90):
             p.vent(m, 0.6, 2.2)
     x = w / 2 - 0.2
-    m.box((x - 0.06, x + 0.06), (FY - 0.6, FY - 0.1), (3.5, 7.1), (47, 65, 60), 30, 0.014)
+    m.box((x - 0.06, x + 0.06), (FY - 0.6, FY - 0.1), (3.5, 7.1), (47, 65, 2), 30, 0.014)
     for a, b, c, d in ((FY - 0.63, FY - 0.57, 3.4, 7.2), (FY - 0.13, FY - 0.07, 3.4, 7.2)):
         m.box((x - 0.035, x + 0.035), (a, b), (c, d), p.RAIL, 30, 0.008)
     for z in (3.75, 5.3, 6.85):
         m.box((x - 0.018, x + 0.018), (FY - 0.1, FY), (z, z + 0.04), p.RAIL, 30, 0.004, "+y")
-    p.flat_roof(m, w, D, 8.7, 0.55, MINT)
+    p.flat_roof(m, w, D, 8.7, 0.55, MINT, 2)
     p.aircon(m, -0.8, 0.6, 8.75)
     p.pipe(m, -w / 2 + 0.15, FY - 0.05, 0.05, 8.7)
     p.pipe(m, w / 2 - 0.3, -FY + 0.05, 0.05, 8.7, 0.03)
@@ -122,7 +122,7 @@ def corner():
     m = Mesh(23)
     w = 4.0
     p.plinth(m, w, D)
-    storey(m, w, 0, 3.1, PINK, front=[glass(0, 3.2, 2.5)], right=[glass(-0.1, 2.4, 2.5)], back=[door(-0.8)], left=[win(0.3, 1.3, 0.6, 0.7)])
+    storey(m, w, 0, 3.1, PINK, front=[glass(0, 3.2, 2.5)], right=[glass(-0.1, 2.4, 2.5)], back=[door(-0.8)], left=[win(0.3, 1.3, 0.6, 0.7)], code=2)
     with m.at(0, FY, 2.65):
         p.signboard(m, 3.8, 0.45)
     with m.at(w / 2, 0, 2.65, 90):
@@ -130,14 +130,14 @@ def corner():
     with m.at(0, FY, 2.6):
         p.awning(m, 3.4, 0.2, 0.2, 0.2)
     for i, z in enumerate((3.1, 5.9)):
-        p.band(m, w, D, z, p.tone(PINK, 1.04), 0.18, 0.06)
-        storey(m, w, z + 0.18, 2.62, PINK, front=[win(-0.6, 0.9, 1.6, 1.2, rail=True), win(1.2, 1.1, 0.7, 0.9)], right=[win(0.2, 0.9, 1.4, 1.2, screen=True)], back=[win(0.4, 1.0, 0.9, 0.9)], left=[win(-0.2, 1.0, 0.6, 0.8)], panel=(180, -90))
+        p.band(m, w, D, z, p.tone(PINK, 1.04), 0.18, 0.06, 2)
+        storey(m, w, z + 0.18, 2.62, PINK, front=[win(-0.6, 0.9, 1.6, 1.2, rail=True), win(1.2, 1.1, 0.7, 0.9)], right=[win(0.2, 0.9, 1.4, 1.2, screen=True)], back=[win(0.4, 1.0, 0.9, 0.9)], left=[win(-0.2, 1.0, 0.6, 0.8)], panel=(180, -90), code=2)
         with m.at(-w / 2, 0, z, -90):
             p.vent(m, 0.8, 2.2)
         with m.at(0, -FY, z, 180):
             p.vent(m, -1.0, 2.2)
     p.aircon(m, -1.4, FY - 0.15, 3.45)
-    p.flat_roof(m, w, D, 8.7, 0.7, PINK)
+    p.flat_roof(m, w, D, 8.7, 0.7, PINK, 2)
     p.tank(m, 0.8, 0.4, 8.75)
     p.pipe(m, -w / 2 + 0.15, -FY + 0.05, 0.05, 8.7)
     with m.at(0, -FY, 0, 180):
@@ -177,7 +177,7 @@ def konbini():
     m = Mesh(25)
     w = 8.0
     p.plinth(m, w, D)
-    storey(m, w, 0, 2.75, (136, 130, 116), front=[glass(-1.0, 5.4, 2.45, cells=2), glass(2.85, 1.6, 2.45)], back=[door(2.6), win(-1.5, 1.4, 1.0, 0.6)], left=[win(0, 1.4, 1.2, 0.6)])
+    storey(m, w, 0, 2.75, (150, 146, 136), front=[glass(-1.0, 5.4, 2.45, cells=2), glass(2.85, 1.6, 2.45)], back=[door(2.6), win(-1.5, 1.4, 1.0, 0.6)], left=[win(0, 1.4, 1.2, 0.6)])
     for z, h, rgb in ((2.75, 0.22, (60, 70, 62)), (2.97, 0.12, (150, 145, 132)), (3.09, 0.22, (40, 46, 56))):
         m.box((-w / 2 - 0.08, w / 2 + 0.08), (FY - 0.08, -FY + 0.08), (z + 0.004, z + h - 0.004), rgb, 30, 0.014)
     for i in range(9):

@@ -28,7 +28,7 @@ def spread(a, b, n):
 
 
 def streaks(m, along, down, h):
-    return np.stack([along / 2.4 + m.rng.uniform(0, 1), np.clip(down / max(h, 2.4), 0, 1) * 0.985 + 0.006], 1)
+    return np.stack([along / 2.4 + m.rng.uniform(0, 1), np.clip(down / max(h, 2.4), 0, 1) * 0.61 + 0.38], 1)
 
 
 def wall(m, w, h, holes, rgb, code=4, cell=1.1, thick=T, corners=True):
@@ -76,10 +76,10 @@ def wall(m, w, h, holes, rgb, code=4, cell=1.1, thick=T, corners=True):
         fall = np.clip(1 - (z - P[:, 2]) / 1.05, 0, 1) * (P[:, 2] <= z + 1e-6)
         ends = np.exp(-((P[:, 0] - x + a / 2) / 0.075) ** 2) + np.exp(-((P[:, 0] - x - a / 2) / 0.075) ** 2)
         inside = np.abs(P[:, 0] - x) < a / 2
-        f *= 1 - fall ** 1.4 * (0.24 * ends + 0.07 * inside)
-    f *= 1 - 0.09 * np.clip(1 - (h - P[:, 2]) / 0.34, 0, 1)
+        f *= 1 - fall ** 1.4 * (0.10 * ends + 0.03 * inside)
+    f *= 1 - 0.04 * np.clip(1 - (h - P[:, 2]) / 0.34, 0, 1)
     if ground:
-        f *= 1 - 0.24 * np.clip(1 - P[:, 2] / 0.42, 0, 1)
+        f *= 1 - 0.15 * np.clip(1 - P[:, 2] / 0.42, 0, 1)
     C = np.array(rgb, float) * (f[:, None] ** np.array((1.0, 1.05, 1.16)))
     m.add(P, [(0, -1, 0)] * len(P), F, C, code, streaks(m, P[:, 0], h - P[:, 2], h) if code in (4, 45) else None)
     e = 0.0

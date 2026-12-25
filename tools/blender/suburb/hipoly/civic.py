@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from parts import tone
+from parts import QUALITY, tone
 from plant import frame, pipe
 from shape import Mesh
 
@@ -59,13 +59,30 @@ def stairs():
                 m.quad([(x0, y0, ramp(x0) + 0.82 + h0), (x1, y0, ramp(x1) + 0.82 + h0), (x1, y1, ramp(x1) + 0.82 + h1), (x0, y1, ramp(x0) + 0.82 + h1)], n0, tone(tint, 1.04), 26)
             for x, e in ((x0, -1), (x1, 1)):
                 m.add([(x, y, ramp(x) + 0.82 + h) for y, h in slab], [(e, 0, 0)] * 6, [(0, i, i + 1) for i in range(1, 5)], tone(tint, 0.85), 26)
-        steel, y = (129, 131, 131), s * 1.34
+        steel, dark, y = (150, 153, 154), (78, 82, 86), s * 1.34
         path = [(x, y, ramp(x) + 1.17) for x in np.linspace(-5.97, 5.72, 9)] + [(5.8, y, 1.23), (5.875, y, 1.16), (5.885, y, 1.05), (5.885, y, 0.95)]
-        m.tube(path, 0.026, steel, 30, 14)
+        m.tube(path, 0.03, steel, 30, 14)
         for x in np.linspace(-5.4, 5.35, 12):
             z = ramp(x) + 0.905
             pipe(m, (x, y, z), (x, y, z + 0.25), 0.0125, steel, 30, 10)
             m.box((x - 0.045, x + 0.045), (y - 0.035, y + 0.035), (z - 0.03, z + 0.024), tone(steel, 0.86), 30, 0.004)
+        for face, out in ((s * 1.4, s), (s * 1.28, -s)):
+            sheet, tip = face + out * 0.006, face + out * 0.034
+            for k in range(seg):
+                x0, x1 = -6 + k * RUN / seg + 0.09, min(-6 + (k + 1) * RUN / seg - 0.09, 5.86)
+                m.quad([(x0, sheet, ramp(x0) + 0.14), (x1, sheet, ramp(x1) + 0.14), (x1, sheet, ramp(x1) + 0.79), (x0, sheet, ramp(x0) + 0.79)], (0, out, 0), dark, 30)
+                ends = ((x0 + 0.02, 0.026), (x1 - 0.02, 0.026))
+                bars = [(x, 0.012) for x in np.arange(x0 + 0.16, x1 - 0.08, 0.14)] if QUALITY["level"] < 2 else []
+                for x, w in (*ends, *bars):
+                    p, q = x - w, x + w
+                    m.quad([(p, tip, ramp(p) + 0.12), (q, tip, ramp(q) + 0.12), (q, tip, ramp(q) + 0.8), (p, tip, ramp(p) + 0.8)], (0, out, 0), steel, 30)
+                    for e, d in ((p, -1), (q, 1)):
+                        m.quad([(e, sheet, ramp(e) + 0.12), (e, tip, ramp(e) + 0.12), (e, tip, ramp(e) + 0.8), (e, sheet, ramp(e) + 0.8)], (d, 0, 0), tone(steel, 0.84), 30)
+                for h in (0.12, 0.76):
+                    rim = face + out * 0.042
+                    m.quad([(x0, rim, ramp(x0) + h), (x1, rim, ramp(x1) + h), (x1, rim, ramp(x1) + h + 0.045), (x0, rim, ramp(x0) + h + 0.045)], (0, out, 0), tone(steel, 1.04), 30)
+                    for g, up in ((h, -1), (h + 0.045, 1)):
+                        m.quad([(x0, sheet, ramp(x0) + g), (x1, sheet, ramp(x1) + g), (x1, rim, ramp(x1) + g), (x0, rim, ramp(x0) + g)], (0, 0, up), tone(steel, 0.9), 30)
     rows = [[(x, y, max(ramp(x) - 0.42, 0)) for y in (-1.28, 1.28)] for x in np.linspace(-6, 5.06, 12)]
     m.grid(rows, tone(STONE, 0.6), 26, flip=True)
     m.grid(rows, tone(STONE, 0.6), 26)

@@ -854,7 +854,7 @@ fn buildThings(ch: *Chunk, x0: f32, z0: f32, x1: f32, z1: f32) void {
 
             if (separate_paint and (decoLayer(st, st.max.sub(st.min)) == 13) != paint) continue;
 
-            if (sb.full() and ch.things_n < ch.things.len - 1) {
+            if ((sb.full() or (sb.count > 0 and railed(st))) and ch.things_n < ch.things.len - 1) {
                 finishChunkPiece(ch, &sb);
             }
 
@@ -2162,6 +2162,88 @@ fn outreaches(st: shared.world.Structure) bool {
     return st.max.y > t.height(mid.x, mid.z) + 12;
 }
 
+fn railed(st: shared.world.Structure) bool {
+    if (assets.mobile or shared.terrain.current != .japan or st.tone != .f_floor) return false;
+    if (@import("strain.zig").weak or std.c.getenv("DF_PHONEMODELS") != null) return false;
+
+    const size = st.max.sub(st.min);
+
+    return @abs(size.y - 1.1) < 0.01 and @abs(@min(size.x, size.z) - 0.12) < 0.01 and @max(size.x, size.z) > 2;
+}
+
+fn railing(b: *Builder, st: shared.world.Structure) void {
+    const along_z = st.max.z - st.min.z > st.max.x - st.min.x;
+    const from = if (along_z) st.min.z else st.min.x;
+    const to = if (along_z) st.max.z else st.max.x;
+    const bays: usize = @intFromFloat(@max(1, @round((to - from) / 2)));
+    const bay = (to - from) / @as(f32, @floatFromInt(bays));
+
+    b.grime = null;
+    b.style = .{ .color = rail_steel, .layer = 15 };
+    railFace(b, .{ .{ st.min.x, st.max.y + 0.006, st.min.z }, .{ st.max.x, st.max.y + 0.006, st.min.z }, .{ st.max.x, st.max.y + 0.006, st.max.z }, .{ st.min.x, st.max.y + 0.006, st.max.z } }, .{ 0, 1, 0 });
+
+    for ([_]f32{ -1, 1 }) |out| {
+        const face = if (along_z) (if (out < 0) st.min.x else st.max.x) else (if (out < 0) st.min.z else st.max.z);
+        const side: RailSide = .{ .along_z = along_z, .out = out, .face = face, .floor = st.min.y };
+
+        for (0..bays) |k| {
+            const a = from + bay * @as(f32, @floatFromInt(k));
+            const z = a + bay;
+
+            b.style = .{ .color = rail_infill, .layer = 15 };
+            side.front(b, a, z, 0.14, 1.03, 0.006);
+            b.style = .{ .color = rail_steel, .layer = 15 };
+            side.bar(b, a, a + 0.05, 0.12, 1.04, 0.034);
+
+            var at = a + 0.16;
+
+            while (at < z - 0.08) : (at += 0.14) side.bar(b, at - 0.012, at + 0.012, 0.12, 1.04, 0.034);
+        }
+
+        for ([_][2]f32{ .{ 0.1, 0.15 }, .{ 1.02, 1.106 } }) |h| {
+            side.front(b, from, to, h[0], h[1], 0.042);
+            side.shelf(b, from, to, h[1], 1, 0.042);
+            side.shelf(b, from, to, h[0], -1, 0.042);
+        }
+    }
+}
+
+const rail_steel: palette.Rgb = .{ 158, 161, 163 };
+const rail_infill: palette.Rgb = .{ 84, 89, 94 };
+
+const RailSide = struct {
+    along_z: bool,
+    out: f32,
+    face: f32,
+    floor: f32,
+
+    fn at(s: RailSide, along: f32, up: f32, off: f32) [3]f32 {
+        const across = s.face + s.out * off;
+
+        return if (s.along_z) .{ across, s.floor + up, along } else .{ along, s.floor + up, across };
+    }
+
+    fn front(s: RailSide, b: *Builder, a: f32, z: f32, low: f32, top: f32, off: f32) void {
+        railFace(b, .{ s.at(a, low, off), s.at(z, low, off), s.at(z, top, off), s.at(a, top, off) }, if (s.along_z) .{ s.out, 0, 0 } else .{ 0, 0, s.out });
+    }
+
+    fn shelf(s: RailSide, b: *Builder, a: f32, z: f32, up: f32, way: f32, off: f32) void {
+        railFace(b, .{ s.at(a, up, 0), s.at(z, up, 0), s.at(z, up, off), s.at(a, up, off) }, .{ 0, way, 0 });
+    }
+
+    fn bar(s: RailSide, b: *Builder, a: f32, z: f32, low: f32, top: f32, off: f32) void {
+        s.front(b, a, z, low, top, off);
+
+        for ([_][2]f32{ .{ a, -1 }, .{ z, 1 } }) |edge| {
+            railFace(b, .{ s.at(edge[0], low, 0), s.at(edge[0], low, off), s.at(edge[0], top, off), s.at(edge[0], top, 0) }, if (s.along_z) .{ 0, 0, edge[1] } else .{ edge[1], 0, 0 });
+        }
+    }
+};
+
+fn railFace(b: *Builder, p: [4][3]f32, n: [3]f32) void {
+    b.quad(vec(p[0][0], p[0][1], p[0][2]), vec(p[1][0], p[1][1], p[1][2]), vec(p[2][0], p[2][1], p[2][2]), vec(p[3][0], p[3][1], p[3][2]), vec(n[0], n[1], n[2]));
+}
+
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     if (st.tone == .tarmac and shared.terrain.current == .japan) return;
 
@@ -2197,6 +2279,8 @@ fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     }
 
     if (big > 0.12) b.bevelBox(st.min, st.max, if (sharpMap()) 0 else @min(0.08, big * 0.2)) else b.box(st.min.add(st.max).scale(0.5), Basis.world, size.scale(0.5));
+
+    if (railed(st)) railing(b, st);
 }
 
 fn hookColor(st: shared.world.Structure) ?[3]f32 {
