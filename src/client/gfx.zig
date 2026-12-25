@@ -5028,7 +5028,11 @@ const veil_move =
 const veil_fs = "#version 330\n#define LIT_PROP\n#define HARD_STATIC" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "in mediump vec2 veilKind;\nin highp vec3 veilSpot;\nuniform highp vec4 veilBurn[3];\n#define sway veilKind.x") ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ veil_char ++ lit_fs_surface ++ replaceAll(lit_fs_light, "    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);\n", veil_blend) ++ "";
 
 const lean_veil_vs = "#version 330\n#define VERTEX_SKY" ++ replaceAll(replaceAll(veil_vs["#version 330".len..], "void main() {\n", lean_veil_out ++ "void main() {\n"), "    tint = vertexColor;\n", lean_veil_light ++ "    tint = vertexColor;\n") ++ "";
-const lean_veil_fs = "#version 330\n#define VERTEX_SKY" ++ veil_fs["#version 330".len..std.mem.indexOf(u8, veil_fs, lit_fs_start).?] ++ lean_veil_in ++ lit_fs_start ++ "\n" ++ veil_char ++ lean_veil_shade ++ veil_blend ++ "}\n";
+const lean_veil_fs = blk: {
+    @setEvalBranchQuota(200_000);
+
+    break :blk "#version 330\n#define VERTEX_SKY" ++ veil_fs["#version 330".len..std.mem.indexOf(u8, veil_fs, lit_fs_start).?] ++ lean_veil_in ++ lit_fs_start ++ "\n" ++ veil_char ++ lean_veil_shade ++ veil_blend ++ "}\n";
+};
 
 const lean_veil_out =
     \\uniform mediump vec3 irrSH[9];
