@@ -80,7 +80,7 @@ def owned(name):
 
     kits = {kit for path in found for kit in re.findall(r'"(\w+)/[^"]+\.glb"', path.read_text())}
     for kit in kits:
-        found.update(p for p in (ROOT / "src/client/assets/props" / kit).rglob("*") if p.is_file())
+        found.update(p for p in (ROOT / "src/client/assets/props" / kit).rglob("*") if p.is_file() and ".pc." not in p.name)
 
     return found
 
@@ -104,7 +104,7 @@ def keys(maps):
     owners = {name: owned(name) | owned(name.removesuffix("_race")) for name in {*everyone, *maps}}
     claimed = set().union(*owners.values())
     own = {name: common.copy() for name in owners}
-    for path in sorted({p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file()}):
+    for path in sorted({p for pattern in inputs for p in ROOT.glob(pattern) if p.is_file() and ".pc." not in p.name}):
         rel = path.relative_to(ROOT).as_posix()
         if "assets/" in rel and path.suffix in {".etc", ".md", ".txt"}:
             continue

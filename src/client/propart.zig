@@ -1080,6 +1080,20 @@ fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     return level;
 }
 
+fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
+    if (!std.mem.endsWith(u8, name, ".glb")) return null;
+
+    const plain = name[0 .. name.len - 4];
+
+    if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return plain;
+
+    const dense = std.fmt.bufPrint(buf, "{s}.pc", .{plain}) catch return plain;
+    var path_buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, dense }, 0) catch return plain;
+
+    return if (assets.exists(path)) dense else plain;
+}
+
 fn authored(gpa: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]occlude.Box {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.occ", .{ dir, stem }, 0) catch return null;
@@ -1365,7 +1379,13 @@ pub const Props = struct {
     fn loadSlot(p: *Props, gpa: std.mem.Allocator, dir: []const u8, i: usize, count: usize) void {
         const slot = &p.slots[i];
         var buf: [512]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, props.info(@fromBackingInt(@intCast(i))).file }, 0) catch return;
+        const listed = std.mem.sliceTo(props.info(@fromBackingInt(@intCast(i))).file, 0);
+        var stem_buf: [256]u8 = undefined;
+        const stem = modelStem(&stem_buf, dir, listed);
+        const path = if (stem) |s|
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, s }, 0) catch return
+        else
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, listed }, 0) catch return;
         const model = rl.LoadModel(path.ptr);
 
         if (model.meshCount == 0) return;
@@ -1384,10 +1404,12 @@ pub const Props = struct {
             const name = std.mem.sliceTo(file, 0);
             own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
 
-            loadSteps(slot, dir, name[0 .. name.len - 4], info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
+            loadSteps(slot, dir, stem.?, info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
 
             const suffix: []const u8 = if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
-            const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
+            var lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, stem.?, suffix }, 0) catch "";
+
+            if (lod_path.len > 0 and !assets.exists(lod_path)) lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
 
             if (lod_path.len > 0 and assets.exists(lod_path)) {
                 const lod = rl.LoadModel(lod_path.ptr);
