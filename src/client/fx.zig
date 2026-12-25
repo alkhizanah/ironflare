@@ -132,6 +132,7 @@ pub const Fx = struct {
 
         rl.BeginBlendMode(rl.BLEND_ALPHA);
         marks(fx, v, g, false);
+        @import("parachute.zig").wall(v.eye, g.time);
 
         if (tennis.active() and !g.racing) court(fx, v, g);
         @import("pointshud.zig").ground(g, v.eye);

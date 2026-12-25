@@ -61,6 +61,8 @@ const loadout_mod = @import("loadout.zig");
 const lobby = @import("lobby.zig");
 const matchsetup = @import("matchsetup.zig");
 const survival = @import("survival.zig");
+const battle = @import("battle.zig");
+const battlehud = @import("battlehud.zig");
 const backdrop = @import("backdrop.zig");
 const theme = @import("theme.zig");
 const pads = @import("pads.zig");
@@ -1112,7 +1114,7 @@ fn nearUsable(g: *Game) bool {
 
     if (g.dead > 0) return false;
 
-    return g.near_drop != null or nearRide(g);
+    return g.near_drop != null or (battle.playing(g) and battle.state.near != null) or nearRide(g);
 }
 
 fn nearRide(g: *Game) bool {
@@ -2551,7 +2553,7 @@ fn session(ui_dir: []const u8) bool {
     if (!net.active) {
         if (std.c.getenv("DF_TDM")) |v| game_mod.team_mode = if (std.mem.eql(u8, std.mem.sliceTo(v, 0), "5")) .tdm5 else .tdm3;
 
-        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_POINTS") != null or std.c.getenv("DF_ONLY") != null)) {
+        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_BATTLE") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_POINTS") != null or std.c.getenv("DF_ONLY") != null)) {
             matchsetup.env();
             matchsetup.apply();
         }
@@ -2632,6 +2634,8 @@ fn session(ui_dir: []const u8) bool {
         loadStep("Getting ready", 0.99);
         tags.loadPortraits();
     }
+
+    if (battle.active()) battlehud.preload(&loadTick);
 
     readahead.finish();
     programcache.rest();
@@ -2738,7 +2742,7 @@ fn session(ui_dir: []const u8) bool {
             loadout.open = false;
         }
 
-        const run_over = playing and survival.active() and !game.racing and !dronemode.active and net.over();
+        const run_over = playing and (survival.active() or battle.active()) and !game.racing and !dronemode.active and net.over();
         const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
         const race_lobby = game.racing and raceonline.lobbyUp();
         const free_cursor = showing_results or race_lobby;
@@ -2823,7 +2827,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !battle.active() and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
@@ -3046,6 +3050,8 @@ fn session(ui_dir: []const u8) bool {
 
             controls = merge(controls, tap.controls);
 
+            if (battlehud.healTapped()) controls.horn = true;
+
             var slow: f32 = 1;
             const swipe = @sqrt(tap.look_x * tap.look_x + tap.look_y * tap.look_y);
             const walking = @sqrt(controls.forward * controls.forward + controls.right * controls.right);
@@ -3066,6 +3072,7 @@ fn session(ui_dir: []const u8) bool {
         if (std.c.getenv("DF_RIDE") != null) rideTest(&game);
 
         net.drive(&game, &controls);
+        battle.drive(&game, &controls, frame_dt);
 
         if (raceonline.active) {
             raceonline.wanted(&game, &want_cars);
@@ -3315,7 +3322,7 @@ fn session(ui_dir: []const u8) bool {
             if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
 
             if (run_over) {
-                switch (net.runResults(pad.active and pad.id != null)) {
+                switch (if (battle.active()) battlehud.results(&game, pad.active and pad.id != null) else net.runResults(pad.active and pad.id != null)) {
                     .none => {},
                     .again => {
                         game.match_left = 0;

@@ -15,6 +15,8 @@ const game_mod = @import("game.zig");
 const icons_mod = @import("icons.zig");
 const kit = @import("kit.zig");
 const minimap = @import("minimap.zig");
+const battle = @import("battle.zig");
+const battlehud = @import("battlehud.zig");
 const records = @import("records.zig");
 const frame = @import("frame.zig");
 const net = @import("net.zig");
@@ -115,14 +117,14 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
 
     const bare = touch.shown and net.board_open;
-    const in_air = @import("air.zig").flying();
+    const in_air = @import("air.zig").flying() or battle.airborne();
     const at_wheel = @import("driving.zig").driver();
 
     if (!in_air and !at_wheel and !bare) crosshair(g, view, cx, cy, u);
 
     if (!in_air and !at_wheel and !bare) ammoCue(g, cx, cy, u, pad);
 
-    if (bare) {} else if (touch.shown) {
+    if (bare or battle.watching()) {} else if (touch.shown) {
         const hp = print(&buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
         const health = @max(ui.width(theme.heavy, hp, 44 * u), ui.width(theme.heavy, "100", 44 * u)) + 222 * u;
         vitals(g, font, u, touchHealthLeft(w, h, u) + 14 * u, touchHealthBase(u), &buf, health);
@@ -134,6 +136,8 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
         if (!in_air and !at_wheel and !covered) inventory(g, font, icons, u, w, h, &buf);
     }
+
+    if (!bare) battlehud.draw(g, font, pad);
 
     const map = if (bare) null else minimap.combat(g);
 
@@ -843,7 +847,7 @@ pub fn dockBase(w: f32, h: f32, u: f32) f32 {
 
 fn dock(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
-    if (!l.armed) return;
+    if (!l.armed or battle.airborne()) return;
 
     const center = if (l.bar) |bar| bar.x + bar.width / 2 else w / 2;
     const ammo_w = compactWidth(g, font, u, buf);
@@ -890,6 +894,8 @@ fn vitals(g: *const Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, w
 
     ui.caps(font, "HEALTH", bar_x, bar_y - 21 * u, 13 * u, ui.fade(kit.cream, 0.85));
 
+    if (battle.active()) return battlehud.armour(u, bar_x, bar_y, bar_w);
+
     const icon_y = bar_y - 14 * u;
     var f: f32 = 0;
 
@@ -922,7 +928,8 @@ fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
     const slot_w = 84 * u;
     const slot_h = 42 * u;
     const gap = 4 * u;
-    const below: f32 = if (game_mod.lockedSlot() != null) 0 else @floatFromInt(game_mod.knife_slot - i);
+    const row = if (battle.active() and i < shared.battle.gun_limit) i + game_mod.knife_slot - shared.battle.gun_limit else i;
+    const below: f32 = if (game_mod.lockedSlot() != null) 0 else @floatFromInt(game_mod.knife_slot - row);
 
     return .{ .x = w - 22 * u - slot_w, .y = h - 22 * u - slot_h - below * (slot_h + gap), .width = slot_w, .height = slot_h };
 }
@@ -955,6 +962,8 @@ fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u:
     var i: u8 = only orelse 0;
 
     while (i <= (only orelse game_mod.knife_slot)) : (i += 1) {
+        if (battle.active() and i >= shared.battle.gun_limit and i < game_mod.knife_slot) continue;
+
         const rect = inventoryRect(i, u, w, h);
         const key = print(buf, "{d}", .{i + 1});
 
@@ -988,13 +997,17 @@ fn slotCard(g: *const Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: 
     if (active) rl.DrawRectangleRec(.{ .x = rect.x + 8 * u, .y = rect.y + rect.height - 3 * u, .width = rect.width - 16 * u, .height = 2 * u }, kit.yellow);
 }
 
+fn reserveOf(held: game_mod.Held) u16 {
+    return if (battle.active()) held.reserve else held.spec().mag;
+}
+
 fn compactWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
     const cur = g.arsenal.current();
     const spec = cur.spec();
 
     if (spec.mag == 0) return ui.capsWidth(font, print(buf, "{s}", .{spec.name}), 14 * u) + 12 * u;
 
-    const reserve = ui.width(font, print(buf, "{d}", .{spec.mag}), 22 * u);
+    const reserve = ui.width(font, print(buf, "{d}", .{reserveOf(cur)}), 22 * u);
     const mag = ui.width(theme.heavy, print(buf, "{d}", .{cur.mag}), 48 * u);
 
     return reserve + mag + 20 * u;
@@ -1016,7 +1029,7 @@ fn ammoCompact(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf
         return;
     }
 
-    const reserve = print(buf, "{d}", .{spec.mag});
+    const reserve = print(buf, "{d}", .{reserveOf(cur)});
     const rw = ui.width(font, reserve, 22 * u);
 
     ui.text(font, reserve, right - rw, middle - 6 * u, 22 * u, ui.fade(kit.cream, 0.7));
@@ -1039,7 +1052,7 @@ fn ammoWidth(g: *const Game, font: rl.Font, u: f32, buf: []u8) f32 {
 
     if (spec.mag == 0) return name_w;
 
-    const rv = print(buf, "{d}", .{spec.mag});
+    const rv = print(buf, "{d}", .{reserveOf(cur)});
     const rvw = ui.width(font, rv, 22 * u);
     const mg = print(buf, "{d}", .{cur.mag});
     const mgw = ui.width(theme.heavy, mg, 48 * u);
@@ -1058,7 +1071,7 @@ fn ammo(g: *const Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8)
     ui.card(right - card_w - 14 * u, base - 84 * u, card_w + 28 * u, card_h, 1);
 
     if (spec.mag > 0) {
-        const reserve = print(buf, "{d}", .{spec.mag});
+        const reserve = print(buf, "{d}", .{reserveOf(cur)});
         const rsize = 22 * u;
         const rw = ui.width(font, reserve, rsize);
 
@@ -1101,7 +1114,7 @@ fn ammoCue(g: *const Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     const a = g.arsenal;
     const held = a.current();
 
-    if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held)) return;
+    if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held) or (battle.active() and held.reserve == 0)) return;
 
     const v = theme.screenView();
     const key: [:0]const u8 = if (touch.shown) "" else if (pad) "X" else "R";
@@ -1208,6 +1221,8 @@ fn shotCall(g: *const Game, u: f32, cx: f32, cy: f32, buf: []u8) void {
 }
 
 fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
+    if (battle.active()) return;
+
     if (pointshud.banner(g, u, cx * 2, h)) return;
 
     const call = tennis.title(g);

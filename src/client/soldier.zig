@@ -1779,7 +1779,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
         const drop = if (b.dead > 4) (b.dead - 4) * 0.6 else 0;
-        const pos = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
+        var pos = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
         const flat = Basis.yawed(b.yaw + walk.face);
         var basis = flat;
 
@@ -1788,6 +1788,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             const pitch = std.math.clamp(velocity.dot(flat.z) * 0.012, -0.08, 0.08);
             const roll = std.math.clamp(velocity.dot(flat.x) * 0.012, -0.08, 0.08);
             basis = turn(turn(flat, flat.x, pitch * walk.thrust), flat.z, -roll * walk.thrust);
+        }
+
+        if (@import("parachute.zig").lean(i, b.yaw + walk.face)) |leaned| {
+            basis = leaned.basis;
+            pos = pos.add(leaned.shift);
         }
 
         const world = mesh.transform(pos, basis, scale);
@@ -1828,7 +1833,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]));
         const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]));
 
-        const has_jetpack = !g.racing and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
+        const has_jetpack = !g.racing and !@import("battle.zig").active() and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
         if (!rig.gear) {
             r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
             r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);

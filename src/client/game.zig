@@ -25,6 +25,7 @@ const settings = @import("settings.zig");
 const haptics = @import("haptics.zig");
 const parry = @import("parry.zig");
 const survival = @import("survival.zig");
+const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
 const points = @import("points.zig");
 const sniper = @import("sniper.zig");
@@ -155,10 +156,14 @@ fn sideLists() *const team.Sides {
 }
 
 pub fn friendly(slot: usize) bool {
+    if (battle.active()) return battle.mates(you, slot);
+
     return team_mode.active() and slot < shared.net.max_slots and team.allied(team_mode, my_slot, @intCast(slot));
 }
 
 pub fn hostileSlot(a: usize, b: usize) bool {
+    if (battle.active()) return a != b and !battle.mates(a, b);
+
     if (survival.active() and a != you and b != you) return false;
 
     return a < shared.net.max_slots and b < shared.net.max_slots and team.hostile(team_mode, @intCast(a), @intCast(b));
@@ -1158,7 +1163,7 @@ pub const Game = struct {
     }
 
     pub fn canJetpack(g: *const Game) bool {
-        return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving();
+        return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving() and !battle.active();
     }
 
     pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {
@@ -1257,7 +1262,9 @@ pub const Game = struct {
                     haptics.play(.launch, 0.45);
                 }
 
-                if (dronemode.active) dronemode.tick(g) else if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
+                if (dronemode.active) dronemode.tick(g) else if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else if (battle.airborne()) battle.fly(g, input) else g.walk(input);
+
+                if (battle.active()) battle.step(g);
 
                 input.jump = alive and c.jump;
                 g.jump_latch = false;
@@ -1273,20 +1280,20 @@ pub const Game = struct {
                 air.solid(g);
 
                 for (&g.bots.items, 0..) |*b, i| {
-                    if (b.active and !b.remote and b.dead < 0 and b.body.pos.y < movement.kill_y) g.damageBot(i, 1e6, b.body.pos, false);
+                    if (b.active and !b.remote and b.dead < 0 and b.body.pos.y < movement.kill_y) if (battle.active()) battle.rescue(g, i) else g.damageBot(i, 1e6, b.body.pos, false);
                 }
             }
 
             g.accumulator -= movement.dt;
         }
 
-        if (!g.racing and g.player.pos.y < movement.kill_y) g.respawn();
+        if (!g.racing and g.player.pos.y < movement.kill_y) if (battle.active()) battle.rescue(g, you) else g.respawn();
     }
 
     fn stepBot(g: *Game, i: usize) void {
         const b = &g.bots.items[i];
 
-        if (!b.active) return;
+        if (!b.active or battle.carried(i)) return;
 
         b.prev = b.body.pos;
 
@@ -1330,7 +1337,7 @@ pub const Game = struct {
 
         if (!v.alive() or points.safe(vi)) return;
 
-        v.hp -= amount;
+        v.hp -= battle.soak(vi, amount);
         v.flash = 0.12;
         v.seen = @max(v.seen, botReaction());
         v.attacker = @intCast(from);
@@ -1505,6 +1512,8 @@ pub const Game = struct {
     pub fn view(g: *const Game) View {
         if (dronemode.view(g)) |v| return v;
 
+        if (battle.view(g)) |v| return v;
+
         if (air.view(g)) |v| return v;
 
         if (driving.view(g)) |v| return v;
@@ -1659,6 +1668,8 @@ pub const Game = struct {
 
         var gun_c = c;
 
+        battle.filter(g, &gun_c);
+
         tennis.filter(g, &gun_c);
         points.filter(g, &gun_c);
 
@@ -1689,9 +1700,11 @@ pub const Game = struct {
             g.dead -= dt;
             g.ads = 0;
 
-            if (g.dead <= 0) g.respawn();
+            if (g.dead <= 0) if (battle.active()) {
+                g.dead = 0.01;
+            } else g.respawn();
         } else {
-            if (g.since_hurt > regen_delay) g.hp = @min(max_hp, g.hp + regen_rate * dt);
+            if (!battle.active() and g.since_hurt > regen_delay) g.hp = @min(max_hp, g.hp + regen_rate * dt);
 
             if (c.interact and !driving.driving()) g.pickUp();
 
@@ -1873,7 +1886,7 @@ pub const Game = struct {
 
             if (a.reloading <= 0) {
                 a.reloading = 0;
-                held.mag = weapons.reloaded(spec.mag);
+                if (battle.active()) battle.refill(held, spec.mag) else held.mag = weapons.reloaded(spec.mag);
             }
         }
 
@@ -2791,7 +2804,7 @@ pub const Game = struct {
             return;
         }
 
-        b.hp -= amount;
+        b.hp -= battle.soak(index, amount);
         b.seen = @max(b.seen, botReaction());
         b.attacker = you;
         b.hurt_t = 0;
@@ -2821,7 +2834,8 @@ pub const Game = struct {
 
         if (god_mode or online or points.safe(you)) return;
 
-        g.hp -= amount;
+        battle.struck(g.hit_by);
+        g.hp -= battle.soak(you, amount);
         g.since_hurt = 0;
         g.hurt_flash = 0.45;
         g.hurt_dir = std.math.atan2(to.x, to.z) - g.yaw;
@@ -3741,7 +3755,7 @@ pub const Game = struct {
         shared.grid.prepare(pieces);
         jobs.each(g.bots.items.len, g, lookBot);
 
-        if (!online and !g.racing) shared.nav.prepare(pieces, bounds());
+        if (!online and !g.racing and !battle.wide()) shared.nav.prepare(pieces, bounds());
 
         refreshHubs();
         nav_frame +%= 1;
@@ -3788,7 +3802,7 @@ pub const Game = struct {
                 b.dead += dt;
                 b.input = .{ .yaw = b.yaw };
 
-                if (!survival.active() and g.match_phase != .waiting and (if (points.active()) points.back(bot_i, b.dead) else b.dead > shared.net.bot_respawn_s)) {
+                if (!survival.active() and !battle.active() and g.match_phase != .waiting and (if (points.active()) points.back(bot_i, b.dead) else b.dead > shared.net.bot_respawn_s)) {
                     if (g.match_phase == .live) g.respawnBot(b);
                 } else if (b.dead > 6 and !points.active()) b.active = false;
 
@@ -3852,7 +3866,7 @@ pub const Game = struct {
 
             b.hurt_t += dt;
 
-            if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
+            if (!battle.active() and b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
             var me: shared.botmind.Me = .{
@@ -3880,6 +3894,10 @@ pub const Game = struct {
             }
 
             if (survival.active()) sight_list = others[0..@intFromBool(g.dead <= 0)];
+
+            var foes: [shared.net.max_slots]shared.botmind.Other = undefined;
+
+            if (battle.active()) sight_list = battle.foes(bot_i, others[0..count], &foes);
             if (points.playing(g)) sight_list = points.sight(sight_list);
 
             me.mates = mate_list;
@@ -3895,6 +3913,8 @@ pub const Game = struct {
             const los = target != null and b.foe == had and dist < 70 and bot_clear[bot_i];
 
             b.seen = if (los) b.seen + dt else @max(0, b.seen - dt * 0.5);
+
+            if (battle.steer(g, bot_i, los, dist, dt)) continue;
 
             var input: movement.Input = .{};
             const hunted: ?u8 = if (survival.active() and g.dead <= 0 and b.mind.mode != .fall_back) you else null;
@@ -3926,7 +3946,7 @@ pub const Game = struct {
                 b.replanned = true;
             }
 
-            if (!los and b.mind.mode != .fall_back and (b.mark_t > 9 or (b.mark_t > 6 and cut_off))) {
+            if (!battle.active() and !los and b.mind.mode != .fall_back and (b.mark_t > 9 or (b.mark_t > 6 and cut_off))) {
                 if (g.playerSees(b.body.center())) {
                     b.mark_t -= 1;
                 } else {
@@ -4566,8 +4586,19 @@ pub const Game = struct {
             }
         }
 
+        if (battle.playing(g)) {
+            g.match_left = @as(f32, @floatFromInt(shared.net.default_minutes)) * 60;
+            battle.tick(g, dt);
+
+            if (battle.finished()) {
+                g.match_phase = .results;
+                g.match_left = shared.net.results_s;
+                g.match_sync = 0;
+            }
+        }
+
         if (g.match_phase == .live) {
-            if (!team_mode.active() and !survival.active() and g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
+            if (!team_mode.active() and !survival.active() and !battle.active() and g.bots.countActive() < shared.net.offline_bots) g.spawnBot();
 
             if (g.match_left <= 0) {
                 g.match_phase = .results;
@@ -4603,7 +4634,9 @@ pub const Game = struct {
         if (tennis.active()) tennis.start(g);
         if (points.active()) points.start();
 
-        if (survival.active()) {
+        if (battle.active()) {
+            battle.start(g);
+        } else if (survival.active()) {
             survival.start();
         } else if (team_mode.active()) {
             const size: usize = if (tennis.active()) tennis.teamSize() else team_mode.size();
@@ -4619,6 +4652,8 @@ pub const Game = struct {
         }
 
         g.respawn();
+
+        if (battle.active()) battle.seat(g);
 
         if (on_match) |f| f(g, true);
     }

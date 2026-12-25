@@ -8,6 +8,8 @@ const assets = @import("assets.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const battle = @import("battle.zig");
+const battlehud = @import("battlehud.zig");
 const dronemode = @import("dronemode.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -185,7 +187,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     } else if (driving.current(g) != null) {
         state.mode = if (driving.driver()) .car else .ride;
     } else {
-        state.pickup = g.dead <= 0 and g.near_drop != null;
+        state.pickup = g.dead <= 0 and (g.near_drop != null or (battle.playing(g) and battle.state.near != null));
     }
 
     const held = g.arsenal.current();
@@ -895,6 +897,8 @@ fn offered(b: Button) bool {
         else => {},
     };
 
+    if (battle.active() and editing == null and !battlehud.shows(b)) return false;
+
     return switch (b) {
         .use => state.usable,
         .target => state.gun,
@@ -931,7 +935,7 @@ fn arrange(w: f32, h: f32) Layout {
         .bar = null,
         .armed = state.armed(),
         .dock = floor - 2.5 * u,
-        .stick_on = !state.pads(),
+        .stick_on = !state.pads() and (editing != null or !(battle.aboard() or battle.watching())),
         .base = (if (piloting()) drone_base * dronecfg.v.stick_size else if (footed()) foot_base else knob_mm) * u,
         .knob = (if (piloting()) drone_knob * dronecfg.v.stick_size else if (footed()) foot_knob else 2.7) * u,
     };
@@ -988,7 +992,7 @@ fn arrange(w: f32, h: f32) Layout {
     const tall = @round(@min(6.4 * bu, half * 2 / (count + 1) * 0.9));
     if (tall <= 0) return l;
 
-    const lead = tall + inset;
+    const lead = if (battle.active()) 0 else tall + inset;
     const cell = @floor(@min(12 * bu, (half * 2 - lead - space * (count - 1)) / count));
     if (cell <= 0) return l;
 
@@ -997,7 +1001,7 @@ fn arrange(w: f32, h: f32) Layout {
 
     l.slot_gap = space;
     l.bar = .{ .x = left + lead, .y = @round(floor - inset - tall), .width = wide, .height = tall };
-    l.pack = .{ .x = left, .y = l.bar.?.y, .width = tall, .height = tall };
+    l.pack = if (battle.active()) null else .{ .x = left, .y = l.bar.?.y, .width = tall, .height = tall };
     l.dock = l.bar.?.y;
 
     return l;

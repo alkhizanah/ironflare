@@ -28,6 +28,8 @@ var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const battle = @import("battle.zig");
+const parachute = @import("parachute.zig");
 const dronemode = @import("dronemode.zig");
 const feel = @import("feel.zig");
 const parry = @import("parry.zig");
@@ -734,7 +736,7 @@ pub fn drawLoaded(r: *gfx.Renderer, arts: *const [weapons.count]gunart.Art, weap
     if (arts[weapon].mag) |m| r.drawModel(m.part, mesh.transform(origin, basis, s));
 }
 
-fn shownScale(weapon: u8) f32 {
+pub fn shownScale(weapon: u8) f32 {
     return switch (weapons.specs[weapon].class) {
         .pistol, .melee => 1,
         else => 0.7,
@@ -2214,7 +2216,7 @@ pub fn updateGaits(rig: *soldier.Rig, g: *const Game, dt: f32) void {
 }
 
 fn selfOf(g: *const Game) ?game_mod.Bot {
-    if (g.racing or driving.driving() or air.flying() or dronemode.active or g.dead > 0) return null;
+    if (g.racing or driving.driving() or air.flying() or dronemode.active or battle.aboard() or g.dead > 0) return null;
 
     const a = g.arsenal;
 
@@ -2454,6 +2456,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (g.racing) nitrofx.solid(r, cars, g, v.eye);
 
     air.draw(r, models, g.accumulator / movement.dt);
+    parachute.draw(r, models, arts, g, v.eye);
     r.setSheen(0);
 
     if (driving.current(g)) |raw| {

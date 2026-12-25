@@ -94,7 +94,7 @@ fn besidePost(pieces: []const map.Piece, at: Vec3) bool {
     return false;
 }
 
-fn standOn(pieces: []const map.Piece, x: f32, z: f32) f32 {
+pub fn standOn(pieces: []const map.Piece, x: f32, z: f32) f32 {
     const ground = deckOver(pieces, x, terrain.height(x, z), z);
     const foot = geom.Rect.around(.{ .x = x, .y = ground, .z = z }, movement.radius);
     var best = ground;

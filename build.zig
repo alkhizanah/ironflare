@@ -109,6 +109,22 @@ pub fn build(b: *std.Build) void {
 
     b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival", "tennis", "points" } })).step);
 
+    const battle_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/battlesim.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
+    for ([_][]const u8{ "shared", "raylib", "rlgl", "raymath", "build_info" }) |name| battle_mod.addImport(name, client.import_table.get(name).?);
+
+    addZstd(b, battle_mod);
+
+    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{"battle matches"} }));
+
+    battle_sim.has_side_effects = true;
+    b.step("battlesim", "Play whole last one standing matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);
+
     const run = b.addRunArtifact(exe);
 
     run.step.dependOn(b.getInstallStep());
@@ -308,7 +324,7 @@ const hangar_assets = blk: {
 
     break :blk out;
 };
-const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" } ++ hangar_assets;
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars", "supply" } ++ hangar_assets;
 
 fn packMode(b: *std.Build, release: bool) []const u8 {
     const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
@@ -359,6 +375,8 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
     for (game_assets) |name| {
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
     }
+
+    _ = staged.addCopyDirectory(b.path("src/client/assets/air/duskwing"), "air/duskwing", .{ .exclude_extensions = &.{ "gear.glb", "gear.m1.etc" } });
 
     _ = staged.addCopyFile(b.path("src/client/assets/air/CREDITS.txt"), "air/CREDITS.txt");
 

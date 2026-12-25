@@ -10,6 +10,7 @@ const slant = @import("slant.zig");
 const mapselect = @import("mapselect.zig");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
+const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
 const points = @import("points.zig");
 
@@ -32,6 +33,7 @@ const modes = [_]Choice{
     .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
     .{ .name = "KING OF THE HILL", .note = "Hold the point longest", .icon = .flag },
     .{ .name = "CONTROL POINTS", .note = "Attack or defend A, B, C", .icon = .target },
+    .{ .name = "BATTLE", .note = "Jump in, last one standing wins", .icon = .trophy },
 };
 
 const sizes = [_]Choice{
@@ -45,6 +47,8 @@ const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
 const team_modes = 3;
 const survival_row = 3;
+const squads = [_][:0]const u8{ "Solo", "Teams of 3" };
+const battle_row = 6;
 const hill_row = 4;
 const push_row = 5;
 const cells = weapons.count + 1;
@@ -52,10 +56,12 @@ const wide_cells = 7;
 
 var kind: Kind = .fight;
 var special: ?usize = null;
+var squad: usize = 0;
 var only: ?u8 = null;
 var picking = false;
 var cell_sel: usize = 0;
 var map_sel: usize = 0;
+var drop_buf: [16]mapselect.Entry = undefined;
 var shot_frames: u32 = 0;
 
 fn padId() ?c_int {
@@ -86,6 +92,7 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
 
 pub fn clear() void {
     survival.on = false;
+    battle.on = false;
     tennis.on = false;
     points.on = false;
     game_mod.only_weapon = null;
@@ -93,12 +100,15 @@ pub fn clear() void {
 
 pub fn apply() void {
     survival.on = kind == .fight and special == survival_row;
+    battle.on = kind == .fight and special == battle_row;
     tennis.on = kind == .tennis;
     points.on = kind == .fight and (special == hill_row or special == push_row);
     points.mode = if (special == push_row) .push else .hill;
     game_mod.only_weapon = if (tennis.on) null else only;
 
-    if (survival.on) game_mod.team_mode = .ffa;
+    if (survival.on or battle.on) game_mod.team_mode = .ffa;
+    battle.teams = squad == 1;
+    if (battle.on) game_mod.only_weapon = null;
     if (tennis.on) game_mod.team_mode = .tdm3;
     if (points.on) game_mod.team_mode = .tdm5;
 }
@@ -342,6 +352,8 @@ pub fn env() void {
     if (std.c.getenv("DF_ONLY")) |name| only = weaponNamed(std.mem.sliceTo(name, 0));
 
     if (std.c.getenv("DF_SURVIVAL") != null) special = survival_row;
+    if (std.c.getenv("DF_BATTLE") != null) special = battle_row;
+    if (std.c.getenv("DF_BATTLETEAMS") != null) squad = 1;
 
     if (std.c.getenv("DF_POINTS")) |name| special = if (std.mem.eql(u8, std.mem.sliceTo(name, 0), "push")) push_row else hill_row;
 
@@ -351,6 +363,7 @@ pub fn env() void {
     }
 
     tennis.auto = std.c.getenv("DF_TENNISAUTO") != null;
+    battle.auto = std.c.getenv("DF_BATTLEAUTO") != null;
     points.auto = std.c.getenv("DF_POINTSAUTO") != null;
     if (std.c.getenv("DF_POINTSIDE")) |side| points.first = if (std.mem.eql(u8, std.mem.sliceTo(side, 0), "defend")) 1 - points.mine() else points.mine();
 }
@@ -390,11 +403,41 @@ fn pickRow(row: usize, team: *usize) void {
     if (special == null) team.* = row;
 }
 
+fn dropsInto(map: Map) bool {
+    const d = shared.maps.get(map) orelse return false;
+
+    return if (d.sea) |s| s.open else false;
+}
+
+fn placesNow(all: []const mapselect.Entry) []const mapselect.Entry {
+    if (kind != .fight or special != battle_row) return all;
+
+    var n: usize = 0;
+
+    for (all) |e| {
+        if (n < drop_buf.len and dropsInto(e.map)) {
+            drop_buf[n] = e;
+            n += 1;
+        }
+    }
+
+    return if (n > 0) drop_buf[0..n] else all;
+}
+
+fn keepMap(entries: []const mapselect.Entry, map: Map) void {
+    map_sel = 0;
+
+    for (entries, 0..) |e, i| {
+        if (e.map == map) map_sel = i;
+    }
+}
+
 pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) ?Map {
     kind = want_kind;
 
     const rows = rowsOf();
-    const entries = mapselect.collect(.combat);
+    const all = mapselect.collect(.combat);
+    var entries = placesNow(all);
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();
 
@@ -481,6 +524,15 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             continue;
         }
 
+        const places = placesNow(all);
+
+        if (places.len != entries.len) {
+            const was = entries[map_sel].map;
+
+            entries = places;
+            keepMap(entries, was);
+        }
+
         const l = layout(c, v.keyed(), entries.len);
         const s = l.s;
 
@@ -546,8 +598,9 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             frame.tab(r, s, name, .{ .on = i == difficulty.*, .hover = feel.lit > 0.15 }, level_in.a);
         }
 
-        const armed = kind == .fight;
-        const gun_y = if (armed) level_y + tab_h + 50 * s else level_y;
+        const dropping = kind == .fight and special == battle_row;
+        const armed = kind == .fight and !dropping;
+        const gun_y = if (kind == .fight) level_y + tab_h + 50 * s else level_y;
         const gun_h = if (armed) 58 * s else tab_h;
         const gun_in = theme.reveal(3.5);
         const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
@@ -562,6 +615,23 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
                 picking = true;
                 cell_sel = if (only) |w| @as(usize, w) + 1 else 0;
             }
+        }
+
+        if (dropping) {
+            const pair_w = @floor((l.list.width - tab_gap) / 2);
+
+            section(l.list.x, gun_y, s, "TEAM", gun_in.a);
+
+            for (squads, 0..) |name, i| {
+                const r = gun_in.move(.{ .x = l.list.x + (pair_w + tab_gap) * @as(f32, @floatFromInt(i)), .y = gun_y, .width = pair_w, .height = tab_h });
+                const feel = theme.touched(theme.tag("match-squad", i), kit.hit(r), kit.hovering(r));
+
+                if (feel.click) squad = i;
+
+                frame.tab(r, s, name, .{ .on = i == squad, .hover = feel.lit > 0.15 }, gun_in.a);
+            }
+
+            if (guns) squad = 1 - squad;
         }
 
         const play_h = 54 * s;

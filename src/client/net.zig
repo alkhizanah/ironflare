@@ -4,6 +4,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
+const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
 const points = @import("points.zig");
 const ui = @import("ui.zig");
@@ -664,7 +665,7 @@ pub fn localSync(g: *const Game, fresh: bool) void {
         local_awarded = false;
     } else if (!local_awarded) {
         local_awarded = true;
-        if (survival.active() or game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
+        if (survival.active() or battle.active() or game_mod.difficulty == .easy or c.getenv("DF_TEST") != null) return;
 
         if (game_mod.team_mode.active()) {
             const mine_side = shared.team.of(you);
@@ -2182,6 +2183,8 @@ pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const k
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
 
     if (survival.active()) return survivalCells(text, cells);
+
+    if (battle.active()) return @import("battlehud.zig").cells(g, text, cells);
     if (points.active() and clock.phase != .results) return @import("pointshud.zig").cells(text, cells);
 
     if (game_mod.team_mode.active()) return teamCells(text, cells, remaining, urgent, blink);
@@ -2245,7 +2248,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
         drawKills(font, u, hud.left_edge orelse kill_left, kill_top);
     }
 
-    if (over() and !survival.active()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
+    if (over() and battle.active()) {} else if (over() and !survival.active()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
 }
@@ -2273,7 +2276,7 @@ fn drawKills(font: rl.Font, u: f32, x: f32, top: f32) void {
     for (kills[0..kill_count]) |k| {
         const size = 15 * u;
         const line = if (k.killer[0] == 0)
-            print(&buf, "{s} fell", .{net.nameSlice(&k.victim)})
+            print(&buf, "{s} {s}", .{ net.nameSlice(&k.victim), if (battle.active()) "lost to the circle" else "fell" })
         else
             print(&buf, "{s}  >  {s}", .{ net.nameSlice(&k.killer), net.nameSlice(&k.victim) });
         const tw = ui.width(font, line, size);

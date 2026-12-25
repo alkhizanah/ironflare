@@ -8,6 +8,7 @@ const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const battle = @import("battle.zig");
 
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
@@ -185,7 +186,7 @@ fn rim(r: rl.Rectangle, k: f32) [4 * (arc + 1)][2]f32 {
 }
 
 pub fn combat(g: *const Game) ?rl.Rectangle {
-    if (!settings.minimap or g.match_phase == .results or air.flying()) return null;
+    if (!settings.minimap or g.match_phase == .results or air.flying() or battle.aboard() or battle.watching()) return null;
 
     bakePlan();
 
@@ -226,6 +227,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
+
+    if (battle.active()) @import("battlehud.zig").mini(g, r, metres);
 
     @import("pointshud.zig").onMap(g, cx, cy, size, at, right, ahead, metres);
 

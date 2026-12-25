@@ -1,0 +1,6 @@
+Supplies found in Battle mode. Trimmed for Ironflare, textures made smaller, nothing repainted.
+
+"AmmoCans_GameReady_Animated_PBR_FREE!" (ammo) by Alexandr Chub, licensed under CC-BY-4.0, https://sketchfab.com/3d-models/ammocans-gameready-animated-pbr-free-4d14272e44bd4bb6898d91b223296606
+"Bandage" (bandage) by Birbman, licensed under CC-BY-4.0, https://sketchfab.com/3d-models/bandage-86276f80e946430d9fff7d905bf056b1
+"Vest" (light) by Santeri Riikonen, licensed under CC-BY-4.0, https://sketchfab.com/3d-models/vest-a1a17b557c464838b9e770d3d5099d54
+"Combat Vest" (heavy) by csheffield, licensed under CC-BY-4.0, https://sketchfab.com/3d-models/combat-vest-ce92c014efd140deb6e918b3c59bf539

@@ -10,6 +10,7 @@ const touch = @import("touch.zig");
 const driving = @import("driving.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
+const battle = @import("battle.zig");
 const soldier = @import("soldier.zig");
 const game_mod = @import("game.zig");
 const pointshud = @import("pointshud.zig");
@@ -150,7 +151,8 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
 
         const spot = spotOf(g, b);
         const to = spot.anchor.sub(eye);
-        const dist = to.length();
+        const mate = battle.active() and battle.mates(game_mod.you, i);
+        const dist = if (mate) @min(to.length(), fade_from) else to.length();
 
         if (dist > focus_range or to.dot(ahead) < 0.3) continue;
 
@@ -161,6 +163,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
         const aimed = underCross(g, eye, ahead, spot, dist);
 
         if (dist >= fade_to and !aimed) continue;
+        if (battle.active() and (battle.airborne() or (!aimed and !mate))) continue;
 
         marks[count] = .{ .spot = spot, .screen = screen, .dist = dist, .aimed = aimed, .slot = i };
         count += 1;
