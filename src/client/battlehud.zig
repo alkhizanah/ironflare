@@ -1,7 +1,13 @@
 const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
+const air = @import("air.zig");
+const arms = @import("arms.zig");
 const battle = @import("battle.zig");
+const driving = @import("driving.zig");
+const render = @import("render.zig");
+const samtruck = @import("samtruck.zig");
+const ships = @import("ships.zig");
 const isleplan = @import("isleplan.zig");
 const frame = @import("frame.zig");
 const game_mod = @import("game.zig");
@@ -48,15 +54,10 @@ fn playing(g: *const Game) bool {
 }
 
 pub fn cells(g: *const Game, text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell {
-    const now = battle.state.storm.now();
-    const urgent = now.closing or now.left < 10;
-    var span: [16]u8 = undefined;
-
     out[0] = .{ .text = if (battle.teams) print(text[0..24], "{d} TEAMS", .{battle.state.roster.sidesLeft()}) else print(text[0..24], "{d} LEFT", .{battle.state.roster.left()}), .min = "16 LEFT", .dot = kit.cream };
-    out[1] = .{ .text = if (now.done) "CIRCLE CLOSED" else print(text[24..64], "{s} {s}", .{ if (now.closing) "CLOSING" else "CIRCLE", clock(&span, now.left) }), .min = "CLOSING 0:00", .dot = sky, .color = if (urgent) kit.yellow else kit.cream };
-    out[2] = .{ .text = print(text[64..96], "KILLS {d}", .{g.kills}), .min = "KILLS 00", .dot = kit.red };
+    out[1] = .{ .text = print(text[64..96], "KILLS {d}", .{g.kills}), .min = "KILLS 00", .dot = kit.red };
 
-    return out[0..3];
+    return out[0..2];
 }
 
 pub fn armour(u: f32, bar_x: f32, bar_y: f32, bar_w: f32) void {
@@ -177,7 +178,7 @@ fn bake() void {
 
         if (box.min.y > ground + 1.4 or box.max.y < ground + 1.1) continue;
         if ((box.max.x - box.min.x) * (box.max.z - box.min.z) > battle.span * battle.span * 0.4) continue;
-        if (isleplan.active() and @min(box.max.x - box.min.x, box.max.z - box.min.z) < 4) continue;
+        if (isleplan.active()) continue;
         if (box.max.x < -battle.span or box.min.x > battle.span or box.max.z < -battle.span or box.min.z > battle.span) continue;
 
         const x0 = cell(box.min.x);
@@ -187,6 +188,12 @@ fn bake() void {
 
         for (z0..z1 + 1) |z| {
             for (x0..x1 + 1) |x| pixels[z * cells_wide + x] = .{ .r = 206, .g = 200, .b = 184, .a = 255 };
+        }
+    }
+
+    for (isleplan.buildings()) |r| {
+        for (cell(r.min.z)..cell(r.max.z) + 1) |z| {
+            for (cell(r.min.x)..cell(r.max.x) + 1) |x| pixels[z * cells_wide + x] = .{ .r = 206, .g = 200, .b = 184, .a = 255 };
         }
     }
 
@@ -205,17 +212,136 @@ fn cell(v: f32) usize {
     return @intFromFloat(std.math.clamp((v + battle.span) / (battle.span * 2) * cells_wide, 0, cells_wide - 1));
 }
 
-fn ringOn(mid: rl.Vector2, radius: f32, thick: f32, color: rl.Color) void {
-    if (radius < 1) return;
+const Class = enum { jet, ship, truck, car };
+const class_names = [_][:0]const u8{ "JET", "SHIP", "MISSILE TRUCK", "CAR" };
+const class_colors = [_]rl.Color{ kit.yellow, sky, ui.rgba(126, 214, 132, 255), kit.cream };
 
-    const n: usize = @intFromFloat(std.math.clamp(radius * 0.9, 24, 120));
+const Ride = struct { class: Class, pos: Vec3, yaw: f32 };
 
-    for (0..n) |i| {
-        const a = @as(f32, @floatFromInt(i)) * std.math.tau / @as(f32, @floatFromInt(n));
-        const b = a + std.math.tau / @as(f32, @floatFromInt(n));
+fn rides(g: *const Game, out: *[96]Ride) []const Ride {
+    var n: usize = 0;
 
-        rl.DrawLineEx(.{ .x = mid.x + @cos(a) * radius, .y = mid.y + @sin(a) * radius }, .{ .x = mid.x + @cos(b) * radius, .y = mid.y + @sin(b) * radius }, thick, color);
+    const add = struct {
+        fn one(all: *[96]Ride, count: *usize, r: Ride) void {
+            if (count.* >= all.len) return;
+
+            all[count.*] = r;
+            count.* += 1;
+        }
+    }.one;
+
+    if (arms.live()) {
+        for (air.crafts, 0..) |a, i| if (a.alive() and air.seat != i) add(out, &n, .{ .class = .jet, .pos = a.pos, .yaw = a.yaw });
+        for (ships.ships, 0..) |s, i| if (s.alive() and ships.seat != i) add(out, &n, .{ .class = .ship, .pos = s.pos, .yaw = s.yaw });
+        for (samtruck.trucks, 0..) |t, i| if (t.alive() and samtruck.seat != i) add(out, &n, .{ .class = .truck, .pos = t.pos, .yaw = t.yaw });
     }
+
+    for (g.vehicles) |v| if (v.alive() and !v.occupied) add(out, &n, .{ .class = .car, .pos = v.pos, .yaw = v.yaw });
+
+    return out[0..n];
+}
+
+fn away(at: rl.Vector2, d: rl.Vector2, k: f32) rl.Vector2 {
+    return .{ .x = at.x + d.x * k, .y = at.y + d.y * k };
+}
+
+fn wedge(a: rl.Vector2, b: rl.Vector2, c: rl.Vector2, color: rl.Color) void {
+    rl.DrawTriangle(a, b, c, color);
+    rl.DrawTriangle(a, c, b, color);
+}
+
+fn shape(class: Class, at: rl.Vector2, d: rl.Vector2, s: f32, color: rl.Color) void {
+    const side: rl.Vector2 = .{ .x = -d.y, .y = d.x };
+
+    switch (class) {
+        .jet => {
+            rl.DrawLineEx(away(at, d, -s * 0.8), away(at, d, s * 0.55), s * 0.3, color);
+            wedge(away(at, d, s * 1.05), away(away(at, d, s * 0.5), side, s * 0.15), away(away(at, d, s * 0.5), side, -s * 0.15), color);
+            wedge(away(at, d, s * 0.4), away(away(at, d, -s * 0.45), side, s * 0.9), away(away(at, d, -s * 0.45), side, -s * 0.9), color);
+            wedge(away(at, d, -s * 0.5), away(away(at, d, -s * 0.95), side, s * 0.45), away(away(at, d, -s * 0.95), side, -s * 0.45), color);
+        },
+        .ship => {
+            rl.DrawLineEx(away(at, d, -s), away(at, d, s * 0.3), s * 0.62, color);
+            wedge(away(at, d, s * 1.15), away(away(at, d, s * 0.28), side, s * 0.31), away(away(at, d, s * 0.28), side, -s * 0.31), color);
+        },
+        .truck => {
+            rl.DrawLineEx(away(at, d, -s * 0.95), away(at, d, s * 0.35), s * 0.72, color);
+            rl.DrawLineEx(away(at, d, s * 0.5), away(at, d, s * 0.95), s * 0.72, color);
+        },
+        .car => rl.DrawLineEx(away(at, d, -s * 0.7), away(at, d, s * 0.7), s * 0.62, color),
+    }
+}
+
+fn sign(class: Class, at: rl.Vector2, d: rl.Vector2, s: f32) void {
+    shape(class, at, d, s * 1.3, ui.rgba(10, 13, 18, 220));
+    shape(class, at, d, s, class_colors[@backingInt(class)]);
+}
+
+fn shaded(font: rl.Font, text: [:0]const u8, cx: f32, y: f32, size: f32, color: rl.Color) void {
+    centred(font, text, cx + size * 0.08, y + size * 0.08, size, ui.rgba(8, 10, 14, 210));
+    centred(font, text, cx, y, size, color);
+}
+
+fn markers(g: *const Game, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
+    if (driving.driving() or air.flying() or arms.riding()) return;
+
+    const cam = render.camera(g, view);
+    var all: [96]Ride = undefined;
+    var buf: [32]u8 = undefined;
+    var near: [class_names.len]?Ride = @splat(null);
+    var reach: [class_names.len]f32 = @splat(1400);
+
+    for (rides(g, &all)) |r| {
+        const k = @backingInt(r.class);
+        const d = r.pos.sub(g.player.pos).flatLength();
+
+        if (d < reach[k]) {
+            reach[k] = d;
+            near[k] = r;
+        }
+    }
+
+    for (near, reach, class_names) |pick, d, label| {
+        const r = pick orelse continue;
+
+        if (d < 9) continue;
+
+        const p = onView(cam, view, r.pos.add(.{ .y = if (r.class == .ship) 9 else 4 }), w, h) orelse continue;
+
+        sign(r.class, .{ .x = p.x, .y = p.y }, .{ .x = 0, .y = -1 }, 9 * u);
+        shaded(font, print(&buf, "{s}  {d} M", .{ label, @as(u32, @intFromFloat(d)) }), p.x, p.y + 14 * u, 13 * u, kit.cream);
+    }
+
+    if (g.arsenal.current().weapon != weapons.knife) return;
+
+    var best: ?Vec3 = null;
+    var far: f32 = 160;
+
+    for (battle.state.loot[0..battle.state.count]) |l| {
+        if (!l.active or l.item.kind != .gun) continue;
+
+        const d = l.pos.sub(g.player.pos).length();
+
+        if (d < far) {
+            far = d;
+            best = l.pos;
+        }
+    }
+
+    const gun = best orelse return;
+    const p = onView(cam, view, gun.add(.{ .y = 1.1 }), w, h) orelse return;
+
+    if (far > 2.5) shaded(font, print(&buf, "GUN  {d} M", .{@as(u32, @intFromFloat(far))}), p.x, p.y - 8 * u, 16 * u, kit.yellow);
+}
+
+fn onView(cam: rl.Camera3D, view: game_mod.View, at: Vec3, w: f32, h: f32) ?rl.Vector2 {
+    if (at.sub(.{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z }).dot(view.forward) < 1) return null;
+
+    const p = rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam);
+
+    if (p.x < w * 0.03 or p.x > w * 0.97 or p.y < h * 0.1 or p.y > h * 0.82) return null;
+
+    return p;
 }
 
 fn pointer(at: rl.Vector2, yaw: f32, size: f32, color: rl.Color) void {
@@ -233,7 +359,6 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
     const pad = 4 * u;
     const inner: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - pad * 2, .height = r.height - pad * 2 };
     const k = inner.width / (battle.span * 2);
-    const now = battle.state.storm.now();
 
     kit.rounded(r, 10 * u, kit.navy, 0.92);
 
@@ -246,9 +371,22 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
     }.at;
 
     rl.BeginScissorMode(@intFromFloat(inner.x), @intFromFloat(inner.y), @intFromFloat(inner.width), @intFromFloat(inner.height));
-    ringOn(on(inner, k, now.circle.x, now.circle.z), now.circle.r * k, 2.5 * u, sky);
 
-    if (!now.done) ringOn(on(inner, k, now.next.x, now.next.z), now.next.r * k, 2 * u, kit.cream);
+    if (shared.maps.battle.current()) |m| {
+        for (m.places) |p| {
+            const at = on(inner, k, p.x, p.z);
+
+            shaded(theme.bold, p.name, at.x, at.y - p.radius * k - 6 * u, (if (r.width > 420 * u) @as(f32, 14) else 11) * u, kit.cream);
+        }
+    }
+
+    var all: [96]Ride = undefined;
+
+    for (rides(g, &all)) |v| {
+        const d = math.flatDir(v.yaw);
+
+        sign(v.class, on(inner, k, v.pos.x, v.pos.z), .{ .x = d.x, .y = d.z }, (if (v.class == .car) @as(f32, 4.5) else 6.5) * u * (if (r.width > 420 * u) @as(f32, 1.35) else 1));
+    }
 
     const f = &battle.state.flight;
 
@@ -264,39 +402,43 @@ fn chart(g: *const Game, r: rl.Rectangle, u: f32) void {
         pointer(on(inner, k, from.x, from.z), f.heading(), 9 * u, kit.cream);
     }
 
-    if (!battle.aboard()) pointer(on(inner, k, g.player.pos.x, g.player.pos.z), g.yaw, 9 * u, kit.yellow);
+    if (!battle.aboard()) pointer(on(inner, k, g.player.pos.x, g.player.pos.z), g.yaw, 9 * u, kit.red);
 
     rl.EndScissorMode();
+
+    var x = r.x + 14 * u;
+    const y = r.y + r.height + 8 * u;
+
+    kit.rounded(.{ .x = r.x, .y = y, .width = r.width, .height = 30 * u }, 8 * u, kit.navy, 0.92);
+
+    for (class_names, 0..) |label, i| {
+        sign(@fromBackingInt(@as(u2, @intCast(i))), .{ .x = x, .y = y + 15 * u }, .{ .x = 0, .y = -1 }, 6 * u);
+        ui.caps(theme.bold, label, x + 11 * u, y + 9 * u, 12 * u, kit.cream);
+        x += 11 * u + ui.capsWidth(theme.bold, label, 12 * u) + 20 * u;
+    }
 }
 
 pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
     if (!playing(g)) return;
 
-    const now = battle.state.storm.now();
     const ahead = math.flatDir(g.yaw);
     const right = ahead.cross(math.up);
     const at = g.player.pos;
     const cx = r.x + r.width / 2;
     const cy = r.y + r.height / 2;
+    var all: [96]Ride = undefined;
 
     rl.BeginScissorMode(@intFromFloat(r.x + 1), @intFromFloat(r.y + 1), @intFromFloat(r.width - 2), @intFromFloat(r.height - 2));
 
-    for ([_]rules.Circle{ now.circle, now.next }, [_]rl.Color{ sky, kit.cream }, 0..) |c, color, i| {
-        if (i == 1 and now.done) continue;
-
-        const to: Vec3 = .{ .x = c.x - at.x, .z = c.z - at.z };
-
-        ringOn(.{ .x = cx + to.dot(right) / metres, .y = cy - to.dot(ahead) / metres }, c.r / metres, @max(1.5, r.width * 0.011), color);
-    }
-
-    if (now.next.past(at.x, at.z) > 0) {
-        const to: Vec3 = .{ .x = now.next.x - at.x, .z = now.next.z - at.z };
+    for (rides(g, &all)) |v| {
+        const to = v.pos.sub(at);
+        const face = math.flatDir(v.yaw);
         const x = to.dot(right) / metres;
-        const y = -to.dot(ahead) / metres;
-        const len = @max(1, @sqrt(x * x + y * y));
-        const share = @max(0, 1 - now.next.r / metres / len);
+        const y = -(to.x * ahead.x + to.z * ahead.z) / metres;
 
-        rl.DrawLineEx(.{ .x = cx, .y = cy }, .{ .x = cx + x * share, .y = cy + y * share }, @max(1, r.width * 0.008), ui.fade(kit.cream, 0.6));
+        if (@abs(x) > r.width or @abs(y) > r.height) continue;
+
+        sign(v.class, .{ .x = cx + x, .y = cy + y }, .{ .x = face.dot(right), .y = -face.dot(ahead) }, r.width * 0.026);
     }
 
     rl.EndScissorMode();
@@ -476,7 +618,7 @@ fn watchBar(g: *const Game, pad: bool) void {
     if (gone) battle.leave();
 }
 
-pub fn draw(g: *const Game, font: rl.Font, pad: bool) void {
+pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void {
     kit_rect = null;
 
     if (!playing(g)) return;
@@ -489,7 +631,6 @@ pub fn draw(g: *const Game, font: rl.Font, pad: bool) void {
     const cx = w / 2;
     const cy = h / 2;
     const s = battle.me();
-    const now = battle.state.storm.now();
     var buf: [64]u8 = undefined;
 
     if (rl.IsKeyPressed(rl.KEY_M)) opened = !opened;
@@ -530,13 +671,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: bool) void {
         kits(u, hud.touchHealthLeft(w, h, u) + ui.width(theme.heavy, "100", 44 * u) + 232 * u, hud.touchHealthBase(u));
     } else kits(u, 372 * u, h - 32 * u);
 
-    const warn_y = if (touch.shown) @round(touch.besidePause(w, h).y + 33 * u) else 72 * u;
-
-    if (now.circle.past(g.player.pos.x, g.player.pos.z) > 0) {
-        plate(font, u, cx, warn_y, print(&buf, "OUTSIDE THE CIRCLE   -{d:.0} A SECOND", .{now.damage}), kit.red);
-    } else if (now.closing and now.next.past(g.player.pos.x, g.player.pos.z) > 0) {
-        plate(font, u, cx, warn_y, print(&buf, "CIRCLE IS CLOSING   {d:.0} M TO SAFETY", .{now.next.past(g.player.pos.x, g.player.pos.z)}), kit.yellow);
-    }
+    if (!opened) markers(g, view, font, u, w, h);
 
     if (battle.falling()) return;
 

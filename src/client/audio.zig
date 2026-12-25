@@ -2241,10 +2241,11 @@ fn onFoot(g: *const Game, vol: f32, dt: f32) void {
     burner(g, vol, dt);
 
     const gust = 0.62 + 0.24 * @sin(mem.clock * 0.37) + 0.14 * @sin(mem.clock * 0.91 + 1.7);
-    const rush = if (alive and !p.grounded) math01((speed - 9) / 22) * 0.75 else 0;
+    const drop = @import("battle.zig").falling();
+    const rush: f32 = if (!alive or p.grounded) 0 else if (drop) 0.35 + 2.1 * std.math.pow(f32, math01(speed / 60), 1.5) else math01((speed - 9) / 22) * 0.75;
 
     bed.breeze = eased(bed.breeze, @max(openAir() * gust, rush), dt, 2.5, 2);
-    layer(wind, bed.breeze, breeze_gain * vol, 0.62 + 0.18 * gust + 0.5 * rush);
+    layer(wind, bed.breeze, breeze_gain * vol, 0.62 + 0.18 * gust + 0.5 * @min(rush, 1.2));
     shore(vol, dt);
     others(vol);
 }

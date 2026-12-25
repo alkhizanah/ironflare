@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
+const assets = @import("assets.zig");
 const gfx = @import("gfx.zig");
 const matlib = @import("matlib.zig");
 
@@ -14,7 +15,7 @@ const identity = @import("mesh.zig").identity;
 const cell: f32 = 48;
 const across = 48;
 const tier_n = 4;
-const reach = [tier_n]f32{ 180, 80, 50, 2600 };
+const reach: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600 } else .{ 180, 80, 50, 2600 };
 const max_corner = 65000;
 
 const Tier = enum(u8) { shell, fine, inner, far };
@@ -258,6 +259,14 @@ fn soaked(color: [3]f32) [3]f32 {
     return .{ color[0] * k, color[1] * k, color[2] * k };
 }
 
+fn weathered(c: Vec3) [3]f32 {
+    const over = c.y - battle.current().?.height(c.x, c.z);
+    const patch = 1 + (shared.terrain.fbm(c.x * 0.13 + c.y * 0.05 + 9, c.z * 0.13 + c.y * 0.17 + 4) - 0.5) * 0.66;
+    const damp = 1 - shared.terrain.smooth(0.2, 2.6, over);
+
+    return .{ patch * (1 - 0.06 * damp), patch * (1 - 0.11 * damp), patch * (1 - 0.18 * damp) };
+}
+
 fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
     const ceiling = n.y < -0.5 and p.mat == .screed;
     const mat: parts.Mat = if (ceiling) .plaster else p.mat;
@@ -265,17 +274,22 @@ fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
 
     if (hidden(q, n, p)) return;
 
+    const aged = @abs(n.y) < 0.5 and !p.inside and !p.fine and switch (mat) {
+        .plaster, .stucco, .stone => true,
+        else => false,
+    };
     const first: u16 = @intCast(corners.items.len);
 
     for (q) |c| {
         const k = tone * shadeAt(c, n, p);
+        const old: [3]f32 = if (aged) weathered(c) else .{ 1, 1, 1 };
 
         corners.append(gpa, .{
             .x = c.x,
             .y = c.y,
             .z = c.z,
             .n = .{ @intFromFloat(n.x * 127), @intFromFloat(n.y * 127), @intFromFloat(n.z * 127), 0 },
-            .c = .{ level(color[0] * k), level(color[1] * k), level(color[2] * k), matlib.alpha(layer(mat)) },
+            .c = .{ level(color[0] * k * old[0]), level(color[1] * k * old[1]), level(color[2] * k * old[2]), matlib.alpha(layer(mat)) },
         }) catch return;
     }
 

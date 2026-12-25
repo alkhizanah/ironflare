@@ -283,8 +283,29 @@ fn rough(court: Court, limit: f32) ?struct { spread: f32, mean: f32 } {
     }
 
     if (blocked(court, mean, high + 0.3)) return null;
+    if (open_view and shaded(court, mean)) return null;
 
     return .{ .spread = high - low, .mean = mean };
+}
+
+var open_view = true;
+
+fn shaded(court: Court, mean: f32) bool {
+    for ([_][]const world.Placement{ world.placements, world.scenery }) |group| {
+        for (group) |pl| {
+            const info = shared.props.info(pl.kind);
+
+            if (!info.foliage or info.group == .ground) continue;
+            if (pl.pos.y + info.max[1] * pl.scale < mean + 1.3 or pl.pos.y + info.min[1] * pl.scale > mean + 5) continue;
+
+            const r = @max(@max(-info.min[0], info.max[0]), @max(-info.min[2], info.max[2])) * pl.scale + 0.4;
+            const at = court.local(pl.pos);
+
+            if (@abs(at[0]) < half_width + 0.7 + r and @abs(at[1]) < half_length + cam_back + 1.2 + r) return true;
+        }
+    }
+
+    return false;
 }
 
 fn blocked(court: Court, mean: f32, low: f32) bool {
@@ -423,11 +444,15 @@ fn widestCourt() ?Court {
 
     half_length = size.half_length;
 
-    for ([_]f32{ roughest, 1.5, 3 }) |limit| {
-        for ([_]f32{ 1, 0.86 }) |k| {
-            half_width = size.half_width * k;
+    for ([_]bool{ true, false }) |clear| {
+        open_view = clear;
 
-            if (findCourt(limit)) |c| return c;
+        for ([_]f32{ roughest, 1.5, 3 }) |limit| {
+            for ([_]f32{ 1, 0.86 }) |k| {
+                half_width = size.half_width * k;
+
+                if (findCourt(limit)) |c| return c;
+            }
         }
     }
 

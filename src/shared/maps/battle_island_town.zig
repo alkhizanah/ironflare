@@ -57,6 +57,26 @@ pub fn street(x: f32, z: f32) f32 {
     return 1 - tr.smooth(2.0, 2.9, @abs(lane(x, z) - 8));
 }
 
+pub fn paving(x: f32, z: f32, fine: f32) f32 {
+    const u = x - first_row - bend(z);
+
+    if (u < -5 or u > row_gap * row_pairs - 5 or z < row_from - 6 or z > row_to + 8) return 0;
+
+    const off = lane(x, z) - 8;
+    const heart = 1 - tr.smooth(30, 62, std.math.hypot(x - 557, z - 96) + fine * 30);
+    const wide = 4.0 + 9.2 * heart;
+    const ends = tr.smooth(row_from - 6, row_from + 2, z) * (1 - tr.smooth(row_to, row_to + 8, z));
+
+    return (1 - tr.smooth(wide - 0.1, wide + 0.4, @abs(off) + fine * 1.2)) * ends;
+}
+
+pub fn alongStreet(pair: usize, z: f32, across: f32) f32 {
+    return first_row + bend(z) + @as(f32, @floatFromInt(pair)) * row_gap + across;
+}
+
+pub const street_pairs = row_pairs;
+pub const street_ends = [2]f32{ row_from, row_to };
+
 fn pickRoof(r: *Rng) kit.Roof {
     const t = r.next();
 
@@ -464,7 +484,7 @@ fn marketSquare(r: *Rng) void {
         const next = level(x1, z0, z1) + 0.12 - f.y;
         const foot = land.height(x1, mid) - f.y - 1.2;
 
-        f.put(.{ x0, foot, z0 }, .{ x1, 0, z1 }, .stone, look.slabs, .{});
+        f.put(.{ x0, foot, z0 }, .{ x1, 0, z1 }, .paving, look.flags, .{});
         f.put(.{ x1 - 0.35, 0, z0 }, .{ x1, 0.48, mid - 4.5 }, .stone, look.plinth, .{});
         f.put(.{ x1 - 0.35, 0, mid + 4.5 }, .{ x1, 0.48, z1 }, .stone, look.plinth, .{});
 
@@ -486,6 +506,12 @@ fn marketSquare(r: *Rng) void {
             },
         }
     }
+}
+
+pub fn terrace(k: usize) f32 {
+    const deep = (square[2] - square[0]) / 3;
+
+    return level(square[0] + deep * @as(f32, @floatFromInt(k)), square[1] + 1, square[3] - 1) + 0.12;
 }
 
 fn level(x: f32, z0: f32, z1: f32) f32 {

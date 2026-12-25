@@ -231,6 +231,15 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .link_libc = true,
     }) });
 
+    const boreal_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/client/boreal.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+    }) });
+
+    b.step("test-sky", "Run the aurora sky tests").dependOn(&b.addRunArtifact(boreal_tests).step);
+
     const raceroom_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/raceroom.zig"),
         .target = b.graph.host,

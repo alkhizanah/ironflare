@@ -19,13 +19,14 @@ const across = 36;
 const kind_n = 8;
 const level_n = 4;
 const max_moving = 3600;
+const spare_trees = 14;
 
 pub const near_cast: f32 = 110;
 
 const Crown = battle.Crown;
 const Group = struct { start: u32 = 0, count: u32 = 0, low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 } };
 const Plot = struct { low: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, high: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 }, at: u16 = 0 };
-const Sight = struct { seen: bool = false, fades: bool = false, level: u8 = 0, gap: f32 = 0 };
+const Sight = struct { seen: bool = false, fades: bool = false, close: bool = false, level: u8 = 0, gap: f32 = 0 };
 const Run = struct { start: u32 = 0, count: u32 = 0 };
 const Batch = struct { gap: f32, kind: u8, run: Run };
 
@@ -428,7 +429,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
     propart.tree_reach = @max(1, wide * (1 - smooth(70, 170, up)));
 
     const reach = propart.tree_reach * settings.view_dist;
-    const inner = reach * 0.7;
+    const inner = reach * 0.8;
     const outer = reach * 0.86;
     var used: u32 = 0;
     var mixed: [kind_n]Run = @splat(.{});
@@ -449,6 +450,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
         sights[plot.at] = .{
             .seen = gap[1] >= inner and gfx.sphereVisible(middle, size.length()),
             .fades = gap[0] < outer,
+            .close = gap[1] < inner or gap[0] < outer,
             .level = if (away < steps[0]) 0 else if (away < steps[1]) 1 else if (away < steps[2]) 2 else 3,
             .gap = gap[0],
         };
@@ -465,12 +467,16 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
 
         for (plots[0..plot_n]) |*plot| {
             const sight = &sights[plot.at];
-
-            if (!sight.seen) continue;
-
             const g = &groups[k * across * across + plot.at];
 
             if (g.count == 0) continue;
+
+            if (sight.close and run.count > 0) {
+                hold(r, &queue[held], &queued[held], k, held, run, close);
+                run = .{};
+            }
+
+            if (!sight.seen) continue;
 
             if (sight.fades) {
                 for (stems[g.start..][0..g.count]) |m| {
@@ -490,8 +496,10 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
 
             const level: usize = sight.level;
 
-            if (run.count > 0 and level == held and run.start + run.count == g.start) {
-                run.count += g.count;
+            const slack: u32 = if (level >= 2) spare_trees else 0;
+
+            if (run.count > 0 and level == held and g.start - (run.start + run.count) <= slack) {
+                run.count = g.start + g.count - run.start;
                 close = @min(close, sight.gap);
 
                 continue;

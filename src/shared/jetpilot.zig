@@ -253,6 +253,7 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
 
     const s = p.fly;
     const floor = f.floorAt(s.pos);
+    const corner = jetflight.cornerSpeed(p.jet().flight, s.pos.y);
     var dir = s.fwd;
     var push: f32 = 0;
     var hard = false;
@@ -295,7 +296,7 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
         },
         .dodge => {
             dir = side(m.dodge_way, s.path).scale(1.4).add(s.fwd.scale(0.35)).normalize();
-            hard = m.level != .easy;
+            hard = m.level != .easy and s.speed > corner;
             push = if (s.speed < 220) 0.6 else 0;
 
             if (f.threat(i) == null) m.move = .chase;
@@ -305,7 +306,7 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
             const tilt = @sin(m.phase * 0.9) * 0.55;
 
             dir = turn.add(s.fwd.scale(0.45)).add(vec(0, tilt, 0)).normalize();
-            hard = m.level != .easy and s.speed > 170;
+            hard = m.level != .easy and s.speed > corner;
             push = if (s.speed < 210) 1 else 0.2;
 
             if (m.held > 2.6) {
@@ -329,8 +330,8 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
 
     const ahead = s.pos.add(s.vel().scale(2.6));
     const ground = @max(floor, f.floorAt(ahead));
-    const rate = jetflight.turnRate(p.jet().flight, s.speed);
-    const need = if (s.path.y < 0) s.speed * (1 - @cos(@min(1.5, -std.math.asin(std.math.clamp(s.path.y, -1, 1))))) / rate + s.speed * 0.5 * -s.path.y else 0;
+    const rate = jetflight.turnRateAt(p.jet().flight, s.pos.y, s.speed);
+    const need = if (s.path.y < 0) s.speed * (1 - @cos(@min(1.5, -std.math.asin(std.math.clamp(s.path.y, -1, 1))))) / rate + s.speed * 0.75 * -s.path.y else 0;
 
     if (s.pos.y - need < ground + 160) {
         dir = vec(s.fwd.x, @max(0.55, dir.y), s.fwd.z).normalize();
@@ -338,7 +339,7 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
         if (s.fwd.y < -0.9) dir = s.up.add(math.up).normalize();
 
         eager = 1.3;
-        hard = s.path.y < -0.25;
+        hard = s.path.y < -0.25 and s.speed > corner;
         push = if (s.speed > 260) 0 else 0.7;
         order.gun = false;
         m.enter(.rise);

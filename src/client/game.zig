@@ -1168,7 +1168,7 @@ pub const Game = struct {
     }
 
     pub fn canJetpack(g: *const Game) bool {
-        return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving() and !battle.active();
+        return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving() and !battle.active() and !tennis.active();
     }
 
     pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {

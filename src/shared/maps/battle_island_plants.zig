@@ -6,13 +6,14 @@ const roads = @import("battle_island_roads.zig");
 const parts = @import("battle_parts.zig");
 const beds = @import("battle_plants.zig");
 const town = @import("battle_island_town.zig");
+const dress = @import("battle_island_dress.zig");
 const look = @import("battle_island_look.zig");
 
 const tr = api.terrain;
 const Vec3 = api.Vec3;
 const half_pi = api.half_pi;
 
-pub const K = enum { oak, pine, cypress, olive, palm, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb };
+pub const K = enum { oak, pine, cypress, olive, palm, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb, laundry, lamp, kafe, chair, parasol, barrow, bench, rail, mesh, blocks, lights, skip, potted };
 const kit = api.Kit(K);
 
 pub const trees = [_]maps.Tree{
@@ -59,14 +60,32 @@ pub const table = [_]api.Info{
     .{ .file = "construction/sandbags.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.304 }, .max = .{ 2.000, 1.200, 0.304 } },
     .{ .file = "construction/genset.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.250, 0.000, -0.513 }, .max = .{ 1.250, 1.864, 0.513 } },
     .{ .file = "islands/parapet.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -2.230, 0.000, -0.220 }, .max = .{ 2.230, 0.950, 0.220 } },
+    .{ .file = "islands/laundry.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -1.980, 0.000, -0.231 }, .max = .{ 1.980, 1.198, 0.231 } },
+    .{ .file = "islands/lamp.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.225, 0.000, -0.398 }, .max = .{ 0.225, 3.150, 0.398 } },
+    .{ .file = "islands/kafe.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.345, 0.000, -0.345 }, .max = .{ 0.345, 0.914, 0.345 } },
+    .{ .file = "islands/chair.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.230, 0.000, -0.225 }, .max = .{ 0.230, 0.920, 0.225 } },
+    .{ .file = "islands/parasol.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -1.358, 0.000, -1.358 }, .max = .{ 1.358, 2.688, 1.358 } },
+    .{ .file = "japan/barrow.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.275, 0.000, -0.662 }, .max = .{ 0.275, 0.743, 0.662 } },
+    .{ .file = "forest/bench.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.000, 0.000, -0.345 }, .max = .{ 1.000, 1.114, 0.345 } },
+    .{ .file = "forest/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.280, 0.000, -0.115 }, .max = .{ 1.280, 1.220, 0.115 } },
+    .{ .file = "construction/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.541 }, .max = .{ 2.000, 2.019, 0.541 } },
+    .{ .file = "construction/blocks.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.380, 0.000, -0.400 }, .max = .{ 2.380, 1.660, 0.400 } },
+    .{ .file = "construction/lights.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.620, 0.000, -0.505 }, .max = .{ 0.620, 2.400, 0.505 } },
+    .{ .file = "construction/skip.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.801, 0.000, -0.850 }, .max = .{ 1.801, 1.316, 0.850 } },
+    .{ .file = "japan/potted.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.454, 0.000, -0.445 }, .max = .{ 0.454, 1.412, 0.445 } },
 };
 
 const bed = beds.Bed(K, land);
 const Cell = beds.Cell;
 const hash = beds.hash;
 const mark = beds.mark;
-const slope = bed.slope;
-const add = bed.add;
+pub const slope = bed.slope;
+pub const add = bed.add;
+pub const hang = bed.hang;
+
+pub fn placed() []const beds.Plant {
+    return beds.list.items;
+}
 const grid = bed.grid;
 
 pub const place = bed.place;
@@ -236,17 +255,20 @@ fn footprints(spare: []const [3]f32) void {
     for (parts.rooms.items) |r| mark(r.min.x, r.min.z, r.max.x, r.max.z);
     for (spare) |s| mark(s[0] - s[2], s[1] - s[2], s[0] + s[2], s[1] + s[2]);
     yards();
+    dress.apron();
     mark(pad.x - 440, pad.z - 30, pad.x + 440, pad.z + 30);
     mark(-585, 414, -216, 545);
     doorsteps();
+    for (parts.doors.items) |d| mark(d.pos.x - 1.4, d.pos.z - 1.4, d.pos.x + 1.4, d.pos.z + 1.4);
+    dress.streetsAndSquare(spare);
     for (parts.doors.items) |d| mark(d.pos.x - 2.4, d.pos.z - 2.4, d.pos.x + 2.4, d.pos.z + 2.4);
     corners();
     kerbs();
     blocks(true);
 }
 
-fn open(x: f32, z: f32, r: f32) bool {
-    return roads.distance(x, z) > roads.half_width + 1.2 + r and land.paved(x, z) < 0.02 and town.street(x, z) < 0.02 and !beds.taken(x, z, r);
+pub fn open(x: f32, z: f32, r: f32) bool {
+    return town.paving(x, z, 0) < 0.02 and roads.distance(x, z) > roads.half_width + 1.2 + r and land.paved(x, z) < 0.02 and town.street(x, z) < 0.02 and !beds.taken(x, z, r);
 }
 
 fn forest(c: Cell) void {
@@ -274,13 +296,15 @@ fn dryland(c: Cell) void {
     const patch = tr.smooth(0.46, 0.68, tr.fbm(c.x * 0.013 + 51, c.z * 0.013 + 27));
     const h = land.height(c.x, c.z);
 
-    if (hash(c.ix, c.iz, 13) > patch * 0.5 * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or !open(c.x, c.z, 2.2)) return;
+    if (hash(c.ix, c.iz, 13) > (0.09 + patch * 0.74) * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or !open(c.x, c.z, 2.2)) return;
 
     const pick = hash(c.ix, c.iz, 14);
     const size = hash(c.ix, c.iz, 15);
     const yaw = hash(c.ix, c.iz, 16) * 6.28;
 
-    if (pick < 0.76) add(.olive, c.x, c.z, yaw, 0.9 + 0.6 * size, 0.12, 1) else if (pick < 0.88) add(.pine, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.15, 1) else add(.cypress, c.x, c.z, yaw, 0.8 + 0.5 * size, 0.1, 1);
+    const pines = 0.02 + 0.74 * tr.smooth(0.54, 0.64, tr.fbm(c.x * 0.0085 + 13, c.z * 0.0085 + 41));
+
+    if (pick > 0.93) add(.cypress, c.x, c.z, yaw, 0.8 + 0.5 * size, 0.1, 1) else if (pick < pines) add(.pine, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.15, 1) else add(.olive, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.12, 1);
 }
 
 fn palms(c: Cell) void {
@@ -305,7 +329,8 @@ fn brush(c: Cell) void {
 
     const patch = tr.smooth(0.4, 0.66, tr.fbm(c.x * 0.034 + 5, c.z * 0.034 + 71));
     const rim = 1 - @abs(f * 2 - 0.9);
-    const want = @max(f * 0.34, @max(rim * 0.55, patch * 0.4)) * tr.smooth(1.6, 3.4, h);
+    const coast = (1 - tr.smooth(60, 190, land.shoreward(c.x, c.z))) * tr.smooth(0.34, 0.56, tr.fbm(c.x * 0.022 + 15, c.z * 0.022 + 38));
+    const want = @max(@max(f * 0.34, coast * 0.6), @max(rim * 0.55, patch * 0.5)) * tr.smooth(1.6, 3.4, h);
 
     if (hash(c.ix, c.iz, 23) > want or !open(c.x, c.z, 0.9)) return;
 
@@ -351,11 +376,19 @@ fn gardens(c: Cell) void {
     const strip = @abs(town.lane(c.x, c.z) - 22.5) < 3;
     const pick = hash(c.ix, c.iz, 43);
 
-    if (pick > if (strip) @as(f32, 0.75) else 0.2) return;
+    if (pick > if (strip) @as(f32, 0.8) else 0.56) return;
 
     const kind = hash(c.ix, c.iz, 44);
     const size = hash(c.ix, c.iz, 45);
     const yaw = hash(c.ix, c.iz, 46) * 6.28;
+
+    if (!strip and kind > 0.5) {
+        const low = [_]K{ .rbush, .shrub, .rbush, .geranium, .bougain, .shrub, .barrel, .rbush, .shrub, .crates };
+
+        add(low[@intFromFloat((kind - 0.5) * 19.99)], c.x, c.z, yaw, 0.75 + 0.5 * size, 0.06, 0.6);
+
+        return;
+    }
 
     if (kind < 0.13) add(.palm, c.x, c.z, yaw, 0.75 + 0.4 * size, 0.1, 1) else if (kind < 0.26) add(.cypress, c.x, c.z, yaw, 0.75 + 0.45 * size, 0.1, 1) else if (kind < 0.46) add(.lemon, c.x, c.z, yaw, 0.85 + 0.4 * size, 0.1, 1) else if (kind < 0.6) add(.olive, c.x, c.z, yaw, 0.8 + 0.3 * size, 0.1, 1.5) else if (kind < 0.8) add(.rbush, c.x, c.z, yaw, 0.7 + 0.4 * size, 0.08, 0) else add(.geranium, c.x, c.z, yaw, 0.9 + 0.5 * size, 0.04, 0);
 }
@@ -381,6 +414,7 @@ fn boundary(p: look.Plot, seed: i32) void {
                 const tilt = @abs(land.height(if (along) x + 2 else x, if (along) z else z + 2) - land.height(if (along) x - 2 else x, if (along) z else z - 2));
 
                 add(.wall, x, z, if (along) 0 else half_pi, 1, 0.12 + tilt * 0.5, 0);
+                mark(x - @as(f32, if (along) 1.6 else 0.3), z - @as(f32, if (along) 0.3 else 1.6), x + @as(f32, if (along) 1.6 else 0.3), z + @as(f32, if (along) 0.3 else 1.6));
             }
         }
     }
@@ -411,13 +445,15 @@ pub fn plant(spare: []const [3]f32) void {
     for (look.plots, 0..) |p, i| {
         boundary(p, @intCast(i));
 
-        if (i == 4 or i == 2) orchard(p, @intCast(i));
+        if (p.crop == .grove) orchard(p, @intCast(i));
     }
+
+    dress.outside();
 
     grid(4.2, 41, gardens);
     grid(13, 31, stones);
     grid(6.8, 71, palms);
     grid(7.2, 1, forest);
-    grid(10, 11, dryland);
+    grid(8.6, 11, dryland);
     grid(6.4, 21, brush);
 }

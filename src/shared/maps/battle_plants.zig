@@ -77,6 +77,15 @@ pub fn Bed(comptime K: type, comptime land: type) type {
             if (foot > 0) mark(px - foot, pz - foot, px + foot, pz + foot);
         }
 
+        pub fn hang(kind: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
+            list.append(gpa, .{
+                .kind = @backingInt(kind),
+                .pos = .{ .x = @round(x * 32) / 32, .y = y, .z = @round(z * 32) / 32 },
+                .yaw = @round(yaw * 256) / 256,
+                .scale = @round(scale * 64) / 64,
+            }) catch {};
+        }
+
         pub fn grid(comptime size: f32, comptime salt: u32, comptime visit: fn (c: Cell) void) void {
             const n: i32 = @intFromFloat(reach * 1.33 / size);
             var iz = -n;

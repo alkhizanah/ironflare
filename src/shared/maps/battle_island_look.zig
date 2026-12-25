@@ -63,7 +63,8 @@ pub const Paint = struct {
     track: [3]f32,
     asphalt: [3]f32,
     worn: [3]f32,
-    street: [3]f32,
+    setts: [3]f32,
+    mown: [3]f32,
     line: [3]f32,
 };
 
@@ -80,7 +81,8 @@ pub const paint = Paint{
     .yard = .{ 134, 131, 124 },
     .asphalt = .{ 98, 97, 95 },
     .worn = .{ 116, 114, 109 },
-    .street = .{ 146, 141, 131 },
+    .setts = .{ 129, 132, 138 },
+    .mown = .{ 118, 124, 66 },
     .line = .{ 196, 194, 186 },
     .straw = .{ 130, 131, 78 },
     .dust = .{ 172, 157, 124 },
@@ -88,14 +90,21 @@ pub const paint = Paint{
     .track = .{ 142, 122, 97 },
 };
 
-pub const Plot = struct { x: f32, z: f32, hx: f32, hz: f32, color: [3]f32 };
+pub const Crop = enum { stubble, green, grove };
+pub const Plot = struct { x: f32, z: f32, hx: f32, hz: f32, color: [3]f32, crop: Crop };
 
 pub const plots = [_]Plot{
-    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 168, 146, 78 } },
-    .{ .x = 130, .z = 556, .hx = 44, .hz = 58, .color = .{ 96, 112, 48 } },
-    .{ .x = 380, .z = 440, .hx = 48, .hz = 44, .color = .{ 128, 100, 66 } },
-    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 142, 138, 66 } },
-    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 176, 156, 88 } },
+    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 168, 146, 78 }, .crop = .stubble },
+    .{ .x = 130, .z = 556, .hx = 44, .hz = 58, .color = .{ 96, 112, 48 }, .crop = .green },
+    .{ .x = 380, .z = 440, .hx = 48, .hz = 44, .color = .{ 128, 100, 66 }, .crop = .grove },
+    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 142, 138, 66 }, .crop = .green },
+    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 176, 156, 88 }, .crop = .grove },
+    .{ .x = -560, .z = 748, .hx = 64, .hz = 42, .color = .{ 172, 150, 82 }, .crop = .stubble },
+    .{ .x = -418, .z = 742, .hx = 54, .hz = 46, .color = .{ 104, 118, 52 }, .crop = .grove },
+    .{ .x = -676, .z = 716, .hx = 40, .hz = 44, .color = .{ 132, 106, 70 }, .crop = .grove },
+    .{ .x = 706, .z = -92, .hx = 34, .hz = 40, .color = .{ 164, 144, 80 }, .crop = .stubble },
+    .{ .x = 694, .z = -196, .hx = 32, .hz = 46, .color = .{ 124, 104, 66 }, .crop = .grove },
+    .{ .x = -668, .z = -66, .hx = 34, .hz = 48, .color = .{ 108, 120, 54 }, .crop = .grove },
 };
 
 pub const palette: api.Palette = .{
@@ -141,6 +150,7 @@ pub const walls = [_]Wall{
 
 pub const tiles = [_][3]f32{ .{ 142, 102, 82 }, .{ 128, 95, 79 }, .{ 152, 116, 95 }, .{ 120, 91, 78 }, .{ 140, 110, 90 } };
 pub const slabs = [3]f32{ 142, 132, 113 };
+pub const flags = [3]f32{ 150, 142, 126 };
 pub const shutters = [_][3]f32{ .{ 92, 106, 92 }, .{ 104, 84, 62 }, .{ 96, 110, 118 }, .{ 122, 100, 74 } };
 pub const floors = [_][3]f32{ .{ 168, 138, 106 }, .{ 150, 142, 128 }, .{ 138, 104, 74 } };
 pub const cloth = [_][3]f32{ .{ 150, 140, 122 }, .{ 112, 118, 112 }, .{ 142, 112, 90 } };
@@ -153,6 +163,7 @@ pub const screed = [3]f32{ 162, 153, 137 };
 pub const hollow = [3]f32{ 74, 64, 54 };
 pub const stalls = [_][3]f32{ .{ 206, 192, 160 }, .{ 122, 138, 126 }, .{ 168, 122, 96 } };
 pub const wares = [_][3]f32{ .{ 176, 116, 58 }, .{ 128, 134, 76 }, .{ 160, 76, 60 } };
+pub const earth = [3]f32{ 104, 84, 62 };
 pub const crate = [3]f32{ 146, 114, 78 };
 pub const pole = [3]f32{ 92, 76, 60 };
 pub const slab = [3]f32{ 146, 143, 135 };

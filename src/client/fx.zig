@@ -132,7 +132,7 @@ pub const Fx = struct {
 
         rl.BeginBlendMode(rl.BLEND_ALPHA);
         marks(fx, v, g, false);
-        @import("parachute.zig").wall(v.eye, g.time);
+        @import("parachute.zig").streaks(v.eye);
 
         courtfx.under(r, fx, v, g);
         @import("pointshud.zig").ground(g, v.eye);

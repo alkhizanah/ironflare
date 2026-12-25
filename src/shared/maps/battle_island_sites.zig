@@ -200,6 +200,68 @@ pub fn airfield() void {
 
     tent(-300, 408, 0, 2);
     tent(-309, 400, 0, 2);
+
+    hall(-466, 407, 0, .{ .w = 24, .d = 14, .h = 4.6, .rise = 1.9, .open = 4.2, .mat = .corrugated, .color = look.shed, .roof = look.tin, .place = 2 });
+
+    for ([_][4]f32{ .{ -230, 418, 0, 0 }, .{ -230, 421.2, 0, 2 }, .{ -230, 419.6, 2.6, 4 }, .{ -238, 418.4, 0, 1 }, .{ -590, 454, 0, 3 }, .{ -590, 457.4, 0, 0 } }) |c| {
+        const f = stand(c[0], c[1], 0, 6.1, 2.44);
+
+        container(f, 0.1 + c[2], look.boxes[@intFromFloat(c[3])], false, 2);
+    }
+
+    for ([_]f32{ -532, -488, -444, -352, -306, -262 }) |x| lamp(x, 424.6, 0);
+
+    markings();
+}
+
+fn markings() void {
+    const floor = Frame{ .x = 0, .z = 0, .y = land.runway_pad.y };
+    const thin: parts.How = .{ .solid = false, .fine = true };
+    const flush: parts.How = .{ .solid = false };
+    const edge = [2]f32{ 424, 486 };
+
+    for (0..12) |g| {
+        const x0 = -591 + @as(f32, @floatFromInt(g)) * 31.1666;
+
+        parts.owner += 1;
+
+        for (0..6) |i| {
+            const z = edge[0] + 5 + @as(f32, @floatFromInt(i)) * 10.4;
+
+            floor.put(.{ x0, -0.1, z - 0.025 }, .{ x0 + 31.1666, 0.012, z + 0.025 }, .dark, look.gloom, thin);
+        }
+
+        for (0..3) |i| {
+            const x = x0 + 5.2 + @as(f32, @floatFromInt(i)) * 10.39;
+
+            floor.put(.{ x - 0.025, -0.1, edge[0] }, .{ x + 0.025, 0.012, edge[1] }, .dark, look.gloom, thin);
+        }
+
+        floor.put(.{ x0, -0.1, 467.9 }, .{ x0 + 31.1666, 0.02, 468.1 }, .trim, look.hazard, flush);
+    }
+
+    for ([_]f32{ -560, -250 }) |x| {
+        parts.owner += 1;
+        floor.put(.{ x - 0.1, -0.1, 468.1 }, .{ x + 0.1, 0.02, 537 }, .trim, look.hazard, flush);
+
+        for (0..2) |k| {
+            const z = 531 + @as(f32, @floatFromInt(k)) * 1.1;
+
+            for (0..8) |i| {
+                const at_x = x - 9.2 + @as(f32, @floatFromInt(i)) * 2.4;
+
+                floor.put(.{ at_x, -0.1, z }, .{ at_x + 1.5, 0.02, z + 0.3 }, .trim, look.hazard, thin);
+            }
+        }
+    }
+
+    for ([_]f32{ -427, -383, -340 }) |x| {
+        parts.owner += 1;
+
+        for ([_]f32{ -8, 8 }) |o| floor.put(.{ x + o - 0.08, -0.1, 430 }, .{ x + o + 0.08, 0.018, 462 }, .trim, look.trim, thin);
+
+        floor.put(.{ x - 8, -0.1, 429.9 }, .{ x + 8, 0.018, 430.06 }, .trim, look.trim, thin);
+    }
 }
 
 pub fn fort() void {

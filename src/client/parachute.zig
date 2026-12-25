@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const ride = @import("ride.zig");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
@@ -33,9 +34,6 @@ const arc: f32 = 0.66;
 const lift: f32 = 6.4;
 const loot_reach: f32 = 75;
 const canopy_reach: f32 = 600;
-const wall_reach: f32 = 420;
-const wall_tall: f32 = 70;
-const wall_piece: f32 = 6;
 const fine_ground: f32 = 400;
 const dyes = [_][2][3]f32{
     .{ .{ 214, 120, 44 }, .{ 226, 216, 190 } },
@@ -289,7 +287,7 @@ fn drawPlane(r: *gfx.Renderer, g: *const Game, eye: Vec3) void {
 
 pub const Pose = struct { basis: Basis, shift: Vec3 };
 
-pub fn lean(i: usize, yaw: f32) ?Pose {
+pub fn lean(i: usize) ?Pose {
     const slot = @min(i, game_mod.you);
 
     if (!battle.active() or !battle.state.live) return null;
@@ -298,16 +296,83 @@ pub fn lean(i: usize, yaw: f32) ?Pose {
 
     if (s.stage != .falling) return null;
 
-    const flat = Basis.yawed(yaw);
-    const flatness = (1 - s.fall.bloom) * math.clamp01(s.fall.time * 1.6);
-    const push = std.math.clamp(s.fall.vel.dot(flat.z) / shared.battle.dive_drift, -1, 1);
-    const side = std.math.clamp(s.fall.vel.dot(flat.x) / shared.battle.dive_drift, -1, 1);
-    const pitch = flatness * (1.1 + 0.35 * push) + s.fall.bloom * push * 0.16;
-    const sway = s.fall.bloom * 0.03 * @sin(s.fall.time * 1.7 + @as(f32, @floatFromInt(slot)));
-    const basis = turned(turned(flat, flat.x, pitch), flat.z, -side * (0.4 * flatness + 0.2 * s.fall.bloom) + sway);
-    const hang = 1 + 0.4 * s.fall.bloom;
+    const flat = Basis.yawed(s.fall.yaw);
+    const up = s.fall.open();
+    const laid = (1 - up) * math.clamp01(s.fall.time * 1.4);
+    const roll = laid * std.math.clamp(s.fall.pull.dot(flat.x) * 0.075, -0.5, 0.5);
+    const waver = laid * 0.045 * @sin(s.fall.time * 3.1 + @as(f32, @floatFromInt(slot)));
+    const prone = turned(turned(flat, flat.x, laid * (1.36 + 0.62 * @max(0, s.fall.dive) + 0.22 * @min(0, s.fall.dive))), flat.z, waver - roll);
+    const pole = vec(s.fall.tilt[0], 1, s.fall.tilt[1]).normalize();
+    const axis = math.up.cross(pole);
+    const bend = axis.length();
+    const hung = if (bend > 0.001) turned(prone, axis.scale(1 / bend), std.math.asin(@min(1, bend))) else prone;
+    const hang = 1 + 0.35 * up;
 
-    return .{ .basis = basis, .shift = math.up.sub(basis.y).scale(hang) };
+    return .{ .basis = hung, .shift = math.up.sub(hung.y).scale(hang) };
+}
+
+pub const Limbs = struct { laid: f32 = 0, dive: f32 = 0, up: f32 = 0, brake: [2]f32 = .{ 0, 0 }, reach: f32 = 0, jerk: f32 = 0, time: f32 = 0 };
+
+pub fn limbs(i: usize) ?Limbs {
+    if (!battle.active() or !battle.state.live) return null;
+
+    const s = &battle.state.souls[@min(i, game_mod.you)];
+
+    if (s.stage != .falling) return null;
+
+    const f = &s.fall;
+    const up = f.open();
+    const pull = 0.12 + 0.75 * f.brake;
+    const low = f.pos.y - battle.floorBelow(f.pos);
+
+    return .{
+        .laid = (1 - up) * math.clamp01(f.time * 1.4),
+        .dive = math.clamp01(f.dive),
+        .up = up,
+        .brake = .{ math.clamp01(pull + @max(0, f.bank) * 0.7), math.clamp01(pull + @max(0, -f.bank) * 0.7) },
+        .reach = up * math.clamp01(1 - low / 7),
+        .jerk = 4 * f.bloom * (1 - f.bloom),
+        .time = f.time + @as(f32, @floatFromInt(i)) * 1.7,
+    };
+}
+
+fn blend(l: Limbs, side: f32, free: [3]f32, dive: [3]f32, hung: [3]f32) Vec3 {
+    const prone = vec(free[0], free[1], free[2]).lerp(vec(dive[0], dive[1], dive[2]), l.dive);
+    const at = prone.lerp(vec(hung[0], hung[1], hung[2]), l.up);
+
+    return .{ .x = at.x * side, .y = at.y, .z = at.z };
+}
+
+pub fn brace(sk: *const ride.Skeleton, joints: []rl.Transform, l: Limbs) void {
+    if (!sk.ok) return;
+
+    const arch = (-0.5 * (1 - l.dive) + 0.05) * l.laid + 0.16 * l.jerk;
+
+    for ([3]usize{ sk.spine1, sk.spine2, sk.chest }) |bone| ride.turn(sk, joints, bone, .{ .x = @sin(arch / 6), .y = 0, .z = 0, .w = @cos(arch / 6) });
+
+    ride.turn(sk, joints, sk.neck, .{ .x = @sin(-0.3 * l.laid), .y = 0, .z = 0, .w = @cos(-0.3 * l.laid) });
+
+    for (0..2) |i| {
+        const phase = l.time * 17 + @as(f32, @floatFromInt(i)) * 2.3;
+        const flutter = vec(@sin(phase * 0.7), @sin(phase), @sin(phase * 1.31)).scale(0.028 * l.laid);
+        const idle = @sin(l.time * 1.9 + @as(f32, @floatFromInt(i)) * 0.8) * 0.05 * l.up;
+
+        limb(sk, joints, .arm, i, blend(l, 1, .{ 0.7, 0.52, 0.06 }, .{ 0.34, -0.86, -0.24 }, .{ 0.2, 0.93 - 1.2 * l.brake[i], 0.24 + 0.16 * l.brake[i] }).add(flutter), blend(l, 1, .{ 1, -0.8, -0.1 }, .{ 0.6, 0, -1 }, .{ 1, -0.35, -0.15 }));
+        limb(sk, joints, .leg, i, blend(l, 1, .{ 0.3, -0.72, -0.5 }, .{ 0.12, -0.97, -0.16 }, .{ 0.12, -0.93 + 0.1 * l.reach, 0.1 + idle + 0.36 * l.reach + 0.45 * l.jerk }).add(flutter), vec(0.16, 0.1, 1));
+    }
+}
+
+fn limb(sk: *const ride.Skeleton, joints: []rl.Transform, which: enum { arm, leg }, i: usize, to: Vec3, pole: Vec3) void {
+    const l = if (which == .arm) sk.arms[i] else sk.legs[i];
+    const a = joints[l.root].translation;
+    const b = joints[l.mid].translation;
+    const c = joints[l.end].translation;
+    const long = vec(b.x - a.x, b.y - a.y, b.z - a.z).length() + vec(c.x - b.x, c.y - b.y, c.z - b.z).length();
+    const side = std.math.sign(a.x);
+    const at: rl.Vector3 = .{ .x = a.x + to.x * side * long, .y = a.y + to.y * long, .z = a.z + to.z * long };
+    const knee: rl.Vector3 = .{ .x = pole.x * side, .y = pole.y, .z = pole.z };
+
+    if (which == .arm) ride.hold(sk, joints, i, at, knee) else ride.placeFoot(sk, joints, i, at, knee, true);
 }
 
 fn turned(b: Basis, axis: Vec3, angle: f32) Basis {
@@ -332,11 +397,15 @@ fn drawCanopies(r: *gfx.Renderer, g: *const Game, eye: Vec3) void {
 
         if (gap > canopy_reach or !gfx.sphereVisible(pos.add(.{ .y = 4 }), 7)) continue;
 
-        const pose = lean(i, if (own) g.yaw else g.bots.items[i].yaw) orelse continue;
+        const pose = lean(i) orelse continue;
         const b = pose.basis;
         const k = s.fall.bloom;
-        const open = 0.12 + 0.88 * k * (2 - k);
-        const grown: Basis = .{ .x = b.x.scale(open), .y = b.y.scale(0.55 + 0.45 * open), .z = b.z.scale(0.3 + 0.7 * open) };
+        const full = s.fall.open();
+        const flap = (1 - full) * 0.1 * @sin(s.fall.time * 31);
+        const breath = full * 0.012 * @sin(s.fall.time * 7.3 + @as(f32, @floatFromInt(i)));
+        const wide = 0.05 + 0.95 * full * full + flap * full + breath;
+        const tall = @min(1.12, 0.35 + 1.1 * k) - 0.12 * math.clamp01((k - 0.6) * 2.5);
+        const grown: Basis = .{ .x = b.x.scale(wide), .y = b.y.scale(tall), .z = b.z.scale(0.12 + 0.88 * full - flap + s.fall.brake * 0.05 * full) };
         const at = mesh.transform(pos.add(pose.shift), grown, 1);
 
         r.draw(canopies[if (own) 0 else 1 + i % (dyes.len - 1)], at, gap < 60);
@@ -404,76 +473,50 @@ pub fn draw(r: *gfx.Renderer, models: *const models_mod.Models, arts: *const [sh
     drawLoot(r, models, arts, eye);
 }
 
-fn ink(alpha: f32) void {
-    rlgl.rlColor4ub(142, 204, 255, @intFromFloat(std.math.clamp(alpha, 0, 1) * 255));
+const streak_count = 130;
+const streak_box: f32 = 15;
+
+fn wrapped(seed: f32, eye: f32) f32 {
+    const v = seed * streak_box * 2 - eye;
+
+    return v - streak_box * 2 * @round(v / (streak_box * 2));
 }
 
-fn stain(alpha: f32) void {
-    rlgl.rlColor4ub(52, 140, 255, @intFromFloat(std.math.clamp(alpha, 0, 1) * 255));
-}
+pub fn streaks(eye: Vec3) void {
+    if (!battle.falling()) return;
 
-fn footOf(p: Vec3) f32 {
-    return @max(terrain.height(p.x, p.z), terrain.waterSurface(p.x, p.z) orelse -1e9);
-}
+    const f = &battle.me().fall;
+    const quick = f.vel.length();
+    const level = math.clamp01((quick - 16) / 34);
 
-pub fn wall(eye: Vec3, time: f32) void {
-    if (!battle.active() or !battle.state.live) return;
+    if (level < 0.02) return;
 
-    const now = battle.state.storm.now();
-    const ring = now.circle;
-
-    if (ring.r < 0.2 or ring.r > battle.state.storm.rings[0].r * 0.99) return;
-
-    const whole = std.math.clamp(@round(std.math.tau * ring.r / wall_piece), 20, 4000);
-    const step = std.math.tau / whole;
-    const near = @min(std.math.tau, 2 * wall_reach / ring.r);
-    const count: usize = @intFromFloat(@min(whole, @ceil(near * 2 / step)));
-    const middle = @round(std.math.atan2(eye.x - ring.x, eye.z - ring.z) / step);
-    const first = middle - @as(f32, @floatFromInt(count / 2));
-    var p1 = vec(ring.x + @sin(first * step) * ring.r, 0, ring.z + @cos(first * step) * ring.r);
-    var g1 = footOf(p1);
+    const way = f.vel.scale(1 / quick);
+    const long = quick * 0.034;
 
     rlgl.rlSetTexture(0);
     rlgl.rlBegin(rlgl.RL_QUADS);
 
-    for (0..count) |i| {
-        const a1 = (first + @as(f32, @floatFromInt(i + 1))) * step;
-        const p0 = p1;
-        const g0 = g1;
+    for (0..streak_count) |i| {
+        const k: f32 = @floatFromInt(i + 1);
+        const to = vec(wrapped(@mod(k * 0.7548777, 1), eye.x), wrapped(@mod(k * 0.5698403, 1), eye.y), wrapped(@mod(k * 0.3819660, 1), eye.z));
+        const gap = to.length();
+        const shown = math.clamp01((gap - 2.2) / 3) * math.clamp01((streak_box - gap) / 5);
 
-        p1 = vec(ring.x + @sin(a1) * ring.r, 0, ring.z + @cos(a1) * ring.r);
+        if (shown < 0.02) continue;
 
-        const gap = p0.lerp(p1, 0.5).sub(eye).flatLength();
+        const mid = eye.add(to);
+        const side = to.cross(way).normalize().scale(0.008 + gap * 0.0012);
+        const head = mid.add(way.scale(long * 0.5));
+        const tail = mid.sub(way.scale(long * 0.5));
+        const alpha: u8 = @intFromFloat(120 * level * shown);
 
-        g1 = if (gap > wall_reach) g0 else footOf(p1);
-
-        if (gap > wall_reach) continue;
-
-        const far = @min(1, (1 - gap / wall_reach) * 1.6);
-        const levels = [_][2]f32{ .{ -1.5, 0.6 }, .{ 0.5, 0.46 }, .{ 9, 0.4 }, .{ 30, 0.3 }, .{ wall_tall, 0 } };
-
-        for (levels[0 .. levels.len - 1], levels[1..]) |low, high| {
-            stain(low[1] * far);
-            rlgl.rlVertex3f(p0.x, g0 + low[0], p0.z);
-            rlgl.rlVertex3f(p1.x, g1 + low[0], p1.z);
-            stain(high[1] * far);
-            rlgl.rlVertex3f(p1.x, g1 + high[0], p1.z);
-            rlgl.rlVertex3f(p0.x, g0 + high[0], p0.z);
-        }
-
-        ink(0.85 * far);
-        rlgl.rlVertex3f(p0.x, g0 + 0.02, p0.z);
-        rlgl.rlVertex3f(p1.x, g1 + 0.02, p1.z);
-        rlgl.rlVertex3f(p1.x, g1 + 0.16, p1.z);
-        rlgl.rlVertex3f(p0.x, g0 + 0.16, p0.z);
-
-        const rise = @mod(time * 1.6 + @mod(first + @as(f32, @floatFromInt(i)), 3) * 2.1, 6.3);
-
-        ink(0.5 * far * (1 - rise / 6.3));
-        rlgl.rlVertex3f(p0.x, g0 + rise, p0.z);
-        rlgl.rlVertex3f(p1.x, g1 + rise, p1.z);
-        rlgl.rlVertex3f(p1.x, g1 + rise + 0.12, p1.z);
-        rlgl.rlVertex3f(p0.x, g0 + rise + 0.12, p0.z);
+        rlgl.rlColor4ub(255, 255, 255, 0);
+        rlgl.rlVertex3f(tail.x - side.x, tail.y - side.y, tail.z - side.z);
+        rlgl.rlVertex3f(tail.x + side.x, tail.y + side.y, tail.z + side.z);
+        rlgl.rlColor4ub(255, 255, 255, alpha);
+        rlgl.rlVertex3f(head.x + side.x, head.y + side.y, head.z + side.z);
+        rlgl.rlVertex3f(head.x - side.x, head.y - side.y, head.z - side.z);
     }
 
     rlgl.rlEnd();

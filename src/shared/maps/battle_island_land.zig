@@ -146,8 +146,20 @@ pub fn padMask(x: f32, z: f32) f32 {
     return m;
 }
 
+pub fn airside(x: f32, z: f32) f32 {
+    const gap = @min(boxGap(x, z, -430, 560, 400, 70), boxGap(x, z, -400, 450, 196, 66));
+
+    if (gap > 26) return 0;
+
+    return 1 - smooth(0, 26, gap + (fbm(x * 0.05 + 9, z * 0.05 + 2) - 0.47) * 40);
+}
+
+pub const aprons = [_][4]f32{ .{ -404, 455, 187, 31 }, .{ -560, 512, 10, 28 }, .{ -250, 512, 10, 28 } };
+
 pub fn paved(x: f32, z: f32) f32 {
     var m: f32 = 0;
+
+    for (aprons) |a| m = @max(m, 1 - smooth(-0.3, 0.5, boxGap(x, z, a[0], a[1], a[2], a[3])));
 
     for (pads) |p| {
         if (p.paved > 0) m = @max(m, p.paved * (1 - smooth(0, 3, boxGap(x, z, p.x, p.z, p.hx, p.hz))));

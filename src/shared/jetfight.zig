@@ -23,17 +23,19 @@ pub const Jet = struct {
     flares: u8 = 4,
 };
 
+const rated = jetflight.rated;
+
 pub const jets = [_]Jet{
-    .{ .flight = .{ .turn = 1.06, .roll = 1.08, .burn = 560 }, .racks = 4 },
-    .{ .flight = .{ .turn = 0.96, .roll = 1.1, .burn = 610, .cruise = 440, .push = 1.12, .burner = 13 }, .hp = 92, .racks = 3, .flares = 5 },
-    .{ .flight = .{ .turn = 1.12, .roll = 1.1, .burn = 540, .hold = 1.05 }, .hp = 94, .racks = 4 },
-    .{ .flight = .{ .turn = 1.03, .burn = 555, .hold = 1.06 }, .hp = 104, .racks = 5 },
-    .{ .flight = .{ .turn = 1.08, .roll = 1.1, .burn = 590, .push = 1.1 }, .racks = 5 },
-    .{ .flight = .{ .turn = 1.08, .roll = 1.18, .burn = 550, .hold = 1.04 }, .hp = 98, .racks = 3, .flares = 5 },
-    .{ .flight = .{ .turn = 1.14, .roll = 1.02, .burn = 575, .hold = 1.12 }, .hp = 110, .racks = 6 },
-    .{ .flight = .{ .turn = 0.98, .roll = 0.95, .burn = 550, .hold = 1.1 }, .hp = 112, .racks = 5 },
-    .{ .flight = .{ .turn = 1.04, .roll = 1.14, .burn = 640, .cruise = 455, .push = 1.25, .burner = 14 }, .racks = 3 },
-    .{ .flight = .{ .turn = 0.8, .roll = 0.62, .burn = 500, .cruise = 385, .push = 0.82 }, .hp = 180, .racks = 7, .flares = 6 },
+    .{ .flight = rated(.{ .mass = 11.4, .wing = 28, .wet = 124, .roll = 1.08 }), .racks = 4 },
+    .{ .flight = rated(.{ .mass = 10.6, .wing = 23, .wet = 134, .limit = 8.5, .slender = 0.155, .whip = 0.2, .roll = 1.15, .burn = 610, .cruise = 440, .burner = 13 }), .hp = 92, .racks = 3, .flares = 5 },
+    .{ .flight = rated(.{ .mass = 9.2, .wing = 26, .wet = 92, .slender = 0.135, .whip = 0.5, .roll = 1.12, .burn = 540 }), .hp = 94, .racks = 4 },
+    .{ .flight = rated(.{ .mass = 13.6, .wing = 33, .wet = 138, .slender = 0.11, .burn = 555 }), .hp = 104, .racks = 5 },
+    .{ .flight = rated(.{ .mass = 15.2, .wing = 41, .wet = 176, .slender = 0.13, .whip = 0.6, .roll = 1.08, .burn = 590 }), .racks = 5 },
+    .{ .flight = rated(.{ .mass = 11.8, .wing = 31, .wet = 126, .slender = 0.115, .roll = 1.2, .burn = 550 }), .hp = 98, .racks = 3, .flares = 5 },
+    .{ .flight = rated(.{ .mass = 19.5, .wing = 59, .wet = 236, .slender = 0.105, .whip = 1, .roll = 1.02, .burn = 575 }), .hp = 110, .racks = 6 },
+    .{ .flight = rated(.{ .mass = 17, .wing = 46, .wet = 172, .limit = 7.6, .slender = 0.105, .whip = 0.7, .roll = 0.95, .burn = 550 }), .hp = 112, .racks = 5 },
+    .{ .flight = rated(.{ .mass = 21, .wing = 56, .wet = 290, .slender = 0.14, .whip = 0.85, .roll = 1.1, .burn = 640, .cruise = 455, .burner = 14 }), .racks = 3 },
+    .{ .flight = rated(.{ .mass = 39, .wing = 104, .wet = 260, .limit = 5.6, .slender = 0.075, .whip = 0, .roll = 0.62, .burn = 500, .cruise = 385 }), .hp = 180, .racks = 7, .flares = 6 },
 };
 
 pub const Level = enum { easy, normal, hard };

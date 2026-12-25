@@ -2162,6 +2162,10 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        // Two spare codes route Suburb footways and roads to their own
     \\        // existing relief channels. No extra sample in the gameplay shader.
     \\        bakeLayer = terrainPave.x > 1.0 && lum > 0.385 ? 14.0 : 15.0;
+    \\        if (abs(terrainPave.x - 0.08) < 0.001 && lum > 0.40 && g.b > g.r - 0.008) {
+    \\            bakeLayer = 14.0;
+    \\            col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.80), pave);
+    \\        }
     \\        bakeDetail = pave;
     \\    }
     \\#endif
@@ -2231,8 +2235,15 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
 ;
 
 const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib.water_slope_slice}) ++
+    \\vec3 borealGlow(vec3 d) {
+    \\    float side = d.z * sunDir.x - d.x * sunDir.z;
+    \\    float along = dot(d.xz, sunDir.xz);
+    \\    float wave = 0.12 + side * side * (0.8 + 0.25 * sin(9.0 * along + 1.3));
+    \\    float high = 3.0 * (d.y - 0.34 - 0.15 * along);
+    \\    return mix(vec3(0.02, 0.44, 0.24), vec3(0.18, 0.24, 0.42), smoothstep(0.25, 0.7, d.y)) * (exp2(-high * high) * smoothstep(0.0, 0.22, d.y) * wave);
+    \\}
     \\vec3 skyEnv(vec3 d, float lod) {
-    \\    if (reflectedAir.w > 0.5) return skyTint(d);
+    \\    if (reflectedAir.w > 0.5) return skyTint(d) + borealGlow(d) * (reflectedAir.w - 1.0);
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
     \\    return textureLod(envMap, euv, lod).rgb * skyResponse.rgb;
     \\}
@@ -3580,7 +3591,12 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    if (l > 13.5) {
     \\#ifdef PAVE_SCALE
     \\        highp vec2 turned = vec2(dot(worldPos.xz, vec2(0.81, 0.59)), dot(worldPos.xz, vec2(-0.59, 0.81)));
-    \\        vec4 surface = vec4(0.0, 0.0, (texture(matLib, vec3(turned * 0.54, 37.0)).r - 0.355) * 1.25 + (texture(matLib, vec3(worldPos.zx * 0.083, 37.0)).r - 0.355) * 0.95, 0.0);
+    \\        vec4 surface = vec4(0.0);
+    \\        if (l < 14.5) {
+    \\            surface.b = (texture(matLib, vec3(turned * 0.40, 31.0)).r - 0.5) * 2.3;
+    \\        } else {
+    \\            surface.b = (texture(matLib, vec3(turned * 0.54, 37.0)).r - 0.355) * 1.25 + (texture(matLib, vec3(worldPos.zx * 0.083, 37.0)).r - 0.355) * 0.95;
+    \\        }
     \\        surface.a = surface.b * 1.6;
     \\#else
     \\        vec4 surface = texture(groundDetail, worldPos.xz * 0.42) - 0.5;
@@ -4983,7 +4999,7 @@ const sky_body =
     \\#ifdef CLOUD_BAKE
     \\    if (skyMode < 0.0) {
     \\        vec3 sky = environmentSky(d, clamp(d.y, 0.0, 1.0));
-    \\        finalColor = vec4(sky, skyTransmission);
+    \\        finalColor = vec4(sky, 1.0);
     \\        return;
     \\    }
     \\#endif
@@ -5720,6 +5736,7 @@ const SkyLocs = struct {
 };
 
 const skycache = @import("skycache.zig");
+const aurora = @import("aurora.zig");
 var cached_sky_programs: ?skycache.Programs = null;
 var force_cached_photo: ?bool = null;
 var tried_cached_photo = false;
@@ -6767,7 +6784,7 @@ fn makeClouds() c_uint {
     return id;
 }
 
-fn asMat(comptime T: type, m: anytype) T {
+pub fn asMat(comptime T: type, m: anytype) T {
     return @as(*const T, @ptrCast(&m)).*;
 }
 
@@ -7017,6 +7034,8 @@ pub const Renderer = struct {
     night_field: rl.Texture2D = .{},
     sky_mesh: rl.Mesh,
     sky_at: rl.Matrix = .{},
+    sky_sun: [3]f32 = .{ 1, 0, 0 },
+    sky_clock: f32 = 0,
     locs: Locs,
     sky_locs: SkyLocs,
     photo_sky: ?PhotoSky,
@@ -7389,7 +7408,6 @@ pub const Renderer = struct {
 
     fn loadNightField(id: Environment.Id) rl.Texture2D {
         const bytes: []const u8 = switch (id) {
-            .aurora => @embedFile("baked/aurora.jpg"),
             .dawn => @embedFile("baked/dawn.jpg"),
             .golden_hour => @embedFile("baked/golden_hour.jpg"),
             .rainy => @embedFile("baked/rainy.jpg"),
@@ -7422,6 +7440,7 @@ pub const Renderer = struct {
         }
         r.rain_film = .{};
         r.lamps.release();
+        aurora.release();
         if (r.night_field.id != 0) rl.UnloadTexture(r.night_field);
         r.night_field = .{};
     }
@@ -7435,7 +7454,8 @@ pub const Renderer = struct {
         r.day_clouds = if (id == .midday and std.mem.eql(u8, skyName(), "alpine_day")) r.environment.clouds else 0;
         r.releaseEnvironment();
         r.night_field = loadNightField(id);
-        if ((id == .aurora or id == .galaxy) and r.night_field.id == 0)
+        if (r.environment.curtain > 0) aurora.load();
+        if (id == .galaxy and r.night_field.id == 0)
             r.environment = mapEnvironment(shared.terrain.current, .moonlight);
         r.lamps = .build(r.environment.lamps);
         // A map with no lamp fixtures can still have glowing windows.
@@ -7969,6 +7989,8 @@ pub const Renderer = struct {
         rlgl.rlActiveTextureSlot(0);
 
         r.setSky(sun, time);
+        r.sky_sun = sun;
+        r.sky_clock = time * sky_rate;
 
         const lighting = r.lightingParams();
         if (assets.mobile and r.phase == .main and combatMap() and r.scenery.gun_programs[2] != null) {
@@ -8047,7 +8069,7 @@ pub const Renderer = struct {
                     .bake_yaw = 0,
                     .sky = .{ .zenith = r.zenith, .horizon = r.fog_color, .sun = sun, .rain = r.environment.rain, .sunset = r.environment.sunset, .night = r.environment.night, .curtain = r.environment.curtain, .dust = r.environment.dust, .field = r.dayField() },
                 };
-                if (programs.select(params, 0, r.haze_color, sky_mode, time * sky_rate)) {
+                if (programs.select(params, 0, r.haze_color, sky_mode)) {
                     r.sky_material.shader = programs.draw;
                     return;
                 }
@@ -8067,7 +8089,7 @@ pub const Renderer = struct {
                             .clouds = r.day_clouds,
                             .bake_yaw = if (r.day_clouds > 0) photo_yaw else 0,
                         };
-                        if (programs.select(params, photo_yaw, r.haze_color, sky_mode, 0)) {
+                        if (programs.select(params, photo_yaw, r.haze_color, sky_mode)) {
                             r.sky_material.shader = programs.draw;
                             return;
                         }
@@ -8439,7 +8461,7 @@ pub const Renderer = struct {
         const response = [4]f32{ p.fill[0], p.fill[1], p.fill[2], p.rain };
         litUniform(l.sky_response, &response, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.lamp_grid, &r.lamps.params, rl.SHADER_UNIFORM_VEC4);
-        const air = [4]f32{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 };
+        const air = [4]f32{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 + p.curtain };
         litUniform(l.reflected_air, &air, rl.SHADER_UNIFORM_VEC4);
         if (p.rain > 0 and l.rain_time >= 0) {
             const t: f32 = clock orelse @floatCast(rl.GetTime());
@@ -9710,6 +9732,7 @@ pub const Renderer = struct {
         if (r.night_field.id != 0) albedo.* = r.night_field;
         rl.DrawMesh(r.sky_mesh, r.sky_material, r.sky_at);
         albedo.* = saved;
+        if (r.environment.curtain > 0) aurora.draw(r.sky_at, r.sky_sun, r.sky_clock);
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();
     }

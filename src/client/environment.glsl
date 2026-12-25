@@ -51,9 +51,6 @@ float basin(vec2 p, vec2 center, vec2 scale) {
     return dot(v,v);
 }
 
-// The cached aurora leaves room behind the moon for the animated curtain.
-float skyTransmission = 1.0;
-
 // Project the near face into a tangent frame aligned with the light.
 // Only pixels on the disk need the lunar seas and highland detail.
 vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
@@ -87,8 +84,8 @@ vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
     albedo += 0.12*exp2(-basin(uv,vec2(-0.14,-0.68),vec2(11.0)));
     vec3 disk = vec3(0.965,0.982,1.0)*albedo*(0.70+0.30*smoothstep(-0.12,0.57,light))
               + vec3(0.018,0.028,0.048);
-    skyTransmission = smoothstep(radius-aa,radius+aa,angle);
-    return mix(mix(disk, disk*vec3(0.40,0.59,0.62)+vec3(0.10,0.30,0.34),weather.z),sky,skyTransmission);
+    disk = mix(disk, disk*vec3(0.80,0.90,0.90),weather.z);
+    return mix(disk,sky,smoothstep(radius-aa,radius+aa,angle));
 }
 
 vec3 skyLow(vec2 uv, vec2 dx, vec2 dy, float rise) {
@@ -102,16 +99,11 @@ vec3 skyLow(vec2 uv, vec2 dx, vec2 dy, float rise) {
 }
 
 // A direction lookup in the same frame as the moon. The fitted map stores
-// extended emission only. Keep point sources pinned as the curtain drifts.
+// extended emission only.
 vec3 nightField(vec2 p, float h, float rise) {
     // The calibration camera is 0.1875 radians east of the Alpine moon.
     float az = 0.1875 - atan(p.x, p.y + 1e-7);
     vec2 uv = vec2(az*(0.5/PI) + 0.5, h);
-    if (weather.z > 0.0) {
-        float a = sin(3.0*az + time*0.067);
-        float b = sin(5.0*az - time*0.044);
-        uv += vec2(0.0017*a, 0.006*b + 0.004*a);
-    }
     // Only longitude repeats. Fold the derivative across the date line
     // before filtering, and keep both ends of the latitude range inside.
     vec2 dx = dFdx(uv), dy = dFdy(uv);
@@ -119,8 +111,30 @@ vec3 nightField(vec2 p, float h, float rise) {
     dy.x -= round(dy.x);
     uv.y = clamp(uv.y, 0.006, 0.985);
     vec3 field = skyLow(uv,dx,dy,rise);
-    vec3 pole = mix(vec3(0.043,0.071,0.149),vec3(0.012,0.027,0.11),weather.z);
-    return mix(field,pole,smoothstep(0.927,0.995,h));
+    return mix(field,vec3(0.043,0.071,0.149),smoothstep(0.927,0.995,h));
+}
+
+float grain() {
+    return fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(0.06711056,0.00583715)))) - 0.5;
+}
+
+vec3 borealAir(vec3 d, float h, vec2 axis) {
+    vec3 p = vec3(dot(d.xz,axis), d.y, dot(d.xz,vec2(-axis.y,axis.x)));
+    vec3 sky = mix(vec3(0.024,0.075,0.105), vec3(0.016,0.046,0.108), smoothstep(0.0,0.42,h));
+    sky = mix(sky, vec3(0.018,0.032,0.088), smoothstep(0.35,1.0,h));
+    sky += vec3(0.020,0.085,0.062)*exp2(-h*9.0);
+    float low = (h-0.30)*4.2, high = (h-0.62)*3.6;
+    vec2 q = p.xz/(1.0+h);
+    float veil = fbm(q*2.6 + vec2(0.7,3.1));
+    sky += vec3(0.006,0.100,0.096)*exp2(-low*low)*smoothstep(0.25,0.8,veil)*(0.8+0.2*p.x);
+    sky += vec3(0.046,0.012,0.062)*exp2(-high*high)*smoothstep(0.75,0.25,veil);
+    float band = dot(p, vec3(0.5214,0.4212,0.7421));
+    float cloud = fbm(q*7.0 + 2.3);
+    float dust = fbm(q.yx*21.0);
+    float lane = (band+0.2*(cloud-0.5))*13.0;
+    float way = exp2(-26.0*band*band)*(0.35+0.9*cloud)*(0.6+0.8*dust)*(1.0-0.62*exp2(-lane*lane));
+    sky += way*vec3(0.075,0.085,0.140)*smoothstep(0.03,0.4,h);
+    return sky + grain()/255.0;
 }
 
 vec3 dayField(vec2 p, float h, float rise) {
@@ -139,22 +153,20 @@ vec3 environmentSky(vec3 d, float h) {
     vec2 p = vec2(dot(d.xz, vec2(axis.y,-axis.x)), dot(d.xz,axis)) / (1.0+h);
     vec3 sky = mix(fogColor,skyZenith,1.0-exp2(-h*4.6));
     if (weather.y > 0.5) {
+        if (weather.z > 0.0) return moonlight(borealAir(d,h,axis),d,axis,length(d-sunDir));
         float fade = smoothstep(0.025,0.26,h);
         bool galaxy = celestial.x > 0.0;
-        if (galaxy || weather.z > 0.0) sky = nightField(p,h,d.y);
+        if (galaxy) sky = nightField(p,h,d.y);
         float dust = galaxy ? smoothstep(0.16,0.53,sky.b) : 0.0;
         float cluster = galaxy ? dust : smoothstep(0.25,0.78,fbm(p*7.3));
         float population = (0.19+0.23*cluster+0.11*dust)*(1.0+h)*(1.0+h);
-        vec3 dots = starlight(p*166.0,min(0.93,population*(0.82-0.45*weather.z)));
+        vec3 dots = starlight(p*166.0,min(0.93,population*0.82));
         if (galaxy) {
             dots += starlight(p.yx*378.0+2.2,0.25+0.32*dust)*(0.24+0.35*dust);
         } else {
             float angle = length(d-sunDir);
             dots *= smoothstep(0.027,0.15,angle);
-            dots *= 1.9 + weather.z*(-0.43-1.24*smoothstep(0.15,0.7,sky.g));
-#ifdef CLOUD_BAKE
-            if (weather.z > 0.0) sky = vec3(0.0);
-#endif
+            dots *= 1.9;
             sky = moonlight(sky,d,axis,angle);
         }
         return sky + dots * fade;

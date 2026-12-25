@@ -35,6 +35,7 @@ var flat: [][16]f32 = &.{};
 var spans: [set_count][sectors]Span = undefined;
 var centre: Vec3 = .{ .y = -1e6 };
 var stale = true;
+var rush = false;
 
 fn hash(x: i32, z: i32, salt: u32) f32 {
     var h: u32 = @as(u32, @bitCast(x)) *% 0x9e3779b1 ^ @as(u32, @bitCast(z)) *% 0x85ebca77 ^ salt *% 0xc2b2ae3d;
@@ -232,7 +233,10 @@ fn gather(eye: Vec3) void {
     const cx: i32 = @intFromFloat(@floor(eye.x / tile));
     const cz: i32 = @intFromFloat(@floor(eye.z / tile));
     const first = centre.y < -1e5;
-    var left: usize = if (first) ring * ring else 2;
+
+    if (@max(@abs(eye.x - centre.x), @abs(eye.z - centre.z)) > tile * 2) rush = true;
+
+    var left: usize = if (first) ring * ring else if (rush) 16 else 2;
     var d: i32 = 0;
 
     while (d <= near and left > 0) : (d += 1) {
@@ -254,6 +258,8 @@ fn gather(eye: Vec3) void {
             }
         }
     }
+
+    if (left > 0) rush = false;
 }
 
 fn sectorOf(dx: f32, dz: f32) usize {

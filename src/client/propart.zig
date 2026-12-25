@@ -2720,6 +2720,7 @@ fn dapple(model: rl.Model, file: []const u8) void {
     if (model.materialCount < 2) return;
 
     const bare: f32 = if (std.mem.startsWith(u8, file, "forest/oak")) 2.7 else 0;
+    const fresh: [3]f32 = if (std.mem.startsWith(u8, file, "islands/pine")) .{ 1.75, 1.5, 1.25 } else if (std.mem.startsWith(u8, file, "islands/cypress")) .{ 1.6, 1.5, 1.35 } else .{ 1, 1, 1 };
 
     for (0..@intCast(model.meshCount)) |m| {
         const part = model.meshes[m];
@@ -2752,8 +2753,8 @@ fn dapple(model: rl.Model, file: []const u8) void {
             const thin = std.math.clamp(1.25 - rise * 1.5, 0, 1) * roll;
             const k = 0.82 + 0.5 * roll * roll + 0.2 * tip + 0.25 * thin;
 
-            for (part.colors[v * 4 ..][0..3], [3]f32{ 0.22, 0.16, -0.1 }) |*channel, warm| {
-                channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * k * (1 + warm * thin)));
+            for (part.colors[v * 4 ..][0..3], [3]f32{ 0.22, 0.16, -0.1 }, fresh) |*channel, warm, lift| {
+                channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * k * lift * (1 + warm * thin)));
             }
         }
 

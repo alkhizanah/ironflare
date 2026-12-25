@@ -145,7 +145,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
         if (!in_air and !at_wheel and !covered) inventory(g, font, icons, u, w, h, &buf);
     }
 
-    if (!bare) battlehud.draw(g, font, pad);
+    if (!bare) battlehud.draw(g, view, font, pad);
 
     const map = if (bare) null else minimap.combat(g);
 
@@ -1318,6 +1318,33 @@ fn prompt(g: *const Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, bu
 
 pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
+const battle_keys = [_]Key{
+    .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "LMB", .a = "Shoot" },
+    .{ .k = "RMB", .a = "Aim" },       .{ .k = "R", .a = "Reload" },              .{ .k = "G", .a = "Grenade" },
+    .{ .k = "E", .a = "Pick up" },     .{ .k = "H", .a = "Heal" },                .{ .k = "M", .a = "Map" },
+    .{ .k = "F", .a = "Get in, out" }, .{ .k = "C", .a = "Parry" },               .{ .k = "V", .a = "Camera view" },
+    .{ .k = "5", .a = "Knife" },       .{ .k = "T", .a = "Throw gun" },           .{ .k = "Esc", .a = "Pause" },
+};
+
+const battle_pad = [_]Key{
+    .{ .k = "LS", .a = "Move" },        .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "RT", .a = "Shoot" },
+    .{ .k = "LT", .a = "Aim" },         .{ .k = "X", .a = "Reload" },          .{ .k = "RB", .a = "Grenade" },
+    .{ .k = "Hold X", .a = "Pick up" }, .{ .k = "Down", .a = "Heal" },         .{ .k = "LB", .a = "Last weapon" },
+    .{ .k = "B", .a = "Knife" },        .{ .k = "Y", .a = "Parry" },           .{ .k = "Start", .a = "Pause" },
+};
+
+const badminton_keys = [_]Key{
+    .{ .k = "WASD", .a = "Move and aim" }, .{ .k = "LMB", .a = "Drive" },     .{ .k = "RMB", .a = "Smash" },
+    .{ .k = "E", .a = "Drop" },            .{ .k = "F", .a = "Clear" },       .{ .k = "Space", .a = "Jump" },
+    .{ .k = "Shift", .a = "Dash" },        .{ .k = "V", .a = "Camera view" }, .{ .k = "Esc", .a = "Pause" },
+};
+
+const badminton_pad = [_]Key{
+    .{ .k = "LS", .a = "Move and aim" }, .{ .k = "X", .a = "Drive" }, .{ .k = "RT", .a = "Smash" },
+    .{ .k = "B", .a = "Drop" },          .{ .k = "Y", .a = "Clear" }, .{ .k = "A", .a = "Jump" },
+    .{ .k = "RB", .a = "Dash" },         .{ .k = "RS", .a = "Look" }, .{ .k = "Start", .a = "Pause" },
+};
+
 const wheel_keys = [_]Key{
     .{ .k = "W", .a = "Gas" },       .{ .k = "S", .a = "Brake" },       .{ .k = "Space", .a = "Handbrake" },
     .{ .k = "Shift", .a = "Boost" }, .{ .k = "H", .a = "Horn" },        .{ .k = "C", .a = "Camera" },
@@ -1428,7 +1455,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
     menu.drawResume();
 
     const area = l.controls orelse return;
-    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
+    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
     const between = 20 * s;

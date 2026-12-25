@@ -238,6 +238,5 @@ struct Sky {
 int main(int argc, char **argv) {
     if (argc != 3)
         return 1;
-    for (bool a : {true, false})
-        Sky(a, argv[1]).bake(string(argv[2]) + (a ? "/aurora.jpg" : "/galaxy.jpg"));
+    Sky(false, argv[1]).bake(string(argv[2]) + "/galaxy.jpg");
 }

@@ -39,7 +39,8 @@ pub const Tell = struct { killer: ?u8, dead: u8, left: f32 = 0, gun: bool = fals
 
 const aim_most: f32 = 1.15;
 const lens: f32 = 62;
-const boost_lens: f32 = 6;
+const boost_lens: f32 = 3;
+const speed_lens: f32 = 5;
 const wreck_trail = jetfight.missile_cap;
 const jet_trail = wreck_trail + jetfight.seats;
 const tip_trail = jet_trail + jetfight.seats;
@@ -76,6 +77,10 @@ var cam_dir: Vec3 = .{ .z = 1 };
 var cam_up: Vec3 = .{ .y = 1 };
 var cam_far: f32 = 22;
 var widen: f32 = 0;
+var heave: f32 = 0;
+var rough: f32 = 0;
+pub var felt_g: f32 = 1;
+pub var felt_alpha: f32 = 0;
 var gone: f32 = 0;
 var fresh = true;
 var burn_look: [jetfight.seats]f32 = @splat(0);
@@ -124,6 +129,7 @@ pub fn start(g: *Game, r: *gfx.Renderer) void {
     active = true;
     autopilot = (@import("walkcam.zig").setting("DF_JET_AUTO", "debug.df.jetauto") orelse 0) > 0;
     hand_test = std.c.getenv("DF_JET_HAND") != null;
+    trick = if (std.c.getenv("DF_JET_TRICK")) |raw| std.meta.stringToEnum(Trick, std.mem.sliceTo(raw, 0)) orelse .none else .none;
     g.bots_off = true;
     g.bots = .{};
     g.player.jetpack = false;
@@ -303,6 +309,8 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int) void {
         order.missile = @mod(clock, 6) < 0.05;
     }
 
+    if (trick != .none) perform();
+
     if (scheme == .mouse) {
         aim = turn(aim, cam_up, swing);
         aim = turn(aim, cam_dir.cross(cam_up).normalize(), lift).normalize();
@@ -329,6 +337,42 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int) void {
 
 var was: [3]bool = @splat(false);
 var hand_test = false;
+var trick: Trick = .none;
+
+const Trick = enum { none, turn, loop, dive, hard, whip, stall };
+
+fn perform() void {
+    const s = me().fly;
+    const now = clock - 3;
+
+    scheme = .stick;
+    axes = .{ 0, 0 };
+
+    if (now < 0) return;
+
+    switch (trick) {
+        .none => {},
+        .turn => axes[0] = 1,
+        .loop => axes[1] = 1,
+        .dive => axes[1] = if (now < 9 and s.pos.y > 900 and s.fwd.y > -0.7) -1 else if (s.pos.y < 900 or now > 9) 1 else 0,
+        .hard => {
+            axes[0] = 1;
+            axes[1] = 0.6;
+            held.in.hard = true;
+        },
+        .whip => {
+            if (now < 9) brake = 1 else if (now < 11) {
+                axes[1] = 1;
+                held.in.hard = true;
+            } else gas = 1;
+        },
+        .stall => {
+            brake = if (now < 20) 1 else 0;
+
+            if (s.fwd.y < 0.9 and now < 5) axes[1] = 1;
+        },
+    }
+}
 
 fn deadened(v: f32) f32 {
     const a = @abs(v);
@@ -384,6 +428,7 @@ pub fn tick(g: *Game) void {
     drift(movement.dt);
     feedTrails();
     fx.step(movement.dt);
+    rough = math.approach(rough, if (p.alive) math.clamp01(cloudAt(p.fly.pos) * 1.4) else 0, movement.dt * 1.6);
     g.player.pos = p.fly.pos;
     g.player.vel = p.fly.vel();
     g.player.grounded = true;
@@ -420,6 +465,21 @@ fn poseOf(p: *const jetfight.Fighter, alpha: f32) jetart.Pose {
     const s = p.fly;
 
     return .{ .kind = p.kind, .pos = s.prev.lerp(s.pos, alpha), .basis = basisOf(s.fwd_prev.lerp(s.fwd, alpha).normalize(), s.up_prev.lerp(s.up, alpha).normalize()) };
+}
+
+fn shaken(i: usize, pose: jetart.Pose, alpha: f32) jetart.Pose {
+    const buffet = fight.fighters[i].fly.buffet;
+    const bumps = if (i == jetfight.you) rough else 0;
+
+    if (buffet < 0.02 and bumps < 0.02) return pose;
+
+    const t = clock + movement.dt * alpha + @as(f32, @floatFromInt(i)) * 1.7;
+    const rock = buffet * 0.016 * @sin(t * 67) + bumps * 0.013 * (@sin(t * 13.1) + 0.6 * @sin(t * 21.7 + 1));
+    const nod = buffet * 0.01 * @sin(t * 53 + 2) + bumps * 0.006 * @sin(t * 17.3 + 0.5);
+    const lift = buffet * 0.05 * @sin(t * 59) + bumps * 0.11 * (@sin(t * 9.7) + 0.5 * @sin(t * 19.1 + 2));
+    const fwd = turn(pose.basis.z, pose.basis.x, nod).normalize();
+
+    return .{ .kind = pose.kind, .pos = pose.pos.add(pose.basis.y.scale(lift)), .basis = basisOf(fwd, turn(pose.basis.y, pose.basis.z, rock)) };
 }
 
 fn feedTrails() void {
@@ -623,7 +683,9 @@ pub fn update(g: *Game, dt: f32) void {
 pub fn view(g: *const Game) ?View {
     if (!active) return null;
 
-    const pose = poseOf(me(), g.accumulator / movement.dt);
+    frameAt(g);
+
+    const pose = poseOf(me(), shown_alpha);
 
     if (fresh) return .{ .eye = pose.pos.sub(pose.basis.z.scale(24)), .forward = pose.basis.z, .right = pose.basis.x.neg(), .up = pose.basis.y, .muzzle = pose.pos };
 
@@ -652,18 +714,29 @@ pub fn smooth(raw: View, dt: f32) View {
 
     const fwd = pose.basis.z;
     const spin = p.fly.pitch_rate;
-    const lead = if (scheme == .mouse and !p.bot) aim else fwd.add(pose.basis.y.scale(spin * 0.56)).sub(pose.basis.x.scale(p.fly.yaw_rate * 0.3)).normalize();
+    const lead = if (scheme == .mouse and !p.bot) aim else fwd.add(pose.basis.y.scale(spin * 0.24)).sub(pose.basis.x.scale(p.fly.yaw_rate * 0.3)).normalize();
 
     if (fresh) {
         chase_dir = fwd;
         cam_dir = fwd;
         cam_up = math.up.sub(fwd.scale(fwd.y));
         cam_up = if (cam_up.length() < 0.05) pose.basis.y else cam_up.normalize();
+        heave = 0;
+        felt_g = p.fly.g;
+        felt_alpha = p.fly.alpha;
         fresh = false;
     }
 
+    const strain = if (lost) 0 else std.math.clamp((p.fly.g - 1) / p.jet().flight.limit, -0.4, 1.2);
+
+    heave += (strain - heave) * ease(3.2, dt);
+    felt_g += (p.fly.g - felt_g) * ease(9, dt);
+    felt_alpha += (p.fly.alpha - felt_alpha) * ease(9, dt);
+
     if (!lost) {
-        chase_dir = swung(chase_dir, fwd, ease(5.5, dt)).normalize();
+        const trail = 0.6 * math.clamp01(p.fly.speed / 90) * math.clamp01(p.fly.path.dot(fwd) * 2);
+
+        chase_dir = swung(chase_dir, fwd.lerp(p.fly.path, trail).normalize(), ease(5.5, dt)).normalize();
 
         const before = cam_dir;
 
@@ -674,7 +747,7 @@ pub fn smooth(raw: View, dt: f32) View {
 
         if (moved > 1e-6) cam_up = turn(cam_up, axis.normalize(), moved);
 
-        const mix: f32 = if (scheme == .mouse and !p.bot) 0.14 else 0.24;
+        const mix: f32 = (if (scheme == .mouse and !p.bot) @as(f32, 0.14) else 0.24) + 0.12 * math.clamp01(heave);
         const flat = math.clamp01((1 - @abs(cam_dir.y)) * 4);
         var want = math.up.scale((1 - mix) * flat).add(pose.basis.y.scale(mix + (1 - flat) * 0.3));
 
@@ -686,14 +759,14 @@ pub fn smooth(raw: View, dt: f32) View {
     cam_up = cam_up.sub(cam_dir.scale(cam_up.dot(cam_dir))).normalize();
 
     const size = @max(6.8, shared.jetshapes.all[p.kind].reach() * 0.86);
-    const far_want = size * 1.85 + burn_look[jetfight.you] * 3.4 + (if (lost) @as(f32, 34) else 0);
+    const far_want = size * (1.6 + 0.35 * math.clamp01(felt_alpha * 1.6)) + 5.8 + burn_look[jetfight.you] * 3.4 + size * 0.22 * math.clamp01(heave) + (if (lost) @as(f32, 34) else 0);
 
     cam_far += (far_want - cam_far) * ease(1.6, dt);
-    widen += (burn_look[jetfight.you] * boost_lens - widen) * ease(1.8, dt);
+    widen += (burn_look[jetfight.you] * boost_lens + speed_lens * std.math.clamp((p.fly.speed - 330) / 230, -0.4, 1.1) - widen) * ease(1.8, dt);
 
     var look = cam_dir;
     var up = cam_up;
-    var back = chase_dir.lerp(cam_dir, 0.45).normalize();
+    var back = chase_dir.lerp(cam_dir, if (scheme == .mouse and !p.bot) 0.4 else 0.25).normalize();
 
     if (glance[0] != 0 or glance[1] != 0) {
         look = turn(look, up, glance[0]);
@@ -730,17 +803,19 @@ pub fn smooth(raw: View, dt: f32) View {
     out.eye = pose.pos.sub(back.scale(cam_far)).add(up.scale(size * 0.5));
 
     if (gone < 0.001 and !watching and glance[0] == 0 and glance[1] == 0) {
+        out.eye = out.eye.sub(pose.basis.y.scale(size * 0.34 * heave));
+
         const to = pose.pos.sub(out.eye);
         const depth = @max(1, to.dot(look));
         const tall = @tan((lens + widen) * std.math.pi / 360.0);
-        const low = -to.dot(up) / depth - tall * 0.56;
+        const low = -to.dot(up) / depth - tall * 0.48;
         const side = to.dot(right) / depth;
-        const wide = @abs(side) - tall * 0.95;
+        const wide = @abs(side) - tall * 0.62;
 
         if (low > 0) out.eye = out.eye.sub(up.scale(low * depth));
         if (wide > 0) out.eye = out.eye.add(right.scale(wide * depth * std.math.sign(side)));
 
-        const room = tall * 0.95;
+        const room = tall * 0.82;
         const broad = room * @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(1, rl.GetScreenHeight())));
         const first = spill(p.kind, pose, out.eye, look, right, up, broad, room);
 
@@ -865,7 +940,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
     for (&fight.fighters, 0..) |*p, i| {
         if (!p.active or !p.alive or i == jetfight.you) continue;
 
-        const pose = poseOf(p, alpha);
+        const pose = shaken(i, poseOf(p, alpha), alpha);
 
         air.drawBody(r, p.kind, pose.pos, pose.basis, from);
 
@@ -921,7 +996,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
     const p = me();
 
     if (p.alive) {
-        const pose = poseOf(p, alpha);
+        const pose = shaken(jetfight.you, poseOf(p, alpha), alpha);
 
         for ([_]c_int{ 3, 2, 1, 0 }) |slot| {
             rlgl.rlActiveTextureSlot(slot);
@@ -946,7 +1021,7 @@ fn collect(alpha: f32, from: Vec3) void {
     for (&fight.fighters, 0..) |*p, i| {
         if (!p.active or !p.alive) continue;
 
-        const pose = poseOf(p, alpha);
+        const pose = shaken(i, poseOf(p, alpha), alpha);
         const d = pose.pos.sub(from).length();
 
         if (!gfx.sphereVisible(pose.pos, 30)) continue;
@@ -1017,6 +1092,7 @@ pub fn env() void {
 
 var snapped: u32 = 0;
 var ticked: u32 = 0;
+var logged: f32 = 0;
 
 pub fn capture() void {
     if (!active) return;
@@ -1030,6 +1106,13 @@ pub fn capture() void {
 
     ticked += 1;
 
+    if (trick != .none and @divFloor(clock, 0.25) != logged) {
+        const s = me().fly;
+
+        logged = @divFloor(clock, 0.25);
+        std.debug.print("FLY t={d:.2} kmh={d:.0} y={d:.0} g={d:.1} aoa={d:.0} bank={d:.0} nose={d:.0} path={d:.0}\n", .{ clock, s.speed * 3.6, s.pos.y, s.g, s.alpha * std.math.deg_per_rad, s.bank() * std.math.deg_per_rad, std.math.asin(std.math.clamp(s.fwd.y, -1, 1)) * std.math.deg_per_rad, std.math.asin(std.math.clamp(s.path.y, -1, 1)) * std.math.deg_per_rad });
+    }
+
     if (clock < begin_at + every * @as(f32, @floatFromInt(snapped))) return;
 
     var buf: [512]u8 = undefined;
@@ -1038,7 +1121,7 @@ pub fn capture() void {
 
     rlgl.rlDrawRenderBatchActive();
     theme.screenshot(path.ptr);
-    std.debug.print("JET {d} t={d:.1} kmh={d:.0} y={d:.0} load={d:.2} alive={} move={s} score={d}-{d} sprites={d} fps={d}\n", .{ snapped, clock, p.fly.speed * 3.6, p.fly.pos.y, p.fly.load, p.alive, @tagName(p.mind.move), fight.score[0], fight.score[1], fx.drawn(), rl.GetFPS() });
+    std.debug.print("JET {d} t={d:.1} kmh={d:.0} y={d:.0} g={d:.1} aoa={d:.0} load={d:.2} alive={} move={s} score={d}-{d} sprites={d} fps={d}\n", .{ snapped, clock, p.fly.speed * 3.6, p.fly.pos.y, p.fly.g, p.fly.alpha * std.math.deg_per_rad, p.fly.load, p.alive, @tagName(p.mind.move), fight.score[0], fight.score[1], fx.drawn(), rl.GetFPS() });
     snapped += 1;
 
     if (snapped >= count) std.c.exit(0);

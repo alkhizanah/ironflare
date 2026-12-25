@@ -299,6 +299,20 @@ fn marks(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s
         if (hit) for ([_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |c| line(v2(n[0] + c[0] * 13 * s, n[1] + c[1] * 13 * s), v2(n[0] + c[0] * 21 * s, n[1] + c[1] * 21 * s), s * 1.3, kit.cream, 1);
     }
 
+    const drift = guided.angle(p.fly.fwd, p.fly.path);
+    const shows = math.clamp01((drift - 0.02) / 0.03) * 0.85;
+
+    if (shows > 0.02) {
+        if (jetmode.project2(here.add(p.fly.path.scale(2200)), w, h)) |at| {
+            if (onScreen(at, w, h, 14 * s)) {
+                ring(at[0], at[1], 5 * s, s * 0.9, green, shows);
+                line(v2(at[0] - 13 * s, at[1]), v2(at[0] - 6 * s, at[1]), s * 0.9, green, shows);
+                line(v2(at[0] + 6 * s, at[1]), v2(at[0] + 13 * s, at[1]), s * 0.9, green, shows);
+                line(v2(at[0], at[1] - 11 * s), v2(at[0], at[1] - 6 * s), s * 0.9, green, shows);
+            }
+        }
+    }
+
     if (jetmode.scheme == .mouse and !p.bot) {
         if (jetmode.project2(here.add(jetmode.aim.scale(2200)), w, h)) |at| ring(at[0], at[1], 15 * s, s, green, 0.9);
     }
@@ -391,6 +405,17 @@ fn readouts(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
 
     rl.DrawRectangleRec(.{ .x = cx - reach - box_w, .y = bar_y, .width = box_w, .height = 4 * s }, theme.fade(shade, 0.4));
     rl.DrawRectangleRec(.{ .x = cx - reach - box_w, .y = bar_y, .width = box_w * p.fly.burner, .height = 4 * s }, if (p.fly.spent) danger else if (p.fly.burning) amber else green);
+
+    const pull = jetmode.felt_g;
+    const lean: i32 = @intFromFloat(@round(jetmode.felt_alpha * std.math.deg_per_rad));
+    const left = cx - reach - box_w;
+    const strained = pull > p.jet().flight.limit * 1.08;
+    const deep = jetmode.felt_alpha > shared.jetflight.critical * 1.1;
+
+    words(theme.body, "G", left, bar_y + 17 * s, 14 * s, green, 0.85);
+    rightward(theme.bold, print(&buf, "{d:.1}", .{pull}), cx - reach - 10 * s, bar_y + 17 * s, 16 * s, if (strained) amber else green, 1);
+    words(theme.body, "AOA", left, bar_y + 34 * s, 14 * s, green, 0.85);
+    rightward(theme.bold, print(&buf, "{d}", .{lean}), cx - reach - 10 * s, bar_y + 34 * s, 16 * s, if (deep) amber else green, 1);
 
     if (slow) centred(theme.bold, "STALL", cx, cy + 92 * s, 24 * s, danger, 1) else if (low) centred(theme.bold, "PULL UP", cx, cy + 92 * s, 24 * s, danger, 1) else if (p.outside > 0) centred(theme.bold, "TURN BACK TO THE FIGHT", cx, cy + 92 * s, 20 * s, amber, 1);
 }

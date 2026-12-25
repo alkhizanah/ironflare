@@ -35,28 +35,11 @@ pub const bake_vs =
 pub const draw_vs =
     \\#version 330
     \\in vec3 vertexPosition;
-    \\in vec2 vertexTexCoord;
-    \\uniform vec4 curtainAxis;
-    \\uniform float skyMode;
-    \\out vec3 curtainUv;
     \\uniform mat4 mvp;
     \\uniform vec2 cubeYaw;
     \\out vec3 dir;
     \\void main() {
     \\    dir = vec3(dot(vertexPosition.xz, cubeYaw), vertexPosition.y, dot(vertexPosition.xz, vec2(-cubeYaw.y, cubeYaw.x)));
-    \\    curtainUv = vec3(0.0);
-    \\    if (skyMode < -1.5) {
-    \\        // buildSky's rim has continuous longitude over each of its 48
-    \\        // segments. Zero weight at the cap centres keeps the pole from
-    \\        // pulling those longitudes together when looking straight up.
-    \\        const float tau = 6.283185307;
-    \\        float offset = 0.1875 - atan(curtainAxis.y, curtainAxis.x);
-    \\        float az = tau * (vertexTexCoord.x - 0.5) + offset;
-    \\        float a = sin(3.0*az + curtainAxis.w*0.067);
-    \\        float b = sin(5.0*az - curtainAxis.w*0.044);
-    \\        float rim = step(1.0, dot(vertexPosition.xz, vertexPosition.xz));
-    \\        curtainUv = vec3(vertexTexCoord.x + offset / tau + 0.0017*a, 0.006*b + 0.004*a, 1.0) * rim;
-    \\    }
     \\    vec4 p = mvp * vec4(vertexPosition, 1.0);
     \\    gl_Position = p.xyww;
     \\}
@@ -68,18 +51,8 @@ pub const draw_fs =
     \\uniform mediump samplerCube cachedSky;
     \\uniform vec3 hazeCol;
     \\uniform float skyMode;
-    \\uniform sampler2D photoSky;
-    \\in vec3 curtainUv;
     \\void main() {
-    \\    vec4 layer = texture(cachedSky, dir, skyMode < -1.0 ? -0.65 : 0.0);
-    \\    vec3 c = layer.rgb;
-    \\    if (skyMode < -1.5) {
-    \\        vec2 uv = curtainUv.xy / max(curtainUv.z, 0.0001);
-    \\        float h = clamp(normalize(dir).y, 0.0, 1.0);
-    \\        uv.y = clamp(uv.y + h, 0.006, 0.985);
-    \\        vec3 field = texture(photoSky, uv).rgb;
-    \\        c += layer.a * mix(field, vec3(0.012,0.027,0.11), smoothstep(0.927,0.995,h));
-    \\    }
+    \\    vec3 c = texture(cachedSky, dir, skyMode < -1.0 ? -0.65 : 0.0).rgb;
     \\    if (skyMode > 1.5) c = mix(c, hazeCol, 1.0-smoothstep(-0.01,0.075,normalize(dir).y));
     \\    finalColor = vec4(c, 1.0);
     \\}
@@ -168,7 +141,6 @@ pub const Programs = struct {
     horizon: c_int,
     sun: c_int,
     celestial: c_int,
-    curtain_axis: c_int,
     haze: c_int,
     mode: c_int,
     slot: c_int,
@@ -196,7 +168,6 @@ pub const Programs = struct {
             .horizon = rl.GetShaderLocation(bake, "fogColor"),
             .sun = rl.GetShaderLocation(bake, "sunDir"),
             .celestial = rl.GetShaderLocation(bake, "celestial"),
-            .curtain_axis = rl.GetShaderLocation(draw, "curtainAxis"),
             .haze = rl.GetShaderLocation(draw, "hazeCol"),
             .mode = rl.GetShaderLocation(draw, "skyMode"),
             .slot = slot,
@@ -204,7 +175,7 @@ pub const Programs = struct {
         };
     }
 
-    pub fn select(p: Programs, params: Params, yaw: f32, haze: [3]f32, mode: f32, time: f32) bool {
+    pub fn select(p: Programs, params: Params, yaw: f32, haze: [3]f32, mode: f32) bool {
         if (cached == null or !std.meta.eql(cached.?, params)) {
             cached = params;
             if (!p.regenerate(params)) {
@@ -221,13 +192,6 @@ pub const Programs = struct {
         var draw_mode = mode;
         if (params.sky) |sky| {
             if (sky.night > 0) draw_mode = -1.25;
-            if (sky.curtain > 0) {
-                const x = sky.sun[0];
-                const z = sky.sun[2];
-                const axis = [4]f32{ x, z, sky.curtain, time };
-                rlgl.rlSetUniform(p.curtain_axis, &axis, rl.SHADER_UNIFORM_VEC4, 1);
-                draw_mode = -2;
-            }
         }
         rlgl.rlSetUniform(p.mode, &draw_mode, rl.SHADER_UNIFORM_FLOAT, 1);
         rlgl.rlActiveTextureSlot(p.slot);

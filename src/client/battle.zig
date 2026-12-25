@@ -90,12 +90,11 @@ pub const State = struct {
     briefed: usize = 0,
     waited: f32 = 0,
     near: ?usize = null,
-    pulse: f32 = 0,
     ended: f32 = 0,
     finished: bool = false,
     hit_by: u8 = rules.nobody,
     hit_t: f32 = 60,
-    storming: bool = false,
+    cam_sag: f32 = 0,
     cam_back: f32 = plane_gap,
     cam_rise: f32 = plane_rise,
     cam_pivot: f32 = 0,
@@ -854,6 +853,10 @@ fn drop(s: *Soul, body: *movement.Player, steer_by: rules.Steer) void {
     body.grounded = false;
 }
 
+pub fn floorBelow(at: Vec3) f32 {
+    return floorUnder(at);
+}
+
 pub fn rescue(g: *Game, i: usize) void {
     const at = if (i == you) g.player.pos else g.bots.items[i].body.pos;
     const home = coast.shore(at.x, at.z);
@@ -1034,74 +1037,18 @@ fn pickUp(g: *Game, i: usize) void {
 }
 
 pub fn soak(slot: usize, amount: f32) f32 {
-    if (!active() or state.storming or slot >= rules.fighters) return amount;
+    if (!active() or slot >= rules.fighters) return amount;
 
     return rules.soak(&state.souls[slot].armour, amount);
 }
 
 pub fn struck(by: u8) void {
-    if (state.storming) return;
-
     state.hit_by = by;
     state.hit_t = 0;
 }
 
 fn where(g: *const Game, i: usize) Vec3 {
     return if (i == you) g.player.pos else g.bots.items[i].body.pos;
-}
-
-fn weather(g: *Game, dt: f32) void {
-    state.pulse += dt;
-
-    if (state.pulse < 1) return;
-
-    state.pulse -= 1;
-
-    const now = state.storm.now();
-
-    if (state.roster.over()) return;
-
-    state.storming = true;
-    defer state.storming = false;
-
-    for (0..rules.fighters) |i| {
-        if (!state.roster.standing[i] or state.souls[i].stage == .aboard) continue;
-
-        const at = where(g, i);
-
-        if (now.circle.holds(at.x, at.z)) continue;
-
-        if (i == you) {
-            if (g.dead > 0) continue;
-
-            if (state.hit_t > 8) state.hit_by = rules.nobody;
-
-            g.hit_by = state.hit_by;
-            g.hurt(now.damage, .{ .x = now.circle.x, .y = at.y, .z = now.circle.z });
-
-            continue;
-        }
-
-        const b = &g.bots.items[i];
-
-        if (!b.alive()) continue;
-
-        b.hp -= now.damage;
-
-        if (b.hp > 0) continue;
-
-        if (b.hurt_t > 8) b.attacker = rules.nobody;
-
-        b.dead = 0;
-        b.anim = 0;
-        b.deaths +|= 1;
-
-        if (b.attacker < rules.fighters and b.attacker != i) {
-            if (b.attacker == you) g.kills += 1 else g.bots.items[b.attacker].kills +|= 1;
-        }
-
-        if (game_mod.on_kill) |f| f(b.attacker, @intCast(i));
-    }
 }
 
 fn spill(g: *Game, i: usize) void {
@@ -1169,7 +1116,6 @@ pub fn tick(g: *Game, dt: f32) void {
     if (wide()) routes.think(state.ticks);
 
     layOut(g, dt);
-    weather(g, dt);
     reckon(g);
     findNear(g);
     aim(dt);
@@ -1223,17 +1169,20 @@ fn aim(dt: f32) void {
     const k = 1 - @exp(-dt * 3.2);
     const back: f32 = switch (s.stage) {
         .aboard => plane_gap,
-        .falling => 5.6 + 4.4 * s.fall.bloom,
+        .falling => 4.2 + 5.2 * s.fall.open() + 1.6 * @min(1, s.fall.vel.length() / 60) * (1 - s.fall.open()),
         else => 0,
     };
     const rise: f32 = switch (s.stage) {
         .aboard => plane_rise,
-        .falling => 0.9 + 1.9 * s.fall.bloom,
+        .falling => 1.1 + 1.5 * s.fall.open(),
         else => 0,
     };
     const pivot: f32 = if (s.stage == .aboard) 1 else movement.eye_height;
     const pace = if (s.stage == .ground) 1 - @exp(-dt * 9) else k;
 
+    const heave = if (s.stage == .falling and s.fall.canopy) std.math.clamp((s.fall.pull.y - 9.81) * 0.045, -0.6, 1.7) else 0;
+
+    state.cam_sag += (heave - state.cam_sag) * (1 - @exp(-dt * 5));
     state.cam_back += (back - state.cam_back) * pace;
     state.cam_rise += (rise - state.cam_rise) * pace;
     state.cam_pivot += (pivot - state.cam_pivot) * k;
@@ -1263,7 +1212,7 @@ pub fn view(g: *const Game) ?game_mod.View {
     const right = forward.cross(math.up).normalize();
     const up = right.cross(forward);
     const base = if (s.stage == .aboard) planeAt(g) else g.prev_pos.lerp(g.player.pos, alpha);
-    const eye = base.add(.{ .y = if (s.stage == .ground) movement.eye_height else state.cam_pivot });
+    const eye = base.add(.{ .y = if (s.stage == .ground) movement.eye_height else state.cam_pivot - state.cam_sag });
     const offset = up.scale(state.cam_rise).sub(forward.scale(state.cam_back));
     const want = @max(offset.length(), 0.01);
     const way = offset.scale(1 / want);
@@ -1324,12 +1273,9 @@ fn refuge(g: *Game, at: Vec3, ring: rules.Circle) Vec3 {
 fn choose(g: *Game, i: usize, at: Vec3, armed: bool) void {
     const s = &state.souls[i];
     const now = state.storm.now();
-    const out = now.circle.past(at.x, at.z);
     const next = now.next.past(at.x, at.z);
-    const walk = @max(0, next) / 5;
-    const hurry = next > 0 and (now.closing or now.left < walk + (if (armed) @as(f32, 14) else 5));
 
-    if (out > -1 or hurry) {
+    if (armed and next > 0 and now.closing) {
         if (s.errand != .run or now.next.past(s.goal.x, s.goal.z) > 0) {
             s.errand = .run;
             s.goal = refuge(g, at, now.next);
@@ -1376,7 +1322,7 @@ fn choose(g: *Game, i: usize, at: Vec3, armed: bool) void {
         };
         const score = worth - far - @as(f32, if (now.next.holds(l.pos.x, l.pos.z)) 0 else 14);
 
-        if (score <= most or worth <= 0 or shunned(s, k) or !now.circle.holds(l.pos.x, l.pos.z)) continue;
+        if (score <= most or worth <= 0 or shunned(s, k)) continue;
 
         most = score;
         best = k;
@@ -1399,6 +1345,12 @@ fn choose(g: *Game, i: usize, at: Vec3, armed: bool) void {
     s.lost = 0;
     s.goal = at;
 
+    if (armed and state.roster.left() <= 5) if (rival(g, i)) |p| {
+        s.goal = nearTo(g.prng.random(), p);
+
+        return;
+    };
+
     for (0..10) |_| {
         const turn = g.rand() * tau;
         const out_by = @sqrt(g.rand()) * now.next.r * 0.85;
@@ -1410,6 +1362,25 @@ fn choose(g: *Game, i: usize, at: Vec3, armed: bool) void {
 
         break;
     }
+}
+
+fn rival(g: *Game, i: usize) ?Vec3 {
+    var best: ?Vec3 = null;
+    var near: f32 = 1e9;
+
+    for (0..rules.fighters) |k| {
+        if (k == i or !state.roster.standing[k] or state.souls[k].stage != .ground or mates(i, k)) continue;
+
+        const at = where(g, k);
+        const d = at.sub(where(g, i)).flatLength();
+
+        if (d < near) {
+            near = d;
+            best = at;
+        }
+    }
+
+    return best;
 }
 
 fn take(g: *Game, i: usize) void {
@@ -1572,20 +1543,18 @@ pub fn steer(g: *Game, i: usize, los: bool, dist: f32, dt: f32) bool {
 
     const at = b.body.pos;
     const armed = b.weapon != knife;
-    const now = state.storm.now();
-    const out = now.circle.past(at.x, at.z);
 
     if (b.hurt_t < 0.3) s.healing = 0;
 
-    if (los and dist < @as(f32, if (armed) 62 else 4.5) and out < 10) {
+    if (los and dist < @as(f32, if (armed) 62 else 4.5)) {
         s.healing = 0;
 
         return false;
     }
 
-    if (armed and b.hurt_t < 1.2 and out < 0) return false;
+    if (armed and b.hurt_t < 1.2) return false;
 
-    if (armed and out < -4 and s.errand != .run and (b.mind.mode == .fight or b.mind.mode == .hunt) and b.mind.mode_t < 9) return false;
+    if (armed and s.errand != .run and (b.mind.mode == .fight or b.mind.mode == .hunt) and b.mind.mode_t < 9) return false;
 
     loadGun(b, dt);
 
@@ -1601,7 +1570,7 @@ pub fn steer(g: *Game, i: usize, los: bool, dist: f32, dt: f32) bool {
         return true;
     }
 
-    if (s.packs > 0 and b.hp < b.max_hp * 0.62 and b.hurt_t > 2.5 and out < -2) {
+    if (s.packs > 0 and b.hp < b.max_hp * 0.62 and b.hurt_t > 2.5) {
         s.healing = rules.heal_time;
 
         return true;

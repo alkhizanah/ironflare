@@ -333,7 +333,7 @@ pub const Flight = struct {
     shut: f32 = 1,
 
     pub fn height(play: f32) f32 {
-        return ease(play, 105, 260);
+        return ease(play, 150, 430);
     }
 
     pub fn plan(random: std.Random, coast: *const Coast, play: f32, ground: f32) Flight {
@@ -403,13 +403,13 @@ pub const Flight = struct {
     }
 };
 
-pub const dive_fall: f32 = 46;
-pub const flat_fall: f32 = 30;
-pub const dive_drift: f32 = 19;
+pub const dive_fall: f32 = 60;
+pub const flat_fall: f32 = 41;
+pub const dive_drift: f32 = 22;
 pub const canopy_fall: f32 = 6.2;
 pub const canopy_drift: f32 = 13;
 pub const canopy_flare: f32 = 3;
-pub const open_height: f32 = 78;
+pub const open_height: f32 = 120;
 const snatch: f32 = 30;
 pub const settle_height: f32 = 3;
 
@@ -440,30 +440,115 @@ pub const Steer = struct {
     }
 };
 
+const gravity: f32 = 9.81;
+const trim_drag: f32 = 0.0204;
+const trim_lift: f32 = 0.0427;
+const brake_drag: f32 = 0.04;
+const brake_lift: f32 = 0.04;
+const track: f32 = 5.6;
+const most_pull: f32 = 46;
+const swing_rate: f32 = 2.3;
+const swing_calm: f32 = 0.2;
+const steepest: f32 = 0.9;
+pub const inflate: f32 = 1.45;
+
+fn turnBy(a: f32) f32 {
+    return a - std.math.tau * @round(a / std.math.tau);
+}
+
+fn toward(now: f32, want: f32, pace: f32, dt: f32) f32 {
+    return now + (want - now) * (1 - @exp(-dt * pace));
+}
+
+pub fn wind(pos: Vec3, time: f32) Vec3 {
+    const gust = 0.6 * @sin(time * 0.53 + pos.x * 0.011) + 0.4 * @sin(time * 1.37 + pos.z * 0.017 + 1.3);
+    const cross = 0.6 * @sin(time * 0.41 + pos.z * 0.013 + 2.1) + 0.4 * @sin(time * 1.13 + pos.x * 0.019);
+
+    return .{ .x = 2.4 + 1.5 * gust, .y = 0.8 * @sin(time * 0.9 + pos.x * 0.023 + pos.z * 0.019), .z = -1.6 + 1.5 * cross };
+}
+
 pub const Fall = struct {
     pos: Vec3 = .{},
     vel: Vec3 = .{},
     canopy: bool = false,
     bloom: f32 = 0,
     time: f32 = 0,
+    yaw: f32 = 0,
+    dive: f32 = 0,
+    bank: f32 = 0,
+    brake: f32 = 0,
+    tilt: [2]f32 = .{ 0, 0 },
+    sway: [2]f32 = .{ 0, 0 },
+    pull: Vec3 = .{},
+    air: Vec3 = .{},
 
     pub fn leave(from: Vec3, vel: Vec3) Fall {
-        return .{ .pos = from, .vel = .{ .x = vel.x * 0.6, .y = -4, .z = vel.z * 0.6 } };
+        return .{ .pos = from, .vel = .{ .x = vel.x, .y = -3, .z = vel.z }, .yaw = std.math.atan2(vel.x, vel.z), .air = vel };
     }
 
-    pub fn safeWish(f: *const Fall, coast: *const Coast, ground: f32, wish: Vec3) Vec3 {
-        const home = coast.shore(f.pos.x, f.pos.z);
+    pub fn open(f: *const Fall) f32 {
+        return f.bloom * f.bloom * (3 - 2 * f.bloom);
+    }
+
+    fn homeward(f: *const Fall, coast: *const Coast) Vec3 {
+        const inner = coast.reach * 0.85;
+        const near = coast.shore(f.pos.x, f.pos.z);
+        const home: Vec3 = .{ .x = std.math.clamp(near.x, -inner, inner), .z = std.math.clamp(near.z, -inner, inner) };
         const back: Vec3 = .{ .x = home.x - f.pos.x, .z = home.z - f.pos.z };
-        const gap = coast.away(f.pos.x, f.pos.z);
-        const left = glideFrom(@max(0, f.pos.y - ground - settle_height), f.bloom) * 0.6;
 
-        if (gap > 0 and gap >= left) return back.scale(1 / @max(back.flatLength(), 0.01));
+        return back.scale(1 / @max(back.flatLength(), 0.01));
+    }
 
-        const ahead = f.pos.add(wish.scale(canopy_drift));
+    fn risk(f: *const Fall, coast: *const Coast, ground: f32) f32 {
+        const left = glideFrom(@max(0, f.pos.y - ground - settle_height), f.bloom) * 0.45;
+        const ahead = f.pos.add(f.vel.scale(1.6));
+        const edge = @max(@max(@abs(f.pos.x), @abs(f.pos.z)), @max(@abs(ahead.x), @abs(ahead.z))) - coast.reach * 0.93;
+        const gap = @max(edge, @max(coast.away(f.pos.x, f.pos.z), coast.away(ahead.x, ahead.z)));
 
-        if (coast.away(ahead.x, ahead.z) > left) return if (gap > 0) back.scale(1 / @max(back.flatLength(), 0.01)) else .{};
+        if (gap <= 0) return 0;
 
-        return wish;
+        return math.clamp01((gap - left * 0.55) / @max(left * 0.45, 2));
+    }
+
+    fn freefall(f: *Fall, wish: Vec3, steer: Steer, dt: f32) Vec3 {
+        const push = std.math.clamp(steer.forward, -1, 1);
+        const settled = math.clamp01(f.time / 1.1);
+
+        f.dive = toward(f.dive, if (push > 0) push else push * 0.6, 2.4, dt);
+
+        const speed = f.air.length();
+        const most = if (f.dive > 0) std.math.lerp(flat_fall, dive_fall, f.dive) else std.math.lerp(flat_fall, flat_fall * 0.9, -f.dive);
+        const grip = @min(1.4, speed * speed / (flat_fall * flat_fall)) * settled;
+
+        return f.air.scale(-gravity * speed / (most * most)).add(wish.scale(track * grip));
+    }
+
+    fn flown(f: *Fall, wish: Vec3, steer: Steer, height: f32, dt: f32) Vec3 {
+        const s = f.open();
+        const speed = @max(f.air.length(), 0.5);
+        const along = f.air.scale(1 / speed);
+        const asked = wish.flatLength();
+        const back = steer.forward < -0.3 and @abs(steer.right) < 0.3;
+        const low = math.clamp01(height / 20);
+        const course = std.math.atan2(f.air.x, f.air.z);
+        const turn = if (asked < 0.1 or back) 0 else turnBy(std.math.atan2(wish.x, wish.z) - course);
+        const lean = std.math.clamp(turn * 1.25, -steepest, steepest) * (0.25 + 0.75 * low) * s;
+        const brake: f32 = if (height < 8) 1 else if (back) 0.9 else if (asked < 0.1) 0.35 else 0.35 * (1 - asked) + @min(0.3, @abs(turn) * 0.12);
+
+        f.bank = toward(f.bank, lean, 2.6, dt);
+        f.brake = toward(f.brake, brake, if (height < 8) 5 else 2.5, dt);
+
+        const flat = Vec3{ .x = along.z, .z = -along.x };
+        const side = flat.scale(1 / @max(flat.flatLength(), 0.05));
+        const up = along.cross(side).normalize();
+        const lift = if (up.y < 0) up.neg() else up;
+        const way = lift.scale(@cos(f.bank)).add(side.scale(@sin(f.bank)));
+        const swell = 4 * f.bloom * (1 - f.bloom);
+        const drag = (trim_drag + brake_drag * f.brake + 0.034 * swell) * s + gravity / (flat_fall * flat_fall) * (1 - s);
+        const force = way.scale((trim_lift + brake_lift * f.brake) * s * speed * speed).sub(along.scale(drag * speed * speed));
+        const total = force.length();
+
+        return if (total > most_pull) force.scale(most_pull / total) else force;
     }
 
     pub fn step(f: *Fall, coast: *const Coast, ground: f32, steer: Steer, dt: f32) void {
@@ -471,23 +556,40 @@ pub const Fall = struct {
 
         f.time += dt;
 
-        if (!f.canopy and f.time > 0.7 and (steer.open or height < open_height)) f.canopy = true;
+        if (!f.canopy and f.time > 0.9 and (steer.open or height < open_height)) f.canopy = true;
 
-        if (f.canopy) f.bloom = @min(1, f.bloom + dt / 0.9);
+        if (f.canopy) f.bloom = @min(1, f.bloom + dt / inflate);
 
-        const wish = f.safeWish(coast, ground, steer.wish());
-        const push = std.math.clamp(steer.forward, -1, 1);
-        const drift = dive_drift + (canopy_drift - dive_drift) * f.bloom;
-        const dive = flat_fall + (dive_fall - flat_fall) * (0.5 + 0.5 * push);
-        const calm = canopy_fall - (if (height < 6) canopy_flare * (1 - height / 6) else 0);
-        const down = dive + (calm - dive) * f.bloom;
-        const turn = 1 - @exp(-dt * @as(f32, if (f.canopy) 2.2 else 1.6));
-        const sink = 1 - @exp(-dt * (0.9 + 3.4 * f.bloom));
+        const blow = wind(f.pos, f.time);
+        const danger = f.risk(coast, ground);
+        const home = if (danger > 0) f.homeward(coast) else Vec3{};
+        const wish = steer.wish().lerp(home, math.clamp01(danger * 2));
 
-        f.vel.x += (wish.x * drift - f.vel.x) * turn;
-        f.vel.z += (wish.z * drift - f.vel.z) * turn;
-        f.vel.y += (-down - f.vel.y) * sink;
+        f.air = f.vel.sub(blow.scale(math.clamp01(height / 25)));
+
+        const force = if (f.canopy) f.flown(wish, steer, height, dt) else f.freefall(wish, steer, dt);
+        const rescue = home.scale(danger * 14).sub((Vec3{ .x = f.vel.x, .z = f.vel.z }).scale(danger * 0.35));
+
+        f.pull = force;
+        f.vel = f.vel.add(force.add(rescue).add(.{ .y = -gravity }).scale(dt));
+
+        if (height < 12 and f.bloom > 0.6) f.vel.y = @max(f.vel.y, -5.6 - height * 0.35);
+
         f.pos = f.pos.add(f.vel.scale(dt));
+
+        const course = std.math.atan2(f.air.x, f.air.z);
+        const face = if (f.canopy) course else steer.yaw;
+
+        f.yaw += turnBy(face - f.yaw) * (1 - @exp(-dt * @as(f32, if (f.canopy) 3 else 4)));
+
+        const load = @max(force.y, 4);
+
+        for (&f.tilt, &f.sway, [2]f32{ force.x, force.z }) |*lean, *rate, pull| {
+            const want = if (f.canopy) std.math.clamp(pull / load, -0.75, 0.75) * f.open() else 0;
+
+            rate.* += (swing_rate * swing_rate * (want - lean.*) - 2 * swing_calm * swing_rate * rate.*) * dt;
+            lean.* = std.math.clamp(lean.* + rate.* * dt, -1.2, 1.2);
+        }
     }
 };
 

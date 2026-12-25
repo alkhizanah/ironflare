@@ -69,7 +69,7 @@ pub const battle: maps.Map = .{
         .ground = .{
             .look = .{ 1.0 / 11.0, 1.0 / 3.2, 0.09, 0.12 },
             .normal = .{ 1, 1, 0, 0.45 },
-            .pave = .{ 0.085, 0.125, 0, 0 },
+            .pave = .{ 0.08, 0.125, 0, 0 },
             .grass_contrast = 1,
         },
         .noon = .{ .sun = 1.03, .sky = 1.5, .ground = 1.1, .grey = 0.55 },
@@ -194,6 +194,13 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
     return c;
 }
 
+fn setts(patch: f32, fine: f32) [3]f32 {
+    const k = 1 + patch * 0.5 + fine * 0.3;
+    const tone = look.paint.setts;
+
+    return .{ tone[0] * k, tone[1] * k, tone[2] * k };
+}
+
 pub fn ground(x: f32, z: f32) Rgb {
     const h = land.height(x, z);
     const e: f32 = 3;
@@ -224,6 +231,13 @@ pub fn ground(x: f32, z: f32) Rgb {
     c = mix3(c, stone, tr.smooth(150, 190, h + patch * 60) * 0.7);
 
     const road = roads_map.distance(x, z);
+    const mown = land.airside(x, z);
+
+    if (mown > 0) {
+        const thin = tr.smooth(0.02, 0.2, patch * 0.8 - fine * 0.6);
+
+        c = mix3(c, mix3(paint.mown, paint.straw, std.math.clamp(0.45 + broad * 1.4 + patch * 1.6, 0, 1)), mown * (1 - thin * 0.6));
+    }
 
     const town = town_map.floor(x, z, patch + fine * 0.6);
     const verge = town_map.verge(x, z);
@@ -231,7 +245,7 @@ pub fn ground(x: f32, z: f32) Rgb {
     if (town > 0) {
         c = mix3(c, mix3(paint.dust, paint.track, 0.35 + patch), town * 0.9);
         c = mix3(c, mix3(paint.soil, paint.straw, tr.smooth(-0.1, 0.12, fine - patch)), town * 0.55 * tr.smooth(0.03, 0.16, @abs(fine * 0.9 + patch * 0.5)));
-        c = mix3(c, paint.street, town_map.street(x, z) * tr.smooth(-0.3, 0.05, fine + patch) * town);
+        c = mix3(c, setts(patch, fine), town_map.paving(x, z, fine) * tr.smooth(-0.34, -0.28, fine + patch));
     }
 
     c = mix3(c, mix3(paint.dust, paint.track, wild), 1 - tr.smooth(roads_map.half_width - 0.4, roads_map.half_width + 2.4 + fine * 3, road));
@@ -245,9 +259,9 @@ pub fn ground(x: f32, z: f32) Rgb {
     }
 
     if (verge > 0.1 and road > roads_map.half_width - 0.2 and road < roads_map.half_width + 3 and roads_map.pavedAt(x, z)) {
-        const walk = tr.smooth(roads_map.half_width - 0.1, roads_map.half_width + 0.3, road) * (1 - tr.smooth(roads_map.half_width + 1.7, roads_map.half_width + 2.3 + fine * 2, road));
+        const walk = tr.smooth(roads_map.half_width - 0.1, roads_map.half_width + 0.3, road) * (1 - tr.smooth(roads_map.half_width + 2.1 + fine, roads_map.half_width + 2.4 + fine, road));
 
-        c = mix3(c, mix3(look.slabs, paint.worn, std.math.clamp(0.4 + patch * 2, 0, 1)), walk * tr.smooth(0.1, 0.4, verge) * 0.85);
+        c = mix3(c, setts(patch, fine), walk * tr.smooth(0.2, 0.26, verge));
     }
 
     const beaten = camped(x, z, patch + fine);
@@ -267,7 +281,7 @@ pub fn ground(x: f32, z: f32) Rgb {
     if (slab > 0) {
         const cell = tr.fbm(@floor(x / 9.2) * 3.7 + 11, @floor(z / 12.5) * 5.3 + 4) - 0.47;
         const oil = tr.smooth(0.12, 0.24, fine * 0.8 + patch * 0.7);
-        const worked = 1 - tr.smooth(1.2, 3.4, @abs(@abs(x - 772) - 2.2) + fine * 5);
+        const worked = 1 - tr.smooth(1.2, 3.4, if (x > 0) @abs(@abs(x - 772) - 2.2) + fine * 5 else @abs(@abs(z - 468) - 1.4) + fine * 4);
 
         var yard = mix3(.{ 154, 150, 141 }, paint.worn, std.math.clamp(0.42 + cell * 5, 0, 1));
 

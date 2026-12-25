@@ -80,6 +80,10 @@ pub fn outline(x: f32, z: f32, pace: f32) u8 {
     return if (island.wooded(x, z) > 0.4) plan.wood else plan.land;
 }
 
+pub fn buildings() []const shared.maps.battle_parts.Room {
+    return if (active()) shared.maps.battle_parts.rooms.items else &.{};
+}
+
 pub fn earth(x: f32, z: f32) ?[3]f32 {
     if (!active()) return null;
 
@@ -183,18 +187,35 @@ fn walls(west: f32, north: f32, from: usize, to: usize) void {
 
         if (box.max.x < west or box.min.x > west + span or box.max.z < top or box.min.z > bottom) continue;
 
+        if (@max(box.max.x - box.min.x, box.max.z - box.min.z) < 4.4) continue;
+
         const ground = island.height((box.min.x + box.max.x) / 2, (box.min.z + box.max.z) / 2);
 
         if (box.min.y > ground + 2.2 or box.max.y < ground + 1.1) continue;
 
-        const x0 = column((box.min.x - west) * per, 0, cells - 1);
-        const x1 = column((box.max.x - west) * per, 0, cells - 1);
-        const z0 = column((box.min.z - north) * per, from, to - 1);
-        const z1 = column((box.max.z - north) * per, from, to - 1);
+        block(.{ box.min.x - west, box.max.x - west, box.min.z - north, box.max.z - north }, from, to);
+    }
 
-        for (z0..z1 + 1) |j| {
-            for (x0..x1 + 1) |i| pixels[(j * cells + i) * 2 + 1] = island.look.plan.wall;
-        }
+    for (buildings()) |r| {
+        if (r.max.x < west or r.min.x > west + span or r.max.z < top or r.min.z > bottom) continue;
+
+        block(.{ r.min.x - west - 0.4, r.max.x - west + 0.4, r.min.z - north - 0.4, r.max.z - north + 0.4 }, from, to);
+    }
+}
+
+fn block(at: [4]f32, from: usize, to: usize) void {
+    const wall = bigground.map().look.plan.wall;
+    const low: f32 = @floatFromInt(from);
+
+    if (at[3] * per < low or at[2] * per >= @as(f32, @floatFromInt(to))) return;
+
+    const x0 = column(at[0] * per, 0, cells - 1);
+    const x1 = column(at[1] * per, 0, cells - 1);
+    const z0 = column(at[2] * per, from, to - 1);
+    const z1 = column(at[3] * per, from, to - 1);
+
+    for (z0..z1 + 1) |j| {
+        for (x0..x1 + 1) |i| pixels[(j * cells + i) * 2 + 1] = wall;
     }
 }
 
