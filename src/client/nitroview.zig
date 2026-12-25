@@ -661,6 +661,7 @@ pub fn feed(t: Tier, since: f32, fill: f32, pace: f32, racing_now: bool, dt: f32
 }
 
 const cruise_build: f32 = 8;
+const dome_on = false;
 
 pub var racing = false;
 pub var feel: f32 = 0;
@@ -988,20 +989,20 @@ fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: 
     const calm = speed_level * 0.85 * calm_cap;
     const level = if (smear_on) @max(strong, calm) else 0;
     const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
-    const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
+    const dome = if (dome_on and nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
     const shell = bubble(g, cam, w, h, since, dome);
 
     const sd = (sun.x * -lz + sun.z * lx) / span;
 
     sun_side = std.math.clamp(sd * 2.5, -1, 1);
-    violet_now = if (grade_on) live * smoothstep(0.0, 0.17, since) * (1 - smoothstep(0.52, 1.55, since)) * 0.3 else 0;
+    violet_now = if (grade_on) live * smoothstep(0.0, 0.17, since) * (1 - smoothstep(0.3, 0.8, since)) * 0.06 else 0;
     const field = Field{
         .focus = .{ focus_x, focus_y },
         .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
         .level = level,
         .share = smoothstep(0, 0.12, strong - calm) * smoothstep(0, 0.6, smear_level),
         .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
-        .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 1.1 else 0,
+        .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0.25 else 0,
         .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
         .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) * violet_now else 0,
         .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade * 0.4, 0.25 * live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
@@ -1283,7 +1284,7 @@ pub fn gauge(g: *const Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: 
     const body = if (charging) theme.mix(pale(.shock, 1), hue(.shock, 1), s.since / rush.tap_window) else if (lit) rgb(46, 176, 245, 1) else if (active or full) hue(tone, 1) else rgb(214, 166, 74, 1);
 
     if (fill > 0.002) {
-        rl.DrawRectangleGradientH(@intFromFloat(tx), @intFromFloat(ty), @intFromFloat(@round(end - tx)), @intFromFloat(th), theme.mix(body, kit.navy, 0.42), body);
+        rl.DrawRectangleGradientH(@intFromFloat(tx), @intFromFloat(ty), @intFromFloat(@round(end - tx)), @intFromFloat(th), if (s.tier == .shock) rgb(112, 30, 246, 1) else theme.mix(body, kit.navy, 0.42), if (s.tier == .shock) rgb(255, 44, 178, 1) else body);
         bar(tx, ty, end - tx, px, theme.fade(pale(if (lit) .blue else tone, 1), 0.6));
     }
 
@@ -1329,6 +1330,16 @@ pub fn gauge(g: *const Game, left: rl.Rectangle, right: rl.Rectangle, fill_row: 
         bar(a, ty - v.sp(5), b - a, px, blue);
 
         if (lit) halo(a - th, ty - th, b - a + th * 2, th * 3, rgb(70, 200, 255, 0.35 + 0.3 * pulse));
+    }
+
+    if (s.tier == .shock and fill > 0.01) {
+        const lick = v.sp(5) * @sin(clock * 47) + v.sp(3) * @sin(clock * 71);
+        const near = @min(v.sp(46), end - tx);
+
+        rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+        halo(end - near - lick, ty - th * 1.1, near + v.sp(16) + lick, th * 3.2, rgb(255, 40, 190, 0.9));
+        halo(end - near * 0.6, ty - th * 0.5, near * 0.6 + v.sp(9) + lick * 0.5, th * 2, rgb(255, 236, 250, 1));
+        rl.EndBlendMode();
     }
 
     if (active and fill > 0.01) bar(end - px, ty - v.sp(3), px * 2, th + v.sp(6), rgb(255, 255, 255, 0.95));
