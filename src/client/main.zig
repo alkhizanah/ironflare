@@ -2011,6 +2011,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
 
     shared.terrain.configure();
+    if (!assets.mobile and shared.terrain.current == .battle_island) @import("strain.zig").probe();
     buildWorldAnimated();
     memlog.at("world built");
 

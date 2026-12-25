@@ -22,6 +22,7 @@ const skysh = @import("skysh.zig");
 const daysh = @import("daysh.zig");
 const lightbake = @import("lightbake.zig");
 const bigground = @import("bigground.zig");
+const strain = @import("strain.zig");
 const lava = @import("lava.zig");
 const lavacrust = @import("lavacrust.zig");
 const battlesea = @import("battlesea.zig");
@@ -2231,7 +2232,7 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\        // Two spare codes route Suburb footways and roads to their own
     \\        // existing relief channels. No extra sample in the gameplay shader.
     \\        bakeLayer = terrainPave.x > 1.0 && lum > 0.385 ? 14.0 : 15.0;
-    \\#ifdef GL_ES
+    \\#if defined(GL_ES) || defined(WEAK_CARD)
     \\        if (abs(terrainPave.x - 0.08) < 0.001 && g.b > g.r * 0.985) {
     \\            bakeLayer = 14.0;
     \\            col *= mix(vec3(1.0), vec3(1.0, 0.92, 0.80), pave);
@@ -2671,6 +2672,24 @@ const lit_fs_deco =
     \\#ifndef RACE_SURFACE
     \\            vec4 gd = texture(groundDetail, wuv * 0.42);
     \\            float dt = texture(matLib, vec3(wuv * 0.11, 0.0)).r * 2.0;
+    \\#if defined(INDOOR_FLAG) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\            if (lay > 0.5) {
+    \\                if (abs(lay - 4.0) < 0.5) {
+    \\                    wuv = wuv.yx;
+    \\                    sl = 11.0;
+    \\                    lay = 22.0;
+    \\                }
+    \\                float pane = 1.0 - step(0.5, abs(lay - 20.0));
+    \\                float grain = texture(matLib, vec3(wuv * layScale[int(lay)], sl)).r * 2.0;
+    \\                base *= mix(max(1.0 + (grain - 1.0) * 1.5, 0.0) * mix(1.0, dt, 0.3), mix(1.0, dt, 0.15), pane);
+    \\                bool coated = abs(lay - 2.0) < 0.5 || abs(lay - 60.0) < 0.5;
+    \\                if (an.y < 0.5 && (coated || abs(lay - 44.0) < 0.5 || abs(lay - 28.0) < 0.5)) {
+    \\                    float run = texture(matLib, vec3(wuv * vec2(0.63, 0.052), 0.0)).r * 2.0;
+    \\                    base *= mix(vec3(0.84, 0.81, 0.77), vec3(1.04), smoothstep(0.72, 1.06, run));
+    \\                    if (coated) base *= mix(1.0, 0.87 + (gd.a - 0.5) * 0.45, smoothstep(1.05, 1.13, dt + (gd.a - 0.5) * 0.35));
+    \\                }
+    \\            } else
+    \\#endif
     \\            if (lay < 22.5 && lay > 21.5) {
     \\                base *= (1.0 + (gd.g - 0.5) * 1.05) * mix(1.0, dt, 0.35);
     \\            } else if (lay < 24.5 && lay > 23.5) {
@@ -3510,7 +3529,30 @@ const lit_fs_road =
 const lit_fs_open = "#version 330\n#define OPEN_ROAD" ++ model_head["#version 330".len..] ++ "uniform highp vec4 aoXf;\n" ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_light;
 // Renderer.draw uses the default white albedo and supplies no mesh normal map.
 const lit_fs_solid_start =
+    \\#ifdef TIER_FADE
+    \\uniform highp vec4 tierFade;
+    \\#ifdef TIER_HIDE
+    \\uniform highp vec2 tierHide;
+    \\#endif
+    \\bool faded() {
+    \\    highp vec2 off = worldPos.xz - viewPos.xz;
+    \\    highp float away = sqrt(dot(off, off) + tierFade.w);
+    \\    float kept = 1.0 - smoothstep(tierFade.x, tierFade.y, away);
+    \\    highp uvec2 p = uvec2(gl_FragCoord.xy);
+    \\    highp uint h = (p.x >> 1u) * 1597334677u + (p.y >> 1u) * 3812015801u;
+    \\    h = (h ^ (h >> 16u)) * 2246822519u;
+    \\    highp uint cell = ((p.x ^ p.y) & 1u) * 2u + (p.y & 1u);
+    \\    highp float n = float(((h >> 24u) ^ (cell << 6u))) * (1.0 / 256.0);
+    \\#ifdef TIER_HIDE
+    \\    if (n < 1.0 - smoothstep(tierHide.x, tierHide.y, away)) return true;
+    \\#endif
+    \\    return tierFade.z > 0.0 ? n < kept : n >= kept;
+    \\}
+    \\#endif
     \\void main() {
+    \\#ifdef TIER_FADE
+    \\    if (faded()) discard;
+    \\#endif
     \\#ifdef FXSW
     \\    vec4 texel = (fxBits & 8) != 0 ? vec4(0.6) : vec4(1.0);
     \\#else
@@ -3654,7 +3696,7 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    puv = worldPos.xz - mix(vec2(0.0, sign(n.z)), vec2(sign(n.x), 0.0), step(an.z + 0.2 * sin(worldPos.y * 5.0 + worldPos.x * 3.0), an.x)) * (min(worldPos.y, 0.0) * 0.6 * step(n.y, 0.86));
     \\#endif
     \\#ifdef BIG_GROUND
-    \\#if !defined(GL_ES) && !defined(FAR_GROUND)
+    \\#if !defined(GL_ES) && !defined(FAR_GROUND) && !defined(WEAK_CARD)
     \\#define PICKED_GROUND
     \\#ifdef RUNTIME_GROUND
     \\    highp vec2 room = vec2(textureSize(groundLit, 0));
@@ -3688,13 +3730,8 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    }
     \\    vec4 slab = step(abs(kinds - 14.0), vec4(0.5));
     \\    float slabs = dot(slab, vec4(1.0));
-    \\    if (slabs > 0.5 && slabs < 3.5) {
-    \\        vec4 pale = vec4(dot(tints[0], vec3(0.33)), dot(tints[1], vec3(0.33)), dot(tints[2], vec3(0.33)), dot(tints[3], vec3(0.33)));
-    \\        vec4 swap = step(vec4(14.5), kinds) * step(vec4(dot(pale, slab) / slabs * 0.74), pale);
-    \\        kinds -= swap;
-    \\        codes -= swap * 16.0;
-    \\    }
-    \\    float ragged = max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
+    \\    bool sawn = slabs > 0.5 && max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5;
+    \\    float ragged = sawn ? 0.14 : max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
     \\    float best = -9.0;
     \\    float next = -9.0;
     \\    vec4 mine = vec4(0.0);
@@ -3724,6 +3761,7 @@ const lit_fs_terrain_baked = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        lit.rgb = mix((lit.rgb + other) * 0.5, lit.rgb, hem);
     \\        lit.rgb *= 1.0 - 0.10 * (1.0 - smoothstep(0.0, 0.22, best - next)) * (1.0 - smoothstep(20.0, 60.0, dist));
     \\        float close = 1.0 - smoothstep(22.0, 52.0, dist);
+    \\        if (sawn) lit.rgb *= mix(vec3(1.0), vec3(0.42, 0.38, 0.33), (1.0 - smoothstep(0.11, 0.17 + dist * 0.004, best - next)) * close);
     \\        if (close > 0.0) {
     \\            float border = 1.0 - smoothstep(0.0, 0.66, best - next);
     \\            float cloud = crumbs(puv * 2.3) * 0.45 + crumbs(puv * 7.1) * 0.35 + crumbs(puv * 19.0) * 0.2;
@@ -7310,6 +7348,7 @@ pub const Renderer = struct {
     solid_locs: Locs,
     solid_material: rl.Material,
     static_chunk: ?struct { shader: rl.Shader, locs: Locs, soft: bool } = null,
+    tier_fade: ?struct { shader: rl.Shader, locs: Locs, fade: c_int, hide: c_int, indoor: c_int } = null,
     static_chunk_ready: bool = false,
     roadside: ?struct { shader: rl.Shader, locs: Locs, soft: bool } = null,
     road_surface: ?Road = null,
@@ -8334,6 +8373,7 @@ pub const Renderer = struct {
             r.static_chunk_ready = r.chunkLightingReady(program.soft);
             if (r.static_chunk_ready) r.setLit(program.shader, program.locs, view, sun, texel, &lighting);
         }
+        if (r.tier_fade) |program| r.setLit(program.shader, program.locs, view, sun, texel, &lighting);
         if (r.roadside) |program| {
             if (r.surfaceFilterMatches(program.soft)) r.setLit(program.shader, program.locs, view, sun, texel, &lighting);
         }
@@ -9081,6 +9121,53 @@ pub const Renderer = struct {
         r.static_chunk = .{ .shader = sh, .locs = locsFor(sh), .soft = soft };
     }
 
+    fn loadTierFade(r: *Renderer, flags: []const u8) void {
+        var buf: [4352]u8 = undefined;
+        const defines = std.fmt.bufPrint(&buf, "{s}#define TIER_FADE\n#define TIER_HIDE\n", .{flags}) catch unreachable;
+        const sh = mapShader(lit_rigid_vs, lit_fs_opaque, defines);
+
+        if (sh.id == 0) return;
+
+        attachSky(sh);
+        r.tier_fade = .{ .shader = sh, .locs = locsFor(sh), .fade = rl.GetShaderLocation(sh, "tierFade"), .hide = rl.GetShaderLocation(sh, "tierHide"), .indoor = rl.GetShaderLocation(sh, "indoor") };
+    }
+
+    pub const TierFade = struct { from: f32, to: f32, inner: bool, lift: f32, indoor: bool, hide: f32 = 0 };
+
+    pub fn drawTierFade(r: *Renderer, m: rl.Mesh, fade: TierFade) bool {
+        const program = r.tier_fade orelse return false;
+
+        if (r.skip or r.phase == .shadow) return false;
+
+        const span = [4]f32{ fade.from, fade.to, if (fade.inner) -1 else 1, fade.lift * fade.lift };
+        const detail: f32 = 5;
+        const indoor: f32 = if (fade.indoor) 1 else 0;
+        var material = r.solid_material;
+
+        rlgl.rlEnableShader(program.shader.id);
+        litUniform(program.fade, &span, rl.SHADER_UNIFORM_VEC4);
+
+        if (program.hide >= 0) {
+            const near = if (fade.hide > 0) [2]f32{ fade.hide * 0.8, fade.hide } else [2]f32{ -2, -1 };
+
+            litUniform(program.hide, &near, rl.SHADER_UNIFORM_VEC2);
+        }
+
+        litUniform(program.locs.detail, &detail, rl.SHADER_UNIFORM_FLOAT);
+        if (program.indoor >= 0) litUniform(program.indoor, &indoor, rl.SHADER_UNIFORM_FLOAT);
+
+        if (r.surface) |s| {
+            litUniform(program.locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
+            litUniform(program.locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
+        }
+
+        material.shader = program.shader;
+        tally(m, 1);
+        rl.DrawMesh(m, material, @import("mesh.zig").identity);
+
+        return true;
+    }
+
     pub fn useMapPrograms(r: *Renderer, on: bool) void {
         r.solid_material.maps[ground_lit_slot].texture = .{};
         r.useSolid(r.solid_generic);
@@ -9093,6 +9180,8 @@ pub const Renderer = struct {
         if (r.static_chunk) |program| rl.UnloadShader(program.shader);
         r.static_chunk = null;
         r.static_chunk_ready = false;
+        if (r.tier_fade) |program| rl.UnloadShader(program.shader);
+        r.tier_fade = null;
         if (r.roadside) |program| rl.UnloadShader(program.shader);
         r.roadside = null;
 
@@ -9137,7 +9226,10 @@ pub const Renderer = struct {
         else
             std.fmt.bufPrint(&solid_buf, "{s}{s}", .{ fixed, water }) catch unreachable;
         r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, solid_flags));
-        if (bigground.active()) r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_open_sea, solid_flags));
+        if (bigground.active()) {
+            r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_open_sea, solid_flags));
+            if (!assets.mobile and !strain.weak) r.loadTierFade(solid_flags);
+        }
         if (lava.active()) r.useTerrain(molten, if (assets.mobile) mapShader(lit_rigid_vs, lit_fs_molten, solid_flags) else mapShader(crust_vs, lit_fs_crust, solid_flags));
 
         // Chunk structures are opaque boxes with flat normals. Only Suburb
@@ -11507,7 +11599,8 @@ fn mapShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8, defines: []co
         std.fmt.bufPrint(&buf, "#define ANALYTIC_TONE\n{s}", .{defines}) catch return std.mem.zeroes(rl.Shader)
     else
         defines;
-    const sh = linkShader(v, f, flags);
+    var weak_buf: [4608]u8 = undefined;
+    const sh = linkShader(v, f, if (strain.weak) std.fmt.bufPrint(&weak_buf, "#define WEAK_CARD\n{s}", .{flags}) catch flags else flags);
 
     if (sh.id == rlgl.rlGetShaderIdDefault()) return std.mem.zeroes(rl.Shader);
 

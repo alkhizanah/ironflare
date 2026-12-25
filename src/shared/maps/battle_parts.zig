@@ -5,7 +5,7 @@ const Vec3 = api.Vec3;
 const vec = api.vec;
 const Rise = api.geom.Rise;
 
-pub const Mat = enum { plaster, stucco, stone, trim, wood, planks, shutter, floor, tile, screed, concrete, metal, corrugated, canvas, sandbag, paving, log, dark };
+pub const Mat = enum { plaster, stucco, stone, trim, wood, planks, shutter, floor, tile, screed, concrete, metal, corrugated, canvas, sandbag, paving, log, dark, glass };
 pub const Shape = enum { box, slope, steps, gable, hidden };
 
 pub const Part = struct {

@@ -163,6 +163,7 @@ pub const iron = [3]f32{ 58, 56, 54 };
 pub const unit = [3]f32{ 186, 184, 176 };
 pub const screed = [3]f32{ 162, 153, 137 };
 pub const hollow = [3]f32{ 74, 64, 54 };
+pub const pane = [3]f32{ 58, 66, 70 };
 pub const stalls = [_][3]f32{ .{ 206, 192, 160 }, .{ 122, 138, 126 }, .{ 168, 122, 96 } };
 pub const wares = [_][3]f32{ .{ 176, 116, 58 }, .{ 128, 134, 76 }, .{ 160, 76, 60 } };
 pub const earth = [3]f32{ 104, 84, 62 };

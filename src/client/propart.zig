@@ -1128,7 +1128,7 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
 
     var path_buf: [512]u8 = undefined;
 
-    if (shared.terrain.current == .battle_island) {
+    if (shared.terrain.current == .battle_island and !@import("strain.zig").weak) {
         const own = std.fmt.bufPrint(buf, "{s}.isle.pc", .{plain}) catch return plain;
         const at = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, own }, 0) catch return plain;
 

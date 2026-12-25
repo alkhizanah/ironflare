@@ -227,7 +227,7 @@ fn kerbs() void {
                     if (hash(@divFloor(n, 7), @intFromFloat(side), 131 + @as(u32, @intCast(which))) < 0.14) continue;
                     if (roads.distance(px, pz) < roads.half_width - 0.5 or town.street(px, pz) > 0.2) continue;
 
-                    add(.kerb, px, pz, std.math.atan2(-dz, dx), 0.37, 0.21, 0);
+                    add(.kerb, px, pz, std.math.atan2(-dz, dx), 0.37, 0.29, 0);
                 }
             }
 
@@ -402,25 +402,48 @@ fn boundary(p: look.Plot, seed: i32) void {
 
         for ([_]bool{ true, false }) |along| {
             const length = if (along) p.hx else p.hz;
-            const n: i32 = @intFromFloat(length * 2 / 3.9);
-            var i: i32 = 0;
+            const n: usize = @min(max_run, @as(usize, @intFromFloat(length * 2 / 3.9)));
+            var stands: [max_run + 2]bool = @splat(false);
 
-            while (i < n) : (i += 1) {
-                const t = -length + (@as(f32, @floatFromInt(i)) + 0.5) * 3.9;
-                const x = if (along) p.x + t else p.x + sign * (p.hx + 1.6);
-                const z = if (along) p.z + sign * (p.hz + 1.6) else p.z + t;
-                const run: i32 = @divFloor(i, 5);
+            for (0..n) |k| {
+                const at = spot(p, length, sign, along, k);
 
-                if (hash(run + seed * 31, @intCast(s * 2 + @intFromBool(along)), 53) < 0.2 or @mod(i, 11) == 6) continue;
-                if (land.height(x, z) < land.sea_level + 1.4 or !open(x, z, 0.6)) continue;
+                stands[k + 1] = kept(seed, s, along, k, at) and slope(at[0], at[1]) < 0.3;
+            }
 
-                const tilt = @abs(land.height(if (along) x + 2 else x, if (along) z else z + 2) - land.height(if (along) x - 2 else x, if (along) z else z - 2));
+            for (0..n) |k| {
+                const at = spot(p, length, sign, along, k);
 
-                add(.wall, x, z, if (along) 0 else half_pi, 1, 0.12 + tilt * 0.5, 0);
+                if (!kept(seed, s, along, k, at)) continue;
+
+                const x = at[0];
+                const z = at[1];
+                const ax: f32 = if (along) 2 else 0;
+                const az: f32 = if (along) 0 else 2;
+                const tilt = @abs(land.height(x + ax, z + az) - land.height(x - ax, z - az));
+                const lean = @abs(land.height(x + az * 0.2, z + ax * 0.2) - land.height(x - az * 0.2, z - ax * 0.2));
+
+                if (stands[k + 1] and (stands[k] or stands[k + 2])) add(.wall, x, z, if (along) 0 else half_pi, 1, 0.12 + tilt * 0.5 + lean * 0.5, 0);
                 mark(x - @as(f32, if (along) 1.6 else 0.3), z - @as(f32, if (along) 0.3 else 1.6), x + @as(f32, if (along) 1.6 else 0.3), z + @as(f32, if (along) 0.3 else 1.6));
             }
         }
     }
+}
+
+const max_run = 160;
+
+fn spot(p: look.Plot, length: f32, sign: f32, along: bool, k: usize) [2]f32 {
+    const t = -length + (@as(f32, @floatFromInt(k)) + 0.5) * 3.9;
+
+    return .{ if (along) p.x + t else p.x + sign * (p.hx + 1.6), if (along) p.z + sign * (p.hz + 1.6) else p.z + t };
+}
+
+fn kept(seed: i32, s: usize, along: bool, k: usize, at: [2]f32) bool {
+    const run: i32 = @intCast(k / 5);
+
+    if (hash(run + seed * 31, @intCast(s * 2 + @intFromBool(along)), 53) < 0.2 or k % 11 == 6) return false;
+
+    return land.height(at[0], at[1]) >= land.sea_level + 1.4 and open(at[0], at[1], 0.6);
 }
 
 fn orchard(p: look.Plot, seed: i32) void {

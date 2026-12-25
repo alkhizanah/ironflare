@@ -1,6 +1,7 @@
 const std = @import("std");
 const api = @import("api.zig");
 const parts = @import("battle_parts.zig");
+const beds = @import("battle_plants.zig");
 
 const Frame = parts.Frame;
 const Gap = parts.Gap;
@@ -195,6 +196,13 @@ pub fn Houses(comptime land: type, comptime roads: type, comptime look: type) ty
                         const half: f32 = if (slot.door) 0.66 else if (h.seed % 3 == 0) 0.46 else 0.55;
                         const gap = Gap{ .at = slot.at, .half = half, .low = if (slot.door) 0 else 0.95, .high = if (slot.door) 2.35 else 2.25 };
 
+                        if (@hasDecl(look, "pane") and !slot.door and beds.hash(@intFromFloat(@round((f.x + slot.at) * 8)), @intFromFloat(@round((f.z + across) * 8)), 520 + @as(u32, @intCast(s * 4 + side))) < 0.68) {
+                            opening(f, along_x, across + out * thick / 2, out, y, gap, false, shutter, r.next());
+                            glaze(f, along_x, across, out, y, gap);
+
+                            continue;
+                        }
+
                         gaps[n] = gap;
                         n += 1;
                         hollow(f, along_x, across + out * thick / 2, out, y, gap);
@@ -266,6 +274,30 @@ pub fn Houses(comptime land: type, comptime roads: type, comptime look: type) ty
                     P.put(f, along_x, .{ @min(a, a + k * reach), lo + 0.03, face + out * 0.01 }, .{ @max(a, a + k * reach), hi - 0.03, face + out * 0.06 }, .shutter, shutter);
                 }
             }
+        }
+
+        fn glaze(f: Frame, along_x: bool, across: f32, out: f32, y: f32, g: Gap) void {
+            const n = thick / 2 + 0.006;
+            const face = across + out * n;
+            const proud = face + out * 0.03;
+            const lo = @min(face, proud);
+            const hi = @max(face, proud);
+            const bar = y + g.low + (g.high - g.low) * 0.64;
+            const boxes = [_][2][3]f32{
+                .{ .{ g.at - g.half, y + g.low, across - n }, .{ g.at + g.half, y + g.high, across + n } },
+                .{ .{ g.at - 0.035, y + g.low, lo }, .{ g.at + 0.035, y + g.high, hi } },
+                .{ .{ g.at - g.half, bar - 0.025, lo }, .{ g.at + g.half, bar + 0.025, hi } },
+            };
+
+            for (boxes, 0..) |b, i| {
+                const how: parts.How = if (i == 0) .{ .solid = false } else parts.deco;
+                const mat: parts.Mat = if (i == 0) .glass else .trim;
+                const color = if (i == 0 and @hasDecl(look, "pane")) look.pane else look.trim;
+
+                if (along_x) f.put(b[0], b[1], mat, color, how) else f.put(.{ b[0][2], b[0][1], b[0][0] }, .{ b[1][2], b[1][1], b[1][0] }, mat, color, how);
+            }
+
+            hollow(f, along_x, across + out * thick / 2, out, y, g);
         }
 
         fn blind(f: Frame, along_x: bool, face: f32, out: f32, y: f32, g: Gap, shutter: [3]f32) void {

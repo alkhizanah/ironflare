@@ -11,33 +11,38 @@ const battle = shared.maps.battle;
 const parts = shared.maps.battle_parts;
 const Part = parts.Part;
 const identity = @import("mesh.zig").identity;
+const dense = @import("isledense.zig");
+const strain = @import("strain.zig");
 
-const cell: f32 = 48;
+pub const cell: f32 = 48;
 const across = 48;
 const tier_n = 4;
-const reach: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600 } else .{ 180, 80, 50, 2600 };
+const reach_full: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600 } else .{ 1100, 420, 110, 2600 };
+const reach_weak = [tier_n]f32{ 180, 80, 50, 2600 };
 const max_corner = 65000;
 
 const Tier = enum(u8) { shell, fine, inner, far };
-const Corner = extern struct { x: f32, y: f32, z: f32, n: [4]i8, c: [4]u8 };
-const Sheet = struct { mesh: rl.Mesh, box: rl.BoundingBox, tier: Tier, x: f32, z: f32 };
-const Pick = struct { gap: f32, sheet: *const Sheet };
+pub const Corner = extern struct { x: f32, y: f32, z: f32, n: [4]i8, c: [4]u8 };
+const Sheet = struct { mesh: rl.Mesh, box: rl.BoundingBox, tier: Tier, cell: u32, top: f32 = 0 };
+const Pick = struct { gap: f32, sheet: *const Sheet, fades: bool = false, hide: f32 = 0 };
 
-const gpa = std.heap.page_allocator;
+const band: f32 = 0.8;
+
+pub const gpa = std.heap.page_allocator;
 
 var sheets: std.ArrayList(Sheet) = .empty;
 var buffers: std.ArrayList(c_uint) = .empty;
-var corners: std.ArrayList(Corner) = .empty;
-var faces: std.ArrayList(u16) = .empty;
+pub threadlocal var corners: std.ArrayList(Corner) = .empty;
+pub threadlocal var faces: std.ArrayList(u16) = .empty;
 var sentinel: [1]u16 = .{0};
 var no_buffers: [16]c_uint = @splat(0);
-var kin: []const Part = &.{};
-var rooms: []const parts.Room = &.{};
+pub threadlocal var kin: []const Part = &.{};
+pub threadlocal var rooms: []const parts.Room = &.{};
 
 pub var drawn: u32 = 0;
 pub var triangles: u64 = 0;
 
-fn layer(m: parts.Mat) u8 {
+pub fn layer(m: parts.Mat) u8 {
     return switch (m) {
         .plaster => 1,
         .stucco => 30,
@@ -49,7 +54,7 @@ fn layer(m: parts.Mat) u8 {
         .shutter => 6,
         .tile => 33,
         .concrete => 5,
-        .metal, .dark => 15,
+        .metal, .dark, .glass => 15,
         .corrugated => 19,
         .canvas => 23,
         .sandbag => 7,
@@ -69,7 +74,7 @@ fn alwaysSeen(p: Part) bool {
     return p.shape == .slope or p.shape == .gable;
 }
 
-fn column(v: f32) usize {
+pub fn column(v: f32) usize {
     return @intFromFloat(std.math.clamp(@floor(v / cell) + across / 2, 0, across - 1));
 }
 
@@ -143,12 +148,15 @@ pub fn load() void {
         all += @intCast(s.mesh.triangleCount);
     }
 
+    dense.load(spans);
     std.debug.print("island town {d:.0} ms, {d} owners, {d} pieces, {d} meshes, triangles {any}, {d:.1} MB\n", .{ (rl.GetTime() - started) * 1000, parts.owner, list.len, sheets.items.len, total, @as(f32, @floatFromInt(all * (2 * @sizeOf(Corner) + 6))) / 1048576 });
     corners.clearAndFree(gpa);
     faces.clearAndFree(gpa);
 }
 
 pub fn unload() void {
+    dense.unload();
+
     for (sheets.items) |s| rlgl.rlUnloadVertexArray(s.mesh.vaoId);
     for (buffers.items) |b| rlgl.rlUnloadVertexBuffer(b);
 
@@ -161,14 +169,28 @@ fn flush(key: u32) void {
     defer corners.clearRetainingCapacity();
     defer faces.clearRetainingCapacity();
 
-    if (faces.items.len == 0) return;
+    const made = upload(corners.items, faces.items, false, false) orelse return;
+
+    buffers.appendSlice(gpa, &made.buffers) catch {};
+    sheets.append(gpa, .{ .mesh = made.mesh, .box = made.box, .tier = @fromBackingInt(@intCast(key % tier_n)), .cell = key / tier_n }) catch {};
+}
+
+pub const Dense = struct { mesh: rl.Mesh, box: rl.BoundingBox, buffers: [2]c_uint, inner: bool, glass: bool, bytes: u64 };
+
+pub fn release(s: Dense) void {
+    rlgl.rlUnloadVertexArray(s.mesh.vaoId);
+    for (s.buffers) |b| rlgl.rlUnloadVertexBuffer(b);
+}
+
+pub fn upload(points: []const Corner, list: []const u16, inner: bool, glass: bool) ?Dense {
+    if (list.len == 0) return null;
 
     var m = std.mem.zeroes(rl.Mesh);
 
     m.vaoId = rlgl.rlLoadVertexArray();
     _ = rlgl.rlEnableVertexArray(m.vaoId);
 
-    const vertex = rlgl.rlLoadVertexBuffer(corners.items.ptr, @intCast(corners.items.len * @sizeOf(Corner)), false);
+    const vertex = rlgl.rlLoadVertexBuffer(points.ptr, @intCast(points.len * @sizeOf(Corner)), false);
 
     rlgl.rlSetVertexAttribute(0, 3, rlgl.RL_FLOAT, false, @sizeOf(Corner), 0);
     rlgl.rlEnableVertexAttribute(0);
@@ -177,37 +199,31 @@ fn flush(key: u32) void {
     rlgl.rlSetVertexAttribute(3, 4, rlgl.RL_UNSIGNED_BYTE, true, @sizeOf(Corner), 16);
     rlgl.rlEnableVertexAttribute(3);
 
-    const index = rlgl.rlLoadVertexBufferElement(faces.items.ptr, @intCast(faces.items.len * 2), false);
+    const element = rlgl.rlLoadVertexBufferElement(list.ptr, @intCast(list.len * 2), false);
 
     rlgl.rlDisableVertexArray();
     rlgl.rlDisableVertexBuffer();
     rlgl.rlDisableVertexBufferElement();
-    m.vertexCount = @intCast(corners.items.len);
-    m.triangleCount = @intCast(faces.items.len / 3);
+    m.vertexCount = @intCast(points.len);
+    m.triangleCount = @intCast(list.len / 3);
     m.indices = &sentinel;
     m.vboId = &no_buffers;
 
     var bounds: rl.BoundingBox = .{ .min = .{ .x = 1e9, .y = 1e9, .z = 1e9 }, .max = .{ .x = -1e9, .y = -1e9, .z = -1e9 } };
 
-    for (corners.items) |c| {
+    for (points) |c| {
         bounds.min = .{ .x = @min(bounds.min.x, c.x), .y = @min(bounds.min.y, c.y), .z = @min(bounds.min.z, c.z) };
         bounds.max = .{ .x = @max(bounds.max.x, c.x), .y = @max(bounds.max.y, c.y), .z = @max(bounds.max.z, c.z) };
     }
 
-    buffers.append(gpa, vertex) catch {};
-    buffers.append(gpa, index) catch {};
-    sheets.append(gpa, .{ .mesh = m, .box = bounds, .tier = @fromBackingInt(@intCast(key % tier_n)), .x = place(key / tier_n % across), .z = place(key / tier_n / across) }) catch {};
+    return .{ .mesh = m, .box = bounds, .buffers = .{ vertex, element }, .inner = inner, .glass = glass, .bytes = points.len * @sizeOf(Corner) + list.len * 2 };
 }
 
-fn place(i: usize) f32 {
-    return (@as(f32, @floatFromInt(i)) - across / 2) * cell;
-}
-
-fn within(p: Vec3, lo: Vec3, hi: Vec3, e: f32) bool {
+pub fn within(p: Vec3, lo: Vec3, hi: Vec3, e: f32) bool {
     return p.x > lo.x - e and p.x < hi.x + e and p.y > lo.y - e and p.y < hi.y + e and p.z > lo.z - e and p.z < hi.z + e;
 }
 
-fn hidden(q: [4]Vec3, n: Vec3, p: Part) bool {
+pub fn hidden(q: [4]Vec3, n: Vec3, p: Part) bool {
     const out = n.scale(0.012);
     const rank = @backingInt(tierOf(p));
 
@@ -227,7 +243,7 @@ fn hidden(q: [4]Vec3, n: Vec3, p: Part) bool {
     return false;
 }
 
-fn shadeAt(c: Vec3, n: Vec3, p: Part) f32 {
+pub fn shadeAt(c: Vec3, n: Vec3, p: Part) f32 {
     if (p.far) return if (p.mat == .tile) 0.96 else 0.9;
 
     const probe = c.add(n.scale(0.2));
@@ -246,11 +262,11 @@ fn shadeAt(c: Vec3, n: Vec3, p: Part) f32 {
     return 0.80 + 0.20 * std.math.clamp(over / 0.8, 0, 1);
 }
 
-fn level(v: f32) u8 {
+pub fn level(v: f32) u8 {
     return @intFromFloat(std.math.clamp(v, 0, 255));
 }
 
-fn soaked(color: [3]f32) [3]f32 {
+pub fn soaked(color: [3]f32) [3]f32 {
     if (!shared.maps.desert.rain) return color;
 
     const pale = shared.terrain.smooth(120, 230, (color[0] + color[1] + color[2]) / 3);
@@ -259,15 +275,38 @@ fn soaked(color: [3]f32) [3]f32 {
     return .{ color[0] * k, color[1] * k, color[2] * k };
 }
 
-fn weathered(c: Vec3) [3]f32 {
+pub fn weathered(c: Vec3, p: Part) [3]f32 {
     const over = c.y - battle.current().?.height(c.x, c.z);
     const patch = 1 + (shared.terrain.fbm(c.x * 0.13 + c.y * 0.05 + 9, c.z * 0.13 + c.y * 0.17 + 4) - 0.5) * 0.66;
-    const damp = 1 - shared.terrain.smooth(0.2, 2.6, over);
 
-    return .{ patch * (1 - 0.06 * damp), patch * (1 - 0.11 * damp), patch * (1 - 0.18 * damp) };
+    if (plain()) {
+        const low = 1 - shared.terrain.smooth(0.2, 2.6, over);
+
+        return .{ patch * (1 - 0.06 * low), patch * (1 - 0.11 * low), patch * (1 - 0.18 * low) };
+    }
+
+    const damp = 1 - shared.terrain.smooth(0.05, 1.1, over);
+    const sill = p.max.y - p.min.y < 1.35 and @max(p.max.x - p.min.x, p.max.z - p.min.z) < 2 and over > 0.5 and c.y > p.max.y - 0.01;
+    const k = patch * if (sill) @as(f32, 0.84) else 1;
+
+    return .{ k * (1 - 0.26 * damp), k * (1 - 0.31 * damp), k * (1 - 0.40 * damp) };
 }
 
-fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
+pub fn glazed(c: Vec3, n: Vec3, p: Part) [3]f32 {
+    const rise = std.math.clamp((c.y - p.min.y) / @max(0.1, p.max.y - p.min.y), 0, 1);
+    const seed: u32 = @truncate(@as(u64, @intFromFloat(@abs(p.min.x * 13 + p.min.z * 29 + p.min.y * 5) * 8)) *% 2654435761);
+    const luck = @as(f32, @floatFromInt(seed >> 24)) / 255;
+    const side = @mod((c.x + c.z) * 0.9 + luck * 3, 1.0) * 0.25;
+    const sky = (0.45 + 0.75 * luck) * (rise * rise + side * rise);
+
+    for (rooms) |m| {
+        if (within(c.add(n.scale(0.2)), m.min, m.max, 0.16)) return .{ 3.6, 4.0, 4.2 };
+    }
+
+    return .{ 0.8 + 1.5 * sky, 0.8 + 1.75 * sky, 0.8 + 1.95 * sky };
+}
+
+pub fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
     const ceiling = n.y < -0.5 and p.mat == .screed;
     const mat: parts.Mat = if (ceiling) .plaster else p.mat;
     const color = soaked(if (ceiling) .{ 206, 200, 186 } else p.color);
@@ -282,7 +321,7 @@ fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
 
     for (q) |c| {
         const k = tone * shadeAt(c, n, p);
-        const old: [3]f32 = if (aged) weathered(c) else .{ 1, 1, 1 };
+        const old: [3]f32 = if (aged) weathered(c, p) else if (p.mat == .glass) glazed(c, n, p) else .{ 1, 1, 1 };
 
         corners.append(gpa, .{
             .x = c.x,
@@ -312,7 +351,7 @@ fn block(a: Vec3, b: Vec3, p: Part, tone: f32, bottom: bool) void {
     if (bottom) quad(.{ v3(a.x, a.y, a.z), v3(b.x, a.y, a.z), v3(b.x, a.y, b.z), v3(a.x, a.y, b.z) }, v3(0, -1, 0), p, tone);
 }
 
-fn emit(p: Part) void {
+pub fn emit(p: Part) void {
     switch (p.shape) {
         .box => {
             const h: u32 = @truncate(@as(u64, @intFromFloat(@abs(p.min.x * 31 + p.min.z * 17 + p.min.y * 7) * 8)) *% 2654435761);
@@ -327,9 +366,9 @@ fn emit(p: Part) void {
     }
 }
 
-const Axes = struct { along: Vec3, side: Vec3, foot: Vec3, run: f32, wide: f32 };
+pub const Axes = struct { along: Vec3, side: Vec3, foot: Vec3, run: f32, wide: f32 };
 
-fn axes(p: Part) Axes {
+pub fn axes(p: Part) Axes {
     const s = p.max.sub(p.min);
 
     return switch (p.rise) {
@@ -395,41 +434,88 @@ fn gable(p: Part) void {
     }
 }
 
-fn gapTo(s: *const Sheet, eye: Vec3) f32 {
-    const dx = @max(0, s.x - eye.x, eye.x - s.x - cell);
+fn nearer(_: void, a: Pick, b: Pick) bool {
+    return a.gap < b.gap;
+}
+
+fn edgeOf(tier: Tier) f32 {
+    const k: usize = if (tier == .far) 0 else @backingInt(tier);
+
+    return if (strain.weak) reach_weak[k] else reach_full[k];
+}
+
+fn plain() bool {
+    return assets.mobile or strain.weak;
+}
+
+pub fn topOf(id: u32) f32 {
+    var top: f32 = 45;
+
+    for (sheets.items) |*s| {
+        if (s.cell == id) top = @max(top, s.box.max.y + 15);
+    }
+
+    return top;
+}
+
+fn place(i: usize) f32 {
+    return (@as(f32, @floatFromInt(i)) - across / 2) * cell;
+}
+
+fn squareGap(s: *const Sheet, eye: Vec3) f32 {
+    const x = place(s.cell % across);
+    const z = place(s.cell / across);
+    const dx = @max(0, x - eye.x, eye.x - x - cell);
     const dy = @max(0, eye.y - @max(45, s.box.max.y + 15));
-    const dz = @max(0, s.z - eye.z, eye.z - s.z - cell);
+    const dz = @max(0, z - eye.z, eye.z - z - cell);
 
     return @sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-fn nearer(_: void, a: Pick, b: Pick) bool {
-    return a.gap < b.gap;
+pub fn reachTo(b: rl.BoundingBox, eye: Vec3, top: f32) [2]f32 {
+    const lift = @max(0, eye.y - top);
+    const nx = @max(0, b.min.x - eye.x, eye.x - b.max.x);
+    const nz = @max(0, b.min.z - eye.z, eye.z - b.max.z);
+    const fx = @max(@abs(b.min.x - eye.x), @abs(b.max.x - eye.x));
+    const fz = @max(@abs(b.min.z - eye.z), @abs(b.max.z - eye.z));
+
+    return .{ @sqrt(nx * nx + nz * nz + lift * lift), @sqrt(fx * fx + fz * fz + lift * lift) };
 }
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
     if (sheets.items.len == 0 or r.skip or @import("render.zig").skip & 16 != 0) return;
 
     const shadow = r.phase == .shadow;
-    var list: [360]Pick = undefined;
+
+    if (!shadow and !whole) dense.update(eye);
+
+    var list: [520]Pick = undefined;
     var n: usize = 0;
 
     for (sheets.items) |*s| {
-        const gap = gapTo(s, eye);
+        if (s.top == 0) s.top = topOf(s.cell);
+
+        const gap: [2]f32 = if (plain()) @splat(squareGap(s, eye)) else reachTo(s.box, eye, s.top);
+        const edge = edgeOf(s.tier);
+        const near_side = if (plain()) gap[0] <= edge else gap[0] < edge;
+        const far_side = gap[1] > edge * @as(f32, if (plain()) 1 else band);
 
         if (whole) {
             if (s.tier != .far) continue;
             if (@import("bigground.zig").window) |v| if (s.box.min.x > v[2] or s.box.min.z > v[3] or s.box.max.x < v[0] or s.box.max.z < v[1]) continue;
         } else {
-            if (gap > reach[@backingInt(s.tier)]) continue;
-            if (s.tier == .far and (shadow or gap <= reach[0])) continue;
+            if (if (s.tier == .far) !far_side or gap[0] > reach_full[3] else !near_side) continue;
             if (shadow and s.tier != .shell) continue;
             if (!shadow and !gfx.boxVisible(s.box)) continue;
         }
 
+        const hide = if (shadow or whole or s.tier == .far) 0 else dense.hides(s.cell, s.tier == .inner);
+
+        if (hide > 0 and gap[1] < hide * dense.band) continue;
+
         if (n == list.len) break;
 
-        list[n] = .{ .gap = gap, .sheet = s };
+        list[n] = .{ .gap = gap[0], .sheet = s, .fades = (near_side and far_side) or gap[0] < hide, .hide = hide };
         n += 1;
     }
 
@@ -448,15 +534,32 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
 
     const raining = r.environment.rain > 0;
 
+    if (!whole) dense.draw(r, eye, true, raining);
+
     for (list[0..n]) |e| {
         triangles += @intCast(e.sheet.mesh.triangleCount);
+        if (e.fades) continue;
+        if (raining) roofed(r, e.sheet.tier == .inner);
+        r.draw(e.sheet.mesh, identity, true);
+    }
+
+    r.endWorldBatch();
+
+    if (!whole) dense.draw(r, eye, false, raining);
+
+    for (list[0..n]) |e| {
+        if (!e.fades) continue;
+
+        const far = e.sheet.tier == .far;
+        const edge = edgeOf(e.sheet.tier);
+
+        if (r.drawTierFade(e.sheet.mesh, .{ .from = edge * band, .to = edge, .inner = !far, .hide = e.hide, .lift = @max(0, eye.y - e.sheet.top), .indoor = raining and e.sheet.tier == .inner }) or far) continue;
         if (raining) roofed(r, e.sheet.tier == .inner);
         r.draw(e.sheet.mesh, identity, true);
     }
 
     if (raining) roofed(r, false);
 
-    r.endWorldBatch();
     r.setDeco(false);
 }
 
@@ -464,7 +567,7 @@ var roof_shader: c_uint = 0;
 var roof_loc: c_int = -1;
 var roof_on = false;
 
-fn roofed(r: *gfx.Renderer, on: bool) void {
+pub fn roofed(r: *gfx.Renderer, on: bool) void {
     if (roof_shader != r.lit_solid.id) {
         roof_shader = r.lit_solid.id;
         roof_loc = rl.GetShaderLocation(r.lit_solid, "indoor");
