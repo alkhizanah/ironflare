@@ -127,7 +127,7 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const gap = 8 * u;
     const high: f32 = 32 * u;
     const total = each * @as(f32, @floatFromInt(list.len)) + gap * @as(f32, @floatFromInt(list.len - 1));
-    const y = if (mobile) h * 0.135 else h - 65 * u - high;
+    const y = if (mobile) @max(h * 0.135, touch.besidePause(w, h).y * 1.5 + gap) else h - 65 * u - high;
     var x = (w - total) / 2;
 
     for (list, 0..) |k, n| {
