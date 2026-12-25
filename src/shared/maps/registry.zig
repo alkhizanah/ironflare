@@ -13,9 +13,11 @@ pub const airspace_clouds = @import("airspace_clouds.zig");
 pub const airspace = @import("airspace.zig");
 pub const airspace_places = @import("airspace_places.zig");
 pub const battle_island = @import("battle_island.zig");
+pub const battle_fjord = @import("battle_fjord.zig");
 pub const battle_volcano = @import("battle_volcano.zig");
 pub const battle = @import("battle_maps.zig");
 pub const battle_parts = @import("battle_parts.zig");
+pub const battle_fjord_ledger = @import("battle_fjord_ledger.zig");
 pub const battle_plants = @import("battle_plants.zig");
 
 pub const Def = api.Def;
@@ -38,6 +40,7 @@ const all = struct {
     pub const desert_race = @import("desert_race.zig");
     pub const airspace = @import("airspace.zig");
     pub const battle_island = @import("battle_island.zig");
+    pub const battle_fjord = @import("battle_fjord.zig");
     pub const battle_volcano = @import("battle_volcano.zig");
 };
 

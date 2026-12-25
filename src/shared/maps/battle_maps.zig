@@ -7,6 +7,7 @@ const Vec3 = api.Vec3;
 
 const all = struct {
     pub const battle_island = @import("battle_island.zig");
+    pub const battle_fjord = @import("battle_fjord.zig");
     pub const battle_volcano = @import("battle_volcano.zig");
 };
 
@@ -23,7 +24,7 @@ pub const Road = net.Road;
 pub const Near = net.Near;
 
 pub const Form = enum { round, slim, palm, cone };
-pub const Crown = struct { u: f32 = 0, v: f32 = 0, w: f32 = 0, h: f32 = 0, reach: f32, base: f32, top: f32, x: f32 = 0, z: f32 = 0, tint: [3]f32 = .{ 0.95, 1, 0.9 } };
+pub const Crown = struct { u: f32 = 0, v: f32 = 0, w: f32 = 0, h: f32 = 0, reach: f32, base: f32, top: f32, x: f32 = 0, z: f32 = 0, tint: [3]f32 = .{ 0.95, 1, 0.9 }, snow: f32 = 0 };
 pub const Tree = struct { prop: api.Kind, form: Form = .round, crown: Crown };
 
 pub const Light = struct { sun: f32 = 1, sky: f32 = 1, ground: f32 = 1, grey: f32 = 0 };
@@ -59,6 +60,7 @@ pub const Turf = struct {
 
 pub const Plan = struct { land: u8 = 70, wood: u8 = 40, line: u8 = 104, yard: u8 = 122, bank: u8 = 120, road: u8 = 150, wall: u8 = 255, contour: f32 = 10 };
 pub const Lake = struct { x: f32, z: f32, r: f32, y: f32 };
+pub const Fall = struct { x: f32, z: f32, wide: f32 };
 
 pub const Look = struct {
     like: terrain.Map = .islands,
@@ -72,6 +74,14 @@ pub const Look = struct {
     turf: ?Turf = .{},
     plan: Plan = .{},
     tree_reach: f32 = 380,
+    cliffs: bool = false,
+    snowfield: bool = false,
+    needles: ?[3]f32 = null,
+    facets: f32 = 1,
+    panes: bool = false,
+    ridges: bool = false,
+    rock: ?[3]u8 = null,
+    tree: ?[3]u8 = null,
 };
 
 pub const Map = struct {
@@ -97,6 +107,7 @@ pub const Map = struct {
     roadNear: *const fn (x: f32, z: f32) ?Near,
     waterLevel: ?*const fn (x: f32, z: f32) f32 = null,
     lakes: []const Lake = &.{},
+    falls: []const Fall = &.{},
     look: Look,
 
     pub fn depth(m: *const Map, x: f32, z: f32) f32 {

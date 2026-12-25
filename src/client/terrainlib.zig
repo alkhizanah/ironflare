@@ -122,6 +122,7 @@ const Set = struct {
 fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
         .alpine => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.27, .rock_tile = 13, .rock_normal = 1.0, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 }, .steep = .{ 0.58, 0.79 }, .crunch = 1.25 },
+        .battle_fjord => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.36, .rock_tile = 15, .rock_normal = 0.8, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 0.08 }, .even = .{ 0, 0, 0, 0.35 }, .steep = .{ 0.45, 0.66 }, .crunch = 1.6 },
         .desert => .{ .rock = .frontier_cliff, .grass = .frontier_town, .dirt = .frontier_town, .sand = .frontier_town, .snow = .frontier_town, .rock_tile = 10, .ground_tile = 4.2, .keep = 0.03, .rock_normal = if (shared.maps.desert.noon) 0.42 else if (shared.maps.desert.rain) 0.36 else 0.4, .grey_rock = 1, .scree = 1, .macro_mix = 0.14 },
         .desert_race => .{ .rock = .frontier_racewall, .grass = .frontier_sand, .dirt = .frontier_sand, .sand = .frontier_sand, .snow = .frontier_sand, .rock_tile = 6.5, .ground_tile = 8, .even = .{ 0, 0, 0, 1 } },
         .islands => .{ .rock = .rock_limestone, .grass = .forest_meadow, .dirt = .forest_meadow, .sand = .sand, .snow = .sand, .scree = 2, .ground_tile = 2.1, .ground_normal = 1.0, .macro_mix = 0.6 },

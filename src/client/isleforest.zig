@@ -137,6 +137,85 @@ fn dome(b: *mesh.Builder, c: Crown, rings: []const Ring, seed: usize) void {
     }
 }
 
+const winter = [3]f32{ 0.88, 0.95, 1.0 };
+
+fn wintry(tint: [3]f32, snow: f32, lit: f32) [3]u8 {
+    var out: [3]f32 = undefined;
+
+    for (&out, tint, winter) |*o, t, s| o.* = t + (s - t) * std.math.clamp(snow, 0, 1);
+
+    return shade(out, 255 * lit);
+}
+
+fn skirts(c: Crown, tiers: usize, points: usize, seed: usize) rl.Model {
+    var b: mesh.Builder = .{};
+    const tall = c.top - c.base;
+    const count: f32 = @floatFromInt(tiers);
+
+    for (0..tiers) |t| {
+        const s = @as(f32, @floatFromInt(t)) / count;
+        const foot = c.base + tall * s * 0.92;
+        const tip: Vec3 = .{ .y = if (t + 1 == tiers) c.top else @min(c.top, foot + tall * 1.7 / count) };
+        const wide = c.reach * (1.02 - 0.72 * s);
+        const crest: f32 = if (t + 1 == tiers) 1 else 0.6;
+        var rim: [12]Vec3 = undefined;
+        var out: [12]Vec3 = undefined;
+        var tone: [12][3]u8 = undefined;
+
+        for (0..points) |i| {
+            const salt = seed + t * 17;
+            const notch = i % 2 == 1;
+            const a = (@as(f32, @floatFromInt(i)) + 0.5 * jitter(i, salt)) / @as(f32, @floatFromInt(points)) * std.math.tau + s * 2.1;
+            const r = wide * (if (notch) @as(f32, 0.56) else 0.86 + 0.3 * jitter(i, salt + 9));
+            const lift = tall / count * (if (notch) @as(f32, 0.24) else 0.1 * jitter(i, salt + 3));
+
+            rim[i] = .{ .x = @cos(a) * r, .y = foot + lift, .z = @sin(a) * r };
+            out[i] = (Vec3{ .x = @cos(a), .y = 0.55, .z = @sin(a) }).normalize();
+            tone[i] = wintry(c.tint, if (notch) 0 else c.snow * (0.3 + 1.5 * jitter(i, salt + 11)), if (notch) 0.62 else 0.95);
+        }
+
+        for (0..points) |i| {
+            const k = (i + 1) % points;
+            const side: f32 = if (i % 2 == 0) c.w else -c.w;
+
+            b.smoothUvTri(.{ tip, rim[k], rim[i] }, .{ .{ .y = 1 }, out[k], out[i] }, .{ wintry(c.tint, c.snow * crest, crest), tone[k], tone[i] }, .{ .{ c.u, c.v - c.h }, .{ c.u + side, c.v + c.h }, .{ c.u - side, c.v + c.h } });
+        }
+    }
+
+    if (c.base > 0.6) stem(&b, c);
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
+fn bare(c: Crown, arms: usize, seed: usize) rl.Model {
+    var b: mesh.Builder = .{};
+    const tint = wintry(c.tint, 0, 0.9);
+    const Limb = struct { from: Vec3, to: Vec3, thick: f32 };
+    var limbs: [8]Limb = undefined;
+
+    limbs[0] = .{ .from = .{}, .to = .{ .x = 0.25, .y = c.top, .z = 0.1 }, .thick = 0.17 };
+
+    for (1..arms + 1) |i| {
+        const a = 2.39996 * @as(f32, @floatFromInt(i)) + jitter(i, seed);
+        const high = c.base + (c.top - c.base) * (0.1 + 0.62 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(arms)));
+
+        limbs[i] = .{ .from = .{ .y = high }, .to = .{ .x = @cos(a) * c.reach, .y = high + 0.7 + jitter(i, seed + 2), .z = @sin(a) * c.reach }, .thick = 0.08 };
+    }
+
+    for (limbs[0 .. arms + 1], 0..) |limb, k| {
+        for (0..if (k == 0) @as(usize, 3) else 2) |i| {
+            const a = @as(f32, @floatFromInt(i)) * 2.0944;
+            const e = a + 2.0944;
+            const p: Vec3 = .{ .x = @cos(a) * limb.thick, .y = if (k == 0) 0 else -limb.thick, .z = @sin(a) * limb.thick };
+            const q: Vec3 = .{ .x = @cos(e) * limb.thick, .y = p.y, .z = @sin(e) * limb.thick };
+
+            b.smoothUvTri(.{ limb.to, limb.from.add(q), limb.from.add(p) }, @splat(p.add(q).add(.{ .y = 0.1 }).normalize()), @splat(tint), .{ .{ c.u, c.v - c.h }, .{ c.u + c.w, c.v + c.h }, .{ c.u - c.w, c.v + c.h } });
+        }
+    }
+
+    return rl.LoadModelFromMesh(b.finishIndexed());
+}
+
 fn stem(b: *mesh.Builder, c: Crown) void {
     const tip: Vec3 = .{ .y = c.base + 1.2 };
 
@@ -396,6 +475,14 @@ fn load(scenery: *const propart.Props) void {
         const near: []const Ring = if (cone) &spire else &full;
         const far: []const Ring = if (cone) &plain else &low;
 
+        if (c.snow > 0) {
+            set.* = if (slim) .{ bare(c, 5, k), bare(c, 4, k), bare(c, 2, k), bare(c, 0, k) } else .{ skirts(c, 4, 8, k), skirts(c, 3, 8, k), skirts(c, 2, 6, k), skirts(c, 1, 6, k) };
+
+            for (set) |m| m.?.materials[0].maps[0].texture = card.materials[@intCast(card.meshMaterial[0])].maps[0].texture;
+
+            continue;
+        }
+
         set[0] = canopy(c, bushy, near, 0.7, k * 7 + 1, true);
         set[1] = canopy(c, &.{.{}}, near, 0.5, k * 7 + 2, true);
         set[2] = canopy(c, &.{.{}}, far, 0.4, k * 7 + 3, !assets.mobile);
@@ -534,7 +621,7 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
 }
 
 fn moonlit(scenery: *const propart.Props, night: bool) void {
-    if (dark == night) return;
+    if (dark == night or bigground.map().look.needles != null) return;
 
     const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else rl.WHITE;
 
@@ -579,7 +666,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, scenery: *const propart.Props) void {
         const size = plot.high.sub(plot.low).scale(0.5);
         const gap = span(eye, plot);
 
-        sights[plot.at] = .{ .seen = gfx.sphereVisible(plot.low.add(size), size.length()), .near = gap[0], .far = gap[1] };
+        sights[plot.at] = .{ .seen = gfx.sphereVisible(plot.low.add(size), size.length()) and !@import("ridgeline.zig").hides(.{ .min = .{ .x = plot.low.x, .y = plot.low.y, .z = plot.low.z }, .max = .{ .x = plot.high.x, .y = plot.high.y, .z = plot.high.z } }), .near = gap[0], .far = gap[1] };
     }
 
     for (0..kind_n) |k| {

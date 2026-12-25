@@ -127,7 +127,13 @@ fn wheelSpot(v: vehicle.Vehicle, w: usize, front: bool) Vec3 {
     return .{ .x = at.x, .y = @max(terrain.height(at.x, at.z), v.pos.y - 0.4) + 0.14, .z = at.z };
 }
 
+fn snowy() bool {
+    return terrain.current == .battle_fjord;
+}
+
 fn dustTint(growth: bigground.Growth) [3]f32 {
+    if (snowy()) return .{ 224, 232, 242 };
+
     return switch (growth) {
         .lawn, .wood => .{ 158, 142, 104 },
         .stony => .{ 184, 178, 166 },
@@ -136,6 +142,8 @@ fn dustTint(growth: bigground.Growth) [3]f32 {
 }
 
 fn stoneTint(growth: bigground.Growth) [3]f32 {
+    if (snowy()) return .{ 214, 224, 236 };
+
     return switch (growth) {
         .lawn, .wood => .{ 128, 134, 62 },
         .stony => .{ 150, 146, 138 },
@@ -221,7 +229,7 @@ fn belt(fx: fxs.Fx, v: fxs.View, r: vehicle.Vehicle, alpha: f32) void {
 
             const growth = bigground.growthAt(x, z);
             const green = growth == .lawn or growth == .wood;
-            const base: [3]f32 = if (green) .{ 150, 156, 74 } else if (growth == .stony) .{ 176, 172, 164 } else .{ 204, 172, 128 };
+            const base: [3]f32 = if (snowy()) .{ 210, 220, 234 } else if (green) .{ 150, 156, 74 } else if (growth == .stony) .{ 176, 172, 164 } else .{ 204, 172, 128 };
             const tone = if (c < 0.5) 0.4 + c * 0.4 else 0.55 + c * 0.38;
             const at = Vec3{ .x = x, .y = terrain.height(x, z) + 0.03 + (if (green) 0.16 * c else 0.02), .z = z };
 

@@ -2151,7 +2151,8 @@ fn session(ui_dir: []const u8) bool {
 
     const pristine = renderer;
 
-    const ground_file: ?[:0]const u8 = switch (shared.maps.battle.kin(shared.terrain.current)) {
+    const snowfield = if (shared.maps.battle.current()) |b| b.look.snowfield else false;
+    const ground_file: ?[:0]const u8 = if (snowfield) (if (assets.mobile) "textures/fjord_ground.etc" else "textures/fjord_ground.png") else switch (shared.maps.battle.kin(shared.terrain.current)) {
         .alpine => if (assets.mobile) "textures/alpine_ground.etc" else "textures/alpine_ground.png",
         .construction => if (assets.mobile) "textures/construction_ground.etc" else "textures/construction_ground.png",
         .desert => if (assets.mobile) "textures/frontier_ground.etc" else "textures/frontier_ground.png",
@@ -2166,6 +2167,8 @@ fn session(ui_dir: []const u8) bool {
         else
             @import("mips.zig").load(path.ptr);
         renderer.useGround(texture);
+        if (snowfield) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+        if (snowfield and !assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
         break :blk texture;
     } else .{};
     defer if (detail_texture.id != 0) rl.UnloadTexture(detail_texture);

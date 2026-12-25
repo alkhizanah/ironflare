@@ -2910,7 +2910,40 @@ fn noonCards(part: rl.Mesh, shade: rl.Color) void {
     rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
 }
 
+fn chill(model: rl.Model, tone: [3]f32) void {
+    if (model.meshCount < 2) {
+        const c = &model.materials[@intCast(model.meshMaterial[0])].maps[0].color;
+
+        c.r = @intFromFloat(@min(255, @as(f32, @floatFromInt(c.r)) * tone[0]));
+        c.g = @intFromFloat(@min(255, @as(f32, @floatFromInt(c.g)) * tone[1] * 1.02));
+        c.b = @intFromFloat(@min(255, @as(f32, @floatFromInt(c.b)) * tone[2] * 0.93));
+
+        return;
+    }
+
+    for (0..@intCast(model.meshCount)) |m| {
+        const part = model.meshes[m];
+        const n: usize = @intCast(part.vertexCount);
+
+        if (model.meshMaterial[m] != model.materialCount - 1 or part.colors == null) continue;
+
+        for (0..n) |v| {
+            const c = part.colors[v * 4 ..][0..3];
+            const least: f32 = @floatFromInt(@min(c[0], c[1], c[2]));
+            const most: f32 = @floatFromInt(@max(c[0], c[1], c[2], 1));
+            const green = std.math.clamp((0.9 - least / most) / 0.22, 0, 1);
+
+            for (c, tone, [3]f32{ 0.84, 0.95, 1.08 }) |*channel, needle, frost| {
+                channel.* = @intFromFloat(@min(255, @as(f32, @floatFromInt(channel.*)) * std.math.lerp(frost, needle, green)));
+            }
+        }
+
+        rl.UpdateMeshBuffer(part, 3, part.colors, @intCast(n * 4), 0);
+    }
+}
+
 fn dapple(model: rl.Model, file: []const u8) void {
+    if (shared.maps.battle.current().?.look.needles) |tone| return chill(model, tone);
     if (model.materialCount < 2) return;
 
     const bare: f32 = if (std.mem.startsWith(u8, file, "forest/oak")) 2.7 else 0;
@@ -3083,7 +3116,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
         model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 110, .g = 130, .b = 40, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
-    if (info.group == .tree and shared.maps.battle.current() != null) dapple(model, file);
+    if (shared.maps.battle.current()) |battle| if (info.group == .tree or info.group == .bush and battle.look.needles != null) dapple(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and info.group == .tree) noonPines(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {
         for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 126, .g = 148, .b = 88, .a = 255 };
@@ -3169,6 +3202,24 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
             c.r = @intCast(@as(u16, c.r) * 213 / 255);
             c.g = @intCast(@as(u16, c.g) * 221 / 255);
             c.b = @intCast(@as(u16, c.b) * 221 / 255);
+        }
+    }
+
+    if (shared.maps.battle.current()) |battle| {
+        const wash: ?[3]u8 = switch (info.group) {
+            .rock => battle.look.rock,
+            .tree, .bush => battle.look.tree,
+            else => null,
+        };
+
+        if (wash) |cast| {
+            for (mats) |*material| {
+                const c = &material.maps[0].color;
+
+                c.r = @intCast(@as(u16, c.r) * cast[0] / 255);
+                c.g = @intCast(@as(u16, c.g) * cast[1] / 255);
+                c.b = @intCast(@as(u16, c.b) * cast[2] / 255);
+            }
         }
     }
 

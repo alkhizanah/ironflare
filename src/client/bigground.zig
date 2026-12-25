@@ -11,6 +11,7 @@ const isletown = @import("isletown.zig");
 const isleplan = @import("isleplan.zig");
 const isleshade = @import("isleshade.zig");
 const isleturf = @import("isleturf.zig");
+const ridgeline = @import("ridgeline.zig");
 const terrainlib = @import("terrainlib.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -62,6 +63,7 @@ var sentinel: [1]u16 = .{0};
 var no_buffers: [16]c_uint = @splat(0);
 var ocean: ?rl.Mesh = null;
 var inland: ?rl.Mesh = null;
+var falling: ?rl.Mesh = null;
 
 pub var drawn: u32 = 0;
 pub var triangles: u64 = 0;
@@ -122,7 +124,7 @@ fn shape(island: *const battle.Map, level: usize, i: usize, j: usize, node: *Nod
         }
     }
 
-    if (level == 0) return;
+    if (level == 0) return footing(out);
 
     const sub = @as(usize, 1) << @intCast(level);
     const part = 1 / @as(f32, @floatFromInt(sub));
@@ -150,6 +152,24 @@ fn shape(island: *const battle.Map, level: usize, i: usize, j: usize, node: *Nod
     }
 
     node.err = if (node.high < island.sea_level - 7) worst * 0.12 else worst;
+}
+
+fn footing(out: []const Vertex) void {
+    const block = 8;
+
+    for (0..cells / block) |b| {
+        for (0..cells / block) |a| {
+            var low: f32 = std.math.floatMax(f32);
+
+            for (0..block + 1) |v| {
+                for (0..block + 1) |u| low = @min(low, out[(b * block + v) * row + a * block + u].y);
+            }
+
+            const middle = out[(b * block + block / 2) * row + a * block + block / 2];
+
+            ridgeline.settle(middle.x, middle.z, low);
+        }
+    }
 }
 
 fn snorm(v: f32) i16 {
@@ -287,6 +307,7 @@ fn parentOf(level: usize, k: usize) usize {
 
 pub fn load() void {
     unload();
+    ridgeline.reset();
 
     const started = rl.GetTime();
     const gpa = std.heap.page_allocator;
@@ -372,8 +393,10 @@ pub fn unload() void {
 
     if (ocean) |m| discard(m);
     if (inland) |m| discard(m);
+    if (falling) |m| discard(m);
 
     ocean = null;
+    falling = null;
     inland = null;
 }
 
@@ -387,6 +410,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     if (nodes.len == 0 or r.skip) return;
 
     const island = map();
+
+    ridgeline.look(eye);
+
     const shadow = r.phase == .shadow;
     const whole = shadow and shade_span >= 2 * island.paint_half;
 
@@ -399,9 +425,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     var stack: [160][3]u16 = undefined;
     var top: usize = 0;
     const steep = assets.mobile and lava.active();
-    const limit = (if (steep) 3 else tolerance_px) * gfx.pixelAngle();
+    const limit = (if (steep) 3 else tolerance_px * island.look.facets) * gfx.pixelAngle();
     const cell_now: f32 = if (steep) 16 else cell_px;
-    const rough_now: f32 = if (steep) 14 else rough_px;
+    const rough_now: f32 = if (steep) 14 else rough_px * island.look.facets;
 
     for (0..across(level_n - 1)) |j| {
         for (0..across(level_n - 1)) |i| {
@@ -430,7 +456,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
         if (shadow) {
             if (gap > shade_span) continue;
-        } else if (!gfx.boxVisible(bounds)) continue;
+        } else if (!gfx.boxVisible(bounds) or ridgeline.hides(bounds)) continue;
 
         if (!shadow and eye.y > island.sea_level and node.high < island.sea_level - hidden_bed) continue;
 
@@ -639,8 +665,107 @@ fn buildLakes(island: *const battle.Map) rl.Mesh {
     return m;
 }
 
+const fall_steps = 150;
+
+fn fallPoint(island: *const battle.Map, x: f32, z: f32) struct { n: Vec3, at: Vec3 } {
+    const e: f32 = 5;
+    const n = (Vec3{ .x = island.height(x - e, z) - island.height(x + e, z), .y = 2 * e, .z = island.height(x, z - e) - island.height(x, z + e) }).normalize();
+
+    return .{ .n = n, .at = (Vec3{ .x = x, .y = island.height(x, z), .z = z }).add(n.scale(1.5)) };
+}
+
+pub fn fallPath(island: *const battle.Map, fall: battle.Fall, out: *[fall_steps]Vec3) usize {
+    var x = fall.x;
+    var z = fall.z;
+    var way: Vec3 = .{};
+    var n: usize = 0;
+
+    while (n < fall_steps) {
+        const p = fallPoint(island, x, z);
+        const down: Vec3 = .{ .x = p.n.x, .z = p.n.z };
+
+        way = way.scale(0.55).add(down).normalize();
+        out[n] = p.at;
+        n += 1;
+
+        if (island.height(x, z) < island.sea_level - 0.6 or island.roadGap(x, z) < 7) break;
+
+        x += way.x * 2.5;
+        z += way.z * 2.5;
+    }
+
+    return n;
+}
+
+fn buildFalls(island: *const battle.Map) rl.Mesh {
+    const gpa = std.heap.c_allocator;
+    const most = island.falls.len * fall_steps;
+    const v = gpa.alloc(f32, most * 6) catch @panic("falls");
+    const n = gpa.alloc(f32, most * 6) catch @panic("falls");
+    const idx = gpa.alloc(u16, most * 6) catch @panic("falls");
+    var points: usize = 0;
+    var corners: usize = 0;
+
+    defer {
+        gpa.free(v);
+        gpa.free(n);
+        gpa.free(idx);
+    }
+
+    for (island.falls) |fall| {
+        var path: [fall_steps]Vec3 = undefined;
+        const count = fallPath(island, fall, &path);
+
+        for (path[0..count], 0..) |p, k| {
+            const next = path[@min(k + 1, count - 1)];
+            const last = path[k -| 1];
+            const run = (Vec3{ .x = next.x - last.x, .z = next.z - last.z }).normalize();
+            const t = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(count));
+            const wide = fall.wide * (0.55 + 0.45 * @min(1, t * 3) + 0.5 * t * t);
+            const side: Vec3 = .{ .x = -run.z * wide / 2, .z = run.x * wide / 2 };
+            const fade = 1 + 3 * @min(1, @min(t * 9, (1 - t) * 7));
+
+            for ([2]f32{ -1, 1 }, 0..) |hand, c| {
+                const q = p.add(side.scale(hand));
+
+                v[(points + c) * 3 ..][0..3].* = .{ q.x, @max(q.y, island.sea_level + 0.05), q.z };
+                n[(points + c) * 3 ..][0..3].* = .{ hand, 0, fade };
+            }
+
+            if (k > 0) {
+                const a: u16 = @intCast(points - 2);
+
+                idx[corners..][0..6].* = .{ a, a + 1, a + 2, a + 1, a + 3, a + 2 };
+                corners += 6;
+            }
+
+            points += 2;
+        }
+    }
+
+    var m = std.mem.zeroes(rl.Mesh);
+
+    m.vertexCount = @intCast(points);
+    m.triangleCount = @intCast(corners / 3);
+    m.vertices = v.ptr;
+    m.normals = n.ptr;
+    m.indices = idx.ptr;
+    rl.UploadMesh(&m, false);
+    m.vertices = null;
+    m.normals = null;
+    m.indices = &sentinel;
+
+    return m;
+}
+
 pub fn drawLakes(r: *gfx.Renderer) void {
     const island = map();
+
+    if (island.falls.len > 0) {
+        if (falling == null) falling = buildFalls(island);
+
+        r.drawOpenSea(falling.?, identity);
+    }
 
     if (island.lakes.len == 0) return;
     if (inland == null) inland = buildLakes(island);

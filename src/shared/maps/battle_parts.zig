@@ -6,7 +6,7 @@ const vec = api.vec;
 const Rise = api.geom.Rise;
 
 pub const Mat = enum { plaster, stucco, stone, trim, wood, planks, shutter, floor, tile, screed, concrete, metal, corrugated, canvas, sandbag, paving, log, dark, glass };
-pub const Shape = enum { box, slope, steps, gable, hidden };
+pub const Shape = enum { box, slope, steps, gable, hidden, mass };
 
 pub const Part = struct {
     shape: Shape = .box,
@@ -20,9 +20,22 @@ pub const Part = struct {
     inside: bool = false,
     far: bool = false,
     owner: u16 = 0,
+    crafted: Craft = .plain,
 };
 
+pub const Craft = enum(u8) { plain, kept, swapped };
 pub const Wall = struct { mat: Mat, color: [3]f32 };
+pub const Skin = struct {
+    q: [4]Vec3,
+    n: [4][3]i8,
+    c: [4][3]u8,
+    layer: u8,
+    fine: bool,
+    near: bool,
+    far: bool,
+    crafted: Craft = .plain,
+};
+
 pub const Room = struct { min: Vec3, max: Vec3, owner: u16 };
 pub const Drop = struct { pos: Vec3, place: u8 };
 pub const Door = struct { pos: Vec3, yaw: f32 };
@@ -33,8 +46,10 @@ pub var list: std.ArrayList(Part) = .empty;
 pub var rooms: std.ArrayList(Room) = .empty;
 pub var drops: std.ArrayList(Drop) = .empty;
 pub var doors: std.ArrayList(Door) = .empty;
+pub var skins: std.ArrayList(Skin) = .empty;
 
 pub var owner: u16 = 0;
+pub var craft: Craft = .plain;
 var built: ?api.terrain.Map = null;
 
 pub fn begin(map: api.terrain.Map) bool {
@@ -42,10 +57,12 @@ pub fn begin(map: api.terrain.Map) bool {
 
     built = map;
     owner = 0;
+    craft = .plain;
     list.clearRetainingCapacity();
     rooms.clearRetainingCapacity();
     drops.clearRetainingCapacity();
     doors.clearRetainingCapacity();
+    skins.clearRetainingCapacity();
 
     return true;
 }
@@ -54,7 +71,15 @@ pub fn add(p: Part) void {
     var q = p;
 
     q.owner = owner;
+    q.crafted = craft;
     list.append(gpa, q) catch {};
+}
+
+pub fn cover(s: Skin) void {
+    var q = s;
+
+    q.crafted = craft;
+    skins.append(gpa, q) catch {};
 }
 
 pub const Frame = struct {
@@ -163,7 +188,7 @@ pub fn solids(b: *api.Builder) void {
         if (!p.solid or p.far) continue;
 
         switch (p.shape) {
-            .box => b.solid(.{ .box = .{ .min = p.min, .max = p.max } }),
+            .box, .mass => b.solid(.{ .box = .{ .min = p.min, .max = p.max } }),
             .slope, .steps, .hidden => b.solid(.{ .ramp = .{ .min = p.min, .max = p.max, .rise = p.rise } }),
             .gable => {},
         }

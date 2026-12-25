@@ -104,6 +104,13 @@ pub fn earth(x: f32, z: f32) ?[3]f32 {
 
     const wood = std.math.clamp(island.wooded(x, z), 0, 1);
 
+    if (island.look.snowfield) {
+        const soil: @Vector(3, f32) = @floatFromInt(@as(@Vector(3, u8), island.ground(x, z)));
+        const shade: @Vector(3, f32) = @splat(0.93 - 0.5 * wood);
+
+        return soil * shade;
+    }
+
     return .{ 122 - 66 * wood, 118 - 38 * wood, 84 - 34 * wood };
 }
 
