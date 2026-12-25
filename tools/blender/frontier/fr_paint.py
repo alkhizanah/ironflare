@@ -40,6 +40,7 @@ RULES = {
 
 
 BLOCKS = {"house_0": 3.35, "house_4": 9.}
+FOOT = {"house_0": (.74, .74, .82)}
 MESAS = ("mesa_0", "mesa_1", "mesa_2")
 BED_SCALE = 32
 
@@ -86,7 +87,7 @@ def pieces(faces, points):
     return np.array([root(k) for k in range(len(points))])
 
 
-def masoned(uv, points, faces, rgba, split):
+def masoned(uv, points, faces, rgba, split, foot=(1, 1, 1)):
     x, y, w, h = RECT["ashlar"]
     a, b, c, d = RECT["block"]
     e, f, g, i = RECT["masonry"]
@@ -104,7 +105,7 @@ def masoned(uv, points, faces, rgba, split):
         pick = dice.random() ** .8
 
         if middle[1] < split:
-            gain = np.array([.88, .78, .64]) * (1 - pick) + np.array([1.2, 1.15, 1.04]) * pick
+            gain = (np.array([.88, .78, .64]) * (1 - pick) + np.array([1.2, 1.15, 1.04]) * pick) * np.array(foot)
         else:
             gain = (.9 + .1 * pick) * (.2 + .8 * np.array([255, 229, 190]) / np.maximum(rgba[ids, :3].max(0), 1))
 
@@ -247,7 +248,7 @@ def recolour(source, target, rules):
             faces = triangles(data, doc, part)
 
             if kind in BLOCKS:
-                masoned(uv, points, faces, rgba, BLOCKS[kind])
+                masoned(uv, points, faces, rgba, BLOCKS[kind], FOOT.get(kind, (1, 1, 1)))
 
             chart = view(data, doc, attributes["TEXCOORD_0"], 2, {5126: "<f4", 5123: "<u2"}[uv_kind])
 

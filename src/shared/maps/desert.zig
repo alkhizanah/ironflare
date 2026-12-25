@@ -1074,7 +1074,7 @@ fn cobbles(tone: *[3]f32, x: f32, z: f32, shore: f32) void {
         }
     }
 
-    for (tone, [_]f32{ 255, 224, 184 }, [_]f32{ 214, 172, 134 }) |*out, pale, dim| {
+    for (tone, if (noon) [3]f32{ 208, 168, 128 } else [3]f32{ 255, 224, 184 }, if (noon) [3]f32{ 156, 118, 86 } else [3]f32{ 214, 172, 134 }) |*out, pale, dim| {
         out.* *= 1 - 0.35 * shade;
         out.* = std.math.lerp(out.*, std.math.lerp(dim, pale, tint) * (1 + 0.24 * std.math.clamp(lit, -1, 1)), body);
     }
@@ -1102,7 +1102,7 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     }
 
     if (noon) {
-        for (&out, [_]f32{ 0.88, 0.985, 1.13 }, [_]f32{ 1.0, 1.1, 1.27 }) |*tone, flat, slope| tone.* *= std.math.lerp(flat, slope, hill);
+        for (&out, [_]f32{ 0.92, 0.90, 0.86 }, [_]f32{ 0.86, 0.86, 0.88 }, [_]f32{ 0.75, 0.62, 0.55 }) |*tone, flat, dust, rock| tone.* *= std.math.lerp(flat, std.math.lerp(dust, rock, seat[3]), hill);
     }
 
     if (rain) {

@@ -50,19 +50,19 @@ const Paint = struct {
 };
 
 const day_paint: Paint = .{
-    .shade = .{ 29, 42, 11 },
-    .light = .{ 42, 61, 20 },
-    .deep = .{ 22, 32, 8 },
-    .dry = .{ 64, 74, 28 },
-    .under = .{ 35, 49, 11 },
+    .shade = .{ 24, 41, 10 },
+    .light = .{ 35, 60, 15 },
+    .deep = .{ 18, 31, 8 },
+    .dry = .{ 51, 70, 22 },
+    .under = .{ 29, 47, 11 },
     .trodden = .{ 66, 56, 38 },
     .trodden_dry = .{ 86, 71, 50 },
-    .verge = .{ 43, 59, 15 },
+    .verge = .{ 36, 57, 13 },
     .trail = .{ 84, 65, 49 },
     .trail_dry = .{ 114, 89, 68 },
     .rut = .{ 62, 46, 34 },
     .clearing = .{ 76, 58, 43 },
-    .yard_turf = .{ 52, 65, 17 },
+    .yard_turf = .{ 43, 63, 15 },
     .yard_edge = .{ 62, 54, 37 },
     .yard = .{ 92, 73, 58 },
     .pitch = .{ 72, 63, 46 },
@@ -76,8 +76,8 @@ const day_paint: Paint = .{
     .mud_dry = .{ 78, 67, 53 },
     .bank = .{ 41, 54, 13 },
     .slope = .{ 35, 53, 14 },
-    .granite = .{ 104, 107, 103 },
-    .granite_dry = .{ 134, 133, 122 },
+    .granite = .{ 74, 78, 80 },
+    .granite_dry = .{ 95, 96, 95 },
     .foot = .{ 112, 110, 96 },
     .ledge = .{ 34, 54, 12 },
 };
@@ -850,7 +850,7 @@ fn lakeshore(b: *Builder) void {
     around(b, -2, 56, 0, 4.8, 2.4);
     house(b, .aframe, -26, 66, std.math.pi);
     house(b, .porch, 62, -4, -hp);
-    put(b, .woodshed, 66, 12, 0.6, 1);
+    _ = api.building(b, bld(.woodshed), 66, 12, 0);
     put(b, .firewood, 61, 8, 0.4, 1);
     put(b, .dome, 48, -10, 0.3, 1);
     put(b, .firepit, 54, -4, 0, 1);
@@ -943,7 +943,27 @@ fn outposts(b: *Builder) void {
             const x = c[0] + nx * step;
             const z = c[1] + nz * step;
 
-            api.box(b, x - 1.1, y - 0.3, z - 1.1, x + 1.1, y + 0.1, z + 1.1);
+            api.box(b, x - 1.1, y - 0.3, z - 1.1, x + 1.1, y + 0.02, z + 1.1);
+        }
+
+        for ([_]f32{ -1, 1 }) |side| {
+            step = -3.2;
+
+            while (step < 3.3) : (step += 0.8) {
+                const x = c[0] + nx * step - nz * side;
+                const z = c[1] + nz * step + nx * side;
+
+                api.box(b, x - 0.45, y - 0.3, z - 0.45, x + 0.45, y + 0.02, z + 0.45);
+            }
+
+            step = -3.3;
+
+            while (step < 3.4) : (step += 0.55) {
+                const x = c[0] + nx * step - nz * side * 1.46;
+                const z = c[1] + nz * step + nx * side * 1.46;
+
+                api.box(b, x - 0.2, y - 0.4, z - 0.2, x + 0.2, y + 1.17, z + 0.2);
+            }
         }
 
         claim(c[0], c[1], 6);

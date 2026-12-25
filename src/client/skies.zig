@@ -163,7 +163,7 @@ const forest_afternoon: Sky = blk: {
     sky.sun_u = 0.628;
     sky.sun_elevation = lab_partly.sun_elevation;
     sky.sun_tint = .{ 1.11, 1.0, 0.83 };
-    sky.tint = .{ 1.1, 1.06, 1.02 };
+    sky.tint = .{ 0.95, 1.02, 1.13 };
     sky.haze = .{ 0.66, 0.73, 0.78 };
     break :blk sky;
 };

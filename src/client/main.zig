@@ -2041,7 +2041,7 @@ fn session(ui_dir: []const u8) bool {
         .moonlight => 80,
     };
     shared.maps.desert.mesa_shade = switch (selected) {
-        .midday => .{ 255, 252, 255 },
+        .midday => .{ 224, 182, 138 },
         .golden_hour, .dawn => .{ 208, 197, 187 },
         .overcast => .{ 212, 204, 193 },
         .rainy => .{ 204, 195, 183 },

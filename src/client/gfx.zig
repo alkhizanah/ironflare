@@ -332,7 +332,7 @@ fn forestCamp(comptime id: Environment.Id) Environment.Preset {
 
     if (id == .midday) {
         p.direct = .{ 1.05, 1, 0.9 };
-        p.fill = .{ 1.16, 1, 0.8 };
+        p.fill = .{ 1.03, 1, 0.95 };
     }
 
     if (id == .golden_hour) {
@@ -472,7 +472,7 @@ const frontier_galaxy = frontierNight(.galaxy);
 
 fn waterColor(map: shared.terrain.Map, id: Environment.Id) []const u8 {
     if (map == .forest and id == .midday) return "#define LAKE_SHOAL vec3(0.06, 0.12, 0.13)\n#define LAKE_BASIN (vec3(0.066, 0.13, 0.185) * (1.0 + 0.24 * sa + 0.34 * sb) + vec3(0.08, 0.13, 0.165) * (spark * clamp(1.0 - dist * 0.025, 0.0, 1.0)))\n#define SEA_SKY mix(vec3(0.075, 0.13, 0.12), sky * vec3(0.55, 0.78, 1.0), clamp(r.y * 2.6 - 0.12, 0.0, 1.0))\n";
-    if (map == .desert and id == .midday) return "#define LAKE_SHOAL LAKE_BASIN\n#define LAKE_BASIN (mix(vec3(0.10, 0.37, 0.25), vec3(0.0, 0.21, 0.36), clamp(off * 0.22 - 0.2, 0.0, 1.0)) * (1.0 + 0.2 * sa) + vec3(0.50, 0.24, 0.08) * max(spark - 0.55, 0.0) * max(1.2 - 1.7 * r.y, 0.0))\n#define SEA_SKY mix(vec3(0.62, 0.30, 0.13), sky, clamp(r.y * 2.4 - 0.3, 0.0, 1.0))\n";
+    if (map == .desert and id == .midday) return "#define LAKE_SHOAL LAKE_BASIN\n#define LAKE_BASIN (mix(vec3(0.10, 0.37, 0.25), vec3(0.0, 0.21, 0.36), clamp(off * 0.22 - 0.2, 0.0, 1.0)) * (1.0 + 0.2 * sa))\n#define SEA_SKY mix(vec3(0.17, 0.22, 0.19), sky, clamp(r.y * 2.4 - 0.3, 0.0, 1.0))\n";
     if (shared.maps.battle.get(map)) |b| return if (id == .midday) b.look.sea.noon else b.look.sea.dim;
     if (map == .islands) return if (id == .midday) "#define ISLAND_SWELL\n#define OPEN_SEA\n#define FAR_SEA\n" else "#define ISLAND_SWELL\n#define SEA_GLITTER\n";
 
@@ -7364,7 +7364,7 @@ pub const Renderer = struct {
         r.sun_dir = (Vec3{ .x = p.sun_dir[0], .y = p.sun_dir[1], .z = p.sun_dir[2] }).normalize();
         r.sun_color = .{ mag * p.sun_tint[0], mag * p.sun_tint[1], mag * p.sun_tint[2] };
         r.grade_tint = p.grade_tint;
-        r.grade_sat = p.grade_sat * 0.9;
+        r.grade_sat = if (shared.terrain.current == .desert and shared.maps.desert.noon) 1.035 else if (shared.terrain.current == .forest and shared.maps.forest.hour == .day) 1.04 else p.grade_sat * 0.9;
         r.fog = p.fog;
         r.fog_start = p.fog_start;
         r.fog_color = p.fog_color;
