@@ -827,7 +827,9 @@ fn fire(fx: Fx, soft: Fx, v: View, e: game_mod.Explosion) void {
     // Secondary fuel vents overlap. Only the initial pressure wave gets
     // a flash, a dust ring and fragments.
     if (e.fuel) {
-        for (0..8) |k| {
+        const ground = blastFloor(e);
+
+        for (0..if (@import("assets.zig").mobile) 4 else 6) |k| {
             const fk: f32 = @floatFromInt(k + 80);
             const d = dir(seed, fk);
             const u = std.math.clamp((t - 0.18 * hash(seed, fk + 1)) * 1.24, 0, 1);
@@ -835,8 +837,17 @@ fn fire(fx: Fx, soft: Fx, v: View, e: game_mod.Explosion) void {
             const spread = r * (0.06 + 0.1 * u);
             const at = e.pos.add(.{ .x = d.x * spread, .y = r * (0.13 * u * u - 0.055), .z = d.z * spread });
             const tip = at.add(.{ .x = d.x * 0.26, .y = r * (0.24 + (0.41 + 0.32 * @abs(d.y)) * heat), .z = d.z * 0.26 });
-            ribbon(fx, v, at, tip, r * 0.35 * heat, r * 0.055 * heat, ramp(0.23 + 0.69 * u), 0.50 * heat, 0);
+
+            for (0..4) |j| {
+                const up = (@as(f32, @floatFromInt(j)) + 0.4 * hash(seed, fk + 2)) / 4;
+                const sway = @sin(up * 5 + fk * 2.1 + t * 9) * r * 0.05 * up;
+                const lick = at.lerp(tip, up).add(.{ .x = sway * d.z, .z = -sway * d.x });
+                const size = r * heat * (0.52 - 0.3 * up);
+
+                grounded(fx, v, lick, size, ramp(0.2 + 0.5 * u + 0.25 * up), 0.6 * heat * (1 - 0.85 * up) * nearFade(v, lick, size), ground);
+            }
         }
+
         return;
     }
     const burn = @min(1, t / 0.55);
