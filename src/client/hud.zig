@@ -1624,7 +1624,12 @@ const jet_taps = [_]Tap{
     tapButton(.use, .exit, "Jump out"),
 };
 
-const ship_taps = [_]Tap{ tapStick("Sail"), tapSwipe("Aim"), tapButton(.fire, .fire, "Guns"), tapButton(.aim, .missile, "Missile") };
+const ship_taps = [_]Tap{
+    tapStick("Sail"),                     tapSwipe("Aim"),
+    tapButton(.boost, .boost, "Boost"),   tapButton(.fire, .fire, "Guns"),
+    tapButton(.aim, .missile, "Missile"), tapButton(.jet_ascend, .fire, "Anti-air"),
+    tapButton(.use, .exit, "Get out"),
+};
 
 const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.use, .exit, "Get out") };
 
