@@ -854,6 +854,17 @@ fn tennisMatches(duel: bool) !void {
 
             face = now;
 
+            if (tennis.state.phase == .point and tennis.sincePoint() >= 0.8) {
+                const swing = @import("swing.zig");
+                const winner = tennis.state.winner;
+                const slot = if (winner == team.of(you)) you else winner;
+                const body = if (slot == you) &g.player else &g.bots.items[slot].body;
+                const pose = swing.actOf(g, slot, body, body.pos, .world, 1);
+
+                try std.testing.expectEqual(@as(f32, 0), pose.lift);
+                if (!tennis.state.swings[slot].shown()) try std.testing.expectApproxEqAbs(swing.guard_key.hand.y, pose.hand.y, 0.013);
+            }
+
             if (tennis.state.hits > before) {
                 hits += 1;
 

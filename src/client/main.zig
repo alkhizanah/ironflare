@@ -2046,6 +2046,7 @@ fn session(ui_dir: []const u8) bool {
         driving.boost_view = false;
         driving.lean = 0;
         dronemode.stop();
+        jetlog.release();
         jetmode.stop();
         race.active = false;
         shared.world.reset(std.heap.page_allocator);

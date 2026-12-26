@@ -17,6 +17,8 @@ var clock: f32 = 0;
 var frame: u32 = 0;
 var placed = false;
 var mouse: [2]f32 = .{ 400, 400 };
+var injected: [128]bool = @splat(false);
+var injecting = false;
 
 fn send(kind: c_uint, a: c_int, b: c_int) void {
     var e = std.mem.zeroes(rl.AutomationEvent);
@@ -43,7 +45,7 @@ fn codeOf(c: u8) c_int {
 }
 
 pub fn feed(g: *Game, dt: f32) void {
-    if (!started()) return if (clock > 0) press(&@splat(false));
+    if (!started()) return release();
 
     clock += dt;
     place(g);
@@ -76,16 +78,32 @@ pub fn feed(g: *Game, dt: f32) void {
     press(&down);
 }
 
+// The flight clock also runs during ordinary play. Only release inputs
+// pressed by DF_KEYS or DF_CHASE, once, when leaving the aircraft.
+pub fn release() void {
+    if (injecting) press(&@splat(false));
+}
+
+fn applyButton(k: u8, code: c_int, want: bool, is_mouse: bool) void {
+    if (!want and !injected[k]) return;
+
+    const held = if (is_mouse) rl.IsMouseButtonDown(code) else rl.IsKeyDown(code);
+
+    if (want and !held) {
+        send(if (is_mouse) 6 else 2, code, 0);
+        injected[k] = true;
+    } else if (!want) {
+        if (held) send(if (is_mouse) 5 else 1, code, 0);
+        injected[k] = false;
+    }
+
+    injecting = injecting or injected[k];
+}
+
 fn press(down: *const [128]bool) void {
-    for ("WASDQEGXC_^!<>") |k| {
-        const code = codeOf(k);
-
-        if (rl.IsKeyDown(code) != down[k]) send(if (down[k]) 2 else 1, code, 0);
-    }
-
-    for ([_]u8{ 'l', 'r' }, 0..) |k, b| {
-        if (rl.IsMouseButtonDown(@intCast(b)) != down[k]) send(if (down[k]) 6 else 5, @intCast(b), 0);
-    }
+    injecting = false;
+    for ("WASDQEGXC_^!<>") |k| applyButton(k, codeOf(k), down[k], false);
+    for ([_]u8{ 'l', 'r' }, 0..) |k, b| applyButton(k, @intCast(b), down[k], true);
 }
 
 var prey: ?usize = null;

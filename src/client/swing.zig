@@ -305,25 +305,15 @@ pub fn actOf(g: *const Game, slot: usize, body: *const shared.movement.Player, p
         }
     }
 
-    if (st.phase == .point) {
+    if (st.phase == .point and side != st.winner) {
         const t = tennis.sincePoint();
         const k = soft((t - 0.3) / 0.25) * (1 - soft((t - 1.5) / 0.3));
 
-        if (side == st.winner) {
-            const pump = @sin(t * 11) * 0.06;
-
-            a.hand = a.hand.lerp(.{ .x = -0.34, .y = 1.95 + pump, .z = 0.12 }, k);
-            a.blade = a.blade.lerp(.{ .x = 0.1, .y = 1, .z = 0.05 }, k).normalize();
-            a.off = a.off.lerp(.{ .x = 0.36, .y = 1.34 - pump, .z = 0.34 }, k);
-            a.pitch = std.math.lerp(a.pitch, -0.08, k);
-            a.lift = 0.05 * @abs(@sin(t * 5.5)) * k;
-        } else {
-            a.hand = a.hand.lerp(.{ .x = -0.32, .y = 0.82, .z = 0.16 }, k);
-            a.blade = a.blade.lerp(.{ .x = -0.1, .y = -0.6, .z = 0.7 }, k).normalize();
-            a.off = a.off.lerp(.{ .x = 0.27, .y = 0.84, .z = 0.1 }, k);
-            a.pitch = std.math.lerp(a.pitch, 0.34, k);
-            a.look = 0.35 * k;
-        }
+        a.hand = a.hand.lerp(.{ .x = -0.32, .y = 0.82, .z = 0.16 }, k);
+        a.blade = a.blade.lerp(.{ .x = -0.1, .y = -0.6, .z = 0.7 }, k).normalize();
+        a.off = a.off.lerp(.{ .x = 0.27, .y = 0.84, .z = 0.1 }, k);
+        a.pitch = std.math.lerp(a.pitch, 0.34, k);
+        a.look = 0.35 * k;
     }
 
     if (g.match_phase == .results) a.off_w = 0;
