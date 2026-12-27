@@ -566,16 +566,12 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
     else
         \\#ifdef RACE_VIOLET_LUT
         \\    vec3 spot = outc * (31.0 / 32.0) + (0.5 / 32.0);
-        \\    vec4 deep = textureLod(raceVioletLut, spot, 0.0);
-        \\    vec3 graded = mix(textureLod(raceGradeLut, spot, 0.0).rgb, deep.rgb, cg[3].x);
+        \\    vec3 deep = textureLod(raceVioletLut, spot, 0.0).rgb;
+        \\    vec3 graded = mix(textureLod(raceGradeLut, spot, 0.0).rgb, deep, cg[3].x);
         \\    vec2 corner = (uv - 0.5) * vec2(1.0, 0.75);
         \\    graded = clamp(graded * (1.0 - cg[0].w * smoothstep(0.08, 0.42, dot(corner, corner) * 2.0)), 0.0, 1.0);
-        \\    graded += (1.0 - graded) * (deep.a * cg[4].w);
         \\#else
         \\    vec3 graded = colorGrade(outc, uv);
-        \\#endif
-        \\#ifndef RACE_GRADE_LUT
-        \\    graded = mix(graded, vec3(1.0), smoothstep(0.9, 1.0, min(outc.r, min(outc.g, outc.b))) * cg[4].w);
         \\#endif
         \\    finalColor = vec4(graded, 1.0);
         \\}
@@ -898,8 +894,6 @@ fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl
         grading.violet(&grade, wash);
 
         if (grade[1][3] == 0) grade[1][3] = 2;
-
-        grade[4][3] = @min(0.85, wash * 2) * smoothstep(0.2, 0.32, smear_since);
     }
 
     const lut: Lut = if (!baked_grade or stage != .whole) .none else if (violet_now == 0) .day else if (baked_violet) .violet else .none;

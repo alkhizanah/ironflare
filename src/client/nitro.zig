@@ -34,6 +34,7 @@ var sent = false;
 var pinch_view: f32 = 0;
 var rise_view: f32 = 0;
 var sway_view: f32 = 0;
+var sway_clock: f32 = 0;
 var lift_view: f32 = 0;
 var air_view: f32 = 0;
 var dive_view: f32 = 0;
@@ -66,6 +67,7 @@ pub fn start(g: *Game) void {
     shock_latch = false;
     pinch_view = 0;
     sway_view = 0;
+    sway_clock = 0;
     rise_view = 0;
     lift_view = 0;
     air_view = 0;
@@ -423,6 +425,7 @@ pub fn update(g: *Game, dt: f32) void {
     rolled = if (s.air == .barrel) s.turns else 0;
     rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
     sway_view += ((if (tier == .shock) @as(f32, 1) else 0) - sway_view) * ease(dt, if (tier == .shock) 5 else 1.25);
+    sway_clock += dt;
 
     const lift: f32 = switch (tier) {
         .off => 0,
@@ -450,7 +453,7 @@ fn ease(dt: f32, rate: f32) f32 {
 }
 
 pub fn fov() f32 {
-    const widen: f32 = if (driving.camera == .chase) 14 else 6;
+    const widen: f32 = if (driving.camera == .chase) 24 else 6;
     return punch_view * widen + pinch_view * speedfx.punch_fov;
 }
 
@@ -472,13 +475,13 @@ pub fn shockPulse() f32 {
 pub fn swayRoll() f32 {
     const k = sway_view * sway_view * (3 - 2 * sway_view);
 
-    return k * 0.035;
+    return k * (0.1 + 0.025 * @sin(sway_clock * 1.3)) + k * 0.004 * @sin(sway_clock * 23);
 }
 
 pub fn swayYaw() f32 {
     const k = sway_view * sway_view * (3 - 2 * sway_view);
 
-    return k * 0.07;
+    return k * (0.07 + 0.02 * @sin(sway_clock * 0.9 + 1));
 }
 
 pub fn raise() f32 {
