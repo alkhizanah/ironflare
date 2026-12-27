@@ -144,3 +144,11 @@ This work is based on "Type-625 Anti Aircraft Gun Missile System" (https://sketc
 This work is based on "Petya Class Frigate Soviet Ship" (https://sketchfab.com/3d-models/petya-class-frigate-soviet-ship-efd027ac8e10475d8583ece79fcb8ef8) by Savy (https://sketchfab.com/SavyTheCreator) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "Skimmer" (ship_patrol) is based on "Patrol Boat PBR MK2" by Savy (https://sketchfab.com/SavyTheCreator), CC-BY-4.0.
 This work is based on "Patrol Boat PBR MK2" (https://sketchfab.com/3d-models/patrol-boat-pbr-mk2-dbd87172b2934063aa93ffd0c6f85750) by Savy (https://sketchfab.com/SavyTheCreator) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+"Battle Tank" (battle_tank) uses "Battle Tank" by _Alexandr (https://sketchfab.com/a_l_e_x_a_n_d_e_r), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/battle-tank-5fcc302b89414348811eaa1ad4dc435f
+Rescaled and simplified the original geometry, repivoted the turret and barrel, resized textures, and added game animation.
+
+"9K31 Strela-1 SAM" (strela) uses the Sketchfab model of the same name uploaded by 42manako (https://sketchfab.com/42manako), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/9k31-strela-1-sam-bf3bf22d2a684d0d883e03d533a52a36
+The uploader does not identify the original modeler. Rescaled and simplified the original geometry, repivoted its launcher and wheels, resized textures, and added game animation.

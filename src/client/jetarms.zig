@@ -261,6 +261,10 @@ fn cannon(g: *Game, i: usize) void {
 }
 
 pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
+    roundPowered(g, from, dir, far, own, 1);
+}
+
+pub fn roundPowered(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize, power: f32) void {
     @import("battle.zig").fired(arms.by);
 
     var t = far;
@@ -310,20 +314,20 @@ pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
     if (sea) |at| return splashUp(g, at);
 
     if (armed) |h| {
-        arms.shot(g, h, 40, from);
+        arms.shot(g, h, 40 * power, from);
     } else if (jet) |h| {
-        arms.hitJet(g, @intCast(h.index), 30);
+        arms.hitJet(g, @intCast(h.index), 30 * power);
 
         if (arms.by == game_mod.you) g.hit_marker = 0.12;
     } else if (car) |h| {
-        driving.damage(g, h.index, 40, end);
+        driving.damage(g, h.index, 40 * power, end);
     } else if (bot) |k| {
-        if (arms.by == game_mod.you) g.damageBot(k, 34, end, false) else g.botHurtBot(k, 34, arms.by);
+        if (arms.by == game_mod.you) g.damageBot(k, 34 * power, end, false) else g.botHurtBot(k, 34 * power, arms.by);
 
         return;
     } else if (me) {
         g.hit_by = arms.by;
-        g.hurt(11, from);
+        g.hurt(11 * power, from);
 
         return;
     } else if (!wall) return;

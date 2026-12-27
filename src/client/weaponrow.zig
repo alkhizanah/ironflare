@@ -31,6 +31,8 @@ const truck = [_]Key{
     .{ .key = "Left click", .pad = "RT", .name = "MISSILE" },
 };
 
+const cannon = [_]Key{.{ .key = "Left click", .pad = "RT", .name = "CANNON" }};
+
 const ship = [_]Key{
     .{ .key = "Left click", .pad = "RT", .name = "GUNS" },
     .{ .key = "Right click", .pad = "LT", .name = "MISSILE" },
@@ -66,7 +68,7 @@ fn keys(g: *const Game) []const Key {
 
     if (ships.seat != null) return &ship;
 
-    if (samtruck.seat != null) return &truck;
+    if (samtruck.seat != null) return if (samtruck.cannonSelected()) &cannon else &truck;
 
     return if (carguns.armed(g) != null) &car else &.{};
 }
@@ -98,7 +100,10 @@ fn loadOf(g: *const Game, k: usize) Load {
     if (samtruck.seat) |i| {
         const t = samtruck.trucks[i];
 
-        return rounds(t.rounds, shared.samtruck.max_rounds, t.reload, shared.samtruck.reload_time);
+        return if (t.kind == .battle_tank)
+            .{ .wait = t.gap, .fill = 1 - t.gap / shared.samtruck.cannon_reload }
+        else
+            rounds(t.rounds, shared.samtruck.max_rounds, t.reload, shared.samtruck.reload_time);
     }
 
     const i = carguns.armed(g) orelse return .{};

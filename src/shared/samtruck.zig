@@ -10,7 +10,6 @@ const guided = @import("guided.zig");
 const Vec3 = math.Vec3;
 const vec = math.vec;
 
-pub const name = "Porcupine";
 pub const length: f32 = 8.5;
 pub const width: f32 = 3.2;
 pub const height: f32 = 2.4;
@@ -24,9 +23,39 @@ pub const reload_time: f32 = 14;
 pub const wreck_time: f32 = 18;
 pub const damage: f32 = 1100;
 
-pub const wheel_radius: f32 = 0.65;
-pub const wheel_side: f32 = 1.5615;
-pub const axles = [_]f32{ 2.999, -1.424, -3.144 };
+pub const Kind = enum(u8) {
+    battle_tank,
+    strela,
+
+    pub fn name(kind: Kind) [:0]const u8 {
+        return switch (kind) {
+            .battle_tank => "Battle Tank",
+            .strela => "9K31 Strela-1",
+        };
+    }
+
+    pub fn dimensions(kind: Kind) Vec3 {
+        return switch (kind) {
+            .battle_tank => vec(3.84, 3.05, 7.5),
+            .strela => vec(2.67, 3.5, 6.4),
+        };
+    }
+
+    pub fn wheelSide(kind: Kind) f32 {
+        return if (kind == .strela) 1.14 else 1.42;
+    }
+
+    pub fn contacts(kind: Kind) [2]f32 {
+        return if (kind == .strela) .{ 1.61, -1.882 } else .{ 2.72, -2.24 };
+    }
+};
+
+pub const wheel_radius: f32 = 0.615;
+pub const cannon_reload: f32 = 2.8;
+
+pub fn kindOf(slot: usize) Kind {
+    return if (slot % 2 == 0) .strela else .battle_tank;
+}
 
 const top: f32 = 16;
 const reverse: f32 = 5;
@@ -62,6 +91,7 @@ pub const Input = struct {
 };
 
 pub const Truck = struct {
+    kind: Kind = .strela,
     active: bool = false,
     pos: Vec3 = .{},
     prev: Vec3 = .{},
@@ -73,12 +103,12 @@ pub const Truck = struct {
     steer: f32 = 0,
     fall: f32 = 0,
     rolled: f32 = 0,
-    radar: f32 = 0,
     turret: f32 = 0,
     lift: f32 = lift_low,
     parked: f32 = 0,
     hp: f32 = max_hp,
     wreck: f32 = 0,
+    recoil: f32 = 0,
     rounds: u8 = max_rounds,
     reload: f32 = 0,
     gap: f32 = 0,
@@ -93,7 +123,7 @@ pub const Truck = struct {
     }
 
     pub fn center(t: Truck) Vec3 {
-        return t.pos.add(.{ .y = height * 0.6 });
+        return t.pos.add(.{ .y = t.kind.dimensions().y * 0.57 });
     }
 
     pub fn steady(t: Truck) bool {
@@ -169,21 +199,23 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
     var left: f32 = 0;
     var right: f32 = 0;
 
+    const axles = t.kind.contacts();
+    const wheel_side = t.kind.wheelSide();
+
     for ([_]f32{ -1, 1 }) |s| {
         for (axles, 0..) |z, i| {
             const p = t.pos.add(f.scale(z)).add(side.scale(s * wheel_side));
             const y = ground(pieces, p.x, p.z, t.pos.y + @tan(t.pitch) * z);
 
-            if (i == 0) front += y * 0.5 else back += y * 0.25;
-
-            if (s > 0) left += y / 3 else right += y / 3;
+            if (i == 0) front += y * 0.5 else back += y * 0.5;
+            if (s > 0) left += y * 0.5 else right += y * 0.5;
         }
     }
 
-    const rear_z = (axles[1] + axles[2]) * 0.5;
-    const pitch = std.math.clamp(std.math.atan2(front - back, axles[0] - rear_z), -steepest, steepest);
+    const span = axles[0] - axles[1];
+    const pitch = std.math.clamp(std.math.atan2(front - back, span), -steepest, steepest);
     const roll = std.math.clamp(std.math.atan2(left - right, wheel_side * 2), -0.5, 0.5);
-    const y = back + (front - back) * (-rear_z / (axles[0] - rear_z));
+    const y = back + (front - back) * (-axles[1] / span);
     const k = if (snap) 1 else 1 - @exp(-dt * 11);
 
     t.pitch += (pitch - t.pitch) * k;
@@ -366,7 +398,8 @@ pub fn aim(t: *Truck, yaw: f32, pitch: f32, dt: f32) void {
     const off = wrap(yaw - t.yaw - t.turret);
 
     t.turret = wrap(t.turret + std.math.clamp(off, -slew * dt, slew * dt));
-    t.lift = math.approach(t.lift, std.math.clamp(pitch, lift_low, lift_high), lift_rate * dt);
+    const elevation = if (t.kind == .strela) std.math.clamp(pitch, lift_low, lift_high) else std.math.clamp(pitch, -0.15, 0.34);
+    t.lift = math.approach(t.lift, elevation, lift_rate * dt);
 }
 
 pub fn idle(t: *Truck, dt: f32) void {
@@ -374,8 +407,10 @@ pub fn idle(t: *Truck, dt: f32) void {
 }
 
 pub fn clock(t: *Truck, dt: f32) void {
-    t.radar = wrap(t.radar + dt * 2.1);
     t.gap = @max(0, t.gap - dt);
+    t.recoil = @max(0, t.recoil - dt * 3.2);
+
+    if (t.kind == .battle_tank) return;
 
     if (t.rounds >= max_rounds) {
         t.reload = 0;
@@ -405,6 +440,8 @@ pub fn sees(from: Vec3, look: Vec3, at: Vec3) ?f32 {
 pub const Trouble = enum { none, moving, empty, locking, waiting };
 
 pub fn trouble(t: Truck, gunner: bool) Trouble {
+    if (t.kind == .battle_tank) return if (t.gap > 0) .waiting else .none;
+
     if (t.rounds == 0) return .empty;
 
     if (!gunner and !t.steady()) return .moving;
@@ -415,7 +452,7 @@ pub fn trouble(t: Truck, gunner: bool) Trouble {
 }
 
 pub fn fire(t: *Truck, muzzle: Vec3, dir: Vec3, owner: u8, gunner: bool) ?guided.Missile {
-    if (trouble(t.*, gunner) != .none) return null;
+    if (t.kind != .strela or trouble(t.*, gunner) != .none) return null;
 
     t.rounds -= 1;
     t.gap = volley_gap;
@@ -615,4 +652,24 @@ test "the truck slides along a slanted wall and steers off a flat one" {
 
         try std.testing.expect(-b.pos.x * steer > 5);
     }
+}
+
+test "Battle Tank berths retain a separate cannon cooldown from Strela missile locks" {
+    try std.testing.expectEqual(Kind.strela, kindOf(0));
+    try std.testing.expectEqual(Kind.battle_tank, kindOf(1));
+
+    var tank = spawn(.{}, 0);
+    tank.kind = kindOf(1);
+    tank.speed = 12;
+    try std.testing.expectEqual(Trouble.none, trouble(tank, false));
+    try std.testing.expect(fire(&tank, .{}, .{ .z = 1 }, 0, false) == null);
+
+    tank.gap = cannon_reload;
+    tank.recoil = 1;
+    try std.testing.expectEqual(Trouble.waiting, trouble(tank, false));
+    clock(&tank, cannon_reload * 0.5);
+    try std.testing.expectEqual(Trouble.waiting, trouble(tank, false));
+    try std.testing.expectEqual(@as(f32, 0), tank.recoil);
+    clock(&tank, cannon_reload * 0.5);
+    try std.testing.expectEqual(Trouble.none, trouble(tank, false));
 }

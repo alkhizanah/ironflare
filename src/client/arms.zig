@@ -182,7 +182,8 @@ pub fn park(g: *Game) void {
     standJets(m);
 
     for (m.trucks, 0..) |b, i| {
-        if (i >= samtruck.count or !samtruck.ready()) break;
+        if (i >= samtruck.count) break;
+        if (!samtruck.ready(shared.samtruck.kindOf(i))) continue;
 
         samtruck.put(i, .{ .x = b.x, .y = shared.terrain.height(b.x, b.z), .z = b.z }, b.yaw);
     }
@@ -395,6 +396,7 @@ fn smoke() void {
 }
 
 pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
+    r.firing_light = if (live()) samtruck.firingLight(eye) else @splat(0);
     if (!live()) return;
 
     ships.shade(r, eye);

@@ -32,19 +32,23 @@ const View = game_mod.View;
 
 pub const count = shared.maps.battle.most_berths;
 
-const Part = enum { body, turret, pods, radar, wheel };
+const Part = enum { hull, turret, weapon, wheel };
 const part_count = std.enums.values(Part).len;
 
 const Look = struct { lods: [3]?rl.Model = .{ null, null, null } };
 
-const turret_at = vec(0, 2.3553, -0.1746);
-const pods_at = vec(0, 0.54, -0.2682);
-const radar_at = vec(0, 1.431, -1.6632);
-const tubes = [_][2]f32{ .{ 1.575, 0.166 }, .{ -1.575, 0.166 }, .{ 1.341, 0.166 }, .{ -1.341, 0.166 } };
-const tube_front: f32 = 1.72;
-const tube_back: f32 = -1.3;
+const Flash = struct {
+    at: Vec3 = .{},
+    left: f32 = 0,
+};
 
-const shadow_detail: f32 = if (assets.mobile) 0 else 24;
+const Mount = struct { turret: Vec3, weapon: Vec3 };
+const mounts = [2]Mount{
+    .{ .turret = vec(0, 1.637, -0.263), .weapon = vec(0, 0.538, 1.595) },
+    .{ .turret = vec(-0.013, 2.222, 0.008), .weapon = vec(-0.220, 1.041, -0.913) },
+};
+const tubes = [_]f32{ 1.12, -0.66, 0.75, -0.29 };
+
 const lod_reach: [2]f32 = if (assets.mobile) .{ 9, 60 } else .{ 42, 130 };
 const draw_reach: f32 = 700;
 const size: f32 = 6.2;
@@ -59,7 +63,8 @@ pub var seat: ?usize = null;
 pub var place: u8 = 0;
 
 var homes: [count]struct { pos: Vec3, yaw: f32 } = @splat(.{ .pos = .{}, .yaw = 0 });
-var looks: [part_count]Look = @splat(.{});
+var looks: [2][part_count]Look = @splat(@splat(.{}));
+var flashes: [count]Flash = @splat(.{});
 var loaded = false;
 var cam_offset: Vec3 = .{};
 var cam_focus: Vec3 = .{};
@@ -71,9 +76,15 @@ var seen: ?guided.Target = null;
 var nope: rules.Trouble = .none;
 var nope_left: f32 = 0;
 
-fn loadPart(name: []const u8) ?rl.Model {
+const folders = [_][]const u8{ "battle_tank", "strela" };
+const model_maps = [_]usize{
+    rl.MATERIAL_MAP_ALBEDO,    rl.MATERIAL_MAP_NORMAL,    rl.MATERIAL_MAP_METALNESS,
+    rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_OCCLUSION, rl.MATERIAL_MAP_EMISSION,
+};
+
+fn loadPart(kind: rules.Kind, part: Part, suffix: []const u8) ?rl.Model {
     var buf: [512]u8 = undefined;
-    const path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "cars/samtruck/{s}.glb", .{name}) catch return null);
+    const path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "cars/{s}/{s}{s}.glb", .{ folders[@backingInt(kind)], @tagName(part), suffix }) catch return null);
 
     if (!assets.exists(path)) return null;
 
@@ -83,13 +94,30 @@ fn loadPart(name: []const u8) ?rl.Model {
 
     etc.apply(m, path);
 
+    if (kind == .battle_tank) {
+        // The generic vehicle shader uses scalar roughness and metalness.
+        // Approximate the imported paint here and keep its normal and lamp maps.
+        for (m.materials[1..@intCast(m.materialCount)]) |material| {
+            material.maps[rl.MATERIAL_MAP_ROUGHNESS].value = 0.39;
+            material.maps[rl.MATERIAL_MAP_METALNESS].value = 0.04;
+        }
+    }
+
+    mesh.dropCpu(m);
+
     return m;
 }
 
-fn wear(m: rl.Model, from: rl.Model) void {
-    const n = @min(m.materialCount, from.materialCount);
+fn ownsTextures(kind: rules.Kind, part: Part) bool {
+    return part == .hull or (kind == .battle_tank and part == .turret);
+}
 
-    for (1..@intCast(n)) |k| m.materials[k].maps[0].texture = from.materials[k].maps[0].texture;
+fn wear(m: rl.Model, from: rl.Model) void {
+    const skin = from.materials[@intCast(from.meshMaterial[0])];
+
+    for (1..@intCast(m.materialCount)) |i| {
+        for (model_maps) |slot| m.materials[i].maps[slot] = skin.maps[slot];
+    }
 }
 
 pub fn load() void {
@@ -97,40 +125,57 @@ pub fn load() void {
 
     loaded = true;
 
-    for (std.enums.values(Part), 0..) |p, i| {
-        var name: [32]u8 = undefined;
+    for (std.enums.values(rules.Kind), &looks) |kind, *parts| {
+        for (std.enums.values(Part), parts) |part, *look| {
+            const base = loadPart(kind, part, "") orelse continue;
+            const source = if (ownsTextures(kind, part))
+                base
+            else if (kind == .battle_tank)
+                parts[@backingInt(Part.turret)].lods[1] orelse base
+            else
+                parts[@backingInt(Part.hull)].lods[1] orelse base;
 
-        for (0..3) |k| {
-            const file = if (k == 0) std.fmt.bufPrint(&name, "{s}", .{@tagName(p)}) catch continue else std.fmt.bufPrint(&name, "{s}.lod{d}", .{ @tagName(p), k }) catch continue;
-            const m = loadPart(file) orelse continue;
-            const skin = if (p == .wheel) looks[i].lods[0] else looks[@backingInt(Part.body)].lods[0];
+            if (!ownsTextures(kind, part)) wear(base, source);
+            look.lods[1] = base;
 
-            if (skin) |s| if (k > 0 or p != .wheel) wear(m, s);
+            if (!assets.mobile) if (loadPart(kind, part, ".pc")) |model| {
+                wear(model, source);
+                look.lods[0] = model;
+            };
 
-            mesh.smoothModel(m, 38);
-            mesh.dropCpu(m);
-            looks[i].lods[k] = m;
+            if (loadPart(kind, part, ".lod2")) |model| {
+                wear(model, source);
+                look.lods[2] = model;
+            }
         }
     }
 }
 
 pub fn unload() void {
-    for (&looks, 0..) |*l, i| {
-        const owner = i == @backingInt(Part.body) or i == @backingInt(Part.wheel);
+    var freed: [32]c_uint = undefined;
+    var n: usize = 0;
 
-        for (&l.lods, 0..) |*slot, k| {
-            const m = slot.* orelse continue;
+    for (std.enums.values(rules.Kind), &looks) |kind, *parts| {
+        for (std.enums.values(Part), parts) |part, *look| {
+            for (&look.lods, 0..) |*slot, k| {
+                const m = slot.* orelse continue;
 
-            if (owner and k == 0) {
-                for (1..@intCast(m.materialCount)) |j| {
-                    const t = m.materials[j].maps[0].texture;
+                if (k == 1 and ownsTextures(kind, part)) {
+                    for (1..@intCast(m.materialCount)) |j| {
+                        for (model_maps) |map| {
+                            const t = m.materials[j].maps[map].texture;
+                            if (t.id == 0 or t.id == rlgl.rlGetTextureIdDefault() or std.mem.indexOfScalar(c_uint, freed[0..n], t.id) != null) continue;
 
-                    if (t.id > 0 and t.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(t);
+                            rl.UnloadTexture(t);
+                            freed[n] = t.id;
+                            n += 1;
+                        }
+                    }
                 }
-            }
 
-            rl.UnloadModel(m);
-            slot.* = null;
+                rl.UnloadModel(m);
+                slot.* = null;
+            }
         }
     }
 
@@ -141,12 +186,13 @@ pub fn unload() void {
 
 pub var bare = false;
 
-pub fn ready() bool {
-    return bare or looks[@backingInt(Part.body)].lods[0] != null;
+pub fn ready(kind: rules.Kind) bool {
+    return bare or looks[@backingInt(kind)][@backingInt(Part.hull)].lods[1] != null;
 }
 
 pub fn put(index: usize, pos: Vec3, yaw: f32) void {
     trucks[index] = rules.spawn(pos, yaw);
+    trucks[index].kind = rules.kindOf(index);
     rules.settle(&trucks[index], world.pieces);
     homes[index] = .{ .pos = pos, .yaw = yaw };
 }
@@ -159,8 +205,13 @@ pub fn park(g: *Game) void {
     _ = g;
 
     trucks = @splat(.{});
+    flashes = @splat(.{});
     seat = null;
     place = 0;
+}
+
+pub fn cannonSelected() bool {
+    return if (seat) |i| trucks[i].kind == .battle_tank else false;
 }
 
 pub fn engine() f32 {
@@ -181,7 +232,8 @@ fn basisOf(t: rules.Truck, alpha: f32) Basis {
 }
 
 fn boxOf(t: rules.Truck) arms.Box {
-    return .{ .pos = t.pos, .basis = basisOf(t, 1), .half = vec(rules.width * 0.5, 1.35, rules.length * 0.5), .lift = 1.65 };
+    const dims = t.kind.dimensions();
+    return .{ .pos = t.pos, .basis = basisOf(t, 1), .half = dims.scale(0.5), .lift = dims.y * 0.5 };
 }
 
 pub fn nearest(g: *const Game) ?usize {
@@ -190,9 +242,10 @@ pub fn nearest(g: *const Game) ?usize {
     for (trucks, 0..) |t, i| {
         if (!t.alive() or crews.pilotOf(.truck, i) != null or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
-        const q = arms.within(boxOf(t), at.add(.{ .y = 0.9 }));
+        const box = boxOf(t);
+        const q = arms.within(box, at.add(.{ .y = 0.9 }));
 
-        if (@abs(q.x) < rules.width * 0.5 + enter_reach and @abs(q.z) < rules.length * 0.5 + enter_reach and @abs(q.y) < 3) return i;
+        if (@abs(q.x) < box.half.x + enter_reach and @abs(q.z) < box.half.z + enter_reach and @abs(q.y) < 3) return i;
     }
 
     return null;
@@ -212,8 +265,9 @@ pub fn exit(g: *Game) void {
     const i = seat orelse return;
     const t = trucks[i];
     const b = basisOf(t, 1);
-    const out = rules.width * 0.5 + 0.8;
-    const spots = [_]Vec3{ b.x.scale(out).add(b.z.scale(2)), b.x.scale(-out).add(b.z.scale(2)), b.x.scale(out).sub(b.z.scale(2)), b.x.scale(-out).sub(b.z.scale(2)), b.z.scale(-rules.length * 0.5 - 1) };
+    const dims = t.kind.dimensions();
+    const out = dims.x * 0.5 + 0.8;
+    const spots = [_]Vec3{ b.x.scale(out).add(b.z.scale(2)), b.x.scale(-out).add(b.z.scale(2)), b.x.scale(out).sub(b.z.scale(2)), b.x.scale(-out).sub(b.z.scale(2)), b.z.scale(-dims.z * 0.5 - 1) };
     var spot = t.pos.add(.{ .y = 3.8 });
 
     for (spots) |s| {
@@ -275,30 +329,36 @@ pub fn tick(g: *Game, c: Controls) void {
 }
 
 fn meets(a: rules.Truck, b: rules.Truck) bool {
-    const r = rules.width * 0.5;
+    const first = a.kind.dimensions();
+    const second = b.kind.dimensions();
+    const r = (first.x + second.x) * 0.5;
 
-    for ([_]f32{ 2.7, 0, -2.7 }) |x| {
-        for ([_]f32{ 2.7, 0, -2.7 }) |y| {
-            if (a.pos.add(a.forward().scale(x)).distance(b.pos.add(b.forward().scale(y))) < r * 2) return true;
+    for ([_]f32{ -0.34, 0, 0.34 }) |x| {
+        for ([_]f32{ -0.34, 0, 0.34 }) |y| {
+            if (a.pos.add(a.forward().scale(x * first.z)).distance(b.pos.add(b.forward().scale(y * second.z))) < r) return true;
         }
     }
 
     return false;
 }
 
-fn muzzleOf(t: rules.Truck, tube: usize, z: f32) struct { at: Vec3, dir: Vec3 } {
+fn muzzleOf(t: rules.Truck, tube: usize, rear: bool) struct { at: Vec3, dir: Vec3 } {
     const chassis = basisOf(t, 1);
     const ring = arms.turned(chassis, t.turret);
-    const pods = arms.tipped(ring, t.lift);
-    const base = arms.placed(arms.placed(t.pos, chassis, turret_at), ring, pods_at);
+    const weapon = arms.tipped(ring, t.lift);
+    const mount = mounts[@backingInt(t.kind)];
+    const base = arms.placed(arms.placed(t.pos, chassis, mount.turret), ring, mount.weapon);
+    const nozzle = if (t.kind == .battle_tank) vec(0, 0, 4.19) else vec(tubes[tube], -0.075, if (rear) -1.02 else 1.12);
 
-    return .{ .at = arms.placed(base, pods, vec(tubes[tube][0], tubes[tube][1], z)), .dir = pods.z };
+    return .{ .at = arms.placed(base, weapon, nozzle), .dir = weapon.z };
 }
 
 pub fn update(g: *Game, dt: f32, c: Controls) bool {
     var used = false;
 
     nope_left = @max(0, nope_left - dt);
+
+    for (&flashes) |*flash| flash.left = @max(0, flash.left - dt);
 
     for (&trucks, 0..) |*t, i| {
         if (!t.active) continue;
@@ -335,13 +395,15 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         place = if (want < 2) want else 1 - place;
     }
 
-    sight(g, t, dt);
-    guided.lockStep(&t.lock, seen, rules.lock_need, dt);
+    if (t.kind == .strela) {
+        sight(g, t, dt);
+        guided.lockStep(&t.lock, seen, rules.lock_need, dt);
+    }
 
     if (c.fire_pressed) {
         const why = rules.trouble(t.*, place == 1);
 
-        if (why == .none) shoot(g, t, game_mod.you) else {
+        if (why == .none) shoot(g, i, game_mod.you) else {
             nope = why;
             nope_left = 1.4;
         }
@@ -384,16 +446,74 @@ fn sight(g: *const Game, t: *const rules.Truck, dt: f32) void {
 }
 
 pub fn launchFor(g: *Game, i: usize, owner: u8) void {
-    shoot(g, &trucks[i], owner);
+    shoot(g, i, owner);
 }
 
-fn shoot(g: *Game, t: *rules.Truck, owner: u8) void {
+fn flashTime(kind: rules.Kind) f32 {
+    return if (kind == .battle_tank) 0.13 else 0.22;
+}
+
+pub fn firingLight(eye: Vec3) [4]f32 {
+    var light: [4]f32 = @splat(0);
+    var best: f32 = 0;
+
+    // Use the strongest nearby flash so terrain lighting stays bounded.
+    for (flashes, &trucks) |flash, *t| {
+        if (flash.left <= 0) continue;
+
+        const delta = flash.at.sub(eye);
+        const away = delta.dot(delta);
+        if (away >= 85 * 85) continue;
+
+        const end = flash.left / flashTime(t.kind);
+        const intensity = (if (t.kind == .battle_tank) @as(f32, 4.2) else 3.5) * end * end;
+        const score = intensity / (1 + 0.0008 * away);
+        if (score <= best) continue;
+
+        best = score;
+        light = .{ flash.at.x, flash.at.y, flash.at.z, intensity };
+    }
+
+    return light;
+}
+
+fn shoot(g: *Game, i: usize, owner: u8) void {
+    const t = &trucks[i];
+
+    if (t.kind == .battle_tank) {
+        if (t.gap > 0) return;
+
+        const muzzle = muzzleOf(t.*, 0, false);
+        const by = arms.by;
+        arms.by = owner;
+        defer arms.by = by;
+        @import("jetarms.zig").roundPowered(g, muzzle.at, muzzle.dir, 680, null, 5);
+        t.gap = rules.cannon_reload;
+        t.recoil = 1;
+        flashes[i] = .{ .at = muzzle.at.add(muzzle.dir.scale(0.45)), .left = flashTime(t.kind) };
+        fx.puff(.{ .at = muzzle.at.add(muzzle.dir.scale(0.45)), .vel = muzzle.dir.scale(8), .life = 0.13, .from = 1.55, .to = 3.7, .tint = .{ 1, 0.89, 0.62 }, .late = .{ 1, 0.48, 0.18 }, .shade = 0, .cell = .glow });
+        fx.puff(.{ .at = muzzle.at, .vel = muzzle.dir.scale(5), .life = 0.9, .from = 0.65, .to = 2.5, .tint = .{ 0.44, 0.41, 0.35 }, .late = .{ 0.68, 0.67, 0.66 }, .alpha = 0.62 });
+        @import("audio.zig").cue(.gun_boomer, muzzle.at, 0.86, 0.78);
+
+        if (owner == game_mod.you) {
+            arms.kick(0.55);
+            haptics.play(.rocket, 0.7);
+            g.shots +%= 1;
+        }
+
+        return;
+    }
+
     const tube = @min(tubes.len - 1, rules.max_rounds - t.rounds);
-    const front = muzzleOf(t.*, tube, tube_front);
-    const back = muzzleOf(t.*, tube, tube_back);
+    const front = muzzleOf(t.*, tube, false);
+    const back = muzzleOf(t.*, tube, true);
     const m = rules.fire(t, front.at, front.dir, owner, place == 1 or owner != game_mod.you) orelse return;
 
-    const shot = arms.launchAs(m, rules.damage, .none) orelse return;
+    const shot = arms.launchAs(m, rules.damage, .none) orelse {
+        t.rounds += 1;
+        t.gap = 0;
+        return;
+    };
 
     if (owner == game_mod.you) {
         arms.kick(1);
@@ -404,10 +524,11 @@ fn shoot(g: *Game, t: *rules.Truck, owner: u8) void {
 
     fx.wash(back.at, front.dir.neg(), .{});
     fx.ignite(front.at, front.dir.neg(), .{}, 0.7);
+    flashes[i] = .{ .at = back.at.sub(front.dir.scale(0.55)), .left = flashTime(t.kind) };
 }
 
 pub fn middle(i: usize) ?Vec3 {
-    return if (i < count and trucks[i].alive()) trucks[i].pos.add(.{ .y = 1.7 }) else null;
+    return if (i < count and trucks[i].alive()) trucks[i].center() else null;
 }
 
 pub fn velocity(i: usize) Vec3 {
@@ -451,8 +572,9 @@ pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
     for (trucks, 0..) |t, i| {
         if (!t.alive()) continue;
 
-        const q = arms.within(boxOf(t), at);
-        const gap = vec(@max(0, @abs(q.x) - rules.width * 0.5), @max(0, @abs(q.y) - 1.35), @max(0, @abs(q.z) - rules.length * 0.5)).length();
+        const box = boxOf(t);
+        const q = arms.within(box, at);
+        const gap = vec(@max(0, @abs(q.x) - box.half.x), @max(0, @abs(q.y) - box.half.y), @max(0, @abs(q.z) - box.half.z)).length();
 
         if (gap < radius) damage(g, i, amount * 1.3 * (1 - gap / radius), at);
     }
@@ -547,7 +669,7 @@ pub fn view(g: *const Game) ?View {
 
     const right = dir.cross(math.up).normalize();
 
-    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzleOf(t, 0, tube_front).at, .shoulder_fov = aimcam.widen(pitch) };
+    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzleOf(t, 0, false).at, .shoulder_fov = aimcam.widen(pitch) };
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -573,11 +695,13 @@ pub fn smooth(raw: View, dt: f32) View {
     return out;
 }
 
-fn drawPart(r: *gfx.Renderer, p: Part, lod: usize, at: Vec3, b: Basis, burnt: bool) void {
-    const l = looks[@backingInt(p)];
-    const m = l.lods[lod] orelse l.lods[0] orelse return;
+fn drawPart(r: *gfx.Renderer, parts: *const [part_count]Look, p: Part, lod: usize, at: Vec3, b: Basis, burnt: bool, authored: bool) void {
+    const l = &parts[@backingInt(p)];
+    const m = l.lods[lod] orelse l.lods[1] orelse return;
+    const transform = mesh.transform(at, b, 1);
 
-    if (!burnt) return r.drawModelLit(m, mesh.transform(at, b, 1));
+    if (authored) return r.drawAuthoredModel(m, transform);
+    if (!burnt) return r.drawModelLit(m, transform);
 
     var kept: [6]rl.Color = undefined;
     const n = @min(kept.len, @as(usize, @intCast(m.materialCount)));
@@ -587,7 +711,7 @@ fn drawPart(r: *gfx.Renderer, p: Part, lod: usize, at: Vec3, b: Basis, burnt: bo
         m.materials[i].maps[0].color = soot;
     }
 
-    r.drawModelLit(m, mesh.transform(at, b, 1));
+    r.drawModelLit(m, transform);
 
     for (0..n) |i| m.materials[i].maps[0].color = kept[i];
 }
@@ -609,26 +733,28 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         const b = basisOf(t, alpha);
         const burnt = !t.alive();
         const ring = arms.turned(b, t.turret);
-        const pods = arms.tipped(ring, t.lift);
-        const turret = arms.placed(pos, b, turret_at);
+        const weapon = arms.tipped(ring, t.lift);
+        const mount = mounts[@backingInt(t.kind)];
+        const turret = arms.placed(pos, b, mount.turret);
+        const kick = weapon.z.scale(t.recoil * t.recoil * 0.44);
+        const parts = &looks[@backingInt(t.kind)];
+        const authored = !shadow and !burnt and t.kind == .battle_tank and lod < 2;
 
-        drawPart(r, .body, lod, arms.placed(pos, b, vec(0, 0, 0)), b, burnt);
-        drawPart(r, .turret, lod, turret, ring, burnt);
-        drawPart(r, .pods, lod, arms.placed(turret, ring, pods_at), pods, burnt);
+        drawPart(r, parts, .hull, lod, pos, b, burnt, authored);
+        drawPart(r, parts, .turret, lod, turret, ring, burnt, false);
+        drawPart(r, parts, .weapon, lod, arms.placed(turret, ring, mount.weapon).sub(kick), weapon, burnt, false);
 
-        if (shadow and d > shadow_detail) continue;
+        if (t.kind != .strela or (shadow and d > 24)) continue;
 
-        drawPart(r, .radar, lod, arms.placed(turret, ring, radar_at), arms.turned(ring, t.radar), burnt);
-
-        for (rules.axles, 0..) |z, a| {
+        for (t.kind.contacts(), 0..) |z, a| {
             const steer = if (a == 0) -t.steer else 0;
 
             for ([_]f32{ 1, -1 }) |side| {
                 const facing = arms.turned(b, steer + (if (side < 0) @as(f32, std.math.pi) else 0));
-                const at = arms.placed(pos, b, vec(side * rules.wheel_side, rules.wheel_radius, z));
+                const at = arms.placed(pos, b, vec(side * t.kind.wheelSide(), rules.wheel_radius, z));
                 const hidden = eye.sub(at).dot(b.x) * side < 0;
 
-                drawPart(r, .wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -t.rolled * side), burnt);
+                drawPart(r, parts, .wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -t.rolled * side), burnt, false);
             }
         }
     }
@@ -647,9 +773,9 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const u = @min(h / 900, w / 1500);
     var buf: [96]u8 = undefined;
 
-    if (prompt(g)) {
+    if (if (prompt(g)) nearest(g) else null) |near| {
         const keys: []const u8 = if (touch.shown) "" else if (@import("theme.zig").pad_live) "Y  " else "F  ";
-        const msg = std.fmt.bufPrintSentinel(&buf, "{s}Drive {s}", .{ keys, rules.name }, 0) catch return;
+        const msg = std.fmt.bufPrintSentinel(&buf, "{s}Drive {s}", .{ keys, trucks[near].kind.name() }, 0) catch return;
         const wide = ui.width(font, msg, 22 * u);
 
         ui.card((w - wide) / 2 - 14 * u, h * 0.62 - 9 * u, wide + 28 * u, 40 * u, 1);
@@ -666,10 +792,24 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.card(x - 14 * u, base - 50 * u, 312 * u, 84 * u, 1);
     ui.text(font, kmh, x, base - 40 * u, 40 * u, ui.white);
     ui.text(font, "KM/H", x, base + 6 * u, 13 * u, ui.fade(ui.white, 0.6));
-    ui.text(font, rules.name, x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
+    ui.text(font, t.kind.name(), x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(t.hp / rules.max_hp), if (t.hp < rules.max_hp * 0.3) ui.red else amber);
 
     const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, -0.55, 1.25));
+
+    if (t.kind == .battle_tank) {
+        const muzzle = muzzleOf(t, 0, false);
+        const point = muzzle.at.add(muzzle.dir.scale(300));
+        const at = rl.GetWorldToScreen(.{ .x = point.x, .y = point.y, .z = point.z }, cam);
+        const ink = if (t.gap > 0) amber else ui.white;
+
+        rl.DrawCircleLinesV(mid, 19 * u, ui.fade(ui.white, 0.38));
+        rl.DrawCircleLinesV(at, 8 * u, ink);
+        ui.bar(mid.x - 26 * u, mid.y + 26 * u, 52 * u, 3 * u, math.clamp01(1 - t.gap / rules.cannon_reload), ink);
+
+        if (middle(i)) |center| if (arms.threatTo(arms.truckTarget(i), center)) |danger| @import("jetarms.zig").warn(font, cam, center, danger, w, h, u);
+        return;
+    }
     const line = ui.fade(ui.white, 0.85);
 
     rl.DrawCircleLinesV(mid, 30 * u, line);

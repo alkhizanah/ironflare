@@ -17,9 +17,9 @@ const theme = @import("theme.zig");
 const vehicle = shared.vehicle;
 const Class = sortie.Class;
 
-const names = [_][:0]const u8{ "CARS", "BIKES", "JETS", "SHIPS", "MISSILE TRUCK" };
+const names = [_][:0]const u8{ "CARS", "BIKES", "JETS", "SHIPS", "ARMOR" };
 const across = 4;
-const extra = [_][]const u8{ "skimmer", "grimtide", "porcupine" };
+const extra = [_][]const u8{ "skimmer", "grimtide", "battle_tank", "strela" };
 
 var sel: [names.len]usize = @splat(0);
 var tab: usize = 0;
@@ -69,7 +69,7 @@ fn count(class: Class) usize {
         },
         .jet => shared.jetfight.fleet.len,
         .ship => shared.ship.specs.len,
-        .truck => 1,
+        .truck => std.enums.values(shared.samtruck.Kind).len,
     };
 }
 
@@ -97,7 +97,7 @@ fn label(class: Class, kind: u8) [:0]const u8 {
         .car, .bike => vehicle.specs[kind].name,
         .jet => air.specs[kind].name,
         .ship => shared.ship.specs[kind].name,
-        .truck => shared.samtruck.name,
+        .truck => @as(shared.samtruck.Kind, @fromBackingInt(kind)).name(),
     };
 }
 
@@ -106,7 +106,7 @@ fn picture(class: Class, kind: u8, r: rl.Rectangle, a: f32) void {
         .car, .bike => return garage.picture(kind, r, a),
         .jet => return jetpics.draw(kind, r, a),
         .ship => kind,
-        .truck => extra.len - 1,
+        .truck => shared.ship.specs.len + @as(usize, kind),
     };
     const tex = pictures[i] orelse return;
     const crop = crops[i];
@@ -125,7 +125,14 @@ fn facts(class: Class, kind: u8) Facts {
         .bike => .{ .speed = vehicle.openTop(kind) * @import("hud.zig").race_dial, .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "1 missile" } },
         .jet => .{ .speed = air.specs[kind].top, .hp = air.specs[kind].hp, .arms = .{ "Cannon and bombs", "Missiles, flares" } },
         .ship => .{ .speed = shared.ship.specs[kind].top, .hp = shared.ship.specs[kind].hp, .arms = .{ if (kind == 0) "Deck gun" else "2 heavy guns", if (kind == 0) "2 missiles" else "6 missiles" } },
-        .truck => .{ .speed = 16, .hp = shared.samtruck.max_hp, .arms = .{ "4 long range missiles", "Best against jets" } },
+        .truck => .{
+            .speed = 16,
+            .hp = shared.samtruck.max_hp,
+            .arms = if (kind == @backingInt(shared.samtruck.Kind.battle_tank))
+                .{ "Turret cannon", "Ground combat" }
+            else
+                .{ "4 guided missiles", "Air defense" },
+        },
     };
 }
 

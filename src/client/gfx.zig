@@ -1938,10 +1938,27 @@ const lit_fs_fog = lightbake.glsl ++ "\n" ++ library_marker ++ "\n";
 const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
     \\uniform vec4 aerial;
 ++ "\n" ++ @embedFile("lamppool.glsl") ++ @embedFile("atmosphere.glsl") ++ "\n" ++
+    \\#if defined(FIRING_LIGHT) && !defined(TERRAIN_BAKE)
+    \\uniform highp vec4 firingLight;
+    \\vec3 firingBounce(vec3 col) {
+    \\    if (firingLight.w <= 0.0) return col;
+    \\    highp vec3 to = firingLight.xyz - worldPos;
+    \\    highp float rr = dot(to, to);
+    \\    if (rr >= 144.0) return col;
+    \\    float reach = 1.0 - rr * (1.0 / 144.0);
+    \\    vec3 n = normalize(worldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+    \\    float face = max(dot(n, to) * inversesqrt(max(rr, 0.01)), 0.0);
+    \\    float beam = firingLight.w * reach * reach * (0.12 + 0.88 * face) / (1.0 + 0.13 * rr);
+    \\    return col + vec3(1.0, 0.58, 0.24) * beam * (0.09 + 0.75 * col) * (1.0 - 0.65 * col);
+    \\}
+    \\#endif
     \\#ifdef RACE_LEAF
     \\vec3 airFog(vec3 col, highp float dist, float towardSun) {
     \\#else
     \\vec3 airFog(vec3 col, highp float dist) {
+    \\#endif
+    \\#if defined(FIRING_LIGHT) && !defined(TERRAIN_BAKE)
+    \\    col = firingBounce(col);
     \\#endif
     \\#ifndef NO_LAMPS
     \\#ifdef GROUND_RECEIVER
@@ -3628,9 +3645,9 @@ const lit_fs_body = lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ 
 // Only instanced scenery receives wind. Specialize the model source
 // here so unrelated shaders keep their existing driver cache keys.
 const model_head = if (assets.mobile)
-    "#version 330" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;")
+    "#version 330\n#define FIRING_LIGHT" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;")
 else
-    "#version 330\n#define HELD_LOOK" ++ lit_fs_head["#version 330".len..];
+    "#version 330\n#define FIRING_LIGHT\n#define HELD_LOOK" ++ lit_fs_head["#version 330".len..];
 const lit_fs = model_head ++ lit_fs_body;
 const lit_fs_road =
     \\    if (detail > 6.5 && (tint.a < 0.994 || tint.a > 0.998)) {
@@ -4455,7 +4472,8 @@ fn terrainShader(index: usize, defines: []const u8) rl.Shader {
         .alpine => "#define WET_SNOW\n",
         else => "",
     };
-    const flags = std.fmt.bufPrint(&buffer, "{s}{s}{s}", .{ defines, mud, terrain_variants[index] }) catch unreachable;
+    const firing = if (shared.maps.battle.current() != null) "#define FIRING_LIGHT\n" else "";
+    const flags = std.fmt.bufPrint(&buffer, "{s}{s}{s}{s}", .{ defines, mud, firing, terrain_variants[index] }) catch unreachable;
     if (index == baked_terrain or index == dry_baked_terrain) return mapShader(lit_rigid_vs, lit_fs_terrain_baked, flags);
     return mapShader(lit_rigid_vs, lit_fs_terrain, flags);
 }
@@ -6698,6 +6716,7 @@ const GunProgram = struct {
 const Locs = struct {
     sky_response: c_int,
     lamp_grid: c_int,
+    firing_light: c_int,
     reflected_air: c_int,
     rain_time: c_int,
     amb_sky: c_int,
@@ -6811,6 +6830,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .light_vp = rl.GetShaderLocation(sh, "lightVP"),
         .sky_response = rl.GetShaderLocation(sh, "skyResponse"),
         .lamp_grid = rl.GetShaderLocation(sh, "lampGrid"),
+        .firing_light = rl.GetShaderLocation(sh, "firingLight"),
         .reflected_air = rl.GetShaderLocation(sh, "reflectedAir"),
         .rain_time = rl.GetShaderLocation(sh, "rainTime"),
         .sun_dir = rl.GetShaderLocation(sh, "sunDir"),
@@ -8231,6 +8251,7 @@ pub const Renderer = struct {
     };
 
     lit: rl.Shader,
+    firing_light: [4]f32 = @splat(0),
     lit_open: rl.Shader,
     open_locs: Locs,
     lit_inst: rl.Shader,
@@ -9753,6 +9774,7 @@ pub const Renderer = struct {
         const response = [4]f32{ p.fill[0], p.fill[1], p.fill[2], p.rain };
         litUniform(l.sky_response, &response, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.lamp_grid, &r.lamps.params, rl.SHADER_UNIFORM_VEC4);
+        litUniform(l.firing_light, &r.firing_light, rl.SHADER_UNIFORM_VEC4);
         const air = [4]f32{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 };
         litUniform(l.reflected_air, &air, rl.SHADER_UNIFORM_VEC4);
         if (p.rain > 0 and l.rain_time >= 0) {

@@ -1941,7 +1941,7 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (carArmed()) .rocket_up else if (arms.riding() and !arms.sailing()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
+        .fire => if (carArmed()) .rocket_up else if (arms.riding() and !arms.sailing() and !@import("samtruck.zig").cannonSelected()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
         .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
         .kick => .kick,
@@ -2013,7 +2013,7 @@ fn weaponName(b: Button) ?[:0]const u8 {
         else => null,
     };
 
-    if (arms.riding()) return if (b == .fire) "MISSILE" else null;
+    if (arms.riding()) return if (b != .fire) null else if (@import("samtruck.zig").cannonSelected()) "CANNON" else "MISSILE";
 
     if (carArmed()) return switch (b) {
         .fire => "BAZOOKA",

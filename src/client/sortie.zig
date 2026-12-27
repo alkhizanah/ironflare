@@ -79,7 +79,7 @@ pub fn deploy(g: *Game) bool {
             g.yaw = ships.ships[i].yaw;
         },
         .truck => {
-            const i = truckFor(g) orelse return false;
+            const i = truckFor(g, choice.kind) orelse return false;
 
             putTruck(g, i, true);
             g.respawn();
@@ -404,13 +404,13 @@ fn shipFor(g: *Game) ?usize {
     return i;
 }
 
-fn truckFor(g: *Game) ?usize {
+fn truckFor(g: *Game, kind: u8) ?usize {
     for (samtruck.trucks, 0..) |t, i| {
-        if (t.active and crews.pilotOf(.truck, i) == null and @import("battleonline.zig").pilotOf(arms.truckTarget(i)) == null) return i;
+        if (t.active and @backingInt(t.kind) == kind and crews.pilotOf(.truck, i) == null and @import("battleonline.zig").pilotOf(arms.truckTarget(i)) == null) return i;
     }
 
     for (samtruck.trucks, 0..) |t, i| {
-        if (!t.active or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
+        if (!t.active or @backingInt(t.kind) != kind or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
         if (crews.evict(g, .truck, i)) |bot| battle.recall(bot);
 

@@ -71,7 +71,7 @@ pub fn available(class: sortie.Class, kind: u8) bool {
             if (s.active and @backingInt(s.kind) == kind and owners.ships[i] == net.none) return true;
         },
         .truck => for (&samtruck.trucks, 0..) |*t, i| {
-            if (t.active and owners.trucks[i] == net.none) return true;
+            if (t.active and @backingInt(t.kind) == kind and owners.trucks[i] == net.none) return true;
         },
     }
     return false;

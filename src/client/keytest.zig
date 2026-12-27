@@ -186,6 +186,7 @@ fn read(g: *const Game) [count]f32 {
         m[3] = t.roll;
         m[4] = t.pos.y;
         m[7] = @floatFromInt(t.rounds);
+        m[8] += @floatFromInt(@intFromBool(t.recoil > 0));
         m[11] = 1;
     } else if (driving.seat) |i| {
         const v = g.vehicles[i];
@@ -333,7 +334,7 @@ pub fn feed(g: *Game, dt: f32) void {
 
         key(rl.KEY_ENTER, false);
 
-        if (!offered or battle.holding() or read(g)[11] == 0) return;
+        if ((!offered and !battle.auto) or battle.holding() or read(g)[11] == 0) return;
 
         began = true;
         std.debug.print("KEYTEST {s}, mouse taken back: {}\n", .{ @tagName(sortie.choice.class), rl.IsCursorHidden() });

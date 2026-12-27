@@ -255,11 +255,12 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         c.fire_down = off < 0.08;
         c.aim = pulse and ships.ships[i].lock.full;
     } else if (samtruck.seat) |i| {
+        const cannon = samtruck.trucks[i].kind == .battle_tank;
         const from = eyeOf(g, samtruck.trucks[i].pos.add(.{ .y = 3 }));
 
-        _ = track(g, from, pick(g, from, 1500, true, false, dt) orelse return, dt);
+        const off = track(g, from, pick(g, from, if (cannon) 650 else 1500, !cannon, cannon, dt) orelse return, dt);
 
-        c.fire_down = pulse and samtruck.trucks[i].lock.full;
+        c.fire_down = pulse and (if (cannon) off < 0.06 else samtruck.trucks[i].lock.full);
         c.fire_pressed = c.fire_down;
     } else if (driving.driver()) {
         const i = driving.seat.?;

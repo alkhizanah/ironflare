@@ -505,6 +505,7 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
     const j = &trucks[i];
     const t = &samtruck.trucks[i];
     const slot = j.bot.?;
+    const cannon = t.kind == .battle_tank;
 
     if (!t.alive()) return;
 
@@ -512,7 +513,7 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
 
     const me: guided.Target = arms.truckTarget(i);
     const hands = drive(g, j, t.pos, t.yaw, t.speed, dt, 11, me);
-    const from = t.pos.add(.{ .y = 3.4 });
+    const from = t.center();
 
     if (j.look <= 0) {
         const was = j.mark;
@@ -529,7 +530,9 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
 
             const p = arms.targetPos(g, at) orelse continue;
             const flying = at == .jet and !air.crafts[at.jet].grounded;
-            const reach: f32 = if (flying) shared.samtruck.lock_far * 0.8 else 620;
+            if (cannon and flying) continue;
+
+            const reach: f32 = if (cannon) 510 else if (flying) shared.samtruck.lock_far * 0.8 else 620;
             const d = p.distance(from);
             const score = (if (flying) @as(f32, 1.4) else 1) * (1 - d / reach) + (if (guided.same(was, at)) @as(f32, 0.25) else 0);
 
@@ -550,12 +553,19 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
     };
     const to = p.sub(from);
 
-    shared.samtruck.aim(t, std.math.atan2(to.x, to.z), @max(0.12, std.math.atan2(to.y, to.flatLength())), dt);
-    guided.lockStep(&t.lock, j.mark, shared.samtruck.lock_need * 1.5, dt);
+    const yaw = std.math.atan2(to.x, to.z);
+    const pitch = std.math.atan2(to.y, to.flatLength());
+
+    shared.samtruck.aim(t, yaw, if (cannon) pitch else @max(0.12, pitch), dt);
+    if (cannon) {
+        if (@abs(shared.samtruck.wrap(yaw - t.yaw - t.turret)) > 0.035 or @abs(pitch - t.lift) > 0.035) return;
+    } else {
+        guided.lockStep(&t.lock, j.mark, shared.samtruck.lock_need * 1.5, dt);
+    }
 
     if (j.missile > 0 or shared.samtruck.trouble(t.*, true) != .none) return;
 
-    j.missile = 9 + 8 * g.rand();
+    j.missile = if (cannon) 3.8 + 2 * g.rand() else 9 + 8 * g.rand();
     samtruck.launchFor(g, i, slot);
 }
 
