@@ -6,6 +6,9 @@ const Vec3 = math.Vec3;
 const Rarity = weapons.Rarity;
 
 pub const fighters = 16;
+pub const solo_goal: u16 = 15;
+pub const team_goal: u16 = 40;
+pub const back_time: f32 = 4;
 pub const squad = 3;
 pub const nobody: u8 = 255;
 

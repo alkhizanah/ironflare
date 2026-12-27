@@ -4,6 +4,26 @@ const math = @import("math.zig");
 const Vec3 = math.Vec3;
 const clamp01 = math.clamp01;
 
+pub const placement = @import("courtplace.zig");
+pub const online = @import("badminton_match.zig");
+
+pub const Mode = enum(u8) {
+    duel = 3,
+    squad = 4,
+
+    pub fn fromByte(b: u8) ?Mode {
+        return switch (b) {
+            3 => .duel,
+            4 => .squad,
+            else => null,
+        };
+    }
+
+    pub fn capacity(m: Mode) u8 {
+        return if (m == .duel) 2 else 6;
+    }
+};
+
 pub const net_height: f32 = 1.55;
 pub const net_drop: f32 = 0.76;
 pub const goal: u16 = 7;
@@ -309,6 +329,37 @@ pub fn send(shot: Shot, from: Vec3, floor: f32, to: Vec3, net_far: f32, hits: u1
 }
 
 pub const smash_floor: f32 = 1.75;
+
+pub fn shotDepth(shot: Shot, half_length: f32) f32 {
+    return half_length * @as(f32, switch (shot) {
+        .clear => 0.93,
+        .lift => 0.9,
+        .drive => 0.7,
+        .smash => 0.68,
+        .drop => 0.25,
+        .net => 0.17,
+    });
+}
+
+pub fn serveShot(button: Button) Shot {
+    return switch (button) {
+        .clear => .lift,
+        .drop => .net,
+        else => .drive,
+    };
+}
+
+pub fn aimDepth(shot: Shot, half_length: f32, steer: f32, grade: Grade, serve: bool) f32 {
+    var deep = shotDepth(shot, half_length);
+    if (serve) deep = @max(deep, half_length * 0.42);
+    const by = steer * half_length * @as(f32, switch (shot) {
+        .drive, .smash => 0.2,
+        .clear, .lift => if (steer > 0) 0.18 else 0.03,
+        .drop, .net => 0.07,
+    });
+    if (grade == .early or grade == .late) deep = std.math.lerp(deep, half_length * 0.6, 0.35);
+    return deep - by;
+}
 
 pub fn shotFor(button: Button, height: f32, from_net: f32) Shot {
     return switch (button) {

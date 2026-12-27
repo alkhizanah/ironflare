@@ -229,10 +229,14 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
     w.u32v(go.account);
 
     if (go.intent == .create) {
+        const rules = go.bots | (if (go.sniper_only) net.sniper_only_bit else 0) | shared.team.bits(go.mode) | (if (go.drone) net.drone_bit else 0);
+        if (go.play_byte > shared.survival.play_byte or
+            (shared.badminton.Mode.fromByte(go.play_byte) != null and !room_mod.allowsBadminton(go.map, rules)))
+            return reject(addr, 0, .bad_map, go.nonce);
         w.u8v(go.minutes);
-        w.u8v(go.bots | (if (go.sniper_only) net.sniper_only_bit else 0) | shared.team.bits(go.mode) | (if (go.drone) net.drone_bit else 0));
+        w.u8v(rules);
         w.u8v(@backingInt(go.environment));
-        w.u8v(net.playByte(go.play));
+        w.u8v(go.play_byte);
     }
 
     deliver(addr, w.buf[0..w.len]);
@@ -289,7 +293,7 @@ fn deliver(addr: Addr, data: []u8) void {
 
             if (!r.ok) return;
 
-            if (!shared.maps.playable(map)) return reject(addr, 0, .bad_map, nonce);
+            if (map != @backingInt(Map.airspace) and !shared.maps.playable(map)) return reject(addr, 0, .bad_map, nonce);
 
             var code: ?u16 = null;
             var before: Route = .{};
@@ -323,7 +327,7 @@ fn deliver(addr: Addr, data: []u8) void {
             if (h.code >= routes.len) return;
 
             const map = routes[h.code].map orelse {
-                if (h.kind == .join or h.kind == .input or h.kind == .race_input or h.kind == .drone_input) {
+                if (h.kind == .join or h.kind == .input or h.kind == .race_input or h.kind == .drone_input or h.kind == .jet_input) {
                     const nonce = if (h.kind == .join) blk: {
                         _ = r.name();
 

@@ -122,7 +122,7 @@ pub fn quick() Map {
     return map();
 }
 
-pub fn run() ?Map {
+pub fn run(online: bool) ?Map {
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();
 
@@ -194,7 +194,7 @@ pub fn run() ?Map {
 
         if (frame.back(c, top_in)) back = true;
 
-        frame.heading(c, c.titleX(), "FIGHTER JETS", "", 0, top_in);
+        frame.heading(c, c.titleX(), if (online) "JET ROOM" else "FIGHTER JETS", "", 0, top_in);
         sky.draw(c);
 
         const side = c.back.x - c.card.x;
@@ -249,7 +249,7 @@ pub fn run() ?Map {
 
         if (fly_feel.click) choose = true;
 
-        frame.slim(fly_r, s, "FLY", .{ .primary = true, .icon = .play, .key = if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", .hover = fly_feel.lit > 0.15, .list = true }, fly_in.a);
+        frame.slim(fly_r, s, if (online) "CREATE ROOM" else "FLY", .{ .primary = true, .icon = .play, .key = if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", .hover = fly_feel.lit > 0.15, .list = true }, fly_in.a);
 
         if (v.keyed()) {
             const keys = [_]theme.Hint{
@@ -258,7 +258,7 @@ pub fn run() ?Map {
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = "Sides" },
                 .{ .key = if (theme.pad_live) "X / Y" else "Z / C", .label = "Kills" },
                 .{ .key = if (theme.pad_live) "LT / RT" else "R / F", .label = "Difficulty" },
-                .{ .key = if (theme.pad_live) "A" else "Enter", .label = "Fly" },
+                .{ .key = if (theme.pad_live) "A" else "Enter", .label = if (online) "Create room" else "Fly" },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
             };
 

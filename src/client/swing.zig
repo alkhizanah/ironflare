@@ -229,7 +229,7 @@ pub fn actOf(g: *const Game, slot: usize, body: *const shared.movement.Player, p
     const st = &tennis.state;
     const by: usize = if (slot < game_mod.you) slot else game_mod.you;
     const s = st.swings[by];
-    const side = shared.team.of(@intCast(by));
+    const side = tennis.sideOfSlot(by);
     const pace = body.vel.flatLength();
     const still = 1 - math.clamp01((pace - 0.6) / 2.4);
     const at = into(pos, basis, scale, s.at);

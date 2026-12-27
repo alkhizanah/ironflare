@@ -602,6 +602,7 @@ pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
         if (s.m.active) continue;
 
         s.* = .{ .m = m, .damage = amount, .from = from };
+        if (battle.online() and m.owner == game_mod.you) @import("battleonline.zig").launch(m);
         fx.cut(i);
 
         return i;
@@ -768,6 +769,16 @@ fn fly(g: *Game, dt: f32) void {
         const moving = targetVel(g, m.target);
 
         guided.step(m, at, moving, dt);
+
+        if (battle.online() and m.owner != game_mod.you) {
+            // The shooter reports damage. Remote missiles only supply trails,
+            // incoming warnings and countermeasure cues.
+            if (!m.active or (at != null and guided.struck(m.*, at.?, moving, jet_size, dt)) or m.pos.y <= floorOf(m.pos)) {
+                m.active = false;
+                fireball(g, before, m.vel.scale(0.1), 3);
+            } else fx.feed(i, if (m.lit()) .boost else .coast, m.pos, .{}, 0.55);
+            continue;
+        }
 
         if (!m.active) {
             fireball(g, before, m.vel.scale(0.2), 3.2 * @min(1, s.size));

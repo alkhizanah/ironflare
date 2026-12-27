@@ -314,6 +314,7 @@ fn round(g: *Game, i: usize, owner: u8, from: Vec3, dir: Vec3) void {
     const start = if (low) driving.eyeNow().add(dir.scale(3)).add(g.vehicles[i].right().scale(0.9)).add(.{ .y = -0.55 }) else from;
 
     g.tracers.spawn(.{ .from = start, .to = end, .life = 0.07 });
+    if (owner == you) @import("battleonline.zig").trace(from, end);
 
     if (big) |h| arms.shot(g, h, rules.kindOf(g.vehicles[i].kind).gun, from) else if (jet) |h| {
         arms.hitJet(g, @intCast(h.index), rules.kindOf(g.vehicles[i].kind).gun);

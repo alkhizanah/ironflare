@@ -65,6 +65,10 @@ pub fn cells(_: *const Game, text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell
     out[1] = .{ .text = print(text[24..60], "KILLS {d}/{d}", .{ battle.score(you), battle.goal() }), .min = "KILLS 00/00", .dot = kit.ally };
     out[2] = .{ .text = print(text[64..96], "{s} {d}", .{ if (battle.score(you) > battle.rivalScore()) "SECOND" else "LEADER", battle.rivalScore() }), .min = "LEADER 00", .dot = kit.red };
 
+    if (battle.online()) {
+        out[3] = .{ .text = print(text[96..], "ROOM {d:0>3}", .{net.code}), .dot = kit.muted };
+        return out[0..4];
+    }
     return out[0..3];
 }
 

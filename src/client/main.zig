@@ -2857,7 +2857,7 @@ fn session(ui_dir: []const u8) bool {
             loadout.open = false;
         }
 
-        const run_over = playing and (survival.active() or battle.active()) and !game.racing and !dronemode.active and net.over();
+        const run_over = playing and (survival.active() or (battle.active() and !net.active)) and !game.racing and !dronemode.active and net.over();
         const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
         const race_lobby = game.racing and raceonline.lobbyUp();
         var choosing = battle.picking() and !showing_results;

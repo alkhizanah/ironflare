@@ -1052,7 +1052,7 @@ test "a room opens only on a map that is ready to play" {
         try std.testing.expectEqual(d != null and d.?.ready, maps.playable(@backingInt(m)));
     }
 
-    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .forest_race, .desert_race }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .forest_race, .desert_race, .battle_island, .battle_fjord, .battle_volcano }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
 
     for ([_]terrain.Map{ .airspace, .retired_lab, .town }) |m| try std.testing.expect(!maps.playable(@backingInt(m)));
 

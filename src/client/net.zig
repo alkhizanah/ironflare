@@ -5,6 +5,7 @@ const shared = @import("shared");
 const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
+const battleonline = @import("battleonline.zig");
 const tennis = @import("tennis.zig");
 const points = @import("points.zig");
 const ui = @import("ui.zig");
@@ -23,6 +24,7 @@ const netblock = @import("netblock.zig");
 const matchboard = @import("matchboard.zig");
 const raceonline = @import("raceonline.zig");
 const droneonline = @import("droneonline.zig");
+const jetonline = @import("jetonline.zig");
 const energy = @import("energy.zig");
 const parry = @import("parry.zig");
 
@@ -130,6 +132,10 @@ pub var sniper_want = false;
 pub var sniper_only = false;
 pub var mode_want: shared.team.Mode = .ffa;
 pub var play_want: ?shared.points.Mode = null;
+pub var survival_want = false;
+pub var survival_live = false;
+var survival_level: u16 = 0;
+pub var badminton_want: ?shared.badminton.Mode = null;
 pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
@@ -139,6 +145,8 @@ pub var drone_room = false;
 pub var drone_want = false;
 pub var drone_mode: shared.droneroom.Mode = .deathmatch;
 pub var drone_pick: u8 = 0;
+pub var jet_room = false;
+pub var jet_want: ?shared.jetfight.Setup = null;
 
 var token: u32 = 0;
 var fd: Sock = no_sock;
@@ -384,6 +392,12 @@ pub fn logout() void {
     tried.wipe();
 }
 
+fn wantedPlay() u8 {
+    if (survival_want) return shared.survival.play_byte;
+    if (badminton_want) |mode| return @backingInt(mode);
+    return net.playByte(play_want);
+}
+
 fn sendAsk() void {
     var w: net.Writer = .{};
 
@@ -405,9 +419,9 @@ fn sendAsk() void {
 
             if (ask == .create and drone_want) {
                 w.u8v(shared.droneroom.createBits(drone_mode, drone_pick, bots));
-            } else if (ask == .create and (bots > 0 or sniper_want or mode_want.active() or play_want != null)) {
+            } else if (ask == .create and (bots > 0 or sniper_want or mode_want.active() or wantedPlay() != 0)) {
                 w.u8v(bots | (if (sniper_want) net.sniper_only_bit else 0) | shared.team.bits(mode_want));
-                w.u8v(net.playByte(play_want));
+                w.u8v(wantedPlay());
             }
         },
     }
@@ -427,7 +441,13 @@ fn onChallenge(r: *net.Reader) void {
     if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
 
     var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
-    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else shared.environment.Id.fromByte(settings.environment), .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
+    const minutes = if (ask == .create and ask_map == @backingInt(shared.terrain.Map.airspace))
+        shared.jetroom.rules(jet_want orelse .{})
+    else if (ask == .create and race_want)
+        race_rules
+    else
+        net.matchMinutes(length);
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else shared.environment.Id.fromByte(settings.environment), .minutes = minutes, .pass_len = @intCast(pass_len) };
 
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
@@ -481,6 +501,10 @@ pub fn create(m: u8) void {
     begin(.create);
 }
 
+pub fn retryCreate() void {
+    create(ask_map);
+}
+
 pub fn join(room: u16) void {
     code = room;
     creator = false;
@@ -532,6 +556,7 @@ pub fn leave() void {
 
 pub fn reset() void {
     leave();
+    if (active) battle.on = false;
     status = .idle;
     sniper_only = false;
     game_mod.sniper_only = false;
@@ -551,13 +576,22 @@ pub fn reset() void {
     race_want = false;
     drone_room = false;
     drone_want = false;
+    survival_want = false;
+    survival_live = false;
+    badminton_want = null;
+    tennis.leave();
+    jet_room = false;
+    jet_want = null;
     raceonline.reset();
     droneonline.reset();
+    jetonline.reset();
     points.leave();
     resetMatch();
 }
 
 fn resetMatch() void {
+    survival.hosted = survival_live;
+    survival_level = 0;
     snap_count = 0;
     snap_head = 0;
     have_offset = false;
@@ -573,6 +607,7 @@ fn resetMatch() void {
 }
 
 fn newRound() void {
+    survival_level = 0;
     my_known = false;
     known = @splat(false);
     kill_count = 0;
@@ -600,6 +635,7 @@ pub fn timeLeft() f64 {
     if (!clock_known) return 0;
 
     if (clock.phase == .waiting) return clock_left;
+    if (survival_live and clock.phase == .live) return clock_left + (now() - clock_at);
 
     return @max(0, clock_left - (now() - clock_at));
 }
@@ -712,7 +748,7 @@ pub fn over() bool {
 
     if (!active or status != .joined or !clock_known or lost) return false;
 
-    return clock.phase == .results or (clock.phase == .live and timeLeft() <= 0);
+    return clock.phase == .results or (!survival_live and !tennis.active() and clock.phase == .live and timeLeft() <= 0);
 }
 
 pub fn dialogUp() bool {
@@ -760,10 +796,16 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     race_room = rules & 2 != 0;
     drone_room = rules & shared.droneroom.rules_drone != 0;
+    jet_room = m == @backingInt(shared.terrain.Map.airspace);
+    battle.on = !race_room and !drone_room and !jet_room and shared.maps.battle.get(@fromBackingInt(@intCast(m))) != null;
+    if (battle.on and !in_match) battle.state = .{};
 
     if (race_room) race_rules = race_byte;
 
-    points.enter(if (race_room or drone_room) null else net.playOf(race_byte));
+    const play_byte = if (race_room or drone_room or jet_room) 0 else race_byte;
+    points.enter(net.playOf(play_byte));
+    survival_live = play_byte == shared.survival.play_byte;
+    tennis.enter(shared.badminton.Mode.fromByte(play_byte));
 
     if (drone_room) {
         drone_mode = shared.droneroom.joinMode(race_byte);
@@ -792,6 +834,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     }
 
     if (in_match and drone_room) droneonline.reset();
+    if (jet_room) jetonline.configure(race_byte, jet_want);
 
     resetMatch();
     syncClock(k);
@@ -889,7 +932,8 @@ fn onSnapshot(r: *net.Reader, h: net.Header) void {
         ev_last = e.seq;
         ev_known = true;
 
-        if (first or !(e.duel() or (e.valid() and e.slot != slot))) continue;
+        const visual = battle.on and e.kind == .salvo and e.slot != slot;
+        if (!visual and (first or !(e.duel() or (e.valid() and e.slot != slot)))) continue;
 
         if (inbox_count == inbox.len) {
             std.mem.copyForwards(net.Event, inbox[0 .. inbox.len - 1], inbox[1..]);
@@ -1011,6 +1055,10 @@ pub fn pump() void {
                 heard();
                 droneonline.onState(&r, now());
             },
+            .jet_state => if (jet_room and h.code == code and h.token == token and status == .joined) {
+                heard();
+                jetonline.onState(&r, now());
+            },
             else => {},
         }
     }
@@ -1044,6 +1092,16 @@ pub fn droneSend(in: shared.droneroom.Input) void {
     sendBytes(w.bytes());
 }
 
+pub fn jetSend(in: shared.jetroom.Input) void {
+    if (!jet_room or status != .joined) return;
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .jet_input, .code = code, .token = token });
+    in.write(&w);
+    sendBytes(w.bytes());
+}
+
 fn sendInput(in: net.Input) void {
     var w: net.Writer = .{};
 
@@ -1061,7 +1119,16 @@ fn renderTime() u32 {
 }
 
 pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
+    queueHit(index, amount, at, head, splash, false);
+}
+
+pub fn hullHit(index: usize, amount: f32, at: Vec3) void {
+    queueHit(index, amount, at, false, false, true);
+}
+
+fn queueHit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool, hull: bool) void {
     if (index >= net.max_slots or amount <= 0) return;
+    if (survival_live and index < shared.survival.crew_slots) return;
 
     const target: u8 = @intCast(index);
 
@@ -1070,7 +1137,7 @@ pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
     if (claim_count > 0) {
         const last = &claims[claim_count - 1];
 
-        if (last.sent == 0 and last.hit.target == target and last.hit.splash == splash and last.hit.shot == game_mod.hit_shot and last.hit.soft == game_mod.hit_soft) {
+        if (last.sent == 0 and last.hit.target == target and last.hit.hull == hull and last.hit.splash == splash and last.hit.shot == game_mod.hit_shot and last.hit.soft == game_mod.hit_soft) {
             last.hit.amount += amount;
             last.hit.head = last.hit.head or head;
 
@@ -1083,7 +1150,7 @@ pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
         claim_count -= 1;
     }
 
-    claims[claim_count] = .{ .hit = .{ .id = next_hit, .target = target, .amount = amount, .at = at, .head = head, .splash = splash, .view = renderTime(), .soft = game_mod.hit_soft, .shot = game_mod.hit_shot } };
+    claims[claim_count] = .{ .hit = .{ .id = next_hit, .target = target, .amount = amount, .at = at, .head = head, .splash = splash, .hull = hull, .view = renderTime(), .soft = game_mod.hit_soft, .shot = game_mod.hit_shot } };
     claim_count += 1;
     next_hit +%= 1;
 }
@@ -1119,6 +1186,10 @@ fn queue(e: net.Event) void {
 
     outbox[outbox_count] = .{ .ev = ev };
     outbox_count += 1;
+}
+
+pub fn salvo(what: u8, target: u16, pos: Vec3, vel: Vec3) void {
+    queue(.{ .kind = .salvo, .what = what, .id = target, .pos = pos, .vel = vel });
 }
 
 pub fn fire(p: game_mod.Projectile) void {
@@ -1178,6 +1249,7 @@ fn deliver(g: *Game) void {
         const kind = kindOf(e.what);
 
         switch (e.kind) {
+            .salvo => battleonline.receive(g, e),
             .fire => g.remoteFire(projectile(e), e.ticks),
             .back => parry.returned(g, projectile(e), e.from, e.old, e.ticks),
             .block => parry.deflects(g, e.slot, e.from, if (e.what == @backingInt(shared.parry.Kind.melee)) .melee else .bullet, e.pos, e.rally != 0),
@@ -1228,7 +1300,7 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
                 return;
             }
 
-            if (v.wreck > 1e8) return;
+            if (v.wreck > 1e8 and !battle.online()) return;
 
             if (!v.alive()) {
                 v.wreck = 0;
@@ -1258,10 +1330,15 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
             shared.vehicle.mimic(v, fell, dt);
             ground_was[d.index] = true;
         },
-        net.RideKind.air => {
+        net.RideKind.ship, net.RideKind.truck => battleonline.applySpecial(d),
+        net.RideKind.air, net.RideKind.fighter => {
             if (d.index >= air.crafts.len or air.seat == d.index) return;
 
             const a = &air.crafts[d.index];
+            if (d.kind == net.RideKind.fighter and battle.online() and (!a.active or a.kind != d.model)) {
+                air.fetch(d.model);
+                air.stand(d.index, d.model, d.pos.x, d.pos.z, d.yaw);
+            }
 
             if (!a.active) return;
 
@@ -1387,11 +1464,17 @@ fn ownRide(g: *Game) net.Ride {
     } else if (air.seat) |i| {
         d = airRide(i);
         d.flags |= net.RideFlag.occupied;
+        if (battle.online()) {
+            d.kind = net.RideKind.fighter;
+            d.model = air.crafts[i].kind;
+        }
+    } else if (battle.online()) {
+        return battleonline.special();
     } else if (last_ride.kind != net.RideKind.none and now() - left_at < settle_after_exit and !stolen(g, last_ride)) {
         d = if (last_ride.kind == net.RideKind.ground) groundRide(g, last_ride.index) else airRide(last_ride.index);
     }
 
-    if (d.kind != net.RideKind.none and d.carriesCar() and (driving.seat != null or air.seat != null)) {
+    if (!battle.online() and d.kind != net.RideKind.none and d.carriesCar() and (driving.seat != null or air.seat != null)) {
         last_ride = d;
         left_at = now();
     }
@@ -1506,13 +1589,14 @@ fn faceSpawn(g: *Game, pos: Vec3) void {
 
 fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
     if (!my_known) {
+        if (survival_live and g.dead > 0 and me.flags & net.EntFlag.alive != 0) g.respawn();
         my_known = true;
         my_deaths = me.deaths;
         my_warp = me.warp;
 
         points.land(me.pos);
 
-        if (me.pos.distance(g.player.pos) > 3) {
+        if (!battle.online() and me.pos.distance(g.player.pos) > 3) {
             g.player.pos = me.pos;
             g.prev_pos = me.pos;
             g.player.vel = .{};
@@ -1532,12 +1616,23 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
 
     g.kills = me.kills;
 
-    if (me.deaths != my_deaths) {
+    if (survival_live) {
+        const level = survival.levelAt(crewKills(latest));
+        if (!sniper_only and survival_level != 0 and level > survival_level) g.arsenal.grenades = @max(g.arsenal.grenades, 2);
+        survival_level = level;
+    }
+
+    if (me.deaths != my_deaths or (survival_live and me.flags & net.EntFlag.alive == 0 and g.dead <= 0)) {
         my_deaths = me.deaths;
         feedKill(me.attacker, slot);
+        if (battle.online()) battleonline.down(g);
 
         if (g.dead <= 0) {
             g.hp = 0;
+            if (survival_live) {
+                driving.exit(g);
+                air.exit(g);
+            }
             g.dead = if (points.playing(g)) points.wait() else net.respawn_s;
             g.banner = g.dead;
             g.banner_kind = .erased;
@@ -1680,7 +1775,7 @@ fn applyOthers(g: *Game, dt: f32) void {
         b.pitch = a.pitch + (z.pitch - a.pitch) * span.k;
         b.weapon = if (a.weapon < shared.weapons.specs.len) a.weapon else 0;
         b.hp = @floatFromInt(a.hp);
-        b.max_hp = 100;
+        b.max_hp = if (survival_live and !b.human) 100 * survival.health(survival.levelAt(crewKills(latest))) else 100;
         b.anim += dt;
         b.flash = @max(0, b.flash - dt);
         b.wind(dt);
@@ -1697,7 +1792,7 @@ fn applyOthers(g: *Game, dt: f32) void {
         if (a.shots != seen_shots[i]) {
             seen_shots[i] = a.shots;
 
-            if (b.dead < 0) {
+            if (b.dead < 0 and !(battle.online() and b.riding)) {
                 const aim = math.lookDir(b.yaw, b.pitch);
                 const eye = pos.add(.{ .y = shared.movement.eye_height });
                 const muzzle = eye.add(aim.scale(0.6)).add(.{ .y = -0.15 });
@@ -1776,6 +1871,12 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     if (drone_room) return droneonline.frame(g, dt);
+    if (jet_room) return jetonline.frame(g, dt);
+
+    if (battle.online() and (round_fresh or !battle.state.live)) {
+        round_fresh = false;
+        battleonline.start(g);
+    }
 
     if (round_fresh) {
         round_fresh = false;
@@ -1806,7 +1907,9 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     applyOthers(g, dt);
+    if (battle.online()) battleonline.frame(g, dt, newest(), ownRide(g));
     points.pass(g, dt);
+    if (newest()) |latest| tennis.sync(g, latest, dt);
 
     if (t - send_at < send_every) return;
 
@@ -1830,8 +1933,13 @@ pub fn frame(g: *Game, dt: f32) void {
 
     in.look = settings.character;
     in.colors = settings.outfit();
+    in.badminton = tennis.net_press;
 
     in.ride = ownRide(g);
+    if (battle.online()) {
+        if (battleonline.wrecked) in.flags |= net.InFlag.wrecked;
+        if (battle.picking() or battle.holding()) in.flags |= net.InFlag.loading;
+    }
     if (g.canJetpack() and in.ride.kind == net.RideKind.none) {
         if (g.player.jetpack) in.flags |= net.InFlag.jetpack;
     }
@@ -1890,6 +1998,7 @@ fn takeCar(g: *Game) void {
 
 fn knock(g: *Game, t: f64, dt: f32) void {
     if (drone_room) return droneonline.frame(g, dt);
+    if (jet_room) return jetonline.frame(g, dt);
 
     if (t - keep_at < knock_every) return;
 
@@ -2183,6 +2292,26 @@ fn pointCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     return cells[0 .. shown.len + 1];
 }
 
+fn crewKills(s: *const net.Snapshot) u16 {
+    return shared.survival.decodeKills(s.score);
+}
+
+fn crewCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+    const latest = newest() orelse return &.{};
+    var alive: u8 = 0;
+
+    for (latest.ents[0..latest.count]) |e| {
+        if (e.flags & (net.EntFlag.bot | net.EntFlag.alive) == net.EntFlag.alive) alive += 1;
+    }
+
+    const total = crewKills(latest);
+    cells[0] = .{ .text = print(text[0..24], "ROOM {d:0>3}", .{code}), .dot = pingColor() };
+    cells[1] = .{ .text = print(text[24..48], "LEVEL {d}", .{survival.levelAt(total)}) };
+    cells[2] = .{ .text = print(text[48..80], "TEAM KILLS {d}", .{total}), .dot = kit.red };
+    cells[3] = .{ .text = print(text[80..112], "{d} ALIVE", .{alive}), .dot = kit.ally };
+    return cells;
+}
+
 fn survivalCells(text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
     const r = survival.run;
 
@@ -2210,6 +2339,7 @@ pub fn matchCells(g: *const Game, text: *[112]u8, cells: *[4]kit.Cell) []const k
     const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
 
+    if (survival_live) return crewCells(text, cells);
     if (survival.active()) return survivalCells(text, cells);
 
     if (battle.active()) return @import("battlehud.zig").cells(g, text, cells);
@@ -2244,7 +2374,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
 
     if ((!active and !local) or paused) return;
 
-    if (race_room or drone_room) {
+    if (race_room or drone_room or jet_room) {
         if (lost) drawLost();
 
         return;
@@ -2276,7 +2406,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
         drawKills(font, u, hud.left_edge orelse kill_left, kill_top);
     }
 
-    if (over() and battle.active()) {} else if (over() and !survival.active()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
+    if (over() and battle.active() and !active) {} else if (over() and !survival.active()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
 }
@@ -2324,6 +2454,7 @@ fn ranked(order: *[net.max_slots]net.Ent) usize {
     var n: usize = 0;
 
     for (latest.ents[0..latest.count]) |e| {
+        if (survival_live and e.flags & net.EntFlag.bot != 0) continue;
         order[n] = e;
         n += 1;
     }
@@ -2375,8 +2506,8 @@ fn drawResults(pad: ?c_int) void {
     const tdm = game_mod.team_mode.active();
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
     const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
-    const winner = if (points.verdict()) |text_won| print(buf[48..96], "{s}", .{text_won}) else if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
-    const score = if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
+    const winner = if (survival_live) print(buf[48..96], "SURVIVAL   LEVEL {d}", .{survival.levelAt(crewKills(newest().?))}) else if (points.verdict()) |text_won| print(buf[48..96], "{s}", .{text_won}) else if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
+    const score = if (survival_live) print(buf[96..128], "{d} team kills", .{crewKills(newest().?)}) else if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
     var room_buf: [48]u8 = undefined;
     const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";
     const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";

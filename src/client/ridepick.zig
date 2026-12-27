@@ -261,7 +261,8 @@ pub fn draw(dt: f32) bool {
 
     const feel = theme.touched(theme.tag("ride-go", 0), kit.hit(go_r), kit.hovering(go_r));
     const wait = battle.wait();
-    const text = if (wait > 0) print(&buf, "READY IN {d}", .{@as(u32, @intFromFloat(@ceil(wait)))}) else "START";
+    const available = @import("battleonline.zig").available(class, kind);
+    const text = if (!available) "IN USE" else if (wait > 0) print(&buf, "READY IN {d}", .{@as(u32, @intFromFloat(@ceil(wait)))}) else "START";
 
     if (feel.click) go = true;
 
@@ -279,7 +280,7 @@ pub fn draw(dt: f32) bool {
 
     sortie.choice = .{ .class = class, .kind = kind };
 
-    if (!go) return false;
+    if (!go or !available) return false;
 
     battle.accept();
 

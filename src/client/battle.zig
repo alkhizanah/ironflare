@@ -36,13 +36,13 @@ const watch_back: f32 = 3.6;
 const watch_rise: f32 = 0.3;
 const crew_size = 15;
 const spare_time: f32 = 4;
-const back_time: f32 = 4;
+const back_time = rules.back_time;
 const pick_time: f32 = 1.4;
 const wait_most: f32 = 15;
 const count_time: f32 = 3;
 pub var guard_time: f32 = 3;
-const solo_goal: u16 = 15;
-const team_goal: u16 = 40;
+const solo_goal = rules.solo_goal;
+const team_goal = rules.team_goal;
 const round_time: f32 = 600;
 
 pub const Stage = enum { aboard, falling, ground, out };
@@ -143,7 +143,11 @@ var probe: nav.Field = .{};
 var probe_at: Vec3 = .{};
 
 pub fn active() bool {
-    return on and !game_mod.online;
+    return on;
+}
+
+pub fn online() bool {
+    return on and game_mod.online;
 }
 
 pub fn playing(g: *const Game) bool {
@@ -202,6 +206,7 @@ pub fn goal() u16 {
 
 pub fn score(slot: usize) u16 {
     if (!teams) return state.kills[slot];
+    if (online() and state.roster.side[slot] < 2) return @import("battleonline.zig").score[state.roster.side[slot]];
 
     var sum: u16 = 0;
 
@@ -244,6 +249,10 @@ pub fn recall(bot: u8) void {
 
 pub fn wrecked(g: *Game, from: Vec3) void {
     if (!playing(g)) return;
+    if (online()) {
+        @import("battleonline.zig").wrecked = true;
+        return;
+    }
 
     const by = @import("arms.zig").by;
 
@@ -594,7 +603,7 @@ pub fn struck(by: u8) void {
     state.hit_t = 0;
 }
 
-fn scorch(g: *Game, dt: f32) void {
+pub fn scorch(g: *Game, dt: f32) void {
     if (!lava.active() or state.ended > 0) return;
 
     state.sear += dt;

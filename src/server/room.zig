@@ -18,6 +18,8 @@ const nav = shared.nav;
 const botmind = shared.botmind;
 const team = shared.team;
 const pointmatch = shared.pointmatch;
+const shuttle = shared.badminton;
+const survival_rules = shared.survival;
 const Vec3 = math.Vec3;
 const Addr = server.Addr;
 
@@ -148,6 +150,7 @@ pub const Ent = struct {
     swing: bool = false,
     lag: f32 = 0,
     view: u32 = 0,
+    court_seq: ?u16 = null,
 
     pub fn center(e: Ent) Vec3 {
         return e.pos.add(.{ .y = movement.height / 2 });
@@ -157,6 +160,32 @@ pub const Ent = struct {
         return e.pos.add(.{ .y = movement.eye_height });
     }
 };
+
+const Survival = struct {
+    started: u64 = 0,
+    spawn_t: f32 = survival_rules.first_rest_s,
+    attackers: survival_rules.Attackers = .{},
+    // Keep a downed player's seat until the next run, even on reconnect.
+    fallen: [survival_rules.crew_slots]u32 = @splat(0),
+
+    fn seat(run: *const Survival, r: *const Room, acct: u32) ?usize {
+        if (acct != 0) {
+            for (run.fallen, 0..) |id, i| {
+                if (id == acct) return i;
+            }
+        }
+        for (run.fallen, 0..) |id, i| {
+            if (id == 0 and !r.ents[i].used) return i;
+        }
+        return null;
+    }
+};
+
+pub fn allowsBadminton(map: u8, rules: u8) bool {
+    if (rules != team.bits(.tdm3) or !shared.maps.playable(map)) return false;
+    const def = shared.maps.get(@fromBackingInt(@intCast(map))) orelse return false;
+    return def.mode == .combat and map != @backingInt(terrain.Map.airspace);
+}
 
 pub const Room = struct {
     environment: shared.environment.Id = .midday,
@@ -183,8 +212,11 @@ pub const Room = struct {
     round: u4 = 0,
     phase_end: u64 = 0,
     mode: team.Mode = .ffa,
+    battle: ?*const shared.maps.battle.Map = null,
     score: [2]u16 = .{ 0, 0 },
     points: ?pointmatch.Match = null,
+    survival: ?Survival = null,
+    badminton: ?shuttle.online.Match = null,
     duel: parry.State = .{},
 
     fn roundTicks(r: Room) u64 {
@@ -193,11 +225,113 @@ pub const Room = struct {
 
     fn clock(r: Room) net.Clock {
         const left: u64 = switch (r.phase) {
-            .live, .results => r.phase_end -| r.tick,
+            .live => if (r.survival) |run| r.tick -| run.started else r.phase_end -| r.tick,
+            .results => r.phase_end -| r.tick,
             else => r.roundTicks(),
         };
 
         return .{ .phase = r.phase, .minutes = r.minutes, .round = r.round, .left_ds = @intCast(@min(65535, (left * 10 + net.tick_hz - 1) / net.tick_hz)) };
+    }
+
+    fn openBadminton(r: *Room, mode: shuttle.Mode) void {
+        r.mode = .tdm3;
+        const serial = if (r.badminton) |*m| m.state.serial +% 1 else 0;
+        r.badminton = .init(mode, shuttle.placement.locate(mode == .duel, true), r.prng.random().int(u64));
+        r.badminton.?.state.serial = serial;
+    }
+
+    fn courtInput(r: *Room, m: *shuttle.online.Match, slot: usize, in: net.Input, now: f64) void {
+        if (in.flags & net.InFlag.loading != 0 or r.phase == .results) return;
+        const e = &r.ents[slot];
+        if (!e.spawned) {
+            e.spawned = true;
+            e.pos = m.home(slot);
+            e.warp +%= 1;
+            if (r.phase == .waiting) r.startRound();
+        } else {
+            const elapsed: f32 = @floatCast(std.math.clamp(now - e.input_at, 0, 0.5));
+            if (m.valid(slot, in.pos) and e.pos.distance(in.pos) <= 0.8 + elapsed * 15) {
+                e.pos = in.pos;
+                e.vel = in.vel;
+            } else e.warp +%= 1;
+        }
+        e.input_at = now;
+        e.yaw = in.yaw;
+        e.pitch = in.pitch;
+        e.grounded = in.flags & net.InFlag.grounded != 0;
+        e.weapon = weapons.knife;
+        e.look = in.look;
+        e.colors = in.colors;
+        const press = in.badminton orelse return;
+        if (e.court_seq) |seq| {
+            if (!net.newer(press.seq, seq)) return;
+        }
+        e.court_seq = press.seq;
+        m.press(@intCast(slot), e.pos, press);
+    }
+
+    fn stepBadminton(r: *Room, m: *shuttle.online.Match, dt: f32) void {
+        const n = m.mode.capacity();
+        var players: [6]shuttle.online.Player = undefined;
+        for (r.ents[0..n], players[0..n]) |e, *p| p.* = .{ .pos = e.pos, .bot = e.bot };
+        const winner = m.step(players[0..n], dt);
+        for (r.ents[0..n], players[0..n], 0..) |*e, p, i| {
+            if (!e.bot) continue;
+            const way = m.ahead(i);
+            e.yaw = std.math.atan2(way.x, way.z);
+            e.vel = p.pos.sub(e.pos).scale(1 / dt);
+            e.pos = p.pos;
+            e.weapon = weapons.knife;
+            e.grounded = true;
+        }
+        if (winner) |side| {
+            r.score[side] += 1;
+            if (r.score[side] >= shuttle.goal) r.endRound();
+        }
+    }
+
+    pub fn openSurvival(r: *Room) void {
+        if (shared.maps.battle.get(terrain.current) != null) return;
+
+        r.mode = .ffa;
+        r.survival = .{};
+    }
+
+    fn clearSurvival(r: *Room) void {
+        r.survival = .{};
+        r.score = .{ 0, 0 };
+
+        for (r.ents[survival_rules.crew_slots..]) |*e| e.* = .{};
+    }
+
+    fn stepSurvival(r: *Room, run: *Survival, dt: f32) void {
+        for (r.ents[0..survival_rules.crew_slots]) |e| {
+            if (e.used and e.spawned and e.alive) break;
+        } else {
+            r.endRound();
+            return;
+        }
+
+        run.attackers.tick(dt);
+        run.spawn_t -= dt;
+        if (run.spawn_t > 0) return;
+
+        var living: usize = 0;
+        for (r.ents[survival_rules.crew_slots..]) |e| {
+            if (e.used and e.alive) living += 1;
+        }
+        if (living >= survival_rules.crowd(survival_rules.levelAt(r.score[0]))) return;
+
+        for (r.ents[survival_rules.crew_slots..], survival_rules.crew_slots..) |*e, i| {
+            if (!e.used) {
+                r.addBot();
+            } else if (!e.alive and e.dead_t >= survival_rules.spawn_gap) {
+                r.revive(i);
+            } else continue;
+
+            run.spawn_t = survival_rules.spawn_gap;
+            return;
+        }
     }
 
     pub fn openPoints(r: *Room, mode: shared.points.Mode) void {
@@ -221,6 +355,11 @@ pub const Room = struct {
 
     fn startRound(r: *Room) void {
         r.phase = .live;
+        if (r.survival) |*run| {
+            run.started = r.tick;
+            server.log("room {d}: survival run {d} started", .{ r.code, r.round });
+            return;
+        }
         r.phase_end = r.tick + r.roundTicks();
         server.log("room {d}: round {d} started, {d} min, {d} humans {d} bots", .{ r.code, r.round, r.minutes, r.humans(), r.bots() });
     }
@@ -236,7 +375,7 @@ pub const Room = struct {
             const score: shared.economy.Score = .{ .kills = e.kills, .deaths = e.deaths, .slot = i };
             var place: u8 = 1;
             for (&r.ents, 0..) |*other, j| {
-                if (!other.used) continue;
+                if (!other.used or (r.survival != null and other.bot)) continue;
                 const other_score: shared.economy.Score = .{ .kills = other.kills, .deaths = other.deaths, .slot = j };
                 if (other_score.ahead(score)) place += 1;
             }
@@ -254,6 +393,8 @@ pub const Room = struct {
         r.round +%= 1;
         r.score = .{ 0, 0 };
 
+        if (r.survival != null) r.clearSurvival();
+        if (r.badminton) |*m| r.openBadminton(m.mode);
         if (r.points) |m| r.beginPoints(m.mode, @intCast(r.round & 1));
 
         parry.clear(r);
@@ -274,6 +415,11 @@ pub const Room = struct {
 
             if (e.bot) continue;
 
+            if (r.battle != null) {
+                e.spawned = false;
+                e.ride = .{};
+                continue;
+            }
             e.pos = r.spawnFor(false, i);
             e.warp +%= 1;
             e.pin_until = now + 1;
@@ -347,11 +493,13 @@ pub const Room = struct {
     }
 
     fn limit(r: Room) usize {
+        if (r.badminton) |*m| return m.mode.capacity();
         return if (r.mode.active()) r.mode.capacity() else r.ents.len;
     }
 
     fn free(r: *Room) ?u8 {
-        for (r.ents[0..r.limit()], 0..) |e, i| {
+        const start: usize = if (r.survival != null) survival_rules.crew_slots else 0;
+        for (r.ents[start..r.limit()], start..) |e, i| {
             if (!e.used) return @intCast(i);
         }
 
@@ -379,7 +527,7 @@ pub const Room = struct {
     fn pickTeam(r: Room) ?u8 {
         const a = r.humansOn(0);
         const b = r.humansOn(1);
-        const room = r.mode.size();
+        const room = r.limit() / 2;
 
         if (a >= room and b >= room) return null;
 
@@ -433,7 +581,8 @@ pub const Room = struct {
 
         r.score[side & 1] +|= 1;
 
-        if (r.phase == .live and r.score[side & 1] >= r.mode.winScore()) r.phase_end = r.tick;
+        const goal = if (r.battle != null) shared.battle.team_goal else r.mode.winScore();
+        if (r.phase == .live and r.score[side & 1] >= goal) r.phase_end = r.tick;
     }
 
     fn spawnPoint(r: *Room, avoid_bots: bool) Vec3 {
@@ -441,6 +590,7 @@ pub const Room = struct {
     }
 
     fn spawnFor(r: *Room, avoid_bots: bool, self: ?usize) Vec3 {
+        if (r.badminton) |*m| return m.home(self orelse 0);
         if (r.points) |*m| return m.seat(team.of(@intCast(self orelse 0)));
 
         if (world.spawns.len == 0) return .{ .y = 2 };
@@ -543,9 +693,11 @@ pub const Room = struct {
 
     pub fn addBot(r: *Room) void {
         const slot = r.free() orelse return;
+        if (r.badminton) |*m| m.release(slot);
         const at = r.spawnFor(true, slot);
         const weapon = botWeapon(r);
         var e: Ent = .{ .used = true, .bot = true, .spawned = true, .pos = at, .weapon = weapon };
+        if (r.survival != null) e.hp = max_hp * survival_rules.health(survival_rules.levelAt(r.score[0]));
         e.name = net.nameOf(net.callsigns[slot]);
         e.body = movement.Player.spawn(at);
         e.mag = weapons.specs[weapon].mag;
@@ -602,14 +754,24 @@ pub const Room = struct {
     }
 
     fn wantedBots(r: Room) u8 {
+        if (r.battle != null) return 0;
         const h = r.humans();
 
-        if (r.mode.active()) return if (h == 0) 0 else r.mode.capacity() -| h;
+        if (r.mode.active()) return if (h == 0) 0 else @as(u8, @intCast(r.limit())) -| h;
 
         return if (h == 0) 0 else if (r.wanted_bots > 0) r.wanted_bots else r.fill -| h;
     }
 
     fn balance(r: *Room) void {
+        if (r.survival != null) {
+            if (r.humans() == 0) {
+                r.clearSurvival();
+                parry.clear(r);
+                r.phase = .waiting;
+            }
+            return;
+        }
+
         const want = r.wantedBots();
         var b = r.bots();
 
@@ -659,6 +821,8 @@ pub const Room = struct {
 
         if (r.phase == .results or !e.used or !e.alive or !e.spawned) return;
 
+        if (r.survival != null and from < r.ents.len and from != slot and r.ents[from].bot == e.bot) return;
+
         if (r.mode.active() and from < r.ents.len and from != slot and !team.hostile(r.mode, from, @intCast(slot))) return;
 
         if (r.points) |*m| if (from != slot and m.safe(slot)) return;
@@ -674,7 +838,15 @@ pub const Room = struct {
         e.hp = 0;
         e.alive = false;
         e.jetpack = false;
-        e.dead_t = if (r.points != null) 0 else if (e.bot) net.bot_respawn_s else net.respawn_s;
+        e.dead_t = if (r.points != null or r.survival != null) 0 else if (e.bot) net.bot_respawn_s else net.respawn_s;
+        if (r.survival) |*run| {
+            if (!e.bot) run.fallen[slot] = e.acct;
+            e.ride = .{};
+        }
+        if (r.battle != null) {
+            e.dead_t = shared.battle.back_time;
+            e.ride = .{};
+        }
         e.deaths +|= 1;
         e.streak = 0;
 
@@ -687,7 +859,9 @@ pub const Room = struct {
 
             if (head) k.headshots +|= 1;
 
+            if (r.survival != null and e.bot and !k.bot) r.score[0] +|= 1;
             if (r.mode.active()) r.scoreKill(team.of(from));
+            if (r.battle != null and !r.mode.active() and k.kills >= shared.battle.solo_goal) r.phase_end = r.tick;
         }
 
         var a: [net.name_len]u8 = @splat(0);
@@ -707,6 +881,35 @@ pub const Room = struct {
         return if (weapons.isMelee(weapons.specs[in.weapon])) .melee else .bullet;
     }
 
+    // Battle shares the infantry health byte. Convert hull damage to a
+    // percentage here so a client cannot choose the target's durability.
+    fn hullHp(d: net.Ride) f32 {
+        return switch (d.kind) {
+            net.RideKind.ground => shared.vehicle.specs[d.index].hp,
+            net.RideKind.fighter => shared.hangar.hull_hp[d.model],
+            net.RideKind.ship => shared.ship.specs[d.index % 2].hp,
+            net.RideKind.truck => shared.samtruck.max_hp,
+            else => max_hp,
+        };
+    }
+
+    fn available(r: *const Room, slot: usize, d: net.Ride) bool {
+        const map = r.battle orelse return false;
+        if (!d.valid() or !d.drives() or d.flags & net.RideFlag.wrecked != 0) return false;
+        switch (d.kind) {
+            net.RideKind.ground => if (d.index >= shared.vehicle.count) return false,
+            net.RideKind.fighter => if (d.index >= map.jets.len and d.index != map.jets.len + slot) return false,
+            net.RideKind.ship => if (d.index >= map.ships.len) return false,
+            net.RideKind.truck => if (d.index >= map.trucks.len) return false,
+            else => return false,
+        }
+        for (&r.ents, 0..) |*other, i| {
+            if (slot == i or !other.used or !other.alive or !other.spawned) continue;
+            if (other.ride.kind == d.kind and other.ride.index == d.index) return false;
+        }
+        return true;
+    }
+
     fn validHit(r: *Room, shooter: usize, h: net.Hit) bool {
         if (h.target >= r.ents.len or h.target == shooter) return false;
 
@@ -716,7 +919,14 @@ pub const Room = struct {
         const t = r.ents[h.target];
 
         if (!s.alive or !t.used or !t.alive or !t.spawned) return false;
+        if (r.survival != null and (!s.spawned or s.bot == t.bot)) return false;
 
+        if (h.hull) {
+            if (r.battle == null or !s.spawned or !t.ride.drives() or h.amount <= 0 or h.amount > 2500) return false;
+            if (h.at.distance(s.pos) > 3000) return false;
+            return h.at.distance(t.ride.pos) < 15 or h.at.distance(r.rewind(h.target, h.view)) < 15;
+        }
+        if (r.battle != null and (!s.spawned or t.ride.drives())) return false;
         if (h.amount <= 0 or h.amount > 400) return false;
 
         const then = r.rewind(h.target, h.view);
@@ -753,6 +963,8 @@ pub const Room = struct {
         e.echo = in.time;
         e.echo_at = now;
         e.view = in.view;
+        if (r.badminton) |*m| return r.courtInput(m, slot, in, now);
+        if (r.survival != null and (!e.alive or r.phase == .results)) return;
         parry.hear(e, in.seen, r.time());
 
         for (in.events[0..in.event_count]) |ev| {
@@ -763,6 +975,12 @@ pub const Room = struct {
 
             if (r.phase == .results) continue;
 
+            if (ev.kind == .salvo) {
+                if (r.battle == null or !e.spawned or !e.alive or !e.ride.drives()) continue;
+                if (ev.what > net.Salvo.flare or ev.pos.distance(e.pos) > 80 or ev.vel.length() > 2000) continue;
+                r.pushEvent(.{ .slot = @intCast(slot), .kind = .salvo, .what = ev.what, .id = ev.id, .pos = ev.pos, .vel = ev.vel });
+                continue;
+            }
             if (ev.kind == .swing) {
                 parry.press(r, slot, ev.what != 0, ev.at);
 
@@ -800,6 +1018,10 @@ pub const Room = struct {
 
             if (r.hitAllowed(in) and r.validHit(slot, h)) {
                 r.hits_ok += 1;
+                if (h.hull) {
+                    r.damage(h.target, h.amount * max_hp / hullHp(r.ents[h.target].ride), @intCast(slot), false);
+                    continue;
+                }
                 parry.strike(r, .{ .from = @intCast(slot), .to = h.target, .kind = hitKind(in, h), .amount = h.amount, .head = h.head and !h.splash, .group = 1 << 40 | @as(u64, slot) << 16 | h.id, .shot = h.shot });
             } else {
                 r.hits_bad += 1;
@@ -808,11 +1030,30 @@ pub const Room = struct {
 
         if (in.flags & net.InFlag.loading != 0) return;
 
-        e.ride = if (in.ride.valid()) in.ride else .{};
+        if (r.battle != null) {
+            if (r.phase == .results) return;
+            if (in.flags & net.InFlag.wrecked != 0) {
+                r.damage(slot, max_hp, net.none, false);
+                return;
+            }
+            if (in.flags & net.InFlag.alive == 0) return;
+            if (@abs(in.pos.x) > terrain.half + 20 or @abs(in.pos.z) > terrain.half + 20 or in.pos.y < -60 or in.pos.y > 1500) return;
+            if (in.ride.kind != net.RideKind.none) {
+                if (!r.available(slot, in.ride) or in.pos.distance(in.ride.pos) > 50) return;
+            } else if (!e.spawned or !e.alive) return;
+            if (!e.alive) {
+                if (e.dead_t > 0) return;
+                r.revive(slot);
+                e.spawned = false;
+            }
+            e.ride = in.ride;
+        } else {
+            e.ride = if (in.ride.kind <= net.RideKind.air and in.ride.valid()) in.ride else .{};
+        }
 
         if (r.points != null) e.ride = .{};
 
-        if (e.ride.kind != net.RideKind.none) r.park(e.ride);
+        if (r.battle == null and e.ride.kind != net.RideKind.none) r.park(e.ride);
 
         if (!e.spawned) {
             const taken = r.crowded(slot, in.pos);
@@ -821,7 +1062,7 @@ pub const Room = struct {
             e.grace = 2;
             e.pos = in.pos;
 
-            if (taken or r.mode.active()) {
+            if (r.battle == null and (taken or r.mode.active())) {
                 e.pos = r.spawnFor(true, slot);
                 e.warp +%= 1;
                 e.pin_until = now + 1;
@@ -876,6 +1117,8 @@ pub const Room = struct {
         if (in.shots != e.shots) e.loud = 0;
 
         e.shots = in.shots;
+
+        if (r.survival != null and e.pos.y < movement.kill_y) r.damage(slot, 1e6, net.none, false);
     }
 
     pub fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
@@ -883,13 +1126,32 @@ pub const Room = struct {
             if (e.used and !e.bot and e.nonce == nonce and e.addr.addr == addr.addr and e.addr.port == addr.port) return i;
         }
 
+        if (r.survival != null and acct != 0) {
+            // A fresh login for the same account replaces its transport, not
+            // its life, score or teammates. In particular a solo run must not
+            // briefly become empty and reset during a reconnect.
+            for (&r.ents, 0..) |*e, i| {
+                if (!e.used or e.bot or e.acct != acct) continue;
+
+                e.addr = addr;
+                e.nonce = nonce;
+                e.token = shared.login.seatToken();
+                e.seen_at = now;
+                e.input_at = now;
+                e.hit_ack = 0;
+                e.ev_known = false;
+                return i;
+            }
+        }
         if (acct != 0) evict(acct);
 
         if (r.humans() >= net.max_humans) return null;
 
         var slot: usize = 0;
 
-        if (r.mode.active()) {
+        if (r.survival) |*run| {
+            slot = run.seat(r, acct) orelse return null;
+        } else if (r.mode.active()) {
             const side = r.pickTeam() orelse return null;
 
             if (r.freeIn(side) == null and !r.removeBot(true, side)) return null;
@@ -906,6 +1168,14 @@ pub const Room = struct {
         if (e.name[0] == 0) e.name = net.nameOf("Player");
 
         e.scored = r.phase == .results;
+        if (r.survival) |*run| {
+            if (run.fallen[slot] != 0 or e.scored) {
+                e.alive = false;
+                e.spawned = true;
+                e.hp = 0;
+                e.deaths = @intFromBool(run.fallen[slot] != 0);
+            }
+        }
 
         for (r.ents, 0..) |o, i| {
             if (i != slot and o.used and std.mem.eql(u8, &o.name, &e.name)) {
@@ -919,7 +1189,8 @@ pub const Room = struct {
             }
         }
 
-        e.pos = r.spawnFor(false, slot);
+        if (r.badminton) |*m| m.release(slot);
+        if (r.battle == null) e.pos = r.spawnFor(false, slot);
         r.ents[slot] = e;
         r.resetHistory(slot);
         r.balance();
@@ -936,7 +1207,7 @@ pub const Room = struct {
 
         r.tick += 1;
 
-        if (r.phase != .waiting and r.tick >= r.phase_end) {
+        if ((r.phase == .results or (r.phase == .live and r.survival == null and r.badminton == null)) and r.tick >= r.phase_end) {
             if (r.phase == .live) r.endRound() else r.restartRound(now);
         }
 
@@ -958,13 +1229,17 @@ pub const Room = struct {
                 continue;
             }
 
-            if (r.phase == .results) continue;
+            if (r.phase == .results or r.badminton != null) continue;
 
             e.grace = @max(0, e.grace - dt);
             e.since_hurt += dt;
             e.loud += dt;
 
             if (!e.alive) {
+                if (r.survival != null) {
+                    e.dead_t += dt;
+                    continue;
+                }
                 if (r.points) |*m| {
                     e.dead_t += dt;
 
@@ -978,17 +1253,23 @@ pub const Room = struct {
 
                 e.dead_t -= dt;
 
-                if (e.dead_t <= 0) r.revive(i);
+                if (e.dead_t <= 0 and r.battle == null) r.revive(i);
 
                 continue;
             }
 
-            if (e.since_hurt > regen_delay) e.hp = @min(max_hp, e.hp + regen_rate * dt);
+            if (r.battle == null and e.since_hurt > regen_delay and !(r.survival != null and e.bot)) e.hp = @min(max_hp, e.hp + regen_rate * dt);
 
             if (e.bot) r.thinkBot(i, dt);
         }
 
-        if (r.phase != .results) parry.step(r);
+        if (r.badminton) |*m| {
+            if (r.phase == .live) r.stepBadminton(m, dt);
+        } else if (r.phase != .results) parry.step(r);
+
+        if (r.phase == .live) {
+            if (r.survival) |*run| r.stepSurvival(run, dt);
+        }
 
         const t = r.time();
 
@@ -1014,6 +1295,14 @@ pub const Room = struct {
 
         if (!e.bot) return;
 
+        if (r.survival) |*run| {
+            e.hp = max_hp * survival_rules.health(survival_rules.levelAt(r.score[0]));
+            e.fire_cd = 1;
+            e.reload = 0;
+            e.warp +%= 1;
+            run.attackers.turn[slot] = 0;
+            run.attackers.pause[slot] = 0;
+        }
         e.pos = r.spawnFor(true, slot);
         e.body = movement.Player.spawn(e.pos);
 
@@ -1030,6 +1319,7 @@ pub const Room = struct {
     fn foeOk(r: *Room, slot: usize, i: usize) bool {
         if (i >= r.ents.len or i == slot) return false;
 
+        if (r.survival != null and r.ents[slot].bot == r.ents[i].bot) return false;
         if (!team.hostile(r.mode, @intCast(slot), @intCast(i))) return false;
 
         const o = r.ents[i];
@@ -1109,8 +1399,17 @@ pub const Room = struct {
         b.seen = if (los) b.seen + dt else @max(0, b.seen - dt * 0.5);
 
         var input: movement.Input = .{};
-        const chase = b.mind.chase();
-        const field = if (duty != null and (duty.?.urgent or chase == null or !r.foeOk(slot, chase.?))) match.?.field(&point_fields, match.?.layout(), duty.?, b.pos, r.tick) else if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.escort()) |mate| (if (r.mateOk(slot, mate)) chaseFor(r, mate) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
+        var chase = b.mind.chase();
+        if (r.survival != null and b.mind.mode != .fall_back and (chase == null or !r.foeOk(slot, chase.?))) {
+            var nearest: f32 = std.math.inf(f32);
+            for (others[0..count]) |o| {
+                const distance = o.center.distance(eye);
+                if (distance >= nearest) continue;
+                nearest = distance;
+                chase = o.slot;
+            }
+        }
+        const field = if (duty != null and (duty.?.urgent or chase == null or !r.foeOk(slot, chase.?))) match.?.field(&point_fields, match.?.layout(), duty.?, b.pos, r.tick) else if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and (r.survival != null or b.mind.trusts(who, r.ents[who].center()))) chaseFor(r, who) else null) else if (b.mind.escort()) |mate| (if (r.mateOk(slot, mate)) chaseFor(r, mate) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
         const route = if (field) |f| (if (duty != null) r.wayOf(slot, f) else f.toward(b.pos, 2)) else null;
 
         b.mark_t += dt;
@@ -1211,7 +1510,8 @@ pub const Room = struct {
 
         const t = target orelse return;
 
-        if (!los or b.seen < bot_reaction * b.mind.persona.react or b.fire_cd > 0 or !b.mind.aim) return;
+        const reaction = if (r.survival != null) bot_reaction * survival_rules.calm(survival_rules.levelAt(r.score[0])) else bot_reaction;
+        if (!los or b.seen < reaction * b.mind.persona.react or b.fire_cd > 0 or !b.mind.aim) return;
 
         if (!b.mind.scoped(spec)) return;
 
@@ -1219,6 +1519,10 @@ pub const Room = struct {
             b.reload = spec.reload * 1.2;
 
             return;
+        }
+
+        if (r.survival) |*run| {
+            if (!run.attackers.allow(slot, survival_rules.levelAt(r.score[0]))) return;
         }
 
         b.mag -= 1;
@@ -1303,10 +1607,14 @@ pub const Room = struct {
     fn snapshot(r: *Room, udp: c_int, now: f64) void {
         var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock(), .mode = r.mode, .score = .{ @intCast(@min(255, r.score[0])), @intCast(@min(255, r.score[1])) }, .points = if (r.points) |m| m.state else null };
 
+        if (r.badminton) |*m| s.badminton = m.state;
+
+        if (r.survival != null) s.score = survival_rules.encodeKills(r.score[0]);
+
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.spawned) continue;
 
-            var flags: u8 = 0;
+            var flags: u8 = if (r.battle != null) net.EntFlag.wide else 0;
 
             if (e.alive) flags |= net.EntFlag.alive;
             if (e.bot) flags |= net.EntFlag.bot;
@@ -1433,6 +1741,9 @@ fn turnToward(current: f32, target: f32, max_step: f32) f32 {
 
 fn botWeapon(r: *Room) u8 {
     if (r.sniper_only) return weapons.sniper_only_gun;
+    if (r.survival != null) {
+        if (survival_rules.weapon(r.prng.random(), survival_rules.levelAt(r.score[0]))) |gun| return gun;
+    }
 
     var tries: u32 = 0;
 
@@ -1465,7 +1776,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.u32v(nonce);
     r.clock().write(&w);
     w.u8v(@intFromBool(r.sniper_only));
-    w.u8v(net.playByte(if (r.points) |m| m.mode else null));
+    w.u8v(if (r.survival != null) survival_rules.play_byte else if (r.badminton) |*m| @backingInt(m.mode) else net.playByte(if (r.points) |m| m.mode else null));
     server.sendTo(udp_fd, addr, w.bytes());
 }
 
@@ -1549,8 +1860,19 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const minutes = net.matchMinutes(rd.u8v());
             const raw = rd.u8v();
             const environment = shared.environment.Id.fromByte(rd.u8v());
-            const play = net.playOf(rd.u8v());
+            const play_byte = rd.u8v();
+            const play = net.playOf(play_byte);
+            const court_mode = shared.badminton.Mode.fromByte(play_byte);
+            if (play_byte > survival_rules.play_byte or (court_mode != null and !allowsBadminton(@backingInt(terrain.current), raw)))
+                return refuse(addr, h.code, .bad_map, nonce);
+            if (play_byte == survival_rules.play_byte) {
+                const map = shared.maps.get(terrain.current) orelse return refuse(addr, h.code, .bad_map, nonce);
+                if (map.mode != .combat or raw & ~net.sniper_only_bit != 0) return refuse(addr, h.code, .bad_map, nonce);
+            }
             const wanted = net.roomBots(raw);
+            const battle_map = shared.maps.battle.current();
+            if (battle_map != null and (play_byte != 0 or (raw != 0 and raw != team.bits(.tdm3))))
+                return refuse(addr, h.code, .bad_map, nonce);
 
             if (shared.droneroom.isDrone(raw) or droneroom.has(h.code)) {
                 if (!droneroom.create(udp_fd, h.code, addr, name, acct, nonce, minutes, raw, environment, now)) refuse(addr, h.code, .full, nonce);
@@ -1562,9 +1884,12 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
 
                 r.* = .{ .code = h.code, .environment = environment, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw), .mode = net.roomMode(raw) };
+                r.battle = battle_map;
                 rooms[h.code] = r;
 
                 if (play) |mode| r.openPoints(mode);
+                if (play_byte == survival_rules.play_byte) r.openSurvival();
+                if (court_mode) |mode| r.openBadminton(mode);
             }
 
             const r = rooms[h.code].?;
@@ -1620,6 +1945,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 }
 
 pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
+    if (map == .airspace) return @import("jetroom.zig").worker(map, udp, fd);
     if (shared.raceroom.isRaceMap(map)) return raceroom.worker(map, udp, fd);
 
     udp_fd = udp;
@@ -1632,10 +1958,11 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
 
     const nav_start = server.now();
 
-    while (!nav.ready()) nav.prepare(world.pieces, bounds());
-
-    prepareHubs();
-    sides = team.Sides.build(world.spawns);
+    if (shared.maps.battle.current() == null) {
+        while (!nav.ready()) nav.prepare(world.pieces, bounds());
+        prepareHubs();
+        sides = team.Sides.build(world.spawns);
+    }
     server.log("world {s} ready: {d} pieces, {d} spawns, walk grid {d:.0} ms", .{ @tagName(map), world.pieces.len, world.spawns.len, (server.now() - nav_start) * 1000 });
 
     const tick: f64 = 1.0 / @as(f64, net.tick_hz);
@@ -1832,6 +2159,130 @@ fn dropTestRoom(r: *Room) void {
 
 fn enter(r: *Room, slot: usize, now: f64) void {
     r.onInput(slot, r.ents[slot].addr, .{ .time = 1, .pos = .{ .y = 2 } }, now);
+}
+
+test "survival room create uses the combat play byte and preserves large totals through results" {
+    const old_map = terrain.current;
+    defer terrain.current = old_map;
+    terrain.current = .forest;
+
+    const code = 754;
+    const addr: Addr = .{ .port = 3200, .addr = 0x0100007f };
+    seed_rng = std.Random.DefaultPrng.init(9701);
+    for ([_]u8{ team.bits(.tdm5), net.sniper_only_bit }) |rules| {
+        var request: net.Writer = .{};
+        request.start(.{ .kind = .create, .code = code });
+        request.u8v(@backingInt(terrain.current));
+        request.u32v(42);
+        request.name(net.nameOf("Crew"));
+        request.u32v(0);
+        request.u8v(10);
+        request.u8v(rules);
+        request.u8v(@backingInt(shared.environment.Id.midday));
+        request.u8v(survival_rules.play_byte);
+        onPacket(addr, request.bytes(), 0);
+        if (rules != net.sniper_only_bit) try std.testing.expect(rooms[code] == null);
+    }
+
+    const r = rooms[code].?;
+    defer {
+        rooms[code] = null;
+        std.heap.page_allocator.destroy(r);
+    }
+    try std.testing.expect(r.survival != null and r.sniper_only);
+    enter(r, 0, 0);
+    r.score[0] = 830;
+    r.damage(0, 100, net.none, false);
+    r.step(0.1);
+
+    const s: net.Snapshot = .{ .clock = r.clock(), .score = survival_rules.encodeKills(r.score[0]) };
+    var w: net.Writer = .{};
+    s.write(&w);
+    var reader: net.Reader = .{ .data = w.bytes() };
+    const decoded = net.Snapshot.read(&reader);
+    try std.testing.expect(reader.ok);
+    try std.testing.expectEqual(net.Phase.results, decoded.clock.phase);
+    try std.testing.expectEqual(830, survival_rules.decodeKills(decoded.score));
+}
+
+test "survival room shares kills, keeps one life across reconnects and restarts after a wipe" {
+    const r = try testRoom(752, 10);
+    defer dropTestRoom(r);
+
+    r.openSurvival();
+    r.fill = 12;
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const a = r.join(addr, net.nameOf("Alpha"), 101, 1, 0).?;
+    const b = r.join(addr, net.nameOf("Bravo"), 102, 2, 0).?;
+    try std.testing.expectEqual(0, r.bots());
+    enter(r, a, 0);
+    enter(r, b, 0);
+    r.step(0.1);
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(0, r.bots());
+    r.tick += r.roundTicks();
+    r.survival.?.spawn_t = 0;
+    r.step(0.2);
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(1, r.bots());
+
+    const enemy = survival_rules.crew_slots;
+    try std.testing.expectEqual(weapons.Class.pistol, weapons.specs[r.ents[enemy].weapon].class);
+    try std.testing.expectApproxEqAbs(@as(f32, 65), r.ents[enemy].hp, 0.01);
+    r.damage(b, 200, @intCast(a), false);
+    try std.testing.expect(r.ents[b].alive);
+    r.addBot();
+    try std.testing.expect(!r.foeOk(enemy, enemy + 1));
+    try std.testing.expect(r.foeOk(enemy, a));
+    r.damage(enemy, 200, enemy + 1, false);
+    try std.testing.expect(r.ents[enemy].alive);
+    r.damage(enemy, 200, @intCast(a), false);
+    try std.testing.expectEqual(1, r.score[0]);
+    r.damage(a, 200, enemy + 1, false);
+    try std.testing.expect(!r.ents[a].alive);
+    const back = r.join(addr, net.nameOf("Alpha"), 101, 3, 0.3).?;
+    try std.testing.expectEqual(a, back);
+    try std.testing.expect(!r.ents[back].alive);
+    try std.testing.expectEqual(1, r.ents[back].kills);
+
+    r.ents[enemy + 1] = .{};
+    r.ents[back].dead_t = net.respawn_s + 1;
+    r.step(0.4);
+    try std.testing.expect(!r.ents[back].alive);
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    r.ents[b].pin_until = 0;
+    r.onInput(b, addr, .{ .pos = .{ .y = movement.kill_y - 1 } }, 0.5);
+    r.step(0.5);
+    try std.testing.expectEqual(net.Phase.results, r.phase);
+    try std.testing.expectEqual(1, r.score[0]);
+    r.tick = r.phase_end;
+    r.step(0.6);
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(0, r.score[0]);
+    try std.testing.expectEqual(0, r.bots());
+    try std.testing.expect(r.ents[a].alive and r.ents[b].alive);
+}
+
+test "survival room reserves bot capacity and respects sniper rules while difficulty increases" {
+    const r = try testRoom(753, 10);
+    defer dropTestRoom(r);
+    r.openSurvival();
+    r.sniper_only = true;
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    for (0..survival_rules.crew_slots) |i| {
+        const n: u32 = @intCast(i + 1);
+        const slot = r.join(addr, net.nameOf("Player"), 0, n, 0).?;
+        try std.testing.expectEqual(i, slot);
+    }
+    try std.testing.expect(r.join(addr, net.nameOf("Extra"), 0, 99, 0) == null);
+    enter(r, 0, 0);
+    r.score[0] = 300;
+    for (0..survival_rules.max_enemies + 1) |_| r.stepSurvival(&r.survival.?, 4);
+    try std.testing.expectEqual(survival_rules.max_enemies, r.bots());
+    for (r.ents[survival_rules.crew_slots..]) |e| {
+        try std.testing.expectEqual(weapons.sniper_only_gun, e.weapon);
+        try std.testing.expectEqual(@as(f32, 150), e.hp);
+    }
 }
 
 test "the clock waits for the first player, then the round expires into results and restarts fresh" {
@@ -3641,5 +4092,81 @@ test "bot sim points rooms" {
 
             std.debug.print("room {s:12} {s} {d} games: first side won {d}, {d:.0} s, captures {d:.1}, kills {d:.0}, relocated {d}, {d:.3} ms a tick\n", .{ @tagName(map), @tagName(mode), games, won, seconds / n, @as(f32, @floatFromInt(taken)) / n, @as(f32, @floatFromInt(kills)) / n, moved, (server.now() - began) * 1000 / @as(f64, @floatFromInt(ticks)) });
         }
+    }
+}
+
+test "battle room reserves rides, scores hull damage once, and waits for redeployment" {
+    const r = try testRoom(78, 10);
+    defer dropTestRoom(r);
+    r.battle = shared.maps.battle.get(.battle_volcano).?;
+    r.fill = 12;
+    r.mode = .tdm3;
+    const a = r.join(.{ .port = 9100, .addr = 0x0100007f }, net.nameOf("Pilot"), 0, 1, 0).?;
+    const b = r.join(.{ .port = 9101, .addr = 0x0100007f }, net.nameOf("Driver"), 0, 2, 0).?;
+    try std.testing.expectEqual(@as(u8, 0), r.bots());
+    const jet: net.Ride = .{ .kind = net.RideKind.fighter, .index = @intCast(r.battle.?.jets.len + a), .model = 2, .flags = net.RideFlag.occupied };
+    const truck: net.Ride = .{ .kind = net.RideKind.truck, .index = 0, .flags = net.RideFlag.occupied };
+    const drive: net.Input = .{ .flags = net.InFlag.alive, .ride = truck };
+    var fly: net.Input = .{ .flags = net.InFlag.alive, .ride = jet };
+    r.onInput(b, r.ents[b].addr, drive, 0);
+    r.onInput(a, r.ents[a].addr, drive, 0);
+    try std.testing.expect(!r.ents[a].spawned);
+    r.onInput(a, r.ents[a].addr, fly, 0);
+    try std.testing.expect(r.ents[a].spawned and r.ents[b].spawned);
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    fly.hit_count = 1;
+    fly.hits[0] = .{ .id = 1, .target = @intCast(b), .amount = shared.samtruck.max_hp / 2, .at = .{}, .head = false, .splash = false, .view = 0, .hull = true };
+    r.onInput(a, r.ents[a].addr, fly, 1);
+    r.onInput(a, r.ents[a].addr, fly, 1);
+    try std.testing.expectEqual(@as(f32, 50), r.ents[b].hp);
+    fly.hits[0].id = 2;
+    r.onInput(a, r.ents[a].addr, fly, 2);
+    try std.testing.expect(!r.ents[b].alive);
+    try std.testing.expectEqual(@as(u16, 1), r.score[team.of(@intCast(a))]);
+    r.onInput(b, r.ents[b].addr, drive, 2);
+    try std.testing.expect(!r.ents[b].alive);
+    r.ents[b].dead_t = 0;
+    r.onInput(b, r.ents[b].addr, drive, 6);
+    try std.testing.expect(r.ents[b].alive and r.ents[b].ride.kind == net.RideKind.truck);
+    r.onInput(b, r.ents[b].addr, .{ .flags = net.InFlag.wrecked }, 7);
+    try std.testing.expect(!r.ents[b].alive);
+    try std.testing.expectEqual(@as(u16, 1), r.score[team.of(@intCast(a))]);
+    r.restartRound(8);
+    try std.testing.expect(!r.ents[a].spawned and !r.ents[b].spawned);
+    try std.testing.expectEqual(net.RideKind.none, r.ents[a].ride.kind);
+}
+
+test "badminton room limits creation to ordinary combat courts and team rules" {
+    const rules = team.bits(.tdm3);
+    for (shared.pointplaces.maps) |map| try std.testing.expect(allowsBadminton(@backingInt(map), rules));
+    for ([_]terrain.Map{ .airspace, .battle_island, .desert_race }) |map| try std.testing.expect(!allowsBadminton(@backingInt(map), rules));
+    for ([_]u8{ 0, rules | net.sniper_only_bit, rules | net.drone_bit, rules | 1 }) |bits|
+        try std.testing.expect(!allowsBadminton(@backingInt(terrain.Map.forest), bits));
+}
+
+test "badminton room fills 1v1 and 3v3 seats, rejects combat and ends at seven" {
+    for ([_]shuttle.Mode{ .duel, .squad }) |mode| {
+        const r = try tdmRoom(754, .tdm3);
+        defer dropTestRoom(r);
+        r.badminton = .init(mode, .{}, 5);
+        const n = mode.capacity();
+        const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+        for (0..n) |i| {
+            const seat = r.join(addr, net.nameOf("Player"), 0, @intCast(i + 1), 0).?;
+            try std.testing.expectEqual(i & 1, seat & 1);
+            try std.testing.expectEqual(n - i - 1, r.bots());
+            enter(r, seat, 0);
+        }
+        try std.testing.expect(r.join(addr, net.nameOf("Extra"), 0, 100, 0) == null);
+        try std.testing.expectEqual(n, r.humans());
+        var in: net.Input = .{ .pos = r.ents[0].pos, .badminton = .{ .seq = 1, .serial = 0, .button = .drive }, .hit_count = 1 };
+        in.hits[0] = .{ .id = 1, .target = 1, .amount = 100, .at = r.ents[1].pos, .head = false, .splash = false, .view = 0 };
+        r.score[0] = shuttle.goal - 1;
+        r.onInput(0, addr, in, 0.05);
+        r.onInput(0, addr, in, 0.06);
+        try std.testing.expectEqual(@as(f32, 100), r.ents[1].hp);
+        try std.testing.expect(r.badminton.?.pending != null);
+        for (0..240) |_| r.step(1);
+        try std.testing.expect(r.phase == .results and r.score[0] == shuttle.goal);
     }
 }

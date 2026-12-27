@@ -41,6 +41,11 @@ const sizes = [_]Choice{
     .{ .name = "TEAM 3V3", .note = "Two bots on your side", .digits = "3v3" },
 };
 
+const room_sizes = [_]Choice{
+    .{ .name = "1V1", .note = "One player on each side", .digits = "1v1" },
+    .{ .name = "TEAM 3V3", .note = "Three players on each side", .digits = "3v3" },
+};
+
 const parties = [_]Choice{
     .{ .name = "SOLO", .note = "First to 15 kills", .icon = .person },
     .{ .name = "TEAMS OF 3", .note = "First team to 40 kills", .digits = "3" },
@@ -51,9 +56,9 @@ pub const Kind = enum { fight, tennis, battle };
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
 const team_modes = 3;
-const survival_row = 3;
-const hill_row = 4;
-const push_row = 5;
+pub const survival_row = 3;
+pub const hill_row = 4;
+pub const push_row = 5;
 const cells = weapons.count + 1;
 const wide_cells = 7;
 
@@ -429,11 +434,15 @@ fn rowsOf() []const Choice {
     };
 }
 
+pub fn combatRow(team: usize) usize {
+    return special orelse team;
+}
+
 fn rowNow(team: usize) usize {
     return switch (kind) {
         .tennis => @intFromBool(!tennis.duel),
         .battle => squad,
-        .fight => special orelse team,
+        .fight => combatRow(team),
     };
 }
 
@@ -467,10 +476,18 @@ fn keepMap(entries: []const mapselect.Entry, map: Map) void {
     }
 }
 
-pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) ?Map {
+pub fn roomTeams() bool {
+    return switch (kind) {
+        .battle => squad == 1,
+        .tennis => !tennis.duel,
+        .fight => unreachable,
+    };
+}
+
+pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, online: bool) ?Map {
     kind = want_kind;
 
-    const rows = rowsOf();
+    const rows = if (online and kind == .tennis) &room_sizes else rowsOf();
     const drops = mapselect.collect(.battle);
 
     drop_n = @min(drops.len, drop_buf.len);
@@ -545,7 +562,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
 
         if (turn != 0 and !picking) pickRow(cycle(rowNow(team.*), turn, rows.len), team);
 
-        if (level != 0 and !picking) difficulty.* = cycle(difficulty.*, level, levels.len);
+        if (level != 0 and !picking and !online) difficulty.* = cycle(difficulty.*, level, levels.len);
 
         makePicture(picture);
         backdrop.open(dt);
@@ -628,9 +645,9 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
         const level_y = l.list.y + (row_h + row_gap) * @as(f32, @floatFromInt(lines)) + 44 * s;
         const level_in = theme.reveal(3);
 
-        section(l.list.x, level_y, s, "DIFFICULTY", level_in.a);
+        if (!online) section(l.list.x, level_y, s, "DIFFICULTY", level_in.a);
 
-        for (levels, 0..) |name, i| {
+        if (!online) for (levels, 0..) |name, i| {
             const fi: f32 = @floatFromInt(i);
             const r = level_in.move(.{ .x = l.list.x + (tab_w + tab_gap) * fi, .y = level_y, .width = tab_w, .height = tab_h });
             const feel = theme.touched(theme.tag("match-level", i), kit.hit(r), kit.hovering(r));
@@ -638,7 +655,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
             if (feel.click) difficulty.* = i;
 
             frame.tab(r, s, name, .{ .on = i == difficulty.*, .hover = feel.lit > 0.15 }, level_in.a);
-        }
+        };
 
         const armed = kind == .fight;
         const gun_y = if (armed) level_y + tab_h + 50 * s else level_y;
@@ -667,10 +684,10 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
 
         if (play_feel.click) choose = true;
 
-        frame.slim(play_r, s, "PLAY", .{ .primary = true, .icon = .play, .key = if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", .hover = play_feel.lit > 0.15, .list = true }, play_in.a);
+        frame.slim(play_r, s, if (online) "CREATE ROOM" else "PLAY", .{ .primary = true, .icon = .play, .key = if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", .hover = play_feel.lit > 0.15, .list = true }, play_in.a);
 
         if (v.keyed()) {
-            const keys = [_]theme.Hint{
+            var keys = [_]theme.Hint{
                 .{ .key = if (theme.pad_live) "L3 / R3" else "V / B", .label = "Environment" },
                 .{ .key = if (theme.pad_live) "D-pad" else "Arrows", .label = "Map" },
                 .{ .key = if (theme.pad_live) "LB / RB" else "Q / E", .label = if (kind == .fight) "Mode" else "Players" },
@@ -679,7 +696,11 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture) 
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
             };
 
-            frame.footer(c, &keys, theme.reveal(4).a);
+            if (online) {
+                keys[3] = .{ .key = keys[4].key, .label = "Create room" };
+                keys[4] = keys[5];
+            }
+            frame.footer(c, if (online) keys[0..5] else &keys, theme.reveal(4).a);
         }
 
         shoot();

@@ -544,7 +544,7 @@ pub fn nearest(g: *const Game) ?usize {
     const at = g.player.pos.add(.{ .y = 0.9 });
 
     for (ships, 0..) |s, i| {
-        if (s.alive() and !captains.manned(i) and gap(s, at) < boarding(s)) return i;
+        if (s.alive() and !captains.manned(i) and @import("battleonline.zig").pilotOf(.{ .ship = @intCast(i) }) == null and gap(s, at) < boarding(s)) return i;
     }
 
     return null;
@@ -654,7 +654,7 @@ pub fn tick(g: *Game, c: Controls) void {
     sea_time = g.time;
 
     for (&ships, 0..) |*s, i| {
-        if (!s.active) continue;
+        if (!s.active or @import("battleonline.zig").pilotOf(.{ .ship = @intCast(i) }) != null) continue;
 
         if (s.hp <= 0) {
             const gone = 1 - s.wreck / rules.wreck_time;
@@ -1320,6 +1320,7 @@ pub fn damage(g: *Game, i: usize, raw: f32, from: Vec3) void {
     const amount = if (s.spec().big and raw < small_hit) raw * armour else raw;
 
     if (!s.alive()) return;
+    if (@import("battleonline.zig").strike(.{ .ship = @intCast(i) }, amount)) return;
     if (raw < 1e5 and @import("battle.zig").warded(.{ .ship = @intCast(i) })) return;
 
     if (seat == i) {
@@ -1357,7 +1358,7 @@ pub fn damage(g: *Game, i: usize, raw: f32, from: Vec3) void {
 
         if (arms.by != game_mod.you) g.hit_by = arms.by;
 
-        g.hurt(1e6, from);
+        if (@import("battle.zig").online()) @import("battle.zig").wrecked(g, from) else g.hurt(1e6, from);
         g.hit_by = was;
     }
 

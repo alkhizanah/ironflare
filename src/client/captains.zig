@@ -127,6 +127,7 @@ pub fn evict(g: *Game, i: usize) ?u8 {
 }
 
 pub fn pilotOf(t: guided.Target) ?u8 {
+    if (@import("battleonline.zig").pilotOf(t)) |slot| return slot;
     return switch (t) {
         .jet => |k| if (air.seat == k) you else crews.pilotOf(.jet, k),
         .ship => |k| if (ships.seat == k) you else crew[k].bot,

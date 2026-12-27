@@ -95,6 +95,7 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
     if (c.trick and !held_flare and flares_left > 0) {
         flares_left -= 1;
         scatter(g, a.*);
+        if (@import("battle.zig").online()) @import("net.zig").salvo(shared.net.Salvo.flare, 0, a.pos, .{});
         haptics.play(.rocket, 0.3);
     }
 
@@ -304,6 +305,7 @@ pub fn round(g: *Game, from: Vec3, dir: Vec3, far: f32, own: ?usize) void {
     const sea = arms.waterOn(from, end);
 
     g.tracers.spawn(.{ .from = from, .to = sea orelse end, .life = 0.09 });
+    if (arms.by == game_mod.you) @import("battleonline.zig").trace(from, sea orelse end);
 
     if (sea) |at| return splashUp(g, at);
 

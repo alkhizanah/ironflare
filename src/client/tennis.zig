@@ -27,15 +27,11 @@ pub const line_half: f32 = 0.032;
 pub const goal = shuttle.goal;
 
 const serve_wait: f32 = 1.4;
-const point_wait: f32 = 1.9;
+const point_wait = shuttle.online.point_wait;
 const blast = shared.weapons.grenade.splash;
 const inset: f32 = 0.45;
 const near_side: f32 = 0.45;
 const net_near: f32 = 1.05;
-const roughest: f32 = 0.5;
-const headroom: f32 = 9;
-const stride: f32 = 4;
-const turns = 6;
 const through_s: f32 = 0.42;
 const busy_s: f32 = 0.2;
 const early_most: f32 = 0.42;
@@ -51,39 +47,15 @@ pub const call_s: f32 = 0.9;
 pub const floor_across = 8;
 pub const floor_along = 14;
 
-pub const Court = struct {
-    at: Vec3 = .{},
-    along: Vec3 = .{ .z = 1 },
-    across: Vec3 = .{ .x = 1 },
+pub const Court = shuttle.placement.Court;
 
-    pub fn spot(c: Court, x: f32, z: f32) Vec3 {
-        return c.at.add(c.across.scale(x)).add(c.along.scale(z));
-    }
-
-    pub fn local(c: Court, p: Vec3) [2]f32 {
-        const d = p.sub(c.at);
-
-        return .{ d.dot(c.across), d.dot(c.along) };
-    }
-
-    pub fn sideOf(c: Court, p: Vec3) u8 {
-        return if (c.local(p)[1] < 0) 0 else 1;
-    }
-
-    pub fn holds(c: Court, p: Vec3) bool {
-        const l = c.local(p);
-
-        return @abs(l[0]) <= half_width and @abs(l[1]) <= half_length;
-    }
-};
-
-pub const Phase = enum { serve, rally, point };
+pub const Phase = shuttle.online.Phase;
 
 pub const Shot = shuttle.Shot;
 pub const Grade = shuttle.Grade;
 pub const Button = shuttle.Button;
 pub const Stroke = shuttle.Stroke;
-pub const Verdict = enum { in, out, net };
+pub const Verdict = shuttle.online.Verdict;
 const Miss = enum { none, whiff, net, out };
 
 pub const slots = game_mod.you + 1;
@@ -200,14 +172,43 @@ pub var auto = false;
 pub var duel = false;
 pub var state: State = .{};
 pub var spread: f32 = 0;
-var picky: u2 = 3;
 var found_court: Court = .{};
 var court_map: ?shared.terrain.Map = null;
 var court_duel = false;
 var floor: [floor_along + 1][floor_across + 1]f32 = @splat(@splat(0));
 
+var hosted = false;
+var serial: ?u16 = null;
+var net_server: u8 = 0;
+var packet_at: ?u32 = null;
+var sequence: u16 = 0;
+pub var net_press: ?shuttle.online.Press = null;
+
+pub fn enter(mode: ?shuttle.Mode) void {
+    hosted = mode != null;
+    on = hosted;
+    if (mode) |size| duel = size == .duel;
+    serial = null;
+    packet_at = null;
+    net_press = null;
+    state = .{};
+    court_map = null;
+}
+
+pub fn leave() void {
+    if (hosted) enter(null);
+}
+
 pub fn active() bool {
-    return on and !game_mod.online;
+    return on and (!game_mod.online or hosted);
+}
+
+pub fn sideOfSlot(slot: usize) u8 {
+    return team.of(if (hosted and slot == game_mod.you) game_mod.my_slot else @intCast(slot));
+}
+
+fn displaySlot(slot: u8) u8 {
+    return if (slot == game_mod.my_slot) game_mod.you else slot;
 }
 
 pub fn teamSize() usize {
@@ -229,7 +230,7 @@ pub fn home(slot: u8) Vec3 {
     const x: f32 = if (mine or duel) 0 else if (row == 0) -out else if (row == 1) out else 0;
     const z: f32 = if (duel) 0.56 else if (mine or row == 2) 0.7 else 0.42;
 
-    return state.court.spot(x, z * half_length * sign(team.of(slot)));
+    return state.court.spot(x, z * half_length * sign(sideOfSlot(slot)));
 }
 
 pub fn facing(side: u8) f32 {
@@ -238,148 +239,8 @@ pub fn facing(side: u8) f32 {
     return std.math.atan2(way.x, way.z);
 }
 
-fn floorAt(x: f32, z: f32, near: f32) ?f32 {
-    const top = near + 6;
-    const down = movement.raycast(world.pieces, .{ .x = x, .y = top, .z = z }, .{ .y = -1 }, 12) orelse return null;
-
-    return top - down.t;
-}
-
-fn rough(court: Court, limit: f32) ?struct { spread: f32, mean: f32 } {
-    var low: f32 = 1e9;
-    var high: f32 = -1e9;
-    var sum: f32 = 0;
-    var n: f32 = 0;
-
-    for (0..5) |i| {
-        for (0..7) |j| {
-            const x = (@as(f32, @floatFromInt(i)) / 2 - 1) * (half_width + 1);
-            const z = (@as(f32, @floatFromInt(j)) / 3 - 1) * (half_length + 1);
-            const p = court.spot(x, z);
-            const y = floorAt(p.x, p.z, court.at.y) orelse return null;
-
-            if (wet(p.x, p.z, y)) return null;
-
-            low = @min(low, y);
-            high = @max(high, y);
-            sum += y;
-            n += 1;
-
-            if (high - low > limit) return null;
-            if (movement.raycast(world.pieces, .{ .x = p.x, .y = y + 0.4, .z = p.z }, math.up, headroom) != null) return null;
-        }
-    }
-
-    const mean = sum / n;
-
-    for (0..5) |i| {
-        const x = (@as(f32, @floatFromInt(i)) / 2 - 1) * half_width;
-
-        for ([_]f32{ 0.6, 1.6 }) |up| {
-            const from = court.spot(x, -half_length).add(.{ .y = mean - court.at.y + up });
-
-            if (movement.raycast(world.pieces, from, court.along, half_length * 2) != null) return null;
-        }
-    }
-
-    for (0..7) |j| {
-        const z = (@as(f32, @floatFromInt(j)) / 3 - 1) * half_length;
-        const from = court.spot(-half_width, z).add(.{ .y = mean - court.at.y + 1 });
-
-        if (movement.raycast(world.pieces, from, court.across, half_width * 2) != null) return null;
-    }
-
-    if (picky > 0 and blocked(court, half_width + 1, half_length + 1, mean, high + 0.06)) return null;
-    if (picky > 1 and blocked(cameraStrip(court), half_width * 0.95, cam_back / 2 + 0.6, mean, mean + 0.8)) return null;
-    if (picky > 1 and shaded(court, mean)) return null;
-    if (picky > 2 and overgrown(court, mean)) return null;
-
-    return .{ .spread = high - low, .mean = mean };
-}
-
-fn shaded(court: Court, mean: f32) bool {
-    const side = sign(team.of(game_mod.you));
-
-    for ([_][]const world.Placement{ world.placements, world.scenery }) |group| {
-        for (group) |pl| {
-            const info = shared.props.info(pl.kind);
-
-            if (info.group != .tree and (!info.foliage or info.group == .ground)) continue;
-            if (pl.pos.y + info.max[1] * pl.scale < mean + 1.3 or pl.pos.y + info.min[1] * pl.scale > mean + 5) continue;
-
-            const r = @max(@max(-info.min[0], info.max[0]), @max(-info.min[2], info.max[2])) * pl.scale + 0.4;
-            const at = court.local(pl.pos);
-            const back = at[1] * side;
-
-            if (@abs(at[0]) < half_width + 0.7 + r and back > -(half_length + 0.3 + r) and back < half_length + cam_back + 1.2 + r) return true;
-        }
-    }
-
-    return false;
-}
-
-fn cameraStrip(court: Court) Court {
-    var strip = court;
-
-    strip.at = court.spot(0, (half_length + 0.6 + cam_back / 2) * sign(team.of(game_mod.you)));
-
-    return strip;
-}
-
-fn blocked(court: Court, wide: f32, long: f32, mean: f32, low: f32) bool {
-    var near = shared.grid.rect(world.pieces, shared.geom.Rect.around(court.at, @sqrt(wide * wide + long * long)));
-
-    while (near.next()) |piece| {
-        const b = piece.shape.bounds();
-
-        if (b.max.y < low or b.min.y > mean + 4.2) continue;
-
-        const half = b.max.sub(b.min).scale(0.5);
-        const from = b.min.add(half).sub(court.at);
-
-        if (@abs(from.x) > half.x + wide * @abs(court.across.x) + long * @abs(court.along.x)) continue;
-        if (@abs(from.z) > half.z + wide * @abs(court.across.z) + long * @abs(court.along.z)) continue;
-        if (@abs(from.x * court.across.x + from.z * court.across.z) > wide + half.x * @abs(court.across.x) + half.z * @abs(court.across.z)) continue;
-        if (@abs(from.x * court.along.x + from.z * court.along.z) > long + half.x * @abs(court.along.x) + half.z * @abs(court.along.z)) continue;
-
-        return true;
-    }
-
-    return false;
-}
-
-fn overgrown(court: Court, mean: f32) bool {
-    const side = sign(team.of(game_mod.you));
-
-    for (world.placements) |pl| {
-        const l = court.local(pl.pos);
-
-        if (@abs(l[0]) > 20 or @abs(l[1]) > 30) continue;
-
-        const info = shared.props.info(pl.kind);
-
-        if (info.collide != .none and !info.foliage) continue;
-
-        const wide = @max(info.max[0] - info.min[0], info.max[2] - info.min[2]) * pl.scale;
-        const top = pl.pos.y + info.max[1] * pl.scale - mean;
-
-        if (!info.foliage and wide > 6) continue;
-        if (top < 0.45 or pl.pos.y + info.min[1] * pl.scale > mean + 5) continue;
-
-        const reach = wide * 0.42;
-        const back = l[1] * side;
-
-        if (@abs(l[0]) > half_width + 0.6 + reach) continue;
-        if (back < -(half_length + 0.6 + reach) or back > half_length + (if (top > 1.3) cam_back + 1.2 else 0.6) + reach) continue;
-
-        return true;
-    }
-
-    return false;
-}
-
 fn levelAt(court: Court, p: Vec3) f32 {
-    const y = floorAt(p.x, p.z, court.at.y) orelse return court.at.y;
+    const y = shuttle.placement.floorAt(p.x, p.z, court.at.y) orelse return court.at.y;
 
     return if (@abs(y - court.at.y) > spread + 0.12) court.at.y else y;
 }
@@ -418,160 +279,21 @@ pub fn corner(i: usize, j: usize) Vec3 {
     return .{ .x = p.x, .y = floor[j][i], .z = p.z };
 }
 
-fn wet(x: f32, z: f32, y: f32) bool {
-    return if (shared.terrain.waterSurface(x, z)) |w| w > y - 0.3 else false;
-}
-
-const Search = struct {
-    best: ?Court = null,
-    least: f32,
-
-    fn look(s: *Search, x: f32, z: f32, near: f32) void {
-        const y = floorAt(x, z, near) orelse return;
-
-        if (wet(x, z, y)) return;
-
-        for (0..turns) |t| {
-            const along = math.flatDir(@as(f32, @floatFromInt(t)) / turns * std.math.pi);
-
-            if (s.tried(x, y, z, along)) return;
-            if (picky > 1 and s.tried(x, y, z, along.scale(-1))) return;
-        }
-    }
-
-    fn tried(s: *Search, x: f32, y: f32, z: f32, along: Vec3) bool {
-        const court: Court = .{ .at = .{ .x = x, .y = y, .z = z }, .along = along, .across = math.up.cross(along).normalize() };
-        const found = rough(court, s.least) orelse return false;
-
-        s.least = found.spread;
-        s.best = court;
-        s.best.?.at.y = found.mean;
-
-        return s.done();
-    }
-
-    fn done(s: Search) bool {
-        return s.least < 0.03;
-    }
-};
-
-pub fn findCourt(limit: f32) ?Court {
-    var s: Search = .{ .least = limit };
-
-    for (world.spawns) |p| {
-        s.look(p.x, p.z, p.y);
-
-        if (s.done()) break;
-    }
-
-    const steps: i32 = @intFromFloat((shared.terrain.play - half_length) / stride);
-    var ring: i32 = 0;
-
-    while (ring <= steps and !s.done()) : (ring += 1) {
-        var i = -ring;
-
-        while (i <= ring) : (i += 1) {
-            var j = -ring;
-
-            while (j <= ring) : (j += if (@abs(i) == ring or ring == 0) 1 else 2 * ring) {
-                const x = @as(f32, @floatFromInt(i)) * stride;
-                const z = @as(f32, @floatFromInt(j)) * stride;
-
-                s.look(x, z, shared.terrain.height(x, z));
-
-                if (s.done()) break;
-            }
-
-            if (s.done()) break;
-        }
-    }
-
-    spread = s.least;
-
-    return s.best;
-}
-
-const wide_sizes = [_]f32{ 1, 0.86, 0.78 };
-const slim_sizes = [_]f32{ 0.7, 0.65, 0.6 };
-const plaza: [2]f32 = .{ 46, -54 };
-
-fn plazaCourt(size: shuttle.Size) ?Court {
-    if (shared.terrain.current != .islands) return null;
-
-    for ([_]u2{ 3, 2 }) |care| {
-        picky = care;
-
-        for (wide_sizes ++ slim_sizes) |k| {
-            half_width = size.half_width * k;
-
-            var s: Search = .{ .least = roughest };
-
-            s.look(plaza[0], plaza[1], shared.terrain.height(plaza[0], plaza[1]));
-
-            if (s.best) |c| {
-                spread = s.least;
-
-                return c;
-            }
-        }
-    }
-
-    return null;
-}
-
-fn sizedCourt(size: shuttle.Size, sizes: []const f32, care: u2, limit: f32) ?Court {
-    picky = care;
-
-    for (sizes) |k| {
-        half_width = size.half_width * k;
-
-        if (findCourt(limit)) |c| return c;
-    }
-
-    return null;
-}
-
-fn widestCourt() ?Court {
-    const size = if (duel) shuttle.single else shuttle.squad;
-
-    half_length = shuttle.single.half_length;
-
-    if (plazaCourt(size)) |c| return c;
-
-    for ([_][]const f32{ &wide_sizes, &slim_sizes }, [_]f32{ size.half_length, shuttle.single.half_length }) |sizes, long| {
-        half_length = long;
-
-        for ([_]u2{ 3, 2, 1 }) |care| {
-            for ([_]f32{ 0.12, roughest }) |limit| {
-                if (sizedCourt(size, sizes, care, limit)) |c| return c;
-            }
-        }
-    }
-
-    half_length = size.half_length;
-
-    for ([_]f32{ roughest, 1.5, 3 }) |limit| {
-        for ([_]u2{ 1, 0 }) |care| {
-            if (sizedCourt(size, &wide_sizes, care, limit)) |c| return c;
-        }
-    }
-
-    half_width = size.half_width;
-
-    return null;
-}
-
 pub fn start(g: *Game) void {
     const map = shared.terrain.current;
 
     if (court_map != map or court_duel != duel) {
-        found_court = widestCourt() orelse .{ .at = .{ .y = shared.terrain.height(0, 0) } };
+        const layout = shuttle.placement.locate(duel, false);
+        found_court = layout.court;
+        half_width = layout.width;
+        half_length = layout.length;
+        spread = layout.spread;
         court_map = map;
         court_duel = duel;
         measure(found_court);
     }
 
-    state = .{ .court = found_court, .server = if (auto) team.of(game_mod.you) else if (g.rand() < 0.5) 0 else 1 };
+    state = .{ .court = found_court, .server = if (auto) sideOfSlot(game_mod.you) else if (g.rand() < 0.5) 0 else 1 };
     state.cam_room = cameraRoom();
 }
 
@@ -612,7 +334,8 @@ pub fn chase(g: *const Game) bool {
 }
 
 fn serverSlot() usize {
-    return if (state.server == team.of(game_mod.you)) game_mod.you else state.server;
+    if (hosted) return displaySlot(net_server);
+    return if (state.server == sideOfSlot(game_mod.you)) game_mod.you else state.server;
 }
 
 fn serving(slot: usize) bool {
@@ -696,7 +419,7 @@ pub fn slid(slot: usize) f32 {
 }
 
 pub fn heldAt(g: *const Game, slot: usize) Vec3 {
-    const way = ahead(team.of(@intCast(slot)));
+    const way = ahead(sideOfSlot(slot));
     const pos = bodyOf(g, slot).pos;
 
     return pos.add(way.scale(0.62)).add(way.cross(math.up).scale(0.12)).add(.{ .y = 0.98 });
@@ -707,12 +430,12 @@ fn hold(g: *Game) void {
 
     g.projectiles.spawn(.{ .kind = .grenade, .ball = true, .pos = heldAt(g, by), .vel = .{}, .life = 60, .gravity = shuttle.gravity, .splash = blast, .damage = 0, .knockback = 9, .owner = @intCast(by), .live = true });
     state.held = true;
-    state.hitter = team.of(@intCast(by));
+    state.hitter = sideOfSlot(by);
     state.hits = 0;
 }
 
 fn asking(g: *const Game, slot: usize, from: f32) shuttle.Asking {
-    const side = team.of(@intCast(slot));
+    const side = sideOfSlot(slot);
     const body = bodyOf(g, slot).pos;
     const local = state.court.local(body);
     const own = slot == game_mod.you;
@@ -778,7 +501,7 @@ fn press(g: *Game, slot: usize, button: Button) bool {
         return true;
     }
 
-    const c: ?shuttle.Contact = if (incoming(team.of(@intCast(slot)))) meetingFor(g, slot, button, state.t + early_most) else null;
+    const c: ?shuttle.Contact = if (incoming(sideOfSlot(slot))) meetingFor(g, slot, button, state.t + early_most) else null;
 
     if (c) |m| {
         s.live = true;
@@ -801,33 +524,26 @@ fn press(g: *Game, slot: usize, button: Button) bool {
     }
 
     const pos = bodyOf(g, slot).pos;
-    const near = if (ball(g)) |p| p.pos else pos.add(ahead(team.of(@intCast(slot))));
-    const right = ahead(team.of(@intCast(slot))).cross(math.up);
+    const near = if (ball(g)) |p| p.pos else pos.add(ahead(sideOfSlot(slot)));
+    const right = ahead(sideOfSlot(slot)).cross(math.up);
     const across = near.sub(pos).dot(right);
 
     s.stand = pos;
     s.stroke = if (button == .smash or button == .clear) .overhead else if (across >= 0) .forehand else .backhand;
-    s.at = pos.add(ahead(team.of(@intCast(slot))).scale(0.6)).add(right.scale(if (s.stroke == .backhand) -0.6 else 0.45)).add(.{ .y = if (s.stroke == .overhead) 2.25 else 1.3 });
+    s.at = pos.add(ahead(sideOfSlot(slot)).scale(0.6)).add(right.scale(if (s.stroke == .backhand) -0.6 else 0.45)).add(.{ .y = if (s.stroke == .overhead) 2.25 else 1.3 });
 
     return true;
 }
 
 fn deepOf(shot: Shot) f32 {
-    return half_length * @as(f32, switch (shot) {
-        .clear => 0.93,
-        .lift => 0.9,
-        .drive => 0.7,
-        .smash => 0.68,
-        .drop => 0.25,
-        .net => 0.17,
-    });
+    return shuttle.shotDepth(shot, half_length);
 }
 
 fn ownTarget(g: *const Game, shot: Shot, grade: Grade, serve: bool) Vec3 {
-    const side = team.of(game_mod.you);
+    const side = sideOfSlot(game_mod.you);
     const right = ahead(side).cross(math.up).dot(state.court.across);
     const weak = grade == .early or grade == .late;
-    var deep = deepOf(shot);
+    const deep = deepOf(shot);
     var x: f32 = state.steer[0] * right * half_width * @as(f32, if (weak) 0.45 else if (grade == .perfect) 0.88 else 0.76);
 
     if (!chase(g)) {
@@ -838,17 +554,7 @@ fn ownTarget(g: *const Game, shot: Shot, grade: Grade, serve: bool) Vec3 {
         x += if (along > 0.2) from[0] + way.dot(state.court.across) / along * (@abs(from[1]) + deep) else 0;
     }
 
-    if (serve) deep = @max(deep, half_length * 0.42);
-
-    const by = state.steer[1] * half_length * @as(f32, switch (shot) {
-        .drive, .smash => 0.2,
-        .clear, .lift => if (state.steer[1] > 0) 0.18 else 0.03,
-        .drop, .net => 0.07,
-    });
-
-    if (weak) deep = std.math.lerp(deep, half_length * 0.6, 0.35);
-
-    return within(x, deep - by, 1 - side);
+    return within(x, shuttle.aimDepth(shot, half_length, state.steer[1], grade, serve), 1 - side);
 }
 
 fn emptiest(g: *const Game, side: u8) f32 {
@@ -856,7 +562,7 @@ fn emptiest(g: *const Game, side: u8) f32 {
     var n: f32 = 0;
 
     for (0..slots) |i| {
-        if (team.of(@intCast(i)) != side or !playerIn(g, i)) continue;
+        if (sideOfSlot(i) != side or !playerIn(g, i)) continue;
 
         sum += state.court.local(bodyOf(g, i).pos)[0];
         n += 1;
@@ -934,7 +640,7 @@ fn plan(g: *Game) void {
     p.* = .{ .ready = true, .slot = 255, .react = react + 0.06 * g.rand() };
 
     for (0..slots) |i| {
-        if (team.of(@intCast(i)) != side or !playerIn(g, i)) continue;
+        if (sideOfSlot(i) != side or !playerIn(g, i)) continue;
 
         var a = asking(g, i, 0.12);
         var found: ?shuttle.Contact = null;
@@ -974,7 +680,7 @@ fn plan(g: *Game) void {
 fn struck(g: *Game, p: *Projectile, slot: usize) void {
     const s = &state.swings[slot];
     const own = slot == game_mod.you;
-    const side = team.of(@intCast(slot));
+    const side = sideOfSlot(slot);
     const at = if (s.serve) heldAt(g, slot) else s.at;
     const floor_y = state.court.at.y;
     const deep = @abs(state.court.local(at)[1]);
@@ -986,7 +692,7 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
 
     if (serve) {
         grade = .good;
-        shot = if (button == .clear) .lift else if (button == .drop) .net else .drive;
+        shot = shuttle.serveShot(button);
         state.hits = 1;
     } else state.hits += 1;
 
@@ -1071,6 +777,10 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
     state.fell = at;
     state.best = @max(state.best, state.hits);
     g.score[state.winner] += 1;
+    pointEffects(g, at, l);
+}
+
+fn pointEffects(g: *Game, at: Vec3, l: [2]f32) void {
     state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
     const burst = at.add(.{ .y = 0.15 });
 
@@ -1101,6 +811,7 @@ pub fn giveOf(slot: usize) Give {
 }
 
 pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
+    if (hosted) return;
     if (state.phase == .serve) {
         const by = serverSlot();
         const s = &state.swings[by];
@@ -1139,7 +850,7 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
     p.spin += dt * (5 + p.vel.length() * 0.5);
 
     for (&state.swings, 0..) |*s, i| {
-        if (!s.live or s.met or s.serve or s.miss == .whiff or team.of(@intCast(i)) == state.hitter) continue;
+        if (!s.live or s.met or s.serve or s.miss == .whiff or sideOfSlot(i) == state.hitter) continue;
         if (s.meet > next or !playerIn(g, i)) continue;
 
         struck(g, p, i);
@@ -1197,8 +908,8 @@ pub fn seenSpot(g: *const Game, p: Vec3) Vec3 {
 fn foresee(g: *const Game) void {
     const own = &state.swings[game_mod.you];
 
-    if (!incoming(team.of(game_mod.you)) or (own.live and own.winding())) {
-        if (!incoming(team.of(game_mod.you))) state.ideal = null;
+    if (!incoming(sideOfSlot(game_mod.you)) or (own.live and own.winding())) {
+        if (!incoming(sideOfSlot(game_mod.you))) state.ideal = null;
 
         return;
     }
@@ -1207,7 +918,7 @@ fn foresee(g: *const Game) void {
 }
 
 pub fn guide(slot: usize, body: *movement.Player) void {
-    if (!active()) return;
+    if (!active() or (hosted and serial == null)) return;
 
     const s = &state.swings[slot];
 
@@ -1243,7 +954,7 @@ pub fn guide(slot: usize, body: *movement.Player) void {
     }
 
     const court = state.court;
-    const side = sign(team.of(@intCast(slot)));
+    const side = sign(sideOfSlot(slot));
     const at = court.local(body.pos);
     const over = near_side - at[1] * side;
     const wide = @max(0, @abs(at[0]) - half_width - 1.4) * std.math.sign(at[0]);
@@ -1262,7 +973,7 @@ pub fn guide(slot: usize, body: *movement.Player) void {
 
 pub fn steer(g: *Game, slot: usize, dt: f32) void {
     const b = &g.bots.items[slot];
-    const side = team.of(@intCast(slot));
+    const side = sideOfSlot(slot);
     const p = &state.plans[side];
     const s = &state.swings[slot];
     const mine = incoming(side) and p.ready and p.slot == slot;
@@ -1335,6 +1046,7 @@ pub fn tick(g: *Game, dt: f32) void {
 
     foresee(g);
     follow(g, dt);
+    if (hosted) return;
 
     switch (state.phase) {
         .serve => {
@@ -1359,12 +1071,115 @@ pub fn tick(g: *Game, dt: f32) void {
     }
 }
 
+// Keep local input and the follow camera responsive between server packets.
+// Only a new stroke rebuilds the flight, including after a mid-rally join.
+pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
+    if (!hosted) return;
+    const u = latest.badminton orelse return;
+    const first = serial == null;
+    const changed = serial != u.serial;
+    const new_packet = packet_at != latest.time;
+    const fell = state.phase != .point or changed;
+    if (first) {
+        state = .{ .court = u.layout.court };
+        half_length = u.layout.length;
+        half_width = u.layout.width;
+        spread = u.layout.spread;
+        measure(state.court);
+        state.cam_room = cameraRoom();
+        g.yaw = facing(sideOfSlot(game_mod.you));
+        g.pitch = 0;
+    }
+    if (changed) {
+        net_press = null;
+        if (u.phase == .serve and g.match_phase == .results) {
+            g.yaw = facing(sideOfSlot(game_mod.you));
+            state.cam_z = 0;
+            state.best = 0;
+        }
+    }
+    serial = u.serial;
+    packet_at = latest.time;
+    net_server = u.server;
+    state.server = team.of(u.server);
+    state.phase = u.phase;
+    g.score = .{ latest.score[0], latest.score[1] };
+    g.match_phase = latest.clock.phase;
+    if (u.phase != .point and ballOf(g) == null) hold(g);
+    state.hits = u.hits;
+    state.held = u.phase == .serve;
+    state.hitter = team.of(if (state.held) u.server else u.by);
+    if (changed and !state.held) {
+        state.last = state.flight;
+        state.last_t = state.t;
+        state.last_shot = state.shot;
+        state.flight = u.flight();
+        state.shot = u.shot;
+        state.landing = state.flight.landing();
+        state.hit_by = displaySlot(u.by);
+        state.hit_age = u.age;
+        state.hit_at = u.from;
+        state.hit_way = state.flight.velocity(0).normalize();
+        state.force = if (u.shot == .smash) 0.9 else 0.45;
+        state.held_for = 0.055 + 0.04 * state.force;
+        state.ideal = null;
+        const own = u.by == game_mod.my_slot;
+        const swing = &state.swings[state.hit_by];
+        swing.* = .{ .live = true, .met = true, .at = u.from, .shot = u.shot, .stroke = u.stroke, .grade = u.grade, .t = shuttle.swing_s + u.age, .lead = shuttle.swing_s, .serve = u.hits == 1, .dash = swing.dash, .way = swing.way };
+        if (u.phase == .rally and u.age < 0.2) {
+            parry.strings(g, u.from, own, @backingInt(u.shot), 0.8 + state.force);
+            if (own) {
+                state.grade = u.grade;
+                state.said = if (u.verdict == .net) "INTO THE NET" else named(u.shot, u.grade, u.hits == 1);
+                state.call_t = 0;
+                state.kmh = state.flight.velocity(0).length() * 3.6;
+                state.nudge = 0.4 + 0.6 * state.force;
+                state.own_spot = seenSpot(g, u.from);
+            }
+        }
+    }
+
+    switch (u.phase) {
+        .serve => {
+            state.wait = serve_wait - u.age;
+            state.t = 0;
+            if (ballOf(g)) |p| {
+                p.pos = heldAt(g, serverSlot());
+                p.vel = .{};
+                p.lived = 0;
+            }
+        },
+        .rally => {
+            state.t = @min(state.flight.lasts(), if (new_packet) u.age else @min(u.age + 0.1, state.t + dt));
+            if (ballOf(g)) |p| {
+                p.pos = state.flight.at(state.t);
+                p.vel = state.flight.velocity(state.t);
+                p.owner = if (u.by == game_mod.my_slot) game_mod.local_owner else u.by;
+                p.leg = state.t;
+                p.spin += dt * (5 + p.vel.length() * 0.5);
+                p.rally = @intCast(@min(255, state.hits));
+            }
+        },
+        .point => {
+            if (ballOf(g)) |p| p.active = false;
+            state.winner = state.server;
+            state.verdict = u.verdict;
+            state.wait = point_wait - u.age;
+            state.t = state.flight.lasts();
+            state.fell = state.landing;
+            state.best = @max(state.best, state.hits);
+            if (fell and !first) pointEffects(g, state.fell, state.court.local(state.fell));
+        },
+    }
+    tick(g, dt);
+}
+
 pub fn finished(g: *const Game) bool {
     return state.phase == .point and state.wait < point_wait * 0.3 and @max(g.score[0], g.score[1]) >= goal;
 }
 
 fn autoplay(g: *Game, c: *game_mod.Controls) void {
-    const side = team.of(game_mod.you);
+    const side = sideOfSlot(game_mod.you);
     const p = &state.plans[side];
     const mine = incoming(side) and p.ready and p.slot == game_mod.you;
     const reacting = incoming(side) and state.t < p.react;
@@ -1398,16 +1213,16 @@ pub fn drive(g: *Game, c: *game_mod.Controls) void {
     if (!active()) return;
 
     if (chase(g)) {
-        g.yaw = facing(team.of(game_mod.you));
+        g.yaw = facing(sideOfSlot(game_mod.you));
         g.pitch = 0;
     }
 
-    if (auto and playing(g)) {
+    if (auto and !hosted and playing(g)) {
         var own = c.*;
-        const pressed = state.plans[team.of(game_mod.you)].pressed;
+        const pressed = state.plans[sideOfSlot(game_mod.you)].pressed;
 
         autoplay(g, &own);
-        state.plans[team.of(game_mod.you)].pressed = pressed;
+        state.plans[sideOfSlot(game_mod.you)].pressed = pressed;
         c.forward = own.forward;
         c.right = own.right;
     }
@@ -1425,7 +1240,7 @@ pub fn drive(g: *Game, c: *game_mod.Controls) void {
 pub fn filter(g: *Game, c: *game_mod.Controls) void {
     if (!active()) return;
 
-    if (auto and playing(g)) autoplay(g, c);
+    if (auto and !hosted and playing(g)) autoplay(g, c);
 
     var pressed: ?Button = null;
 
@@ -1447,7 +1262,7 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
     if (c.dash and !state.dashing and swing.dash > dash_rest and !swing.busy() and state.phase == .rally) {
         const front = math.flatDir(g.yaw);
         const stick = front.scale(c.forward).add(front.cross(math.up).scale(c.right));
-        const own = incoming(team.of(game_mod.you));
+        const own = incoming(sideOfSlot(game_mod.you));
         const spot = if (state.ideal) |i| i.stand else state.landing;
         const to: Vec3 = if (stick.flatLength() > 0.3) stick else if (own) spot.sub(g.player.pos) else front;
 
@@ -1464,12 +1279,27 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
         if (state.queue_t > 0.15 or !playing(g)) {
             state.queued = null;
         } else if (press(g, game_mod.you, b)) {
+            if (hosted) {
+                const at = state.court.local(swing.at);
+                const shot = if (swing.serve) shuttle.serveShot(b) else shuttle.shotFor(b, swing.at.y - state.court.at.y, @abs(at[1]));
+                const target = ownTarget(g, shot, swing.grade, swing.serve);
+                const x = state.court.local(target)[0] / half_width;
+                sequence +%= 1;
+                net_press = .{
+                    .seq = sequence,
+                    .serial = serial orelse 0,
+                    .button = b,
+                    .x = @intFromFloat(std.math.clamp(x, -1, 1) * 127),
+                    .sight = !chase(g),
+                    .z = @intFromFloat(state.steer[1] * 127),
+                };
+            }
             state.queued = null;
             parried = true;
         }
     }
 
-    c.* = .{ .parry = parried };
+    c.* = .{ .parry = parried and !hosted };
 
     if (parried) g.parry.swat = .{};
 }
@@ -1482,7 +1312,7 @@ fn glance(to: Vec3, pitch: f32) f32 {
 
 fn follow(g: *Game, dt: f32) void {
     const spot = state.court.local(g.player.pos);
-    const near = @max(1, spot[1] * sign(team.of(game_mod.you)));
+    const near = @max(1, spot[1] * sign(sideOfSlot(game_mod.you)));
     const k = 1 - @exp(-dt * 7);
 
     if (state.cam_z == 0) {
@@ -1533,15 +1363,15 @@ fn lifted(p: Vec3) f32 {
 }
 
 fn courtWay() Vec3 {
-    return state.court.along.scale(-sign(team.of(game_mod.you)));
+    return state.court.along.scale(-sign(sideOfSlot(game_mod.you)));
 }
 
 fn cameraSpot(x: f32, z: f32) Vec3 {
-    return state.court.spot(x, (z + cam_back) * sign(team.of(game_mod.you))).add(courtWay().cross(math.up).normalize().scale(cam_side)).add(.{ .y = cam_high });
+    return state.court.spot(x, (z + cam_back) * sign(sideOfSlot(game_mod.you))).add(courtWay().cross(math.up).normalize().scale(cam_side)).add(.{ .y = cam_high });
 }
 
 fn cameraRoom() f32 {
-    const from = state.court.spot(0, (half_length - 1) * sign(team.of(game_mod.you))).add(.{ .y = 2.4 });
+    const from = state.court.spot(0, (half_length - 1) * sign(sideOfSlot(game_mod.you))).add(.{ .y = 2.4 });
     var room: f32 = 1;
 
     for ([_]f32{ -1, 0, 1 }) |x| {
@@ -1556,9 +1386,9 @@ fn cameraRoom() f32 {
 }
 
 pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
-    if (!active() or g.racing or !chase(g) or g.dead > 0) return null;
+    if (!active() or g.racing or !chase(g) or g.dead > 0 or (hosted and serial == null)) return null;
 
-    const side = sign(team.of(game_mod.you));
+    const side = sign(sideOfSlot(game_mod.you));
     const from = state.court.spot(state.cam_x, state.cam_z * side).add(.{ .y = 2.1 });
     const push = state.hit_way.scale(0.1 * state.nudge);
     const at = from.lerp(cameraSpot(state.cam_x, state.cam_z), state.cam_room).add(push);
@@ -1587,10 +1417,10 @@ pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
 pub fn title(g: *const Game) ?struct { text: [:0]const u8, mine: bool } {
     if (!playing(g)) return null;
 
-    const us = team.of(game_mod.you);
+    const us = sideOfSlot(game_mod.you);
 
     return switch (state.phase) {
-        .serve => .{ .text = if (state.server == us) "YOUR SERVE" else "THEIR SERVE", .mine = state.server == us },
+        .serve => .{ .text = if (serving(game_mod.you)) "YOUR SERVE" else if (state.server == us) "TEAMMATE SERVES" else "THEIR SERVE", .mine = state.server == us },
         .point => .{ .text = if (state.winner == us) "POINT" else "POINT LOST", .mine = state.winner == us },
         .rally => null,
     };
@@ -1617,7 +1447,7 @@ pub fn verdict(g: *const Game) ?struct { text: [:0]const u8, at: Vec3, mine: boo
             .net => "NET",
         },
         .at = state.fell.add(.{ .y = 0.9 }),
-        .mine = state.winner == team.of(game_mod.you),
+        .mine = state.winner == sideOfSlot(game_mod.you),
         .k = math.clamp01(t / 0.12),
         .alpha = math.clamp01((1.6 - t) * 4),
     };
@@ -1702,8 +1532,8 @@ test "the side a ball lands on loses the point and players stand on their own si
     for (0..6) |i| {
         const slot: u8 = @intCast(i);
 
-        try std.testing.expectEqual(team.of(slot), state.court.sideOf(home(slot)));
-        try std.testing.expect(state.court.holds(home(slot)));
+        try std.testing.expectEqual(sideOfSlot(slot), state.court.sideOf(home(slot)));
+        try std.testing.expect(state.court.holds(home(slot), .{ .half_length = half_length, .half_width = half_width }));
     }
 }
 
@@ -1721,7 +1551,7 @@ test "every shot comes down inside the court where a player can hit it out of th
                 const f = flown(shot, from, to, @intCast(n), .perfect);
                 const c = shuttle.contact(&f, .{ .body = to, .ahead = .{ .z = -1 }, .net = state.court.spot(to.x, 0), .from = 0.1, .now = 0 });
 
-                try std.testing.expect(state.court.holds(f.landing()));
+                try std.testing.expect(state.court.holds(f.landing(), .{ .half_length = half_length, .half_width = half_width }));
                 try std.testing.expect(c != null);
                 try std.testing.expect(c.?.at.z > 0);
             }
@@ -1741,7 +1571,7 @@ test "a serve from anywhere up to the net goes over it and lands inside" {
             const f = flown(shot, from, within(-2, if (shot == .lift) 6.6 else 4, 1), 0, .good);
 
             try std.testing.expect(f.landing().z > 0);
-            try std.testing.expect(state.court.holds(f.landing()));
+            try std.testing.expect(state.court.holds(f.landing(), .{ .half_length = half_length, .half_width = half_width }));
         }
     }
 }

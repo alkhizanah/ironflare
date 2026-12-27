@@ -51,16 +51,16 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Kestrel", .dir = "kestrel", .hp = 850, .top = 86, .stall = 26, .agility = 1.35, .missiles = 4, .radius = 7.61, .height = 5.75 },
-    .{ .name = "Lancer", .dir = "lancer", .hp = 780, .top = 92, .stall = 28, .agility = 1.2, .missiles = 2, .radius = 7.8, .height = 3.77 },
-    .{ .name = "Harrow", .dir = "harrow", .hp = 800, .top = 84, .stall = 24, .agility = 1.45, .missiles = 4, .radius = 7.3, .height = 4.45 },
-    .{ .name = "Monsoon", .dir = "monsoon", .hp = 860, .top = 85, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 7.45, .height = 5.22 },
-    .{ .name = "Gale", .dir = "gale", .hp = 880, .top = 89, .stall = 25, .agility = 1.42, .missiles = 4, .radius = 8, .height = 5.94 },
-    .{ .name = "Cobra", .dir = "cobra", .hp = 840, .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.6, .height = 5.22 },
-    .{ .name = "Sickle", .dir = "sickle", .hp = 980, .top = 90, .stall = 27, .agility = 1.5, .missiles = 6, .radius = 10.5, .height = 4.69 },
-    .{ .name = "Marlin", .dir = "marlin", .hp = 950, .top = 84, .stall = 25, .agility = 1.25, .missiles = 4, .radius = 8.55, .height = 4.54 },
-    .{ .name = "Specter", .dir = "specter", .hp = 900, .top = 96, .stall = 30, .agility = 1.4, .missiles = 3, .radius = 9.25, .height = 1.96 },
-    .{ .name = "Nightfall", .dir = "nightfall", .hp = 1700, .top = 70, .stall = 22, .agility = 0.7, .missiles = 6, .radius = 10.68, .height = 1.87, .gun = 0.08, .scale = 0.7 },
+    .{ .name = "Kestrel", .dir = "kestrel", .hp = shared.hangar.hull_hp[0], .top = 86, .stall = 26, .agility = 1.35, .missiles = 4, .radius = 7.61, .height = 5.75 },
+    .{ .name = "Lancer", .dir = "lancer", .hp = shared.hangar.hull_hp[1], .top = 92, .stall = 28, .agility = 1.2, .missiles = 2, .radius = 7.8, .height = 3.77 },
+    .{ .name = "Harrow", .dir = "harrow", .hp = shared.hangar.hull_hp[2], .top = 84, .stall = 24, .agility = 1.45, .missiles = 4, .radius = 7.3, .height = 4.45 },
+    .{ .name = "Monsoon", .dir = "monsoon", .hp = shared.hangar.hull_hp[3], .top = 85, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 7.45, .height = 5.22 },
+    .{ .name = "Gale", .dir = "gale", .hp = shared.hangar.hull_hp[4], .top = 89, .stall = 25, .agility = 1.42, .missiles = 4, .radius = 8, .height = 5.94 },
+    .{ .name = "Cobra", .dir = "cobra", .hp = shared.hangar.hull_hp[5], .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.6, .height = 5.22 },
+    .{ .name = "Sickle", .dir = "sickle", .hp = shared.hangar.hull_hp[6], .top = 90, .stall = 27, .agility = 1.5, .missiles = 6, .radius = 10.5, .height = 4.69 },
+    .{ .name = "Marlin", .dir = "marlin", .hp = shared.hangar.hull_hp[7], .top = 84, .stall = 25, .agility = 1.25, .missiles = 4, .radius = 8.55, .height = 4.54 },
+    .{ .name = "Specter", .dir = "specter", .hp = shared.hangar.hull_hp[8], .top = 96, .stall = 30, .agility = 1.4, .missiles = 3, .radius = 9.25, .height = 1.96 },
+    .{ .name = "Nightfall", .dir = "nightfall", .hp = shared.hangar.hull_hp[9], .top = 70, .stall = 22, .agility = 0.7, .missiles = 6, .radius = 10.68, .height = 1.87, .gun = 0.08, .scale = 0.7 },
 };
 
 pub const count = specs.len;
@@ -1291,7 +1291,8 @@ fn collideWorld(g: *Game, a: *Craft, i: usize) void {
 pub fn damage(g: *Game, i: usize, amount: f32) void {
     const a = &crafts[i];
 
-    if (!a.alive() or a.remote) return;
+    if (!a.alive()) return;
+    if (@import("battleonline.zig").strike(.{ .jet = @intCast(i) }, amount) or a.remote) return;
     if (amount < 1e5 and @import("battle.zig").warded(.{ .jet = @intCast(i) })) return;
 
     a.since_hurt = 0;

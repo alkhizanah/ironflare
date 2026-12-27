@@ -1287,7 +1287,7 @@ fn banner(g: *const Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) voi
 
     const line = if (call) |t| t.text else switch (g.banner_kind) {
         .none => return,
-        .erased => print(buf, "DOWN  BACK IN {d:.1}", .{@max(0, g.dead)}),
+        .erased => if (net.survival_live) "DOWN  ONE LIFE PER RUN" else print(buf, "DOWN  BACK IN {d:.1}", .{@max(0, g.dead)}),
     };
     const sub: [:0]const u8 = tennis.help(g) orelse "";
     const color = if (call) |t| (if (t.mine) kit.ally else kit.red) else switch (g.banner_kind) {

@@ -1486,6 +1486,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     if (!v.alive()) return;
 
+    if (@import("battleonline.zig").strike(.{ .vehicle = @intCast(i) }, amount)) return;
     if ((seat != i and !arms.live()) or v.remote) return;
     if (amount < 1e5 and battle.warded(.{ .vehicle = @intCast(i) })) return;
 

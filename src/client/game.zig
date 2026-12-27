@@ -157,6 +157,7 @@ fn sideLists() *const team.Sides {
 }
 
 pub fn friendly(slot: usize) bool {
+    if (survival.coop()) return slot < shared.survival.crew_slots and slot != my_slot;
     if (battle.active()) return battle.mates(you, slot);
 
     return team_mode.active() and slot < shared.net.max_slots and team.allied(team_mode, my_slot, @intCast(slot));
@@ -165,14 +166,21 @@ pub fn friendly(slot: usize) bool {
 pub fn hostileSlot(a: usize, b: usize) bool {
     if (battle.active()) return a != b and !battle.mates(a, b);
 
+    if (survival.coop()) return (a < shared.survival.crew_slots) != (b < shared.survival.crew_slots);
     if (survival.active() and a != you and b != you) return false;
 
     return a < shared.net.max_slots and b < shared.net.max_slots and team.hostile(team_mode, @intCast(a), @intCast(b));
 }
 
+fn hostileToPlayer(shooter: usize) bool {
+    // The offline player index can belong to an enemy in a full co-op room.
+    return hostileSlot(shooter, if (survival.coop()) my_slot else you);
+}
+
 pub fn winScore() u16 {
     if (std.c.getenv("DF_TDMWIN")) |v| return std.fmt.parseInt(u16, std.mem.sliceTo(v, 0), 10) catch team_mode.winScore();
 
+    if (battle.online()) return battle.goal();
     if (points.active()) return points.m.state.goal();
 
     return if (tennis.active()) tennis.goal else team_mode.winScore();
@@ -1313,7 +1321,13 @@ pub const Game = struct {
             g.accumulator -= movement.dt;
         }
 
-        if (!g.racing and g.player.pos.y < movement.kill_y) if (battle.active()) battle.rescue(g, you) else g.respawn();
+        if (!g.racing and g.player.pos.y < movement.kill_y) {
+            if (survival.coop()) {
+                // Keep the fall visible to the server until it confirms death.
+                g.player.pos.y = movement.kill_y - 1;
+                g.player.vel = .{};
+            } else if (battle.active()) battle.rescue(g, you) else g.respawn();
+        }
     }
 
     fn stepBot(g: *Game, i: usize) void {
@@ -1739,7 +1753,7 @@ pub const Game = struct {
             g.dead -= dt;
             g.ads = 0;
 
-            if (g.dead <= 0) if (battle.active()) {
+            if (g.dead <= 0) if (battle.active() or survival.coop()) {
                 g.dead = 0.01;
             } else g.respawn();
         } else {
@@ -3093,7 +3107,7 @@ pub const Game = struct {
             landed = true;
         }
 
-        if (g.dead <= 0 and hostileSlot(shooter, you)) if (geom.raySphere(from, way, best, g.player.center(), 0.6)) |t| {
+        if (g.dead <= 0 and hostileToPlayer(shooter)) if (geom.raySphere(from, way, best, g.player.center(), 0.6)) |t| {
             best = t;
             landed = true;
         };
@@ -3110,7 +3124,7 @@ pub const Game = struct {
         g.blastShake(at, spec.splash);
         g.feelBlast(at, spec.splash);
 
-        if (g.dead > 0 or !hostileSlot(shooter, you)) return;
+        if (g.dead > 0 or !hostileToPlayer(shooter)) return;
 
         driving.splash(g, at, spec.splash, spec.blast * (if (g.bots.items[shooter].human) @as(f32, 1) else weapons.bot_blast));
 
@@ -3143,7 +3157,7 @@ pub const Game = struct {
 
     fn explodeAround(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32, struck: Struck) void {
         const bots_beam = struck.beam and g.blast_by != local_owner;
-        const harmless = bots_beam and !hostileSlot(g.blast_by, you);
+        const harmless = bots_beam and !hostileToPlayer(g.blast_by);
 
         if (!harmless) {
             driving.splash(g, at, radius, damage);
@@ -3182,7 +3196,7 @@ pub const Game = struct {
 
         if (g.blast_by == local_owner) return g.hurt(damage * f * 0.12, at);
 
-        if (struck.slot == you or !hostileSlot(g.blast_by, you)) return;
+        if (struck.slot == you or !hostileToPlayer(g.blast_by)) return;
 
         g.hit_by = g.blast_by;
         g.hurt(damage * f * botDamage(), at);
@@ -4658,22 +4672,22 @@ pub const Game = struct {
             }
         }
 
-        if (points.playing(g)) {
+        if (battle.playing(g)) {
             g.match_left = @as(f32, @floatFromInt(shared.net.default_minutes)) * 60;
-            points.tick(g, dt);
+            battle.tick(g, dt);
 
-            if (points.finished()) {
+            if (battle.finished()) {
                 g.match_phase = .results;
                 g.match_left = shared.net.results_s;
                 g.match_sync = 0;
             }
         }
 
-        if (battle.playing(g)) {
+        if (points.playing(g)) {
             g.match_left = @as(f32, @floatFromInt(shared.net.default_minutes)) * 60;
-            battle.tick(g, dt);
+            points.tick(g, dt);
 
-            if (battle.finished()) {
+            if (points.finished()) {
                 g.match_phase = .results;
                 g.match_left = shared.net.results_s;
                 g.match_sync = 0;

@@ -188,7 +188,7 @@ pub fn nearest(g: *const Game) ?usize {
     const at = g.player.pos;
 
     for (trucks, 0..) |t, i| {
-        if (!t.alive() or crews.pilotOf(.truck, i) != null) continue;
+        if (!t.alive() or crews.pilotOf(.truck, i) != null or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
         const q = arms.within(boxOf(t), at.add(.{ .y = 0.9 }));
 
@@ -239,7 +239,7 @@ pub fn tick(g: *Game, c: Controls) void {
     const dt = movement.dt;
 
     for (&trucks, 0..) |*t, i| {
-        if (!t.alive()) continue;
+        if (!t.alive() or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
         const mine = seat == i;
         const drives = mine and place == 0;
@@ -418,6 +418,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
     const t = &trucks[i];
 
     if (!t.alive()) return;
+    if (@import("battleonline.zig").strike(arms.truckTarget(i), amount)) return;
     if (amount < 1e5 and @import("battle.zig").warded(arms.truckTarget(i))) return;
 
     t.hp -= amount;

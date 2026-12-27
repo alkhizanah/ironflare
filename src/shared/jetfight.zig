@@ -274,6 +274,27 @@ pub const Fight = struct {
         return @as(f32, @floatFromInt(f.dice >> 8)) / 16777216;
     }
 
+    // A human takes a bot's place only after loading and choosing an aircraft.
+    // Retire the previous pilot's ordnance before reusing the seat.
+    pub fn pilot(f: *Fight, i: usize, kind: ?u8) void {
+        for (&f.bullets) |*b| {
+            if (b.owner == i) b.active = false;
+        }
+        for (&f.missiles) |*m| {
+            if (m.owner == i) m.active = false;
+            if (guided.same(m.target, .{ .jet = @intCast(i) })) m.target = .none;
+        }
+        f.wrecks[i] = .{};
+        f.fighters[i] = .{
+            .active = true,
+            .side = @intCast(i % 2),
+            .kind = kind orelse f.setup.roster[i % 2][(i / 2) % 2],
+            .bot = kind == null,
+            .mind = jetpilot.Mind.init(f.setup.level, f.roll()),
+        };
+        f.spawn(i, f.clock == 0);
+    }
+
     pub fn emit(f: *Fight, e: Event) void {
         if (f.event_count == event_cap) return;
 
@@ -580,9 +601,11 @@ pub const Fight = struct {
 
         p.flares -= 1;
         p.flare_wait = 1.2;
+        f.burst(p.fly);
+        f.emit(.{ .what = .flare, .at = p.fly.pos, .vel = p.fly.vel(), .who = @intCast(i) });
+    }
 
-        const s = p.fly;
-
+    fn burst(f: *Fight, s: jetflight.State) void {
         for (0..flare_burst) |n| {
             const k: f32 = @floatFromInt(n);
             const way: f32 = if (n % 2 == 0) 1 else -1;
@@ -591,8 +614,6 @@ pub const Fight = struct {
             f.flares[f.flare_next] = guided.dropFlare(s.pos.sub(s.fwd.scale(4 + k * 2)), s.vel().scale(0.72).add(out));
             f.flare_next = (f.flare_next + 1) % flare_cap;
         }
-
-        f.emit(.{ .what = .flare, .at = s.pos, .vel = s.vel(), .who = @intCast(i) });
     }
 
     fn shots(f: *Fight, dt: f32) void {
@@ -743,6 +764,11 @@ pub const Fight = struct {
             return;
         }
 
+        f.wreck(k, bullet);
+    }
+
+    fn wreck(f: *Fight, k: usize, bullet: bool) void {
+        const o = &f.fighters[k];
         const lean = vec(f.roll() - 0.5, f.roll() - 0.5, f.roll() - 0.5);
 
         f.wrecks[k] = .{
@@ -759,6 +785,60 @@ pub const Fight = struct {
             .breaks_at = if (bullet) 1.1 + f.roll() * 1.4 else 0.12 + f.roll() * 0.5,
             .seed = f.dice,
         };
+    }
+
+    // Client-only motion and tracers. Damage, lock-on, ammo and scores arrive
+    // from the worker. No AI or hit detection runs on a network replica.
+    pub fn present(f: *Fight, dt: f32) void {
+        for (&f.fighters, 0..) |*p, i| {
+            if (!p.active or !p.alive) continue;
+            const s = &p.fly;
+            if (i == you) {
+                var in = p.order.in;
+                f.fence(p, &in, dt);
+                jetflight.step(s, in, p.jet().flight, dt);
+            } else {
+                s.prev = s.pos;
+                s.fwd_prev = s.fwd;
+                s.up_prev = s.up;
+                s.pos = s.pos.add(s.vel().scale(dt));
+            }
+            p.gun_wait = @max(0, p.gun_wait - dt);
+            if (p.order.gun and !p.jammed and !f.over) {
+                const heat = p.heat;
+                f.gun(i);
+                p.heat = heat;
+                p.jammed = false;
+            }
+        }
+        for (&f.bullets) |*b| {
+            if (!b.active) continue;
+            b.prev = b.pos;
+            b.pos = b.pos.add(b.vel.scale(dt));
+            b.life -= dt;
+            if (b.life <= 0) b.active = false;
+        }
+        for (&f.missiles) |*m| {
+            if (!m.active) continue;
+            m.pos = m.pos.add(m.vel.scale(dt));
+            m.fuel -= dt;
+        }
+        for (&f.flares) |*fl| guided.flareStep(fl, dt);
+        const count = f.event_count;
+        f.fall(dt);
+        f.event_count = count;
+    }
+
+    pub fn presentEvent(f: *Fight, e: Event) void {
+        switch (e.what) {
+            .launch => f.missiles[e.slot] = guided.launch(.air, e.at, e.vel, e.who, .none),
+            .kill => f.wreck(e.who, e.gun),
+            .splash => f.wrecks[e.who].active = false,
+            .flare => f.burst(f.fighters[e.who].fly),
+            .blast, .fizzle => f.missiles[e.slot].active = false,
+            else => {},
+        }
+        f.emit(e);
     }
 
     fn fall(f: *Fight, dt: f32) void {

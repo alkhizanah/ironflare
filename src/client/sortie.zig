@@ -48,6 +48,7 @@ pub fn fromEnv() void {
 }
 
 pub fn deploy(g: *Game) bool {
+    if (!@import("battleonline.zig").available(choice.class, choice.kind)) return false;
     leaveAll();
 
     switch (choice.class) {
@@ -101,7 +102,7 @@ fn whereNow(g: *const Game) Vec3 {
     return g.player.pos;
 }
 
-fn leaveAll() void {
+pub fn leaveAll() void {
     air.seat = null;
     ships.seat = null;
     samtruck.seat = null;
@@ -354,11 +355,12 @@ fn clearSea(i: usize, at: Vec3, yaw: f32) bool {
 fn putJet(_: *Game, kind: u8, mine: bool) ?usize {
     const m = shared.maps.battle.current() orelse return null;
     const r = m.runway orelse return null;
-    const i = for (air.crafts, 0..) |c, k| {
+    const i = if (battle.online()) m.jets.len + game_mod.my_slot else for (air.crafts, 0..) |c, k| {
         if (k >= m.jets.len and !c.active) break k;
     } else for (air.crafts, 0..) |c, k| {
         if (k >= m.jets.len and crews.pilotOf(.jet, k) == null and air.seat != k and c.grounded) break k;
     } else return null;
+    if (i >= air.crafts.len) return null;
     const along = math.flatDir(r.yaw);
     const side = vec(along.z, 0, -along.x);
     const rows: usize = @intFromFloat(@max(1, (r.length - take_off - 30) / row_gap));
@@ -388,6 +390,7 @@ fn shipFor(g: *Game) ?usize {
 
     for (ships.ships, 0..) |s, i| {
         if (@backingInt(s.kind) != choice.kind or !s.active) continue;
+        if (@import("battleonline.zig").pilotOf(.{ .ship = @intCast(i) }) != null) continue;
 
         if (s.alive() and !captains.manned(i)) return i;
 
@@ -403,11 +406,11 @@ fn shipFor(g: *Game) ?usize {
 
 fn truckFor(g: *Game) ?usize {
     for (samtruck.trucks, 0..) |t, i| {
-        if (t.active and crews.pilotOf(.truck, i) == null) return i;
+        if (t.active and crews.pilotOf(.truck, i) == null and @import("battleonline.zig").pilotOf(arms.truckTarget(i)) == null) return i;
     }
 
     for (samtruck.trucks, 0..) |t, i| {
-        if (!t.active) continue;
+        if (!t.active or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
         if (crews.evict(g, .truck, i)) |bot| battle.recall(bot);
 

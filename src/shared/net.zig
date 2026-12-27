@@ -2,12 +2,13 @@ const std = @import("std");
 const math = @import("math.zig");
 const team = @import("team.zig");
 const points = @import("points.zig");
+const court = @import("badminton_match.zig");
 
 const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 31;
+pub const version: u8 = 32;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
@@ -25,7 +26,7 @@ pub const max_ground = 64;
 pub const max_air = 32;
 pub const max_parked = 20;
 
-pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, drone_input, drone_state, _ };
+pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, drone_input, drone_state, jet_input, jet_state, _ };
 
 pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, _ };
 
@@ -237,6 +238,9 @@ pub const RideKind = struct {
     pub const none: u8 = 0;
     pub const ground: u8 = 1;
     pub const air: u8 = 2;
+    pub const ship: u8 = 3;
+    pub const truck: u8 = 4;
+    pub const fighter: u8 = 5;
 };
 
 pub const RideFlag = struct {
@@ -252,6 +256,7 @@ pub const RideFlag = struct {
 pub const Ride = struct {
     kind: u8 = RideKind.none,
     index: u8 = 0,
+    model: u8 = 0,
     flags: u8 = 0,
     pos: Vec3 = .{},
     yaw: f32 = 0,
@@ -267,6 +272,7 @@ pub const Ride = struct {
         if (d.kind == RideKind.none) return;
 
         w.u8v(d.index);
+        if (d.kind == RideKind.fighter) w.u8v(d.model);
         w.u8v(d.flags);
         w.vec(d.pos);
         w.u16v(qyaw(d.yaw));
@@ -283,6 +289,7 @@ pub const Ride = struct {
         if (d.kind == RideKind.none) return d;
 
         d.index = r.u8v();
+        if (d.kind == RideKind.fighter) d.model = r.u8v();
         d.flags = r.u8v();
         d.pos = r.vec();
         d.yaw = dyaw(r.u16v());
@@ -292,7 +299,7 @@ pub const Ride = struct {
         d.steer = @as(f32, @floatFromInt(r.i8v())) / 100;
         d.gun = @as(f32, @floatFromInt(r.i8v())) / 200;
 
-        if (d.kind > RideKind.air) d.kind = RideKind.none;
+        if (d.kind > RideKind.fighter) d.kind = RideKind.none;
 
         return d;
     }
@@ -323,12 +330,20 @@ pub const Ride = struct {
         return switch (d.kind) {
             RideKind.ground => d.index < max_ground,
             RideKind.air => d.index < max_air,
+            RideKind.fighter => d.index < max_air and d.model < @import("hangar.zig").fleet.len,
+            RideKind.ship, RideKind.truck => d.index < @import("maps/battle_maps.zig").most_berths,
             else => false,
         };
     }
 };
 
-pub const EventKind = enum(u8) { fire, boom, swing, claim, back, block, deny, _ };
+pub const EventKind = enum(u8) { fire, boom, swing, claim, back, block, deny, salvo, _ };
+
+// Salvos carry effects only. Hull damage is acknowledged separately.
+pub const Salvo = struct {
+    pub const tracer: u8 = 3;
+    pub const flare: u8 = 4;
+};
 
 pub const Shot = struct {
     pub const rocket: u8 = 0;
@@ -484,6 +499,7 @@ pub const Hit = struct {
     splash: bool,
     view: u32,
     soft: bool = false,
+    hull: bool = false,
     shot: u16 = 0,
 
     pub fn write(h: Hit, w: *Writer) void {
@@ -491,7 +507,7 @@ pub const Hit = struct {
         w.u8v(h.target);
         w.u16v(@intFromFloat(std.math.clamp(h.amount * 10, 0, 65535)));
         w.vec(h.at);
-        w.u8v(@as(u8, @intFromBool(h.head)) | @as(u8, @intFromBool(h.splash)) << 1 | @as(u8, @intFromBool(h.soft)) << 2);
+        w.u8v(@as(u8, @intFromBool(h.head)) | @as(u8, @intFromBool(h.splash)) << 1 | @as(u8, @intFromBool(h.soft)) << 2 | @as(u8, @intFromBool(h.hull)) << 3);
         w.u32v(h.view);
         w.u16v(h.shot);
     }
@@ -505,7 +521,7 @@ pub const Hit = struct {
         const view = r.u32v();
         const shot = r.u16v();
 
-        return .{ .id = id, .target = target, .amount = amount, .at = at, .head = flags & 1 != 0, .splash = flags & 2 != 0, .view = view, .soft = flags & 4 != 0, .shot = shot };
+        return .{ .id = id, .target = target, .amount = amount, .at = at, .head = flags & 1 != 0, .splash = flags & 2 != 0, .view = view, .soft = flags & 4 != 0, .hull = flags & 8 != 0, .shot = shot };
     }
 };
 
@@ -515,6 +531,7 @@ pub const InFlag = struct {
     pub const grounded: u8 = 4;
     pub const loading: u8 = 8;
     pub const jetpack: u8 = 16;
+    pub const wrecked: u8 = 32;
 };
 
 pub const Input = struct {
@@ -535,6 +552,8 @@ pub const Input = struct {
     event_count: u8 = 0,
     look: u8 = none,
     colors: u16 = 0,
+
+    badminton: ?court.Press = null,
 
     pub fn write(in: Input, w: *Writer) void {
         w.u32v(in.time);
@@ -560,6 +579,10 @@ pub const Input = struct {
 
         w.u8v(in.look);
         w.u16v(in.colors);
+        if (in.badminton) |p| {
+            w.u8v(court.tag);
+            p.write(w);
+        }
     }
 
     pub fn read(r: *Reader) Input {
@@ -586,6 +609,10 @@ pub const Input = struct {
 
         in.look = r.u8v();
         in.colors = r.u16v();
+        if (r.ok and r.at < r.data.len and r.data[r.at] == court.tag) {
+            r.at += 1;
+            in.badminton = court.Press.read(r);
+        }
 
         return in;
     }
@@ -599,6 +626,7 @@ pub const EntFlag = struct {
     pub const riding: u8 = 16;
     pub const jetpack: u8 = 32;
     pub const swing: u8 = 64;
+    pub const wide: u8 = 128;
 };
 
 pub const Ent = struct {
@@ -618,11 +646,12 @@ pub const Ent = struct {
     ride: Ride = .{},
 
     pub fn write(e: Ent, w: *Writer) void {
+        const scale: f32 = if (e.flags & EntFlag.wide != 0) 0.25 else 1;
         w.u8v(e.slot);
         w.u8v(e.flags);
-        w.i16v(qx(e.pos.x));
-        w.i16v(qy(e.pos.y));
-        w.i16v(qx(e.pos.z));
+        w.i16v(qx(e.pos.x * scale));
+        w.i16v(qy(e.pos.y * scale));
+        w.i16v(qx(e.pos.z * scale));
         w.i8v(qvel(e.vel.x));
         w.i8v(qvel(e.vel.z));
         w.u16v(qyaw(e.yaw));
@@ -643,9 +672,10 @@ pub const Ent = struct {
 
         e.slot = r.u8v();
         e.flags = r.u8v();
-        e.pos.x = dx(r.i16v());
-        e.pos.y = dy(r.i16v());
-        e.pos.z = dx(r.i16v());
+        const scale: f32 = if (e.flags & EntFlag.wide != 0) 4 else 1;
+        e.pos.x = dx(r.i16v()) * scale;
+        e.pos.y = dy(r.i16v()) * scale;
+        e.pos.z = dx(r.i16v()) * scale;
         e.vel.x = dvel(r.i8v());
         e.vel.z = dvel(r.i8v());
         e.yaw = dyaw(r.u16v());
@@ -681,6 +711,7 @@ pub const Snapshot = struct {
     events: [max_events]Event = undefined,
     event_count: u8 = 0,
     flight_velocity: bool = false,
+    badminton: ?court.Update = null,
 
     pub fn write(s: Snapshot, w: *Writer) void {
         w.u32v(s.time);
@@ -708,7 +739,7 @@ pub const Snapshot = struct {
         // original snapshot and leave the extra altitude words unread.
         const base_len = w.len;
         for (s.ents[0..s.count]) |e| {
-            if (qy(e.pos.y) != compact_y_max) continue;
+            if (e.flags & EntFlag.wide != 0 or qy(e.pos.y) != compact_y_max) continue;
             if (w.buf.len - w.len < @sizeOf(f32)) {
                 w.len = base_len;
                 return;
@@ -726,6 +757,10 @@ pub const Snapshot = struct {
                 return;
             }
             w.i8v(qvel(e.vel.y));
+        }
+        if (s.badminton) |update| {
+            w.u8v(court.tag);
+            update.write(w);
         }
     }
 
@@ -753,7 +788,7 @@ pub const Snapshot = struct {
 
         if (r.ok and r.at < r.data.len) {
             for (s.ents[0..s.count]) |*e| {
-                if (e.pos.y == dy(compact_y_max)) e.pos.y = r.f32v();
+                if (e.flags & EntFlag.wide == 0 and e.pos.y == dy(compact_y_max)) e.pos.y = r.f32v();
             }
         }
         if (r.ok and r.at < r.data.len) {
@@ -761,6 +796,10 @@ pub const Snapshot = struct {
                 if (e.flags & EntFlag.jetpack != 0) e.vel.y = dvel(r.i8v());
             }
             s.flight_velocity = r.ok;
+        }
+        if (r.ok and r.at < r.data.len and r.data[r.at] == court.tag) {
+            r.at += 1;
+            s.badminton = court.Update.read(r);
         }
 
         return s;
@@ -1539,4 +1578,48 @@ test "interp counts a starvation once and resets on reconnect" {
 
     try std.testing.expectEqual(Interp.start_ms, i.ms);
     try std.testing.expectEqual(@as(u32, 0), i.starved);
+}
+
+test "battle room keeps wide coordinates, fighter models and hull claims on the wire" {
+    var w: Writer = .{};
+    const e: Ent = .{ .slot = 2, .flags = EntFlag.wide | EntFlag.riding, .pos = .{ .x = 2180.25, .y = 763, .z = -1912.5 }, .ride = .{ .kind = RideKind.fighter, .index = 9, .model = 7, .flags = RideFlag.occupied } };
+    e.write(&w);
+    const h: Hit = .{ .id = 1, .target = 2, .amount = 520, .at = e.pos, .head = false, .splash = false, .hull = true, .view = 0 };
+    h.write(&w);
+    var rd: Reader = .{ .data = w.bytes() };
+    const got = Ent.read(&rd);
+    try std.testing.expectEqual(e.pos, got.pos);
+    try std.testing.expectEqual(e.ride.model, got.ride.model);
+    try std.testing.expect(got.ride.valid());
+    try std.testing.expectEqual(h, Hit.read(&rd));
+    try std.testing.expect(rd.ok and rd.at == w.len);
+}
+
+test "badminton online input and full 3v3 snapshot are self-contained" {
+    var w: Writer = .{};
+    const in: Input = .{ .badminton = .{ .seq = 65535, .serial = 7, .button = .smash, .x = -100, .z = 80, .sight = true } };
+    in.write(&w);
+    var r: Reader = .{ .data = w.bytes() };
+    const received = Input.read(&r);
+    try std.testing.expect(r.ok and r.at == w.len);
+    try std.testing.expectEqual(in.badminton.?, received.badminton.?);
+    w.buf[w.len - 3] = 9;
+    r = .{ .data = w.bytes() };
+    _ = Input.read(&r);
+    try std.testing.expect(!r.ok);
+
+    var s: Snapshot = .{ .count = 6, .badminton = .{ .phase = .rally, .by = 5, .server = 3, .serial = 7, .hits = 4, .from = .{ .y = 2, .z = 4 }, .to = .{ .z = -5 } } };
+    for (s.ents[0..6], 0..) |*e, i| e.* = .{ .slot = @intCast(i) };
+    w = .{};
+    s.write(&w);
+    r = .{ .data = w.bytes() };
+    const out = Snapshot.read(&r);
+    try std.testing.expect(r.ok and r.at == w.len and w.len < max_packet);
+    try std.testing.expectEqual(s.badminton.?, out.badminton.?);
+    const a = s.badminton.?.flight();
+    const b = out.badminton.?.flight();
+    try std.testing.expectEqual(a.landing(), b.landing());
+    r = .{ .data = w.bytes()[0 .. w.len - 1] };
+    _ = Snapshot.read(&r);
+    try std.testing.expect(!r.ok);
 }

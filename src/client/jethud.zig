@@ -10,6 +10,8 @@ const jetmode = @import("jetmode.zig");
 const jetart = @import("jetart.zig");
 const air = @import("air.zig");
 const game_mod = @import("game.zig");
+const net = @import("net.zig");
+const jetonline = @import("jetonline.zig");
 
 const math = shared.math;
 const jetfight = shared.jetfight;
@@ -26,6 +28,13 @@ const plate: rl.Color = .{ .r = 18, .g = 21, .b = 27, .a = 225 };
 
 pub const names = [jetfight.seats][:0]const u8{ "You", "Flint", "Vapor", "Slate", "Cinder", "Onyx", "Drift", "Sable", "Comet", "Quartz", "Nomad", "Blitz", "Torch", "Rivet", "Echo", "Ember" };
 
+fn pilotName(i: usize) [:0]const u8 {
+    if (net.jet_room and !jetmode.fight.fighters[i].bot) {
+        if (jetonline.name(i)) |n| return n;
+    }
+    return names[i];
+}
+
 const radar_reach: f32 = 6000;
 
 const keyboard = [_]hud.Key{
@@ -38,7 +47,7 @@ const keyboard = [_]hud.Key{
     .{ .k = "Mouse", .a = "Look round" },
 };
 
-const keyboard_mouse = keyboard[0..keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Steer" } };
+const keyboard_mouse = keyboard[0 .. keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Steer" } };
 
 const controller = [_]hud.Key{
     .{ .k = "LS", .a = "Fly" },            .{ .k = "RS", .a = "Look" },
@@ -135,6 +144,11 @@ fn header(f: *const jetfight.Fight, w: f32, s: f32) void {
     const left: u32 = @intFromFloat(@max(0, @ceil(f.setup.seconds - f.clock)));
     const cy = 30 * s;
 
+    if (net.jet_room) {
+        const room = if (net.lost) "Reconnecting" else print(&buf, "ROOM {d:0>3}", .{net.code});
+        centred(theme.bold, room, w / 2, cy + 24 * s, 14 * s, if (net.lost) amber else friend, 0.95);
+    }
+
     centred(theme.bold, print(&buf, "{d}:{d:0>2}", .{ left / 60, left % 60 }), w / 2, cy, 22 * s, green, 0.95);
     rightward(theme.bold, print(&buf, "{d}", .{f.score[side]}), w / 2 - 48 * s, cy, 30 * s, friend, 1);
     words(theme.bold, print(&buf, "{d}", .{f.score[1 - side]}), w / 2 + 48 * s, cy, 30 * s, danger, 1);
@@ -150,7 +164,7 @@ fn kills(f: *const jetfight.Fight, w: f32, s: f32) void {
         const a = math.clamp01(t.left * 2);
         const size = 17 * s;
         const right = w - 28 * s;
-        const dead = names[t.dead];
+        const dead = pilotName(t.dead);
         const dead_ink = if (f.fighters[t.dead].side == mine) friend else danger;
 
         rightward(theme.bold, dead, right, y, size, dead_ink, a);
@@ -160,7 +174,7 @@ fn kills(f: *const jetfight.Fight, w: f32, s: f32) void {
 
         rightward(theme.body, verb, x, y, 14 * s, green, a * 0.9);
 
-        if (t.killer) |k| rightward(theme.bold, names[k], x - widthOf(theme.body, verb, 14 * s) - 12 * s, y, size, if (f.fighters[k].side == mine) friend else danger, a);
+        if (t.killer) |k| rightward(theme.bold, pilotName(k), x - widthOf(theme.body, verb, 14 * s) - 12 * s, y, size, if (f.fighters[k].side == mine) friend else danger, a);
 
         y += 24 * s;
     }
@@ -173,7 +187,7 @@ fn radio(w: f32, s: f32) void {
 
     const a = math.clamp01(@min(n.left * 3, (4.5 - n.left) * 6));
     const size = 17 * s;
-    const name = names[n.from];
+    const name = pilotName(n.from);
     const text: [:0]const u8 = n.text[0..n.len :0];
     const tall = 50 * s;
     const wide = tall + 14 * s + @max(widthOf(theme.body, text, size), widthOf(theme.bold, name, 14 * s)) + 18 * s;
@@ -244,7 +258,7 @@ fn marks(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s
         }
 
         if (target) {
-            words(theme.bold, names[i], spot[0] + half + 9 * s, spot[1] - 8 * s, 15 * s, ink, a);
+            words(theme.bold, pilotName(i), spot[0] + half + 9 * s, spot[1] - 8 * s, 15 * s, ink, a);
             words(theme.body, distance(&buf, d), spot[0] + half + 9 * s, spot[1] + 9 * s, 15 * s, ink, a);
 
             if (o.health() < 0.99) {
@@ -255,7 +269,7 @@ fn marks(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s
             }
 
             locking(p, spot, half, s);
-        } else if (!foe or d < 3500) centred(theme.body, if (foe) distance(&buf, d) else names[i], spot[0], if (foe) spot[1] + half + 11 * s else spot[1] - half - 17 * s, 13 * s, ink, a);
+        } else if (!foe or d < 3500) centred(theme.body, if (foe) distance(&buf, d) else pilotName(i), spot[0], if (foe) spot[1] + half + 11 * s else spot[1] - half - 17 * s, 13 * s, ink, a);
     }
 
     const nose = jetmode.project2(here.add(p.fly.fwd.scale(2200)), w, h);
@@ -611,7 +625,7 @@ pub fn results(pad: bool) Action {
 
         if (id == jetfight.you) frame.selected(.{ .x = left, .y = y + s, .width = wide, .height = row_h - 2 * s }, s, 1) else if (i % 2 == 0) frame.stripe(.{ .x = left, .y = y, .width = wide, .height = row_h }, s, 1);
 
-        frame.text(theme.bold, names[id], cols[0], cy, 16 * s, wide * 0.25, ink);
+        frame.text(theme.bold, pilotName(id), cols[0], cy, 16 * s, wide * 0.25, ink);
         frame.text(theme.body, air.specs[o.kind].name, cols[1], cy, 15 * s, wide * 0.25, kit.cream);
         frame.text(theme.bold, print(&num, "{d}", .{o.kills}), cols[2], cy, 16 * s, wide * 0.1, kit.cream);
         frame.text(theme.bold, print(&num, "{d}", .{o.deaths}), cols[3], cy, 16 * s, wide * 0.1, kit.cream);
@@ -622,6 +636,12 @@ pub fn results(pad: bool) Action {
 
     for ([_][:0]const u8{ "FLY AGAIN", "MAIN MENU" }, [_]theme.Icon{ .refresh, .home }, [_]Action{ .again, .menu }, 0..) |label, mark, act, i| {
         const e = theme.reveal(@floatFromInt(i));
+        if (net.jet_room and act == .again) {
+            const seconds: u8 = @intFromFloat(@ceil(@max(0, shared.jetroom.results_s - f.over_for)));
+            const box = buttons[i];
+            frame.centred(theme.bold, print(&buf, "Next round in {d}s", .{seconds}), box.x + box.width / 2, box.y + box.height / 2, 17 * s, box.width, kit.cream);
+            continue;
+        }
         const reach = kit.hit(e.move(buttons[i]));
         const hint: [:0]const u8 = if (pad) ([_][:0]const u8{ "A", "B" })[i] else ([_][:0]const u8{ "Enter", "Esc" })[i];
 
@@ -630,11 +650,11 @@ pub fn results(pad: bool) Action {
         if (theme.press(theme.tag("jetresult", i), reach)) action = act;
     }
 
-    if (rl.IsKeyPressed(rl.KEY_ENTER)) action = .again;
+    if (!net.jet_room and rl.IsKeyPressed(rl.KEY_ENTER)) action = .again;
     if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) action = .menu;
 
     if (@import("pads.zig").find()) |id| {
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) action = .again;
+        if (!net.jet_room and rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) action = .again;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) action = .menu;
     }
 

@@ -247,6 +247,12 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .link_libc = true,
     }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows", "a room opens only" } });
 
+    const jetroom_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/jetroom.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }), .filters = &.{"online jets"} });
+
     const shared_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/root.zig"),
         .target = b.graph.host,
@@ -309,6 +315,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(parry_tests).step);
     test_net.dependOn(&b.addRunArtifact(flight_tests).step);
     test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
+    test_net.dependOn(&b.addRunArtifact(jetroom_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
     const test_input = b.step("test-input", "Run input and haptics tests");

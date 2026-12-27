@@ -20,6 +20,8 @@ const jetart = @import("jetart.zig");
 const jetparts = @import("jetparts.zig");
 const jetrush = @import("jetrush.zig");
 const jetpaint = @import("jetpaint.zig");
+const net = @import("net.zig");
+const jetonline = @import("jetonline.zig");
 
 const math = shared.math;
 const movement = shared.movement;
@@ -104,6 +106,9 @@ pub fn booked() bool {
 }
 
 pub fn wanted(kind: usize) bool {
+    // Late joiners can select any aircraft. Load their existing LODs with
+    // the map so an arrival never blocks a flight frame on asset I/O.
+    if (net.jet_room) return kind < jetfight.jets.len;
     const s = pending orelse fight.setup;
 
     if (kind == s.kind) return true;
@@ -154,10 +159,10 @@ pub fn start(g: *Game, r: *gfx.Renderer) void {
     begin(g, setup);
 }
 
-fn begin(g: *Game, setup: jetfight.Setup) void {
+pub fn begin(g: *Game, setup: jetfight.Setup) void {
     var s = setup;
 
-    if (autopilot) s.human = false;
+    if (autopilot and !net.jet_room) s.human = false;
 
     fight.begin(s);
     fight.setup = s;
@@ -176,6 +181,7 @@ fn begin(g: *Game, setup: jetfight.Setup) void {
 }
 
 pub fn restart(g: *Game) void {
+    if (net.jet_room) return;
     var s = fight.setup;
 
     s.seed +%= 1;
@@ -210,7 +216,7 @@ pub fn level() f32 {
     return math.clamp01(0.2 + 0.45 * p.fly.engine + 0.35 * burn_look[jetfight.you]);
 }
 
-fn snapCamera() void {
+pub fn snapCamera() void {
     fresh = true;
     aim = me().fly.fwd;
 }
@@ -430,7 +436,9 @@ pub fn tick(g: *Game) void {
         if (scheme == .stick) aim = p.fly.fwd;
     }
 
-    if (!p.bot) {
+    if (net.jet_room and autopilot) {
+        p.order = shared.jetpilot.think(&fight, jetfight.you, movement.dt);
+    } else if (!p.bot) {
         var in = if (helped(p)) |help| help else if (scheme == .stick) jetflight.stick(p.fly, axes[0], axes[1]) else jetflight.toward(p.fly, aim, 1.1);
 
         if (barrel != 0) in.roll = barrel;
@@ -447,7 +455,7 @@ pub fn tick(g: *Game) void {
     const hp = p.hp;
 
     fight.event_count = 0;
-    fight.step(movement.dt);
+    if (net.jet_room) jetonline.tick(g) else fight.step(movement.dt);
     clock += movement.dt;
 
     if (p.alive and !alive) snapCamera();

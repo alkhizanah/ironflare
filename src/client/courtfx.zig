@@ -431,7 +431,7 @@ fn marks(fx: Fx, v: View, h: Heat) void {
 
     if (st.phase != .rally) return;
 
-    const mine = st.hitter != shared.team.of(game_mod.you);
+    const mine = st.hitter != tennis.sideOfSlot(game_mod.you);
     const at = floorBelow(st.landing);
     const in = math.clamp01((since() - 0.05) / 0.18);
     const col = if (mine) mix(cream, danger, h.fuse) else cream;
