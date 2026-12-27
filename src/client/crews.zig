@@ -23,7 +23,7 @@ const Game = game_mod.Game;
 const you = game_mod.you;
 
 pub const Class = enum { jet, truck, car };
-const Phase = enum { taxi, roll, climb, hunt, away };
+const Phase = enum { taxi, roll, climb, hunt, away, rejoin };
 
 const fight_far: f32 = 420;
 const car_lock: f32 = 420;
@@ -31,6 +31,7 @@ const car_gun: f32 = 170;
 const cruise: f32 = 170;
 const gun_far: f32 = 760;
 const lock_far: f32 = 1150;
+const duel_lock_far: f32 = 880;
 const lock_need: f32 = 1.8;
 const missile_gap: f32 = 12;
 const gun_wide: f32 = 0.024;
@@ -50,6 +51,7 @@ const Job = struct {
     aim: Vec3 = .{},
     rest: f32 = 2,
     burst: f32 = 0,
+    gun_aim: f32 = 0,
     held: f32 = 0,
     missile: f32 = 9,
     rocket: f32 = 4,
@@ -69,6 +71,10 @@ const Job = struct {
     loose: bool = false,
     haul: shared.samtruck.Input = .{},
     back: f32 = 0,
+    road_check: f32 = 0,
+    road_want: f32 = 0,
+    road_turn: f32 = 0,
+    road_blocked: bool = false,
     hit_by: ?u8 = null,
     hit_at: f32 = 0,
     rested: f32 = 0,
@@ -105,6 +111,18 @@ pub fn lead(i: usize) ?air.Lead {
     return if (jets[i].bot != null) jets[i].lead else null;
 }
 
+pub const Attack = enum { locking, lining_up, firing };
+
+pub fn jetAttack(i: usize, target: guided.Target) ?Attack {
+    const j = &jets[i];
+
+    if (j.bot == null or j.phase != .hunt or j.foot != null or !guided.same(j.prey, target)) return null;
+    if (j.burst > 0) return .firing;
+    if (j.held >= 0.35 and j.missile <= 0 and air.crafts[i].missiles > 0) return .locking;
+    if (j.gun_aim >= 0.06) return .lining_up;
+    return null;
+}
+
 pub fn wheel(i: usize) ?vehicle.Input {
     return if (cars[i].bot != null) cars[i].wheel else null;
 }
@@ -128,6 +146,7 @@ pub fn note(bot: usize) [:0]const u8 {
         .climb => "climb",
         .hunt => if (j.prey != .none or j.foot != null) "attack" else "search",
         .away => "away",
+        .rejoin => "rejoining",
     };
 
     for ([_][]const Job{ &trucks, &cars }) |all| for (all) |*j| if (j.bot != null and j.bot.? == bot) return if (j.back > 0) "reverse" else if (j.loose) "chase" else if (j.prey != .none or j.foot != null) "road, prey" else "road";
@@ -308,6 +327,12 @@ fn choose(g: *Game, i: usize) void {
     }
 
     if (j.prey != .none) {
+        if (!guided.same(was, j.prey)) {
+            j.look = 0;
+            j.gun_aim = 0;
+            j.held = 0;
+            j.burst = 0;
+        }
         j.foot = null;
 
         return;
@@ -348,6 +373,7 @@ fn wander(g: *Game, from: Vec3) Vec3 {
 }
 
 fn turnTo(j: *Job, phase: Phase) void {
+    j.gun_aim = 0;
     j.phase = phase;
     j.phase_t = 0;
 }
@@ -402,7 +428,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
 
     if (!a.alive()) return;
 
-    if (j.phase != .hunt and j.phase != .away) {
+    if (j.phase != .hunt and j.phase != .away and j.phase != .rejoin) {
         const m = shared.maps.battle.current() orelse return;
 
         return takeOff(g, i, m.runway orelse return);
@@ -426,6 +452,15 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     const low = above(a.*);
     const target = spotOf(g, j);
 
+    if (j.phase == .rejoin) {
+        // Clear the merge and bank back while the other jet is still nearby.
+        j.lead = .{ .yaw = j.face, .pitch = level(low), .throttle = 0.58 };
+        const room = if (target) |p| p.distance(a.pos) else 1e9;
+        if (j.phase_t < 1.6 and room < 440) return;
+        turnTo(j, .hunt);
+        return;
+    }
+
     if (j.phase == .away) {
         const d = if (target) |p| p.distance(a.pos) else 1e9;
 
@@ -439,6 +474,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     }
 
     const p = target orelse {
+        j.gun_aim = 0;
         if (j.goal == null or j.goal.?.sub(a.pos).flatLength() < 220 or j.phase_t > 40) {
             j.goal = wander(g, a.pos);
             j.phase_t = 0;
@@ -457,7 +493,16 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     const yaw = std.math.atan2(line.x, line.z);
     const pitch = std.math.atan2(line.y, line.flatLength());
 
-    if (d < @as(f32, if (flying) 110 else 320) or (!flying and low < 60)) {
+    if (flying and d < 140) {
+        j.hand = if (a.forward().cross(line).y < 0) 1 else -1;
+        j.face = a.yaw + 0.85 * j.hand;
+        j.burst = 0;
+        j.held = 0;
+        turnTo(j, .rejoin);
+        return;
+    }
+
+    if (!flying and (d < 320 or low < 60)) {
         if (g.rand() < 0.5) j.hand = -j.hand;
 
         turnTo(j, .away);
@@ -478,11 +523,14 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
     j.rest -= dt;
     j.missile -= dt;
 
+    const lining_up = j.rest <= 0 and j.seen and d < gun_far and facing > 0.965;
+    j.gun_aim = if (flying and lining_up) j.gun_aim + dt else 0;
+
     if (j.burst > 0) {
         j.burst -= dt;
 
         if (j.burst <= 0) j.rest = 0.8 + 1.2 * g.rand();
-    } else if (j.rest <= 0 and j.seen and d < gun_far and facing > 0.985) j.burst = 0.7 + 0.8 * g.rand();
+    } else if (lining_up and facing > 0.985 and (!flying or j.gun_aim >= 0.45)) j.burst = 0.7 + 0.8 * g.rand();
 
     if (j.burst > 0 and a.gun_cd <= 0) {
         a.gun_cd = a.spec().gun;
@@ -491,7 +539,8 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
         arms.by = you;
     }
 
-    j.held = if (j.foot == null and j.seen and d < lock_far and facing > 0.92) j.held + dt else 0;
+    const missile_reach = if (flying) duel_lock_far else lock_far;
+    j.held = if (a.missiles > 0 and j.missile <= 0 and j.foot == null and j.seen and d < missile_reach and facing > 0.92) j.held + dt else 0;
 
     if (j.held < lock_need or j.missile > 0 or a.missiles == 0) return;
 
@@ -560,6 +609,9 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
     if (cannon) {
         if (@abs(shared.samtruck.wrap(yaw - t.yaw - t.turret)) > 0.035 or @abs(pitch - t.lift) > 0.035) return;
     } else {
+        if (j.mark == .jet and j.back <= 0 and !j.road_blocked and j.missile <= 0 and t.rounds > 0) {
+            j.haul.throttle = @min(j.haul.throttle, 0.27);
+        }
         guided.lockStep(&t.lock, j.mark, shared.samtruck.lock_need * 1.5, dt);
     }
 
@@ -757,12 +809,12 @@ fn hunt(g: *Game, j: *Job, from: Vec3, me: guided.Target) void {
     j.seen = if (spotOf(g, j)) |p| arms.sees(eye, p) else false;
 }
 
-fn shut(pos: Vec3, yaw: f32, far: f32) bool {
+pub fn roadBlocked(pos: Vec3, yaw: f32, far: f32, half_width: f32) bool {
     const dir = math.flatDir(yaw);
     const eye = pos.add(.{ .y = 0.9 });
 
-    for ([_]f32{ -0.95, 0.95 }) |side| {
-        if (movement.raycast(world.pieces, eye.add(vec(dir.z, 0, -dir.x).scale(side)), dir, far) != null) return true;
+    for ([_]f32{ 0, -1, 1 }) |side| {
+        if (movement.raycast(world.pieces, eye.add(vec(dir.z, 0, -dir.x).scale(side * half_width)), dir, far) != null) return true;
     }
 
     var last = pos.y;
@@ -772,7 +824,9 @@ fn shut(pos: Vec3, yaw: f32, far: f32) bool {
         const y = terrain.tread(p.x, p.z);
 
         if (lava.closes(p.x, p.z) and terrain.footing(p.x, p.z) != .deck) return true;
-        if (terrain.waterSurface(p.x, p.z) != null and y < pos.y - 0.6) return true;
+        if (terrain.waterSurface(p.x, p.z)) |surface| {
+            if (y < surface - 0.45 and terrain.footing(p.x, p.z) != .deck) return true;
+        }
 
         if (@abs(y - last) > far * 0.35 * 0.55) return true;
 
@@ -817,38 +871,49 @@ fn drive(g: *Game, j: *Job, pos: Vec3, yaw: f32, speed: f32, dt: f32, most: f32,
     }
 
     const to = aim.sub(pos);
-    var want = std.math.atan2(to.x, to.z);
+    const want = std.math.atan2(to.x, to.z);
+    const armor = me == .vehicle and me.vehicle >= arms.truck_base;
+    const half_width: f32 = if (armor) 1.5 else 1.05;
+    j.road_check -= dt;
 
-    if (close or j.stuck > 0 or to.flatLength() > 40) {
-        const far = 9 + @abs(speed) * 0.8;
-
-        for ([_]f32{ 0, 0.4, -0.4, 0.85, -0.85, 1.4, -1.4 }) |turn| {
-            if (shut(pos, want + turn * j.hand, far)) continue;
-
-            want += turn * j.hand;
-
+    if (j.road_check <= 0 or @abs(wrap(want - j.road_want)) > 0.55) {
+        j.road_check = 0.17;
+        j.road_want = want;
+        j.road_turn = 0;
+        j.road_blocked = true;
+        const far = 8 + @abs(speed) * 0.65;
+        for ([_]f32{ 0, 0.32, -0.32, 0.7, -0.7, 1.15, -1.15 }) |turn| {
+            if (roadBlocked(pos, want + turn * j.hand, far, half_width)) continue;
+            j.road_turn = turn * j.hand;
+            j.road_blocked = false;
             break;
-        } else top = 6;
+        }
     }
+    if (j.road_blocked) top = 0 else if (@abs(j.road_turn) > 0.3) top = @min(top, if (armor) @as(f32, 7) else 12);
 
-    const off = wrap(want - yaw);
+    const off = wrap(want + j.road_turn - yaw);
 
     j.slow = if (@abs(speed) < 1.5 and j.time > 3) j.slow + dt else 0;
 
     if (j.slow > 1.8) {
-        j.back = 1.6;
+        j.back = if (armor) 2.1 else 1.55;
         j.slow = 0;
         j.stuck += 1;
+        j.hand = -j.hand;
     }
 
     j.stuck = @max(0, j.stuck - dt * @as(f32, if (@abs(speed) > 6) 0.3 else 0.02));
 
     if (j.back > 0) {
         j.back -= dt;
-
-        return .{ .throttle = -1, .steer = if (off > 0) 1 else -1 };
+        if (j.back <= 0) {
+            j.road_check = 0;
+            joinRoad(j, pos, math.flatDir(yaw));
+        }
+        return .{ .throttle = -1, .steer = if (@abs(off) > 0.15) (if (off > 0) 1 else -1) else j.hand };
     }
 
+    if (j.road_blocked) return .{ .brake = true };
     const pace: f32 = if (@abs(off) > 0.5) 8 else if (@abs(off) > 0.2) @min(top, 15) else top;
 
     return .{ .throttle = std.math.clamp((pace - speed) * 0.35, -1, 1), .steer = std.math.clamp(-off * 2.2, -1, 1) };

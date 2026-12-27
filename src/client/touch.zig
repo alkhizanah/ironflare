@@ -604,6 +604,7 @@ fn plan(place: Place) Plan {
 
 const Table = struct {
     spots: [std.enums.values(Place).len][buttons.len]?Spot,
+    sortie: [buttons.len]?Spot = @splat(null),
     sticks: [std.enums.values(Place).len]rl.Vector2,
     key: [4]f32,
 };
@@ -818,6 +819,21 @@ fn courtPlan(t: *Table, scale: f32, side: [2]f32, below: f32) void {
     t.sticks[@backingInt(Place.court)] = .{ .x = @max(foot_base / 2, foot_stick[0] + left[0] - side[0]), .y = foot_stick[1] + left[1] - below };
 }
 
+fn sortiePlan(into: *[buttons.len]?Spot, thumb: Thumb, wide: f32, high: f32, scale: f32) void {
+    const x = std.math.clamp(thumb.rest_x / scale, 19, @max(19, wide / 2 - 22));
+    const y = std.math.clamp((thumb.rest_y - 3) / scale, 21.5, @max(21.5, high - 17));
+    const spots = [_]FootSpot{
+        .{ .b = .fire, .x = 0, .y = 0, .d = 12.2 },
+        .{ .b = .aim, .x = 14, .y = 0, .d = 10.4 },
+        .{ .b = .boost, .x = -4, .y = -12, .d = 10.4 },
+        .{ .b = .jet_descend, .x = 9, .y = -12, .d = 10.4 },
+        .{ .b = .jet_ascend, .x = -10, .y = 10, .d = 9 },
+        .{ .b = .use, .x = 3, .y = 12, .d = 9 },
+    };
+
+    for (spots) |s| seat(into, s.b, x + s.x, y + s.y, s.d, .right);
+}
+
 const drone_base: f32 = 12.5;
 const drone_knob: f32 = 4.6;
 const drone_stick: [2]f32 = .{ 21, 19 };
@@ -895,6 +911,7 @@ fn table(w: f32, h: f32, u: f32) *const Table {
     dronePlan(&t, high);
 
     courtPlan(&t, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
+    sortiePlan(&t.sortie, thumbs[1], wide, high, scale);
 
     if (!legacy_foot) footPlan(&t, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
 
@@ -927,7 +944,9 @@ fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
         return .{ .x = 8.5, .y = 8.5, .d = btn_d, .anchor = .top };
     }
 
-    return table(w, h, u).spots[@backingInt(current())][@backingInt(b)];
+    const laid = table(w, h, u);
+
+    return if (state.sortie) laid.sortie[@backingInt(b)] else laid.spots[@backingInt(current())][@backingInt(b)];
 }
 
 fn carArmed() bool {
@@ -958,7 +977,7 @@ fn armsOffers(b: Button) ?bool {
 }
 
 fn armsSpot(b: Button) Button {
-    if (editing != null or !arms.live()) return b;
+    if (state.sortie or editing != null or !arms.live()) return b;
 
     if (arms.sailing()) return b;
 
@@ -982,6 +1001,8 @@ fn armsSpot(b: Button) Button {
 }
 
 fn offered(b: Button) bool {
+    if (state.sortie) return true;
+
     if (armsOffers(b)) |yes| return yes;
 
     if (state.court) return switch (b) {
@@ -1123,7 +1144,7 @@ fn nearest(l: Layout, p: rl.Vector2) ?Button {
 
     for (buttons) |b| {
         const c = l.buttons[@backingInt(b)] orelse continue;
-        const slop: f32 = if (b == .pause or c.r > big_r * l.unit) 2.2 else 1.4;
+        const slop: f32 = if (state.sortie and b != .pause) 1.2 else if (b == .pause or c.r > big_r * l.unit) 2.2 else 1.4;
         const distance = std.math.hypot(p.x - c.x, p.y - c.y) - c.r;
 
         if (distance <= slop * l.unit and (best == null or distance < edge)) {
@@ -1932,11 +1953,30 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
     }
 
     const rocket = look.icon == .rocket_up or look.icon == .rocket_down;
-    const size = if (rocket) c.r * 1.75 else if (c.r >= main_radius_mm * u) c.r * 1.12 else icon_mm * u;
+    var size = if (rocket) c.r * 1.75 else if (c.r >= main_radius_mm * u) c.r * 1.12 else icon_mm * u;
+    var x = c.x;
+    var y = c.y;
 
-    art.icon(look.icon, c.x, c.y, size, sink * grow, ui.fade(ink, 0.96 * solid * (1 - on) * level));
+    if (state.sortie) {
+        // Match the visible ink across the 192 px atlas cells, including the
+        // off-centre gun and missile silhouettes.
+        const bounds: struct { span: f32, dx: f32 = 0, dy: f32 = 0 } = switch (look.icon) {
+            .fire => .{ .span = 154, .dx = -11, .dy = 11 },
+            .missile => .{ .span = 148, .dx = -7, .dy = 7 },
+            .rocket_down => .{ .span = 132, .dy = 3 },
+            .pause => .{ .span = 138 },
+            .brake, .boost => .{ .span = 180 },
+            else => .{ .span = 170 },
+        };
+        const ink_size = @min(c.r * 1.02, 4.9 * u);
+        size = ink_size * 192 / bounds.span;
+        x -= bounds.dx * ink_size / bounds.span * sink * grow;
+        y -= bounds.dy * ink_size / bounds.span * sink * grow;
+    }
 
-    if (on > 0) art.pressedIcon(look.icon, c.x, c.y, size, sink * grow, ui.fade(kit.cream, 0.95 * on * level));
+    art.icon(look.icon, x, y, size, sink * grow, ui.fade(ink, 0.96 * solid * (1 - on) * level));
+
+    if (on > 0) art.pressedIcon(look.icon, x, y, size, sink * grow, ui.fade(kit.cream, 0.95 * on * level));
 }
 
 fn glyphFor(b: Button) art.Icon {

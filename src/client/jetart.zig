@@ -44,25 +44,34 @@ pub fn engines(p: Pose, engine: f32, burn: f32, time: f32, d: f32) void {
     const k = air.specs[p.kind].scale;
     const n: usize = if (s.pipe[0] == 0) 1 else 2;
     const back = p.basis.z.neg();
-    const flutter = 0.94 + 0.06 * @sin(time * 61 + p.pos.x * 0.01);
+    const close = 1 - shared.terrain.smooth(1250, 2600, d);
+    const detail = 1 - shared.terrain.smooth(270, 720, d);
 
     for (0..n) |i| {
         const side: f32 = if (i == 0) 1 else -1;
         const from = p.at(s.pipe[0] * side, s.pipe[1], s.pipe[2]);
-        const r = s.pipe[3] * k * (if (k < 1) @as(f32, 1.5) else 1);
-        const warm = 0.25 + 0.75 * engine;
+        const r = s.pipe[3] * k;
+        const heat = math.clamp01(0.42 * engine + 0.67 * burn);
 
-        fx.light(from.add(back.scale(0.05)), r * 1.5, .{ 1, 0.46, 0.14 }, 0.85 * warm);
+        if (detail > 0) fx.jetNozzle(from.add(back.scale(r * 0.13)), p.basis.y, p.basis.x, r, heat * detail);
 
-        if (burn > 0.02 and d < 2600) {
-            const long = r * (3.5 + 6 * burn) * flutter;
+        if (burn > 0.02 and close > 0) {
+            const phase = time * 34 + side * 1.71;
+            const pulse = @sin(phase);
+            const ripple = @sin(phase * 1.67 + 0.85);
+            const length = r * (2.1 + 13.5 * burn) * (1 + 0.065 * pulse + 0.043 * ripple);
+            const start = from.sub(back.scale(r * 0.14));
+            const jet = back.scale(length * 0.5).add(p.basis.y.scale(r * 0.065 * ripple));
+            const bright = close * burn * burn;
 
-            fx.plume(from.sub(back.scale(0.15)), back.scale(long), r * 1.25, .{ 0.3, 0.48, 1 }, 0.62 * burn);
-            fx.plume(from.sub(back.scale(0.1)), back.scale(long * 0.5), r * 0.95, .{ 1, 0.62, 0.32 }, 0.85 * burn);
-            fx.light(from.add(back.scale(r * 1.4)), r * 2.6, .{ 0.5, 0.52, 0.9 }, 0.13 * burn);
+            fx.put(start.add(jet), r * (0.95 + 0.24 * burn), jet, 0, .{ 1, 0.46, 0.22, 0.62 * bright }, .jet_envelope, 0, 0, 0.86);
+
+            const core = back.scale(length * (0.35 + 0.032 * ripple));
+            fx.put(start.add(core), r * 0.82, core, 0, .{ 1, 0.83, 0.66, (0.77 + 0.045 * pulse) * bright * detail }, .jet_core, 0, 0, 0.95);
+            fx.light(from.add(back.scale(r * 0.69)), r * 1.9, .{ 1, 0.42, 0.18 }, 0.22 * bright * detail);
         }
 
-        fx.light(from.add(back.scale(0.4)), @max(r * 2.4, d * 0.0024) * (0.8 + 0.5 * burn), .{ 1, 0.5, 0.2 }, (0.14 + 0.5 * burn) * math.clamp01(d / 500));
+        fx.light(from.add(back.scale(r * 0.6)), @max(r * 1.8, d * 0.0018), .{ 1, 0.57, 0.3 }, (0.09 + 0.45 * burn) * (1 - detail) * (1 - shared.terrain.smooth(4200, 6000, d)));
     }
 }
 

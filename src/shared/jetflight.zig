@@ -245,10 +245,16 @@ fn thrust(s: *State, in: Input, make: Make, dt: f32) f32 {
 
     s.engine += (glow - s.engine) * @min(1, dt * 5);
 
-    const dry = 1.04 * make.cruise * make.cruise / (make.burn * make.burn);
+    const dry = 1.04 * make.cruise * make.cruise / (make.burn * make.burn) * std.math.lerp(slick, 1, wall(make.cruise));
     const slow = 1.55 * stallSpeed(make, s.pos.y);
     const chop = @max(0, -lever) * math.clamp01((s.speed - slow) / 30);
-    const want = if (s.burning) std.math.lerp(dry, 1, lever) else std.math.lerp(dry, idle, chop);
+    // Extra thrust for the initial surge. The upper end of the thrust curve
+    // still balances hull drag at the jet's rated burner speed.
+    const want = if (s.burning) boost: {
+        const reserve = 1 - smooth((s.speed - make.cruise) / (make.burn - make.cruise));
+
+        break :boost std.math.lerp(dry, 1 + 1.35 * reserve, lever);
+    } else std.math.lerp(dry, idle, chop);
 
     s.push += (want - s.push) * (1 - @exp(-dt * (if (want > s.push) spool_up else spool_down)));
 
@@ -351,7 +357,6 @@ const near_edge: f32 = 0.07;
 const far_edge: f32 = 0.3;
 const hold_slip: f32 = 0.85;
 const steady_hand: f32 = 0.35;
-const level_hold: f32 = 3;
 
 pub fn toward(s: State, dir: Vec3, eager: f32) Input {
     const r = s.right();
@@ -378,21 +383,37 @@ pub fn toward(s: State, dir: Vec3, eager: f32) Input {
     };
 }
 
-pub fn stick(s: State, x: f32, y: f32) Input {
+// Keyboard commands get an immediate bite, with a short throw to full
+// deflection. Track signed time so a reversal starts a fresh throw.
+pub fn keyAxis(held: *f32, value: f32, dt: f32) f32 {
+    const travel = 0.14;
+    const prior = if (held.* * value > 0) @abs(held.*) else 0;
+    held.* = std.math.sign(value) * @min(travel, prior + dt);
+    const k = @abs(held.*) / travel;
+
+    return value * (0.68 + 0.32 * k * k * (3 - 2 * k));
+}
+
+pub fn stick(s: State, side: f32, pull: f32) Input {
+    const x = std.math.clamp(side, -1, 1);
+    const y = std.math.clamp(pull, -1, 1);
     const steep = @abs(s.fwd.y);
     const looping = math.clamp01((@abs(y) - 0.35) / 0.4) * (if (steep > 0.6 or s.up.y < 0) @as(f32, 1) else 0);
-    const want = std.math.clamp(x, -1, 1) * 1.42;
-    const err = want - s.bank();
-    const lean = std.math.clamp(std.math.atan2(@sin(err), @cos(err)) * 2.0 - s.roll_rate * 0.16, -1, 1);
-    const free = std.math.clamp(x, -1, 1) * 0.7;
-    const turning = @abs(x);
-    const calm = math.clamp01(1 - @abs(y) * 8) * math.clamp01((0.2 - @abs(s.path.y)) * 10) * math.clamp01(s.up.y * 2 - 0.4);
-    const level = s.path.y * level_hold * calm;
+    const bank = s.bank();
+    const err = x * 1.42 - bank;
+    const lean = std.math.clamp(std.math.atan2(@sin(err), @cos(err)) * 2.45 - s.roll_rate * 0.14, -1, 1);
+    const free = x * 0.7;
+
+    // Feed in lift as the wings actually bank. On a reversal, unload until
+    // they cross level. A pilot's pitch input always has first claim.
+    const aligned = math.clamp01(@sin(bank) * std.math.sign(x));
+    const coordinated = @abs(x) * aligned * 0.85 * (1 - looping);
+    const trim = s.path.y * math.clamp01(1 - @abs(s.path.y) / 0.045) * math.clamp01(s.up.y) * (1 - @abs(x));
 
     return .{
-        .pitch = std.math.clamp(y - level + turning * turning * 0.78 * math.clamp01(@cos(s.bank() - want) * 1.5 - 0.4) * (1 - looping), -1, 1),
+        .pitch = y + (coordinated - trim) * (1 - @abs(y)),
         .roll = std.math.lerp(if (steep > 0.93) free else lean, free, looping),
-        .yaw = std.math.clamp(x * 0.6, -1, 1),
+        .yaw = x * (0.53 + 0.47 * math.clamp01(s.up.y)),
     };
 }
 
@@ -638,6 +659,25 @@ test "the afterburner runs dry and fills up again" {
     try std.testing.expect(s.burner > 0.95);
 }
 
+test "the burner surges at cruise and keeps the rated upper speed" {
+    const makes = [_]Make{
+        .{},
+        .{ .cruise = 440, .burn = 610, .wet = 134, .mass = 10.6, .wing = 23 },
+        .{ .cruise = 385, .burn = 500, .wet = 260, .mass = 39, .wing = 104 },
+    };
+
+    for (makes) |make| {
+        var cruise = place(.{ .y = reference }, vec(0, 0, 1), make.cruise);
+        for (0..60) |_| step(&cruise, .{ .push = 1 }, make, tick);
+        try std.testing.expect(cruise.speed > make.cruise * 1.055);
+
+        var rated_speed = place(.{ .y = reference }, vec(0, 0, 1), make.burn);
+        rated_speed.push = 1;
+        for (0..60) |_| step(&rated_speed, .{ .push = 1 }, make, tick);
+        try std.testing.expectApproxEqAbs(make.burn, rated_speed.speed, 3);
+    }
+}
+
 test "a long random flight stays finite" {
     var dice = std.Random.DefaultPrng.init(11);
     const random = dice.random();
@@ -701,6 +741,36 @@ test "steering reaches every direction and settles level" {
         try std.testing.expect(guided.angle(s.fwd, want) < 0.03);
         try std.testing.expect(@abs(s.bank()) < 0.12);
     }
+}
+
+test "short keyboard inputs bite immediately and a reversal starts a fresh throw" {
+    var held: f32 = 0;
+    const first = keyAxis(&held, 1, tick);
+    try std.testing.expect(first > 0.6 and first < 0.8);
+    for (0..10) |_| _ = keyAxis(&held, 1, tick);
+    try std.testing.expectEqual(@as(f32, 1), keyAxis(&held, 1, tick));
+    try std.testing.expectApproxEqAbs(-first, keyAxis(&held, -1, tick), 1e-5);
+    try std.testing.expectEqual(@as(f32, 0), keyAxis(&held, 0, tick));
+    try std.testing.expectEqual(@as(f32, 0), held);
+}
+
+test "steering unloads across a reversal and preserves pilot pitch" {
+    var s = place(.{ .y = 560 }, vec(0, 0, 1), 417);
+
+    for (0..60) |_| step(&s, stick(s, 1, 0), .{}, tick);
+    try std.testing.expect(s.bank() > 1.2);
+    try std.testing.expect(stick(s, 1, 0).pitch > 0.7);
+    try std.testing.expect(stick(s, -1, 0).pitch == 0);
+    try std.testing.expect(stick(s, 1, -1).pitch == -1);
+    for (0..60) |_| step(&s, stick(s, -1, 0), .{}, tick);
+    try std.testing.expect(s.bank() < -1);
+}
+
+test "a modest climb survives release of the stick" {
+    var s = place(.{ .y = 560 }, vec(0, 0, 1), 417);
+    for (0..12) |_| step(&s, stick(s, 0, 1), .{}, tick);
+    for (0..120) |_| step(&s, stick(s, 0, 0), .{}, tick);
+    try std.testing.expect(s.path.y > 0.06 and s.path.y < 0.22);
 }
 
 test "holding the stick over turns that way and letting go levels out" {

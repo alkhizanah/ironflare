@@ -2441,8 +2441,8 @@ fn vehicles(g: *const Game, dt: f32) void {
 
         bed.thrust = eased(bed.thrust, push, dt, 6, 3);
         loop(&tank_engine, &engine, 0.8 + bed.thrust * 0.7 + k * 0.5, (0.22 + bed.thrust * 0.2) * vol);
-        layer(drone_air, 0.2 + bed.thrust * 0.5 + k * 0.3, jet_rush * vol, 0.72 + bed.thrust * 0.35 + k * 0.25);
-        breeze(0, vol);
+        layer(drone_air, 0.12 + bed.thrust * 0.26 + k * 0.46, jet_rush * vol, 0.72 + bed.thrust * 0.15 + k * 0.47);
+        breeze(k * 0.73, vol);
 
         return;
     }
@@ -2455,7 +2455,7 @@ fn vehicles(g: *const Game, dt: f32) void {
         quietExtras();
         still(drone_air);
         loop(&tank_engine, &engine, 0.62 + k * 0.5, (0.34 + k * 0.3) * vol);
-        breeze(0, vol);
+        breeze(if (@import("arms.zig").sailing()) k * 0.56 else 0, vol);
 
         return;
     }

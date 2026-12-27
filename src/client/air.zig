@@ -945,10 +945,15 @@ pub fn tick(g: *Game, c: Controls) void {
         a.prev = a.pos;
 
         const mine = seat == i;
+        const speed = a.speed;
 
         jetStep(g, a, if (mine) c else .{}, mine, if (mine) null else crews.lead(i), dt);
 
         if (a.alive()) collideWorld(g, a, i);
+        if (mine) {
+            const gained = if (a.alive() and !a.grounded) math.clamp01((a.speed - speed) / (topOf(a.*) * dt)) else 0;
+            surge += (gained - surge) * ease(if (gained > surge) 6 else 3.6, dt);
+        }
     }
 
     if (seat) |i| {
@@ -969,7 +974,7 @@ const Hand = struct {
     nose: f32 = 0,
     turn_for: f32 = 0,
     nose_for: f32 = 0,
-    calm: f32 = 9,
+    recover: bool = false,
     aim: [2]f32 = .{ 0, 0 },
     held: [2]bool = .{ false, false },
     free: [2]f32 = .{ 0, 0 },
@@ -990,12 +995,6 @@ pub fn ease(rate: f32, dt: f32) f32 {
 
 pub fn keysFly() bool {
     return !settings.mouse_jet and !hud_touch.active() and !theme.pad_live;
-}
-
-pub fn firmness(seconds: f32) f32 {
-    const k = math.clamp01(seconds / 0.32);
-
-    return 0.36 + 0.64 * k * k * (3 - 2 * k);
 }
 
 fn takeHand(a: Craft) void {
@@ -1026,14 +1025,6 @@ fn lookRound(g: *Game, looking: bool, fired: bool, dt: f32) [2]f32 {
     return if (looking) .{ 0, 0 } else d;
 }
 
-fn helped(g: *const Game, a: Craft) ?[2]f32 {
-    const p = jetarms.mark(g) orelse return null;
-    const to = p.sub(a.center());
-    const off = [2]f32{ wrapped(std.math.atan2(to.x, to.z) - a.yaw), std.math.atan2(to.y, to.flatLength()) - a.pitch };
-
-    return if (@abs(off[0]) < 0.17 and @abs(off[1]) < 0.17) off else null;
-}
-
 fn steer(g: *Game, a: Craft, c: Controls, dt: f32) void {
     const side = std.math.clamp(c.right, -1, 1);
     const climb = @as(f32, if (c.jump) 1 else 0) - @as(f32, if (c.jet_descend) 1 else 0);
@@ -1041,28 +1032,25 @@ fn steer(g: *Game, a: Craft, c: Controls, dt: f32) void {
     const reach = most / gain;
 
     hand.keys = keysFly();
-    hand.turn_for = if (side == 0) 0 else hand.turn_for + dt;
-    hand.nose_for = if (climb == 0) 0 else hand.nose_for + dt;
-
     const d = lookRound(g, hand.keys or rl.IsKeyDown(rl.KEY_C), c.fire_down or c.aim, dt);
 
     if (hand.keys) {
-        const help = if (c.fire_down or jetarms.chasing()) helped(g, a) else null;
+        hand.turn = -shared.jetflight.keyAxis(&hand.turn_for, side, dt) * most;
+        hand.nose = shared.jetflight.keyAxis(&hand.nose_for, climb, dt) * most * 1.25;
 
-        hand.calm = if (climb == 0) hand.calm + dt else 0;
-        hand.turn = -side * firmness(hand.turn_for) * most;
-        hand.nose = climb * firmness(hand.nose_for) * most * 1.25;
-
-        if (climb == 0 and hand.calm > 0.7 and help == null) hand.nose = std.math.clamp(-a.pitch * 1.6, -0.4, 0.4) * math.clamp01((hand.calm - 0.7) * 2);
-
-        if (help) |off| {
-            if (side == 0) hand.turn = std.math.clamp(off[0] * 2.2, -0.24, 0.24);
-            if (climb == 0) hand.nose = std.math.clamp(off[1] * 2.2, -0.24, 0.24);
+        // Level off a climb requested by takeoff or terrain protection.
+        // A deliberate pitch command takes ownership immediately.
+        if (climb != 0) hand.recover = false;
+        if (hand.recover) {
+            hand.nose = std.math.clamp(-a.pitch * 1.8, -0.45, 0.45);
+            if (@abs(a.pitch) < 0.003 and @abs(a.nosing) < 0.01) hand.recover = false;
         }
 
-        hand.aim = .{ a.yaw + a.turning * 0.17, a.pitch * 0.92 + a.nosing * 0.1 + level_nose };
+        hand.aim = .{ a.yaw + a.turning * 0.095, a.pitch + a.nosing * 0.08 + level_nose };
         hand.held = .{ false, false };
     } else {
+        hand.turn_for = 0;
+        hand.nose_for = 0;
         for (0..2) |k| {
             if (@abs(d[k]) > 0.0005) hand.held[k] = false;
         }
@@ -1123,7 +1111,9 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) vo
     if (a.grounded) {
         a.speed = math.approach(a.speed, if (a.throttle > 0.05) target else 0, dt * (if (a.throttle > 0.05) @as(f32, if (mine) 44 else 14) else 16));
     } else {
-        a.speed = math.approach(a.speed, target, dt * (if (mine) top * (if (lit) @as(f32, 0.62) else 0.46) else top * 0.2));
+        const room = shared.terrain.smooth(0, top * 0.4, target - a.speed);
+        const rate: f32 = if (!mine) 0.2 else if (lit) 0.62 + 0.58 * room * a.burn else 0.46;
+        a.speed = math.approach(a.speed, target, dt * top * rate);
         a.speed -= @sin(a.pitch) * 12 * dt;
     }
 
@@ -1181,7 +1171,9 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) vo
 
                 turn = hand.turn + (back - hand.turn) * home;
                 tip = std.math.clamp(hand.nose, (-0.95 - a.pitch) * gain, (1.1 - a.pitch) * gain);
-                tip = std.math.clamp(@max(tip, (floor - a.pitch) * gain), -lift, lift);
+                const avoidance = (floor - a.pitch) * gain;
+                if (avoidance > @max(0, tip) and !c.jump and !c.jet_descend) hand.recover = true;
+                tip = std.math.clamp(@max(tip, avoidance), -lift, lift);
             }
 
             a.turning += (turn - a.turning) * ease(13, dt);
@@ -1899,45 +1891,54 @@ pub fn view(g: *const Game) ?View {
     const alpha = g.accumulator / movement.dt;
     const pos = a.prev.lerp(a.pos, alpha).add(.{ .y = s.height * 0.5 });
     const back = if (hand.keys) alpha - 1 else 0;
-    const dir = math.lookDir(g.yaw + a.turning * movement.dt * back, std.math.clamp(g.pitch + a.nosing * movement.dt * back, -1.4, 1.4));
-    const dist = s.radius * 1.35 + 5.5 + trail;
-    var eye = pos.sub(dir.scale(dist)).add(.{ .y = s.height * 0.42 + 1.2 });
+    const battle_follow = battle.active();
+    const yaw = if (battle_follow)
+        a.yaw + std.math.clamp(wrapped(g.yaw - hand.free[0] - a.yaw), -0.26, 0.26) + hand.free[0]
+    else
+        g.yaw;
+    const pitch = if (battle_follow)
+        a.pitch + std.math.clamp(g.pitch - hand.free[1] - a.pitch, -0.19, 0.19) + hand.free[1]
+    else
+        g.pitch;
+    const dir = math.lookDir(yaw + a.turning * movement.dt * back, std.math.clamp(pitch + a.nosing * movement.dt * back, -1.4, 1.4));
+    const flat_right = dir.cross(math.up).normalize();
+    const flat_up = flat_right.cross(dir);
+    const bank_weight: f32 = if (battle_follow) (if (hand.keys) 0.34 else 0.23) else if (hand.keys) 0.53 else 0.3;
+    const tilt = -(a.roll + a.rolling * movement.dt * back) * bank_weight;
+    const right = flat_right.scale(@cos(tilt)).add(flat_up.scale(@sin(tilt)));
+
+    const up = right.cross(dir);
+    const dist = s.radius * 1.48 + 6.5 + trail;
+    var eye = pos.sub(dir.scale(dist)).add(up.scale(s.height * 0.34 + 1));
 
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 1);
     cam_focus = pos;
-
-    const flat_right = dir.cross(math.up).normalize();
-    const flat_up = flat_right.cross(dir);
-    const tilt = -a.roll * 0.2;
-    const right = flat_right.scale(@cos(tilt)).add(flat_up.scale(@sin(tilt)));
 
     return .{
         .eye = eye,
         .forward = dir,
         .right = right,
-        .up = right.cross(dir),
+        .up = up,
         .muzzle = muzzle(a),
         .shoulder_fov = lens - @import("render.zig").base_fov,
     };
 }
 
 const rest_lens: f32 = 68;
-const rush_lens: f32 = 14;
-const burn_lens: f32 = 12;
+const rush_lens: f32 = 10;
+const surge_lens: f32 = 5;
 
 var lens: f32 = rest_lens;
 var trail: f32 = 0;
-var last_speed: f32 = 0;
+var surge: f32 = 0;
 
 fn openUp(dt: f32) void {
     const a = current() orelse return;
     const quick = math.clamp01((a.speed / topOf(a) - 0.25) / 0.75);
-    const gained = if (dt > 0) (a.speed - last_speed) / dt / topOf(a) else 0;
-    const want = rest_lens + rush_lens * quick + burn_lens * a.burn * math.clamp01((a.speed / topOf(a) - 0.6) * 2);
+    const want = rest_lens + rush_lens * quick + surge_lens * surge;
 
-    last_speed = a.speed;
     lens += (want - lens) * ease(if (want > lens) 4.5 else 2.4, dt);
-    trail += (3 * quick + std.math.clamp(gained, -0.5, 0.7) * 11 - 1.6 * a.burn * quick - trail) * ease(3.6, dt);
+    trail += (1.65 * surge - trail) * ease(5.5, dt);
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -1950,11 +1951,11 @@ pub fn smooth(raw: View, dt: f32) View {
         cam_ready = true;
         lens = rest_lens;
         trail = 0;
-        last_speed = if (current()) |a| a.speed else 0;
+        surge = 0;
     }
 
     openUp(dt);
-    cam_pos = cam_pos.lerp(offset, ease(14, dt));
+    cam_pos = cam_pos.lerp(offset, ease(if (battle.active()) 19 else 14, dt));
 
     var out = raw;
 
@@ -2098,7 +2099,10 @@ pub fn painted(model: rl.Model, on: bool) void {
 }
 
 pub fn engineLevel() f32 {
-    if (jetmode.active) return jetmode.level();
+    if (jetmode.active) {
+        const p = jetmode.me();
+        return if (p.alive) math.clamp01(p.fly.speed / p.jet().flight.burn) else 0;
+    }
 
     const a = current() orelse return 0;
 

@@ -224,7 +224,7 @@ pub const Match = struct {
             w.u8v(@as(u8, @backingInt(e.what)) | flag(e.gun, 128));
             w.u8v(e.who);
             w.u8v(e.by orelse net.none);
-            w.u8v(e.slot);
+            w.u8v(if (e.what == .kill) @intFromBool(e.crashed) else e.slot);
             shortVec(w, e.at, 2);
             shortVec(w, e.vel, 16);
         }
@@ -354,6 +354,10 @@ pub const State = struct {
             }
             e.* = .{ .what = @fromBackingInt(@intCast(bits & 127)), .gun = bits & 128 != 0, .who = s.ref(rd) orelse 0, .by = s.ref(rd), .slot = rd.u8v(), .at = unvec(rd, 2), .vel = unvec(rd, 16) };
             if (e.slot >= jf.missile_cap) rd.ok = false;
+            if (e.what == .kill) {
+                e.crashed = e.slot == 1 or e.by == null;
+                e.slot = 0;
+            }
         }
         s.named = rd.u8v() != 0;
         if (s.named) for (0..s.n) |i| {
@@ -378,7 +382,7 @@ test "online jets full room snapshot fits with names, combat events and every mi
     for (&m.fight.missiles) |*b| b.* = guided.launch(.air, .{ .x = 9000 }, .{ .z = 900 }, 0, .{ .jet = 15 });
     m.count = window;
     m.tail = window;
-    for (&m.recent) |*e| e.* = .{ .what = .kill, .who = 0, .by = 15 };
+    for (&m.recent) |*e| e.* = .{ .what = .kill, .who = 0, .by = 15, .crashed = true };
     var names: Names = @splat(net.nameOf("Bot"));
     names[15] = net.nameOf("Pilot");
     for (0..3) |lane| {
@@ -393,7 +397,7 @@ test "online jets full room snapshot fits with names, combat events and every mi
         s.read(&rd);
         try std.testing.expect(rd.ok and rd.at == w.len);
         try std.testing.expect(s.pilots[0].kind == 4 and s.pilots[0].side == 1 and s.pilots[0].want == 15);
-        try std.testing.expect(s.pilots[15].lock.target.jet == 0 and s.events[0].by == 0 and s.events[0].who == 15);
+        try std.testing.expect(s.pilots[15].lock.target.jet == 0 and s.events[0].by == 0 and s.events[0].who == 15 and s.events[0].crashed);
         try std.testing.expectEqualStrings("Pilot", net.nameSlice(&s.names[0]));
         try std.testing.expect(s.missiles[lane].pos.x == 9000 and s.missiles[lane].target.jet == 0);
         rd = .{ .data = w.bytes()[net.header_len .. w.len - 1] };

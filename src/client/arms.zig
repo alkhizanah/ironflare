@@ -449,7 +449,7 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
         const end = math.clamp01(s.m.fuel / sputter);
         const cough = if (end < 1) 0.45 + 0.55 * fx.flicker(@floatFromInt(k * 3)) else 1;
 
-        fx.motor(at, back, s.size, (0.25 + 0.75 * end) * cough, @floatFromInt(k));
+        fx.motor(at, back, s.size, (0.25 + 0.75 * end) * cough, @max(0, s.m.lived - s.m.made().drop), @floatFromInt(k));
     }
 
     jetarms.effects(v.eye);
@@ -715,7 +715,7 @@ pub fn hunted(t: guided.Target) bool {
     return false;
 }
 
-pub const Threat = struct { pos: Vec3, distance: f32 };
+pub const Threat = struct { pos: Vec3, distance: f32, owner: u8 };
 
 pub fn threat(jet: usize) ?Threat {
     return threatTo(.{ .jet = @intCast(jet) }, air.crafts[jet].center());
@@ -731,7 +731,7 @@ pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
 
         const d = s.m.pos.distance(at);
 
-        if (best == null or d < best.?.distance) best = .{ .pos = s.m.pos, .distance = d };
+        if (best == null or d < best.?.distance) best = .{ .pos = s.m.pos, .distance = d, .owner = s.m.owner };
     }
 
     return best;

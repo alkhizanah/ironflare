@@ -153,9 +153,10 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
         if (!in_air and !at_wheel and !covered) inventory(g, font, icons, u, w, h, &buf);
     }
 
-    if (!bare) battlehud.draw(g, view, font, pad);
+    const air_alert = if (bare) battlehud.AirAlert{} else battlehud.airAlert(g);
+    if (!bare) battlehud.draw(g, view, font, pad, air_alert);
 
-    const map = if (bare) null else minimap.combat(g);
+    const map = if (bare) null else minimap.combat(g, air_alert);
 
     if (!bare) pointshud.draw(g, view, u, w, h, if (touch.shown) @round(touch.besidePause(w, h).y - 17 * u) else @round(22 * u));
 
@@ -1354,8 +1355,8 @@ const battle_keys = [_]Key{
 };
 
 const jet_keys = [_]Key{
-    .{ .k = "W S", .a = "Speed" },  .{ .k = "A D", .a = "Turn" },    .{ .k = "Space", .a = "Up" },
-    .{ .k = "Ctrl", .a = "Down" },  .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Jump out" },
+    .{ .k = "W S", .a = "Speed" },  .{ .k = "A D", .a = "Turn" },          .{ .k = "Space", .a = "Up" },
+    .{ .k = "Ctrl", .a = "Down" },  .{ .k = "Shift", .a = "Afterburner" }, .{ .k = "F", .a = "Jump out" },
     .{ .k = "Mouse", .a = "Look" },
 };
 
@@ -1396,6 +1397,14 @@ const armed_pad = [_]Key{
     .{ .k = "Y", .a = "Exit" },
 };
 
+const cannon_keys = [_]Key{
+    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim" }, .{ .k = "F", .a = "Exit" },
+};
+
+const cannon_pad = [_]Key{
+    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim" }, .{ .k = "Y", .a = "Exit" },
+};
+
 const foot_keys = [_]Key{
     .{ .k = "F", .a = "Get in" }, .{ .k = "M", .a = "Map" },
 };
@@ -1413,7 +1422,10 @@ pub fn armedKeys(pad: bool) ?[]const Key {
 
     if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else &armed_keys) else null;
 
-    return if (armed.sailing()) (if (pad) &ship_pad else &ship_keys) else if (pad) &truck_pad else &truck_keys;
+    if (armed.sailing()) return if (pad) &ship_pad else &ship_keys;
+    if (@import("samtruck.zig").cannonSelected()) return if (pad) &cannon_pad else &cannon_keys;
+
+    return if (pad) &truck_pad else &truck_keys;
 }
 
 pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
@@ -1633,6 +1645,8 @@ const ship_taps = [_]Tap{
 
 const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.use, .exit, "Get out") };
 
+const cannon_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim"), tapButton(.fire, .fire, "Cannon"), tapButton(.use, .exit, "Get out") };
+
 const armed_taps = [_]Tap{
     tapStick("Steer"),                       tapButton(.gas, .gas, "Gas"),
     tapButton(.brake, .brake, "Brake"),      tapButton(.boost, .boost, "Boost"),
@@ -1720,7 +1734,10 @@ fn tapRows(ride: Ride) []const Tap {
     if (armed.live()) {
         if (@import("air.zig").flying()) return &jet_taps;
 
-        if (armed.riding()) return if (armed.sailing()) &ship_taps else &truck_taps;
+        if (armed.riding()) {
+            if (armed.sailing()) return &ship_taps;
+            return if (@import("samtruck.zig").cannonSelected()) &cannon_taps else &truck_taps;
+        }
 
         if (driving.driver()) return if (settings.touch_auto_gas) &armed_auto_taps else &armed_taps;
     }

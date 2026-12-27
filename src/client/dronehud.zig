@@ -305,7 +305,7 @@ pub fn draw(g: *const Game, font: rl.Font) void {
         batteryNote(cx, cy, u);
     }
 
-    const map = if (cfg.v.show_map and dronematch.on()) minimap.combat(g) else null;
+    const map = if (cfg.v.show_map and dronematch.on()) minimap.combat(g, .{}) else null;
 
     if (map) |m| blips(g, m, u);
 

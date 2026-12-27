@@ -35,7 +35,7 @@ fn pilotName(i: usize) [:0]const u8 {
     return names[i];
 }
 
-const radar_reach: f32 = 6000;
+const radar_reach: f32 = 2000;
 
 const keyboard = [_]hud.Key{
     .{ .k = "A / D", .a = "Turn" },          .{ .k = "Space", .a = "Nose up" },
@@ -131,11 +131,38 @@ pub fn draw(_: *const Game) void {
 
     if (!p.alive) return down(f, p, w, h, s);
 
-    marks(f, p, w, h, s);
+    const missile = if (f.threat(jetfight.you)) |t| &f.missiles[t.index] else null;
+    const locker = f.lockingPilot(jetfight.you);
+    const hitter = jetmode.recentAttacker();
+    const gunner = if (missile == null) firingAtUs(f, p) else null;
+    const attacker = if (missile) |m| @as(?u8, m.owner) else gunner orelse locker orelse hitter;
+
+    marks(f, p, attacker, w, h, s);
     readouts(p, w, h, s);
-    radar(f, p, h, s);
+    radar(f, p, attacker, h, s);
     stores(p, w, h, s);
-    warnings(f, p, w, h, s);
+    warnings(p, missile, locker, gunner, hitter, w, h, s);
+}
+
+fn firingAtUs(f: *const jetfight.Fight, p: *const jetfight.Fighter) ?u8 {
+    var closest = jetfight.gun_reach * jetfight.gun_reach;
+    var gunner: ?u8 = null;
+
+    for (f.fighters, 0..) |o, i| {
+        if (!o.active or !o.alive or o.side == p.side or !o.order.gun or o.jammed) continue;
+
+        const delta = p.fly.pos.sub(o.fly.pos);
+        const d2 = delta.dot(delta);
+        if (d2 >= closest) continue;
+
+        const lead = f.lead(i, jetfight.you) orelse continue;
+        if (lead.sub(o.fly.pos).normalize().dot(o.fly.fwd) < 0.997) continue;
+
+        closest = d2;
+        gunner = @intCast(i);
+    }
+
+    return gunner;
 }
 
 fn header(f: *const jetfight.Fight, w: f32, s: f32) void {
@@ -170,11 +197,11 @@ fn kills(f: *const jetfight.Fight, w: f32, s: f32) void {
         rightward(theme.bold, dead, right, y, size, dead_ink, a);
 
         const x = right - widthOf(theme.bold, dead, size) - 12 * s;
-        const verb: [:0]const u8 = if (t.killer == null) "crashed" else if (t.gun) "gun" else "missile";
+        const verb: [:0]const u8 = if (t.crashed or t.killer == null) "crashed" else if (t.gun) "gun" else "missile";
 
         rightward(theme.body, verb, x, y, 14 * s, green, a * 0.9);
 
-        if (t.killer) |k| rightward(theme.bold, pilotName(k), x - widthOf(theme.body, verb, 14 * s) - 12 * s, y, size, if (f.fighters[k].side == mine) friend else danger, a);
+        if (!t.crashed) if (t.killer) |k| rightward(theme.bold, pilotName(k), x - widthOf(theme.body, verb, 14 * s) - 12 * s, y, size, if (f.fighters[k].side == mine) friend else danger, a);
 
         y += 24 * s;
     }
@@ -215,188 +242,231 @@ fn emblem(r: rl.Rectangle, s: f32, id: u8, a: f32) void {
 fn down(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
     if (f.over) return;
 
-    var buf: [48]u8 = undefined;
+    var buf: [80]u8 = undefined;
     const left: u32 = @intFromFloat(@ceil(@max(0, jetfight.respawn_after - p.down_for)));
-
-    centred(theme.heavy, "SHOT DOWN", w / 2, h * 0.3, 44 * s, danger, 1);
-    centred(theme.bold, print(&buf, "New jet in {d}", .{left}), w / 2, h * 0.3 + 40 * s, 20 * s, green, 1);
+    const loss = jetmode.last_loss;
+    const crash = if (loss) |e| e.crashed or e.by == null else false;
+    const title: [:0]const u8 = if (crash)
+        (if (f.floorAt(loss.?.at) > 1) "TERRAIN IMPACT" else "WATER IMPACT")
+    else
+        "SHOT DOWN";
+    const y = h * 0.3;
+    centred(theme.heavy, title, w / 2, y, 44 * s, danger, 1);
+    if (!crash) if (loss) |e| if (e.by) |by| {
+        centred(theme.bold, print(&buf, "{s}  /  {s}", .{ pilotName(by), if (e.gun) "CANNON" else "MISSILE" }), w / 2, y + 38 * s, 19 * s, kit.cream, 1);
+    };
+    centred(theme.bold, print(&buf, "New jet in {d}", .{left}), w / 2, y + 62 * s, 20 * s, green, 1);
 }
 
 fn onScreen(at: [3]f32, w: f32, h: f32, pad: f32) bool {
     return at[0] > pad and at[0] < w - pad and at[1] > pad and at[1] < h - pad;
 }
 
-fn marks(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
+fn marks(f: *const jetfight.Fight, p: *const jetfight.Fighter, attacker: ?u8, w: f32, h: f32, s: f32) void {
     const here = jetmode.alphaPos(jetfight.you);
-    var buf: [48]u8 = undefined;
+    var buf: [24]u8 = undefined;
+    const mobile = touch.shown;
+    const focus = if (p.want) |k| jetmode.project2(jetmode.alphaPos(k), w, h) else null;
+    const offscreen_attacker = if (attacker) |k| f.fighters[k].alive and
+        (if (jetmode.project2(jetmode.alphaPos(k), w, h)) |at| !onScreen(at, w, h, 42 * s) else true) else false;
 
     for (f.fighters, 0..) |o, i| {
         if (!o.active or !o.alive or i == jetfight.you) continue;
 
-        const target = p.want == @as(u8, @intCast(i));
+        const id: u8 = @intCast(i);
+        const target = p.want == id;
+        const attacking = attacker == id;
+        const tracked = target or attacking;
         const at = jetmode.alphaPos(i);
         const d = at.sub(here).length();
         const foe = o.side != p.side;
         const veiled = f.cloud(at) > 0.6;
+        const spot = jetmode.project2(at, w, h);
+        const pad: f32 = if (tracked) 42 * s else 18 * s;
 
-        if (veiled and !target) continue;
+        if (spot == null or !onScreen(spot.?, w, h, pad)) {
+            if (attacking or (target and !offscreen_attacker)) pointer(at, i, d, w, h, s, attacking);
+            continue;
+        }
+        if (veiled and !tracked and (!foe or d > radar_reach)) continue;
 
-        const spot = jetmode.project2(at, w, h) orelse continue;
+        const point = spot.?;
+        const ink = if (!foe) friend else if (attacking) amber else danger;
+        const real = air.specs[o.kind].radius * h * 0.5 / @tan(jetmode.shown_fov * std.math.pi / 360) / point[2];
+        const minimum: f32 = if (tracked) 20 else if (mobile and foe) 13 else 10;
+        const half = std.math.clamp(real, minimum * s, 60 * s);
+        const a: f32 = if (tracked) 1 else if (foe) 0.92 else 0.75;
 
-        if (!onScreen(spot, w, h, 14 * s)) continue;
+        if (foe) {
+            // At long range several fighters can project onto the same pixels.
+            // Keep the selected target legible until the formation separates.
+            if (!tracked) {
+                if (focus) |picked| {
+                    if (std.math.hypot(point[0] - picked[0], point[1] - picked[1]) < 30 * s) continue;
+                }
+            }
+            const stroke = if (tracked or mobile) 1.18 * s else s;
+            corners(point[0], point[1], half, stroke, ink, a);
+        } else {
+            const y = point[1] - half;
 
-        const ink = if (!foe) friend else if (target and p.lock.full) danger else green;
-        const real = air.specs[o.kind].radius * h * 0.5 / @tan(jetmode.shown_fov * std.math.pi / 360) / spot[2];
-        const half = std.math.clamp(real, 13 * s, 60 * s);
-        const a: f32 = if (target) 1 else if (d > 3500) 0.55 else 0.85;
-
-        if (foe) corners(spot[0], spot[1], half, s, ink, a) else {
-            const y = spot[1] - half;
-
-            line(v2(spot[0] - 8 * s, y - 7 * s), v2(spot[0], y), s, ink, a);
-            line(v2(spot[0], y), v2(spot[0] + 8 * s, y - 7 * s), s, ink, a);
+            line(v2(point[0] - 8 * s, y - 7 * s), v2(point[0], y), s, ink, a);
+            line(v2(point[0], y), v2(point[0] + 8 * s, y - 7 * s), s, ink, a);
         }
 
-        if (target) {
-            words(theme.bold, pilotName(i), spot[0] + half + 9 * s, spot[1] - 8 * s, 15 * s, ink, a);
-            words(theme.body, distance(&buf, d), spot[0] + half + 9 * s, spot[1] + 9 * s, 15 * s, ink, a);
+        if (tracked) {
+            const name = pilotName(i);
+            const right = point[0] + half + 10 * s;
+            const x = if (right + widthOf(theme.bold, name, 17 * s) + 14 * s < w) right else @max(14 * s, point[0] - half - widthOf(theme.bold, name, 17 * s) - 10 * s);
 
-            if (o.health() < 0.99) {
+            words(theme.bold, name, x, point[1] - 9 * s, 17 * s, ink, a);
+            words(theme.body, distance(&buf, d), x, point[1] + 9 * s, 15 * s, kit.cream, a);
+
+            if (target and o.health() < 0.99) {
                 const wide = half * 2;
 
-                rl.DrawRectangleRec(.{ .x = spot[0] - half, .y = spot[1] + half + 6 * s, .width = wide, .height = 3 * s }, theme.fade(shade, 0.45));
-                rl.DrawRectangleRec(.{ .x = spot[0] - half, .y = spot[1] + half + 6 * s, .width = wide * o.health(), .height = 3 * s }, theme.fade(ink, 1));
+                rl.DrawRectangleRec(.{ .x = point[0] - half, .y = point[1] + half + 6 * s, .width = wide, .height = 3 * s }, theme.fade(shade, 0.45));
+                rl.DrawRectangleRec(.{ .x = point[0] - half, .y = point[1] + half + 6 * s, .width = wide * o.health(), .height = 3 * s }, theme.fade(ink, 1));
             }
 
-            locking(p, spot, half, s);
-        } else if (!foe or d < 3500) centred(theme.body, if (foe) distance(&buf, d) else pilotName(i), spot[0], if (foe) spot[1] + half + 11 * s else spot[1] - half - 17 * s, 13 * s, ink, a);
+            if (target) locking(p, point, half, s);
+        } else if (!foe) centred(theme.body, pilotName(i), point[0], point[1] - half - 17 * s, 13 * s, ink, a);
     }
 
-    const nose = jetmode.project2(here.add(p.fly.fwd.scale(2200)), w, h);
+    sight(f, p, here, w, h, s);
+}
 
-    if (p.want) |k| {
-        const o = f.fighters[k];
-        const d = o.fly.pos.sub(p.fly.pos).length();
+fn sight(f: *const jetfight.Fight, p: *const jetfight.Fighter, here: Vec3, w: f32, h: f32, s: f32) void {
+    const sight_depth: f32 = 2200;
+    const nose = jetmode.project2(here.add(p.fly.fwd.scale(sight_depth)), w, h);
+    var lead_mark: ?[3]f32 = null;
+    var aligned = false;
 
-        if (o.alive and d < jetfight.gun_reach) {
-            if (f.lead(jetfight.you, k)) |ahead| {
-                if (jetmode.project2(ahead, w, h)) |spot| {
-                    const body = jetmode.project2(jetmode.alphaPos(k), w, h);
-                    const close = if (nose) |n| std.math.hypot(spot[0] - n[0], spot[1] - n[1]) < 20 * s else false;
-                    const ink = if (close) danger else amber;
-
-                    if (body) |b| {
-                        const dx = spot[0] - b[0];
-                        const dy = spot[1] - b[1];
-                        const len = std.math.hypot(dx, dy);
-
-                        if (len > 24 * s) line(v2(b[0] + dx / len * 12 * s, b[1] + dy / len * 12 * s), v2(spot[0] - dx / len * 10 * s, spot[1] - dy / len * 10 * s), s * 0.7, ink, 0.6);
+    if (!p.jammed) {
+        if (p.want) |k| {
+            const o = &f.fighters[k];
+            if (o.active and o.alive and o.fly.pos.distance(p.fly.pos) < jetfight.gun_reach) {
+                if (f.lead(jetfight.you, k)) |ahead| {
+                    // Use the current intercept direction with the same interpolated
+                    // origin as the jet, so the cues stay together between ticks.
+                    const offset = ahead.sub(p.fly.pos);
+                    if (jetmode.project2(here.add(offset), w, h)) |at| {
+                        if (onScreen(at, w, h, 20 * s)) {
+                            lead_mark = at;
+                            aligned = p.fly.fwd.dot(offset.normalize()) >= 0.99985;
+                        }
                     }
-
-                    ring(spot[0], spot[1], 9 * s, s * 1.2, ink, 1);
-                    rl.DrawCircleV(v2(spot[0], spot[1]), 2 * s, ink);
                 }
             }
         }
-
-        const seen = jetmode.project2(jetmode.alphaPos(k), w, h);
-
-        if (o.alive and (seen == null or !onScreen(seen.?, w, h, 40 * s))) pointer(jetmode.alphaPos(k), w, h, s);
     }
 
     if (nose) |n| {
-        const hit = p.hit_mark > 0;
-        const ink = if (hit) danger else green;
-        const gap = 7 * s;
-        const leg = 9 * s;
+        if (onScreen(n, w, h, 16 * s)) {
+            const ink = if (p.jammed) amber else if (aligned) green else kit.cream;
 
-        for ([_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |c| line(v2(n[0] + c[0] * gap, n[1] + c[1] * gap), v2(n[0] + c[0] * (gap + leg), n[1] + c[1] * (gap + leg)), s, ink, 1);
+            // Leave the middle open for the intercept diamond and the target.
+            for ([_]f32{ -1, 1 }) |side| {
+                const outer = n[0] + side * 17 * s;
+                const inner = n[0] + side * 7 * s;
+                line(v2(outer, n[1]), v2(inner, n[1]), s, ink, 0.95);
+                line(v2(inner, n[1]), v2(inner, n[1] + 3 * s), s, ink, 0.95);
+            }
+            if (lead_mark == null) line(v2(n[0], n[1] - s), v2(n[0], n[1] + s), s, ink, 0.95);
 
-        if (p.heat > 0.3) arc(n[0], n[1], 24 * s, -90, -90 + 360 * p.heat, s, if (p.jammed) danger else amber, 0.9);
-        if (hit) for ([_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |c| line(v2(n[0] + c[0] * 13 * s, n[1] + c[1] * 13 * s), v2(n[0] + c[0] * 21 * s, n[1] + c[1] * 21 * s), s * 1.3, kit.cream, 1);
+            if (p.hit_mark > 0) for ([_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ 1, -1 }, .{ -1, -1 } }) |c| {
+                line(v2(n[0] + c[0] * 13 * s, n[1] + c[1] * 13 * s), v2(n[0] + c[0] * 21 * s, n[1] + c[1] * 21 * s), s * 1.3, kit.cream, 1);
+            };
+        }
     }
 
-    const drift = guided.angle(p.fly.fwd, p.fly.path);
-    const shows = math.clamp01((drift - 0.02) / 0.03) * 0.85;
+    if (lead_mark) |at| {
+        const ink = if (aligned) green else amber;
+        const x = at[0];
+        const y = at[1];
+        const r = 9 * s;
+        const points = [_]rl.Vector2{ v2(x, y - r), v2(x + r, y), v2(x, y + r), v2(x - r, y) };
 
-    if (shows > 0.02) {
-        if (jetmode.project2(here.add(p.fly.path.scale(2200)), w, h)) |at| {
-            if (onScreen(at, w, h, 14 * s)) {
-                ring(at[0], at[1], 5 * s, s * 0.9, green, shows);
-                line(v2(at[0] - 13 * s, at[1]), v2(at[0] - 6 * s, at[1]), s * 0.9, green, shows);
-                line(v2(at[0] + 6 * s, at[1]), v2(at[0] + 13 * s, at[1]), s * 0.9, green, shows);
-                line(v2(at[0], at[1] - 11 * s), v2(at[0], at[1] - 6 * s), s * 0.9, green, shows);
+        for (points, 0..) |point, i| line(point, points[(i + 1) % points.len], s, ink, 1);
+        if (aligned) rl.DrawCircleV(v2(x, y), 2 * s, ink);
+    } else {
+        // Keep the flight-path marker for hard turns, clear of the gun cues.
+        const drift = guided.angle(p.fly.fwd, p.fly.path);
+        const alpha = math.clamp01((drift - 0.038) / 0.04) * 0.66;
+        if (alpha > 0.02) {
+            if (jetmode.project2(here.add(p.fly.path.scale(sight_depth)), w, h)) |at| {
+                if (onScreen(at, w, h, 14 * s)) {
+                    ring(at[0], at[1], 4.5 * s, s * 0.72, green, alpha);
+                    line(v2(at[0] - 10 * s, at[1]), v2(at[0] - 5 * s, at[1]), s * 0.72, green, alpha);
+                    line(v2(at[0] + 5 * s, at[1]), v2(at[0] + 10 * s, at[1]), s * 0.72, green, alpha);
+                }
             }
         }
     }
 
     if (jetmode.scheme == .mouse and !p.bot) {
-        if (jetmode.project2(here.add(jetmode.aim.scale(2200)), w, h)) |at| ring(at[0], at[1], 15 * s, s, green, 0.9);
+        if (jetmode.project2(here.add(jetmode.aim.scale(sight_depth)), w, h)) |at| {
+            // Hide the mouse steering ring while it sits on top of the sight.
+            const separated = if (nose) |n| std.math.hypot(at[0] - n[0], at[1] - n[1]) > 21 * s else true;
+            const clear = if (lead_mark) |m| std.math.hypot(at[0] - m[0], at[1] - m[1]) > 18 * s else true;
+
+            if (separated and clear and onScreen(at, w, h, 10 * s)) ring(at[0], at[1], 6 * s, s * 0.8, friend, 0.8);
+        }
     }
 }
 
 fn locking(p: *const jetfight.Fighter, spot: [3]f32, half: f32, s: f32) void {
     if (p.lock.held <= 0) return;
 
-    const k = math.clamp01(p.lock.held / 0.85);
+    const ready = p.lock.full and p.racks > 0;
+    const holding = p.lock.full and !ready;
+    const ink = if (ready) green else amber;
+    const progress = if (p.lock.full) 1 else math.clamp01(p.lock.held / 0.85);
+    const bar = 44 * s;
+    const x = spot[0] - bar * 0.5;
+    const y = spot[1] - half - 7 * s;
 
-    if (p.lock.full) {
-        ring(spot[0], spot[1], half * 1.42 + 4 * s, s * 1.4, danger, 1);
-        centred(theme.bold, "LOCK", spot[0], spot[1] - half * 1.42 - 16 * s, 16 * s, danger, 1);
-
-        return;
-    }
-
-    const r = half * 1.42 + 4 * s + (1 - k) * 90 * s;
-
-    for (0..4) |i| {
-        const at = @as(f32, @floatFromInt(i)) * 90 + k * 90;
-
-        arc(spot[0], spot[1], r, at + 12, at + 78, s * 1.2, amber, 0.4 + 0.6 * k);
-    }
+    line(v2(x, y), v2(x + bar, y), s, shade, 0.8);
+    line(v2(x, y), v2(x + bar * progress, y), s, ink, 1);
+    centred(theme.bold, if (ready) "MSL LOCK" else if (holding) "MSL RELOAD" else "ACQUIRING", spot[0], y - 12 * s, 13 * s, ink, 1);
 }
 
 fn distance(buf: []u8, d: f32) [:0]const u8 {
     return if (d >= 1000) print(buf, "{d:.1} km", .{d / 1000}) else print(buf, "{d} m", .{@as(u32, @intFromFloat(d / 10)) * 10});
 }
 
-fn pointer(at: Vec3, w: f32, h: f32, s: f32) void {
+fn pointer(at: Vec3, pilot: usize, range: f32, w: f32, h: f32, s: f32, attacking: bool) void {
     const v = jetmode.shown;
     const to = at.sub(v.eye).normalize();
-    const d = Vec3{ .x = to.dot(v.right), .y = to.dot(v.up), .z = to.dot(v.forward) };
-    const cx = w / 2;
-    const cy = h * 0.235;
-    const size = 40 * s;
-    var side = d.cross(.{ .y = 1 });
-
-    side = if (side.length() < 0.1) .{ .x = 1 } else side.normalize();
-
-    const lift = side.cross(d).normalize();
-    const pts = [_]Vec3{ d.scale(1), d.scale(-0.55).add(side.scale(0.5)), d.scale(-0.55).sub(side.scale(0.5)), d.scale(-0.25).add(lift.scale(0.24)), d.scale(-0.25).sub(lift.scale(0.24)) };
-    var flat: [pts.len]rl.Vector2 = undefined;
-
-    for (pts, &flat) |p, *out| {
-        const depth = 2.6 / (2.6 + p.z);
-
-        out.* = v2(cx + p.x * size * depth, cy - p.y * size * depth);
+    var x = to.dot(v.right);
+    var y = -to.dot(v.up);
+    if (to.dot(v.forward) < 0 and @abs(x) < 0.05 and @abs(y) < 0.05) {
+        x = 0;
+        y = 1;
     }
+    const len = std.math.hypot(x, y);
+    if (len < 0.0001) return;
+    const ux = x / len;
+    const uy = y / len;
+    const span_x = w / 2 - 58 * s;
+    const span_y = h / 2 - 124 * s;
+    const reach = 1 / @max(@abs(ux) / span_x, @abs(uy) / span_y);
+    const cx = w / 2 + ux * reach;
+    const cy = h / 2 + uy * reach;
+    const ink = if (attacking) amber else danger;
 
-    const faces = [_][3]u8{ .{ 0, 1, 3 }, .{ 0, 3, 2 }, .{ 0, 4, 1 }, .{ 0, 2, 4 }, .{ 1, 4, 3 }, .{ 2, 3, 4 } };
+    const tip = v2(cx + ux * 9 * s, cy + uy * 9 * s);
+    line(v2(cx - (ux + uy) * 7 * s, cy - (uy - ux) * 7 * s), tip, s * 1.35, ink, 1);
+    line(v2(cx - (ux - uy) * 7 * s, cy - (uy + ux) * 7 * s), tip, s * 1.35, ink, 1);
 
-    for (faces) |f| {
-        const n = pts[f[1]].sub(pts[f[0]]).cross(pts[f[2]].sub(pts[f[0]])).normalize();
-        const lit = 0.25 + 0.4 * @abs(n.y) + 0.2 * @abs(n.x);
-        const ink: rl.Color = .{ .r = @intFromFloat(122 * lit), .g = @intFromFloat(246 * lit), .b = @intFromFloat(150 * lit), .a = 200 };
+    var range_buf: [24]u8 = undefined;
+    var label_buf: [80]u8 = undefined;
+    const me = jetmode.me().fly;
+    const behind = at.sub(me.pos).dot(me.fwd) < 0;
+    const label = print(&label_buf, "{s}  {s}{s}", .{ pilotName(pilot), distance(&range_buf, range), if (behind) "  BEHIND" else "" });
+    const inset = widthOf(theme.bold, label, 16 * s) / 2 + 14 * s;
 
-        rl.DrawTriangle(flat[f[0]], flat[f[1]], flat[f[2]], ink);
-        rl.DrawTriangle(flat[f[0]], flat[f[2]], flat[f[1]], ink);
-    }
-
-    for ([_][2]u8{ .{ 0, 1 }, .{ 0, 2 }, .{ 0, 3 }, .{ 0, 4 }, .{ 1, 3 }, .{ 3, 2 }, .{ 1, 4 }, .{ 4, 2 } }) |e| rl.DrawLineEx(flat[e[0]], flat[e[1]], 1.4 * s, green);
-
-    var buf: [24]u8 = undefined;
-
-    centred(theme.bold, distance(&buf, at.sub(jetmode.alphaPos(jetfight.you)).length()), cx, cy + size + 16 * s, 15 * s, green, 1);
+    centred(theme.bold, label, std.math.clamp(cx - ux * 24 * s, inset, w - inset), cy - uy * 14 * s + 18 * s, 16 * s, ink, 1);
 }
 
 fn readouts(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
@@ -405,9 +475,9 @@ fn readouts(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
     const reach = 190 * s;
     var buf: [24]u8 = undefined;
     const speed: u32 = @intFromFloat(@round(p.fly.speed * 3.6));
-    const height: u32 = @intFromFloat(@max(0, @round(p.fly.pos.y)));
+    const height: u32 = @intFromFloat(@round(jetmode.clearance));
     const slow = p.fly.stalled;
-    const low = height < 350 and p.fly.path.y < 0;
+    const low = jetmode.terrain_danger;
     const box_w = 92 * s;
     const box_h = 30 * s;
 
@@ -416,7 +486,7 @@ fn readouts(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
     words(theme.body, "km/h", cx - reach - box_w, cy - box_h / 2 - 11 * s, 13 * s, green, 0.85);
     frameBox(cx + reach, cy - box_h / 2, box_w, box_h, s, if (low) danger else green);
     rightward(theme.bold, print(&buf, "{d}", .{height}), cx + reach + box_w - 10 * s, cy, 23 * s, if (low) danger else green, 1);
-    words(theme.body, "m", cx + reach + box_w - 13 * s, cy - box_h / 2 - 11 * s, 13 * s, green, 0.85);
+    words(theme.body, "m AGL", cx + reach + box_w - 40 * s, cy - box_h / 2 - 11 * s, 13 * s, green, 0.85);
 
     const bar_y = cy + box_h / 2 + 9 * s;
 
@@ -434,7 +504,7 @@ fn readouts(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
     words(theme.body, "AOA", left, bar_y + 34 * s, 14 * s, green, 0.85);
     rightward(theme.bold, print(&buf, "{d}", .{lean}), cx - reach - 10 * s, bar_y + 34 * s, 16 * s, if (deep) amber else green, 1);
 
-    if (slow) centred(theme.bold, "STALL", cx, cy + 92 * s, 24 * s, danger, 1) else if (low) centred(theme.bold, "PULL UP", cx, cy + 92 * s, 24 * s, danger, 1) else if (p.outside > 0) centred(theme.bold, "TURN BACK TO THE FIGHT", cx, cy + 92 * s, 20 * s, amber, 1);
+    if (low) centred(theme.bold, "PULL UP", cx, cy + 92 * s, 24 * s, danger, 1) else if (slow) centred(theme.bold, "STALL", cx, cy + 92 * s, 24 * s, danger, 1) else if (p.outside > 0) centred(theme.bold, "TURN BACK TO THE FIGHT", cx, cy + 92 * s, 20 * s, amber, 1);
 }
 
 fn frameBox(x: f32, y: f32, w: f32, h: f32, s: f32, ink: rl.Color) void {
@@ -445,49 +515,66 @@ fn frameBox(x: f32, y: f32, w: f32, h: f32, s: f32, ink: rl.Color) void {
     line(v2(x, y + h), v2(x, y), s, ink, 0.9);
 }
 
-fn radar(f: *const jetfight.Fight, p: *const jetfight.Fighter, h: f32, s: f32) void {
+fn radar(f: *const jetfight.Fight, p: *const jetfight.Fighter, attacker: ?u8, h: f32, s: f32) void {
     const r = 74 * s;
     const cx = if (touch.shown) 250 * s else 28 * s + r;
     const cy = if (touch.shown) 28 * s + r else h - 28 * s - r;
+    const plot = r - 11 * s;
     const flat = Vec3{ .x = p.fly.fwd.x, .z = p.fly.fwd.z };
     const fwd = if (flat.length() < 0.05) Vec3{ .z = 1 } else flat.normalize();
     const right = fwd.cross(math.up);
 
     rl.DrawCircleV(v2(cx, cy), r, theme.fade(shade, 0.42));
-    ring(cx, cy, r, s, green, 0.95);
-    ring(cx, cy, r * 0.5, s * 0.7, green, 0.4);
-    line(v2(cx, cy), v2(cx - r * 0.5, cy - r * 0.866), s * 0.7, green, 0.4);
-    line(v2(cx, cy), v2(cx + r * 0.5, cy - r * 0.866), s * 0.7, green, 0.4);
+    ring(cx, cy, plot, s, green, 0.95);
+    ring(cx, cy, plot * 0.5, s * 0.7, green, 0.4);
+    line(v2(cx, cy), v2(cx - plot * 0.5, cy - plot * 0.866), s * 0.7, green, 0.4);
+    line(v2(cx, cy), v2(cx + plot * 0.5, cy - plot * 0.866), s * 0.7, green, 0.4);
     rl.DrawTriangle(v2(cx, cy - 7 * s), v2(cx - 5 * s, cy + 5 * s), v2(cx + 5 * s, cy + 5 * s), green);
+    centred(theme.bold, "2 KM", cx, cy + r + 10 * s, 14 * s, green, 0.9);
 
     for (f.fighters, 0..) |o, i| {
         if (!o.active or !o.alive or i == jetfight.you) continue;
 
-        const dot = place(o.fly.pos, p.fly.pos, fwd, right, cx, cy, r);
+        const delta = o.fly.pos.sub(p.fly.pos);
+        const dot = radarPoint(delta, fwd, right, cx, cy, plot);
         const ink = if (o.side == p.side) friend else danger;
+        const hostile = attacker == @as(u8, @intCast(i));
 
-        if (p.want == @as(u8, @intCast(i))) ring(dot[0], dot[1], 6.5 * s, s, ink, 1);
+        if (hostile or p.want == @as(u8, @intCast(i))) ring(dot.x, dot.y, 7.2 * s, s, if (hostile) amber else ink, 1);
 
-        rl.DrawCircleV(v2(dot[0], dot[1]), 3.2 * s, ink);
+        if (delta.x * delta.x + delta.z * delta.z > radar_reach * radar_reach) {
+            rl.DrawCircleLinesV(dot, 3.8 * s, ink);
+        } else {
+            rl.DrawCircleV(dot, 3.2 * s, ink);
+        }
+
+        if (@abs(delta.y) > 125) {
+            const side: f32 = if (delta.y > 0) -1 else 1;
+            const base = dot.y + side * 8 * s;
+            const tip = v2(dot.x, base + side * 4 * s);
+            const color = if (hostile) amber else ink;
+            rl.DrawLineEx(v2(dot.x - 3.5 * s, base), tip, 1.5 * s, color);
+            rl.DrawLineEx(v2(dot.x + 3.5 * s, base), tip, 1.5 * s, color);
+        }
     }
 
     for (f.missiles) |m| {
-        if (!m.active or !guided.same(m.target, .{ .jet = jetfight.you })) continue;
+        if (!m.active or m.fooled or !guided.same(m.target, .{ .jet = jetfight.you })) continue;
 
-        const dot = place(m.pos, p.fly.pos, fwd, right, cx, cy, r);
+        const dot = radarPoint(m.pos.sub(p.fly.pos), fwd, right, cx, cy, plot);
 
-        rl.DrawRectangleRec(.{ .x = dot[0] - 2 * s, .y = dot[1] - 2 * s, .width = 4 * s, .height = 4 * s }, amber);
+        rl.DrawPoly(dot, 4, 5.5 * s, 0, shade);
+        rl.DrawPoly(dot, 4, 4.1 * s, 0, amber);
     }
 }
 
-fn place(at: Vec3, from: Vec3, fwd: Vec3, right: Vec3, cx: f32, cy: f32, r: f32) [2]f32 {
-    const d = at.sub(from);
+fn radarPoint(d: Vec3, fwd: Vec3, right: Vec3, cx: f32, cy: f32, r: f32) rl.Vector2 {
     const x = d.dot(right) / radar_reach;
     const y = d.dot(fwd) / radar_reach;
     const len = std.math.hypot(x, y);
-    const k = if (len > 0.94) 0.94 / len else 1;
+    const k = 1 / @max(1, len);
 
-    return .{ cx + x * k * r, cy - y * k * r };
+    return v2(cx + x * k * r, cy - y * k * r);
 }
 
 fn stores(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
@@ -528,32 +615,45 @@ fn stores(p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
     if (hp < 100) centred(theme.bold, print(&buf, "{d}%", .{hp}), col - 58 * s, base - 4 * s, 14 * s, ink, 1);
 }
 
-fn warnings(f: *const jetfight.Fight, p: *const jetfight.Fighter, w: f32, h: f32, s: f32) void {
-    const t = f.threat(jetfight.you) orelse {
-        if (f.lockedOn(jetfight.you)) centred(theme.bold, "LOCKED ON", w / 2, h * 0.36, 18 * s, amber, 1);
+fn warnings(p: *const jetfight.Fighter, incoming: ?*const guided.Missile, locker: ?u8, gunner: ?u8, hitter: ?u8, w: f32, h: f32, s: f32) void {
+    var buf: [80]u8 = undefined;
+    const missile = incoming orelse {
+        if (gunner) |i| {
+            centred(theme.bold, print(&buf, "{s} FIRING ON YOU", .{pilotName(i)}), w / 2, h * 0.36, 18 * s, amber, 1);
+        } else if (locker) |i| {
+            centred(theme.bold, print(&buf, "{s} LOCKING ON", .{pilotName(i)}), w / 2, h * 0.36, 18 * s, amber, 1);
+        } else if (hitter) |i| {
+            centred(theme.bold, print(&buf, "HIT BY {s}", .{pilotName(i)}), w / 2, h * 0.36, 18 * s, amber, 1);
+        }
 
         return;
     };
     const blink = @mod(rl.GetTime(), 0.3) < 0.2;
-    const wide = 190 * s;
+    const to = missile.pos.sub(p.fly.pos);
+    const v = jetmode.shown;
+    const behind = to.dot(p.fly.fwd) < 0;
+    const str = print(&buf, "MISSILE FROM {s}  /  {d} M{s}", .{
+        pilotName(missile.owner),
+        @as(u32, @intFromFloat(@round(to.length() / 10))) * 10,
+        if (behind) " BEHIND" else "",
+    });
+    const size = 20 * s;
+    const wide = widthOf(theme.heavy, str, size) + 32 * s;
     const tall = 30 * s;
-    const y = h * 0.34;
+    const y = h * 0.25;
 
     rl.DrawRectangleRec(.{ .x = w / 2 - wide / 2, .y = y, .width = wide, .height = tall }, theme.fade(danger, if (blink) 0.95 else 0.55));
 
-    const str: [:0]const u8 = "MISSILE";
-    const size = 20 * s;
-
     rl.DrawTextEx(theme.heavy, str.ptr, v2(w / 2 - widthOf(theme.heavy, str, size) / 2, y + tall / 2 - size / 2), size, size * 0.03, kit.cream);
 
-    const d = f.missiles[t.index].pos.sub(p.fly.pos).normalize();
-    const v = jetmode.shown;
+    const d = to.normalize();
     const x = d.dot(v.right);
-    const up = d.dot(v.up);
+    const altitude = d.dot(v.up);
+    const up = if (d.dot(v.forward) < 0 and @abs(x) < 0.12 and @abs(altitude) < 0.12) -1 else altitude;
     const len = @max(0.05, std.math.hypot(x, up));
     const ux = x / len;
     const uy = -up / len;
-    const r = 150 * s;
+    const r = 118 * s;
     const cx = w / 2 + ux * r;
     const cy = h / 2 + uy * r;
 

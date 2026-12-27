@@ -222,10 +222,10 @@ fn decide(f: *Fight, i: usize) void {
     const o = &f.fighters[k];
     const to = o.fly.pos.sub(p.fly.pos);
 
-    if (to.length() < near and p.fly.fwd.dot(o.fly.fwd) < 0.2) {
+    if (to.length() < near and p.fly.fwd.dot(o.fly.fwd) < 0.2 and to.dot(p.fly.vel().sub(o.fly.vel())) > 0) {
         m.extend_way = p.fly.fwd.add(p.fly.right().scale(if (f.roll() < 0.5) 0.35 else -0.35)).add(vec(0, 0.22, 0)).normalize();
-        m.extend_for = 0.25 + f.roll() * f.roll() * 2.2;
-        m.tilt = (f.roll() - 0.35) * 1.5;
+        m.extend_for = 0.45 + f.roll() * 0.65;
+        m.tilt = (f.roll() - 0.5) * 0.65;
         m.enter(.extend);
 
         return;
@@ -272,7 +272,8 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
             const behind = t.fly.fwd.scale(-@min(240, d * 0.18));
 
             dir = t.fly.pos.add(ahead).add(behind).sub(s.pos).normalize();
-            push = if (d > 1500) 1 else if (d > 700) 0.35 else 0;
+            const closing = t.fly.pos.sub(s.pos).normalize().dot(s.vel().sub(t.fly.vel()));
+            push = if (d > 1500) 1 else if (d > 700) 0.35 else std.math.clamp((d - 440) / 380 - closing / 420, -0.65, 0.36);
 
             const off = guided.angle(s.fwd, dir);
 
@@ -292,7 +293,8 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
             eager = 1.15 * m.eager();
             push = std.math.clamp((d - 380) / 320 + (t.fly.speed - s.speed) / 90, -1, 1);
             hard = m.level == .hard and guided.angle(s.fwd, dir) > 0.35 and s.speed > 170;
-            order.gun = d < gun_range and (t.fly.fwd.dot(dir) > -0.6 or m.bold > 0.72) and guided.angle(s.fwd, dir) < 0.035 + 7 / d;
+            const crossing = if (m.level == .easy) @as(f32, -0.6) else -0.92;
+            order.gun = d < gun_range and (t.fly.fwd.dot(dir) > crossing or m.bold > 0.72) and guided.angle(s.fwd, dir) < 0.035 + 7 / d;
         },
         .dodge => {
             dir = side(m.dodge_way, s.path).scale(1.4).add(s.fwd.scale(0.35)).normalize();
@@ -316,7 +318,7 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
         },
         .extend => {
             dir = m.extend_way;
-            push = 1;
+            push = if (s.speed < corner) 0.85 else 0;
         },
         .rise => {
             dir = vec(s.fwd.x, 0.5, s.fwd.z).normalize();
@@ -373,8 +375,13 @@ pub fn think(f: *Fight, i: usize, dt: f32) jetfight.Order {
     if (target) |t| {
         const d = t.fly.pos.distance(s.pos);
         const tail = t.fly.fwd.dot(t.fly.pos.sub(s.pos).normalize());
+        const launch_reach: f32 = switch (m.level) {
+            .easy => 950,
+            .normal => 1150,
+            .hard => 1550,
+        };
 
-        if (p.lock.full and m.launch_in <= 0 and d > 380 and tail > -0.7 and d < 1300 + 900 * math.clamp01(tail) and guided.angle(s.fwd, t.fly.pos.sub(s.pos)) < 0.3 and !t.safe()) {
+        if (!order.gun and p.lock.full and m.launch_in <= 0 and d > 380 and tail > -0.7 and d < launch_reach + 220 * math.clamp01(tail) and guided.angle(s.fwd, t.fly.pos.sub(s.pos)) < 0.3 and !t.safe()) {
             order.missile = true;
             m.launch_in = m.wait() * (0.7 + 0.7 * f.roll());
         }

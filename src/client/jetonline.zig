@@ -113,7 +113,7 @@ fn apply(g: *Game, f: *jf.Fight, s: *const jr.State) void {
     }
 }
 
-pub fn tick(g: *Game) void {
+pub fn tick(g: *Game) f32 {
     const f = &mode.fight;
     const order = mode.me().order;
     command.order = order;
@@ -125,8 +125,9 @@ pub fn tick(g: *Game) void {
         apply(g, f, &states[newest]);
         changed = false;
     }
-    if (!have or gap > 0.3) return;
+    if (!have or gap > 0.3) return 0;
     gap += jf.tick;
+    const speed = mode.me().fly.speed;
     f.present(jf.tick);
     for (&f.fighters, &correction) |*p, *delta| {
         if (!p.active or !p.alive) continue;
@@ -134,6 +135,8 @@ pub fn tick(g: *Game) void {
         p.fly.pos = p.fly.pos.add(shift);
         delta.* = delta.sub(shift);
     }
+
+    return mode.me().fly.speed - speed;
 }
 
 pub fn frame(_: *Game, dt: f32) void {

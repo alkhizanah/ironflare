@@ -198,7 +198,7 @@ pub fn road(g: *Game, mine: bool, open: bool) ?shared.maps.battle.Spot {
     var most: f32 = -1e9;
 
     for (0..36) |_| {
-        const s = if (open) lane_at: {
+        var s = if (open) lane_at: {
             const r = &m.roads[@intFromFloat(g.rand() * (@as(f32, @floatFromInt(m.roads.len)) - 0.01))];
             const pts = r.points();
 
@@ -223,6 +223,12 @@ pub fn road(g: *Game, mine: bool, open: bool) ?shared.maps.battle.Spot {
         const score = if (mine) -@abs(@min(foe, 900) - 230) - away * @as(f32, if (start) 0.8 else 0.1) else -@abs(away - 380) - 50 * g.rand();
 
         if (score <= most) continue;
+
+        if (crews.roadBlocked(s.pos, s.yaw, 11, 1.45)) {
+            const back = s.yaw + std.math.pi;
+            if (crews.roadBlocked(s.pos, back, 11, 1.45)) continue;
+            s.yaw = back;
+        }
 
         const risk = if (start) 0 else 170 * @as(f32, @floatFromInt(watchers(g, s.pos.add(.{ .y = 1.6 }), mine)));
 

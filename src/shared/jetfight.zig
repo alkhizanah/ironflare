@@ -23,7 +23,13 @@ pub const Jet = struct {
     flares: u8 = 4,
 };
 
-const rated = jetflight.rated;
+fn rated(make: jetflight.Make) jetflight.Make {
+    var combat = make;
+    // Leave the high-speed envelope for the burner and open near turning speed.
+    combat.cruise *= 0.58;
+
+    return jetflight.rated(combat);
+}
 
 pub const jets = [_]Jet{
     .{ .flight = rated(.{ .mass = 11.4, .wing = 28, .wet = 124, .roll = 1.08 }), .racks = 4 },
@@ -69,6 +75,7 @@ pub const Fighter = struct {
     heat: f32 = 0,
     jammed: bool = false,
     want: ?u8 = null,
+    reacquire: f32 = 0,
     lock: guided.Lock = .{},
     down_for: f32 = 0,
     since_spawn: f32 = 0,
@@ -137,6 +144,7 @@ pub const Event = struct {
     by: ?u8 = null,
     slot: u8 = 0,
     gun: bool = false,
+    crashed: bool = false,
 };
 
 pub const Setup = struct {
@@ -196,7 +204,8 @@ const help_bend: f32 = 0.05;
 pub const respawn_after: f32 = 5;
 pub const field: f32 = 9000;
 pub const spawn_guard: f32 = 3;
-const spawn_apart: f32 = 4200;
+const spawn_apart: f32 = 3400;
+const opening_clearance: f32 = 190;
 const gun_life: f32 = 1.35;
 const gun_hurt: f32 = 5.2;
 const gun_size: f32 = 8.5;
@@ -312,6 +321,16 @@ pub const Fight = struct {
         return @max(0, f.ground(p.x, p.z));
     }
 
+    pub fn terrainAhead(f: *const Fight, pos: Vec3, velocity: Vec3) bool {
+        const floor = f.floorAt(pos);
+        for ([_]f32{ 0.35, 0.70, 1.05, 1.4, 1.75, 2.1 }) |seconds| {
+            const ahead = pos.add(velocity.scale(seconds));
+            const ground = f.floorAt(ahead);
+            if (ahead.y < ground + 36 and (velocity.y < -4 or ground > floor + 24)) return true;
+        }
+        return false;
+    }
+
     fn spawn(f: *Fight, i: usize, first: bool) void {
         const p = &f.fighters[i];
         const way: f32 = if (p.side == 0) -1 else 1;
@@ -322,9 +341,18 @@ pub const Fight = struct {
 
         const wide = (row - @as(f32, @floatFromInt(f.setup.per_side - 1)) / 2) * 170;
         const back = if (first) spawn_apart * 0.5 + @mod(row, 2) * 120 else spawn_apart * 0.62;
-        const pos = vec(hub.x + wide + (if (first) 0 else (f.roll() - 0.5) * 900), 2100 + row * 45 + (if (first) 0 else f.roll() * 500), hub.z + way * back);
+        // Start over the runway with nearby terrain for speed cues. Keep
+        // both formations at the same height. Re-entry can be over a ridge.
+        const offset: f32 = if (first) 0 else (f.roll() - 0.5) * 900;
+        const height: f32 = if (first) 325 else 740 + f.roll() * 360;
+        var pos = vec(hub.x + wide + offset, height + row * 45, hub.z + way * back);
         const face = if (first) vec(0, 0, -way) else hub.sub(pos).mul(vec(1, 0, 1)).normalize();
+        const clearance = if (first) opening_clearance else 260;
 
+        for (0..9) |k| {
+            const ahead = pos.add(face.scale(@as(f32, @floatFromInt(k)) * 250));
+            pos.y = @max(pos.y, f.floorAt(ahead) + clearance);
+        }
         p.fly = jetflight.place(pos, face, p.jet().flight.cruise);
         p.alive = true;
         p.hp = p.jet().hp;
@@ -336,6 +364,7 @@ pub const Fight = struct {
         p.heat = 0;
         p.jammed = false;
         p.want = null;
+        p.reacquire = 0;
         p.lock = .{};
         p.down_for = 0;
         p.since_spawn = 0;
@@ -490,7 +519,7 @@ pub const Fight = struct {
         return guided.angle(p.fly.fwd, to);
     }
 
-    fn best(f: *const Fight, i: usize, skip: ?u8) ?u8 {
+    fn best(f: *const Fight, i: usize, skip: ?u8, facing: bool) ?u8 {
         const p = &f.fighters[i];
         var least: f32 = 1e9;
         var pick: ?u8 = null;
@@ -499,7 +528,9 @@ pub const Fight = struct {
             if (!o.active or !o.alive or o.side == p.side or skip == @as(u8, @intCast(k))) continue;
 
             const to = o.fly.pos.sub(p.fly.pos);
-            const cost = to.length() * (0.4 + guided.angle(p.fly.fwd, to));
+            const distance = to.length();
+            if (facing and (distance >= 2300 or to.dot(p.fly.fwd) <= 0.78 * distance)) continue;
+            const cost = distance * (0.4 + guided.angle(p.fly.fwd, to));
 
             if (cost < least) {
                 least = cost;
@@ -510,6 +541,22 @@ pub const Fight = struct {
         return pick;
     }
 
+    fn nextContact(f: *const Fight, i: usize, from: u8) ?u8 {
+        for (1..seats) |offset| {
+            const k = (from + offset) % seats;
+            const other = &f.fighters[k];
+            if (other.active and other.alive and other.side != f.fighters[i].side) return @intCast(k);
+        }
+        return null;
+    }
+
+    fn rejoinContact(f: *const Fight, i: usize, selected: u8) ?u8 {
+        const p = &f.fighters[i];
+        const old = f.fighters[selected].fly.pos.sub(p.fly.pos);
+        if (old.length() < lock_reach and p.fly.fwd.dot(old) > 0) return null;
+        return f.best(i, selected, true);
+    }
+
     fn aim(f: *Fight, i: usize, dt: f32) void {
         const p = &f.fighters[i];
 
@@ -518,8 +565,18 @@ pub const Fight = struct {
         }
 
         if (!p.bot) {
-            if (p.order.next) p.want = f.best(i, p.want) orelse p.want;
-            if (p.want == null) p.want = f.best(i, null);
+            p.reacquire = @max(0, p.reacquire - dt);
+            if (p.want) |k| {
+                if (p.order.next) {
+                    p.want = f.nextContact(i, k) orelse k;
+                    p.reacquire = 4;
+                } else if (p.reacquire == 0 and !p.lock.full and !p.order.gun and !p.order.missile) {
+                    if (f.rejoinContact(i, k)) |next| p.want = next;
+                    p.reacquire = 0.65;
+                }
+            } else {
+                p.want = f.best(i, null, false);
+            }
         }
 
         const k = p.want orelse {
@@ -756,10 +813,10 @@ pub const Fight = struct {
             if (f.score[1 - o.side] >= f.setup.goal) f.finish();
         }
 
-        f.emit(.{ .what = .kill, .at = o.fly.pos, .vel = o.fly.vel(), .who = @intCast(k), .by = by, .gun = bullet });
+        f.emit(.{ .what = .kill, .at = o.fly.pos, .vel = o.fly.vel(), .who = @intCast(k), .by = by, .gun = bullet, .crashed = crashed });
 
         if (crashed) {
-            f.emit(.{ .what = .splash, .at = o.fly.pos, .vel = o.fly.vel(), .who = @intCast(k) });
+            if (f.floorAt(o.fly.pos) <= 1) f.emit(.{ .what = .splash, .at = o.fly.pos, .vel = o.fly.vel(), .who = @intCast(k) });
 
             return;
         }
@@ -832,7 +889,7 @@ pub const Fight = struct {
     pub fn presentEvent(f: *Fight, e: Event) void {
         switch (e.what) {
             .launch => f.missiles[e.slot] = guided.launch(.air, e.at, e.vel, e.who, .none),
-            .kill => f.wreck(e.who, e.gun),
+            .kill => if (!e.crashed) f.wreck(e.who, e.gun),
             .splash => f.wrecks[e.who].active = false,
             .flare => f.burst(f.fighters[e.who].fly),
             .blast, .fizzle => f.missiles[e.slot].active = false,
@@ -899,12 +956,18 @@ pub const Fight = struct {
         return nearest;
     }
 
-    pub fn lockedOn(f: *const Fight, i: usize) bool {
-        for (f.fighters) |o| {
-            if (o.active and o.alive and o.lock.held > 0.4 and guided.same(o.lock.target, .{ .jet = @intCast(i) })) return true;
+    pub fn lockingPilot(f: *const Fight, i: usize) ?u8 {
+        var strongest: f32 = 0.4;
+        var pilot_index: ?u8 = null;
+
+        for (f.fighters, 0..) |o, k| {
+            if (!o.active or !o.alive or o.lock.held <= strongest or !guided.same(o.lock.target, .{ .jet = @intCast(i) })) continue;
+
+            strongest = o.lock.held;
+            pilot_index = @intCast(k);
         }
 
-        return false;
+        return pilot_index;
     }
 
     pub fn lead(f: *const Fight, i: usize, k: usize) ?Vec3 {
@@ -920,6 +983,35 @@ pub const Fight = struct {
 
 fn woods(_: Vec3) bool {
     return true;
+}
+
+test "low opening pass clears terrain ahead for both formations" {
+    const Ridge = struct {
+        fn ground(_: f32, z: f32) f32 {
+            return if (@abs(@abs(z) - (spawn_apart * 0.5 - 1000)) < 50) 900 else 0;
+        }
+    };
+    var f = Fight{};
+    f.begin(.{ .per_side = 1 });
+    try std.testing.expect(f.fighters[0].fly.pos.y < 700);
+    try std.testing.expectEqual(f.fighters[0].fly.pos.y, f.fighters[1].fly.pos.y);
+    f.ground = Ridge.ground;
+    f.begin(.{ .per_side = 1 });
+    for (f.fighters[0..2]) |pilot| try std.testing.expect(pilot.fly.pos.y >= 900 + opening_clearance);
+}
+
+test "jet matches open at maneuvering speed and still accelerate under burner" {
+    var f = Fight{};
+    f.begin(.{ .per_side = 1 });
+    var s = f.fighters[you].fly;
+    const make = f.fighters[you].jet().flight;
+
+    for (0..60) |_| jetflight.step(&s, jetflight.stick(s, 0, 0), make, 1.0 / 60.0);
+    const opening = s.speed * jetflight.kmh;
+    try std.testing.expect(opening > 780 and opening < 990);
+
+    for (0..120) |_| jetflight.step(&s, .{ .push = 1 }, make, 1.0 / 60.0);
+    try std.testing.expect(s.speed * jetflight.kmh > opening + 170);
 }
 
 test "only a player's jet close to the ground is stopped by trees" {
@@ -938,6 +1030,45 @@ test "only a player's jet close to the ground is stopped by trees" {
 
         try std.testing.expectEqual(c.alive, p.alive);
     }
+}
+
+test "flight warning samples the ground ahead and ignores level flight over open water" {
+    const Ridge = struct {
+        fn ground(_: f32, z: f32) f32 {
+            return if (z > 190) 530 else 0;
+        }
+    };
+    const at = vec(0, 550, 0);
+    const vel = vec(0, 0, 180);
+    const f: Fight = .{ .ground = Ridge.ground };
+    try std.testing.expect(f.terrainAhead(at, vel));
+    try std.testing.expect(!f.terrainAhead(at, vel.neg()));
+    try std.testing.expect(!f.terrainAhead(at.add(.{ .y = 80 }), vel));
+    try std.testing.expect(f.terrainAhead(vec(0, 140, -500), vec(0, -70, 130)));
+}
+
+test "manual target cycling covers each enemy and keeps the chosen target through a pass" {
+    var f: Fight = .{};
+    f.begin(.{ .per_side = 3 });
+    const p = &f.fighters[0];
+    p.fly.pos = vec(0, 500, 0);
+    p.fly.fwd = vec(0, 0, 1);
+    for ([_]u8{ 1, 3, 5 }, [_]f32{ -800, 650, 900 }) |k, z| f.fighters[k].fly.pos = vec(0, 500, z);
+
+    p.want = 5;
+    p.order.next = true;
+    for ([_]u8{ 1, 3, 5, 1 }) |k| {
+        f.aim(0, tick);
+        try std.testing.expectEqual(@as(?u8, k), p.want);
+    }
+
+    p.order.next = false;
+    f.aim(0, tick);
+    try std.testing.expectEqual(@as(?u8, 1), p.want);
+    p.reacquire = 0;
+    f.fighters[5].fly.pos = vec(0, 500, -10);
+    f.aim(0, tick);
+    try std.testing.expectEqual(@as(?u8, 3), p.want);
 }
 
 test "bots only fly jets from the list, however short it is" {

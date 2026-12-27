@@ -1,6 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
+const ships = @import("ships.zig");
 const air = @import("air.zig");
 const jetmode = @import("jetmode.zig");
 const game_mod = @import("game.zig");
@@ -45,12 +46,14 @@ fn codeOf(c: u8) c_int {
 }
 
 pub fn feed(g: *Game, dt: f32) void {
-    if (!started()) return release();
+    const flight = started();
+    if (!flight and (ships.seat == null or std.c.getenv("DF_SHIPLOG") == null)) return release();
 
     clock += dt;
-    place(g);
-
-    if (std.c.getenv("DF_CHASE") != null) return chase(g);
+    if (flight) {
+        place(g);
+        if (std.c.getenv("DF_CHASE") != null) return chase(g);
+    }
 
     const spec = std.mem.sliceTo(std.c.getenv("DF_KEYS") orelse return, 0);
     var down: [128]bool = @splat(false);
@@ -200,13 +203,26 @@ fn place(g: *Game) void {
     a.pitch = 0;
     a.roll = 0;
     a.speed = v[4];
-    a.throttle = 1;
-    a.grounded = false;
+    a.grounded = v[4] == 0;
+    a.throttle = if (a.grounded) 0 else 1;
+    if (std.c.getenv("DF_TEST_JETFUEL")) |value| {
+        const gas = std.fmt.parseFloat(f32, std.mem.span(value)) catch 1;
+        @import("jetarms.zig").fuel[air.seat.?] = std.math.clamp(gas, 0, 1);
+    }
     g.yaw = v[3];
     g.pitch = -0.1;
 }
 
 pub fn write(cam: rl.Camera3D) void {
+    if (ships.seat) |i| {
+        if (std.c.getenv("DF_SHIPLOG") == null) return;
+        const s = ships.ships[i];
+        const yaw = std.math.atan2(cam.target.x - cam.position.x, cam.target.z - cam.position.z);
+        const deg = std.math.deg_per_rad;
+
+        std.debug.print("SL {d:.3} {d:.1} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2}\n", .{ clock, s.ahead * 3.6, s.rudder, s.spin * deg, s.heel * deg, s.yaw * deg, air.wrapped(yaw - s.yaw) * deg, cam.fovy });
+        return;
+    }
     if (!started() or std.c.getenv("DF_JETLOG") == null) return;
 
     frame += 1;

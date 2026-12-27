@@ -3203,7 +3203,7 @@ fn session(ui_dir: []const u8) bool {
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 
         if (jetmode.active) {
-            jetmode.read(&game, controls, captured, if (playing and !round_over and !frozen_now) pad.id else null);
+            jetmode.read(&game, controls, captured, if (playing and !round_over and !frozen_now) pad.id else null, frame_dt);
             controls = .{};
         }
 

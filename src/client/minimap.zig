@@ -9,6 +9,7 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
+const battlehud = @import("battlehud.zig");
 const isleplan = @import("isleplan.zig");
 const arms = @import("arms.zig");
 
@@ -188,7 +189,7 @@ fn rim(r: rl.Rectangle, k: f32) [4 * (arc + 1)][2]f32 {
     return points;
 }
 
-pub fn combat(g: *const Game) ?rl.Rectangle {
+pub fn combat(g: *const Game, alert: battlehud.AirAlert) ?rl.Rectangle {
     if (!settings.minimap or g.match_phase == .results or (air.flying() and !arms.hosting()) or battle.aboard() or battle.watching()) return null;
 
     if (!isleplan.active()) bakePlan();
@@ -199,12 +200,17 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const margin = 22 * @min(h / 900, w / 1500);
     const r: rl.Rectangle = if (v.touch) .{ .x = @round(v.right - size), .y = @round(v.top), .width = size, .height = size } else .{ .x = @round(w - margin - size), .y = @round(margin), .width = size, .height = size };
-    const at = if (driving.current(g)) |car| car.pos else g.player.pos;
-    const ahead = shared.math.flatDir(g.yaw);
+    const plane = air.current();
+    const at = if (plane) |a| a.center() else if (driving.current(g)) |car| car.pos else g.player.pos;
+    const ahead = shared.math.flatDir(if (plane) |a| a.yaw else g.yaw);
     const right = ahead.cross(shared.math.up);
     const high = isleplan.active() and (air.flying() or arms.sailing() or battle.falling());
-    const chart = if (battle.active()) @import("battlehud.zig").sheetWindow() else null;
-    const metres = @as(f32, if (chart != null) (if (high) 650 else if (driving.driving() or arms.riding()) 230 else 110) else if (high) far_reach else reach) * 2 / size;
+    const chart = if (battle.active()) battlehud.sheetWindow() else null;
+    const air_chart = plane != null and battle.active();
+    const scale: f32 = if (air_chart) 1200 else if (chart != null)
+        (if (high) 650 else if (driving.driving() or arms.riding()) 230 else 110)
+    else if (high) far_reach else reach;
+    const metres = scale * 2 / size;
     const half = terrain.half;
     const cx = r.x + size / 2;
     const cy = r.y + size / 2;
@@ -237,7 +243,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
 
-    if (battle.active()) @import("battlehud.zig").mini(g, r, metres);
+    if (battle.active()) battlehud.mini(g, r, metres, at, ahead, right, alert);
+    if (air_chart) theme.write(theme.bold, "1.2 KM", r.x + v.sp(10), r.y + v.sp(14), v.fs(13), kit.cream);
 
     const dot = v.sp(8);
     const edge = size / 2 - dot;

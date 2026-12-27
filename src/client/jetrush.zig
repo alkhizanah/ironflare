@@ -13,10 +13,8 @@ const vec = math.vec;
 
 const tip_trail = 144;
 const tip_pairs = 8;
-const line_count: u32 = if (assets.mobile) 26 else 46;
-const wisp_count: u32 = 0;
-const near_room: f32 = 110;
-const exposure: f32 = 0.022;
+const pass_count: u32 = if (assets.mobile) 26 else 46;
+const wisp_count: u32 = if (assets.mobile) 8 else 16;
 
 pub const Place = struct { wide: f32 = 900, size: f32 = 20, low: f32 = 55 };
 
@@ -42,45 +40,58 @@ fn around(eye: Vec3, seed: u32, room: f32) Vec3 {
 }
 
 pub fn passing(eye: Vec3, vel: Vec3, rush: f32, ground: f32, place: Place) void {
-    if (vel.length() < 30) return;
-
+    const speed = vel.length();
     const strength = math.clamp01(rush);
+    if (speed < 30 or strength <= 0.02) return;
 
-    if (strength > 0.02) lines(eye, vel.scale(exposure * 0.5), strength, ground);
+    const clearance = eye.y - ground;
+    const mist = terrain.smooth(place.low, place.low + place.size * 4, clearance);
+    const mist_slots = mist * @as(f32, @floatFromInt(wisp_count));
+    const wisps: u32 = @intFromFloat(mist_slots);
+    const count = pass_count - wisps;
+    const dir = vel.scale(1 / speed);
+    const half = dir.scale(std.math.lerp(1.0, 5.6, math.clamp01(speed / 570)));
+    const skim = 1 - terrain.smooth(60, 230, clearance);
+    lines(eye, dir, half, strength, skim, ground, count);
 
-    const reach = place.wide * 0.48;
-
-    for (0..wisp_count) |n| {
+    // Positions wrap outside the visible radius. Vary the cell period so
+    // the same formation doesn't repeat during a long straight climb.
+    for (0..wisps) |n| {
         const seed: u32 = @intCast(n * 29 + 977);
-        const rel = around(eye, seed, place.wide);
+        const room = place.wide * (0.52 + 0.42 * part(seed + 3));
+        const rel = around(eye, seed, room);
         const at = eye.add(rel);
         const d = rel.length();
 
-        if (at.y < ground + place.low or d > reach) continue;
+        if (at.y < ground + place.low or d > room * 0.48) continue;
 
-        const size = place.size * (0.6 + 0.9 * part(seed + 7));
-        const alpha = 0.3 * math.clamp01((reach - d) / (reach * 0.35)) * math.clamp01((d - size * 0.7) / (size * 1.4));
+        const size = place.size * (0.7 + 0.65 * part(seed + 7));
+        const clear = math.clamp01((d * 0.96 - rel.dot(dir)) / @max(1, d * 0.12));
+        const fade = math.clamp01((room * 0.48 - d) / (room * 0.15)) * math.clamp01((d - size) / (size * 2));
+        const fill = math.clamp01((mist_slots - @as(f32, @floatFromInt(n))) / 2);
+        const alpha = 0.26 * strength * mist * clear * fade * fill;
         const turn = part(seed + 11) * std.math.tau;
 
-        for (0..3) |k| {
-            const shift = @as(f32, @floatFromInt(k)) - 1;
-
-            fx.put(at.add(vec(@cos(turn) * shift * size * 0.95, shift * size * 0.08, @sin(turn) * shift * size * 0.95)), size * (1 - 0.25 * @abs(shift)), .{}, part(seed + 13 + @as(u32, @intCast(k))) * std.math.tau, .{ 1, 1, 1, alpha }, @fromBackingInt(@as(u8, @intCast((n + k) % 4))), 0, 0.45, 0);
-        }
+        fx.put(at, size, .{}, turn, .{ 1, 1, 1, alpha }, @fromBackingInt(@as(u8, @intCast(n % 4))), 0, 0.35, 0);
     }
 }
 
-fn lines(eye: Vec3, half: Vec3, strength: f32, ground: f32) void {
-    for (0..line_count) |n| {
-        const rel = around(eye, @intCast(n * 17 + 5), near_room);
+fn lines(eye: Vec3, dir: Vec3, half: Vec3, strength: f32, skim: f32, ground: f32, count: u32) void {
+    for (0..count) |n| {
+        const seed: u32 = @intCast(n * 17 + 5);
+        const room = 72 + 52 * part(seed + 311);
+        const rel = around(eye, seed, room);
         const at = eye.add(rel);
         const d = rel.length();
 
-        if (at.y < ground + 1 or d > near_room * 0.5) continue;
+        if (at.y < ground + 1 or d >= room * 0.5 or d < 5) continue;
 
-        const edge = math.clamp01((near_room * 0.5 - d) / 14) * math.clamp01((d - 5) / 9);
+        const edge = math.clamp01((room * 0.5 - d) / 14) * math.clamp01((d - 5) / 9);
+        const away = 1 - terrain.smooth(0.75, 0.965, rel.dot(dir) / d);
+        const low = 1 - terrain.smooth(5, 32, rel.y);
+        const fade = edge * away * std.math.lerp(1, 0.4 + 0.6 * low, skim);
 
-        fx.put(at, @max(0.014, d * 0.0009), half, 0, .{ 1, 1, 1, 0.5 * strength * edge }, .streak, 0, 0, 0);
+        fx.put(at, @max(0.018, d * 0.00175), half.scale(0.67 + 0.5 * part(seed + 13)), 0, .{ 1, 1, 1, 0.51 * strength * fade }, .streak, 0, 0, 0);
     }
 }
 

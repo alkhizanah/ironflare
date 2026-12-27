@@ -40,6 +40,7 @@ const flare_rearm: f32 = 14;
 const fuel_time: f32 = 200;
 const refuel_time: f32 = 12;
 const refuel_reach: f32 = 260;
+const reserve: f32 = 0.36;
 const flare_trail = 120;
 
 var lock: guided.Lock = .{};
@@ -101,7 +102,7 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
 
     held_flare = c.trick;
 
-    if (!a.grounded) fuel[i] = @max(0, fuel[i] - dt / fuel_time * (0.35 + 0.65 * a.throttle));
+    if (!a.grounded) fuel[i] = @max(0, fuel[i] - dt * fuelRate(a.*));
 
     if (fuel[i] <= 0) glide(a, dt);
 
@@ -135,6 +136,10 @@ fn glide(a: *air.Craft, dt: f32) void {
     a.pitch = @min(a.pitch, @max(most, a.pitch - dt * 2.4));
 }
 
+fn fuelRate(a: air.Craft) f32 {
+    return (0.35 + 0.65 * a.throttle) / fuel_time;
+}
+
 fn launch(g: *const Game, i: usize) void {
     const a = &air.crafts[i];
     const b = a.basis();
@@ -145,6 +150,7 @@ fn launch(g: *const Game, i: usize) void {
     const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, push, game_mod.you, target);
 
     fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
+    railDust(a.*, from);
     arms.kick(0.5);
 
     if (target != .none) missilecam.start(g, fired.?, .aim);
@@ -184,9 +190,22 @@ pub fn step(dt: f32) void {
 
 fn atBase(p: Vec3) bool {
     const m = shared.maps.battle.current() orelse return true;
+    if (m.runway) |r| {
+        const offset = p.sub(vec(r.x, r.y, r.z));
+        const along = math.flatDir(r.yaw);
+        if (@abs(offset.dot(along)) <= r.length * 0.5 + 14 and
+            @abs(offset.dot(along.cross(math.up))) <= r.width * 0.5 + 12) return true;
+    }
     const spots = m.jets;
 
     return spots.len == 0 or p.sub(.{ .x = spots[0].x, .z = spots[0].z }).flatLength() < refuel_reach;
+}
+
+pub fn returnRunway() ?shared.maps.battle.Runway {
+    const i = air.seat orelse return null;
+    if (fuel[i] >= reserve) return null;
+    const m = shared.maps.battle.current() orelse return null;
+    return m.runway;
 }
 
 pub fn effects(eye: Vec3) void {
@@ -223,6 +242,7 @@ pub fn loose(i: usize, by: u8, at: guided.Target) bool {
 
     if (arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) == null) return false;
 
+    if (from.distance(air.view_eye) < 650) railDust(a.*, from);
     side = -side;
     a.missiles -= 1;
     a.missile_cd = 0.6;
@@ -230,11 +250,25 @@ pub fn loose(i: usize, by: u8, at: guided.Target) bool {
     return true;
 }
 
-pub fn chasing() bool {
-    return switch (lock.target) {
-        .jet => |k| !air.crafts[k].grounded,
-        else => false,
-    };
+fn railDust(a: air.Craft, from: Vec3) void {
+    const b = a.basis();
+    for ([_]f32{ 0.4, 1.2, 2.1 }, 0..) |back, i| {
+        const k: f32 = @floatFromInt(i);
+        fx.puff(.{
+            .at = from.sub(b.z.scale(back)),
+            .vel = a.vel.scale(0.8).sub(b.y.scale(5 + k * 2)),
+            .life = 0.26 + k * 0.11,
+            .from = 0.38 + k * 0.16,
+            .to = 2.1 + k * 0.65,
+            .tint = .{ 0.93, 0.91, 0.87 },
+            .late = .{ 0.77, 0.8, 0.84 },
+            .alpha = 0.61,
+            .shade = 0.62,
+            .cell = @fromBackingInt(@as(u8, @intCast(i))),
+            .turn = k * 2.4,
+            .spin = k - 0.6,
+        });
+    }
 }
 
 pub fn mark(g: *const Game) ?Vec3 {
@@ -411,21 +445,16 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
     const a = air.crafts[i];
     const amber = ui.rgba(255, 196, 90, 255);
 
-    const low = fuel[i] < 0.2;
+    const gas = fuel[i];
+    const low = gas < reserve;
+    const refueling = gas < 0.99 and a.grounded and a.speed < 8 and atBase(a.pos);
 
     ui.text(font, "FUEL", x + 150 * u, base + 3 * u, 12 * u, if (low) ui.red else ui.fade(ui.white, 0.6));
     ui.bar(x + 184 * u, base + 5 * u, 88 * u, 6 * u, fuel[i], if (low) ui.red else amber);
 
-    if (low) {
-        const line: [:0]const u8 = if (fuel[i] <= 0) "Out of fuel, glide down" else "Low fuel, land at the airfield";
+    if (low or refueling) recovery(font, cam, a, gas, w, h, u);
 
-        const long = ui.width(font, line, 20 * u);
-
-        ui.card((w - long) / 2 - 14 * u, h * 0.16 - 9 * u, long + 28 * u, 38 * u, 1);
-        ui.text(font, line, (w - long) / 2, h * 0.16, 20 * u, if (fuel[i] <= 0) ui.red else amber);
-    }
-
-    if (a.grounded and a.speed < a.spec().stall and fuel[i] > 0) {
+    if (!low and !refueling and a.grounded and a.speed < a.spec().stall and gas > 0) {
         const line: [:0]const u8 = if (touch.shown) "Push the throttle up to take off" else if (@import("theme.zig").pad_live) "Hold LS up to take off" else "Hold W to take off";
         const long = ui.width(font, line, 26 * u);
 
@@ -437,27 +466,80 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
 
     const fwd = a.forward();
     const ahead = a.center().add(fwd.scale(400));
-    const pipper = rl.GetWorldToScreen(.{ .x = ahead.x, .y = ahead.y, .z = ahead.z }, cam);
+    const eye = vec(cam.position.x, cam.position.y, cam.position.z);
+    const look = vec(cam.target.x, cam.target.y, cam.target.z).sub(eye);
+    const ready = ui.rgba(120, 246, 168, 255);
 
-    rl.DrawCircleLinesV(pipper, 14 * u, ui.fade(ui.white, 0.85));
-    rl.DrawCircleV(pipper, 2.5 * u, ui.white);
+    if (ahead.sub(eye).dot(look) > 0) {
+        const nose = rl.GetWorldToScreen(.{ .x = ahead.x, .y = ahead.y, .z = ahead.z }, cam);
+        rl.DrawCircleLinesV(nose, 8 * u, ui.fade(ui.white, 0.86));
+        rl.DrawLineEx(ui.v2(nose.x - 17 * u, nose.y), ui.v2(nose.x - 10 * u, nose.y), 1.8 * u, ui.white);
+        rl.DrawLineEx(ui.v2(nose.x + 10 * u, nose.y), ui.v2(nose.x + 17 * u, nose.y), 1.8 * u, ui.white);
+        rl.DrawCircleV(nose, 1.8 * u, ui.white);
+    }
 
     if (lock.target != .none) if (arms.targetPos(g, lock.target)) |p| {
-        const look = Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
-        const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
-
         if (p.sub(eye).dot(look) > 0) {
             const s = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
-            const box = (44 - 18 * math.clamp01(lock.held / lock_need)) * u;
-            const ink = if (lock.full) ui.red else amber;
+            if (s.x > 12 * u and s.x < w - 12 * u and s.y > 0 and s.y < h) {
+                const progress = math.clamp01(lock.held / lock_need);
+                const box = (42 - 16 * progress) * u;
+                const ink = if (lock.full) ready else amber;
+                const caption = if (lock.full) "MSL LOCK" else "MSL ACQUIRE";
+                corners(s, box, 2.5 * u, ink);
+                ui.text(font, caption, s.x - ui.width(font, caption, 16 * u) / 2, s.y + box + 6 * u, 16 * u, ink);
+                if (!lock.full) ui.bar(s.x - box, s.y - box - 7 * u, box * 2, 3 * u, progress, ink);
 
-            corners(s, box, 2.5 * u, ink);
-
-            if (lock.full) ui.text(font, "LOCK", s.x - ui.width(font, "LOCK", 16 * u) / 2, s.y + box + 4 * u, 16 * u, ink);
+                const muzzle = a.center().add(fwd.scale(a.spec().radius * 0.7));
+                const range = p.distance(muzzle);
+                if (lock.target == .jet and range < gun_reach) {
+                    // Battle cannon rounds are hitscan. Show the actual assisted line.
+                    const gun = bent(g, a);
+                    const trace = muzzle.add(gun.scale(range));
+                    const pip = rl.GetWorldToScreen(.{ .x = trace.x, .y = trace.y, .z = trace.z }, cam);
+                    const radius = air.crafts[lock.target.jet].spec().radius * 0.40;
+                    const gun_ink = if (shared.geom.raySphere(muzzle, gun, gun_reach, p, radius) != null) ready else ui.white;
+                    rl.DrawPolyLines(pip, 4, 7 * u, 0, gun_ink);
+                    ui.text(font, "GUN", pip.x + 10 * u, pip.y - 7 * u, 13 * u, gun_ink);
+                }
+            }
         }
     };
 
     warning(font, cam, i, w, h, u);
+}
+
+fn recovery(font: rl.Font, cam: rl.Camera3D, a: air.Craft, gas: f32, w: f32, h: f32, u: f32) void {
+    const amber = ui.rgba(255, 196, 90, 255);
+    const parked = a.grounded and atBase(a.pos);
+    const runway = returnRunway();
+    const at = if (runway) |r| vec(r.x, r.y + 1, r.z) else a.pos;
+    const offset = at.sub(a.pos);
+    const distance: u32 = @intFromFloat(@round(offset.flatLength()));
+    const turn = std.math.atan2(offset.x, offset.z) * std.math.deg_per_rad;
+    const heading: u32 = @as(u32, @intFromFloat(@round(@mod(turn, 360)))) % 360;
+    var buf: [96]u8 = undefined;
+    const label = text: {
+        if (parked) break :text if (a.speed < 8) "REFUELING" else "STOP TO REFUEL";
+        if (runway == null) break :text if (gas == 0) "FUEL EMPTY  /  GLIDE DOWN" else "LOW FUEL";
+        if (gas == 0) break :text std.fmt.bufPrintSentinel(&buf, "FUEL EMPTY  /  RUNWAY HDG {d:0>3}  {d} m", .{ heading, distance }, 0) catch return;
+        const remaining: u32 = @intFromFloat(@ceil(gas / fuelRate(a)));
+        break :text std.fmt.bufPrintSentinel(&buf, "LOW FUEL {d}s  /  RUNWAY HDG {d:0>3}  {d} m", .{ remaining, heading, distance }, 0) catch return;
+    };
+    const y = h * 0.12;
+    const size = 22 * u;
+    const wide = ui.width(font, label, size);
+    ui.card((w - wide) / 2 - 14 * u, y - 8 * u, wide + 28 * u, 38 * u, 1);
+    ui.text(font, label, (w - wide) / 2, y, size, if (parked) ui.white else if (gas < 0.16) ui.red else amber);
+
+    if (runway == null or parked) return;
+    const eye = vec(cam.position.x, cam.position.y, cam.position.z);
+    const ahead = vec(cam.target.x, cam.target.y, cam.target.z).sub(eye);
+    if (at.sub(eye).dot(ahead) <= 0) return;
+    const p = rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, cam);
+    if (p.x < w * 0.12 or p.x > w * 0.88 or p.y < h * 0.22 or p.y > h * 0.80) return;
+    corners(p, 12 * u, 2 * u, amber);
+    ui.text(font, "RUNWAY", p.x - ui.width(font, "RUNWAY", 16 * u) / 2, p.y + 15 * u, 16 * u, amber);
 }
 
 pub fn corners(s: rl.Vector2, box: f32, thick: f32, ink: rl.Color) void {
@@ -512,9 +594,14 @@ fn alert(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, hint: [
         if (s.x > 0 and s.x < w and s.y > 0 and s.y < h) corners(s, (15 + 9 * near) * u, 2 * u, ink);
     }
 
-    var buf: [32]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "Missile {d} m", .{@as(u32, @intFromFloat(danger.distance / 10)) * 10}, 0) catch return;
-    const wide = @max(ui.width(font, "Missile 1000 m", 22 * u), ui.width(font, hint, 16 * u));
+    var buf: [96]u8 = undefined;
+    const metres = @as(u32, @intFromFloat(danger.distance / 10)) * 10;
+    const name = if (@import("battle.zig").active() and danger.owner < shared.net.max_slots) @import("net.zig").slotName(danger.owner) else "";
+    const text = if (name.len > 0)
+        std.fmt.bufPrintSentinel(&buf, "Missile from {s}  /  {d} m", .{ name, metres }, 0) catch return
+    else
+        std.fmt.bufPrintSentinel(&buf, "Missile {d} m", .{metres}, 0) catch return;
+    const wide = @max(ui.width(font, text, 22 * u), ui.width(font, hint, 16 * u));
     const top = h * 0.2;
     const tall: f32 = if (hint.len > 0) 58 else 36;
 

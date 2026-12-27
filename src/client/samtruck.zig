@@ -364,7 +364,16 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         if (!t.active) continue;
 
         if (t.hp > 0) {
+            const gap = t.gap;
             rules.clock(t, dt);
+
+            if (seat == i and t.kind == .battle_tank) {
+                const audio = @import("audio.zig");
+                const open = rules.cannon_reload - 0.36;
+
+                if (gap > open and t.gap <= open) audio.cue(.bolt_open, null, 0.65, 0.68);
+                if (gap > 0 and t.gap <= 0) audio.cue(.bolt_close, null, 0.8, 0.64);
+            }
 
             if (seat != i and crews.pilotOf(.truck, i) == null) t.lock = .{};
 
@@ -524,6 +533,31 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
 
     fx.wash(back.at, front.dir.neg(), .{});
     fx.ignite(front.at, front.dir.neg(), .{}, 0.7);
+    t.recoil = 1;
+
+    // The first dust hangs by the truck while the powered trail moves away.
+    const behind = front.dir.mul(vec(-1, 0, -1)).normalize();
+    const side = behind.cross(math.up);
+    for ([_]f32{ -1, 1 }, 0..) |way, edge| {
+        for ([_]f32{ 0.7, 2.1 }, 0..) |reach, row| {
+            const at = vec(back.at.x, t.pos.y + 0.3, back.at.z).add(behind.scale(reach)).add(side.scale(way * (1 + reach * 0.5)));
+            fx.puff(.{
+                .at = at,
+                .vel = behind.scale(3.5 + reach).add(side.scale(way * 3)),
+                .drag = 2,
+                .lift = 0.28,
+                .life = 1.25 + reach * 0.24,
+                .from = 0.65,
+                .to = 2.15 + 0.4 * reach,
+                .tint = .{ 0.61, 0.55, 0.46 },
+                .late = .{ 0.46, 0.43, 0.40 },
+                .shade = 0.72,
+                .alpha = 0.68,
+                .cell = @fromBackingInt(@as(u8, @intCast(edge * 2 + row))),
+            });
+        }
+    }
+
     flashes[i] = .{ .at = back.at.sub(front.dir.scale(0.55)), .left = flashTime(t.kind) };
 }
 
@@ -736,7 +770,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         const weapon = arms.tipped(ring, t.lift);
         const mount = mounts[@backingInt(t.kind)];
         const turret = arms.placed(pos, b, mount.turret);
-        const kick = weapon.z.scale(t.recoil * t.recoil * 0.44);
+        const kick = weapon.z.scale(t.recoil * t.recoil * (if (t.kind == .battle_tank) @as(f32, 0.44) else 0.1));
         const parts = &looks[@backingInt(t.kind)];
         const authored = !shadow and !burnt and t.kind == .battle_tank and lod < 2;
 
@@ -806,6 +840,14 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         rl.DrawCircleLinesV(mid, 19 * u, ui.fade(ui.white, 0.38));
         rl.DrawCircleLinesV(at, 8 * u, ink);
         ui.bar(mid.x - 26 * u, mid.y + 26 * u, 52 * u, 3 * u, math.clamp01(1 - t.gap / rules.cannon_reload), ink);
+
+        if (t.gap > 0) {
+            const label = std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} S", .{t.gap}, 0) catch return;
+            const text_size = 18 * u;
+            const wide = ui.width(font, label, text_size);
+            ui.card(mid.x - wide / 2 - 9 * u, mid.y + 36 * u, wide + 18 * u, 26 * u, 1);
+            ui.text(font, label, mid.x - wide / 2, mid.y + 40 * u, text_size, amber);
+        }
 
         if (middle(i)) |center| if (arms.threatTo(arms.truckTarget(i), center)) |danger| @import("jetarms.zig").warn(font, cam, center, danger, w, h, u);
         return;

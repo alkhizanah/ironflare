@@ -1323,12 +1323,14 @@ fn follow(g: *Game, dt: f32) void {
     state.cam_x += (spot[0] * 0.9 - state.cam_x) * k;
     state.cam_z += (@min(near, half_length + 0.6) - state.cam_z) * k;
 
-    const wanted = if (ball(g)) |p| lifted(p.pos.add(p.vel.scale(0.14))) else 0;
+    const phone = touch.active();
+    const wanted = if (ball(g)) |p| lifted(p.pos.add(p.vel.scale(if (phone) 0.18 else 0.14)), phone) else 0;
     const me = g.player.pos.sub(cameraSpot(state.cam_x, state.cam_z));
     const room = std.math.atan2(me.y + 0.7, @max(1, me.flatLength())) - cam_pitch + cam_edge;
-    const rise = @min(wanted, @max(0, room));
+    const rise = @min(wanted, @max(0, room) + if (phone) phone_widen else 0);
+    const rate: f32 = if (phone and rise > state.cam_up) 9 else 6;
 
-    state.cam_up += (rise - state.cam_up) * (1 - @exp(-dt * 6));
+    state.cam_up += (rise - state.cam_up) * (1 - @exp(-dt * rate));
 
     if (chase(g)) {
         state.head = 0;
@@ -1354,12 +1356,19 @@ const cam_pitch: f32 = -0.1;
 const cam_tall: f32 = 56;
 const cam_side: f32 = 0.7;
 const cam_edge: f32 = std.math.degreesToRadians(cam_tall * 0.5 - 5);
+const phone_tall: f32 = 48;
+const phone_pitch: f32 = cam_pitch - std.math.degreesToRadians((cam_tall - phone_tall) * 0.5);
+const phone_edge: f32 = std.math.degreesToRadians(phone_tall * 0.5 - 8);
+const phone_widen: f32 = std.math.degreesToRadians((62 - phone_tall) * 0.5);
 
-fn lifted(p: Vec3) f32 {
+fn lifted(p: Vec3, phone: bool) f32 {
     const to = p.sub(cameraSpot(state.cam_x, state.cam_z));
-    const over = std.math.atan2(to.y, @max(2.5, to.flatLength())) - (cam_pitch + cam_edge);
+    const edge = if (phone) phone_pitch + phone_edge else cam_pitch + cam_edge;
+    const over = std.math.atan2(to.y, @max(2.5, to.flatLength())) - edge;
+    // The phone camera tilts and widens together so the lower edge stays on the court.
+    const rise = if (phone) @max(over * 0.5, over - phone_widen) else over;
 
-    return std.math.clamp(over, 0, 0.42);
+    return std.math.clamp(rise, 0, 0.42);
 }
 
 fn courtWay() Vec3 {
@@ -1394,7 +1403,9 @@ pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
     const at = from.lerp(cameraSpot(state.cam_x, state.cam_z), state.cam_room).add(push);
     const target = state.court.spot(state.cam_x * 0.7, -0.6 * half_length * side).add(courtWay().cross(math.up).normalize().scale(cam_side * 0.5));
     const flat = (Vec3{ .x = target.x - at.x, .z = target.z - at.z }).normalize();
-    const pitch = cam_pitch + state.cam_up;
+    const phone = touch.active();
+    const pitch = (if (phone) phone_pitch else cam_pitch) + state.cam_up;
+    const tall = if (phone) phone_tall + 2 * std.math.radiansToDegrees(@min(state.cam_up, phone_widen)) else cam_tall;
     const forward = flat.scale(@cos(pitch)).add(.{ .y = @sin(pitch) });
     const right = forward.cross(math.up).normalize();
     const shoulder = at.sub(eye);
@@ -1410,7 +1421,7 @@ pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
         .shoulder = shoulder,
         .shoulder_distance = shoulder.length(),
         .shoulder_frame = 1,
-        .shoulder_width = thirdcam.widthFor(cam_tall, @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(1, rl.GetScreenHeight())))),
+        .shoulder_width = thirdcam.widthFor(tall, @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(1, rl.GetScreenHeight())))),
     };
 }
 

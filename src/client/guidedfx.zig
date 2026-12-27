@@ -6,11 +6,11 @@ const gl = @import("skygl.zig");
 const math = shared.math;
 const Vec3 = math.Vec3;
 
-pub const Look = enum { missile, boost, coast, flare, black, damage, tip, debris, shard };
+pub const Look = enum { missile, jet_missile, boost, coast, flare, black, damage, tip, debris, shard };
 
 pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3, sun: Vec3, project: [16]f32, size: [2]f32, far: f32 = 52000, light: [3]f32 = .{ 1, 1, 1 }, clouds: bool = true };
 
-pub const Cell = enum(u8) { puff_a, puff_b, puff_c, puff_d, glow, plume, streak, sheet };
+pub const Cell = enum(u8) { puff_a, puff_b, puff_c, puff_d, glow, plume, streak, sheet, jet_envelope, jet_core, jet_nozzle };
 
 pub const trail_count = 160;
 
@@ -22,7 +22,8 @@ const sprite_count = 6144;
 const bins = 256;
 const cell_px = 128;
 const atlas_w = cell_px * 4;
-const atlas_h = cell_px * 2;
+const atlas_h = cell_px * 3;
+const cells = @typeInfo(Cell).@"enum".field_names.len;
 
 const Shape = struct {
     space: f32,
@@ -53,6 +54,7 @@ const budget: f32 = 2;
 fn shape(look: Look) Shape {
     return switch (look) {
         .missile => .{ .space = 42, .life = 7.5, .from = 1.5, .to = 8.5, .grow = 4.2, .tint = .{ 1, 1, 1 }, .late = .{ 0.93, 0.95, 0.98 }, .alpha = 0.92, .fade = 0.42, .shade = 0.5, .wild = 0.32 },
+        .jet_missile => .{ .space = 22, .life = 6, .from = 0.73, .to = 10.5, .grow = 3, .tint = .{ 1, 0.97, 0.91 }, .late = .{ 0.85, 0.89, 0.95 }, .alpha = 0.9, .fade = 0.4, .shade = 0.71, .wild = 0.45, .detail = if (lean) 2 else 4, .blow = 1 },
         .boost => .{ .space = 16, .life = 13, .from = 0.7, .to = 7.6, .grow = 4.4, .tint = .{ 0.97, 0.95, 0.92 }, .late = .{ 0.84, 0.86, 0.9 }, .alpha = 0.9, .fade = 0.25, .shade = 0.78, .heat = 0.85, .heat_for = 0.085, .wild = 0.42, .detail = fine, .reach = 6000, .blow = 1 },
         .coast => .{ .space = 12, .life = 4, .from = 0.2, .to = 1.6, .grow = 3, .tint = .{ 0.6, 0.6, 0.61 }, .late = .{ 0.75, 0.76, 0.78 }, .alpha = 0.3, .fade = 0.1, .shade = 0.6, .wild = 0.4, .detail = 4, .reach = 2500, .blow = 1 },
         .flare => .{ .space = 5, .life = 4.6, .from = 0.3, .to = 2.6, .grow = 3, .tint = .{ 0.98, 0.96, 0.93 }, .late = .{ 0.82, 0.83, 0.86 }, .alpha = 0.62, .fade = 0.15, .shade = 0.6, .heat = 0.9, .heat_for = 0.1, .wild = 0.5, .detail = fine, .reach = 4000, .blow = 1 },
@@ -115,7 +117,7 @@ var eye: Vec3 = .{};
 
 var program: gl.Id = 0;
 var near_program: gl.Id = 0;
-var rims: [8 * corners / 2][4]f32 = undefined;
+var rims: [cells * corners / 2][4]f32 = undefined;
 var near_locs: [5]c_int = @splat(-1);
 var mask_program: gl.Id = 0;
 var atlas: gl.Id = 0;
@@ -157,7 +159,7 @@ const square_lib =
 ;
 
 const rim_lib =
-    \\uniform vec4 rims[32];
+    \\uniform vec4 rims[44];
     \\vec2 cornerOf(float cell) {
     \\    int i = int(cell) * 8 + gl_VertexID;
     \\    vec4 two = rims[i / 2];
@@ -192,7 +194,7 @@ const vs =
     \\        p += view[0].xyz * q.x + view[1].xyz * q.y;
     \\    }
     \\    vec2 at = c * 0.5 + 0.5;
-    \\    uvd = vec3((vec2(mod(cell, 4.0), floor(cell / 4.0)) + at) * vec2(0.25, 0.5), length(p));
+    \\    uvd = vec3((vec2(mod(cell, 4.0), floor(cell / 4.0)) + at) * vec2(0.25, 1.0 / 3.0), length(p));
     \\    ink = tint;
     \\    look = extra;
     \\    turn = spin;
@@ -489,13 +491,38 @@ fn paintAtlas(out: []u8) void {
 
                     o.* = .{ 128, 128, byteOf(across * along), byteOf(std.math.pow(f32, across, 1.5) * along) };
                 },
-                else => {
+                7 => {
                     const across = @max(0, 1 - u * u * 1.05);
                     const wisps = layered((u + 1) * 1.6, (v + 1) * 0.7, 64, 91);
                     const ends = smooth(-1, -0.7, v) * (1 - smooth(0.7, 1, v));
 
                     o.* = .{ byteOf(0.5 + u * 0.3), byteOf(0.62), byteOf(across), byteOf(across * (0.4 + 0.6 * across) * ends * (0.62 + 0.38 * smooth(0.25, 0.65, wisps))) };
                 },
+                8, 9 => {
+                    const core = cell == 9;
+                    const along = (v + 1) * 0.5;
+                    const swirl = layered((u + 1) * 1.7, along * 6, 64, 179);
+                    const wander = (swirl - 0.46) * along * (if (core) @as(f32, 0.065) else 0.24);
+                    const width = if (core) 0.83 - along * 0.40 else 0.83 + 0.13 * smooth(0, 0.22, along) - 0.6 * along * along;
+                    const across = @abs(u - wander) / width;
+                    const edge = 1 - smooth(if (core) 0.03 else 0.14, 1, across);
+                    const cell_wave = 0.5 + 0.5 * @cos((along - 0.045 - 0.055 * across) * (33 - 4 * along));
+                    const compression = 0.68 + 0.32 * cell_wave * cell_wave;
+                    const ends = smooth(0.0, 0.045, along) * (1 - smooth(if (core) 0.15 else 0.22, 0.98, along));
+                    const grain = std.math.lerp(1, 0.29 + 0.95 * swirl, if (core) 0.25 else 0.20 + 0.7 * along);
+                    const alpha = ends * edge * (if (core) compression * grain else grain * (0.9 + 0.1 * compression));
+
+                    o.* = .{ 128, 128, byteOf(alpha), byteOf(alpha) };
+                },
+                10 => {
+                    const hot = 1 - smooth(0.08, 0.7, d);
+                    const lip = smooth(0.46, 0.69, d) * (1 - smooth(0.75, 0.92, d));
+                    const broken = layered((u + 1) * 3, (v + 1) * 3, 64, 521);
+                    const alpha = (0.94 * hot + 0.38 * lip) * (0.67 + 0.42 * broken);
+
+                    o.* = .{ 128, 128, byteOf(alpha), byteOf(alpha) };
+                },
+                else => o.* = .{ 128, 128, 0, 0 },
             }
         }
     }
@@ -504,7 +531,7 @@ fn paintAtlas(out: []u8) void {
 const fan = if (lean) [_]u16{ 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7 } else [_]u16{ 0, 1, 2, 0, 2, 3 };
 
 fn traceRims(pixels: []const u8) void {
-    for (0..8) |cell| {
+    for (0..cells) |cell| {
         var reach: [corners]f32 = @splat(0);
 
         for (0..cell_px) |y| {
@@ -678,19 +705,21 @@ pub fn flicker(seed: f32) f32 {
     return 0.5 + 0.28 * @sin(clock * 71 + seed * 5.1) + 0.22 * @sin(clock * 117 + seed * 2.3);
 }
 
-pub fn motor(at: Vec3, back: Vec3, size: f32, power: f32, seed: f32) void {
+pub fn motor(at: Vec3, back: Vec3, size: f32, power: f32, age: f32, seed: f32) void {
     const d = at.sub(eye).length();
+    if (d > 14000 or !gfx.sphereVisible(at, @max(14, d * 0.004))) return;
+
     const f = flicker(seed);
-    const long = size * power * (0.84 + 0.32 * f);
+    const flash = 1 - smooth(0.035, 0.24, age);
+    const long = size * power * (6.5 + 2.8 * f + 4.5 * flash);
 
-    plume(at, back.scale(8.4 * long), 0.62 * size, .{ 1, 0.42, 0.12 }, 0.6 * power);
-    plume(at, back.scale(5 * long), 0.4 * size, .{ 1, 0.7, 0.34 }, 0.85 * power);
-    plume(at.sub(back.scale(0.1)), back.scale(2.7 * long), 0.22 * size, .{ 1, 0.97, 0.88 }, power);
+    if (d < 460) {
+        plume(at, back.scale(long), (0.57 + 0.32 * flash) * size, .{ 1, 0.48, 0.17 }, 0.77 * power);
+        plume(at, back.scale(0.54 * long), (0.23 + 0.16 * flash) * size, .{ 1, 0.96, 0.83 }, power);
+    }
 
-    if (d < 260) for ([_]f32{ 0.95, 1.7, 2.35 }, [_]f32{ 0.2, 0.15, 0.11 }) |far, wide| light(at.add(back.scale(far * size)), wide * size, .{ 1, 0.92, 0.74 }, 0.5 * power * (0.6 + 0.4 * f));
-
-    light(at, @max(2.1 * size, d * 0.0062) * (0.9 + 0.2 * f), .{ 1, 0.46, 0.17 }, 0.36 * power);
-    light(at.add(back.scale(0.3 * size)), @max(0.62 * size, d * 0.0024), .{ 1, 0.86, 0.62 }, 0.95 * power);
+    const halo = @max(1.55 * size, d * 0.004);
+    light(at, halo * (1 + 1.45 * flash), .{ 1, 0.77, 0.43 }, (0.74 + 0.25 * flash) * power);
 }
 
 pub fn ignite(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
@@ -699,7 +728,7 @@ pub fn ignite(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
     for (0..12) |i| {
         const out = back.scale(5 + 14 * luck()).add(anyWay().scale(3.2));
 
-        puff(.{ .at = at.add(back.scale(0.6 * luck())), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 1.4 * luck(), .from = 0.35 * size, .to = (1.7 + 1.3 * luck()) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 5) 0.8 else 0.1, .glow = 0.16, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing(), .blow = 1 });
+        puff(.{ .at = at.add(back.scale(0.6 * luck())), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 1.4 * luck(), .from = 0.35 * size, .to = (1.7 + 1.3 * luck()) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.58, 0.59, 0.62 }, .heat = if (i < 5) 0.8 else 0.1, .glow = 0.16, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing(), .blow = 1 });
     }
 
     embers(at, back, vel, 10, 22 * size, @min(1, size));
@@ -716,7 +745,7 @@ fn embers(at: Vec3, way: Vec3, vel: Vec3, count: usize, pace: f32, size: f32) vo
 pub fn wash(at: Vec3, way: Vec3, vel: Vec3) void {
     puff(.{ .at = at, .vel = vel, .life = 0.14, .from = 2.4, .to = 5.5, .tint = .{ 1, 0.88, 0.64 }, .late = .{ 1, 0.5, 0.18 }, .shade = 0, .cell = .glow });
 
-    for (0..30) |i| {
+    for (0..26) |i| {
         const out = way.add(anyWay().scale(0.55)).scale(5 + 17 * luck());
 
         puff(.{ .at = at.add(way.scale(luck())), .vel = vel.add(out), .drag = 1.9, .lift = 0.5, .life = 3 + 2.6 * luck(), .from = 0.5, .to = 2.8 + 2.4 * luck(), .tint = .{ 0.93, 0.9, 0.86 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 9) 1 else 0.15, .glow = 0.3, .shade = 0.75, .alpha = 0.82, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 0.8, .blow = 1 });
@@ -864,11 +893,18 @@ pub fn put(at: Vec3, whole: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell
     used += 1;
 }
 
-pub fn sheet(at: Vec3, axis: Vec3, side: Vec3, half: f32, tint: [3]f32, alpha: f32, shade: f32) void {
+fn packedSide(side: Vec3) f32 {
     const s = side.normalize();
-    const packed_side = @floor((s.z + 1) * 127.4) * 65536 + @floor((s.y + 1) * 127.4) * 256 + @floor((s.x + 1) * 127.4);
 
-    put(at, half, axis, packed_side, .{ tint[0], tint[1], tint[2], alpha }, .sheet, 0, shade, 0);
+    return @floor((s.z + 1) * 127.4) * 65536 + @floor((s.y + 1) * 127.4) * 256 + @floor((s.x + 1) * 127.4);
+}
+
+pub fn jetNozzle(at: Vec3, up: Vec3, side: Vec3, radius: f32, heat: f32) void {
+    put(at, radius, up.scale(radius), packedSide(side), .{ 1, 0.63 + 0.36 * heat, 0.24 + 0.72 * heat, 0.16 + 0.78 * heat }, .jet_nozzle, 0, 0, 0.86);
+}
+
+pub fn sheet(at: Vec3, axis: Vec3, side: Vec3, half: f32, tint: [3]f32, alpha: f32, shade: f32) void {
+    put(at, half, axis, packedSide(side), .{ tint[0], tint[1], tint[2], alpha }, .sheet, 0, shade, 0);
 }
 
 pub fn light(at: Vec3, size: f32, tint: [3]f32, alpha: f32) void {

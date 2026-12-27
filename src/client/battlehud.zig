@@ -26,6 +26,7 @@ const ui = @import("ui.zig");
 
 const rules = shared.battle;
 const math = shared.math;
+const guided = shared.guided;
 const terrain = shared.terrain;
 const weapons = shared.weapons;
 const Vec3 = math.Vec3;
@@ -204,7 +205,7 @@ const Shelf = struct {
 };
 
 const Class = enum { jet, ship, truck, car, bike };
-const class_names = [_][:0]const u8{ "JET", "SHIP", "MISSILE TRUCK", "CAR", "BIKE" };
+const class_names = [_][:0]const u8{ "JET", "SHIP", "ARMOR", "CAR", "BIKE" };
 const class_colors = [_]rl.Color{ kit.yellow, sky, ui.rgba(126, 214, 132, 255), kit.cream, ui.rgba(240, 150, 86, 255) };
 
 const Ride = struct { class: Class, pos: Vec3, yaw: f32 };
@@ -323,7 +324,7 @@ fn markers(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
 fn enemies(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
     if (arms.riding() and !arms.sailing()) return;
 
-    const Seen = struct { class: Class, d: f32, p: rl.Vector2 };
+    const Seen = struct { class: Class, pilot: u8, d: f32, p: rl.Vector2 };
     const cam = render.camera(g, view);
     var near: [6]Seen = undefined;
     var n: usize = 0;
@@ -358,18 +359,24 @@ fn enemies(g: *const Game, view: game_mod.View, u: f32, w: f32, h: f32) void {
 
         while (k2 > slot) : (k2 -= 1) near[k2] = near[k2 - 1];
 
-        near[slot] = .{ .class = class, .d = d, .p = p };
+        near[slot] = .{ .class = class, .pilot = who, .d = d, .p = p };
     }
 
     var held: Shelf = .{};
-    var buf: [32]u8 = undefined;
+    var buf: [72]u8 = undefined;
 
     if (air.flying()) {
         held.keep(hud.speedBox(w, h, u));
     }
 
     for (near[0..n]) |s| {
-        const text = print(&buf, "{s}  {d} M", .{ class_names[@backingInt(s.class)], @as(u32, @intFromFloat(s.d)) });
+        const kind = class_names[@backingInt(s.class)];
+        const meters: u32 = @intFromFloat(s.d);
+        const pilot = net.slotName(s.pilot);
+        const text = if (pilot.len > 0 and s.class == .jet)
+            print(&buf, "{s}  {s}  {d} M", .{ pilot, kind, meters })
+        else
+            print(&buf, "{s}  {d} M", .{ kind, meters });
         _ = tagged(&held, u, s.p, text, ui.rgba(255, 112, 96, 255));
     }
 }
@@ -516,12 +523,93 @@ fn roadLines(at: Vec3, ahead: Vec3, right: Vec3, cx: f32, cy: f32, half: f32, me
     }
 }
 
-pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
+const AirSource = struct {
+    pilot: u8,
+    pos: Vec3,
+    attack: ?crews.Attack,
+};
+
+pub const AirAlert = struct {
+    source: ?AirSource = null,
+    missile: ?arms.Threat = null,
+};
+
+pub fn airAlert(g: *const Game) AirAlert {
+    if (!playing(g)) return .{};
+    const seat = air.seat orelse return .{};
+    const at = air.crafts[seat].center();
+    const victim: guided.Target = .{ .jet = @intCast(seat) };
+    var result: AirAlert = .{ .missile = arms.threat(seat) };
+    var best = std.math.inf(f32);
+
+    for (0..arms.target_count) |k| {
+        const t = arms.targetAt(k);
+        const who = captains.pilotOf(t) orelse continue;
+        if (who == you or battle.mates(you, who)) continue;
+
+        const attack: ?crews.Attack = if (result.missile) |m| source: {
+            if (who != m.owner) continue;
+            break :source null;
+        } else liveAttack(t, victim) orelse continue;
+        const pos = arms.targetPos(g, t) orelse continue;
+        const distance = pos.distance(at);
+        if (distance >= best) continue;
+        best = distance;
+        result.source = .{ .pilot = who, .pos = pos, .attack = attack };
+    }
+    return result;
+}
+
+fn liveAttack(t: guided.Target, victim: guided.Target) ?crews.Attack {
+    switch (t) {
+        .jet => |i| return crews.jetAttack(i, victim),
+        .vehicle => |i| {
+            if (i < arms.truck_base) return null;
+            const lock = samtruck.trucks[i - arms.truck_base].lock;
+            return if (lock.held > 0.4 and guided.same(lock.target, victim)) .locking else null;
+        },
+        else => return null,
+    }
+}
+
+fn flightAlert(alert: AirAlert, view: game_mod.View, font: rl.Font, u: f32, w: f32, h: f32) void {
+    const source = alert.source orelse return;
+    const attack = source.attack orelse return;
+    const a = air.current() orelse return;
+    const to = source.pos.sub(a.center());
+    const eye = source.pos.sub(view.eye);
+    const range = to.length();
+    const x = eye.dot(view.right);
+    const up = eye.dot(view.up);
+    const nose = math.flatDir(a.yaw);
+    const forward = to.dot(nose);
+    const across = to.dot(nose.cross(math.up));
+    const direction = bearing: {
+        if (@abs(to.y) > @max(@abs(across), @abs(forward))) break :bearing if (to.y > 0) "ABOVE" else "BELOW";
+        if (@abs(forward) >= @abs(across)) break :bearing if (forward > 0) "AHEAD" else "BEHIND";
+        break :bearing if (across > 0) "RIGHT" else "LEFT";
+    };
+    const pilot = net.slotName(source.pilot);
+    const action = switch (attack) {
+        .locking => "LOCKING ON",
+        .lining_up => "LINING UP",
+        .firing => "FIRING",
+    };
+    const color = if (attack == .firing) kit.red else kit.yellow;
+    var buf: [100]u8 = undefined;
+    const label = print(&buf, "{s} {s}  /  {s} {d} M", .{ if (pilot.len > 0) pilot else "ENEMY", action, direction, @as(u32, @intFromFloat(@round(range))) });
+    plate(font, u, w / 2, h * 0.29, label, color);
+
+    const y = if (eye.dot(view.forward) < 0 and @abs(x) < range * 0.12 and @abs(up) < range * 0.12) range else -up;
+    const length = std.math.hypot(x, y);
+    const angle = if (length < 1) std.math.pi else std.math.atan2(x, y);
+    const marker: rl.Vector2 = .{ .x = w / 2 + @sin(angle) * 128 * u, .y = h / 2 + @cos(angle) * 128 * u };
+    pointer(marker, angle, 10 * u, color);
+}
+
+pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32, at: Vec3, ahead: Vec3, right: Vec3, alert: AirAlert) void {
     if (!playing(g)) return;
 
-    const ahead = math.flatDir(if (air.current()) |a| a.yaw else g.yaw);
-    const right = ahead.cross(math.up);
-    const at = g.player.pos;
     const cx = r.x + r.width / 2;
     const cy = r.y + r.height / 2;
     var all: [96]Ride = undefined;
@@ -546,6 +634,7 @@ pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
         const who = captains.pilotOf(t) orelse continue;
 
         if (who == you) continue;
+        if (alert.source) |source| if (who == source.pilot) continue;
 
         const p = arms.targetPos(g, t) orelse continue;
         const to = p.sub(at);
@@ -556,12 +645,54 @@ pub fn mini(g: *const Game, r: rl.Rectangle, metres: f32) void {
 
         const dot = r.width * 0.026;
         const color = if (battle.mates(you, who)) kit.ally else kit.red;
+        const point: rl.Vector2 = .{ .x = cx + x, .y = cy + y };
 
-        rl.DrawCircleV(.{ .x = cx + x, .y = cy + y }, dot * 1.35, ui.rgba(8, 10, 14, 220));
-        rl.DrawCircleV(.{ .x = cx + x, .y = cy + y }, dot, color);
+        if (t == .jet) {
+            const face = math.flatDir(air.crafts[t.jet].yaw);
+            const angle = std.math.atan2(face.dot(right), -face.dot(ahead));
+            pointer(point, angle, dot * 1.65, kit.navy);
+            pointer(point, angle, dot * 1.25, color);
+        } else {
+            rl.DrawCircleV(point, dot * 1.35, ui.rgba(8, 10, 14, 220));
+            rl.DrawCircleV(point, dot, color);
+        }
+    }
+
+    const dot = r.width * 0.035;
+    const edge = r.width / 2 - dot * 1.8;
+    if (@import("jetarms.zig").returnRunway()) |runway| {
+        const to = Vec3{ .x = runway.x - at.x, .z = runway.z - at.z };
+        const blip = threatBlip(to, ahead, right, metres, edge);
+        const p: rl.Vector2 = .{ .x = cx + blip.x, .y = cy + blip.y };
+        const face = math.flatDir(runway.yaw);
+        const d: rl.Vector2 = .{ .x = face.dot(right) * dot, .y = -face.dot(ahead) * dot };
+        const from = away(p, d, -1.15);
+        const end = away(p, d, 1.15);
+        rl.DrawLineEx(from, end, dot * 1.25, kit.navy);
+        rl.DrawLineEx(from, end, dot * 0.75, ui.rgba(121, 245, 169, 255));
+    }
+    if (alert.source) |source| {
+        const blip = threatBlip(source.pos.sub(at), ahead, right, metres, edge);
+        const p: rl.Vector2 = .{ .x = cx + blip.x, .y = cy + blip.y };
+        rl.DrawCircleV(p, dot * 1.6, kit.navy);
+        rl.DrawCircleLinesV(p, dot * 1.35, kit.yellow);
+        rl.DrawCircleV(p, dot * 0.7, kit.red);
+    }
+    if (alert.missile) |missile| {
+        const blip = threatBlip(missile.pos.sub(at), ahead, right, metres, edge);
+        const p: rl.Vector2 = .{ .x = cx + blip.x, .y = cy + blip.y };
+        rl.DrawPoly(p, 4, dot * 1.45, 0, kit.navy);
+        rl.DrawPoly(p, 4, dot, 0, kit.yellow);
     }
 
     rl.EndScissorMode();
+}
+
+fn threatBlip(to: Vec3, ahead: Vec3, right: Vec3, metres: f32, edge: f32) rl.Vector2 {
+    const x = to.dot(right) / metres;
+    const y = -to.dot(ahead) / metres;
+    const factor = 1 / @max(1, @max(@abs(x), @abs(y)) / edge);
+    return .{ .x = x * factor, .y = y * factor };
 }
 
 fn centred(font: rl.Font, text: [:0]const u8, cx: f32, y: f32, size: f32, color: rl.Color) void {
@@ -656,7 +787,7 @@ fn turner(r: rl.Rectangle, s: f32, key: [:0]const u8, forward: bool) bool {
     return tapped(r);
 }
 
-pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void {
+pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool, alert: AirAlert) void {
     kit_rect = null;
 
     if (!playing(g)) return;
@@ -704,6 +835,7 @@ pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool) void 
     if (g.dead > 0) return;
 
     if (!opened) markers(g, view, u, w, h);
+    if (!opened) flightAlert(alert, view, font, u, w, h);
 
     guide(font, u, cx, h, pad);
 

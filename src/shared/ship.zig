@@ -268,7 +268,10 @@ pub fn step(s: *Ship, w: Water, c: Tick, dt: f32) void {
     const still = (thruster + wash * @max(0, s.throttle)) * (1 - flow);
     const hold = (bite + still) * (if (s.ahead < -0.4) @as(f32, -1) else 1);
 
-    s.spin += (-s.rudder * sp.turn * hold - s.spin) * @min(1, dt * sp.answer);
+    // Counter-helm checks an existing turn sooner than coasting the wheel.
+    const target_spin = -s.rudder * sp.turn * hold;
+    const checking = target_spin * s.spin < 0 or @abs(target_spin) < @abs(s.spin) * 0.5;
+    s.spin += (target_spin - s.spin) * @min(1, dt * sp.answer * (if (checking) @as(f32, 1.65) else 1));
     s.swing = -s.spin * sp.pivot * sp.length * flow;
 
     move(s, w, dt);
@@ -278,7 +281,10 @@ pub fn step(s: *Ship, w: Water, c: Tick, dt: f32) void {
 
     s.ahead += (ahead * (@cos(turned) - 1) + s.side * @sin(turned)) * sp.scrub;
     s.side += -ahead * @sin(turned) + s.side * (@cos(turned) - 1);
-    s.side += (c.push * push_speed - s.side) * @min(1, dt * sp.grip);
+    // Water across the keel resists broadside drift at speed. Keep the
+    // existing stern swing and low-speed docking thrusters.
+    const grip = sp.grip + @abs(way) * (if (sp.big) @as(f32, 0.85) else 3.2);
+    s.side += (c.push * push_speed - s.side) * @min(1, dt * grip);
     s.drive += ((s.ahead - before) / dt / sp.push - s.drive) * @min(1, dt * 7);
 
     ride(s, w, dt);
@@ -861,8 +867,23 @@ test "the stern slides out of a turn and each hull leans its own way" {
 
         const drift = std.math.atan2(@abs(s.side + s.swing), s.ahead);
 
-        try std.testing.expect(s.side > 0 and drift > 0.08 and drift < 0.75);
+        try std.testing.expect(s.side > 0 and drift > 0.08 and drift < 0.5);
         try std.testing.expect(if (kind == .patrol) s.heel > 0.08 else s.heel < -0.05);
+    }
+}
+
+test "counter-helm arrests the turn while the ship retains headway" {
+    const pool: Pool = .{};
+    for (std.enums.values(Kind)) |kind| {
+        var s = spawn(kind, .{}, 0);
+        s.ahead = s.spec().top;
+        for (0..120) |_| step(&s, pool.water(), .{ .ahead = 1, .turn = 1 }, tick);
+        try std.testing.expect(s.spin < 0);
+
+        const ticks: usize = if (s.spec().big) 24 else 10;
+        for (0..ticks) |_| step(&s, pool.water(), .{ .ahead = 1, .turn = -1 }, tick);
+        try std.testing.expect(s.spin > 0);
+        try std.testing.expect(s.ahead > 0.6 * s.spec().top);
     }
 }
 

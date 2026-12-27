@@ -61,7 +61,6 @@ const wake_count = 72;
 const wake_life: f32 = 15;
 const spray_reach: f32 = 700;
 const follow_after: f32 = 1.1;
-const follow_rate: f32 = 2.4;
 const foam_reach: f32 = 1500;
 const shell_speed = rules.shell_speed;
 const shell_pull = rules.shell_pull;
@@ -102,9 +101,7 @@ var cam_offset: Vec3 = .{};
 var cam_focus: Vec3 = .{};
 var cam_ready = false;
 var cam_yaw: f32 = 0;
-var hull_yaw: f32 = 0;
 var free_look: f32 = 0;
-var owed: f32 = 0;
 var sight_wait: f32 = 0;
 var seen: ?guided.Target = null;
 var note: [:0]const u8 = "";
@@ -562,25 +559,25 @@ pub fn board(g: *Game, i: usize) void {
     g.yaw = ships[i].yaw;
     g.pitch = -0.02;
     cam_yaw = g.yaw;
-    hull_yaw = g.yaw;
     free_look = 0;
-    owed = 0;
+    eager = 0;
 }
 
 fn follow(g: *Game, s: rules.Ship, busy: bool, dt: f32) void {
     const now = s.prev_yaw + rules.wrap(s.yaw - s.prev_yaw) * math.clamp01(g.accumulator / movement.dt);
-    const turned = rules.wrap(now - hull_yaw);
-
-    free_look = if (busy or @abs(rules.wrap(g.yaw - cam_yaw)) > 0.0004) 0 else free_look + dt;
-    hull_yaw = now;
-
-    if (free_look == 0) owed = 0 else if (@abs(turned) < 0.3) owed += turned * math.clamp01((free_look - follow_after) * 2);
-
-    const paid = owed * (1 - @exp(-dt * follow_rate));
-
-    owed -= paid;
-    g.yaw += paid;
-
+    // Follow the interpolated bow, including any heading missed while
+    // aiming. Leave the gun camera alone while the player is using it.
+    if (busy or @abs(rules.wrap(g.yaw - cam_yaw)) > 0.0004) {
+        free_look = follow_after;
+    } else {
+        free_look = @max(0, free_look - dt);
+        if (free_look == 0 and (@abs(s.ahead) > 0.5 or @abs(s.spin) > 0.005 or @abs(s.rudder) > 0.01)) {
+            const error_yaw = rules.wrap(now - g.yaw);
+            const rate: f32 = if (s.spec().big) 5.5 else 8;
+            const step = error_yaw * (1 - @exp(-dt * rate));
+            g.yaw += std.math.clamp(step, -2.4 * dt, 2.4 * dt);
+        }
+    }
     cam_yaw = g.yaw;
 }
 
@@ -1432,7 +1429,7 @@ pub fn view(g: *const Game) ?View {
     const muzzle = gunNow(s, 0).root;
     const target = pos.add(.{ .y = (if (sp.big) @as(f32, 14.5) else 4.3) + (if (sp.big) @as(f32, 6) else 1.4) * math.clamp01(pitch) });
     const back = math.lookDir(g.yaw, std.math.clamp(pitch * 0.55 - 0.19 + 0.03 * quick, -0.62, 0.05)).neg();
-    const far = (if (sp.big) @as(f32, 68) else 16.5) * (1 + 0.14 * quick + 0.06 * s.surge);
+    const far = (if (sp.big) @as(f32, 82) else 16.5) * (1 + 0.05 * quick + 0.02 * s.surge);
     const wall = if (movement.raycast(world.pieces, target, back, far)) |hit| hit.t else far;
     var eye = target.add(back.scale(@max(sp.length * 0.3, wall - 1.5)));
 
@@ -1441,7 +1438,7 @@ pub fn view(g: *const Game) ?View {
     eye.y = @max(eye.y, level + 1.1);
     cam_focus = target;
 
-    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle, .shoulder_fov = (if (sp.big) @as(f32, 6) else 12) * quick * quick + 7 * s.surge };
+    return .{ .eye = eye, .forward = dir, .right = right, .up = right.cross(dir), .muzzle = muzzle, .shoulder_fov = (if (sp.big) @as(f32, 5) else 8) * quick * quick + 4 * s.surge };
 }
 
 pub fn smooth(raw: View, dt: f32) View {
@@ -1452,7 +1449,7 @@ pub fn smooth(raw: View, dt: f32) View {
         cam_ready = true;
     }
 
-    cam_offset = cam_offset.lerp(offset, 1 - @exp(-dt * 11));
+    cam_offset = cam_offset.lerp(offset, 1 - @exp(-dt * 17));
 
     var out = raw;
 

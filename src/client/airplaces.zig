@@ -512,8 +512,11 @@ fn texel(layer: Layer, u: f32, v: f32, q: Look) [4]f32 {
             const landed: f32 = if (layer == .aim or layer == .touch) 0.24 * smooth(0, 26, z) * (1 - smooth(runway_piece - 26, runway_piece, z)) else 0;
             const rubber = band(x, 2.5, 9, 2.4) * (0.14 + landed);
             const off = [2]f32{ x - 27.2, @mod(z, 32.5) - 16.25 };
+            const join = 1 - smooth(0.12, 0.67, @min(z, runway_piece - z));
+            const shoulder = smooth(25.9, 27.3, x);
+            const paving = 1 - 0.15 * join - 0.20 * shoulder;
 
-            return .{ 0.40 * grain * worn * (1 - rubber), stripes(layer, x, z, 0.16), @exp(-(off[0] * off[0] + off[1] * off[1]) / 34), stripes(layer, x, z, 0.44) };
+            return .{ 0.40 * grain * worn * paving * (1 - rubber), stripes(layer, x, z, 0.16), @exp(-(off[0] * off[0] + off[1] * off[1]) / 34), stripes(layer, x, z, 0.44) };
         },
         .taxi => {
             const x = @abs(u - 0.5) * 24;
