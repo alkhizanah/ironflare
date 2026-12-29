@@ -235,9 +235,18 @@ def save(image, path, side=SIZE // 2):
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     light, pigment = bake(711, 15, 5, 0.16)
+    # Suppress the thin black micro-joints that strobe at driving speed.
+    # Wrapped Gaussian bands keep both seams tileable. Reserve broad ledge
+    # shadows and let fine grain show through on the lit rock.
+    local = blur(light, 3.5)
+    broad = blur(light, 15.0)
+    cavity = smooth(0.04, 0.46, local - light)
+    light = 0.21 * broad + 0.39 * local + 0.40 * light + 0.29 * cavity * (local - light)
     save(finish(light, pigment, (120, 80, 64), 214, 4), out / "frontier_rock.jpg")
     grey = (pigment @ LUMA)[..., None]
     chalk = np.full(3, 200.0) + (pigment - grey) * 0.10 + (grey - grey.mean()) * 0.8
     save(finish(light, chalk, (146, 147.5, 147.7), 236, 4), out / "frontier_rock_pale.jpg", 512)
+    if "--outcrops-only" in sys.argv:
+        sys.exit(0)
     light, pigment = bake(918, 13, 4, 0.20)
     save(finish(light, pigment, (112, 78, 62), 214, 6), out / "frontier_racewall_a.jpg")

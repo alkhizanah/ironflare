@@ -29,7 +29,7 @@ pub const height = land.height;
 pub const ground = look.ground;
 pub const fingerprint = land.fingerprint;
 
-const still = "#define FALLS\n#define SLOPE_TILES\n#define PAVE_SCALE 2.1\n#define DR (p+5.*sin(p.yx*.031)+2.2*sin(p.yx*.083))\n#define SEA_A (DR.yx*vec2(.083,.052)+t*.01)\n#define SEA_B (DR*mat2(.16,.07,-.1,.24)+t*.02)\n#define SEA_CALM .55\n#define SHELF 400.\n#define SEA_CLEAR .5\n#define SHELF_TINT(a,b) mix(a,b,smoothstep(5.,34.,off+5.*sa))\n#define STILL_WALL (1.-smoothstep(190.,420.,abs(p.x-20.)))*smoothstep(-640.,-540.,p.y)*smoothstep(900.,420.,p.y)\n#define STILL_SEA 90.\n#define SEA_SKY mix(sky*vec3(.8,.92,1),lit*vec3(.19,.25,.28),(.6-.4*sb)*STILL_WALL*smoothstep(.9,.2,r.y))\n";
+const still = "#define FALLS\n#define SLOPE_TILES\n#define PAVE_SCALE 2.1\n#define DR (p+5.*sin(p.yx*.031)+2.2*sin(p.yx*.083))\n#define SEA_A DR.yx*vec2(.083,.052)+t*.01\n#define SEA_B DR*mat2(.16,.07,-.1,.24)+t*.02\n#define SEA_CALM .55\n#define SHELF 400.\n#define SEA_CLEAR .5\n#define SHELF_TINT(a,b) mix(a,b,smoothstep(5.,34.,off+5.*sa))\n#define STILL_WALL (1.-smoothstep(190.,420.,abs(p.x-20.)))*smoothstep(-640.,-540.,p.y)*smoothstep(900.,420.,p.y)\n#define STILL_SEA 90.\n#define SEA_SKY mix(sky*vec3(.8,.92,1),lit*vec3(.19,.25,.28),(.6-.4*sb)*STILL_WALL*smoothstep(.9,.2,r.y))\n";
 
 pub const battle: maps.Map = .{
     .def = &def,
@@ -64,13 +64,13 @@ pub const battle: maps.Map = .{
         .rock = .{ 158, 178, 212 },
         .tree = .{ 172, 204, 232 },
         .noon = .{ .sun = 1.0, .sky = 1.30, .ground = 1.0, .grey = 0.55 },
-        .depth = .{ 0.44, 110, 0.07 },
+        .depth = .{ 0.65, 110, 0.08 },
         .haze = 0.00042,
         .sea = .{
-            .noon = still ++ "#define SEA_DEEP SHELF_TINT(vec3(.07,.27,.22),vec3(.028,.152,.138))*(1.+.2*sa)\n",
-            .dim = still ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(vec3(.05,.21,.17),vec3(.017,.11,.1))\n",
-            .shoal = .{ 0.05, 0.21, 0.18 },
-            .abyss = .{ 0.008, 0.066, 0.062 },
+            .noon = still ++ "#define SEA_DEEP SHELF_TINT(vec3(.085,.26,.245),vec3(.025,.127,.154))*(1.+.2*sa)\n",
+            .dim = still ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(vec3(.06,.2,.19),vec3(.016,.093,.112))\n",
+            .shoal = .{ 0.06, 0.20, 0.19 },
+            .abyss = .{ 0.008, 0.056, 0.069 },
             .air = air,
         },
         .turf = null,

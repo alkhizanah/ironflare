@@ -68,6 +68,12 @@ const schema =
     \\ code INTEGER PRIMARY KEY,
     \\ account INTEGER NOT NULL,
     \\ lost INTEGER NOT NULL DEFAULT 0);
+    \\CREATE TABLE IF NOT EXISTS race_times(
+    \\ account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    \\ map TEXT NOT NULL,
+    \\ ms INTEGER NOT NULL,
+    \\ set_at INTEGER NOT NULL,
+    \\ PRIMARY KEY(account, map));
 ;
 
 const schema_version = 2;
@@ -79,6 +85,7 @@ const indexes = std.fmt.comptimePrint(
     \\CREATE INDEX IF NOT EXISTS stats_headshots ON stats(headshots);
     \\CREATE INDEX IF NOT EXISTS stats_seconds ON stats(seconds);
     \\CREATE INDEX IF NOT EXISTS stats_streak ON stats(best_streak);
+    \\CREATE INDEX IF NOT EXISTS race_times_ms ON race_times(map, ms, account);
 , .{ profile.Sort.xp.sql(), profile.Sort.kd.sql() });
 
 const migrate_v2 =
@@ -155,6 +162,27 @@ pub const RaceAward = struct {
     pub fn decode(msg: []const u8) ?RaceAward {
         if (msg.len != 6 or msg[0] != 'r' or msg[5] == 0 or msg[5] > 3) return null;
         return .{ .account = std.mem.readInt(u32, msg[1..5], .little), .place = msg[5] };
+    }
+};
+
+pub const RaceTime = struct {
+    account: u32,
+    ms: u32,
+
+    pub fn encode(t: RaceTime) [9]u8 {
+        var msg: [9]u8 = undefined;
+
+        msg[0] = 't';
+        std.mem.writeInt(u32, msg[1..5], t.account, .little);
+        std.mem.writeInt(u32, msg[5..9], t.ms, .little);
+
+        return msg;
+    }
+
+    pub fn decode(msg: []const u8) ?RaceTime {
+        if (msg.len != 9 or msg[0] != 't') return null;
+
+        return .{ .account = std.mem.readInt(u32, msg[1..5], .little), .ms = std.mem.readInt(u32, msg[5..9], .little) };
     }
 };
 
@@ -243,6 +271,7 @@ pub const Auth = struct {
     room_lose: *Stmt,
     room_prune: *Stmt,
     room_list: *Stmt,
+    race_time: *Stmt,
     ranks: [sort_count]Ranking,
     cache: [sort_count]Cached = @splat(.{}),
 
@@ -285,6 +314,7 @@ pub const Auth = struct {
             .room_lose = try prepare(h, "UPDATE rooms SET lost = ?1 WHERE lost = 0 OR lost > ?1"),
             .room_prune = try prepare(h, "DELETE FROM rooms WHERE lost <= ?1"),
             .room_list = try prepare(h, "SELECT code, account, lost FROM rooms"),
+            .race_time = try prepare(h, "INSERT INTO race_times(account, map, ms, set_at) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(account, map) DO UPDATE SET ms = excluded.ms, set_at = excluded.set_at WHERE excluded.ms < race_times.ms"),
             .ranks = undefined,
         };
 
@@ -308,6 +338,7 @@ pub const Auth = struct {
         _ = sqlite3_finalize(a.room_lose);
         _ = sqlite3_finalize(a.room_prune);
         _ = sqlite3_finalize(a.room_list);
+        _ = sqlite3_finalize(a.race_time);
         for (&a.ranks) |*r| r.finalize();
         _ = sqlite3_close(a.db);
         std.heap.c_allocator.destroy(a);
@@ -540,6 +571,27 @@ pub const Auth = struct {
         return c;
     }
 
+    pub fn addRaceTime(a: *Auth, sort: profile.Sort, t: RaceTime, wall: i64) bool {
+        const map = sort.raceMap() orelse return false;
+
+        if (t.account == 0 or t.ms == 0) return false;
+
+        const stmt = a.race_time;
+
+        defer _ = sqlite3_reset(stmt);
+
+        _ = sqlite3_bind_int64(stmt, 1, t.account);
+        _ = sqlite3_bind_text(stmt, 2, map.ptr, @intCast(map.len), transient);
+        _ = sqlite3_bind_int64(stmt, 3, t.ms);
+        _ = sqlite3_bind_int64(stmt, 4, wall);
+
+        if (stepRetry(stmt) != done) return false;
+
+        if (sqlite3_changes(a.db) > 0) a.cache[@backingInt(sort)].at = -1e9;
+
+        return true;
+    }
+
     pub fn board(a: *Auth, sort: profile.Sort, name: [net.name_len]u8, now: f64) profile.Board {
         const i = @backingInt(sort);
         const r = &a.ranks[i];
@@ -591,6 +643,13 @@ const Ranking = struct {
         const expr = comptime sort.sql();
         const where = comptime sort.filter();
         const xp = profile.xp_sql;
+
+        if (comptime sort.raceMap() != null) return .{
+            .top_stmt = try prepare(db, std.fmt.comptimePrint("SELECT a.name, {s}, COALESCE({s}, 0), COALESCE(w.level_points, 0) FROM race_times JOIN accounts a ON a.id = race_times.account LEFT JOIN stats ON stats.account = a.id LEFT JOIN wallet w ON w.account = a.id WHERE {s} ORDER BY {s}, race_times.account LIMIT {d}", .{ expr, xp, where, expr, profile.board_rows })),
+            .find_stmt = try prepare(db, std.fmt.comptimePrint("SELECT a.id, a.name, {s}, COALESCE({s}, 0), COALESCE(w.level_points, 0) FROM accounts a JOIN race_times ON race_times.account = a.id LEFT JOIN stats ON stats.account = a.id LEFT JOIN wallet w ON w.account = a.id WHERE a.name = ?1 AND {s}", .{ expr, xp, where })),
+            .rank_stmt = try prepare(db, std.fmt.comptimePrint("SELECT COUNT(*) FROM race_times WHERE {s} AND ({s} < ?1 OR ({s} = ?1 AND account < ?2))", .{ where, expr, expr })),
+            .total_stmt = try prepare(db, std.fmt.comptimePrint("SELECT COUNT(*) FROM race_times WHERE {s}", .{where})),
+        };
 
         return .{
             .top_stmt = try prepare(db, std.fmt.comptimePrint("SELECT a.name, {s}, {s}, COALESCE(w.level_points, 0) FROM stats JOIN accounts a ON a.id = stats.account LEFT JOIN wallet w ON w.account = a.id WHERE {s} ORDER BY {s} DESC, stats.account LIMIT {d}", .{ expr, xp, where, expr, profile.board_rows })),
@@ -1021,6 +1080,55 @@ test "migrates a version 1 database" {
 
     try std.testing.expectEqual(@as(u32, 50), b.card(2).?.totals.kills);
     try std.testing.expectEqual(@as(u32, 3), b.card(1).?.totals.logins);
+}
+
+test "a ranked racer keeps the best time per map and an older database gains the table" {
+    wipeTest();
+
+    defer wipeTest();
+
+    var a = try Auth.open(testPath());
+
+    try std.testing.expect(sqlite3_exec(a.db, "INSERT INTO accounts(id, name, pass_hash, created, last_seen) VALUES(1, 'ann', 'x', 1, 1), (2, 'bob', 'x', 1, 1), (3, 'cat', 'x', 1, 1); INSERT INTO stats(account, kills, deaths, matches) VALUES(2, 9, 1, 1); DROP TABLE race_times;", null, null, null) == ok);
+    a.close();
+    a = try Auth.open(testPath());
+
+    defer a.close();
+
+    try std.testing.expectEqual(@as(u32, 9), a.card(2).?.totals.kills);
+    try std.testing.expectEqual(@as(u8, 0), a.board(.forest_race, net.nameOf("ann"), 0).len);
+
+    const slow = RaceTime.decode(&(RaceTime{ .account = 1, .ms = 190_000 }).encode()).?;
+
+    try std.testing.expect(a.addRaceTime(.forest_race, slow, 10));
+    try std.testing.expect(a.addRaceTime(.forest_race, .{ .account = 2, .ms = 180_000 }, 11));
+    try std.testing.expect(a.addRaceTime(.forest_race, .{ .account = 1, .ms = 195_000 }, 12));
+    try std.testing.expect(a.addRaceTime(.desert_race, .{ .account = 3, .ms = 150_000 }, 13));
+
+    const first = a.board(.forest_race, net.nameOf("ann"), 1);
+
+    try std.testing.expectEqual(@as(u8, 2), first.len);
+    try std.testing.expectEqualStrings("bob", net.nameSlice(&first.rows[0].name));
+    try std.testing.expectEqual(@as(u32, 2), first.you_rank);
+    try std.testing.expectEqual(@as(u32, 190_000), first.you.value);
+
+    try std.testing.expect(a.addRaceTime(.forest_race, .{ .account = 1, .ms = 170_000 }, 14));
+
+    const next = a.board(.forest_race, net.nameOf("ann"), 2);
+
+    try std.testing.expectEqualStrings("ann", net.nameSlice(&next.rows[0].name));
+    try std.testing.expectEqual(@as(u32, 170_000), next.rows[0].value);
+    try std.testing.expectEqual(@as(u32, 1), next.you_rank);
+    try std.testing.expectEqual(@as(u32, 2), next.total);
+    try std.testing.expectEqual(@as(u32, 0), a.board(.desert_race, net.nameOf("ann"), 2).you_rank);
+    try std.testing.expectEqual(@as(u32, 1), a.board(.desert_race, net.nameOf("cat"), 2).you_rank);
+
+    try std.testing.expect(!a.addRaceTime(.forest_race, .{ .account = 99, .ms = 1000 }, 15));
+    try std.testing.expect(!a.addRaceTime(.kills, .{ .account = 1, .ms = 1000 }, 15));
+    try std.testing.expect(!a.addRaceTime(.forest_race, .{ .account = 1, .ms = 0 }, 15));
+
+    try std.testing.expect(sqlite3_exec(a.db, "DELETE FROM accounts WHERE id = 1", null, null, null) == ok);
+    try std.testing.expectEqual(@as(u32, 1), a.board(.forest_race, net.nameOf("bob"), 100).total);
 }
 
 test "leaderboard ranks per sort, ties, kd floor and players outside the top" {

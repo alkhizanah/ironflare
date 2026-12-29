@@ -288,27 +288,17 @@ pub fn stuff(model: rl.Model, info: shared.props.Info) void {
     }
 }
 
-fn longer(comptime T: type, from: [*c]T, had: usize, room: usize) [*c]T {
-    if (from == null) return null;
-
-    const to: [*]T = @ptrCast(@alignCast(rl.MemAlloc(@intCast(room * @sizeOf(T))) orelse return null));
-
-    @memcpy(to[0..had], from[0..had]);
-
-    return to;
-}
-
 fn fillCrown(part: *rl.Mesh, c: Crown) void {
     const around = 6;
     const extra = around * 2 + 2;
     const had: usize = @intCast(part.vertexCount);
     const faces_had: usize = @intCast(part.triangleCount);
     const n = had + extra;
-    const faces_n = faces_had + around * 4;
 
     if (part.vertices == null or part.normals == null or part.texcoords == null or part.colors == null or part.indices == null or n > 65535) return;
 
-    var next: rl.Mesh = .{ .vertexCount = @intCast(n), .triangleCount = @intCast(faces_n) };
+    const ext = @import("meshext.zig");
+    var next = ext.begin(part, extra, around * 4) orelse return;
     const box = rl.GetMeshBoundingBox(part.*);
     const low = @max(box.min.y, c.base);
     const middle: Vec3 = .{ .x = (box.min.x + box.max.x) / 2, .y = low + (box.max.y - low) * 0.56, .z = (box.min.z + box.max.z) / 2 };
@@ -322,14 +312,6 @@ fn fillCrown(part: *rl.Mesh, c: Crown) void {
 
     for (&mean) |*sum| sum.* /= @floatFromInt(had);
 
-    next.vertices = longer(f32, part.vertices, had * 3, n * 3);
-    next.normals = longer(f32, part.normals, had * 3, n * 3);
-    next.texcoords = longer(f32, part.texcoords, had * 2, n * 2);
-    next.texcoords2 = longer(f32, part.texcoords2, had * 2, n * 2);
-    next.tangents = longer(f32, part.tangents, had * 4, n * 4);
-    next.colors = longer(u8, part.colors, had * 4, n * 4);
-    next.indices = longer(u16, part.indices, faces_had * 3, faces_n * 3);
-
     for (0..extra) |i| {
         const v = had + i;
         const ring = i / around;
@@ -341,7 +323,8 @@ fn fillCrown(part: *rl.Mesh, c: Crown) void {
         const lit = 0.5 + 0.2 * (y + 1);
 
         next.vertices[v * 3 ..][0..3].* = .{ middle.x + out.x * half.x, middle.y + out.y * half.y, middle.z + out.z * half.z };
-        next.normals[v * 3 ..][0..3].* = .{ out.x, out.y, out.z };
+        const normal = if (shared.terrain.current == .battle_fjord) out else (Vec3{ .x = out.x / @max(half.x, 0.001), .y = out.y / @max(half.y, 0.001), .z = out.z / @max(half.z, 0.001) }).normalize();
+        next.normals[v * 3 ..][0..3].* = .{ normal.x, normal.y, normal.z };
         next.texcoords[v * 2 ..][0..2].* = .{ c.u + (if (i % 2 == 0) c.w else -c.w) * 0.6, c.v + (if (pole) c.h else -c.h) * 0.4 };
 
         if (next.texcoords2 != null) next.texcoords2[v * 2 ..][0..2].* = part.texcoords2[0..2].*;
@@ -369,9 +352,7 @@ fn fillCrown(part: *rl.Mesh, c: Crown) void {
         }
     }
 
-    rl.UnloadMesh(part.*);
-    rl.UploadMesh(&next, false);
-    part.* = next;
+    ext.finish(part, &next);
 }
 
 fn owned(k: usize) bool {
@@ -600,6 +581,9 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
             if (gap[0] > outer or gap[1] < inner) continue;
 
             if (gap[0] >= inner) {
+                // Keep an extra crown radius for the irregular rim and the
+                // offset palm fan. Partial groups keep their staging order.
+                if (bigground.caster_clip != null and bigground.outsideCaster(g.low, g.high, bigground.map().trees[k].crown.reach * g.scale)) continue;
                 r.drawPropRange(models[k][2].?, fixed, g.start, g.count, true, .all, false, null);
                 continue;
             }
@@ -630,14 +614,21 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
     }
 }
 
+fn dayHue(file: []const u8) rl.Color {
+    if (shared.terrain.current != .battle_volcano) return rl.WHITE;
+    if (std.mem.eql(u8, file, "forest/oak.glb")) return .{ .r = 118, .g = 136, .b = 104, .a = 255 };
+
+    return .{ .r = 158, .g = 176, .b = 160, .a = 255 };
+}
+
 fn moonlit(scenery: *const propart.Props, night: bool) void {
     if (dark == night or bigground.map().look.needles != null) return;
-
-    const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else rl.WHITE;
 
     dark = night;
 
     for (bigground.map().trees, 0..) |tree, k| {
+        const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else dayHue(shared.props.info(tree.prop).file);
+
         scenery.leafHue(@backingInt(tree.prop), hue);
 
         for (models[k]) |m| {

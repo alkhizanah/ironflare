@@ -37,6 +37,34 @@ pub fn Works(comptime land: type, comptime look: type, comptime houses: type) ty
             return .{ .x = x, .z = z, .y = land.height(x, z), .q = q };
         }
 
+        // Thin, wall-backed folded steelwork. Use a visible face in the
+        // existing fine batch instead of a solid box with buried faces.
+        fn strap(f: Frame, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, width: f32, color: [3]f32) void {
+            const run = x1 - x0;
+            const rise = y1 - y0;
+            const k = 0.5 * width / @sqrt(run * run + rise * rise);
+            const dx = -rise * k;
+            const dy = run * k;
+            const dir = f.at(0, 0, 1).sub(f.at(0, 0, 0));
+            const n = [3]i8{ @intFromFloat(dir.x * 127), 0, @intFromFloat(dir.z * 127) };
+            var a: [3]u8 = undefined;
+            var b: [3]u8 = undefined;
+            for (color, 0..) |v, i| {
+                a[i] = @intFromFloat(v * 0.68);
+                b[i] = @intFromFloat(@min(255, v * 1.2));
+            }
+
+            parts.cover(.{
+                .q = .{ f.at(x0 - dx, y0 - dy, z), f.at(x1 - dx, y1 - dy, z), f.at(x1 + dx, y1 + dy, z), f.at(x0 + dx, y0 + dy, z) },
+                .n = @splat(n),
+                .c = .{ a, a, b, b },
+                .layer = 15,
+                .fine = true,
+                .near = true,
+                .far = false,
+            });
+        }
+
         pub fn hall(x: f32, z: f32, q: u2, s: Hall) void {
             const f = stand(x, z, q, s.w, s.d);
             const hw = s.w / 2;
@@ -64,7 +92,16 @@ pub fn Works(comptime land: type, comptime look: type, comptime houses: type) ty
             for ([_]f32{ -1, 1 }) |k| {
                 parts.wall(f, false, -hd + t, hd - t, k * (hw - t / 2), t, 0.04, s.h, lights[0..bays], s.mat, s.color);
                 f.put(.{ @min(k * (s.open + 0.1), k * @min(s.open * 1.9, hw - 0.1)), 0.06, hd + 0.03 }, .{ @max(k * (s.open + 0.1), k * @min(s.open * 1.9, hw - 0.1)), s.h - 0.6, hd + 0.13 }, .corrugated, s.roof, .{ .solid = false });
-                f.put(.{ @min(k * hw, k * (hw + 0.12)), 0, hd - 0.12 }, .{ @max(k * hw, k * (hw + 0.12)), s.h, hd }, .metal, look.iron, parts.deco);
+                const leading = k * (s.open + 0.18);
+                const trailing = k * @min(s.open * 1.9 - 0.09, hw - 0.2);
+                const steel = api.mix3(look.iron, s.roof, 0.35);
+                const lip = hd + 0.15;
+
+                strap(f, leading, 0.06, leading, s.h - 0.61, lip + 0.02, 0.16, steel);
+                strap(f, trailing, 0.06, trailing, s.h - 0.61, lip + 0.02, 0.14, steel);
+                strap(f, leading, 0.21, trailing, 0.21, lip + 0.012, 0.25, look.rust);
+                strap(f, leading, 0.34, trailing, s.h - 0.72, lip, 0.125, steel);
+                strap(f, leading, 1.07, leading + k * 0.45, 1.07, lip + 0.034, 0.12, look.iron);
                 f.put(.{ if (k < 0) -hw - 0.4 else 0, s.h, -hd - 0.35 }, .{ if (k < 0) 0 else hw + 0.4, s.h + s.rise, hd + 0.35 }, .corrugated, s.roof, .{ .shape = .slope, .rise = if (k < 0) .pos_x else .neg_x });
                 f.put(.{ -hw, s.h, @min(k * hd, k * (hd - t)) }, .{ hw, s.h + s.rise, @max(k * hd, k * (hd - t)) }, s.mat, s.color, .{ .shape = .gable, .rise = .pos_x, .solid = false });
             }
@@ -235,13 +272,32 @@ pub fn Works(comptime land: type, comptime look: type, comptime houses: type) ty
                 f.put(.{ bx - 0.12, top + 1.5, -1.6 }, .{ bx + 0.12, top + 1.8, 1.6 }, .metal, tint, parts.deco);
             }
 
-            for (0..9) |i| {
-                const k = @as(f32, @floatFromInt(i)) / 9;
-                const drop = top + 9.6 - k * 7.1;
+            // Continuous tension stays replace the old stair-stepped spans.
+            // Spend their remaining triangles on secondary ties and knee braces.
+            for ([_]f32{ -1, 1 }) |k| {
+                const track = k * 1.9;
+                const edge = k * 4.6;
+                const tie = api.mix3(tint, look.iron, 0.45);
 
-                for ([_]f32{ -1, 1 }) |c| {
-                    f.put(.{ 6 + k * 24, drop - 0.86, c * 1.9 - 0.07 }, .{ 6 + (k + 1.0 / 9.0) * 24, drop, c * 1.9 + 0.07 }, .metal, tint, .{ .shape = .slope, .rise = .neg_x, .solid = false });
-                    f.put(.{ 6 - (k + 1.0 / 9.0) * 20, drop - 0.86, c * 1.9 - 0.07 }, .{ 6 - k * 20, drop, c * 1.9 + 0.07 }, .metal, tint, .{ .shape = .slope, .rise = .pos_x, .solid = false });
+                for ([_]f32{ 13, 24 }) |run| {
+                    f.put(.{ 6.0, top + 2.26, track - 0.065 }, .{ 6 + run, top + 9.72, track + 0.065 }, .metal, tie, .{ .shape = .slope, .rise = .neg_x, .solid = false });
+                    f.put(.{ 6 - run * 0.84, top + 2.26, track - 0.065 }, .{ 6, top + 9.72, track + 0.065 }, .metal, tie, .{ .shape = .slope, .rise = .pos_x, .solid = false });
+                }
+
+                f.put(.{ -6, 12, edge - 0.13 }, .{ -1.9, top, edge + 0.13 }, .metal, tint, .{ .shape = .slope, .rise = .pos_x, .solid = false });
+                f.put(.{ 1.9, 12, edge - 0.13 }, .{ 6, top, edge + 0.13 }, .metal, tint, .{ .shape = .slope, .rise = .neg_x, .solid = false });
+                f.put(.{ -9, top + 2.96, track - 0.04 }, .{ -6, top + 3.05, track + 0.04 }, .metal, look.hazard, parts.deco);
+
+                for ([_]f32{ -6, 6 }) |x0| {
+                    f.put(.{ x0 - 0.12, 7.36, @min(edge, edge * 0.32) }, .{ x0 + 0.12, 11.55, @max(edge, edge * 0.32) }, .metal, tint, .{ .shape = .slope, .rise = if (k > 0) .pos_z else .neg_z, .solid = false });
+                }
+            }
+
+            for (0..3) |i| {
+                const post = -8.98 + @as(f32, @floatFromInt(i)) * 1.44;
+
+                for ([_]f32{ -1, 1 }) |k| {
+                    f.put(.{ post - 0.04, top + 2.3, k * 1.9 - 0.04 }, .{ post + 0.04, top + 3, k * 1.9 + 0.04 }, .metal, look.hazard, parts.deco);
                 }
             }
 

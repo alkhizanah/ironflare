@@ -14,7 +14,7 @@ const stand = works.stand;
 const at = works.at;
 const hall = works.hall;
 const crates = works.crates;
-const container = works.container;
+const hash = @import("battle_plants.zig").hash;
 const lamp = works.lamp;
 const sandbags = works.sandbags;
 const watchtower = works.watchtower;
@@ -23,6 +23,25 @@ const tent = works.tent;
 const controlTower = works.controlTower;
 const rampart = works.rampart;
 const bastion = works.bastion;
+
+// Keep both LODs in the same paint batch. Door edges and corner posts retain
+// the darker oxide primer where chains have scuffed the finish.
+fn container(f: Frame, y: f32, color: [3]f32, open: bool, place: u8) void {
+    const ix: i32 = @intFromFloat(f.x * 4);
+    const iz: i32 = @intFromFloat(f.z * 4 + y * 17);
+    const wear = hash(ix, iz, 310);
+    const enamel = api.mix3(color, look.unit, 0.15 * wear);
+    const first = parts.list.items.len;
+    works.container(f, y, enamel, open, place);
+
+    for (parts.list.items[first..]) |*p| {
+        if (p.mat == .metal) {
+            p.color = api.mix3(look.iron, look.rust, 0.14 + wear * 0.48);
+        } else if (p.mat == .corrugated and p.fine) {
+            p.color = api.mix3(enamel, look.rust, 0.08 + wear * 0.24);
+        }
+    }
+}
 
 pub fn harbour() void {
     var r: Rng = .{ .state = 0xd0c_5 };
@@ -33,14 +52,18 @@ pub fn harbour() void {
     for (0..11) |i| {
         const z0 = 36 + @as(f32, @floatFromInt(i)) * 268 / 11;
         const z1 = z0 + 268.0 / 11.0;
+        const salt = hash(@intCast(i), 0, 311);
+        const stone = api.mix3(look.quay, .{ 86, 92, 85 }, salt * 0.58);
+        const cap = api.mix3(look.slab, .{ 180, 174, 153 }, salt * 0.42);
 
         parts.owner += 1;
-        sea.put(.{ edge - 1.2, -9, z0 }, .{ edge + 1, deck + 0.34, z1 }, .stone, look.quay, .{});
-        sea.put(.{ edge - 1.3, deck + 0.34, z0 + 0.05 }, .{ edge + 1.1, deck + 0.5, z1 - 0.05 }, .concrete, look.slab, .{});
-        sea.put(.{ edge - 1.2, -9, z0 }, .{ edge + 1, deck + 0.5, z1 }, .stone, look.quay, parts.distant);
+        sea.put(.{ edge - 1.2, -9, z0 }, .{ edge + 1, deck + 0.34, z1 }, .stone, stone, .{});
+        sea.put(.{ edge - 1.3, deck + 0.34, z0 + 0.05 }, .{ edge + 1.1, deck + 0.5, z1 - 0.05 }, .concrete, cap, .{});
+        sea.put(.{ edge - 1.2, -9, z0 }, .{ edge + 1, deck + 0.5, z1 }, .stone, stone, parts.distant);
 
         for ([_]f32{ 4, 12, 20 }) |o| {
-            sea.put(.{ edge + 1, -1.2, z0 + o - 0.2 }, .{ edge + 1.35, deck + 0.3, z0 + o + 0.2 }, .wood, look.timber, .{ .solid = false });
+            const fender = api.mix3(.{ 64, 57, 47 }, look.timber, hash(@intCast(i), @intFromFloat(o), 312));
+            sea.put(.{ edge + 1, -1.2, z0 + o - 0.2 }, .{ edge + 1.35, deck + 0.3, z0 + o + 0.2 }, .wood, fender, .{ .solid = false });
             if (o == 12) {
                 sea.put(.{ edge - 0.5, deck + 0.5, z0 + o - 0.22 }, .{ edge - 0.06, deck + 1.0, z0 + o + 0.22 }, .dark, look.iron, .{});
                 sea.put(.{ edge - 0.62, deck + 0.86, z0 + o - 0.34 }, .{ edge + 0.06, deck + 1.0, z0 + o + 0.34 }, .dark, look.iron, parts.deco);

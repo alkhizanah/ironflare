@@ -26,9 +26,9 @@ pub const def: api.Def = .{
     .scatter = .{ .pebbles = 0.93 },
     .palette = .{
         .sun_dir = .{ -0.57, 0.57, -0.59 },
-        .sun_tint = .{ 1.12, 1.01, 0.90 },
+        .sun_tint = .{ 1.06, 1.0, 0.95 },
         .grade_tint = .{ 0.91, 0.885, 0.94 },
-        .grade_sat = 1.07,
+        .grade_sat = 0.98,
         .fog = 0.0032,
         .fog_color = .{ 0.71, 0.72, 0.73 },
         .amb_sky = .{ 0.9, 0.98, 1.16 },
@@ -36,7 +36,7 @@ pub const def: api.Def = .{
         .shade_tint = .{ 0.94, 0.98, 1.04 },
         .zenith = .{ 0.10, 0.33, 0.53 },
         .ao = 0.85,
-        .sun_light = .{ 0.90, 0.77, 0.64 },
+        .sun_light = .{ 0.83, 0.78, 0.73 },
         .sky_fill = .{ 0.62, 0.68, 0.75 },
         .ground_fill = .{ 0.51, 0.48, 0.44 },
         .haze = 0.49,
@@ -114,9 +114,9 @@ fn hash2(i: i32, j: i32) f32 {
 
 fn gravel(x: f32, z: f32, fine: f32) [3]f32 {
     const speck = t.fbm(x * 1.7 + 5, z * 1.7 - 3);
-    const base = mixc(.{ 174, 161, 137 }, .{ 148, 136, 116 }, fine);
+    const base = mixc(.{ 169, 158, 142 }, .{ 138, 129, 114 }, fine);
 
-    return mixc(mixc(base, .{ 192, 178, 152 }, t.smooth(0.62, 0.72, speck)), .{ 112, 103, 88 }, t.smooth(0.3, 0.2, speck) * 0.8);
+    return mixc(mixc(base, .{ 194, 185, 168 }, t.smooth(0.56, 0.71, speck)), .{ 87, 82, 76 }, t.smooth(0.39, 0.24, speck) * 0.83);
 }
 
 fn hardcore(x: f32, z: f32, fine: f32) [3]f32 {
@@ -161,7 +161,7 @@ fn scaled(c: [3]f32, k: f32) [3]f32 {
 }
 
 fn warm(c: [3]f32) [3]f32 {
-    return .{ @min(c[0] * 1.05, 255), @min(c[1] * 1.025, 255), c[2] * 0.985 };
+    return .{ c[0] * 0.94, c[1] * 0.94, c[2] * 0.95 };
 }
 
 fn clods(x: f32, z: f32) f32 {
@@ -361,7 +361,11 @@ fn slab(under: [3]f32, x: f32, z: f32, fine: f32, grit: f32) [3]f32 {
 
         for (rubber) |q| mark = @max(mark, wheel(segDist(x, z, q[0], q[1], q[2], q[3]), 0.95));
 
-        top = mixc(top, .{ 74, 73, 71 }, mark * (0.2 + grit * 0.26));
+        // Dust carried onto the pour is thickest in the first few metres,
+        // with exposed concrete where the tyres have swept it aside.
+        const tracked = (1 - t.smooth(0.3, 8, broken)) * t.smooth(0.32, 0.6, fine + grit * 0.19);
+        top = mixc(top, .{ 154, 127, 99 }, tracked * 0.72);
+        top = mixc(top, .{ 64, 61, 56 }, mark * (0.23 + grit * 0.34 + tracked * 0.19));
         top = mixc(top, .{ 150, 146, 139 }, (1 - t.smooth(0.2, 2.8, broken)) * 0.6);
 
         const clump = t.fbm(x * 0.5 + 2, z * 0.5 - 7) - 0.565 - 0.03 * @max(broken, 0);
@@ -392,13 +396,29 @@ fn dampAt(x: f32, z: f32, fine: f32, grit: f32) f32 {
 const occ_half: f32 = 76;
 const occ_n: usize = 305;
 const occ_cell: f32 = 0.5;
-var occ_grid: [occ_n * occ_n]f32 = undefined;
+// Four bytes per ground sample, the same storage as the old shade grid.
+// The channels travel together only during the bake, never to the GPU.
+const Contact = struct {
+    shade: u8 = 255,
+    spoil: u8 = 0,
+    sand: u8 = 0,
+    rust: u8 = 0,
+
+    fn byte(v: f32) u8 {
+        return @intFromFloat(@round(std.math.clamp(v, 0, 1) * 255));
+    }
+
+    fn values(self: Contact) @Vector(4, f32) {
+        return @floatFromInt(@as(@Vector(4, u8), .{ self.shade, self.spoil, self.sand, self.rust }));
+    }
+};
+var occ_grid: [occ_n * occ_n]Contact = undefined;
 var occ_for: usize = std.math.maxInt(usize);
 
 fn buildOcc() void {
     const pl = api.world.placements;
 
-    @memset(&occ_grid, 1);
+    @memset(&occ_grid, .{});
     occ_for = pl.len;
 
     for (pl) |p| {
@@ -410,36 +430,28 @@ fn buildOcc() void {
 
         if (p.pos.y - t.height(p.pos.x, p.pos.z) > 1.0) continue;
 
-        const quarter = @abs(@sin(p.yaw * 2)) < 0.2;
-        const turned = @abs(@sin(p.yaw)) > 0.7;
-        var hx = (info.max[0] - info.min[0]) * 0.5 * p.scale;
-        var hz = (info.max[2] - info.min[2]) * 0.5 * p.scale;
-
-        if (!quarter) {
-            const r = @max(hx, hz) * 0.8;
-
-            hx = r;
-            hz = r;
-        } else if (turned) {
-            const tmp = hx;
-
-            hx = hz;
-            hz = tmp;
-        }
+        const co = @cos(p.yaw);
+        const si = @sin(p.yaw);
+        const hx = (info.max[0] - info.min[0]) * 0.5 * p.scale;
+        const hz = (info.max[2] - info.min[2]) * 0.5 * p.scale;
 
         if (hx > 14 or hz > 14) continue;
 
         const c = rot(p.yaw, (info.max[0] + info.min[0]) * 0.5 * p.scale, (info.max[2] + info.min[2]) * 0.5 * p.scale);
         const cx = p.pos.x + c[0];
         const cz = p.pos.z + c[1];
-        const reach: f32 = 1.3;
+        const heap = p.kind == kit.of(.spoil) or p.kind == kit.of(.sand);
+        const steel = p.kind == kit.of(.rebar) or p.kind == kit.of(.skip) or p.kind == kit.of(.drums) or p.kind == kit.of(.scafstack);
+        const reach: f32 = if (heap) 3.5 else if (steel) 2.1 else 1.3;
+        const span_x = @abs(co) * hx + @abs(si) * hz;
+        const span_z = @abs(si) * hx + @abs(co) * hz;
         const open = p.kind == kit.of(.fence) or p.kind == kit.of(.scaffold) or p.kind == kit.of(.pedbar) or p.kind == kit.of(.lamp);
         const strength: f32 = if (open) 0.06 else if (info.group == .rock) 0.16 else 0.14;
         const touch: f32 = if (open) 0.2 else 0.36;
-        const ix0: i32 = @intFromFloat(@floor((cx - hx - reach + occ_half) / occ_cell));
-        const ix1: i32 = @intFromFloat(@ceil((cx + hx + reach + occ_half) / occ_cell));
-        const iz0: i32 = @intFromFloat(@floor((cz - hz - reach + occ_half) / occ_cell));
-        const iz1: i32 = @intFromFloat(@ceil((cz + hz + reach + occ_half) / occ_cell));
+        const ix0: i32 = @intFromFloat(@floor((cx - span_x - reach + occ_half) / occ_cell));
+        const ix1: i32 = @intFromFloat(@ceil((cx + span_x + reach + occ_half) / occ_cell));
+        const iz0: i32 = @intFromFloat(@floor((cz - span_z - reach + occ_half) / occ_cell));
+        const iz1: i32 = @intFromFloat(@ceil((cz + span_z + reach + occ_half) / occ_cell));
         var ix = @max(ix0, 0);
 
         while (ix <= @min(ix1, @as(i32, occ_n - 1))) : (ix += 1) {
@@ -448,17 +460,27 @@ fn buildOcc() void {
             while (iz <= @min(iz1, @as(i32, occ_n - 1))) : (iz += 1) {
                 const gx = @as(f32, @floatFromInt(ix)) * occ_cell - occ_half;
                 const gz = @as(f32, @floatFromInt(iz)) * occ_cell - occ_half;
-                const dx = @max(@abs(gx - cx) - hx, 0);
-                const dz = @max(@abs(gz - cz) - hz, 0);
-                const d = @sqrt(dx * dx + dz * dz);
-                const v = (1 - strength * (1 - t.smooth(0, reach, d))) * (1 - touch * (1 - t.smooth(0, 0.6, d)));
+                // Measure the actual oriented footprint instead of turning
+                // diagonal stacks and round heaps into large square stains.
+                const u = (gx - cx) * co - (gz - cz) * si;
+                const v = (gx - cx) * si + (gz - cz) * co;
+                const dx = @max(@abs(u) - hx, 0);
+                const dz = @max(@abs(v) - hz, 0);
+                const d = if (heap) @max(0, @sqrt(u * u + v * v) - 0.48 * (hx + hz)) else @sqrt(dx * dx + dz * dz);
+                const shade = (1 - strength * (1 - t.smooth(0, 1.3, d))) * (1 - touch * (1 - t.smooth(0, 0.6, d)));
                 const i: usize = @intCast(ix * @as(i32, occ_n) + iz);
+                const cell = &occ_grid[i];
 
-                occ_grid[i] = @min(occ_grid[i], v);
+                cell.shade = @min(cell.shade, Contact.byte(shade));
+                if (heap or steel) {
+                    const spill = Contact.byte(1 - t.smooth(0, reach, d));
+                    const channel = if (steel) &cell.rust else if (p.kind == kit.of(.sand)) &cell.sand else &cell.spoil;
+                    channel.* = @max(channel.*, spill);
+                }
             }
         }
 
-        if (p.kind == kit.of(.fence) or p.kind == kit.of(.genset)) castAway(p, hx, hz);
+        if (p.kind == kit.of(.fence) or p.kind == kit.of(.genset)) castAway(p, span_x, span_z);
     }
 }
 
@@ -509,29 +531,31 @@ fn castAway(p: anytype, hx: f32, hz: f32) void {
 
             const k: usize = @intCast(ix * @as(i32, occ_n) + iz);
 
-            occ_grid[k] = @min(occ_grid[k], 1 - shade);
+            occ_grid[k].shade = @min(occ_grid[k].shade, Contact.byte(1 - shade));
         }
     }
 }
 
-fn occAt(x: f32, z: f32) f32 {
+fn occAt(x: f32, z: f32) @Vector(4, f32) {
     if (occ_for != api.world.placements.len) buildOcc();
 
     const fx = (x + occ_half) / occ_cell;
     const fz = (z + occ_half) / occ_cell;
 
-    if (fx < 0 or fz < 0 or fx >= @as(f32, occ_n - 1) or fz >= @as(f32, occ_n - 1)) return 1;
+    if (fx < 0 or fz < 0 or fx >= @as(f32, occ_n - 1) or fz >= @as(f32, occ_n - 1)) return .{ 1, 0, 0, 0 };
 
     const ix: usize = @intFromFloat(fx);
     const iz: usize = @intFromFloat(fz);
-    const ux = fx - @floor(fx);
-    const uz = fz - @floor(fz);
-    const a = occ_grid[ix * occ_n + iz];
-    const b2 = occ_grid[(ix + 1) * occ_n + iz];
-    const c = occ_grid[ix * occ_n + iz + 1];
-    const d = occ_grid[(ix + 1) * occ_n + iz + 1];
+    const ux: @Vector(4, f32) = @splat(fx - @floor(fx));
+    const uz: @Vector(4, f32) = @splat(fz - @floor(fz));
+    const a = occ_grid[ix * occ_n + iz].values();
+    const b2 = occ_grid[(ix + 1) * occ_n + iz].values();
+    const c = occ_grid[ix * occ_n + iz + 1].values();
+    const d = occ_grid[(ix + 1) * occ_n + iz + 1].values();
+    const near = a + (b2 - a) * ux;
+    const far = c + (d - c) * ux;
 
-    return (a * (1 - ux) + b2 * ux) * (1 - uz) + (c * (1 - ux) + d * ux) * uz;
+    return (near + (far - near) * uz) * @as(@Vector(4, f32), @splat(1.0 / 255.0));
 }
 
 const Stratum = struct { top: f32, tone: [3]f32 };
@@ -646,10 +670,11 @@ fn hills(x: f32, z: f32) api.Rgb {
 }
 
 fn standingWater(under: [3]f32, low: f32, fine: f32, grit: f32) [3]f32 {
-    const silt = mixc(.{ 143, 131, 115 }, .{ 128, 116, 101 }, grit);
-    const soaked = mixc(under, .{ under[0] * 0.93, under[1] * 0.93, under[2] * 0.94 }, t.smooth(0.52, 0.595, low));
+    const margin = low + (fine - 0.47) * 0.09 + (grit - 0.47) * 0.046;
+    const silt = mixc(.{ 136, 129, 120 }, .{ 105, 106, 109 }, t.smooth(0.61, 0.73, margin));
+    const soaked = mixc(under, .{ under[0] * 0.63, under[1] * 0.66, under[2] * 0.72 }, t.smooth(0.525, 0.608, margin));
 
-    return mixc(soaked, silt, t.smooth(0.592, 0.618, low + (fine - 0.47) * 0.04));
+    return mixc(soaked, silt, t.smooth(0.603, 0.627, margin));
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
@@ -683,7 +708,11 @@ fn ground(x: f32, z: f32) api.Rgb {
 
         c = mixc(c, compacted, (1 - t.smooth(4.3, 6.5, road)) * 0.85);
         c = mixc(c, .{ 164, 151, 134 }, (1 - t.smooth(0.2, 0.9, road + drift * 0.4)) * crown);
-        c = mixc(c, mixc(.{ 112, 98, 83 }, .{ 96, 84, 71 }, grit), wheel(road - 2.35 + drift, 1.05) * (0.08 + fine * 0.1 + tyres(x, z)));
+        const offset = road - 2.35 + drift;
+        const furrow = wheel(offset, 1.05);
+        const rim = wheel(offset, 1.05 + (grit - 0.47) * 0.45) - furrow;
+        c = mixc(c, mixc(.{ 107, 91, 74 }, .{ 73, 64, 56 }, grit), furrow * (0.24 + fine * 0.12 + tyres(x, z) * 0.85));
+        c = mixc(c, .{ 174, 153, 125 }, @max(0, rim));
     }
 
     for (haul) |r| {
@@ -694,7 +723,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     const low = t.fbm(x * 0.14 + 7, z * 0.14 - 19) + (pooled - 0.49) * 0.35 + (fine - 0.47) * 0.16 + (grit - 0.47) * 0.1 + 0.03 * (1 - t.smooth(2.5, 5, road));
 
-    c = worked(standingWater(c, low, fine, grit), x, z, fine, grit);
+    c = standingWater(worked(c, x, z, fine, grit), low, fine, grit);
 
     if (noon) {
         c = mixc(c, .{ 88, 74, 61 }, turns(x, z, fine) * tyres(x, z) * 0.85);
@@ -705,9 +734,14 @@ fn ground(x: f32, z: f32) api.Rgb {
     c = slab(c, x, z, fine, grit);
     c = mixc(c, mixc(.{ 82, 83, 83 }, .{ 70, 71, 72 }, fine), dampAt(x, z, fine, grit) * 0.14);
 
-    if (inRect(x, z, -70, -34, -50, 32)) c = gravel(x, z, fine);
-
-    if (inRect(x, z, -71, -71, -46, -52)) c = mixc(gravel(x, z, fine), .{ 146, 134, 115 }, 0.4);
+    // Loader traffic draws loose aggregate out of the stockpile bays.
+    // The poured pad footprints below retain their straight formwork.
+    const stockpile = @max(@min(x + 70, -50 - x, z + 34, 32 - z), @min(x + 71, -46 - x, z + 71, -52 - z));
+    const fringe = stockpile + (grit - 0.47) * 2.8 + (fine - 0.47) * 3.3;
+    if (fringe > -1.6) {
+        const base = mixc(gravel(x, z, fine), .{ 146, 134, 115 }, if (z < -44) 0.4 else 0);
+        c = mixc(c, base, t.smooth(-1.6, 1.0, fringe));
+    }
 
     for (pads[0..pad_n]) |pd| {
         if (inRect(x, z, pd.r.x0, pd.r.z0, pd.r.x1, pd.r.z1)) c = padTone(pd.tone, x, z, fine);
@@ -737,13 +771,30 @@ fn ground(x: f32, z: f32) api.Rgb {
     const md = moundAt(x, z);
 
     if (md.h > 0.15) {
-        const tones = [3][3]f32{ .{ 138, 119, 97 }, .{ 204, 180, 147 }, .{ 160, 142, 118 } };
-        const grain = 0.92 + fine * 0.16 + if (noon) std.math.clamp(relief(x, z) * 0.2, -0.16, 0.16) else 0;
-
-        c = mixc(c, api.mix3(tones[md.tone], .{ tones[md.tone][0] * grain, tones[md.tone][1] * grain, tones[md.tone][2] * grain }, 1), t.smooth(0.15, 0.8, md.h));
+        const tones = [3][3]f32{ .{ 129, 106, 88 }, .{ 197, 173, 136 }, .{ 152, 144, 132 } };
+        const grain = 0.86 + fine * 0.29 + if (noon) std.math.clamp(relief(x, z) * 0.3, -0.2, 0.2) else 0;
+        const toe = 1 - t.smooth(0.35, 1.45, md.h + (grit - 0.47) * 0.66);
+        const scree = stones(scaled(tones[md.tone], grain), x, z, 0.06 + 0.19 * toe);
+        c = mixc(c, scree, t.smooth(0.15, 0.8, md.h + (crumb - 0.47) * 0.65));
     }
 
-    var occ: f32 = occAt(x, z);
+    const contact = occAt(x, z);
+    var occ = contact[0];
+    // Runoff carries spoil, sand and iron oxide past the contact shadow.
+    // Use the same scale of broken edges as the surrounding ground.
+    const scatter = (grit - 0.47) * 1.12 + (fine - 0.47) * 0.74;
+    const loose = @max(contact[1], contact[2]);
+    if (loose > 0) {
+        const soil = mixc(.{ 127, 93, 64 }, .{ 190, 159, 119 }, grit + contact[2] * 0.72);
+        c = mixc(c, soil, t.smooth(0.1, 0.8, loose + scatter * loose) * 0.94);
+    }
+    if (contact[3] > 0) {
+        const oxide = t.smooth(0.12, 0.86, contact[3] * (0.7 + scatter * 1.8));
+        // A stain darkens the slab but does not expose the aggregate below.
+        // Reserve enough neutral colour for the bake's pavement classifier.
+        const warmth = @max(0, c[2] - c[0] * 0.925) * oxide;
+        c = scaled(.{ c[0], c[1] - warmth * 0.45, c[2] - warmth }, 1 - 0.26 * oxide);
+    }
 
     for (shade_rects) |r| occ = @min(occ, 0.78 + 0.22 * t.smooth(0, 1.8, rectDist(r, x, z)));
 
@@ -757,7 +808,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     }
 
     const earthy = t.smooth(0.08, 0.16, 1 - c[2] / @max(c[0], 1));
-    const lift = if (noon) mixc(.{ 1.05, 1.03, 1 }, .{ 1.12, 1.07, 0.98 }, earthy) else [3]f32{ 1, 1, 1 };
+    const lift = if (noon) mixc(.{ 0.98, 0.985, 1.03 }, .{ 0.91, 0.87, 0.86 }, earthy) else [3]f32{ 1, 1, 1 };
 
     return api.shade(.{ c[0] * lift[0], c[1] * lift[1], c[2] * lift[2] }, 0.84 * vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
 }

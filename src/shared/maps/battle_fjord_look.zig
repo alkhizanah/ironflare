@@ -7,23 +7,27 @@ const tr = api.terrain;
 const mix3 = api.mix3;
 const smooth = tr.smooth;
 
-pub const snow = [3]f32{ 200, 212, 229 };
-pub const crust = [3]f32{ 190, 202, 218 };
-pub const packed_down = [3]f32{ 176, 174, 208 };
-pub const hollow = [3]f32{ 160, 180, 206 };
+pub const snow = [3]f32{ 205, 215, 227 };
+pub const crust = [3]f32{ 180, 193, 209 };
+// The terrain bake reads the green deficit as a packed-snow mask and
+// restores neutral green before lighting. Keep blue ice on the other side.
+pub const packed_down = [3]f32{ 171, 159, 197 };
+pub const hollow = [3]f32{ 148, 170, 193 };
 pub const granite = [3]f32{ 74, 79, 88 };
 pub const warm_rock = [3]f32{ 94, 94, 97 };
 pub const scree = [3]f32{ 116, 114, 114 };
-pub const shingle = [3]f32{ 74, 75, 78 };
-pub const wrack = [3]f32{ 52, 52, 50 };
+pub const shingle = [3]f32{ 102, 95, 86 };
+pub const wrack = [3]f32{ 46, 48, 43 };
 pub const heath = [3]f32{ 84, 83, 78 };
 pub const straw = [3]f32{ 112, 108, 98 };
 pub const needles = [3]f32{ 86, 84, 74 };
-pub const grit = [3]f32{ 140, 142, 145 };
-pub const rut = [3]f32{ 104, 106, 109 };
-pub const yard = [3]f32{ 118, 120, 123 };
-pub const blue_ice = [3]f32{ 142, 184, 212 };
-pub const deep_ice = [3]f32{ 66, 124, 172 };
+// Keep frozen wheel paths on the packed layer. Warm, dark paint
+// selects open mud and leaves hard-edged patches against the verge.
+pub const grit = [3]f32{ 137, 135, 140 };
+pub const rut = [3]f32{ 99, 87, 108 };
+pub const yard = [3]f32{ 119, 113, 104 };
+pub const blue_ice = [3]f32{ 133, 177, 194 };
+pub const deep_ice = [3]f32{ 60, 116, 143 };
 pub const old_ice = [3]f32{ 186, 208, 224 };
 pub const silt = [3]f32{ 98, 98, 102 };
 pub const lake_ice = [3]f32{ 74, 116, 138 };
@@ -72,7 +76,11 @@ fn glacier(x: f32, z: f32, at: land.Ice, slope: f32, fine: f32) [3]f32 {
 
     c = mix3(c, deep_ice, smooth(0.55, 1.4, slope + layer) * broken * 0.75);
     c = mix3(c, snow, (1 - smooth(0.06, 0.34, slope + fine * 0.3)) * (0.9 - 0.45 * broken));
-    c = mix3(c, silt, smooth(0.06, 0.20, streak) * (0.3 + 0.35 * broken) * smooth(-1000, -820, z));
+    // Debris follows the moving ice. Accumulate it along the margins
+    // and in narrow, discontinuous seams near the glacier's foot.
+    const margin = smooth(0.67, 1, @abs(at.side) + fine * 0.16);
+    const debris = smooth(0.08, 0.21, streak + margin * 0.12 + fine * 0.18);
+    c = mix3(c, silt, debris * (0.26 + 0.42 * broken + margin * 0.21) * smooth(-1000, -820, z));
 
     const rim = 1 - smooth(0.93, 1.02, @abs(at.side) + fine * 0.2);
 
@@ -88,6 +96,12 @@ fn face(x: f32, z: f32, above: f32, fine: f32) [3]f32 {
     c = mix3(c, snow, smooth(0.05, 0.15, band - fine) * 0.4);
 
     return mix3(silt, c, smooth(3.4, 9, above + fine * 10));
+}
+
+fn beach(above: f32, patch: f32, fine: f32, ripple: f32) [3]f32 {
+    const wash = above + (patch * 1.6 + fine * 0.9 + ripple * 0.5) * smooth(0, 0.7, above);
+    const pebbles = mix3(shingle, warm_rock, smooth(-0.12, 0.18, fine - patch));
+    return mix3(wrack, pebbles, smooth(0.12, 1.65, wash));
 }
 
 fn lake(x: f32, z: f32, fine: f32) [3]f32 {
@@ -132,7 +146,7 @@ pub fn ground(x: f32, z: f32) api.Rgb {
             return api.shade(c, 1 + fine * 0.14);
         }
 
-        var c = mix3(shingle, wrack, 1 - smooth(-0.2, 0.5, above));
+        var c = beach(above, patch, fine, ripple);
 
         c = mix3(c, bed, smooth(0.6, 4, -above));
         c = mix3(c, deep, smooth(4, 26, -above));
@@ -142,10 +156,11 @@ pub fn ground(x: f32, z: f32) api.Rgb {
 
     const stone = mix3(granite, warm_rock, smooth(-0.10, 0.22, broad + patch * 0.6));
     const rubble = mix3(stone, scree, 1 - smooth(0.75, 1.05, slope + fine * 0.3));
-    const turf = mix3(mix3(heath, straw, smooth(-0.12, 0.16, patch + fine)), needles, land.wooded(x, z) * 0.8);
+    const woods = land.wooded(x, z);
+    const turf = mix3(mix3(heath, straw, smooth(-0.12, 0.16, patch + fine)), needles, woods * 0.8);
     var c = mix3(turf, rubble, smooth(0.34, 0.6, slope + fine * 0.4));
 
-    c = mix3(c, shingle, 1 - smooth(2.2, 4.4, above + patch * 4 + fine * 2));
+    c = mix3(c, beach(above, patch, fine, ripple), 1 - smooth(1.5, 4.4, above + patch * 2 + fine));
 
     const cold = smooth(4, 120, above);
     const lee = held(bowl * 0.10, -0.24, 0.85);
@@ -153,14 +168,16 @@ pub fn ground(x: f32, z: f32) api.Rgb {
     const blot = land.roll(x, z, 0.018, 471);
     const gathered = held(hollowed * 0.07, -0.42, 0.80) - windward * 0.36;
     const cling = 1.13 + 0.95 * cold + lee * (1 + 0.5 * wall) + gathered - slope + (fine * 0.22 + patch * 0.30) * (1 - wall) + blot * (0.45 - 0.2 * wall);
-    const tide = smooth(1.0, 2.2, above + patch * 4 + fine * 2);
-    const cover = smooth(-0.10, 0.12 + 0.08 * wall, cling) * tide;
-    const mood = mix3(mix3(snow, crust, smooth(-0.04, 0.12, ripple + patch * 0.4)), hollow, held(bowl * 0.08 + slope * 0.36 - 0.12 + ripple * 0.5, 0, 0.7));
+    const tide = smooth(1.15, 3.5, above + patch * 3 + fine * 1.8 + ripple * 1.1);
+    const scour = smooth(-0.02, 0.23, ripple + 0.55 * patch + windward * 0.22);
+    const cover = smooth(-0.10, 0.12 + 0.08 * wall, cling) * tide * (1 - woods * scour * 0.34);
+    const mood = mix3(mix3(snow, crust, scour), hollow, held(bowl * 0.08 + slope * 0.36 - 0.12 + ripple * 0.5, 0, 0.7));
+    const bare = land.bare(x, z);
 
     c = mix3(c, mood, cover);
-    c = mix3(c, mix3(yard, snow, smooth(-0.02, 0.14, patch + fine * 0.6) * 0.7), land.bare(x, z) * 0.9);
+    c = mix3(c, mix3(yard, snow, smooth(-0.02, 0.14, patch + fine * 0.6) * 0.7), bare * 0.9);
     c = trail(c, x, z, patch, fine);
-    c = mix3(c, packed_down, tracks.wear(x, z) * smooth(0.12, 0.5, cover + land.bare(x, z)) * 0.95);
+    c = mix3(c, packed_down, tracks.wear(x, z) * smooth(0.12, 0.5, cover + bare) * 0.95);
 
     return api.shade(c, 1 + fine * 0.16 + patch * 0.08);
 }
@@ -171,9 +188,11 @@ fn trail(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
     const w = roads.half_width;
 
     if (gap < w + 5) {
-        const seat = @abs(gap - 1.7);
-        const lane = mix3(rut, grit, smooth(0.35, 1.1, seat + fine * 1.4));
-        const packed_snow = mix3(lane, crust, smooth(-0.04, 0.16, patch + fine * 0.5) * 0.55);
+        const seat = @abs(gap - 1.7 - patch * 0.85);
+        const wheel = 1 - smooth(0.24, 1.15, seat + fine * 0.9);
+        const lane = mix3(grit, rut, wheel);
+        const drift = smooth(-0.08, 0.16, patch + fine * 0.6 - wheel * 0.13);
+        const packed_snow = mix3(lane, packed_down, drift * 0.84);
 
         c = mix3(c, packed_snow, 1 - smooth(w - 0.8, w + 0.9 + fine * 3, gap));
         c = mix3(c, snow, (1 - smooth(0.4, 1.5, @abs(gap - w - 1.8))) * 0.6);

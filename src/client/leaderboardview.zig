@@ -7,6 +7,7 @@ const leaderboard = @import("leaderboard.zig");
 const profileview = @import("profileview.zig");
 const kit = @import("kit.zig");
 const netblock = @import("netblock.zig");
+const pads = @import("pads.zig");
 
 const stats = shared.profile;
 const wire = shared.net;
@@ -16,18 +17,21 @@ const mix = theme.mix;
 
 pub const Action = enum { none, back, settings };
 
-const sorts = std.enums.values(stats.Sort);
+const sorts = &stats.Sort.combat;
+const tab_names = [_][:0]const u8{ "Players", "Forest race", "Desert race" };
 
 var scroll: f32 = 0;
 var drag_y: ?f32 = null;
 var dragged: f32 = 0;
 var menu_open = false;
+var combat_sort: stats.Sort = .xp;
 var text: [8][48]u8 = undefined;
 
 const Layout = struct {
     s: f32,
     card: rl.Rectangle,
     sort: rl.Rectangle,
+    tabs: [tab_names.len]rl.Rectangle,
     refresh: rl.Rectangle,
     head: rl.Rectangle,
     bottom: f32,
@@ -43,12 +47,22 @@ fn layout(v: View) Layout {
     const side = @round(56 * s);
     const high = @round(chrome.middle() - side / 2);
     const refresh: rl.Rectangle = .{ .x = @round(chrome.right() - side), .y = high, .width = side, .height = side };
-    const sort_w = @round(320 * s);
+    const sort_w = @round(300 * s);
+    const tab_w = @round(168 * s);
+    const tab_gap = @round(4 * s);
+    var tabs: [tab_names.len]rl.Rectangle = undefined;
+
+    for (&tabs, 0..) |*r, i| {
+        const after: f32 = @floatFromInt(tab_names.len - i);
+
+        r.* = .{ .x = refresh.x - @round(16 * s) - after * tab_w - (after - 1) * tab_gap, .y = high, .width = tab_w, .height = side };
+    }
 
     return .{
         .s = s,
         .card = c,
-        .sort = .{ .x = refresh.x - @round(16 * s) - sort_w, .y = high, .width = sort_w, .height = side },
+        .tabs = tabs,
+        .sort = .{ .x = tabs[0].x - @round(20 * s) - sort_w, .y = high, .width = sort_w, .height = side },
         .refresh = refresh,
         .head = .{ .x = chrome.back.x, .y = @round(c.y + @max(104 * chrome.s, 104 * s)), .width = chrome.right() - chrome.back.x, .height = @round(48 * s) },
         .bottom = c.y + c.height - @round(66 * s),
@@ -66,7 +80,46 @@ fn tone(amount: f32) rl.Color {
 pub fn open() void {
     scroll = 0;
     menu_open = false;
-    leaderboard.fetch(leaderboard.sort, false);
+
+    const start = if (std.c.getenv("DF_BOARD")) |name| std.meta.stringToEnum(stats.Sort, std.mem.sliceTo(name, 0)) orelse leaderboard.sort else leaderboard.sort;
+
+    leaderboard.fetch(start, false);
+}
+
+fn racing() bool {
+    return leaderboard.sort.raceMap() != null;
+}
+
+fn tabOf(s: stats.Sort) usize {
+    return switch (s) {
+        .forest_race => 1,
+        .desert_race => 2,
+        else => 0,
+    };
+}
+
+fn openTab(i: usize) void {
+    pick(switch (i) {
+        1 => .forest_race,
+        2 => .desert_race,
+        else => combat_sort,
+    });
+}
+
+fn turnTab() void {
+    if (menu_open) return;
+
+    var turn: i32 = 0;
+
+    if (rl.IsKeyPressed(rl.KEY_Q)) turn = -1;
+    if (rl.IsKeyPressed(rl.KEY_E)) turn = 1;
+
+    if (pads.find()) |id| {
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) turn = -1;
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) turn = 1;
+    }
+
+    if (turn != 0) openTab(@intCast(@mod(@as(i32, @intCast(tabOf(leaderboard.sort))) + turn, @as(i32, tab_names.len))));
 }
 
 fn pick(s: stats.Sort) void {
@@ -75,6 +128,9 @@ fn pick(s: stats.Sort) void {
     if (s == leaderboard.sort and leaderboard.state != .failed) return;
 
     scroll = 0;
+
+    if (s.raceMap() == null) combat_sort = s;
+
     leaderboard.fetch(s, false);
 }
 
@@ -146,7 +202,7 @@ fn tableHead(l: Layout, a: f32) void {
     const cy = r.y + r.height / 2;
     const cap = 17 * s;
     const color = fade(kit.cream, a);
-    const label = leaderboard.board.sort.label();
+    const label: [:0]const u8 = if (racing()) "Best time" else leaderboard.board.sort.label();
 
     frame.cut(r, 10 * s, fade(tone(0.085), a));
     frame.centred(theme.bold, "#", rankX(r, s), cy, cap, 60 * s, color);
@@ -167,9 +223,10 @@ fn header(l: Layout) Action {
 
     if (frame.back(c, e)) out = .back;
 
-    const sub = if (leaderboard.state == .ready) z(3, "Top {d} of {d} players by {s}", .{ leaderboard.board.len, leaderboard.board.total, leaderboard.board.sort.label() }) else z(3, "Best players on the server", .{});
+    const count = leaderboard.board.total;
+    const sub = if (racing()) (if (leaderboard.state == .ready and count > 0) z(3, "Ranked race, 3 laps, {d} driver{s}", .{ count, if (count == 1) "" else "s" }) else z(3, "Ranked race, 3 laps", .{})) else if (leaderboard.state == .ready) z(3, "Top {d} of {d} players by {s}", .{ leaderboard.board.len, leaderboard.board.total, leaderboard.board.sort.label() }) else z(3, "Best players on the server", .{});
 
-    frame.heading(c, c.titleX(), "LEADERBOARD", sub, l.sort.x - c.titleX() - 24 * s, e);
+    frame.heading(c, c.titleX(), "LEADERBOARD", sub, (if (racing()) l.tabs[0].x else l.sort.x) - c.titleX() - 24 * s, e);
 
     const refresh = e.move(l.refresh);
     const waiting = leaderboard.state == .waiting;
@@ -187,6 +244,16 @@ fn header(l: Layout) Action {
     } else {
         theme.iconWeighted(.refresh, rx, ry, @round(30 * s), 3 * s, fade(kit.cream, e.a));
     }
+
+    for (tab_names, l.tabs, 0..) |name, r, i| {
+        const reach = kit.hit(r);
+
+        if (theme.press(theme.tag("lb-tab", i), reach)) openTab(i);
+
+        frame.tab(e.move(r), s, name, .{ .on = tabOf(leaderboard.sort) == i, .hover = kit.hovering(r) }, e.a);
+    }
+
+    if (racing()) return out;
 
     const sf = e.move(l.sort);
     const sort_hit = kit.hit(l.sort);
@@ -256,7 +323,11 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
 
     var out = header(l);
 
-    if (dx != 0) {
+    turnTab();
+
+    if (dx != 0 and racing()) {
+        openTab(@intCast(std.math.clamp(@as(i32, @intCast(tabOf(leaderboard.sort))) + dx, 0, @as(i32, tab_names.len - 1))));
+    } else if (dx != 0) {
         const at: i32 = @intCast(@backingInt(leaderboard.sort));
 
         pick(sorts[@intCast(@mod(at + dx, @as(i32, sorts.len)))]);
@@ -285,7 +356,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
         scroll = std.math.clamp(scroll, 0, max_scroll);
 
         if (board.len == 0) {
-            message(area, s, .trophy, "No ranked players yet", "Play an online match to get on the board", e.a);
+            if (racing()) message(area, s, .trophy, "No times yet", "Start a ranked race from Race setup to set the first one", e.a) else message(area, s, .trophy, "No ranked players yet", "Play an online match to get on the board", e.a);
         } else {
             tableHead(l, e.a);
 
@@ -324,8 +395,9 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
     if (menu_open) dropdown(l);
 
     if (!menu_open and v.keyed()) {
-        const keys = [_]kit.Hint{ .{ .key = "Arrows", .label = "Sort and scroll" }, .{ .key = "Esc", .label = "Back" } };
-        const buttons = [_]kit.Hint{ .{ .key = "D-pad", .label = "Sort and scroll" }, .{ .key = "B", .label = "Back" } };
+        const moves: [:0]const u8 = if (leaderboard.sort.raceMap() != null) "Scroll" else "Sort and scroll";
+        const keys = [_]kit.Hint{ .{ .key = "Q / E", .label = "Boards" }, .{ .key = "Arrows", .label = moves }, .{ .key = "Esc", .label = "Back" } };
+        const buttons = [_]kit.Hint{ .{ .key = "LB / RB", .label = "Boards" }, .{ .key = "D-pad", .label = moves }, .{ .key = "B", .label = "Back" } };
         const blocked_keys = [_]kit.Hint{ .{ .key = "Enter", .label = netblock.action }, .{ .key = "Esc", .label = "Back" } };
         const blocked_buttons = [_]kit.Hint{ .{ .key = "A", .label = netblock.action }, .{ .key = "B", .label = "Back" } };
         const items: []const kit.Hint = if (cutOff()) (if (theme.pad_live) &blocked_buttons else &blocked_keys) else if (theme.pad_live) &buttons else &keys;
@@ -377,7 +449,7 @@ fn you(r: rl.Rectangle, s: f32) void {
 
     if (leaderboard.me()[0] != 0 and board.you_rank != 0) return row(moved, s, board.you_rank, board.you, e.a);
 
-    const label = if (leaderboard.me()[0] == 0) "Log in to get ranked" else z(4, "{s}: not ranked for {s} yet", .{ wire.nameSlice(&board.you.name), board.sort.label() });
+    const label = if (leaderboard.me()[0] == 0) "Log in to get ranked" else if (racing()) z(4, "{s}: no ranked time here yet", .{wire.nameSlice(&board.you.name)}) else z(4, "{s}: not ranked for {s} yet", .{ wire.nameSlice(&board.you.name), board.sort.label() });
 
     frame.centred(theme.bold, label, moved.x + moved.width / 2, moved.y + moved.height / 2, 19 * s, moved.width - 48 * s, fade(kit.cream, e.a));
 }
@@ -417,7 +489,7 @@ fn state(r: rl.Rectangle, s: f32) bool {
     }
 
     if (leaderboard.state == .failed) {
-        message(r, s, .signal, "Server not reachable", "Tap refresh to try again", e.a);
+        message(r, s, .signal, if (racing()) "Race times not available" else "Server not reachable", "Tap refresh to try again", e.a);
 
         return false;
     }
@@ -426,7 +498,7 @@ fn state(r: rl.Rectangle, s: f32) bool {
     const cy = r.y + r.height / 2;
 
     theme.spinner(cx, cy - 24 * s, @round(28 * s), fade(kit.line, e.a), fade(kit.cream, e.a));
-    frame.centred(theme.body, "Loading players", cx, cy + 36 * s, 18 * s, r.width, fade(kit.muted, e.a));
+    frame.centred(theme.body, if (racing()) "Loading times" else "Loading players", cx, cy + 36 * s, 18 * s, r.width, fade(kit.muted, e.a));
 
     return false;
 }

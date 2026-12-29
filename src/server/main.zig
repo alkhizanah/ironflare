@@ -194,9 +194,9 @@ fn sendBoard(addr: Addr, r: *net.Reader, len: usize) void {
     const sort = r.u8v();
     const name = r.name();
 
-    if (!r.ok or sort > @backingInt(shared.profile.Sort.streak)) return;
+    if (!r.ok) return;
 
-    const b = accounts.board(@fromBackingInt(sort), name, now());
+    const b = accounts.board(shared.profile.Sort.known(sort) orelse return, name, now());
     var w: net.Writer = .{};
 
     w.start(.{ .kind = .board });
@@ -378,6 +378,15 @@ fn workerMessage(map: u8) void {
             if (!accounts.credit(award.account, shared.economy.placementCoins(award.place), 0)) {
                 log("race reward lost for account {d}: place {d}", .{ award.account, award.place });
             }
+            continue;
+        }
+
+        if (auth_mod.RaceTime.decode(buf[0..@intCast(n)])) |t| {
+            const name = @tagName(@as(Map, @fromBackingInt(@intCast(map))));
+            const kept = if (shared.profile.Sort.ofRace(name)) |sort| accounts.addRaceTime(sort, t, wallTime()) else false;
+
+            log("ranked time on {s} for account {d}: {d} ms{s}", .{ name, t.account, t.ms, if (kept) "" else ", lost" });
+
             continue;
         }
 

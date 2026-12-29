@@ -8,7 +8,7 @@ const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 32;
+pub const version: u8 = 33;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
@@ -28,7 +28,7 @@ pub const max_parked = 20;
 
 pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, drone_input, drone_state, jet_input, jet_state, _ };
 
-pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, _ };
+pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, private, _ };
 
 pub const Header = struct {
     kind: Kind,
@@ -532,6 +532,8 @@ pub const InFlag = struct {
     pub const loading: u8 = 8;
     pub const jetpack: u8 = 16;
     pub const wrecked: u8 = 32;
+    pub const low: u8 = 64;
+    pub const slide: u8 = 128;
 };
 
 pub const Input = struct {
@@ -619,19 +621,27 @@ pub const Input = struct {
 };
 
 pub const EntFlag = struct {
-    pub const alive: u8 = 1;
-    pub const bot: u8 = 2;
-    pub const aiming: u8 = 4;
-    pub const grounded: u8 = 8;
-    pub const riding: u8 = 16;
-    pub const jetpack: u8 = 32;
-    pub const swing: u8 = 64;
-    pub const wide: u8 = 128;
+    pub const alive: u16 = 1;
+    pub const bot: u16 = 2;
+    pub const aiming: u16 = 4;
+    pub const grounded: u16 = 8;
+    pub const riding: u16 = 16;
+    pub const jetpack: u16 = 32;
+    pub const swing: u16 = 64;
+    pub const wide: u16 = 128;
+    pub const low: u16 = 256;
+    pub const slide: u16 = 512;
 };
+
+const weapon_mask: u8 = 63;
+
+comptime {
+    std.debug.assert(@import("weapons.zig").specs.len <= weapon_mask);
+}
 
 pub const Ent = struct {
     slot: u8 = 0,
-    flags: u8 = 0,
+    flags: u16 = 0,
     pos: Vec3 = .{},
     vel: Vec3 = .{},
     yaw: f32 = 0,
@@ -648,7 +658,7 @@ pub const Ent = struct {
     pub fn write(e: Ent, w: *Writer) void {
         const scale: f32 = if (e.flags & EntFlag.wide != 0) 0.25 else 1;
         w.u8v(e.slot);
-        w.u8v(e.flags);
+        w.u8v(@truncate(e.flags));
         w.i16v(qx(e.pos.x * scale));
         w.i16v(qy(e.pos.y * scale));
         w.i16v(qx(e.pos.z * scale));
@@ -657,7 +667,7 @@ pub const Ent = struct {
         w.u16v(qyaw(e.yaw));
         w.i8v(qpitch(e.pitch));
         w.u8v(e.hp);
-        w.u8v(e.weapon);
+        w.u8v((e.weapon & weapon_mask) | @as(u8, @truncate(e.flags >> 8)) << 6);
         w.u8v(e.shots);
         w.u8v(e.kills);
         w.u8v(e.deaths);
@@ -681,7 +691,10 @@ pub const Ent = struct {
         e.yaw = dyaw(r.u16v());
         e.pitch = dpitch(r.i8v());
         e.hp = r.u8v();
-        e.weapon = r.u8v();
+        const packed_gun = r.u8v();
+
+        e.weapon = packed_gun & weapon_mask;
+        e.flags |= @as(u16, packed_gun >> 6) << 8;
         e.shots = r.u8v();
         e.kills = r.u8v();
         e.deaths = r.u8v();
@@ -1287,6 +1300,27 @@ test "room flags keep the bot count apart from the mode" {
     try std.testing.expect(roomSniperOnly(raw));
     try std.testing.expectEqual(team.Mode.tdm3, roomMode(raw));
     try std.testing.expectEqual(team.Mode.ffa, roomMode(5));
+}
+
+test "crouch and slide survive the trip both ways" {
+    var w: Writer = .{};
+    const e: Ent = .{ .slot = 3, .weapon = 29, .flags = EntFlag.alive | EntFlag.low | EntFlag.slide };
+
+    e.write(&w);
+
+    var r: Reader = .{ .data = w.buf[0..w.len] };
+
+    const back = Ent.read(&r);
+
+    try std.testing.expectEqual(e.flags, back.flags);
+    try std.testing.expectEqual(e.weapon, back.weapon);
+
+    var sent: Writer = .{};
+    const in: Input = .{ .flags = InFlag.alive | InFlag.low | InFlag.slide };
+
+    in.write(&sent);
+    r = .{ .data = sent.buf[0..sent.len] };
+    try std.testing.expectEqual(in.flags, Input.read(&r).flags);
 }
 
 test "a packet from an older protocol reads as a version reject" {

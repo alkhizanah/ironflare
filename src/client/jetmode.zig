@@ -42,8 +42,8 @@ pub const Note = struct { text: [96:0]u8 = @splat(0), len: usize = 0, left: f32 
 pub const Tell = struct { killer: ?u8, dead: u8, left: f32 = 0, gun: bool = false, crashed: bool = false };
 
 const aim_most: f32 = 1.15;
-const lens: f32 = 58;
-const speed_lens: f32 = 13;
+const lens: f32 = 65;
+const speed_lens: f32 = 9;
 const look_rest: f32 = 1;
 const wreck_trail = jetfight.missile_cap;
 const jet_trail = wreck_trail + jetfight.seats;
@@ -894,7 +894,7 @@ pub fn smooth(raw: View, dt: f32) View {
     cam_up = cam_up.sub(cam_dir.scale(cam_up.dot(cam_dir))).normalize();
 
     const size = @max(6.8, shared.jetshapes.all[p.kind].reach() * 0.86);
-    const far_want = size * (1.4 + 0.32 * math.clamp01(felt_alpha * 1.6)) + 4.6 + (if (lost) @as(f32, 34) else 0);
+    const far_want = size * (1.69 + 0.32 * math.clamp01(felt_alpha * 1.6)) + 5.9 + (if (lost) @as(f32, 34) else 0);
     const flight = p.jet().flight;
     const pace = (p.fly.speed - flight.cruise) / (flight.burn - flight.cruise);
     const lens_want = speed_lens * std.math.clamp(pace, -0.22, 1) + 6 * @max(0, surge) + 3 * @min(0, surge);

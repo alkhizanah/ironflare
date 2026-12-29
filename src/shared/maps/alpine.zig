@@ -32,23 +32,24 @@ pub const def: api.Def = .{
         .sun_dir = .{ -0.48, 0.68, 0.55 },
         .sun_tint = .{ 1.12, 1.05, 0.96 },
         .grade_tint = .{ 1.01, 1.0, 1.01 },
-        .grade_sat = 1.02,
+        .grade_sat = 1.08,
         .fog = 0.00225,
         .fog_color = .{ 0.64, 0.71, 0.78 },
         .amb_sky = .{ 0.82, 0.94, 1.2 },
         .amb_ground = .{ 0.86, 0.9, 1.0 },
         .shade_tint = .{ 0.94, 0.98, 1.05 },
-        .zenith = .{ 0.13, 0.28, 0.51 },
+        .zenith = .{ 0.08, 0.19, 0.44 },
         .ao = 0.9,
-        .sun_light = .{ 0.94, 0.84, 0.7 },
+        .sun_light = .{ 0.88, 0.864, 0.85 },
         .sky_fill = .{ 0.69, 0.75, 0.83 },
-        .ground_fill = .{ 1.0, 0.86, 0.66 },
-        .haze = 0.68,
+        // Snow reflects the blue skylight back under eaves and lift cabins.
+        .ground_fill = .{ 0.87, 0.88, 0.91 },
+        .haze = 0.5,
         .fog_start = 26,
         .cloud_horizon = 0.215,
         .sky = "alpine_day",
         .sky_sun = 0.66,
-        .sky_blend = 0.63,
+        .sky_blend = 0.9,
     },
     .backdrop = .{ 214, 222, 234 },
     .grip = 0.8,
@@ -556,9 +557,9 @@ fn footDistance(x: f32, z: f32) f32 {
 }
 
 fn snowTone(v: f32) [3]f32 {
-    const low = mix3(.{ 104, 134, 186 }, .{ 189, 191, 211 }, t.smooth(-1.0, 0.05, v));
+    const low = mix3(.{ 150, 172, 200 }, .{ 200, 207, 217 }, t.smooth(-1.0, 0.05, v));
 
-    return mix3(low, .{ 251, 239, 234 }, t.smooth(0.0, 0.95, v));
+    return mix3(low, .{ 248, 246, 242 }, t.smooth(0.0, 0.95, v));
 }
 
 const Lane = struct { x: f32, half: f32, crosses: bool };
@@ -653,13 +654,18 @@ fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope
 
     const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
     const climb = t.smooth(0.55, 1.5, grad) * high * (1 - cap);
-    const mass = 0.4 + cluster * 3.1 + climb * 0.55 + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
+    const mass = 0.58 + cluster * 2.9 + climb * 0.55 + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
     const shelf = t.smooth(0.16, 0.3, block.v + grit * 0.5) * t.smooth(0.3, 0.42, block.id) + t.smooth(0.24, 0.36, chunk.v + grit * 0.4) * t.smooth(0.55, 0.65, chunk.id) * 0.9;
     const wall = t.smooth(0.8, 0.84, mass) * t.smooth(0.1, 0.3, climb) * (1 - t.smooth(0.4, 0.6, shelf));
 
     const facet = 0.46 + (block.u * 1.1 + chunk.u * 0.75) * along * 1.25 + block.v * 0.35 + (chunk.id - 0.5) * 0.4 + grit * 0.7 + std.math.clamp(lean, -0.4, 0.4) * 0.45;
-    const crack = (1 - 0.62 * (1 - t.smooth(0.0, 0.2, block.gap + grit * 0.12))) * (1 - 0.34 * (1 - t.smooth(0.0, 0.16, chunk.gap + grit * 0.1)));
-    const stone = mix3(.{ 42, 47, 58 }, .{ 132, 124, 116 }, t.smooth(0.05, 0.95, facet));
+    const crack = (1 - 0.42 * (1 - t.smooth(0.0, 0.2, block.gap + grit * 0.12))) * (1 - 0.3 * (1 - t.smooth(0.0, 0.16, chunk.gap + grit * 0.1)));
+    const core = mix3(.{ 78, 79, 82 }, .{ 141, 137, 130 }, t.smooth(0.05, 0.95, facet));
+    // Pale quartz follows the joint down the face. Snow only catches on
+    // the lip and in the shoulders of the deeper, sheltered fissures.
+    const vein = @abs(chunk.u + 0.23 * chunk.v + wobble * 0.12);
+    const quartz = (1 - t.smooth(0.018, 0.083, vein)) * t.smooth(0.35, 0.62, block.id + grit);
+    const stone = mix3(core, .{ 157, 158, 154 }, quartz * 0.72);
     const rock = [3]f32{ stone[0] * crack, stone[1] * crack, stone[2] * crack };
 
     const lee = (1 - t.smooth(0.0, 0.1, wall)) * t.smooth(0.55, 0.8, mass) * t.smooth(0.1, 0.3, climb);
@@ -676,7 +682,8 @@ fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope
     const glaze = mix3(mix3(.{ 44, 68, 90 }, .{ 80, 114, 136 }, t.smooth(0.02, 0.34, rib.gap)), .{ 146, 178, 196 }, t.smooth(0.1, 0.36, -rib.u * 0.8 + grit * 0.5) * 0.75);
     const ribs = [3]f32{ glaze[0] * lump, glaze[1] * lump, glaze[2] * lump };
 
-    return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall, sheet) };
+    const pocket = (1 - t.smooth(0.018, 0.11, chunk.gap)) * t.smooth(0.12, 0.35, chunk.v + grit * 0.42);
+    return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall * (1 - pocket), sheet) };
 }
 
 pub fn crag(x: f32, z: f32) f32 {
@@ -703,7 +710,7 @@ pub fn crag(x: f32, z: f32) f32 {
     const chunk = cells(a * 0.42 + wobble * 1.2 + 9, h * 0.17 + wobble - 3);
     const grit = t.fbm(a * 1.3, h * 1.1 + 5) - 0.47;
     const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
-    const mass = 0.4 + cluster * 3.1 + climb * 0.55 * (1 - cap) + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
+    const mass = 0.58 + cluster * 2.9 + climb * 0.55 * (1 - cap) + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
     const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad);
     const stone = t.smooth(0.62, 0.92, mass) * t.smooth(0.1, 0.4, climb) * (1 - fall);
     const big = t.smooth(0.0, 0.3, block.gap);
@@ -733,6 +740,26 @@ fn rockFoot(x: f32, z: f32) f32 {
 const soil_top: f32 = 112;
 const snow_lip = [3]f32{ 200, 210, 230 };
 
+fn pondIce(x: f32, z: f32, depth: f32, rut: f32) [3]f32 {
+    const frost = t.fbm(x * 0.19 + 3, z * 0.27 - 6);
+    const clear = t.smooth(0.39, 0.63, t.fbm(x * 0.11 - 5, z * 0.13 + 7) + depth * 0.05);
+    const ice = mix3(.{ 58, 108, 128 }, .{ 20, 56, 76 }, clear * (0.27 + 0.73 * depth));
+    // Interrupt the large pressure seams with softer refrozen sections.
+    // Jitter both coordinates so subsidiary cracks kink at a different
+    // scale and fade as they run away from the main break.
+    const warp = (frost - 0.47) * 0.56 + (rut - 0.47) * 0.19;
+    const plate = cells(x * 0.14 + warp, z * 0.11 + 3 + warp * 0.45);
+    const shard = cells(x * 0.47 + 5 - warp * 0.62, z * 0.33 - warp);
+    const close = 1 - t.smooth(0.012, 0.13, plate.gap);
+    const split = (1 - t.smooth(0.004, 0.029, plate.gap)) * t.smooth(0.25, 0.56, rut);
+    const branch = (1 - t.smooth(0.009, 0.073, shard.gap)) * t.smooth(0.28, 0.72, shard.id + 0.3 * close);
+    const cloud = t.smooth(0.48, 0.7, frost + (rut - 0.47) * 0.32 + (1 - depth) * 0.12);
+    const trapped = t.smooth(0.48, 0.71, shard.id) * (1 - t.smooth(0.02, 0.16, @sqrt(shard.u * shard.u + shard.v * shard.v)));
+    var c = mix3(ice, .{ 122, 163, 180 }, 0.55 * cloud + 0.22 * close);
+    c = mix3(c, .{ 205, 231, 239 }, @max(split * 0.85, branch * (0.19 + 0.45 * close)));
+    return mix3(c, .{ 209, 223, 233 }, trapped * (0.3 + 0.45 * cloud));
+}
+
 fn ground(x: f32, z: f32) api.Rgb {
     const n = t.normal(x, z);
     const h = t.height(x, z);
@@ -758,20 +785,28 @@ fn ground(x: f32, z: f32) api.Rgb {
     const pd = pisteDist(x, z);
     const lane = 1 - t.smooth(13, 19, pd + wind * 2);
 
-    c = mix3(c, .{ 222, 222, 228 }, lane * 0.15);
+    // Break up the open powder with low wind slabs. Reuse the wind field
+    // for both sides of the crest so the hollow follows the deposited snow.
+    const slab = wind + (drift - 0.47) * 0.32;
+    const wind_lip = t.smooth(0.48, 0.55, slab) * (1 - t.smooth(0.55, 0.64, slab));
+    const hollow = t.smooth(0.38, 0.45, slab) * (1 - t.smooth(0.45, 0.51, slab));
+    c = mix3(c, .{ 154, 176, 207 }, hollow * 0.27);
+    c = mix3(c, .{ 237, 239, 242 }, wind_lip * 0.34);
+    c = mix3(c, .{ 219, 224, 231 }, lane * 0.24);
 
     const rut = t.fbm(x * 0.32, z * 0.51);
     const trail = pathDist(x, z) + (wind - 0.5) * 0.9 + (rut - 0.5) * 0.5;
     const trodden = 1 - t.smooth(0.6, 1.5, trail);
 
-    c = mix3(c, mix3(.{ 164, 175, 200 }, .{ 206, 209, 220 }, rut), trodden * 0.62);
-    c = mix3(c, .{ 158, 166, 186 }, trodden * t.smooth(0.55, 0.7, rut) * 0.4);
+    c = mix3(c, mix3(.{ 147, 164, 191 }, .{ 202, 210, 221 }, rut), trodden * 0.75);
+    const trail_edge = t.smooth(0.55, 0.95, trail) * (1 - t.smooth(0.95, 1.55, trail));
+    c = mix3(c, .{ 232, 235, 241 }, trail_edge * t.smooth(0.33, 0.57, rut) * 0.54);
 
     const rh = roadInfo(x, z);
     const clod = crumbs(x, z);
     const near_road = rh.d < road_half + 5;
     const lump = if (near_road) facing(crumbs, x, z, 0.36) * 5 else 0;
-    const edge = @abs(rh.lat) + (drift - 0.5) * 1.0 + (rut - 0.5) * 1.1 + (clod - 0.47) * 2.6;
+    const edge = @abs(rh.lat) + (drift - 0.5) * 0.6 + (rut - 0.5) * 0.5 + (clod - 0.47) * 1.1;
     const carriageway = 1 - t.smooth(road_half - 0.62, road_half - 0.28, edge);
 
     if (carriageway > 0) {
@@ -779,14 +814,20 @@ fn ground(x: f32, z: f32) api.Rgb {
         const streak = t.fbm(rh.s * 0.16 + 3, rh.lat * 1.9 - 2);
         const wet = t.smooth(0.44, 0.56, t.fbm(rh.s * 0.05 + 11, rh.lat * 0.5 + 5));
         const cut = facing(rutWall, x, z, 0.24);
-        const soil = mix3(.{ 122, 98, 76 }, .{ 148, 122, 96 }, t.smooth(0.36, 0.58, streak));
-        const mud = mix3(.{ 108, 86, 64 }, .{ 84, 68, 52 }, wet);
+        const soil = mix3(.{ 112, 105, 99 }, .{ 138, 129, 122 }, t.smooth(0.36, 0.58, streak));
+        const mud = mix3(.{ 100, 93, 88 }, .{ 86, 80, 77 }, wet);
         const dirt = mix3(soil, mud, bed.floor);
         const shaped = std.math.clamp(1 + lump * 0.16 - cut * 0.24, 0.7, 1.16) * (1 - 0.24 * bed.damp);
         const relief = @min(shaped, soil_top / (0.3 * dirt[0] + 0.59 * dirt[1] + 0.11 * dirt[2]));
-        const earth = [3]f32{ dirt[0] * relief, dirt[1] * relief, dirt[2] * relief };
+        const churned = [3]f32{ dirt[0] * relief, dirt[1] * relief, dirt[2] * relief };
+        const melt = t.smooth(0.59, 0.98, bed.floor) * t.smooth(0.42, 0.79, wet + (streak - 0.47) * 0.76 - clod * 0.5);
+        const earth = mix3(churned, .{ 142, 147, 154 }, melt * 0.5);
         const margin = t.smooth(road_half - 1.5, road_half - 0.5, edge) * t.smooth(0.51, 0.54, clod);
-        const left = @max(bed.snow * (1 - bed.floor), margin);
+        // The wheel channels cut through refrozen slush. Snow lasts on the
+        // centre ridge and scatters in clods towards the ploughed edge.
+        const pack = t.smooth(0.47, 0.6, streak + (clod - 0.47) * 0.45 - wet * 0.10);
+        const shoulder = t.smooth(road_half - 2.0, road_half - 0.45, edge);
+        const left = @max(@max(bed.snow, pack * (0.8 + 0.2 * shoulder)) * (1 - bed.floor), margin);
 
         const crust = mix3(snow_lip, snowTone(std.math.clamp(0.5 + lump * 0.7 - cut * 0.25, 0, 1)), bed.core);
 
@@ -833,21 +874,12 @@ fn ground(x: f32, z: f32) api.Rgb {
     }
 
     const pdist = pondDist(x, z);
-    const depth = 1 - t.smooth(-8.5, -0.6, pdist);
-    const frost = t.fbm(x * 0.19 + 3, z * 0.27 - 6);
-    const clear = t.smooth(0.44, 0.6, t.fbm(x * 0.11 - 5, z * 0.13 + 7) + depth * 0.05);
-    const ice = mix3(.{ 48, 132, 146 }, .{ 10, 70, 90 }, clear * (0.35 + 0.65 * depth));
-    const plate = cells(x * 0.13 + (frost - 0.47) * 0.5, z * 0.13 + 3);
-    const shard = cells(x * 0.34 + 5, z * 0.34 - (frost - 0.47) * 0.8);
-    const seam = @max(1 - t.smooth(0.012, 0.04, plate.gap), (1 - t.smooth(0.01, 0.05, shard.gap)) * t.smooth(0.4, 0.7, shard.id) * 0.5);
-    var lakec = mix3(ice, .{ 92, 164, 176 }, t.smooth(0.5, 0.62, frost) * 0.4);
-
-    lakec = mix3(lakec, .{ 222, 242, 248 }, seam * 0.92);
-    lakec = mix3(lakec, .{ 214, 226, 240 }, t.smooth(0.64, 0.7, frost + (rut - 0.47) * 0.35) * 0.6);
-
     const shore = pdist + (wind - 0.5) * 2.5 + (rut - 0.47) * 2.2;
 
-    c = mix3(c, lakec, 1 - t.smooth(-1.3, 0.48, shore));
+    if (shore < 0.48) {
+        const depth = 1 - t.smooth(-8.5, -0.6, pdist);
+        c = mix3(c, pondIce(x, z, depth, rut), 1 - t.smooth(-1.3, 0.48, shore));
+    }
     if (@abs(shore - 1) < 4) {
         const lip = facing(pondLip, x, z, 0.5) * 1.1 + facing(crumbs, x, z, 0.36) * 4;
 

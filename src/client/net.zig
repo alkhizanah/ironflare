@@ -140,6 +140,7 @@ pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
 pub var race_want = false;
+pub var ranked_want = false;
 pub var race_phase: ?shared.raceroom.Phase = null;
 pub var drone_room = false;
 pub var drone_want = false;
@@ -574,6 +575,7 @@ pub fn reset() void {
     placed = false;
     race_room = false;
     race_want = false;
+    ranked_want = false;
     drone_room = false;
     drone_want = false;
     survival_want = false;
@@ -850,7 +852,7 @@ fn onReject(r: *net.Reader) void {
 
         if (phase == .login and n == nonce) switch (why) {
             .bad_login => denyLogin(&tried),
-            .no_room, .full, .bad_map => confirmLogin(&tried),
+            .no_room, .full, .bad_map, .private => confirmLogin(&tried),
             else => {},
         };
 
@@ -1729,7 +1731,7 @@ fn applyOthers(g: *Game, dt: f32) void {
 
         if (now_e.shots != near_shots[i]) {
             near_shots[i] = now_e.shots;
-            parry.shotAt(g, s, now_e.pos.add(.{ .y = shared.movement.eye_height }), math.lookDir(now_e.yaw, now_e.pitch), now_e.weapon);
+            parry.shotAt(g, s, now_e.pos.add(.{ .y = if (now_e.flags & net.EntFlag.low != 0) shared.movement.low_eye else shared.movement.eye_height }), math.lookDir(now_e.yaw, now_e.pitch), now_e.weapon);
         }
 
         const swing = now_e.flags & net.EntFlag.swing != 0;
@@ -1768,6 +1770,8 @@ fn applyOthers(g: *Game, dt: f32) void {
         }
         b.body.grounded = a.flags & net.EntFlag.grounded != 0;
         b.body.jetpack = jetpack and !b.riding;
+        b.body.low = a.flags & net.EntFlag.low != 0 and !b.riding;
+        b.body.slide = b.body.low and a.flags & net.EntFlag.slide != 0;
         b.human = a.flags & net.EntFlag.bot == 0;
         b.look = looks[i];
         b.colors = outfits[i];
@@ -1794,7 +1798,7 @@ fn applyOthers(g: *Game, dt: f32) void {
 
             if (b.dead < 0 and !(battle.online() and b.riding)) {
                 const aim = math.lookDir(b.yaw, b.pitch);
-                const eye = pos.add(.{ .y = shared.movement.eye_height });
+                const eye = b.body.eye();
                 const muzzle = eye.add(aim.scale(0.6)).add(.{ .y = -0.15 });
                 const spec = shared.weapons.specs[b.weapon];
                 const span_max: f32 = if (energy.of(b.weapon) != null) @min(120, spec.range) else 120;
@@ -1930,6 +1934,8 @@ pub fn frame(g: *Game, dt: f32) void {
     if (g.dead <= 0) in.flags |= net.InFlag.alive;
     if (g.ads > 0.5) in.flags |= net.InFlag.aiming;
     if (g.player.grounded) in.flags |= net.InFlag.grounded;
+    if (g.player.low and g.stoop > 0.2) in.flags |= net.InFlag.low;
+    if (g.player.low and g.player.slide) in.flags |= net.InFlag.slide;
 
     in.look = settings.character;
     in.colors = settings.outfit();

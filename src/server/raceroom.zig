@@ -23,6 +23,8 @@ extern "c" fn send(fd: c_int, buf: [*]const u8, len: usize, flags: c_int) isize;
 
 const room_idle: f64 = 300;
 const parked_y: f32 = -100;
+const skip_reach: f32 = 25;
+const skip_limit: u8 = 30;
 
 const Seat = struct {
     used: bool = false,
@@ -52,6 +54,8 @@ const Seat = struct {
     fight: rr.FightInput = .{},
     loadout_revision: u16 = 0,
     issued_guns: u64 = 0,
+    skips: u8 = 0,
+    spoiled: bool = false,
 };
 
 pub const Room = struct {
@@ -69,6 +73,7 @@ pub const Room = struct {
     mind: shared.brawlbot.Mind = .{},
     combat_at: u64 = 0,
     host: u8 = net.none,
+    owner: u32 = 0,
     phase: rr.Phase = .lobby,
     phase_end: u64 = 0,
     ready_since: u64 = 0,
@@ -238,6 +243,8 @@ pub const Room = struct {
             s.loadout_revision = 0;
             s.issued_guns = brawl.pistol.bit();
             s.leaning = false;
+            s.skips = 0;
+            s.spoiled = false;
 
             if (s.used and !s.watching) r.placeOnGrid(i) else r.park(i);
         }
@@ -254,9 +261,35 @@ pub const Room = struct {
         server.log("race room {d}: heat {d} on the grid, {d} humans {d} bots, {d} laps", .{ r.code, r.heat, r.humans(), r.botCount(), r.rules.laps });
     }
 
+    fn rankedMillis(r: *const Room, i: usize) ?u32 {
+        const s = r.seats[i];
+        const racer = r.state.racers[i];
+
+        if (!r.rules.ranked or !s.used or s.bot or s.watching or s.spoiled or s.acct == 0 or racer.finish_place == 0) return null;
+
+        const least = race.route.track.length * @as(f32, @floatFromInt(r.rules.laps)) / rr.max_speed;
+
+        return if (racer.finish_time < least) null else rr.millisOf(racer.finish_time);
+    }
+
+    fn endRanked(r: *Room) void {
+        for (&r.seats, 0..) |*s, i| {
+            s.ready = false;
+
+            const ms = r.rankedMillis(i) orelse continue;
+            const message = (auth.RaceTime{ .account = s.acct, .ms = ms }).encode();
+
+            _ = send(master_fd, &message, message.len, c.MSG.DONTWAIT);
+            server.log("race room {d}: ranked time {d} ms", .{ r.code, ms });
+        }
+    }
+
     fn endHeat(r: *Room) void {
         r.phase = .results;
         r.phase_end = r.tick + ticks(rr.results_s);
+
+        if (r.rules.ranked) return r.endRanked();
+
         for (r.seats, r.state.racers) |seat, racer| {
             if (!seat.used or seat.bot or seat.watching or seat.acct == 0 or shared.economy.placementCoins(racer.finish_place) == 0) continue;
             const award: auth.RaceAward = .{ .account = seat.acct, .place = racer.finish_place };
@@ -290,6 +323,10 @@ pub const Room = struct {
         }
 
         return false;
+    }
+
+    pub fn welcomes(r: *const Room, acct: u32) bool {
+        return !r.rules.ranked or (acct != 0 and acct == r.owner);
     }
 
     pub fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
@@ -440,8 +477,17 @@ pub const Room = struct {
 
                 if (!rr.plausible(car.pos, m.pos, dt)) {
                     s.teleports += 1;
+
+                    if (r.skipsAhead(slot, m.pos)) {
+                        s.skips +|= 1;
+
+                        if (s.skips <= skip_limit) return;
+
+                        s.spoiled = true;
+                    }
+
                     car.prev = m.pos;
-                }
+                } else s.skips = 0;
 
                 car.pos = m.pos;
                 r.follow(slot, m);
@@ -452,8 +498,20 @@ pub const Room = struct {
                 s.fight.merge(pending);
             },
             .countdown => if (!s.watching) r.applyLoadout(slot, in.loadout),
-            .results, _ => {},
+            .results => {
+                if (r.rules.ranked) s.ready = in.flags & rr.InFlag.ready != 0;
+            },
+            _ => {},
         }
+    }
+
+    fn skipsAhead(r: *const Room, slot: usize, to: Vec3) bool {
+        if (!r.rules.ranked) return false;
+
+        const t = &race.route.track;
+        const gain = @mod(t.locate(to).distance - r.state.racers[slot].route_distance, t.length);
+
+        return gain > skip_reach and gain < t.length / 2;
     }
 
     fn applyLoadout(r: *Room, slot: usize, loadout: rr.Loadout) void {
@@ -530,9 +588,18 @@ pub const Room = struct {
         switch (r.phase) {
             .lobby => r.lobbyTick(),
             .countdown, .running => r.raceTick(dt, now),
-            .results => if (r.tick >= r.phase_end) r.toLobby(),
+            .results => if (r.rules.ranked) r.rankedTick() else if (r.tick >= r.phase_end) r.toLobby(),
             _ => r.toLobby(),
         }
+    }
+
+    fn rankedTick(r: *Room) void {
+        const count = r.readyCount();
+
+        if (count.humans == 0 or count.ready < count.humans) return;
+
+        r.toLobby();
+        r.startHeat();
     }
 
     fn updateGhosts(r: *Room, now: f64) void {
@@ -546,6 +613,7 @@ pub const Room = struct {
             if (silent == s.ghost) continue;
 
             s.ghost = silent;
+            s.spoiled = s.spoiled or silent;
             changed = true;
 
             if (!silent) s.motion = rr.Motion.of(r.cars[i]);
@@ -827,7 +895,7 @@ pub const Room = struct {
             if (i == r.host) flags |= rr.CarFlag.host;
             if (seat.watching) flags |= rr.CarFlag.watching;
 
-            ro.entries[ro.count] = .{ .slot = @intCast(i), .flags = flags, .kind = seat.kind, .name = seat.name, .best_ms = rr.millisOf(racer.best_lap), .last_ms = rr.millisOf(racer.last_lap), .finish_ms = if (racer.finish_place > 0) rr.millisOf(racer.finish_time) else 0 };
+            ro.entries[ro.count] = .{ .slot = @intCast(i), .flags = flags, .kind = seat.kind, .name = seat.name, .best_ms = rr.millisOf(racer.best_lap), .last_ms = rr.millisOf(racer.last_lap), .finish_ms = if (r.rules.ranked) r.rankedMillis(i) orelse 0 else if (racer.finish_place > 0) rr.millisOf(racer.finish_time) else 0 };
             ro.count += 1;
         }
 
@@ -979,13 +1047,18 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const rules = rr.Rules.decode(rd.u8v());
             _ = rd.u8v(); // Combat room flags.
 
+            if (rules.ranked and acct == 0) return refuse(addr, 0, .no_login, nonce);
+
             if (rooms[h.code] == null) {
                 rooms[h.code] = newRoom(h.code, rules, now, seed_rng.random().int(u64)) orelse return refuse(addr, 0, .busy, nonce);
                 rooms[h.code].?.environment = shared.environment.Id.fromByte(rd.u8v());
+                rooms[h.code].?.owner = acct;
                 server.log("race room {d}: {d} laps, {s}, bots {s}", .{ h.code, rules.laps, if (rules.bike) "bikes" else "cars", if (rules.bots) @tagName(rules.level) else "off" });
             }
 
             const r = rooms[h.code].?;
+
+            if (!r.welcomes(acct)) return refuse(addr, h.code, .private, nonce);
 
             if (acct != 0 and !r.seated(addr, nonce)) evict(acct);
 
@@ -998,6 +1071,8 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const nonce = rd.u32v();
             const acct = rd.u32v();
             const r = rooms[h.code] orelse return refuse(addr, h.code, .no_room, nonce);
+
+            if (!r.welcomes(acct)) return refuse(addr, h.code, .private, nonce);
 
             if (acct != 0) {
                 for (rooms) |maybe| {
@@ -1443,6 +1518,113 @@ test "a keepalive hands a held car back where the bot left it" {
     try std.testing.expect(!r.seats[b].ghost and !r.seats[b].watching);
     try std.testing.expectApproxEqAbs(r.cars[b].yaw, back.motion.yaw, 0.001);
     try std.testing.expectApproxEqAbs(r.cars[b].speed, back.motion.speed, 0.001);
+}
+
+fn rankedStart(now: *f64) !*Room {
+    const r = try testRoom(.solo);
+
+    r.owner = 5;
+
+    const slot = r.join(peer(1), net.nameOf("solo"), 5, 11, now.*).?;
+
+    ready(r, slot, rr.InFlag.ready, now.*);
+    runFor(r, rr.countdown_s + 0.2, now);
+    try std.testing.expectEqual(rr.Phase.running, r.phase);
+
+    return r;
+}
+
+test "a ranked race room times three laps alone and starts again only when asked" {
+    var now: f64 = 1;
+    const r = try rankedStart(&now);
+
+    defer dropRoom(r);
+
+    try std.testing.expectEqual(@as(u8, 0), r.botCount());
+    try std.testing.expect(r.welcomes(5));
+    try std.testing.expect(!r.welcomes(6));
+    try std.testing.expect(!r.welcomes(0));
+
+    for (0..3) |_| {
+        try std.testing.expect(r.rankedMillis(r.host) == null);
+        lapAround(r, r.host, &now);
+    }
+
+    try std.testing.expectEqual(rr.Phase.results, r.phase);
+
+    const ms = r.rankedMillis(r.host).?;
+
+    try std.testing.expectEqual(rr.millisOf(r.state.racers[r.host].finish_time), ms);
+    try std.testing.expectEqual(ms, r.roster().entries[0].finish_ms);
+
+    runFor(r, rr.results_s + 2, &now);
+    try std.testing.expectEqual(rr.Phase.results, r.phase);
+
+    ready(r, r.host, rr.InFlag.ready, now);
+    runFor(r, 0.1, &now);
+    try std.testing.expectEqual(rr.Phase.countdown, r.phase);
+    try std.testing.expect(r.rankedMillis(r.host) == null);
+}
+
+test "a ranked race room keeps no time after a lost connection or a quit" {
+    var now: f64 = 1;
+    const r = try rankedStart(&now);
+
+    defer dropRoom(r);
+
+    const slot = r.host;
+
+    lapAround(r, slot, &now);
+
+    var silent: f32 = 0;
+
+    while (silent < 3) : (silent += movement.dt) {
+        now += movement.dt;
+        r.step(now);
+    }
+
+    try std.testing.expect(r.seats[slot].spoiled);
+
+    r.state.racers[slot].finish_place = 1;
+    r.state.racers[slot].finish_time = 900;
+    try std.testing.expect(r.rankedMillis(slot) == null);
+    try std.testing.expectEqual(@as(u32, 0), r.roster().entries[0].finish_ms);
+
+    r.state.racers[slot].finish_place = 0;
+    r.drop(slot);
+    runFor(r, 0.1, &now);
+    try std.testing.expectEqual(rr.Phase.results, r.phase);
+
+    for (0..rr.slots) |i| try std.testing.expect(r.rankedMillis(i) == null);
+}
+
+test "a ranked race room refuses jumps ahead and times that are too fast" {
+    var now: f64 = 1;
+    const r = try rankedStart(&now);
+
+    defer dropRoom(r);
+
+    const slot = r.host;
+    const first = race.route.track.gates[0];
+
+    drive(r, slot, first.pos.sub(first.tangent.scale(3)), &now);
+    drive(r, slot, first.pos.add(first.tangent.scale(3)), &now);
+
+    const before = r.cars[slot].pos;
+    const ahead = race.route.track.gates[2];
+    const spot = ahead.pos.sub(ahead.tangent.scale(3));
+
+    teleport(r, slot, spot, &now);
+    try std.testing.expect(r.cars[slot].pos.distance(before) < 5);
+    try std.testing.expect(!r.seats[slot].spoiled);
+
+    for (0..skip_limit + 1) |_| teleport(r, slot, spot, &now);
+    try std.testing.expect(r.seats[slot].spoiled);
+
+    r.seats[slot].spoiled = false;
+    r.state.racers[slot].finish_place = 1;
+    r.state.racers[slot].finish_time = 1;
+    try std.testing.expect(r.rankedMillis(slot) == null);
 }
 
 test "a repeated create packet keeps the seat it already gave" {

@@ -14,6 +14,7 @@ const Part = parts.Part;
 const identity = @import("mesh.zig").identity;
 const dense = @import("isledense.zig");
 const strain = @import("strain.zig");
+const settings = @import("settings.zig");
 
 pub const cell: f32 = 48;
 const across = 48;
@@ -155,7 +156,9 @@ pub fn load() void {
         p.far = key % tier_n >= @backingInt(Tier.far);
         kin = list[s[0]..s[1]];
         rooms = parts.rooms.items[s[2]..s[3]];
+        const start = corners.items.len;
         emit(p);
+        if (coastal() and settings.map_detail > 0 and !p.far and !p.inside) profiles(p, start, settings.map_detail);
     }
 
     flush(key);
@@ -326,7 +329,36 @@ pub fn glazed(c: Vec3, n: Vec3, p: Part) [3]f32 {
         if (within(c.add(n.scale(0.2)), m.min, m.max, 0.16)) return .{ 3.6, 4.0, 4.2 };
     }
 
+    if (coastal()) {
+        // A dark reveal below the sill reflection and a cooler sky at the head.
+        const room = 0.42 + 0.52 * luck;
+        const bounce = (0.18 + side) * (1 - rise);
+        return .{ room + 1.36 * sky + bounce, room + 1.76 * sky + bounce * 0.79, room + 2.15 * sky + bounce * 0.52 };
+    }
     return .{ 0.8 + 1.5 * sky, 0.8 + 1.75 * sky, 0.8 + 1.95 * sky };
+}
+
+fn coastal() bool {
+    return shared.terrain.current == .battle_island or shared.terrain.current == .battle_volcano;
+}
+
+// These tints are baked into the batch on map load. Both near geometry and
+// distant shells see the same rain-darkened lower edges and sun-bleached tops.
+fn patina(c: Vec3, p: Part, mat: parts.Mat) [3]f32 {
+    const height = p.max.y - p.min.y;
+    const foot = 1 - std.math.clamp((c.y - p.min.y) / @max(height, 0.05), 0, 1);
+    const stain = shared.terrain.fbm(c.x * 0.81 + 17, c.z * 0.81 + c.y * 0.12);
+    const wash = 0.87 + 0.28 * stain;
+    const rust = std.math.clamp(foot * (0.27 + 0.77 * stain) * @min(height, 1.0), 0, 1);
+
+    return switch (mat) {
+        .metal, .corrugated => .{ wash * (1 - 0.18 * rust), wash * (1 - 0.38 * rust), wash * (1 - 0.49 * rust) },
+        .shutter, .trim => .{ wash * (1 - 0.17 * foot), wash * (1 - 0.19 * foot), wash * (1 - 0.2 * foot) },
+        .tile => .{ wash * (0.92 + 0.08 * foot), wash * (0.94 - 0.09 * foot), wash * 0.84 },
+        .wood, .log, .planks => .{ wash * (0.98 - 0.22 * rust), wash * (1 - 0.31 * rust), wash * (1 - 0.32 * rust) },
+        .concrete, .sandbag, .canvas => .{ wash * (1 - 0.25 * rust), wash * (1 - 0.29 * rust), wash * (1 - 0.33 * rust) },
+        else => .{ 1, 1, 1 },
+    };
 }
 
 pub fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
@@ -344,7 +376,7 @@ pub fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
 
     for (q) |c| {
         const k = tone * shadeAt(c, n, p);
-        const old: [3]f32 = if (aged) weathered(c, p) else if (p.mat == .glass) glazed(c, n, p) else .{ 1, 1, 1 };
+        const old: [3]f32 = if (aged) weathered(c, p) else if (p.mat == .glass) glazed(c, n, p) else if (coastal()) patina(c, p, mat) else .{ 1, 1, 1 };
 
         corners.append(gpa, .{
             .x = c.x,
@@ -358,6 +390,115 @@ pub fn quad(q: [4]Vec3, n: Vec3, p: Part, tone: f32) void {
     const order: [6]u16 = if (q[1].sub(q[0]).cross(q[2].sub(q[0])).dot(n) < 0) .{ 0, 2, 1, 0, 3, 2 } else .{ 0, 1, 2, 0, 2, 3 };
 
     for (order) |i| faces.append(gpa, first + i) catch return;
+}
+
+fn point(c: Corner) Vec3 {
+    return v3(c.x, c.y, c.z);
+}
+
+// Give an exposed edge a folded lip or raised rib. A shallow angled return
+// catches sunlight while the reverse side stays in the wall's contact shade.
+fn fold(p: Part, a: Vec3, b: Vec3, width: Vec3, normal: Vec3, depth: f32, tone: f32) void {
+    const crest = normal.scale(depth);
+    const direction = width.normalize();
+    const n = normal.scale(width.length()).sub(direction.scale(depth)).normalize();
+    const seat = normal.scale(0.0015);
+    quad(.{ a.add(seat), b.add(seat), b.add(width).add(crest), a.add(width).add(crest) }, n, p, tone);
+}
+
+fn profiles(p: Part, start: usize, detail: u8) void {
+    if (p.shape != .box and p.shape != .slope) return;
+
+    // Count the faces that actually survived hidden-face removal. Medium gets
+    // at most one extra quad per two originals and High one per original.
+    const end = corners.items.len;
+    var left = (end - start) / 4 * @min(detail, 2) / 2;
+    if (left == 0) return;
+
+    if (p.shape == .slope) {
+        if (p.mat != .tile and p.mat != .corrugated) return;
+        const a = axes(p);
+        if (a.run < 1.5 or a.wide < 1.5) return;
+        const run = a.along.scale(a.run).add(v3(0, p.max.y - p.min.y, 0));
+        const n = a.along.scale(p.min.y - p.max.y).add(v3(0, a.run, 0)).normalize();
+        const high = a.foot.add(run);
+        const wide = a.side.scale(a.wide);
+        const depth: f32 = if (p.mat == .tile) 0.065 else 0.035;
+        var flashing = p;
+        flashing.mat = if (p.mat == .tile) .stucco else .metal;
+        fold(flashing, a.foot, a.foot.add(wide), run.normalize().scale(0.14), n, depth, 0.76);
+        if (left >= 2) fold(flashing, high, high.add(wide), run.normalize().scale(-0.18), n, depth, 1.13);
+        if (left >= 4) {
+            for ([_]Vec3{ a.foot, a.foot.add(wide) }, [_]f32{ 1, -1 }) |from, side| {
+                fold(flashing, from, from.add(run), a.side.scale(side * 0.11), n, 0.058, 1.05);
+            }
+        }
+        return;
+    }
+
+    const s = p.max.sub(p.min);
+    const along_x = s.x >= s.z;
+    const w = @max(s.x, s.z);
+    if (w < 0.23 or s.y < 0.09) return;
+
+    const up = v3(0, 1, 0);
+    const along = if (along_x) v3(1, 0, 0) else v3(0, 0, 1);
+    var i = start;
+    while (i + 3 < end and left > 0) : (i += 4) {
+        const c = corners.items[i];
+        const side = if (along_x) c.n[2] else c.n[0];
+        if (@abs(side) < 124) continue;
+        const n = (if (along_x) v3(0, 0, 1) else v3(1, 0, 0)).scale(if (side < 0) -1 else 1);
+        const a = point(c);
+        const b = a.add(along.scale(w));
+        const rise = up.scale(s.y);
+        var trim = p;
+        switch (p.mat) {
+            .shutter, .planks, .wood, .corrugated => {
+                const steel = p.mat == .corrugated;
+                trim.mat = if (steel) .metal else .wood;
+                const edge: f32 = @min(0.078, w * 0.13);
+                const proud: f32 = if (steel) 0.042 else 0.024;
+                fold(trim, a, a.add(rise), along.scale(edge), n, proud, 0.73);
+                left -= 1;
+                if (left > 0) {
+                    fold(trim, b, b.add(rise), along.scale(-edge), n, proud, 1.13);
+                    left -= 1;
+                }
+                if (left > 0 and detail == 2) {
+                    const y = up.scale(@min(0.15, s.y * 0.18));
+                    fold(trim, a.add(y), b.add(y), up.scale(0.068), n, proud, 0.69);
+                    left -= 1;
+                }
+            },
+            .stone, .stucco, .plaster, .concrete, .trim => {
+                // Walls are split into rectangles around openings. A band
+                // on each rectangle would run through the facade. Shape just
+                // the projecting cornices, sill noses and parapet coping.
+                if (left < 2 or w < 0.63 or s.y > 0.32 or @min(s.x, s.z) > 0.56) continue;
+                trim.mat = .trim;
+                const lip = up.scale(@min(0.046, s.y * 0.25));
+                const shoulder = a.add(rise).sub(lip);
+                const outer = b.add(rise).sub(lip);
+                fold(trim, shoulder.add(lip), outer.add(lip), lip.neg(), n, 0.036, 1.04);
+                fold(trim, shoulder.sub(lip), outer.sub(lip), lip, n, 0.036, 0.78);
+                left -= 2;
+            },
+            .metal, .sandbag => {
+                if (w < 0.6 or s.y < 0.48) continue;
+                const steel = p.mat == .metal;
+                const lip: f32 = if (steel) 0.04 else 0.065;
+                const inset = up.scale(@min(0.16, s.y * 0.15));
+                fold(trim, a.add(rise), b.add(rise), inset.neg(), n, lip, 0.79);
+                left -= 1;
+                if (left > 0 and detail == 2) {
+                    fold(trim, a, b, inset, n, lip * 0.7, 0.70);
+                    left -= 1;
+                }
+            },
+            else => return,
+        }
+    }
 }
 
 fn cover(s: parts.Skin) void {
@@ -402,12 +543,34 @@ fn block(a: Vec3, b: Vec3, p: Part, tone: f32, bottom: bool) void {
     if (bottom) quad(.{ v3(a.x, a.y, a.z), v3(b.x, a.y, a.z), v3(b.x, a.y, b.z), v3(a.x, a.y, b.z) }, v3(0, -1, 0), p, tone);
 }
 
+// The clay ridge used to sit 6 cm clear of the roof. Embed its lower
+// shoulders in both pitches and give the exposed cap a narrower crown.
+fn ridge(p: Part, tone: f32) void {
+    const s = p.max.sub(p.min);
+    const along = if (s.x > s.z) v3(1, 0, 0) else v3(0, 0, 1);
+    const span = along.scale(@max(s.x, s.z));
+    const side = v3(along.z, 0, along.x);
+    const toe = p.min.sub(v3(0, 0.14, 0));
+    const top = toe.add(v3(0, s.y + 0.14, 0));
+    const foot = toe.add(side.scale(0.28));
+    const a = top.add(side.scale(0.092));
+    const b = top.add(side.scale(0.188));
+    var clay = p;
+    clay.mat = .stucco;
+    quad(.{ toe, a, a.add(span), toe.add(span) }, side.neg().add(v3(0, 0.31, 0)).normalize(), clay, tone);
+    quad(.{ foot, b, b.add(span), foot.add(span) }, side.add(v3(0, 0.31, 0)).normalize(), clay, tone);
+    quad(.{ a, b, b.add(span), a.add(span) }, v3(0, 1, 0), clay, tone);
+    quad(.{ toe, foot, b, a }, along.neg(), clay, tone);
+    quad(.{ toe.add(span), foot.add(span), b.add(span), a.add(span) }, along, clay, tone);
+}
+
 pub fn emit(p: Part) void {
     switch (p.shape) {
         .box => {
             const h: u32 = @truncate(@as(u64, @intFromFloat(@abs(p.min.x * 31 + p.min.z * 17 + p.min.y * 7) * 8)) *% 2654435761);
             const tone = 0.975 + @as(f32, @floatFromInt(h >> 24)) / 255 * 0.05;
 
+            if (coastal() and p.mat == .tile and !p.solid and !p.far) return ridge(p, tone);
             block(p.min, p.max, p, if (p.far) 1 else tone, !p.far);
         },
         .slope => slope(p),
@@ -584,7 +747,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
     std.mem.sort(Pick, list[0..n], {}, nearer);
 
     if (shadow) {
-        for (list[0..n]) |e| r.draw(e.sheet.mesh, identity, true);
+        for (list[0..n]) |e| {
+            const box = e.sheet.box;
+            if (@import("bigground.zig").outsideCaster(box.min, box.max, 0)) continue;
+            r.draw(e.sheet.mesh, identity, true);
+        }
 
         return;
     }

@@ -38,39 +38,17 @@ def drainage(nodes):
     return best
 
 
-def street(image, offset, run, width, extent):
-    global walked, ruts
-    # Dust is swept off the compact track and collects in discontinuous ribbons
-    # outside each wheel path. The track meanders with the street, not the grid.
-    wiggle = np.sin(run * 0.114 + 0.7) * .43 + macro * .25
-    dist = np.abs(offset)
-    centre = (1 - band(width - 1, width + 1.8, dist + mid * .5)) * extent
-    clay = np.array([172, 148, 118]) + (mid * 7.5 + grit * 6.2)[:, :, None]
-    image = mix(image, clay, centre * .94)
-    walked = np.maximum(walked, centre * (.7 + .3 * band(-1, 1, mid)))
-    for side in (-1, 1):
-        lane = offset - side * width * .42 - wiggle
-        trace = np.minimum(np.abs(lane - .95), np.abs(lane + .95))
-        worn = .66 + .31 * band(-1.1, .9, mid + .32 * macro)
-        bank = (1 - band(.15, .51, np.abs(trace - .82))) * worn
-        rut = (1 - band(.26, .81, trace)) * worn
-        depth = band(-.7, 1.14, grit * .48 + mid * .72)
-        ruts = np.maximum(ruts, (1 - band(.2, .85, trace)) * centre * (.45 + .55 * tread))
-        image = mix(image, np.array([216, 194, 155]), bank * centre * .34 * tread)
-        image = mix(image, np.array([124, 104, 84]), rut * centre * (.2 + depth * .2) * tread)
-    berm = (1 - band(.45, 2.08, np.abs(dist - width - .74 + mid * .45))) * extent
-    image = mix(image, np.array([208, 188, 151]), berm * (.34 + .23 * band(-1, 1, grit)) * (.35 + .65 * tread))
-    # Silt and straw settle among the rough gravel at the edge of a lane.
-    # Keep these broken verge patches away from the wheel paths.
-    verge = 1 - band(.7, 2.1, np.abs(dist - width - 1.5 + mid * .9 + macro * .7))
-    gravel = band(-.55, .25, grit * .7 + mid * .4 + macro * .5)
-    return mix(image, np.array([117, 103, 84]), verge * extent * gravel * band(width - .3, width + .9, dist) * .5)
+def street(offset, run, width, reach):
+    # Use the union at junctions so a gravel shoulder never crosses another
+    # street. Sub-metre marks belong to the finer terrain paint grid.
+    edge = np.abs(offset) - width + mid * .38 + macro * .31 + grit * .19
+    length = 1 - band(reach - 2, reach + 6, np.abs(run))
+    return (1 - band(-.65, 2.75, edge)) * length
 
 
 macro, mid, grit = field(6, 9), field(2.1, 1.5), field(.5, .7)
-walked, ruts = np.zeros_like(x), np.zeros_like(x)
 veins = field(1.1, 6.4)
-tread = band(.15, 1.25, field(3.6, 3.6) + mid * .3)
+drift = field(3.6, 3.6)
 base = np.full((SIZE, SIZE, 3), [202, 181, 146], dtype=float)
 # Broad buff sand sheets interlock with orange iron-bearing soil. Fine bands of
 # pale caliche recur inside the alluvial fans, not uniformly across the desert.
@@ -104,10 +82,10 @@ base = mix(base, np.array([122, 105, 84]) + (grit * 5)[:, :, None], pebbled * .4
 # The hard-packed parade, turnouts and cross streets meet the softer drifting
 # sand at asymmetric shoulders, with washed patches on the unused verges.
 main = x - 8 * np.sin(z * .022)
+road = street(main, z, 6.7, 77)
 for d, run, reach in [(z + 30, x, 45), (z - 28, x, 46),
                       (x + 34, z, 33), (x - 42, z, 34)]:
-    base = street(base, d, run, 3.65, 1 - band(reach - 2, reach + 6, np.abs(run)))
-base = street(base, main, z, 6.3, 1 - band(75, 83, np.abs(z)))
+    road = np.maximum(road, street(d, run, 3.65, reach))
 
 market = np.hypot((x-24) * .94, z-10)
 base = mix(base, np.array([166, 143, 113]) + (grit * 5.4)[:, :, None], 1 - band(8, 14, market + mid * .8))
@@ -170,27 +148,34 @@ damp = band(.06, .75, puddles)
 base *= (1 - .16 * damp)[:, :, None]
 crust = np.array([150, 127, 102]) + (grit * 5.5 + mid * 3.0)[:, :, None]
 base = mix(base, crust, band(.55, .95, puddles) * .42)
-# Keep the field lossless. The green plane and its colour differences compress
-# more efficiently after predicting each row from the row above it.
 packed = band(-.2, 1.05, field(3.4, 4.6) + mid * .24 + grit * .1)
 square = 1 - band(9, 14, market + mid)
 lane = band(-.5, .6, field(2.2, 3.4)) * (1 - band(4, 13, np.abs(np.hypot(x * .92, z + 2) - 24 + macro * 5)))
-walked = np.maximum(np.maximum(walked, square * .8), lane * .7) * (1 - ruts)
+walked = np.maximum(square * .8, lane * .7)
 lum = base @ [.3, .59, .11] / 255
 level = lum * 1.03
 level = np.where(level < .6, .6 + (level - .6) * .45, level)
-level *= (1 - .16 * packed * (1 - walked)) * (1 - .1 * walked) * (1 - .22 * ruts)
-tint = mix(mix(np.broadcast_to([196., 154, 119], base.shape), np.array([191, 148, 113.]), walked), np.array([188, 142, 106.]), np.maximum(packed * (1 - walked), ruts))
-rust = band(-.1, 1.3, field(2.6, 1.9) + macro * .35 + ruts * .9 + walked * .35)
-blown = band(.1, 1.4, field(2.9, 2.0) - macro * .3) * (1 - ruts) * (1 - .5 * walked) * (1 - rust)
+level *= (1 - .16 * packed * (1 - walked)) * (1 - .1 * walked)
+tint = mix(mix(np.broadcast_to([196., 154, 119], base.shape), np.array([191, 148, 113.]), walked), np.array([188, 142, 106.]), packed * (1 - walked))
+rust = band(-.1, 1.3, field(2.6, 1.9) + macro * .35 + walked * .35)
+blown = band(.1, 1.4, field(2.9, 2.0) - macro * .3) * (1 - .5 * walked) * (1 - rust)
 tint = mix(mix(tint, np.array([182, 131, 99.]), rust * .8), np.array([200, 167, 132.]), blown * .85)
 level *= (1 - .1 * rust) * (1 + .07 * blown) * LIFT
 tint = tint / (tint @ [.3, .59, .11])[:, :, None]
 base = mix(base * (level / lum)[:, :, None], tint * (level * 255)[:, :, None], .72 * (1 - scree * .8) * band(3, 12, margin))
+# Compacted alluvium carries a veil of pale silt. Leave faint traces of
+# the substrate and dried hollows, with loose gravel showing at the verges.
+silt = np.array([193, 162, 140]) + (1.6 * drift + 1.4 * mid + 1.7 * grit - 4 * damp)[:, :, None]
+base = mix(base, silt, .94 * road)
+
+# Keep the field lossless. The green plane and its colour differences compress
+# more efficiently after predicting each row from the row above it.
 rgb = np.uint8(np.clip(np.rint(base), 0, 255))
 green = rgb[:, :, 1]
 planes = np.stack((green, rgb[:, :, 0] - green, rgb[:, :, 2] - green))
 planes[:, 1:, :] -= planes[:, :-1, :]
 out = Path(__file__).resolve().parents[3] / "src/shared/maps/frontier_ground.zlib"
 encoder = zlib.compressobj(9, strategy=zlib.Z_HUFFMAN_ONLY)
-out.write_bytes(encoder.compress(planes.tobytes()) + encoder.flush())
+stage = out.with_suffix(".zlib.new")
+stage.write_bytes(encoder.compress(planes.tobytes()) + encoder.flush())
+stage.replace(out)

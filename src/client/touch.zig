@@ -51,6 +51,7 @@ const State = struct {
     reloads: bool = true,
     dead: bool = false,
     jetpack: bool = false,
+    low: bool = false,
     nades: bool = true,
     parries: bool = false,
     surge: bool = false,
@@ -222,6 +223,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     state.dead = g.dead > 0;
     state.parries = parry.allowed(g);
     state.jetpack = g.player.jetpack;
+    state.low = g.player.low;
 
     state.auto = state.mode == .race or (settings.touch_auto_gas and state.mode == .car);
     state.slot = g.arsenal.active;
@@ -1000,6 +1002,10 @@ fn armsSpot(b: Button) Button {
     };
 }
 
+fn crouches() bool {
+    return state.mode == .foot and !state.jetpack and !state.sortie and !state.drone and !state.court;
+}
+
 fn offered(b: Button) bool {
     if (state.sortie) return true;
 
@@ -1023,7 +1029,7 @@ fn offered(b: Button) bool {
         .drive, .smash, .drop, .clear, .dash => false,
         .spin => !state.flying(),
         .jet_ascend => state.sortie or state.drone or (state.mode == .foot and !state.dead),
-        .jet_descend => state.sortie or state.drone or (state.mode == .foot and !state.dead and (state.jetpack or editing == .foot)),
+        .jet_descend => state.sortie or state.drone or (state.mode == .foot and (!state.dead or editing == .foot)),
         else => true,
     };
 }
@@ -1486,7 +1492,10 @@ pub const Touch = struct {
                     },
                     .seat => out.controls.seat = 255,
                     .jump => out.controls.jump = true,
-                    .boost, .gas, .brake, .horn, .steer_l, .steer_r, .jet_descend, .jet_ascend, .drive, .smash, .drop, .clear, .dash => {},
+                    .jet_descend => if (crouches()) {
+                        out.controls.crouch_tap = true;
+                    },
+                    .boost, .gas, .brake, .horn, .steer_l, .steer_r, .jet_ascend, .drive, .smash, .drop, .clear, .dash => {},
                 },
             }
         }
@@ -1536,13 +1545,15 @@ pub const Touch = struct {
                         },
                         .jump => if (state.mode != .foot) {
                             out.controls.jump = true;
+                        } else {
+                            out.controls.grip = true;
                         },
                         .jet_ascend => if (arms.sailing()) {
                             out.controls.turret = true;
                         } else {
                             out.controls.jet_ascend = true;
                         },
-                        .jet_descend => out.controls.jet_descend = true,
+                        .jet_descend => out.controls.jet_descend = !crouches(),
                         .boost => out.controls.boost = true,
                         .drive => out.controls.shots[0] = true,
                         .smash => out.controls.shots[1] = true,
@@ -1692,7 +1703,7 @@ pub const Touch = struct {
             .warn = b == .reload and state.empty and state.armed(),
             .pad = b == .steer_l or b == .steer_r,
             .flip = b == .steer_l,
-            .on = if (b == .aim and t.aiming) 1 else t.press[@backingInt(b)],
+            .on = if ((b == .aim and t.aiming) or (b == .jet_descend and state.low and crouches())) 1 else t.press[@backingInt(b)],
         };
     }
 
@@ -2009,7 +2020,7 @@ fn glyphFor(b: Button) art.Icon {
         .clear => .clear,
         .dash => .dash,
         .jet_ascend => if (arms.sailing()) .fire else if (state.sortie) .rocket_down else .rocket_up,
-        .jet_descend => if (state.sortie) .brake else .rocket_down,
+        .jet_descend => if (state.sortie) .brake else if (crouches()) .crouch else .rocket_down,
         .use => if (state.sortie) .target else if (state.mode != .foot) .exit else if (state.pickup) .pickup else .enter,
         .pause => .pause,
     };

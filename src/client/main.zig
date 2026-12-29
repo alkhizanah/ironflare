@@ -234,7 +234,8 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
     for (keys, 0..) |k, i| {
         if (!rl.IsKeyPressed(k)) continue;
 
-        if (ctrl) seat = @intCast(i) else select = @intCast(i);
+        if (ctrl) seat = @intCast(i);
+        if (!ctrl or !(driving.driving() or air.flying() or battle.active())) select = @intCast(i);
     }
 
     const wheel = rl.GetMouseWheelMove();
@@ -259,6 +260,7 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
         .jetpack = jet_up,
         .jet_ascend = jet_up,
         .jet_descend = left_ctrl,
+        .crouch = left_ctrl,
         .fire_down = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT),
         .fire_pressed = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT),
         .aim = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT),
@@ -402,7 +404,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
         };
     }
 
-    const knife_button = !driver and ((!in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) or (!zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)));
+    const knife_button = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP);
     const jump = p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT else rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
 
     return .{
@@ -415,6 +417,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .fire_pressed = fire_pressed,
             .aim = aim,
             .shoulder_aim = !riding and p.down(rl.GAMEPAD_BUTTON_RIGHT_THUMB),
+            .crouch_tap = !riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
             .aim_pull = if (analog_aim) @min(1, padshape.bend(lt, settings.lt_curve) / 0.7) else 1,
             .reload = reload,
             .turret = (driver or arms.sailing()) and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
@@ -459,6 +462,9 @@ fn merge(a: Controls, b: Controls) Controls {
         .jetpack = a.jetpack or b.jetpack,
         .jet_ascend = a.jet_ascend or b.jet_ascend,
         .jet_descend = a.jet_descend or b.jet_descend,
+        .crouch = a.crouch or b.crouch,
+        .crouch_tap = a.crouch_tap or b.crouch_tap,
+        .grip = a.grip or b.grip,
         .fire_down = a.fire_down or b.fire_down,
         .fire_pressed = a.fire_pressed or b.fire_pressed,
         .aim = a.aim or b.aim,
@@ -600,6 +606,11 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
         propart.Props.shadow_bush = area.span * 0.4;
         propart.Props.shadow_tree = isleforest.near_cast;
         r.beginStatic(area.focus, area.span);
+        bigground.caster_clip = switch (shared.terrain.current) {
+            .battle_island, .battle_volcano => r.light_vp,
+            else => null,
+        };
+        defer bigground.caster_clip = null;
         render.statics(r, set, scenery, now);
         isleforest.cast(r, scenery, now.eye, isleforest.near_cast, area.span * 0.75);
         r.endShadow();
@@ -1282,6 +1293,8 @@ fn pressKeys(controls: *game_mod.Controls, dt: f32) void {
             '_' => controls.jump = true,
             'C' => controls.jet_descend = true,
             '^' => controls.boost = true,
+            'H' => controls.sprint = true,
+            'K' => controls.crouch = true,
             'L' => controls.fire_down = true,
             'R' => controls.aim = true,
             'G' => controls.turret = true,
@@ -1840,6 +1853,8 @@ pub fn main() void {
         if (galaxy_a21s) bench.scale = 1;
         settings.load();
         scale_override = walkcam.setting("DF_SCALE", "debug.df.scale") orelse 0;
+    } else {
+        settings.setMapDetailDefault(@import("strain.zig").weakHardware());
     }
 
     @import("net.zig").restoreLogin();
@@ -2105,11 +2120,11 @@ fn session(ui_dir: []const u8) bool {
         .moonlight => 80,
     };
     shared.maps.desert.mesa_shade = switch (selected) {
-        .midday => .{ 255, 196, 142 },
-        .golden_hour, .dawn => .{ 250, 230, 214 },
-        .overcast => .{ 252, 238, 221 },
-        .rainy => .{ 244, 228, 210 },
-        .galaxy, .aurora, .moonlight => .{ 232, 221, 205 },
+        .midday => .{ 224, 233, 245 },
+        .golden_hour, .dawn => .{ 235, 240, 248 },
+        .overcast => .{ 244, 245, 249 },
+        .rainy => .{ 226, 229, 234 },
+        .galaxy, .aurora, .moonlight => .{ 213, 217, 225 },
     };
     shared.maps.forest.hour = switch (selected) {
         .midday => .day,
@@ -3274,7 +3289,8 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const now = cliprec.view(@import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt));
+        const scene_view = cliprec.view(@import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt));
+        const now = walkcam.reviewView(scene_view);
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3477,7 +3493,10 @@ fn session(ui_dir: []const u8) bool {
                     .menu => go_home = true,
                 }
             } else if (showing_results and raceonline.active) {
-                if (raceonline.results(&game, pad.active and pad.id != null) == .leave) go_home = true;
+                if (raceonline.results(&game, pad.active and pad.id != null) == .leave) {
+                    race.reopen_setup = raceonline.ranked();
+                    go_home = true;
+                }
             } else if (showing_results) {
                 switch (hud.raceResults(&game, font, pad.active and pad.id != null)) {
                     .none => {},

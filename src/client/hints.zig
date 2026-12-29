@@ -42,9 +42,9 @@ fn tap(which: touch.Button, icon: art.Icon, action: [:0]const u8) Tap {
 
 const pages = std.EnumArray(Set, Page).init(.{
     .combat = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" }, .{ .key = "C", .action = "Parry" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" }, .{ .key = "Y", .action = "Parry" } },
-        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.parry, .parry, "Parry") },
+        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" }, .{ .key = "Ctrl", .action = "Crouch, slide" }, .{ .key = "C", .action = "Parry" } },
+        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" }, .{ .key = "B", .action = "Crouch, slide" }, .{ .key = "Y", .action = "Parry" } },
+        .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.jet_descend, .crouch, "Crouch, slide"), tap(.parry, .parry, "Parry") },
     },
     .tennis = .{
         .keys = &.{ .{ .key = "WASD", .action = "Move and aim" }, .{ .key = "LMB", .action = "Drive" }, .{ .key = "RMB", .action = "Smash" }, .{ .key = "E", .action = "Drop" }, .{ .key = "F", .action = "Clear" }, .{ .key = "Space", .action = "Jump" }, .{ .key = "Shift", .action = "Dash" } },

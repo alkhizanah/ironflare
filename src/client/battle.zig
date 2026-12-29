@@ -558,7 +558,6 @@ pub fn filter(_: *Game, c: *game_mod.Controls) void {
         c.grenade = false;
         c.throw_gun = false;
     }
-
 }
 
 pub fn hops(g: *const Game, c: game_mod.Controls) bool {
@@ -787,7 +786,7 @@ pub fn view(g: *const Game) ?game_mod.View {
     const right = forward.cross(math.up).normalize();
     const up = right.cross(forward);
     const base = if (s.stage == .aboard) planeAt(g) else g.prev_pos.lerp(g.player.pos, alpha);
-    const eye = base.add(.{ .y = if (s.stage == .ground) movement.eye_height else state.cam_pivot - state.cam_sag });
+    const eye = base.add(.{ .y = if (s.stage == .ground) movement.eye_height - g.stoop else state.cam_pivot - state.cam_sag });
     const offset = up.scale(state.cam_rise).sub(forward.scale(state.cam_back));
     const want = @max(offset.length(), 0.01);
     const way = offset.scale(1 / want);

@@ -895,6 +895,7 @@ ui/faces.png
 @map desert
 pvs/desert.bin
 textures/frontier_ground.png
+textures/frontier_sage.png
 textures/terrain/frontier_cliff_a.jpg
 textures/terrain/frontier_cliff_n.jpg
 textures/terrain/frontier_town_a.jpg
@@ -1514,8 +1515,8 @@ cars/venomf5/body.k7.png
 cars/venomf5/body.k8.png
 @map forest
 pvs/forest.bin
-textures/terrain/forest_rock_a.jpg
-textures/terrain/forest_rock_n.jpg
+textures/terrain/forest_crag_a.jpg
+textures/terrain/forest_crag_n.jpg
 textures/terrain/forest_lawn_a.jpg
 textures/terrain/forest_grass_n.jpg
 textures/terrain/dry_ground_a.jpg

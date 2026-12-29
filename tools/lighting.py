@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "lighting-cache"
 HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
-VERSION = 1
+VERSION = 2
 SAME_BAKE = {
     "dcb473faee68c4a2568c4268033a0fc1a940f89c2681fb9a2aae92bdb0e68e5a":
         "6dfca7b639118f83e3462f375df55bb46910546df666443c53e57140950ce1e4",

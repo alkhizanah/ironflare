@@ -211,13 +211,12 @@ fn highwayWear(u: f32, v: f32) f32 {
     const shoulder = (1 - soft(0.016, 0.107, edge)) * noise2(u, v, 23, 38, 1861);
     // The two wheel paths wander together. Their darker centres break up
     // where the surface was patched. A narrow cold joint separates the lifts.
-    const centre = @abs(u - 0.5);
-    const track = @abs(@abs(centre - 0.25 + broad * 0.038 + wheels * 0.009) - 0.056);
-    const polish = 1 - soft(0.009, 0.079, track);
-    const tyre = (1 - soft(0.006, 0.021, track)) * soft(0.25, 0.68, patch);
+    const track = wheelTrack(u * forest_road, broad, wheels);
+    const polish = 1 - soft(0.11, 0.71, track);
+    const tyre = (1 - soft(0.062, 0.185, track)) * soft(0.29, 0.68, patch);
     const joint = 1 - soft(0.0014, 0.005, @abs(u - 0.5 + (patch - 0.5) * 0.011));
-    const worn = 0.687 + broad * 0.18 + wheels * 0.16 + streak * 0.15 - repair * 0.09 +
-        shoulder * 0.24 - polish * (0.092 + patch * 0.10) - tyre * 0.081 - joint * (0.05 + patch * 0.13);
+    const worn = 0.649 + broad * 0.16 + wheels * 0.12 + streak * 0.105 - repair * 0.078 +
+        shoulder * 0.17 - polish * (0.048 + patch * 0.081) - tyre * 0.105 - joint * (0.05 + patch * 0.13);
     const x = u * forest_road;
     const y = v * forest_repeat;
     const marks = roadMarks(&forest_marks, x, y, forest_repeat, u, v);
@@ -225,7 +224,7 @@ fn highwayWear(u: f32, v: f32) f32 {
     return cracked(&forest_cracks, x, y, forest_repeat, 1901, 0.016, std.math.clamp(0.63 + (worn - 0.66) * 0.6 + marks, 0.34, 0.62));
 }
 
-const forest_repeat = 42.0;
+pub const forest_repeat = 42.0;
 
 const Mark = struct { x: f32, y: f32, width: f32, length: f32, tone: f32, lean: f32 = 0, rim: f32 = 0 };
 
@@ -264,7 +263,15 @@ const frontier_marks = [_]Mark{
     .{ .x = 6.3, .y = 8.3, .width = 0.24, .length = 5.2, .tone = -0.14, .lean = 0.12 },
 };
 
-const mark_strength = 0.17;
+// Distances are metres, for either a two-lane texture or the full road.
+// Both wheels follow the same arc. Keep the bright lane dividers off the
+// polished tracks, including where the Frontier half-width tile wraps.
+fn wheelTrack(x: f32, broad: f32, weave: f32) f32 {
+    const lane = @mod(x, road_half * 0.5) - road_half * 0.25;
+    return @abs(@abs(lane + broad * 0.49 + weave * 0.065) - 0.83);
+}
+
+const mark_strength = 0.32;
 
 fn roadMarks(marks: []const Mark, x: f32, y: f32, repeat: f32, u: f32, v: f32) f32 {
     const ragged = (noise2(u, v, 41, 97, 1971) - 0.5) * 0.30 + (noise2(u, v, 113, 211, 1973) - 0.5) * 0.14;
@@ -276,13 +283,16 @@ fn roadMarks(marks: []const Mark, x: f32, y: f32, repeat: f32, u: f32, v: f32) f
 
         if (along < -0.3 or along > mark.length + 0.3) continue;
 
-        const across = x - mark.x - along * (if (mark.length > mark.width) mark.lean else 0);
+        const rubber = mark.width < 0.4 and mark.length > 3;
+        const bend = if (rubber) along * (along - mark.length) * 0.019 else 0;
+        const across = x - mark.x - bend - along * (if (mark.length > mark.width) mark.lean else 0);
         const thin = @min(mark.width, mark.length) < 0.4;
         const slack: f32 = if (thin) 0.25 else 1;
         const inside = @min(@min(across, mark.width - across), @min(along, mark.length - along)) + ragged * slack;
         const fill = soft(-0.08, if (thin) 0.12 else 0.75, inside);
 
-        out += fill * mark.tone * worn - mark.rim * fill * (1 - soft(0.10, 0.34, inside));
+        const tread = if (rubber) 0.66 + 0.34 * soft(0.015, 0.04, @abs(@mod(across, 0.083) - 0.0415)) else 1;
+        out += fill * mark.tone * worn * tread - mark.rim * fill * (1 - soft(0.10, 0.34, inside));
     }
 
     return out * mark_strength;
@@ -290,7 +300,7 @@ fn roadMarks(marks: []const Mark, x: f32, y: f32, repeat: f32, u: f32, v: f32) f
 
 const forest_road = 17.2;
 const road_half = 8.6;
-const road_repeat = 20.0;
+pub const road_repeat = 20.0;
 
 const Fork = struct { at: f32, lean: f32, length: f32 };
 
@@ -329,12 +339,13 @@ const forest_cracks = [_]Crack{
 fn frontierWear(u: f32, v: f32) f32 {
     const broad = noise2(u, v, 3, 3, 2851) - 0.5;
     const streak = noise2(u + broad * 0.02, v, 53, 3, 2855) - 0.5;
-    const track = @abs(@abs(u - 0.5 + broad * 0.024) - 0.122);
-    const polish = 1 - soft(0.010, 0.125, track);
+    const track = wheelTrack(u * road_half, broad, streak);
+    const polish = 1 - soft(0.10, 0.72, track);
     const worn = 0.80 + 0.20 * noise2(u, v, 2, 3, 2856);
     const fine = noise2(u + broad * 0.02, v, 97, 5, 2857) - 0.5;
     const wide = noise2(u + broad * 0.03, v, 19, 2, 2858) - 0.5;
-    const tone = 0.485 + broad * 0.05 + streak * 0.14 + fine * 0.10 + wide * 0.13 - polish * worn * 0.135;
+    const tyre = (1 - soft(0.055, 0.18, track)) * soft(0.45, 0.88, noise2(u, v, 6, 4, 2859));
+    const tone = 0.478 + broad * 0.09 + streak * 0.08 + fine * 0.064 + wide * 0.095 - polish * worn * 0.081 - tyre * 0.071;
     const x = u * road_half;
     const y = v * road_repeat;
     const plain = std.math.clamp(tone + roadMarks(&frontier_marks, x, y, road_repeat, u, v), 0.14, 0.58);
@@ -383,7 +394,7 @@ fn cracked(cracks: []const Crack, x: f32, y: f32, repeat: f32, first: u32, half:
 }
 
 fn crackOpening(along: f32, age: f32, seed: u32) f32 {
-    const open = soft(0, 0.06, age) * (1 - soft(0.7, 1, age)) * (0.6 + 0.65 * crackLine(along, 0.47, seed));
+    const open = soft(0, 0.08, age) * (1 - soft(0.65, 1, age)) * (0.25 + 0.85 * crackLine(along, 0.47, seed));
 
     return if (open < 0.3) -20 else @max(open, 0.7);
 }
@@ -392,7 +403,7 @@ fn crackHold(cell: [2]f32, across: bool, slope: f32, age: f32) f32 {
     const thick = if (across) cell[1] else cell[0];
     const run = if (across) cell[0] else cell[1];
 
-    return if (age > 0.94) -20 else (0.42 - 0.14 * soft(0.7, 0.94, age)) * (thick + @min(@abs(slope), 1.6) * run);
+    return if (age > 0.94) -20 else (0.36 - 0.16 * soft(0.6, 0.94, age)) * (thick + @min(@abs(slope), 1.6) * run);
 }
 
 fn crackKinks(past: f32, stretch: f32, twig: u32) f32 {
@@ -418,11 +429,17 @@ fn desertSediment(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn desertGravel(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    const chips = cellular(u, v, 38, 817);
+    // Warp the cells before cutting angular flakes out of them. Some patches
+    // expose the fine sediment, others retain larger, sunlit crushed stone.
+    const dust = desertSediment(u, v, ix, iy);
+    const shift = (noise2(u, v, 71, 65, 818) - 0.5) * 0.008;
+    const chips = cellular(u + shift, v - shift * 0.65, 38, 817);
     const seam = chips.d2 - chips.d1;
-    const stone_mask = soft(0.05, 0.19, seam) * soft(0.42, 0.29, chips.d1);
-    const chip_tone = 0.61 + (chips.id - 0.5) * 0.31 - chips.cx * 0.13 - chips.cy * 0.28;
-    return std.math.lerp(desertSediment(u, v, ix, iy) * 0.86, chip_tone, stone_mask);
+    const radius = 0.16 + 0.28 * chips.id;
+    const facet = @max(@abs(chips.cx + 0.42 * chips.cy), @abs(chips.cy - 0.18 * chips.cx));
+    const stone = soft(0.032, 0.14, seam) * (1 - soft(radius * 0.69, radius, facet));
+    const chip_tone = 0.48 + (chips.id - 0.56) * 0.42 - chips.cx * 0.17 - chips.cy * 0.23;
+    return std.math.lerp(dust * 0.92, chip_tone + (dust - 0.5) * 0.4, stone);
 }
 
 const Wear = *const fn (f32, f32) f32;

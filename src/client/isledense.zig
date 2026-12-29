@@ -82,7 +82,9 @@ pub fn load(from_spans: []const [4]u32) void {
 
     unload();
 
-    if (strain.weak or shared.terrain.current != .battle_island or std.c.getenv("DF_PHONEMODELS") != null) return;
+    // The original mesh study tessellates every pane, brick and hinge. Use
+    // the budgeted town sheets for gameplay, leaving this for art previews.
+    if (strain.weak or shared.terrain.current != .battle_island or std.c.getenv("DF_PHONEMODELS") != null or std.c.getenv("DF_RICHTOWN") == null) return;
 
     list = gpa.dupe(Part, parts.list.items) catch return;
     rooms = gpa.dupe(parts.Room, parts.rooms.items) catch return;

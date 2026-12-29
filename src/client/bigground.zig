@@ -176,8 +176,12 @@ fn snorm(v: f32) i16 {
     return @intFromFloat(std.math.clamp(v, -1, 1) * 32767);
 }
 
+fn hemDepth(level: usize, parent_err: f32) f32 {
+    return 0.5 + 0.12 * width(level) / cells + 2 * parent_err;
+}
+
 fn hem(level: usize, parent_err: f32, out: []Vertex) void {
-    const drop = 0.5 + 0.12 * width(level) / cells + 2 * parent_err;
+    const drop = hemDepth(level, parent_err);
 
     for (0..row) |k| {
         const rims = [4]usize{ k, k * row + cells, cells * row + k, k * row };
@@ -400,7 +404,16 @@ pub fn unload() void {
     inland = null;
 }
 
-const Pick = struct { gap: f32, node: *Node, level: u8 };
+const Pick = struct { gap: f32, node: *Node, level: u8, index: u16 };
+
+// Set only for the near static sun map. The broad ground bake and dynamic
+// shadows use different projections and keep their original selection.
+pub var caster_clip: ?rl.Matrix = null;
+
+pub fn outsideCaster(min: anytype, max: anytype, pad: f32) bool {
+    const light = caster_clip orelse return false;
+    return @import("shadowbounds.zig").outside(min, max, light, pad);
+}
 
 fn less(_: void, a: Pick, b: Pick) bool {
     return a.gap < b.gap;
@@ -420,6 +433,8 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     if (whole) return drawBake(r);
 
+    const trim = !shadow and (shared.terrain.current == .battle_island or shared.terrain.current == .battle_volcano);
+    var selected: [base[level_n]]bool = @splat(false);
     var list: [420]Pick = undefined;
     var n: usize = 0;
     var stack: [160][3]u16 = undefined;
@@ -476,9 +491,20 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
             continue;
         }
 
+        if (shadow and caster_clip != null) {
+            // Only test the selected mesh. Its skirt drops below node.low,
+            // and descendant skirts can have a different depth.
+            const above = if (level + 1 < level_n) nodes[parentOf(level, j * across(level) + i)].err else node.err;
+            var low = bounds.min;
+            low.y -= hemDepth(level, above);
+            if (outsideCaster(low, bounds.max, 0)) continue;
+        }
+
         if (n == list.len) continue;
 
-        list[n] = .{ .gap = gap, .node = node, .level = @intCast(level) };
+        const index = j * across(level) + i;
+        if (trim) selected[base[level] + index] = true;
+        list[n] = .{ .gap = gap, .node = node, .level = @intCast(level), .index = @intCast(index) };
         n += 1;
     }
 
@@ -497,8 +523,16 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     for (list[0..n]) |p| {
         hist[p.level] += 1;
-        triangles += face_n;
-        r.drawTerrain(p.node.mesh, identity, true, p.node.low, true, false, false, p.gap < detail_reach);
+        // faces() writes the complete surface first. Integer-metre tile
+        // origins and spacing make shared samples identical across an edge.
+        // Preserve the original mesh for shadows, bakes and later LOD choices.
+        var mesh = p.node.mesh;
+        const level: usize = p.level;
+        if (trim and @import("terrainseams.zig").surrounded(selected[base[level]..base[level + 1]], across(level), p.index)) {
+            mesh.triangleCount = cells * cells * 2;
+        }
+        triangles += @intCast(mesh.triangleCount);
+        r.drawTerrain(mesh, identity, true, p.node.low, true, false, false, p.gap < detail_reach);
     }
 
     r.endWorldBatch();

@@ -44,15 +44,24 @@ pub const Rules = struct {
     bike: bool = false,
     level: race.Difficulty = .normal,
     bots: bool = true,
+    ranked: bool = false,
+
+    const ranked_level: u8 = 3;
+
+    pub const solo: Rules = .{ .laps = 3, .bots = false, .ranked = true };
 
     pub fn encode(r: Rules) u8 {
+        if (r.ranked) return solo.laps | ranked_level << 5 | 128;
+
         const laps = std.math.clamp(r.laps, 1, 9);
 
         return laps | @as(u8, @intFromBool(r.bike)) << 4 | @as(u8, @backingInt(r.level)) << 5 | @as(u8, @intFromBool(!r.bots)) << 7;
     }
 
     pub fn decode(b: u8) Rules {
-        const level: u8 = @min(2, (b >> 5) & 3);
+        const level: u8 = (b >> 5) & 3;
+
+        if (level == ranked_level) return solo;
 
         return .{ .laps = std.math.clamp(b & 15, 1, 9), .bike = b & 16 != 0, .level = @fromBackingInt(@intCast(level)), .bots = b & 128 == 0 };
     }
@@ -825,6 +834,13 @@ test "rules round trip and clamp" {
     try std.testing.expectEqual(@as(u8, 9), Rules.decode(15).laps);
     try std.testing.expect(Rules.decode(3).bots);
     try std.testing.expect(!Rules.decode(3).bike);
+}
+
+test "ranked rules survive the trip and always mean three laps alone in cars" {
+    const back = Rules.decode((Rules{ .laps = 1, .bike = true, .ranked = true }).encode());
+
+    try std.testing.expectEqual(Rules.solo, back);
+    try std.testing.expect(!(Rules.decode((Rules{ .level = .hard, .bots = false }).encode())).ranked);
 }
 
 test "rules keep every racer in one vehicle class" {

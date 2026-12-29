@@ -208,31 +208,31 @@ class Cards:
         rgb = np.clip(255 * shade * light[:, None] * np.asarray(hue), 0, 255)
         self.add(p, n, uv, rgb, np.array([208, 240, 240, 240, 240]), faces)
 
-    def ribbon(self, name, root, heading, length, *, pieces=3, rise=1.15, droop=1.7, fold=0.30, shade=1.0, twist=0.0, width=1.0):
+    def ribbon(self, name, root, heading, length, *, pieces=3, rise=1.15, droop=1.7, fold=0.30, shade=1.0, twist=0.0, width=1.0, age=0.0):
         rng = self.rng
         cuts, half = stations(name, pieces)
         span = cuts[0] - cuts[-1]
         d, across = polar(heading), polar(heading + np.pi / 2)
         points, normals, uv, light = [], [], [], []
-        at = np.array(root, float)
         mirror = rng.uniform() < 0.5
         for k in range(pieces + 1):
             t = (cuts[0] - cuts[k]) / span
             pitch = rise - droop * t
             way = d * np.cos(pitch) + UP * np.sin(pitch)
-            if k:
-                at = at + way * length * (cuts[k - 1] - cuts[k]) / span
-            face = unit(np.cross(way, across))
-            if face @ UP < 0:
-                face = -face
+            # Sample a circular rachis by arc length. Stepping along each
+            # segment's end tangent would lower the tips at coarser LODs.
+            mid = rise - droop * t * 0.5
+            chord = length * t * np.sinc(droop * t / (2 * np.pi))
+            at = root + chord * (d * np.cos(mid) + UP * np.sin(mid))
+            face = np.cross(across, way)
             lean = twist * t
-            side = across * np.cos(lean) + face * np.sin(lean)
+            side, face = across * np.cos(lean) + face * np.sin(lean), face * np.cos(lean) - across * np.sin(lean)
             reach = half[k] / span * length * width
             for s in (-1, 0, 1):
                 points.append(at + side * s * reach - face * abs(s) * reach * fold)
                 normals.append(unit(face + 0.45 * s * side + 0.35 * UP))
                 uv.append((s * half[k], cuts[k]))
-                light.append(0.80 + 0.24 * t + 0.05 * abs(s))
+                light.append(0.71 + 0.33 * t + 0.05 * abs(s))
         uv = np.array(uv)
         rows = []
         for k in range(pieces):
@@ -243,9 +243,13 @@ class Cards:
         cross = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]]).sum(0)
         if cross @ n.sum(0) < 0:
             faces = faces[:, ::-1]
-        tint = np.array([rng.uniform(0.94, 1.04), 1.0, rng.uniform(0.88, 1.0)]) * rng.uniform(0.88, 1.0)
+        # Older fronds bronze from the tips. The folded margins catch more
+        # skylight than the stem where the leaves overlap in the rosette.
+        tip = np.repeat(np.linspace(0, 1, pieces + 1), 3)
+        bronze = age * (0.45 + 0.55 * tip ** 2)
+        tint = np.column_stack((0.94 + 0.24 * bronze, 1 - 0.32 * bronze, 1 - 0.28 * bronze))
         rgb = np.clip(255 * shade * tint * np.array(light)[:, None], 0, 255)
-        ao = np.rint(np.clip(np.repeat(np.linspace(12, 15, pieces + 1), 3), 7, 15)) * 16
+        ao = np.rint(10 + 5 * np.sqrt(tip)) * 16
         self.add(p, n, self.texels(name, uv[:, 0], uv[:, 1], mirror), rgb, ao, faces)
 
     def stem(self, foot, tip, wide):
@@ -506,14 +510,27 @@ def garden(cards, old, level, name, plan):
 
 
 def fern(cards, old, level):
-    count, pieces = ((8, 4), (8, 3))[level]
-    rng = cards.rng
-    for i in range(count):
-        a = i * 2 * np.pi / count + rng.uniform(-0.16, 0.16)
-        inner = i % 3 == 2
-        length = (0.72 if inner else 0.94) * rng.uniform(0.9, 1.06) * (1 - 0.16 * abs(np.sin(a)))
-        rise = rng.uniform(1.30, 1.45) if inner else rng.uniform(1.02, 1.22)
-        cards.ribbon(("frond_a", "frond_b")[i % 2], polar(a) * 0.03, a, length, pieces=pieces, rise=rise, droop=rng.uniform(1.35, 1.65), twist=rng.uniform(-0.35, 0.35), shade=1.0 if inner else 0.94, width=0.88)
+    # The outer skirt spreads under four younger, upright fronds. Sample
+    # the same plant at both LODs, spending the extra bends on long arcs.
+    # Bearing, length, initial pitch, total droop, roll, age.
+    fronds = (
+        (0.09, 1.00, 1.17, 1.95,  0.48, 0.61),
+        (1.07, 0.79, 1.12, 2.08, -0.37, 0.94),
+        (1.92, 0.86, 1.30, 1.82,  0.45, 0.35),
+        (3.12, 1.07, 1.12, 2.00, -0.54, 0.74),
+        (4.05, 0.91, 1.19, 1.68,  0.28, 0.44),
+        (5.34, 0.84, 1.18, 2.08, -0.62, 0.89),
+        (0.57, 0.85, 1.40, 1.30, -0.44, 0.17),
+        (2.61, 0.95, 1.53, 0.90,  0.61, 0.03),
+        (3.65, 0.83, 1.38, 1.39, -0.27, 0.24),
+        (4.69, 0.74, 1.56, 0.48,  0.39, 0.10),
+    )
+    cards.rng = np.random.default_rng(167)  # Mirror the same leaflets at each LOD.
+    segments = (4, 4, 4, 4, 4, 4, 2, 2, 2, 2) if level == 0 else (3, 3, 3, 3, 2, 2, 2, 2, 2, 2)
+    for i, (a, length, rise, droop, twist, age) in enumerate(fronds):
+        cards.ribbon(("frond_a", "frond_b")[i % 2], polar(a) * 0.012, a, length,
+                     pieces=segments[i], rise=rise, droop=droop, twist=twist,
+                     shade=1 - 0.08 * age, width=0.65 if level else 0.68, age=age)
 
 
 def flower(cards, old, level):

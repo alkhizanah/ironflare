@@ -36,10 +36,15 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const headless = b.option(bool, "headless", "Build the Linux offscreen capture client with system GLFW and EGL") orelse false;
+    if (headless and target.result.os.tag != .linux) @panic("The headless capture client requires Linux");
+    const image_formats = "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1";
+    const offscreen_flags = " -DglfwInit=ifOffscreenInit -DglfwDefaultWindowHints=ifOffscreenHints" ++
+        " -DglfwGetMonitorWorkarea=ifOffscreenWorkarea -DglfwSetWindowSizeLimits=ifOffscreenLimits";
     const raylib_dep = b.dependency("raylib", .{
         .target = target,
         .optimize = optimize,
-        .config = @as([]const u8, "-DSUPPORT_FILEFORMAT_HDR=1 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_PNM=1"),
+        .config = @as([]const u8, if (headless) image_formats ++ offscreen_flags else image_formats),
     });
 
     const client = b.createModule(.{
@@ -59,8 +64,28 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, client);
 
+    if (headless) {
+        // Raylib's rglfw.c supplies a stub for the null platform. Use GLFW
+        // with its actual EGL pbuffer backend for this executable only.
+        const lib = raylib_dep.artifact("raylib").root_module;
+        var removed = false;
+        for (lib.link_objects.items) |obj| {
+            if (obj != .c_source_files) continue;
+            const src = obj.c_source_files;
+            for (src.files, 0..) |file, i| {
+                if (!std.mem.eql(u8, file, "src/rglfw.c")) continue;
+                src.files = std.mem.concat(b.allocator, []const u8, &.{ src.files[0..i], src.files[i + 1 ..] }) catch @panic("OOM");
+                removed = true;
+                break;
+            }
+        }
+        if (!removed) @panic("Expected raylib's bundled GLFW source");
+        client.addCSourceFile(.{ .file = b.path("src/client/offscreen.c") });
+        client.linkSystemLibrary("glfw", .{ .use_pkg_config = .no });
+    }
+
     const exe = b.addExecutable(.{
-        .name = "ironflare",
+        .name = if (headless) "ironflare-headless" else "ironflare",
         .root_module = client,
     });
 
@@ -389,7 +414,17 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
     const staged = b.addWriteFiles();
 
     for (game_assets) |name| {
-        _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
+        // The sandstone scans are inputs to the offline Frontier terrain generators.
+        _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{
+            .exclude_extensions = if (std.mem.eql(u8, name, "textures"))
+                &.{ "rock_sandstone_a.jpg", "rock_sandstone_n.jpg" }
+            else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "cars"))
+                &.{".pc.glb"}
+            else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "props"))
+                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.impostor.glb", ".hd.lods" }
+            else
+                &.{},
+        });
     }
 
     if (!std.mem.eql(u8, platform, "android")) _ = staged.addCopyDirectory(b.path("src/client/assets/flora"), "flora", .{});

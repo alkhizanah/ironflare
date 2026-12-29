@@ -65,18 +65,18 @@ pub const battle: maps.Map = .{
             .pave = .{ 0.085, 0.125, 0, 0 },
             .grass_contrast = 0.8,
         },
-        .noon = .{ .sun = 1.35, .sky = 1.5, .ground = 1.1, .grey = 0.3 },
+        .noon = .{ .sun = 1.42, .sky = 1.5, .ground = 1.4, .grey = 0.3 },
         .turf = .{
-            .straw = .{ .low = .{ 78, 84, 112 }, .high = .{ 130, 138, 200 } },
-            .blade = .{ .low = .{ 76, 98, 42 }, .high = .{ 142, 174, 84 } },
-            .fern = .{ .low = .{ 92, 104, 70 }, .high = .{ 186, 200, 146 } },
+            .straw = .{ .low = .{ 86, 78, 62 }, .high = .{ 184, 162, 121 } },
+            .blade = .{ .low = .{ 52, 75, 41 }, .high = .{ 146, 156, 84 } },
+            .fern = .{ .low = .{ 63, 79, 49 }, .high = .{ 134, 158, 105 } },
             .pebble = .{ 0.5, 0.5, 0.54 },
         },
         .tree_reach = 345,
         .depth = .{ 0.44, 90, 0.07 },
-        .haze = 0.00038,
+        .haze = 0.00054,
         .sea = .{
-            .noon = shelf ++ "#define OPEN_SEA\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.22, 0.42, 0.61) * (1.0 + 0.16 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(seaPaint * (0.9 + 0.35 * sa) + vec3(0.10, 0.18, 0.16) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.012, 0.17, 0.33) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
+            .noon = shelf ++ "#define OPEN_SEA\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.22, 0.42, 0.61) * (1.0 + 0.16 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(seaPaint * (0.9 + 0.35 * sa) + vec3(0.10, 0.18, 0.16) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.052, 0.165, 0.262) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
             .dim = shelf ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(seaPaint * 0.72, vec3(0.022, 0.13, 0.24))\n",
             .shoal = .{ 0.05, 0.28, 0.32 },
             .abyss = .{ 0.012, 0.09, 0.17 },
@@ -260,8 +260,25 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
 
     c = mix3(c, mix3(paint.asphalt, paint.worn, std.math.clamp(0.5 + patch * 1.8, 0, 1)), 1 - smooth(-0.8, 0.8, past + fine * 2));
 
-    const chipped = 0.78 * smooth(-0.34, 0.0, fine + patch * 0.6);
+    const grit = tr.fbm(x * 0.44 - 13, z * 0.72) - 0.47;
+    const chipped = 0.88 * smooth(-0.28, 0.05, fine + patch * 0.56 + grit);
+    if (past < -0.8) {
+        const shoulder = 1 - smooth(0.4, 4, -past + grit * 2.6);
+        const repair = smooth(0.08, 0.23, patch + grit * 0.56);
+        c = mix3(c, paint.cinder, 0.38 * repair);
+        c = mix3(c, paint.ash, shoulder * (0.52 + grit));
+    }
     const from_end = hx - @abs(along);
+
+    // Main gear deposits rubber in two broken bands past the threshold bars.
+    if (across < 8 and from_end > 34) {
+        const landing = smooth(34, 72, from_end) * (1 - smooth(110, 266, from_end));
+        const tread = @abs(across - 3.1 + patch * 1.6 + fine * 0.7);
+        const marks = (1 - smooth(0.36, 2.9, tread)) * (0.14 + 0.30 * smooth(-0.16, 0.18, fine + patch));
+
+        c = mix3(c, paint.basalt, landing * marks);
+    }
+
     const lines = @abs(across - wide + 1.8) < 0.7;
     const dashes = across < 0.8 and from_end > 60 and @mod(along, 44) < 24;
     const bars = from_end > 8 and from_end < 34 and across > 2 and across < 18.5 and @mod(across, 3.6) < 1.8;
@@ -272,7 +289,11 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
 fn underwater(base: [3]f32, x: f32, z: f32, h: f32, n: Noise) [3]f32 {
     const paint = look.paint;
     const down = -h;
-    var tint = mix3(paint.shoal, paint.reef, smooth(1.5, 7, down + n.patch * 4));
+
+    // The shelf alternates between submerged basalt and pale suspended sediment.
+    const silt = smooth(-0.13, 0.16, n.broad + n.patch * 0.65 + n.fine * 0.26);
+    const shallows = mix3(paint.reef, paint.shoal, 0.28 + 0.72 * silt);
+    var tint = mix3(shallows, paint.reef, smooth(1.1, 6.5, down + n.patch * 4));
 
     tint = mix3(tint, paint.deep, smooth(7, 26, down + n.patch * 5));
 
@@ -281,7 +302,57 @@ fn underwater(base: [3]f32, x: f32, z: f32, h: f32, n: Noise) [3]f32 {
     tint = mix3(tint, mix3(paint.halo, paint.sinter, 0.2), (1 - smooth(20, 120, boil + n.patch * 60)) * 0.55);
     tint = mix3(tint, paint.halo, (1 - smooth(90, 170, hypot(x - land.cove.x, z - land.cove.z))) * 0.12);
 
-    return mix3(base, tint, smooth(0.5, 2.2, down));
+    return mix3(base, tint, smooth(0.15, 1.65, down));
+}
+
+// The turf bake reads saturation from quantized RGB. Weather only exposed
+// stone and keep its pigment inside the same band, including after rounding.
+fn isStone(rgb: Rgb) bool {
+    const low: u16 = @min(rgb[0], rgb[1], rgb[2]);
+    const high: u16 = @max(rgb[0], rgb[1], rgb[2]);
+
+    return low * 100 > high * 83;
+}
+
+fn weatherRock(base: Rgb, x: f32, z: f32, h: f32, slope: f32, n: Noise, heat: f32, exposure: f32) Rgb {
+    if (exposure <= 0 or !isStone(base)) return base;
+
+    // Keep pale sinter, cultivated ground and painted surfaces clean.
+    const original = [3]f32{ @floatFromInt(base[0]), @floatFromInt(base[1]), @floatFromInt(base[2]) };
+    const amount = exposure * (1 - smooth(101, 148, @max(original[0], original[1], original[2])));
+
+    if (amount <= 0) return base;
+
+    // Read a wider footprint than the slope sample. Concave runoff channels
+    // stay damp while exposed spurs collect fine, wind-blown ash.
+    const reach: f32 = 13;
+    const rim = land.height(x - reach, z) + land.height(x + reach, z) +
+        land.height(x, z - reach) + land.height(x, z + reach);
+    const relief = (h - rim * 0.25) / (1 + slope);
+    const channel = smooth(0.10, 2.1, -relief + n.fine * 1.4);
+    const spur = smooth(0.16, 2.4, relief + n.patch * 1.5);
+    const dust = smooth(-0.12, 0.2, n.broad * 0.6 + n.patch + n.fine * 0.65);
+    var c = mix3(original, look.paint.scoria, channel * 0.52);
+
+    c = mix3(c, look.paint.tuff, spur * (0.16 + 0.36 * dust));
+
+    if (heat > 0) {
+        const clinker = smooth(0.68, 0.98, heat - n.fine * 0.18);
+        const ash = smooth(0.10, 0.56, heat) * (1 - clinker) * dust;
+
+        c = mix3(c, look.paint.tuff, ash * 0.46);
+        c = mix3(c, look.paint.scoria, clinker * (0.28 + 0.44 * dust));
+    }
+
+    // Thin iron-stained beds follow the exposed scarp. Let the dark layers
+    // reappear through broken ash and clinker along the lava margin.
+    const strata = @abs(@mod(h * 0.38 + n.broad * 3.9 + n.patch * 1.8 + n.fine * 0.85, 1) - 0.5);
+    const seam = (1 - smooth(0.015, 0.145, strata)) * smooth(0.12, 0.74, slope);
+    const oxide = smooth(-0.08, 0.16, n.patch - n.fine + 0.5 * n.broad);
+    c = mix3(c, .{ 88, 78, 75 }, seam * oxide * 0.62);
+    const result = api.shade(mix3(original, c, amount), 1 + (n.fine * 0.54 + n.patch * 0.24 - seam * 0.19) * amount);
+
+    return if (isStone(result)) result else base;
 }
 
 pub fn ground(x: f32, z: f32) Rgb {
@@ -401,7 +472,9 @@ pub fn ground(x: f32, z: f32) Rgb {
 
         c = mix3(c, crust, smooth(0, 0.6, heat) * 0.85);
         c = mix3(c, paint.rust, smooth(2, 5, gap) * (1 - smooth(8, 17, gap)) * smooth(-0.02, 0.2, n.patch + n.fine * 0.6) * 0.42);
-        c = mix3(c, paint.ember, heat * heat * heat * heat * 0.1);
+        const bank = 1 - smooth(0.6, 6.3, @abs(gap - 0.55 + n.fine * 4.1));
+        c = mix3(c, paint.scoria, bank * (0.5 + 0.32 * rope));
+        c = mix3(c, paint.ember, heat * heat * heat * heat * 0.064 * (1 - bank * 0.64));
     }
 
     if (h < 0.5 and land.waterLevel(x, z) == 0) {
@@ -409,7 +482,11 @@ pub fn ground(x: f32, z: f32) Rgb {
         c = underwater(c, x, z, h, n);
     }
 
-    return api.shade(c, 1 + n.fine * 0.24 + n.patch * 0.16);
+    const base = api.shade(c, 1 + n.fine * 0.24 + n.patch * 0.16);
+    const rock = @max(smooth(0.04, 0.24, slope), smooth(0, 0.3, heat), old * 0.75, fallen * 0.72);
+    const exposure = rock * (1 - settled) * smooth(0, 1.8, h) * smooth(bend, bend + 4, road);
+
+    return weatherRock(base, x, z, h, slope, n, heat, exposure);
 }
 
 test {

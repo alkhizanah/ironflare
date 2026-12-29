@@ -585,13 +585,29 @@ pub const Builder = struct {
         }
     }
 
+    pub fn flatUvTri(b: *Builder, p: [3]Vec3, c: [3]palette.Rgb, hint: Vec3, coords: [3][2]f32) void {
+        if (b.count + 3 > max_vertices) return;
+        const face = p[1].sub(p[0]).cross(p[2].sub(p[0]));
+        const wound = if (face.dot(hint) >= 0) coords else [3][2]f32{ coords[0], coords[2], coords[1] };
+        b.uv_triangles.append(std.heap.page_allocator, .{ .first = b.count, .coords = wound }) catch return;
+        b.flatBlend(p, c, hint);
+    }
+
     pub fn shadedQuad(b: *Builder, p: [4]Vec3, n: [4]Vec3, c: [4]palette.Rgb, hint: Vec3) void {
+        b.shadedUvQuad(p, n, c, hint, null);
+    }
+
+    pub fn shadedUvQuad(b: *Builder, p: [4]Vec3, n: [4]Vec3, c: [4]palette.Rgb, hint: Vec3, coords: ?[4][2]f32) void {
         for ([_][3]usize{ .{ 0, 1, 2 }, .{ 0, 2, 3 } }) |corner| {
             if (b.count + 3 > max_vertices) return;
 
             const face = p[corner[1]].sub(p[corner[0]]).cross(p[corner[2]].sub(p[corner[0]]));
             const order: [3]usize = if (face.dot(hint) >= 0) corner else .{ corner[0], corner[2], corner[1] };
 
+            if (coords) |uv| b.uv_triangles.append(std.heap.page_allocator, .{
+                .first = b.count,
+                .coords = .{ uv[order[0]], uv[order[1]], uv[order[2]] },
+            }) catch return;
             for (order) |k| {
                 b.style.color = c[k];
                 b.vertex(p[k], n[k]);

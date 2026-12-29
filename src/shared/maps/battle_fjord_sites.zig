@@ -52,11 +52,12 @@ fn piles(x0: f32, x1: f32, z0: f32, z1: f32, top: f32, gap: f32) void {
 
             if (foot > top - 0.4) continue;
 
-            ledger.note(.{ .pile = .{ .foot = vec(x, foot, z), .top = top, .wet = land.height(x, z) < 0.6 } });
-            forms.tube(6, vec(x, foot, z), vec(x, top, z), 0.19, 0.17, forms.seen(paint(forms.bark, t.tar)));
+            const wet = land.height(x, z) < 0.6;
+            ledger.note(.{ .pile = .{ .foot = vec(x, foot, z), .top = top, .wet = wet } });
+            forms.tubeEnds(6, vec(x, foot, z), vec(x, top, z), 0.19, 0.17, forms.seen(paint(forms.bark, t.piling(x, z))), if (wet) t.soaked else t.tar);
             forms.mass(x - 0.17, foot, z - 0.17, x + 0.17, top, z + 0.17);
 
-            if (land.height(x, z) < 0.6) forms.lathe(6, x, 0, z, &.{ .{ 0.34, -0.05 }, .{ 0.24, 0.1 }, .{ 0.19, 0.18 } }, small(paint(forms.smooth, .{ 150, 172, 186 })));
+            if (wet) forms.lathe(6, x, 0, z, &.{ .{ 0.34, -0.05 }, .{ 0.24, 0.1 }, .{ 0.19, 0.18 } }, small(paint(forms.smooth, .{ 150, 172, 186 })));
             if (i < nx and j % 2 == 0 and top - foot > 1.6) {
                 const x2 = x0 + (x1 - x0) * num(i + 1) / num(nx);
 
@@ -73,7 +74,7 @@ fn planking(x0: f32, x1: f32, z0: f32, z1: f32, top: f32) void {
     defer parts.craft = before;
     ledger.note(.{ .deck = .{ .x0 = x0, .x1 = x1, .z0 = z0, .z1 = z1, .top = top } });
     owner();
-    t.both(world, .{ x0, top - 0.22, z0 }, .{ x1, top, z1 }, .planks, t.grey_wood);
+    t.both(world, .{ x0, top - 0.22, z0 }, .{ x1, top, z1 }, if (x1 - x0 < z1 - z0) .wood else .planks, t.decking(x0, z0));
     forms.icicles(vec(x0, top - 0.2, z0), vec(x0, top - 0.2, z1), @intFromFloat(@abs(z0)));
 
     if (x1 - x0 < 5 and z1 - z0 > 5) {
@@ -375,7 +376,6 @@ fn quay() void {
 
         for ([_]f32{ 0.08, 0.5, 0.92 }) |k| works.tyre(90.72, 1.9, a + (b - a) * k);
 
-
         const before = t.swap(.swapped);
 
         defer parts.craft = before;
@@ -662,7 +662,8 @@ fn wreck() void {
 }
 
 fn camp() void {
-    for ([_][3]f32{ .{ -170, -762, 0 }, .{ -160, -764, 0 }, .{ -148, -752, 3 }, .{ -146, -738, 3 }, .{ -170, -724, 2 } }) |p| {
+    // Keep the Ice Road and Glacier Trail junction open to armor in both directions.
+    for ([_][3]f32{ .{ -182, -725, 0 }, .{ -159, -733, 0 }, .{ -148, -752, 3 }, .{ -146, -738, 3 }, .{ -170, -724, 2 } }) |p| {
         forms.tent(p[0], p[1], @intFromFloat(p[2]), t.signal, 9);
     }
 

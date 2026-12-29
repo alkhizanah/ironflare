@@ -148,7 +148,9 @@ Input mode is one of touch, keyboard and mouse, or pad. The last used input wins
 | Action | Keyboard and mouse | Pad |
 | --- | --- | --- |
 | Move, look | WASD, mouse | LS, RS |
-| Jump | Space | A |
+| Jump, wall jump | Space | A |
+| Hold a wall | keep holding Space against it | keep holding A |
+| Crouch, slide out of a sprint | Ctrl (hold) | B (press again to stand) |
 | Fire | LMB | RT |
 | Aim | RMB | LT |
 | Reload | R | X (tap) |
@@ -156,7 +158,7 @@ Input mode is one of touch, keyboard and mouse, or pad. The last used input wins
 | Grenade | G | RB |
 | Weapon next, previous | wheel, 1-4 | D-pad right, left |
 | Last weapon | Q | LB |
-| Knife | 5 | B, D-pad up |
+| Knife | 5 | D-pad up |
 | Throw gun | T | D-pad down |
 | Sprint, steady | Shift | L3 |
 | Enter, exit vehicle or jet | F | Y |
@@ -175,4 +177,30 @@ Input mode is one of touch, keyboard and mouse, or pad. The last used input wins
 | Fire, aim in a driven vehicle or jet | LMB, RMB | RB, LB |
 | Menus: choose, select, back, tabs | arrows, Enter, Esc, Q and E | D-pad or LS, A, B, LB and RB |
 
-There is no crouch, chat or emote in the game.
+There is no chat or emote in the game. On touch, the button below Jump crouches and slides; while flying it is Descend.
+
+## On-foot movement
+
+All of it runs in `movement.step` (`src/shared/movement.zig`) at 60 steps a second, and only when `Input.agile` is set. The client sets it for the local player outside badminton. Bots leave it off, so they walk and jump as before. The client owns its position. `InFlag.low` and `InFlag.slide` tell the server the pose, which sets the eye, the aim point for bots and the hit spheres other players see (protocol 33).
+
+| Move | Rule |
+| --- | --- |
+| Crouch | 3 m/s, body 1.25 m, eye 1.08 m, stays down until there is headroom for 1.7 m |
+| Slide | Crouch at 6.6 m/s or more (or land crouched at that speed). Adds 3 m/s up to 11, loses 6.5 m/s each second, ends under 3.8. Downhill pulls it up to 13. The boost rests for 2 s, a slide inside that time gets none |
+| Slide jump | Keeps the slide speed, which fades by about a third each second in the air |
+| Tired jumps | Launch speed 100, 88, 78, then 70 percent, back to full after 0.35 s on the ground |
+| Jump buffer | A press up to 0.1 s before landing counts. Late jumps off a ledge keep their 0.1 s |
+| Wall jump | A fresh press within 0.3 m of a wall: 7.2 m/s up, 5.2 m/s off it. Two per airtime, never from a wall facing the same way as the last one |
+| Air strafe | Turning while strafing above running speed gains speed up to 10.5 m/s |
+| Wall hold | Holding Jump while falling and pushing into a wall slips at 0.5 m/s for up to 0.9 s, once per airtime |
+
+### Ziplines (design only, not built)
+
+- Data: each map lists `Zipline{ from, to, sag }`, both ends at least 2.4 m above the ground with a clear standing spot under them. Keep the list outside the files in `tools/lighting.py` keys if possible, and have a map test sweep the player body along each line against the solids.
+- State: `Player.zip: ?struct { line: u8, t: f32, dir: i8 }`. `movement.step` handles it before jetpack and air movement. The position comes from the line and `t` alone, so it is the same on every machine.
+- Getting on: Use within 1.6 m of the line. The direction is the end nearest the view. Speed eases from the entry speed to 12 m/s over 0.4 s.
+- Getting off: Jump leaves with the line speed plus a normal jump, Crouch drops, the end stops the ride 0.8 m short. The same line cannot be caught again for 0.6 s.
+- Fighting: weapons work with hip spread, aiming is allowed for pistols and SMGs, reloading works. The standing hit spheres hang 2 m under the line.
+- Network: one more pose bit plus the line number in the input. The server checks that the sent position lies within 1 m of that line.
+- Bots: add both ends as one-way links in `nav.zig` with their travel time, after human testing.
+- Look: one cable and two posts per line, a loop sound from a real recording, no camera shake.

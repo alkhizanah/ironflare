@@ -17,8 +17,8 @@ CELLS = {
     "crown_a": (0, 256, 256, 256),
     "crown_b": (256, 256, 256, 256),
 }
-SAGE = [(70, 70, 50), (98, 99, 71), (128, 129, 95), (156, 156, 119), (184, 181, 143)]
-SAGE_WARM = [(78, 71, 49), (110, 102, 70), (142, 133, 94), (170, 159, 116), (196, 184, 142)]
+SAGE = [(46, 48, 36), (72, 84, 69), (110, 124, 100), (151, 160, 135), (193, 195, 167)]
+SAGE_WARM = [(68, 60, 43), (93, 94, 63), (130, 131, 91), (167, 166, 119), (201, 191, 150)]
 STRAW = [(104, 86, 56), (142, 120, 80), (172, 150, 106), (196, 176, 132)]
 CROWN = [(38, 42, 28), (58, 63, 42), (82, 86, 58), (108, 109, 74), (134, 132, 94)]
 TWIG = (86, 72, 58)
@@ -44,7 +44,7 @@ def shrub(size, palette, seed, density=1.0):
     boughs = []
 
     for k in range(int(118 * density)):
-        turn = rng.normal(0, 0.80)
+        turn = rng.normal(0.49, 0.54) if seed == 21 else rng.normal(0, 0.80)
         turn = float(np.clip(turn, -1.42, 1.42))
         reach = h * rng.uniform(0.52, 0.93) * (1 - 0.10 * abs(turn))
         boughs.append((rng.random(), turn, reach, w / 2 + rng.normal(0, 0.085) * w))
@@ -64,7 +64,7 @@ def shrub(size, palette, seed, density=1.0):
             draw.line(line[s : s + 2], fill=tuple(int(c * (0.55 + 0.3 * depth)) for c in TWIG) + (255,), width=max(2, int((1.7 - 0.13 * s) * SS)))
 
         for s in range(int(rng.uniform(30, 46))):
-            q = rng.uniform(0.07, 1.0) ** 0.75
+            q = rng.uniform(0.45 if seed == 21 else 0.07, 1.0) ** 0.75
             at = q * 8
             i = min(int(at), 7)
             f = at - i
@@ -81,6 +81,12 @@ def shrub(size, palette, seed, density=1.0):
             draw.polygon([(x, y), (mx - dy * r, my + dx * r), (mx + dy * r, my - dx * r)], fill=base)
             draw.polygon([(mx - dy * r, my + dx * r), (x + dx * n, y + dy * n), (mx + dy * r, my - dx * r)], fill=tip)
 
+    if seed == 21:
+        # Old grey snag in front of the windward gap.
+        stem = [(w * x, h * y) for x, y in ((.47, 1), (.435, .79), (.425, .62), (.33, .44), (.32, .35))]
+        for j in range(4):
+            draw.line(stem[j:j+2], fill=(150, 121, 79, 255), width=(5 - j) * SS)
+        draw.line([stem[2], (.41 * w, .36 * h), (.43 * w, .28 * h)], fill=(122, 106, 82, 255), width=6)
     return im
 
 
@@ -91,17 +97,20 @@ def straw(size, seed):
     draw = ImageDraw.Draw(im)
     ground = h - 2 * SS
 
-    for k in range(430):
-        depth = k / 430
-        root = rng.choice([-0.24, -0.05, 0.15], p=[0.22, 0.48, 0.30]) + rng.normal(0, 0.035)
-        lean = np.clip(rng.normal(root * 0.9, 0.46), -1.2, 1.2)
-        n = rng.uniform(0.30, 0.95) * h * (1 - 1.5 * abs(root + 0.05)) * (1 - 0.18 * abs(lean))
+    for k in range(310):
+        depth = k / 310
+        root = rng.choice([-0.30, -0.14, -0.04, 0.16, 0.28]) + rng.normal(0, 0.045)
+        lean = np.clip(rng.normal(root * 1.85, 0.36), -1.2, 1.2)
+        n = rng.uniform(0.30, 0.95) * h * (1 - 1.09 * abs(root + 0.05)) * (1 - 0.18 * abs(lean))
         x = w / 2 + root * w
         points = []
 
+        curl = (abs(root) * 1.75 + 0.05) * rng.uniform(0.69, 1.41)
         for s in range(6):
             q = s / 5
-            points.append((x + math.sin(lean * (0.5 + 0.8 * q)) * n * q, ground - math.cos(lean * (0.5 + 0.8 * q)) * n * q))
+            run = n * q * math.sin(lean) * (0.43 + 0.76 * q)
+            rise = n * q * (1 - 0.17 * abs(lean) - curl * q ** 2)
+            points.append((x + run, ground - max(0, rise)))
 
         for s in range(5):
             draw.line(points[s : s + 2], fill=pick(STRAW, 0.1 + 0.45 * s / 5 + 0.45 * depth, rng), width=max(1, int((2.0 - 0.22 * s) * SS * 0.62)))
@@ -119,7 +128,7 @@ def crown(size, seed):
     for _ in range(15):
         a = rng.uniform(0, math.tau)
         r = math.sqrt(rng.random()) * 0.30
-        puffs.append((0.5 + math.cos(a) * r * 1.12, 0.5 + math.sin(a) * r * 0.92, rng.uniform(0.09, 0.17)))
+        puffs.append((0.5 + math.cos(a) * r * 1.12, 0.5 + math.sin(a) * r * 0.92, rng.uniform(0.067, 0.145)))
 
     for x, y, r in puffs:
         for _ in range(3):
@@ -129,7 +138,7 @@ def crown(size, seed):
     puffs.sort(key=lambda p: -p[1])
 
     for x, y, r in puffs:
-        for _ in range(620):
+        for _ in range(470):
             a = rng.uniform(0, math.tau)
             d = math.sqrt(rng.random())
             px = (x + math.cos(a) * d * r * 1.15) * w
@@ -171,7 +180,7 @@ def brush_atlas():
     jobs = {
         "sage_a": lambda s: shrub(s, SAGE, 3),
         "sage_b": lambda s: shrub(s, SAGE_WARM, 8),
-        "sage_c": lambda s: shrub(s, SAGE, 21, 0.72),
+        "sage_c": lambda s: shrub(s, SAGE, 21, 0.35),
         "straw": lambda s: straw(s, 5),
         "crown_a": lambda s: crown(s, 12),
         "crown_b": lambda s: crown(s, 31),
@@ -187,6 +196,16 @@ def brush_atlas():
         alpha = np.clip((pre[..., 3:4] - 0.5) * 1.7 + 0.55, 0, 1) * 255
         sheet[y : y + h, x : x + w] = np.clip(np.concatenate([rgb, alpha], -1), 0, 255).astype(np.uint8)
 
+    # This hidden gutter sits beyond the reach of the leaves. Clamp both
+    # crown UVs to the interior so it cannot appear beside a cluster.
+    # A coarse, uninterrupted strip of fluted bark. The full height of
+    # the gutter allows fibres to follow the fork instead of a flat sample.
+    rng = np.random.default_rng(172)
+    y, x = np.mgrid[:224, :24]
+    grain = np.cos(x * 1.82 + .84 * np.sin(y * .075 + x * .73))
+    tone = 1 + .21 * grain + .11 * np.sin(x * .72 + y * .026) + rng.normal(0, .09, x.shape)
+    sheet[272:496, 244:268, :3] = np.clip(tone[..., None] * [96, 83, 71], 0, 255)
+    sheet[272:496, 244:268, 3] = 255
     return Image.fromarray(spread(sheet), "RGBA")
 
 
@@ -200,11 +219,14 @@ def cliff(size=(1024, 512)):
     grit = sheet.mean(-1)
     sway = noise(40, 1, 9, 0.5)
     chips = noise(41, 14, 160)
-    beds = v + sway * 0.007 + noise(43, 4, 40, 0.6) * 0.0045 + chips * 0.0016
+    beds = v + sway * 0.012 + noise(43, 4, 40, 0.6) * 0.006 + chips * 0.0016
     edges = np.array([0.0, 0.36, 0.43, 0.445, 0.53, 0.545, 0.60, 0.61, 0.70, 0.715, 0.735, 0.745, 0.84, 0.85, 0.885, 0.895, 1.0])
     value = np.array([0.84, 0.86, 0.92, 0.70, 1.00, 0.62, 0.90, 1.14, 1.08, 0.66, 0.78, 1.20, 1.10, 0.62, 0.80, 1.24, 1.16])
     rust = np.array([0.4, 0.6, 0.62, 1.0, 0.50, 1.0, 0.92, 0.16, 0.22, 1.0, 0.95, 0.05, 0.18, 0.95, 0.80, 0.0, 0.08])
-    band = np.interp(beds, edges, value)
+    # Some beds pinch out entirely. Keep the light cap discontinuous so
+    # the long-distance mips still read as rock instead of bright stripes.
+    intact = np.clip(0.56 + 0.26 * noise(48, 2, 14, 0.72), 0.16, 1)
+    band = 1 + (np.interp(beds, edges, value) - 1) * intact
     warm = np.interp(beds, edges, rust)
     ledges = edges[[2, 4, 6, 8, 10, 12, 14]]
     under = np.zeros(shape)
@@ -234,13 +256,14 @@ def cliff(size=(1024, 512)):
     broken = np.clip(0.55 + 0.45 * noise(93, 2, 24), 0, 1)
     shade = (1 + 0.075 * big_tone + 0.05 * small_tone * broken + 0.19 * big_lit + 0.10 * small_lit * broken)
     shade *= (1 - 0.52 * big * np.clip(broken + 0.35, 0, 1)) * (1 - 0.36 * small * broken) * (1 - 0.44 * under) * (1 - 0.22 * lines)
-    pale, iron = np.array([196, 112, 66.0]), np.array([150, 60, 40.0])
+    pale, iron = np.array([188, 123, 91.0]), np.array([152, 80, 59.0])
     stone = (pale + (iron - pale) * np.clip(warm * 0.88 + 0.12 * noise(44, 1, 12, 0.7), 0, 1)[..., None]) * (band * shade * (0.45 + 0.55 * grit))[..., None]
     gully = noise(131, 1.4, 11, 0.16, 1.6)
-    fan = np.clip(1 + (np.roll(gully, -3, 1) - np.roll(gully, 3, 1)) * 0.21 - np.clip(-gully - 0.8, 0, 1) * 0.12, 0.68, 1.2)
+    fan = np.clip(1 + (np.roll(gully, -3, 1) - np.roll(gully, 3, 1)) * 0.11 - np.clip(-gully - 0.8, 0, 1) * 0.08, 0.75, 1.2)
     rubble = noise(132, 60, 300, 1.0, 0.3)
     stones = np.clip(rubble - 1.25, 0, 1) - np.roll(np.clip(rubble - 1.25, 0, 1), -2, 0) * 0.9
-    dust = np.array([170, 106, 68.0]) * (fan * (1 + stones * 0.55 + chips * 0.045) * (0.93 + 0.16 * np.clip(v / 0.42, 0, 1)))[..., None]
+    weathering = 0.06 * noise(139, 3, 45) + 0.055 * chips
+    dust = np.array([169, 109, 83.0]) * (fan * (1 + stones * 0.43 + weathering) * (1.08 - 0.20 * np.clip(v / 0.42, 0, 1)))[..., None]
     slope = np.clip((0.40 + gully * 0.030 + chips * 0.006 - v) / 0.018, 0, 1)[..., None]
     rgb = stone * (1 - slope) + dust * slope
     scrub = np.clip((noise(303, 40, 170, 1.0, 0.8) - 1.75) / 0.3, 0, 1)[..., None] * slope * np.clip(1.1 - v / 0.34, 0, 1)[..., None]

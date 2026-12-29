@@ -316,6 +316,9 @@ const Memory = struct {
     bob_step: i64 = 0,
     grounded: bool = true,
     fall: f32 = 0,
+    slide: bool = false,
+    scuff: f32 = 0,
+    walls: u8 = 0,
     boost: bool = false,
     hit_marker: f32 = 0,
     hurt_flash: f32 = 0,
@@ -1634,7 +1637,21 @@ fn player(g: *const Game) void {
 
         mem.bob_step = step;
 
-        if (mem.grounded and !g.player.grounded and g.player.vel.y > 2) near(.jump, 0.55, 0.1);
+        if (g.player.walls > mem.walls or (mem.grounded and !g.player.grounded and g.player.vel.y > 2)) near(.jump, 0.55, 0.1);
+
+        if (g.player.slide) {
+            const pace = std.math.clamp(g.player.vel.flatLength() / 11, 0, 1);
+
+            if (!mem.slide) near(.land, 0.45, 0.08);
+
+            if (!mem.slide or @abs(g.time - mem.scuff) > 0.085) {
+                emit(stepClip(surfaceAt(feet), @mod(@floor(g.time * 12), 2) == 0), 0.42 * pace * settings.volume(.sfx), 0.62 + 0.16 * pace, 0);
+                mem.scuff = g.time;
+            }
+        }
+
+        mem.slide = g.player.slide;
+        mem.walls = g.player.walls;
 
         if (g.player.boost and !mem.boost) padWhoosh(null);
 

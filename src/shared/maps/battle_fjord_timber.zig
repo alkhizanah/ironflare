@@ -21,7 +21,9 @@ pub const tar = [3]f32{ 58, 50, 44 };
 pub const pine = [3]f32{ 136, 104, 70 };
 pub const bark = [3]f32{ 82, 70, 60 };
 pub const grey_wood = [3]f32{ 122, 116, 108 };
+pub const soaked = [3]f32{ 36, 43, 39 };
 pub const snow = [3]f32{ 198, 211, 228 };
+pub const snow_edge = [3]f32{ 152, 174, 196 };
 pub const slate = [3]f32{ 66, 68, 74 };
 pub const concrete = [3]f32{ 136, 136, 134 };
 pub const pale_concrete = [3]f32{ 128, 131, 133 };
@@ -262,8 +264,9 @@ fn blanket(f: Frame, k: f32, reach: f32, ridge: f32, pitch: f32, deep: f32, salt
         for (0..cols) |c| {
             const o = out[c] * reach * (if (c > 1) edge else 1);
 
-            g.p[r][c] = f.at(k * o, ridge - o * pitch + lift[c] * (if (c == 0) 1 else sag) + 0.01, z);
-            g.c[r][c] = if (c == cols - 1) .{ 160, 184, 210 } else snow;
+            const depth = lift[c] * (if (c == 0) 1 else sag);
+            g.p[r][c] = f.at(k * o, ridge - o * pitch + depth + 0.01, z);
+            g.c[r][c] = api.mix3(snow_edge, snow, api.terrain.smooth(0, 0.35, depth));
         }
     }
 
@@ -334,7 +337,7 @@ fn glint(f: Frame, face: Face, half: [2]f32, at: f32, wide: f32, low: f32, high:
 }
 
 fn glazing(f: Frame, face: Face, at: f32) forms.Coat {
-    const home = forms.spot(f.x + at * 1.7, f.z + 5.3 * @as(f32, @floatFromInt(@intFromEnum(face))), 97);
+    const home = forms.spot(f.x + at * 1.7, f.z + 5.3 * @as(f32, @floatFromInt(@backingInt(face))), 97);
 
     return forms.paint(forms.glass, if (home > 0.34) .{ 56, 78, 100 } else .{ 54, 64, 72 });
 }
@@ -363,9 +366,19 @@ fn sash(f: Frame, face: Face, half: [2]f32, at: f32, wide: f32, low: f32, high: 
 }
 
 pub fn worn(c: [3]f32, x: f32, z: f32) [3]f32 {
-    const k = 0.88 + 0.2 * forms.spot(x, z, 91);
+    const k = 0.85 + 0.26 * forms.spot(x, z, 91);
+    const age = forms.spot(x, z, 113);
+    const old = api.mix3(c, grey_wood, 0.22 * age * age);
 
-    return .{ c[0] * k, c[1] * k, c[2] * k };
+    return .{ old[0] * k, old[1] * k, old[2] * k };
+}
+
+pub fn decking(x: f32, z: f32) [3]f32 {
+    return api.mix3(.{ 95, 86, 77 }, .{ 140, 135, 125 }, forms.spot(x, z, 135));
+}
+
+pub fn piling(x: f32, z: f32) [3]f32 {
+    return api.mix3(tar, .{ 96, 82, 70 }, 0.7 * forms.spot(x, z, 153));
 }
 
 pub const Hall = struct {

@@ -96,10 +96,13 @@ fn pebbleModel(base: palette.Rgb) rl.Model {
     var b: mesh.Builder = .{};
     const sides = 6;
 
-    for (0..3) |i| {
+    const gravel = frontierTown() or forestCamp();
+    const count: usize = if (gravel) 1 else 3;
+
+    for (0..count) |i| {
         const fi: f32 = @floatFromInt(i);
         const middle: Vec3 = .{ .x = @cos(fi * 2.1) * 0.10 * fi, .z = @sin(fi * 2.1) * 0.09 * fi };
-        const s = 0.066 - fi * 0.014;
+        const s = if (gravel) 0.093 else 0.066 - fi * 0.014;
         const h = s * (0.62 + hash(@intCast(i), 41, 7) * 0.2);
         const tint = 0.84 + hash(@intCast(i), 43, 7) * 0.2;
         const turn = fi * 1.3;
@@ -121,7 +124,7 @@ fn pebbleModel(base: palette.Rgb) rl.Model {
                 n[e + 1] = (Vec3{ .x = out.x, .y = 0.35, .z = out.z }).normalize();
             }
 
-            if (i > 0) {
+            if (gravel or i > 0) {
                 b.smoothTri(p, n, .{ top, foot, foot });
                 continue;
             }
@@ -152,23 +155,48 @@ fn sheetCard(b: *mesh.Builder, corners: [4]Vec3, normal: Vec3, cell_at: Cell, ti
     b.smoothUvTri(.{ corners[0], corners[2], corners[3] }, @splat(normal), @splat(tint), .{ .{ left, low }, .{ right, top }, .{ left, top } });
 }
 
-fn tuftModel(cards: usize, cell_at: Cell, height: f32, lean: f32, seed: u32) rl.Model {
-    var b: mesh.Builder = .{};
+// Spread each fan over the soil so all blades don't emerge at one point.
+// The dry and meadow charts share this footprint and the same six Low faces.
+fn grassFan(b: *mesh.Builder, cell_at: Cell, height: f32, lean: f32, seed: u32) void {
+    const count: usize = switch (propart.nearDetail()) {
+        0 => 3,
+        1 => 4,
+        else => 6,
+    };
+    const dry = frontierTown();
     const half = height * cell_at.w / cell_at.h / 2;
-
-    for (0..cards) |i| {
-        const a = (@as(f32, @floatFromInt(i)) + 0.3 * hash(@intCast(i), 21, seed)) * 3.1416 / @as(f32, @floatFromInt(cards));
-        const across: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
+    for (0..count) |i| {
+        const k: i32 = @intCast(i);
+        const angle = @as(f32, @floatFromInt(i)) * 2.39996 + 0.44 * hash(k, 21, seed);
+        const across: Vec3 = .{ .x = @cos(angle), .z = @sin(angle) };
         const out: Vec3 = .{ .x = -across.z, .z = across.x };
-        const root = out.scale(-height * 0.06);
-        const top = root.add(out.scale(height * lean)).add(.{ .y = height });
-        const side = across.scale(half);
-        const light: u8 = @intFromFloat(226 + 28 * hash(@intCast(i), 25, seed));
-
-        sheetCard(&b, .{ root.sub(side), root.add(side), top.add(side), top.sub(side) }, out.scale(-1).add(.{ .y = 0.2 }).normalize(), cell_at, @splat(light));
+        const outer = i >= 3;
+        const tall = height * (0.74 + 0.31 * hash(k, 22, seed)) * @as(f32, if (outer) 0.71 else 1);
+        // A bunchgrass has a compact crown. Let the extra outer blades
+        // arch out of the same foot instead of starting on a hollow ring.
+        const spread: f32 = if (dry) 0.025 + hash(k, 26, seed) * 0.078 else if (outer) 0.45 else 0.17;
+        const root = out.scale(height * spread).add(.{ .y = -0.01 });
+        const bend: f32 = if (dry and outer) lean + 0.26 else lean;
+        const top = root.add(out.scale(tall * bend)).add(.{ .y = tall });
+        const side = across.scale(half * (0.84 + 0.20 * hash(k, 23, seed)));
+        const light: u8 = @intFromFloat(224 + 30 * hash(k, 25, seed));
+        const cool = scaled(.{ 202, 207, 184 }, if (dry) 0.52 else 0.73);
+        const foot = out.scale(0.16).add(.{ .y = 0.99 });
+        const tip = out.scale(0.48).add(.{ .y = 0.88 });
+        const left = (cell_at.x + 0.5) / sheet_size;
+        const right = (cell_at.x + cell_at.w - 0.5) / sheet_size;
+        const low = (cell_at.y + cell_at.h - 0.5) / sheet_size;
+        const high = (cell_at.y + 0.5) / sheet_size;
+        const base = side.scale(if (dry) 0.61 else 0.86);
+        b.smoothUvTri(.{ root.sub(base), root.add(base), top.add(side) }, .{ foot, foot, tip }, .{ cool, cool, @splat(light) }, .{ .{ left, low }, .{ right, low }, .{ right, high } });
+        b.smoothUvTri(.{ root.sub(base), top.add(side), top.sub(side) }, .{ foot, tip, tip }, .{ cool, @splat(light), @splat(light) }, .{ .{ left, low }, .{ right, high }, .{ left, high } });
     }
+}
 
-    const model = rl.LoadModelFromMesh(b.finish());
+fn tuftModel(cell_at: Cell, height: f32, lean: f32, seed: u32) rl.Model {
+    var b: mesh.Builder = .{};
+    grassFan(&b, cell_at, height, lean, seed);
+    const model = rl.LoadModelFromMesh(b.finishIndexed());
 
     propart.plantSheet(model);
 
@@ -256,7 +284,12 @@ fn litterModel(seed: u32) rl.Model {
     var b: mesh.Builder = .{};
     const leaves = [_]Cell{ .{ .x = 254, .y = 450, .w = 36, .h = 62 }, .{ .x = 318, .y = 450, .w = 36, .h = 62 }, .{ .x = 382, .y = 450, .w = 36, .h = 62 } };
 
-    for (0..7) |i| {
+    // In Forest Camp we scatter the other six quads as standing grass.
+    // Custom woodland maps keep their original three-card fan.
+    const woodland = terrain.current == .forest;
+    if (woodland and !forestCamp()) grassFan(&b, fan_cell, 0.19, 0.43, seed);
+    const leaves_n: usize = if (forestCamp()) 1 else if (woodland) 4 else 7;
+    for (0..leaves_n) |i| {
         const ang = @as(f32, @floatFromInt(i)) * 2.1 + @as(f32, @floatFromInt(seed));
         const rad = hash(@intCast(i), 31, seed) * 0.35;
         const middle: Vec3 = .{ .x = @cos(ang) * rad, .y = 0.026 + @as(f32, @floatFromInt(i)) * 0.002, .z = @sin(ang) * rad };
@@ -274,6 +307,55 @@ fn litterModel(seed: u32) rl.Model {
 
     propart.plantSheet(model);
 
+    return model;
+}
+
+fn forestCamp() bool {
+    return terrain.current == .forest and shared.maps.stage == null;
+}
+
+fn frontierTown() bool {
+    return terrain.current == .desert and shared.maps.stage == null;
+}
+
+// Each sprig has a woody stem in the shared plant sheet. Gather their
+// roots together and splay the shorter outer branches away from the crown.
+fn sageModel() rl.Model {
+    var b: mesh.Builder = .{};
+    const count: usize = switch (propart.nearDetail()) {
+        0 => 5,
+        1 => 7,
+        else => 10,
+    };
+    for (0..count) |i| {
+        const k: i32 = @intCast(i);
+        const a = @as(f32, @floatFromInt(i)) * 2.39996 + 0.35 * hash(k, 27, 33);
+        const out: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
+        const side = (Vec3{ .x = -out.z, .z = out.x }).scale(0.22 + hash(k, 28, 32) * 0.09);
+        const spread: f32 = if (i < 2) 0.11 else 0.27 + 0.13 * hash(k, 28, 30);
+        const root = out.scale(spread * 0.105).add(.{ .y = -0.02 });
+        const tip = root.add(out.scale(spread)).add(.{ .y = 0.74 - spread * 0.79 + 0.06 * hash(k, 30, 31) });
+        const chart: Cell = if (i >= 2 and i % 3 == 2)
+            .{ .x = 1, .y = 321, .w = 318, .h = 190 }
+        else
+            .{ .x = if (i % 2 == 0) 1 else 257, .y = 1, .w = 254, .h = 318 };
+        const normal = out.scale(0.58).add(.{ .y = 0.82 });
+        const shade = scaled(.{ 220, 216, 209 }, 0.78 + 0.22 * hash(k, 24, 31));
+
+        const foot = side.scale(0.72);
+        sheetCard(&b, .{ root.sub(foot), root.add(foot), tip.add(side), tip.sub(side) }, normal, chart, shade);
+    }
+    // One two-face mat of fallen twigs follows the same ground tangent
+    // as the woody base. Reuse the brush chart and the sage draw.
+    sheetCard(&b, .{
+        .{ .x = -0.34, .y = 0.043, .z = 0.35 },
+        .{ .x = 0.39, .y = 0.046, .z = 0.29 },
+        .{ .x = 0.30, .y = 0.044, .z = -0.33 },
+        .{ .x = -0.36, .y = 0.049, .z = -0.38 },
+    }, .{ .y = 1 }, .{ .x = 321, .y = 321, .w = 190, .h = 190 }, .{ 133, 127, 124 });
+
+    const model = rl.LoadModelFromMesh(b.finishIndexed());
+    propart.sageSheet(model);
     return model;
 }
 
@@ -417,9 +499,21 @@ fn init() void {
 
     pebbles.model = pebbleModel(.{ 122, 108, 86 });
     stones.model = pebbleModel(.{ 96, 94, 90 });
-    flowers[0].model = flowerModel(0, 0.27, 3);
-    flowers[1].model = flowerModel(1, 0.25, 4);
-    litter.model = if (frontier()) tuftModel(3, .{ .x = 240, .y = 352, .w = 128, .h = 96 }, 0.30, 0.18, 17) else litterModel(5);
+    if (forestCamp()) {
+        flowers[0].model = meadowModel(false);
+        flowers[1].model = meadowModel(true);
+    } else if (terrain.current == .forest) {
+        // Use the existing six-triangle bloom slots for mixed meadow grasses.
+        flowers[0].model = tuftModel(fan_cell, 0.26, 0.24, 3);
+        flowers[1].model = tuftModel(fan_cell, 0.31, 0.34, 4);
+    } else if (frontierTown()) {
+        flowers[0].model = sageModel();
+    } else {
+        flowers[0].model = flowerModel(0, 0.27, 3);
+        flowers[1].model = flowerModel(1, 0.25, 4);
+    }
+    const straw: Cell = .{ .x = 240, .y = 352, .w = 128, .h = 96 };
+    litter.model = if (frontierTown()) tuftModel(straw, 0.49, 0.32, 17) else if (frontier()) tuftModel(straw, 0.30, 0.18, 17) else litterModel(5);
     buildMask();
 }
 
@@ -521,6 +615,167 @@ fn cell(ix: i32, iz: i32, biome: ?[*]const u8) ?Item {
     return .{ .m = m, .x = x, .z = z, .set = kind };
 }
 
+// Preserve the full width of Main Street, the four cross streets and plaza.
+fn streetGap(x: f32, z: f32) f32 {
+    const dx = x - terrain.town_center[0];
+    const dz = z - terrain.town_center[1];
+    var gap = terrain.roadDistance(x, z) - terrain.road_half;
+    if (@abs(dx) < terrain.town_half[0] + 2) gap = @min(gap, @min(@abs(dz + 28), @abs(dz - 30)) - 3.5);
+    if (@abs(dz) < terrain.town_half[1] + 2) gap = @min(gap, @min(@abs(dx + 34), @abs(dx - 42)) - 3.5);
+
+    const mx = x - terrain.market[0];
+    const mz = z - terrain.market[1];
+    return @min(gap, @sqrt(mx * mx + mz * mz) - terrain.market[2]);
+}
+
+fn frontierSite(x: f32, z: f32) bool {
+    if (@abs(x) > terrain.play or @abs(z) > terrain.play or blocked(x, z)) return false;
+    const gap = streetGap(x, z);
+    if (gap < 0.32) return false;
+    if (gap > 3.8 and terrain.townMask(x, z) > 0.94 and !nearProp(x, z)) return false;
+    if (terrain.sea()) |s| {
+        if (s.offshore(x, z) > -0.8) return false;
+    }
+    return true;
+}
+
+fn frontierPlant(x: f32, z: f32, yaw: f32, scale: f32, sage: bool) ?Item {
+    const n = terrain.normal(x, z);
+    if (n.y < 0.82) return null;
+
+    // Fit the feet to the local tangent plane while stems stay upright.
+    var basis = mesh.Basis.yawed(yaw);
+    basis.x.y = -n.dot(basis.x) / n.y;
+    basis.z.y = -n.dot(basis.z) / n.y;
+    const pos: Vec3 = .{ .x = x, .z = z, .y = terrain.height(x, z) - 0.026 };
+
+    return .{ .m = mesh.transform(pos, basis, scale), .x = x, .z = z, .set = if (sage) 0 else 4 };
+}
+
+// This runs once when baking cover, before the ordinary spatial sort.
+// Each original 30-face pebble group funds a 6-face stone, a 12-face
+// sage and two 6-face straw tufts on Low. Single tufts stay at six faces.
+fn frontierPatch(list: *std.ArrayList(Item), ix: i32, iz: i32, it: Item) !void {
+    const gpa = std.heap.page_allocator;
+    const single = it.set == 4;
+    if (!single) try list.append(gpa, it);
+    const angle = hash(ix, iz, 14) * 6.283;
+    const size = 0.89 + 0.60 * hash(ix, iz, 15);
+    const sage = !single and hash(ix, iz, 16) < 0.68;
+    var centre_plant: ?Item = null;
+
+    // A road sample pays for its own shoulder. Elsewhere search a short
+    // spiral for shelter at a wall or rock, leaving gaps in the open sand.
+    const line = terrain.roadLine(it.z);
+    const side: f32 = if (it.x < line) -1 else 1;
+    const shoulder = line + side * (terrain.road_half + 0.93 + 1.3 * hash(ix, iz, 17));
+    const base = if (@abs(it.x - line) < terrain.road_half + 0.8) shoulder else it.x;
+    for (0..12) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const a = angle + fi * 2.39996;
+        const x = base + @cos(a) * fi * 0.38;
+        const z = it.z + @sin(a) * fi * 0.38;
+        if (!frontierSite(x, z)) continue;
+        if (i < 5 and !nearProp(x, z) and streetGap(x, z) > 2.8) continue;
+        centre_plant = frontierPlant(x, z, angle, size, sage);
+        if (centre_plant != null) break;
+    }
+    const plant = centre_plant orelse return;
+    try list.append(gpa, plant);
+    if (single) return;
+
+    for (0..2) |j| {
+        const salt: u32 = @intCast(j * 8);
+        const distance = (0.33 + 0.52 * hash(ix, iz, 21 + salt)) * size;
+        const scale = (0.58 + 0.54 * hash(ix, iz, 22 + salt)) * size;
+        const yaw = hash(ix, iz, 23 + salt) * 6.283;
+        for (0..4) |k| {
+            const a = angle + @as(f32, @floatFromInt(j)) * 1.73 + @as(f32, @floatFromInt(k)) * 2.4;
+            const x = plant.x + @cos(a) * distance;
+            const z = plant.z + @sin(a) * distance;
+            if (!frontierSite(x, z)) continue;
+            const tuft = frontierPlant(x, z, yaw, scale, false) orelse continue;
+            try list.append(gpa, tuft);
+            break;
+        }
+    }
+}
+
+// A short strip of bent blades follows the terrain tangent. Randomize each
+// strip in the group separately so neighbouring tips break up the skyline.
+fn meadowModel(tall: bool) rl.Model {
+    var b: mesh.Builder = .{};
+    const w: f32 = if (tall) 0.25 else 0.29;
+    const h: f32 = if (tall) 0.30 else 0.158;
+    const base: palette.Rgb = if (tall) .{ 69, 82, 75 } else .{ 75, 85, 77 };
+    const top: palette.Rgb = if (tall) .{ 141, 171, 162 } else .{ 157, 172, 151 };
+    const u = (fan_cell.x + 1.0) / sheet_size;
+    const v = (fan_cell.y + 1.0) / sheet_size;
+    const a = (fan_cell.x + fan_cell.w - 1.0) / sheet_size;
+    const d = (fan_cell.y + fan_cell.h - 1.0) / sheet_size;
+    const left: Vec3 = .{ .x = -w * 0.83 };
+    const right: Vec3 = .{ .x = w * 0.83 };
+    const tip_l: Vec3 = .{ .x = -w, .y = h * 0.91, .z = -0.12 };
+    const tip_r: Vec3 = .{ .x = w, .y = h, .z = -0.065 };
+    const foot: Vec3 = .{ .y = 1 };
+    const tip: Vec3 = .{ .y = 0.90, .z = 0.435 };
+    b.smoothUvTri(.{ left, right, tip_r }, .{ foot, foot, tip }, .{ base, base, top }, .{ .{ u, d }, .{ a, d }, .{ a, v } });
+    b.smoothUvTri(.{ left, tip_r, tip_l }, .{ foot, tip, tip }, .{ base, top, top }, .{ .{ u, d }, .{ a, v }, .{ u, v } });
+    const model = rl.LoadModelFromMesh(b.finishIndexed());
+    propart.plantSheet(model);
+    return model;
+}
+
+// Spend the original pebble and litter budget on a broken verge. Sample
+// only the original grass biome. Reject water, hard surfaces and cover.
+fn meadowPatch(list: *std.ArrayList(Item), ix: i32, iz: i32, it: Item, biome: ?[*]const u8) !void {
+    const gpa = std.heap.page_allocator;
+    const stones_here = it.set == 2 or it.set == 3;
+    if (stones_here or it.set == 4) try list.append(gpa, it);
+    const faces: usize = if (stones_here) 30 else if (it.set == 4) 14 else 6;
+    const fixed: usize = if (stones_here) 6 else if (it.set == 4) 2 else 0;
+    const count = (faces * (2 + @as(usize, propart.nearDetail())) / 2 - fixed) / 2;
+    const turn = hash(ix, iz, 112) * 6.283;
+    var hub_x = it.x;
+    var hub_z = it.z;
+    var planted: usize = 0;
+    // Find a grassy verge for samples on a trail. Once the hub is set,
+    // spread the blades around it. Keep the ordinary per-set batch limits.
+    for (0..count * 3 + 6) |i| {
+        if (planted == count) break;
+        const salt: u32 = @intCast(i * 6 + 130);
+        const a = turn + 2.39996 * @as(f32, @floatFromInt(i));
+        const seeking = planted == 0;
+        // Give mature patches a full fringe of shorter, scattered blades.
+        const spread: f32 = if (stones_here) 2.05 else 1.14;
+        const r = if (seeking) @min(3.9, @as(f32, @floatFromInt(i)) * 0.38) else 0.15 + hash(ix, iz, salt) * spread;
+        const x = hub_x + @cos(a) * r;
+        const z = hub_z + @sin(a) * r;
+        if (@abs(x) > terrain.play or @abs(z) > terrain.play or blocked(x, z)) continue;
+        if (groundClass(x, z, biome) != .grass) continue;
+        const y = terrain.height(x, z);
+        if (terrain.sea()) |s| {
+            if (s.offshore(x, z) > -0.28) continue;
+        }
+        const n = terrain.normal(x, z);
+        if (n.y < 0.84) continue;
+        if (seeking) {
+            hub_x = x;
+            hub_z = z;
+        }
+        var basis = mesh.Basis.yawed(a + hash(ix, iz, salt + 1) * 1.42);
+        basis.x.y = -n.dot(basis.x) / n.y;
+        basis.z.y = -n.dot(basis.z) / n.y;
+        const scale = 0.69 + hash(ix, iz, salt + 2) * 0.70;
+        const fringe = if (seeking) 0 else @min(r / spread, 1);
+        basis.y.y *= 1.09 - 0.38 * fringe;
+        const mat = mesh.transform(.{ .x = x, .y = y - 0.013, .z = z }, basis, scale);
+        const dense = nearProp(x, z) or hash(ix, iz, salt + 3) < 0.34;
+        try list.append(gpa, .{ .x = x, .z = z, .m = mat, .set = if (dense) 1 else 0 });
+        planted += 1;
+    }
+}
+
 fn bucketOf(v: f32) usize {
     const half = @as(f32, @floatFromInt(buckets_n)) * bucket / 2;
 
@@ -546,7 +801,14 @@ fn bake() void {
         var ix = -lim;
 
         while (ix <= lim) : (ix += 1) {
-            if (cell(ix, iz, biome)) |it| list.append(gpa, it) catch return;
+            const it = cell(ix, iz, biome) orelse continue;
+            if (frontierTown()) {
+                frontierPatch(&list, ix, iz, it) catch return;
+            } else if (forestCamp()) {
+                meadowPatch(&list, ix, iz, it, biome) catch return;
+            } else {
+                list.append(gpa, it) catch return;
+            }
         }
     }
 
@@ -733,7 +995,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     const d = eye.sub(centre);
 
-    if (d.x * d.x + d.z * d.z > 16) {
+    if (centre.y == -1e6 or d.x * d.x + d.z * d.z > 16) {
         centre = eye;
         rebuild(eye);
         upload();
@@ -742,8 +1004,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     r.setSway(4);
     drawSet(r, 0, true);
     drawSet(r, 1, true);
+    // Standing straw needs the same two-sided leaf lighting as the sage.
+    // The static leaf litter uses the ordinary unbent path.
+    if (frontierTown()) drawSet(r, 4, true);
     r.setSway(0);
     drawSet(r, 2, false);
     drawSet(r, 3, false);
-    drawSet(r, 4, true);
+    if (!frontierTown()) drawSet(r, 4, true);
 }

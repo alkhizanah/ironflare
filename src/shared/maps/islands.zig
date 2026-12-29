@@ -34,26 +34,27 @@ pub const def: api.Def = .{
     .palette = .{
         .sun_dir = .{ -0.528, 0.689, -0.497 },
         .sun_elevation = 0.76,
-        .sun_tint = .{ 1.10, 1.02, 0.92 },
+        .sun_tint = .{ 1.05, 1.01, 0.96 },
         .grade_tint = .{ 1, 1, 1 },
-        .grade_sat = 1.12,
+        .grade_sat = 1.0,
         .fog = 0.0017,
         .fog_color = .{ 0.61, 0.78, 0.88 },
         .amb_sky = .{ 0.86, 0.98, 1.13 },
         .amb_ground = .{ 0.78, 0.76, 0.65 },
         .shade_tint = .{ 0.92, 0.97, 1.04 },
-        .zenith = .{ 0.12, 0.33, 0.58 },
+        .zenith = .{ 0.38, 0.57, 0.82 },
         .ao = 0.72,
-        .sun_light = .{ 1.06, 0.94, 0.78 },
+        .sun_light = .{ 0.97, 0.90, 0.80 },
         .sky_fill = .{ 0.54, 0.63, 0.74 },
-        .ground_fill = .{ 0.60, 0.59, 0.55 },
+        // The whitewashed terraces throw light into the harbour lanes.
+        .ground_fill = .{ 0.69, 0.68, 0.65 },
         .haze = 0.36,
         .sun_disk = 0.82,
         .fog_start = 35,
         .cloud_horizon = 0.20,
         .sky = "harbour_noon",
         .sky_sun = 0.60,
-        .sky_blend = 0.61,
+        .sky_blend = 1.0,
     },
     .backdrop = .{ 34, 112, 150 },
     // The open-water disc meets the last row of coastal terrain just below
@@ -338,19 +339,20 @@ fn swell(x: f32, z: f32) f32 {
     return 0.50 * tuft(x, z, 0.72) + 0.50 * tuft(x + 37, z - 11, 0.38) + 0.38 * tr.fbm(x * 1.2 + 17, z * 1.2 - 23);
 }
 
-fn meadow(x: f32, z: f32, bare: f32) [3]f32 {
+fn meadow(x: f32, z: f32, bare: f32, shelter: f32) [3]f32 {
     const reach = 0.2;
     const patch = tr.fbm(x * 0.11 + 17, z * 0.11 - 3);
     const fine = tr.fbm(x * 0.9 - 7, z * 0.9 + 5);
     const clump = tuft(x, z, 0.72);
     const blade = tuft(x + 37, z - 11, 0.38);
-    const soil = mix3(.{ 164, 135, 92 }, .{ 150, 121, 79 }, fine);
-    const straw = mix3(.{ 151, 124, 74 }, .{ 139, 115, 65 }, tr.smooth(0.3, 0.7, patch));
-    const green = mix3(.{ 104, 108, 54 }, .{ 120, 117, 60 }, fine);
+    const soil = mix3(.{ 160, 136, 110 }, .{ 126, 102, 80 }, fine);
+    const straw = mix3(.{ 166, 138, 92 }, .{ 130, 106, 66 }, tr.smooth(0.3, 0.7, patch));
+    const green = mix3(.{ 68, 86, 47 }, .{ 110, 119, 61 }, fine);
     const cover = tr.smooth(0.02, 0.36, @max(clump, blade * 0.85) + 0.24 + (patch - 0.5) * 0.6 - bare);
-    const kind = speck(@intFromFloat(@floor(x / 1.9)), @intFromFloat(@floor(z / 1.9)));
-    const fresh = tr.smooth(0.46, 0.62, patch * 0.72 + kind * 0.40) * tr.smooth(0.05, 0.35, clump);
-    var c = mix3(soil, mix3(straw, green, fresh * 0.72), cover);
+    // Keep the driest straw on the exposed ridges. Beneath the olives,
+    // grass follows the larger moisture patches across individual tufts.
+    const fresh = tr.smooth(0.38, 0.59, patch + 0.17 * shelter + (fine - 0.47) * 0.31);
+    var c = mix3(soil, mix3(straw, green, fresh * (0.3 + 0.4 * shelter)), cover);
 
     if (speck(@intFromFloat(@floor(x / 0.44)), @intFromFloat(@floor(z / 0.44))) > 0.965 - bare * 0.08) c = mix3(c, .{ 206, 190, 160 }, 0.6);
 
@@ -372,43 +374,41 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     if (villageMask(x, z) > 0.5) {
         const wind = tr.fbm(x * 0.095 + 5, z * 0.10 - 12);
-        const paving = mix3(.{ 193, 179, 155 }, .{ 217, 201, 174 }, tr.smooth(0.28, 0.75, wind));
+        const paving = mix3(.{ 172, 163, 148 }, .{ 200, 188, 168 }, tr.smooth(0.28, 0.75, wind));
         return shade(paving, light * (0.95 + fleck * 0.10));
     }
 
     if (z < vz0 + 20 and @abs(x) < quay_end + 2) return shade(mix3(.{ 204, 189, 159 }, .{ 188, 172, 142 }, fleck), light);
 
-    if (h < sea_y + 1.4 and cd < 9) {
-        const shingle = mix3(.{ 200, 184, 148 }, .{ 214, 194, 152 }, fleck);
-        return shade(mix3(.{ 182, 165, 141 }, shingle, tr.smooth(0.1, 3.8, cd)), light);
-    }
-
     const g = groveMask(x, z);
 
-    if (slope > 0.42 and cd < 24) {
-        const band = @sin(h * 2.2 + fleck * 2) * 0.5 + 0.5;
-
-        return shade(mix3(.{ 193, 186, 159 }, .{ 145, 140, 122 }, band * 0.8), light);
-    }
-
-    if (slope > 0.34 and g > 0.4) {
-        const course = @mod(h * 2.6, 1.0);
-        const stone = mix3(.{ 181, 166, 139 }, .{ 150, 138, 115 }, if (course < 0.18) 1 else fleck * 0.6);
-
-        return shade(stone, light);
-    }
-
     const pd = pathDistance(x, z);
-    const hillside = meadow(x, z, tr.smooth(0.12, 0.34, slope) * 0.3);
+    const grit = tr.fbm(x * 1.34 - 16, z * 1.17 + 9);
+    const ledge = tr.smooth(0.13, 0.41, slope + (fleck - 0.5) * 0.24 + (grit - 0.47) * 0.16);
+    const hillside = if (ledge >= 1) [3]f32{ 0, 0, 0 } else meadow(x, z, ledge * 0.3, g);
     // Cultivated terraces keep a strip of dry earth between each grassy bank.
     const row = @sin(h * 1.65 + x * 0.22 + fleck * 1.3);
     const tilth = mix3(.{ 146, 119, 87 }, .{ 137, 143, 96 }, tr.smooth(-0.64, 0.38, row));
-    const field = mix3(hillside, tilth, g * 0.45);
-    const ledge = tr.smooth(0.16, 0.42, slope + (fleck - 0.5) * 0.16);
-    const base = mix3(field, .{ 176, 171, 150 }, ledge * 0.88);
-    const path = mix3(.{ 184, 160, 121 }, .{ 206, 187, 148 }, fleck);
-    const verge = pd + (fleck - 0.48) * 2.2;
-    return shade(mix3(path, base, tr.smooth(0.9, 3.4, verge)), light);
+    const field = mix3(hillside, tilth, g * 0.32);
+    const core = mix3(.{ 146, 139, 122 }, .{ 206, 196, 173 }, tr.smooth(0.28, 0.63, fleck + (grit - 0.47) * 0.5));
+    const joint = @mod(h * 1.53 + x * 0.06 + (fleck - 0.47) * 0.54 + grit * 0.17, 1.0);
+    const limestone = mix3(core, .{ 106, 99, 85 }, (1 - tr.smooth(0.035, 0.15, @abs(joint - 0.5))) * 0.72);
+    const base = mix3(field, limestone, ledge);
+    const verge = pd + (fleck - 0.48) * 2.2 + (grit - 0.47) * 1.52;
+    const chips = tr.smooth(0.49, 0.67, grit) * tr.smooth(0.45, 1.66, verge);
+    const path = mix3(mix3(.{ 167, 145, 108 }, .{ 203, 185, 151 }, fleck), core, chips);
+    const land = mix3(path, base, tr.smooth(1.02, 2.66, verge));
+
+    // Combine elevation and distance so low coves carry a wider strip of
+    // wet sand than the steep banks. Feather the upper beach into the scrub.
+    const bank = cd + (fleck - 0.47) * 3.2;
+    const beach = (1 - tr.smooth(5, 10, bank)) * (1 - tr.smooth(0.86, 1.92, h - sea_y));
+    if (beach <= 0) return shade(land, light);
+
+    const wet = 1 - tr.smooth(0.16, 0.88, h - sea_y + bank * 0.075);
+    const shingle = mix3(.{ 185, 168, 137 }, .{ 227, 213, 179 }, fleck);
+    const strand = mix3(mix3(shingle, .{ 129, 118, 102 }, wet), limestone, tr.smooth(0.45, 0.65, grit + ledge * 0.26) * 0.74);
+    return shade(mix3(land, strand, beach), light);
 }
 
 var occ: [430 * 430]u8 = undefined;

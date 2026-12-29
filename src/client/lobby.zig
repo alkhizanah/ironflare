@@ -64,6 +64,10 @@ const online_options = [_]Option{
     .{ .name = "Join room", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
 };
 
+const race_options = online_options ++ [_]Option{
+    .{ .name = "Ranked race", .note = "Alone, 3 laps, for the leaderboard", .art = .{ .icon = .trophy } },
+};
+
 const mode_options = [_]Option{
     .{ .name = "Free for all", .note = "Every soldier alone", .art = .{ .icon = .crosshair } },
     .{ .name = "Team 3v3", .note = "First team to 20 kills", .art = .{ .digits = "3v3" } },
@@ -372,6 +376,7 @@ fn reasonText(r: shared.net.Reason) [:0]const u8 {
         .bad_name => "Name needs 2 to 12 letters or digits",
         .bad_pass => "Password needs at least 6 characters",
         .no_login => "Sign in again",
+        .private => "That is someone's ranked race",
         _ => "Server refused",
     };
 }
@@ -411,6 +416,10 @@ fn pageHeadTint(v: View, title: [:0]const u8, sub: [:0]const u8, tint: rl.Color,
 }
 
 const OnlineMode = homeview.Mode;
+
+fn onlineOptions(mode: OnlineMode) []const Option {
+    return if (mode == .racing) &race_options else &online_options;
+}
 
 fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
     const c = frame.chrome();
@@ -511,7 +520,7 @@ const Row = struct {
 fn notesWidth(g: Grid) f32 {
     var most: f32 = 0;
 
-    inline for (.{ online_options, length_options, mode_options }) |set| {
+    inline for (.{ race_options, length_options, mode_options }) |set| {
         for (set) |o| most = @max(most, frame.width(theme.body, o.note, note_cap * g.s));
     }
 
@@ -571,7 +580,8 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
     return chosen;
 }
 
-const SetupResult = enum { none, back, start };
+const SetupResult = enum { none, back, start, ranked };
+const ranked_focus = 5;
 
 var race_map: Map = .forest_race;
 var setup_online = false;
@@ -785,6 +795,17 @@ fn raceStepper(key: u32, r: rl.Rectangle, g: Grid, s: f32, label: [:0]const u8, 
     return if (up) 1 else if (down) -1 else 0;
 }
 
+fn rankedStart(r: rl.Rectangle, k: f32, focused: bool, e: theme.Reveal) bool {
+    const shown = e.move(r);
+    const s = 0.66 * k;
+
+    frame.button(shown, s, "Ranked race", .{ .icon = .trophy, .cap = 21, .hover = kit.hovering(shown) }, e.a);
+
+    if (focused) frame.outline(frame.chamfer(frame.box(shown), @splat(8 * s)), 2.6 * k, theme.fade(kit.yellow, e.a));
+
+    return theme.press(theme.tag("racestart", 1), kit.hit(shown));
+}
+
 fn raceStart(l: Setup, focused: bool, e: theme.Reveal) bool {
     const r = e.move(l.start);
     const click = theme.press(theme.tag("racestart", 0), kit.hit(r));
@@ -815,7 +836,7 @@ fn racePreviewArea(l: Setup) rl.Rectangle {
     return .{ .x = r.x + g.n(1), .y = r.y + g.n(7), .width = r.width - g.n(2), .height = r.height - g.n(14) };
 }
 
-fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
+fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32, ranked: bool) void {
     const s = l.s;
     const g = l.g;
     const r = l.stage;
@@ -847,6 +868,13 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
     frame.text(theme.bold, setup.style, r.x + pad, bottom - pad - name_cap - 11 * s, 9 * s, r.width - 2 * pad, hot);
     frame.text(theme.body, setup.name, r.x + pad, y, name_cap, r.width - 3 * pad - speed_w, theme.fade(kit.cream, a));
     frame.text(theme.bold, speed, right - pad - speed_w, y, speed_cap, speed_w + s, theme.fade(kit.cream, a));
+
+    if (ranked) {
+        const room = r.width - 2 * pad - 40 * s;
+
+        frame.text(theme.bold, "Ranked race: 3 laps, alone", r.x + pad, r.y + pad + g.n(1), 9 * s, room, theme.fade(kit.cream, a));
+        frame.text(theme.body, "Your best time goes on the leaderboard", r.x + pad, r.y + pad + g.n(4), 8.5 * s, room, theme.fade(kit.muted, a));
+    }
 
     if (!records.kept(race_map)) return;
 
@@ -901,13 +929,17 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
         ride.* = rosterKind(shared.vehicle.specs[ride.*].class, @intCast(at));
     } else {
-        if (in.dx != 0) focus.* = @intCast(std.math.clamp(@as(i32, @intCast(focus.*)) + in.dx, 1, 3));
+        const order: []const usize = if (setup_online or shared.vehicle.specs[ride.*].class != .car) &.{ 1, 2, 3 } else &.{ 1, 2, ranked_focus, 3 };
+        const at: i32 = @intCast(std.mem.indexOfScalar(usize, order, focus.*) orelse order.len - 1);
+
+        if (in.dx != 0) focus.* = order[@intCast(std.math.clamp(at + in.dx, 0, @as(i32, @intCast(order.len - 1))))];
         if (in.dy < 0) focus.* = 0;
     }
 
     if (swap) switchRide(ride, if (shared.vehicle.specs[ride.*].class == .car) .bike else .car);
 
     var start = false;
+    var ranked = false;
 
     if (in.ok) {
         switch (focus.*) {
@@ -915,12 +947,13 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
             1 => laps.* = (laps.* + 1) % lap_values.len,
             2 => difficulty.* = (difficulty.* + 1) % difficulty_names.len,
             4 => focus.* = 0,
+            ranked_focus => ranked = true,
             else => start = true,
         }
     }
 
     const route: [:0]const u8 = if (shared.maps.get(race_map)) |d| d.name else "";
-    const l = setupLayout(v);
+    var l = setupLayout(v);
     const s = l.s;
     const head = theme.reveal(0);
     const screen = theme.screenView();
@@ -954,6 +987,15 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     const limit = @max(0, height - l.grid.height);
     const pointer = theme.pointer;
     const inside = pointer.over(l.grid);
+
+    const rankable = !setup_online and class == .car;
+    var ranked_r = l.start;
+
+    if (rankable) {
+        ranked_r.width = @floor((l.start.width - gap) / 2);
+        l.start.x += ranked_r.width + gap;
+        l.start.width -= ranked_r.width + gap;
+    } else if (focus.* == ranked_focus) focus.* = 3;
 
     if (class != shared.vehicle.specs[previous].class) scroll.* = .{};
 
@@ -1033,7 +1075,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         if (@abs(axis) > 0.2) turn = axis;
     }
 
-    raceStage(l, ride.*, lap_values[laps.*], turn);
+    raceStage(l, ride.*, lap_values[laps.*], turn, rankable);
 
     var lap_buf: [8]u8 = undefined;
     const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "{d}", .{lap_values[laps.*]}, 0) catch "";
@@ -1042,6 +1084,8 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     const de = theme.reveal(3);
     const diff_step = raceStepper(theme.tag("raceopt", 1), de.move(l.bots), l.g, s, "Bots", difficulty_names[difficulty.*], focus.* == 2, de.a);
     const go = raceStart(l, focus.* == 3, theme.reveal(3.5));
+
+    if (rankable and rankedStart(ranked_r, s, focus.* == ranked_focus, theme.reveal(3.5))) ranked = true;
 
     if (lap_step != 0) {
         laps.* = @intCast(@mod(@as(i32, @intCast(laps.*)) + lap_step, @as(i32, lap_values.len)));
@@ -1058,6 +1102,12 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB / RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } };
 
         frame.footer(c, if (theme.pad_live) &buttons else &keys, theme.reveal(4).a);
+    }
+
+    if (ranked and rankable) {
+        race.config.player_car = @intCast(ride.*);
+
+        return .ranked;
     }
 
     if (start or go) {
@@ -1453,7 +1503,7 @@ fn connecting(v: View, joining: bool) Connect {
     const e = theme.reveal(0);
     const failed = net.status == .timeout or net.status == .rejected;
     const blocked = cutOff();
-    const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.dropped) "CONNECTION LOST" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
+    const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.ranked_want and net.status == .waiting) "STARTING RANKED RACE" else if (net.ranked_want and net.status == .rejected) "COULD NOT START" else if (net.dropped) "CONNECTION LOST" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
     const note: [:0]const u8 = if (blocked) netblock.note else if (net.status == .rejected) reasonText(net.reason) else if (net.dropped) "The server did not answer for 30 seconds, so you left the match" else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
     const g = Grid.of();
     const s = g.s;
@@ -1822,6 +1872,7 @@ fn dropLoadout() void {
 // room. Retries keep the original request intact.
 fn resetRoomOptions() void {
     net.race_want = false;
+    net.ranked_want = false;
     net.drone_want = false;
     net.jet_want = null;
     net.badminton_want = null;
@@ -1927,6 +1978,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var menu: menu_mod.Menu = .{ .show_update = true };
     var maps_first = false;
     var races_first = false;
+    var to_ranked = false;
     var drones_first = false;
     var jets_first = false;
     var tennis_first = false;
@@ -2234,17 +2286,37 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                         return race_map;
                     },
+                    .ranked => {
+                        audio.ui(.toast);
+
+                        if (profile.signedIn()) {
+                            resetRoomOptions();
+                            net.race_rules = shared.raceroom.Rules.solo.encode();
+                            net.race_want = true;
+                            net.ranked_want = true;
+                            net.create(@backingInt(race_map));
+                            joining = false;
+                            next = .connecting;
+                        } else {
+                            err = "Sign in first, ranked times are saved to your account";
+                            name_return = .race_setup;
+                            next = .name;
+                            entry.load();
+                        }
+                    },
                 }
             },
             .online => {
                 if (in.dy != 0) mode_focused = in.dy < 0;
+
+                if (online_sel >= onlineOptions(online_mode).len) online_sel = 0;
 
                 if (mode_focused and in.dx != 0) {
                     const chosen: OnlineMode = @fromBackingInt(@intCast(@mod(@as(i32, @backingInt(online_mode)) + in.dx, @as(i32, std.enums.values(OnlineMode).len))));
                     if (chosen != online_mode) audio.ui(.toast);
                     online_mode = chosen;
                 } else if (in.dx != 0) {
-                    online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
+                    online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, @intCast(onlineOptions(online_mode).len))));
                 }
 
                 const back = pageHeadTint(v, "ONLINE", "", kit.cream, true);
@@ -2261,10 +2333,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 const g = Grid.of();
                 const gap = g.n(gap_u);
                 const notice_h = if (err != null) g.n(7) + gap else 0;
-                const row = cardRow(v, online_options.len, notice_h);
-                var shown = if (mode_focused) online_options.len else online_sel;
-                const click = cards(&online_options, &shown, row);
-                if (shown < online_options.len) {
+                const options = onlineOptions(online_mode);
+                const row = cardRow(v, options.len, notice_h);
+                var shown = if (mode_focused) options.len else @min(online_sel, options.len - 1);
+                const click = cards(options, &shown, row);
+                if (shown < options.len) {
                     mode_focused = false;
                     online_sel = shown;
                 }
@@ -2291,6 +2364,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         next = .join;
                         typed = 0;
                         focus = 0;
+                    } else if (online_sel == 2) {
+                        pick_race = true;
+                        to_ranked = true;
                     } else switch (online_mode) {
                         .combat => next = .mode,
                         .racing => {
@@ -2414,6 +2490,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     next = switch (name_return) {
                         .profile => .profile,
                         .store => .store,
+                        .race_setup => .race_setup,
                         else => .home,
                     };
                 } else {
@@ -2508,9 +2585,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 const action = connecting(v, joining);
                 const failed = net.status == .timeout or net.status == .rejected;
 
+                const solo = net.ranked_want;
+
                 if (in.back or action == .cancel) {
                     cancelRoom();
-                    next = if (net.dropped) .home else if (joining) .join else .online;
+                    next = if (net.dropped) .home else if (solo) .race_setup else if (joining) .join else .online;
                     net.dropped = false;
                     err = null;
                 } else if (net.status == .rejected and net.loginFailure(net.reason)) {
@@ -2518,7 +2597,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     net.status = .idle;
                     entry.load();
                     entry.select(1);
-                    name_return = .online;
+                    name_return = if (solo) .race_setup else .online;
                     next = .name;
                 } else if (net.status == .rejected and joining) {
                     err = reasonText(net.reason);
@@ -2533,7 +2612,20 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         if (joining) net.join(net.code) else net.retryCreate();
                     }
 
-                    if (net.status == .joined) next = .code;
+                    if (net.status == .joined and solo) {
+                        if (net.race_room and shared.raceroom.Rules.decode(net.race_rules).ranked) {
+                            net.active = true;
+                            rl.DisableCursor();
+                            backdrop.close(dt);
+
+                            return @fromBackingInt(@intCast(net.map));
+                        }
+
+                        net.leave();
+                        net.race_rules = shared.raceroom.Rules.solo.encode();
+                        net.status = .rejected;
+                        net.reason = .bad_version;
+                    } else if (net.status == .joined) next = .code;
                 }
             },
             .profile => {
@@ -2629,6 +2721,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
             const chosen = mapselect.pick(.racing, .{ .kind = ride_sel, .area = racePreviewArea(setupLayout(theme.view())) }, null);
 
+            defer to_ranked = false;
+
             races_first = false;
             rl.EnableCursor();
 
@@ -2637,6 +2731,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 settings.home_maps[2] = @backingInt(m);
                 settings.save();
                 race_focus = 0;
+
+                if (to_ranked) {
+                    switchRide(&ride_sel, .car);
+                    race_focus = ranked_focus;
+                }
+
                 screen = .race_setup;
             } else if (rl.WindowShouldClose()) {
                 return null;
@@ -2774,7 +2874,7 @@ fn auto(spec: []const u8) ?Map {
         if (shared.raceroom.isRaceMap(m)) {
             const level = std.meta.stringToEnum(shared.race.Difficulty, std.mem.sliceTo(std.c.getenv("DF_RACE_LEVEL") orelse "normal", 0)) orelse .normal;
             const laps = std.fmt.parseInt(u8, std.mem.sliceTo(std.c.getenv("DF_RACE_LAPS") orelse "3", 0), 10) catch 3;
-            const rules: shared.raceroom.Rules = .{ .laps = laps, .bike = std.c.getenv("DF_RACE_BIKE") != null, .level = level, .bots = std.c.getenv("DF_RACE_NOBOTS") == null };
+            const rules: shared.raceroom.Rules = if (std.c.getenv("DF_RANKED") != null) .solo else .{ .laps = laps, .bike = std.c.getenv("DF_RACE_BIKE") != null, .level = level, .bots = std.c.getenv("DF_RACE_NOBOTS") == null };
 
             net.race_rules = rules.encode();
             net.race_want = true;

@@ -50,7 +50,7 @@ fn layerPath(name: []u8, set: usize, layer: usize, ext: []const u8) ![]const u8 
 fn countLayers(set: usize) usize {
     var name: [96]u8 = undefined;
     var buf: [512]u8 = undefined;
-    const ext: []const u8 = if (assets.mobile) "etc" else if (set == @intFromEnum(Set.alpha)) "png" else "jpg";
+    const ext: []const u8 = if (assets.mobile) "etc" else if (set == @backingInt(Set.alpha)) "png" else "jpg";
     var n = shared_layers[set];
 
     while (n < shared_layers[set] + max_extra) : (n += 1) {
@@ -385,7 +385,7 @@ fn plainArray(set: usize) bool {
 
     defer if (pixels.len > 0) gpa.free(pixels);
 
-    const ext: []const u8 = if (set == @intFromEnum(Set.alpha)) "png" else "jpg";
+    const ext: []const u8 = if (set == @backingInt(Set.alpha)) "png" else "jpg";
 
     for (0..layer_count[set]) |layer| {
         assets.pace();
@@ -439,7 +439,7 @@ fn loadTextures() bool {
         glTexParameteri(tex_array, 0x2803, wrap);
         glTexParameteri(tex_array, 0x2800, 0x2601);
         glTexParameteri(tex_array, 0x2801, 0x2703);
-        glTexParameteri(tex_array, 0x84FE, if (!assets.mobile) 16 else if (set == @intFromEnum(Set.ground)) 4 else 2);
+        glTexParameteri(tex_array, 0x84FE, if (!assets.mobile) 16 else if (set == @backingInt(Set.ground)) 4 else 2);
         glBindTexture(tex_array, 0);
     }
 
@@ -467,7 +467,7 @@ fn readPart(data: []const u8, at: *usize) !Part {
 
     var part: Part = undefined;
 
-    part.kind = @enumFromInt(kind_raw);
+    part.kind = @fromBackingInt(@intCast(kind_raw));
 
     for (&part.origin) |*v| v.* = try readF(data, at);
     for (&part.uv_base) |*v| v.* = try readF(data, at);
@@ -662,7 +662,7 @@ fn gather(eye: Vec3) void {
 }
 
 fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
-    const p = programs[@intFromEnum(kind)];
+    const p = programs[@backingInt(kind)];
     const set: Set = switch (kind) {
         .road, .ground => .ground,
         .solid => .solid,
@@ -701,7 +701,7 @@ fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
 
     rlgl.rlSetUniform(p.dyn_scale, &scale, rl.SHADER_UNIFORM_FLOAT, 1);
     rlgl.rlActiveTextureSlot(texture_slot);
-    glBindTexture(tex_array, textures[@intFromEnum(set)]);
+    glBindTexture(tex_array, textures[@backingInt(set)]);
 
     for (order[0..visible]) |ci| {
         const c = &chunks[ci];

@@ -297,21 +297,25 @@ fn raceHud(g: *const Game, view: View, icons: *const icons_mod.Icons, playing: b
         const lap = print(&lap_buf, "{d}/{d}", .{ state.currentLap(player), state.config.laps });
         const online = @import("raceonline.zig");
         const rank = if (online.active) online.position() else state.position(player);
-        const pos = if (rank) |place| print(&pos_buf, "{d}/{d}", .{ place, online.racers() }) else "-";
+        const timed = online.ranked();
+        const pos = if (timed) raceTime(&pos_buf, state.racers[player].total) else if (rank) |place| print(&pos_buf, "{d}/{d}", .{ place, online.racers() }) else "-";
         const pad_x = v.sp(16);
         const big = v.fs(26);
         const label_w = v.up(theme.measure(theme.body, "POS", v.fs(17))) + v.sp(12);
         const pos_w = label_w + v.up(theme.measure(theme.heavy, "11/11", big)) + v.sp(16);
+        const first_label: [:0]const u8 = if (timed) "TIME" else "POS";
+        const first_label_w = v.up(theme.measure(theme.body, first_label, v.fs(17))) + v.sp(12);
+        const first_w = if (timed) first_label_w + v.up(theme.measure(theme.heavy, "00:00.000", big)) + v.sp(16) else pos_w;
         const lap_h = if (touch_row) touch.raceHudTile(v) else v.up(big * 1.9);
         const left = if (touch_row) v.left + lap_h + v.sp(12) else v.left;
         const top = v.top;
-        const place: rl.Rectangle = .{ .x = left, .y = top, .width = pos_w * 2 + pad_x * 2 - v.sp(16), .height = lap_h };
+        const place: rl.Rectangle = .{ .x = left, .y = top, .width = first_w + pos_w + pad_x * 2 - v.sp(16), .height = lap_h };
 
         startlights.hud_alpha = startlights.calm(state);
 
         theme.round(place, v.sp(12), theme.fade(kit.navy, 0.66 * startlights.hud_alpha));
-        raceStat(v, place.x + pad_x, place.y + lap_h / 2, "POS", pos, label_w, big, theme.fade(kit.yellow, startlights.hud_alpha));
-        raceStat(v, place.x + pad_x + pos_w, place.y + lap_h / 2, "LAP", lap, label_w, big, theme.fade(kit.cream, startlights.hud_alpha));
+        raceStat(v, place.x + pad_x, place.y + lap_h / 2, first_label, pos, first_label_w, big, theme.fade(kit.yellow, startlights.hud_alpha));
+        raceStat(v, place.x + pad_x + first_w, place.y + lap_h / 2, "LAP", lap, label_w, big, theme.fade(kit.cream, startlights.hud_alpha));
 
         const map_size = if (settings.minimap) minimap.raceSize() else 0;
         const map_left = v.right - map_size;
@@ -1350,8 +1354,8 @@ pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
 const battle_keys = [_]Key{
     .{ .k = "WASD", .a = "Move" }, .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "F", .a = "Get in, out" },
-    .{ .k = "Shift", .a = "Run" }, .{ .k = "V", .a = "Camera view" },         .{ .k = "M", .a = "Map" },
-    .{ .k = "Esc", .a = "Pause" },
+    .{ .k = "Shift", .a = "Run" }, .{ .k = "Ctrl", .a = "Crouch, slide" },    .{ .k = "V", .a = "Camera view" },
+    .{ .k = "M", .a = "Map" },     .{ .k = "Esc", .a = "Pause" },
 };
 
 const jet_keys = [_]Key{
@@ -1542,17 +1546,19 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
         .{ .k = "R", .a = "Reload" },      .{ .k = "G", .a = "Grenade" },
         .{ .k = "E", .a = "Pick up" },     .{ .k = "T", .a = "Throw gun" },
         .{ .k = "V", .a = "Camera view" }, .{ .k = "Esc", .a = "Free mouse" },
+        .{ .k = "Shift", .a = "Sprint" },  .{ .k = "Ctrl", .a = "Crouch, slide" },
         .{ .k = "C", .a = "Parry" },
     };
     const controller = [_]Bind{
-        .{ .k = "LS", .a = "Move" },        .{ .k = "RS", .a = "Look" },
-        .{ .k = "RT", .a = "Shoot" },       .{ .k = "LT", .a = "Aim" },
-        .{ .k = "A", .a = "Jump" },         .{ .k = "X", .a = "Reload" },
-        .{ .k = "RB", .a = "Grenade" },     .{ .k = "LB", .a = "Last weapon" },
-        .{ .k = "B", .a = "Knife" },        .{ .k = "Hold X", .a = "Pick up" },
-        .{ .k = "Start", .a = "Pause" },    .{ .k = "D-pad", .a = "Guns" },
-        .{ .k = "Down", .a = "Throw gun" }, .{ .k = "L3", .a = "Sprint" },
-        .{ .k = "Back", .a = "Scores" },    .{ .k = "Y", .a = "Parry" },
+        .{ .k = "LS", .a = "Move" },         .{ .k = "RS", .a = "Look" },
+        .{ .k = "RT", .a = "Shoot" },        .{ .k = "LT", .a = "Aim" },
+        .{ .k = "A", .a = "Jump" },          .{ .k = "X", .a = "Reload" },
+        .{ .k = "RB", .a = "Grenade" },      .{ .k = "LB", .a = "Last weapon" },
+        .{ .k = "B", .a = "Crouch, slide" }, .{ .k = "Hold X", .a = "Pick up" },
+        .{ .k = "Start", .a = "Pause" },     .{ .k = "D-pad", .a = "Guns" },
+        .{ .k = "Down", .a = "Throw gun" },  .{ .k = "L3", .a = "Sprint" },
+        .{ .k = "Up", .a = "Knife" },        .{ .k = "Back", .a = "Scores" },
+        .{ .k = "Y", .a = "Parry" },
     };
     const hidden = @intFromBool(!@import("parry.zig").listed());
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
@@ -1618,11 +1624,11 @@ fn tapSwipe(action: [:0]const u8) Tap {
 }
 
 const foot_taps = [_]Tap{
-    tapStick("Move"),                                 tapSwipe("Look"),
-    tapButton(.fire, .fire, "Shoot"),                 tapButton(.aim, .aim, "Aim"),
-    tapButton(.reload, .reload, "Reload"),            tapButton(.grenade, .grenade, "Grenade"),
-    tapButton(.jump, .jump, "Jump"),                  tapButton(.jet_ascend, .rocket_up, "Jetpack up"),
-    tapButton(.jet_descend, .rocket_down, "Descend"), tapButton(.use, .pickup, "Pick up"),
+    tapStick("Move"),                                  tapSwipe("Look"),
+    tapButton(.fire, .fire, "Shoot"),                  tapButton(.aim, .aim, "Aim"),
+    tapButton(.reload, .reload, "Reload"),             tapButton(.grenade, .grenade, "Grenade"),
+    tapButton(.jump, .jump, "Jump"),                   tapButton(.jet_ascend, .rocket_up, "Jetpack up"),
+    tapButton(.jet_descend, .crouch, "Crouch, slide"), tapButton(.use, .pickup, "Pick up"),
     tapButton(.parry, .parry, "Parry"),
 };
 

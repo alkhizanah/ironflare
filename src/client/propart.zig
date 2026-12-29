@@ -1,5 +1,6 @@
 const std = @import("std");
 const isleforest = @import("isleforest.zig");
+const plantdetail = @import("plantdetail.zig");
 const flora = @import("flora.zig");
 const bigground = @import("bigground.zig");
 const builtin = @import("builtin");
@@ -42,6 +43,7 @@ const Slot = struct {
     lod: ?rl.Model = null,
     distant: ?rl.Model = null,
     grove: ?rl.Model = null,
+    borrowed_grove: bool = false,
     impostor_pixels: f32 = 0,
     distant_pixels: f32 = distant_card_pixels,
     steps: [max_steps]u16 = @splat(0),
@@ -50,6 +52,7 @@ const Slot = struct {
     chain: bool = false,
     soft: bool = false,
     leafy: bool = false,
+    painted: bool = false,
     kit_material: f32 = -1,
     all: []rl.Matrix = &.{},
     spots: []Vec3 = &.{},
@@ -81,6 +84,7 @@ const Sphere = struct {
     card_bottom: f32,
     card_top: f32,
     grove: bool,
+    decorative: bool = false,
 };
 
 const Batch = struct {
@@ -759,6 +763,7 @@ const Crown = struct {
     width: f32 = 1,
     sink: f32 = 0,
     grove: bool = false,
+    decorative: bool = false,
 };
 
 // Choose from the fixed road field, never the camera distance. Leave pines
@@ -794,6 +799,83 @@ fn shapePine(m: *rl.Matrix, scale: f32, has_groves: bool) Crown {
     return crown;
 }
 
+fn ridgeAnchor(m: *const rl.Matrix) bool {
+    return @max(@abs(m.m12), @abs(m.m14)) >= shared.terrain.play + 7 and
+        shared.terrain.normal(m.m12, m.m14).y >= 0.45;
+}
+
+fn timberline(m: *rl.Matrix, scale: f32) Crown {
+    const shelf = plantdetail.isLedge(m.m12, m.m14) or m.m15 < 0;
+    m.m15 = 1;
+    if (!shelf and !ridgeAnchor(m)) return .{};
+
+    // Lay the saplings across this contour. Keep the leader at its original
+    // anchor and the whole stand fixed through camera and LOD changes.
+    const n = shared.terrain.normal(m.m12, m.m14);
+    const steep = @sqrt(n.x * n.x + n.z * n.z);
+    if (steep > 0.08) {
+        const sign: f32 = if (m.m0 * n.z - m.m2 * n.x < 0) -1 else 1;
+        m.m0 = n.z * sign * scale / steep;
+        m.m2 = -n.x * sign * scale / steep;
+        m.m8 = -m.m2;
+        m.m10 = m.m0;
+    }
+    var sink: f32 = 0;
+    for ([_]f32{ plantdetail.flank, plantdetail.other_flank }) |d| {
+        const ground = shared.terrain.height(m.m12 + m.m0 * d, m.m14 + m.m2 * d);
+        sink = @max(sink, m.m13 - ground - 0.70 * scale);
+    }
+    return .{ .grove = true, .decorative = shelf, .sink = sink };
+}
+
+// A fixed group uses eight of the original sixteen faces. Spend only the
+// difference on client scenery beyond the arena, without extra shadow casters.
+fn dressLedges(slot: *Slot, scales: []f32, file: []const u8) void {
+    const pair = modelTris(slot.grove orelse return);
+    const single = modelTris(slot.lod orelse return);
+    if (pair == 0 or pair >= single or scales.len < slot.all.len) return;
+    var budget: u64 = 0;
+    for (slot.all[0..slot.count]) |*m| {
+        if (ridgeAnchor(m)) budget += single - pair;
+    }
+    // High and Medium may use the remaining surveyed shelf sites too.
+    // These are visual instances outside the playable area.
+    if (nearDetail() > 0) budget = @max(budget, pair * plantdetail.ledges(file).len * @as(usize, nearDetail()) / 2);
+    for (plantdetail.ledges(file)) |ledge| {
+        if (budget < pair or slot.count >= slot.all.len) break;
+        const spot = shared.math.vec(ledge.x, shared.terrain.height(ledge.x, ledge.z) - 0.32, ledge.z);
+        const yaw = if (@abs(ledge.x) > @abs(ledge.z)) @as(f32, 1.57) else 0;
+        const turn = if (@sin(ledge.x * 0.79 + ledge.z * 0.37) > 0) yaw else yaw + std.math.pi;
+        slot.all[slot.count] = mesh.transform(spot, mesh.Basis.yawed(turn), ledge.scale);
+        slot.spots[slot.count] = spot;
+        scales[slot.count] = ledge.scale;
+        slot.count += 1;
+        budget -= pair;
+    }
+    // Stagger a second treeline behind the foothills, only on stable soil.
+    // The sites use the existing three-tree mesh and its culling cells.
+    if (nearDetail() == 0) return;
+    for (plantdetail.ledges(file), 0..) |ledge, i| {
+        if (slot.count >= slot.all.len) break;
+        if (nearDetail() == 1 and i % 2 == 0) continue;
+        const phase = ledge.x * 0.473 + ledge.z * 0.827;
+        const x_face = @abs(ledge.x) > @abs(ledge.z);
+        const uphill = 6.9 + 2.2 * @sin(phase);
+        const along = 3.3 * @cos(phase * 2.32);
+        const x = ledge.x + if (x_face) uphill * std.math.sign(ledge.x) else along;
+        const z = ledge.z + if (x_face) along else uphill * std.math.sign(ledge.z);
+        const ground = shared.terrain.height(x, z);
+        if (ground < 0.8 or shared.terrain.normal(x, z).y < 0.48) continue;
+        const spot = shared.math.vec(x, ground - 0.36, z);
+        const size = 0.99 + 0.29 * @cos(phase * 1.32) + ledge.scale * 0.46;
+        slot.all[slot.count] = mesh.transform(spot, mesh.Basis.yawed(phase), size);
+        slot.all[slot.count].m15 = -1; // Client-only shelf marker consumed in timberline.
+        slot.spots[slot.count] = spot;
+        scales[slot.count] = size;
+        slot.count += 1;
+    }
+}
+
 fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finish: ?buildingfinish.Finish, race_pine: bool) void {
     const spheres = gpa.alloc(Sphere, slot.count) catch return;
     const flat = gpa.alloc([16]f32, slot.count) catch return gpa.free(spheres);
@@ -804,7 +886,7 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
     const card = if (slot.distant != null) bound.mesh_boxes[distant_level] else std.mem.zeroes(rl.BoundingBox);
     for (slot.all[0..slot.count], spheres, flat) |*m, *s, *f| {
         const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
-        const crown = if (race_pine) shapePine(m, scale, slot.grove != null and !lod_ref) else Crown{};
+        const crown = if (race_pine) shapePine(m, scale, slot.grove != null and !lod_ref) else if (slot.borrowed_grove and !lod_ref) timberline(m, scale) else Crown{};
         const box = if (crown.grove) bound.mesh_boxes[grove_level] else card;
         // Reflect alternate groups. Double-sided foliage corrects the normal
         // on the reverse winding just as it does on crossed tree cards.
@@ -822,19 +904,24 @@ fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds, finis
             .card_bottom = box.min.y * m.m5 - crown.sink - 0.25,
             .card_top = box.max.y * m.m5 - crown.sink + 0.25,
             .grove = crown.grove,
+            .decorative = crown.decorative,
         };
+        // The smaller crown extends beyond the original trunk sphere.
+        // Bound only its own group, keeping all other LOD distances intact.
+        if (slot.borrowed_grove and crown.grove) {
+            const dx = @max(@abs(box.max.x - c.x), @abs(box.min.x - c.x));
+            const dy = @max(@abs(box.max.y - c.y), @abs(box.min.y - c.y));
+            const dz = @max(@abs(box.max.z - c.z), @abs(box.min.z - c.z));
+            s.radius = (@sqrt(dx * dx + dy * dy + dz * dz) + slot.extent * 0.021) * scale + 0.1;
+        }
         f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13 - crown.sink, m.m14, m.m15 };
         if (finish) |palette| {
             // The lit instance shader uses the unused last row of the affine basis.
             if (slot.count > 1) f[3] = if (palette.plaster) buildingfinish.plaster(m.m12, m.m14) else buildingfinish.pigment(m.m12, m.m14);
             f[7] = @floatFromInt(palette.surfaces | if (assets.mobile) 0 else buildingfinish.sage(palette.sage, m.m12, m.m14));
             f[11] = if (palette.pane) |cell| -3 - @as(f32, @floatFromInt(cell)) else palette.rows;
-            // Adjacent 4.4 m terraces alternate full bloom and leafy growth.
-            // Keep the same carrier, baked wall contact and shadow geometry.
             if (palette.rows == -1 and shared.terrain.current == .japan)
                 f[11] = -1 - (@as(f32, @floatFromInt(buildingfinish.shop(m.m12, m.m14))) + 1) / 16;
-            if (palette.climber and @mod(@round(m.m12 / 4.4) + @round(m.m14 / 4.4), 2.0) != 0)
-                f[11] = 2.75;
         }
     }
 
@@ -897,7 +984,7 @@ fn borrowTextures(step: rl.Model, owner: rl.Model) void {
     }
 }
 
-fn loadDistantCard(bound: *Bounds, dir: []const u8, stem: []const u8, impostor: rl.Model) ?rl.Model {
+fn loadDistantCard(bound: *Bounds, dir: []const u8, stem: []const u8, impostor: rl.Model, painted: bool) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.distant.glb", .{ dir, stem }, 0) catch return null;
     if (!assets.exists(path)) return null;
@@ -906,7 +993,19 @@ fn loadDistantCard(bound: *Bounds, dir: []const u8, stem: []const u8, impostor: 
     if (model.meshCount == 0) return null;
 
     borrowTextures(model, impostor);
-    if (shared.maps.forest_race.noon) noonPines(model, stem);
+    if (painted) {
+        for (model.meshes[0..@intCast(model.meshCount)]) |part| {
+            if (part.texcoords == null) continue;
+
+            for (0..@intCast(part.vertexCount)) |v| part.texcoords[v * 2] *= 0.5;
+            rl.UpdateMeshBuffer(part, 1, part.texcoords, part.vertexCount * 2 * @sizeOf(f32), 0);
+        }
+
+        const shade = impostor.materials[@intCast(impostor.materialCount - 1)].maps[0].color;
+
+        for (model.materials[1..@intCast(model.materialCount)]) |*material| material.maps[0].color = shade;
+    } else if (shared.maps.forest_race.noon) noonPines(model, stem);
+
     bound.mesh_boxes[distant_level] = rl.GetModelBoundingBox(model);
     mesh.dropCpu(model);
     return model;
@@ -921,7 +1020,7 @@ fn loadGrove(bound: *Bounds, dir: []const u8, info: props.Info) ?rl.Model {
     if (model.meshCount == 0) return null;
 
     etc.apply(model, path);
-    tint(model, info, true);
+    tint(model, info, true, false);
     bound.mesh_boxes[grove_level] = rl.GetModelBoundingBox(model);
     mesh.dropCpu(model);
     return model;
@@ -1007,7 +1106,7 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
 
         if (step_used == step_pool.len) break;
 
-        tint(model, info, slot.leafy);
+        tint(model, info, slot.leafy, slot.painted);
 
         propao.transfer(model, ao, path);
         isleforest.stuff(model, info);
@@ -1088,6 +1187,15 @@ fn raceFoliageScale(slot: *const Slot) f32 {
 const card_from: f32 = 120;
 
 fn closer(slot: *const Slot) f32 {
+    // Keep actual branch and trunk meshes visible through the first
+    // band of trees. The ridge still uses its own lightweight groups.
+    if (shared.terrain.current == .forest and slot.leafy and slot.extent > 3.0) {
+        return switch (settings.map_detail) {
+            2 => 0.81,
+            1 => 0.91,
+            else => 1,
+        };
+    }
     if (assets.mobile or !bigground.active()) return 1;
 
     return if (slot.size < 3.6) 0.5 else 0.32;
@@ -1098,6 +1206,9 @@ fn farDistance(slot: *const Slot) f32 {
     const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels * closer(slot) else lod_pixels * closer(slot);
     const away = slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
 
+    // The 120 m floor is specific to distant battle scenery. Applying it
+    // to shrubs would keep thousands of hidden triangles across the arena.
+    if (shared.terrain.current == .forest) return away;
     return if (closer(slot) < 1) @max(away, card_from) else away;
 }
 
@@ -1121,23 +1232,69 @@ fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     return level;
 }
 
+fn tieredMap() bool {
+    return switch (shared.terrain.current) {
+        .islands, .desert, .alpine, .construction, .japan, .forest, .battle_island, .battle_volcano, .forest_race, .desert_race => true,
+        else => false,
+    };
+}
+
+pub fn nearDetail() u8 {
+    if (!tieredMap() or (!assets.mobile and std.c.getenv("DF_PHONEMODELS") != null)) return 0;
+    return settings.map_detail;
+}
+
+fn paintedStem(buf: []u8, dir: []const u8, plain: []const u8) ?[]const u8 {
+    const full = !assets.mobile and nearDetail() == 2;
+
+    for ([_][]const u8{ if (full) ".hd" else ".ph", ".ph" }) |suffix| {
+        var path_buf: [512]u8 = undefined;
+        const painted = std.fmt.bufPrint(buf, "{s}{s}", .{ plain, suffix }) catch return null;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, painted }, 0) catch return null;
+
+        if (assets.exists(path)) return painted;
+    }
+
+    return null;
+}
+
+fn isPainted(stem: []const u8) bool {
+    return std.mem.endsWith(u8, stem, ".hd") or std.mem.endsWith(u8, stem, ".ph");
+}
+
+fn paintedModel(model: rl.Model) bool {
+    if (model.materialCount < 2) return false;
+
+    const texture = model.materials[1].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture;
+
+    return texture.id != 0 and texture.id != rlgl.rlGetTextureIdDefault();
+}
+
 fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
     if (!std.mem.endsWith(u8, name, ".glb")) return null;
 
     const plain = name[0 .. name.len - 4];
 
+    // Legacy desktop meshes can cost many times the base mesh. Use only
+    // audited replacements and build local fittings on the base otherwise.
+    if (tieredMap()) {
+        const detail = nearDetail();
+
+        if (paintedStem(buf, dir, plain)) |painted| return painted;
+
+        if (detail > 0 and shared.terrain.current == .battle_volcano) {
+            inline for (.{ "columns_a", "columns_b", "stack_a", "stack_b", "steps" }) |rock| {
+                if (std.mem.eql(u8, plain, "volcano/" ++ rock)) {
+                    return if (detail == 1) "volcano/" ++ rock ++ ".pc.lod1" else "volcano/" ++ rock ++ ".pc";
+                }
+            }
+        }
+        return plain;
+    }
+
     if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return plain;
 
-    if ((shared.terrain.current == .japan or shared.terrain.current == .construction) and @import("strain.zig").weak) return plain;
-
     var path_buf: [512]u8 = undefined;
-
-    if (shared.terrain.current == .battle_island and !@import("strain.zig").weak) {
-        const own = std.fmt.bufPrint(buf, "{s}.isle.pc", .{plain}) catch return plain;
-        const at = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, own }, 0) catch return plain;
-
-        if (assets.exists(at)) return own;
-    }
 
     const dense = std.fmt.bufPrint(buf, "{s}.pc", .{plain}) catch return plain;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, dense }, 0) catch return plain;
@@ -1188,7 +1345,7 @@ fn drawnLate(i: usize) bool {
     return props.info(@fromBackingInt(@intCast(i))).min[1] < deep_footing;
 }
 
-const KitAtlas = enum { plants, islands_harbour, islands_climbers, frontier, frontier_rock, frontier_bend_brush, forest_camp, japan_shopfront, japan_shops, alpine, cargo_steel };
+const KitAtlas = enum { plants, frontier_sage, islands_harbour, islands_climbers, frontier, frontier_rock, frontier_bend_brush, forest_camp, japan_shopfront, japan_shops, alpine, cargo_steel };
 var atlas_textures: [@typeInfo(KitAtlas).@"enum".field_names.len]rl.Texture2D = @splat(.{});
 
 fn harbourKit(file: []const u8) bool {
@@ -1243,9 +1400,8 @@ fn islandClimber(file: []const u8) bool {
 
 fn leafCards(file: []const u8) bool {
     return namedModel(file, &.{
-        "japan/bush.glb",  "japan/potted.glb",  "japan/olive.glb",   "japan/planter.glb",       "japan/bed.glb", "japan/sunflower.glb",
-        "forest/fern.glb", "forest/flower.glb", "frontier/sage.glb", "frontier/tumbleweed.glb",
-        "battle/palm.glb",
+        "japan/bush.glb",  "japan/potted.glb",  "japan/olive.glb",   "japan/planter.glb",       "japan/bed.glb",   "japan/sunflower.glb",
+        "forest/fern.glb", "forest/flower.glb", "frontier/sage.glb", "frontier/tumbleweed.glb", "battle/palm.glb",
     });
 }
 
@@ -1266,8 +1422,32 @@ pub fn plantSheet(model: rl.Model) void {
     atlasMaterial(model, .plants);
 }
 
+pub fn sageSheet(model: rl.Model) void {
+    atlasMaterial(model, .frontier_sage);
+}
+
+// The two sage cells on the small shared sheet are downsampled from
+// the same two shoots used for ground cover. Use their original UVs here.
+fn sageSprays(model: rl.Model) void {
+    if (model.meshCount != 1 or model.materialCount < 2) return;
+    const part = model.meshes[0];
+    if (part.texcoords == null or part.vboId == null) return;
+    var leaves = model;
+    leaves.materials += @as(usize, @intCast(model.materialCount - 1));
+    leaves.materialCount = 1;
+    const old = leaves.materials[0].maps[0].texture.id;
+    sageSheet(leaves);
+    if (leaves.materials[0].maps[0].texture.id == old) return;
+    for (0..@intCast(part.vertexCount)) |i| {
+        const uv = part.texcoords[2 * i ..][0..2];
+        uv[0] *= 256.0 / 96.0;
+        uv[1] = (uv[1] - 0.25) * (320.0 / 128.0);
+    }
+    rl.UpdateMeshBuffer(part, 1, part.texcoords, part.vertexCount * 8, 0);
+}
+
 fn cutoutAtlas(atlas: KitAtlas) bool {
-    return atlas == .plants or atlas == .frontier_bend_brush or atlas == .islands_climbers;
+    return atlas == .plants or atlas == .frontier_sage or atlas == .frontier_bend_brush or atlas == .islands_climbers;
 }
 
 fn climberMaterials(model: rl.Model) void {
@@ -1346,7 +1526,9 @@ pub const Props = struct {
 
             // The distant card borrows the main impostor's textures.
             if (slot.distant) |m| rl.UnloadModel(m);
-            if (slot.grove) |m| dropModel(m);
+            if (slot.grove) |m| {
+                if (slot.borrowed_grove) rl.UnloadModel(m) else dropModel(m);
+            }
             if (slot.lod) |m| dropModel(m);
 
             if (slot.vbo != 0) rlgl.rlUnloadVertexBuffer(slot.vbo);
@@ -1443,6 +1625,7 @@ pub const Props = struct {
         if (model.meshCount == 0) return;
 
         etc.apply(model, path);
+        slot.painted = stem != null and isPainted(stem.?);
 
         const info = props.info(@fromBackingInt(@intCast(i)));
         const file = info.file;
@@ -1456,10 +1639,13 @@ pub const Props = struct {
             const name = std.mem.sliceTo(file, 0);
             own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
 
-            loadSteps(slot, dir, stem.?, info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
+            const lod_stem = if (tieredMap() and !isPainted(stem.?)) name[0 .. name.len - 4] else stem.?;
+            loadSteps(slot, dir, lod_stem, info, &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null, model);
 
             const suffix: []const u8 = if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) ".impostor.glb" else ".lod.glb";
-            var lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, stem.?, suffix }, 0) catch "";
+            var lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, lod_stem, suffix }, 0) catch "";
+
+            const painted_lod = slot.painted and lod_path.len > 0 and assets.exists(lod_path);
 
             if (lod_path.len > 0 and !assets.exists(lod_path)) lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}{s}", .{ dir, name[0 .. name.len - 4], suffix }, 0) catch "";
 
@@ -1469,7 +1655,18 @@ pub const Props = struct {
                 if (lod.meshCount > 0) {
                     etc.apply(lod, lod_path);
 
-                    tint(lod, info, slot.leafy);
+                    if (painted_lod) borrowTextures(lod, model);
+                    tint(lod, info, slot.leafy, painted_lod);
+
+                    if (painted_lod and slot.impostor_pixels > 0 and shared.terrain.current == .forest and shared.maps.forest.hour == .day) {
+                        for (lod.materials[0..@intCast(lod.materialCount)]) |*material| {
+                            const shade = &material.maps[0].color;
+
+                            shade.r = @intCast(@as(u16, shade.r) * 72 / 100);
+                            shade.g = @intCast(@as(u16, shade.g) * 76 / 100);
+                            shade.b = @intCast(@as(u16, shade.b) * 82 / 100);
+                        }
+                    }
 
                     if (info.impostor_pixels > 0 or slot.impostor_pixels > 0) {
                         slot.impostor_pixels = @max(slot.impostor_pixels, info.impostor_pixels);
@@ -1493,18 +1690,81 @@ pub const Props = struct {
                         }
                     }
 
-                    if (assets.mobile and shared.terrain.current == .forest_race and slot.impostor_pixels > 0)
-                        slot.distant = loadDistantCard(&bounds[i], dir, name[0 .. name.len - 4], lod);
+                    if ((assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) and shared.terrain.current == .forest_race and slot.impostor_pixels > 0) {
+                        slot.distant = loadDistantCard(&bounds[i], dir, name[0 .. name.len - 4], lod, painted_lod);
+                        if (painted_lod and slot.distant != null) slot.distant_pixels = @max(slot.distant_pixels, @as(f32, if (std.mem.endsWith(u8, listed, "stand.glb")) 80 else 108));
+                    }
                     if (shared.terrain.current == .forest_race and std.mem.eql(u8, file, "forest/pine_hp.glb"))
                         slot.grove = loadGrove(&bounds[i], dir, info);
+                    if (shared.terrain.current == .forest and (std.mem.eql(u8, file, "forest/pine.glb") or std.mem.eql(u8, file, "forest/pines.glb"))) {
+                        const grove = plantdetail.treeline(lod, std.mem.eql(u8, file, "forest/pines.glb"), nearDetail(), painted_lod);
+                        bounds[i].mesh_boxes[grove_level] = rl.GetModelBoundingBox(grove);
+                        mesh.dropCpu(grove);
+                        slot.grove = grove;
+                        slot.borrowed_grove = true;
+                    }
                 }
             }
         }
 
-        tint(model, info, slot.leafy);
+        tint(model, info, slot.leafy, slot.painted);
 
         if (ao) |*src| propao.shade(model, src);
-        isleforest.stuff(model, info);
+        const detail = nearDetail();
+        // The three shared near trees already use the full Low allowance.
+        // Fill their sparse distance crowns as before, and charge any extra
+        // near crown to the selected tier rather than inflating the baseline.
+        const shared_tree = (shared.terrain.current == .battle_island or shared.terrain.current == .battle_volcano) and
+            namedModel(listed, &.{ "forest/oak.glb", "islands/olive.glb", "islands/pine.glb" });
+        const low_faces = modelTris(model);
+        if (!slot.painted and (detail != 0 or !shared_tree)) isleforest.stuff(model, info);
+        const base = if (shared_tree) low_faces else modelTris(model);
+        if (detail > 0 and stem != null and stem.?.len + 4 == listed.len) {
+            const cap: usize = @intCast(base + base * detail / 2);
+            const stone = @import("stonedetail.zig");
+            if (plantdetail.supported(listed)) {
+                plantdetail.refine(model, listed, detail, cap);
+            } else if (stone.supported(listed)) {
+                stone.refine(model, listed, detail);
+            } else if (@import("battledetail.zig").supported(listed)) {
+                @import("battledetail.zig").refine(model, listed, detail, cap);
+            } else if (std.mem.startsWith(u8, listed, "japan/") or std.mem.startsWith(u8, listed, "islands/")) {
+                @import("facadedetail.zig").refine(model, listed, detail, cap);
+            } else {
+                @import("workdetail.zig").refine(model, listed, detail, cap);
+            }
+            if (std.mem.startsWith(u8, listed, "islands/")) {
+                @import("islanddetail.zig").refine(model, listed, detail, cap);
+            } else if (std.mem.startsWith(u8, listed, "japan/")) {
+                @import("suburbdetail.zig").refine(model, listed, detail, cap);
+            } else if (std.mem.startsWith(u8, listed, "frontier/")) {
+                @import("frontierdetail.zig").refine(model, listed, detail, cap);
+            }
+            @import("alpinetrim.zig").refine(model, listed, detail, cap);
+            @import("frontierfittings.zig").refine(model, listed, detail, cap);
+            @import("understory.zig").refine(model, listed, detail, cap);
+            @import("campwood.zig").refine(model, listed, detail, cap);
+            @import("trackfittings.zig").refine(model, listed, detail, cap);
+            @import("trackedge.zig").refine(model, listed, detail, cap);
+            @import("harbourcraft.zig").refine(model, listed, detail, cap);
+            @import("streettrim.zig").refine(model, listed, detail, cap);
+            @import("campgear.zig").refine(model, listed, detail, cap);
+            @import("rootdetail.zig").refine(model, listed, detail, cap);
+            @import("alpinegear.zig").refine(model, listed, detail, cap);
+            std.debug.assert(modelTris(model) <= cap);
+        }
+        if (stem != null and stem.?.len + 4 == listed.len) {
+            const cap: usize = @intCast(base + base * detail / 2);
+            if (detail == 0) @import("frontierfittings.zig").refine(model, listed, detail, cap);
+            @import("woodlanddetail.zig").refine(model, listed, detail, cap);
+        }
+        if (!slot.painted) @import("propfaces.zig").compact(model, listed);
+        if (!slot.painted) @import("cratetrim.zig").refine(model, listed, detail, @intCast(base + base * detail / 2));
+        if (std.mem.eql(u8, listed, "frontier/sage.glb")) sageSprays(model);
+        if (!assets.mobile and std.c.getenv("DF_DETAIL_DIR") != null) {
+            std.debug.print("prop tier={d} file={s} source={s} loaded={d} near={d}\n", .{ detail, listed, stem orelse listed, base, modelTris(model) });
+            @import("propdump.zig").save(model, listed, detail);
+        }
 
         const box = rl.GetModelBoundingBox(model);
 
@@ -1516,9 +1776,10 @@ pub const Props = struct {
         widen(&bounds[i], 0, model);
         mesh.dropCpu(model);
         slot.model = model;
-        slot.all = gpa.alloc(rl.Matrix, count) catch return;
-        slot.spots = gpa.alloc(Vec3, count) catch return;
-        slot.visible = gpa.alloc(rl.Matrix, count) catch return;
+        const reserve = if (slot.borrowed_grove and !lod_ref) plantdetail.ledges(file).len * @as(usize, if (nearDetail() > 0) 2 else 1) else 0;
+        slot.all = gpa.alloc(rl.Matrix, count + reserve) catch return;
+        slot.spots = gpa.alloc(Vec3, count + reserve) catch return;
+        slot.visible = gpa.alloc(rl.Matrix, count + reserve) catch return;
         slot.count = 0;
     }
 
@@ -1568,6 +1829,7 @@ pub const Props = struct {
                 }
 
                 slot.all[slot.count] = mesh.transform(pl.pos, mesh.Basis.yawed(pl.yaw), pl.scale);
+                @import("alpinelift.zig").fit(std.mem.sliceTo(props.info(pl.kind).file, 0), &slot.all[slot.count]);
                 slot.spots[slot.count] = pl.pos;
 
                 if (slot.count < scales[k].len) scales[k][slot.count] = pl.scale;
@@ -1584,9 +1846,10 @@ pub const Props = struct {
                 continue;
             }
 
+            const file = props.info(@fromBackingInt(@intCast(i))).file;
+            if (slot.borrowed_grove and !lod_ref) dressLedges(slot, scales[i], file);
             buildCells(gpa, slot, scales[i]);
             const width = model.materials[0].maps[0].texture.width;
-            const file = props.info(@fromBackingInt(@intCast(i))).file;
             const finish = buildingfinish.forFile(file, width);
             const race_pine = shared.terrain.current == .forest_race and std.mem.eql(u8, file, "forest/pine_hp.glb");
             buildSpheres(gpa, slot, &bounds[i], finish, race_pine);
@@ -1599,7 +1862,11 @@ pub const Props = struct {
         stage = gpa.alloc([16]f32, total) catch &.{};
         picks = Picks.alloc(gpa, total);
         shown = gpa.alloc(Shown, total) catch &.{};
-        @memset(shown, .{});
+        // A newly loaded model has no visibility history. A zero timestamp
+        // otherwise falls inside the eight-frame hysteresis window at startup,
+        // fading solid walls in from transparent on the very first map.
+        const unseen = if (tieredMap()) shown_frame -% 9 else 0;
+        @memset(shown, .{ .seen = unseen });
         occluders = Picks.alloc(gpa, total);
 
         var next: u32 = 0;
@@ -2173,7 +2440,14 @@ pub const Props = struct {
                     if (!Seen.has(sc, first_id[i] + k)) continue;
                 }
 
-                if (!far_cards and occlude.hidden(low, high, &bound.flat[k])) continue;
+                if (!far_cards) {
+                    if (slot.borrowed_grove and sp.grove) {
+                        const box = bound.mesh_boxes[grove_level];
+                        const lo = shared.math.vec(box.min.x - bend, box.min.y, box.min.z - bend);
+                        const hi = shared.math.vec(box.max.x + bend, box.max.y, box.max.z + bend);
+                        if (occlude.hidden(lo, hi, &bound.flat[k])) continue;
+                    } else if (occlude.hidden(low, high, &bound.flat[k])) continue;
+                }
 
                 const f = &shown[first_id[i] + k];
 
@@ -2236,7 +2510,7 @@ pub const Props = struct {
 
                 // Blends submit two different meshes. Keep the pair intact.
                 if (assets.mobile and coverage >= 0 and reuse_every <= 1 and
-                    !pass.frustum.visible(sp, &bound.flat[k], bound.mesh_boxes[level], sway, level >= distant_level, eye)) continue;
+                    !pass.frustum.visible(sp, &bound.flat[k], bound.mesh_boxes[level], sway, level >= distant_level and !slot.borrowed_grove, eye)) continue;
 
                 // The existing ridge bands also cover rocks and low roadside props.
                 // Test only the selected mesh, after visibility history and fades.
@@ -2356,7 +2630,7 @@ pub const Props = struct {
                 stage[at] = t;
                 const depth = job.forward.x * t[12] + job.forward.y * t[13] + job.forward.z * t[14];
                 if (assets.mobile) nearest[level] = @min(nearest[level], depth);
-                if (level >= distant_level) faceCard(&stage[at], job.eye, bound.spheres[k].card_scale);
+                if (level >= distant_level and shared.terrain.current == .forest_race) faceCard(&stage[at], job.eye, bound.spheres[k].card_scale);
 
                 if (coverage == 1) continue;
                 if (coverage < 0) {
@@ -2453,6 +2727,7 @@ pub const Props = struct {
     }
 
     fn drawBatchColors(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, early: bool, filter: gfx.Renderer.PropSurface) void {
+        const audit = if (assets.mobile or filter == .cutout) null else @import("walkcam.zig").stillCapture();
         var last: usize = kind_count;
         var last_sway: f32 = -1;
         var last_layer: f32 = -1;
@@ -2499,6 +2774,23 @@ pub const Props = struct {
             const start = b.start + b.opaque_prefix;
             const count = b.count - b.opaque_prefix;
             r.drawPropRange(m, vbo, start, count, info.foliage or slot.leafy or card, filter, b.fading, if (count == 1) &stage[start] else null);
+            if (audit) |shot| {
+                // Record the submitted LOD and its closest instance on the captured frame only.
+                const eye = stage_jobs.eye;
+                var nearest: f32 = std.math.inf(f32);
+                var at = b.start;
+                for (b.start..b.start + b.count) |j| {
+                    const t = stage[j];
+                    const d = (Vec3{ .x = t[12], .y = t[13], .z = t[14] }).sub(eye);
+                    const q = d.dot(d);
+                    if (q < nearest) {
+                        nearest = q;
+                        at = @intCast(j);
+                    }
+                }
+                const t = stage[at];
+                std.debug.print("still {d} {s} lod={d} tris={d} instances={d} xyz={d:.3},{d:.3},{d:.3}\n", .{ shot, info.file, b.level, modelTris(m), b.count, t[12], t[13], t[14] });
+            }
         }
 
         if (r.equal_cut) {
@@ -2659,11 +2951,19 @@ pub const Props = struct {
 
             for (slot.spots[0..slot.count], 0..) |spot, k| {
                 if (glass and world.paneBroken(spot)) continue;
+                if (shadow and slot.borrowed_grove and k < bounds[i].spheres.len and bounds[i].spheres[k].decorative) continue;
 
                 const d = spot.sub(eye);
                 const flat2 = d.x * d.x + d.z * d.z;
 
                 if (flat2 > limit2) continue;
+
+                if (shadow and bigground.caster_clip != null and k < bounds[i].spheres.len) {
+                    // Enclose the loaded instance sphere in a world-space
+                    // box. Missing bounds always keep the original draw.
+                    const sp = bounds[i].spheres[k];
+                    if (bigground.outsideCaster(sp.center, sp.center, sp.radius)) continue;
+                }
 
                 if (!shadow and flat2 > 400) {
                     const len = @sqrt(flat2 + d.y * d.y);
@@ -2861,7 +3161,7 @@ fn markUnlayered(model: rl.Model) void {
 
 fn noonPines(model: rl.Model, file: []const u8) void {
     const amber = std.mem.indexOf(u8, file, "scotch") != null;
-    const shade: rl.Color = if (amber) .{ .r = 116, .g = 134, .b = 88, .a = 255 } else .{ .r = 128, .g = 142, .b = 86, .a = 255 };
+    const shade: rl.Color = if (amber) .{ .r = 94, .g = 111, .b = 72, .a = 255 } else .{ .r = 84, .g = 110, .b = 80, .a = 255 };
     const part = model.meshes[0];
     const n: usize = @intCast(part.vertexCount);
 
@@ -3090,7 +3390,34 @@ fn basaltStone(model: rl.Model, file: []const u8) void {
     for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = shade;
 }
 
-fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
+fn paintedWash(info: props.Info, leafy: bool) [3]u8 {
+    const wild = leafy or info.group == .tree or info.group == .bush;
+    const growing = (info.group == .tree or info.group == .bush) and !namedModel(info.file, &.{ "islands/bougain.glb", "islands/cypress.glb" });
+
+    if (shared.terrain.current == .forest and std.mem.startsWith(u8, info.file, "forest/maple")) return .{ 168, 150, 132 };
+
+    return switch (shared.terrain.current) {
+        .forest => if (wild) .{ 90, 105, 76 } else if (std.mem.startsWith(u8, info.file, "forest/walltent")) .{ 136, 160, 186 } else .{ 148, 160, 176 },
+        .forest_race => if (info.group == .bush) .{ 72, 92, 62 } else if (wild) .{ 94, 106, 86 } else .{ 196, 192, 186 },
+        .desert => if (std.mem.indexOf(u8, info.file, "mesa") != null or std.mem.indexOf(u8, info.file, "house_") != null) .{ 200, 208, 218 } else .{ 206, 206, 208 },
+        .desert_race => .{ 186, 184, 184 },
+        .battle_volcano => if (std.mem.startsWith(u8, info.file, "forest/oak") or std.mem.startsWith(u8, info.file, "forest/bush")) .{ 76, 90, 66 } else if (growing) .{ 106, 124, 110 } else .{ 250, 246, 240 },
+        .islands => if (growing) .{ 160, 170, 176 } else if (namedModel(info.file, &.{ "islands/swall.glb", "islands/gwall.glb", "islands/stair.glb", "islands/sblock.glb", "islands/qface.glb", "islands/quay.glb", "islands/parapet.glb", "islands/block.glb" })) .{ 208, 206, 204 } else .{ 250, 246, 240 },
+        .alpine => if (wild) .{ 160, 162, 168 } else .{ 244, 243, 243 },
+        .construction => if (std.mem.startsWith(u8, info.file, "construction/box_blue")) .{ 146, 168, 188 } else if (std.mem.startsWith(u8, info.file, "construction/box_")) .{ 200, 196, 196 } else .{ 226, 226, 230 },
+        else => if (growing and bigground.active()) .{ 160, 170, 176 } else .{ 250, 246, 240 },
+    };
+}
+
+fn tint(model: rl.Model, info: props.Info, leafy: bool, painted: bool) void {
+    if (painted and paintedModel(model)) {
+        const wash = paintedWash(info, leafy);
+
+        for (model.materials[1..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = wash[0], .g = wash[1], .b = wash[2], .a = if (assets.mobile or leafy) 255 else 252 };
+
+        return;
+    }
+
     const forest_noon = shared.terrain.current == .forest and shared.maps.forest.hour == .day;
     if (shared.terrain.current == .forest_race and std.mem.startsWith(u8, info.file, "forest/") and info.group != .tree) weatheredRoofs(model);
     if (forest_noon and !leafy and kitAtlas(info) == .forest_camp) noonTimber(model, std.mem.startsWith(u8, info.file, "forest/bridge") or std.mem.startsWith(u8, info.file, "forest/dock"));
@@ -3107,6 +3434,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     }
     if (std.mem.eql(u8, file, "forest/maple.glb") and model.materialCount > 2) model.materials[1].maps[0].color = .{ .r = 232, .g = 194, .b = 156, .a = 255 };
     basaltStone(model, file);
+    if (tieredMap()) @import("stonedetail.zig").surface(model, file);
 
     const frontier_mesa = std.mem.startsWith(u8, file, "frontier/mesa_");
 
@@ -3116,13 +3444,27 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
 
         for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = shade[0], .g = shade[1], .b = shade[2], .a = 255 };
     }
-    if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 88, .g = 132, .b = 150, .a = 255 };
+    if (forest_noon and std.mem.startsWith(u8, file, "forest/dock")) {
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 150, .g = 166, .b = 190, .a = 255 };
+    }
+    if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 151, .g = 126, .b = 112, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
-        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 110, .g = 130, .b = 40, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 128, .g = 150, .b = 118, .a = 255 } else .{ .r = 112, .g = 140, .b = 106, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
+        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 110, .g = 130, .b = 40, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 150, .g = 166, .b = 100, .a = 255 } else .{ .r = 138, .g = 158, .b = 88, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
     if (shared.maps.battle.current()) |battle| if (info.group == .tree or info.group == .bush and battle.look.needles != null) dapple(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and info.group == .tree) noonPines(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {
-        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 126, .g = 148, .b = 88, .a = 255 };
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 116, .g = 138, .b = 93, .a = 255 };
+    }
+    // The sage and straw LOD lists both declare foliage. Tint the cards
+    // before the foliage return, including the distant sage clusters.
+    if (shared.terrain.current == .desert_race and shared.maps.forest_race.noon and (std.mem.startsWith(u8, file, "desert_race_road/sage") or std.mem.startsWith(u8, file, "desert_race_road/straw"))) {
+        const wash: [3]u8 = if (info.group == .ground) .{ 233, 230, 216 } else .{ 193, 230, 226 };
+        for (model.materials[0..@intCast(model.materialCount)]) |*material| {
+            const c = &material.maps[0].color;
+            c.r = @intCast(@as(u16, c.r) * wash[0] / 255);
+            c.g = @intCast(@as(u16, c.g) * wash[1] / 255);
+            c.b = @intCast(@as(u16, c.b) * wash[2] / 255);
+        }
     }
     if (leafy) return;
     const leaf: ?rl.Color = if (std.mem.indexOf(u8, file, "Pine") != null)
@@ -3155,15 +3497,6 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
         };
     }
 
-    if (shared.terrain.current == .desert_race and shared.maps.forest_race.noon and (std.mem.startsWith(u8, file, "desert_race_road/sage") or std.mem.startsWith(u8, file, "desert_race_road/straw"))) {
-        for (mats) |*material| {
-            const c = &material.maps[0].color;
-            c.r = @intCast(@as(u16, c.r) * 206 / 255);
-            c.g = @intCast(@as(u16, c.g) * 236 / 255);
-            c.b = @intCast(@as(u16, c.b) * 214 / 255);
-        }
-    }
-
     if (shared.terrain.current == .desert_race and info.group == .rock) {
         // Skyline placements explicitly use the coarse mesa and escarpment
         // files. Normal LOD switches retain the source kind's pigment.
@@ -3178,7 +3511,9 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     }
 
     if (shared.terrain.current == .desert_race and shared.maps.forest_race.noon and std.mem.startsWith(u8, file, "desert_race_road/mesa")) {
-        const oxide: [3]u8 = if (std.mem.indexOf(u8, file, "mesa_b") != null) .{ 222, 216, 212 } else .{ 236, 222, 208 };
+        // Only the distant skyline uses these meshes. Cool the far beds
+        // toward the horizon while keeping the roadside cuts iron-red.
+        const oxide: [3]u8 = if (std.mem.indexOf(u8, file, "mesa_b") != null) .{ 175, 198, 233 } else .{ 196, 209, 229 };
 
         for (mats) |*material| {
             const c = &material.maps[0].color;
@@ -3189,7 +3524,9 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool) void {
     }
 
     if (shared.terrain.current == .desert and info.group == .rock and !frontier_mesa) {
-        const wash: [3]u16 = if (shared.maps.forest_race.noon) .{ 226, 192, 158 } else .{ 246, 232, 224 };
+        // Windblown sand belongs to the town floor, outside the oxide
+        // wash applied to the iron-bearing stone kit.
+        const wash: [3]u16 = if (std.mem.eql(u8, file, "frontier/drift.glb")) .{ 218, 232, 247 } else if (shared.maps.forest_race.noon) .{ 226, 192, 158 } else .{ 246, 232, 224 };
 
         for (mats) |*material| {
             const c = &material.maps[0].color;

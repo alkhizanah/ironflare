@@ -230,7 +230,7 @@ def sheet(m, cx, cz, hx, hz, yaw, across, along, tones, seed, ground, amp, puff)
             n = n if n[1] > 0 else -n
             dp = deep(seed, p[0], p[2])
             lit = (0.8 + (0.32 if ridge else -0.5) * dp) * (0.62 + 0.45 * min(1, p[1] / 0.36)) * (0.88 + 0.24 * hashv(seed, i, k, 't'))
-            out.append(m.v(p, n + np.array([0, 0.25, 0]), (d * 7 + seed * 0.31, arc * 7), (np.array(tones[1]) * (1 - 0.55 * (not ridge) * dp) + np.array(tones[0]) * (0.55 * (not ridge) * dp)) * lit * 0.86, NET))
+            out.append(m.v(p, n + np.array([0, 0.25, 0]), (d * 3.1 + seed * 0.31, arc * 3.1), (np.array(tones[1]) * (1 - 0.55 * (not ridge) * dp) + np.array(tones[0]) * (0.55 * (not ridge) * dp)) * lit * 0.86, NET))
         idx.append(out)
 
     for x, y in zip(idx, idx[1:]):
@@ -240,19 +240,54 @@ def sheet(m, cx, cz, hx, hz, yaw, across, along, tones, seed, ground, amp, puff)
             else:
                 m.i += [(x[k], y[k], x[k + 1]), (x[k + 1], y[k], y[k + 1])]
 
+def open_weave(m, level):
+    # A single layer of real, see-through knotted mesh, pulled across the
+    # near shoulder. Crossings sample the same curved surface in both axes.
+    # Pay for the open diamonds by simplifying the covered sheet underneath.
+    size = (6, 4, 2)[level]
+    def knot(i, j):
+        u, v = (i + j) / size - 1, (i - j) / size
+        x, z = -0.14 + 0.69 * u, 0.30 + 0.43 * v - 0.15 * u
+        return np.array([x, max(0.012, dome(x, z) + 0.105 - 0.105 * (v * v + u * u)), z])
+    for axis in range(2):
+        for i in range(size + 1):
+            last = None
+            for j in range(size + 1):
+                a, b = (i, j) if axis else (j, i)
+                p = knot(a, b)
+                n = np.cross(knot(a + 0.1, b) - p, knot(a, b + 0.1) - p)
+                if n[1] < 0:
+                    n = -n
+                n /= np.linalg.norm(n)
+                edge = knot(a + axis, b + 1 - axis) - p
+                width = 0.009 if i in (0, size) else 0.0058
+                across = edge * (width / np.linalg.norm(edge))
+                tint = np.array((204, 184, 119)) * (0.84 + 0.22 * n[1])
+                pair = [m.v(p + across * side, n, (0.4, 0.5), tint, FLOAT) for side in (-1, 1)]
+                if last:
+                    m.q(*last, *pair[::-1])
+                last = pair
+
+
 def make(l):
     m = M()
-    sheet(m, 0, 0, 0.9, 0.68, 0.0, *[(18, 6), (14, 4), (10, 3)][l], OCH, 1, True, 0.045, 0)
-    sheet(m, -0.22, 0.08, 0.5, 0.36, 0.55, *[(10, 5), (8, 3), (6, 2)][l], GRN, 4, False, 0.036, 0.07)
-    sheet(m, 0.42, -0.12, 0.36, 0.2, -0.75, *[(6, 4), (4, 3), (4, 2)][l], BLU, 9, False, 0.032, 0.066)
+    sheet(m, 0, 0, 0.9, 0.68, 0.0, *[(12, 5), (10, 4), (6, 3)][l], OCH, 1, True, 0.052, 0)
+    sheet(m, -0.22, 0.08, 0.5, 0.36, 0.55, *[(8, 4), (6, 3), (4, 2)][l], GRN, 4, False, 0.042, 0.055)
+    sheet(m, 0.42, -0.12, 0.36, 0.2, -0.75, *[(4, 4), (4, 3), (3, 2)][l], BLU, 9, False, 0.036, 0.054)
+    open_weave(m, l)
     top = lambda x, z, u: (x, dome(x, z) + u, z)
-    cord(m, [top(-0.86, -0.2, 0.03), top(-0.5, -0.28, 0.09), top(-0.14, -0.16, 0.13), top(0.14, 0.06, 0.13), top(0.4, 0.26, 0.1), top(0.66, 0.22, 0.08), top(0.88, 0.05, 0.04)], [9, 6, 4][l], 0.017, ROPE)
-    spots = [(*top(-0.4, -0.2, 0.085), 0.4), (*top(0.03, 0.2, 0.105), 1.3), (*top(0.52, 0.28, 0.065), 2.2), (*top(-0.62, 0.24, 0.065), 2.9), (*top(0.16, -0.34, 0.075), 0.2)]
-    seg, rg, cnt = [(7, 2, 5), (6, 2, 4), (5, 1, 3)][l]
-
-    for k, (a, h, c, y) in enumerate(spots[:cnt]):
-        buoy(m, (a, h, c), 0.074, seg, rg, RED if k != 2 else (214, 206, 190), y)
-
+    line = [top(-0.86, -0.2, 0.03), top(-0.5, -0.28, 0.12), top(-0.14, -0.16, 0.16),
+            top(0.14, 0.06, 0.15), top(0.4, 0.26, 0.14), top(0.66, 0.22, 0.10), top(0.88, 0.05, 0.04)]
+    n = (9, 6, 4)[l]
+    cord(m, line, n, 0.018, ROPE)
+    points, _ = resample(chaikin([np.array(p) for p in line], 2), n)
+    # Position the floats on the sampled polyline actually submitted at this LOD.
+    for k, t in enumerate((0.13, 0.32, 0.52, 0.70, 0.87)):
+        u = t * (n - 1)
+        a, b = points[int(u):int(u) + 2]
+        centre = a + (b - a) * (u % 1)
+        buoy(m, centre, 0.069, (6, 5, 4)[l], (2, 1, 1)[l],
+             RED if k != 2 else (214, 206, 190), math.atan2(b[2] - a[2], b[0] - a[0]))
     return m
 
 def write(m, out):

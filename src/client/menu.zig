@@ -49,6 +49,7 @@ const Item = struct {
     kind: Kind,
     custom: bool = false,
     preview: bool = false,
+    note: ?[:0]const u8 = null,
 };
 
 const gameplay = [_]Item{
@@ -95,9 +96,16 @@ const sticks = [_]Item{
     zoneRow("Trigger fire point", &settings.fire_point, 0.9),
 };
 
+const map_detail = Item{
+    .label = "Map detail",
+    .kind = .{ .choice = .{ .ptr = &settings.map_detail, .names = &settings.map_detail_names } },
+    .note = "Applies on next map load",
+};
+
 const graphics_desktop = [_]Item{
     .{ .label = "Quality", .kind = .preset },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
+    map_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Effects", .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .custom = true },
@@ -110,6 +118,7 @@ const graphics_desktop = [_]Item{
 const graphics_mobile = [_]Item{
     .{ .label = "Quality", .kind = .preset },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
+    map_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Benchmark", .kind = .bench },
@@ -516,7 +525,12 @@ pub const Menu = struct {
 
         art.lane(row, s, m.glow[i], (i % l.per) % 2 == 1, e);
 
-        frame.text(theme.bold, it.label, x, cy, 20 * s, room, cream);
+        if (it.note) |note| {
+            frame.text(theme.bold, it.label, x, cy - 10 * s, 20 * s, room, cream);
+            frame.text(theme.body, note, x, cy + 12 * s, 14 * s, room, theme.fade(kit.muted, e));
+        } else {
+            frame.text(theme.bold, it.label, x, cy, 20 * s, room, cream);
+        }
 
         switch (it.kind) {
             .slider => |sl| {
@@ -581,6 +595,7 @@ const lines = [_][2][:0]const u8{
     .{ "Right stick", "Look" },
     .{ "RT / LT", "Shoot / Aim" },
     .{ "A", "Jump" },
+    .{ "B", "Crouch, slide" },
     .{ "X", "Reload, hold to pick up" },
     .{ "RB", "Grenade" },
     .{ "D-pad", "Switch weapon" },

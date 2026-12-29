@@ -541,6 +541,20 @@ fn say(io: Io, comptime format: []const u8, args: anytype) void {
     Io.File.stdout().writeStreamingAll(io, line) catch {};
 }
 
+// Only these basalt meshes have budgeted Medium/High replacements on mobile.
+// Their ordinary distance levels are shared across all three settings.
+fn basaltVariant(rel: []const u8) bool {
+    inline for (.{ "columns_a", "columns_b", "stack_a", "stack_b", "steps" }) |name| {
+        const prefix = "props/volcano/" ++ name ++ ".pc.";
+        if (std.mem.startsWith(u8, rel, prefix)) {
+            const suffix = rel[prefix.len..];
+            inline for (.{ "glb", "ao", "lod1.glb", "lod1.ao" }) |kind|
+                if (std.mem.eql(u8, suffix, kind)) return true;
+        }
+    }
+    return false;
+}
+
 fn process(ctx: *Ctx, source: []const u8) !void {
     const gpa = ctx.gpa;
     var rel_buf: [512]u8 = undefined;
@@ -550,9 +564,11 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
     if (ctx.platform == .android and std.mem.startsWith(u8, rel, "guns/") and std.mem.endsWith(u8, rel, ".near.glb")) return;
     if (ctx.platform == .android and std.mem.eql(u8, rel, "characters/vmhands.normal.jpg")) return;
-    if (ctx.platform == .android and std.mem.indexOf(u8, std.fs.path.basename(rel), ".pc.") != null) return;
+    if (ctx.platform == .android and std.mem.indexOf(u8, std.fs.path.basename(rel), ".pc.") != null and !basaltVariant(rel)) return;
 
     if (ctx.platform == .desktop and std.mem.endsWith(u8, rel, ".short")) return;
+
+    if (replacedProp(ctx, rel)) return;
 
     // Outfit relief is a bake input. The runtime uses the finished albedo
     // and tint mask, including for characters imported by the old pipeline.
@@ -597,6 +613,48 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
     const at = std.mem.indexOf(u8, source, tag) orelse return source;
 
     return std.fmt.bufPrint(buf, "{s}.{s}", .{ source[0..at], source[at + tag.len ..] }) catch source;
+}
+
+const plain_props = [_][]const u8{
+    "props/alpine/pine",
+    "props/alpine/spruce",
+    "props/battle/palm",
+    "props/forest/dead",
+    "props/forest/oak",
+    "props/islands/cypress",
+    "props/islands/lemon",
+    "props/islands/olive",
+    "props/islands/pine",
+    "props/frontier_bend/bend_cliff",
+    "props/frontier_ph/escarpment",
+    "props/frontier_ph/shelf",
+};
+
+fn replacedProp(ctx: *Ctx, rel: []const u8) bool {
+    if (!std.mem.startsWith(u8, rel, "props/")) return false;
+
+    const at = std.mem.indexOfScalar(u8, rel, '.') orelse return false;
+    const stem = rel[0..at];
+    const rest = rel[at..];
+
+    for ([_][]const u8{ ".hd.", ".ph.", ".distant." }) |tag| {
+        if (std.mem.startsWith(u8, rest, tag)) return false;
+    }
+
+    if (std.mem.eql(u8, rest, ".occ")) return false;
+
+    for (plain_props) |name| {
+        if (std.mem.eql(u8, stem, name)) return false;
+    }
+
+    for ([_][]const u8{ ".hd.glb", ".ph.glb" }) |tag| {
+        var buf: [512]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "{s}{s}", .{ stem, tag }) catch return false;
+
+        ctx.src.access(ctx.io, path, .{}) catch return false;
+    }
+
+    return true;
 }
 
 fn hasPhone(ctx: *Ctx, rel: []const u8) bool {

@@ -5,7 +5,11 @@ const game_mod = @import("game.zig");
 
 const warm: u32 = 150;
 
-var points: [16][5]f32 = undefined;
+// DF_WALK_STILLS selects absolute eye positions and a dwell time per
+// view, so asset review can reuse the loaded world and its native lighting.
+const shared_map = @import("shared");
+var stills = false;
+var points: [if (@import("assets.zig").mobile) 16 else 128][5]f32 = undefined;
 var count: usize = 0;
 var frames: u32 = 0;
 var frame: u32 = 0;
@@ -16,12 +20,13 @@ fn parse() void {
     parsed = true;
 
     const spec = std.mem.sliceTo(std.c.getenv("DF_WALK") orelse return, 0);
+    stills = !@import("assets.zig").mobile and std.c.getenv("DF_WALK_STILLS") != null;
     var legs = std.mem.tokenizeScalar(u8, spec, ';');
 
     frames = std.fmt.parseInt(u32, legs.next() orelse return, 10) catch return;
 
     while (legs.next()) |leg| {
-        if (count == points.len) break;
+        if (count == points.len or (!stills and count == 16)) break;
 
         var it = std.mem.tokenizeScalar(u8, leg, ',');
 
@@ -34,7 +39,7 @@ fn parse() void {
 pub fn active() bool {
     if (!parsed) parse();
 
-    return count >= 2 and frames > 0;
+    return if (stills) count > 0 and frames > 0 and frames <= 120 else count >= 2 and frames > 0;
 }
 
 pub fn place(game: *game_mod.Game) void {
@@ -46,6 +51,17 @@ pub fn place(game: *game_mod.Game) void {
     if (!active()) return;
 
     @import("gfx.zig").clock = @as(f32, @floatFromInt(frame)) / 60.0;
+
+    if (stills) {
+        const c = stillPoint();
+        game.player.pos = .{ .x = c[0], .y = c[1] - shared_map.movement.eye_height, .z = c[2] };
+        game.prev_pos = game.player.pos;
+        game.player.vel = .{};
+        game.yaw = c[3];
+        game.pitch = c[4];
+        game.bots_off = true;
+        return;
+    }
 
     const step = @min(frame -| warm, frames - 1);
     const t = @as(f32, @floatFromInt(step)) / @as(f32, @floatFromInt(frames - 1)) * @as(f32, @floatFromInt(count - 1));
@@ -63,10 +79,40 @@ pub fn place(game: *game_mod.Game) void {
     game.bots_off = true;
 }
 
+fn stillPoint() [5]f32 {
+    return points[@min(frame / frames, count - 1)];
+}
+
+pub fn reviewView(original: game_mod.View) game_mod.View {
+    if (!stills or !active()) return original;
+    const c = stillPoint();
+    const forward = shared_map.math.lookDir(c[3], c[4]);
+    const right = forward.cross(shared_map.math.up).normalize();
+    const eye: shared_map.math.Vec3 = .{ .x = c[0], .y = c[1], .z = c[2] };
+
+    return .{ .eye = eye, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = eye };
+}
+
+pub fn stillCapture() ?u32 {
+    if (!stills or frames == 0 or (frame + 1) % frames != 0) return null;
+    return frame / frames;
+}
+
 pub fn shoot() void {
     if (!active()) return;
 
     frame += 1;
+
+    if (stills) {
+        if (frame % frames != 0) return;
+        const dir = std.mem.span(std.c.getenv("DF_WALKDIR") orelse return);
+        var buf: [1024]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/f{d:0>4}.png", .{ dir, frame / frames - 1 }, 0) catch std.c.exit(1);
+        rlgl.rlDrawRenderBatchActive();
+        @import("theme.zig").screenshot(path.ptr);
+        if (frame / frames >= count) std.c.exit(0);
+        return;
+    }
 
     if (frame <= warm) return;
 

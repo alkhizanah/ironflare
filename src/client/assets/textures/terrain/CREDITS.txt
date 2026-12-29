@@ -21,6 +21,7 @@ forest_floor: Poly Haven forest_leaves_04 https://polyhaven.com/a/forest_leaves_
 forest_asphalt: Poly Haven Road Damaged Clean by Dimitrios Savva https://polyhaven.com/a/road_damaged_clean (256 x 256 grayscale aggregate)
 dirt: Poly Haven dirt_floor https://polyhaven.com/a/dirt_floor
 forest_race_rock: Poly Haven marble_cliff_03 https://polyhaven.com/a/marble_cliff_03 (greyed, lit and turned by tools/blender/forest_race_road/rock.py)
+forest_crag: own work, fractured stone with grain from ambientCG Rock022 (rock_quarry) by tools/blender/vegetation/forest_crag.py
 forest_rock: Poly Haven marble_cliff_06 https://polyhaven.com/a/marble_cliff_06 (turned, greyed, broken into slabs and lit by tools/blender/vegetation/forest_rock.py and tools/blender/terrain_strata.py)
 forest_meadow: own work, forest_grass with clumps and flowers by tools/blender/vegetation/forest_meadow.py
 forest_turf: own work, forest_grass with darker roots, lit tips and flowers by tools/blender/vegetation/forest_turf.py

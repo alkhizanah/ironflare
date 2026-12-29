@@ -67,15 +67,19 @@ fn tuft(s: Shape, seed: u32) rl.Model {
     var b: mesh.Builder = .{};
     const half = s.height * s.wide * s.cut.w / s.cut.h / 2;
 
-    for (0..s.cards) |i| {
+    // One splayed low fan sits between the upright blades on richer tiers.
+    // Mobile Low uses the same number of quads and the same scatter slots.
+    const extra = s.cards * @as(usize, propart.nearDetail()) / 2;
+    for (0..s.cards + extra) |i| {
         const k: i32 = @intCast(i);
         const turn = (@as(f32, @floatFromInt(i)) + 0.35 * hash(k, 21, seed)) * (if (s.lean > 0.4) @as(f32, 6.2832) else 3.1416) / @as(f32, @floatFromInt(s.cards));
         const across: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
         const out: Vec3 = .{ .x = -across.z, .z = across.x };
-        const tall = s.height * (0.84 + 0.3 * hash(k, 23, seed));
-        const root = out.scale(s.height * s.out).sub(.{ .y = 0.03 });
+        const tall = s.height * (0.78 + 0.34 * hash(k, 23, seed)) * @as(f32, if (i < s.cards) 1 else 0.67);
+        const spread: f32 = if (s.lean > 0.4) 0 else if (i < s.cards) 0.25 else 0.48;
+        const root = out.scale(s.height * (s.out + spread)).sub(.{ .y = 0.03 });
         const top = root.add(out.scale(tall * s.lean)).add(.{ .y = tall });
-        const side = across.scale(half);
+        const side = across.scale(half * (0.81 + 0.21 * hash(k, 27, seed)));
 
         card(&b, .{ root.sub(side), root.add(side), top.add(side), top.sub(side) }, .{ .y = 1 }, out.scale(0.35).add(.{ .y = 0.94 }).normalize(), s.cut, s.low, s.high);
     }

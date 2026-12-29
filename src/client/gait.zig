@@ -29,6 +29,7 @@ const pivot_limit: f32 = 0.70;
 const pivot_time: f32 = 0.42;
 const pivot_cap: f32 = 1.25;
 const pivot_lift: f32 = 0.065;
+const low_rate: f32 = 13;
 
 pub const Move = enum(u8) { stand, walk, jog, sprint };
 
@@ -50,6 +51,8 @@ pub const Sight = struct {
     grounded: bool = true,
     vertical_speed: f32 = 0,
     flying: bool = false,
+    low: bool = false,
+    slide: bool = false,
 };
 
 pub const Lengths = [std.enums.values(Clip).len]f32;
@@ -70,6 +73,8 @@ pub const Gait = struct {
     low_ready: f32 = 0,
     grounded: bool = true,
     falling_fast: bool = false,
+    low: f32 = 0,
+    slide: f32 = 0,
     thrust: f32 = 0,
     thrust_rate: f32 = 0,
     yaw: f32 = 0,
@@ -108,6 +113,11 @@ pub const Gait = struct {
         g.pos = s.pos;
         g.vx += (moved.x / dt - g.vx) * k;
         g.vz += (moved.z / dt - g.vz) * k;
+
+        const settle_low = 1 - @exp(-dt * low_rate);
+
+        g.low += (@as(f32, if (s.low and !s.dead) 1 else 0) - g.low) * settle_low;
+        g.slide += (@as(f32, if (s.slide and !s.dead) 1 else 0) - g.slide) * settle_low;
 
         const thrust: f32 = if (s.flying and !s.dead) 1 else 0;
         // A critically damped spool keeps velocity continuous at ignition

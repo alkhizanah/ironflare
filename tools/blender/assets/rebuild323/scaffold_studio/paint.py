@@ -1,0 +1,33 @@
+"""Chipped enamel, sawn scaffold planks and forged, threaded couplers."""
+from finishes import Surface, tint, mix, image, np, ImageDraw
+
+s=Surface('scaffold',52170)
+s.steel('Clamp',(123,120,117),.41)
+s.steel('Brace',(165,162,159),.13)
+s.steel('Foot',(99,81,62),.84)
+s.timber('Plank',(147,101,51))
+s.timber('Toe',(155,110,59),4)
+
+x,y,g,n=s.canvas(1024,192)
+wear=n(205,33)+.51*n(74,11)+.63*g+.78*n(24,5)
+yellow=tint((244,177,0),1+.045*n(21,4)+.031*n(46,14)+.041*g)
+yellow=mix(yellow,tint((255,212,107),1+.08*g),(np.roll(wear,1,0)-1.99)*2.5)
+yellow=mix(yellow,tint((86,75,60),1+.24*g),(wear-2.092)*2.5)
+yellow=mix(yellow,tint((114,82,49),1+.2*g),(wear-2.698)*3.)
+s.save('Yellow',yellow)
+x,y,g,n=s.canvas(128,128)
+d=np.hypot(x-.5,y-.5)
+r=1+.09*n(24)+.08*g+.24*(y<.45)-.52*(d>.413)
+r+=.37*np.exp(-abs(d-.302)*99)-.39*np.exp(-abs(d-.254)*76)
+r-=.51*(d<.202)
+s.save('Nut',tint((133,118,95),r))
+x,y,g,n=s.canvas(384,128)
+p=1+.11*g+.091*n(22,8)+.063*n(68,32)
+p*=1-.43*np.exp(-np.minimum(y,1-y)*16)+.32*np.exp(-abs(y-.09)*38)+.18*np.exp(-abs(y-.91)*38)
+p-=.52*np.exp(-abs(x-.501)*89)
+p-=.45*np.exp(-abs(y-.72)*44)
+p+=.29*np.exp(-abs(y-.75)*54)
+p-=.62*np.exp(-abs(y-.23)*45)
+p+=.33*np.exp(-abs(y-.28)*51)
+s.save('Collar',tint((134,132,129),p))
+

@@ -12,6 +12,10 @@ pub fn genQueries(n: c_int, ids: [*]c_uint) void {
     proc("glGenQueries", fn (c_int, [*]c_uint) callconv(.c) void)(n, ids);
 }
 
+pub fn deleteQueries(n: c_int, ids: [*]const c_uint) void {
+    proc("glDeleteQueries", fn (c_int, [*]const c_uint) callconv(.c) void)(n, ids);
+}
+
 pub fn beginQuery(target: c_uint, id: c_uint) void {
     proc("glBeginQuery", fn (c_uint, c_uint) callconv(.c) void)(target, id);
 }

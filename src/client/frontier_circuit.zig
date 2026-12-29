@@ -25,7 +25,6 @@ pub fn barrier(zone: api.Zone, side: f32) bool {
     };
 }
 
-
 const sediment: [3]f32 = blk: {
     var fields = std.mem.tokenizeAny(u8, @embedFile("baked/frontier_sediment.txt"), " \n");
     var rgb: [3]f32 = undefined;
@@ -57,7 +56,7 @@ const SedimentGrid = struct {
 
 pub fn bakeSediment(pixels: []u8, size: usize, extent: f32) void {
     const grid: SedimentGrid = .{ .pixels = pixels, .size = size, .extent = extent, .step = 2 * extent / @as(f32, @floatFromInt(size)) };
-    const wash: [3]f32 = .{ sediment[0] + 3, sediment[1] + 5, sediment[2] + 5 };
+    const wash: [3]f32 = .{ sediment[0] + 19, sediment[1] + 22, sediment[2] + 43 };
     for (grid.pixel(-173)..grid.pixel(-68)) |j| {
         const z = grid.position(j);
         const across = 1 - t.smooth(29, 52, @abs(z + 120));
@@ -89,7 +88,7 @@ fn deposit(grid: SedimentGrid, prop: shared.world.Placement, info: shared.props.
     const apron = std.math.clamp(half_z * 0.77 + 1.8, 1.8, 5.0);
     const range_x = @abs(c) * half_x + @abs(s) * half_z + apron;
     const range_z = @abs(s) * half_x + @abs(c) * half_z + apron;
-    const grit: [3]f32 = .{ sediment[0] - 9, sediment[1] - 16, sediment[2] - 9 };
+    const grit: [3]f32 = .{ sediment[0] - 14, sediment[1] - 25, sediment[2] - 6 };
 
     for (grid.pixel(z - range_z)..grid.pixel(z + range_z)) |j| {
         const dz = grid.position(j) - z;
@@ -101,10 +100,10 @@ fn deposit(grid: SedimentGrid, prop: shared.world.Placement, info: shared.props.
             const edge = @sqrt(lx * lx + lz * lz) + breakup;
             const weight = 1 - t.smooth(apron * 0.18, apron, edge);
             if (opening) {
-                grid.paint(i, j, grit, weight * 0.84);
+                grid.paint(i, j, grit, weight * 0.68);
             } else {
                 const at = (j * grid.size + i) * 4;
-                const sand: [3]f32 = .{ -5, -7, -3 };
+                const sand: [3]f32 = .{ -9, -14, -11 };
                 for (grid.pixels[at..][0..3], sand) |*channel, shift| {
                     channel.* = @intFromFloat(std.math.clamp(@as(f32, @floatFromInt(channel.*)) + shift * weight, 0, 255));
                 }

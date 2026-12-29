@@ -331,6 +331,7 @@ var wrecks: [wreck_cap]Wreck = @splat(.{});
 var wreck_head: usize = 0;
 
 var ramp_meshes: [ramps.max]?rl.Mesh = @splat(null);
+var ramp_near: [ramps.max]?rl.Mesh = @splat(null);
 var ramps_stale = true;
 var bottle_mesh: ?rl.Mesh = null;
 var rng: u32 = 0x2545F491;
@@ -1725,16 +1726,20 @@ fn rampNormal(r: ramps.Ramp, s: f32, u: f32) Vec3 {
     return if (n.y < 0) n.neg() else n;
 }
 
+fn rampPlatePoint(r: ramps.Ramp, s: f32, u: f32, lift: f32) Vec3 {
+    return r.point(s, u).add(.{ .y = lift + @max(0, 1 - s) * 0.049 });
+}
+
 fn rampSheet(b: *Builder, r: ramps.Ramp, q: [4][2]f32, base: Rgb, lift: f32) void {
     var p: [4]Vec3 = undefined;
     var n: [4]Vec3 = undefined;
     var c: [4][3]u8 = undefined;
 
     for (q, &p, &n, &c) |at, *point, *normal, *color| {
-        const lane = 1 - smooth(0.25, 0.75, @abs(@abs(at[1]) - 1.05));
-        const wear = 0.9 + 0.2 * hash(at[0] * 1.7, at[1] * 3.1) - 0.2 * lane;
+        const lane = 1 - smooth(0.12, 0.51, @abs(@abs(at[1]) - 0.93));
+        const wear = 0.89 + 0.21 * hash(at[0] * 1.7, at[1] * 3.1) - 0.23 * lane;
 
-        point.* = r.point(at[0], at[1]).add(.{ .y = lift });
+        point.* = rampPlatePoint(r, at[0], at[1], lift);
         normal.* = rampNormal(r, at[0], at[1]);
         color.* = tint(base, wear);
     }
@@ -1756,19 +1761,22 @@ fn rampFoot(p: Vec3, reach: f32) Vec3 {
 const ramp_plate = 27;
 const ramp_paint = 15;
 const ramp_edge = 0.42;
-const ramp_rows = [_]f32{ 0, 1.6, 2.1, 4.1, 4.6, 6.6, 7.1 };
+const ramp_rows = [_]f32{ 0.22, 1.20, 2.02, 5.18, 5.98 };
 
-fn buildRamp(r: ramps.Ramp) rl.Mesh {
+fn buildRamp(r: ramps.Ramp, detail: u8) rl.Mesh {
     const jump = r.kind == .jump;
     const bright: Rgb = if (jump) .{ 178, 128, 20 } else .{ 118, 20, 14 };
     const second: Rgb = if (jump) .{ 26, 26, 29 } else .{ 142, 137, 126 };
-    const plate: Rgb = if (jump) .{ 62, 64, 68 } else .{ 54, 54, 54 };
+    const plate: Rgb = if (jump) .{ 50, 51, 53 } else .{ 48, 48, 46 };
     const inner = r.width * 0.5 - ramp_edge;
     const end = r.length - 0.34;
-    const blocks = 16;
+    const blocks = 10;
     var b: Builder = .{};
 
-    b.style = .{ .color = .{ 80, 80, 80 } };
+    b.style = .{ .color = .{ 80, 80, 80 }, .layer = ramp_plate };
+    const toe = ramp_rows[0];
+    const inside = inner + 0.1;
+    rampSheet(&b, r, .{ .{ 0, -inside }, .{ toe, -inside }, .{ toe, inside }, .{ 0, inside } }, .{ 41, 38, 36 }, 0.035);
 
     for (ramp_rows, 0..) |from, i| {
         const last = i == ramp_rows.len - 1;
@@ -1777,10 +1785,11 @@ fn buildRamp(r: ramps.Ramp) rl.Mesh {
         b.style.layer = if (painted) ramp_paint else ramp_plate;
 
         for (0..4) |j| {
-            const left = (inner + 0.1) * (@as(f32, @floatFromInt(j)) * 0.5 - 1);
-            const right = left + (inner + 0.1) * 0.5;
-            const near = [2]f32{ 0.9 * (1 - @abs(left) / inner), 0.9 * (1 - @abs(right) / inner) };
-            const start: [2]f32 = if (i == 0) .{ 0, 0 } else .{ from + near[0], from + near[1] };
+            const lanes = [_]f32{ -inside, -0.93, 0, 0.93, inside };
+            const left = lanes[j];
+            const right = lanes[j + 1];
+            const near = [2]f32{ 1.42 * (1 - @abs(left) / inside), 1.42 * (1 - @abs(right) / inside) };
+            const start: [2]f32 = if (i == 0) .{ toe, toe } else .{ from + near[0], from + near[1] };
             const stop: [2]f32 = if (last) .{ end, end } else .{ ramp_rows[i + 1] + near[0], ramp_rows[i + 1] + near[1] };
 
             rampSheet(&b, r, .{ .{ start[0], left }, .{ stop[0], left }, .{ stop[1], right }, .{ start[1], right } }, if (painted) bright else plate, 0.035);
@@ -1790,10 +1799,28 @@ fn buildRamp(r: ramps.Ramp) rl.Mesh {
     b.style.layer = ramp_paint;
     rampSheet(&b, r, .{ .{ end, -inner - 0.1 }, .{ r.length, -inner - 0.1 }, .{ r.length, inner + 0.1 }, .{ end, inner + 0.1 } }, second, 0.035);
 
+    const hardware = @import("racehardware.zig");
+    const studs: usize = if (detail == 0) 4 else if (detail == 1) 6 else 9;
+    // Match the two actual plate triangles on each bank and barrel ramp.
+    // The stud builder already places its rim 5 mm above the supplied base.
+    const start_l = rampPlatePoint(r, 0, -inside, 0.035);
+    const start_r = rampPlatePoint(r, 0, inside, 0.035);
+    const end_l = rampPlatePoint(r, toe, -inside, 0.035);
+    const end_r = rampPlatePoint(r, toe, inside, 0.035);
+    for (0..studs) |i| {
+        const u = (2 * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(studs - 1)) - 1) * (inside - 0.14);
+        const along = if (u < 0) end_l.sub(start_l) else end_r.sub(start_r);
+        const across = if (u < 0) end_r.sub(end_l) else start_r.sub(start_l);
+        const centre = start_l.add(along.scale(0.5)).add(across.scale(0.5 + u / (2 * inside)));
+        const toe_normal = across.cross(along).normalize();
+        const normal = if (toe_normal.y < 0) toe_normal.neg() else toe_normal;
+        hardware.stud(&b, centre.sub(normal.scale(0.004)), across.normalize().scale(0.035), along.normalize().scale(0.035), normal);
+    }
     for ([_]f32{ -1, 1 }) |side| {
         const rim = r.width * 0.5 * side;
         const out = r.right.scale(side);
         const step = r.length / @as(f32, blocks);
+        b.style.layer = ramp_paint;
 
         for (0..blocks) |i| {
             const s0 = step * @as(f32, @floatFromInt(i));
@@ -1804,12 +1831,26 @@ fn buildRamp(r: ramps.Ramp) rl.Mesh {
             rampSheet(&b, r, .{ .{ s0, rim }, .{ s1, rim }, .{ s1 + lean1, inner * side }, .{ s0 + lean0, inner * side } }, if (i % 2 == 0) bright else second, 0.065);
         }
 
-        for (0..4) |i| {
-            const a = r.point(r.length * @as(f32, @floatFromInt(i)) / 4, rim).add(.{ .y = 0.065 });
-            const d = r.point(r.length * @as(f32, @floatFromInt(i + 1)) / 4, rim).add(.{ .y = 0.065 });
-
-            rampWall(&b, .{ rampFoot(a, 0.26), rampFoot(d, 0.26), d, a }, .{ 62, 62, 64 }, .{ 104, 103, 101 }, out);
+        const panels: usize = if (detail < 2) 4 else 8;
+        const run = r.length / @as(f32, @floatFromInt(panels));
+        for (0..panels) |i| {
+            const s = run * @as(f32, @floatFromInt(i));
+            const a = r.point(s, rim).add(.{ .y = if (i == 0) 0.114 else 0.065 });
+            const d = r.point(s + run, rim).add(.{ .y = 0.065 });
+            const bottom = rampFoot(a, 0.26);
+            const last = rampFoot(d, 0.26);
+            b.style.layer = ramp_plate;
+            rampWall(&b, .{ bottom, last, d, a }, .{ 35, 33, 31 }, .{ 70, 69, 66 }, out);
+            if (detail > 0) {
+                const flange = out.scale(0.044);
+                rampWall(&b, .{ bottom, last, last.add(flange), bottom.add(flange) }, .{ 42, 40, 38 }, .{ 93, 85, 72 }, .{ .y = 1 });
+            }
+            if (i % 2 == 1 or (detail > 0 and i > 0)) {
+                const p = a.add(d).scale(0.5).sub(.{ .y = 0.127 });
+                hardware.stud(&b, p, r.fwd.scale(0.041), .{ .y = 0.041 }, out);
+            }
         }
+        b.style.layer = ramp_plate;
 
         for (0..2) |i| {
             const a = r.point(r.length * @as(f32, @floatFromInt(i)) / 2, rim - 0.12 * side);
@@ -1894,13 +1935,17 @@ pub fn solid(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, eye: 
     if (ramps_stale and !shadow) {
         ramps_stale = false;
 
-        for (&ramp_meshes) |*m| {
+        for (&ramp_meshes, &ramp_near) |*m, *near| {
             if (m.*) |old| rl.UnloadMesh(old);
-
+            if (near.*) |old| rl.UnloadMesh(old);
             m.* = null;
+            near.* = null;
         }
-
-        for (ramps.active(), 0..) |ramp, i| ramp_meshes[i] = buildRamp(ramp);
+        const detail = @import("raceside.zig").loaded_detail;
+        for (ramps.active(), 0..) |ramp, i| {
+            ramp_meshes[i] = buildRamp(ramp, 0);
+            if (detail > 0) ramp_near[i] = buildRamp(ramp, detail);
+        }
     }
 
     r.setSurface(.{ .roughness = 0.88 });
@@ -1915,7 +1960,8 @@ pub fn solid(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, eye: 
 
         if (!shadow and gap > 12 and !gfx.sphereVisible(at, ramp.length)) continue;
 
-        r.draw(m, mesh.identity, true);
+        const visible = if (!shadow and gap < 42) ramp_near[i] orelse m else m;
+        r.draw(visible, mesh.identity, true);
     }
 
     r.setDeco(false);

@@ -35,7 +35,13 @@ pub fn main(init: std.process.Init) !void {
     const res = args[5];
     const provider = args[6];
     const out = args[7];
-    const tmp = try std.fmt.allocPrint(arena, "{s}.tmp", .{out});
+    const temp_dir = init.environ_map.get("TMPDIR") orelse "";
+    const tmp = if (temp_dir.len > 0) blk: {
+        var random: [8]u8 = undefined;
+        init.io.random(&random);
+        const name = std.fmt.bytesToHex(random, .lower);
+        break :blk try std.fmt.allocPrint(arena, "{s}/ironflare-apk-{s}", .{ temp_dir, &name });
+    } else try std.fmt.allocPrint(arena, "{s}.tmp", .{out});
     const ctx: Ctx = .{ .gpa = arena, .io = init.io, .tmp = tmp };
     const cwd = Io.Dir.cwd();
 
@@ -64,6 +70,7 @@ pub fn main(init: std.process.Init) !void {
     try appendDeflated(ctx, base, lib, lib_name);
     try appendDeflated(ctx, base, try tmpPath(ctx, "classes.dex"), "classes.dex");
     _ = try exec(ctx, &.{ zipalign, "-f", "-p", "4", base, aligned });
+    try cwd.deleteFile(ctx.io, base);
     try sign(ctx, aligned, out, key, cert);
 }
 

@@ -1,21 +1,21 @@
 {
-  "key": "415d008f326c0a796fc267fb667ca78d2ca5bc883f1b170c9aa0c5ff43d15aa3",
+  "key": "26a06435ea2df7557a0dddb66aea3daecef30f16183becbecd47bbfa02bb314e",
   "files": {
     "tracks/desert_race.probes": "58cd5a939a83cbfe98d9a05fdd8c31f8183fcbd179931d1e0b8de2a39bfdc313",
-    "tracks/desert_race.ao.png": "abf3b98a55f2aec60d5bbcb740a662c9d9307819fa5ee28ee9ca97429c52e42d",
-    "tracks/desert_race.sky.png": "0192f303afe0c9e25f3b3b83d2bb17393cc6ae1ca8a36161b9a305cc4fb56586",
-    "tracks/desert_race.probe0.jpg": "cb595929f28c23095f4c0880a327223f7dfa2302e014b53abf2a07484acaa20f",
-    "tracks/desert_race.probe1.jpg": "fc24e0d9caf15d381c270294451d53ec68ac94a467659fae5cf0f20d718cab5a",
-    "tracks/desert_race.probe2.jpg": "52dc4347fc40f9c6a28622eb74630bb2ef5cbc3f8add09a529db1c273a12498b",
-    "tracks/desert_race.probe3.jpg": "08eaf020fb89f07e07914e12078865ae5c5855a6743de781ac53829bc19d2c41",
-    "tracks/desert_race.probe4.jpg": "f628620de93714fdd772abedd6b387eda726577d6854b349476954a0e83a9035",
-    "tracks/desert_race.probe5.jpg": "2965aeb282060ce1c36bf333a6541c418615fce99f98fca1ba04d0723b820076",
-    "tracks/desert_race.probe6.jpg": "6df872c5b7c283d54f89fd960df92dabcbf2f32f95bb3c471753031023811ea5",
-    "tracks/desert_race.probe7.jpg": "293039485feeea77e61fd9ad2f8a4fc84b9114273bf92c4a4e7fe4c752689903",
-    "tracks/desert_race.probe8.jpg": "0db085f929c5d0f763d80e7a3d4be716dbaf03e8091fcf118fdaf139bb8ddf74",
-    "textures/desert_race_lit.etc": "36f49cc8c0eb62c246bb7548528deb6f72e324f86b8d53c49deb8028e1ecec72",
-    "textures/desert_race_lit.bin.zst": "3e2ca319f7b434a0803b5956b10cff6f8da825ea917da83480555afd0234fdc7",
-    "textures/desert_race_road_lit.etc": "2fafe399993c2f9469138c17096b36c1dafa323a45afd2b0a226ca452f3023a1",
-    "textures/desert_race_road_lit.bin.zst": "394f4b53d0f6ad5099c23f849c9feb8588db9ca6f167ed91e046daf93f7c6416"
+    "tracks/desert_race.ao.png": "84260ff631a463acca2c0fd1b67f36f643d7d2b2281e9bae9c6b01abc9ee823c",
+    "tracks/desert_race.sky.png": "bd2fc391c6e03e708cd818e52f0aaccf885b06b1e92202cb31d0e94ad7900f4f",
+    "tracks/desert_race.probe0.jpg": "26eab4df176858fc53231b3c88d5eb5d57dae5edd79cac2e475f68383193ffd0",
+    "tracks/desert_race.probe1.jpg": "ce59873e5dcd5f7c8c2785d35ac8f26598b884cac8c90ef7e6774b77d626eeb9",
+    "tracks/desert_race.probe2.jpg": "5311cf3391aad878864c4b5bfed031ada44f36ec4e2c0dff36214fb4aa47b504",
+    "tracks/desert_race.probe3.jpg": "635b2ef983aa7da62f24b9b9526117dcbc8d4f21becd96110808613a5da4873d",
+    "tracks/desert_race.probe4.jpg": "549e5bce8dbd75acfa4f9129d22fb824eeab7686412b4772d75f4b65f33205ce",
+    "tracks/desert_race.probe5.jpg": "5dee5bf976b08e45059b6ab94090a24ac958e0ce1473d62544a96836f96425bc",
+    "tracks/desert_race.probe6.jpg": "56354ff2db33db7c4ae92cc6a81c301a362168beabe82cbd232a75a88f989c83",
+    "tracks/desert_race.probe7.jpg": "f2aa951bdf47e0f6218be6a5107398b4d25c025cd2ed39944b1bb7f18d3654b4",
+    "tracks/desert_race.probe8.jpg": "676d22bac10858daba6fd5b21ea76045100719ef05cdeac1bfc369e7e198e6c5",
+    "textures/desert_race_lit.etc": "8dd2f3caed5295f2750e53b1036dd75331ac1db63b42545d0540695c8d325e7b",
+    "textures/desert_race_lit.bin.zst": "036d76570da465358a3c980e46a21ac85623e7c9c774ec1748c28ba9e073ab19",
+    "textures/desert_race_road_lit.etc": "4c2a17349780d1e54f415349b8237a751456c1929b8e5927b6f0ff3dbb7c739b",
+    "textures/desert_race_road_lit.bin.zst": "f5af49220c4f9947e8c6bc810350ff96186ef7a0a5599a0940451e1480cfca13"
   }
 }

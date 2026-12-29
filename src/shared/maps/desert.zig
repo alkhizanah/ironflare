@@ -52,11 +52,11 @@ pub const def: api.Def = .{
         .amb_sky = .{ 0.94, 1.0, 1.08 },
         .amb_ground = .{ 0.80, 0.76, 0.69 },
         .shade_tint = .{ 0.94, 0.98, 1.05 },
-        .zenith = .{ 0.17, 0.265, 0.425 },
+        .zenith = .{ 0.24, 0.40, 0.62 },
         .ao = 0.68,
         .sun_light = .{ 0.98, 0.84, 0.66 },
         .sky_fill = .{ 0.62, 0.70, 0.81 },
-        .ground_fill = .{ 0.82, 0.78, 0.76 },
+        .ground_fill = .{ 0.81, 0.73, 0.65 },
         .haze = 0.43,
         .cloud_horizon = 0.23,
         .sun_disk = 0.55,
@@ -1010,30 +1010,48 @@ fn hash2(i: i32, j: i32) f32 {
     return @as(f32, @floatFromInt(h & 0xffff)) / 65535.0;
 }
 
-const sand = [3]f32{ 204, 152, 117 };
+const sand = [3]f32{ 185, 160, 147 };
 
-fn wheels(offset: f32, wear: f32) f32 {
-    const off = @abs(@abs(offset) - 0.84);
-    const groove = 1 - terrain.smooth(0.05, 0.62, off);
-    const bank = terrain.smooth(0.4, 0.7, off) * (1 - terrain.smooth(0.7, 1.3, off));
+// The 0.3 m paint grid can resolve a wheel path and its displaced rim.
+// Keep them together as the vehicle wanders, including at crossroads.
+fn wheels(offset: f32, run: f32, phase: f32) f32 {
+    const sway = 0.58 * @sin(run * 0.068 + phase) + 0.26 * @sin(run * 0.124 - phase);
+    const off = @abs(@abs(offset - sway) - 0.84);
+    if (off > 0.69) return 0;
 
-    return (groove - 0.55 * bank) * wear;
+    const imprint = 1 - terrain.smooth(0.085, 0.37, off);
+    const lip = terrain.smooth(0.19, 0.38, off) * (1 - terrain.smooth(0.38, 0.69, off));
+    const wear = (0.22 + 0.78 * terrain.smooth(0.28, 0.66, terrain.fbm(run * 0.078 + phase, 17 + phase))) * (0.48 + terrain.fbm(run * 0.86, offset * 1.8 + phase));
+
+    // Compact the wheel path. A sunlit shoulder on one edge and a
+    // narrow shaded return on the other give the impression of depth.
+    const light = std.math.clamp((@abs(offset - sway) - 0.84) * 3.6, -1, 1);
+    return (-0.15 * imprint + (0.038 + 0.032 * light) * lip) * wear;
 }
 
-fn tracks(x: f32, z: f32) f32 {
+const Track = struct { margin: f32, tint: f32 };
+
+fn tracks(x: f32, z: f32) Track {
     const lane = x - terrain.roadLine(z);
-    const open = 1 - terrain.smooth(72, 84, @abs(z));
-    var out: f32 = 0;
+    var margin = @max(@abs(lane) - terrain.road_half, @abs(z) - 78);
+    var tint: f32 = 0;
 
-    for ([_][3]f32{ .{ -4.3, 0.9, 0.061 }, .{ -1.5, 1.3, 0.047 }, .{ 1.1, 1.0, 0.055 }, .{ 4.0, 1.2, 0.039 } }, 0..) |car, k| {
-        const turn: f32 = @floatFromInt(k);
-        const wear = open * terrain.smooth(0.34, 0.56, terrain.fbm(z * 0.05 + turn * 17, turn * 5.3)) * (0.7 + 0.6 * terrain.fbm(z * 0.6 + turn * 9, x * 0.6));
-        const drift = (terrain.fbm(z * 0.09 + turn * 31, 7.7) - 0.47) * 2.2;
-
-        out += wheels(lane - car[0] - car[1] * @sin(z * car[2] + turn * 2.1) - drift, wear);
+    if (margin < 0) {
+        tint = (wheels(lane + 2.65, z, 3.6) + wheels(lane - 1.35, z, 0.4) + 0.62 * wheels(lane - 3.9, z, 7.1)) * (1 - terrain.smooth(68, 78, @abs(z)));
     }
 
-    return std.math.clamp(out, -0.5, 1.2);
+    for (streets(), [_]f32{ 45, 46, 33, 34 }) |street, reach| {
+        const across = (if (street.along_x) z else x) - street.line;
+        const run = if (street.along_x) x else z;
+        const edge = @max(@abs(across) - 3.65, @abs(run) - reach - 2);
+        margin = @min(margin, edge);
+        if (edge >= 0) continue;
+
+        const fade = 1 - terrain.smooth(reach - 5, reach + 2, @abs(run));
+        tint += wheels(across, run, street.line * 0.31) * fade * 0.88;
+    }
+
+    return .{ .margin = margin, .tint = std.math.clamp(tint, -0.115, 0.079) };
 }
 
 fn cobbles(tone: *[3]f32, x: f32, z: f32, shore: f32) void {
@@ -1074,7 +1092,7 @@ fn cobbles(tone: *[3]f32, x: f32, z: f32, shore: f32) void {
         }
     }
 
-    for (tone, if (noon) [3]f32{ 208, 168, 128 } else [3]f32{ 255, 224, 184 }, if (noon) [3]f32{ 156, 118, 86 } else [3]f32{ 214, 172, 134 }) |*out, pale, dim| {
+    for (tone, if (noon) [3]f32{ 208, 185, 165 } else [3]f32{ 245, 224, 208 }, if (noon) [3]f32{ 130, 108, 99 } else [3]f32{ 184, 156, 145 }) |*out, pale, dim| {
         out.* *= 1 - 0.35 * shade;
         out.* = std.math.lerp(out.*, std.math.lerp(dim, pale, tint) * (1 + 0.24 * std.math.clamp(lit, -1, 1)), body);
     }
@@ -1088,32 +1106,37 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     const broad = (terrain.fbm(x * 0.05 + 41, z * 0.05 - 12) - 0.47) * 0.34;
     const drift = (terrain.fbm(x * 0.55 + z * 0.2, z * 0.95 - 7) - 0.47) * 0.42;
     const along = if (ax > az) z else x;
-    const streak = (terrain.fbm(along * 0.34 + 9, @max(ax, az) * 0.05) - 0.47) * 0.45 * seat[3];
-    const worn = tracks(x, z) * (1 - hill) * (1 - seat[0]);
-    const flint = (speck - 0.5) * std.math.lerp(0.22, 0.28, hill * (1 - seat[3]));
-    const gravel = hill * (1 - seat[3]) * (0.4 + 0.6 * seat[2]);
+    const streak = (terrain.fbm(along * 0.26 + 9, @max(ax, az) * 0.14) - 0.47) * 0.23 * seat[3];
+    const track = tracks(x, z);
+    // A single broken verge wraps the street network. Fine gravel comes
+    // from the surface scan; the larger painted stones stay at the sides.
+    const margin = track.margin + broad * 6 + drift * 3;
+    const shoulder = (1 - terrain.smooth(0.24, 2.3, @abs(margin - 0.85))) * (1 - hill);
+    const fine = (1 - terrain.smooth(-1.8, 1.85, margin)) * (1 - hill);
+    const flint = (speck - 0.5) * std.math.lerp(0.09, 0.24, @max(shoulder, hill * (1 - seat[3]))) * (1 - 0.55 * fine);
+    const gravel = @max(shoulder, hill * (1 - seat[3]) * (0.4 + 0.6 * seat[2]));
+    const worn = track.tint * (1 - hill) * (1 - seat[0]);
     var out = paint;
 
-    for (&out, [_]f32{ 0.86, 0.83, 0.81 }, [_]f32{ 0.98, 0.98, 0.97 }, [_]f32{ 1.0, 1.02, 1.06 }) |*tone, rut, slope, plum| {
-        tone.* *= if (worn > 0) std.math.lerp(1, rut, @min(worn, 1)) else 1 - 0.2 * worn;
+    for (&out, [_]f32{ 0.98, 0.98, 0.97 }, [_]f32{ 1.0, 1.02, 1.06 }) |*tone, slope, plum| {
         tone.* *= std.math.lerp(1, slope, hill);
-        tone.* *= 1 + broad + drift + flint + streak;
+        tone.* *= 1 + (broad + drift * 0.76) * (1 - 0.49 * fine) + flint + streak + worn - 0.04 * shoulder;
         tone.* *= if (streak < 0) 1 - streak * (plum - 1) * 2 else 1;
     }
 
     if (noon) {
-        const flatland = (1 - hill) * (1 - 0.6 * std.math.clamp(worn, 0, 1));
+        const flatland = (1 - hill) * (1 - 0.55 * fine);
         const patch = terrain.smooth(0.46, 0.66, terrain.fbm(x * 0.11 - 23, z * 0.14 + 31) + (terrain.fbm(x * 0.7 + 3, z * 0.7 - 19) - 0.47) * 0.3);
         const crumb = terrain.smooth(0.55, 0.7, terrain.fbm(x * 1.7 + 13, z * 1.7 + 5));
-        const seam = terrain.smooth(0.5, 0.64, terrain.fbm(along * 0.5 - 14, terrain.height(x, z) * 0.06 + 3)) * seat[3];
+        const seam = terrain.smooth(0.52, 0.69, terrain.fbm(along * 0.32 - 14, terrain.height(x, z) * 0.19 + 3)) * seat[3];
 
-        for (&out, [_]f32{ 0.84, 0.815, 0.8 }, [_]f32{ 0.62, 0.5, 0.52 }) |*tone, damp, plum_tone| {
+        for (&out, [_]f32{ 0.84, 0.815, 0.8 }, [_]f32{ 0.76, 0.61, 0.56 }) |*tone, damp, plum_tone| {
             tone.* *= std.math.lerp(1, damp, patch * flatland);
             tone.* *= 1 - 0.05 * crumb * flatland;
             tone.* *= std.math.lerp(1, plum_tone, seam);
         }
 
-        for (&out, [_]f32{ 1.04, 0.98, 0.92 }, [_]f32{ 0.9, 0.86, 0.84 }, [_]f32{ 0.72, 0.48, 0.35 }) |*tone, flat, dust, rock| tone.* *= std.math.lerp(flat, std.math.lerp(dust, rock, seat[3]), hill);
+        for (&out, [_]f32{ 0.91, 0.92, 0.93 }, [_]f32{ 0.79, 0.77, 0.78 }) |*tone, dust, rock| tone.* *= std.math.lerp(1, std.math.lerp(dust, rock, seat[3]), hill);
     }
 
     if (rain) {
@@ -1128,20 +1151,20 @@ fn weathered(paint: [3]f32, x: f32, z: f32, seat: [6]f32) [3]f32 {
     if (shore > 0.1 and shore < 1.9) {
         const pebble = terrain.smooth(1.9, 0.7, shore) * terrain.smooth(0.3, 0.55, speck + 0.3 * terrain.smooth(1.4, 0.5, shore));
 
-        for (&out, [_]f32{ 226, 180, 136 }, [_]f32{ 122, 90, 66 }) |*tone, pale, dim| tone.* = std.math.lerp(tone.*, if (speck > 0.5) pale else dim, pebble * 0.8);
-
-        if (!rain) {
-            const dry = 1 - terrain.smooth(0, 1.56, shore);
-
-            for (&out, [_]f32{ 1.27, 1.16, 1.14 }) |*tone, lift| tone.* *= std.math.lerp(1, lift, dry);
-        }
-    } else if (speck > 1 - 0.035 - 0.09 * gravel) {
-        for (&out, [_]f32{ 214, 164, 120 }) |*tone, pale| tone.* = std.math.lerp(tone.*, pale, 0.4);
-    } else if (speck < 0.045 + 0.09 * gravel) {
-        for (&out, [_]f32{ 84, 57, 41 }) |*tone, dim| tone.* = std.math.lerp(tone.*, dim, 0.36);
+        for (&out, [_]f32{ 215, 190, 173 }, [_]f32{ 114, 94, 86 }) |*tone, pale, dim| tone.* = std.math.lerp(tone.*, if (speck > 0.5) pale else dim, pebble * 0.8);
+    } else if (speck > 1 - 0.035 * (1 - 0.95 * fine) - 0.09 * gravel) {
+        for (&out, [_]f32{ 218, 193, 175 }) |*tone, pale| tone.* = std.math.lerp(tone.*, pale, 0.4);
+    } else if (speck < 0.045 * (1 - 0.95 * fine) + 0.09 * gravel) {
+        for (&out, [_]f32{ 81, 66, 61 }) |*tone, dim| tone.* = std.math.lerp(tone.*, dim, 0.36);
     }
 
     if (shore > 0 and shore < 3.6) cobbles(&out, x, z, shore);
+    if (shore > -1 and shore < 3) {
+        // Damp silt darkens the pebbles as well as the ground beneath them.
+        const shoreline = shore + drift * 3.4 + broad * 4.5;
+        const wet = terrain.smooth(-1, -0.2, shore) * (1 - terrain.smooth(0.18, 1.65, shoreline));
+        for (&out, [_]f32{ 0.82, 0.85, 0.89 }) |*tone, damp| tone.* *= std.math.lerp(1, damp, wet);
+    }
 
     const peak = @max(out[0], @max(out[1], out[2]));
 
@@ -1346,22 +1369,27 @@ fn cliffPaint(x: f32, z: f32, seat: [6]f32) CliffPaint {
     if (seat[3] < 0.01) return out;
 
     const y = terrain.height(x, z);
-    const beds = (terrain.fbm(y * 0.62 + 5, along * 0.018) - 0.47) * @as(f32, if (noon) 0.7 else 0.34);
+    // Long dipping beds continue around each buttress. The porous red
+    // faces recede between shelves of more resistant, sandier material.
+    const bed = y + 1.2 * (patchy - 0.5) + along * 0.028;
+    const beds = (terrain.fbm(bed * 0.44 + 5, along * 0.035) - 0.47) * @as(f32, if (noon) 0.42 else 0.32) * (0.15 + 0.85 * terrain.smooth(5, 12, y));
     const reach = 3.2 + (terrain.fbm(along * 0.24 - 8, 1.3) - 0.47) * 9;
     const dust = 1 - terrain.smooth(reach * 0.35, reach + 2.6, y);
-    const gully = terrain.smooth(0.47, 0.6, terrain.fbm(along * 0.62 + 31, y * 0.05)) * (1 - terrain.smooth(5, 11, y));
-    const pale: [3]f32 = if (noon) .{ 196, 146, 104 } else .{ 174, 131, 92 };
+    const gully = terrain.smooth(0.48, 0.64, terrain.fbm(along * 0.72 + 31, y * 0.035)) * (1 - terrain.smooth(7, 14, y));
+    const pale: [3]f32 = if (noon) .{ 199, 160, 136 } else .{ 173, 138, 116 };
 
-    out.rock = if (noon) .{ 186, 138, 100 } else .{ 149, 113, 82 };
+    out.rock = if (noon) .{ 170, 111, 87 } else .{ 148, 97, 79 };
 
     const steep = std.math.hypot(terrain.height(x + 1.5, z) - terrain.height(x - 1.5, z), terrain.height(x, z + 1.5) - terrain.height(x, z - 1.5)) / 3;
     const drifted = 1 - terrain.smooth(0.95, 1.3, steep);
-    const drift: [3]f32 = if (noon) .{ 202, 148, 104 } else .{ 192, 136, 94 };
+    const drift: [3]f32 = if (noon) .{ 186, 141, 118 } else .{ 170, 130, 111 };
 
     for (&out.rock, pale, drift) |*tone, dusty, sandy| {
-        tone.* = std.math.lerp(tone.* * (1 + beds), dusty, @max(dust * 0.7, gully * 0.35));
+        tone.* = std.math.lerp(tone.* * (1 + beds), dusty, @max(dust * 0.7, gully * 0.49));
         tone.* = std.math.lerp(tone.*, sandy, drifted);
     }
+
+    for (&out.rock, [_]f32{ 196, 156, 132 }) |*tone, pale_band| tone.* = std.math.lerp(tone.*, pale_band, 0.42);
 
     return out;
 }
@@ -1389,9 +1417,16 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     }
 
     const seat = seatAt(x, z);
-    const even = 0.78 * (1 - terrain.smooth(terrain.play - 6, terrain.play + 4, @max(@abs(x), @abs(z)))) * terrain.smooth(-0.4, 0.8, -offshore(x, z));
+    // Leave the drainage bars, iron-rich wash, ore apron and cross-streets
+    // in the baked pigment visible through the windblown surface dust.
+    const even = 0.39 * (1 - terrain.smooth(terrain.play - 6, terrain.play + 4, @max(@abs(x), @abs(z)))) * terrain.smooth(0.5, 4.8, -offshore(x, z));
 
-    for (&colour, sand) |*tone, clean| tone.* = std.math.lerp(tone.*, clean, even);
+    // Preserve the surveyed washes and swales from the original ochre
+    // field, with a thinner cap of pale feldspar dust on the valley floor.
+    const base = colour[0] * 0.55 + colour[1] * 0.32 + colour[2] * 0.13;
+    for (&colour, sand, [_]f32{ 1.03, 0.954, 0.921 }) |*tone, clean, mineral| {
+        tone.* = std.math.lerp(std.math.lerp(tone.*, base * mineral, 0.78), clean, even);
+    }
 
     const broken = terrain.fbm(x * 0.55 + 3, z * 0.55 - 8);
     const edge = seat[1] * terrain.smooth(0.28, 0.58, broken) * 0.75;
@@ -1401,7 +1436,7 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     const cliff = cliffPaint(x, z, seat);
 
-    for (&colour, [_]f32{ 217, 172, 126 }, [_]f32{ 176, 131, 94 }, cliff.rock, if (noon) [3]f32{ 186, 132, 90 } else [3]f32{ 168, 118, 80 }, [_]f32{ 168, 122, 87 }, [_]f32{ 84, 60, 42 }, if (noon) [3]f32{ 202, 148, 107 } else [3]f32{ 192, 134, 92 }) |*tone, blown, stone, rock, mesa, drift, damp, stain| {
+    for (&colour, [_]f32{ 211, 185, 165 }, [_]f32{ 154, 127, 117 }, cliff.rock, if (noon) [3]f32{ 188, 142, 117 } else [3]f32{ 155, 110, 91 }, [_]f32{ 161, 133, 124 }, [_]f32{ 75, 61, 57 }, if (noon) [3]f32{ 194, 155, 131 } else [3]f32{ 169, 129, 107 }) |*tone, blown, stone, rock, mesa, drift, damp, stain| {
         tone.* = std.math.lerp(tone.*, stain, cliff.stain);
         tone.* = std.math.lerp(tone.*, stone, rubble * 0.7);
         tone.* = std.math.lerp(tone.*, rock, seat[3] * 0.94);
@@ -1413,7 +1448,7 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     colour = weathered(colour, x, z, seat);
 
-    for (&result, colour) |*out, tone| out.* = @intFromFloat(std.math.clamp(tone, 0, 255));
+    for (&result, colour, [_]f32{ 1.13, 1.13, 1.13 }) |*out, tone, lift| out.* = @intFromFloat(std.math.clamp(tone * lift, 0, 255));
 
     return result;
 }

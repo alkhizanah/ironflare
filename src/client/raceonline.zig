@@ -15,6 +15,7 @@ const ui = @import("ui.zig");
 const startlights = @import("startlights.zig");
 const audio = @import("audio.zig");
 const pads = @import("pads.zig");
+const leaderboard = @import("leaderboard.zig");
 
 const rr = shared.raceroom;
 const race = shared.race;
@@ -60,6 +61,8 @@ var crash_seen: [race.racer_count]u8 = @splat(0);
 var was_out: [race.racer_count]bool = @splat(false);
 var doubt: [race.racer_count]f32 = @splat(0);
 var combat_at: f64 = 0;
+var board_asks: u8 = 0;
+var board_at: f64 = 0;
 
 const doubt_s: f32 = 0.6;
 const slide_smoke: f32 = 3;
@@ -171,6 +174,10 @@ pub fn phase() ?rr.Phase {
 
 pub fn lobbyUp() bool {
     return phase() == .lobby;
+}
+
+pub fn ranked() bool {
+    return active and rules.ranked;
 }
 
 fn entry(slot: u8) ?*const rr.Entry {
@@ -325,13 +332,16 @@ fn changed(g: *Game, s: *const rr.State) void {
 
     switch (s.phase) {
         .lobby => {
-            ready = false;
+            ready = rules.ranked;
             lobby_since = net.wallNow();
             restart(g);
         },
         .countdown => restart(g),
         .running => if (was == null or was == .lobby) restart(g),
-        .results => {},
+        .results => {
+            ready = false;
+            board_asks = 0;
+        },
         _ => {},
     }
 
@@ -565,7 +575,7 @@ fn applyOthers(g: *Game, s: *const rr.State, dt: f32) void {
 }
 
 fn controls(s: *const rr.State) void {
-    if (s.phase != .lobby) return;
+    if (s.phase != .lobby or rules.ranked) return;
 
     const id = pads.find();
     var flip = rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_KP_ENTER);
@@ -630,7 +640,7 @@ fn send(g: *Game, s: *const rr.State) void {
     const v = g.vehicles[race.player_slot];
     var flags: u8 = 0;
 
-    if (ready and s.phase == .lobby) flags |= rr.InFlag.ready;
+    if (ready and (s.phase == .lobby or (rules.ranked and s.phase == .results))) flags |= rr.InFlag.ready;
     if (t < start_until) flags |= rr.InFlag.start;
     if (v.boosting) flags |= rr.InFlag.boosting;
     if (v.grounded) flags |= rr.InFlag.grounded;
@@ -882,7 +892,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, pad: bool, playing: bool) void {
     if (playing and s.phase != .results) tags(g, cam);
 
     switch (s.phase) {
-        .lobby => lobbyPanel(s, pad),
+        .lobby => if (!rules.ranked) lobbyPanel(s, pad),
         .countdown, .running => banner(g, s),
         else => {},
     }
@@ -1068,6 +1078,8 @@ pub fn results(g: *const Game, pad: bool) Action {
 
     if (!active or !have) return .none;
 
+    if (rules.ranked) return rankedResults(pad);
+
     const s = &latest;
     var list: [rr.slots]rr.Car = undefined;
     const n = order(s, &list);
@@ -1153,6 +1165,126 @@ pub fn results(g: *const Game, pad: bool) Action {
     return action;
 }
 
+fn boardFor(finish_ms: u32) ?*const shared.profile.Board {
+    const sort = shared.profile.Sort.ofRace(@tagName(shared.terrain.current)) orelse return null;
+    const t = net.wallNow();
+    const b = &leaderboard.board;
+    const got = board_asks > 0 and leaderboard.state == .ready and b.sort == sort;
+    const behind = finish_ms > 0 and (b.you_rank == 0 or b.you.value > finish_ms);
+    const again = got and behind and board_asks < 4 and t - board_at > 1;
+
+    if ((board_asks == 0 and t - phase_at > 0.3) or again) {
+        leaderboard.fetch(sort, true);
+        board_asks += 1;
+        board_at = t;
+    }
+
+    return if (got and !behind) b else null;
+}
+
+fn millisText(buf: []u8, ms: u32) [:0]const u8 {
+    var text: [24]u8 = undefined;
+
+    return if (ms == 0) "--:--.---" else print(buf, "{s}", .{shared.profile.raceTime(&text, ms)});
+}
+
+fn rankedResults(pad: bool) Action {
+    const sc = fr.scale();
+    const u = fr.unit();
+    const keyed = theme.view().keyed() or pad;
+    const hd = fr.head(sc, "RANKED RACE", 34 * sc, 0);
+    const button_h = fr.rowHeight();
+    const row_h = 46 * sc;
+    const time_h = 116 * sc;
+    const foot_h = fr.footGap() + button_h + fr.footPad(sc, true);
+    const again: fr.SlimItem = .{ .label = "RACE AGAIN", .key = if (pad) "A" else "Enter" };
+    const leave: fr.SlimItem = .{ .label = "LEAVE", .key = if (pad) "B" else "Esc" };
+    const bw = fr.slimWidth(sc, &.{ again, leave });
+    const r = fr.middle(@max(760 * sc, 2 * bw + fr.slimGap(sc) + 28 * u), hd.content + time_h + row_h * 3 + foot_h);
+    const left = r.x + 5 * u;
+    const wide = r.width - 10 * u;
+    const right = left + wide;
+    const mid = r.x + r.width / 2;
+    const e = entry(me);
+    const finish_ms = if (e) |x| x.finish_ms else 0;
+    const board = boardFor(finish_ms);
+    const best = if (board) |b| finish_ms > 0 and b.you.value == finish_ms else false;
+    const failed = leaderboard.state == .failed and board_asks > 0;
+    const map_name: [:0]const u8 = if (shared.maps.get(shared.terrain.current)) |d| d.name else "";
+    var time_buf: [32]u8 = undefined;
+    var lap_buf: [32]u8 = undefined;
+    var best_buf: [32]u8 = undefined;
+    var place_buf: [32]u8 = undefined;
+    var action: Action = .none;
+
+    fr.dim(1);
+    fr.card(r, sc, 1);
+
+    const title_cy = r.y + hd.title_cy;
+    const title_end = fr.title(left + u, title_cy, sc, "RANKED RACE", 1);
+    const note_w = @min(fr.width(theme.bold, map_name, 18 * sc), right - title_end);
+
+    fr.text(theme.bold, map_name, right - note_w, title_cy, 18 * sc, note_w + sc, kit.cream);
+    fr.rule(left, right, r.y + hd.rule_y, sc, 1);
+
+    const top = r.y + hd.content;
+
+    if (finish_ms == 0 and net.wallNow() - phase_at < 1.5) {
+        fr.centred(theme.bold, "Checking your time", mid, top + 58 * sc, 22 * sc, wide, kit.muted);
+    } else if (finish_ms > 0) {
+        fr.centred(theme.bold, millisText(&time_buf, finish_ms), mid, top + 38 * sc, 44 * sc, wide, if (best) kit.yellow else kit.cream);
+        fr.centred(theme.bold, if (best) "New best time" else "Your time", mid, top + 86 * sc, 16 * sc, wide, if (best) kit.yellow else kit.muted);
+    } else {
+        fr.centred(theme.bold, "This run does not count", mid, top + 38 * sc, 26 * sc, wide, kit.cream);
+        fr.centred(theme.body, "The connection dropped during the race", mid, top + 82 * sc, 16 * sc, wide, kit.muted);
+    }
+
+    const pending: [:0]const u8 = if (failed) "Not available right now" else "Loading";
+    const rows = [_][2][:0]const u8{
+        .{ "Best lap", if (e) |x| millisText(&lap_buf, x.best_ms) else "--:--.---" },
+        .{ "Best time", if (board) |b| (if (b.you_rank > 0) millisText(&best_buf, b.you.value) else "None yet") else pending },
+        .{ "Place", if (board) |b| (if (b.you_rank > 0) print(&place_buf, "{d} of {d}", .{ b.you_rank, b.total }) else "Not ranked yet") else pending },
+    };
+
+    for (rows, 0..) |line, i| {
+        const row: rl.Rectangle = .{ .x = left, .y = top + time_h + row_h * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
+        const cy = row.y + row_h / 2;
+        const value_w = @min(fr.width(theme.bold, line[1], 18 * sc), wide * 0.6);
+
+        if (i % 2 == 0) fr.stripe(row, sc, 1);
+
+        fr.text(theme.body, line[0], left + 24 * sc, cy, 18 * sc, wide * 0.35, kit.muted);
+        fr.text(theme.bold, line[1], right - 24 * sc - value_w, cy, 18 * sc, value_w + sc, kit.cream);
+    }
+
+    const row = fr.slimRow(2, mid, r.y + r.height - fr.footPad(sc, true) - button_h, sc, bw, button_h);
+    const reach = [_]rl.Rectangle{ kit.hit(row[0]), kit.hit(row[1]) };
+
+    fr.slim(row[0], sc, again.label, .{ .icon = .rotate, .key = if (keyed) again.key else "", .primary = true, .hover = kit.hovering(reach[0]) }, if (ready) 0.45 else 1);
+    fr.slim(row[1], sc, leave.label, .{ .icon = .home, .key = if (keyed) leave.key else "", .hover = kit.hovering(reach[1]) }, 1);
+
+    var restart_now = theme.press(theme.tag("rankagain", 0), reach[0]);
+
+    if (theme.press(theme.tag("rankleave", 0), reach[1])) action = .leave;
+
+    if (net.wallNow() - phase_at > 0.6) {
+        if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) action = .leave;
+        if (rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_KP_ENTER)) restart_now = true;
+
+        if (pads.find()) |id| {
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) action = .leave;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) restart_now = true;
+        }
+    }
+
+    if (restart_now and action == .none and !ready) {
+        ready = true;
+        audio.ui(.toast);
+    }
+
+    return action;
+}
+
 pub fn capture() void {
     const dir = std.c.getenv("DF_RACESHOTS") orelse return;
 
@@ -1178,6 +1310,8 @@ pub fn capture() void {
         log("shot {s}", .{wpath});
         watch_shot = true;
     }
+
+    while (rules.ranked and shots_taken < plan.len and @backingInt(plan[shots_taken].phase) < @backingInt(s.phase)) shots_taken += 1;
 
     if (shots_taken >= plan.len) return;
 

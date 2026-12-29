@@ -142,11 +142,11 @@ pub const desert = Circuit("desert", @import("desert.zig").def, .{
     .sun_elevation = 0.62,
     // Wind-sorted sand on the flats, iron-rich layers on the cuts.
     // Keep the compacted shoulder darker than the loose dune faces.
-    .ground = .{ 168, 146, 112 },
-    .gravel = .{ 142, 126, 103 },
-    .edge = .{ 96, 86, 73 },
-    .cover = .{ 126, 111, 80 },
-    .apron = .{ 177, 158, 126 },
+    .ground = .{ 182, 151, 132 },
+    .gravel = .{ 146, 124, 109 },
+    .edge = .{ 94, 82, 75 },
+    .cover = .{ 143, 106, 87 },
+    .apron = .{ 192, 164, 145 },
     .scenery_start = .{ 0, 0 },
     .districts = .{ .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } }, .{ .center = .{ 0, 0 }, .reach = .{ 0, 0 } } },
     .sites = &.{},
@@ -379,8 +379,8 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const cap = t.smooth(0.30, 0.68, t.fbm(bed * 0.18 + 8, 5.4));
                 const layer = @abs(@mod(bed + cap * 0.83, 4.1) - 2.05);
                 const lamina = t.smooth(0.12, 1.17, layer + (grain - 0.5) * 0.58);
-                const rim = api.mix3(.{ 134, 112, 88 }, .{ 174, 149, 118 }, cap);
-                const beds = api.mix3(.{ 98, 82, 66 }, rim, 0.28 + lamina * 0.72);
+                const rim = api.mix3(.{ 135, 82, 62 }, .{ 178, 126, 99 }, cap);
+                const beds = api.mix3(.{ 93, 57, 46 }, rim, 0.34 + lamina * 0.66);
                 const outcrop = t.smooth(0.10, 0.54, grade + (patch - 0.5) * 0.24);
                 const upland = t.smooth(12, 30, h) * t.smooth(6, 19, distance);
                 const sandstone = api.mix3(surface, beds, @max(outcrop, upland * 0.60));
@@ -390,14 +390,14 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 // pale grit fans. Keep the actual grade and collision untouched.
                 const fan = t.smooth(0.47, 0.58, grain * 0.48 + contours * 0.52 - grade * 0.33);
                 const scree = t.smooth(0.50, 0.58, grain * 0.62 + (1 - contours) * 0.38) * (1 - fan);
-                const talus = api.mix3(api.mix3(floor, .{ 124, 104, 83 }, scree * 0.52), .{ 186, 165, 132 }, fan * 0.60);
+                const talus = api.mix3(api.mix3(floor, .{ 128, 92, 76 }, scree * 0.52), .{ 201, 171, 150 }, fan * 0.64);
                 const shoulder = api.mix3(gravel, talus, t.smooth(1.1, 4.9 + patch * 6.0, distance + (grain - 0.5) * 3.4));
                 const clump = t.smooth(0.46, 0.60, patch * 0.50 + t.fbm(x * 0.41 - 31, z * 0.43 + 11) * 0.50);
                 const flat = (1 - t.smooth(0.16, 0.42, grade)) * t.smooth(3.5, 9, distance);
                 const base = api.shade(shoulder, 0.74 + patch * 0.27 + grain * 0.225);
                 var soil: [3]f32 = undefined;
                 const hour = @import("forest_race.zig");
-                const iron: [3]f32 = if (hour.noon) .{ 1.03, 0.99, 0.92 } else if (hour.dusk) .{ 1.30, 1.14, 0.90 } else .{ 1.05, 1.05, 1.05 };
+                const iron: [3]f32 = if (hour.noon) .{ 1.03, 0.99, 0.985 } else if (hour.dusk) .{ 1.30, 1.14, 0.90 } else .{ 1.05, 1.05, 1.05 };
                 const verge: f32 = if (hour.noon or hour.dusk) 1 else 0.92 + 0.08 * t.smooth(0.15, 0.32, grade);
 
                 for (&soil, base, iron) |*out, v, gain| out.* = @as(f32, @floatFromInt(v)) * gain * verge;
@@ -406,7 +406,9 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const tint = 0.78 + grain * 0.44;
                 const bare: [3]f32 = .{ @floatFromInt(land_tone[0]), @floatFromInt(land_tone[1]), @floatFromInt(land_tone[2]) };
 
-                return api.shade(api.mix3(bare, .{ 104 * tint, 110 * tint, 68 * tint }, clump * flat * 0.72), 1);
+                // Sage roots interrupt the sand in small patches. A broad
+                // green stain reads as turf between the individual shrubs.
+                return api.shade(api.mix3(bare, .{ 112 * tint, 108 * tint, 80 * tint }, clump * flat * 0.39), 1);
             }
 
             const h = land.height(x, z);
@@ -448,7 +450,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
             const scree = t.fbm(x * 0.63 - 5, z * 0.61 + 12);
             const spread = t.fbm(x * 0.10 + 3, z * 0.10 - 21);
             const drifts: [2]f32 = if (hour.noon) .{ 0.44, 0.68 } else .{ 0.505, 0.55 };
-            rgb = blend(rgb, if (hour.noon) .{ 130, 101, 76 } else .{ 142, 66, 40 }, force * loose * @as(f32, if (hour.noon) 0.42 else 0.58) * t.smooth(drifts[0], drifts[1], scree * 0.35 + spread * 0.65));
+            rgb = blend(rgb, if (hour.noon) .{ 142, 103, 84 } else .{ 142, 66, 40 }, force * loose * @as(f32, if (hour.noon) 0.42 else 0.58) * t.smooth(drifts[0], drifts[1], scree * 0.35 + spread * 0.65));
 
             if (bank > 0) {
                 const gx = (land.height(x + 9, z) - land.height(x - 9, z)) / 18;
@@ -464,7 +466,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const course = level - bed * 3.3;
                 const seed = scatter(bed * 7.31, 3.7);
                 const present = t.fbm(x * 0.085 + bed * 5.3, z * 0.085 - bed * 3.1) + (block.tone - 0.5) * 0.10 + t.smooth(0.45, 0.85, grade) * 0.16;
-                const broken = force * bank * t.smooth(0.43, 0.45, present);
+                const broken = force * bank * t.smooth(0.39, 0.55, present);
                 const tall = 1.25 + seed * 0.95;
                 const face = t.smooth(0.50, 0.66, course) * (1 - t.smooth(tall, tall + 0.12, course));
                 const cap = t.smooth(tall, tall + 0.10, course) * (1 - t.smooth(tall + 0.45, tall + 0.80, course));
@@ -473,7 +475,7 @@ fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: V
                 const stone = if (hour.noon) blend(.{ 104, 82, 65 }, if (seed > 0.72) .{ 188, 160, 128 } else .{ 152, 121, 92 }, block.tone * 0.75 + (scree - 0.3) * 0.5) else blend(.{ 120, 56, 34 }, if (seed > 0.72) .{ 206, 136, 84 } else .{ 174, 88, 52 }, block.tone * 0.75 + (scree - 0.3) * 0.5);
 
                 rgb = blend(rgb, stone, broken * face * 0.94);
-                rgb = blend(rgb, if (hour.noon) .{ 208, 183, 148 } else .{ 226, 160, 104 }, broken * cap * 0.80);
+                rgb = blend(rgb, if (hour.noon) .{ 193, 144, 115 } else .{ 226, 160, 104 }, broken * cap * 0.70);
                 rgb = blend(rgb, if (hour.noon) .{ 42, 34, 28 } else .{ 40, 18, 13 }, broken * @max(under * 0.82, joint * face) * 0.88);
             }
 

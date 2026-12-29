@@ -76,7 +76,8 @@ pub fn cells(_: *const Game, text: *[112]u8, out: *[4]kit.Cell) []const kit.Cell
 pub fn shows(b: touch.Button) bool {
     return switch (b) {
         .pause => true,
-        .jet_ascend, .jet_descend => false,
+        .jet_ascend => false,
+        .jet_descend => !battle.watching() and !battle.aboard() and !battle.airborne(),
         .jump => !battle.watching() and (!battle.aboard() or battle.doorOpen()),
         else => !battle.watching() and !battle.airborne(),
     };

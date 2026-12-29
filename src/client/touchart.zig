@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife, handbrake, rocket_up, rocket_down, parry, drive, smash, drop, clear, dash };
+pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife, handbrake, rocket_up, rocket_down, parry, drive, smash, drop, clear, dash, crouch };
 
 const Shape = union(enum) {
     disc: i32,
@@ -461,6 +461,14 @@ fn glyph(kind: Icon, p: P) f32 {
             const flame = line(q, .{ 0, 0.68 }, .{ 0, 0.88 }, 0.17);
 
             return @min(@min(hull, nose), @min(fins, flame));
+        },
+        .crouch => {
+            const head = circle(p, 0.2, -0.6, 0.2);
+            const back = line(p, .{ 0.06, -0.22 }, .{ -0.34, 0.2 }, 0.32);
+            const leg = path(p, &.{ .{ -0.34, 0.24 }, .{ 0.34, 0.16 }, .{ 0.2, 0.74 }, .{ 0.46, 0.74 } }, 0.2);
+            const kneel = path(p, &.{ .{ -0.34, 0.24 }, .{ -0.16, 0.74 }, .{ -0.66, 0.74 } }, 0.2);
+
+            return @min(@min(head, back), @min(leg, kneel));
         },
         .pause => return box(.{ @abs(x), y }, 0.34, 0, 0.17, 0.66, 0.09),
         .board => {

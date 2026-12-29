@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fr_drylands
 import fr_rockface as rock
-from fr_glb import write_glb
+from fr_prickly_pear import prickly_pear
 
 
 class FracturedCliff(rock.Cliff):
@@ -130,99 +130,6 @@ def sandstone(output):
     block = rock.to_object("bend_block", points, faces)
     rock.emit("bend_block", block, (400, 130, 42), 0.6, 857, 3.5, 4.2, str(output), None, None, False,
               crease_degrees=38, tile_size=1.30, stone_tint=lambda p: stone_tint(p, p.z, 5.7, 857))
-
-
-def cactus_skin():
-    from PIL import Image, ImageDraw
-    from io import BytesIO
-
-    size = 128
-    rng = np.random.default_rng(921)
-    fine = rng.normal(0, 2.8, (size, size))
-    mottled = rock.fr_strata.fbm((size, size), (8, 10), 912, 4)
-    pixels = np.clip(232 + fine + mottled * 13, 0, 255)
-    image = Image.fromarray(np.uint8(pixels[..., None] * (1.00, 0.995, 0.975)), "RGB")
-    draw = ImageDraw.Draw(image)
-    for row in range(7):
-        for column in range(6):
-            x = 8 + column * 20 + (row % 2) * 9 + rng.uniform(-3.3, 3.3)
-            y = 8 + row * 17 + rng.uniform(-3.9, 3.9)
-            radius = rng.uniform(0.6, 1.45)
-            draw.ellipse((x - radius - 0.6, y - radius - 0.5, x + radius + 0.5, y + radius + 0.7), fill=(158, 150, 134))
-            draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=(249, 228, 187))
-    buffer = BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
-    return buffer.getvalue()
-
-
-def prickly_pear(output):
-    # The offset pad joints, elliptical sections and subtle areoles are
-    # generated together. The two lower LODs keep the silhouette.
-    pads = (
-        (-0.12, 0.00, 0.22, -0.42, 0.16, 0.28),
-        (0.11, 0.03, 0.23, 0.29, 0.19, 0.30),
-        (0.31, -0.05, 0.36, 0.61, 0.14, 0.24),
-        (-0.30, -0.08, 0.39, -0.64, 0.15, 0.24),
-        (0.10, 0.04, 0.53, -0.22, 0.15, 0.27),
-        (-0.09, 0.06, 0.59, 0.11, 0.12, 0.20),
-        (0.31, 0.05, 0.65, 0.74, 0.095, 0.15),
-    )
-    skin = cactus_skin()
-    for level, (steps, rows) in enumerate(((12, 5), (8, 4), (6, 3))):
-        positions, normals, colors, triangles, uvs = [], [], [], [], []
-        for i, (x, y, z, lean, width, tall) in enumerate(pads):
-            base = len(positions)
-            angle = (i % 3 - 1) * 0.49 + i * 0.11
-            turn = np.array(((math.cos(angle), -math.sin(angle), 0),
-                             (math.sin(angle), math.cos(angle), 0), (0, 0, 1)))
-            tilt = np.array(((math.cos(lean), 0, math.sin(lean)), (0, 1, 0),
-                             (-math.sin(lean), 0, math.cos(lean))))
-            matrix = turn @ tilt
-            pigment = np.array((0.345, 0.369, 0.248)) * (1 + (i % 4 - 1.5) * 0.075)
-            for row in range(rows + 1):
-                phi = math.pi * (0.03 + 0.94 * row / rows)
-                for step in range(steps):
-                    theta = step * math.tau / steps
-                    direction = np.array((math.cos(theta) * math.sin(phi),
-                                          math.sin(theta) * math.sin(phi), math.cos(phi)))
-                    wobble = 1 + 0.07 * math.sin(theta * 3 + i * 1.3) + 0.035 * math.cos(phi * 3 - theta * 2 + i)
-                    taper = 1 - 0.12 * math.cos(phi)
-                    p = matrix @ (direction * (width * taper * wobble, 0.023, tall)) + (x, y, z)
-                    n = matrix @ (direction / (width * taper, 0.023, tall))
-                    n /= np.linalg.norm(n)
-                    positions.append(p)
-                    normals.append(n)
-                    uvs.append((0.5 + 0.46 * direction[0], 0.5 - 0.49 * direction[2]))
-                    mottling = 1 + 0.10 * math.sin(step * 1.79 + row * 2.1 + i * 0.64)
-                    rim = (1 - abs(math.sin(theta))) * 0.048
-                    colors.append(pigment * mottling + (rim * 0.73, rim * 0.68, rim * 0.39))
-            for row in range(rows):
-                for step in range(steps):
-                    a = base + row * steps + step
-                    b = base + row * steps + (step + 1) % steps
-                    triangles.extend((a, a + steps, b + steps, a, b + steps, b))
-            for step in range(1, steps - 1):
-                bottom = base + rows * steps
-                triangles.extend((base, base + step, base + step + 1, bottom, bottom + step + 1, bottom + step))
-            if level == 0:
-                for row, step in ((1, 2), (2, 3), (3, 2), (4, 3), (1, 9), (2, 10), (3, 9), (4, 10)):
-                    index = base + row * steps + step
-                    anchor = positions[index]
-                    normal = normals[index]
-                    tangent = matrix @ np.array((0.004, 0.0, 0.001))
-                    spot = anchor + normal * 0.002
-                    q = len(positions)
-                    positions.extend((spot - tangent, spot + tangent, spot + normal * (0.011 + 0.005 * ((i + step) % 2)) + tangent))
-                    normals.extend((normal,) * 3)
-                    uvs.extend((uvs[index],) * 3)
-                    colors.extend((np.array((0.53, 0.46, 0.29)),) * 3)
-                    triangles.append(q)
-                    triangles.extend((q + 1, q + 2))
-
-        stem = "bend_cactus" if level == 0 else f"bend_cactus.lod{level}"
-        write_glb(output / f"{stem}.glb", positions, normals, colors, uvs, triangles, skin if level == 0 else None, "image/png")
-        print(f"BUILT {stem} {len(triangles) // 3}")
-    (output / "bend_cactus.lods").write_text("foliage 0.050 0.12 chain\n")
 
 
 def main():

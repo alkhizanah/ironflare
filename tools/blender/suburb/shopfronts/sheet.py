@@ -1,6 +1,8 @@
 """Pack the Suburb shop pictures into textures/japan_shops.{jpg,etc}.
 
-python3 sheet.py <work directory> <textures directory>
+python3 sheet.py <work directory or unglazed atlas> <textures directory>
+
+Pass an unglazed packed JPEG to repeat the finish without a Blender render.
 
 Eight cells of 512 by 496 px, two across and four down, each holding a window,
 a fascia sign and a cloth. The last 64 rows stay white: tiled walls reach the
@@ -12,6 +14,8 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageFilter
+
+from glazing import weather
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.extend(str(p) for p in (ROOT / ".zig-cache/asset-python").glob("cpython-*"))
@@ -96,9 +100,16 @@ def etc(path, sheet):
 
 def main():
     work, target = map(Path, sys.argv[1:3])
-    sheet = redden(pack(work))
-    sheet.save(target / "japan_shops.jpg", quality=88, subsampling=0)
-    etc(target / "japan_shops.etc", sheet)
+    original = Image.open(work).convert("RGB") if work.is_file() else redden(pack(work))
+    if original.size != SIZE:
+        raise ValueError(f"Expected a packed atlas of size {SIZE}")
+    sheet = weather(original, ORDER, CELL, PARTS)
+    jpeg = target / "japan_shops.jpg"
+    mobile = target / "japan_shops.etc"
+    sheet.save(jpeg.with_suffix(".new.jpg"), quality=88, subsampling=0, optimize=True)
+    etc(mobile.with_suffix(".new.etc"), sheet)
+    jpeg.with_suffix(".new.jpg").replace(jpeg)
+    mobile.with_suffix(".new.etc").replace(mobile)
 
 
 if __name__ == "__main__":

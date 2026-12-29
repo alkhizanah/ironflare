@@ -48,6 +48,7 @@ pub const Spec = struct {
     cooling: f32 = 0,
     quiet: bool = false,
     self_loading: bool = false,
+    one_shot: bool = true,
     punch: f32 = 1,
     look: Look,
 
@@ -78,7 +79,7 @@ pub fn bodyHit(s: Spec, base: f32, dist: f32) f32 {
 pub const Zone = enum { legs, torso, head };
 
 pub fn lethal(s: Spec, zone: Zone) bool {
-    return zone == .head or (s.class == .sniper and zone == .torso);
+    return zone == .head or (s.class == .sniper and s.one_shot and zone == .torso);
 }
 
 pub fn zoneHit(s: Spec, base: f32, dist: f32, zone: Zone, health: f32) f32 {
@@ -194,7 +195,7 @@ const raw_specs = [_]Spec{
         break :blk s;
     },
 
-    .{ .name = "Bazooka", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
+    .{ .name = "Bazooka", .class = .launcher, .fire = .rocket, .damage = 95, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
 
     blade("Scimitar", 52, 0.5, 2.8, 5, 0.95),
     blade("Machete", 38, 0.34, 2.3, 3, 0.66),
@@ -227,7 +228,7 @@ const raw_specs = [_]Spec{
     special(smg("Scorch", 9, 0.05, 80, 0.028, 0.0015, .{ .body = 0.18, .barrel = 0.18, .stock = 0.14, .mag = .drum, .optic = .holo, .irons = true }), .{ .reload = 2.4, .range = 22, .burn = 24, .cooling = 30 }),
     special(smg("Murmur", 14, 0.07, 30, 0.022, 0.0035, .{ .body = 0.13, .barrel = 0.14, .stock = 0.05, .mag = .drum, .irons = true }), .{ .reload = 1.8, .range = 60, .quiet = true }),
     special(sniper("Zenith", 130, 1.7, 4, 2.6, 0.05, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .irons = true }), .{ .self_loading = true, .splash = 5.2, .blast = 115, .knockback = 13 }),
-    special(sniper("Harrow", 100, 0.95, 6, 2.7, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .mag = .none, .irons = true }), .{ .self_loading = true, .splash = 4.4, .blast = 90, .knockback = 11 }),
+    special(sniper("Harrow", 75, 0.95, 6, 2.7, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.18, .optic = .scope8, .mag = .none, .irons = true }), .{ .self_loading = true, .splash = 4.4, .blast = 45, .knockback = 11, .one_shot = false }),
 };
 
 pub const count = specs.len;
@@ -372,7 +373,7 @@ pub fn splashFalloff(distance: f32, radius: f32) f32 {
 
 const sniper_test_health = [_]f32{ 70, 100, 135 };
 
-test "every sniper kills a full health target with one torso or head hit at any range" {
+test "every sniper but the Harrow kills a full health target with one torso hit, and all do with a head hit" {
     var found: usize = 0;
 
     for (specs) |s| {
@@ -385,7 +386,7 @@ test "every sniper kills a full health target with one torso or head hit at any 
                 for ([_]Rarity{ .common, .legendary }) |rarity| {
                     const base = gunDamage(s, rarity, 1);
 
-                    try std.testing.expect(zoneHit(s, base, dist, .torso, health) >= health);
+                    if (s.one_shot) try std.testing.expect(zoneHit(s, base, dist, .torso, health) >= health) else try std.testing.expectEqual(bodyHit(s, base, dist), zoneHit(s, base, dist, .torso, health));
                     try std.testing.expect(zoneHit(s, base, dist, .head, health) >= health);
                     try std.testing.expectEqual(bodyHit(s, base, dist), zoneHit(s, base, dist, .legs, health));
                 }

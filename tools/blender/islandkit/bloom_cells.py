@@ -1,6 +1,8 @@
 """Painted geranium and bougainvillea cells for the island climber sheet.
 
-python3 tools/blender/islandkit/bloom_cells.py SHEET_PNG OUTPUT_FOLDER
+python3 tools/blender/islandkit/bloom_cells.py SHEET_PNG OUTPUT_FOLDER [--vines-only]
+
+Use --vines-only to preserve every texel outside the two bougainvillea sprays.
 
 Repaints the bloom_a, bloom_b, geranium and umbel cells of islands_climbers.png and keeps
 every other cell as it is. Writes the sheet, its ETC2 copy and prints the etcgen entry.
@@ -33,7 +35,7 @@ PARTS = {
 }
 VIEWS = {"ball": (7, 7, 114, 114), "posy": (1, 1, 62, 62), "leaf_a": (1, 1, 62, 62), "leaf_b": (1, 1, 62, 62), "leaf_c": (1, 1, 62, 62), "bloom_a": (1, 1, 126, 126), "bloom_b": (1, 1, 126, 126)}
 SCARLET = (226, 34, 30), (208, 22, 26), (238, 54, 40), (196, 18, 30)
-MAGENTA = (216, 6, 108), (230, 18, 126), (196, 4, 92), (238, 46, 146)
+MAGENTA = (201, 12, 83), (233, 20, 109), (187, 7, 71), (242, 48, 130)
 
 
 def unit(v):
@@ -223,35 +225,51 @@ def geranium_leaf(seed, green, ring, lobes, gap):
     return small
 
 
-SPRAY = ((58, 30, 30), (31, 62, 28), (94, 52, 30), (62, 72, 31), (92, 95, 27), (43, 100, 26))
-TRAIL = ((42, 32, 30), (88, 46, 28), (56, 74, 28), (78, 102, 24))
-
-
-def spray(seed, stars, middle):
-    page = Page(128, 128, seed)
-    rng = page.rng
-    order = rng.permutation(len(stars))
-    stalks = page.layer()
-    draw = ImageDraw.Draw(stalks)
-    for x, y, _ in stars:
-        draw.line([(middle[0] * FINE, middle[1] * FINE), ((x + middle[0]) / 2 * FINE, ((y + middle[1]) / 2 + 3) * FINE), (x * FINE, y * FINE)], (112, 14, 52, 255), width=int(2.6 * FINE))
-    page.lay(stalks, 0)
-    for rank, k in enumerate(order):
-        x, y, size = stars[k]
-        way = np.array([x - middle[0], y - middle[1]]) / 60
-        lean = np.array([way[0] * 0.55, -way[1] * 0.55, 0.95]) + rng.normal(0, 0.16, 3)
-        light = np.clip(0.76 + 0.26 * rank / len(stars) - 0.14 * way[1] + 0.05 * rng.normal(), 0.62, 1.08)
-        blossom(page, np.array([x, y], float) * FINE, lean, FINE * size, MAGENTA[int(rng.integers(4))], light, "point", 0.50)
-
-    return page.done()
+def bougainvillea(seed, heads):
+    """Grow small three-bract sprays on arched woody twigs, with gaps between heads."""
+    spray = climber_atlas.Spray(seed)
+    rng = spray.rng
+    scale = climber_atlas.FINE
+    foot = np.array([63., 115.]) * scale
+    leaves = ((43, 57, 25), (66, 72, 29), (69, 86, 39), (51, 66, 32))
+    buds = []
+    for x, y, radius in heads:
+        tip = np.array([x, y]) * scale
+        t = np.linspace(0, 1, 10)[:, None]
+        bend = np.array([rng.uniform(-11, 11), -rng.uniform(3, 14)]) * scale
+        twig = foot + t * (tip - foot) + 4 * t * (1 - t) * bend
+        spray.stem(twig, 1.6 * scale, (77, 49, 32))
+        spray.stem(twig[3:] - [scale * 0.5, 0], 0.6 * scale, (137, 91, 47))
+        for j in (3, 5, 7, 8):
+            root = twig[j]
+            step = twig[j + 1] - twig[j]
+            angle = np.arctan2(step[0], step[1]) + (1 if j % 2 else -1) * rng.uniform(0.6, 1.7)
+            length = scale * rng.uniform(13, 21)
+            leaf = climber_atlas.blade(length, length * 0.60, leaves[rng.integers(4)], vein=0.055)
+            spray.stamp(leaf, root, angle)
+        for j in range(7):
+            turn = j * 2.4 + seed
+            delta = np.array([np.cos(turn), np.sin(turn)]) * radius * np.sqrt(j / 7.0)
+            at = tip + (delta + rng.normal(0, 1.1, 2)) * scale
+            length = scale * radius * rng.uniform(0.47, 0.78)
+            depth = rng.uniform(0.52, 0.83) if j > 3 else rng.uniform(0.83, 1.10)
+            buds.append((depth, at, length))
+    for depth, at, length in sorted(buds, key=lambda v: v[0]):
+        tone = np.array(MAGENTA[rng.integers(4)]) * depth
+        climber_atlas.triad(spray, at, length, tone)
+    art = np.array(spray.done())
+    art[:2], art[-2:], art[:, :2], art[:, -2:] = 0, 0, 0, 0
+    return art
 
 
 def bloom_a():
-    return spray(705, SPRAY, (61, 62))
+    return bougainvillea(705, ((26, 56, 15), (45, 27, 16), (78, 24, 13),
+                               (99, 50, 16), (66, 54, 18), (45, 84, 17), (85, 91, 15)))
 
 
 def bloom_b():
-    return spray(733, TRAIL, (64, 48))
+    return bougainvillea(733, ((35, 40, 16), (72, 26, 15), (99, 52, 14),
+                               (58, 59, 17), (76, 86, 15), (45, 101, 13)))
 
 
 ART = {
@@ -305,23 +323,29 @@ def main():
     page = np.array(Image.open(source).convert("RGBA"))
     before = page.copy()
     fresh = np.zeros(page.shape[:2], bool)
+    vines_only = "--vines-only" in sys.argv[3:]
     for name, (x, y, w, h) in PARTS.items():
+        if vines_only and not name.startswith("bloom_"):
+            continue
         art = ART[name]()
         art[art[..., 3] < 10] = 0
         page[y : y + h, x : x + w] = np.array(etcgen.dilate(Image.fromarray(art, "RGBA")))
         fresh[y : y + h, x : x + w] = True
     truth = Image.fromarray(page, "RGBA")
     truth.save(folder / "full.png")
-    page = limited(page, fresh)
-    colours, index = np.unique(page.reshape(-1, 4), axis=0, return_inverse=True)
-    if len(colours) > 256:
-        raise ValueError(f"{len(colours)} colours")
-    order = np.argsort(colours[:, 3], kind="stable")
-    rank = np.argsort(order)
-    sheet = Image.fromarray(np.uint8(rank[index.ravel()].reshape(page.shape[:2])), "P")
-    sheet.putpalette(colours[order][:, :3].astype("u1").tobytes())
     png = folder / "islands_climbers.png"
-    sheet.save(png, optimize=True, transparency=bytes(colours[order][:, 3].astype("u1")))
+    if vines_only:
+        truth.save(png, optimize=True)
+    else:
+        page = limited(page, fresh)
+        colours, index = np.unique(page.reshape(-1, 4), axis=0, return_inverse=True)
+        if len(colours) > 256:
+            raise ValueError(f"{len(colours)} colours")
+        order = np.argsort(colours[:, 3], kind="stable")
+        rank = np.argsort(order)
+        sheet = Image.fromarray(np.uint8(rank[index.ravel()].reshape(page.shape[:2])), "P")
+        sheet.putpalette(colours[order][:, :3].astype("u1").tobytes())
+        sheet.save(png, optimize=True, transparency=bytes(colours[order][:, 3].astype("u1")))
     check = np.array(Image.open(png).convert("RGBA"))
     if (check != page).any() or (check[~fresh] != before[~fresh]).any():
         raise ValueError("cells outside the flowers changed")

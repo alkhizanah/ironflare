@@ -6,11 +6,11 @@ const forest = @import("forest_kit.zig").kit;
 pub const Prop = enum { fir, scotch, stand, wall, scrub };
 
 pub const props = [_]api.Info{
-    .{ .file = "forest_race_road/fir.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .impostor_pixels = 345, .min = .{ -3.867, 0, -3.599 }, .max = .{ 3.368, 25.268, 4.245 } },
-    .{ .file = "forest_race_road/scotch.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .impostor_pixels = 345, .min = .{ -3.553, 0, -3.807 }, .max = .{ 3.608, 23.247, 4.385 } },
-    .{ .file = "forest_race_road/stand.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .min = .{ -8.982, -1.152, -7.479 }, .max = .{ 8.946, 24.515, 6.662 } },
+    .{ .file = "forest_race_road/fir.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .impostor_pixels = 345, .min = .{ -3.659, 0, -4.254 }, .max = .{ 3.907, 25.379, 3.680 } },
+    .{ .file = "forest_race_road/scotch.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .impostor_pixels = 345, .min = .{ -3.827, 0, -3.426 }, .max = .{ 3.607, 23.349, 4.128 } },
+    .{ .file = "forest_race_road/stand.glb", .scale = 1, .collide = .none, .group = .tree, .foliage = false, .min = .{ -9.019, -1.153, -7.575 }, .max = .{ 9.116, 24.626, 6.689 } },
     .{ .file = "forest_race_road/wall.glb", .scale = 1, .collide = .none, .group = .street, .foliage = false, .min = .{ -3.000, -0.350, -0.320 }, .max = .{ 3.000, 0.947, 0.320 } },
-    .{ .file = "forest_race_road/scrub.glb", .scale = 1, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.204, -0.040, -1.190 }, .max = .{ 2.254, 1.187, 1.634 } },
+    .{ .file = "forest_race_road/scrub.glb", .scale = 1, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.111, -0.150, -1.349 }, .max = .{ 1.587, 1.250, 0.858 } },
 };
 
 pub fn bend(at: f32) bool {
@@ -123,7 +123,15 @@ fn footing(root: f32, x: f32, z: f32, yaw: f32, size: f32) f32 {
 }
 
 fn behindRail(size: f32) f32 {
-    return 1.9 + 2.1 * size;
+    // All seven cards share a pivot. The furthest corner is 1.64 m
+    // out, so the small tussocks can sit nearer the foot of the rail.
+    return 1.82 + 1.67 * size;
+}
+
+fn scrubClearance(size: f32) f32 {
+    // scanfield.road reports seven metres at the edge of the asphalt.
+    // Keep the extremities behind the 1.55 m shoulder on tight curves.
+    return 7 + 1.64 + 1.67 * size;
 }
 
 const Keep = struct { x: f32, z: f32, r: f32 };
@@ -205,7 +213,7 @@ const Dresser = struct {
     fn put(d: *Dresser, kind: api.Kind, x: f32, z: f32, yaw: f32, scale: f32, sink: f32) void {
         if (hidden(x, z)) return;
 
-        const root = woodland.rootY(x, z, d.half, 1);
+        const root = woodland.rootY(x, z, d.half, if (kind == d.own(.scrub)) 0.36 else 1);
         const size = scale * api.props.info(kind).scale;
         const drop = if (kind == d.own(.stand)) footing(root, x, z, yaw, size) else 0;
 
@@ -319,12 +327,16 @@ const Dresser = struct {
                 const back = 1.9 + rng.next() * rng.next() * 8;
                 const roll = rng.next();
                 const yaw = rng.range(0, std.math.tau);
-                const size = rng.range(0.85, 1.75);
-                const gap = if (bend(at)) @max(back, behindRail(size)) else back;
-                const p = d.spot(at, side, gap);
-                if (!d.clear(p[0], p[1], 2.7 + size * 0.7, 0.80)) continue;
-                if (roll > (if (bend(at)) @as(f32, 0.45) else if (m == .pass) @as(f32, 0.62) else 0.84) * (0.5 + patch)) continue;
-                d.put(d.own(.scrub), p[0], p[1], yaw, size, 0.03 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.4);
+                const growth = api.terrain.smooth(0.28, 0.62, patch);
+                const size = rng.range(0.64, 1.57) * (0.70 + 0.44 * growth);
+                if (roll > (if (bend(at)) @as(f32, 0.45) else if (m == .pass) @as(f32, 0.62) else 0.84) * (0.39 + patch)) continue;
+                // Pull neighbouring plants into the same sheltered pockets,
+                // leaving gaps of exposed needles and stone between groups.
+                const drift = (growth - 0.5) * 3.4;
+                const gap = @max(back + 0.8 * drift, behindRail(size) + 1.35 * roll);
+                const p = d.spot(at + drift, side, gap);
+                if (!d.clear(p[0], p[1], scrubClearance(size), 0.80)) continue;
+                d.put(d.own(.scrub), p[0], p[1], yaw, size, 0.035 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.36 * size);
             }
         }
     }
@@ -420,10 +432,11 @@ const Dresser = struct {
                     for (0..3) |n| {
                         const k: f32 = @floatFromInt(n);
                         const draw = (grown * (31.7 + 17.3 * k)) - @floor(grown * (31.7 + 17.3 * k));
-                        const size = 1.45 + 1.35 * draw;
-                        const p = d.spot(at + (k - 1) * 3.1 + turn * 3, side, 2.2 + 1.1 * size + drift * 3 + k * 1.3);
+                        const size = 1.12 + 1.43 * draw;
+                        const gap = @max(behindRail(size), 2.2 + 1.1 * size + drift * 3 + k * 1.3);
+                        const p = d.spot(at + (k - 1) * (2.0 + grown * 1.6) + turn * 3, side, gap);
 
-                        if (!d.clear(p[0], p[1], 2.4 + size, 0.62) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
+                        if (!d.clear(p[0], p[1], scrubClearance(size), 0.62) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
 
                         d.put(d.own(.scrub), p[0], p[1], draw * 47, size, 0.05 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.3 * size);
                     }
@@ -506,7 +519,7 @@ const Dresser = struct {
                 const p = d.spot(at, side, gap);
 
                 if (roll > thicket(p[0], p[1]) - (if (bend(at)) @as(f32, 0) else 0.14)) continue;
-                if (!d.clear(p[0], p[1], 2.4 + size * 0.9, 0.55) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
+                if (!d.clear(p[0], p[1], scrubClearance(size), 0.55) or !d.roomy(p[0], p[1], 1.6 * size)) continue;
 
                 d.put(d.own(.scrub), p[0], p[1], yaw, size, 0.05 + (1 - api.terrain.normal(p[0], p[1]).y) * 1.3 * size);
             }

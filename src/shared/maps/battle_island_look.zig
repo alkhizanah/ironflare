@@ -52,6 +52,8 @@ pub const Paint = struct {
     wood: [3]f32,
     sand: [3]f32,
     wet: [3]f32,
+    wet_rock: [3]f32,
+    wrack: [3]f32,
     bed: [3]f32,
     deep: [3]f32,
     rock: [3]f32,
@@ -74,7 +76,9 @@ pub const paint = Paint{
     .dry = .{ 58, 76, 25 },
     .wood = .{ 44, 60, 23 },
     .sand = .{ 214, 203, 176 },
-    .wet = .{ 176, 158, 122 },
+    .wet = .{ 145, 128, 98 },
+    .wet_rock = .{ 86, 85, 78 },
+    .wrack = .{ 96, 86, 57 },
     .bed = .{ 168, 166, 132 },
     .deep = .{ 62, 84, 84 },
     .rock = .{ 138, 130, 114 },
@@ -114,9 +118,9 @@ pub const palette: api.Palette = .{
     .sun_elevation = 0.66,
     .sun_tint = .{ 1.10, 1.02, 0.92 },
     .grade_tint = .{ 1, 1, 1 },
-    .grade_sat = 1.08,
-    .fog = 0.00042,
-    .fog_color = .{ 0.61, 0.76, 0.87 },
+    .grade_sat = 1.0,
+    .fog = 0.00054,
+    .fog_color = .{ 0.66, 0.77, 0.85 },
     .amb_sky = .{ 0.86, 0.98, 1.13 },
     .amb_ground = .{ 0.78, 0.76, 0.65 },
     .shade_tint = .{ 0.92, 0.97, 1.04 },
@@ -140,31 +144,31 @@ pub const kit: []const api.Info = &@import("battle_island_plants.zig").table;
 const Wall = @import("battle_parts.zig").Wall;
 
 pub const walls = [_]Wall{
-    .{ .mat = .stone, .color = .{ 170, 158, 136 } },
-    .{ .mat = .plaster, .color = .{ 186, 177, 160 } },
-    .{ .mat = .stucco, .color = .{ 174, 160, 138 } },
-    .{ .mat = .plaster, .color = .{ 200, 194, 181 } },
-    .{ .mat = .stone, .color = .{ 160, 150, 131 } },
-    .{ .mat = .stucco, .color = .{ 176, 150, 130 } },
-    .{ .mat = .plaster, .color = .{ 160, 160, 148 } },
-    .{ .mat = .plaster, .color = .{ 178, 158, 142 } },
+    .{ .mat = .stone, .color = .{ 158, 151, 135 } },
+    .{ .mat = .plaster, .color = .{ 193, 187, 172 } },
+    .{ .mat = .stucco, .color = .{ 185, 155, 113 } },
+    .{ .mat = .plaster, .color = .{ 209, 207, 198 } },
+    .{ .mat = .stone, .color = .{ 141, 137, 124 } },
+    .{ .mat = .stucco, .color = .{ 178, 132, 111 } },
+    .{ .mat = .plaster, .color = .{ 145, 161, 158 } },
+    .{ .mat = .plaster, .color = .{ 181, 164, 148 } },
 };
 
-pub const tiles = [_][3]f32{ .{ 142, 102, 82 }, .{ 128, 95, 79 }, .{ 152, 116, 95 }, .{ 120, 91, 78 }, .{ 140, 110, 90 } };
+pub const tiles = [_][3]f32{ .{ 149, 89, 62 }, .{ 123, 83, 67 }, .{ 166, 112, 84 }, .{ 113, 78, 65 }, .{ 143, 107, 88 } };
 pub const slabs = [3]f32{ 142, 132, 113 };
 pub const flags = [3]f32{ 150, 142, 126 };
-pub const shutters = [_][3]f32{ .{ 92, 106, 92 }, .{ 104, 84, 62 }, .{ 96, 110, 118 }, .{ 122, 100, 74 } };
+pub const shutters = [_][3]f32{ .{ 65, 100, 88 }, .{ 96, 77, 60 }, .{ 62, 91, 112 }, .{ 123, 91, 67 } };
 pub const floors = [_][3]f32{ .{ 168, 138, 106 }, .{ 150, 142, 128 }, .{ 138, 104, 74 } };
 pub const cloth = [_][3]f32{ .{ 150, 140, 122 }, .{ 112, 118, 112 }, .{ 142, 112, 90 } };
-pub const plinth = [3]f32{ 146, 136, 118 };
-pub const trim = [3]f32{ 184, 175, 156 };
-pub const timber = [3]f32{ 112, 82, 54 };
-pub const iron = [3]f32{ 58, 56, 54 };
+pub const plinth = [3]f32{ 125, 120, 109 };
+pub const trim = [3]f32{ 196, 190, 175 };
+pub const timber = [3]f32{ 101, 76, 56 };
+pub const iron = [3]f32{ 49, 53, 56 };
 pub const unit = [3]f32{ 186, 184, 176 };
 pub const screed = [3]f32{ 162, 153, 137 };
 pub const hollow = [3]f32{ 74, 64, 54 };
 pub const pane = [3]f32{ 58, 66, 70 };
-pub const stalls = [_][3]f32{ .{ 206, 192, 160 }, .{ 122, 138, 126 }, .{ 168, 122, 96 } };
+pub const stalls = [_][3]f32{ .{ 206, 186, 146 }, .{ 85, 128, 123 }, .{ 162, 96, 79 } };
 pub const wares = [_][3]f32{ .{ 176, 116, 58 }, .{ 128, 134, 76 }, .{ 160, 76, 60 } };
 pub const earth = [3]f32{ 104, 84, 62 };
 pub const crate = [3]f32{ 146, 114, 78 };

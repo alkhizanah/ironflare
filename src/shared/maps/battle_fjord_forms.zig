@@ -113,6 +113,10 @@ fn cross2(axis: Vec3) [2]Vec3 {
 }
 
 pub fn tube(comptime sides: usize, a: Vec3, b: Vec3, ra: f32, rb: f32, c: Coat) void {
+    tubeEnds(sides, a, b, ra, rb, c, c.color);
+}
+
+pub fn tubeEnds(comptime sides: usize, a: Vec3, b: Vec3, ra: f32, rb: f32, c: Coat, foot: [3]f32) void {
     const axis = b.sub(a).normalize();
     const e = cross2(axis);
 
@@ -122,7 +126,7 @@ pub fn tube(comptime sides: usize, a: Vec3, b: Vec3, ra: f32, rb: f32, c: Coat) 
         const n0 = e[0].scale(@cos(w0)).add(e[1].scale(@sin(w0)));
         const n1 = e[0].scale(@cos(w1)).add(e[1].scale(@sin(w1)));
 
-        skin(.{ a.add(n0.scale(ra)), a.add(n1.scale(ra)), b.add(n1.scale(rb)), b.add(n0.scale(rb)) }, .{ n0, n1, n1, n0 }, @splat(c.color), c);
+        skin(.{ a.add(n0.scale(ra)), a.add(n1.scale(ra)), b.add(n1.scale(rb)), b.add(n0.scale(rb)) }, .{ n0, n1, n1, n0 }, .{ foot, foot, c.color, c.color }, c);
     }
 }
 
@@ -317,11 +321,11 @@ pub fn bank(a: [2]f32, b: [2]f32, tall: f32, wide: f32, solid: bool) void {
             const lift = rise[k] * tall * taper;
 
             g.p[r][k] = vec(x, land.height(x, z) + lift, z);
-            g.c[r][k] = api.mix3(.{ 176, 194, 216 }, t.snow, api.terrain.smooth(-0.1, 0.8, rise[k]) * (0.86 + 0.14 * spot(x, z, 3)));
+            g.c[r][k] = api.mix3(t.snow_edge, t.snow, api.terrain.smooth(-0.1, 0.8, rise[k] * taper) * (0.86 + 0.14 * spot(x, z, 3)));
         }
     }
 
-    g.lay(vec(0, 1, 0), 1, paint(smooth, t.snow));
+    g.lay(vec(0, 1, 0), 1, paint(drifted, t.snow));
 
     if (!solid) return;
 

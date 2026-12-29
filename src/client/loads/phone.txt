@@ -1414,8 +1414,8 @@ characters/vmhands.mask.etc
 characters/vmhands.parts
 @map forest
 pvs/forest.bin
-textures/terrain/forest_rock_a.etc
-textures/terrain/forest_rock_n.etc
+textures/terrain/forest_crag_a.etc
+textures/terrain/forest_crag_n.etc
 textures/terrain/forest_lawn_a.etc
 textures/terrain/forest_grass_n.etc
 textures/terrain/dry_ground_a.etc
@@ -1444,6 +1444,7 @@ ui/faces.png
 @map desert
 pvs/desert.bin
 textures/frontier_ground.etc
+textures/frontier_sage.etc
 textures/terrain/frontier_cliff_a.etc
 textures/terrain/frontier_cliff_n.etc
 textures/terrain/frontier_town_a.etc

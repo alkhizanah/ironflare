@@ -16,6 +16,8 @@ pub const radius: f32 = 0.35;
 pub const height: f32 = 1.7;
 pub const eye_height: f32 = 1.55;
 pub const step_height: f32 = 0.55;
+pub const low_height: f32 = 1.25;
+pub const low_eye: f32 = 1.08;
 
 pub const walk_speed: f32 = 5.8;
 pub const combat_walk_speed = walk_speed;
@@ -33,6 +35,29 @@ pub var pads = true;
 pub const max_fall: f32 = 45;
 const snap_distance: f32 = step_height;
 const coyote_time: f32 = 0.1;
+const jump_buffer: f32 = 0.1;
+const crouch_speed: f32 = 3;
+pub const slide_start: f32 = 6.6;
+const slide_stop: f32 = 3.8;
+const slide_boost: f32 = 3;
+const slide_boost_top: f32 = 11;
+const slide_friction: f32 = 6.5;
+const slide_pull: f32 = 0.7;
+const slide_top: f32 = 13;
+const slide_steer: f32 = 11;
+pub const slide_rest: f32 = 2;
+const tired_jumps = [_]f32{ 1, 0.88, 0.78, 0.7 };
+const tired_rest: f32 = 0.35;
+const strafe_top: f32 = 10.5;
+const strafe_gain: f32 = 8;
+const drift_accel: f32 = 14;
+const wall_jumps: u8 = 2;
+const wall_reach: f32 = 0.3;
+const wall_push: f32 = 5.2;
+const wall_lift: f32 = 7.2;
+const wall_hold: f32 = 0.25;
+const grip_time: f32 = 0.9;
+const grip_slip: f32 = 0.5;
 const skin: f32 = 0.002;
 const max_nudge: f32 = 0.4;
 const max_eject: f32 = 3;
@@ -47,6 +72,9 @@ pub const Input = struct {
     jet_descend: bool = false,
     aiming: bool = false,
     sprint: bool = false,
+    agile: bool = false,
+    crouch: bool = false,
+    grip: bool = false,
     yaw: f32 = 0,
     pitch: f32 = 0,
 };
@@ -60,17 +88,36 @@ pub const Player = struct {
     launched: bool = false,
     jetpack: bool = false,
     hover_y: ?f32 = null,
+    low: bool = false,
+    crouch_off: bool = false,
+    slide: bool = false,
+    slide_wait: f32 = 0,
+    slope: f32 = 0,
+    footing: f32 = 0,
+    tired: u8 = 0,
+    jump_held: bool = false,
+    buffer: f32 = 0,
+    walls: u8 = 0,
+    wall: Vec3 = .{},
+    wall_jumped: bool = false,
+    wall_t: f32 = 0,
+    grip_left: f32 = grip_time,
+    gripping: bool = false,
 
     pub fn spawn(at: Vec3) Player {
         return .{ .pos = at };
     }
 
     pub fn eye(p: Player) Vec3 {
-        return p.pos.add(.{ .y = eye_height });
+        return p.pos.add(.{ .y = if (p.low) low_eye else eye_height });
+    }
+
+    pub fn tall(p: Player) f32 {
+        return if (p.low) low_height else height;
     }
 
     pub fn center(p: Player) Vec3 {
-        return p.pos.add(.{ .y = height / 2 });
+        return p.pos.add(.{ .y = p.tall() / 2 });
     }
 };
 
@@ -78,19 +125,19 @@ fn footprint(pos: Vec3) geom.Rect {
     return geom.Rect.around(pos, radius);
 }
 
-fn blocks(piece: map.Piece, pos: Vec3) bool {
+fn blocks(piece: map.Piece, pos: Vec3, tall: f32) bool {
     const top = piece.shape.topOver(footprint(pos)) orelse return false;
 
     if (top <= pos.y + step_height) return false;
 
-    return pos.y + height > piece.shape.bottom() and pos.y < top;
+    return pos.y + tall > piece.shape.bottom() and pos.y < top;
 }
 
-fn blockedBy(pieces: []const map.Piece, pos: Vec3) ?map.Piece {
+fn blockedBy(pieces: []const map.Piece, pos: Vec3, tall: f32) ?map.Piece {
     var near = grid.rect(pieces, footprint(pos));
 
     while (near.next()) |piece| {
-        if (blocks(piece.*, pos)) return piece.*;
+        if (blocks(piece.*, pos, tall)) return piece.*;
     }
 
     return null;
@@ -110,7 +157,7 @@ fn eject(p: *Player, pieces: []const map.Piece, piece: map.Piece) void {
     var least: f32 = 1e9;
 
     for (exits) |e| {
-        const clean = e.length() < max_eject and blockedBy(pieces, p.pos.add(e)) == null;
+        const clean = e.length() < max_eject and blockedBy(pieces, p.pos.add(e), p.tall()) == null;
         const cost = e.length() + @as(f32, if (clean) 0 else 100);
 
         if (cost >= least) continue;
@@ -123,13 +170,17 @@ fn eject(p: *Player, pieces: []const map.Piece, piece: map.Piece) void {
 }
 
 pub fn solidAt(pieces: []const map.Piece, pos: Vec3) bool {
+    return solidFor(pieces, pos, height);
+}
+
+fn solidFor(pieces: []const map.Piece, pos: Vec3, tall: f32) bool {
     var near = grid.rect(pieces, footprint(pos));
 
     while (near.next()) |piece_ref| {
         const piece = piece_ref.*;
         const top = piece.shape.topOver(footprint(pos)) orelse continue;
 
-        if (pos.y + height > piece.shape.bottom() and pos.y < top - skin) return true;
+        if (pos.y + tall > piece.shape.bottom() and pos.y < top - skin) return true;
     }
 
     return false;
@@ -157,9 +208,9 @@ pub fn adrift(pieces: []const map.Piece, pos: Vec3) bool {
     return water(pos.x, pos.z) and groundUnder(pieces, pos, pos.y + step_height) <= terrain.height(pos.x, pos.z) + 0.2;
 }
 
-fn ceilingAbove(pieces: []const map.Piece, pos: Vec3) f32 {
+fn ceilingAbove(pieces: []const map.Piece, pos: Vec3, tall: f32) f32 {
     var lowest: f32 = 1e9;
-    const head = pos.y + height;
+    const head = pos.y + tall;
 
     var near = grid.rect(pieces, footprint(pos));
 
@@ -218,18 +269,18 @@ fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f
 
     while (near.next()) |piece_ref| {
         const piece = piece_ref.*;
-        if (!blocks(piece, p.pos)) continue;
+        if (!blocks(piece, p.pos, p.tall())) continue;
 
         pushOut(p, piece, along_x, delta);
         pushed = true;
     }
 
-    if (pushed and (p.pos.sub(from).flatLength() > @abs(delta) + max_nudge or blockedBy(pieces, p.pos) != null)) {
+    if (pushed and (p.pos.sub(from).flatLength() > @abs(delta) + max_nudge or blockedBy(pieces, p.pos, p.tall()) != null)) {
         p.pos = from;
 
         if (along_x) p.vel.x = 0 else p.vel.z = 0;
 
-        if (blockedBy(pieces, from)) |piece| eject(p, pieces, piece);
+        if (blockedBy(pieces, from, p.tall())) |piece| eject(p, pieces, piece);
 
         return;
     }
@@ -265,17 +316,156 @@ fn keepJetpackInside(p: *Player) void {
     p.pos.z = z;
 }
 
+fn stance(p: *Player, input: Input, pieces: []const map.Piece) void {
+    if (p.jetpack) p.crouch_off = true else if (!input.crouch) p.crouch_off = false;
+
+    const want = input.agile and input.crouch and !p.crouch_off;
+
+    if (want) p.low = true else if (p.low and ceilingAbove(pieces, p.pos, low_height) >= p.pos.y + height) p.low = false;
+    if (!want or !p.grounded) p.slide = false;
+}
+
+fn startSlide(p: *Player) void {
+    const fast = p.vel.flatLength();
+
+    p.slide = true;
+    p.slope = 0;
+
+    if (p.slide_wait > 0) return;
+
+    const boosted = @max(fast, @min(fast + slide_boost, slide_boost_top));
+
+    p.vel.x *= boosted / fast;
+    p.vel.z *= boosted / fast;
+    p.slide_wait = slide_rest;
+}
+
+fn glide(p: *Player, wish: Vec3) void {
+    const before = p.vel.flatLength();
+
+    if (before < slide_stop) {
+        p.slide = false;
+
+        return;
+    }
+
+    const dir: Vec3 = .{ .x = p.vel.x / before, .z = p.vel.z / before };
+    const side = wish.sub(dir.scale(wish.dot(dir)));
+    const bent = dir.scale(before).add(side.scale(slide_steer * dt));
+    const pulled = before - (slide_friction + gravity * slide_pull * p.slope) * dt;
+    const after = if (pulled > before) @max(before, @min(pulled, slide_top)) else @max(pulled, 0);
+    const k = after / bent.flatLength();
+
+    p.vel.x = bent.x * k;
+    p.vel.z = bent.z * k;
+
+    if (after < slide_stop) p.slide = false;
+}
+
+fn wallNear(pieces: []const map.Piece, p: Player) ?Vec3 {
+    const from = p.pos.add(.{ .y = 0.9 });
+    var best: ?Vec3 = null;
+    var limit = radius + wall_reach;
+
+    for (0..8) |i| {
+        const dir = math.flatDir(@as(f32, @floatFromInt(i)) * std.math.tau / 8.0);
+        const hit = raycast(pieces, from, dir, limit) orelse continue;
+
+        if (@abs(hit.normal.y) > 0.3 or hit.t >= limit) continue;
+
+        limit = hit.t;
+        best = (Vec3{ .x = hit.normal.x, .z = hit.normal.z }).normalize();
+    }
+
+    return best;
+}
+
+fn wallJump(p: *Player, normal: Vec3) void {
+    const before = p.vel.flatLength();
+    const into = @min(p.vel.x * normal.x + p.vel.z * normal.z, 0);
+    const x = p.vel.x + normal.x * (wall_push - into);
+    const z = p.vel.z + normal.z * (wall_push - into);
+    const k = @min(1, @max(before, strafe_top) / @sqrt(x * x + z * z));
+
+    p.vel = .{ .x = x * k, .y = @max(p.vel.y, wall_lift), .z = z * k };
+    p.wall = normal;
+    p.walls += 1;
+    p.wall_jumped = true;
+    p.wall_t = wall_hold;
+    p.buffer = 0;
+    p.tired = @min(p.tired + 1, tired_jumps.len - 1);
+}
+
+fn leaveWall(p: *Player, input: Input, wish: Vec3, pieces: []const map.Piece) void {
+    const pushing = input.grip and p.grip_left > 0 and p.vel.y <= 0 and wish.length() > 0.3;
+    const held = p.gripping;
+
+    p.gripping = false;
+
+    if (p.grounded or p.jetpack or p.boost or p.coyote > 0) return;
+
+    if (p.buffer > 0 or pushing) if (wallNear(pieces, p.*)) |normal| {
+        if (p.buffer > 0 and p.walls < wall_jumps and (p.walls == 0 or normal.dot(p.wall) < 0.7)) {
+            wallJump(p, normal);
+
+            if (held) p.grip_left = 0;
+
+            return;
+        }
+
+        p.gripping = pushing and wish.dot(normal) < -0.3;
+    };
+
+    if (p.gripping) p.grip_left -= dt else if (held) p.grip_left = 0;
+}
+
+fn airborne(p: *Player, wish: Vec3, target: Vec3, speed: f32) void {
+    const before = p.vel.flatLength();
+    const grip: f32 = if (p.wall_t > 0) 0.12 else 1;
+    const accel = air_accel * grip;
+
+    if (before <= speed) {
+        p.vel = approachFlat(p.vel, target, if (wish.length() < 0.05) drift_accel * grip * dt else accel * dt);
+
+        return;
+    }
+
+    const pushed: Vec3 = .{ .x = p.vel.x + wish.x * accel * dt, .z = p.vel.z + wish.z * accel * dt };
+    const side = @abs(p.vel.x * wish.z - p.vel.z * wish.x) / before;
+    const gain = if (before < strafe_top and p.wall_t <= 0) strafe_gain * side * dt else 0;
+    const keep = @min(before * (1 - air_drag * dt) + gain, @max(before, strafe_top)) / @max(pushed.flatLength(), 0.001);
+
+    p.vel.x = pushed.x * @min(1, keep);
+    p.vel.z = pushed.z * @min(1, keep);
+}
+
 pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
+    const was_low = p.low;
+
+    p.wall_jumped = false;
+    p.slide_wait = @max(0, p.slide_wait - dt);
+    p.wall_t = @max(0, p.wall_t - dt);
+    p.buffer = if (!input.agile or p.jetpack) 0 else if (input.jump and !p.jump_held) jump_buffer else @max(0, p.buffer - dt);
+    p.jump_held = input.jump;
+
+    if (p.grounded and p.footing >= tired_rest) p.tired = 0;
+
+    stance(p, input, pieces);
+
     const forward = math.flatDir(input.yaw);
     const right = forward.cross(math.up);
     var wish = forward.scale(input.forward).add(right.scale(input.right));
 
     if (wish.length() > 1) wish = wish.normalize();
 
-    const speed = if (p.jetpack) jetpack_speed else if (!input.aiming and input.sprint and input.forward > 0.3) sprint_speed else input.walk_pace;
+    const speed = if (p.jetpack) jetpack_speed else if (p.low and p.grounded) @min(crouch_speed, input.walk_pace) else if (!input.aiming and input.sprint and input.forward > 0.3) sprint_speed else input.walk_pace;
     const target = wish.scale(speed);
     const accel = if (p.grounded) ground_accel else air_accel;
     const was_grounded = p.grounded;
+    const start = p.pos;
+    const jumping = !p.jetpack and (input.jump or p.buffer > 0) and (p.grounded or p.coyote > 0) and p.vel.y <= 0.001;
+
+    if (p.low and input.crouch and p.grounded and !p.slide and !jumping and (!was_low or p.footing == 0) and p.vel.flatLength() >= slide_start) startSlide(p);
 
     p.launched = false;
     if (p.jetpack) {
@@ -286,6 +476,10 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     } else if (p.boost and !p.grounded) {
         p.vel.x += wish.x * jumppads.steer * dt;
         p.vel.z += wish.z * jumppads.steer * dt;
+    } else if (p.slide and !jumping) {
+        glide(p, wish);
+    } else if (input.agile and (!p.grounded or (jumping and p.vel.flatLength() > speed))) {
+        airborne(p, wish, target, speed);
     } else if (p.grounded or p.vel.flatLength() <= speed) {
         p.vel = approachFlat(p.vel, target, accel * dt);
     } else {
@@ -297,26 +491,30 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
         p.vel.z = pushed.z * @min(1, keep);
     }
 
-    const jumping = !p.jetpack and input.jump and (p.grounded or p.coyote > 0) and p.vel.y <= 0.001;
-
     if (jumping) {
-        p.vel.y = jump_speed;
+        p.vel.y = if (input.agile) jump_speed * tired_jumps[p.tired] else jump_speed;
         p.coyote = 0;
-    }
+        p.buffer = 0;
+        p.slide = false;
+        p.tired = if (input.agile) @min(p.tired + 1, tired_jumps.len - 1) else 0;
+    } else if (input.agile) leaveWall(p, input, wish, pieces) else p.gripping = false;
 
-    if (!p.jetpack) p.vel.y = @max(p.vel.y - gravity * dt, -max_fall);
+    if (p.gripping) {
+        p.vel = .{ .y = -grip_slip };
+    } else if (!p.jetpack) p.vel.y = @max(p.vel.y - gravity * dt, -max_fall);
+
     p.grounded = false;
 
     moveHorizontal(p, pieces, true, p.vel.x * dt);
     moveHorizontal(p, pieces, false, p.vel.z * dt);
-    if (p.jetpack) keepJetpackInside(p);
+    if (p.jetpack or p.walls > 0) keepJetpackInside(p);
 
     const stand = groundUnder(pieces, p.pos, p.pos.y + step_height);
 
     if (stand > p.pos.y) {
         const lifted: Vec3 = .{ .x = p.pos.x, .y = stand, .z = p.pos.z };
 
-        if (!solidAt(pieces, lifted)) {
+        if (!solidFor(pieces, lifted, p.tall())) {
             p.pos.y = stand;
             p.vel.y = @max(p.vel.y, 0);
             p.grounded = true;
@@ -340,13 +538,13 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     const dy = p.vel.y * dt;
 
     if (dy > 0) {
-        const ceiling = ceilingAbove(pieces, p.pos);
+        const ceiling = ceilingAbove(pieces, p.pos, p.tall());
 
         if (p.jetpack) p.grounded = false;
         p.pos.y += dy;
 
-        if (p.pos.y + height > ceiling) {
-            p.pos.y = ceiling - height - skin;
+        if (p.pos.y + p.tall() > ceiling) {
+            p.pos.y = ceiling - p.tall() - skin;
             p.vel.y = 0;
         }
     } else {
@@ -370,10 +568,34 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     if (!p.jetpack) p.hover_y = null;
     if (p.grounded and !p.jetpack) p.coyote = coyote_time else if (!jumping) p.coyote = @max(0, p.coyote - dt);
 
+    settle(p, start, was_grounded);
+
     if (p.grounded) {
         p.boost = false;
         if (!p.jetpack) padLaunch(p);
     }
+}
+
+fn settle(p: *Player, start: Vec3, was_grounded: bool) void {
+    if (!p.grounded) {
+        p.footing = 0;
+        p.slope = 0;
+
+        return;
+    }
+
+    p.footing = if (was_grounded) p.footing + dt else 0;
+    p.walls = 0;
+    p.grip_left = grip_time;
+    p.gripping = false;
+
+    const run = p.pos.sub(start).flatLength();
+
+    if (!p.slide or !was_grounded or run < 0.02) return;
+
+    const slope = std.math.clamp((p.pos.y - start.y) / run, -0.8, 0.8);
+
+    p.slope += (slope - p.slope) * 0.3;
 }
 
 fn padLaunch(p: *Player) void {
@@ -595,4 +817,302 @@ test "a body caught inside a piece leaves by the nearest open face" {
 
     try std.testing.expect(p.pos.z >= 1 + radius);
     try std.testing.expect(@abs(p.pos.x) < 0.5);
+}
+
+const flat_run: Input = .{ .forward = 1, .sprint = true, .agile = true, .yaw = std.math.pi / 2.0 };
+
+fn runner(speed: f32) Player {
+    const at: Vec3 = .{ .y = terrain.height(0, 0) };
+    var p = Player.spawn(at);
+
+    p.grounded = true;
+    p.footing = 1;
+    p.vel = math.flatDir(flat_run.yaw).scale(speed);
+
+    return p;
+}
+
+const test_floor: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = -60, .y = 39, .z = -60 }, .max = .{ .x = 60, .y = 40, .z = 60 } } } };
+
+fn onFloor(speed: f32) Player {
+    var p = runner(speed);
+
+    p.pos = .{ .y = 40 };
+
+    return p;
+}
+
+fn with(base: Input, crouch: bool, jump: bool) Input {
+    var in = base;
+
+    in.crouch = crouch;
+    in.jump = jump;
+
+    return in;
+}
+
+test "crouching lowers the eye and body, slows the walk and waits for headroom" {
+    const roof: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = 2, .y = 41.3, .z = -4 }, .max = .{ .x = 6, .y = 42, .z = 4 } } } };
+    const pieces = [_]map.Piece{ test_floor, roof };
+    const ahead: Input = .{ .forward = 1, .agile = true, .yaw = std.math.pi / 2.0 };
+    var tall = onFloor(0);
+
+    for (0..90) |_| step(&tall, ahead, &pieces);
+    try std.testing.expect(tall.pos.x < 2);
+
+    var p = onFloor(0);
+
+    for (0..75) |_| step(&p, with(ahead, true, false), &pieces);
+    try std.testing.expect(p.low and !p.slide);
+    try std.testing.expectApproxEqAbs(crouch_speed, p.vel.flatLength(), 0.01);
+    try std.testing.expectApproxEqAbs(p.pos.y + low_eye, p.eye().y, 0.001);
+    try std.testing.expect(p.pos.x > 2.5);
+
+    for (0..20) |_| step(&p, .{ .agile = true }, &pieces);
+    try std.testing.expect(p.low and p.pos.x < 6);
+
+    for (0..200) |_| step(&p, ahead, &pieces);
+    try std.testing.expect(!p.low and p.pos.x > 6);
+}
+
+test "a slide bursts forward, fades out and only boosts again after its rest" {
+    const pieces = [_]map.Piece{test_floor};
+    var p = onFloor(sprint_speed);
+
+    step(&p, with(flat_run, true, false), &pieces);
+    try std.testing.expect(p.slide and p.vel.flatLength() > 10.5 and p.vel.flatLength() <= slide_boost_top);
+
+    var ticks: usize = 1;
+
+    while (p.slide and ticks < 300) : (ticks += 1) step(&p, with(flat_run, true, false), &pieces);
+
+    const seconds = @as(f32, @floatFromInt(ticks)) * dt;
+
+    try std.testing.expect(seconds > 0.8 and seconds < 1.4);
+    try std.testing.expect(p.low and p.vel.flatLength() < 4);
+
+    for (0..12) |_| step(&p, flat_run, &pieces);
+    try std.testing.expect(p.slide_wait > 0);
+    step(&p, with(flat_run, true, false), &pieces);
+    try std.testing.expect(p.slide and p.vel.flatLength() <= sprint_speed);
+
+    for (0..150) |_| step(&p, flat_run, &pieces);
+    step(&p, with(flat_run, true, false), &pieces);
+    try std.testing.expect(p.vel.flatLength() > 10.5);
+}
+
+test "walking into a crouch never slides" {
+    const pieces = [_]map.Piece{test_floor};
+    var p = onFloor(walk_speed);
+
+    step(&p, .{ .forward = 1, .agile = true, .crouch = true, .yaw = flat_run.yaw }, &pieces);
+    try std.testing.expect(p.low and !p.slide);
+}
+
+test "a slide steers a little and runs further downhill than up" {
+    const pieces = [_]map.Piece{test_floor};
+    var turned = onFloor(sprint_speed);
+    var in = with(flat_run, true, false);
+
+    in.right = 1;
+    for (0..30) |_| step(&turned, in, &pieces);
+
+    const angle = std.math.atan2(@abs(turned.vel.z), turned.vel.x);
+
+    try std.testing.expect(angle > 0.25 and angle < 1);
+
+    var speeds: [2]f32 = undefined;
+
+    for ([_]f32{ -0.3, 0.3 }, &speeds) |slope, *out| {
+        var p = onFloor(9);
+
+        p.slide = true;
+
+        for (0..20) |_| {
+            p.slope = slope;
+            glide(&p, .{});
+        }
+
+        out.* = p.vel.flatLength();
+    }
+
+    try std.testing.expect(speeds[0] > speeds[1] + 2);
+    try std.testing.expect(speeds[0] <= slide_top);
+}
+
+test "sliding head on into a wall ends the slide" {
+    const wall: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = 2, .y = 40, .z = -5 }, .max = .{ .x = 3, .y = 44, .z = 5 } } } };
+    const pieces = [_]map.Piece{ test_floor, wall };
+    var p = onFloor(sprint_speed);
+
+    for (0..60) |_| {
+        step(&p, with(flat_run, true, false), &pieces);
+        try std.testing.expect(std.math.isFinite(p.pos.x) and std.math.isFinite(p.pos.z) and p.pos.x < 2);
+    }
+
+    try std.testing.expect(p.low and !p.slide);
+}
+
+test "jumping out of a slide keeps its speed" {
+    const pieces = [_]map.Piece{test_floor};
+    var p = onFloor(sprint_speed);
+
+    for (0..6) |_| step(&p, with(flat_run, true, false), &pieces);
+
+    const fast = p.vel.flatLength();
+
+    step(&p, with(flat_run, false, true), &pieces);
+    try std.testing.expect(!p.slide and !p.grounded);
+
+    for (0..30) |_| step(&p, flat_run, &pieces);
+    try std.testing.expect(p.vel.flatLength() > fast * 0.8 and p.vel.flatLength() > sprint_speed);
+}
+
+fn peak(p: *Player, pieces: []const map.Piece) f32 {
+    const from = p.pos.y;
+    var top: f32 = 0;
+
+    step(p, .{ .agile = true, .jump = true }, pieces);
+
+    while (!p.grounded) {
+        top = @max(top, p.pos.y - from);
+        step(p, .{ .agile = true }, pieces);
+    }
+
+    return top;
+}
+
+test "back to back jumps get lower until the legs rest" {
+    const pieces = [_]map.Piece{test_floor};
+    var p = onFloor(0);
+    const first = peak(&p, &pieces);
+    const second = peak(&p, &pieces);
+    const third = peak(&p, &pieces);
+    const fourth = peak(&p, &pieces);
+
+    try std.testing.expect(first > 1.4);
+    try std.testing.expect(second < first * 0.85 and third < second * 0.85 and fourth < third);
+    try std.testing.expect(fourth > 0.6);
+
+    for (0..24) |_| step(&p, .{ .agile = true }, &pieces);
+    try std.testing.expectApproxEqAbs(first, peak(&p, &pieces), 0.01);
+}
+
+test "a jump pressed just before landing still counts" {
+    const pieces = [_]map.Piece{test_floor};
+
+    for ([_]struct { at: f32, jumps: bool }{ .{ .at = 0.35, .jumps = true }, .{ .at = 1.6, .jumps = false } }) |case| {
+        var p = onFloor(0);
+
+        p.pos.y += 2;
+        p.grounded = false;
+
+        while (p.pos.y - 40 > case.at) step(&p, .{ .agile = true }, &pieces);
+
+        step(&p, .{ .agile = true, .jump = true }, &pieces);
+
+        var rose = false;
+
+        for (0..30) |_| {
+            step(&p, .{ .agile = true }, &pieces);
+
+            if (p.vel.y > 5) rose = true;
+        }
+
+        try std.testing.expectEqual(case.jumps, rose);
+    }
+}
+
+test "walls throw the player off twice in one airtime and never from the same side twice" {
+    const left: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = -20, .y = 40, .z = -2 }, .max = .{ .x = 20, .y = 60, .z = -1 } } } };
+    const right: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = -20, .y = 40, .z = 1 }, .max = .{ .x = 20, .y = 60, .z = 2 } } } };
+    const alley = [_]map.Piece{ test_floor, left, right };
+    const single = [_]map.Piece{ test_floor, left };
+
+    for ([_][]const map.Piece{ &single, &alley }, [_]u8{ 1, 2 }) |pieces, most| {
+        var p = onFloor(0);
+        var jumped: u8 = 0;
+        var top: f32 = 0;
+
+        p.pos.z = -0.6;
+        step(&p, .{ .agile = true, .jump = true }, pieces);
+
+        for (0..90) |tick| {
+            step(&p, .{ .agile = true, .jump = tick % 6 == 5 }, pieces);
+
+            if (p.wall_jumped) jumped += 1;
+            if (p.grounded) break;
+
+            top = @max(top, p.pos.y - 40);
+            try std.testing.expect(p.pos.z > -1 and (most == 1 or p.pos.z < 1));
+        }
+
+        try std.testing.expectEqual(most, jumped);
+        try std.testing.expect(top > 1.6 and top < 5);
+        try std.testing.expect(p.grounded and p.walls == 0);
+    }
+}
+
+test "turning while strafing in the air gains speed up to a limit" {
+    var p = Player.spawn(.{ .y = 400 });
+
+    p.vel = .{ .x = 0, .z = -8 };
+
+    var yaw: f32 = std.math.atan2(p.vel.x, p.vel.z);
+    var most: f32 = 0;
+
+    for (0..600) |_| {
+        p.pos.y = 400;
+        p.vel.y = 0;
+        yaw -= 0.08;
+        step(&p, .{ .right = 1, .agile = true, .yaw = yaw }, &.{});
+        most = @max(most, p.vel.flatLength());
+    }
+
+    try std.testing.expect(most > 8.8 and most <= strafe_top + 0.01);
+}
+
+test "holding a wall slows the fall for under a second" {
+    const wall: map.Piece = .{ .shape = .{ .box = .{ .min = .{ .x = 1, .y = 40, .z = -5 }, .max = .{ .x = 2, .y = 70, .z = 5 } } } };
+    const pieces = [_]map.Piece{ test_floor, wall };
+    var p = Player.spawn(.{ .x = 0.6, .y = 50 });
+    var held: usize = 0;
+
+    for (0..120) |_| {
+        step(&p, .{ .forward = 1, .agile = true, .grip = true, .yaw = std.math.pi / 2.0 }, &pieces);
+
+        if (p.gripping) held += 1;
+    }
+
+    const seconds = @as(f32, @floatFromInt(held)) * dt;
+
+    try std.testing.expect(seconds > 0.8 and seconds < 1);
+    try std.testing.expect(p.pos.y < 46);
+}
+
+test "random agile input stays inside a closed room" {
+    const pieces = [_]map.Piece{
+        test_floor,
+        .{ .shape = .{ .box = .{ .min = .{ .x = -6, .y = 40, .z = -6 }, .max = .{ .x = -5, .y = 60, .z = 6 } } } },
+        .{ .shape = .{ .box = .{ .min = .{ .x = 5, .y = 40, .z = -6 }, .max = .{ .x = 6, .y = 60, .z = 6 } } } },
+        .{ .shape = .{ .box = .{ .min = .{ .x = -6, .y = 40, .z = -6 }, .max = .{ .x = 6, .y = 60, .z = -5 } } } },
+        .{ .shape = .{ .box = .{ .min = .{ .x = -6, .y = 40, .z = 5 }, .max = .{ .x = 6, .y = 60, .z = 6 } } } },
+        .{ .shape = .{ .box = .{ .min = .{ .x = -2, .y = 41.3, .z = -2 }, .max = .{ .x = 2, .y = 41.6, .z = 2 } } } },
+    };
+    var prng = std.Random.DefaultPrng.init(11);
+    const random = prng.random();
+    var p = onFloor(0);
+    var in: Input = .{ .agile = true };
+
+    p.pos.x = 3.5;
+
+    for (0..40000) |tick| {
+        if (tick % 9 == 0) in = .{ .forward = random.float(f32) * 2 - 1, .right = random.float(f32) * 2 - 1, .agile = true, .sprint = random.boolean(), .jump = random.boolean(), .crouch = random.boolean(), .grip = random.boolean(), .yaw = random.float(f32) * std.math.tau };
+
+        step(&p, in, &pieces);
+        try std.testing.expect(std.math.isFinite(p.vel.x + p.vel.y + p.vel.z));
+        try std.testing.expect(@abs(p.pos.x) < 5 and @abs(p.pos.z) < 5 and p.pos.y >= 40 - skin and p.pos.y < 59);
+        try std.testing.expect(solidFor(&pieces, p.pos, p.tall()) == false);
+        try std.testing.expect(p.vel.flatLength() < slide_top + 0.1);
+    }
 }

@@ -48,7 +48,14 @@ fn tussock(x: f32, z: f32) f32 {
     return 0.42 * t.fbm(x * 0.64 + 7, z * 0.67 - 3) + 0.58 * t.fbm(x * 1.31 - 19, z * 1.27 + 5);
 }
 
-const toward = [2]f32{ 0.325, 0.945 };
+// Cross-light the descent. Keep the relief in the ground bake and the
+// roadside stones aligned with the renderer's midday azimuth.
+pub const noon_turn: f32 = -0.92;
+const sun_plan = [2]f32{ 0.32, 0.93 };
+const bearing = std.math.atan2(sun_plan[0], sun_plan[1]) + noon_turn;
+const toward = [2]f32{ @sin(bearing), @cos(bearing) };
+const elevation: f32 = 0.72;
+pub const noon_sun: api.Vec3 = .{ .x = toward[0] * @cos(elevation), .y = @sin(elevation), .z = toward[1] * @cos(elevation) };
 const noon_colour: f32 = 0.74;
 
 fn muted(c: [3]f32) [3]f32 {
@@ -101,7 +108,7 @@ pub fn turf(x: f32, z: f32, paint: [3]f32) [3]f32 {
     const mound = tussock(x, z);
     const side = tussock(x + toward[0] * reach, z + toward[1] * reach) - tussock(x - toward[0] * reach, z - toward[1] * reach);
     const blade = t.fbm(x * 2.3 - 41, z * 2.2 + 13) - 0.47;
-    const tone = std.math.clamp(1 - side * 2.0 + (mound - 0.47) * 0.7 + blade * 0.55, 0.50, 1.45);
+    const tone = std.math.clamp(1 - side * 1.55 + (mound - 0.47) * 0.7 + blade * 0.55, 0.56, 1.40);
     const grade = 1 - t.normal(x, z).y;
     const patch = t.fbm(x * 0.075 - 71, z * 0.079 + 37);
     const frayed = patch + (mound - 0.47) * 0.13 + blade * 0.03 + 0.018 * t.smooth(0.08, 0.30, grade);
@@ -110,6 +117,13 @@ pub fn turf(x: f32, z: f32, paint: [3]f32) [3]f32 {
     var out = paint;
 
     for (&out) |*channel| channel.* *= std.math.lerp(1, tone * (1 - 0.42 * rim), lawn);
+
+    // Moss in the low pockets, pale straw on the open shoulders. Restrict
+    // the tint to green turf and keep the rock and soil masks intact.
+    const green = out[1] - @max(out[0] * 0.97, out[2] * 1.12);
+    const damp = t.smooth(0.04, 0.07, green) * (1 - t.smooth(0.37, 0.57, frayed));
+    out[0] *= 1 - 0.19 * damp;
+    out[2] *= 1 + 0.14 * damp;
 
     if (earth > 0) {
         const soil = api.mix3(.{ 0.150, 0.118, 0.082 }, .{ 0.330, 0.272, 0.200 }, t.smooth(0.34, 0.62, mound * 0.5 + blade + 0.24));
@@ -162,9 +176,9 @@ fn woodland(x: f32, z: f32) api.Rgb {
     const grain = t.fbm(x * 0.21 + 3, z * 0.23);
     const clump = t.fbm(x * 0.088 - 17, z * 0.094 + 29);
     const moist = t.fbm(x * 0.034 + 41, z * 0.037 - 5);
-    const soil = api.mix3(.{ 47, 41, 32 }, .{ 70, 58, 42 }, grain);
-    const straw = api.mix3(.{ 74, 66, 46 }, .{ 102, 92, 64 }, grain);
-    const moss = api.mix3(.{ 44, 53, 31 }, .{ 71, 78, 44 }, grain);
+    const soil = api.mix3(.{ 40, 32, 24 }, .{ 74, 55, 36 }, grain);
+    const straw = api.mix3(.{ 84, 64, 40 }, .{ 124, 97, 62 }, grain);
+    const moss = api.mix3(.{ 33, 50, 30 }, .{ 72, 87, 45 }, grain);
     const needles = api.mix3(soil, straw, t.smooth(0.36, 0.62, clump + (grain - 0.5) * 0.30));
     const growth = t.smooth(0.36, 0.54, moist * 0.45 + clump * 0.55 + (grain - 0.5) * 0.42) * t.smooth(0.60, 0.78, t.normal(x, z).y);
     const edge = t.smooth(0.20, 0.62, cover + (clump - 0.5) * 0.9);
@@ -191,7 +205,9 @@ fn ground(x: f32, z: f32) api.Rgb {
     const shrub = t.fbm(x * 0.29 + 83, z * 0.31 - 47) + (tuft - 0.47) * 0.35;
     const under = 0.86 * dress.thicket(x, z) * t.smooth(0.47, 0.55, shrub);
     const leaves = api.mix3(.{ 28, 34, 17 }, .{ 66, 74, 35 }, t.smooth(0.48, 0.66, shrub + (grain - 0.47) * 0.5));
-    const bare = 0.08 * dress.litter(x, z) + 0.40 * t.smooth(66, 104, t.height(x, z));
+    // Let the litter under the existing tree groups show through, with
+    // grassy clearings and thinner turf on the exposed upper slopes.
+    const bare = 0.52 * dress.litter(x, z) + 0.58 * t.smooth(60, 99, t.height(x, z));
     const cover = gentle * verge * (0.78 + 0.22 * t.smooth(0.3, 0.55, grain)) * (1 - @min(bare, 0.8));
 
     return api.shade(api.mix3(.{ @floatFromInt(floor[0]), @floatFromInt(floor[1]), @floatFromInt(floor[2]) }, api.mix3(grass, leaves, under), cover), 1);
@@ -209,8 +225,8 @@ pub const def: api.Def = blk: {
         p.fog_color = .{ 0.63, 0.69, 0.76 };
         p.fog = 0.0022;
         p.fog_start = 60;
-        p.sun_dir = .{ 0.32, 0.17, 0.93 };
-        p.sun_elevation = 0.72;
+        p.sun_dir = .{ sun_plan[0], 0.17, sun_plan[1] };
+        p.sun_elevation = elevation;
         p.sky_fill = .{ 0.47, 0.51, 0.54 };
         p.ground_fill = .{ 0.44, 0.47, 0.40 };
         p.sun_light = .{ 1.48, 1.37, 1.20 };

@@ -136,6 +136,31 @@ pub const Sort = enum(u8) {
     headshots,
     playtime,
     streak,
+    forest_race,
+    desert_race,
+
+    pub const combat = [_]Sort{ .xp, .kills, .kd, .headshots, .playtime, .streak };
+
+    pub fn raceMap(s: Sort) ?[:0]const u8 {
+        return switch (s) {
+            .forest_race, .desert_race => @tagName(s),
+            else => null,
+        };
+    }
+
+    pub fn ofRace(map: []const u8) ?Sort {
+        for (std.enums.values(Sort)) |s| {
+            const name = s.raceMap() orelse continue;
+
+            if (std.mem.eql(u8, name, map)) return s;
+        }
+
+        return null;
+    }
+
+    pub fn known(byte: u8) ?Sort {
+        return if (byte < std.enums.values(Sort).len) @fromBackingInt(@intCast(byte)) else null;
+    }
 
     pub fn label(s: Sort) [:0]const u8 {
         return switch (s) {
@@ -145,6 +170,8 @@ pub const Sort = enum(u8) {
             .headshots => "Headshots",
             .playtime => "Playtime",
             .streak => "Best streak",
+            .forest_race => "Forest race",
+            .desert_race => "Desert race",
         };
     }
 
@@ -156,6 +183,7 @@ pub const Sort = enum(u8) {
             .headshots => "headshots",
             .playtime => "seconds",
             .streak => "best_streak",
+            .forest_race, .desert_race => "race_times.ms",
         };
     }
 
@@ -167,6 +195,7 @@ pub const Sort = enum(u8) {
             .headshots => "headshots > 0",
             .playtime => "seconds > 0",
             .streak => "best_streak > 0",
+            inline .forest_race, .desert_race => |m| "race_times.map = '" ++ @tagName(m) ++ "'",
         };
     }
 
@@ -174,6 +203,7 @@ pub const Sort = enum(u8) {
         return switch (s) {
             .kd => std.fmt.bufPrint(buf, "{d}.{d:0>2}", .{ value / 100, value % 100 }) catch "",
             .playtime => playtime(buf, value),
+            .forest_race, .desert_race => raceTime(buf, value),
             else => grouped(buf, value),
         };
     }
@@ -218,7 +248,7 @@ pub const Board = struct {
     pub fn read(r: *net.Reader, b: *Board) void {
         const sort = r.u8v();
 
-        b.sort = if (sort <= @backingInt(Sort.streak)) @fromBackingInt(sort) else .xp;
+        b.sort = Sort.known(sort) orelse .xp;
         b.total = r.u32v();
         b.you_rank = r.u32v();
         b.you = readEntry(r);
@@ -279,6 +309,10 @@ pub fn playtime(buf: []u8, seconds: u32) []const u8 {
     if (minutes < 60) return std.fmt.bufPrint(buf, "{d}m", .{minutes}) catch "";
 
     return std.fmt.bufPrint(buf, "{d}h {d}m", .{ minutes / 60, minutes % 60 }) catch "";
+}
+
+pub fn raceTime(buf: []u8, millis: u32) []const u8 {
+    return std.fmt.bufPrint(buf, "{d:0>2}:{d:0>2}.{d:0>3}", .{ millis / 60000, millis / 1000 % 60, millis % 1000 }) catch "";
 }
 
 pub fn grouped(buf: []u8, n: u64) []const u8 {
@@ -430,4 +464,9 @@ test "sort values format" {
     try std.testing.expectEqualStrings("0.07", Sort.kd.format(&buf, 7));
     try std.testing.expectEqualStrings("11h 32m", Sort.playtime.format(&buf, 41520));
     try std.testing.expectEqualStrings("12,500", Sort.xp.format(&buf, 12500));
+    try std.testing.expectEqualStrings("03:07.045", Sort.forest_race.format(&buf, 187045));
+    try std.testing.expectEqual(Sort.desert_race, Sort.ofRace("desert_race").?);
+    try std.testing.expect(Sort.ofRace("xp") == null);
+    try std.testing.expect(Sort.known(200) == null);
+    try std.testing.expectEqual(Sort.streak, Sort.known(5).?);
 }

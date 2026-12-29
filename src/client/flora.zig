@@ -126,7 +126,7 @@ const all_species = [_]Species{
         .roots = .{ 0.548, 0.571, 0.519, 0.596, 0.508, 0.587, 0.559, 0.599 },
         .centre = .{ .y = 3.4 },
         .radius = 3.45,
-        .wood = .{ 74, 62, 60 },
+        .wood = .{ 84, 78, 78 },
     },
     .{
         .file = "forest/bush.glb",
@@ -277,8 +277,10 @@ var broken = false;
 var asked = false;
 
 pub fn off() bool {
-    if (!on or shared.terrain.current != .battle_island) return true;
-    if (!asked and (strain.weak or std.c.getenv("DF_PHONEMODELS") != null)) broken = true;
+    if (!on or (shared.terrain.current != .battle_island and shared.terrain.current != .japan)) return true;
+    // Keep the unbounded botanical study available to artists. Normal play
+    // uses the budgeted GLBs, including their authored distance LODs.
+    if (!asked and (strain.weak or std.c.getenv("DF_PHONEMODELS") != null or (std.c.getenv("DF_RICHFLORA") == null and shared.terrain.current != .japan))) broken = true;
 
     asked = true;
 
@@ -302,7 +304,7 @@ fn speciesOf(file: []const u8) ?usize {
 }
 
 pub fn gardens() bool {
-    return false;
+    return shared.terrain.current == .japan;
 }
 
 pub fn owns(info: shared.props.Info) bool {
@@ -1362,6 +1364,7 @@ pub fn load(scenery: ?*const propart.Props) void {
     for (drafts[0..draft_n]) |*d| {
         if (raise(d)) continue;
 
+        std.debug.print("flora {s}{d} did not load, {d} meshes\n", .{ all_species[d.species].stem, d.shape, d.looks });
         broken = true;
         draft_n = 0;
 

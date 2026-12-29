@@ -95,17 +95,17 @@ def trunk(m, height, radius, bend, sides, rings, top=1.0):
     lo, hi = region("bark")
     pos, nrm, uv, tone = [], [], [], []
     for r in range(rings + 1):
-        t = r / rings * top
-        flare = 1 + 0.55 * max(0, 1 - t * 22)
+        t = (r / rings) ** 1.55 * top
+        flare = 1 + 0.63 * max(0, 1 - t * 12)
         rad = radius * (1 - t) ** 0.85 * flare + 0.02
         c = np.array([bend[0] * t * t, height * t - (0.5 if r == 0 else 0), bend[1] * t * t])
         for s in range(sides + 1):
             a = s / sides * 2 * np.pi
             d = np.array([np.cos(a), 0, np.sin(a)])
-            pos.append(c + d * rad)
+            pos.append(c + d * rad * (1 + (0.018 + 0.17 * max(0, 1 - 12 * t)) * np.sin(3 * a + 7 * t)))
             nrm.append(d + UP * 0.1)
-            uv.append((t * 0.98 + 0.01, lo + (hi - lo) * s / sides))
-            tone.append(1.0 - 0.38 * t)
+            uv.append((0.01 + 0.98 * (r / rings), lo + (hi - lo) * s / sides))
+            tone.append((1.0 - 0.30 * t) * (0.73 if r == 0 else 1.0))
     tris = []
     for r in range(rings):
         for s in range(sides):
@@ -114,26 +114,42 @@ def trunk(m, height, radius, bend, sides, rings, top=1.0):
     m.add(pos, nrm, uv, tone, tris)
 
 
-def bough(m, root, yaw, pitch, length, width, name, fold, dark, light, flat=False):
+def bough(m, root, yaw, pitch, length, width, name, fold, dark, light, flat=False, curved=False, spray=0):
     lo, hi = region(name)
     out = np.array([np.cos(yaw), 0, np.sin(yaw)])
     side = np.array([-np.sin(yaw), 0, np.cos(yaw)])
     along = unit(out * np.cos(pitch) + UP * np.sin(pitch))
     lift = unit(np.cross(side, along))
-    lift = lift if lift[1] > 0 else -lift
     half = width / 2
-    tip = root + along * length - UP * length * 0.05
     pos, nrm, uv, tone = [], [], [], []
+    skew = np.sin(5.4 * yaw + 1.7 * root[1])
+    # Feather each rib on a different axis. The central leader stays erect.
+    droop = 0 if flat or pitch > 1 else (0.09 + 0.08 * skew) * (0.9 - pitch)
+    spans = (0, 0.53, 1) if curved else (0, 1)
     rows = [(-1, lo), (1, hi)] if flat else [(-1, hi), (0, lo), (1, hi)]
+    if spray:
+        rows = [(0, lo), (spray, hi)]
     for s, v in rows:
-        drop = -lift * abs(s) * half * np.sin(fold) if not flat else -UP * s * half * np.sin(fold)
-        wing = side * s * half * np.cos(fold)
-        for u, base in ((0.0, root), (0.985, tip)):
-            pos.append(base + wing + drop)
-            nrm.append(out * (0.35 + 0.35 * u) + UP * 0.75 + side * s * 0.35)
-            uv.append((u, v))
-            tone.append(dark + (light - dark) * u)
-    tris = [(0, 1, 2), (2, 1, 3)] if flat else [(0, 1, 2), (2, 1, 3), (2, 3, 4), (4, 3, 5)]
+        for u in spans:
+            bow = 4 * u * (1 - u)
+            spine = root + length * (along * u - lift * bow * (0.068 + 0.035 * skew) + side * bow * 0.072 * skew)
+            spine -= UP * droop * length * u ** 2
+            rotation = fold + s * (0.21 * skew + 0.22 * u) + 0.18 * bow
+            reach = half * (0.70 + 0.19 * u + 0.32 * bow) * (1 + 0.17 * skew * s)
+            if droop:
+                reach *= 1.0 - (0.35 + 0.13 * skew) * u ** 2
+                rotation += 0.36 * u * (1.0 - pitch)
+            wing = side * s * np.cos(rotation) - lift * (s if flat else abs(s)) * np.sin(rotation)
+            pos.append(spine + reach * wing)
+            nrm.append(out * (0.30 + 0.34 * u) + UP * (0.78 - abs(s) * 0.22) + side * s * 0.49)
+            uv.append((0.004 + u * 0.988, v))
+            tone.append((dark + (light - dark) * u) * (1 + 0.044 * s * skew - 0.032 * bow))
+    tris = []
+    for row in range(len(rows) - 1):
+        for col in range(len(spans) - 1):
+            a = row * len(spans) + col
+            b = a + len(spans)
+            tris += [(a, a + 1, b), (b, a + 1, b + 1)]
     m.add(pos, nrm, uv, tone, tris)
 
 
@@ -141,30 +157,49 @@ def conifer(seed, height, radius, clear, reach, count, shape, names, level, hue)
     rng = np.random.default_rng(seed)
     m = Mesh()
     bend = rng.normal(0, 0.02, 2) * height
-    keep, grow = [(1, 1.0), (0.5, 1.32), (0.26, 1.75)][level]
-    trunk(m, height, radius, bend, (7, 5, 3)[level], (6, 3, 2)[level])
-    boughs = []
-    for k in range(count):
-        t = (k + rng.uniform(0, 1)) / count
-        y = clear + (0.985 - clear) * t ** 0.92
-        sector = 0.80 + 0.26 * np.sin(k * 2.39996 + t * 9 + seed) * np.sin(t * 23 + seed)
-        crown = shape(t) * reach * sector * rng.choice([0.52, 0.82, 1.0, 1.0, 1.18]) * rng.uniform(0.86, 1.10)
-        yaw = k * 2.39996 + rng.uniform(-0.4, 0.4)
-        pitch = -0.42 + 0.80 * t ** 1.5 + rng.uniform(-0.22, 0.20)
-        boughs.append((t, y, max(crown, 0.55), yaw, pitch, names[int(rng.random() < 0.35)], rng.uniform(0.70, 1.20)))
-    step = max(1, round(1 / keep))
-    for k, (t, y, r, yaw, pitch, name, fold) in enumerate(boughs):
-        if k % step:
+    pine = shape is PINE
+    if pine:
+        bend += [1.34, -0.72]
+    trunk(m, height, radius, bend, (7, 5)[level], (6, 3)[level])
+    if pine:
+        for i, p in enumerate(m.p):
+            # Thin cinnamon bark only where old lower boughs have shed.
+            peel = np.clip((p[1] / height - 0.11) / 0.36, 0, 1)
+            m.c[i] = m.c[i] * (1.0 + peel * np.array([0.44, -0.05, -0.28]))
+    # Spend one four-branch whorl on a bowed leader, a folded limb and
+    # two asymmetric side sprays. Keep both main ribs in the middle LOD.
+    stems = count - count % 4
+    for k in range(stems):
+        t = (k + rng.uniform(0.0, 0.95)) / stems
+        y = clear + (0.985 - clear) * (t ** 0.96 + 0.009 * np.sin(t * 67))
+        yaw = k * 2.39996 + rng.uniform(-0.47, 0.47)
+        # Stagger the two sides of each tier and offset the fir leaders.
+        y += 0.041 * np.sin(1.27 * yaw + 13 * t) * (1 - t) ** 0.47
+        sector = 0.90 + 0.105 * np.sin(yaw * 3.0 + seed) + 0.10 * np.sin(33 * t + seed)
+        r = max(0.36, shape(t) * reach * sector * rng.uniform(0.74, 1.12) * (0.89 if k % 2 else 1.0))
+        pitch = -0.30 + 0.63 * t ** 1.6 + rng.uniform(-0.27, 0.18)
+        if pine:
+            # A gap on the windward flank and a pair of long, raised arms.
+            wind = np.cos(yaw + 0.38 + 0.65 * np.sin(t * 14))
+            r *= 1.03 + 0.33 * wind + 0.12 * np.sin(t * 36)
+            pitch += 0.16 + 0.15 * wind
+            if 0.11 < t < 0.43 and wind < -0.26:
+                r *= 0.38
+        else:
+            pitch += 0.18 * np.sin(0.96 * yaw + 15 * t) + 0.055
+        fold = rng.uniform(0.45, 0.91)
+        name = names[int(rng.random() < (0.29 if k % 2 == 0 else 0.61))]
+        if level and k % 2:
             continue
         root = np.array([bend[0] * y * y, height * y, bend[1] * y * y])
-        depth = 0.80 + 0.24 * t
-        width = (0.55 + r * 0.80) * grow
-        bough(m, root, yaw, pitch, r * (1 + 0.04 * level), min(width, r * 1.75), name, fold, 0.56 * depth, 1.02 * depth)
-    if level < 2:
-        for k in range((9, 4)[level]):
-            y = rng.uniform(clear * 0.45, clear * 1.02)
-            root = np.array([0, height * y, 0]) + np.array([bend[0], 0, bend[1]]) * y * y
-            bough(m, root, rng.uniform(0, 6.28), rng.uniform(-0.35, 0.05), reach * rng.uniform(0.35, 0.65), reach * 0.24, "snag", 0.5, 0.8, 1.0, True)
+        depth = (0.84 + 0.14 * t) * (1 + 0.085 * np.sin(3.35 * yaw + y * 37 + seed))
+        width = min((0.68 + r * 1.12) * (1.0 + 0.24 * level), r * 2.03)
+        bough(m, root, yaw, pitch, r, width, name, fold, 0.69 * depth, 1.03 * depth,
+              curved=level == 0 and k % 4 == 0, spray=(k % 4 - 2) if k % 2 else 0)
+    for k in range(9 if level == 0 else 4):
+        y = rng.uniform(clear * 0.34, clear * 1.12)
+        root = np.array([0, height * y, 0]) + np.array([bend[0], 0, bend[1]]) * y * y
+        bough(m, root, rng.uniform(0, 6.28), rng.uniform(-0.52, 0.14), reach * rng.uniform(0.25, 0.53), reach * 0.22, "snag", 0.75, 0.8, 1.0, True)
     for a in (0, np.pi / 2) if level == 0 else (0.8,):
         top = np.array([bend[0], height * 0.93, bend[1]])
         bough(m, top, a, np.pi / 2 - 0.02, height * 0.085, height * 0.045, "thin", 0.0, 0.95, 1.1)
@@ -288,14 +323,14 @@ def card(m, img, box, right, at, scale, rect, tone, simple=False, rows=0):
     m.add(pos, nrm, uv, col, tris)
 
 
-SPRUCE = lambda t: (1 - t) ** 0.78 * (0.62 + 0.38 * min(1, t * 6)) + 0.03
-PINE = lambda t: (0.45 + 0.75 * np.sin(np.pi * min(1, t * 1.05) ** 0.8)) * (1 - t * 0.55)
+SPRUCE = lambda t: (1 - t) ** 0.62 * (0.62 + 0.38 * min(1, t * 6)) + 0.03
+PINE = lambda t: (0.51 + 0.69 * np.sin(np.pi * min(1, t * 1.05) ** 0.8)) * (1 - t * 0.55)
 YOUNG = lambda t: (1 - t) ** 0.95 + 0.04
 STAND = [(1.0, 1.0, 0.96), (0.86, 0.95, 0.98), (1.08, 1.04, 0.89), (0.94, 1.0, 0.93), (0.80, 0.88, 0.87)]
 cards = {}
 TREES = {
-    "fir": dict(seed=11, height=25.0, radius=0.29, clear=0.13, reach=5.0, count=155, shape=SPRUCE, names=("full", "thin"), hue=(0.93, 1.0, 0.98)),
-    "scotch": dict(seed=29, height=23.0, radius=0.27, clear=0.40, reach=4.5, count=117, shape=PINE, names=("thin", "full"), hue=(1.03, 1.0, 0.91)),
+    "fir": dict(seed=11, height=25.0, radius=0.29, clear=0.10, reach=4.55, count=155, shape=SPRUCE, names=("full", "thin"), hue=(0.985, 1.00, 1.0)),
+    "scotch": dict(seed=29, height=23.0, radius=0.27, clear=0.235, reach=4.07, count=117, shape=PINE, names=("thin", "full"), hue=(1.01, 1.0, 0.95)),
     "sapling": dict(seed=41, height=8.0, radius=0.11, clear=0.06, reach=1.75, count=46, shape=YOUNG, names=("full", "thin"), hue=(1.0, 1.04, 0.88)),
 }
 
@@ -375,10 +410,21 @@ def copse(name, seed, shots, trees, spread, faces):
         at = np.array([(i % trees + 0.5 + 0.5 * low) / trees * 2 - 1 + rng.uniform(-0.08, 0.08), 0, rng.uniform(-1, 1)]) * np.array([spread[0], 0, spread[1]])
         size = rng.uniform(0.75, 1.25) if low else rng.uniform(0.62, 1.12)
         tone = np.array(STAND[i % len(STAND)]) * (rng.uniform(0.62, 0.80) if low else rng.uniform(0.78, 1.04))
+        if not low:
+            size = (0.91, 0.64, 1.0, 0.73, 0.84)[i]
+            k = (1, 0, 1, 0, 1)[i]
         for turn in (0,) if low else (0, np.pi / 2):
             yaw = rng.uniform(-0.4, 0.4) if low else a + turn
             right = np.array([np.cos(yaw), 0, np.sin(yaw)])
+            first = len(m.p)
             card(m, pick[k][1], pick[k][2], right, at - UP * 0.8, size, (k / 4, 0, (k + 1) / 4, 1), tone, True)
+            if not low:
+                # Keep planted pivots in sync with the terrain footing check.
+                lean = np.array([(-0.88, 0.38, -0.67, 0.74, 0.41)[i], 0, np.sin(i * 3.6)])
+                for p in m.p[first:]:
+                    rise = max(0, p[1] + 0.8) / (25 * size)
+                    p += lean * rise * rise
+                    p[[0, 2]] = at[[0, 2]] + (p[[0, 2]] - at[[0, 2]]) * 0.86
     glb(OUT / f"{name}.glb", m, png(sheet))
     group(name, m, sheet)
     (OUT / f"{name}.lods").write_text("foliage impostor 160 distant 80\n")
@@ -393,13 +439,16 @@ def wall():
     for level, (cols, name) in enumerate(((5, "wall"),)):
         rng = np.random.default_rng(4)
         m = Mesh()
-        top = [0.0 if c in (0, cols) else rng.uniform(-0.06, 0.05) for c in range(cols + 1)]
+        # Index both sides and the coping from the same irregular stone edges.
+        top = (0.0, 0.047, -0.094, 0.037, -0.061, 0.0)
+        joint = (-3, -2.08, -0.62, 0.14, 1.81, 3)
+        width = (0.14, 0.19, 0.10, 0.16, 0.12, 0.14)
         for face in (-1, 1):
             pos, nrm, uv, tone = [], [], [], []
             for c in range(cols + 1):
-                x = -3 + 6 * c / cols
+                x = joint[c]
                 belly = 0 if c in (0, cols) else rng.uniform(-0.03, 0.03)
-                for y, z, v in ((-0.35, 0.32, 0.99), (0.82 + top[c], 0.25 + belly, 0.17), (0.90 + top[c], 0.12, 0.09)):
+                for y, z, v in ((-0.35, 0.32, 0.99), (0.82 + top[c], 0.25 + belly, 0.17), (0.90 + top[c], width[c], 0.09)):
                     pos.append((x, y, z * face))
                     nrm.append((0, 0.15 if y < 0.85 else 1, face))
                     uv.append((c / cols * 0.998 if face < 0 else 1 - c / cols * 0.998, v))
@@ -413,9 +462,9 @@ def wall():
             m.add(pos, nrm, uv, tone, tris)
         pos, uv, tone = [], [], []
         for c in range(cols + 1):
-            x = -3 + 6 * c / cols
+            x = joint[c]
             for s in (-1, 1):
-                pos.append((x, 0.90 + top[c], 0.12 * s))
+                pos.append((x, 0.90 + top[c], width[c] * s))
                 uv.append((c / cols, 0.10 + 0.03 * s))
                 tone.append(0.92)
         m.add(pos, [UP] * len(pos), uv, tone, [t for c in range(cols) for t in ((c * 2, c * 2 + 1, c * 2 + 2), (c * 2 + 1, c * 2 + 3, c * 2 + 2))])
@@ -430,19 +479,29 @@ def wall():
 def scrub(tex):
     rng = np.random.default_rng(3)
     m = Mesh()
-    for k in range(7):
-        low = k >= 4
-        v0, v1 = (0.52, 0.985) if low else (0.02, 0.485)
-        a = k / (3 if low else 4) * np.pi + rng.uniform(-0.25, 0.25)
-        right = np.array([np.cos(a), 0, np.sin(a)])
+    # Three shrub crowns and four rooted fans, scattered around the
+    # pivot. Each patch uses the same seven quads as the old crossed bush.
+    for k, (x, z, w, h, yaw) in enumerate((
+        (-0.17, 0.10, 1.98, 1.25, 0.12), (0.15, 0.07, 1.57, 1.02, 1.29),
+        (0.46, -0.05, 1.72, 0.77, 2.26), (0.71, 0.34, 1.53, 0.81, -0.39),
+        (-0.58, 0.20, 1.20, 0.56, 1.10), (0.28, -0.48, 1.82, 0.68, 2.22),
+        (-0.26, 0.32, 1.20, 0.73, 2.46),
+    )):
+        low = k >= 3
+        v0, v1 = (0.505, 0.992) if low else (0.004, 0.488)
+        right = np.array([np.cos(yaw), 0, np.sin(yaw)])
         fwd = np.cross(right, UP)
-        at = right * rng.uniform(-1, 1) * 0.3 + fwd * rng.uniform(-1, 1) * 0.3 + (np.array([1.35, 0, 0.5]) if low else 0)
-        w, h = (1.7, 0.66) if low else (2.2, 1.3)
-        w, h = w * rng.uniform(0.8, 1.15), h * rng.uniform(0.78, 1.12)
-        tilt = fwd * rng.uniform(-0.22, 0.22) * h
-        dark, light = (0.66, 0.92) if low else (0.70, 1.25)
-        q = [at - right * w / 2 - UP * 0.04, at + right * w / 2 - UP * 0.04, at + right * w / 2 + UP * h + tilt, at - right * w / 2 + UP * h + tilt]
-        m.add(q, [UP + right * -0.3, UP + right * 0.3, UP + right * 0.4, UP - right * 0.4], [(0.01, v1), (0.99, v1), (0.99, v0), (0.01, v0)], [dark, dark, light, light], [(0, 1, 2), (0, 2, 3)])
+        at = np.array([x, 0.0, z])
+        tilt = fwd * rng.uniform(-0.34, 0.27) * h
+        dark, light = (0.49, 0.86) if low else (0.54, 1.03)
+        foot = at - UP * (0.15 if low else 0.095)
+        extent = right * w / 2
+        crest = at + UP * h + tilt
+        q = [foot - 0.82 * extent, foot + 0.82 * extent,
+             crest + extent - UP * h * 0.12, crest - extent]
+        m.add(q, [UP - right * 0.4, UP + right * 0.4, UP + right * 0.55, UP - right * 0.55],
+              [(0.01, v1), (0.99, v1), (0.99, v0), (0.01, v0)],
+              [dark, dark, light * 0.89, light], [(0, 1, 2), (0, 2, 3)])
     glb(OUT / "scrub.glb", m, tex)
     (OUT / "scrub.lods").write_text("foliage\n")
     p = np.array(m.p)

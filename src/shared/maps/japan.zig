@@ -68,9 +68,9 @@ pub const def: api.Def = .{
     .palette = .{
         .sun_dir = .{ 0.5721, 0.55, 0.8202 },
         .sun_elevation = 0.43,
-        .sun_tint = .{ 1.13, 1.04, 0.94 },
-        .grade_tint = .{ 1.02, 1.0, 0.99 },
-        .grade_sat = 1.08,
+        .sun_tint = .{ 1.06, 1.02, 0.97 },
+        .grade_tint = .{ 1.0, 1.0, 1.0 },
+        .grade_sat = 0.98,
         .fog = 0.0026,
         .fog_color = .{ 0.79, 0.84, 0.89 },
         .amb_sky = .{ 1.02, 1.04, 1.08 },
@@ -78,7 +78,7 @@ pub const def: api.Def = .{
         .shade_tint = .{ 1.0, 0.99, 1.03 },
         .zenith = .{ 0.14, 0.36, 0.68 },
         .ao = 0.62,
-        .sun_light = .{ 1.0, 0.875, 0.73 },
+        .sun_light = .{ 0.93, 0.875, 0.80 },
         .sky_fill = .{ 0.50, 0.55, 0.73 },
         .ground_fill = .{ 0.52, 0.46, 0.42 },
         .haze = 0.52,
@@ -204,6 +204,8 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
     const at = plotAt(z) * plots + plotAt(x);
     var dense: f32 = 0;
     var fallen: f32 = 0;
+    var bed: f32 = 0;
+    var roots: f32 = 0;
     var fell = [3]f32{ 232, 184, 194 };
 
     for (plot_list[at][0..plot_n[at]]) |k_at| {
@@ -214,6 +216,16 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
         const across = dx * sun_flat[1] - dz * sun_flat[0];
 
         dense = @max(dense, 1.6 - std.math.hypot(along / (4.9 * c.s), across / (2.6 * c.s)));
+
+        // Cut a square well in the avenue paving. In the gardens leave an
+        // irregular collar of bare soil where the roots displace the turf.
+        if (@max(@abs(dx), @abs(dz)) < 2 * c.s) {
+            const r = @sqrt(dx * dx + dz * dz) / c.s;
+            const paving = @abs(c.z) > 10 and @abs(c.z) < zs[2].hw;
+            const rim = if (paving) @max(@abs(dx), @abs(dz)) / c.s else r + (leaves(x, z) - 0.47) * 1.4;
+            bed = @max(bed, if (paving) 1 - t.smooth(0.56, 0.76, rim) else 1 - t.smooth(0.32, 1.28, rim));
+            roots = @max(roots, 1 - t.smooth(0.16, 0.64, r));
+        }
 
         if (c.petals) |shed| {
             const near_trunk = 1 - std.math.hypot(dx + 0.9 * c.s, dz + 0.8 * c.s) / (4.6 * c.s);
@@ -243,10 +255,16 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
         if (green and lit > 0) out[2] *= 1 - 0.12 * lit;
     }
 
+    if (bed > 0) {
+        const mulch = mix(.{ 55, 42, 32 }, .{ 118, 86, 56 }, leaves(x, z));
+        out = mix(out, mix(mulch, .{ 39, 31, 26 }, roots), bed);
+    }
+
     if (fallen > 0) {
         const petal = hash(@floor(x / 0.25) * 1.7 + 0.3, @floor(z / 0.25) * 2.3 - 0.7);
-
-        if (petal < 0.1 * fallen) out = mix(out, fell, if (green) 0.3 else 0.42);
+        const drift = t.smooth(0.49, 0.64, t.fbm(x * 0.53 + 8, z * 1.4 - 2));
+        const litter = fallen * (0.05 + 0.33 * drift) * (1 - roots);
+        out = mix(out, fell, litter * 0.36 + @as(f32, if (petal < litter) 0.32 else 0));
     }
 
     return .{ @intFromFloat(std.math.clamp(out[0], 0, 255)), @intFromFloat(std.math.clamp(out[1], 0, 255)), @intFromFloat(std.math.clamp(out[2], 0, 255)) };
@@ -367,7 +385,7 @@ fn surface(x: f32, z: f32) api.Rgb {
         const curb = s.hw - sidewalk(s);
         if (cross > curb) return paver(x, cross - curb, l);
 
-        return asphalt(x, cross, curb, l, s.kind);
+        return asphalt(x, z, s, l, under);
     }
 
     if (sx) |s| {
@@ -375,7 +393,8 @@ fn surface(x: f32, z: f32) api.Rgb {
         const curb = s.hw - sidewalk(s);
         if (cross > curb) return paver(z, cross - curb, l);
 
-        return asphalt(z, cross, curb, l, s.kind);
+        const junction = if (near(z, &zs)) |o| @abs(z - o.at) <= o.hw - sidewalk(o) else false;
+        return asphalt(z, x, s, l, junction);
     }
 
     const i = cell(x, &xs);
@@ -479,17 +498,21 @@ fn pathDist(x: f32, z: f32) f32 {
 fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const stripe = @mod(@floor(z / 4), 2);
     const n = t.fbm(x * 0.6 + 3, z * 0.6 - 7);
-    const lawn = mix(hour(.{ 37, 54, 5 }, .{ 77, 106, 80 }), hour(.{ 62, 70, 9 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
+    const lawn = mix(hour(.{ 50, 65, 14 }, .{ 77, 106, 80 }), hour(.{ 84, 91, 28 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
     const gravel = mix(hour(.{ 146, 136, 122 }, .{ 185, 167, 139 }), hour(.{ 118, 110, 99 }, .{ 146, 133, 114 }), n);
     const shore = mix(hour(.{ 100, 106, 68 }, .{ 131, 133, 103 }), hour(.{ 74, 86, 56 }, .{ 91, 101, 87 }), t.fbm(x * 0.9 - 4, z * 0.9 + 2));
-    const from_path = pathDist(x, z);
-    const on_path = 1 - t.smooth(0.94, 1.06, from_path);
-    const cut = t.smooth(0.98, 1.1, from_path) * (1 - t.smooth(1.18, 1.5 + n * 0.3, from_path));
+    const scatter = t.fbm(x * 1.63 + 2, z * 1.63 - 4);
+    const from_path = pathDist(x, z) + (n - 0.47) * 0.41 + (scatter - 0.47) * 0.58;
+    const on_path = 1 - t.smooth(0.78, 1.18, from_path);
+    const cut = t.smooth(0.86, 1.21, from_path) * (1 - t.smooth(1.22, 1.62 + n * 0.3, from_path));
     const depth = pondDepth(x, z);
-    const on_shore = t.smooth(-1.2, -0.8, depth + (n - 0.5) * 0.4);
-    const silt = mix(.{ 88, 100, 54 }, .{ 58, 72, 40 }, n);
-    const bank = mix(shore, silt, t.smooth(-0.26, 0.58, depth + (n - 0.5) * 0.5));
-    const turf = mix(lawn, hour(.{ 24, 35, 4 }, .{ 58, 78, 52 }), cut * 0.75);
+    const margin = depth + (n - 0.5) * 0.9 + (scatter - 0.47) * 0.52;
+    const on_shore = t.smooth(-1.27, -0.48, margin);
+    const silt = mix(.{ 88, 87, 65 }, .{ 51, 61, 42 }, n);
+    const pebbles = mix(.{ 77, 71, 60 }, .{ 159, 151, 132 }, t.smooth(0.4, 0.62, scatter));
+    const edge_strip = 1 - t.smooth(0.08, 0.65, @abs(margin + 0.27));
+    const bank = mix(mix(shore, silt, t.smooth(-0.66, 0.31, margin)), pebbles, edge_strip * 0.87);
+    const turf = mix(lawn, mix(.{ 87, 75, 53 }, .{ 42, 53, 25 }, n), cut * 0.8);
     const c = mix(mix(turf, gravel, on_path), bank, on_shore);
 
     return api.shade(c, l);
@@ -514,13 +537,19 @@ fn paver(along: f32, inward: f32, l: f32) api.Rgb {
     const curb = mix(hour(.{ 137, 127, 116 }, .{ 176, 174, 166 }), hour(.{ 124, 115, 106 }, .{ 160, 158, 151 }), c);
     const walked = t.smooth(0.3, 0.75, inward);
 
-    return api.shade(mix(curb, stone, walked), l);
+    const stain = 1 - t.smooth(0.08, 0.47 + grime * 0.53, inward);
+    const joint = @abs(@mod(along + 0.6, 1.2) - 0.6);
+    const seam = (1 - t.smooth(0.014, 0.107, joint)) * (1 - walked);
+    const dirt = mix(.{ 81, 78, 73 }, .{ 54, 53, 48 }, grime);
+    return api.shade(mix(mix(curb, stone, walked), dirt, @max(stain * grime * 0.48, seam * 0.57)), l);
 }
 
-fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
-    const n = t.fbm(along * 0.1 - 2, cross * 0.17 + 8);
+fn asphalt(along: f32, across: f32, line: Line, l: f32, junction: bool) api.Rgb {
+    const cross = @abs(across - line.at);
+    const curb = line.hw - sidewalk(line);
+    const n = t.fbm(along * 0.1 - 2, across * 0.17 + 8);
     const apron = 1 - t.smooth(0.2, 1.12, curb - cross);
-    if (kind == .alley and !noon) {
+    if (line.kind == .alley and !noon) {
         const base = mix(hour(.{ 124, 117, 107 }, .{ 151, 142, 125 }), hour(.{ 114, 108, 99 }, .{ 116, 116, 105 }), n);
         return api.shade(mix(base, hour(.{ 84, 84, 81 }, .{ 97, 104, 101 }), apron * 0.55), l);
     }
@@ -533,21 +562,40 @@ fn asphalt(along: f32, cross: f32, curb: f32, l: f32, kind: Street) api.Rgb {
     const track = @abs(@abs(lane - lane_width * 0.5 + drift) - 0.83);
     const wheel = 1 - t.smooth(0.09, 0.64, track);
     const joint = 1 - t.smooth(0.035, 0.18, @min(lane, lane_width - lane));
-    const tar = mix(hour(.{ 66, 62, 61 }, .{ 50, 51, 47 }), hour(.{ 76, 72, 70 }, .{ 62, 63, 55 }), n);
-    const rolled = mix(tar, hour(.{ 56, 53, 52 }, .{ 42, 43, 40 }), wheel * (0.8 - 0.35 * n));
-    const inset = curb - cross;
-    const chipped = t.fbm(along * 0.9 + 3, cross * 0.4 - 7);
-    const worn = 1 - t.smooth(0.18, 0.34 + 0.5 * chipped, inset);
-    const gutter = 1 - t.smooth(0.06, 0.2, inset);
-    const kerbed = mix(mix(rolled, hour(.{ 78, 74, 70 }, .{ 68, 67, 59 }), worn * 0.62), hour(.{ 46, 44, 43 }, .{ 37, 37, 35 }), gutter * 0.7);
+    const tar = mix(hour(.{ 53, 54, 56 }, .{ 50, 51, 47 }), hour(.{ 68, 68, 69 }, .{ 62, 63, 55 }), n);
+    // Exposed, oxidised aggregate beside dark polished wheel tracks. Use
+    // signed coordinates so the two directions age independently.
+    const chipped = t.fbm(along * 0.9 + 3, across * 0.4 - 7);
+    const fade = t.smooth(0.42, 0.65, t.fbm(along * 0.065 + 11, across * 0.56) + (chipped - 0.47) * 0.4);
+    const faded = mix(tar, .{ 85, 83, 80 }, fade * 0.71);
+    var c = mix(faded, .{ 39, 39, 41 }, wheel * (0.76 - 0.41 * n));
+    if (!junction) {
+        const inset = curb - cross;
+        const worn = 1 - t.smooth(0.22, 0.44 + 0.85 * chipped, inset);
+        const gutter = 1 - t.smooth(0.12, 0.34, inset);
+        c = mix(c, .{ 98, 85, 72 }, worn * (0.28 + 0.6 * chipped));
+        c = mix(c, .{ 35, 33, 31 }, gutter * 0.86);
+    }
 
-    return api.shade(kerbed, l * (1 - joint * 0.16));
+    // The renderer skips the old tarmac quads. Bake their cut edges and
+    // fresh binder into the road colour so they keep the road's relief.
+    if (line.kind != .alley) {
+        const first = -edge + 6;
+        const a = first + 12 * @round((along - first) / 12);
+        if (repair(line, a)) |r| {
+            const cut = @max(@abs(along - r.mid) - r.len, @abs(across - r.center) - r.width) + (chipped - 0.47) * 0.32;
+            const binder = mix(.{ 43, 42, 41 }, .{ 61, 59, 58 }, chipped);
+            c = mix(c, binder, 1 - t.smooth(-0.06, 0.16, cut));
+            c = mix(c, .{ 29, 27, 26 }, (1 - t.smooth(0.03, 0.21, @abs(cut))) * 0.65);
+        }
+    }
+    return api.shade(c, l * (1 - joint * @as(f32, if (junction) 0.04 else 0.16)));
 }
 
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
     const g = t.smooth(0.3, 0.46, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
     const dirt = mix(hour(.{ 97, 93, 87 }, .{ 150, 138, 118 }), hour(.{ 84, 81, 75 }, .{ 128, 118, 100 }), n);
-    const lawn = mix(hour(.{ 39, 55, 5 }, .{ 98, 118, 78 }), hour(.{ 61, 69, 9 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
+    const lawn = mix(hour(.{ 52, 66, 14 }, .{ 98, 118, 78 }), hour(.{ 83, 90, 28 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
 
     return api.shade(mix(dirt, lawn, g * 0.96), l);
 }
@@ -572,6 +620,7 @@ fn padColor(st: wd.Structure) ?api.Rgb {
     }
 
     return switch (st.tone) {
+        .marking => if (noon) .{ 193, 191, 180 } else .{ 212, 209, 198 },
         .mud => if (noon) .{ 100, 80, 61 } else .{ 126, 108, 87 },
         .tarmac => if (noon) .{ 17, 20, 22 } else .{ 20, 28, 33 },
         .f_grey_dark => .{ 88, 87, 84 },
@@ -1753,19 +1802,30 @@ fn zebra(b: *Builder, l: Line) void {
     }
 }
 
-fn patches(b: *Builder, l: Line, along_z: bool) void {
+const Repair = struct { mid: f32, center: f32, len: f32, width: f32 };
+
+fn repair(l: Line, a: f32) ?Repair {
+    if (a < -edge + 6 or a >= edge - 6) return null;
+    const r = hash(a * 0.7 + l.at, l.at * 1.3 - 4);
+    if (r > 0.24) return null;
     const lane = (l.hw - sidewalk(l)) / 2;
+    return .{
+        .mid = a + r * 5,
+        .center = l.at + (if (r < 0.12) lane else -lane) * 0.9,
+        .len = 1.1 + hash(a + 3, l.at) * 1.1,
+        .width = 0.55 + hash(a - 9, l.at + 2) * 0.35,
+    };
+}
+
+fn patches(b: *Builder, l: Line, along_z: bool) void {
     var a: f32 = -edge + 6;
 
     while (a < edge - 6) : (a += 12) {
-        const r = hash(a * 0.7 + l.at, l.at * 1.3 - 4);
-
-        if (r > 0.24) continue;
-
-        const long = 1.1 + hash(a + 3, l.at) * 1.1;
-        const wide = 0.55 + hash(a - 9, l.at + 2) * 0.35;
-        const c = l.at + (if (r < 0.12) lane else -lane) * 0.9;
-        const m = a + r * 5;
+        const r = repair(l, a) orelse continue;
+        const long = r.len;
+        const wide = r.width;
+        const c = r.center;
+        const m = r.mid;
 
         if (along_z) b.deco(vec(c - wide, 0.004, m - long), vec(c + wide, 0.012, m + long), .tarmac) else b.deco(vec(m - long, 0.004, c - wide), vec(m + long, 0.012, c + wide), .tarmac);
     }
@@ -1957,7 +2017,7 @@ fn footbridge(b: *Builder, x: f32) void {
             for ([_]f32{ za, zb - 0.12 }) |ez| b.solidAs(.{ .box = .{ .min = vec(far_x, low, ez), .max = vec(near_x, low + 1.35, ez + 0.12) } }, .open);
         }
 
-        b.mass(vec(xa + 4, 0, zc - 0.3), vec(xa + 4.6, deck * 0.6, zc + 0.3), .f_grey);
+        b.solid(.{ .box = .{ .min = vec(xa + 4.65, 0, za), .max = vec(xa + half, deck / 2 - 0.3, zb) } });
     }
 }
 

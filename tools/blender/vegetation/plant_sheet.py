@@ -197,15 +197,11 @@ def olive():
 
 def sage(name, seed):
     page = Page(name, seed)
-    lines = fan(page, 6, 0.88, 0.52, (128, 112, 90), 1.5, side=3)
-    greys = ((140, 148, 118), (158, 164, 134), (122, 132, 104), (170, 174, 148))
-    dress(page, lines, 11, 0.066, 0.36, greys, young=(176, 180, 140), open_angle=0.62, vein=0.05, fold=0.10, squash=(0.8, 1.2))
-    rng = page.rng
-    for line in lines[::4]:
-        for j in range(11):
-            at, _ = along(line, 0.76 + 0.24 * j / 11)
-            r = FINE * rng.uniform(0.55, 0.95)
-            page.dot(at + rng.uniform(-1, 1, 2) * FINE * 1.3, r, np.array((186, 172, 104)) * rng.uniform(0.75, 1.05))
+    import silver_sage
+
+    # Keep the same stem centre and atlas footprint as the placed kit.
+    # Rasterize from the detailed branch art before filtering to 96 x 128.
+    page.page = silver_sage.cell(seed, (256, 320)).resize((page.w, page.h), Image.Resampling.BICUBIC)
     return page
 
 
@@ -233,16 +229,54 @@ def tangle():
     return page
 
 
-def straw():
-    page = Page("straw", 67, 0.03)
+def sward(page, dry):
+    """Interleaved fans with a shaded foot, midrib and drooping, tapering tips."""
     rng = page.rng
-    tones = ((176, 148, 92), (196, 168, 112), (146, 122, 76), (164, 150, 92))
-    for k in range(54):
-        a = rng.normal(0, 0.42)
-        root = np.array([page.w * (0.5 + rng.normal(0, 0.05)), page.h * 0.97])
-        line = page.walk(root, a, page.h * rng.uniform(0.45, 0.98), rng.uniform(-0.2, 0.9) * np.sign(a), 9)
-        page.stem(line, rng.uniform(1.1, 1.9), np.array(tones[int(rng.integers(4))]) * (0.58 + 0.46 * k / 54), 0.85)
+    stems = 66 if dry else 56
+    w, h = page.w, page.h
+    for i in range(stems):
+        offset = rng.choice((-.22, -.06, .01, .17)) + rng.normal(0, .034)
+        if not dry:
+            offset *= .73
+        root = np.array([(0.5 + offset) * w, .99 * h])
+        wind = .14 if dry else -.07
+        lean = np.clip(rng.normal(offset * 1.6 + wind, .32), -.94, .94)
+        length = h * rng.uniform(.40, .93) * (1 - .33 * abs(lean))
+        bend = np.sign(lean) * rng.uniform(.18, 1.24)
+        # Avoid the vertical edges of each atlas cell, even under strong lean.
+        line = page.walk(root, lean * .60, length, bend, steps=12, wobble=.12)
+        if np.any((line[:, 0] < .035*w) | (line[:, 0] > .965*w)):
+            line[:, 0] = root[0] + .83 * (line[:, 0] - root[0])
+        tone = np.array((177, 151, 97) if dry else (95, 123, 56), float)
+        mature = rng.random()
+        if mature < .2:
+            tone += (18, 13, 9) if dry else (39, 14, 7)
+        elif mature > .88:
+            tone -= (40, 14, 25) if dry else (23, 8, 3)
+        tone *= rng.uniform(.72, 1.08) * (.71 + .38*i/stems)
+        thick = rng.uniform(.86, 1.86) if dry else rng.uniform(1.2, 2.53)
+        # Render two sides separately to keep a narrow folded edge after mips.
+        pen = ImageDraw.Draw(page.page)
+        dx = np.gradient(line, axis=0)
+        side = np.stack((dx[:, 1], -dx[:, 0]), axis=1) / np.maximum(1, np.linalg.norm(dx, axis=1, keepdims=True))
+        width = np.linspace(0, 1, len(line))[:, None]
+        side *= (.57 - .54 * width ** 1.6) * FINE * thick
+        for j in range(len(line) - 1):
+            t = (j + .5) / (len(line) - 1)
+            light = .54 + .68 * t + .19 * np.sin(np.pi * t)
+            for sign, k in ((-1, .83), (1, 1.19)):
+                points = (line[j], line[j+1], line[j+1] + sign*side[j+1], line[j] + sign*side[j])
+                pen.polygon([tuple(q) for q in points], tuple(np.uint8(np.clip(tone * light * k, 0, 255))) + (255,))
+        if i % 13 == 4 and length > .63*h:
+            for j in range(7):
+                at, heading = along(line, .79 + j*.029)
+                sprout = heading + (-1 if j % 2 else 1) * .40
+                page.stamp(blade(FINE * (4.5 - j*.22), FINE * 1.4, tone * 1.19, fold=.13), at, sprout, .18)
     return page
+
+
+def straw():
+    return sward(Page("straw", 67, .025), True)
 
 
 def daisy(page, at, radius, rays, colour, tip, disc, *, squash=1.0, turn=0.0, ratio=0.30, rows=2, shadow=0.26):
@@ -350,21 +384,16 @@ TUFT = ((15, 12), (78, 20), (46, 2))
 
 
 def tuft():
-    page = Page("tuft", 61, 0.0)
+    page = sward(Page("tuft", 61, .02), False)
     rng = page.rng
     root = np.array([page.w * 0.5, page.h * 0.985])
-    grass = ((92, 122, 50), (108, 138, 58), (80, 108, 44), (126, 148, 70))
-    for k in range(30):
-        a = rng.uniform(-1, 1) * 0.44
-        size = page.h * rng.uniform(0.34, 0.74) * (1 - 0.35 * abs(a))
-        tone = np.array(grass[int(rng.integers(4))]) * (0.62 + 0.44 * k / 30)
-        page.stamp(blade(size, size * rng.uniform(0.07, 0.11), tone, point=0.6, vein=0.10), root + [a * page.w * 0.05, 0], np.pi - a, 0.3)
+    grass = ((78, 106, 53), (96, 124, 61), (80, 108, 44), (126, 148, 70))
     for x, y in TUFT:
         at = np.array([x, y]) * FINE
         mid = (root + at) / 2 + [(root[0] - at[0]) * 0.16, 0]
         t = np.linspace(0, 1, 10)[:, None]
         line = (1 - t) ** 2 * root + 2 * t * (1 - t) * mid + t * t * at
-        page.stem(line, 5.0, (122, 152, 66), 0.3)
+        page.stem(line, 1.55, (127, 143, 76), 0.5)
         for spot, side in ((0.45, 1), (0.62, -1)):
             foot, heading = along(line, spot)
             page.stamp(blade(page.h * 0.13, page.h * 0.035, np.array(grass[1]) * rng.uniform(0.9, 1.1), vein=0.1), foot, heading + side * 0.7, 0.3)
@@ -531,8 +560,13 @@ def colour(name):
     tile = np.array(ART[name]().done(), float)
     gain = 1 + 0.55 * (GAIN.get(name, 1) - 1)
     tile[..., :3] = 255 * (tile[..., :3] / 255) ** (1 / gain) * gain
+    if name.startswith("frond"):
+        # Older lateral pinnae are cooler than the emerging central growth.
+        v, u = np.mgrid[:tile.shape[0], :tile.shape[1]]
+        age = .65 * (v / tile.shape[0]) + .35 * np.abs(2 * u / tile.shape[1] - 1)
+        tile[..., :3] *= [1.02, .99, 1.08] - age[..., None] * [.24, .15, .01]
     if name.startswith("sage"):
-        tile[..., :3] *= (0.80, 0.92, 0.80)
+        tile[..., :3] *= (0.99, 0.97, 1.02)
     return Image.fromarray(np.uint8(tile.clip(0, 255)), "RGBA")
 
 

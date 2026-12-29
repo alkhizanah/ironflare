@@ -3,9 +3,8 @@ from PIL import Image, ImageDraw
 
 SIZE = 512
 AA = 4
-NEEDLES = [(66, 78, 66), (72, 85, 70), (80, 93, 76), (68, 83, 73), (87, 96, 77), (59, 72, 62)]
+NEEDLES = [(57, 70, 57), (69, 81, 63), (82, 93, 66), (61, 79, 68), (91, 99, 75), (54, 68, 55)]
 DRY = (128, 106, 70)
-BARK = [(80, 68, 57), (107, 92, 76), (56, 48, 42)]
 
 
 def noise(rng, w, h, cells, wrap=True):
@@ -41,7 +40,8 @@ def needles(draw, rng, a, b, length, step, shade, dry=0.03, wide=5):
             color = base * 0.72 + np.array(NEEDLES[rng.integers(len(NEEDLES))]) * 0.28
             tone = shade * rng.uniform(0.80, 1.20)
             draw.line([tuple(root), tuple(mid)], fill=ink(color * tone * 0.72), width=wide)
-            draw.line([tuple(mid), tuple(tip)], fill=ink(color * tone * 1.12), width=wide - 1)
+            growth = max(0.0, t / span - 0.76) * 2.8
+            draw.line([tuple(mid), tuple(tip)], fill=ink((color * 1.08 + growth * np.array([25, 19, 5])) * tone), width=wide - 1)
 
 
 def unit2(v):
@@ -70,7 +70,7 @@ def twig(draw, rng, a, b, fine, shade, sub, gap):
         t += rng.uniform(34, 52)
     shoots.append((a + (b - a) * 0.12, b, shade * 1.15))
     for root, tip, _ in shoots:
-        draw.line([tuple(root), tuple(tip)], fill=ink(np.array([13, 17, 13])), width=int(fine * (1.7 if shade > 0.5 else 0.9)))
+        draw.line([tuple(root), tuple(tip)], fill=ink(np.array([13, 17, 13])), width=int(fine * (1.12 if shade > 0.5 else 0.65)))
     draw.line([tuple(a), tuple(b)], fill=ink(np.array([64, 53, 43]) * (0.4 + 0.3 * shade)), width=6)
     for root, tip, tone in shoots:
         half = root + (tip - root) * 0.45
@@ -82,28 +82,33 @@ def spray(rng, w, h, fill):
     w, h = w * AA, h * AA
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    spine = 3 * AA
-    fine = 7.4 * AA
+    spine = 2 * AA
+    fine = 6.9 * AA
     for layer in range(2):
         x = w * (0.015 if layer == 0 else 0.045)
         jobs = []
         while x < w * 0.93:
             u = x / w
-            full = min(1, 0.42 + u * 2.2) * (1 - max(0, u - 0.34) / 0.72) ** 0.80
+            full = min(1, 0.32 + u * 2.6) * (1 - max(0, u - 0.34) / 0.72) ** 0.80
             reach = (h - spine - fine) * full * rng.choice([0.50, 0.78, 1.0, 1.10]) * rng.uniform(0.94, 1.02)
-            ang = rng.uniform(0.84, 1.10) - 0.26 * u
+            ang = rng.uniform(0.66, 1.28) - 0.23 * u
             end = (min(x + np.cos(ang) * reach, w * 0.985 - fine), spine + np.sin(ang) * reach)
             if rng.random() < 0.80 + 0.20 * fill:
                 jobs.append(((x, spine), end, u))
-            x += w * rng.uniform(0.060, 0.082) / (0.55 + 0.45 * fill)
+            x += w * rng.uniform(0.038, 0.085) / (0.55 + 0.45 * fill)
         for a, b, u in jobs[::-1]:
-            twig(draw, rng, a, b, fine, 0.30 if layer == 0 else rng.uniform(0.92, 1.12), 0.30, 0.10)
-    needles(draw, rng, (w * 0.05, spine), (w * 0.955, spine), fine * 1.1, 9, 0.98)
-    draw.line([(0, spine), (w * 0.90, spine)], fill=(60, 49, 40, 255), width=2 * AA)
+            twig(draw, rng, a, b, fine, 0.45 if layer == 0 else rng.uniform(0.84, 1.08), 0.36, 0.15)
+    # Leave space between needle bundles along the exposed stems. A solid
+    # stripe at this UV edge reads as a straight bar against the sky.
+    for i in range(6):
+        x = w * (0.035 + i * 0.153)
+        x2 = x + w * rng.uniform(0.07, 0.14)
+        needles(draw, rng, (x, spine), (x2, spine + rng.uniform(0, 4) * AA), fine, 8, 0.89)
+    draw.line([(0, spine), (w * 0.89, spine)], fill=(61, 50, 37, 255), width=AA)
     a = np.asarray(img).astype(float)
     yy, xx = np.mgrid[0:h, 0:w]
     out = np.hypot((yy - spine) / h * 0.9, xx / w * 0.80)
-    a[..., :3] *= (0.38 + 1.05 * np.clip(out / 0.72, 0, 1))[..., None]
+    a[..., :3] *= (0.48 + 0.87 * np.clip(out / 0.77, 0, 1))[..., None]
     img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA")
     return img.resize((w // AA, h // AA), Image.LANCZOS)
 
@@ -126,14 +131,23 @@ def snag(rng, w, h):
 
 
 def bark(rng, w, h):
-    v = noise(rng, w, h, (18, 26)) * 0.55 + noise(rng, w, h, (64, 44)) * 0.45
-    v += (noise(rng, w, h, (8, 3)) - 0.5) * 0.35
-    v = np.clip((v - 0.28) * 2.1, 0, 1)[..., None]
-    lo, mid, hi = (np.array(BARK[i], float) for i in (2, 0, 1))
-    rgb = np.where(v < 0.5, lo + (mid - lo) * v * 2, mid + (hi - mid) * (v * 2 - 1))
-    moss = np.clip((noise(rng, w, h, (6, 4)) - 0.72) * 3, 0, 0.3)[..., None]
-    rgb = rgb * (1 - moss) + np.array([74, 78, 56]) * moss
-    return Image.fromarray(np.dstack([rgb, np.full((h, w), 255)]).astype(np.uint8), "RGBA")
+    # U runs up the trunk. Warp longitudinal furrows and break the raised
+    # flakes across the grain, then light their chipped edges in the bake.
+    y, x = np.mgrid[:h, :w]
+    fine = noise(rng, w, h, (w // 2, h // 2)) - 0.5
+    warp = 6 * (noise(rng, w, h, (13, 7)) - 0.5) + fine * 1.6 + 3 * (noise(rng, w, h, (48, 16)) - 0.5)
+    grain = (y + warp) * 12 / h
+    cracks = np.abs(np.sin(np.pi * grain))
+    flake = noise(rng, w, h, (43, 17))
+    ridge = np.clip(cracks * 2.4 - 0.24, 0, 1) * (0.31 + 0.69 * flake)
+    ridge *= 0.62 + 0.38 * np.clip(np.abs(flake - 0.43) * 21, 0, 1)
+    mineral = noise(rng, w, h, (23, 12))[..., None]
+    plate = np.array([127, 90, 68]) + mineral * np.array([-22, 9, 17])
+    lit = 0.92 + 0.64 * (np.roll(ridge, 1, 0) - np.roll(ridge, -1, 0)) + fine * 0.43
+    rgb = (np.array([31, 23, 20]) + (plate - [31, 23, 20]) * ridge[..., None]) * lit[..., None]
+    moss = np.clip((noise(rng, w, h, (14, 6)) + fine * 0.42 - 0.77) * 5, 0, 0.84)[..., None]
+    rgb += (np.array([109, 113, 78]) * lit[..., None] - rgb) * moss
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), np.full((h, w), 255)]).astype(np.uint8), "RGBA")
 
 
 def box(a, r):
@@ -166,9 +180,7 @@ def atlas(seed=5):
     sheet.paste(spray(rng, SIZE, 160, 0.72), (0, 192))
     sheet.paste(snag(rng, SIZE, 54), (0, 356))
     sheet = bleed(sheet)
-    strip = bark(rng, SIZE // 2, 100)
-    sheet.paste(strip, (0, 412))
-    sheet.paste(strip, (SIZE // 2, 412))
+    sheet.paste(bark(rng, SIZE, 100), (0, 412))
     return sheet
 
 
@@ -202,18 +214,22 @@ def stones(seed=9, w=512, h=160):
         near = d < best
         best = np.where(near, d, best)
         idx = np.where(near, i, idx)
-    tones = np.array([[118, 114, 106], [104, 102, 98], [128, 120, 106], [92, 92, 90]], float)
+    tones = np.array([[116, 119, 114], [89, 95, 97], [131, 123, 105], [78, 84, 85]], float)
     tone = np.array([p[4] for p in pts])[idx][..., None]
     base = tones[np.array([p[5] for p in pts])[idx]] * tone
     grain = noise(rng, W, H, (160, 50)) * 0.5 + noise(rng, W, H, (60, 20)) * 0.5
-    lit = 0.72 + 0.50 * grain
-    rim = np.clip((1.02 - best) * 3.6, 0, 1)
+    fissure = noise(rng, W, H, (39, 19)) + (grain - 0.5) * 0.19
+    seam = np.exp(-((fissure - 0.535) / 0.023) ** 2)
+    lit = 0.67 + 0.60 * grain + 0.13 * np.roll(seam, 2, 1) - 0.26 * seam
+    # Thin filled joints dissolve into adjacent faces in the wall mips.
+    grit = noise(rng, W, H, (88, 24)) - 0.5
+    rim = np.clip((1.07 - best + 0.11 * grit + 0.15 * (grain - 0.5)) * 6.6, 0, 1)
     dome = box(np.clip(1 - np.clip(best, 0, 1) ** 4, 0, 1) + noise(rng, W, H, (48, 15)) * 0.35, 3)
     lit = lit + np.clip(np.gradient(dome, axis=0) * 3.2 + np.gradient(dome, axis=1) * 1.4, -0.24, 0.26)
-    rgb = base * (lit * (0.20 + 0.80 * rim))[..., None]
+    rgb = base * (lit * (0.51 + 0.49 * rim))[..., None]
     lichen = np.clip((noise(rng, W, H, (22, 8)) * 0.6 + grain * 0.4 - 0.60) * 5, 0, 0.55)[..., None] * rim[..., None]
-    rgb = rgb * (1 - lichen) + np.array([112, 116, 86]) * lichen
-    rgb *= (1.0 - 0.34 * np.clip((yy / H - 0.62) / 0.38, 0, 1))[..., None]
+    rgb = rgb * (1 - lichen) + np.array([127, 131, 78]) * lichen
+    rgb *= (1.0 - 0.44 * np.clip((yy / H - 0.6) / 0.40, 0, 1))[..., None]
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)
 
 
@@ -222,33 +238,60 @@ def scrub(seed=3, size=256):
     S = size * AA
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    leaf = [(70, 78, 48), (86, 92, 56), (56, 66, 42), (104, 100, 62), (62, 70, 50)]
+    leaf = [(59, 74, 44), (79, 100, 52), (48, 61, 37), (113, 112, 62), (58, 75, 49)]
     half = S // 2
-    for k in range(150):
-        ang = np.clip(rng.normal(0, 0.62), -1.25, 1.25)
-        r = half * 0.92 * rng.uniform(0.35, 1.0) * (1 - 0.22 * abs(ang))
-        root = (S / 2 + rng.normal(0, S * 0.055), half - 6)
+    # A shaded low lateral, the older centre and a sparser new shoot.
+    # The offset crowns leave channels of light between the stems.
+    for k in range(106):
+        centre, lean, height = [(0.26, -0.48, 0.65), (0.44, -0.12, 0.96), (0.67, 0.43, 0.75)][k % 3]
+        ang = np.clip(rng.normal(lean, 0.34), -1.3, 1.3)
+        r = half * height * rng.uniform(0.39, 0.99) * (1 - 0.22 * abs(ang))
+        root = (S * centre + rng.normal(0, S * 0.043), half - 6)
         tip = (root[0] + np.sin(ang) * r * 1.35, root[1] - np.cos(ang) * r)
         draw.line([root, tip], fill=(78, 64, 50, 255), width=5)
-        for t in np.linspace(0.3, 1.0, 16):
+        for t in np.linspace(0.26, 1.0, 15):
             x = root[0] + (tip[0] - root[0]) * t + rng.normal(0, 11)
             y = root[1] + (tip[1] - root[1]) * t + rng.normal(0, 11)
             c = leaf[rng.integers(len(leaf))]
-            tone = (0.55 + 0.55 * k / 150) * rng.uniform(0.85, 1.15) * (0.62 + 0.45 * (1 - y / half))
-            d = rng.uniform(7, 14)
-            draw.ellipse([x - d, y - d * 0.62, x + d, y + d * 0.62], fill=tuple(int(min(255, v * tone)) for v in c) + (255,))
-    straw = [(98, 88, 62), (84, 77, 54), (112, 101, 72), (74, 72, 49), (66, 70, 45)]
-    tufts = [(0.17, 0.62), (0.40, 0.95), (0.62, 0.74), (0.84, 0.88)]
-    for k in range(430):
+            tone = (0.55 + 0.61 * k / 106) * rng.uniform(0.85, 1.15) * (0.62 + 0.45 * (1 - y / half))
+            d = rng.uniform(9, 17)
+            angle = ang + 0.76 * (1 if int(t * 23) % 2 else -1)
+            dx, dy = np.sin(angle) * d, -np.cos(angle) * d
+            a, b = (x - dx, y - dy), (x + dx, y + dy)
+            draw.polygon([a, (x + dy * 0.49, y - dx * 0.49), b], fill=ink(np.array(c) * tone * 1.25))
+            draw.polygon([a, (x - dy * 0.49, y + dx * 0.49), b], fill=ink(np.array(c) * tone * 0.80))
+    straw = [(109, 91, 59), (93, 87, 51), (138, 116, 74), (79, 87, 44), (56, 79, 41)]
+    tufts = [(0.16, 0.39), (0.29, 0.70), (0.57, 0.52), (0.71, 0.83), (0.84, 0.43)]
+    for k in range(286):
         centre, tall = tufts[rng.integers(len(tufts))]
-        lean = rng.normal(0, 0.42)
+        lean = rng.normal(centre * 0.56 - 0.36, 0.47)
         x = S * (centre + rng.normal(0, 0.020) + lean * 0.018)
         r = half * tall * rng.uniform(0.35, 0.92) * (1 - 0.32 * abs(lean))
         c = np.array(straw[rng.integers(len(straw))]) * rng.uniform(0.86, 1.14)
         p = [(x + np.sin(lean) * r * t * (0.45 + t * 0.75), S - 6 - r * t * (1 - 0.16 * t * abs(lean))) for t in np.linspace(0, 1, 7)]
         for i in range(6):
-            tone = 0.50 + 0.62 * (i / 5)
+            tone = 0.42 + 0.60 * (i / 5)
             draw.line(p[i:i + 2], fill=tuple(int(v * tone) for v in c) + (255,), width=7 if i < 4 else 5)
+    # Run small clumps through the lower twig forks on the shrub card
+    # itself so that the two layers also meet edge-on.
+    for middle in (0.18, 0.37, 0.65, 0.76):
+        for _ in range(22):
+            x = S * rng.normal(middle, 0.025)
+            r = half * rng.uniform(0.11, 0.36)
+            sw = r * rng.uniform(-0.88, 0.96)
+            blade = [(x + sw * t ** 1.4, half - 6 - r * t) for t in np.linspace(0, 1, 5)]
+            draw.line(blade, fill=ink(np.array(straw[rng.integers(len(straw))]) * 0.81), width=5)
+    # Sparse nodding seed heads catch light above the blades.
+    for _ in range(15):
+        centre, tall = tufts[rng.integers(len(tufts))]
+        x = S * (centre + rng.normal(0, 0.023))
+        h = half * min(0.94, tall * rng.uniform(1.04, 1.26))
+        sway = rng.uniform(-0.41, 0.41) * h
+        stem = [(x + sway * t * t, S - 4 - h * (t - 0.25 * t ** 6)) for t in np.linspace(0, 1.08, 16)]
+        draw.line(stem, fill=(115, 98, 67, 255), width=3)
+        for k, (sx, sy) in enumerate(stem[-5:]):
+            dx = 8 if k % 2 else -8
+            draw.line([(sx, sy), (sx + dx, sy - 15 + 4 * k)], fill=(152, 131, 88, 255), width=6)
     return bleed(img.resize((size, size), Image.LANCZOS))
 
 

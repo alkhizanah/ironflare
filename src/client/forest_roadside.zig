@@ -2,6 +2,7 @@ const std = @import("std");
 const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
+const settings = @import("settings.zig");
 
 const Vec3 = shared.math.Vec3;
 const Builder = mesh.Builder;
@@ -12,11 +13,10 @@ const dress = shared.maps.forest_race.dress;
 const rock_layer: u8 = 24;
 const timber_layer: u8 = 11;
 const up: Vec3 = .{ .y = 1 };
-const sunward: Vec3 = .{ .x = 0.27, .y = 0.60, .z = 0.75 };
 
 const Tones = struct { foot: [3]f32, body: [3]f32, crest: [3]f32, moss: [3]f32 };
 
-const granite: Tones = .{ .foot = .{ 36, 37, 33 }, .body = .{ 61, 62, 61 }, .crest = .{ 78, 79, 77 }, .moss = .{ 45, 50, 27 } };
+const granite: Tones = .{ .foot = .{ 28, 30, 26 }, .body = .{ 59, 64, 67 }, .crest = .{ 98, 103, 102 }, .moss = .{ 60, 66, 37 } };
 
 fn vec(x: f32, y: f32, z: f32) Vec3 {
     return .{ .x = x, .y = y, .z = z };
@@ -98,6 +98,7 @@ fn facet(b: *Builder, p: [3]Vec3, c: [3][3]f32, core: Vec3) void {
 
     if (n.dot(middle.sub(core)) < 0) n = n.neg();
 
+    const sunward: Vec3 = if (shared.maps.forest_race.noon) shared.maps.forest_race.noon_sun else .{ .x = 0.27, .y = 0.60, .z = 0.75 };
     const lit = 0.93 + 0.22 * std.math.clamp(n.dot(sunward), -0.4, 1) + 0.18 * (t.fbm(middle.x * 2.3 + middle.y * 3.1, middle.z * 2.1) - 0.47);
 
     var normals: [3]Vec3 = undefined;
@@ -105,7 +106,7 @@ fn facet(b: *Builder, p: [3]Vec3, c: [3][3]f32, core: Vec3) void {
     for (&normals, p) |*normal, q| {
         const spread = q.sub(core).normalize();
 
-        normal.* = n.scale(0.52).add(vec(spread.x, @max(spread.y, 0.1), spread.z).scale(0.48)).normalize();
+        normal.* = n.scale(0.72).add(vec(spread.x, @max(spread.y, 0.1), spread.z).scale(0.28)).normalize();
     }
 
     b.smoothTri(p, normals, .{ rgb(c[0], lit), rgb(c[1], lit), rgb(c[2], lit) });
@@ -147,7 +148,7 @@ fn boulder(b: *Builder, foot: Vec3, out: Vec3, radius: f32, height: f32, roll: *
         const z = @sin(a) * radius * 0.46 * stretch;
 
         top[i] = foot.add(vec(x * swing[0] - z * swing[1], height * (roll.range(0.86, 1.06) + lean * @cos(a)), x * swing[1] + z * swing[0]));
-        crest[i] = if (roll.next() < 0.48) granite.moss else granite.crest;
+        crest[i] = if (roll.next() < 0.33) granite.moss else granite.crest;
     }
 
     for (0..sides) |i| {
@@ -183,41 +184,77 @@ fn pebble(b: *Builder, foot: Vec3, radius: f32, roll: *Roll) void {
     for (0..4) |i| facet(b, .{ ring[i], ring[(i + 1) % 4], peak }, .{ granite.foot, granite.foot, granite.crest }, foot);
 }
 
-fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far_end: bool) void {
-    const sides = 6;
+pub fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far_end: bool) void {
+    const sides: usize = switch (settings.map_detail) {
+        0 => 6,
+        1 => 8,
+        else => 9,
+    };
     const axis = to.sub(from).normalize();
     const flank = axis.cross(up).normalize();
     const rise = flank.cross(axis).normalize();
     const under: [3]f32 = .{ 22, 17, 13 };
-    const bark: [3]f32 = .{ 66, 51, 38 };
-    const crown: [3]f32 = .{ 112, 93, 72 };
-    const heart: [3]f32 = .{ 122, 82, 46 };
-    const cut: [3]f32 = .{ 190, 154, 106 };
-    var spoke: [sides]Vec3 = undefined;
-    var tone: [sides]palette.Rgb = undefined;
+    const bark: [3]f32 = .{ 72, 50, 33 };
+    const crown: [3]f32 = .{ 99, 78, 56 };
+    const heart: [3]f32 = .{ 127, 80, 43 };
+    const cut: [3]f32 = .{ 203, 161, 106 };
+    const age = t.fbm(from.x * 2.4 + from.y, from.z * 3.1);
+    const hue = 0.70 + 0.53 * age;
+    var spoke: [9]Vec3 = undefined;
+    var tone: [9]palette.Rgb = undefined;
+    var coords: [9][2]f32 = undefined;
+    // The authored end-grain sheet has four cuts. Reserve negative U for
+    // local, circular end mapping in the solid and roadside shader paths.
+    const cuts = [_][2]f32{ .{ 0.416, 0.331 }, .{ 0.738, 0.184 }, .{ 0.679, 0.557 }, .{ 0.177, 0.641 } };
+    const cut_uv = cuts[@min(3, @as(usize, @intFromFloat(age * 4)))];
+    const centre_uv = [2]f32{ cut_uv[0] - 2, cut_uv[1] };
+    const count: f32 = @floatFromInt(sides);
+    // Lateral texture contains five long fissures. Wrap it twice and
+    // stagger their angle on each stem so adjacent logs do not line up.
+    const end_u = age + to.sub(from).length() * 1.48;
+    const phase = -4.7 + 0.53 * age;
 
-    b.style = .{ .layer = timber_layer };
+    b.style = .{ .layer = 29 };
 
     for (0..sides) |i| {
-        const a = std.math.tau * @as(f32, @floatFromInt(i)) / sides;
+        const a = std.math.tau * @as(f32, @floatFromInt(i)) / count + (age - 0.5) * 0.76;
         const height = @sin(a);
 
         spoke[i] = flank.scale(@cos(a)).add(rise.scale(height));
-        tone[i] = rgb(if (height > 0) blend(bark, crown, height) else blend(bark, under, -height), 1);
+        coords[i] = .{ centre_uv[0] + 0.208 * @cos(a), centre_uv[1] + 0.208 * height };
+        tone[i] = rgb(if (height > 0) blend(bark, crown, height) else blend(bark, under, -height), hue);
     }
 
     for (0..sides) |i| {
         const j = (i + 1) % sides;
 
-        if (i == 4) continue;
+        if (settings.map_detail < 2 and i == (sides * 3 - 1) / 4) continue;
 
-        b.shadedQuad(.{ from.add(spoke[i].scale(radius)), to.add(spoke[i].scale(radius)), to.add(spoke[j].scale(radius)), from.add(spoke[j].scale(radius)) }, .{ spoke[i], spoke[i], spoke[j], spoke[j] }, .{ tone[i], tone[i], tone[j], tone[j] }, spoke[i].add(spoke[j]));
+        // Wrap the bark longitudinally, including the top faces where a
+        // world-space projection would cut across the trunk on bends.
+        const v = phase + 2 * @as(f32, @floatFromInt(i)) / count;
+        const w = v + 2 / count;
+        b.shadedUvQuad(.{ from.add(spoke[i].scale(radius)), to.add(spoke[i].scale(radius)), to.add(spoke[j].scale(radius)), from.add(spoke[j].scale(radius)) }, .{ spoke[i], spoke[i], spoke[j], spoke[j] }, .{ tone[i], tone[i], tone[j], tone[j] }, spoke[i].add(spoke[j]), .{ .{ age, v }, .{ end_u, v }, .{ end_u, w }, .{ age, w } });
     }
 
     for ([_]Vec3{ from, to }, [_]bool{ near_end, far_end }, [_]Vec3{ axis.neg(), axis }) |centre, open, facing| {
         if (!open) continue;
 
-        for (0..sides) |i| b.flatBlend(.{ centre, centre.add(spoke[i].scale(radius)), centre.add(spoke[(i + 1) % sides].scale(radius)) }, .{ rgb(heart, 1), rgb(cut, 1), rgb(cut, 1) }, facing);
+        const core = centre.add(flank.scale((age - 0.5) * radius * 0.38));
+        for (0..sides) |i| {
+            const j = (i + 1) % sides;
+            const a = centre.add(spoke[i].scale(radius));
+            const c = centre.add(spoke[j].scale(radius));
+            b.style.layer = 12;
+            b.flatUvTri(.{ core, a, c }, .{ rgb(heart, hue), rgb(cut, hue), rgb(cut, hue) }, facing, .{ centre_uv, coords[i], coords[j] });
+        }
+        if (settings.map_detail >= 1) {
+            const split = spoke[@min(sides - 1, @as(usize, @intFromFloat(age * count)))];
+            const edge = centre.add(split.scale(radius)).add(facing.scale(0.004));
+            const half = facing.cross(split).scale(radius * 0.043);
+            b.style = .{ .color = rgb(under, hue), .layer = timber_layer };
+            b.flat(edge.sub(half), edge.add(half), edge.sub(split.scale(0.76 * radius)), facing);
+        }
     }
 }
 
@@ -227,12 +264,16 @@ fn woodpile(b: *Builder, s: Spot) void {
 
     for ([_]f32{ -2, -1, 0, 1, 2, -1.5, -0.5, 0.5, 1.5, -1, 0, 1 }, 0..) |step, i| {
         const row: f32 = if (i < 5) 0 else if (i < 9) 1 else 2;
-        const slot = step * radius * 1.96;
-        const base = s.move(slot, 0);
-        const middle = vec(base.x, @min(s.at.y, base.y) + 0.10 + radius + row * radius * 1.72, base.z);
-        const jut = 0.16 * (t.fbm(step * 3.7 + row * 5.1 + s.at.x, row * 2.9 + s.at.z) - 0.47);
+        const slot = step * radius * 1.88;
+        const jut = 0.38 * (t.fbm(step * 3.7 + row * 5.1 + s.at.x, row * 2.9 + s.at.z) - 0.47);
+        const r = radius * (0.974 + jut * 0.23);
+        // Seat the first row at both ends of the slope. Upper logs nest
+        // between their two neighbours instead of hovering over the stack.
+        const lift = up.scale(radius * (0.78 + row * 1.62));
+        const near = s.move(slot, -depth - jut).add(lift);
+        const far = s.move(slot, depth).add(lift);
 
-        trunk(b, middle.sub(s.out.scale(depth + jut)), middle.add(s.out.scale(depth)), radius * (0.90 + jut), true, false);
+        trunk(b, near, far, r, true, false);
     }
 }
 
@@ -240,9 +281,10 @@ fn post(b: *Builder, foot: Vec3, s: Spot) void {
     const across = s.along.scale(0.085);
     const deep = s.out.scale(0.085);
     const low = foot.sub(.{ .y = 0.12 });
-    const high = foot.add(.{ .y = 1.16 });
-    const shade: [3]f32 = .{ 38, 30, 23 };
-    const light: [3]f32 = .{ 118, 95, 70 };
+    const lean = t.fbm(foot.x * 0.77, foot.z * 0.87) - 0.5;
+    const high = foot.add(.{ .y = 1.16 + lean * 0.24 }).add(s.along.scale(lean * 0.12));
+    const shade: [3]f32 = .{ 30, 27, 20 };
+    const light = blend(.{ 87, 71, 55 }, .{ 124, 112, 92 }, 0.5 + lean);
     const front = s.out.neg();
 
     for ([_][3]Vec3{ .{ across.neg().sub(deep), across.sub(deep), front }, .{ across.neg().add(deep), across.neg().sub(deep), s.along.neg() }, .{ across.sub(deep), across.add(deep), s.along } }) |wall| {
@@ -250,7 +292,11 @@ fn post(b: *Builder, foot: Vec3, s: Spot) void {
         b.flatBlend(.{ low.add(wall[0]), high.add(wall[1]), high.add(wall[0]) }, .{ rgb(shade, 1), rgb(light, 1), rgb(light, 1) }, wall[2]);
     }
 
-    b.style.color = rgb(light, 1.3);
+    if (settings.map_detail >= 1) {
+        b.style.color = rgb(light, 0.67);
+        b.quad(low.sub(across).add(deep), low.add(across).add(deep), high.add(across).add(deep), high.sub(across).add(deep), s.out);
+    }
+    b.style.color = rgb(light, 1.21);
     b.quad(high.sub(across).sub(deep), high.add(across).sub(deep), high.add(across).add(deep), high.sub(across).add(deep), up);
 }
 
@@ -269,12 +315,24 @@ fn fence(b: *Builder, route: *const Route, index: usize, side: f32, gap: f32) vo
         const c = next.at.add(.{ .y = lift - slack }).sub(next.out.scale(0.10));
         const tall = vec(0, 0.15, 0);
         const lip = here.out.scale(0.09);
-        const face: [3]f32 = if (k == 0) .{ 86, 68, 49 } else .{ 102, 82, 60 };
-
-        b.style.color = rgb(face, 1);
-        b.quad(a, c, c.add(tall), a.add(tall), here.out.neg());
-        b.style.color = rgb(face, 1.5);
+        const face: [3]f32 = if (k == 0) .{ 70, 59, 46 } else .{ 85, 73, 58 };
+        const low = rgb(face, 0.76 + 7 * slack);
+        const high = rgb(face, 1.06 + 7 * slack);
+        b.shadedQuad(.{ a, c, c.add(tall), a.add(tall) }, @splat(here.out.neg()), .{ low, low, high, high }, here.out.neg());
+        b.style.color = rgb(face, 1.29 + 7 * slack);
         b.quad(a.add(tall), c.add(tall), c.add(tall).add(lip), a.add(tall).add(lip), up);
+        if (settings.map_detail >= 1) {
+            const pin = a.add(tall.scale(0.52)).sub(here.out.scale(0.008));
+            const w = here.along.scale(0.024);
+            const h = up.scale(0.023);
+            b.style = .{ .color = .{ 43, 38, 32 }, .layer = 3 };
+            b.quad(pin.sub(w), pin.add(h), pin.add(w), pin.sub(h), here.out.neg());
+            b.style = .{ .color = low, .layer = timber_layer };
+        }
+        if (settings.map_detail == 2) {
+            b.quad(a, c, c.add(lip), a.add(lip), up.neg());
+            b.quad(a.add(lip), c.add(lip), c.add(lip).add(tall), a.add(lip).add(tall), here.out);
+        }
     }
 }
 

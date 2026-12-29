@@ -54,8 +54,8 @@ const slot_count = kind_count * levels;
 const Scan = struct { file: []const u8, first: Kind, count: usize, tint: [3]u8 = @splat(255) };
 
 const scans = [_]Scan{
-    .{ .file = "forest_rocks", .first = .rock_a, .count = 4, .tint = .{ 152, 174, 194 } },
-    .{ .file = "forest_stones", .first = .stone_a, .count = 4, .tint = .{ 152, 174, 194 } },
+    .{ .file = "forest_rocks", .first = .rock_a, .count = 4, .tint = .{ 139, 166, 193 } },
+    .{ .file = "forest_stones", .first = .stone_a, .count = 4, .tint = .{ 163, 174, 181 } },
     .{ .file = "forest_log", .first = .log, .count = 1 },
     .{ .file = "forest_branch", .first = .branch, .count = 1 },
     .{ .file = "forest_stump", .first = .stump, .count = 1 },
@@ -79,14 +79,23 @@ var vbo_now: usize = 0;
 var spans: [slot_count]Span = @splat(.{});
 var ready = false;
 
-pub fn rich() bool {
-    if (assets.mobile or shared.terrain.current != .forest_race) return false;
+// The chunk mesh omits its rails when the instanced kit is active. Latch
+// this choice before chunk workers start and keep it fixed for the whole map.
+pub var loaded_detail: u8 = 0;
+var use_kit = false;
 
+pub fn prepare() void {
+    loaded_detail = @import("settings.zig").map_detail;
+    use_kit = false;
+    if (assets.mobile or loaded_detail < 2 or terrain.current != .forest_race) return;
     for ([_][*:0]const u8{ "DF_GROUNDGEN", "DF_LITFILE", "DF_LIGHTBAKE", "DF_PROBEBAKE", "DF_PLAINROAD", "DF_PHONEMODELS" }) |name| {
-        if (std.c.getenv(name) != null) return false;
+        if (std.c.getenv(name) != null) return;
     }
+    use_kit = true;
+}
 
-    return true;
+pub fn rich() bool {
+    return use_kit;
 }
 
 fn slotOf(kind: Kind, level: usize) usize {
@@ -127,28 +136,33 @@ const Hue = struct { root: [3]f32, tip: [3]f32 };
 
 fn clump(hue: Hue, blades: usize, segments: usize, wide: f32, seed: u32) rl.Model {
     var b: Builder = .{};
+    // A spreading tussock has several root crowns. Keep the first blades
+    // and their prevailing lean in all three meshes to avoid a radial fan.
+    const crowns = [_]Vec3{ .{ .x = -0.23, .z = 0.08 }, .{ .x = 0.11, .z = 0.19 }, .{ .x = 0.22, .z = -0.17 } };
+    const heights = [_]f32{ 0.65, 0.96, 0.78 };
 
     for (0..blades) |i| {
-        const turn = 2.39996 * @as(f32, @floatFromInt(i)) + hash(i, seed);
+        const group = i % crowns.len;
+        const turn = hash(i, seed) * std.math.tau;
         const away: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
-        const spread = @sqrt(@mod(@as(f32, @floatFromInt(i)) * 0.7548777 + 0.13, 1));
+        const spread = @sqrt(hash(i, seed + 7));
         const facing = turn + 1.9 * hash(i, seed + 1);
         const across = vec(@cos(facing), 0, @sin(facing));
-        const tall = (0.62 + 0.38 * hash(i, seed + 2)) * (1.12 - 0.42 * spread);
-        const lean = (0.10 + 0.52 * spread) * (0.6 + 0.8 * hash(i, seed + 3));
-        const droop = 0.10 + 0.34 * hash(i, seed + 4) * spread;
-        const foot = away.scale(0.33 * spread).sub(.{ .y = 0.06 });
+        const tall = (0.48 + 0.63 * hash(i, seed + 2)) * heights[group];
+        const lean = (0.12 + 0.39 * spread) * (0.6 + 0.8 * hash(i, seed + 3));
+        const droop = 0.14 + 0.63 * hash(i, seed + 4) * spread;
+        const foot = crowns[group].add(away.scale(0.14 * spread)).sub(.{ .y = 0.085 });
         const half = wide * (0.7 + 0.6 * hash(i, seed + 5));
         const dry = hash(i, seed + 6);
         const low = tone(hue.root, 0.75 + 0.35 * dry);
-        const tip = mixed(hue.tip, .{ 116, 100, 62 }, if (dry > 0.78) 0.7 else 0.1);
+        const tip = mixed(hue.tip, .{ 104, 90, 58 }, if (dry > 0.83) 0.75 else 0.05);
         var before = [2]Vec3{ foot.sub(across.scale(half)), foot.add(across.scale(half)) };
         var shade_before = low;
         var normal_before = away.scale(0.35).add(.{ .y = 0.94 }).normalize();
 
         for (1..segments + 1) |s| {
             const k = @as(f32, @floatFromInt(s)) / @as(f32, @floatFromInt(segments));
-            const at = foot.add(away.scale(tall * (lean * k + droop * k * k))).add(.{ .y = tall * (k - 0.42 * droop * k * k) });
+            const at = foot.add(away.scale(tall * (lean * k + droop * k * k))).add(.{ .x = 0.15 * tall * k * k, .y = tall * (k - 0.55 * droop * k * k * k) });
             const shade = tone(mixed(hue.root, tip, k), 0.8 + 0.3 * dry);
             const normal = away.scale(0.35 + 0.3 * k).add(.{ .y = 0.85 }).normalize();
 
@@ -194,10 +208,10 @@ fn swept(b: *Builder, profile: []const Rail, x0: f32, x1: f32, lift: f32, light:
         var c: [2]palette.Rgb = undefined;
 
         for (&c, sheen, [2]f32{ low.y, high.y }) |*rgb, out, y| {
-            const valley = 0.66 + 0.34 * std.math.clamp(out / 0.07, 0, 1);
-            const grime = 0.80 + 0.20 * std.math.clamp((y - 0.46) / 0.16, 0, 1);
+            const valley = 0.56 + 0.44 * std.math.clamp(out / 0.075, 0, 1);
+            const grime = 0.75 + 0.25 * std.math.clamp((y - 0.46) / 0.21, 0, 1);
 
-            rgb.* = tone(.{ 104, 108, 110 }, light * valley * grime * @as(f32, if (back) 0.62 else 1));
+            rgb.* = tone(.{ 120, 123, 122 }, light * valley * grime * @as(f32, if (back) 0.62 else 1));
         }
 
         const p = [4]Vec3{ vec(x0, low.y, low.out + lift), vec(x1, low.y, low.out + lift), vec(x1, high.y, high.out + lift), vec(x0, high.y, high.out + lift) };
@@ -207,21 +221,28 @@ fn swept(b: *Builder, profile: []const Rail, x0: f32, x1: f32, lift: f32, light:
 }
 
 fn bolt(b: *Builder, at: Vec3, radius: f32, c: [3]f32) void {
+    seatedBolt(b, at, radius, c, vec(0, 0, 1));
+}
+
+fn seatedBolt(b: *Builder, at: Vec3, radius: f32, c: [3]f32, normal: Vec3) void {
     const sides = 6;
-    const crown = at.add(.{ .z = radius * 0.62 });
+    const crown = at.add(normal.scale(radius * 0.62));
+    const vertical = normal.cross(vec(1, 0, 0));
 
     for (0..sides) |i| {
         const a = std.math.tau * @as(f32, @floatFromInt(i)) / sides;
         const e = a + std.math.tau / @as(f32, sides);
-        const p = at.add(vec(@cos(a) * radius, @sin(a) * radius, 0));
-        const q = at.add(vec(@cos(e) * radius, @sin(e) * radius, 0));
-        const n = vec(@cos(a), @sin(a), 0.5).normalize();
-        const m = vec(@cos(e), @sin(e), 0.5).normalize();
-        const lip = crown.add(vec(@cos(a), @sin(a), 0).scale(radius * 0.72));
-        const top = crown.add(vec(@cos(e), @sin(e), 0).scale(radius * 0.72));
+        const u = vec(@cos(a), 0, 0).add(vertical.scale(@sin(a)));
+        const v = vec(@cos(e), 0, 0).add(vertical.scale(@sin(e)));
+        const p = at.add(u.scale(radius));
+        const q = at.add(v.scale(radius));
+        const n = u.add(normal.scale(0.5)).normalize();
+        const m = v.add(normal.scale(0.5)).normalize();
+        const lip = crown.add(u.scale(radius * 0.72));
+        const top = crown.add(v.scale(radius * 0.72));
 
         b.shadedQuad(.{ p, q, top, lip }, .{ n, m, m, n }, .{ tone(c, 0.7), tone(c, 0.7), tone(c, 1), tone(c, 1) }, n.add(m));
-        b.shadedQuad(.{ lip, top, crown, crown }, @splat(.{ .z = 1 }), @splat(tone(c, 1.12)), .{ .z = 1 });
+        b.flatBlend(.{ lip, top, crown }, .{ tone(c, 1.06), tone(c, 1.06), tone(c, 1.24) }, normal);
     }
 }
 
@@ -234,7 +255,7 @@ fn beamModel(level: usize) rl.Model {
         return rl.LoadModelFromMesh(b.finishIndexed());
     }
 
-    const steps: usize = if (level == 0) 4 else 1;
+    const steps: usize = if (level == 0) 2 else 1;
 
     for (0..steps) |i| {
         const from = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
@@ -244,6 +265,18 @@ fn beamModel(level: usize) rl.Model {
         swept(&b, &wave, from, to, -0.006, 0.8, true);
     }
 
+    if (level == 0) {
+        // Punched mounting slots lie in the central trough of each span.
+        for ([_]f32{ 0.25, 0.75 }) |x| {
+            b.style.color = .{ 34, 35, 32 };
+            b.quad(vec(x - 0.008, 0.614, 0.019), vec(x + 0.008, 0.614, 0.019), vec(x + 0.008, 0.638, 0.019), vec(x - 0.008, 0.638, 0.019), .{ .z = 1 });
+            if (loaded_detail > 0) {
+                b.style.color = .{ 126, 130, 130 };
+                b.quad(vec(x - 0.008, 0.608, 0.021), vec(x + 0.008, 0.608, 0.021), vec(x + 0.008, 0.614, 0.019), vec(x - 0.008, 0.614, 0.019), .{ .z = 1 });
+            }
+        }
+    }
+
     return rl.LoadModelFromMesh(b.finishIndexed());
 }
 
@@ -251,6 +284,14 @@ fn postModel(level: usize) rl.Model {
     var b: Builder = .{ .style = .{ .layer = steel_layer } };
     const steel = [3]f32{ 104, 108, 109 };
     const world = mesh.Basis.world;
+
+    if (level == 2) {
+        // The web, back flange and spacer project onto one solid support.
+        b.style.color = tone(steel, 0.62);
+        b.box(vec(0, 0.30, -0.160), world, vec(0.055, 0.46, 0.060));
+
+        return rl.LoadModelFromMesh(b.finishIndexed());
+    }
 
     for ([_][6]f32{
         .{ 0, 0.30, -0.115, 0.055, 0.46, 0.006 },
@@ -266,13 +307,18 @@ fn postModel(level: usize) rl.Model {
     b.bevelBox(vec(-0.075, 0.455, -0.108), vec(0.075, 0.795, -0.004), if (level == 0) 0.012 else 0);
     b.style.layer = steel_layer;
 
-    if (level == 2) return rl.LoadModelFromMesh(b.finishIndexed());
-
     swept(&b, &wave, -0.16, 0.16, 0.007, 0.9, false);
 
     if (level == 0) {
         for ([_]f32{ -0.115, 0.115 }) |x| {
-            for ([_]f32{ 0.497, 0.583, 0.669, 0.755 }) |y| bolt(&b, vec(x, y, 0.064), 0.017, .{ 120, 98, 78 });
+            // Paired bolts bear on the inclined faces of the splice.
+            for ([_]usize{ 3, 7, 11, 15 }) |k| {
+                const a = wave[k - 1];
+                const c = wave[k + 1];
+                const normal = vec(0, a.out - c.out, c.y - a.y).normalize();
+                const seat = vec(x, wave[k].y, wave[k].out + 0.007);
+                seatedBolt(&b, seat.sub(normal.scale(0.002)), 0.021, .{ 132, 128, 113 }, normal);
+            }
         }
 
         bolt(&b, vec(0, 0.626, 0.016), 0.024, .{ 134, 104, 78 });
@@ -302,7 +348,7 @@ const log_far = [_]Grain{
 
 fn plankModel(level: usize) rl.Model {
     var b: Builder = .{ .style = .{ .layer = timber_layer } };
-    const steps: usize = if (level == 0) 12 else if (level == 1) 4 else 1;
+    const steps: usize = if (level == 0) 6 else if (level == 1) 2 else 1;
     const ring: []const Grain = if (level == 2) &log_far else &log_full;
 
     for (0..steps) |s| {
@@ -403,9 +449,9 @@ fn loadScan(index: usize) void {
 }
 
 const hues = [3]Hue{
-    .{ .root = .{ 34, 44, 20 }, .tip = .{ 78, 94, 44 } },
-    .{ .root = .{ 46, 46, 24 }, .tip = .{ 98, 98, 52 } },
-    .{ .root = .{ 66, 56, 34 }, .tip = .{ 104, 92, 60 } },
+    .{ .root = .{ 22, 32, 19 }, .tip = .{ 69, 85, 47 } },
+    .{ .root = .{ 29, 34, 19 }, .tip = .{ 85, 89, 50 } },
+    .{ .root = .{ 41, 36, 23 }, .tip = .{ 105, 89, 60 } },
 };
 
 fn loadModels() void {
@@ -415,9 +461,10 @@ fn loadModels() void {
         const first = slotOf(.lush, 0) + i * levels;
         const seed: u32 = @intCast(100 + i * 17);
 
-        built[first] = clump(hue, 58, 3, 0.0085, seed);
-        built[first + 1] = clump(hue, 26, 2, 0.017, seed);
-        built[first + 2] = clump(hue, 10, 1, 0.042, seed);
+        // Preserve the projected grass area as the finer blades merge.
+        built[first] = clump(hue, 19, 3, 0.021, seed);
+        built[first + 1] = clump(hue, 14, 1, 0.026, seed);
+        built[first + 2] = clump(hue, 6, 1, 0.055, seed);
     }
 
     for (0..levels) |level| {
@@ -481,7 +528,9 @@ const Planner = struct {
     fn rock(p: *Planner, first: Kind, x: f32, z: f32, size: f32) void {
         const kind: Kind = @fromBackingInt(@intCast(@backingInt(first) + @min(3, @as(usize, @intFromFloat(p.roll() * 4)))));
 
-        p.set(kind, x, z, size, 0.16, 0.6, std.math.clamp(size * 330, 46, 460), size);
+        // With the old 46 m floor, even a 2 cm pebble retained its entire
+        // scan mesh when it occupied less than a single pixel.
+        p.set(kind, x, z, size, 0.16, 0.6, std.math.clamp(size * 96, 7, 200), size);
     }
 
     fn laid(p: *Planner, kind: Kind, from: Vec3, to: Vec3, size: f32, sink: f32) void {
@@ -493,7 +542,7 @@ const Planner = struct {
         const y = up.scale(@cos(turn)).add(side.scale(@sin(turn)));
         const z = ahead.cross(y);
 
-        p.add(.{ .axis = .{ ahead.scale(size), y.scale(size), z.scale(size) }, .at = middle.sub(.{ .y = sink * size }), .far = 210, .detail = size, .radius = 2.4 * size, .kind = kind });
+        p.add(.{ .axis = .{ ahead.scale(size), y.scale(size), z.scale(size) }, .at = middle.sub(.{ .y = sink * size }), .far = if (kind == .log) 134 else 65, .detail = size, .radius = 2.4 * size, .kind = kind });
     }
 };
 
@@ -549,9 +598,10 @@ fn plant(p: *Planner, i: usize, side: f32) void {
 
         const dry = terrain.fbm(at[0] * 0.052 + 19, at[1] * 0.048 - 23) + (tall - 0.5) * 0.28;
         const kind: Kind = if (dry < 0.42) .lush else if (dry < 0.56) .olive else .straw;
-        const size = (if (back) @as(f32, 0.42) else 0.30) + 0.30 * tall * tall + 0.22 * terrain.smooth(0.45, 0.65, thick);
+        const shelter = terrain.smooth(0.30, 0.65, thick);
+        const size = (if (back) @as(f32, 0.26) else 0.20) + 0.32 * tall * tall + 0.35 * shelter;
 
-        p.set(kind, at[0], at[1], size, 0.02, 0.35, (if (back) @as(f32, 78) else 42) + 70 * p.roll(), 0.55 + size);
+        p.set(kind, at[0], at[1], size, 0.02, 0.35, (if (back) @as(f32, 47) else 32) + 26 * p.roll(), 0.55 + size);
     }
 
     for (0..4) |_| {
@@ -564,7 +614,7 @@ fn plant(p: *Planner, i: usize, side: f32) void {
         const kind: Kind = @fromBackingInt(@intCast(@backingInt(Kind.fern_a) + @min(3, @as(usize, @intFromFloat(p.roll() * 4)))));
         const size = p.range(0.85, 1.55);
 
-        p.set(kind, at[0], at[1], size, 0.03, 0.55, 70 + 60 * p.roll(), size * 0.8);
+        p.set(kind, at[0], at[1], size, 0.03, 0.55, 40 + 24 * p.roll(), size * 0.8);
     }
 
     if (p.roll() < 0.030) {
@@ -595,7 +645,7 @@ fn plant(p: *Planner, i: usize, side: f32) void {
     if (p.roll() < 0.028) {
         const at = spot(f, out, 0, edge + p.range(4, 12));
 
-        if (p.free(at[0], at[1], 2.8)) p.set(.stump, at[0], at[1], p.range(0.7, 1.25), 0.06, 0.6, 210, 1);
+        if (p.free(at[0], at[1], 2.8)) p.set(.stump, at[0], at[1], p.range(0.7, 1.25), 0.06, 0.6, 115, 1);
     }
 }
 
@@ -739,9 +789,8 @@ pub fn unload() void {
     flat = &.{};
     parts = @splat(null);
     ready = false;
+    use_kit = false;
 }
-
-const step_at = [2]f32{ 22, 60 };
 
 const Pace = struct {
     share: f32 = 1,
@@ -779,6 +828,11 @@ fn railing(kind: Kind) bool {
 
 fn stepFor(it: Item, away: f32) usize {
     const d = away / (it.detail * @max(pace.share, 0.6));
+    const step_at: [2]f32 = switch (it.kind) {
+        .beam, .post, .plank, .pile => .{ 15, 38 },
+        .lush, .olive, .straw => .{ 11, 24 },
+        else => .{ 7, 19 },
+    };
 
     return if (d < step_at[0]) 0 else if (d < step_at[1]) 1 else 2;
 }

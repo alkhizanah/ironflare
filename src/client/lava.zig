@@ -19,12 +19,12 @@ const Cone = struct { x: f32, y: f32, z: f32, wide: f32, rise: f32, from: f32, t
 
 const ash = 2;
 const white = [3]f32{ 0.93, 0.95, 0.97 };
-const smoke = [3]f32{ 0.46, 0.43, 0.43 };
+const smoke = [3]f32{ 0.51, 0.50, 0.50 };
 
 const cones = [_]Cone{
-    .{ .x = 284, .y = 1, .z = 916, .wide = 16, .rise = 74, .from = 9, .to = 34, .tint = white, .alpha = 0.62, .life = 15, .puffs = 8 },
-    .{ .x = 30, .y = 1, .z = 896, .wide = 11, .rise = 58, .from = 7, .to = 26, .tint = white, .alpha = 0.55, .life = 14, .puffs = 6 },
-    .{ .x = flow.pool.x, .y = flow.pool.y + 10, .z = flow.pool.z, .wide = 26, .rise = 210, .from = 22, .to = 74, .tint = smoke, .alpha = 0.4, .life = 34, .puffs = 9 },
+    .{ .x = 284, .y = 1, .z = 916, .wide = 13, .rise = 31, .from = 9, .to = 23, .tint = white, .alpha = 0.72, .life = 9, .puffs = 8 },
+    .{ .x = 30, .y = 1, .z = 896, .wide = 10, .rise = 24, .from = 7, .to = 18, .tint = white, .alpha = 0.64, .life = 8, .puffs = 6 },
+    .{ .x = flow.pool.x, .y = flow.pool.y + 6, .z = flow.pool.z, .wide = 15, .rise = 148, .from = 12, .to = 47, .tint = smoke, .alpha = 0.34, .life = 25, .puffs = 9 },
     .{ .x = -595, .y = 36.5, .z = -540, .wide = 2.4, .rise = 36, .from = 3, .to = 13, .tint = white, .alpha = 0.5, .life = 11, .puffs = 5 },
     .{ .x = -585, .y = 36.5, .z = -540, .wide = 2.4, .rise = 32, .from = 3, .to = 12, .tint = white, .alpha = 0.45, .life = 10, .puffs = 5 },
     .{ .x = -575, .y = 36.5, .z = -540, .wide = 2.4, .rise = 38, .from = 3, .to = 13, .tint = white, .alpha = 0.5, .life = 12, .puffs = 5 },
@@ -114,12 +114,19 @@ fn ribbon(s: *Sheet, nodes: []const flow.Node) void {
         const steep = smooth(0.12, 0.62, (a.y - b.y) / run);
         const cooled = 0.3 + 0.7 * smooth(6, 78, nodes[nodes.len - 1].run - p.run);
         const first = s.count();
+        const banks = lavacrust.margins(p.run);
 
         for (0..across) |j| {
             const u = @as(f32, @floatFromInt(j)) / (across - 1) * 2 - 1;
             const off = u * (p.wide + 1.4);
+            const fringe = lavacrust.shoulder(banks, u);
+            const displace = off + fringe[0];
+            // Roll cooled banks up in uneven folds with the existing seven
+            // vertices across each section. The flow and damage masks stay put.
+            const ridge = (1 - @abs(3 * @abs(u) - 2)) * (1 - steep);
+            const crust = @max(0, ridge) * (0.23 + 0.21 * @sin(1.27 * off + p.run * 0.58));
 
-            s.point(.{ .x = p.x + side[0] * off, .y = p.y + 0.5 * (1 - u * u) - 0.1, .z = p.z + side[1] * off }, .{ off, p.run }, (1 - @abs(u)) * cooled, steep);
+            s.point(.{ .x = p.x + side[0] * displace, .y = p.y + 0.5 * (1 - u * u) - 0.1 + crust + fringe[1], .z = p.z + side[1] * displace }, .{ off, p.run }, (1 - u * u) * cooled, steep);
         }
 
         if (k == 0 or (p.roofed and a.roofed)) continue;
@@ -280,6 +287,21 @@ fn warmth(x: f32, z: f32) f32 {
     return k * k;
 }
 
+fn steamOrigin(c: Cone, n: usize) Vec3 {
+    // The first two vents follow the last exposed stretch of each arm.
+    // The authored endpoints are submerged beyond the breaking water.
+    if (n < flow.arms.len) {
+        const nodes = flow.arms[n].nodes();
+        var i = nodes.len;
+        while (i > 0) {
+            i -= 1;
+            const node = nodes[i];
+            if (node.y >= shared.maps.battle_volcano.sea_level) return .{ .x = node.x, .y = c.y, .z = node.z };
+        }
+    }
+    return .{ .x = c.x, .y = c.y, .z = c.z };
+}
+
 pub fn steam(clock: f32) void {
     if (!active()) return;
 
@@ -287,17 +309,18 @@ pub fn steam(clock: f32) void {
 
     for (cones, 0..) |c, n| {
         if (!assets.mobile and n == ash) continue;
+        const origin = steamOrigin(c, n);
 
         for (0..c.puffs) |i| {
             const seed: f32 = @floatFromInt(n * 17 + i * 5);
             const turn = clock / c.life + @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(c.puffs));
             const k = turn - @floor(turn);
             const lap = seed + @floor(turn) * 3.7;
-            const drift = c.rise * 0.42 * k * k;
+            const drift = c.rise * (if (n == ash) @as(f32, 0.98) else 0.42) * k * k;
             const at = Vec3{
-                .x = c.x + @sin(lap * 2.3) * c.wide * (0.5 + k * 0.5) + drift,
-                .y = c.y + c.rise * k * (1.25 - 0.25 * k),
-                .z = c.z + @cos(lap * 1.7) * c.wide * (0.5 + k * 0.5) + drift * 0.35,
+                .x = origin.x + @sin(lap * 2.3) * c.wide * (0.5 + k * 0.5) + drift,
+                .y = origin.y + c.rise * k * (1.25 - 0.25 * k),
+                .z = origin.z + @cos(lap * 1.7) * c.wide * (0.5 + k * 0.5) + drift * 0.35,
             };
             const alpha = c.alpha * smooth(0, 0.14, k) * (1 - smooth(0.38, 1, k));
 
@@ -306,7 +329,7 @@ pub fn steam(clock: f32) void {
     }
 }
 
-const billows = 110;
+const billows = 46;
 const bombs = 46;
 
 fn part(seed: f32) f32 {
@@ -320,22 +343,24 @@ fn column(clock: f32) void {
 
     for (0..billows) |i| {
         const own: f32 = @floatFromInt(i);
-        const turn = clock / 64 + own / billows;
+        const turn = clock / 28 + own / billows;
         const k = turn - @floor(turn);
         const lap = own * 7.31 + @floor(turn) * 3.17;
-        const rise = 640 * std.math.pow(f32, k, 0.72);
-        const drift = 560 * k * k;
-        const wide = 20 + 116 * k;
+        // A compact warm column bends downwind as the rising ash cools.
+        // Older billows separate and disperse instead of merging overhead.
+        const rise = 182 * k * (1.46 - 0.46 * k);
+        const drift = k * (21 + 169 * k);
+        const wide = 8 + 53 * k;
         const spin = lap * 2.4 + k * 1.6;
         const out = wide * (0.25 + 0.75 * part(lap));
         const lit = 1 - smooth(0.0, 0.13, k);
         const aged = smooth(0.1, 0.9, k);
         const facing = @cos(spin) * 0.62 + @sin(spin) * 0.35;
-        const tone = 0.21 + 0.24 * aged + 0.08 * part(lap + 4.2) + 0.13 * facing * out / wide;
+        const tone = 0.36 + 0.24 * aged + 0.11 * part(lap + 4.2) + 0.11 * facing * out / wide;
         const at = base.add(.{ .x = @cos(spin) * out + drift, .y = rise, .z = @sin(spin) * out + drift * 0.32 });
-        const alpha = 0.78 * smooth(0, 0.05, k) * (1 - smooth(0.5, 1, k));
+        const alpha = (0.21 + 0.16 * part(lap + 2.8)) * smooth(0, 0.046, k) * (1 - smooth(0.09, 0.88, k));
 
-        fx.put(at, 17 + 118 * std.math.pow(f32, k, 0.62), .{}, lap + k * 0.7, .{ tone + 0.62 * lit, tone * 0.96 + 0.17 * lit, tone * 0.95 + 0.02 * lit, alpha }, @fromBackingInt(@as(u8, @intCast(i % 4))), 0, 1, 0);
+        fx.put(at, 9 + 49 * @sqrt(k), .{}, lap + k * 0.7, .{ tone + 0.22 * lit, tone * 0.98 + 0.07 * lit, tone, alpha }, @fromBackingInt(@as(u8, @intCast(i % 4))), 0, 0.6, 0);
     }
 
     for (0..bombs) |i| {

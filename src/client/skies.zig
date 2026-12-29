@@ -152,7 +152,7 @@ const frontier_noon: Sky = blk: {
     sky.name = "tropic_cumulus";
     sky.sun_u = 0.60;
     sky.sun_elevation = 0.5341;
-    sky.sun_tint = .{ 1.07, 1.0, 0.9 };
+    sky.sun_tint = .{ 1.05, 1.0, 0.92 };
     sky.tint = .{ 1.0, 0.96, 0.96 };
     break :blk sky;
 };
@@ -162,7 +162,7 @@ const forest_afternoon: Sky = blk: {
     sky.name = "islands_cumulus";
     sky.sun_u = 0.628;
     sky.sun_elevation = lab_partly.sun_elevation;
-    sky.sun_tint = .{ 1.11, 1.0, 0.83 };
+    sky.sun_tint = .{ 1.06, 1.0, 0.91 };
     sky.tint = .{ 1.02, 1.24, 1.52 };
     sky.haze = .{ 0.66, 0.73, 0.78 };
     break :blk sky;
@@ -171,7 +171,7 @@ const forest_afternoon: Sky = blk: {
 const suburb_noon: Sky = blk: {
     var sky = islands_cumulus;
     sky.name = "suburb_noon";
-    sky.sun_tint = .{ 1.07, 1.0, 0.89 };
+    sky.sun_tint = .{ 1.035, 1.0, 0.945 };
     break :blk sky;
 };
 
@@ -180,7 +180,7 @@ const construction_noon: Sky = blk: {
     sky.name = "noon_cumulus";
     sky.sun_u = lab_partly.sun_u;
     sky.sun_elevation = lab_partly.sun_elevation;
-    sky.sun_tint = .{ 1.1, 1.0, 0.89 };
+    sky.sun_tint = .{ 1.035, 1.0, 0.95 };
     sky.tint = .{ 1.0, 1.0, 1.0 };
     sky.haze = .{ 0.66, 0.73, 0.78 };
     break :blk sky;

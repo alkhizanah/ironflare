@@ -151,13 +151,15 @@ pub const Ent = struct {
     lag: f32 = 0,
     view: u32 = 0,
     court_seq: ?u16 = null,
+    low: bool = false,
+    slide: bool = false,
 
     pub fn center(e: Ent) Vec3 {
-        return e.pos.add(.{ .y = movement.height / 2 });
+        return e.pos.add(.{ .y = if (e.low) movement.low_height / 2.0 else movement.height / 2.0 });
     }
 
     pub fn eye(e: Ent) Vec3 {
-        return e.pos.add(.{ .y = movement.eye_height });
+        return e.pos.add(.{ .y = if (e.low) movement.low_eye else movement.eye_height });
     }
 };
 
@@ -1112,6 +1114,8 @@ pub const Room = struct {
         e.aiming = in.flags & net.InFlag.aiming != 0;
         e.grounded = in.flags & net.InFlag.grounded != 0;
         e.jetpack = e.alive and !pinned and inside and e.ride.kind == net.RideKind.none and (in.flags & net.InFlag.jetpack != 0);
+        e.low = in.flags & net.InFlag.low != 0 and e.ride.kind == net.RideKind.none;
+        e.slide = e.low and in.flags & net.InFlag.slide != 0;
         e.look = in.look;
         e.colors = in.colors;
         if (in.shots != e.shots) e.loud = 0;
@@ -1550,7 +1554,7 @@ pub const Room = struct {
 
             if (spec.blast > 0 and pellet == 0 and (struck or wall != null)) r.botBlast(slot, if (struck) t else null, spec, eye.add(shot_dir.scale(@max(0, (if (struck) along else reach) - 0.2))));
 
-            if (struck) r.botHit(slot, t, spec, along, closest.y - victim.pos.y);
+            if (struck) r.botHit(slot, t, spec, along, closest.y - victim.pos.y + (if (victim.low) @as(f32, movement.height - movement.low_height) else 0));
         }
     }
 
@@ -1614,13 +1618,15 @@ pub const Room = struct {
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.spawned) continue;
 
-            var flags: u8 = if (r.battle != null) net.EntFlag.wide else 0;
+            var flags: u16 = if (r.battle != null) net.EntFlag.wide else 0;
 
             if (e.alive) flags |= net.EntFlag.alive;
             if (e.bot) flags |= net.EntFlag.bot;
             if (e.aiming) flags |= net.EntFlag.aiming;
             if (e.grounded) flags |= net.EntFlag.grounded;
             if (e.jetpack) flags |= net.EntFlag.jetpack;
+            if (e.low) flags |= net.EntFlag.low;
+            if (e.slide) flags |= net.EntFlag.slide;
             if (e.swing) flags |= net.EntFlag.swing;
             if (e.ride.kind != net.RideKind.none) flags |= net.EntFlag.riding;
 
@@ -2633,7 +2639,7 @@ test "one sniper torso or head hit downs a full health player and scores the kil
                 in.hit_count = 1;
                 r.onInput(a, r.ents[a].addr, in, 0);
 
-                if (zone == .legs) {
+                if (!weapons.lethal(spec, zone)) {
                     try std.testing.expect(r.ents[b].alive == (weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist) < max_hp));
                     r.ents[a].kills = kills;
 

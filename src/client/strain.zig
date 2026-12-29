@@ -1,10 +1,11 @@
+const std = @import("std");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const glproc = @import("glproc.zig");
 
 const weak_at: f32 = 1.5;
 const side = 512;
-const rounds = 10;
+const rounds = 40;
 
 pub var weak = false;
 pub var cost: f32 = 0;
@@ -40,6 +41,17 @@ const probe_fs =
 ;
 
 pub fn probe() void {
+    weak = weakHardware();
+}
+
+// Selecting the initial map detail must not change the renderer flags of
+// maps which don't normally run the compatibility probe.
+pub fn weakHardware() bool {
+    measure();
+    return cost > weak_at;
+}
+
+fn measure() void {
     if (known) return;
 
     known = true;
@@ -58,6 +70,7 @@ pub fn probe() void {
     var best: f32 = 1e9;
 
     glproc.genQueries(1, @ptrCast(&query));
+    defer glproc.deleteQueries(1, @ptrCast(&query));
 
     for (0..rounds) |_| {
         var ns: c_uint = 0;
@@ -76,6 +89,6 @@ pub fn probe() void {
         if (best < weak_at) break;
     }
 
-    cost = best;
-    weak = cost > weak_at;
+    cost = if (std.c.getenv("DF_STRONG") != null) 0 else best;
+    std.debug.print("card test {d:.2} ms\n", .{best});
 }

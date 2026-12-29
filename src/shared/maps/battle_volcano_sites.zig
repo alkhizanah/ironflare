@@ -28,7 +28,10 @@ fn hall(x: f32, z: f32, q: u2, s: @import("battle_works.zig").Hall) void {
 
         if (@abs(u - (s.w / 2 - 2.2)) < 1) continue;
 
-        f.put(.{ u - 0.16, 0.04, back - 0.2 }, .{ u + 0.16, s.h, back }, .metal, steel, loose);
+        const rib = f.at(u, 0, back);
+        const oxide = api.terrain.smooth(0.38, 0.7, api.terrain.fbm(rib.x * 0.12, rib.z * 0.12));
+
+        f.put(.{ u - 0.16, 0.04, back - 0.2 }, .{ u + 0.16, s.h, back }, .metal, api.mix3(steel, look.rust, oxide * 0.58), loose);
     }
 
     f.put(.{ -s.w / 2, s.h * 0.52, back - 0.12 }, .{ s.w / 2, s.h * 0.52 + 0.22, back }, .metal, steel, loose);
@@ -47,10 +50,11 @@ fn harbour() void {
 
     for (0..10) |i| {
         const a = z0 + number(i) * 22.4;
+        const block = look.quay(edge, a + 11.2);
 
         parts.owner += 1;
-        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, look.quay, .{});
-        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, look.quay, parts.distant);
+        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, block, .{});
+        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, block, parts.distant);
         sea.put(.{ edge - 0.6, 3.0, a + 11 }, .{ edge - 0.1, 3.6, a + 11.5 }, .metal, look.iron, .{});
         sea.put(.{ edge + 1, -1.2, a + 5 }, .{ edge + 1.35, 2.9, a + 5.4 }, .wood, look.timber, .{ .solid = false });
     }
@@ -243,7 +247,10 @@ fn span(z: f32, x0: f32, x1: f32, half: f32, y: f32) void {
 
         if (river.gap < 1.5) continue;
 
-        f.put(.{ x - 1.1, land.height(x, z) - 4, -half + 0.2 }, .{ x + 1.1, y - 1.2, half - 0.2 }, .stone, look.basalt[1], .{});
+        const scorched = 1 - api.terrain.smooth(2, 19, river.gap);
+        const pier = api.mix3(look.basalt[2], look.paint.scoria, scorched);
+
+        f.put(.{ x - 1.1, land.height(x, z) - 4, -half + 0.2 }, .{ x + 1.1, y - 1.2, half - 0.2 }, .stone, pier, .{});
     }
 }
 

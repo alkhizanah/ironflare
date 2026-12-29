@@ -15,7 +15,7 @@ const tex_array: c_uint = 0x8C1A;
 const max_materials = 5;
 
 const Material = enum {
-    rock_sandstone,
+    forest_crag,
     rock_limestone,
     rock_quarry,
     rock_mossy,
@@ -36,6 +36,7 @@ const Material = enum {
     frontier_cliff,
     frontier_racewall,
     frontier_town,
+    frontier_dust,
     dry_ground,
     forest_floor,
     dirt,
@@ -47,17 +48,20 @@ const Material = enum {
             .grass => 0.76,
             .forest_grass => 0.8,
             .forest_meadow => if (shared.maps.forest.hour == .day or shared.terrain.current == .islands) 1 else 0.7,
-            .forest_turf, .forest_lawn => if (shared.maps.forest.hour == .day or shared.terrain.current == .forest_race) 0.95 else 0.62,
+            .forest_lawn => 0.93,
+            .forest_turf => if (shared.maps.forest.hour == .day or shared.terrain.current == .forest_race) 0.95 else 0.62,
             .snow => 0.64,
             .alpine_snow => 0.47,
             .rock_quarry => 1,
             .alpine_track => 0.42,
             .alpine_mud => 1,
             .forest_litter => if (shared.maps.forest.hour == .day) 1 else 0.6,
+            .forest_crag => if (shared.maps.forest.hour == .day) 0.62 else 0.5,
             .forest_rock => if (shared.maps.forest.hour == .day) 0.92 else 0.62,
             .sand, .frontier_sand => 0.8,
-            .frontier_cliff => 0.78,
+            .frontier_cliff => 0.71,
             .frontier_town => 0.82,
+            .frontier_dust => 0.67,
             .gravel, .dirt, .forest_soil, .dry_ground => 0.9,
             else => 1,
         };
@@ -65,12 +69,11 @@ const Material = enum {
 
     fn mean(m: Material) [3]f32 {
         return switch (m) {
-            .rock_sandstone => .{ 0.486, 0.3233, 0.194 },
             .rock_limestone => .{ 0.5511, 0.5473, 0.5368 },
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
             .forest_race_rock => if (shared.maps.forest_race.dusk) .{ 0.285, 0.2843, 0.2772 } else if (shared.maps.forest_race.noon) .{ 0.3832, 0.3822, 0.3726 } else .{ 0.255, 0.2543, 0.248 },
-            .forest_rock => switch (shared.maps.forest.hour) {
+            .forest_rock, .forest_crag => switch (shared.maps.forest.hour) {
                 .day => .{ 0.186, 0.1855, 0.184 },
                 .dusk => .{ 0.146, 0.150, 0.208 },
                 .dim => .{ 0.186, 0.1855, 0.184 },
@@ -83,10 +86,12 @@ const Material = enum {
             .alpine_mud => .{ 0.583, 0.478, 0.3 },
             .gravel => .{ 0.5727, 0.5125, 0.408 },
             .sand => .{ 0.6461, 0.5844, 0.437 },
-            .frontier_cliff => if (shared.maps.desert.noon) .{ 0.6650, 0.4250, 0.2850 } else if (shared.maps.desert.rain) .{ 0.8450, 0.5250, 0.3480 } else .{ 0.7150, 0.4480, 0.3040 },
+            .frontier_cliff => .{ 0.6000, 0.4784, 0.4353 },
             .frontier_racewall => .{ 0.4373, 0.3039, 0.2414 },
             .frontier_town => .{ 0.5746, 0.4292, 0.2857 },
             .frontier_sand => .{ 0.5371, 0.4229, 0.3159 },
+            // Compensate for the dry soil scan’s occlusion at 10/15 detail.
+            .frontier_dust => .{ 0.532, 0.425, 0.299 },
             .dry_ground => .{ 0.5834, 0.452, 0.3061 },
             .forest_floor => .{ 0.5079, 0.3722, 0.2315 },
             .dirt => .{ 0.7138, 0.5505, 0.3881 },
@@ -121,15 +126,15 @@ const Set = struct {
 
 fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
-        .alpine => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.27, .rock_tile = 13, .rock_normal = 1.0, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 }, .steep = .{ 0.58, 0.79 }, .crunch = 1.25 },
+        .alpine => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .gravel, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.08, .ground_normal = 0.34, .rock_tile = 10.5, .rock_normal = 1.12, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 }, .steep = .{ 0.58, 0.79 }, .crunch = 1.14 },
         .battle_fjord => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.36, .rock_tile = 15, .rock_normal = 0.8, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 0.08 }, .even = .{ 0, 0, 0, 0.35 }, .steep = .{ 0.45, 0.66 }, .crunch = 1.6 },
-        .desert => .{ .rock = .frontier_cliff, .grass = .frontier_town, .dirt = .frontier_town, .sand = .frontier_town, .snow = .frontier_town, .rock_tile = 10, .ground_tile = 4.2, .keep = 0.03, .rock_normal = if (shared.maps.desert.noon) 0.42 else if (shared.maps.desert.rain) 0.36 else 0.4, .grey_rock = 1, .scree = 1, .macro_mix = 0.14 },
+        .desert => .{ .rock = .frontier_cliff, .grass = .frontier_dust, .dirt = .frontier_dust, .sand = .frontier_dust, .snow = .frontier_dust, .rock_tile = 14.25, .ground_tile = 2.45, .keep = 0.02, .rock_normal = if (shared.maps.desert.rain) 0.34 else 0.41, .ground_normal = 0.83, .grey_rock = 1, .scree = 1, .macro_mix = 0.27 },
         .desert_race => .{ .rock = .frontier_racewall, .grass = .frontier_sand, .dirt = .frontier_sand, .sand = .frontier_sand, .snow = .frontier_sand, .rock_tile = 6.5, .ground_tile = 8, .even = .{ 0, 0, 0, 1 } },
         .islands => .{ .rock = .rock_limestone, .grass = .forest_meadow, .dirt = .forest_meadow, .sand = .sand, .snow = .sand, .scree = 2, .ground_tile = 2.1, .ground_normal = 1.0, .macro_mix = 0.6 },
         // A racing cut exposes the same fractured stone through the scree.
         // Reuse layer zero on the aprons instead of the smooth dirt tile.
         .forest_race => .{ .rock = .forest_race_rock, .grass = if (shared.maps.forest_race.noon) .forest_turf else .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 17, .ground_tile = 3.6, .keep = 0.12, .rock_normal = 0.70, .grey_rock = 1, .ground_normal = if (shared.maps.forest_race.noon) 1.2 else 0.65, .macro_mix = if (shared.maps.forest_race.noon) 0.9 else 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },
-        .forest => .{ .rock = .forest_rock, .grass = if (shared.maps.forest.hour == .day) .forest_lawn else .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 23, .ground_tile = 2.4, .rock_normal = 0.5, .grey_rock = 1, .macro = 0.28, .ground_normal = if (shared.maps.forest.hour == .day) 1.05 else 0.72, .macro_mix = if (shared.maps.forest.hour == .day) 0.08 else 0.2, .scree = null },
+        .forest => .{ .rock = .forest_crag, .grass = if (shared.maps.forest.hour == .day) .forest_lawn else .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 13, .ground_tile = 2.05, .rock_normal = 0.34, .grey_rock = 1, .macro = 0.28, .ground_normal = 0.88, .macro_mix = if (shared.maps.forest.hour == .day) 0.24 else 0.2, .scree = null },
         .construction => .{ .rock = .dry_ground, .grass = .dry_ground, .dirt = .dry_ground, .sand = .dry_ground, .snow = .gravel, .steep = .{ -1.2, 0.3 }, .rock_normal = if (shared.maps.construction.noon) 1.0 else 0.75, .macro_mix = if (shared.maps.construction.noon) 0.45 else 0.25 },
         .japan => .{ .rock = .rock_mossy, .grass = .forest_grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 }, .ground_tile = 1.3, .ground_normal = 1.05, .macro_mix = 0.2, .crunch = 1.25 },
         .battle_volcano => .{ .rock = .forest_rock, .grass = .forest_turf, .dirt = .frontier_town, .sand = .sand, .snow = .sand, .scree = 1, .rock_tile = 14, .rock_normal = 0.9, .ground_tile = 3.2, .macro_mix = 0.6, .steep = .{ 0.38, 0.54 } },
@@ -222,7 +227,7 @@ fn layerName(buf: []u8, m: Material, layer: usize, ext: []const u8) ![]const u8 
     const file: Material = switch (m) {
         .alpine_track => if (layer == 0) .alpine_snow else m,
         .forest_meadow, .forest_turf, .forest_lawn => if (layer == 0) m else .forest_grass,
-        .alpine_mud => .dry_ground,
+        .alpine_mud, .frontier_dust => .dry_ground,
         .frontier_racewall => if (layer == 0) m else .frontier_cliff,
         .forest_soil => .dirt,
         .forest_litter => .forest_floor,

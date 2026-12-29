@@ -660,7 +660,7 @@ pub const Bot = struct {
     }
 
     pub fn chest(b: Bot) Vec3 {
-        return b.body.pos.add(.{ .y = 1.2 });
+        return b.body.pos.add(.{ .y = if (b.body.low) 0.75 else 1.2 });
     }
 };
 
@@ -783,6 +783,9 @@ pub const Controls = struct {
     parry: bool = false,
     shots: [4]bool = @splat(false),
     dash: bool = false,
+    crouch: bool = false,
+    crouch_tap: bool = false,
+    grip: bool = false,
 };
 
 pub const View = struct {
@@ -961,6 +964,9 @@ pub const Game = struct {
     prev_pos: Vec3,
     accumulator: f32 = 0,
     step_offset: f32 = 0,
+    stoop: f32 = 0,
+    crouched: bool = false,
+    sprint_was: bool = false,
     jump_latch: bool = false,
     jetpack_latch: bool = false,
     yaw: f32,
@@ -1217,7 +1223,17 @@ pub const Game = struct {
             g.player.jetpack = false;
         }
 
+        const agile = !tennis.active();
+
+        if (c.crouch_tap) g.crouched = !g.crouched;
+        if (!alive or !agile or c.jump or c.jetpack or g.player.jetpack or (c.sprint and !g.sprint_was)) g.crouched = false;
+
+        g.sprint_was = c.sprint;
+
         var input: movement.Input = .{
+            .agile = agile,
+            .crouch = alive and (c.crouch or g.crouched),
+            .grip = alive and (c.grip or c.jump),
             .forward = if (alive) c.forward * guard else 0,
             .right = if (alive) c.right * guard else 0,
             .walk_pace = movement.combat_walk_speed,
@@ -1530,6 +1546,7 @@ pub const Game = struct {
         const was = g.player.grounded;
         const from = g.player.pos.y;
         const sink = -g.player.vel.y;
+        const sliding = g.player.slide;
 
         movement.step(&g.player, input, pieces);
         tennis.guide(you, &g.player);
@@ -1540,7 +1557,9 @@ pub const Game = struct {
             haptics.play(.launch, 0.7);
             g.feel.camera_dip.kick(-0.05, feel.tuning.camera_hz);
             g.recoil -= 0.03;
-        } else if (was and !g.player.grounded and g.player.vel.y > 2) haptics.play(.jump, 0.7);
+        } else if (g.player.wall_jumped or (was and !g.player.grounded and g.player.vel.y > 2)) haptics.play(.jump, 0.7);
+
+        if (g.player.slide and !sliding) haptics.play(.jump, 0.45);
 
         const rise = g.player.pos.y - from;
 
@@ -1565,13 +1584,13 @@ pub const Game = struct {
         const pos = g.prev_pos.lerp(g.player.pos, alpha);
         const shake = g.meleeShake();
 
-        if (tennis.view(g, pos.add(.{ .y = movement.eye_height - g.step_offset }))) |v| return v;
+        if (tennis.view(g, pos.add(.{ .y = movement.eye_height - g.step_offset - g.stoop }))) |v| return v;
 
         const pitch = std.math.clamp(g.pitch + g.recoil + g.sway_y + shake[1], -1.55, 1.55);
         const forward = math.lookDir(g.yaw + g.recoil_yaw + g.sway_x + shake[0], pitch);
         const right = forward.cross(math.up).normalize();
         const up = right.cross(forward);
-        const eye = pos.add(.{ .y = movement.eye_height - g.step_offset });
+        const eye = pos.add(.{ .y = movement.eye_height - g.step_offset - g.stoop });
         const side = 0.17 * (1 - g.ads);
         const reach = 0.32 + g.arsenal.spec().reach();
         const steady = math.lookDir(g.yaw + g.recoil_yaw + g.sway_x, std.math.clamp(g.pitch + g.recoil + g.sway_y, -1.55, 1.55));
@@ -1688,6 +1707,7 @@ pub const Game = struct {
         g.recoil *= @exp(-dt * 6);
         g.recoil_yaw *= @exp(-dt * 6);
         g.step_offset *= @exp(-dt * 14);
+        g.stoop += ((if (g.player.low) @as(f32, movement.eye_height - movement.low_eye) else 0) - g.stoop) * (1 - @exp(-dt * 13));
 
         g.scald(dt);
         g.tracers.age(dt);
@@ -1770,7 +1790,7 @@ pub const Game = struct {
 
         const speed = g.player.vel.flatLength();
 
-        if (g.player.grounded and speed > 0.5) {
+        if (g.player.grounded and speed > 0.5 and !g.player.slide) {
             // Footstep sounds, camera and wrist animation share a distance clock.
             const forward = math.flatDir(g.yaw);
             const along = g.player.vel.dot(forward) / speed;
@@ -1785,6 +1805,7 @@ pub const Game = struct {
             .pitch = g.pitch,
             .vel = g.player.vel,
             .grounded = g.player.grounded,
+            .slide = g.player.slide,
             .ads = g.ads,
             .reloading = g.arsenal.reloading,
             .mag = g.arsenal.current().mag,
@@ -2810,7 +2831,12 @@ pub const Game = struct {
             if (!b.alive() or friendly(i)) continue;
 
             const base = b.body.pos;
-            const parts = [_]struct { y: f32, r: f32, zone: weapons.Zone }{
+            const Part = struct { y: f32, r: f32, zone: weapons.Zone };
+            const parts: [3]Part = if (b.body.low) .{
+                .{ .y = 0.3, .r = 0.3, .zone = .legs },
+                .{ .y = 0.75, .r = 0.34, .zone = .torso },
+                .{ .y = 1.2, .r = 0.2, .zone = .head },
+            } else .{
                 .{ .y = 0.45, .r = 0.3, .zone = .legs },
                 .{ .y = 1.12, .r = 0.36, .zone = .torso },
                 .{ .y = 1.68, .r = 0.2, .zone = .head },
@@ -4799,6 +4825,8 @@ pub const Game = struct {
         points.spawned(you);
         g.prev_pos = g.player.pos;
         g.step_offset = 0;
+        g.stoop = 0;
+        g.crouched = false;
         g.jump_latch = false;
         g.jetpack_latch = false;
         g.yaw = if (tennis.active()) tennis.facing(team.of(you)) else if (points.active()) g.spawnYaw(mine, g.player.pos) else openView(g.player.eye(), world.spawn_yaws[best]);

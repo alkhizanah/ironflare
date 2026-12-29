@@ -7,6 +7,10 @@ const shared = @import("shared");
 pub const Preset = enum { low, medium, high, custom };
 
 const tuning_level: u8 = 3;
+const max_map_detail: u8 = map_detail_names.len - 1;
+const initial_map_detail: u8 = if (assets.mobile) 0 else max_map_detail;
+var default_map_detail = initial_map_detail;
+var loaded_map_detail = false;
 
 pub var environment: u8 = 0;
 pub var master: f32 = 1;
@@ -49,6 +53,7 @@ pub var effects: u8 = if (assets.mobile) 0 else 1;
 pub var soft_shadows = !assets.mobile;
 pub var msaa = true;
 pub var render_scale: f32 = 1;
+pub var map_detail: u8 = initial_map_detail;
 pub var view_dist: f32 = 1;
 pub var vsync = true;
 pub var fullscreen = false;
@@ -108,6 +113,7 @@ pub const crosshair_colors = [_]rl.Color{
 };
 pub const effects_names = [_][:0]const u8{ "Off", "High", "Ultra" };
 pub const preset_names = [_][:0]const u8{ "Low", "Medium", "High", "Custom" };
+pub const map_detail_names = [_][:0]const u8{ "Low", "Medium", "High" };
 
 pub fn crosshairColor() rl.Color {
     return crosshair_colors[@min(crosshair_color, crosshair_colors.len - 1)];
@@ -142,6 +148,12 @@ pub fn applyPreset(p: Preset) void {
         },
         .custom => {},
     }
+}
+
+// Desktop GPU timing is available after window creation, once settings have loaded.
+pub fn setMapDetailDefault(weak_gpu: bool) void {
+    default_map_detail = if (assets.mobile or weak_gpu) 0 else max_map_detail;
+    if (!loaded_map_detail) map_detail = default_map_detail;
 }
 
 pub fn level(name: []const u8) u32 {
@@ -191,6 +203,7 @@ pub fn reset() void {
     badminton_third = true;
     jetpack_third = true;
     msaa = true;
+    map_detail = default_map_detail;
     vsync = true;
     fullscreen = false;
     touch_size = 1;
@@ -356,8 +369,12 @@ fn fields() [76 + character_count]Field {
 }
 
 pub fn load() void {
+    defer {
+        if (!assets.mobile and std.c.getenv("DF_PHONEMODELS") != null) map_detail = 0;
+    }
     reset();
     environment = 0;
+    loaded_map_detail = false;
 
     const path = readPath() orelse return;
 
@@ -384,6 +401,16 @@ pub fn load() void {
         if (std.mem.eql(u8, key, "preset")) {
             preset = std.meta.stringToEnum(Preset, val) orelse preset;
 
+            continue;
+        }
+
+        if (std.mem.eql(u8, key, "map_detail")) {
+            const detail: i64 = std.fmt.parseInt(i64, val, 10) catch |err| switch (err) {
+                error.InvalidCharacter => continue,
+                error.Overflow => if (val[0] == '-') std.math.minInt(i64) else std.math.maxInt(i64),
+            };
+            map_detail = @intCast(std.math.clamp(detail, 0, max_map_detail));
+            loaded_map_detail = true;
             continue;
         }
 
@@ -452,7 +479,7 @@ pub fn save() void {
     const path = writePath() orelse return;
     var buf: [3072]u8 = undefined;
     var len: usize = 0;
-    const head = std.fmt.bufPrint(buf[len..], "preset={s}\n", .{@tagName(preset)}) catch return;
+    const head = std.fmt.bufPrint(buf[len..], "preset={s}\nmap_detail={d}\n", .{ @tagName(preset), @min(map_detail, max_map_detail) }) catch return;
 
     len += head.len;
 

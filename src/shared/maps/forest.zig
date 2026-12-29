@@ -50,36 +50,36 @@ const Paint = struct {
 };
 
 const day_paint: Paint = .{
-    .shade = .{ 20, 38, 7 },
-    .light = .{ 33, 60, 11 },
-    .deep = .{ 13, 26, 5 },
-    .dry = .{ 50, 74, 17 },
-    .under = .{ 24, 42, 8 },
-    .trodden = .{ 66, 56, 38 },
-    .trodden_dry = .{ 86, 71, 50 },
-    .verge = .{ 32, 54, 10 },
-    .trail = .{ 84, 65, 49 },
-    .trail_dry = .{ 114, 89, 68 },
-    .rut = .{ 62, 46, 34 },
-    .clearing = .{ 76, 58, 43 },
-    .yard_turf = .{ 38, 60, 12 },
+    .shade = .{ 24, 39, 14 },
+    .light = .{ 44, 60, 22 },
+    .deep = .{ 16, 28, 11 },
+    .dry = .{ 58, 70, 30 },
+    .under = .{ 28, 42, 17 },
+    .trodden = .{ 65, 57, 42 },
+    .trodden_dry = .{ 85, 74, 57 },
+    .verge = .{ 36, 50, 22 },
+    .trail = .{ 67, 57, 48 },
+    .trail_dry = .{ 104, 90, 77 },
+    .rut = .{ 46, 40, 35 },
+    .clearing = .{ 75, 62, 51 },
+    .yard_turf = .{ 40, 55, 24 },
     .yard_edge = .{ 62, 54, 37 },
-    .yard = .{ 92, 73, 58 },
+    .yard = .{ 92, 79, 67 },
     .pitch = .{ 72, 63, 46 },
-    .hearth = .{ 78, 62, 49 },
-    .hearth_dry = .{ 104, 83, 67 },
+    .hearth = .{ 77, 65, 54 },
+    .hearth_dry = .{ 103, 87, 73 },
     .seat = .{ 66, 52, 38 },
     .seat_deep = .{ 50, 40, 30 },
     .beach = .{ 108, 94, 76 },
     .beach_wet = .{ 88, 76, 61 },
     .mud = .{ 52, 45, 36 },
     .mud_dry = .{ 78, 67, 53 },
-    .bank = .{ 41, 54, 13 },
-    .slope = .{ 35, 53, 14 },
+    .bank = .{ 42, 51, 24 },
+    .slope = .{ 37, 49, 23 },
     .granite = .{ 47, 50, 53 },
     .granite_dry = .{ 63, 65, 65 },
     .foot = .{ 112, 110, 96 },
-    .ledge = .{ 34, 54, 12 },
+    .ledge = .{ 35, 50, 21 },
 };
 
 const dim_paint: Paint = .{
@@ -179,22 +179,22 @@ pub const def: api.Def = .{
     .props = &k.table,
     .palette = .{
         .sun_dir = .{ 0.15, 0.69, 0.99 },
-        .sun_tint = .{ 1.11, 1.01, 0.88 },
+        .sun_tint = .{ 1.07, 1.01, 0.92 },
         .grade_tint = .{ 1, 1, 1 },
-        .grade_sat = 0.97,
-        .fog = 0.0026,
+        .grade_sat = 0.94,
+        .fog = 0.0013,
         .fog_color = .{ 0.56, 0.65, 0.69 },
-        .amb_sky = .{ 0.82, 0.91, 1.08 },
-        .amb_ground = .{ 0.73, 0.75, 0.58 },
+        .amb_sky = .{ 0.92, 0.95, 0.98 },
+        .amb_ground = .{ 0.73, 0.75, 0.66 },
         .shade_tint = .{ 0.94, 0.99, 1.04 },
         .zenith = .{ 0.20, 0.31, 0.43 },
         .ao = 0.75,
-        .sun_light = .{ 0.85, 0.71, 0.55 },
-        .sky_fill = .{ 0.62, 0.69, 0.74 },
-        .ground_fill = .{ 0.40, 0.44, 0.35 },
-        .haze = 0.59,
+        .sun_light = .{ 0.94, 0.88, 0.78 },
+        .sky_fill = .{ 0.67, 0.75, 0.85 },
+        .ground_fill = .{ 0.48, 0.48, 0.44 },
+        .haze = 0.3,
         .sun_disk = 0.24,
-        .fog_start = 28,
+        .fog_start = 60,
         .cloud_horizon = 0.23,
         .sun_elevation = 0.79,
     },
@@ -544,13 +544,14 @@ fn ground(x: f32, z: f32) api.Rgb {
     if (day) {
         const clump = t.fbm(x * 0.21 + 4, z * 0.27 - 9) - t.fbm(x * 0.21 + 4 + 0.42, z * 0.27 - 9);
         const tuft = t.fbm(x * 1.25 + 4, z * 0.95 - 9) - t.fbm(x * 1.25 + 4 + 0.5, z * 0.95 - 9);
-        const lit = std.math.clamp(1 - clump * 1.35 - tuft * 0.9, 0.55, 1.55);
+        const lit = std.math.clamp(1 - clump * 0.93 - tuft * 0.52, 0.73, 1.30);
 
         for (&c) |*channel| channel.* *= lit;
     }
 
     const td = trailDist(x, z);
-    const tread = td + (p2 - 0.5) * 2.4 + if (day) (fray - 0.47) * 2.6 + (grit - 0.47) * 1.5 else (fray - 0.47) * 1.6;
+    const line = td + (p2 - 0.5) * 1.25 + (fray - 0.47) * 0.48;
+    const tread = line + (fray - 0.47) * 2.3 + (grit - 0.47) * 1.8;
     const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8;
     const trodden = mix3(paint.trodden, paint.trodden_dry, t.smooth(0.42, 0.56, grit));
 
@@ -562,9 +563,14 @@ fn ground(x: f32, z: f32) api.Rgb {
     if (day) c = mix3(c, paint.light, t.smooth(0.52, 0.6, grit * 0.65 + fray * 0.35) * t.smooth(0.1, 1.5, tread) * (1 - t.smooth(2.7, 5.4, tread)) * 0.8);
 
     const clod = if (day) std.math.clamp(1 - (t.fbm(x * 1.9 - 6, z * 1.9 + 3) - t.fbm(x * 1.9 - 6 + 0.5, z * 1.9 + 3)) * 1.1, 0.66, 1.34) else 1;
-    const rut = 1 - t.smooth(0.10, 0.45, @abs(tread - 1.34));
-
-    c = mix3(c, paint.rut, rut * (0.2 + p1 * 0.4));
+    // Two continuous, compressed tracks with a verge of loose stones and
+    // small islands of grass. The centre survives where the trail is dry.
+    const rut = 1 - t.smooth(0.11, 0.44, @abs(line - 0.86));
+    const median = (1 - t.smooth(0.05, 0.6, line)) * t.smooth(0.45, 0.62, fray + (grit - 0.47) * 0.32);
+    const gravel = t.smooth(0.6, 0.71, grit) * (1 - t.smooth(0.15, 0.8, @abs(tread - 1.36)));
+    c = mix3(c, paint.verge, median * 0.68);
+    c = mix3(c, paint.rut, rut * (0.36 + p1 * 0.45));
+    c = mix3(c, paint.beach, gravel * 0.92);
 
     const cm = clearingMask(x, z);
 
@@ -611,9 +617,12 @@ fn ground(x: f32, z: f32) api.Rgb {
         const bank = lift + @max(lift - 0.65, 0) * 1.8 + (fray - 0.47) * 1.5 + (grit - 0.47) * 0.7;
         const mud = mix3(paint.mud, paint.mud_dry, t.smooth(0.1, 0.85, bank));
 
-        c = mix3(c, paint.bank, (1 - t.smooth(0.7, 1.15, bank)) * 0.6);
-        c = mix3(c, mud, if (day) (1 - t.smooth(0.0, 0.5, bank)) * 0.75 else 1 - t.smooth(0.5, 0.9, bank));
-        c = mix3(c, .{ 104, 100, 90 }, (1 - t.smooth(0.05, 0.4, @abs(bank - 0.35))) * t.smooth(0.52, 0.6, grit) * 0.85);
+        c = mix3(c, paint.bank, (1 - t.smooth(0.7, 1.15, bank)) * 0.7);
+        c = mix3(c, mud, 1 - t.smooth(0.29, 0.82, bank));
+        const shingle = (1 - t.smooth(0.11, 0.52, @abs(bank - 0.32))) * t.smooth(0.48, 0.6, grit);
+        c = mix3(c, mix3(paint.foot, paint.beach_wet, p2), shingle);
+        const soaked = 1 - t.smooth(0.01, 0.24, lift + (fray - 0.47) * 0.65);
+        c = mix3(c, paint.mud, soaked * 0.78);
     }
 
     if (day and c[0] > c[1]) for (&c) |*channel| {
@@ -641,7 +650,7 @@ fn ground(x: f32, z: f32) api.Rgb {
         const sheer = t.smooth(0.3, 0.6, slope);
         const foot = (1 - t.smooth(3, 13, h + (p2 - 0.47) * 8)) * sheer;
         var rock = mix3(granite, paint.foot, foot * 0.6);
-        const turf = t.smooth(0.44, 0.49, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.46, 0.62, slope));
+        const turf = t.smooth(0.43, 0.55, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.39, 0.59, slope));
 
         const weight = bare * (1 - turf);
 
@@ -652,8 +661,11 @@ fn ground(x: f32, z: f32) api.Rgb {
             for (&rock) |*channel| channel.* *= std.math.clamp(1 + (bed - 0.47) * 1.3, 0.62, 1.3);
         }
 
+        const toe = t.smooth(0.05, 0.31, weight) * (1 - t.smooth(0.38, 0.67, weight));
+        const chips_at_foot = t.smooth(0.43, 0.59, grit + (fray - 0.47) * 0.66);
         c = mix3(c, paint.ledge, t.smooth(0, 0.3, weight));
-        c = mix3(c, rock, t.smooth(0.42, 0.62, weight + (grit - 0.47) * 0.3));
+        c = mix3(c, mix3(paint.trodden, paint.foot, chips_at_foot), toe * (0.41 + 0.52 * chips_at_foot));
+        c = mix3(c, rock, t.smooth(0.36, 0.61, weight + (grit - 0.47) * 0.49));
 
         if (day) {
             const shelf = t.fbm(x * 0.045 + z * 0.03 + 7, h * 0.4 + (x - z) * 0.05);

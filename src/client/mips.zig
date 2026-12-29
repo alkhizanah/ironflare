@@ -21,6 +21,21 @@ fn channels(format: c_int) usize {
 }
 
 pub fn upload(image: rl.Image) rl.Texture2D {
+    return uploadChain(image, null);
+}
+
+/// Consume a page-allocated base image. The driver owns its own copy once
+/// LoadTextureFromImage returns. Reuse the base pages for mip level zero.
+pub fn uploadOwned(image: rl.Image, pixels: []u8) rl.Texture2D {
+    std.debug.assert(@intFromPtr(image.data) == @intFromPtr(pixels.ptr));
+    return uploadChain(image, pixels);
+}
+
+fn uploadChain(image: rl.Image, owned: ?[]u8) rl.Texture2D {
+    const gpa = std.heap.page_allocator;
+    var storage = owned;
+    defer if (storage) |buf| gpa.free(buf);
+
     const n = channels(image.format);
 
     if (!assets.mobile or n == 0) {
@@ -42,14 +57,17 @@ pub fn upload(image: rl.Image) rl.Texture2D {
         total += w * h * n;
     }
 
-    const gpa = std.heap.page_allocator;
-    const chain = gpa.alloc(u8, total) catch return rl.LoadTextureFromImage(image);
-
-    defer gpa.free(chain);
-
     w = @intCast(image.width);
     h = @intCast(image.height);
-    @memcpy(chain[0 .. w * h * n], @as([*]const u8, @ptrCast(image.data))[0 .. w * h * n]);
+    if (owned) |base| {
+        std.debug.assert(base.len == w * h * n);
+        // mremap can move the mapping. Only read the new slice after success.
+        storage = gpa.remap(base, total) orelse return upload(image);
+    } else {
+        storage = gpa.alloc(u8, total) catch return rl.LoadTextureFromImage(image);
+        @memcpy(storage.?[0 .. w * h * n], @as([*]const u8, @ptrCast(image.data))[0 .. w * h * n]);
+    }
+    const chain = storage.?;
 
     var from: usize = 0;
 

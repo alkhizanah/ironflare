@@ -57,6 +57,9 @@ pub const Tuning = struct {
     breath_rate: f32 = 1.7,
     ads_keep: f32 = 0.04,
     camera_kick: f32 = 0.02,
+    slide_rate: f32 = 11,
+    slide_cant: f32 = 0.22,
+    slide_roll: f32 = 0.022,
 };
 
 pub const tuning: Tuning = .{};
@@ -89,6 +92,7 @@ pub const Input = struct {
     ads: f32,
     reloading: f32,
     mag: u16,
+    slide: bool = false,
 };
 
 pub const State = struct {
@@ -102,6 +106,7 @@ pub const State = struct {
     stride: f32 = 0,
     sprint: f32 = 0,
     dash: f32 = 0,
+    slide: f32 = 0,
     ads: f32 = 0,
     time: f32 = 0,
     last_yaw: f32 = 0,
@@ -131,9 +136,9 @@ pub const State = struct {
         const ahead = in.vel.x * forward.x + in.vel.z * forward.z;
         const side = in.vel.x * right.x + in.vel.z * right.z;
         const speed = in.vel.flatLength();
-        const ground: f32 = if (in.grounded) 1 else 0;
+        const ground: f32 = if (in.grounded and !in.slide) 1 else 0;
         const running = math.clamp01((speed - movement.combat_walk_speed - 0.3) / 1.5) * math.clamp01(ahead / @max(speed, 0.01) * 1.5) * ground * (1 - in.ads);
-        const air = std.math.clamp(-in.vel.y * t.air_lag * (1 - ground), -t.air_max, t.air_max);
+        const air = std.math.clamp(-in.vel.y * t.air_lag * @as(f32, if (in.grounded) 0 else 1), -t.air_max, t.air_max);
 
         s.last_yaw = in.yaw;
         s.last_pitch = in.pitch;
@@ -145,6 +150,7 @@ pub const State = struct {
         const rate = if (goal < s.sprint) t.sprint_out_rate else t.sprint_rate;
 
         s.sprint += (goal - s.sprint) * (1 - @exp(-dt * rate));
+        s.slide += (@as(f32, if (in.slide) 1 else 0) - s.slide) * (1 - @exp(-dt * t.slide_rate));
         s.dash += (running - s.dash) * (1 - @exp(-dt * t.sprint_rate));
 
         s.sway_yaw.step(std.math.clamp(turn_yaw * t.sway_gain, -t.sway_max, t.sway_max), t.sway_hz, t.sway_damping, dt);
@@ -299,7 +305,7 @@ pub fn gun(s: State, phase: f32, carry: Carry) Offset {
         .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + carry.pitch * s.sprint,
         .yaw = -s.sway_yaw.x * calm + follow * t.bob_yaw * swing * 0.58,
         .roll = follow * t.bob_roll * swing * 0.62 + s.roll.x * calm,
-        .cant = carry.cant * s.sprint + k.roll,
+        .cant = carry.cant * s.sprint + k.roll - t.slide_cant * s.slide * calm,
         .tip = carry.tip * s.sprint + k.yaw,
     };
 }
@@ -317,7 +323,7 @@ pub fn camera(s: State, phase: f32, head_bob: bool, steady_aim: bool) Camera {
 
     return .{
         .y = dip - @cos(2 * phase) * t.head_bob_up * on,
-        .roll = @cos(phase) * t.head_bob_roll * on,
+        .roll = @cos(phase) * t.head_bob_roll * on + t.slide_roll * s.slide * hip,
     };
 }
 

@@ -1393,6 +1393,34 @@ fn plantFeet(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, st
     }
 }
 
+const low_sink: f32 = 0.5;
+const slide_sink: f32 = 0.16;
+const slide_lean: f32 = 0.42;
+const slide_feet = [2][3]f32{ .{ 0.13, 0.1, 0.78 }, .{ -0.15, 0.02, 0.36 } };
+
+fn sinkOf(walk: *const gait.Gait) f32 {
+    return walk.low * low_sink + walk.slide * slide_sink;
+}
+
+fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait) void {
+    const sink = sinkOf(walk) / scale;
+
+    if (sink < 0.004) return;
+
+    const bind = rig.model.skeleton.bindPose;
+
+    for (rig.sit.legs, slide_feet, 0..) |leg, reach, i| {
+        const side: f32 = if (i == 0) 1 else -1;
+        var ankle = joints[leg.end].translation;
+
+        ankle.y += sink;
+
+        const out: rl.Vector3 = .{ .x = reach[0] / scale, .y = bind[leg.end].translation.y + sink + (reach[1] - reach[2] * @tan(slide_lean) * 0.6) / scale, .z = reach[2] / scale };
+
+        ride.placeFoot(&rig.sit, joints, i, vlerp(ankle, out, walk.slide), .{ .x = side * 0.32, .y = 0.35 * walk.slide, .z = 1 }, false);
+    }
+}
+
 fn slideSupport(delta: Vec3, muzzle: Vec3, from: Vec3, limit: f32, most: f32) Vec3 {
     const span = from.add(delta);
     const over = span.dot(span) - limit * limit;
@@ -1506,6 +1534,7 @@ fn pose(job: *const Posing, n: usize) void {
             applyLocalCarry(rig, joints, walk, c, palms);
         }
 
+        stoop(rig, joints, walk);
         strokes.apply(&rig.sit, rig.model.skeleton.bindPose, joints, job.acts[n]);
 
         if (job.falls[n]) |fall| parachute.brace(&rig.sit, joints, fall);
@@ -1654,6 +1683,8 @@ fn sightOf(b: game_mod.Bot, pos: Vec3, local: bool) gait.Sight {
         .grounded = b.body.grounded,
         .vertical_speed = b.body.vel.y,
         .flying = b.body.jetpack,
+        .low = b.body.low,
+        .slide = b.body.slide,
     };
 }
 
@@ -1796,7 +1827,8 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
         const drop = if (b.dead > 4) (b.dead - 4) * 0.6 else 0;
-        var pos = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
+        const ground = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
+        var pos = ground.sub(.{ .y = if (show_clip == null) sinkOf(walk) else 0 });
         const flat = Basis.yawed(b.yaw + walk.face);
         var basis = flat;
 
@@ -1806,6 +1838,8 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             const roll = std.math.clamp(velocity.dot(flat.x) * 0.012, -0.08, 0.08);
             basis = turn(turn(flat, flat.x, pitch * walk.thrust), flat.z, -roll * walk.thrust);
         }
+
+        if (walk.slide > 0.005) basis = turn(basis, flat.x, -slide_lean * walk.slide);
 
         if (parachute.lean(i)) |leaned| {
             basis = leaned.basis;
@@ -1818,7 +1852,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const close = i == g.bots.items.len or pos.sub(eye).length() <= dynamic_reach;
 
         if (r.phase == .main and falls[n] == null) {
-            if (tennis.active()) vehicleart.courtShadow(pos, tennis.floorY(pos)) else if (close) vehicleart.footContact(pos, b.yaw) else vehicleart.footShadow(pos, b.yaw);
+            if (tennis.active()) vehicleart.courtShadow(pos, tennis.floorY(pos)) else if (close) vehicleart.footContact(ground, b.yaw) else vehicleart.footShadow(ground, b.yaw);
         }
 
         const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;

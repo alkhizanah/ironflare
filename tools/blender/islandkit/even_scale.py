@@ -1,4 +1,4 @@
-"""Even texture scale on roofs, stair walls and terrace blocks, and warm white limewash.
+"""Even texture scale, warm limewash and the tidal stain on harbour masonry.
 Texture coordinates, vertex tints and buried terrace faces only, with the same triangles.
 
 python3 tools/blender/islandkit/even_scale.py INPUT_KIT OUTPUT_KIT
@@ -24,7 +24,7 @@ WASH = {
     "cube1b": (1.0, 1.034, 1.112), "cube2b": (1.0, 1.034, 1.112), "boathouse": (1.0, 1.034, 1.112),
     "cube1c": (1.004, 1.012, 1.043), "cube2c": (1.004, 1.012, 1.043),
 }
-BUILT = "arch", "block", "boathouse", "cave1", "cube1", "cube1b", "cube1c", "cube1p", "cube2", "cube2b", "cube2c", "cube3", "dome1", "dome2", "stair", "windmill"
+BUILT = "arch", "block", "boathouse", "cave1", "cube1", "cube1b", "cube1c", "cube1p", "cube2", "cube2b", "cube2c", "cube3", "dome1", "dome2", "quay", "stair", "windmill"
 DENSITY = 111.0
 
 
@@ -164,6 +164,22 @@ def stairs(kit, part, points, faces, uv):
         kit.put(part["attributes"]["TEXCOORD_0"], i, np.array([texel[i, 0], STONE[0][1] + 6 + points[i, 2] * DENSITY]) / SHEET * 65535)
 
 
+def tidal_stain(kit, part, points):
+    # Islands' deck is 1.30 m above datum and the sea is at 0.35 m.
+    # All three LODs retain the same stone courses around the waterline.
+    slot = part["attributes"]["COLOR_0"]
+    tint = read(kit.doc, kit.data, slot)
+    x, y, z = points.T
+    height = y + (1.30 - 0.35)
+    # Periodic along both walls so the ends of adjacent 4.4 m blocks meet.
+    splash = 0.065 * np.sin((x + z) * (2 * np.pi / 4.4))
+    damp = np.clip((0.56 + splash - height) / 0.62, 0, 1)
+    film = np.clip((0.21 - height) / 0.30, 0, 1)
+    gain = 1 - damp[:, None] * [0.27, 0.23, 0.20] - film[:, None] * [0.17, 0.08, 0.16]
+    for i in np.flatnonzero(damp > 0):
+        kit.put(slot, i, np.append(tint[i, :3] * gain[i], tint[i, 3]))
+
+
 def main():
     source, target = Path(sys.argv[1]), Path(sys.argv[2])
     target.mkdir(parents=True, exist_ok=True)
@@ -179,6 +195,10 @@ def main():
         shade = bytearray(shade_path.read_bytes()) if name == "block" and shade_path.is_file() else None
 
         for part, at, points in kit.parts():
+            if name == "quay":
+                tidal_stain(kit, part, points)
+                continue
+
             uv = read(kit.doc, kit.data, part["attributes"]["TEXCOORD_0"]).astype(float)
             faces = read(kit.doc, kit.data, part["indices"]).reshape(-1, 3).astype(int)
 

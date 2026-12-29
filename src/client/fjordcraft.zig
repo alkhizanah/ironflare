@@ -17,8 +17,8 @@ const parts = shared.maps.battle_parts;
 const ledger = shared.maps.battle_fjord_ledger;
 const timber = ledger.timber;
 
-const snow: Tone = .{ 224, 232, 243 };
-const snow_low: Tone = .{ 182, 201, 226 };
+const snow: Tone = .{ 210, 221, 233 };
+const snow_low = timber.snow_edge;
 const trodden: Tone = .{ 184, 203, 217 };
 const trodden_low: Tone = .{ 160, 184, 206 };
 const damp: Tone = .{ 46, 38, 34 };
@@ -278,7 +278,8 @@ pub fn siding(s: Side, wall: Tone) void {
     for (0..n) |i| {
         const x = -s.half + wide * (num(i) + 0.5);
         const salt = s.salt * 131 + i;
-        const tone = dim(wall, 0.86 + 0.24 * hash(salt, 3));
+        const fade = hash(salt, 3);
+        const tone = dim(blend(wall, timber.grey_wood, 0.16 * fade * fade), 0.87 + 0.24 * fade);
 
         for (cuts(s, x, 0.1, 0.02 + 0.03 * hash(salt, 5), topAt(s, x), &buf)) |c| {
             k.beam(v(x, c.a, 0.006), v(x, c.b, 0.006), v(0, 0, 1), .{ .w = wide * 0.84, .h = 0.024, .bevel = 0.005, .step = 0.6, .wander = 0.003, .fade = 0.16, .salt = salt }, dim(tone, 0.8));
@@ -581,7 +582,7 @@ const Load = struct {
         const ridge = q.ridge - (@sqrt(o * o + 0.09) - 0.3) * q.pitch;
         const y = ridge + q.thick * full * swell * slide - bend * (1 - full) - (1 - full) * 0.02;
 
-        return .{ .p = v(o + @as(f32, std.math.sign(t)) * 0.05 * (1 - full) * -1, y, z * (1 + 0.012 * k.noise(v(o * 1.3, q.seed, s)))), .c = blend(snow_low, snow, 0.15 + full * 0.95) };
+        return .{ .p = v(o + @as(f32, std.math.sign(t)) * 0.05 * (1 - full) * -1, y, z * (1 + 0.012 * k.noise(v(o * 1.3, q.seed, s)))), .c = blend(snow_low, snow, 0.1 + full * (0.36 + swell * 0.55)) };
     }
 
     fn crowd(t: f32) f32 {
@@ -611,7 +612,7 @@ fn roof(home: Set, hw: f32, hd: f32, tall: f32, pitch: f32, trim: Tone, wall: To
     };
 
     k.base = home;
-    k.layer = k.plaster;
+    k.layer = ledger.forms.drifted;
     k.weave(load.rows, load.cols, v(0, 1, 0), load);
     k.layer = k.detail;
 
@@ -847,7 +848,7 @@ pub fn drift(f: parts.Frame, x0: f32, x1: f32, wall: f32, reach: f32, tall: f32,
     const cols: usize = if (k.fast) 4 else k.mesh(14);
 
     k.base = .{};
-    k.layer = k.plaster;
+    k.layer = ledger.forms.drifted;
     k.weave(rows, cols, v(0, 1, 0), Lee{ .f = f, .x0 = x0, .x1 = x1, .wall = wall, .reach = reach, .tall = tall, .rows = rows, .cols = cols, .seed = num(salt % 1013) * 1.9 });
 }
 
@@ -1033,13 +1034,14 @@ fn deck(x0: f32, x1: f32, z0: f32, z1: f32, top: f32) void {
     const wide = if (across) x1 - x0 else z1 - z0;
     const long = if (across) z1 - z0 else x1 - x0;
     const salt = saltOf(x0, z0);
+    const boards = timber.decking(x0, z0);
 
     k.base = if (across) .{ .o = v((x0 + x1) / 2, top, (z0 + z1) / 2) } else .{ .o = v((x0 + x1) / 2, top, (z0 + z1) / 2), .x = v(0, 0, 1), .z = v(1, 0, 0) };
     k.layer = k.detail;
 
     if (k.fast) {
-        k.layer = k.planks;
-        k.bar(.{ -wide / 2, -0.22, -long / 2 }, .{ wide / 2, 0, long / 2 }, .{ .w = 0, .h = 0 }, dim(timber.grey_wood, 0.9));
+        k.layer = if (across) 4 else k.planks;
+        k.bar(.{ -wide / 2, -0.22, -long / 2 }, .{ wide / 2, 0, long / 2 }, .{ .w = 0, .h = 0 }, boards);
 
         return;
     }
@@ -1055,7 +1057,8 @@ fn deck(x0: f32, x1: f32, z0: f32, z1: f32, top: f32) void {
             const a = -wide / 2 + wide * num(j) / num(pieces) + (if (j == 0) -0.05 * hash(id, 131) else 0.006);
             const b = -wide / 2 + wide * num(j + 1) / num(pieces) + (if (j == pieces - 1) 0.05 * hash(id, 132) else 0);
             const lift = 0.008 * (hash(id, 133) - 0.6);
-            const tone = blend(blend(.{ 96, 90, 84 }, .{ 142, 134, 124 }, hash(id, 134)), .{ 178, 188, 202 }, 0.35 * hash(id, 135));
+            const rim = @abs(z) / long;
+            const tone = blend(dim(boards, 0.82 + 0.34 * hash(id, 134)), snow_low, (0.08 + 0.56 * rim) * hash(id, 135));
 
             k.beam(v(a, -0.027 + lift, z + 0.004 * (hash(id, 136) - 0.5)), v(b, -0.027 + 0.008 * (hash(id, 137) - 0.6), z), v(0.02 * (hash(id, 138) - 0.5), 1, 0.03 * (hash(id, 139) - 0.5)).normalize(), .{ .w = long / num(n) - 0.014 - 0.008 * hash(id, 140), .h = 0.05, .bevel = 0.009, .step = 0.5, .wander = 0.004, .fade = 0.24, .salt = id }, tone);
 
@@ -1137,8 +1140,8 @@ fn pile(foot: Vec3, top: f32, wet: bool) void {
     const low = @max(foot.y, -2.5);
 
     k.layer = k.detail;
-    k.stain = .{ .low = 0.3, .high = 1.0, .c = .{ 34, 42, 34 }, .k = 0.85 };
-    k.round(v(foot.x, low, foot.z).add(lean), v(foot.x, top, foot.z), 0.2, 0.17, .{ .sides = 16, .step = 0.22, .lump = 0.09, .salt = salt, .fade = 0.4, .caps = wood }, blend(timber.tar, .{ 96, 82, 70 }, 0.5 * hash(salt, 153)));
+    if (wet) k.stain = .{ .low = 0.3, .high = 1.0, .c = timber.soaked, .k = 0.92 };
+    k.round(v(foot.x, low, foot.z).add(lean), v(foot.x, top, foot.z), 0.2, 0.17, .{ .sides = 16, .step = 0.22, .lump = 0.09, .salt = salt, .fade = 0.4, .caps = wood }, timber.piling(foot.x, foot.z));
     k.stain = null;
 
     if (k.fast) return;
@@ -1437,6 +1440,7 @@ fn bank(a: [2]f32, b: [2]f32, tall: f32, wide: f32) void {
     const cols: usize = if (k.fast) 7 else k.mesh(k.count(wide * 2.9 / 0.15) + 4);
     const tail = [2]f32{ dx / long * 0.5, dz / long * 0.5 };
 
+    k.layer = ledger.forms.drifted;
     k.weave(rows, cols, v(0, 1, 0), Mound{ .a = .{ a[0] - tail[0], a[1] - tail[1] }, .b = .{ b[0] + tail[0], b[1] + tail[1] }, .side = .{ -dz / long, dx / long }, .long = long + 1, .tall = tall, .wide = wide, .rows = rows, .cols = cols, .seed = num(saltOf(a[0], a[1]) % 2011) * 0.7 });
 
     if (k.fast) return;
