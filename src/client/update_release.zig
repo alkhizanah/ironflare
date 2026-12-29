@@ -4,9 +4,7 @@ pub const api = "https://api.github.com/repositories/1471620074/releases/latest"
 pub const latest = "https://github.com/alkhizanah/ironflare/releases/latest";
 pub const downloads = "https://github.com/alkhizanah/ironflare/releases/download/";
 pub const max_asset = 1 << 30;
-const headers: []const std.http.Header = &.{
-    .{ .name = "user-agent", .value = "Ironflare-Updater" },
-};
+const agent = "Ironflare-Updater";
 
 pub const Asset = struct {
     name: []const u8,
@@ -82,7 +80,7 @@ pub fn fromJson(allocator: std.mem.Allocator, json: []const u8, name: []const u8
 }
 
 pub fn check(client: *std.http.Client, name: []const u8, installed: u32, commit: []const u8) !?Offer {
-    var req = try client.request(.GET, try std.Uri.parse(api), .{ .extra_headers = headers });
+    var req = try client.request(.GET, try std.Uri.parse(api), .{ .headers = .{ .user_agent = .{ .override = agent } } });
     defer req.deinit();
     try req.sendBodiless();
     var response = try req.receiveHead(&.{});
@@ -114,8 +112,7 @@ pub fn verify(file: std.Io.File, io: std.Io, update: Update) !void {
 
 pub fn download(client: *std.http.Client, file: std.Io.File, update: Update, received: *std.atomic.Value(u64)) !void {
     var req = try client.request(.GET, try std.Uri.parse(update.url), .{
-        .extra_headers = headers,
-        .headers = .{ .accept_encoding = .{ .override = "identity" } },
+        .headers = .{ .user_agent = .{ .override = agent }, .accept_encoding = .{ .override = "identity" } },
         .redirect_behavior = .init(4),
     });
     defer req.deinit();
