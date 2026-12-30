@@ -1465,7 +1465,8 @@ fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     const back = v.forward.neg().add(v.right.scale(0.24));
     const extension = easeInOut(math.clamp01((axis.dot(v.forward) - 0.22) / 0.78));
     const across = easeInOut(math.clamp01((-axis.dot(v.right) - 0.25) / 0.7));
-    const roll = std.math.lerp(1.32 * extension, -0.72, across);
+    const sweep = easeInOut(math.clamp01((0.225 - b.hilt.sub(v.eye).dot(v.right)) / 0.338));
+    const roll = std.math.lerp(std.math.lerp(1.32 * extension, -0.72, across), 2.15 * extension + 3.50 * across, sweep);
     const out = rotate(back.sub(swing.scale(back.dot(axis))).normalize(), axis, roll);
     const y = out.scale(wrist.y).add(z.cross(out).scale(wrist.x)).normalize();
     const basis: Basis = .{ .x = y.cross(z), .y = y, .z = z };
@@ -1478,7 +1479,7 @@ fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     const fist = b.hilt.sub(axis.scale(0.063)).sub(basis.y.scale(0.006));
     const elbow = fromView(v, .{ .x = 0.38, .y = -1, .z = 0.06 });
     const shoulder = v.eye.add(fromView(v, .{ .x = 0.25, .y = -0.34, .z = -0.065 }));
-    _ = vmhands.draw(r, .fist_r, mesh.transform(fist, basis, 1), basisPoint(basis, shoulder.sub(fist)), basisPoint(basis, elbow), 0, 0.45);
+    _ = vmhands.draw(r, .fist_r, mesh.transform(fist, basis, 1), basisPoint(basis, shoulder.sub(fist)), basisPoint(basis, elbow), 0, 0.45 + 0.10 * sweep);
     if (b.shield) |shield| {
         shieldHand(r, v, shield, fx.worn[slot]);
     } else {

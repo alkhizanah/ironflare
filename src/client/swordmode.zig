@@ -81,6 +81,7 @@ var inputs: [slots]rules.Input = @splat(.{});
 var yaws: [slots]f32 = @splat(0);
 var held: u8 = 0;
 var latched: u8 = 0;
+var pressed_cut: ?rules.Input = null;
 var axes: [2]f32 = .{ 0, 0 };
 var read_to: u16 = 0;
 var left_yaw: f32 = 0;
@@ -93,6 +94,7 @@ var turns: [slots]f32 = @splat(0);
 const Cam = struct {
     ready: bool = false,
     way: f32 = 0,
+    cut: f32 = 0,
     side: f32 = 1,
     lean: f32 = 1,
     hold: f32 = 0,
@@ -198,6 +200,7 @@ fn ready(g: *Game) void {
     perfects = 0;
     held = 0;
     latched = 0;
+    pressed_cut = null;
     slips = @splat(.{});
     turns = @splat(0);
     swordanim.reset();
@@ -277,6 +280,7 @@ fn begin(g: *Game) void {
     perfects = 0;
     held = 0;
     latched = 0;
+    pressed_cut = null;
     read_to = 0;
 
     const n = rules.Match.capacity(match.mode);
@@ -343,6 +347,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
         }
     }
 
+    const swing = now & ~held & (Button.attack | Button.heavy) != 0;
     held = now;
     latched |= now;
 
@@ -359,6 +364,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
         }
     }
 
+    if (swing) pressed_cut = .of(axes[0], axes[1], cam.way, now);
     _ = dt;
 }
 
@@ -368,7 +374,9 @@ fn locked() bool {
 }
 
 fn steer() rules.Input {
-    return .of(axes[0], axes[1], cam.way, held | latched);
+    var command = pressed_cut orelse rules.Input.of(axes[0], axes[1], cam.way, held);
+    command.held = held | latched;
+    return command;
 }
 
 pub fn simulate(g: *Game, dt: f32) void {
@@ -389,6 +397,7 @@ pub fn simulate(g: *Game, dt: f32) void {
             match = guess.match;
             net_keys = guess.keys(kit, selected);
             latched = 0;
+            pressed_cut = null;
 
             continue;
         }
@@ -403,6 +412,7 @@ pub fn simulate(g: *Game, dt: f32) void {
 
         match.step(&inputs, world.pieces);
         latched = 0;
+        pressed_cut = null;
     }
 
     if (hosted) {
@@ -669,6 +679,10 @@ fn film(g: *const Game, dt: f32) void {
         cam.orbit = .{ 0, 0 };
     }
 
+    if (settings.sword_first and (f.act.cuts() or f.act == .charge)) {
+        cam.cut = rules.wrap(turned(you, k) - cam.way);
+    } else cam.cut *= 1 - ease(14, dt);
+
     const show = if (finished) soft((match.phase_t - 0.42) / 1.36) else 0;
     cam.hold -= dt;
 
@@ -726,7 +740,7 @@ pub fn camera(g: *const Game) ?game_mod.View {
         const at = me.pos.add(.{ .y = movement.eye_height });
         const foe = if (locked()) view(me.foe) else null;
         const dip = if (foe) |enemy| std.math.atan2(enemy.pos.y + 1.34 - at.y, @max(1.05, enemy.pos.sub(at).flatLength())) else cam.pitch;
-        const forward = math.lookDir(cam.way + cam.orbit[0] * 0.42 + kick.yaw * 0.44, std.math.clamp(dip + cam.orbit[1] + kick.pitch * 0.45, -1.4, 1.4));
+        const forward = math.lookDir(cam.way + cam.cut + cam.orbit[0] * 0.42 + kick.yaw * 0.44, std.math.clamp(dip + cam.orbit[1] + kick.pitch * 0.45, -1.4, 1.4));
         const right = forward.cross(math.up).normalize();
         return .{ .eye = at, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = at, .poise = at, .steady = forward };
     }
@@ -771,15 +785,17 @@ pub fn env() void {
 test "sword controls keep short taps and move with the camera across view changes" {
     const g = try std.testing.allocator.create(Game);
     defer std.testing.allocator.destroy(g);
-    const saved = .{ on, cam, match, held, latched, axes, settings.sword_first };
-    defer on, cam, match, held, latched, axes, settings.sword_first = saved;
+    const saved = .{ on, cam, match, held, latched, pressed_cut, axes, settings.sword_first };
+    defer on, cam, match, held, latched, pressed_cut, axes, settings.sword_first = saved;
 
     on = true;
     settings.sword_first = false;
     cam = .{ .ready = true, .way = 0, .pitch = 0 };
     match = .{ .phase = .fight };
     match.fighters[you] = .{ .used = true, .foe = 1, .hp = 100 };
+    held = 0;
     latched = 0;
+    pressed_cut = null;
     g.player = .{ .pos = .{} };
     g.yaw = left_yaw + std.math.pi / 2.0;
     g.pitch = left_pitch + 0.2;
@@ -788,10 +804,20 @@ test "sword controls keep short taps and move with the camera across view change
     const pov = camera(g).?;
     try std.testing.expect(pov.forward.distance(math.lookDir(std.math.pi / 2.0, 0.2)) < 0.0001);
     try std.testing.expect(steer().way().x > 0.999);
+    cam.cut = std.math.pi;
+    try std.testing.expect(camera(g).?.forward.x < -0.97);
+    try std.testing.expect(steer().way().x > 0.999);
+    cam.cut = 0;
     g.yaw = left_yaw;
     g.pitch = left_pitch;
     read(g, .{ .right = 1, .third = true }, false, null, movement.dt);
     try std.testing.expect(!firstPerson());
-    try std.testing.expect(steer().way().z > 0.999);
     try std.testing.expect(steer().has(Button.attack));
+    try std.testing.expect(steer().way().x > 0.999);
+    latched = 0;
+    pressed_cut = null;
+    try std.testing.expect(steer().way().z > 0.999);
+    read(g, .{ .forward = -1, .fire_pressed = true }, false, null, movement.dt / 3);
+    read(g, .{}, false, null, movement.dt / 3);
+    try std.testing.expect(steer().way().x < -0.999 and steer().has(Button.attack));
 }

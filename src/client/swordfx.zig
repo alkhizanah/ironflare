@@ -49,6 +49,7 @@ const cells = struct {
     const ray: Cell = .{ .x = 256, .y = 0, .w = 256, .h = 32 };
     const trail: Cell = .{ .x = 0, .y = 32, .w = 256, .h = 96 };
 
+    const filament: Cell = .{ .x = 0, .y = 128, .w = 256, .h = 96 };
     const current: Cell = .{ .x = 256, .y = 32, .w = 256, .h = 64 };
     const scratch: Cell = .{ .x = 256, .y = 96, .w = 256, .h = 32 };
     const core: Cell = .{ .x = 256, .y = 128, .w = 128, .h = 128 };
@@ -214,6 +215,7 @@ const vs =
     \\    ink = tint;
     \\    way = mode;
     \\    gl_Position = project * vec4(at, 1.0);
+    \\    gl_Position.z -= (gl_Position.z + gl_Position.w) * (0.06 * mode.w);
     \\}
     \\
 ;
@@ -414,9 +416,9 @@ fn slideOf(to: u8, way: Vec3) Vec3 {
 }
 
 fn contact(at: Vec3, slide: Vec3, k: f32, tint: Rgb) void {
-    const size = 0.18 + 0.17 * k;
+    const size = 0.17 + 0.17 * k;
 
-    tear(at, slide, size, 0.05, mix3(tint, .{ 1, 0.97, 0.9 }, 0.8));
+    tear(at, slide, size, 0.084, mix3(tint, .{ 1, 0.97, 0.9 }, 0.8));
     glow(.{ .at = at, .tint = mix3(tint, hot_white, 0.32), .power = 0.42 + 0.78 * k, .reach = 1.7 + k, .life = 0.12 + 0.045 * k, .hold = 0.018 });
 }
 
@@ -688,17 +690,38 @@ fn darken(at: Vec3, k: f32, seconds: f32) void {
     shade_left = seconds;
 }
 
-pub fn event(g: *Game, e: room.Event) void {
-    _ = g;
+fn visibleSteel(g: *const Game, e: room.Event) Vec3 {
+    const mine = swordmode.you;
+    if ((e.by != mine and e.to != mine) or !swordmode.firstPerson()) return e.at;
+    if (e.kind != .clash and shieldFrame(e.by) != null) return e.at;
+    const held = displayBlade(g, mine) orelse return e.at;
+    const body = swordanim.blade(mine) orelse return e.at;
+    const axis = body.tip.sub(body.hilt);
+    const along = std.math.clamp(e.at.sub(body.hilt).dot(axis) / @max(0.01, axis.dot(axis)), 0.23, 0.96);
+    const projected = held.hilt.lerp(held.tip, along);
+    const other = if (e.by == mine) e.to else e.by;
+    const foe = swordanim.blade(other) orelse return projected;
+    const eye = (swordmode.camera(g) orelse return projected).eye;
+    const a = foe.hilt.sub(eye);
+    const b = foe.tip.sub(eye);
+    const plane = a.cross(b);
+    const delta = held.tip.sub(held.hilt);
+    const den = plane.dot(delta);
+    if (@abs(den) < 0.0001) return projected;
+    const t = plane.dot(eye.sub(held.hilt)) / den;
+    if (t < 0.15 or t > 1) return projected;
+    const p = held.hilt.add(delta.scale(t));
+    const ray = p.sub(eye);
+    return if (a.cross(ray).dot(plane) >= 0 and ray.cross(b).dot(plane) >= 0) p else projected;
+}
 
+pub fn event(g: *Game, e: room.Event) void {
     const k = math.clamp01(e.strength);
     const way = if (e.dir.length() < 0.1) Vec3{ .y = -1 } else e.dir.normalize();
     const mine = swordmode.you;
     const near = e.by == mine or e.to == mine;
     const felt: f32 = if (near) 1 else 0.25;
 
-    // Only authoritative steel contacts light a weapon. Air swings and
-    // cloth hits never activate the edge, even during the red attack cue.
     if (e.kind == .clash or e.kind == .block or e.kind == .perfect) {
         const strength: f32 = if (e.kind == .perfect) 1 else if (e.kind == .clash) 0.88 else 0.49 + 0.26 * k;
         if (e.to < slots) contacts[e.to] = .{ .at = e.at, .age = 0, .strength = strength };
@@ -713,18 +736,19 @@ pub fn event(g: *Game, e: room.Event) void {
         },
         .clash => {
             const slide = slideOf(e.to, way);
+            const point = visibleSteel(g, e);
 
-            contact(e.at, slide, 0.55 + 0.4 * k, gold);
-            fan(e.at, slide, 62 + 25 * k, 9.5, 0.85, 0);
-            fan(e.at, slide.neg().add(.{ .y = 0.35 }).normalize(), 28, 6, 0.9, 0.1);
-            embers(e.at, k);
+            contact(point, slide, 0.55 + 0.4 * k, gold);
+            fan(point, slide, 62 + 25 * k, 12.8, 0.66, 0);
+            fan(point, slide.neg().add(.{ .y = 0.35 }).normalize(), 28, 7.7, 0.85, 0.1);
+            embers(point, k);
             kicked(way, 0.8 * felt);
             halt(0.09);
         },
         .perfect => {
             const face = facing(e.by, e.to, way);
             const slide = slideOf(e.by, way);
-            const front = e.at.add(face.scale(0.025));
+            const front = visibleSteel(g, e).add(face.scale(0.025));
 
             contact(front, slide, 1.15, gold);
             fan(front, slide, 96, 10.5, 1, 0);
@@ -748,7 +772,7 @@ pub fn event(g: *Game, e: room.Event) void {
         .block => {
             const on_shield = shieldFrame(e.by) != null;
             const back = facing(e.by, e.to, way);
-            const front = e.at.add(back.scale(0.025));
+            const front = visibleSteel(g, e).add(back.scale(0.025));
 
             const slide = slideOf(e.by, way);
 
@@ -926,16 +950,17 @@ pub fn update(g: *Game, dt: f32) void {
     const want: f32 = if (shade_left > 0) shade_want else 0;
     shade += (want - shade) * (1 - @exp(-real * (if (want > shade) @as(f32, 22) else 8)));
 
+    const spark_step = @max(step, real * 0.86);
     for (&sparks) |*s| {
         if (s.age >= s.life) continue;
 
-        s.age += step;
+        s.age += spark_step;
         if (s.age < 0) continue;
 
-        s.since += step;
-        s.vel = s.vel.scale(@exp(-s.drag * step));
-        s.vel.y -= s.fall * step;
-        s.at = s.at.add(s.vel.scale(step));
+        s.since += spark_step;
+        s.vel = s.vel.scale(@exp(-s.drag * spark_step));
+        s.vel.y -= s.fall * spark_step;
+        s.at = s.at.add(s.vel.scale(spark_step));
 
         if (s.at.y < s.floor + 0.012 and s.vel.y < 0) {
             s.at.y = s.floor + 0.012;
@@ -1041,9 +1066,10 @@ fn gripAt(kit: room.Kit, act: room.Act, t: f32) Grip {
     const rise: f32 = if (act == .light3) -0.36 else if (act == .light4) 0.52 else 0.23;
     const across = 1 - 2 * swing;
     const dir = across * side;
+    const arc_lift: f32 = if (act == .light3) -0.144 else 0.155;
     const slice_pose: Grip = .{
         .at = vec(0.077 + 0.239 * dir, -0.131 + 0.24 * rise * across, 0.49 + 0.142 * through),
-        .axis = vec(0.92 * dir - 0.095, rise * across + 0.04, 0.38 + 0.62 * through),
+        .axis = vec(0.92 * dir - 0.095, rise * across + 0.04 + arc_lift * through, 0.38 + 0.62 * through),
     };
     return slice_pose.blend(rest, back);
 }
@@ -1068,6 +1094,13 @@ pub fn displayBlade(g: *const Game, slot: u8) ?swordanim.Blade {
     const rotated = edge.sub(direction.add(y).scale(edge.dot(direction) / (1 + y.dot(direction))));
     const lift = pose.shield;
     return .{ .hilt = hilt, .tip = hilt.add(direction.scale(v.kit.blade())), .edge = rotated, .shield = if (b.shield != null) .{ .at = cam.eye.sub(x.scale(0.39 - 0.20 * lift)).sub(y.scale(0.35 - 0.21 * lift)).add(z.scale(0.54 + 0.16 * lift)), .face = z.add(x.scale(-0.28)).normalize(), .up = y } else null };
+}
+
+fn strikingPoint(b: swordanim.Blade, weapon: u8) Vec3 {
+    if (weapon != 3 and weapon != 5) return b.tip;
+    const shaft = b.tip.sub(b.hilt).normalize();
+    const edge = b.edge.sub(shaft.scale(b.edge.dot(shaft))).normalize();
+    return if (weapon == 3) b.hilt.add(shaft.scale(0.922)).add(edge.scale(0.193)) else b.hilt.add(shaft.scale(1.246)).add(edge.scale(0.224));
 }
 
 fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
@@ -1100,9 +1133,16 @@ fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
         t.live = true;
         const id = weapon;
 
-        t.tint = if (id == 2) mix3(steel, ion, 0.19) else if (id == 6) mix3(steel, arc, 0.16) else steel;
-        t.hot = 0.46;
-        t.thick = 0.28;
+        t.tint = switch (id) {
+            2 => ion,
+            3 => .{ 1, 0.41, 0.14 },
+            4 => gold,
+            5 => .{ 1, 0.25, 0.09 },
+            6 => arc,
+            else => .{ 0.44, 0.77, 1 },
+        };
+        t.hot = if (id < 2) 0.76 else 0.94;
+        t.thick = if (id < 2) 0.29 else 0.38;
         t.wide = switch (v.act) {
             .heavy, .light4, .jumpcut, .finisher => 0.84,
             .thrust => 0.2,
@@ -1122,14 +1162,15 @@ fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
     while (t.n > 0 and t.points[t.n - 1].born > t.stay) t.n -= 1;
 
     if (!t.live) return;
-    if (t.n > 0 and t.points[0].tip.distance(b.tip) < 0.004) return;
+    const tip = strikingPoint(b, weapon);
+    if (t.n > 0 and t.points[0].tip.distance(tip) < 0.004) return;
     if (t.n == trail_points) t.n -= 1;
 
     var i = t.n;
 
     while (i > 0) : (i -= 1) t.points[i] = t.points[i - 1];
 
-    if (t.wide > 0.8 and t.n > 0) blow(b.hilt.lerp(b.tip, 0.7), b.tip.sub(t.points[1].tip).normalize(), 1.3, 0.8);
+    if (t.wide > 0.8 and t.n > 0) blow(b.hilt.lerp(tip, 0.7), tip.sub(t.points[1].tip).normalize(), 1.3, 0.8);
 
     // Subtract hand travel so running does not paint an arc. Discard
     // corrections that jump the blade across the arena in a single frame.
@@ -1139,12 +1180,17 @@ fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
         if (old.hilt.distance(b.hilt) > 1.15) {
             t.n = 0;
         } else {
-            const travel = b.tip.sub(b.hilt).distance(old.tip.sub(old.hilt));
-            speed = smooth(1.7, 9.8, travel / @max(old.born, 0.004));
+            const travel = tip.sub(b.hilt).distance(old.tip.sub(old.hilt));
+            const dt = @max(old.born, 0.004);
+            speed = smooth(1.7, 9.8, travel / dt);
+            if (v.act == .thrust) {
+                const reach = b.hilt.sub(old.hilt).scale(1 / dt).sub(v.vel);
+                speed = @max(speed, smooth(0.55, 2.1, reach.dot(b.tip.sub(b.hilt).normalize())));
+            }
             if (t.n == 1) t.points[1].speed = speed;
         }
     }
-    t.points[0] = .{ .hilt = b.hilt, .tip = b.tip, .speed = speed };
+    t.points[0] = .{ .hilt = b.hilt, .tip = tip, .speed = speed };
     t.n += 1;
 }
 
@@ -1159,12 +1205,12 @@ fn uvOf(c: Cell, u: f32, v: f32) [2]u16 {
     return .{ @intFromFloat(x / sheet * 65535), @intFromFloat(y / sheet * 65535) };
 }
 
-const Ink = struct { tint: Rgb, hot: f32 = 0, cover: f32 = 0, gain: f32 = 1 };
+const Ink = struct { tint: Rgb, hot: f32 = 0, cover: f32 = 0, gain: f32 = 1, held: bool = false };
 
 fn corner(p: Vec3, uv: [2]u16, ink: Ink) Vertex {
     const e = seen.eye;
 
-    return .{ .at = .{ p.x - e.x, p.y - e.y, p.z - e.z }, .uv = uv, .tint = .{ byte(ink.tint[0]), byte(ink.tint[1]), byte(ink.tint[2]), byte(ink.hot) }, .mode = .{ byte(ink.cover), byte(ink.gain), 255, 0 } };
+    return .{ .at = .{ p.x - e.x, p.y - e.y, p.z - e.z }, .uv = uv, .tint = .{ byte(ink.tint[0]), byte(ink.tint[1]), byte(ink.tint[2]), byte(ink.hot) }, .mode = .{ byte(ink.cover), byte(ink.gain), 255, if (ink.held) 255 else 0 } };
 }
 
 fn quad(c: Cell, p: [4]Vec3, ink: Ink) void {
@@ -1277,7 +1323,7 @@ fn warmGround(lamps: usize) void {
     for (vertices[0..lamps], vertices[used..][0..lamps]) |v, *out| {
         out.* = v;
         out.tint = .{ v.tint[0], @intCast(@as(u32, v.tint[1]) * 3 / 4), @intCast(@as(u32, v.tint[2]) / 2), 0 };
-        out.mode = .{ 0, @intCast(@as(u32, v.mode[1]) * share / 255), 0, 0 };
+        out.mode = .{ 0, @intCast(@as(u32, v.mode[1]) * share / 255), 255, 0 };
     }
 
     used += lamps;
@@ -1331,7 +1377,7 @@ fn drawBits() void {
 }
 
 fn drawSparks() void {
-    const tall = 0.0009;
+    const tall = 0.00114;
 
     for (sparks) |s| {
         if (s.age >= s.life or s.age < 0) continue;
@@ -1339,8 +1385,8 @@ fn drawSparks() void {
         const k = s.age / s.life;
         const heat = math.clamp01(k * 0.9 + s.warm);
         const fast = s.vel.length();
-        const shutter = @min(0.011 * s.long, @min(s.since, s.age));
-        const ago = @min(shutter, 0.112 / @max(fast, 0.01));
+        const shutter = @min(0.015 * s.long, @min(s.since, s.age));
+        const ago = @min(shutter, 0.156 / @max(fast, 0.01));
         const span = fast * ago;
         const back = s.at.sub(s.vel.scale(ago)).sub(.{ .y = 0.5 * s.fall * ago * ago });
         const away = s.at.distance(seen.eye);
@@ -1359,7 +1405,7 @@ fn drawSparks() void {
         const tint = heatOf(heat);
         const glow_head = a * (1 - smooth(0.16, 0.77, heat));
         if (span > half) ribbon(cells.spark, back, s.at, half, .{ .tint = tint, .gain = a, .hot = glow_head * 0.45 });
-        if (span <= half or s.wide >= 0.0026) facingQuad(cells.core, s.at, half * 1.48, 0, .{ .tint = tint, .gain = a, .hot = glow_head });
+        if (span <= half or s.wide >= 0.0034) facingQuad(cells.core, s.at, half * 1.48, 0, .{ .tint = tint, .gain = a, .hot = glow_head });
     }
 }
 
@@ -1389,9 +1435,9 @@ fn drawFlashes() void {
         const grow = 0.72 + 0.28 * smooth(0, 0.25, k);
 
         const long = f.way.scale(f.size * grow);
-        const white = a * (1 - smooth(0.18, 0.86, k));
-        facingQuad(cells.core, at, f.size * (0.27 + 0.2 * k), 0, .{ .tint = hot_white, .gain = white, .hot = white, .cover = 0.27 * white });
-        facingQuad(cells.soft, at, f.size * (0.53 + 0.69 * k), 0, .{ .tint = amber, .gain = 0.46 * a });
+        const white = a * (1 - smooth(0.15, 0.90, k));
+        facingQuad(cells.core, at, f.size * (0.21 + 0.13 * k), 0, .{ .tint = hot_white, .gain = white, .hot = white, .cover = 0.27 * white });
+        facingQuad(cells.soft, at, f.size * (0.54 + 0.58 * k), 0, .{ .tint = amber, .gain = 0.46 * a });
 
         ribbon(cells.rip, at.sub(long.scale(0.4 + 0.2 * f.turn)), at.add(long.scale(0.8 - 0.2 * f.turn)), f.size * (0.4 - 0.16 * k), .{ .tint = f.tint, .gain = a, .hot = a, .cover = a * 0.85 });
     }
@@ -1404,58 +1450,82 @@ fn curve(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) Vec3 {
     return a.scale(-0.5 * t3 + t2 - 0.5 * t).add(b.scale(1.5 * t3 - 2.5 * t2 + 1)).add(c.scale(-1.5 * t3 + 2 * t2 + 0.5 * t)).add(d.scale(0.5 * t3 - 0.5 * t2));
 }
 
-fn drawTrail(t: *const Trail) void {
+fn drawTrail(t: *const Trail, held: bool) void {
     if (t.n < 2) return;
 
+    var quads: usize = 0;
+    for (t.points[0 .. t.n - 1], t.points[1..t.n]) |p, q| {
+        const distance = p.tip.distance(q.tip);
+        quads += @intFromFloat(std.math.clamp(distance / (if (lean) @as(f32, 0.14) else 0.07), 1, 10));
+    }
+
+    const veil = smooth(8, 16, @floatFromInt(quads));
+    const count = if (veil > 0) (quads - 1) / 2 else @max(1, quads - 1);
     var last: [2]Vec3 = undefined;
+    var fringe: [2]Vec3 = undefined;
+    var last_light: Ink = undefined;
     var last_ink: Ink = undefined;
     var last_u: f32 = 0;
-    var started = false;
-
-    for (0..t.n - 1) |i| {
-        const p0 = t.points[if (i == 0) 0 else i - 1];
+    for (0..count + 1) |j| {
+        const long = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(count));
+        const sample = long * @as(f32, @floatFromInt(t.n - 1));
+        const i = @min(t.n - 2, @as(usize, @intFromFloat(sample)));
+        const f = sample - @as(f32, @floatFromInt(i));
+        const p0 = t.points[i -| 1];
         const p1 = t.points[i];
         const p2 = t.points[i + 1];
         const p3 = t.points[@min(i + 2, t.n - 1)];
-        const parts: usize = @intFromFloat(std.math.clamp(p1.tip.distance(p2.tip) / (if (lean) @as(f32, 0.14) else 0.07), 1, 10));
-
-        for (0..parts + 1) |j| {
-            if (j == 0 and started) continue;
-
-            const f = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(parts));
-            const tip = curve(p0.tip, p1.tip, p2.tip, p3.tip, f);
-            const hilt = curve(p0.hilt, p1.hilt, p2.hilt, p3.hilt, f);
-            const u = math.clamp01((p1.born + (p2.born - p1.born) * f) / t.stay);
-            const long = (@as(f32, @floatFromInt(i)) + f) / @as(f32, @floatFromInt(t.n - 1));
-            const wide = t.wide * (1 - 0.5 * long * long);
-            const fade = (1 - u) * (1 - long * long);
-            const pulse = (1 - smooth(0.012, 0.102, t.contact.age)) * t.contact.strength;
-            const speed = std.math.lerp(p1.speed, p2.speed, f);
-            const a = fade * (0.43 * speed + (0.82 - 0.31 * speed) * pulse);
-            const lead = @exp(-long * long * 90);
-            const edge = tip.add(tip.sub(hilt).scale(0.012));
-            const p = [2]Vec3{ edge, tip.lerp(hilt, wide) };
-            const ink: Ink = .{ .tint = mix3(t.tint, hot_white, pulse), .gain = a * (0.74 + 0.26 * lead), .hot = a * a * (t.hot + 0.45 * pulse), .cover = a * a * t.thick };
-
-            if (started) mixed(if (pulse > 0.05) cells.current else cells.trail, .{ last[0], p[0], p[1], last[1] }, .{ last_u, 0, long, 1 }, last_ink, ink);
-
-            last = p;
-            last_ink = ink;
-            last_u = long;
-            started = true;
+        const tip = curve(p0.tip, p1.tip, p2.tip, p3.tip, f);
+        const hilt = curve(p0.hilt, p1.hilt, p2.hilt, p3.hilt, f);
+        const u = math.clamp01((p1.born + (p2.born - p1.born) * f) / t.stay);
+        const wide = t.wide * (1 - 0.76 * long);
+        const fade = (1 - u * u) * (1 - long * (0.57 + 0.43 * long));
+        const pulse = (1 - smooth(0.012, 0.102, t.contact.age)) * t.contact.strength;
+        const speed = std.math.lerp(p1.speed, p2.speed, f);
+        const a = fade * (0.94 * speed + (1 - 0.87 * speed) * pulse);
+        const edge = tip.lerp(hilt, 0.022 + 0.048 * long * long);
+        const p = [2]Vec3{ edge, tip.lerp(hilt, wide) };
+        const tone = mix3(t.tint, hot_white, 0.42 * pulse);
+        const ink: Ink = .{ .tint = tone, .gain = veil * a * 0.84, .hot = veil * a * 0.23, .cover = veil * a * t.thick, .held = held };
+        const tangent = p2.tip.sub(p0.tip).lerp(p3.tip.sub(p1.tip), f);
+        const radial = edge.sub(seen.eye);
+        const half = @max(0.073, radial.length() * 0.016) * (1 - 0.87 * long);
+        const axis = tangent.cross(radial).normalize().scale(half);
+        const strip = [2]Vec3{ edge.sub(axis), edge.add(axis) };
+        const light: Ink = .{ .tint = tone, .gain = a, .hot = a * t.hot, .cover = a * 0.58, .held = held };
+        if (j > 0) {
+            if (veil > 0) mixed(if (pulse > 0.05) cells.current else cells.trail, .{ last[0], p[0], p[1], last[1] }, .{ last_u, 0, long, 1 }, last_ink, ink);
+            mixed(cells.filament, .{ fringe[0], strip[0], strip[1], fringe[1] }, .{ last_u, 0, long, 1 }, last_light, light);
         }
+
+        fringe = strip;
+        last_light = light;
+        last = p;
+        last_ink = ink;
+        last_u = long;
     }
 }
 
-fn drawEdges(g: *const Game) void {
+fn drawEdges(g: *const Game, first: bool) void {
     for (contacts, 0..) |c, i| {
-        if (c.age >= 0.115) continue;
+        const t = &trails[i];
+        const speed = if (t.live and t.n > 1) t.points[0].speed * (1 - smooth(0.01, 0.051, t.points[0].born)) else 0;
+        if (c.age >= 0.115 and speed <= 0.04) continue;
         const slot: u8 = @intCast(i);
         const b = displayBlade(g, slot) orelse continue;
-        const axis = b.tip.sub(b.hilt);
-        const along = std.math.clamp(c.at.sub(b.hilt).dot(axis) / @max(0.01, axis.dot(axis)), 0.23, 0.96);
+        const held = first and i == swordmode.you;
+        if (speed > 0.04 and t.n > 2) {
+            const start = towardEye(b.hilt.lerp(t.points[0].tip, 1 - t.wide), 0.038);
+            const stop = towardEye(t.points[0].tip, 0.038);
+            const half = @max(0.042, 0.011 * stop.distance(seen.eye));
+            ribbon(cells.ray, start, stop, half, .{ .held = held, .tint = t.tint, .gain = speed * 0.86, .hot = speed * 0.39 });
+        }
+        if (c.age >= 0.115) continue;
+        const source = if (held) swordanim.blade(slot) orelse b else b;
+        const axis = source.tip.sub(source.hilt);
+        const along = std.math.clamp(c.at.sub(source.hilt).dot(axis) / @max(0.01, axis.dot(axis)), 0.23, 0.96);
         const at = b.hilt.lerp(b.tip, along);
-        const gap = at.distance(c.at);
+        const gap = source.hilt.lerp(source.tip, along).distance(c.at);
         if (gap > 0.32) continue;
         const k = c.strength * (1 - smooth(0.015, 0.115, c.age)) * (1 - smooth(0.09, 0.32, gap));
         const tone = switch (swordmode.steelOf(slot)) {
@@ -1466,8 +1536,8 @@ fn drawEdges(g: *const Game) void {
         const reach = 0.14 + 0.22 * k;
         const a = towardEye(b.hilt.lerp(b.tip, @max(0.1, along - reach)), 0.018);
         const z = towardEye(b.hilt.lerp(b.tip, @min(1, along + reach)), 0.018);
-        ribbon(cells.ray, a, z, 0.024, .{ .tint = tone, .gain = k, .hot = 0.76 * k });
-        facingQuad(cells.soft, towardEye(at, 0.025), 0.20, 0, .{ .tint = tone, .gain = 0.46 * k });
+        ribbon(cells.ray, a, z, 0.033, .{ .held = held, .tint = tone, .gain = k, .hot = 0.91 * k });
+        facingQuad(cells.soft, towardEye(at, 0.025), 0.20, 0, .{ .held = held, .tint = tone, .gain = 0.54 * k });
     }
 }
 
@@ -1597,9 +1667,13 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
     drawPuffs();
     drawBits();
 
-    for (&trails) |*t| drawTrail(t);
+    const first = swordmode.firstPerson();
+    drawTrail(&trails[swordmode.you], first);
+    for (&trails, 0..) |*t, i| {
+        if (i != swordmode.you) drawTrail(t, false);
+    }
 
-    drawEdges(g);
+    drawEdges(g, first);
     drawWarnings();
     drawFlashes();
     drawLines();
@@ -1781,6 +1855,14 @@ fn rayShape(u: f32, v: f32, _: f32) [3]f32 {
     return .{ bell(y, w) * std.math.pow(f32, 1 - x, 0.8), bell(y, w * 2) * fade * rim, bell(y, w * 1.2) * fade };
 }
 
+fn filamentShape(u: f32, v: f32, _: f32) [3]f32 {
+    const y = 2 * v - 1;
+    const core = bell(y, 0.093);
+    const halo = bell(y, 0.42);
+    const echo = bell(y - 0.52 + 0.32 * u, 0.049) * (1 - u);
+    return .{ core, 0.49 * halo + 0.48 * core + 0.35 * echo, 0.72 * core + 0.23 * halo };
+}
+
 fn currentShape(u: f32, v: f32, _: f32) [3]f32 {
     const bend = u * (0.035 * @sin(7 * u) + 0.025 * (noise(8 * u, v * 4, 64) - 0.5));
     const d = v + bend;
@@ -1798,7 +1880,8 @@ fn trailShape(u: f32, v: f32, _: f32) [3]f32 {
     const veil = outer * (0.36 + 1.9 * drawn * drawn);
     const rim = bell(v - 0.052, 0.022) * (0.82 + 0.18 * drawn);
     const halo = bell(v - 0.082, 0.12) * smooth(0, 0.045, v);
-    return .{ rim, @min(1, veil * 0.34 + rim * 0.66 + halo * 0.23), @min(1, veil * 0.54 + rim * 0.36) };
+    const wisp = bell(v - 0.18 + 0.11 * u, 0.019) + 0.54 * bell(v - 0.36 + 0.16 * u, 0.025);
+    return .{ rim, @min(1, veil * 0.49 + rim * 0.43 + halo * 0.31 + wisp * 0.37), @min(1, veil * 0.54 + rim * 0.36) };
 }
 
 fn scratchShape(u: f32, v: f32, _: f32) [3]f32 {
@@ -1939,6 +2022,7 @@ fn paint(pixels: []u8) void {
     plot(pixels, cells.ray, rayShape, 0);
     plot(pixels, cells.trail, trailShape, 0);
 
+    plot(pixels, cells.filament, filamentShape, 0);
     plot(pixels, cells.current, currentShape, 0);
     plot(pixels, cells.scratch, scratchShape, 0);
     plot(pixels, cells.core, coreShape, 0);

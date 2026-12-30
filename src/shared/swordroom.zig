@@ -336,6 +336,27 @@ pub const Fighter = struct {
     kills: u8 = 0,
     deaths: u8 = 0,
 
+    const aimed = 0x80;
+    const charged = 0x40;
+    const sector = std.math.tau / 64.0;
+
+    fn queue(f: *Fighter, button: u8, in: Input) void {
+        f.want = button;
+        f.want_t = buffer_s;
+        if (f.bot or (button != Button.attack and button != Button.heavy)) return;
+        const wish = in.way();
+        if (wish.flatLength() < 0.25) return;
+        const angle = @mod(std.math.atan2(wish.x, wish.z), std.math.tau);
+        const heading: u8 = @intFromFloat(@round(angle / sector));
+        f.want = aimed | (heading & 63);
+        if (button == Button.heavy) f.want |= charged;
+    }
+
+    fn pending(f: *const Fighter) u8 {
+        if (f.want & aimed == 0) return f.want;
+        return if (f.want & charged == 0) Button.attack else Button.heavy;
+    }
+
     pub fn alive(f: *const Fighter) bool {
         return f.used and f.hp > 0;
     }
@@ -524,12 +545,17 @@ pub const Match = struct {
             if (!o.alive() or o.body.pos.sub(f.body.pos).flatLength() > lock_reach) f.foe = none;
         }
 
+        if (!f.bot and (f.act.cuts() or f.act == .charge)) return;
         if (f.foe != none and !swapped) {
             if (f.bot or f.act.strikes() or math.flatDir(in.look()).dot(flatTo(f, &m.fighters[f.foe])) > 0.45) return;
             f.foe = none;
         }
 
-        const look = math.flatDir(in.look());
+        m.targetIn(i, math.flatDir(in.look()), 0.55);
+    }
+
+    fn targetIn(m: *Match, i: usize, look: Vec3, spread: f32) void {
+        const f = &m.fighters[i];
         const old = f.foe;
         var best: f32 = 1e9;
 
@@ -542,7 +568,7 @@ pub const Match = struct {
             if (far > lock_reach) continue;
 
             const turned = 1 - (Vec3{ .x = to.x, .z = to.z }).normalize().dot(look);
-            if (!f.bot and turned > 0.55) continue;
+            if (!f.bot and turned > spread) continue;
             const cost = far * (1 + turned * 1.2);
 
             if (cost >= best) continue;
@@ -550,6 +576,16 @@ pub const Match = struct {
             best = cost;
             f.foe = @intCast(j);
         }
+    }
+
+    fn direct(m: *Match, i: usize, in: Input) void {
+        const f = &m.fighters[i];
+        if (f.bot) return;
+        const aimed = f.want & Fighter.aimed != 0;
+        const yaw = if (aimed) @as(f32, @floatFromInt(f.want & 63)) * Fighter.sector else in.look();
+        f.way = math.flatDir(yaw);
+        f.foe = none;
+        m.targetIn(i, f.way, if (aimed) 0.035 else 0.55);
     }
 
     fn start(m: *Match, i: usize, act: Act) void {
@@ -574,7 +610,7 @@ pub const Match = struct {
         const f = &m.fighters[i];
         const s = spec(f.kit, f.act);
 
-        f.way = math.flatDir(f.yaw);
+        if (f.bot or f.act == .bash) f.way = math.flatDir(f.yaw);
 
         if (f.foe == none) return;
 
@@ -616,8 +652,7 @@ pub const Match = struct {
 
         inline for (.{ Button.attack, Button.heavy, Button.bash, Button.dodge, Button.jump }) |b| {
             if (fresh & b != 0) {
-                f.want = b;
-                f.want_t = buffer_s;
+                f.queue(b, in);
             }
         }
 
@@ -666,11 +701,12 @@ pub const Match = struct {
     fn answer(m: *Match, i: usize, in: Input, free: bool, chain: bool) bool {
         const f = &m.fighters[i];
 
-        switch (f.want) {
+        switch (f.pending()) {
             Button.attack => {
                 if (!f.body.grounded) {
                     if (f.act != .idle) return false;
 
+                    m.direct(i, in);
                     f.red = false;
                     m.start(i, .jumpcut);
 
@@ -678,6 +714,7 @@ pub const Match = struct {
                 }
 
                 if (!chain) return false;
+                m.direct(i, in);
 
                 f.red = false;
                 f.charge = 0;
@@ -695,6 +732,7 @@ pub const Match = struct {
             },
             Button.heavy => {
                 if (!(chain or (free and f.act != .charge)) or !f.body.grounded) return false;
+                m.direct(i, in);
 
                 f.red = false;
                 f.charge = 0;
@@ -870,6 +908,13 @@ pub const Match = struct {
 
     fn face(m: *Match, i: usize, wish: Vec3, dt: f32) void {
         const f = &m.fighters[i];
+        if (!f.bot and (f.act.cuts() or f.act == .charge)) {
+            const until = if (f.act == .charge) turn_s else @min(spec(f.kit, f.act).open - tick, 0.16);
+            if (f.t > until + dt) return;
+            const delta = wrap(std.math.atan2(f.way.x, f.way.z) - f.yaw);
+            f.yaw = wrap(f.yaw + delta * @min(1, dt / @max(dt, until + dt - f.t)));
+            return;
+        }
         const rate: f32 = switch (f.act) {
             .idle, .block, .blocked => 11,
             .charge => 7,
@@ -1389,6 +1434,43 @@ const Lab = struct {
         return l.seen[@backingInt(k)];
     }
 };
+
+test "sword: movement steers the cut and lunge through eight directions" {
+    for (0..8) |i| {
+        const a = @as(f32, @floatFromInt(i)) * std.math.pi / 4;
+        const input = Input.of(-@sin(a), @cos(a), 0.59, Button.attack);
+        const way = input.way().normalize();
+        var l = Lab.duel(2.2);
+        l.m.fighters[1].body.pos = l.m.fighters[0].body.pos.add(way.scale(2.2));
+        l.in[0] = input;
+        l.run(1);
+        l.in[0] = .of(0, 0, 0.59, 0);
+        l.run(12);
+        const f = l.m.fighters[0];
+        try std.testing.expect(f.way.dot(way) > 0.99);
+        try std.testing.expect(math.flatDir(f.yaw).dot(way) > 0.99);
+        l.run(30);
+        try std.testing.expectEqual(1, l.count(.hit));
+    }
+}
+
+test "sword: a reverse swing ignores a forward lock and a buffered cut keeps its heading" {
+    var l = Lab.duel(2.2);
+    l.run(1);
+    try std.testing.expectEqual(1, l.m.fighters[0].foe);
+    l.in[0] = .of(0, -1, 0, Button.attack);
+    l.run(1);
+    l.in[0] = .{};
+    l.run(14);
+    try std.testing.expect(l.m.fighters[0].way.z < -0.99);
+    l.in[0] = .of(1, 0, 0, Button.attack);
+    l.run(1);
+    l.in[0] = .{};
+    l.run(18);
+    try std.testing.expectEqual(0, l.count(.hit));
+    try std.testing.expectEqual(Act.light2, l.m.fighters[0].act);
+    try std.testing.expect(l.m.fighters[0].way.x < -0.99);
+}
 
 test "sword: a press starts a cut on the same tick and lands once" {
     var l = Lab.duel(2.2);

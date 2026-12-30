@@ -497,6 +497,36 @@ pub const Guess = struct {
 
 const chatty = false;
 
+test "sword net: a queued diagonal cut keeps its direction across a snapshot" {
+    var u: Update = .{};
+    u.match = Match.init(.duel, .{ .at = .{ .y = @import("terrain.zig").height(0, 0) } });
+    for (0..2) |i| u.match.seat(i, .shield, 0, false);
+    u.match.begin();
+    while (u.match.phase != .fight) u.match.step(&u.inputs, &.{});
+    u.inputs[0] = .of(0, 1, 0, rules.Button.attack);
+    u.match.step(&u.inputs, &.{});
+    u.inputs[0] = .{};
+    for (0..13) |_| u.match.step(&u.inputs, &.{});
+    u.inputs[0] = .of(1, -1, 0.24, rules.Button.attack);
+    const expected = u.inputs[0].way().normalize();
+    u.match.step(&u.inputs, &.{});
+    u.inputs[0] = .{};
+    var w: net.Writer = .{};
+    u.write(&w);
+    var r: net.Reader = .{ .data = w.bytes() };
+    var copy = Update.read(&r);
+    try std.testing.expect(r.ok and r.at == w.len);
+    for (0..19) |_| {
+        u.match.step(&u.inputs, &.{});
+        copy.match.step(&copy.inputs, &.{});
+    }
+    for ([_]*const Match{ &u.match, &copy.match }) |m| {
+        const f = m.fighters[0];
+        try std.testing.expectEqual(rules.Act.light2, f.act);
+        try std.testing.expect(f.way.dot(expected) > 0.99);
+    }
+}
+
 test "sword net: a full match survives the wire and fits a packet" {
     var m = Match.init(.brawl, .{ .at = .{ .x = 25, .y = @import("terrain.zig").height(25, -39), .z = -39 } });
     var brains: [rules.max_fighters]@import("swordbot.zig").Brain = undefined;
