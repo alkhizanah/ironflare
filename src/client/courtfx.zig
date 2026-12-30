@@ -2,7 +2,6 @@ const std = @import("std");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
-const mesh = @import("mesh.zig");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const tennis = @import("tennis.zig");
@@ -14,7 +13,6 @@ const courtnet = @import("courtnet.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
-const Basis = mesh.Basis;
 const Fx = fx_mod.Fx;
 const View = fx_mod.View;
 const Game = game_mod.Game;
@@ -32,14 +30,14 @@ const steel_orange: [3]f32 = .{ 255, 122, 34 };
 const steel_yellow: [3]f32 = .{ 255, 196, 108 };
 const steel_white: [3]f32 = .{ 255, 236, 200 };
 
-const serve_tone: [3]f32 = .{ 255, 140, 30 };
+const serve_tone: [3]f32 = .{ 255, 195, 116 };
 const tones = std.enums.directEnumArray(tennis.Shot, [2][3]f32, 0, .{
-    .clear = .{ .{ 20, 120, 255 }, .{ 110, 60, 255 } },
-    .lift = .{ .{ 0, 214, 255 }, .{ 0, 224, 160 } },
-    .drop = .{ .{ 50, 236, 60 }, .{ 170, 244, 20 } },
-    .net = .{ .{ 255, 204, 10 }, .{ 255, 160, 0 } },
-    .drive = .{ .{ 255, 40, 190 }, .{ 196, 44, 255 } },
-    .smash = .{ .{ 255, 28, 24 }, .{ 255, 74, 0 } },
+    .clear = .{ .{ 74, 154, 252 }, .{ 123, 160, 255 } },
+    .lift = .{ .{ 65, 196, 253 }, .{ 96, 209, 235 } },
+    .drop = .{ .{ 242, 187, 107 }, .{ 255, 213, 154 } },
+    .net = .{ .{ 252, 208, 141 }, .{ 253, 181, 100 } },
+    .drive = .{ .{ 46, 183, 245 }, .{ 72, 149, 247 } },
+    .smash = .{ .{ 255, 119, 47 }, .{ 253, 155, 71 } },
 });
 
 var tone: [3]f32 = serve_tone;
@@ -84,6 +82,12 @@ fn recolour() void {
 }
 
 var glare_texture: ?rl.Texture2D = null;
+
+pub fn deinit() void {
+    @import("courtball.zig").deinit();
+    if (glare_texture) |tex| rl.UnloadTexture(tex);
+    glare_texture = null;
+}
 
 fn glare() rl.Texture2D {
     if (glare_texture) |tex| return tex;
@@ -157,24 +161,6 @@ pub fn solid(r: *gfx.Renderer, g: *const Game) void {
     courtnet.solid(r);
 }
 
-pub fn ballBasis(p: game_mod.Projectile) Basis {
-    const st = &tennis.state;
-
-    if (st.phase != .rally or p.vel.length() < 0.1) return Basis.yawed(p.spin);
-
-    const tail = p.vel.normalize().scale(-1);
-    const flat = Basis.facing(if (@abs(tail.y) > 0.98) .{ .x = 1 } else math.up.cross(tail).normalize());
-    const side = tail.cross(flat.z).normalize();
-    const sn = @sin(p.spin);
-    const cs = @cos(p.spin);
-    const front = flat.z.scale(cs).add(side.scale(sn));
-    const k = 1 - math.clamp01(st.hit_age / 0.13);
-    const long = 1 - 0.42 * k * @cos((1 - k) * 4.4);
-    const wide = 1 + 0.26 * k * @cos((1 - k) * 4.4);
-
-    return .{ .x = tail.cross(front).normalize().scale(wide), .y = tail.scale(long), .z = front.scale(wide) };
-}
-
 const Heat = struct { speed: f32, fuse: f32, hot: f32, pulse: f32 };
 
 fn heatOf(g: *const Game, p: game_mod.Projectile) Heat {
@@ -185,8 +171,9 @@ fn heatOf(g: *const Game, p: game_mod.Projectile) Heat {
     const speed = math.clamp01(p.vel.length() / 42);
     const fuse = math.clamp01(1 - st.due() / 0.7);
     const struck = math.clamp01(1 - since() / 0.5);
+    const release = math.clamp01(1 - @abs(since()) / 0.21);
 
-    return .{ .speed = speed, .fuse = fuse, .hot = math.clamp01(0.2 + 0.3 * speed + 0.4 * struck * (0.3 + 0.7 * st.force) + 0.4 * fuse * fuse), .pulse = 1 + 0.07 * fuse * @sin(g.time * 13) };
+    return .{ .speed = speed, .fuse = fuse, .hot = math.clamp01(0.2 + 0.3 * speed + 0.4 * struck * (0.3 + 0.7 * st.force) + 0.4 * fuse * fuse), .pulse = 1 + 0.52 * release * release + 0.07 * fuse * @sin(g.time * 13) };
 }
 
 fn since() f32 {
@@ -263,10 +250,10 @@ fn ember(k: f32, alpha: f32) void {
 
 fn trails(fx: Fx, v: View, h: Heat, core: f32) void {
     const st = &tennis.state;
-    const long = 0.5 + 0.1 * h.speed;
-    const most = 4 + 5 * h.speed;
-    const wide: f32 = core * (0.24 + 0.08 * h.speed);
-    const strong: f32 = 0.7 + 0.25 * h.speed;
+    const long = 0.33 + 0.1 * h.speed;
+    const most = 3 + 3 * h.speed;
+    const wide: f32 = core * (0.32 + 0.08 * h.speed) * h.pulse;
+    const strong: f32 = if (core == 1) 0.58 + 0.22 * h.speed else 0.92;
 
     if (st.phase == .rally) {
         trail(fx, v, &st.flight, st.t, long, most, wide, strong);
@@ -684,13 +671,9 @@ pub fn under(r: *gfx.Renderer, fx: Fx, v: View, g: *const Game) void {
         return;
     };
     const h = heatOf(g, p);
-    const shine = lit(fx);
 
     marks(fx, v, h);
     trails(fx, v, h, 1);
-    fx_mod.sprite(shine, v, p.pos, (0.95 + 0.25 * h.hot) * h.pulse, heated(0.25 + 0.3 * h.hot), 0.34 + 0.34 * h.hot);
-    sparks(fx, v);
-    shed(fx, v);
     timing(fx, v, g, p.pos);
 }
 
@@ -704,19 +687,20 @@ pub fn glow(plain: Fx, v: View, g: *const Game) void {
     const fx = lit(plain);
     const h = heatOf(g, p);
 
-    trails(plain, v, h, 0.42);
+    trails(plain, v, h, 0.32);
+    sparks(plain, v);
+    shed(plain, v);
 
     const floor = floorBelow(p.pos);
     const up = @max(0, p.pos.y - floor.y);
     const light = heated(0.3 + 0.4 * h.hot);
-    const face = v.eye.sub(p.pos).normalize().scale(0.27);
+    const wake = p.pos.sub(p.vel.normalize().scale(0.14));
 
     pool(fx, floor, 0.9 + 0.55 * up, light, (0.3 + 0.3 * h.hot) / (1 + up * up * 0.3));
     netShine(fx, v, p.pos, light, 0.5 + 0.3 * h.hot);
-    fx_mod.sprite(fx, v, p.pos, (1.5 + 0.7 * h.hot) * h.pulse, heated(0.25 + 0.2 * h.hot), 0.2 + 0.2 * h.hot);
-    fx_mod.sprite(fx, v, p.pos, (0.72 + 0.2 * h.hot) * h.pulse, heated(0.3 + 0.35 * h.hot), 0.5 + 0.35 * h.hot);
-    fx_mod.sprite(fx, v, p.pos.add(face), 0.66, heated(0.25 + 0.35 * h.hot), 0.4 + 0.35 * h.hot);
-    fx_mod.sprite(fx, v, p.pos.add(face), 0.36, heated(0.4 + 0.6 * h.hot), 0.2 + 0.36 * h.hot);
+    fx_mod.sprite(fx, v, p.pos, (1.3 + 0.55 * h.hot) * h.pulse, tone, 0.19 + 0.23 * h.hot);
+    fx_mod.sprite(fx, v, p.pos, 0.68 * h.pulse, light, 0.55 + 0.35 * h.hot);
+    if (h.speed > 0.01) fx_mod.sprite(fx, v, wake, 0.44 * h.pulse, heated(0.76), 0.44 + 0.48 * h.hot);
     impact(fx, v);
 
     for (0..tennis.slots) |i| {

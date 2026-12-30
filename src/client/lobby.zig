@@ -1600,7 +1600,7 @@ fn foundText() [:0]const u8 {
 
     if (net.jet_room) return "Choose your jet before joining";
     if (net.survival_live) return "Hold out together against waves of robots";
-    if (tennis.on) return "Keep the grenade off your side of the court";
+    if (tennis.on) return "Keep the ball from landing on your side";
     if (net.clockKnown() and net.clock.phase == .waiting) return "The round starts when the first player enters";
 
     return "The match is already running, jump in";

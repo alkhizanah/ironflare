@@ -1876,6 +1876,7 @@ pub fn main() void {
     memlog.at("audio");
     defer audio.deinit();
     defer @import("waterfx.zig").deinit();
+    defer @import("courtfx.zig").deinit();
 
     _ = rl.SetGamepadMappings(controller_db);
     rl.SetWindowMinSize(640, 360);

@@ -458,7 +458,7 @@ fn header(c: frame.Chrome) bool {
     switch (kind) {
         .fight => frame.heading(c, c.titleX(), "PLAY OFFLINE", "Against bots", 600 * c.s, e),
         .battle => frame.heading(c, c.titleX(), "BATTLE", if (squad == 1) "Pick a vehicle, first team to 40 kills" else "Pick a vehicle, first to 15 kills", 600 * c.s, e),
-        .tennis => frame.heading(c, c.titleX(), "GRENADE BADMINTON", "Keep it off your floor, first to 7", 600 * c.s, e),
+        .tennis => frame.heading(c, c.titleX(), "BADMINTON", "Land the ball on their side, first to 7", 600 * c.s, e),
         .sword => frame.heading(c, c.titleX(), "SWORD MODE", if (settings.sword_brawl) "Everyone alone, first to 10 kills" else "One against one, first to 3 rounds", 600 * c.s, e),
     }
 

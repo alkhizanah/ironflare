@@ -1259,7 +1259,7 @@ fn drawViewGun(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
 }
 
 const grenade_scale = 1.8;
-const ball_scale = 2.7;
+const courtball = @import("courtball.zig");
 
 fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis, scale: f32) void {
     const near = gfx.pixelSize(at, 0.1 * scale) >= 40;
@@ -2748,7 +2748,12 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         switch (p.kind) {
             .rocket => drawRocket(r, models, arts, p),
-            .grenade => drawGrenade(r, models, p.pos, if (p.ball) courtfx.ballBasis(p) else Basis.yawed(p.spin), if (p.ball) ball_scale else grenade_scale),
+            .grenade => if (!p.ball)
+                drawGrenade(r, models, p.pos, Basis.yawed(p.spin), grenade_scale)
+            else if (casting)
+                r.draw(models.orb, mesh.transform(p.pos, Basis.world, courtball.radius / 0.16), true)
+            else
+                courtball.draw(r, p.pos, v.eye, v.forward, v.up),
             .orb => r.draw(models.orb, mesh.transform(p.pos, Basis.world, 1), true),
             .fireball => {},
             .gun => if (p.item) |item| drawGun(r, models, arts, item.weapon, p.pos, rotateBasis(Basis.facing(p.heading), Basis.facing(p.heading).x, p.spin * 1.5), 1.4 * shownScale(item.weapon)),
