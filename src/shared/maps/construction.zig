@@ -1045,7 +1045,7 @@ fn pitSite(b: *Builder) void {
     while (x < pit[2] - 2) : (x += 3.4) {
         if (@mod(x - pit[0], 13.6) > 7) continue;
 
-        b.putAt(kit.of(.tplate), vec(x, 0.02, pit[3] - 1.2), 0, 1.4);
+        b.putAt(kit.of(.tplate), vec(x, 0.02, pit[3] - 1), 0, 1.34);
     }
 
     b.solid(.{ .box = .{ .min = vec(pit[0], -0.6, pit[3] - 2.4), .max = vec(pit[2], 0.05, pit[3] + 0.2) } });
@@ -1066,12 +1066,12 @@ fn pitSite(b: *Builder) void {
 
     pp(b, .core, -4, 2, 0);
     pp(b, .core, 4, -2, 0);
-    pp(b, .skip, 18.5, -17.5, 0);
-    pp(b, .genset, 20, 18, half_pi + 0.05);
+    pp(b, .skip, 18.0, -17.5, 0);
+    pp(b, .genset, 19.2, 18, half_pi + 0.05);
     pp(b, .pallet, 8, 18, 0);
     pp(b, .bag, -14, 17, 0.3);
     pp(b, .pipes, -4, 18, 0);
-    pp(b, .lamp, 20, -12.5, 0.6);
+    pp(b, .lamp, 19.6, -12.5, 0.6);
     putS(b, .spoil, pit_c[0] + 22 * pit_k, pit_c[1] + 2 * pit_k, 0.4, 2.4);
     putS(b, .spoil, pit_c[0] - 22 * pit_k, pit_c[1] + 14 * pit_k, 1.4, 2.0);
 
@@ -1090,12 +1090,12 @@ fn frameSite(b: *Builder) void {
 
     structure(b, .frame, &S.frame, fx, 0, fz, 0);
     at(b, .pallet, fx + 6, 3.6, fz + 1, 0);
-    at(b, .scafstack, fx + 10, 3.6, fz + 6, half_pi);
-    b.putAt(kit.of(.vault), vec(fx + 4.4, 3.6, fz + 8.2), 0, 1.25);
+    at(b, .scafstack, fx + 8.8, 3.6, fz + 6, half_pi);
+    b.putAt(kit.of(.vault), vec(fx + 5.8, 3.6, fz + 8.2), 0, 1.25);
     at(b, .pallet, fx + 6, 7.2, fz + 5, 0.3);
     at(b, .genset, fx + 9, 0, fz + 5, 0);
-    at(b, .precast, fx + 4, 0, fz + 9, 0);
-    at(b, .drums, fx + 14, 0, fz + 1, 0);
+    at(b, .precast, fx + 4, 0, fz + 8.6, 0);
+    at(b, .drums, fx + 14, 0, fz + 0.3, 0);
     put(b, .rebar, fx + 24, fz + 4, half_pi);
     put(b, .precast, fx + 6, fz - 12, half_pi);
     put(b, .precast, fx + 16, fz - 9, 0);
@@ -1111,7 +1111,7 @@ fn tower2Site(b: *Builder) void {
     b.scenery.append(b.gpa, .{ .kind = kit.of(.wraptubes), .pos = vec(tx, 0, tz), .yaw = 0, .scale = 1 }) catch return;
     at(b, .pallet, tx + 3, F[0], tz + 3, 0);
     at(b, .drums, tx - 2, F[0], tz - 1, 0);
-    at(b, .timber, tx + 4, F[2], tz + 2, half_pi);
+    at(b, .timber, tx + 4, F[2], tz - 4, half_pi);
     at(b, .mixer, tx - 5, F[2], tz - 2, 0.6);
     at(b, .rebar, tx - 5, F[3], tz + 3, 0);
 }
@@ -1129,7 +1129,7 @@ fn containerYard(b: *Builder) void {
     put(b, .drums, -60, 12, 0);
     put(b, .pallet, -60, -6, 0);
     put(b, .pallet, -58.6, -6.2, 0.1);
-    put(b, .timber, -60, 30, 0);
+    put(b, .timber, -60, 29.3, 0);
     structure(b, .crane, &S.crane, -62, 0, 36, 1.83);
 }
 
@@ -1148,7 +1148,7 @@ fn roadside(b: *Builder) void {
         put(b, .barrier, gate_x + 7, z, half_pi);
     }
 
-    put(b, .sign, gate_x + 7, -48, half_pi);
+    put(b, .sign, gate_x + 6.1, -48, half_pi);
 }
 
 const reserved = [_]Rect{
@@ -1181,8 +1181,8 @@ fn clusterK(b: *Builder, x: f32, z: f32, yaw: f32, kind: usize) void {
     const P = struct { k: K, x: f32, z: f32, y: f32 = 0 };
     const sets = [8][]const P{
         &.{ .{ .k = .pallet, .x = -1, .z = 0 }, .{ .k = .pallet, .x = 0.3, .z = 0 }, .{ .k = .pallet, .x = -0.4, .z = 1.2 }, .{ .k = .bag, .x = 1.6, .z = 0.8 }, .{ .k = .bag, .x = 2.0, .z = -0.5 }, .{ .k = .drums, .x = -2.6, .z = 0.4 } },
-        &.{ .{ .k = .blocks, .x = 0, .z = 0 }, .{ .k = .spool, .x = 0.5, .z = 1.6 }, .{ .k = .drums, .x = -2.4, .z = 1.5 } },
-        &.{ .{ .k = .timber, .x = 0, .z = 0 }, .{ .k = .timber, .x = 0, .z = 2.2 }, .{ .k = .scafstack, .x = 0, .z = -1.8 }, .{ .k = .bag, .x = 2.8, .z = 1 } },
+        &.{ .{ .k = .blocks, .x = 0, .z = 0 }, .{ .k = .spool, .x = 0.5, .z = 1.9 }, .{ .k = .drums, .x = -2.4, .z = 1.5 } },
+        &.{ .{ .k = .timber, .x = 0, .z = 0 }, .{ .k = .timber, .x = 0, .z = 2.2 }, .{ .k = .scafstack, .x = 0, .z = -2.1 }, .{ .k = .bag, .x = 2.8, .z = 1 } },
         &.{ .{ .k = .skip, .x = 0, .z = 0 }, .{ .k = .bag, .x = 2.6, .z = 0.2 }, .{ .k = .bag, .x = 2.4, .z = 1.3 }, .{ .k = .cone, .x = -2.6, .z = 1.2 }, .{ .k = .cone, .x = -2.2, .z = -1.2 } },
         &.{ .{ .k = .pipes, .x = 0, .z = 0 }, .{ .k = .pipes, .x = 0, .z = 2.6 }, .{ .k = .spool, .x = 2.8, .z = 1.2 } },
         &.{ .{ .k = .precast, .x = 0, .z = 0 }, .{ .k = .precast, .x = 0, .z = 0, .y = 0.9 }, .{ .k = .precast, .x = 0, .z = 1.8 }, .{ .k = .rebar, .x = 3.2, .z = 0.8 } },
@@ -1374,8 +1374,8 @@ fn earthBank(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     lp(b, .spoil, cx, cz, yaw, -2, 1, -0.3, 0.4, 2.2);
     lp(b, .sandbags, cx, cz, yaw, -2, -5, 0, 0, 1);
     lp(b, .tplate, cx, cz, yaw, 3, -1, 0.02, 0.2, 1.4);
-    lp(b, .cone, cx, cz, yaw, 4.5, -1.5, 0, 0, 1);
-    lp(b, .cone, cx, cz, yaw, 1.5, 0.5, 0, 0, 1);
+    lp(b, .cone, cx, cz, yaw, 5.15, -1.5, 0, 0, 1);
+    lp(b, .cone, cx, cz, yaw, 1.5, 0.9, 0, 0, 1);
     lp(b, .lights, cx, cz, yaw, -7, 4, 0, 0, 1);
 }
 
@@ -1393,9 +1393,9 @@ fn pitCover(b: *Builder) void {
 
     for ([_][3]f32{ .{ -21, 20, 0 }, .{ 12.5, -14.5, 0.3 }, .{ 7, 14, 0 }, .{ -19, -4, half_pi } }) |q| pp(b, .sandbags, q[0], q[1], q[2]);
 
-    for ([_][2]f32{ .{ -15, 10 }, .{ -14.4, 8.8 } }) |q| pp(b, .ibc, q[0], q[1], 0.2);
+    for ([_][2]f32{ .{ -15, 10 }, .{ -14.4, 8.1 } }) |q| pp(b, .ibc, q[0], q[1], 0.2);
 
-    for ([_][2]f32{ .{ 9, -18 }, .{ 10.2, -18 } }) |q| pp(b, .wrap, q[0], q[1], 0);
+    for ([_][2]f32{ .{ 8.7, -17.5 }, .{ 10.3, -17.5 } }) |q| pp(b, .wrap, q[0], q[1], 0);
 
     const bays = [_][2]f32{ .{ pit_c[0] - 9 * pit_k, pit_c[1] - 20 * pit_k }, .{ pit_c[0] + 15 * pit_k, pit_c[1] + 18 * pit_k } };
 
@@ -1408,14 +1408,15 @@ fn pitCover(b: *Builder) void {
         }
     }
 
-    const sz = pit[3] - 3.5;
+    const sx = pit_c[0] - 13;
+    const sz = pit[3] - 3.94;
 
-    for ([_]f32{ -14, -10, -6 }) |dx| {
-        b.putAt(kit.of(.scaffold), vec(pit_c[0] + dx, fy, sz), 0, 1);
-        b.putAt(kit.of(.scaffold), vec(pit_c[0] + dx, fy + 3.1, sz), 0, 1);
+    for ([_]f32{ -4, 0, 4 }) |dx| {
+        b.putAt(kit.of(.scaffold), vec(sx + dx, fy, sz), 0, 1);
+        b.putAt(kit.of(.scaffold), vec(sx + dx, fy + 3.1, sz), 0, 1);
     }
 
-    api.box(b, pit_c[0] - 16, fy - 0.5, sz - 0.8, pit_c[0] - 4, fy + 6.2, sz + 0.8);
+    api.box(b, sx - 6, fy - 0.5, sz - 0.8, sx + 6, fy + 6.2, sz + 0.8);
 }
 
 fn roadDressing(b: *Builder) void {
@@ -1538,7 +1539,7 @@ fn frameDressing(b: *Builder) void {
 }
 
 fn yardDressing(b: *Builder) void {
-    for ([_][4]f32{ .{ -65, -11, 0, 0 }, .{ -63.6, -10.4, 0.2, 1 }, .{ -65, 2.5, 0, 2 }, .{ -63.7, 2.6, 0.1, 2 }, .{ -64.6, 3.8, 0.4, 3 }, .{ -54.6, -9.6, 0, 4 }, .{ -55.6, -9.6, 0.1, 4 }, .{ -55, 13, half_pi, 5 }, .{ -65.2, 13.2, 0, 1 } }) |q| {
+    for ([_][4]f32{ .{ -65, -11, 0, 0 }, .{ -63.6, -10.4, 0.2, 1 }, .{ -65, 2.5, 0, 2 }, .{ -63.7, 2.6, 0.1, 2 }, .{ -64.6, 3.8, 0.4, 3 }, .{ -54.6, -9.6, 0, 4 }, .{ -55.85, -9.6, 0.1, 4 }, .{ -55, 13, half_pi, 5 }, .{ -65.2, 13.2, 0, 1 } }) |q| {
         const kind: K = switch (@as(u8, @intFromFloat(q[3]))) {
             0, 1 => .ibc,
             2 => .pallet,
@@ -1554,7 +1555,7 @@ fn yardDressing(b: *Builder) void {
 fn rebarYard(b: *Builder, cx: f32, cz: f32) void {
     addPad(cx, cz, 8, 5, 2);
 
-    for ([_][4]f32{ .{ -5, -1, 0, 0 }, .{ -0.2, -0.9, -0.05, 0 }, .{ 3.2, -1, 0, 1 }, .{ -4, 2.6, half_pi, 2 }, .{ 1, 2.8, 0, 3 }, .{ 2.3, 2.9, 0.1, 3 }, .{ 5.6, 2.4, 0.5, 4 } }) |q| {
+    for ([_][4]f32{ .{ -5, -1, 0, 0 }, .{ -0.2, -0.9, -0.05, 0 }, .{ 3.2, -0.7, 0, 1 }, .{ -4, 2.6, half_pi, 2 }, .{ 1, 2.8, 0, 3 }, .{ 2.3, 2.9, 0.1, 3 }, .{ 5.6, 2.4, 0.5, 4 } }) |q| {
         const kind: K = switch (@as(u8, @intFromFloat(q[3]))) {
             0 => .rebar,
             1 => .precast,
@@ -1566,7 +1567,7 @@ fn rebarYard(b: *Builder, cx: f32, cz: f32) void {
         lp(b, kind, cx, cz, 0, q[0], q[1], 0, q[2], 1);
     }
 
-    lp(b, .precast, cx, cz, 0, 3.2, -1, 0.9, 0.06, 1);
+    lp(b, .precast, cx, cz, 0, 3.2, -0.7, 0.9, 0.06, 1);
 }
 
 fn detail(b: *Builder) void {
@@ -1582,9 +1583,9 @@ fn detail(b: *Builder) void {
     craneFeet(b);
     frameDressing(b);
     yardDressing(b);
-    put(b, .scafstack, 37.5, -54.2, 0.1);
+    put(b, .scafstack, 37.5, -53.8, 0.1);
     put(b, .rebar, 49.5, -22.8, 0);
-    put(b, .lamp, 8.5, 50.2, -1.0);
+    put(b, .lamp, 9.1, 50.2, -1.0);
     clutter(b);
 }
 
@@ -1615,7 +1616,7 @@ const rubble_fields = [_]Rubble{
 };
 
 fn clutter(b: *Builder) void {
-    for ([_]f32{ -30.5, -22, -13, -4, 5, 14, 23, 32 }) |x| strew(b, .lanepost, x, 44.5, x * 0.7, 1, 0);
+    for ([_]f32{ -30.5, -22, -13, -4, 5, 14, 23, 35 }) |x| strew(b, .lanepost, x, 44.5, x * 0.7, 1, 0);
 
     for ([_]f32{ -15, -6, 3, 12, 21 }) |x| strew(b, .lanepost, x, 35.4, x * 0.9, 1, 0);
 
