@@ -3,6 +3,7 @@ const grid = @import("grid.zig");
 const math = @import("math.zig");
 const map = @import("map.zig");
 const terrain = @import("terrain.zig");
+const battle_ground = @import("maps/battle_ground.zig");
 const longtravel = @import("longtravel.zig");
 const rush = @import("rush.zig");
 const ramps = @import("ramps.zig");
@@ -195,6 +196,7 @@ pub const Spec = struct {
     grip: f32 = 8,
     hp: f32,
     cab: ?f32 = null,
+    seat_x: f32 = 0.36,
     tilt: f32 = lean_cap,
     open: bool = true,
 
@@ -231,6 +233,9 @@ pub const specs = [_]Spec{
     .{ .name = "Dunestorm", .open = false, .length = 3.62, .width = 2.14, .height = 1.60, .seat = 0.44, .wheel = 0.355, .top_speed = 42.0, .accel = 16.4, .steer = 0.52, .grip = 9.6, .hp = 640, .cab = -0.12 },
     .{ .name = "Ridgeback", .open = false, .length = 3.70, .width = 2.14, .height = 2.10, .seat = 0.92, .wheel = 0.565, .top_speed = 39.5, .accel = 15.8, .steer = 0.52, .grip = 9.8, .hp = 820, .cab = -0.16 },
     .{ .name = "Sandviper", .open = false, .length = 3.98, .width = 2.12, .height = 1.66, .seat = 0.50, .wheel = 0.46, .top_speed = 41.0, .accel = 16.0, .steer = 0.51, .grip = 9.8, .hp = 880, .cab = -0.05 },
+    .{ .name = "Elysium Veloce", .length = 4.70, .width = 2.03, .height = 1.18, .seat = 0.33, .wheel = 0.370, .top_speed = 47.8, .accel = 15.6, .steer = 0.50, .grip = 10.7, .hp = 620 },
+    .{ .name = "Midnight Longtail", .length = 4.90, .width = 2.02, .height = 1.22, .seat = 0.335, .wheel = 0.360, .top_speed = 49.0, .accel = 14.9, .steer = 0.48, .grip = 10.2, .hp = 635 },
+    .{ .name = "Bio-Manta", .length = 4.76, .width = 2.08, .height = 1.16, .seat = 0.305, .cab = -0.105, .seat_x = 0.29, .wheel = 0.370, .top_speed = 46.3, .accel = 16.2, .steer = 0.52, .grip = 10.9, .hp = 600 },
 };
 
 pub const Handling = struct {
@@ -378,7 +383,7 @@ pub const wreck_time: f32 = 14;
 
 pub const count = specs.len;
 
-pub const arches = [_][2]f32{
+pub const arches: [count][2]f32 = [_][2]f32{
     .{ 0.044, 0.055 },
     .{ 0.06, 0.08 },
     .{ 0.055, 0.06 },
@@ -397,9 +402,12 @@ pub const arches = [_][2]f32{
     .{ 0.185, 0.185 },
     .{ 0.19, 0.19 },
     .{ 0.165, 0.165 },
+    .{ 0.030, 0.035 },
+    .{ 0.032, 0.033 },
+    .{ 0.030, 0.034 },
 };
 
-pub const axles = [_][2]Vec3{
+pub const axles = [count][2]Vec3{
     .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
     .{ .{ .x = -0.798, .y = 0.334, .z = 1.214 }, .{ .x = -0.798, .y = 0.334, .z = -1.440 } },
     .{ .{ .x = -0.819, .y = 0.335, .z = 1.227 }, .{ .x = -0.844, .y = 0.350, .z = -1.473 } },
@@ -427,6 +435,9 @@ pub const axles = [_][2]Vec3{
     .{ .{ .x = -0.9, .y = 0.355, .z = 1.33 }, .{ .x = -0.87, .y = 0.47, .z = -1.13 } },
     .{ .{ .x = -0.86, .y = 0.565, .z = 1.24 }, .{ .x = -0.86, .y = 0.565, .z = -1.24 } },
     .{ .{ .x = -0.9, .y = 0.46, .z = 1.38 }, .{ .x = -0.9, .y = 0.46, .z = -1.36 } },
+    .{ .{ .x = -0.866, .y = 0.370, .z = 1.36 }, .{ .x = -0.866, .y = 0.370, .z = -1.55 } },
+    .{ .{ .x = -0.862, .y = 0.360, .z = 1.39 }, .{ .x = -0.862, .y = 0.360, .z = -1.35 } },
+    .{ .{ .x = -0.873, .y = 0.370, .z = 1.375 }, .{ .x = -0.881, .y = 0.370, .z = -1.585 } },
 };
 
 pub const flat_time: f32 = 3;
@@ -772,7 +783,7 @@ const Contact = struct {
 };
 
 fn bankAt(pieces: []const map.Piece, v: Vehicle, base: Vec3, climb: f32, lane: ?u16) f32 {
-    const side = v.right().scale(0.45);
+    const side = v.right().scale(0.45 * battle_ground.bankSign());
     const left = groundAt(pieces, base.sub(side), 0.05, climb, lane);
     const right = groundAt(pieces, base.add(side), 0.05, climb, lane);
 
@@ -790,7 +801,7 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const half_l = s.length * 0.34;
     const half_w: f32 = if (two) 0 else s.width * 0.4;
     const f = v.nose().scale(half_l);
-    const r = v.flank().scale(half_w);
+    const r = v.flank().scale(half_w * battle_ground.bankSign());
     const pr: f32 = if (two) 0.12 else 0.18;
     const shoulder = terrain.roadDistance(base.x, base.z);
     const lane = if (v.racing and shoulder < terrain.road_half + 3) race_route.track.onto(base.x, base.z, v.lane) else null;
@@ -842,6 +853,12 @@ const foot_lift: f32 = 0.6;
 const foot_rate: f32 = 23;
 const bike_limit: f32 = 22;
 const hard_landing: f32 = 14;
+
+fn supportBody(v: *Vehicle) void {
+    const soil = battle_ground.support(v.pos, v.yaw, v.ground_pitch, v.ground_roll, axles[v.kind], false);
+    v.raised = @max(0, soil - v.pos.y);
+    v.pos.y += v.raised;
+}
 
 fn clearance(v: Vehicle, touch: Contact) f32 {
     const s = v.spec();
@@ -1942,7 +1959,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         if (v.occupied and (throttle != 0 or @abs(v.speed) > stick.hold_speed)) {
             v.speed -= gravity * stick.slope_share * slope * dt;
 
-            if (!two) v.side -= gravity * stick.slope_share * @sin(v.ground_roll) * dt;
+            if (!two) v.side -= gravity * stick.slope_share * @sin(v.ground_roll) * dt * battle_ground.bankSign();
         }
 
         const thrust = driftThrust(v.*);
@@ -2286,7 +2303,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
             v.pos.y = @max(low, clearance(v.*, touch));
             v.raised = v.pos.y - low;
-        }
+        } else if (!v.racing) supportBody(v);
     } else if (v.rush.air != .none) {
         rush.flightPitch(v, dt);
         v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 3);
@@ -2653,6 +2670,7 @@ pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
     v.raised = 0;
     v.aloft = 0;
     v.load = 1;
+    if (!v.racing) supportBody(v);
     v.remember();
     v.lean = if (v.twoWheeled() and !v.occupied) stand_lean else 0;
     v.wheelie = 0;

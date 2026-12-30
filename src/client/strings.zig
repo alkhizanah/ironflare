@@ -207,7 +207,7 @@ fn facets(r: *gfx.Renderer, slot: usize, at: Vec3, b: Basis) void {
     const u = half.dot(b.y);
     const v = -half.dot(b.z);
     const sweep = tennis.state.swings[slot].since();
-    const strike = math.clamp01(1 - @abs(sweep) * 3.3);
+    const contact = math.clamp01(1 - @abs(sweep) * 3.3);
     const t = r.sea_time + @as(f32, @floatFromInt(slot)) * 0.43;
     const face = centre.add(b.x.scale(std.math.copysign(@as(f32, 0.0118), side)));
     if (glint_texture == null) glint_texture = facetTexture();
@@ -223,7 +223,7 @@ fn facets(r: *gfx.Renderer, slot: usize, at: Vec3, b: Basis) void {
         const phase = t * (2.7 + k * 0.37) + k * 2.21 + turn * 4.6;
         const pulse = 0.5 + 0.5 * @cos(phase);
         const flash = pulse * pulse * pulse;
-        const gain = lit * (0.92 + 0.35 * strike) * flash;
+        const gain = lit * (0.92 + 0.35 * contact) * flash;
         if (gain < 0.045) continue;
         const a = angle + 0.62 * turn + 0.14 * @sin(phase);
         const x = @cos(a);
@@ -245,8 +245,106 @@ fn facets(r: *gfx.Renderer, slot: usize, at: Vec3, b: Basis) void {
     r.blend(false);
 }
 
+var prism_texture: ?rl.Texture2D = null;
+
+pub fn dropPrism() void {
+    if (prism_texture) |tex| rl.UnloadTexture(tex);
+    prism_texture = null;
+}
+
+fn prismTexture() rl.Texture2D {
+    const w = 160;
+    const h = 128;
+    var data: [h][w][4]u8 = undefined;
+    for (&data, 0..) |*row, j| {
+        for (row, 0..) |*point, i| {
+            const col: f32 = @as(f32, @floatFromInt(i)) + 0.5;
+            const y: f32 = @as(f32, @floatFromInt(j)) + 0.5;
+            var a: f32 = 0;
+            if (i < 128) {
+                const u = (col - 64) / 47;
+                const v = (y - 64) / 47;
+                const r = @sqrt(u * u + v * v);
+                const d = @abs(1 - r);
+                const wire = @min(@abs(u - 0.24 * @round(u / 0.24)), @abs(v - 0.24 * @round(v / 0.24)));
+                const grid = math.clamp01(1 - wire * 51) * math.clamp01((1 - r) * 16);
+                a = 0.76 / (1 + 620 * d * d) + 0.35 * math.clamp01(1 - d * 3) + 0.53 * grid + 0.10 * math.clamp01(1 - r);
+            } else if (j < 32) {
+                const u = (col - 144) / 16;
+                const v = (y - 16) / 16;
+                const r2 = u * u + v * v;
+                const x = @min(@abs(u + 0.23 * v), @abs(v - 0.23 * u));
+                a = math.clamp01(1 - r2) * (1.45 / (1 + 350 * x * x) + 1.3 / (1 + 55 * r2));
+            }
+            point.* = .{ 255, 255, 255, @intFromFloat(255 * math.clamp01(a)) };
+        }
+    }
+    const tex = rl.LoadTextureFromImage(.{ .data = &data, .width = w, .height = h, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 });
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_BILINEAR);
+    rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
+    return tex;
+}
+
+fn strike(r: *gfx.Renderer, slot: usize, origin: Vec3, b: Basis) void {
+    const st = &tennis.state;
+    if (r.phase != .main or !tennis.active() or st.phase != .rally or st.hit_by != slot or st.hit_age < 0 or st.hit_age >= 0.16) return;
+    const style = tennis.racketStyle(slot);
+    const classic = @import("gunart.zig").classicStrings(slot);
+    const wide: f32 = if (classic) half_wide else switch (style) {
+        2 => 0.158,
+        3 => 0.137,
+        5 => 0.15,
+        else => 0.16,
+    };
+    const tall: f32 = if (classic) half_long else if (style == 3) 0.129 else 0.147;
+    const centre = origin.add(b.z.scale(if (classic) middle else middle - 0.010));
+    const side = gfx.cullEye().sub(centre).dot(b.x);
+    const face = centre.add(b.x.scale(std.math.copysign(@as(f32, 0.0165), side)));
+    const x = b.y.scale(wide);
+    const y = b.z.scale(-tall);
+    const rx = x.scale(64.0 / 47.0);
+    const ry = y.scale(64.0 / 47.0);
+    const fade = 1 - st.hit_age / 0.16;
+    const hue = if (st.prism.perfect) [3]f32{ 255, 171, 56 } else st.prism.tint;
+    if (prism_texture == null) prism_texture = prismTexture();
+    r.blend(true);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+    rlgl.rlSetTexture(prism_texture.?.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    rlgl.rlColor4ub(@intFromFloat(hue[0]), @intFromFloat(hue[1]), @intFromFloat(hue[2]), @intFromFloat(255 * fade));
+    corner(face.sub(rx).sub(ry), 0, 0);
+    corner(face.sub(rx).add(ry), 0, 1);
+    corner(face.add(rx).add(ry), 0.797, 1);
+    corner(face.add(rx).sub(ry), 0.797, 0);
+    for (0..13) |i| {
+        const f: f32 = @floatFromInt(i);
+        const k = 0.5 + 0.5 * @sin(54 * st.hit_age + f * 3.7);
+        const light = k * k * k * fade;
+        if (light < 0.025) continue;
+        const a = 2.4 * f + 0.8 * @as(f32, @floatFromInt(st.prism.strikes));
+        const reach: f32 = if (i < 8) 0.94 else 0.63;
+        const p = face.add(x.scale(@cos(a) * reach)).add(y.scale(@sin(a) * reach));
+        const u = x.scale(0.23 + 0.53 * k);
+        const v = y.scale(0.12 + 0.24 * k);
+        rlgl.rlColor4ub(255, 255, 250, @intFromFloat(255 * light));
+        corner(p.sub(u).sub(v), 0.803, 0);
+        corner(p.sub(u).add(v), 0.803, 0.246);
+        corner(p.add(u).add(v), 1, 0.246);
+        corner(p.add(u).sub(v), 1, 0);
+    }
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+    rl.EndBlendMode();
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    r.blend(false);
+}
+
 pub fn draw(r: *gfx.Renderer, slot: usize, origin: Vec3, basis: Basis, own: bool) void {
     if (r.phase == .shadow) return;
+    defer strike(r, slot, origin, basis);
     if (!@import("gunart.zig").classicStrings(slot)) {
         if (r.phase == .main and slot < tennis.state.swings.len and tennis.racketStyle(slot) == manta_style) facets(r, slot, origin, basis);
         return;

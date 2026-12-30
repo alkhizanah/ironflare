@@ -106,6 +106,7 @@ const Claim = struct {
 const Outgoing = struct {
     ev: net.Event,
     sent: u8 = 0,
+    pair_start: bool = false,
 };
 
 const Kill = struct {
@@ -489,7 +490,7 @@ fn begin(kind: Ask) void {
 }
 
 pub fn create(m: u8) void {
-    if (m == @backingInt(shared.terrain.Map.retired_lab)) {
+    if (!shared.maps.roomAllowed(m)) {
         status = .rejected;
         reason = .bad_map;
 
@@ -785,6 +786,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     if (!complete or n != nonce) return;
 
     if (status == .joined and h.code == code) {
+        if (m != map or !shared.maps.roomAllowed(m)) return;
         token = h.token;
         slot = s;
         game_mod.my_slot = s;
@@ -794,7 +796,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
 
     if (status != .waiting) return;
 
-    if (sky >= shared.environment.choices.len or (active and (sky != @backingInt(environment) or m != map)) or m >= std.enums.values(shared.terrain.Map).len or m == @backingInt(shared.terrain.Map.retired_lab)) {
+    if (sky >= shared.environment.choices.len or (active and (sky != @backingInt(environment) or m != map)) or !shared.maps.roomAllowed(m)) {
         code = h.code;
         token = h.token;
         leave();
@@ -1148,10 +1150,21 @@ fn queueHit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool, hull:
 
     marked_at[index] = now();
 
-    if (claim_count > 0) {
-        const last = &claims[claim_count - 1];
+    const paired = hull and amount == shared.carguns.paired_damage;
+    if (paired and claim_count + 1 >= claims.len) {
+        for (claims[0..claim_count]) |*cl| {
+            if (cl.sent != 0 or !cl.hit.hull or cl.hit.target != target or cl.hit.amount != shared.carguns.paired_damage) continue;
+            if (cl.hit.shot != game_mod.hit_shot or cl.hit.soft != game_mod.hit_soft or cl.hit.view != renderTime()) continue;
+            cl.hit.amount += amount;
+            return;
+        }
+    }
 
-        if (last.sent == 0 and last.hit.target == target and last.hit.hull == hull and last.hit.splash == splash and last.hit.shot == game_mod.hit_shot and last.hit.soft == game_mod.hit_soft) {
+    if (claim_count > 0 and !paired) {
+        const last = &claims[claim_count - 1];
+        const missile = hull and (last.hit.amount == shared.carguns.paired_damage or last.hit.amount == shared.carguns.damage);
+
+        if (!missile and last.sent == 0 and last.hit.target == target and last.hit.hull == hull and last.hit.splash == splash and last.hit.shot == game_mod.hit_shot and last.hit.soft == game_mod.hit_soft) {
             last.hit.amount += amount;
             last.hit.head = last.hit.head or head;
 
@@ -1194,12 +1207,42 @@ fn queue(e: net.Event) void {
     next_event +%= 1;
 
     if (outbox_count == outbox.len) {
-        std.mem.copyForwards(Outgoing, outbox[0 .. outbox.len - 1], outbox[1..]);
-        outbox_count -= 1;
+        const discard: usize = if (outbox[0].pair_start) 2 else 1;
+        outbox_count -= discard;
+        std.mem.copyForwards(Outgoing, outbox[0..outbox_count], outbox[discard..]);
     }
 
     outbox[outbox_count] = .{ .ev = ev };
     outbox_count += 1;
+}
+
+pub fn roomForPair() bool {
+    return status == .joined and outbox_count + 2 <= outbox.len;
+}
+
+pub fn groupPair() void {
+    std.debug.assert(outbox_count >= 2);
+    outbox[outbox_count - 2].pair_start = true;
+}
+
+fn writeEvents(in: *net.Input) bool {
+    var available = @min(outbox_count, net.max_out_events - in.event_count);
+    if (available > 0 and outbox[available - 1].pair_start) available -= 1;
+    var keep: usize = 0;
+    var pending = false;
+    for (outbox[0..outbox_count], 0..) |*o, i| {
+        if (i < available) {
+            in.events[in.event_count] = o.ev;
+            in.event_count += 1;
+            o.sent += 1;
+        } else if (o.pair_start and o.sent == 0) pending = true;
+        if (o.sent < event_repeats) {
+            outbox[keep] = o.*;
+            keep += 1;
+        }
+    }
+    outbox_count = keep;
+    return pending;
 }
 
 pub fn airSalvo(id: u16, pos: Vec3, vel: Vec3, ordinal: u8) void {
@@ -1990,24 +2033,10 @@ pub fn frame(g: *Game, dt: f32) void {
         if (g.player.jetpack) in.flags |= net.InFlag.jetpack;
     }
 
-    var keep: usize = 0;
-
-    for (outbox[0..outbox_count]) |*o| {
-        if (in.event_count < net.max_out_events) {
-            in.events[in.event_count] = o.ev;
-            in.event_count += 1;
-            o.sent += 1;
-        }
-
-        if (o.sent < event_repeats) {
-            outbox[keep] = o.*;
-            keep += 1;
-        }
-    }
-
-    outbox_count = keep;
+    const pending_pair = writeEvents(&in);
 
     for (claims[0..claim_count]) |*cl| {
+        if (pending_pair and cl.sent == 0 and cl.hit.hull and (cl.hit.amount == shared.carguns.paired_damage or cl.hit.amount == shared.carguns.damage)) break;
         if (in.hit_count >= net.max_hits) break;
 
         in.hits[in.hit_count] = cl.hit;
@@ -2639,4 +2668,77 @@ test "a lost room is only recreated by its creator after the grace" {
     try std.testing.expectEqual(.retry, rejoinAction(false, 29));
     try std.testing.expectEqual(.give_up, rejoinAction(false, 31));
     try std.testing.expectEqual(.give_up, rejoinAction(true, 31));
+}
+
+test "battle matches send both roof missiles together on every retry without evicting unrelated events" {
+    const previous = status;
+    const seq = next_event;
+    const saved = outbox;
+    const size = outbox_count;
+    defer {
+        status = previous;
+        next_event = seq;
+        outbox = saved;
+        outbox_count = size;
+    }
+    status = .joined;
+    outbox_count = 0;
+    for (0..net.max_out_events - 1) |k| queue(.{ .id = @intCast(k) });
+    try std.testing.expect(roomForPair());
+    next_event = std.math.maxInt(u16);
+    for ([_]f32{ -0.48, 0.48 }) |x| salvo(@backingInt(shared.guided.Kind.air), 7, .{ .x = x }, .{ .z = 48 });
+    groupPair();
+    queue(.{ .id = 11 });
+    for (0..event_repeats) |_| {
+        var input: net.Input = .{};
+        try std.testing.expect(writeEvents(&input));
+        try std.testing.expectEqual(net.max_out_events - 1, input.event_count);
+        for (input.events[0..input.event_count], 0..) |e, k| try std.testing.expectEqual(k, e.id);
+    }
+    for (0..event_repeats) |_| {
+        var input: net.Input = .{};
+        try std.testing.expect(!writeEvents(&input));
+        try std.testing.expectEqual(@as(u8, 3), input.event_count);
+        for (input.events[0..2]) |e| try std.testing.expect(e.kind == .salvo and e.radius == 0 and e.id == 7);
+        try std.testing.expectEqual(std.math.maxInt(u16), input.events[0].seq);
+        try std.testing.expectEqual(@as(u16, 0), input.events[1].seq);
+        try std.testing.expectEqual(@as(u16, 11), input.events[2].id);
+    }
+    try std.testing.expectEqual(@as(usize, 0), outbox_count);
+    for (0..outbox.len - 1) |_| queue(.{});
+    try std.testing.expect(!roomForPair());
+    try std.testing.expectEqual(outbox.len - 1, outbox_count);
+}
+
+test "battle matches separate paired hull hits from splash and combine only matching missiles under pressure" {
+    const saved = claims;
+    const size = claim_count;
+    const id = next_hit;
+    const view = interp.playback;
+    const before = marked_at[1];
+    const survival_before = survival_live;
+    defer {
+        claims = saved;
+        claim_count = size;
+        next_hit = id;
+        interp.playback = view;
+        marked_at[1] = before;
+        survival_live = survival_before;
+    }
+    claim_count = 0;
+    interp.playback = 250;
+    survival_live = false;
+    hullHit(1, 35, .{});
+    hullHit(1, shared.carguns.paired_damage, .{});
+    hullHit(1, 45, .{});
+    hullHit(1, shared.carguns.paired_damage, .{});
+    try std.testing.expectEqual(@as(usize, 4), claim_count);
+    try std.testing.expectEqual(@as(f32, 35), claims[0].hit.amount);
+    try std.testing.expectEqual(@as(f32, 45), claims[2].hit.amount);
+    claims[1].sent = 1;
+    for (claims[claim_count..]) |*cl| cl.* = claims[0];
+    claim_count = claims.len;
+    hullHit(1, shared.carguns.paired_damage, .{});
+    try std.testing.expectEqual(shared.carguns.damage, claims[3].hit.amount);
+    try std.testing.expectEqual(shared.carguns.paired_damage, claims[1].hit.amount);
 }

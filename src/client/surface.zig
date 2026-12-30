@@ -344,7 +344,7 @@ fn build(o: *Order) !void {
         if (!slot.found_existing) {
             slot.value_ptr.* = null;
 
-            if (kit.read(w.file)) |bytes| {
+            if (kit.read(w.file) orelse kit.painted(w.file)) |bytes| {
                 defer bytes.free();
 
                 if (parse(a, bytes.data) catch null) |shape| {
@@ -435,6 +435,15 @@ const Kit = struct {
 
         k.data = &.{};
         k.dir_len = 0;
+    }
+
+    fn painted(k: *Kit, name: []const u8) ?Bytes {
+        const file = std.mem.sliceTo(name, 0);
+        if (!std.mem.endsWith(u8, file, ".glb")) return null;
+        var buf: [512]u8 = undefined;
+        const stem = file[0 .. file.len - 4];
+        const tag: []const u8 = if (assets.mobile) ".ph" else ".hd";
+        return k.read(std.fmt.bufPrint(&buf, "{s}{s}.glb", .{ stem, tag }) catch return null);
     }
 
     fn read(k: *Kit, name: []const u8) ?Bytes {

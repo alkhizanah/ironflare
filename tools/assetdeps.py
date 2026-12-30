@@ -20,11 +20,11 @@ def use_path(path):
     os.environ["PYTHONPATH"] = path + os.pathsep + previous if previous else path
 
 
-def ensure():
+def ensure(*, pinned=False):
     if os.environ.get("PYLIB"):
         use_path(os.environ["PYLIB"])
     missing = [name for module, name in MODULES.items() if importlib.util.find_spec(module) is None]
-    if not missing:
+    if not missing and not pinned:
         return
 
     help_text = (f"Missing {', '.join(missing)} for {sys.executable}. "

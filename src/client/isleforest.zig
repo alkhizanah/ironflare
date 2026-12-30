@@ -233,7 +233,7 @@ fn stem(b: *mesh.Builder, c: Crown) void {
         const q: Vec3 = .{ .x = @cos(e) * radius, .y = foot, .z = @sin(e) * radius };
         const n = p.add(q).sub(.{ .y = 2 * foot }).normalize();
 
-        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(if (shared.terrain.current == .battle_fjord) .{ 206, 138, 116 } else .{ 150, 104, 140 }), @splat(.{ c.u, c.v }));
+        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(.{ 150, 104, 140 }), @splat(.{ c.u, c.v }));
     }
 }
 
@@ -349,7 +349,7 @@ fn fillCrown(part: *rl.Mesh, c: Crown) void {
         const lit = 0.5 + 0.2 * (y + 1);
 
         next.vertices[v * 3 ..][0..3].* = .{ middle.x + out.x * half.x, middle.y + out.y * half.y, middle.z + out.z * half.z };
-        const normal = if (shared.terrain.current == .battle_fjord) out else (Vec3{ .x = out.x / @max(half.x, 0.001), .y = out.y / @max(half.y, 0.001), .z = out.z / @max(half.z, 0.001) }).normalize();
+        const normal = (Vec3{ .x = out.x / @max(half.x, 0.001), .y = out.y / @max(half.y, 0.001), .z = out.z / @max(half.z, 0.001) }).normalize();
         next.normals[v * 3 ..][0..3].* = .{ normal.x, normal.y, normal.z };
         next.texcoords[v * 2 ..][0..2].* = .{ c.u + (if (i % 2 == 0) c.w else -c.w) * 0.6, c.v + (if (pole) c.h else -c.h) * 0.4 };
 

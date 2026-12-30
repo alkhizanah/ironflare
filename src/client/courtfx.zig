@@ -19,29 +19,15 @@ const Game = game_mod.Game;
 
 const cream: [3]f32 = .{ 250, 243, 228 };
 const amber: [3]f32 = .{ 255, 188, 92 };
-const ripe: [3]f32 = .{ 186, 255, 176 };
 const danger: [3]f32 = .{ 255, 74, 30 };
 const white: [3]f32 = .{ 255, 252, 240 };
 const soot: [3]f32 = .{ 38, 24, 16 };
 
-const steel_dull: [3]f32 = .{ 150, 34, 8 };
-const steel_red: [3]f32 = .{ 232, 66, 12 };
-const steel_orange: [3]f32 = .{ 255, 122, 34 };
-const steel_yellow: [3]f32 = .{ 255, 196, 108 };
-const steel_white: [3]f32 = .{ 255, 236, 200 };
-
-const serve_tone: [3]f32 = .{ 255, 195, 116 };
-const tones = std.enums.directEnumArray(tennis.Shot, [2][3]f32, 0, .{
-    .clear = .{ .{ 74, 154, 252 }, .{ 123, 160, 255 } },
-    .lift = .{ .{ 65, 196, 253 }, .{ 96, 209, 235 } },
-    .drop = .{ .{ 242, 187, 107 }, .{ 255, 213, 154 } },
-    .net = .{ .{ 252, 208, 141 }, .{ 253, 181, 100 } },
-    .drive = .{ .{ 46, 183, 245 }, .{ 72, 149, 247 } },
-    .smash = .{ .{ 255, 119, 47 }, .{ 253, 155, 71 } },
-});
-
+const ball_radius = @import("courtball.zig").radius;
+const serve_tone: [3]f32 = .{ 67, 196, 255 };
+const gold: [3]f32 = .{ 255, 149, 32 };
 var tone: [3]f32 = serve_tone;
-var tone_was: [3]f32 = serve_tone;
+var angle: f32 = 0.0012;
 
 const apron: f32 = 0.95;
 
@@ -52,39 +38,15 @@ fn mix(a: [3]f32, b: [3]f32, k: f32) [3]f32 {
     return .{ std.math.lerp(a[0], b[0], k), std.math.lerp(a[1], b[1], k), std.math.lerp(a[2], b[2], k) };
 }
 
-fn heated(k: f32) [3]f32 {
-    return ramp(.{ mix(.{ 0, 0, 0 }, tone, 0.62), tone, mix(tone, white, 0.22), mix(tone, white, 0.58), mix(tone, white, 0.92) }, k);
-}
-
-fn burning(k: f32) [3]f32 {
-    return ramp(.{ steel_dull, steel_red, steel_orange, steel_yellow, steel_white }, k);
-}
-
-fn ramp(steps: [5][3]f32, k: f32) [3]f32 {
-    const at = math.clamp01(k) * (steps.len - 1);
-    const i: usize = @min(steps.len - 2, @as(usize, @intFromFloat(at)));
-
-    return mix(steps[i], steps[i + 1], at - @as(f32, @floatFromInt(i)));
-}
-
-fn recolour() void {
-    const st = &tennis.state;
-
-    if (st.hits == 0) {
-        tone = serve_tone;
-        tone_was = serve_tone;
-
-        return;
-    }
-
-    tone_was = if (st.hits == 1) serve_tone else tones[@backingInt(st.last_shot)][1 - (st.hitter & 1)];
-    tone = mix(tone_was, tones[@backingInt(st.shot)][st.hitter & 1], math.clamp01(since() / 0.09));
+fn projectedUnit(v: View, p: Vec3) f32 {
+    return angle * @max(0, p.sub(v.eye).dot(v.forward));
 }
 
 var glare_texture: ?rl.Texture2D = null;
 
 pub fn deinit() void {
     @import("courtball.zig").deinit();
+    @import("strings.zig").dropPrism();
     if (glare_texture) |tex| rl.UnloadTexture(tex);
     glare_texture = null;
 }
@@ -161,25 +123,8 @@ pub fn solid(r: *gfx.Renderer, g: *const Game) void {
     courtnet.solid(r);
 }
 
-const Heat = struct { speed: f32, fuse: f32, hot: f32, pulse: f32 };
-
-fn heatOf(g: *const Game, p: game_mod.Projectile) Heat {
-    const st = &tennis.state;
-
-    if (st.phase == .serve) return .{ .speed = 0, .fuse = 0, .hot = 0.3, .pulse = 0.94 + 0.06 * @sin(g.time * 2.6) };
-
-    const speed = math.clamp01(p.vel.length() / 42);
-    const fuse = math.clamp01(1 - st.due() / 0.7);
-    const struck = math.clamp01(1 - since() / 0.5);
-    const release = math.clamp01(1 - @abs(since()) / 0.21);
-
-    return .{ .speed = speed, .fuse = fuse, .hot = math.clamp01(0.2 + 0.3 * speed + 0.4 * struck * (0.3 + 0.7 * st.force) + 0.4 * fuse * fuse), .pulse = 1 + 0.73 * release * release + 0.055 * @sin(g.time * 5.6) + 0.03 * fuse * @sin(g.time * 13) };
-}
-
 fn since() f32 {
-    const st = &tennis.state;
-
-    return st.hit_age - if (@hasField(tennis.State, "held_for")) @field(st, "held_for") else 0;
+    return tennis.state.hit_age - tennis.state.held_for;
 }
 
 fn vertex(p: Vec3, u: f32, v: f32) void {
@@ -191,159 +136,49 @@ fn tint(col: [3]f32, alpha: f32) void {
     rlgl.rlColor4ub(@intFromFloat(std.math.clamp(col[0], 0, 255)), @intFromFloat(std.math.clamp(col[1], 0, 255)), @intFromFloat(std.math.clamp(col[2], 0, 255)), @intFromFloat(math.clamp01(alpha) * 255));
 }
 
-const TrailLayer = enum { haze, strand, filament };
-
-fn trail(fx: Fx, v: View, f: *const shared.badminton.Flight, now: f32, long: f32, most: f32, width: f32, alpha: f32, layer: TrailLayer) void {
-    if (alpha <= 0.01 or now <= 0) return;
-    const parts: usize = switch (layer) {
-        .haze => 15,
-        .strand => 15,
-        .filament => 10,
-    };
-
-    var from = @max(0, now - long);
-    var gone: f32 = 0;
-    var last = f.at(now);
-
-    for (1..25) |i| {
-        const t = std.math.lerp(now, from, @as(f32, @floatFromInt(i)) / 24);
-        const p = f.at(t);
-
-        gone += p.distance(last);
-        last = p;
-
-        if (gone < most) continue;
-
-        from = t;
-
-        break;
-    }
-
+fn streak(fx: Fx, a: Vec3, b: Vec3, axis: Vec3, width: f32, col: [3]f32, alpha: f32) void {
+    const front = axis.scale(width);
+    const tail = axis.scale(width * 0.47);
     rlgl.rlSetTexture(fx.soft.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
-
-    var was: [2]Vec3 = undefined;
-    var was_k: f32 = 0;
-
-    for (0..parts + 1) |i| {
-        const k = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(parts));
-        const t = std.math.lerp(now, from, k);
-        const p = f.at(t);
-        const axis = f.velocity(t).cross(v.eye.sub(p)).normalize();
-        const side = axis.scale(width * (1 - 0.87 * k) * 0.5);
-        const curve = if (layer == .filament) 0.18 * @sin(k * 10.4 - now * 9.6) * @sin(k * std.math.pi) else 0;
-        const center = p.add(axis.scale(curve));
-        const edge = [2]Vec3{ center.sub(side), center.add(side) };
-
-        if (i > 0) {
-            ember(was_k, alpha);
-            vertex(was[0], 0.5, 0);
-            vertex(was[1], 0.5, 1);
-            ember(k, alpha);
-            vertex(edge[1], 0.5, 1);
-            vertex(edge[0], 0.5, 0);
-        }
-
-        was = edge;
-        was_k = k;
-    }
-
+    tint(col, alpha);
+    vertex(a.sub(front), 0, 0);
+    vertex(a.add(front), 0, 1);
+    vertex(b.add(tail), 1, 1);
+    vertex(b.sub(tail), 1, 0);
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
 }
 
-fn ember(k: f32, alpha: f32) void {
-    tint(heated(0.7 - 0.5 * k), alpha * (1 - k) * (1 - 0.4 * k));
-}
-
-fn trails(fx: Fx, v: View, h: Heat, core: f32) void {
+fn trail(fx: Fx, v: View, at: Vec3) void {
     const st = &tennis.state;
-    const long = 0.33 + 0.1 * h.speed;
-    const layer: TrailLayer = if (core == 1) .haze else .strand;
-    const most = 3 + 3 * h.speed;
-    const wide: f32 = core * (0.34 + 0.09 * h.speed) * @min(1.23, h.pulse);
-    const strong: f32 = if (core == 1) 0.58 + 0.22 * h.speed else 0.92;
-
-    if (st.phase == .rally) {
-        trail(fx, v, &st.flight, st.t, long, most, wide, strong, layer);
-        if (layer == .strand) {
-            const energy = math.clamp01(1 - st.t / 0.56);
-            trail(fx, v, &st.flight, st.t, long, most, 0.055 + 0.026 * h.speed, 0.80 * energy, .filament);
-        }
-
-        if (st.hits > 1) {
-            const k = math.clamp01(st.hit_age / 0.3);
-            const now = tone;
-
-            tone = tone_was;
-
-            defer tone = now;
-
-            trail(fx, v, &st.last, st.last_t, long * (1 - k), most, wide, strong * (1 - k), layer);
-        }
-    } else if (st.phase == .point) {
-        const k = math.clamp01(tennis.sincePoint() / 0.4);
-
-        trail(fx, v, &st.flight, st.t, long * (1 - k), most, wide, strong * (1 - k), layer);
-    }
-}
-
-const shed_every: f32 = 0.05;
-const shed_life: f32 = 0.42;
-
-fn shed(fx: Fx, v: View) void {
-    const st = &tennis.state;
-
     if (st.phase != .rally) return;
-
-    const newest: i32 = @intFromFloat(@floor(st.t / shed_every));
-
-    for (0..9) |i| {
-        const n = newest - @as(i32, @intCast(i));
-
-        if (n < 1) break;
-
-        const born = @as(f32, @floatFromInt(n)) * shed_every;
-        const age = st.t - born;
-        const pace = st.flight.velocity(born);
-        const seed = @as(f32, @floatFromInt(n)) + 13 * @as(f32, @floatFromInt(st.hits));
-
-        if (age >= shed_life or hash(seed, 1.7) > 0.25 + pace.length() / 42) continue;
-
-        const drift = pace.scale(0.16).add(.{ .x = (hash(seed, 3.1) - 0.5) * 1.5, .y = hash(seed, 5.3) * 0.9, .z = (hash(seed, 7.9) - 0.5) * 1.5 });
-        const at = fallen(st.flight.at(born), drift, age);
-        const back = fallen(st.flight.at(born), drift, @max(0, age - 0.05));
-        const k = age / shed_life;
-
-        cinder(fx, v, back, at, 0.024 * (1 - 0.5 * k), 0.9 - 0.8 * k, (1 - k) * 0.9);
-    }
-}
-
-fn cinder(fx: Fx, v: View, tail: Vec3, head: Vec3, width: f32, hot: f32, alpha: f32) void {
-    const side = head.sub(tail).cross(v.eye.sub(head)).normalize().scale(width * 0.5);
-    const waist = tail.lerp(head, 0.72);
-
-    rlgl.rlSetTexture(fx.soft.id);
-    rlgl.rlBegin(rlgl.RL_QUADS);
-    tint(heated(hot * 0.6), 0);
-    vertex(tail, 0.5, 0.5);
-    vertex(tail, 0.5, 0.5);
-    tint(heated(hot * 0.85), alpha * 0.75);
-    vertex(waist.add(side), 0.5, 1);
-    vertex(waist.sub(side), 0.5, 0);
-    vertex(waist.sub(side), 0.5, 0);
-    vertex(waist.add(side), 0.5, 1);
-    tint(heated(hot), alpha);
-    vertex(head.add(side.scale(0.35)), 0.5, 0.7);
-    vertex(head.sub(side.scale(0.35)), 0.5, 0.3);
-    rlgl.rlEnd();
-    rlgl.rlSetTexture(0);
-}
-
-fn fallen(from: Vec3, vel: Vec3, t: f32) Vec3 {
-    const slow = (1 - @exp(-t * 3.2)) / 3.2;
-
-    return from.add(vel.scale(slow)).add(.{ .y = -4.2 * t * t });
+    const incoming = st.prism.perfect and st.hits > 1 and st.hit_age < 0.10;
+    const now = if (incoming) st.last_t else st.t;
+    if (now < 0.083) return;
+    const elapsed = 0.055;
+    const f = if (incoming) &st.last else &st.flight;
+    const head = at.sub(v.eye);
+    const behind = f.at(now - elapsed).sub(v.eye);
+    const depth = head.dot(v.forward);
+    const back = behind.dot(v.forward);
+    if (depth <= 0.08 or back <= 0.08) return;
+    const pixel = depth * angle;
+    const delta = behind.scale(depth / back).sub(head);
+    const d = delta.length();
+    const speed = d / (pixel * elapsed);
+    if (speed <= 450 or speed >= 6500) return;
+    const gain = math.clamp01((speed - 450) / 950) * (if (incoming) 1 - st.hit_age / 0.10 else @as(f32, 1));
+    const span = pixel * @min(128, 0.066 * speed);
+    const along = delta.scale(1 / d);
+    const side = along.cross(v.forward).normalize();
+    const from = at.add(along.scale(0.58 * ball_radius));
+    const to = from.add(along.scale(span));
+    const width = 2.6 * pixel + 0.22 * ball_radius;
+    const hue = if (incoming) serve_tone else tone;
+    streak(fx, from, to, side, 3.5 * width, hue, 0.68 * gain);
+    streak(fx, from, to, side, 1.35 * width, mix(hue, white, 0.35), 0.94 * gain);
+    streak(fx, from, to, side, 0.43 * width, white, 0.81 * gain);
 }
 
 const Edge = struct { tip: Vec3, root: Vec3, a: f32 };
@@ -376,7 +211,7 @@ fn swooshes(g: *const Game, fx: Fx, luminous: bool) void {
 
         const power: f32 = if (swing.button == .smash) 1 else if (swing.button == .drop) 0.56 else 0.82;
         const strong = power * @as(f32, if (swing.met) 1 else 0.20);
-        const col = if (swing.met) mix(.{ 31, 185, 246 }, tone, 0.50) else white;
+        const col = if (swing.met) (if (st.prism.perfect) gold else tone) else white;
         var was = edgeAt(s, 0, 0, g.time);
 
         for (0..s.n - 1) |i| {
@@ -433,7 +268,7 @@ fn floorBelow(p: Vec3) Vec3 {
     return .{ .x = p.x, .y = tennis.floorY(p) + 0.03, .z = p.z };
 }
 
-fn marks(fx: Fx, v: View, h: Heat) void {
+fn marks(fx: Fx, v: View) void {
     const st = &tennis.state;
     const c = &st.court;
 
@@ -442,7 +277,7 @@ fn marks(fx: Fx, v: View, h: Heat) void {
     const mine = st.hitter != tennis.sideOfSlot(game_mod.you);
     const at = floorBelow(st.landing);
     const in = math.clamp01((since() - 0.05) / 0.18);
-    const col = if (mine) mix(cream, danger, h.fuse) else cream;
+    const col = if (mine) mix(cream, danger, math.clamp01(1 - st.due() / 0.7)) else cream;
     const strong: f32 = (if (mine) @as(f32, 0.9) else 0.34) * in;
 
     fx_mod.ring(fx, v, at, c.across, c.along, landing_r, 0.13, soot, 0.42 * strong);
@@ -459,62 +294,39 @@ fn marks(fx: Fx, v: View, h: Heat) void {
 
 const landing_r: f32 = 0.4;
 
-fn timing(fx: Fx, v: View, g: *const Game, p: Vec3) void {
-    const t = tennis.arrival(g) orelse return;
-
-    if (t > 0.5 or t < -0.12) return;
-
-    const now = @abs(t) < shared.badminton.good_s;
-    const in = math.clamp01((0.5 - t) / 0.16);
-    const r = timing_r + @max(0, t - shared.badminton.good_s) * 1.25;
-    const col = if (now) ripe else cream;
-    const alpha: f32 = if (now) 0.95 else 0.7 * in;
-
-    fx_mod.ring(fx, v, p, v.right, v.up, r, 0.075, soot, 0.3 * alpha);
-    fx_mod.ring(fx, v, p, v.right, v.up, r, if (now) 0.034 else 0.026, col, alpha);
-}
-
-const timing_r: f32 = 0.3;
-
-fn sparks(fx: Fx, v: View) void {
+fn sparks(fx: Fx, v: View, at: Vec3) void {
     const st = &tennis.state;
-    const age = since();
-    const last: f32 = 0.3 + 0.16 * st.force;
+    const age = st.hit_age;
+    if (st.phase != .rally or age < 0 or age >= 0.34) return;
+    const origin = st.hit_at;
+    const unit = projectedUnit(v, origin);
+    if (unit <= 0.00008) return;
+    const perfect = st.prism.perfect;
+    const hue = if (perfect) gold else tone;
+    const count: usize = if (perfect) 58 else 36;
+    const seed: f32 = @floatFromInt(st.prism.strikes);
+    const ball_unit = projectedUnit(v, at);
+    const gap = ball_radius + 5 * unit;
+    const ball = v.eye.add(at.sub(v.eye).scale(unit / @max(ball_unit, 0.00001)));
 
-    if (st.hits == 0 or age < 0 or age >= last) return;
-
-    const n: usize = if (st.shot == .smash) 20 else if (st.shot == .drop or st.shot == .net) 5 else 10;
-    const way = st.hit_way;
-    const side = way.cross(if (@abs(way.y) > 0.9) Vec3{ .x = 1 } else math.up).normalize();
-    const rise = side.cross(way).normalize();
-    const seed = @as(f32, @floatFromInt(st.hits)) * 3.7;
-
-    for (0..n) |i| {
-        const fi: f32 = @floatFromInt(i);
-        const life = last * (0.45 + 0.55 * hash(fi, seed));
-
+    for (0..count) |i| {
+        const life = 0.34 * (0.5 + @as(f32, @floatFromInt(i * 37 % 51)) * 0.01);
         if (age >= life) continue;
-
-        const ang = (fi + hash(seed, fi)) / @as(f32, @floatFromInt(n)) * std.math.tau;
-        const open = 0.25 + 0.75 * hash(fi + 0.5, seed);
-        const pace = (2.6 + 4.2 * st.force) * (0.5 + 0.8 * hash(seed + 2, fi));
-        const vel = side.scale(@cos(ang) * open).add(rise.scale(@sin(ang) * open)).add(way.scale(0.55)).scale(pace);
-        const k = age / life;
-        const tail = fallen(st.hit_at, vel, @max(0, age - 0.05));
-
-        cinder(fx, v, tail, fallen(st.hit_at, vel, age), (0.016 + 0.014 * hash(seed + 5, fi)) * (1 - 0.5 * k), 1 - 0.75 * k, 1 - k * k);
+        const t = age / life;
+        const fade = 1 - t;
+        const turn = @as(f32, @floatFromInt(i)) * 2.39996 + seed;
+        const dir = v.right.scale(@cos(turn)).add(v.up.scale(@sin(turn)));
+        const reach = unit * (40 + @as(f32, @floatFromInt(i * 73 % 110))) * (0.18 + t * (2 - t));
+        const p = origin.add(dir.scale(reach)).sub(v.up.scale(30 * unit * t * t));
+        const away = p.sub(ball);
+        if (ball_unit > 0 and away.dot(away) < gap * gap) continue;
+        const shade = if (i % 4 == 0) white else hue;
+        const size = unit * (0.28 + 0.72 * fade);
+        const tail = p.sub(dir.scale(14 * size));
+        streak(fx, p, tail, dir.cross(v.forward), 2.8 * size, shade, fade);
+        fx_mod.sprite(fx, v, p, 19 * size, hue, 0.54 * fade);
+        fx_mod.sprite(fx, v, p, 8 * size, white, fade);
     }
-}
-
-fn impact(fx: Fx, v: View) void {
-    const st = &tennis.state;
-    const age = since();
-
-    if (st.hits == 0 or age < 0 or age > 0.12) return;
-
-    const k = age / 0.12;
-
-    fx_mod.sprite(fx, v, st.hit_at, (1.08 + 0.96 * st.force) * (1 + 0.70 * k), heated(0.98 - 0.5 * k), (0.74 + 0.26 * st.force) * (1 - k) * (1 - k));
 }
 
 fn netShine(fx: Fx, v: View, p: Vec3, col: [3]f32, strong: f32) void {
@@ -552,226 +364,79 @@ fn netShine(fx: Fx, v: View, p: Vec3, col: [3]f32, strong: f32) void {
     rlgl.rlSetTexture(0);
 }
 
-const fire_life: f32 = 6;
-
-fn flaring(age: f32) f32 {
-    if (age < 0 or age >= fire_life) return 0;
-
-    return math.clamp01(age / 0.25) * math.clamp01((fire_life - age) / 2.2);
-}
-
-fn rimOf(b: tennis.Burn, age: f32, i: f32) Vec3 {
-    const c = &tennis.state.court;
-    const r = 0.03 + 0.27 * math.clamp01(age / 3.4);
-    const ang = hash(i, b.x * 7 + b.y) * std.math.tau;
-    const y = std.math.clamp(b.y + @sin(ang) * r, tennis.net_height - tennis.net_drop, tennis.net_height - 0.12);
-
-    return c.spot(b.x + @cos(ang) * r, 0).add(.{ .y = y });
-}
-
-fn lick(fx: Fx, v: View, base: Vec3, tall: f32, wide: f32, phase: f32, alpha: f32) void {
-    const parts = 7;
-    const across = tennis.state.court.across;
-
-    if (alpha <= 0.01) return;
-
-    for ([_][3]f32{ .{ 1, 0.42, 0.34 }, .{ 0.5, 0.74, 0.5 } }) |layer| {
-        var was: [2]Vec3 = undefined;
-        var was_k: f32 = 0;
-
-        rlgl.rlSetTexture(fx.soft.id);
-        rlgl.rlBegin(rlgl.RL_QUADS);
-
-        for (0..parts + 1) |i| {
-            const k = @as(f32, @floatFromInt(i)) / parts;
-            const sway = @sin(phase - k * 3.4) * 0.16 * k * tall;
-            const p = base.add(across.scale(sway)).add(.{ .y = tall * k * (0.6 + 0.4 * layer[0]) });
-            const belly = @sqrt(@max(0, @sin(std.math.pi * std.math.pow(f32, k, 0.62)))) * (1 - 0.35 * k) + 0.03;
-            const side = (Vec3{ .y = 1 }).cross(v.eye.sub(p)).normalize().scale(wide * belly * layer[0]);
-            const edge = [2]Vec3{ p.sub(side), p.add(side) };
-
-            if (i > 0) {
-                hue(was_k, layer, alpha);
-                vertex(was[0], 0.5, 0);
-                vertex(was[1], 0.5, 1);
-                hue(k, layer, alpha);
-                vertex(edge[1], 0.5, 1);
-                vertex(edge[0], 0.5, 0);
-            }
-
-            was = edge;
-            was_k = k;
-        }
-
-        rlgl.rlEnd();
-        rlgl.rlSetTexture(0);
-    }
-}
-
-fn hue(k: f32, layer: [3]f32, alpha: f32) void {
-    tint(burning(layer[1] * (1 - 0.55 * k)), alpha * layer[2] * math.clamp01(k * 6) * math.clamp01((1 - k) * 2.2));
-}
-
-fn netFire(fx: Fx, v: View, time: f32) void {
-    const shine = lit(fx);
-    const c = &tennis.state.court;
-
-    for (tennis.state.burns) |b| {
-        const age = time - b.time;
-        const power = flaring(age);
-
-        if (b.time < 0 or power <= 0) continue;
-
-        const heart = c.spot(b.x, 0).add(.{ .y = b.y + 0.12 });
-        const waver = 0.88 + 0.12 * @sin(age * 23) * @sin(age * 13.7);
-
-        fx_mod.sprite(shine, v, heart, 0.95 * waver, steel_red, 0.24 * power);
-        pool(shine, floorBelow(heart), 1.5, steel_orange, 0.4 * power * waver);
-
-        for (0..14) |i| {
-            const fi: f32 = @floatFromInt(i);
-            const life = 0.5 + 0.45 * hash(fi, 4.7);
-            const turn = age / life + hash(fi, 9.1);
-            const k = turn - @floor(turn);
-            const from = rimOf(b, age, fi + @floor(turn) * 31);
-            const tall = (0.17 + 0.19 * hash(fi, 2.3)) * (0.45 + 0.55 * @sin(k * std.math.pi)) * (0.5 + 0.5 * power);
-            const base = from.add(.{ .y = 0.12 * k * k - 0.05 });
-
-            lick(fx, v, base, tall, tall * (0.3 + 0.1 * hash(fi, 6.6)), time * 9 + fi * 2.1, @sin(k * std.math.pi) * power);
-        }
-
-        for (0..8) |i| {
-            const fi: f32 = @floatFromInt(i);
-            const turn = age / 1.1 + hash(fi, 14.3);
-            const k = turn - @floor(turn);
-            const from = rimOf(b, age, fi * 3 + @floor(turn) * 17);
-            const drift = c.across.scale(@sin(time * 3 + fi * 2.4) * 0.22 * k).add(.{ .y = k * 1.25 });
-
-            fx_mod.sprite(shine, v, from.add(drift), 0.035, burning(0.8 - 0.5 * k), (1 - k) * power);
-        }
-    }
-}
-
-fn netSmoke(fx: Fx, v: View, time: f32) void {
-    var haze = fx;
-
-    haze.soft = fx.billow;
-
-    for (tennis.state.burns) |b| {
-        const age = time - b.time;
-
-        if (b.time < 0 or age < 0 or age > fire_life + 1.5) continue;
-
-        const power = math.clamp01(age / 0.7) * math.clamp01((fire_life + 1.5 - age) / 2);
-
-        for (0..7) |i| {
-            const fi: f32 = @floatFromInt(i);
-            const turn = age / 1.7 + fi / 7;
-            const k = turn - @floor(turn);
-            const at = rimOf(b, age, fi).add(.{ .x = 0.16 * k * @sin(time + fi), .y = 0.35 + 1.5 * k, .z = 0.16 * k * @cos(time * 0.8 + fi) });
-
-            fx_mod.sprite(haze, v, at, 0.3 + 0.75 * k, .{ 52, 47, 44 }, 0.3 * power * (1 - k) * math.clamp01(k * 6));
-        }
-    }
-}
-
 fn pointDust(fx: Fx, v: View) void {
     const age = tennis.sincePoint();
-    if (age < 0 or age >= 0.48) return;
-
+    if (age < 0 or age >= 0.68) return;
     const at = floorBelow(tennis.state.fell);
-    const k = age / 0.48;
-    const fade = (1 - k) * (1 - k) * math.clamp01((at.distance(v.eye) - 0.18) * 0.8);
-    var mist = fx;
-    mist.soft = fx.billow;
-
-    for (0..12) |i| {
-        const f: f32 = @floatFromInt(i);
-        const r = hash(f, at.x);
-        const angle = (f + r * 0.5) * std.math.tau / 12;
-        const radius = 0.10 + (0.52 + 0.23 * r) * (1 - (1 - k) * (1 - k));
-        const p = at.add(.{ .x = @cos(angle) * radius, .y = 0.035 + (0.07 + 0.12 * r) * k, .z = @sin(angle) * radius });
-        fx_mod.sprite(mist, v, p, (0.17 + 0.21 * k) * (0.7 + 0.45 * r), cream, 0.32 * fade);
+    const unit = projectedUnit(v, at);
+    if (unit <= 0) return;
+    for (0..24) |i| {
+        const life = 0.22 + 0.46 * @as(f32, @floatFromInt(i * 37 % 97)) / 96;
+        if (age >= life) continue;
+        const t = age / life;
+        const turn = @as(f32, @floatFromInt(i)) * 2.39996;
+        const reach = (0.18 + 0.42 * @as(f32, @floatFromInt(i * 17 % 31)) / 30) * t * (2 - t);
+        const p = at.add(.{ .x = @cos(turn) * reach, .y = 4.905 * age * (life - age), .z = @sin(turn) * reach });
+        const light = 0.38 * (1 - t);
+        const soil = [3]f32{ 144 + light * tone[0], 117 + light * tone[1], 67 + light * tone[2] };
+        fx_mod.sprite(fx, v, p, unit * (5.5 + 2.2 * @as(f32, @floatFromInt(i % 3))), soil, 0.83 * (1 - t * t));
     }
 }
 
-fn pointPulse(fx: Fx, v: View) void {
-    const age = tennis.sincePoint();
-    if (age < 0 or age >= 0.16) return;
-
-    const k = 1 - age / 0.16;
-    const at = tennis.state.fell;
-    const power = k * k * math.clamp01(at.distance(v.eye) - 0.15);
-    const shine = lit(fx);
-
-    fx_mod.sprite(shine, v, at.add(.{ .y = 0.065 }), 0.48 + 0.35 * k, white, 0.86 * power);
-    pool(shine, floorBelow(at), 0.86, tone, power * 0.55);
+fn groundLights(fx: Fx, time: f32) void {
+    const st = &tennis.state;
+    if (st.prism.count == 0) return;
+    rlgl.rlSetTexture(fx.soft.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    for (st.prism.marks[0..st.prism.count]) |mark| {
+        if (!gfx.sphereVisible(mark.at, 1.2)) continue;
+        const age = std.math.clamp(time - mark.time, 0, 2);
+        const size = if (age >= 0.68) 1.12 else 0.32 + 0.8 * (1 - @exp(-12 * age));
+        const alpha = if (age >= 0.68) 0.86 else 0.86 + 0.14 * @exp(-8 * age);
+        const x = st.court.across.scale(size);
+        const z = st.court.along.scale(size);
+        tint(mark.tint, alpha);
+        vertex(floorBelow(mark.at.sub(x).sub(z)), 0, 0);
+        vertex(floorBelow(mark.at.sub(x).add(z)), 0, 1);
+        vertex(floorBelow(mark.at.add(x).add(z)), 1, 1);
+        vertex(floorBelow(mark.at.add(x).sub(z)), 1, 0);
+    }
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
 }
 
 pub fn under(r: *gfx.Renderer, fx: Fx, v: View, g: *const Game) void {
     if (!showing(g)) return;
-
-    recolour();
-
+    angle = 2 * @tan(r.cam_fovy * std.math.pi / 360) / 1128;
+    tone = if (tennis.state.phase == .serve) serve_tone else tennis.state.prism.tint;
     if (seen()) courtnet.draw(r, g.time);
-
-    netSmoke(fx, v, g.time);
     if (tennis.state.phase == .point) pointDust(fx, v);
-
-    swooshes(g, fx, false);
-
-    const p = tennis.ball(g) orelse {
-        if (tennis.state.phase == .point) trails(fx, v, .{ .speed = 0.6, .fuse = 1, .hot = 1, .pulse = 1 }, 1);
-
-        return;
-    };
-    const h = heatOf(g, p);
-
-    marks(fx, v, h);
-    fx_mod.sprite(lit(fx), v, p.pos, 1.08 * h.pulse, .{ 0, 88, 248 }, 0.94);
-    trails(fx, v, h, 1);
-    timing(fx, v, g, p.pos);
+    if (tennis.ball(g) != null) marks(fx, v);
 }
 
 pub fn glow(plain: Fx, v: View, g: *const Game) void {
     if (!showing(g)) return;
-
-    recolour();
-    netFire(plain, v, g.time);
-    if (tennis.state.phase == .point) pointPulse(plain, v);
-    swooshes(g, plain, true);
-
-    const p = tennis.ball(g) orelse return;
     const fx = lit(plain);
-    const h = heatOf(g, p);
-
-    trails(plain, v, h, 0.32);
-    sparks(plain, v);
-    shed(plain, v);
-
+    groundLights(fx, g.time);
+    const p = tennis.ball(g) orelse return;
+    const st = &tennis.state;
+    const close = if (st.phase == .rally) math.clamp01(1 - st.hit_age / 0.16) else 0;
+    const flare = close * close;
+    const hue = if (st.prism.perfect) mix(tone, gold, close) else tone;
+    const ready = tennis.returnLight();
+    const core = mix(hue, white, 0.24 + 0.26 * flare + 0.24 * ready);
     const floor = floorBelow(p.pos);
     const up = @max(0, p.pos.y - floor.y);
-    const light = heated(0.3 + 0.4 * h.hot);
-    const wake = p.pos.sub(p.vel.normalize().scale(0.14));
 
-    pool(fx, floor, 0.9 + 0.55 * up, light, (0.3 + 0.3 * h.hot) / (1 + up * up * 0.3));
-    netShine(fx, v, p.pos, light, 0.5 + 0.3 * h.hot);
-    fx_mod.sprite(fx, v, p.pos, (1.40 + 0.38 * h.hot) * h.pulse, .{ 9, 156, 253 }, 0.37 + 0.22 * h.hot);
-    fx_mod.sprite(fx, v, p.pos, 0.71 * h.pulse, .{ 32, 225, 255 }, 0.75 + 0.24 * h.hot);
-    if (h.speed > 0.01) fx_mod.sprite(fx, v, wake, 0.44 * h.pulse, heated(0.76), 0.44 + 0.48 * h.hot);
-    impact(fx, v);
-
-    for (0..tennis.slots) |i| {
-        const at = tennis.standing(g, i) orelse continue;
-        const chest = at.add(.{ .y = 1.15 });
-        const gap = chest.distance(p.pos);
-
-        if (gap > 2.2) continue;
-
-        const toward = p.pos.sub(chest).normalize().scale(0.2).add(v.eye.sub(chest).normalize().scale(0.3));
-
-        fx_mod.sprite(fx, v, chest.add(toward), 0.95, light, 0.22 * (1 - gap / 2.2));
+    if (st.phase == .rally) {
+        trail(plain, v, p.pos);
+        sparks(fx, v, p.pos);
+        if (close > 0) swooshes(g, plain, true);
     }
+    pool(fx, floor, 0.6 + 0.38 * up, hue, 0.43 / (1 + up * up));
+    netShine(fx, v, p.pos, hue, 0.36 + 0.36 * flare);
+    fx_mod.sprite(fx, v, p.pos, 0.91 + 0.27 * flare, hue, 0.64 + 0.18 * flare + 0.10 * ready);
+    fx_mod.sprite(fx, v, p.pos, 0.59 + 0.11 * flare, core, 0.65 + 0.22 * flare + 0.10 * ready);
 }
 
 test "the court mat has a line wherever a badminton court has one" {

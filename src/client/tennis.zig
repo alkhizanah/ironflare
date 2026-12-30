@@ -112,7 +112,36 @@ pub const Tap = struct { x: f32 = 0, y: f32 = 0, push: f32 = 0, time: f32 = -99 
 
 pub const Burn = struct { x: f32 = 0, y: f32 = 0, time: f32 = -99 };
 
+pub const Prism = struct {
+    const palette = [_][3]f32{
+        .{ 0, 138, 255 }, .{ 255, 0, 117 }, .{ 255, 103, 0 },
+        .{ 0, 255, 118 }, .{ 140, 0, 255 }, .{ 255, 49, 0 },
+        .{ 0, 138, 255 }, .{ 255, 0, 110 }, .{ 255, 86, 0 },
+    };
+    const Mark = struct { at: Vec3, tint: [3]f32, time: f32 };
+
+    strikes: u16 = 0,
+    tint: [3]f32 = palette[0],
+    perfect: bool = false,
+    marks: [16]Mark = undefined,
+    count: usize = 0,
+    next: usize = 0,
+
+    fn strike(p: *Prism, grade: Grade) void {
+        p.tint = palette[p.strikes % palette.len];
+        p.strikes +%= 1;
+        p.perfect = grade == .perfect;
+    }
+
+    fn land(p: *Prism, at: Vec3, time: f32) void {
+        p.marks[p.next] = .{ .at = at, .time = time, .tint = p.tint };
+        p.next = (p.next + 1) % p.marks.len;
+        p.count = @min(p.count + 1, p.marks.len);
+    }
+};
+
 pub const State = struct {
+    prism: Prism = .{},
     tap: Tap = .{},
     burns: [3]Burn = @splat(.{}),
     tap_due: ?f32 = null,
@@ -743,6 +772,7 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
     state.phase = .rally;
     state.ideal = null;
     state.force = @min(1, @as(f32, if (shot == .smash) 0.65 else if (shot == .drive) 0.3 else 0.1) + @as(f32, if (grade == .perfect) 0.35 else 0));
+    state.prism.strike(grade);
     state.hit_at = at;
     state.hit_age = 0;
     state.hit_by = @intCast(slot);
@@ -796,6 +826,7 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
 }
 
 fn pointEffects(g: *Game, at: Vec3, l: [2]f32) void {
+    state.prism.land(grounded(at), g.time);
     state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
     g.feelBlast(at, 1.2);
 }
@@ -894,10 +925,19 @@ pub fn fly(g: *Game, p: *Projectile, dt: f32) void {
 
 pub fn arrival(g: *const Game) ?f32 {
     _ = g;
+    return contactTime();
+}
 
+fn contactTime() ?f32 {
     const c = state.ideal orelse return null;
-
     return c.t - shuttle.swing_s - state.t;
+}
+
+pub fn returnLight() f32 {
+    if (state.phase != .rally) return 0;
+    const t = contactTime() orelse return 0;
+    const amount = math.clamp01((shuttle.good_s + 0.065 - @abs(t)) / 0.065);
+    return amount * amount * (3 - 2 * amount);
 }
 
 pub fn closing(g: *const Game) f32 {
@@ -1106,6 +1146,7 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
             g.yaw = facing(sideOfSlot(game_mod.you));
             state.cam_z = 0;
             state.best = 0;
+            state.prism = .{};
         }
     }
     serial = u.serial;
@@ -1120,6 +1161,9 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
     state.held = u.phase == .serve;
     state.hitter = team.of(if (state.held) u.server else u.by);
     if (changed and !state.held) {
+        const served = (g.score[0] + g.score[1]) -| @as(u16, @intFromBool(u.phase == .point));
+        state.prism.strikes = u.serial -% served -% 1;
+        state.prism.strike(u.grade);
         state.last = state.flight;
         state.last_t = state.t;
         state.last_shot = state.shot;
@@ -1516,6 +1560,22 @@ fn flown(shot: Shot, from: Vec3, to: Vec3, hits: u16, grade: Grade) shuttle.Flig
 fn sized(size: shuttle.Size) void {
     half_length = size.half_length;
     half_width = size.half_width;
+}
+
+test "rally lights advance on contact and preserve the last sixteen landings" {
+    var lights = Prism{};
+    lights.strike(.perfect);
+    try std.testing.expect(lights.perfect);
+    for (0..17) |i| {
+        const f: f32 = @floatFromInt(i);
+        lights.land(.{ .x = f }, f);
+        lights.strike(.good);
+    }
+    try std.testing.expect(!lights.perfect);
+    try std.testing.expectEqual(@as(usize, 16), lights.count);
+    try std.testing.expectEqual(@as(f32, 16), lights.marks[0].at.x);
+    try std.testing.expectEqual(Prism.palette[1], lights.marks[1].tint);
+    try std.testing.expectEqual(Prism.palette[7], lights.marks[0].tint);
 }
 
 test "a lob lands where it is aimed and clears the net" {

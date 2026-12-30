@@ -1833,8 +1833,7 @@ pub fn main() void {
 
     if (std.c.getenv("DF_PVSGEN")) |out| {
         const map = std.c.getenv("DF_MAP") orelse return;
-        shared.terrain.current = std.meta.stringToEnum(shared.terrain.Map, std.mem.sliceTo(map, 0)) orelse return;
-        if (shared.terrain.current == .retired_lab) return;
+        shared.terrain.current = shared.terrain.selected(std.mem.sliceTo(map, 0)) orelse return;
         shared.terrain.configure();
         shared.world.build(std.heap.page_allocator);
         pvs.generate(std.mem.sliceTo(out, 0), @tagName(shared.terrain.current));
@@ -2000,13 +1999,10 @@ fn session(ui_dir: []const u8) bool {
         }
     } else if (first and std.c.getenv("DF_MAP") != null) {
         const name = std.mem.sliceTo(std.c.getenv("DF_MAP").?, 0);
-        const map = std.meta.stringToEnum(shared.terrain.Map, name) orelse .facility;
-
-        if (map == .retired_lab or std.mem.eql(u8, name, "lab")) {
-            std.debug.print("Research Lab is unavailable.\n", .{});
-
+        const map = shared.terrain.selected(name) orelse {
+            std.debug.print("Map {s} is unavailable.\n", .{name});
             return false;
-        }
+        };
 
         shared.terrain.current = map;
         race.active = race.isRaceMap(shared.terrain.current) and std.c.getenv("DF_FREECAM") == null;
@@ -2179,8 +2175,7 @@ fn session(ui_dir: []const u8) bool {
 
     const pristine = renderer;
 
-    const snowfield = if (shared.maps.battle.current()) |b| b.look.snowfield else false;
-    const ground_file: ?[:0]const u8 = if (snowfield) (if (assets.mobile) "textures/fjord_ground.etc" else "textures/fjord_ground.png") else switch (shared.maps.battle.kin(shared.terrain.current)) {
+    const ground_file: ?[:0]const u8 = switch (shared.maps.battle.kin(shared.terrain.current)) {
         .alpine => if (assets.mobile) "textures/alpine_ground.etc" else "textures/alpine_ground.png",
         .construction => if (assets.mobile) "textures/construction_ground.etc" else "textures/construction_ground.png",
         .desert => if (assets.mobile) "textures/frontier_ground.etc" else "textures/frontier_ground.png",
@@ -2195,7 +2190,6 @@ fn session(ui_dir: []const u8) bool {
         else
             @import("mips.zig").load(path.ptr);
         renderer.useGround(texture);
-        if (snowfield) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
         break :blk texture;
     } else .{};
     defer if (detail_texture.id != 0) rl.UnloadTexture(detail_texture);

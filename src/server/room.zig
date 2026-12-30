@@ -513,7 +513,7 @@ pub const Room = struct {
 
     fn restartRound(r: *Room, now: f64) void {
         r.round +%= 1;
-        r.salvos.count = 0;
+        r.salvos = .{};
         r.score = .{ 0, 0 };
 
         if (r.survival != null) r.clearSurvival();
@@ -1066,7 +1066,8 @@ pub const Room = struct {
             if (r.battle == null or !s.spawned or !t.ride.drives() or h.amount <= 0 or h.amount > 2500) return false;
             if (t.ride.kind == net.RideKind.fighter and t.ride.flags & net.RideFlag.grounded == 0 and !air_salvo.clientImpact(s.ride, h.amount)) return false;
             if (h.at.distance(s.pos) > 3000) return false;
-            return h.at.distance(t.ride.pos) < 15 or h.at.distance(r.rewind(h.target, h.view)) < 15;
+            if (!(h.at.distance(t.ride.pos) < 15 or h.at.distance(r.rewind(h.target, h.view)) < 15)) return false;
+            return r.ents[shooter].control.impact(s.ride, r.tick, h.amount);
         }
         if (r.battle != null and (!s.spawned or t.ride.drives())) return false;
         if (h.amount <= 0 or h.amount > 400) return false;
@@ -1201,6 +1202,8 @@ pub const Room = struct {
             if (in.ride.kind != e.ride.kind or in.ride.index != e.ride.index or in.ride.model != e.ride.model) {
                 e.control.lock = .{};
                 e.control.burst = .{};
+                e.control.pair = null;
+                e.control.launched = @splat(0);
                 e.control.parked = 0;
             }
             e.ride = in.ride;
@@ -2031,9 +2034,10 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 
     switch (h.kind) {
         .create => {
-            _ = rd.u8v();
-
+            const requested = rd.u8v();
             const nonce = rd.u32v();
+            if (requested != @backingInt(terrain.current) or !shared.maps.roomAllowed(requested)) return refuse(addr, h.code, .bad_map, nonce);
+
             const name = rd.name();
             const acct = rd.u32v();
             const minutes = net.matchMinutes(rd.u8v());
@@ -2600,7 +2604,28 @@ test "a late joiner sees the room's remaining time" {
     try std.testing.expect(r.ents[during].scored);
 }
 
+test "a stale Fjord host cannot start a room on another Battle map" {
+    const old_map = terrain.current;
+    defer terrain.current = old_map;
+    terrain.current = .battle_island;
+
+    const code = 799;
+    var w: net.Writer = .{};
+    w.start(.{ .kind = .create, .code = code });
+    w.u8v(20);
+    w.u32v(41);
+    w.name(net.nameOf("Maker"));
+    w.u32v(0);
+    w.u8v(10);
+    onPacket(.{ .port = 4000, .addr = 0x0100007f }, w.bytes(), 0);
+    try std.testing.expect(rooms[code] == null);
+}
+
 test "create clamps the requested match length to 10, 15 or 20 minutes" {
+    const old_map = terrain.current;
+    defer terrain.current = old_map;
+    terrain.current = .forest;
+
     const asks = [_]u8{ 0, 10, 14, 15, 19, 20, 60, 255 };
     const want = [_]u8{ 10, 10, 15, 15, 20, 20, 20, 20 };
 
@@ -2609,7 +2634,7 @@ test "create clamps the requested match length to 10, 15 or 20 minutes" {
         var w: net.Writer = .{};
 
         w.start(.{ .kind = .create, .code = code });
-        w.u8v(0);
+        w.u8v(@backingInt(terrain.current));
         w.u32v(@intCast(i + 1));
         w.name(net.nameOf("Maker"));
         w.u32v(0);
@@ -2629,6 +2654,10 @@ test "create clamps the requested match length to 10, 15 or 20 minutes" {
 }
 
 test "a room gets as many bots as it asked for, and only while a human is in it" {
+    const old_map = terrain.current;
+    defer terrain.current = old_map;
+    terrain.current = .forest;
+
     const asks = [_]?u8{ null, 0, 1 };
 
     for (asks, 0..) |ask, i| {
@@ -2637,7 +2666,7 @@ test "a room gets as many bots as it asked for, and only while a human is in it"
         var w: net.Writer = .{};
 
         w.start(.{ .kind = .create, .code = code });
-        w.u8v(0);
+        w.u8v(@backingInt(terrain.current));
         w.u32v(@intCast(i + 1));
         w.name(net.nameOf("Maker"));
         w.u32v(0);

@@ -293,7 +293,7 @@ fn deliver(addr: Addr, data: []u8) void {
 
             if (!r.ok) return;
 
-            if (map != @backingInt(Map.airspace) and !shared.maps.playable(map)) return reject(addr, 0, .bad_map, nonce);
+            if (!shared.maps.roomAllowed(map)) return reject(addr, 0, .bad_map, nonce);
 
             var code: ?u16 = null;
             var before: Route = .{};

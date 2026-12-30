@@ -569,6 +569,21 @@ pub fn kindOf(class: vehicle.Class, index: usize) u8 {
     return 0;
 }
 
+fn gridStride(class: vehicle.Class) usize {
+    const n = kindCount(class);
+    var stride: usize = 3;
+
+    while (std.math.gcd(n, stride) != 1) stride += 1;
+
+    return stride;
+}
+
+pub fn gridKind(class: vehicle.Class, slot: usize) u8 {
+    const step = if (class == .car) comptime gridStride(.car) else comptime gridStride(.bike);
+
+    return kindOf(class, slot * step + 1);
+}
+
 pub fn botKind(player_kind: u8, slot: usize) u8 {
     const class = vehicle.specs[player_kind].class;
     const others = @max(1, kindCount(class) - 1);

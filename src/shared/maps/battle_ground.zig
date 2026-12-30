@@ -1,8 +1,42 @@
 const std = @import("std");
-const half = @import("battle_maps.zig").half;
+const maps = @import("battle_maps.zig");
+const math = @import("../math.zig");
+const Vec3 = math.Vec3;
+const half = maps.half;
 
 pub const facet: f32 = 4;
 pub const side: usize = 1025;
+
+pub fn bankSign() f32 {
+    return if (maps.current() != null) -1 else 1;
+}
+
+pub fn support(pos: Vec3, yaw: f32, pitch: f32, roll: f32, axles: [2]Vec3, tracks: bool) f32 {
+    const land = maps.current() orelse return -1e9;
+    const forward = math.flatDir(yaw);
+    const left = math.up.cross(forward);
+    const z = forward.scale(@cos(pitch)).add(.{ .y = @sin(pitch) });
+    const x = left.scale(@cos(roll)).add(z.cross(left).scale(@sin(roll)));
+    var y = land.height(pos.x, pos.z);
+    for (axles) |axle| {
+        const at = pos.add(z.scale(axle.z));
+        if (axle.x == 0) {
+            y = @max(y, land.height(at.x, at.z) - z.y * axle.z);
+            continue;
+        }
+        for ([_]f32{ -axle.x, axle.x }) |lateral| {
+            const p = at.add(x.scale(lateral));
+            y = @max(y, land.height(p.x, p.z) - z.y * axle.z - x.y * lateral);
+        }
+    }
+    if (tracks) {
+        for ([_]f32{ -axles[0].x, axles[0].x }) |lateral| {
+            const p = pos.add(x.scale(lateral));
+            y = @max(y, land.height(p.x, p.z) - x.y * lateral);
+        }
+    }
+    return y;
+}
 
 pub fn Field(comptime sculpt: fn (x: f32, z: f32) f32, comptime before: fn () void) type {
     return struct {

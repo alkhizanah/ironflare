@@ -71,7 +71,7 @@ fn capture(r: *gfx.Renderer, set: models.Scenery, spec: []const u8, path: [:0]co
 
 pub fn main() !void {
     const name = env("DF_MAP") orelse return error.MissingMap;
-    const map = std.meta.stringToEnum(shared.terrain.Map, name) orelse return error.UnknownMap;
+    const map = shared.terrain.selected(name) orelse return error.UnknownMap;
     shared.terrain.current = map;
     shared.terrain.configure();
     const def = shared.maps.current() orelse return error.UnknownMap;
@@ -105,8 +105,7 @@ pub fn main() !void {
     r.loadGround(assets.dir(&buf, "textures"));
     r.refine();
     gfx.prepareGrade();
-    const snowfield = if (shared.maps.battle.current()) |b| b.look.snowfield else false;
-    const surface: ?[:0]const u8 = if (snowfield) "textures/fjord_ground.png" else switch (shared.maps.battle.kin(map)) {
+    const surface: ?[:0]const u8 = switch (shared.maps.battle.kin(map)) {
         .desert => "textures/frontier_ground.png",
         .alpine => "textures/alpine_ground.png",
         .construction => "textures/construction_ground.png",

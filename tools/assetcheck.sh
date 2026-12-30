@@ -338,6 +338,11 @@ def crc(path):
 
 
 def unpacked_crc(path, data):
+    if data[:4] in (b"IFV3", b"IFV4"):
+        from PIL import Image
+        with Image.open(io.BytesIO(data[4:]), formats=["AVIF"]) as image:
+            image.load()
+        return zlib.crc32(data)
     if path.endswith(".png"):
         from PIL import Image
         with Image.open(io.BytesIO(data), formats=["PNG"]) as image:

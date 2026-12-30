@@ -4,6 +4,7 @@ const map = @import("map.zig");
 const grid = @import("grid.zig");
 const geom = @import("geom.zig");
 const terrain = @import("terrain.zig");
+const battle_ground = @import("maps/battle_ground.zig");
 const floor = @import("floor.zig");
 const guided = @import("guided.zig");
 const carguns = @import("carguns.zig");
@@ -85,7 +86,6 @@ const lift_low: f32 = 0.02;
 const lift_high: f32 = 1.15;
 const cannon_low: f32 = -0.15;
 const cannon_high: f32 = 0.34;
-const volley_gap: f32 = 0.9;
 const sag: f32 = 0.12;
 const rise_most: f32 = 6;
 const nod_rate: f32 = 9;
@@ -127,7 +127,13 @@ pub const Truck = struct {
     rounds: u8 = max_rounds,
     reload: f32 = 0,
     gap: f32 = 0,
+    guided_wait: f32 = 0,
     lock: guided.Lock = .{},
+
+    pub fn missileWait(t: Truck) f32 {
+        const refill = if (t.kind == .battle_tank) cannon_reload else reload_time;
+        return @max(t.gap, t.guided_wait, if (t.rounds == 0) refill - t.reload else 0);
+    }
 
     pub fn alive(t: Truck) bool {
         return t.active and t.hp > 0;
@@ -242,11 +248,16 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
     const span = axles[0] - axles[1];
     const pitch = std.math.clamp(std.math.atan2(front - back, span), -steepest, steepest);
     const roll = std.math.clamp(std.math.atan2(left - right, wheel_side * 2), -0.5, 0.5);
-    const y = back + (front - back) * (-axles[1] / span);
+    const mean = back + (front - back) * (-axles[1] / span);
     const k = if (snap) 1 else 1 - @exp(-dt * @as(f32, if (t.fall == 0) 11 else 1.5));
 
     t.pitch += (pitch - t.pitch) * k;
     t.roll += (roll - t.roll) * k;
+
+    const support = battle_ground.support(t.pos, t.yaw, t.pitch + (if (snap) 0 else t.nod), t.roll, .{
+        vec(wheel_side, 0, axles[0]), vec(wheel_side, 0, axles[1]),
+    }, t.kind == .battle_tank);
+    const y = @max(mean, support);
 
     if (snap) {
         t.pos.y = y;
@@ -267,7 +278,7 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
             const next = t.pos.y + lead * dt;
 
             t.climb += (lead - t.climb) * @min(1, dt * 12);
-            t.pos.y = next + (y - next) * (1 - @exp(-dt * 16));
+            t.pos.y = @max(support, next + (y - next) * (1 - @exp(-dt * 16)));
 
             return;
         }
@@ -504,6 +515,7 @@ pub fn idle(t: *Truck, dt: f32) void {
 
 pub fn clock(t: *Truck, dt: f32) void {
     t.gap = @max(0, t.gap - dt);
+    t.guided_wait = @max(0, t.guided_wait - dt);
     t.recoil = @max(0, t.recoil - dt * 3.2);
 
     const cannon = t.kind == .battle_tank;
@@ -559,11 +571,17 @@ pub fn fireCannon(t: *Truck) bool {
     return true;
 }
 
+pub fn fireTankVolley(t: *Truck) bool {
+    if (t.guided_wait > 0 or !fireCannon(t)) return false;
+    t.guided_wait = carguns.gap;
+    return true;
+}
+
 pub fn fire(t: *Truck, muzzle: Vec3, dir: Vec3, owner: u8, gunner: bool) ?guided.Missile {
     if (t.kind != .strela or trouble(t.*, gunner) != .none) return null;
 
     t.rounds -= 1;
-    t.gap = volley_gap;
+    t.gap = carguns.gap;
 
     return guided.launchMade(.air, make, muzzle, dir.scale(45), owner, t.lock.target);
 }
@@ -891,4 +909,25 @@ test "a truck brakes on the way down a hill and flies off a ledge before it fall
     try std.testing.expect(sink > 6 and drop < 0.25);
     try std.testing.expect(nod < -0.01 and @abs(t.nod) < 0.01);
     try std.testing.expectApproxEqAbs(terrain.height(t.pos.x, t.pos.z), t.pos.y, 0.05);
+}
+
+test "ground missile reload does not slow the tank cannon or reset on shell replenishment" {
+    var tank = spawnKind(.battle_tank, .{}, 0);
+    try std.testing.expect(fireTankVolley(&tank));
+    clock(&tank, cannon_gap);
+    try std.testing.expect(!fireTankVolley(&tank));
+    try std.testing.expect(fireCannon(&tank));
+    clock(&tank, cannon_reload - cannon_gap);
+    try std.testing.expect(tank.rounds > 0);
+    try std.testing.expect(!fireTankVolley(&tank));
+    clock(&tank, tank.missileWait());
+    try std.testing.expect(fireTankVolley(&tank));
+
+    var strela = spawn(.{}, 0);
+    strela.lock = .{ .target = .{ .jet = 1 }, .held = lock_need, .full = true };
+    try std.testing.expect(fire(&strela, .{}, .{ .z = 1 }, 0, true) != null);
+    clock(&strela, 1);
+    try std.testing.expect(fire(&strela, .{}, .{ .z = 1 }, 0, true) == null);
+    clock(&strela, strela.missileWait());
+    try std.testing.expect(fire(&strela, .{}, .{ .z = 1 }, 0, true) != null);
 }

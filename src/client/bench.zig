@@ -44,7 +44,7 @@ const run_frames = 900;
 const crowd_warm = 120;
 const crowd_frames = 450;
 const crowd = 16;
-const magic: u32 = 0x42463107;
+const magic: u32 = 0x42463108;
 
 const Stats = extern struct {
     fps: f32 = 0,
@@ -198,7 +198,8 @@ pub fn raceBenchmarkMuted() bool {
 fn begin(token: []const u8) void {
     var mask: u32 = 0;
 
-    if (std.mem.indexOfScalar(u8, token, ':')) |at| {
+    const filter = std.mem.indexOfScalar(u8, token, ':');
+    if (filter) |at| {
         var it = std.mem.tokenizeScalar(u8, token[at + 1 ..], ',');
 
         while (it.next()) |name| {
@@ -208,7 +209,7 @@ fn begin(token: []const u8) void {
         }
     }
 
-    state = .{ .mask = if (mask == 0) (1 << list.len) - 1 else mask, .started = battery() };
+    state = .{ .mask = if (filter == null or filter.? + 1 == token.len) (1 << list.len) - 1 else mask, .started = battery() };
 
     @memcpy(state.token[0..@min(token.len, state.token.len)], token[0..@min(token.len, state.token.len)]);
     state.next = following(0);

@@ -2283,6 +2283,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         const car = raw.eased(alpha);
         const two = car.twoWheeled();
         const airy = two or buggy.is(car.kind);
+        const exposed = airy or vehicleart.heroes[car.kind].open_roof;
 
         if (two and brawl.tumbles[i].active) {
             const t = brawl.tumbles[i];
@@ -2307,7 +2308,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         const f = brawl.fighter(i);
         const lean = brawl.riderLean(i, alpha);
         const gap = car.pos.sub(eye).length();
-        const limit: f32 = if (r.phase == .shadow) 30 else if (airy or lean > 0.05) 90 else 30;
+        const limit: f32 = if (r.phase == .shadow) 30 else if (exposed or lean > 0.05) 90 else 30;
 
         if (gap > limit or (r.phase == .shadow and !gfx.inDynamic(car.pos, 4))) continue;
 
@@ -2315,7 +2316,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
 
         const basis = vehicleart.bodyBasis(car);
 
-        if (!airy and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
+        if (!exposed and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
 
         var seat_at = driving.riderPoint(car, alpha, 0, basis);
         var body = basis;
@@ -2714,7 +2715,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
             const k = driving.lean;
             const k2 = k * k * (3 - 2 * k);
             const side = driving.windowSide(driving.place);
-            const out = side * (s.width * 0.5 + 0.05) - 0.36 * side;
+            const out = side * (s.width * 0.5 + 0.05) - s.seat_x * side;
             const flat = Vec3{ .x = rider_aim.x, .z = rider_aim.z };
             const turn = std.math.atan2(flat.dot(basis.x), flat.dot(basis.z));
 

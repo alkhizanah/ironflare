@@ -572,7 +572,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
     difficulty.* = @min(difficulty.*, levels.len - 1);
 
     if (std.c.getenv("DF_MAP")) |name| {
-        const want = std.meta.stringToEnum(Map, std.mem.sliceTo(name, 0));
+        const want = shared.terrain.selected(std.mem.sliceTo(name, 0)) orelse return null;
 
         for (entries, 0..) |e, i| {
             if (want == e.map) map_sel = i;

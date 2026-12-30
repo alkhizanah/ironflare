@@ -4,7 +4,7 @@ const gfx = @import("gfx.zig");
 const tennis = @import("tennis.zig");
 const Vec3 = @import("shared").math.Vec3;
 
-pub const radius = 0.13;
+pub const radius = 0.091;
 const vert =
     \\#version 330
     \\in vec3 vertexPosition;
@@ -21,7 +21,7 @@ const frag =
     \\in vec2 disk;
     \\uniform mat4 mvp;
     \\uniform sampler2D texture0;
-    \\uniform vec4 scene[13];
+    \\uniform vec4 scene[14];
     \\out vec4 finalColor;
     \\float star(vec2 delta, float pixel) {
     \\    vec2 a = abs(delta);
@@ -65,13 +65,15 @@ const frag =
     \\    float glint = 2.7*pow(sun,480.0) + 0.45*pow(sun,39.0);
     \\    steel += vec3(1.0,0.97,0.88)*glint*scene[3].w;
     \\    float pulse = scene[4].w;
-    \\    float power = scene[10].w + pulse*0.72;
-    \\    float width = clamp(0.115 + pixel*1.7,0.115,0.42);
-    \\    float rim = 1.0-smoothstep(0.0,width,1.0-r2);
-    \\    float frost = 1.0-smoothstep(0.0,0.59,1.0-r2);
-    \\    steel += vec3(0.018,0.102,0.158)*power*(0.74+0.68*r2);
-    \\    steel += vec3(0.01,0.33,0.53)*power*(frost+fresnel);
-    \\    steel = mix(steel,vec3(0.65+0.28*pulse,1.17,1.46)*power,rim);
+    \\    float power = scene[10].w;
+    \\    float ready = scene[11].w;
+    \\    vec3 hue = scene[13].rgb;
+    \\    vec3 radiance = mix(hue, vec3(0.91,0.97,1.0), 0.21 + 0.19*ready);
+    \\    float shine = power*(0.67 + 0.15*z + 0.16*fresnel + 0.13*ready);
+    \\    vec3 light = radiance*shine;
+    \\    steel = light + steel*(vec3(1.0) - 0.68*light);
+    \\    vec3 hot = mix(vec3(0.86,0.96,1.0),vec3(1.0,0.81,0.48),scene[13].w);
+    \\    steel += hot * (pulse * (0.23 + 0.22*z) + 0.06*ready);
     \\    vec2 facets = disk + vec2(0.10,-0.18)*z;
     \\    vec2 cell = facets*10.0 + scene[10].xy;
     \\    vec2 id = floor(cell);
@@ -118,9 +120,10 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
     const air = r.environment;
     const time = r.sea_time;
     const phase = @mod(time, 512);
-    const released = tennis.state.hit_age - tennis.state.held_for;
-    const hit = if (tennis.state.hits == 0) 0 else @max(0, 1 - @abs(released) * 4.6);
-    const pulse = hit * hit;
+    const st = &tennis.state;
+    const hit = if (st.phase == .rally) @max(0, 1 - st.hit_age / 0.155) else 0;
+    const pulse = hit * hit * @as(f32, if (st.prism.perfect) 1.22 else 0.65);
+    const rim = if (st.phase == .serve) [3]f32{ 70, 196, 255 } else st.prism.tint;
     const a = @sin(time * 2.6);
     const b = @cos(time * 3.1);
     const data = [_][4]f32{
@@ -135,8 +138,9 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
         .{ air.top[0], air.top[1], air.top[2], if (air.id == .midday) 0 else 0.90 },
         .{ air.rim[0], air.rim[1], air.rim[2], tennis.short_line * (tennis.half_length - tennis.line_half) },
         .{ 0.61 * a, 0.42 * b, phase * 0.50, 1 + 0.085 * @sin(time * 5.6) },
-        .{ -0.48 + 0.24 * a, 0.44 + 0.20 * b, 0.64 + 0.35 * @cos(time * 6.1), 0 },
+        .{ -0.48 + 0.24 * a, 0.44 + 0.20 * b, 0.64 + 0.35 * @cos(time * 6.1), tennis.returnLight() },
         .{ 0.55 + 0.18 * b, -0.24 - 0.29 * a, 0.52 + 0.44 * @sin(time * 7.7), 0 },
+        .{ rim[0] / 255, rim[1] / 255, rim[2] / 255, if (st.prism.perfect) 1 else 0 },
     };
     const rx = right.scale(radius * 1.04);
     const uy = up.scale(radius * 1.04);

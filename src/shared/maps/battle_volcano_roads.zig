@@ -1,5 +1,6 @@
 const std = @import("std");
 const net = @import("battle_roads.zig");
+const Vec3 = @import("api.zig").Vec3;
 
 const town = [2]f32{ -470, 424 };
 const quay = [2]f32{ -470, 628 };
@@ -44,6 +45,37 @@ const zigzag = blk: {
     break :blk out;
 };
 
+fn terrace(points: []Vec3) void {
+    const lane = [_][2]f32{
+        .{ -591, 116 },    .{ -582, 112 }, .{ -577, 105 },  .{ -577, 96 }, .{ -580, 87 },
+        .{ -584.5, 76.5 }, .{ -591, 69 },  .{ -601, 65.5 }, .{ -611, 64 }, .{ -620, 61.5 },
+    };
+    for (points[1..][0..lane.len], lane) |*p, q| {
+        p.x = q[0];
+        p.z = q[1];
+    }
+}
+
+fn lodge(points: []Vec3) void {
+    const lane = [_][2]f32{
+        .{ 411, 187 }, .{ 407, 182 }, .{ 404, 176 }, .{ 403, 169 }, .{ 403, 162 },
+        .{ 401, 156 }, .{ 396, 151 }, .{ 389, 149 }, .{ 383, 148 },
+    };
+    const first = for (points, 0..) |p, i| {
+        if (p.z < 190 and p.x < 415) break i;
+    } else return;
+
+    for (points[first..][0..lane.len], lane) |*p, q| {
+        p.x = q[0];
+        p.z = q[1];
+    }
+}
+
+fn observatory(points: []Vec3) void {
+    const lane = [_]f32{ -146, -146.5, -147.5, -148.7, -149.4, -149.7, -149.7, -149.5 };
+    for (points[points.len - lane.len ..], lane) |*p, x| p.x = x;
+}
+
 pub const lines = [_]net.Line{
     .{ .grade = 0.17, .name = "Tea road", .paved = true, .via = &.{ town, .{ -520, 350 }, .{ -610, 300 }, .{ -690, 220 }, .{ -660, 150 }, drying } },
     .{ .grade = 0.17, .name = "Grove road", .paved = true, .via = &.{ drying, .{ -690, 60 }, .{ -740, -40 }, .{ -742, -120 }, grove } },
@@ -55,10 +87,10 @@ pub const lines = [_]net.Line{
     .{ .grade = 0.17, .name = "South road", .paved = true, .via = &.{ springs, .{ 390, 404 }, .{ 310, 436 }, .{ 230, 444 }, east_bridge } },
     .{ .grade = 0.17, .name = "Bridge road", .paved = true, .via = &.{ west_bridge, .{ 20, 444 }, .{ -50, 446 }, village } },
     .{ .grade = 0.17, .name = "Village road", .paved = true, .via = &.{ village, .{ -190, 470 }, .{ -280, 440 }, .{ -370, 410 }, town } },
-    .{ .grade = 0.2, .name = "Lower rim road", .via = zigzag[0..19] },
-    .{ .grade = 0.21, .name = "Upper rim road", .via = zigzag[18..] },
+    .{ .grade = 0.2, .name = "Lower rim road", .approach = terrace, .via = zigzag[0..19] },
+    .{ .grade = 0.21, .name = "Upper rim road", .approach = observatory, .via = zigzag[18..] },
     .{ .grade = 0.17, .name = "Quay lane", .via = &.{ town, .{ -400, 440 }, .{ -376, 500 }, .{ -388, 580 }, .{ -420, 630 }, quay } },
-    .{ .grade = 0.19, .name = "Mine track", .via = &.{ springs, .{ 470, 340 }, .{ 512, 286 }, .{ 490, 232 }, .{ 444, 206 }, .{ 392, 170 }, .{ 356, 92 }, .{ 284, 46 }, .{ 322, -14 }, .{ 390, -30 }, mine } },
+    .{ .grade = 0.19, .name = "Mine track", .approach = lodge, .via = &.{ springs, .{ 470, 340 }, .{ 512, 286 }, .{ 490, 232 }, .{ 444, 206 }, .{ 392, 170 }, .{ 356, 92 }, .{ 284, 46 }, .{ 322, -14 }, .{ 390, -30 }, mine } },
     .{ .grade = 0.17, .name = "Lava track", .via = &.{ .{ 230, 444 }, .{ 250, 530 }, .{ 300, 620 }, .{ 300, 720 } } },
 };
 

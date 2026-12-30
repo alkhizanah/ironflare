@@ -479,7 +479,7 @@ const match_shots = [_]Map{ .desert, .japan, .construction, .alpine, .forest, .n
 fn onlineShots(mode: OnlineMode) []const Map {
     return switch (mode) {
         .combat => &.{ .forest, .desert },
-        .battle => &.{ .battle_fjord, .battle_volcano },
+        .battle => &.{ .battle_island, .battle_volcano },
         .racing => &.{ .forest_race, .neon_race, .desert_race },
         .drone => &.{ .islands, .construction },
         .jet => &.{ .airspace, .battle_island },
@@ -2006,7 +2006,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     }
 
     if (std.c.getenv("DF_LOADSHOT") != null) {
-        shared.terrain.current = std.meta.stringToEnum(Map, std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "desert", 0)) orelse .desert;
+        shared.terrain.current = shared.terrain.selected(std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "desert", 0)) orelse return null;
 
         while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
     }
@@ -2954,7 +2954,7 @@ fn auto(spec: []const u8) ?Map {
 
     resetRoomOptions();
     if (std.mem.eql(u8, verb, "create")) {
-        const m = std.meta.stringToEnum(Map, arg) orelse .facility;
+        const m = shared.terrain.selected(arg) orelse return null;
 
         if (shared.raceroom.isRaceMap(m)) {
             const level = std.meta.stringToEnum(shared.race.Difficulty, std.mem.sliceTo(std.c.getenv("DF_RACE_LEVEL") orelse "normal", 0)) orelse .normal;

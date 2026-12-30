@@ -282,7 +282,7 @@ pub fn run(online: bool) ?Map {
     if (std.c.getenv("DF_MISSION")) |m| dronemissions.picked = (std.fmt.parseInt(usize, std.mem.sliceTo(m, 0), 10) catch 0) % dronemissions.per_map;
 
     if (std.c.getenv("DF_MAP")) |name| {
-        const want = std.meta.stringToEnum(Map, std.mem.sliceTo(name, 0));
+        const want = shared.terrain.selected(std.mem.sliceTo(name, 0)) orelse return null;
 
         for (maps, 0..) |m, i| {
             if (want == m) map_sel = i;

@@ -51,10 +51,16 @@ pub fn main(init: std.process.Init) !void {
 
     try together([]const u8, &ctx, files.items, process);
 
+    if (args.len == 7) {
+        const result = try std.process.run(arena, ctx.io, .{ .argv = &.{ args[5], "-B", args[6], args[3], args[1] } });
+        if (!result.term.success()) std.process.fatal("compact: {s}", .{result.stderr});
+    }
+
     if (platform == .android) try capCars(&ctx, arena);
 
     if (platform == .android) {
-        try dedupeCars(&ctx, arena);
+        try dedupeTextures(&ctx, arena, "cars");
+        try dedupeTextures(&ctx, arena, "props");
         try shareCarImages(&ctx, arena);
     }
 
@@ -164,13 +170,14 @@ fn capCars(ctx: *Ctx, arena: Allocator) !void {
     say(ctx.io, "cars: {d} MB saved by the mobile texture caps", .{saved / 1000000});
 }
 
-fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
-    var cars = ctx.out.openDir(ctx.io, "cars", .{ .iterate = true }) catch return;
+fn dedupeTextures(ctx: *Ctx, arena: Allocator, root: []const u8) !void {
+    const props = std.mem.eql(u8, root, "props");
+    var kits = ctx.out.openDir(ctx.io, root, .{ .iterate = true }) catch return;
 
-    defer cars.close(ctx.io);
+    defer kits.close(ctx.io);
 
     var names: std.ArrayList([]const u8) = .empty;
-    var it = cars.iterate();
+    var it = kits.iterate();
 
     while (try it.next(ctx.io)) |entry| {
         if (entry.kind == .directory) try names.append(arena, try arena.dupe(u8, entry.name));
@@ -182,7 +189,8 @@ fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
     std.mem.sort([]const u8, names.items, {}, lessThan);
 
     for (names.items) |name| {
-        var dir = try cars.openDir(ctx.io, name, .{ .iterate = true });
+        if (props) kept.clearRetainingCapacity();
+        var dir = try kits.openDir(ctx.io, name, .{ .iterate = true });
 
         defer dir.close(ctx.io);
 
@@ -196,6 +204,7 @@ fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
         std.mem.sort([]const u8, files.items, {}, lessThan);
 
         for (files.items) |file| {
+            if (props and (std.mem.indexOf(u8, file, ".m") == null or std.mem.indexOf(u8, file, ".impostor.") != null)) continue;
             const data = try dir.readFileAlloc(ctx.io, file, arena, .unlimited);
 
             if (data.len < 4096) continue;
@@ -207,7 +216,7 @@ fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
                 if (k.hash != hash or k.size != data.len) continue;
 
                 const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ k.dir, k.name });
-                const other = try cars.readFileAlloc(ctx.io, path, arena, .unlimited);
+                const other = try kits.readFileAlloc(ctx.io, path, arena, .unlimited);
 
                 if (!std.mem.eql(u8, other, data)) continue;
 
@@ -227,7 +236,7 @@ fn dedupeCars(ctx: *Ctx, arena: Allocator) !void {
         }
     }
 
-    say(ctx.io, "cars: {d} MB of identical textures aliased", .{saved / 1000000});
+    say(ctx.io, "{s}: {d} MB of identical textures aliased", .{ root, saved / 1000000 });
 }
 
 fn shareCarImages(ctx: *Ctx, arena: Allocator) !void {
@@ -362,7 +371,7 @@ fn packFolder(ctx: *Ctx, arena: Allocator, parent: Io.Dir, folder: []const u8, m
 
     for (files.items) |file| {
         const data = try dir.readFileAlloc(ctx.io, file, arena, .unlimited);
-        const filtered = if (geometryFilterEnabled(ctx, file)) try glb.filterGeometry(arena, data) else null;
+        const filtered = if (geometryFilterEnabled(file)) try glb.filterGeometry(arena, data) else null;
         try tar.writeFileBytes(file, filtered orelse data, .{});
         if (vehicle and tar_bytes.written().len > max_vehicle_tar_size) return;
     }
@@ -418,12 +427,12 @@ fn frontierLessThan(_: void, a: []const u8, b: []const u8) bool {
     return if (left == right) lessThan({}, a, b) else left < right;
 }
 
-const packed_types = [_][]const u8{ ".glb", ".gltf", ".etc", ".bin", ".ao", ".png" };
+const packed_types = [_][]const u8{ ".glb", ".gltf", ".etc", ".bin", ".ao", ".png", ".bc7" };
 const min_packed_size = 4096;
 const zstd_jobs = 8;
 
-fn geometryFilterEnabled(ctx: *const Ctx, rel: []const u8) bool {
-    return ctx.platform == .android and std.mem.endsWith(u8, rel, ".glb");
+fn geometryFilterEnabled(rel: []const u8) bool {
+    return std.mem.endsWith(u8, rel, ".glb");
 }
 
 fn packable(ctx: *Ctx, rel: []const u8) bool {
@@ -463,7 +472,7 @@ fn packFiles(ctx: *Ctx, arena: Allocator) !void {
     for (files.items) |rel| {
         const picture = std.mem.endsWith(u8, rel, ".png");
 
-        if (!picture and !geometryFilterEnabled(ctx, rel)) continue;
+        if (!picture and !geometryFilterEnabled(rel)) continue;
 
         var scratch = std.heap.ArenaAllocator.init(ctx.gpa);
         defer scratch.deinit();
@@ -560,6 +569,23 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     var rel_buf: [512]u8 = undefined;
     const rel = phoneName(&rel_buf, source);
 
+    if (std.mem.eql(u8, rel, "ui/ships/porcupine.png") or
+        std.mem.eql(u8, rel, "ui/maps/battle_fjord.jpg") or std.mem.eql(u8, rel, "ui/maps/large/battle_fjord.jpg") or
+        std.mem.startsWith(u8, rel, "textures/fjord_ground.")) return;
+    if (std.mem.startsWith(u8, rel, "textures/") and std.mem.endsWith(u8, rel, ".r8")) return;
+    for ([_][]const u8{ "textures/terrain/forest_rock_", "textures/terrain/forest_meadow_", "textures/terrain/frontier_town_" }) |prefix| {
+        if (std.mem.startsWith(u8, rel, prefix)) return;
+    }
+    if (ctx.platform == .android and std.mem.eql(u8, rel, "cars/studio.mip.png")) return;
+    for ([_][]const u8{ "cars/dune/", "cars/ridgeback/", "cars/sandviper/" }) |prefix| {
+        if (!std.mem.startsWith(u8, rel, prefix) or !std.mem.endsWith(u8, rel, ".glb")) continue;
+        const name = rel[prefix.len..];
+        if (std.mem.startsWith(u8, name, "part_")) return;
+        if (ctx.platform == .android and std.mem.startsWith(u8, name, "rig_") and !std.mem.endsWith(u8, name, ".far.glb")) return;
+    }
+    if (std.mem.startsWith(u8, rel, "cars/samtruck/") or std.mem.startsWith(u8, rel, "air/duskwing/")) return;
+    if (ctx.platform == .android and (std.mem.eql(u8, rel, "textures/terrain/forest_race_wall_a.jpg") or
+        std.mem.eql(u8, rel, "textures/terrain/forest_race_wall_n.jpg"))) return;
     if (rel.len != source.len and ctx.platform != .android) return;
     if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
     if (ctx.platform == .android and std.mem.startsWith(u8, rel, "guns/") and std.mem.endsWith(u8, rel, ".near.glb")) return;
@@ -613,7 +639,7 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
     const gun_tag = ".vm12.phone.";
     const tag = if (std.mem.startsWith(u8, source, "guns/") and std.mem.indexOf(u8, source, gun_tag) != null) gun_tag else ".phone.";
 
-    if (!std.mem.startsWith(u8, source, "characters/") and !std.mem.startsWith(u8, source, "guns/") and !std.mem.startsWith(u8, source, "cars/drone_") and !std.mem.startsWith(u8, source, "air/")) return source;
+    if (!std.mem.startsWith(u8, source, "characters/") and !std.mem.startsWith(u8, source, "guns/") and !std.mem.startsWith(u8, source, "cars/") and !std.mem.startsWith(u8, source, "air/")) return source;
 
     const at = std.mem.indexOf(u8, source, tag) orelse return source;
 
@@ -670,6 +696,37 @@ fn replacedProp(ctx: *Ctx, rel: []const u8) bool {
         if (std.mem.eql(u8, stem, name)) return false;
     }
 
+    if (ctx.platform == .android) {
+        if (std.mem.startsWith(u8, stem, "props/frontier_ph/") or std.mem.startsWith(u8, stem, "props/frontier_bend/")) return false;
+
+        var buf: [512]u8 = undefined;
+        const painted = std.fmt.bufPrint(&buf, "{s}.ph.glb", .{stem}) catch return false;
+        ctx.src.access(ctx.io, painted, .{}) catch return false;
+
+        const card = std.mem.startsWith(u8, rest, ".impostor.");
+        if (card or std.mem.startsWith(u8, rest, ".lod.")) {
+            for ([_][]const u8{ "props/forest/bush", "props/forest/pines", "props/islands/shrub", "props/islands/rbush" }) |name| {
+                if (std.mem.eql(u8, stem, name)) return false;
+            }
+            const far = std.fmt.bufPrint(&buf, "{s}.ph.{s}.glb", .{ stem, if (card) "impostor" else "lod" }) catch return false;
+            ctx.src.access(ctx.io, far, .{}) catch return false;
+            return true;
+        }
+
+        if (std.mem.eql(u8, rest, ".glb")) {
+            for ([_][]const u8{
+                "props/alpine/larch",    "props/construction/gravel", "props/forest/birch",     "props/forest/pine",
+                "props/forest/pines",    "props/forest/young",        "props/frontier/shrub",   "props/islands/basil",
+                "props/islands/bougain", "props/islands/bush",        "props/islands/geranium", "props/islands/rbush",
+                "props/islands/shrub",
+            }) |name| if (std.mem.eql(u8, stem, name)) return false;
+            return true;
+        }
+        return std.mem.eql(u8, rest, ".ao") or std.mem.eql(u8, rest, ".lods") or
+            (std.mem.startsWith(u8, rest, ".m") and std.mem.endsWith(u8, rest, ".etc")) or
+            (std.mem.startsWith(u8, rest, ".lod") and rest.len > 4 and std.ascii.isDigit(rest[4]));
+    }
+
     for ([_][]const u8{ ".hd.glb", ".ph.glb" }) |tag| {
         var buf: [512]u8 = undefined;
         const path = std.fmt.bufPrint(&buf, "{s}{s}", .{ stem, tag }) catch return false;
@@ -683,7 +740,7 @@ fn replacedProp(ctx: *Ctx, rel: []const u8) bool {
 fn hasPhone(ctx: *Ctx, rel: []const u8) bool {
     const gun = std.mem.startsWith(u8, rel, "guns/");
 
-    if (!gun and !std.mem.startsWith(u8, rel, "characters/") and !std.mem.startsWith(u8, rel, "cars/drone_") and !std.mem.startsWith(u8, rel, "air/")) return false;
+    if (!gun and !std.mem.startsWith(u8, rel, "characters/") and !std.mem.startsWith(u8, rel, "cars/") and !std.mem.startsWith(u8, rel, "air/")) return false;
 
     const at = (if (gun) std.mem.lastIndexOfScalar(u8, rel, '.') else std.mem.indexOfScalar(u8, rel, '.')) orelse return false;
     const tags: []const []const u8 = if (gun) &.{ ".phone", ".vm12.phone" } else &.{".phone"};

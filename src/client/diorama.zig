@@ -143,8 +143,10 @@ fn begin() void {
         return;
     }
 
-    map = if (std.c.getenv("DF_MENUMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .desert else .desert;
-    if (map == .retired_lab) map = .desert;
+    map = if (std.c.getenv("DF_MENUMAP")) |name| terrain.selected(std.mem.sliceTo(name, 0)) orelse {
+        stage = .failed;
+        return;
+    } else .desert;
     spot = preset(map);
 
     if (std.c.getenv("DF_MENUSPOT")) |text| {

@@ -801,4 +801,5 @@ pub fn plant(spare: []const [3]f32) void {
     grid(7.4, 1, forest);
     grid(8.5, 141, lowwood);
     grid(6.8, 21, brush);
+    beds.clearDrivingLines(@embedFile("battle_volcano_clear.bin"));
 }

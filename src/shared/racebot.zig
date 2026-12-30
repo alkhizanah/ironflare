@@ -621,7 +621,7 @@ pub fn soak(difficulty: race.Difficulty, laps: u8, max_time: f32) Soak {
     for (&cars, 0..) |*car, i| {
         const pose = race.gridPose(i);
 
-        car.* = vehicle.spawn(race.carKind((i * 5 + 2) % race.car_count), pose.pos, pose.yaw);
+        car.* = vehicle.spawn(race.gridKind(.car, i), pose.pos, pose.yaw);
         car.occupied = true;
         car.racing = true;
     }

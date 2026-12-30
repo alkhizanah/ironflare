@@ -20,12 +20,13 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize: std.builtin.OptimizeMode = if (b.option(bool, "release", "Optimised build (false: slow debug build)") orelse true) .ReleaseFast else .debug;
 
+    const linux = target.result.os.tag == .linux and target.result.cpu.arch == .x86_64;
     const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
 
     if (b.option(enum { desktop, android }, "audit-assets", "Prepare loose assets for tools/assetcheck.sh")) |platform| {
         const python = assetPython(b);
         const report = b.addSystemCommand(&.{ python, "-c", "import os, sys; print('audit-assets=' + os.path.abspath(sys.argv[1]))" });
-        report.addDirectoryArg(packAssets(b, @tagName(platform), "loose", python));
+        report.addDirectoryArg(packAssets(b, if (platform == .desktop and linux and packCompact(b)) "linux" else @tagName(platform), "loose", python));
         report.has_side_effects = true;
         b.getInstallStep().dependOn(&report.step);
         return;
@@ -72,6 +73,24 @@ pub fn build(b: *std.Build) void {
     });
 
     addZstd(b, client);
+
+    if (linux) {
+        const lib = raylib_dep.artifact("raylib").root_module;
+        const sources = b.addWriteFiles();
+        const textures = sources.addCopyFile(raylib_dep.path("src/rtextures.c"), "rtextures.c");
+        _ = sources.addCopyFile(b.path("src/client/compact_image.h"), "external/stb_image.h");
+        lib.addIncludePath(raylib_dep.path("src"));
+        replace: for (lib.link_objects.items) |obj| {
+            if (obj != .c_source_files) continue;
+            const src = obj.c_source_files;
+            for (src.files, 0..) |file, i| {
+                if (!std.mem.eql(u8, file, "src/rtextures.c")) continue;
+                src.files = std.mem.concat(b.allocator, []const u8, &.{ src.files[0..i], src.files[i + 1 ..] }) catch @panic("OOM");
+                lib.addCSourceFile(.{ .file = textures, .flags = src.flags });
+                break :replace;
+            }
+        } else @panic("Expected raylib's texture loader");
+    }
 
     if (headless) {
         // Raylib's rglfw.c supplies a stub for the null platform. Use GLFW
@@ -142,9 +161,9 @@ pub fn build(b: *std.Build) void {
     installAssets(b, host, packAssets(b, "desktop", "loose", null), "bake-host/share/ironflare");
 
     const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
-    const mode = packMode(b, release_number != 0);
+    const mode = packMode(b, linux or release_number != 0);
     const python = assetPython(b);
-    if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, "desktop", mode, python), "share/ironflare");
+    if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, if (linux and !std.mem.eql(u8, mode, "loose") and packCompact(b)) "linux" else "desktop", mode, python), "share/ironflare");
 
     const match_mod = b.createModule(.{
         .root_source_file = b.path("src/client/botsim.zig"),
@@ -421,9 +440,13 @@ const hangar_assets = blk: {
 };
 const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars", "supply", "sword" } ++ hangar_assets;
 
+fn packCompact(b: *std.Build) bool {
+    return b.option(bool, "compact", "Use full-resolution AVIF in Linux x86-64 packages") orelse true;
+}
+
 fn packMode(b: *std.Build, release: bool) []const u8 {
     const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
-    const small = b.option(bool, "small", "Compress assets as far as possible, which takes minutes (default: only with -Drelease-number)") orelse release;
+    const small = b.option(bool, "small", "Compress assets as far as possible, which takes minutes (default for Linux x86-64, Android and numbered releases)") orelse release;
 
     if (!pack) return "loose";
 
@@ -521,12 +544,19 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
         source = merged.getDirectory();
     }
 
-    run.addArg(platform);
+    const compact = std.mem.eql(u8, platform, "linux");
+    run.addArg(if (compact) "desktop" else platform);
     run.addDirectoryArg(source);
 
     const out = run.addOutputDirectoryArg("assets");
 
     run.addArg(mode);
+    if (compact or std.mem.eql(u8, platform, "android")) {
+        run.addArg(python.?);
+        run.addFileArg(b.path("tools/compact.py"));
+        run.addFileInput(b.path("tools/assetdeps.py"));
+        run.addFileInput(b.path("tools/etcgen-requirements.txt"));
+    }
 
     return out;
 }
@@ -658,7 +688,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, release_number != 0), assetPython(b)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true), assetPython(b)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
     pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
 

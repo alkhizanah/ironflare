@@ -53,7 +53,7 @@ The first client build runs a hidden Linux desktop client to bake map lighting, 
 
 Generated lighting lives in the ignored `lighting-cache/` directory. Builds check the inputs and output hashes per map. Changing a map or one of its props rebuilds only the maps that use it. Changing ground textures or the lighting baker rebuilds all of them. Other code changes never trigger a bake. If you change how maps are lit at midday in `gfx.zig`, `render.zig`, `skies.zig` or the shaders, raise `VERSION` in `tools/lighting.py`. Run `python3 tools/lighting.py --map japan` to prepare one map, or `python3 tools/lighting.py --check` to verify all maps without rendering. Use `-Dassets=false` for executable-only desktop builds with an existing install.
 
-Release CI bakes each missing map once on Linux and shares the results across client targets. For a local build on another OS, copy `lighting-cache/` from a Linux build of the same sources first. A desktop cache hit only needs Python's standard library.
+Release CI bakes each missing map once on Linux and shares the results across client targets. For a local build on another OS, copy `lighting-cache/` from a Linux build of the same sources first. Linux x86-64 also uses the pinned Pillow wheel to encode full-resolution textures and ships its AVIF decoder with the game. Both Linux and Android use the small package settings by default. Use `-Dcompact=false` for the original desktop image formats and `-Dsmall=false` for quicker local compression. The Linux download must stay under 400 MB and the signed APK under 250 MB, using decimal units. Install `libdeflate-gzip` for release APKs.
 
 ## Credits
 

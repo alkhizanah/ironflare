@@ -53,6 +53,10 @@ jobs:
         if: matrix.target == 'android'
         run: python3 -m pip install -r tools/etcgen-requirements.txt
 
+      - name: Install APK compressor
+        if: matrix.target == 'android'
+        run: sudo apt-get install -y libdeflate-tools
+
       - name: Check preinstalled Android SDK
         if: matrix.target == 'android'
         id: sdk
@@ -139,7 +143,8 @@ jobs:
           mkdir -p dist
           case "$TARGET" in
             linux)
-              tar -I 'gzip -1' -cf dist/ironflare-linux-x86_64.tar.gz -C zig-out bin share
+              tar -I 'gzip -1' -cf dist/ironflare-linux-x86_64.tar.gz -C zig-out bin/ironflare share/ironflare share/applications/ironflare.desktop share/icons/hicolor/{256x256,512x512}/apps/ironflare.png
+              test "$(stat -c %s dist/ironflare-linux-x86_64.tar.gz)" -lt 400000000
               ;;
             windows)
               mkdir -p win
@@ -148,6 +153,7 @@ jobs:
               ;;
             android)
               cp zig-out/ironflare.apk dist/
+              test "$(stat -c %s dist/ironflare.apk)" -lt 250000000
               ;;
             server)  cp zig-out/server/battle-server dist/ ;;
           esac

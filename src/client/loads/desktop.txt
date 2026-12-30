@@ -874,8 +874,6 @@ textures/frontier_ground.png
 textures/frontier_sage.png
 textures/terrain/frontier_cliff_a.jpg
 textures/terrain/frontier_cliff_n.jpg
-textures/terrain/frontier_town_a.jpg
-textures/terrain/frontier_town_n.jpg
 sky/tropic_cumulus.jpg
 props/frontier/house_0.glb
 props/frontier/house_0.ao

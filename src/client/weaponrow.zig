@@ -24,7 +24,7 @@ const Load = struct { left: ?u8 = null, most: u8 = 0, wait: f32 = 0, fill: f32 =
 
 const car = [_]Key{
     .{ .key = "Left click", .pad = "RB", .name = "BAZOOKA" },
-    .{ .key = "Right click", .pad = "LB", .name = "MISSILE" },
+    .{ .key = "Right click", .pad = "LB", .name = "MISSILE PAIR" },
     .{ .key = "Hold G", .pad = "X", .name = "MACHINE GUN" },
 };
 
@@ -50,16 +50,28 @@ const jet = [_]Key{
 var line: [64]u8 = undefined;
 var line_len: usize = 0;
 var line_left: f32 = 0;
+var pre_match = false;
 
 pub fn say(comptime fmt: []const u8, args: anytype) void {
     line_len = (std.fmt.bufPrint(&line, fmt, args) catch return).len;
     line_left = 1.2;
+    pre_match = false;
+}
+
+pub fn reloading(wait: f32) void {
+    say("Missile reloading", .{});
+    line_left = @min(line_left, wait);
 }
 
 pub fn step(g: *const Game, dt: f32, c: Controls) void {
     line_left = @max(0, line_left - dt);
 
-    if (battle.holding() and keys(g).len > 0 and (c.fire_down or c.aim or c.turret)) say("Weapons open when the countdown ends", .{});
+    if (!battle.holding()) {
+        if (pre_match) line_left = 0;
+    } else if (keys(g).len > 0 and (c.fire_down or c.aim or c.turret)) {
+        say("Weapons open when the countdown ends", .{});
+        pre_match = true;
+    }
 }
 
 fn keys(g: *const Game) []const Key {
@@ -104,7 +116,7 @@ fn loadOf(g: *const Game, k: usize) Load {
         return if (t.kind == .battle_tank)
             rounds(t.rounds, shared.samtruck.cannon_rounds, t.reload, shared.samtruck.cannon_reload)
         else
-            rounds(t.rounds, shared.samtruck.max_rounds, t.reload, shared.samtruck.reload_time);
+            missiles(t.rounds, shared.samtruck.max_rounds, t.missileWait(), shared.samtruck.reload_time);
     }
 
     const i = carguns.armed(g) orelse return .{};
@@ -113,9 +125,14 @@ fn loadOf(g: *const Game, k: usize) Load {
 
     return switch (k) {
         0 => rounds(r.shells, kind.shells, r.shell_load, kind.shell_time),
-        1 => rounds(r.rounds, kind.tubes, r.reload, kind.reload),
+        1 => missiles(r.rounds, kind.tubes, r.missileWait(kind), kind.reload),
         else => .{ .fill = 1 - r.heat, .hot = r.hot },
     };
+}
+
+fn missiles(left: u8, most: u8, wait: f32, reload: f32) Load {
+    const duration = if (left == 0) reload else shared.carguns.gap;
+    return .{ .left = left, .most = most, .wait = if (wait > 0) @max(0.1, wait) else 0, .fill = shared.math.clamp01(1 - wait / duration) };
 }
 
 fn rounds(left: u8, most: u8, done: f32, full: f32) Load {
@@ -167,7 +184,7 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
 
 fn tile(font: rl.Font, x: f32, y: f32, w: f32, h: f32, u: f32, k: Key, load: Load, mobile: bool) void {
     const pad = 10 * u;
-    const out = load.hot or (load.left != null and load.left.? == 0);
+    const out = load.hot or load.wait > 0 or (load.left != null and load.left.? == 0);
     const ink = if (load.hot) ui.red else if (out) amber else ui.white;
     var buf: [16]u8 = undefined;
     const amount: [:0]const u8 = if (load.hot) "HOT" else if (load.wait > 0)

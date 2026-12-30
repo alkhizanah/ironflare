@@ -12,12 +12,15 @@ pub const lock_foot: f32 = 260;
 pub const lock_time: f32 = 1.1;
 pub const lock_cone: f32 = 0.2;
 pub const damage: f32 = 380;
+pub const pair_count: u8 = 2;
+pub const paired_damage: f32 = damage / @as(f32, @floatFromInt(pair_count));
+pub const missile_span: f32 = 0.96;
 pub const gun_reach: f32 = 260;
 pub const gun_damage: f32 = 11;
 pub const light_damage: f32 = 8;
 pub const gun_gap: f32 = 0.09;
 pub const gun_spread: f32 = 0.011;
-pub const gap: f32 = 0.45;
+pub const gap: f32 = 2;
 pub const make: guided.Make = .{ .top = 185, .push = 190, .turn = 1.5, .fuel = 5, .view = 1.3, .reach = 2.5 };
 
 pub const air_count: u8 = 3;
@@ -32,6 +35,10 @@ pub const flare_rearm: f32 = 14;
 
 pub fn airDamage(total: f32) f32 {
     return total / @as(f32, @floatFromInt(air_count));
+}
+
+pub fn railHeight(rounds: u8) f32 {
+    return if (rounds > 1) 0.24 else 0.025;
 }
 
 pub fn airVelocity(from: Vec3, at: Vec3, n: u8, speed: f32) Vec3 {
@@ -55,7 +62,12 @@ pub const Volley = struct {
     wait: f32 = 0,
 
     pub fn start(v: *Volley, jet: u8) void {
-        v.* = .{ .jet = jet, .remaining = air_count - 1, .wait = air_gap };
+        v.startCount(jet, air_count);
+    }
+
+    pub fn startCount(v: *Volley, jet: u8, count: u8) void {
+        std.debug.assert(count > 0 and count <= air_count);
+        v.* = .{ .jet = jet, .remaining = count - 1, .wait = air_gap };
     }
 
     pub fn cancel(v: *Volley) void {
@@ -144,6 +156,10 @@ pub const Rack = struct {
 
     pub fn ready(r: Rack) bool {
         return r.rounds > 0 and r.wait <= 0;
+    }
+
+    pub fn missileWait(r: Rack, k: Kind) f32 {
+        return @max(r.wait, if (r.rounds == 0) k.reload - r.reload else 0);
     }
 
     pub fn loaded(r: Rack) bool {
@@ -273,7 +289,7 @@ pub fn sees(from: Vec3, look: Vec3, at: Vec3, far: f32) ?f32 {
     return if (off <= lock_cone) off else null;
 }
 
-test "two missiles leave with a gap and come back one at a time" {
+test "two charges leave with a gap and come back one at a time" {
     var r = full(0);
 
     try std.testing.expect(fire(&r));
@@ -297,11 +313,26 @@ test "two missiles leave with a gap and come back one at a time" {
     try std.testing.expectEqual(car.tubes, r.rounds);
 }
 
-test "bikes carry one missile and cars two" {
+test "bikes carry one missile charge and cars two" {
     for (vehicle.specs, 0..) |s, i| try std.testing.expectEqual(@as(u8, if (s.class == .bike) 1 else 2), full(i).rounds);
 }
 
-test "a bike never keeps a second missile" {
+test "each vehicle spends one charge and shares damage across its missiles" {
+    try std.testing.expectEqual(@as(u8, 2), pair_count);
+    try std.testing.expectEqual(damage, paired_damage * @as(f32, @floatFromInt(pair_count)));
+    for (vehicle.specs, 0..) |_, i| {
+        var rack = full(i);
+        var burst: Volley = .{};
+        try std.testing.expect(fire(&rack));
+        burst.startCount(4, pair_count);
+        try std.testing.expect(burst.step(air_gap * 0.5) == null);
+        try std.testing.expectEqual(@as(?u8, 4), burst.step(air_gap * 0.5));
+        try std.testing.expect(burst.step(air_gap) == null);
+        try std.testing.expectEqual(full(i).rounds - 1, rack.rounds);
+    }
+}
+
+test "a bike never keeps a second missile charge" {
     var r: Rack = .{};
 
     clock(&r, bike, 1.0 / 60.0);
@@ -396,7 +427,7 @@ test "a car missile reaches a driving car, a ship and a passing jet" {
     }
 }
 
-test "a car missile downs a bike, two down a sports car and three down the heavy buggies" {
+test "a car salvo downs a bike, two down a sports car and three down the heavy buggies" {
     const truck = @import("samtruck.zig");
 
     try std.testing.expect(damage * 2 < truck.damage and reach < truck.lock_far);
@@ -549,4 +580,36 @@ test "anti-air ship salvo needs a timed flare and a hard crossing turn to escape
             }
         }
     }
+}
+
+test "ground missile reload separates bursts and leaves the bazooka independent" {
+    var rack = full(0);
+    try std.testing.expect(fire(&rack));
+    var volley: Volley = .{};
+    volley.start(1);
+    for (0..2) |_| {
+        clock(&rack, car, air_gap);
+        try std.testing.expectEqual(@as(?u8, 1), volley.step(air_gap));
+        try std.testing.expect(!fire(&rack));
+    }
+    try std.testing.expect(rack.missileWait(car) >= 1.5);
+    try std.testing.expect(shoot(&rack));
+    clock(&rack, car, shell_gap);
+    try std.testing.expect(shoot(&rack));
+    try std.testing.expect(!fire(&rack));
+    clock(&rack, car, rack.wait);
+    try std.testing.expect(fire(&rack));
+    try std.testing.expectApproxEqAbs(car.reload - gap, rack.missileWait(car), 0.001);
+    clock(&rack, car, gap);
+    try std.testing.expect(!fire(&rack));
+    clock(&rack, car, rack.missileWait(car));
+    try std.testing.expect(fire(&rack));
+
+    var one = Rack{ .rounds = 1 };
+    try std.testing.expect(fire(&one));
+    try std.testing.expectEqual(bike.reload, one.missileWait(bike));
+    clock(&one, bike, bike.reload - 0.1);
+    try std.testing.expect(!fire(&one));
+    clock(&one, bike, 0.11);
+    try std.testing.expect(fire(&one));
 }

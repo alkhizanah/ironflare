@@ -59,7 +59,6 @@ fn look(soil: Soil) Look {
 
 fn soilAt(v: vehicle.Vehicle, at: Vec3, racing: bool) Soil {
     if (racing and v.paved) return .road;
-    if (terrain.current == .battle_fjord) return .snow;
     if (net.environment == .rainy) return .mud;
 
     for ([_][2]f32{ .{ 0, 0 }, .{ 3, 0 }, .{ -3, 0 }, .{ 0, 3 }, .{ 0, -3 } }) |step| {

@@ -595,4 +595,5 @@ pub fn plant(spare: []const [3]f32) void {
     grid(6.4, 21, brush);
     grid(17, 81, pasture);
     grid(6.2, 91, blossom);
+    beds.clearDrivingLines(@embedFile("battle_island_clear.bin"));
 }

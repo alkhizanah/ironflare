@@ -477,7 +477,13 @@ fn unpackPicture(bytes: []const u8) ?Picture {
     var w: c_int = 0;
     var h: c_int = 0;
     var channels: c_int = 0;
-    const raw = stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &channels, 0) orelse return null;
+    const raw: [*]u8 = if (std.mem.startsWith(u8, bytes, "IFV3") or std.mem.startsWith(u8, bytes, "IFV4")) blk: {
+        const image = rl.LoadImageFromMemory(".png", bytes.ptr, @intCast(bytes.len));
+        w = image.width;
+        h = image.height;
+        channels = if (image.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) 4 else 3;
+        break :blk @ptrCast(image.data orelse return null);
+    } else stbi_load_from_memory(bytes.ptr, @intCast(bytes.len), &w, &h, &channels, 0) orelse return null;
     const size = @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * @as(usize, @intCast(channels));
     var out: Picture = .{ .head = undefined, .head_len = 0, .pixels = raw[0..size] };
 

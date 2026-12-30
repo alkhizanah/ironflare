@@ -1183,8 +1183,11 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
 
     const stem = rel[0 .. rel.len - 4];
     const guns = std.mem.startsWith(u8, rel, "guns/");
+    const sword = std.mem.startsWith(u8, rel, "sword/");
+    const strike = std.mem.startsWith(u8, rel, "cars/strike_");
+    const drone = std.mem.startsWith(u8, rel, "cars/drone_");
     const frontier_study = std.mem.startsWith(u8, rel, "props/frontier_study/");
-    const authored_vehicle = std.mem.startsWith(u8, rel, "cars/drone_") or std.mem.startsWith(u8, rel, "cars/strike_");
+    const authored_vehicle = drone or strike;
     const frontier_section = std.mem.startsWith(u8, rel, "props/frontier_sections/") and
         !std.mem.endsWith(u8, rel, ".distant.glb");
     const has_etc = try arena.alloc([etc_slots.len]?usize, materials.len);
@@ -1196,9 +1199,9 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
 
         for (etc_slots, 0..) |slot, k| {
             const normal = std.mem.eql(u8, slot.key, "normalTexture");
-            const added_normal = normal and (authored_vehicle or frontier_section);
-            const drone_map = !normal and std.mem.startsWith(u8, rel, "cars/drone_");
-            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal and !drone_map) continue;
+            const added_normal = normal and (authored_vehicle or frontier_section or sword);
+            const packed_mr = (strike or sword) and std.mem.eql(u8, slot.suffix, "r");
+            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal and !drone and !packed_mr) continue;
 
             const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
             const ref = field(holder, slot.key) orelse continue;
@@ -1213,7 +1216,8 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
             if (ti >= 0 and ti < textures.len) {
                 // Authored vehicle materials can share one uploaded normal
                 // using the GLB texture index after ETC replacement.
-                if (added_normal and ((authored_vehicle and refs[@intCast(ti)] > 1) or !validEtc(options, arena, path))) continue;
+                if (added_normal and (authored_vehicle or sword) and refs[@intCast(ti)] > 1) continue;
+                if ((added_normal or packed_mr) and !validEtc(options, arena, path)) continue;
                 covered[@intCast(ti)] += 1;
                 has_etc[i][k] = @intCast(ti);
             }

@@ -1421,8 +1421,6 @@ textures/frontier_ground.etc
 textures/frontier_sage.etc
 textures/terrain/frontier_cliff_a.etc
 textures/terrain/frontier_cliff_n.etc
-textures/terrain/frontier_town_a.etc
-textures/terrain/frontier_town_n.etc
 sky/tropic_cumulus.etc
 *props/frontier
 textures/frontier.etc

@@ -48,27 +48,30 @@ const mounts = [vehicle.count]Mount{
     .{ .y = 1.23, .z = -0.5 },
     .{ .y = 1.18, .z = 0.1 },
     .{ .y = 1.115, .z = -0.5 },
-    .{ .y = 0.98, .z = -0.62, .x = 0.31 },
-    .{ .y = 1, .z = -0.62, .x = 0.31 },
-    .{ .y = 0.85, .z = -0.6, .x = 0.33 },
-    .{ .y = 0.75, .z = -0.62, .x = 0.33 },
-    .{ .y = 0.64, .z = -0.35, .x = 0.29 },
-    .{ .y = 0.86, .z = -0.6, .x = 0.31 },
-    .{ .y = 0.78, .z = -0.62, .x = 0.35 },
-    .{ .y = 1.05, .z = -0.6, .x = 0.3 },
-    .{ .y = 0.92, .z = -0.62, .x = 0.31 },
-    .{ .y = 0.85, .z = -0.62, .x = 0.33 },
+    .{ .y = 0.98, .z = -0.62 },
+    .{ .y = 1, .z = -0.62 },
+    .{ .y = 0.85, .z = -0.6 },
+    .{ .y = 0.75, .z = -0.62 },
+    .{ .y = 0.64, .z = -0.35 },
+    .{ .y = 0.86, .z = -0.6 },
+    .{ .y = 0.78, .z = -0.62 },
+    .{ .y = 1.05, .z = -0.6 },
+    .{ .y = 0.92, .z = -0.62 },
+    .{ .y = 0.85, .z = -0.62 },
     .{ .y = 1.355, .z = -0.28 },
     .{ .y = 1.02, .z = 0.1 },
     .{ .y = 1.13, .z = -0.25 },
     .{ .y = 1.615, .z = -0.2 },
     .{ .y = 2.05, .z = -0.26, .x = -0.24 },
     .{ .y = 1.665, .z = -0.2 },
+    .{ .y = 1.15, .z = -0.08 },
+    .{ .y = 1.202, .z = -0.08 },
+    .{ .y = 0.89, .z = -1.145 },
 };
 
 const seat_lift: f32 = 0.055;
 const head_at = vec(0, 0.215, 0);
-const tube_x: f32 = 0.205;
+const tube_x: f32 = rules.missile_span * 0.5;
 const near_reach: f32 = if (assets.mobile) 14 else 32;
 const draw_reach: f32 = 220;
 const parked_cone: f32 = 0.05;
@@ -76,7 +79,7 @@ const look_gap: f32 = 0.1;
 const ray_gap: f32 = 0.05;
 const amber = ui.rgba(255, 196, 90, 255);
 
-const Part = enum { seat, yoke, head, arm, single, nose, foot, tubes, tube };
+const Part = enum { seat, yoke, head, arm, single, pair, foot, tubes, tube };
 const Pose = struct { base: Vec3, body: Basis, ring: Basis, root: Vec3, head: Basis };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
@@ -170,27 +173,48 @@ pub fn aimFor(i: usize, dir: Vec3) void {
     if (i < racks.len) rules.aim(&racks[i], dir);
 }
 
+pub fn roomFor(count: u8) bool {
+    var free: u8 = 0;
+    for (&arms.shots) |*shot| {
+        if (shot.m.active) continue;
+        free += 1;
+        if (free >= count) return true;
+    }
+    return false;
+}
+
 pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool {
     if (!ready(i) or !g.vehicles[i].alive()) return false;
 
     const v = g.vehicles[i];
-    const pose = poseOf(v, i, 1);
-    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].rounds % 2 == 0) -tube_x else tube_x;
-    const heading = arms.targetPos(g, at) orelse pose.root.add(dir.scale(500));
-    const root = arms.placed(pose.root, pose.head, vec(tube, 0.01, 0));
-    const way = clearWay(v, if (at == .none) dir.normalize() else guided.lead(root, rules.make.top, heading, arms.targetVel(g, at)).sub(root).normalize());
-    const long: f32 = if (v.twoWheeled()) 0.5 else 0.56;
-    const speed = v.forward().scale(v.speed);
-    const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48).add(speed), owner, at);
-    const k = arms.launchAs(m, rules.damage, .{ .vehicle = @intCast(i) }) orelse return false;
+    const source: guided.Target = .{ .vehicle = @intCast(i) };
+    if (!roomFor(rules.pair_count) or guided.same(source, at)) return false;
+    const send_pair = owner == you and battle.online();
+    if (send_pair and !@import("net.zig").roomForPair()) return false;
 
-    _ = rules.fire(&racks[i]);
+    const pose = poseOf(v, i, 1);
+    const bike = v.twoWheeled();
+    const center = arms.placed(pose.root, pose.head, vec(0, rules.railHeight(racks[i].rounds), 0));
+    const heading = arms.targetPos(g, at) orelse pose.root.add(dir.scale(500));
+    const way = clearWay(v, if (at == .none) dir.normalize() else guided.lead(center, rules.make.top, heading, arms.targetVel(g, at)).sub(center).normalize());
+    const long: f32 = 0.56;
+    const speed = v.forward().scale(v.speed);
+
+    if (!rules.fire(&racks[i])) return false;
     rules.aim(&racks[i], way);
 
-    arms.loose(k, if (v.twoWheeled()) .bike else .car, root.add(way.scale(long)), root.sub(way.scale(0.48)), way, speed, owner == you);
-    arms.shots[k].size = if (v.twoWheeled()) 0.42 else 0.55;
+    for ([_]f32{ -tube_x, tube_x }) |x| {
+        const root = center.add(pose.head.x.scale(x));
+        const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48).add(speed), owner, at);
+        const k = arms.launchAs(m, rules.paired_damage, source) orelse unreachable;
+        arms.loose(k, if (bike) .bike else .car, root.add(way.scale(long)), root.sub(way.scale(0.48)), way, speed, owner == you);
+        arms.shots[k].size = if (bike) 0.42 else 0.55;
+        arms.shots[k].blast_scale = 0.5;
+    }
+    if (send_pair) @import("net.zig").groupPair();
+
     shove(&g.vehicles[i], way);
-    cue(.{ .missile = true, .own = owner == you, .at = root });
+    cue(.{ .missile = true, .own = owner == you, .at = center });
 
     if (owner == you) {
         haptics.play(.rocket, 0.9);
@@ -200,11 +224,11 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     return true;
 }
 
-pub fn airMuzzle(g: *const Game, i: usize, n: u8) Vec3 {
+pub fn airMuzzle(g: *const Game, i: usize, n: u8, rounds: u8) Vec3 {
     const v = g.vehicles[i];
     const pose = poseOf(v, i, 1);
-    const tube: f32 = if (v.twoWheeled()) 0 else if (n % 2 == 0) -tube_x else tube_x;
-    return arms.placed(pose.root, pose.head, vec(tube, 0.01, 1.1));
+    const tube: f32 = if (n == 0) -tube_x else tube_x;
+    return arms.placed(pose.root, pose.head, vec(tube, rules.railHeight(rounds), 1.1));
 }
 
 pub fn primed(i: usize) bool {
@@ -362,7 +386,7 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
     const shell = vehicleart.shellPose(raw, alpha);
     const bike = raw.twoWheeled();
     const base = arms.placed(shell.pos, shell.basis, vec(m.x, m.y + (if (bike) @as(f32, 0) else seat_lift), m.z));
-    const ring = arms.turned(shell.basis, r.turn);
+    const ring = arms.turned(shell.basis, if (bike) std.math.clamp(r.turn, -0.12, 0.12) else r.turn);
     const head = arms.tipped(ring, r.lift);
     const root = if (bike) base else arms.placed(base, ring, head_at);
 
@@ -454,7 +478,8 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
 
     recent = 0;
 
-    if (rules.trouble(r.*) == .empty) return weaponrow.say("Missile reloading", .{});
+    const wait = r.missileWait(rules.kindOf(g.vehicles[i].kind));
+    if (wait > 0) return weaponrow.reloading(wait);
 
     _ = fireFor(g, i, you, if (r.lock.full) r.lock.target else .none, way);
 }
@@ -538,7 +563,7 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         show(r, .arm, p.base, p.body);
         show(r, .single, p.root, p.head);
 
-        if (racks[i].rounds > 0) show(r, .nose, arms.placed(p.root, p.head, vec(0, 0, 0.42)), p.head);
+        if (racks[i].rounds > 0) show(r, .pair, arms.placed(p.root, p.head, vec(0, rules.railHeight(1), 0)), p.head);
 
         return;
     }
@@ -553,7 +578,7 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
     show(r, .yoke, p.base, p.ring);
     show(r, .head, p.root, p.head);
 
-    for (0..racks[i].rounds) |n| show(r, .nose, arms.placed(p.root, p.head, vec(if (n % 2 == 0) tube_x else -tube_x, 0.01, 0.47)), p.head);
+    for (0..racks[i].rounds) |n| show(r, .pair, arms.placed(p.root, p.head, vec(0, rules.railHeight(@intCast(n + 1)), 0)), p.head);
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {

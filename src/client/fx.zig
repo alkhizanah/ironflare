@@ -58,6 +58,10 @@ pub const View = struct {
     eye: Vec3 = .{},
     forward: Vec3 = .{},
     muzzle: Vec3 = .{},
+
+    fn visible(v: View, center: Vec3, radius: f32) bool {
+        return !gfx.matchesCullEye(v.eye) or gfx.sphereVisible(center, radius);
+    }
 };
 
 pub const Fx = struct {
@@ -628,6 +632,7 @@ fn drawPlumes(fx: Fx, v: View, time: f32) void {
     rlgl.rlSetTexture(fx.plumes.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
     for (jets[0..jet_count], 0..) |jet, index| {
+        if (!v.visible(jet.at, 0.6 + jet.thrust * 1.1)) continue;
         const normal = jet.down.cross(v.eye.sub(jet.at));
         const side = if (normal.dot(normal) < 0.0001) jet.side else normal.normalize();
         for ([_]f32{ -1, 1 }) |sign| {
@@ -756,7 +761,7 @@ fn ramp(t: f32) [3]f32 {
 }
 
 pub fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
-    if (alpha <= 0.003 or size <= 0) return;
+    if (alpha <= 0.003 or size <= 0 or !v.visible(at, size * 0.71)) return;
 
     const rx = v.right.scale(size * 0.5);
     const uy = v.up.scale(size * 0.5);
@@ -830,7 +835,7 @@ fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor
 
     if (reach < 0.05 or at.y - reach >= floor) return sprite(fx, v, at, size, col, alpha);
 
-    if (alpha <= 0.003) return;
+    if (alpha <= 0.003 or !v.visible(at, size * 0.71)) return;
 
     const rx = v.right.scale(size * 0.5);
     const uy = v.up.scale(size * 0.5);
@@ -1093,6 +1098,7 @@ fn ribbon(fx: Fx, v: View, a: Vec3, b: Vec3, wa: f32, wb: f32, col: [3]f32, alph
     const len = d.length();
 
     if (len < 0.001 or (alpha_a <= 0.003 and alpha_b <= 0.003)) return;
+    if (!v.visible(a.lerp(b, 0.5), (len + @max(wa, wb)) * 0.5)) return;
 
     const along = d.scale(1 / len);
     const side_a = along.cross(v.eye.sub(a)).normalize().scale(wa * 0.5);
@@ -1265,21 +1271,33 @@ pub fn ring(fx: Fx, v: View, at: Vec3, x: Vec3, y: Vec3, radius: f32, width: f32
     const count = 48;
     const inner = @max(0, radius - width * 0.5);
     const outer = radius + width * 0.5;
+    if (!v.visible(at, outer)) return;
     const gone = nearFade(v, at, outer * 0.5);
+    if (gone == 0) return;
 
     rlgl.rlSetTexture(fx.soft.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
     rlgl.rlColor4ub(@intFromFloat(@min(255, col[0])), @intFromFloat(@min(255, col[1])), @intFromFloat(@min(255, col[2])), @intFromFloat(std.math.clamp(alpha * gone, 0, 1) * 255));
 
-    for (0..count) |i| {
-        for ([_][2]f32{ .{ 0, 0 }, .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 } }) |corner| {
-            const ang = (@as(f32, @floatFromInt(i)) + corner[0]) / count * std.math.tau;
-            const reach = if (corner[1] > 0.5) outer else inner;
-            const p = at.add(x.scale(@cos(ang) * reach)).add(y.scale(@sin(ang) * reach));
-
-            rlgl.rlTexCoord2f(0.5, corner[1]);
-            rlgl.rlVertex3f(p.x, p.y, p.z);
+    const circle = comptime blk: {
+        var points: [count + 1][2]f32 = undefined;
+        for (0..count + 1) |i| {
+            const angle = @as(f32, @floatFromInt(i)) / count * std.math.tau;
+            points[i] = .{ @cos(angle), @sin(angle) };
         }
+        break :blk points;
+    };
+    var previous: [2]Vec3 = undefined;
+    for (circle, 0..) |point, i| {
+        const next = [2]Vec3{
+            at.add(x.scale(point[0] * inner)).add(y.scale(point[1] * inner)),
+            at.add(x.scale(point[0] * outer)).add(y.scale(point[1] * outer)),
+        };
+        if (i > 0) for ([_]Vec3{ previous[0], previous[1], next[1], next[0] }, [_]f32{ 0, 1, 1, 0 }) |p, t| {
+            rlgl.rlTexCoord2f(0.5, t);
+            rlgl.rlVertex3f(p.x, p.y, p.z);
+        };
+        previous = next;
     }
 
     rlgl.rlEnd();
@@ -1399,6 +1417,7 @@ pub fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha:
     const len = d.length();
 
     if (len < 0.001 or alpha <= 0.003) return;
+    if (!v.visible(a.lerp(b, 0.5), (len + width) * 0.5)) return;
 
     const along = d.scale(1 / len);
     var side = along.cross(v.eye.sub(a)).normalize();
@@ -2181,6 +2200,7 @@ fn launchSmoke(fx: Fx, v: View) void {
 
     for (speedfeel.puffs, 0..) |p, i| {
         const shape = speedfeel.puffShape(p) orelse continue;
+        if (!v.visible(shape.at, (shape.length + shape.width) * 0.5)) continue;
         const across = p.along.cross(shape.at.sub(v.eye)).normalize();
         const side = if (across.dot(v.up) < 0) across.neg() else across;
         const half = [2]Vec3{ p.along.scale(shape.length * 0.5), side.scale(shape.width * 0.5) };

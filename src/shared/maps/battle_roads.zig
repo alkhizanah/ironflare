@@ -24,7 +24,13 @@ pub const Road = struct {
     }
 };
 
-pub const Line = struct { name: [:0]const u8, via: []const [2]f32, paved: bool = false, grade: f32 = 0.09 };
+pub const Line = struct {
+    name: [:0]const u8,
+    via: []const [2]f32,
+    paved: bool = false,
+    grade: f32 = 0.09,
+    approach: ?*const fn ([]Vec3) void = null,
+};
 pub const Near = struct { road: usize, pos: Vec3, yaw: f32, gap: f32 };
 pub const Bed = struct { y: f32, weight: f32 };
 
@@ -164,6 +170,7 @@ pub fn Net(comptime lines: []const Line) type {
 
             for (&roads, 0..) |*r, k| {
                 lay(r, ground, pad);
+                if (lines[k].approach) |adjust| adjust(r.store[0..r.count]);
 
                 for (r.store[1..r.count], r.store[0 .. r.count - 1]) |b, a| {
                     legs[legs_n] = .{ .a = a, .b = b, .road = @intCast(k) };

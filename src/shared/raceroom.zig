@@ -80,7 +80,7 @@ pub const Rules = struct {
     }
 
     pub fn botKind(r: Rules, slot: usize) u8 {
-        return race.kindOf(r.class(), slot * 3 + 1);
+        return race.gridKind(r.class(), slot);
     }
 };
 
@@ -873,7 +873,14 @@ test "rules keep every racer in one vehicle class" {
 
         try std.testing.expect(r.fits(r.firstKind()));
 
-        for (0..slots) |slot| try std.testing.expect(r.fits(r.botKind(slot)));
+        var used: [vehicle.count]bool = @splat(false);
+        for (0..race.kindCount(r.class())) |slot| {
+            const kind = r.botKind(slot);
+            try std.testing.expect(r.fits(kind));
+            try std.testing.expect(!used[kind]);
+            used[kind] = true;
+        }
+        for (used, 0..) |found, i| try std.testing.expectEqual(r.fits(@intCast(i)), found);
     }
 
     try std.testing.expect(!(Rules{}).fits(255));
@@ -883,7 +890,7 @@ test "race state snapshot round trips within quantisation" {
     var s: State = .{ .time = 77, .echo = 5, .held = 12, .phase = .running, .heat = 3, .timer_ds = 31, .clock_ms = 61234, .you = 2, .count = 2 };
 
     s.cars[0] = .{ .slot = 2, .flags = CarFlag.boosting | CarFlag.grounded, .kind = 1, .lap = 1, .gate = 4, .place = 0, .age_ms = 48, .progress = 812.5, .motion = .{ .pos = .{ .x = 412.3, .y = 7.25, .z = -311.8 }, .yaw = 2.1, .pitch = -0.2, .roll = 0.4, .speed = 48.7, .side = -3.5, .vy = 2, .steer = -0.6, .tier = 3, .air = 1, .trick = 1, .spin = 4, .nitro = 0.75 } };
-    s.cars[1] = .{ .slot = 7, .flags = CarFlag.bot, .kind = 2, .place = 1 };
+    s.cars[1] = .{ .slot = 7, .flags = CarFlag.bot, .kind = 27, .place = 1 };
 
     var w: Writer = .{};
 
@@ -912,6 +919,7 @@ test "race state snapshot round trips within quantisation" {
     try std.testing.expectEqual(@as(u8, 1), c.air);
     try std.testing.expect(@abs(c.nitro - 0.75) < 0.01);
     try std.testing.expectEqual(@as(u8, 1), out.cars[1].place);
+    try std.testing.expectEqual(s.cars[1].kind, out.cars[1].kind);
     try std.testing.expect(out.find(7) != null);
     try std.testing.expect(out.find(3) == null);
 }
@@ -956,6 +964,7 @@ test "a full race snapshot fits one packet and stays phone sized" {
     var ro: Roster = .{ .count = slots };
 
     for (&ro.entries, 0..) |*e, i| e.* = .{ .slot = @intCast(i), .name = net.nameOf("Racer") };
+    ro.entries[0].kind = 28;
 
     var rw: Writer = .{};
 
@@ -963,6 +972,12 @@ test "a full race snapshot fits one packet and stays phone sized" {
     ro.write(&rw);
 
     try std.testing.expect(rw.len < net.max_packet);
+    var rr: Reader = .{ .data = rw.bytes() };
+    _ = rr.header() orelse return error.TestUnexpectedResult;
+    const roster = Roster.read(&rr);
+    try std.testing.expect(rr.ok);
+    try std.testing.expectEqual(ro.count, roster.count);
+    try std.testing.expectEqual(ro.entries[0].kind, roster.entries[0].kind);
 }
 
 test "race state snapshot ranks all drivers consistently for different recipients" {
@@ -1009,7 +1024,7 @@ test "a rider's punches and rocket aim survive the trip and wait for the next ti
 }
 
 test "input round trips its car" {
-    const in: Input = .{ .time = 999, .ping = 63, .flags = InFlag.ready | InFlag.boosting, .kind = 6, .motion = .{ .pos = .{ .x = -301.5, .y = 3, .z = 44.25 }, .yaw = 5.9, .speed = -4, .steer = 1 } };
+    const in: Input = .{ .time = 999, .ping = 63, .flags = InFlag.ready | InFlag.boosting, .kind = 29, .motion = .{ .pos = .{ .x = -301.5, .y = 3, .z = 44.25 }, .yaw = 5.9, .speed = -4, .steer = 1 } };
     var w: Writer = .{};
 
     w.start(.{ .kind = .race_input, .code = 3, .token = 4 });
@@ -1022,7 +1037,7 @@ test "input round trips its car" {
     const out = Input.read(&r);
 
     try std.testing.expect(r.ok);
-    try std.testing.expectEqual(@as(u8, 6), out.kind);
+    try std.testing.expectEqual(in.kind, out.kind);
     try std.testing.expect(out.motion.pos.distance(in.motion.pos) < 0.001);
     try std.testing.expect(@abs(out.motion.yaw - 5.9) < 0.001);
     try std.testing.expect(@abs(out.motion.steer - 1) < 0.01);
@@ -1131,7 +1146,17 @@ test "a room opens only on a map that is ready to play" {
         try std.testing.expectEqual(d != null and d.?.ready, maps.playable(@backingInt(m)));
     }
 
-    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .neon, .forest_race, .desert_race, .neon_race, .battle_island, .battle_fjord, .battle_volcano }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .neon, .forest_race, .desert_race, .neon_race, .battle_island, .battle_volcano }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+
+    try std.testing.expectEqual(@as(u8, 19), @backingInt(terrain.Map.battle_island));
+    try std.testing.expectEqual(@as(u8, 20), @backingInt(terrain.Map.retired_fjord));
+    try std.testing.expectEqual(@as(u8, 21), @backingInt(terrain.Map.battle_volcano));
+    try std.testing.expect(terrain.selected("battle_fjord") == null);
+    try std.testing.expect(terrain.selected("retired_fjord") == null);
+    try std.testing.expect(maps.get(.retired_fjord) == null);
+    try std.testing.expect(maps.battle.get(.retired_fjord) == null);
+    for ([_]u8{ 14, 20, 255 }) |id| try std.testing.expect(!maps.roomAllowed(id));
+    for ([_]u8{ 18, 19, 21 }) |id| try std.testing.expect(maps.roomAllowed(id));
 
     try std.testing.expect(isRaceMapIndex(23));
     try std.testing.expect(!isRaceMapIndex(@backingInt(terrain.Map.neon)));
@@ -1139,7 +1164,7 @@ test "a room opens only on a map that is ready to play" {
     try std.testing.expectEqualStrings("Skyline Circuit", skyline.name);
     try std.testing.expect(skyline.route != null);
 
-    for ([_]terrain.Map{ .airspace, .retired_lab, .town }) |m| try std.testing.expect(!maps.playable(@backingInt(m)));
+    for ([_]terrain.Map{ .airspace, .retired_lab, .retired_fjord, .town }) |m| try std.testing.expect(!maps.playable(@backingInt(m)));
 
     for ([_]u8{ std.enums.values(terrain.Map).len, 200, 255 }) |m| try std.testing.expect(!maps.playable(m));
 }

@@ -30,6 +30,7 @@ pub fn mode(kind: usize, material: c_int) f32 {
         24 => if (material == 1) 6 else 0, // Dune
         25 => if (material == 1) 7 else 0, // Ridgeback
         26 => if (material == 1) 8 else 0, // Sandviper
+        27, 28, 29 => if (material == 1) 1 else 0,
         else => 0,
     };
 }

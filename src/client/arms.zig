@@ -44,6 +44,7 @@ const View = game_mod.View;
 const Shot = struct {
     m: guided.Missile = .{},
     damage: f32 = 0,
+    blast_scale: f32 = 1,
     from: guided.Target = .none,
     flare: ?u8 = null,
     size: f32 = 1,
@@ -670,7 +671,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     if (samtruck.seat == null) ships.hud(g, font, cam);
 
     carguns.hud(g, font, cam);
-    @import("battleaa.zig").hud(font, cam);
+    @import("battleaa.zig").hud(g, font, cam);
     weaponrow.hud(g, font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 }
 
@@ -1082,7 +1083,7 @@ fn burst(g: *Game, s: *Shot, at: Vec3) void {
 
     if (at.y - floorOf(at) < 7) groundBlast(g, at, 9 * big) else fireball(g, at, s.m.vel.scale(0.12), 11 * big);
 
-    g.explode(at, 6, 130, 12);
+    g.explode(at, 6, 130 * s.blast_scale, 12 * s.blast_scale);
     shrink(g, at);
 
     if (s.rocket) shoveAround(g, at);

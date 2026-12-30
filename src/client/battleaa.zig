@@ -35,14 +35,27 @@ const Mount = struct {
         };
     }
 
+    fn groundWait(m: Mount, g: *const game.Game) f32 {
+        return switch (m.kind) {
+            .car => carguns.racks[m.i].missileWait(rules.kindOf(g.vehicles[m.i].kind)),
+            .truck => trucks.trucks[m.i].missileWait(),
+            else => 0,
+        };
+    }
+
     fn dwell(m: Mount) f32 {
         return if (m.kind == .fighter) 0.7 else rules.air_lock;
+    }
+
+    fn count(m: Mount) u8 {
+        return if (m.kind == .car) rules.pair_count else rules.air_count;
     }
 };
 
 var mount: ?Mount = null;
 var sight: guided.Lock = .{};
 var volley: rules.Volley = .{};
+var bank: u8 = 0;
 var trigger: enum { free, waiting, fired } = .free;
 
 pub fn reset() void {
@@ -103,15 +116,10 @@ fn acquire(g: *const game.Game, m: Mount) ?guided.Target {
 fn take(m: Mount) bool {
     const row = @import("weaponrow.zig");
     switch (m.kind) {
-        .car => {
-            const rack = &carguns.racks[m.i];
-            if (rack.rounds == 0) row.say("Missiles reloading", .{});
-            return rules.fire(rack);
-        },
+        .car => return rules.fire(&carguns.racks[m.i]),
         .truck => {
             const t = &trucks.trucks[m.i];
-            if (t.rounds == 0) row.say("Reloading", .{});
-            if (t.kind == .battle_tank) return shared.samtruck.fireCannon(t);
+            if (t.kind == .battle_tank) return shared.samtruck.fireTankVolley(t);
             const gunner = !battle.online() and trucks.place == 1;
             if (!gunner and !t.steady()) row.say("Stop to shoot", .{});
             const prev = t.lock;
@@ -141,7 +149,7 @@ fn take(m: Mount) bool {
 fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
     const i = m.i;
     const from = switch (m.kind) {
-        .car => carguns.airMuzzle(g, i, n),
+        .car => carguns.airMuzzle(g, i, n, bank),
         .truck => trucks.airMuzzle(i, n),
         .ship => ships.airMuzzle(i, n),
         .fighter => blk: {
@@ -151,16 +159,22 @@ fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
             break :blk a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
         },
     };
-    const amount: f32 = switch (m.kind) {
-        .car => rules.damage,
-        .truck => if (trucks.trucks[i].kind == .battle_tank) rules.shell_jet else shared.samtruck.damage,
-        .ship => shared.ship.missile_damage,
-        .fighter => 1100,
+    const damage: f32 = switch (m.kind) {
+        .car => rules.paired_damage,
+        .truck => rules.airDamage(if (trucks.trucks[i].kind == .battle_tank) rules.shell_jet else shared.samtruck.damage),
+        .ship => rules.airDamage(shared.ship.missile_damage),
+        .fighter => rules.airDamage(1100),
     };
     const a = air.crafts[j];
     const speed: f32 = if (m.kind == .fighter) @max(55, air.crafts[i].speed + 12) else 55;
     const shot = guided.launchMade(.air, rules.air_make, from, rules.airVelocity(from, a.center(), n, speed), game.you, .{ .jet = j });
-    const slot = arms.launchVolley(shot, rules.airDamage(amount), m.source(), n) orelse return false;
+    const slot = arms.launchVolley(shot, damage, m.source(), n) orelse return false;
+    if (m.kind == .car) {
+        const v = g.vehicles[i];
+        const way = shot.vel.normalize();
+        arms.loose(slot, if (v.twoWheeled()) .bike else .car, from.sub(way.scale(0.54)), from.sub(way.scale(1.58)), way, v.forward().scale(v.speed), true);
+        arms.shots[slot].size = if (v.twoWheeled()) 0.42 else 0.55;
+    }
     if (m.kind == .fighter) {
         @import("jetarms.zig").railDust(air.crafts[i], from);
         arms.shots[slot].kind = .air;
@@ -188,7 +202,7 @@ pub fn route(g: *game.Game, dt: f32, c: *game.Controls) void {
     guided.lockStep(&sight, seen, m.dwell(), dt);
     if (volley.remaining > 0) {
         if (!hostile(volley.jet)) volley.cancel() else if (volley.step(dt)) |j| {
-            if (!fire(g, m, j, rules.air_count - 1 - volley.remaining)) volley.cancel();
+            if (!fire(g, m, j, m.count() - 1 - volley.remaining)) volley.cancel();
         }
     }
 
@@ -199,14 +213,16 @@ pub fn route(g: *game.Game, dt: f32, c: *game.Controls) void {
     c.aim = false;
     if (!sight.full or trigger != .waiting or volley.remaining != 0) return;
     trigger = .fired;
-    for (arms.shots) |s| {
-        if (!s.m.active) break;
-    } else return;
+    const wait = m.groundWait(g);
+    if (wait > 0) return @import("weaponrow.zig").reloading(wait);
+    const count = m.count();
+    if (!carguns.roomFor(if (m.kind == .car) count else 1)) return;
+    if (m.kind == .car) bank = carguns.racks[m.i].rounds;
     if (!take(m)) return;
-    if (fire(g, m, sight.target.jet, 0)) volley.start(sight.target.jet);
+    if (fire(g, m, sight.target.jet, 0)) volley.startCount(sight.target.jet, count);
 }
 
-pub fn hud(font: rl.Font, cam: rl.Camera3D) void {
+pub fn hud(g: *const game.Game, font: rl.Font, cam: rl.Camera3D) void {
     const m = mount orelse return;
     if (!tracking() or !hostile(sight.target.jet)) return;
     const a = air.crafts[sight.target.jet];
@@ -217,8 +233,18 @@ pub fn hud(font: rl.Font, cam: rl.Camera3D) void {
     const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
     const progress = shared.math.clamp01(sight.held / m.dwell());
     const radius = (42 - 14 * progress) * u;
-    const ink = if (sight.full) ui.red else ui.yellow;
-    const label: [:0]const u8 = if (volley.remaining != 0) "FIRING x3" else if (sight.full) "JET LOCK   FIRE x3" else "LOCKING";
+    const wait = m.groundWait(g);
+    const ink = if (sight.full and wait <= 0) ui.red else ui.yellow;
+    const pair = m.kind == .car;
+    var buf: [40]u8 = undefined;
+    const label: [:0]const u8 = if (volley.remaining != 0)
+        (if (pair) "FIRING x2" else "FIRING x3")
+    else if (wait > 0)
+        std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} s", .{@max(0.1, wait)}, 0) catch return
+    else if (sight.full)
+        (if (pair) "JET LOCK   FIRE x2" else "JET LOCK   FIRE x3")
+    else
+        "LOCKING";
     @import("jetarms.zig").corners(at, radius, 2.5 * u, ink);
     if (!sight.full) ui.bar(at.x - radius, at.y - radius - 7 * u, 2 * radius, 3 * u, progress, ink);
     ui.outlined(font, label, at.x - 0.5 * ui.width(font, label, 18 * u), at.y + radius + 5 * u, 18 * u, ink);

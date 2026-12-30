@@ -49,6 +49,36 @@ pub fn reset() void {
     @memset(&busy, 0);
 }
 
+fn inDrivingLine(p: Plant, cuts: []const u8) bool {
+    if (p.kind >= 64) return false;
+
+    const x: u32 = @intFromFloat(@round((p.pos.x + reach) * 2));
+    const z: u32 = @intFromFloat(@round((p.pos.z + reach) * 2));
+    const key = @as(u32, p.kind) << 26 | x << 13 | z;
+    var low: usize = 0;
+    var high = cuts.len / 4;
+
+    while (low < high) {
+        const mid = (low + high) / 2;
+        const found = std.mem.readInt(u32, cuts[mid * 4 ..][0..4], .little);
+
+        if (found == key) return true;
+        if (found < key) low = mid + 1 else high = mid;
+    }
+
+    return false;
+}
+
+pub fn clearDrivingLines(cuts: []const u8) void {
+    var kept: usize = 0;
+    for (list.items) |p| {
+        if (inDrivingLine(p, cuts)) continue;
+        list.items[kept] = p;
+        kept += 1;
+    }
+    list.shrinkRetainingCapacity(kept);
+}
+
 pub fn hash(x: i32, z: i32, salt: u32) f32 {
     var h: u32 = @as(u32, @bitCast(x)) *% 0x9e3779b1 ^ @as(u32, @bitCast(z)) *% 0x85ebca77 ^ salt *% 0xc2b2ae3d;
 
@@ -188,10 +218,9 @@ test "battle trees stop cars, bikes and shots at the bark" {
         grid.reset();
     }
 
-    inline for ([_][]const u8{ "battle_island", "battle_volcano", "battle_fjord" }) |name| {
-        if (!@hasField(tr.Map, name)) continue;
-
-        tr.current = @field(tr.Map, name);
+    for ([_]tr.Map{ .battle_island, .battle_volcano }) |map| {
+        const name = @tagName(map);
+        tr.current = map;
         tr.configure();
         world.reset(gpa);
         world.build(gpa);

@@ -84,7 +84,9 @@ test "battle matches end with a winner" {
         air.bare = false;
     }
 
-    load(if (c.getenv("DF_BATTLEMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .battle_island else .battle_island);
+    const selected = if (c.getenv("DF_BATTLEMAP")) |name| terrain.selected(std.mem.sliceTo(name, 0)) orelse return error.UnknownMap else terrain.Map.battle_island;
+    if (shared.maps.battle.get(selected) == null) return error.UnknownMap;
+    load(selected);
     battle.guard_time = @floatFromInt(number("DF_GUARD", 3));
 
     for (0..matches) |seed| {
@@ -222,11 +224,105 @@ test "battle matches: lava wrecks whoever drives into it" {
     try std.testing.expect(!g.vehicles[other].alive() or crews.pilotOf(.car, other) == null);
 }
 
-test "a car scrapes along every slanted island wall without stopping" {
+fn buriedAt(p: Vec3) f32 {
+    return terrain.height(p.x, p.z) - p.y;
+}
+
+test "battle matches keep wheels and tracks above side slopes and crests" {
     const vehicle = shared.vehicle;
+    const art = @import("vehicleart.zig");
+    const truck = shared.samtruck;
+    const Basis = @import("mesh.zig").Basis;
 
+    for ([_]terrain.Map{ .battle_island, .battle_volcano }) |map| {
+        load(map);
+        var worst: [5]f32 = @splat(0);
+        var banked: usize = 0;
+        for (world.vehicle_spots, 0..) |spot, index| {
+            if (index % 3 != 0) continue;
+            const yaw = spot.yaw + 0.8;
+            const at = spot.pos.add(shared.math.flatDir(spot.yaw + std.math.pi / 2.0).scale(5));
+            for ([_]u8{ 0, 13, 25 }, 0..) |kind, k| {
+                var v = vehicle.spawn(kind, at, yaw);
+                v.occupied = true;
+                vehicle.settle(&v, world.pieces);
+                if (@abs(v.ground_roll) > 0.035) banked += 1;
+                v.speed = 12;
+                for (0..10) |_| {
+                    if (v.grounded) {
+                        var level = v;
+                        level.roll = v.ground_roll;
+                        level.pitch = v.ground_pitch;
+                        level.lean = 0;
+                        level.wheelie = 0;
+                        const basis = art.bodyBasis(level);
+                        worst[k] = @max(worst[k], buriedAt(v.pos));
+                        for (vehicle.axles[kind]) |axle| for ([_]f32{ -1, 1 }) |side| {
+                            const foot = v.pos.add(basis.z.scale(axle.z)).add(basis.x.scale(side * axle.x));
+                            worst[k] = @max(worst[k], buriedAt(foot));
+                        };
+                    }
+                    vehicle.step(&v, .{ .throttle = 1 }, world.pieces, dt);
+                }
+            }
+            for ([_]truck.Kind{ .battle_tank, .strela }, 3..) |kind, k| {
+                var t = truck.spawnKind(kind, at, yaw);
+                truck.settle(&t, world.pieces);
+                t.speed = 10;
+                for (0..10) |_| {
+                    if (t.fall == 0) {
+                        const b = arms.tipped(Basis.yawed(t.yaw), t.pitch + t.nod);
+                        const basis = art.rotateBasis(b, b.z, t.roll);
+                        worst[k] = @max(worst[k], buriedAt(t.pos));
+                        for (kind.contacts()) |axle| for ([_]f32{ -1, 1 }) |side| {
+                            const foot = t.pos.add(basis.z.scale(axle)).add(basis.x.scale(side * kind.wheelSide()));
+                            worst[k] = @max(worst[k], buriedAt(foot));
+                        };
+                    }
+                    truck.drive(&t, .{ .throttle = 1 }, world.pieces, dt);
+                }
+            }
+        }
+        std.debug.print("{s} banks {d}, worst penetration car, bike, buggy, tank, Strela {any}\n", .{ @tagName(map), banked, worst });
+        try std.testing.expect(banked > 0);
+        for (worst) |depth| try std.testing.expect(depth < 0.002);
+    }
+}
+
+test "a car scrapes along every slanted island wall without stopping" {
     load(.battle_island);
+    try std.testing.expect(try scrapeIslandWalls() > 0);
 
+    world.reset(gpa);
+    defer world.reset(gpa);
+
+    const island = shared.maps.battle_island;
+    const wall = shared.maps.api.Kit(island.plants.K).of(.wall);
+    var fixture: world.Builder = .{ .gpa = gpa };
+
+    for (0..4) |quadrant| {
+        const z = island.runway.z + (@as(f32, @floatFromInt(quadrant)) - 1.5) * 20;
+        const base = @as(f32, @floatFromInt(quadrant)) * std.math.pi / 2;
+
+        for (0..20) |i| {
+            const x = island.runway.x + (@as(f32, @floatFromInt(i)) - 9.5) * 20;
+            const yaw = base + 0.22 + @as(f32, @floatFromInt(i)) * 0.059;
+
+            fixture.put(wall, x, z, yaw, 1);
+        }
+    }
+
+    world.placements = try fixture.placed.toOwnedSlice(gpa);
+    world.pieces = try fixture.solids.toOwnedSlice(gpa);
+    @import("wallfit.zig").fit();
+
+    const walls = try scrapeIslandWalls();
+    try std.testing.expect(walls > 20);
+    try std.testing.expectEqual(80, walls);
+}
+
+fn scrapeIslandWalls() !usize {
+    const vehicle = shared.vehicle;
     var walls: usize = 0;
     var kept: usize = 0;
     var slow: usize = 0;
@@ -268,8 +364,8 @@ test "a car scrapes along every slanted island wall without stopping" {
     }
 
     std.debug.print("walls {d}, kept speed {d}, near stop {d}, mean slowest {d:.1} m/s\n", .{ walls, kept, slow, total / @as(f32, @floatFromInt(@max(1, walls))) });
-    try std.testing.expect(walls > 20);
     try std.testing.expect(kept * 10 > walls * 7);
+    return walls;
 }
 
 test "steering frees a car or bike pressed into any slanted island wall" {
@@ -580,7 +676,8 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
         count += 1;
         damage += s.damage;
     }
-    try std.testing.expectEqual(@as(usize, shared.carguns.air_count), count);
+    try std.testing.expectEqual(@as(usize, 2), count);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(shared.carguns.damage, damage, 0.001);
     try std.testing.expectEqual(rounds - 1, rack.rounds);
     try std.testing.expectEqual(shells, rack.shells);
@@ -606,6 +703,7 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     const bike: u8 = for (shared.vehicle.specs, 0..) |spec, k| {
         if (spec.class == .bike) break @intCast(k);
     } else unreachable;
+    try testRoofMissiles(g, i, bike);
     g.vehicles[i] = shared.vehicle.spawn(bike, pos, 0);
     rack.* = shared.carguns.full(bike);
     try testAirTrigger(g, &rack.rounds, shared.carguns.damage);
@@ -632,6 +730,66 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     try testAirTrigger(g, &air.crafts[1].missiles, 1100);
 }
 
+fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
+    const guns = shared.carguns;
+    const rack = &carguns.racks[i];
+    const car = shared.vehicle.spawn(0, g.vehicles[i].pos, 0);
+    const from: shared.guided.Target = .{ .vehicle = @intCast(i) };
+    const way = car.forward();
+    g.vehicles[i] = car;
+    rack.* = guns.full(car.kind);
+    arms.shots = @splat(.{});
+    try std.testing.expect(!carguns.fireFor(g, i, game_mod.you, from, way));
+    for (arms.shots[1..]) |*s| s.m.active = true;
+    try std.testing.expect(!carguns.fireFor(g, i, game_mod.you, .none, way));
+    try std.testing.expect(!arms.shots[0].m.active and rack.rounds == 2 and rack.wait == 0);
+
+    arms.shots = @splat(.{});
+    var upper: Vec3 = .{};
+    for (0..2) |row| {
+        g.vehicles[i] = car;
+        try std.testing.expect(carguns.fireFor(g, i, game_mod.you, .none, way));
+        try std.testing.expectEqual(1 - row, rack.rounds);
+        try std.testing.expectEqual(@as(f32, 2), rack.wait);
+        try std.testing.expect(!carguns.fireFor(g, i, game_mod.you, .none, way));
+        const a = arms.shots[0];
+        const b = arms.shots[1];
+        try std.testing.expect(!arms.shots[2].m.active);
+        for (arms.shots[0..2]) |s| {
+            try std.testing.expect(s.m.active and s.m.kind == .air and !s.air_salvo and !s.rocket);
+            try std.testing.expect(shared.guided.same(s.from, from) and s.m.owner == game_mod.you);
+            try std.testing.expect(s.kind == .car and s.met);
+        }
+        try std.testing.expectEqual(a.m.vel, b.m.vel);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.96), a.m.pos.distance(b.m.pos), 0.001);
+        try std.testing.expectEqual(guns.damage, a.damage + b.damage);
+        try std.testing.expectEqual(@as(f32, 1), a.blast_scale + b.blast_scale);
+        if (row == 0) upper = a.m.pos else try std.testing.expectApproxEqAbs(@as(f32, 0.215), upper.distance(a.m.pos), 0.001);
+        for (0..6) |_| arms.carry(g, dt);
+        try std.testing.expect(arms.shots[0].m.active and arms.shots[1].m.active);
+        try std.testing.expectEqual(car.hp, g.vehicles[i].hp);
+        arms.shots = @splat(.{});
+        guns.clock(rack, guns.car, guns.gap);
+    }
+
+    g.vehicles[i] = shared.vehicle.spawn(bike, car.pos, 0);
+    rack.* = guns.full(bike);
+    try std.testing.expect(carguns.fireFor(g, i, game_mod.you, .none, way));
+    try std.testing.expect(arms.shots[0].m.active and arms.shots[1].m.active and !arms.shots[2].m.active);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
+    for (arms.shots[0..2]) |s| {
+        try std.testing.expect(s.kind == .bike and s.met);
+        try std.testing.expectEqual(guns.paired_damage, s.damage);
+        try std.testing.expectEqual(@as(f32, 0.5), s.blast_scale);
+    }
+    try std.testing.expectEqual(@as(u8, 0), rack.rounds);
+    try std.testing.expectEqual(@as(f32, 6), rack.missileWait(guns.bike));
+    guns.clock(rack, guns.bike, 5.9);
+    try std.testing.expect(!rack.ready());
+    guns.clock(rack, guns.bike, 0.11);
+    try std.testing.expect(rack.ready() and rack.rounds == 1);
+}
+
 fn testAirTrigger(g: *Game, ammo: *const u8, damage: f32) !void {
     const aa = @import("battleaa.zig");
     aa.reset();
@@ -651,6 +809,8 @@ fn testAirTrigger(g: *Game, ammo: *const u8, damage: f32) !void {
         total += s.damage;
         active += 1;
     }
-    try std.testing.expectEqual(@as(usize, shared.carguns.air_count), active);
+    const expected = if (driving.seat != null) shared.carguns.pair_count else shared.carguns.air_count;
+    try std.testing.expectEqual(@as(usize, expected), active);
+    if (driving.seat != null) try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(damage, total, 0.001);
 }

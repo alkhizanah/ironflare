@@ -532,7 +532,7 @@ fn softbox() void {
     _ = std.c.unlink(file.ptr);
 }
 
-fn light(r: *gfx.Renderer, name: []const u8) void {
+fn light(r: *gfx.Renderer, name: []const u8) bool {
     r.post = false;
     r.ssao = false;
     r.fxaa = false;
@@ -548,7 +548,7 @@ fn light(r: *gfx.Renderer, name: []const u8) void {
         softbox();
     } else {
         const menu = std.mem.eql(u8, name, "menu");
-        const map = if (menu) .desert else std.meta.stringToEnum(shared.terrain.Map, name) orelse .forest;
+        const map = if (menu) .desert else shared.terrain.selected(name) orelse return false;
 
         shared.terrain.current = map;
 
@@ -570,6 +570,7 @@ fn light(r: *gfx.Renderer, name: []const u8) void {
     _ = numbers("DF_INSPECT_GROUNDFILL", &r.ground_fill);
     r.fog = 0;
     r.haze = 0;
+    return true;
 }
 
 fn gunNamed(name: []const u8) ?u8 {
@@ -635,7 +636,7 @@ pub fn run() void {
         if (plain) r.scenery.actors = @splat(null);
     }
 
-    light(&r, text("DF_INSPECT_LIGHT", "neutral"));
+    if (!light(&r, text("DF_INSPECT_LIGHT", "neutral"))) return;
     r.enableSkinning(&rig.model);
     gunart.loadWeapon(assets.dir(&gun_buf, "guns"), &arts, weapon);
 

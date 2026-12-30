@@ -199,11 +199,10 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
 
         const map_name = std.c.getenv("DF_VIEW_MAP") orelse "islands";
 
-        if (std.meta.stringToEnum(shared.terrain.Map, std.mem.span(map_name))) |m| {
-            shared.terrain.current = m;
-            if (shared.maps.get(m)) |d| r.applyPalette(d.palette);
-            r.fog = 0;
-        }
+        const map = shared.terrain.selected(std.mem.span(map_name)) orelse return;
+        shared.terrain.current = map;
+        if (shared.maps.get(map)) |d| r.applyPalette(d.palette);
+        r.fog = 0;
 
         triple("DF_VIEW_SUNLIGHT", &r.sun_light);
         triple("DF_VIEW_SKYFILL", &r.sky_fill);

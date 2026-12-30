@@ -59,7 +59,6 @@ pub fn place() u8 {
     return switch (shared.terrain.current) {
         .battle_island => 1,
         .battle_volcano => 2,
-        .battle_fjord => 3,
         .islands => 4,
         .desert => 5,
         .forest => 6,

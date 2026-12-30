@@ -5,7 +5,6 @@ const shared = @import("shared");
 const assets = @import("assets.zig");
 const gfx = @import("gfx.zig");
 const matlib = @import("matlib.zig");
-const craftyard = @import("craftyard.zig");
 
 const Vec3 = shared.math.Vec3;
 const battle = shared.maps.battle;
@@ -19,12 +18,12 @@ const settings = @import("settings.zig");
 pub const cell: f32 = 48;
 const across = 48;
 const runway_cell: u32 = across * across;
-const tier_n = 5;
-const reach_full: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600, 2600 } else .{ 1100, 420, 110, 2600, 2600 };
-const reach_weak = [tier_n]f32{ 180, 80, 50, 2600, 2600 };
+const tier_n = 4;
+const reach_full: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600 } else .{ 1100, 420, 110, 2600 };
+const reach_weak = [tier_n]f32{ 180, 80, 50, 2600 };
 const max_corner = 65000;
 
-const Tier = enum(u8) { shell, fine, inner, far, ghost };
+const Tier = enum(u8) { shell, fine, inner, far };
 pub const Corner = extern struct { x: f32, y: f32, z: f32, n: [4]i8, c: [4]u8 };
 const Sheet = struct { mesh: rl.Mesh, box: rl.BoundingBox, tier: Tier, cell: u32, top: f32 = 0 };
 const Pick = struct { gap: f32, sheet: *const Sheet, fades: bool = false, hide: f32 = 0 };
@@ -96,7 +95,6 @@ pub fn load() void {
 
     const started = rl.GetTime();
     const list = parts.list.items;
-    const crafted = craftyard.wanted();
     const spans = gpa.alloc([4]u32, @as(usize, parts.owner) + 1) catch return;
     var order: std.ArrayList(Item) = .empty;
 
@@ -111,22 +109,17 @@ pub fn load() void {
 
         s[1] = @intCast(i + 1);
         const own = tierOf(p);
-        const away: Tier = if (crafted and p.crafted != .plain) .ghost else .far;
-
-        if (own == .far) {
-            order.append(gpa, .{ .key = keyOf(p, away), .part = @intCast(i) }) catch return;
-        } else if (!crafted or p.crafted != .swapped) order.append(gpa, .{ .key = keyOf(p, own), .part = @intCast(i) }) catch return;
-
-        if (alwaysSeen(p)) order.append(gpa, .{ .key = keyOf(p, away), .part = @intCast(i) }) catch return;
+        order.append(gpa, .{ .key = keyOf(p, own), .part = @intCast(i) }) catch return;
+        if (alwaysSeen(p)) order.append(gpa, .{ .key = keyOf(p, .far), .part = @intCast(i) }) catch return;
     }
 
     for (parts.skins.items, list.len..) |s, i| {
         const mid = s.q[0].add(s.q[2]).scale(0.5);
         const at = Part{ .min = mid, .max = mid, .mat = .plaster, .color = .{ 0, 0, 0 } };
 
-        if (s.near and !(crafted and s.crafted == .swapped)) order.append(gpa, .{ .key = keyOf(at, if (s.fine) .fine else .shell), .part = @intCast(i) }) catch return;
+        if (s.near) order.append(gpa, .{ .key = keyOf(at, if (s.fine) .fine else .shell), .part = @intCast(i) }) catch return;
         if (s.far) {
-            const key = if (s.runway) runway_cell * tier_n + @backingInt(Tier.far) else keyOf(at, if (crafted and s.crafted != .plain) .ghost else .far);
+            const key = if (s.runway) runway_cell * tier_n + @backingInt(Tier.far) else keyOf(at, .far);
             order.append(gpa, .{ .key = key, .part = @intCast(i) }) catch return;
         }
     }
@@ -167,8 +160,6 @@ pub fn load() void {
 
     flush(key);
 
-    craftyard.load();
-
     var total: [tier_n]usize = @splat(0);
     var all: usize = 0;
 
@@ -184,7 +175,6 @@ pub fn load() void {
 }
 
 pub fn unload() void {
-    craftyard.unload();
     dense.unload();
 
     for (sheets.items) |s| rlgl.rlUnloadVertexArray(s.mesh.vaoId);
@@ -663,7 +653,7 @@ fn edgeOf(tier: Tier) f32 {
 }
 
 fn stepped() bool {
-    return !assets.mobile and (strain.weak or shared.terrain.current == .battle_fjord);
+    return !assets.mobile and strain.weak;
 }
 
 fn plain() bool {
@@ -706,7 +696,6 @@ pub fn reachTo(b: rl.BoundingBox, eye: Vec3, top: f32) [2]f32 {
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
     if (sheets.items.len == 0 or r.skip or @import("render.zig").skip & 16 != 0) return;
-    if (!whole) craftyard.draw(r, eye);
 
     const shadow = r.phase == .shadow;
 
@@ -725,12 +714,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
         const far_side = runway or gap[1] > edge * @as(f32, if (plain()) 1 else band);
 
         if (whole) {
-            if (s.tier != .far and s.tier != .ghost) continue;
+            if (s.tier != .far) continue;
             if (@import("bigground.zig").window) |v| if (s.box.min.x > v[2] or s.box.min.z > v[3] or s.box.max.x < v[0] or s.box.max.z < v[1]) continue;
         } else {
             const out_of_reach = switch (s.tier) {
                 .far => !far_side or gap[0] > reach_full[3],
-                .ghost => gap[0] > reach_full[4] or gap[0] <= craftyard.mid_reach - cell,
                 else => !near_side,
             };
 
@@ -739,7 +727,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
             if (!shadow and (!gfx.boxVisible(s.box) or @import("ridgeline.zig").hides(s.box))) continue;
         }
 
-        const hide = if (shadow or whole or s.tier == .far or s.tier == .ghost) 0 else dense.hides(s.cell, s.tier == .inner);
+        const hide = if (shadow or whole or s.tier == .far) 0 else dense.hides(s.cell, s.tier == .inner);
 
         if (hide > 0 and gap[1] < hide * dense.band) continue;
 

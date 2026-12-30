@@ -2462,6 +2462,9 @@ const flakes = blk: {
         .{ "w1", 0.25 },
         .{ "venomf5", 0.25 },
         .{ "cinnabar", 0.35 },
+        .{ "veloce", 0.32 },
+        .{ "longtail", 0.47 },
+        .{ "biomanta", 0.36 },
         .{ "zonda", 0.25 },
         .{ "chiron", 0.25 },
         .{ "dune", 0 },
@@ -2859,7 +2862,7 @@ pub fn charred(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, tone: u8
 pub fn seatPoint(v: vehicle.Vehicle, alpha: f32) Vec3 {
     const s = v.spec();
     const basis = bodyBasis(v);
-    const local = vec(0.36, s.seat, s.seatZ());
+    const local = vec(s.seat_x, s.seat, s.seatZ());
 
     return at(v.prev.lerp(v.pos, alpha), basis, local);
 }

@@ -118,7 +118,7 @@ fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
     if (buggy.is(v.kind)) return buggy.seat(v.kind, slot);
 
     const s = v.spec();
-    const x: f32 = if (slot % 2 == 0) 0.36 else -0.36;
+    const x: f32 = if (slot % 2 == 0) s.seat_x else -s.seat_x;
     const back: f32 = if (slot >= 2) 0.95 else 0;
 
     return .{ .x = x, .y = s.seat, .z = s.seatZ() - back };

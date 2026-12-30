@@ -32,7 +32,7 @@ pub const Map = enum {
     desert_race,
     airspace,
     battle_island,
-    battle_fjord,
+    retired_fjord,
     battle_volcano,
     neon,
     neon_race,
@@ -49,6 +49,14 @@ test "the retired Lab slot preserves the remaining map IDs" {
     try std.testing.expectEqual(@as(u8, 17), @backingInt(Map.desert_race));
     try std.testing.expectEqual(@as(u8, 22), @backingInt(Map.neon));
     try std.testing.expectEqual(@as(u8, 23), @backingInt(Map.neon_race));
+}
+
+pub fn selected(name: []const u8) ?Map {
+    const map = std.meta.stringToEnum(Map, name) orelse return null;
+    return switch (map) {
+        .retired_lab, .retired_fjord => null,
+        else => map,
+    };
 }
 
 pub const villageMask = islands_map.villageMask;

@@ -78,7 +78,7 @@ fn load() void {
             continue;
         }
 
-        const map = std.meta.stringToEnum(Map, key) orelse continue;
+        const map = terrain.selected(key) orelse continue;
 
         for (value, 0..) |ch, i| {
             if (i < per_map and ch >= '0' and ch <= '3') best[plan.mapIndex(map)][i] = ch - '0';
