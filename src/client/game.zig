@@ -462,6 +462,7 @@ pub const Explosion = struct {
     total: f32 = 0,
     fire: bool = false,
     fuel: bool = false,
+    frag: bool = false,
     own: bool = false,
     loud: f32 = 0,
     gun: u8 = energy.bullet,
@@ -3020,7 +3021,11 @@ pub const Game = struct {
     }
 
     pub fn explode(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32) void {
-        g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.8, .total = 1.8 });
+        g.detonate(at, radius, damage, knockback, false);
+    }
+
+    fn detonate(g: *Game, at: Vec3, radius: f32, damage: f32, knockback: f32, frag: bool) void {
+        g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.8, .total = 1.8, .frag = frag });
         g.scorch(at, radius, energy.bullet);
         g.explodeAround(at, radius, damage, knockback, .{});
     }
@@ -3294,7 +3299,7 @@ pub const Game = struct {
     fn burst(g: *Game, p: Projectile, at: Vec3) void {
         g.blast_by = p.owner;
         hit_shot = if (p.remote()) 0 else p.net_id;
-        g.explode(at, p.splash, p.damage, p.knockback);
+        g.detonate(at, p.splash, p.damage, p.knockback, p.kind == .grenade);
         hit_shot = 0;
         g.blast_by = local_owner;
     }
@@ -3861,7 +3866,7 @@ pub const Game = struct {
         const fire = kind == .fireball;
         const life: f32 = if (fire) 2.0 else 1.8;
 
-        g.explosions.spawn(.{ .pos = at, .radius = radius, .life = life, .total = life, .fire = fire });
+        g.explosions.spawn(.{ .pos = at, .radius = radius, .life = life, .total = life, .fire = fire, .frag = kind == .grenade });
         g.scorch(at, radius, energy.bullet);
         g.blastShake(at, radius);
         g.feelBlast(at, radius);

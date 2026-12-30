@@ -101,6 +101,61 @@ pub fn go(at: Vec3, vel: Vec3, size: f32) void {
     dust(.{ .x = at.x, .y = floor, .z = at.z }, size);
 }
 
+pub fn fragSize(radius: f32) f32 {
+    return @min(1.45, radius * 0.3);
+}
+
+fn frag(at: Vec3, radius: f32) void {
+    const size = fragSize(radius);
+    const floor = arms.floorOf(at);
+    const low = at.y - floor < size * 0.7;
+    const wet = low and wetAt(at);
+    const mid = if (low) Vec3{ .x = at.x, .y = @max(at.y, floor + size * 0.27), .z = at.z } else at;
+    const ground = if (low) floor else fx.nowhere;
+
+    note(.{ .at = mid, .size = size, .age = 0, .seed = luck() * 9, .low = low, .wet = wet });
+    fx.puff(.{
+        .at = mid,
+        .vel = .{ .y = 1.1 },
+        .life = 0.46,
+        .from = size * 0.76,
+        .to = size * 1.08,
+        .tint = smut,
+        .late = thin,
+        .alpha = 0.75,
+        .heat = 0.95,
+        .book = either(),
+        .first = 3,
+        .turn = luck() * 6,
+        .floor = ground,
+        .hold = 0.12,
+    });
+    spray(mid, .{}, size, ground);
+    if (!low) return;
+    const base = Vec3{ .x = at.x, .y = floor, .z = at.z };
+    if (wet) return drench(base, size);
+    const soil = soilTint();
+    for (0..cut(7, 4)) |_| {
+        const out = around(0.08);
+        fx.puff(.{
+            .at = base.add(out.scale(size * 0.24)).add(.{ .y = size * 0.11 }),
+            .vel = out.scale(size * (2.1 + luck())),
+            .drag = 3,
+            .life = 0.42 + 0.25 * luck(),
+            .from = size * 0.18,
+            .to = size * 0.52,
+            .tint = soil,
+            .late = soil,
+            .alpha = 0.23,
+            .book = either(),
+            .first = 32 + 8 * luck(),
+            .turn = luck() * 6,
+            .floor = floor,
+            .hold = 0.1,
+        });
+    }
+}
+
 pub fn pop(at: Vec3, size: f32) void {
     note(.{ .at = at, .size = size, .age = 0.01, .seed = luck() * 9 });
     fx.puff(.{ .at = at, .vel = .{ .y = size * 0.5 }, .drag = 1, .life = 0.7 + 0.35 * size, .from = size * 0.9, .to = size * 1.5, .tint = smut, .late = thin, .heat = 0.86, .shade = 1, .book = either(), .first = 2.5, .pace = 0.69, .turn = luck() * 6, .spin = swing() * 0.6, .flip = luck() < 0.5, .hold = 0.3 });
@@ -351,6 +406,11 @@ pub fn step(g: *Game, dt: f32) void {
         seen[i] = if (e.active) e.pos else .{ .y = -1e9 };
 
         if (!fresh or e.own or !takes(e)) continue;
+
+        if (e.frag) {
+            frag(e.pos, e.radius);
+            continue;
+        }
 
         const size = @min(6.5, e.radius) * 0.62;
 

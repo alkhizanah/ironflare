@@ -366,8 +366,15 @@ fn makePlumes() rl.Texture2D {
 
 // Give the plume a visible colour even against a sunlit wall. All packs
 // share this texture and batch. The additive pass only supplies the bloom.
-fn surfaced(e: anytype) @TypeOf(e) {
+fn surfaced(e: game_mod.Explosion) game_mod.Explosion {
     var shown = e;
+
+    if (e.frag) {
+        shown.radius = boom.fragSize(e.radius);
+        shown.total = 0.56;
+        shown.life = shown.total - (e.total - e.life);
+        shown.active = e.active and shown.life > 0;
+    }
 
     if (e.active) if (shared.terrain.waterSurface(e.pos.x, e.pos.z)) |level| {
         shown.pos.y = @max(e.pos.y, level);

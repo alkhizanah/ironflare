@@ -1309,6 +1309,7 @@ fn pressKeys(controls: *game_mod.Controls, dt: f32) void {
             'L' => controls.fire_down = true,
             'R' => controls.aim = true,
             'G' => controls.turret = true,
+            'N' => controls.grenade = true,
             'X' => controls.trick = true,
             else => {},
         };
