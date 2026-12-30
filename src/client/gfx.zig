@@ -4901,16 +4901,17 @@ const actor_fs_light =
     \\    vec3 contact = (tint.rgb * tint.rgb * 0.86 + 0.14) * fold * mix(0.55 + 0.45 * tint.g, 1.0, actorLook.y);
     \\    float pale = max(alb.r, max(alb.g, alb.b));
     \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0, n.y)) * min(open, 1.0);
-    \\    rough = clamp(rough * 1.45 - 0.35, 0.17, 0.95) * (1.0 - 0.23 * damp);
+    \\    float dryRough = clamp(rough * 1.45 - 0.35, 0.17, 0.95);
+    \\    rough = dryRough * (1.0 - 0.23 * damp);
     \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
     \\    float nv = max(abs(dot(n, v)), 0.001);
     \\    float a = rough * rough;
     \\#ifdef ACTOR_RELIEF
     \\    a = sqrt(min(a * a + min(0.5 * (dot(dFdx(n), dFdx(n)) + dot(dFdy(n), dFdy(n))), 0.18), 1.0));
     \\#endif
-    \\    float matte = smoothstep(0.42, 0.86, rough);
-    \\    float polish = 1.0 - smoothstep(0.22, 0.5, rough);
-    \\    float glass = 1.0 - smoothstep(0.19, 0.3, rough);
+    \\    float matte = smoothstep(0.42, 0.86, dryRough);
+    \\    float polish = 1.0 - smoothstep(0.22, 0.5, dryRough);
+    \\    float glass = 1.0 - smoothstep(0.19, 0.3, dryRough);
     \\    vec3 f0 = vec3(mix(0.045, 0.014, matte) + 0.04 * glass) + alb * ((1.0 - pale) * 0.6 * polish);
     \\    float soft = 1.0 - 0.7 * matte;
     \\    vec3 sunSpec = vec3(0.0);
@@ -4932,25 +4933,24 @@ const actor_fs_light =
     \\    const float hidden = 0.0;
     \\    float brink = side;
     \\#else
-    \\    float hidden = (1.0 - smoothstep(0.0, 0.40, key)) * (1.0 - smoothstep(0.055, 0.22, pale));
+    \\    float hidden = actorSide.w * (1.0 - smoothstep(0.0, 0.40, key)) * (1.0 - smoothstep(0.055, 0.22, pale));
     \\    float brink = max(side, hidden * smoothstep(-0.35, 0.8, n.y));
     \\    float lightAngle = clamp(dot(r, actorSide.xyz), 0.0, 1.0);
     \\    float width = 0.045 + 0.55 * a;
     \\    float lobe = width / (width + 1.0 - lightAngle);
-    \\    around += irrSH[0] * (lobe * lobe * (1.0 - 0.8 * matte) * (0.78 / width));
+    \\    around += irrSH[0] * (actorSide.w * lobe * lobe * (1.0 - 0.8 * matte) * (0.78 / width));
     \\#endif
     \\    float fill = mix(actorForm.x + 0.62 * hidden, actorForm.y + 0.3 * shadeLift + 1.1 * hidden, side);
     \\    vec3 indirect = irradiance(n) * fill;
     \\#ifndef GL_ES
-    \\    float shade = actorSide.w * hidden;
-    \\    indirect += irrSH[0] * (shade * (1.3 + 0.98 * n.y));
-    \\    around += irrSH[0] * (shade * (1.5 + 1.25 * r.y));
+    \\    indirect += irrSH[0] * (hidden * (1.3 + 0.98 * n.y));
+    \\    around += irrSH[0] * (hidden * (1.5 + 1.25 * r.y));
     \\#endif
     \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (indirect * (open * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
     \\    float edge = 1.0 - nv;
     \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, brink) * (1.0 + 0.5 * shadeLift + 1.6 * hidden) * (1.0 - 0.5 * damp));
-    \\    vec3 reflected = (around * fss * (open * (1.0 - 0.4 * damp)) + actorKey * sunSpec * (actorForm.w * (1.0 - 0.8 * damp))) * contact.g;
-    \\    vec3 lin = (diffuse * (1.0 - 0.3 * damp * matte) + reflected + sheen) * (1.0 - 0.22 * damp);
+    \\    vec3 reflected = (around * fss * open + actorKey * sunSpec * (actorForm.w * (1.0 - 0.18 * damp))) * contact.g;
+    \\    vec3 lin = diffuse * (1.0 - damp * (0.16 + 0.22 * matte)) + reflected + sheen;
     \\#ifdef FXSW
     \\    if (pbrView > 0) {
     \\        vec3 dbg = pbrView == 1 ? alb : pbrView == 2 ? n * 0.5 + 0.5 : pbrView == 3 ? f0 : pbrView == 4 ? vec3(rough) : pbrView == 5 ? contact : pbrView == 6 ? diffuse : reflected;
@@ -6200,9 +6200,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    w *= l < 13.5 && abs(l - terrainPick.z) < 0.5 ? 1.0 - smoothstep(6.0, 38.0, dist) : 1.0 - smoothstep(38.0, 89.0, dist);
     \\#endif
     \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    highp vec2 stepX = dFdx(worldPos.xz);
-    \\    highp vec2 stepY = dFdy(worldPos.xz);
-    \\    float px = max(dist * 0.0011, 0.0005);
+    \\    highp vec3 surfaceX = dFdx(worldPos);
+    \\    highp vec3 surfaceY = dFdy(worldPos);
+    \\    highp vec2 stepX = surfaceX.xz;
+    \\    highp vec2 stepY = surfaceY.xz;
+    \\    float px = max(min(length(surfaceX), length(surfaceY)), 0.0005);
     \\    float spread = sqrt(max(length(stepX), px) * max(length(stepY), px));
     \\    float day = 1.0 - smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
     \\    float dry = day * (1.0 - RAIN_AMOUNT);
@@ -6240,9 +6242,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\                // Keep the photographic grain and its normal response on the
     \\                // steep walls. The old path faded both out on the cliff.
     \\                highp vec2 faceUV = vec2(along * 0.125, -worldPos.y * 0.17);
-    \\                float faceLod = max(0.0, log2(0.15 * max(dist, 0.01)));
-    \\                vec3 faceColor = textureLod(terrainLib, vec3(faceUV, 0.0), faceLod).rgb * terrainInvMean[0].rgb;
-    \\                vec2 tilt = textureLod(terrainLib, vec3(faceUV, 1.0), faceLod).rg * 2.0 - 1.0;
+    \\                highp vec2 tangent = vec2(-worldPos.z, worldPos.x) * (10.25 / max(dot(worldPos.xz, worldPos.xz), 1.0));
+    \\                highp vec2 faceX = vec2(dot(tangent, stepX), -surfaceX.y * 0.17);
+    \\                highp vec2 faceY = vec2(dot(tangent, stepY), -surfaceY.y * 0.17);
+    \\                vec3 faceColor = textureGrad(terrainLib, vec3(faceUV, 0.0), faceX, faceY).rgb * terrainInvMean[0].rgb;
+    \\                vec2 tilt = textureGrad(terrainLib, vec3(faceUV, 1.0), faceX, faceY).rg * 2.0 - 1.0;
     \\                vec3 rake = vec3(-n.z * tilt.x, -tilt.y, n.x * tilt.x);
     \\                float lightShift = dot(normalize(n + rake * 0.42) - n, sunDir);
     \\                vec3 detail = clamp(mix(vec3(1.0), faceColor, 0.66), 0.65, 1.30);
@@ -14415,7 +14419,9 @@ pub const Renderer = struct {
 
         for (&key, 0..) |*k, c| k.* = std.math.pow(f32, @max(r.sun_light[c] * params.look[1], 0), 2.2) * params.pbr[0] * gain;
 
-        if (r.stage == null and !night) {
+        const city = r.stage == null and neoncity.active();
+        const rain = r.environment.rain;
+        if (r.stage == null and !night and !city) {
             const bright = luminance(key);
             const people = r.peopleGain(bright, luminance(irr[0]));
             const pale: f32 = if (r.environment.id == .midday) 0 else if (shared.terrain.current == .alpine and r.environment.id == .golden_hour) 0.72 else people_pale;
@@ -14428,23 +14434,15 @@ pub const Renderer = struct {
             form[3] = 0.9;
         }
 
-        if (r.stage == null and (night or neoncity.active())) {
-            const city = neoncity.active();
-            const sky = @max(luminance(irr[0]), 0);
-            const bounce = @max(0, 0.23 - sky) * 0.9;
-            const grey = luminance(key);
-            const lift = std.math.clamp(0.48 / @max(grey, 0.001), 1, 1.45);
-            for (&key, &irr[0], [3]f32{ 0.85, 0.94, 1.0 }) |*direct, *ambient, tint| {
-                direct.* = std.math.lerp(direct.*, grey, 0.22) * lift;
-                ambient.* = std.math.lerp(ambient.*, sky, if (city) @as(f32, 0.38) else 0.24) + bounce * tint;
-            }
-            if (city) {
-                var axis = Vec3{ .x = luminance(irr[1]), .y = luminance(irr[2]), .z = luminance(irr[3]) };
-                axis = axis.add(.{ .y = 0.065 });
-                const dir = axis.scale(1 / @max(axis.length(), 0.06));
-                side = .{ dir.x, dir.y, dir.z };
-            }
-            form = if (city) .{ 0.21, 1.26, 0.16, 1.14 } else .{ 0.38, 1.75, 0.16, 1.14 };
+        if (city) {
+            key = neoncity.look().moon;
+            var axis = Vec3{ .x = luminance(irr[1]), .y = luminance(irr[2]), .z = luminance(irr[3]) };
+            axis = axis.add(.{ .y = 0.065 });
+            const dir = axis.scale(1 / @max(axis.length(), 0.06));
+            side = .{ dir.x, dir.y, dir.z };
+            form = .{ 0.55, 1.12, 0.12, 1.0 };
+        } else if (r.stage == null and night) {
+            form = .{ 0.55, 1.27, 0.16, 1.14 };
         }
 
         if (r.stage == null and shared.terrain.current == .alpine) {
@@ -14456,11 +14454,13 @@ pub const Renderer = struct {
             }
         }
 
+        const fill = r.fill_gain * (if (city) @as(f32, 0.88) else 1);
+        const edge = r.rim_gain * (if (city) @as(f32, 0.50) else if (night) @as(f32, 0.64) else 1 - 0.28 * rain);
         for (&irr) |*row| {
-            for (row) |*v| v.* *= r.fill_gain;
+            for (row) |*v| v.* *= fill;
         }
 
-        for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * r.rim_gain;
+        for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * edge;
 
         if (r.stage) |s| {
             const dir = [3]f32{ s.dir.x, s.dir.y, s.dir.z };
@@ -14484,7 +14484,7 @@ pub const Renderer = struct {
 
         litUniform(prog.key, &key, rl.SHADER_UNIFORM_VEC3);
         litUniform(prog.rim, &rim, rl.SHADER_UNIFORM_VEC3);
-        const indirect: f32 = if (r.stage != null or neoncity.active()) 0 else if (night) 0.85 else 1;
+        const indirect: f32 = if (r.stage != null) 0 else if (city) 0.08 else if (night) 0.3 else 1 - 0.6 * rain;
         const sky_side = [4]f32{ side[0], side[1], side[2], indirect };
         litUniform(prog.side, &sky_side, rl.SHADER_UNIFORM_VEC4);
         litUniform(prog.form, &form, rl.SHADER_UNIFORM_VEC4);
@@ -15962,7 +15962,8 @@ const composite_fs =
     \\        vec3 amp = clamp(min(lo, 2.0 - hi) / max(hi, 1e-4), 0.0, 1.0);
     \\        vec3 wgt = -sqrt(amp) * sharpen;
     \\        vec3 sh = (c + (n + so + e + w) * wgt) / (1.0 + 4.0 * wgt);
-    \\        if (!any(isnan(sh))) c = clamp(sh, lo, hi);
+    \\        vec3 limit = min(0.10 * (hi - lo), vec3(0.018));
+    \\        if (!any(isnan(sh))) c = clamp(sh, max(lo - limit, vec3(0.0)), hi + limit);
     \\    }
     \\    vec3 lin = pow(clamp(c, 0.0, 1.0), vec3(2.2));
     \\    if (aoStrength > 0.0) {
@@ -16268,7 +16269,7 @@ pub const Post = struct {
             std.debug.print("GUNALBEDO water tint {d:.3} {d:.3} {d:.3} bloom {d:.3} ao {d:.3}\n", .{ f.water_tint[0], f.water_tint[1], f.water_tint[2], f.bloom, f.ao });
         }
         float(p.comp_sh, "vmMask", if (f.vm_mask) 1 else 0);
-        float(p.comp_sh, "sharpen", @min(0.068, sharpen_amount));
+        float(p.comp_sh, "sharpen", @min(0.14, sharpen_amount));
         float(p.comp_sh, "speedBlur", if (p.destination == 0) speed_blur else 0);
         if (speed_blur > 0) vec3(p.comp_sh, "motionAxis", p.motion_axis);
 

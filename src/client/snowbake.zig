@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
+const propart = @import("propart.zig");
 const render = @import("render.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -82,7 +83,9 @@ pub fn mirror(r: *gfx.Renderer, set: anytype, scenery: anytype) void {
     const looks = [4]Vec3{ .{ .x = -1 }, .{ .z = -1 }, .{ .x = 1 }, .{ .z = 1 } };
     const eye: Vec3 = .{ .x = heart.x, .y = shared.terrain.height(heart.x, heart.z) + 0.35, .z = heart.z };
 
+    defer propart.invalidateViewHistory();
     for (looks, 0..) |look, k| {
+        propart.invalidateViewHistory();
         const cam: rl.Camera3D = .{ .position = .{ .x = eye.x, .y = eye.y, .z = eye.z }, .target = .{ .x = eye.x + look.x, .y = eye.y, .z = eye.z + look.z }, .up = .{ .x = 0, .y = 1, .z = 0 }, .fovy = 90, .projection = rl.CAMERA_PERSPECTIVE };
 
         rl.BeginTextureMode(target);

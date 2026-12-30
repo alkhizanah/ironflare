@@ -206,6 +206,11 @@ pub var tree_reach: f32 = 1000;
 pub var tree_band: f32 = 1;
 pub var far_cap: f32 = 1e9;
 
+pub fn invalidateViewHistory() void {
+    shown_frame +%= 16;
+    batches_ready = false;
+}
+
 // Keep the padded visibility test for LOD history. Only the final draw
 // uses these four clip planes, derived from the actual projection (including
 // off-axis views). Each SIMD lane tests a different side of the viewport.
