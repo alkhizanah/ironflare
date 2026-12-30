@@ -5057,5 +5057,14 @@ pub const Game = struct {
         g.arsenal.blade = Held.fresh(kept.blade.weapon, kept.blade.rarity);
 
         for (kept.slots, 0..) |slot, i| g.arsenal.slots[i] = if (slot) |h| Held.fresh(h.weapon, h.rarity) else null;
+
+        if (lockedWeapon()) |gun| {
+            g.arsenal.lock(gun);
+            g.arsenal.switching = 0;
+        } else if (g.arsenal.slots[0] == null) {
+            g.arsenal.active = for (g.arsenal.slots, 0..) |slot, i| {
+                if (slot != null) break @intCast(i);
+            } else knife_slot;
+        }
     }
 };

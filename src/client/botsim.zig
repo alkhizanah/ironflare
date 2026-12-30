@@ -737,6 +737,32 @@ test "tennis.zig: grenade badminton plays out one against one" {
     try tennisMatches(true);
 }
 
+test "tennis respawn keeps the active racket before the next simulation step" {
+    const tennis = @import("tennis.zig");
+    const old_team = game_mod.team_mode;
+    const old_tennis = tennis.on;
+    const old_jobs = jobs.enabled;
+    defer {
+        game_mod.team_mode = old_team;
+        tennis.on = old_tennis;
+        jobs.enabled = old_jobs;
+    }
+    jobs.enabled = false;
+    tennis.on = true;
+    game_mod.team_mode = .tdm3;
+    load(maps[0]);
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+    g.* = Game.init(11);
+    tennis.start(g);
+    const racket = game_mod.lockedWeapon().?;
+    g.arsenal.lock(racket);
+    g.respawn();
+    try std.testing.expectEqual(game_mod.knife_slot, g.arsenal.active);
+    try std.testing.expectEqual(racket, g.arsenal.current().weapon);
+    try std.testing.expectEqual(0, g.arsenal.switching);
+}
+
 test "tennis.zig: a click swings the racket at once, even with nothing to hit" {
     const tennis = @import("tennis.zig");
 
