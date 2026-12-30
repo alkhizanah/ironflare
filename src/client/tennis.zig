@@ -338,7 +338,6 @@ pub fn start(g: *Game) void {
     }
 
     state = .{ .court = found_court, .server = if (auto) sideOfSlot(game_mod.you) else if (g.rand() < 0.5) 0 else 1 };
-    state.cam_room = cameraRoom();
 }
 
 fn ballOf(g: *Game) ?*Projectile {
@@ -686,17 +685,9 @@ fn plan(g: *Game) void {
     for (0..slots) |i| {
         if (sideOfSlot(i) != side or !playerIn(g, i)) continue;
 
-        var a = asking(g, i, 0.12);
-        var found: ?shuttle.Contact = null;
-
-        a.now = 0;
-        a.speed = 5.2;
-        a.room = 99;
-        a.now = p.react;
-        found = shuttle.contact(&state.flight, a);
-
-        const spot = if (found) |c| c.stand else state.landing;
-        const d = spot.sub(a.body).flatLength() + @as(f32, if (found == null) 20 else 0) - @as(f32, if (i == game_mod.you) 0.8 else 0);
+        const body = bodyOf(g, i).pos;
+        const found = shuttle.intercept(&state.flight, state.shot, body, ahead(side), state.court.at, p.react);
+        const d = shuttle.receiveCost(found, body, state.landing, i == game_mod.you);
 
         if (d >= nearest) continue;
 
@@ -709,7 +700,7 @@ fn plan(g: *Game) void {
     const height = c.at.y - state.flight.floor;
 
     p.button = botButton(g, height, @abs(state.court.local(c.at)[1]));
-    p.lead = @min(0.3, @max(shuttle.swing_s, c.t - p.react));
+    p.lead = @min(if (c.stroke == .jump) @as(f32, 0.23) else shuttle.swing_s, c.t - p.react);
     p.grade = botGrade(g);
 
     const hard = @as(f32, if (state.shot == .smash) 0.1 else 0) + 0.06 * state.force;
@@ -1029,17 +1020,21 @@ pub fn steer(g: *Game, slot: usize, dt: f32) void {
     const mine = incoming(side) and p.ready and p.slot == slot;
     const reacting = incoming(side) and state.t < p.react;
     const home_at = home(@intCast(slot));
-    const goal_at = if (!mine) home_at else if (p.contact) |c| c.stand else state.landing;
+    const recover = if (state.phase == .rally) shuttle.cover(state.court, home_at, state.landing, half_length, incoming(side)) else home_at;
+    const goal_at = if (!mine) recover else if (p.contact) |c| c.stand else state.landing;
     const to = goal_at.sub(b.body.pos);
     const far = to.flatLength();
     const base = facing(side);
     const seen = if (ball(g)) |x| x.pos.sub(b.body.pos) else ahead(side);
     const off = @mod(std.math.atan2(seen.x, seen.z) - base + std.math.pi, std.math.tau) - std.math.pi;
-    const want = base + std.math.clamp(off, -0.35, 0.35);
+    const retreat = mine and !reacting and !s.busy() and to.dot(ahead(side)) < -0.9;
+    const turn_side: f32 = if (to.dot(ahead(side).cross(math.up)) >= 0) -1 else 1;
+    const want = base + if (retreat) 1.18 * turn_side else std.math.clamp(off, -0.45, 0.45);
     const turn = @mod(want - b.yaw + std.math.pi, std.math.tau) - std.math.pi;
 
     b.yaw += std.math.clamp(turn, -7 * dt, 7 * dt);
-    b.pitch = 0;
+    const track = std.math.atan2(seen.y - 1.55, @max(0.6, seen.flatLength()));
+    b.pitch += (std.math.clamp(track, -0.35, 0.7) - b.pitch) * @min(1, 12 * dt);
     b.hp = b.max_hp;
 
     const front = math.flatDir(b.yaw);
@@ -1060,21 +1055,11 @@ pub fn steer(g: *Game, slot: usize, dt: f32) void {
 
     if (!mine or p.pressed) return;
 
-    const c = p.contact orelse {
-        if (state.due() > 0.2) return;
-
-        p.pressed = true;
-        _ = press(g, slot, .drive);
-
-        return;
-    };
-
-    if (state.t < c.t - p.lead) return;
-
-    p.pressed = true;
-
+    const c = p.contact;
+    if (reacting or s.busy() or state.t < (if (c) |meet| meet.t - p.lead else state.flight.lasts() - 0.2)) return;
+    if (meetingFor(g, slot, p.button, state.t + early_most) == null and state.due() > 0.09) return;
     if (!press(g, slot, p.button)) return;
-
+    p.pressed = true;
     s.grade = p.grade;
     s.miss = p.miss;
 
@@ -1136,7 +1121,6 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
         half_width = u.layout.width;
         spread = u.layout.spread;
         measure(state.court);
-        state.cam_room = cameraRoom();
         g.yaw = facing(sideOfSlot(game_mod.you));
         g.pitch = 0;
     }
@@ -1266,10 +1250,7 @@ fn autoplay(g: *Game, c: *game_mod.Controls) void {
 pub fn drive(g: *Game, c: *game_mod.Controls) void {
     if (!active()) return;
 
-    if (chase(g)) {
-        g.yaw = facing(sideOfSlot(game_mod.you));
-        g.pitch = 0;
-    }
+    if (chase(g)) g.pitch = std.math.clamp(g.pitch, -1.18, 0.48);
 
     if (auto and !hosted and playing(g)) {
         var own = c.*;
@@ -1286,7 +1267,11 @@ pub fn drive(g: *Game, c: *game_mod.Controls) void {
 
     c.* = .{ .forward = c.forward * slow, .right = c.right * slow, .jump = c.jump and state.phase == .rally, .shots = c.shots, .dash = c.dash, .third = c.third };
 
-    if (c.third) settings.badminton_third = !settings.badminton_third;
+    if (c.third) {
+        settings.badminton_third = !settings.badminton_third;
+        g.pitch -= state.head;
+        state.head = 0;
+    }
 
     c.third = false;
 }
@@ -1305,6 +1290,12 @@ pub fn filter(g: *Game, c: *game_mod.Controls) void {
     }
 
     state.steer = .{ std.math.clamp(c.right, -1, 1), std.math.clamp(c.forward, -1, 1) };
+    if (chase(g) and !auto) {
+        const front = math.flatDir(g.yaw);
+        const stick = front.scale(c.forward).add(front.cross(math.up).scale(c.right));
+        const net = courtWay();
+        state.steer = .{ std.math.clamp(stick.dot(net.cross(math.up)), -1, 1), std.math.clamp(stick.dot(net), -1, 1) };
+    }
 
     if (pressed) |b| {
         state.queued = b;
@@ -1381,12 +1372,18 @@ fn follow(g: *Game, dt: f32) void {
     const wanted = if (ball(g)) |p| lifted(p.pos.add(p.vel.scale(if (phone) 0.18 else 0.14)), phone) else 0;
     const me = g.player.pos.sub(cameraSpot(state.cam_x, state.cam_z));
     const room = std.math.atan2(me.y + 0.7, @max(1, me.flatLength())) - cam_pitch + cam_edge;
-    const rise = @min(wanted, @max(0, room) + if (phone) phone_widen else 0);
+    const assist = math.clamp01(2 * courtWay().dot(math.flatDir(g.yaw)) - 1) * math.clamp01(1 - @abs(g.pitch) * 4);
+    const rise = assist * @min(wanted, @max(0, room) + if (phone) phone_widen else 0);
     const rate: f32 = if (phone and rise > state.cam_up) 9 else 6;
 
     state.cam_up += (rise - state.cam_up) * (1 - @exp(-dt * rate));
 
     if (chase(g)) {
+        const arm = cameraArm(g);
+        const length = arm.length();
+        const hit = movement.raycast(world.pieces, pivotAt(), arm.scale(1 / length), length + thirdcam.margin);
+        const allowed = thirdcam.pulled(if (hit) |h| h.t else null, length);
+        state.cam_room = thirdcam.recover(state.cam_room, allowed / length, dt);
         state.head = 0;
 
         return;
@@ -1433,32 +1430,33 @@ fn cameraSpot(x: f32, z: f32) Vec3 {
     return state.court.spot(x, (z + cam_back) * sign(sideOfSlot(game_mod.you))).add(courtWay().cross(math.up).normalize().scale(cam_side)).add(.{ .y = cam_high });
 }
 
-fn cameraRoom() f32 {
-    const from = state.court.spot(0, (half_length - 1) * sign(sideOfSlot(game_mod.you))).add(.{ .y = 2.4 });
-    var room: f32 = 1;
+fn pivotAt() Vec3 {
+    return state.court.spot(state.cam_x, state.cam_z * sign(sideOfSlot(game_mod.you))).add(.{ .y = 1.25 });
+}
 
-    for ([_]f32{ -1, 0, 1 }) |x| {
-        const to = cameraSpot(x * half_width * 0.9, half_length + 0.6).sub(from);
-        const len = to.length();
-        const hit = movement.raycast(world.pieces, from, to.scale(1 / len), len + 0.4) orelse continue;
+fn cameraArm(g: *const Game) Vec3 {
+    const tilt = std.math.clamp(g.pitch, -1.18, 0.48);
+    return orbitOffset(g.yaw, tilt, cam_back, cam_high - 1.25).add(state.hit_way.scale(0.1 * state.nudge));
+}
 
-        room = @min(room, @max(0.2, (hit.t - 0.4) / len));
-    }
-
-    return room;
+fn orbitOffset(yaw: f32, pitch: f32, back: f32, height: f32) Vec3 {
+    const flat = math.flatDir(yaw);
+    const right = flat.cross(math.up);
+    const forward = math.lookDir(yaw, pitch);
+    return right.scale(cam_side).sub(forward.scale(back)).add(right.cross(forward).scale(height));
 }
 
 pub fn view(g: *const Game, eye: Vec3) ?game_mod.View {
     if (!active() or g.racing or !chase(g) or g.dead > 0 or (hosted and serial == null)) return null;
 
     const side = sign(sideOfSlot(game_mod.you));
-    const from = state.court.spot(state.cam_x, state.cam_z * side).add(.{ .y = 2.1 });
-    const push = state.hit_way.scale(0.1 * state.nudge);
-    const at = from.lerp(cameraSpot(state.cam_x, state.cam_z), state.cam_room).add(push);
-    const target = state.court.spot(state.cam_x * 0.7, -0.6 * half_length * side).add(courtWay().cross(math.up).normalize().scale(cam_side * 0.5));
-    const flat = (Vec3{ .x = target.x - at.x, .z = target.z - at.z }).normalize();
+    const tilt = std.math.clamp(g.pitch, -1.18, 0.48);
+    const at = pivotAt().add(cameraArm(g).scale(state.cam_room));
+    const focus = @max(1, state.cam_z + 0.6 * half_length + cam_back);
+    const turn = std.math.atan2(0.3 * state.cam_x * side + cam_side * 0.5, focus);
+    const flat = math.flatDir(g.yaw + turn);
     const phone = touch.active();
-    const pitch = (if (phone) phone_pitch else cam_pitch) + state.cam_up;
+    const pitch = (if (phone) phone_pitch else cam_pitch) + state.cam_up + tilt;
     const tall = if (phone) phone_tall + 2 * std.math.radiansToDegrees(@min(state.cam_up, phone_widen)) else cam_tall;
     const forward = flat.scale(@cos(pitch)).add(.{ .y = @sin(pitch) });
     const right = forward.cross(math.up).normalize();
@@ -1663,4 +1661,35 @@ test "timing is graded early, perfect and late, and touch gets more room" {
     try std.testing.expectEqual(Grade.early, shuttle.gradeOf(-0.15, 1));
     try std.testing.expectEqual(Grade.late, shuttle.gradeOf(0.15, 1));
     try std.testing.expectEqual(Grade.good, shuttle.gradeOf(0.15, touch_ease));
+}
+
+test "tennis camera keeps horizontal and vertical look through movement and view changes" {
+    const saved = .{ on, settings.badminton_third, auto, game_mod.online, hosted };
+    defer {
+        on, settings.badminton_third, auto, game_mod.online, hosted = saved;
+    }
+    on = true;
+    auto = false;
+    hosted = false;
+    game_mod.online = false;
+    settings.badminton_third = true;
+    const g = try std.testing.allocator.create(Game);
+    defer std.testing.allocator.destroy(g);
+    g.* = Game.init(17);
+    g.yaw = 0.9;
+    g.pitch = -0.23;
+    g.turn(0.4, -0.12);
+    const yaw = g.yaw;
+    const pitch = g.pitch;
+    for (0..24) |i| {
+        var c: game_mod.Controls = .{ .forward = 1, .third = i == 10 or i == 12 };
+        drive(g, &c);
+        try std.testing.expectApproxEqAbs(yaw, g.yaw, 0.001);
+        try std.testing.expectApproxEqAbs(pitch, g.pitch, 0.001);
+    }
+    try std.testing.expect(chase(g));
+    const arm = orbitOffset(yaw, pitch, cam_back, 1.1);
+    const other = orbitOffset(yaw + std.math.pi, pitch, cam_back, 1.1);
+    try std.testing.expect(arm.y > 1.1);
+    try std.testing.expect(arm.add(other).flatLength() < 0.001);
 }

@@ -1112,3 +1112,58 @@ fn pointsMatch(m: u32, t: *Tally, trace: bool) !u64 {
 
     return tick;
 }
+
+test "tennis bot retreats from the net for a high serve and recovers after the return" {
+    const tennis = @import("tennis.zig");
+    const level = game_mod.difficulty;
+    const old_team = game_mod.team_mode;
+    const old_jobs = jobs.enabled;
+    const active = tennis.on;
+    const duel = tennis.duel;
+    const auto = tennis.auto;
+    defer {
+        game_mod.difficulty = level;
+        game_mod.team_mode = old_team;
+        jobs.enabled = old_jobs;
+        tennis.on = active;
+        tennis.duel = duel;
+        tennis.auto = auto;
+    }
+    jobs.enabled = false;
+    tennis.on = true;
+    tennis.duel = true;
+    tennis.auto = false;
+    game_mod.difficulty = .hard;
+    game_mod.team_mode = .tdm3;
+    load(.forest);
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+    g.* = Game.init(11);
+    g.parkVehicles();
+    stepOnce(g, .{});
+    tennis.state.server = team.of(game_mod.you);
+    tennis.state.wait = 0;
+    stepOnce(g, .{});
+    const b = &g.bots.items[0];
+    const court = tennis.state.court;
+    var serve: game_mod.Controls = .{};
+    serve.shots[@backingInt(shared.badminton.Button.clear)] = true;
+    stepOnce(g, serve);
+    for (0..24) |_| {
+        stepOnce(g, .{});
+        if (tennis.state.phase == .rally) break;
+        b.body = movement.Player.spawn(tennis.ground(0, -1.1));
+    }
+    try std.testing.expect(tennis.state.phase == .rally);
+    try std.testing.expect(@abs(court.local(b.body.pos)[1]) < 1.5);
+    for (0..180) |_| {
+        stepOnce(g, .{});
+        if (tennis.state.hits == 2 or tennis.state.phase == .point) break;
+    }
+    try std.testing.expectEqual(@as(u16, 2), tennis.state.hits);
+    const depth = -court.local(b.body.pos)[1];
+    try std.testing.expect(depth > tennis.half_length * 0.72);
+    try std.testing.expect(tennis.state.hit_at.y - court.at.y > 1.8);
+    for (0..26) |_| stepOnce(g, .{});
+    try std.testing.expect(-court.local(b.body.pos)[1] < depth - 0.15);
+}

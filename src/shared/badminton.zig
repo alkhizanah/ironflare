@@ -476,6 +476,37 @@ pub fn contact(f: *const Flight, a: Asking) ?Contact {
     return best;
 }
 
+pub const court_speed: f32 = 5.7;
+
+pub fn intercept(f: *const Flight, shot: Shot, body: Vec3, ahead: Vec3, net: Vec3, react: f32) ?Contact {
+    return contact(f, .{
+        .body = body,
+        .ahead = ahead,
+        .net = net,
+        .from = react + quick_s,
+        .now = react,
+        .room = 20,
+        .speed = court_speed,
+        .want = if (shot == .clear or shot == .lift) 2.48 else 0,
+    });
+}
+
+pub fn receiveCost(meet: ?Contact, body: Vec3, landing: Vec3, human: bool) f32 {
+    const c = meet orelse return 20 + landing.sub(body).flatLength();
+    const priority: f32 = if (human and c.slide <= lunge_most) 0.8 else 0;
+    return c.slide - priority;
+}
+
+pub fn cover(court: placement.Court, home: Vec3, landing: Vec3, length: f32, incoming: bool) Vec3 {
+    const at = court.local(home);
+    const target = court.local(landing);
+    const side = std.math.sign(at[1]);
+    const depth = @abs(target[1]) / length;
+    const spread: f32 = if (incoming) 0.24 else 0.16;
+    const step = if (incoming) (0.55 - depth) * 1.9 else (depth - 0.65) * 0.85;
+    return court.spot(at[0] + target[0] * spread, at[1] + side * step);
+}
+
 const expect = std.testing.expect;
 
 fn flown(shot: Shot, height: f32, back: f32, deep: f32) Flight {

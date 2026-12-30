@@ -302,11 +302,27 @@ pub const Room = struct {
         var players: [6]shuttle.online.Player = undefined;
         for (r.ents[0..n], players[0..n]) |e, *p| p.* = .{ .pos = e.pos, .bot = e.bot };
         const winner = m.step(players[0..n], dt);
+        const ball = if (m.state.phase == .rally) m.flight.at(m.state.age) else null;
         for (r.ents[0..n], players[0..n], 0..) |*e, p, i| {
             if (!e.bot) continue;
             const way = m.ahead(i);
-            e.yaw = std.math.atan2(way.x, way.z);
+            const base = std.math.atan2(way.x, way.z);
             e.vel = p.pos.sub(e.pos).scale(1 / dt);
+            if (ball) |at| {
+                const seen = at.sub(p.pos);
+                const side = way.cross(math.up);
+                const retreat = m.receiver == @as(u8, @intCast(i)) and m.pending == null and e.vel.dot(way) < -1;
+                const offset = if (retreat)
+                    std.math.copysign(@as(f32, 1.18), -e.vel.dot(side))
+                else
+                    std.math.clamp(std.math.atan2(-seen.dot(side), seen.dot(way)), -0.45, 0.45);
+                const pitch = std.math.atan2(seen.y - 1.55, @max(0.6, seen.flatLength()));
+                e.yaw = turnToward(e.yaw, base + offset, 7 * dt);
+                e.pitch += (std.math.clamp(pitch, -0.35, 0.7) - e.pitch) * @min(1, 12 * dt);
+            } else {
+                e.yaw = base;
+                e.pitch = 0;
+            }
             e.pos = p.pos;
             e.weapon = weapons.knife;
             e.grounded = true;
@@ -4462,6 +4478,33 @@ test "badminton room only packs racket styles for opted-in recipients" {
     try std.testing.expect(current.ok and legacy.ok and current.at == modern.len and legacy.at == old.len);
     r.onInput(a, addr, .{ .time = 110, .weapon = 0xd6 }, 0.2);
     try std.testing.expect(r.ents[a].racket == null);
+}
+
+test "badminton room bots turn and look up while retreating for a lob" {
+    const r = try tdmRoom(758, .tdm3);
+    defer dropTestRoom(r);
+    var m: shuttle.online.Match = .init(.duel, .{}, 83);
+    m.state.phase = .rally;
+    m.state.by = 1;
+    m.state.from = .{ .x = 0.4, .y = 2.1, .z = 4 };
+    m.state.to = .{ .x = 2, .z = -6.9 };
+    m.state.shot = .clear;
+    m.flight = m.state.flight();
+    const bot = &r.ents[0];
+    bot.pos = .{ .z = -1.1 };
+    bot.bot = true;
+    bot.yaw = 0;
+    bot.pitch = 0;
+    for (0..27) |_| r.stepBadminton(&m, shuttle.tick);
+    try std.testing.expect(bot.pos.z < -2);
+    try std.testing.expect(bot.yaw > 0.6 and bot.yaw < 1.3);
+    try std.testing.expect(bot.pitch > 0.15);
+    for (0..120) |_| {
+        r.stepBadminton(&m, shuttle.tick);
+        if (m.state.by == 0) break;
+    }
+    try std.testing.expect(m.state.by == 0);
+    try std.testing.expect(@abs(bot.yaw) < 0.5);
 }
 
 test "badminton room fills 1v1 and 3v3 seats, rejects combat and ends at seven" {

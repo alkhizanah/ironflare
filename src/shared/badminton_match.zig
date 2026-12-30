@@ -129,6 +129,7 @@ pub const Match = struct {
     rotation: [2]u8 = .{ 0, 1 },
     receiver: ?u8 = null,
     receiver_checked: bool = false,
+    interception: ?shuttle.Contact = null,
     random: std.Random.DefaultPrng,
 
     pub fn init(mode: shuttle.Mode, layout: Layout, seed: u64) Match {
@@ -213,33 +214,52 @@ pub const Match = struct {
 
     fn bots(m: *Match, players: []Player, dt: f32) void {
         const u = &m.state;
-        const incoming = u.phase == .rally and u.verdict != .net;
-        const landing = if (incoming) m.flight.landing() else Vec3{};
-        if (incoming and !m.receiver_checked) {
+        const rally = u.phase == .rally and u.verdict != .net;
+        const landing = if (rally) m.flight.landing() else Vec3{};
+        const react = 0.16;
+        if (rally and !m.receiver_checked) {
             m.receiver_checked = true;
             m.receiver = null;
+            m.interception = null;
             var best: f32 = 100;
             for (players, 0..) |p, i| {
                 if ((i & 1) == (u.by & 1)) continue;
-                const d = p.pos.distance(landing) - @as(f32, if (p.bot) 0 else 1.5);
+                const meet = shuttle.intercept(&m.flight, u.shot, p.pos, m.ahead(i), u.layout.court.at, @max(react, u.age));
+                const d = shuttle.receiveCost(meet, p.pos, landing, !p.bot);
                 if (d >= best) continue;
                 best = d;
                 m.receiver = if (p.bot) @intCast(i) else null;
+                m.interception = meet;
             }
         }
         for (players, 0..) |*p, i| {
             if (!p.bot) continue;
-            const receive = incoming and m.receiver == @as(u8, @intCast(i));
-            const dest = if (receive) landing else m.home(i);
+            const receive = rally and m.receiver == @as(u8, @intCast(i));
+            const incoming = (i & 1) != (u.by & 1);
+            if (rally and incoming and u.age < react) continue;
+            const base = m.home(i);
+            var dest = if (rally) shuttle.cover(u.layout.court, base, landing, u.layout.length, incoming) else base;
+            if (receive) dest = if (m.interception) |c| c.stand else landing;
+            const swinging = if (m.pending) |s| s.slot == i else false;
+            if (swinging) dest = m.pending.?.meet.stand;
+            dest.y = u.layout.court.at.y;
             const dist = dest.distance(p.pos);
-            p.pos = p.pos.lerp(dest, @min(1, 5.7 * dt / @max(dist, 0.001)));
-            if (!receive or m.pending != null or m.flight.lasts() - u.age > 0.42 or m.cooldown[i] > 0) continue;
+            const speed = if (swinging) shuttle.lunge_speed else shuttle.court_speed;
+            p.pos = p.pos.lerp(dest, @min(1, speed * dt / @max(dist, 0.001)));
+            if (!receive or m.pending != null or m.cooldown[i] > 0) continue;
+            const meet = m.interception orelse continue;
+            if (u.age < meet.t - shuttle.swing_s) continue;
             const rng = m.random.random();
-            if (rng.float(f32) < 0.14) {
-                m.receiver = null;
-                continue;
+            const high = meet.at.y - m.flight.floor > 2;
+            const roll = rng.float(f32);
+            const button: shuttle.Button = if (high and roll < 0.34) .smash else if (roll < 0.51) .drop else if (roll < 0.75) .clear else .drive;
+            m.press(@intCast(i), p.pos, .{ .seq = 0, .serial = u.serial, .button = button, .x = rng.intRangeAtMost(i8, -108, 108) });
+            if (m.pending) |*s| {
+                if (rng.float(f32) < 0.1) {
+                    s.press.button = .drop;
+                    s.grade = .late;
+                }
             }
-            m.press(@intCast(i), p.pos, .{ .seq = 0, .serial = u.serial, .button = if (rng.boolean()) .drive else .clear, .x = rng.intRangeAtMost(i8, -100, 100) });
         }
     }
 
@@ -342,4 +362,36 @@ test "badminton online reachable human returns work and the previous hitter cann
     try std.testing.expect(m.state.layout.court.sideOf(m.flight.landing()) == 0);
     m.press(0, players[0].pos, reply);
     try std.testing.expect(m.pending == null);
+}
+
+test "badminton receivers move behind deep clears on both sides and recover after contact" {
+    const court: shuttle.placement.Court = .{ .at = .{ .x = 20, .y = 4, .z = 55 }, .along = .{ .x = 1 }, .across = .{ .z = -1 } };
+    for ([_]u8{ 0, 1 }) |receiver| {
+        var m = Match.init(.duel, .{ .court = court, .width = 2.85, .length = 6.7 }, 83);
+        var players = [_]Player{ .{ .pos = m.home(0) }, .{ .pos = m.home(1) } };
+        const sign: f32 = if (receiver == 0) -1 else 1;
+        const p = &players[receiver];
+        p.* = .{ .bot = true, .pos = court.spot(0, 1.1 * sign) };
+        m.state.phase = .rally;
+        m.state.by = receiver ^ 1;
+        m.state.from = court.spot(-1, -4 * sign).add(.{ .y = 2.2 });
+        m.state.to = court.spot(1.95, 6.25 * sign);
+        m.state.shot = .clear;
+        m.state.hits = 1;
+        m.flight = m.state.flight();
+        for (0..180) |_| {
+            try std.testing.expect(m.step(&players, shuttle.tick) == null);
+            try std.testing.expect(m.valid(receiver, p.pos));
+            if (m.state.hits == 2) break;
+        }
+        try std.testing.expectEqual(@as(u16, 2), m.state.hits);
+        try std.testing.expectEqual(receiver, m.state.by);
+        const at = court.local(m.state.from);
+        const feet = court.local(p.pos);
+        try std.testing.expect(feet[1] * sign > 5);
+        try std.testing.expect((feet[1] - at[1]) * sign > 0.15);
+        try std.testing.expect(m.state.from.y - court.at.y > 1.8);
+        for (0..9) |_| _ = m.step(&players, shuttle.tick);
+        try std.testing.expect(court.local(p.pos)[1] * sign < feet[1] * sign - 0.4);
+    }
 }
