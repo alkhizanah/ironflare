@@ -1441,6 +1441,10 @@ tracks/desert.probe6.jpg
 tracks/desert.probe7.jpg
 tracks/desert.probe8.jpg
 ui/faces.png
+@map battle_island
+pvs/battle_island.bin
+@map battle_volcano
+pvs/battle_volcano.bin
 @map construction
 pvs/construction.bin
 textures/construction_ground.etc

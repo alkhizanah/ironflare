@@ -8,6 +8,7 @@ const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
 const world = shared.world;
 const grid = shared.grid;
+const BattleGrid = vishash.BattleGrid;
 
 const cell: f32 = 32;
 const reach: f32 = 420;
@@ -30,10 +31,12 @@ var n: usize = 0;
 var bits: []u64 = &.{};
 var words: usize = 0;
 var ready = false;
+var battle = false;
 
 fn index(x: f32, z: f32) ?usize {
-    const fx = @floor((x - origin_x) / cell);
-    const fz = @floor((z - origin_z) / cell);
+    const step = if (battle) BattleGrid.cell else cell;
+    const fx = @floor((x - origin_x) / step);
+    const fz = @floor((z - origin_z) / step);
 
     if (fx < 0 or fz < 0) return null;
 
@@ -124,13 +127,61 @@ fn set(from: usize, to: usize) void {
 }
 
 fn layout() void {
-    const half = terrain.play + cell * 4;
+    battle = BattleGrid.active();
+    const half = if (battle) BattleGrid.half else terrain.play + cell * 4;
 
     origin_x = -half;
     origin_z = -half;
-    n = @intFromFloat(@ceil(half * 2 / cell));
+    n = if (battle) BattleGrid.side else @intFromFloat(@ceil(half * 2 / cell));
     words = (n * n + 63) / 64;
 }
+
+const BattleBake = struct {
+    const steps = 8;
+    const pitch = BattleGrid.cell / steps;
+    const side = BattleGrid.side;
+    const across = (side - 1) * steps + 1;
+
+    floor: [across * across]f32,
+    ceiling: [side * side]f32,
+
+    fn prepare(b: *BattleBake) void {
+        const land = shared.maps.battle.current().?;
+        const intervals: usize = @intFromFloat(BattleGrid.cell / terrain.facet);
+
+        for (0..across) |z| {
+            for (0..across) |x| {
+                const x0 = @as(f32, @floatFromInt(x)) * pitch - BattleGrid.half;
+                const z0 = @as(f32, @floatFromInt(z)) * pitch - BattleGrid.half;
+                var low: f32 = std.math.inf(f32);
+                var high: f32 = 0;
+
+                for (0..intervals + 1) |j| {
+                    for (0..intervals + 1) |i| {
+                        const y = land.height(x0 + @as(f32, @floatFromInt(i)) * terrain.facet, z0 + @as(f32, @floatFromInt(j)) * terrain.facet);
+                        low = @min(low, y);
+                        high = @max(high, y);
+                    }
+                }
+
+                b.floor[z * across + x] = low;
+                if (x % steps == 0 and z % steps == 0) b.ceiling[z / steps * side + x / steps] = high + BattleGrid.max_height;
+            }
+        }
+    }
+
+    fn seesPair(b: *const BattleBake, a: usize, d: usize) bool {
+        for (1..steps) |k| {
+            const x = (a % side) * (steps - k) + (d % side) * k;
+            const z = (a / side) * (steps - k) + (d / side) * k;
+            const top = std.math.lerp(b.ceiling[a], b.ceiling[d], @as(f32, @floatFromInt(k)) / steps);
+
+            if (b.floor[z * across + x] > top + 1) return false;
+        }
+
+        return true;
+    }
+};
 
 fn compute() bool {
     const gpa = std.heap.page_allocator;
@@ -139,9 +190,14 @@ fn compute() bool {
     bits = gpa.alloc(u64, n * n * words) catch return false;
     @memset(bits, 0);
 
+    const land = if (battle) gpa.create(BattleBake) catch return false else null;
+    defer if (land) |b| gpa.destroy(b);
+    if (land) |b| b.prepare();
+
     for (0..n * n) |from| {
         for (from..n * n) |to| {
-            if (!sees(from, to)) continue;
+            const seen = if (land) |b| b.seesPair(from, to) else sees(from, to);
+            if (!seen) continue;
 
             set(from, to);
             set(to, from);
@@ -203,7 +259,7 @@ pub fn load(map_name: []const u8) void {
 
     layout();
 
-    if (head.magic != magic or head.n != n or head.pieces != world.pieces.len or head.hash != vishash.pieces()) {
+    if (head.magic != magic or head.n != n or (battle and head.origin != origin_x) or head.pieces != world.pieces.len or head.hash != vishash.pieces()) {
         rl.TraceLog(rl.LOG_WARNING, "%s is out of date, nothing behind walls is skipped: run tools/pvs.sh", path.ptr);
 
         return;
@@ -247,14 +303,15 @@ pub const View = struct {
             }
         }
 
-        return false;
+        return battle and at.y + radius > ground(at.x, at.z) + BattleGrid.max_height;
     }
 };
 
 pub fn fromEye(eye: Vec3) View {
-    if (!ready or eye.y > ground(eye.x, eye.z) + high_eye) return .{};
+    if (!ready) return .{};
 
     const from = index(eye.x, eye.z) orelse return .{};
+    if (eye.y > ground(eye.x, eye.z) + (if (battle) BattleGrid.max_height else high_eye)) return .{};
     return .{ .row = bits[from * words ..][0..words] };
 }
 

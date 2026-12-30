@@ -513,7 +513,8 @@ test "a fresh start takes no damage for three seconds or until the first shot" {
     for (g.vehicles, carguns.racks) |v, rack| {
         const expected = shared.carguns.full(v.kind);
         try std.testing.expectEqual(expected.rounds, rack.rounds);
-        try std.testing.expectEqual(expected.shells, rack.shells);
+        try std.testing.expectEqual(expected.right_barrel, rack.right_barrel);
+        try std.testing.expect(rack.loaded());
     }
     battle.auto = true;
     defer battle.auto = false;
@@ -641,7 +642,7 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     const i = driving.seat.?;
     const rack = &carguns.racks[i];
     const rounds = rack.rounds;
-    const shells = rack.shells;
+    const barrel = rack.right_barrel;
     g.yaw = 0;
     g.pitch = 0.3;
     g.vehicles[i].pos.y = 500;
@@ -680,7 +681,8 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(shared.carguns.damage, damage, 0.001);
     try std.testing.expectEqual(rounds - 1, rack.rounds);
-    try std.testing.expectEqual(shells, rack.shells);
+    try std.testing.expectEqual(barrel, rack.right_barrel);
+    try std.testing.expect(rack.loaded());
     target.hp = 2000;
     for (0..180) |_| arms.carry(g, dt);
     try std.testing.expectApproxEqAbs(2000 - shared.carguns.damage, target.hp, 0.001);
@@ -704,6 +706,24 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
         if (spec.class == .bike) break @intCast(k);
     } else unreachable;
     try testRoofMissiles(g, i, bike);
+    for ([_]u8{ 0, bike }) |kind| {
+        const vehicle = shared.vehicle.spawn(kind, pos, 0);
+        rack.* = shared.carguns.full(kind);
+        rack.rounds = 0;
+        var first: Vec3 = .{};
+        for (0..8) |n| {
+            arms.shots = @splat(.{});
+            g.vehicles[i] = vehicle;
+            try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, vehicle.forward()));
+            try std.testing.expect(!carguns.rocketFor(g, i, game_mod.you, vehicle.forward()));
+            try std.testing.expect(arms.shots[0].rocket and !arms.shots[1].m.active);
+            if (n == 0) first = arms.shots[0].m.pos;
+            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else shared.carguns.missile_span;
+            try std.testing.expectApproxEqAbs(offset, first.distance(arms.shots[0].m.pos), 0.001);
+            shared.carguns.clock(rack, shared.carguns.kindOf(kind), shared.carguns.shell_gap);
+            try std.testing.expectEqual(@as(u8, 0), rack.rounds);
+        }
+    }
     g.vehicles[i] = shared.vehicle.spawn(bike, pos, 0);
     rack.* = shared.carguns.full(bike);
     try testAirTrigger(g, &rack.rounds, shared.carguns.damage);
@@ -813,4 +833,33 @@ fn testAirTrigger(g: *Game, ammo: *const u8, damage: f32) !void {
     try std.testing.expectEqual(@as(usize, expected), active);
     if (driving.seat != null) try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(damage, total, 0.001);
+}
+
+test "battle matches keep car paths through the farm, airfield, North Point and lava field open" {
+    const vehicle = shared.vehicle;
+    const Path = struct { map: terrain.Map, x: f32, z: f32, yaw: f32, metres: f32 };
+    const paths = [_]Path{
+        .{ .map = .battle_island, .x = 125.2, .z = 400.3, .yaw = 0.619, .metres = 91 },
+        .{ .map = .battle_island, .x = -545.5, .z = 657.9, .yaw = -2.148, .metres = 48 },
+        .{ .map = .battle_island, .x = 601.2, .z = -451.1, .yaw = 1.339, .metres = 52 },
+        .{ .map = .battle_volcano, .x = -169.1, .z = -991.4, .yaw = 1.059, .metres = 73 },
+    };
+    const seated = vehicle.seated;
+    defer vehicle.seated = seated;
+    vehicle.seated = true;
+    for (paths, 0..) |path, i| {
+        if (i == 0 or paths[i - 1].map != path.map) load(path.map);
+        const start = Vec3{ .x = path.x, .y = terrain.height(path.x, path.z) + 0.15, .z = path.z };
+        var car = vehicle.spawn(0, start, path.yaw);
+        car.occupied = true;
+        vehicle.settle(&car, world.pieces);
+        const forward = car.forward();
+        car.speed = 14;
+        for (0..360) |_| {
+            const speed = car.speed;
+            vehicle.step(&car, .{ .throttle = 0.75 }, world.pieces, dt);
+            try std.testing.expect(speed - car.speed < 2.5);
+            if (car.pos.sub(start).dot(forward) >= path.metres) break;
+        } else return error.BlockedDrive;
+    }
 }

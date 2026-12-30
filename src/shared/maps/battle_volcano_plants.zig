@@ -95,6 +95,26 @@ const toes = [_][4]f32{
     .{ -1.6, 0.0, 1.25, 0.42 }, .{ 1.5, -0.7, 1.3, 0.48 },  .{ 0.2, 1.6, 1.1, 0.28 },
 };
 
+fn lavaStone(b: *api.Builder, p: beds.Plant) void {
+    const s = p.scale;
+    const at = p.pos;
+    const side = [2]f32{ @cos(p.yaw), -@sin(p.yaw) };
+    switch (@as(K, @fromBackingInt(@intCast(p.kind)))) {
+        .steps => {
+            wall(b, at.x, at.y - 1, at.z, 3.3 * s, 1 + 1.3 * s);
+            wall(b, at.x, at.y - 1, at.z, 1.7 * s, 1 + 2.2 * s);
+        },
+        .flow_a, .flow_b => |kind| for (if (kind == .flow_a) toes[0..4] else toes[4..]) |t| {
+            const x = at.x + (side[0] * t[0] - side[1] * t[1]) * s;
+            const z = at.z + (side[1] * t[0] + side[0] * t[1]) * s;
+
+            wall(b, x, at.y - 1.2 * s, z, t[2] * s, (1.2 + t[3]) * s);
+        },
+        .crust_a, .crust_b => wall(b, at.x, at.y - 0.6, at.z, 2.7 * s, 0.6 + 1.45 * s),
+        else => {},
+    }
+}
+
 pub fn place(b: *api.Builder) void {
     bed.place(b);
 
@@ -116,20 +136,10 @@ pub fn place(b: *api.Builder) void {
                 b.solid(.{ .box = .{ .min = api.vec(at.x - 4.1 * s, at.y - 3 * s, at.z - 20 * s), .max = api.vec(at.x + 4.1 * s, at.y + 3.2 * s, at.z + 20.5 * s) } });
                 b.solid(.{ .box = .{ .min = api.vec(at.x - 3.4 * s, at.y + 3.2 * s, at.z + 9.4 * s), .max = api.vec(at.x + 3.4 * s, at.y + 10.6 * s, at.z + 18.4 * s) } });
             },
-            .steps => {
-                wall(b, at.x, at.y - 1, at.z, 3.3 * s, 1 + 1.3 * s);
-                wall(b, at.x, at.y - 1, at.z, 1.7 * s, 1 + 2.2 * s);
-            },
+            .steps, .flow_a, .flow_b, .crust_a, .crust_b => lavaStone(b, p),
             .cableway => for (@import("battle_volcano_sites.zig").cable_stops) |stop| {
                 b.solid(.{ .box = .{ .min = api.vec(at.x - 1.3, at.y + stop[1] - 2, at.z + stop[0] - 1.3), .max = api.vec(at.x + 1.3, at.y + stop[1] + 8, at.z + stop[0] + 1.3) } });
             },
-            .flow_a, .flow_b => |kind| for (if (kind == .flow_a) toes[0..4] else toes[4..]) |t| {
-                const x = at.x + (side[0] * t[0] - side[1] * t[1]) * s;
-                const z = at.z + (side[1] * t[0] + side[0] * t[1]) * s;
-
-                wall(b, x, at.y - 1.2 * s, z, t[2] * s, (1.2 + t[3]) * s);
-            },
-            .crust_a, .crust_b => wall(b, at.x, at.y - 0.6, at.z, 2.7 * s, 0.6 + 1.45 * s),
             .pipe_gate => {
                 const flat = @abs(side[0]) > 0.7;
 
@@ -780,6 +790,10 @@ fn gardens() void {
     }
 }
 
+fn offRoad(p: beds.Plant) bool {
+    return table[p.kind].collide != .trunk or roads.distance(p.pos.x, p.pos.z) >= roads.half_width + 6;
+}
+
 pub fn plant(spare: []const [3]f32) void {
     coast.clearRetainingCapacity();
     footprints(spare);
@@ -794,12 +808,18 @@ pub fn plant(spare: []const [3]f32) void {
     grid(7.6, 51, columns);
     clearShelves();
     banks();
+    const loose = beds.list.items.len;
     grid(5.2, 111, strand);
     grid(13, 31, stones);
     grid(16, 131, clinker);
+    bed.clearStones(loose, roads, 1.1, lavaStone);
+    const palms = beds.list.items.len;
     grid(6.4, 71, grove);
+    beds.select(palms, offRoad);
+    beds.stands(palms, 6.4 * 1.1, null);
+    const woods = beds.list.items.len;
     grid(7.4, 1, forest);
     grid(8.5, 141, lowwood);
+    beds.select(woods, offRoad);
     grid(6.8, 21, brush);
-    beds.clearDrivingLines(@embedFile("battle_volcano_clear.bin"));
 }

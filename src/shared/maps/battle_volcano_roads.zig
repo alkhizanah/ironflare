@@ -1,6 +1,7 @@
 const std = @import("std");
 const net = @import("battle_roads.zig");
 const Vec3 = @import("api.zig").Vec3;
+const smooth = @import("api.zig").terrain.smooth;
 
 const town = [2]f32{ -470, 424 };
 const quay = [2]f32{ -470, 628 };
@@ -45,6 +46,21 @@ const zigzag = blk: {
     break :blk out;
 };
 
+fn warehouses(points: []Vec3) void {
+    for (points) |*p| {
+        p.x -= 4.5 * smooth(-421, -380, p.z) * (1 - smooth(-375, -330, p.z));
+        p.x -= 5.5 * smooth(-330, -304, p.z) * (1 - smooth(-303, -267, p.z));
+    }
+}
+
+fn powerStation(points: []Vec3) void {
+    for (points) |*p| {
+        p.x -= 0.65 * smooth(-559, -546, p.z) * (1 - smooth(-546, -530, p.z));
+        p.x += 3.75 * smooth(-611, -583, p.z) * (1 - smooth(-583, -551, p.z));
+        p.x -= 2.8 * smooth(-631, -613, p.z) * (1 - smooth(-613, -587, p.z));
+    }
+}
+
 fn terrace(points: []Vec3) void {
     const lane = [_][2]f32{
         .{ -591, 116 },    .{ -582, 112 }, .{ -577, 105 },  .{ -577, 96 }, .{ -580, 87 },
@@ -80,10 +96,10 @@ pub const lines = [_]net.Line{
     .{ .grade = 0.17, .name = "Tea road", .paved = true, .via = &.{ town, .{ -520, 350 }, .{ -610, 300 }, .{ -690, 220 }, .{ -660, 150 }, drying } },
     .{ .grade = 0.17, .name = "Grove road", .paved = true, .via = &.{ drying, .{ -690, 60 }, .{ -740, -40 }, .{ -742, -120 }, grove } },
     .{ .grade = 0.17, .name = "Plant road", .paved = true, .via = &.{ grove, .{ -740, -300 }, .{ -690, -410 }, .{ -630, -480 }, plant } },
-    .{ .grade = 0.17, .name = "North road", .paved = true, .via = &.{ plant, .{ -500, -610 }, .{ -440, -720 }, .{ -330, -790 }, west_field } },
+    .{ .grade = 0.17, .name = "North road", .paved = true, .approach = powerStation, .via = &.{ plant, .{ -500, -610 }, .{ -440, -720 }, .{ -330, -790 }, west_field } },
     .{ .grade = 0.17, .name = "Field road", .paved = true, .via = &.{ west_field, .{ -60, -784 }, .{ 140, -784 }, east_field } },
-    .{ .grade = 0.17, .name = "East road", .paved = true, .via = &.{ east_field, .{ 430, -770 }, .{ 550, -680 }, .{ 590, -560 }, .{ 640, -450 }, harbour } },
-    .{ .grade = 0.17, .name = "Cape road", .paved = true, .via = &.{ harbour, .{ 650, -210 }, .{ 730, -130 }, .{ 790, -20 }, .{ 776, 120 }, .{ 730, 240 }, .{ 650, 316 }, .{ 550, 356 }, springs } },
+    .{ .grade = 0.17, .name = "East road", .paved = true, .approach = warehouses, .via = &.{ east_field, .{ 430, -770 }, .{ 550, -680 }, .{ 590, -560 }, .{ 640, -450 }, harbour } },
+    .{ .grade = 0.17, .name = "Cape road", .paved = true, .approach = warehouses, .via = &.{ harbour, .{ 650, -210 }, .{ 730, -130 }, .{ 790, -20 }, .{ 776, 120 }, .{ 730, 240 }, .{ 650, 316 }, .{ 550, 356 }, springs } },
     .{ .grade = 0.17, .name = "South road", .paved = true, .via = &.{ springs, .{ 390, 404 }, .{ 310, 436 }, .{ 230, 444 }, east_bridge } },
     .{ .grade = 0.17, .name = "Bridge road", .paved = true, .via = &.{ west_bridge, .{ 20, 444 }, .{ -50, 446 }, village } },
     .{ .grade = 0.17, .name = "Village road", .paved = true, .via = &.{ village, .{ -190, 470 }, .{ -280, 440 }, .{ -370, 410 }, town } },

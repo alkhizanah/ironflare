@@ -688,6 +688,10 @@ characters/vmhands.jpg
 characters/vmhands.mask.png
 characters/vmhands.parts
 characters/vmhands.normal.jpg
+@map battle_island
+pvs/battle_island.bin
+@map battle_volcano
+pvs/battle_volcano.bin
 @map construction
 pvs/construction.bin
 textures/construction_ground.png

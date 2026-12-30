@@ -51,6 +51,7 @@ const Shot = struct {
     vent: f32 = 0,
     root: Vec3 = .{},
     root_vel: Vec3 = .{},
+    rail: ?Vec3 = null,
     lit: bool = false,
     rocket: bool = false,
     air_salvo: bool = false,
@@ -362,6 +363,11 @@ pub fn leave(k: usize, kind: smoketrail.Kind, at: Vec3, vel: Vec3, size: f32) vo
 pub fn loose(k: usize, kind: smoketrail.Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, own: bool) void {
     shots[k].kind = kind;
     shots[k].met = true;
+    if (kind == .car or kind == .bike or kind == .shell) {
+        shots[k].rail = dir;
+        shots[k].root = rear.sub(dir.scale(0.09));
+        shots[k].root_vel = vel;
+    }
     launchfx.fire(kind, front, rear, dir, vel, 1, own);
 }
 
@@ -407,6 +413,27 @@ fn meet(g: *const Game, s: *Shot) void {
     }
 }
 
+const FlightPose = struct {
+    at: Vec3,
+    dir: Vec3,
+
+    fn exhaust(p: FlightPose, scale: f32) Vec3 {
+        return p.at.sub(p.dir.scale(missileart.missile_tail * scale));
+    }
+};
+
+fn flightPose(s: *const Shot) FlightPose {
+    const current_pose = FlightPose{ .at = s.m.pos, .dir = s.m.vel.normalize() };
+    const rail = s.rail orelse return current_pose;
+    const duration: f32 = if (s.rocket) 0.055 else 0.115;
+    if (s.m.lived >= duration) return current_pose;
+
+    const t = math.clamp01(s.m.lived / duration);
+    const u = t * t * (3 - 2 * t);
+    const start = s.root.add(s.root_vel.scale(s.m.lived)).add(rail.scale(missileart.missile_tail * s.size));
+    return .{ .at = start.lerp(current_pose.at, u), .dir = rail.lerp(current_pose.dir, u).normalize() };
+}
+
 pub fn heatOf(s: Shot) f32 {
     const kind = s.kind orelse return 0;
 
@@ -425,8 +452,9 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
     const kind = kindOf(g, s);
     const style = smoketrail.styleOf(kind);
     const wait = @max(m.made().drop, launchfx.delayOf(kind));
-    const back = m.vel.normalize().neg();
-    const tail = m.pos.add(back.scale(missileart.missile_tail * s.size));
+    const pose = flightPose(s);
+    const back = pose.dir.neg();
+    const tail = pose.exhaust(s.size);
     const lit = m.burning() and m.lived >= wait;
     const density: f32 = if (s.air_salvo) thick * 0.54 else thick;
     const width: f32 = if (s.air_salvo) 0.64 else 1;
@@ -434,7 +462,7 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
     if (lit and !s.lit) {
         s.lit = true;
 
-        if (wait > 0) launchfx.kick(kind, tail, back, m.vel, 1, own);
+        if (wait > 0 and s.rail == null) launchfx.kick(kind, tail, back, m.vel, 1, own);
     }
 
     if (s.vent > 0) {
@@ -544,7 +572,8 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     for (shots) |s| {
         if (!s.m.active or !gfx.sphereVisible(s.m.pos, 3) or s.m.pos.distance(eye) > missile_seen) continue;
 
-        missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = s.m.pos, .along = s.m.vel.normalize(), .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
+        const pose = flightPose(&s);
+        missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }
 
@@ -563,10 +592,20 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
         const kind = s.kind orelse continue;
         const wait = @max(s.m.made().drop, launchfx.delayOf(kind));
 
-        if (!s.m.active or !s.m.burning() or s.m.lived < wait) continue;
+        if (!s.m.active or !s.m.burning()) continue;
 
-        const back = s.m.vel.normalize().neg();
-        const at = s.m.pos.add(back.scale(missileart.missile_tail * s.size));
+        const pose = flightPose(&s);
+        const back = pose.dir.neg();
+        const at = pose.exhaust(s.size);
+        if (s.rail != null and s.m.lived < 0.34 and at.distance(v.eye) > 1.2) {
+            const ignition = math.clamp01(s.m.lived / 0.065);
+            const fade = math.clamp01((0.34 - s.m.lived) / 0.18);
+            const scale = s.size * (0.62 + 0.38 * ignition);
+            fx.plume(at, back.scale((0.44 + 1.7 * ignition) * scale), 0.17 * scale, .{ 1, 0.69, 0.28 }, fade);
+            fx.light(at, 0.21 * scale, .{ 1, 0.94, 0.74 }, fade);
+            fx.light(at, 0.64 * scale, .{ 1, 0.32, 0.055 }, 0.46 * fade);
+        }
+        if (s.m.lived < wait) continue;
 
         const diameter = missileart.diameter(missileart.shapeOf(s.from, s.rocket), s.size);
 

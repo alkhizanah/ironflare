@@ -32,7 +32,7 @@ fn rack(d: net.Ride) ?Rack {
         Ride.truck => return if (sam.kindOf(d.index) == .strela)
             .{ .count = sam.max_rounds, .gap = guns.gap, .reload = sam.reload_time, .damage = sam.damage }
         else
-            .{ .count = sam.cannon_rounds, .gap = guns.gap, .reload = sam.cannon_reload, .damage = guns.shell_jet },
+            .{ .count = sam.tank_salvos, .gap = guns.gap, .reload = sam.tank_rearm, .damage = guns.shell_jet },
         Ride.ship => return .{ .count = shared.ship.specs[d.index % 2].missiles, .gap = shared.ship.missile_gap, .reload = shared.ship.missile_reload, .damage = shared.ship.missile_damage },
         Ride.fighter => return .{ .count = shared.hangar.missiles[d.model], .gap = 0.6, .reload = 7, .damage = 1100 },
         else => return null,
@@ -573,6 +573,31 @@ test "Battle volley keeps ordinary ground shot effects separate from the missile
     f.advance(ticks(guns.gap));
     try f.fire(1);
     try std.testing.expectEqual(1, r.salvos.count);
+}
+
+test "ground missile reload never blocks sustained car or bike bazooka fire" {
+    const bike: u8 = for (shared.vehicle.specs, 0..) |spec, i| {
+        if (spec.class == .bike) break @intCast(i);
+    } else unreachable;
+    for ([_]u8{ 0, bike }) |index| {
+        var f = try Fixture.init(.{ .kind = Ride.ground, .index = index });
+        const r = f.room;
+        defer std.testing.allocator.destroy(r);
+        f.advance(40);
+        const driver = &r.ents[0];
+        const from = center(driver.ride);
+        const missile: net.Event = .{ .kind = .salvo, .id = net.none, .pos = from, .vel = .{ .z = 48 } };
+        try std.testing.expect(accept(r, 0, missile));
+        const mag = r.salvos.magazine(driver);
+        const before = mag.*;
+        for (0..20) |_| {
+            const bazooka: net.Event = .{ .kind = .salvo, .id = net.none, .pos = from, .vel = .{ .z = guns.shell_speed } };
+            try std.testing.expect(accept(r, 0, bazooka));
+            try std.testing.expectEqualDeep(before, mag.*);
+            f.advance(ticks(guns.shell_gap));
+        }
+        try std.testing.expect(accept(r, 0, missile));
+    }
 }
 
 test "ground missile reload rejects rapid ordinary and mixed launches across drivers" {

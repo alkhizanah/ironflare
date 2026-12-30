@@ -114,7 +114,7 @@ fn loadOf(g: *const Game, k: usize) Load {
         const t = samtruck.trucks[i];
 
         return if (t.kind == .battle_tank)
-            rounds(t.rounds, shared.samtruck.cannon_rounds, t.reload, shared.samtruck.cannon_reload)
+            .{ .fill = shared.math.clamp01(1 - t.gap / shared.samtruck.cannon_gap) }
         else
             missiles(t.rounds, shared.samtruck.max_rounds, t.missileWait(), shared.samtruck.reload_time);
     }
@@ -124,7 +124,7 @@ fn loadOf(g: *const Game, k: usize) Load {
     const kind = shared.carguns.kindOf(g.vehicles[i].kind);
 
     return switch (k) {
-        0 => rounds(r.shells, kind.shells, r.shell_load, kind.shell_time),
+        0 => .{ .fill = shared.math.clamp01(1 - r.shell_wait / shared.carguns.shell_gap) },
         1 => missiles(r.rounds, kind.tubes, r.missileWait(kind), kind.reload),
         else => .{ .fill = 1 - r.heat, .hot = r.hot },
     };

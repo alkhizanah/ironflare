@@ -473,12 +473,6 @@ fn follow(which: []const u8, z0: f32, z1: f32, x0: f32, x1: f32, side: f32, off:
     }
 }
 
-fn stake(x: f32, z: f32, yaw: f32, n: i32) void {
-    if (hash(n, 3, 331) < 0.42) return;
-
-    add(.rail, x, z, yaw + 0.12 * (hash(n, 5, 331) - 0.5), 0.5, 0.05 + 0.1 * hash(n, 7, 331), 0.5);
-}
-
 fn drywall(x: f32, z: f32, yaw: f32, n: i32) void {
     if (hash(n, 3, 332) < 0.12) return;
 
@@ -490,7 +484,6 @@ fn dash(x: f32, z: f32, yaw: f32, _: i32) void {
 }
 
 fn trims() void {
-    follow("East road", -490, -350, 560, 740, 1, roads.half_width + 2.6, 1.3, stake);
     follow("East road", -520, -492, 560, 740, 1, roads.half_width + 2.8, 3.7, drywall);
 
     for ([_]f32{ -1, 1 }) |side| follow("North road", -760, -600, 230, 500, side, roads.half_width - 0.3, 0.7, dash);
@@ -586,7 +579,7 @@ fn hayfields() void {
             var ix: i32 = 0;
 
             while (ix < nx) : (ix += 1) {
-                if (hash(ix, iz, salt) > 0.34) continue;
+                if (hash(ix, iz, salt) > 0.34 * 0.60) continue;
 
                 const x = p.x - p.hx + 7 + 13 * @as(f32, @floatFromInt(ix)) + hash(ix, iz, salt + 20) * 5;
                 const z = p.z - p.hz + 7 + 13 * @as(f32, @floatFromInt(iz)) + hash(ix, iz, salt + 40) * 5;
@@ -606,52 +599,13 @@ pub fn streetsAndSquare(spare: []const [3]f32) void {
     square();
 }
 
-fn frontages() void {
-    for (roads.roads, 0..) |*road, which| {
-        if (!road.paved) continue;
-
-        const path = road.points();
-        const salt: u32 = 400 + @as(u32, @intCast(which)) * 4;
-
-        for ([_]f32{ -1, 1 }, 0..) |side, s| {
-            var owed: f32 = 0;
-            var n: i32 = 0;
-
-            for (path[0 .. path.len - 1], path[1..]) |a, b| {
-                const dx = b.x - a.x;
-                const dz = b.z - a.z;
-                const long = @sqrt(dx * dx + dz * dz);
-
-                owed += long;
-
-                while (owed >= 3.9) {
-                    owed -= 3.9;
-                    n += 1;
-
-                    const t = 1 - owed / long;
-                    const off = roads.half_width + 3.1;
-                    const x = a.x + dx * t - dz / long * side * off;
-                    const z = a.z + dz * t + dx / long * side * off;
-
-                    if (hash(@divFloor(n, 3), @intCast(s), salt) < 0.2 or @mod(n, 7) == 3) continue;
-                    if (town.verge(x, z) < 0.1 or town.paving(x, z, 0) > 0.02 or land.paved(x, z) > 0) continue;
-                    if (roads.distance(x, z) < off - 0.4 or beds.taken(x, z, 0.8)) continue;
-
-                    const rise = @abs(land.height(x + dx / long * 2, z + dz / long * 2) - land.height(x - dx / long * 2, z - dz / long * 2));
-
-                    if (rise > 0.7) continue;
-
-                    length(.wall, x, z, std.math.atan2(-dz, dx), 1.95, 0.1 + rise * 0.5);
-                }
-            }
-        }
-    }
-}
-
 pub fn outside() void {
+    const apron_start = beds.list.items.len;
     airfield();
-    frontages();
+    beds.gates(apron_start, @backingInt(K.mesh), 4, 10);
+    const verge_start = beds.list.items.len;
     roadsides();
+    beds.select(verge_start, plants.verge);
     hayfields();
     shore();
     strand();

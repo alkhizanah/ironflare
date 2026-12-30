@@ -216,11 +216,17 @@ fn glare(at: Vec3, vel: Vec3, size: f32, time: f32) void {
 }
 
 pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32, own: bool) void {
-    const roof = own and (kind == .car or kind == .bike or kind == .shell);
-    const side = dir.cross(math.up).normalize();
-    const sign: f32 = if (side.dot(rear.sub(seen_from)) < 0) -1 else 1;
-    const back = if (roof) side.scale(sign).sub(dir.scale(0.28)).add(.{ .y = 0.18 }).normalize() else dir.neg();
-    const much: f32 = if (roof) 0.34 else if (own) 0.55 else 1;
+    if (kind == .car or kind == .bike or kind == .shell) {
+        const flare = if (own) size * 0.78 else size;
+        const exhaust = dir.neg();
+        flash(rear, vel, 2.3 * flare, 0.16);
+        glare(rear, vel, 0.22 * flare, 0.056);
+        gas(rear, exhaust, vel, if (own) 3 else 6, 6, 0.23, 0.19 * flare, 0.44, 0.82);
+        embers(rear, exhaust, vel, 6, 7.5, 0.32, 0.42 * flare);
+        return;
+    }
+    const back = dir.neg();
+    const much: f32 = if (own) 0.55 else 1;
 
     switch (kind) {
         .strela => {
@@ -235,18 +241,8 @@ pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32
             scrap(front, dir, vel, 5, 15, 1.5, 0.3);
             scrap(rear, back, vel, 5, 17, 1.4, 0.8);
         },
-        .shell => {
-            torch(kind, rear, back, vel, size * (if (roof) @as(f32, 0.4) else 1.1), 0.13, if (roof) 2.2 else 5, 1.1 * much);
-            glare(front, vel, 0.8 * much, 0.08);
-            flash(rear, vel, 3.4 * much, 0.24);
-            gas(rear, back, vel, if (own) 5 else 10, 24, 0.5, 0.85 * much, 1, 2.8);
-            gas(front, dir, vel, 5, 9, 0.7, 0.45 * much, 0.6, 1.3);
-            embers(rear, back, vel, 26, 26, 0.6, 0.9);
-            bloom(rear.lerp(front, 0.6), dir, vel, if (own) 4 else 9, 0.9 * much);
-            skirt(rear.add(back.scale(0.8)), back, 0.8);
-        },
         else => {
-            torch(kind, rear, back, vel, size * (if (roof) @as(f32, 0.33) else 1.05), if (roof) 0.105 else 0.15, if (roof) 2.2 else 6, 1.25 * much);
+            torch(kind, rear, back, vel, size * 1.05, 0.15, 6, 1.25 * much);
             glare(rear.add(back.scale(0.2)), vel, 1.1 * much, 0.1);
             flash(rear.add(back.scale(0.3)), vel, 3.8 * much, 0.28);
             gas(rear, back, vel, if (own) 6 else 12, 26, 0.3, 0.8 * much, 1, 3);

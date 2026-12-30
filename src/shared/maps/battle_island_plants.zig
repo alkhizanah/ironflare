@@ -573,10 +573,25 @@ fn blossom(c: Cell) void {
     add(if (hash(c.ix, c.iz, 96) < 0.24) .yellow else .daisy, c.x, c.z, hash(c.ix, c.iz, 94) * 6.28, 0.42 + 0.2 * hash(c.ix, c.iz, 95), 0.02 + slope(c.x, c.z) * 0.2, 0);
 }
 
+fn offRoad(p: beds.Plant) bool {
+    return table[p.kind].collide != .trunk or roads.distance(p.pos.x, p.pos.z) >= roads.half_width + 6;
+}
+
+fn woodland(p: beds.Plant) bool {
+    return land.forest(p.pos.x, p.pos.z) >= 0.12;
+}
+
+pub fn verge(p: beds.Plant) bool {
+    if (table[p.kind].collide != .trunk) return true;
+    const gap = roads.distance(p.pos.x, p.pos.z) - roads.half_width;
+    return gap >= 6 and (gap <= 9 or woodland(p));
+}
+
 pub fn plant(spare: []const [3]f32) void {
     beds.lawns = &strips;
     footprints(spare);
     scene.set();
+    const fields = beds.list.items.len;
 
     for (look.plots, 0..) |p, i| {
         boundary(p, @intCast(i));
@@ -584,16 +599,30 @@ pub fn plant(spare: []const [3]f32) void {
         if (p.crop == .grove) orchard(p, @intCast(i));
     }
 
+    beds.gates(fields, @backingInt(K.wall), 5, 12);
     dress.outside();
 
+    const gardens_start = beds.list.items.len;
     grid(4.2, 41, gardens);
+    beds.select(gardens_start, offRoad);
+    const stones_start = beds.list.items.len;
     grid(13, 31, stones);
+    bed.clearStones(stones_start, roads, 1, null);
+    const palms_start = beds.list.items.len;
     grid(6.8, 71, palms);
+    beds.select(palms_start, offRoad);
+    beds.stands(palms_start, 12.3, woodland);
+    const forest_start = beds.list.items.len;
     grid(7.2, 1, forest);
+    beds.select(forest_start, offRoad);
     nursery();
+    const dryland_start = beds.list.items.len;
     grid(8.6, 11, dryland);
+    beds.select(dryland_start, offRoad);
+    beds.stands(dryland_start, 21, woodland);
     grid(6.4, 21, brush);
+    const pasture_start = beds.list.items.len;
     grid(17, 81, pasture);
+    bed.clearStones(pasture_start, roads, 1, null);
     grid(6.2, 91, blossom);
-    beds.clearDrivingLines(@embedFile("battle_island_clear.bin"));
 }

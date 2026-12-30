@@ -240,7 +240,7 @@ pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
 
     const v = g.vehicles[i];
     const pose = poseOf(v, i, 1);
-    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].shells % 2 == 0) -tube_x else tube_x;
+    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].right_barrel) tube_x else -tube_x;
     const root = arms.placed(pose.root, pose.head, vec(tube, 0.01, 0));
     const way = clearWay(v, dir.normalize());
     const mouth = root.add(way.scale(if (v.twoWheeled()) 1 else 1.1));
@@ -465,7 +465,7 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     if (c.fire_down) {
         recent = 0;
 
-        if (r.shells == 0) weaponrow.say("Bazooka reloading", .{}) else if (r.loaded() and !rocketFor(g, i, you, way)) weaponrow.say("Bazooka jammed, fire again", .{});
+        if (r.loaded() and !rocketFor(g, i, you, way)) weaponrow.say("Bazooka jammed, fire again", .{});
     }
 
     if (c.turret) {

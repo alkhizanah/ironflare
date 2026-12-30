@@ -53,9 +53,9 @@ pub const Kind = enum(u8) {
 };
 
 pub const wheel_radius: f32 = 0.615;
-pub const cannon_rounds = carguns.car.shells;
+pub const tank_salvos: u8 = 2;
 pub const cannon_gap = carguns.shell_gap;
-pub const cannon_reload = carguns.car.shell_time;
+pub const tank_rearm: f32 = 1.4;
 
 pub fn kindOf(slot: usize) Kind {
     return if (slot % 2 == 0) .strela else .battle_tank;
@@ -131,7 +131,7 @@ pub const Truck = struct {
     lock: guided.Lock = .{},
 
     pub fn missileWait(t: Truck) f32 {
-        const refill = if (t.kind == .battle_tank) cannon_reload else reload_time;
+        const refill = if (t.kind == .battle_tank) tank_rearm else reload_time;
         return @max(t.gap, t.guided_wait, if (t.rounds == 0) refill - t.reload else 0);
     }
 
@@ -164,7 +164,7 @@ pub fn spawnKind(kind: Kind, pos: Vec3, yaw: f32) Truck {
         .prev = pos,
         .yaw = yaw,
         .prev_yaw = yaw,
-        .rounds = if (kind == .battle_tank) cannon_rounds else max_rounds,
+        .rounds = if (kind == .battle_tank) tank_salvos else max_rounds,
     };
 }
 
@@ -514,12 +514,12 @@ pub fn idle(t: *Truck, dt: f32) void {
 }
 
 pub fn clock(t: *Truck, dt: f32) void {
-    t.gap = @max(0, t.gap - dt);
+    t.gap = if (t.kind == .battle_tank) carguns.shellDelay(t.gap, dt) else @max(0, t.gap - dt);
     t.guided_wait = @max(0, t.guided_wait - dt);
     t.recoil = @max(0, t.recoil - dt * 3.2);
 
     const cannon = t.kind == .battle_tank;
-    const capacity = if (cannon) cannon_rounds else max_rounds;
+    const capacity = if (cannon) tank_salvos else max_rounds;
 
     if (t.rounds >= capacity) {
         t.rounds = capacity;
@@ -530,7 +530,7 @@ pub fn clock(t: *Truck, dt: f32) void {
 
     t.reload += dt;
 
-    if (t.reload < (if (cannon) cannon_reload else reload_time)) return;
+    if (t.reload < (if (cannon) tank_rearm else reload_time)) return;
 
     t.reload = 0;
     t.rounds += 1;
@@ -550,9 +550,9 @@ pub fn sees(from: Vec3, look: Vec3, at: Vec3) ?f32 {
 pub const Trouble = enum { none, moving, empty, locking, waiting };
 
 pub fn trouble(t: Truck, gunner: bool) Trouble {
-    if (t.rounds == 0) return .empty;
-
     if (t.kind == .battle_tank) return if (t.gap > 0) .waiting else .none;
+
+    if (t.rounds == 0) return .empty;
 
     if (!gunner and !t.steady()) return .moving;
 
@@ -564,7 +564,6 @@ pub fn trouble(t: Truck, gunner: bool) Trouble {
 pub fn fireCannon(t: *Truck) bool {
     if (t.kind != .battle_tank or !t.alive() or trouble(t.*, false) != .none) return false;
 
-    t.rounds -= 1;
     t.gap = cannon_gap;
     t.recoil = 1;
 
@@ -572,7 +571,8 @@ pub fn fireCannon(t: *Truck) bool {
 }
 
 pub fn fireTankVolley(t: *Truck) bool {
-    if (t.guided_wait > 0 or !fireCannon(t)) return false;
+    if (t.rounds == 0 or t.guided_wait > 0 or !fireCannon(t)) return false;
+    t.rounds -= 1;
     t.guided_wait = carguns.gap;
     return true;
 }
@@ -798,11 +798,13 @@ test "Battle Tank berths retain a separate cannon cooldown from Strela missile l
     clock(&tank, cannon_gap * 0.5);
     try std.testing.expectEqual(@as(f32, 0), tank.recoil);
     try std.testing.expect(fireCannon(&tank));
-    try std.testing.expectEqual(Trouble.empty, trouble(tank, true));
-    clock(&tank, cannon_reload - cannon_gap);
-    try std.testing.expectEqual(@as(u8, 1), tank.rounds);
-    clock(&tank, cannon_reload);
-    try std.testing.expectEqual(cannon_rounds, tank.rounds);
+    try std.testing.expectEqual(Trouble.waiting, trouble(tank, true));
+    try std.testing.expectEqual(tank_salvos, tank.rounds);
+    tank.rounds = 0;
+    clock(&tank, cannon_gap);
+    try std.testing.expect(!fireTankVolley(&tank));
+    try std.testing.expect(fireCannon(&tank));
+    try std.testing.expectEqual(@as(u8, 0), tank.rounds);
 
     var strela = spawn(.{}, 0);
     try std.testing.expect(!fireCannon(&strela));
@@ -848,16 +850,16 @@ test "tank sights retain the turret slew delay and limited elevation" {
 test "holding the tank trigger matches the car bazooka across firing and recovery" {
     for ([_]f32{ tick, 0.05 }) |dt| {
         var tank = spawnKind(.battle_tank, .{}, 0);
-        var rack = carguns.Rack{ .shells = carguns.car.shells };
+        var rack: carguns.Rack = .{};
 
         for (0..600) |step| {
             clock(&tank, dt);
             carguns.clock(&rack, carguns.car, dt);
 
             if (step < 240 or step >= 450) try std.testing.expectEqual(carguns.shoot(&rack), fireCannon(&tank));
-            try std.testing.expectEqual(rack.shells, tank.rounds);
+            try std.testing.expectEqual(tank_salvos, tank.rounds);
             try std.testing.expectEqual(rack.shell_wait, tank.gap);
-            try std.testing.expectEqual(rack.shell_load, tank.reload);
+            try std.testing.expectEqual(@as(f32, 0), tank.reload);
         }
     }
 }
@@ -911,14 +913,14 @@ test "a truck brakes on the way down a hill and flies off a ledge before it fall
     try std.testing.expectApproxEqAbs(terrain.height(t.pos.x, t.pos.z), t.pos.y, 0.05);
 }
 
-test "ground missile reload does not slow the tank cannon or reset on shell replenishment" {
+test "ground missile reload does not interrupt or get reset by the tank cannon" {
     var tank = spawnKind(.battle_tank, .{}, 0);
     try std.testing.expect(fireTankVolley(&tank));
     clock(&tank, cannon_gap);
     try std.testing.expect(!fireTankVolley(&tank));
     try std.testing.expect(fireCannon(&tank));
-    clock(&tank, cannon_reload - cannon_gap);
-    try std.testing.expect(tank.rounds > 0);
+    clock(&tank, tank_rearm - cannon_gap);
+    try std.testing.expectEqual(tank_salvos, tank.rounds);
     try std.testing.expect(!fireTankVolley(&tank));
     clock(&tank, tank.missileWait());
     try std.testing.expect(fireTankVolley(&tank));

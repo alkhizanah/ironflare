@@ -457,7 +457,6 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
         if (t.hp > 0) {
             const gap = t.gap;
-            const empty = t.rounds == 0;
             rules.clock(t, dt);
 
             if (seat == i and t.kind == .battle_tank) {
@@ -465,7 +464,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
                 const open = rules.cannon_gap * 0.5;
 
                 if (gap > open and t.gap <= open) audio.cue(.bolt_open, null, 0.65, 0.68);
-                if ((gap > 0 or empty) and t.gap <= 0 and t.rounds > 0) audio.cue(.bolt_close, null, 0.8, 0.64);
+                if (gap > 0 and t.gap <= 0) audio.cue(.bolt_close, null, 0.8, 0.64);
             }
 
             if (seat != i and crews.pilotOf(.truck, i) == null) t.lock = .{};
@@ -893,21 +892,12 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         const muzzle = muzzleOf(t, 0, false);
         const point = muzzle.at.add(muzzle.dir.scale(300));
         const at = rl.GetWorldToScreen(.{ .x = point.x, .y = point.y, .z = point.z }, cam);
-        const empty = t.rounds == 0;
-        const ink = if (empty or t.gap > 0) amber else ui.white;
-        const fill = if (empty) t.reload / rules.cannon_reload else 1 - t.gap / rules.cannon_gap;
+        const ink = if (t.gap > 0) amber else ui.white;
+        const fill = 1 - t.gap / rules.cannon_gap;
 
         rl.DrawCircleLinesV(mid, 19 * u, ui.fade(ui.white, 0.38));
         rl.DrawCircleLinesV(at, 8 * u, ink);
         ui.bar(mid.x - 26 * u, mid.y + 26 * u, 52 * u, 3 * u, math.clamp01(fill), ink);
-
-        if (empty) {
-            const label = std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} S", .{@max(0.1, rules.cannon_reload - t.reload)}, 0) catch return;
-            const text_size = 18 * u;
-            const wide = ui.width(font, label, text_size);
-            ui.card(mid.x - wide / 2 - 9 * u, mid.y + 36 * u, wide + 18 * u, 26 * u, 1);
-            ui.text(font, label, mid.x - wide / 2, mid.y + 40 * u, text_size, amber);
-        }
 
         if (middle(i)) |center| if (arms.threatTo(arms.truckTarget(i), center)) |danger| @import("jetarms.zig").warn(font, cam, center, danger, w, h, u);
         return;

@@ -1835,7 +1835,7 @@ pub fn main() void {
         const map = std.c.getenv("DF_MAP") orelse return;
         shared.terrain.current = shared.terrain.selected(std.mem.sliceTo(map, 0)) orelse return;
         shared.terrain.configure();
-        shared.world.build(std.heap.page_allocator);
+        buildWorld();
         pvs.generate(std.mem.sliceTo(out, 0), @tagName(shared.terrain.current));
 
         return;

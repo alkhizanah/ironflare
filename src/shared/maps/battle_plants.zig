@@ -49,34 +49,53 @@ pub fn reset() void {
     @memset(&busy, 0);
 }
 
-fn inDrivingLine(p: Plant, cuts: []const u8) bool {
-    if (p.kind >= 64) return false;
-
-    const x: u32 = @intFromFloat(@round((p.pos.x + reach) * 2));
-    const z: u32 = @intFromFloat(@round((p.pos.z + reach) * 2));
-    const key = @as(u32, p.kind) << 26 | x << 13 | z;
-    var low: usize = 0;
-    var high = cuts.len / 4;
-
-    while (low < high) {
-        const mid = (low + high) / 2;
-        const found = std.mem.readInt(u32, cuts[mid * 4 ..][0..4], .little);
-
-        if (found == key) return true;
-        if (found < key) low = mid + 1 else high = mid;
+pub fn select(from: usize, comptime keep: fn (Plant) bool) void {
+    var end = from;
+    for (list.items[from..]) |p| {
+        if (!keep(p)) continue;
+        list.items[end] = p;
+        end += 1;
     }
-
-    return false;
+    list.shrinkRetainingCapacity(end);
 }
 
-pub fn clearDrivingLines(cuts: []const u8) void {
-    var kept: usize = 0;
-    for (list.items) |p| {
-        if (inDrivingLine(p, cuts)) continue;
-        list.items[kept] = p;
-        kept += 1;
+pub fn stands(from: usize, radius: f32, comptime preserve: ?fn (Plant) bool) void {
+    const trees = list.items[from..];
+    const grouped = gpa.alloc(bool, trees.len) catch @panic("out of memory");
+    defer gpa.free(grouped);
+    @memset(grouped, false);
+    for (trees, 0..) |p, i| {
+        for (trees[i + 1 ..], i + 1..) |q, j| {
+            const dx = p.pos.x - q.pos.x;
+            const dz = p.pos.z - q.pos.z;
+            if (dx * dx + dz * dz > radius * radius) continue;
+            grouped[i] = true;
+            grouped[j] = true;
+        }
     }
-    list.shrinkRetainingCapacity(kept);
+
+    var end = from;
+    for (trees, grouped) |p, paired| {
+        if (!paired and (preserve == null or !preserve.?(p))) continue;
+        list.items[end] = p;
+        end += 1;
+    }
+    list.shrinkRetainingCapacity(end);
+}
+
+pub fn gates(from: usize, kind: u8, skip: usize, period: usize) void {
+    var end = from;
+    var panel: usize = 0;
+    for (list.items[from..]) |p| {
+        if (p.kind == kind) {
+            const gap = panel % period < skip;
+            panel += 1;
+            if (gap) continue;
+        }
+        list.items[end] = p;
+        end += 1;
+    }
+    list.shrinkRetainingCapacity(end);
 }
 
 pub fn hash(x: i32, z: i32, salt: u32) f32 {
@@ -189,6 +208,39 @@ pub fn Bed(comptime K: type, comptime land: type) type {
                     visit(.{ .ix = ix, .iz = iz, .x = x, .z = z });
                 }
             }
+        }
+
+        pub fn clearStones(from: usize, comptime roads: type, limit: f32, comptime extra: ?fn (*api.Builder, Plant) void) void {
+            const step = @import("battle_ground.zig").facet;
+            var probe = api.Builder{ .gpa = gpa };
+            defer probe.placed.deinit(gpa);
+            defer probe.solids.deinit(gpa);
+
+            var end = from;
+            for (list.items[from..]) |p| {
+                const at = p.pos;
+                const x = @round(at.x / step) * step;
+                const z = @round(at.z / step) * step;
+                const dx = land.height(x + step, z) - land.height(x - step, z);
+                const dz = land.height(x, z + step) - land.height(x, z - step);
+
+                if (dx * dx + dz * dz < step * step) {
+                    probe.placed.clearRetainingCapacity();
+                    probe.solids.clearRetainingCapacity();
+                    probe.putAt(api.kind(p.kind), at, p.yaw, p.scale);
+                    if (extra) |emit| emit(&probe, p);
+                    var rise: f32 = 0;
+                    for (probe.solids.items) |piece| {
+                        const b = piece.shape.bounds();
+                        rise = @max(rise, b.max.y - land.height((b.min.x + b.max.x) * 0.5, (b.min.z + b.max.z) * 0.5));
+                    }
+                    if (rise > 0.08 and (rise < limit or roads.distance(at.x, at.z) <= roads.half_width + 10)) continue;
+                }
+
+                list.items[end] = p;
+                end += 1;
+            }
+            list.shrinkRetainingCapacity(end);
         }
 
         pub fn place(b: *api.Builder) void {

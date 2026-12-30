@@ -81,6 +81,7 @@ pub fn main() !void {
     shared.world.build(gpa);
     defer shared.world.reset(gpa);
     if (env("DF_PVSGEN")) |folder| {
+        if (shared.maps.battle.current() != null) @import("wallfit.zig").fit();
         @import("pvs.zig").generate(folder, name);
         return;
     }

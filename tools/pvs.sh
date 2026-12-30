@@ -4,7 +4,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${1:-"$root/zig-out"}
 out="$root/src/client/assets/pvs"
-maps=(desert islands alpine construction japan forest neon forest_race desert_race)
+maps=(desert islands alpine construction japan forest neon forest_race desert_race battle_island battle_volcano)
 if [ "$#" -gt 1 ]; then
     maps=("${@:2}")
 fi

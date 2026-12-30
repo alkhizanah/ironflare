@@ -8,6 +8,17 @@ const Vec3 = shared.math.Vec3;
 
 pub const cell_size: f32 = 32;
 
+pub const BattleGrid = struct {
+    pub const half: f32 = 1216;
+    pub const cell: f32 = 64;
+    pub const side: usize = @intFromFloat(2 * half / cell);
+    pub const max_height: f32 = 7;
+
+    pub fn active() bool {
+        return terrain.current == .battle_island or terrain.current == .battle_volcano;
+    }
+};
+
 pub fn cellKey(p: Vec3) i64 {
     const cx: i64 = @intFromFloat(@floor(p.x / cell_size));
     const cz: i64 = @intFromFloat(@floor(p.z / cell_size));
@@ -26,8 +37,8 @@ pub fn pieces() u64 {
 
     const scan = if (shared.maps.current()) |d| d.scan else false;
 
-    if (scan) {
-        const half = terrain.half;
+    if (scan or BattleGrid.active()) {
+        const half = if (BattleGrid.active()) BattleGrid.half else terrain.half;
 
         for (0..65) |i| {
             for (0..65) |j| {
@@ -81,6 +92,8 @@ fn placed(gpa: std.mem.Allocator) !Placed {
 const Checked = struct { map: terrain.Map, bin: []const u8, props: ?[]const u8 = null };
 
 const checked = [_]Checked{
+    .{ .map = .battle_island, .bin = @embedFile("assets/pvs/battle_island.bin") },
+    .{ .map = .battle_volcano, .bin = @embedFile("assets/pvs/battle_volcano.bin") },
     .{ .map = .desert, .bin = @embedFile("assets/pvs/desert.bin"), .props = @embedFile("assets/pvs/desert.props") },
     .{ .map = .islands, .bin = @embedFile("assets/pvs/islands.bin"), .props = @embedFile("assets/pvs/islands.props") },
     .{ .map = .japan, .bin = @embedFile("assets/pvs/japan.bin"), .props = @embedFile("assets/pvs/japan.props") },
@@ -102,6 +115,21 @@ test "visibility files match the maps" {
         world.build(gpa);
 
         defer world.reset(gpa);
+
+        if (BattleGrid.active()) {
+            @import("wallfit.zig").fit();
+            const cells = BattleGrid.side * BattleGrid.side;
+            const stride = ((cells + 63) / 64) * 8;
+
+            try std.testing.expectEqual(24 + cells * stride, c.bin.len);
+            try std.testing.expectEqual(@as(u32, 0x31535650), std.mem.readInt(u32, c.bin[0..4], .little));
+            try std.testing.expectEqual(BattleGrid.side, std.mem.readInt(u32, c.bin[4..8], .little));
+            try std.testing.expectEqual(-BattleGrid.half, @as(f32, @bitCast(std.mem.readInt(u32, c.bin[8..12], .little))));
+            for (0..cells) |i| {
+                const row = c.bin[24 + i * stride ..][0..stride];
+                try std.testing.expect(row[i / 8] & (@as(u8, 1) << @intCast(i % 8)) != 0);
+            }
+        }
 
         const made_pieces = std.mem.readInt(u32, c.bin[12..16], .little);
         const made_hash = std.mem.readInt(u64, c.bin[16..24], .little);
