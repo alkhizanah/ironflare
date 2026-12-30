@@ -44,7 +44,8 @@ pub const Pilot = struct {
         p.held = if (target * p.value < 0) 0 else if (target != 0) p.held + dt else 0;
 
         const late = math.clamp01((p.held - tap_time) / tap_time);
-        const rate = if (target * p.value < 0) f.reverse else if (@abs(target) < @abs(p.value)) f.back else f.slow + (f.fast - f.slow + f.ramp * late) * pace;
+        const reverse = f.reverse * (if (sliding) 1 + 0.26 * pace else 1);
+        const rate = if (target * p.value < 0) reverse else if (@abs(target) < @abs(p.value)) f.back else f.slow + (f.fast - f.slow + f.ramp * late) * pace;
 
         if (f.bite > 0 and target * p.value >= 0 and @abs(p.value) < f.bite * @abs(target)) p.value = std.math.sign(target) * f.bite * @abs(target);
 
@@ -144,4 +145,19 @@ test "slow cars and slides get the whole wheel" {
     for (0..42) |_| out = slide.shape(1, .keys, 46, true, dt);
 
     try std.testing.expect(out > 0.98);
+}
+
+test "fast countersteer crosses center earlier during a slide without changing the steering limit" {
+    for ([_]f32{ 1.0 / 60, 1.0 / 120 }) |dt| {
+        var slide: Pilot = .{ .value = 1, .lock = 1 };
+        var turn = slide;
+        const frames: usize = @intFromFloat(@round(0.05 / dt));
+        for (0..frames) |_| {
+            _ = slide.shape(-1, .keys, 56, true, dt);
+            _ = turn.shape(-1, .keys, 56, false, dt);
+        }
+        try std.testing.expect(slide.value <= 0 and turn.value > 0);
+        for (0..60) |_| _ = slide.shape(-1, .keys, 56, true, dt);
+        try std.testing.expectEqual(@as(f32, -1), slide.value);
+    }
 }

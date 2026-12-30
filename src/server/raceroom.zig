@@ -41,7 +41,7 @@ const Seat = struct {
     joined_at: f64 = 0,
     seen_at: f64 = 0,
     input_at: f64 = 0,
-    echo: u32 = 0,
+    has_time: bool = false,
     echo_at: f64 = 0,
     ping_ms: f32 = 0,
     last_time: u32 = 0,
@@ -426,6 +426,10 @@ pub const Room = struct {
     pub fn onInput(r: *Room, slot: usize, addr: Addr, in: rr.Input, now: f64) void {
         const s = &r.seats[slot];
 
+        const elapsed = in.time -% s.last_time;
+        if (s.has_time and (elapsed == 0 or elapsed >= 0x8000_0000)) return;
+        s.has_time = true;
+        s.last_time = in.time;
         s.addr = addr;
         s.seen_at = now;
 
@@ -436,15 +440,12 @@ pub const Room = struct {
             server.log("race room {d}: {s} is back and gets the car", .{ r.code, net.nameSlice(&s.name) });
         }
 
-        s.echo = in.time;
         s.echo_at = now;
         s.ping_ms = @floatFromInt(@min(in.ping, 2000));
 
-        if (s.last_time != 0 and in.time <= s.last_time) return;
-
-        s.last_time = in.time;
-
         if (in.flags & rr.InFlag.loading != 0) return;
+        s.boosting = in.flags & rr.InFlag.boosting != 0;
+        s.grounded = in.flags & rr.InFlag.grounded != 0;
 
         const dt: f32 = @floatCast(std.math.clamp(now - s.input_at, 0.005, 2));
 
@@ -798,7 +799,7 @@ pub const Room = struct {
 
             s.you = @intCast(i);
             s.owned = r.combat.fighters[i].owned;
-            s.echo = seat.echo;
+            s.echo = seat.last_time;
             s.held = @intFromFloat(std.math.clamp((now - seat.echo_at) * 1000, 0, 65535));
 
             var w: net.Writer = .{};
@@ -1099,8 +1100,6 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             if (!rd.ok) return;
 
             r.onInput(slot, addr, in, now);
-            r.seats[slot].boosting = in.flags & rr.InFlag.boosting != 0;
-            r.seats[slot].grounded = in.flags & rr.InFlag.grounded != 0;
         },
         .input => {
             const r = rooms[h.code] orelse return refuse(addr, h.code, .no_room, 0);
@@ -1249,6 +1248,44 @@ fn lapAround(r: *Room, slot: usize, now: *f64) void {
         drive(r, slot, g.pos.sub(g.tangent.scale(3)), now);
         drive(r, slot, g.pos.add(g.tangent.scale(3)), now);
     }
+}
+
+test "reordered inputs keep the latest race effects and do not reclaim a ghost car" {
+    const r = try testRoom(.{ .bots = false });
+    defer dropRoom(r);
+    const i = r.join(peer(1), net.nameOf("alpha"), 1, 11, 0).?;
+    const s = &r.seats[i];
+    r.onInput(i, peer(1), .{ .time = 80, .flags = rr.InFlag.boosting | rr.InFlag.grounded, .kind = s.kind }, 1);
+    s.ghost = true;
+    r.onInput(i, peer(2), .{ .time = 60, .kind = s.kind }, 2);
+    try std.testing.expect(s.ghost and s.boosting and s.grounded);
+    try std.testing.expectEqual(80, s.last_time);
+    try std.testing.expectEqual(1, s.addr.port);
+    try std.testing.expectEqual(1, s.seen_at);
+    r.onInput(i, peer(2), .{ .time = 100, .kind = s.kind }, 3);
+    try std.testing.expect(!s.ghost and !s.boosting and !s.grounded);
+    try std.testing.expectEqual(100, s.last_time);
+    try std.testing.expectEqual(2, s.addr.port);
+}
+
+test "reordered race timestamps cross zero and reset only for a new seat" {
+    const r = try testRoom(.{ .bots = false });
+    defer dropRoom(r);
+    const i = r.join(peer(1), net.nameOf("alpha"), 1, 11, 0).?;
+    const s = &r.seats[i];
+    r.onInput(i, peer(1), .{ .time = 0xffff_fff0, .kind = s.kind }, 1);
+    s.ghost = true;
+    r.onInput(i, peer(1), .{ .time = 0, .kind = s.kind }, 2);
+    try std.testing.expect(!s.ghost and s.last_time == 0);
+    r.onInput(i, peer(1), .{ .time = 0xffff_ffff, .kind = s.kind }, 3);
+    try std.testing.expectEqual(0, s.last_time);
+    r.onInput(i, peer(1), .{ .time = 300, .kind = s.kind }, 4);
+    try std.testing.expectEqual(300, s.last_time);
+    r.drop(i);
+    const j = r.join(peer(2), net.nameOf("alpha"), 1, 12, 5).?;
+    try std.testing.expectEqual(i, j);
+    r.onInput(j, peer(2), .{ .time = 5, .kind = s.kind }, 6);
+    try std.testing.expectEqual(5, s.last_time);
 }
 
 test "a race room fills the grid with bots and waits for ready" {

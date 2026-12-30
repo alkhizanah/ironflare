@@ -142,7 +142,9 @@ fn clump(hue: Hue, blades: usize, segments: usize, wide: f32, seed: u32) rl.Mode
     const arid = terrain.current == .desert_race;
     // The low evening sun passes through the thin upper stems. Under
     // direct overhead light retain their ochre midtones and darker feet.
-    const straw_light: f32 = if (!arid or shared.maps.forest_race.dusk) 1 else if (shared.maps.forest_race.noon) 0.63 else 0.80;
+    const straw_light: f32 = if (arid)
+        (if (shared.maps.forest_race.dusk) 1 else if (shared.maps.forest_race.noon) 0.63 else 0.80)
+    else if (shared.maps.forest_race.noon) 0.78 else 1;
     // A spreading tussock has several root crowns. Keep the first blades
     // and their prevailing lean in all three meshes to avoid a radial fan.
     const crowns = [_]Vec3{ .{ .x = -0.23, .z = 0.08 }, .{ .x = 0.11, .z = 0.19 }, .{ .x = 0.22, .z = -0.17 } };
@@ -167,7 +169,7 @@ fn clump(hue: Hue, blades: usize, segments: usize, wide: f32, seed: u32) rl.Mode
             crowns[group].add(away.scale(0.14 * spread)).sub(.{ .y = 0.085 });
         const half = wide * (0.7 + 0.6 * hash(i, seed + 5));
         const dry = hash(i, seed + 6);
-        const low = tone(hue.root, if (arid) (0.87 + 0.24 * dry) * straw_light else 0.74 + 0.33 * dry);
+        const low = tone(hue.root, (if (arid) 0.87 + 0.24 * dry else 0.74 + 0.33 * dry) * straw_light);
         const tip = if (arid) mixed(hue.tip, .{ 241, 213, 157 }, if (stalk) 0.71 else 0.11) else mixed(hue.tip, .{ 104, 90, 58 }, if (dry > 0.83) 0.75 else 0.05);
         var before = [2]Vec3{ foot.sub(across.scale(half)), foot.add(across.scale(half)) };
         var shade_before = low;
@@ -484,7 +486,12 @@ fn loadScan(index: usize) void {
             rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
         }
 
-        const tint: [3]u8 = if (terrain.current == .desert_race) .{ 236, 226, 216 } else scan.tint;
+        const tint: [3]u8 = if (terrain.current == .desert_race)
+            .{ 236, 226, 216 }
+        else if (scan.first == .fern_a and shared.maps.forest_race.noon)
+            .{ 164, 178, 204 }
+        else
+            scan.tint;
 
         material.maps[0].color = .{ .r = tint[0], .g = tint[1], .b = tint[2], .a = 255 };
     }

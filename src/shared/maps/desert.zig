@@ -422,7 +422,9 @@ fn windows(b: *Builder) void {
         }
     }
 
-    for ([_]f32{ 18.51, 26.16, 39.81 }) |x| fixture(b, .pane, x - 2.55, 1.45, -36.83, 0, 0.92);
+    // The painted shop wall sits forward of the collision box. Fit the
+    // window between the corner post and the diagonal brace above the keg.
+    for ([_]f32{ 18.51, 26.16, 39.81 }) |x| fixture(b, .pane, x - 2.70, 1.87, -36.676, 0, 0.66);
 }
 
 fn fixture(b: *Builder, kind: dk.K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
@@ -521,24 +523,26 @@ fn porches(b: *Builder) void {
         const kind = look(s.variant);
         const porch = dk.porch(kind) orelse continue;
         const y = lowest(s.x, s.z, @max(kit_houses[s.variant].w, kit_houses[s.variant].d) / 2 + 0.5) + 0.4;
-        const seat: f32 = switch (kind) {
-            .house_6 => -1.04,
-            .house_8 => -0.55,
-            .house_7 => -2.30,
-            .house_3 => -1.90,
-            else => 0,
+        // The raised shop deck starts beyond the canopy's rear edge.
+        const seat: ?api.Vec3 = switch (kind) {
+            .house_6 => vec(-1.04, 0.1, porch.z[0] + 0.32),
+            .house_8 => vec(-2.13, 0.598, 2.99),
+            .house_7 => vec(-2.30, 0.1, porch.z[0] + 0.32),
+            .house_3 => vec(-1.90, 0.1, porch.z[0] + 0.32),
+            else => null,
         };
 
-        if (seat != 0) {
-            const at = local(s, seat, porch.z[0] + 0.32);
+        if (seat) |p| {
+            const at = local(s, p.x, p.z);
 
-            b.scenery.append(b.gpa, .{ .kind = kit.of(.settle), .pos = vec(at[0], y + 0.1, at[1]), .yaw = s.yaw, .scale = 1 }) catch return;
+            b.scenery.append(b.gpa, .{ .kind = kit.of(.settle), .pos = vec(at[0], y + p.y, at[1]), .yaw = s.yaw, .scale = 1 }) catch return;
         }
 
         if (kind == .house_6 and s.z < 0) {
-            const at = local(s, -2.29, 4.28);
+            // Centre the tub over the wooden stand beside the barrel.
+            const at = local(s, -2.30, 4.72);
 
-            b.scenery.append(b.gpa, .{ .kind = kit.of(.tub), .pos = vec(at[0], y + 0.672, at[1]), .yaw = s.yaw + 0.4, .scale = 0.89 }) catch return;
+            b.scenery.append(b.gpa, .{ .kind = kit.of(.tub), .pos = vec(at[0], y + 0.675, at[1]), .yaw = s.yaw + 0.4, .scale = 0.89 }) catch return;
         }
 
         const tread = local(s, if (i % 2 == 0) @as(f32, 0.9) else -0.9, porch.z[1] + 0.22);
@@ -2123,7 +2127,13 @@ fn streetDress(b: *Builder, r: *Rng, along_x: bool, line: f32, a0: f32, a1: f32)
                 const wx = if (along_x) x + h else x;
                 const wz = if (along_x) z else z + h;
 
-                b.putAt(.kd_walk, vec(wx, terrain.height(wx, wz) - 0.12, wz), if (along_x) 0 else std.math.pi / 2.0, 1);
+                // East-west boards are placed first. Recess the crossing
+                // section by one plank so the two decks cannot z-fight.
+                const crossing = if (along_x) false else for (b.placed.items) |p| {
+                    if (p.kind == .kd_walk and p.yaw == 0 and @abs(p.pos.x - wx) < 1.49 and @abs(p.pos.z - wz) < 1.49) break true;
+                } else false;
+                const bed: f32 = if (crossing) 0.16 else 0.12;
+                b.putAt(.kd_walk, vec(wx, terrain.height(wx, wz) - bed, wz), if (along_x) 0 else std.math.pi / 2.0, 1);
             }
 
             const roll = r.next();
@@ -2312,7 +2322,7 @@ fn outland(b: *Builder) void {
         .{ .x = 58, .z = 64, .turn = 0.9, .parts = &stand },
         .{ .x = 66, .z = 44, .turn = 2.6, .parts = &pears },
         .{ .x = 64, .z = 14, .turn = 1.8, .parts = &split },
-        .{ .x = 62, .z = -58, .turn = 3.3, .parts = &stand },
+        .{ .x = 62, .z = -53, .turn = 3.3, .parts = &stand },
         .{ .x = -30, .z = -64, .turn = 5.6, .parts = &ledge },
     };
 

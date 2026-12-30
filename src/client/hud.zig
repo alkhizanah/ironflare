@@ -1398,8 +1398,13 @@ const truck_pad = [_]Key{
 };
 
 const armed_keys = [_]Key{
-    .{ .k = "W", .a = "Gas" },           .{ .k = "S", .a = "Brake" },  .{ .k = "Shift", .a = "Boost" },
-    .{ .k = "Space", .a = "Handbrake" }, .{ .k = "C", .a = "Camera" }, .{ .k = "R", .a = "Reset" },
+    .{ .k = "N / MMB", .a = "Scope" },
+    .{ .k = "W", .a = "Gas" },
+    .{ .k = "S", .a = "Brake" },
+    .{ .k = "Shift", .a = "Boost" },
+    .{ .k = "Space", .a = "Handbrake" },
+    .{ .k = "C", .a = "Camera" },
+    .{ .k = "R", .a = "Reset" },
     .{ .k = "F", .a = "Exit" },
 };
 
@@ -1410,7 +1415,10 @@ const armed_pad = [_]Key{
 };
 
 const cannon_keys = [_]Key{
-    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim" }, .{ .k = "F", .a = "Exit" },
+    .{ .k = "N / MMB", .a = "Scope" },
+    .{ .k = "WASD", .a = "Drive" },
+    .{ .k = "Mouse", .a = "Aim" },
+    .{ .k = "F", .a = "Exit" },
 };
 
 const cannon_pad = [_]Key{
@@ -1675,14 +1683,15 @@ const ship_taps = [_]Tap{
 
 const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.use, .exit, "Get out") };
 
-const cannon_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim"), tapButton(.fire, .fire, "Cannon"), tapButton(.use, .exit, "Get out") };
+const cannon_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim"), tapButton(.fire, .fire, "Cannon"), tapButton(.reload, .aim, "Scope"), tapButton(.use, .exit, "Get out") };
 
 const armed_taps = [_]Tap{
-    tapStick("Steer"),                       tapButton(.gas, .gas, "Gas"),
-    tapButton(.brake, .brake, "Brake"),      tapButton(.boost, .boost, "Boost"),
-    tapButton(.fire, .rocket_up, "Bazooka"), tapButton(.aim, .missile, "Missile"),
-    tapButton(.horn, .fire, "Gun"),          tapButton(.jump, .handbrake, "Handbrake"),
-    tapButton(.camera, .camera, "Camera"),   tapButton(.use, .exit, "Get out"),
+    tapStick("Steer"),                         tapButton(.gas, .gas, "Gas"),
+    tapButton(.brake, .brake, "Brake"),        tapButton(.boost, .boost, "Boost"),
+    tapButton(.fire, .rocket_up, "Bazooka"),   tapButton(.aim, .missile, "Missile"),
+    tapButton(.reload, .aim, "Scope"),         tapButton(.horn, .fire, "Gun"),
+    tapButton(.jump, .handbrake, "Handbrake"), tapButton(.camera, .camera, "Camera"),
+    tapButton(.use, .exit, "Get out"),
 };
 
 const wheel_taps = [_]Tap{
@@ -1900,11 +1909,9 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
     }
 }
 
-pub const race_dial: f32 = 1.26;
 const dial_room: f32 = 1.48;
 
 var dial_speed: f32 = 0;
-var dial_value: u32 = 0;
 
 fn tierInk(t: shared.rush.Tier) rl.Color {
     return switch (t) {
@@ -1919,11 +1926,12 @@ fn tierInk(t: shared.rush.Tier) rl.Color {
 fn raceSpeed(v: shared.vehicle.Vehicle) void {
     const view = theme.view();
     const dt = @min(rl.GetFrameTime(), 0.1);
-    const kmh = @sqrt(v.speed * v.speed + v.side * v.side) * 3.6 * race_dial;
+    const kmh = @sqrt(v.speed * v.speed + v.side * v.side) * 3.6;
 
     dial_speed += (kmh - dial_speed) * @min(1, dt * (if (kmh > dial_speed) @as(f32, 14) else 10));
 
-    if (@abs(dial_speed - @as(f32, @floatFromInt(dial_value))) >= 0.75) dial_value = @intFromFloat(@round(dial_speed));
+    // Smooth the bar only. The digits report current ground speed, including lateral slip.
+    const dial_value: u32 = @intFromFloat(@round(kmh));
 
     var buf: [16]u8 = undefined;
     const num = print(&buf, "{d}", .{dial_value});
@@ -1944,7 +1952,7 @@ fn raceSpeed(v: shared.vehicle.Vehicle) void {
     const mid = r.y + pad + cap / 2;
     const num_right = r.x + pad + num_w;
     const bar: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad + cap + view.sp(12), .width = r.width - pad * 2, .height = bar_h };
-    const room = @max(v.topSpeed(), 1) * 3.6 * race_dial * dial_room;
+    const room = @max(v.topSpeed(), 1) * 3.6 * dial_room;
     const fill = math01(dial_speed / room);
     const tick = @round(bar.x + bar.width / dial_room);
     const line = @max(1, @round(view.sp(4) / 2));
@@ -1984,7 +1992,7 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         const pads = if (touch.shown) touch.layout(w, h) else null;
         const x = if (pads) |l| l.stick.x + l.base + 30 * u else 36 * u;
         const base = if (pads) |l| @min(l.stick.y + l.base, h - 22 * u) - 24 * u else h - 118 * u;
-        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6 * (if (shared.vehicle.openRoads()) race_dial else 1)))});
+        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
         const bar_x = x + @max(nw, 60 * u) + 16 * u;

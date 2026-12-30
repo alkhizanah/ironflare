@@ -120,7 +120,7 @@ const Grower = struct {
             const dx = other.x - at[0];
             const dz = other.z - at[1];
 
-            if (dx * dx + dz * dz < 1.7) return;
+            if (dx * dx + dz * dz < 4.4) return;
         }
 
         g.plant(file, at[0], at[1], scale, sink);
@@ -144,7 +144,11 @@ const Grower = struct {
     }
 
     fn elders(g: *Grower) void {
-        for ([_][3]f32{ .{ 33.6, -76.2, 1.42 }, .{ 36.9, -76.3, 1.30 }, .{ 43.9, -79.4, 1.18 }, .{ 53.6, -77.0, 1.22 }, .{ 55.2, -78.1, 1.08 } }) |e| g.plant("camp/tall", e[0], e[1], e[2], -0.8);
+        g.plant("camp/sapling", 33.6, -76.2, 1.17, 0.9);
+        g.plant("camp/tall", 36.9, -76.3, 1.26, 1.3);
+        g.plant("camp/sapling", 43.9, -79.4, 0.89, 0.9);
+        g.plant("camp/tall", 53.6, -77.0, 1.12, 1.3);
+        g.plant("camp/sapling", 55.2, -78.1, 1.05, 0.9);
 
         const step: f32 = 3.0;
         var z: f32 = -72;
@@ -158,17 +162,11 @@ const Grower = struct {
                 const luck = g.roll();
                 const pick = g.roll();
                 const big = g.roll();
+                if (px > -75.8 or luck > 0.74 or fbm(px * 0.08 + 3, pz * 0.08 - 6) < 0.39) continue;
+
                 const front = smooth(-86, -78, px);
-
-                if (px > -75.8 or luck > 0.86 or fbm(px * 0.10 + 3, pz * 0.10 - 6) < 0.34) continue;
-
-                if (pick < 0.62) {
-                    g.tree("camp/tall", px, pz, 1.12 + 0.42 * big, 1.2);
-                } else if (pick < 0.62 + 0.30 * front) {
-                    g.tree(if (big < 0.45) "forest/birch.glb" else "forest/maple.glb", px, pz, 0.95 + 0.75 * big, 0.8);
-                } else {
-                    g.tree("camp/fir", px, pz, 0.85 + 0.55 * big, 1.2);
-                }
+                const tall = pick < 0.84 - 0.62 * front;
+                g.tree(if (tall) "camp/tall" else "camp/fir", px, pz, 1.04 + 0.28 * big, 1.2);
             }
         }
     }
@@ -199,27 +197,22 @@ const Grower = struct {
                 const thick = smooth(0.30, 0.56, fbm(px * 0.045 + 31, pz * 0.045 - 12));
                 const chance = (0.26 + 0.90 * foot) * (0.66 + 0.65 * thick) * (1 - 0.40 * smooth(0.36, 0.58, steep));
 
-                const glade = smooth(0.35, 0.47, fbm(px * 0.115 - 40, pz * 0.115 + 27));
+                const glade = smooth(0.36, 0.52, fbm(px * 0.07 - 40, pz * 0.07 + 27));
 
                 if (luck > chance * (0.10 + 0.90 * glade) or !clear(px, pz, 1.0)) continue;
 
                 const front = 1 - smooth(play + 3, play + 11, edge);
-                const leafy = foot > 0.35 and fbm(px * 0.06 - 8, pz * 0.06 + 21) > 0.47 - 0.14 * front;
-
-                if (leafy and pick < 0.78) {
-                    const birch = pick < 0.40;
-
-                    g.tree(if (birch) "forest/birch.glb" else "forest/maple.glb", px, pz, 1.15 + 1.05 * big, 1.4);
+                const stand = fbm(px * 0.036 - 8, pz * 0.036 + 21);
+                const leafy = foot > 0.7 and stand > 0.62 - 0.08 * front;
+                const tall = foot > 0.54 and stand < 0.42 - 0.06 * front;
+                const spruce = h > 15 or stand > 0.48 + 0.06 * (pick - 0.5);
+                const size = (0.78 + 0.35 * foot + 0.26 * big) * (1 - 0.14 * front);
+                if (leafy) {
+                    g.tree(if (stand > 0.63) "forest/birch.glb" else "forest/maple.glb", px, pz, 1.22 * size, 1.4);
+                } else if (tall) {
+                    g.tree("camp/tall", px, pz, size, 1.4);
                 } else {
-                    const crest = 1 - foot;
-
-                    const lofty = foot > 0.45 and @mod(pick * 13, 1) < 0.42;
-
-                    if (lofty) {
-                        g.tree("camp/tall", px, pz, 0.95 + 0.50 * big, 1.4);
-                    } else {
-                        g.tree(if (h < 18 and pick < 0.44 + 0.36 * crest) "camp/pine" else "camp/fir", px, pz, (0.66 + 0.80 * big) * (1 - 0.25 * crest) * (1 + 0.50 * foot), 1.6);
-                    }
+                    g.tree(if (spruce) "camp/fir" else "camp/pine", px, pz, size, 1.6);
                 }
             }
         }
@@ -253,13 +246,13 @@ const Grower = struct {
 
                 if (luck > chance or !clear(px, pz, 0.4)) continue;
 
-                if (edge > play + 1 and pick < 0.30) g.plant("camp/sapling", px, pz, 0.5 + 0.7 * big, 0.5);
+                if (edge > play + 1 and patch > 0.48 and pick < 0.22) g.tree("camp/sapling", px, pz, 0.68 + 0.43 * big, 0.5);
             }
         }
     }
 
     fn hills(g: *Grower) void {
-        for (hillside.ridges[0..2], [_]usize{ 1500, 1100 }, 0..) |r, wanted, k| {
+        for (hillside.ridges[0..2], [_]usize{ 1230, 810 }, 0..) |r, wanted, k| {
             for (0..wanted) |_| {
                 const a = g.range(0, std.math.tau);
                 const t = 0.30 + 0.70 * @sqrt(g.roll());
@@ -270,9 +263,10 @@ const Grower = struct {
 
                 const p = hillside.treeBase(r, a, t);
 
-                const scale = (0.85 + 0.65 * big) * (1 + 0.35 * @as(f32, @floatFromInt(k)));
-                const high = t > 0.77;
-                const file = if (pick < 0.62 or high) "camp/fir" else if (pick < 0.84) "camp/pine" else "forest/maple.glb";
+                const stand = fbm(p.x * 0.027, p.z * 0.027);
+                if (t > 0.76 + 0.3 * stand) continue;
+                const scale = (0.92 + 0.31 * big) * (1 + 0.22 * @as(f32, @floatFromInt(k))) * (1 - 0.25 * smooth(0.62, 0.95, t));
+                const file = if (stand + pick * 0.06 > 0.46 or t > 0.74) "camp/fir" else "camp/pine";
 
                 g.add(file, p.x, p.y - scale * (0.6 + 0.7 * smooth(0.65, 0.95, t)), p.z, scale);
             }

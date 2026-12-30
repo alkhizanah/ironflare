@@ -9,6 +9,7 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
+const battlescope = @import("battlescope.zig");
 const battlehud = @import("battlehud.zig");
 const arms = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
@@ -50,6 +51,7 @@ const State = struct {
     race_aim: bool = false,
     aim_stick: bool = false,
     reloads: bool = true,
+    scope: bool = false,
     dead: bool = false,
     jetpack: bool = false,
     low: bool = false,
@@ -165,7 +167,7 @@ pub fn active() bool {
 }
 
 pub fn context(g: *const game_mod.Game, usable: bool) void {
-    state = .{ .usable = usable };
+    state = .{ .usable = usable, .scope = battlescope.available(g) };
 
     if (g.racing) {
         state.mode = .race;
@@ -1064,6 +1066,16 @@ pub fn layout(w: f32, h: f32) Layout {
         if (!offered(b) or (arms.riding() and !arms.sailing() and editing == null and b != .fire and b != .use and b != .pause)) l.buttons[@backingInt(b)] = null;
     }
 
+    if (state.scope and editing == null) {
+        const r = 4.6 * l.unit;
+        const gap = l.base + r + btn_gap * l.unit;
+        l.buttons[@backingInt(Button.reload)] = .{
+            .x = l.stick.x + gap * 0.72,
+            .y = @max(r, l.stick.y - gap * 0.72),
+            .r = r,
+        };
+    }
+
     return l;
 }
 
@@ -1497,7 +1509,9 @@ pub const Touch = struct {
                     } else if (state.toggles() and !state.guards) {
                         t.aiming = !t.aiming;
                     },
-                    .reload => out.controls.reload = true,
+                    .reload => if (state.scope) battlescope.toggle() else {
+                        out.controls.reload = true;
+                    },
                     .swap => out.controls.cycle = 1,
                     .grenade => out.controls.grenade = true,
                     .parry => out.controls.parry = true,
@@ -1738,7 +1752,7 @@ pub const Touch = struct {
             .warn = b == .reload and state.empty and state.armed(),
             .pad = b == .steer_l or b == .steer_r,
             .flip = b == .steer_l,
-            .on = if ((b == .aim and t.aiming) or (b == .jet_descend and state.low and crouches())) 1 else t.press[@backingInt(b)],
+            .on = if ((b == .aim and t.aiming) or (b == .reload and state.scope and battlescope.active()) or (b == .jet_descend and state.low and crouches())) 1 else t.press[@backingInt(b)],
         };
     }
 
@@ -2045,7 +2059,7 @@ fn glyphFor(b: Button) art.Icon {
         .seat => .seat,
         .boost => .boost,
         .steer_l, .steer_r => .pedal,
-        .reload => .reload,
+        .reload => if (state.scope and editing == null) .aim else .reload,
         .swap => .swap,
         .grenade => .grenade,
         .parry => .parry,
@@ -2091,6 +2105,7 @@ pub fn racePack(v: theme.View, strip: rl.Rectangle) rl.Rectangle {
 
 fn weaponName(b: Button) ?[:0]const u8 {
     if (editing != null or !arms.live()) return null;
+    if (state.scope and b == .reload) return "SCOPE";
 
     if (arms.sailing()) return switch (b) {
         .fire => "GUNS",

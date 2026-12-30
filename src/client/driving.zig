@@ -879,7 +879,8 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
         const eased = ramp((look_idle - race_idle) / chase_return);
 
-        g.yaw += diff * @min(1, dt * chase_follow * eased);
+        const follow = chase_follow + 1.5 * speedfeel.raceFlow() * (1 - @abs(drift_view));
+        g.yaw += diff * (1 - @exp(-dt * follow * eased));
         g.pitch += (followPitch() - g.pitch) * @min(1, dt * 2 * eased);
     }
 
@@ -1091,24 +1092,23 @@ pub fn view(g: *const Game) ?View {
     const settle: f32 = if (chase) speedfeel.cruise() * (1 - out) else 0;
     const lens: f32 = if (chase) 1 else 0.5;
     fov_widen = if (driver_view) speedfeel.fov() * lens * (1 - out) * @min(1, 85 / render.base_fov) else 0;
-    gfx.speed_blur = if ((g.racing or battle.active()) and driver_view) speedfeel.blur() * (1 - out) * (if (g.racing) @as(f32, 0.68) else 1.0) else 0;
+    const flow: f32 = if (g.racing and chase) speedfeel.raceFlow() * (1 - out) * (1 - above) else 0;
+    if (g.racing and chase) fov_widen = 0;
+    gfx.speed_blur = if (!driver_view) 0 else if (g.racing) speedfeel.raceBlur() * (1 - out) else if (battle.active()) speedfeel.blur() else 0;
 
-    // Compensate only part of the wider lens so the scenery opens up while
-    // the car stays readable. Apply inertia before the existing collision tests.
+    // Keep the rear camera at its calibrated distance through acceleration.
+    // Ground flow and camera height convey speed while the car stays in frame.
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
-    const sized = g.racing and chase and !v.twoWheeled();
-    const opened = fov_widen + fov_extra + render.base_fov * speedfx.chase_narrow;
-
-    if (sized) fov_widen -= @max(0, opened - speedfx.fov_speed) * (1 - speedfx.fov_spare);
-
-    const seen = @max(0, fov_widen + fov_extra + render.base_fov * speedfx.chase_narrow);
-    const follow = chaseDistance(s, if (sized) rest_fov + speedfx.chase_hold * seen else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
-    const surge: f32 = if (chase) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
+    const follow = if (g.racing and chase)
+        chaseDistance(s, rest_fov)
+    else
+        chaseDistance(s, rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
+    const surge: f32 = if (chase and !g.racing) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
     const room: f32 = if (!shared.longtravel.is(v.kind)) 1 else if (g.racing) 1.06 else 1.16;
     const full_dist = (follow * room + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
-    const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
-    const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit), pitch - tilt_down, out) else pitch - tilt_down);
+    const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle - 0.090 * flow else 0.14;
+    const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit + 0.043 * flow), pitch - tilt_down, out) else pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
     var reach = clearReach(g.time, target, orbit, dist);
 
@@ -1401,7 +1401,8 @@ pub fn smooth(raw: View, dt: f32) View {
 
     cam_time += dt;
     const narrow = if (attached) 0 else render.base_fov * speedfx.chase_narrow;
-    const want_fov = (if (boost_view) speedfx.boost_fov else 0) + speed_fov - narrow;
+    const steady_chase = @import("race.zig").active and place == 0 and camera == .chase;
+    const want_fov = if (steady_chase) -narrow else (if (boost_view) speedfx.boost_fov else 0) + speed_fov - narrow;
 
     fov_extra += fov_trim;
     fov_extra += (want_fov - fov_extra) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 60) else if (boost_view) @as(f32, 9) else 3)));

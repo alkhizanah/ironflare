@@ -166,11 +166,25 @@ fn enumOf(comptime E: type, r: anytype) E {
     return @fromBackingInt(0);
 }
 
-const Bits = packed struct(u8) { bot: bool, long: bool, red: bool, run: bool, walled: bool, grounded: bool, still: bool, spare: bool = false };
+const Bits = packed struct(u8) { bot: bool, long: bool, red: bool, run: bool, walled: bool, grounded: bool, still: bool, wide: bool = false };
+
+fn widePosition(off: Vec3) bool {
+    return @max(@abs(off.x), @abs(off.y), @abs(off.z)) > 32.76;
+}
+
+fn writeOffset(off: Vec3, wide: bool, w: anytype) void {
+    const unit: f32 = if (wide) 0.01 else 0.001;
+    for ([_]f32{ off.x, off.y, off.z }) |v| w.i16v(short(v, unit));
+}
+
+fn readOffset(wide: bool, r: anytype) Vec3 {
+    const unit: f32 = if (wide) 0.01 else 0.001;
+    return .{ .x = long(r.i16v(), unit), .y = long(r.i16v(), unit), .z = long(r.i16v(), unit) };
+}
 
 fn writeFighter(f: *const Fighter, at: Vec3, w: anytype) void {
-    const bits: Bits = .{ .bot = f.bot, .long = f.kit == .long, .red = f.red, .run = f.run, .walled = f.walled, .grounded = f.body.grounded, .still = f.way.length() < 0.5 };
     const off = f.body.pos.sub(at);
+    const bits: Bits = .{ .wide = widePosition(off), .bot = f.bot, .long = f.kit == .long, .red = f.red, .run = f.run, .walled = f.walled, .grounded = f.body.grounded, .still = f.way.length() < 0.5 };
 
     w.u8v(@bitCast(bits));
     w.u8v(f.weapon);
@@ -182,7 +196,7 @@ fn writeFighter(f: *const Fighter, at: Vec3, w: anytype) void {
     w.u16v(time16(f.since));
     w.u8v(f.serial);
 
-    for ([_]f32{ off.x, off.y, off.z }) |v| w.i16v(short(v, 0.001));
+    writeOffset(off, bits.wide, w);
 
     for ([_]f32{ f.body.vel.y, f.flat.x, f.flat.z, f.push.x, f.push.z }) |v| w.i16v(short(v, 0.001));
 
@@ -220,7 +234,7 @@ fn readFighter(at: Vec3, r: anytype) Fighter {
     f.prev_t = @as(f32, @floatFromInt(r.u16v())) / 2000;
     f.since = @as(f32, @floatFromInt(r.u16v())) / 2000;
     f.serial = r.u8v();
-    f.body.pos = at.add(.{ .x = long(r.i16v(), 0.001), .y = long(r.i16v(), 0.001), .z = long(r.i16v(), 0.001) });
+    f.body.pos = at.add(readOffset(bits.wide, r));
     f.from = f.body.pos;
     f.body.vel.y = long(r.i16v(), 0.001);
     f.flat = .{ .x = long(r.i16v(), 0.001), .z = long(r.i16v(), 0.001) };
@@ -256,20 +270,24 @@ fn readFighter(at: Vec3, r: anytype) Fighter {
 fn writeEvent(e: rules.Event, at: Vec3, w: anytype) void {
     const off = e.at.sub(at);
 
-    w.u8v(@backingInt(e.kind));
+    const wide = widePosition(off);
+    w.u8v(@as(u8, @backingInt(e.kind)) | if (wide) @as(u8, 128) else 0);
     w.u8v(e.by);
     w.u8v(e.to);
     w.u8v(@backingInt(e.act));
     w.u8v(@as(u8, @trunc(@round(math.clamp01(e.strength) * 127))) | if (e.red) @as(u8, 128) else 0);
     w.u8v(e.serial);
 
-    for ([_]f32{ off.x, off.y, off.z }) |v| w.i16v(short(v, 0.001));
+    writeOffset(off, wide, w);
 
     for ([_]f32{ e.dir.x, e.dir.y, e.dir.z }) |v| w.i8v(@trunc(std.math.clamp(@round(v * 127), -127, 127)));
 }
 
 fn readEvent(at: Vec3, r: anytype) rules.Event {
-    var e: rules.Event = .{ .kind = enumOf(rules.Kind, r) };
+    const raw = r.u8v();
+    const kind = raw & 127;
+    if (kind >= @typeInfo(rules.Kind).@"enum".field_names.len) r.ok = false;
+    var e: rules.Event = .{ .kind = if (r.ok) @fromBackingInt(@intCast(kind)) else .swing };
 
     e.by = r.u8v();
     e.to = r.u8v();
@@ -280,7 +298,7 @@ fn readEvent(at: Vec3, r: anytype) rules.Event {
     e.strength = @as(f32, @floatFromInt(power & 127)) / 127;
     e.red = power & 128 != 0;
     e.serial = r.u8v();
-    e.at = at.add(.{ .x = long(r.i16v(), 0.001), .y = long(r.i16v(), 0.001), .z = long(r.i16v(), 0.001) });
+    e.at = at.add(readOffset(raw & 128 != 0, r));
     e.dir = .{ .x = @as(f32, @floatFromInt(r.i8v())) / 127, .y = @as(f32, @floatFromInt(r.i8v())) / 127, .z = @as(f32, @floatFromInt(r.i8v())) / 127 };
 
     return e;
@@ -290,6 +308,7 @@ pub const Update = struct {
     match: Match = .{},
     inputs: [rules.max_fighters]Input = @splat(.{}),
     done: u16 = 0,
+    received_events: u8 = events_most,
 
     pub fn write(u: *const Update, w: anytype) void {
         const m = &u.match;
@@ -356,6 +375,7 @@ pub const Update = struct {
         m.total = r.u16v();
 
         const n = @min(r.u8v(), rules.event_ring);
+        u.received_events = n;
 
         for (0..n) |k| {
             const seq = m.total -% n +% @as(u16, @intCast(k));
@@ -409,7 +429,7 @@ pub const Guess = struct {
 
         const late = u.match.total -% g.read;
 
-        g.collect(&u.match, u.match.total -% @min(late, events_most), true);
+        g.collect(&u.match, u.match.total -% @min(late, u.received_events), true);
         g.read = u.match.total;
         g.match = u.match;
         g.inputs = u.inputs;
@@ -635,4 +655,47 @@ test "sword net: two players at 100 ms ping agree with the server" {
     if (chatty) std.debug.print("ping 100 ms, 3% loss: own body corrected {d:.3} m on average, {d:.2} at most; contacts {d}, shown {d} and {d}; rounds {d}:{d} in {d} s\n", .{ sum / seen, worst, real, shown[0], shown[1], server.fighters[0].wins, server.fighters[1].wins, tick / 60 });
 
     try std.testing.expect(sum / seen < 0.05);
+}
+
+test "sword net: positions and contact events survive a crossing of the map" {
+    const at = Vec3{ .x = 56, .z = -38 };
+    const far = Vec3{ .x = -91.723, .y = 12.6, .z = 97.127 };
+    var w: net.Writer = .{};
+    var f: Fighter = .{ .used = true };
+    f.body.pos = far;
+    writeFighter(&f, at, &w);
+    writeEvent(.{ .kind = .clash, .at = far }, at, &w);
+    var r: net.Reader = .{ .data = w.bytes() };
+    const seen = readFighter(at, &r);
+    const event = readEvent(at, &r);
+    try std.testing.expect(r.ok and r.at == w.len);
+    try std.testing.expect(seen.body.pos.distance(far) < 0.009);
+    try std.testing.expect(event.at.distance(far) < 0.009 and event.kind == .clash);
+}
+
+test "sword net: a delayed brawl snapshot only plays contacts on the wire" {
+    var u: Update = .{};
+    u.match.mode = .brawl;
+    u.match.frame = 42;
+    for (0..13) |i| u.match.emit(.{
+        .kind = .clash,
+        .by = @intCast(i % rules.max_fighters),
+        .to = @intCast((i + 1) % rules.max_fighters),
+        .at = .{ .x = @floatFromInt(i) },
+    });
+    var w: net.Writer = .{};
+    u.write(&w);
+    var r: net.Reader = .{ .data = w.bytes() };
+    const decoded = Update.read(&r);
+    try std.testing.expect(r.ok and r.at == w.len);
+
+    var client: Guess = .{ .live = true, .frame = 30, .read = 1 };
+    client.accept(&decoded, &.{});
+    try std.testing.expectEqual(@as(usize, 8), client.fresh_count);
+    for (client.fresh[0..client.fresh_count], 5..) |event, seq| {
+        try std.testing.expectEqual(rules.Kind.clash, event.kind);
+        try std.testing.expectEqual(seq, event.seq);
+    }
+    client.accept(&decoded, &.{});
+    try std.testing.expectEqual(@as(usize, 8), client.fresh_count);
 }

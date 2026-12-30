@@ -145,10 +145,19 @@ pub const Brain = struct {
         b.dodge_t -= tick;
 
         if (f.foe == rules.none or !f.alive()) {
-            const to = m.arena.at.sub(f.body.pos);
-            const yaw = if (to.flatLength() > 2) std.math.atan2(to.x, to.z) else f.yaw;
+            if (!f.alive()) return .{};
+            var closest: f32 = std.math.inf(f32);
+            var bearing = f.yaw;
+            for (&m.fighters, 0..) |*other, j| {
+                if (j == slot or !other.alive()) continue;
+                const delta = other.body.pos.sub(f.body.pos);
+                const distance = delta.flatLength();
+                if (distance >= closest) continue;
+                closest = distance;
+                bearing = std.math.atan2(delta.x, delta.z);
+            }
 
-            return .of(0, if (to.flatLength() > 2) 0.8 else 0, yaw, 0);
+            return .of(0, if (std.math.isFinite(closest) and closest > 2) 1 else 0, bearing, 0);
         }
 
         const o = &m.fighters[f.foe];
@@ -241,19 +250,6 @@ pub const Brain = struct {
         if (b.dodge_t > 0) {
             side = b.dodge[0];
             ahead = b.dodge[1];
-        }
-
-        const off = f.body.pos.sub(m.arena.at);
-
-        if (off.flatLength() > m.arena.radius - 2 and b.dodge_t <= 0) {
-            const out = off.normalize();
-
-            if (right.dot(out) * side > 0) {
-                side = -side;
-                b.side = -b.side;
-            }
-
-            if (math.flatDir(yaw).dot(out) * ahead > 0 and b.cuts == 0) ahead = 0;
         }
 
         return .of(side, ahead, yaw, held);

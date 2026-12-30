@@ -296,14 +296,14 @@ fn middayLight(r: *const Renderer) Daylight {
     if (shared.maps.battle.current()) |b| return .{ .sun = b.look.noon.sun, .sky = b.look.noon.sky, .ground = b.look.noon.ground, .grey = b.look.noon.grey };
 
     return switch (shared.terrain.current) {
-        .forest => .{ .sun = 3.3, .sky = 2.75, .ground = 1.8, .lobe = 1.7, .shade = .{ 0.94, 0.99, 1.08 } },
+        .forest => .{ .sun = 3.45, .sky = 2.60, .ground = 1.64, .lobe = 1.7, .shade = .{ 0.94, 0.99, 1.08 } },
         .alpine => .{ .sun = 0.88, .sky = 1.5, .ground = 2.2, .lobe = -1.4, .sheen = 0.2, .shade = .{ 0.95, 1.0, 1.07 }, .grey = 0.1 },
-        .japan => .{ .sun = 1.57, .sky = 2.7, .ground = 0.9, .lobe = 0.9, .sheen = 0.25, .grey = 0.55 },
-        .desert => .{ .sun = 1.3, .sky = 2.2, .ground = 1.9, .lobe = -0.4, .sheen = 0.25, .grey = 0.5 },
-        .desert_race => .{ .sun = 1.42, .sky = 0.57, .ground = 4.4, .lobe = 1.6, .sheen = 0.3 },
-        .forest_race => .{ .sun = 1.78, .sky = 2.2, .ground = 1.4, .lobe = 1.2 },
-        .construction => .{ .sun = 1.52, .sky = 2.4, .ground = 1.5, .lobe = 0.4, .sheen = 0.2, .grey = 0.9 },
-        .islands => .{ .sun = 1.08, .sky = 1.42, .ground = 1.0, .grey = 0.7 },
+        .japan => .{ .sun = 1.77, .sky = 2.47, .ground = 0.9, .lobe = 0.9, .sheen = 0.42, .grey = 0.55 },
+        .desert => .{ .sun = 1.39, .sky = 2.02, .ground = 1.78, .lobe = -0.4, .sheen = 0.36, .grey = 0.5 },
+        .desert_race => .{ .sun = 1.51, .sky = 0.65, .ground = 3.80, .lobe = 1.6, .sheen = 0.3 },
+        .forest_race => .{ .sun = 1.93, .sky = 2.10, .ground = 1.36, .lobe = 1.2 },
+        .construction => .{ .sun = 1.67, .sky = 2.22, .ground = 1.37, .lobe = 0.4, .sheen = 0.45, .grey = 0.9 },
+        .islands => .{ .sun = 1.12, .sky = 1.35, .ground = 0.98, .grey = 0.6 },
         .airspace => .{ .sun = 1.1, .sky = 1.45, .ground = 1.5, .grey = 0.6 },
         else => .{},
     };
@@ -320,14 +320,20 @@ fn mapGrade(map: shared.terrain.Map) [4]f32 {
     };
 
     return switch (map) {
-        .desert_race => .{ 0.41, 0.88, 0.026, 0.55 },
-        .forest_race => .{ 0.29, 0.90, 0.015, 0.45 },
-        .alpine => .{ 0.42, 0.98, 0.05, 0.35 },
-        .japan => .{ 0.32, 1.04, 0.05, 0.6 },
-        .construction => .{ 0.40, 1.01, 0.022, 0.5 },
-        .islands => .{ 0.2, 1.05, 0.01, 0.4 },
-        .forest => .{ 0.46, 1.02, 0.036, 0.6 },
-        .desert => .{ 0.44, 0.99, 0.018, 0.46 },
+        .desert_race => .{ 0.48, 0.97, 0.030, 0.44 },
+        .forest_race => .{ 0.39, 0.92, 0.022, 0.45 },
+        .alpine => .{ 0.45, 0.97, 0.040, 0.35 },
+        .japan => .{ 0.41, 0.99, 0.042, 0.54 },
+        .construction => .{ 0.47, 0.96, 0.026, 0.48 },
+        .islands => .{ 0.34, 1.02, 0.018, 0.38 },
+        .forest => .{ 0.48, 0.93, 0.030, 0.5 },
+        .desert => .{ 0.48, 1.03, 0.024, 0.41 },
+        .battle_island => .{ 0.37, 0.96, 0.022, 0.38 },
+        .battle_volcano => .{ 0.40, 1.02, 0.024, 0.30 },
+        .battle_fjord => .{ 0.36, 0.99, 0.020, 0.30 },
+        .airspace => .{ 0.33, 1.02, 0.016, 0.32 },
+        .neon => .{ 0.28, 1.02, 0.009, 0.32 },
+        .neon_race => .{ 0.31, 1.02, 0.012, 0.30 },
         else => .{ 0.24, 1.06, 0.012, 0.35 },
     };
 }
@@ -557,12 +563,12 @@ fn neonNight(comptime from: Environment.Id, comptime label: [:0]const u8, compti
 }
 
 const skyline_dusk = blk: {
-    var p = neonNight(.moonlight, "Harbour Lights", 0.67, .{ 0.012, 0.026, 0.074 }, .{ 0.147, 0.222, 0.33 }, .{ 0.47, 0.59, 0.80 });
-    p.fill = .{ 0.72, 0.82, 0.94 };
+    var p = neonNight(.moonlight, "Harbour Lights", 0.67, .{ 0.012, 0.026, 0.074 }, .{ 0.214, 0.238, 0.339 }, .{ 0.61, 0.68, 0.86 });
+    p.fill = .{ 0.81, 0.85, 0.94 };
     p.ambient = 0.52;
     p.night = 0.84;
     p.clouds = 0.22;
-    p.glow = .{ 0.02, 0.036, 0.055 };
+    p.glow = .{ 0.053, 0.039, 0.059 };
     break :blk p;
 };
 
@@ -1147,8 +1153,8 @@ const lit_inst_vs_main =
     \\    vec3 wp = mat3(instanceTransform) * vertexPosition + instanceTransform[3].xyz;
     \\#ifndef WALL_VERTEX
     \\    if (sway > 0.0) {
-    \\        float bend = sway * max(vertexPosition.y, 0.0) * 0.014;
-    \\        wp.xz += vec2(sin(swayTime * 1.3 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 1.1 + wp.z * 0.19 - wp.x * 0.07)) * bend;
+    \\        float bend = min(sway, 1.5) * max(vertexPosition.y - 0.7, 0.0) * 0.0009;
+    \\        wp.xz += vec2(sin(swayTime * 0.47 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 0.39 + wp.z * 0.19 - wp.x * 0.07)) * bend;
     \\    }
     \\#endif
     \\    worldPos = wp;
@@ -1189,7 +1195,7 @@ const lit_inst_vs_tail =
     \\    mediump float nh = max(dot(n,h),0.0), vh = max(dot(v,h),0.0);
     \\    // Match the wet dielectric response of the static prop shader.
     \\    mediump float wallAo = mix(wallGi, 1.0, lampGrid.w * 0.36);
-    \\    mediump float damp = skyResponse.w * (0.13 + 0.87 * max(0.0,n.y)) * wallAo;
+    \\    mediump float damp = skyResponse.w * (0.13 + 0.87 * max(0.0,n.y)) * min(wallAo, 1.0);
     \\    mediump float rough = 0.9 * (1.0 - 0.23 * damp);
     \\    mediump float a = rough * rough;
     \\    mediump float vis2 = 0.5 / max(mix(2.0*ndl*nv,ndl+nv,a),0.0001);
@@ -1734,6 +1740,9 @@ const lit_fs_head =
     \\float lampFace = 0.0;
     \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
     \\vec3 roadGlow = vec3(0.0);
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD)
+    \\float roadFilm = 0.0;
+    \\#endif
     \\#endif
     \\#ifndef GL_ES
     \\vec3 paneSky = vec3(0.0);
@@ -1751,7 +1760,7 @@ const lit_fs_head =
     \\uniform float envYaw;
     \\uniform sampler2D probeMap;
     \\uniform float probeOn;
-    \\#if defined(NO_PBR_VIEW) || defined(PROP_FIXED)
+    \\#ifdef NO_PBR_VIEW
     \\const int pbrView = 0;
     \\#else
     \\uniform int pbrView;
@@ -1866,9 +1875,12 @@ const light_functions =
     \\#endif
     \\vec3 reflectedSky(vec3 d, float rough) {
     \\    float pl = rough * (2.0 - rough);
+    \\    // Level pavement reflects the overhead bake camera straight up.
+    \\    // Longitude is arbitrary there, but atan(0, 0) can poison the bake.
+    \\    float bearing = atan(d.z, d.x == 0.0 && d.z == 0.0 ? 1.0 : d.x);
     \\#ifndef MOBILE_ENV
     \\    if (probeOn > 0.5) {
-    \\        vec3 pr = toLinear(textureLod(probeMap, vec2(atan(d.z, d.x) * 0.159155 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31831), 7.0 * pl).rgb) * pbrLook.w;
+    \\        vec3 pr = toLinear(textureLod(probeMap, vec2(bearing * 0.159155 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31831), 7.0 * pl).rgb) * pbrLook.w;
     \\        return mix(pr, vec3(dot(pr, vec3(0.2126, 0.7152, 0.0722))), envDesat);
     \\    }
     \\#endif
@@ -1877,7 +1889,7 @@ const light_functions =
     \\    vec3 spec = textureLod(specVolume,vec3(uv,(16.0*pl+0.5)/17.0),0.0).rgb;
     \\    vec3 reflected = spec*spec*4.0;
     \\#else
-    \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
+    \\    vec2 euv = vec2((bearing - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
     \\    vec3 up = toLinear(textureLod(envMap, euv, pbrLook.y * pl).rgb) * pbrLook.w;
     \\    if (reflectedAir.w > 0.5) {
     \\        vec3 tintSky = mix(fogColor,reflectedAir.rgb,smoothstep(0.0,0.78,d.y));
@@ -2662,9 +2674,16 @@ const lit_fs_relief =
     \\    float notch = (1.0 - smoothstep(0.02, 0.12, abs(thin.x - 0.42))) * smoothstep(0.2, 0.9, thin.z) * some;
     \\    form *= (1.0 - 0.46 * under) * (1.0 + 0.13 * lip) * (1.0 - 0.26 * notch);
     \\    if (px < 0.12) {
-    \\        float row = floor(h * 0.56 * 2.0);
-    \\        float split = abs(swell(vec2(along * 0.72 + row * 13.7, h * 0.35)).x - 0.5);
-    \\        form *= 1.0 - 0.42 * (1.0 - smoothstep(0.008, 0.035 + px, split)) * (1.0 - smoothstep(0.03, 0.12, px));
+    \\        // A joint opens unevenly and dies out within the bed. Keep the
+    \\        // variation continuous at the row boundary, even on sloped faces.
+    \\        highp float bedId = h * 0.86 + drift * 0.52 + ragged * 0.25;
+    \\        float row = floor(bedId);
+    \\        float seat = fract(bedId);
+    \\        float taper = smoothstep(0.0, 0.28, min(seat, 1.0 - seat));
+    \\        float split = abs(swell(vec2(along * 0.62 + row * 13.7 + ragged * 0.38, h * 0.48)).x - 0.5);
+    \\        float openJoint = taper * smoothstep(-0.17, 0.14, ragged + drift * 0.23);
+    \\        float crack = 1.0 - smoothstep(0.002, 0.012 + 0.021 * openJoint + px, split);
+    \\        form *= 1.0 - 0.34 * crack * openJoint * (1.0 - smoothstep(0.03, 0.12, px));
     \\    }
     \\    form *= 1.0 + (swell(vec2(along * 0.45, h * 0.8) + 8.3).x - 0.5) * 0.24;
     \\    return vec4(c, form);
@@ -2695,7 +2714,7 @@ const lit_fs_relief =
     \\    float joint = 0.15 + 0.7 * dice(post, id + 90.0);
     \\    float split = fract(u);
     \\    float crack = (1.0 - smoothstep(0.002, 0.014 + px * 0.32, abs(split - joint))) * smoothstep(0.35, 0.75, dice(post + 50.0, id)) * smoothstep(0.30, 0.55, swell(vec2(along * 0.9 + id * 5.0, h * 0.9)).x) * (1.0 - smoothstep(0.3, 0.7, px));
-    \\    form *= (1.0 - 0.61 * crack) * (1.0 + (dice(post + step(joint, split), id + 70.0) - 0.5) * 0.12);
+    \\    form *= (1.0 - 0.36 * crack) * (1.0 + (dice(post + step(joint, split), id + 70.0) - 0.5) * 0.12);
     \\    form *= 1.0 + (swell(vec2(along * 0.33 + id * 7.3, id * 3.1 + 0.5)).x - 0.5) * 0.26 + micro(vec2(along, at.y * 1.45), px, vec3(1.6, 5.7, 23.0), vec3(0.135, 0.155, 0.15)).x;
     \\    return vec4(c, max(form * 1.04, 0.53));
     \\}
@@ -2722,11 +2741,14 @@ const lit_fs_relief =
     \\    vec3 block = swell(face);
     \\    float fracture = block.x - 0.49;
     \\    float width = clamp(px * 0.68, 0.018, 0.14);
-    \\    float cutEdge = 1.0 - smoothstep(0.01, 0.038 + width, abs(fracture));
+    \\    // A noise isoline makes closed ink loops. Only the steep,
+    \\    // broken edges of the formation catch a crevice shadow.
+    \\    float cutEdge = (1.0 - smoothstep(0.0, 0.092 + width, abs(fracture)))
+    \\        * smoothstep(0.48, 1.16, abs(block.y) + abs(block.z));
     \\    float lightSide = clamp(block.y * 0.74 - block.z * 0.63, -1.0, 1.0);
-    \\    float facet = lightSide * smoothstep(-width, width, fracture) - 0.46 * lightSide;
+    \\    float facet = lightSide * (smoothstep(-width - 0.065, width + 0.065, fracture) - 0.46);
     \\    float show = 1.0 - smoothstep(0.18, 0.47, px);
-    \\    form *= 1.0 + show * (0.38 * facet - 0.34 * cutEdge + 0.17 * fracture);
+    \\    form *= 1.0 + show * (0.23 * facet - 0.15 * cutEdge + 0.15 * fracture);
     \\    vec3 bedding = swell(vec2(along * 0.32 + 13.1, at.y * 0.48));
     \\    vec3 chip = swell(vec2(q * 2.35, at.y * 3.15 + 2.3));
     \\    highp float layer = at.y * 0.94 + 0.41 * bedding.x + 0.16 * block.x + 0.075 * chip.x;
@@ -2735,10 +2757,10 @@ const lit_fs_relief =
     \\    float shelf = (1.0 - smoothstep(0.21, 0.47, px)) * smoothstep(0.16, 0.64, bedding.x + 0.35 * fracture);
     \\    float under = 1.0 - smoothstep(0.015, 0.15 + aa, seam);
     \\    float lip = smoothstep(0.83 - aa, 0.96 - aa, seam) * (1.0 - smoothstep(0.98 - aa, 1.0, seam));
-    \\    form *= 1.0 + shelf * (0.22 * lip - 0.46 * under) + show * (0.17 * (chip.x - 0.5) - 0.075 * chip.z);
+    \\    form *= 1.0 + shelf * (0.13 * lip - 0.29 * under) + show * (0.17 * (chip.x - 0.5) - 0.075 * chip.z);
     \\    form *= 1.0 + micro(face, px, vec3(1.7, 5.4, 20.0), vec3(0.14, 0.15, 0.15)).x;
     \\    c = c * vec3(1.03, 1.09, 1.13) + vec3(0.025, 0.034, 0.039);
-    \\    return vec4(c, clamp(form * 1.30, 0.49, 1.60));
+    \\    return vec4(c, clamp(form * 1.18, 0.55, 1.45));
     \\}
     \\vec4 faced(highp vec3 at, vec3 n, float px, float kind) {
     \\    float turn = smoothstep(0.40, 0.60, abs(n.x) / max(abs(n.x) + abs(n.z), 0.001));
@@ -3284,13 +3306,14 @@ const lit_fs_grain =
     \\        }
     \\    }
     \\    if (abs(colDiffuse.a * 255.0 - 253.0) < 0.5) {
-    \\        highp float along = abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x;
+    \\        vec3 faceNormal = normalize(worldNormal);
+    \\        highp float along = dot(worldPos.xz, vec2(0.819152, 0.573576));
     \\        float reach = length(worldPos.xz);
     \\        float bed = reach > 68.0 && max(abs(worldPos.x), abs(worldPos.z)) > 71.0 ? smoothstep(-1.45, 1.45, worldPos.y - 10.6 - 2.6 * sin(along * 0.043 + 0.8) + (swell(vec2(along * 0.4, worldPos.y * 0.5)).x - 0.5) * 2.0) : 1.0;
-    \\        vec4 rock = bed > 0.0 ? faced(worldPos, n, dist * 0.0011, 1.0) : vec4(0.0);
-    \\        if (bed < 1.0) rock = mix(faced(worldPos, n, dist * 0.0011, 0.0), rock, bed);
+    \\        vec4 rock = bed > 0.0 ? faced(worldPos, faceNormal, dist * 0.0011, 1.0) : vec4(0.0);
+    \\        if (bed < 1.0) rock = mix(faced(worldPos, faceNormal, dist * 0.0011, 0.0), rock, bed);
     \\        float worn = 0.55 * dot(tint.rgb * colDiffuse.rgb, vec3(0.3, 0.59, 0.11));
-    \\        float side = 1.0 - smoothstep(0.60, 0.86, abs(n.y));
+    \\        float side = 1.0 - smoothstep(0.60, 0.86, abs(faceNormal.y));
     \\        vec3 cap = vec3(0.655, 0.535, 0.470) * (0.85 + 0.3 * swell(worldPos.xz * 1.1).x);
     \\        float lone = 1.0 - smoothstep(6.0, 7.5, length(worldPos.xz - vec2(-60.0, -60.0)));
     \\        if (lone > 0.0) {
@@ -3298,7 +3321,15 @@ const lit_fs_grain =
     \\            vec3 body = vec3(0.504, 0.366, 0.303) * (1.0 + 0.50 * lump.x);
     \\            rock = mix(rock, vec4(body, 1.0 + 0.16 * (rock.a - 1.0)), lone);
     \\        }
-    \\        base = mix(cap, rock.rgb * rock.a, side) * clamp(0.60 + worn * 0.90, 0.60, 1.12);
+    \\        // The painted mesa carries continuous mineral detail across the
+    \\        // world-space projections. Let it break up the procedural bands.
+    \\        vec3 stone = mix(cap, rock.rgb * rock.a, side);
+    \\        vec3 oxide = texel.rgb * vec3(0.93, 1.05, 1.12);
+    \\        float nearFace = 1.0 - smoothstep(32.0, 94.0, dist);
+    \\        float tooth = textureLod(matLib, vec3(vec2(along, worldPos.y) * vec2(0.41, 0.54), 24.0),
+    \\            max(0.0, log2(max(0.001, dist * 0.29)))).r;
+    \\        base = mix(stone, oxide, 0.16 + 0.36 * nearFace) * clamp(0.60 + worn * 0.90, 0.60, 1.12);
+    \\        base *= 1.0 + nearFace * clamp((tooth - 0.5) * 0.65, -0.21, 0.21);
     \\    }
     \\    if (sandstone && dist < 36.0) {
     \\        float seen = 1.0 - smoothstep(17.0, 36.0, dist);
@@ -3337,12 +3368,17 @@ const lit_fs_grain =
     \\        base = mix(base, vec3(0.62, 0.505, 0.42) * (0.72 + 0.6 * dot(base, vec3(0.3333))), foot * 0.42);
     \\    }
     \\    if (abs(colDiffuse.a * 255.0 - 250.0) < 0.5) {
-    \\        highp float along = abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x;
+    \\        // A normal map can flip the dominant axis every pixel on a diagonal face.
+    \\        // Keep the strata and erosion in two continuous, perpendicular world frames.
+    \\        const highp vec2 strata = vec2(0.819152, 0.573576);
+    \\        highp float along = dot(worldPos.xz, strata);
+    \\        highp float across = dot(worldPos.xz, vec2(-strata.y, strata.x));
+    \\        vec3 faceNormal = normalize(worldNormal);
     \\        float px = dist * 0.0011;
     \\        float farBed = smoothstep(38.0, 86.0, dist);
     \\        vec4 rock = farBed < 1.0 ? bedding(worldPos, along, px) : vec4(0.0);
     \\        if (farBed > 0.0) {
-    \\            vec4 cliff = faced(worldPos * 0.82, n, px * 0.82, 1.0);
+    \\            vec4 cliff = faced(worldPos * 0.82, faceNormal, px * 0.82, 1.0);
     \\            cliff.rgb *= vec3(1.20, 1.14, 1.11);
     \\            rock = mix(rock, cliff, farBed);
     \\        }
@@ -3352,7 +3388,7 @@ const lit_fs_grain =
     \\            float rate = k == 0 ? 1.54 : 5.6;
     \\            if (px * rate >= 0.55) break;
     \\            // Erosion crosses the bedding. A continuous offset prevents horizontal seams.
-    \\            vec3 erosion = swell(vec2(along * 0.47, h * 0.23) * rate);
+    \\            vec3 erosion = swell(vec2(across * 0.47, h * 0.23) * rate);
     \\            highp float row = h * rate + erosion.x * 0.86;
     \\            float seat = fract(row);
     \\            float wide = px * rate;
@@ -3364,16 +3400,16 @@ const lit_fs_grain =
     \\            form *= 1.0 + seen * (tone * 0.23 + intact * (edge * 0.12 - groove * 0.29) + 0.10 * erosion.y);
     \\        }
     \\        float worn = clamp(0.70 + dot(base, vec3(0.3, 0.59, 0.11)) * 0.95, 0.80, 1.10);
-    \\        float side = 1.0 - smoothstep(0.80, 0.97, abs(n.y));
-    \\        vec3 grit = micro(abs(n.y) > 0.7 ? worldPos.xz : vec2(along, worldPos.y), px, vec3(3.1, 11.0, 37.0), vec3(0.13, 0.13, 0.12));
+    \\        float side = 1.0 - smoothstep(0.80, 0.97, abs(faceNormal.y));
+    \\        vec3 grit = micro(abs(faceNormal.y) > 0.7 ? worldPos.xz : vec2(across, worldPos.y), px, vec3(3.1, 11.0, 37.0), vec3(0.13, 0.13, 0.12));
     \\        vec3 bed = rock.rgb * vec3(0.677, 0.657, 0.691);
     \\        // Use vertical erosion at the scale of the whole formation. Keep the
     \\        // recesses legible beyond the distance at which small strata disappear.
     \\        vec3 fold = swell(vec2(along * 0.225 + h * 0.034, h * 0.092));
     \\        float channel = 1.0 - smoothstep(0.04, 0.23, abs(fold.x - 0.42));
     \\        form *= 1.0 - channel * 0.24 + 0.14 * clamp(fold.y, -1.0, 1.0);
-    \\        vec3 tangent = abs(n.x) > abs(n.z) ? vec3(0, 0, 1) : vec3(1, 0, 0);
-    \\        vec3 relief = tangent * (fold.y * 0.23 + grit.y * 0.27) + vec3(0.0, fold.z * 0.14 + grit.z * 0.27, 0.0);
+    \\        vec3 tangent = vec3(strata.x, 0.0, strata.y);
+    \\        vec3 relief = tangent * (fold.y * 0.23) + vec3(-strata.y, 0.0, strata.x) * (grit.y * 0.27) + vec3(0.0, fold.z * 0.14 + grit.z * 0.27, 0.0);
     \\        n = normalize(n + side * (relief - n * dot(relief, n)));
     \\        vec3 cap = vec3(0.52, 0.415, 0.345) * (0.84 + 0.32 * swell(worldPos.xz * 1.1).x);
     \\        base = mix(cap, bed * max(form, 0.36), side) * worn * (1.0 + grit.x) * 0.86;
@@ -3487,6 +3523,15 @@ const lit_fs_deco =
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
     \\            float cracks = clamp(1.35 - (0.825 - wear) * hairline, 0.0, 1.0) * min(1.0, 0.06 * hairline);
     \\#endif
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\            // Anchor repairs to the city grid, independent of the repeated
+    \\            // lane texture. Keep the grit in the pores when the car moves.
+    \\            highp vec2 paving = worldPos.xz * mat2(0.023, -0.017, 0.017, 0.023);
+    \\            float repair = texture(matLib, vec3(paving, 48.0), 2.0).r;
+    \\            float sealed = smoothstep(0.49, 0.617, repair);
+    \\            cracks *= 0.12 + 0.54 * (1.0 - sealed);
+    \\            aggregate *= 0.76;
+    \\#endif
     \\            roadShade = 1.0;
     \\            float exposedStone = smoothstep(0.039, 0.17, aggregate);
     \\            float patchTone = clamp(wear - mix(0.59, 0.45, frontier), mix(-0.21, -0.26, frontier), 0.06);
@@ -3527,7 +3572,7 @@ const lit_fs_deco =
     \\                base = mix(base * (0.93 + aggregate * 0.78), asphalt, chips * 0.94);
     \\            } else {
     \\#ifdef NEON_ROAD
-    \\                base.r = base.g * 0.925;
+    \\                base.rb = base.g * vec2(0.925, 1.146);
     \\#endif
     \\                float spill = max(base.r - base.b - 0.012, 0.0);
     \\                base.r -= spill;
@@ -3560,18 +3605,32 @@ const lit_fs_deco =
     \\            float height = max(viewPos.y - worldPos.y, 0.35);
     \\            highp vec2 delta = worldPos.xz - viewPos.xz;
     \\            float rim = clamp(1.0 - height / max(dist, 0.35), 0.0, 1.0);
-    \\            float film = clamp(0.62 - patchTone * 2.25 + aggregate * 1.9 - cracks * 0.54, 0.08, 1.0);
+    \\            float polish = smoothstep(0.018, 0.128, -patchTone + aggregate * 0.24);
+    \\            float film = clamp(0.19 + 0.41 * polish + 0.32 * sealed + 0.23 * RAIN_AMOUNT - 1.82 * aggregate - 0.5 * cracks, 0.06, 1.0);
+    \\            base *= (1.13 - 0.24 * polish - 0.18 * film);
     \\            float facing = max(0.0, dot(delta, sunDir.xz) / max(dist, 0.35));
     \\            facing *= facing;
     \\            facing *= facing;
     \\            vec3 glint = vec3(0.032, 0.047, 0.085) + vec3(0.136, 0.066, 0.025) * (facing * facing);
-    \\            float tunnel = (1.0 - smoothstep(85.0, 96.0, abs(worldPos.z))) * (1.0 - smoothstep(10.0, 14.0, abs(worldPos.x - 330.0)));
+    \\            float corridor = 1.0 - smoothstep(10.0, 14.0, abs(worldPos.x - 330.0));
+    \\            float deck = corridor * (1.0 - smoothstep(85.0, 96.0, abs(worldPos.z)));
+    \\            float tunnel = deck;
+    \\            highp vec2 lamps = vec2(0.0);
+    \\            if (corridor > 0.0 && abs(worldPos.z) < 144.0) {
+    \\                lamps = worldPos.xz + delta * (8.155 / height);
+    \\                highp float beyond = max(abs(lamps.y) - 90.0, 0.0);
+    \\                highp float gateX = mix(lamps.x, worldPos.x, min(1.0, beyond / max(abs(lamps.y - worldPos.z), 0.001)));
+    \\                float aperture = 1.0 - smoothstep(8.6, 11.6, abs(gateX - 330.0));
+    \\                float ceiling = 1.0 - smoothstep(86.0, 93.0, abs(lamps.y));
+    \\                tunnel = mix(deck, ceiling * corridor, aperture * (1.0 - smoothstep(115.0, 144.0, abs(worldPos.z))));
+    \\            }
     \\#ifdef GL_ES
     \\            highp vec2 reflected = worldPos.xz * 0.020 + delta * (8.7 / max(dist, 0.35));
     \\            float block = abs(fract((abs(delta.x) > abs(delta.y) ? reflected.y : reflected.x) + aggregate) - 0.5);
     \\            float light = clamp(1.0 - 8.0 * abs(block - 0.28), 0.0, 1.0) * clamp(rim * 5.0 - 3.0, 0.0, 1.0);
     \\            glint += vec3(0.061, 0.145, 0.218) * light;
     \\#else
+    \\#ifdef WEAK_CARD
     \\            if (tunnel < 1.0) {
     \\                highp vec2 bank = mix(vec2(-467.0, -466.0), vec2(480.0, 398.0), step(vec2(0.0), delta));
     \\                highp vec2 meet = abs(bank - worldPos.xz) / max(abs(delta), vec2(0.01));
@@ -3586,20 +3645,18 @@ const lit_fs_deco =
     \\                vec3 glass = mix(vec3(0.21, 0.69, 1.0), vec3(1.0, 0.51, 0.18), smoothstep(0.49, 0.68, tower));
     \\                float glow = 0.34 * (1.0 - smoothstep(0.015, 0.126, abs(edge - 0.275)));
     \\                glow += 0.42 * (1.0 - smoothstep(1.0, 11.5, abs(rise - roof + 4.0)));
-    \\#if !defined(WEAK_CARD)
-    \\                vec2 office = vec2(fract(block) * 4.0, rise * 0.082);
-    \\                float pick = fract(dot(floor(office), vec2(0.427, 0.741)) + tower * 3.2);
-    \\                vec2 pane = abs(fract(office) - 0.5);
-    \\                glow += 0.39 * smoothstep(0.55, 0.83, pick) * (1.0 - smoothstep(0.14, 0.50, max(pane.x, pane.y)));
-    \\#endif
     \\                glint = mix(glint + vec3(0.033, 0.058, 0.11), vec3(0.013, 0.028, 0.053) + glass * glow, body);
     \\            }
+    \\#else
+    \\            // The desktop pass reflects real buildings. Only supply a cool
+    \\            // sky floor on misses, without a second set of imaginary windows.
+    \\            glint += vec3(0.024, 0.043, 0.067) * rim;
+    \\#endif
     \\#endif
     \\            if (tunnel > 0.0) {
-    \\                highp vec2 lamps = worldPos.xz + delta * (8.155 / height);
     \\                float run = abs(fract(lamps.y / 9.0) - 0.5) * 9.0;
     \\                float row = abs(abs(lamps.x - 330.0) - 6.4 + aggregate * 3.8);
-    \\                float beam = (1.0 - smoothstep(0.24, 2.25, row)) * (1.0 - smoothstep(2.0, 4.45, run)) * (1.0 - smoothstep(86.0, 93.0, abs(lamps.y)));
+    \\                float beam = (1.0 - smoothstep(0.24, 2.25, row)) * (1.0 - smoothstep(2.0, 4.45, run));
     \\                float pool = 1.0 - smoothstep(0.1, 6.3, abs(abs(worldPos.x - 330.0) - 6.4));
     \\                vec3 amber = vec3(1.0, 0.60, 0.27) * (0.071 + pool * 0.12 + beam * 0.86);
     \\                glint = mix(glint, amber, tunnel);
@@ -3609,7 +3666,14 @@ const lit_fs_deco =
     \\            float lateral = (uv.x - 0.5) * 17.2;
     \\            float pole = (tint.r * 255.0 - 128.0) / 127.0 * (1.0 - stripe);
     \\            float pool = abs(pole) * smoothstep(-2.0, 7.8, lateral * sign(pole));
-    \\            glint += vec3(0.16, 0.22, 0.31) * pool * grit;
+    \\            vec3 lampHue = mix(vec3(0.46,0.70,1.0), vec3(1.0,0.58,0.27), smoothstep(-110.0, 12.0, worldPos.z));
+    \\            glint += lampHue * (0.49 * pool * grit);
+    \\            // Low signs spill beyond the screen-space reflection, even when
+    \\            // the shop that casts them has just passed out of view.
+    \\            float shop = (tint.b * 255.0 - 128.0) / 127.0;
+    \\            float sheen = smoothstep(0.45, 7.9, abs(lateral)) * (1.0 - stripe);
+    \\            vec3 shopLight = max(shop, 0.0) * vec3(1.0, 0.13, 0.33) + max(-shop, 0.0) * vec3(0.06, 0.78, 1.0);
+    \\            glint += shopLight * (1.34 * sheen * grit * (1.0 - tunnel));
     \\            if (quay > 0.0) {
     \\                highp vec2 mirror = worldPos.xz + delta * (0.47 / height);
     \\                float rail = abs(abs(mirror.y + 235.0) - 10.22 + aggregate * 3.4);
@@ -3622,13 +3686,18 @@ const lit_fs_deco =
     \\                glint += vec3(0.15, 0.72, 0.99) * (quay * flare * grit);
     \\            }
     \\            float contact = smoothstep(0.487, 0.50, abs(uv.x - 0.5));
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD)
+    \\            // Only opaque wet road writes above unity into the floating point target.
+    \\            roadFilm = film * (1.0 - 0.68 * stripe) * (1.0 - contact) * (1.0 - tunnel);
+    \\            glint *= 0.62;
+    \\#endif
     \\            base *= 1.0 - 0.25 * contact;
     \\            roadGlow = glint * (0.26 + 0.74 * rim * rim) * (film + stripe * 0.32) * (1.0 - 0.62 * contact);
-    \\            roadGlow += base * (vec3(0.32, 0.34, 0.38) * stripe + vec3(0.58, 0.42, 0.27) * tunnel + vec3(0.14, 0.19, 0.25) * pool);
+    \\            roadGlow += base * (vec3(0.32, 0.34, 0.38) * stripe + vec3(0.58, 0.42, 0.27) * deck + lampHue * (0.46 * pool));
     \\            roadGrey = mix(0.73, 0.26 * step(0.5, tint.b), stripe);
     \\            roadShade = 0.0;
     \\            roadSheen = mix(0.52, 0.78, stripe) + 0.13 * film;
-    \\            matteAsphalt = 0.77 * (1.0 - stripe);
+    \\            matteAsphalt = mix(0.80, 0.22, film) * (1.0 - stripe);
     \\            asphaltReflectionCap = 0.96;
     \\#endif
     \\#ifndef RACE_SURFACE
@@ -3980,7 +4049,7 @@ const lit_fs_normal =
     \\        highp vec3 tt = p2 * du1.x + p1 * du2.x;
     \\        highp vec3 bb = p2 * du1.y + p1 * du2.y;
     \\#if !defined(GL_ES) && !defined(LIT_LEAF) && !defined(FRONTIER_STATIC_ROCK) && (defined(PROP_FIXED) || defined(LIT_PROP))
-    \\        highp float basisFloor = matId == -3.0 && tint.a > 0.998 && propData.y == 0.0 ? 1e-24 : 1e-12;
+    \\        highp float basisFloor = matId == -3.0 && tint.a >= 0.976 && propData.y == 0.0 ? 1e-24 : 1e-12;
     \\#else
     \\        const highp float basisFloor = 1e-12;
     \\#endif
@@ -4202,6 +4271,20 @@ const lit_fs_light =
     \\#endif
     \\    float actor = max(skinned, sheen);
     \\    vec3 orm = vec3(1.0, roughness, metallic);
+    \\#if (defined(PROP_FIXED) || defined(LIT_PROP) || defined(PROP_SURFACE)) && !defined(LIT_LEAF) && !defined(WALL_VERTEX)
+    \\    if (sway == 0.0 && tint.a >= 0.9706 && tint.a < 0.998) {
+    \\        float tag = floor((1.0 - tint.a) * 255.0 + 0.5);
+    \\        vec2 finishRM = tag < 1.5 ? vec2(0.39, 0.79) :
+    \\                        tag < 2.5 ? vec2(0.85, 0.04) :
+    \\                        tag < 3.5 ? vec2(0.47, 0.07) :
+    \\                        tag < 4.5 ? vec2(0.58, 0.0) :
+    \\                        tag < 5.5 ? vec2(0.76, 0.0) :
+    \\                        tag < 6.5 ? vec2(0.89, 0.0) : vec2(0.24, 0.0);
+    \\        float pores = clamp(0.5 - dot(base, vec3(0.30, 0.59, 0.11)), -0.38, 0.38);
+    \\        finishRM.x += pores * (tag < 6.5 ? 0.19 : 0.04);
+    \\        orm.gb = mix(orm.gb, finishRM, 1.0 - smoothstep(32.0, 74.0, dist));
+    \\    }
+    \\#endif
     \\#ifdef GLOVE_ROUGH
     \\    if (gunMr > 0.2 && gunMr < 0.3) orm.g = GLOVE_ROUGH;
     \\#endif
@@ -4276,6 +4359,9 @@ const lit_fs_light =
     \\#ifdef LIT_LEAF
     \\    if (RAIN_AMOUNT > 0.0) amb *= mix(1.0, (0.35 + 0.65 * ao) * mix(0.42, 1.05, smoothstep(0.06, 0.34, dot(base, vec3(0.3, 0.59, 0.11)))) * (0.8 + 0.25 * n.y), step(0.001, sway));
     \\#endif
+    \\    // The sky volume includes indirect light and can exceed unity.
+    \\    // Preserve that bounce in amb, but visibility and wetness are fractions.
+    \\    float skyOpen = min(ao, 1.0);
     \\    float lift = 0.022 - 0.022 * matteAsphalt;
     \\#ifdef LATE_ROADSIDE_SHADOW
     \\    float vis = sunShadow(n, sway > 0.0 ? max(ndl0 + 0.15, 0.0) : ndl, dist);
@@ -4326,8 +4412,8 @@ const lit_fs_light =
     \\        float missing = 1.0 - (ab.x + ab.y);
     \\        const float favg = 0.04 + 0.96 / 21.0;
     \\        float fms = fss * favg / (1.0 - missing * favg);
-    \\        vec3 diffuse = amb * (fms * missing + lift + alb * (1.0 - fss)) + alb * min(sunL * key, vec3(8.0));
-    \\        vec3 lin = diffuse + (spec + irrN * fss * max(lightLook.z, 0.0));
+    \\        vec3 diffuse = amb * (fms * missing + min(vec3(lift), alb * 0.35) + alb * (1.0 - fss)) + alb * min(sunL * key, vec3(8.0));
+    \\        vec3 lin = diffuse + (spec + irrN * fss * (skyOpen * max(lightLook.z, 0.0)));
     \\        vec3 col = finish(lin, 0.85) + interior;
     \\#ifdef INDOOR_FLAG
     \\        if (indoor < 0.5)
@@ -4341,7 +4427,7 @@ const lit_fs_light =
     \\    float wallFss = wallBrdf.y;
     \\    // The two a004 terms in the split sum cancel. Recover the missing
     \\    // energy from roughness so the pane mask needs no extra varying.
-    \\    float wallDamp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0,n.y)) * ao;
+    \\    float wallDamp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0,n.y)) * skyOpen;
     \\    float wallMissing = 0.495 * (1.0 - 0.23 * wallDamp);
     \\    const float wallFavg = 0.04 + 0.96/21.0;
     \\    float wallFms = wallFss * wallFavg / (1.0-wallMissing*wallFavg);
@@ -4350,8 +4436,8 @@ const lit_fs_light =
     \\#else
     \\    const float wallLift = 0.022;
     \\#endif
-    \\    vec3 wallDiffuse = amb * (wallFms * wallMissing + wallLift + alb * (1.0 - wallFss)) + alb * min(sunL*key,vec3(8.0));
-    \\    vec3 wallShine = sunL * (wallBrdf.x * vis) + irrN * wallFss * max(lightLook.z,0.0);
+    \\    vec3 wallDiffuse = amb * (wallFms * wallMissing + min(vec3(wallLift), alb * 0.35) + alb * (1.0 - wallFss)) + alb * min(sunL*key,vec3(8.0));
+    \\    vec3 wallShine = sunL * (wallBrdf.x * vis) + irrN * wallFss * (skyOpen * max(lightLook.z,0.0));
     \\    vec3 wallLinear = wallDiffuse + wallShine;
     \\#ifdef OLD_WALL
     \\    wallLinear *= 1.0 - 0.22 * wallDamp;
@@ -4366,7 +4452,7 @@ const lit_fs_light =
     \\    // opaque vertex colours and keep the caller's surface.
     \\    float outfit = skinned * step(tint.a, 0.98);
     \\    float rough = mix(clamp(mix(orm.g, tint.a, outfit), 0.08, 1.0), 0.22, roadSheen);
-    \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0,n.y)) * ao;
+    \\    float damp = RAIN_AMOUNT * (0.13 + 0.87 * max(0.0,n.y)) * skyOpen;
     \\#ifdef INDOOR_FLAG
     \\    damp *= 1.0 - indoor;
     \\#endif
@@ -4427,7 +4513,14 @@ const lit_fs_light =
     \\        sunSpec = fs * min(ggxD(n, h, nh, a) * vis2, 64.0) * 3.14159 * sunL * (ndl * vis);
     \\#endif
     \\    }
-    \\#if defined(VIEWMODEL_GUN)
+    \\#if !defined(GL_ES) && (defined(PROP_FIXED) || defined(LIT_PROP) || defined(PROP_SURFACE)) && !defined(LIT_LEAF) && !defined(WALL_VERTEX)
+    \\    // Keep low-angle sun from clipping the coloured finish on broad
+    \\    // metal panels. Scale all channels together to preserve hue.
+    \\    if (sway == 0.0 && tint.a > 0.986 && tint.a < 0.998) {
+    \\        float peak = max(sunSpec.r, max(sunSpec.g, sunSpec.b));
+    \\        sunSpec /= 1.0 + 1.5 * peak * (1.0 - smoothstep(32.0, 74.0, dist));
+    \\    }
+    \\#elif defined(VIEWMODEL_GUN)
     \\    sunSpec /= 1.0 + 1.3 * sunSpec.g;
     \\#elif defined(HAND_SKIN)
     \\    sunSpec /= 1.0 + 3.0 * sunSpec.g;
@@ -4446,23 +4539,32 @@ const lit_fs_light =
     \\#elif defined(HELD_LOOK)
     \\    lift *= 1.0 - steel;
     \\#endif
+    \\    // Limit the neutral fill to the diffuse reflectance of the surface.
+    \\    // A constant white term overwhelms dark joins and bare metal.
+    \\#if defined(LIT_PROP) || defined(PROP_FIXED) || defined(PROP_SURFACE) || (defined(LIT_SOLID) && !defined(TERRAIN_BAKE))
+    \\    vec3 fillFloor = min(vec3(lift), kd * 0.35);
+    \\#else
+    \\    vec3 fillFloor = vec3(lift);
+    \\#endif
     \\#if defined(PACKED_VIEW) || (defined(STATIC_PROP) && defined(NO_RAIN))
     \\    // In splitSum the two a004 terms cancel in ab.x + ab.y.
     \\    // Fold the missing energy into the multiple scattering term.
     \\    float ess = 1.0 - 0.55 * rough;
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
     \\    vec3 fms = fss / (1.0 - (1.0 - ess) * favg) - fss;
-    \\    vec3 diffuse = amb * (fms + lift + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
+    \\    vec3 diffuse = amb * (fms + fillFloor + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
     \\#else
     \\    float ess = ab.x + ab.y;
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
     \\    vec3 fms = fss * favg / (1.0 - (1.0 - ess) * favg);
-    \\    vec3 diffuse = amb * (fms * (1.0 - ess) + lift + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
+    \\    vec3 diffuse = amb * (fms * (1.0 - ess) + fillFloor + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
     \\#endif
-    \\    vec3 envSpec = irrN * fss * max(lightLook.z, 0.0);
+    \\    // Rough surfaces use broad sky irradiance instead of a probe.
+    \\    // Both paths need occlusion, including under roofs and in recesses.
+    \\    vec3 envSpec = irrN * fss * (skyOpen * max(lightLook.z, 0.0));
     \\    if (rough < 0.6 || mtl > 0.05 || gunMr > 0.5 || skinned > 0.0 || sheen > 0.0 || glassAlpha > 0.0 || roadSheen > 0.0) {
     \\        vec3 r = reflect(-v, n);
-    \\        float seen = ao;
+    \\        float seen = skyOpen;
     \\#if defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\        float specOcc = clamp(seen + exp2(-16.0 * a - 1.0) * (nv + seen - 1.0), 0.0, 1.0);
     \\#else
@@ -4496,7 +4598,15 @@ const lit_fs_light =
     \\#ifdef VIEWMODEL_GUN
     \\        envSpec = mirror * (0.45 * max(lightLook.z, 0.0));
     \\#else
-    \\        envSpec = mirror * fss * (open * max(lightLook.z, 0.0));
+    \\        vec3 probeSpec = mirror * fss * (open * max(lightLook.z, 0.0));
+    \\#if !defined(GL_ES) && (defined(LIT_PROP) || defined(PROP_SURFACE)) && !defined(LIT_LEAF)
+    \\        // Fade to the broad lobe before either probe cutoff. Otherwise
+    \\        // grain straddling the roughness threshold outlines each pore.
+    \\        float probeWeight = max(1.0 - smoothstep(0.48, 0.60, rough), smoothstep(0.05, 0.10, mtl));
+    \\        envSpec = mix(envSpec, probeSpec, probeWeight);
+    \\#else
+    \\        envSpec = probeSpec;
+    \\#endif
     \\#endif
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
     \\        vec2 ahead = -v.xz * inversesqrt(max(dot(v.xz, v.xz), 0.0001));
@@ -4556,7 +4666,9 @@ const lit_fs_light =
     \\    vec3 reflected = sunSpec + envSpec;
     \\#endif
     \\#if defined(SURFACE_CLASS) && !defined(NO_RAIN)
-    \\    float film = RAIN_AMOUNT * step(mtl, 0.05);
+    \\    // Material tags fade to matte over distance. Keep rust (0.04)
+    \\    // and enamel (0.07) at their authored response without a hard cut.
+    \\    float film = RAIN_AMOUNT * (1.0 - smoothstep(0.04, 0.07, mtl));
     \\    reflected = mix(reflected, min(reflected, diffuse * 0.5), film);
     \\#endif
     \\    vec3 lin = diffuse + mix(reflected, min(reflected, diffuse * asphaltReflectionCap), matteAsphalt);
@@ -4704,6 +4816,9 @@ const lit_fs_light =
     \\    col = airFog(col, dist);
     \\#endif
     \\    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    finalColor.a += roadFilm;
+    \\#endif
     \\}
 ;
 
@@ -4720,7 +4835,7 @@ const actor_fs_decl =
     \\uniform vec3 actorKey;
     \\uniform vec3 actorRim;
     \\uniform vec4 actorLook;
-    \\uniform vec3 actorSide;
+    \\uniform vec4 actorSide;
     \\uniform vec4 actorForm;
     \\
 ;
@@ -4768,6 +4883,9 @@ const actor_fs_light =
     \\    float ndl0 = dot(n, sunDir);
     \\    float ndl = max(ndl0, 0.0);
     \\    float vis = sunShadow(n, ndl, dist);
+    \\    // sunShadow skips backfaces. Fade only the indirect lift near the
+    \\    // terminator so tiny normal changes cannot toggle fill and sheen.
+    \\    float shadeLift = (1.0 - vis) * smoothstep(0.0, 0.12, ndl);
     \\    float open = skyVis(n);
     \\    vec3 alb = toLinear(base);
     \\    vec3 contact = (tint.rgb * tint.rgb * 0.86 + 0.14) * fold * mix(0.55 + 0.45 * tint.g, 1.0, actorLook.y);
@@ -4799,17 +4917,28 @@ const actor_fs_light =
     \\    vec3 r = reflect(-v, n);
     \\    vec3 around = mix(irrDown, irradiance(r), smoothstep(-0.04 - 0.3 * a, 0.04 + 0.3 * a, r.y)) * (1.0 - 0.5 * polish + glass * 1.1 * smoothstep(-0.02, 0.22, r.y));
     \\    float key = clamp((ndl0 + actorLook.x) / (1.0 + actorLook.x), 0.0, 1.0) * vis;
-    \\    float side = smoothstep(-0.75, 0.85, dot(n, actorSide));
+    \\    float side = smoothstep(-0.75, 0.85, dot(n, actorSide.xyz));
     \\#ifdef GL_ES
     \\    const float hidden = 0.0;
     \\    float brink = side;
     \\#else
     \\    float hidden = (1.0 - smoothstep(0.0, 0.40, key)) * (1.0 - smoothstep(0.055, 0.22, pale));
     \\    float brink = max(side, hidden * smoothstep(-0.35, 0.8, n.y));
+    \\    float lightAngle = clamp(dot(r, actorSide.xyz), 0.0, 1.0);
+    \\    float width = 0.045 + 0.55 * a;
+    \\    float lobe = width / (width + 1.0 - lightAngle);
+    \\    around += irrSH[0] * (lobe * lobe * (1.0 - 0.8 * matte) * (0.78 / width));
     \\#endif
-    \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (irradiance(n) * (open * mix(actorForm.x + 0.85 * hidden, actorForm.y + 0.3 - 0.3 * vis, side) * (1.0 + 0.35 * hidden) * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
+    \\    float fill = mix(actorForm.x + 0.62 * hidden, actorForm.y + 0.3 * shadeLift + 1.1 * hidden, side);
+    \\    vec3 indirect = irradiance(n) * fill;
+    \\#ifndef GL_ES
+    \\    float shade = actorSide.w * hidden;
+    \\    indirect += irrSH[0] * (shade * (1.3 + 0.98 * n.y));
+    \\    around += irrSH[0] * (shade * (1.5 + 1.25 * r.y));
+    \\#endif
+    \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (indirect * (open * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
     \\    float edge = 1.0 - nv;
-    \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, brink) * (1.5 - 0.5 * vis + 1.6 * hidden) * (1.0 - 0.5 * damp));
+    \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, brink) * (1.0 + 0.5 * shadeLift + 1.6 * hidden) * (1.0 - 0.5 * damp));
     \\    vec3 reflected = (around * fss * (open * (1.0 - 0.4 * damp)) + actorKey * sunSpec * (actorForm.w * (1.0 - 0.8 * damp))) * contact.g;
     \\    vec3 lin = (diffuse * (1.0 - 0.3 * damp * matte) + reflected + sheen) * (1.0 - 0.22 * damp);
     \\#ifdef FXSW
@@ -4954,6 +5083,9 @@ const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID
     \\    col = wetSurface(col, n, dist, 1.0, illumination.a);
     \\#endif
     \\    finalColor = vec4(airFog(col, dist), 1.0);
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    finalColor.a += roadFilm;
+    \\#endif
     \\}
 ;
 const lit_fs_terrain = lit_fs_head ++ lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_solid_start ++ "\n" ++ lit_fs_surface ++ "\n" ++ lit_fs_tail;
@@ -6095,7 +6227,17 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\                float ledge = smoothstep(-1.65, 1.65, brink + (swell(vec2(along * 0.4, worldPos.y * 0.5)).x - 0.5) * 2.0);
     \\                vec4 rock = ledge < 1.0 ? faced(vec3(worldPos.x, worldPos.y + 0.12 * max(abs(worldPos.x), abs(worldPos.z)), worldPos.z), n, px, 0.0) : vec4(0.0);
     \\                if (ledge > 0.0) rock = mix(rock, faced(worldPos, n, px, 1.0) * vec4(1.05, 1.05, 1.05, 1.0), ledge);
-    \\                baked = mix(baked, rock.rgb * warmth * rock.a * even * 1.62, scarp);
+    \\                // Keep the photographic grain and its normal response on the
+    \\                // steep walls. The old path faded both out on the cliff.
+    \\                highp vec2 faceUV = vec2(along * 0.125, -worldPos.y * 0.17);
+    \\                float faceLod = max(0.0, log2(0.15 * max(dist, 0.01)));
+    \\                vec3 faceColor = textureLod(terrainLib, vec3(faceUV, 0.0), faceLod).rgb * terrainInvMean[0].rgb;
+    \\                vec2 tilt = textureLod(terrainLib, vec3(faceUV, 1.0), faceLod).rg * 2.0 - 1.0;
+    \\                vec3 rake = vec3(-n.z * tilt.x, -tilt.y, n.x * tilt.x);
+    \\                float lightShift = dot(normalize(n + rake * 0.42) - n, sunDir);
+    \\                vec3 detail = clamp(mix(vec3(1.0), faceColor, 0.66), 0.65, 1.30);
+    \\                detail *= 1.0 + clamp(lightShift * 0.62, -0.16, 0.16);
+    \\                baked = mix(baked, rock.rgb * warmth * (rock.a * 0.78 + 0.22) * even * 1.52 * detail, scarp);
     \\            }
     \\            vec3 talus = mix(vec3(0.700, 0.575, 0.490), vec3(0.765, 0.655, 0.575), swell(worldPos.xz * 0.31).x) * (0.86 + 0.28 * swell(worldPos.xz * vec2(1.3, 1.7)).x);
     \\            baked = mix(baked, talus * vec3(1.07, 1.01, 0.96) * warmth * even * 1.55, scree * 0.85);
@@ -6994,8 +7136,8 @@ const flora_vs_move =
     \\        float grown = clamp((keep * 1.15 - vertexColor.r) / (0.15 * keep), 0.0, 1.0) * smoothstep(62.0, 44.0, far + 8.0 * vertexColor.g);
     \\        float tall = instanceTransform[1].y * vertexPosition.y * grown;
     \\        vec3 face = normalize(mat3(instanceTransform) * vertexNormal * vec3(1.0, 0.0, 1.0));
-    \\        float gust = 0.35 + 0.65 * sin(swayTime * 1.1 + root.x * 0.21 + root.z * 0.17) * sin(swayTime * 0.63 + root.x * 0.07 - root.z * 0.11);
-    \\        vec2 push = vec2(0.32, 0.20) * gust + 0.07 * vec2(sin(swayTime * 3.7 + vertexColor.g * 6.28), cos(swayTime * 3.1 + vertexColor.b * 6.28));
+    \\        float gust = 0.35 + 0.065 * sin(swayTime * 0.56 + root.x * 0.21 + root.z * 0.17);
+    \\        vec2 push = vec2(0.32, 0.20) * gust;
     \\        float t = vertexTexCoord.y;
     \\        float lean = vertexColor.a * 0.75;
     \\        vec2 bend = (face.xz * lean + push) * (t * t * tall);
@@ -7011,8 +7153,8 @@ const flora_vs_move =
     \\#ifndef FLORA_BARK
     \\    if (sway > 0.0) {
     \\        float phase = vertexColor.b * 6.2832 + instanceTransform[1].w * 40.0;
-    \\        float gust = 0.55 + 0.45 * sin(swayTime * 0.7 + wp.x * 0.05 + wp.z * 0.04);
-    \\        wp += vec3(sin(swayTime * 2.3 + phase), 0.7 * sin(swayTime * 3.1 + phase * 1.7), cos(swayTime * 2.0 + phase * 1.3)) * (vertexColor.g * vertexColor.g * 0.045 * gust * sway);
+    \\        float rustle = sin(swayTime * 0.62 + phase) * vertexColor.g * vertexColor.g;
+    \\        wp.xz += vec2(0.003, 0.0018) * (rustle * min(sway, 1.0));
     \\    }
     \\#endif
     \\#endif
@@ -7114,7 +7256,7 @@ const flora_blade_vs =
     \\    float keep = clamp(pow(bladeKeep.x / max(far, 0.1), bladeKeep.y), 0.0, 1.0);
     \\    float order = vertexColor.r;
     \\    float kind = vertexNormal.y;
-    \\    float grown = clamp((keep * 1.15 - order) / (0.15 * keep), 0.0, 1.0) * smoothstep(bladeKeep.z, bladeKeep.z * 0.62, far + 5.0 * vertexColor.g);
+    \\    float grown = clamp((keep * 1.15 - order) / (0.15 * keep), 0.0, 1.0) * (1.0 - smoothstep(bladeKeep.z * 0.62, bladeKeep.z, far + 5.0 * vertexColor.g));
     \\    if (((int(instanceTransform[2].w) >> (spot.y * 4 + spot.x)) & 1) == 0) grown = 0.0;
     \\    if (kind < 0.25 && vertexColor.g > instanceTransform[1].z) grown = 0.0;
     \\    if (kind > 0.25 && vertexColor.g > (kind > 0.6 ? instanceTransform[0].w : instanceTransform[1].x)) grown = 0.0;
@@ -7130,8 +7272,8 @@ const flora_blade_vs =
     \\    float t = kind > 0.75 ? 1.0 : vertexTexCoord.y;
     \\    float tall = instanceTransform[1].y * vertexPosition.y * grown;
     \\    vec2 facing = normalize(instanceTransform[0].xz * vertexNormal.x + instanceTransform[2].xz * vertexNormal.z);
-    \\    float gust = 0.35 + 0.65 * sin(swayTime * 1.1 + root.x * 0.21 + root.z * 0.17) * sin(swayTime * 0.63 + root.x * 0.07 - root.z * 0.11);
-    \\    vec2 push = vec2(0.20, 0.13) * gust + 0.05 * vec2(sin(swayTime * 3.7 + vertexColor.g * 6.28), cos(swayTime * 3.1 + vertexColor.b * 6.28));
+    \\    float gust = 0.35 + 0.065 * sin(swayTime * 0.56 + root.x * 0.21 + root.z * 0.17);
+    \\    vec2 push = vec2(0.20, 0.13) * gust;
     \\    float lean = vertexColor.a * (kind > 0.25 ? 0.3 : 1.0);
     \\    float straighten = smoothstep(6.2, 7.4, far);
     \\    float arch = mix(t * t, t, straighten);
@@ -7152,8 +7294,10 @@ const flora_blade_vs =
     \\    float meadow = lump(root.xz * 0.085) * 0.6 + lump(root.xz * 0.43 + 9.1) * 0.4;
     \\    if (bladeLook.w < 0.5) {
     \\        float value = dot(soil, vec3(0.3, 0.59, 0.11));
-    \\        soil = mix(soil, value * vec3(0.88, 1.16, 0.56), 1.0 - smoothstep(-0.02, 0.025, soil.g - soil.r));
-    \\        soil *= mix(vec3(0.95, 1.00, 0.94), vec3(1.14, 1.10, 0.92), smoothstep(0.32, 0.68, meadow));
+    \\        // Keep tawny patches along paths and the cool green of the
+    \\        // shaded ground. Saturating both made every tip lime yellow.
+    \\        soil = mix(soil, value * vec3(0.93, 1.04, 0.76), 0.36 + 0.32 * (1.0 - smoothstep(-0.02, 0.025, soil.g - soil.r)));
+    \\        soil *= mix(vec3(0.89, 0.96, 1.02), vec3(1.14, 1.04, 0.88), smoothstep(0.32, 0.68, meadow));
     \\    } else if (bladeLook.w < 1.5) {
     \\        float wide2 = lump(root.xz * 0.09);
     \\        float heap = lump(root.xz * 0.47 + 9.1);
@@ -7200,7 +7344,7 @@ const flora_blade_vs =
     \\        float gloss = dot(leaf, normalize(sunDir - dir));
     \\        gloss *= gloss;
     \\        gloss *= gloss;
-    \\        hue += bright * vec3(0.86, 0.96, 0.65) * (gloss * gloss * sun * t * (1.0 - away) * 0.62);
+    \\        hue += bright * vec3(0.93, 0.95, 0.82) * (gloss * gloss * sun * t * (1.0 - away) * 0.38);
     \\        across = vec2(sign(vertexTexCoord.x), (1.0 - away) * (0.38 + 0.62 * sun) * dot(side, sunDir.xz));
     \\    }
     \\    float wet = skyResponse.w;
@@ -10899,7 +11043,6 @@ pub const Renderer = struct {
     ao_strength: f32 = 0.6,
     fx: Post = .{},
     cam_fovy: f32 = 70,
-    ao_done: bool = false,
     vm_pass: bool = false,
     in_post: bool = false,
     environment: *const Environment.Preset = Environment.Id.midday.definition(),
@@ -11232,6 +11375,19 @@ pub const Renderer = struct {
         r.haze = 0;
         r.aerial = @splat(0);
         r.sky_blend = 0;
+
+        if (!assets.mobile) {
+            const air: [2]f32 = switch (shared.terrain.current) {
+                .desert => .{ 0.0033, 46 },
+                .forest => .{ 0.0039, 39 },
+                .islands => .{ 0.0031, 48 },
+                .japan => .{ 0.0029, 45 },
+                .construction => .{ 0.0034, 50 },
+                else => .{ r.fog, 1e9 },
+            };
+            r.fog = air[0];
+            r.fog_start = air[1];
+        }
 
         if (shared.terrain.current == .alpine) {
             r.fog = 0.0042;
@@ -11760,7 +11916,6 @@ pub const Renderer = struct {
         r.sea_time = time;
         r.terrain_wet = @splat(null);
         r.cam_fovy = cam.fovy;
-        r.ao_done = false;
         car_dirty = @splat(true);
         r.car_look_bound = @splat(null);
         r.cut_inst_bound = null;
@@ -11792,6 +11947,28 @@ pub const Renderer = struct {
         const planes: [2]f32 = @import("jetmode.zig").planes() orelse if (bigground.active()) bigground.clip(.{ .x = view[0], .y = view[1], .z = view[2] }) else .{ near_plane, far_plane };
         rlgl.rlSetClipPlanes(planes[0], planes[1]);
         rl.BeginMode3D(cam);
+        if (!assets.mobile and r.in_post) {
+            r.fx.planes = planes;
+            r.fx.reflect_road = shared.terrain.current == .neon_race and !strain.plain;
+            const proj = rlgl.rlGetMatrixProjection();
+            r.fx.focal_pixels = 0.5 * proj.m5 * @as(f32, @floatFromInt(r.fx.h));
+            r.fx.motion_axis = .{ 0, 0, 0 };
+            const race_view = switch (shared.terrain.current) {
+                .neon_race, .forest_race, .desert_race => speed_blur > 0,
+                else => false,
+            };
+            if (r.fx.reflect_road or race_view) {
+                const mv = rlgl.rlGetMatrixModelview();
+                if (race_view) {
+                    // Camera-space displacement during a short exposure.
+                    const x = road_run[0];
+                    const z = road_run[1];
+                    r.fx.motion_axis = .{ 0.5 * proj.m0 * (mv.m0 * x + mv.m8 * z), 0.5 * proj.m5 * (mv.m1 * x + mv.m9 * z), -(mv.m2 * x + mv.m10 * z) };
+                }
+                r.fx.road_up = .{ mv.m4, mv.m5, -mv.m6 };
+                r.fx.road_proj = .{ 1 / proj.m0, 1 / proj.m5 };
+            }
+        }
         // The clear basin uses the colour of the distant mesas below the
         // panorama. Its fog and aerial terms remain zero.
         const photo_haze = if (photo.sky) |s| s.haze else null;
@@ -14113,11 +14290,18 @@ pub const Renderer = struct {
             if (prog.tint >= 0) rlgl.rlSetUniform(prog.tint, &p.tints, rl.SHADER_UNIFORM_VEC4, 3);
         }
 
+        var active_tint = tinted;
         for (model.meshes[0..parts], model.meshMaterial[0..parts]) |part, index| {
             var material = model.materials[@intCast(index)];
 
             material.shader = prog.shader;
-            if (tinted > 0 and index == @import("outfit.zig").slot) litUniform(prog.tinted, &@as(f32, 0), rl.SHADER_UNIFORM_FLOAT);
+            // DrawMesh releases the program. Bind it again on material
+            // transitions so body paint never samples the outfit's UVs.
+            const tint: f32 = if (index == @import("outfit.zig").slot) 0 else tinted;
+            if (active_tint != tint) {
+                rl.SetShaderValue(prog.shader, prog.tinted, &tint, rl.SHADER_UNIFORM_FLOAT);
+                active_tint = tint;
+            }
             tally(part, 1);
             rl.DrawMesh(part, material, transform);
         }
@@ -14234,12 +14418,12 @@ pub const Renderer = struct {
         if (r.stage == null and (night or neoncity.active())) {
             const city = neoncity.active();
             const sky = @max(luminance(irr[0]), 0);
-            const bounce = @max(0, 0.18 - sky) * 0.86;
+            const bounce = @max(0, 0.23 - sky) * 0.9;
             const grey = luminance(key);
             const lift = std.math.clamp(0.48 / @max(grey, 0.001), 1, 1.45);
             for (&key, &irr[0], [3]f32{ 0.85, 0.94, 1.0 }) |*direct, *ambient, tint| {
                 direct.* = std.math.lerp(direct.*, grey, 0.22) * lift;
-                ambient.* = std.math.lerp(ambient.*, sky, if (city) @as(f32, 0.12) else 0.24) + bounce * tint;
+                ambient.* = std.math.lerp(ambient.*, sky, if (city) @as(f32, 0.38) else 0.24) + bounce * tint;
             }
             if (city) {
                 var axis = Vec3{ .x = luminance(irr[1]), .y = luminance(irr[2]), .z = luminance(irr[3]) };
@@ -14247,7 +14431,16 @@ pub const Renderer = struct {
                 const dir = axis.scale(1 / @max(axis.length(), 0.06));
                 side = .{ dir.x, dir.y, dir.z };
             }
-            form = .{ 0.36, 1.54, 0.16, 1.14 };
+            form = if (city) .{ 0.21, 1.26, 0.16, 1.14 } else .{ 0.38, 1.75, 0.16, 1.14 };
+        }
+
+        if (r.stage == null and shared.terrain.current == .alpine) {
+            const snow = @max(0, luminance(irr[0]) - luminance(irrDown(irr)) * 0.5);
+            for (&irr[0], &irr[2], [3]f32{ 0.72, 0.86, 1.0 }) |*ambient, *vertical, tint| {
+                const reflected = snow * tint * 0.46;
+                ambient.* += reflected;
+                vertical.* -= reflected;
+            }
         }
 
         for (&irr) |*row| {
@@ -14278,7 +14471,9 @@ pub const Renderer = struct {
 
         litUniform(prog.key, &key, rl.SHADER_UNIFORM_VEC3);
         litUniform(prog.rim, &rim, rl.SHADER_UNIFORM_VEC3);
-        litUniform(prog.side, &side, rl.SHADER_UNIFORM_VEC3);
+        const indirect: f32 = if (r.stage != null or neoncity.active()) 0 else if (night) 0.85 else 1;
+        const sky_side = [4]f32{ side[0], side[1], side[2], indirect };
+        litUniform(prog.side, &sky_side, rl.SHADER_UNIFORM_VEC4);
         litUniform(prog.form, &form, rl.SHADER_UNIFORM_VEC4);
         litUniform(prog.locs.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
         if (prog.locs.irr_sh >= 0) rlgl.rlSetUniform(prog.locs.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
@@ -15134,20 +15329,9 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_open, rl.GetShaderLocation(r.lit_open, "courtyard"), &flat, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, rl.GetShaderLocation(r.lit_inst, "courtyard"), &flat, rl.SHADER_UNIFORM_FLOAT);
 
-        if (r.in_post) {
-            r.fx.resolve();
-
-            if (r.ssao) {
-                r.fx.ambientOcclusion(r.cam_fovy);
-                r.ao_done = true;
-            }
-
-            r.vm_pass = true;
-            r.fx.bindScene();
-            rlgl.rlEnableDepthTest();
-            rlgl.rlEnableDepthMask();
-            rlgl.rlEnableBackfaceCulling();
-        }
+        // Foreground depth is confined to the first 5% of the depth range.
+        // Resolve once after it is drawn and reject it in the contact pass.
+        if (r.in_post) r.vm_pass = true;
 
         r.drawing_viewmodel = true;
         r.heldLight(true);
@@ -15186,12 +15370,15 @@ pub const Renderer = struct {
 
         if (!r.in_post) return;
 
-        r.fx.resolve();
+        if (!r.fx.resolve()) {
+            r.in_post = false;
+            speed_blur = 0;
+            return;
+        }
         rlgl.rlDisableFramebuffer();
 
-        if (r.ssao and !r.ao_done) r.fx.ambientOcclusion(r.cam_fovy);
-
-        var tint = r.grade_tint;
+        // Sky and material shaders already applied the weather grade.
+        var tint = [3]f32{ 1, 1, 1 };
         if (shared.terrain.sea()) |s| {
             if (cull_eye.y < s.level and shared.terrain.waterSurface(cull_eye.x, cull_eye.z) != null) {
                 const k = shared.terrain.smooth(0, 0.28, s.level - cull_eye.y);
@@ -15201,9 +15388,7 @@ pub const Renderer = struct {
             }
         }
         r.fx.finish(.{
-            .exposure = r.exposure,
-            .tint = tint,
-            .sat = r.grade_sat,
+            .water_tint = tint,
             .bloom = if (r.bloom) r.bloom_strength * bloom_k else 0,
             .ao = if (r.ssao) r.ao_strength else 0,
             .vm_mask = r.vm_pass,
@@ -15567,77 +15752,6 @@ const post_vs =
     \\}
 ;
 
-const post_lin =
-    \\uniform vec2 clip;
-    \\float lin(float d) {
-    \\    float z = d * 2.0 - 1.0;
-    \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - z * (clip.y - clip.x));
-    \\}
-    \\
-;
-
-const ssao_fs = "#version 330\nin vec2 uv;\nout vec4 finalColor;\nuniform sampler2D depthTex;\nuniform vec2 proj;\nuniform float radius;\nuniform float gain;\n" ++ post_lin ++
-    \\vec3 viewAt(vec2 p) {
-    \\    float l = lin(texture(depthTex, p).r);
-    \\    return vec3((p * 2.0 - 1.0) * proj * l, -l);
-    \\}
-    \\void main() {
-    \\    float d = texture(depthTex, uv).r;
-    \\    if (d >= 0.99999) {
-    \\        finalColor = vec4(1.0);
-    \\        return;
-    \\    }
-    \\    vec3 p = viewAt(uv);
-    \\    vec3 cn = cross(dFdx(p), dFdy(p));
-    \\    if (dot(cn, cn) < 1e-14) {
-    \\        finalColor = vec4(1.0);
-    \\        return;
-    \\    }
-    \\    vec3 n = normalize(cn);
-    \\    if (dot(n, -p) < 0.0) n = -n;
-    \\    float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    \\    vec3 rv = vec3(cos(rot), sin(rot), 0.0);
-    \\    vec3 t = normalize(rv - n * dot(rv, n));
-    \\    vec3 b = cross(n, t);
-    \\    float rad = radius * clamp(-p.z * 0.08 + 0.6, 0.6, 2.0);
-    \\    float occ = 0.0;
-    \\    for (int i = 0; i < 14; i++) {
-    \\        float fi = float(i);
-    \\        float r = (fi + 0.5) / 14.0;
-    \\        float a = fi * 2.39996;
-    \\        vec3 dir = vec3(cos(a) * r, sin(a) * r, sqrt(max(1.0 - r * r, 0.0)));
-    \\        float k = mix(0.12, 1.0, (fi / 14.0) * (fi / 14.0));
-    \\        vec3 s = p + (t * dir.x + b * dir.y + n * dir.z) * rad * k;
-    \\        vec2 q = (s.xy / -s.z) / proj * 0.5 + 0.5;
-    \\        if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
-    \\        float sz = -lin(texture(depthTex, q).r);
-    \\        float range = smoothstep(0.0, 1.0, rad / max(abs(p.z - sz), 1e-3));
-    \\        occ += (sz >= s.z + 0.025 * (-p.z * 0.02 + 1.0) ? 1.0 : 0.0) * range;
-    \\    }
-    \\    float ao = 1.0 - clamp(occ / 14.0 * gain, 0.0, 1.0);
-    \\    ao = mix(ao, 1.0, smoothstep(70.0, 140.0, -p.z));
-    \\    finalColor = vec4(vec3(pow(clamp(ao, 0.0, 1.0), 1.8)), 1.0);
-    \\}
-;
-
-const blur_fs = "#version 330\nin vec2 uv;\nout vec4 finalColor;\nuniform sampler2D aoTex;\nuniform sampler2D depthTex;\nuniform vec2 dir;\n" ++ post_lin ++
-    \\void main() {
-    \\    float center = lin(texture(depthTex, uv).r);
-    \\    float sum = 0.0;
-    \\    float wsum = 0.0;
-    \\    for (int i = -4; i <= 4; i++) {
-    \\        vec2 o = uv + dir * float(i);
-    \\        float dz = lin(texture(depthTex, o).r) - center;
-    \\        float w = exp(-float(i * i) / 10.0) * exp(-dz * dz / (0.0015 * center * center + 0.004));
-    \\        sum += texture(aoTex, o).r * w;
-    \\        wsum += w;
-    \\    }
-    \\    float bl = sum / max(wsum, 1e-4);
-    \\    if (isnan(bl) || isinf(bl)) bl = 1.0;
-    \\    finalColor = vec4(vec3(bl), 1.0);
-    \\}
-;
-
 const down_fs =
     \\#version 330
     \\in vec2 uv;
@@ -15709,42 +15823,90 @@ const composite_fs =
     \\out vec4 finalColor;
     \\uniform sampler2D texture0;
     \\uniform sampler2D depthTex;
-    \\uniform sampler2D aoTex;
+    \\uniform vec3 contactParams;
     \\uniform sampler2D bloomTex;
-    \\uniform float exposure;
-    \\uniform vec3 gradeTint;
-    \\uniform float gradeSat;
+    \\uniform vec3 waterTint;
     \\uniform float bloomStrength;
     \\uniform float aoStrength;
     \\uniform float rawOut;
     \\uniform float vmMask;
     \\uniform float sharpen;
     \\uniform float speedBlur;
+    \\uniform vec3 motionAxis;
+    \\uniform vec3 roadUp;
+    \\uniform vec2 roadProj;
     \\uniform vec2 clip;
     \\float lin(float d) {
     \\    float z = d * 2.0 - 1.0;
     \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - z * (clip.y - clip.x));
     \\}
-    \\float upAO() {
-    \\    vec2 size = vec2(textureSize(aoTex, 0));
-    \\    vec2 st = uv * size - 0.5;
-    \\    vec2 base = floor(st);
-    \\    vec2 f = st - base;
-    \\    float dc = lin(texture(depthTex, uv).r);
-    \\    float sum = 0.0;
-    \\    float wsum = 0.0;
-    \\    for (int i = 0; i < 4; i++) {
-    \\        vec2 o = vec2(float(i % 2), float(i / 2));
-    \\        vec2 q = (base + o + 0.5) / size;
-    \\        float bw = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y);
-    \\        float dq = lin(texture(depthTex, q).r);
-    \\        float w = bw * (1.0 / (0.0005 + abs(dq - dc) / max(dc, 0.1)));
-    \\        float a = texture(aoTex, q).r;
-    \\        if (isnan(a) || isinf(a)) a = 1.0;
-    \\        sum += a * w;
-    \\        wsum += w;
+    \\// The ray is linear in screen position and reciprocal depth. Stop at
+    \\// the first visible surface, leaving the environment on misses.
+    \\vec3 streetReflection(float film) {
+    \\    float z = lin(texture(depthTex, uv).r);
+    \\    vec3 incident = vec3((uv * 2.0 - 1.0) * roadProj, 1.0);
+    \\    vec3 ray = reflect(incident, roadUp);
+    \\    if (z > 68.0 || ray.z < 0.05) return vec3(0.0);
+    \\    vec2 end = 0.5 + 0.5 * ray.xy / (ray.z * roadProj);
+    \\    vec2 stepUV = end - uv;
+    \\    float last = 0.0;
+    \\    for (int k = 1; k <= 9; ++k) {
+    \\        float t = float(k) * 0.105;
+    \\        vec2 q = uv + stepUV * t;
+    \\        if (any(greaterThan(abs(q - 0.5), vec2(0.5)))) break;
+    \\        float scene = lin(texture(depthTex, q).r);
+    \\        if (scene > z + 0.10 && scene * (1.0 - t) < z) {
+    \\            // A facade is locally vertical. Reproject its depth to put
+    \\            // the reflected sill against the same curb as the original.
+    \\            float hit = clamp(1.0 - z / scene, last, t);
+    \\            q = uv + stepUV * hit;
+    \\            float delta = lin(texture(depthTex, q).r);
+    \\            float valid = 1.0 - smoothstep(0.07, 0.32, abs(delta / scene - 1.0));
+    \\            float border = 0.5 - max(abs(q.x - 0.5), abs(q.y - 0.5));
+    \\            // Fade a depth discontinuity before a coarse march step
+    \\            // runs off the projected facade and catches a foreground curb.
+    \\            float reprojection = abs(1.0 - z / max(delta, 0.1) - hit);
+    \\            valid *= 1.0 - smoothstep(0.018, 0.093, reprojection);
+    \\            vec2 spread = stepUV * (0.015 + 0.046 * (1.0 - film));
+    \\            q += spread * ((film - 0.6) * 1.45);
+    \\            // Average radiance, not encoded colour. A thin neon strip should
+    \\            // still cast light when the neighbouring samples see a dark wall.
+    \\            vec3 core = max(texture(texture0, q).rgb - 0.046, 0.0);
+    \\            vec3 upper = max(texture(texture0, q + spread).rgb - 0.046, 0.0);
+    \\            vec3 lower = max(texture(texture0, q - spread).rgb - 0.046, 0.0);
+    \\            vec3 lamp = core * core * 0.46 + (upper * upper + lower * lower) * 0.27;
+    \\            float weight = smoothstep(0.0, 0.055, border) * valid * (1.0 - smoothstep(38.0, 68.0, z));
+    \\            // Fresnel falloff softens the near end of the reflection, where
+    \\            // a steep ray runs out of visible facade above the screen.
+    \\            float incidence = abs(dot(roadUp, normalize(incident)));
+    \\            weight *= (1.0 - smoothstep(0.23, 0.64, incidence)) * (1.0 - smoothstep(0.78, 0.946, hit));
+    \\            return lamp * (weight * film * 0.82);
+    \\        }
+    \\        last = t;
     \\    }
-    \\    return wsum > 0.0 ? sum / wsum : 1.0;
+    \\    return vec3(0.0);
+    \\}
+    \\// A depth ramp on a flat wall cancels between opposite taps. Only
+    \\// nearby concavities shade the receiver. Never sample across the gun.
+    \\float contactTap(vec2 q, float z, float radius) {
+    \\    float d = texture(depthTex, q).r;
+    \\    float v = (z - lin(d)) / radius;
+    \\    return clamp(v, -1.0, 1.0) * (1.0 - smoothstep(0.6, 1.4, abs(v))) * step(0.055, d);
+    \\}
+    \\float contactShade() {
+    \\    float d = texture(depthTex, uv).r;
+    \\    float z = lin(d);
+    \\    if (z > 70.0 || (vmMask > 0.5 && d <= 0.055)) return 1.0;
+    \\    vec2 px = 1.0 / vec2(textureSize(depthTex, 0));
+    \\    float r = clamp(contactParams.x * contactParams.y / max(z, 0.5), 2.0, 17.0);
+    \\    float sum = 0.0;
+    \\    const vec2 taps[4] = vec2[4](vec2(0.39,0.0), vec2(0.0,0.39), vec2(0.71,0.71), vec2(0.71,-0.71));
+    \\    for (int i=0; i<4; ++i) {
+    \\        vec2 o = taps[i] * px * r;
+    \\        float pair = contactTap(uv + o, z, contactParams.x) + contactTap(uv - o, z, contactParams.x);
+    \\        sum += max(pair - 0.032, 0.0);
+    \\    }
+    \\    return 1.0 - min(sum * (0.105 * contactParams.z), 0.58) * (1.0 - smoothstep(26.0,70.0,z));
     \\}
     \\void main() {
     \\    vec3 c = texture(texture0, uv).rgb;
@@ -15754,9 +15916,21 @@ const composite_fs =
     \\    if (speedBlur > 0.0) {
     \\        vec2 d = uv - vec2(0.5, 0.55);
     \\        float edge = smoothstep(0.2, 0.65, length(d * vec2(1.5, 1.0))) * speedBlur;
+    \\        vec2 trail = d * (0.015 * edge);
+    \\        if (dot(motionAxis, motionAxis) > 0.0001) {
+    \\            // The car travels with the camera. Protect its silhouette and the
+    \\            // horizon while nearby rails and kerbs sweep through the periphery.
+    \\            vec2 fromCar = (uv - vec2(0.5, 0.32)) * vec2(1.55, 1.0);
+    \\            float outside = smoothstep(0.23, 0.39, length(fromCar));
+    \\            float depth = lin(texture(depthTex, uv).r);
+    \\            vec2 travel = (uv - 0.5) * motionAxis.z - motionAxis.xy;
+    \\            float exposure = min(0.052, 0.50 / max(depth, 1.0));
+    \\            trail = travel * (exposure * outside * speedBlur);
+    \\            edge = dot(trail, trail) * 30000.0;
+    \\        }
     \\        if (edge > 0.01) {
     \\            vec3 acc = c;
-    \\            for (int i = 1; i < 6; i++) acc += clamp(texture(texture0, uv - d * (float(i) * 0.003 * edge)).rgb, 0.0, 24.0);
+    \\            for (int i = 1; i < 6; i++) acc += clamp(texture(texture0, uv - trail * (float(i) * 0.2)).rgb, 0.0, 24.0);
     \\            c = acc / 6.0;
     \\        }
     \\    }
@@ -15775,13 +15949,22 @@ const composite_fs =
     \\    }
     \\    vec3 lin = pow(clamp(c, 0.0, 1.0), vec3(2.2));
     \\    if (aoStrength > 0.0) {
-    \\        float a = clamp(upAO(), 0.0, 1.0);
-    \\        if (vmMask > 0.5 && texture(depthTex, uv).r < 0.99999) a = 1.0;
+    \\        float a = contactShade();
     \\        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     \\        lin *= mix(1.0, a, aoStrength * (1.0 - 0.75 * smoothstep(0.12, 0.55, lum)));
     \\    }
-    \\    if (bloomStrength > 0.0) lin += texture(bloomTex, uv).rgb * bloomStrength;
-    \\    c = pow(max(lin, vec3(0.0)), vec3(1.0 / 2.2));
+    \\    if (roadProj.x > 0.0) {
+    \\        float film = texture(texture0, uv).a - 1.0;
+    \\        if (film > 0.01) lin += streetReflection(min(film, 1.0));
+    \\    }
+    \\    // A soft shoulder keeps bright surfaces textured under the glare.
+    \\    float value = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    \\    float mid = smoothstep(0.024, 0.36, value);
+    \\    vec3 balance = mix(vec3(0.89, 0.96, 1.08), vec3(1.045, 1.007, 0.954), mid);
+    \\    lin *= mix(balance, vec3(1.0), smoothstep(0.42, 0.92, value));
+    \\    lin *= 0.89 + 0.28 * mid - 0.21 * smoothstep(0.34, 0.96, value);
+    \\    if (bloomStrength > 0.0) lin += texture(bloomTex, uv).rgb * bloomStrength * (1.0 - 0.78 * lin);
+    \\    c = pow(max(lin * waterTint, vec3(0.0)), vec3(1.0 / 2.2));
     \\    c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
     \\    finalColor = vec4(c, 1.0);
     \\}
@@ -15822,9 +16005,7 @@ const Target = struct {
 };
 
 pub const Finish = struct {
-    exposure: f32,
-    tint: [3]f32,
-    sat: f32,
+    water_tint: [3]f32,
     bloom: f32,
     ao: f32,
     vm_mask: bool,
@@ -15834,6 +16015,15 @@ pub const Finish = struct {
 const bloom_levels = 5;
 
 pub const Post = struct {
+    focal_pixels: f32 = 0,
+    destination: c_uint = 0,
+    planes: [2]f32 = .{ near_plane, far_plane },
+    active_samples: c_int = 0,
+    target_failed: bool = false,
+    motion_axis: [3]f32 = .{ 0, 0, 0 },
+    reflect_road: bool = false,
+    road_up: [3]f32 = .{ 0, 1, 0 },
+    road_proj: [2]f32 = .{ 0, 0 },
     loaded: bool = false,
     w: c_int = 0,
     h: c_int = 0,
@@ -15847,11 +16037,8 @@ pub const Post = struct {
     ms_color: c_uint = 0,
     ms_depth: c_uint = 0,
     samples: c_int = 4,
-    ao: [2]Target = .{ .{}, .{} },
     blooms: [bloom_levels]Target = @splat(.{}),
     ldr: Target = .{},
-    ssao_sh: rl.Shader = undefined,
-    blur_sh: rl.Shader = undefined,
     down_sh: rl.Shader = undefined,
     up_sh: rl.Shader = undefined,
     comp_sh: rl.Shader = undefined,
@@ -15864,8 +16051,6 @@ pub const Post = struct {
         if (sw < 8 or sh < 8) return false;
 
         if (!p.loaded) {
-            p.ssao_sh = shader(post_vs, ssao_fs);
-            p.blur_sh = shader(post_vs, blur_fs);
             p.down_sh = shader(post_vs, down_fs);
             p.up_sh = shader(post_vs, up_fs);
             p.comp_sh = shader(post_vs, composite_fs);
@@ -15873,7 +16058,10 @@ pub const Post = struct {
             p.loaded = true;
         }
 
-        if (sw == p.sw and sh == p.sh and scale == p.scale and p.scene_fbo != 0) return true;
+        if (sw == p.sw and sh == p.sh and scale == p.scale and p.samples == p.active_samples) {
+            if (p.target_failed) return false;
+            if (p.scene_fbo != 0) return true;
+        }
 
         p.release();
         p.sw = sw;
@@ -15899,25 +16087,34 @@ pub const Post = struct {
         rlgl.rlFramebufferAttach(p.scene_fbo, p.scene_color, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
         glBindFramebuffer(gl_framebuffer, p.scene_fbo);
         glFramebufferTexture2D(gl_framebuffer, gl_depth_attachment, gl_texture_2d, p.scene_depth, 0);
-        _ = rlgl.rlFramebufferComplete(p.scene_fbo);
+        const complete = rlgl.rlFramebufferComplete(p.scene_fbo);
         rlgl.rlDisableFramebuffer();
 
+        p.active_samples = p.samples;
+        p.target_failed = false;
+        if (!complete or p.scene_depth == 0 or p.scene_color == 0 or p.scene_fbo == 0) return p.failTarget();
         if (p.samples > 1) p.loadMultisample();
-
-        for (&p.ao) |*t| t.* = target(@divTrunc(p.w, 2), @divTrunc(p.h, 2), rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 
         var bw = @divTrunc(p.w, 2);
         var bh = @divTrunc(p.h, 2);
 
         for (&p.blooms) |*t| {
-            t.* = target(@max(bw, 2), @max(bh, 2), hdr);
+            t.* = target(@max(bw, 2), @max(bh, 2), hdr) orelse return p.failTarget();
             bw = @divTrunc(bw, 2);
             bh = @divTrunc(bh, 2);
         }
 
-        p.ldr = target(sw, sh, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        p.ldr = target(sw, sh, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) orelse return p.failTarget();
 
         return true;
+    }
+
+    fn failTarget(p: *Post) bool {
+        std.log.warn("Incomplete post-process target at {d}x{d}, drawing directly", .{ p.w, p.h });
+        p.release();
+        p.target_failed = true;
+        glBindFramebuffer(gl_framebuffer, p.destination);
+        return false;
     }
 
     fn loadMultisample(p: *Post) void {
@@ -15950,34 +16147,41 @@ pub const Post = struct {
         p.ms_depth = 0;
     }
 
-    pub fn resolve(p: *Post) void {
-        if (p.ms_fbo == 0) return;
+    pub fn resolve(p: *Post) bool {
+        if (p.ms_fbo == 0) return true;
 
         rlgl.rlDrawRenderBatchActive();
+        // Only a failure of this resolve should disable multisampling.
+        while (glGetError() != 0) {}
         glBindFramebuffer(gl_read_framebuffer, p.ms_fbo);
         glBindFramebuffer(gl_draw_framebuffer, p.scene_fbo);
         glBlitFramebuffer(0, 0, p.w, p.h, 0, 0, p.w, p.h, gl_color_buffer_bit | gl_depth_buffer_bit, gl_nearest);
 
-        if (glGetError() != 0) {
+        const err = glGetError();
+        if (err != 0) {
+            // A depth resolve can fail even when colour works. Present this
+            // frame directly instead of compositing last frame's textures.
+            glBindFramebuffer(gl_draw_framebuffer, p.destination);
+            glBlitFramebuffer(0, 0, p.w, p.h, 0, 0, p.w, p.h, gl_color_buffer_bit, gl_nearest);
+            std.log.warn("MSAA resolve failed (0x{x}), colour fallback status 0x{x}", .{ err, glGetError() });
             glBindFramebuffer(gl_framebuffer, 0);
             p.dropMultisample();
-
-            return;
+            rlgl.rlViewport(0, 0, p.sw, p.sh);
+            return false;
         }
 
         glBindFramebuffer(gl_framebuffer, 0);
+        return true;
     }
 
     fn release(p: *Post) void {
-        if (p.scene_fbo == 0) return;
-
         p.dropMultisample();
 
-        rlgl.rlUnloadFramebuffer(p.scene_fbo);
-        rlgl.rlUnloadTexture(p.scene_color);
-        rlgl.rlUnloadTexture(p.scene_depth);
-
-        for (&p.ao) |*t| drop(t);
+        // rlUnloadFramebuffer owns its attached depth texture.
+        if (p.scene_fbo != 0) rlgl.rlUnloadFramebuffer(p.scene_fbo) else if (p.scene_depth != 0) rlgl.rlUnloadTexture(p.scene_depth);
+        if (p.scene_color != 0) rlgl.rlUnloadTexture(p.scene_color);
+        p.scene_color = 0;
+        p.scene_depth = 0;
 
         for (&p.blooms) |*t| drop(t);
 
@@ -15991,41 +16195,6 @@ pub const Post = struct {
         rlgl.rlViewport(0, 0, p.w, p.h);
     }
 
-    pub fn ambientOcclusion(p: *Post, fovy: f32) void {
-        const tan_half = @tan(fovy * std.math.pi / 360);
-        const aspect = @as(f32, @floatFromInt(p.w)) / @as(f32, @floatFromInt(p.h));
-        const proj = [2]f32{ tan_half * aspect, tan_half };
-        const clip = [2]f32{ near_plane, far_plane };
-        const radius: f32 = ao_radius;
-        const a = p.ao[0];
-        const b = p.ao[1];
-        const tx = 1 / @as(f32, @floatFromInt(a.w));
-        const ty = 1 / @as(f32, @floatFromInt(a.h));
-
-        begin(p.ssao_sh, a);
-        sampler(p.ssao_sh, "depthTex", p.scene_depth);
-        vec2(p.ssao_sh, "proj", proj);
-        vec2(p.ssao_sh, "clip", clip);
-        float(p.ssao_sh, "radius", radius);
-        float(p.ssao_sh, "gain", ao_gain);
-        quad();
-
-        begin(p.blur_sh, b);
-        sampler(p.blur_sh, "aoTex", a.tex);
-        sampler(p.blur_sh, "depthTex", p.scene_depth);
-        vec2(p.blur_sh, "dir", .{ tx, 0 });
-        vec2(p.blur_sh, "clip", clip);
-        quad();
-
-        begin(p.blur_sh, a);
-        sampler(p.blur_sh, "aoTex", b.tex);
-        sampler(p.blur_sh, "depthTex", p.scene_depth);
-        vec2(p.blur_sh, "dir", .{ 0, ty });
-        vec2(p.blur_sh, "clip", clip);
-        quad();
-        done();
-    }
-
     pub fn finish(p: *Post, f: Finish) void {
         if (f.bloom > 0) {
             var src_tex = p.scene_color;
@@ -16037,7 +16206,7 @@ pub const Post = struct {
                 sampler(p.down_sh, "src", src_tex);
                 vec2(p.down_sh, "texel", .{ 1 / @as(f32, @floatFromInt(src_w)), 1 / @as(f32, @floatFromInt(src_h)) });
                 float(p.down_sh, "prefilter", if (i == 0) 1 else 0);
-                float(p.down_sh, "threshold", bloom_threshold);
+                float(p.down_sh, "threshold", if (p.reflect_road) 0.54 * bloom_threshold else 0.82 * bloom_threshold);
                 quad();
                 src_tex = t.tex;
                 src_w = t.w;
@@ -16063,33 +16232,34 @@ pub const Post = struct {
             rlgl.rlDisableColorBlend();
         }
 
-        const out: Target = if (f.fxaa) p.ldr else .{ .w = p.sw, .h = p.sh };
+        const out: Target = if (f.fxaa) p.ldr else .{ .fbo = p.destination, .w = p.sw, .h = p.sh };
 
         begin(p.comp_sh, out);
         main_tex = p.scene_color;
         sampler(p.comp_sh, "depthTex", p.scene_depth);
-        sampler(p.comp_sh, "aoTex", p.ao[0].tex);
         sampler(p.comp_sh, "bloomTex", p.blooms[0].tex);
-        float(p.comp_sh, "exposure", f.exposure);
-        vec3(p.comp_sh, "gradeTint", f.tint);
-        float(p.comp_sh, "gradeSat", f.sat);
-        float(p.comp_sh, "bloomStrength", f.bloom);
+        vec3(p.comp_sh, "waterTint", f.water_tint);
+        vec2(p.comp_sh, "roadProj", if (p.reflect_road) p.road_proj else .{ 0, 0 });
+        if (p.reflect_road) vec3(p.comp_sh, "roadUp", p.road_up);
+        float(p.comp_sh, "bloomStrength", if (p.reflect_road) 3.6 * f.bloom else 1.65 * f.bloom);
         float(p.comp_sh, "aoStrength", f.ao);
+        vec3(p.comp_sh, "contactParams", .{ @max(0.02, ao_radius * 0.43), p.focal_pixels, ao_gain });
         float(p.comp_sh, "rawOut", if (gun_albedo >= 2) 1 else 0);
         if (gun_albedo >= 1 and !albedo_logged) {
             albedo_logged = true;
-            std.debug.print("GUNALBEDO exposure {d:.3} sat {d:.3} tint {d:.3} {d:.3} {d:.3} bloom {d:.3} ao {d:.3}\n", .{ f.exposure, f.sat, f.tint[0], f.tint[1], f.tint[2], f.bloom, f.ao });
+            std.debug.print("GUNALBEDO water tint {d:.3} {d:.3} {d:.3} bloom {d:.3} ao {d:.3}\n", .{ f.water_tint[0], f.water_tint[1], f.water_tint[2], f.bloom, f.ao });
         }
         float(p.comp_sh, "vmMask", if (f.vm_mask) 1 else 0);
-        float(p.comp_sh, "sharpen", sharpen_amount);
-        float(p.comp_sh, "speedBlur", speed_blur);
+        float(p.comp_sh, "sharpen", @min(0.068, sharpen_amount));
+        float(p.comp_sh, "speedBlur", if (p.destination == 0) speed_blur else 0);
+        if (speed_blur > 0) vec3(p.comp_sh, "motionAxis", p.motion_axis);
 
         speed_blur = 0;
-        vec2(p.comp_sh, "clip", .{ near_plane, far_plane });
+        vec2(p.comp_sh, "clip", p.planes);
         quad();
 
         if (f.fxaa) {
-            begin(p.fxaa_sh, .{ .w = p.sw, .h = p.sh });
+            begin(p.fxaa_sh, .{ .fbo = p.destination, .w = p.sw, .h = p.sh });
             sampler(p.fxaa_sh, "src", p.ldr.tex);
             vec2(p.fxaa_sh, "texel", .{ 1 / @as(f32, @floatFromInt(p.sw)), 1 / @as(f32, @floatFromInt(p.sh)) });
             quad();
@@ -16108,7 +16278,7 @@ fn filter(tex: c_uint) void {
     rlgl.rlTextureParameters(tex, rlgl.RL_TEXTURE_WRAP_T, rlgl.RL_TEXTURE_WRAP_CLAMP);
 }
 
-fn target(w: c_int, h: c_int, format: c_int) Target {
+fn target(w: c_int, h: c_int, format: c_int) ?Target {
     const fbo = rlgl.rlLoadFramebuffer();
 
     rlgl.rlEnableFramebuffer(fbo);
@@ -16117,10 +16287,15 @@ fn target(w: c_int, h: c_int, format: c_int) Target {
 
     filter(tex);
     rlgl.rlFramebufferAttach(fbo, tex, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
-    _ = rlgl.rlFramebufferComplete(fbo);
+    const complete = rlgl.rlFramebufferComplete(fbo);
     rlgl.rlDisableFramebuffer();
 
-    return .{ .fbo = fbo, .tex = tex, .w = w, .h = h };
+    var t = Target{ .fbo = fbo, .tex = tex, .w = w, .h = h };
+    if (!complete or fbo == 0 or tex == 0) {
+        drop(&t);
+        return null;
+    }
+    return t;
 }
 
 fn drop(t: *Target) void {

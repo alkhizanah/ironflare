@@ -745,7 +745,7 @@ def main(out):
             far, wide = slim(lib, dense, 300)
             glb(at(name + '.hd.lod2.glb'), name, far)
             glb(at(name + '.hd.lod.glb'), name, flow_mesh(spec, 14))
-            open(at(name + '.hd.lods'), 'w').write(f'{err:.5f} {wide:.5f} 0.45000\n')
+            open(at(name + '.hd.lods'), 'w').write(f'{err:.5f} {wide:.5f}\n')
             glb(at(name + '.ph.glb'), name, flow_mesh(spec, 20), small)
             glb(at(name + '.ph.lod.glb'), name, flow_mesh(spec, 10))
             glb(at(name + '.glb'), name, flow_mesh(spec, 20), small)

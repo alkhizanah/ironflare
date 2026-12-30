@@ -114,6 +114,99 @@ fn cellClass(atlas: Atlas, u: f32, v: f32) Class {
     return .matte;
 }
 
+// Painted props have their own UV charts. Only classify known surfaces,
+// never infer a finish from a position on one of the legacy atlases.
+const painted_finishes = std.StaticStringMap(Class).initComptime(.{
+    .{ "alpine/boulders.glb", .stone },
+    .{ "alpine/cordwood.glb", .wood },
+    .{ "alpine/logs.glb", .wood },
+    .{ "alpine/outcrop.glb", .stone },
+    .{ "alpine/rope.glb", .metal },
+    .{ "alpine/slab.glb", .stone },
+    .{ "construction/blocks.glb", .stone },
+    .{ "construction/box_blue.glb", .painted_metal },
+    .{ "construction/box_green.glb", .painted_metal },
+    .{ "construction/box_red.glb", .painted_metal },
+    .{ "construction/core.glb", .stone },
+    .{ "construction/crane.glb", .painted_metal },
+    .{ "construction/fence.glb", .metal },
+    .{ "construction/framebay.glb", .rust },
+    .{ "construction/genset.glb", .painted_metal },
+    .{ "construction/pilewall.glb", .rust },
+    .{ "construction/pipes.glb", .stone },
+    .{ "construction/precast.glb", .stone },
+    .{ "construction/rebar.glb", .rust },
+    .{ "construction/sign.glb", .painted_metal },
+    .{ "construction/silo.glb", .painted_metal },
+    .{ "construction/skip.glb", .painted_metal },
+    .{ "construction/timber.glb", .wood },
+    .{ "construction/vault.glb", .painted_metal },
+    .{ "forest/bench.glb", .wood },
+    .{ "forest/boulder.glb", .stone },
+    .{ "forest/cordwood.glb", .wood },
+    .{ "forest/dock.glb", .wood },
+    .{ "forest/fence.glb", .wood },
+    .{ "forest/firewood.glb", .wood },
+    .{ "forest/rack.glb", .wood },
+    .{ "forest/rock.glb", .stone },
+    .{ "forest/spire.glb", .stone },
+    .{ "forest/table.glb", .wood },
+    .{ "frontier/bench.glb", .wood },
+    .{ "frontier/fence.glb", .wood },
+    .{ "frontier/mesa_0.glb", .stone },
+    .{ "frontier/mesa_1.glb", .stone },
+    .{ "frontier/mesa_2.glb", .stone },
+    .{ "frontier/pillar.glb", .stone },
+    .{ "frontier/rock_0.glb", .stone },
+    .{ "frontier/rock_1.glb", .stone },
+    .{ "frontier/rock_2.glb", .stone },
+    .{ "frontier/rock_3.glb", .stone },
+    .{ "frontier/rock_4.glb", .stone },
+    .{ "islands/block.glb", .stone },
+    .{ "islands/crates.glb", .wood },
+    .{ "islands/quay.glb", .stone },
+    .{ "islands/stair.glb", .stone },
+    .{ "islands/swall.glb", .stone },
+    .{ "islands/tank.glb", .metal },
+    .{ "japan/ac.glb", .painted_metal },
+    .{ "japan/bikerack.glb", .metal },
+    .{ "japan/blockwall.glb", .stone },
+    .{ "japan/crate.glb", .wood },
+    .{ "japan/firewood.glb", .wood },
+    .{ "japan/guardrail.glb", .metal },
+    .{ "japan/meter.glb", .painted_metal },
+    .{ "japan/postbox.glb", .painted_metal },
+    .{ "japan/rock.glb", .stone },
+    .{ "japan/shutter.glb", .painted_metal },
+    .{ "japan/stonefence.glb", .stone },
+    .{ "japan/toolshed.glb", .painted_metal },
+    .{ "volcano/columns_a.glb", .stone },
+    .{ "volcano/columns_b.glb", .stone },
+    .{ "volcano/crust_a.glb", .stone },
+    .{ "volcano/crust_b.glb", .stone },
+    .{ "volcano/dome.glb", .painted_metal },
+    .{ "volcano/stack_a.glb", .stone },
+    .{ "volcano/stack_b.glb", .stone },
+    .{ "volcano/steps.glb", .stone },
+});
+
+pub fn assignPainted(model: rl.Model, file: []const u8) void {
+    const class = painted_finishes.get(file) orelse return;
+    const alpine = std.mem.startsWith(u8, file, "alpine/");
+    for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
+        // Alpine's additional material is the snow cap.
+        if (part.colors == null or (alpine and model.meshMaterial[i] != 1)) continue;
+        var changed = false;
+        for (0..@as(usize, @intCast(part.vertexCount))) |v| {
+            const tag = &part.colors[v * 4 + 3];
+            if (tag.* != 255) continue;
+            tag.* = alpha(class);
+            changed = true;
+        }
+        if (changed) rl.UpdateMeshBuffer(part, 3, part.colors, part.vertexCount * 4, 0);
+    }
+}
+
 pub fn assign(model: rl.Model, file: []const u8) void {
     for (atlases) |atlas| {
         if (std.mem.startsWith(u8, file, atlas.prefix)) return fill(model, atlas);

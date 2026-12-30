@@ -19,10 +19,6 @@ done
 
 "${lock[@]}" "$zig" build-exe -O ReleaseFast --dep shared -Mroot="$root/tools/mapaudit.zig" -Mshared="$root/src/shared/root.zig" --cache-dir "$HOME/.cache/dfassetcheck" -femit-bin="$work/mapaudit"
 
-if [ $# -gt 0 ]; then
-	"${lock[@]}" "$zig" build-exe -O ReleaseFast -Mroot="$root/tools/assetpack/main.zig" --cache-dir "$HOME/.cache/dfassetcheck" -femit-bin="$work/assetpack"
-fi
-
 maps=$(sed -n '/^const all = struct {$/,/^};$/s/^ *pub const \([a-z0-9_]*\) = @import("\1\.zig");$/\1/p' "$root/src/shared/maps/registry.zig")
 
 [ -n "$maps" ] || { echo "assetcheck: no maps in registry.zig" >&2; exit 1; }
@@ -37,7 +33,7 @@ import json
 import os
 import posixpath
 import re
-import shutil
+import functools
 import struct
 import sys
 import zipfile
@@ -49,6 +45,11 @@ import compression.zstd
 
 root, work, maps = sys.argv[1], sys.argv[2], sys.argv[3].split()
 targets = sys.argv[4:]
+if targets:
+    sys.path.insert(0, os.path.join(root, "tools"))
+    import assetdeps
+    assetdeps.ensure()
+
 assets = os.path.join(root, "src", "client", "assets")
 client = os.path.join(root, "src", "client")
 need = {}
@@ -125,58 +126,70 @@ def model(rel, why):
                 errors.append(f"invalid vertex AO {sidecar} ({why})")
 
 
-placed = 0
+# Follow the renderer's LOD tokens. Pixel thresholds are not mesh levels.
+def prop(stem, name):
+    model(stem + ".glb", name)
+    plain = re.sub(r"\.(hd|ph)$", "", stem)
+    if has(stem + ".lods"):
+        want(stem + ".lods", name)
+        with open(asset_path(stem + ".lods")) as f:
+            tokens = iter(f.read().split())
 
+        level = 0
+        for token in tokens:
+            if token in ("foliage", "mobile"):
+                continue
+            if token in ("impostor", "distant"):
+                next(tokens, None)
+                card = f"{stem}.{token}.glb"
+                if not has(card):
+                    card = f"{plain}.{token}.glb"
+                model(card, name)
+                continue
+            if token in ("chain", "exact"):
+                break
+
+            level += 1
+            if level > 5 and posixpath.basename(plain) not in {"tower", "apartment", "corner", "shop2", "shop3", "wide", "parlour"}:
+                continue
+            model(f"{stem}.lod{level}.glb", name)
+    elif has(stem + ".lod1.glb"):
+        errors.append(f"{stem}.lods missing but {stem}.lod1.glb exists ({name})")
+
+    if has(stem + ".lod.glb"):
+        model(stem + ".lod.glb", name)
+
+
+baked = set(json.loads(subprocess.check_output([sys.executable, os.path.join(root, "tools/lighting.py"), "--list"])))
+placed = 0
 for name in maps:
     with open(os.path.join(work, name + ".kinds")) as f:
         kinds = [line.split(" ", 1)[1].strip() for line in f if line.startswith("KIND ")]
 
-    if not kinds:
+    # These maps build their scenery independently of the placed prop registry.
+    if not kinds and name not in {"neon", "neon_race", "airspace"}:
         errors.append(f"no placed kinds listed for {name}")
 
     placed += len(kinds)
-
     for kind in kinds:
-        rel = "props/" + kind
-        stem = rel.rsplit(".", 1)[0]
-        model(rel, name)
-
-        if has(stem + ".lods"):
-            want(stem + ".lods", name)
-
-            with open(os.path.join(assets, stem + ".lods")) as f:
-                tokens = iter(f.read().split())
-
-                level = 0
-                for token in tokens:
-                    if token in ("foliage", "mobile"):
-                        continue
-                    if token == "impostor":
-                        next(tokens, None)
-                        if has(stem + ".impostor.glb"):
-                            model(stem + ".impostor.glb", name)
-                        continue
-                    if token == "chain":
-                        break
-
-                    level += 1
-                    if level > 5 and posixpath.basename(stem) not in {"tower", "apartment", "corner", "shop2", "shop3", "wide", "parlour"}:
-                        continue
-
-                    model(f"{stem}.lod{level}.glb", name)
-        elif has(stem + ".lod1.glb"):
-            errors.append(f"{stem}.lods missing but {stem}.lod1.glb exists ({name})")
-
-        if has(stem + ".lod.glb"):
-            model(stem + ".lod.glb", name)
-
+        stem = "props/" + kind.rsplit(".", 1)[0]
+        variants = [stem + suffix for suffix in (".hd", ".ph") if has(stem + suffix + ".glb")]
+        # Some Battle props only ship the two platform-specific models.
+        if has(stem + ".glb") or len(variants) < 2:
+            prop(stem, name)
+        for variant in variants:
+            prop(variant, name)
         if has(stem + ".occ"):
             want(stem + ".occ", name)
 
-    want(f"pvs/{name}.bin", name)
+    if name in baked or name == "neon" or has(f"pvs/{name}.bin"):
+        want(f"pvs/{name}.bin", name)
 
     if name in {"japan", "desert", "islands"} or has(f"pvs/{name}.props"):
         want(f"pvs/{name}.props", name)
+
+    if name not in baked:
+        continue
 
     # A package built from incomplete inputs can still pass a package CRC
     # comparison. Check the generated bakes and all referenced probes too.
@@ -195,6 +208,22 @@ for name in maps:
             errors.append(f"{probes}: no reflection probes")
         for i in range(len(positions)):
             want(f"tracks/{name}.probe{i}.jpg", name)
+
+# Airspace loads its own billboards outside the map's placed prop list.
+# Check the runtime names independently of the packer's variant selection.
+tree_list = re.search(r"const kinds = .*?\{([^}]+)\};", source("airtrees.zig"))
+air_trees = re.findall(r'"(\w+)"', tree_list[1]) if tree_list else []
+if not air_trees:
+    errors.append("could not read the Airspace tree list from airtrees.zig")
+air_models = {f"props/forest/{name}.impostor.glb" for name in air_trees}
+air_skins = {f"props/forest/{name}.impostor.m1.etc" for name in air_trees}
+for rel in sorted(air_models):
+    model(rel, "airspace")
+for rel in sorted(air_skins):
+    want(rel, "airspace")
+
+for rel in re.findall(r'"(props/neon/[\w.]+)"', source("neoncity.zig")):
+    want(rel, "neon")
 
 fleet = source("fleet.zig")
 heroes = re.findall(r'\.dir = "(\w+)".*?\.split = (true|false)', fleet)
@@ -303,6 +332,13 @@ def crc(path):
 
 
 def unpacked_crc(path, data):
+    if path.endswith(".png"):
+        from PIL import Image
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            image.verify()
+        with Image.open(io.BytesIO(data), formats=["PNG"]) as image:
+            return zlib.crc32(image.convert("RGBA").tobytes(), zlib.crc32(data[16:29]))
+
     if not path.endswith(".glb") or data[:4] not in (b"DFI1", b"DFI2"):
         return zlib.crc32(data)
 
@@ -384,27 +420,16 @@ def packaged(read, names):
     return sums
 
 
+@functools.cache
 def expected(platform):
-    out = os.path.join(work, platform)
-
-    if not os.path.isdir(out):
-        with open(os.path.join(root, "build.zig")) as f:
-            manifest = re.search(r"const game_assets = \[_\]\[\]const u8\{([^}]+)\};", f.read()).group(1)
-
-        staged = os.path.join(work, "staged-" + platform)
-        for folder in re.findall(r'"([^"]+)"', manifest):
-            shutil.copytree(os.path.join(assets, folder), os.path.join(staged, folder))
-
-        shutil.copytree(os.path.join(work, "lighting"), staged, dirs_exist_ok=True)
-
-        if platform == "android":
-            generated = os.path.join(work, "generated-etc")
-            subprocess.run([sys.executable, os.path.join(root, "tools/etcgen.py"), staged, generated], check=True, stdout=subprocess.DEVNULL)
-            shutil.copytree(generated, staged, dirs_exist_ok=True)
-
-        subprocess.run([os.path.join(work, "assetpack"), platform, staged, out, "loose"], check=True, stdout=subprocess.DEVNULL)
-        shutil.rmtree(staged)
-
+    output = subprocess.check_output(
+        [os.environ.get("ZIG", "zig"), "build", "-p", "zig-out", "-Daudit-assets=" + platform],
+        cwd=root, text=True, env={**os.environ, "IRONFLARE_LIGHTING_READONLY": "1"},
+    )
+    paths = [line.removeprefix("audit-assets=") for line in output.splitlines() if line.startswith("audit-assets=")]
+    if len(paths) != 1 or not os.path.isdir(os.path.join(paths[0], "props")):
+        sys.exit(f"assetcheck: no {platform} reference assets from the build")
+    out = paths[0]
     names = [os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs]
     return packaged(lambda name: open(os.path.join(out, name), "rb").read(), names)
 
@@ -422,6 +447,10 @@ for target in targets:
         names = [os.path.relpath(os.path.join(d, f), base) for d, _, fs in os.walk(base) for f in fs]
         sums = packaged(lambda name: open(os.path.join(base, name), "rb").read(), names)
         want_crc = expected("desktop")
+
+    direct = air_models | air_skins if target.endswith(".apk") else air_models
+    for rel in sorted(direct - sums.keys()):
+        errors.append(f"{target}: missing Airspace billboard asset {rel}")
 
     for rel, checksum in sorted(want_crc.items()):
         got = sums.get(rel)

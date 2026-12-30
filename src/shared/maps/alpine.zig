@@ -1071,8 +1071,8 @@ fn ki(e: K) f32 {
 fn woodpile(b: *Builder, x: f32, z: f32, yaw: f32) void {
     group(b, x, z, yaw, &.{
         .{ ki(.cordwood), 0, 0, 0, 1.3 },
-        .{ ki(.cordwood), 2.3, 0.1, 0.05, 1.25 },
-        .{ ki(.logs), 1.2, 1.6, hp + 0.2, 1.3 },
+        .{ ki(.cordwood), 2.75, 0.1, 0.05, 1.25 },
+        .{ ki(.logs), 1.35, 2.25, hp + 0.2, 1.3 },
     });
 }
 
@@ -1172,7 +1172,7 @@ fn square(b: *Builder) void {
     put(b, .bench, x - 3.4, z - 0.4, hp - 0.2, 1.15);
     put(b, .bench, x + 3.3, z - 1.5, -hp + 0.3, 1.15);
     put(b, .picnic, x + 2.5, z - 5.2, 0.35, 1.0);
-    put(b, .skirack, -9.6, -12.2, hp, 1.2);
+    put(b, .skirack, -9.6, -10.6, hp, 1.2);
     put(b, .boards, -9.6, -16.2, hp, 1.2);
     put(b, .skis, -9.4, -18.6, hp + 0.15, 1.1);
     put(b, .wayfinder, -23.5, -27.5, 0.6, 1.2);
@@ -1326,7 +1326,7 @@ fn piste(b: *Builder) void {
     _ = house(b, .patrol, mid_x, mid_z, -hp);
     group(b, mid_x, mid_z, 0, &.{
         .{ ki(.flood), -5, -6, 0, 1.2 },
-        .{ ki(.drum), -4, 0, 0, 1.1 },
+        .{ ki(.drum), -4.6, -0.5, 0, 1.1 },
         .{ ki(.akja), -3.5, -3, 0, 1.2 },
         .{ ki(.probe), 3.8, 3.5, 0.2, 1.0 },
         .{ ki(.mast), 6.5, 5.2, 0.6, 1.0 },
@@ -1567,7 +1567,9 @@ fn dressHouses(b: *Builder) void {
         if (x1 - x0 < 4 or z1 - z0 < 4) continue;
 
         const side: f32 = if (i % 2 == 0) 1 else -1;
-        const wx = if (side > 0) x1 + 0.35 else x0 - 0.35;
+        const wide = f.info.kind == kit.of(.cabin) or f.info.kind == kit.of(.barn) or f.info.kind == kit.of(.aframe) or f.info.kind == kit.of(.patrol);
+        const gap: f32 = if (f.info.kind == kit.of(.refuge)) 0.6 else if (wide) 0.7 else 0.35;
+        const wx = if (side > 0) x1 + gap else x0 - gap;
         const mid = (z0 + z1) * 0.5;
 
         local(b, f, .cordwood, wx, mid, hp, 1.3);
@@ -1576,6 +1578,17 @@ fn dressHouses(b: *Builder) void {
 
         const fx = x1 - 1.4;
         const fz = z1 + 0.7;
+
+        if (f.info.kind == kit.of(.barn)) {
+            local(b, f, .skis, -2.55, 5.52, 0, 1);
+            local(b, f, .bench, 1.5, 5.62, 0, 1);
+            continue;
+        }
+        if (f.info.kind == kit.of(.aframe)) {
+            local(b, f, .logs, 1.4, 6.5, 0.1, 0.9);
+            local(b, f, .cordwood, -1.9, 5.95, 0, 1.1);
+            continue;
+        }
 
         switch ((i / 2) % 4) {
             0 => {
@@ -1587,7 +1600,7 @@ fn dressHouses(b: *Builder) void {
                 local(b, f, .drum, fx - 1.1, fz + 0.2, 0.7, 0.95);
             },
             2 => {
-                local(b, f, if (f.info.kind == kit.of(.chalet)) .bench else .skirack, fx - 0.4, fz, 0, 1.0);
+                local(b, f, if (f.info.kind == kit.of(.chalet)) .bench else .skirack, fx - 0.4, fz + 0.15, 0, 1.0);
                 local(b, f, .akja, fx - 2.8, fz + 0.6, hp - 0.25, 1.0);
             },
             else => {
@@ -1626,17 +1639,17 @@ fn fieldStops(b: *Builder) void {
         } else if (q[3] < 0.5) {
             group(b, q[0], q[1], q[2], &.{
                 .{ ki(.cordwood), 0, 0, 0, 1.3 },
-                .{ ki(.cordwood), 2.2, 0.1, 0.05, 1.2 },
-                .{ ki(.logs), 1.1, 1.7, hp + 0.2, 1.4 },
+                .{ ki(.cordwood), 2.7, 0.1, 0.05, 1.2 },
+                .{ ki(.logs), 1.35, 2.4, hp + 0.2, 1.4 },
                 .{ ki(.drum), -1.9, 1.2, 0.3, 1.0 },
-                .{ ki(.trough), 3.6, 1.4, hp, 1.1 },
+                .{ ki(.trough), 3.85, 1.55, hp, 1.1 },
             });
         } else {
             group(b, q[0], q[1], q[2], &.{
                 .{ ki(.fort), 0, 0, 0, 1.4 },
                 .{ ki(.fort), 2.8, 0.9, -0.6, 1.3 },
                 .{ ki(.fort), -2.7, 0.7, 0.7, 1.25 },
-                .{ ki(.toboggan), 0.4, -2.2, 1.2, 1.2 },
+                .{ ki(.toboggan), 0.4, -2.55, 1.2, 1.2 },
             });
         }
     }
@@ -1674,13 +1687,13 @@ fn pictured(b: *Builder) void {
     put(b, .kitbox, 52.2, 13.2, -0.3, 1);
     put(b, .poles, 53.6, 8.0, 0.2, 1);
     put(b, .poles, 51.9, 7.6, 0.7, 1);
-    put(b, .cone, 63.6, 13.6, 0, 1);
+    put(b, .cone, 63.95, 13.6, 0, 1);
     put(b, .cordwood, 62.2, 13.9, 0.1, 1.4);
     put(b, .bench, 60.2, 11.4, 3.3, 1.2);
 
     _ = house(b, .shed, 33.0, 3.0, hp);
     put(b, .cordwood, 34.1, 2.5, hp, 1.35);
-    put(b, .kitbox, 33.6, 0.9, 1.9, 1);
+    put(b, .kitbox, 33.6, 0.5, 1.9, 1);
 }
 
 pub fn roadGap(x: f32, z: f32) f32 {

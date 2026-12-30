@@ -54,6 +54,8 @@ pub fn reset() void {
 pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     if (!ready) {
         last_speed = v.speed;
+        // A restart or a car change is not a stretch of road traversed.
+        gfx.road_anchor = .{ v.pos.x, v.pos.z, 0, 0 };
         ready = true;
     }
 
@@ -74,7 +76,10 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     }
 
     kick *= @exp(-dt / fx.kick_fall);
-    slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
+    // Match the speedometer and road motion through a drift. Keep the
+    // signed longitudinal acceleration above for launch and braking cues.
+    const ground_speed = if (v.racing) @sqrt(v.speed * v.speed + v.side * v.side) else @abs(v.speed);
+    slow_speed += (ground_speed - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
     const inv_top = 1 / @max(v.topSpeed(), 1);
     const speed = slow_speed * inv_top;
 
@@ -92,10 +97,10 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     if (v.racing) smoke(v, dt);
 
     pace = if (open) rush else std.math.clamp(speed / vehicle.racephys.nitro_top[3], 0, 1.2);
-    show = if (open) fx.smoothstep(fx.open_lines_from, fx.open_lines_full, @abs(v.speed)) else fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed) * inv_top * fx.lines_full);
+    show = if (open) fx.smoothstep(fx.open_lines_from, fx.open_lines_full, ground_speed) else fx.smoothstep(fx.lines_from, fx.lines_full, ground_speed * inv_top * fx.lines_full);
     clock += dt * (1.2 + 3.6 * pace);
 
-    const moved = v.forward().scale(v.speed / 60);
+    const moved = v.forward().scale(v.speed / 60).add(v.right().scale(if (v.racing) v.side / 60 else 0));
 
     gfx.road_run = .{ moved.x, moved.z };
     roll(v);
@@ -115,6 +120,14 @@ fn roll(v: vehicle.Vehicle) void {
 
     gfx.road_anchor[2] = @mod(from[2] + gfx.road_run[0] * x + gfx.road_run[1] * z, road_repeat);
     gfx.road_anchor[3] = @mod(from[3] + gfx.road_run[0] * z - gfx.road_run[1] * x, road_repeat);
+}
+
+pub fn raceFlow() f32 {
+    return fx.smoothstep(20, 72, slow_speed);
+}
+
+pub fn raceBlur() f32 {
+    return 0.86 * fx.smoothstep(23, 63, slow_speed) + 0.24 * fx.smoothstep(62, 88, slow_speed);
 }
 
 pub fn blur() f32 {

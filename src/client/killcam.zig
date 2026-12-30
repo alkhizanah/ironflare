@@ -61,7 +61,6 @@ const Frame = struct { t: f32, time: f32, smoke: f32, world: [@max(@sizeOf(Groun
 
 const Phase = enum { off, replay, after, back };
 const Move = enum { ride, flank, shoulder, pass };
-const Blow = struct { shot: usize, target: guided.Target, damage: f32, spot: Vec3 };
 const Pose = struct { eye: Vec3, at: Vec3, lens: f32 };
 
 var ring: [frames]Frame = undefined;
@@ -77,8 +76,7 @@ var phase: Phase = .off;
 var move: Move = .ride;
 var last_move: usize = 3;
 var hand: f32 = 1;
-var blow: ?Blow = null;
-var landed = false;
+var replay_shot: ?usize = null;
 var online = false;
 var target: guided.Target = .none;
 var from: f32 = 0;
@@ -125,11 +123,11 @@ fn wanted() bool {
 
 pub fn reset() void {
     phase = .off;
+    online = false;
     len = 0;
     next = 0;
-    blow = null;
+    replay_shot = null;
     graze = null;
-    landed = false;
     mine = null;
     owed = 0;
     dressed = false;
@@ -380,7 +378,7 @@ fn bent(t: f32) Vec3 {
 
 fn rawAt(t: f32) Vec3 {
     const s = find(t);
-    const i = blow.?.shot;
+    const i = replay_shot.?;
     const a = missileIn(at(s.a), i);
     const b = missileIn(at(s.b), i);
 
@@ -412,7 +410,7 @@ fn named(g: *const Game, m: guided.Missile, i: usize) [:0]const u8 {
     };
 }
 
-fn begin(g: *Game, i: usize, m: guided.Missile, who: guided.Target, damage: f32, spot: Vec3, end: f32) bool {
+fn begin(g: *Game, i: usize, m: guided.Missile, who: guided.Target, spot: Vec3, end: f32) bool {
     if (len < 6) return false;
 
     var first: usize = len;
@@ -431,14 +429,13 @@ fn begin(g: *Game, i: usize, m: guided.Missile, who: guided.Target, damage: f32,
 
     if (first == len or end - at(first).t < shortest) return false;
 
-    blow = .{ .shot = i, .target = who, .damage = damage, .spot = spot };
+    replay_shot = i;
     target = who;
     bulk = sizeOf(g, who);
     from = @max(at(first).t, end - window);
     to = end;
     shown = from;
     real = 0;
-    landed = false;
     hissed = false;
     killer = m.owner;
     weapon = named(g, m, i);
@@ -453,7 +450,6 @@ fn begin(g: *Game, i: usize, m: guided.Missile, who: guided.Target, damage: f32,
         else => prey.add(near.scale(bulk * 0.3)),
     };
     shift = goal.sub(rawAt(to));
-    blow.?.spot = goal;
     reach = if (jetmode.active) jetmode.fight.fighters[@min(m.owner, jetfight.seats - 1)].fly.pos.distance(prey) else if (ownerAt(g, m.owner)) |p| p.distance(prey) else 0;
 
     const rel = preyAt(from).sub(rawAt(from));
@@ -753,32 +749,18 @@ fn rate(left: f32) f32 {
     return std.math.lerp(slow, 1, fx.eased((left - 0.04) / 0.36));
 }
 
-pub fn hold(g: *Game, i: usize, who: guided.Target, damage: f32, spot: Vec3) bool {
-    if (!wanted() or jetmode.active) return false;
-
+pub fn watch(g: *Game, who: guided.Target) bool {
+    if (phase != .off or jetmode.active or !wanted() or battle.online() or g.dead > 0) return false;
     const own = myRide() orelse return false;
-
-    if (!guided.same(own, who)) return false;
-    if (phase == .replay) return true;
-    if (phase != .off or blow != null or battle.online()) return false;
-
-    const health = healthOf(g, who);
-
-    if (battle.warded(who) or health <= 0 or health > damage) return false;
+    if (!guided.same(own, who) or battle.warded(who)) return false;
 
     note(g);
-
-    return begin(g, i, arms.shots[i].m, who, damage, spot, now);
+    return true;
 }
 
-pub fn due(i: usize) ?Blow {
-    const b = blow orelse return null;
-
-    if (!landed or b.shot != i) return null;
-
-    blow = null;
-
-    return b;
+pub fn fatal(g: *Game, i: usize, who: guided.Target, spot: Vec3) void {
+    if (g.dead <= 0 or phase != .off) return;
+    if (begin(g, i, arms.shots[i].m, who, spot, now)) online = false;
 }
 
 pub fn grazed(g: *Game, i: usize, before: Vec3) bool {
@@ -807,7 +789,7 @@ pub fn fell(g: *Game, by: u8) bool {
     if (graze) |z| {
         graze = null;
 
-        if (z.m.owner == by and begin(g, z.shot, z.m, own, 0, z.spot, z.end)) {
+        if (z.m.owner == by and begin(g, z.shot, z.m, own, z.spot, z.end)) {
             online = true;
 
             return true;
@@ -832,7 +814,7 @@ pub fn fell(g: *Game, by: u8) bool {
 
     note(g);
 
-    if (!begin(g, i, arms.shots[i].m, own, 0, middleOf(g, own), now)) return false;
+    if (!begin(g, i, arms.shots[i].m, own, middleOf(g, own), now)) return false;
 
     online = true;
 
@@ -846,7 +828,7 @@ fn grip(slot: u8) bool {
 
     const end = finalNote(g);
 
-    return begin(g, slot, jetmode.fight.missiles[slot], .{ .jet = jetfight.you }, 0, jetmode.me().fly.pos, end);
+    return begin(g, slot, jetmode.fight.missiles[slot], .{ .jet = jetfight.you }, jetmode.me().fly.pos, end);
 }
 
 var playing: ?*Game = null;
@@ -858,7 +840,7 @@ pub fn gripOnline(g: *Game, slot: u8) bool {
 
     note(g);
 
-    if (!begin(g, slot, m, .{ .jet = jetfight.you }, 0, jetmode.me().fly.pos, now)) return false;
+    if (!begin(g, slot, m, .{ .jet = jetfight.you }, jetmode.me().fly.pos, now)) return false;
 
     online = true;
 
@@ -885,17 +867,39 @@ pub fn pace(g: *Game, dt: f32, live: f32) f32 {
     }
 }
 
+fn skipRect() rl.Rectangle {
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const s = @min(h / 1080, w / 1500);
+    const width = 196 * s;
+    const height = @min(0.12 * h, @max(44, 64 * s));
+
+    return .{ .x = w - 56 * s - width, .y = h - @max(0.0425 * h + height * 0.5, height + 5 * s), .width = width, .height = height };
+}
+
 fn skipped() bool {
     if (rl.IsKeyPressed(rl.KEY_SPACE) or rl.IsKeyPressed(rl.KEY_ENTER)) return true;
-    if (touch.shown and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) return true;
+    if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and (touch.shown or rl.CheckCollisionPointRec(rl.GetMousePosition(), skipRect()))) return true;
     if (@import("pads.zig").find()) |id| return rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
 
     return false;
 }
 
+fn skip(g: *Game) void {
+    if (phase == .replay) {
+        shown = to;
+        land(g);
+    }
+    phase = .off;
+    len = 0;
+    if (!jetmode.active and battle.active() and g.dead > 0) {
+        downcam.reset();
+        battle.state.picking = !battle.auto;
+    }
+}
+
 fn land(g: *Game) void {
     calm();
-    landed = true;
     last = poseOf(move, hand, to);
     hulk = preyAt(to);
     drift = preyAt(to).sub(preyAt(@max(from, to - 0.1))).scale(1 / @max(0.02, to - @max(from, to - 0.1)));
@@ -905,18 +909,18 @@ fn land(g: *Game) void {
     real = 0;
 
     if (jetmode.active) {
-        if (online) jetonline.release(g) else jetmode.fight.due = @intCast(blow.?.shot);
+        if (online) jetonline.release(g) else jetmode.fight.due = @intCast(replay_shot.?);
 
         online = false;
-        blow = null;
+        replay_shot = null;
 
         return;
     }
 
+    replay_shot = null;
     if (!online) return;
 
     online = false;
-    blow = null;
 
     const f = groundOf(at(find(to).a));
 
@@ -999,16 +1003,7 @@ pub fn frame(g: *Game, dt: f32) void {
 
     switch (phase) {
         .replay => {
-            if (skipped()) {
-                shown = to;
-                land(g);
-                phase = .off;
-                len = 0;
-
-                if (battle.online()) battle.state.picking = !battle.auto;
-
-                return;
-            }
+            if (dt > 0 and skipped()) return skip(g);
 
             shown = @min(to, shown + dt * rate(to - shown) * haste);
 
@@ -1020,7 +1015,8 @@ pub fn frame(g: *Game, dt: f32) void {
             if (shown >= to - 1e-4) land(g);
         },
         .after => {
-            if (skipped() or real > settle) finish();
+            if (dt > 0 and skipped()) return skip(g);
+            if (real > settle) finish();
         },
         .back => if (real > hand_back) {
             phase = .off;
@@ -1057,9 +1053,9 @@ fn roomOf() f32 {
 }
 
 fn alive(g: *const Game) bool {
-    if (jetmode.active) return jetmode.me().alive and blow == null and jetmode.fight.due == null;
+    if (jetmode.active) return jetmode.me().alive and replay_shot == null and jetmode.fight.due == null;
 
-    return blow == null and g.dead <= 0 and myRide() != null and real > 0.1;
+    return replay_shot == null and g.dead <= 0 and myRide() != null and real > 0.1;
 }
 
 fn repay() void {
@@ -1220,7 +1216,7 @@ fn dress(g: *Game) void {
             m.* = x;
 
             if (y.active and y.lived >= x.lived) m.pos = x.pos.lerp(y.pos, s.k);
-            if (i == blow.?.shot) swoop(m);
+            if (i == replay_shot.?) swoop(m);
 
             m.pos = m.pos.add(m.vel.scale(late));
         }
@@ -1262,7 +1258,7 @@ fn dress(g: *Game) void {
         v.* = x;
 
         if (y.m.active and y.m.lived >= x.m.lived) v.m.pos = x.m.pos.lerp(y.m.pos, s.k);
-        if (i == blow.?.shot) swoop(&v.m);
+        if (i == replay_shot.?) swoop(&v.m);
     }
 
     g.player.pos = one.feet.lerp(two.feet, s.k);
@@ -1327,12 +1323,13 @@ pub fn draw(_: *const Game) void {
 
     words(theme.body, what, x + rl.MeasureTextEx(theme.bold, who.ptr, 28 * s, 0).x + 18 * s, mid - 11 * s, 22 * s, kit.muted, open);
 
-    if (phase != .replay) return;
-
-    const hint: [:0]const u8 = if (touch.shown) "Tap to skip" else if (theme.pad_live) "A to skip" else "Space to skip";
-    const wide = rl.MeasureTextEx(theme.body, hint.ptr, 22 * s, 0).x;
-
-    words(theme.body, hint, w - wide - x, mid - 11 * s, 22 * s, kit.muted, open);
+    const rect = skipRect();
+    const hot = !touch.shown and rl.CheckCollisionPointRec(rl.GetMousePosition(), rect);
+    const label: [:0]const u8 = if (touch.shown) "SKIP" else if (theme.pad_live) "SKIP   [A]" else "SKIP   [SPACE]";
+    const size = (if (touch.shown) @as(f32, 28) else 21) * s;
+    const wide = rl.MeasureTextEx(theme.bold, label.ptr, size, 0).x;
+    rl.DrawRectangleRounded(rect, 0.22, 5, theme.fade(if (hot) kit.cream else kit.yellow, open));
+    words(theme.bold, label, rect.x + (rect.width - wide) * 0.5, rect.y + (rect.height - size) * 0.5, size, kit.dusk, open);
 }
 
 fn words(font: rl.Font, line: [:0]const u8, x: f32, y: f32, size: f32, ink: rl.Color, alpha: f32) void {

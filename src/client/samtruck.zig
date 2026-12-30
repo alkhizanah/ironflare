@@ -189,8 +189,7 @@ pub fn ready(kind: rules.Kind) bool {
 }
 
 pub fn put(index: usize, pos: Vec3, yaw: f32) void {
-    trucks[index] = rules.spawn(pos, yaw);
-    trucks[index].kind = rules.kindOf(index);
+    trucks[index] = rules.spawnKind(rules.kindOf(index), pos, yaw);
     rules.settle(&trucks[index], world.pieces);
     homes[index] = .{ .pos = pos, .yaw = yaw };
     tosses[index] = .{};
@@ -396,7 +395,12 @@ pub fn tick(g: *Game, c: Controls) void {
             }
         }
 
-        if (mine) rules.aim(t, g.yaw, g.pitch, dt) else if (crews.pilotOf(.truck, i) == null) rules.idle(t, dt);
+        if (mine and t.kind == .battle_tank) {
+            const target = rules.trackCannon(t, g.yaw, g.pitch, dt);
+            if (@import("battlescope.zig").active()) g.pitch = target.pitch;
+        } else if (mine) {
+            rules.aim(t, g.yaw, g.pitch, dt);
+        } else if (crews.pilotOf(.truck, i) == null) rules.idle(t, dt);
     }
 
     if (seat) |i| {
@@ -448,14 +452,15 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
         if (t.hp > 0) {
             const gap = t.gap;
+            const empty = t.rounds == 0;
             rules.clock(t, dt);
 
             if (seat == i and t.kind == .battle_tank) {
                 const audio = @import("audio.zig");
-                const open = rules.cannon_reload - 0.36;
+                const open = rules.cannon_gap * 0.5;
 
                 if (gap > open and t.gap <= open) audio.cue(.bolt_open, null, 0.65, 0.68);
-                if (gap > 0 and t.gap <= 0) audio.cue(.bolt_close, null, 0.8, 0.64);
+                if ((gap > 0 or empty) and t.gap <= 0 and t.rounds > 0) audio.cue(.bolt_close, null, 0.8, 0.64);
             }
 
             if (seat != i and crews.pilotOf(.truck, i) == null) t.lock = .{};
@@ -493,7 +498,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         guided.lockStep(&t.lock, seen, rules.lock_need, dt);
     }
 
-    if (c.fire_pressed) {
+    if (t.kind == .battle_tank) {
+        if ((c.fire_down or c.fire_pressed) and !@import("battle.zig").holding()) shoot(g, i, game_mod.you);
+    } else if (c.fire_pressed) {
         const why = rules.trouble(t.*, place == 1);
 
         if (why == .none) shoot(g, i, game_mod.you) else {
@@ -546,15 +553,13 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
     const t = &trucks[i];
 
     if (t.kind == .battle_tank) {
-        if (t.gap > 0) return;
+        if (!rules.fireCannon(t)) return;
 
         const muzzle = muzzleOf(t.*, 0, false);
         const by = arms.by;
         arms.by = owner;
         defer arms.by = by;
         @import("jetarms.zig").roundPowered(g, muzzle.at, muzzle.dir, 680, null, 5);
-        t.gap = rules.cannon_reload;
-        t.recoil = 1;
         launchfx.gun(muzzle.at.add(muzzle.dir.scale(0.2)), muzzle.dir);
         rock_rate[i][0] += 0.42 * @cos(t.turret);
         rock_rate[i][1] -= 0.42 * @sin(t.turret);
@@ -868,20 +873,22 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, t.kind.name(), x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(t.hp / rules.max_hp), if (t.hp < rules.max_hp * 0.3) ui.red else amber);
 
-    const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, -0.55, 1.25));
+    const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, if (t.kind == .battle_tank) @as(f32, -1.25) else -0.55, 1.25));
 
     if (t.kind == .battle_tank) {
         const muzzle = muzzleOf(t, 0, false);
         const point = muzzle.at.add(muzzle.dir.scale(300));
         const at = rl.GetWorldToScreen(.{ .x = point.x, .y = point.y, .z = point.z }, cam);
-        const ink = if (t.gap > 0) amber else ui.white;
+        const empty = t.rounds == 0;
+        const ink = if (empty or t.gap > 0) amber else ui.white;
+        const fill = if (empty) t.reload / rules.cannon_reload else 1 - t.gap / rules.cannon_gap;
 
         rl.DrawCircleLinesV(mid, 19 * u, ui.fade(ui.white, 0.38));
         rl.DrawCircleLinesV(at, 8 * u, ink);
-        ui.bar(mid.x - 26 * u, mid.y + 26 * u, 52 * u, 3 * u, math.clamp01(1 - t.gap / rules.cannon_reload), ink);
+        ui.bar(mid.x - 26 * u, mid.y + 26 * u, 52 * u, 3 * u, math.clamp01(fill), ink);
 
-        if (t.gap > 0) {
-            const label = std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} S", .{t.gap}, 0) catch return;
+        if (empty) {
+            const label = std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} S", .{@max(0.1, rules.cannon_reload - t.reload)}, 0) catch return;
             const text_size = 18 * u;
             const wide = ui.width(font, label, text_size);
             ui.card(mid.x - wide / 2 - 9 * u, mid.y + 36 * u, wide + 18 * u, 26 * u, 1);

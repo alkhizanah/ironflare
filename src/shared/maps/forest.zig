@@ -902,7 +902,7 @@ fn camp(b: *Builder) void {
     put(b, .bench, -42.2, 7, hp - 0.3, 1);
     claim(-38, 8, 5);
 
-    for ([_][3]f32{ .{ -22, 8, 0.2 }, .{ -52, 22, 1.6 } }, 0..) |p, i| {
+    for ([_][3]f32{ .{ -22.6, 8.3, 0.2 }, .{ -52, 22, 1.6 } }, 0..) |p, i| {
         put(b, .table, p[0], p[1], p[2], 1);
 
         if (i == 0) put(b, .cooler, p[0] + 1.4, p[1] + 1.4, 0.3, 1);
@@ -998,7 +998,11 @@ fn campground(b: *Builder) void {
 
         put(b, e, p[0], p[1], p[2], 1);
         claim(p[0], p[1], 3);
-        if (i % 2 == 0) put(b, .table, p[0] + 3 * @cos(p[2]), p[1] - 3 * @sin(p[2]), p[2], 1);
+
+        if (i % 2 == 0) {
+            const offset: f32 = if (e == .walltent) 4.25 else 3;
+            put(b, .table, p[0] + offset * @cos(p[2]), p[1] - offset * @sin(p[2]), p[2], 1);
+        }
 
         if (i % 3 == 1) put(b, .cooler, p[0] - 2.5 * @cos(p[2]), p[1] + 2.5 * @sin(p[2]), 0.4, 1);
     }
@@ -1408,7 +1412,7 @@ fn ring(b: *Builder, kinds: []const K, cx: f32, cz: f32, r0: f32, r1: f32, n: us
 }
 
 fn yards(b: *Builder) void {
-    for ([_][4]f32{ .{ -44, 0, -32, 2 }, .{ -46, 16, -34, 18 }, .{ -30, 20, -20, 14 }, .{ -58, -40, -46, -38 }, .{ -58, -52, -48, -56 }, .{ -8, 50, 4, 48 } }) |w| {
+    for ([_][4]f32{ .{ -44, 0, -32, 2 }, .{ -46, 16, -34, 18 }, .{ -30, 20, -20, 14 }, .{ -58, -52, -48, -56 }, .{ -8, 50, 4, 48 } }) |w| {
         const mx = (w[0] + w[2]) * 0.5;
         const mz = (w[1] + w[3]) * 0.5;
 
@@ -1681,10 +1685,6 @@ fn scenery(b: *Builder) void {
     put(b, .pine, -33.7, 50.3, 0.7, 1);
     put(b, .cordwood, 35, -60.6, 0.35, 1.1);
 
-    const sill = floorAt(.porch, 62, -5, -hp) + 0.77;
-
-    for ([_]f32{ -9.4, -7.4, -2.9 }) |z| b.putAt(kit.of(.firewood), vec(59.75, sill, z), hp, 0.95);
-
     sink(b, .boulder, 41.5, -58.6, 0.7, 1.0, 0.3);
     put(b, .fence, -9.7, -10.3, -0.88, 1);
     sink(b, .spire, 57.6, 31.6, 0.9, 0.94, 0.85);
@@ -1780,6 +1780,10 @@ fn build(b: *Builder) void {
     clearView(b);
     scenery(b);
     api.bed(b, &.{ kit.of(.rock), kit.of(.boulder), kit.of(.fallen), kit.of(.logpile), kit.of(.roots), kit.of(.dome), kit.of(.tent), kit.of(.walltent), kit.of(.firewood), kit.of(.cordwood), kit.of(.table), kit.of(.bench), kit.of(.kiosk) }, 1);
+
+    const sill = floorAt(.porch, 62, -5, -hp) + 0.77;
+    for ([_]f32{ -9.4, -7.4, -2.9 }) |z| b.putAt(kit.of(.firewood), vec(59.6, sill, z), hp, 0.95);
+
     shadeProps(b);
     seatProps(b);
 }

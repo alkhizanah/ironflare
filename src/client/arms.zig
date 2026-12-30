@@ -183,7 +183,6 @@ pub fn park(g: *Game) void {
     killcam.reset();
     @import("downcam.zig").reset();
     samtruck.park(g);
-    carguns.park(g);
     ships.clear();
     crews.clear();
 
@@ -887,14 +886,6 @@ fn fly(g: *Game, dt: f32) void {
             g.blast_by = owner;
         }
 
-        if (killcam.due(i)) |b| {
-            burst(g, s, b.spot);
-            strike(g, b.target, b.damage, b.spot);
-
-            continue;
-        }
-
-        const was = m.*;
         const before = m.pos;
 
         if (guided.fooled(m.*, &jetarms.flares, targetPos(g, m.target) orelse m.pos)) |k| {
@@ -940,14 +931,7 @@ fn fly(g: *Game, dt: f32) void {
         }
 
         if (at) |p| if (guided.struck(m.*, p, moving, jet_size, dt)) {
-            if (killcam.hold(g, i, m.target, s.damage, m.pos.lerp(p, 0.5))) {
-                m.* = was;
-
-                continue;
-            }
-
-            burst(g, s, m.pos.lerp(p, 0.5));
-            strike(g, m.target, s.damage, m.pos);
+            impact(g, i, m.target, s.damage, m.pos.lerp(p, 0.5), m.pos);
 
             continue;
         };
@@ -961,14 +945,7 @@ fn fly(g: *Game, dt: f32) void {
             const hull: guided.Target = if (h.ship) .{ .ship = @intCast(h.index) } else .{ .vehicle = @intCast(truck_base + h.index) };
             const dealt = if (s.rocket) shared.carguns.shell_heavy else s.damage;
 
-            if (killcam.hold(g, i, hull, dealt, spot)) {
-                m.* = was;
-
-                continue;
-            }
-
-            burst(g, s, spot);
-            strike(g, hull, dealt, spot);
+            impact(g, i, hull, dealt, spot, spot);
 
             continue;
         };
@@ -976,14 +953,7 @@ fn fly(g: *Game, dt: f32) void {
         if (s.rocket and len > 1e-4) if (air.hitCraft(before, way.scale(1 / len), len, null)) |h| {
             const spot = before.add(way.scale(h.t / len));
 
-            if (killcam.hold(g, i, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot)) {
-                m.* = was;
-
-                continue;
-            }
-
-            burst(g, s, spot);
-            strike(g, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot);
+            impact(g, i, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot, spot);
 
             continue;
         };
@@ -991,14 +961,7 @@ fn fly(g: *Game, dt: f32) void {
         if (len > 1e-4) if (driving.rayVehicles(g, before, way.scale(1 / len), len, ownCar(s.from))) |h| {
             const spot = before.add(way.scale(h.t / len));
 
-            if (killcam.hold(g, i, .{ .vehicle = @intCast(h.index) }, s.damage, spot)) {
-                m.* = was;
-
-                continue;
-            }
-
-            burst(g, s, spot);
-            strike(g, .{ .vehicle = @intCast(h.index) }, s.damage, spot);
+            impact(g, i, .{ .vehicle = @intCast(h.index) }, s.damage, spot, spot);
 
             continue;
         };
@@ -1119,6 +1082,14 @@ pub fn groundBlast(g: *Game, at: Vec3, size: f32) void {
     }
 
     boom.go(.{ .x = at.x, .y = @min(at.y, floorOf(at) + size * 0.85), .z = at.z }, .{ .y = size * 0.4 }, size);
+}
+
+fn impact(g: *Game, i: usize, target: guided.Target, amount: f32, blast: Vec3, hit: Vec3) void {
+    const watching = killcam.watch(g, target);
+    burst(g, &shots[i], blast);
+    strike(g, target, amount, hit);
+
+    if (watching and g.dead > 0) killcam.fatal(g, i, target, blast);
 }
 
 fn strike(g: *Game, t: guided.Target, amount: f32, at: Vec3) void {

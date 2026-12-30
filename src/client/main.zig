@@ -1311,6 +1311,8 @@ fn pressKeys(controls: *game_mod.Controls, dt: f32) void {
             'G' => controls.turret = true,
             'N' => controls.grenade = true,
             'X' => controls.trick = true,
+            'V' => controls.third = press_clock - dt < from,
+            'Z' => if (press_clock - dt < from) @import("battlescope.zig").toggle(),
             else => {},
         };
     }
@@ -1337,7 +1339,7 @@ fn driveLog(game: *const Game, view: anytype, raw_dt: f32) void {
     const roll = std.math.asin(std.math.clamp(view.right.y, -1, 1));
 
     std.debug.print("DRV {d} {d:.5} {d:.4} {d:.4} {d:.3} {d:.5} {d:.6} {d:.6} {d:.6} {d:.5} {d:.5} {d:.5} {d:.6} {d:.6} {d:.4}\n", .{ drive_frame, raw_dt, alpha, drive_clock, car.speed, car.steer, car.yaw, car_yaw, car.yaw_rate, at.x, at.z, view.eye.x, view.eye.y, view.eye.z, cam_yaw });
-    std.debug.print("DRW {d} {d:.6} {d:.4} {d:.3}\n", .{ drive_frame, roll, render.base_fov + driving.fov_extra, shown.steer });
+    std.debug.print("DRW {d} {d:.6} {d:.4} {d:.3}\n", .{ drive_frame, roll, render.base_fov + driving.fov_extra + driving.fov_widen, shown.steer });
     drive_frame += 1;
 
     if (drive_frame >= count) std.c.exit(0);
@@ -2124,47 +2126,7 @@ fn session(ui_dir: []const u8) bool {
         Environment.named(std.mem.span(name)) orelse .midday
     else
         @import("environmentpicker.zig").Picker.current();
-    shared.maps.forest_race.noon = selected == .midday;
-    shared.maps.forest_race.dusk = selected == .golden_hour;
-    shared.maps.forest_race.dawn = selected == .dawn;
-    shared.maps.forest_race.night = selected.definition().night > 0;
-    models_mod.fresh_snow = selected == .aurora;
-    shared.maps.construction.noon = selected == .midday;
-    shared.maps.islands.noon = selected == .midday;
-    shared.maps.japan.noon = selected == .midday;
-    shared.maps.desert.noon = selected == .midday;
-    shared.maps.desert.rain = selected == .rainy;
-    shared.maps.desert.house_shade = switch (selected) {
-        .midday, .golden_hour => 255,
-        .dawn => 228,
-        .overcast => 184,
-        .rainy => 188,
-        .galaxy => 184,
-        .aurora => 172,
-        .moonlight => 156,
-    };
-    shared.maps.desert.shed_shade = switch (selected) {
-        .midday => 255,
-        .golden_hour => 184,
-        .dawn => 212,
-        .overcast => 156,
-        .rainy => 184,
-        .galaxy => 200,
-        .aurora => 92,
-        .moonlight => 80,
-    };
-    shared.maps.desert.mesa_shade = switch (selected) {
-        .midday => .{ 224, 233, 245 },
-        .golden_hour, .dawn => .{ 235, 240, 248 },
-        .overcast => .{ 244, 245, 249 },
-        .rainy => .{ 226, 229, 234 },
-        .galaxy, .aurora, .moonlight => .{ 213, 217, 225 },
-    };
-    shared.maps.forest.hour = switch (selected) {
-        .midday => .day,
-        .golden_hour => .dusk,
-        else => .dim,
-    };
+    models_mod.configureWeather(selected);
 
     const models = models_mod.Models.build();
     memlog.at("models");
@@ -2819,7 +2781,18 @@ fn session(ui_dir: []const u8) bool {
 
     if (bench.active) bench.configure();
 
-    var ring_batch = rlgl.rlLoadRenderBatch(8, 2048);
+    // rlgl's default shader optimizes out vertexNormal. rlLoadRenderBatch
+    // still needs the normal attribute to build each VAO, just as it does
+    // when creating its own initial batch in rlglInit.
+    var ring_batch = blk: {
+        const locs = rlgl.rlGetShaderLocsDefault();
+        rlgl.rlSetShader(rlgl.rlGetShaderIdDefault(), locs);
+        const normal = &locs[rlgl.RL_SHADER_LOC_VERTEX_NORMAL];
+        const previous = normal.*;
+        normal.* = rlgl.RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL;
+        defer normal.* = previous;
+        break :blk rlgl.rlLoadRenderBatch(8, 2048);
+    };
 
     for (ring_batch.vertexBuffer[0..@intCast(ring_batch.bufferCount)]) |vb| {
         const quads: isize = vb.elementCount;
@@ -2921,7 +2894,7 @@ fn session(ui_dir: []const u8) bool {
         const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over() or (swordmode.active() and swordmode.over());
         const race_lobby = game.racing and raceonline.lobbyUp();
         var choosing = battle.picking() and !showing_results;
-        const free_cursor = showing_results or race_lobby or choosing;
+        const free_cursor = showing_results or race_lobby or choosing or killcam.covers();
 
         menu_mod.race_pause = game.racing;
 
@@ -3158,7 +3131,8 @@ fn session(ui_dir: []const u8) bool {
             if (!rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) skip_click = false;
         }
 
-        const aim_sens = 1 + (settings.ads_sens - 1) * game.ads;
+        const scope_gain = @import("battlescope.zig").update(&game, frame_dt, playing and !showing_results and !choosing and !frozen_now and !net.over() and !killcam.held(), captured);
+        const aim_sens = (1 + (settings.ads_sens - 1) * game.ads) * scope_gain;
         const flip: f32 = if (settings.invert_y) -1 else 1;
 
         const round_over = net.over();
@@ -3203,7 +3177,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (pad.active) touch = .{};
 
-        if (touch_mod.active() and playing and !showing_results and !choosing and !(pad.id != null and pad.active)) {
+        if (touch_mod.active() and playing and !showing_results and !choosing and !killcam.covers() and !(pad.id != null and pad.active)) {
             const screen_w: f32 = @floatFromInt(rl.GetScreenWidth());
             const screen_h: f32 = @floatFromInt(rl.GetScreenHeight());
             touch_mod.context(&game, nearUsable(&game));
@@ -3241,7 +3215,7 @@ fn session(ui_dir: []const u8) bool {
                 slow = game.aimAssist(.{ .dt = frame_dt, .yaw = 0, .pitch = 0, .look = if (swipe > 0 or controls.fire_down) 1 else 0, .look_yaw = -tap.look_x * unit, .look_pitch = -tap.look_y * flip * unit, .move = walking, .strength = settings.touch_assist, .follow = 0.22, .slow_scale = 0.6 });
             }
 
-            const ads_k = 1 + (settings.touch_ads - 1) * game.ads;
+            const ads_k = (1 + (settings.touch_ads - 1) * game.ads) * scope_gain;
 
             if (!round_over) game.look(tap.look_x, tap.look_y * flip, touch_mod.lookScale() * settings.touch_look * ads_k * slow);
         }
@@ -3347,7 +3321,7 @@ fn session(ui_dir: []const u8) bool {
 
         const player_view = game.renderView();
         const scene_view = cliprec.view(killcam.take(&game, @import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt)));
-        const now = walkcam.reviewView(scene_view);
+        const now = walkcam.reviewView(@import("battlescope.zig").view(&game, scene_view));
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3423,12 +3397,16 @@ fn session(ui_dir: []const u8) bool {
 
         adaptScale(frame_dt);
         renderer.render_scale = sceneScale();
-        renderer.post = false;
-        renderer.ssao = false;
+        // The desktop composite precedes the race lens, replay and HUD passes.
+        // Keep low-detail, scope and split-screen views on the direct path.
+        const target = sceneTarget();
+        renderer.post = !assets.mobile and pristine.post and settings.surface_detail and
+            shared.terrain.current != .prism and !fpvcam.wanted() and !dronereplay.split() and
+            !hud.scopeFilled(&game) and sceneScale() >= 0.99;
+        renderer.ssao = renderer.post and pristine.ssao;
+        renderer.fx.destination = if (target) |rt| rt.id else 0;
         renderer.fxaa = false;
         renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
-
-        const target = if (renderer.post) null else sceneTarget();
 
         jetmode.prepass(if (target) |rt| rt.texture.width else rl.GetRenderWidth(), if (target) |rt| rt.texture.height else rl.GetRenderHeight());
 
@@ -3460,6 +3438,7 @@ fn session(ui_dir: []const u8) bool {
                 nitrofx.pass = .hero;
                 rl.BeginTextureMode(hero_rt);
                 rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                renderer.post = false;
                 renderer.keep_color = true;
                 renderer.begin(cam, game.time);
                 render.hero(&renderer, &cars, &game, render_view);
@@ -3502,6 +3481,7 @@ fn session(ui_dir: []const u8) bool {
             renderer.end();
             rlgl.rlDisableScissorTest();
         }
+        renderer.post = false;
         touch_mod.shown = touch_mod.active() and !(pad.id != null and pad.active);
         hud.asking = confirm.what != null;
 

@@ -255,9 +255,10 @@ pub const Room = struct {
         r.badminton.?.state.serial = serial;
     }
 
-    fn courtInput(r: *Room, m: *shuttle.online.Match, slot: usize, in: net.Input, now: f64) void {
+    fn courtInput(r: *Room, m: *shuttle.online.Match, slot: usize, in: net.Input, now: f64, stale: bool) void {
         if (in.flags & net.InFlag.loading != 0 or r.phase == .results) return;
         const e = &r.ents[slot];
+        if (stale) return r.courtPress(m, slot, in);
         if (!e.spawned) {
             e.spawned = true;
             e.pos = m.home(slot);
@@ -277,7 +278,13 @@ pub const Room = struct {
         e.weapon = weapons.knife;
         e.look = in.look;
         e.colors = in.colors;
+        r.courtPress(m, slot, in);
+    }
+
+    fn courtPress(r: *Room, m: *shuttle.online.Match, slot: usize, in: net.Input) void {
         const press = in.badminton orelse return;
+        const e = &r.ents[slot];
+        if (!e.spawned) return;
         if (e.court_seq) |seq| {
             if (!net.newer(press.seq, seq)) return;
         }
@@ -1083,12 +1090,16 @@ pub const Room = struct {
     pub fn onInput(r: *Room, slot: usize, addr: Addr, in: net.Input, now: f64) void {
         const e = &r.ents[slot];
 
-        e.addr = addr;
-        e.seen_at = now;
-        e.echo = in.time;
-        e.echo_at = now;
-        e.view = in.view;
-        if (r.badminton) |*m| return r.courtInput(m, slot, in, now);
+        const stale = (e.echo != 0 or e.echo_at != 0) and in.time -% e.echo >= 0x8000_0000;
+        if (!stale) {
+            e.addr = addr;
+            e.seen_at = now;
+            e.echo = in.time;
+            e.echo_at = now;
+            e.view = in.view;
+        } else if (r.sword != null) return;
+
+        if (r.badminton) |*m| return r.courtInput(m, slot, in, now, stale);
         if (r.sword) |*s| {
             if (in.flags & net.InFlag.loading != 0) return;
             if (r.phase == .waiting) r.startRound();
@@ -1096,7 +1107,7 @@ pub const Room = struct {
             return s.hear(e, slot, in, now, r.time());
         }
         if (r.survival != null and (!e.alive or r.phase == .results)) return;
-        parry.hear(e, in.seen, r.time());
+        if (!stale) parry.hear(e, in.seen, r.time());
 
         for (in.events[0..in.event_count]) |ev| {
             if (e.ev_known and !net.newer(ev.seq, e.ev_ack)) continue;
@@ -1159,7 +1170,7 @@ pub const Room = struct {
             }
         }
 
-        if (in.flags & net.InFlag.loading != 0) return;
+        if (stale or in.flags & net.InFlag.loading != 0) return;
 
         if (r.battle != null) {
             if (r.phase == .results) return;
@@ -1271,6 +1282,8 @@ pub const Room = struct {
                 e.token = shared.login.seatToken();
                 e.seen_at = now;
                 e.input_at = now;
+                e.echo = 0;
+                e.echo_at = 0;
                 e.hit_ack = 0;
                 e.ev_known = false;
                 return i;
@@ -2334,6 +2347,23 @@ fn enter(r: *Room, slot: usize, now: f64) void {
     r.onInput(slot, r.ents[slot].addr, .{ .time = 1, .pos = .{ .y = 2 } }, now);
 }
 
+test "reordered inputs keep the latest pose but still acknowledge a pending hit" {
+    const r = try testRoom(755, 10);
+    defer dropTestRoom(r);
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const i = r.join(addr, net.nameOf("Pilot"), 0, 1, 0).?;
+    r.onInput(i, addr, .{ .time = 80, .view = 63, .pos = .{ .x = 2, .y = 2 } }, 1);
+    var old: net.Input = .{ .time = 60, .view = 40, .pos = .{ .x = 1, .y = 2 }, .hit_count = 1 };
+    old.hits[0] = .{ .id = 1, .target = 1, .amount = 10, .at = .{}, .head = false, .splash = false, .view = 40 };
+    r.onInput(i, .{ .port = 2000, .addr = addr.addr }, old, 2);
+    const e = &r.ents[i];
+    try std.testing.expectEqual(80, e.echo);
+    try std.testing.expectEqual(63, e.view);
+    try std.testing.expectEqual(1000, e.addr.port);
+    try std.testing.expectEqual(2, e.pos.x);
+    try std.testing.expectEqual(1, e.hit_ack);
+}
+
 test "survival room create uses the combat play byte and preserves large totals through results" {
     const old_map = terrain.current;
     defer terrain.current = old_map;
@@ -2415,6 +2445,7 @@ test "survival room shares kills, keeps one life across reconnects and restarts 
     try std.testing.expect(!r.ents[a].alive);
     const back = r.join(addr, net.nameOf("Alpha"), 101, 3, 0.3).?;
     try std.testing.expectEqual(a, back);
+    try std.testing.expectEqual(0, r.ents[back].echo);
     try std.testing.expect(!r.ents[back].alive);
     try std.testing.expectEqual(1, r.ents[back].kills);
 
@@ -2424,7 +2455,7 @@ test "survival room shares kills, keeps one life across reconnects and restarts 
     try std.testing.expect(!r.ents[back].alive);
     try std.testing.expectEqual(net.Phase.live, r.phase);
     r.ents[b].pin_until = 0;
-    r.onInput(b, addr, .{ .pos = .{ .y = movement.kill_y - 1 } }, 0.5);
+    r.onInput(b, addr, .{ .time = 2, .pos = .{ .y = movement.kill_y - 1 } }, 0.5);
     r.step(0.5);
     try std.testing.expectEqual(net.Phase.results, r.phase);
     try std.testing.expectEqual(1, r.score[0]);

@@ -1892,9 +1892,10 @@ pub const Props = struct {
                     if (groveNoise(pl.pos.x / grove_size, pl.pos.z / grove_size) >= share) continue;
                 }
 
-                slot.all[slot.count] = mesh.transform(pl.pos, mesh.Basis.yawed(pl.yaw), pl.scale);
-                @import("alpinelift.zig").fit(std.mem.sliceTo(props.info(pl.kind).file, 0), &slot.all[slot.count]);
-                slot.spots[slot.count] = pl.pos;
+                const instance = &slot.all[slot.count];
+                instance.* = mesh.transform(pl.pos, mesh.Basis.yawed(pl.yaw), pl.scale);
+                @import("alpinelift.zig").fit(std.mem.sliceTo(props.info(pl.kind).file, 0), instance, slot.painted);
+                slot.spots[slot.count] = .{ .x = instance.m12, .y = instance.m13, .z = instance.m14 };
 
                 if (slot.count < scales[k].len) scales[k][slot.count] = pl.scale;
 
@@ -1907,9 +1908,12 @@ pub const Props = struct {
             slot.kit_material = kitMaterial(i);
             if (!assets.mobile and slot.painted and !slot.leafy and slot.kit_material == -1 and model.materialCount > 1) {
                 const info = props.info(@fromBackingInt(@intCast(i)));
-                if (!info.foliage and (info.group == .street or info.group == .building) and kitAtlas(info) != .cargo_steel) {
+                // UV scale determines the tangent basis precision. Atlas
+                // colour tags select grain and must not disable normal relief
+                // on painted steel, buildings, stone or ground fittings.
+                if (!info.foliage) {
                     for (model.materials[1..@intCast(model.materialCount)]) |material| {
-                        if (material.maps[0].color.a == 252 and @import("mips.zig").pictured(material.maps[rl.MATERIAL_MAP_NORMAL].texture.id)) {
+                        if (@import("mips.zig").pictured(material.maps[rl.MATERIAL_MAP_NORMAL].texture.id)) {
                             slot.kit_material = -3;
                             break;
                         }
@@ -3633,11 +3637,12 @@ fn treeColour(model: rl.Model, file: []const u8) void {
     const noon_conifer = !assets.mobile and shared.terrain.current == .forest_race and shared.maps.forest_race.noon and
         namedModel(file, &.{ "forest_race_road/fir.glb", "forest_race_road/scotch.glb", "forest_race_road/stand.glb" });
     if (noon_conifer and model.materialCount >= 2) {
+        if (model.materialCount == 3) model.materials[1].maps[0].color = .{ .r = 96, .g = 124, .b = 145, .a = 255 };
         const needles = &model.materials[@intCast(model.materialCount - 1)].maps[0];
         needles.color = if (std.mem.endsWith(u8, file, "/scotch.glb"))
-            .{ .r = 92, .g = 109, .b = 82, .a = 255 }
+            .{ .r = 108, .g = 103, .b = 83, .a = 255 }
         else
-            .{ .r = 87, .g = 108, .b = 87, .a = 255 };
+            .{ .r = 101, .g = 102, .b = 89, .a = 255 };
         if (needles.texture.mipmaps > 1) rlgl.rlTextureParameters(needles.texture.id, rlgl.RL_TEXTURE_MIPMAP_BIAS_RATIO, if (model.materialCount == 2) 22 else 38);
     }
     if (assets.mobile or model.materialCount != 3 or !namedModel(file, &.{
@@ -3709,6 +3714,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool, painted: bool) void {
     const race_mesa = !assets.mobile and shared.terrain.current == .desert_race and std.mem.startsWith(u8, info.file, "desert_race_road/mesa_");
 
     if (painted and paintedModel(model)) {
+        if (!assets.mobile and !leafy) @import("finish.zig").assignPainted(model, info.file);
         if (alpineWindowChart(model, info.file)) |chart| markAlpineWindows(model, chart);
         if (undergrowth.tint(model, info)) {
             desertScrub(model, info.file);

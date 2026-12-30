@@ -315,7 +315,7 @@ const skid_life: f32 = 8;
 const skid_step: f32 = 0.7;
 const skid_reach: f32 = 75;
 const Skid = struct { pos: [4]Vec3 = @splat(.{}), wheels: u8 = 0, age: f32 = 99, joined: bool = false, dark: f32 = 0 };
-const Skids = struct { marks: [skid_cap]Skid = @splat(.{}), head: usize = 0, live: bool = false };
+const Skids = struct { marks: [skid_cap]Skid = @splat(.{}), head: usize = 0, live: bool = false, smoke: f32 = 1 };
 
 var skids: [race.racer_count]Skids = @splat(.{});
 
@@ -1353,9 +1353,13 @@ fn skid(i: usize, car: vehicle.Vehicle, dt: f32, near: bool) void {
     const whirling = car.whirling();
     const slide = if (whirling) @max(@abs(car.side), @abs(car.speed * @sin(car.rush.spin))) else @abs(car.side);
     const pressed = car.rush.landed > vehicle.landing_time - press_time and car.rush.force > 0.35;
-    const sliding = car.grounded and car.paved and car.rush.air == .none and !car.rush.wrecked() and @abs(car.speed) > 8 and (slide > 3 or pressed or (whirling and t.live));
+    const contact = car.grounded and car.paved and car.rush.air == .none and !car.rush.wrecked() and @abs(car.speed) > 8;
+    const drifting = car.drift_dir != 0;
+    const sliding = contact and (slide > 3 or pressed or (whirling and t.live));
+    const smoking = contact and near and (if (whirling) sliding else if (drifting) slide > 1.1 else slide > 4.5);
+    if (!smoking) t.smoke = 1;
 
-    if (!sliding) {
+    if (!sliding and !smoking) {
         t.live = false;
 
         return;
@@ -1374,9 +1378,11 @@ fn skid(i: usize, car: vehicle.Vehicle, dt: f32, near: bool) void {
         p.* = p.add(lift);
     }
 
-    if (near and whirling) {
-        smokeTyres(car, &.{ car.wheelAt(0), car.wheelAt(1), car.wheelAt(2), car.wheelAt(3) }, 0, dt);
-    } else if (near and (car.drift_dir != 0 or slide > 5)) smokeTyres(car, pos[0..if (two) 1 else 2], slide, dt);
+    if (smoking) smokeTyres(t, car, pos[0..if (two) 1 else if (whirling) 4 else 2], slide, dt);
+    if (!sliding) {
+        t.live = false;
+        return;
+    }
 
     const last = &t.marks[(t.head + skid_cap - 1) % skid_cap];
 
@@ -1389,20 +1395,31 @@ fn skid(i: usize, car: vehicle.Vehicle, dt: f32, near: bool) void {
     t.live = true;
 }
 
-fn smokeTyres(car: vehicle.Vehicle, wheels: []const Vec3, slide: f32, dt: f32) void {
-    const drifting = car.drift_dir != 0 or car.whirling();
-    const rate: f32 = if (car.whirling()) 26 else if (drifting) 22 + 1.2 * @min(slide, 16) else 10 + 1.0 * @min(slide, 12);
+fn smokeTyres(t: *Skids, car: vehicle.Vehicle, wheels: []const Vec3, slide: f32, dt: f32) void {
+    const strength = if (car.whirling()) @as(f32, 1) else if (car.drift_dir != 0) 0.25 + 0.75 * smooth(1.1, 12, slide) else 0.65 * smooth(4.5, 14, slide);
+    const rate = if (car.whirling()) @as(f32, 26) else 16 + 21 * strength;
+    t.smoke = @min(t.smoke + rate * dt, 1.99);
+    if (t.smoke < 1) return;
+    t.smoke -= 1;
 
+    const vel = car.forward().scale(car.speed * 0.31).add(car.right().scale(car.side * 0.22));
     for (wheels) |w| {
-        if (rand() > rate * dt) continue;
-
-        const life = (if (drifting) @as(f32, 1.0) else 0.7) + rand() * 0.4;
-        const vel = car.forward().scale(car.speed * 0.12).add(car.right().scale(car.side * 0.18));
-
-        puffAt(.{ .pos = w.add(.{ .x = spread(0.2), .y = 0.15, .z = spread(0.2) }), .vel = vel.add(.{ .x = spread(0.8), .y = 0.5 + rand() * 0.6, .z = spread(0.8) }), .life = life, .total = life, .size = (if (drifting) @as(f32, 0.7) else 0.5) + rand() * 0.25, .grow = (if (drifting) @as(f32, 3.0) else 2.0) + rand() * 0.8, .shade = .{ 236, 233, 230 }, .alpha = if (drifting) 0.85 else 0.55, .soft = true, .kind = tyre_kind });
+        const life = 0.36 + 0.42 * strength + rand() * 0.14;
+        puffAt(.{
+            .pos = w.add(.{ .x = spread(0.07), .y = 0.07, .z = spread(0.07) }),
+            .vel = vel.add(.{ .x = spread(0.6), .y = 0.18 + rand() * 0.33, .z = spread(0.6) }),
+            .life = life,
+            .total = life,
+            .size = 0.62 + rand() * 0.21,
+            .grow = 1.35 + 1.1 * strength + rand() * 0.48,
+            .shade = .{ 230, 233, 236 },
+            .alpha = 0.14 + strength * 0.48,
+            .kind = drift_kind,
+        });
     }
 }
 
+const drift_kind: u8 = 253;
 const smoke_reach: f32 = 60;
 const press_time: f32 = 0.14;
 const tyre_kind: u8 = 254;
@@ -3213,15 +3230,16 @@ pub fn glow(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, v: Vie
         const k = 1 - std.math.clamp(p.life / p.total, 0, 1);
         const size = p.size + p.grow * k * (2 - k);
 
-        if (p.kind == tyre_kind) {
+        if (p.kind == tyre_kind or p.kind == drift_kind) {
             const near = @min(size, p.pos.sub(v.eye).length() * 0.55);
 
             const along = (Vec3{ .x = p.vel.x, .z = p.vel.z }).normalize();
-            const at = p.pos.add(.{ .y = near * 0.3 });
+            const at = p.pos.add(.{ .y = near * (if (p.kind == drift_kind) @as(f32, 0.18) else 0.3) });
             const half = fxlib.drawnOut(v.eye, v.up, at, along, near * (1.3 + 0.35 * (1 - k)), near * 0.7);
             const fade = std.math.clamp((at.sub(v.eye).dot(v.forward) - 0.6) / (0.4 + near * 0.4), 0, 1);
             const rx = if (index % 2 == 0) half[0] else half[0].neg();
-            const alpha = p.alpha * std.math.pow(f32, 1 - k, 1.5) * smooth(0, 0.08, k) * fade;
+            const onset = if (p.kind == drift_kind) 0.55 + 0.45 * smooth(0, 0.045, k) else smooth(0, 0.08, k);
+            const alpha = p.alpha * std.math.pow(f32, 1 - k, 1.5) * onset * fade;
 
             quad(.mist, .{ at.sub(rx).sub(half[1]), at.add(rx).sub(half[1]), at.add(rx).add(half[1]), at.sub(rx).add(half[1]) }, fxlib.inAir(p.shade), alpha, alpha);
 

@@ -357,13 +357,13 @@ pub fn airFor(id: Environment.Id, sun: Vec3) Air {
     const p = id.definition();
     const day = id == .midday;
     const grey = p.clouds > 0.9;
-    const top: [3]f32 = if (day) .{ 0.085, 0.285, 0.605 } else if (id == .dawn) .{ 0.24, 0.42, 0.66 } else p.top;
-    const rim: [3]f32 = if (day) .{ 0.73, 0.825, 0.91 } else if (id == .dawn) .{ 0.90, 0.79, 0.73 } else p.rim;
+    const top: [3]f32 = if (day) .{ 0.070, 0.218, 0.487 } else if (id == .dawn) .{ 0.24, 0.42, 0.66 } else p.top;
+    const rim: [3]f32 = if (day) .{ 0.785, 0.832, 0.899 } else if (id == .dawn) .{ 0.90, 0.79, 0.73 } else p.rim;
     const strong = @max(p.direct[0], @max(p.direct[1], p.direct[2]));
     const warm = times(p.direct, 1 / strong);
     const power: f32 = if (p.night > 0) 0.36 else if (grey) 0.34 else 0.62;
     const fill: [3]f32 = if (day) .{ 0.53, 0.60, 0.70 } else if (grey) times(rim, 0.86) else if (p.night > 0) mixed(times(rim, 0.6), .{ 0.10, 0.14, 0.22 }, 0.5) else mixed(times(mixed(top, rim, 0.5), 0.72), .{ 0.42, 0.42, 0.46 }, 0.4);
-    const deep: [3]f32 = if (day) .{ 0.028, 0.135, 0.235 } else if (id == .golden_hour or id == .dawn) .{ 0.05, 0.10, 0.155 } else mixed(times(top, 0.32), times(rim, 0.14), 0.4);
+    const deep: [3]f32 = if (day) .{ 0.018, 0.108, 0.20 } else if (id == .golden_hour or id == .dawn) .{ 0.05, 0.10, 0.155 } else mixed(times(top, 0.32), times(rim, 0.14), 0.4);
     const glow: f32 = if (p.night > 0) 0.07 else if (grey) 0.03 else if (day) 0.34 else 0.62;
     const disk: f32 = if (grey) 0 else 1;
 

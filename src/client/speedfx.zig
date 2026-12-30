@@ -16,8 +16,6 @@ pub const fov_cap: f32 = 22;
 pub const fov_in: f32 = 0.18;
 pub const fov_out: f32 = 0.36;
 pub const fov_wobble: f32 = 0;
-pub const fov_spare: f32 = 0.8;
-pub const chase_hold: f32 = 0.84;
 
 pub const open_from: f32 = 9;
 pub const open_full: f32 = 50;

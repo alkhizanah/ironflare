@@ -6,7 +6,19 @@ const std = @import("std");
 
 const Span = struct { z: f32, lo: f32, hi: f32, chair: f32 };
 
-pub fn fit(file: []const u8, m: *rl.Matrix) void {
+const half_gauge = 1.82 * 1.3;
+
+pub fn fit(file: []const u8, m: *rl.Matrix, painted: bool) void {
+    // Painted chairs have a centered grip at local (-0.004, 3.746).
+    // The original mesh already has a 0.466 m bend in the hanger.
+    if (painted and std.mem.eql(u8, file, "alpine/chair.glb")) {
+        const side = m.m12 + 18;
+        if (@abs(@abs(side) - 1.9) > 0.01) return;
+        m.m12 = -18 + std.math.copysign(@as(f32, half_gauge), side) + 0.004 * m.m0;
+        m.m13 += 3.84 - 3.746;
+        return;
+    }
+
     if (!std.mem.eql(u8, file, "alpine/rope.glb") or @abs(m.m12 + 18) > 0.01) return;
     // World elevations drawn from Alpine's physical supports. End stations
     // have a pilot sheave at the bottom and a return fairlead at the top.
@@ -30,7 +42,7 @@ pub fn fit(file: []const u8, m: *rl.Matrix) void {
         const mean = (span.hi + span.lo) * 0.5;
         // winterfit.py exports a level parabolic span. The crown at each
         // endpoint is zero and the midpoint hangs 0.4 m below that datum.
-        m.m0 = sign * (1.82 * 1.3 / 1.799);
+        m.m0 = sign * (half_gauge / 1.799);
         m.m5 = (mean - (span.chair + 3.84)) / 0.4;
         m.m9 = sign * (span.hi - span.lo) / 12;
         m.m13 = mean;

@@ -328,7 +328,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
             if (rl.IsGamepadButtonDown(id, m[0])) now |= m[1];
         }
     } else {
-        if (c.fire_down) now |= Button.attack;
+        if (c.fire_down or c.fire_pressed) now |= Button.attack;
         if (c.aim) now |= Button.block;
         if (c.sprint or c.boost) now |= Button.dodge;
         if (c.jump) now |= Button.jump;
@@ -355,7 +355,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
             cam.orbit[1] = std.math.clamp(cam.orbit[1] + tilt, -0.35, 0.2);
         } else {
             cam.way = rules.wrap(cam.way + turn);
-            cam.pitch = std.math.clamp(cam.pitch + tilt, -0.7, 0.35);
+            cam.pitch = std.math.clamp(cam.pitch + tilt, -1.35, 1.35);
         }
     }
 
@@ -363,20 +363,12 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
 }
 
 fn locked() bool {
-    return match.fighters[you].foe != none;
+    const f = &match.fighters[you];
+    return f.foe != none and (auto or f.act == .finisher or f.act == .finished);
 }
 
 fn steer() rules.Input {
-    const f = &match.fighters[you];
-    var yaw = cam.way;
-
-    if (f.foe != none) {
-        const to = match.fighters[f.foe].body.pos.sub(f.body.pos);
-
-        if (to.flatLength() > 0.2) yaw = std.math.atan2(to.x, to.z);
-    }
-
-    return .of(axes[0], axes[1], yaw, held | latched);
+    return .of(axes[0], axes[1], cam.way, held | latched);
 }
 
 pub fn simulate(g: *Game, dt: f32) void {
@@ -605,7 +597,7 @@ fn stand(me: Vec3, him: ?Vec3, lean: f32) Stand {
         } else 0;
         const back = ahead.scale(-3.6 + 1.45 * opening).add(right.scale(0.55)).add(.{ .y = 0.35 });
 
-        return .{ .way = back.normalize(), .far = back.length(), .look = pivot.add(ahead.scale(4)).add(right.scale(0.3)), .pivot = pivot };
+        return .{ .way = back.normalize(), .far = back.length(), .look = pivot.add(back).add(ahead.scale(7.6)), .pivot = pivot };
     };
 
     const gap = foe.sub(me).flatLength();
@@ -650,7 +642,7 @@ fn film(g: *const Game, dt: f32) void {
 
     var him: ?Vec3 = null;
     const finished = match.phase == .over or match.phase == .done;
-    const target = if (finished and match.mode == .duel) 1 - @min(you, 1) else f.foe;
+    const target = if (finished and match.mode == .duel) 1 - @min(you, 1) else if (locked()) f.foe else none;
 
     if (target != none) {
         const o = &match.fighters[target];
@@ -732,9 +724,9 @@ pub fn camera(g: *const Game) ?game_mod.View {
     if (firstPerson()) {
         const me = view(you) orelse return null;
         const at = me.pos.add(.{ .y = movement.eye_height });
-        const foe = if (me.foe != none) view(me.foe) else null;
+        const foe = if (locked()) view(me.foe) else null;
         const dip = if (foe) |enemy| std.math.atan2(enemy.pos.y + 1.34 - at.y, @max(1.05, enemy.pos.sub(at).flatLength())) else cam.pitch;
-        const forward = math.lookDir(cam.way + cam.orbit[0] * 0.42 + kick.yaw * 0.44, std.math.clamp(dip + cam.orbit[1] + kick.pitch * 0.45, -0.95, 0.7));
+        const forward = math.lookDir(cam.way + cam.orbit[0] * 0.42 + kick.yaw * 0.44, std.math.clamp(dip + cam.orbit[1] + kick.pitch * 0.45, -1.4, 1.4));
         const right = forward.cross(math.up).normalize();
         return .{ .eye = at, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = at, .poise = at, .steady = forward };
     }
@@ -774,4 +766,32 @@ pub fn env() void {
     if (std.c.getenv("DF_SWORDKIT")) |l| kit = std.meta.stringToEnum(rules.Kit, std.mem.sliceTo(l, 0)) orelse kit;
     const id = if (std.c.getenv("DF_STEEL")) |l| std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch 0 else settings.sword_kit;
     selected = rules.Arsenal.resolve(kit, id);
+}
+
+test "sword controls keep short taps and move with the camera across view changes" {
+    const g = try std.testing.allocator.create(Game);
+    defer std.testing.allocator.destroy(g);
+    const saved = .{ on, cam, match, held, latched, axes, settings.sword_first };
+    defer on, cam, match, held, latched, axes, settings.sword_first = saved;
+
+    on = true;
+    settings.sword_first = false;
+    cam = .{ .ready = true, .way = 0, .pitch = 0 };
+    match = .{ .phase = .fight };
+    match.fighters[you] = .{ .used = true, .foe = 1, .hp = 100 };
+    latched = 0;
+    g.player = .{ .pos = .{} };
+    g.yaw = left_yaw + std.math.pi / 2.0;
+    g.pitch = left_pitch + 0.2;
+    read(g, .{ .forward = 1, .third = true, .fire_pressed = true }, false, null, movement.dt);
+    try std.testing.expect(firstPerson());
+    const pov = camera(g).?;
+    try std.testing.expect(pov.forward.distance(math.lookDir(std.math.pi / 2.0, 0.2)) < 0.0001);
+    try std.testing.expect(steer().way().x > 0.999);
+    g.yaw = left_yaw;
+    g.pitch = left_pitch;
+    read(g, .{ .right = 1, .third = true }, false, null, movement.dt);
+    try std.testing.expect(!firstPerson());
+    try std.testing.expect(steer().way().z > 0.999);
+    try std.testing.expect(steer().has(Button.attack));
 }

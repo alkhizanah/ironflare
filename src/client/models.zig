@@ -1239,7 +1239,9 @@ fn raceAsphalt(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, lo: f32, hi: 
         color.* = raceCharcoal(p, @abs(offset) == width);
         if (k != 1) color.* = shade(.{ @floatFromInt(color[0]), @floatFromInt(color[1]), @floatFromInt(color[2]) }, k);
         if (shared.terrain.current == .neon_race) {
+            // Green carries the charcoal value, red and blue the two light sources.
             color[0] = @intFromFloat(128 + 127 * glow);
+            color[2] = @import("skyline.zig").arcadeSpill(p);
         } else if (glow > 0) color.* = galleryTone(@floatFromInt(color[1]), gallery_light.road * glow);
         normal.* = roadNormal(p);
     }
@@ -2201,14 +2203,17 @@ fn skylineKerb(b: *Builder, a: RaceRoadFrame, next: RaceRoadFrame, i: usize, wid
 }
 
 fn skylineLamp(route: *const shared.maps.api.Route, i: usize) f32 {
-    const nearest = (i + 4) / 16 * 16 + 4;
-    if (nearest >= route.samples.len) return 0;
+    // The first boulevard lamp is eight metres past the line. Its pool
+    // extends onto the final straight as well as the opening road segment.
+    const candidate = (i + 4) / 16 * 16 + 4;
+    const nearest = if (candidate < route.samples.len) candidate else 4;
     const distance = @as(f32, @floatFromInt(nearest)) * route.spacing;
     if (distance >= 540 and distance <= 770) return 0;
     const sample = route.samples[nearest];
     if (sample.zone == .cut) return 0;
     const side: f32 = if (sample.zone == .water or nearest % 32 == 4) -1 else 1;
-    const delta = @as(f32, @floatFromInt(@max(nearest, i) - @min(nearest, i))) * route.spacing;
+    const gap = @max(nearest, i) - @min(nearest, i);
+    const delta = @as(f32, @floatFromInt(@min(gap, route.samples.len - gap))) * route.spacing;
     return side * (1 - shared.terrain.smooth(0, 13, delta));
 }
 
@@ -2471,6 +2476,30 @@ fn railFace(b: *Builder, p: [4][3]f32, n: [3]f32) void {
     b.quad(vec(p[0][0], p[0][1], p[0][2]), vec(p[1][0], p[1][1], p[1][2]), vec(p[2][0], p[2][1], p[2][2]), vec(p[3][0], p[3][1], p[3][2]), vec(n[0], n[1], n[2]));
 }
 
+fn streetPlanter(b: *Builder, lo: Vec3, hi: Vec3) void {
+    const lip = [_]Vec3{
+        vec(lo.x, hi.y, lo.z), vec(lo.x, hi.y, hi.z),
+        vec(hi.x, hi.y, hi.z), vec(hi.x, hi.y, lo.z),
+    };
+    const centre = lo.add(hi).scale(0.5);
+    const up = Vec3{ .y = 1 };
+    const drop = up.scale(hi.y - lo.y);
+    var earth: [4]Vec3 = undefined;
+    for (lip, 0..) |p, i| {
+        const inset = vec(if (centre.x > p.x) 0.135 else -0.135, -shared.maps.japan.soil_depth, if (centre.z > p.z) 0.135 else -0.135);
+        earth[i] = p.add(inset);
+    }
+    b.style.layer = 5;
+    for (lip, 0..) |p, i| {
+        const j = (i + 1) % lip.len;
+        const q = lip[j];
+        b.quad(p, q, q.sub(drop), p.sub(drop), p.sub(centre));
+        b.quad(p, q, earth[j], earth[i], up);
+    }
+    b.style = .{ .color = .{ 70, 51, 35 }, .layer = 18 };
+    b.quad(earth[0], earth[1], earth[2], earth[3], up);
+}
+
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     if (st.tone == .tarmac and shared.terrain.current == .japan) return;
 
@@ -2496,6 +2525,8 @@ fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     b.style = .{ .color = shade(base, vary), .glow = glow, .layer = decoLayer(st, size) };
     b.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
     defer b.grime = null;
+
+    if (shared.terrain.current == .japan and st.tone == .pot) return streetPlanter(b, st.min, st.max);
 
     if (shared.terrain.current == .japan and size.y < 0.05 and st.min.y < 0.02) {
         const y = st.max.y;
@@ -3942,6 +3973,50 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
 }
 
 pub var fresh_snow = false;
+
+pub fn configureWeather(selected: shared.environment.Id) void {
+    shared.maps.forest_race.noon = selected == .midday;
+    shared.maps.forest_race.dusk = selected == .golden_hour;
+    shared.maps.forest_race.dawn = selected == .dawn;
+    shared.maps.forest_race.night = selected.definition().night > 0;
+    fresh_snow = selected == .aurora;
+    shared.maps.construction.noon = selected == .midday;
+    shared.maps.islands.noon = selected == .midday;
+    shared.maps.japan.noon = selected == .midday;
+    shared.maps.desert.noon = selected == .midday;
+    shared.maps.desert.rain = selected == .rainy;
+    shared.maps.desert.house_shade = switch (selected) {
+        .midday, .golden_hour => 255,
+        .dawn => 228,
+        .overcast => 184,
+        .rainy => 188,
+        .galaxy => 184,
+        .aurora => 172,
+        .moonlight => 156,
+    };
+    shared.maps.desert.shed_shade = switch (selected) {
+        .midday => 255,
+        .golden_hour => 184,
+        .dawn => 212,
+        .overcast => 156,
+        .rainy => 184,
+        .galaxy => 200,
+        .aurora => 92,
+        .moonlight => 80,
+    };
+    shared.maps.desert.mesa_shade = switch (selected) {
+        .midday => .{ 224, 233, 245 },
+        .golden_hour, .dawn => .{ 235, 240, 248 },
+        .overcast => .{ 244, 245, 249 },
+        .rainy => .{ 226, 229, 234 },
+        .galaxy, .aurora, .moonlight => .{ 213, 217, 225 },
+    };
+    shared.maps.forest.hour = switch (selected) {
+        .midday => .day,
+        .golden_hour => .dusk,
+        else => .dim,
+    };
+}
 
 fn snowfall(x: f32, z: f32, c: [3]f32) [3]f32 {
     const smooth = shared.terrain.smooth;

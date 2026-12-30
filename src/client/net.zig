@@ -249,7 +249,7 @@ fn now() f64 {
 }
 
 fn ms() u32 {
-    return @intFromFloat((now() - epoch) * 1000);
+    return @truncate(@as(u64, @intFromFloat((now() - epoch) * 1000)));
 }
 
 fn resolve() void {

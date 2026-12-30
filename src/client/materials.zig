@@ -27,7 +27,7 @@ const levels = std.math.log2_int(usize, side) + 1;
 const chain = span(false);
 const road_cracks = @embedFile("assets/textures/road_cracks.r8");
 const road_scan = "tracks/detail.png";
-const version = 7;
+const version = 8;
 
 fn levelSide(level: usize) usize {
     return side >> @intCast(level);
@@ -180,7 +180,9 @@ const Work = struct {
         const ok = l != matlib.asphalt_layer or aggregate(half, work.scan);
 
         widen(half, top);
-        shrink(pixels, 2);
+        // The unfiltered 256px scan has higher contrast than the bilinear
+        // top level. Derive its first mip from the displayed road surface.
+        shrink(pixels, if (l == matlib.forest_asphalt_slice or l == matlib.frontier_chipseal_slice) 1 else 2);
 
         return ok;
     }
@@ -343,36 +345,28 @@ pub fn streak(road: Road) c_uint {
 
     if (streaks[i] != 0 or !road_kept) return streaks[i];
 
+    // Integrate the exposure once in road space. Repeating a 36-texel
+    // shutter at every mip doubled its length at each distance transition.
     var line: [side]u8 = undefined;
-    var at: usize = 0;
-
-    for (0..levels) |level| {
-        const n = levelSide(level);
-        const pixels = road_pixels[i][at..][0 .. n * n];
-
-        at += n * n;
-
-        for (0..n) |y| {
-            const row = pixels[y * n ..][0..n];
-
-            for (0..n) |x| {
-                var sum: u32 = 0;
-
-                for (0..streak_length) |j| sum += @as(u32, row[(x + n * streak_length + j - streak_length / 2) % n]) + row[(x + n * streak_length + j + 1 - streak_length / 2) % n];
-
-                const mean = @as(f32, @floatFromInt(sum)) / (2 * streak_length);
-
-                line[x] = @intFromFloat(std.math.clamp(127.5 + (mean - 127.5) * streak_gain + 0.5, 0, 255));
+    for (0..side) |y| {
+        const row = road_pixels[i][y * side ..][0..side];
+        for (0..side) |x| {
+            var sum: u32 = 0;
+            for (0..streak_length) |j| {
+                const tap = (x + side + j - streak_length / 2) % side;
+                sum += @as(u32, row[tap]) + row[(tap + 1) % side];
             }
-
-            @memcpy(row, line[0..n]);
+            const mean = @as(f32, @floatFromInt(sum)) / (2 * streak_length);
+            line[x] = @intFromFloat(std.math.clamp(127.5 + (mean - 127.5) * streak_gain + 0.5, 0, 255));
         }
+        @memcpy(row, &line);
     }
+    shrink(&road_pixels[i], 1);
 
     glGenTextures(1, &streaks[i]);
     glBindTexture(0x0DE1, streaks[i]);
     glPixelStorei(0x0CF5, 1);
-    at = 0;
+    var at: usize = 0;
 
     for (0..levels) |level| {
         const n: c_int = @intCast(levelSide(level));

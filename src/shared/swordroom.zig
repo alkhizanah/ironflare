@@ -524,7 +524,10 @@ pub const Match = struct {
             if (!o.alive() or o.body.pos.sub(f.body.pos).flatLength() > lock_reach) f.foe = none;
         }
 
-        if (f.foe != none and !swapped) return;
+        if (f.foe != none and !swapped) {
+            if (f.bot or f.act.strikes() or math.flatDir(in.look()).dot(flatTo(f, &m.fighters[f.foe])) > 0.45) return;
+            f.foe = none;
+        }
 
         const look = math.flatDir(in.look());
         const old = f.foe;
@@ -539,6 +542,7 @@ pub const Match = struct {
             if (far > lock_reach) continue;
 
             const turned = 1 - (Vec3{ .x = to.x, .z = to.z }).normalize().dot(look);
+            if (!f.bot and turned > 0.55) continue;
             const cost = far * (1 + turned * 1.2);
 
             if (cost >= best) continue;
@@ -849,7 +853,9 @@ pub const Match = struct {
 
         f.body.vel = .{ .x = total.x, .y = y, .z = total.z };
         movement.step(&f.body, .{ .forward = if (speed > 0.001) 1 else 0, .walk_pace = speed, .yaw = std.math.atan2(total.x, total.z) }, pieces);
-        m.fence(f);
+        const edge = @import("terrain.zig").half - movement.radius;
+        f.body.pos.x = std.math.clamp(f.body.pos.x, -edge, edge);
+        f.body.pos.z = std.math.clamp(f.body.pos.z, -edge, edge);
 
         if (was_air and f.body.grounded and m.phase == .fight) {
             const hard = math.clamp01(-y / 12);
@@ -859,20 +865,7 @@ pub const Match = struct {
 
         if (f.act == .jumpcut and f.lands == 0 and f.body.grounded and f.t >= 0.12) f.lands = 1;
 
-        m.face(i, wish, dt);
-    }
-
-    fn fence(m: *const Match, f: *Fighter) void {
-        const off = f.body.pos.sub(m.arena.at);
-        const far = off.flatLength();
-        const most = m.arena.radius - 0.4;
-
-        if (far <= most) return;
-
-        const k = most / far;
-
-        f.body.pos.x = m.arena.at.x + off.x * k;
-        f.body.pos.z = m.arena.at.z + off.z * k;
+        m.face(i, if (f.bot) wish else math.flatDir(in.look()), dt);
     }
 
     fn face(m: *Match, i: usize, wish: Vec3, dt: f32) void {
@@ -1374,6 +1367,7 @@ const Lab = struct {
             f.body.pos.x = 0;
             f.body.pos.z = side * gap;
             f.yaw = yaw;
+            l.in[i] = .of(0, 0, yaw, 0);
         }
     }
 
@@ -1548,4 +1542,19 @@ test "sword: a duel ends at three rounds" {
 
     try std.testing.expectEqual(Phase.done, l.m.phase);
     try std.testing.expectEqual(0, l.m.winner);
+}
+
+test "sword: movement crosses the original duel edge with camera-relative strafing" {
+    var l = Lab.duel(6);
+    l.m.arena.radius = 6;
+    const f = &l.m.fighters[0];
+    f.body.pos.x = -6;
+    l.in[0] = .of(1, 0, 0, 0);
+    l.run(40);
+    try std.testing.expect(f.body.pos.x < -6.5);
+    try std.testing.expectApproxEqAbs(@as(f32, -3), f.body.pos.z, 0.1);
+    l.in[0] = .of(0, 1, std.math.pi, 0);
+    l.run(40);
+    try std.testing.expect(f.body.pos.z < -3.5);
+    try std.testing.expectEqual(none, f.foe);
 }

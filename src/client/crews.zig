@@ -605,10 +605,10 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
     const yaw = std.math.atan2(to.x, to.z);
     const pitch = std.math.atan2(to.y, to.flatLength());
 
-    shared.samtruck.aim(t, yaw, if (cannon) pitch else @max(0.12, pitch), dt);
     if (cannon) {
-        if (@abs(shared.samtruck.wrap(yaw - t.yaw - t.turret)) > 0.035 or @abs(pitch - t.lift) > 0.035) return;
+        if (!shared.samtruck.trackCannon(t, yaw, pitch, dt).aligned) return;
     } else {
+        shared.samtruck.aim(t, yaw, @max(0.12, pitch), dt);
         if (j.mark == .jet and j.back <= 0 and !j.road_blocked and j.missile <= 0 and t.rounds > 0) {
             j.haul.throttle = @min(j.haul.throttle, 0.27);
         }

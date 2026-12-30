@@ -40,6 +40,7 @@ const buggy = @import("buggy.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
+const battlescope = @import("battlescope.zig");
 const parachute = @import("parachute.zig");
 const arms_mod = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
@@ -115,7 +116,7 @@ pub fn camera(g: *const Game, v: View) rl.Camera3D {
         .position = v3(from),
         .target = v3(at),
         .up = v3(rotate(v.up, v.forward, c.roll * (if (away > 0) @as(f32, 0.35) else 1))),
-        .fovy = (lens + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom(),
+        .fovy = battlescope.fovy(g, (lens + driving.fov_extra + driving.fov_widen + v.shoulder_fov - close * 12) / g.zoom()),
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 }
@@ -1431,6 +1432,26 @@ fn basisPoint(basis: Basis, delta: Vec3) Vec3 {
     return .{ .x = delta.dot(basis.x), .y = delta.dot(basis.y), .z = delta.dot(basis.z) };
 }
 
+fn shieldHand(r: *gfx.Renderer, v: View, shield: @import("swordanim.zig").Shield, kind: @import("swordfx.zig").ShieldKind) void {
+    const face = shield.face.normalize();
+    const side = shield.up.cross(face).normalize();
+    const up = face.cross(side);
+    const buckler = kind == .buckler;
+    const socket = switch (kind) {
+        .round => shield.at.sub(side.scale(0.115)).sub(face.scale(0.028)),
+        .tall => shield.at.sub(side.scale(0.115)).sub(face.scale(0.018)),
+        .buckler => shield.at.sub(face.scale(0.021)),
+    };
+    const bar = if (buckler) side else up;
+    const back = rotate(face.neg(), bar, if (buckler) -0.848 else -1.30);
+    const across = bar.cross(back);
+    const basis = rotateBasis(.{ .x = across, .y = bar, .z = back }, across, -vmhands.model_rake);
+    const origin = socket.add(bar.scale(if (buckler) 0.052 else 0.070));
+    const shoulder = v.eye.add(fromView(v, .{ .x = -0.255, .y = -0.4, .z = 0.015 }));
+    const pole = if (buckler) side.scale(0.44).sub(up) else side.add(up.scale(0.82));
+    _ = vmhands.draw(r, .vgrip_l, mesh.transform(origin, basis, 1), basisPoint(basis, shoulder.sub(origin)), basisPoint(basis, pole), 0, if (buckler) 0.60 else 0.36);
+}
+
 fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     const fx = @import("swordfx.zig");
     const slot = swordmode.you;
@@ -1454,16 +1475,24 @@ fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     const depth = @import("glproc.zig").depthRange;
     depth(0, 0.94);
     defer depth(0, 1);
-    const rake = 0.315 + 0.15 * extension;
-    const grip = rotateBasis(basis, out.cross(z).normalize(), rake);
+    const fist = b.hilt.sub(axis.scale(0.063)).sub(basis.y.scale(0.006));
     const elbow = fromView(v, .{ .x = 0.38, .y = -1, .z = 0.06 });
     const shoulder = v.eye.add(fromView(v, .{ .x = 0.25, .y = -0.34, .z = -0.065 }));
-    _ = vmhands.draw(r, .fist_r, mesh.transform(b.hilt, grip, 1), basisPoint(grip, shoulder.sub(b.hilt)), basisPoint(grip, elbow), 0, 0.45);
-    if (b.shield == null) {
-        const hand = b.hilt.sub(axis.scale(0.13));
+    _ = vmhands.draw(r, .fist_r, mesh.transform(fist, basis, 1), basisPoint(basis, shoulder.sub(fist)), basisPoint(basis, elbow), 0, 0.45);
+    if (b.shield) |shield| {
+        shieldHand(r, v, shield, fx.worn[slot]);
+    } else {
+        const hand = b.hilt.sub(axis.scale(0.094));
         const palm = v.forward.add(v.right.scale(0.92));
-        const side = palm.sub(swing.scale(palm.dot(axis))).normalize();
-        _ = viewHand(r, v, .vgrip_l, hand, .{ .x = side.cross(axis), .y = axis, .z = side.neg() });
+        const lateral = axis.dot(v.right);
+        const outside = @max(lateral, 0);
+        const turn = -(1.2 + 0.73 * lateral) * extension - 1.85 * outside * outside;
+        const side = rotate(palm.sub(swing.scale(palm.dot(axis))).normalize(), axis, turn);
+        const across_grip = side.cross(axis);
+        const support = rotateBasis(.{ .x = across_grip, .y = axis, .z = side.neg() }, across_grip, -vmhands.model_rake);
+        const brace = v.eye.add(fromView(v, .{ .x = -0.255, .y = -0.47, .z = -0.075 }));
+        const pole = fromView(v, .{ .x = -0.35, .y = -1, .z = 0.06 });
+        _ = vmhands.draw(r, .vgrip_l, mesh.transform(hand, support, 1), basisPoint(support, brace.sub(hand)), basisPoint(support, pole), 0, 0.52);
     }
     const maps_on = r.gun_mr;
     r.forged_metal = true;
@@ -2096,7 +2125,7 @@ fn indoors(eye: Vec3) bool {
 
 pub const Panorama = View;
 
-pub fn statics(r: *gfx.Renderer, models: *const Models, scenery: *propart.Props, v: View) void {
+pub fn statics(r: *gfx.Renderer, models: anytype, scenery: *propart.Props, v: View) void {
     scenery.draw(r, v.eye, v.forward);
     r.setDeco(true);
     r.draw(models.world, mesh.identity, true);
@@ -2109,6 +2138,10 @@ pub fn statics(r: *gfx.Renderer, models: *const Models, scenery: *propart.Props,
 }
 
 pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Props, v: View) void {
+    sceneryView(r, set, scenery, v, false);
+}
+
+pub fn sceneryView(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Props, v: View, comptime reflect_water: bool) void {
     r.ambientBoost(1);
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
@@ -2140,7 +2173,7 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
-    deepwater.drop();
+    if (reflect_water and r.phase == .main) deepwater.capture() else deepwater.drop();
     drawBackdrop(r, set.backdrop);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
@@ -3043,6 +3076,8 @@ const Projector = struct {
 };
 
 pub fn overlay(g: *const Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
+    battlescope.draw(g, cam, font);
+
     const pr = Projector.init(cam, v);
     const u: f32 = @as(f32, @floatFromInt(rl.GetScreenHeight())) / 900;
 

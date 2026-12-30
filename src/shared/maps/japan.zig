@@ -696,7 +696,7 @@ fn padColor(st: wd.Structure) ?api.Rgb {
     if (st.max.y - st.min.y > 0.1) {
         return switch (st.tone) {
             .f_floor => if (noon) .{ 156, 149, 139 } else .{ 190, 187, 181 },
-            .concrete => if (noon) .{ 146, 139, 130 } else .{ 172, 169, 163 },
+            .concrete, .pot => if (noon) .{ 146, 139, 130 } else .{ 172, 169, 163 },
             .f_grey => if (noon) .{ 142, 135, 126 } else .{ 168, 165, 159 },
             else => null,
         };
@@ -842,6 +842,35 @@ fn underBridge(x: f32, z: f32) bool {
     return false;
 }
 
+// Both frontage passes can request a condenser on the same bay. Seat its
+// back on the painted facade, clear of signs and projecting window trim.
+fn wallCondenser(b: *Builder, s: Side, e: K, mid: f32, side: f32) void {
+    const Mount = struct { bay: f32, out: f32, base: f32 };
+    const mount: Mount = switch (e) {
+        .shop2 => .{ .bay = 0.54, .out = -0.36, .base = 3.32 },
+        .shop3 => .{ .bay = 0.54, .out = -0.105, .base = 3.4 },
+        .corner => .{ .bay = 0.54, .out = -0.16, .base = 3.5 },
+        .wide => .{ .bay = 3, .out = -0.16, .base = 3.18 },
+        .parlour => .{ .bay = 3, .out = -0.63, .base = 3.4 },
+        // Short stores and recessed balconies have no clear mounting bay.
+        else => return,
+    };
+    // A shop turned around in retouch no longer has this street frontage.
+    const building = local(s, mid, -2);
+    for (lifted) |q| {
+        if (q[0] == e and @abs(building[0] - q[1]) < 0.05 and @abs(building[1] - q[2]) < 0.05) return;
+    }
+
+    const p = local(s, mid + side * mount.bay, mount.out);
+    for (b.placed.items) |q| {
+        if (q.kind != kit.of(.ac) or @abs(q.pos.y - mount.base) >= 0.6) continue;
+        const dx = q.pos.x - p[0];
+        const dz = q.pos.z - p[1];
+        if (dx * dx + dz * dz < 0.95 * 0.95) return;
+    }
+    putY(b, .ac, p[0], mount.base, p[1], s.yaw);
+}
+
 fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     const w = width(e);
     const front: f32 = 0.0;
@@ -917,9 +946,10 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     }
 
     if (b.rng.next() < 0.2) {
-        const ap = local(s, along - w / 2 + 0.8, front + 0.2);
-
-        putY(b, .ac, ap[0], if (b.rng.next() < 0.5) 0 else 3.4, ap[1], yaw);
+        if (b.rng.next() < 0.5) {
+            const ap = local(s, along - w / 2 + 0.8, front + 0.2);
+            putY(b, .ac, ap[0], 0, ap[1], yaw);
+        } else wallCondenser(b, s, e, along, -1);
     }
 }
 
@@ -986,12 +1016,7 @@ fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
 
         put(b, .meter, mp[0], mp[1], yaw);
 
-        if (r1 < 0.6) {
-            const ax = if (r0 < 0.5) r - 1.0 else l + 1.0;
-            const ap = local(s, ax, f + 0.35);
-
-            putY(b, .ac, ap[0], 3.4, ap[1], yaw);
-        }
+        if (r1 < 0.6) wallCondenser(b, s, e, mid, if (r0 < 0.5) 1 else -1);
     }
 
     if (e == .barhut) return;
@@ -1099,14 +1124,16 @@ fn bar(b: *Builder, l: Line, along_z: bool, a: f32, o0: f32, o1: f32) void {
     if (along_z) paint(b, l.at + o0, a, l.at + o1, a + 0.45, .marking) else paint(b, a, l.at + o0, a + 0.45, l.at + o1, .marking);
 }
 
+// Roof deck under the equipment. Keep facade dimensions separate so
+// this only changes the equipment resting on the rendered roof.
 fn roofHeight(e: K) f32 {
     return switch (e) {
-        .parlour => 8.85,
-        .apartment => 8.45,
-        .tower => 16.85,
-        .konbini => 3.39,
-        .corner => 8.75,
-        .shop3 => 8.75,
+        .parlour => 8.49,
+        .apartment => 8.17,
+        .tower => 16.74,
+        .konbini => 3.295,
+        .corner => 9.255,
+        .shop3 => 8.82,
         else => 0,
     };
 }
@@ -1152,8 +1179,12 @@ fn wallHeight(e: K) f32 {
     return switch (e) {
         .shop2 => 5.6,
         .wide => 6.0,
-        .barhut => 0,
-        else => roofHeight(e),
+        .parlour => 8.85,
+        .apartment => 8.45,
+        .tower => 16.85,
+        .konbini => 3.39,
+        .corner, .shop3 => 8.75,
+        else => 0,
     };
 }
 
@@ -1253,6 +1284,13 @@ fn gapExtra(b: *Builder, s: Side, along: f32) void {
     for ([_]f32{ -1, 1 }) |sd| {
         const high = walled(b, s, c, sd, 4.9);
         const top: f32 = if (high) 5.4 else if (walled(b, s, c, sd, 2.9)) 3.3 else 1.9;
+
+        // Both neighbours are known now. A short end wall cannot carry
+        // the condenser selected in gapDress at 2.3 m.
+        if (top < 2.3) {
+            const p = local(s, along + sd * 2.15, -1.5);
+            take(b, .ac, p[0], p[1]);
+        }
 
         slab(b, s, along + sd * 2.2 - 0.05, along + sd * 2.2 + 0.05, -3.5, -3.4, 0.2, top, .f_pipe);
         tall = tall and high;
@@ -1859,12 +1897,14 @@ fn avenueLines(b: *Builder) void {
     }
 }
 
+pub const soil_depth = 0.045;
+
 fn island(b: *Builder, x: f32, z: f32) void {
-    b.mass(vec(x - 1.6, 0, z - 0.55), vec(x + 1.6, 1.05, z + 0.55), .concrete);
+    b.mass(vec(x - 1.6, 0, z - 0.55), vec(x + 1.6, 1.05, z + 0.55), .pot);
     grow(b, .bush, x - 0.7, z, 0.1, 1.2);
     grow(b, .bush, x + 0.75, z, 1.9, 0.95);
 
-    for (b.placed.items[b.placed.items.len - 2 ..]) |*q| q.pos.y = 1.05;
+    for (b.placed.items[b.placed.items.len - 2 ..]) |*q| q.pos.y = 1.05 - soil_depth;
 }
 
 const crossing_half: f32 = 1.3;
@@ -2338,6 +2378,11 @@ const Item = struct { K, f32, f32 };
 const Set = struct { K, f32, f32, f32, f32, f32 };
 
 const lifted = [_]Item{
+    // Scatter clamped these pairs onto the same plot boundary. Remove the
+    // intersecting copy and its solid without disturbing the seeded layout.
+    .{ .crate, -62.013, -31.156 },
+    .{ .crate, -54.362, 33.7 },
+    .{ .drum, -26.823, 21.904 },
     .{ .meter, -66.25, -12.94 },
     .{ .ac, -60, -12.79 },
     .{ .drum, -63.49, -15.2 },

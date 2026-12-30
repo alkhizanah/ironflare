@@ -4329,6 +4329,7 @@ pub const Game = struct {
         air.park(g);
         arms.park(g);
         driving.park(g);
+        @import("carguns.zig").park(g);
     }
 
     pub fn spotlight(g: *Game, index: usize) void {

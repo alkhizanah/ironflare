@@ -51,7 +51,8 @@ if [ "$lighting" = 0 ]; then
 		target=$root/src/client/assets/props/$kit/${name#*.}
 
 		[ -f "${target%.ao}.glb" ] || continue
-		if [ -f "$target" ] && [ "$(wc -c < "$target")" = "$(wc -c < "$f")" ] && cmp -s -n 1 "$target" "$f"; then
+		# A reshaped mesh can keep its vertex count and the same AO version byte.
+		if cmp -s "$target" "$f"; then
 			continue
 		fi
 		cp "$f" "$target"

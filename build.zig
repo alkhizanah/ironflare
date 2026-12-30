@@ -22,6 +22,15 @@ pub fn build(b: *std.Build) void {
 
     const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
 
+    if (b.option(enum { desktop, android }, "audit-assets", "Prepare loose assets for tools/assetcheck.sh")) |platform| {
+        const python = assetPython(b);
+        const report = b.addSystemCommand(&.{ python, "-c", "import os, sys; print('audit-assets=' + os.path.abspath(sys.argv[1]))" });
+        report.addDirectoryArg(packAssets(b, @tagName(platform), "loose", python));
+        report.has_side_effects = true;
+        b.getInstallStep().dependOn(&report.step);
+        return;
+    }
+
     addServer(b, if (optimize == .debug) .debug else .safe, release_number != 0);
 
     if (b.option(bool, "android", "Build a signed arm64 Android APK into zig-out/ironflare.apk") orelse false) {
@@ -82,6 +91,22 @@ pub fn build(b: *std.Build) void {
         if (!removed) @panic("Expected raylib's bundled GLFW source");
         client.addCSourceFile(.{ .file = b.path("src/client/offscreen.c") });
         client.linkSystemLibrary("glfw", .{ .use_pkg_config = .no });
+    }
+
+    if (headless) {
+        // Scenery inspection and light/visibility generation without a playable client.
+        const art = b.createModule(.{
+            .root_source_file = b.path("src/client/mapart.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        for ([_][]const u8{ "shared", "raylib", "rlgl", "raymath", "build_info" }) |name| art.addImport(name, client.import_table.get(name).?);
+        addZstd(b, art);
+        art.addCSourceFile(.{ .file = b.path("src/client/offscreen.c") });
+        art.linkSystemLibrary("glfw", .{ .use_pkg_config = .no });
+        const tool = b.addExecutable(.{ .name = "mapart", .root_module = art });
+        b.step("map-art", "Build the offscreen map inspection and baking tool").dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = "map-art/bin" } } }).step);
     }
 
     const exe = b.addExecutable(.{
@@ -145,7 +170,7 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, battle_mod);
 
-    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{ "battle matches", "slanted island wall" } }));
+    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{ "battle matches", "slanted island wall", "a fresh start", "vehicle optics", "sword controls" } }));
 
     battle_sim.has_side_effects = true;
     b.step("battlesim", "Play whole Battle matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);

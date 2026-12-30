@@ -862,7 +862,7 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32, ranked: bool) void {
     const setup = &shared.vehicle.race_setups[ride];
     const name_cap = 16 * s;
     const speed_cap = 11 * s;
-    const kmh: u32 = @intFromFloat(@round(setup.top * 3.6 * hud.race_dial));
+    const kmh: u32 = @intFromFloat(@round(setup.top * 3.6));
     var buf: [16]u8 = undefined;
     const speed = std.fmt.bufPrintSentinel(&buf, "{d} km/h", .{kmh}, 0) catch "";
     const speed_w = frame.width(theme.bold, speed, speed_cap);

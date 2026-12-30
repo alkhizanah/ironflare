@@ -299,7 +299,7 @@ const shut_spots = [_][4]f32{
     .{ -68, 52, -67, 53 },   .{ -61, 64, -60, 65 },   .{ -32, -59, -30, -57 }, .{ -13, 26, -12, 28 },
     .{ -6, -11, -3, -8 },    .{ 3, -38, 6, -34 },     .{ 6, 11, 7, 12 },       .{ 8, 30, 9, 32 },
     .{ 23, 7, 24, 8 },       .{ 33, 35, 34, 37 },     .{ 36, 38, 37, 40 },     .{ 40, -60, 41, -59 },
-    .{ 45, 12, 49, 15 },     .{ 56, 57, 57, 58 },     .{ 60, -50, 61, -49 },
+    .{ 45, 12, 49, 15 },     .{ 56, 57, 57, 58 },
 };
 
 fn footing(x: f32, z: f32) api.Footing {
@@ -849,7 +849,10 @@ fn villageHouse(b: *Builder, kind: Kind, x: f32, z: f32, base: f32, floors: f32,
     box(b, ch[0] - 0.4, top, ch[1] - 0.4, ch[0] + 0.4, top + 1.4, ch[1] + 0.4);
 
     if (floors > 1.5 and rnd(b) < 0.55) {
-        b.putAt(of(.solar), vec(x + 0.6, top, z - 0.4), quarter(b), 1);
+        // Leave room for the collector's feet when the house rotation
+        // puts the chimney on the same corner of the roof.
+        const offset: f32 = if (ch[0] > x and ch[1] < z) -0.6 else 0.6;
+        b.putAt(of(.solar), vec(x + offset, top, z - 0.4), quarter(b), 1);
     } else if (floors > 1.5 and hrand(x, z, 41) < 0.7) {
         roofTank(b, x, top, z, ch);
     }
@@ -925,7 +928,8 @@ fn roofClutter(b: *Builder, x: f32, top: f32, z: f32, show: bool) void {
         place(b, show, of(.chair), vec(x + 0.6, top, z - 0.9), spin(b), 1);
         place(b, pots, of(.geranium), vec(x + 1.5, top + 0.02, z - 2.0), 0, 1);
     } else if (roll < 0.55) {
-        place(b, show, of(.laundry), vec(x, top + 0.02, z + 0.6), 0, 1);
+        // Keep both posts inside the parapet and seated on the deck.
+        place(b, show, of(.laundry), vec(x, top, z + 0.6), 0, 0.9);
     } else if (roll < 0.68) {
         place(b, pots, of(.pot), vec(x - 1.4, top + 0.02, z - 1.8), spin(b), 1);
         place(b, pots, of(.basil), vec(x + 1.4, top + 0.02, z - 1.9), 0, 1);
@@ -1371,9 +1375,18 @@ fn buildable(x: f32, z: f32, margin: f32) bool {
     return coastDistance(x, z) > margin and villageOut(x, z) > 2 and pathDistance(x, z) > 3 and !taken(x, z, 1);
 }
 
-fn wallPiece(b: *Builder, kind: Kind, x: f32, y: f32, z: f32, yaw: f32) void {
+fn wallPiece(b: *Builder, x: f32, z: f32, yaw: f32) void {
+    var low = tr.height(x, z);
+    for ([_]f32{ -2, -1, 0, 1, 2 }) |along| {
+        for ([_]f32{ -0.4, 0.4 }) |across| {
+            const sample = wd.rotPoint(x, z, yaw, along, across);
+            low = @min(low, tr.height(sample[0], sample[1]));
+        }
+    }
+
+    const y = low - 0.12;
+    const kind = of(.swall);
     const info = api.props.info(kind);
-    const top = y + info.max[1];
     const half_t = (info.max[2] - info.min[2]) * 0.5;
     var i: f32 = -1.5;
 
@@ -1382,6 +1395,7 @@ fn wallPiece(b: *Builder, kind: Kind, x: f32, y: f32, z: f32, yaw: f32) void {
     while (i <= 1.5) : (i += 1) {
         const p = wd.rotPoint(x, z, yaw, i, 0);
         const r = @max(half_t, 0.3);
+        const top = y + if (@abs(i) > 1) @as(f32, 0.87) else 1.17;
 
         box(b, p[0] - r, y - 0.5, p[1] - r, p[0] + r, top, p[1] + r);
     }
@@ -1413,9 +1427,7 @@ fn terraceWall(b: *Builder, x0: f32, z0: f32, pieces: u32) void {
         const pz = z + tz * 2.1;
 
         if (buildable(px, pz, 4) and buildable(px + tx * 1.8, pz + tz * 1.8, 4) and buildable(px - tx * 1.8, pz - tz * 1.8, 4)) {
-            const low = @min(tr.height(px + tx * 1.6, pz + tz * 1.6), tr.height(px - tx * 1.6, pz - tz * 1.6));
-
-            wallPiece(b, of(.swall), px, @min(low, tr.height(px, pz)) - 0.12, pz, -want);
+            wallPiece(b, px, pz, -want);
         }
 
         x += tx * 4.2;
@@ -1491,7 +1503,7 @@ fn landmarks(b: *Builder) void {
 
         if (!buildable(px, pz, 4)) continue;
 
-        wallPiece(b, of(.swall), px, wd.lowest(px, pz, 1.6) - 0.15, pz, half_pi - a);
+        wallPiece(b, px, pz, half_pi - a);
     }
 
     b.put(of(.jar), olives[0][0] + 2.0, olives[0][1] - 1.4, 0.3, 1.3);
@@ -1580,7 +1592,7 @@ fn routeCover(b: *Builder) void {
                 boulder(b, s.x + c * 2.3, s.z + sn * 2.3, s.yaw + 2.1, 0.8);
                 b.put(of(.bush), s.x - c * 1.7 - sn * 0.8, s.z - sn * 1.7 + c * 0.8, s.yaw + 1, 0.9);
             },
-            .wall => wallPiece(b, of(.swall), s.x, wd.lowest(s.x, s.z, 1.6) - 0.15, s.z, -s.yaw),
+            .wall => wallPiece(b, s.x, s.z, -s.yaw),
             .spires => {
                 b.put(of(.cypress), s.x, s.z, 0.7, 1.15);
                 b.put(of(.cypress), s.x + 1.4, s.z + 0.8, 2.9, 0.8);
@@ -1674,6 +1686,8 @@ fn wildClumps(b: *Builder) void {
 const Move = struct { kind: K, from: [2]f32, to: [2]f32, scale: f32 = 0, yaw: f32 = 0, y: f32 = 0 };
 
 const moves = [_]Move{
+    .{ .kind = .rbush, .from = .{ 3.96, 7.78 }, .to = .{ 1.45, 10.2 }, .scale = 0.79 },
+    .{ .kind = .bush, .from = .{ 6.70, 7.64 }, .to = .{ 0.5, 11.9 }, .scale = 0.9 },
     .{ .kind = .olive, .from = .{ 30.5, 17.5 }, .to = .{ 20.6, 13.6 }, .scale = 1.05 },
     .{ .kind = .olive, .from = .{ 33.0, 12.5 }, .to = .{ 22.9, 9.4 }, .scale = 0.95 },
     .{ .kind = .pine, .from = .{ 17.5, 53.5 }, .to = .{ 9.8, 51.6 }, .scale = 1.15 },
@@ -1705,14 +1719,14 @@ fn rearrange(b: *Builder) void {
             if (p.kind != of(m.kind) or dist(p.pos.x, p.pos.z, m.from) > 0.3) continue;
 
             const old = p.*;
-            const sunk: f32 = if (m.kind == .rock) 0.34 * m.scale else if (m.kind == .bush) 0.05 else 0;
+            const sunk: f32 = if (m.kind == .rock) 0.34 * m.scale else if (m.kind == .bush or m.kind == .rbush) 0.05 else 0;
 
             p.pos = vec(m.to[0], if (m.y != 0) m.y else tr.height(m.to[0], m.to[1]) - sunk, m.to[1]);
             p.scale = m.scale;
 
             if (m.yaw != 0) p.yaw = m.yaw;
 
-            if (m.y == 0) shiftSolid(b, old.pos, p.pos, m.scale / old.scale);
+            if (m.y == 0 and api.props.info(p.kind).collide != .none) shiftSolid(b, old.pos, p.pos, m.scale / old.scale);
 
             break;
         }
@@ -1910,7 +1924,7 @@ fn millHill(b: *Builder) void {
 
     looseWalls(b, all);
 
-    for ([_][4]f32{ .{ 9.6, 7.4, 0.06, 0 }, .{ 5.5, 7.8, 0.12, 0 }, .{ 1.4, 8.1, 0.02, 0 }, .{ -40.6, 33.4, 0.9, 0 }, .{ -43.0, 36.8, 1.05, 0 } }) |w| wallPiece(b, of(.swall), w[0], wd.lowest(w[0], w[1], 1.7) - 0.22, w[1], w[2]);
+    for ([_][3]f32{ .{ 9.4, 6.65, -0.1 }, .{ 5.45, 7.56, 0.12 }, .{ 1.4, 8.4, 0.02 }, .{ -40.6, 33.4, 0.9 }, .{ -43.0, 36.8, 1.05 } }) |w| wallPiece(b, w[0], w[1], w[2]);
 
     const fy = wd.lowest(fourth[0], fourth[1], 2.8) + 0.3;
 
@@ -2084,7 +2098,7 @@ fn waterfront(b: *Builder) void {
     b.putAt(of(.bollard), vec(40.3, y0, -59.2), 0, 1.25);
     box(b, 40.0, y0 - 0.2, -59.5, 40.6, y0 + 0.6, -58.9);
 
-    for ([_][3]f32{ .{ 66.0, -45.0, 0.1 }, .{ 58.6, -49.6, 0.0 } }) |w| if (coastDistance(w[0], w[1]) > 2) wallPiece(b, of(.swall), w[0], wd.lowest(w[0], w[1], 1.7) - 0.1, w[1], w[2]);
+    for ([_][3]f32{ .{ 66.0, -45.0, 0.1 }, .{ 59.9, -53.25, half_pi } }) |w| if (coastDistance(w[0], w[1]) > 2) wallPiece(b, w[0], w[1], w[2]);
 }
 
 fn topLane(b: *Builder) void {
@@ -2210,7 +2224,7 @@ fn roofLane(b: *Builder) void {
     const near = homestead(b, 14, 4, of(.cube1), 1, -half_pi);
     const far = homestead(b, 16, 4, of(.cube2), 2, -half_pi);
 
-    b.putAt(of(.solar), vec(near.x - 1.15, near.y, near.z - 1.1), 0.25, 1);
+    b.putAt(of(.solar), vec(near.x - 0.72, near.y, near.z - 0.75), 0.25, 1);
     b.putAt(of(.solar), vec(far.x - 0.5, far.y, far.z - 0.6), 0, 1);
     b.putAt(of(.ac), vec(far.x - 2.2, base + tier, far.z - 0.82), -half_pi, 1);
     b.putAt(of(.pipes), vec(far.x - 2.2, base + tier, far.z + 0.08), -half_pi, 1);

@@ -91,6 +91,10 @@ pub fn frame(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const game_mod.G
     if (target == null) target = rl.LoadRenderTexture(w, h);
 
     const rt = target.?;
+    // Capture directly into our transparent target, even on the first frame.
+    const post = r.post;
+    r.post = false;
+    defer r.post = post;
 
     if (kind >= g.vehicles.len) return;
 

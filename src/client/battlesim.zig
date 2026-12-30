@@ -40,6 +40,12 @@ fn load(map: terrain.Map) void {
     battle.survey();
 }
 
+fn prepare(g: *Game, seed: u64) void {
+    battle.state = .{};
+    g.* = Game.init(seed);
+    g.parkVehicles();
+}
+
 fn number(name: [*:0]const u8, fallback: usize) usize {
     const raw = c.getenv(name) orelse return fallback;
 
@@ -85,7 +91,7 @@ test "battle matches end with a winner" {
         const g = try gpa.create(Game);
         defer gpa.destroy(g);
 
-        g.* = Game.init(from + seed * 7919);
+        prepare(g, from + seed * 7919);
 
         var tick: u32 = 0;
         var cost: f64 = 0;
@@ -183,7 +189,7 @@ test "battle matches: lava wrecks whoever drives into it" {
     const g = try gpa.create(Game);
     defer gpa.destroy(g);
 
-    g.* = Game.init(5);
+    prepare(g, 5);
 
     for (0..60 * 30) |_| {
         var con: game_mod.Controls = .{};
@@ -407,7 +413,12 @@ test "a fresh start takes no damage for three seconds or until the first shot" {
     const g = try gpa.create(Game);
     defer gpa.destroy(g);
 
-    g.* = Game.init(5);
+    prepare(g, 5);
+    for (g.vehicles, carguns.racks) |v, rack| {
+        const expected = shared.carguns.full(v.kind);
+        try std.testing.expectEqual(expected.rounds, rack.rounds);
+        try std.testing.expectEqual(expected.shells, rack.shells);
+    }
     battle.auto = true;
     defer battle.auto = false;
 
@@ -457,7 +468,7 @@ test "a fresh start ends with the bazooka and stops enemy rockets" {
     const g = try gpa.create(Game);
     defer gpa.destroy(g);
 
-    g.* = Game.init(5);
+    prepare(g, 5);
     battle.auto = true;
     defer battle.auto = false;
 

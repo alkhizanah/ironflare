@@ -1340,9 +1340,9 @@ fn drawSparks() void {
         const heat = math.clamp01(k * 0.9 + s.warm);
         const fast = s.vel.length();
         const shutter = @min(0.011 * s.long, @min(s.since, s.age));
-        const span = std.math.clamp(fast * shutter, 0.006, 0.112);
-        const ago = span / @max(fast, 0.01);
-        const back = s.at.sub(s.vel.scale(ago)).sub(.{ .y = 5.75 * ago * ago });
+        const ago = @min(shutter, 0.112 / @max(fast, 0.01));
+        const span = fast * ago;
+        const back = s.at.sub(s.vel.scale(ago)).sub(.{ .y = 0.5 * s.fall * ago * ago });
         const away = s.at.distance(seen.eye);
         const need = away * tall;
         const half = @max(s.wide, need) * (1 - 0.26 * k) * 2.1;

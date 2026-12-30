@@ -660,7 +660,9 @@ pub fn build(b: *B, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f32) voi
         const dist = f(i) * route.spacing;
         if (i % 16 == 4 and (dist < 540 or dist > 770)) {
             const side: f32 = if (water or i % 32 == 4) -1 else 1;
-            boulevard(s, side, if (water) ice else pearl);
+            const warmth = shared.terrain.smooth(-110, 12, sample.z);
+            const lens = shared.maps.api.mix3(.{ 117, 179, 255 }, .{ 255, 148, 69 }, warmth);
+            boulevard(s, side, if (water) ice else shared.maps.api.shade(lens, 1));
         }
         if (i % 8 == 0 and !water) {
             const change = Site.on(b, route, (i + 10) % n).along.dot(s.right);

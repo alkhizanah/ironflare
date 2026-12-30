@@ -6,6 +6,7 @@ const geom = @import("geom.zig");
 const terrain = @import("terrain.zig");
 const floor = @import("floor.zig");
 const guided = @import("guided.zig");
+const carguns = @import("carguns.zig");
 
 const Vec3 = math.Vec3;
 const vec = math.vec;
@@ -51,7 +52,9 @@ pub const Kind = enum(u8) {
 };
 
 pub const wheel_radius: f32 = 0.615;
-pub const cannon_reload: f32 = 2.8;
+pub const cannon_rounds = carguns.car.shells;
+pub const cannon_gap = carguns.shell_gap;
+pub const cannon_reload = carguns.car.shell_time;
 
 pub fn kindOf(slot: usize) Kind {
     return if (slot % 2 == 0) .strela else .battle_tank;
@@ -80,6 +83,8 @@ const slew: f32 = 1.7;
 const lift_rate: f32 = 1.1;
 const lift_low: f32 = 0.02;
 const lift_high: f32 = 1.15;
+const cannon_low: f32 = -0.15;
+const cannon_high: f32 = 0.34;
 const volley_gap: f32 = 0.9;
 const sag: f32 = 0.12;
 const rise_most: f32 = 6;
@@ -142,7 +147,19 @@ pub const Truck = struct {
 };
 
 pub fn spawn(pos: Vec3, yaw: f32) Truck {
-    return .{ .active = true, .pos = pos, .prev = pos, .yaw = yaw, .prev_yaw = yaw };
+    return spawnKind(.strela, pos, yaw);
+}
+
+pub fn spawnKind(kind: Kind, pos: Vec3, yaw: f32) Truck {
+    return .{
+        .kind = kind,
+        .active = true,
+        .pos = pos,
+        .prev = pos,
+        .yaw = yaw,
+        .prev_yaw = yaw,
+        .rounds = if (kind == .battle_tank) cannon_rounds else max_rounds,
+    };
 }
 
 pub fn wrap(a: f32) f32 {
@@ -434,25 +451,66 @@ fn depth(t: Truck, pieces: []const map.Piece, pos: Vec3) usize {
     return n;
 }
 
-pub fn aim(t: *Truck, yaw: f32, pitch: f32, dt: f32) void {
-    const off = wrap(yaw - t.yaw - t.turret);
+pub const Sight = struct {
+    pitch: f32,
+    aligned: bool,
+};
+
+pub fn trackCannon(t: *Truck, yaw: f32, pitch: f32, dt: f32) Sight {
+    const side = @sin(yaw - t.yaw);
+    const ahead = @cos(yaw - t.yaw);
+    const sp = @sin(t.pitch + t.nod);
+    const cp = @cos(t.pitch + t.nod);
+    const sr = @sin(t.roll);
+    const cr = @cos(t.roll);
+    const horizontal = -sr * side - cr * sp * ahead;
+    const vertical = cr * cp;
+    const slope = std.math.atan2(-horizontal, vertical);
+    const span = @sqrt(horizontal * horizontal + vertical * vertical);
+    const low = slope + std.math.asin(@sin(cannon_low) / span);
+    const high = slope + std.math.asin(@sin(cannon_high) / span);
+    const sight = std.math.clamp(pitch, low, high);
+    const c = @cos(sight);
+    const s = @sin(sight);
+    const x = cr * side * c + sr * (cp * s - sp * ahead * c);
+    const z = sp * s + cp * ahead * c;
+    const heading = std.math.atan2(x, z);
+    const elevation = std.math.asin(std.math.clamp(horizontal * c + vertical * s, @sin(cannon_low), @sin(cannon_high)));
+    slewTo(t, heading, elevation, dt);
+    return .{
+        .pitch = sight,
+        .aligned = @abs(pitch - sight) < 0.035 and @abs(wrap(heading - t.turret)) < 0.035 and @abs(elevation - t.lift) < 0.035,
+    };
+}
+
+fn slewTo(t: *Truck, heading: f32, elevation: f32, dt: f32) void {
+    const off = wrap(heading - t.turret);
 
     t.turret = wrap(t.turret + std.math.clamp(off, -slew * dt, slew * dt));
-    const elevation = if (t.kind == .strela) std.math.clamp(pitch, lift_low, lift_high) else std.math.clamp(pitch, -0.15, 0.34);
     t.lift = math.approach(t.lift, elevation, lift_rate * dt);
 }
 
+pub fn aim(t: *Truck, yaw: f32, pitch: f32, dt: f32) void {
+    if (t.kind == .battle_tank) {
+        _ = trackCannon(t, yaw, pitch, dt);
+    } else {
+        slewTo(t, yaw - t.yaw, std.math.clamp(pitch, lift_low, lift_high), dt);
+    }
+}
+
 pub fn idle(t: *Truck, dt: f32) void {
-    aim(t, t.yaw, lift_low, dt * 0.4);
+    slewTo(t, 0, lift_low, dt * 0.4);
 }
 
 pub fn clock(t: *Truck, dt: f32) void {
     t.gap = @max(0, t.gap - dt);
     t.recoil = @max(0, t.recoil - dt * 3.2);
 
-    if (t.kind == .battle_tank) return;
+    const cannon = t.kind == .battle_tank;
+    const capacity = if (cannon) cannon_rounds else max_rounds;
 
-    if (t.rounds >= max_rounds) {
+    if (t.rounds >= capacity) {
+        t.rounds = capacity;
         t.reload = 0;
 
         return;
@@ -460,7 +518,7 @@ pub fn clock(t: *Truck, dt: f32) void {
 
     t.reload += dt;
 
-    if (t.reload < reload_time) return;
+    if (t.reload < (if (cannon) cannon_reload else reload_time)) return;
 
     t.reload = 0;
     t.rounds += 1;
@@ -480,15 +538,25 @@ pub fn sees(from: Vec3, look: Vec3, at: Vec3) ?f32 {
 pub const Trouble = enum { none, moving, empty, locking, waiting };
 
 pub fn trouble(t: Truck, gunner: bool) Trouble {
-    if (t.kind == .battle_tank) return if (t.gap > 0) .waiting else .none;
-
     if (t.rounds == 0) return .empty;
+
+    if (t.kind == .battle_tank) return if (t.gap > 0) .waiting else .none;
 
     if (!gunner and !t.steady()) return .moving;
 
     if (!t.lock.full) return .locking;
 
     return if (t.gap > 0) .waiting else .none;
+}
+
+pub fn fireCannon(t: *Truck) bool {
+    if (t.kind != .battle_tank or !t.alive() or trouble(t.*, false) != .none) return false;
+
+    t.rounds -= 1;
+    t.gap = cannon_gap;
+    t.recoil = 1;
+
+    return true;
 }
 
 pub fn fire(t: *Truck, muzzle: Vec3, dir: Vec3, owner: u8, gunner: bool) ?guided.Missile {
@@ -698,20 +766,82 @@ test "Battle Tank berths retain a separate cannon cooldown from Strela missile l
     try std.testing.expectEqual(Kind.strela, kindOf(0));
     try std.testing.expectEqual(Kind.battle_tank, kindOf(1));
 
-    var tank = spawn(.{}, 0);
-    tank.kind = kindOf(1);
+    var tank = spawnKind(kindOf(1), .{}, 0);
     tank.speed = 12;
     try std.testing.expectEqual(Trouble.none, trouble(tank, false));
     try std.testing.expect(fire(&tank, .{}, .{ .z = 1 }, 0, false) == null);
 
-    tank.gap = cannon_reload;
-    tank.recoil = 1;
+    try std.testing.expectEqual(@as(u8, 2), tank.rounds);
+    try std.testing.expect(fireCannon(&tank));
+    try std.testing.expect(!fireCannon(&tank));
     try std.testing.expectEqual(Trouble.waiting, trouble(tank, false));
-    clock(&tank, cannon_reload * 0.5);
+    clock(&tank, cannon_gap * 0.5);
     try std.testing.expectEqual(Trouble.waiting, trouble(tank, false));
+    clock(&tank, cannon_gap * 0.5);
     try std.testing.expectEqual(@as(f32, 0), tank.recoil);
-    clock(&tank, cannon_reload * 0.5);
-    try std.testing.expectEqual(Trouble.none, trouble(tank, false));
+    try std.testing.expect(fireCannon(&tank));
+    try std.testing.expectEqual(Trouble.empty, trouble(tank, true));
+    clock(&tank, cannon_reload - cannon_gap);
+    try std.testing.expectEqual(@as(u8, 1), tank.rounds);
+    clock(&tank, cannon_reload);
+    try std.testing.expectEqual(cannon_rounds, tank.rounds);
+
+    var strela = spawn(.{}, 0);
+    try std.testing.expect(!fireCannon(&strela));
+    try std.testing.expectEqual(max_rounds, strela.rounds);
+}
+
+test "tank sights and barrel agree at every bearing on slopes and at both lift stops" {
+    var tank = spawnKind(.battle_tank, .{}, -2.8);
+    tank.nod = 0.03;
+    for ([_]f32{ -steepest, -0.19, 0, 0.22, steepest }) |pitch| {
+        tank.pitch = pitch;
+        const forward = math.lookDir(tank.yaw, tank.pitch + tank.nod);
+        const side = math.flatDir(tank.yaw + std.math.pi / 2.0);
+        const up = forward.cross(side);
+        for ([_]f32{ -0.5, 0, 0.5 }) |roll| {
+            tank.roll = roll;
+            const axle = side.scale(@cos(roll)).add(up.scale(@sin(roll)));
+            const roof = forward.cross(axle);
+            for (0..12) |step| {
+                const yaw = @as(f32, @floatFromInt(step)) * std.math.tau / 12;
+                for ([_]f32{ -1.4, -0.14, 0, 0.27, 1.4 }) |wanted| {
+                    const sight = trackCannon(&tank, yaw, wanted, 2);
+                    const turret = forward.scale(@cos(tank.turret)).add(axle.scale(@sin(tank.turret)));
+                    const barrel = turret.scale(@cos(tank.lift)).add(roof.scale(@sin(tank.lift)));
+                    try std.testing.expect(barrel.distance(math.lookDir(yaw, sight.pitch)) < 0.00001);
+                    try std.testing.expect(tank.lift >= cannon_low - 0.00001 and tank.lift <= cannon_high + 0.00001);
+                    if (@abs(wanted) > 1) try std.testing.expect(!sight.aligned);
+                }
+            }
+        }
+    }
+}
+
+test "tank sights retain the turret slew delay and limited elevation" {
+    var tank = spawnKind(.battle_tank, .{}, 0);
+    try std.testing.expect(!trackCannon(&tank, 1, 0, tick).aligned);
+    try std.testing.expectApproxEqAbs(slew * tick, tank.turret, 0.00001);
+    try std.testing.expect(trackCannon(&tank, 1, 0, 1).aligned);
+    try std.testing.expectApproxEqAbs(cannon_low, trackCannon(&tank, 1, -1, 1).pitch, 0.00001);
+    try std.testing.expectApproxEqAbs(cannon_high, trackCannon(&tank, 1, 1, 1).pitch, 0.00001);
+}
+
+test "holding the tank trigger matches the car bazooka across firing and recovery" {
+    for ([_]f32{ tick, 0.05 }) |dt| {
+        var tank = spawnKind(.battle_tank, .{}, 0);
+        var rack = carguns.Rack{ .shells = carguns.car.shells };
+
+        for (0..600) |step| {
+            clock(&tank, dt);
+            carguns.clock(&rack, carguns.car, dt);
+
+            if (step < 240 or step >= 450) try std.testing.expectEqual(carguns.shoot(&rack), fireCannon(&tank));
+            try std.testing.expectEqual(rack.shells, tank.rounds);
+            try std.testing.expectEqual(rack.shell_wait, tank.gap);
+            try std.testing.expectEqual(rack.shell_load, tank.reload);
+        }
+    }
 }
 
 test "a truck brakes on the way down a hill and flies off a ledge before it falls" {

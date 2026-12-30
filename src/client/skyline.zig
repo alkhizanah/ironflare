@@ -12,6 +12,9 @@ const city_vs =
     \\layout(location=0) in vec3 position;
     \\layout(location=1) in vec2 chart;
     \\layout(location=2) in vec4 paint;
+    \\#ifndef GL_ES
+    \\layout(location=3) in vec2 axis;
+    \\#endif
     \\uniform mat4 mvp;
     \\uniform highp vec4 view;
     \\uniform mediump vec4 dusk;
@@ -26,16 +29,34 @@ const city_vs =
     \\    float top = smoothstep(0.0, 200.0, position.y);
     \\    bool cliffs = paint.a > 0.99;
     \\    bool light = !cliffs && paint.a > 0.80;
-    \\    float fog = (0.027 + 0.96 * smoothstep(35.0, 945.0, d)) * (1.0 - 0.22 * top);
-    \\    vec3 air = mix(dusk.rgb, vec3(0.33,0.292,0.405), west * (0.40 - 0.25 * top) * dusk.w);
+    \\    float fog = (0.018 + 0.96 * smoothstep(18.0, 664.0, d)) * (1.0 - 0.22 * top);
+    \\    vec3 air = mix(dusk.rgb, vec3(0.54,0.346,0.345), west * (0.54 - 0.27 * top) * dusk.w);
+    \\#ifndef GL_ES
+    \\    // Street-level mist carries the coloured sky between successive blocks.
+    \\    float veil = smoothstep(14.0, 240.0, d) * (1.0 - smoothstep(8.0, 118.0, position.y));
+    \\    air += mix(vec3(0.014,0.126,0.19),vec3(0.36,0.062,0.074),west) * veil;
+    \\    fog += (1.0 - fog) * 0.50 * veil;
+    \\#endif
     \\    float glass = light || cliffs ? 0.0 : paint.a;
     \\    float base = smoothstep(1.0, 42.0, position.y);
     \\    vec3 c = paint.rgb * (1.0 + glass * (0.41 * top - 0.47 * (1.0 - base)));
     \\    c += glass * (0.034 * top + 0.012 * base) * vec3(0.58,0.80,1.0);
     \\    if (!light) c *= mix(vec3(0.28,0.32,0.43), vec3(0.43,0.51,0.61), dusk.w);
+    \\#ifndef GL_ES
+    \\    // Approximate the reflected horizon using the pane orientation and viewing angle.
+    \\    vec2 ray = delta.xz / d;
+    \\    vec2 n = axis * 2.0 - 1.0;
+    \\    vec2 mirror = reflect(ray, n);
+    \\    float rim = 1.0 - min(abs(dot(n,ray)),1.0);
+    \\    float sunset = smoothstep(0.58, 1.0, dot(mirror, vec2(-0.80,0.60))) * dusk.w;
+    \\    vec3 reflected = mix(vec3(0.064,0.158,0.258), vec3(0.38,0.176,0.121), sunset);
+    \\    c += glass * reflected * (0.13 + 0.32 * base + 0.54 * rim * rim);
+    \\#endif
     \\    face = mix(c, air, fog * (light ? 0.85 : 1.0));
-    \\    if (cliffs) face = mix(c + west * dusk.w * vec3(0.043,0.016,0.035), air, 0.14 + 0.15 * top);
-    \\    gain = vec2(glass, (1.0 - fog) * glass);
+    \\    if (cliffs) face = mix(c + west * dusk.w * vec3(0.043,0.016,0.035), air, 0.93 - 0.56 * top);
+    \\    // Tag the ground projection in the unused first gain component.
+    \\    bool spill = abs(paint.a * 255.0 - 220.0) < 0.5;
+    \\    gain = spill ? vec2(-1.0, 1.0 - fog) : vec2(glass, (1.0 - fog) * glass);
     \\    uv = chart;
     \\    vec4 p = mvp * vec4(position, 1.0);
     \\    if (p.w > 440.0) p.z = p.w * (1.0 - 0.00016365 / (1.0 + (p.w - 440.0) * 0.0068));
@@ -51,7 +72,30 @@ const city_fs =
     \\out vec4 color;
     \\void main() {
     \\    vec4 room = texture(facade, uv);
-    \\    vec3 c = face * (1.0 + (room.a - 0.53) * 2.13 * gain.y) + room.rgb * (1.92 * gain.y);
+    \\    vec3 c = face * (1.0 + (room.a - 0.53) * 2.13 * gain.y) + room.rgb * (2.48 * gain.y);
+    \\    // The last quarter of the atlas holds the rotated shop rows.
+    \\    // A bay spans 5/64 of this page on both desktop and phone.
+    \\    vec2 bay = (uv.yx - vec2(0.0, 0.75)) * 12.8;
+    \\    vec2 cell = fract(bay);
+    \\    vec2 aa = max(fwidth(bay), vec2(0.001));
+    \\    if (gain.x < 0.0) {
+    \\        // Reuse the actual windows across the walkway, including the
+    \\        // shuttered bays. Keep the curb and the shop threshold dark.
+    \\        float reach = smoothstep(0.015, 0.21, cell.y) * (1.0 - smoothstep(0.28, 0.98, cell.y));
+    \\        c = face + room.rgb * (0.57 * reach * gain.y);
+    \\    } else if (abs(gain.x - 0.75686) < 0.001 && bay.x < 10.0) {
+    \\        // Keep steel edges on the surface of the glass while the
+    \\        // interior behind them stays diffused by the pane.
+    \\        vec2 edge = min(cell, 1.0 - cell);
+    \\        float side = smoothstep(0.022 - aa.x, 0.022 + aa.x, edge.x);
+    \\        float rail = abs(cell.y - 0.755);
+    \\        float opening = side * smoothstep(0.015 - aa.y, 0.015 + aa.y, rail);
+    \\        float bevel = 1.0 - smoothstep(0.003, 0.011 + aa.x, abs(cell.x - 0.025));
+    \\        float sill = 1.0 - smoothstep(0.002, 0.009 + aa.y, abs(cell.y - 0.771));
+    \\        vec3 steel = vec3(0.042,0.062,0.085) + vec3(0.16,0.21,0.26) * (bevel + sill);
+    \\        float resolved = 1.0 - smoothstep(0.018, 0.067, max(aa.x, aa.y));
+    \\        c = mix(c, steel, (1.0 - opening) * resolved);
+    \\    }
     \\    color = vec4(c, 1.0);
     \\}
 ;
@@ -108,7 +152,20 @@ const lamps = [_]Tint{ ice, amber, pearl, jade, ice, coral, pearl, amber };
 const luminous = 221;
 const terrain = 255;
 const UV = [2]f32;
-const Vertex = extern struct { at: [3]f32, uv: UV, rgb: Tint, material: u8 };
+// Integer room boundaries and 1/512 texel steps are exactly representable
+// as half floats. Fit the pane direction in the existing desktop stride.
+const Chart = [2]if (gl.mobile) f32 else f16;
+fn chartCoord(u: f32, v: f32) Chart {
+    return .{ @floatCast(u), @floatCast(v) };
+}
+
+const Vertex = extern struct {
+    at: [3]f32,
+    uv: Chart,
+    rgb: Tint,
+    material: u8,
+    normal: [if (gl.mobile) 0 else 2]u8,
+};
 const District = struct { bounds: rl.BoundingBox, first: usize, count: usize };
 const Pipeline = struct {
     id: gl.Id = 0,
@@ -142,7 +199,7 @@ const Scene = struct {
     ibo: gl.Id = 0,
     curtain: gl.Id = 0,
     tide: gl.Id = 0,
-    blocks: [26]District = undefined,
+    blocks: [64]District = undefined,
     count: usize = 0,
 };
 var scene: Scene = .{};
@@ -191,6 +248,71 @@ fn texture(bytes: []const u8, w: c_int, h: c_int) gl.Id {
 const office_size = if (gl.mobile) 256 else 512;
 const room_step: f32 = 16.0 / f(office_size);
 
+const shop_lamps = [_]Tint{ .{ 255, 79, 58 }, .{ 45, 215, 234 }, .{ 250, 69, 147 } };
+// Rotate storefronts into a dedicated strip. Towers can wrap vertically
+// without ever picking up a shopfront or poster on an office floor.
+const shop_size = office_size * 5 / 64;
+const shop_start = office_size * 3 / 4;
+const shop_count = 10;
+
+fn shopAtlas(pixels: [][4]u8) void {
+    for (shop_lamps, 0..) |neon, id| {
+        const start = shop_start + id * shop_size;
+        for (0..shop_size) |v| {
+            for (0..shop_count * shop_size) |u| {
+                // Work in 40x40 design units even on the smaller mobile page.
+                const x = f(u % shop_size) * (@as(f32, 40.0) / shop_size);
+                const y = f(v) * (@as(f32, 40.0) / shop_size);
+                const bay = u / shop_size;
+                const key = hash(713 * id + bay / 2 + 43);
+                const closed = (bay + 2 * id) % 7 == 1;
+                const entry = bay % 5 == 2;
+                const frame = x < 1.5 or x > 38 or y < 3 or y > 37 or y == 30 or (entry and (x == 20 or y == 25));
+                const handle = entry and !closed and y > 8 and y < 17 and @abs(x - 20) == 2;
+                const strip = !closed and y >= 33 and y <= 34 and x > 5 and x < 35;
+                const lamp = !closed and !entry and key % 3 != 1 and (x == 10 or x == 30) and y >= 23 and y <= 29;
+                const aisle = @min(x, 40 - x);
+                const reveal = @min(aisle, @min(38 - y, y)) * 0.09;
+                const back = if (key % 5 == 0 or bay % 5 == 2) Tint{ 255, 167, 87 } else blend(neon, pearl, 0.10);
+                const shelf = !entry and (key + bay) % 3 == 1 and aisle > 4 and y < 23;
+                const stock = y < 9 + f(hash(u / 4 + id) % 7) and aisle > 5 and !entry;
+                const ceiling = y > 25 + 0.34 * @min(aisle, 12);
+                const pool = 0.36 + 0.30 * f(key % 5) / 4;
+                var power = pool * @min(1, reveal + 0.15) * (0.49 + 0.02 * y);
+                if (ceiling) power *= 0.42;
+                if (stock) power *= 0.13;
+                if (shelf) {
+                    const item = hash(u / 3 + v / 8);
+                    const silhouette = @mod(y, 8) < 2 + f(item % 5);
+                    power = if (@mod(y, 8) < 1) 0.42 else if (silhouette) 0.032 + 0.016 * f(item % 5) else 0.26;
+                }
+                if (closed) power = if (@mod(y, 4) == 0) 0.046 else 0.015;
+                if (lamp) power = if (y <= 24) 0.90 else 0.026;
+                if (frame) power = if (x == 1 or y == 2) 0.078 else 0.009;
+                const light = if (strip or handle) blend(pearl, neon, 0.39) else if (frame or (shelf and @mod(y, 8) < 1)) neon else back;
+                const c = shade(light, if (strip or handle) 0.94 else power);
+                pixels[u * office_size + start + v] = .{ c[0], c[1], c[2], if (frame) 31 else if (closed) 112 else 176 };
+            }
+        }
+        for (0..2 * shop_size) |v| {
+            for (0..shop_size) |u| {
+                const x = (f(u) + 0.5) * (@as(f32, 16.0) / shop_size) - 8;
+                const y = (f(v) + 0.5) * (@as(f32, 16.0) / shop_size) - 19;
+                const radius = x * x + y * y;
+                const disk = switch (id) {
+                    0 => radius <= 31 and (y > 0 or @mod(y, 3) > 0.82),
+                    1 => @abs(radius - 21) < 6 or @abs(y - 0.62 * x) < 0.61,
+                    else => @abs(@abs(x) + @abs(0.67 * y) - 5.4) < 0.74 or radius < 6,
+                };
+                const wave = @abs(y + 8 + x * 0.52) < 0.75 or @abs(y + 11 + x * 0.52) < 0.49;
+                const rim = @abs(x) > 7.2 or y < -17.6 or y > 11.6;
+                const c = if (rim) shadow else if (disk) blend(pearl, amber, 0.11 + 0.29 * f(v) / shop_size) else if (wave) shade(neon, 0.83) else shade(neon, 0.04 + 0.47 / (1.0 + radius * 0.023));
+                pixels[((shop_count * shop_size) + v) * office_size + start + u] = .{ c[0], c[1], c[2], 108 };
+            }
+        }
+    }
+}
+
 fn offices() !gl.Id {
     const pixels = try heap.alloc([4]u8, office_size * office_size);
     defer heap.free(pixels);
@@ -198,6 +320,7 @@ fn offices() !gl.Id {
     for (pixels, 0..) |*px, i| {
         const x = i % office_size;
         const y = i / office_size;
+        if (x >= shop_start and x < shop_start + shop_lamps.len * shop_size and y < (shop_count + 2) * shop_size) continue;
         const u = x % 16;
         const v = y % 16;
         const floor = y / 16;
@@ -208,7 +331,7 @@ fn offices() !gl.Id {
         const lintel = u == 0 or v < 4;
         const mullion = u == 8 and group % 4 != 1;
         const panel: u8 = if (v == 0 or u == 0) 46 else if (v == 3) 176 else if (lintel) 87 else if (mullion) 62 else @intCast(74 + gleam + room % 49 + v * 2 + (if (u == 1) @as(usize, 35) else 0));
-        const lamp: Tint = if (group % 10 < 3) .{ 255, 159, 79 } else if (group % 10 < 6) .{ 95, 187, 229 } else .{ 185, 213, 228 };
+        const lamp: Tint = if (group % 10 < 3) .{ 255, 163, 78 } else if (group % 10 < 7) .{ 52, 195, 247 } else .{ 173, 207, 232 };
         const closed = floor % 11 == 6 or floor % 17 == 2;
         const busy = hash(floor + 347 + 29 * (col / 8)) % 7 < 2;
         const occupied = !closed and ((busy and group % 7 < 5 and room % 8 != 0) or (group % 17 < 3 and room % 7 != 0) or room % 39 == 0);
@@ -217,10 +340,11 @@ fn offices() !gl.Id {
         const shade_value: f32 = if (mullion or desk) 0.14 else if (blind) (if (v % 2 == 0) 0.64 else 0.34) else if (v == 14 and u >= 3 and u <= 13) 1.42 else if (v == 15 or v == 4 or u == 1) 0.36 else 0.56 + 0.028 * f(v);
         const jamb = if (u == 1 or u == 15) @as(f32, 0.33) else 1.0;
         const strip = if (v == 13 and u > 2 and u < 13 and group % 3 == 1) @as(f32, 0.48) else 0;
-        const radiant = if (lintel or !occupied) 0 else (0.22 + f(group % 71) * 0.011) * (shade_value * jamb + strip);
+        const radiant = if (lintel or !occupied) 0 else (0.25 + f(group % 71) * 0.012) * (shade_value * jamb + strip);
         const rgb = if (lintel or occupied or mullion) shade(lamp, radiant) else shade(.{ 9, 15, 24 }, (0.16 + f(room % 12) * 0.035) * (f(v) / 16));
         px.* = .{ rgb[0], rgb[1], rgb[2], panel };
     }
+    shopAtlas(pixels);
     return texture(std.mem.sliceAsBytes(pixels), office_size, office_size);
 }
 
@@ -274,10 +398,15 @@ const Builder = struct {
     fn quad(b: *Builder, p: [4]Vec3, lower: Tint, upper: Tint, kind: u8, cell: f32) void {
         if (b.points.items.len > 65530) return;
         const first: u16 = @intCast(b.points.items.len);
-        const u = @floor(p[0].x * 1.3 + p[0].z * 0.6) * room_step;
+        // Leave a full bay of guard texels against the sign strip at both ends.
+        const columns = shop_start / 16 - 2;
+        const bays = std.math.clamp(@round(p[1].distance(p[0]) / (cell * 0.84)), 1, columns);
+        const u = (1 + @mod(@floor(p[0].x * 1.3 + p[0].z * 0.6), columns + 1 - bays)) * room_step;
         const v = @floor(p[0].x * 0.3 + p[0].y * 0.25) * room_step;
-        const du = @max(1, @round(p[1].distance(p[0]) / (cell * 0.84))) * room_step;
+        const du = bays * room_step;
         const dv = @max(1, @round((p[3].y - p[0].y) / 3.05)) * room_step;
+        const axis = p[1].sub(p[0]).normalize();
+        const normal = if (gl.mobile) [0]u8{} else [2]u8{ byte(128 + 127 * axis.z), byte(128 - 127 * axis.x) };
         for (p, 0..) |pt, i| {
             b.bounds.min.x = @min(b.bounds.min.x, pt.x);
             b.bounds.min.y = @min(b.bounds.min.y, pt.y);
@@ -287,12 +416,26 @@ const Builder = struct {
             b.bounds.max.z = @max(b.bounds.max.z, pt.z);
             b.points.appendAssumeCapacity(.{
                 .at = .{ pt.x, pt.y, pt.z },
-                .uv = .{ if (i == 1 or i == 2) u + du else u, if (i > 1) v + dv else v },
+                .uv = chartCoord(if (i == 1 or i == 2) u + du else u, if (i > 1) v + dv else v),
                 .rgb = if (i > 1) upper else lower,
                 .material = kind,
+                .normal = normal,
             });
         }
         b.indices.appendSliceAssumeCapacity(&.{ first, first + 1, first + 2, first, first + 2, first + 3 });
+    }
+
+    fn display(b: *Builder, p: [4]Vec3, id: usize, poster: bool, span: f32) void {
+        const start = b.points.items.len;
+        b.quad(p, shadow, shade(shop_lamps[id], 0.34), 193, 1);
+        const start_x = shop_start + f(id) * shop_size;
+        const span_px = span * shop_size;
+        const start_y = if (poster) shop_count * shop_size else @floor((shop_count - span) * 0.5) * shop_size;
+        for (b.points.items[start..], 0..) |*pt, i| {
+            const x = if (i == 1 or i == 2) span_px - 0.55 else 0.55;
+            const y = if (i > 1) (if (poster) @as(f32, 2) else 1) * shop_size - 0.55 else 0.55;
+            pt.uv = chartCoord((start_x + if (poster) x else y) / office_size, (start_y + if (poster) y else x) / office_size);
+        }
     }
 
     fn panel(b: *Builder, p: [4]Vec3, color: Tint, kind: u8) void {
@@ -304,6 +447,12 @@ const Builder = struct {
         b.panel(.{ a, c, c.add(rise), a.add(rise) }, color, kind);
     }
 };
+
+fn facesCourse(point: Vec3, edge: Vec3) bool {
+    const camera_x = 383;
+    const camera_z = 290;
+    return edge.z * point.x - edge.x * point.z < camera_x * @abs(edge.z) + camera_z * @abs(edge.x);
+}
 
 const Site = struct {
     center: Vec3,
@@ -336,7 +485,9 @@ const Site = struct {
             const light = glint * glint;
             const sun = if (kind == luminous) color else blend(shade(color, 0.72 + 0.26 * light + 0.22 * @abs(axis.x)), .{ 193, 141, 140 }, 0.17 * light * light);
             const edge = if (kind == luminous or kind == 0) sun else blend(sun, .{ 112, 155, 196 }, 0.13 + 0.10 * light);
-            b.quad(.{ left, right, end, top }, sun, edge, kind, if (shape == .round) 2.2 else 2.75);
+            if (a.w != c.w or a.d != c.d or a.lean != c.lean or facesCourse(left, axis)) {
+                b.quad(.{ left, right, end, top }, sun, edge, kind, if (shape == .round) 2.2 else 2.75);
+            }
             left = right;
             top = end;
         }
@@ -378,6 +529,10 @@ const Section = struct {
 // Original combat-map shells, clipped offline by tools/skyline_blocks.py.
 // A record contains tint/material and four signed, normalized XYZ triples.
 // Remap their bays to the race atlas, keeping the entire district in one draw.
+fn blockCoord(data: []const u8, offset: usize, component: usize) f32 {
+    return f(std.mem.readInt(i16, data[offset + 4 + component * 2 ..][0..2], .little)) / 32767.0;
+}
+
 fn cityBlock(b: *Builder, site: Site, width: f32, depth: f32, height: f32, index: usize, seed: usize) void {
     const data = @embedFile("skyline_blocks.bin");
     var cursor: usize = 0;
@@ -385,27 +540,58 @@ fn cityBlock(b: *Builder, site: Site, width: f32, depth: f32, height: f32, index
     const count = data[cursor];
     cursor += 1;
     const glass = tones[hash(seed + 332) % tones.len];
+    var pane: usize = 0;
+    var chamfered = false;
+    var shell: Section = undefined;
+    var previous_top: f32 = 0;
+    var previous_right: f32 = 0;
     for (0..count) |_| {
         const row = data[cursor..][0..28];
         cursor += 28;
         const kind = row[3];
+        // The far modules omit narrow corner trims. Each glass tier is
+        // stored as four walls (+Z, +X, -Z, -X). Intersect adjacent planes
+        // to close their corners, and bridge the seams under the crown.
+        if (kind == 167 and pane == 0) {
+            // Two tiers retain their beveled corner panels between the windows.
+            chamfered = data[cursor + 3] != 167;
+            const skip: usize = if (chamfered) 56 else 28;
+            const right = blockCoord(data, cursor - 28 + skip, 0) * width;
+            const left = blockCoord(data, cursor - 28 + 3 * skip, 0) * width;
+            const bottom = blockCoord(row, 0, 1) * height;
+            shell = .{ .w = (right - left) * 0.5, .lean = (right + left) * 0.5, .d = blockCoord(row, 0, 2) * depth, .y = previous_top };
+            if (bottom > 0 and right > previous_right + 0.25 * width) roof(b, site, shell, shadow);
+            previous_right = right;
+            previous_top = blockCoord(row, 12, 1) * height;
+        }
         var pts: [4]Vec3 = undefined;
         for (&pts, 0..) |*point, i| {
+            if (kind == 167 and !chamfered) {
+                const corner = (7 - pane - @as(usize, @intFromBool(i == 1 or i == 2))) % 4;
+                point.* = shell.point(site, corner, 4, .plain);
+                if (i >= 2) point.y = previous_top;
+                continue;
+            }
             var local: [3]f32 = undefined;
-            for (&local, 0..) |*out, k| out.* = f(std.mem.readInt(i16, row[4 + i * 6 + k * 2 ..][0..2], .little)) / 32767.0;
+            for (&local, 0..) |*out, k| out.* = blockCoord(row, i * 6, k);
             point.* = site.at(local[0] * width, local[1] * height, local[2] * depth);
         }
+        if (kind == 167) pane = (pane + 1) % 4;
         const source = row[0..3].*;
         const axis = pts[1].sub(pts[0]).normalize();
+        if (kind == 167 and !facesCourse(pts[0], axis.neg())) continue;
         const west = @max(0, -0.84 * axis.z - 0.54 * axis.x);
-        const facing = 0.49 + 0.51 * west + 0.18 * @abs(axis.x);
+        const facing = 0.40 + 0.61 * west + 0.22 * @abs(axis.x);
         const floor = std.math.clamp(pts[0].y / height, 0, 1);
         const face = if (kind == 0) shade(source, 0.46) else blend(glass, source, 0.12);
-        const low = shade(face, facing * (0.57 + 0.56 * floor));
-        const high = shade(face, facing * (1.18 + 0.21 * floor));
+        const low = shade(face, facing * (0.48 + 0.44 * floor));
+        const high = shade(face, facing * (1.33 + 0.28 * floor));
         const light = shade(source, 0.55 + 0.38 * roll(seed + 31));
         if (kind == luminous) {
             b.panel(pts, light, luminous);
+        } else if (kind == 0 and pts[1].distance(pts[0]) > 8 and @abs(pts[3].y - pts[0].y) >= 10) {
+            // Broad service cores get narrow, low-transmission glazing.
+            b.quad(pts, low, high, 61, 1.8);
         } else b.quad(pts, low, high, kind, 1.6 + roll(seed) * 0.73);
     }
 }
@@ -489,6 +675,7 @@ fn peaks(b: *Builder, radius: f32, phase: usize, foot: Tint, crest: Tint) void {
     const sections = 208;
     var prev: Vec3 = undefined;
     for (0..sections + 1) |index| {
+        if (index == 7 * sections / 12 or index == 11 * sections / 12) b.block();
         const k = index % sections;
         const yaw = f(k) * (2 * std.math.pi / f(sections));
         const lift = 0.50 + 0.25 * @sin(yaw * 5 + f(phase)) + 0.14 * @cos(yaw * 13 + f(phase)) + 0.09 * @sin(yaw * 23.0 - f(phase));
@@ -554,6 +741,7 @@ fn gateway(b: *Builder, s: Site, h: f32, wide: f32, light: Tint) void {
     s.band(b, cap, cap.shift(7, 1, 0), marine, 154, .cut);
     s.rim(b, cap.shift(7, 1, 0), 1.6, light, .cut);
     const deck: Section = .{ .y = h * 0.52, .w = wide, .d = 8 };
+    roof(b, s, deck, shadow);
     s.band(b, deck, deck.shift(6.8, 1, 0), shadow, 198, .plain);
     s.rim(b, deck.shift(6.8, 1, 0), 0.95, amber, .plain);
 }
@@ -634,6 +822,160 @@ fn podium(b: *Builder, x: f32, z: f32, width: f32, depth: f32, h: f32, seed: usi
     }
 }
 
+const arcades = [_][6]f32{
+    .{ -225, -202, 0, 23, 13, 11 },
+    .{ -111, -198, 0, 23, 15, 18 },
+    .{ -29, -206, 0, 28, 14, 12 },
+    .{ 43, -198, 0, 25, 15, 21 },
+    .{ 109, -208, 0, 29, 20, 11 },
+    .{ 181, -204, 0, 31, 19, 16 },
+    .{ 258, -165, 0.7, 19, 15, 10 },
+    .{ 47, -132, 3.1416, 25, 10, 14 },
+    .{ -71, -132, 3.1416, 32, 11, 13 },
+    .{ 108, 156, 3.89, 19, 18, 13 },
+    .{ 56, 120, 3.7, 15, 15, 16 },
+    .{ -72, 112, 3.1416, 27, 17, 14 },
+    .{ -127, 127, 2.6, 20, 12, 10 },
+    .{ -289, 138, 4.71, 24, 16, 14 },
+    .{ -26, 73, 0, 23, 12, 13 },
+    .{ 68, 66, -0.27, 21, 13, 12 },
+    .{ -353, 122, 1.57, 31, 16, 13 },
+    .{ -359, 54, 1.57, 25, 16, 20 },
+    .{ -303, 9, 2.61, 22, 13, 15 },
+    .{ -231, 8, 3.1416, 29, 17, 13 },
+    .{ -137, 10, 3.1416, 31, 12, 12 },
+    .{ -63, 13, 3.1416, 28, 15, 15 },
+    .{ -180, -67, 0, 27, 14, 10 },
+    .{ -270, -44, 0.62, 24, 16, 17 },
+    .{ -335, -72, 0.97, 24, 13, 17 },
+    .{ -356, -157, 1.57, 24, 20, 10 },
+    .{ -182, 239, 0, 26, 17, 13 },
+    .{ -246, 242, 0, 23, 20, 15 },
+    .{ 354, -115, 4.71, 29, 17, 16 },
+    .{ 360, 113, 4.71, 36, 11, 12 },
+    .{ 294, 259, -0.72, 16, 11, 18 },
+    .{ 233, 270, 0, 29, 15, 14 },
+    .{ 159, 270, 0, 30, 21, 10 },
+    .{ 92, 274, 0.71, 13, 10, 16 },
+};
+
+fn shopColor(lot: [6]f32, seed: usize) usize {
+    const district_id: usize = if (lot[1] < -120) 1 else if (lot[0] < -70) 0 else 2;
+    return if (seed % 4 == 1) (district_id + 1) % shop_lamps.len else district_id;
+}
+
+// Sample the actual shop rows once at each asphalt edge. Positive values
+// carry the warm shop light, negative values carry the harbour blue.
+pub fn arcadeSpill(at: Vec3) u8 {
+    var light: f32 = 0;
+    for (arcades, 0..) |lot, i| {
+        const dx = at.x - lot[0];
+        const dz = at.z - lot[1];
+        if (dx * dx + dz * dz > 58 * 58) continue;
+        const site = Site.place(lot[0], lot[1], lot[2]);
+        const delta = at.sub(site.center);
+        const front = -delta.dot(site.back);
+        if (front <= 0 or front >= 34) continue;
+        const x = delta.dot(site.side);
+        const end = shared.terrain.smooth(lot[3] - 6, lot[3] + 3, @abs(x));
+        const entry = (roll(i + 6) - 0.5) * lot[3];
+        const focus = 1.0 - shared.terrain.smooth(0, 9, @abs(x - entry));
+        const amount = (1.0 - end) * (1.0 - shared.terrain.smooth(6, 34, front)) * (0.54 + 0.46 * focus);
+        if (amount > @abs(light)) light = if (shopColor(lot, i) == 1) -amount else amount;
+    }
+    return byte(128 + 127 * light);
+}
+
+fn arcade(b: *Builder, lot: [6]f32, seed: usize) void {
+    const s = Site.place(lot[0], lot[1], lot[2]);
+    const w = lot[3];
+    const d = lot[4];
+    const h = lot[5] + 3;
+    const id = shopColor(lot, seed);
+    const neon = if (seed % 5 == 0) amber else shop_lamps[id];
+    const stone = blend(tones[hash(seed + 139) % tones.len], neon, 0.19);
+    const base: Section = .{ .y = 2.9, .w = w, .d = d * 0.5 };
+    const top = base.shift(h - base.y, 1, 0);
+    var block = s;
+    block.center = s.at(0, 0, d * 0.5);
+    block.band(b, base, top, stone, 121, .plain);
+    roof(b, block, top, .{ 45, 57, 78 });
+
+    const canopy = 6.85 + roll(seed + 150) * 0.74;
+    const trim = blend(stone, .{ 134, 154, 170 }, 0.23);
+    const bays: usize = if (w > 24) 5 else 3;
+    for (1..bays) |j| {
+        const x = w * (2 * f(j) / f(bays) - 1);
+        const r: f32 = if (seed % 3 == 0) 0.49 else 0.23;
+        const plinth = canopy + 0.23;
+        b.quad(.{ s.at(x - r, plinth, -0.36), s.at(x + r, plinth, -0.36), s.at(x + r, h, -0.36), s.at(x - r, h, -0.36) }, shadow, trim, 0, 1);
+    }
+    b.rail(s.at(-w, h - 0.68, -0.41), s.at(w, h - 0.68, -0.41), 0.74, trim, 0);
+    if (seed % 3 != 0) {
+        const upper: Section = .{ .y = h, .w = w * (0.35 + 0.25 * roll(seed + 542)), .d = d * 0.34, .lean = if (seed % 2 == 0) w * 0.32 else -w * 0.32 };
+        const parapet = upper.shift(2.6 + 3.6 * roll(seed + 656), 1, 0);
+        block.band(b, upper, parapet, marine, 109, .plain);
+        roof(b, block, parapet, .{ 63, 72, 92 });
+    }
+    const underside = blend(.{ 34, 39, 57 }, neon, 0.68);
+    const edge = -1.78 - roll(seed + 854);
+    const left = s.at(-w, canopy, edge);
+    const right = s.at(w, canopy, edge);
+    b.display(.{ s.at(-w, 3.0, -0.09), s.at(w, 3.0, -0.09), s.at(w, canopy, -0.09), s.at(-w, canopy, -0.09) }, id, false, @min(shop_count, @round(w * 0.5)));
+    b.quad(.{ left, right, s.at(w, canopy, 0), s.at(-w, canopy, 0) }, shadow, underside, 0, 1);
+    b.rail(left, right, 0.68, blend(marine, neon, 0.24), 0);
+    b.rail(s.at(-w, canopy + 0.68, edge), s.at(w, canopy + 0.68, edge), 0.16, .{ 143, 162, 182 }, 0);
+    const entrance = (roll(seed + 6) - 0.5) * w;
+    const span = w * (0.105 + 0.245 * roll(seed + 981));
+    b.rail(s.at(entrance - span, canopy + 0.09, edge - 0.04), s.at(entrance + span, canopy + 0.09, edge - 0.04), 0.19, neon, luminous);
+    // Two existing pavement quads share the storefront's texel span.
+    // One strip below each half replaces the old triangles of solid light.
+    const outer = edge - 8.2;
+    const pane_count = @min(shop_count, @round(w * 0.5));
+    const row = @floor((shop_count - pane_count) * 0.5) * shop_size;
+    const start_x = shop_start + f(id) * shop_size;
+    for (0..2) |half| {
+        const x0: f32 = if (half == 0) -w else 0;
+        const x1 = x0 + w;
+        const start = b.points.items.len;
+        b.quad(.{ s.at(x0, 3.05, -0.11), s.at(x1, 3.05, -0.11), s.at(x1, 3.05, outer), s.at(x0, 3.05, outer) }, .{ 14, 19, 32 }, .{ 13, 18, 32 }, 220, 1);
+        for (b.points.items[start..], 0..) |*pt, k| {
+            const part = f(half + @as(usize, @intFromBool(k == 1 or k == 2))) * 0.5;
+            const height: f32 = if (k < 2) 0.55 else shop_size - 0.55;
+            pt.uv = chartCoord((start_x + height) / office_size, (row + 0.55 + part * (pane_count * shop_size - 1.1)) / office_size);
+        }
+    }
+    for ([_]f32{ -1, 1 }) |sign| {
+        const jamb = sign * (w - 0.79);
+        b.rail(s.at(jamb - 0.38, 3, edge + 0.33), s.at(jamb + 0.38, 3, edge + 0.33), canopy - 3, stone, 0);
+    }
+    if (seed % 3 == 0) return;
+    const fin = if (seed % 2 == 0) w - 1.7 else -w + 1.7;
+    const lower = canopy + 0.86;
+    const rise = @min(h - lower - 0.47, 7.3);
+    // Both approaches see the illuminated face. Keep the 2:1 artwork
+    // undistorted even when a low parapet shortens the sign.
+    const tip = -0.04 - 0.5 * (rise - 0.16);
+    const near = fin - 0.075;
+    const far = fin + 0.075;
+    b.rail(s.at(near, lower, tip), s.at(far, lower, tip), rise, shade(neon, 0.82), luminous);
+    for ([_]f32{ near, far }) |x| {
+        const z0: f32 = if (x == near) tip else -0.04;
+        const z1: f32 = if (x == near) -0.04 else tip;
+        b.display(.{ s.at(x, lower + 0.08, z0), s.at(x, lower + 0.08, z1), s.at(x, lower + rise - 0.08, z1), s.at(x, lower + rise - 0.08, z0) }, id, true, 1);
+    }
+}
+
+fn lightbox(b: *Builder, s: Site, id: usize) void {
+    const light = shop_lamps[id];
+    b.display(.{ s.at(-1.05, 3, 0), s.at(1.05, 3, 0), s.at(1.05, 7.1, 0), s.at(-1.05, 7.1, 0) }, id, true, 1);
+    for ([_]f32{ -1, 1 }) |sign| {
+        const x = 1.05 * sign;
+        b.rail(s.at(x, 3, 0), s.at(x, 3, 0.39), 4.1, marine, 0);
+    }
+    b.quad(.{ s.at(-2.3, 3.032, -4.2), s.at(2.3, 3.032, -4.2), s.at(0.95, 3.032, 0), s.at(-0.95, 3.032, 0) }, .{ 14, 20, 36 }, shade(light, 0.35), luminous, 1);
+}
+
 fn lowerCity(b: *Builder) void {
     const blocks = [_][5]f32{
         .{ -242, -166, 17, 15, 21 }, .{ -193, -162, 19, 12, 33 }, .{ -149, -167, 16, 11, 17 },
@@ -653,8 +995,21 @@ fn lowerCity(b: *Builder) void {
         .{ 400, 144, 17, 23, 22 },   .{ 358, 235, 16, 20, 19 },   .{ 327, 280, 15, 16, 14 },
     };
     for (blocks, 0..) |p, i| {
-        if (i == 9 or i == 18 or i == 26 or i == 35) b.block();
+        if (i % 2 == 0) b.block();
         podium(b, p[0], p[1], p[2], p[3], p[4], i * 17 + 41);
+    }
+    for (arcades, 0..) |lot, i| {
+        if (i % 2 == 0) b.block();
+        arcade(b, lot, i);
+        switch (i) {
+            3 => lightbox(b, Site.place(46, -219.5, -1.85), 1),
+            16 => lightbox(b, Site.place(-314.5, 113.7, 2.85), 0),
+            18 => lightbox(b, Site.place(-276.8, 56.7, -2.2), 2),
+            20 => lightbox(b, Site.place(-95.4, 23.5, -1.18), 0),
+            22 => lightbox(b, Site.place(-107.4, -81.5, 1.96), 2),
+            32 => lightbox(b, Site.place(168.3, 223.3, 1.39), 1),
+            else => {},
+        }
     }
     b.block();
 }
@@ -662,12 +1017,14 @@ fn lowerCity(b: *Builder) void {
 fn wharf(b: *Builder) void {
     for (0..63) |i| {
         const x = f(i) * 24 - 756;
-        const base = vec(x, -1, -432);
-        const span = vec(24, 0, 0);
-        const lintel = base.add(vec(0, 7.1, 0));
-        b.rail(base, base.add(span), 7.2, shadow, 0);
-        b.rail(lintel, lintel.add(span), 1.67, marine, 0);
-        b.rail(lintel.add(vec(0, 1.65, 0)), lintel.add(vec(24, 1.65, 0)), 0.38, shade(ice, 0.44), luminous);
+        if (i % 3 == 0) {
+            const base = vec(x, -1, -432);
+            const span = vec(72, 0, 0);
+            const lintel = base.add(vec(0, 7.1, 0));
+            b.rail(base, base.add(span), 7.2, shadow, 0);
+            b.rail(lintel, lintel.add(span), 1.67, marine, 0);
+            b.rail(lintel.add(vec(0, 1.65, 0)), lintel.add(vec(72, 1.65, 0)), 0.38, shade(ice, 0.44), luminous);
+        }
         const bank = vec(x + 1.4, 2, -431.2);
         b.rail(bank, bank.add(vec(21.2, 0, 0)), 3.1, .{ 15, 41, 59 }, 189);
         const light = if (i % 7 < 3) amber else if (i % 7 == 6) jade else pearl;
@@ -684,12 +1041,13 @@ fn wharf(b: *Builder) void {
 
 fn outerApron(b: *Builder) void {
     const paving: Tint = .{ 37, 42, 62 };
-    for (0..12) |i| {
-        const x = -1080 + f(i) * 180;
+    for (0..6) |i| {
+        // Merge pairs of flat underlay tiles to fund the cantilever soffits.
+        const x = -1080 + f(i) * 360;
         for (0..8) |j| {
-            if (i >= 4 and i < 8 and j < 3) continue;
+            if (i >= 2 and i < 4 and j < 3) continue;
             const z = -256 + f(j) * 172;
-            b.panel(.{ vec(x, -2, z), vec(x + 180, -2, z), vec(x + 180, -2, z + 172), vec(x, -2, z + 172) }, paving, 0);
+            b.panel(.{ vec(x, -2, z), vec(x + 360, -2, z), vec(x + 360, -2, z + 172), vec(x, -2, z + 172) }, paving, 0);
         }
     }
 }
@@ -771,8 +1129,9 @@ fn prepare() !void {
     scene.vbo = gl.buffer(gl.vertices, std.mem.sliceAsBytes(builder.points.items));
     scene.ibo = gl.buffer(gl.indices, std.mem.sliceAsBytes(builder.indices.items));
     gl.attribute(0, 3, 0x1406, false, @sizeOf(Vertex), @offsetOf(Vertex, "at"));
-    gl.attribute(1, 2, 0x1406, false, @sizeOf(Vertex), @offsetOf(Vertex, "uv"));
+    gl.attribute(1, 2, if (gl.mobile) 0x1406 else 0x140B, false, @sizeOf(Vertex), @offsetOf(Vertex, "uv"));
     gl.attribute(2, 4, gl.byte, true, @sizeOf(Vertex), @offsetOf(Vertex, "rgb"));
+    if (!gl.mobile) gl.attribute(3, 2, gl.byte, true, @sizeOf(Vertex), @offsetOf(Vertex, "normal"));
     gl.array(0);
     gl.bindBuffer(gl.vertices, 0);
 }
@@ -816,15 +1175,26 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         .rainy => .{ 0.26, 0.31, 0.40, 0.23 },
         .overcast => .{ 0.44, 0.50, 0.58, 0.54 },
         .dawn => .{ 0.49, 0.49, 0.64, 0.87 },
-        else => .{ 0.149, 0.224, 0.330, 1.0 },
+        else => .{ 0.226, 0.248, 0.347, 1.0 },
     };
     scene.city.bind(&matrix, eye, scene.curtain, dusk);
+    var range: ?District = null;
     var i = scene.count;
     while (i > 1) {
         i -= 1;
         const region = scene.blocks[i];
-        if (gfx.boxVisible(region.bounds)) emit(region);
+        if (!gfx.boxVisible(region.bounds)) continue;
+        if (range) |*run| {
+            if (region.first + region.count == run.first and i > 1) {
+                run.first = region.first;
+                run.count += region.count;
+                continue;
+            }
+            emit(run.*);
+        }
+        range = region;
     }
+    if (range) |run| emit(run);
     if (gfx.boxVisible(scene.blocks[0].bounds)) {
         scene.bay.bind(&matrix, eye, scene.tide, dusk);
         emit(scene.blocks[0]);

@@ -86,7 +86,7 @@ pub fn go(at: Vec3, vel: Vec3, size: f32) void {
     const low = at.y - floor < size * 0.9;
     const wet = wetAt(at);
     const mid = if (low) Vec3{ .x = at.x, .y = @max(at.y, floor + size * 0.46), .z = at.z } else at;
-    const life = 2.1 + 0.24 * size;
+    const life = 1.42 + 0.145 * size;
 
     note(.{ .at = mid, .size = size, .age = 0, .seed = luck() * 9, .low = low, .wet = wet });
     roll(mid, vel, size, life, if (low) floor else fx.nowhere);
@@ -217,7 +217,7 @@ fn roll(mid: Vec3, vel: Vec3, size: f32, life: f32, floor: f32) void {
         const part = if (i == 0) 1 else @max(0.3, 0.84 - 0.13 * k + 0.14 * swing());
         const off = if (i == 0) Vec3{} else way.scale(0.4 + 0.3 * k * luck()).add(dome(-0.05).scale(size * (0.32 + 0.12 * k)));
 
-        fx.puff(.{ .at = mid.add(off), .vel = vel.scale(0.4).add(way.scale(if (i == 0) @as(f32, 0.7) else 1.2)).add(off.scale(0.55)).add(.{ .y = size * (0.4 + 0.26 * luck()) }), .drag = 1, .lift = size * 0.07, .age = if (i == 0) 0 else -0.045 * k - 0.05 * luck(), .life = life * (0.8 + 0.35 * luck()), .from = size * part * 1.25, .to = size * part * 1.95, .tint = smut, .late = thin, .heat = 0.88 + 0.07 * luck(), .shade = 1, .book = either(), .first = 2.4 + 1.6 * luck(), .pace = 0.69, .turn = swing() * 0.7, .spin = swing() * 0.16, .flip = luck() < 0.5, .floor = floor, .hold = 0.45 });
+        fx.puff(.{ .at = mid.add(off), .vel = vel.scale(0.4).add(way.scale(if (i == 0) @as(f32, 0.7) else 1.2)).add(off.scale(0.55)).add(.{ .y = size * (0.4 + 0.26 * luck()) }), .drag = 1, .lift = size * 0.07, .age = if (i == 0) 0 else -0.045 * k - 0.05 * luck(), .life = life * (0.8 + 0.35 * luck()), .from = size * part * 1.03, .to = size * part * 1.54, .tint = smut, .late = thin, .alpha = 0.8, .heat = 0.8 + 0.07 * luck(), .shade = 0.62, .book = either(), .first = 2.4 + 1.6 * luck(), .pace = 0.69, .turn = swing() * 0.7, .spin = swing() * 0.16, .flip = luck() < 0.5, .floor = floor, .hold = 0.45 });
     }
 }
 
@@ -234,7 +234,7 @@ fn jets(mid: Vec3, vel: Vec3, size: f32, life: f32, floor: f32) void {
             const k = @as(f32, @floatFromInt(n + 1)) / @as(f32, @floatFromInt(cut(5, 3)));
             const part = size * wide * (0.36 - 0.13 * k);
 
-            fx.puff(.{ .at = mid.add(out.scale(size * 0.5 * k)), .vel = vel.scale(0.3).add(out.scale(size * 2.5 * far * k)).add(.{ .y = size * 0.12 }), .drag = 1.7, .lift = size * 0.02, .age = -0.03 - 0.03 * luck(), .life = life * (0.75 + 0.5 * luck()), .from = part, .to = part * (2.4 + 0.8 * luck()), .tint = early, .late = grey, .alpha = 0.92, .heat = 0.9, .shade = 1, .book = either(), .first = 2 + 5 * k + 2 * luck(), .pace = 0.62, .turn = luck() * 6, .spin = swing() * 0.4, .flip = luck() < 0.5, .floor = floor, .hold = 0.3 });
+            fx.puff(.{ .at = mid.add(out.scale(size * 0.5 * k)), .vel = vel.scale(0.3).add(out.scale(size * 2.5 * far * k)).add(.{ .y = size * 0.12 }), .drag = 1.7, .lift = size * 0.02, .age = -0.03 - 0.03 * luck(), .life = life * (0.75 + 0.5 * luck()), .from = part, .to = part * (2.4 + 0.8 * luck()), .tint = early, .late = grey, .alpha = 0.57, .heat = 0.78, .shade = 0.55, .book = either(), .first = 2 + 5 * k + 2 * luck(), .pace = 0.62, .turn = luck() * 6, .spin = swing() * 0.4, .flip = luck() < 0.5, .floor = floor, .hold = 0.3 });
         }
     }
 }
@@ -246,7 +246,7 @@ fn column(mid: Vec3, vel: Vec3, size: f32, floor: f32) void {
         const k = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(count));
         const out = dome(-0.1);
 
-        fx.puff(.{ .at = mid.add(out.scale(size * 0.35)).add(.{ .y = -size * 0.32 * (1 - k) }), .vel = vel.scale(0.15).add(fx.wind.scale(0.8)).add(out.scale(size * 0.16)).add(.{ .y = size * (0.1 + 0.72 * k) }), .drag = 0.2, .lift = 0.2, .age = -life0(size) - 0.16 * k, .life = 5 + 3.5 * luck() + 0.2 * size, .from = size * (0.5 + 0.4 * k + 0.15 * luck()), .to = size * (1 + 1.1 * k + 0.5 * luck()), .tint = .{ 0.135, 0.128, 0.122 }, .late = .{ 0.42, 0.42, 0.425 }, .alpha = 0.8, .shade = 1, .book = either(), .first = 27 + 7 * luck(), .pace = 1, .turn = luck() * 6, .spin = swing() * 0.14, .flip = luck() < 0.5, .floor = floor, .hold = 0.18 });
+        fx.puff(.{ .at = mid.add(out.scale(size * 0.35)).add(.{ .y = -size * 0.32 * (1 - k) }), .vel = vel.scale(0.15).add(fx.wind.scale(0.8)).add(out.scale(size * 0.16)).add(.{ .y = size * (0.1 + 0.72 * k) }), .drag = 0.2, .lift = 0.2, .age = -life0(size) - 0.16 * k, .life = 2.4 + 1.8 * luck() + 0.1 * size, .from = size * (0.5 + 0.4 * k + 0.15 * luck()), .to = size * (0.85 + 0.85 * k + 0.38 * luck()), .tint = .{ 0.205, 0.204, 0.21 }, .late = .{ 0.41, 0.43, 0.46 }, .alpha = 0.49, .shade = 0.58, .book = either(), .first = 27 + 7 * luck(), .pace = 1, .turn = luck() * 6, .spin = swing() * 0.14, .flip = luck() < 0.5, .floor = floor, .hold = 0.18 });
     }
 }
 
@@ -473,7 +473,7 @@ fn smoulder(f: *Fire, dt: f32) void {
 
     const tall = f.tall;
 
-    fx.puff(.{ .at = f.at.add(.{ .x = swing() * tall * 0.3, .y = tall * (0.75 + 0.45 * luck()), .z = swing() * tall * 0.3 }), .vel = fx.wind.scale(0.75).add(.{ .x = swing() * 0.4, .y = 1.6 + 1.1 * tall + 0.6 * luck(), .z = swing() * 0.4 }), .drag = 0.13, .lift = 0.1, .life = (3.4 + 1.8 * luck()) * (0.8 + 0.2 * tall), .from = tall * (0.38 + 0.2 * luck()), .to = tall * (1.3 + 1.1 * luck()) * f.soot, .tint = .{ 0.15, 0.142, 0.136 }, .late = .{ 0.48, 0.48, 0.485 }, .alpha = (0.3 + 0.42 * f.power), .shade = 1, .book = either(), .first = 28 + 7 * luck(), .pace = 1, .heat = 0, .turn = luck() * 6, .spin = swing() * 0.4, .flip = luck() < 0.5, .hold = 0.12 });
+    fx.puff(.{ .at = f.at.add(.{ .x = swing() * tall * 0.3, .y = tall * (0.75 + 0.45 * luck()), .z = swing() * tall * 0.3 }), .vel = fx.wind.scale(0.75).add(.{ .x = swing() * 0.4, .y = 1.6 + 1.1 * tall + 0.6 * luck(), .z = swing() * 0.4 }), .drag = 0.13, .lift = 0.1, .life = (3.4 + 1.8 * luck()) * (0.8 + 0.2 * tall), .from = tall * (0.38 + 0.2 * luck()), .to = tall * (1.3 + 1.1 * luck()) * f.soot, .tint = .{ 0.15, 0.142, 0.136 }, .late = .{ 0.48, 0.48, 0.485 }, .alpha = 0.21 + 0.32 * f.power, .shade = 0.64, .book = either(), .first = 28 + 7 * luck(), .pace = 1, .heat = 0, .turn = luck() * 6, .spin = swing() * 0.4, .flip = luck() < 0.5, .hold = 0.12 });
 }
 
 pub fn collect(eye: Vec3) void {

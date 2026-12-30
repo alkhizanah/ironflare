@@ -661,6 +661,11 @@ fn replacedProp(ctx: *Ctx, rel: []const u8) bool {
 
     if (std.mem.eql(u8, rest, ".occ")) return false;
 
+    // Airspace reads these billboards directly, outside the prop LOD selector.
+    // Missing even the first model disables the entire flight tree pass.
+    if (ctx.platform == .desktop and std.mem.eql(u8, rest, ".impostor.glb") and
+        (std.mem.eql(u8, stem, "props/forest/bush") or std.mem.eql(u8, stem, "props/forest/pines"))) return false;
+
     for (plain_props) |name| {
         if (std.mem.eql(u8, stem, name)) return false;
     }

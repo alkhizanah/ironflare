@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "lighting-cache"
 HOST = ROOT / "zig-out/bake-host"
 REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const all = struct {")[2].partition("};")[0]
-VERSION = 2
+# Version 3 applies sky visibility to the broad specular lobe in the ground bake.
+VERSION = 3
 SAME_BAKE = {
     "dcb473faee68c4a2568c4268033a0fc1a940f89c2681fb9a2aae92bdb0e68e5a":
         "6dfca7b639118f83e3462f375df55bb46910546df666443c53e57140950ce1e4",
@@ -103,7 +104,9 @@ def keys(maps):
         "src/shared/maps/**/*",
     ]
     for folder, modules in [
-        ("client", "buildingfinish cover daysh frontier_circuit frontier_roadside groundbake lightbake matlib occlude pbrmat propao shadowbounds skyao skysh terrainlib track trackside"),
+        ("client", "alpinelift buildingfinish campgrove cover daysh flora frontier_circuit frontier_roadside "
+                   "gfx groundbake lightbake matlib models occlude pbrmat propao propart raceside "
+                   "racewoods render shadowbounds skyao skysh snowscape terrainlib track trackside undergrowth"),
         ("shared", "courtyard_layout floor geom jumppads map props race_route ramps terrain world"),
     ]:
         inputs.extend(f"src/{folder}/{name}.zig" for name in modules.split())
