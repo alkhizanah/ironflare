@@ -34,9 +34,9 @@ const help_bend: f32 = 0.08;
 pub const at_ground: guided.Make = .{ .top = 380, .push = 260, .turn = 1.5, .fuel = 8, .view = 1.3, .reach = 3, .drop = 0.26 };
 pub const at_jets: guided.Make = .{ .top = 460, .push = 320, .turn = 1.05, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
 const missile_damage: f32 = 1100;
-pub const flare_loads: u8 = 3;
+pub const flare_loads = shared.carguns.flare_loads;
 const flare_burst = 5;
-const flare_rearm: f32 = 14;
+const flare_rearm = shared.carguns.flare_rearm;
 const fuel_time: f32 = 200;
 const refuel_time: f32 = 12;
 const refuel_reach: f32 = 260;
@@ -51,6 +51,7 @@ var flares_left: u8 = flare_loads;
 var flare_wait: f32 = 0;
 var flare_next: usize = 0;
 
+pub var air_flares: [air.crafts.len]shared.carguns.AirFlare = @splat(.{});
 pub var flares: [24]guided.Flare = @splat(.{});
 pub var fired: ?usize = null;
 pub var fuel: [air.crafts.len]f32 = @splat(1);
@@ -60,6 +61,7 @@ pub fn reset() void {
     owner = null;
     fired = null;
     fuel = @splat(1);
+    air_flares = @splat(.{});
     flares = @splat(.{});
     flares_left = flare_loads;
     flare_wait = 0;
@@ -95,7 +97,7 @@ pub fn weapons(g: *Game, i: usize, c: Controls, pressed: bool, dt: f32) void {
 
     if (c.trick and !held_flare and flares_left > 0) {
         flares_left -= 1;
-        scatter(g, a.*);
+        scatter(g, i);
         if (@import("battle.zig").online()) @import("net.zig").salvo(shared.net.Salvo.flare, 0, a.pos, .{});
         haptics.play(.rocket, 0.3);
     }
@@ -162,7 +164,9 @@ fn launch(g: *const Game, i: usize) void {
     a.missile_cd = 0.6;
 }
 
-pub fn scatter(g: *Game, a: air.Craft) void {
+pub fn scatter(g: *Game, index: usize) void {
+    const a = air.crafts[index];
+    air_flares[index].drop(a.center(), a.vel);
     const b = a.basis();
 
     for (0..flare_burst) |k| {
@@ -177,7 +181,8 @@ pub fn scatter(g: *Game, a: air.Craft) void {
 pub fn step(dt: f32) void {
     jetrush.step(dt);
 
-    for (air.crafts, &fuel) |a, *f| {
+    for (air.crafts, &fuel, &air_flares) |a, *f, *decoy| {
+        if (a.active) decoy.step(dt) else decoy.* = .{};
         if (!a.active) f.* = 1 else if (a.grounded and a.speed < 8 and atBase(a.pos)) f.* = @min(1, f.* + dt / refuel_time);
     }
 
@@ -255,7 +260,7 @@ pub fn loose(i: usize, by: u8, at: guided.Target) bool {
     return true;
 }
 
-fn railDust(a: air.Craft, from: Vec3) void {
+pub fn railDust(a: air.Craft, from: Vec3) void {
     const b = a.basis();
     for ([_]f32{ 0.4, 1.2, 2.1 }, 0..) |back, i| {
         const k: f32 = @floatFromInt(i);
@@ -409,6 +414,7 @@ pub fn aim(g: *Game, i: usize, dt: f32) void {
         const t = arms.targetAt(k);
 
         if (guided.same(t, .{ .jet = @intCast(i) })) continue;
+        if (@import("battle.zig").active() and t == .jet and !air.crafts[t.jet].grounded) continue;
 
         const p = arms.targetPos(g, t) orelse continue;
         const to = p.sub(from);
@@ -483,7 +489,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
         rl.DrawCircleV(nose, 1.8 * u, ui.white);
     }
 
-    if (lock.target != .none) if (arms.targetPos(g, lock.target)) |p| {
+    if (!@import("battleaa.zig").tracking() and lock.target != .none) if (arms.targetPos(g, lock.target)) |p| {
         if (p.sub(eye).dot(look) > 0) {
             const s = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
             if (s.x > 12 * u and s.x < w - 12 * u and s.y > 0 and s.y < h) {
@@ -561,7 +567,18 @@ pub fn corners(s: rl.Vector2, box: f32, thick: f32, ink: rl.Color) void {
 fn warning(font: rl.Font, cam: rl.Camera3D, i: usize, w: f32, h: f32, u: f32) void {
     const danger = arms.threat(i) orelse return;
 
-    alert(font, cam, air.crafts[i].center(), danger, if (danger.distance > 420) "" else if (flares_left > 0) "Drop flares" else "Turn hard", w, h, u);
+    const range: f32 = if (danger.volley) 465 else 420;
+    const hint: [:0]const u8 = if (danger.distance > range)
+        ""
+    else if (flares_left == 0 or (danger.volley and air_flares[i].decoy.active and guided.flare_life - air_flares[i].decoy.life < 0.95))
+        "Turn hard"
+    else if (!danger.volley)
+        "Drop flares"
+    else if (touch.shown or @import("theme.zig").pad_live)
+        "Drop flares and turn hard"
+    else
+        "X  Flares  /  Turn hard";
+    alert(font, cam, air.crafts[i].center(), danger, hint, w, h, u);
 }
 
 pub fn warn(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, w: f32, h: f32, u: f32) void {
@@ -602,7 +619,9 @@ fn alert(font: rl.Font, cam: rl.Camera3D, at: Vec3, danger: arms.Threat, hint: [
     var buf: [96]u8 = undefined;
     const metres = @as(u32, @intFromFloat(danger.distance / 10)) * 10;
     const name = if (@import("battle.zig").active() and danger.owner < shared.net.max_slots) @import("net.zig").slotName(danger.owner) else "";
-    const text = if (name.len > 0)
+    const text = if (danger.count > 1)
+        std.fmt.bufPrintSentinel(&buf, "{d} missiles  /  {d} m", .{ danger.count, metres }, 0) catch return
+    else if (name.len > 0)
         std.fmt.bufPrintSentinel(&buf, "Missile from {s}  /  {d} m", .{ name, metres }, 0) catch return
     else
         std.fmt.bufPrintSentinel(&buf, "Missile {d} m", .{metres}, 0) catch return;

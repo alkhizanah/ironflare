@@ -1198,6 +1198,11 @@ fn queue(e: net.Event) void {
     outbox_count += 1;
 }
 
+pub fn airSalvo(id: u16, pos: Vec3, vel: Vec3, ordinal: u8) void {
+    if (ordinal >= shared.carguns.air_count) return;
+    queue(.{ .kind = .salvo, .what = @backingInt(shared.guided.Kind.air), .id = id, .pos = pos, .vel = vel, .radius = @floatFromInt(ordinal + 1) });
+}
+
 pub fn salvo(what: u8, target: u16, pos: Vec3, vel: Vec3) void {
     queue(.{ .kind = .salvo, .what = what, .id = target, .pos = pos, .vel = vel });
 }

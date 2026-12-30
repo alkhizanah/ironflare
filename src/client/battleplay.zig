@@ -5,6 +5,7 @@ const arms = @import("arms.zig");
 const battle = @import("battle.zig");
 const captains = @import("captains.zig");
 const carguns = @import("carguns.zig");
+const battleaa = @import("battleaa.zig");
 const jetarms = @import("jetarms.zig");
 const crews = @import("crews.zig");
 const driving = @import("driving.zig");
@@ -243,7 +244,7 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         if (low < 130) g.pitch = @max(g.pitch, 0.1);
 
         c.fire_down = off < 0.08 and p.distance(a.pos) < 700;
-        c.aim = pulse and jetarms.locked();
+        c.aim = pulse and (jetarms.locked() or battleaa.locked());
         c.trick = pulse and arms.hunted(.{ .jet = @intCast(i) });
     } else if (ships.seat) |i| {
         const from = eyeOf(g, ships.ships[i].pos.add(.{ .y = 6 }));
@@ -253,14 +254,14 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         const off = track(g, from, pick(g, from, 1200, true, true, dt) orelse return, dt);
 
         c.fire_down = off < 0.08;
-        c.aim = pulse and ships.ships[i].lock.full;
+        c.aim = pulse and (ships.ships[i].lock.full or battleaa.locked());
     } else if (samtruck.seat) |i| {
         const cannon = samtruck.trucks[i].kind == .battle_tank;
         const from = eyeOf(g, samtruck.trucks[i].pos.add(.{ .y = 3 }));
 
         const off = track(g, from, pick(g, from, if (cannon) 650 else 1500, !cannon, cannon, dt) orelse return, dt);
 
-        c.fire_down = pulse and (if (cannon) off < 0.06 else samtruck.trucks[i].lock.full);
+        c.fire_down = pulse and (if (cannon) off < 0.06 else battleaa.locked());
         c.fire_pressed = c.fire_down;
     } else if (driving.driver()) {
         const i = driving.seat.?;
@@ -276,7 +277,7 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
 
         c.fire_down = off < 0.07 and p.distance(from) < 260;
         c.turret = c.fire_down;
-        c.aim = pulse and carguns.racks[i].lock.full;
+        c.aim = pulse and (carguns.racks[i].lock.full or battleaa.locked());
     }
 }
 

@@ -304,17 +304,23 @@ pub fn receive(g: *game.Game, e: net.Event) void {
     }
     if (e.what == net.Salvo.flare) {
         const d = rides[e.slot];
-        if (d.kind == net.RideKind.fighter and d.index < air.crafts.len) @import("jetarms.zig").scatter(g, air.crafts[d.index]);
+        if (d.kind == net.RideKind.fighter and d.index < air.crafts.len) @import("jetarms.zig").scatter(g, d.index);
         return;
     }
     if (e.what > @backingInt(shared.guided.Kind.torpedo)) return;
+    const volley = e.what == @backingInt(shared.guided.Kind.air) and e.radius >= 1 and e.radius <= shared.carguns.air_count;
+    if (volley and e.id >= air.crafts.len) return;
     const target: shared.guided.Target = if (e.id < arms.target_count) arms.targetAt(e.id) else .none;
     // Preserve at least half of the existing missile pool for local weapons.
     for (arms.shots[arms.shots.len / 2 ..], arms.shots.len / 2..) |*shot, i| {
         if (shot.m.active) continue;
         const kind: shared.guided.Kind = @fromBackingInt(@intCast(e.what));
 
-        shot.* = .{ .m = made(rides[e.slot], kind, e, target), .from = seatOf(rides[e.slot]) };
+        const missile = if (volley)
+            shared.guided.launchMade(.air, shared.carguns.air_make, e.pos, e.vel, e.slot, target)
+        else
+            made(rides[e.slot], kind, e, target);
+        shot.* = .{ .m = missile, .from = seatOf(rides[e.slot]), .air_salvo = volley };
         @import("smoketrail.zig").cut(i);
         return;
     }

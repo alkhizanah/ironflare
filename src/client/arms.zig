@@ -52,6 +52,7 @@ const Shot = struct {
     root_vel: Vec3 = .{},
     lit: bool = false,
     rocket: bool = false,
+    air_salvo: bool = false,
     kind: ?smoketrail.Kind = null,
     met: bool = false,
     out: bool = false,
@@ -179,6 +180,7 @@ pub fn park(g: *Game) void {
     launchfx.reset();
     bombs.reset();
     jetarms.reset();
+    @import("battleaa.zig").reset();
     missilecam.reset();
     killcam.reset();
     @import("downcam.zig").reset();
@@ -425,6 +427,8 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
     const back = m.vel.normalize().neg();
     const tail = m.pos.add(back.scale(missileart.missile_tail * s.size));
     const lit = m.burning() and m.lived >= wait;
+    const density: f32 = if (s.air_salvo) thick * 0.54 else thick;
+    const width: f32 = if (s.air_salvo) 0.64 else 1;
 
     if (lit and !s.lit) {
         s.lit = true;
@@ -442,7 +446,7 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
         const end = math.clamp01(m.fuel / sputter);
         const early = 1 - math.clamp01((m.lived - wait - style.flame.boost * 0.7) / (style.flame.boost * 0.5));
 
-        smoketrail.feed(i, kind, tail, m.vel, thick * (0.35 + 0.65 * end) * (0.84 + 0.16 * early), (0.55 + 0.45 * end) * (0.86 + 0.34 * early), 1);
+        smoketrail.feed(i, kind, tail, m.vel, density * (0.35 + 0.65 * end) * (0.84 + 0.16 * early), width * (0.55 + 0.45 * end) * (0.86 + 0.34 * early), 1);
         launchfx.shed(kind, tail, m.vel, s.size, end, dt);
         launchfx.hum(kind, tail, m.vel, (0.4 + 0.6 * end) * (0.8 + 0.2 * early));
     } else if (!m.burning()) {
@@ -451,8 +455,8 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
         s.out = true;
         const left = @exp(m.fuel * 2.2);
 
-        smoketrail.feed(i, kind, tail, m.vel, thick * (0.12 + 0.5 * left), 0.3 + 0.45 * left, 1);
-    } else if (m.made().drop == 0 and s.vent <= 0) smoketrail.feed(i, kind, tail, m.vel, thick * 0.6, 0.8, 1);
+        smoketrail.feed(i, kind, tail, m.vel, density * (0.12 + 0.5 * left), width * (0.3 + 0.45 * left), 1);
+    } else if (m.made().drop == 0 and s.vent <= 0) smoketrail.feed(i, kind, tail, m.vel, density * 0.6, width * 0.8, 1);
 }
 
 fn chip(g: *Game, at: Vec3, vel: Vec3) void {
@@ -575,6 +579,16 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
         const end = math.clamp01(s.m.fuel / sputter);
         const cough = if (end < 1) 0.45 + 0.55 * fx.flicker(@floatFromInt(k * 3)) else 1;
 
+        if (s.air_salvo and !s.m.fooled) {
+            const heat = math.clamp01(1 - (s.m.lived - wait) * 1.8);
+            const d = at.distance(v.eye);
+            if (d > 12 and d < 1400) {
+                const core = @max(diameter * 0.48, d * 0.00125);
+                const pulse = (0.82 + 0.18 * fx.flicker(@floatFromInt(k))) * end;
+                fx.streak(at.add(back.scale(1.6)), back.scale(1.75 + heat * 1.7), core, .{ 1, 0.85, 0.56 }, pulse);
+                fx.light(at, core * (2.8 + 1.5 * heat), .{ 1, 0.46, 0.16 }, pulse * (0.3 + 0.24 * heat));
+            }
+        }
         launchfx.motor(kind, at, back, diameter, (0.25 + 0.75 * end) * cough, s.m.lived - wait, @floatFromInt(k), v.eye);
     }
 
@@ -656,6 +670,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     if (samtruck.seat == null) ships.hud(g, font, cam);
 
     carguns.hud(g, font, cam);
+    @import("battleaa.zig").hud(font, cam);
     weaponrow.hud(g, font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 }
 
@@ -722,13 +737,23 @@ pub fn launch(m: guided.Missile, amount: f32) bool {
 }
 
 pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
+    return insert(m, amount, from, null);
+}
+
+pub fn launchVolley(m: guided.Missile, amount: f32, from: guided.Target, ordinal: u8) ?usize {
+    return insert(m, amount, from, ordinal);
+}
+
+fn insert(m: guided.Missile, amount: f32, from: guided.Target, ordinal: ?u8) ?usize {
     @import("battle.zig").fired(m.owner);
 
     for (&shots, 0..) |*s, i| {
         if (s.m.active) continue;
 
-        s.* = .{ .m = m, .damage = amount, .from = from };
-        if (battle.online() and m.owner == game_mod.you) @import("battleonline.zig").launch(m);
+        s.* = .{ .m = m, .damage = amount, .from = from, .air_salvo = ordinal != null };
+        if (battle.online() and m.owner == game_mod.you) {
+            if (ordinal) |n| @import("net.zig").airSalvo(m.target.jet, m.pos, m.vel, n) else @import("battleonline.zig").launch(m);
+        }
         smoketrail.cut(i);
 
         return i;
@@ -839,7 +864,7 @@ pub fn hunted(t: guided.Target) bool {
     return false;
 }
 
-pub const Threat = struct { pos: Vec3, distance: f32, owner: u8 };
+pub const Threat = struct { pos: Vec3, distance: f32, owner: u8, count: usize = 1, volley: bool = false };
 
 pub fn threat(jet: usize) ?Threat {
     return threatTo(.{ .jet = @intCast(jet) }, air.crafts[jet].center());
@@ -847,6 +872,7 @@ pub fn threat(jet: usize) ?Threat {
 
 pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
     var best: ?Threat = null;
+    var count: usize = 0;
 
     for (shots) |s| {
         if (!s.m.active or s.m.fooled or !guided.same(s.m.target, who)) continue;
@@ -855,9 +881,11 @@ pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
 
         const d = s.m.pos.distance(at);
 
-        if (best == null or d < best.?.distance) best = .{ .pos = s.m.pos, .distance = d, .owner = s.m.owner };
+        count += 1;
+        if (best == null or d < best.?.distance) best = .{ .pos = s.m.pos, .distance = d, .owner = s.m.owner, .volley = s.air_salvo };
     }
 
+    if (best) |*t| t.count = count;
     return best;
 }
 
@@ -888,7 +916,13 @@ fn fly(g: *Game, dt: f32) void {
 
         const before = m.pos;
 
-        if (guided.fooled(m.*, &jetarms.flares, targetPos(g, m.target) orelse m.pos)) |k| {
+        if (s.air_salvo) {
+            if (m.target == .jet and m.target.jet < air.crafts.len) {
+                const jet = m.target.jet;
+                const a = air.crafts[jet];
+                _ = jetarms.air_flares[jet].divert(m, a.center(), a.vel);
+            }
+        } else if (guided.fooled(m.*, &jetarms.flares, targetPos(g, m.target) orelse m.pos)) |k| {
             m.fooled = true;
             s.flare = @intCast(k);
         }
@@ -907,13 +941,17 @@ fn fly(g: *Game, dt: f32) void {
         guided.step(m, at, moving, dt);
         s.steer = s.steer.lerp(m.vel.normalize().sub(heading).scale(1 / @max(dt, 1e-4)), 1 - @exp(-9 * dt));
 
-        if (battle.online() and m.owner != game_mod.you) {
-            // The shooter reports damage. Remote missiles only supply trails,
-            // incoming warnings and countermeasure cues.
-            const met = m.active and at != null and guided.struck(m.*, at.?, moving, jet_size, dt);
+        if (s.air_salvo or (battle.online() and m.owner != game_mod.you)) {
+            const segment = m.pos.sub(before);
+            const distance = segment.length();
+            const blocked = s.air_salvo and distance > 0.001 and movement.raycast(world.pieces, before, segment.scale(1 / distance), distance) != null;
+            const met = m.active and !blocked and at != null and guided.struck(m.*, at.?, moving, jet_size, dt);
+            const lost = s.air_salvo and (at == null or (m.target == .jet and air.crafts[m.target.jet].grounded));
 
-            if (!m.active or met or m.pos.y <= floorOf(m.pos)) {
-                const kept = met and killcam.grazed(g, i, before);
+            if (!m.active or blocked or lost or met or m.pos.y <= floorOf(m.pos)) {
+                const hit = met and !lost and !m.fooled;
+                const kept = hit and m.owner != game_mod.you and killcam.grazed(g, i, before);
+                if (hit and !battle.online() and m.target == .jet) strike(g, m.target, s.damage, m.pos);
 
                 m.active = false;
 

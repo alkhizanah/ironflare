@@ -445,7 +445,7 @@ fn pilot(g: *Game, i: usize, dt: f32) void {
         j.flares -= 1;
         j.flare = 5;
         j.hand = -j.hand;
-        jetarms.scatter(g, a.*);
+        jetarms.scatter(g, i);
         turnTo(j, .away);
     };
 

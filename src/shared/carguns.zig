@@ -20,6 +20,89 @@ pub const gun_spread: f32 = 0.011;
 pub const gap: f32 = 0.45;
 pub const make: guided.Make = .{ .top = 185, .push = 190, .turn = 1.5, .fuel = 5, .view = 1.3, .reach = 2.5 };
 
+pub const air_count: u8 = 3;
+pub const air_gap: f32 = 0.16;
+pub const air_lock: f32 = 0.45;
+pub const air_reach: f32 = 1300;
+pub const air_cone: f32 = lock_cone;
+pub const air_near: f32 = lock_near;
+pub const air_make: guided.Make = .{ .top = 350, .push = 300, .turn = 1.6, .fuel = 6, .view = 1.45, .reach = 4 };
+pub const flare_loads: u8 = 3;
+pub const flare_rearm: f32 = 14;
+
+pub fn airDamage(total: f32) f32 {
+    return total / @as(f32, @floatFromInt(air_count));
+}
+
+pub fn airVelocity(from: Vec3, at: Vec3, n: u8, speed: f32) Vec3 {
+    const direct = at.sub(from).normalize();
+    const side: f32 = switch (n) {
+        1 => -0.15,
+        2 => 0.15,
+        else => 0,
+    };
+    return direct.add(direct.cross(math.up).normalize().scale(side)).normalize().scale(speed);
+}
+
+pub fn seesJet(from: Vec3, look: Vec3, at: Vec3) ?f32 {
+    if (!(look.dot(look) > 1e-6)) return null;
+    return sees(from, look, at, air_reach);
+}
+
+pub const Volley = struct {
+    jet: u8 = 0,
+    remaining: u8 = 0,
+    wait: f32 = 0,
+
+    pub fn start(v: *Volley, jet: u8) void {
+        v.* = .{ .jet = jet, .remaining = air_count - 1, .wait = air_gap };
+    }
+
+    pub fn cancel(v: *Volley) void {
+        v.* = .{};
+    }
+
+    pub fn step(v: *Volley, dt: f32) ?u8 {
+        if (v.remaining == 0 or !(dt > 0)) return null;
+        v.wait -= dt;
+        if (v.wait > 1e-6) return null;
+        v.remaining -= 1;
+        v.wait = if (v.remaining == 0) 0 else @max(air_gap * 0.75, v.wait + air_gap);
+        return v.jet;
+    }
+};
+
+pub const AirFlare = struct {
+    decoy: guided.Flare = .{},
+    course: Vec3 = .{},
+
+    pub fn drop(f: *AirFlare, at: Vec3, moving: Vec3) void {
+        f.course = moving.normalize();
+        f.decoy = guided.dropFlare(at.sub(f.course.scale(6)), moving.scale(0.78));
+    }
+
+    pub fn step(f: *AirFlare, dt: f32) void {
+        guided.flareStep(&f.decoy, dt);
+    }
+
+    pub fn divert(f: AirFlare, m: *guided.Missile, at: Vec3, moving: Vec3) bool {
+        if (!f.decoy.active or !m.active or m.fooled or m.kind != .air or m.target != .jet) return false;
+        const age = guided.flare_life - f.decoy.life;
+        if (age < 0.22 or age > 0.95) return false;
+        const to = at.sub(m.pos);
+        const range = to.length();
+        if (range < 75 or range > 320) return false;
+        const speed = moving.length();
+        if (speed < 30 or f.course.dot(f.course) < 0.5 or f.course.dot(moving) > speed * @cos(@as(f32, 0.21))) return false;
+        if (to.cross(moving).length() < range * speed * 0.23) return false;
+        const lure = f.decoy.pos.sub(m.pos);
+        if (m.vel.dot(lure) <= 0 or guided.angle(to, lure) > 0.55) return false;
+        m.fooled = true;
+        m.target = .{ .point = f.decoy.pos };
+        return true;
+    }
+};
+
 const heat_shot: f32 = 0.021;
 const heat_loss: f32 = 0.34;
 const cool_enough: f32 = 0.3;
@@ -313,12 +396,16 @@ test "a car missile reaches a driving car, a ship and a passing jet" {
     }
 }
 
-test "a car missile hurts less than a truck missile and two of them finish any car" {
+test "a car missile downs a bike, two down a sports car and three down the heavy buggies" {
     const truck = @import("samtruck.zig");
 
     try std.testing.expect(damage * 2 < truck.damage and reach < truck.lock_far);
 
-    for (vehicle.specs) |s| try std.testing.expect(s.hp <= damage * 2);
+    for (vehicle.specs) |s| {
+        const heavy = std.mem.eql(u8, s.name, "Ridgeback") or std.mem.eql(u8, s.name, "Sandviper");
+        const shots: f32 = if (s.class == .bike) 1 else if (heavy) 3 else 2;
+        try std.testing.expect(s.hp > damage * (shots - 1) and s.hp <= damage * shots);
+    }
 }
 
 test "the bazooka fires at once, waits between shells and reloads quickly" {
@@ -335,4 +422,131 @@ test "the bazooka fires at once, waits between shells and reloads quickly" {
 
     try std.testing.expect(t < 1.5);
     try std.testing.expectEqual(car.tubes, r.rounds);
+}
+
+test "anti-air lock rejects empty aim, nearby, off-axis and distant targets" {
+    const look = vec(0, 0, 1);
+    try std.testing.expect(seesJet(.{}, .{}, look.scale(500)) == null);
+    try std.testing.expect(seesJet(.{}, look, look.scale(air_near - 1)) == null);
+    try std.testing.expect(seesJet(.{}, look, vec(200, 0, 500)) == null);
+    try std.testing.expect(seesJet(.{}, look, look.scale(air_reach + 1)) == null);
+    try std.testing.expect(seesJet(.{}, look, vec(0, 70, 1100)) != null);
+    var lock: guided.Lock = .{};
+    guided.lockStep(&lock, .{ .jet = 0 }, air_lock, air_lock * 0.75);
+    guided.lockStep(&lock, .{ .jet = 2 }, air_lock, air_lock * 0.5);
+    try std.testing.expect(!lock.full);
+    guided.lockStep(&lock, .{ .jet = 2 }, air_lock, air_lock * 0.5);
+    try std.testing.expect(lock.full);
+}
+
+test "anti-air volley spends one charge, staggers two follow-ups and respects cancellation" {
+    var rack = full(0);
+    var volley: Volley = .{};
+    try std.testing.expect(fire(&rack));
+    volley.start(0);
+    try std.testing.expectEqual(@as(u8, 2), volley.remaining);
+    var shots: u8 = 1;
+    for (1..61) |tick| {
+        if (volley.step(1.0 / 60.0)) |jet| {
+            try std.testing.expectEqual(@as(u8, 0), jet);
+            try std.testing.expectEqual(@as(usize, shots) * 10, tick);
+            shots += 1;
+        }
+    }
+    try std.testing.expectEqual(air_count, shots);
+    try std.testing.expectEqual(car.tubes - 1, rack.rounds);
+    for ([_]f32{ damage, shell_jet, 1100 }) |base| {
+        try std.testing.expectApproxEqAbs(base, airDamage(base) * @as(f32, @floatFromInt(shots)), 0.001);
+    }
+    volley.start(4);
+    try std.testing.expectEqual(@as(?u8, 4), volley.step(1));
+    try std.testing.expect(volley.step(0.01) == null);
+    volley.cancel();
+    try std.testing.expect(volley.step(air_gap) == null);
+}
+
+const Defense = struct { flare: bool = true, side: f32 = 1, range: f32 = 400 };
+const Result = struct { hits: u8 = 0, diverted: u8 = 0 };
+const Pilot = struct { top: f32, agility: f32, throttle: f32 = 1, bearing: f32 = 0 };
+
+fn shipVolley(p: Pilot, defense: Defense, dt: f32) Result {
+    var result: Result = .{};
+    var missiles: [air_count]guided.Missile = @splat(.{});
+    var volley: Volley = .{};
+    var flare: AirFlare = .{};
+    var defending = false;
+    var turn: f32 = 0;
+    var held: f32 = 0;
+    var strain: f32 = 0;
+    const cruise = p.top * (0.25 + 0.75 * p.throttle);
+    var speed = cruise;
+    var yaw: f32 = std.math.pi - p.bearing;
+    var at = vec(0, 120, 340);
+    var moving = math.flatDir(yaw).scale(speed);
+    const deck = vec(0, 8, -340);
+    var elapsed: f32 = 0;
+    while (elapsed < 8) : (elapsed += dt) {
+        if (elapsed == 0 or volley.step(dt) != null) {
+            if (elapsed == 0) volley.start(0);
+            const index = air_count - 1 - volley.remaining;
+            missiles[index] = guided.launchMade(.air, air_make, deck, airVelocity(deck, at, index, 55), 0, .{ .jet = 0 });
+        }
+        if (!defending and missiles[0].pos.distance(at) <= defense.range) {
+            defending = true;
+            if (defense.flare) flare.drop(at, moving);
+        }
+        speed += @import("jetaid.zig").gain(speed, cruise, p.top, strain, 0, false, p.throttle) * dt;
+        const most = 0.62 * (0.35 + 0.65 * p.agility) * std.math.clamp(1.28 - 0.28 * speed / p.top, 0.8, 1.2);
+        const input = @import("jetflight.zig").keyAxis(&held, if (defending) defense.side else 0, dt);
+        turn += (input * most - turn) * (1 - @exp(-13 * dt));
+        strain = @min(1, @abs(turn / most));
+        yaw -= turn * dt;
+        moving = math.flatDir(yaw).scale(speed);
+        at = at.add(moving.scale(dt));
+        flare.step(dt);
+        for (&missiles) |*m| {
+            if (!m.active) continue;
+            if (flare.divert(m, at, moving)) result.diverted += 1;
+            const point = if (m.fooled) m.target.point else at;
+            const vel = if (m.fooled) Vec3{} else moving;
+            guided.step(m, point, vel, dt);
+            if (guided.struck(m.*, at, moving, 3, dt)) {
+                result.hits += 1;
+                m.active = false;
+            } else if (m.fooled and guided.struck(m.*, point, vel, 3, dt)) m.active = false;
+        }
+        if (volley.remaining == 0 and !missiles[0].active and !missiles[1].active and !missiles[2].active) break;
+    }
+    return result;
+}
+
+test "anti-air ship salvo needs a timed flare and a hard crossing turn to escape" {
+    for ([_]Pilot{
+        .{ .top = 140, .agility = 0.7 },
+        .{ .top = 192, .agility = 1.4 },
+    }) |base| {
+        for ([_]f32{ 0, 0.7, 1.57 }) |bearing| {
+            for ([_]f32{ 1.0, 1.0 / 3.0 }) |throttle| {
+                var p = base;
+                p.bearing = bearing;
+                p.throttle = throttle;
+                for ([_]f32{ 1.0 / 30.0, 1.0 / 60.0, 1.0 / 120.0 }) |dt| {
+                    const straight = shipVolley(p, .{ .flare = false, .side = 0 }, dt);
+                    const flare_only = shipVolley(p, .{ .side = 0 }, dt);
+                    const turn_only = shipVolley(p, .{ .flare = false }, dt);
+                    const late = shipVolley(p, .{ .range = 105 }, dt);
+                    const escape = shipVolley(p, .{}, dt);
+                    const early = shipVolley(p, .{ .range = 650 }, dt);
+                    const mild = shipVolley(p, .{ .side = 0.25 }, dt);
+                    try std.testing.expectEqual(air_count, straight.hits);
+                    try std.testing.expectEqual(air_count, flare_only.hits);
+                    try std.testing.expectEqual(air_count, turn_only.hits);
+                    try std.testing.expectEqual(air_count, mild.hits);
+                    try std.testing.expect(late.hits > 0 and early.hits > 0);
+                    try std.testing.expectEqual(air_count, escape.diverted);
+                    try std.testing.expectEqual(@as(u8, 0), escape.hits);
+                }
+            }
+        }
+    }
 }

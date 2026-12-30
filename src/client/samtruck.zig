@@ -435,6 +435,11 @@ fn muzzleOf(t: rules.Truck, tube: usize, rear: bool) struct { at: Vec3, dir: Vec
     return .{ .at = arms.placed(base, weapon, nozzle), .dir = weapon.z };
 }
 
+pub fn airMuzzle(i: usize, n: u8) Vec3 {
+    const muzzle = muzzleOf(trucks[i], n % tubes.len, false);
+    return muzzle.at.add(muzzle.dir.scale(0.6));
+}
+
 pub fn update(g: *Game, dt: f32, c: Controls) bool {
     var used = false;
 
@@ -491,6 +496,15 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
     if (c.seat) |want| {
         place = if (want < 2) want else 1 - place;
+    }
+
+    if (t.kind == .strela and @import("battle.zig").active()) {
+        t.lock = .{};
+        if (c.fire_pressed and !@import("battleaa.zig").tracking()) {
+            nope = .locking;
+            nope_left = 1.4;
+        }
+        return used;
     }
 
     if (t.kind == .strela) {
@@ -905,6 +919,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
     for (air.crafts, 0..) |a, k| {
         if (!a.alive() or a.grounded) continue;
+        if (@import("battle.zig").active() and (@import("battleaa.zig").tracking() or !@import("battleaa.zig").hostile(@intCast(k)))) continue;
 
         const p = a.center();
         const to = p.sub(.{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });

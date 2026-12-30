@@ -1347,6 +1347,7 @@ fn sight(g: *const Game, s: *const rules.Ship, eye: View, dt: f32) void {
     for (0..arms.target_count) |k| {
         const t = arms.targetAt(k);
 
+        if (battle.active() and t == .jet and !air.crafts[t.jet].grounded) continue;
         if (guided.same(t, .{ .ship = @intCast(seat.?) }) or !fair(s.*, g, t)) continue;
 
         const p = arms.targetPos(g, t).?;
@@ -1387,6 +1388,11 @@ fn building(s: rules.Ship, eye: View) ?guided.Target {
     const d = p.distance(from);
 
     return if (d > 45 and d < rules.strike_reach and arms.sees(from, p)) .{ .point = p } else null;
+}
+
+pub fn airMuzzle(i: usize, n: u8) Vec3 {
+    const s = ships[i];
+    return arms.placed(s.pos, leaned(s, s.yaw), s.spec().launch_at[n % 2]).add(.{ .y = 1 });
 }
 
 pub fn launch(g: *Game, i: usize) void {
@@ -2155,7 +2161,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
         ui.text(font, metres, at.x + 20 * u, at.y - 9 * u, 18 * u, ui.white);
     };
 
-    if (s.lock.target != .none) if (arms.targetPos(g, s.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
+    if (!@import("battleaa.zig").tracking() and s.lock.target != .none) if (arms.targetPos(g, s.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
         const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
         const box = (44 - 18 * math.clamp01(s.lock.held / rules.lock_need)) * u;
 

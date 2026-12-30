@@ -159,7 +159,7 @@ pub fn armed(g: *const Game) ?usize {
 pub fn busy() bool {
     const i = riding orelse return false;
 
-    return @import("battlescope.zig").active() or recent < 1.6 or racks[i].lock.held > 0.15;
+    return @import("battlescope.zig").active() or @import("battleaa.zig").tracking() or recent < 1.6 or racks[i].lock.held > 0.15;
 }
 
 pub fn ready(i: usize) bool {
@@ -198,6 +198,13 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     }
 
     return true;
+}
+
+pub fn airMuzzle(g: *const Game, i: usize, n: u8) Vec3 {
+    const v = g.vehicles[i];
+    const pose = poseOf(v, i, 1);
+    const tube: f32 = if (v.twoWheeled()) 0 else if (n % 2 == 0) -tube_x else tube_x;
+    return arms.placed(pose.root, pose.head, vec(tube, 0.01, 1.1));
 }
 
 pub fn primed(i: usize) bool {
@@ -474,6 +481,7 @@ fn sight(g: *const Game, i: usize, eye: Vec3, look: Vec3, from: Vec3) ?guided.Ta
         const t = arms.targetAt(k);
 
         if (guided.same(t, .{ .vehicle = @intCast(i) })) continue;
+        if (battle.active() and t == .jet and !air.crafts[t.jet].grounded) continue;
 
         if (captains.pilotOf(t)) |who| if (battle.mates(you, who)) continue;
 
@@ -561,7 +569,7 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     rl.DrawCircleLinesV(mid, 26 * u, ui.fade(ui.white, 0.8));
     rl.DrawCircleV(mid, 2.4 * u, ui.white);
 
-    if (r.lock.target != .none) if (arms.targetPos(g, r.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
+    if (!@import("battleaa.zig").tracking() and r.lock.target != .none) if (arms.targetPos(g, r.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
         const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
         const box = (44 - 18 * math.clamp01(r.lock.held / rules.lock_time)) * u;
         const ink = if (r.lock.full) ui.red else amber;

@@ -5,6 +5,7 @@ const auth = @import("auth.zig");
 const raceroom = @import("raceroom.zig");
 const droneroom = @import("droneroom.zig");
 const parry = @import("parry.zig");
+const air_salvo = @import("air_salvo.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -140,6 +141,7 @@ pub const Ent = struct {
     mag: u16 = 0,
     reload: f32 = 0,
     ride: net.Ride = .{},
+    control: air_salvo.Control = .{},
     mind: botmind.Mind = .{},
     way: ?Vec3 = null,
     way_key: usize = 0,
@@ -227,6 +229,7 @@ pub const Room = struct {
     phase_end: u64 = 0,
     mode: team.Mode = .ffa,
     battle: ?*const shared.maps.battle.Map = null,
+    salvos: air_salvo.Pool = .{},
     score: [2]u16 = .{ 0, 0 },
     points: ?pointmatch.Match = null,
     survival: ?Survival = null,
@@ -508,6 +511,7 @@ pub const Room = struct {
 
     fn restartRound(r: *Room, now: f64) void {
         r.round +%= 1;
+        r.salvos.count = 0;
         r.score = .{ 0, 0 };
 
         if (r.survival != null) r.clearSurvival();
@@ -534,6 +538,7 @@ pub const Room = struct {
             if (e.bot) continue;
 
             if (r.battle != null) {
+                e.control = .{};
                 e.spawned = false;
                 e.ride = .{};
                 continue;
@@ -977,6 +982,7 @@ pub const Room = struct {
         }
         if (r.battle != null) {
             e.dead_t = shared.battle.back_time;
+            e.control = .{};
             e.ride = .{};
         }
         e.deaths +|= 1;
@@ -1055,6 +1061,7 @@ pub const Room = struct {
 
         if (h.hull) {
             if (r.battle == null or !s.spawned or !t.ride.drives() or h.amount <= 0 or h.amount > 2500) return false;
+            if (t.ride.kind == net.RideKind.fighter and t.ride.flags & net.RideFlag.grounded == 0 and !air_salvo.clientImpact(s.ride, h.amount)) return false;
             if (h.at.distance(s.pos) > 3000) return false;
             return h.at.distance(t.ride.pos) < 15 or h.at.distance(r.rewind(h.target, h.view)) < 15;
         }
@@ -1120,7 +1127,7 @@ pub const Room = struct {
             if (ev.kind == .salvo) {
                 if (r.battle == null or !e.spawned or !e.alive or !e.ride.drives()) continue;
                 if (ev.what > net.Salvo.flare or ev.pos.distance(e.pos) > 80 or ev.vel.length() > 2000) continue;
-                r.pushEvent(.{ .slot = @intCast(slot), .kind = .salvo, .what = ev.what, .id = ev.id, .pos = ev.pos, .vel = ev.vel });
+                air_salvo.relay(r, slot, ev);
                 continue;
             }
             if (ev.kind == .swing) {
@@ -1187,6 +1194,11 @@ pub const Room = struct {
                 if (e.dead_t > 0) return;
                 r.revive(slot);
                 e.spawned = false;
+            }
+            if (in.ride.kind != e.ride.kind or in.ride.index != e.ride.index or in.ride.model != e.ride.model) {
+                e.control.lock = .{};
+                e.control.burst = .{};
+                e.control.parked = 0;
             }
             e.ride = in.ride;
         } else {
@@ -1359,6 +1371,7 @@ pub const Room = struct {
 
         if (r.phase == .live) {
             if (r.points) |*m| r.stepPoints(m, dt);
+            if (r.battle != null) r.salvos.step(r, now);
         }
 
         if (r.trim and r.tick % net.tick_hz == 0) r.balance();

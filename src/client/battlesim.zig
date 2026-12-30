@@ -519,3 +519,138 @@ test "a fresh start ends with the bazooka and stops enemy rockets" {
     try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, g.vehicles[i].forward().add(up.scale(0.3))));
     try std.testing.expect(!battle.protected(game_mod.you));
 }
+
+test "a fresh start vehicle fires a single air volley only at an airborne enemy" {
+    const aa = @import("battleaa.zig");
+    jobs.enabled = false;
+    battle.on = true;
+    battle.auto = true;
+    air.bare = true;
+    samtruck.bare = true;
+    defer {
+        jobs.enabled = true;
+        battle.on = false;
+        battle.auto = false;
+        air.bare = false;
+        samtruck.bare = false;
+        aa.reset();
+    }
+    load(.battle_island);
+    sortie.choice = .{ .class = .car, .kind = 0 };
+    const g = try gpa.create(Game);
+    defer gpa.destroy(g);
+    prepare(g, 5);
+    coast(g);
+    while (battle.holding()) coast(g);
+    const i = driving.seat.?;
+    const rack = &carguns.racks[i];
+    const rounds = rack.rounds;
+    const shells = rack.shells;
+    g.yaw = 0;
+    g.pitch = 0.3;
+    g.vehicles[i].pos.y = 500;
+    for (&air.crafts) |*craft| craft.active = false;
+    const target = &air.crafts[0];
+    target.* = .{ .kind = 0, .active = true, .hp = 100, .pos = g.vehicles[i].pos.add(shared.math.lookDir(g.yaw, g.pitch).scale(350)) };
+    crews.board(g, .jet, 0, 0);
+    battle.state.roster.side[game_mod.you] = 0;
+    battle.state.roster.side[0] = 0;
+    try std.testing.expect(!aa.hostile(0));
+    target.grounded = false;
+    try std.testing.expect(!aa.hostile(0));
+    battle.state.roster.side[0] = 1;
+    battle.protect(0);
+    try std.testing.expect(!aa.hostile(0));
+    battle.fired(0);
+    try std.testing.expect(aa.hostile(0));
+    arms.shots = @splat(.{});
+    var input: game_mod.Controls = .{};
+    for (0..32) |_| aa.route(g, dt, &input);
+    try std.testing.expect(aa.tracking());
+    for (0..50) |_| {
+        input = .{ .fire_down = true, .aim = true };
+        aa.route(g, dt, &input);
+        try std.testing.expect(!input.fire_down and !input.aim);
+    }
+    var count: usize = 0;
+    var damage: f32 = 0;
+    for (arms.shots) |s| {
+        if (!s.m.active) continue;
+        try std.testing.expect(s.air_salvo and s.m.target == .jet and s.m.target.jet == 0);
+        count += 1;
+        damage += s.damage;
+    }
+    try std.testing.expectEqual(@as(usize, shared.carguns.air_count), count);
+    try std.testing.expectApproxEqAbs(shared.carguns.damage, damage, 0.001);
+    try std.testing.expectEqual(rounds - 1, rack.rounds);
+    try std.testing.expectEqual(shells, rack.shells);
+    target.hp = 2000;
+    for (0..180) |_| arms.carry(g, dt);
+    try std.testing.expectApproxEqAbs(2000 - shared.carguns.damage, target.hp, 0.001);
+    aa.reset();
+    target.grounded = true;
+    input = .{ .fire_pressed = true, .fire_down = true };
+    aa.route(g, dt, &input);
+    try std.testing.expect(input.fire_pressed and input.fire_down);
+
+    target.grounded = false;
+    const pos = g.vehicles[i].pos;
+    const ships = @import("ships.zig");
+    defer {
+        air.seat = null;
+        samtruck.seat = null;
+        ships.seat = null;
+        driving.seat = null;
+    }
+
+    const bike: u8 = for (shared.vehicle.specs, 0..) |spec, k| {
+        if (spec.class == .bike) break @intCast(k);
+    } else unreachable;
+    g.vehicles[i] = shared.vehicle.spawn(bike, pos, 0);
+    rack.* = shared.carguns.full(bike);
+    try testAirTrigger(g, &rack.rounds, shared.carguns.damage);
+    driving.seat = null;
+
+    samtruck.seat = 0;
+    const t = &samtruck.trucks[0];
+    t.* = shared.samtruck.spawnKind(.battle_tank, pos, 0);
+    try testAirTrigger(g, &t.rounds, shared.carguns.shell_jet);
+    t.* = shared.samtruck.spawnKind(.strela, pos, 0);
+    t.parked = 10;
+    try testAirTrigger(g, &t.rounds, shared.samtruck.damage);
+    samtruck.seat = null;
+
+    ships.seat = 0;
+    for ([_]shared.ship.Kind{ .patrol, .frigate }) |kind| {
+        ships.ships[0] = shared.ship.spawn(kind, pos, 0);
+        try testAirTrigger(g, &ships.ships[0].missiles, shared.ship.missile_damage);
+    }
+    ships.seat = null;
+
+    air.seat = 1;
+    air.crafts[1] = .{ .kind = 0, .active = true, .hp = 100, .pos = pos, .pitch = g.pitch, .grounded = false, .missiles = 4 };
+    try testAirTrigger(g, &air.crafts[1].missiles, 1100);
+}
+
+fn testAirTrigger(g: *Game, ammo: *const u8, damage: f32) !void {
+    const aa = @import("battleaa.zig");
+    aa.reset();
+    arms.shots = @splat(.{});
+    const before = ammo.*;
+    for (0..80) |_| {
+        var input: game_mod.Controls = .{ .fire_down = true };
+        aa.route(g, dt, &input);
+        try std.testing.expect(!input.fire_down);
+    }
+    try std.testing.expectEqual(before - 1, ammo.*);
+    var total: f32 = 0;
+    var active: usize = 0;
+    for (arms.shots) |s| {
+        if (!s.m.active) continue;
+        try std.testing.expect(s.air_salvo and s.m.target == .jet and s.m.target.jet == 0);
+        total += s.damage;
+        active += 1;
+    }
+    try std.testing.expectEqual(@as(usize, shared.carguns.air_count), active);
+    try std.testing.expectApproxEqAbs(damage, total, 0.001);
+}

@@ -1794,6 +1794,7 @@ pub const Game = struct {
 
         if (battle.hops(g, c)) car_c.enter = true;
 
+        if (battle.active()) @import("battleaa.zig").route(g, dt, &car_c);
         if (air.update(g, dt, car_c) or air.flying()) car_c.enter = false;
 
         if (arms.update(g, dt, car_c)) car_c.enter = false;
