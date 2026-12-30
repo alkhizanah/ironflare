@@ -80,6 +80,12 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
         else => .{ 154, 151, 144 },
     };
     const leaf: [3]u8 = switch (terrain.current) {
+        .islands => if (std.mem.startsWith(u8, plant, "undergrowth/maquis_"))
+            .{ 207, 210, 187 }
+        else if (std.mem.startsWith(u8, plant, "undergrowth/oliveshoot_"))
+            .{ 209, 216, 201 }
+        else
+            stem,
         .desert_race => if (std.mem.startsWith(u8, plant, "undergrowth/straw_"))
             .{ 193, 174, 147 }
         else
@@ -105,8 +111,8 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
     model.materials[1].maps[0].color = .{ .r = stem[0], .g = stem[1], .b = stem[2], .a = 255 };
     model.materials[2].maps[0].color = .{ .r = leaf[0], .g = leaf[1], .b = leaf[2], .a = 255 };
 
-    const roadside = racing();
     const tuft = std.mem.startsWith(u8, plant, "undergrowth/straw_") or std.mem.startsWith(u8, plant, "undergrowth/cogon_");
+    const sheltered = racing() or (terrain.current == .islands and tuft);
     const root: f32 = if (terrain.current == .desert_race)
         (if (tuft) 0.52 else 0.70)
     else if (tuft) 0.39 else 0.64;
@@ -118,13 +124,13 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
         // keep the gradient independent of instance scale and camera distance.
         const vertices: usize = @intCast(part.vertexCount);
         var crown: f32 = 0.05;
-        if (roadside and part.vertices != null) {
+        if (sheltered and part.vertices != null) {
             for (0..vertices) |v| crown = @max(crown, part.vertices[v * 3 + 1]);
         }
 
         for (0..vertices) |v| {
             const rgb = part.colors[v * 4 ..][0..3];
-            const rise = if (roadside and part.vertices != null) terrain.smooth(0.04, 0.72, part.vertices[v * 3 + 1] / crown) else 1;
+            const rise = if (sheltered and part.vertices != null) terrain.smooth(0.04, 0.72, part.vertices[v * 3 + 1] / crown) else 1;
             const open = std.math.lerp(root, 1, rise);
 
             for (rgb, [3]f32{ 1.08, 1.14, 1.36 }) |*channel, bounce| {
@@ -211,6 +217,7 @@ pub fn prepare() void {
         g.clumps();
         g.sweep();
         if (terrain.current == .desert and maps.stage == null) g.mineVerge();
+        if (terrain.current == .islands and maps.stage == null) g.meadowEdges();
     }
 
     if (arena() or racing()) shadeRoots();
@@ -977,6 +984,61 @@ const Grower = struct {
 
                     _ = g.sow(g.garden.verge, x, z, 1 - 0.22 * @as(f32, @floatFromInt(row)));
                 }
+            }
+        }
+    }
+
+    fn meadowEdges(g: *Grower) void {
+        const stubble = Pick{ .e = .straw_b, .lo = 0.68, .hi = 1.1 };
+
+        for (0..list.items.len) |i| {
+            const bush = list.items[i];
+
+            if (bush.kind != kit.kindOf(.maquis_a) and bush.kind != kit.kindOf(.maquis_b) and bush.kind != kit.kindOf(.maquis_c)) continue;
+            if (bush.pos.z < -4 or spot(bush.pos.x, bush.pos.z, 47) > 0.42) continue;
+
+            const yaw = bush.yaw;
+            const drift = 1.2 + 4.5 * g.roll();
+            const x = bush.pos.x + @cos(yaw) * drift;
+            const z = bush.pos.z + @sin(yaw) * drift;
+
+            if (!g.plant(stubble, x, z, 1, null)) continue;
+
+            const tuft = list.pop().?;
+            list.items[i] = tuft;
+            g.strew(stubble, x, z, yaw + 0.7, 0.6, 1.5);
+            g.strew(stubble, x, z, yaw - 0.9, 0.6, 1.8);
+        }
+
+        const grass = Pick{ .e = .cogon_b, .lo = 0.43, .hi = 0.71 };
+        const count = list.items.len;
+        var donor: usize = 0;
+
+        for (world.placements) |pl| {
+            if (!std.mem.eql(u8, props.info(pl.kind).file, "islands/haystack.glb")) continue;
+
+            for (0..16) |k| {
+                if (spot(pl.pos.x, pl.pos.z, @intCast(52 + k)) > g.thin) continue;
+
+                while (donor < count) : (donor += 1) {
+                    const bush = list.items[donor];
+                    if (bush.pos.z < -4 or spot(bush.pos.x, bush.pos.z, 48) > 0.45) continue;
+                    if (bush.kind == kit.kindOf(.maquis_a) or bush.kind == kit.kindOf(.maquis_b) or bush.kind == kit.kindOf(.maquis_c)) break;
+                }
+                if (donor == count) return;
+
+                const yaw = pl.yaw + 2.39996 * @as(f32, @floatFromInt(k));
+                const drift = 2 + 6.7 * g.roll();
+                const x = pl.pos.x + @cos(yaw) * drift;
+                const z = pl.pos.z + @sin(yaw) * drift;
+
+                if (!g.plant(grass, x, z, 1, null)) continue;
+
+                const tuft = list.pop().?;
+                list.items[donor] = tuft;
+                donor += 1;
+                g.strew(stubble, x, z, yaw, 0.55, 1.1);
+                g.strew(stubble, x, z, yaw, 0.8, 1.5);
             }
         }
     }

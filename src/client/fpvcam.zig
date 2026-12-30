@@ -9,7 +9,7 @@ const widest: f32 = 2.2;
 const columns = 28;
 const rows = 18;
 const readout: f32 = 0.014;
-const buzz: f32 = 0.0016;
+const buzz: f32 = 0.0008;
 const grain_side = 128;
 
 pub const Motion = struct {
@@ -257,7 +257,7 @@ pub fn present(scene: rl.Texture2D) bool {
 
     const v = cfg.v;
     const weak = 1 - motion.signal;
-    const grit = v.noise * (0.07 + 0.35 * weak * weak) + v.noise * motion.static * 0.5;
+    const grit = v.noise * (0.035 + 0.175 * weak * weak) + v.noise * motion.static * 0.5;
     const torn = v.blocks * std.math.clamp((weak - 0.45) * 0.22, 0, 0.12) + v.blocks * motion.static * 0.35;
     const kind: Kind = .{ .noise = v.noise > 0.01, .blocks = v.blocks > 0.01 and torn > 0.0005, .blur = v.blur > 0.01 };
     const p = program(kind);

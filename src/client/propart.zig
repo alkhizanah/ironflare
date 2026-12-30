@@ -51,6 +51,7 @@ const Slot = struct {
     distant: ?rl.Model = null,
     grove: ?rl.Model = null,
     borrowed_grove: bool = false,
+    snow_crown: bool = false,
     impostor_pixels: f32 = 0,
     distant_pixels: f32 = distant_card_pixels,
     steps: [max_steps]u16 = @splat(0),
@@ -1087,6 +1088,8 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
             const pixels = std.fmt.parseFloat(f32, it.next() orelse "") catch 0;
 
             slot.impostor_pixels = @max(info.impostor_pixels, pixels);
+            slot.snow_crown = !assets.mobile and shared.terrain.current == .alpine and
+                (std.mem.eql(u8, stem, "alpine/pine.hd") or std.mem.eql(u8, stem, "alpine/spruce.hd"));
             if (!assets.mobile and settings.map_detail == 2 and std.mem.eql(u8, file, "japan/bush.glb")) slot.impostor_pixels = @min(slot.impostor_pixels, 64);
             k -%= 1;
             continue;
@@ -1236,6 +1239,9 @@ fn farDistance(slot: *const Slot) f32 {
         return slot.size / (gfx.pixelAngle() * slot.impostor_pixels * share * coarse);
     }
 
+    if (slot.snow_crown and settings.map_detail == 2) {
+        return slot.size / (gfx.pixelAngle() * 136 * coarse);
+    }
     const pixels = if (slot.impostor_pixels > 0) slot.impostor_pixels * closer(slot) else lod_pixels * closer(slot);
     const away = slot.size / (gfx.pixelAngle() * pixels * coarse * raceFoliageScale(slot));
 
@@ -2599,12 +2605,16 @@ pub const Props = struct {
                     // outwards. Use the same spatial transition in both directions.
                     const merge = if (!assets.mobile and shared.terrain.current == .forest_race and info.group == .tree) edge * 0.93 else edge;
 
+                    const winter = slot.snow_crown and settings.map_detail == 2;
+                    const start = edge * (if (winter) @as(f32, 0.92) else 0.84);
                     if (flat >= merge) {
                         level = far_level;
-                    } else if (flat > edge * 0.84) {
+                    } else if (flat > start) {
                         level = slot.card_step[level];
-                        coverage = -@max(0.0001, 1 - shared.terrain.smooth(edge * 0.84, merge, flat));
+                        coverage = -@max(0.0001, 1 - shared.terrain.smooth(start, merge, flat));
                         task.blends += 1;
+                    } else if (winter and flat > edge * 0.50) {
+                        level = slot.card_step[level];
                     }
                 }
 

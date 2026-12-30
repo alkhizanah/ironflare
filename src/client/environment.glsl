@@ -53,8 +53,10 @@ float basin(vec2 p, vec2 center, vec2 scale) {
 
 // Project the near face into a tangent frame aligned with the light.
 // Only pixels on the disk need the lunar seas and highland detail.
-vec3 moonlight(vec3 sky, vec3 d, vec2 axis, float angle) {
-    float radius = 0.0385 - weather.z*0.0025;
+vec3 moonlight(vec3 sky, vec3 direction, vec2 axis) {
+    highp vec3 d = discRay(direction, sunDir);
+    highp float angle = length(d - sunDir);
+    float radius = 0.020 - weather.z*0.0015;
     float pixel = max(length(dFdx(d)),length(dFdy(d)));
     float aa = 0.65*pixel;
     float rim = max(angle-radius,0.0);
@@ -132,13 +134,18 @@ vec3 dayField(vec2 p, float h, float rise) {
     return skyLow(uv,dx,dy,rise);
 }
 
+float solarDisc(highp float angle) {
+    highp float aa = max(0.00025,0.55*fwidth(angle));
+    return 1.0-smoothstep(0.0135-aa,0.0135+aa,angle);
+}
+
 vec3 environmentSky(vec3 d, float h) {
     float s = max(dot(d,sunDir),0.0);
     vec2 axis = normalize(sunDir.xz);
     vec2 p = vec2(dot(d.xz, vec2(axis.y,-axis.x)), dot(d.xz,axis)) / (1.0+h);
     vec3 sky = mix(fogColor,skyZenith,1.0-exp2(-h*4.6));
     if (weather.y > 0.5) {
-        if (weather.z > 0.0) return moonlight(borealAir(d,h,axis),d,axis,length(d-sunDir));
+        if (weather.z > 0.0) return moonlight(borealAir(d,h,axis),d,axis);
         float fade = smoothstep(0.025,0.26,h);
         bool galaxy = celestial.x > 0.0;
         if (galaxy) sky = nightField(p,h,d.y);
@@ -152,7 +159,7 @@ vec3 environmentSky(vec3 d, float h) {
             float angle = length(d-sunDir);
             dots *= smoothstep(0.027,0.15,angle);
             dots *= 1.9;
-            sky = moonlight(sky,d,axis,angle);
+            sky = moonlight(sky,d,axis);
         }
         return sky + dots * fade;
     }
@@ -160,8 +167,7 @@ vec3 environmentSky(vec3 d, float h) {
         sky = dayField(p,h,d.y);
         if (weather.w > 0.0) return sky;
         float angle = length(d-sunDir);
-        float aa = max(0.00025,0.55*fwidth(angle));
-        float disc = 1.0-smoothstep(0.024-aa,0.024+aa,angle);
+        float disc = solarDisc(length(discRay(d, sunDir) - sunDir));
         vec3 glow = mix(vec3(1.0,0.91,0.70),vec3(1.0,0.74,0.28),celestial.y);
         sky = mix(sky,glow,0.36*exp2(-106.0*angle*angle));
         return mix(sky,vec3(1.0,0.993,0.914),disc);
@@ -197,8 +203,7 @@ vec3 environmentSky(vec3 d, float h) {
     sky = mix(sky,glow,(0.52+0.31*evening)*s4*s4);
     // Use angular distance for a narrow antialiased limb at any resolution.
     float angle = length(d-sunDir);
-    float aa = max(0.00025,0.55*fwidth(angle));
-    float disc = 1.0-smoothstep(0.024-aa,0.024+aa,angle);
+    float disc = solarDisc(length(discRay(d, sunDir) - sunDir));
     sky = mix(sky,vec3(1.0,0.91,0.67),0.36*exp2(-106.0*angle*angle));
     float veil = smoothstep(0.435,0.675,field+0.19*(weather.x-0.45)) * smoothstep(0.055,0.24,h);
     vec3 cloud = mix(vec3(1.0,0.70,0.80),vec3(1.0,0.435,0.195),evening);

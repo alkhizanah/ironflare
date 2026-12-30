@@ -46,7 +46,7 @@ var seat: ?Vec3 = null;
 var smoke_wait: f32 = 0;
 var crackle: f32 = 0;
 var prng = std.Random.DefaultPrng.init(19);
-var whirl: ?rl.Texture2D = null;
+var whirl: [2]?rl.Texture2D = @splat(null);
 
 fn rand() f32 {
     return prng.random().float(f32);
@@ -354,8 +354,9 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3) void {
     if (r.phase == .main) dronemodels.drawMounted(r, kind, eye, body, .{ .gone = true });
 }
 
-pub fn whirlTexture() rl.Texture2D {
-    if (whirl) |t| return t;
+pub fn whirlTexture(mounted: bool) rl.Texture2D {
+    const held = &whirl[@intFromBool(mounted)];
+    if (held.*) |t| return t;
 
     var pixels: [whirl_side * whirl_side * 4]u8 = undefined;
 
@@ -371,7 +372,10 @@ pub fn whirlTexture() rl.Texture2D {
             const rim = 0.08 * math.clamp01((r - 0.9) / 0.05);
             const haze = 0.16 + rim;
             const inside = math.clamp01((0.985 - r) / 0.03) * math.clamp01((r - 0.1) / 0.06);
-            const alpha = inside * (1 - (1 - haze) * (1 - blade));
+            const alpha = if (mounted)
+                inside * math.clamp01((r - 0.77) / 0.16) * (0.045 + 0.13 * blade)
+            else
+                inside * (1 - (1 - haze) * (1 - blade));
             const tone = (haze * 142 + blade * 36) / (haze + blade);
             const at = (j * whirl_side + i) * 4;
 
@@ -387,7 +391,7 @@ pub fn whirlTexture() rl.Texture2D {
 
     rl.GenTextureMipmaps(&t);
     rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
-    whirl = t;
+    held.* = t;
 
     return t;
 }

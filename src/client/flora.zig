@@ -849,7 +849,7 @@ fn readPicture(p: *Pic) void {
 
     rl.ImageMipmaps(&p.image);
 
-    if (cut) evenCover(&p.image, 115, true);
+    if (cut) evenCover(&p.image, 115, !std.mem.eql(u8, p.name, "cherry_leaf"));
 }
 
 fn grain(x: usize, y: usize, side: usize, cells_n: usize, salt: u32) f32 {

@@ -319,6 +319,12 @@ const fs =
     \\    if (paged) {
     \\        float g = h * h;
     \\        fire = vec3(min(1.0, 1.7 * h), 0.98 * g * sqrt(h), 0.82 * g * g * g * h);
+    \\        if (look.x > 0.5) {
+    \\            float heat = smoothstep(0.05, 0.90, h);
+    \\            fire = mix(vec3(0.72, 0.14, 0.024), vec3(1.0, 0.52, 0.065), smoothstep(0.0, 0.48, heat));
+    \\            fire = mix(fire, vec3(1.0, 0.965, 0.61), smoothstep(0.36, 0.96, heat));
+    \\            a *= 0.56 + 0.44 * smoothstep(0.01, 0.32, h);
+    \\        }
     \\        c += vec3(0.2, 0.045, 0.008) * look.y * look.y * (1.0 - min(0.8, 2.0 * t.b));
     \\    }
     \\    float pure = step(0.99, look.w);

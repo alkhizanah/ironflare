@@ -316,6 +316,10 @@ pub fn draw(g: *const Game, font: rl.Font) void {
     const left = if (touch.shown) hud.touchHealthLeft(w, h, u) else edge;
 
     modeTag(left, top_y, u);
+    if (@import("settings.zig").show_fps) {
+        const below = if (flying) @as(f32, 174) else 56;
+        hud.fpsBadge(@round(left), @round(top_y + below * u), @min(h / 900, w / 1500));
+    }
 
     if (!flying) return;
 
@@ -371,6 +375,7 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
     const sw: f32 = @floatFromInt(rl.GetScreenWidth());
     const sh: f32 = @floatFromInt(rl.GetScreenHeight());
 
+    var labels: @import("labelstack.zig").Stack = .{};
     for (1..dronematch.count) |i| {
         if (!dronematch.alive(i)) continue;
 
@@ -389,8 +394,7 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
 
         if (raw.x < 0 or raw.y < 0 or raw.x > sw or raw.y > sh) continue;
 
-        const margin = 32 * u;
-        const p: rl.Vector2 = .{ .x = std.math.clamp(raw.x, margin, sw - margin), .y = std.math.clamp(raw.y, margin + 20 * u, sh - margin) };
+        if (!@import("labelstack.zig").visible(v.eye, f.state.pos)) continue;
 
         const ink = if (foe) foe_ink else ally_ink;
         const bar_w = 40 * u;
@@ -399,8 +403,12 @@ fn markers(g: *const Game, font: rl.Font, u: f32) void {
         const label = print(&nbuf, "{s}", .{dronematch.name(i)});
         const size = 19 * u;
         const tw = ui.width(theme.bold, label, size);
+        const width = @max(tw, bar_w) + 6 * u;
+        const left = std.math.clamp(raw.x - width / 2, 0, @max(0, sw - width));
+        const box = labels.place(.{ .x = left, .y = raw.y - 24 * u, .width = width, .height = 24 * u }, 4 * u, 3) orelse continue;
+        const p: rl.Vector2 = .{ .x = box.x + width / 2, .y = box.y + box.height };
 
-        say(theme.bold, label, p.x - tw / 2, p.y - 20 * u, size, u, ui.fade(ink, 0.95));
+        say(theme.bold, label, p.x - tw / 2, p.y - 24 * u, size, u, ui.fade(ink, 0.95));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w, .height = 3 * u }, ui.fade(kit.navy, 0.6));
         rl.DrawRectangleRec(.{ .x = p.x - bar_w / 2, .y = p.y - 3 * u, .width = bar_w * std.math.clamp(life, 0, 1), .height = 3 * u }, ink);
         _ = font;

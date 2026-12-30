@@ -1,6 +1,6 @@
 // Shared by lit props, terrain and vehicles. Inputs and outputs are in the
 // existing display space. Keep the lamp texture on the daytime probe unit.
-uniform highp float rainTime;
+uniform highp vec2 rainTime;
 float puddle = 0.0;
 vec3 skyTint(vec3 d) {
     return mix(fogColor,reflectedAir.rgb,smoothstep(0.02,0.76,abs(d.y)));
@@ -73,7 +73,7 @@ vec2 dropAway(highp vec2 p) {
 
 vec2 drops(highp vec2 p, vec2 away, float dist, float water) {
     highp float seed = fract(dot(floor(p),vec2(0.7549,0.5698)));
-    highp float beat = rainTime * (0.8 + 0.7*seed) + 91.7*seed*seed;
+    highp float beat = rainTime.x * (0.8 + 0.7*seed) + 91.7*seed*seed;
     float age = fract(beat);
     float turn = fract(7.3*seed + 0.618*(beat - age));
     float reach = (0.07 + 0.21*turn) * (0.6 + 0.4*water);
@@ -121,18 +121,22 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float basin = film + (grit-0.5)*0.49 + road*0.025;
 #endif
 #ifdef MUD_GROUND
-    float water = smoothstep(0.485,0.565,basin) * smoothstep(0.96,0.998,normal.y);
+    float water = smoothstep(0.48,0.635,basin) * smoothstep(0.97,0.999,normal.y);
 #else
-    float water = smoothstep(0.445,0.535,basin) * smoothstep(0.96,0.998,normal.y);
+    float water = smoothstep(0.465,0.642,basin + 0.018*road) * smoothstep(0.971,0.999,normal.y);
+#endif
+#if defined(POROUS_SAND) || defined(FRONTIER_RECEIVER)
+    water *= 0.22 + 0.25 * smoothstep(0.56,0.81,basin);
 #endif
 #ifdef WET_SNOW
-    water *= 0.35;
+    water *= 0.15;
 #endif
 #if defined(BIG_GROUND) && defined(CLEAN_ROAD)
     float beach = (1.0 - smoothstep(3.6,6.2,worldPos.y)) * (1.0 - smoothstep(0.0,0.055,col.g - col.r));
     water *= 1.0 - 0.88 * beach * (1.0 - road);
 #endif
-    puddle = amount * water * (0.25 + 1.5*grit*grit);
+    float soaked = smoothstep(0.29,0.53,basin);
+    puddle = amount * water * (0.37 + 1.02*grit*grit);
     vec3 r = (2.0*nv)*normal - v;
     float shine = clamp(dot(r,sunDir) + (grit-0.5)*0.17,0.0,1.0);
     shine *= shine;
@@ -160,7 +164,7 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float damp = (0.75 - 0.15*water - 0.04*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
 #endif
 #ifdef WET_SNOW
-    damp = mix(damp, 1.02 - 0.5*water, smoothstep(0.30,0.46,col.b));
+    damp = mix(damp, 0.93 - 0.24*water, smoothstep(0.30,0.46,col.b));
 #endif
 #ifdef FOREST_GRANITE
     // Reflect the overcast sky in the broken film between the aggregate.
@@ -168,20 +172,26 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     glint = mix(glint, fogColor, road * (0.22 + 0.28 * water) * slant);
     fresnel = mix(fresnel, 0.84, road * (0.07 + 0.18 * water) * slant);
 #endif
+#if defined(POROUS_SAND) || defined(FRONTIER_RECEIVER)
+    damp = 0.78 - 0.11 * water;
+    fresnel *= 0.79;
+#endif
+    damp *= 1.025 - 0.085*soaked;
+    glint = mix(glint, fogColor, 0.18*slant);
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)
     // Finish the reflection before hashing the impact cell to limit live registers.
-    float splash = (0.9*road + 2.4*water) * smoothstep(0.96,0.998,normal.y);
+    float splash = (0.48*road + 0.94*water) * smoothstep(0.96,0.998,normal.y) * rainTime.y;
     if (splash > 0.0 && dist < 13.0) {
-        highp vec2 p = q*2.048;
+        highp vec2 p = q*4.096;
 #ifdef RAIN_FILM
         vec2 away = fract(p) - tile.ba;
 #else
         vec2 away = dropAway(p);
 #endif
-        if (dot(away,away) < 0.09) {
-            float ring = dot(drops(p,away,dist,water),v.xz + vec2(0.12,0.05));
-            wet += fogColor * (amount*splash*max(1.6*ring,0.4*ring));
+        if (dot(away,away) < 0.04) {
+            float ring = dot(drops(p,away*1.5,dist,water),v.xz + vec2(0.12,0.05));
+            wet += fogColor * (amount*splash*max(1.1*ring,0.12*ring));
         }
     }
 #endif

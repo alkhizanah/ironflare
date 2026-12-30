@@ -56,8 +56,6 @@ const Tag = struct {
     seen: bool = false,
     alpha: f32 = 0,
     focus: f32 = 0,
-    lift: f32 = 0,
-    placed: bool = false,
 };
 
 var tags: [slots]Tag = @splat(.{});
@@ -101,17 +99,18 @@ fn spotOf(g: *const Game, b: game_mod.Bot) Spot {
         return .{ .anchor = pos.add(.{ .y = top + 0.5 }), .head = pos.add(.{ .y = top }), .body = pos.add(.{ .y = shared.robots.of(kind).torso.y }) };
     }
 
-    return .{ .anchor = pos.add(.{ .y = 2.12 }), .head = pos.add(.{ .y = 1.68 }), .body = pos.add(.{ .y = 1.1 }) };
+    const tall = b.body.tall();
+    return .{ .anchor = pos.add(.{ .y = tall + 0.42 }), .head = b.body.eye(), .body = pos.add(.{ .y = tall * 0.63 }) };
 }
 
 fn open(g: *const Game, eye: Vec3, at: Vec3, spot: Spot) bool {
     const to = at.sub(eye);
     const dist = to.length();
 
-    if (dist < 0.6) return true;
+    if (dist < 0.08) return true;
 
     const dir = to.scale(1 / dist);
-    const reach = dist - 0.35;
+    const reach = dist - 0.06;
 
     if (movement.raycast(shared.world.pieces, eye, dir, reach) != null) return false;
 
@@ -127,6 +126,7 @@ fn open(g: *const Game, eye: Vec3, at: Vec3, spot: Spot) bool {
 }
 
 fn look(g: *const Game, eye: Vec3, m: Mark) bool {
+    if (m.spot.car == none and m.spot.craft == none and @import("occlude.zig").around(m.spot.body, 0.24, 0.35, 0.70)) return false;
     return open(g, eye, m.spot.head, m.spot) or open(g, eye, m.spot.body, m.spot);
 }
 
@@ -185,7 +185,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
     }
 
     for (marks[0..count]) |m| {
-        if (m.aimed) tags[m.slot].seen = look(g, eye, m);
+        if (m.aimed or tags[m.slot].seen) tags[m.slot].seen = look(g, eye, m);
     }
 
     var checked: usize = 0;
@@ -196,7 +196,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
         const slot = (from + step) % slots;
 
         for (marks[0..count]) |m| {
-            if (m.slot != slot or m.aimed) continue;
+            if (m.slot != slot or m.aimed or tags[slot].seen) continue;
 
             tags[slot].seen = look(g, eye, m);
             checked += 1;
@@ -225,12 +225,17 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
 
     const blocked: ?touch.Layout = if (touch.shown) touch.layout(w, h) else null;
 
-    stack(g, marks[0..count], dt);
+    stack(g, marks[0..count]);
 
     for (marks[0..count]) |m| {
         const t = &tags[m.slot];
         const ranged = std.math.clamp((fade_to - m.dist) / (fade_to - fade_from), 0, 1);
-        const want: f32 = if (!t.seen or m.crowded or pointshud.covers(m.box)) 0 else if (m.slot == focus) 1 else ranged * 0.92;
+        if (!t.seen or m.crowded or pointshud.covers(m.box)) {
+            t.alpha = 0;
+            t.focus = 0;
+            continue;
+        }
+        const want: f32 = if (m.slot == focus) 1 else ranged * 0.92;
         const k = @min(1, dt * 14);
 
         t.alpha += (want - t.alpha) * k;
@@ -267,51 +272,21 @@ pub fn loadPortraits() void {
     faces = t;
 }
 
-fn stack(g: *const Game, marks: []Mark, dt: f32) void {
+fn stack(g: *const Game, marks: []Mark) void {
     const gap = @max(2, @round(4 * theme.screenView().u));
-    var taken: [slots]rl.Rectangle = undefined;
-    var used: usize = 0;
+    var labels: @import("labelstack.zig").Stack = .{};
     var i = marks.len;
-
     while (i > 0) {
         i -= 1;
-
         const m = &marks[i];
         const t = &tags[m.slot];
+        if (!t.seen) continue;
         var buf: [24]u8 = undefined;
         const base = boxOf(label(g.bots.items[m.slot], m.slot, &buf), m.screen, t.focus);
-
-        m.box = base;
-
-        if (!t.seen) {
-            t.placed = false;
-
+        m.box = labels.place(base, gap, stack_most) orelse {
+            m.crowded = true;
             continue;
-        }
-
-        var spot = base;
-        var tries: usize = 0;
-
-        while (tries <= slots) : (tries += 1) {
-            const hit = for (taken[0..used]) |other| {
-                if (rl.CheckCollisionRecs(theme.grow(spot, gap / 2), other)) break other;
-            } else break;
-
-            spot.y = hit.y - spot.height - gap;
-        }
-
-        const raised = base.y - spot.y;
-
-        m.crowded = raised > (base.height + gap) * stack_most or spot.y < 0;
-
-        if (!m.crowded) {
-            taken[used] = spot;
-            used += 1;
-            t.lift = if (t.placed) t.lift + (raised - t.lift) * @min(1, dt * 12) else raised;
-            t.placed = true;
-        }
-
-        m.box.y = @round(base.y - t.lift);
+        };
     }
 }
 

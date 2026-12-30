@@ -1066,10 +1066,15 @@ pub fn flame(kind: Kind, at: Vec3, back: Vec3, eye: Vec3, size: f32, power: f32,
     const boost = 1 - ease(s.boost * 0.75, s.boost, age);
     const kick = 1 + 0.35 * (1 - ease(0.03, 0.22, age));
     const shake = 1 + 0.07 * @sin(clock * 83 + seed * 5) + 0.05 * @sin(clock * 131 + seed * 3);
-    const long = size * power * (s.cruise + (s.long - s.cruise) * boost) * kick * shake;
-    const half = size * (0.55 + 0.45 * power) * (s.thin + (s.half - s.thin) * boost) * (0.94 + 0.06 * shake) * kick * 1.25;
     const rel = at.sub(eye);
     const d = rel.length();
+    const roof = kind == .car or kind == .bike or kind == .shell;
+    const visible = if (roof) ease(1.4, 6, d) else 1;
+    if (visible <= 0.01) return;
+
+    const raw = size * power * (s.cruise + (s.long - s.cruise) * boost) * kick * shake;
+    const long = if (roof) @min(raw, (d - 1.4) * 0.58) else raw;
+    const half = size * (0.55 + 0.45 * power) * (s.thin + (s.half - s.thin) * boost) * (0.94 + 0.06 * shake) * kick * 1.25 * visible;
 
     if (d > 9000 or !gfx.sphereVisible(at.add(back.scale(long * 0.5)), long * 0.6 + half)) return;
 
@@ -1089,7 +1094,7 @@ pub fn flame(kind: Kind, at: Vec3, back: Vec3, eye: Vec3, size: f32, power: f32,
         const across: f32 = if (i % 2 == 0) -1 else 1;
         const p = rel.add(end.scale(along)).add(side.scale(across));
 
-        tongues[flames * 4 + i] = .{ .at = .{ p.x, p.y, p.z, across }, .cfg = .{ along, @mod(clock, 64) + seed * 0.13, seed * 0.317, 0 }, .more = .{ long / half, s.beads * 0.55, power * (0.45 + 0.55 * boost), @min(0.9, s.mouth * size * 1.35 / @min(radius, half)) } };
+        tongues[flames * 4 + i] = .{ .at = .{ p.x, p.y, p.z, across }, .cfg = .{ along, @mod(clock, 64) + seed * 0.13, seed * 0.317, 0 }, .more = .{ long / half, s.beads * 0.55, power * visible * (0.45 + 0.55 * boost), @min(0.9, s.mouth * size * 1.35 / @min(radius, half)) } };
     }
 
     flames += 1;

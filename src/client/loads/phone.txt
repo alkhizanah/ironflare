@@ -1473,8 +1473,8 @@ pvs/islands.bin
 textures/islands_ground.etc
 textures/terrain/rock_limestone_a.etc
 textures/terrain/rock_limestone_n.etc
-textures/terrain/forest_meadow_a.etc
-textures/terrain/forest_grass_n.etc
+textures/terrain/grass_a.etc
+textures/terrain/grass_n.etc
 textures/terrain/sand_a.etc
 textures/terrain/sand_n.etc
 sky/harbour_noon.etc

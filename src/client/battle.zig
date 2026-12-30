@@ -150,6 +150,13 @@ pub fn online() bool {
     return on and game_mod.online;
 }
 
+pub fn openingHints() bool {
+    const link = @import("net.zig");
+    if (online() and !link.clockKnown()) return true;
+    const duration = if (online()) @as(f32, @floatFromInt(shared.net.matchMinutes(link.clock.minutes))) * 60 else round_time;
+    return duration - state.clock < 60;
+}
+
 pub fn playing(g: *const Game) bool {
     return active() and state.live and g.match_phase == .live;
 }

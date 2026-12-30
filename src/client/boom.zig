@@ -487,19 +487,22 @@ pub fn collect(eye: Vec3) void {
         if (f.quiet >= fire_out or f.power < 0.02) continue;
 
         const foot = @max(f.at.y - f.tall * 0.75, f.floor + 0.05);
+        const pulse = f.power * (0.8 + 0.35 * fx.flicker(f.seed));
+        const heat = 0.88 + 0.12 * pulse;
 
         fx.tilt = .{ 0, 0 };
 
         for (0..cut(4, 2)) |i| {
             const k: f32 = @floatFromInt(i);
             const half = f.tall * (1.05 - 0.17 * k) * (0.5 + 0.5 * f.power) * (0.92 + 0.16 * fx.flicker(f.seed + k * 3));
-            const spread = f.tall * 0.62;
+            const spread = f.tall * 0.46;
 
-            fx.page(.{ .x = f.at.x + @sin(f.seed + k * 2.1) * spread * (if (i == 0) @as(f32, 0.2) else 1), .y = foot + half * 0.94, .z = f.at.z + @cos(f.seed * 1.7 + k * 2.6) * spread * (if (i == 0) @as(f32, 0.2) else 1) }, half, 0, .{ 0.09, 0.08, 0.075, math.clamp01(f.power * 1.5) }, .burn, @mod(f.seed * 7 + k * 11 + fx.now() * (24 + 3 * k), fx.burn_frames), 0.72, 0.9, i % 2 == 1, f.floor);
+            fx.page(.{ .x = f.at.x + @sin(f.seed + k * 2.1) * spread * (if (i == 0) @as(f32, 0.2) else 1), .y = foot + half * 0.94, .z = f.at.z + @cos(f.seed * 1.7 + k * 2.6) * spread * (if (i == 0) @as(f32, 0.2) else 1) }, half, 0.08 * @sin(k * 7 + f.seed + fx.now() * 6), .{ 0.18, 0.155, 0.13, math.clamp01(f.power * 1.2) }, .burn, @mod(f.seed * 7 + k * 11 + fx.now() * (24 + 3 * k), fx.burn_frames), heat, 0.66, i % 2 == 1, f.floor);
         }
 
         fx.tilt = .{ 0, 0 };
-        fx.lightOver(f.at.add(.{ .y = f.tall * 0.6 }), f.tall * 1.9, .{ 1, 0.5, 0.17 }, 0.3 * f.power * (0.75 + 0.35 * fx.flicker(f.seed)), f.floor);
+        fx.lightOver(.{ .x = f.at.x, .y = foot + f.tall * 0.44, .z = f.at.z }, f.tall * 1.34, .{ 1, 0.59, 0.13 }, 0.28 * pulse, f.floor);
+        if (foot - f.floor < 0.8) fx.pool(.{ .x = f.at.x, .y = f.floor + 0.065, .z = f.at.z }, f.tall * 1.7, .{ 1, 0.48, 0.105 }, 0.34 * pulse);
     }
 }
 
@@ -553,7 +556,7 @@ pub fn shine(light: *[4]f32, eye: Vec3) void {
     }
 
     for (fires) |f| {
-        if (f.quiet < fire_out and f.power > 0.1) brighter(light, &best, f.at.add(.{ .y = f.tall }), f.tall * 2.2 * f.power * (0.7 + 0.45 * fx.flicker(f.seed)), eye);
+        if (f.quiet < fire_out and f.power > 0.1) brighter(light, &best, f.at.add(.{ .y = f.tall * 0.4 }), f.tall * 2.6 * f.power * (0.72 + 0.39 * fx.flicker(f.seed)), eye);
     }
 }
 

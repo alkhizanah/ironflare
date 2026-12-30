@@ -60,7 +60,7 @@ pub fn unpacked(model: rl.Model) rl.Model {
 }
 
 pub fn calm(name: []const u8) f32 {
-    const table = .{ .{ "echo", 0.55 }, .{ "mint_cyclist", 0.45 } };
+    const table = .{ .{ "echo", 0.88 }, .{ "mint_cyclist", 0.52 } };
 
     inline for (table) |row| {
         if (std.mem.eql(u8, name, row[0])) return row[1];

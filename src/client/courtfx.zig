@@ -675,6 +675,39 @@ fn netSmoke(fx: Fx, v: View, time: f32) void {
     }
 }
 
+fn pointDust(fx: Fx, v: View) void {
+    const age = tennis.sincePoint();
+    if (age < 0 or age >= 0.48) return;
+
+    const at = floorBelow(tennis.state.fell);
+    const k = age / 0.48;
+    const fade = (1 - k) * (1 - k) * math.clamp01((at.distance(v.eye) - 0.18) * 0.8);
+    var mist = fx;
+    mist.soft = fx.billow;
+
+    for (0..12) |i| {
+        const f: f32 = @floatFromInt(i);
+        const r = hash(f, at.x);
+        const angle = (f + r * 0.5) * std.math.tau / 12;
+        const radius = 0.10 + (0.52 + 0.23 * r) * (1 - (1 - k) * (1 - k));
+        const p = at.add(.{ .x = @cos(angle) * radius, .y = 0.035 + (0.07 + 0.12 * r) * k, .z = @sin(angle) * radius });
+        fx_mod.sprite(mist, v, p, (0.17 + 0.21 * k) * (0.7 + 0.45 * r), cream, 0.32 * fade);
+    }
+}
+
+fn pointPulse(fx: Fx, v: View) void {
+    const age = tennis.sincePoint();
+    if (age < 0 or age >= 0.16) return;
+
+    const k = 1 - age / 0.16;
+    const at = tennis.state.fell;
+    const power = k * k * math.clamp01(at.distance(v.eye) - 0.15);
+    const shine = lit(fx);
+
+    fx_mod.sprite(shine, v, at.add(.{ .y = 0.065 }), 0.48 + 0.35 * k, white, 0.86 * power);
+    pool(shine, floorBelow(at), 0.86, tone, power * 0.55);
+}
+
 pub fn under(r: *gfx.Renderer, fx: Fx, v: View, g: *const Game) void {
     if (!showing(g)) return;
 
@@ -683,6 +716,7 @@ pub fn under(r: *gfx.Renderer, fx: Fx, v: View, g: *const Game) void {
     if (seen()) courtnet.draw(r, g.time);
 
     netSmoke(fx, v, g.time);
+    if (tennis.state.phase == .point) pointDust(fx, v);
 
     swooshes(g, fx, false);
 
@@ -704,6 +738,7 @@ pub fn glow(plain: Fx, v: View, g: *const Game) void {
 
     recolour();
     netFire(plain, v, g.time);
+    if (tennis.state.phase == .point) pointPulse(plain, v);
     swooshes(g, plain, true);
 
     const p = tennis.ball(g) orelse return;

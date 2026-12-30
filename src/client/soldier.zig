@@ -758,12 +758,14 @@ pub fn dress(r: *gfx.Renderer, rig: *const Rig, look: usize, colors: u16) bool {
     if (colors == 0 or old_soldiers or !l.ok or l.mask == null) return false;
 
     r.setParts(r.lit_open, l.mask, tints(colors), l.mean);
+    if (r.person_hide > 0) r.setParts(r.lit, l.mask, tints(colors), l.mean);
 
     return true;
 }
 
 pub fn undress(r: *gfx.Renderer) void {
     r.setParts(r.lit_open, null, undefined, undefined);
+    if (r.person_hide > 0) r.setParts(r.lit, null, undefined, undefined);
 }
 
 pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
@@ -1817,7 +1819,8 @@ fn sightOf(b: game_mod.Bot, pos: Vec3, local: bool) gait.Sight {
     };
 }
 
-const dynamic_reach: f32 = 20;
+const dynamic_reach: f32 = if (assets.mobile) 20 else 64;
+const contact_reach: f32 = 20;
 const unseen_fall: f32 = 0.1;
 
 const Probe = struct {
@@ -1947,6 +1950,13 @@ fn reloading(walk: *const gait.Gait) f32 {
     const old: f32 = if (walk.old_top.clip == .reload) 1 else 0;
 
     return old + (now - old) * eased(shared.math.clamp01(walk.top_blend));
+}
+
+fn lensCover(eye: Vec3, chest: Vec3, head: Vec3) f32 {
+    const axis = head.sub(chest);
+    const t = shared.math.clamp01(eye.sub(chest).dot(axis) / @max(axis.dot(axis), 0.0001));
+    const d = eye.distance(chest.add(axis.scale(t)));
+    return eased(shared.math.clamp01((0.76 - d) / 0.52));
 }
 
 pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const game_mod.Game, eye: Vec3, me: ?game_mod.Bot, show_self: bool, weapon_aim: ?Vec3, alpha: f32) void {
@@ -2111,11 +2121,27 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         const world = mesh.transform(pos, basis, size);
 
-        const close = i == g.bots.items.len or pos.sub(eye).length() <= dynamic_reach;
+        const close = i == g.bots.items.len or pos.sub(eye).length() <= contact_reach;
 
         if (r.phase == .main and falls[n] == null) {
             if (tennis.active()) vehicleart.courtShadow(pos, tennis.floorY(pos)) else if (close) vehicleart.footContact(ground, b.yaw) else vehicleart.footShadow(ground, b.yaw);
         }
+
+        const place = struct {
+            fn at(p: Vec3, bs: Basis, local: Vec3, k: f32) Vec3 {
+                return p.add(bs.x.scale(local.x * k)).add(bs.y.scale(local.y * k)).add(bs.z.scale(local.z * k));
+            }
+        }.at;
+        const head = place(pos, basis, jointAt(&poses[n].joints[rig.bones.head]), size);
+        const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]), size);
+        const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]), size);
+
+        const crossing = if (r.phase == .main and i < g.bots.items.len and close)
+            lensCover(eye, chest, head)
+        else
+            0;
+        if (crossing > 0) r.hidePerson(crossing);
+        defer if (crossing > 0) r.hidePerson(0);
 
         r.spotlight(swordmode.active());
 
@@ -2148,15 +2174,6 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
             robotart.shine(r, i, look, bones, world, poses[n].joints[sensor], rig.model.skeleton.bindPose[sensor], pos, basis, eye);
         }
-
-        const place = struct {
-            fn at(p: Vec3, bs: Basis, local: Vec3, k: f32) Vec3 {
-                return p.add(bs.x.scale(local.x * k)).add(bs.y.scale(local.y * k)).add(bs.z.scale(local.z * k));
-            }
-        }.at;
-        const head = place(pos, basis, jointAt(&poses[n].joints[rig.bones.head]), size);
-        const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]), size);
-        const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]), size);
 
         if (!rig.gear) {
             r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);

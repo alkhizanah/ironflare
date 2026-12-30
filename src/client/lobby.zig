@@ -62,20 +62,20 @@ const Art = union(enum) {
 
 const online_options = [_]Option{
     .{ .name = "Create room", .note = "Pick a map, share the code", .art = .{ .icon = .flag } },
-    .{ .name = "Join room", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
+    .{ .name = "Join room", .note = "Enter a 3-digit code", .art = .{ .icon = .join } },
 };
 
 const race_options = online_options ++ [_]Option{
-    .{ .name = "Ranked race", .note = "Alone, 3 laps, for the leaderboard", .art = .{ .icon = .trophy } },
+    .{ .name = "Ranked race", .note = "Three laps for a rank", .art = .{ .icon = .trophy } },
 };
 
 const mode_options = [_]Option{
     .{ .name = "Free for all", .note = "Every soldier alone", .art = .{ .icon = .crosshair } },
-    .{ .name = "Team 3v3", .note = "First team to 20 kills", .art = .{ .digits = "3v3" } },
-    .{ .name = "Team 5v5", .note = "First team to 30 kills", .art = .{ .digits = "5v5" } },
-    .{ .name = "Survival", .note = "One life against waves of robots", .art = .{ .icon = .shield } },
-    .{ .name = "King of the Hill", .note = "Hold the point longest", .art = .{ .icon = .flag } },
-    .{ .name = "Control Points", .note = "Attack or defend A, B, C", .art = .{ .icon = .target } },
+    .{ .name = "Team 3v3", .note = "First to 20 kills", .art = .{ .digits = "3v3" } },
+    .{ .name = "Team 5v5", .note = "First to 30 kills", .art = .{ .digits = "5v5" } },
+    .{ .name = "Survival", .note = "Waves of robots", .art = .{ .icon = .shield } },
+    .{ .name = "King of the Hill", .note = "Hold the point", .art = .{ .icon = .flag } },
+    .{ .name = "Control Points", .note = "Capture or defend", .art = .{ .icon = .target } },
 };
 
 const weapon_options = [_]Option{
@@ -448,7 +448,10 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
             .drone => .drone,
             .sword => .flame,
         };
-        const r = frame.headTab(c, std.enums.values(OnlineMode).len, i, w);
+        const extra = @max(0, frame.tabWidth(s, "Badminton", true) + 22 * s - w);
+        var r = frame.headTab(c, std.enums.values(OnlineMode).len, i, w);
+        if (i <= @backingInt(OnlineMode.badminton)) r.x -= @ceil(extra);
+        if (option == .badminton) r.width += @ceil(extra);
 
         if (theme.press(theme.tag("onlinemode", i), r)) chosen = option;
 
@@ -471,12 +474,50 @@ fn pageHints(v: View) void {
     frame.footer(frame.chrome(), items, theme.reveal(4).a);
 }
 
-fn leanCard(r: rl.Rectangle, s: f32, lean: f32, chosen: bool, a: f32) void {
+const match_shots = [_]Map{ .desert, .japan, .construction, .alpine, .forest, .neon };
+
+fn onlineShots(mode: OnlineMode) []const Map {
+    return switch (mode) {
+        .combat => &.{ .forest, .desert },
+        .battle => &.{ .battle_fjord, .battle_volcano },
+        .racing => &.{ .forest_race, .neon_race, .desert_race },
+        .drone => &.{ .islands, .construction },
+        .jet => &.{ .airspace, .battle_island },
+        .badminton => &.{ .islands, .japan },
+        .sword => &.{ .japan, .forest },
+    };
+}
+
+fn leanCard(r: rl.Rectangle, s: f32, lean: f32, chosen: bool, a: f32, shot: ?Map, hero: ?OnlineMode) bool {
     const path = frame.chamfer(frame.leaning(r, lean), @splat(12 * s));
     const inner = if (chosen) theme.mix(kit.navy, kit.flare, 0.14) else theme.mix(kit.navy, kit.cream, 0.045);
 
     slant.fill(path, .solid(theme.fade(inner, a)));
+    var photo = false;
+    if (shot) |m| {
+        const h = r.height * 0.62;
+        const shift = lean * 0.62;
+        const mid = r.x + (r.width + lean - shift) / 2;
+        const mask = frame.chamfer(.{
+            frame.at(r.x + lean, r.y),                frame.at(r.x + r.width, r.y),
+            frame.at(r.x + r.width - shift, r.y + h), frame.at(r.x + lean - shift, r.y + h),
+        }, .{ 12 * s, 12 * s, 0, 0 });
+        const area: rl.Rectangle = .{ .x = r.x + lean - shift, .y = r.y, .width = r.width - lean + shift, .height = h };
+        if (hero) |mode| photo = homeview.modePhoto(mode, mask, area, 0, a);
+        if (!photo) {
+            if (mapselect.thumb(m)) |tex| {
+                const tw: f32 = @floatFromInt(tex.width);
+                const th: f32 = @floatFromInt(tex.height);
+                const scale = @max(area.width / tw, h / th);
+                const crop: rl.Rectangle = .{ .x = mid - tw * scale / 2, .y = r.y + (h - th * scale) / 2, .width = tw * scale, .height = th * scale };
+                slant.textureConvex(mask, tex, crop, theme.fade(rl.WHITE, a));
+                photo = true;
+            }
+        }
+        slant.fillConvex(mask, .down(r.y, r.y + h, theme.fade(inner, if (chosen) 0 else 0.15 * a), theme.fade(inner, 0.35 * a)));
+    }
     frame.outline(path, (if (chosen) @as(f32, 3.5) else 1.5) * s, theme.fade(if (chosen) kit.flare else kit.line, a));
+    return photo;
 }
 
 const Grid = struct {
@@ -552,11 +593,35 @@ fn cardRow(v: View, count: usize, extra: f32) Row {
     return .{ .x = @round(page.x + (page.width - width) / 2), .y = top + @floor((space - height - extra) / 2), .width = width, .height = height, .cw = cw, .g = g };
 }
 
-fn cards(options: []const Option, sel: *usize, row: Row) bool {
+fn photoRow(v: View, count: usize, extra: f32) Row {
+    var row = cardRow(v, count, extra);
+    const g = row.g;
+    const page = frame.chrome().card;
+    const n: f32 = @floatFromInt(count);
+    const gap = g.n(gap_u - lean_u);
+    const fit = (page.width - g.n(6) - gap * (n - 1)) / n;
+    const tall = page.height - g.n(head_u + footU(v) + 6) - extra;
+    const width = @floor(@min(g.n(44), fit, tall * 0.75));
+    const delta = width - row.cw;
+    row.x -= @round(delta * n / 2);
+    row.y -= @round(delta * 2 / 3);
+    row.width += delta * n;
+    row.cw = width;
+    row.height = width * 4 / 3;
+    return row;
+}
+
+fn cards(options: []const Option, sel: *usize, row: Row, shots: []const Map, hero: ?OnlineMode) bool {
     const g = row.g;
     const gap = g.n(gap_u) - g.n(lean_u);
     const cw = row.cw;
     var chosen = false;
+    const room = cw - g.n(lean_u + 2 * pad_u);
+    var note_size = note_cap * g.s;
+    for (options) |option| {
+        const width = frame.width(theme.body, option.note, note_cap * g.s);
+        if (width > room) note_size = @min(note_size, note_cap * g.s * room / width);
+    }
 
     for (options, 0..) |o, i| {
         const e = theme.reveal(1 + @as(f32, @floatFromInt(i)) * 0.5);
@@ -564,7 +629,6 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
         const key = theme.tag("card", i + options.len * 8);
         const cx = r.x + r.width / 2;
         const lean = g.n(lean_u);
-        const room = r.width - lean - g.n(2 * pad_u);
         const top = r.y + (r.height - g.n(20.4)) / 2;
 
         if (theme.pointer.moved and theme.pointer.over(r)) sel.* = i;
@@ -574,10 +638,19 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
             chosen = true;
         }
 
-        leanCard(r, g.s, lean, i == sel.*, e.a);
-        art(o.art, cx, top + g.n(6), g.n(icon_u), e.a);
-        frame.centred(theme.body, o.name, cx, top + g.n(16), title_cap * g.s, room, theme.fade(kit.cream, e.a));
-        frame.centred(theme.body, o.note, cx, top + g.n(19.6), note_cap * g.s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
+        const photo = leanCard(r, g.s, lean, i == sel.*, e.a, if (i < shots.len) shots[i] else null, if (i == 0) hero else null);
+        if (photo) {
+            const side = @min(g.n(7), cw * 0.245);
+            const mid = r.y + r.height * 0.62;
+            const badge = frame.chamfer(frame.box(.{ .x = cx - side / 2, .y = mid - side / 2, .width = side, .height = side }), @splat(side * 0.16));
+            slant.fillConvex(badge, .solid(theme.fade(kit.navy, e.a)));
+            frame.outline(badge, 1.5 * g.s, theme.fade(if (i == sel.*) kit.flare else kit.line, e.a));
+            art(o.art, cx, mid, side * 0.58, e.a);
+        } else art(o.art, cx, top + g.n(6), g.n(icon_u), e.a);
+        const title_y = if (photo) r.y + r.height * 0.785 else top + g.n(16);
+        const note_y = if (photo) r.y + r.height * 0.89 else top + g.n(19.6);
+        frame.centred(theme.body, o.name, cx, title_y, title_cap * g.s, room, theme.fade(kit.cream, e.a));
+        frame.centred(theme.body, o.note, cx, note_y, note_size, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
     }
 
     return chosen;
@@ -2340,9 +2413,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 const gap = g.n(gap_u);
                 const notice_h = if (err != null) g.n(7) + gap else 0;
                 const options = onlineOptions(online_mode);
-                const row = cardRow(v, options.len, notice_h);
+                const row = photoRow(v, options.len, notice_h);
                 var shown = if (mode_focused) options.len else @min(online_sel, options.len - 1);
-                const click = cards(options, &shown, row);
+                const click = cards(options, &shown, row, onlineShots(online_mode), online_mode);
                 if (shown < options.len) {
                     mode_focused = false;
                     online_sel = shown;
@@ -2391,9 +2464,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dx != 0) room_sel = @intCast(@mod(@as(i32, @intCast(room_sel)) + in.dx, @as(i32, mode_options.len)));
 
                 const back = pageHead(v, "MATCH MODE", "How the room plays");
-                const row = cardRow(v, mode_options.len, 0);
+                const row = photoRow(v, mode_options.len, 0);
                 var shown = room_sel;
-                const click = cards(&mode_options, &shown, row);
+                const click = cards(&mode_options, &shown, row, &match_shots, null);
 
                 room_sel = shown;
                 pageHints(v);
@@ -2412,7 +2485,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 const back = pageHead(v, "WEAPONS", "What everyone in the room carries");
                 var shown: usize = @intFromBool(sniper_sel);
-                const click = cards(&weapon_options, &shown, cardRow(v, weapon_options.len, 0));
+                const click = cards(&weapon_options, &shown, cardRow(v, weapon_options.len, 0), &.{}, null);
 
                 sniper_sel = shown == 1;
                 pageHints(v);
@@ -2438,7 +2511,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 const bots_h = rowHeight(g);
                 const row = cardRow(v, length_options.len, (gap + bots_h) * 2);
                 var shown: usize = if (length_row != 0) length_options.len else length_sel;
-                const click = cards(&length_options, &shown, row);
+                const click = cards(&length_options, &shown, row, &.{}, null);
                 const be = theme.reveal(3);
                 const se = theme.reveal(3.5);
 

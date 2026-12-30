@@ -68,7 +68,7 @@ void main() {
         float low = exp(-up * 3.4);
         vec3 lit = cloud.rgb * (0.30 + 1.15 * low) * (1.25 - 0.75 * body);
         float glow = max(dot(d, moon), 0.0);
-        float night = 1.0 - smoothstep(0.06, 0.22, horizon.r);
+        float night = (1.0 - smoothstep(0.06, 0.22, horizon.r)) * (1.0 - 0.82 * smoothstep(0.62, 1.0, heaven.y));
         float rim = smoothstep(0.22, 0.60, roll) * (1.0 - smoothstep(0.46, 0.77, mass));
         float warm = smoothstep(0.42, 0.70, roll) * exp(-up * 2.8);
         vec3 bloom = mix(vec3(0.007, 0.076, 0.31), vec3(0.30, 0.032, 0.20), warm);

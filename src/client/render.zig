@@ -1991,7 +1991,8 @@ pub fn bakeGround(r: *gfx.Renderer) void {
     if (frontier and generate == null and (!assets.mobile or !r.canBakeFrontier(true))) return;
     // Frontier's receiver only needs the same color map as the packaged
     // bake. Other maps keep the full resolution classifier in alpha.
-    const size = if (frontier and generate == null) 1024 else ground_lit_size;
+    const high = !assets.mobile and generate == null and !frontier and !bigground.active() and gfx.combatMap();
+    const size = if (frontier and generate == null) 1024 else if (high) r.static_size else ground_lit_size;
     const target = rl.LoadRenderTexture(size, size);
     if (target.id == 0) return;
     if (target.texture.id == 0 or !rlgl.rlFramebufferComplete(target.id)) {
@@ -2449,6 +2450,36 @@ fn nearestCars(g: *const Game, eye: Vec3) [shared.vehicle.count]usize {
     return order;
 }
 
+pub fn headlights(r: *const gfx.Renderer, g: *const Game, eye: Vec3) void {
+    gfx.headlamps = @splat(@splat(0));
+    const level = vehicleart.lampLevel(r);
+    if (level <= 0 or (!g.racing and !battle.active())) return;
+
+    var count: usize = 0;
+    const order = nearestCars(g, eye);
+    for (0..order.len + 1) |j| {
+        const i = if (j == 0) driving.seat orelse continue else order[j - 1];
+        if (j > 0 and driving.seat == i) continue;
+        const car = &g.vehicles[i];
+        if (!car.occupied or !car.alive() or car.rush.wrecked() or car.rush.air != .none) continue;
+        const away = car.pos.sub(eye);
+        if (away.dot(away) > 80 * 80) continue;
+
+        const shown = car.eased(g.accumulator / movement.dt);
+        const spec = shown.spec();
+        const axis = shown.nose();
+        const grade = std.math.clamp(if (shown.remote) shown.pitch else shown.ground_pitch, -0.45, 0.45);
+        const front = spec.length * 0.46;
+        const lamp = shown.pos.add(axis.scale(front));
+        const high = std.math.clamp(spec.height * 0.46, 0.55, 0.92);
+        const strength = level * (if (j == 0) @as(f32, 1) else 0.72);
+        gfx.headlamps[count] = .{ lamp.x, lamp.y + high + front * grade, lamp.z, strength };
+        gfx.headlamps[count + 1] = .{ axis.x, grade, axis.z, spec.width * 0.64 };
+        count += 2;
+        if (count == gfx.headlamps.len) break;
+    }
+}
+
 fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes) void {
     const casting = r.phase == .shadow;
     vehicleart.eye = v.eye;
@@ -2484,6 +2515,7 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
 
         vehicleart.draw_slot = car_i;
         r.standAt(car.pos.add(.{ .y = 1 }));
+        if (!assets.mobile and g.racing and r.phase == .main and car.occupied and dist < 60) r.carMotion(&car, car_i == driving.seat, g.accumulator / movement.dt);
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
         vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
         @import("carguns.zig").draw(r, car, car_i, g.accumulator / movement.dt, dist);

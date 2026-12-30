@@ -406,21 +406,28 @@ fn modeFrame(l: Layout, r: rl.Rectangle) slant.Path {
 }
 
 fn picture(l: Layout, r: rl.Rectangle, i: usize, lit: f32, a: f32) void {
-    const sword = tiles[i].mode == .sword;
-    const sheet = (if (sword) plate.duel() else plate.modes()) orelse return;
+    _ = modePhoto(tiles[i].mode, modeFrame(l, r), r, lit, a);
+}
+
+pub fn modePhoto(which: Mode, mask: slant.Path, r: rl.Rectangle, lit: f32, a: f32) bool {
+    const i: usize = @backingInt(which);
+    const sword = which == .sword;
+    const sheet = (if (sword) plate.duel() else plate.modes()) orelse return false;
     const tw: f32 = @floatFromInt(sheet.width);
     const th: f32 = @floatFromInt(sheet.height);
     const cell = if (sword) rect(0, 0, tw, th) else rect(tw / 2 * @as(f32, @floatFromInt(i % 2)) + 2, th / 3 * @as(f32, @floatFromInt(i / 2)) + 2, tw / 2 - 4, th / 3 - 4);
     var bounds = cover(r, cell, tw, th, 1 + 0.04 * lit);
-    const focus: f32 = switch (tiles[i].mode) {
+    const focus: f32 = switch (which) {
         .combat => 0.92,
         .battle => 0.6,
         .drone => 0.58,
         .sword => 0.53,
+        .badminton => 0.71,
         else => 0.5,
     };
     bounds.x -= (focus - 0.5) * @max(0, bounds.width * cell.width / tw - r.width);
-    slant.textureConvex(modeFrame(l, r), sheet, bounds, fade(rl.WHITE, a));
+    slant.textureConvex(mask, sheet, bounds, fade(rl.WHITE, a));
+    return true;
 }
 
 fn tileFace(l: Layout, slot: Slot, on: bool, a: f32) void {

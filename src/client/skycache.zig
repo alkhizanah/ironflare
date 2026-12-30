@@ -44,6 +44,29 @@ pub const draw_vs =
     \\    gl_Position = p.xyww;
     \\}
 ;
+pub const disc_glsl =
+    \\#ifndef CLOUD_BAKE
+    \\uniform highp mat4 mvp;
+    \\#endif
+    \\highp vec3 discRay(highp vec3 d, highp vec3 lightDir) {
+    \\#ifdef CLOUD_BAKE
+    \\    return d;
+    \\#else
+    \\    highp float cosine = dot(d, lightDir);
+    \\    if (cosine < 0.99) return d;
+    \\    highp vec3 eye = normalize(vec3(mvp[0].w, mvp[1].w, mvp[2].w));
+    \\    highp float facing = dot(lightDir, eye);
+    \\    if (facing < 0.12) return d;
+    \\    highp vec3 plane = d / max(dot(d, eye), 0.08) - lightDir / facing;
+    \\    plane -= (eye + lightDir) * (dot(plane, lightDir) / (1.0 + facing));
+    \\    highp vec3 local = d / cosine - lightDir;
+    \\    highp vec3 shift = plane - local;
+    \\    highp float fade = 1.0 - smoothstep(0.024, 0.130, length(local));
+    \\    return normalize(lightDir + local + shift * (fade * min(1.0, 0.024 / max(length(shift), 1e-6))));
+    \\#endif
+    \\}
+;
+
 pub const draw_fs =
     \\#version 330
     \\in vec3 dir;
@@ -51,8 +74,11 @@ pub const draw_fs =
     \\uniform mediump samplerCube cachedSky;
     \\uniform vec3 hazeCol;
     \\uniform float skyMode;
+    \\uniform highp vec3 discLight;
+++ "\n" ++ disc_glsl ++ "\n" ++
     \\void main() {
-    \\    vec3 c = texture(cachedSky, dir, skyMode < -1.0 ? -0.65 : 0.0).rgb;
+    \\    highp vec3 lookup = skyMode < 0.0 ? discRay(normalize(dir), discLight) : dir;
+    \\    vec3 c = texture(cachedSky, lookup, skyMode < -1.0 ? -0.65 : 0.0).rgb;
     \\    if (skyMode > 1.5) c = mix(c, hazeCol, 1.0-smoothstep(-0.01,0.075,normalize(dir).y));
     \\    finalColor = vec4(c, 1.0);
     \\}
@@ -143,6 +169,7 @@ pub const Programs = struct {
     celestial: c_int,
     haze: c_int,
     mode: c_int,
+    disc_light: c_int,
     slot: c_int,
     photo_slot: c_int,
 
@@ -170,6 +197,7 @@ pub const Programs = struct {
             .celestial = rl.GetShaderLocation(bake, "celestial"),
             .haze = rl.GetShaderLocation(draw, "hazeCol"),
             .mode = rl.GetShaderLocation(draw, "skyMode"),
+            .disc_light = rl.GetShaderLocation(draw, "discLight"),
             .slot = slot,
             .photo_slot = photo_slot,
         };
@@ -192,6 +220,9 @@ pub const Programs = struct {
         var draw_mode = mode;
         if (params.sky) |sky| {
             if (sky.night > 0) draw_mode = -1.25;
+            const disk = if (sky.night > 0) sky.dust <= 0 or sky.curtain > 0 else sky.rain <= 0 and (sky.field > 0 or params.clouds <= 0.8);
+            const light: [3]f32 = if (disk) sky.sun else @splat(0);
+            rlgl.rlSetUniform(p.disc_light, &light, rl.SHADER_UNIFORM_VEC3, 1);
         }
         rlgl.rlSetUniform(p.mode, &draw_mode, rl.SHADER_UNIFORM_FLOAT, 1);
         rlgl.rlActiveTextureSlot(p.slot);

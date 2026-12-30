@@ -216,8 +216,11 @@ fn glare(at: Vec3, vel: Vec3, size: f32, time: f32) void {
 }
 
 pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32, own: bool) void {
-    const back = dir.neg();
-    const much: f32 = if (own) 0.55 else 1;
+    const roof = own and (kind == .car or kind == .bike or kind == .shell);
+    const side = dir.cross(math.up).normalize();
+    const sign: f32 = if (side.dot(rear.sub(seen_from)) < 0) -1 else 1;
+    const back = if (roof) side.scale(sign).sub(dir.scale(0.28)).add(.{ .y = 0.18 }).normalize() else dir.neg();
+    const much: f32 = if (roof) 0.34 else if (own) 0.55 else 1;
 
     switch (kind) {
         .strela => {
@@ -233,7 +236,7 @@ pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32
             scrap(rear, back, vel, 5, 17, 1.4, 0.8);
         },
         .shell => {
-            torch(kind, rear, back, vel, size * 1.1, 0.13, 5, 1.1 * much);
+            torch(kind, rear, back, vel, size * (if (roof) @as(f32, 0.4) else 1.1), 0.13, if (roof) 2.2 else 5, 1.1 * much);
             glare(front, vel, 0.8 * much, 0.08);
             flash(rear, vel, 3.4 * much, 0.24);
             gas(rear, back, vel, if (own) 5 else 10, 24, 0.5, 0.85 * much, 1, 2.8);
@@ -243,7 +246,7 @@ pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32
             skirt(rear.add(back.scale(0.8)), back, 0.8);
         },
         else => {
-            torch(kind, rear, back, vel, size * 1.05, 0.15, 6, 1.25 * much);
+            torch(kind, rear, back, vel, size * (if (roof) @as(f32, 0.33) else 1.05), if (roof) 0.105 else 0.15, if (roof) 2.2 else 6, 1.25 * much);
             glare(rear.add(back.scale(0.2)), vel, 1.1 * much, 0.1);
             flash(rear.add(back.scale(0.3)), vel, 3.8 * much, 0.28);
             gas(rear, back, vel, if (own) 6 else 12, 26, 0.3, 0.8 * much, 1, 3);
@@ -420,6 +423,7 @@ pub fn motor(kind: Kind, at: Vec3, back: Vec3, diameter: f32, power: f32, age: f
     if (d > 14000) return;
 
     const size: f32 = 1;
+    const near = if (kind == .car or kind == .bike or kind == .shell) math.clamp01((d - 1.4) / 4.6) else 1;
     const facing = math.clamp01(back.dot(eye.sub(at).scale(1 / @max(d, 0.1))));
     const taper = math.clamp01((facing - 0.7) * 4);
     const rear = taper * taper * (3 - 2 * taper);
@@ -431,8 +435,8 @@ pub fn motor(kind: Kind, at: Vec3, back: Vec3, diameter: f32, power: f32, age: f
     const beat = 0.9 + 0.1 * @sin(clock * 91 + seed * 4.7);
     const halo = @max((0.5 + 0.7 * early + 0.5 * facing) * size * (1 + night * 0.6), d * 0.0032);
 
-    fx.light(at.add(back.scale(0.12 * size)), @min(halo, std.math.lerp(halo, diameter, rear)) * beat, .{ 1, 0.74, 0.42 }, (0.16 + 0.16 * facing + 0.12 * night) * power);
-    fx.light(at.add(back.scale(style.cruise * 0.3 * size)), @min(halo * 2.6, std.math.lerp(halo * 2.6, diameter, rear)) * beat, .{ 1, 0.5, 0.2 }, (0.05 + 0.2 * night) * power);
+    fx.light(at.add(back.scale(0.12 * size)), @min(halo, std.math.lerp(halo, diameter, rear)) * beat, .{ 1, 0.74, 0.42 }, (0.16 + 0.16 * facing + 0.12 * night) * power * near);
+    fx.light(at.add(back.scale(style.cruise * 0.3 * size)), @min(halo * 2.6, std.math.lerp(halo * 2.6, diameter, rear)) * beat, .{ 1, 0.5, 0.2 }, (0.05 + 0.2 * night) * power * near);
 
     if (d < 160) {
         const strength = (1.3 + 1.5 * early) * power * beat * (0.6 + 0.6 * night);

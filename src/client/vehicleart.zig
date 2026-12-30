@@ -1933,7 +1933,10 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
 
     drawSkin(r, v, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
-    if (r.phase == .main and v.occupied) lampGlow(r, ha, shell, tilt, h.scale);
+    if (r.phase == .main and v.occupied) {
+        lampGlow(r, ha, shell, tilt, h.scale);
+        frontGlow(r, v, shell.add(tilt.y.scale(h.ground)), tilt);
+    }
 
     if (ha.glass) |g| {
         if (!shadow and far2 < 14 * 14) {
@@ -2389,6 +2392,8 @@ fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, a
     sagged(v, &shell, &tilt);
     drawSkin(r, v, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
 
+    if (r.phase == .main and v.occupied and !v.smash.on()) frontGlow(r, v, shell, tilt);
+
     const head = h.head orelse h.front;
     const steer = barTurn(v);
     const turned = rotateBasis(basis, steerAxis(basis, h), -steer);
@@ -2665,10 +2670,44 @@ fn underfoot(p: Vec3, reach: f32) Vec3 {
 pub var soft_on = true;
 pub var body_only = false;
 
-const Glow = struct { at: Vec3, wide: f32, tall: f32, side: Vec3, up: Vec3, strength: f32 };
+const Glow = struct { at: Vec3, wide: f32, tall: f32, side: Vec3, up: Vec3, strength: f32, white: bool = false };
 
 var glows: [64]Glow = undefined;
 var glow_count: usize = 0;
+
+pub fn lampLevel(r: *const gfx.Renderer) f32 {
+    return @max(r.environment.night, r.environment.rain * 0.68);
+}
+
+fn frontGlow(r: *const gfx.Renderer, car: vehicle.Vehicle, pos: Vec3, basis: Basis) void {
+    const level = lampLevel(r);
+    if (level <= 0) return;
+    const spec = car.spec();
+    const bike = car.twoWheeled();
+    const high = if (bike) spec.height * 0.72 else std.math.clamp(spec.height * 0.46, 0.55, 0.92);
+    const centre = pos.add(basis.z.scale(spec.length * (if (bike) @as(f32, 0.35) else 0.47))).add(basis.y.scale(high));
+    const toward = eye.sub(centre);
+    const dist = @max(toward.length(), 0.1);
+    const facing = std.math.clamp((basis.z.dot(toward) / dist - 0.28) * 1.6, 0, 1);
+    const strength = level * facing * std.math.clamp((140 - dist) / 56, 0, 1);
+    if (strength < 0.02) return;
+
+    for ([_]f32{ -1, 1 }) |sign| {
+        if (glow_count == glows.len) break;
+        const offset = if (bike) 0 else sign * spec.width * 0.34;
+        glows[glow_count] = .{
+            .at = centre.add(basis.x.scale(offset)).add(toward.scale(0.065 / dist)),
+            .wide = if (bike) 0.22 else 0.34,
+            .tall = 0.19,
+            .side = basis.x,
+            .up = basis.y,
+            .strength = strength,
+            .white = true,
+        };
+        glow_count += 1;
+        if (bike) break;
+    }
+}
 
 fn lampGlow(r: *const gfx.Renderer, ha: *const HeroArt, pos: Vec3, basis: Basis, scale: f32) void {
     for (ha.lamps) |found| {
@@ -2705,7 +2744,8 @@ pub fn flushGlows(r: *gfx.Renderer) void {
     rlgl.rlBegin(rlgl.RL_QUADS);
 
     for (glows[0..glow_count]) |q| {
-        rlgl.rlColor4ub(255, 26, 14, @intFromFloat(255 * @min(q.strength, 1)));
+        const alpha: u8 = @intFromFloat(255 * @min(q.strength, 1));
+        if (q.white) rlgl.rlColor4ub(230, 243, 255, alpha) else rlgl.rlColor4ub(255, 26, 14, alpha);
 
         for ([_][2]f32{ .{ -1, -1 }, .{ -1, 1 }, .{ 1, 1 }, .{ 1, -1 } }) |c| {
             const p = q.at.add(q.side.scale(c[0] * q.wide)).add(q.up.scale(c[1] * q.tall));

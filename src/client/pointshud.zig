@@ -258,6 +258,7 @@ fn raise(a: Vec3, b: Vec3, color: rl.Color) void {
 fn paint(look: Look) void {
     const owner = tone(look.owner);
     const edge = if (look.flash) kit.yellow else owner;
+    const wash: f32 = if (shared.terrain.current == .islands) 0.47 else 1;
     const base: f32 = if (look.open) 0.17 else 0.09;
     const filled = @sqrt(@as(f32, @floatFromInt(look.fill)) / fill_steps);
 
@@ -267,8 +268,8 @@ fn paint(look: Look) void {
         const from = @as(f32, @floatFromInt(r)) / rings;
         const to = @as(f32, @floatFromInt(r + 1)) / rings;
 
-        if (to > filled) hoop(@max(from, filled), to, lift * 0.6, ink(owner, base));
-        if (from < filled) hoop(from, @min(to, filled), lift * 0.6, ink(tone(look.taker), 0.3));
+        if (to > filled) hoop(@max(from, filled), to, lift * 0.6, ink(owner, base * wash));
+        if (from < filled) hoop(from, @min(to, filled), lift * 0.6, ink(tone(look.taker), 0.3 * wash));
     }
 
     if (filled > 0.03) hoop(@max(0, filled - 0.02), filled, lift, ink(tone(look.taker), 0.95));

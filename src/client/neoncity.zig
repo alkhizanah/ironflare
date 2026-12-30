@@ -40,6 +40,7 @@ const Slot = struct {
     const pools = 4;
     const fine = 5;
     const lean = 6;
+    const store = 7;
 };
 
 const fields = .{ "mvp", "shift", "eye", "moon", "skyHigh", "skyLow", "zenith", "horizon", "moonColor", "cloud", "fog", "gain", "heaven", "wet", "clock", "rayAt", "rayOut", "rayHue" };
@@ -85,6 +86,7 @@ var volume: []u8 = &.{};
 var volume_tex: gl.Id = 0;
 var skin_tex: gl.Id = 0;
 var relief_tex: gl.Id = 0;
+var store_tex: gl.Id = 0;
 var mirror_tex: gl.Id = 0;
 var pools_tex: gl.Id = 0;
 var fine_tex: [2]gl.Id = .{ 0, 0 };
@@ -107,13 +109,13 @@ pub fn active() bool {
 pub fn look() Look {
     return switch (mood) {
         .midday => .{},
-        .moonlight => .{ .zenith = .{ 0.003, 0.010, 0.060 }, .horizon = .{ 0.004, 0.060, 0.105 }, .cloud = .{ 0.09, 0.030, 0.19 }, .moon = .{ 0.10, 0.15, 0.34 }, .fog = .{ 0.006, 0.018, 0.044, 0.005 }, .stars = 1, .cover = 0.35, .disc = 1 },
-        .golden_hour => .{ .high = .{ 0.060, 0.036, 0.130 }, .low = .{ 0.060, 0.018, 0.050 }, .moon = .{ 0.34, 0.10, 0.10 }, .zenith = .{ 0.030, 0.022, 0.150 }, .horizon = .{ 0.44, 0.090, 0.150 }, .cloud = .{ 0.62, 0.110, 0.260 }, .fog = .{ 0.075, 0.020, 0.062, 0.006 }, .wet = 0.25, .stars = 0.15, .cover = 0.6 },
-        .dawn => .{ .high = .{ 0.060, 0.072, 0.190 }, .low = .{ 0.036, 0.026, 0.070 }, .moon = .{ 0.22, 0.13, 0.20 }, .zenith = .{ 0.022, 0.060, 0.215 }, .horizon = .{ 0.30, 0.190, 0.290 }, .cloud = .{ 0.42, 0.150, 0.340 }, .fog = .{ 0.050, 0.046, 0.105, 0.008 }, .lamps = 1.7, .glow = 5.5, .wet = 0.4, .stars = 0.1, .cover = 0.5 },
-        .overcast => .{ .high = .{ 0.032, 0.036, 0.110 }, .moon = .{ 0.012, 0.018, 0.050 }, .zenith = .{ 0.010, 0.018, 0.062 }, .horizon = .{ 0.020, 0.075, 0.110 }, .cloud = .{ 0.13, 0.060, 0.22 }, .fog = .{ 0.014, 0.030, 0.060, 0.010 }, .wet = 0.45, .stars = 0, .cover = 0.95 },
-        .rainy => .{ .moon = .{ 0.014, 0.024, 0.066 }, .zenith = .{ 0.006, 0.014, 0.056 }, .horizon = .{ 0.008, 0.078, 0.112 }, .cloud = .{ 0.12, 0.040, 0.21 }, .fog = .{ 0.012, 0.032, 0.062, 0.012 }, .lamps = 1.95, .wet = 1, .halo = 1.5, .stars = 0, .cover = 1 },
-        .aurora => .{ .high = .{ 0.014, 0.060, 0.120 }, .low = .{ 0.012, 0.016, 0.052 }, .moon = .{ 0.030, 0.120, 0.20 }, .zenith = .{ 0.002, 0.024, 0.085 }, .horizon = .{ 0.004, 0.130, 0.130 }, .cloud = .{ 0.05, 0.040, 0.20 }, .fog = .{ 0.006, 0.030, 0.054, 0.005 }, .stars = 1, .cover = 0.25, .show = 1 },
-        .galaxy => .{ .high = .{ 0.034, 0.026, 0.130 }, .low = .{ 0.024, 0.010, 0.056 }, .moon = .{ 0.070, 0.060, 0.24 }, .zenith = .{ 0.012, 0.010, 0.095 }, .horizon = .{ 0.050, 0.060, 0.160 }, .cloud = .{ 0.26, 0.040, 0.36 }, .fog = .{ 0.018, 0.018, 0.058, 0.005 }, .stars = 1.6, .cover = 0.3, .show = -1 },
+        .moonlight => .{ .high = .{ 0.014, 0.023, 0.060 }, .low = .{ 0.011, 0.012, 0.026 }, .wet = 0.18, .zenith = .{ 0.003, 0.010, 0.060 }, .horizon = .{ 0.004, 0.060, 0.105 }, .cloud = .{ 0.030, 0.045, 0.105 }, .moon = .{ 0.10, 0.15, 0.34 }, .fog = .{ 0.006, 0.018, 0.044, 0.005 }, .stars = 1, .cover = 0.35, .disc = 1 },
+        .golden_hour => .{ .high = .{ 0.150, 0.069, 0.115 }, .low = .{ 0.084, 0.034, 0.044 }, .moon = .{ 0.34, 0.10, 0.10 }, .zenith = .{ 0.030, 0.022, 0.150 }, .horizon = .{ 0.44, 0.090, 0.150 }, .cloud = .{ 0.62, 0.110, 0.260 }, .fog = .{ 0.110, 0.037, 0.052, 0.010 }, .wet = 0.13, .stars = 0.15, .cover = 0.6 },
+        .dawn => .{ .high = .{ 0.155, 0.190, 0.290 }, .low = .{ 0.074, 0.055, 0.098 }, .moon = .{ 0.22, 0.13, 0.20 }, .zenith = .{ 0.022, 0.060, 0.215 }, .horizon = .{ 0.30, 0.190, 0.290 }, .cloud = .{ 0.42, 0.150, 0.340 }, .fog = .{ 0.093, 0.090, 0.145, 0.012 }, .lamps = 1.7, .glow = 5.5, .wet = 0.27, .stars = 0.1, .cover = 0.5 },
+        .overcast => .{ .low = .{ 0.025, 0.033, 0.047 }, .high = .{ 0.055, 0.072, 0.092 }, .moon = .{ 0.012, 0.018, 0.050 }, .zenith = .{ 0.010, 0.018, 0.062 }, .horizon = .{ 0.020, 0.075, 0.110 }, .cloud = .{ 0.075, 0.100, 0.135 }, .fog = .{ 0.042, 0.059, 0.077, 0.018 }, .wet = 0.29, .stars = 0, .cover = 0.95 },
+        .rainy => .{ .high = .{ 0.017, 0.049, 0.078 }, .low = .{ 0.010, 0.018, 0.028 }, .moon = .{ 0.014, 0.024, 0.066 }, .zenith = .{ 0.006, 0.014, 0.056 }, .horizon = .{ 0.008, 0.078, 0.112 }, .cloud = .{ 0.026, 0.074, 0.118 }, .fog = .{ 0.010, 0.044, 0.071, 0.018 }, .lamps = 1.95, .wet = 1, .halo = 1.5, .stars = 0, .cover = 1 },
+        .aurora => .{ .high = .{ 0.017, 0.105, 0.112 }, .low = .{ 0.012, 0.016, 0.052 }, .moon = .{ 0.030, 0.120, 0.20 }, .zenith = .{ 0.002, 0.024, 0.085 }, .horizon = .{ 0.004, 0.130, 0.130 }, .cloud = .{ 0.05, 0.040, 0.20 }, .fog = .{ 0.003, 0.070, 0.064, 0.009 }, .wet = 0.28, .stars = 1, .cover = 0.25, .show = 1 },
+        .galaxy => .{ .high = .{ 0.061, 0.033, 0.145 }, .low = .{ 0.024, 0.010, 0.056 }, .moon = .{ 0.070, 0.060, 0.24 }, .zenith = .{ 0.012, 0.010, 0.095 }, .horizon = .{ 0.050, 0.060, 0.160 }, .cloud = .{ 0.26, 0.040, 0.36 }, .fog = .{ 0.052, 0.015, 0.105, 0.008 }, .wet = 0.23, .stars = 1.6, .cover = 0.3, .show = -1 },
     };
 }
 
@@ -351,6 +353,20 @@ fn loadMirror() void {
     gl.bind(0, gl.volume, 0);
 }
 
+fn loadStore() void {
+    const image = Reading.image("store.hd.jpg", rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) orelse return;
+    defer rl.UnloadImage(image);
+
+    if (image.width != 2048 or image.height != 1280 or image.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) return;
+    store_tex = gl.genTexture();
+    gl.bind(0, gl.flat, store_tex);
+    gl.image2(gl.flat, gl.rgba8, image.width, image.height, gl.rgba, gl.byte, image.data);
+    gl.mipmaps(gl.flat);
+    gl.filter(gl.flat, true, false);
+    gl.param(gl.flat, 0x84fe, if (strain.weak) 2 else 8);
+    gl.bind(0, gl.flat, 0);
+}
+
 fn loadPools() void {
     const data = read("props/neon/pools.bin") orelse return;
 
@@ -463,6 +479,7 @@ fn build(vs: []const u8, fs: []const u8) Program {
     gl.set1i(gl.locate(p.id, "pools"), Slot.pools);
     gl.set1i(gl.locate(p.id, "fine"), Slot.fine);
     gl.set1i(gl.locate(p.id, "lean"), Slot.lean);
+    if (!phone) gl.set1i(gl.locate(p.id, "storeImage"), Slot.store);
     gl.use(0);
     gl.rest();
 
@@ -554,6 +571,7 @@ pub fn load() void {
     } else {
         skin_tex = stackOf("layers.hd.jpg", "layers.glow.png");
         relief_tex = stackOf("layers.relief.hd.jpg", null);
+        loadStore();
     }
 
     surfaces();
@@ -602,6 +620,7 @@ pub fn unload() void {
     walls.clearAndFree(gpa);
     gl.dropTexture(&skin_tex);
     gl.dropTexture(&relief_tex);
+    gl.dropTexture(&store_tex);
     gl.dropTexture(&volume_tex);
     gl.dropTexture(&mirror_tex);
     gl.dropTexture(&pools_tex);
@@ -741,7 +760,7 @@ fn lay(p: *const Program, r: *gfx.Renderer, eye: Vec3, shift: [3]f32) void {
     set3(p.spot("moonColor"), l.moon);
     gl.set4(p.spot("cloud"), &.{.{ l.cloud[0], l.cloud[1], l.cloud[2], 0 }});
     gl.set4(p.spot("fog"), &.{l.fog});
-    gl.set4(p.spot("gain"), &.{.{ l.lamps, l.glow, 1, 0 }});
+    gl.set4(p.spot("gain"), &.{.{ l.lamps, l.glow, 0.77 + 0.66 * l.wet, if (store_tex != 0) 1 else 0 }});
     gl.set4(p.spot("heaven"), &.{.{ l.stars, l.cover, l.disc, l.show }});
 
     for ([_]c_int{ p.spot("wet"), p.spot("clock") }, [_]f32{ l.wet, @mod(clock, 3600) }) |loc, v| {
@@ -868,6 +887,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         gl.set4(city.spot("rayHue"), rows.hue[0..room]);
     }
 
+    if (!phone) gl.bind(Slot.store, gl.flat, store_tex);
     textures(true);
 
     const close: f32 = if (!phone and strain.weak) 12 else near_reach;
@@ -888,6 +908,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     }
 
     gl.array(0);
+    if (!phone) gl.bind(Slot.store, gl.flat, 0);
     textures(false);
     gl.use(0);
 }

@@ -250,11 +250,11 @@ fn softer(c: [3]f32, k: f32) [3]f32 {
 pub fn begin(r: *gfx.Renderer, eye: Vec3, bright: f32, soft: f32) void {
     const sh = program();
     const night = r.environment.night;
-    const low = softer(linear(r.fog_color, 1), soft);
-    const top = softer(linear(r.zenith, 1), soft);
-    const sun = linear(r.sun_light, std.math.lerp(bright, bright * 2.45, night));
-    const lift = std.math.lerp(1.25, 7, night);
-    const glow = [3]f32{ 0.016 * night, 0.026 * night, 0.05 * night };
+    const neutral = std.math.lerp(soft, 0.78, night);
+    const low = softer(linear(r.fog_color, 1), neutral);
+    const top = softer(linear(r.zenith, 1), neutral);
+    const sun = softer(linear(r.sun_light, bright), 0.72 * night);
+    const lift = std.math.lerp(1.25, 1.65, night);
     var sea: [3]f32 = undefined;
 
     for (&sea, low, top, [_]f32{ 0.1, 0.17, 0.24 }, [_]f32{ 0.3, 0.26, 0.2 }) |*o, l, t, wet, dry| o.* = (l * 0.6 + t * 0.4) * std.math.lerp(wet, dry, soft) * lift + 0.004 + 0.006 * night;
@@ -263,8 +263,8 @@ pub fn begin(r: *gfx.Renderer, eye: Vec3, bright: f32, soft: f32) void {
         .{ eye.x, eye.y, eye.z },
         .{ r.sun_dir.x, r.sun_dir.y, r.sun_dir.z },
         sun,
-        .{ top[0] * lift + glow[0], top[1] * lift + glow[1], top[2] * lift + glow[2] },
-        .{ low[0] * lift + glow[0], low[1] * lift + glow[1], low[2] * lift + glow[2] },
+        .{ top[0] * lift, top[1] * lift, top[2] * lift },
+        .{ low[0] * lift, low[1] * lift, low[2] * lift },
         sea,
     };
 

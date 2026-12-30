@@ -315,6 +315,7 @@ pub const Mark = struct {
     seed: f32 = 0,
     gun: u8 = energy.bullet,
     big: bool = false,
+    material: surface.Material = .concrete,
     spots: [fine * fine][3]f16 = @splat(@splat(0)),
     peel: u32 = 0,
     raw: bool = false,
@@ -428,17 +429,21 @@ const mark_stay: f32 = 15;
 fn markSize(gun: u8) f32 {
     if (energy.of(gun)) |style| return 0.3 * style.mark;
 
+    if (gun >= weapons.specs.len) return 0.08;
+
     return switch (weapons.specs[gun].class) {
-        .shotgun => 0.17,
-        .pistol, .smg => 0.2,
-        .sniper => 0.34,
-        else => 0.24,
+        .shotgun => 0.056,
+        .pistol, .smg => 0.066,
+        .sniper => 0.112,
+        else => 0.08,
     };
 }
 
 pub const turn_rate: f32 = 26;
 
 pub const Impact = struct {
+    material: surface.Material = .concrete,
+    initial_life: f32 = 1.6,
     active: bool = false,
     pos: Vec3 = .{},
     life: f32 = 0,
@@ -3046,6 +3051,7 @@ pub const Game = struct {
         var at = hit;
         var normal: Vec3 = .{};
         var marked = false;
+        var material: surface.Material = .concrete;
 
         if (wall) |w| {
             normal = w.normal;
@@ -3053,13 +3059,14 @@ pub const Game = struct {
             if (shown(hit.sub(way.scale(len)), way, len, 250, if (w.skin == .open) null else .{ .t = len, .normal = w.normal })) |spot| {
                 at = hit.add(way.scale(spot.t - len));
                 normal = spot.normal;
+                if (energy.of(gun) == null) material = spot.material orelse surface.structureMaterial(at, normal);
                 marked = true;
             }
         }
 
-        g.impacts.spawn(.{ .pos = at, .life = energy.markLife(gun, life, len), .seed = seed, .gun = gun, .normal = normal });
+        g.impacts.spawn(.{ .pos = at, .life = energy.markLife(gun, life, len), .material = material, .initial_life = life, .seed = seed, .gun = gun, .normal = normal });
 
-        if (marked) g.brand(.{ .pos = at, .normal = normal, .size = markSize(gun), .life = mark_stay + energy.delay(gun, len), .total = mark_stay, .seed = seed, .gun = gun });
+        if (marked) g.brand(.{ .pos = at, .normal = normal, .size = markSize(gun), .material = material, .life = mark_stay + energy.delay(gun, len), .total = mark_stay, .seed = seed, .gun = gun });
     }
 
     fn shown(from: Vec3, way: Vec3, solid: f32, reach: f32, wall: ?surface.Spot) ?surface.Spot {
@@ -3074,7 +3081,7 @@ pub const Game = struct {
         const t = ground orelse return null;
         const at = from.add(way.scale(t));
 
-        return .{ .t = t, .normal = shared.terrain.normal(at.x, at.z) };
+        return .{ .t = t, .normal = shared.terrain.normal(at.x, at.z), .material = .concrete };
     }
 
     pub fn brand(g: *Game, mark: Mark) void {

@@ -222,6 +222,11 @@ pub const Field = struct {
             const room = (s.width + other.spec().width) * 0.5 + 0.5;
             const crawl: f32 = if (@abs(other.speed) < 2 and @abs(b.want - o.lateral) >= room) 4 else 0;
 
+            if (car.rush.landed > 0 and car.paved and closing > 0 and gap >= 2) {
+                const reserve = 2 + closing * 0.22 + closing * closing / (2 * brake_decel * k.brake);
+                if (gap > reserve and gap > closing * 0.9 * k.margin) continue;
+            }
+
             if (gap < 2) {
                 limit = @min(limit, @max(crawl, other.speed - 2));
             } else if (closing > 0 and gap / closing < 1.3 * k.margin) {

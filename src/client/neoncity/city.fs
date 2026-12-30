@@ -1,6 +1,7 @@
 uniform mediump sampler2DArray skin;
 #ifndef PHONE
 uniform mediump sampler2DArray relief;
+uniform sampler2D storeImage;
 #endif
 uniform mediump sampler2D pools;
 #ifdef WEAK_CARD
@@ -70,11 +71,12 @@ vec3 skyline(highp float reach) {
         c *= (0.30 + 1.65 * panel) * (1.0 - seam * 0.41);
     }
 
-    float distanceFog = smoothstep(18.0, 146.0, reach);
+    float distanceFog = smoothstep(18.0, 146.0, reach * (0.58 + 37.0 * fog.a));
     float mist = (0.028 + 0.97 * distanceFog) * (0.95 - high * 0.45);
     float district = smoothstep(-0.9, 0.8, sin(world.x * 0.044 + world.z * 0.022));
     vec3 scatter = mix(vec3(0.010, 0.088, 0.236), vec3(0.084, 0.028, 0.144), district);
-    vec3 air = scatter * (1.15 - 0.35 * high) + fog.rgb * 0.72;
+    vec3 sky = mix(horizon, zenith, high);
+    vec3 air = scatter * (0.51 - 0.18 * high) + fog.rgb * 0.80 + sky * 0.48;
 
     return mix(c, air, mist);
 }
@@ -122,20 +124,39 @@ void main() {
         return;
     }
 
+    highp vec2 across = dFdx(uv);
+    highp vec2 along = dFdy(uv);
+    float foot = sqrt(max(dot(across, across), dot(along, along)));
+    float mip = log2(max(foot * float(textureSize(skin, 0).x), 0.001));
+#if defined(WEAK_CARD) || defined(PHONE)
+    highp vec2 st = uv;
+    if (layer == 28.0 && mip < 0.0) {
+        highp float span = float(textureSize(skin, 0).x);
+        highp vec2 f = fract(uv * span - 0.5);
+        st += (smoothstep(0.0, 1.0, f) - f) * (0.54 * smoothstep(0.0, 1.35, -mip) / span);
+    }
+    vec4 t = textureGrad(skin, vec3(st, layer), across, along);
+#else
     vec4 t = texture(skin, vec3(uv, layer));
+#endif
     vec3 n = normalize(normal);
     vec3 flatN = n;
     highp vec3 toEye = eye - world;
     float far = length(toEye);
     vec3 v = toEye / far;
     float rough = 0.85;
+#ifndef PHONE
+    bool retail = layer == 28.0 && uv.y < 0.625 && gain.w > 0.5;
+#ifdef WEAK_CARD
+    if (retail) {
+        vec2 scale = vec2(1.0, 1.6);
+        t.rgb = textureGrad(storeImage, uv * scale, across * scale, along * scale).rgb;
+    }
+#endif
+#endif
     bool inside = layer == 20.0 || layer == 28.0;
     float glass = inside ? 1.0 : 1.0 - step(0.5, abs(layer - 12.0));
     bool walked = flatN.y > 0.7 && (abs(layer - 7.0) < 1.5 || layer == 13.0 || layer == 15.0 || layer == 19.0) && world.y > -0.6 && world.y < 5.0;
-    highp vec2 across = dFdx(uv);
-    highp vec2 along = dFdy(uv);
-    float foot = sqrt(max(dot(across, across), dot(along, along)));
-    float mip = log2(max(foot * float(textureSize(skin, 0).x), 0.001));
     vec3 wave = flatN;
     vec4 calm = t;
 
@@ -165,13 +186,38 @@ void main() {
 #endif
 
 #if !defined(WEAK_CARD) && !defined(PHONE)
-    if (layer == 20.0 || layer == 28.0) {
+    if (inside) {
         vec2 side = layer == 20.0 ? vec2(0.25) : uv.y < 0.625 ? vec2(1.0, 0.625) : vec2(0.5, 0.375);
         vec2 corner = layer == 20.0 ? floor(uv * 4.0) * 0.25 : uv.y < 0.625 ? vec2(0.0) : vec2(step(0.5, uv.x) * 0.5, 0.625);
         vec2 slide = vec2(dot(v, tu), dot(v, tv)) * k / max(dot(v, flatN), 0.25);
-        vec2 at = 0.12 + 0.76 * (uv - corner) / side - clamp(slide * 0.07, vec2(-0.12), vec2(0.12));
+        highp vec2 pane = (uv - corner) / side;
+        if (layer == 28.0) {
+            highp vec2 at = 0.06 + 0.88 * pane;
+            vec2 travel = clamp(slide * vec2(0.067, 0.098), vec2(-0.052), vec2(0.052));
+            float aisle = smoothstep(0.07, 0.31, min(at.x, 1.0 - at.x));
+            float counter = smoothstep(0.51, 0.76, at.y);
+            float depth = (0.43 + 0.57 * aisle) * (1.0 - 0.59 * counter);
+            highp vec2 st = corner + (at - travel * depth) * side;
+            vec2 gx = across * 0.88;
+            vec2 gy = along * 0.88;
 
-        t = textureGrad(skin, vec3(corner + clamp(at, 0.01, 0.99) * side, layer), across * 0.42, along * 0.42);
+            if (retail) {
+                vec2 scale = vec2(1.0, 1.6);
+                t.rgb = textureGrad(storeImage, st * scale, gx * scale, gy * scale).rgb;
+            } else {
+                t = textureGrad(skin, vec3(st, layer), gx, gy);
+            }
+            if (!retail && mip < 0.5) {
+                highp vec2 px = vec2(1.0 / float(textureSize(skin, 0).x), 0.0);
+                vec4 around = textureLod(skin, vec3(st + px, layer), 0.0) + textureLod(skin, vec3(st - px, layer), 0.0)
+                    + textureLod(skin, vec3(st + px.yx, layer), 0.0) + textureLod(skin, vec3(st - px.yx, layer), 0.0);
+                vec4 reliefEdge = clamp(t - 0.25 * around, -0.075, 0.075);
+                t = clamp(t + reliefEdge * (0.68 * (1.0 - smoothstep(-0.75, 0.5, mip))), 0.0, 1.0);
+            }
+        } else {
+            vec2 at = 0.12 + 0.76 * pane - clamp(slide * 0.07, vec2(-0.12), vec2(0.12));
+            t = textureGrad(skin, vec3(corner + clamp(at, 0.01, 0.99) * side, layer), across * 0.42, along * 0.42);
+        }
     }
 #endif
 
@@ -240,7 +286,7 @@ void main() {
     if (walked) {
         vec4 w = texture(pools, world.xz / 104.0 + 0.5);
         float still = dot(calm.rgb, vec3(0.333));
-        float field = (world.y > 0.9 ? w.g : w.r) + (calm.r - 0.5) * 0.12 + (0.5 - still) * 0.22 + (wet - 0.35) * 0.45 + 0.05;
+        float field = (world.y > 0.9 ? w.g : w.r) + (calm.r - 0.5) * 0.12 + (0.5 - still) * 0.22 + (wet - 0.35) * 0.58 + 0.05;
 
         damp = smoothstep(0.38, 0.56, field);
 #ifdef PHONE
@@ -257,7 +303,7 @@ void main() {
         float broken = grit.x + 0.9 * (grey - still) + (slope.x - slope.y) * 0.8;
 
         pool = smoothstep(0.62, 1.0, field + broken * 0.46);
-        filmDepth = smoothstep(-0.16, 0.24, broken + (pool - 0.6) * 0.18) * (0.20 + 0.80 * seam);
+        filmDepth = smoothstep(-0.16, 0.24, broken + (pool - 0.6) * 0.18 + max(wet - 0.4, 0.0) * 0.125) * (0.20 + 0.80 * seam);
         paint *= 1.0 - 0.28 * damp - 0.18 * pool;
         n = normalize(mix(n, flatN, max(damp * 0.26, pool * 0.56)));
         wave = normalize(mix(wave, flatN, pool * 0.62) + vec3(grit * 0.072 + slope * 0.09, 0.0).xzy);
@@ -336,6 +382,7 @@ void main() {
 #ifdef PHONE
         seen *= mix(0.25 + 1.15 * smoothstep(0.10, 0.42, mix(grey, dot(calm.rgb, vec3(0.333)), 0.5)), 0.9, pool);
 #endif
+        seen += skyHigh * (open * (0.06 + 0.46 * wet));
         c = c * (1.0 - film * steep * 0.6) + seen * film * (0.065 + 1.55 * graze) * gain.z;
     } else {
         rough = mix(rough, 0.12, glass);
@@ -352,7 +399,14 @@ void main() {
         }
     }
 
-    vec3 shine = vivid(t.rgb * tint.rgb * t.rgb * tint.rgb) * t.a;
+    vec3 fixture = tint.rgb;
+#ifndef PHONE
+    if (retail) {
+        float white = max(fixture.r, max(fixture.g, fixture.b));
+        fixture = mix(fixture, vec3(white), 0.56 * (1.0 - smoothstep(4.0, 14.0, far)));
+    }
+#endif
+    vec3 shine = vivid(t.rgb * fixture * t.rgb * fixture) * t.a;
 
     // A single filtered radiance mask preserves the luminous edge of each
     // filament. Its broad scatter is already baked into the housing.
@@ -378,6 +432,10 @@ void main() {
         shine = (hue * hue * 0.42 + vec3(0.42) * hot * hot * hot / (1.0 + far * 0.08)) * (0.75 + 0.25 * grey) * 0.76 * force / (1.0 + far * 0.010);
     }
 
+    if (layer == 28.0) {
+        float intensity = max(shine.r, max(shine.g, shine.b));
+        shine *= 0.99 / (1.0 + 0.85 * intensity);
+    }
     c += shine * gain.y * beat * (inside ? 1.32 : 1.0);
     c = veil(c, far, world.y);
 #ifndef PHONE

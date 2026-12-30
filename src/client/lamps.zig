@@ -52,6 +52,13 @@ pub const Grid = struct {
                     pos.y += 0.78 * pl.scale;
                     stamp(data, half, cell, pos, 6);
                     sources += 1;
+                } else if (strength >= 1 and std.mem.startsWith(u8, info.file, "frontier/") and
+                    named(name, &.{ "house_1", "house_3", "house_8", "house_11" }))
+                {
+                    var pos = pl.pos.add(shared.math.flatDir(pl.yaw).scale((info.max[2] - 0.46) * pl.scale));
+                    pos.y += 2.42 * pl.scale;
+                    stamp(data, half, cell, pos, 5);
+                    sources += 1;
                 } else if (std.mem.startsWith(u8, info.file, "alpine/") and
                     named(name, &.{ "logcabin", "cabin", "chalet", "washhouse", "ranger", "refuge", "starthut" }))
                 {

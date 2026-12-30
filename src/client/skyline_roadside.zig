@@ -128,14 +128,42 @@ fn verge(a: Site, c: Site, side: f32, marker: bool, water: bool, roof: bool) voi
     }
 }
 
-const cross_section = [_][2]f32{
-    .{ 11.76, -0.12 }, .{ 11.76, 1.34 }, .{ 11.76, 4.3 }, .{ 11.22, 5.88 },
-    .{ 9.95, 7.35 },   .{ 8.08, 8.35 },  .{ 5.18, 8.77 }, .{ 0, 8.92 },
+const Section = struct { x: f32, y: f32, color: Rgb };
+const cross_section = [_]Section{
+    .{ .x = 11.76, .y = -0.12, .color = .{ 44, 36, 41 } },
+    .{ .x = 11.76, .y = 1.34, .color = .{ 109, 75, 61 } },
+    .{ .x = 11.76, .y = 4.3, .color = .{ 174, 119, 79 } },
+    .{ .x = 11.687, .y = 4.8248, .color = .{ 165, 109, 70 } },
+    .{ .x = 11.4941, .y = 5.3585, .color = .{ 156, 99, 60 } },
+    .{ .x = 11.22, .y = 5.88, .color = .{ 147, 89, 51 } },
+    .{ .x = 10.873, .y = 6.3956, .color = .{ 133, 80, 49 } },
+    .{ .x = 10.4448, .y = 6.8989, .color = .{ 120, 72, 46 } },
+    .{ .x = 9.95, .y = 7.35, .color = .{ 106, 63, 44 } },
+    .{ .x = 9.4093, .y = 7.7396, .color = .{ 132, 78, 47 } },
+    .{ .x = 8.8019, .y = 8.077, .color = .{ 158, 93, 51 } },
+    .{ .x = 8.08, .y = 8.35, .color = .{ 184, 108, 54 } },
+    .{ .x = 7.2741, .y = 8.543, .color = .{ 174, 101, 51 } },
+    .{ .x = 6.3537, .y = 8.6715, .color = .{ 163, 95, 49 } },
+    .{ .x = 5.18, .y = 8.77, .color = .{ 153, 88, 46 } },
+    .{ .x = 3.6533, .y = 8.8511, .color = .{ 120, 72, 45 } },
+    .{ .x = 1.8733, .y = 8.9022, .color = .{ 87, 57, 45 } },
+    .{ .x = 0, .y = 8.92, .color = .{ 54, 41, 44 } },
 };
+
+fn knot(i: usize, fine: bool) usize {
+    return if (fine or i < 2) i else 2 + (i - 2) * 3;
+}
 
 fn profile(s: Site, i: usize, sign: f32, depth: f32, inset: f32) V {
     const xy = cross_section[i];
-    return s.p(sign * xy[0] * (1 - inset / 11.76), xy[1] * (1 - inset / 8.92), depth);
+    return s.p(sign * xy.x * (1 - inset / 11.76), xy.y * (1 - inset / 8.92), depth);
+}
+
+fn wallNormal(s: Site, i: usize, sign: f32) V {
+    const a = profile(s, i -| 1, sign, 0, 0);
+    const c = profile(s, @min(i + 1, cross_section.len - 1), sign, 0, 0);
+    if (i == cross_section.len - 1) return up.neg();
+    return c.sub(a).cross(s.along).normalize().scale(-sign);
 }
 
 fn rib(s: Site, sign: f32, depth: f32, portal: bool) void {
@@ -144,39 +172,54 @@ fn rib(s: Site, sign: f32, depth: f32, portal: bool) void {
     const outer: f32 = if (portal) -1.35 else -0.01;
     const a = depth - reach;
     const c = depth + reach;
-    for (0..cross_section.len - 1) |k| {
+    const fine = portal;
+    const surface: u8 = if (portal) concrete else paint;
+    for (0..if (fine) cross_section.len - 1 else @as(usize, 7)) |i| {
+        const k = knot(i, fine);
+        const next = knot(i + 1, fine);
         const p = profile(s, k, sign, a, inset);
-        const q = profile(s, k + 1, sign, a, inset);
-        const r = profile(s, k + 1, sign, c, inset);
+        const q = profile(s, next, sign, a, inset);
+        const r = profile(s, next, sign, c, inset);
         const t = profile(s, k, sign, c, inset);
         const normal = q.sub(p).cross(s.along).normalize().scale(-sign);
         const frame: Rgb = if (portal) .{ 136, 146, 167 } else .{ 83, 61, 55 };
         const inner: Rgb = if (portal) .{ 41, 46, 69 } else .{ 73, 53, 47 };
-        face(s.b, paint, frame, .{ p, q, profile(s, k + 1, sign, a, outer), profile(s, k, sign, a, outer) }, s.along.neg());
-        face(s.b, metal, inner, .{ p, q, r, t }, normal);
-        if (portal or !mobile) face(s.b, paint, frame, .{ t, r, profile(s, k + 1, sign, c, outer), profile(s, k, sign, c, outer) }, s.along);
+        face(s.b, surface, frame, .{ p, q, profile(s, next, sign, a, outer), profile(s, k, sign, a, outer) }, s.along.neg());
+        const lo = wallNormal(s, k, sign);
+        const hi = wallNormal(s, next, sign);
+        s.b.style = .{ .layer = metal };
+        s.b.shadedQuad(.{ p, q, r, t }, .{ lo, hi, hi, lo }, @splat(inner), normal);
+        if (portal or !mobile) face(s.b, surface, frame, .{ t, r, profile(s, next, sign, c, outer), profile(s, k, sign, c, outer) }, s.along);
         if (portal) {
             for (both) |edge| {
                 const z = depth + edge * (reach + 0.025);
-                face(s.b, lamp, amber, .{ profile(s, k, sign, z, 0.08), profile(s, k + 1, sign, z, 0.08), profile(s, k + 1, sign, z, -0.105), profile(s, k, sign, z, -0.105) }, s.along.scale(edge));
+                face(s.b, lamp, amber, .{ profile(s, k, sign, z, 0.08), profile(s, next, sign, z, 0.08), profile(s, next, sign, z, -0.105), profile(s, k, sign, z, -0.105) }, s.along.scale(edge));
             }
-            face(s.b, concrete, steel, .{ profile(s, k, sign, a, outer), profile(s, k + 1, sign, a, outer), profile(s, k + 1, sign, c, outer), profile(s, k, sign, c, outer) }, normal.neg());
+            face(s.b, concrete, steel, .{ profile(s, k, sign, a, outer), profile(s, next, sign, a, outer), profile(s, next, sign, c, outer), profile(s, k, sign, c, outer) }, normal.neg());
+        }
+    }
+}
+
+fn lining(s: Site, bays: usize) void {
+    const end = f(bays) * 9 - 4.5;
+    for (both) |sign| {
+        for (0..cross_section.len - 1) |k| {
+            const next = k + 1;
+            const pts = [4]V{ profile(s, k, sign, -4.5, 0), profile(s, k, sign, end, 0), profile(s, next, sign, end, 0), profile(s, next, sign, -4.5, 0) };
+            const lo = wallNormal(s, k, sign);
+            const hi = wallNormal(s, next, sign);
+            const lower = cross_section[k].color;
+            const upper = cross_section[next].color;
+            s.b.style = .{ .layer = if (k == 1) panel else concrete };
+            s.b.shadedQuad(pts, .{ lo, lo, hi, hi }, .{ lower, lower, upper, upper }, lo);
+            s.b.style = .{ .layer = concrete };
+            s.b.shadedQuad(pts, .{ lo.neg(), lo.neg(), hi.neg(), hi.neg() }, @splat(steel), lo.neg());
         }
     }
 }
 
 fn vault(s: Site, bay: usize) void {
-    const tones = [_]Rgb{ .{ 44, 36, 41 }, .{ 109, 75, 61 }, .{ 174, 119, 79 }, .{ 147, 89, 51 }, .{ 106, 63, 44 }, .{ 184, 108, 54 }, .{ 153, 88, 46 }, .{ 54, 41, 44 } };
     for (both) |sign| {
-        for (0..cross_section.len - 1) |k| {
-            const a = profile(s, k, sign, -4.5, 0);
-            const c = profile(s, k, sign, 4.5, 0);
-            const d = profile(s, k + 1, sign, 4.5, 0);
-            const e = profile(s, k + 1, sign, -4.5, 0);
-            const normal = e.sub(a).cross(s.along).normalize().scale(-sign);
-            shade(s.b, if (k == 1) panel else concrete, .{ a, c, d, e }, normal, tones[k], tones[k + 1]);
-            face(s.b, concrete, steel, .{ a, c, d, e }, normal.neg());
-        }
         rib(s, sign, -4.5, bay == 0);
         if (bay == 19) rib(s, sign, 4.5, true);
         s.flank(metal, ink, .{ 99, 68, 54 }, sign * 11.69, 1.46, 0, 0.32, 8.96);
@@ -645,7 +688,14 @@ pub fn build(b: *B, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f32) voi
     if (330 >= x0 and 330 < x1) {
         for (0..20) |i| {
             const z = -85.5 + f(i) * 9;
-            if (tile.owns(330, z)) vault(.{ .b = b, .at = v(330, 3, z), .right = v(1, 0, 0), .along = v(0, 0, 1) }, i);
+            if (!tile.owns(330, z)) continue;
+            const site: Site = .{ .b = b, .at = v(330, 3, z), .right = v(1, 0, 0), .along = v(0, 0, 1) };
+            if (i == 0 or !tile.owns(330, z - 9)) {
+                var bays: usize = 1;
+                while (i + bays < 20 and tile.owns(330, z + f(bays) * 9)) bays += 1;
+                lining(site, bays);
+            }
+            vault(site, i);
         }
     }
     const n = route.samples.len;

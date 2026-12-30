@@ -1770,8 +1770,8 @@ pvs/islands.bin
 textures/islands_ground.png
 textures/terrain/rock_limestone_a.jpg
 textures/terrain/rock_limestone_n.jpg
-textures/terrain/forest_meadow_a.jpg
-textures/terrain/forest_grass_n.jpg
+textures/terrain/grass_a.jpg
+textures/terrain/grass_n.jpg
 textures/terrain/sand_a.jpg
 textures/terrain/sand_n.jpg
 sky/harbour_noon.jpg

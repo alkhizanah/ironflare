@@ -1177,7 +1177,9 @@ fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
     var speed: f32 = 0;
     if (t.n > 0) {
         const old = t.points[1];
-        if (old.hilt.distance(b.hilt) > 1.15) {
+        const prior_axis = old.tip.sub(old.hilt).normalize();
+        const next_axis = tip.sub(b.hilt).normalize();
+        if (old.hilt.distance(b.hilt) > 1.15 or prior_axis.dot(next_axis) < -0.75) {
             t.n = 0;
         } else {
             const travel = tip.sub(b.hilt).distance(old.tip.sub(old.hilt));
@@ -1453,14 +1455,27 @@ fn curve(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) Vec3 {
 fn drawTrail(t: *const Trail, held: bool) void {
     if (t.n < 2) return;
 
-    var quads: usize = 0;
-    for (t.points[0 .. t.n - 1], t.points[1..t.n]) |p, q| {
-        const distance = p.tip.distance(q.tip);
-        quads += @intFromFloat(std.math.clamp(distance / (if (lean) @as(f32, 0.14) else 0.07), 1, 10));
-    }
+    const head = t.points[0];
+    const blade = head.tip.distance(head.hilt);
+    const depth = head.tip.sub(seen.eye).dot(seen.forward);
+    const reach = @min(blade, depth * @as(f32, if (held) 0.62 else 0.48));
+    if (reach < 0.04) return;
 
-    const veil = smooth(8, 16, @floatFromInt(quads));
-    const count = if (veil > 0) (quads - 1) / 2 else @max(1, quads - 1);
+    var distance: [trail_points]f32 = undefined;
+    distance[0] = 0;
+    var end: usize = 0;
+    var quads: usize = 0;
+    while (end + 1 < t.n and distance[end] < reach) {
+        const delta = t.points[end].tip.distance(t.points[end + 1].tip);
+        quads += @intFromFloat(std.math.clamp(delta / (if (lean) @as(f32, 0.14) else 0.07), 1, 10));
+        distance[end + 1] = distance[end] + delta;
+        end += 1;
+    }
+    const span = @min(reach, distance[end]);
+    if (span < 0.004) return;
+    const veil = smooth(12, 20, @floatFromInt(quads));
+    const count = @min(if (lean) @as(usize, 10) else 18, if (veil > 0) (quads - 1) / 2 else @max(1, quads - 1));
+    var i: usize = 0;
     var last: [2]Vec3 = undefined;
     var fringe: [2]Vec3 = undefined;
     var last_light: Ink = undefined;
@@ -1468,31 +1483,35 @@ fn drawTrail(t: *const Trail, held: bool) void {
     var last_u: f32 = 0;
     for (0..count + 1) |j| {
         const long = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(count));
-        const sample = long * @as(f32, @floatFromInt(t.n - 1));
-        const i = @min(t.n - 2, @as(usize, @intFromFloat(sample)));
-        const f = sample - @as(f32, @floatFromInt(i));
+        const sample = long * span;
+        while (i + 1 < end and distance[i + 1] < sample) i += 1;
+        const f = math.clamp01((sample - distance[i]) / @max(1e-6, distance[i + 1] - distance[i]));
         const p0 = t.points[i -| 1];
         const p1 = t.points[i];
         const p2 = t.points[i + 1];
         const p3 = t.points[@min(i + 2, t.n - 1)];
-        const tip = curve(p0.tip, p1.tip, p2.tip, p3.tip, f);
         const hilt = curve(p0.hilt, p1.hilt, p2.hilt, p3.hilt, f);
+        const axis_at = curve(p0.tip, p1.tip, p2.tip, p3.tip, f).sub(hilt).normalize();
+        const tip = hilt.add(axis_at.scale(blade));
+        const travel = head.tip.distance(tip) / reach;
+        const visible = smooth(0.14, 0.42, tip.sub(seen.eye).dot(seen.forward)) * (1 - smooth(0.7, 1, travel));
         const u = math.clamp01((p1.born + (p2.born - p1.born) * f) / t.stay);
         const wide = t.wide * (1 - 0.76 * long);
         const fade = (1 - u * u) * (1 - long * (0.57 + 0.43 * long));
         const pulse = (1 - smooth(0.012, 0.102, t.contact.age)) * t.contact.strength;
         const speed = std.math.lerp(p1.speed, p2.speed, f);
-        const a = fade * (0.94 * speed + (1 - 0.87 * speed) * pulse);
+        const a = visible * fade * (0.94 * speed + (1 - 0.87 * speed) * pulse);
         const edge = tip.lerp(hilt, 0.022 + 0.048 * long * long);
         const p = [2]Vec3{ edge, tip.lerp(hilt, wide) };
         const tone = mix3(t.tint, hot_white, 0.42 * pulse);
         const ink: Ink = .{ .tint = tone, .gain = veil * a * 0.84, .hot = veil * a * 0.23, .cover = veil * a * t.thick, .held = held };
         const tangent = p2.tip.sub(p0.tip).lerp(p3.tip.sub(p1.tip), f);
         const radial = edge.sub(seen.eye);
-        const half = @max(0.073, radial.length() * 0.016) * (1 - 0.87 * long);
+        const half = @max(0.045, radial.length() * 0.013) * (1 - 0.87 * long);
         const axis = tangent.cross(radial).normalize().scale(half);
         const strip = [2]Vec3{ edge.sub(axis), edge.add(axis) };
-        const light: Ink = .{ .tint = tone, .gain = a, .hot = a * t.hot, .cover = a * 0.58, .held = held };
+        const strength = a * (0.72 + 0.28 * pulse);
+        const light: Ink = .{ .tint = tone, .gain = strength, .hot = strength * t.hot, .cover = strength * 0.58, .held = held };
         if (j > 0) {
             if (veil > 0) mixed(if (pulse > 0.05) cells.current else cells.trail, .{ last[0], p[0], p[1], last[1] }, .{ last_u, 0, long, 1 }, last_ink, ink);
             mixed(cells.filament, .{ fringe[0], strip[0], strip[1], fringe[1] }, .{ last_u, 0, long, 1 }, last_light, light);

@@ -3419,6 +3419,7 @@ fn session(ui_dir: []const u8) bool {
         renderer.fxaa = false;
         renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
 
+        render.headlights(&renderer, &game, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });
         jetmode.prepass(if (target) |rt| rt.texture.width else rl.GetRenderWidth(), if (target) |rt| rt.texture.height else rl.GetRenderHeight());
 
         const boxed = playing and !render.clean_shot and !net.dialogUp() and !bench.screen and render.skip & (128 | 262144) == 0 and hud.scopeFilled(&game);

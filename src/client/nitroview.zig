@@ -693,6 +693,10 @@ pub fn heroWanted() bool {
     return smear_level > 0 or burst_level > 0 or smear_since < 3.6;
 }
 
+pub fn cruiseMotion() bool {
+    return racing and nitro.skip & (8192 | 16384) == 0 and !heroWanted();
+}
+
 fn smearing() bool {
     return smear_level > 0 or speed_level > 0;
 }
@@ -1012,7 +1016,7 @@ fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: 
     const live = burst_level;
     const peak = smoothstep(0.05, 0.3, since) * (1 - 0.35 * smoothstep(0.7, 1.7, since));
     const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
-    const calm = speed_level * 0.85 * calm_cap;
+    const calm = if (@import("gfx.zig").depth_motion) 0 else speed_level * 0.85 * calm_cap;
     const level = if (smear_on) @max(strong, calm) else 0;
     const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
     const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;

@@ -157,6 +157,9 @@ fn brawl(g: *const Game, v: theme.View, cam: rl.Camera3D) void {
     theme.round(.{ .x = v.cx() - wide / 2, .y = v.top, .width = wide, .height = v.sp(40) }, v.sp(12), theme.fade(kit.navy, 0.72));
     theme.center(theme.bold, text, v.cx(), v.top + v.sp(20), size, kit.cream);
 
+    const eye: math.Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const labels = @import("labelstack.zig");
+    var stack: labels.Stack = .{};
     for (&m.fighters, 0..) |*f, i| {
         const slot: u8 = @intCast(i);
 
@@ -166,7 +169,11 @@ fn brawl(g: *const Game, v: theme.View, cam: rl.Camera3D) void {
         const p = spot(cam, o.pos.add(.{ .y = 2.05 })) orelse continue;
         const lock = m.fighters[swordmode.you].foe == slot;
         const bw = v.sp(if (lock) 92 else 64);
-        const bar: rl.Rectangle = .{ .x = p.x - bw / 2, .y = p.y, .width = bw, .height = v.sp(7) };
+        if (p.x < 0 or p.x > v.w or p.y < 0 or p.y > v.h or !labels.visible(eye, o.pos.add(.{ .y = 1.38 }))) continue;
+        const top = if (lock) v.sp(25) else 0;
+        const wide_bar = if (lock) @max(bw, theme.measure(theme.bold, nameOf(g, slot), v.fs(17))) else bw;
+        const box = stack.place(.{ .x = p.x - wide_bar / 2, .y = p.y - top, .width = wide_bar, .height = top + v.sp(if (lock) 14 else 7) }, v.sp(4), 3) orelse continue;
+        const bar: rl.Rectangle = .{ .x = p.x - bw / 2, .y = box.y + top, .width = bw, .height = v.sp(7) };
 
         theme.round(bar, bar.height / 2, theme.fade(kit.navy, 0.72));
         part(bar, 0, math.clamp01(f.hp / rules.max_hp), false, kit.red);

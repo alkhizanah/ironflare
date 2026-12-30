@@ -50,7 +50,7 @@ const Material = enum {
         return switch (m) {
             .grass => 0.76,
             .forest_grass => 0.8,
-            .forest_meadow => if (shared.maps.forest.hour == .day or shared.terrain.current == .islands) 1 else 0.7,
+            .forest_meadow => if (shared.maps.forest.hour == .day) 1 else 0.7,
             .forest_lawn => 0.93,
             .forest_turf => if (shared.maps.forest.hour == .day or shared.terrain.current == .forest_race) 0.95 else 0.62,
             .snow => 0.64,
@@ -80,8 +80,7 @@ const Material = enum {
             .forest_race_rock => if (shared.maps.forest_race.dusk) .{ 0.285, 0.2843, 0.2772 } else if (shared.maps.forest_race.noon) .{ 0.3832, 0.3822, 0.3726 } else .{ 0.255, 0.2543, 0.248 },
             .forest_rock, .forest_crag => .{ 0.186, 0.1855, 0.184 },
             .forest_turf, .forest_lawn => if (shared.terrain.current == .forest and shared.maps.forest.hour == .day) .{ 0.3775, 0.4282, 0.205 } else .{ 0.3775, 0.4282, 0.1893 },
-            .forest_meadow => if (shared.terrain.current == .islands) .{ 0.328, 0.3725, 0.1647 } else .{ 0.3775, 0.4282, 0.1893 },
-            .grass, .forest_grass => .{ 0.3775, 0.4282, 0.1893 },
+            .grass, .forest_grass, .forest_meadow => .{ 0.3775, 0.4282, 0.1893 },
             .snow => .{ 0.7806, 0.7865, 0.79 },
             .forest_race_wall => .{ 0.5, 0.5, 0.44 },
             .alpine_snow, .alpine_track => .{ 0.7197, 0.7348, 0.7548 },
@@ -132,7 +131,7 @@ fn setFor(map: shared.terrain.Map) Set {
         .battle_fjord => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.36, .rock_tile = 15, .rock_normal = 0.8, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 0.08 }, .even = .{ 0, 0, 0, 0.35 }, .steep = .{ 0.45, 0.66 }, .crunch = 1.6 },
         .desert => .{ .rock = .frontier_cliff, .grass = .frontier_dust, .dirt = .frontier_dust, .sand = .frontier_dust, .snow = .frontier_dust, .rock_tile = 14.25, .ground_tile = 2.45, .keep = 0.02, .rock_normal = if (shared.maps.desert.rain) 0.26 else 0.3, .ground_normal = 0.83, .grey_rock = 1, .scree = 1, .macro_mix = 0.27 },
         .desert_race => .{ .rock = .frontier_racewall, .grass = .frontier_sand, .dirt = .frontier_sand, .sand = .frontier_sand, .snow = .frontier_sand, .rock_tile = 6.5, .ground_tile = 8, .even = .{ 0, 0, 0, 1 } },
-        .islands => .{ .rock = .rock_limestone, .grass = .forest_meadow, .dirt = .forest_meadow, .sand = .sand, .snow = .sand, .scree = 2, .ground_tile = 2.1, .ground_normal = 1.0, .macro_mix = 0.6 },
+        .islands => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .grass, .sand = .sand, .snow = .sand, .scree = 2, .ground_tile = 2.1, .ground_normal = 1.0, .macro_mix = 0.6 },
         // A racing cut exposes the same fractured stone through the scree.
         // Reuse layer zero on the aprons instead of the smooth dirt tile.
         .forest_race => .{ .rock = .forest_race_rock, .grass = if (shared.maps.forest_race.noon) .forest_turf else .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 17, .ground_tile = 3.6, .keep = 0.12, .rock_normal = 0.70, .grey_rock = 1, .ground_normal = if (shared.maps.forest_race.noon) 1.2 else 0.65, .macro_mix = if (shared.maps.forest_race.noon) 0.9 else 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },

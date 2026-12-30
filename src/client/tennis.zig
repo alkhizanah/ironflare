@@ -797,12 +797,7 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
 
 fn pointEffects(g: *Game, at: Vec3, l: [2]f32) void {
     state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
-    const burst = at.add(.{ .y = 0.15 });
-
-    g.explosions.spawn(.{ .pos = burst, .radius = blast, .life = 1.8, .total = 1.8 });
-    g.scorch(burst, blast, @import("energy.zig").bullet);
-    g.feelBlast(burst, blast);
-    g.blastShake(burst, blast);
+    g.feelBlast(at, 1.2);
 }
 
 pub const Give = struct { strings: f32 = 0, frame: f32 = 0 };

@@ -133,20 +133,24 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const gap = 8 * u;
     const high: f32 = 32 * u;
     const total = each * @as(f32, @floatFromInt(list.len)) + gap * @as(f32, @floatFromInt(list.len - 1));
-    const y = if (mobile) @max(h * 0.135, touch.besidePause(w, h).y * 1.5 + gap) else h - 65 * u - high;
+    const stacked = battle.active() and !mobile and !air.flying() and ships.seat == null and samtruck.seat == null;
     const scope = if (mobile or theme.pad_live) null else battlescope.hint(g);
-    const scope_width = 202 * u;
-    var x = if (scope != null) @max(376 * u, (w - total - gap - scope_width) / 2) else (w - total) / 2;
+    const scope_width = if (stacked) each else 202 * u;
+    const rows: f32 = @floatFromInt(list.len + @as(usize, @intFromBool(scope != null)));
+    const bottom = if (stacked and battle.openingHints()) h - 112 * u else h - 22 * u;
+    const y = if (mobile) @max(h * 0.135, touch.besidePause(w, h).y * 1.5 + gap) else if (stacked) bottom - (high + gap) * rows + gap else h - 65 * u - high;
+    var x = if (stacked) w - each - 22 * u else if (scope != null) @max(376 * u, (w - total - gap - scope_width) / 2) else (w - total) / 2;
+    var row_y = y;
 
     for (list, 0..) |k, n| {
-        tile(font, x, y, each, high, u, k, loadOf(g, n), mobile);
-        x += each + gap;
+        tile(font, x, row_y, each, high, u, k, loadOf(g, n), mobile);
+        if (stacked) row_y += high + gap else x += each + gap;
     }
 
     if (scope) |label| {
-        ui.card(x, y, scope_width, high, 1);
-        const key = ui.keycap(font, "N / Middle click", x + 10 * u, y + 5 * u, 15 * u, 1);
-        ui.text(font, label, x + key + 18 * u, y + 7 * u, 18 * u, if (battlescope.active()) amber else ui.white);
+        ui.card(x, row_y, scope_width, high, 1);
+        const key = ui.keycap(font, "N / Middle click", x + 10 * u, row_y + 5 * u, 15 * u, 1);
+        ui.text(font, label, x + key + 18 * u, row_y + 7 * u, 18 * u, if (battlescope.active()) amber else ui.white);
     }
 
     if (line_left <= 0) return;
@@ -155,7 +159,7 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{line[0..line_len]}, 0) catch return;
     const size = 24 * u;
     const wide = ui.width(font, text, size);
-    const box = if (mobile) y + high + gap else y - 50 * u;
+    const box = if (mobile) y + high + gap else if (stacked) h * 0.24 else y - 50 * u;
 
     ui.card((w - wide) / 2 - 14 * u, box, wide + 28 * u, 42 * u, 1);
     ui.text(font, text, (w - wide) / 2, box + 9 * u, size, amber);

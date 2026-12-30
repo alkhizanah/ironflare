@@ -418,6 +418,52 @@ fn makeMolten() rl.Texture2D {
     return tex;
 }
 
+fn strikeTexel(kind: surface.Material, x: f32, y: f32) rl.Color {
+    const noise = @import("nitrofx.zig").valueNoise;
+    const u = x * 0.5 + 0.5;
+    const v = y * 0.5 + 0.5;
+    const r = @sqrt(x * x + y * y);
+    const fade = ease((0.96 - r) * 6);
+    const grain = noise(31 * u, 31 * v, 31);
+    const grit = noise(11 * u, 11 * v, 11);
+    const chip = r + 0.14 * (grit - 0.5) + 0.065 * (grain - 0.5);
+    const core = ease((0.19 - chip) * 22);
+
+    switch (kind) {
+        .glass => {
+            const angle = std.math.atan2(y, x) / std.math.tau + 0.5;
+            const arm = angle * 9 + 0.65 * noise(angle * 9, 0.5, 9);
+            const reach = 0.52 + 0.42 * noise(angle * 9, 4.5, 9);
+            const cut = arm + (grit - 0.5) * 0.18 + (grain - 0.5) * 0.05;
+            const line = ease(1 - @abs(cut - @round(cut)) * (6 + 32 * r));
+            const fork = cut + 1.3 * @max(0, r - 0.35);
+            const vein = ease(1 - @abs(fork - @round(fork)) * (9 + 32 * r));
+            const web = ease(1 - @abs(chip - 0.27) * 37) * ease((grit - 0.28) * 5);
+            const cracks = @max(line, @max(vein * 0.66, web * 0.72)) * ease((reach - r) * 8);
+            const ice = @max(cracks, core * (0.25 + 0.72 * grain));
+            return .{ .r = 183, .g = 226, .b = 238, .a = byte(ice * fade * 0.91) };
+        },
+        .wood => {
+            const fiber = noise(48 * u, 4 * v, 48);
+            const split = @abs(x + 0.045 * (grit - 0.5)) + 0.18 * @abs(y);
+            const tear = ease((0.17 + 0.15 * fiber - split) * 16) * ease((0.46 + 0.43 * fiber - @abs(y)) * 8);
+            const light = (0.62 + 0.31 * fiber) * (1 - 0.88 * core);
+            return .{ .r = byte(light), .g = byte(0.71 * light), .b = byte(0.43 * light), .a = byte(@max(core, tear * (0.45 + 0.54 * fiber)) * fade) };
+        },
+        .metal => {
+            const bevel = ease(1 - @abs(chip - 0.23) * 14);
+            const flash = bevel * (0.12 + 0.75 * ease(0.5 + 2.8 * y - x));
+            const light = 0.095 + flash;
+            return .{ .r = byte(light), .g = byte(light * 0.98), .b = byte(light * 0.92), .a = byte(@max(core, @max(bevel * 0.91, 0.38 * ease((0.52 - chip) * 4))) * fade) };
+        },
+        .concrete => {
+            const grit_edge = ease((0.47 + 0.48 * (grit - 0.5) + 0.23 * (grain - 0.5) - r) * 16);
+            const light = (0.32 + 0.46 * grain + 0.13 * grit) * (1 - 0.84 * core);
+            return .{ .r = byte(light), .g = byte(light * 0.94), .b = byte(light * 0.84), .a = byte(@max(core, grit_edge * (0.32 + 0.59 * grain)) * fade) };
+        },
+    }
+}
+
 fn makeBurnt() rl.Texture2D {
     const n = 256;
     const noise = @import("nitrofx.zig").valueNoise;
@@ -426,6 +472,16 @@ fn makeBurnt() rl.Texture2D {
 
     for (0..n) |j| {
         for (0..n * 2) |i| {
+            if (i < n) {
+                const side = n / 2;
+                const kind: surface.Material = @fromBackingInt(@as(u2, @intCast(i / side + 2 * (j / side))));
+                const x = (@as(f32, @floatFromInt(i % side)) + 0.5) * (@as(f32, 2.0) / side) - 1;
+                const y = (@as(f32, @floatFromInt(j % side)) + 0.5) * (@as(f32, 2.0) / side) - 1;
+
+                rl.ImageDrawPixel(&image, @intCast(i), @intCast(j), strikeTexel(kind, x, y));
+                continue;
+            }
+
             const u = (@as(f32, @floatFromInt(i % n)) + 0.5) / n;
             const w = (@as(f32, @floatFromInt(j)) + 0.5) / n;
             const x = u * 2 - 1;
@@ -436,23 +492,12 @@ fn makeBurnt() rl.Texture2D {
             const rays = noise(turn * 9, 2.5, 9) * 0.4 + noise(turn * 27, 0.5, 27) * 0.35 + noise(turn * 71, 4.5, 71) * 0.25;
             const rest = std.math.clamp((0.98 - away) * 8, 0, 1);
 
-            if (i >= n) {
-                const core = ease((0.62 - away + (grain - 0.5) * 0.35) / 0.42);
-                const spray = std.math.clamp((0.35 + 0.85 * rays - away) / 0.5, 0, 1) * (0.25 + 1.1 * rays) * (0.35 + 0.9 * grain);
-                const soot = @min(0.94, @max(core * (0.62 + 0.45 * grain), spray));
-                const shade = 0.02 + 0.13 * away * grain;
+            const core = ease((0.62 - away + (grain - 0.5) * 0.35) / 0.42);
+            const spray = std.math.clamp((0.35 + 0.85 * rays - away) / 0.5, 0, 1) * (0.25 + 1.1 * rays) * (0.35 + 0.9 * grain);
+            const soot = @min(0.94, @max(core * (0.62 + 0.45 * grain), spray));
+            const shade = 0.02 + 0.13 * away * grain;
 
-                rl.ImageDrawPixel(&image, @intCast(i), @intCast(j), .{ .r = byte(shade), .g = byte(shade * 0.88), .b = byte(shade * 0.76), .a = byte(soot * rest) });
-
-                continue;
-            }
-
-            const soot = std.math.clamp((0.42 + 0.5 * rays - away) / 0.62, 0, 1) * (0.5 + 0.7 * grain);
-            const hole = std.math.clamp((0.24 + 0.07 * grain - away) * 14, 0, 1);
-            const rim = std.math.clamp(1 - @abs(away - 0.33 - 0.05 * grain) * 14, 0, 1);
-            const shade = 0.12 + 0.4 * rim * (0.5 + 0.5 * grain);
-
-            rl.ImageDrawPixel(&image, @intCast(i), @intCast(j), .{ .r = byte(shade * (1 - hole)), .g = byte(shade * 0.93 * (1 - hole)), .b = byte(shade * 0.86 * (1 - hole)), .a = byte(@max(hole, @min(1, soot * 1.15)) * rest) });
+            rl.ImageDrawPixel(&image, @intCast(i), @intCast(j), .{ .r = byte(shade), .g = byte(shade * 0.88), .b = byte(shade * 0.76), .a = byte(soot * rest) });
         }
     }
 
@@ -510,11 +555,13 @@ fn singe(fx: Fx, m: game_mod.Mark, eye: Vec3, away: f32, col: [3]f32, alpha: f32
     const side = m.axes();
     const count = m.across();
     const peel = if (away < peel_far) m.skin() else null;
-    const near: f32 = if (peel != null) 0.015 else if (m.big) 0.1 else 0.03;
+    const near: f32 = if (peel != null) 0.015 else if (m.big) 0.1 else 0.002;
     const closer = 1 - @min(0.6, (near + 0.004 * away) / @max(0.1, away));
-    const lift = n.scale(0.006 + 0.001 * away);
+    const lift = n.scale(if (m.big) 0.006 + 0.001 * away else 0.001 + 0.0003 * away);
     const whole = fx.burnt.id == fx.molten.id;
-    const sheet: Sheet = .{ .size = m.size, .half = if (whole) 1 else 0.5, .from = if (m.big and !whole) 0.5 else 0, .base = eye.add(m.pos.add(lift).sub(eye).scale(closer)), .side = .{ side[0].scale(closer), side[1].scale(closer) }, .normal = n.scale(closer), .reach = m.reach(), .col = .{ @intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]) }, .alpha = std.math.clamp(alpha, 0, 1) * 255 };
+    const tile = @backingInt(m.material);
+    const uv: [4]f32 = if (whole) .{ 0, 0, 1, 1 } else if (m.big) .{ 0.5, 0, 0.5, 1 } else .{ if (tile & 1 != 0) 0.25 else 0, if (tile & 2 != 0) 0.5 else 0, 0.25, 0.5 };
+    const sheet: Sheet = .{ .size = m.size, .uv = uv, .base = eye.add(m.pos.add(lift).sub(eye).scale(closer)), .side = .{ side[0].scale(closer), side[1].scale(closer) }, .normal = n.scale(closer), .reach = m.reach(), .col = .{ @intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]) }, .alpha = std.math.clamp(alpha, 0, 1) * 255 };
 
     rlgl.rlSetTexture(fx.burnt.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
@@ -535,8 +582,7 @@ fn singe(fx: Fx, m: game_mod.Mark, eye: Vec3, away: f32, col: [3]f32, alpha: f32
 
 const Sheet = struct {
     size: f32,
-    half: f32,
-    from: f32,
+    uv: [4]f32,
     base: Vec3,
     side: [2]Vec3,
     normal: Vec3,
@@ -549,7 +595,7 @@ const Sheet = struct {
         const fade = std.math.clamp(2 - 2 * @abs(spot[2]) / s.reach, 0, 1);
 
         rlgl.rlColor4ub(s.col[0], s.col[1], s.col[2], @intFromFloat(s.alpha * fade));
-        rlgl.rlTexCoord2f(s.from + (spot[0] / s.size + 0.5) * s.half, spot[1] / s.size + 0.5);
+        rlgl.rlTexCoord2f(s.uv[0] + (spot[0] / s.size + 0.5) * s.uv[2], s.uv[1] + (spot[1] / s.size + 0.5) * s.uv[3]);
         rlgl.rlVertex3f(at.x, at.y, at.z);
     }
 };
@@ -750,7 +796,7 @@ fn propDiscs() void {
             const c = p.at.add(rx.scale(p.r)).add(rz.scale(p.r));
             const e = p.at.sub(rx.scale(p.r)).add(rz.scale(p.r));
 
-            rlgl.rlSetTexture(dronecrash.whirlTexture().id);
+            rlgl.rlSetTexture(dronecrash.whirlTexture(d.mounted).id);
             rlgl.rlBegin(rlgl.RL_QUADS);
             rlgl.rlColor4ub(255, 255, 255, byte(@min(1, d.whirl * 1.4)));
             rlgl.rlTexCoord2f(0, 1);
@@ -1923,9 +1969,10 @@ fn tracer(fx: Fx, v: View, t: game_mod.Tracer) void {
     const a = t.from.add(way.scale(tail));
     const b = t.from.add(way.scale(head));
 
-    streak(fx, v, a, b, 0.05, .{ 255, 200, 110 }, 0.55);
-    streak(fx, v, a.add(way.scale((head - tail) * 0.5)), b, 0.022, .{ 255, 250, 230 }, 0.95);
-    streak(fx, v, t.from, b, 0.03, .{ 200, 200, 200 }, (1 - k) * 0.12);
+    const scale = std.math.clamp(@min(a.distance(v.eye), b.distance(v.eye)) * 0.32, 0.12, 1);
+    streak(fx, v, a, b, 0.028 * scale, .{ 255, 200, 110 }, 0.44);
+    streak(fx, v, a.add(way.scale((head - tail) * 0.5)), b, 0.011 * scale, .{ 255, 250, 230 }, 0.8);
+    streak(fx, v, t.from, b, 0.017 * scale, .{ 200, 200, 200 }, (1 - k) * 0.075);
 }
 
 fn shatter(fx: Fx, v: View, sh: game_mod.Impact) void {
@@ -1950,21 +1997,33 @@ fn shatter(fx: Fx, v: View, sh: game_mod.Impact) void {
 fn hit(fx: Fx, v: View, im: game_mod.Impact) void {
     if (energy.of(im.gun)) |style| return ember(fx, v, im, style);
 
-    const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
+    const seconds = @max(0, im.initial_life - im.life);
+    if (seconds >= 0.115) return;
+
     const seed = im.seed * 97.0;
+    const t = seconds / 0.115;
+    const glass = im.material == .glass;
+    const tint: [3]f32 = if (glass) .{ 170, 222, 255 } else .{ 255, 199, 109 };
+    const visible = ease((im.pos.distance(v.eye) - 0.14) / 0.86);
+    const hot = (1 - ease(seconds * 30)) * (0.12 + 0.48 * visible);
 
-    if (age < 0.2) {
-        const k = age / 0.2;
+    if (hot > 0.003) sprite(fx, v, im.pos.add(im.normal.scale(0.004)), 0.088, tint, hot);
 
-        sprite(fx, v, im.pos, 0.25 + k * 0.15, .{ 255, 220, 150 }, (1 - k) * 0.9);
+    const count: usize = switch (im.material) {
+        .metal => 6,
+        .wood => 2,
+        else => 4,
+    };
+    for (0..count) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const raw = dir(seed, fi);
+        const d = raw.add(im.normal.scale(0.24 - @min(0, raw.dot(im.normal)) * 1.4));
+        const speed = (2.1 + hash(seed, fi + 3) * 3.4) * (0.2 + 0.8 * visible);
+        const at = im.pos.add(d.scale((seconds + 0.006) * speed)).add(.{ .y = -4.9 * seconds * seconds });
+        const tail = at.sub(d.scale(@min(seconds + 0.004, 0.022) * speed)).add(.{ .y = seconds * 0.19 });
+        const alpha = (1 - t) * (0.25 + 0.6 * visible);
 
-        for (0..6) |i| {
-            const fi: f32 = @floatFromInt(i);
-            const d = dir(seed, fi);
-            const at = im.pos.add(d.scale(k * (0.4 + hash(seed, fi + 3) * 0.6))).add(.{ .y = -k * k * 0.3 });
-
-            sprite(fx, v, at, 0.05, .{ 255, 200, 120 }, (1 - k) * 1.2);
-        }
+        ribbon(fx, v, at, tail, 0.008, 0.001, tint, alpha, 0);
     }
 }
 
@@ -2183,28 +2242,29 @@ pub fn dust(fx: Fx, v: View, g: *const game_mod.Game) void {
             continue;
         }
 
-        const age = std.math.clamp(1 - im.life / 1.6, 0, 1);
-        const seed = im.seed * 53.0;
+        const age = @max(0, im.initial_life - im.life) / 0.46;
+        if (age >= 1 or im.material == .glass or im.material == .metal) continue;
 
-        for (0..4) |i| {
+        const seed = im.seed * 53.0;
+        const visible = ease((im.pos.distance(v.eye) - 0.18) / 1.3);
+        for (0..3) |i| {
             const fi: f32 = @floatFromInt(i);
             const d = dir(seed, fi);
-            const at = im.pos.add(d.scale(0.12 + age * 0.35)).add(.{ .y = age * 0.4 });
+            const at = im.pos.add(d.scale(0.022 + age * 0.13)).add(.{ .y = age * 0.15 });
 
-            sprite(fx, v, at, 0.22 + age * 0.55, tint, (1 - age) * (1 - age) * 0.5 * dust_wet);
+            sprite(fx, v, at, 0.085 + age * 0.27, tint, (1 - age) * (1 - age) * 0.24 * dust_wet * visible);
         }
-
-        if (im.normal.length() < 0.5) sprite(fx, v, im.pos, 0.16, .{ 28, 26, 24 }, (1 - age * age) * 0.85);
     }
 }
 
-fn powder(fx: Fx, v: View, s: f32, seed: f32) void {
+fn powder(fx: Fx, v: View, scale: f32, seed: f32) void {
+    const s = 0.4 * scale;
     const m = v.muzzle;
     const f = v.forward;
 
-    sprite(fx, v, m.add(f.scale(0.04)), 0.16 * s, .{ 255, 248, 220 }, 1);
-    sprite(fx, v, m.add(f.scale(0.06)), 0.32 * s, .{ 255, 170, 60 }, 0.75);
-    streak(fx, v, m, m.add(f.scale(0.3 * s)), 0.11 * s, .{ 255, 190, 80 }, 0.9);
+    sprite(fx, v, m.add(f.scale(0.017)), 0.13 * s, .{ 255, 248, 220 }, 0.91);
+    sprite(fx, v, m.add(f.scale(0.025)), 0.3 * s, .{ 255, 170, 60 }, 0.42);
+    streak(fx, v, m, m.add(f.scale(0.3 * s)), 0.072 * s, .{ 255, 190, 80 }, 0.75);
 
     for (0..4) |i| {
         const fi: f32 = @floatFromInt(i);
@@ -2213,7 +2273,7 @@ fn powder(fx: Fx, v: View, s: f32, seed: f32) void {
 
         const reach = 0.06 + hash(seed, fi + 7) * 0.09;
 
-        ribbon(fx, v, m.add(f.scale(0.03)), m.add(f.scale(0.09)).add(out.scale(reach * s)), 0.055, 0.004, .{ 255, 184, 92 }, 0.75, 0);
+        ribbon(fx, v, m.add(f.scale(0.012)), m.add(f.scale(0.04)).add(out.scale(reach * s)), 0.028 * s, 0.002, .{ 255, 184, 92 }, 0.75, 0);
     }
 }
 
@@ -2253,6 +2313,8 @@ fn burstOut(fx: Fx, v: View, glow: f32, time: f32, style: energy.Style) void {
 pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game, on_top: bool) void {
     const glow = g.stream.glow(g.arsenal.current().weapon);
 
+    const powder_left = g.arsenal.flash - (0.05 - 1.0 / 30.0);
+    if (powder_left <= 0 and energy.of(g.arsenal.current().weapon) == null) return;
     if ((g.arsenal.flash <= 0 and glow <= 0.01) or (g.scoped() and (!g.arsenal.spec().look.irons or g.arsenal.spec().class == .sniper))) return;
 
     rlgl.rlDrawRenderBatchActive();
@@ -2268,7 +2330,7 @@ pub fn flashAt(fx: Fx, v: View, g: *const game_mod.Game, on_top: bool) void {
         if (glow > 0.01) burstOut(fx, v, glow, g.time, style);
         if (style.shape == .slug) coils(fx, v, g.stream.since, style);
     } else {
-        powder(fx, v, s, seed);
+        powder(fx, v, s * (0.56 + 0.44 * ease(powder_left * 30)), seed);
     }
 
     rl.EndBlendMode();

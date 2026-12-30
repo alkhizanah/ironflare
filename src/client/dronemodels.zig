@@ -36,7 +36,7 @@ const Art = struct {
     prop_y: f32 = 0,
 };
 
-pub const Drawn = struct { kind: Kind, at: Vec3, b: Basis, spin: f32 = 0, whirl: f32 = 1 };
+pub const Drawn = struct { kind: Kind, at: Vec3, b: Basis, spin: f32 = 0, whirl: f32 = 1, mounted: bool = false };
 
 pub const Rotors = struct { spin: f32 = 0, whirl: f32 = 1, gone: bool = false, armed: bool = true };
 
@@ -692,7 +692,7 @@ pub fn drawMounted(r: *gfx.Renderer, kind: Kind, eye: Vec3, look: Basis, rotors:
     } else drawWith(r, kind, at, b, rotors, 0);
 
     if (!rotors.gone and drawn_count < drawn.len) {
-        drawn[drawn_count] = .{ .kind = kind, .at = at, .b = b, .spin = rotors.spin, .whirl = rotors.whirl };
+        drawn[drawn_count] = .{ .kind = kind, .at = at, .b = b, .spin = rotors.spin, .whirl = rotors.whirl, .mounted = true };
         drawn_count += 1;
     }
 }

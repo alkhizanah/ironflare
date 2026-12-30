@@ -15,13 +15,78 @@ const gpa = std.heap.page_allocator;
 const bunch = 24;
 const cell: f32 = 8;
 const steps: f32 = 65535;
-pub const Spot = struct { t: f32, normal: Vec3 };
+pub const Material = enum(u2) { concrete, metal, wood, glass };
+pub const Spot = struct { t: f32, normal: Vec3, material: ?Material = null };
+
+fn propMaterial(w: Wanted) Material {
+    if (w.group == .tree) return .wood;
+    if (w.group == .car) return .metal;
+
+    if (!shared.props.isNamed(w.kind)) {
+        const name = std.fs.path.stem(w.file);
+        if (std.mem.eql(u8, name, "pane")) return .glass;
+        if (std.mem.eql(u8, name, "fence")) return if (std.mem.startsWith(u8, w.file, "construction/")) .metal else .wood;
+        const timber = [_][]const u8{ "aframe", "barn", "bench", "box", "bridge", "cabin", "chalet", "chest", "cordwood", "crate", "crates", "dead", "deadtree", "dock", "fallen", "firewood", "leanto", "logcabin", "logpile", "logs", "lookout", "outhouse", "pallet", "picnic", "planks", "platform", "porch", "ranger", "refuge", "skirack", "stool", "stump", "table", "timber", "trestle", "trestle_ramp", "trough", "walk", "washhouse", "woodshed" };
+        const steel = [_][]const u8{ "ac", "bikerack", "bollard", "box_blue", "box_green", "box_red", "cannon", "crane", "drum", "drums", "flood", "genset", "gondola", "grate", "guardrail", "guardrail_black", "guardrail_white", "lamp", "lantern", "manhole", "mast", "mixer", "pedbar", "pipe", "pipes", "postbox", "pylon", "rails", "rebar", "rebarmat", "rollup", "rooftank", "scaffold", "scafstack", "shutter", "signal", "silo", "skip", "tank", "tplate", "tubes", "vending", "winch" };
+        for (timber) |key| if (std.mem.eql(u8, name, key)) return .wood;
+        for (steel) |key| if (std.mem.eql(u8, name, key)) return .metal;
+    }
+
+    return switch (w.kind) {
+        .arena_crate_large, .arena_crate_small, .iv_logs, .iv_fence, .iv_stall, .iv_cart, .iv_platform, .mil_pallets, .mil_cable_drum, .int_crate, .sv_bench, .kd_stall_2, .kd_bench, .kd_crate, .kd_box, .kd_fence => .wood,
+        .mil_container_rust, .mil_container_teal, .mil_container_olive, .mil_container_sand, .mil_fueltank, .mil_fence, .mil_mast, .mil_lamp, .mil_drums, .mil_generator, .mil_pipe_rack, .mil_forklift, .mil_light_tower, .mil_wreck, .mil_stairs, .int_truss, .int_gantry, .int_lathe, .int_cnc, .int_compressor, .int_cabinet, .int_shelving, .int_carlift, .int_drum, .int_wallpipes, .int_wallvent, .sv_fuel, .fc_pipebridge, .light_square, .traffic_light => .metal,
+        .prism_glass_pane => .glass,
+        else => .concrete,
+    };
+}
+
+fn inside(at: Vec3, lo: Vec3, hi: Vec3) bool {
+    const e = 0.008;
+    return at.x >= lo.x - e and at.x <= hi.x + e and at.y >= lo.y - e and at.y <= hi.y + e and at.z >= lo.z - e and at.z <= hi.z + e;
+}
+
+pub fn structureMaterial(at: Vec3, normal: Vec3) Material {
+    if (terrain.current == .neon and @abs(normal.y) < 0.2) {
+        for (shared.maps.neon.parts()) |p| {
+            if (!inside(at, p.min, p.max)) continue;
+            const y = at.y - p.min.y;
+            const x = @abs(if (p.face == 0 or p.face == 2) at.x - p.min.x - 2 else at.z - p.min.z - 2);
+            const facing = switch (p.face) {
+                0 => normal.z,
+                1 => normal.x,
+                2 => -normal.z,
+                3 => -normal.x,
+            };
+            switch (p.skin) {
+                .shop, .diner => {
+                    if (facing < 0.9) return .wood;
+                    if (x < 1.75 and y > 0.55 and y < 2.55) return if (@abs(x - 0.58) < 0.035) .metal else .glass;
+                    if (x < 1.95 and y > 0.26 and y < 0.42) return .wood;
+                    if (x < 1.89 and y > 0.41 and y < 2.69) return .metal;
+                },
+                .shutter, .grille, .pipes, .vent, .vending, .rail, .container => return .metal,
+                else => {},
+            }
+        }
+    }
+    for (world.structures) |s| {
+        if (!inside(at, s.min, s.max)) continue;
+        switch (s.tone) {
+            .beam, .wood, .f_wood_pallet, .f_crate => return .wood,
+            .pole, .tank, .rust, .shutter, .f_rail, .f_container_blue, .f_container_red, .f_metal, .f_vault, .f_pipe, .f_pipe_red, .f_barrel, .f_barrel_red, .f_panel => return .metal,
+            else => {},
+        }
+    }
+
+    return .concrete;
+}
 
 const Corners = struct { v: [3]u16 };
 
 const Bunch = struct { lo: [3]u16, hi: [3]u16 };
 
 const Shape = struct {
+    material: ?Material = null,
     lo: Vec3,
     step: Vec3,
     points: [][3]u16,
@@ -78,7 +143,7 @@ const Thing = struct {
     }
 };
 
-const Wanted = struct { kind: shared.props.Kind, file: []const u8, pos: Vec3, yaw: f32, scale: f32 };
+const Wanted = struct { kind: shared.props.Kind, group: shared.props.Group, file: []const u8, pos: Vec3, yaw: f32, scale: f32 };
 
 const Scene = struct {
     block: []align(16) u8 = &.{},
@@ -220,8 +285,8 @@ fn ask() !void {
     const wanted = try gpa.alloc(Wanted, laid.len);
     errdefer gpa.free(wanted);
 
-    for (world.placements, wanted[0..world.placements.len]) |p, *w| w.* = .{ .kind = p.kind, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
-    for (world.scenery, wanted[world.placements.len..]) |p, *w| w.* = .{ .kind = p.kind, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
+    for (world.placements, wanted[0..world.placements.len]) |p, *w| w.* = .{ .kind = p.kind, .group = shared.props.info(p.kind).group, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
+    for (world.scenery, wanted[world.placements.len..]) |p, *w| w.* = .{ .kind = p.kind, .group = shared.props.info(p.kind).group, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
 
     const boxes = try gpa.alloc([2]Vec3, world.structures.len);
     errdefer gpa.free(boxes);
@@ -284,7 +349,9 @@ fn build(o: *Order) !void {
 
                 if (parse(a, bytes.data) catch null) |shape| {
                     slot.value_ptr.* = @intCast(shapes.items.len);
-                    try shapes.append(gpa, shape);
+                    var labelled = shape;
+                    labelled.material = propMaterial(w);
+                    try shapes.append(gpa, labelled);
                 }
             }
         }
@@ -763,7 +830,7 @@ pub fn trace(from: Vec3, way: Vec3, reach: f32) ?Spot {
                     const f = shape.faces[shape.cast(t.turned(from.sub(t.pos)).scale(1 / t.scale), t.turned(way).scale(1 / t.scale), &best) orelse continue];
                     const corner = shape.at(f.v[0]);
 
-                    spot = .{ .t = best, .normal = t.outward(shape.at(f.v[1]).sub(corner).cross(shape.at(f.v[2]).sub(corner))).normalize() };
+                    spot = .{ .t = best, .material = shape.material, .normal = t.outward(shape.at(f.v[1]).sub(corner).cross(shape.at(f.v[2]).sub(corner))).normalize() };
                 }
             }
         }

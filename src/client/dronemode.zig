@@ -571,7 +571,7 @@ pub fn smooth(raw: View, dt: f32) View {
         .pitch = std.math.clamp(rate[1], -6, 6),
         .rush = math.clamp01((state.speed() - 9) / 22),
         .throttle = power,
-        .gain = 1 + (light - 1) * cfg.v.exposure,
+        .gain = 1 + (light - 1) * cfg.v.exposure * 0.5,
         .signal = signal,
     };
 

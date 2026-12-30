@@ -108,7 +108,6 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
 
         if (!net.dialogUp()) {
             dronehud.draw(g, font);
-            cornerFps(w, h, u);
         }
 
         return;
@@ -193,7 +192,7 @@ fn cornerFps(w: f32, h: f32, u: f32) void {
     fpsBadge(@round(if (touch.shown) beside.x else 22 * u), @round(if (touch.shown) beside.y - 17 * u else 22 * u), u);
 }
 
-fn fpsBadge(x: f32, y: f32, u: f32) void {
+pub fn fpsBadge(x: f32, y: f32, u: f32) void {
     var buf: [24]u8 = undefined;
     const measured = rl.GetFPS();
     const refresh = if (@import("assets.zig").mobile or settings.vsync) @import("bench.zig").refresh() else 0;
@@ -1508,6 +1507,15 @@ fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool, ride
     const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) armedKeys(pad, false) orelse (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
     const total = stripWidth(font, u, keys);
     const margin = @as(f32, if (ride != .none) 40 else 22) * u;
+    if (battle.active() and ride == .none) {
+        if (!battle.openingHints()) return;
+        const split = if (total > w * 0.34) (keys.len + 1) / 2 else keys.len;
+        const right = w - margin;
+        const low = h - margin - 38 * u;
+        keyStrip(font, u, right - stripWidth(font, u, keys[0..split]), low, keys[0..split]);
+        if (split < keys.len) keyStrip(font, u, right - stripWidth(font, u, keys[split..]), low - 44 * u, keys[split..]);
+        return;
+    }
 
     keyStrip(font, u, if (wheel) w - margin - total else w / 2 - total / 2, h - margin - 38 * u, keys);
 }
