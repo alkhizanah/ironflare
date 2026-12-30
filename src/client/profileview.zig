@@ -31,7 +31,7 @@ pub const Nav = struct {
 };
 
 const tab_names = [_][:0]const u8{ "Overview", "Character", "Guns" };
-const theatres: [settings.character_count][:0]const u8 = .{ "Street", "Jungle", "Frontier", "Alpine", "Night city", "Industrial", "Coast", "Arctic", "Forest", "Desert" };
+const theatres: [settings.character_count][:0]const u8 = .{ "Street", "Frontier", "Night city", "Industrial", "Coast", "Arctic", "Forest", "Desert" };
 const operator_count = settings.character_count;
 const operator_row = soldier.part_names.len;
 const swatch_count = soldier.swatches.len + 1;
@@ -337,7 +337,7 @@ fn openHint(v: View) void {
 }
 
 fn chosenIn(row: usize) usize {
-    if (row == operator_row) return settings.character;
+    if (row == operator_row) return shared.characters.index(settings.character);
 
     return @min(soldier.swatchOf(settings.outfit(), row), swatch_count - 1);
 }
@@ -377,14 +377,16 @@ fn steer(nav: Nav) void {
 }
 
 fn pickOperator(i: usize) void {
-    if (settings.character == i) return;
+    const id = shared.characters.wire_ids[i];
 
-    settings.character = @intCast(i);
+    if (settings.character == id) return;
+
+    settings.character = id;
     settings.save();
 }
 
 fn pickSwatch(part: usize, swatch: u8) void {
-    const c = &settings.colors[settings.character];
+    const c = &settings.colors[shared.characters.index(settings.character)];
     const next = soldier.withSwatch(c.*, part, swatch);
 
     if (next == c.*) return;
@@ -604,7 +606,7 @@ fn operators(v: View, h: Shell) void {
     frame.text(theme.body, "Operator", strip.x, strip.y - 22 * s + e.dy, 15 * s, strip.width, theme.fade(if (rowFocused(v, operator_row)) kit.flare else kit.muted, e.a));
 
     if (follow) {
-        const at = (w + gap) * @as(f32, @floatFromInt(settings.character));
+        const at = (w + gap) * @as(f32, @floatFromInt(chosenIn(operator_row)));
 
         scroll = @max(@min(scroll, at - w * 0.5 - gap), at + w * 1.5 + gap - strip.width);
         follow = false;
@@ -663,7 +665,7 @@ fn nameCap(s: f32, room: f32) f32 {
 
 fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
     const s = h.s;
-    const on = settings.character == i;
+    const on = settings.character == shared.characters.wire_ids[i];
     const lean = 16 * s;
     const path = frame.chamfer(frame.leaning(r, lean), @splat(9 * s));
     const hover = kit.hovering(r);

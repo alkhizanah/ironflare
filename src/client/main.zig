@@ -956,6 +956,12 @@ fn courtCameraWanted(pad: ?c_int) bool {
     return pausePressed(menu_mod.pauseSlot(0));
 }
 
+fn racketWanted(pad: ?c_int) bool {
+    return rl.IsKeyPressed(rl.KEY_G) or
+        (pad != null and rl.IsGamepadButtonPressed(pad.?, rl.GAMEPAD_BUTTON_LEFT_THUMB)) or
+        pausePressed(menu_mod.pauseSlot(menu_mod.racket_slot));
+}
+
 fn raceRestartWanted(pad: ?c_int) bool {
     if (rl.IsKeyPressed(rl.KEY_L)) return true;
 
@@ -2580,7 +2586,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_SCOPE")) |t| game.scope_level = std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0;
 
     if (std.c.getenv("DF_RELOADAT")) |t| render.force_reload = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
-    if (std.c.getenv("DF_LOOK")) |t| settings.character = @min(settings.character_count - 1, std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0);
+    if (std.c.getenv("DF_LOOK")) |t| settings.character = shared.characters.normalize(std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0);
     const hands_tag = readahead.tag("hands", .{});
 
     if (!game.racing) vmhands.warm();
@@ -2971,6 +2977,7 @@ fn session(ui_dir: []const u8) bool {
 
         const confirm_was = confirm.what != null;
         const on_court = @import("tennis.zig").active();
+        const court_paused = on_court and !playing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !choosing;
 
         if (confirm_was) {
             if (confirm.update(frame_dt, pad.id) == .leave) {
@@ -2978,8 +2985,11 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (on_court and !playing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !choosing and courtCameraWanted(pad.id)) {
+        } else if (court_paused and courtCameraWanted(pad.id)) {
             settings.badminton_third = !settings.badminton_third;
+            settings.save();
+        } else if (court_paused and racketWanted(pad.id)) {
+            settings.cycleRacket(1);
         } else if (!on_court and !game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !choosing and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
@@ -3586,7 +3596,7 @@ fn session(ui_dir: []const u8) bool {
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
             } else if (on_court) {
-                if (!showing_results and !menu.open) menu_mod.pauseButton(0, .camera, if (settings.badminton_third) "FIRST PERSON" else "THIRD PERSON", if (pad.active and pad.id != null) "LB" else "V", menu.t);
+                if (!showing_results and !menu.open) menu_mod.drawBadminton(pad.active and pad.id != null, menu.t);
             } else if (!dronemode.active and !jetmode.active) {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);
             }

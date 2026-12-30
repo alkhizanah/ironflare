@@ -13,9 +13,12 @@ import numba
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from character_ids import roster
+
 ROOT = Path(__file__).resolve().parents[1]
 CAST = ROOT / "src/client/assets/characters"
-NAMES = "mint_cyclist olive_sentinel desert_outlaw blue_summit echo havoc abyss tundra thorn dune".split()
+ROSTER = roster(ROOT)
+NAMES = tuple(ROSTER.values())
 WORLD = 0.95
 NEAR, FAR = 3000, 1048
 STRAPS = 374, 64
@@ -176,9 +179,7 @@ def drape(d, sigma, sink):
 SIZE = 0.86
 TWEAK = {
     "mint_cyclist": {},
-    "olive_sentinel": {},
     "desert_outlaw": {"over": 0.162, "front": 0.142, "tuck": 0.2, "square": 2.0, "even": 22},
-    "blue_summit": {"drop": 0.03, "clear": 0.2, "over": 0.178, "front": 0.142, "tuck": 0.205},
     "echo": {},
     "havoc": {},
     "abyss": {"over": 0.146, "front": 0.13, "chest": -0.085, "lock": 0.11},
@@ -911,7 +912,11 @@ def fitted(name):
 def write_straps(path, shade, rough):
     out = b"DFH1" + struct.pack("<ff", shade, rough)
 
-    for name in NAMES:
+    for slot in range(max(ROSTER) + 1):
+        if slot not in ROSTER:
+            out += bytes(64)
+            continue
+        name = ROSTER[slot]
         _, seat, straps = fitted(name)
         frame = seat.frame()
         joints, weights = four(seat.load[None])

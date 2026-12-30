@@ -21,11 +21,19 @@ const frag =
     \\in vec2 disk;
     \\uniform mat4 mvp;
     \\uniform sampler2D texture0;
-    \\uniform vec4 scene[10];
+    \\uniform vec4 scene[13];
     \\out vec4 finalColor;
+    \\float star(vec2 delta, float pixel) {
+    \\    vec2 a = abs(delta);
+    \\    float ray = min(a.x,a.y) / (0.005 + pixel*0.38);
+    \\    float len = max(a.x,a.y);
+    \\    float spot = dot(delta,delta);
+    \\    return 1.50*exp2(-spot/(0.00053+pixel*pixel)) + 0.65*exp2(-ray*ray-32.0*len) + 0.23*exp2(-140.0*spot);
+    \\}
     \\void main() {
     \\    float r2 = dot(disk,disk);
     \\    float edge = max(0.001, fwidth(r2));
+    \\    float pixel = fwidth(disk.x);
     \\    if (r2 > 1.0) discard;
     \\    float z = sqrt(max(0.0, 1.0-r2));
     \\    vec3 V = scene[1].xyz;
@@ -56,7 +64,25 @@ const frag =
     \\    float sun = max(0.0,dot(D,scene[3].xyz));
     \\    float glint = 2.7*pow(sun,480.0) + 0.45*pow(sun,39.0);
     \\    steel += vec3(1.0,0.97,0.88)*glint*scene[3].w;
-    \\    steel += vec3(0.38,0.69,0.96)*fresnel*(0.67+scene[4].w);
+    \\    float pulse = scene[4].w;
+    \\    float power = scene[10].w + pulse*0.72;
+    \\    float width = clamp(0.115 + pixel*1.7,0.115,0.42);
+    \\    float rim = 1.0-smoothstep(0.0,width,1.0-r2);
+    \\    float frost = 1.0-smoothstep(0.0,0.59,1.0-r2);
+    \\    steel += vec3(0.018,0.102,0.158)*power*(0.74+0.68*r2);
+    \\    steel += vec3(0.01,0.33,0.53)*power*(frost+fresnel);
+    \\    steel = mix(steel,vec3(0.65+0.28*pulse,1.17,1.46)*power,rim);
+    \\    vec2 facets = disk + vec2(0.10,-0.18)*z;
+    \\    vec2 cell = facets*10.0 + scene[10].xy;
+    \\    vec2 id = floor(cell);
+    \\    vec3 hash = fract(id.xyx*vec3(0.1031,0.1030,0.0973));
+    \\    hash += dot(hash,hash.yzx+33.33);
+    \\    vec3 jitter = fract((hash.xxy+hash.yzz)*hash.zyx);
+    \\    vec2 fleck = fract(cell)-0.20-jitter.xy*0.60;
+    \\    float glitter = max(0.0,1.0-abs(fract(jitter.z+scene[10].z)-0.5)*9.6);
+    \\    float dust = glitter*glitter*exp2(-dot(fleck,fleck)*160.0)*(1.0-smoothstep(0.008,0.044,pixel));
+    \\    float sparkle = star(disk-scene[11].xy,pixel)*scene[11].z + star(disk-scene[12].xy,pixel)*scene[12].z;
+    \\    steel += vec3(0.86,1.00,1.13)*power*(sparkle+0.82*dust);
     \\    finalColor = vec4(steel,smoothstep(0.0,edge*0.72,1.0-r2));
     \\}
 ;
@@ -90,7 +116,13 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
     const sky = r.sky_fill;
     const ground = r.ground_fill;
     const air = r.environment;
-    const pulse = if (tennis.state.hits == 0) 0 else @max(0, 1 - tennis.state.hit_age * 4);
+    const time = r.sea_time;
+    const phase = @mod(time, 512);
+    const released = tennis.state.hit_age - tennis.state.held_for;
+    const hit = if (tennis.state.hits == 0) 0 else @max(0, 1 - @abs(released) * 4.6);
+    const pulse = hit * hit;
+    const a = @sin(time * 2.6);
+    const b = @cos(time * 3.1);
     const data = [_][4]f32{
         .{ at.x, at.y, at.z, radius },
         .{ v.x, v.y, v.z, if (probe != 0) 0 else r.envYaw() },
@@ -102,6 +134,9 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
         .{ c.along.x, c.along.z, tennis.half_width, tennis.half_length },
         .{ air.top[0], air.top[1], air.top[2], if (air.id == .midday) 0 else 0.90 },
         .{ air.rim[0], air.rim[1], air.rim[2], tennis.short_line * (tennis.half_length - tennis.line_half) },
+        .{ 0.61 * a, 0.42 * b, phase * 0.50, 1 + 0.085 * @sin(time * 5.6) },
+        .{ -0.48 + 0.24 * a, 0.44 + 0.20 * b, 0.64 + 0.35 * @cos(time * 6.1), 0 },
+        .{ 0.55 + 0.18 * b, -0.24 - 0.29 * a, 0.52 + 0.44 * @sin(time * 7.7), 0 },
     };
     const rx = right.scale(radius * 1.04);
     const uy = up.scale(radius * 1.04);

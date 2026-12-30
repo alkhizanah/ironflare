@@ -17,7 +17,7 @@ export TMPDIR=${TMPDIR:-$HOME/ssd/tmp}
 py() { uv run -q --with numpy --with pillow python3 "$@"; }
 shoot() { env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$TMPDIR" DISPLAY="${DISPLAY:-:1}" XAUTHORITY="${XAUTHORITY:-$HOME/.local/share/sx/xauthority}" "$@" nice -n 10 "$blender" -b -t 2 --factory-startup --python-exit-code 1 --python "$here/char_lods.py" -- "$rig" "$posed" "$name" "$posed/shots" >"$posed/blender.log" 2>&1 || { tail -5 "$posed/blender.log"; exit 1; }; }
 
-for name in ${*:-mint_cyclist olive_sentinel desert_outlaw blue_summit echo havoc abyss tundra thorn dune}; do
+for name in ${*:-mint_cyclist desert_outlaw echo havoc abyss tundra thorn dune}; do
 	posed=$work/$name
 	mkdir -p "$posed"
 

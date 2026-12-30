@@ -621,7 +621,7 @@ pub fn run() void {
     const gun = text("DF_INSPECT_GUN", "none");
     const wanted = text("DF_INSPECT", "all");
     var r = gfx.Renderer.init(assets.file(&sky_buf, "sky/sky.hdr"), .{});
-    var rig = soldier.Rig.loadOnly(path, soldier.looks.len);
+    var rig = soldier.Rig.loadOnly(path, shared.robots.first_look);
     var arts: [shared.weapons.count]gunart.Art = @splat(.{});
     var sun: [2]f32 = .{ -35, 40 };
     var background: [3]f32 = .{ 206, 207, 209 };
@@ -660,7 +660,7 @@ pub fn run() void {
 
     std.debug.print("INSPECT settings light {s} sun {d:.1},{d:.1} own {} sunlight {any} sky {any} ground {any} fov {d} window {d}x{d} gun {s} shadow {} msaa {} shader {s}\n", .{ text("DF_INSPECT_LIGHT", "neutral"), sun[0], sun[1], palette_sun, r.sun_light, r.sky_fill, r.ground_fill, fovy, rl.GetScreenWidth(), rl.GetScreenHeight(), gun, scene.shadow, rl.IsWindowState(rl.FLAG_MSAA_4X_HINT), if (plain) "old" else "current" });
 
-    for (soldier.looks, 0..) |name, i| {
+    for (soldier.looks, shared.characters.wire_ids) |name, i| {
         if (!picked(wanted, name, i)) continue;
 
         rig.loadLookAt(path, i);

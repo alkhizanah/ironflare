@@ -104,7 +104,7 @@ pub const Ent = struct {
     grounded: bool = true,
     jetpack: bool = false,
     aiming: bool = false,
-    look: u8 = net.none,
+    look: u8 = 0,
     colors: u16 = 0,
     weapon: u8 = 0,
     shots: u8 = 0,
@@ -155,6 +155,7 @@ pub const Ent = struct {
     lag: f32 = 0,
     view: u32 = 0,
     court_seq: ?u16 = null,
+    racket: ?u8 = null,
     low: bool = false,
     slide: bool = false,
     whole: f32 = max_hp,
@@ -279,7 +280,8 @@ pub const Room = struct {
         e.pitch = in.pitch;
         e.grounded = in.flags & net.InFlag.grounded != 0;
         e.weapon = weapons.knife;
-        e.look = in.look;
+        e.racket = net.Racket.requested(in.weapon);
+        e.look = shared.characters.normalize(in.look);
         e.colors = in.colors;
         r.courtPress(m, slot, in);
     }
@@ -822,6 +824,7 @@ pub const Room = struct {
         const at = r.spawnFor(true, slot);
         const weapon = botWeapon(r);
         var e: Ent = .{ .used = true, .bot = true, .spawned = true, .pos = at, .weapon = weapon };
+        e.look = shared.characters.bot(slot);
         e.name = net.nameOf(net.callsigns[slot]);
         e.body = movement.Player.spawn(at);
         e.mag = weapons.specs[weapon].mag;
@@ -1268,7 +1271,7 @@ pub const Room = struct {
         e.jetpack = e.alive and !pinned and inside and e.ride.kind == net.RideKind.none and (in.flags & net.InFlag.jetpack != 0);
         e.low = in.flags & net.InFlag.low != 0 and e.ride.kind == net.RideKind.none;
         e.slide = e.low and in.flags & net.InFlag.slide != 0;
-        e.look = in.look;
+        e.look = shared.characters.normalize(in.look);
         e.colors = in.colors;
         if (in.shots != e.shots) e.loud = 0;
 
@@ -1860,7 +1863,11 @@ pub const Room = struct {
 
     fn sendRoster(r: *Room, udp: c_int, to: Ent) void {
         var w: net.Writer = .{};
+        r.writeRoster(&w, &to);
+        server.sendTo(udp, to.addr, w.bytes());
+    }
 
+    fn writeRoster(r: *Room, w: *net.Writer, to: *const Ent) void {
         w.start(.{ .kind = .roster, .code = r.code, .token = to.token });
         var count: u8 = 0;
 
@@ -1873,7 +1880,8 @@ pub const Room = struct {
         for (r.ents, 0..) |e, i| {
             if (!e.used) continue;
 
-            w.u8v(@intCast(i));
+            const slot: u8 = @intCast(i);
+            w.u8v(if (r.badminton != null and to.racket != null) net.Racket.pack(slot, e.racket orelse 0) else slot);
             w.u8v(@intFromBool(e.bot));
             w.name(e.name);
             w.u8v(e.look);
@@ -1902,9 +1910,7 @@ pub const Room = struct {
 
         w.u8v(@intCast(n));
 
-        for (parked[0..n]) |p| p.write(&w);
-
-        server.sendTo(udp, to.addr, w.bytes());
+        for (parked[0..n]) |p| p.write(w);
     }
 };
 
@@ -3992,6 +3998,30 @@ fn tdmRoom(code: u16, mode: team.Mode) !*Room {
     return r;
 }
 
+test "character IDs stay stable for players and bots across combat, badminton and sword rooms" {
+    const Mode = enum { combat, badminton, sword };
+    for (std.enums.values(Mode)) |mode| {
+        const r = try tdmRoom(753, if (mode == .sword) .ffa else .tdm3);
+        defer dropTestRoom(r);
+        switch (mode) {
+            .combat => {},
+            .badminton => r.badminton = .init(.squad, .{}, 5),
+            .sword => r.sword = .init(.duel, terrain.current, 5),
+        }
+        const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+        const me = r.join(addr, net.nameOf("Player"), 0, 1, 0).?;
+        try std.testing.expect(r.bots() > 0);
+        for (r.ents, 0..) |e, slot| {
+            if (e.bot) try std.testing.expectEqual(shared.characters.bot(slot), e.look);
+        }
+        for ([_]u8{ 2, 1, 8, 3, 9, 10, 255 }, [_]u8{ 2, 0, 8, 0, 9, 0, 0 }, 1..) |id, expected, tick| {
+            r.onInput(me, addr, .{ .time = @intCast(tick), .look = id, .colors = 0x123 }, @floatFromInt(tick));
+            try std.testing.expectEqual(expected, r.ents[me].look);
+            try std.testing.expectEqual(0x123, r.ents[me].colors);
+        }
+    }
+}
+
 test "a team room puts two humans on opposite teams and fills the rest with bots" {
     const r = try tdmRoom(31, .tdm3);
 
@@ -4360,6 +4390,49 @@ test "badminton room limits creation to ordinary combat courts and team rules" {
     for ([_]terrain.Map{ .airspace, .battle_island, .desert_race }) |map| try std.testing.expect(!allowsBadminton(@backingInt(map), rules));
     for ([_]u8{ 0, rules | net.sniper_only_bit, rules | net.drone_bit, rules | 1 }) |bits|
         try std.testing.expect(!allowsBadminton(@backingInt(terrain.Map.forest), bits));
+}
+
+test "badminton room only packs racket styles for opted-in recipients" {
+    const r = try tdmRoom(754, .tdm3);
+    defer dropTestRoom(r);
+    r.badminton = .init(.squad, .{}, 5);
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const a = r.join(addr, net.nameOf("Iris"), 0, 1, 0).?;
+    const b = r.join(addr, net.nameOf("Legacy"), 0, 2, 0).?;
+    const classic = r.join(addr, net.nameOf("Classic"), 0, 3, 0).?;
+    r.onInput(a, addr, .{ .time = 100, .weapon = net.Racket.offer(5), .colors = 0x0abc }, 0);
+    r.onInput(a, addr, .{ .time = 90, .weapon = net.Racket.offer(2) }, 0.1);
+    r.onInput(b, addr, .{ .weapon = weapons.knife }, 0);
+    r.onInput(classic, addr, .{ .weapon = net.Racket.offer(0) }, 0);
+    try std.testing.expectEqual(weapons.knife, r.ents[a].weapon);
+    try std.testing.expectEqual(5, r.ents[a].racket.?);
+    try std.testing.expect(r.ents[b].racket == null);
+    var modern: net.Writer = .{};
+    var old: net.Writer = .{};
+    r.writeRoster(&modern, &r.ents[classic]);
+    r.writeRoster(&old, &r.ents[b]);
+    try std.testing.expectEqual(old.len, modern.len);
+    var legacy: net.Reader = .{ .data = old.bytes() };
+    var current: net.Reader = .{ .data = modern.bytes() };
+    try std.testing.expectEqual(r.ents[classic].token, current.header().?.token);
+    try std.testing.expectEqual(r.ents[b].token, legacy.header().?.token);
+    try std.testing.expectEqual(6, current.u8v());
+    try std.testing.expectEqual(6, legacy.u8v());
+    for (0..6) |slot| {
+        const raw = current.u8v();
+        try std.testing.expectEqual(slot, legacy.u8v());
+        try std.testing.expectEqual(slot, net.Racket.slotOf(raw));
+        try std.testing.expectEqual(@as(u8, if (slot == a) 5 else 0), net.Racket.styleOf(raw));
+        try std.testing.expectEqual(legacy.u8v(), current.u8v());
+        try std.testing.expectEqual(legacy.name(), current.name());
+        try std.testing.expectEqual(legacy.u8v(), current.u8v());
+        try std.testing.expectEqual(legacy.u16v(), current.u16v());
+    }
+    try std.testing.expectEqual(0, current.u8v());
+    try std.testing.expectEqual(0, legacy.u8v());
+    try std.testing.expect(current.ok and legacy.ok and current.at == modern.len and legacy.at == old.len);
+    r.onInput(a, addr, .{ .time = 110, .weapon = 0xd6 }, 0.2);
+    try std.testing.expect(r.ents[a].racket == null);
 }
 
 test "badminton room fills 1v1 and 3v3 seats, rejects combat and ends at seven" {

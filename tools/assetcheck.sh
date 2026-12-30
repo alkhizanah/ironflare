@@ -259,6 +259,12 @@ guns = set(re.findall(r'\.file = "(\w+)"', gunart)) | set(re.findall(r'load(?:Gl
 for gun in sorted(guns):
     model(f"guns/{gun}.glb", "weapon")
 
+    if gun.startswith("Racket_"):
+        for level in (1, 2):
+            model(f"guns/{gun}.lod{level}.glb", "racket")
+        for suffix in ("", "n", "r"):
+            want(f"guns/{gun}.m1{suffix}.etc", "racket")
+
     for extra in os.listdir(os.path.join(assets, "guns")):
         if re.fullmatch(re.escape(gun) + r"\.m\d+\.etc", extra):
             want("guns/" + extra, "weapon")

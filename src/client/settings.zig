@@ -46,6 +46,8 @@ pub var head_bob = false;
 pub var missile_cam = true;
 pub var third_person = false;
 pub var badminton_third = true;
+pub const badminton_rackets = [_][:0]const u8{ "Classic", "Sunset", "Orbit", "Manta", "Honeycomb", "Iris" };
+pub var badminton_racket: u8 = 1;
 pub var sword_first = false;
 pub var jetpack_third = true;
 
@@ -92,7 +94,7 @@ pub fn offlineLevelPoints() u32 {
     return @as(u32, offline_podiums) * shared.economy.offline_top_three;
 }
 pub var character: u8 = 0;
-pub const character_count = 10;
+pub const character_count = 8;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub var home_mode: u8 = 0;
@@ -103,7 +105,7 @@ pub var sword_brawl = false;
 pub const portrait_count = 25;
 
 pub fn outfit() u16 {
-    return colors[@min(character, character_count - 1)];
+    return colors[shared.characters.index(character)];
 }
 pub var frozen = false;
 
@@ -206,6 +208,7 @@ pub fn reset() void {
     missile_cam = true;
     third_person = false;
     badminton_third = true;
+    badminton_racket = 1;
     sword_first = false;
     jetpack_third = true;
     msaa = true;
@@ -284,7 +287,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [84 + character_count]Field {
+fn fields() [85 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -318,6 +321,7 @@ fn fields() [84 + character_count]Field {
         .{ .name = "missile_cam", .ptr = .{ .b = &missile_cam } },
         .{ .name = "third_person", .ptr = .{ .b = &third_person } },
         .{ .name = "badminton_third", .ptr = .{ .b = &badminton_third } },
+        .{ .name = "badminton_racket", .ptr = .{ .u = &badminton_racket } },
         .{ .name = "jetpack_third", .ptr = .{ .b = &jetpack_third } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
         .{ .name = "soft_shadows", .ptr = .{ .b = &soft_shadows } },
@@ -371,15 +375,13 @@ fn fields() [84 + character_count]Field {
         .{ .name = "sword_kit", .ptr = .{ .u = &sword_kit } },
         .{ .name = "sword_brawl", .ptr = .{ .b = &sword_brawl } },
         .{ .name = "colors_mint_cyclist", .ptr = .{ .w = &colors[0] } },
-        .{ .name = "colors_olive_sentinel", .ptr = .{ .w = &colors[1] } },
-        .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[2] } },
-        .{ .name = "colors_blue_summit", .ptr = .{ .w = &colors[3] } },
-        .{ .name = "colors_echo", .ptr = .{ .w = &colors[4] } },
-        .{ .name = "colors_havoc", .ptr = .{ .w = &colors[5] } },
-        .{ .name = "colors_abyss", .ptr = .{ .w = &colors[6] } },
-        .{ .name = "colors_tundra", .ptr = .{ .w = &colors[7] } },
-        .{ .name = "colors_thorn", .ptr = .{ .w = &colors[8] } },
-        .{ .name = "colors_dune", .ptr = .{ .w = &colors[9] } },
+        .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[1] } },
+        .{ .name = "colors_echo", .ptr = .{ .w = &colors[2] } },
+        .{ .name = "colors_havoc", .ptr = .{ .w = &colors[3] } },
+        .{ .name = "colors_abyss", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_tundra", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_thorn", .ptr = .{ .w = &colors[6] } },
+        .{ .name = "colors_dune", .ptr = .{ .w = &colors[7] } },
     };
 }
 
@@ -466,10 +468,16 @@ pub fn load() void {
     crosshair_style = @min(crosshair_style, crosshair_styles.len - 1);
     crosshair_color = @min(crosshair_color, crosshair_colors.len - 1);
     crosshair_size = std.math.clamp(crosshair_size, 0.6, 1.6);
-    character = @min(character, character_count - 1);
+    character = shared.characters.normalize(character);
     portrait = @min(portrait, portrait_count - 1);
+    if (badminton_racket >= badminton_rackets.len) badminton_racket = 1;
 
     for (&colors) |*c| c.* &= 0xFFF;
+}
+
+pub fn cycleRacket(delta: i32) void {
+    badminton_racket = @intCast(@mod(@as(i32, badminton_racket) + delta, @as(i32, badminton_rackets.len)));
+    save();
 }
 
 fn retune() void {

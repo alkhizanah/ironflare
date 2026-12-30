@@ -4559,7 +4559,7 @@ pub const Game = struct {
                 .mag = 30,
                 .frozen = true,
                 .seen = 1,
-                .look = pick,
+                .look = if (robots.kindOf(pick) != null) pick else shared.characters.normalize(pick),
             });
         }
     }

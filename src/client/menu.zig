@@ -918,6 +918,7 @@ pub var race_pause = false;
 
 const slot_total = 8;
 const resume_slot = 6;
+pub const racket_slot = 4;
 
 pub const PauseHead = struct {
     title_cy: f32,
@@ -956,15 +957,17 @@ pub fn pauseLayout() PauseLayout {
     const u = frame.unit();
     const top = pauseHead(s, u).top;
     const foot = frame.footPad(s, true);
+    const on_court = @import("tennis.zig").active();
     const first_slot = if (race_pause) !@import("net.zig").active else !@import("dronemode.zig").active and !@import("jetmode.zig").active;
     var slots: [slot_total]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 
     if (v.touch and !theme.pad_live) {
         const combat = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 2, 3 } };
+        const badminton = [_][2]?usize{ .{ resume_slot, 1 }, .{ 0, racket_slot }, .{ 2, 3 } };
         const flying = [_][2]?usize{ .{ resume_slot, 1 }, .{ 2, 3 } };
         const racing = [_][2]?usize{ .{ resume_slot, 0 }, .{ 4, 5 }, .{ 7, 1 }, .{ 2, 3 } };
         const racing_online = [_][2]?usize{ .{ resume_slot, null }, .{ 4, 5 }, .{ 7, 1 }, .{ 2, 3 } };
-        const grid: []const [2]?usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (first_slot) &combat else &flying;
+        const grid: []const [2]?usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (on_court) &badminton else if (first_slot) &combat else &flying;
         const rows_n: f32 = @floatFromInt(grid.len);
         const fit = @floor((pauseRoom() - top - foot - frame.rowGap() * (rows_n - 1)) / rows_n);
         const tall_touch = @max(@min(frame.rowHeight(), @max(36, fit)), @ceil(kit.reach(v)));
@@ -1000,10 +1003,11 @@ pub fn pauseLayout() PauseLayout {
     }
 
     const combat = [_]usize{ resume_slot, 0, 1, 2, 3 };
+    const badminton = [_]usize{ resume_slot, 0, racket_slot, 1, 2, 3 };
     const flying = [_]usize{ resume_slot, 1, 2, 3 };
     const racing = [_]usize{ resume_slot, 0, 4, 5, 7, 1, 2, 3 };
     const racing_online = [_]usize{ resume_slot, 4, 5, 7, 1, 2, 3 };
-    const order: []const usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (first_slot) &combat else &flying;
+    const order: []const usize = if (race_pause) (if (first_slot) &racing else &racing_online) else if (on_court) &badminton else if (first_slot) &combat else &flying;
     const between = frame.rowGap();
     const tall = frame.fitRow(pauseRoom() - top - foot, order.len, between, frame.rowHeight(), 36);
     const pitch = tall + between;
@@ -1096,6 +1100,14 @@ pub fn drawQuit(pad: bool, fade: f32) void {
 
 pub fn drawResume() void {
     pauseFace(resume_slot, .play, "RESUME", if (theme.pad_live) "Start" else "Esc", true, 1);
+}
+
+pub fn drawBadminton(pad: bool, fade: f32) void {
+    var buf: [32]u8 = undefined;
+    const name = settings.badminton_rackets[settings.badminton_racket];
+    const label = std.fmt.bufPrintSentinel(&buf, "RACKET  {s}", .{name}, 0) catch unreachable;
+    pauseButton(0, .camera, if (settings.badminton_third) "FIRST PERSON" else "THIRD PERSON", if (pad) "LB" else "V", fade);
+    pauseButton(racket_slot, .swap, label, if (pad) "L3" else "G", fade);
 }
 
 pub fn pauseButton(slot: usize, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, fade: f32) void {

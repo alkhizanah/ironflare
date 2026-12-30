@@ -16,6 +16,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
+from character_ids import roster
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "zig-out/visual-overhaul"
 SIZE = (1280, 720)
@@ -54,7 +56,7 @@ SCENES = {
     **{m: {"DF_MAP": m, **COMBAT, **cam} for m, cam in COMBAT_MAPS.items()},
     **{m: {"DF_MAP": m, **RACE, **view} for m, view in RACE_MAPS.items()},
     "character-patrol": {
-        "DF_MAP": "desert", "DF_NOHUD": "1", "DF_LINEUP": "0,1,2",
+        "DF_MAP": "desert", "DF_NOHUD": "1", "DF_LINEUP": "0,2,4",
         "DF_SHOWDIST": "2.5", "DF_LINEGAP": "0.95", "DF_SHOWCLIP": "idle",
         "DF_SHOWTIME": "0.5", "DF_LINETURN": "-0.35",
     },
@@ -89,13 +91,11 @@ def registry_names(file, block, name_pattern):
 def gallery(group):
     shots = {}
     if group in ("all", "characters"):
-        source = (ROOT / "src/client/soldier.zig").read_text()
-        looks = source.split("pub const looks:", 1)[1].split("};", 1)[0]
-        count = len(re.findall(r'"[^"]+"', looks))
-        for start in range(0, count, 3):
+        ids = list(roster(ROOT))
+        for start in range(0, len(ids), 3):
             shots[f"characters-{start // 3 + 1}"] = {
                 **SCENES["character-patrol"],
-                "DF_LINEUP": ",".join(map(str, range(start, min(count, start + 3)))),
+                "DF_LINEUP": ",".join(map(str, ids[start:start + 3])),
             }
     if group in ("all", "tints"):
         light_cases = {

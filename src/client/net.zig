@@ -993,9 +993,11 @@ fn onRoster(r: *net.Reader, h: net.Header) void {
     if (h.token != token) return;
 
     const count = @min(r.u8v(), net.max_slots);
+    var rackets: [net.max_slots]u8 = @splat(0);
 
     for (0..count) |_| {
-        const s = r.u8v();
+        const raw = r.u8v();
+        const s = if (tennis.hosted) net.Racket.slotOf(raw) else raw;
         const bot = r.u8v() != 0;
         const n = r.name();
         const look = r.u8v();
@@ -1005,11 +1007,13 @@ fn onRoster(r: *net.Reader, h: net.Header) void {
 
         names[s] = n;
         is_bot[s] = bot;
-        looks[s] = look;
+        looks[s] = if (bot) net.none else shared.characters.normalize(look);
         outfits[s] = colors;
+        if (tennis.hosted and !bot) rackets[s] = net.Racket.styleOf(raw);
     }
 
     const n = @min(r.u8v(), net.max_parked);
+    if (tennis.hosted and r.ok) tennis.setRackets(rackets);
     var got: usize = 0;
 
     for (0..n) |_| {
@@ -1971,8 +1975,9 @@ pub fn frame(g: *Game, dt: f32) void {
     if (g.player.low and g.stoop > 0.2) in.flags |= net.InFlag.low;
     if (g.player.low and g.player.slide) in.flags |= net.InFlag.slide;
 
-    in.look = settings.character;
+    in.look = shared.characters.normalize(settings.character);
     in.colors = settings.outfit();
+    if (tennis.hosted) in.weapon = net.Racket.offer(settings.badminton_racket);
     in.badminton = tennis.net_press;
     if (swordmode.hosted) in.sword = swordmode.net_keys;
 

@@ -959,7 +959,15 @@ fn mixGunPose(a: Pose, b: Pose, t: f32) Pose {
 }
 
 pub fn drawGunBare(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32, near: bool) void {
-    const art = if (racket.used(weapon)) gunart.racket orelse arts[weapon] else arts[weapon];
+    drawBareArt(r, models, arts[weapon], weapon, origin, basis, s, near);
+}
+
+pub fn drawRacket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, slot: usize, origin: Vec3, basis: Basis, near: bool) void {
+    const art = gunart.racketFor(slot) orelse arts[weapons.knife];
+    drawBareArt(r, models, art, weapons.knife, origin, basis, 1, near);
+}
+
+fn drawBareArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32, near: bool) void {
     const length = if (art.box) |box| box.max.z - box.min.z else 0.5;
     const size = gfx.pixelSize(origin, length * s);
     const lod = if (near and size >= gunart.near_pixels) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
@@ -2774,6 +2782,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     r.blend(true);
     fx_mod.rocket_smoke = on(1024);
+    if (handheld and r.phase == .main and tennis.active() and racket.used(g.arsenal.current().weapon)) {
+        scene_fovy = r.cam_fovy;
+        const held = racketPose(g, v);
+        @import("swing.zig").swept(game_mod.you, held.origin, racket.bladeOf(held.basis), g.time);
+    }
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
     arms_mod.effects(r, v);
 
@@ -2856,7 +2869,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
 
     scene_fovy = r.cam_fovy;
 
-    const held_art = if (racket.used(g.arsenal.current().weapon)) gunart.racket orelse arts[weapons.knife] else arts[g.arsenal.current().weapon];
+    const held_art = if (racket.used(g.arsenal.current().weapon)) gunart.racketFor(game_mod.you) orelse arts[weapons.knife] else arts[g.arsenal.current().weapon];
     var aim_art = held_art;
 
     if (held_art.optic) |o| aim_art.optic = gunart.aimed(o);

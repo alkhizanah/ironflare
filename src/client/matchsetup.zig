@@ -728,8 +728,10 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
 
         const armed = kind == .fight;
         const bladed = kind == .sword;
-        const gun_y = if (bladed and online) level_y else if (armed or bladed) level_y + tab_h + 50 * s else level_y;
-        const gun_h = if (armed) 58 * s else tab_h;
+        const racket = kind == .tennis;
+        const gun_y = if ((bladed or racket) and online) level_y else if (armed or bladed or racket) level_y + tab_h + 50 * s else level_y;
+        const racket_reach = if (racket) kit.reach(v) else 0;
+        const gun_h = if (armed) 58 * s else std.math.clamp(racket_reach, tab_h, 76 * s);
         const gun_in = theme.reveal(3.5);
         const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
 
@@ -745,24 +747,30 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
             }
         }
 
-        if (bladed) {
-            if (settings.sword_kit >= sword_kits.len) settings.sword_kit = 0;
-            section(l.list.x, gun_y, s, "WEAPON", gun_in.a);
-            const arrow = @min(56 * s, gun_r.width * 0.16);
+        if (bladed or racket) {
+            if (bladed and settings.sword_kit >= sword_kits.len) settings.sword_kit = 0;
+            const selected = if (racket) settings.badminton_rackets[settings.badminton_racket] else sword_kits[settings.sword_kit];
+            section(l.list.x, gun_y, s, if (racket) "RACKET" else "WEAPON", gun_in.a);
+            if (racket and v.keyed()) _ = frame.keyChip(l.list.x + 80 * s, gun_y - 20 * s, s, if (theme.pad_live) "X" else "G", kit.navy, gun_in.a);
+            const arrow = @min(@max(56 * s, racket_reach), gun_r.width * 0.25);
             const width = gun_r.width - 2 * (arrow + tab_gap);
             var delta: i32 = @intFromBool(guns);
-            for ([_][:0]const u8{ "<", sword_kits[settings.sword_kit], ">" }, 0..) |name, i| {
+            for ([_][:0]const u8{ "<", selected, ">" }, 0..) |name, i| {
                 const x = switch (i) {
                     0 => gun_r.x,
                     1 => gun_r.x + arrow + tab_gap,
                     else => gun_r.x + gun_r.width - arrow,
                 };
-                const r = rl.Rectangle{ .x = x, .y = gun_r.y, .width = if (i == 1) width else arrow, .height = tab_h };
+                const r = rl.Rectangle{ .x = x, .y = gun_r.y, .width = if (i == 1) width else arrow, .height = gun_h };
                 const feel = theme.touched(theme.tag("match-kit", i), kit.hit(r), kit.hovering(r));
                 if (feel.click) delta = if (i == 0) -1 else 1;
                 frame.tab(r, s, name, .{ .on = i == 1, .hover = feel.lit > 0.15 }, gun_in.a);
             }
-            settings.sword_kit = @intCast(@mod(@as(i32, settings.sword_kit) + delta, @as(i32, sword_kits.len)));
+            if (racket) {
+                if (delta != 0) settings.cycleRacket(delta);
+            } else {
+                settings.sword_kit = @intCast(@mod(@as(i32, settings.sword_kit) + delta, @as(i32, sword_kits.len)));
+            }
         }
 
         const play_h = std.math.clamp(l.list.y + l.list.height - gun_y - gun_h - 20 * s, 54 * s, 74 * s);

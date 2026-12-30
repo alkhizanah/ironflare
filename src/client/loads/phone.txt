@@ -583,19 +583,6 @@ characters/mint_cyclist.card.parts
 characters/mint_cyclist.mask.etc
 characters/mint_cyclist.parts
 characters/mint_cyclist.fit
-@look olive_sentinel
-characters/olive_sentinel.glb
-characters/olive_sentinel.lod1.glb
-characters/olive_sentinel.lod2.glb
-characters/olive_sentinel.lod3.glb
-characters/olive_sentinel.m1.etc
-characters/olive_sentinel.normal.etc
-characters/olive_sentinel.card.etc
-characters/olive_sentinel.card.mask.etc
-characters/olive_sentinel.card.parts
-characters/olive_sentinel.mask.etc
-characters/olive_sentinel.parts
-characters/olive_sentinel.fit
 @look desert_outlaw
 characters/desert_outlaw.glb
 characters/desert_outlaw.lod1.glb
@@ -609,19 +596,6 @@ characters/desert_outlaw.card.parts
 characters/desert_outlaw.mask.etc
 characters/desert_outlaw.parts
 characters/desert_outlaw.fit
-@look blue_summit
-characters/blue_summit.glb
-characters/blue_summit.lod1.glb
-characters/blue_summit.lod2.glb
-characters/blue_summit.lod3.glb
-characters/blue_summit.m1.etc
-characters/blue_summit.normal.etc
-characters/blue_summit.card.etc
-characters/blue_summit.card.mask.etc
-characters/blue_summit.card.parts
-characters/blue_summit.mask.etc
-characters/blue_summit.parts
-characters/blue_summit.fit
 @look echo
 characters/echo.glb
 characters/echo.lod1.glb

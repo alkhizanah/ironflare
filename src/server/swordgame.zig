@@ -43,7 +43,7 @@ pub const Game = struct {
         }
 
         e.input_at = now;
-        e.look = in.look;
+        e.look = shared.characters.normalize(in.look);
         e.colors = in.colors;
 
         const lag = @as(f32, @floatFromInt(std.math.clamp(time -| in.seen, 0, 400))) / 1000;

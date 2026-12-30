@@ -11,7 +11,7 @@ input=$(realpath "$1")
 mkdir -p "$2"
 out=$(realpath "$2")
 shift 2
-names=${*:-mint_cyclist olive_sentinel desert_outlaw blue_summit echo havoc abyss tundra thorn dune}
+names=${*:-mint_cyclist desert_outlaw echo havoc abyss tundra thorn dune}
 export TMPDIR=${TMPDIR:-$HOME/ssd/tmp} OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 
 if [ "${LODS:-1}" = 1 ]; then

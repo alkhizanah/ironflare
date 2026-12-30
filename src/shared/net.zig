@@ -27,6 +27,41 @@ pub const max_ground = 64;
 pub const max_air = 32;
 pub const max_parked = 20;
 
+pub const Racket = struct {
+    pub const count = 6;
+    const tag = 0xd0;
+    const slot_mask = 0x0f;
+
+    comptime {
+        std.debug.assert(max_slots <= slot_mask + 1);
+        std.debug.assert(tag > @import("weapons.zig").specs.len);
+    }
+
+    pub fn valid(style: u8) u8 {
+        return if (style < count) style else 0;
+    }
+
+    pub fn offer(style: u8) u8 {
+        return tag | valid(style);
+    }
+
+    pub fn requested(weapon: u8) ?u8 {
+        return if (weapon >= tag and weapon < tag + count) weapon - tag else null;
+    }
+
+    pub fn pack(slot: u8, style: u8) u8 {
+        return slot | valid(style) << 4;
+    }
+
+    pub fn slotOf(raw: u8) u8 {
+        return raw & slot_mask;
+    }
+
+    pub fn styleOf(raw: u8) u8 {
+        return valid(raw >> 4);
+    }
+};
+
 pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, drone_input, drone_state, jet_input, jet_state, _ };
 
 pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, private, _ };
@@ -1646,6 +1681,37 @@ test "battle room keeps wide coordinates, fighter models and hull claims on the 
     try std.testing.expect(got.ride.valid());
     try std.testing.expectEqual(h, Hit.read(&rd));
     try std.testing.expect(rd.ok and rd.at == w.len);
+}
+
+test "badminton racket offers leave input size, strokes and all three outfit dyes unchanged" {
+    const old: Input = .{ .weapon = 16, .colors = 0x0abc, .badminton = .{ .seq = 9, .serial = 12, .button = .smash } };
+    var baseline: Writer = .{};
+    old.write(&baseline);
+    try std.testing.expect(Racket.requested(old.weapon) == null);
+    for (0..Racket.count) |i| {
+        const style: u8 = @intCast(i);
+        var in = old;
+        in.weapon = Racket.offer(style);
+        var w: Writer = .{};
+        in.write(&w);
+        try std.testing.expectEqual(baseline.len, w.len);
+        var reader: Reader = .{ .data = w.bytes() };
+        const back = Input.read(&reader);
+        try std.testing.expect(reader.ok and reader.at == w.len);
+        try std.testing.expectEqual(style, Racket.requested(back.weapon).?);
+        try std.testing.expectEqual(old.colors, back.colors);
+        try std.testing.expectEqual(old.badminton.?, back.badminton.?);
+        for (0..max_slots) |slot| {
+            const raw = Racket.pack(@intCast(slot), style);
+            try std.testing.expectEqual(slot, Racket.slotOf(raw));
+            try std.testing.expectEqual(style, Racket.styleOf(raw));
+        }
+    }
+    for (0..256) |n| {
+        const raw: u8 = @intCast(n);
+        try std.testing.expectEqual(raw >= 0xd0 and raw <= 0xd5, Racket.requested(raw) != null);
+        if (n >= 0x60 or n < max_slots) try std.testing.expectEqual(0, Racket.styleOf(raw));
+    }
 }
 
 test "badminton online input and full 3v3 snapshot are self-contained" {

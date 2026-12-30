@@ -16,13 +16,16 @@ done
 xpid=$!
 trap 'kill $xpid 2>/dev/null' EXIT
 sleep 2
+set -- $(python3 "$tree/tools/character_ids.py")
+[ "$count" -le "$#" ] || exit 1
 i=0
 row=0
 while [ $i -lt "$count" ]; do
 	list=
 	j=0
 	while [ $j -lt "$per" ] && [ $i -lt "$count" ]; do
-		list="$i${list:+,$list}"
+		list="$1${list:+,$list}"
+		shift
 		i=$((i + 1))
 		j=$((j + 1))
 	done

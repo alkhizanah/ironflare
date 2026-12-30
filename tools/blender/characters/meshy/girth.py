@@ -16,7 +16,7 @@ from scipy.spatial import cKDTree
 from huemask import raw, read
 
 SKELETON = Path(__file__).resolve().parents[4] / "src/client/assets/characters/soldier.glb"
-NAMES = "mint_cyclist olive_sentinel desert_outlaw blue_summit echo havoc abyss tundra thorn dune".split()
+NAMES = "mint_cyclist desert_outlaw echo havoc abyss tundra thorn dune".split()
 GRID = np.array([(i, j, 6 - i - j) for i in range(7) for j in range(7 - i)]) / 6.0
 
 
@@ -290,7 +290,6 @@ def pure(m):
 
 CFG = {n: dict(arm=0.092, S=0.235, lift=1.445, out=1.0, elbow=0.4, hem=0, drape='') for n in NAMES}
 
-CFG['blue_summit'].update(arm=0.12, S=0.235)
 
 CFG['echo'].update(arm=0.12)
 
@@ -326,8 +325,6 @@ def tint(a, n, Q, inv):
         return (R > 75) & (G / np.maximum(R, 1) > 0.76)
     if n == 'tundra':
         return (R > 60) & ((R - B) / np.maximum(R, 1) > 0.33)
-    if n == 'olive_sentinel':
-        return (R / np.maximum(G, 1) > 1.08) & (R > 50)
     return np.zeros(len(Q), bool)
 
 

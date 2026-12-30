@@ -16,7 +16,7 @@ const Quat = rl.Quaternion;
 pub const first: u8 = shared.robots.first_look;
 
 comptime {
-    std.debug.assert(first == soldier.looks.len);
+    for (shared.characters.wire_ids) |id| std.debug.assert(id < first);
 }
 pub const names = [_][:0]const u8{ "trooper", "heavy", "runner" };
 pub const titles = shared.robots.names;

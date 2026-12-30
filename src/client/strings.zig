@@ -158,8 +158,99 @@ fn load() void {
     bouncy = build(bent_parts, near_r, true);
 }
 
+const manta_style = 3;
+var glint_texture: ?rl.Texture2D = null;
+
+fn facetTexture() rl.Texture2D {
+    const w = 96;
+    const h = 32;
+    var texels: [h][w][4]u8 = undefined;
+    for (&texels, 0..) |*row, j| {
+        const y = (@as(f32, @floatFromInt(j)) + 0.5) * (@as(f32, 2) / h) - 1;
+        for (row, 0..) |*texel, i| {
+            const x = (@as(f32, @floatFromInt(i)) + 0.5) * (@as(f32, 2) / w) - 1;
+            const v = y + 0.48 * x * x;
+            const falloff = @max(0, 1 - x * x - y * y);
+            const core = 2.15 / (1 + 244 * x * x + 18 * y * y);
+            const arc = 1.05 / (1 + 2.7 * x * x + 94 * v * v);
+            const cross = 0.95 / (1 + 1900 * x * x + 4 * y * y);
+            const white = math.clamp01(core + cross);
+            texel.* = .{
+                @intFromFloat(83 + 172 * white),
+                255,
+                @intFromFloat(165 + 90 * white),
+                @intFromFloat(math.clamp01((core + arc + cross) * falloff * falloff) * 255),
+            };
+        }
+    }
+    const tex = rl.LoadTextureFromImage(.{ .data = &texels, .width = w, .height = h, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 });
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_BILINEAR);
+    rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
+    return tex;
+}
+
+fn corner(at: Vec3, u: f32, v: f32) void {
+    rlgl.rlTexCoord2f(u, v);
+    rlgl.rlVertex3f(at.x, at.y, at.z);
+}
+
+fn facets(r: *gfx.Renderer, slot: usize, at: Vec3, b: Basis) void {
+    const centre = at.add(b.z.scale(middle - 0.010));
+    const pixels = gfx.pixelSize(centre, 0.276);
+    if (pixels < 56) return;
+    const eye = gfx.cullEye().sub(centre).normalize();
+    const side = eye.dot(b.x);
+    const visible = math.clamp01((@abs(side) - 0.13) * 3) * math.clamp01((pixels - 56) / 76);
+    if (visible <= 0) return;
+    const lit = visible * (1 - 0.64 * r.environment.night) * (1 - 0.48 * r.environment.rain);
+    const half = eye.add(r.sun_dir).normalize();
+    const u = half.dot(b.y);
+    const v = -half.dot(b.z);
+    const sweep = tennis.state.swings[slot].since();
+    const strike = math.clamp01(1 - @abs(sweep) * 3.3);
+    const t = r.sea_time + @as(f32, @floatFromInt(slot)) * 0.43;
+    const face = centre.add(b.x.scale(std.math.copysign(@as(f32, 0.0118), side)));
+    if (glint_texture == null) glint_texture = facetTexture();
+    r.blend(true);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+    rlgl.rlSetTexture(glint_texture.?.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    for ([_]f32{ 0.47, 2.19, 3.65, 5.34 }, 0..) |angle, i| {
+        const k: f32 = @floatFromInt(i);
+        const turn = v * @cos(angle) - u * @sin(angle);
+        const phase = t * (2.7 + k * 0.37) + k * 2.21 + turn * 4.6;
+        const pulse = 0.5 + 0.5 * @cos(phase);
+        const flash = pulse * pulse * pulse;
+        const gain = lit * (0.92 + 0.35 * strike) * flash;
+        if (gain < 0.045) continue;
+        const a = angle + 0.62 * turn + 0.14 * @sin(phase);
+        const x = @cos(a);
+        const y = @sin(a);
+        const p = face.add(b.y.scale(0.1365 * x)).sub(b.z.scale(0.1285 * y));
+        const tangent = b.y.scale(-y).sub(b.z.scale(x)).scale(0.020 + 0.009 * flash);
+        const radial = b.y.scale(x).sub(b.z.scale(y)).scale(0.0065);
+        rlgl.rlColor4ub(255, 255, 255, @intFromFloat(255 * math.clamp01(gain)));
+        corner(p.sub(tangent).sub(radial), 0, 0);
+        corner(p.sub(tangent).add(radial), 0, 1);
+        corner(p.add(tangent).add(radial), 1, 1);
+        corner(p.add(tangent).sub(radial), 1, 0);
+    }
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+    rl.EndBlendMode();
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    r.blend(false);
+}
+
 pub fn draw(r: *gfx.Renderer, slot: usize, origin: Vec3, basis: Basis, own: bool) void {
     if (r.phase == .shadow) return;
+    if (!@import("gunart.zig").classicStrings(slot)) {
+        if (r.phase == .main and slot < tennis.state.swings.len and tennis.racketStyle(slot) == manta_style) facets(r, slot, origin, basis);
+        return;
+    }
 
     if (assets.mobile) {
         if (r.phase == .main and hung < queue.len) {

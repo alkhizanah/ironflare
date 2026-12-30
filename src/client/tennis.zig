@@ -177,7 +177,8 @@ var court_map: ?shared.terrain.Map = null;
 var court_duel = false;
 var floor: [floor_along + 1][floor_across + 1]f32 = @splat(@splat(0));
 
-var hosted = false;
+pub var hosted = false;
+var rackets: [shared.net.max_slots]u8 = @splat(0);
 var serial: ?u16 = null;
 var net_server: u8 = 0;
 var packet_at: ?u32 = null;
@@ -186,6 +187,7 @@ pub var net_press: ?shuttle.online.Press = null;
 
 pub fn enter(mode: ?shuttle.Mode) void {
     hosted = mode != null;
+    rackets = @splat(0);
     on = hosted;
     if (mode) |size| duel = size == .duel;
     serial = null;
@@ -201,6 +203,19 @@ pub fn leave() void {
 
 pub fn active() bool {
     return on and (!game_mod.online or hosted);
+}
+
+pub fn setRackets(styles: [shared.net.max_slots]u8) void {
+    rackets = styles;
+}
+
+pub fn racketStyle(slot: usize) u8 {
+    const racket = shared.net.Racket;
+    comptime std.debug.assert(settings.badminton_rackets.len == racket.count);
+    if (slot == game_mod.you or (hosted and slot == game_mod.my_slot)) return racket.valid(settings.badminton_racket);
+    if (slot >= rackets.len) return 0;
+    if (hosted) return rackets[slot];
+    return @intCast(1 + slot % (racket.count - 1));
 }
 
 pub fn sideOfSlot(slot: usize) u8 {

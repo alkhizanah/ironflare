@@ -178,9 +178,7 @@ const Garment = struct { sleeve: [3]f32, palm: ?[3]f32 = null, back: ?[3]f32 = n
 
 const garments = [soldier.looks.len]Garment{
     .{ .sleeve = .{ 104, 140, 119 } },
-    .{ .sleeve = .{ 72, 73, 51 } },
     .{ .sleeve = .{ 146, 102, 68 }, .palm = .{ 58, 38, 30 }, .back = .{ 66, 43, 33 } },
-    .{ .sleeve = .{ 21, 46, 134 }, .back = .{ 25, 47, 126 } },
     .{ .sleeve = .{ 68, 40, 88 } },
     .{ .sleeve = .{ 78, 53, 53 } },
     .{ .sleeve = .{ 40, 53, 61 } },
@@ -197,7 +195,7 @@ fn dye(rgb: ?[3]f32) [4]f32 {
 }
 
 fn tints(colors: u16) [3][4]f32 {
-    const worn = garments[@min(settings.character, garments.len - 1)];
+    const worn = garments[shared.characters.index(settings.character)];
     const chosen = soldier.tints(colors);
 
     return .{

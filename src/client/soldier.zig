@@ -64,8 +64,8 @@ const clip_names = [_][]const u8{ "Pistol_Idle_Loop", "Jog_Fwd_Loop", "Pistol_Ai
 const fps: f32 = 60;
 pub const scale: f32 = 0.95;
 
-pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "olive_sentinel", "desert_outlaw", "blue_summit", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
-pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Olive Sentinel", "Desert Outlaw", "Blue Summit", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
+pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "desert_outlaw", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Desert Outlaw", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
 pub const auto_look: u8 = 255;
 pub const robots = robotart.names;
 pub const trooper = robotart.trooper;
@@ -77,7 +77,6 @@ pub const sensorAt = robotart.sensorAt;
 pub const alarm = &robotart.alarm;
 
 const bot_colors = [_]u16{ 0x000, 0x00A, 0x009, 0x008, 0x006, 0x002, 0x003, 0x007 };
-const bot_names = [bot_colors.len][:0]const u8{ "Mint", "Cobalt", "Scarlet", "Frost", "Dune", "Navy", "Olive", "Slate" };
 
 pub var near_pixels: f32 = 240;
 pub var mid_pixels: f32 = 120;
@@ -204,7 +203,7 @@ pub const Rig = struct {
     aim_w: f32 = 0,
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
-    looks: [looks.len + robots.len]Look = @splat(.{}),
+    looks: [robotart.first + robots.len]Look = @splat(.{}),
     looks_loaded: u32 = 0,
     shown: [17]u8 = @splat(255),
     warmed: bool = false,
@@ -340,10 +339,10 @@ pub const Rig = struct {
         const dir = std.fs.path.dirname(path) orelse ".";
 
         if (!oldWanted()) {
-            for (rig.looks[0..looks.len], looks, 0..) |*look, name, i| {
+            for (looks, shared.characters.wire_ids) |name, i| {
                 if (only != null and only.? != i) continue;
 
-                look.* = loadLook(dir, name);
+                rig.looks[i] = loadLook(dir, name);
                 rig.looks_loaded |= @as(u32, 1) << @intCast(i);
             }
         }
@@ -353,17 +352,19 @@ pub const Rig = struct {
         return rig;
     }
 
-    pub fn loadLookAt(rig: *Rig, path: [:0]const u8, i: usize) void {
+    pub fn loadLookAt(rig: *Rig, path: [:0]const u8, id: u8) void {
+        const index = shared.characters.index(id);
+        const i = shared.characters.wire_ids[index];
         const bit = @as(u32, 1) << @intCast(i);
 
         if (rig.looks_loaded & bit != 0 or oldWanted()) return;
 
-        rig.looks[i] = loadLook(std.fs.path.dirname(path) orelse ".", looks[i]);
+        rig.looks[i] = loadLook(std.fs.path.dirname(path) orelse ".", looks[index]);
         rig.looks_loaded |= bit;
     }
 
     pub fn loadMoreLooks(rig: *Rig, path: [:0]const u8) bool {
-        for (0..looks.len) |i| {
+        for (shared.characters.wire_ids) |i| {
             if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) != 0) continue;
 
             rig.loadLookAt(path, i);
@@ -375,17 +376,17 @@ pub const Rig = struct {
     }
 
     pub fn loadRobot(rig: *Rig, i: usize) void {
-        const bit = @as(u32, 1) << @intCast(looks.len + i);
+        const bit = @as(u32, 1) << @intCast(robotart.first + i);
 
         if (rig.looks_loaded & bit != 0 or oldWanted()) return;
 
         var buf: [1024]u8 = undefined;
         const dir = std.fs.path.dirname(assets.file(&buf, "characters/soldier.glb")) orelse ".";
 
-        rig.looks[looks.len + i] = loadLook(dir, robots[i]);
+        rig.looks[robotart.first + i] = loadLook(dir, robots[i]);
         robotart.load(dir, i);
         rig.looks_loaded |= bit;
-        robots_ready[i] = rig.looks[looks.len + i].ok;
+        robots_ready[i] = rig.looks[robotart.first + i].ok;
     }
 
     pub fn loadRobots(rig: *Rig) void {
@@ -393,7 +394,7 @@ pub const Rig = struct {
     }
 
     pub fn nextLookReady(rig: *const Rig) bool {
-        for (looks, 0..) |name, i| {
+        for (looks, shared.characters.wire_ids) |name, i| {
             if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) == 0) return ahead.settled("look {s}", .{name});
         }
 
@@ -403,7 +404,7 @@ pub const Rig = struct {
     pub fn startLooks(done: u32) void {
         if (oldWanted()) return;
 
-        for (looks, 0..) |name, i| {
+        for (looks, shared.characters.wire_ids) |name, i| {
             if (done & (@as(u32, 1) << @intCast(i)) == 0) ahead.start("look {s}", .{name});
         }
     }
@@ -766,18 +767,16 @@ pub fn undress(r: *gfx.Renderer) void {
 }
 
 pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
-    if (b.look == auto_look) return slot % looks.len;
-    if (b.look < looks.len) return b.look;
-    if (isRobot(b.look)) return if (robots_ready[b.look - looks.len]) b.look else (b.look - looks.len) % looks.len;
+    if (b.look == auto_look) return shared.characters.bot(slot);
+    if (isRobot(b.look)) return if (robots_ready[b.look - robotart.first]) b.look else shared.characters.bot(slot);
 
-    return 0;
+    return shared.characters.normalize(b.look);
 }
 
 pub fn nameOf(b: game_mod.Bot, slot: usize) [:0]const u8 {
-    if (isRobot(b.look)) return robotart.titles[b.look - looks.len];
-    if (looks.len > 1 or b.look != auto_look or b.colors != 0) return look_names[lookOf(b, slot)];
+    if (isRobot(b.look)) return robotart.titles[b.look - robotart.first];
 
-    return bot_names[(slot / looks.len) % bot_names.len];
+    return look_names[shared.characters.index(@intCast(lookOf(b, slot)))];
 }
 
 pub fn colorsOf(b: game_mod.Bot, slot: usize) u16 {
@@ -913,8 +912,8 @@ const Harness = struct {
     const joint_count = 53;
 
     material: [2]rl.Material,
-    parts: [looks.len][levels]rl.Mesh,
-    mounts: [looks.len]Mount,
+    parts: [robotart.first][levels]rl.Mesh,
+    mounts: [robotart.first]Mount,
     slot: [1]c_int = .{1},
 
     const Mount = struct {
@@ -960,12 +959,17 @@ const Harness = struct {
 
         out.* = .{ .material = .{ own, own }, .parts = undefined, .mounts = undefined };
 
-        for (&out.mounts, &out.parts) |*mount, *parts| {
+        for (&out.mounts, &out.parts, 0..) |*mount, *parts, id| {
             var row: [12]f32 = undefined;
 
             for (&row) |*v| v.* = reader.take(f32);
             for (&mount.joints) |*v| v.* = reader.take(u8);
             for (&mount.weights) |*v| v.* = @as(f32, @floatFromInt(reader.take(u8))) / 255;
+
+            if (shared.characters.normalize(@intCast(id)) != id and std.mem.allEqual(u8, reader.raw[reader.at..][0..8], 0)) {
+                reader.at += 8;
+                continue;
+            }
 
             mount.frame = .{ .m0 = row[0], .m4 = row[1], .m8 = row[2], .m12 = row[3], .m1 = row[4], .m5 = row[5], .m9 = row[6], .m13 = row[7], .m2 = row[8], .m6 = row[9], .m10 = row[10], .m14 = row[11], .m15 = 1 };
             parts[0] = join(near.meshes[0], mount.*, tone, &reader);
@@ -1920,7 +1924,7 @@ pub fn updateGaits(rig: *Rig, g: *const game_mod.Game, me: ?game_mod.Bot, dt: f3
     for (0..g.bots.items.len + 1) |i| {
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
-        if (b.active and isRobot(b.look)) rig.loadRobot(b.look - looks.len);
+        if (b.active and isRobot(b.look)) rig.loadRobot(b.look - robotart.first);
         robotart.tick(i, if (b.active) b.look else 0, b, dt);
         if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha), i == g.bots.items.len and !tennis.active()), &lengths, dt);
 
@@ -2162,7 +2166,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (has_jetpack and r.phase == .main and !isRobot(look)) {
             const harness = kit.harness.?;
-            const wearer = @min(look, looks.len - 1);
+            const wearer = shared.characters.normalize(@intCast(look));
 
             if (bones != null and sizes[n] >= 48) r.drawModel(harness.worn(wearer, level, bones), world);
 
@@ -2197,12 +2201,13 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (b.dead < 0 and falls[n] == null) {
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
                 if (racket.used(b.weapon)) {
-                    const swung = racket.given(racket.carried(acts[n], basis, hand), i);
+                    const owner = if (i == g.bots.items.len) game_mod.you else i;
+                    const swung = racket.given(racket.carried(acts[n], basis, hand), owner);
 
-                    if (r.phase == .main) strokes.swept(i, hand, racket.bladeOf(swung), g.time);
+                    if (r.phase == .main) strokes.swept(owner, hand, racket.bladeOf(swung), g.time);
 
-                    render.drawGunBare(r, models, arts, b.weapon, hand, swung, 1, level == 0);
-                    @import("strings.zig").draw(r, i, hand, swung, false);
+                    render.drawRacket(r, models, arts, owner, hand, swung, level == 0);
+                    @import("strings.zig").draw(r, owner, hand, swung, false);
 
                     continue;
                 }
@@ -2464,7 +2469,7 @@ fn warm(r: *gfx.Renderer, rig: *Rig, eye: Vec3) void {
 
     const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
 
-    for (0..looks.len) |look| {
+    for (shared.characters.wire_ids) |look| {
         for (0..4) |level| r.drawModel(rig.wear(look, level, rig.model.boneMatrices), t);
     }
 }

@@ -1468,17 +1468,48 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
 
 const racket_maps = 11;
 
-fn loadRacket(dir: []const u8) void {
-    const model = loadGlb(dir, "Racket") orelse return;
+const racket_plans = [_]struct { file: []const u8 }{
+    .{ .file = "Racket" },
+    .{ .file = "Racket_Sunset" },
+    .{ .file = "Racket_Orbit" },
+    .{ .file = "Racket_Manta" },
+    .{ .file = "Racket_Honeycomb" },
+    .{ .file = "Racket_Iris" },
+};
+var court_arts: [racket_plans.len]?Art = @splat(null);
+var looked: [racket_plans.len]bool = @splat(false);
 
-    const lods = loadLods(dir, "Racket", null, null, null);
+fn loadRacket(dir: []const u8) void {
+    if (racket == null) racket = readRacket(dir, racket_plans[0].file);
+}
+
+pub fn racketFor(slot: usize) ?Art {
+    comptime std.debug.assert(racket_plans.len == shared.net.Racket.count);
+    const which = @import("tennis.zig").racketStyle(slot);
+    if (which == 0) return racket;
+    if (!looked[which]) {
+        var buf: [512]u8 = undefined;
+        court_arts[which] = readRacket(assets.dir(&buf, "guns"), racket_plans[which].file);
+        looked[which] = true;
+    }
+    return court_arts[which] orelse racket;
+}
+
+pub fn classicStrings(slot: usize) bool {
+    const which = @import("tennis.zig").racketStyle(slot);
+    return which == 0 or court_arts[which] == null;
+}
+
+fn readRacket(dir: []const u8, file: []const u8) ?Art {
+    const model = loadGlb(dir, file) orelse return null;
+    const lods = loadLods(dir, file, null, null, null);
 
     for (lods) |lod| if (lod) |far| {
         for (far.materials[1..@intCast(far.materialCount)]) |to| @memcpy(to.maps[0..racket_maps], model.materials[1].maps[0..racket_maps]);
     };
 
-    racket = .{ .body = model, .bare = lods[0] orelse model, .lods = lods, .hand = .{} };
     mesh.dropCpu(model);
+    return .{ .body = model, .bare = if (std.mem.eql(u8, file, racket_plans[0].file)) lods[0] orelse model else model, .lods = lods, .hand = .{} };
 }
 
 fn loadBlade(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
