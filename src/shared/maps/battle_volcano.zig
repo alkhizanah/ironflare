@@ -266,7 +266,6 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
     c = mix3(c, mix3(paint.asphalt, paint.worn, std.math.clamp(0.5 + patch * 1.8, 0, 1)), 1 - smooth(-0.8, 0.8, past + fine * 2));
 
     const grit = tr.fbm(x * 0.44 - 13, z * 0.72) - 0.47;
-    const chipped = 0.88 * smooth(-0.28, 0.05, fine + patch * 0.56 + grit);
     if (past < -0.8) {
         const shoulder = 1 - smooth(0.4, 4, -past + grit * 2.6);
         const repair = smooth(0.08, 0.23, patch + grit * 0.56);
@@ -284,11 +283,7 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
         c = mix3(c, .{ 72, 71, 70 }, landing * marks);
     }
 
-    const lines = @abs(across - wide + 1.8) < 0.7;
-    const dashes = across < 0.8 and from_end > 60 and @mod(along, 44) < 24;
-    const bars = from_end > 8 and from_end < 34 and across > 2 and across < 18.5 and @mod(across, 3.6) < 1.8;
-
-    return if (past < 0 and (lines or dashes or bars)) mix3(c, paint.line, chipped) else c;
+    return c;
 }
 
 fn daylit(c: [3]f32) [3]f32 {

@@ -216,7 +216,8 @@ fn harbour() void {
         sea.put(.{ edge + 0.7, 2.72, a + 0.03 }, .{ edge + 1.02, 2.86, a + 22.37 }, .concrete, look.slab, parts.deco);
 
         for ([_]f32{ 1.6, 11.4 }) |o| sea.put(.{ edge + 1, 0.2, a + o }, .{ edge + 1.42, 2.45, a + o + 0.55 }, .dark, look.rubber, .{ .solid = false });
-        for (0..11) |k| band(api.vec(edge - 1.2, 2.738, a + number(k) * 2.04), api.vec(edge - 1.2, 2.738, a + number(k + 1) * 2.04), 0.1, look.lane, false);
+        const pitch = 22.4 / 6.0;
+        for (0..6) |k| band(api.vec(edge - 1.2, 2.738, a + number(k) * pitch), api.vec(edge - 1.2, 2.738, a + number(k + 1) * pitch), 0.1, look.lane, false);
 
         sea.put(.{ edge + 1, -1.2, a + 5 }, .{ edge + 1.35, 2.9, a + 5.4 }, .wood, look.timber, .{ .solid = false });
     }
@@ -279,7 +280,37 @@ fn harbour() void {
     for (0..5) |i| works.lamp(716, -430 + number(i) * 50, 1);
 }
 
+fn stripe(x0: f32, x1: f32, z: f32, half: f32) void {
+    const y = land.runway_pad.y + 0.025;
+    const q = [4]api.Vec3{ api.vec(x0, y, z - half), api.vec(x0, y, z + half), api.vec(x1, y, z + half), api.vec(x1, y, z - half) };
+    var c: [4]api.Rgb = undefined;
+    for (q, &c) |p, *out| out.* = api.shade(look.paint.line, 0.82 + 0.26 * api.terrain.fbm(p.x * 0.9 + 3, p.z * 0.9));
+    parts.cover(.{ .q = q, .n = @splat(.{ 0, 127, 0 }), .c = c, .layer = 1, .fine = false, .near = false, .far = true, .runway = true });
+}
+
+fn runwayPaint() void {
+    const run = @import("battle_volcano_places.zig").runway;
+    const hx = run.length / 2;
+    const step = run.length / 10;
+
+    for ([_]f32{ -1, 1 }) |side| {
+        for (0..10) |i| {
+            const x = run.x - hx + step * number(i);
+            stripe(x, x + step, run.z + side * (run.width / 2 - 1.8), 0.7);
+        }
+        for ([_]f32{ -1, 1 }) |end| {
+            const mid = run.x + end * (hx - 21);
+            for (0..4) |i| stripe(mid - 13, mid + 13, run.z + side * (4.5 + 3.6 * number(i)), 0.9);
+        }
+    }
+    for (0..14) |i| {
+        const x = run.x + (number(i) - 7) * 44;
+        stripe(@max(run.x - hx + 60, x), x + 24, run.z, 0.8);
+    }
+}
+
 fn airstrip() void {
+    runwayPaint();
     const shed: @import("battle_works.zig").Hall = .{ .w = 32, .d = 22, .h = 8.2, .rise = 3.2, .open = 12, .mat = .corrugated, .color = look.hangar, .roof = look.hangar_roof, .place = 2, .drops = 4 };
 
     hall(-80, -803, 2, shed);

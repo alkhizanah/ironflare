@@ -14,6 +14,7 @@ const city_vs =
     \\layout(location=2) in vec4 paint;
     \\#ifndef GL_ES
     \\layout(location=3) in vec2 axis;
+    \\out vec3 paneRay;
     \\#endif
     \\uniform mat4 mvp;
     \\uniform highp vec4 view;
@@ -46,6 +47,7 @@ const city_vs =
     \\    // Approximate the reflected horizon using the pane orientation and viewing angle.
     \\    vec2 ray = delta.xz / d;
     \\    vec2 n = axis * 2.0 - 1.0;
+    \\    paneRay = vec3(dot(delta.xz, vec2(-n.y, n.x)), delta.y, dot(delta.xz, n));
     \\    vec2 mirror = reflect(ray, n);
     \\    float rim = 1.0 - min(abs(dot(n,ray)),1.0);
     \\    float sunset = smoothstep(0.58, 1.0, dot(mirror, vec2(-0.80,0.60))) * dusk.w;
@@ -66,12 +68,27 @@ const city_vs =
 
 const city_fs =
     \\uniform sampler2D facade;
+    \\#ifndef GL_ES
+    \\in vec3 paneRay;
+    \\float band(float delta, float width, float footprint) {
+    \\    return 1.0 - smoothstep(width - footprint, width + footprint, abs(delta));
+    \\}
+    \\#endif
     \\in mediump vec3 face;
     \\in mediump vec2 gain;
     \\in highp vec2 uv;
     \\out vec4 color;
     \\void main() {
+    \\#ifdef GL_ES
     \\    vec4 room = texture(facade, uv);
+    \\#else
+    \\    vec2 texel = uv * 512.0;
+    \\    vec2 span = fwidth(texel);
+    \\    vec2 sharpen = smoothstep(vec2(0.3), vec2(0.9), span);
+    \\    vec2 blend = fract(texel - 0.5);
+    \\    vec2 sampleUV = uv.x > 0.75 ? uv : (texel + (smoothstep(0.10, 0.90, blend) - blend) * (1.0 - sharpen)) / 512.0;
+    \\    vec4 room = textureGrad(facade, sampleUV, dFdx(uv), dFdy(uv));
+    \\#endif
     \\    vec3 c = face * (1.0 + (room.a - 0.53) * 2.13 * gain.y) + room.rgb * (2.48 * gain.y);
     \\    // The last quarter of the atlas holds the rotated shop rows.
     \\    // A bay spans 5/64 of this page on both desktop and phone.
@@ -86,6 +103,8 @@ const city_fs =
     \\    } else if (abs(gain.x - 0.75686) < 0.001 && bay.x < 10.0) {
     \\        // Keep steel edges on the surface of the glass while the
     \\        // interior behind them stays diffused by the pane.
+    \\        float resolved = 1.0 - smoothstep(0.018, 0.067, max(aa.x, aa.y));
+    \\#ifdef GL_ES
     \\        vec2 edge = min(cell, 1.0 - cell);
     \\        float side = smoothstep(0.022 - aa.x, 0.022 + aa.x, edge.x);
     \\        float rail = abs(cell.y - 0.755);
@@ -93,8 +112,78 @@ const city_fs =
     \\        float bevel = 1.0 - smoothstep(0.003, 0.011 + aa.x, abs(cell.x - 0.025));
     \\        float sill = 1.0 - smoothstep(0.002, 0.009 + aa.y, abs(cell.y - 0.771));
     \\        vec3 steel = vec3(0.042,0.062,0.085) + vec3(0.16,0.21,0.26) * (bevel + sill);
-    \\        float resolved = 1.0 - smoothstep(0.018, 0.067, max(aa.x, aa.y));
     \\        c = mix(c, steel, (1.0 - opening) * resolved);
+    \\#else
+    \\        if (resolved > 0.0) {
+    \\            vec2 p = cell * 40.0 - 0.5;
+    \\            vec2 w = max(aa * 21.0, vec2(0.055));
+    \\            float bayID = floor(bay.x);
+    \\            bool shut = mod(bayID + 2.0 * floor(bay.y), 7.0) == 1.0;
+    \\            bool door = mod(bayID, 5.0) == 2.0;
+    \\            float x = abs(p.x - 20.0);
+    \\            float jamb = max(18.7 - x, 0.0);
+    \\            float bar = min(abs(p.y - 30.0), abs(p.y - 2.5));
+    \\            float frame = max(band(jamb, 0.68, w.x), band(bar, 0.61, w.y));
+    \\            float lip = band(jamb - 0.46, 0.125, w.x) + band(bar - 0.43, 0.11, w.y);
+    \\            vec3 detail = c;
+    \\            if (shut) {
+    \\                float fold = fract(p.y * 0.25 + 0.5) * 4.0 - 2.0;
+    \\                detail += vec3(0.047, 0.059, 0.071) * (0.55 + 0.17 * fold);
+    \\                detail *= 1.0 - 0.71 * band(fold, 0.26, w.y);
+    \\                detail += vec3(0.092, 0.105, 0.133) * band(fold - 0.41, 0.12, w.y);
+    \\            } else {
+    \\                vec2 reflectedUV = paneRay.xy / max(abs(paneRay.z), 1.0);
+    \\                reflectedUV.x += 0.008 * sign(p.x - 20.0);
+    \\                vec2 streetUV = vec2(0.37,0.39) + vec2(-0.128,0.14) * reflectedUV;
+    \\                streetUV.x = clamp(streetUV.x, 0.032, 0.71);
+    \\                vec3 opposite = textureLod(facade, streetUV, clamp(1.0 + log2(max(w.x,w.y)), 0.0, 3.0)).rgb;
+    \\                float grazing = 1.0 - abs(paneRay.z) * inversesqrt(max(dot(paneRay, paneRay), 1.0));
+    \\                float pane = smoothstep(2.0, 4.0, p.y) * (1.0 - smoothstep(28.8, 30.0, p.y));
+    \\                detail += pane * (vec3(0.016,0.028,0.048) + opposite * (0.21 + 0.45 * grazing));
+    \\                if (door) {
+    \\                    float railD = abs(p.y - 25.0);
+    \\                    frame = max(frame, max(band(x, 0.63, w.x), band(railD, 0.42, w.y)) * step(p.y,30.0));
+    \\                    lip += band(p.x - 20.49, 0.12, w.x) + band(p.y - 25.34, 0.095, w.y);
+    \\                    float grip = band(x - 2.0, 0.42, w.x) * band(p.y - 12.5, 3.76, w.y);
+    \\                    detail = mix(detail, vec3(1.19,1.10,0.93), grip);
+    \\                } else if (room.a > 0.85) {
+    \\                    float row = floor(p.y * 0.125);
+    \\                    float shelf = p.y - row * 8.0;
+    \\                    float slot = (p.x - 4.8) * 0.39;
+    \\                    float seed = fract((floor(slot) + 7.0 * row + bayID) * 0.618034);
+    \\                    float width = 0.55 + 0.36 * fract(seed * 7.1);
+    \\                    float height = 2.6 + 2.6 * seed;
+    \\                    float itemX = (fract(slot) - 0.5) * 2.56;
+    \\                    float pack = band(itemX, width, w.x) * band(shelf - 0.5 - 0.5 * height, 0.5 * height, w.y);
+    \\                    vec3 boxes = vec3(0.037,0.047,0.066) + detail * (0.08 + 0.34 * fract(5.1 * seed));
+    \\                    boxes += detail * (0.29 * band(shelf - height + 0.6, 0.19, w.y));
+    \\                    boxes += vec3(0.064,0.065,0.078) * band(itemX + width - 0.19, 0.105, w.x);
+    \\                    detail = mix(detail, boxes, pack);
+    \\                    float board = min(shelf, 8.0 - shelf);
+    \\                    detail = mix(detail, vec3(0.048,0.044,0.064), band(board, 0.48, w.y));
+    \\                    detail += vec3(0.53,0.29,0.22) * band(shelf - 0.32, 0.13, w.y);
+    \\                } else if (p.y < 15.0) {
+    \\                    float counter = band(x, 14.4, w.x) * band(p.y - 5.2, 4.3, w.y);
+    \\                    float till = band(p.x - 12.0, 2.24, w.x) * band(p.y - 10.9, 1.47, w.y);
+    \\                    vec3 cabinet = vec3(0.044,0.054,0.082) + detail * 0.09;
+    \\                    cabinet += vec3(0.16,0.12,0.10) * band(p.y - 9.2, 0.14, w.y);
+    \\                    detail = mix(detail, cabinet, max(counter, till));
+    \\                }
+    \\                float strip = band(x, 14.64, w.x) * band(p.y - 33.5, 0.61, w.y);
+    \\                detail = mix(detail, vec3(1.44,1.32,1.19), strip);
+    \\            }
+    \\            vec3 trim = vec3(0.028,0.041,0.060) + vec3(0.125,0.153,0.179) * lip;
+    \\            c = mix(c, mix(detail, trim, frame), resolved);
+    \\        }
+    \\    } else if (abs(gain.x - 0.47451) < 0.001 && max(span.x, span.y) < 0.85) {
+    \\        vec2 p = mod(texel - 0.5 + 8.0, 16.0) - 8.0;
+    \\        vec2 w = max(span * 0.54, vec2(0.045));
+    \\        float edge = max(band(p.x, 0.43, w.x), band(p.y, 0.39, w.y));
+    \\        edge = max(edge, band(abs(p.x) - 8.0, 0.19, w.x) * smoothstep(3.5,4.1,mod(p.y,16.0)));
+    \\        float rim = band(p.x - 0.46, 0.11, w.x) + band(p.y - 3.23, 0.11, w.y);
+    \\        vec3 join = mix(c, vec3(0.015,0.025,0.047), edge) + vec3(0.066,0.084,0.109) * rim;
+    \\        c = mix(c, join, 1.0 - smoothstep(0.33,0.85,max(span.x,span.y)));
+    \\#endif
     \\    }
     \\    color = vec4(c, 1.0);
     \\}
@@ -279,19 +368,24 @@ fn shopAtlas(pixels: [][4]u8) void {
                 const ceiling = y > 25 + 0.34 * @min(aisle, 12);
                 const pool = 0.36 + 0.30 * f(key % 5) / 4;
                 var power = pool * @min(1, reveal + 0.15) * (0.49 + 0.02 * y);
-                if (ceiling) power *= 0.42;
-                if (stock) power *= 0.13;
-                if (shelf) {
+                if (gl.mobile) {
+                    if (ceiling) power *= 0.42;
+                } else {
+                    power *= 1.0 - 0.67 * shared.terrain.smooth(23.0 + aisle * 0.22, 29.0 + aisle * 0.22, y);
+                }
+                if (gl.mobile and stock) power *= 0.13;
+                if (shelf and gl.mobile) {
                     const item = hash(u / 3 + v / 8);
                     const silhouette = @mod(y, 8) < 2 + f(item % 5);
                     power = if (@mod(y, 8) < 1) 0.42 else if (silhouette) 0.032 + 0.016 * f(item % 5) else 0.26;
                 }
                 if (closed) power = if (@mod(y, 4) == 0) 0.046 else 0.015;
+                if (!gl.mobile and shelf) power *= 0.62 + 0.035 * @mod(y, 8);
                 if (lamp) power = if (y <= 24) 0.90 else 0.026;
                 if (frame) power = if (x == 1 or y == 2) 0.078 else 0.009;
                 const light = if (strip or handle) blend(pearl, neon, 0.39) else if (frame or (shelf and @mod(y, 8) < 1)) neon else back;
                 const c = shade(light, if (strip or handle) 0.94 else power);
-                pixels[u * office_size + start + v] = .{ c[0], c[1], c[2], if (frame) 31 else if (closed) 112 else 176 };
+                pixels[u * office_size + start + v] = .{ c[0], c[1], c[2], if (frame) 31 else if (closed) 112 else if (!gl.mobile and shelf) 243 else 176 };
             }
         }
         for (0..2 * shop_size) |v| {

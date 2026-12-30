@@ -18,6 +18,7 @@ const settings = @import("settings.zig");
 
 pub const cell: f32 = 48;
 const across = 48;
+const runway_cell: u32 = across * across;
 const tier_n = 5;
 const reach_full: [tier_n]f32 = if (assets.mobile) .{ 132, 54, 34, 2600, 2600 } else .{ 1100, 420, 110, 2600, 2600 };
 const reach_weak = [tier_n]f32{ 180, 80, 50, 2600, 2600 };
@@ -124,7 +125,10 @@ pub fn load() void {
         const at = Part{ .min = mid, .max = mid, .mat = .plaster, .color = .{ 0, 0, 0 } };
 
         if (s.near and !(crafted and s.crafted == .swapped)) order.append(gpa, .{ .key = keyOf(at, if (s.fine) .fine else .shell), .part = @intCast(i) }) catch return;
-        if (s.far) order.append(gpa, .{ .key = keyOf(at, if (crafted and s.crafted != .plain) .ghost else .far), .part = @intCast(i) }) catch return;
+        if (s.far) {
+            const key = if (s.runway) runway_cell * tier_n + @backingInt(Tier.far) else keyOf(at, if (crafted and s.crafted != .plain) .ghost else .far);
+            order.append(gpa, .{ .key = key, .part = @intCast(i) }) catch return;
+        }
     }
 
     for (parts.rooms.items, 0..) |m, i| {
@@ -714,10 +718,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, whole: bool) void {
     for (sheets.items) |*s| {
         if (s.top == 0) s.top = topOf(s.cell);
 
-        const gap: [2]f32 = if (plain()) @splat(squareGap(s, eye)) else reachTo(s.box, eye, s.top);
+        const runway = s.cell == runway_cell;
+        const gap: [2]f32 = if (plain() and !runway) @splat(squareGap(s, eye)) else reachTo(s.box, eye, s.top);
         const edge = edgeOf(s.tier);
-        const near_side = if (plain()) gap[0] <= edge else gap[0] < edge;
-        const far_side = gap[1] > edge * @as(f32, if (plain()) 1 else band);
+        const near_side = !runway and (if (plain()) gap[0] <= edge else gap[0] < edge);
+        const far_side = runway or gap[1] > edge * @as(f32, if (plain()) 1 else band);
 
         if (whole) {
             if (s.tier != .far and s.tier != .ghost) continue;

@@ -1,6 +1,10 @@
 const std = @import("std");
 const shared = @import("shared");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const airsea = @import("airsea.zig");
+const jetmode = @import("jetmode.zig");
+const clouds = @import("clouds.zig");
 const assets = @import("assets.zig");
 const gfx = @import("gfx.zig");
 const render = @import("render.zig");
@@ -39,11 +43,24 @@ fn capture(r: *gfx.Renderer, set: models.Scenery, spec: []const u8, path: [:0]co
     const fov = if (env("DF_FOV")) |s| try std.fmt.parseFloat(f32, s) else 65;
     if (!(fov > 0 and fov < 180)) return error.InvalidFov;
     const cam: rl.Camera3D = .{ .position = vector(eye), .target = vector(eye.add(v.forward)), .up = vector(v.up), .fovy = fov, .projection = rl.CAMERA_PERSPECTIVE };
+    const w = rl.GetRenderWidth();
+    const h = rl.GetRenderHeight();
+    const size = [2]f32{ @floatFromInt(w), @floatFromInt(h) };
+    const tall = @tan(fov * std.math.pi / 360);
+    const sky: clouds.View = .{ .eye = eye, .forward = v.forward, .right = v.forward.cross(v.up), .up = v.up, .wide = tall * size[0] / size[1], .tall = tall };
     r.fxaa = false;
-    for (0..3) |_| {
+    const frames: usize = if (jetmode.active) 8 else 3;
+    for (0..frames) |_| {
         rl.BeginDrawing();
+        if (jetmode.active) airsea.prepass(sky, w, h);
         r.begin(cam, 0);
-        render.sceneryView(r, set, &props, v, true);
+        if (jetmode.active) {
+            rlgl.rlDrawRenderBatchActive();
+            const project = gfx.eyeProjection(eye);
+            airsea.paint(sky, &project, size, 0);
+        } else {
+            render.sceneryView(r, set, &props, v, true);
+        }
         r.end();
         rl.EndDrawing();
     }
@@ -68,8 +85,8 @@ pub fn main() !void {
         return;
     }
     rl.SetConfigFlags(rl.FLAG_WINDOW_HIDDEN);
-    const photo = env("DF_SHOT") != null;
-    rl.InitWindow(if (photo) 1920 else 640, if (photo) 1080 else 360, "Ironflare scenery");
+    const photo = env("DF_SHOT");
+    rl.InitWindow(if (photo != null) 1920 else 640, if (photo != null) 1080 else 360, "Ironflare scenery");
     if (!rl.IsWindowReady()) return error.NoContext;
     defer rl.CloseWindow();
     @import("flora.zig").prepare();
@@ -103,6 +120,15 @@ pub fn main() !void {
     if (!racing) r.clearCombatAir();
     r.applyEnvironment(selected);
     r.useMapPrograms(models.ground_map != null);
+    if (map == .airspace and photo != null and env("DF_PROBEBAKE") == null) {
+        jetmode.active = true;
+        defer jetmode.active = false;
+        r.static_shadow = false;
+        r.dyn_on = false;
+        defer airsea.drop();
+        if (!airsea.load(gpa, selected, r.sun_dir)) return error.AirspaceLoadFailed;
+        return capture(&r, set, env("DF_CAM") orelse return error.NoCamera, photo.?);
+    }
     props.load(gpa, assets.dir(&buf, "props"));
     const centre = view(.{ .y = 10 }, .{ .z = 1 });
     if (def.palette.ao > 0) @import("skyao.zig").bake(&r, def.palette.ao, .{ &set, centre }, shadows);
@@ -124,7 +150,7 @@ pub fn main() !void {
         propart.capturing = true;
         light.bakeProbes(&r, set.world, set.backdrop, &props, folder);
     }
-    if (env("DF_SHOT")) |file| {
+    if (photo) |file| {
         @import("snowbake.zig").mirror(&r, set, &props);
         try capture(&r, set, env("DF_CAM") orelse return error.NoCamera, file);
     }

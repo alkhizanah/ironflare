@@ -33,6 +33,7 @@ pub const Skin = struct {
     fine: bool,
     near: bool,
     far: bool,
+    runway: bool = false,
     crafted: Craft = .plain,
 };
 
