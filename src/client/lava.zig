@@ -19,12 +19,12 @@ const Cone = struct { x: f32, y: f32, z: f32, wide: f32, rise: f32, from: f32, t
 
 const ash = 2;
 const white = [3]f32{ 0.93, 0.95, 0.97 };
-const smoke = [3]f32{ 0.51, 0.50, 0.50 };
+const smoke = [3]f32{ 0.36, 0.34, 0.34 };
 
 const cones = [_]Cone{
-    .{ .x = 284, .y = 1, .z = 916, .wide = 13, .rise = 31, .from = 9, .to = 23, .tint = white, .alpha = 0.72, .life = 9, .puffs = 8 },
+    .{ .x = 284, .y = 1, .z = 916, .wide = if (assets.mobile) 13 else 17, .rise = if (assets.mobile) 31 else 24, .from = if (assets.mobile) 9 else 7, .to = if (assets.mobile) 23 else 19, .tint = white, .alpha = if (assets.mobile) 0.72 else 0.62, .life = if (assets.mobile) 9 else 11, .puffs = if (assets.mobile) 8 else 14 },
     .{ .x = 30, .y = 1, .z = 896, .wide = 10, .rise = 24, .from = 7, .to = 18, .tint = white, .alpha = 0.64, .life = 8, .puffs = 6 },
-    .{ .x = flow.pool.x, .y = flow.pool.y + 6, .z = flow.pool.z, .wide = 15, .rise = 148, .from = 12, .to = 47, .tint = smoke, .alpha = 0.34, .life = 25, .puffs = 9 },
+    .{ .x = flow.pool.x, .y = flow.pool.y + 6, .z = flow.pool.z, .wide = 15, .rise = 165, .from = 14, .to = 50, .tint = smoke, .alpha = 0.55, .life = 27, .puffs = 9 },
     .{ .x = -595, .y = 36.5, .z = -540, .wide = 2.4, .rise = 36, .from = 3, .to = 13, .tint = white, .alpha = 0.5, .life = 11, .puffs = 5 },
     .{ .x = -585, .y = 36.5, .z = -540, .wide = 2.4, .rise = 32, .from = 3, .to = 12, .tint = white, .alpha = 0.45, .life = 10, .puffs = 5 },
     .{ .x = -575, .y = 36.5, .z = -540, .wide = 2.4, .rise = 38, .from = 3, .to = 13, .tint = white, .alpha = 0.5, .life = 12, .puffs = 5 },
@@ -305,7 +305,10 @@ fn steamOrigin(c: Cone, n: usize) Vec3 {
 pub fn steam(clock: f32) void {
     if (!active()) return;
 
-    if (!assets.mobile) column(clock);
+    if (!assets.mobile) {
+        column(clock);
+        dust(clock);
+    }
 
     for (cones, 0..) |c, n| {
         if (!assets.mobile and n == ash) continue;
@@ -329,6 +332,22 @@ pub fn steam(clock: f32) void {
     }
 }
 
+const gusts = 11;
+
+fn dust(clock: f32) void {
+    for (0..gusts) |i| {
+        const own: f32 = @floatFromInt(i);
+        const turn = clock / 13 + own / @as(f32, gusts);
+        const k = turn - @floor(turn);
+        const lap = own * 3.1 + @floor(turn) * 5.3;
+        const x = 362 + 46 * k + 9 * part(lap);
+        const z = 236 + 12 * part(lap + 2) - 10 * k;
+        const alpha = 0.26 * smooth(0, 0.2, k) * (1 - smooth(0.45, 1, k));
+
+        fx.put(.{ .x = x, .y = shared.terrain.height(x, z) + 1.2 + 3.4 * k * part(lap + 4), .z = z }, 4 + 9 * @sqrt(k), .{}, lap + k * 0.4, .{ 0.74, 0.65, 0.54, alpha }, @fromBackingInt(@as(u8, @intCast(i % 4))), 0, 0.85, 0);
+    }
+}
+
 const billows = 46;
 const bombs = 46;
 
@@ -348,9 +367,9 @@ fn column(clock: f32) void {
         const lap = own * 7.31 + @floor(turn) * 3.17;
         // A compact warm column bends downwind as the rising ash cools.
         // Older billows separate and disperse instead of merging overhead.
-        const rise = 182 * k * (1.46 - 0.46 * k);
-        const drift = k * (21 + 169 * k);
-        const wide = 8 + 53 * k;
+        const rise = 285 * k * (1.46 - 0.46 * k);
+        const drift = k * (26 + 210 * k);
+        const wide = 8 + 62 * k;
         const spin = lap * 2.4 + k * 1.6;
         const out = wide * (0.25 + 0.75 * part(lap));
         const lit = 1 - smooth(0.0, 0.13, k);
@@ -358,9 +377,9 @@ fn column(clock: f32) void {
         const facing = @cos(spin) * 0.62 + @sin(spin) * 0.35;
         const tone = 0.36 + 0.24 * aged + 0.11 * part(lap + 4.2) + 0.11 * facing * out / wide;
         const at = base.add(.{ .x = @cos(spin) * out + drift, .y = rise, .z = @sin(spin) * out + drift * 0.32 });
-        const alpha = (0.21 + 0.16 * part(lap + 2.8)) * smooth(0, 0.046, k) * (1 - smooth(0.09, 0.88, k));
+        const alpha = (0.21 + 0.16 * part(lap + 2.8)) * smooth(0, 0.046, k) * (1 - smooth(0.24, 0.98, k));
 
-        fx.put(at, 9 + 49 * @sqrt(k), .{}, lap + k * 0.7, .{ tone + 0.22 * lit, tone * 0.98 + 0.07 * lit, tone, alpha }, @fromBackingInt(@as(u8, @intCast(i % 4))), 0, 0.6, 0);
+        fx.put(at, 10 + 66 * @sqrt(k), .{}, lap + k * 0.7, .{ tone + 0.22 * lit, tone * 0.98 + 0.07 * lit, tone, alpha }, @fromBackingInt(@as(u8, @intCast(i % 4))), 0, 0.6, 0);
     }
 
     for (0..bombs) |i| {

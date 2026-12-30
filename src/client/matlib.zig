@@ -15,7 +15,8 @@ pub const frontier_contact_height: usize = layers + 7;
 pub const forest_asphalt_slice: usize = layers + 8;
 pub const highway_wear_slice: usize = layers + 9;
 pub const frontier_wear_slice: usize = layers + 10;
-pub const slices: usize = layers + 14;
+pub const cliff_slice: usize = layers + 14;
+pub const slices: usize = layers + 18;
 pub const asphalt_layer: u8 = 37;
 pub const road_wear_layer: u8 = 38;
 // The shoulder and paint are shader styles, not additional texture slices.
@@ -506,6 +507,10 @@ pub const sources = [slices]Source{
     .{ .art = "pane" },
     .{ .art = "trowelled" },
     .{ .art = "glasshouse" },
+    .{ .art = "cliff_columns" },
+    .{ .art = "cliff_columns_pale" },
+    .{ .art = "cliff_ledges" },
+    .{ .art = "cliff_ledges_pale" },
 };
 
 pub fn paintWear(l: usize, out: *[side * side]u8) bool {

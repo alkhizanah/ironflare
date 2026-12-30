@@ -6,6 +6,7 @@ const game_mod = @import("game.zig");
 const landfx = @import("landfx.zig");
 const carwindows = @import("carwindows.zig");
 const vehicleart = @import("vehicleart.zig");
+const buggy = @import("buggy.zig");
 const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
@@ -17,6 +18,7 @@ const speedfeel = @import("speedfeel.zig");
 const gfx = @import("gfx.zig");
 const speedfx = @import("speedfx.zig");
 const arms = @import("arms.zig");
+const boom = @import("boom.zig");
 const battle = @import("battle.zig");
 const crews = @import("crews.zig");
 const propnear = @import("propnear.zig");
@@ -113,6 +115,8 @@ pub fn seats(v: vehicle.Vehicle) u8 {
 fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
     if (v.twoWheeled()) return bikeSeat(v, slot);
 
+    if (buggy.is(v.kind)) return buggy.seat(v.kind, slot);
+
     const s = v.spec();
     const x: f32 = if (slot % 2 == 0) 0.36 else -0.36;
     const back: f32 = if (slot >= 2) 0.95 else 0;
@@ -127,12 +131,13 @@ fn bikeSeat(v: vehicle.Vehicle, slot: u8) Vec3 {
 }
 
 pub fn riderDrop(v: vehicle.Vehicle) f32 {
-    return if (v.twoWheeled()) 0 else 0.82;
+    return if (v.twoWheeled() or buggy.is(v.kind)) 0 else 0.82;
 }
 
 pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8, basis: Basis) Vec3 {
     const pos = v.prev.lerp(v.pos, alpha);
     if (v.twoWheeled()) return pos.add(vehicleart.bikeLift(v, pos));
+    if (buggy.is(v.kind)) return vehicleart.shellBase(v, pos, basis);
 
     var local = seatLocal(v, slot);
     if (v.racing) {
@@ -148,6 +153,7 @@ pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8, basis: Basis) Vec3 {
 pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
     const v = g.vehicles[i];
 
+    if (buggy.is(v.kind)) return buggy.rider(v, slot);
     if (!v.twoWheeled()) return null;
 
     const hero = vehicleart.heroes[v.kind];
@@ -339,6 +345,7 @@ pub fn tick(g: *Game, c: Controls) void {
 
     landfx.tick(g, dt);
     @import("wheelfx.zig").tick(g, dt);
+    @import("roost.zig").tick(g, dt);
     collide(g);
     runOver(g);
     ejectFallen(g);
@@ -680,10 +687,10 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
                 const jitter = Vec3{ .x = (g.rand() - 0.5) * v.spec().width, .y = g.rand() * v.spec().height, .z = (g.rand() - 0.5) * v.spec().length * 0.8 };
 
                 const vent = v.center().add(v.right().scale(jitter.x * 0.72)).add(v.forward().scale(jitter.z)).add(.{ .y = jitter.y * 0.30 });
-                g.explosions.spawn(.{ .pos = vent, .radius = 1.6 + g.rand() * 1.4, .life = 0.6, .total = 0.6, .fire = true, .fuel = true });
+                arms.burn(vent, 1);
             }
 
-            if (arms.live() and v.wreck > vehicle.wreck_time - 9 and g.rand() < dt * 15) arms.burn(g, v.center().add(v.forward().scale((g.rand() - 0.5) * v.spec().length * 0.5)).add(.{ .y = 0.3 }), math.clamp01((v.wreck - vehicle.wreck_time + 9) / 9));
+            if (v.wreck > vehicle.wreck_time - 9 and g.rand() < dt * 15) arms.burn(v.center().add(v.forward().scale((g.rand() - 0.5) * v.spec().length * 0.5)).add(.{ .y = 0.3 }), math.clamp01((v.wreck - vehicle.wreck_time + 9) / 9));
 
             if (v.wreck <= 0) {
                 v.* = vehicle.spawn(v.kind, v.home, v.home_yaw);
@@ -833,7 +840,7 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
     }
 
     const turned = @abs(g.yaw - last_yaw) > 0.0015 or @abs(g.pitch - last_pitch) > 0.0015;
-    const heading = chaseYaw(v);
+    var heading = chaseYaw(v);
 
     look_idle = if (turned) 0 else look_idle + dt;
 
@@ -844,7 +851,14 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
         if (look_idle > race_idle) keepTilt(g);
 
-        if (look_idle <= race_idle and v.speed > 3) g.yaw += std.math.atan2(@sin(heading - last_heading), @cos(heading - last_heading));
+        if (look_idle <= race_idle and v.speed > 3) {
+            const delta = std.math.atan2(@sin(heading - last_heading), @cos(heading - last_heading));
+            const limit = vehicle.racephys.yaw_cap * dt;
+            const follow = std.math.clamp(delta, -limit, limit);
+
+            g.yaw += follow;
+            heading -= delta - follow;
+        }
     }
 
     last_heading = heading;
@@ -1091,7 +1105,8 @@ pub fn view(g: *const Game) ?View {
     const follow = chaseDistance(s, if (sized) rest_fov + speedfx.chase_hold * seen else rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
     const surge: f32 = if (chase) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
-    const full_dist = (follow + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
+    const room: f32 = if (!shared.longtravel.is(v.kind)) 1 else if (g.racing) 1.06 else 1.16;
+    const full_dist = (follow * room + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit), pitch - tilt_down, out) else pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
@@ -1505,8 +1520,6 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     const blast = v.center();
 
-    if (arms.live()) arms.fireball(g, blast.add(.{ .y = 0.8 }), .{ .y = 6 }, if (v.twoWheeled()) 2.6 else 4.5);
-
     if (seat == i) {
         @import("downcam.zig").mark(g, .{ .vehicle = @intCast(i) });
         haptics.play(.wreck, 1);
@@ -1515,8 +1528,25 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
         battle.wrecked(g, at);
     } else crews.downed(g, .car, i);
 
-    v.speed = 0;
     g.explode(blast, 6, 90, 12);
+    burstApart(g, i);
+    v.speed = 0;
+}
+
+fn burstApart(g: *Game, i: usize) void {
+    const v = &g.vehicles[i];
+    const at = v.center();
+    const size: f32 = if (v.twoWheeled()) 2.7 else 4.4;
+
+    arms.shrink(g, at);
+    arms.groundBlast(g, at.add(.{ .y = 0.5 }), size);
+    @import("wreckparts.zig").scatter(g, i, 1);
+
+    for ([_]f32{ 0.55, 1.7, 3.6 }, 0..) |wait, k| {
+        if (k > 0 and v.twoWheeled()) break;
+
+        boom.after(at.add(v.forward().scale((g.rand() - 0.5) * v.spec().length * 0.8)).add(.{ .y = 0.4 }), size * (0.3 + 0.2 * g.rand()), wait + 0.8 * g.rand());
+    }
 }
 
 pub fn wreckRemote(g: *Game, i: usize) void {
@@ -1535,6 +1565,7 @@ pub fn wreckRemote(g: *Game, i: usize) void {
     v.occupied = false;
     v.remote = false;
     g.explosions.spawn(.{ .pos = v.center(), .radius = 6, .life = 1.8, .total = 1.8 });
+    burstApart(g, i);
 }
 
 pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {

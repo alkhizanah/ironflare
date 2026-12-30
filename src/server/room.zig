@@ -19,7 +19,9 @@ const botmind = shared.botmind;
 const team = shared.team;
 const pointmatch = shared.pointmatch;
 const shuttle = shared.badminton;
+const swordgame = @import("swordgame.zig");
 const survival_rules = shared.survival;
+const robots = shared.robots;
 const Vec3 = math.Vec3;
 const Addr = server.Addr;
 
@@ -42,7 +44,7 @@ fn bounds() f32 {
 }
 
 fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
-    return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), nav.goalFor(r.ents[slot].pos), r.tick);
+    return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), if (r.survival != null) nav.robotGoal(r.ents[slot].pos) else nav.goalFor(r.ents[slot].pos), r.tick);
 }
 
 var point_fields: nav.Pool(pointmatch.layouts * pointmatch.lanes) = .{ .per_field = 1500, .per_tick = 1500 };
@@ -153,6 +155,8 @@ pub const Ent = struct {
     court_seq: ?u16 = null,
     low: bool = false,
     slide: bool = false,
+    whole: f32 = max_hp,
+    stagger: f32 = 0,
 
     pub fn center(e: Ent) Vec3 {
         return e.pos.add(.{ .y = if (e.low) movement.low_height / 2.0 else movement.height / 2.0 });
@@ -167,6 +171,8 @@ const Survival = struct {
     started: u64 = 0,
     spawn_t: f32 = survival_rules.first_rest_s,
     attackers: survival_rules.Attackers = .{},
+    level: u16 = 1,
+    misses: u8 = 0,
     // Keep a downed player's seat until the next run, even on reconnect.
     fallen: [survival_rules.crew_slots]u32 = @splat(0),
 
@@ -187,6 +193,12 @@ pub fn allowsBadminton(map: u8, rules: u8) bool {
     if (rules != team.bits(.tdm3) or !shared.maps.playable(map)) return false;
     const def = shared.maps.get(@fromBackingInt(@intCast(map))) orelse return false;
     return def.mode == .combat and map != @backingInt(terrain.Map.airspace);
+}
+
+pub fn allowsSword(map: u8, rules: u8) bool {
+    if (rules != 0 or !shared.maps.playable(map)) return false;
+
+    return shared.swordarena.allowed(@fromBackingInt(@intCast(map)));
 }
 
 pub const Room = struct {
@@ -219,6 +231,7 @@ pub const Room = struct {
     points: ?pointmatch.Match = null,
     survival: ?Survival = null,
     badminton: ?shuttle.online.Match = null,
+    sword: ?swordgame.Game = null,
     duel: parry.State = .{},
 
     fn roundTicks(r: Room) u64 {
@@ -314,6 +327,13 @@ pub const Room = struct {
             return;
         }
 
+        const at = survival_rules.levelAt(r.score[0]);
+
+        if (at != run.level) {
+            run.level = at;
+            run.spawn_t = @max(run.spawn_t, survival_rules.level_rest_s);
+        }
+
         run.attackers.tick(dt);
         run.spawn_t -= dt;
         if (run.spawn_t > 0) return;
@@ -322,18 +342,106 @@ pub const Room = struct {
         for (r.ents[survival_rules.crew_slots..]) |e| {
             if (e.used and e.alive) living += 1;
         }
-        if (living >= survival_rules.crowd(survival_rules.levelAt(r.score[0]))) return;
+        if (living >= survival_rules.crowd(at)) return;
 
-        for (r.ents[survival_rules.crew_slots..], survival_rules.crew_slots..) |*e, i| {
-            if (!e.used) {
-                r.addBot();
-            } else if (!e.alive and e.dead_t >= survival_rules.spawn_gap) {
-                r.revive(i);
-            } else continue;
+        for (r.ents[survival_rules.crew_slots..][0..survival_rules.crowd(at)], survival_rules.crew_slots..) |*e, i| {
+            if (e.used and (e.alive or e.dead_t < robots.return_s)) continue;
 
+            const spot = r.robotSpot(run.misses);
+
+            if (spot == null and nav.ready() and run.misses < robots.patience) {
+                run.misses += 1;
+                run.spawn_t = robots.retry_s;
+
+                return;
+            }
+
+            if (e.used) r.revive(i) else r.addBot();
+
+            if (spot) |p| r.settle(i, p);
+
+            run.misses = 0;
             run.spawn_t = survival_rules.spawn_gap;
+
             return;
         }
+    }
+
+    fn robotSpot(r: *Room, misses: u8) ?Vec3 {
+        var crew: [survival_rules.crew_slots]robots.Watcher = undefined;
+        var others: [survival_rules.max_enemies]Vec3 = undefined;
+        var n: usize = 0;
+        var m: usize = 0;
+        var who: usize = 0;
+
+        for (r.ents, 0..) |e, i| {
+            if (!e.used or !e.alive or !e.spawned) continue;
+
+            if (e.bot) {
+                if (m == others.len) continue;
+
+                others[m] = e.pos;
+                m += 1;
+            } else if (n < crew.len) {
+                crew[n] = .{ .pos = e.pos, .look = math.flatDir(e.yaw) };
+                who = i;
+                n += 1;
+            }
+        }
+
+        if (n == 0 or !nav.ready()) return null;
+
+        return robots.place(r.prng.random(), crew[0..n], others[0..m], chaseFor(r, who), bounds() - 5, misses);
+    }
+
+    fn settle(r: *Room, slot: usize, at: Vec3) void {
+        const e = &r.ents[slot];
+
+        e.pos = at;
+        e.body = movement.Player.spawn(at);
+        e.mark = at;
+        e.mark_t = 0;
+        r.resetHistory(slot);
+    }
+
+    fn equip(r: *Room, slot: usize) void {
+        const at = survival_rules.levelAt(r.score[0]);
+        const kind = robots.slotKind(slot);
+        const e = &r.ents[slot];
+
+        e.look = robots.lookOf(kind);
+        e.name = net.nameOf(robots.names[@backingInt(kind)]);
+        e.whole = max_hp * robots.health(kind, at);
+        e.hp = e.whole;
+        e.weapon = if (r.sniper_only) weapons.sniper_only_gun else robots.weapon(r.prng.random(), kind, at);
+        e.mag = weapons.specs[e.weapon].mag;
+        e.mind.persona = robots.persona(kind, slot);
+        e.stagger = 0;
+        e.aiming = false;
+        e.slide = false;
+    }
+
+    fn sturdy(r: *const Room, slot: usize) bool {
+        return r.survival != null and r.ents[slot].bot and robots.of(robots.slotKind(slot)).sturdy;
+    }
+
+    fn soaked(r: *const Room, from: usize, h: net.Hit) f32 {
+        const e = r.ents[h.target];
+
+        if (r.survival == null or !e.bot) return h.amount;
+
+        return robots.soak(robots.slotKind(h.target), h.amount, r.ents[from].pos, e.pos, e.yaw, h.head, h.splash);
+    }
+
+    fn stumble(r: *Room, slot: usize, dt: f32) void {
+        const b = &r.ents[slot];
+
+        b.stagger -= dt;
+        movement.step(&b.body, .{ .yaw = b.yaw }, world.pieces);
+        b.pos = b.body.pos;
+        b.vel = b.body.vel;
+        b.grounded = b.body.grounded;
+        b.slide = false;
     }
 
     pub fn openPoints(r: *Room, mode: shared.points.Mode) void {
@@ -397,6 +505,7 @@ pub const Room = struct {
 
         if (r.survival != null) r.clearSurvival();
         if (r.badminton) |*m| r.openBadminton(m.mode);
+        if (r.sword) |*s| s.again();
         if (r.points) |m| r.beginPoints(m.mode, @intCast(r.round & 1));
 
         parry.clear(r);
@@ -496,6 +605,7 @@ pub const Room = struct {
 
     fn limit(r: Room) usize {
         if (r.badminton) |*m| return m.mode.capacity();
+        if (r.sword) |*s| return s.capacity();
         return if (r.mode.active()) r.mode.capacity() else r.ents.len;
     }
 
@@ -593,6 +703,7 @@ pub const Room = struct {
 
     fn spawnFor(r: *Room, avoid_bots: bool, self: ?usize) Vec3 {
         if (r.badminton) |*m| return m.home(self orelse 0);
+        if (r.sword) |*s| return s.match.home(self orelse 0).pos;
         if (r.points) |*m| return m.seat(team.of(@intCast(self orelse 0)));
 
         if (world.spawns.len == 0) return .{ .y = 2 };
@@ -699,13 +810,13 @@ pub const Room = struct {
         const at = r.spawnFor(true, slot);
         const weapon = botWeapon(r);
         var e: Ent = .{ .used = true, .bot = true, .spawned = true, .pos = at, .weapon = weapon };
-        if (r.survival != null) e.hp = max_hp * survival_rules.health(survival_rules.levelAt(r.score[0]));
         e.name = net.nameOf(net.callsigns[slot]);
         e.body = movement.Player.spawn(at);
         e.mag = weapons.specs[weapon].mag;
         e.yaw = if (r.points) |*m| m.facing(at) else r.rand() * std.math.pi * 2;
         e.mind = botmind.Mind.init(slot);
         r.ents[slot] = e;
+        if (r.survival != null) r.equip(slot);
         r.resetHistory(slot);
     }
 
@@ -758,6 +869,7 @@ pub const Room = struct {
     fn wantedBots(r: Room) u8 {
         if (r.battle != null) return 0;
         const h = r.humans();
+        if (r.sword) |*s| return if (h == 0) 0 else @as(u8, @intCast(s.capacity())) -| h;
 
         if (r.mode.active()) return if (h == 0) 0 else @as(u8, @intCast(r.limit())) -| h;
 
@@ -829,9 +941,20 @@ pub const Room = struct {
 
         if (r.points) |*m| if (from != slot and m.safe(slot)) return;
 
+        const before = e.hp;
+
         e.hp -= amount;
         e.since_hurt = 0;
         e.attacker = from;
+
+        if (r.survival) |*run| {
+            if (e.bot and robots.broke(before, e.hp, e.whole)) {
+                e.stagger = robots.of(robots.slotKind(slot)).stagger;
+                run.attackers.cancel(slot, e.stagger + 0.4);
+            }
+
+            if (e.bot and e.hp <= 0) run.attackers.cancel(slot, 0);
+        }
 
         if (e.bot) e.seen = @max(e.seen, bot_reaction);
 
@@ -939,13 +1062,13 @@ pub const Room = struct {
 
         if (!near_then and !near_now) return false;
 
-        if (h.splash) return h.at.distance(s.eye()) < 400;
+        if (h.splash) return h.at.distance(s.eye()) < weapons.longest + 10;
 
         const eye = s.eye();
         const to = h.at.sub(eye);
         const dist = to.length();
 
-        if (dist > 450) return false;
+        if (dist > weapons.longest + 10) return false;
 
         if (dist < 1.5) return true;
 
@@ -966,6 +1089,12 @@ pub const Room = struct {
         e.echo_at = now;
         e.view = in.view;
         if (r.badminton) |*m| return r.courtInput(m, slot, in, now);
+        if (r.sword) |*s| {
+            if (in.flags & net.InFlag.loading != 0) return;
+            if (r.phase == .waiting) r.startRound();
+
+            return s.hear(e, slot, in, now, r.time());
+        }
         if (r.survival != null and (!e.alive or r.phase == .results)) return;
         parry.hear(e, in.seen, r.time());
 
@@ -1024,7 +1153,7 @@ pub const Room = struct {
                     r.damage(h.target, h.amount * max_hp / hullHp(r.ents[h.target].ride), @intCast(slot), false);
                     continue;
                 }
-                parry.strike(r, .{ .from = @intCast(slot), .to = h.target, .kind = hitKind(in, h), .amount = h.amount, .head = h.head and !h.splash, .group = 1 << 40 | @as(u64, slot) << 16 | h.id, .shot = h.shot });
+                parry.strike(r, .{ .from = @intCast(slot), .to = h.target, .kind = hitKind(in, h), .amount = r.soaked(slot, h), .head = h.head and !h.splash and !r.sturdy(h.target), .group = 1 << 40 | @as(u64, slot) << 16 | h.id, .shot = h.shot });
             } else {
                 r.hits_bad += 1;
             }
@@ -1211,7 +1340,7 @@ pub const Room = struct {
 
         r.tick += 1;
 
-        if ((r.phase == .results or (r.phase == .live and r.survival == null and r.badminton == null)) and r.tick >= r.phase_end) {
+        if ((r.phase == .results or (r.phase == .live and r.survival == null and r.badminton == null and r.sword == null)) and r.tick >= r.phase_end) {
             if (r.phase == .live) r.endRound() else r.restartRound(now);
         }
 
@@ -1233,7 +1362,7 @@ pub const Room = struct {
                 continue;
             }
 
-            if (r.phase == .results or r.badminton != null) continue;
+            if (r.phase == .results or r.badminton != null or r.sword != null) continue;
 
             e.grace = @max(0, e.grace - dt);
             e.since_hurt += dt;
@@ -1269,6 +1398,8 @@ pub const Room = struct {
 
         if (r.badminton) |*m| {
             if (r.phase == .live) r.stepBadminton(m, dt);
+        } else if (r.sword) |*s| {
+            if (s.step(&r.ents, r.phase == .live)) r.endRound();
         } else if (r.phase != .results) parry.step(r);
 
         if (r.phase == .live) {
@@ -1300,12 +1431,10 @@ pub const Room = struct {
         if (!e.bot) return;
 
         if (r.survival) |*run| {
-            e.hp = max_hp * survival_rules.health(survival_rules.levelAt(r.score[0]));
             e.fire_cd = 1;
             e.reload = 0;
             e.warp +%= 1;
-            run.attackers.turn[slot] = 0;
-            run.attackers.pause[slot] = 0;
+            run.attackers.cancel(slot, 0);
         }
         e.pos = r.spawnFor(true, slot);
         e.body = movement.Player.spawn(e.pos);
@@ -1317,6 +1446,7 @@ pub const Room = struct {
         e.seen = 0;
         e.mind.respawn();
         e.way = null;
+        if (r.survival != null) r.equip(slot);
         r.resetHistory(slot);
     }
 
@@ -1341,6 +1471,9 @@ pub const Room = struct {
 
     fn thinkBot(r: *Room, slot: usize, dt: f32) void {
         const b = &r.ents[slot];
+
+        if (b.stagger > 0) return r.stumble(slot, dt);
+
         const eye = b.eye();
         const match: ?*pointmatch.Match = if (r.points) |*m| m else null;
         const blind = match != null and match.?.state.phase == .prepare;
@@ -1402,6 +1535,11 @@ pub const Room = struct {
 
         b.seen = if (los) b.seen + dt else @max(0, b.seen - dt * 0.5);
 
+        if (r.survival) |*run| {
+            b.aiming = b.seen > 0;
+            b.slide = run.attackers.warning(slot);
+        }
+
         var input: movement.Input = .{};
         var chase = b.mind.chase();
         if (r.survival != null and b.mind.mode != .fall_back and (chase == null or !r.foeOk(slot, chase.?))) {
@@ -1444,7 +1582,7 @@ pub const Room = struct {
                 b.mark_t -= 1;
             } else {
                 server.log("room {d}: {s} stuck on {s} at {d:.0},{d:.0}, relocated", .{ r.code, net.nameSlice(&b.name), @tagName(terrain.current), b.pos.x, b.pos.z });
-                b.pos = r.spawnFor(true, slot);
+                b.pos = (if (r.survival != null) r.robotSpot(robots.patience) else null) orelse r.spawnFor(true, slot);
                 b.body = movement.Player.spawn(b.pos);
                 b.mark = b.pos;
                 b.mark_t = 0;
@@ -1473,6 +1611,8 @@ pub const Room = struct {
             b.mind.roam_t = 0;
             b.stuck = 0;
         }
+
+        if (r.survival != null) input = robots.drive(robots.slotKind(slot), &b.mind, input, if (los) dist else null);
 
         input.yaw = b.yaw;
 
@@ -1526,7 +1666,9 @@ pub const Room = struct {
         }
 
         if (r.survival) |*run| {
-            if (!run.attackers.allow(slot, survival_rules.levelAt(r.score[0]))) return;
+            const at = survival_rules.levelAt(r.score[0]);
+
+            if (!run.attackers.allow(slot, at, robots.warning(robots.slotKind(slot), at))) return;
         }
 
         b.mag -= 1;
@@ -1612,6 +1754,7 @@ pub const Room = struct {
         var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock(), .mode = r.mode, .score = .{ @intCast(@min(255, r.score[0])), @intCast(@min(255, r.score[1])) }, .points = if (r.points) |m| m.state else null };
 
         if (r.badminton) |*m| s.badminton = m.state;
+        if (r.sword) |*w| s.sword = w.update();
 
         if (r.survival != null) s.score = survival_rules.encodeKills(r.score[0]);
 
@@ -1622,7 +1765,7 @@ pub const Room = struct {
 
             if (e.alive) flags |= net.EntFlag.alive;
             if (e.bot) flags |= net.EntFlag.bot;
-            if (e.aiming) flags |= net.EntFlag.aiming;
+            if (e.aiming or (e.bot and e.seen > 0)) flags |= net.EntFlag.aiming;
             if (e.grounded) flags |= net.EntFlag.grounded;
             if (e.jetpack) flags |= net.EntFlag.jetpack;
             if (e.low) flags |= net.EntFlag.low;
@@ -1674,6 +1817,7 @@ pub const Room = struct {
             s.echo = e.echo;
             s.held = @intFromFloat(std.math.clamp((now - e.echo_at) * 1000, 0, 65535));
             s.hit_ack = e.hit_ack;
+            if (r.sword) |*g| s.sword.?.done = g.lines[i % g.lines.len].done;
 
             var w: net.Writer = .{};
 
@@ -1747,9 +1891,6 @@ fn turnToward(current: f32, target: f32, max_step: f32) f32 {
 
 fn botWeapon(r: *Room) u8 {
     if (r.sniper_only) return weapons.sniper_only_gun;
-    if (r.survival != null) {
-        if (survival_rules.weapon(r.prng.random(), survival_rules.levelAt(r.score[0]))) |gun| return gun;
-    }
 
     var tries: u32 = 0;
 
@@ -1782,7 +1923,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.u32v(nonce);
     r.clock().write(&w);
     w.u8v(@intFromBool(r.sniper_only));
-    w.u8v(if (r.survival != null) survival_rules.play_byte else if (r.badminton) |*m| @backingInt(m.mode) else net.playByte(if (r.points) |m| m.mode else null));
+    w.u8v(if (r.survival != null) survival_rules.play_byte else if (r.badminton) |*m| @backingInt(m.mode) else if (r.sword) |*s| shared.swordnet.playOf(s.match.mode) else net.playByte(if (r.points) |m| m.mode else null));
     server.sendTo(udp_fd, addr, w.bytes());
 }
 
@@ -1869,7 +2010,8 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const play_byte = rd.u8v();
             const play = net.playOf(play_byte);
             const court_mode = shared.badminton.Mode.fromByte(play_byte);
-            if (play_byte > survival_rules.play_byte or (court_mode != null and !allowsBadminton(@backingInt(terrain.current), raw)))
+            const sword_mode = shared.swordnet.modeOf(play_byte);
+            if ((play_byte > survival_rules.play_byte and (sword_mode == null or !allowsSword(@backingInt(terrain.current), raw))) or (court_mode != null and !allowsBadminton(@backingInt(terrain.current), raw)))
                 return refuse(addr, h.code, .bad_map, nonce);
             if (play_byte == survival_rules.play_byte) {
                 const map = shared.maps.get(terrain.current) orelse return refuse(addr, h.code, .bad_map, nonce);
@@ -1896,6 +2038,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
                 if (play) |mode| r.openPoints(mode);
                 if (play_byte == survival_rules.play_byte) r.openSurvival();
                 if (court_mode) |mode| r.openBadminton(mode);
+                if (sword_mode) |mode| r.sword = .init(mode, terrain.current, r.prng.random().int(u64));
             }
 
             const r = rooms[h.code].?;
@@ -2079,6 +2222,30 @@ test "a lag compensated hit lands for every interpolation buffer the client may 
         r.ents[a].pos = claim.at.sub(.{ .y = 1 }).add(.{ .z = 1 });
 
         try std.testing.expect(!r.validHit(a, claim));
+    }
+}
+
+test "a hit counts anywhere inside the longest gun's range and never past it" {
+    const r = try testRoom(17, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 91, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 92, 2, 0).?;
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+    r.ents[b].pos = .{ .y = 300 };
+    r.resetHistory(b);
+
+    for ([_]bool{ false, true }) |splash| {
+        for ([_]f32{ 100, 455, weapons.longest - 1, weapons.longest + 60 }) |far| {
+            const claim: net.Hit = .{ .id = 1, .target = @intCast(b), .amount = 10, .at = r.ents[b].pos.add(.{ .y = 1 }), .head = false, .splash = splash, .view = r.time() };
+
+            r.ents[a].pos = r.ents[b].pos.add(.{ .z = far });
+
+            try std.testing.expectEqual(far < weapons.longest, r.validHit(a, claim));
+        }
     }
 }
 
@@ -2285,9 +2452,10 @@ test "survival room reserves bot capacity and respects sniper rules while diffic
     r.score[0] = 300;
     for (0..survival_rules.max_enemies + 1) |_| r.stepSurvival(&r.survival.?, 4);
     try std.testing.expectEqual(survival_rules.max_enemies, r.bots());
-    for (r.ents[survival_rules.crew_slots..]) |e| {
+    for (r.ents[survival_rules.crew_slots..], survival_rules.crew_slots..) |e, i| {
         try std.testing.expectEqual(weapons.sniper_only_gun, e.weapon);
-        try std.testing.expectEqual(@as(f32, 150), e.hp);
+        try std.testing.expectApproxEqAbs(150 * robots.of(robots.slotKind(i)).hp, e.hp, 0.01);
+        try std.testing.expectEqual(robots.slotKind(i), robots.kindOf(e.look).?);
     }
 }
 
@@ -4175,4 +4343,220 @@ test "badminton room fills 1v1 and 3v3 seats, rejects combat and ends at seven" 
         for (0..240) |_| r.step(1);
         try std.testing.expect(r.phase == .results and r.score[0] == shuttle.goal);
     }
+}
+
+test "sword room: only allowed maps and plain rules" {
+    try std.testing.expect(allowsSword(@backingInt(terrain.Map.alpine), 0));
+    try std.testing.expect(!allowsSword(@backingInt(terrain.Map.airspace), 0));
+    try std.testing.expect(!allowsSword(@backingInt(terrain.Map.alpine), team.bits(.tdm3)));
+}
+
+test "sword room: fills seats, plays a duel to three and starts again" {
+    const r = try tdmRoom(755, .ffa);
+    defer dropTestRoom(r);
+
+    r.sword = .init(.duel, terrain.current, 5);
+
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const other: Addr = .{ .port = 1001, .addr = 0x0100007f };
+    const a = r.join(addr, net.nameOf("One"), 41, 1, 0).?;
+
+    try std.testing.expectEqual(@as(u8, 1), r.bots());
+
+    var guess: [2]shared.swordnet.Guess = .{ .{ .you = @intCast(a), .live = true }, .{ .live = true } };
+    var brain: shared.swordbot.Brain = .init(.hard, 3);
+    var tick: u32 = 0;
+    var ended: ?u32 = null;
+    var b: ?usize = null;
+
+    while (tick < 60 * 240) : (tick += 1) {
+        const now = @as(f64, @floatFromInt(tick)) / 60;
+
+        if (tick == 60 * 5) {
+            b = r.join(other, net.nameOf("Two"), 42, 2, now).?;
+            guess[1].you = @intCast(b.?);
+
+            try std.testing.expectEqual(@as(u8, 0), r.bots());
+            try std.testing.expect(r.join(.{ .port = 1002, .addr = 0x0100007f }, net.nameOf("Three"), 43, 3, now) == null);
+        }
+
+        for (&guess, 0..) |*g, i| {
+            const slot = if (i == 0) a else b orelse continue;
+
+            g.tick +%= 1;
+            g.mine[g.tick % shared.swordnet.history] = if (i == 0) brain.think(&r.sword.?.match, slot) else .{};
+
+            var in: net.Input = .{ .seen = r.time(), .sword = g.keys(.long, 0), .hit_count = 1 };
+            in.hits[0] = .{ .id = @intCast(tick + 1), .target = @intCast(1 - slot), .amount = 100, .at = .{}, .head = false, .splash = false, .view = 0 };
+            r.onInput(slot, if (i == 0) addr else other, in, now);
+        }
+
+        r.step(now);
+
+        if (r.phase == .results and ended == null) {
+            ended = tick;
+
+            try std.testing.expectEqual(@as(u32, 3), r.ents[a].kills);
+        }
+
+        if (ended != null and r.phase == .live) break;
+    }
+
+    try std.testing.expect(ended != null);
+    try std.testing.expect(r.phase == .live and r.sword.?.match.fighters[a].wins == 0);
+
+    for (0..5) |_| r.step(@as(f64, @floatFromInt(tick)) / 60);
+
+    try std.testing.expect(r.sword.?.match.phase == .intro and r.sword.?.match.fighters[a].kit == .long);
+}
+
+test "sword room: eight seats in free for all and a snapshot that fits a packet" {
+    const r = try tdmRoom(756, .ffa);
+    defer dropTestRoom(r);
+
+    r.sword = .init(.brawl, terrain.current, 5);
+
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const a = r.join(addr, net.nameOf("One"), 41, 1, 0).?;
+
+    try std.testing.expectEqual(@as(u8, 7), r.bots());
+
+    for (1..60 * 20) |tick| {
+        const now = @as(f64, @floatFromInt(tick)) / 60;
+
+        r.onInput(a, addr, .{ .seen = r.time(), .sword = .{ .last = @truncate(tick), .count = 1 } }, now);
+        r.step(now);
+    }
+
+    const m = &r.sword.?.match;
+    var kills: u32 = 0;
+
+    for (&m.fighters) |*f| {
+        try std.testing.expect(f.used);
+        kills += f.kills;
+    }
+
+    try std.testing.expect(kills > 0);
+
+    var w: net.Writer = .{};
+    const s: net.Snapshot = .{ .sword = r.sword.?.update() };
+
+    s.write(&w);
+
+    try std.testing.expect(w.len + 8 * 40 < net.max_packet);
+}
+
+test "robots spawn out of sight, warn before they shoot and reach the crew" {
+    const old_map = terrain.current;
+
+    defer terrain.current = old_map;
+
+    for ([_]terrain.Map{ .japan, .desert, .alpine }, 0..) |map, mi| {
+        terrain.current = map;
+        terrain.configure();
+        world.reset(std.heap.page_allocator);
+        world.build(std.heap.page_allocator);
+
+        while (!nav.ready()) nav.prepare(world.pieces, bounds());
+
+        prepareHubs();
+
+        const r = try testRoom(760, 20);
+
+        defer dropTestRoom(r);
+
+        r.openSurvival();
+
+        const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+        const h = r.join(addr, net.nameOf("Human"), 1, 1, 0).?;
+
+        enter(r, h, 0);
+        r.ents[h].pos = world.spawns[mi % world.spawns.len];
+
+        var was: [net.max_slots]bool = @splat(false);
+        var met: [net.max_slots]bool = @splat(false);
+        var faced: [net.max_slots]f32 = @splat(0);
+        var shots: [net.max_slots]u8 = @splat(0);
+        var warned: [net.max_slots]f64 = @splat(-100);
+        var spawned: u32 = 0;
+        var open: u32 = 0;
+        var close: u32 = 0;
+        var blunt: u32 = 0;
+        var fired: u32 = 0;
+        var arrived: u32 = 0;
+        var most: u32 = 0;
+        var tick: u64 = 0;
+
+        while (tick < 15 * 60 * net.tick_hz and survival_rules.levelAt(r.score[0]) < 11) : (tick += 1) {
+            const now = @as(f64, @floatFromInt(tick)) / net.tick_hz;
+            const me = &r.ents[h];
+
+            me.seen_at = now;
+            me.hp = max_hp;
+            me.yaw += 0.6 / @as(f32, net.tick_hz);
+            r.step(now);
+
+            var living: u32 = 0;
+
+            for (survival_rules.crew_slots..net.max_slots) |i| {
+                const e = r.ents[i];
+                const up = e.used and e.alive;
+
+                if (up and !was[i]) {
+                    const gap = e.pos.distance(me.pos);
+
+                    spawned += 1;
+                    met[i] = false;
+                    faced[i] = 0;
+                    shots[i] = e.shots;
+
+                    if (gap < 24) close += 1;
+                    if (robotSeen(me.eye(), e.pos)) open += 1;
+                }
+
+                was[i] = up;
+
+                if (!up) continue;
+
+                living += 1;
+
+                if (r.survival.?.attackers.warning(i)) warned[i] = now;
+
+                if (e.shots != shots[i]) {
+                    fired += 1;
+                    shots[i] = e.shots;
+
+                    if (now - warned[i] > survival_rules.attack_s + 0.2) blunt += 1;
+                }
+
+                const seen = robotSeen(me.eye(), e.pos);
+
+                if (!met[i] and (seen or e.pos.distance(me.pos) < 12)) {
+                    met[i] = true;
+                    arrived += 1;
+                }
+
+                if (seen) faced[i] += 1.0 / @as(f32, net.tick_hz);
+
+                if (faced[i] > 2.5) r.damage(i, 1000, @intCast(h), false);
+            }
+
+            most = @max(most, living);
+        }
+
+        try std.testing.expect(survival_rules.levelAt(r.score[0]) >= 11);
+        try std.testing.expect(most <= survival_rules.max_enemies);
+        try std.testing.expectEqual(0, close);
+        try std.testing.expect(open * 10 <= spawned);
+        try std.testing.expectEqual(0, blunt);
+        try std.testing.expect(fired > 5);
+        try std.testing.expect(arrived * 2 > spawned);
+    }
+}
+
+fn robotSeen(eye: Vec3, at: Vec3) bool {
+    const to = at.add(.{ .y = 1.5 }).sub(eye);
+    const d = @max(to.length(), 0.01);
+
+    return d < 100 and movement.raycast(world.pieces, eye, to.scale(1 / d), d - 0.4) == null;
 }

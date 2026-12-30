@@ -17,13 +17,11 @@ const draw_reach: f32 = 110;
 const glow_reach: f32 = 80;
 const rim: f32 = jumppads.half;
 const deck: f32 = 0.17;
-const column_height: f32 = 2.7;
-const chevrons = 3;
+const beam_height: f32 = 4.4;
 
 var built = false;
 var base: rl.Mesh = undefined;
-var column: rl.Mesh = undefined;
-var chevron: rl.Mesh = undefined;
+var beam: rl.Mesh = undefined;
 var unlit: rl.Material = undefined;
 
 fn vec(x: f32, y: f32, z: f32) Vec3 {
@@ -54,13 +52,13 @@ fn noise(x: f32, z: f32) f32 {
 fn painted(base_rgb: [3]f32, p: Vec3, wear: f32) palette.Rgb {
     const n = noise(p.x * 3.1 + p.y * 2.3, p.z * 3.1 - p.y * 1.7) * 0.6 + noise(p.x * 9.7, p.z * 9.7 + p.y * 7.1) * 0.4;
     const grime = std.math.clamp(0.35 - p.y * 1.6, 0, 0.35);
-    const k = (0.86 + n * 0.24) * (1 - grime * 0.55) * (1 - wear * hash(p.x * 31, p.z * 17 + p.y * 5) * 0.18);
+    const chip = std.math.clamp((noise(p.x * 4.7 + 11, p.z * 4.7 - 5) - 0.42) * 2.6, 0, 0.75) * wear;
+    const k = (0.8 + n * 0.34) * (1 - grime * 0.55);
+    var out: palette.Rgb = undefined;
 
-    return .{
-        @intFromFloat(std.math.clamp(base_rgb[0] * k, 0, 255)),
-        @intFromFloat(std.math.clamp(base_rgb[1] * k, 0, 255)),
-        @intFromFloat(std.math.clamp(base_rgb[2] * k, 0, 255)),
-    };
+    for (&out, base_rgb, steel) |*o, c, m| o.* = @intFromFloat(std.math.clamp((c + (m - c) * chip) * k, 0, 255));
+
+    return out;
 }
 
 fn paintQuad(b: *Builder, q: [4]Vec3, rgb: [3]f32, wear: f32, out: Vec3) void {
@@ -70,50 +68,59 @@ fn paintQuad(b: *Builder, q: [4]Vec3, rgb: [3]f32, wear: f32, out: Vec3) void {
     b.flatBlend(.{ q[0], q[2], q[3] }, .{ c[0], c[2], c[3] }, out);
 }
 
-const yellow = [3]f32{ 236, 186, 38 };
-const black = [3]f32{ 38, 36, 34 };
-const rubber = [3]f32{ 58, 60, 62 };
+const yellow = [3]f32{ 158, 124, 52 };
+const black = [3]f32{ 56, 53, 49 };
+const rubber = [3]f32{ 86, 84, 79 };
+const steel = [3]f32{ 104, 98, 89 };
 
-fn hazardSide(b: *Builder, corner: Vec3, along: Vec3, out: Vec3, length: f32) void {
-    const low: f32 = -0.35;
-    const stripe: f32 = 0.19;
-    const slant: f32 = 0.16;
-    var u: f32 = -slant;
+fn hazardEdge(b: *Builder, along: Vec3, out: Vec3, outer: f32, inner: f32, y: f32) void {
+    const stripe: f32 = 0.2;
+    const slant: f32 = 0.18;
+    var u: f32 = -outer - slant;
     var k: usize = 0;
 
-    while (u < length) : (u += stripe) {
-        const a0 = @max(u, 0);
-        const a1 = @min(u + stripe, length);
-        const t0 = @max(u + slant, 0);
-        const t1 = @min(u + stripe + slant, length);
+    while (u < outer) : (u += stripe) {
         const rgb = if (k % 2 == 0) yellow else black;
+        const a0 = std.math.clamp(u, -outer, outer);
+        const a1 = std.math.clamp(u + stripe, -outer, outer);
+        const t0 = std.math.clamp(u + slant, -inner, inner);
+        const t1 = std.math.clamp(u + stripe + slant, -inner, inner);
 
         k += 1;
 
-        if (a1 <= 0 or t0 >= length) continue;
+        if (a1 <= a0 and t1 <= t0) continue;
 
         const q = [4]Vec3{
-            corner.add(along.scale(a0)).add(.{ .y = low }),
-            corner.add(along.scale(a1)).add(.{ .y = low }),
-            corner.add(along.scale(t1)).add(.{ .y = deck - 0.03 }),
-            corner.add(along.scale(t0)).add(.{ .y = deck - 0.03 }),
+            along.scale(a0).add(out.scale(outer)).add(.{ .y = y }),
+            along.scale(a1).add(out.scale(outer)).add(.{ .y = y }),
+            along.scale(t1).add(out.scale(inner)).add(.{ .y = y }),
+            along.scale(t0).add(out.scale(inner)).add(.{ .y = y }),
         };
 
-        paintQuad(b, q, rgb, 1, out);
+        paintQuad(b, q, rgb, 1, vec(0, 1, 0));
     }
 }
 
 fn buildBase() rl.Mesh {
     var b: Builder = .{};
     const e = rim;
-    const sides = [4][3]Vec3{
-        .{ vec(-e, 0, e), vec(1, 0, 0), vec(0, 0, 1) },
-        .{ vec(e, 0, -e), vec(-1, 0, 0), vec(0, 0, -1) },
-        .{ vec(e, 0, e), vec(0, 0, -1), vec(1, 0, 0) },
-        .{ vec(-e, 0, -e), vec(0, 0, 1), vec(-1, 0, 0) },
+    const sides = [4][2]Vec3{
+        .{ vec(1, 0, 0), vec(0, 0, 1) },
+        .{ vec(-1, 0, 0), vec(0, 0, -1) },
+        .{ vec(0, 0, -1), vec(1, 0, 0) },
+        .{ vec(0, 0, 1), vec(-1, 0, 0) },
     };
 
-    for (sides) |s| hazardSide(&b, s[0], s[1], s[2], e * 2);
+    for (sides) |s| {
+        for (0..5) |i| {
+            const a = -e + e * 0.4 * @as(f32, @floatFromInt(i));
+            const at = s[1].scale(e);
+            const p = at.add(s[0].scale(a));
+            const n = at.add(s[0].scale(a + e * 0.4));
+
+            paintQuad(&b, .{ p.add(.{ .y = -0.35 }), n.add(.{ .y = -0.35 }), n.add(.{ .y = deck - 0.03 }), p.add(.{ .y = deck - 0.03 }) }, black, 1, s[1]);
+        }
+    }
 
     const lip = e - 0.03;
     const bevel: f32 = 0.06;
@@ -135,19 +142,8 @@ fn buildBase() rl.Mesh {
 
     const frame = lip - bevel;
     const inner: f32 = 0.92;
-    const frame_ring = [4][2]Vec3{
-        .{ vec(-frame, top_y, frame), vec(frame, top_y, frame) },
-        .{ vec(frame, top_y, frame), vec(frame, top_y, -frame) },
-        .{ vec(frame, top_y, -frame), vec(-frame, top_y, -frame) },
-        .{ vec(-frame, top_y, -frame), vec(-frame, top_y, frame) },
-    };
 
-    for (frame_ring) |r| {
-        const in_a = vec(r[0].x * inner / frame, top_y + 0.012, r[0].z * inner / frame);
-        const in_b = vec(r[1].x * inner / frame, top_y + 0.012, r[1].z * inner / frame);
-
-        paintQuad(&b, .{ r[0], r[1], in_b, in_a }, yellow, 1, vec(0, 1, 0));
-    }
+    for (sides) |s| hazardEdge(&b, s[0], s[1], frame, inner, top_y + 0.006);
 
     const cells: usize = 6;
     const span = inner * 2 / @as(f32, @floatFromInt(cells));
@@ -172,7 +168,7 @@ fn buildBase() rl.Mesh {
         paintQuad(&b, .{ vec(w - t, y, at), vec(w, y, at), vec(0, y, at + h + t * 0.9), vec(0, y, at + h) }, yellow, 0.8, vec(0, 1, 0));
     }
 
-    b.style = .{ .color = .{ 120, 124, 126 } };
+    b.style = .{ .color = .{ 96, 92, 86 } };
 
     for ([_][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ -1, 1 }, .{ 1, 1 } }) |c| {
         const at = vec(c[0] * (frame - 0.08), top_y + 0.02, c[1] * (frame - 0.08));
@@ -183,78 +179,39 @@ fn buildBase() rl.Mesh {
     return b.finish();
 }
 
-fn buildColumn() rl.Mesh {
+fn buildBeam() rl.Mesh {
     var b: Builder = .{};
-    const e = rim - 0.06;
-    const bands: usize = 6;
-    const corners = [4]Vec3{ vec(-e, 0, -e), vec(e, 0, -e), vec(e, 0, e), vec(-e, 0, e) };
+    const across = [_][2]f32{ .{ -0.2, 0 }, .{ -0.075, 0.2 }, .{ -0.028, 0.72 }, .{ 0, 1 }, .{ 0.028, 0.72 }, .{ 0.075, 0.2 }, .{ 0.2, 0 } };
+    const along = [_][2]f32{ .{ 0, 0.55 }, .{ 0.05, 1 }, .{ 0.2, 0.86 }, .{ 0.4, 0.6 }, .{ 0.6, 0.35 }, .{ 0.8, 0.14 }, .{ 1, 0 } };
+    const face = vec(0, 0, 1);
 
-    for (0..4) |k| {
-        const a = corners[k];
-        const c = corners[(k + 1) % 4];
-        const out = a.add(c).scale(0.5);
+    for (across[0 .. across.len - 1], across[1..]) |l, r| {
+        for (along[0 .. along.len - 1], along[1..]) |lo, hi| {
+            const y0 = deck + 0.03 + lo[0] * beam_height;
+            const y1 = deck + 0.03 + hi[0] * beam_height;
+            const p = [4]Vec3{ vec(l[0], y0, 0), vec(r[0], y0, 0), vec(r[0], y1, 0), vec(l[0], y1, 0) };
+            const c = [4]palette.Rgb{ lamp(l[1] * lo[1]), lamp(r[1] * lo[1]), lamp(r[1] * hi[1]), lamp(l[1] * hi[1]) };
 
-        for (0..bands) |i| {
-            const f0 = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(bands));
-            const f1 = @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(bands));
-            const y0 = deck + f0 * column_height;
-            const y1 = deck + f1 * column_height;
-            const k0 = (1 - f0) * (1 - f0);
-            const k1 = (1 - f1) * (1 - f1);
-            const lo: palette.Rgb = .{ @intFromFloat(250 * k0), @intFromFloat(196 * k0), @intFromFloat(52 * k0) };
-            const hi: palette.Rgb = .{ @intFromFloat(250 * k1), @intFromFloat(196 * k1), @intFromFloat(52 * k1) };
-            const p0 = a.add(.{ .y = y0 });
-            const p1 = c.add(.{ .y = y0 });
-            const p2 = c.add(.{ .y = y1 });
-            const p3 = a.add(.{ .y = y1 });
-
-            b.flatBlend(.{ p0, p1, p2 }, .{ lo, lo, hi }, out);
-            b.flatBlend(.{ p0, p2, p3 }, .{ lo, hi, hi }, out);
+            b.flatBlend(.{ p[0], p[1], p[2] }, .{ c[0], c[1], c[2] }, face);
+            b.flatBlend(.{ p[0], p[2], p[3] }, .{ c[0], c[2], c[3] }, face);
         }
     }
 
-    const glow_floor: palette.Rgb = .{ 92, 70, 18 };
-    const y = deck + 0.02;
+    const steps: usize = 12;
 
-    b.flatBlend(.{ vec(-e, y, -e), vec(e, y, -e), vec(e, y, e) }, .{ glow_floor, glow_floor, glow_floor }, vec(0, 1, 0));
-    b.flatBlend(.{ vec(-e, y, -e), vec(e, y, e), vec(-e, y, e) }, .{ glow_floor, glow_floor, glow_floor }, vec(0, 1, 0));
+    for (0..steps) |i| {
+        const a = std.math.tau * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
+        const c = std.math.tau * @as(f32, @floatFromInt(i + 1)) / @as(f32, @floatFromInt(steps));
+        const y = deck + 0.026;
+
+        b.flatBlend(.{ vec(0, y, 0), vec(@cos(a) * 0.5, y, @sin(a) * 0.5), vec(@cos(c) * 0.5, y, @sin(c) * 0.5) }, .{ lamp(0.7), lamp(0), lamp(0) }, vec(0, 1, 0));
+    }
 
     return b.finish();
 }
 
-fn buildChevron() rl.Mesh {
-    var b: Builder = .{};
-    const w: f32 = 0.78;
-    const t: f32 = 0.3;
-    const h: f32 = 0.5;
-    const d: f32 = 0.09;
-    const front: palette.Rgb = .{ 255, 214, 52 };
-    const lit: palette.Rgb = .{ 255, 236, 120 };
-    const edge: palette.Rgb = .{ 196, 138, 18 };
-    const outline = [6]Vec3{ vec(-w, 0, 0), vec(0, h, 0), vec(w, 0, 0), vec(w, t, 0), vec(0, h + t, 0), vec(-w, t, 0) };
-
-    for ([_]f32{ d, -d }) |z| {
-        const n = vec(0, 0, z);
-        const q = [6]Vec3{ outline[0].add(n), outline[1].add(n), outline[2].add(n), outline[3].add(n), outline[4].add(n), outline[5].add(n) };
-
-        b.flatBlend(.{ q[0], q[1], q[4] }, .{ front, front, lit }, n);
-        b.flatBlend(.{ q[0], q[4], q[5] }, .{ front, lit, lit }, n);
-        b.flatBlend(.{ q[1], q[2], q[3] }, .{ front, front, lit }, n);
-        b.flatBlend(.{ q[1], q[3], q[4] }, .{ front, lit, lit }, n);
-    }
-
-    for (0..6) |k| {
-        const a = outline[k];
-        const c = outline[(k + 1) % 6];
-        const mid = a.add(c).scale(0.5);
-        const out = vec(mid.x, mid.y - (h + t) * 0.5, 0);
-        const shade = if (out.y > 0) lit else edge;
-
-        b.flatBlend(.{ a.add(.{ .z = d }), c.add(.{ .z = d }), c.add(.{ .z = -d }) }, .{ shade, shade, shade }, out);
-        b.flatBlend(.{ a.add(.{ .z = d }), c.add(.{ .z = -d }), a.add(.{ .z = -d }) }, .{ shade, shade, shade }, out);
-    }
-
-    return b.finish();
+fn lamp(k: f32) palette.Rgb {
+    return .{ @intFromFloat(255 * k), @intFromFloat(206 * k), @intFromFloat(128 * k) };
 }
 
 fn ensure() void {
@@ -262,8 +219,7 @@ fn ensure() void {
 
     built = true;
     base = buildBase();
-    column = buildColumn();
-    chevron = buildChevron();
+    beam = buildBeam();
     unlit = rl.LoadMaterialDefault();
 }
 
@@ -274,7 +230,7 @@ fn seen(eye: Vec3, at: Vec3, reach: f32, main: bool) bool {
 
     if (gap < 4) return true;
 
-    if (!gfx.sphereVisible(at.add(.{ .y = 1 }), 2.2) or !pvs.visible(eye, at, 2)) return false;
+    if (!gfx.sphereVisible(at.add(.{ .y = 2 }), 3) or !pvs.visible(eye, at, 2)) return false;
 
     if (main and occlude.around(at, 2.6, 0.5, 3)) return false;
 
@@ -306,36 +262,16 @@ pub fn glow(eye: Vec3, time: f32) void {
         if (!seen(eye, p.pos(), glow_reach, true)) continue;
 
         const gap = p.pos().sub(eye).length();
-        const pulse = 0.82 + 0.18 * @sin(time * 2.4 + p.x);
+        const pulse = 0.88 + 0.12 * @sin(time * 1.6 + p.x);
+        const far = std.math.clamp((1 - gap / glow_reach) * 3, 0, 1);
+        const near = std.math.clamp((gap - 1) / 5, 0.25, 1);
+        const facing = std.math.atan2(eye.x - p.x, eye.z - p.z);
+        var turn = Basis.yawed(facing);
 
-        unlit.maps[0].color = .{ .r = 255, .g = 255, .b = 255, .a = @intFromFloat(std.math.clamp((1 - gap / glow_reach) * 1.6, 0, 1) * 105 * pulse) };
-        rl.DrawMesh(column, unlit, mesh.transform(p.pos(), Basis.yawed(p.yaw()), 1));
-    }
+        turn.x = turn.x.scale(std.math.clamp(gap / 13, 1, 2.3));
 
-    rl.EndBlendMode();
-    rl.BeginBlendMode(rl.BLEND_ALPHA);
-
-    for (pads) |p| {
-        if (!seen(eye, p.pos(), glow_reach, true)) continue;
-
-        const gap = p.pos().sub(eye).length();
-        const fade = std.math.clamp((1 - gap / glow_reach) * 1.8, 0, 1);
-        const d = p.dir();
-        const tilt: f32 = 0.38;
-        const up: Vec3 = .{ .x = d.x * @sin(tilt), .y = @cos(tilt), .z = d.z * @sin(tilt) };
-        const face: Vec3 = .{ .x = d.x * @cos(tilt), .y = -@sin(tilt), .z = d.z * @cos(tilt) };
-        const across = up.cross(face);
-        const basis: Basis = .{ .x = across, .y = up, .z = face };
-
-        for (0..chevrons) |k| {
-            const phase = @mod(time * 0.55 + @as(f32, @floatFromInt(k)) / chevrons, 1);
-            const lift = 0.3 + phase * 1.45;
-            const a = @sin(phase * std.math.pi);
-            const at = p.pos().add(.{ .y = lift }).add(d.scale(phase * 0.35));
-
-            unlit.maps[0].color = .{ .r = 255, .g = 255, .b = 255, .a = @intFromFloat(std.math.clamp(a * 1.4, 0, 1) * 225 * fade) };
-            rl.DrawMesh(chevron, unlit, mesh.transform(at, basis, 0.95 - phase * 0.15));
-        }
+        unlit.maps[0].color = .{ .r = 255, .g = 255, .b = 255, .a = @intFromFloat(std.math.clamp(96 + gap * 3.6, 100, 215) * far * near * pulse) };
+        rl.DrawMesh(beam, unlit, mesh.transform(p.pos(), turn, 1));
     }
 
     rl.EndBlendMode();

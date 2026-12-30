@@ -5,7 +5,8 @@ const k = @import("forest_kit.zig");
 const t = api.terrain;
 const wd = api.world;
 const kit = k.kit;
-const K = k.K;
+pub const K = k.K;
+pub const kindOf = kit.of;
 const Builder = api.Builder;
 const vec = api.vec;
 const mix3 = api.mix3;
@@ -152,7 +153,7 @@ pub const race_palette: api.Palette = .{
     .shade_tint = .{ 0.92, 0.98, 1.05 },
     .zenith = .{ 0.19, 0.38, 0.57 },
     .ao = 0.75,
-    .sun_light = .{ 0.86, 0.78, 0.66 },
+    .sun_light = .{ 0.83, 0.785, 0.71 },
     .sky_fill = .{ 0.62, 0.68, 0.73 },
     .ground_fill = .{ 0.56, 0.58, 0.47 },
     .haze = 0.34,
@@ -179,9 +180,9 @@ pub const def: api.Def = .{
     .props = &k.table,
     .palette = .{
         .sun_dir = .{ 0.15, 0.69, 0.99 },
-        .sun_tint = .{ 1.07, 1.01, 0.92 },
+        .sun_tint = .{ 1.11, 1.01, 0.88 },
         .grade_tint = .{ 1, 1, 1 },
-        .grade_sat = 0.94,
+        .grade_sat = 0.9,
         .fog = 0.0013,
         .fog_color = .{ 0.56, 0.65, 0.69 },
         .amb_sky = .{ 0.92, 0.95, 0.98 },
@@ -189,7 +190,7 @@ pub const def: api.Def = .{
         .shade_tint = .{ 0.94, 0.99, 1.04 },
         .zenith = .{ 0.20, 0.31, 0.43 },
         .ao = 0.75,
-        .sun_light = .{ 0.94, 0.88, 0.78 },
+        .sun_light = .{ 0.98, 0.84, 0.66 },
         .sky_fill = .{ 0.67, 0.75, 0.85 },
         .ground_fill = .{ 0.48, 0.48, 0.44 },
         .haze = 0.3,
@@ -411,7 +412,7 @@ const trails = [_][4]f32{
     .{ -54, 56, -24, 64 },
 };
 
-fn trailDist(x: f32, z: f32) f32 {
+pub fn trailDist(x: f32, z: f32) f32 {
     const wx = x + @sin(z * 0.07) * 2.2;
     const wz = z + @sin(x * 0.06) * 2.2;
     var best: f32 = 1000;
@@ -429,6 +430,35 @@ const clearings = [_][3]f32{
     .{ -54, 56, 12 },
     .{ 8, -48, 10 },
 };
+
+const footpath = [_][5]f32{
+    .{ 33, 7.5, 48.5, 13.5, 1.0 },
+    .{ 48.5, 13.5, 51.6, 20, 1.0 },
+    .{ 51.6, 20, 53.4, 27, 1.0 },
+    .{ 53.4, 27, 53.6, 35, 1.0 },
+    .{ 53.6, 35, 57, 43, 1.0 },
+    .{ 57, 43, 50, 60, 1.15 },
+    .{ 25, -38.6, 41, -41, -0.2 },
+    .{ 20.5, -32.3, 27.5, -32.3, 0.7 },
+    .{ -11, 57, -20, 57, 0.7 },
+    .{ -20, 57, -33, 57.5, 0.7 },
+    .{ -33, 57.5, -44, 58, 0.58 },
+    .{ -44, 58, -50.6, 56.7, 0.64 },
+};
+
+pub fn pathDist(x: f32, z: f32) f32 {
+    return @min(trailDist(x, z), footpathDist(x, z));
+}
+
+fn footpathDist(x: f32, z: f32) f32 {
+    const wx = x + @sin(z * 0.23) * 0.9;
+    const wz = z + @sin(x * 0.19) * 0.9;
+    var best: f32 = 1000;
+
+    for (footpath) |s| best = @min(best, segDist(wx, wz, s[0..4].*) + s[4]);
+
+    return best;
+}
 
 fn clearingMask(x: f32, z: f32) f32 {
     var m: f32 = 0;
@@ -486,6 +516,14 @@ fn height(x: f32, z: f32) f32 {
         const shaped = std.math.lerp(rough, ledges, (0.55 + 0.4 * craggy) * m * (1 - t.smooth(24, 40, rough)));
 
         h += (shaped - foothill) * rim;
+    }
+
+    for ([_][5]f32{ .{ 62, -5, 4.3, 8, 13 }, .{ -26, 66, 0.6, 6.2, 8.2 } }) |lot| {
+        const dx = x - lot[0];
+        const dz = z - lot[1];
+        const d2 = dx * dx + dz * dz;
+
+        if (d2 < lot[4] * lot[4]) h = std.math.lerp(h, lot[2], t.smooth(lot[4], lot[3], @sqrt(d2)));
     }
 
     const ld = lakeDist(x, z);
@@ -549,9 +587,9 @@ fn ground(x: f32, z: f32) api.Rgb {
         for (&c) |*channel| channel.* *= lit;
     }
 
-    const td = trailDist(x, z);
+    const td = pathDist(x, z);
     const line = td + (p2 - 0.5) * 1.25 + (fray - 0.47) * 0.48;
-    const tread = line + (fray - 0.47) * 2.3 + (grit - 0.47) * 1.8;
+    const tread = line + ((fray - 0.47) * 2.3 + (grit - 0.47) * 1.8) * t.smooth(0.4, 2.2, td);
     const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8;
     const trodden = mix3(paint.trodden, paint.trodden_dry, t.smooth(0.42, 0.56, grit));
 
@@ -582,7 +620,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     const chips = t.smooth(0.36, 0.44, patch);
 
-    c = mix3(c, paint.yard_turf, yard * t.smooth(0.47, 0.53, patch) * 0.55);
+    c = mix3(c, paint.yard_turf, yard * t.smooth(0.47, 0.53, patch) * t.smooth(0.45, 1.7, td) * 0.55);
     c = mix3(c, paint.yard_edge, yard * (1 - t.smooth(1.1, 2.1, spur)) * 0.8);
     c = mix3(c, paint.yard, yard * (1 - if (day) t.smooth(0.5, 1.5, spur + (grit - 0.47) * 1.2) else t.smooth(0.8, 1.25, spur)));
 
@@ -614,15 +652,20 @@ fn ground(x: f32, z: f32) api.Rgb {
     const lift = h - water;
 
     if (lift < 1.8) {
-        const bank = lift + @max(lift - 0.65, 0) * 1.8 + (fray - 0.47) * 1.5 + (grit - 0.47) * 0.7;
+        const chips_on_bank = t.fbm(x * 3.4 + 5, z * 3.4 - 21);
+        const bank = lift + @max(lift - 0.62, 0) * 1.8 + (fray - 0.47) * 0.8 + (grit - 0.47) * 0.55 + (chips_on_bank - 0.47) * 0.4;
         const mud = mix3(paint.mud, paint.mud_dry, t.smooth(0.1, 0.85, bank));
 
         c = mix3(c, paint.bank, (1 - t.smooth(0.7, 1.15, bank)) * 0.7);
         c = mix3(c, mud, 1 - t.smooth(0.29, 0.82, bank));
-        const shingle = (1 - t.smooth(0.11, 0.52, @abs(bank - 0.32))) * t.smooth(0.48, 0.6, grit);
+        const shingle = (1 - t.smooth(0.09, 0.54, @abs(bank - 0.29))) * t.smooth(0.51, 0.65, chips_on_bank * 0.68 + grit * 0.32);
         c = mix3(c, mix3(paint.foot, paint.beach_wet, p2), shingle);
         const soaked = 1 - t.smooth(0.01, 0.24, lift + (fray - 0.47) * 0.65);
         c = mix3(c, paint.mud, soaked * 0.78);
+
+        const grain = 1 + (chips_on_bank - 0.47) * (1 - t.smooth(0.25, 1.25, lift)) * 0.78;
+
+        for (&c) |*channel| channel.* *= grain;
     }
 
     if (day and c[0] > c[1]) for (&c) |*channel| {
@@ -636,7 +679,9 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     const rim = t.smooth(def.play - 14, def.half - 30, rimEdge(x, z));
 
-    c = mix3(c, paint.slope, t.smooth(0.18, 0.32, slope) * 0.65);
+    const dry_bank = t.smooth(0.32, 1.24, lift);
+
+    c = mix3(c, paint.slope, t.smooth(0.18, 0.32, slope) * t.smooth(1.4, 4.2, td) * dry_bank * 0.65);
 
     const talus = t.smooth(0.38, 0.75, p1 + (p2 - 0.5) * 0.55) * rim;
     const face = t.smooth(0.32 + p1 * 0.16 - rim * 0.05, 0.54 + p1 * 0.18 - rim * 0.07, slope + (p2 - 0.42) * 0.33 * rim + talus * 0.22);
@@ -652,7 +697,7 @@ fn ground(x: f32, z: f32) api.Rgb {
         var rock = mix3(granite, paint.foot, foot * 0.6);
         const turf = t.smooth(0.43, 0.55, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.39, 0.59, slope));
 
-        const weight = bare * (1 - turf);
+        const weight = bare * (1 - turf) * dry_bank;
 
         if (day) {
             const along = if (@abs(n.x) > @abs(n.z)) z * std.math.sign(n.x) else -x * std.math.sign(n.z);
@@ -704,7 +749,56 @@ fn house(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
     }
 
     claim(x, z, @max(info.w, info.d) * 0.5 + 1);
-    _ = api.building(b, info, x, z, yaw);
+    settle(b, e, x, z, yaw);
+}
+
+fn deck(e: K) f32 {
+    return switch (e) {
+        .logcabin => 0.87,
+        .ranger => 0.75,
+        .washhouse => 0.9,
+        .aframe => 0.8,
+        .hiproof => 0.7,
+        .porch => 0.68,
+        .woodshed => 0.87,
+        .outhouse => 0.6,
+        .leanto => 0.5,
+        else => 0.4,
+    };
+}
+
+fn floorAt(e: K, x: f32, z: f32, yaw: f32) f32 {
+    const info = bld(e);
+    const c = @cos(yaw);
+    const s = @sin(yaw);
+    var top: f32 = -1000;
+    var low: f32 = 1000;
+
+    for (0..7) |i| {
+        for (0..7) |j| {
+            const u = (@as(f32, @floatFromInt(i)) / 6 - 0.5) * info.w;
+            const v = (@as(f32, @floatFromInt(j)) / 6 - 0.5) * info.d;
+            const y = t.height(x + u * c + v * s, z - u * s + v * c);
+
+            top = @max(top, y);
+            low = @min(low, y);
+        }
+    }
+
+    return @min(top + 0.06 - deck(e), low + 0.85);
+}
+
+fn settle(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
+    const info = bld(e);
+    const y = floorAt(e, x, z, yaw);
+
+    b.putAt(info.kind, vec(x, y, z), yaw, 1);
+
+    for (info.blocks) |bl| {
+        const r = wd.rotBox(x, z, yaw, bl[0], bl[1], bl[2], bl[3]);
+
+        b.solid(.{ .box = .{ .min = vec(r[0], y - 0.5, r[1]), .max = vec(r[2], y + bl[4] + 0.1, r[3]) } });
+    }
 }
 
 fn put(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
@@ -719,7 +813,7 @@ fn jit(b: *Builder, a: f32) f32 {
     return b.rng.range(-a, a);
 }
 
-fn dry(x: f32, z: f32, pad: f32) bool {
+pub fn dry(x: f32, z: f32, pad: f32) bool {
     return lakeDist(x, z) > pad and riverDist(x, z) - riverHalf(x, z) > pad;
 }
 
@@ -793,8 +887,8 @@ fn around(b: *Builder, x: f32, z: f32, yaw: f32, w: f32, d: f32) void {
 fn camp(b: *Builder) void {
     house(b, .ranger, -40, 34, std.math.pi);
     around(b, -40, 34, std.math.pi, 4, 2.7);
-    house(b, .logcabin, -66, 14, hp);
-    around(b, -66, 14, hp, 4.2, 4.9);
+    house(b, .logcabin, -54, 12.5, hp);
+    around(b, -54, 12.5, hp, 4.2, 4.9);
     house(b, .woodshed, -62, -8, hp);
     house(b, .outhouse, -58, 34, std.math.pi);
     house(b, .leanto, -16, 26, std.math.pi);
@@ -816,7 +910,7 @@ fn camp(b: *Builder) void {
 
     put(b, .lights, -38, 16, 0, 1);
     put(b, .lights, -30, 12, hp, 1);
-    put(b, .cordwood, -18, -6, 2.6, 1);
+    put(b, .cordwood, -19.2, -5.3, 3.05, 1);
     put(b, .firewood, -70, -16, 0.3, 1);
 
     for ([_][3]f32{ .{ -20, 40, 0 }, .{ -12, 44, 0.3 }, .{ -4, 38, -0.4 } }) |p| {
@@ -865,11 +959,11 @@ fn lakeshore(b: *Builder) void {
     put(b, .barrel, shore_x + 2.5, shore_z - 3.5, 2.2, 1);
     claim(shore_x, shore_z, 6);
 
-    house(b, .washhouse, -2, 56, 0);
-    around(b, -2, 56, 0, 4.8, 2.4);
+    house(b, .washhouse, -0.9, 55.9, 0);
+    around(b, -0.9, 55.9, 0, 4.8, 2.4);
     house(b, .aframe, -26, 66, std.math.pi);
-    house(b, .porch, 62, -4, -hp);
-    _ = api.building(b, bld(.woodshed), 66, 12, 0);
+    house(b, .porch, 62, -5, -hp);
+    settle(b, .woodshed, 66, 12, 0);
     put(b, .firewood, 61, 8, 0.4, 1);
     put(b, .dome, 48, -10, 0.3, 1);
     put(b, .firepit, 54, -4, 0, 1);
@@ -880,17 +974,17 @@ fn logging(b: *Builder) void {
     const cx: f32 = 42;
     const cz: f32 = -42;
 
-    house(b, .woodshed, cx, cz + 14, 0);
+    house(b, .woodshed, cx + 2, cz + 13.25, 0);
     house(b, .hiproof, cx + 16, cz - 8, -hp);
     around(b, cx + 16, cz - 8, -hp, 4.8, 2.4);
     put(b, .cordwood, cx - 10, cz - 10, 0.5, 1);
     put(b, .firewood, cx + 4, cz - 18, 1, 1);
 
-    for ([_][3]f32{ .{ -16, 6, 0 }, .{ -13.3, 6.2, 0.05 }, .{ -10.6, 5.9, -0.04 } }) |p| put(b, .cordwood, cx + p[0], cz + p[1], p[2], 1);
+    for ([_][3]f32{ .{ -21, 8.4, 0 }, .{ -18.3, 8.6, 0.05 }, .{ -15.6, 8.3, -0.04 } }) |p| put(b, .cordwood, cx + p[0], cz + p[1], p[2], 1);
 
-    for ([_][4]f32{ .{ -13, -3, 0.25, 1.15 }, .{ -10.5, -6.5, 0.6, 1.0 }, .{ -7, -4, 1.9, 1.2 } }) |p| put(b, .fallen, cx + p[0], cz + p[1], p[2], p[3]);
+    for ([_][3]f32{ .{ -5.5, -4, 0.3 }, .{ 0.5, -9, 0.12 } }) |p| put(b, .logpile, cx + p[0], cz + p[1], p[2], 1);
 
-    scatterIn(b, &.{ .stump, .roots, .stump }, 5, cx - 4, cz + 2, 12, 0.9, 1.2);
+    scatterIn(b, &.{ .stump, .roots, .stump }, 5, cx - 4, cz + 2, 12, 0.6, 0.78);
 }
 
 fn campground(b: *Builder) void {
@@ -986,7 +1080,7 @@ fn outposts(b: *Builder) void {
         }
 
         claim(c[0], c[1], 6);
-        put(b, .sign, c[0] + nx * 5.2 - nz * 2.4, c[1] + nz * 5.2 + nx * 2.4, yaw, 1);
+        put(b, .sign, c[0] + nx * 5.2 - nz * 2.4, c[1] + nz * 5.2 + nx * 2.4, yaw - std.math.pi / 4.0, 1.15);
     }
 }
 
@@ -1021,7 +1115,7 @@ fn treeKind(b: *Builder, x: f32, z: f32) K {
         return if (roll < 0.45) .pine else if (roll < 0.75) .pines else .young;
     }
 
-    return if (roll < 0.3) .oak else if (roll < 0.72) .birch else if (roll < 0.86) .maple else .young;
+    return if (roll < 0.3) .oak else if (roll < 0.72) .birch else if (roll < 0.86) .oak else .young;
 }
 
 fn stand(b: *Builder, cx: f32, cz: f32, edge: bool) void {
@@ -1069,7 +1163,7 @@ fn stand(b: *Builder, cx: f32, cz: f32, edge: bool) void {
     } else if (under < 0.68) {
         put(b, .fallen, ux, uz, b.rng.range(0, 6), b.rng.range(0.9, 1.1));
     } else if (under < 0.76) {
-        put(b, .toadstool, ux, uz, b.rng.range(0, 6), b.rng.range(0.9, 1.3));
+        put(b, .toadstool, ux, uz, b.rng.range(0, 6), b.rng.range(0.22, 0.34));
         put(b, .stump, ux + 1.4, uz + 0.6, b.rng.range(0, 6), 1);
     } else if (under < 0.86) {
         sink(b, .boulder, ux, uz, b.rng.range(0, 6), b.rng.range(0.8, 1.3), 0.3);
@@ -1134,7 +1228,7 @@ fn meadow(b: *Builder) void {
         } else if (roll < 0.5) {
             continue;
         } else if (roll < 0.86) {
-            put(b, .fern, x, z, b.rng.range(0, 6), b.rng.range(0.8, 1.3));
+            put(b, if (roll < 0.78) .fern else .flower, x, z, b.rng.range(0, 6), b.rng.range(0.8, 1.3));
         } else {
             put(b, .stone, x, z, b.rng.range(0, 6), b.rng.range(0.7, 1.2));
         }
@@ -1304,7 +1398,10 @@ fn ring(b: *Builder, kinds: []const K, cx: f32, cz: f32, r0: f32, r1: f32, n: us
 
         if (trailDist(x, z) < 2.6 or !dry(x, z, 1) or !open(x, z, 0.9)) continue;
 
-        put(b, kinds[i % kinds.len], x, z, b.rng.range(0, std.math.tau), b.rng.range(0.9, 1.1));
+        const e = kinds[i % kinds.len];
+        const s: f32 = if (e == .stump or e == .roots) 0.68 else 1;
+
+        put(b, e, x, z, b.rng.range(0, std.math.tau), s * b.rng.range(0.9, 1.1));
         claim(x, z, 0.9);
         i += 1;
     }
@@ -1320,7 +1417,7 @@ fn yards(b: *Builder) void {
         put(b, .lights, mx, mz, std.math.atan2(w[2] - w[0], w[3] - w[1]) + hp, 1);
     }
 
-    ring(b, &.{ .stump, .roots, .stump, .fallen, .stump }, 42, -42, 9, 15, 7);
+    ring(b, &.{ .stump, .roots, .stump, .stump, .stump }, 42, -42, 9, 15, 7);
     ring(b, &.{ .barrel, .stump, .barrel }, -54, 56, 4.5, 7.5, 4);
     ring(b, &.{ .cooler, .barrel }, -52, -46, 13, 18, 3);
     ring(b, &.{ .barrel, .bench }, -40, 10, 14, 22, 3);
@@ -1365,7 +1462,7 @@ fn shoreline(b: *Builder) void {
             const lz = lake[1] + @sin(a) * lr;
 
             if (t.height(lx, lz) < water - 0.3) {
-                b.putAt(kit.of(.lily), vec(lx, water + 0.03, lz), b.rng.range(0, 6), b.rng.range(0.8, 1.3));
+                b.putAt(kit.of(.lily), vec(lx, water + 0.03, lz), b.rng.range(0, 6), b.rng.range(0.36, 0.6));
             }
         }
     }
@@ -1484,7 +1581,7 @@ fn timberline(b: *Builder) void {
     var placed: usize = 0;
     var tries: usize = 0;
 
-    while (placed < 34 and tries < 8000) : (tries += 1) {
+    while (placed < 30 and tries < 8000) : (tries += 1) {
         const x = b.rng.range(-def.half + 8, def.half - 8);
         const z = b.rng.range(-def.half + 8, def.half - 8);
         const e = api.arenaEdge(x, z);
@@ -1515,6 +1612,89 @@ fn timberline(b: *Builder) void {
             sink(b, e2, px, pz, b.rng.range(0, std.math.tau), b.rng.range(1.0, 1.6), 0.3);
         }
     }
+}
+
+const vistas = [_][3]f32{
+    .{ -20.5, 4, 7 },
+    .{ -33.5, -19.9, 6 },
+    .{ -23.9, 59.2, 4 },
+    .{ -25.5, 55.4, 3 },
+    .{ 53.5, 22.5, 7 },
+    .{ 6.5, 54.5, 5 },
+    .{ 4, 23.8, 5 },
+    .{ 25, -30.5, 5 },
+};
+
+fn clearView(b: *Builder) void {
+    const tall = [_]K{ .oak, .birch, .maple, .pine, .pines, .young, .dead, .boulder, .stump, .roots };
+    var i: usize = 0;
+
+    while (i < b.placed.items.len) {
+        const pl = b.placed.items[i];
+        var gone = false;
+
+        for (tall) |e| {
+            if (pl.kind != kit.of(e)) continue;
+
+            for (vistas) |v| {
+                const dx = pl.pos.x - v[0];
+                const dz = pl.pos.z - v[1];
+
+                gone = gone or dx * dx + dz * dz < v[2] * v[2];
+            }
+        }
+
+        if (gone) unblock(b, b.placed.orderedRemove(i).pos) else i += 1;
+    }
+}
+
+fn unblock(b: *Builder, pos: api.Vec3) void {
+    for (b.solids.items, 0..) |piece, i| {
+        const at: [2]f32 = switch (piece.shape) {
+            .cylinder => |c| .{ c.base.x, c.base.z },
+            .box => |c| .{ (c.min.x + c.max.x) * 0.5, (c.min.z + c.max.z) * 0.5 },
+            else => continue,
+        };
+        const slack: f32 = if (piece.shape == .box) 0.6 else 0.01;
+
+        if (@abs(at[0] - pos.x) > slack or @abs(at[1] - pos.z) > slack) continue;
+
+        _ = b.solids.orderedRemove(i);
+
+        return;
+    }
+}
+
+fn scenery(b: *Builder) void {
+    put(b, .walltent, -21.5, 48.4, 2.75, 1);
+    put(b, .walltent, -28.5, 48.6, 3.25, 1);
+    put(b, .barrel, 15.6, 52.6, 0.6, 1);
+
+    for ([_][4]f32{ .{ 5.5, -19.5, 1.45, 0 }, .{ -1.8, -14.6, 1.3, 1 }, .{ -11, -27.2, 1.4, 2 } }) |p| put(b, .birch, p[0], p[1], p[3] * 1.7, p[2]);
+
+    for ([_][3]f32{ .{ 43.6, -36.2, 0.7 }, .{ 47.2, -34.8, 0.62 }, .{ 49.4, -38.2, 0.72 }, .{ 33.5, -33.5, 0.72 }, .{ 25.8, -31.9, 0.92 }, .{ 26.6, -29.4, 1.0 } }) |p| put(b, .stump, p[0], p[1], p[0], p[2]);
+
+    put(b, .birch, 39, -21.5, 0.8, 2.1);
+    put(b, .barrel, -26.45, -6.9, 0.4, 1);
+    put(b, .barrel, 40.45, -29.25, 0.7, 0.95);
+    put(b, .bush, 28.8, -66.7, 1.1, 0.5);
+    put(b, .pine, -33.7, 50.3, 0.7, 1);
+    put(b, .cordwood, 35, -60.6, 0.35, 1.1);
+
+    const sill = floorAt(.porch, 62, -5, -hp) + 0.77;
+
+    for ([_]f32{ -9.4, -7.4, -2.9 }) |z| b.putAt(kit.of(.firewood), vec(59.75, sill, z), hp, 0.95);
+
+    sink(b, .boulder, 41.5, -58.6, 0.7, 1.0, 0.3);
+    put(b, .fence, -9.7, -10.3, -0.88, 1);
+    sink(b, .spire, 57.6, 31.6, 0.9, 0.94, 0.85);
+    sink(b, .rock, 56.6, 29.8, 2.1, 1.12, 0.37);
+
+    const px: f32 = -20.2;
+    const pz: f32 = 3.4;
+
+    b.putAt(kit.of(.platform), vec(px, t.height(px, pz) + 0.06, pz), 0.5, 1);
+    api.box(b, px - 1.35, t.height(px, pz) - 1, pz - 1.2, px + 1.35, t.height(px, pz) + 0.59, pz + 1.2);
 }
 
 fn shadeProps(b: *Builder) void {
@@ -1597,7 +1777,9 @@ fn build(b: *Builder) void {
     understory(b);
     timberline(b);
     patches(b);
-    api.bed(b, &.{ kit.of(.rock), kit.of(.boulder), kit.of(.fallen), kit.of(.roots), kit.of(.dome), kit.of(.tent), kit.of(.walltent), kit.of(.firewood), kit.of(.cordwood), kit.of(.table), kit.of(.bench), kit.of(.kiosk) }, 1);
+    clearView(b);
+    scenery(b);
+    api.bed(b, &.{ kit.of(.rock), kit.of(.boulder), kit.of(.fallen), kit.of(.logpile), kit.of(.roots), kit.of(.dome), kit.of(.tent), kit.of(.walltent), kit.of(.firewood), kit.of(.cordwood), kit.of(.table), kit.of(.bench), kit.of(.kiosk) }, 1);
     shadeProps(b);
     seatProps(b);
 }

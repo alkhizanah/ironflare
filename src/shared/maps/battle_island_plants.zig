@@ -8,37 +8,42 @@ const beds = @import("battle_plants.zig");
 const town = @import("battle_island_town.zig");
 const dress = @import("battle_island_dress.zig");
 const look = @import("battle_island_look.zig");
+const scene = @import("battle_island_scene.zig");
 
 const tr = api.terrain;
 const Vec3 = api.Vec3;
 const half_pi = api.half_pi;
 
-pub const K = enum { oak, pine, cypress, olive, palm, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb, laundry, lamp, kafe, chair, parasol, barrow, bench, rail, mesh, blocks, lights, skip, potted, tank, cone, barrier };
+pub const K = enum { oak, pine, slender, olive, palm, broad, cypress, lemon, bush, shrub, rbush, bougain, rock, outcrop, crag, boulder, wall, barrel, sack, jar, pot, geranium, basil, nets, rope, crates, hay, haystack, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, kerb, laundry, lamp, kafe, chair, parasol, barrow, bench, rail, mesh, blocks, lights, skip, potted, tank, cone, barrier, elder, banana, leafy, daisy, ledge, shelfrock, dead, yellow, wrack, shells, edging };
 const kit = api.Kit(K);
 
 pub const trees = [_]maps.Tree{
-    .{ .prop = kit.of(.oak), .crown = .{ .u = 0.25, .v = 0.29, .w = 0.21, .h = 0.26, .reach = 3.5, .base = 0.6, .top = 7.2 } },
-    .{ .prop = kit.of(.pine), .crown = .{ .u = 0.34, .v = 0.18, .w = 0.13, .h = 0.12, .reach = 3.5, .base = 4.4, .top = 7.0 } },
-    .{ .prop = kit.of(.cypress), .form = .slim, .crown = .{ .u = 0.25, .v = 0.40, .w = 0.17, .h = 0.34, .reach = 0.95, .base = 1.2, .top = 8.0 } },
-    .{ .prop = kit.of(.olive), .crown = .{ .u = 0.25, .v = 0.33, .w = 0.18, .h = 0.26, .reach = 2.5, .base = 1.7, .top = 4.2 } },
-    .{ .prop = kit.of(.palm), .form = .palm, .crown = .{ .reach = 3, .base = 5.6, .top = 8.8 } },
+    .{ .prop = kit.of(.oak), .crown = .{ .u = 0.25, .v = 0.28, .w = 0.15, .h = 0.13, .reach = 3.1, .base = 1.0, .top = 6.7, .x = 0.55 } },
+    .{ .prop = kit.of(.pine), .crown = .{ .u = 0.25, .v = 0.24, .w = 0.15, .h = 0.11, .reach = 3.6, .base = 2.6, .top = 6.0, .x = -0.2 } },
+    .{ .prop = kit.of(.slender), .crown = .{ .u = 0.25, .v = 0.22, .w = 0.12, .h = 0.11, .reach = 2.0, .base = 4.8, .top = 10.2, .x = 1.4 } },
+    .{ .prop = kit.of(.olive), .crown = .{ .u = 0.25, .v = 0.43, .w = 0.12, .h = 0.10, .reach = 2.8, .base = 2.4, .top = 7.1, .x = 0.2 } },
+    .{ .prop = kit.of(.palm), .form = .palm, .crown = .{ .reach = 3.2, .base = 6.4, .top = 10.0, .x = 1.6 } },
+    .{ .prop = kit.of(.broad), .crown = .{ .u = 0.25, .v = 0.36, .w = 0.12, .h = 0.15, .reach = 3.3, .base = 1.5, .top = 8.1 } },
+    .{ .prop = kit.of(.cypress), .form = .slim, .crown = .{ .u = 0.25, .v = 0.60, .w = 0.13, .h = 0.28, .reach = 0.95, .base = 0.3, .top = 7.9 } },
 };
 
 pub const table = [_]api.Info{
-    .{ .file = "forest/oak.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.457, 0.000, -2.239 }, .max = .{ 2.457, 6.638, 2.239 } },
-    .{ .file = "islands/pine.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -3.670, 0.000, -3.224 }, .max = .{ 3.670, 6.975, 3.224 } },
-    .{ .file = "islands/cypress.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.667, 0.000, -0.670 }, .max = .{ 0.667, 8.000, 0.670 } },
-    .{ .file = "islands/olive.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.962, 0.000, -1.854 }, .max = .{ 2.962, 4.248, 1.854 } },
-    .{ .file = "battle/palm.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.400, 0.000, -2.600 }, .max = .{ 3.750, 8.850, 2.600 } },
+    .{ .file = "forest/oak.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.675, 0.000, -2.956 }, .max = .{ 3.822, 6.777, 2.946 } },
+    .{ .file = "islands/pine.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -4.016, 0.000, -3.564 }, .max = .{ 3.346, 5.988, 3.704 } },
+    .{ .file = "battle/slender.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.980, 0.000, -2.323 }, .max = .{ 4.098, 10.331, 2.461 } },
+    .{ .file = "islands/olive.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.942, 0.000, -2.905 }, .max = .{ 4.054, 7.286, 3.576 } },
+    .{ .file = "battle/palm.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.326, 0.000, -3.003 }, .max = .{ 4.586, 10.008, 3.081 } },
+    .{ .file = "battle/broad.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.934, 0.000, -3.405 }, .max = .{ 3.324, 8.565, 3.093 } },
+    .{ .file = "islands/cypress.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.238, 0.000, -1.322 }, .max = .{ 1.312, 7.944, 1.225 } },
     .{ .file = "islands/lemon.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.531, 0.000, -1.127 }, .max = .{ 1.531, 3.799, 1.127 } },
-    .{ .file = "forest/bush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.611, 0.000, -1.036 }, .max = .{ 1.611, 1.358, 1.036 } },
-    .{ .file = "islands/shrub.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.659, 0.000, -0.653 }, .max = .{ 0.659, 1.349, 0.653 } },
-    .{ .file = "islands/rbush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.204, 0.000, -0.823 }, .max = .{ 1.204, 1.189, 0.823 } },
+    .{ .file = "forest/bush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.784, 0.000, -1.439 }, .max = .{ 1.768, 1.598, 1.517 } },
+    .{ .file = "islands/shrub.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.092, 0.000, -1.111 }, .max = .{ 1.127, 1.489, 0.963 } },
+    .{ .file = "islands/rbush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.572, 0.000, -1.311 }, .max = .{ 1.406, 1.430, 1.234 } },
     .{ .file = "islands/bougain.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -2.235, 0.000, -0.256 }, .max = .{ 2.235, 3.540, 0.256 } },
-    .{ .file = "islands/rock.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.202, 0.000, -0.866 }, .max = .{ 1.202, 1.542, 0.866 } },
+    .{ .file = "battle/stone.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.063, 0.000, -0.665 }, .max = .{ 0.929, 0.797, 0.645 } },
     .{ .file = "islands/outcrop.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.000, 0.000, -2.000 }, .max = .{ 2.000, 3.275, 2.000 } },
     .{ .file = "islands/rock.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -1.202, 0.000, -0.866 }, .max = .{ 1.202, 1.542, 0.866 } },
-    .{ .file = "forest/boulder.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.644, 0.000, -1.503 }, .max = .{ 2.644, 1.527, 1.503 } },
+    .{ .file = "battle/boulder.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.098, 0.000, -0.718 }, .max = .{ 1.128, 1.228, 0.839 } },
     .{ .file = "islands/swall.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.385 }, .max = .{ 2.000, 1.361, 0.385 } },
     .{ .file = "islands/barrel.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.444, 0.000, -0.444 }, .max = .{ 0.444, 0.920, 0.444 } },
     .{ .file = "islands/sack.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.290, 0.000, -0.277 }, .max = .{ 0.290, 0.726, 0.277 } },
@@ -76,6 +81,17 @@ pub const table = [_]api.Info{
     .{ .file = "islands/tank.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.200, 0.000, -0.720 }, .max = .{ 1.054, 2.600, 0.670 } },
     .{ .file = "construction/cone.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.175, 0.000, -0.175 }, .max = .{ 0.175, 0.750, 0.175 } },
     .{ .file = "construction/barrier.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -0.300 }, .max = .{ 2.000, 1.235, 0.300 } },
+    .{ .file = "battle/elder.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -3.833, 0.000, -4.075 }, .max = .{ 4.873, 8.600, 3.925 } },
+    .{ .file = "battle/banana.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.820, 0.000, -1.800 }, .max = .{ 2.090, 3.850, 1.850 } },
+    .{ .file = "battle/leafy.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.280, 0.000, -1.380 }, .max = .{ 1.470, 1.770, 1.410 } },
+    .{ .file = "battle/daisy.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.560, 0.000, -0.600 }, .max = .{ 0.870, 0.710, 0.880 } },
+    .{ .file = "battle/ledge.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -3.100, 0.000, -1.650 }, .max = .{ 2.900, 1.380, 1.750 } },
+    .{ .file = "battle/shelfrock.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.750, 0.000, -1.200 }, .max = .{ 1.700, 1.080, 1.300 } },
+    .{ .file = "forest/dead.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.223, 0.000, -1.066 }, .max = .{ 1.223, 5.431, 1.066 } },
+    .{ .file = "battle/yellow.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.560, 0.000, -0.600 }, .max = .{ 0.870, 0.710, 0.880 } },
+    .{ .file = "battle/wrack.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.600, 0.000, -1.190 }, .max = .{ 1.690, 0.100, 1.500 } },
+    .{ .file = "battle/shells.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.850, -0.030, -0.850 }, .max = .{ 0.850, 0.120, 0.850 } },
+    .{ .file = "battle/edging.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.520, -0.080, -0.055 }, .max = .{ 0.520, 0.022, 0.055 } },
 };
 
 const bed = beds.Bed(K, land);
@@ -277,18 +293,59 @@ pub fn open(x: f32, z: f32, r: f32) bool {
 fn forest(c: Cell) void {
     const f = land.forest(c.x, c.z);
 
-    if (f < 0.05 or hash(c.ix, c.iz, 3) > f * 0.72) return;
+    if (f < 0.05 or hash(c.ix, c.iz, 3) > 0.08 + 0.88 * tr.smooth(0.04, 0.44, f)) return;
 
     const s = slope(c.x, c.z);
 
-    if (s > 1.25 or !open(c.x, c.z, 1.6)) return;
+    if (s > 1.65 or scene.kept(c.x, c.z) or !open(c.x, c.z, 1.6)) return;
 
     const grove = tr.fbm(c.x * 0.021 + 7, c.z * 0.021 + 4);
     const high = hash(c.ix, c.iz, 4);
     const yaw = hash(c.ix, c.iz, 5) * 6.28;
     const grown = (0.62 + 0.38 * f) * (0.86 + 0.42 * grove);
+    const kind = hash(c.ix, c.iz, 7);
+    const lush = tr.smooth(0.40, 0.60, tr.fbm(c.x * 0.0105 + 71, c.z * 0.0105 + 29));
 
-    if (hash(c.ix, c.iz, 6) < 0.05 + 0.1 * (1 - f)) add(.pine, c.x, c.z, yaw, grown * (1.4 + 0.8 * high), 0.15 + s * 0.4, 1) else add(.oak, c.x, c.z, yaw, grown * (1.85 + 0.95 * high * high), 0.12 + s * 0.35, 1);
+    const glade = 0.8 * tr.smooth(0.66, 0.76, tr.fbm(c.x * 0.031 + 19, c.z * 0.031 + 57));
+
+    if (glade > hash(c.ix, c.iz, 9)) return;
+
+    const tall = 1 + 0.75 * high * high * high;
+    const low = 0.12 + s * 0.35;
+
+    if (kind < @as(f32, if (land.height(c.x, c.z) < 48) 0.15 else 0.06)) return add(.palm, c.x, c.z, yaw, 1.05 + 0.5 * high, 0.15, 1);
+    if (kind < 0.24) return add(.slender, c.x, c.z, yaw, @max(0.8, grown) * (1.05 + 0.5 * high), low, 1);
+    if (kind < 0.34) return add(.pine, c.x, c.z, yaw, grown * (1.2 + 0.7 * high), low, 1);
+    if (kind < 0.42) return add(.olive, c.x, c.z, yaw, grown * (1.0 + 0.55 * high), low, 1);
+
+    if (kind < 0.45 + 0.42 * lush) add(.broad, c.x, c.z, yaw, grown * 1.12 * tall, low, 1) else add(.oak, c.x, c.z, yaw, grown * 1.22 * tall, low, 1);
+}
+
+fn nursery() void {
+    for (0..27) |j| {
+        const iz: i32 = @intCast(j);
+
+        for (0..27) |i| {
+            const ix: i32 = @intCast(i);
+            const x = -276 + (@as(f32, @floatFromInt(ix)) + hash(ix, iz, 189) - 13.5) * 3.1;
+            const z = 132 + (@as(f32, @floatFromInt(iz)) + hash(ix, iz, 190) - 13.5) * 3.1;
+
+            saplings(.{ .x = x, .z = z, .ix = ix, .iz = iz });
+        }
+    }
+}
+
+fn saplings(c: Cell) void {
+    const out = std.math.hypot(c.x + 276, c.z - 132);
+
+    if (out > 40 or std.math.hypot(c.x + 264, c.z - 100) < 9 or hash(c.ix, c.iz, 191) > 0.62 - out * 0.008) return;
+    if (land.height(c.x, c.z) < 12 or slope(c.x, c.z) > 1.7 or !open(c.x, c.z, 1.2)) return;
+
+    const pick = hash(c.ix, c.iz, 192);
+    const size = hash(c.ix, c.iz, 193);
+    const yaw = hash(c.ix, c.iz, 194) * 6.28;
+
+    add(if (pick < 0.46) .slender else if (pick < 0.74) .broad else if (pick < 0.90) .oak else .palm, c.x, c.z, yaw, 0.34 + 0.26 * size, 0.1, 0.6);
 }
 
 fn dryland(c: Cell) void {
@@ -299,7 +356,7 @@ fn dryland(c: Cell) void {
     const patch = tr.smooth(0.46, 0.68, tr.fbm(c.x * 0.013 + 51, c.z * 0.013 + 27));
     const h = land.height(c.x, c.z);
 
-    if (hash(c.ix, c.iz, 13) > (0.13 + patch * 0.7) * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or !open(c.x, c.z, 2.2)) return;
+    if (hash(c.ix, c.iz, 13) > (0.012 + patch * 0.13) * tr.smooth(2.5, 6, h) or slope(c.x, c.z) > 0.8 or scene.kept(c.x, c.z) or !open(c.x, c.z, 2.2)) return;
 
     const pick = hash(c.ix, c.iz, 14);
     const size = hash(c.ix, c.iz, 15);
@@ -307,7 +364,7 @@ fn dryland(c: Cell) void {
 
     const pines = 0.02 + 0.74 * tr.smooth(0.54, 0.64, tr.fbm(c.x * 0.0085 + 13, c.z * 0.0085 + 41));
 
-    if (pick > 0.93) add(.cypress, c.x, c.z, yaw, 0.8 + 0.5 * size, 0.1, 1) else if (pick < pines) add(.pine, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.15, 1) else add(.olive, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.12, 1);
+    if (pick > 0.93) add(.palm, c.x, c.z, yaw, 0.8 + 0.5 * size, 0.1, 1) else if (pick > 0.60) add(.oak, c.x, c.z, yaw, 0.95 + 0.6 * size, 0.12, 1) else if (pick < pines * 0.6) add(.pine, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.15, 1) else add(.olive, c.x, c.z, yaw, 0.85 + 0.75 * size, 0.12, 1);
 }
 
 fn palms(c: Cell) void {
@@ -316,10 +373,10 @@ fn palms(c: Cell) void {
 
     if (h < 2.4 or h > 26 or shore > 210 or land.forest(c.x, c.z) > 0.35 or land.field(c.x, c.z).on > 0) return;
 
-    const stand = tr.smooth(0.5, 0.66, tr.fbm(c.x * 0.019 + 17, c.z * 0.019 + 83)) * (1 - tr.smooth(60, 210, shore));
+    const stand = tr.smooth(0.48, 0.60, tr.fbm(c.x * 0.019 + 17, c.z * 0.019 + 83)) * (1 - tr.smooth(50, 170, shore));
     const settled = 1 - tr.smooth(30, 190, @min(std.math.hypot(c.x - 600, c.z - 90), std.math.hypot(c.x + 660, c.z - 110)));
 
-    if (hash(c.ix, c.iz, 73) > @max(stand * 0.26, settled * 0.1) or slope(c.x, c.z) > 0.6 or !open(c.x, c.z, 1)) return;
+    if (hash(c.ix, c.iz, 73) > @max(stand * 0.19, settled * 0.055) or slope(c.x, c.z) > 0.6 or scene.kept(c.x, c.z) or !open(c.x, c.z, 1)) return;
 
     add(.palm, c.x, c.z, hash(c.ix, c.iz, 74) * 6.28, 0.78 + 0.5 * hash(c.ix, c.iz, 75), 0.12, 1);
 }
@@ -333,9 +390,9 @@ fn brush(c: Cell) void {
     const patch = tr.smooth(0.4, 0.66, tr.fbm(c.x * 0.034 + 5, c.z * 0.034 + 71));
     const rim = 1 - @abs(f * 2 - 0.9);
     const coast = (1 - tr.smooth(60, 190, land.shoreward(c.x, c.z))) * tr.smooth(0.34, 0.56, tr.fbm(c.x * 0.022 + 15, c.z * 0.022 + 38));
-    const want = @max(@max(f * 0.34, coast * 0.6), @max(rim * 0.55, patch * 0.5)) * tr.smooth(1.6, 3.4, h);
+    const want = @max(@max(f * 0.34, coast * 0.6), @max(rim * 0.34, patch * 0.24)) * tr.smooth(1.6, 3.4, h);
 
-    if (hash(c.ix, c.iz, 23) > want or !open(c.x, c.z, 0.9)) return;
+    if (hash(c.ix, c.iz, 23) > want or scene.kept(c.x, c.z) or !open(c.x, c.z, 0.9)) return;
 
     const s = slope(c.x, c.z);
 
@@ -345,7 +402,7 @@ fn brush(c: Cell) void {
     const size = 0.75 + 0.75 * hash(c.ix, c.iz, 25);
     const yaw = hash(c.ix, c.iz, 26) * 6.28;
 
-    if (f > 0.25) add(if (pick < 0.86) .bush else .shrub, c.x, c.z, yaw, size * 1.15, 0.1 + s * 0.3, 0) else if (pick < 0.4) add(.shrub, c.x, c.z, yaw, size, 0.08 + s * 0.2, 0) else if (pick < 0.72) add(.rbush, c.x, c.z, yaw, size, 0.08 + s * 0.2, 0) else if (pick < 0.86) add(.shrub, c.x, c.z, yaw, size * 1.3, 0.1 + s * 0.2, 0) else if (land.jungle(c.x, c.z) > 0.12) add(.bush, c.x, c.z, yaw, size * 0.8, 0.1 + s * 0.3, 0);
+    if (f > 0.25) add(if (pick < 0.86) .bush else .shrub, c.x, c.z, yaw, size * 1.15, 0.1 + s * 0.3, 0) else if (pick < 0.16) add(.shrub, c.x, c.z, yaw, size, 0.08 + s * 0.2, 0) else if (pick < 0.24) add(.rbush, c.x, c.z, yaw, size, 0.08 + s * 0.2, 0) else if (pick < 0.72) add(.leafy, c.x, c.z, yaw, size * 0.95, 0.08 + s * 0.3, 0) else if (pick < 0.86) add(.shrub, c.x, c.z, yaw, size * 1.3, 0.1 + s * 0.2, 0) else if (land.jungle(c.x, c.z) > 0.12) add(.bush, c.x, c.z, yaw, size * 0.8, 0.1 + s * 0.3, 0);
 }
 
 fn stones(c: Cell) void {
@@ -354,7 +411,7 @@ fn stones(c: Cell) void {
     const patch = tr.smooth(0.5, 0.7, tr.fbm(c.x * 0.027 + 91, c.z * 0.027 + 13));
     const shore = 1 - tr.smooth(3, 7, land.height(c.x, c.z));
 
-    if (hash(c.ix, c.iz, 33) > steep * 0.5 + patch * 0.16 + shore * patch * 0.4 or !open(c.x, c.z, 2.4)) return;
+    if (hash(c.ix, c.iz, 33) > steep * 0.5 + patch * 0.16 + shore * patch * 0.4 or scene.kept(c.x, c.z) or !open(c.x, c.z, 2.4)) return;
     if (land.field(c.x, c.z).on > 0) return;
 
     const pick = hash(c.ix, c.iz, 34);
@@ -365,11 +422,11 @@ fn stones(c: Cell) void {
     if (steep > 0.35 and s > 0.5 and pick < 0.4 and near > 16) {
         add(.crag, c.x, c.z, yaw, 2.2 + 2.4 * size * size, 0.7 + s * 2.2, 3);
     } else if (pick < 0.62 and s > 0.45) {
-        add(.boulder, c.x, c.z, yaw, 0.5 + 0.7 * size, 0.25 + s * 1.1, 1.5);
+        add(.boulder, c.x, c.z, yaw, 0.8 + 1.1 * size, 0.42 + s * 0.9, 1.5);
     } else if (pick < 0.82) {
         add(.rock, c.x, c.z, yaw, 0.7 + 1.1 * size, 0.2 + s * 0.8, 1.2);
     } else {
-        add(.boulder, c.x, c.z, yaw, 0.6 + 0.8 * size, 0.25 + s * 1.2, 1.6);
+        add(.boulder, c.x, c.z, yaw, 0.9 + 1.2 * size, 0.42 + s * 1.0, 1.6);
     }
 }
 
@@ -379,7 +436,7 @@ fn gardens(c: Cell) void {
     const strip = @abs(town.lane(c.x, c.z) - 22.5) < 3;
     const pick = hash(c.ix, c.iz, 43);
 
-    if (pick > if (strip) @as(f32, 0.8) else 0.56) return;
+    if (pick > if (strip) @as(f32, 0.92) else 0.64) return;
 
     const kind = hash(c.ix, c.iz, 44);
     const size = hash(c.ix, c.iz, 45);
@@ -393,7 +450,7 @@ fn gardens(c: Cell) void {
         return;
     }
 
-    if (kind < 0.13) add(.palm, c.x, c.z, yaw, 0.75 + 0.4 * size, 0.1, 1) else if (kind < 0.26) add(.cypress, c.x, c.z, yaw, 0.75 + 0.45 * size, 0.1, 1) else if (kind < 0.46) add(.lemon, c.x, c.z, yaw, 0.85 + 0.4 * size, 0.1, 1) else if (kind < 0.6) add(.olive, c.x, c.z, yaw, 0.8 + 0.3 * size, 0.1, 1.5) else if (kind < 0.8) add(.rbush, c.x, c.z, yaw, 0.7 + 0.4 * size, 0.08, 0) else add(.geranium, c.x, c.z, yaw, 0.9 + 0.5 * size, 0.04, 0);
+    if (kind < 0.26) add(.palm, c.x, c.z, yaw, 0.75 + 0.45 * size, 0.1, 1) else if (kind < 0.36) add(.oak, c.x, c.z, yaw, 0.8 + 0.4 * size, 0.1, 1) else if (kind < 0.46) add(.lemon, c.x, c.z, yaw, 0.85 + 0.4 * size, 0.1, 1) else if (kind < 0.6) add(.olive, c.x, c.z, yaw, 0.8 + 0.3 * size, 0.1, 1.5) else if (kind < 0.8) add(.rbush, c.x, c.z, yaw, 0.7 + 0.4 * size, 0.08, 0) else add(.geranium, c.x, c.z, yaw, 0.9 + 0.5 * size, 0.04, 0);
 }
 
 fn boundary(p: look.Plot, seed: i32) void {
@@ -465,8 +522,61 @@ fn orchard(p: look.Plot, seed: i32) void {
     }
 }
 
+const strips = [_][4]f32{ .{ -585, 487, -216, 538 }, .{ -870, 530, 10, 590 } };
+
+fn pasture(c: Cell) void {
+    const high = land.height(c.x, c.z) - land.sea_level;
+
+    if (high > 1 and high < 4.6 and hash(c.ix, c.iz, 82) < 0.16 and slope(c.x, c.z) < 0.4 and open(c.x, c.z, 1)) {
+        const size = 0.25 + 0.6 * hash(c.ix, c.iz, 85);
+
+        return add(.rock, c.x, c.z, hash(c.ix, c.iz, 86) * 6.28, size, 0.4 * size, 0.7);
+    }
+
+    if (land.forest(c.x, c.z) > 0.22 or land.height(c.x, c.z) < 5.5 or land.field(c.x, c.z).on > 0 or land.airside(c.x, c.z) > 0) return;
+
+    const drift = tr.smooth(0.40, 0.62, tr.fbm(c.x * 0.011 + 33, c.z * 0.011 + 58));
+
+    if (hash(c.ix, c.iz, 83) > 0.2 + 0.5 * drift) return;
+
+    const s = slope(c.x, c.z);
+
+    if (s > 0.5 or !open(c.x, c.z, 3.4) or scene.kept(c.x, c.z) or roads.distance(c.x, c.z) < roads.half_width + 5) return;
+
+    const grown = hash(c.ix, c.iz, 85);
+    const scale = 0.5 + 1.5 * grown * grown * grown;
+    const grey = hash(c.ix, c.iz, 84) > 0.45;
+
+    if (grey) add(.boulder, c.x, c.z, hash(c.ix, c.iz, 86) * 6.28, 0.7 + 1.2 * grown * grown, 0.4 + s * 1.0, 1.1) else add(.rock, c.x, c.z, hash(c.ix, c.iz, 86) * 6.28, scale, 0.42 * scale + s * 0.8, 1.1 * scale);
+
+    const n: usize = @intFromFloat(0.6 + hash(c.ix, c.iz, 87) * 2.3);
+
+    for (0..n) |k| {
+        const salt: u32 = 88 + @as(u32, @intCast(k)) * 4;
+        const turn = hash(c.ix, c.iz, salt) * 6.28;
+        const away = 1.5 * scale + 0.4 + 2.6 * hash(c.ix, c.iz, salt + 1);
+        const x = c.x + @cos(turn) * away;
+        const z = c.z + @sin(turn) * away;
+        const size = 0.2 + 0.42 * hash(c.ix, c.iz, salt + 2);
+
+        if (open(x, z, 0.2)) add(if (k == 0) .rock else .boulder, x, z, hash(c.ix, c.iz, salt + 3) * 6.28, size, 0.35 * size + slope(x, z) * 0.5, 0.6);
+    }
+}
+
+fn blossom(c: Cell) void {
+    if (land.forest(c.x, c.z) > 0.2 or land.height(c.x, c.z) < 5.5 or land.airside(c.x, c.z) > 0 or land.field(c.x, c.z).on > 0) return;
+
+    const drift = tr.smooth(0.52, 0.66, tr.fbm(c.x * 0.017 + 63, c.z * 0.017 + 11));
+
+    if (hash(c.ix, c.iz, 93) > drift * 0.06 or slope(c.x, c.z) > 0.6 or !open(c.x, c.z, 0.6)) return;
+
+    add(if (hash(c.ix, c.iz, 96) < 0.24) .yellow else .daisy, c.x, c.z, hash(c.ix, c.iz, 94) * 6.28, 0.42 + 0.2 * hash(c.ix, c.iz, 95), 0.02 + slope(c.x, c.z) * 0.2, 0);
+}
+
 pub fn plant(spare: []const [3]f32) void {
+    beds.lawns = &strips;
     footprints(spare);
+    scene.set();
 
     for (look.plots, 0..) |p, i| {
         boundary(p, @intCast(i));
@@ -480,6 +590,9 @@ pub fn plant(spare: []const [3]f32) void {
     grid(13, 31, stones);
     grid(6.8, 71, palms);
     grid(7.2, 1, forest);
+    nursery();
     grid(8.6, 11, dryland);
     grid(6.4, 21, brush);
+    grid(17, 81, pasture);
+    grid(6.2, 91, blossom);
 }

@@ -672,7 +672,7 @@ fn loadWithParts(dir: []const u8, file: []const u8, parts: ?*gunmag.Parts) ?rl.M
     return model;
 }
 
-fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
+pub fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return null;
 
@@ -688,7 +688,7 @@ fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
     return model;
 }
 
-fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit, barrels: ?Barrels, turning: ?*?gunmag.Turning) [2]?rl.Model {
+pub fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit, barrels: ?Barrels, turning: ?*?gunmag.Turning) [2]?rl.Model {
     var lods: [2]?rl.Model = .{ null, null };
 
     for (&lods, 1..) |*lod, k| {

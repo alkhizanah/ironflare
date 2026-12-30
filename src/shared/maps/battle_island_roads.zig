@@ -14,13 +14,13 @@ pub const lines = [_]net.Line{
     .{ .name = "Town road", .paved = true, .via = &.{ town, .{ 420, 40 }, .{ 300, 90 }, .{ 170, 110 }, middle } },
     .{ .name = "Valley road", .paved = true, .via = &.{ middle, .{ -30, 250 }, .{ -110, 330 }, .{ -230, 380 }, airfield } },
     .{ .name = "West road", .paved = true, .via = &.{ airfield, .{ -450, 376 }, .{ -550, 290 }, .{ -620, 200 }, beach } },
-    .{ .name = "Fort road", .paved = true, .via = &.{ beach, .{ -640, 0 }, .{ -590, -140 }, .{ -560, -290 }, .{ -590, -440 }, fort } },
+    .{ .name = "Fort road", .paved = true, .via = &.{ beach, .{ -640, 0 }, .{ -604, -84 }, .{ -561, -132 }, .{ -546, -178 }, .{ -563, -212 }, .{ -573, -250 }, .{ -572, -300 }, .{ -590, -440 }, fort } },
     .{ .name = "Farm road", .via = &.{ .{ -30, 250 }, .{ 60, 300 }, .{ 170, 320 }, .{ 230, 370 }, farm } },
     .{ .name = "South road", .paved = true, .via = &.{ farm, .{ 320, 380 }, .{ 440, 370 }, .{ 540, 320 }, .{ 600, 240 }, .{ 690, 130 }, quay } },
     .{ .name = "Harbour street", .paved = true, .via = &.{ town, .{ 560, 10 }, .{ 600, 60 }, .{ 650, 20 }, quay } },
     .{ .name = "East road", .paved = true, .via = &.{ town, .{ 500, -80 }, .{ 540, -210 }, .{ 620, -340 }, .{ 660, -470 }, point } },
     .{ .name = "North road", .paved = true, .via = &.{ point, .{ 520, -690 }, .{ 390, -700 }, .{ 240, -660 }, .{ 70, -690 }, .{ -110, -650 }, .{ -260, -560 }, .{ -410, -540 }, fort } },
-    .{ .name = "Camp track", .via = &.{ middle, .{ -60, 130 }, .{ -170, 120 }, camp, .{ -400, 60 }, .{ -500, -50 }, .{ -590, -140 } } },
+    .{ .name = "Camp track", .via = &.{ middle, .{ -60, 130 }, .{ -170, 120 }, camp, .{ -400, 60 }, .{ -500, -50 }, .{ -561, -132 } } },
     .{ .name = "Cape track", .via = &.{ .{ 440, 370 }, .{ 520, 440 }, .{ 620, 500 }, .{ 720, 580 } } },
 };
 

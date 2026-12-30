@@ -16,7 +16,7 @@ pub const Fit = struct {
     knee: f32 = 0.45,
 };
 
-pub const Hold = enum { bars, waist };
+pub const Hold = enum { bars, waist, wheel };
 
 pub const Reach = struct { weight: f32 = 0, target: Vec3 = .{}, pole: Vec3 = .{ .z = 1 }, grip: Vec3 = .{ .y = 1 }, stretch: f32 = 1 };
 
@@ -39,6 +39,7 @@ pub const Targets = struct {
     knees: [2]f32,
     lean: f32,
     hold: Hold,
+    grips: [2]Vec3 = @splat(.{ .y = 1 }),
     twist: f32 = 0,
     act: Overlay = .{},
 };
@@ -563,14 +564,17 @@ pub fn apply(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transfo
         const fingers = unit(switch (t.hold) {
             .bars => .{ .x = -side * 0.15, .y = -0.45, .z = 0.9 },
             .waist => .{ .x = -side * 0.5, .y = -0.1, .z = 0.85 },
+            .wheel => .{ .x = -side * 0.42, .y = 0.18, .z = 0.88 },
         });
         const thumb: rl.Vector3 = switch (t.hold) {
             .bars => .{ .x = -side, .y = 0, .z = 0 },
             .waist => .{ .x = 0, .y = 1, .z = 0 },
+            .wheel => point(t.grips[i], 1),
         };
         const palm: rl.Vector3 = switch (t.hold) {
             .bars => .{ .x = 0, .y = 0.035, .z = 0 },
             .waist => .{ .x = side * 0.025, .y = 0, .z = 0 },
+            .wheel => .{ .x = side * 0.03, .y = 0, .z = -0.01 },
         };
         const arm = sk.arms[i];
         const hand = sk.hands[i];

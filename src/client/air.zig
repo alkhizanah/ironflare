@@ -870,9 +870,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
             a.wreck = @max(0, a.wreck - dt);
             a.respawn -= dt;
 
-            if (a.wreck > wreck_time - 2 and arms_mod.falling(i) == null and g.rand() < dt * 8) g.explosions.spawn(.{ .pos = a.center().add(.{ .x = (g.rand() - 0.5) * a.spec().radius, .y = g.rand() * 2, .z = (g.rand() - 0.5) * a.spec().radius }), .radius = 2 + g.rand() * 2, .life = 0.7, .total = 0.7, .fire = true });
-
-            if (arms_mod.live()) arms_mod.wreckage(g, i, dt);
+            arms_mod.wreckage(g, i, dt);
 
             if (a.respawn <= 0) if (battle.active() and i >= battle.parked()) {
                 a.active = false;
@@ -1041,6 +1039,7 @@ fn steer(g: *Game, a: Craft, c: Controls, dt: f32) void {
         // Level off a climb requested by takeoff or terrain protection.
         // A deliberate pitch command takes ownership immediately.
         if (climb != 0) hand.recover = false;
+        if (climb == 0 and !hand.recover and !a.grounded) hand.nose += std.math.clamp(-a.pitch * 0.55, -0.12, 0.12);
         if (hand.recover) {
             hand.nose = std.math.clamp(-a.pitch * 1.8, -0.45, 0.45);
             if (@abs(a.pitch) < 0.003 and @abs(a.nosing) < 0.01) hand.recover = false;
@@ -1106,14 +1105,14 @@ fn jetStep(g: *Game, a: *Craft, c: Controls, mine: bool, led: ?Lead, dt: f32) vo
     const boost: f32 = if (lit) (if (battle.active()) burner else 1.25) else 1;
     const pace = if (led) |l| (if (a.grounded) l.pace else null) else null;
     const share: f32 = if (led != null and !a.grounded and battle.active()) crew_pace else 1;
-    const target = @min(top * share * (0.25 + 0.75 * a.throttle) * boost * (1 - 0.13 * a.strain), pace orelse 1e9);
+    const target = @min(top * share * (0.25 + 0.75 * a.throttle) * boost * (if (mine) 1 else 1 - 0.13 * a.strain), pace orelse 1e9);
 
     if (a.grounded) {
         a.speed = math.approach(a.speed, if (a.throttle > 0.05) target else 0, dt * (if (a.throttle > 0.05) @as(f32, if (mine) 44 else 14) else 16));
+    } else if (mine) {
+        a.speed = @max(4, a.speed + shared.jetaid.gain(a.speed, target, top, a.strain, a.pitch, lit, a.throttle) * dt);
     } else {
-        const room = shared.terrain.smooth(0, top * 0.4, target - a.speed);
-        const rate: f32 = if (!mine) 0.2 else if (lit) 0.62 + 0.58 * room * a.burn else 0.46;
-        a.speed = math.approach(a.speed, target, dt * top * rate);
+        a.speed = math.approach(a.speed, target, dt * top * 0.2);
         a.speed -= @sin(a.pitch) * 12 * dt;
     }
 
@@ -1307,9 +1306,8 @@ fn destroy(g: *Game, i: usize) void {
     const at = a.center();
 
     g.explode(at, 7, 0, 18);
-    g.explosions.spawn(.{ .pos = at, .radius = a.spec().radius * 0.8, .life = 2.2, .total = 2.2, .fire = true });
-
-    if (arms_mod.live()) arms_mod.crash(g, i, at);
+    arms_mod.shrink(g, at);
+    arms_mod.crash(g, i, at);
 
     if (seat == i) {
         @import("downcam.zig").mark(g, .{ .jet = @intCast(i) });
@@ -1334,6 +1332,8 @@ pub fn wreckRemote(g: *Game, i: usize) void {
     a.wreck = wreck_time;
     a.respawn = respawn_time;
     g.explosions.spawn(.{ .pos = a.center(), .radius = a.spec().radius * 0.8, .life = 2.2, .total = 2.2, .fire = true });
+    arms_mod.shrink(g, a.center());
+    arms_mod.crash(g, i, a.center());
     a.pos.y = groundAt(a.pos.x, a.pos.z);
     a.vel = .{};
     a.speed = 0;
@@ -1925,8 +1925,8 @@ pub fn view(g: *const Game) ?View {
 }
 
 const rest_lens: f32 = 68;
-const rush_lens: f32 = 10;
-const surge_lens: f32 = 5;
+const rush_lens: f32 = 13;
+const surge_lens: f32 = 8;
 
 var lens: f32 = rest_lens;
 var trail: f32 = 0;
@@ -1938,7 +1938,7 @@ fn openUp(dt: f32) void {
     const want = rest_lens + rush_lens * quick + surge_lens * surge;
 
     lens += (want - lens) * ease(if (want > lens) 4.5 else 2.4, dt);
-    trail += (1.65 * surge - trail) * ease(5.5, dt);
+    trail += (4.5 * surge - trail) * ease(5.5, dt);
 }
 
 pub fn smooth(raw: View, dt: f32) View {

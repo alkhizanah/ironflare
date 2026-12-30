@@ -129,11 +129,12 @@ fn key(k: c_int, down: bool) void {
 var home_clock: f32 = 0;
 
 pub fn home(dt: f32) void {
-    if (std.c.getenv("DF_HOMETAP") == null) return;
+    const tap = std.c.getenv("DF_HOMETAP") orelse return;
+    const choice_mode: homeview.Choice = if (std.mem.eql(u8, std.mem.span(tap), "sword")) .sword else .battle;
 
     home_clock += dt;
 
-    for ([_]homeview.Choice{ .battle, .play }, [_]f32{ 6, 8 }) |choice, at| {
+    for ([_]homeview.Choice{ choice_mode, .play }, [_]f32{ 6, 8 }) |choice, at| {
         if (home_clock < at or home_clock > at + 0.6) continue;
 
         const p = homeview.center(choice);

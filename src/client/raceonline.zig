@@ -622,7 +622,7 @@ fn cycle(dir: i32) void {
     var at: i32 = 0;
 
     for (vehicle.specs[0..want_kind]) |spec| {
-        if (spec.class == class) at += 1;
+        if (spec.open and spec.class == class) at += 1;
     }
 
     want_kind = race.kindOf(class, @intCast(@mod(at + dir, total)));

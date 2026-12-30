@@ -7,6 +7,7 @@ const parts = @import("battle_parts.zig");
 const beds = @import("battle_plants.zig");
 const plants = @import("battle_island_plants.zig");
 const town = @import("battle_island_town.zig");
+const scene = @import("battle_island_scene.zig");
 
 const tr = api.terrain;
 const half_pi = api.half_pi;
@@ -377,7 +378,7 @@ fn airfield() void {
     run(.mesh, -480, 393, -210, 393, 4, 0.05, 251);
     run(.mesh, -210, 396, -210, 536, 4, 0.1, 252);
     run(.mesh, -604, 394, -604, 540, 4, 0.1, 253);
-    run(.mesh, -800, 634, -60, 634, 4, 0.12, 254);
+    run(.mesh, -800, 634, -340, 634, 4, 0.12, 254);
 
     parts.owner += 1;
 
@@ -403,54 +404,125 @@ fn roadsides() void {
         const salt: u32 = 300 + @as(u32, @intCast(which)) * 8;
 
         for ([_]f32{ -1, 1 }, 0..) |side, s| {
-            var owed = [3]f32{ 0, 0, 0 };
+            var owed: f32 = 0;
             var walked: f32 = 0;
 
             for (path[0 .. path.len - 1], path[1..]) |a, b| {
                 const dx = b.x - a.x;
                 const dz = b.z - a.z;
                 const long = @sqrt(dx * dx + dz * dz);
-                const stretch: i32 = @intFromFloat(@floor(walked / 46));
-                const pick = hash(stretch, @intCast(s), salt);
-                const mode: usize = if (pick < 0.30) 0 else if (pick < 0.56) 1 else if (pick < 0.80) 2 else 3;
 
                 walked += long;
 
-                if (mode == 3) continue;
+                if (hash(@intFromFloat(@floor(walked / 46)), @intCast(s), salt) > 0.55) continue;
 
-                const pace: f32 = switch (mode) {
-                    0 => 3.9,
-                    1 => 2.52,
-                    else => 8.5,
-                };
-                const off: f32 = if (mode == 2) 5.2 else 3.4;
+                owed += long;
 
-                owed[mode] += long;
+                while (owed >= 7.5) {
+                    owed -= 7.5;
 
-                while (owed[mode] >= pace) {
-                    owed[mode] -= pace;
-
-                    const t = 1 - owed[mode] / long;
-                    const x = a.x + dx * t - dz / long * side * (roads.half_width + off);
-                    const z = a.z + dz * t + dx / long * side * (roads.half_width + off);
-
-                    if (town.verge(x, z) > 0.1 or land.airside(x, z) > 0.4 or land.paved(x, z) > 0 or land.height(x, z) < 2) continue;
-                    if (roads.distance(x, z) < roads.half_width + off - 0.5 or beds.taken(x, z, 0.4)) continue;
-
-                    const ux = dx / long * 2;
-                    const uz = dz / long * 2;
-                    const rise = @abs(land.height(x + ux, z + uz) - land.height(x - ux, z - uz));
                     const n: i32 = @intFromFloat(walked * 4);
+                    const t = 1 - owed / long;
+                    const off = roads.half_width + 4.6 + 8 * hash(n, 7, salt);
+                    const x = a.x + dx * t - dz / long * side * off;
+                    const z = a.z + dz * t + dx / long * side * off;
 
-                    if (rise > 0.75) continue;
+                    if (hash(n, 9, salt) < 0.35 or town.verge(x, z) > 0.1 or land.airside(x, z) > 0.4 or land.paved(x, z) > 0 or land.height(x, z) < 2) continue;
+                    if (scene.kept(x, z) or roads.distance(x, z) < roads.half_width + 4.1 or beds.taken(x, z, 1.2)) continue;
 
-                    switch (mode) {
-                        0 => length(.wall, x, z, std.math.atan2(-dz, dx), 1.95, 0.1 + rise * 0.5),
-                        1 => length(.rail, x, z, std.math.atan2(-dz, dx), 1.28, 0.08 + rise * 0.4),
-                        else => add(if (land.jungle(x, z) > 0.4) .oak else if (pick < 0.68) .cypress else .olive, x, z, hash(n, 3, salt) * 6.28, 0.95 + 0.45 * hash(n, 5, salt), 0.12, 1),
-                    }
+                    const wooded = land.jungle(x, z) > 0.4;
+                    const size = hash(n, 5, salt);
+                    const pick = hash(n, 11, salt);
+                    const kind: K = if (wooded or pick < 0.45) .oak else if (pick < 0.72) .palm else if (pick < 0.86) .olive else .leafy;
+
+                    add(kind, x, z, hash(n, 3, salt) * 6.28, 0.75 + 0.85 * size, 0.12, if (kind == .leafy) 0 else 1);
                 }
             }
+        }
+    }
+}
+
+fn follow(which: []const u8, z0: f32, z1: f32, x0: f32, x1: f32, side: f32, off: f32, pace: f32, comptime set: fn (f32, f32, f32, i32) void) void {
+    for (roads.roads) |*road| {
+        if (!std.mem.eql(u8, road.name, which)) continue;
+
+        const path = road.points();
+        var owed: f32 = 0;
+        var n: i32 = 0;
+
+        for (path[0 .. path.len - 1], path[1..]) |a, b| {
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const long = @sqrt(dx * dx + dz * dz);
+
+            owed += long;
+
+            while (owed >= pace) {
+                owed -= pace;
+                n += 1;
+
+                const t = 1 - owed / long;
+                const x = a.x + dx * t - dz / long * side * off;
+                const z = a.z + dz * t + dx / long * side * off;
+
+                if (x < x0 or x > x1 or z < z0 or z > z1) continue;
+
+                set(x, z, std.math.atan2(-dz, dx), n);
+            }
+        }
+    }
+}
+
+fn stake(x: f32, z: f32, yaw: f32, n: i32) void {
+    if (hash(n, 3, 331) < 0.42) return;
+
+    add(.rail, x, z, yaw + 0.12 * (hash(n, 5, 331) - 0.5), 0.5, 0.05 + 0.1 * hash(n, 7, 331), 0.5);
+}
+
+fn drywall(x: f32, z: f32, yaw: f32, n: i32) void {
+    if (hash(n, 3, 332) < 0.12) return;
+
+    add(.wall, x, z, yaw, 0.94, 0.16, 1.2);
+}
+
+fn dash(x: f32, z: f32, yaw: f32, _: i32) void {
+    add(.edging, x, z, yaw, 1, 0, 0);
+}
+
+fn trims() void {
+    follow("East road", -490, -350, 560, 740, 1, roads.half_width + 2.6, 1.3, stake);
+    follow("East road", -520, -492, 560, 740, 1, roads.half_width + 2.8, 3.7, drywall);
+
+    for ([_]f32{ -1, 1 }) |side| follow("North road", -760, -600, 230, 500, side, roads.half_width - 0.3, 0.7, dash);
+}
+
+fn strand() void {
+    const pace: f32 = 5.4;
+    const n: i32 = @intFromFloat(1080 / pace);
+    var iz = -n;
+
+    while (iz <= n) : (iz += 1) {
+        var ix = -n;
+
+        while (ix <= n) : (ix += 1) {
+            const x = (@as(f32, @floatFromInt(ix)) + hash(ix, iz, 291)) * pace;
+            const z = (@as(f32, @floatFromInt(iz)) + hash(ix, iz, 292)) * pace;
+            const h = land.height(x, z);
+
+            if (h < 2.4 or h > 7 or land.shoreward(x, z) > 66 or roads.distance(x, z) < roads.half_width + 1.5) continue;
+
+            const patch = tr.fbm(x * 0.0243 - z * 0.0139 - 9, z * 0.0243 + x * 0.0139 + 41) - 0.47;
+            const fine = tr.fbm(x * 0.0508 + z * 0.0366 + 5, z * 0.0508 - x * 0.0366 + 2) - 0.47;
+            const clump = tr.fbm(x * 0.19 + 4, z * 0.23 - 9) - 0.47;
+
+            if (@abs(h - land.sea_level + patch * 3 + fine * 1.4 + clump * 1.6 - 5.1) > 0.55 or slope(x, z) > 0.4) continue;
+            if (hash(ix, iz, 293) > 0.75 or land.airside(x, z) > 0.2 or land.paved(x, z) > 0 or beds.taken(x, z, 0.4)) continue;
+
+            const pick = hash(ix, iz, 294);
+            const size = hash(ix, iz, 295);
+            const yaw = hash(ix, iz, 296) * 6.28;
+
+            if (pick < 0.3) add(.leafy, x, z, yaw, 0.28 + 0.34 * size, 0.05, 0) else if (pick < 0.55) add(.shrub, x, z, yaw, 0.5 + 0.4 * size, 0.05, 0) else add(.shells, x, z, yaw, 0.8 + 0.5 * size, 0.02, 0);
         }
     }
 }
@@ -468,17 +540,30 @@ fn shore() void {
             const z = (@as(f32, @floatFromInt(iz)) + hash(ix, iz, 272)) * pace;
             const h = land.height(x, z);
 
-            if (h < -1.8 or h > 3.4) continue;
+            const rough = if (h > -1.8 and h < 6.5) scene.rocky(x, z) else 0;
+
+            if (h < -1.8 or h > 3.4 + 3 * rough) continue;
             if (x > 650 and z > 10 and z < 330) continue;
 
             const reef = tr.smooth(0.50, 0.64, tr.fbm(x * 0.019 + 3, z * 0.019 + 55));
-            const want = reef * 0.42 + land.cliff(x, z) * (0.18 + reef * 0.3);
+            const want = reef * 0.42 + land.cliff(x, z) * (0.42 + reef * 0.3) + rough;
 
             if (hash(ix, iz, 273) > want or beds.taken(x, z, 1.5) or roads.distance(x, z) < roads.half_width + 4) continue;
 
             const pick = hash(ix, iz, 274);
             const size = hash(ix, iz, 275);
             const yaw = hash(ix, iz, 276) * 6.28;
+            const sheer = @max(land.cliff(x, z), rough);
+
+            if (sheer > 0.35 and h > -1.2 and h < 3 + 3.5 * rough and pick < 0.72) {
+                const gx = land.height(x + 2, z) - land.height(x - 2, z);
+                const gz = land.height(x, z + 2) - land.height(x, z - 2);
+                const along = std.math.atan2(-gx, -gz) + (size - 0.5) * 0.5;
+
+                add(if (pick < 0.42) .ledge else .shelfrock, x, z, along, 0.8 + 0.6 * size, 0.35 + 0.1 * @sqrt(gx * gx + gz * gz), if (pick < 0.42) 2.4 else 1.6);
+
+                continue;
+            }
 
             if (pick < 0.34) {
                 add(.crag, x, z, yaw, 1.5 + 2.1 * size * size, 0.45, 2);
@@ -569,4 +654,6 @@ pub fn outside() void {
     roadsides();
     hayfields();
     shore();
+    strand();
+    trims();
 }

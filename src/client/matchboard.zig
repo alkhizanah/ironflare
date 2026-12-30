@@ -6,6 +6,8 @@ const frame = @import("frame.zig");
 const slant = @import("slant.zig");
 const mapselect = @import("mapselect.zig");
 
+pub var count_word: [:0]const u8 = "KILLS";
+
 pub const Row = struct {
     name: [:0]const u8,
     kills: u32,
@@ -62,7 +64,7 @@ fn rows(t: Table, list: []const Row, r: rl.Rectangle, top: f32, s: f32) void {
         const x = left + (w + between) * @as(f32, @floatFromInt(col));
 
         frame.text(theme.bold, "PLAYER", x + 3 * u, top - 2 * u, 13 * s, w / 2, kit.muted);
-        frame.centred(theme.bold, "KILLS", x + kills_at, top - 2 * u, 13 * s, count_w, kit.muted);
+        frame.centred(theme.bold, count_word, x + kills_at, top - 2 * u, 13 * s, count_w, kit.muted);
         frame.centred(theme.bold, "DEATHS", x + deaths_at, top - 2 * u, 13 * s, count_w, kit.muted);
     }
 

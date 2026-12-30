@@ -6,17 +6,19 @@ const rgba = @import("ui.zig").rgba;
 const View = theme.View;
 const fade = theme.fade;
 
-pub const navy = rgba(17, 17, 20, 255);
-pub const slab = rgba(25, 25, 28, 255);
-pub const raised = rgba(37, 37, 40, 255);
-pub const line = rgba(66, 66, 72, 255);
-pub const red = rgba(231, 50, 56, 255);
-pub const cream = rgba(245, 245, 246, 255);
-pub const muted = rgba(182, 182, 188, 255);
-pub const faint = rgba(108, 108, 110, 255);
-pub const yellow = rgba(243, 189, 91, 255);
-pub const ally = rgba(74, 146, 255, 255);
-pub const dusk = rgba(14, 14, 16, 255);
+pub const dusk = rgba(8, 25, 39, 255);
+pub const navy = rgba(28, 52, 72, 255);
+pub const slab = rgba(38, 65, 86, 255);
+pub const raised = rgba(52, 84, 106, 255);
+pub const line = rgba(76, 107, 127, 255);
+pub const cream = rgba(255, 247, 232, 255);
+pub const muted = rgba(190, 210, 220, 255);
+pub const faint = rgba(139, 164, 180, 255);
+pub const flare = rgba(255, 88, 44, 255);
+pub const mint = rgba(125, 228, 210, 255);
+pub const red = rgba(246, 66, 73, 255);
+pub const yellow = rgba(255, 197, 94, 255);
+pub const ally = rgba(87, 163, 255, 255);
 
 pub const Type = theme.Type;
 
@@ -283,7 +285,7 @@ pub fn row(r: rl.Rectangle, state: State, a: f32) void {
 pub fn rowRounded(r: rl.Rectangle, state: State, round: f32, a: f32) void {
     switch (state) {
         .normal => rounded(r, round, slab, a),
-        .selected => ringed(r, round, yellow, raised, a),
+        .selected => ringed(r, round, flare, raised, a),
         .disabled => rounded(r, round, slab, 0.55 * a),
     }
 }
@@ -291,7 +293,7 @@ pub fn rowRounded(r: rl.Rectangle, state: State, round: f32, a: f32) void {
 pub fn glowRow(r: rl.Rectangle, round: f32, glow: f32, a: f32) void {
     if (glow <= 0.01) return rounded(r, round, slab, a);
 
-    ringed(r, round, theme.mix(slab, yellow, glow), theme.mix(slab, raised, glow), a);
+    ringed(r, round, theme.mix(slab, flare, glow), theme.mix(slab, raised, glow), a);
 }
 
 var mousing = false;
@@ -320,12 +322,12 @@ pub fn button(key: u32, r: rl.Rectangle, label: [:0]const u8, o: Button, a: f32)
     const round = if (o.radius > 0) o.radius else radius(v);
 
     if (o.primary and live) {
-        const tint = if (hover) theme.mix(yellow, cream, 0.1) else yellow;
+        const tint = if (hover) theme.mix(flare, cream, 0.1) else flare;
 
-        if (o.state == .selected) ringed(r, round, yellow, tint, a) else rounded(r, round, tint, a);
+        if (o.state == .selected) ringed(r, round, cream, tint, a) else rounded(r, round, tint, a);
     } else if (o.ghost) {
         if (o.state == .selected) {
-            ringed(r, round, yellow, raised, a);
+            ringed(r, round, flare, raised, a);
         } else if (hover) {
             rounded(r, round, slab, a);
         }
@@ -336,7 +338,7 @@ pub fn button(key: u32, r: rl.Rectangle, label: [:0]const u8, o: Button, a: f32)
     }
 
     const mid = r.y + r.height / 2;
-    const color = fade(if (o.primary and live) navy else if (o.ghost and !hover and o.state == .normal) muted else ink(o.state), a);
+    const color = fade(if (o.primary and live) dusk else if (o.ghost and !hover and o.state == .normal) muted else ink(o.state), a);
     const art: f32 = if (o.icon != null) @round(@min(iconSize(v), r.height * 0.6)) else 0;
 
     if (label.len == 0) {
@@ -537,7 +539,7 @@ pub fn halo(r: rl.Rectangle, back_color: rl.Color, a: f32) void {
     const v = theme.view();
     const thick = stroke(v);
 
-    rounded(theme.grow(r, thick), radius(v) + thick, yellow, a);
+    rounded(theme.grow(r, thick), radius(v) + thick, flare, a);
     rounded(r, radius(v), back_color, a);
 }
 
@@ -580,12 +582,12 @@ pub fn roundTabs(key: u32, strip: rl.Rectangle, names: []const [:0]const u8, act
         if (axis == .across and i + 1 < names.len) tab.width -= hair(v);
 
         if (on) {
-            rounded(tab, round, raised, a);
+            rounded(tab, round, flare, a);
         } else if (hover) {
             rounded(tab, round, slab, a);
         }
 
-        const color = fade(if (on or hover) cream else muted, a);
+        const color = fade(if (on) dusk else if (hover) cream else muted, a);
         const mid = tab.y + tab.height / 2;
 
         if (axis == .across) {
@@ -611,8 +613,8 @@ pub fn toggle(right: f32, cy: f32, knob: f32, a: f32) void {
     const x = right - w;
     const y = @round(cy - h / 2);
 
-    pill(.{ .x = x, .y = y, .width = w, .height = h }, theme.mix(line, cream, knob), a);
-    pill(.{ .x = @round(x + edge + (w - side - edge * 2) * knob), .y = y + edge, .width = side, .height = side }, theme.mix(cream, navy, knob), a);
+    pill(.{ .x = x, .y = y, .width = w, .height = h }, theme.mix(line, mint, knob), a);
+    pill(.{ .x = @round(x + edge + (w - side - edge * 2) * knob), .y = y + edge, .width = side, .height = side }, theme.mix(cream, dusk, knob), a);
 }
 
 pub fn slider(track: rl.Rectangle, f: f32, active: bool, a: f32) void {
@@ -622,7 +624,7 @@ pub fn slider(track: rl.Rectangle, f: f32, active: bool, a: f32) void {
     const at = @round(track.x + track.width * std.math.clamp(f, 0, 1));
 
     pill(track, line, a);
-    pill(.{ .x = track.x, .y = track.y, .width = at - track.x, .height = track.height }, muted, a);
+    pill(.{ .x = track.x, .y = track.y, .width = at - track.x, .height = track.height }, mint, a);
     pill(.{ .x = at - knob / 2, .y = @round(cy - knob / 2), .width = knob, .height = knob }, cream, a);
 }
 

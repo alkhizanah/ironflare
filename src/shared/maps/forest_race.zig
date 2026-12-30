@@ -185,7 +185,23 @@ fn woodland(x: f32, z: f32) api.Rgb {
     return api.shade(api.mix3(lawn, api.mix3(needles, moss, growth * 0.85), edge), 1);
 }
 
+fn upland(c: api.Rgb, x: f32, z: f32) api.Rgb {
+    const t = api.terrain;
+    const crag = 1 - t.smooth(0.52, 0.72, t.normal(x, z).y);
+    const paint: [3]f32 = .{ @floatFromInt(c[0]), @floatFromInt(c[1]), @floatFromInt(c[2]) };
+    const grey = paint[0] * 0.3 + paint[1] * 0.59 + paint[2] * 0.11;
+    const heath: [3]f32 = .{ @min(paint[0], paint[1] * 1.03 + 0.18 * (paint[0] - paint[1])), paint[1], @min(paint[2], paint[1] * 0.70) };
+
+    return api.shade(api.mix3(heath, .{ grey * 1.03, grey, grey * 0.94 }, crag * 0.72), 0.97);
+}
+
 fn ground(x: f32, z: f32) api.Rgb {
+    const paint = meadow(x, z);
+
+    return if (noon) upland(paint, x, z) else paint;
+}
+
+fn meadow(x: f32, z: f32) api.Rgb {
     const floor = woodland(x, z);
     if (!noon) return floor;
 

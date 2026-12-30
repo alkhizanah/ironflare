@@ -618,8 +618,16 @@ pub fn draw(r: *gfx.Renderer, f: *const strike.Field, eye: Vec3) void {
 
         const turn = if (t.dead) 0.5 else t.aim_yaw - t.yaw;
         const lift = if (t.dead) -0.1 else t.lift();
-        const top = place(at, body, a.turret.at);
+        var top = place(at, body, a.turret.at);
         var turret = turned(body, turn);
+
+        if (t.dead and t.kind == .tank) {
+            const hand: f32 = if (@mod(t.pos.x + t.pos.z, 2) < 1) 1 else -1;
+            const time = @min(t.burn, 2.05);
+
+            top = top.add(body.x.scale(hand * time * 2.1)).add(.{ .y = 13 * time - 6.9 * time * time });
+            turret = pitched(turret, hand * time * 1.52);
+        }
 
         if (a.gun.lods[0] == null and a.gun.block == null) turret = pitched(turret, lift);
 

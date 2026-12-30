@@ -1105,6 +1105,11 @@ test "a ranked racer keeps the best time per map and an older database gains the
     try std.testing.expect(a.addRaceTime(.forest_race, .{ .account = 1, .ms = 195_000 }, 12));
     try std.testing.expect(a.addRaceTime(.desert_race, .{ .account = 3, .ms = 150_000 }, 13));
 
+    try std.testing.expect(a.addRaceTime(.neon_race, .{ .account = 1, .ms = 123_456 }, 13));
+    const skyline = a.board(.neon_race, net.nameOf("ann"), 1);
+    try std.testing.expectEqual(@as(u32, 1), skyline.total);
+    try std.testing.expectEqual(@as(u32, 123_456), skyline.you.value);
+
     const first = a.board(.forest_race, net.nameOf("ann"), 1);
 
     try std.testing.expectEqual(@as(u8, 2), first.len);

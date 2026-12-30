@@ -78,7 +78,7 @@ const lower_beds = [_]Formation{
     .{ .rock = .wall_ledge, .x = -52, .z = -150, .yaw = -0.28, .scale = 1.10, .sink = 1.97 },
     .{ .rock = .eroded_shelf, .x = -42, .z = -138.8, .yaw = -0.41, .scale = 1.15, .sink = 0.67 },
     .{ .rock = .pale_bench, .x = -26, .z = -95, .yaw = 2.82, .scale = 1.35, .sink = 0.81 },
-    .{ .rock = .mesa_foot, .x = -4, .z = -76, .yaw = -2.94, .scale = 1.10, .sink = 4.4 },
+    .{ .rock = .mesa_foot, .x = -4, .z = -66, .yaw = -2.94, .scale = 1.10, .sink = 4.4 },
     .{ .rock = .wall_ledge, .x = 9, .z = -152, .yaw = 0.19, .scale = 1.05, .sink = 2.47 },
     .{ .rock = .eroded_shelf, .x = 13.7, .z = -137.7, .yaw = -0.52, .scale = 1.17, .sink = 1.07 },
     .{ .rock = .pale_bench, .x = 23, .z = -99, .yaw = 2.74, .scale = 1.37, .sink = 0.67 },
@@ -108,7 +108,7 @@ const lower_beds = [_]Formation{
     .{ .rock = .pale_bench, .x = -107, .z = 67, .yaw = 0.33, .scale = 1.24, .sink = 0.68 },
     .{ .rock = .eroded_shelf, .x = -119, .z = 104, .yaw = 2.76, .scale = 1.34, .sink = 0.92 },
     .{ .rock = .wall_ledge, .x = -148, .z = 101, .yaw = 2.11, .scale = 1.05, .sink = 2.24 },
-    .{ .rock = .pale_bench, .x = -124, .z = 49, .yaw = -0.85, .scale = 1.53, .sink = 1.19 },
+    .{ .rock = .pale_bench, .x = -116, .z = 42, .yaw = -0.85, .scale = 1.53, .sink = 1.19 },
     .{ .rock = .mesa_foot, .x = -188, .z = 84, .yaw = 1.52, .scale = 1.14, .sink = 3.05 },
     .{ .rock = .pale_bench, .x = -172, .z = 52, .yaw = 1.95, .scale = 1.22, .sink = 0.84 },
     .{ .rock = .wall_ledge, .x = -144, .z = 7, .yaw = -1.23, .scale = 1.09, .sink = 2.25 },
@@ -118,8 +118,8 @@ const lower_beds = [_]Formation{
     .{ .rock = .wall_ledge, .x = -144, .z = -45, .yaw = -1.84, .scale = 1.23, .sink = 2.80 },
     .{ .rock = .eroded_shelf, .x = -153, .z = -51.9, .yaw = -1.43, .scale = 1.50, .sink = 0.97 },
     .{ .rock = .pale_bench, .x = -185, .z = -88.1, .yaw = 0.98, .scale = 1.33, .sink = 0.69 },
-    .{ .rock = .wall_ledge, .x = -126, .z = -84, .yaw = -2.51, .scale = 1.13, .sink = 2.1 },
-    .{ .rock = .pale_bench, .x = -130, .z = -97, .yaw = -2.55, .scale = 1.47, .sink = 0.82 },
+    .{ .rock = .wall_ledge, .x = -125, .z = -81, .yaw = -2.51, .scale = 1.13, .sink = 2.1 },
+    .{ .rock = .pale_bench, .x = -118, .z = -88, .yaw = -2.55, .scale = 1.47, .sink = 0.82 },
     .{ .rock = .cut, .x = 185, .z = -35, .yaw = -1.43, .scale = 0.98, .sink = 0.9 },
 };
 
@@ -162,7 +162,7 @@ const formations = [_]Formation{
     // Existing 124–144 m bend. Exposed beds lean into the same talus apron.
     .{ .rock = .bend_cliff, .x = 87, .z = -142.5, .yaw = -0.21, .scale = 1.83, .sink = 0.83 },
     .{ .rock = .bend_cliff, .x = 116, .z = -137.8, .yaw = -0.34, .scale = 1.43, .sink = 0.83 },
-    .{ .rock = .bend_shelf, .x = 74.8, .z = -135.9, .yaw = -0.22, .scale = 2.03, .sink = 0.44 },
+    .{ .rock = .bend_shelf, .x = 76.0, .z = -142.4, .yaw = -0.22, .scale = 2.03, .sink = 0.44 },
     .{ .rock = .bend_shelf, .x = 92.5, .z = -134.2, .yaw = 0.34, .scale = 1.73, .sink = 0.81 },
     .{ .rock = .bend_shelf, .x = 107.7, .z = -129.3, .yaw = 0.42, .scale = 1.63, .sink = 1.13 },
     .{ .rock = .bend_block, .x = 72, .z = -131.2, .yaw = -0.47, .scale = 1.62, .sink = 0.28 },
@@ -239,7 +239,7 @@ const formations = [_]Formation{
     .{ .rock = .shelf, .x = -83, .z = 117, .yaw = 2.88, .scale = 1.0 },
     .{ .rock = .escarpment, .x = -126, .z = 113, .yaw = 2.43, .scale = 0.98, .sink = 1.2 },
     .{ .rock = .shelf, .x = -145, .z = 90, .yaw = 2.29, .scale = 0.90 },
-    .{ .rock = .shelf, .x = -132, .z = 47, .yaw = -0.84, .scale = 1.29, .sink = 0.41 },
+    .{ .rock = .shelf, .x = -126, .z = 36, .yaw = -0.84, .scale = 1.29, .sink = 0.41 },
     .{ .rock = .mesa, .x = -274, .z = 144, .yaw = 1.78, .scale = 2.17, .sink = 2.8 },
     .{ .rock = .mesa, .x = -305, .z = 90, .yaw = 1.13, .scale = 2.68, .sink = 3.3 },
     .{ .rock = .fracture, .x = -165, .z = 56, .yaw = 1.71, .scale = 1.06 },
@@ -256,8 +256,8 @@ const formations = [_]Formation{
     .{ .rock = .skyline_mesa, .x = -70, .z = -247, .yaw = -0.15, .scale = 1.16, .sink = 3.4 },
     .{ .rock = .spire, .x = -197, .z = -62, .yaw = 2.17, .scale = 1.11, .sink = 0.75 },
     .{ .rock = .talus, .x = -184, .z = -56, .yaw = 0.44, .scale = 0.85, .sink = 0.08 },
-    .{ .rock = .shelf, .x = -150, .z = -77, .yaw = -1.41, .scale = 1.32 },
-    .{ .rock = .fracture, .x = -142, .z = -88, .yaw = -1.25, .scale = 1.10 },
+    .{ .rock = .shelf, .x = -146, .z = -72, .yaw = -1.41, .scale = 1.32 },
+    .{ .rock = .fracture, .x = -136, .z = -77, .yaw = -1.25, .scale = 1.10 },
     .{ .rock = .mesa, .x = -242, .z = -172, .yaw = 0.75, .scale = 1.99, .sink = 2.8 },
     .{ .rock = .escarpment, .x = -193, .z = -141, .yaw = 1.15, .scale = 1.10, .sink = 1.15 },
     .{ .rock = .shelf, .x = -91, .z = -145, .yaw = 0.38, .scale = 1.08 },
@@ -550,8 +550,8 @@ pub fn build(b: *api.Builder) void {
     plantRoadside(b, base, outcrops.items);
     layVerge(b, base, outcrops.items);
     plantTrees(b, base, outcrops.items);
-    settle(b.placed.items[first..], base);
-    settle(b.scenery.items[first_scenery..], base);
+    settle(&b.placed, first, base);
+    settle(&b.scenery, first_scenery, base);
     roadside.solids(b, circuit.def.route.?);
 }
 
@@ -848,10 +848,43 @@ fn layVerge(b: *api.Builder, base: usize, outcrops: []const Footprint) void {
     }
 }
 
-fn settle(items: []api.world.Placement, base: usize) void {
+fn settle(items: *std.ArrayList(api.world.Placement), first: usize, base: usize) void {
     const offset = @backingInt(api.props.localKind(base));
+    const samples = circuit.def.route.?.samples;
+    var entries: [roadside.shacks.len]api.Vec3 = undefined;
 
-    for (items) |*item| {
+    for (roadside.shacks, 0..) |house, i| {
+        const here = samples[house.sample];
+        const a = samples[(house.sample + samples.len - 1) % samples.len];
+        const c = samples[(house.sample + 1) % samples.len];
+        const d = api.vec(c.x - a.x, 0, c.z - a.z).normalize();
+        const side = house.across - std.math.sign(house.across) * (house.size[0] + 1.6);
+
+        entries[i] = api.vec(here.x + d.z * side + d.x * house.along, 0, here.z - d.x * side + d.z * house.along);
+    }
+
+    var kept = first;
+
+    next: for (items.items[first..]) |item| {
+        const k = @backingInt(item.kind);
+
+        if (k >= offset and k - offset < props.len and props[k - offset].foliage) {
+            const radius = 1.72 + @min(item.scale, 1.4);
+
+            for (entries) |door| {
+                const x = item.pos.x - door.x;
+                const z = item.pos.z - door.z;
+
+                if (x * x + z * z < radius * radius) continue :next;
+            }
+        }
+
+        items.items[kept] = item;
+        kept += 1;
+    }
+    items.shrinkRetainingCapacity(kept);
+
+    for (items.items[first..]) |*item| {
         const kind = @backingInt(item.kind);
 
         if (kind < offset or kind - offset >= props.len) continue;

@@ -10,18 +10,24 @@ const samtruck = @import("samtruck.zig");
 const carguns = @import("carguns.zig");
 const weaponrow = @import("weaponrow.zig");
 const lava = @import("lava.zig");
+const isleair = @import("isleair.zig");
 const ships = @import("ships.zig");
 const captains = @import("captains.zig");
 const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const missileart = @import("missileart.zig");
+const boom = @import("boom.zig");
 const bombs = @import("bombs.zig");
 const jetarms = @import("jetarms.zig");
 const worldfx = @import("fx.zig");
 const game_mod = @import("game.zig");
 const battle = @import("battle.zig");
 const fx = @import("guidedfx.zig");
+const launchfx = @import("launchfx.zig");
+const smoketrail = @import("smoketrail.zig");
 const haptics = @import("haptics.zig");
+const audio = @import("audio.zig");
+const killcam = @import("killcam.zig");
 const gl = @import("skygl.zig");
 const rlgl = @import("rlgl");
 
@@ -46,6 +52,10 @@ const Shot = struct {
     root_vel: Vec3 = .{},
     lit: bool = false,
     rocket: bool = false,
+    kind: ?smoketrail.Kind = null,
+    met: bool = false,
+    out: bool = false,
+    steer: Vec3 = .{},
 };
 
 const Chip = struct { active: bool = false, pos: Vec3 = .{}, vel: Vec3 = .{}, age: f32 = 0, life: f32 = 1 };
@@ -102,13 +112,8 @@ const hurt_trail = 96;
 const vent_time: f32 = 0.6;
 const sputter: f32 = 0.5;
 
-const Blast = struct { at: Vec3 = .{}, vel: Vec3 = .{}, size: f32 = 0, seed: f32 = 0, age: f32 = blast_life };
-
-const blast_life: f32 = 4.2;
 const lean = @import("assets.zig").mobile;
-const blast_lobes = if (lean) 6 else 9;
 
-var blasts: [10]Blast = @splat(.{});
 var clear: gl.Id = 0;
 var falls: [6]Fall = @splat(.{});
 var broke: [air.crafts.len]u8 = @splat(0);
@@ -124,12 +129,16 @@ pub fn live() bool {
 }
 
 pub fn load() void {
-    if ((!live() and !lava.active()) or clear != 0) return;
+    if (clear != 0) return;
 
-    samtruck.load();
-    carguns.load();
-    ships.load();
-    bombs.load();
+    if (live() or lava.active() or isleair.active()) {
+        samtruck.load();
+        carguns.load();
+        ships.load();
+        bombs.load();
+        missileart.load();
+    }
+
     fx.load(std.heap.page_allocator);
 
     const none = [_]u8{ 0, 0, 0, 0 };
@@ -143,6 +152,7 @@ pub fn load() void {
 
 pub fn unload() void {
     missileart.unload();
+    launchfx.unload();
 
     if (clear != 0) {
         fx.drop();
@@ -162,13 +172,15 @@ pub fn park(g: *Game) void {
     falls = @splat(.{});
     broke = @splat(0);
     pieces = @splat(.{});
-    blasts = @splat(.{});
+    boom.reset();
     chips = @splat(.{});
     jolt_age = 9;
     fx.reset();
+    launchfx.reset();
     bombs.reset();
     jetarms.reset();
     missilecam.reset();
+    killcam.reset();
     @import("downcam.zig").reset();
     samtruck.park(g);
     carguns.park(g);
@@ -288,8 +300,6 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     carguns.update(g, dt, c);
     crews.step(g, dt);
 
-    for (&blasts) |*b| b.age = @min(b.age + dt, blast_life);
-
     const breeze = shared.battle.wind(.{}, g.time);
 
     fx.wind = .{ .x = breeze.x, .z = breeze.z };
@@ -304,6 +314,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
     drop(g, dt);
     tumble(g, dt);
     fx.step(dt);
+    launchfx.step(dt);
 
     return used or riding();
 }
@@ -334,20 +345,115 @@ fn jolted(v: View) View {
     return out;
 }
 
-pub fn leave(k: usize, at: Vec3, vel: Vec3, size: f32) void {
+pub fn leave(k: usize, kind: smoketrail.Kind, at: Vec3, vel: Vec3, size: f32) void {
     const s = &shots[k];
 
-    s.vent = vent_time;
+    s.kind = kind;
+    s.met = true;
+    s.vent = if (kind == .cell) vent_time else 0.24;
     s.root = at;
     s.root_vel = vel;
     s.size = 0.75 + 0.55 * size;
-    fx.hatch(at, vel, size);
+    launchfx.cell(at, vel, size, kind == .cell);
 }
 
-pub fn loose(k: usize, at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
-    shots[k].size = size;
-    shots[k].lit = true;
-    fx.ignite(at, back, vel, 0.72 * size);
+pub fn loose(k: usize, kind: smoketrail.Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, own: bool) void {
+    shots[k].kind = kind;
+    shots[k].met = true;
+    launchfx.fire(kind, front, rear, dir, vel, 1, own);
+}
+
+fn kindOf(g: *const Game, s: *const Shot) smoketrail.Kind {
+    if (s.kind) |k| return k;
+
+    if (s.rocket) return .shell;
+
+    return switch (s.from) {
+        .vehicle => |k| if (k >= truck_base) .strela else if (k < g.vehicles.len and g.vehicles[k].twoWheeled()) .bike else .car,
+        .ship => |k| if (k < ships.count and ships.ships[k].spec().big) .cell else .sea,
+        else => .air,
+    };
+}
+
+fn meet(g: *const Game, s: *Shot) void {
+    const kind = kindOf(g, s);
+    const dir = s.m.vel.normalize();
+
+    s.met = true;
+    s.kind = kind;
+
+    switch (kind) {
+        .car, .bike, .shell, .strela => {
+            s.size = switch (kind) {
+                .car => 0.55,
+                .bike => 0.42,
+                .shell => 0.45,
+                else => 1,
+            };
+
+            const rear = s.m.pos.sub(dir.scale(missileart.missile_tail * s.size + 0.4));
+
+            launchfx.fire(kind, s.m.pos, rear, dir, .{}, 1, false);
+        },
+        .sea, .cell => {
+            s.size = if (kind == .cell) 1.3 else 1.135;
+            s.vent = if (kind == .cell) vent_time else 0.24;
+            s.root = s.m.pos;
+            launchfx.cell(s.m.pos, .{}, if (kind == .cell) 1 else 0.7, kind == .cell);
+        },
+        .air, .jet => {},
+    }
+}
+
+pub fn heatOf(s: Shot) f32 {
+    const kind = s.kind orelse return 0;
+
+    if (!s.m.active or !s.m.burning() or s.m.lived < @max(s.m.made().drop, launchfx.delayOf(kind))) return 0;
+
+    const end = math.clamp01(s.m.fuel / sputter);
+
+    return (0.25 + 0.75 * end) * (if (end < 1) 0.45 + 0.55 * fx.flicker(s.m.lived) else 1);
+}
+
+fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) void {
+    const m = &s.m;
+
+    if (!s.met) meet(g, s);
+
+    const kind = kindOf(g, s);
+    const style = smoketrail.styleOf(kind);
+    const wait = @max(m.made().drop, launchfx.delayOf(kind));
+    const back = m.vel.normalize().neg();
+    const tail = m.pos.add(back.scale(missileart.missile_tail * s.size));
+    const lit = m.burning() and m.lived >= wait;
+
+    if (lit and !s.lit) {
+        s.lit = true;
+
+        if (wait > 0) launchfx.kick(kind, tail, back, m.vel, 1, own);
+    }
+
+    if (s.vent > 0) {
+        s.vent -= dt;
+        s.root = s.root.add(s.root_vel.scale(dt));
+        launchfx.vent(s.root, s.root_vel, s.size, math.clamp01(s.vent / vent_time), kind == .cell);
+    }
+
+    if (lit) {
+        const end = math.clamp01(m.fuel / sputter);
+        const early = 1 - math.clamp01((m.lived - wait - style.flame.boost * 0.7) / (style.flame.boost * 0.5));
+
+        smoketrail.feed(i, kind, tail, m.vel, thick * (0.35 + 0.65 * end) * (0.84 + 0.16 * early), (0.55 + 0.45 * end) * (0.86 + 0.34 * early), 1);
+        launchfx.shed(kind, tail, m.vel, s.size, end, dt);
+        launchfx.hum(kind, tail, m.vel, (0.4 + 0.6 * end) * (0.8 + 0.2 * early));
+    } else if (!m.burning()) {
+        if (!s.out) launchfx.die(tail, m.vel, s.size);
+
+        s.out = true;
+        const left = @exp(m.fuel * 2.2);
+
+        smoketrail.feed(i, kind, tail, m.vel, thick * (0.12 + 0.5 * left), 0.3 + 0.45 * left, 1);
+    } else if (m.made().drop == 0 and s.vent <= 0) smoketrail.feed(i, kind, tail, m.vel, thick * 0.6, 0.8, 1);
 }
 
 fn chip(g: *Game, at: Vec3, vel: Vec3) void {
@@ -356,7 +462,7 @@ fn chip(g: *Game, at: Vec3, vel: Vec3) void {
     chip_next = (chip_next + 1) % chips.len;
 }
 
-fn shards(dt: f32) void {
+pub fn shards(dt: f32) void {
     for (&chips, 0..) |*c, i| {
         if (!c.active) continue;
 
@@ -381,7 +487,10 @@ fn alarm(g: *const Game, dt: f32) void {
 
     if (alarm_wait > 0) return;
 
-    alarm_wait = 0.16 + 0.8 * math.clamp01(danger.distance / 800);
+    const close = 1 - math.clamp01(danger.distance / 800);
+
+    alarm_wait = 0.1 + 0.86 * (1 - close);
+    audio.cue(.ui_error, null, 0.34 + 0.24 * close, 0.95 + 0.6 * close);
     haptics.play(.bolt_close, 0.5);
 }
 
@@ -396,7 +505,9 @@ fn smoke() void {
 }
 
 pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
-    r.firing_light = if (live()) samtruck.firingLight(eye) else @splat(0);
+    r.firing_light = if (live()) launchfx.lightNow(eye) else @splat(0);
+    boom.shine(&r.firing_light, eye);
+
     if (!live()) return;
 
     ships.shade(r, eye);
@@ -404,6 +515,8 @@ pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
 }
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
+    ships.horizon(r, eye);
+
     if (!live()) return;
 
     samtruck.draw(r, eye, alpha);
@@ -411,8 +524,13 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
 
     bombs.draw(r);
 
+    if (r.phase == .main) launchfx.draw(r, eye);
+
     for (pieces) |p| {
         if (!p.active or !gfx.sphereVisible(p.center, 9)) continue;
+
+        jetparts.burnt = p.down > 0 or p.age > 0.5;
+        defer jetparts.burnt = false;
 
         jetparts.draw(r, p.kind, p.part, placed(p.center, p.basis, wingAt(p.kind, p.part).neg()), p.basis, air.specs[p.kind].scale);
     }
@@ -422,26 +540,35 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     for (shots) |s| {
         if (!s.m.active or !gfx.sphereVisible(s.m.pos, 3) or s.m.pos.distance(eye) > missile_seen) continue;
 
-        missileart.draw(r, s.m.pos, s.m.vel.normalize(), s.m.lived * 0.7, s.size);
+        missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = s.m.pos, .along = s.m.vel.normalize(), .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }
 
 pub fn effects(r: *gfx.Renderer, v: View) void {
-    if ((!live() and !lava.active()) or r.phase != .main) return;
+    if (clear == 0 or r.phase != .main) return;
 
     ships.surface(v.eye);
+    launchfx.night = r.environment.id.definition().night;
     fx.collect(v.eye);
+    boom.collect(v.eye);
     lava.steam(@floatCast(@mod(rl.GetTime(), 8160)));
+    isleair.drift(@floatCast(@mod(rl.GetTime(), 8160)));
+    smoketrail.collect(v.eye, fx.own_trail);
 
     for (shots, 0..) |s, k| {
-        if (!s.m.active or !s.m.lit()) continue;
+        const kind = s.kind orelse continue;
+        const wait = @max(s.m.made().drop, launchfx.delayOf(kind));
+
+        if (!s.m.active or !s.m.burning() or s.m.lived < wait) continue;
 
         const back = s.m.vel.normalize().neg();
         const at = s.m.pos.add(back.scale(missileart.missile_tail * s.size));
 
+        const diameter = missileart.diameter(missileart.shapeOf(s.from, s.rocket), s.size);
+
         if (missilecam.ridden() == k) {
-            fx.plume(at, back.scale(2.6), 0.24, .{ 1, 0.62, 0.3 }, 0.8);
-            fx.light(at, 0.42, .{ 1, 0.8, 0.5 }, 0.8);
+            fx.plume(at, back.scale(2.6), @min(diameter, 0.24), .{ 1, 0.62, 0.3 }, 0.8);
+            fx.light(at, @min(diameter, 0.42), .{ 1, 0.8, 0.5 }, 0.8);
 
             continue;
         }
@@ -449,8 +576,10 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
         const end = math.clamp01(s.m.fuel / sputter);
         const cough = if (end < 1) 0.45 + 0.55 * fx.flicker(@floatFromInt(k * 3)) else 1;
 
-        fx.motor(at, back, s.size, (0.25 + 0.75 * end) * cough, @max(0, s.m.lived - s.m.made().drop), @floatFromInt(k));
+        launchfx.motor(kind, at, back, diameter, (0.25 + 0.75 * end) * cough, s.m.lived - wait, @floatFromInt(k), v.eye);
     }
+
+    launchfx.show(v.eye);
 
     jetarms.effects(v.eye);
     ships.effects(v.eye);
@@ -470,10 +599,6 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
 
     for (pieces) |p| {
         if (p.active and p.age < 6) fx.light(p.center, 2.6, .{ 1, 0.55, 0.2 }, 0.8 * (1 - p.age / 6));
-    }
-
-    for (blasts) |b| {
-        if (b.age < blast_life) drawBlast(b, v.eye);
     }
 
     if (fx.drawn() == 0) return;
@@ -605,7 +730,7 @@ pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
 
         s.* = .{ .m = m, .damage = amount, .from = from };
         if (battle.online() and m.owner == game_mod.you) @import("battleonline.zig").launch(m);
-        fx.cut(i);
+        smoketrail.cut(i);
 
         return i;
     }
@@ -737,11 +862,19 @@ pub fn threatTo(who: guided.Target, at: Vec3) ?Threat {
     return best;
 }
 
+pub fn carry(g: *Game, dt: f32) void {
+    own_only = true;
+    fly(g, dt);
+    own_only = false;
+}
+
+var own_only = false;
+
 fn fly(g: *Game, dt: f32) void {
     for (&shots, 0..) |*s, i| {
         const m = &s.m;
 
-        if (!m.active) continue;
+        if (!m.active or (own_only and m.owner != game_mod.you)) continue;
 
         const owner = g.blast_by;
 
@@ -754,6 +887,14 @@ fn fly(g: *Game, dt: f32) void {
             g.blast_by = owner;
         }
 
+        if (killcam.due(i)) |b| {
+            burst(g, s, b.spot);
+            strike(g, b.target, b.damage, b.spot);
+
+            continue;
+        }
+
+        const was = m.*;
         const before = m.pos;
 
         if (guided.fooled(m.*, &jetarms.flares, targetPos(g, m.target) orelse m.pos)) |k| {
@@ -770,15 +911,23 @@ fn fly(g: *Game, dt: f32) void {
         const at = targetPos(g, m.target);
         const moving = targetVel(g, m.target);
 
+        const heading = m.vel.normalize();
+
         guided.step(m, at, moving, dt);
+        s.steer = s.steer.lerp(m.vel.normalize().sub(heading).scale(1 / @max(dt, 1e-4)), 1 - @exp(-9 * dt));
 
         if (battle.online() and m.owner != game_mod.you) {
             // The shooter reports damage. Remote missiles only supply trails,
             // incoming warnings and countermeasure cues.
-            if (!m.active or (at != null and guided.struck(m.*, at.?, moving, jet_size, dt)) or m.pos.y <= floorOf(m.pos)) {
+            const met = m.active and at != null and guided.struck(m.*, at.?, moving, jet_size, dt);
+
+            if (!m.active or met or m.pos.y <= floorOf(m.pos)) {
+                const kept = met and killcam.grazed(g, i, before);
+
                 m.active = false;
-                fireball(g, before, m.vel.scale(0.1), 3);
-            } else fx.feed(i, if (m.lit()) .boost else .coast, m.pos, .{}, 0.55);
+
+                if (!kept) fireball(g, before, m.vel.scale(0.1), 3);
+            } else blaze(g, s, i, false, 1, dt);
             continue;
         }
 
@@ -791,6 +940,12 @@ fn fly(g: *Game, dt: f32) void {
         }
 
         if (at) |p| if (guided.struck(m.*, p, moving, jet_size, dt)) {
+            if (killcam.hold(g, i, m.target, s.damage, m.pos.lerp(p, 0.5))) {
+                m.* = was;
+
+                continue;
+            }
+
             burst(g, s, m.pos.lerp(p, 0.5));
             strike(g, m.target, s.damage, m.pos);
 
@@ -803,14 +958,29 @@ fn fly(g: *Game, dt: f32) void {
         if (len > 1e-4 and (s.rocket or m.lived > 0.6)) if (ray(before, way.scale(1 / len), len)) |h| if (!(h.ship and guided.same(s.from, .{ .ship = @intCast(h.index) }))) {
             const spot = before.add(way.scale(h.t / len));
 
+            const hull: guided.Target = if (h.ship) .{ .ship = @intCast(h.index) } else .{ .vehicle = @intCast(truck_base + h.index) };
+            const dealt = if (s.rocket) shared.carguns.shell_heavy else s.damage;
+
+            if (killcam.hold(g, i, hull, dealt, spot)) {
+                m.* = was;
+
+                continue;
+            }
+
             burst(g, s, spot);
-            strike(g, if (h.ship) .{ .ship = @intCast(h.index) } else .{ .vehicle = @intCast(truck_base + h.index) }, if (s.rocket) shared.carguns.shell_heavy else s.damage, spot);
+            strike(g, hull, dealt, spot);
 
             continue;
         };
 
         if (s.rocket and len > 1e-4) if (air.hitCraft(before, way.scale(1 / len), len, null)) |h| {
             const spot = before.add(way.scale(h.t / len));
+
+            if (killcam.hold(g, i, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot)) {
+                m.* = was;
+
+                continue;
+            }
 
             burst(g, s, spot);
             strike(g, .{ .jet = @intCast(h.index) }, shared.carguns.shell_jet, spot);
@@ -820,6 +990,12 @@ fn fly(g: *Game, dt: f32) void {
 
         if (len > 1e-4) if (driving.rayVehicles(g, before, way.scale(1 / len), len, ownCar(s.from))) |h| {
             const spot = before.add(way.scale(h.t / len));
+
+            if (killcam.hold(g, i, .{ .vehicle = @intCast(h.index) }, s.damage, spot)) {
+                m.* = was;
+
+                continue;
+            }
 
             burst(g, s, spot);
             strike(g, .{ .vehicle = @intCast(h.index) }, s.damage, spot);
@@ -845,23 +1021,7 @@ fn fly(g: *Game, dt: f32) void {
         const roof = if (carguns.armed(g)) |k| guided.same(s.from, .{ .vehicle = @intCast(k) }) else false;
         const thick = if (own) std.math.clamp((m.pos.distance(air.crafts[air.seat.?].pos) - 30) / 1400, 0.04, 0.22) else if (roof) std.math.clamp((m.pos.distance(driving.eyeNow()) - 8) / 110, 0.16, 0.75) else 1;
 
-        const tail = m.pos.sub(m.vel.normalize().scale((missileart.missile_tail + 0.5) * s.size));
-
-        fx.widen(i, @min(1, 0.3 + 0.7 * s.size));
-
-        if (m.lit() and !s.lit) {
-            s.lit = true;
-
-            if (m.made().drop > 0) fx.ignite(tail, m.vel.normalize().neg(), m.vel, s.size);
-        }
-
-        if (s.vent > 0) {
-            s.vent -= dt;
-            s.root = s.root.add(s.root_vel.scale(dt));
-            fx.vent(s.root, s.root_vel, s.size, math.clamp01(s.vent / vent_time));
-        }
-
-        if (m.lit()) fx.feed(i, .boost, tail, m.vel.scale(-0.03), thick * (0.35 + 0.65 * math.clamp01(m.fuel / sputter))) else if (!m.burning()) fx.feed(i, .coast, tail, .{}, thick);
+        blaze(g, s, i, own or roof, thick, dt);
     }
 }
 
@@ -880,106 +1040,42 @@ fn anyWay(g: *Game) Vec3 {
     return .{ .x = r * @cos(a), .y = y, .z = r * @sin(a) };
 }
 
-fn cloudCell(i: usize) fx.Cell {
-    return @fromBackingInt(@as(u8, @intCast(i % 4)));
+pub fn fireball(g: *Game, at: Vec3, vel: Vec3, size: f32) void {
+    comets(g, at, vel, size);
+    boom.go(at, vel, size);
 }
 
-pub fn fireball(g: *Game, at: Vec3, vel: Vec3, size: f32) void {
-    var slot: *Blast = &blasts[0];
+pub fn comets(g: *Game, at: Vec3, vel: Vec3, size: f32) void {
+    if (size < 4) return;
 
-    for (&blasts) |*b| {
-        if (b.age >= blast_life) {
-            slot = b;
-
-            break;
-        }
-
-        if (b.age > slot.age) slot = b;
-    }
-
-    slot.* = .{ .at = at, .vel = vel, .size = size, .seed = g.rand(), .age = 0 };
-
-    if (size > 6) for (0..7) |_| {
+    for (0..if (lean) 4 else 7) |_| {
         const out = anyWay(g);
 
-        chip(g, at.add(out.scale(size * 0.3)), vel.add(out.scale(size * (2.6 + 3.4 * g.rand()))).add(.{ .y = size * 0.5 }));
-    };
-
-    for (0..@intFromFloat(@min(if (lean) 4 else 10, size))) |i| {
-        const out = anyWay(g);
-
-        fx.puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.scale(0.5).add(out.scale(size * (0.5 + 0.9 * g.rand()))), .drag = 1.3, .lift = 0.25, .life = if (lean) 3 + 1.5 * g.rand() else 5 + 4 * g.rand(), .from = size * 0.35, .to = size * (0.8 + 0.5 * g.rand()), .tint = .{ 0.2, 0.19, 0.185 }, .late = .{ 0.46, 0.46, 0.48 }, .alpha = 0.6, .shade = 0.85, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.3, .blow = 1 });
-    }
-
-    for (0..14) |_| {
-        const out = anyWay(g);
-
-        fx.puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.add(out.scale(size * (4 + 7 * g.rand()))), .drag = 1.5, .lift = -16, .life = 0.6 + 0.8 * g.rand(), .from = size * 0.03, .to = size * 0.008, .tint = .{ 1, 0.82, 0.48 }, .late = .{ 1, 0.4, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.05 });
+        chip(g, at.add(out.scale(size * 0.3)), vel.add(out.scale(size * (2.6 + 3.4 * g.rand()))).add(.{ .y = size * 0.7 }));
     }
 }
 
 pub fn shrink(g: *Game, at: Vec3) void {
     for (&g.explosions.items) |*e| {
-        if (e.active and e.pos.distance(at) < 0.01) e.radius = @min(e.radius, 2);
+        if (!e.active or e.own or e.pos.distance(at) >= 0.01) continue;
+
+        e.own = true;
+        e.loud = e.radius;
+        e.radius = @min(e.radius, 2);
     }
 }
 
-fn fade(from: f32, to: f32, v: f32) f32 {
-    const k = math.clamp01((v - from) / (to - from));
-
-    return k * k * (3 - 2 * k);
+pub fn burn(at: Vec3, strength: f32) void {
+    boom.flame(at, 0.7 + 0.75 * strength, math.clamp01(strength * 1.3), 1);
 }
 
-fn hash(seed: f32, k: f32) f32 {
-    const v = @sin(seed * 91.7 + k * 12.9898) * 43758.547;
-
-    return v - @floor(v);
-}
-
-fn drawBlast(b: Blast, eye: Vec3) void {
-    const a = b.age;
-    const grow = 1 - @exp(-a * 6);
-    const at = b.at.add(b.vel.scale((1 - @exp(-a * 1.7)) / 1.7)).add(.{ .y = b.size * 0.09 * a });
-    const to = eye.sub(at);
-    const toward = to.normalize();
-    const lens = at.add(toward.scale(@min(b.size * 1.6, to.length() * 0.5)));
-
-    for (0..blast_lobes) |i| {
-        const k: f32 = @floatFromInt(i);
-        const y = 1 - 2 * (k + 0.5) / blast_lobes;
-        const turn = k * 2.39996 + b.seed * std.math.tau;
-        const ring = @sqrt(1 - y * y);
-        const r = hash(b.seed, k);
-        const out = Vec3{ .x = ring * @cos(turn), .y = y, .z = ring * @sin(turn) };
-        const half = b.size * (0.42 + 0.44 * grow + 0.07 * a) * (0.85 + 0.3 * r);
-        const heat = math.clamp01(1.25 - a / (0.62 + 0.3 * r));
-        const tone = 0.1 + 0.2 * math.clamp01(a / 3.2);
-        const alpha = 0.96 * (1 - fade(blast_life * 0.42, blast_life, a));
-
-        fx.put(at.add(out.scale(b.size * (0.14 + 0.44 * grow + 0.05 * a))), half, .{}, turn + (r - 0.5) * a * 0.7, .{ tone, tone * 0.97, tone * 0.95, alpha }, cloudCell(i), heat, 0.75 * (1 - heat), 0);
-    }
-
-    if (a < 0.13) fx.light(lens, b.size * (2.2 + a * 9), .{ 1, 0.94, 0.78 }, 1 - a / 0.13);
-
-    if (a < 0.75) fx.light(lens, b.size * (if (lean) 0.7 + 0.3 * grow else 1.05 + 0.55 * grow), .{ 1, 0.58, 0.2 }, 0.85 * (1 - a / 0.75));
-}
-
-pub fn burn(g: *Game, at: Vec3, strength: f32) void {
-    if (strength > 0.35) fx.puff(.{ .at = at, .vel = .{ .x = 0.3, .y = 2.2 + g.rand() }, .drag = 0.6, .lift = 1.5, .life = 0.5 + 0.35 * g.rand(), .from = 0.5, .to = 1.1 * strength, .tint = .{ 0.2, 0.16, 0.13 }, .late = .{ 0.1, 0.1, 0.1 }, .heat = 1, .shade = 0.3, .cell = cloudCell(@intFromFloat(g.rand() * 3.9)), .turn = g.rand() * 6, .spin = g.rand() * 2 - 1 });
-
-    fx.puff(.{ .at = at.add(.{ .y = 0.7 }), .vel = .{ .x = 0.9 + 0.4 * g.rand(), .y = 3 + 1.4 * g.rand(), .z = 0.3 * g.rand() }, .drag = 0.12, .lift = 0.2, .life = 3.4 + 2.2 * g.rand(), .from = 0.7, .to = 2.4 + 1.8 * strength, .tint = .{ 0.1, 0.095, 0.09 }, .late = .{ 0.3, 0.3, 0.31 }, .shade = 0.8, .alpha = 0.35 + 0.5 * strength, .cell = cloudCell(@intFromFloat(g.rand() * 3.9)), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.4 });
-}
-
-pub fn smoulder(g: *Game, at: Vec3, size: f32) void {
-    const off = Vec3{ .x = (g.rand() - 0.5) * 3 * size, .z = (g.rand() - 0.5) * 3 * size };
-    const wind = Vec3{ .x = 2.4 + 0.5 * g.rand(), .y = 6.5 + 1.5 * g.rand(), .z = 0.8 };
-
-    fx.puff(.{ .at = at.add(off), .vel = .{ .x = 0.6, .y = 4 + 2 * g.rand() }, .drag = 0.6, .lift = 1.5, .life = 0.7 + 0.4 * g.rand(), .from = 2.2 * size, .to = 3.4 * size, .tint = .{ 0.22, 0.17, 0.13 }, .late = .{ 0.1, 0.1, 0.1 }, .heat = 1, .shade = 0.3, .cell = cloudCell(@intFromFloat(g.rand() * 3.9)), .turn = g.rand() * 6, .spin = g.rand() * 2 - 1 });
-    fx.puff(.{ .at = at.add(off).add(.{ .y = 2.2 * size }), .vel = wind.scale(0.55 + 0.45 * size), .drag = 0.16, .lift = 0.2, .life = 4.2 + 1.2 * g.rand(), .from = 2.6 * size, .to = 9.5 * size, .tint = .{ 0.085, 0.08, 0.078 }, .late = .{ 0.27, 0.27, 0.28 }, .shade = 0.8, .alpha = 0.8, .cell = cloudCell(@intFromFloat(g.rand() * 3.9)), .turn = g.rand() * 6, .spin = (g.rand() * 2 - 1) * 0.3 });
+pub fn smoulder(at: Vec3, size: f32) void {
+    boom.flame(at, 3.4 * size, 1, 1.35);
 }
 
 fn burst(g: *Game, s: *Shot, at: Vec3) void {
     s.m.active = false;
+    boom.thrust = if (s.m.vel.length() > 1) s.m.vel.normalize() else .{};
 
     const big = 0.4 + 0.6 * @min(1, s.size);
 
@@ -1012,36 +1108,17 @@ pub fn floorOf(p: Vec3) f32 {
     return @max(shared.terrain.height(p.x, p.z), shared.terrain.waterSurface(p.x, p.z) orelse -1e9);
 }
 
-const ring_puffs = if (lean) 9 else 26;
-const ring_start = if (lean) 0.5 else 0.3;
-const clods = if (lean) 5 else 12;
-
 pub fn groundBlast(g: *Game, at: Vec3, size: f32) void {
-    const wet = (shared.terrain.waterSurface(at.x, at.z) orelse -1e9) > shared.terrain.height(at.x, at.z);
-    const low = at.y - floorOf(at) < 3;
-    const dust = worldfx.inAir(worldfx.dustColor());
-    const soil: [3]f32 = if (wet) .{ 0.93, 0.96, 0.98 } else .{ dust[0] / 255 * 0.62, dust[1] / 255 * 0.62, dust[2] / 255 * 0.62 };
-    const base = Vec3{ .x = at.x, .y = floorOf(at) + size * 0.06, .z = at.z };
+    comets(g, at, .{ .y = size * 0.5 }, size);
+    g.scorch(at, size * 1.9, @import("energy.zig").bullet);
 
-    fireball(g, at.add(.{ .y = size * 0.45 }), .{ .y = size * 0.5 }, size);
+    for (0..2) |_| {
+        const a = g.rand() * std.math.tau;
 
-    if (wet and low) fx.plunge(base, size * 0.55);
-
-    for (0..ring_puffs) |i| {
-        const turn = (@as(f32, @floatFromInt(i)) + g.rand() * 0.7) / ring_puffs * std.math.tau;
-        const out = Vec3{ .x = @cos(turn), .y = 0.05, .z = @sin(turn) };
-
-        fx.puff(.{ .at = base.add(out.scale(size * ring_start)), .vel = out.scale(size * 5.4), .drag = 3.1, .lift = 0.7, .life = if (lean) 1.5 + 0.4 * g.rand() else 1.5 + 0.7 * g.rand(), .from = size * 0.12, .to = size * ((if (lean) 0.4 else 0.46) + 0.16 * g.rand()), .tint = soil, .late = soil, .alpha = if (wet and !low) 0.3 else if (lean) 0.85 else 0.62, .shade = if (wet) 0.25 else 0.55, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() - 0.5 });
+        g.scorch(at.add(.{ .x = @cos(a) * size * 0.75, .z = @sin(a) * size * 0.75 }), size * (0.7 + 0.5 * g.rand()), @import("energy.zig").bullet);
     }
 
-    if (wet) return;
-
-    for (0..clods) |i| {
-        const turn = g.rand() * std.math.tau;
-        const out = Vec3{ .x = @cos(turn) * (0.15 + 0.45 * g.rand()), .y = 1, .z = @sin(turn) * (0.15 + 0.45 * g.rand()) };
-
-        fx.puff(.{ .at = base, .vel = out.scale(size * (1.6 + 2.2 * g.rand())), .drag = 0.8, .lift = -18, .life = if (lean) 1.5 + 0.5 * g.rand() else 1.5 + g.rand(), .from = size * 0.1, .to = size * (if (lean) 0.24 + 0.14 * g.rand() else 0.3 + 0.2 * g.rand()), .tint = .{ soil[0] * 0.6, soil[1] * 0.56, soil[2] * 0.52 }, .late = soil, .alpha = 0.9, .shade = 0.75, .cell = cloudCell(i), .turn = g.rand() * 6, .spin = g.rand() * 2 - 1 });
-    }
+    boom.go(.{ .x = at.x, .y = @min(at.y, floorOf(at) + size * 0.85), .z = at.z }, .{ .y = size * 0.4 }, size);
 }
 
 fn strike(g: *Game, t: guided.Target, amount: f32, at: Vec3) void {
@@ -1092,7 +1169,16 @@ pub fn crash(g: *Game, i: usize, at: Vec3) void {
 
     if (midair) return fireball(g, at, a.vel.scale(0.1), 5);
 
-    if (a.grounded and a.speed < 12) return fireball(g, at.add(.{ .y = 1 }), .{ .y = 7 }, 7);
+    if (a.grounded and a.speed < 12) {
+        const part: u8 = if (g.rand() < 0.5) 0 else 1;
+        var torn = a;
+
+        torn.vel = .{ .y = 1.5 };
+        shed(g, torn, part);
+        broke[i] = @as(u8, 1) << @intCast(part);
+
+        return fireball(g, at.add(.{ .y = 1 }), .{ .y = 7 }, 7);
+    }
 
     if (at.y - floorOf(at) > 9) return fireball(g, at, a.vel.scale(0.1), 8);
 
@@ -1117,7 +1203,7 @@ pub fn wreckage(g: *Game, i: usize, dt: f32) void {
 
     const at = a.center().add(a.forward().scale((g.rand() - 0.5) * a.spec().radius * 0.8));
 
-    if (at.y > floorOf(at) - 0.5) burn(g, at, math.clamp01(a.wreck / 9));
+    if (at.y > floorOf(at) - 0.5) burn(at, math.clamp01(a.wreck / 9));
 }
 
 fn wingAt(kind: usize, part: u8) Vec3 {
@@ -1158,7 +1244,7 @@ fn tumble(g: *Game, dt: f32) void {
         if (p.down > 0) {
             p.down += dt;
 
-            if (g.rand() < dt * 6) burn(g, p.center, 0.7 * math.clamp01(1 - p.down / piece_rest));
+            if (g.rand() < dt * 9) burn(p.center, 0.7 * math.clamp01(1 - p.down / piece_rest));
 
             if (p.down > piece_rest) p.active = false;
 
@@ -1174,6 +1260,7 @@ fn tumble(g: *Game, dt: f32) void {
         p.basis = .{ .x = rolled(p.basis.x, p.axis, turn), .y = rolled(p.basis.y, p.axis, turn), .z = rolled(p.basis.z, p.axis, turn) };
 
         if (p.age < 6) fx.feed(piece_trail + i, .black, p.center, p.vel.scale(0.05), 0.55);
+        if (p.age < 5 and g.rand() < dt * (if (lean) @as(f32, 7) else 16)) boom.lick(p.center, p.vel, 0.8);
 
         const soil = floorOf(p.center);
 
@@ -1243,8 +1330,18 @@ fn drop(g: *Game, dt: f32) void {
             c.pos = f.pos;
             c.prev = f.pos;
             f.active = false;
-            fireball(g, f.pos.add(.{ .y = 2 }), .{ .y = 12 }, 11);
+            fireball(g, f.pos.add(.{ .y = 2 }), .{ .x = f.vel.x * 0.25, .y = 9, .z = f.vel.z * 0.25 }, 11);
             g.explode(f.pos.add(.{ .y = 1 }), 9, 120, 14);
+            shrink(g, f.pos.add(.{ .y = 1 }));
+
+            var flung = c.*;
+
+            flung.pos.y += 2;
+            flung.vel = .{ .x = f.vel.x * 0.3, .y = 5, .z = f.vel.z * 0.3 };
+            shed(g, flung, 1 - f.lost);
+            broke[f.jet] = 3;
+
+            for ([_]f32{ 0.7, 1.9, 4 }) |wait| boom.after(f.pos.add(.{ .x = (g.rand() - 0.5) * 8, .y = 1, .z = (g.rand() - 0.5) * 8 }), 2 + 2 * g.rand(), wait + g.rand());
 
             continue;
         }
@@ -1252,6 +1349,8 @@ fn drop(g: *Game, dt: f32) void {
         c.prev = c.pos;
         c.pos = f.pos;
         fx.feed(fall_trail + i, .black, c.center(), f.vel.scale(0.05), 1);
+
+        if (g.rand() < dt * (if (lean) @as(f32, 14) else 34)) boom.lick(placed(f.pos, c.basis(), wingAt(c.kind, f.lost).scale(0.55)), f.vel, 1.5);
     }
 }
 

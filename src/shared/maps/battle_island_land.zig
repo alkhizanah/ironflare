@@ -218,8 +218,23 @@ pub fn shoreward(x: f32, z: f32) f32 {
     return @min(inland(x, z), inletAt(x, z).gap * 1.6 + 40);
 }
 
+fn seaward(x: f32, z: f32) ?[2]f32 {
+    if (x < -330 or x > 100 or z < 440 or z > 900) return null;
+
+    const gap = boxGap(x, z, -430, 500, 372, 86);
+
+    if (gap <= 0) return null;
+
+    const weight = smooth(-330, -230, x) * (1 - smooth(64, 100, x)) * smooth(440, 520, z);
+
+    return .{ weight, 11.2 - gap * 0.118 - 0.9 * (fbm(x * 0.03 + 7, z * 0.03 + 91) - 0.47) * smooth(4, 30, gap) };
+}
+
 fn sculpt(x: f32, z: f32) f32 {
     var h = graded(x, z);
+
+    if (seaward(x, z)) |s| h = lerp(h, @min(h, s[1]), s[0]);
+
     const cut = inletAt(x, z);
 
     if (cut.gap < 60) {
@@ -273,15 +288,39 @@ pub fn jungle(x: f32, z: f32) f32 {
     return inner * (1 - 0.85 * arid) * (1 - 0.8 * sunny) * smooth(2, 9, h);
 }
 
+const scars = [_][4]f32{
+    .{ 398, -566, 44, 17 },
+    .{ 442, -521, 17, 33 },
+    .{ 402, -120, 26, 13 },
+    .{ 372, -196, 21, 12 },
+    .{ -281, 718, 9, 13 },
+    .{ -281, 725, 10, 12 },
+    .{ -282, 736, 11, 11 },
+    .{ -286, 750, 11, 13 },
+    .{ -296, 772, 10, 16 },
+};
+
+pub fn scar(x: f32, z: f32) f32 {
+    var most: f32 = 0;
+
+    for (scars) |s| {
+        const out = std.math.hypot((x - s[0]) / s[2], (z - s[1]) / s[3]);
+
+        if (out < 1.7) most = @max(most, 1 - smooth(0.82, 1.02, out + (fbm(x * 0.09 + 3, z * 0.09 + 27) - 0.47) * 0.9));
+    }
+
+    return most;
+}
+
 pub fn forest(x: f32, z: f32) f32 {
     const h = height(x, z);
 
-    if (h < 5 or h > 190) return 0;
+    if (h < 5 or h > 190 or scar(x, z) > 0.35) return 0;
 
     const n = fbm(x * 0.0066 + 88, z * 0.0066 + 19) - 0.47;
     const open = smooth(0, 14, roads.distance(x, z) - 6);
 
-    return smooth(0.42, 0.72, jungle(x, z) + n * 0.9) * (1 - padMask(x, z)) * open * (1 - field(x, z).on);
+    return smooth(0.31, 0.55, jungle(x, z) + n * 0.8 + 0.14 * smooth(34, 80, h)) * smooth(23, 43, h + n * 30) * (1 - padMask(x, z)) * open * (1 - field(x, z).on);
 }
 
 pub const Field = struct { on: f32, color: [3]f32 };

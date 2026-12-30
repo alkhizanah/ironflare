@@ -78,9 +78,9 @@ pub const def: api.Def = .{
         .shade_tint = .{ 1.0, 0.99, 1.03 },
         .zenith = .{ 0.14, 0.36, 0.68 },
         .ao = 0.62,
-        .sun_light = .{ 0.93, 0.875, 0.80 },
-        .sky_fill = .{ 0.50, 0.55, 0.73 },
-        .ground_fill = .{ 0.52, 0.46, 0.42 },
+        .sun_light = .{ 0.92, 0.895, 0.875 },
+        .sky_fill = .{ 0.55, 0.57, 0.64 },
+        .ground_fill = .{ 0.49, 0.47, 0.45 },
         .haze = 0.52,
         .fog_start = 33,
         .cloud_horizon = 0.21,
@@ -210,6 +210,9 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
 
     for (plot_list[at][0..plot_n[at]]) |k_at| {
         const c = canopies[k_at];
+
+        if (c.s <= 0) continue;
+
         const dx = x - c.x;
         const dz = z - c.z;
         const along = -(dx * sun_flat[0] + dz * sun_flat[1]) - 4.2 * c.s * sun_reach;
@@ -246,7 +249,7 @@ fn dappled(raw: api.Rgb, x: f32, z: f32) api.Rgb {
         const inner = t.smooth(0.42, 0.62, dense);
         const lit = t.smooth(0.54, 0.585, sprays(x, z)) * inner;
         const dim = t.smooth(0.0, 0.03, dense * 0.42 + 0.31 - leaf) * (1 - inner);
-        var k_shade = 1 + @as(f32, if (green) 0.2 else 0.36) * lit - 0.42 * dim;
+        var k_shade = 1 + @as(f32, if (green) 0.08 else 0.10) * lit - 0.14 * dim;
 
         if (!green and lum > 0.385) k_shade = @max(k_shade, 0.395 / lum);
         if (!green and lum <= 0.385) k_shade = @min(k_shade, 0.38 / lum);
@@ -326,11 +329,11 @@ fn clearing(x: f32, z: f32) f32 {
 fn woods(x: f32, z: f32, meadow: [3]f32, l: f32) api.Rgb {
     const crown = crownAt(x, z);
     const open = clearing(x, z);
-    const leaf = mix(.{ 44, 61, 23 }, .{ 68, 84, 30 }, crown.tone);
+    const leaf = mix(.{ 58, 77, 28 }, .{ 84, 102, 37 }, crown.tone);
     const warm = t.smooth(0.9, 1.6, crown.light);
-    const lit = mix(leaf, .{ 80, 90, 36 }, warm * 0.6);
+    const lit = mix(leaf, .{ 96, 110, 42 }, warm * 0.6);
     const swell = t.fbm(x * 0.09 - 12, z * 0.09 + 27);
-    const sward = mix(meadow, .{ 91, 96, 43 }, t.smooth(0.42, 0.6, swell) * 0.55);
+    const sward = mix(meadow, .{ 97, 108, 44 }, t.smooth(0.42, 0.6, swell) * 0.55);
     const tuft = 0.9 + 0.2 * leaves(x, z);
 
     return api.shade(mix(lit, sward, open), l * (crown.light + (tuft - crown.light) * open));
@@ -365,7 +368,7 @@ fn surface(x: f32, z: f32) api.Rgb {
 
     if (e > edge) {
         const dry = t.smooth(0.45, 0.7, t.fbm(x * 0.025 + 13, z * 0.025 - 8));
-        const meadow = mix(hour(.{ 40, 55, 11 }, .{ 92, 114, 76 }), hour(.{ 54, 63, 14 }, .{ 116, 128, 90 }), n);
+        const meadow = mix(hour(.{ 60, 80, 22 }, .{ 92, 114, 76 }), hour(.{ 80, 95, 30 }, .{ 116, 128, 90 }), n);
 
         const field = mix(meadow, hour(.{ 78, 78, 40 }, .{ 138, 134, 98 }), dry * @as(f32, if (noon) 0.3 else 0.7));
 
@@ -397,6 +400,12 @@ fn surface(x: f32, z: f32) api.Rgb {
         return asphalt(z, x, s, l, junction);
     }
 
+    if (gravelLot(x, z)) return api.shade(grit(n), l);
+
+    for (grassy) |r| {
+        if (inRect(r, x, z)) return api.shade(lawnAt(x, z), l);
+    }
+
     const i = cell(x, &xs);
     const j = cell(z, &zs);
 
@@ -410,7 +419,7 @@ fn surface(x: f32, z: f32) api.Rgb {
 
     return switch (use) {
         .park => parkGround(x, z, l),
-        .parking => api.shade(mix(hour(.{ 47, 65, 15 }, .{ 104, 122, 80 }), hour(.{ 108, 96, 76 }, .{ 132, 120, 98 }), t.smooth(0.45, 0.7, t.fbm(x * 0.08, z * 0.08))), l),
+        .parking => api.shade(mix(hour(.{ 60, 83, 21 }, .{ 104, 122, 80 }), hour(.{ 108, 96, 76 }, .{ 132, 120, 98 }), t.smooth(0.45, 0.7, t.fbm(x * 0.08, z * 0.08))), l),
         .lot => yard(x, z, l, n),
         .row => if (fronting(x, z, i, j)) |d| forecourt(x, z, d, l) else yard(x, z, l, n),
     };
@@ -432,11 +441,11 @@ fn fronting(x: f32, z: f32, i: usize, j: usize) ?f32 {
 fn forecourt(x: f32, z: f32, d: f32, l: f32) api.Rgb {
     const stain = t.fbm(x * 0.35 + 7, z * 0.35 - 2);
     const tile = hash(@floor(x / 1.8), @floor(z / 1.8));
-    const worn = mix(hour(.{ 117, 106, 95 }, .{ 146, 143, 134 }), hour(.{ 107, 98, 88 }, .{ 128, 126, 119 }), stain * 0.8 + tile * 0.25);
+    const worn = mix(hour(.{ 112, 106, 99 }, .{ 146, 143, 134 }), hour(.{ 106, 101, 95 }, .{ 128, 126, 119 }), stain * 0.6 + tile * 0.4);
     const moss = t.smooth(0.62, 0.8, t.fbm(x * 0.5 - 3, z * 0.5 + 9)) * t.smooth(2.6, front_depth, d);
     const lip = 1 - t.smooth(0.0, 0.45, d);
 
-    return api.shade(mix(mix(worn, hour(.{ 84, 94, 62 }, .{ 112, 118, 96 }), moss * 0.55), hour(.{ 113, 105, 96 }, .{ 158, 156, 150 }), lip * 0.5), l);
+    return api.shade(mix(mix(worn, hour(.{ 84, 94, 62 }, .{ 121, 117, 99 }), moss * @as(f32, if (noon) 0.3 else 0.55)), hour(.{ 118, 113, 106 }, .{ 158, 156, 150 }), lip * 0.5), l);
 }
 
 const park_x0: f32 = -side_at + 4.5;
@@ -495,10 +504,47 @@ fn pathDist(x: f32, z: f32) f32 {
     return best;
 }
 
+const Cobble = struct { on: f32, tone: f32 };
+
+fn cobble(x: f32, z: f32, size: f32) Cobble {
+    const cx = @floor(x / size);
+    const cz = @floor(z / size);
+    var best: Cobble = .{ .on = 0, .tone = 0.5 };
+    var i: f32 = -1;
+
+    while (i <= 1) : (i += 1) {
+        var j: f32 = -1;
+
+        while (j <= 1) : (j += 1) {
+            const luck = hash(cx + i + 37, cz + j - 59);
+
+            if (luck < 0.35) continue;
+
+            const at_x = (cx + i + 0.25 + 0.5 * hash(cx + i - 3, cz + j + 8)) * size;
+            const at_z = (cz + j + 0.25 + 0.5 * hash(cz + j + 13, cx + i - 5)) * size;
+            const far = std.math.hypot(x - at_x, (z - at_z) * (0.8 + 0.5 * luck)) / (size * (0.26 + 0.24 * luck));
+            const on = 1 - t.smooth(0.78, 1.0, far);
+
+            if (on > best.on) best = .{ .on = on, .tone = hash(cz + j + 71, cx + i) * 0.7 + 0.3 * (1 - far) };
+        }
+    }
+
+    return best;
+}
+
+fn pondBed(x: f32, z: f32, n: f32) [3]f32 {
+    const sand = mix(.{ 108, 95, 62 }, .{ 90, 83, 56 }, n);
+    const large = cobble(x, z, 1.7);
+    const small = cobble(x + 40, z - 17, 0.75);
+    const gravel = mix(sand, mix(.{ 56, 55, 46 }, .{ 102, 95, 78 }, small.tone), small.on * 0.7);
+
+    return mix(gravel, mix(.{ 48, 50, 45 }, .{ 100, 96, 82 }, large.tone), large.on);
+}
+
 fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const stripe = @mod(@floor(z / 4), 2);
     const n = t.fbm(x * 0.6 + 3, z * 0.6 - 7);
-    const lawn = mix(hour(.{ 50, 65, 14 }, .{ 77, 106, 80 }), hour(.{ 84, 91, 28 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
+    const lawn = mix(hour(.{ 66, 86, 24 }, .{ 77, 106, 80 }), hour(.{ 97, 112, 38 }, .{ 131, 141, 89 }), n * 0.80 + stripe * 0.20);
     const gravel = mix(hour(.{ 146, 136, 122 }, .{ 185, 167, 139 }), hour(.{ 118, 110, 99 }, .{ 146, 133, 114 }), n);
     const shore = mix(hour(.{ 100, 106, 68 }, .{ 131, 133, 103 }), hour(.{ 74, 86, 56 }, .{ 91, 101, 87 }), t.fbm(x * 0.9 - 4, z * 0.9 + 2));
     const scatter = t.fbm(x * 1.63 + 2, z * 1.63 - 4);
@@ -507,10 +553,10 @@ fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
     const cut = t.smooth(0.86, 1.21, from_path) * (1 - t.smooth(1.22, 1.62 + n * 0.3, from_path));
     const depth = pondDepth(x, z);
     const margin = depth + (n - 0.5) * 0.9 + (scatter - 0.47) * 0.52;
-    const on_shore = t.smooth(-1.27, -0.48, margin);
-    const silt = mix(.{ 88, 87, 65 }, .{ 51, 61, 42 }, n);
-    const pebbles = mix(.{ 77, 71, 60 }, .{ 159, 151, 132 }, t.smooth(0.4, 0.62, scatter));
-    const edge_strip = 1 - t.smooth(0.08, 0.65, @abs(margin + 0.27));
+    const on_shore = if (noon) t.smooth(-0.92, -0.2, margin) else t.smooth(-1.27, -0.48, margin);
+    const silt = if (noon and on_shore > 0) pondBed(x, z, n) else mix(.{ 88, 87, 65 }, .{ 51, 61, 42 }, n);
+    const pebbles = mix(hour(.{ 62, 57, 46 }, .{ 77, 71, 60 }), hour(.{ 104, 95, 76 }, .{ 159, 151, 132 }), t.smooth(0.4, 0.62, scatter));
+    const edge_strip = if (noon) 1 - t.smooth(0.05, 0.4, @abs(margin - 0.05)) else 1 - t.smooth(0.08, 0.65, @abs(margin + 0.27));
     const bank = mix(mix(shore, silt, t.smooth(-0.66, 0.31, margin)), pebbles, edge_strip * 0.87);
     const turf = mix(lawn, mix(.{ 87, 75, 53 }, .{ 42, 53, 25 }, n), cut * 0.8);
     const c = mix(mix(turf, gravel, on_path), bank, on_shore);
@@ -533,15 +579,15 @@ fn paver(along: f32, inward: f32, l: f32) api.Rgb {
     const bay = @floor((along + 1.2) / 4.8);
     const c = hash(bay, @floor(inward * 1.6));
     const grime = t.fbm(along * 0.21 + 4, inward * 0.9 - 6);
-    const stone = mix(hour(.{ 125, 113, 102 }, .{ 170, 156, 134 }), hour(.{ 113, 103, 93 }, .{ 158, 146, 128 }), c * 0.6 + grime * 0.5);
-    const curb = mix(hour(.{ 137, 127, 116 }, .{ 176, 174, 166 }), hour(.{ 124, 115, 106 }, .{ 160, 158, 151 }), c);
+    const stone = mix(hour(.{ 114, 108, 101 }, .{ 170, 156, 134 }), hour(.{ 106, 101, 95 }, .{ 158, 146, 128 }), c * 0.6 + grime * @as(f32, if (noon) 0.2 else 0.5));
+    const curb = mix(hour(.{ 122, 116, 109 }, .{ 176, 174, 166 }), hour(.{ 114, 109, 103 }, .{ 160, 158, 151 }), c);
     const walked = t.smooth(0.3, 0.75, inward);
 
     const stain = 1 - t.smooth(0.08, 0.47 + grime * 0.53, inward);
     const joint = @abs(@mod(along + 0.6, 1.2) - 0.6);
     const seam = (1 - t.smooth(0.014, 0.107, joint)) * (1 - walked);
     const dirt = mix(.{ 81, 78, 73 }, .{ 54, 53, 48 }, grime);
-    return api.shade(mix(mix(curb, stone, walked), dirt, @max(stain * grime * 0.48, seam * 0.57)), l);
+    return api.shade(mix(mix(curb, stone, walked), dirt, @max(stain * grime * @as(f32, if (noon) 0.2 else 0.48), seam * 0.57)), l);
 }
 
 fn asphalt(along: f32, across: f32, line: Line, l: f32, junction: bool) api.Rgb {
@@ -567,8 +613,9 @@ fn asphalt(along: f32, across: f32, line: Line, l: f32, junction: bool) api.Rgb 
     // signed coordinates so the two directions age independently.
     const chipped = t.fbm(along * 0.9 + 3, across * 0.4 - 7);
     const fade = t.smooth(0.42, 0.65, t.fbm(along * 0.065 + 11, across * 0.56) + (chipped - 0.47) * 0.4);
-    const faded = mix(tar, .{ 85, 83, 80 }, fade * 0.71);
-    var c = mix(faded, .{ 39, 39, 41 }, wheel * (0.76 - 0.41 * n));
+    const aged = if (noon) mix(tar, .{ 92, 91, 90 }, 0.5) else tar;
+    const faded = mix(aged, if (noon) .{ 95, 93, 90 } else .{ 85, 83, 80 }, fade * 0.71);
+    var c = mix(faded, if (noon) .{ 58, 58, 60 } else .{ 39, 39, 41 }, wheel * if (noon) 0.3 - 0.14 * n else 0.76 - 0.41 * n);
     if (!junction) {
         const inset = curb - cross;
         const worn = 1 - t.smooth(0.22, 0.44 + 0.85 * chipped, inset);
@@ -592,12 +639,48 @@ fn asphalt(along: f32, across: f32, line: Line, l: f32, junction: bool) api.Rgb 
     return api.shade(c, l * (1 - joint * @as(f32, if (junction) 0.04 else 0.16)));
 }
 
+const Rect = struct { x0: f32, z0: f32, x1: f32, z1: f32 };
+
+const stony = [_]Rect{
+    .{ .x0 = -70.3, .z0 = 50.2, .x1 = -47, .z1 = 67.6 },
+    .{ .x0 = 25.6, .z0 = -58.8, .x1 = 33.5, .z1 = -54.6 },
+    .{ .x0 = 42.6, .z0 = -56.4, .x1 = 45.6, .z1 = -52.2 },
+};
+
+const grassy = [_]Rect{
+    .{ .x0 = 21, .z0 = -67, .x1 = 28.4, .z1 = -58.8 },
+    .{ .x0 = 21, .z0 = -58.9, .x1 = 25.6, .z1 = -54 },
+    .{ .x0 = 8.6, .z0 = -60.4, .x1 = 17.4, .z1 = -57.6 },
+    .{ .x0 = 42.6, .z0 = -65, .x1 = 45.6, .z1 = -56.4 },
+};
+
+pub fn gravelLot(x: f32, z: f32) bool {
+    for (stony) |r| {
+        if (x < r.x0 - 0.5 or x > r.x1 + 0.5 or z < r.z0 - 0.5 or z > r.z1 + 0.5) continue;
+        if (inRect(r, x, z)) return true;
+    }
+
+    return false;
+}
+
+fn inRect(r: Rect, x: f32, z: f32) bool {
+    const wobble = 0.5 * (leaves(x, z) - 0.5);
+
+    return x > r.x0 + wobble and x < r.x1 - wobble and z > r.z0 + wobble and z < r.z1 - wobble;
+}
+
+fn grit(n: f32) [3]f32 {
+    return mix(hour(.{ 104, 99, 92 }, .{ 150, 138, 118 }), hour(.{ 92, 88, 82 }, .{ 128, 118, 100 }), n);
+}
+
+fn lawnAt(x: f32, z: f32) [3]f32 {
+    return mix(hour(.{ 66, 86, 24 }, .{ 98, 118, 78 }), hour(.{ 95, 110, 38 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
+}
+
 fn yard(x: f32, z: f32, l: f32, n: f32) api.Rgb {
     const g = t.smooth(0.3, 0.46, t.fbm(x * 0.05 - 9, z * 0.05 + 4));
-    const dirt = mix(hour(.{ 97, 93, 87 }, .{ 150, 138, 118 }), hour(.{ 84, 81, 75 }, .{ 128, 118, 100 }), n);
-    const lawn = mix(hour(.{ 52, 66, 14 }, .{ 98, 118, 78 }), hour(.{ 83, 90, 28 }, .{ 120, 128, 86 }), t.fbm(x * 0.4 + 1, z * 0.4 - 5));
 
-    return api.shade(mix(dirt, lawn, g * 0.96), l);
+    return api.shade(mix(grit(n), lawnAt(x, z), g * 0.96), l);
 }
 
 fn padLayer(st: wd.Structure) ?u8 {
@@ -622,10 +705,11 @@ fn padColor(st: wd.Structure) ?api.Rgb {
     return switch (st.tone) {
         .marking => if (noon) .{ 193, 191, 180 } else .{ 212, 209, 198 },
         .mud => if (noon) .{ 100, 80, 61 } else .{ 126, 108, 87 },
+        .cloth_yellow => if (noon) .{ 136, 117, 82 } else .{ 190, 160, 104 },
         .tarmac => if (noon) .{ 17, 20, 22 } else .{ 20, 28, 33 },
         .f_grey_dark => .{ 88, 87, 84 },
-        .f_floor => if (noon) .{ 109, 99, 89 } else .{ 116, 112, 104 },
-        .concrete => if (noon) .{ 112, 107, 98 } else .{ 142, 139, 131 },
+        .f_floor => if (noon) .{ 114, 109, 103 } else .{ 116, 112, 104 },
+        .concrete => if (noon) .{ 114, 109, 102 } else .{ 142, 139, 131 },
         else => null,
     };
 }
@@ -959,8 +1043,7 @@ fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
 
         if (r2 > 0.35) {
             b.deco(vec(ax - 0.3, rh, az - 0.3), vec(ax + 0.3, rh + 0.12, az + 0.3), .f_grey_dark);
-            b.deco(vec(ax - 0.04, rh, az - 0.04), vec(ax + 0.04, rh + 3.2, az + 0.04), .f_metal);
-            b.deco(vec(ax - 0.07, rh + 3.2, az - 0.07), vec(ax + 0.07, rh + 3.5, az + 0.07), .f_grey);
+            b.deco(vec(ax - 0.04, rh, az - 0.04), vec(ax + 0.04, rh + 2.4, az + 0.04), .f_metal);
         } else {
             b.deco(vec(ax - 0.7, rh, az - 0.7), vec(ax + 0.7, rh + 0.25, az + 0.7), .f_grey_dark);
             b.deco(vec(ax - 0.55, rh + 0.25, az - 0.55), vec(ax + 0.55, rh + 1.6, az + 0.55), .tank);
@@ -1059,8 +1142,8 @@ fn rooftop(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
             b.deco(vec(p[0] - 0.9, h, p[1] - 0.7), vec(p[0] + 0.9, h + 2.1, p[1] + 0.7), .f_grey);
             b.deco(vec(p[0] - 1.0, h + 2.1, p[1] - 0.8), vec(p[0] + 1.0, h + 2.25, p[1] + 0.8), .f_grey_dark);
         } else {
-            b.deco(vec(p[0] - 0.05, h, p[1] - 0.05), vec(p[0] + 0.05, h + 2.6, p[1] + 0.05), .f_metal);
-            b.deco(vec(p[0] - 0.22, h + 2.6, p[1] - 0.12), vec(p[0] + 0.22, h + 2.9, p[1] + 0.12), .f_grey);
+            b.deco(vec(p[0] - 0.24, h, p[1] - 0.24), vec(p[0] + 0.24, h + 0.75, p[1] + 0.24), .f_grey);
+            b.deco(vec(p[0] - 0.32, h + 0.75, p[1] - 0.32), vec(p[0] + 0.32, h + 0.87, p[1] + 0.32), .f_grey_dark);
         }
     }
 }
@@ -1664,11 +1747,11 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     clump(b, .maple, cx + 10.0, cz - 9.6, 3, 2.7, 0.7, 1.15);
     grow(b, .tree, x0 + 3.6, z0 + 3.6, 1, 1.2);
     clump(b, .bush, x0 + 2.4, cz + 1.5, 3, 1.4, 1.0, 1.8);
-    clump(b, .bush, cx + 2.2, cz + 11.2, 3, 1.3, 0.9, 1.5);
+    clump(b, .bush, cx - 5.6, cz + 11.0, 3, 1.3, 0.9, 1.5);
 
     put(b, .bench, px - 1.6, pz - 7.6, 0);
-    put(b, .bench, px + 8.1, pz + 1.4, -hp);
-    put(b, .bench, cx + 3.6, cz + 6.2, -hp * 0.5);
+    put(b, .bench, px + 7.8, pz - 4.55, -hp + 0.45);
+    put(b, .bench, cx + 7.4, cz + 9.6, -hp);
     put(b, .rock, px + 5.15, pz + 3.95, 0.7);
     put(b, .lamp, cx + 7.6, cz - 7, -hp);
     put(b, .lamp, cx - 2, cz + 11.4, pi);
@@ -1787,19 +1870,20 @@ fn island(b: *Builder, x: f32, z: f32) void {
 const crossing_half: f32 = 1.3;
 const crossings = [_]f32{ -alley_at, -11.5, 11.5, alley_at };
 
-fn zebra(b: *Builder, l: Line) void {
+fn stripes(b: *Builder, l: Line, at: f32) void {
     const curb = l.hw - sidewalk(l);
     const count = @floor((curb * 2 - 0.5) / 0.9);
+    var i: f32 = 0;
 
-    for (crossings) |at| {
-        var i: f32 = 0;
+    while (i < count) : (i += 1) {
+        const c = l.at + (i - (count - 1) / 2) * 0.9;
 
-        while (i < count) : (i += 1) {
-            const c = l.at + (i - (count - 1) / 2) * 0.9;
-
-            b.deco(vec(c - 0.23, 0.012, at - crossing_half), vec(c + 0.23, 0.04, at + crossing_half), .marking);
-        }
+        b.deco(vec(c - 0.23, 0.012, at - crossing_half), vec(c + 0.23, 0.04, at + crossing_half), .marking);
     }
+}
+
+fn zebra(b: *Builder, l: Line) void {
+    for (crossings) |at| stripes(b, l, at);
 }
 
 const Repair = struct { mid: f32, center: f32, len: f32, width: f32 };
@@ -1837,6 +1921,7 @@ fn dashes(b: *Builder, at: f32, along_z: bool) void {
     while (a < edge) : (a += 8) {
         if (@abs(a) < 16 and along_z) continue;
         if (along_z and @abs(@abs(a + 2) - alley_at) < 2.4 + crossing_half) continue;
+        if (along_z and at == xs[2].at and @abs(a + 53.5) < 2.4 + crossing_half) continue;
 
         if (along_z) paint(b, at - 0.08, a, at + 0.08, a + 4, .marking) else paint(b, a, at - 0.08, a + 4, at + 0.08, .marking);
     }
@@ -1942,13 +2027,13 @@ fn kerbs(b: *Builder, l: Line, along_z: bool) void {
 
             const c = l.at + sd * (curb - 0.32);
 
-            if (along_z) b.deco(vec(c - 0.2, 0.004, a - 0.3), vec(c + 0.2, 0.022, a + 0.3), .char) else b.deco(vec(a - 0.3, 0.004, c - 0.2), vec(a + 0.3, 0.022, c + 0.2), .char);
+            if (along_z) putY(b, .grate, c, 0.004, a, hp) else putY(b, .grate, a, 0.004, c, 0);
         }
 
         if (@mod(n, 3) == 0) {
             const c = l.at + (if (l.kind == .main) @as(f32, 3.2) else @as(f32, 1.2));
 
-            if (along_z) b.deco(vec(c - 0.36, 0.004, a + 2 - 0.36), vec(c + 0.36, 0.02, a + 2 + 0.36), .f_grey_dark) else b.deco(vec(a + 2 - 0.36, 0.004, c - 0.36), vec(a + 2 + 0.36, 0.02, c + 0.36), .f_grey_dark);
+            if (along_z) putY(b, .manhole, c, 0.004, a + 2, 0) else putY(b, .manhole, a + 2, 0.004, c, 0);
         }
     }
 }
@@ -2049,6 +2134,8 @@ fn avenue(b: *Builder) void {
 
 const towers = [_][3]f32{ .{ -0.6, 1, 0 }, .{ 0.5, 1, 0 }, .{ -1, -0.3, hp }, .{ -1, 0.7, hp }, .{ 1, -0.6, -hp }, .{ 1, 0.4, -hp }, .{ 0.2, -1, pi }, .{ -0.7, -1, pi } };
 
+const flats_at = 3;
+
 fn wooded(x: f32, z: f32) bool {
     for (towers) |p| {
         if (@abs(x - p[0] * (t.play + 10)) < 10 and @abs(z - p[1] * (t.play + 10)) < 10) return false;
@@ -2097,7 +2184,9 @@ fn perimeter(b: *Builder) void {
 
     const far = t.play + 10;
 
-    for (towers) |p| {
+    for (towers, 0..) |p, i| {
+        if (i == flats_at) continue;
+
         const x = p[0] * far;
         const z = p[1] * far;
 
@@ -2105,37 +2194,21 @@ fn perimeter(b: *Builder) void {
     }
 }
 
-var shade_list: [6400]wd.Placement = undefined;
+var shade_list: [512]wd.Placement = undefined;
 var shade_n: usize = 0;
 
 fn overhang(x: f32, y: f32, z: f32, away: f32) void {
-    const boughs = 8;
-    const twigs = 6;
-
-    if (shade_n + boughs * twigs > shade_list.len) return;
+    if (shade_n == shade_list.len) return;
 
     const seed = hash(x * 1.9 + 7, z * 1.3 - 5);
-    const centre = vec(x + sun_flat[0] * away, y + away / sun_reach, z + sun_flat[1] * away);
-    const across = vec(sun_flat[1], 0, -sun_flat[0]);
-    const up = vec(-0.417 * sun_flat[0], 0.909, -0.417 * sun_flat[1]);
 
-    for (0..boughs) |b| {
-        const bf: f32 = @floatFromInt(b);
-        const angle = seed * 6.28 + bf * 2.4;
-        const reach = 2.9 + 1.7 * hash(seed * 91 + bf, 3);
-
-        for (0..twigs) |spray| {
-            const kf: f32 = @floatFromInt(spray);
-            const at = seed * 57 + bf * 11 + kf;
-            const along = (kf + 1.6) / 7;
-            const u = @cos(angle) * reach * along + hash(at, 17) - 0.5;
-            const v = @sin(angle) * reach * along * 0.8 + hash(at, 29) - 0.5;
-            const s = (0.62 + 0.5 * hash(at, 41)) * (1.2 - 0.4 * along) * @as(f32, if (away > 10) 1.1 else 0.8);
-
-            shade_list[shade_n] = .{ .kind = kit.of(.bush), .pos = centre.add(across.scale(u)).add(up.scale(v)), .yaw = hash(at, 53) * 6.28, .scale = s };
-            shade_n += 1;
-        }
-    }
+    shade_list[shade_n] = .{
+        .kind = kit.of(.boughs),
+        .pos = vec(x + sun_flat[0] * away, y + away / sun_reach, z + sun_flat[1] * away),
+        .yaw = seed * 6.28,
+        .scale = 0.85 + 0.45 * hash(seed * 91, 3),
+    };
+    shade_n += 1;
 }
 
 pub fn casters() []const wd.Placement {
@@ -2187,7 +2260,9 @@ test "jetpacks can land on the perimeter towers" {
     perimeter(&b);
     wd.walls(&b);
 
-    for (towers) |tower| {
+    for (towers, 0..) |tower, i| {
+        if (i == flats_at) continue;
+
         const x = tower[0] * (t.play + 10);
         const z = tower[1] * (t.play + 10);
         const ground_y = t.height(x, z);
@@ -2199,6 +2274,280 @@ test "jetpacks can land on the perimeter towers" {
         try std.testing.expect(player.grounded and !player.jetpack);
         try std.testing.expectApproxEqAbs(towerFoot(x, z, tower[2]) + 18.25 * 1.2, player.pos.y, 0.01);
     }
+}
+
+fn unblock(b: *Builder, piece: std.meta.Child(@TypeOf(b.solids.items))) void {
+    for (b.solids.items, 0..) |other, i| {
+        if (!std.meta.eql(other, piece)) continue;
+
+        _ = b.solids.orderedRemove(i);
+
+        return;
+    }
+}
+
+fn take(b: *Builder, e: K, x: f32, z: f32) void {
+    const kind = kit.of(e);
+    var best: ?usize = null;
+    var reach: f32 = 0.6;
+
+    for (b.placed.items, 0..) |p, i| {
+        const d = @max(@abs(p.pos.x - x), @abs(p.pos.z - z));
+
+        if (p.kind != kind or d >= reach) continue;
+
+        reach = d;
+        best = i;
+    }
+
+    const p = b.placed.orderedRemove(best orelse return);
+    var copy: Builder = .{ .gpa = b.gpa };
+
+    placeY(&copy, e, p.pos.x, p.pos.y, p.pos.z, p.yaw, p.scale);
+    for (copy.solids.items) |piece| unblock(b, piece);
+
+    copy.solids.deinit(b.gpa);
+    copy.placed.deinit(b.gpa);
+
+    for (canopies[0..canopy_n]) |*c| {
+        if (@abs(c.x - p.pos.x) + @abs(c.z - p.pos.z) < 0.05) c.s = 0;
+    }
+}
+
+fn clear(b: *Builder, r: Rect, low: f32, high: f32) void {
+    var i = b.masses.items.len;
+
+    while (i > 0) {
+        i -= 1;
+
+        const m = b.masses.items[i];
+
+        if (m.min.x < r.x0 or m.max.x > r.x1 or m.min.z < r.z0 or m.max.z > r.z1 or m.min.y < low or m.max.y > high) continue;
+
+        unblock(b, .{ .shape = .{ .box = .{ .min = m.min, .max = m.max } }, .skin = .flush });
+        _ = b.masses.orderedRemove(i);
+    }
+}
+
+fn plant(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    remember(e, x, z, s);
+    b.put(kit.of(e), x, z, yaw, s);
+}
+
+const Item = struct { K, f32, f32 };
+const Set = struct { K, f32, f32, f32, f32, f32 };
+
+const lifted = [_]Item{
+    .{ .meter, -66.25, -12.94 },
+    .{ .ac, -60, -12.79 },
+    .{ .drum, -63.49, -15.2 },
+    .{ .kanji, -66.4, -12.85 },
+    .{ .tree, -80.16, -47.45 },
+    .{ .tree, -80.45, -51.04 },
+    .{ .tree, -76.79, -44.24 },
+    .{ .cherry, -80.19, -60.33 },
+    .{ .cherry, -78.78, -57.8 },
+    .{ .bush, -77.82, -55.33 },
+    .{ .bush, -78.46, -54.07 },
+    .{ .bush, -77.97, -56.54 },
+    .{ .bush, -77.06, -54.03 },
+    .{ .toolshed, -61.66, 55.5 },
+    .{ .firewood, -64.5, 56.1 },
+    .{ .crate, -61.06, 50.3 },
+    .{ .drum, -64.24, 50.3 },
+    .{ .rock, -60.96, 52.28 },
+    .{ .compost, -64.9, 64.9 },
+    .{ .barrow, -63.6, 64.8 },
+    .{ .potted, -63.57, 62.6 },
+    .{ .potted, -61.78, 65.06 },
+    .{ .bed, -63.13, 64.11 },
+    .{ .bed, -61.78, 64.36 },
+    .{ .bed, -62.93, 65.56 },
+    .{ .bed, -61.43, 65.71 },
+    .{ .bed, -64.38, 65.01 },
+    .{ .potted, 10.2, -58.75 },
+    .{ .crate, 10.6, -60.25 },
+    .{ .crate, 10.6, -60.25 },
+    .{ .wheelie, 9.6, -57.2 },
+    .{ .meter, 7.03, -55.75 },
+    .{ .toolshed, 27, -59.8 },
+    .{ .firewood, 24.63, -59.2 },
+    .{ .crate, 29.9, -55.25 },
+    .{ .crate, 29.9, -55.25 },
+    .{ .ac, 32, -54.6 },
+    .{ .blockwall, 42.8, -59.91 },
+    .{ .crate, 46.95, -50.55 },
+    .{ .crate, 46.95, -50.55 },
+    .{ .crate, -34.25, 34.8 },
+    .{ .crate, -34.25, 34.8 },
+    .{ .crate, 47.55, -50.35 },
+    .{ .drum, 46.35, -49.35 },
+    .{ .drum, 47.15, -48.75 },
+    .{ .mirror, -33.1, 44.9 },
+    .{ .lamp, -34, 33 },
+    .{ .shop2, -44.5, 31.5 },
+    .{ .vending, -41.6, 31.5 },
+    .{ .blockwall, -42.7, 34.5 },
+    .{ .board, -41.9, 24.2 },
+    .{ .shutter, -33.8, 29.5 },
+    .{ .stonefence, -13.78, -13.3 },
+    .{ .stonefence, -9.46, -13.3 },
+    .{ .cherry, -10.45, -15.85 },
+    .{ .cherry, -12.45, -14.29 },
+    .{ .cherry, -9.6, -11.1 },
+    .{ .maple, -10.25, -35.85 },
+    .{ .tree, -10.99, -34.39 },
+    .{ .tree, -9.78, -38.78 },
+    .{ .bench, -25.85, -36.85 },
+    .{ .bin, -11.95, -37.1 },
+};
+
+const added = [_]Set{
+    .{ .garage, -62.85, 0, -13.1, 0, 0.96 },
+    .{ .rooftank, -62.4, 3.39, -15.2, 0, 1.25 },
+    .{ .meter, -66.95, 0, -11.75, 0, 1 },
+    .{ .kanji, -67.25, 3.25, -12.2, 0, 1 },
+    .{ .grate, -63.2, 0.012, -10.3, 0, 1 },
+    .{ .stonefence, -70.7, 0, 57, -hp, 1 },
+    .{ .stonefence, -70.7, 0, 69, -hp, 1 },
+    .{ .washing, -75.4, 5.75, 62.6, hp, 1.2 },
+    .{ .washing, -75.4, 5.75, 58.4, hp, 1.2 },
+    .{ .terrace, -74.8, 0.12, 60.6, hp, 1 },
+    .{ .ac, -74.95, 0.12, 63.6, hp, 1 },
+    .{ .potted, -74.9, 0.12, 58.6, 0.4, 0.8 },
+    .{ .potted, -74.9, 0.12, 55.4, 1.4, 0.7 },
+    .{ .planter, 6.2, 0, -55.9, hp, 0.8 },
+    .{ .potted, 6.15, 0, -54.36, 0.3, 1 },
+    .{ .meter, 6.61, 1.28, -55.99, -hp, 0.58 },
+    .{ .walllamp, 6.66, 2.32, -55.96, -hp, 0.74 },
+    .{ .potted, 6.2, 0, -49.95, 1.2, 0.8 },
+    .{ .bench, 14.6, 0, -57.9, 0, 1 },
+    .{ .planks, 7.6, 0, -57.3, 0.1, 0.8 },
+    .{ .planks, 6.2, 0, -48.55, hp, 0.75 },
+    .{ .manhole, 2.6, 0.012, -54.1, 0, 1.2 },
+    .{ .grate, 4.2, 0.012, -54.4, hp, 1 },
+    .{ .walllamp, 29.76, 2.45, -60.9, -hp, 1 },
+    .{ .planks, 29.3, 0, -55.45, 1.45, 1.15 },
+    .{ .planks, 29.25, 0.5, -55.5, 1.7, 1.15 },
+    .{ .ac, 30.4, 2.7, -54.72, pi, 1 },
+    .{ .goods, 47.4, 0, -50.7, 0.1, 1 },
+    .{ .goods, 48.9, 0, -50.2, 0.4, 1 },
+    .{ .goods, 46.1, 0, -48.6, 0, 1 },
+    .{ .rollup, -32.95, 0, 46.5, -hp, 0.96 },
+    .{ .grate, -34.75, 0.012, 48.4, hp, 1 },
+    .{ .grate, -34.75, 0.012, 32.2, hp, 1 },
+    .{ .shop2, -44.5, 0, 31.5, -hp, 1 },
+    .{ .blockwall, -41.95, 0, 36.6, hp, 1 },
+    .{ .gate, -41.95, 0, 33.75, hp, 1 },
+    .{ .blockwall, -41.95, 0, 30.5, hp, 1 },
+    .{ .bloom, -42.35, 1.1, 31.7, 0.4, 0.95 },
+    .{ .bloom, -42.4, 1.15, 30.6, 2.1, 1.25 },
+    .{ .bloom, -42.35, 1.05, 29.4, 4.2, 0.95 },
+    .{ .potted, -41.9, 0, 24.9, 0.2, 0.9 },
+    .{ .potted, -41.95, 0, 24, 1.4, 1.1 },
+    .{ .potted, -41.9, 0, 23, 2.6, 0.8 },
+    .{ .blackrail, -33.95, 0.36, 32.4, hp, 1 },
+    .{ .blackrail, -33.95, 0.36, 29.4, hp, 1 },
+    .{ .potted, -34.5, 0, 26.6, 0.8, 1.5 },
+    .{ .planter, -34.45, 0, 28.5, hp, 1 },
+    .{ .ac, -34.5, 0, 31.1, -hp, 1 },
+    .{ .railing, -14.44, 0, -13.3, 0, 1 },
+    .{ .railing, -11.44, 0, -13.3, 0, 1 },
+    .{ .railing, -8.8, 0, -13.3, 0, 1 },
+    .{ .grate, -7.2, 0.012, -9.9, 0.6, 1 },
+    .{ .manhole, 3.2, 0.012, -7.4, 0, 1.2 },
+    .{ .bench, -22.4, 0, -36.4, 0, 1 },
+    .{ .bin, -28.3, 0, -37.2, 0, 1 },
+    .{ .siding, -44.5, 0, 25.035, 0, 1 },
+    .{ .shelter, 16.6, 0, -60.4, 0, 1 },
+    .{ .rock, -21.6, -0.95, -30.6, 0.8, 0.8 },
+    .{ .rock, -20.9, -0.85, -29.4, 2.1, 0.55 },
+    .{ .rock, -23.6, -0.9, -29.8, 4.2, 0.65 },
+    .{ .rock, -22.4, -0.95, -31.8, 5.3, 0.7 },
+    .{ .bush, -63.4, 0, -73.2, 0.1, 1.5 },
+    .{ .bush, -61.8, 0, -73.3, 3, 1.4 },
+    .{ .bush, -60.2, 0, -73.2, 0.3, 1.6 },
+    .{ .bush, -58.6, 0, -73.3, 2.9, 1.4 },
+    .{ .meter, -64.8, 0, -73, 0, 1.3 },
+    .{ .blade, 6.3, 3.3, -60.95, hp, 1 },
+    .{ .fascia, -42.5, 2.75, 52.5, hp, 1 },
+    .{ .mast, -43.6, 0, 58, hp, 1 },
+    .{ .pipe, 29.62, 0.02, -58.84, 0, 1.2 },
+    .{ .pipe, 46.085, 0, -57.95, -hp, 0.9 },
+    .{ .boughs, 0, -6, 0, 0, 1 },
+    .{ .bloom, 6.2, 0.3, -55.9, 0.6, 0.5 },
+    .{ .mast, 44.65, 0, -56.2, 0, 1 },
+    .{ .bikerack, 46.15, 0, -52.75, hp, 1 },
+};
+
+const planted = [_][5]f32{
+    .{ 0, -80.1, -12.6, 2.3, 1.04 },
+    .{ 0, -73, -53.6, 0.6, 0.8 },
+    .{ 0, -75.7, -56.7, 2.2, 1.25 },
+    .{ 0, -79.6, -57.3, 4.1, 1.1 },
+    .{ 1, -80.6, -65.5, 1.3, 1 },
+    .{ 1, -62.6, 60.2, 2.4, 1.3 },
+    .{ 2, 13.2, -59.3, 0.7, 0.85 },
+    .{ 1, -13, -15.4, 0.6, 1.12 },
+    .{ 1, -7.78, -10.52, 1.32, 0.79 },
+    .{ 0, -27.4, -37.6, 3.1, 0.95 },
+    .{ 1, -18.2, -37.4, 1.1, 0.75 },
+    .{ 1, -15.2, -35.6, 2.7, 1.2 },
+    .{ 1, -11.6, -36.4, 0.4, 1.1 },
+    .{ 1, -9, -34, 5.2, 0.9 },
+};
+
+fn retouch(b: *Builder) void {
+    for (lifted) |q| take(b, q[0], q[1], q[2]);
+
+    clear(b, .{ .x0 = -67.5, .z0 = -17, .x1 = -58.5, .z1 = -12 }, 3.2, 20);
+    clear(b, .{ .x0 = -70.6, .z0 = 49, .x1 = -47, .z1 = 68 }, -1, 0.1);
+    clear(b, .{ .x0 = 22, .z0 = -58, .x1 = 29.5, .z1 = -54 }, -1, 0.1);
+
+    for (added) |q| placeY(b, q[0], q[1], q[2], q[3], q[4], q[5]);
+
+    const post = b.solids.items.len;
+    put(b, .lamp, -35.84, 33.28, -hp);
+
+    if (b.solids.items.len > post) {
+        b.solids.items[post].shape.cylinder.base.x += 0.805;
+        b.solids.items[post].shape.cylinder.base.z -= 0.14;
+    }
+
+    const kinds = [_]K{ .tree, .cherry, .maple };
+
+    for (planted) |q| plant(b, kinds[@intFromFloat(q[0])], q[1], q[2], q[3], q[4]);
+
+    for ([_][4]f32{ .{ -41, 76.6, 1.5, 1.6 }, .{ -39.1, 77.3, 0.2, 1.8 }, .{ -37.7, 77.9, 2.4, 1.1 }, .{ -35.3, 77, 0.6, 1.3 }, .{ -34.1, 76.3, 1.0, 1.45 } }) |p| grow(b, .bush, p[0], p[1], p[2], p[3]);
+
+    const flats_x: f32 = -78.25;
+    const flats_z: f32 = 57.5;
+
+    placeY(b, .apartment, flats_x, towerFoot(flats_x, flats_z, -hp), flats_z, -hp, 1.35);
+    placeY(b, .apartment, flats_x, towerFoot(flats_x, flats_z, -hp) + 8.45 * 1.35, flats_z, -hp, 1.35);
+
+    b.mass(vec(-75.6, -0.3, 49.6), vec(-74.4, 0.12, 65.4), .concrete);
+    b.mass(vec(-34.1, -0.2, 27.9), vec(-33.5, 0.36, 34.1), .concrete);
+    b.mass(vec(7.6, 0, -58.9), vec(7.9, 0.42, -58.6), .concrete);
+    b.mass(vec(9, 0, -58.9), vec(9.3, 0.42, -58.6), .concrete);
+    b.mass(vec(7.4, 0.42, -59), vec(9.5, 0.54, -58.5), .concrete);
+    b.deco(vec(-67.32, 0, -12.24), vec(-67.18, 3.3, -12.1), .f_metal);
+
+    paint(b, 41.8, -59.4, 45.5, -56.9, .f_floor);
+    stripes(b, xs[2], -51.5);
+    b.deco(vec(6.68, 0, -56.25), vec(7.08, 2.64, -54.51), .f_mint);
+    b.deco(vec(6.62, 0.02, -55.82), vec(6.68, 2.21, -54.61), .char);
+    b.deco(vec(6.61, 0.06, -55.73), vec(6.63, 2.12, -54.7), .frame);
+    b.deco(vec(6.6, 0.61, -55.61), vec(6.61, 2, -54.82), .f_screen);
+    b.deco(vec(6.6, 0.15, -55.61), vec(6.61, 0.5, -54.82), .beam);
+    b.deco(vec(6.54, 0.91, -54.8), vec(6.61, 1.13, -54.76), .f_metal);
+    b.deco(vec(6.46, 2.55, -56.31), vec(6.72, 2.63, -54.51), .char);
+    b.deco(vec(6.36, 0.02, -52.535), vec(6.5, 2.23, -52.465), .f_metal);
+    paint(b, 28.4, -67, 29.7, -58.9, .f_floor);
+    paint(b, 28.3, -57.3, 29.2, -56.4, .f_floor);
+    paint(b, 30.2, -56.9, 30.9, -56.2, .f_floor);
+    paint(b, 24, -57.2, 26.2, -55.4, .f_floor);
+    paint(b, 4.9, -57.2, 5.4, -55, .cloth_yellow);
 }
 
 fn build(b: *Builder) void {
@@ -2237,6 +2586,7 @@ fn build(b: *Builder) void {
     perimeter(b);
     flush(b);
     strings(b);
+    retouch(b);
 }
 
 test "footbridge stairs carry a player to the deck and leave room below" {

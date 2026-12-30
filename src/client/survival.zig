@@ -5,6 +5,7 @@ const settings = @import("settings.zig");
 
 const Game = game_mod.Game;
 const rules = shared.survival;
+const robots = shared.robots;
 
 pub const slots = rules.slots;
 pub const first_rest_s = rules.first_rest_s;
@@ -13,7 +14,6 @@ pub const crowd = rules.crowd;
 pub const shooters = rules.shooters;
 pub const health = rules.health;
 pub const calm = rules.calm;
-pub const weapon = rules.weapon;
 
 pub const Run = struct {
     time: f32 = 0,
@@ -22,6 +22,8 @@ pub const Run = struct {
     over: bool = false,
     record: bool = false,
     attackers: rules.Attackers = .{},
+    level: u16 = 1,
+    misses: u8 = 0,
 };
 
 pub var on = false;
@@ -53,15 +55,19 @@ pub fn start() void {
     run = .{};
 }
 
-pub fn mayAttack(i: usize) bool {
-    return !active() or run.attackers.allow(i, level());
+pub fn mayAttack(i: usize, look: u8) bool {
+    if (!active()) return true;
+
+    return run.attackers.allow(i, level(), if (robots.kindOf(look)) |kind| robots.warning(kind, level()) else 0);
 }
 
-fn living(g: *const Game) u16 {
-    var n: u16 = 0;
+fn standing(g: *const Game) [robots.kinds]u8 {
+    var n: [robots.kinds]u8 = @splat(0);
 
     for (g.bots.items) |b| {
-        if (b.alive()) n += 1;
+        if (!b.active) continue;
+
+        if (robots.kindOf(b.look)) |kind| n[@backingInt(kind)] += 1;
     }
 
     return n;
@@ -79,12 +85,24 @@ pub fn tick(g: *Game, dt: f32) void {
 
     if (level() > before) g.arsenal.grenades = @max(g.arsenal.grenades, 2);
 
+    if (level() != run.level) {
+        run.level = level();
+        run.spawn_t = @max(run.spawn_t, rules.level_rest_s);
+    }
+
     run.spawn_t -= dt;
 
-    if (run.spawn_t > 0 or living(g) >= crowd(level())) return;
+    if (run.spawn_t > 0) return;
 
-    g.spawnBot();
-    run.spawn_t = rules.spawn_gap;
+    const kind = robots.next(run.level, standing(g)) orelse return;
+
+    if (g.spawnRobot(kind, run.level, run.misses)) {
+        run.spawn_t = rules.spawn_gap;
+        run.misses = 0;
+    } else {
+        run.spawn_t = robots.retry_s;
+        run.misses +|= 1;
+    }
 }
 
 pub fn lose(g: *const Game) void {
@@ -128,8 +146,33 @@ test "survival lets only a few bots may attack at once" {
     var allowed: u16 = 0;
 
     for (0..slots) |i| {
-        if (mayAttack(i)) allowed += 1;
+        if (mayAttack(i, 255)) allowed += 1;
     }
 
     try std.testing.expectEqual(shooters(1), allowed);
+}
+
+test "a robot warns before it may shoot" {
+    on = true;
+
+    defer {
+        on = false;
+        start();
+    }
+
+    start();
+
+    const look = robots.lookOf(.heavy);
+
+    try std.testing.expect(!mayAttack(3, look));
+    try std.testing.expect(run.attackers.warning(3));
+
+    run.attackers.tick(robots.warning(.heavy, 1) + 0.01);
+
+    try std.testing.expect(!run.attackers.warning(3));
+    try std.testing.expect(mayAttack(3, look));
+
+    run.attackers.cancel(3, 0.5);
+
+    try std.testing.expect(!mayAttack(3, look));
 }

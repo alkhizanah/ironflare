@@ -1,6 +1,7 @@
 const std = @import("std");
 const ahead = @import("ahead.zig");
 const rl = @import("raylib");
+const raymath = @import("raymath");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const vehicleart = @import("vehicleart.zig");
@@ -26,8 +27,15 @@ const feel = @import("feel.zig");
 const parry = @import("parry.zig");
 const racket = @import("racket.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
+const swordanim = @import("swordanim.zig");
 const strokes = @import("swing.zig");
 const parachute = @import("parachute.zig");
+const robofx = @import("robofx.zig");
+const robotart = @import("robotart.zig");
+const posture = @import("stance.zig");
+const tumble = @import("fall.zig");
+const outfit_mod = @import("outfit.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -59,6 +67,14 @@ pub const scale: f32 = 0.95;
 pub const looks: [settings.character_count][]const u8 = .{ "mint_cyclist", "olive_sentinel", "desert_outlaw", "blue_summit", "echo", "havoc", "abyss", "tundra", "thorn", "dune" };
 pub const look_names: [settings.character_count][:0]const u8 = .{ "Mint Cyclist", "Olive Sentinel", "Desert Outlaw", "Blue Summit", "Echo", "Havoc", "Abyss", "Tundra", "Thorn", "Dune" };
 pub const auto_look: u8 = 255;
+pub const robots = robotart.names;
+pub const trooper = robotart.trooper;
+pub const heavy = robotart.heavy;
+pub const runner = robotart.runner;
+pub const isRobot = robotart.isRobot;
+pub const sizeOf = robotart.sizeOf;
+pub const sensorAt = robotart.sensorAt;
+pub const alarm = &robotart.alarm;
 
 const bot_colors = [_]u16{ 0x000, 0x00A, 0x009, 0x008, 0x006, 0x002, 0x003, 0x007 };
 const bot_names = [bot_colors.len][:0]const u8{ "Mint", "Cobalt", "Scarlet", "Frost", "Dune", "Navy", "Olive", "Slate" };
@@ -173,7 +189,6 @@ pub const Rig = struct {
     clips: [clip_names.len]usize,
     bones: Bones,
     gaits: [17]gait.Gait = @splat(.{}),
-    lowered: [17]f32 = @splat(0),
     gear: bool = false,
     rider: Track = .{ .clip = .drive, .prev = .drive },
     spine1: usize = 0,
@@ -183,12 +198,13 @@ pub const Rig = struct {
     grip_dirs: [2]Vec3 = @splat(.{ .z = 1 }),
     tier: []u8 = &.{},
     pose: []rl.Transform = &.{},
+    unbind: []rl.Matrix = &.{},
     aim_pose: []rl.Transform = &.{},
     pose_ptr: [1][*c]rl.Transform = .{null},
     aim_w: f32 = 0,
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
-    looks: [looks.len]Look = @splat(.{}),
+    looks: [looks.len + robots.len]Look = @splat(.{}),
     looks_loaded: u32 = 0,
     shown: [17]u8 = @splat(255),
     warmed: bool = false,
@@ -256,12 +272,20 @@ pub const Rig = struct {
         }
 
         rig.sit = ride.Skeleton.init(bones, rig.model.skeleton.bindPose[0..bones.len]);
+        swordanim.learn(rig.sit, bones, rig.model.skeleton.bindPose[0..bones.len]);
         if (rig.sit.ok) {
             settleStride(&rig, .run, 0.55, 0.77);
             settleStride(&rig, .sprint, 0.73, 0.72);
         }
         rig.tier = std.heap.page_allocator.alloc(u8, bones.len) catch &.{};
         rig.pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
+        rig.unbind = std.heap.page_allocator.alloc(rl.Matrix, bones.len) catch &.{};
+
+        for (rig.unbind, rig.model.skeleton.bindPose[0..bones.len]) |*m, *t| {
+            const back = raymath.MatrixInvert(@as(*const raymath.Matrix, @ptrCast(&placed(t))).*);
+
+            m.* = @as(*const rl.Matrix, @ptrCast(&back)).*;
+        }
         rig.aim_pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
 
         for (rig.tier, 0..) |*t, i| {
@@ -316,7 +340,7 @@ pub const Rig = struct {
         const dir = std.fs.path.dirname(path) orelse ".";
 
         if (!oldWanted()) {
-            for (&rig.looks, looks, 0..) |*look, name, i| {
+            for (rig.looks[0..looks.len], looks, 0..) |*look, name, i| {
                 if (only != null and only.? != i) continue;
 
                 look.* = loadLook(dir, name);
@@ -350,6 +374,24 @@ pub const Rig = struct {
         return false;
     }
 
+    pub fn loadRobot(rig: *Rig, i: usize) void {
+        const bit = @as(u32, 1) << @intCast(looks.len + i);
+
+        if (rig.looks_loaded & bit != 0 or oldWanted()) return;
+
+        var buf: [1024]u8 = undefined;
+        const dir = std.fs.path.dirname(assets.file(&buf, "characters/soldier.glb")) orelse ".";
+
+        rig.looks[looks.len + i] = loadLook(dir, robots[i]);
+        robotart.load(dir, i);
+        rig.looks_loaded |= bit;
+        robots_ready[i] = rig.looks[looks.len + i].ok;
+    }
+
+    pub fn loadRobots(rig: *Rig) void {
+        for (0..robots.len) |i| rig.loadRobot(i);
+    }
+
     pub fn nextLookReady(rig: *const Rig) bool {
         for (looks, 0..) |name, i| {
             if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) == 0) return ahead.settled("look {s}", .{name});
@@ -371,7 +413,7 @@ pub const Rig = struct {
     }
 
     pub fn wear(rig: *const Rig, look: usize, level: usize, bones: [*c]rl.Matrix) rl.Model {
-        const l = rig.looks[@min(look, looks.len - 1)];
+        const l = rig.looks[@min(look, rig.looks.len - 1)];
 
         if (old_soldiers or !l.ok) {
             var model = rig.model;
@@ -432,6 +474,8 @@ pub const Rig = struct {
 };
 
 extern fn __system_property_get(name: [*:0]const u8, value: *[92]u8) callconv(.c) c_int;
+
+var robots_ready: [robots.len]bool = @splat(false);
 
 fn oldWanted() bool {
     if (!assets.mobile) return std.c.getenv("DF_OLDCHAR") != null;
@@ -513,6 +557,11 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
 
     if (loadRelief(dir, name)) |relief| {
         for (look.lods[0..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_NORMAL].texture = relief;
+    }
+
+    for (look.lods[0..look.count], 0..) |*lod, k| {
+        lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].value = outfit_mod.calm(name);
+        _ = outfit_mod.add(lod, dir, name, k);
     }
 
     for (look.lods[0..look.count]) |lod| mesh.dropCpu(lod);
@@ -665,7 +714,7 @@ fn loadCard(dir: []const u8, name: []const u8) ?Card {
     return card;
 }
 
-fn drawCard(r: *gfx.Renderer, card: *const Card, colors: u16, pos: Vec3, basis: Basis, eye: Vec3) void {
+fn drawCard(r: *gfx.Renderer, card: *const Card, colors: u16, pos: Vec3, basis: Basis, eye: Vec3, size: f32) void {
     const to: Vec3 = .{ .x = eye.x - pos.x, .z = eye.z - pos.z };
 
     if (to.length() < 0.01) return;
@@ -681,7 +730,7 @@ fn drawCard(r: *gfx.Renderer, card: *const Card, colors: u16, pos: Vec3, basis: 
     if (tinted) r.setParts(r.lit, card.mask, tints(colors), card.mean);
     defer if (tinted) r.setParts(r.lit, null, undefined, undefined);
 
-    rl.DrawMesh(card.quads[@intCast(@mod(frame, card_frames))], material, mesh.transform(pos, .{ .x = up.cross(face), .y = up, .z = face }, scale));
+    rl.DrawMesh(card.quads[@intCast(@mod(frame, card_frames))], material, mesh.transform(pos, .{ .x = up.cross(face), .y = up, .z = face }, size));
 }
 
 pub fn loadMeans(dir: []const u8, name: []const u8) [3]f32 {
@@ -703,7 +752,7 @@ pub fn loadMeans(dir: []const u8, name: []const u8) [3]f32 {
 }
 
 pub fn dress(r: *gfx.Renderer, rig: *const Rig, look: usize, colors: u16) bool {
-    const l = rig.looks[@min(look, looks.len - 1)];
+    const l = rig.looks[@min(look, rig.looks.len - 1)];
 
     if (colors == 0 or old_soldiers or !l.ok or l.mask == null) return false;
 
@@ -719,11 +768,13 @@ pub fn undress(r: *gfx.Renderer) void {
 pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
     if (b.look == auto_look) return slot % looks.len;
     if (b.look < looks.len) return b.look;
+    if (isRobot(b.look)) return if (robots_ready[b.look - looks.len]) b.look else (b.look - looks.len) % looks.len;
 
     return 0;
 }
 
 pub fn nameOf(b: game_mod.Bot, slot: usize) [:0]const u8 {
+    if (isRobot(b.look)) return robotart.titles[b.look - looks.len];
     if (looks.len > 1 or b.look != auto_look or b.colors != 0) return look_names[lookOf(b, slot)];
 
     return bot_names[(slot / looks.len) % bot_names.len];
@@ -1109,6 +1160,7 @@ const Pose = struct {
     current: [max_bones]rl.Transform,
     joints: [max_joints]rl.Transform,
     frame: [1][*c]rl.Transform,
+    look: usize,
 };
 
 var poses: [17]Pose = undefined;
@@ -1153,6 +1205,7 @@ const Posing = struct {
     skin: bool,
     acts: []const strokes.Act,
     falls: []const ?parachute.Limbs,
+    swords: []const ?u8 = &.{},
 };
 
 fn weaponOffset(basis: Basis, point: Vec3) Vec3 {
@@ -1190,6 +1243,8 @@ const short_rest: Loose = .{ .hand = .{ .x = -0.16, .y = -0.16, .z = 0.36 }, .ya
 const short_jog: Loose = .{ .hand = .{ .x = -0.18, .y = -0.16, .z = 0.34 }, .yaw = 0.15, .pitch = -0.20 };
 const short_dash: Loose = .{ .hand = .{ .x = -0.24, .y = -0.16, .z = 0.28 }, .yaw = 0.10, .pitch = 0.45 };
 const long_cross: Loose = .{ .hand = .{ .x = -0.06, .y = -0.37, .z = 0.31 }, .yaw = 0.55, .pitch = 0.8 };
+const long_low: Loose = .{ .hand = .{ .x = -0.10, .y = -0.27, .z = 0.33 }, .yaw = 0.30, .pitch = -0.78 };
+const long_front: Loose = .{ .hand = .{ .x = -0.12, .y = -0.24, .z = 0.34 }, .yaw = 0.14, .pitch = -0.50 };
 const short_cross: Loose = .{ .hand = .{ .x = 0.02, .y = -0.06, .z = 0.34 }, .yaw = 0.2, .pitch = 0.7 };
 
 const shoulder_seat: Vec3 = .{ .x = 0.02, .y = 0.06, .z = 0.08 };
@@ -1203,8 +1258,16 @@ fn bareSeat(class: shared.weapons.Class) Vec3 {
     };
 }
 
+const rests = [_]Loose{ long_low, long_rest, long_front };
+
+fn longRest(self: posture.Self) Loose {
+    const base = rests[@as(usize, @intFromFloat(@max(self.seed, 0))) % 3];
+
+    return .{ .hand = base.hand, .yaw = base.yaw + self.pick(13) * 0.10, .pitch = base.pitch + self.pick(14) * 0.09 };
+}
+
 fn looseCarry(walk: *const gait.Gait, stocked: bool) Loose {
-    const rest = if (stocked) long_rest else short_rest;
+    const rest = if (stocked) longRest(walk.self) else short_rest;
     const jog = if (stocked) long_jog else short_jog;
     const dash = if (stocked) long_dash else short_dash;
     const cross = if (stocked) long_cross else short_cross;
@@ -1245,7 +1308,19 @@ fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3, stocked: bool
     const body = Basis.yawed(facing);
     const gun = Basis.facing(dir);
 
-    return .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) };
+    const held: Basis = .{ .x = bodyLocal(body, gun.x), .y = bodyLocal(body, gun.y), .z = bodyLocal(body, gun.z) };
+
+    if (aim != null) return held;
+
+    const knocked = qnlerp(.{ .x = 0, .y = 0, .z = 0, .w = 1 }, walk.sway.tilt(facing), 0.4);
+
+    return .{ .x = knock(knocked, held.x), .y = knock(knocked, held.y), .z = knock(knocked, held.z) };
+}
+
+fn knock(q: Quat, v: Vec3) Vec3 {
+    const out = qrot(q, vector3(v));
+
+    return .{ .x = out.x, .y = out.y, .z = out.z };
 }
 
 fn bodyLocal(basis: Basis, world: Vec3) Vec3 {
@@ -1286,8 +1361,6 @@ fn vector3(p: Vec3) rl.Vector3 {
     return .{ .x = p.x, .y = p.y, .z = p.z };
 }
 
-const feet_stance = [2][3]f32{ .{ 0.164, 0.12, 0.11 }, .{ -0.150, -0.17, -0.22 } };
-
 const Tilt = struct {
     yaw: f32,
     pitch: f32,
@@ -1317,14 +1390,10 @@ fn steer(rig: *const Rig, joints: []rl.Transform, bone: usize, probe: usize, goa
 }
 
 const clavicle_pixels: f32 = 90;
-const aim_lean: f32 = 0.075;
-const long_twist: f32 = -0.17;
-const short_twist: f32 = -0.05;
-const rest_twist: f32 = -0.07;
-const support_reach: f32 = -0.24;
-const firing_reach: f32 = -0.06;
+const support_reach: f32 = -0.26;
+const firing_reach: f32 = 0.05;
 
-fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, look: f32, loose: f32, stock: ?bool, near: bool) void {
+fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, look: f32, loose: f32, stock: ?bool, hold: ?posture.Form, alive: posture.Life, near: bool, lean: f32) void {
     const sk = &rig.sit;
     const bind = rig.model.skeleton.bindPose;
     const w = if (walk.top.clip == .death) 1 - eased(walk.top_blend) else 1;
@@ -1335,12 +1404,12 @@ fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, loo
     const head = Tilt.of(joints[rig.bones.head], bind[rig.bones.head]);
     const swung = [2]Quat{ joints[sk.arms[0].root].rotation, joints[sk.arms[1].root].rotation };
     const motion = &walk.motion;
-    const ready = if (stock) |long| (if (long) long_twist else short_twist) else 0;
-    const goal = (Tilt{
-        .yaw = ready + (rest_twist - ready) * loose + torsoTurn(walk, loose) - motion.twist * motion.weight * 0.52 * loose,
-        .pitch = chest.pitch * 0.28 + carryLean(walk) * 0.7 + look * 0.42 * @cos(walk.face) + aim_lean * (if (stock orelse false) 1 - loose * 0.6 else 0),
-        .roll = chest.roll * 0.1 + motion.bank * motion.weight * 0.35,
+    const upright = (Tilt{
+        .yaw = (if (hold) |h| h.chest * (1 - motion.weight * 0.35) else 0) + torsoTurn(walk, loose) - motion.twist * motion.weight * 0.52 * loose,
+        .pitch = lean + chest.pitch * 0.28 + carryLean(walk) * 0.7 + look * 0.42 * @cos(walk.face) + (if (hold) |h| h.lean * (1 - motion.weight * 0.45) else 0) - alive.breath * 0.012,
+        .roll = chest.roll * 0.1 - alive.sway * 0.02 * walk.stand + motion.bank * motion.weight * 0.35,
     }).turned();
+    const goal = qmul(walk.sway.tilt(walk.yaw + walk.face), upright);
 
     steer(rig, joints, sk.spine1, sk.chest, goal, w / 3.0);
     steer(rig, joints, sk.spine2, sk.chest, goal, w / 2.0);
@@ -1362,35 +1431,13 @@ fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, loo
     }
 
     const gaze = (Tilt{
-        .yaw = headTurn(walk, loose) + head.yaw * 0.35,
-        .pitch = head.pitch * 0.3 + look * 0.6,
-        .roll = head.roll * 0.15,
+        .yaw = headTurn(walk, loose) + (if (hold == null) head.yaw * 0.35 else alive.glance * 0.16),
+        .pitch = (if (hold == null) head.pitch * 0.3 else alive.breath * 0.006) + look * 0.6,
+        .roll = head.roll * 0.15 + (if (hold) |h| h.tilt else 0),
     }).turned();
 
     steer(rig, joints, sk.neck, rig.bones.head, gaze, w * 0.5);
     steer(rig, joints, rig.bones.head, rig.bones.head, gaze, w);
-}
-
-fn plantFeet(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, stocked: bool) void {
-    const planted = (walk.legs.clip == .idle or walk.move == .stand) and walk.grounded;
-
-    if (!planted or (!stocked and walk.pivot >= 1)) return;
-
-    const sk = &rig.sit;
-    const bind = rig.model.skeleton.bindPose;
-    const low = walk.low_ready * (1 - walk.sprint_carry);
-    const weight = eased(walk.legs_blend) * @max(if (stocked) low else 0, @sin(walk.pivot * std.math.pi));
-
-    if (weight < 0.001) return;
-
-    for (sk.legs, feet_stance, 0..) |leg, at, i| {
-        const sn = @sin(walk.feet_yaw[i]);
-        const cs = @cos(walk.feet_yaw[i]);
-        var ground = bind[leg.end];
-
-        ground.translation.y += walk.feet_lift[i] / scale;
-        ride.plantFoot(sk, joints, i, ground, at[0] * cs + at[1] * sn, at[1] * cs - at[0] * sn, at[2] + walk.feet_yaw[i], weight);
-    }
 }
 
 const low_sink: f32 = 0.5;
@@ -1399,13 +1446,13 @@ const slide_lean: f32 = 0.42;
 const slide_feet = [2][3]f32{ .{ 0.13, 0.1, 0.78 }, .{ -0.15, 0.02, 0.36 } };
 
 fn sinkOf(walk: *const gait.Gait) f32 {
-    return walk.low * low_sink + walk.slide * slide_sink;
+    return walk.low * low_sink * (1 - walk.motion.weight * 0.2) + walk.slide * slide_sink + walk.drop;
 }
 
-fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait) void {
+fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, size: f32) void {
     const sink = sinkOf(walk) / scale;
 
-    if (sink < 0.004) return;
+    if (sink < 0.004 and @abs(walk.footing[0]) + @abs(walk.footing[1]) < 0.004) return;
 
     const bind = rig.model.skeleton.bindPose;
 
@@ -1413,13 +1460,15 @@ fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait) void {
         const side: f32 = if (i == 0) 1 else -1;
         var ankle = joints[leg.end].translation;
 
-        ankle.y += sink;
+        ankle.y += sink + walk.footing[i] * (1 - walk.slide) / scale;
 
-        const out: rl.Vector3 = .{ .x = reach[0] / scale, .y = bind[leg.end].translation.y + sink + (reach[1] - reach[2] * @tan(slide_lean) * 0.6) / scale, .z = reach[2] / scale };
+        const out: rl.Vector3 = .{ .x = reach[0] / size, .y = bind[leg.end].translation.y + sink + (reach[1] - reach[2] * @tan(slide_lean) * 0.6) / size, .z = reach[2] / size };
 
         ride.placeFoot(&rig.sit, joints, i, vlerp(ankle, out, walk.slide), .{ .x = side * 0.32, .y = 0.35 * walk.slide, .z = 1 }, false);
     }
 }
+
+const easy_reach: f32 = 0.88;
 
 fn slideSupport(delta: Vec3, muzzle: Vec3, from: Vec3, limit: f32, most: f32) Vec3 {
     const span = from.add(delta);
@@ -1434,7 +1483,8 @@ fn slideSupport(delta: Vec3, muzzle: Vec3, from: Vec3, limit: f32, most: f32) Ve
     return delta.sub(muzzle.scale(std.math.clamp(need, 0, most)));
 }
 
-fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, carry: LocalCarry, palms: Vec3) void {
+fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, carry: LocalCarry, palms: Vec3, body: *const robotart.Body) void {
+    const unscale = body.gun / body.size;
     const sk = &rig.sit;
     const left = sk.arms[0];
     const right = sk.arms[1];
@@ -1452,17 +1502,27 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
     var target = mid.add(weaponOffset(carry.basis, bareSeat(carry.class))).lerp(low, loose);
 
     if (carry.sockets.stock) |stock| {
-        const seat = shoulder_seat.lerp(rest_seat, loose);
-        const pad = a.add(weaponOffset(twisted, seat)).add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(1 / scale));
+        const port = shared.math.clamp01(held.pitch / 0.4) * (1 - walk.motion.weight);
+        const seat = shoulder_seat.lerp(rest_seat.add(.{ .x = -0.02 * port, .y = -0.13 * port, .z = 0.03 * port }), loose);
+        const pad = a.add(weaponOffset(twisted, seat)).add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(unscale));
 
         target = pad.lerp(low, @max(walk.sprint_carry, eased(shared.math.clamp01(walk.face / 1.2)) * loose));
     }
 
     target = target.add(carry.offset);
 
-    const level = weaponOffset(carry.basis, socket.sub(carry.sockets.right)).scale(1 / scale);
-    const most: f32 = if (carry.sockets.upright) 0.02 else 0.09;
-    const slid = slideSupport(level, carry.basis.z.neg(), target.sub(b), reachLimit(joints, left.root, left.mid, left.end), most * (1 - reload_weight));
+    if (loose < 0.98) {
+        const line = target.add(weaponOffset(carry.basis, carry.sockets.sight.sub(carry.sockets.right)).scale(unscale));
+        const shift = posture.sight(sk, rig.model.skeleton.bindPose, joints, rig.bones.head, line, carry.basis.z, (1 - loose) * (1 - reload_weight * 0.7) * body.cheek);
+
+        target = target.add(shift);
+    }
+
+    target.y -= body.sling;
+
+    const level = weaponOffset(carry.basis, socket.sub(carry.sockets.right)).scale(unscale);
+    const most: f32 = if (carry.sockets.upright) 0.02 else 0.10;
+    const slid = slideSupport(level, carry.basis.z.neg(), target.sub(b), reachLimit(joints, left.root, left.mid, left.end) * easy_reach, most * (1 - reload_weight));
     const delta = if (load == null) slid.lerp(palms, reload_weight) else slid;
 
     solveCarry(rig, joints, carry.basis, carry.sockets, target, delta, localPoles(loose), false);
@@ -1470,7 +1530,7 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
 
 const Poles = struct { right: Vec3, left: Vec3 };
 
-const side_poles: Poles = .{ .right = .{ .x = -0.18, .y = -1, .z = -0.18 }, .left = .{ .x = 0.28, .y = -1, .z = -0.08 } };
+const side_poles: Poles = .{ .right = .{ .x = -0.46, .y = -1, .z = -0.20 }, .left = .{ .x = 0.18, .y = -1, .z = 0.05 } };
 const lobby_poles: Poles = .{ .right = .{ .x = -0.16, .y = -1, .z = -0.34 }, .left = .{ .x = 0.20, .y = -1, .z = -0.30 } };
 const loose_poles: Poles = .{ .right = .{ .x = -0.20, .y = -1, .z = -0.35 }, .left = .{ .x = 0.40, .y = -1, .z = -0.20 } };
 
@@ -1514,33 +1574,97 @@ fn posedModel(rig: *const Rig, n: usize) rl.Model {
 fn pose(job: *const Posing, n: usize) void {
     const rig = job.rig;
     const walk = &rig.gaits[job.shown[n] % rig.gaits.len];
+    const body = robotart.bodyOf(poses[n].look);
+    const bind = rig.model.skeleton.bindPose[0..rig.tier.len];
+    const fencer = if (n < job.swords.len) job.swords[n] else null;
+    const fenced = if (fencer) |slot| swordanim.posed(slot, poses[n].joints[0..rig.tier.len]) else false;
 
-    if (show_clip) |clip| {
+    const down = !fenced and rig.sit.ok and show_clip == null and (walk.fall.phase == .live or walk.fall.phase == .still);
+
+    if (fenced) {} else if (show_clip) |clip| {
         sample(rig, clip, show_time, poses[n].joints[0..rig.tier.len]);
+    } else if (down) {
+        const lying = poses[n].joints[0..rig.tier.len];
+
+        sample(rig, .idle, 0, lying);
+        robotart.widen(&rig.sit, bind, lying, poses[n].look, .arms);
+        robotart.widen(&rig.sit, bind, lying, poses[n].look, .legs);
+        tumble.apply(&walk.fall, &rig.sit, rig.model.skeleton.bindPose, rig.bones.head, lying, fallFrame(rig, walk, walk.pos.sub(.{ .y = sinkOf(walk) * body.size / scale }), body.size));
     } else {
-        compose(rig, walk, poses[n].joints[0..rig.tier.len]);
+        compose(rig, walk, poses[n].joints[0..rig.tier.len], body.size);
     }
 
     const joints = poses[n].joints[0..rig.tier.len];
 
-    if (rig.sit.ok and show_clip == null) {
+    if (!fenced and rig.sit.ok and show_clip == null and !down) {
+        robotart.widen(&rig.sit, bind, joints, poses[n].look, .arms);
+
         const carry = job.carries[n];
         const palms = jointAt(&joints[rig.sit.arms[0].end]).sub(jointAt(&joints[rig.sit.arms[1].end]));
 
-        squareUp(rig, joints, walk, job.pitches[n], if (carry) |c| c.loose else 0, if (carry) |c| c.sockets.stock != null else null, job.near[n]);
+        const loose = if (carry) |c| c.loose else 0;
+        const alive = posture.life(walk.self, loose);
+        const hold = if (carry != null) walk.hold.form else null;
+
+        if (hold) |h| posture.plant(&rig.sit, rig.model.skeleton.bindPose, joints, h, alive, walk.sway.tilt(walk.yaw + walk.face), walk.feet_yaw, walk.lifts(), walk.stand);
+
+        robotart.widen(&rig.sit, bind, joints, poses[n].look, .legs);
+
+        squareUp(rig, joints, walk, job.pitches[n], loose, if (carry) |c| c.sockets.stock != null else null, hold, alive, job.near[n], body.lean);
 
         if (carry) |c| {
-            plantFeet(rig, joints, walk, c.sockets.stock != null);
-            applyLocalCarry(rig, joints, walk, c, palms);
+            applyLocalCarry(rig, joints, walk, c, palms, body);
         }
 
-        stoop(rig, joints, walk);
+        stoop(rig, joints, walk, body.size);
         strokes.apply(&rig.sit, rig.model.skeleton.bindPose, joints, job.acts[n]);
 
         if (job.falls[n]) |fall| parachute.brace(&rig.sit, joints, fall);
     }
 
-    if (job.skin) skin(rig, posedModel(rig, n), n);
+    if (!fenced and rig.sit.ok) robotart.spring(&rig.sit, bind, joints, poses[n].look, if (down) 0 else 1);
+
+    if (job.skin) {
+        for (rig.unbind, joints, poses[n].bones[0..rig.unbind.len]) |*back, *joint, *out| out.* = chained(back, &placed(joint));
+    }
+}
+
+fn placed(t: *const rl.Transform) rl.Matrix {
+    const q = t.rotation;
+    const s = t.scale;
+
+    return .{
+        .m0 = (1 - 2 * (q.y * q.y + q.z * q.z)) * s.x,
+        .m1 = 2 * (q.x * q.y + q.w * q.z) * s.x,
+        .m2 = 2 * (q.x * q.z - q.w * q.y) * s.x,
+        .m3 = 0,
+        .m4 = 2 * (q.x * q.y - q.w * q.z) * s.y,
+        .m5 = (1 - 2 * (q.x * q.x + q.z * q.z)) * s.y,
+        .m6 = 2 * (q.y * q.z + q.w * q.x) * s.y,
+        .m7 = 0,
+        .m8 = 2 * (q.x * q.z + q.w * q.y) * s.z,
+        .m9 = 2 * (q.y * q.z - q.w * q.x) * s.z,
+        .m10 = (1 - 2 * (q.x * q.x + q.y * q.y)) * s.z,
+        .m11 = 0,
+        .m12 = t.translation.x,
+        .m13 = t.translation.y,
+        .m14 = t.translation.z,
+        .m15 = 1,
+    };
+}
+
+fn chained(first: *const rl.Matrix, then: *const rl.Matrix) rl.Matrix {
+    const V = @Vector(4, f32);
+    const x = V{ then.m0, then.m1, then.m2, 0 };
+    const y = V{ then.m4, then.m5, then.m6, 0 };
+    const z = V{ then.m8, then.m9, then.m10, 0 };
+    const at = V{ then.m12, then.m13, then.m14, 1 };
+    const a = x * @as(V, @splat(first.m0)) + y * @as(V, @splat(first.m1)) + z * @as(V, @splat(first.m2));
+    const b = x * @as(V, @splat(first.m4)) + y * @as(V, @splat(first.m5)) + z * @as(V, @splat(first.m6));
+    const c = x * @as(V, @splat(first.m8)) + y * @as(V, @splat(first.m9)) + z * @as(V, @splat(first.m10));
+    const d = x * @as(V, @splat(first.m12)) + y * @as(V, @splat(first.m13)) + z * @as(V, @splat(first.m14)) + at;
+
+    return .{ .m0 = a[0], .m1 = a[1], .m2 = a[2], .m3 = 0, .m4 = b[0], .m5 = b[1], .m6 = b[2], .m7 = 0, .m8 = c[0], .m9 = c[1], .m10 = c[2], .m11 = 0, .m12 = d[0], .m13 = d[1], .m14 = d[2], .m15 = 1 };
 }
 
 fn skin(rig: *const Rig, model: rl.Model, n: usize) void {
@@ -1595,7 +1719,7 @@ fn blendLayers(rig: *const Rig, from: gait.Layer, to: gait.Layer, k: f32, out: [
     }
 }
 
-fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform) void {
+fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform, size: f32) void {
     const split = g.top.clip != g.legs.clip or g.top_blend < 1 or g.legs_blend < 1;
     var upper: [max_joints]rl.Transform = undefined;
 
@@ -1643,7 +1767,7 @@ fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform) void {
 
     for (rig.sit.legs, motion.feet, 0..) |leg, foot, i| {
         const bind = rig.model.skeleton.bindPose[leg.end];
-        const ankle: rl.Vector3 = .{ .x = foot.x / scale, .y = bind.translation.y + foot.lift / scale, .z = foot.z / scale };
+        const ankle: rl.Vector3 = .{ .x = foot.x / size, .y = bind.translation.y + foot.lift / size, .z = foot.z / size };
         const target = vlerp(out[leg.end].translation, ankle, w);
         const side: f32 = if (i == 0) 1 else -1;
         const pole: rl.Vector3 = .{ .x = (foot.toe + side * 0.084) * w, .y = 0, .z = 1 };
@@ -1685,25 +1809,133 @@ fn sightOf(b: game_mod.Bot, pos: Vec3, local: bool) gait.Sight {
         .flying = b.body.jetpack,
         .low = b.body.low,
         .slide = b.body.slide,
+        .seed = @floatFromInt(b.look),
     };
 }
 
 const dynamic_reach: f32 = 20;
+const unseen_fall: f32 = 0.1;
+
+const Probe = struct {
+    pub fn floor(_: Probe, p: Vec3) ?f32 {
+        const from = p.add(.{ .y = 0.5 });
+        const hit = movement.raycast(shared.world.pieces, from, .{ .y = -1 }, 6) orelse return null;
+
+        return from.y - hit.t;
+    }
+
+    pub fn wall(_: Probe, a: Vec3, b: Vec3) ?Vec3 {
+        const way = b.sub(a);
+        const len = way.length();
+
+        if (len < 0.05) return null;
+
+        const dir = way.scale(1 / len);
+        const hit = movement.raycast(shared.world.pieces, a, dir, len) orelse return null;
+
+        return if (hit.normal.y > 0.6) null else a.add(dir.scale(@max(0, hit.t - 0.06)));
+    }
+};
+
+const footing_reach: f32 = 26;
+const footing_most: f32 = 0.34;
+
+fn findFooting(g: *const game_mod.Game, walk: *gait.Gait, b: game_mod.Bot, dt: f32) void {
+    if (b.dead >= 0 or !b.body.grounded or b.body.pos.sub(g.player.pos).length() > footing_reach) {
+        walk.footing_goal = @splat(0);
+        walk.probed.y = -1e6;
+    } else if (walk.motion.weight > 0.02 or walk.pos.sub(walk.probed).length() > 0.01) {
+        walk.probed = walk.pos;
+
+        for (walk.feetAt(), &walk.footing_goal) |foot, *goal| {
+            const from = foot.add(.{ .y = 0.55 });
+            const hit = movement.raycast(shared.world.pieces, from, .{ .y = -1 }, 1.1);
+            const rise = if (hit) |h| from.y - h.t - walk.pos.y else 0;
+
+            goal.* = if (@abs(rise) > footing_most) 0 else rise;
+        }
+    }
+
+    walk.stepFooting(dt);
+}
+
+fn reactTo(rig: *const Rig, g: *const game_mod.Game, walk: *gait.Gait, b: game_mod.Bot, i: usize, alpha: f32, dt: f32) void {
+    const died = b.dead >= 0 and walk.fall.phase == .up;
+
+    if (died or b.flash > walk.flash) {
+        const pos = b.body.pos;
+        var push = Basis.yawed(b.yaw).z.neg();
+
+        if (b.attacker == game_mod.you) {
+            push = pos.sub(g.player.pos);
+        } else if (b.attacker < g.bots.items.len and b.attacker != i) push = pos.sub(g.bots.items[b.attacker].body.pos);
+
+        push.y = 0;
+        push = if (push.length() < 0.05) Basis.yawed(b.yaw).z.neg() else push.normalize();
+
+        var force = push.scale(2.7);
+
+        for (&g.explosions.items) |*e| {
+            if (!e.active or e.total - e.life > 0.25) continue;
+
+            const away = pos.add(.{ .y = 1 }).sub(e.pos);
+            const far = away.length();
+
+            if (far > e.radius + 1) continue;
+
+            force = away.scale(1 / @max(far, 0.3)).scale(6.5 - 3 * far / (e.radius + 1)).add(.{ .y = 3 });
+        }
+
+        if (died) walk.fall.arm(force, b.body.vel, false) else walk.sway.hit(push.scale(9), if (walk.self.pick(walk.self.clock) > 0) 5 else -5);
+    }
+
+    walk.flash = b.flash;
+
+    if (walk.fall.phase == .armed and walk.fall.time > unseen_fall) {
+        const joints = poses[0].joints[0..rig.tier.len];
+
+        compose(rig, walk, joints, sizeOf(lookOf(b, i)));
+        startFall(rig, walk, joints, b.prev.lerp(b.body.pos, alpha), sizeOf(lookOf(b, i)));
+    }
+
+    walk.fall.update(dt, Probe{});
+}
+
+fn startFall(rig: *const Rig, walk: *gait.Gait, joints: []const rl.Transform, pos: Vec3, size: f32) void {
+    walk.fall.seed(&rig.sit, rig.bones.head, joints, fallFrame(rig, walk, pos, size));
+}
+
+fn fallFrame(rig: *const Rig, walk: *const gait.Gait, pos: Vec3, size: f32) tumble.Frame {
+    const basis = Basis.yawed(walk.yaw + walk.face);
+
+    return .{ .pos = pos, .x = basis.x, .z = basis.z, .scale = size, .bulk = size / scale, .floor = pos.y, .head = rig.model.skeleton.bindPose[rig.bones.head].rotation };
+}
 
 pub fn updateGaits(rig: *Rig, g: *const game_mod.Game, me: ?game_mod.Bot, dt: f32) void {
     if (!rig.ok or rig.tier.len == 0 or rig.tier.len > max_joints) return;
 
     const lengths = lengthsOf(rig);
     const alpha = g.accumulator / movement.dt;
+
     for (0..g.bots.items.len + 1) |i| {
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
+        if (b.active and isRobot(b.look)) rig.loadRobot(b.look - looks.len);
+        robotart.tick(i, if (b.active) b.look else 0, b, dt);
         if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha), i == g.bots.items.len and !tennis.active()), &lengths, dt);
 
-        const lowered = &rig.lowered[i % rig.gaits.len];
-
-        lowered.* += (@max(walk.carry, walk.sprint_carry) - lowered.*) * (1 - @exp(-dt * 20));
+        if (b.active and !b.riding and !swordmode.active()) {
+            walk.takeStance(shared.weapons.specs[b.weapon].class, dt);
+            findFooting(g, walk, b, dt);
+            reactTo(rig, g, walk, b, i, alpha, dt);
+        }
     }
+}
+
+pub fn othersLoad(arts: *const [shared.weapons.count]gunart.Art, walk: *const gait.Gait, weapon: u8) ?render.CarryReload {
+    if (walk.load <= 0) return null;
+
+    return render.othersReload(weapon, arts[weapon], shared.math.clamp01(walk.load / (shared.weapons.specs[weapon].reload * 1.2)));
 }
 
 fn reloading(walk: *const gait.Gait) f32 {
@@ -1726,7 +1958,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     for (0..if (show_self) slots else slots - 1) |i| {
         const b = slotBot(g, me, i);
 
-        if (!b.active or b.riding or count == poses.len) continue;
+        if (!b.active or b.riding or count == poses.len or robofx.gone(b)) continue;
 
         if (r.phase == .shadow and (!gfx.inDynamic(b.body.pos, 2) or (i < g.bots.items.len and b.body.pos.sub(eye).length() > dynamic_reach))) continue;
 
@@ -1784,13 +2016,19 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     var near_enough: [poses.len]bool = @splat(true);
     var acts: [poses.len]strokes.Act = @splat(.{});
     var falls: [poses.len]?parachute.Limbs = @splat(null);
+    var swords: [poses.len]?u8 = @splat(null);
 
     for (shown[0..count], 0..) |i, n| {
         const who = slotBot(g, me, i);
 
-        near_enough[n] = i == g.bots.items.len or sizes[n] > clavicle_pixels;
+        poses[n].look = lookOf(who, i);
 
-        if (who.dead >= 0) continue;
+        near_enough[n] = i == g.bots.items.len or sizes[n] > clavicle_pixels;
+        swords[n] = swordanim.slotOf(i, g.bots.items.len);
+
+        if (swords[n] != null) continue;
+
+        if (who.dead >= 0 and rig.gaits[i % rig.gaits.len].fall.phase != .armed) continue;
 
         falls[n] = parachute.limbs(i);
 
@@ -1805,7 +2043,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const own = i == g.bots.items.len;
         const slot = i % rig.gaits.len;
         const walk = &rig.gaits[slot];
-        const loose = if (own) walk.relaxed() else rig.lowered[slot];
+        const loose = walk.relaxed();
         const sockets = render.carrySockets(arts, who.weapon);
         const motion = if (own) feel.gun(g.feel, g.bob, feel.tuning.carry_blade) else feel.Offset{};
         const shift: Vec3 = .{ .x = -motion.x * 0.28, .y = motion.y * 0.30, .z = motion.z * 0.44 };
@@ -1814,21 +2052,33 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             .basis = parry.carried(g, i, localCarry(who, walk, if (own and who.reload <= 0) weapon_aim else null, sockets.stock != null, loose)),
             .class = shared.weapons.specs[who.weapon].class,
             .sockets = sockets,
-            .reload = if (own) render.carryReload(g, arts[who.weapon]) else null,
+            .reload = if (own) render.carryReload(g, arts[who.weapon]) else othersLoad(arts, walk, who.weapon),
             .loose = loose,
             .swap = if (own) 0 else reloading(walk),
             .offset = parry.carriedShift(g, i).add(if (own) shift.scale(render.animation_intensity).add(.{ .y = -g.arsenal.switching * 0.38 }) else .{}),
         };
     }
 
-    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel, .acts = acts[0..count], .falls = falls[0..count] }, pose);
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel, .acts = acts[0..count], .falls = falls[0..count], .swords = swords[0..count] }, pose);
+
+    for (shown[0..count], 0..) |i, n| {
+        const walk = &rig.gaits[i % rig.gaits.len];
+
+        if (walk.fall.phase == .armed) {
+            const size = sizeOf(poses[n].look);
+
+            startFall(rig, walk, poses[n].joints[0..rig.tier.len], walk.pos.sub(.{ .y = sinkOf(walk) * size / scale }), size);
+        }
+    }
 
     for (shown[0..count], levels[0..count], 0..) |i, level, n| {
         const b = slotBot(g, me, i);
         const walk = &rig.gaits[i % rig.gaits.len];
         const drop = if (b.dead > 4) (b.dead - 4) * 0.6 else 0;
         const ground = b.prev.lerp(b.body.pos, alpha).sub(.{ .y = drop });
-        var pos = ground.sub(.{ .y = if (show_clip == null) sinkOf(walk) else 0 });
+        const look = lookOf(b, i);
+        const size = sizeOf(look);
+        var pos = ground.sub(.{ .y = if (show_clip == null) sinkOf(walk) * size / scale else 0 });
         const flat = Basis.yawed(b.yaw + walk.face);
         var basis = flat;
 
@@ -1846,8 +2096,16 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             pos = pos.add(leaned.shift);
         }
 
-        const world = mesh.transform(pos, basis, scale);
-        const look = lookOf(b, i);
+        if (shared.robots.kindOf(b.look) != null) basis = robofx.lean(i, basis);
+
+        if (swords[n]) |slot| {
+            const at = swordanim.stand(slot);
+
+            pos = at.pos;
+            basis = Basis.yawed(at.yaw);
+        }
+
+        const world = mesh.transform(pos, basis, size);
 
         const close = i == g.bots.items.len or pos.sub(eye).length() <= dynamic_reach;
 
@@ -1855,43 +2113,54 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             if (tennis.active()) vehicleart.courtShadow(pos, tennis.floorY(pos)) else if (close) vehicleart.footContact(ground, b.yaw) else vehicleart.footShadow(ground, b.yaw);
         }
 
-        const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;
+        r.spotlight(swordmode.active());
+
+        const has_jetpack = !g.racing and !@import("battle.zig").active() and !tennis.active() and !swordmode.active() and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
+        const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, rig.looks.len - 1)].card else null;
 
         const colors = if (test_colors != 0) test_colors else colorsOf(b, i);
         var bones: [*c]rl.Matrix = null;
 
         if (card) |*c| {
-            drawCard(r, c, colors, pos, basis, eye);
+            drawCard(r, c, colors, pos, basis, eye, size);
         } else {
             const dressed = dress(r, rig, look, colors);
 
             if (!parallel) skin(rig, rig.model, n);
 
-            const outfit = rig.wear(look, level, if (parallel) &poses[n].bones else rig.model.boneMatrices);
+            const worn = rig.wear(look, level, if (parallel) &poses[n].bones else rig.model.boneMatrices);
+            const outfit = if (has_jetpack or swordmode.active()) outfit_mod.unpacked(worn) else worn;
 
             bones = outfit.boneMatrices;
+            if (swordmode.active() and r.phase == .main) r.actor_burst = @import("swordfx.zig").lit(pos) orelse @splat(@splat(0));
             r.drawModel(outfit, world);
+            r.actor_burst = @splat(@splat(0));
 
             if (dressed) undress(r);
         }
 
+        if (isRobot(look)) {
+            const sensor = if (look == runner) rig.bones.chest else rig.bones.head;
+
+            robotart.shine(r, i, look, bones, world, poses[n].joints[sensor], rig.model.skeleton.bindPose[sensor], pos, basis, eye);
+        }
+
         const place = struct {
-            fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
-                return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+            fn at(p: Vec3, bs: Basis, local: Vec3, k: f32) Vec3 {
+                return p.add(bs.x.scale(local.x * k)).add(bs.y.scale(local.y * k)).add(bs.z.scale(local.z * k));
             }
         }.at;
-        const head = place(pos, basis, jointAt(&poses[n].joints[rig.bones.head]));
-        const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]));
-        const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]));
+        const head = place(pos, basis, jointAt(&poses[n].joints[rig.bones.head]), size);
+        const chest = place(pos, basis, jointAt(&poses[n].joints[rig.bones.chest]), size);
+        const hand = place(pos, basis, jointAt(&poses[n].joints[rig.bones.hand]), size);
 
-        const has_jetpack = !g.racing and !@import("battle.zig").active() and !tennis.active() and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
         if (!rig.gear) {
             r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
             r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);
-            if (!has_jetpack) r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
+            if (!has_jetpack and !swordmode.active()) r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
         }
 
-        if (has_jetpack and r.phase == .main) {
+        if (has_jetpack and r.phase == .main and !isRobot(look)) {
             const harness = kit.harness.?;
             const wearer = @min(look, looks.len - 1);
 
@@ -1905,8 +2174,24 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                     .z = weaponOffset(basis, .{ .x = seat.m8, .y = seat.m9, .z = seat.m10 }).scale(scale),
                 };
 
-                fx.jetpack(place(pos, basis, .{ .x = seat.m12, .y = seat.m13, .z = seat.m14 }), frame, walk.thrust);
+                fx.jetpack(place(pos, basis, .{ .x = seat.m12, .y = seat.m13, .z = seat.m14 }, scale), frame, walk.thrust);
             }
+        }
+
+        if (swords[n]) |slot| {
+            const held = swordanim.held(slot, b.weapon);
+
+            const steel = swordanim.blade(slot);
+            const maps_on = r.gun_mr;
+            r.forged_metal = true;
+            defer r.forged_metal = false;
+            if (!maps_on) r.gunMaps(true);
+            defer if (!maps_on) r.gunMaps(false);
+
+            if (steel == null or !@import("swordfx.zig").drawSword(r, slot, steel.?.hilt, steel.?.tip, steel.?.edge)) render.drawGunBare(r, models, arts, b.weapon, held.origin, held.basis, held.scale, level == 0);
+            if (steel) |blade| if (blade.shield) |shield| @import("swordfx.zig").drawShield(r, slot, shield.at, shield.face, shield.up);
+
+            continue;
         }
 
         if (b.dead < 0 and falls[n] == null) {
@@ -1933,10 +2218,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 .z = weaponOffset(basis, carry.basis.z),
             } else Basis.facing(shared.math.lookDir(b.yaw, b.pitch));
             const grip = if (carries[n]) |carry| carry.sockets.right else render.gripLocal(arts, b.weapon);
-            const origin = hand.sub(weaponOffset(gun, grip));
+            const gun_size = robotart.bodyOf(look).gun;
+            const origin = hand.sub(weaponOffset(gun, grip).scale(gun_size));
 
             if (r.phase == .shadow and arts[b.weapon].lods[1] != null) {
-                r.drawAuthoredModel(arts[b.weapon].lods[1].?, mesh.transform(origin, gun, 1));
+                r.drawAuthoredModel(arts[b.weapon].lods[1].?, mesh.transform(origin, gun, gun_size));
 
                 continue;
             }
@@ -1944,7 +2230,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             render.barrel_turn = b.turn;
             defer render.barrel_turn = 0;
 
-            render.drawGunBare(r, models, arts, b.weapon, origin, gun, 1, level == 0);
+            render.drawGunBare(r, models, arts, b.weapon, origin, gun, gun_size, level == 0);
 
             if (r.phase == .main and i == g.bots.items.len) {
                 render.own_muzzle = origin.add(weaponOffset(gun, render.muzzleOf(arts[b.weapon], shared.weapons.specs[b.weapon])));

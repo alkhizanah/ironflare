@@ -20,6 +20,7 @@ const Material = enum {
     rock_quarry,
     rock_mossy,
     forest_race_rock,
+    forest_race_wall,
     forest_rock,
     grass,
     forest_grass,
@@ -42,6 +43,8 @@ const Material = enum {
     dirt,
     forest_soil,
     forest_litter,
+    lava_rope,
+    lava_wall,
 
     fn contrast(m: Material) f32 {
         return switch (m) {
@@ -59,7 +62,7 @@ const Material = enum {
             .forest_crag => if (shared.maps.forest.hour == .day) 0.62 else 0.5,
             .forest_rock => if (shared.maps.forest.hour == .day) 0.92 else 0.62,
             .sand, .frontier_sand => 0.8,
-            .frontier_cliff => 0.71,
+            .frontier_cliff => 0.5,
             .frontier_town => 0.82,
             .frontier_dust => 0.67,
             .gravel, .dirt, .forest_soil, .dry_ground => 0.9,
@@ -70,18 +73,17 @@ const Material = enum {
     fn mean(m: Material) [3]f32 {
         return switch (m) {
             .rock_limestone => .{ 0.5511, 0.5473, 0.5368 },
+            .lava_rope => .{ 0.269, 0.2606, 0.2544 },
+            .lava_wall => .{ 0.2201, 0.2155, 0.2119 },
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
             .forest_race_rock => if (shared.maps.forest_race.dusk) .{ 0.285, 0.2843, 0.2772 } else if (shared.maps.forest_race.noon) .{ 0.3832, 0.3822, 0.3726 } else .{ 0.255, 0.2543, 0.248 },
-            .forest_rock, .forest_crag => switch (shared.maps.forest.hour) {
-                .day => .{ 0.186, 0.1855, 0.184 },
-                .dusk => .{ 0.146, 0.150, 0.208 },
-                .dim => .{ 0.186, 0.1855, 0.184 },
-            },
+            .forest_rock, .forest_crag => .{ 0.186, 0.1855, 0.184 },
             .forest_turf, .forest_lawn => if (shared.terrain.current == .forest and shared.maps.forest.hour == .day) .{ 0.3775, 0.4282, 0.205 } else .{ 0.3775, 0.4282, 0.1893 },
             .forest_meadow => if (shared.terrain.current == .islands) .{ 0.328, 0.3725, 0.1647 } else .{ 0.3775, 0.4282, 0.1893 },
             .grass, .forest_grass => .{ 0.3775, 0.4282, 0.1893 },
             .snow => .{ 0.7806, 0.7865, 0.79 },
+            .forest_race_wall => .{ 0.5, 0.5, 0.44 },
             .alpine_snow, .alpine_track => .{ 0.7197, 0.7348, 0.7548 },
             .alpine_mud => .{ 0.583, 0.478, 0.3 },
             .gravel => .{ 0.5727, 0.5125, 0.408 },
@@ -128,7 +130,7 @@ fn setFor(map: shared.terrain.Map) Set {
     return switch (map) {
         .alpine => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .gravel, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.08, .ground_normal = 0.34, .rock_tile = 10.5, .rock_normal = 1.12, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 1 }, .steep = .{ 0.58, 0.79 }, .crunch = 1.14 },
         .battle_fjord => .{ .rock = .rock_quarry, .grass = .alpine_track, .dirt = .alpine_mud, .sand = .snow, .snow = .alpine_snow, .scree = 3, .ground_tile = 3.4, .macro_mix = 0.12, .ground_normal = 0.36, .rock_tile = 15, .rock_normal = 0.8, .grey_rock = 1, .snow_cap = .{ 0.86, 0.89, 0.93, 0.08 }, .even = .{ 0, 0, 0, 0.35 }, .steep = .{ 0.45, 0.66 }, .crunch = 1.6 },
-        .desert => .{ .rock = .frontier_cliff, .grass = .frontier_dust, .dirt = .frontier_dust, .sand = .frontier_dust, .snow = .frontier_dust, .rock_tile = 14.25, .ground_tile = 2.45, .keep = 0.02, .rock_normal = if (shared.maps.desert.rain) 0.34 else 0.41, .ground_normal = 0.83, .grey_rock = 1, .scree = 1, .macro_mix = 0.27 },
+        .desert => .{ .rock = .frontier_cliff, .grass = .frontier_dust, .dirt = .frontier_dust, .sand = .frontier_dust, .snow = .frontier_dust, .rock_tile = 14.25, .ground_tile = 2.45, .keep = 0.02, .rock_normal = if (shared.maps.desert.rain) 0.26 else 0.3, .ground_normal = 0.83, .grey_rock = 1, .scree = 1, .macro_mix = 0.27 },
         .desert_race => .{ .rock = .frontier_racewall, .grass = .frontier_sand, .dirt = .frontier_sand, .sand = .frontier_sand, .snow = .frontier_sand, .rock_tile = 6.5, .ground_tile = 8, .even = .{ 0, 0, 0, 1 } },
         .islands => .{ .rock = .rock_limestone, .grass = .forest_meadow, .dirt = .forest_meadow, .sand = .sand, .snow = .sand, .scree = 2, .ground_tile = 2.1, .ground_normal = 1.0, .macro_mix = 0.6 },
         // A racing cut exposes the same fractured stone through the scree.
@@ -137,7 +139,7 @@ fn setFor(map: shared.terrain.Map) Set {
         .forest => .{ .rock = .forest_crag, .grass = if (shared.maps.forest.hour == .day) .forest_lawn else .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 13, .ground_tile = 2.05, .rock_normal = 0.34, .grey_rock = 1, .macro = 0.28, .ground_normal = 0.88, .macro_mix = if (shared.maps.forest.hour == .day) 0.24 else 0.2, .scree = null },
         .construction => .{ .rock = .dry_ground, .grass = .dry_ground, .dirt = .dry_ground, .sand = .dry_ground, .snow = .gravel, .steep = .{ -1.2, 0.3 }, .rock_normal = if (shared.maps.construction.noon) 1.0 else 0.75, .macro_mix = if (shared.maps.construction.noon) 0.45 else 0.25 },
         .japan => .{ .rock = .rock_mossy, .grass = .forest_grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 }, .ground_tile = 1.3, .ground_normal = 1.05, .macro_mix = 0.2, .crunch = 1.25 },
-        .battle_volcano => .{ .rock = .forest_rock, .grass = .forest_turf, .dirt = .frontier_town, .sand = .sand, .snow = .sand, .scree = 1, .rock_tile = 14, .rock_normal = 0.9, .ground_tile = 3.2, .macro_mix = 0.6, .steep = .{ 0.38, 0.54 } },
+        .battle_volcano => .{ .rock = .forest_crag, .grass = .forest_turf, .dirt = .lava_rope, .sand = .sand, .snow = .lava_wall, .scree = 1, .rock_tile = 11, .rock_normal = 1, .ground_tile = 3.2, .macro_mix = 0.6, .steep = .{ 0.42, 0.66 } },
         .battle_island => .{ .rock = .rock_limestone, .grass = .forest_turf, .dirt = .dry_ground, .sand = .sand, .snow = .sand },
         else => .{ .rock = .rock_limestone, .grass = .grass, .dirt = .dirt, .sand = .sand, .snow = .snow },
     };
@@ -163,7 +165,7 @@ pub fn load(map: shared.terrain.Map) void {
 
     unload();
 
-    var mats: [max_materials]Material = undefined;
+    var mats: [max_materials + 1]Material = undefined;
     var count: usize = 1;
 
     mats[0] = set.rock;
@@ -194,6 +196,12 @@ pub fn load(map: shared.terrain.Map) void {
     pave = set.pave;
     even = .{ knob("DF_GEVEN", set.even[0]), knob("DF_GPEB", set.even[1]), set.even[2], set.even[3] };
     scree = .{ if (set.scree) |k| pick[k] else 0, knob("DF_STEEPLO", set.steep[0]), knob("DF_STEEPHI", set.steep[1]), set.paint_blur };
+
+    if (!assets.mobile and map == .forest_race) {
+        std.debug.assert(count == max_materials);
+        mats[count] = .forest_race_wall;
+        count += 1;
+    }
 
     const ok = if (assets.mobile) compressed(mats[0..count]) else plain(mats[0..count]);
 

@@ -69,6 +69,7 @@ pub fn build(b: *api.Builder) void {
         town.town();
         town.village();
         town.farm();
+        town.cottages();
         sites.all();
         plants.plant(&spare());
     }

@@ -7,9 +7,9 @@ const touch = @import("touch.zig");
 const ui = @import("ui.zig");
 const kit = @import("kit.zig");
 
-const Tab = enum { foot, court, bike, car };
+const Tab = enum { foot, court, sword, bike, car };
 
-const tab_names = [_][:0]const u8{ "Foot", "Badminton", "Bike", "Car" };
+const tab_names = [_][:0]const u8{ "Foot", "Badminton", "Sword", "Bike", "Car" };
 const pause_slot = @backingInt(touch.Button.pause);
 const size_min: f32 = 0.6;
 const size_max: f32 = 1.6;
@@ -20,6 +20,7 @@ fn placeOf(t: Tab) touch.Place {
     return switch (t) {
         .foot => .foot,
         .court => .court,
+        .sword => .sword,
         .bike => .autobike,
         .car => .autoracecar,
     };
@@ -153,7 +154,7 @@ fn panel(w: f32, mm: f32) Ui {
     const top = @max(edge, v.top - v.sp(16));
     var out: Ui = undefined;
 
-    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 2 * bw - 1.5 * between + @as(f32, @floatFromInt(i)) * (bw + between)), .y = top, .width = bw, .height = bh };
+    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 2.5 * bw - 2 * between + @as(f32, @floatFromInt(i)) * (bw + between)), .y = top, .width = bw, .height = bh };
 
     out.reset = .{ .x = w - edge - 2 * bw - between, .y = top, .width = bw, .height = bh };
     out.done = .{ .x = w - edge - bw, .y = top, .width = bw, .height = bh };
@@ -172,11 +173,11 @@ fn chip(r: rl.Rectangle, label: [:0]const u8, look: Look) void {
     const face = switch (look) {
         .normal => kit.raised,
         .on => kit.line,
-        .primary => kit.yellow,
+        .primary => kit.flare,
     };
 
     kit.rounded(r, kit.radius(v), face, 1);
-    kit.writeCenter(.label, label, r.x + r.width / 2, r.y + r.height / 2, r.width - kit.group(v) * 2, if (look == .normal) kit.muted else kit.cream, 1);
+    kit.writeCenter(.label, label, r.x + r.width / 2, r.y + r.height / 2, r.width - kit.group(v) * 2, if (look == .primary) kit.dusk else if (look == .normal) kit.muted else kit.cream, 1);
 }
 
 fn footY(h: f32) f32 {
@@ -356,7 +357,7 @@ pub fn run() void {
                 rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 0.3 * mm, c.r + 0.8 * mm, 0, 360, 48, kit.red);
             }
 
-            if (selected == slot) rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 1 * mm, c.r + 1.6 * mm, 0, 360, 48, kit.yellow);
+            if (selected == slot) rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 1 * mm, c.r + 1.6 * mm, 0, 360, 48, kit.flare);
         }
 
         if (selected) |slot| {
@@ -366,8 +367,8 @@ pub fn run() void {
 
                     const o = circleOf(shown, other) orelse continue;
 
-                    if (@abs(o.x - c.x) < 0.5) rl.DrawLineV(.{ .x = c.x, .y = 0 }, .{ .x = c.x, .y = h }, theme.fade(kit.yellow, 0.5));
-                    if (@abs(o.y - c.y) < 0.5) rl.DrawLineV(.{ .x = 0, .y = c.y }, .{ .x = w, .y = c.y }, theme.fade(kit.yellow, 0.5));
+                    if (@abs(o.x - c.x) < 0.5) rl.DrawLineV(.{ .x = c.x, .y = 0 }, .{ .x = c.x, .y = h }, theme.fade(kit.mint, 0.65));
+                    if (@abs(o.y - c.y) < 0.5) rl.DrawLineV(.{ .x = 0, .y = c.y }, .{ .x = w, .y = c.y }, theme.fade(kit.mint, 0.65));
                 }
             }
 

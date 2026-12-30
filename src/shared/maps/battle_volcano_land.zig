@@ -227,10 +227,23 @@ pub fn ravine(x: f32, z: f32) f32 {
     return std.math.clamp(@abs(2 * n - 0.94) * 2.3, 0, 1) * 0.72 + std.math.clamp(@abs(2 * fine - 0.94) * 2.2, 0, 1) * 0.28;
 }
 
+pub fn crease(x: f32, z: f32) f32 {
+    const dx = x - cone.x + (fbm(x * 0.017 + 3, z * 0.017 + 71) - 0.47) * 70;
+    const dz = z - cone.z + (fbm(x * 0.017 - 38, z * 0.017 + 9) - 0.47) * 70;
+    const r = @max(1, hypot(dx, dz));
+    const n = fbm(dx / r * 13 + 44 + r * 0.004, dz / r * 13 + 25);
+
+    return std.math.clamp(@abs(2 * n - 0.94) * 2.6, 0, 1);
+}
+
+fn seared(x: f32, z: f32) f32 {
+    return smooth(24, 118, lava.channel(x, z));
+}
+
 fn coneHeight(r: f32) f32 {
     const q = 1 - r / cone.reach;
 
-    return if (q <= 0) 0 else 566 * std.math.pow(f32, q, 1.8);
+    return if (q <= 0) 0 else 540 * std.math.pow(f32, q, 1.5);
 }
 
 fn mountain(base: f32, x: f32, z: f32) f32 {
@@ -243,12 +256,17 @@ fn mountain(base: f32, x: f32, z: f32) f32 {
     const turn = [2]f32{ dx / @max(r, 1), dz / @max(r, 1) };
     const crest = fbm(turn[0] * 2.3 + 81, turn[1] * 2.3 + 17) - 0.47;
     const tooth = fbm(turn[0] * 7 + 21, turn[1] * 7 + 57) - 0.47;
-    const edge = cone.rim + crest * 34 + tooth * 12;
+    const spike = fbm(turn[0] * 17 + 5, turn[1] * 17 + 93) - 0.47;
+    const edge = cone.rim + crest * 34 + tooth * 14 + spike * 8;
     const gullies = smooth(edge + 20, edge + 150, r) * (1 - smooth(430, 640, r)) * (1 - 0.8 * tea(x, z));
     const spur = smooth(0, 0.6, ravine(x, z));
-    var h = base * smooth(0, 380, r) + coneHeight(@max(r, edge)) + (spur - 0.75) * 38 * gullies;
+    const free = 0.12 + 0.88 * seared(x, z);
+    const west = 1 - 0.8 * smooth(0.45, 0.8, -turn[0]);
+    var h = base * smooth(0, 380, r) + coneHeight(@max(r, edge)) + (spur - 0.75) * 38 * gullies * free;
 
-    h += (crest * 104 + tooth * 52) * (1 - smooth(edge, edge + 150, r));
+    if (gullies > 0) h += (crease(x, z) - 0.62) * 22 * gullies * free * west * smooth(90, 330, r);
+
+    h += (crest * 70 + tooth * 40 + spike * 24) * (1 - smooth(edge, edge + 130, r));
 
     const along = dx * cone.breach[0] + dz * cone.breach[1];
     const across = -dx * cone.breach[1] + dz * cone.breach[0] + (fbm(along * 0.02 + 4, 9) - 0.47) * 26;
@@ -508,6 +526,49 @@ fn rocks(base: f32, x: f32, z: f32) f32 {
     return h;
 }
 
+pub fn headland(x: f32, z: f32) f32 {
+    const gap = hypot(x + 780, z - 370);
+
+    return if (gap > 260) 0 else 1 - smooth(120, 205, gap + (fbm(x * 0.012 + 6, z * 0.012 + 40) - 0.47) * 70);
+}
+
+fn mounds(base: f32, x: f32, z: f32) f32 {
+    var h = base;
+    const knoll = hypot(x - 318, z - 806) / 50;
+
+    if (knoll < 1.5) {
+        const n = fbm(x * 0.045 + 8, z * 0.045 + 31) - 0.47;
+        const lump = fbm(x * 0.13 + 2, z * 0.13 + 5) - 0.47;
+        const rise = -7 + 16 * (1 - smooth(0.12, 1, knoll + n * 0.7)) + lump * 5;
+
+        if (rise > h) h = lerp(h, rise, smooth(8, 24, lava.at(x, z).gap));
+    }
+
+    const flat = hypot((x - 398) / 1.5, z - 758) / 64;
+
+    if (flat < 1.6 and h < 6) {
+        const n = fbm(x * 0.03 + 28, z * 0.03 + 13) - 0.47;
+        const lump = fbm(x * 0.1 + 4, z * 0.1 + 6) - 0.47;
+
+        h = @max(h, -9 + 14.6 * (1 - smooth(0.62, 1.35, flat + n * 0.8)) + lump * 3.2);
+    }
+
+    const dry = hypot((x - 336) / 1.4, z - 722) / 66;
+
+    if (dry < 1 and h < 3 and h > -6) h = @max(h, lerp(h, 2.5 + (fbm(x * 0.06 + 4, z * 0.06 + 12) - 0.47) * 2, (1 - smooth(0.72, 1, dry)) * smooth(8, 20, lava.at(x, z).gap)));
+
+    const shoal = hypot((x - 337) / 1.3, z - 972) / 22;
+
+    if (shoal < 1.6) {
+        const n = fbm(x * 0.07 + 18, z * 0.07 + 3) - 0.47;
+        const lump = fbm(x * 0.17 + 7, z * 0.17 + 9) - 0.47;
+
+        h = @max(h, -13 + 17.6 * (1 - smooth(0.35, 1.2, shoal + n * 0.9)) + lump * 3.4);
+    }
+
+    return h;
+}
+
 pub fn shoreward(x: f32, z: f32) f32 {
     return inland(x, z);
 }
@@ -535,9 +596,10 @@ fn sculpt(x: f32, z: f32) f32 {
         } else {
             const kept = @max(1 - smooth(0, 6, padGap(west_abutment, x, z)), 1 - smooth(0, 6, padGap(east_abutment, x, z)));
             const firm = if (road) |r| r.weight * smooth(6, 16, river.gap) else 0;
-            const levee = river.y + 2.4 * smooth(0, 5, river.gap) + (fbm(x * 0.07, z * 0.07) - 0.47) * 2;
+            const brow = 1 - smooth(24, 50, hypot(x - 54, z - 118));
+            const levee = river.y + (2.4 - 5.4 * brow) * smooth(0, 6, river.gap) + (fbm(x * 0.07, z * 0.07) - 0.47) * 2;
 
-            h = lerp(levee, h, @max(@max(smooth(7, 44, river.gap), @max(kept, firm)), 1 - smooth(-7, 1.5, h)));
+            h = lerp(levee, h, @max(@max(smooth(7, 44, river.gap), @max(kept, firm)), 1 - smooth(-7, 1.5, h))) - 3.4 * brow * smooth(4, 12, river.gap) * (1 - smooth(24, 44, river.gap));
         }
     }
 
@@ -545,7 +607,7 @@ fn sculpt(x: f32, z: f32) f32 {
 
     if (lake < lava.pool.r) h = lava.pool.y - 3;
 
-    return rocks(h, x, z);
+    return mounds(rocks(h, x, z), x, z);
 }
 
 fn before() void {
@@ -590,10 +652,26 @@ pub fn lush(x: f32, z: f32) f32 {
     const west = smooth(260, -340, x + z * 0.10 + n * 640);
     const ring = 1 - smooth(110, 330, hypot(x - crater.x, z - crater.z) + n * 220);
     const north = 0.85 * smooth(-420, -640, z + n * 300);
-    const low = 1 - smooth(88, 205, h + n * 150 - 46 * west);
+    const low = (1 - smooth(88, 205, h + n * 150 - 46 * west)) * (1 - 0.88 * headland(x, z));
     const kipuka = 1 - smooth(20, 52, boxGap(x, z, 128, 706, 14, 44) + n * 60);
 
-    return @max(@max(@max(west, ring), north) * low * smooth(3, 10, h), kipuka * smooth(2, 5, h)) * (1 - oldLava(x, z)) * (1 - lava.heat(x, z)) * (1 - ashfall(x, z));
+    const seat = 1 - smooth(11, 24, hypot(x - 349, z - 286) + n * 26);
+
+    return @max(@max(@max(@max(west, ring), north) * low * smooth(3, 10, h), kipuka * smooth(2, 5, h)) * (1 - oldLava(x, z)), seat) * (1 - lava.heat(x, z)) * (1 - ashfall(x, z));
+}
+
+pub fn shoulders(x: f32, z: f32) f32 {
+    const r = hypot(x - cone.x, z - cone.z);
+
+    if (r < 190 or r > 760) return 0;
+
+    const h = height(x, z);
+    const n = fbm(x * 0.013 + 51, z * 0.013 + 7) - 0.47;
+    const fine = fbm(x * 0.06 - 8, z * 0.06 + 33) - 0.47;
+    const climb = 1 - smooth(150, 330, h + n * 260);
+    const ridge = smooth(0.14, 0.56, crease(x, z) + n * 0.7 + fine * 0.9);
+
+    return climb * ridge * smooth(14, 60, h) * smooth(60, 170, lava.channel(x, z) + n * 90) * (1 - oldLava(x, z)) * (1 - ashfall(x, z)) * (1 - tea(x, z)) * 0.92;
 }
 
 pub fn forest(x: f32, z: f32) f32 {
@@ -604,5 +682,5 @@ pub fn forest(x: f32, z: f32) f32 {
     const n = fbm(x * 0.0074 + 88, z * 0.0074 + 219) - 0.47;
     const open = smooth(0, 14, roads.distance(x, z) - 6);
 
-    return smooth(0.50, 0.80, lush(x, z) + n * 0.95) * (1 - padMask(x, z)) * open * (1 - smooth(0, 0.2, tea(x, z))) * (1 - smooth(0, 0.3, town(x, z)));
+    return smooth(0.50, 0.80, lush(x, z) + n * 0.95) * smooth(14, 34, h + n * 22) * (1 - headland(x, z)) * (1 - padMask(x, z)) * open * (1 - smooth(0, 0.2, tea(x, z))) * (1 - smooth(0, 0.3, town(x, z))) * smooth(24, 40, hypot(x - 354, z - 276));
 }

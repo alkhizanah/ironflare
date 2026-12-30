@@ -9,18 +9,18 @@ const parry = @import("parry.zig");
 const tennis = @import("tennis.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const jetmode = @import("jetmode.zig");
 const battle = @import("battle.zig");
 const dronemode = @import("dronemode.zig");
 const bench = @import("bench.zig");
 const touch = @import("touch.zig");
 const art = @import("touchart.zig");
 const frame = @import("frame.zig");
-const slant = @import("slant.zig");
 const pointshud = @import("pointshud.zig");
 
 const Game = game_mod.Game;
 
-pub const Set = enum(u3) { combat, car, bike, tennis };
+pub const Set = enum(u3) { combat, car, bike, tennis, jet };
 
 const delay: f32 = 0.8;
 const life: f32 = 18;
@@ -56,6 +56,11 @@ const pages = std.EnumArray(Set, Page).init(.{
         .pad = &.{ .{ .key = "LS", .action = "Steer" }, .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X", .action = "Spin" }, .{ .key = "RT", .action = "Shoot" } },
         .taps = &.{ .{ .press = .stick, .action = "Steer" }, tap(.gas, .gas, "Gas"), tap(.boost, .boost, "Nitro"), .{ .press = .{ .word = "360" }, .action = "Spin" }, tap(.fire, .fire, "Shoot") },
     },
+    .jet = .{
+        .keys = &.{ .{ .key = "Mouse", .action = "Point to fly" }, .{ .key = "A D", .action = "Turn" }, .{ .key = "Space Ctrl", .action = "Up, down" }, .{ .key = "W S", .action = "Fast, slow" }, .{ .key = "LMB", .action = "Gun" }, .{ .key = "RMB", .action = "Missile" }, .{ .key = "X", .action = "Flares" } },
+        .pad = &.{ .{ .key = "LS", .action = "Fly" }, .{ .key = "RT LT", .action = "Fast, slow" }, .{ .key = "RB", .action = "Gun" }, .{ .key = "LB", .action = "Missile" }, .{ .key = "X", .action = "Flares" } },
+        .taps = &.{ .{ .press = .stick, .action = "Fly" }, tap(.boost, .boost, "Fast"), tap(.jet_descend, .brake, "Slow"), tap(.fire, .fire, "Gun"), tap(.aim, .missile, "Missile"), tap(.jet_ascend, .rocket_down, "Flares") },
+    },
     .bike = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "LMB RMB", .action = "Attack" }, .{ .key = "E", .action = "Kick" }, .{ .key = "Q", .action = "Grab" } },
         .pad = &.{ .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X Y", .action = "Attack" }, .{ .key = "B", .action = "Kick" }, .{ .key = "RT", .action = "Grab" } },
@@ -82,7 +87,9 @@ fn wanted(g: *const Game) ?Set {
         return if (g.vehicles[shared.race.player_slot].twoWheeled()) .bike else .car;
     }
 
-    if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active or battle.active()) return null;
+    if (jetmode.active) return if (jetmode.fight.over) null else .jet;
+
+    if (g.dead > 0 or driving.driving() or air.flying() or dronemode.active or battle.active() or @import("swordmode.zig").active()) return null;
 
     return if (tennis.active()) .tennis else .combat;
 }
@@ -155,6 +162,8 @@ pub fn update(g: *const Game, playing: bool, pad: ?c_int, dt: f32) bool {
 
 fn rows(page: Page, pad: bool) []const Row {
     const all = if (pad) page.pad else page.keys;
+
+    if (current == .jet and !pad and !settings.mouse_jet) return all[1..];
 
     return if (current == .combat and !parry.listed()) all[0 .. all.len - 1] else all;
 }
@@ -266,11 +275,7 @@ pub fn draw(g: *const Game, pad: bool) void {
 
     if (touching) art.prepare(l.unit);
 
-    frame.framed(r, 11 * s, @max(1.5, 2 * s), theme.fade(kit.cream, a), theme.fade(kit.navy, 0.94 * a));
-
-    for ([_]f32{ 34, 20 }) |in| frame.slash(r.x + r.width - in * s, r.y + s, 8 * s, 7 * s, -6 * s, theme.fade(kit.yellow, a));
-
-    for ([_]f32{ 12, 24 }) |from| frame.slash(r.x + from * s, r.y + r.height - 8 * s, 8 * s, 7 * s, 6 * s, theme.fade(kit.yellow, a));
+    frame.card(r, s, a);
 
     if (touching) {
         for (page.taps) |t| {
@@ -299,8 +304,8 @@ pub fn draw(g: *const Game, pad: bool) void {
     const button: rl.Rectangle = .{ .x = x, .y = r.y + inside, .width = r.x + r.width - @round(edge * k) - x, .height = key_h };
     const at = button.x + @round(inside * 1.5 * k);
 
-    slant.fill(frame.chamfer(frame.leaning(button, key_h * 0.28), @splat(notch(key_h))), .solid(theme.fade(kit.yellow, a)));
-    frame.cut(.{ .x = at, .y = button.y + @round(4 * k), .width = dw, .height = key_h - @round(8 * k) }, notch(key_h), theme.fade(theme.mix(kit.yellow, kit.navy, 0.5), a));
+    frame.controlFace(button, s, true, false, a);
+    frame.cut(.{ .x = at, .y = button.y + @round(4 * k), .width = dw, .height = key_h - @round(8 * k) }, notch(key_h), theme.fade(kit.dusk, a));
     theme.centerInk(theme.bold, done, at + dw / 2, mid, key_px * k, theme.fade(kit.cream, a));
-    frame.slanted(theme.bold, label, at + dw + @round(after * k), mid, theme.capHeight(theme.bold, text * k), label_w * k + 1, theme.fade(kit.navy, a));
+    frame.slanted(theme.bold, label, at + dw + @round(after * k), mid, theme.capHeight(theme.bold, text * k), label_w * k + 1, theme.fade(kit.dusk, a));
 }

@@ -22,7 +22,7 @@ pub fn build(b: *std.Build) void {
 
     const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
 
-    addServer(b, if (optimize == .debug) .debug else .safe);
+    addServer(b, if (optimize == .debug) .debug else .safe, release_number != 0);
 
     if (b.option(bool, "android", "Build a signed arm64 Android APK into zig-out/ironflare.apk") orelse false) {
         buildAndroid(b, optimize, release_number);
@@ -198,7 +198,7 @@ fn addZstd(b: *std.Build, m: *std.Build.Module) void {
     });
 }
 
-fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
+fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode, shipping: bool) void {
     const arm = serverExe(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl }), optimize);
     const local = serverExe(b, b.resolveTargetQuery(.{ .abi = .musl }), optimize);
 
@@ -209,18 +209,21 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/net.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const login_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/login.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const profile_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/profile.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const race_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -241,6 +244,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .root_source_file = b.path("src/shared/botmind.zig"),
         .target = b.graph.host,
         .optimize = .debug,
+        .link_libc = true,
     }) });
 
     const parry_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -270,7 +274,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .target = b.graph.host,
         .optimize = .debug,
         .link_libc = true,
-    }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows", "a room opens only" } });
+    }), .filters = &.{ "rules round trip", "ranked rules", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "moves held up", "the least ranked time", "local player always", "smoothing hides", "extrapolation follows", "a room opens only" } });
 
     const jetroom_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/jetroom.zig"),
@@ -329,6 +333,31 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     const sim_tests = b.addTest(.{ .root_module = sim_mod, .filters = &.{"bot sim"} });
 
     b.step("botsim", "Run the headless bot match simulation (set DF_BOTSIM to seconds per map)").dependOn(&b.addRunArtifact(sim_tests).step);
+
+    const vis_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/client/vishash.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = sim_shared }},
+    }) });
+
+    const vis_run = b.addRunArtifact(vis_tests);
+
+    b.step("test-visibility", "Check that every map's visibility files match the map").dependOn(&vis_run.step);
+
+    if (shipping and b.graph.host.result.cpu.arch == .x86_64) b.getInstallStep().dependOn(&vis_run.step);
+
+    const survival_shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/robots.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .link_libc = true,
+    });
+    const test_survival = b.step("test-survival", "Run the Survival and robot tests (shared and server)");
+
+    test_survival.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = survival_shared, .filters = &.{"robot"} })).step);
+    test_survival.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sim_mod, .filters = &.{ "survival room", "robots spawn" } })).step);
     const test_net = b.step("test-net", "Run netcode tests");
 
     test_net.dependOn(&b.addRunArtifact(shared_tests).step);
@@ -365,7 +394,7 @@ const hangar_assets = blk: {
 
     break :blk out;
 };
-const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars", "supply" } ++ hangar_assets;
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars", "supply", "sword" } ++ hangar_assets;
 
 fn packMode(b: *std.Build, release: bool) []const u8 {
     const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse true;
@@ -417,17 +446,24 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
         // The sandstone scans are inputs to the offline Frontier terrain generators.
         _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{
             .exclude_extensions = if (std.mem.eql(u8, name, "textures"))
-                &.{ "rock_sandstone_a.jpg", "rock_sandstone_n.jpg" }
+                &.{ "rock_sandstone_a.jpg", "rock_sandstone_n.jpg", if (std.mem.eql(u8, platform, "android")) "blast.bc7" else "blast.etc" }
+            else if (std.mem.eql(u8, name, "supply"))
+                (if (std.mem.eql(u8, platform, "android")) &.{ ".pc.glb", ".pc.jpg" } else &.{".etc"})
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "cars"))
                 &.{".pc.glb"}
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "props"))
-                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.impostor.glb", ".hd.lods" }
+                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.impostor.glb", ".hd.lods", "neon/layers.hd.jpg", "neon/layers.relief.hd.jpg", "neon/layers.glow.png", "neon/fine.bin" }
+            else if (std.mem.eql(u8, name, "props"))
+                &.{"neon/layers.etc"}
             else
                 &.{},
         });
     }
 
-    if (!std.mem.eql(u8, platform, "android")) _ = staged.addCopyDirectory(b.path("src/client/assets/flora"), "flora", .{});
+    if (!std.mem.eql(u8, platform, "android")) {
+        _ = staged.addCopyDirectory(b.path("src/client/assets/flora"), "flora", .{});
+        _ = staged.addCopyDirectory(b.path("src/client/assets/peaks"), "peaks", .{});
+    }
 
     _ = staged.addCopyDirectory(b.path("src/client/assets/air/duskwing"), "air/duskwing", .{ .exclude_extensions = &.{ "gear.glb", "gear.m1.etc" } });
 

@@ -1,7 +1,12 @@
 const std = @import("std");
 const pvs = @import("pvs.zig");
+const ridgeline = @import("ridgeline.zig");
 const track = @import("track.zig");
 const bigground = @import("bigground.zig");
+const deepwater = @import("deepwater.zig");
+const neoncity = @import("neoncity.zig");
+const farshore = @import("farshore.zig");
+const camphills = @import("camphills.zig");
 const isleforest = @import("isleforest.zig");
 const isleturf = @import("isleturf.zig");
 const raceside = @import("raceside.zig");
@@ -11,6 +16,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
+const gpuparts = @import("gpuparts.zig");
 const mesh = @import("mesh.zig");
 const ui = @import("ui.zig");
 const game_mod = @import("game.zig");
@@ -30,6 +36,7 @@ const groundbake = @import("groundbake.zig");
 
 var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
+const buggy = @import("buggy.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
@@ -40,6 +47,7 @@ const feel = @import("feel.zig");
 const parry = @import("parry.zig");
 const racket = @import("racket.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
 const reload = @import("reload.zig");
 const energy = @import("energy.zig");
 const sniper = @import("sniper.zig");
@@ -597,6 +605,7 @@ pub const CarrySockets = struct {
     left_palm: vmhands.Palm,
     upright: bool,
     stock: ?Vec3,
+    sight: Vec3,
 };
 
 const palm_seat: Vec3 = .{ .y = -0.055, .z = 0.02 };
@@ -643,7 +652,16 @@ pub fn carrySockets(arts: *const [weapons.count]gunart.Art, weapon: u8) CarrySoc
         .left_palm = carryPalm(left, fore_rake),
         .upright = h.vertical or class == .pistol,
         .stock = arts[weapon].stock,
+        .sight = sightLine(arts[weapon]),
     };
+}
+
+fn sightLine(art: gunart.Art) Vec3 {
+    if (art.irons) |irons| return irons.rear;
+
+    if (art.optic) |o| if (o.kind != gunart.none) return .{ .y = o.eye, .z = gunart.eyepiece(o) };
+
+    return .{ .y = art.top, .z = if (art.box) |box| box.max.z * 0.3 else 0 };
 }
 
 pub const CarryReload = struct { hand: Vec3, weight: f32 };
@@ -654,6 +672,15 @@ pub fn carryReload(g: *const Game, art: gunart.Art) ?CarryReload {
     const spec = a.spec();
     const kind = reload.kind(spec, art.mag != null);
     const p = cellPose(a.current().weapon, art, t) orelse reload.sample(kind, t, g.feel.reload_empty, spec.mag -| a.current().mag);
+    const hand = reloadAnchor(kind, art, spec).add(p.item).add(.{ .x = -0.047, .y = -0.039, .z = 0.026 });
+
+    return .{ .hand = hand, .weight = p.hand };
+}
+
+pub fn othersReload(weapon: u8, art: gunart.Art, t: f32) CarryReload {
+    const spec = weapons.specs[weapon];
+    const kind = reload.kind(spec, art.mag != null);
+    const p = cellPose(weapon, art, t) orelse reload.sample(kind, t, false, spec.mag);
     const hand = reloadAnchor(kind, art, spec).add(p.item).add(.{ .x = -0.047, .y = -0.039, .z = 0.026 });
 
     return .{ .hand = hand, .weight = p.hand };
@@ -1404,6 +1431,42 @@ fn basisPoint(basis: Basis, delta: Vec3) Vec3 {
     return .{ .x = delta.dot(basis.x), .y = delta.dot(basis.y), .z = delta.dot(basis.z) };
 }
 
+fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
+    const fx = @import("swordfx.zig");
+    const slot = swordmode.you;
+    const b = fx.displayBlade(g, slot) orelse return;
+    const axis = b.tip.sub(b.hilt).normalize();
+    const z = axis.neg();
+    const wrist = vmhands.wristAxis(.fist_r);
+    // Parallel transport the wrist instead of projecting a fixed pole.
+    // Projecting it through the blade direction flips the forearm on a cut.
+    const swing = axis.add(v.up).scale(1 / (1 + axis.dot(v.up)));
+    const back = v.forward.neg().add(v.right.scale(0.38));
+    const out = back.sub(swing.scale(back.dot(axis))).normalize();
+    const y = out.scale(wrist.y).add(z.cross(out).scale(wrist.x)).normalize();
+    const basis: Basis = .{ .x = y.cross(z), .y = y, .z = z };
+    r.setSurface(.{ .roughness = 0.9 });
+    // Keep the local grip and blade in front of close shields, preserving
+    // depth between the fingers, the guard and the weapon itself.
+    const depth = @import("glproc.zig").depthRange;
+    depth(0, 0.94);
+    defer depth(0, 1);
+    _ = viewHand(r, v, .fist_r, b.hilt, basis);
+    if (b.shield == null) {
+        const hand = b.hilt.sub(axis.scale(0.13));
+        const palm = v.forward.add(v.right.scale(0.92));
+        const side = palm.sub(swing.scale(palm.dot(axis))).normalize();
+        _ = viewHand(r, v, .vgrip_l, hand, .{ .x = side.cross(axis), .y = axis, .z = side.neg() });
+    }
+    const maps_on = r.gun_mr;
+    r.forged_metal = true;
+    defer r.forged_metal = false;
+    if (!maps_on) r.gunMaps(true);
+    defer if (!maps_on) r.gunMaps(false);
+    _ = fx.drawSword(r, slot, b.hilt, b.tip, b.edge);
+    if (b.shield) |shield| fx.drawShield(r, slot, shield.at, shield.face, shield.up);
+}
+
 fn viewHand(r: *gfx.Renderer, v: View, hand: vmhands.Pose, origin: Vec3, basis: Basis) bool {
     return viewHandWithStance(r, v, hand, origin, basis, 0, 0);
 }
@@ -1715,6 +1778,7 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
 fn drawChunks(r: *gfx.Renderer, v: View) void {
     if (track.active()) return track.draw(r, v.eye);
     if (bigground.active()) return bigground.draw(r, v.eye);
+    if (neoncity.active()) return neoncity.draw(r, v.eye);
 
     const fwd = Vec3{ .x = v.forward.x, .z = v.forward.z };
     const flen = fwd.length();
@@ -1722,6 +1786,9 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     const shadow = r.phase == .shadow;
     const visibility = if (shadow) pvs.View{} else pvs.fromEye(v.eye);
     const test_ridges = !shadow and propart.use_ridge and gfx.matchesCullEye(v.eye);
+    const hills = !shadow and ridgeline.active();
+
+    if (hills) ridgeline.look(v.eye);
 
     const Entry = struct {
         key: f32,
@@ -1752,7 +1819,8 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         // Reject empty terrain-only chunks before sorting. The coarse
         // sphere also covers tall structures and extends beyond the mesh.
         const hi = dist < chunk_near + c.r and c.hi.triangleCount > 0;
-        const ground_visible = on(4096) and (if (hi) gfx.boxVisible(c.hi_bounds) else c.lo.triangleCount > 0 and gfx.boxVisible(c.lo_bounds));
+        const land = if (hi) c.hi_bounds else c.lo_bounds;
+        const ground_visible = on(4096) and (hi or c.lo.triangleCount > 0) and gfx.boxVisible(land) and !(hills and ridgeline.hides(land));
         if (!ground_visible and (c.things_n == 0 or dist >= chunk_things + c.r)) continue;
 
         order[n] = .{ .key = key, .dist = dist, .index = @intCast(i), .ground_visible = ground_visible };
@@ -1784,7 +1852,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         // Populate depth before shading the terrain it covers. Paint and
         // roadside details keep their normal ordering after the terrain.
         const draw_things = c.things_n > 0 and dist < chunk_things + c.r;
-        const road_first = assets.mobile and !shadow and draw_things and c.road_surface;
+        const road_first = !shadow and draw_things and c.road_surface;
         if (road_first and gfx.boxVisible(c.things_bounds[0]) and !(behind_ridge and propart.ridgeHidesBox(v.eye, c.things_bounds[0]))) {
             if (!deco) {
                 r.setDeco(true);
@@ -1810,7 +1878,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
             if (draw_things) {
                 const first: usize = @intFromBool(road_first);
                 for (c.things[first..c.things_n], c.things_bounds[first..c.things_n], first..) |m, piece, i| {
-                    if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece))) continue;
+                    if (!gfx.boxVisible(piece) or (behind_ridge and propart.ridgeHidesBox(v.eye, piece)) or (hills and ridgeline.hides(piece))) continue;
 
                     if (!deco) {
                         r.setDeco(true);
@@ -2045,7 +2113,7 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.setDeco(true);
 
-    if (on(16)) {
+    if (on(16) and !neoncity.active()) {
         r.draw(set.world, mesh.identity, true);
 
         for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
@@ -2065,12 +2133,21 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
 
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    deepwater.drop();
     drawBackdrop(r, set.backdrop);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
 }
 
 fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
+    if (shared.terrain.current == .neon_race) {
+        if (on(1)) r.drawSky();
+        if (on(256) and r.phase != .shadow) @import("skyline.zig").draw(r, gfx.cullEye());
+        return;
+    }
+
+    if (neoncity.active()) return neoncity.backdrop(r, gfx.cullEye());
+
     if (shared.terrain.sea() == null) {
         if (on(256)) r.draw(backdrop, mesh.identity, false);
         if (on(1)) r.drawSky();
@@ -2078,6 +2155,8 @@ fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
     }
 
     if (bigground.active() and r.phase != .shadow) return bigground.backdrop(r, gfx.cullEye(), on(1), on(256));
+    if (on(256)) farshore.draw(r);
+    if (on(256)) camphills.draw(r);
     if (on(1)) r.drawSky();
     if (!on(256) or r.phase == .shadow) return;
 
@@ -2087,7 +2166,7 @@ fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
     r.blend(true);
     rlgl.rlDisableDepthMask();
     rlgl.rlDisableBackfaceCulling();
-    r.draw(backdrop, mesh.identity, false);
+    if (deepwater.on()) r.drawOpenSea(backdrop, mesh.identity) else r.draw(backdrop, mesh.identity, false);
     rlgl.rlEnableBackfaceCulling();
     rlgl.rlEnableDepthMask();
     r.blend(false);
@@ -2149,6 +2228,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
     for (g.vehicles[0..shared.race.racer_count], 0..) |raw, i| {
         const car = raw.eased(alpha);
         const two = car.twoWheeled();
+        const airy = two or buggy.is(car.kind);
 
         if (two and brawl.tumbles[i].active) {
             const t = brawl.tumbles[i];
@@ -2173,7 +2253,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         const f = brawl.fighter(i);
         const lean = brawl.riderLean(i, alpha);
         const gap = car.pos.sub(eye).length();
-        const limit: f32 = if (r.phase == .shadow) 30 else if (two or lean > 0.05) 90 else 30;
+        const limit: f32 = if (r.phase == .shadow) 30 else if (airy or lean > 0.05) 90 else 30;
 
         if (gap > limit or (r.phase == .shadow and !gfx.inDynamic(car.pos, 4))) continue;
 
@@ -2181,14 +2261,14 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
 
         const basis = vehicleart.bodyBasis(car);
 
-        if (!two and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
+        if (!airy and lean <= 0.01 and gap > 9 and car.pos.sub(eye).dot(basis.z) > gap * 0.94) continue;
 
         var seat_at = driving.riderPoint(car, alpha, 0, basis);
         var body = basis;
         var brace: f32 = 0;
         var aim: ?Vec3 = null;
 
-        if (!two and lean > 0.01) {
+        if (!airy and lean > 0.01) {
             const dir = shared.math.lookDir(car.yaw + f.aim_yaw, f.aim_pitch);
             const pose = leanOut(cars, car, basis, seat_at, 0, lean, dir);
 
@@ -2197,6 +2277,8 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
             brace = pose.brace;
 
             if (lean > 0.3) aim = dir;
+        } else if (airy and !two and lean > 0.3) {
+            aim = shared.math.lookDir(car.yaw + f.aim_yaw, f.aim_pitch);
         }
 
         nitro.pose(car, alpha, &seat_at, &body);
@@ -2251,7 +2333,8 @@ fn selfOf(g: *const Game) ?game_mod.Bot {
         .prev = g.prev_pos,
         .yaw = g.yaw + self_turn,
         .pitch = g.pitch + g.recoil,
-        .weapon = a.current().weapon,
+        .weapon = if (swordmode.active()) swordmode.weapon(swordmode.you) else a.current().weapon,
+        .dead = if (swordmode.active()) swordmode.fallen(swordmode.you) else -1,
         .turn = a.turn,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,
@@ -2280,6 +2363,8 @@ fn mark(i: usize) void {
 
     part_t = now;
     part_tris_at = gfx.draw_tris;
+
+    if (i > 0 and i < 7) gpuparts.cut(([7]gpuparts.Part{ .start, .world, .props, .forest, .cars, .soldiers, .effects })[i]);
 }
 
 fn riderHidden(r: *const gfx.Renderer, car: shared.vehicle.Vehicle, eye: Vec3, racing: bool) bool {
@@ -2321,6 +2406,7 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
     vehicleart.soft_on = on(2048);
 
     if (r.phase == .main) vehicleart.rank(&g.vehicles);
+    if (r.phase == .main and ridgeline.active()) ridgeline.look(v.eye);
 
     const cars_from = gfx.draw_tris;
 
@@ -2343,13 +2429,18 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
 
         if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
 
+        if (dist > 40 and r.phase == .main and ridgeline.active() and ridgeline.buries(car.pos.add(.{ .y = 1 }), 4)) continue;
+
         if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
 
         vehicleart.draw_slot = car_i;
+        r.standAt(car.pos.add(.{ .y = 1 }));
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
         vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
         @import("carguns.zig").draw(r, car, car_i, g.accumulator / movement.dt, dist);
     }
+
+    @import("wreckparts.zig").draw(r, cars, v.eye, g.accumulator / movement.dt);
 
     if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
 }
@@ -2369,8 +2460,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     // On mobile the opaque foreground can reject covered scene fragments
     // in the same depth attachment. Keep blended effects after the world.
     const handheld = !casting and !dronemode.active and !driving.driving() and !air.flying() and
-        !clean_shot and on(64) and g.scopeCover() < 1 and !third;
-    const early = assets.mobile and gfx.combatMap() and r.phase == .main and
+        !clean_shot and on(64) and g.scopeCover() < 1 and !third and !swordmode.active();
+    const early = (gfx.combatMap() or !assets.mobile and bigground.active()) and !gpuparts.plain() and r.phase == .main and
         !r.in_post and !g.racing and handheld and !aimdebug.on and g.arsenal.spec().class != .launcher;
     var pending_flash: ?Vec3 = null;
     if (early) {
@@ -2384,8 +2475,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     // Only the opaque cars write depth here. Contact shadows and windows
     // still need the world underneath, and keep their usual late pass.
     var panes: vehicleart.Panes = .{};
-    const early_cars = assets.mobile and g.racing and r.phase == .main and
-        (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
+    const early_cars = g.racing and r.phase == .main and
+        (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race or shared.terrain.current == .neon_race);
     if (early_cars) {
         r.setDetailMode(0);
         r.setSurface(.{ .roughness = 0.5 });
@@ -2396,7 +2487,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     }
     propart.beginRidge(g.racing and r.phase == .main and !r.skip and on(2) and gfx.matchesCullEye(v.eye) and !rlgl.rlIsStereoRenderEnabled());
     defer propart.use_ridge = false;
-    const props_after_ground = assets.mobile and g.racing and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race);
+    const props_after_ground = assets.mobile and g.racing and (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race or shared.terrain.current == .neon_race);
 
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
@@ -2420,7 +2511,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const crowns_late = crowns and assets.mobile and !casting and isleforest.behind(v.eye);
     if (crowns and !crowns_late) isleforest.draw(r, v.eye, scenery);
     if (crowns and !casting) @import("flora.zig").draw(r, v.eye);
-    if (crowns and !casting) @import("blades.zig").draw(r, v.eye);
+    if (on(8) and !casting) @import("blades.zig").draw(r, v.eye);
     if (on(8)) if (bigground.active()) isleturf.draw(r, v.eye) else cover.draw(r, v.eye);
     if (on(8)) raceside.draw(r, v.eye);
     mark(3);
@@ -2428,9 +2519,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.setDeco(true);
 
-    if (on(16) and !casting) r.draw(models.world, mesh.identity, true);
+    if (on(16) and !casting and !neoncity.active()) r.draw(models.world, mesh.identity, true);
 
-    if (!casting) {
+    if (!casting and !neoncity.active()) {
         for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
     }
 
@@ -2526,13 +2617,15 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         var body = basis;
         var brace: f32 = 0;
 
-        if (g.racing and driving.lean > 0.01 and !car.twoWheeled()) {
+        const leaning = driving.lean > 0.01 and !car.twoWheeled() and !buggy.is(car.kind);
+
+        if (g.racing and leaning) {
             const pose = leanOut(cars, car, basis, seat_at, driving.place, driving.lean, rider_aim);
 
             seat_at = pose.seat;
             body = pose.body;
             brace = pose.brace;
-        } else if (driving.lean > 0.01 and !car.twoWheeled()) {
+        } else if (leaning) {
             const k = driving.lean;
             const k2 = k * k * (3 - 2 * k);
             const side = driving.windowSide(driving.place);
@@ -2601,9 +2694,10 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setSurface(.{ .roughness = 0.7 });
     mark(4);
     if (r.phase == .main) fx_mod.resetJetpacks();
-    const show_self = thirdcam.visible(view.shoulder_distance);
+    const show_self = thirdcam.visible(view.shoulder_distance) or (casting and swordmode.firstPerson());
     if (r.phase == .main) own_muzzle = null;
     if (on(32)) drawSoldiers(r, rig, kit, models, arts, g, v.eye, selfOf(g), show_self, view.shoulderWeaponAim());
+    if (r.phase == .main and swordmode.firstPerson() and !clean_shot and on(64)) swordHands(r, g, view);
     if (r.phase == .main) feel.body_muzzle = if (own_muzzle) |m| m.sub(view.eye) else null;
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
@@ -2624,8 +2718,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
     if (casting) return;
+    if (r.phase == .main) deepwater.capture();
     drawBackdrop(r, models.backdrop);
+    gpuparts.cut(.backdrop);
     scenery.drawGlass(r, v.eye, v.forward);
+    neoncity.glow(r, v.eye);
 
     if (fx_state == null) fx_state = fx_mod.Fx.init();
 
@@ -2640,6 +2737,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (r.phase != .shadow and r.environment.rain > 0) @import("rain.zig").draw(v.eye, g.time);
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
+    @import("swordfx.zig").draw(r, g, .{ .eye = v.eye, .right = v.right, .up = v.up, .forward = v.forward });
 
     if (r.phase == .main) vehicleart.flushGlows(r);
 
@@ -2706,6 +2804,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
     var pending_flash: ?Vec3 = null;
     gfx.vm_hip = 1 - g.ads;
     r.clearDepth();
+    r.standAt(v.eye);
     r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
     r.setSurface(.{ .roughness = 0.53, .metallic = 0.10 });
 

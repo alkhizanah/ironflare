@@ -1,0 +1,13 @@
+Model Information:
+* title:	RED VORTEX – Premium Hypercar | Animated 3D Mode
+* source:	https://sketchfab.com/3d-models/red-vortex-premium-hypercar-animated-3d-mode-b309fd3321104879b353ab3ffe66baf2
+* author:	Arif | 3D Assets (https://sketchfab.com/arifxten3d)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "RED VORTEX – Premium Hypercar | Animated 3D Mode" (https://sketchfab.com/3d-models/red-vortex-premium-hypercar-animated-3d-mode-b309fd3321104879b353ab3ffe66baf2) by Arif | 3D Assets (https://sketchfab.com/arifxten3d) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Changes: fewer triangles, lettering, badges and hidden parts removed, merged into the game file layout with contact shading added.

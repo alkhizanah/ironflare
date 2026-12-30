@@ -564,6 +564,11 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     if (rel.len == source.len and ctx.platform == .android and hasPhone(ctx, source)) return;
     if (ctx.platform == .android and std.mem.startsWith(u8, rel, "guns/") and std.mem.endsWith(u8, rel, ".near.glb")) return;
     if (ctx.platform == .android and std.mem.eql(u8, rel, "characters/vmhands.normal.jpg")) return;
+    if (ctx.platform == .android and std.mem.startsWith(u8, rel, "props/undergrowth/")) return;
+    // Android always selects the .ph chain. Later HD levels and their AO
+    // companions can outlive the explicit staging exclusions in build.zig.
+    if (ctx.platform == .android and std.mem.startsWith(u8, rel, "props/") and
+        std.mem.indexOf(u8, std.fs.path.basename(rel), ".hd.") != null) return;
     if (ctx.platform == .android and std.mem.indexOf(u8, std.fs.path.basename(rel), ".pc.") != null and !basaltVariant(rel)) return;
 
     if (ctx.platform == .desktop and std.mem.endsWith(u8, rel, ".short")) return;
@@ -616,11 +621,24 @@ fn phoneName(buf: []u8, source: []const u8) []const u8 {
 }
 
 const plain_props = [_][]const u8{
+    "props/alpine/boulders",
+    "props/alpine/cordwood",
+    "props/alpine/logs",
+    "props/alpine/outcrop",
     "props/alpine/pine",
+    "props/alpine/slab",
     "props/alpine/spruce",
     "props/battle/palm",
+    "props/construction/drums",
+    "props/construction/genset",
+    "props/construction/pallet",
+    "props/construction/pipes",
+    "props/construction/spool",
+    "props/forest/boulder",
     "props/forest/dead",
     "props/forest/oak",
+    "props/islands/barrel",
+    "props/islands/crates",
     "props/islands/cypress",
     "props/islands/lemon",
     "props/islands/olive",

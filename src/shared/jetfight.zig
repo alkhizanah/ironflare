@@ -251,13 +251,16 @@ pub const Fight = struct {
     ground: *const fn (x: f32, z: f32) f32 = seaLevel,
     cloud: *const fn (at: Vec3) f32 = clear,
     trees: ?*const fn (at: Vec3) bool = null,
+    grip: ?*const fn (slot: u8) bool = null,
+    due: ?u8 = null,
 
     pub fn begin(f: *Fight, setup: Setup) void {
         const ground = f.ground;
         const cloud = f.cloud;
         const trees = f.trees;
+        const grip = f.grip;
 
-        f.* = .{ .setup = setup, .dice = (setup.seed *% 2654435769) | 1, .ground = ground, .cloud = cloud, .trees = trees };
+        f.* = .{ .setup = setup, .dice = (setup.seed *% 2654435769) | 1, .ground = ground, .cloud = cloud, .trees = trees, .grip = grip };
 
         const n: usize = @min(@as(usize, setup.per_side), seats / 2);
 
@@ -722,6 +725,14 @@ pub const Fight = struct {
         for (&f.missiles, 0..) |*m, slot| {
             if (!m.active) continue;
 
+            if (f.due == @as(u8, @intCast(slot))) {
+                f.due = null;
+                f.connect(m, @intCast(slot), you);
+
+                continue;
+            }
+
+            const was = m.*;
             var at: ?Vec3 = null;
             var moving: Vec3 = .{};
 
@@ -767,13 +778,25 @@ pub const Fight = struct {
 
                 if (!guided.struck(m.*, o.fly.pos, o.fly.vel(), missile_size, dt)) continue;
 
-                m.active = false;
-                f.emit(.{ .what = .blast, .at = o.fly.pos.lerp(m.pos, 0.3), .vel = o.fly.vel(), .who = @intCast(k), .by = m.owner, .slot = @intCast(slot) });
-                f.hurt(k, missile_hurt, m.owner, false);
+                if (k == you and !f.over and !o.safe() and o.hp <= missile_hurt) if (f.grip) |grip| if (grip(@intCast(slot))) {
+                    m.* = was;
+
+                    return;
+                };
+
+                f.connect(m, @intCast(slot), k);
 
                 break;
             }
         }
+    }
+
+    fn connect(f: *Fight, m: *guided.Missile, slot: u8, k: usize) void {
+        const o = &f.fighters[k];
+
+        m.active = false;
+        f.emit(.{ .what = .blast, .at = o.fly.pos.lerp(m.pos, 0.3), .vel = o.fly.vel(), .who = @intCast(k), .by = m.owner, .slot = slot });
+        f.hurt(k, missile_hurt, m.owner, false);
     }
 
     pub fn hurt(f: *Fight, k: usize, amount: f32, by: u8, bullet: bool) void {
@@ -1029,6 +1052,50 @@ test "only a player's jet close to the ground is stopped by trees" {
         f.step(1.0 / 60.0);
 
         try std.testing.expectEqual(c.alive, p.alive);
+    }
+}
+
+test "a held killing missile does no harm until it is let go, then lands once" {
+    const Hand = struct {
+        var asked: u32 = 0;
+
+        fn hold(_: u8) bool {
+            asked += 1;
+
+            return true;
+        }
+    };
+
+    for ([_]f32{ 40, 100 }) |hp| {
+        var f = Fight{ .grip = Hand.hold };
+
+        f.begin(.{ .per_side = 1, .seed = 3 });
+        Hand.asked = 0;
+
+        const p = &f.fighters[you];
+
+        p.hp = hp;
+        p.since_spawn = 60;
+
+        const spot = p.fly.pos.sub(p.fly.vel().normalize().scale(40));
+
+        f.missiles[2] = guided.launch(.air, spot, p.fly.vel().normalize().scale(700), you + 1, .{ .jet = you });
+        f.missiles[2].lived = 0.5;
+
+        for (0..12) |_| f.chase(1.0 / 60.0);
+
+        if (hp > missile_hurt) {
+            try std.testing.expect(Hand.asked == 0 and p.alive and p.hp == hp - missile_hurt);
+
+            continue;
+        }
+
+        try std.testing.expect(Hand.asked > 0 and p.alive and p.hp == hp and f.missiles[2].active);
+
+        f.due = 2;
+        f.chase(1.0 / 60.0);
+
+        try std.testing.expect(!p.alive and !f.missiles[2].active and f.due == null and p.deaths == 1);
     }
 }
 

@@ -176,6 +176,7 @@ fn crowns(s: Sheet, dim: []u8, litter: []u8) void {
 
         const tree = trees[p.kind];
         const wide = @max(tree.crown.reach * p.scale, 1.2);
+        const wild = if (shared.terrain.current == .battle_island) 0.12 + 0.88 * std.math.clamp(bigground.map().wooded(p.pos.x, p.pos.z) * 1.6 - 0.4, 0, 1) else 1;
         const dark: f32 = switch (tree.form) {
             .palm => 0.22,
             .slim => 0.40,
@@ -194,7 +195,7 @@ fn crowns(s: Sheet, dim: []u8, litter: []u8) void {
                 const ragged = plants.hash(@intCast(i), @intCast(j), 311) - 0.5;
 
                 deepen(&dim[j * s.n + i], (if (@import("flora.zig").off()) dark else dark * 0.5) * fade(0.1, 1.3, gap));
-                deepen(&litter[j * s.n + i], leafy * fade(0.35, 1.3, gap + ragged * 0.5));
+                deepen(&litter[j * s.n + i], leafy * wild * fade(0.35, 1.3, gap + ragged * 0.5));
             }
         }
     }

@@ -1,3 +1,4 @@
+const std = @import("std");
 const api = @import("api.zig");
 const land = @import("battle_island_land.zig");
 const look = @import("battle_island_look.zig");
@@ -17,7 +18,6 @@ const crates = works.crates;
 const hash = @import("battle_plants.zig").hash;
 const lamp = works.lamp;
 const sandbags = works.sandbags;
-const watchtower = works.watchtower;
 const crane = works.crane;
 const tent = works.tent;
 const controlTower = works.controlTower;
@@ -196,8 +196,6 @@ pub fn airfield() void {
     controlTower(-286, 482, 2);
 
     hall(-582, 474, 1, .{ .w = 20, .d = 9, .h = 3.3, .rise = 1.3, .open = 1.3, .mat = .plaster, .color = look.depot, .roof = look.rust, .place = 2 });
-    watchtower(-582, 494, 1, 5, 2);
-    watchtower(-216, 398, 3, 5, 2);
 
     const tone = look.walls[0];
 
@@ -368,8 +366,6 @@ pub fn camp() void {
     for ([_]f32{ -26, 34 }) |z| hall(-342, z, 1, .{ .w = 18, .d = 8.4, .h = 3.3, .rise = 1.3, .open = 1.3, .mat = .plaster, .color = look.depot, .roof = look.rust, .place = 6, .drops = 3 });
 
     hall(-252, -14, 3, .{ .w = 24, .d = 12, .h = 4.4, .rise = 1.8, .open = 2.4, .mat = .corrugated, .color = look.shed, .roof = look.tin, .place = 6, .drops = 4 });
-    watchtower(-350, 54, 1, 5.5, 6);
-    watchtower(-245, -31, 3, 5.5, 6);
     catwalk();
 
     for ([_][4]f32{ .{ -322, 8, -314, 9.2 }, .{ -310, 16, -302, 17.2 }, .{ -296, 6, -288, 7.2 }, .{ -284, 18, -276, 19.2 }, .{ -318, 34, -310, 35.2 }, .{ -290, 36, -282, 37.2 } }) |s| sandbags(s[0], s[1], s[2], s[3]);
@@ -478,18 +474,172 @@ fn catwalk() void {
 }
 
 pub fn lookout() void {
-    bastion(658, -622, 3.6, 7.6);
+    const first = parts.list.items.len;
 
-    const f = at(658, -622, 0);
+    bastion(662, -580, 3.6, 7.6);
+
+    for (parts.list.items[first..]) |*p| p.color = api.mix3(p.color, .{ 190, 172, 140 }, 0.7);
+
+    const f = at(662, -580, 0);
 
     parts.owner += 1;
     f.put(.{ -3.6, -0.4, 3.6 }, .{ 5.8, 7.6, 5.2 }, .stone, look.plinth, .{ .shape = .steps, .rise = .neg_x });
     f.drop(0, 7.66, 0, 7);
 
-    _ = houses.raise(.{ .x = 620, .z = -618, .q = 0, .w = 9, .d = 8, .floors = 1, .roof = .gable, .wall = 1, .shutter = 0, .place = 7, .seed = 0x100c }, 1);
+    _ = houses.raise(.{ .x = 628, .z = -624, .q = 0, .w = 9, .d = 8, .floors = 1, .roof = .gable, .wall = 1, .shutter = 0, .place = 7, .seed = 0x100c }, 1);
 
-    sandbags(634, -634, 646, -632.8);
-    watchtower(616, -584, 1, 5, 7);
+    sandbags(642, -640, 654, -638.8);
+}
+
+const linepaint = [3]f32{ 206, 203, 192 };
+
+fn stripe(x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const y = land.runway_pad.y;
+
+    parts.add(.{ .shape = .box, .min = .{ .x = x0, .y = y - 0.1, .z = z0 }, .max = .{ .x = x1, .y = y + 0.025, .z = z1 }, .rise = .pos_x, .mat = .trim, .color = linepaint, .solid = false, .fine = false, .inside = false, .far = false });
+}
+
+fn threshold() void {
+    const run = @import("battle_island_places.zig").runway;
+
+    parts.owner += 1;
+
+    for ([_]f32{ -1, 1 }) |end| {
+        const tip = run.x + end * (run.length / 2 - 7);
+
+        for ([_]f32{ -1, 1 }) |hand| {
+            for (0..4) |i| {
+                const mid = run.z + hand * (4.4 + 4.1 * @as(f32, @floatFromInt(i)));
+
+                stripe(@min(tip, tip - end * 27), mid - 1.15, @max(tip, tip - end * 27), mid + 1.15);
+            }
+
+            const aim = run.x + end * (run.length / 2 - 92);
+
+            stripe(@min(aim, aim - end * 30), run.z + hand * 8.5 - 2, @max(aim, aim - end * 30), run.z + hand * 8.5 + 2);
+        }
+    }
+
+    for (0..14) |i| {
+        const x = run.x - 292 + 44 * @as(f32, @floatFromInt(i));
+
+        stripe(x, run.z - 0.45, x + 22, run.z + 0.45);
+    }
+}
+
+fn post(x: f32, z: f32, wide: f32, tall: f32, color: [3]f32, mat: parts.Mat) void {
+    const f = Frame{ .x = x, .z = z, .y = land.height(x, z) };
+
+    f.put(.{ -wide, -0.4, -wide }, .{ wide, tall, wide }, mat, color, parts.deco);
+}
+
+fn cabin(x: f32, z: f32, q: u2) void {
+    const f = Frame{ .x = x, .z = z, .y = land.height(x, z), .q = q };
+    const wall = [3]f32{ 172, 160, 140 };
+
+    if (houses.covered(x, z, 5)) return;
+
+    houses.claim(x, z, q, 5, 5);
+    parts.owner += 1;
+    f.put(.{ -2.3, -1.4, -2.1 }, .{ 2.3, 2.7, 2.1 }, .stone, wall, .{});
+    f.put(.{ -2.5, 2.7, -2.3 }, .{ 2.5, 2.95, 2.3 }, .screed, .{ 158, 150, 134 }, .{});
+    f.put(.{ -0.5, 0, 2.1 }, .{ 0.5, 2, 2.14 }, .dark, .{ 40, 36, 32 }, .{ .solid = false });
+    f.put(.{ -0.65, 2, 2.1 }, .{ 0.65, 2.18, 2.2 }, .wood, look.pole, .{ .solid = false });
+    f.put(.{ -2.34, 1.2, -0.4 }, .{ -2.3, 1.9, 0.4 }, .dark, .{ 40, 36, 32 }, .{ .solid = false });
+    f.put(.{ -2.3, -1.4, -2.1 }, .{ 2.3, 2.9, 2.1 }, .stone, wall, parts.distant);
+}
+
+fn landing() void {
+    const f = Frame{ .x = -464, .z = 874, .y = 1.55 };
+
+    parts.owner += 1;
+    houses.claim(-464, 895, 0, 4.2, 44);
+    f.put(.{ -1.6, -0.32, 0 }, .{ 1.6, 0, 40 }, .planks, look.pier, .{});
+    f.put(.{ -1.6, -0.46, 0 }, .{ 1.6, 0, 40 }, .planks, look.pier, parts.distant);
+
+    for (0..8) |i| {
+        const z = 4.2 + @as(f32, @floatFromInt(i)) * 5;
+
+        for ([_]f32{ -1.55, 1.55 }) |x| {
+            const high: f32 = if (i == 6 and x > 0) 5.2 else if (i % 3 == 1) 0.75 else 0.22;
+
+            f.put(.{ x - 0.14, -6, z - 0.14 }, .{ x + 0.14, high, z + 0.14 }, .wood, look.pole, .{});
+        }
+
+        f.put(.{ -1.74, -0.58, z - 0.13 }, .{ 1.74, -0.32, z + 0.13 }, .wood, look.timber, parts.deco);
+    }
+
+    f.put(.{ 0.46, 4.8, 34.12 }, .{ 1.6, 5.02, 34.44 }, .metal, look.iron, parts.deco);
+    f.put(.{ 0.46, 4.5, 34.13 }, .{ 0.79, 4.8, 34.43 }, .metal, look.unit, parts.deco);
+}
+
+fn wreck() void {
+    const f = Frame{ .x = 922, .z = -292, .y = 0, .q = 0 };
+    const burnt = [3]f32{ 52, 47, 44 };
+
+    parts.owner += 1;
+    f.put(.{ -4, -4, -17 }, .{ 4, 2.6, 13 }, .metal, burnt, .{});
+    f.put(.{ -2.8, -4, 13 }, .{ 2.8, 3.1, 17 }, .metal, burnt, .{});
+    f.put(.{ -1.4, -4, 17 }, .{ 1.4, 3.7, 20 }, .metal, look.rust, .{});
+    f.put(.{ -2.9, 2.6, -14 }, .{ 2.9, 6.4, -6 }, .metal, look.iron, .{});
+    f.put(.{ -2.1, 6.4, -12.6 }, .{ 2.1, 8.6, -8 }, .metal, burnt, .{});
+    f.put(.{ -0.16, 8.6, -10.4 }, .{ 0.16, 14.8, -10.1 }, .metal, look.iron, .{ .solid = false });
+    f.put(.{ -3.1, 2.6, 1 }, .{ 3.1, 3.5, 9 }, .metal, look.rust, .{});
+    f.put(.{ -4, -4, -17 }, .{ 4, 2.6, 17 }, .metal, burnt, parts.distant);
+    f.put(.{ -2.9, 2.6, -14 }, .{ 2.9, 8, -6 }, .metal, burnt, parts.distant);
+}
+
+fn verges() void {
+    const roads = @import("battle_island_roads.zig");
+
+    parts.owner += 1;
+
+    for ([_][4]f32{ .{ -597, -207, -611, -243 }, .{ -597, -207, -652, -196 } }) |l| {
+        const long = std.math.hypot(l[2] - l[0], l[3] - l[1]);
+        const n: usize = @intFromFloat(long / 3.1);
+
+        for (0..n + 1) |i| {
+            const t = @as(f32, @floatFromInt(i)) * 3.1 / long;
+            const x = std.math.lerp(l[0], l[2], t);
+            const z = std.math.lerp(l[1], l[3], t);
+
+            if (roads.distance(x, z) > roads.half_width + 1.2) post(x, z, 0.06, 1.15 + 0.12 * hash(@intCast(i), 4, 320), look.pole, .wood);
+        }
+    }
+
+    for (roads.roads) |*road| {
+        if (!road.paved) continue;
+
+        const path = road.points();
+        var owed: f32 = 0;
+
+        for (path[0 .. path.len - 1], path[1..]) |a, b| {
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const long = @sqrt(dx * dx + dz * dz);
+
+            owed += long;
+
+            while (owed >= 11) {
+                owed -= 11;
+
+                const t = 1 - owed / long;
+                const x = a.x + dx * t;
+                const z = a.z + dz * t;
+                const px = -dz / long * (roads.half_width + 0.9);
+                const pz = dx / long * (roads.half_width + 0.9);
+                const left = land.height(x + px * 2.4, z + pz * 2.4);
+                const right = land.height(x - px * 2.4, z - pz * 2.4);
+                const here = land.height(x, z);
+
+                if ((@min(left, right) > here - 1.6 and !(x > 430 and x < 545 and z < -640)) or houses.covered(x, z, 8)) continue;
+
+                const s: f32 = if (left < right) 1 else -1;
+
+                if (roads.distance(x + px * s, z + pz * s) > roads.half_width + 0.5) post(x + px * s, z + pz * s, 0.09, 0.72, linepaint, .trim);
+            }
+        }
+    }
 }
 
 pub fn all() void {
@@ -498,4 +648,10 @@ pub fn all() void {
     fort();
     camp();
     lookout();
+    threshold();
+    verges();
+    wreck();
+    landing();
+    cabin(-262, -704, 3);
+    cabin(-341.5, 726, 2);
 }

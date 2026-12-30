@@ -12,10 +12,30 @@ pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
 pub const Map = enum {
-    town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast,
-    construction, japan, forest, racing, retired_lab, scifi, forest_race,
+    town,
+    desert,
+    valley,
+    islands,
+    facility,
+    conquest,
+    prism,
+    courtyard,
+    alpine,
+    coast,
+    construction,
+    japan,
+    forest,
+    racing,
+    retired_lab,
+    scifi,
+    forest_race,
     desert_race,
-    airspace, battle_island, battle_fjord, battle_volcano,
+    airspace,
+    battle_island,
+    battle_fjord,
+    battle_volcano,
+    neon,
+    neon_race,
 };
 
 const registry = @import("maps/registry.zig");
@@ -27,6 +47,8 @@ test "the retired Lab slot preserves the remaining map IDs" {
     try std.testing.expectEqual(@as(u8, 15), @backingInt(Map.scifi));
     try std.testing.expectEqual(@as(u8, 16), @backingInt(Map.forest_race));
     try std.testing.expectEqual(@as(u8, 17), @backingInt(Map.desert_race));
+    try std.testing.expectEqual(@as(u8, 22), @backingInt(Map.neon));
+    try std.testing.expectEqual(@as(u8, 23), @backingInt(Map.neon_race));
 }
 
 pub const villageMask = islands_map.villageMask;
@@ -617,6 +639,12 @@ pub fn bakeHeights(gpa: std.mem.Allocator) void {
 
     if (current == .town) return;
 
+    bakeWith(gpa, rawHeight);
+}
+
+pub fn bakeWith(gpa: std.mem.Allocator, comptime shape: fn (f32, f32) f32) void {
+    baked_n = 0;
+
     const n: usize = @as(usize, @intFromFloat(@ceil(2 * half / facet))) + 2;
 
     if (baked.len < n * n) {
@@ -629,7 +657,7 @@ pub fn bakeHeights(gpa: std.mem.Allocator) void {
 
     for (0..n) |j| {
         for (0..n) |i| {
-            baked[j * n + i] = rawHeight(@as(f32, @floatFromInt(i)) * facet - half, @as(f32, @floatFromInt(j)) * facet - half);
+            baked[j * n + i] = shape(@as(f32, @floatFromInt(i)) * facet - half, @as(f32, @floatFromInt(j)) * facet - half);
         }
     }
 

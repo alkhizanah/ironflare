@@ -1,11 +1,11 @@
 //! Survival progression and attack pacing are identical in local and hosted runs.
-const std = @import("std");
-const weapons = @import("weapons.zig");
 
 pub const play_byte: u8 = 5;
 pub const slots = @import("net.zig").max_slots;
 pub const first_rest_s: f32 = 3;
 pub const spawn_gap: f32 = 0.7;
+pub const level_rest_s: f32 = 3;
+pub const attack_s: f32 = 1.8;
 pub const max_enemies = 9;
 pub const crew_slots = slots - max_enemies;
 const kills_per_level: u32 = 6;
@@ -40,39 +40,15 @@ pub fn calm(at: u16) f32 {
     return @max(0.8, 1.7 - 0.12 * @as(f32, @floatFromInt(at)));
 }
 
-fn fits(class: weapons.Class, at: u16) bool {
-    return switch (class) {
-        .pistol => true,
-        .smg, .shotgun => at >= 2,
-        .rifle => at >= 3,
-        else => false,
-    };
-}
-
-pub fn weapon(rng: std.Random, at: u16) ?u8 {
-    if (at >= 5) return null;
-
-    var pick: ?u8 = null;
-    var seen: u32 = 0;
-
-    for (weapons.specs, 0..) |spec, i| {
-        if (spec.fire != .hitscan or !fits(spec.class, at)) continue;
-
-        seen += 1;
-
-        if (rng.uintLessThan(u32, seen) == 0) pick = @intCast(i);
-    }
-
-    return pick;
-}
-
 pub const Attackers = struct {
     turn: [slots]f32 = @splat(0),
     pause: [slots]f32 = @splat(0),
+    warn: [slots]f32 = @splat(0),
 
     pub fn tick(a: *Attackers, dt: f32) void {
-        for (&a.turn, &a.pause) |*turn, *pause| {
+        for (&a.turn, &a.pause, &a.warn) |*turn, *pause, *warn| {
             pause.* = @max(0, pause.* - dt);
+            warn.* = @max(0, warn.* - dt);
 
             if (turn.* <= 0) continue;
 
@@ -82,9 +58,21 @@ pub const Attackers = struct {
         }
     }
 
-    pub fn allow(a: *Attackers, i: usize, at: u16) bool {
+    pub fn warning(a: *const Attackers, i: usize) bool {
+        return i < slots and a.turn[i] > 0 and a.warn[i] > 0;
+    }
+
+    pub fn cancel(a: *Attackers, i: usize, rest: f32) void {
+        if (i >= slots) return;
+
+        a.turn[i] = 0;
+        a.warn[i] = 0;
+        a.pause[i] = rest;
+    }
+
+    pub fn allow(a: *Attackers, i: usize, at: u16, warn: f32) bool {
         if (i >= slots or a.pause[i] > 0) return false;
-        if (a.turn[i] > 0) return true;
+        if (a.turn[i] > 0) return a.warn[i] <= 0;
 
         var busy: u16 = 0;
 
@@ -94,8 +82,9 @@ pub const Attackers = struct {
 
         if (busy >= shooters(at)) return false;
 
-        a.turn[i] = 1.8;
+        a.turn[i] = attack_s + warn;
+        a.warn[i] = warn;
 
-        return true;
+        return warn <= 0;
     }
 };

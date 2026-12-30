@@ -124,8 +124,8 @@ pub fn town() void {
                 const mid = row + bend(at);
                 const core = 1 - tr.smooth(34, 130, std.math.hypot(mid - 557, at - 96));
                 const t = r.next() + core * 0.3 - 0.12;
-                const floors: u8 = if (t < 0.4) 1 else if (t < 0.88) 2 else if (t < 1.08) 3 else 4;
-                const open = r.next() < 0.36 - core * 0.24;
+                const floors: u8 = if (t < 0.4) 1 else if (t < 0.88) 2 else 3;
+                const open = r.next() < 0.52 - core * 0.30;
                 const back: f32 = if (half == 0) -1 else 1;
                 const h = plot(&r, mid + back * (@max(0, d - 8.6) / 2 + r.range(-0.4, 0.5)), at, if (half == 0) 1 else 3, w, d, floors, pickRoof(&r), 0);
 
@@ -174,10 +174,36 @@ pub fn farm() void {
     }
 }
 
+const Hut = struct { x: f32, z: f32, q: u2, w: f32, d: f32, floors: u8 };
+
+const huts = [_]Hut{
+    .{ .x = -606, .z = -164, .q = 1, .w = 10.4, .d = 8.6, .floors = 2 },
+    .{ .x = -624, .z = -150, .q = 2, .w = 6.8, .d = 7.6, .floors = 1 },
+    .{ .x = -642, .z = -162, .q = 1, .w = 6.4, .d = 7.6, .floors = 1 },
+    .{ .x = -660, .z = -176, .q = 2, .w = 7.0, .d = 7.6, .floors = 1 },
+    .{ .x = -676, .z = -160, .q = 3, .w = 6.6, .d = 7.6, .floors = 1 },
+    .{ .x = -40, .z = 706, .q = 2, .w = 6.8, .d = 7.6, .floors = 1 },
+    .{ .x = 38, .z = 356, .q = 0, .w = 8.4, .d = 8.0, .floors = 2 },
+    .{ .x = 22, .z = 340, .q = 1, .w = 6.8, .d = 7.6, .floors = 1 },
+    .{ .x = 92, .z = 408, .q = 0, .w = 7.2, .d = 7.6, .floors = 1 },
+};
+
+pub fn cottages() void {
+    var r: Rng = .{ .state = 0x5ce_4e07 };
+
+    for (huts) |h| {
+        for (0..14) |k| {
+            const reach = 1.4 * @as(f32, @floatFromInt(k));
+
+            if (houses.raise(plot(&r, h.x + r.range(-1, 1) * reach, h.z + r.range(-1, 1) * reach, h.q, h.w, h.d, h.floors, .gable, 255), 3)) break;
+        }
+    }
+}
+
 fn bellTower() void {
     const half: f32 = 4.2;
     const wall: f32 = 0.7;
-    const floors = 6;
+    const floors = 2;
     const high: f32 = 4;
     const ground = houses.lie(tower[0], tower[1], 1, half * 2, half * 2);
     const f = Frame{ .x = tower[0], .z = tower[1], .y = ground.high + 0.14, .q = 1 };

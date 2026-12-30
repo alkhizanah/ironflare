@@ -9,6 +9,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import msimp
+import tank_hull
 
 source = Path(os.environ["GROUND_VEHICLE_SOURCE"])
 output = Path(os.environ["GROUND_VEHICLE_OUT"])
@@ -127,7 +128,10 @@ def export(kind, folder, lod):
     for part, budgets in presets[kind].items():
         obj = join(objects[part], part)
         obj.data.calc_loop_triangles()
-        if len(obj.data.loop_triangles) > budgets[lod]:
+        if kind == 'battle_tank' and part == 'hull':
+            tank_hull.rebuild(obj, source / 'battle-tank', lod)
+            obj.data.calc_loop_triangles()
+        elif len(obj.data.loop_triangles) > budgets[lod]:
             msimp.reduce(obj, [{
                 'name': part, 'tris': budgets[lod], 'error': (0.08, 0.33, 0.75)[lod],
                 'options': msimp.PERMISSIVE | msimp.PRUNE, 'protect': False,

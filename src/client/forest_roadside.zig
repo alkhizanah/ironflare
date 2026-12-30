@@ -3,6 +3,7 @@ const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
 const settings = @import("settings.zig");
+const raceside = @import("raceside.zig");
 
 const Vec3 = shared.math.Vec3;
 const Builder = mesh.Builder;
@@ -194,10 +195,10 @@ pub fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far
     const flank = axis.cross(up).normalize();
     const rise = flank.cross(axis).normalize();
     const under: [3]f32 = .{ 22, 17, 13 };
-    const bark: [3]f32 = .{ 72, 50, 33 };
-    const crown: [3]f32 = .{ 99, 78, 56 };
-    const heart: [3]f32 = .{ 127, 80, 43 };
-    const cut: [3]f32 = .{ 203, 161, 106 };
+    const bark: [3]f32 = .{ 66, 54, 43 };
+    const crown: [3]f32 = .{ 91, 79, 65 };
+    const heart: [3]f32 = .{ 172, 124, 80 };
+    const cut: [3]f32 = .{ 224, 182, 132 };
     const age = t.fbm(from.x * 2.4 + from.y, from.z * 3.1);
     const hue = 0.70 + 0.53 * age;
     var spoke: [9]Vec3 = undefined;
@@ -427,7 +428,11 @@ pub fn rubble(route: *const Route, i: usize, side: f32, found: *Rubble) bool {
 
     if (paddock and (side > 0 or i < 12)) return false;
 
-    const kind = dress.roadside(@as(f32, @floatFromInt(i)) * route.spacing, side) orelse return false;
+    const place = @as(f32, @floatFromInt(i)) * route.spacing;
+
+    if (side < 0 and place > 902 and place < 994) return false;
+
+    const kind = dress.roadside(place, side) orelse return false;
 
     if (kind != .rubble) return false;
 
@@ -438,8 +443,614 @@ pub fn rubble(route: *const Route, i: usize, side: f32, found: *Rubble) bool {
     return found.n > 0;
 }
 
+pub const Crag = struct { at: f32, ahead: f32 = 0, off: f32, rx: f32, rz: f32, h: f32, sides: u8 = 18, seed: f32 = 0, firs: u8 = 0, lookout: bool = false };
+
+pub const crags = [_]Crag{
+    .{ .at = 470, .ahead = 126, .off = 17, .rx = 20, .rz = 23, .h = 48, .sides = 24, .seed = 1, .firs = 5 },
+    .{ .at = 470, .ahead = 108, .off = 44, .rx = 20, .rz = 15, .h = 19, .sides = 18, .seed = 2, .firs = 3 },
+    .{ .at = 880, .ahead = 88, .off = 6, .rx = 17, .rz = 18, .h = 32, .sides = 22, .seed = 4, .firs = 3, .lookout = true },
+    .{ .at = 880, .ahead = 86, .off = 36, .rx = 17, .rz = 12, .h = 13, .sides = 16, .seed = 5, .firs = 3 },
+    .{ .at = 1150, .ahead = 96, .off = -10, .rx = 18, .rz = 17, .h = 36, .sides = 20, .seed = 6, .firs = 3 },
+    .{ .at = 1150, .ahead = 104, .off = 22, .rx = 15, .rz = 12, .h = 13, .sides = 16, .seed = 7, .firs = 2 },
+    .{ .at = 1480, .ahead = 84, .off = 18, .rx = 20, .rz = 18, .h = 42, .sides = 22, .seed = 8, .firs = 4 },
+    .{ .at = 1480, .ahead = 90, .off = -20, .rx = 17, .rz = 13, .h = 15, .sides = 18, .seed = 9, .firs = 3 },
+    .{ .at = 2560, .ahead = 112, .off = 18, .rx = 18, .rz = 19, .h = 38, .sides = 22, .seed = 10, .firs = 4 },
+    .{ .at = 2560, .ahead = 122, .off = 48, .rx = 18, .rz = 13, .h = 16, .sides = 16, .seed = 11, .firs = 3 },
+    .{ .at = 3136, .ahead = 96, .off = 16, .rx = 20, .rz = 17, .h = 42, .sides = 22, .seed = 12, .firs = 4 },
+    .{ .at = 3136, .ahead = 90, .off = 44, .rx = 18, .rz = 13, .h = 17, .sides = 16, .seed = 13, .firs = 3 },
+    .{ .at = 1198, .off = -29, .rx = 17, .rz = 9, .h = 11, .sides = 24, .seed = 21, .firs = 1 },
+    .{ .at = 1230, .off = -42, .rx = 19, .rz = 10, .h = 15, .sides = 26, .seed = 22, .firs = 2 },
+    .{ .at = 1272, .off = -44, .rx = 20, .rz = 10, .h = 16, .sides = 26, .seed = 24, .firs = 2 },
+    .{ .at = 1312, .off = -37, .rx = 17, .rz = 9, .h = 12, .sides = 24, .seed = 26, .firs = 1 },
+};
+
+const Cut = struct { from: f32, to: f32, side: f32, gap: f32, low: f32, high: f32 };
+
+const defiles = [_]Cut{
+    .{ .from = 404, .to = 604, .side = 1, .gap = 4.0, .low = 5, .high = 10.5 },
+    .{ .from = 1352, .to = 1462, .side = -1, .gap = 4.2, .low = 3.5, .high = 7.5 },
+    .{ .from = 1760, .to = 1838, .side = 1, .gap = 4.2, .low = 6, .high = 12 },
+    .{ .from = 2392, .to = 2502, .side = 1, .gap = 4.0, .low = 7, .high = 14 },
+    .{ .from = 3040, .to = 3130, .side = 1, .gap = 4.2, .low = 6, .high = 13 },
+};
+
+pub fn cragCount() usize {
+    var n: usize = crags.len;
+
+    for (defiles) |c| n += @intFromFloat((c.to - c.from) / 10);
+
+    return n;
+}
+
+pub const Seat = struct { mid: Vec3, along: Vec3, out: Vec3, crag: Crag };
+
+pub fn cragSeat(route: *const Route, index: usize) Seat {
+    var c: Crag = undefined;
+
+    if (index < crags.len) {
+        c = crags[index];
+    } else {
+        var k = index - crags.len;
+
+        for (defiles) |cut| {
+            const n: usize = @intFromFloat((cut.to - cut.from) / 10);
+
+            if (k >= n) {
+                k -= n;
+                continue;
+            }
+
+            const at = cut.from + 10 * @as(f32, @floatFromInt(k)) + 5;
+            const swell = t.smooth(0.30, 0.62, t.fbm(at * 0.043, cut.from));
+            const fade = t.smooth(cut.from - 4, cut.from + 24, at) * t.smooth(cut.to + 4, cut.to - 24, at);
+            const deep = 4.2 + 1.8 * t.fbm(at * 0.11 + 9, 4);
+
+            c = .{ .at = at, .off = cut.side * (8.6 + cut.gap + deep * 0.92), .rx = 7.4, .rz = deep, .h = std.math.lerp(cut.low, cut.high, swell) * (0.45 + 0.55 * fade), .sides = 13, .seed = at * 0.37, .firs = if (k % 3 == 1) 1 else 0 };
+            break;
+        }
+    }
+
+    const s = Spot.of(route, @intFromFloat(c.at / route.spacing), 1, 0);
+    const here = route.samples[@intFromFloat(c.at / route.spacing)];
+
+    return .{ .mid = vec(here.x + s.along.x * c.ahead + s.out.x * c.off, 0, here.z + s.along.z * c.ahead + s.out.z * c.off), .along = s.along, .out = s.out, .crag = c };
+}
+
+pub fn cragTop(seat: Seat) f32 {
+    const p = cragPost(seat, 0);
+
+    return p.foot + p.h;
+}
+
+fn cragFoot(seat: Seat) f32 {
+    var low = t.height(seat.mid.x, seat.mid.z);
+
+    for (0..8) |k| {
+        const a = std.math.tau * @as(f32, @floatFromInt(k)) / 8;
+        const p = seat.mid.add(seat.along.scale(@cos(a) * seat.crag.rx)).add(seat.out.scale(@sin(a) * seat.crag.rz));
+
+        low = @min(low, t.height(p.x, p.z));
+    }
+
+    return low;
+}
+
+const cliff: Tones = .{ .foot = .{ 26, 26, 24 }, .body = .{ 68, 66, 61 }, .crest = .{ 108, 103, 94 }, .moss = .{ 30, 36, 18 } };
+
+pub const lanterns = [_][2]f32{
+    .{ 34, 1 },    .{ 196, -1 },  .{ 252, 1 },   .{ 252, -1 },  .{ 396, 1 },   .{ 690, 1 },   .{ 786, -1 }, .{ 884, 1 },
+    .{ 1170, -1 }, .{ 1476, -1 }, .{ 1856, -1 }, .{ 2204, 1 },  .{ 2204, -1 }, .{ 2388, -1 }, .{ 2560, 1 }, .{ 2726, -1 },
+    .{ 2896, 1 },  .{ 3034, 1 },  .{ 3144, 1 },  .{ 3310, -1 },
+};
+
+pub fn lanternHead(route: *const Route, k: usize) Vec3 {
+    const s = Spot.of(route, @intFromFloat(lanterns[k][0] / route.spacing), lanterns[k][1], 2.6);
+
+    return s.at.add(s.out.scale(-0.95)).add(up.scale(4.55));
+}
+
+fn lantern(b: *Builder, route: *const Route, k: usize) void {
+    const s = Spot.of(route, @intFromFloat(lanterns[k][0] / route.spacing), lanterns[k][1], 2.6);
+    const top = s.at.add(up.scale(5.1));
+    const head = lanternHead(route, k);
+    const basis: mesh.Basis = .{ .x = s.along, .y = up, .z = s.out };
+
+    b.style = .{ .color = .{ 74, 60, 46 }, .layer = timber_layer };
+    b.box(s.at.add(up.scale(2.4)), basis, vec(0.11, 2.75, 0.11));
+    b.box(top.add(s.out.scale(-0.5)), basis, vec(0.07, 0.08, 0.72));
+    b.style = .{ .color = .{ 34, 35, 34 }, .layer = 15 };
+    b.box(head.add(up.scale(0.24)), basis, vec(0.26, 0.05, 0.26));
+    b.box(head.add(up.scale(-0.22)), basis, vec(0.16, 0.03, 0.16));
+    b.style = .{ .color = if (shared.maps.forest_race.night) .{ 255, 214, 142 } else .{ 176, 168, 146 }, .layer = 15, .glow = if (shared.maps.forest_race.night) 120 else 0 };
+    b.box(head, basis, vec(0.13, 0.19, 0.13));
+}
+
+const Post = struct { mid: Vec3, foot: f32, x: Vec3, z: Vec3, rx: f32, rz: f32, h: f32, seed: f32, lean: Vec3, dip: [2]f32, taper: f32, dark: f32, calm: bool = false };
+
+const faces = 7;
+const tiers = 8;
+
+const Shard = struct {
+    angle: [faces]f32,
+    reach: [faces]f32,
+    cut: f32,
+    steep: f32,
+    keep: f32,
+    size: f32,
+
+    fn of(p: Post) Shard {
+        var self: Shard = undefined;
+
+        for (&self.angle, &self.reach, 0..) |*angle, *reach, i| {
+            const k: f32 = @floatFromInt(i);
+
+            angle.* = std.math.tau * (k + 0.62 * (hash(p.seed + k * 1.9, 21) - 0.5)) / faces;
+            reach.* = @min(1.32, 1 / @max(@abs(@cos(angle.*)), @abs(@sin(angle.*)))) * (0.80 + 0.34 * hash(p.seed + k * 2.7, 22));
+        }
+
+        self.cut = std.math.tau * hash(p.seed, 23);
+        self.steep = if (p.calm) 0 else 0.75 + 0.9 * hash(p.seed, 24);
+        self.keep = if (p.calm) 0 else 0.10 + 0.42 * hash(p.seed, 25);
+        self.size = @min(p.rx, p.rz);
+
+        return self;
+    }
+
+    fn at(self: Shard, p: Post, i: usize, r: f32, y: f32) Vec3 {
+        const flat = p.mid.add(p.x.scale(@cos(self.angle[i]) * p.rx * self.reach[i] * r)).add(p.z.scale(@sin(self.angle[i]) * p.rz * self.reach[i] * r)).add(p.lean.scale(@max(0, y - p.foot)));
+
+        return vec(flat.x, y, flat.z);
+    }
+
+    fn roof(self: Shard, p: Post, i: usize, r: f32) f32 {
+        if (p.calm) return p.foot + p.h;
+
+        const u = @cos(self.angle[i]) * self.reach[i] * r;
+        const w = @sin(self.angle[i]) * self.reach[i] * r;
+        const slab_cut = p.dip[0] * u * p.rx + p.dip[1] * w * p.rz;
+        const joint = self.size * (self.keep - self.steep * (@cos(self.cut) * u + @sin(self.cut) * w));
+
+        return p.foot + @max(p.h * 0.45, p.h + @min(slab_cut, joint) + 0.10 * self.size * (hash(p.seed + @as(f32, @floatFromInt(i)) * 5.1, 26) - 0.5));
+    }
+};
+
+fn slate(b: *Builder, p: [3]Vec3, tone: [3]f32, out: Vec3) void {
+    var n = p[1].sub(p[0]).cross(p[2].sub(p[0]));
+
+    if (n.length() < 1e-5) return;
+
+    n = n.normalize();
+
+    const flip = n.dot(out) < 0;
+    const face = if (flip) n.neg() else n;
+    const grey = [3]f32{ 70, 69, 66 };
+    const c = [3]palette.Rgb{ rgb(grey, tone[0]), rgb(grey, tone[1]), rgb(grey, tone[2]) };
+
+    if (flip) b.woundTri(.{ p[0], p[2], p[1] }, @splat(face), .{ c[0], c[2], c[1] }) else b.woundTri(p, @splat(face), c);
+}
+
+fn perch(p: Post) Vec3 {
+    const shard: Shard = .of(p);
+    const count = postRows(p);
+    const level: f32 = @floatFromInt(count - 1);
+    var peak = vec(0, 0, 0);
+
+    for (0..faces) |i| {
+        const side: f32 = @floatFromInt(i);
+        const r = p.taper * (1 + 0.40 * (hash(p.seed + side * 3.7 + level * 8.3, 27) - 0.5));
+
+        peak = peak.add(shard.at(p, i, r, shard.roof(p, i, r)).scale(1.0 / @as(f32, faces)));
+    }
+
+    peak.y += 0.06 * shard.size - 0.48;
+
+    return peak;
+}
+
+fn postRows(p: Post) usize {
+    return @intFromFloat(std.math.clamp(2.4 + p.h / 3.6, 4, tiers));
+}
+
+fn drawPost(b: *Builder, p: Post) void {
+    const shard: Shard = .of(p);
+    const count = postRows(p);
+    const steps: f32 = @floatFromInt(count - 1);
+    var rows: [tiers][faces]Vec3 = undefined;
+
+    b.style = .{ .layer = rock_layer };
+
+    for (rows[0..count], 0..) |*row, k| {
+        const level: f32 = @floatFromInt(k);
+        const inside = k > 0 and k < count - 1;
+        const v = (level + @as(f32, if (inside) 0.5 * (hash(p.seed + level * 6.1, 29) - 0.5) else 0)) / steps;
+
+        for (row, 0..) |*corner, i| {
+            const side: f32 = @floatFromInt(i);
+            const uneven: f32 = if (k == 0) 0 else 0.40 * (hash(p.seed + side * 3.7 + level * 8.3, 27) - 0.5);
+            const shift: f32 = if (!inside) 0 else 0.66 / steps * (hash(p.seed + side * 2.3 + level * 5.9, 28) - 0.5);
+            const r = std.math.lerp(1.06, p.taper, v) * (1 + uneven);
+
+            corner.* = shard.at(p, i, r, p.foot + (shard.roof(p, i, r) - p.foot) * std.math.clamp(v + shift, 0, 1));
+            if (k == 0) corner.y = @min(corner.y, t.height(corner.x, corner.z) - 0.42);
+        }
+    }
+
+    for (0..count - 1) |k| {
+        const level: f32 = @floatFromInt(k);
+
+        for (0..faces) |i| {
+            const j = (i + 1) % faces;
+            const side: f32 = @floatFromInt(i);
+            const half = (shard.angle[i] + shard.angle[j] + @as(f32, if (j == 0) std.math.tau else 0)) * 0.5;
+            const out = p.x.scale(@cos(half) / p.rx).add(p.z.scale(@sin(half) / p.rz)).normalize();
+            const cleft = t.smooth(0.55, 0.95, @abs(out.dot(p.x)));
+            const tint = (0.90 + 0.20 * hash(p.seed + side * 2.9, level + 31)) * (1 - p.dark * cleft);
+            const low: f32 = tint * @as(f32, if (k == 0) 0.42 else 1);
+            const q = [4]Vec3{ rows[k][i], rows[k][j], rows[k + 1][j], rows[k + 1][i] };
+
+            if (hash(p.seed + side * 4.4 + level, 32) > 0.5) {
+                slate(b, .{ q[0], q[1], q[2] }, .{ low, low, tint }, out);
+                slate(b, .{ q[0], q[2], q[3] }, .{ low, tint, tint }, out);
+            } else {
+                slate(b, .{ q[0], q[1], q[3] }, .{ low, low, tint }, out);
+                slate(b, .{ q[1], q[2], q[3] }, .{ low, tint, tint }, out);
+            }
+        }
+    }
+
+    const top = rows[count - 1];
+    var peak = vec(0, 0, 0);
+
+    for (top) |corner| peak = peak.add(corner.scale(1.0 / @as(f32, faces)));
+
+    if (!p.calm) peak.y += 0.06 * shard.size;
+
+    for (0..faces) |i| slate(b, .{ top[i], top[(i + 1) % faces], peak }, .{ 1.30, 1.30, 1.22 }, up);
+}
+
+fn turned(x: Vec3, z: Vec3, a: f32) [2]Vec3 {
+    return .{ x.scale(@cos(a)).add(z.scale(@sin(a))), z.scale(@cos(a)).sub(x.scale(@sin(a))) };
+}
+
+fn drawBlock(b: *Builder, at: Vec3, size: f32, seed: f32) void {
+    const yaw = std.math.tau * hash(seed, 1);
+    const tip = 0.15 + 0.85 * hash(seed, 2);
+    const x = vec(@cos(yaw), 0, @sin(yaw));
+    const side = vec(-@sin(yaw), 0, @cos(yaw));
+    const y = up.scale(@cos(tip)).add(side.scale(@sin(tip)));
+    const z = side.scale(@cos(tip)).sub(up.scale(@sin(tip)));
+    const tall = 0.45 + 0.35 * hash(seed, 3);
+    const deep = 0.55 + 0.40 * hash(seed, 4);
+    var p: [8]Vec3 = undefined;
+    var tone: [8]f32 = undefined;
+
+    for (&p, &tone, 0..) |*corner, *shade, i| {
+        const k: f32 = @floatFromInt(i);
+        const sx: f32 = if (i & 1 == 0) -1 else 1;
+        const sy: f32 = if (i & 2 == 0) -1 else 1;
+        const sz: f32 = if (i & 4 == 0) -1 else 1;
+        const j = 0.80 + 0.30 * hash(seed + k * 3.3, 5);
+
+        corner.* = at.add(x.scale(sx * size * j * 0.72)).add(y.scale(sy * size * j * tall)).add(z.scale(sz * size * j * deep));
+        shade.* = std.math.clamp(0.72 + 0.75 * (corner.y - at.y) / size, 0.22, 1.2);
+    }
+
+    for ([_][4]usize{ .{ 0, 1, 3, 2 }, .{ 4, 5, 7, 6 }, .{ 0, 1, 5, 4 }, .{ 2, 3, 7, 6 }, .{ 0, 2, 6, 4 }, .{ 1, 3, 7, 5 } }) |q| {
+        const out = p[q[0]].add(p[q[1]]).add(p[q[2]]).add(p[q[3]]).scale(0.25).sub(at);
+
+        slate(b, .{ p[q[0]], p[q[1]], p[q[2]] }, .{ tone[q[0]], tone[q[1]], tone[q[2]] }, out);
+        slate(b, .{ p[q[0]], p[q[2]], p[q[3]] }, .{ tone[q[0]], tone[q[2]], tone[q[3]] }, out);
+    }
+}
+
+fn drawScree(b: *Builder, foot: Vec3, x: Vec3, z: Vec3, wide: f32, deep: f32, high: f32, seed: f32) void {
+    const n = 8;
+    const count: usize = @intFromFloat(std.math.clamp(wide * 2.4, 10, 18));
+    const top = vec(foot.x, foot.y + high * 0.55, foot.z);
+    var rim: [n]Vec3 = undefined;
+
+    for (&rim, 0..) |*low, i| {
+        const k: f32 = @floatFromInt(i);
+        const a = std.math.tau * k / n;
+        const r = 0.62 + 0.20 * hash(seed + k, 7);
+
+        low.* = foot.add(x.scale(@cos(a) * wide * r)).add(z.scale(@sin(a) * deep * r));
+        low.y = t.height(low.x, low.z) - 0.12;
+    }
+
+    b.style = .{ .layer = rock_layer };
+
+    for (0..n) |i| slate(b, .{ rim[i], rim[(i + 1) % n], top }, .{ 0.22, 0.22, 0.30 }, up);
+
+    for (0..count) |i| {
+        const k: f32 = @floatFromInt(i);
+        const a = std.math.tau * (k * 0.618 + 0.3 * hash(seed + k * 2.1, 11));
+        const r = 0.18 + 0.86 * @sqrt((k + 0.5) / @as(f32, @floatFromInt(count)));
+        const size = @min(1.35, 0.28 + (0.42 + 0.10 * wide) * (1.15 - 0.6 * r) * std.math.pow(f32, hash(seed + k * 4.9, 15), 1.6) * 1.5);
+        const at = foot.add(x.scale(@cos(a) * wide * r)).add(z.scale(@sin(a) * deep * r));
+
+        if (t.roadDistance(at.x, at.z) < 8.6 + 1.55 * size) continue;
+
+        drawBlock(b, vec(at.x, @max(t.height(at.x, at.z), foot.y + high * 0.62 * (1 - r)) + size * 0.20, at.z), size, seed + k * 7.9);
+    }
+}
+
+fn within(at: Vec3, x0: f32, z0: f32, x1: f32, z1: f32) bool {
+    return at.x >= x0 and at.x < x1 and at.z >= z0 and at.z < z1;
+}
+
+const Face = struct { post: Post, foot: Vec3, along: Vec3, out: Vec3, tall: f32, kind: f32 };
+
+const Walk = struct {
+    route: *const Route,
+    cut: Cut,
+    line: f32,
+    at: f32,
+    n: f32 = 0,
+
+    fn of(route: *const Route, cut: Cut, row: usize) Walk {
+        const line: f32 = @floatFromInt(row);
+
+        return .{ .route = route, .cut = cut, .line = line, .at = cut.from + 2.3 * line };
+    }
+
+    fn next(self: *Walk, area: ?[4]f32) ?Face {
+        while (self.at < self.cut.to) {
+            if (self.step(area)) |face| return face;
+        }
+
+        return null;
+    }
+
+    fn step(self: *Walk, area: ?[4]f32) ?Face {
+        const cut = self.cut;
+
+        const samples = self.route.samples;
+        const line = self.line;
+        const seed = cut.from * 0.37 + self.n * 4.13 + line * 57;
+        const kind = hash(seed, 1);
+        const rx: f32 = if (kind > 0.55) 4.6 + 4.6 * hash(seed, 11) else if (kind > 0.22) 2.4 + 1.6 * hash(seed, 11) else 1.3 + 0.7 * hash(seed, 11);
+        const rz = @min(5.4, 1.8 + rx * (0.40 + 0.30 * hash(seed, 2)));
+        const place = self.at + rx * 0.8;
+
+        self.at += rx * (0.95 + 0.45 * hash(seed, 3));
+        self.n += 1;
+
+        const i: usize = @intFromFloat(std.math.clamp(place / self.route.spacing, 0, @as(f32, @floatFromInt(samples.len - 1))));
+        const s = Spot.of(self.route, i, cut.side, 0);
+        const taper = t.smooth(cut.from - 2, cut.from + 30, place) * t.smooth(cut.to + 2, cut.to - 30, place);
+        const near = 8.6 + cut.gap + 2.4 * (1 - taper) + 1.9 * hash(seed, 5) + 4.0 * line;
+        const mid = vec(samples[i].x + s.out.x * (near + rz * 1.1), 0, samples[i].z + s.out.z * (near + rz * 1.1));
+        if (area) |a| {
+            if (!within(mid, a[0], a[1], a[2], a[3])) return null;
+        }
+
+        const swell = t.smooth(0.30, 0.62, t.fbm(place * 0.043, cut.from));
+        const wave = t.fbm(place * 0.09 + line * 9, cut.from + 4);
+        const tall = std.math.lerp(cut.low, cut.high, swell) * (0.14 + 0.86 * taper) * (0.45 + 0.95 * wave + 0.30 * (hash(seed, 4) - 0.5)) * (1 + 0.30 * line);
+        const front = @min(t.height(mid.x, mid.z), t.height(mid.x - s.out.x * rz, mid.z - s.out.z * rz));
+        const axes = turned(s.along, s.out, 0.30 + 0.24 * (hash(seed, 6) - 0.5));
+        const lean = s.along.scale(0.20 + 0.07 * (hash(seed, 9) - 0.5)).add(s.out.scale(0.10 + 0.06 * hash(seed, 8)));
+        const dip = [2]f32{ -0.42 + 0.26 * (hash(seed, 7) - 0.5), 0.30 + 0.20 * (hash(seed, 10) - 0.5) };
+
+        return .{
+            .post = .{ .mid = mid, .foot = front - 1.2, .x = axes[0], .z = axes[1], .rx = rx, .rz = rz, .h = tall + 1.2, .seed = seed, .lean = lean, .dip = dip, .taper = 0.58 + 0.20 * hash(seed, 12), .dark = 0.6 },
+            .foot = vec(samples[i].x + s.out.x * (near - 0.4), 0, samples[i].z + s.out.z * (near - 0.4)),
+            .along = s.along,
+            .out = s.out,
+            .tall = tall,
+            .kind = kind,
+        };
+    }
+};
+
+fn drawWall(b: *Builder, route: *const Route, cut: Cut, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    for (0..3) |row| {
+        var walk: Walk = .of(route, cut, row);
+
+        while (walk.next(.{ x0, z0, x1, z1 })) |face| {
+            const p = face.post;
+
+            drawPost(b, p);
+
+            if (row == 0 and face.kind > 0.22) drawScree(b, grounded(face.foot.x, face.foot.z, 0), face.along, face.out, p.rx * 1.15, @min(cut.gap - 1.0, 2.9), @min(0.9 + 0.22 * p.rx, face.tall * 0.4), p.seed);
+        }
+    }
+}
+
+pub fn ledges(route: *const Route, out: []Vec3) []Vec3 {
+    var n: usize = 0;
+
+    for (defiles) |cut| for (0..2) |row| {
+        var walk: Walk = .of(route, cut, row);
+
+        while (walk.next(null)) |face| {
+            const p = face.post;
+
+            if (face.kind < 0.45 or face.tall < 3 or n == out.len) continue;
+
+            out[n] = perch(p);
+            n += 1;
+        }
+    };
+
+    return out[0..n];
+}
+
+fn cragPosts(seat: Seat) usize {
+    return @intFromFloat(std.math.clamp(seat.crag.rx * seat.crag.rz / 14, 8, 13));
+}
+
+fn fits(p: Post) bool {
+    return @min(p.rx, p.rz) > 1.2;
+}
+
+fn cragPost(seat: Seat, i: usize) Post {
+    const c = seat.crag;
+    const foot = cragFoot(seat);
+    const count = cragPosts(seat);
+    const k: f32 = @floatFromInt(i);
+    const seed = c.seed * 17.3 + k * 5.7;
+    const a = k * 2.399963 + c.seed;
+    const calm = c.lookout and i == 0;
+    const far: f32 = if (i == 0) 0 else 0.16 + 0.70 * @sqrt(k / @as(f32, @floatFromInt(count - 1)));
+    const wide: f32 = if (i == 0) 0.62 else 0.34 + 0.20 * hash(seed, 1);
+    const full: f32 = if (i == 0) 1 else @max(0.16, (1.10 - 1.05 * far) * (0.74 + 0.34 * hash(seed, 2)));
+    const push = seat.along.scale(@cos(a) * c.rx).add(seat.out.scale(@sin(a) * c.rz));
+    const mid = seat.mid.add(push.scale(far));
+    const room = (t.roadDistance(mid.x, mid.z) - 9.5) / (@max(c.rx, c.rz) * wide * 1.35);
+    const fit = std.math.clamp(room, 0, 1);
+    const high = full * (0.35 + 0.65 * fit);
+    const base = @min(t.height(mid.x, mid.z), foot + c.h * 0.5) - 1.8;
+    const axes = turned(seat.along, seat.out, 0.30 + 0.30 * (hash(seed, 3) - 0.5));
+    const slant: Vec3 = if (c.lookout) vec(0, 0, 0) else seat.along.scale(0.20).add(seat.out.scale(0.05));
+
+    return .{
+        .mid = vec(mid.x, 0, mid.z),
+        .foot = base,
+        .x = axes[0],
+        .z = axes[1],
+        .rx = c.rx * wide * fit,
+        .rz = c.rz * wide * fit,
+        .h = @max(foot + c.h * high - base, 3),
+        .seed = seed,
+        .lean = slant.sub(push.scale(far * 0.42 / @max(c.h, 6))),
+        .dip = .{ -0.5 + 0.3 * (hash(seed, 7) - 0.5), 0.34 },
+        .taper = if (calm) 0.62 else if (i == 0) 0.26 else 0.46,
+        .dark = 0.4,
+        .calm = calm,
+    };
+}
+
+pub fn cragPerch(seat: Seat, i: usize) ?Vec3 {
+    if (seat.crag.sides == 13) {
+        const far = seat.mid.add(seat.out.scale(if (seat.crag.off > 0) 13 else -13));
+
+        return vec(far.x, t.height(far.x, far.z) - 0.4, far.z);
+    }
+
+    const count = cragPosts(seat);
+
+    for (i + 1..i + 1 + count) |k| {
+        const p = cragPost(seat, k % count);
+
+        if (!fits(p)) continue;
+
+        return perch(p);
+    }
+
+    return null;
+}
+
+fn drawCrag(b: *Builder, seat: Seat) void {
+    for (0..cragPosts(seat)) |i| {
+        const p = cragPost(seat, i);
+
+        if (fits(p)) drawPost(b, p);
+    }
+
+    for (0..6) |i| {
+        const k: f32 = @floatFromInt(i);
+        const a = std.math.tau * (k + 0.5 * hash(seat.crag.seed + k, 19)) / 6;
+        const at = seat.mid.add(seat.along.scale(@cos(a) * seat.crag.rx * 0.86)).add(seat.out.scale(@sin(a) * seat.crag.rz * 0.86));
+
+        if (t.roadDistance(at.x, at.z) < 9 + 0.55 * @max(seat.crag.rx, seat.crag.rz)) continue;
+
+        drawScree(b, grounded(at.x, at.z, 0), seat.along, seat.out, seat.crag.rx * 0.46, seat.crag.rz * 0.46, 1.0 + 0.05 * seat.crag.h, seat.crag.seed * 3 + k * 5.1);
+    }
+}
+
+fn hash(a: f32, c: f32) f32 {
+    const v = @sin(a * 12.9898 + c * 78.233) * 43758.547;
+
+    return v - @floor(v);
+}
+
+const Bed = struct { mid: Vec3, out: Vec3, half: f32, y: f32 };
+
+fn bed(route: *const Route, i: usize) ?Bed {
+    const c = raceside.creek(@as(f32, @floatFromInt(i)) * route.spacing) orelse return null;
+    const s = Spot.of(route, i, -1, 0);
+    const here = route.samples[i];
+    const p = vec(here.x + s.out.x * c.off, 0, here.z + s.out.z * c.off);
+    var y: f32 = 0;
+
+    for ([_]f32{ -5, 0, 5 }) |k| {
+        var top: f32 = -1e6;
+
+        for ([_]f32{ -0.7, 0, 0.7 }) |u| {
+            const q = p.add(s.along.scale(k)).add(s.out.scale(u * c.half));
+
+            top = @max(top, t.height(q.x, q.z));
+        }
+
+        y += top / 3;
+    }
+
+    return .{ .mid = p, .out = s.out, .half = @max(c.half, 0.1), .y = y + 0.07 };
+}
+
+fn stream(b: *Builder, route: *const Route, i: usize) void {
+    const from = bed(route, i) orelse return;
+    const to = bed(route, i + 1) orelse return;
+    const across = 9;
+    const steps = 4;
+    var points: [steps + 1][across + 1]Vec3 = undefined;
+    var colors: [steps + 1][across + 1]palette.Rgb = undefined;
+    var normals: [steps + 1][across + 1]Vec3 = undefined;
+
+    for (0..steps + 1) |r| {
+        const k = @as(f32, @floatFromInt(r)) / steps;
+        const run = (@as(f32, @floatFromInt(i)) + k) * route.spacing;
+
+        for (0..across + 1) |c| {
+            const u = @as(f32, @floatFromInt(c)) / across * 2 - 1;
+            const a = from.mid.add(from.out.scale(from.half * u));
+            const z = to.mid.add(to.out.scale(to.half * u));
+            const swirl = t.fbm(run * 0.42 + 0.7 * @sin(u * 5), u * 3.1 + 11);
+            const thread = t.fbm(run * 1.1 - 40, u * 6.5 + 0.9 * @sin(run * 0.6));
+            const foam = t.smooth(0.50, 0.68, swirl * 0.55 + thread * 0.45 + 0.05 * @abs(u));
+            const deep = blend(.{ 44, 62, 62 }, .{ 88, 106, 104 }, t.smooth(0.3, 0.6, swirl));
+
+            points[r][c] = a.add(z.sub(a).scale(k));
+            points[r][c].y = std.math.lerp(from.y, to.y, k) + 0.07 * (thread - 0.5) - 0.05 * u * u;
+            colors[r][c] = rgb(blend(deep, .{ 187, 206, 210 }, foam), 1);
+            normals[r][c] = vec((swirl - 0.5) * 0.9, 1, (thread - 0.5) * 0.9).normalize();
+        }
+    }
+
+    b.style = .{ .layer = 10 };
+
+    for (0..steps) |r| {
+        for (0..across) |c| {
+            b.shadedQuad(
+                .{ points[r][c], points[r + 1][c], points[r + 1][c + 1], points[r][c + 1] },
+                .{ normals[r][c], normals[r + 1][c], normals[r + 1][c + 1], normals[r][c + 1] },
+                .{ colors[r][c], colors[r + 1][c], colors[r + 1][c + 1], colors[r][c + 1] },
+                up,
+            );
+        }
+    }
+}
+
 pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f32) void {
     const samples = route.samples;
+
+    if (raceside.rich()) {
+        for (defiles) |cut| drawWall(b, route, cut, x0, z0, x1, z1);
+
+        for (lanterns, 0..) |spot, k| {
+            const key = samples[@intFromFloat(spot[0] / route.spacing)];
+
+            if (key.x >= x0 and key.x < x1 and key.z >= z0 and key.z < z1) lantern(b, route, k);
+        }
+
+        for (0..crags.len) |k| {
+            const seat = cragSeat(route, k);
+
+            if (seat.mid.x >= x0 and seat.mid.x < x1 and seat.mid.z >= z0 and seat.mid.z < z1) drawCrag(b, seat);
+        }
+    }
 
     for (samples, 0..) |sample, i| {
         if (sample.x < x0 or sample.x >= x1 or sample.z < z0 or sample.z >= z1) continue;
@@ -447,6 +1058,8 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
 
         const paddock = i < 34 or i + 27 >= samples.len or sample.zone == .town;
         const at = @as(f32, @floatFromInt(i)) * route.spacing;
+
+        if (raceside.rich()) stream(b, route, i);
 
         for ([_]f32{ 1, -1 }) |side| {
             const kind = dress.roadside(at, side) orelse continue;
@@ -461,7 +1074,7 @@ pub fn build(b: *Builder, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f3
                     if (clear(s.at, 4.0, 0.80)) woodpile(b, s);
                 },
                 .rubble => {
-                    if (@import("raceside.zig").rich()) continue;
+                    if (raceside.rich()) continue;
 
                     var roll = rollAt(i, side);
 

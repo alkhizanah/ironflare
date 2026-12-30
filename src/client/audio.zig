@@ -13,6 +13,7 @@ const gunmag = @import("gunmag.zig");
 const fight_state = @import("brawl.zig");
 const haptics = @import("haptics.zig");
 const enginemodel = @import("enginemodel.zig");
+const enginevoice = @import("enginevoice.zig");
 const dronesound = @import("dronesound.zig");
 const soundfx = @import("soundfx.zig");
 const soundrec = @import("soundrec.zig");
@@ -182,6 +183,23 @@ pub const Clip = enum {
     cell_ready,
     vent,
     laser_hit,
+    robot_step,
+    robot_stomp,
+    robot_hit,
+    robot_servo,
+    robot_charge,
+    robot_down,
+    robot_break,
+    robot_spark,
+    sword_swing,
+    sword_heave,
+    sword_draw,
+    sword_clash,
+    sword_ring,
+    sword_body,
+    sword_cloth,
+    shield_hit,
+    shield_break,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -276,6 +294,9 @@ var loader: ?std.Thread = null;
 var banks: [clip_count]Bank = @splat(.{});
 var engine: ?rl.Music = null;
 var tank_engine: ?rl.Music = null;
+var own_engine: ?rl.Music = null;
+var own_kind: ?u8 = null;
+const own_slot = 15;
 var wind: ?rl.Music = null;
 var wind_bytes: ?[]u8 = null;
 var bot_engines: [ea.bot_voices]?rl.Music = @splat(null);
@@ -291,12 +312,16 @@ var rain_loop: ?rl.Music = null;
 var water_loop: ?rl.Music = null;
 var jet_loop: ?rl.Music = null;
 var jet_other: ?rl.Music = null;
+var missile_loop: ?rl.Music = null;
+var missile_pitch: f32 = 1;
+var missile_level: f32 = 0;
 var tyre_loop: ?rl.Music = null;
 var gravel_loop: ?rl.Music = null;
 pub var rainfall: f32 = 0;
-var synth_bytes: [16]?[]u8 = @splat(null);
+var synth_bytes: [17]?[]u8 = @splat(null);
 var audio_log: ?bool = null;
 var listener: Listener = .{};
+var listener_vel: Vec3 = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
 var last_variant: usize = 0;
 var mixer: soundfx.Limiter = .{};
@@ -395,8 +420,11 @@ fn polyphony(c: Clip) u8 {
         .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat, .cell_out, .cell_in => 2,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
-        .step_snow, .step_wood => 8,
-        .step_grass, .step_metal, .hit_stone, .hit_metal, .glass_break => 6,
+        .step_snow, .step_wood, .sword_clash => 8,
+        .sword_swing, .shield_hit => 6,
+        .sword_ring, .shield_break, .sword_draw => 2,
+        .sword_heave, .sword_body, .sword_cloth => 4,
+        .step_grass, .step_metal, .hit_stone, .hit_metal, .glass_break, .robot_step, .robot_hit => 6,
         .hit_wood, .laser_hit => 4,
         .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down, .vent, .cell_ready => 1,
         else => 3,
@@ -426,7 +454,19 @@ fn takesOf(c: Clip) ?Takes {
         .hit_stone => .{ .n = 3, .seconds = 0.26 },
         .hit_metal => .{ .n = 3, .seconds = 0.3 },
         .hit_wood => .{ .n = 2, .seconds = 0.22 },
+        .robot_step => .{ .n = 4, .seconds = 0.32 },
+        .robot_stomp => .{ .n = 3, .seconds = 0.6 },
+        .robot_hit => .{ .n = 4, .seconds = 0.24 },
+        .robot_servo => .{ .n = 3, .seconds = 0.42 },
+        .robot_spark => .{ .n = 4, .seconds = 0.26 },
         .glass_break => .{ .n = 3, .seconds = 0.62 },
+        .sword_swing => .{ .n = 6, .seconds = 0.4 },
+        .sword_heave => .{ .n = 4, .seconds = 0.5 },
+        .sword_clash => .{ .n = 8, .seconds = 0.9 },
+        .sword_ring => .{ .n = 2, .seconds = 2.4 },
+        .sword_body => .{ .n = 4, .seconds = 0.4 },
+        .sword_cloth => .{ .n = 4, .seconds = 0.45 },
+        .shield_hit => .{ .n = 6, .seconds = 0.6 },
         else => null,
     };
 }
@@ -463,6 +503,52 @@ pub fn init(muted: bool) void {
     if (loader == null) load();
 }
 
+const ModeBank = enum { common, sword, robots };
+
+fn modeBank(c: Clip) ModeBank {
+    return switch (c) {
+        .robot_step, .robot_stomp, .robot_hit, .robot_servo, .robot_charge, .robot_down, .robot_break, .robot_spark => .robots,
+        .sword_swing, .sword_heave, .sword_draw, .sword_clash, .sword_ring, .sword_body, .sword_cloth, .shield_hit, .shield_break => .sword,
+        else => .common,
+    };
+}
+
+fn loadBank(c: Clip) void {
+    var buf: [512]u8 = undefined;
+    var sub: [64]u8 = undefined;
+    const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
+    const bytes = pack.readLoose(assets.file(&buf, rel)) orelse return;
+    const wave = rl.LoadWaveFromMemory(".ogg", bytes.ptr, @intCast(bytes.len));
+
+    rl.MemFree(bytes.ptr);
+
+    defer rl.UnloadWave(wave);
+
+    if (wave.frameCount == 0 or wave.sampleSize != 16 or wave.channels != 1) return;
+
+    fillBank(c, &banks[@backingInt(c)], wave);
+}
+
+pub fn warmMode(sword: bool, robots: bool) void {
+    if (!assets.mobile or (!sword and !robots)) return;
+
+    if (loader) |t| {
+        t.join();
+        loader = null;
+    }
+    if (!ready.load(.acquire)) return;
+
+    for (std.enums.values(Clip)) |c| {
+        const needed = switch (modeBank(c)) {
+            .common => false,
+            .sword => sword,
+            .robots => robots,
+        };
+
+        if (needed and banks[@backingInt(c)].count == 0) loadBank(c);
+    }
+}
+
 fn load() void {
     rl.InitAudioDevice();
 
@@ -470,21 +556,11 @@ fn load() void {
 
     var buf: [512]u8 = undefined;
 
-    for (std.enums.values(Clip), 0..) |c, i| {
+    for (std.enums.values(Clip)) |c| {
         if (c == .shift_pop or c == .low_thump or c == .drone_launch or c == .water_splash) continue;
+        if (assets.mobile and modeBank(c) != .common) continue;
 
-        var sub: [64]u8 = undefined;
-        const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
-        const bytes = pack.readLoose(assets.file(&buf, rel)) orelse continue;
-        const wave = rl.LoadWaveFromMemory(".ogg", bytes.ptr, @intCast(bytes.len));
-
-        rl.MemFree(bytes.ptr);
-
-        defer rl.UnloadWave(wave);
-
-        if (wave.frameCount == 0 or wave.sampleSize != 16 or wave.channels != 1) continue;
-
-        fillBank(c, &banks[i], wave);
+        loadBank(c);
     }
 
     synthClip(.shift_pop, enginemodel.fillPop, 0.09, 1);
@@ -505,6 +581,7 @@ fn load() void {
     engine = memoryLoop(motor_bytes);
     tank_engine = memoryLoop(pcmLoop(&buf, "sounds/tank_engine.ogg", 6));
     water_loop = memoryLoop(pcmLoop(&buf, "sounds/water_loop.ogg", 7));
+    missile_loop = memoryLoop(wholeLoop(&buf, "sounds/missile_loop.ogg", 16));
     wind = windLoop();
     nitro_loop = synthLoop(enginemodel.fillNitro, 0);
     scrape_loop = synthLoop(enginemodel.fillScrape, 1);
@@ -789,6 +866,16 @@ fn honk(g: *const Game, dt: f32) void {
     }
 }
 
+fn unloadBank(b: *Bank) void {
+    if (b.count == 0) return;
+
+    for (b.sounds[b.takes..b.count]) |copy| rl.UnloadSoundAlias(copy);
+
+    for (b.sounds[0..b.takes]) |base| rl.UnloadSound(base);
+
+    b.* = .{};
+}
+
 pub fn deinit() void {
     if (loader) |t| t.join();
 
@@ -797,15 +884,7 @@ pub fn deinit() void {
 
     if (!ready.load(.acquire)) return;
 
-    for (&banks) |*b| {
-        if (b.count == 0) continue;
-
-        for (b.sounds[b.takes..b.count]) |copy| rl.UnloadSoundAlias(copy);
-
-        for (b.sounds[0..b.takes]) |base| rl.UnloadSound(base);
-
-        b.* = .{};
-    }
+    for (&banks) |*b| unloadBank(b);
 
     for (allLoops()) |maybe| {
         if (maybe) |m| rl.UnloadMusicStream(m);
@@ -822,7 +901,9 @@ pub fn deinit() void {
     wind_bytes = null;
     bot_engines = @splat(null);
 
-    inline for (.{ &engine, &tank_engine, &wind, &nitro_loop, &scrape_loop, &drone_whine, &drone_other, &drone_high, &drone_air, &drone_birds, &drone_field, &rain_loop, &water_loop, &jet_loop, &jet_other, &tyre_loop, &gravel_loop }) |slot| slot.* = null;
+    own_kind = null;
+
+    inline for (.{ &engine, &own_engine, &tank_engine, &wind, &nitro_loop, &scrape_loop, &drone_whine, &drone_other, &drone_high, &drone_air, &drone_birds, &drone_field, &rain_loop, &water_loop, &jet_loop, &jet_other, &missile_loop, &tyre_loop, &gravel_loop }) |slot| slot.* = null;
 
     rl.DetachAudioMixedProcessor(limiter);
     rl.CloseAudioDevice();
@@ -1268,7 +1349,7 @@ fn builtOf(lift: f32) Surface {
     };
 }
 
-fn surfaceAt(p: Vec3) Surface {
+pub fn surfaceAt(p: Vec3) Surface {
     const lift = p.y - terrain.height(p.x, p.z);
 
     if (lift > 0.12) return builtOf(lift);
@@ -1359,13 +1440,17 @@ pub fn update(g: *const Game, dt: f32) void {
 
     const v = g.view();
 
+    const moved = v.eye.sub(listener.pos).scale(1 / @max(dt, 1e-3));
+
+    listener_vel = if (moved.length() < 500) listener_vel.lerp(moved, 1 - @exp(-10 * dt)) else .{};
     listener = .{ .pos = v.eye, .right = v.right };
 
     player(g);
     launchers();
+    flyby(dt);
     motor(spinning(g));
     bots(g);
-    blasts(g);
+    blasts(g, dt);
     projectiles(g);
     parries(g);
     melee(g);
@@ -1568,6 +1653,27 @@ fn fightReload() void {
     mem.fight_reload = t;
 }
 
+fn flyby(dt: f32) void {
+    const found = @import("launchfx.zig").loudest(listener.pos);
+    const level = if (found) |f| f.level else 0;
+
+    missile_level = eased(missile_level, level, dt, 22, 5);
+
+    if (found) |f| {
+        const to = listener.pos.sub(f.at);
+        const closing = f.vel.sub(listener_vel).dot(to) / @max(1, to.length());
+        const pitch = std.math.clamp(340 / (340 - std.math.clamp(closing, -420, 170)), 0.5, 2);
+
+        missile_pitch += (pitch * f.tone - missile_pitch) * (1 - @exp(-14 * dt));
+
+        if (missile_loop) |m| rl.SetMusicPan(m, side(f.at));
+    }
+
+    layer(missile_loop, missile_level, missile_gain * settings.volume(.sfx), missile_pitch);
+}
+
+const missile_gain: f32 = 0.95;
+
 fn launchers() void {
     const carguns = @import("carguns.zig");
     const fresh = @min(carguns.cue_count -% mem.car_cues, carguns.cues.len);
@@ -1696,9 +1802,11 @@ fn bots(g: *const Game) void {
             shotAt(c, chest, 0.8);
         }
 
-        if (b.dead < 0 and b.hp < mem.bot_hp[i] - 0.5) at(.bot_hit, chest, 0.6, 14, 0.15);
+        const machine = shared.robots.kindOf(b.look) != null;
 
-        if (b.dead >= 0 and mem.bot_dead[i] < 0) at(.bot_down, b.body.pos, 0.8, 16, 0.1);
+        if (!machine and b.dead < 0 and b.hp < mem.bot_hp[i] - 0.5) at(.bot_hit, chest, 0.6, 14, 0.15);
+
+        if (!machine and b.dead >= 0 and mem.bot_dead[i] < 0) at(.bot_down, b.body.pos, 0.8, 16, 0.1);
 
         if (b.swing >= 0 and mem.bot_swing[i] < 0) at(bladeClip(b.weapon), chest, 0.7, 10, 0.15);
 
@@ -1732,7 +1840,14 @@ fn strides(b: game_mod.Bot, i: usize) void {
     mem.bot_reload[i] = b.reload;
     mem.bot_stride[i] += moved;
 
-    if (mem.bot_stride[i] < 1.85) return;
+    const machine = shared.robots.kindOf(b.look);
+    const stride: f32 = if (machine) |kind| switch (kind) {
+        .trooper => 1.7,
+        .heavy => 1.5,
+        .runner => 1.55,
+    } else 1.85;
+
+    if (mem.bot_stride[i] < stride) return;
 
     mem.bot_stride[i] = 0;
 
@@ -1744,6 +1859,16 @@ fn strides(b: game_mod.Bot, i: usize) void {
 
     const c = stepClip(surfaceAt(b.body.pos), rand() < 0.5);
 
+    if (machine) |kind| {
+        at(c, b.body.pos, under(0.6), 8, 0.12);
+
+        return switch (kind) {
+            .trooper => at(.robot_step, b.body.pos, 0.5, 9, 0.12),
+            .heavy => at(.robot_stomp, b.body.pos, 0.95, 13, 0.1),
+            .runner => cue(.robot_step, b.body.pos, 0.42, 1.3),
+        };
+    }
+
     at(c, b.body.pos, under(0.85), 8, 0.12);
 }
 
@@ -1753,7 +1878,34 @@ fn padWhoosh(pos: ?Vec3) void {
     cue(.bounce, pos, 0.35, 0.72);
 }
 
-fn blasts(g: *const Game) void {
+const Echo = struct { pos: Vec3 = .{}, loud: f32 = 0, fire: bool = false, wait: f32 = -1 };
+
+var echoes: [16]Echo = @splat(.{});
+
+fn bang(pos: Vec3, loud: f32, fire: bool) void {
+    const far = pos.distance(listener.pos);
+
+    if (loud >= 5) {
+        at(.boom_big, pos, 1, 48 + 5 * loud, 0.1);
+        at(.boom1, pos, 0.7, 30, 0.1);
+
+        if (far < 90) at(.fire_blast, pos, 0.5, 30, 0.14);
+    } else if (fire) at(.fire_blast, pos, 1, 30, 0.1) else at(if (rand() < 0.5) .boom1 else .boom2, pos, 1, 35, 0.12);
+}
+
+fn rollIn(dt: f32) void {
+    for (&echoes) |*e| {
+        if (e.wait < 0) continue;
+
+        e.wait -= dt;
+
+        if (e.wait < 0) bang(e.pos, e.loud, e.fire);
+    }
+}
+
+fn blasts(g: *const Game, dt: f32) void {
+    rollIn(dt);
+
     for (g.explosions.items, 0..) |e, i| {
         const sounding = e.active and !e.waiting();
         const fresh = sounding and (!mem.blast[i] or e.pos.distance(mem.blast_pos[i]) > 0.01);
@@ -1762,13 +1914,17 @@ fn blasts(g: *const Game) void {
             if (energy.of(e.gun) != null) {
                 at(.boom_big, e.pos, 0.55 + e.radius * 0.09, 45, 0.08);
                 at(.boom2, e.pos, 0.75, 35, 0.14);
-            } else if (e.fire) {
-                at(.fire_blast, e.pos, 1, 30, 0.1);
-            } else if (e.radius >= 5) {
-                at(.boom_big, e.pos, 1, 45, 0.08);
-                at(.boom1, e.pos, 0.7, 30, 0.1);
             } else {
-                at(if (rand() < 0.5) .boom1 else .boom2, e.pos, 1, 35, 0.12);
+                const late = @max(0, e.pos.distance(listener.pos) - 25) / 343;
+                const loud = @max(e.radius, e.loud);
+
+                if (late < 0.03) bang(e.pos, loud, e.fire) else for (&echoes) |*o| {
+                    if (o.wait >= 0) continue;
+
+                    o.* = .{ .pos = e.pos, .loud = loud, .fire = e.fire, .wait = late };
+
+                    break;
+                }
             }
         }
 
@@ -2196,11 +2352,44 @@ fn revvy(v: vehicle.Vehicle) f32 {
     return if (v.twoWheeled()) 1.32 else 1;
 }
 
+fn ownEngine(kind: u8) bool {
+    if (own_kind == kind) return own_engine != null;
+
+    if (own_engine) |m| {
+        rl.StopMusicStream(m);
+        rl.UnloadMusicStream(m);
+    }
+
+    own_engine = null;
+    own_kind = kind;
+
+    if (synth_bytes[own_slot]) |bytes| std.heap.page_allocator.free(bytes);
+
+    synth_bytes[own_slot] = null;
+
+    const tuned = enginevoice.of(kind) orelse return false;
+    var buf: [512]u8 = undefined;
+
+    own_engine = memoryLoop(pcmLoop(&buf, tuned.file, own_slot));
+
+    return own_engine != null;
+}
+
 fn driveVoices(v: vehicle.Vehicle, vol: f32, dt: f32) void {
     const d = &drive;
 
     bed.engine = @min(1, bed.engine + dt / 0.18);
-    loop(&engine, &tank_engine, d.out.pitch * revvy(v), ea.volume * d.out.gain * vol * bed.engine);
+    const own = ownEngine(v.kind);
+    const tuned = enginevoice.of(v.kind) orelse enginevoice.Voice{ .kind = v.kind, .file = "" };
+
+    still(tank_engine);
+
+    if (own) {
+        loop(&own_engine, &engine, d.out.pitch * tuned.pitch, ea.volume * d.out.gain * vol * bed.engine * tuned.gain);
+    } else {
+        loop(&engine, &own_engine, d.out.pitch * revvy(v), ea.volume * d.out.gain * vol * bed.engine);
+    }
+
     tyres(v, vol, dt);
 
     if (d.shifted) emit(.shift_pop, ea.pop_gain * vol, 1 + (rand() - 0.5) * 0.12, 0);
@@ -2260,6 +2449,7 @@ fn leaveFeet() void {
 
 fn onFoot(g: *const Game, vol: f32, dt: f32) void {
     still(engine);
+    still(own_engine);
     still(tank_engine);
     for ([_]?rl.Music{ drone_whine, drone_other, drone_high, drone_air, drone_birds, drone_field }) |maybe| still(maybe);
     leaveSeat();
@@ -2435,6 +2625,7 @@ fn vehicles(g: *const Game, dt: f32) void {
         const vol = settings.volume(.sfx);
 
         still(engine);
+        still(own_engine);
         still(tank_engine);
         breeze(0, vol);
         layer(drone_whine, d.motor, vol, d.pitch);
@@ -2457,9 +2648,27 @@ fn vehicles(g: *const Game, dt: f32) void {
         const vol = settings.volume(.sfx);
 
         bed.thrust = eased(bed.thrust, push, dt, 6, 3);
-        loop(&tank_engine, &engine, 0.8 + bed.thrust * 0.7 + k * 0.5, (0.22 + bed.thrust * 0.2) * vol);
+        still(own_engine);
+        loop(&tank_engine, &engine, 0.8 + bed.thrust * 0.7 + k * 0.5, (0.2 + bed.thrust * 0.3) * vol);
         layer(drone_air, 0.12 + bed.thrust * 0.26 + k * 0.46, jet_rush * vol, 0.72 + bed.thrust * 0.15 + k * 0.47);
-        breeze(k * 0.73, vol);
+        breeze(@min(1, 0.08 + k * 0.86 + (if (@import("jetmode.zig").active) @import("jetmode.zig").low_rush else 0) * 0.24), vol);
+
+        return;
+    }
+
+    if (@import("ships.zig").voice()) |v| {
+        const vol = settings.volume(.sfx);
+
+        for ([_]?rl.Music{ jet_loop, jet_other, drone_air, own_engine }) |m| still(m);
+
+        leaveSeat();
+        quietExtras();
+        loop(&tank_engine, &engine, v.pitch, v.gain * vol);
+        breeze(v.wind, vol);
+        layer(water_loop, v.water, water_gain * vol, v.hiss);
+
+        if (v.boost) near(.nitro, 0.9, 0.06);
+        if (v.slam > 0) near(.water_splash, 0.35 + 0.5 * v.slam, 0.2);
 
         return;
     }
@@ -2471,6 +2680,7 @@ fn vehicles(g: *const Game, dt: f32) void {
         leaveSeat();
         quietExtras();
         still(drone_air);
+        still(own_engine);
         loop(&tank_engine, &engine, 0.62 + k * 0.5, (0.34 + k * 0.3) * vol);
         breeze(if (@import("arms.zig").sailing()) k * 0.56 else 0, vol);
 
@@ -2518,6 +2728,12 @@ pub fn reset() void {
     if (ready.load(.acquire)) {
         stopLoops();
         silence();
+
+        if (assets.mobile) {
+            for (std.enums.values(Clip), &banks) |c, *bank| {
+                if (modeBank(c) != .common) unloadBank(bank);
+            }
+        }
     }
 
     mem = .{};
@@ -2551,8 +2767,8 @@ fn still(maybe: ?rl.Music) void {
     if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
 }
 
-fn allLoops() [17 + ea.bot_voices]?rl.Music {
-    return [_]?rl.Music{ engine, tank_engine, wind, drone_whine, drone_other, drone_high, drone_air, drone_birds, drone_field, rain_loop, nitro_loop, scrape_loop, water_loop, jet_loop, jet_other, tyre_loop, gravel_loop } ++ bot_engines;
+fn allLoops() [19 + ea.bot_voices]?rl.Music {
+    return [_]?rl.Music{ engine, own_engine, tank_engine, wind, drone_whine, drone_other, drone_high, drone_air, drone_birds, drone_field, rain_loop, nitro_loop, scrape_loop, water_loop, jet_loop, jet_other, missile_loop, tyre_loop, gravel_loop } ++ bot_engines;
 }
 
 fn quietExtras() void {

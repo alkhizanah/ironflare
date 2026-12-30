@@ -64,10 +64,9 @@ fn crown(s: *Bars, high: bool) void {
     for (0..if (high) @as(usize, 16) else 9) |i| {
         const turn = f(i) * 2.39996;
         const dir = v(@cos(turn), 0, @sin(turn));
-        const y = 6.76 + 0.041 * f(i);
-        const t = y / 7.4;
-        const bend = @sin(std.math.pi * t);
-        const base = v(0.85 * t + 0.44 * bend, y, 0.32 * bend - 0.142 * t);
+        const y = 7.5 + 0.041 * f(i);
+        const t = (y + 0.15) / 8.45;
+        const base = v(1.65 * std.math.pow(f32, t, 1.6), y, 0.12 * @sin(3 * t));
         const end = base.add(dir.scale(0.34 + 0.07 * @cos(turn * 3))).add(v(0, 0.32, 0));
         beam(s, base, end, 0.145, 0.092, if (i % 3 == 0) .{ 96, 75, 43, 255 } else .{ 125, 102, 66, 255 });
     }

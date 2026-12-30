@@ -516,9 +516,9 @@ pub const Loadout = struct {
         const hover = kit.hovering(car.equip);
 
         if (on) {
-            frame.button(car.equip, s, "Active", .{ .icon = .check, .edge = kit.yellow, .face = mix(kit.navy, kit.yellow, 0.08), .cap = 21, .hover = hover }, e);
+            frame.button(car.equip, s, "Active", .{ .icon = .check, .edge = kit.flare, .face = mix(kit.navy, kit.flare, 0.08), .cap = 21, .hover = hover }, e);
         } else {
-            frame.button(car.equip, s, "Equip", .{ .edge = kit.yellow, .face = kit.yellow, .ink = kit.navy, .cap = 21, .hover = hover }, e);
+            frame.button(car.equip, s, "Equip", .{ .edge = kit.flare, .face = kit.flare, .ink = kit.dusk, .cap = 21, .hover = hover }, e);
         }
     }
 
@@ -541,7 +541,7 @@ pub const Loadout = struct {
 
             frame.framed(box, 9 * s, 1.5 * s, fade(card_edge, e), fade(mix(card_face, kit.cream, hover), e));
 
-            if (gl > 0.01) frame.framed(box, 9 * s, 3 * s, fade(kit.yellow, gl * e), fade(mix(kit.navy, kit.yellow, 0.08), gl * e));
+            if (gl > 0.01) frame.framed(box, 9 * s, 3 * s, fade(kit.flare, gl * e), fade(mix(kit.navy, kit.flare, 0.08), gl * e));
             if (pop > 0) frame.cut(box, 9 * s, fade(kit.cream, pop * 0.3 * e));
 
             frame.text(theme.bold, key, box.x + 15 * s, box.y + 20 * s, 17 * s, 40 * s, fade(kit.cream, e));
@@ -633,8 +633,8 @@ fn drawOnlyTab(tab: usize, lay: Layout, e: f32) void {
     const word = frame.width(theme.bold, groups[tab].name, tab_cap * s);
     const x = r.x + (r.width - mark - word) / 2;
 
-    frame.framed(r, 9 * s, 2.5 * s, fade(kit.yellow, e), fade(mix(kit.navy, kit.yellow, 0.1), e));
-    frame.shape(&.{ at(r.x + 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 9 * s, r.y + r.height - s), at(r.x + 9 * s, r.y + r.height - s) }, fade(kit.yellow, e));
+    frame.framed(r, 9 * s, 2.5 * s, fade(kit.flare, e), fade(mix(kit.navy, kit.flare, 0.1), e));
+    frame.shape(&.{ at(r.x + 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 9 * s, r.y + r.height - s), at(r.x + 9 * s, r.y + r.height - s) }, fade(kit.flare, e));
     classMark(tab, x + mark / 2 - 4 * s, cy, s, fade(kit.cream, e));
     frame.text(theme.bold, groups[tab].name, x + mark, cy, tab_cap * s, word + s, fade(kit.cream, e));
 }
@@ -658,8 +658,8 @@ fn drawTabs(active: usize, lay: Layout, e: f32) void {
         const color = fade(if (on or i == 0) kit.cream else mix(kit.cream, kit.muted, 0.35), e);
 
         if (on) {
-            frame.framed(r, 9 * s, 2.5 * s, fade(kit.yellow, e), fade(mix(kit.navy, kit.yellow, 0.1), e));
-            frame.shape(&.{ at(r.x + 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 9 * s, r.y + r.height - s), at(r.x + 9 * s, r.y + r.height - s) }, fade(kit.yellow, e));
+            frame.framed(r, 9 * s, 2.5 * s, fade(kit.flare, e), fade(mix(kit.navy, kit.flare, 0.1), e));
+            frame.shape(&.{ at(r.x + 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 9 * s, r.y + r.height - s), at(r.x + 9 * s, r.y + r.height - s) }, fade(kit.flare, e));
         } else if (kit.hovering(r)) {
             frame.cut(r, 9 * s, fade(kit.cream, 0.07 * e));
         }
@@ -769,8 +769,8 @@ fn gunName(name: [:0]const u8, cx: f32, cy: f32, room: f32, s: f32, e: f32) void
     slant.italic(theme.body, name, cx - w / 2, cy, size, 0.2, fade(kit.cream, e));
 
     for ([_]f32{ left, right }) |x| {
-        frame.slash(x + 8 * s, top, 9 * s, 15 * s, -9 * s, fade(kit.yellow, e));
-        frame.slash(x + 23 * s, top, 9 * s, 15 * s, -9 * s, fade(kit.yellow, e));
+        frame.slash(x + 8 * s, top, 9 * s, 15 * s, -9 * s, fade(kit.flare, e));
+        frame.slash(x + 23 * s, top, 9 * s, 15 * s, -9 * s, fade(kit.flare, e));
     }
 }
 
@@ -850,7 +850,7 @@ fn statMark(mark: Mark, cx: f32, cy: f32, s: f32, color: rl.Color) void {
 fn footer(lay: Layout, e: f32, pad: bool) void {
     const s = lay.s;
 
-    frame.button(lay.done, s, "DONE", .{ .icon = .play, .edge = kit.yellow, .face = kit.yellow, .ink = kit.navy, .cap = 21, .hover = kit.hovering(reach(lay, lay.done)) }, e);
+    frame.button(lay.done, s, "DONE", .{ .icon = .play, .edge = kit.flare, .face = kit.flare, .ink = kit.dusk, .cap = 21, .hover = kit.hovering(reach(lay, lay.done)) }, e);
 
     if (!theme.view().keyed()) return;
 

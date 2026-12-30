@@ -26,8 +26,11 @@ const settings = @import("settings.zig");
 const haptics = @import("haptics.zig");
 const parry = @import("parry.zig");
 const survival = @import("survival.zig");
+const robofx = @import("robofx.zig");
+const robots = shared.robots;
 const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
 const points = @import("points.zig");
 const sniper = @import("sniper.zig");
 const energy = @import("energy.zig");
@@ -76,6 +79,20 @@ fn hubField(hub: u8) ?*shared.nav.Field {
 
     return hub_fields.get(hub, shared.nav.goalFor(hubs[hub]), nav_frame);
 }
+
+fn homeField() ?*shared.nav.Field {
+    refreshHubs();
+
+    const f = hubField(0) orelse return null;
+
+    if (!f.valid) f.update(shared.nav.goalFor(hubs[0]), std.math.maxInt(usize));
+
+    return if (f.valid) f else null;
+}
+
+var unsettled: [shared.net.max_slots]bool = @splat(false);
+var settled: u32 = 0;
+
 pub const you: u8 = shared.net.max_slots - 1;
 const nobody: u8 = shared.net.none;
 const tau: f32 = std.math.pi * 2;
@@ -445,6 +462,8 @@ pub const Explosion = struct {
     total: f32 = 0,
     fire: bool = false,
     fuel: bool = false,
+    own: bool = false,
+    loud: f32 = 0,
     gun: u8 = energy.bullet,
 
     pub fn waiting(e: Explosion) bool {
@@ -644,6 +663,7 @@ pub const Bot = struct {
     colors: u16 = 0,
     mind: shared.botmind.Mind = .{},
     minded: bool = false,
+    charging: bool = false,
     way: ?Vec3 = null,
     way_key: usize = 0,
     way_at: u64 = 0,
@@ -830,6 +850,7 @@ pub fn lockedWeapon() ?u8 {
     if (sniper_only) return weapons.sniper_only_gun;
 
     if (tennis.active()) return comptime weapons.indexOf("Edge");
+    if (swordmode.active()) return swordmode.lockedWeapon();
 
     return if (online) null else only_weapon;
 }
@@ -1207,6 +1228,8 @@ pub const Game = struct {
     }
 
     pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {
+        if (swordmode.active()) return swordmode.simulate(g, frame_dt);
+
         var c = given;
 
         movement.pads = !tennis.active();
@@ -1353,7 +1376,9 @@ pub const Game = struct {
 
         b.prev = b.body.pos;
 
-        if (b.dead < 0 and !b.remote) movement.step(&b.body, b.input, pieces);
+        if (b.dead >= 0) {
+            if (!b.riding) movement.limp(&b.body, pieces);
+        } else if (!b.remote) movement.step(&b.body, b.input, pieces);
 
         tennis.guide(i, &b.body);
     }
@@ -1574,6 +1599,8 @@ pub const Game = struct {
     pub fn view(g: *const Game) View {
         if (dronemode.view(g)) |v| return v;
 
+        if (swordmode.camera(g)) |v| return v;
+
         if (battle.view(g)) |v| return v;
 
         if (air.view(g)) |v| return v;
@@ -1685,7 +1712,7 @@ pub const Game = struct {
 
         const riding = driving.driving() or air.flying();
         g.flight_scope = g.player.jetpack and (!settings.jetpack_third or (!g.flightAimLimited() and (c.aim or g.ads >= 0.02)));
-        const third = !riding and ((g.player.jetpack and !g.flight_scope) or (settings.third_person and !tennis.active() and !c.aim and g.ads < 0.02)) and g.dead <= 0;
+        const third = !riding and ((g.player.jetpack and !g.flight_scope) or (settings.third_person and !tennis.active() and !swordmode.active() and !c.aim and g.ads < 0.02)) and g.dead <= 0;
         g.shoulder_aim = third and c.shoulder_aim and !g.player.jetpack;
         g.tps = thirdcam.blend(g.tps, third, dt);
         const motion: thirdcam.Motion = if (g.player.jetpack) .flight else if (g.shoulder_aim or (settings.third_person and c.aim and g.tps > 0)) .aim else if (!g.player.grounded) .jump else if (g.feel.dash > 0.45) .sprint else .{};
@@ -1715,6 +1742,7 @@ pub const Game = struct {
         g.ageMarks(dt);
         g.shards.age(dt);
         g.explosions.age(dt);
+        @import("boom.zig").step(g, dt);
         g.popups.age(dt);
         g.trails.age(dt);
         g.puffs.age(dt);
@@ -1731,6 +1759,8 @@ pub const Game = struct {
         for (&g.popups.items) |*p| {
             if (p.active) p.pos.y += dt * 1.2;
         }
+
+        if (swordmode.active()) return swordmode.update(g, dt);
 
         var gun_c = c;
 
@@ -1986,7 +2016,7 @@ pub const Game = struct {
                     .vel = v.forward.scale(24).add(.{ .y = 2.5 }).add(g.player.vel.scale(0.6)),
                     .life = 6,
                     .damage = 60,
-                    .gravity = 14,
+                    .gravity = weapons.grenade.gravity,
                     .heading = v.forward,
                     .item = thrown,
                 });
@@ -2187,7 +2217,8 @@ pub const Game = struct {
             }
 
             const end = v.eye.add(dir.scale(limit));
-            const landed = struck != null or jet_hit != null or car_hit != null or arms_hit != null or wall_hit != null;
+            const vehicle_hit = jet_hit != null or car_hit != null or arms_hit != null;
+            const landed = struck != null or vehicle_hit or wall_hit != null;
 
             if (aimdebug.on and pellet == 0) aimdebug.impact(dir, end);
 
@@ -2204,12 +2235,15 @@ pub const Game = struct {
 
                 if (spec.burn > 0) g.ignite(hit.index, spec.burn);
 
-                if (spec.pierce > 0) g.pierceOn(v.eye, dir, limit, cover_t, spec, damage, if (car_hit != null or jet_hit != null) null else wall_hit, gun);
-            } else if (wall_hit != null or jet_hit != null or car_hit != null) {
+                if (spec.pierce > 0) g.pierceOn(v.eye, dir, limit, cover_t, spec, damage, if (vehicle_hit) null else wall_hit, gun);
+            } else if (vehicle_hit) {
+                // Give the hull an impact without projecting a stationary mark onto scenery behind it.
+                g.land(end, null, dir, gun, 1.6, limit);
+            } else if (wall_hit != null) {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
                 } else {
-                    g.land(end, if (jet_hit != null or car_hit != null) null else wall_hit, dir, gun, 1.6, limit);
+                    g.land(end, wall_hit, dir, gun, 1.6, limit);
                 }
             }
         }
@@ -2297,6 +2331,8 @@ pub const Game = struct {
         if (near <= 0) return;
 
         g.melee_state.shake = @max(g.melee_state.shake, near * near * (1.2 + radius * 0.25));
+        arms.kick(@min(1.6, near * near * (0.35 + radius * 0.13)));
+        driving.jolt(@min(0.7, near * near * (0.2 + radius * 0.06)));
     }
 
     pub fn meleeShake(g: *const Game) [2]f32 {
@@ -2673,7 +2709,7 @@ pub const Game = struct {
             b.input.right = if (dist < 5) b.mind.strafe * 0.35 else b.mind.strafe * 0.6;
         }
 
-        if (dist < spec.range + 0.4 and b.melee_cd <= 0 and b.seen > botReaction() and survival.mayAttack(bot_index(g, b))) {
+        if (dist < spec.range + 0.4 and b.melee_cd <= 0 and b.seen > botReaction() and survival.mayAttack(bot_index(g, b), b.look)) {
             b.swing = 0;
             b.struck = false;
         }
@@ -2773,6 +2809,8 @@ pub const Game = struct {
     fn killHealth(g: *const Game, index: usize, zone: weapons.Zone) f32 {
         const b = g.bots.items[index];
 
+        if (robots.kindOf(b.look)) |kind| if (robots.of(kind).sturdy) return 0;
+
         if (!b.remote) return b.hp;
 
         if (zone == .head) return @min(b.hp, 400);
@@ -2831,19 +2869,20 @@ pub const Game = struct {
             if (!b.alive() or friendly(i)) continue;
 
             const base = b.body.pos;
-            const Part = struct { y: f32, r: f32, zone: weapons.Zone };
+            const Part = struct { y: f32, r: f32, zone: weapons.Zone, ahead: f32 = 0 };
+            const frame: robots.Spec = if (robots.kindOf(b.look)) |kind| robots.of(kind) else .{};
             const parts: [3]Part = if (b.body.low) .{
                 .{ .y = 0.3, .r = 0.3, .zone = .legs },
                 .{ .y = 0.75, .r = 0.34, .zone = .torso },
                 .{ .y = 1.2, .r = 0.2, .zone = .head },
             } else .{
-                .{ .y = 0.45, .r = 0.3, .zone = .legs },
-                .{ .y = 1.12, .r = 0.36, .zone = .torso },
-                .{ .y = 1.68, .r = 0.2, .zone = .head },
+                .{ .y = frame.legs.y, .r = frame.legs.r, .zone = .legs },
+                .{ .y = frame.torso.y, .r = frame.torso.r, .zone = .torso },
+                .{ .y = frame.top.y, .r = frame.top.r, .zone = .head, .ahead = frame.top.ahead },
             };
 
             for (parts) |part| {
-                const t = geom.raySphere(origin, dir, reach, base.add(.{ .y = part.y }), part.r + extra) orelse continue;
+                const t = geom.raySphere(origin, dir, reach, base.add(.{ .y = part.y }).add(math.flatDir(b.yaw).scale(part.ahead)), part.r + extra) orelse continue;
 
                 reach = t;
                 best = .{ .index = i, .t = t, .head = part.zone == .head, .zone = part.zone };
@@ -2858,6 +2897,14 @@ pub const Game = struct {
         g.hit_marker = 0.15;
         g.hit_kill = false;
         if (amount < 1e4) g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
+    }
+
+    fn armoured(g: *const Game, b: Bot, amount: f32, head: bool) f32 {
+        const kind = robots.kindOf(b.look) orelse return amount;
+
+        if (head and !robots.of(kind).sturdy) return amount;
+
+        return robots.soak(kind, amount, g.player.pos, b.body.pos, b.yaw, head, splash_hit);
     }
 
     pub fn damageBot(g: *Game, index: usize, amount: f32, at: Vec3, head: bool) void {
@@ -2879,16 +2926,32 @@ pub const Game = struct {
         if (b.remote) {
             if (net_hit) |send| send(index, amount, at, head, splash_hit);
 
-            g.markHit(index, amount, at);
+            const felt = g.armoured(b.*, amount, head);
+
+            robofx.struck(b.*, index, at, felt / @max(1, amount));
+            g.markHit(index, felt, at);
 
             return;
         }
 
-        b.hp -= battle.soak(index, amount);
+        const amount_felt = g.armoured(b.*, amount, head);
+        const before = b.hp;
+
+        robofx.struck(b.*, index, at, amount_felt / @max(1, amount));
+        b.hp -= battle.soak(index, amount_felt);
+
+        if (robots.kindOf(b.look)) |kind| if (survival.active()) {
+            if (robots.broke(before, b.hp, b.max_hp)) {
+                b.stagger = robots.of(kind).stagger;
+                survival.run.attackers.cancel(index, b.stagger + 0.4);
+            }
+
+            if (b.hp <= 0) survival.run.attackers.cancel(index, 0);
+        };
         b.seen = @max(b.seen, botReaction());
         b.attacker = you;
         b.hurt_t = 0;
-        g.markHit(index, amount, at);
+        g.markHit(index, amount_felt, at);
 
         if (b.hp > 0) return;
 
@@ -3825,10 +3888,6 @@ pub const Game = struct {
 
         if (lockedWeapon()) |gun| return gun;
 
-        if (survival.active()) {
-            if (survival.weapon(g.prng.random(), survival.level())) |gun| return gun;
-        }
-
         if (bot_rockets) return comptime weapons.indexOf("Bazooka");
 
         if (g.rand() < melee_bot_share) return weapons.swords[g.prng.random().uintLessThan(usize, weapons.swords.len)];
@@ -3879,6 +3938,9 @@ pub const Game = struct {
 
         refreshHubs();
         nav_frame +%= 1;
+
+        if (!online and !g.racing and !battle.active()) g.settleBots();
+
         g.loud += dt;
 
         var others: [shared.net.max_slots]shared.botmind.Other = undefined;
@@ -3917,6 +3979,7 @@ pub const Game = struct {
             b.wind(dt);
             b.shot = @max(0, b.shot - dt);
             b.anim += dt;
+            b.charging = survival.active() and b.dead < 0 and survival.run.attackers.warning(bot_i);
 
             if (b.dead >= 0) {
                 b.dead += dt;
@@ -3924,7 +3987,7 @@ pub const Game = struct {
 
                 if (!survival.active() and !battle.active() and g.match_phase != .waiting and (if (points.active()) points.back(bot_i, b.dead) else b.dead > shared.net.bot_respawn_s)) {
                     if (g.match_phase == .live) g.respawnBot(b);
-                } else if (b.dead > 6 and !points.active()) b.active = false;
+                } else if (b.dead > (if (robots.kindOf(b.look) != null) robots.return_s else 6) and !points.active()) b.active = false;
 
                 continue;
             }
@@ -3982,13 +4045,15 @@ pub const Game = struct {
             if (!b.minded) {
                 b.mind = shared.botmind.Mind.init(bot_i);
                 b.minded = true;
+
+                if (robots.kindOf(b.look)) |kind| b.mind.persona = robots.persona(kind, bot_i);
             }
 
             const had = b.foe;
 
             b.hurt_t += dt;
 
-            if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
+            if (b.hurt_t > regen_delay and robots.kindOf(b.look) == null) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
             var me: shared.botmind.Me = .{
@@ -4042,7 +4107,7 @@ pub const Game = struct {
             const hunted: ?u8 = if (survival.active() and g.dead <= 0 and b.mind.mode != .fall_back) you else null;
             const chase = b.mind.chase() orelse hunted;
             const chase_at = if (chase) |c| g.foeAt(c) else null;
-            const field = if (duty != null and (chase_at == null or duty.?.urgent)) points.field(duty.?, b.body.pos, nav_frame) else if (chase_at != null and (!los or dist > 24) and (hunted != null or b.mind.trusts(chase.?, chase_at.?))) chases.get(chase.?, shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (b.mind.escort()) |mate| (if (g.foeAt(mate)) |at| chases.get(mate, shared.nav.goalFor(at.sub(.{ .y = movement.height / 2 })), nav_frame) else null) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
+            const field = if (duty != null and (chase_at == null or duty.?.urgent)) points.field(duty.?, b.body.pos, nav_frame) else if (chase_at != null and (!los or dist > 24) and (hunted != null or b.mind.trusts(chase.?, chase_at.?))) chases.get(chase.?, if (survival.active()) shared.nav.robotGoal(chase_at.?.sub(.{ .y = movement.height / 2 })) else shared.nav.goalFor(chase_at.?.sub(.{ .y = movement.height / 2 })), nav_frame) else if (b.mind.escort()) |mate| (if (g.foeAt(mate)) |at| chases.get(mate, shared.nav.goalFor(at.sub(.{ .y = movement.height / 2 })), nav_frame) else null) else if (chase == null and !online) (if (b.mind.hubAt()) |h| hubField(h) else null) else null;
             const route = routeOf(b, bot_i, field);
 
             b.mark_t += dt;
@@ -4072,7 +4137,7 @@ pub const Game = struct {
                 if (g.playerSees(b.body.center())) {
                     b.mark_t -= 1;
                 } else {
-                    const spot = if (team_mode.active()) g.sideSpawn(team.of(@intCast(bot_i))) else g.spawnSpot();
+                    const spot = if (team_mode.active()) g.sideSpawn(team.of(@intCast(bot_i))) else (if (survival.active()) g.robotSpot(robots.patience) else null) orelse g.spawnSpot();
 
                     b.body = movement.Player.spawn(spot);
                     b.prev = spot;
@@ -4101,6 +4166,8 @@ pub const Game = struct {
                 b.mind.roam_t = 0;
                 b.stuck = 0;
             }
+
+            if (robots.kindOf(b.look)) |kind| input = robots.drive(kind, &b.mind, input, if (los) dist else null);
 
             input.yaw = b.yaw;
 
@@ -4146,7 +4213,7 @@ pub const Game = struct {
 
             if (difficulty != .easy and !b.mind.scoped(spec)) continue;
 
-            if (b.mag > 0 and !survival.mayAttack(bot_i)) continue;
+            if (b.mag > 0 and !survival.mayAttack(bot_i, b.look)) continue;
 
             if (b.mag == 0) {
                 b.reload = spec.reload * 1.2;
@@ -4528,10 +4595,18 @@ pub const Game = struct {
         var best: Vec3 = g.player.pos;
         var best_score: f32 = -1e9;
         var attempt: u32 = 0;
-        const early = !shared.nav.ready();
+        const early = !shared.nav.readyFor(pieces);
         const rim = bounds() - 5;
         const opening = g.match_left > @as(f32, @floatFromInt(shared.net.default_minutes)) * 60 - 1;
         var looks: u32 = 0;
+
+        if (early) {
+            if (g.openSpawn(opening)) |at| return at;
+        }
+
+        const home = if (early) null else homeField();
+
+        if (!early) _ = shared.nav.spread(world.spawns, std.math.maxInt(usize));
 
         while (attempt < 48) : (attempt += 1) {
             const ang = g.rand() * tau;
@@ -4540,10 +4615,10 @@ pub const Game = struct {
             const z = std.math.clamp(g.player.pos.z + @cos(ang) * dist, -rim, rim);
             const p = if (early) looseSpot(x, z) orelse continue else shared.nav.floorAt(x, z) orelse continue;
 
-            if (!early and hub_count > 0) {
-                const home = hubField(0);
+            if (!early and !shared.nav.joined(p)) continue;
 
-                if (home != null and home.?.valid and !home.?.reaches(p)) continue;
+            if (home) |h| {
+                if (!h.reaches(p)) continue;
             }
 
             const near = g.nearestTo(p);
@@ -4564,6 +4639,91 @@ pub const Game = struct {
         }
 
         return if (best_score > -1e8 or world.spawns.len == 0) best else world.spawns[g.prng.random().uintLessThan(usize, world.spawns.len)];
+    }
+
+    fn openSpawn(g: *Game, opening: bool) ?Vec3 {
+        var best: ?Vec3 = null;
+        var best_score: f32 = -1e9;
+        var free: usize = 0;
+        var looks: u32 = 0;
+
+        for (world.spawns) |s| {
+            const near = g.nearestTo(s);
+
+            if (near < 14) continue;
+
+            free += 1;
+
+            var score = @min(near, 30) + g.rand() * 14;
+
+            if (score <= best_score) continue;
+
+            if (near < 45 and !opening and looks < 8) {
+                looks += 1;
+
+                if (g.watched(s.add(.{ .y = movement.height / 2 }), null)) score -= 12;
+            }
+
+            if (score <= best_score) continue;
+
+            best_score = score;
+            best = s;
+        }
+
+        return if (free > 1) best else null;
+    }
+
+    fn settleBots(g: *Game) void {
+        if (team_mode.active() or !shared.nav.readyFor(pieces)) return;
+
+        const now = shared.nav.stamp();
+
+        if (settled != now) {
+            const home = hubField(0);
+
+            if (!shared.nav.spread(world.spawns, 1200) or home == null or !home.?.valid) return;
+
+            settled = now;
+            unsettled = @splat(true);
+        }
+
+        for (&g.bots.items, 0..) |*b, i| {
+            if (i >= unsettled.len) break;
+
+            if (!unsettled[i] or (nav_frame +% i) % 8 != 0) continue;
+
+            if (!b.alive() or b.remote or b.riding or b.seat != null) {
+                unsettled[i] = false;
+
+                continue;
+            }
+
+            if (!b.body.grounded) continue;
+
+            const home = homeField();
+
+            if (shared.nav.joined(b.body.pos) and (home == null or home.?.reaches(b.body.pos))) {
+                unsettled[i] = false;
+
+                continue;
+            }
+
+            if (g.playerSees(b.body.center())) continue;
+
+            const at = g.spawnSpot();
+
+            if (g.playerSees(at.add(.{ .y = movement.height / 2 }))) continue;
+
+            b.body = movement.Player.spawn(at);
+            b.prev = at;
+            b.yaw = g.spawnYaw(0, at);
+            b.mark = at;
+            b.mark_t = 0;
+            b.detour_t = 0;
+            b.way = null;
+            b.mind.respawn();
+            unsettled[i] = false;
+        }
     }
 
     fn looseSpot(x: f32, z: f32) ?Vec3 {
@@ -4627,10 +4787,50 @@ pub const Game = struct {
         };
     }
 
+    fn robotSpot(g: *Game, misses: u8) ?Vec3 {
+        if (g.dead > 0) return null;
+
+        var others: [shared.net.max_slots]Vec3 = undefined;
+        var n: usize = 0;
+
+        for (g.bots.items) |o| {
+            if (!o.alive() or n == others.len) continue;
+
+            others[n] = o.body.pos;
+            n += 1;
+        }
+
+        const crew = [_]robots.Watcher{.{ .pos = g.player.pos, .look = math.flatDir(g.yaw) }};
+        const field = if (shared.nav.ready()) chases.get(you, shared.nav.robotGoal(g.player.pos), nav_frame) else null;
+
+        return robots.place(g.prng.random(), &crew, others[0..n], field, bounds() - 5, misses);
+    }
+
+    pub fn spawnRobot(g: *Game, kind: robots.Kind, at_level: u16, misses: u8) bool {
+        const at = g.robotSpot(misses) orelse if (misses < robots.patience) return false else g.spawnSpot();
+        const weapon = lockedWeapon() orelse robots.weapon(g.prng.random(), kind, at_level);
+        const hp = 100 * botToughness() * robots.health(kind, at_level);
+
+        g.bots.spawn(.{
+            .body = movement.Player.spawn(at),
+            .prev = at,
+            .yaw = g.spawnYaw(0, at),
+            .hp = hp,
+            .max_hp = hp,
+            .weapon = weapon,
+            .mag = weapons.specs[weapon].mag,
+            .fire_cd = 1 + g.rand(),
+            .anim = g.rand() * 3,
+            .look = robots.lookOf(kind),
+        });
+
+        return true;
+    }
+
     pub fn spawnBot(g: *Game) void {
         const at = g.spawnSpot();
         const weapon = g.botWeapon();
-        const hp = 100 * botToughness() * (if (survival.active()) survival.health(survival.level()) else 1);
+        const hp = 100 * botToughness();
 
         g.bots.spawn(.{
             .body = movement.Player.spawn(at),

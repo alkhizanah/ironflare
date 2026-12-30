@@ -1,0 +1,8 @@
+#include <math.h>
+static int hit(const float*o,const float*d,const float*v,const int*t,float*best){const float*a=v+3*t[0],*b=v+3*t[1],*c=v+3*t[2];float e1[3],e2[3],p[3],s[3],q[3];for(int i=0;i<3;i++){e1[i]=b[i]-a[i];e2[i]=c[i]-a[i];s[i]=o[i]-a[i];}
+p[0]=d[1]*e2[2]-d[2]*e2[1];p[1]=d[2]*e2[0]-d[0]*e2[2];p[2]=d[0]*e2[1]-d[1]*e2[0];float det=e1[0]*p[0]+e1[1]*p[1]+e1[2]*p[2];if(fabsf(det)<1e-9f)return 0;float k=1/det;float u=(s[0]*p[0]+s[1]*p[1]+s[2]*p[2])*k;if(u<0||u>1)return 0;
+q[0]=s[1]*e1[2]-s[2]*e1[1];q[1]=s[2]*e1[0]-s[0]*e1[2];q[2]=s[0]*e1[1]-s[1]*e1[0];float w=(d[0]*q[0]+d[1]*q[1]+d[2]*q[2])*k;if(w<0||u+w>1)return 0;float r=(e2[0]*q[0]+e2[1]*q[1]+e2[2]*q[2])*k;if(r<1e-4f||r>*best)return 0;*best=r;return 1;}
+void ao(const float*p,const float*n,int np,const float*v,const int*t,int nt,float reach,float ground,int rays,float*out){
+#pragma omp parallel for schedule(dynamic,32) num_threads(4)
+for(int i=0;i<np;i++){const float*m=n+3*i;float a[3]={0,0,0};a[fabsf(m[0])<.7f?0:1]=1;float x[3]={m[1]*a[2]-m[2]*a[1],m[2]*a[0]-m[0]*a[2],m[0]*a[1]-m[1]*a[0]};float l=sqrtf(x[0]*x[0]+x[1]*x[1]+x[2]*x[2]);for(int c=0;c<3;c++)x[c]/=l;float y[3]={m[1]*x[2]-m[2]*x[1],m[2]*x[0]-m[0]*x[2],m[0]*x[1]-m[1]*x[0]};float sum=0;
+for(int k=0;k<rays;k++){float u=(k+.5f)/rays,ph=6.2831853f*k*.61803399f,r=sqrtf(u),z=sqrtf(1-u);float d[3],o[3];for(int c=0;c<3;c++){d[c]=x[c]*r*cosf(ph)+y[c]*r*sinf(ph)+m[c]*z;o[c]=p[3*i+c]+m[c]*.012f;}float best=reach;for(int j=0;j<nt;j++)hit(o,d,v,t+3*j,&best);if(d[1]<-1e-4f&&ground>-1e8f){float g=(ground-o[1])/d[1];if(g>0&&g<best)best=g;}float f=best/reach;sum+=f*f*(3-2*f);}out[i]=sum/rays;}}

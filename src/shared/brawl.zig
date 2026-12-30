@@ -536,6 +536,10 @@ pub const Field = struct {
         return policy;
     }
 
+    pub fn fighter(f: *const Field, slot: usize) Fighter {
+        return if (slot < f.fighters.len) f.fighters[slot] else .{};
+    }
+
     pub fn init(f: *Field, seed: u32, cars: []const vehicle.Vehicle) void {
         f.* = .{ .seed = seed | 1 };
 
@@ -2115,6 +2119,19 @@ fn runningState() race.State {
     s.phase = .running;
 
     return s;
+}
+
+test "every vehicle outside a race reads as a calm fighter" {
+    var f: Field = .{};
+
+    for (&f.fighters) |*fi| fi.shot = 1;
+
+    for (0..vehicle.count) |slot| {
+        const seen = f.fighter(slot);
+
+        try std.testing.expectEqual(@as(f32, if (slot < slots) 1 else 0), seen.shot);
+        try std.testing.expect(!seen.leaning());
+    }
 }
 
 test "a bat swing alongside hits after the windup and only once" {

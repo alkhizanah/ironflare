@@ -1,5 +1,6 @@
 const std = @import("std");
 const math = @import("math.zig");
+const longtravel = @import("longtravel.zig");
 const terrain = @import("terrain.zig");
 const vehicle = @import("vehicle.zig");
 const ramps = @import("ramps.zig");
@@ -174,6 +175,9 @@ pub const State = struct {
     front_v: f32 = 0,
     rear: f32 = 0,
     rear_v: f32 = 0,
+    floor: [2]f32 = @splat(0),
+    rise: [2]f32 = @splat(0),
+    rolling: bool = false,
     heading: f32 = 0,
     hint: u32 = 0,
     blast: bool = false,
@@ -425,9 +429,10 @@ pub fn whirl(v: *Vehicle, dt: f32) void {
 
     const side: f32 = std.math.sign(s.spin_goal);
     const was = @abs(s.spin);
+    const planted = s.planted(v.grounded);
     var now = was;
 
-    if (!v.grounded) {
+    if (!planted) {
         s.spin_elapsed += dt;
         s.whirl_flying = true;
         now += dt * tau / whirl_air * std.math.clamp(0.3 + s.spin_elapsed / 0.12, 0, 1);
@@ -457,7 +462,7 @@ pub fn whirl(v: *Vehicle, dt: f32) void {
     s.spin -= side * tau;
     s.whirl_shove = false;
 
-    if (!v.grounded) return;
+    if (!planted) return;
 
     s.spin = 0;
     s.spin_goal = 0;
@@ -529,7 +534,7 @@ pub fn slideCharge(v: Vehicle) f32 {
 
     if (v.drift_dir != 0) return if (v.rush.tier == .off and v.drift_time > p.drift_fill_wait) p.drift_fill else 0;
 
-    return if (v.drift_out <= 0 and v.grounded and @abs(v.side) > 2.2 and v.speed > 10) p.drift_charge else 0;
+    return if (v.drift_out <= 0 and (v.grounded or (v.rush.air == .none and v.aloft < vehicle.stick.slide_coast)) and @abs(v.side) > 2.2 and v.speed > 10) p.drift_charge else 0;
 }
 
 fn predict(v: Vehicle) f32 {
@@ -658,6 +663,8 @@ pub fn after(v: *Vehicle, dt: f32) void {
 
 pub const land_time: f32 = 0.6;
 const land_soft: f32 = 1.8;
+const load_push: f32 = 20;
+const extend_push: f32 = 0.4;
 const land_turn: f32 = 4;
 const land_rate: f32 = 10.5;
 pub const bike_rate: f32 = 19;
@@ -679,11 +686,27 @@ pub fn springs(v: *Vehicle, dt: f32) void {
     s.landed = @max(0, s.landed - dt);
 
     if (!v.twoWheeled()) {
-        const rest: f32 = if (v.grounded or s.hopping) 0 else hang;
+        const long = longtravel.of(v.kind);
+        const rest: f32 = if (v.grounded or s.hopping) 0 else if (long) |l| l.hang else hang;
 
         s.squash_prev = s.squash;
-        sway(&s.front, &s.front_v, &s.struck[0], rest, land_rate, dt);
-        sway(&s.rear, &s.rear_v, &s.struck[1], rest, land_rate, dt);
+
+        if (long) |l| {
+            longtravel.rough(v, l, dt);
+            flex(&s.front, &s.front_v, &s.struck[0], rest, l, dt);
+            flex(&s.rear, &s.rear_v, &s.struck[1], rest, l, dt);
+        } else {
+            sway(&s.front, &s.front_v, &s.struck[0], rest, land_rate, dt);
+            sway(&s.rear, &s.rear_v, &s.struck[1], rest, land_rate, dt);
+        }
+
+        if (v.droop > 0) extend(v) else if (v.grounded and s.landed <= 0) {
+            const push = (1 - v.load) * load_push * dt;
+
+            s.front_v += push;
+            s.rear_v += push;
+        }
+
         s.squash = (s.front + s.rear) * 0.5;
         s.squash_v = (s.front_v + s.rear_v) * 0.5;
     }
@@ -695,6 +718,35 @@ pub fn springs(v: *Vehicle, dt: f32) void {
     }
 
     rebound(v);
+}
+
+pub fn extend(v: *Vehicle) void {
+    const s = &v.rush;
+    const gap = std.math.clamp(v.droop - (s.front + s.rear) * 0.5, -0.06, 0.03);
+    const pace = std.math.clamp(v.climb, -extend_push, 0);
+
+    s.front += gap;
+    s.rear += gap;
+    s.front_v = pace;
+    s.rear_v = pace;
+}
+
+fn flex(x: *f32, speed: *f32, struck: *bool, rest: f32, long: *const longtravel.Long, dt: f32) void {
+    if (struck.* and x.* > 0) {
+        x.* += @min(speed.*, -x.* * land_fall) * dt;
+
+        return;
+    }
+
+    struck.* = false;
+
+    const off = x.* - rest;
+    const rate = if (off < 0 and rest <= 0) long.stiff else long.settle;
+    const share: f32 = if (rest > 0) 1 else if (off > 0 and speed.* < 0) 0.72 else long.damp;
+
+    speed.* -= (rate * off + 2 * share * speed.*) * rate * dt;
+    x.* += speed.* * dt;
+    longtravel.stop(long, x, speed);
 }
 
 pub fn sway(x: *f32, speed: *f32, struck: *bool, rest: f32, lift: f32, dt: f32) void {
@@ -721,7 +773,8 @@ fn compress(v: *Vehicle, axle: u8, load: f32) void {
 
         break :blk @min((if (axle == 0) ride.front else ride.rear) * bike_travel, bike_deep);
     } else vehicle.arches[v.kind][axle];
-    const push = -depth * land_stiff * land_push * (land_least + (1 - land_least) * load);
+    const stiff = if (longtravel.of(v.kind)) |long| long.stiff * 1.25 else land_stiff;
+    const push = -depth * stiff * land_push * (land_least + (1 - land_least) * load);
 
     if (axle == 0) s.front_v = push else s.rear_v = push;
 
@@ -736,7 +789,7 @@ pub fn touch(v: *Vehicle, sink: f32, pitch: f32, roll: f32) void {
     const side = std.math.clamp(if (two) 0 else flip + v.roll - v.ground_roll - roll, -0.4, 0.4);
     const load = math.clamp01(sink / hop_full);
 
-    s.hop = if (s.hopping) 0 else hop_rise * math.clamp01((sink - hop_from) / (hop_full - hop_from));
+    s.hop = if (s.hopping or longtravel.is(v.kind)) 0 else hop_rise * math.clamp01((sink - hop_from) / (hop_full - hop_from));
     s.hopping = false;
     s.weight = air_gravity;
 
@@ -1684,6 +1737,19 @@ test "a flat spin ends facing forward" {
 
     try std.testing.expect(!v.rush.spinning());
     try std.testing.expectEqual(@as(f32, 0), v.rush.spin);
+}
+
+test "landing rebound cannot extend a finished spin into a second turn" {
+    var v = testCar(34);
+    v.grounded = false;
+    v.rush.hopping = true;
+    v.rush.spin_goal = tau;
+    v.rush.spin = tau - 0.01;
+    v.rush.spin_elapsed = whirl_time - tick * 0.5;
+    v.rush.spins = 1;
+    whirl(&v, tick);
+    try std.testing.expect(!v.rush.spinning());
+    try std.testing.expectEqual(@as(u8, 1), v.rush.spins);
 }
 
 test "a jump accepts a 360 while there is air left to turn in" {

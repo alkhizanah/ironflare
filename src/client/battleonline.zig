@@ -65,7 +65,7 @@ pub fn pilotOf(t: shared.guided.Target) ?u8 {
 pub fn available(class: sortie.Class, kind: u8) bool {
     if (!battle.online()) return true;
     switch (class) {
-        .car, .bike => return kind < shared.vehicle.count and owners.cars[kind] == net.none,
+        .car, .bike => return kind < shared.vehicle.count and shared.vehicle.specs[kind].open and owners.cars[kind] == net.none,
         .jet => return kind < air.count,
         .ship => for (&ships.ships, 0..) |*s, i| {
             if (s.active and @backingInt(s.kind) == kind and owners.ships[i] == net.none) return true;
@@ -270,6 +270,32 @@ pub fn launch(m: shared.guided.Missile) void {
     link.salvo(@backingInt(m.kind), target, m.pos, m.vel);
 }
 
+fn made(d: net.Ride, kind: shared.guided.Kind, e: net.Event, target: shared.guided.Target) shared.guided.Missile {
+    const jetarms = @import("jetarms.zig");
+
+    if (kind == .torpedo) return shared.guided.launch(kind, e.pos, e.vel, e.slot, target);
+
+    const make = switch (d.kind) {
+        net.RideKind.ground => shared.carguns.make,
+        net.RideKind.fighter => if (kind == .air) jetarms.at_jets else jetarms.at_ground,
+        net.RideKind.ship => if (kind == .air) shared.ship.make else shared.ship.strike,
+        net.RideKind.truck => shared.samtruck.make,
+        else => return shared.guided.launch(kind, e.pos, e.vel, e.slot, target),
+    };
+
+    return shared.guided.launchMade(kind, make, e.pos, e.vel, e.slot, target);
+}
+
+fn seatOf(d: net.Ride) shared.guided.Target {
+    return switch (d.kind) {
+        net.RideKind.ground => .{ .vehicle = d.index },
+        net.RideKind.fighter => .{ .jet = d.index },
+        net.RideKind.ship => .{ .ship = d.index },
+        net.RideKind.truck => arms.truckTarget(d.index),
+        else => .none,
+    };
+}
+
 pub fn receive(g: *game.Game, e: net.Event) void {
     if (!battle.online() or e.slot >= net.max_slots) return;
     if (e.what == net.Salvo.tracer) {
@@ -286,8 +312,10 @@ pub fn receive(g: *game.Game, e: net.Event) void {
     // Preserve at least half of the existing missile pool for local weapons.
     for (arms.shots[arms.shots.len / 2 ..], arms.shots.len / 2..) |*shot, i| {
         if (shot.m.active) continue;
-        shot.* = .{ .m = shared.guided.launch(@fromBackingInt(@intCast(e.what)), e.pos, e.vel, e.slot, target) };
-        @import("guidedfx.zig").cut(i);
+        const kind: shared.guided.Kind = @fromBackingInt(@intCast(e.what));
+
+        shot.* = .{ .m = made(rides[e.slot], kind, e, target), .from = seatOf(rides[e.slot]) };
+        @import("smoketrail.zig").cut(i);
         return;
     }
 }

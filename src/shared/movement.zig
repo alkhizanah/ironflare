@@ -59,6 +59,7 @@ const wall_hold: f32 = 0.25;
 const grip_time: f32 = 0.9;
 const grip_slip: f32 = 0.5;
 const skin: f32 = 0.002;
+const limp_drag: f32 = 16;
 const max_nudge: f32 = 0.4;
 const max_eject: f32 = 3;
 pub const kill_y: f32 = -20;
@@ -576,6 +577,41 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     }
 }
 
+pub fn limp(p: *Player, pieces: []const map.Piece) void {
+    const was_grounded = p.grounded;
+
+    p.jetpack = false;
+    p.hover_y = null;
+    p.boost = false;
+    p.gripping = false;
+    p.slide = false;
+
+    if (was_grounded) {
+        p.vel = approachFlat(p.vel, .{}, limp_drag * dt);
+
+        if (p.vel.x == 0 and p.vel.z == 0 and p.pos.y - groundUnder(pieces, p.pos, p.pos.y + skin) < skin) {
+            p.vel.y = 0;
+
+            return;
+        }
+    }
+
+    p.vel.y = @max(p.vel.y - gravity * dt, -max_fall);
+    p.grounded = false;
+
+    moveHorizontal(p, pieces, true, p.vel.x * dt);
+    moveHorizontal(p, pieces, false, p.vel.z * dt);
+
+    const ground = groundUnder(pieces, p.pos, p.pos.y + step_height);
+    const next = p.pos.y + p.vel.y * dt;
+
+    if (next <= ground or (was_grounded and p.vel.y <= 0 and p.pos.y - ground <= snap_distance)) {
+        p.pos.y = ground;
+        p.vel.y = 0;
+        p.grounded = true;
+    } else p.pos.y = @min(next, @max(p.pos.y, ceilingAbove(pieces, p.pos, low_height) - low_height - skin));
+}
+
 fn settle(p: *Player, start: Vec3, was_grounded: bool) void {
     if (!p.grounded) {
         p.footing = 0;
@@ -980,6 +1016,26 @@ fn peak(p: *Player, pieces: []const map.Piece) f32 {
     }
 
     return top;
+}
+
+test "a body that dies in the air falls, keeps its speed, slides and comes to rest" {
+    var p = Player.spawn(.{ .y = terrain.height(0, 0) + 6 });
+
+    p.vel = .{ .x = 6, .y = 3 };
+    p.jetpack = true;
+
+    var air: f32 = 0;
+
+    for (0..240) |_| {
+        limp(&p, &.{});
+
+        if (!p.grounded) air += dt;
+    }
+
+    try std.testing.expect(air > 0.7 and air < 1.1);
+    try std.testing.expect(p.grounded and p.vel.length() == 0);
+    try std.testing.expect(p.pos.x > 5 and p.pos.x < 9);
+    try std.testing.expectApproxEqAbs(terrain.height(p.pos.x, p.pos.z), p.pos.y, 0.01);
 }
 
 test "back to back jumps get lower until the legs rest" {

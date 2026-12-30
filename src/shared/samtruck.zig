@@ -81,6 +81,13 @@ const lift_rate: f32 = 1.1;
 const lift_low: f32 = 0.02;
 const lift_high: f32 = 1.15;
 const volley_gap: f32 = 0.9;
+const sag: f32 = 0.12;
+const rise_most: f32 = 6;
+const nod_rate: f32 = 9;
+const nod_damp: f32 = 0.45;
+const nod_most: f32 = 0.05;
+const nod_land: f32 = 0.045;
+const nod_brake: f32 = 0.0018;
 
 pub const make: guided.Make = .{ .top = 320, .push = 230, .turn = 0.4, .fuel = 7.5, .view = 1.35, .reach = 5 };
 
@@ -102,6 +109,9 @@ pub const Truck = struct {
     speed: f32 = 0,
     steer: f32 = 0,
     fall: f32 = 0,
+    climb: f32 = 0,
+    nod: f32 = 0,
+    nod_v: f32 = 0,
     rolled: f32 = 0,
     turret: f32 = 0,
     lift: f32 = lift_low,
@@ -216,7 +226,7 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
     const pitch = std.math.clamp(std.math.atan2(front - back, span), -steepest, steepest);
     const roll = std.math.clamp(std.math.atan2(left - right, wheel_side * 2), -0.5, 0.5);
     const y = back + (front - back) * (-axles[1] / span);
-    const k = if (snap) 1 else 1 - @exp(-dt * 11);
+    const k = if (snap) 1 else 1 - @exp(-dt * @as(f32, if (t.fall == 0) 11 else 1.5));
 
     t.pitch += (pitch - t.pitch) * k;
     t.roll += (roll - t.roll) * k;
@@ -224,17 +234,45 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
     if (snap) {
         t.pos.y = y;
         t.fall = 0;
+        t.climb = 0;
+        t.nod = 0;
+        t.nod_v = 0;
 
         return;
     }
 
-    if (t.pos.y > y + 0.06) {
-        t.fall -= gravity * dt;
-        t.pos.y = @max(y, t.pos.y + t.fall * dt);
-    } else {
-        t.fall = 0;
-        t.pos.y += (y - t.pos.y) * (1 - @exp(-dt * 16));
-    }
+    const lead = std.math.clamp(t.speed * @sin(pitch), -16, rise_most);
+
+    if (t.fall == 0) {
+        const fly = t.climb - gravity * dt;
+
+        if (y >= t.pos.y + fly * dt - sag) {
+            const next = t.pos.y + lead * dt;
+
+            t.climb += (lead - t.climb) * @min(1, dt * 12);
+            t.pos.y = next + (y - next) * (1 - @exp(-dt * 16));
+
+            return;
+        }
+
+        t.fall = if (fly == 0) -gravity * dt else fly;
+    } else t.fall -= gravity * dt;
+
+    t.pos.y += t.fall * dt;
+
+    if (t.pos.y > y) return;
+
+    t.nod_v -= std.math.clamp((lead - t.fall) * nod_land, 0, 0.6);
+    t.pos.y = y;
+    t.fall = 0;
+    t.climb = lead;
+}
+
+fn sway(t: *Truck, push_now: f32, dt: f32) void {
+    const want = if (t.fall == 0) std.math.clamp(push_now * nod_brake, -0.02, 0.012) else 0;
+
+    t.nod_v += ((want - t.nod) * nod_rate - 2 * nod_damp * t.nod_v) * nod_rate * dt;
+    t.nod = std.math.clamp(t.nod + t.nod_v * dt, -nod_most, nod_most);
 }
 
 pub fn settle(t: *Truck, pieces: []const map.Piece) void {
@@ -257,6 +295,7 @@ pub fn drive(t: *Truck, input: Input, pieces: []const map.Piece, dt: f32) void {
     t.prev_yaw = t.yaw;
 
     const planted = t.fall == 0;
+    const before = t.speed;
     const paved = terrain.roadDistance(t.pos.x, t.pos.z) < terrain.road_half + 1;
     const limit = if (paved) top else top * rough;
     const gas = std.math.clamp(input.throttle, -1, 1);
@@ -283,6 +322,7 @@ pub fn drive(t: *Truck, input: Input, pieces: []const map.Piece, dt: f32) void {
 
     t.steer = math.approach(t.steer, want, steer_rate * dt);
     travel(t, pieces, dt);
+    sway(t, (t.speed - before) / dt, dt);
     rest(t, pieces, dt, false);
     t.rolled += t.speed * dt / wheel_radius;
     t.parked = if (@abs(t.speed) < still) t.parked + dt else 0;
@@ -672,4 +712,53 @@ test "Battle Tank berths retain a separate cannon cooldown from Strela missile l
     try std.testing.expectEqual(@as(f32, 0), tank.recoil);
     clock(&tank, cannon_reload * 0.5);
     try std.testing.expectEqual(Trouble.none, trouble(tank, false));
+}
+
+test "a truck brakes on the way down a hill and flies off a ledge before it falls" {
+    const before = terrain.current;
+
+    terrain.current = .town;
+    terrain.bakeHeights(std.testing.allocator);
+    terrain.current = .facility;
+    terrain.configure();
+
+    defer {
+        terrain.current = before;
+        terrain.configure();
+    }
+
+    const pieces = [_]map.Piece{.{ .shape = .{ .box = .{ .min = vec(-20, -2, -60), .max = vec(20, 3, 0) } } }};
+
+    grid.reset();
+    defer grid.reset();
+
+    var t = spawn(vec(0, 3, -20), 0);
+
+    settle(&t, &pieces);
+    t.pos.y = 3;
+    settle(&t, &pieces);
+    t.speed = 15;
+
+    var air: f32 = 0;
+    var drop: f32 = 0;
+    var sink: f32 = 0;
+    var nod: f32 = 0;
+
+    for (0..240) |_| {
+        const was = t;
+
+        drive(&t, .{ .throttle = 1 }, &pieces, 1.0 / 60.0);
+        drop = @max(drop, was.pos.y - t.pos.y);
+        nod = @min(nod, t.nod);
+
+        if (t.fall != 0) {
+            air += 1.0 / 60.0;
+            sink = @max(sink, -t.fall);
+        }
+    }
+
+    try std.testing.expect(air > 0.25 and air < 0.8);
+    try std.testing.expect(sink > 6 and drop < 0.25);
+    try std.testing.expect(nod < -0.01 and @abs(t.nod) < 0.01);
+    try std.testing.expectApproxEqAbs(terrain.height(t.pos.x, t.pos.z), t.pos.y, 0.05);
 }

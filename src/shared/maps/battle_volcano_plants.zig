@@ -9,26 +9,30 @@ const beds = @import("battle_plants.zig");
 
 const tr = api.terrain;
 
-pub const K = enum { oak, pine, cypress, olive, palm, bush, shrub, rbush, rock, crag, boulder, barrel, crates, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, columns_a, columns_b, steps, stack_a, stack_b, crust_a, crust_b, dome, pipe_run, pipe_gate, pipe_turn, separators, silencer, cooling, well, cableway };
+pub const K = enum { oak, pine, slender, olive, palm, broad, scrub, bush, shrub, rbush, rock, crag, boulder, barrel, crates, drums, pallet, spool, ibc, timber, pipes, sandbags, genset, columns_a, columns_b, steps, stack_a, stack_b, crust_a, crust_b, dome, pipe_run, pipe_gate, pipe_turn, separators, silencer, cooling, well, cableway, freighter, bollard, hangardoor, flow_a, flow_b };
 const kit = api.Kit(K);
 
 pub const trees = [_]maps.Tree{
-    .{ .prop = kit.of(.oak), .crown = .{ .u = 0.25, .v = 0.29, .w = 0.21, .h = 0.26, .reach = 3.5, .base = 0.6, .top = 7.2 } },
-    .{ .prop = kit.of(.pine), .crown = .{ .u = 0.25, .v = 0.19, .w = 0.17, .h = 0.13, .reach = 3.5, .base = 4.4, .top = 7.0 } },
-    .{ .prop = kit.of(.cypress), .form = .slim, .crown = .{ .u = 0.25, .v = 0.40, .w = 0.17, .h = 0.34, .reach = 0.95, .base = 1.2, .top = 8.0 } },
-    .{ .prop = kit.of(.olive), .crown = .{ .u = 0.25, .v = 0.33, .w = 0.18, .h = 0.26, .reach = 2.5, .base = 1.7, .top = 4.2 } },
-    .{ .prop = kit.of(.palm), .form = .palm, .crown = .{ .reach = 3, .base = 5.6, .top = 8.8 } },
+    .{ .prop = kit.of(.oak), .crown = .{ .u = 0.25, .v = 0.28, .w = 0.15, .h = 0.13, .reach = 3.1, .base = 1.0, .top = 6.7, .x = 0.55 } },
+    .{ .prop = kit.of(.pine), .crown = .{ .u = 0.25, .v = 0.24, .w = 0.15, .h = 0.11, .reach = 3.6, .base = 2.6, .top = 6.0, .x = -0.2 } },
+    .{ .prop = kit.of(.slender), .crown = .{ .u = 0.25, .v = 0.22, .w = 0.12, .h = 0.11, .reach = 2.0, .base = 4.8, .top = 10.2, .x = 1.4 } },
+    .{ .prop = kit.of(.olive), .crown = .{ .u = 0.25, .v = 0.43, .w = 0.12, .h = 0.10, .reach = 2.8, .base = 2.4, .top = 7.1, .x = 0.2 } },
+    .{ .prop = kit.of(.palm), .form = .palm, .crown = .{ .reach = 3.2, .base = 6.4, .top = 10.0, .x = 1.6 } },
+    .{ .prop = kit.of(.broad), .crown = .{ .u = 0.25, .v = 0.36, .w = 0.12, .h = 0.15, .reach = 3.3, .base = 1.5, .top = 8.1 } },
+    .{ .prop = kit.of(.scrub), .crown = .{ .u = 0.25, .v = 0.48, .w = 0.15, .h = 0.15, .reach = 2.8, .base = -0.3, .top = 2.15 } },
 };
 
 pub const table = [_]api.Info{
-    .{ .file = "forest/oak.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.457, 0.000, -2.239 }, .max = .{ 2.457, 6.638, 2.239 } },
-    .{ .file = "islands/pine.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -3.670, 0.000, -3.224 }, .max = .{ 3.670, 6.975, 3.224 } },
-    .{ .file = "islands/cypress.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.667, 0.000, -0.670 }, .max = .{ 0.667, 8.000, 0.670 } },
-    .{ .file = "islands/olive.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.962, 0.000, -1.854 }, .max = .{ 2.962, 4.248, 1.854 } },
-    .{ .file = "battle/palm.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.400, 0.000, -2.600 }, .max = .{ 3.750, 8.850, 2.600 } },
-    .{ .file = "forest/bush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.611, 0.000, -1.036 }, .max = .{ 1.611, 1.358, 1.036 } },
-    .{ .file = "islands/shrub.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -0.659, 0.000, -0.653 }, .max = .{ 0.659, 1.349, 0.653 } },
-    .{ .file = "islands/rbush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.204, 0.000, -0.823 }, .max = .{ 1.204, 1.189, 0.823 } },
+    .{ .file = "forest/oak.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.675, 0.000, -2.956 }, .max = .{ 3.822, 6.777, 2.946 } },
+    .{ .file = "islands/pine.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -4.016, 0.000, -3.564 }, .max = .{ 3.346, 5.988, 3.704 } },
+    .{ .file = "battle/slender.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -0.980, 0.000, -2.323 }, .max = .{ 4.098, 10.331, 2.461 } },
+    .{ .file = "islands/olive.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.942, 0.000, -2.905 }, .max = .{ 4.054, 7.286, 3.576 } },
+    .{ .file = "battle/palm.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.326, 0.000, -3.003 }, .max = .{ 4.586, 10.008, 3.081 } },
+    .{ .file = "battle/broad.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.934, 0.000, -3.405 }, .max = .{ 3.324, 8.565, 3.093 } },
+    .{ .file = "battle/scrub.glb", .scale = 1.00, .collide = .none, .group = .tree, .foliage = false, .min = .{ -2.736, 0.000, -2.812 }, .max = .{ 2.883, 2.180, 2.572 } },
+    .{ .file = "forest/bush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.784, 0.000, -1.439 }, .max = .{ 1.768, 1.598, 1.517 } },
+    .{ .file = "islands/shrub.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.092, 0.000, -1.111 }, .max = .{ 1.127, 1.489, 0.963 } },
+    .{ .file = "islands/rbush.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.572, 0.000, -1.311 }, .max = .{ 1.406, 1.430, 1.234 } },
     .{ .file = "islands/rock.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.202, 0.000, -0.866 }, .max = .{ 1.202, 1.542, 0.866 } },
     .{ .file = "islands/outcrop.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.000, 0.000, -2.000 }, .max = .{ 2.000, 3.275, 2.000 } },
     .{ .file = "forest/boulder.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.644, 0.000, -1.503 }, .max = .{ 2.644, 1.527, 1.503 } },
@@ -44,9 +48,9 @@ pub const table = [_]api.Info{
     .{ .file = "construction/genset.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.250, 0.000, -0.513 }, .max = .{ 1.250, 1.864, 0.513 } },
     .{ .file = "volcano/columns_a.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.668, -12.000, -7.253 }, .max = .{ 5.700, 12.266, 1.844 } },
     .{ .file = "volcano/columns_b.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.770, -12.000, -6.700 }, .max = .{ 5.789, 12.357, 2.331 } },
-    .{ .file = "volcano/steps.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -4.865, -6.000, -3.467 }, .max = .{ 4.850, 3.395, 3.489 } },
-    .{ .file = "volcano/stack_a.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -12.321, -23.000, -12.818 }, .max = .{ 12.287, 35.883, 12.654 } },
-    .{ .file = "volcano/stack_b.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -11.584, -23.000, -11.913 }, .max = .{ 11.630, 29.902, 11.843 } },
+    .{ .file = "volcano/steps.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -4.540, -6.000, -3.230 }, .max = .{ 4.500, 3.320, 3.220 } },
+    .{ .file = "volcano/stack_a.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -17.100, -23.000, -13.990 }, .max = .{ 19.620, 35.810, 15.370 } },
+    .{ .file = "volcano/stack_b.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -16.560, -23.000, -19.400 }, .max = .{ 13.790, 32.200, 14.630 } },
     .{ .file = "volcano/crust_a.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -3.178, -0.600, -3.107 }, .max = .{ 4.409, 1.481, 3.221 } },
     .{ .file = "volcano/crust_b.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -4.354, -0.600, -3.434 }, .max = .{ 4.437, 1.260, 3.406 } },
     .{ .file = "volcano/dome.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -7.750, 0.000, -7.750 }, .max = .{ 7.750, 9.269, 7.921 } },
@@ -58,6 +62,11 @@ pub const table = [_]api.Info{
     .{ .file = "volcano/cooling.glb", .scale = 1.00, .collide = .box, .group = .building, .foliage = false, .min = .{ -15.400, -2.400, -5.600 }, .max = .{ 15.400, 10.100, 5.600 } },
     .{ .file = "volcano/well.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.200, -1.800, -2.200 }, .max = .{ 2.200, 3.620, 2.200 } },
     .{ .file = "volcano/cableway.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.840, -36.817, -89.900 }, .max = .{ 2.840, 49.469, 113.900 } },
+    .{ .file = "volcano/freighter.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.300, -2.600, -21.000 }, .max = .{ 4.300, 17.400, 23.200 } },
+    .{ .file = "volcano/bollard.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.520, 0.000, -0.520 }, .max = .{ 0.520, 0.740, 0.520 } },
+    .{ .file = "volcano/hangardoor.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -3.400, -0.160, -0.020 }, .max = .{ 0.100, 7.250, 0.200 } },
+    .{ .file = "volcano/flow_a.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -5.000, -1.600, -4.290 }, .max = .{ 5.000, 0.940, 5.000 } },
+    .{ .file = "volcano/flow_b.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -5.000, -1.600, -5.000 }, .max = .{ 5.000, 0.730, 5.000 } },
 };
 
 const bed = beds.Bed(K, land);
@@ -81,6 +90,11 @@ fn beam(b: *api.Builder, x: f32, y: f32, z: f32, along_x: bool, half: f32, high:
     b.solid(.{ .box = .{ .min = api.vec(x - hx, y, z - hz), .max = api.vec(x + hx, y + high, z + hz) } });
 }
 
+const toes = [_][4]f32{
+    .{ -2.0, -1.2, 1.3, 0.54 }, .{ 0.9, -1.7, 1.25, 0.66 }, .{ -0.7, 0.8, 1.4, 0.46 }, .{ 2.2, 0.7, 1.15, 0.38 },
+    .{ -1.6, 0.0, 1.25, 0.42 }, .{ 1.5, -0.7, 1.3, 0.48 },  .{ 0.2, 1.6, 1.1, 0.28 },
+};
+
 pub fn place(b: *api.Builder) void {
     bed.place(b);
 
@@ -94,13 +108,26 @@ pub fn place(b: *api.Builder) void {
                 wall(b, at.x + side[0] * o * s, at.y - 7 * s, at.z + side[1] * o * s, 1.9 * s, 17 * s);
                 wall(b, at.x + (side[0] * o + side[1] * 4.2) * s, at.y - 7 * s, at.z + (side[1] * o - side[0] * 4.2) * s, 2.3 * s, 18.2 * s);
             },
-            .stack_a, .stack_b => wall(b, at.x, at.y - 9 * s, at.z, 7.6 * s, 29 * s),
+            .stack_a, .stack_b => {
+                wall(b, at.x, at.y - 9 * s, at.z, 9 * s, 21 * s);
+                wall(b, at.x, at.y + 12 * s, at.z, 5.6 * s, 14 * s);
+            },
+            .freighter => {
+                b.solid(.{ .box = .{ .min = api.vec(at.x - 4.1 * s, at.y - 3 * s, at.z - 20 * s), .max = api.vec(at.x + 4.1 * s, at.y + 3.2 * s, at.z + 20.5 * s) } });
+                b.solid(.{ .box = .{ .min = api.vec(at.x - 3.4 * s, at.y + 3.2 * s, at.z + 9.4 * s), .max = api.vec(at.x + 3.4 * s, at.y + 10.6 * s, at.z + 18.4 * s) } });
+            },
             .steps => {
                 wall(b, at.x, at.y - 1, at.z, 3.3 * s, 1 + 1.3 * s);
                 wall(b, at.x, at.y - 1, at.z, 1.7 * s, 1 + 2.2 * s);
             },
             .cableway => for (@import("battle_volcano_sites.zig").cable_stops) |stop| {
                 b.solid(.{ .box = .{ .min = api.vec(at.x - 1.3, at.y + stop[1] - 2, at.z + stop[0] - 1.3), .max = api.vec(at.x + 1.3, at.y + stop[1] + 8, at.z + stop[0] + 1.3) } });
+            },
+            .flow_a, .flow_b => |kind| for (if (kind == .flow_a) toes[0..4] else toes[4..]) |t| {
+                const x = at.x + (side[0] * t[0] - side[1] * t[1]) * s;
+                const z = at.z + (side[1] * t[0] + side[0] * t[1]) * s;
+
+                wall(b, x, at.y - 1.2 * s, z, t[2] * s, (1.2 + t[3]) * s);
             },
             .crust_a, .crust_b => wall(b, at.x, at.y - 0.6, at.z, 2.7 * s, 0.6 + 1.45 * s),
             .pipe_gate => {
@@ -161,6 +188,166 @@ fn seaStacks() void {
         const scale = @round(s.h / 34 * 64) / 64;
 
         fix(if (i % 3 == 1) .stack_b else .stack_a, s.x, s.z, 0, @as(f32, @floatFromInt(i)) * 1.9, scale, 9 * scale, 9 * scale);
+    }
+}
+
+fn moorings() void {
+    const lip = land.quay_pad.x + land.quay_pad.hx;
+
+    fix(.freighter, lip + 6.8, -308, 0, std.math.pi, 1, 5, 24);
+    fix(.freighter, lip + 24, -444, 0, std.math.pi, 0.34, 3, 9);
+
+    for (0..20) |i| fix(.bollard, lip - 0.3, -436.4 + 11.2 * @as(f32, @floatFromInt(i)), 2.72, hash(@intCast(i), 7, 3) * 3, 1, 0.7, 0.7);
+}
+
+fn hedge() void {
+    for (roads.roads) |*road| {
+        if (!std.mem.eql(u8, road.name, "East road")) continue;
+
+        const pts = road.points();
+
+        for (pts[1 .. pts.len - 1], pts[0 .. pts.len - 2], pts[2..], 0..) |p, a, c, i| {
+            if (p.z < -704 or p.z > -566 or p.x < 500) continue;
+
+            const dx = c.x - a.x;
+            const dz = c.z - a.z;
+            const long = @max(@sqrt(dx * dx + dz * dz), 0.1);
+
+            for (0..9) |k| {
+                const ix: i32 = @intCast(i);
+                const iz: i32 = @intCast(k);
+                const off = 6.6 + 1.9 * @as(f32, @floatFromInt(k / 3)) + 0.8 * hash(ix, iz, 151);
+                const along = (@as(f32, @floatFromInt(k % 3)) - 1) * 2 + 0.7 * hash(ix, iz, 152);
+                const x = p.x - dz / long * off + dx / long * along;
+                const z = p.z + dx / long * off + dz / long * along;
+
+                if (roads.distance(x, z) < 6 or beds.taken(x, z, 0.4)) continue;
+
+                add(if (hash(ix, iz, 153) < 0.8) .bush else .shrub, x, z, hash(ix, iz, 154) * 6.28, 1.35 + 0.35 * @as(f32, @floatFromInt(k / 3)) + 0.5 * hash(ix, iz, 155), 0.15, 0);
+            }
+
+            if (i % 4 == 1) add(.palm, p.x - dz / long * 11, p.z + dx / long * 11, hash(@intCast(i), 3, 156) * 6.28, 0.95 + 0.3 * hash(@intCast(i), 4, 157), 0.12, 0.8);
+        }
+    }
+}
+
+const Set = struct { K, f32, f32, f32, f32 };
+
+fn scenes() void {
+    const list = [_]Set{
+        .{ .boulder, 771, -523, 0.4, 0.62 }, .{ .boulder, 768.4, -520.6, 2.2, 0.5 }, .{ .rock, 773.8, -520.4, 1.1, 0.7 },
+        .{ .bush, 780, -524, 0.3, 1.2 },     .{ .bush, 782.5, -520, 1.9, 1.5 },      .{ .shrub, 777, -517, 0.9, 1.3 },
+        .{ .palm, 790, -512, 0.4, 0.95 },    .{ .palm, 781, -506, 2.0, 0.85 },       .{ .palm, 764, -499, 1.2, 0.8 },
+        .{ .palm, 756, -501, 2.9, 0.9 },     .{ .palm, 746, -503, 4.1, 0.85 },       .{ .oak, 786, -503, 1.0, 0.95 },
+        .{ .bush, 775, -500, 2.4, 1.3 },     .{ .bush, 750, -508, 3.0, 1.1 },        .{ .boulder, 338, 812, 0.6, 0.8 },
+        .{ .rock, 331, 800, 1.7, 1.3 },      .{ .crag, 322, 790, 0.4, 0.9 },         .{ .rock, 326, 803, 2.9, 0.6 },
+        .{ .rock, 313, 795, 0.9, 0.8 },      .{ .boulder, 306, 800, 2.1, 0.6 },      .{ .rock, 318, 798, 1.2, 0.42 },
+        .{ .rock, 328, 969, 0.7, 0.8 },      .{ .boulder, 344, 965, 1.9, 0.5 },
+    };
+
+    for (list) |s| {
+        if (roads.distance(s[1], s[2]) > roads.half_width + 1.5) add(s[0], s[1], s[2], s[3], s[4], 0.18, 1);
+    }
+}
+
+fn scrub() void {
+    const foot_trees = [_]struct { K, f32, f32, f32, f32 }{
+        .{ .oak, 26, -761, 0.4, 1.0 },  .{ .oak, 43, -757, 2.1, 1.35 }, .{ .palm, 58, -762, 1.2, 1.2 },
+        .{ .oak, 79, -756, 3.4, 0.9 },  .{ .oak, 92, -760, 5.0, 1.15 }, .{ .oak, 116, -757, 1.7, 0.95 },
+        .{ .bush, 35, -765, 0.9, 1.1 }, .{ .bush, 68, -765, 2.6, 1.2 }, .{ .bush, 104, -764, 4.4, 1.1 },
+    };
+
+    for (foot_trees) |t| add(t[0], t[1], t[2], t[3], t[4], 0.2, 0.8);
+
+    for (0..1100) |i| {
+        const k: i32 = @intCast(i);
+        const x = -250 + 560 * hash(k, 1, 181);
+        const z = -768 + 150 * hash(k, 2, 181);
+        const pick = hash(k, 3, 181);
+        const size = hash(k, 4, 181);
+        const s = slope(x, z);
+
+        if (beds.taken(x, z, 0.8) or roads.distance(x, z) < roads.half_width + 1.5 or land.height(x, z) < 13.4) continue;
+
+        const foot = land.height(x, z) < 24;
+
+        if (foot and pick < 0.55) add(.rock, x, z, pick * 40, 0.16 + 0.75 * size * size * size, 0.3, 0.4) else if (s > 0.35 and pick < 0.7) add(if (pick < 0.36) .shrub else .bush, x, z, pick * 30, 0.7 + 0.9 * size, 0.25 + 0.3 * s, 0.6);
+    }
+}
+
+fn ropes() void {
+    const list = [_]Set{
+        .{ .flow_a, 329, 961, 0.4, 0.95 },     .{ .flow_b, 337.5, 959, 1.2, 0.9 },  .{ .flow_a, 321.5, 965.5, 2.3, 0.8 },  .{ .flow_b, 344, 963.5, 4.4, 0.8 },
+        .{ .flow_b, 330, 965.5, 3.3, 0.8 },    .{ .flow_a, 337.5, 965, 5.2, 0.75 }, .{ .flow_b, 332.5, 958.5, 1.7, 0.75 }, .{ .flow_a, 317.5, 802.5, 2.7, 0.9 },
+        .{ .flow_b, 325.5, 800.5, 3.6, 0.85 }, .{ .flow_b, 309.5, 799, 0.8, 0.8 },  .{ .flow_a, 321.5, 791.5, 3.1, 0.95 }, .{ .flow_b, 312, 789.5, 5.0, 0.8 },
+        .{ .flow_a, 332, 791, 1.4, 0.8 },      .{ .flow_b, 303, 806, 2.0, 0.7 },    .{ .flow_a, 327.5, 807.5, 0.9, 0.75 }, .{ .flow_b, 314.5, 808.5, 4.2, 0.7 },
+    };
+
+    for (list) |s| {
+        if (roads.distance(s[1], s[2]) > roads.half_width + 5 * s[4]) add(s[0], s[1], s[2], s[3], s[4], 0.12, 3.6 * s[4]);
+    }
+}
+
+fn causeway() void {
+    const heaps = [_][5]f32{
+        .{ 350.5, 283, 0.3, 1.17, 0.91 },   .{ 357.6, 285.2, 2.2, 0.85, 0.9 },
+        .{ 354.4, 288.2, 3.4, 0.62, 1.35 }, .{ 361.4, 279.2, 4.4, 0.8, 0.9 },
+        .{ 346.8, 275.4, 5.1, 0.9, 0.8 },
+    };
+
+    for (heaps) |h| add(.steps, h[0], h[1], h[2], h[3], h[4], 3.2 * h[3]);
+
+    for ([_][3]f32{ .{ 356.8, 278.2, 0.42 }, .{ 358.1, 277.1, 0.3 }, .{ 355.7, 276.6, 0.34 } }) |f| add(.rbush, f[0], f[1], f[0] * 3, f[2], 0.1, 0);
+
+    for (0..26) |i| {
+        const k: i32 = @intCast(i);
+        const turn = hash(k, 1, 171) * 6.28;
+        const away = 5.2 + 5 * hash(k, 2, 171);
+
+        add(.rock, 350.5 + @cos(turn) * away, 284 + @sin(turn) * away * 0.8, turn * 3, 0.12 + 0.26 * hash(k, 3, 171) * hash(k, 4, 171), 0.3, 0);
+    }
+}
+
+fn overlook() void {
+    const list = [_]Set{
+        .{ .palm, 757, -485, 1.2, 0.85 },        .{ .palm, 765, -487, 2.9, 0.8 },        .{ .palm, 737, -481, 0.7, 0.8 },
+        .{ .palm, 728, -483, 4.1, 0.75 },        .{ .palm, 745.5, -478, 2.1, 0.6 },      .{ .oak, 751, -480, 1.0, 0.5 },
+        .{ .bush, 754.2, -488.4, 0.3, 1.0 },     .{ .bush, 756.5, -487, 1.9, 1.3 },      .{ .shrub, 752.6, -489.4, 0.9, 1.1 },
+        .{ .bush, 733, -486, 2.6, 0.9 },         .{ .boulder, 743.4, -488.2, 0.4, 0.5 }, .{ .boulder, 741.4, -489, 2.2, 0.42 },
+        .{ .boulder, 750.6, -489.8, 1.1, 0.36 }, .{ .rock, 751.8, -490, 3.0, 0.6 },      .{ .bush, 747.4, -479.6, 3.4, 0.7 },
+    };
+
+    for (list) |s| {
+        const foot: f32 = switch (s[0]) {
+            .palm, .oak => 1.0,
+            .boulder, .rock => 0.7,
+            else => 0.3,
+        };
+
+        if (open(s[1], s[2], foot)) add(s[0], s[1], s[2], s[3], s[4], 0.18, foot);
+    }
+}
+
+fn skerries() void {
+    const size: f32 = 13;
+    var ix: i32 = -78;
+
+    while (ix <= 78) : (ix += 1) {
+        var iz: i32 = -78;
+
+        while (iz <= 78) : (iz += 1) {
+            const x = (@as(f32, @floatFromInt(ix)) + hash(ix, iz, 161)) * size;
+            const z = (@as(f32, @floatFromInt(iz)) + hash(ix, iz, 162)) * size;
+            const h = land.height(x, z);
+
+            if (h > -0.5 or h < -4.4 or hash(ix, iz, 163) > 0.16) continue;
+            if (land.waterLevel(x, z) != 0 or land.town(x, z) > 0.01 or land.lava.at(x, z).gap < 16) continue;
+            if (std.math.hypot(x - land.cove.x, z - land.cove.z) < 210 or beds.taken(x, z, 2)) continue;
+
+            const need = (0.9 - h) / 3.0;
+
+            if (hash(ix, iz, 164) < 0.55) add(.crag, x, z, hash(ix, iz, 165) * 6.28, std.math.clamp(need * (0.9 + 0.5 * hash(ix, iz, 166)), 0.6, 2.2), 0.3, 0) else add(.boulder, x, z, hash(ix, iz, 165) * 6.28, std.math.clamp(need * 1.7, 0.8, 2.4), 0.2, 0);
+        }
     }
 }
 
@@ -270,7 +457,7 @@ fn columns(c: Cell) void {
     const room = 4.7 * scale;
 
     for (coast.items) |o| {
-        if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < (o.room + room) * (o.room + room)) return;
+        if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < (o.room + room) * (o.room + room) * 0.76) return;
     }
 
     if (beds.taken(x, z, 3) or roads.distance(x, z) < 14 or land.lava.at(x, z).gap < 14) return;
@@ -282,14 +469,16 @@ fn columns(c: Cell) void {
 
 fn yards() void {
     const list = [_]struct { K, f32, f32, f32 }{
-        .{ .drums, 676, -368, 0.2 },  .{ .pallet, 680, -372, 1 },     .{ .spool, 716, -400, 0.4 },   .{ .ibc, 676, -304, 0 },
-        .{ .timber, 700, -238, 0.1 }, .{ .crates, 718, -320, 1.5 },   .{ .barrel, 720, -324, 0 },    .{ .genset, 716, -270, 1.57 },
-        .{ .drums, -58, -788, 0 },    .{ .genset, 116, -790, 0 },     .{ .ibc, 60, -796, 0.3 },      .{ .pallet, 64, -800, 0 },
-        .{ .sandbags, 180, -836, 0 }, .{ .sandbags, 100, -838, 0 },   .{ .pipes, -606, -520, 0 },    .{ .pipes, -496, -570, 1.57 },
-        .{ .drums, -548, -606, 0 },   .{ .genset, -506, -578, 1.57 }, .{ .spool, -622, -556, 0 },    .{ .ibc, -550, -572, 0.2 },
-        .{ .timber, 306, -48, 0.5 },  .{ .barrel, 330, -50, 0 },      .{ .drums, 296, -88, 0 },      .{ .crates, 344, -58, 1 },
-        .{ .crates, -588, 96, 0 },    .{ .barrel, -584, 94, 0 },      .{ .barrel, -628, 94, 1 },     .{ .crates, 600, 482, 0.4 },
-        .{ .timber, 380, 184, 0.2 },  .{ .barrel, 384, 158, 0 },      .{ .crates, -794, -216, 0.5 }, .{ .crates, -128, -272, 0 },
+        .{ .pallet, 675.5, -384, 0.1 }, .{ .pallet, 677, -386, 0.3 },   .{ .pallet, 675.8, -388, 0 },  .{ .drums, 675.6, -391, 0.4 },
+        .{ .drums, 676, -298, 0.4 },    .{ .barrel, 678, -299, 0 },     .{ .ibc, 676, -276, 0.1 },     .{ .ibc, 676, -274, 0.1 },
+        .{ .drums, 676, -368, 0.2 },    .{ .pallet, 680, -372, 1 },     .{ .spool, 716, -400, 0.4 },   .{ .ibc, 676, -304, 0 },
+        .{ .timber, 700, -238, 0.1 },   .{ .crates, 718, -320, 1.5 },   .{ .barrel, 720, -324, 0 },    .{ .genset, 716, -270, 1.57 },
+        .{ .drums, -58, -788, 0 },      .{ .genset, 116, -790, 0 },     .{ .ibc, 60, -796, 0.3 },      .{ .pallet, 64, -800, 0 },
+        .{ .sandbags, 180, -836, 0 },   .{ .sandbags, 100, -838, 0 },   .{ .pipes, -606, -520, 0 },    .{ .pipes, -496, -570, 1.57 },
+        .{ .drums, -548, -606, 0 },     .{ .genset, -506, -578, 1.57 }, .{ .spool, -622, -556, 0 },    .{ .ibc, -550, -572, 0.2 },
+        .{ .timber, 306, -48, 0.5 },    .{ .barrel, 330, -50, 0 },      .{ .drums, 296, -88, 0 },      .{ .crates, 344, -58, 1 },
+        .{ .crates, -588, 96, 0 },      .{ .barrel, -584, 94, 0 },      .{ .barrel, -628, 94, 1 },     .{ .crates, 600, 482, 0.4 },
+        .{ .timber, 380, 184, 0.2 },    .{ .barrel, 384, 158, 0 },      .{ .crates, -794, -216, 0.5 }, .{ .crates, -128, -272, 0 },
     };
 
     for (list) |s| {
@@ -329,6 +518,10 @@ fn footprints(spare: []const [3]f32) void {
     observatory();
     cableway();
     seaStacks();
+    fix(.stack_a, 362, 880, 0, 2.2, 0.62, 12, 12);
+    fix(.hangardoor, -44.84, -813.27, land.apron_pad.y + 0.26, 0, 1, 2, 1);
+    fix(.stack_b, 300, 1012, 0, 0.7, 0.2, 6, 6);
+    moorings();
     buriedWalls();
     yards();
     for (parts.doors.items) |d| mark(d.pos.x - 2.4, d.pos.z - 2.4, d.pos.x + 2.4, d.pos.z + 2.4);
@@ -350,7 +543,7 @@ fn open(x: f32, z: f32, r: f32) bool {
 fn forest(c: Cell) void {
     const f = land.forest(c.x, c.z);
 
-    if (f < 0.05 or hash(c.ix, c.iz, 3) > f * 0.70) return;
+    if (f < 0.05 or hash(c.ix, c.iz, 3) > 0.04 + 0.88 * tr.smooth(0.05, 0.60, f)) return;
 
     const s = slope(c.x, c.z);
 
@@ -362,7 +555,17 @@ fn forest(c: Cell) void {
     const yaw = hash(c.ix, c.iz, 5) * 6.28;
     const low = (1 - tr.smooth(16, 62, h)) * tr.smooth(0.42, 0.56, wet);
 
-    if (hash(c.ix, c.iz, 6) < low * 0.8) add(.palm, c.x, c.z, yaw, 1.1 + 0.6 * high, 0.15, 1) else add(.oak, c.x, c.z, yaw, (0.66 + 0.34 * f) * (1.7 + 0.9 * high * high), 0.15 + s * 0.4, 1);
+    const kind = hash(c.ix, c.iz, 7);
+    const grown = 0.66 + 0.34 * f;
+    const tall = 1 + 0.7 * high * high * high;
+    const sunk = 0.12 + s * 0.35;
+
+    if (f < 0.26 and hash(c.ix, c.iz, 8) < 0.6) return add(.scrub, c.x, c.z, yaw, 0.8 + 0.5 * high, 0.15 + s * 0.4, 0);
+    if (hash(c.ix, c.iz, 6) < low * 0.7) return add(.palm, c.x, c.z, yaw, 0.95 + 0.5 * high, 0.15, 1);
+    if (kind < 0.12) return add(.slender, c.x, c.z, yaw, @max(0.8, grown) * (1.0 + 0.45 * high), sunk, 1);
+    if (kind < 0.24) return add(.pine, c.x, c.z, yaw, grown * (1.15 + 0.6 * high), sunk, 1);
+
+    if (kind < 0.56) add(.broad, c.x, c.z, yaw, grown * 1.1 * tall, sunk, 1) else add(.oak, c.x, c.z, yaw, grown * 1.2 * tall, sunk, 1);
 }
 
 fn grove(c: Cell) void {
@@ -372,6 +575,29 @@ fn grove(c: Cell) void {
     if (hash(c.ix, c.iz, 73) > @max(near * 0.62, shore * 0.4) or slope(c.x, c.z) > 0.6 or !open(c.x, c.z, 1)) return;
 
     add(.palm, c.x, c.z, hash(c.ix, c.iz, 74) * 6.28, 0.9 + 0.65 * hash(c.ix, c.iz, 75), 0.12, 1);
+}
+
+fn lowwood(c: Cell) void {
+    const h = land.height(c.x, c.z);
+
+    if (h < 14) return;
+
+    const climb = land.shoulders(c.x, c.z);
+    const fringe = tr.smooth(0.10, 0.34, land.lush(c.x, c.z)) * tr.smooth(0.44, 0.62, tr.fbm(c.x * 0.014 + 44, c.z * 0.014 + 18)) * tr.smooth(26, 70, h);
+    const want = @max(@min(climb * 1.5, 0.94), fringe * 0.66);
+
+    if (want < 0.06 or land.tea(c.x, c.z) > 0.05 or hash(c.ix, c.iz, 141) > want) return;
+
+    const s = slope(c.x, c.z);
+
+    if (s > 1.3 or !open(c.x, c.z, 2.2)) return;
+
+    const size = hash(c.ix, c.iz, 142);
+    const yaw = hash(c.ix, c.iz, 143) * 6.28;
+
+    if (hash(c.ix, c.iz, 144) < 0.12 and h < 150 and s < 0.9) return add(.oak, c.x, c.z, yaw, 0.7 + 0.45 * size, 0.15 + s * 0.3, 1);
+
+    add(.scrub, c.x, c.z, yaw, 0.65 + 0.75 * size, 0.2 + s * 0.45, 0);
 }
 
 fn brush(c: Cell) void {
@@ -441,11 +667,40 @@ fn stones(c: Cell) void {
 
     if (s > 1.3) return;
 
-    if (flow > 0.3 and pick < 0.72) return bedded(if (pick < 0.36) .crust_a else .crust_b, c, yaw, 0.55 + 0.85 * size, 0.15, 3.5, 1.4, 3);
+    if (flow > 0.3 and pick < 0.72) return bedded(if (pick < 0.18) .crust_a else if (pick < 0.4) .flow_a else if (pick < 0.54) .crust_b else .flow_b, c, yaw, 0.55 + (if (pick < 0.18 or (pick >= 0.4 and pick < 0.54)) @as(f32, 0.85) else 0.45) * size, 0.15, 3.5, 1.4, 3);
     if (hash(c.ix, c.iz, 37) < 0.2 and s < 0.5) return bedded(.steps, c, yaw, 0.55 + 0.75 * size, 0.2, 3.9, 3.2, 3.6);
     if (s > 0.85) return;
 
     if (pick < 0.3) bedded(.crag, c, yaw, 0.6 + 1.1 * size * size, 0.4, 1.8, 2.0, 2) else if (pick < 0.6) bedded(.rock, c, yaw, 0.8 + 1.3 * size, 0.25, 1.1, 1.0, 1.2) else bedded(.boulder, c, yaw, 0.7 + 1.0 * size, 0.25, 2.2, 0.9, 1.6);
+}
+
+fn clinker(c: Cell) void {
+    const bare = 1 - tr.smooth(0.08, 0.4, land.lush(c.x, c.z));
+
+    if (bare < 0.05 or land.tea(c.x, c.z) > 0.1 or land.height(c.x, c.z) < 3) return;
+
+    const drift = tr.smooth(0.42, 0.64, tr.fbm(c.x * 0.016 + 27, c.z * 0.016 + 66));
+
+    if (hash(c.ix, c.iz, 131) > (0.14 + 0.4 * drift) * bare) return;
+
+    const s = slope(c.x, c.z);
+
+    if (s > 0.95 or !open(c.x, c.z, 2.6)) return;
+
+    const pick = hash(c.ix, c.iz, 132);
+    const size = hash(c.ix, c.iz, 133);
+    const yaw = hash(c.ix, c.iz, 134) * 6.28;
+
+    if (pick < 0.2 and s < 0.45) bedded(.steps, c, yaw, 0.45 + 0.7 * size, 0.2, 3.9, 3.0, 3.4) else if (pick < 0.27) bedded(.crust_b, c, yaw, 0.35 + 0.6 * size, 0.3, 3.4, 1.8, 2.4) else if (pick < 0.8) bedded(.rock, c, yaw, 0.35 + 1.5 * size * size, 0.3, 1.1, 1.4, 1.1) else bedded(.boulder, c, yaw, 0.35 + 0.8 * size, 0.25, 2.2, 1.4, 1.5);
+
+    for (0..3) |k| {
+        const salt: u32 = 135 + @as(u32, @intCast(k)) * 4;
+        const turn = hash(c.ix, c.iz, salt) * 6.28;
+        const away = 2.6 + 3 * hash(c.ix, c.iz, salt + 1);
+        const near: Cell = .{ .ix = c.ix, .iz = c.iz, .x = c.x + @cos(turn) * away, .z = c.z + @sin(turn) * away };
+
+        if (hash(c.ix, c.iz, salt + 2) < 0.6 and open(near.x, near.z, 0.3)) bedded(.rock, near, yaw + turn, 0.16 + 0.34 * hash(c.ix, c.iz, salt + 3), 0.3, 1.1, 1.4, 0.5);
+    }
 }
 
 fn rubble(c: Cell, r: f32) bool {
@@ -513,7 +768,7 @@ fn gardens() void {
         const ix: i32 = @intCast(n);
         const pick = hash(ix, 0, 121);
 
-        if (!beds.taken(g[0], g[1], 0.5)) add(if (pick < 0.4) .cypress else if (pick < 0.72) .olive else .palm, g[0], g[1], pick * 40, 0.85 + 0.4 * hash(ix, 1, 122), 0.12, 0.8);
+        if (!beds.taken(g[0], g[1], 0.5)) add(if (pick < 0.4) .palm else if (pick < 0.72) .olive else .palm, g[0], g[1], pick * 40, 0.85 + 0.4 * hash(ix, 1, 122), 0.12, 0.8);
 
         for ([_][2]f32{ .{ -1.7, 1.5 }, .{ 1.6, 1.9 }, .{ 0.3, -2.2 } }, 0..) |o, i| {
             const iz: i32 = @intCast(i);
@@ -529,12 +784,21 @@ pub fn plant(spare: []const [3]f32) void {
     coast.clearRetainingCapacity();
     footprints(spare);
     gardens();
-    grid(9, 51, columns);
+    hedge();
+    scenes();
+    causeway();
+    ropes();
+    scrub();
+    overlook();
+    skerries();
+    grid(7.6, 51, columns);
     clearShelves();
     banks();
     grid(5.2, 111, strand);
     grid(13, 31, stones);
+    grid(16, 131, clinker);
     grid(6.4, 71, grove);
     grid(7.4, 1, forest);
+    grid(8.5, 141, lowwood);
     grid(6.8, 21, brush);
 }

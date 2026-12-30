@@ -78,7 +78,7 @@ const Thing = struct {
     }
 };
 
-const Wanted = struct { kind: shared.props.Kind, pos: Vec3, yaw: f32, scale: f32 };
+const Wanted = struct { kind: shared.props.Kind, file: []const u8, pos: Vec3, yaw: f32, scale: f32 };
 
 const Scene = struct {
     block: []align(16) u8 = &.{},
@@ -220,8 +220,8 @@ fn ask() !void {
     const wanted = try gpa.alloc(Wanted, laid.len);
     errdefer gpa.free(wanted);
 
-    for (world.placements, wanted[0..world.placements.len]) |p, *w| w.* = .{ .kind = p.kind, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
-    for (world.scenery, wanted[world.placements.len..]) |p, *w| w.* = .{ .kind = p.kind, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
+    for (world.placements, wanted[0..world.placements.len]) |p, *w| w.* = .{ .kind = p.kind, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
+    for (world.scenery, wanted[world.placements.len..]) |p, *w| w.* = .{ .kind = p.kind, .file = shared.props.info(p.kind).file, .pos = p.pos, .yaw = p.yaw, .scale = p.scale };
 
     const boxes = try gpa.alloc([2]Vec3, world.structures.len);
     errdefer gpa.free(boxes);
@@ -279,7 +279,7 @@ fn build(o: *Order) !void {
         if (!slot.found_existing) {
             slot.value_ptr.* = null;
 
-            if (kit.read(shared.props.info(w.kind).file)) |bytes| {
+            if (kit.read(w.file)) |bytes| {
                 defer bytes.free();
 
                 if (parse(a, bytes.data) catch null) |shape| {

@@ -17,3 +17,11 @@ This work is based on "Holographic Sight (Game Model)" (https://sketchfab.com/3d
 Skies on Forest Camp and Construction are made from "Sunflowers (Pure Sky)", and on Islands and Frontier from "Kloofendal 48d Partly Cloudy (Pure Sky)", both by Poly Haven (https://polyhaven.com/hdris). CC0.
 
 Tree bark on Battle Island (PC) is made from "Pine Bark", "Bark Brown 02", "Chinese Cedar Bark" and "Palm Tree Bark", all by Poly Haven (https://polyhaven.com/textures). CC0.
+
+Sword mode moves are made from "Universal Animation Library" and "Universal Animation Library 2" (Standard) by Quaternius (https://quaternius.com). CC0. Changes: retimed, reposed, joined with new key poses.
+
+Strada is based on "Generic Sport Coupé Car" (https://sketchfab.com/3d-models/generic-sport-coupe-car-820a13c4831c41959ce75e6c2014e882) by Márcio Meireles (https://sketchfab.com/marciomeireles), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/). Reduced triangles, split the wheels and glazing for gameplay and baked contact shading.
+
+Vesper is based on "Prototype Hypercar" (https://sketchfab.com/3d-models/prototype-hypercar-d9f0e0852a544b088a286b4de6274006) by Capocchixxx (https://sketchfab.com/Capocchixxx) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: tyre lettering, lamp glass, brake shields, two intake mesh sheets and hidden faces removed, wheels split off, tyre normals smoothed and triangles reduced.
+
+Cinnabar is based on "RED VORTEX – Premium Hypercar | Animated 3D Mode" (https://sketchfab.com/3d-models/red-vortex-premium-hypercar-animated-3d-mode-b309fd3321104879b353ab3ffe66baf2) by Arif | 3D Assets (https://sketchfab.com/arifxten3d) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: corrected face winding, fewer triangles, lettering, badges and hidden parts removed, merged into the game file layout with contact shading added.

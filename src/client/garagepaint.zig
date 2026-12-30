@@ -88,6 +88,7 @@ pub const Samples = struct {
 const vs_src =
     \\#version 330
     \\in vec3 vertexPosition;
+    \\out highp vec3 wrapPoint;
     \\in vec2 vertexTexCoord;
     \\in vec3 vertexNormal;
     \\in vec4 vertexColor;
@@ -99,6 +100,7 @@ const vs_src =
     \\out vec3 nrm;
     \\out vec4 tint;
     \\void main() {
+    \\    wrapPoint = vertexPosition;
     \\    uv = vertexTexCoord;
     \\    world = vec3(matModel * vec4(vertexPosition, 1.0));
     \\    nrm = vec3(matNormal * vec4(vertexNormal, 0.0));
@@ -118,7 +120,7 @@ const floor_vs_src =
     \\}
 ;
 
-const fs_src = "#version 330\n" ++ @embedFile("garagepaint.glsl");
+const fs_src = "#version 330\n" ++ @import("livery.zig").shader ++ @embedFile("garagepaint.glsl");
 const floor_fs_src = "#version 330\n#define FLOOR\n" ++ @embedFile("garagepaint.glsl");
 
 fn es(comptime src: [:0]const u8) [:0]const u8 {
@@ -146,10 +148,13 @@ const Look = struct { under: f32 = -1, coat: f32 = 1, exposure: f32 = 1, metal: 
 
 const looks = std.StaticStringMap(Look).initComptime(.{
     .{ "trevita", Look{ .under = 0.82, .exposure = 0.67 } },
+    .{ "vesper", Look{ .under = 0.3, .exposure = 0.9 } },
+    .{ "strada", Look{ .under = 0.4, .exposure = 0.9 } },
     .{ "vayanne", Look{ .under = 0.28, .exposure = 0.61 } },
     .{ "supercargt", Look{ .coat = 0.145, .metal = 1, .exposure = 1.25 } },
     .{ "zerouno", Look{ .under = 0.48, .exposure = 1.1 } },
     .{ "veneno", Look{ .under = 0.82, .exposure = 0.7 } },
+    .{ "cinnabar", Look{ .under = 0.82, .exposure = 1.0 } },
     .{ "zonda", Look{ .under = 0.82, .exposure = 0.92 } },
     .{ "p918", Look{ .metal = 1, .drama = 1 } },
     .{ "chiron", Look{ .under = 0.82 } },
@@ -167,6 +172,8 @@ const looks = std.StaticStringMap(Look).initComptime(.{
 });
 
 pub const Paint = struct {
+    wrap: c_int,
+    finish: @import("livery.zig").Finish = .{},
     shader: rl.Shader,
     eye: c_int,
     look: c_int,
@@ -182,6 +189,7 @@ pub const Paint = struct {
             .shader = sh,
             .eye = rl.GetShaderLocation(sh, "eye"),
             .look = rl.GetShaderLocation(sh, "look"),
+            .wrap = rl.GetShaderLocation(sh, "wrapFit"),
             .coat = rl.GetShaderLocation(sh, "coat"),
             .mode = rl.GetShaderLocation(sh, "mode"),
             .drama = rl.GetShaderLocation(sh, "drama"),
@@ -201,6 +209,8 @@ pub const Paint = struct {
     }
 
     pub fn material(p: Paint, m: *rl.Material, maps: gfx.CarMaps, index: c_int, object_normals: bool) void {
+        const fit = p.finish.value(index);
+        rl.SetShaderValue(p.shader, p.wrap, &fit, rl.SHADER_UNIFORM_VEC4);
         const coat = maps.coatFor(index);
         const tangent = maps.tangentFor(index) > 0.5;
         const mode = [2]f32{ if (tangent) 1 else if (object_normals) 2 else 0, 0 };

@@ -58,6 +58,10 @@ pub const K = enum {
     rack,
     lights,
     stone,
+    timber,
+    branch,
+    platform,
+    logpile,
 };
 
 pub const kit = api.Kit(K);
@@ -69,9 +73,9 @@ pub const table = [_]api.Info{
     .{ .file = "forest/woodshed.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.790, -1.000, -1.680 }, .max = .{ 2.790, 3.800, 1.680 } },
     .{ .file = "forest/outhouse.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -1.530, -1.000, -1.550 }, .max = .{ 1.530, 3.840, 1.550 } },
     .{ .file = "forest/leanto.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.240, -1.000, -2.150 }, .max = .{ 2.240, 3.260, 1.830 } },
-    .{ .file = "forest/aframe.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.790, -1.000, -5.510 }, .max = .{ 3.190, 9.164, 5.470 } },
-    .{ .file = "forest/porch.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.290, -1.000, -4.745 }, .max = .{ 5.290, 6.900, 4.735 } },
-    .{ .file = "forest/washhouse.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.190, -1.000, -2.950 }, .max = .{ 5.190, 4.694, 2.950 } },
+    .{ .file = "forest/aframe.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -2.790, -1.000, -5.510 }, .max = .{ 3.190, 9.115, 5.773 } },
+    .{ .file = "forest/porch.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -6.983, -1.000, -4.759 }, .max = .{ 6.983, 6.415, 4.748 } },
+    .{ .file = "forest/washhouse.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.801, -1.000, -2.705 }, .max = .{ 4.801, 5.142, 2.705 } },
     .{ .file = "forest/hiproof.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.900, -1.000, -2.588 }, .max = .{ 5.080, 6.660, 2.588 } },
     .{ .file = "forest/oak.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.457, 0.000, -2.239 }, .max = .{ 2.457, 6.638, 2.239 } },
     .{ .file = "forest/birch.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -1.493, 0.000, -1.337 }, .max = .{ 1.493, 6.907, 1.337 } },
@@ -107,7 +111,7 @@ pub const table = [_]api.Info{
     .{ .file = "forest/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.280, 0.000, -0.115 }, .max = .{ 1.280, 1.220, 0.115 } },
     .{ .file = "forest/gate.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.350, 0.000, -0.160 }, .max = .{ 1.350, 1.640, 0.160 } },
     .{ .file = "forest/tent.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.879, 0.000, -2.427 }, .max = .{ 1.879, 2.195, 2.427 } },
-    .{ .file = "forest/walltent.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.729, 0.000, -2.524 }, .max = .{ 2.729, 4.208, 2.524 } },
+    .{ .file = "forest/walltent.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.687, 0.000, -2.067 }, .max = .{ 2.687, 2.688, 2.417 } },
     .{ .file = "forest/dome.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.973, 0.000, -1.972 }, .max = .{ 1.973, 1.687, 1.972 } },
     .{ .file = "forest/firepit.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.925, 0.000, -0.910 }, .max = .{ 0.925, 0.569, 0.910 } },
     .{ .file = "forest/tripod.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.823, 0.000, -0.730 }, .max = .{ 0.823, 1.771, 0.730 } },
@@ -117,9 +121,13 @@ pub const table = [_]api.Info{
     .{ .file = "forest/bridge.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -3.631, 0.000, -1.582 }, .max = .{ 3.631, 1.571, 1.582 } },
     .{ .file = "forest/footbridge.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -3.633, 0.000, -1.028 }, .max = .{ 3.633, 2.172, 1.028 } },
     .{ .file = "forest/ramp.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -2.300, 0.000, -4.800 }, .max = .{ 2.300, 2.180, 4.800 } },
-    .{ .file = "forest/rack.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.900, 0.000, -1.210 }, .max = .{ 2.900, 2.400, 1.210 } },
+    .{ .file = "forest/rack.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -3.400, 0.000, -0.882 }, .max = .{ 3.120, 1.566, 0.882 } },
     .{ .file = "forest/lights.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -2.669, 0.000, -0.080 }, .max = .{ 2.669, 3.511, 0.080 } },
     .{ .file = "forest/stone.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.823, 0.000, -0.521 }, .max = .{ 0.823, 0.098, 0.521 } },
+    .{ .file = "construction/timber.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -2.134, 0.000, -1.030 }, .max = .{ 2.139, 0.950, 1.030 } },
+    .{ .file = "forest/twig.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -1.522, 0.000, -0.132 }, .max = .{ 1.519, 0.283, 0.125 } },
+    .{ .file = "forest/platform.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -1.477, -0.350, -1.137 }, .max = .{ 1.488, 0.531, 1.137 } },
+    .{ .file = "forest/logpile.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.661, 0.000, -1.210 }, .max = .{ 2.826, 1.420, 1.444 } },
 };
 
 pub const buildings = [_]api.Building{
@@ -127,10 +135,10 @@ pub const buildings = [_]api.Building{
     .{ .kind = kit.of(.ranger), .w = 9.080, .d = 6.100, .blocks = &.{ .{ -4.540, 0.550, 4.460, 1.050, 3.320 }, .{ -4.040, 1.050, -1.540, 1.550, 2.560 }, .{ -4.040, -2.950, 3.960, 0.550, 5.750 }, .{ -3.540, 2.050, -3.040, 2.550, 3.200 }, .{ -1.540, 2.050, -0.540, 2.550, 3.200 }, .{ -1.040, 1.050, 0.960, 1.550, 2.640 }, .{ 0.960, 2.050, 1.460, 2.550, 3.200 }, .{ 1.960, 1.050, 3.960, 1.550, 2.560 }, .{ 2.960, 2.050, 3.460, 2.550, 3.200 } } },
     .{ .kind = kit.of(.lookout), .w = 6.200, .d = 6.200, .blocks = &.{ .{ -3.100, -2.900, 2.900, 3.100, 13.807 }, .{ -3.100, -3.400, -2.600, -2.900, 2.400 }, .{ 2.400, -3.400, 2.900, -2.900, 2.400 } } },
     .{ .kind = kit.of(.woodshed), .w = 5.580, .d = 3.360, .blocks = &.{ .{ -2.790, -1.320, -1.790, 1.680, 3.750 }, .{ -1.790, -1.320, 2.710, 0.680, 3.750 }, .{ -0.290, 0.680, 0.210, 1.680, 2.900 }, .{ 1.710, 0.680, 2.710, 1.180, 3.150 }, .{ 2.210, 1.180, 2.710, 1.680, 3.100 } } },
-    .{ .kind = kit.of(.outhouse), .w = 3.060, .d = 3.100, .blocks = &.{ .{ -1.530, -1.450, 1.470, 1.550, 3.840 } } },
+    .{ .kind = kit.of(.outhouse), .w = 3.060, .d = 3.100, .blocks = &.{.{ -1.530, -1.450, 1.470, 1.550, 3.840 }} },
     .{ .kind = kit.of(.leanto), .w = 4.480, .d = 3.660, .blocks = &.{ .{ -2.240, -1.670, 2.260, 1.830, 3.210 }, .{ -2.240, -2.170, -1.740, -1.670, 3.200 }, .{ 1.760, -2.170, 2.260, -1.670, 3.200 } } },
     .{ .kind = kit.of(.aframe), .w = 5.580, .d = 10.940, .blocks = &.{ .{ -2.790, -5.530, 2.710, 5.470, 9.164 }, .{ 2.710, 4.470, 3.210, 4.970, 2.400 } } },
-    .{ .kind = kit.of(.porch), .w = 10.580, .d = 9.470, .blocks = &.{ .{ -4.790, -4.765, 4.710, 1.735, 6.900 }, .{ -4.290, 3.735, -0.790, 4.235, 3.320 }, .{ -4.290, 1.735, -3.790, 3.735, 3.200 }, .{ -1.290, 1.735, 1.210, 2.235, 2.400 }, .{ 0.710, 3.735, 4.210, 4.235, 3.320 }, .{ 3.710, 1.735, 4.210, 3.735, 3.200 } } },
+    .{ .kind = kit.of(.porch), .w = 13.966, .d = 9.470, .blocks = &.{ .{ -6.323, -4.765, 6.217, 1.735, 6.900 }, .{ -5.663, 3.735, -1.043, 4.235, 3.320 }, .{ -5.663, 1.735, -5.003, 3.735, 3.200 }, .{ -1.703, 1.735, 1.597, 2.235, 2.400 }, .{ 0.937, 3.735, 5.557, 4.235, 3.320 }, .{ 3.710, 1.735, 4.210, 3.735, 3.200 } } },
     .{ .kind = kit.of(.washhouse), .w = 10.380, .d = 5.900, .blocks = &.{ .{ -4.690, -2.550, 4.810, 1.950, 4.620 }, .{ -4.190, 1.950, -3.690, 2.950, 3.170 }, .{ -3.690, 1.950, 4.310, 2.450, 3.170 }, .{ -3.190, 2.450, -2.690, 2.950, 3.170 }, .{ -0.190, 2.450, 0.310, 2.950, 3.170 }, .{ 2.810, 2.450, 3.310, 2.950, 3.170 }, .{ 3.810, 2.450, 4.310, 2.950, 3.170 } } },
     .{ .kind = kit.of(.hiproof), .w = 9.800, .d = 5.180, .blocks = &.{ .{ -4.900, 1.588, 5.100, 2.588, 3.320 }, .{ -4.900, -2.412, 4.600, 1.588, 6.660 }, .{ 4.600, -0.912, 5.100, 1.088, 3.200 } } },
 };

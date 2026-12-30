@@ -559,6 +559,24 @@ pub const Builder = struct {
         }
     }
 
+    pub fn rawTri(b: *Builder, p: [3]Vec3, n: [3]Vec3, c: [3]palette.Rgb) void {
+        if (b.count + 3 > max_vertices) return;
+
+        for (p, n, c) |at, normal, tone| {
+            b.style.color = tone;
+            b.vertex(at, normal);
+        }
+    }
+
+    pub fn woundTri(b: *Builder, p: [3]Vec3, n: [3]Vec3, c: [3]palette.Rgb) void {
+        if (b.count + 3 > max_vertices) return;
+
+        for (p, n, c) |at, normal, color| {
+            b.style.color = color;
+            b.vertex(at, normal);
+        }
+    }
+
     pub fn smoothUvTri(b: *Builder, p: [3]Vec3, n: [3]Vec3, c: [3]palette.Rgb, coords: [3][2]f32) void {
         if (b.count + 3 > max_vertices) return;
 

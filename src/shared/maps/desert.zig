@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const api = @import("api.zig");
 const dk = @import("desert_kit.zig");
 const jumppads = @import("../jumppads.zig");
@@ -43,9 +44,9 @@ pub const def: api.Def = .{
     .props = &dk.table,
     .palette = .{
         .sun_dir = .{ -0.68, 0.51, -0.53 },
-        .sun_tint = .{ 1.12, 1.00, 0.88 },
+        .sun_tint = .{ 1.08, 1.0, 0.92 },
         .grade_tint = .{ 1.0, 1.0, 1.0 },
-        .grade_sat = 0.86,
+        .grade_sat = 1.0,
         .fog = 0.0021,
         .fog_start = 33,
         .fog_color = .{ 0.72, 0.60, 0.54 },
@@ -54,8 +55,8 @@ pub const def: api.Def = .{
         .shade_tint = .{ 0.94, 0.98, 1.05 },
         .zenith = .{ 0.24, 0.40, 0.62 },
         .ao = 0.68,
-        .sun_light = .{ 0.98, 0.84, 0.66 },
-        .sky_fill = .{ 0.62, 0.70, 0.81 },
+        .sun_light = .{ 0.95, 0.86, 0.74 },
+        .sky_fill = .{ 0.66, 0.69, 0.74 },
         .ground_fill = .{ 0.81, 0.73, 0.65 },
         .haze = 0.43,
         .cloud_horizon = 0.23,
@@ -92,6 +93,8 @@ fn frontier(b: *Builder) void {
     fitHouses(b);
     fitButtes(b);
     rimWalls(b);
+
+    furnish(b);
 
     for (b.placed.items) |*p| p.kind = reskin(p.kind);
 
@@ -194,6 +197,491 @@ fn fitHouses(b: *Builder) void {
 
 fn isMesa(kind: Kind) bool {
     return kind == .kd_mesa_0 or kind == .kd_mesa_1 or kind == .kd_mesa_2;
+}
+
+const pad_free: f32 = 2.6;
+
+const Touch = struct { kind: dk.K, x: f32, z: f32, yaw: f32, scale: f32 };
+
+const touches = [_]Touch{
+    .{ .kind = .brush, .x = -60.06, .z = -60.95, .yaw = 0.4, .scale = 0.62 },
+    .{ .kind = .straw, .x = -59.46, .z = -46.35, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .straw, .x = -63.06, .z = -41.57, .yaw = 2.0, .scale = 0.42 },
+    .{ .kind = .brush, .x = -65.29, .z = -30.89, .yaw = 2.0, .scale = 0.35 },
+    .{ .kind = .cobbles, .x = -62.83, .z = -67.83, .yaw = 0.3, .scale = 0.45 },
+    .{ .kind = .cobbles, .x = -62.28, .z = -65.28, .yaw = 1.2, .scale = 0.60 },
+    .{ .kind = .cobbles, .x = -62.05, .z = -63.07, .yaw = 2.2, .scale = 0.45 },
+    .{ .kind = .rubble, .x = -62.01, .z = -66.98, .yaw = 2.0, .scale = 0.45 },
+    .{ .kind = .brush, .x = -79.22, .z = -34.08, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .cobbles, .x = -64.01, .z = -52.90, .yaw = 4.0, .scale = 0.35 },
+    .{ .kind = .rubble, .x = -67.85, .z = -51.62, .yaw = 4.0, .scale = 0.30 },
+    .{ .kind = .brush, .x = -36.81, .z = -55.58, .yaw = 0.0, .scale = 1.15 },
+    .{ .kind = .brush, .x = -33.70, .z = -57.87, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = -36.11, .z = -57.03, .yaw = 1.0, .scale = 1.00 },
+    .{ .kind = .brush, .x = 2.79, .z = -61.77, .yaw = 3.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 3.62, .z = -58.86, .yaw = 4.4, .scale = 0.90 },
+    .{ .kind = .straw, .x = -26.79, .z = -56.15, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 16.93, .z = -48.70, .yaw = 1.0, .scale = 0.75 },
+    .{ .kind = .straw, .x = -40.00, .z = -54.23, .yaw = 0.5, .scale = 0.75 },
+    .{ .kind = .rubble, .x = -38.85, .z = -55.12, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .cobbles, .x = -38.90, .z = -53.99, .yaw = 2.0, .scale = 0.45 },
+    .{ .kind = .rubble, .x = -40.63, .z = -54.31, .yaw = 3.0, .scale = 0.50 },
+    .{ .kind = .cobbles, .x = -38.64, .z = -54.46, .yaw = 1.0, .scale = 0.40 },
+    .{ .kind = .rubble, .x = -34.24, .z = -54.97, .yaw = 5.0, .scale = 0.40 },
+    .{ .kind = .brush, .x = 4.78, .z = -73.07, .yaw = 5.0, .scale = 0.70 },
+    .{ .kind = .straw, .x = 5.84, .z = -55.10, .yaw = 5.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 2.32, .z = -62.13, .yaw = 1.0, .scale = 0.70 },
+    .{ .kind = .straw, .x = 0.58, .z = -60.32, .yaw = 2.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 6.32, .z = -57.06, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 36.61, .z = -75.70, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = 1.18, .z = -55.49, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = -0.86, .z = -57.34, .yaw = 1.0, .scale = 0.70 },
+    .{ .kind = .straw, .x = 3.02, .z = -53.43, .yaw = 3.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 5.20, .z = -65.47, .yaw = 4.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 70.62, .z = 42.76, .yaw = 0.3, .scale = 0.85 },
+    .{ .kind = .straw, .x = 70.19, .z = 42.16, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 71.06, .z = 44.22, .yaw = 1.0, .scale = 0.55 },
+    .{ .kind = .brush, .x = 72.23, .z = 45.02, .yaw = 2.0, .scale = 0.50 },
+    .{ .kind = .brush, .x = 69.99, .z = 44.81, .yaw = 3.0, .scale = 0.75 },
+    .{ .kind = .brush, .x = 70.09, .z = 47.28, .yaw = 4.0, .scale = 0.75 },
+    .{ .kind = .brush, .x = 69.36, .z = 48.11, .yaw = 5.0, .scale = 0.75 },
+    .{ .kind = .brush, .x = 68.34, .z = 49.51, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .straw, .x = 68.03, .z = 45.79, .yaw = 0.4, .scale = 0.85 },
+    .{ .kind = .straw, .x = 67.57, .z = 47.87, .yaw = 2.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 64.52, .z = 75.00, .yaw = 1.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = 62.94, .z = 72.66, .yaw = 2.0, .scale = 0.75 },
+    .{ .kind = .brush, .x = 60.84, .z = 74.78, .yaw = 3.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 58.70, .z = 76.09, .yaw = 4.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = 56.81, .z = 77.13, .yaw = 5.0, .scale = 0.70 },
+    .{ .kind = .straw, .x = 60.05, .z = 47.22, .yaw = 1.0, .scale = 0.95 },
+    .{ .kind = .brush, .x = 60.19, .z = 47.33, .yaw = 4.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 58.14, .z = 51.30, .yaw = 1.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = 53.89, .z = 56.28, .yaw = 2.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = 50.08, .z = 75.29, .yaw = 3.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 45.38, .z = 64.63, .yaw = 4.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = 64.43, .z = 46.38, .yaw = 3.0, .scale = 0.55 },
+    .{ .kind = .rubble, .x = 69.86, .z = 44.31, .yaw = 1.2, .scale = 0.55 },
+    .{ .kind = .cobbles, .x = 69.16, .z = 43.71, .yaw = 0.2, .scale = 0.35 },
+    .{ .kind = .rubble, .x = 66.55, .z = 51.59, .yaw = 2.0, .scale = 0.40 },
+    .{ .kind = .rubble, .x = 63.76, .z = 42.37, .yaw = 1.0, .scale = 0.32 },
+    .{ .kind = .brush, .x = 72.36, .z = 47.47, .yaw = 1.0, .scale = 0.50 },
+    .{ .kind = .straw, .x = 69.16, .z = 43.71, .yaw = 2.0, .scale = 0.40 },
+    .{ .kind = .brush, .x = 69.72, .z = 42.74, .yaw = 2.0, .scale = 0.35 },
+    .{ .kind = .brush, .x = 35.79, .z = 46.89, .yaw = 0.0, .scale = 1.00 },
+    .{ .kind = .brush, .x = 35.42, .z = 46.39, .yaw = 1.0, .scale = 1.10 },
+    .{ .kind = .straw, .x = 36.56, .z = 45.71, .yaw = 3.0, .scale = 0.90 },
+    .{ .kind = .brush, .x = 34.80, .z = 46.29, .yaw = 5.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = 33.31, .z = 46.17, .yaw = 2.0, .scale = 1.00 },
+    .{ .kind = .straw, .x = 32.18, .z = 45.71, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 30.21, .z = 45.65, .yaw = 3.0, .scale = 0.90 },
+    .{ .kind = .brush, .x = 27.59, .z = 45.87, .yaw = 4.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 35.74, .z = 47.56, .yaw = 4.0, .scale = 1.00 },
+    .{ .kind = .cobbles, .x = 37.05, .z = 43.39, .yaw = 3.0, .scale = 0.35 },
+    .{ .kind = .brush, .x = -73.62, .z = 55.97, .yaw = 1.0, .scale = 1.00 },
+    .{ .kind = .brush, .x = -73.67, .z = 56.12, .yaw = 3.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = -73.96, .z = 54.57, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .cobbles, .x = -72.65, .z = 54.36, .yaw = 0.4, .scale = 0.85 },
+    .{ .kind = .cobbles, .x = -72.73, .z = 57.02, .yaw = 1.0, .scale = 0.50 },
+    .{ .kind = .cobbles, .x = -73.33, .z = 56.63, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .rubble, .x = -72.88, .z = 55.47, .yaw = 2.4, .scale = 0.55 },
+    .{ .kind = .cobbles, .x = -72.81, .z = 56.47, .yaw = 4.0, .scale = 0.30 },
+    .{ .kind = .cobbles, .x = -72.00, .z = 54.81, .yaw = 2.0, .scale = 0.60 },
+    .{ .kind = .rubble, .x = -71.48, .z = 55.09, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = -43.29, .z = 57.55, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = -43.71, .z = 65.00, .yaw = 2.0, .scale = 1.00 },
+    .{ .kind = .straw, .x = -45.43, .z = 67.25, .yaw = 3.0, .scale = 0.75 },
+    .{ .kind = .straw, .x = -45.81, .z = 66.83, .yaw = 1.0, .scale = 0.75 },
+    .{ .kind = .brush, .x = -47.09, .z = 67.54, .yaw = 4.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = -48.41, .z = 69.32, .yaw = 2.0, .scale = 0.85 },
+    .{ .kind = .brush, .x = -47.51, .z = 69.30, .yaw = 3.0, .scale = 1.00 },
+    .{ .kind = .straw, .x = -48.06, .z = 69.65, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = -49.06, .z = 69.50, .yaw = 2.0, .scale = 0.75 },
+    .{ .kind = .straw, .x = -48.68, .z = 69.81, .yaw = 4.0, .scale = 0.60 },
+    .{ .kind = .straw, .x = -49.22, .z = 69.91, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .brush, .x = -46.80, .z = 67.94, .yaw = 1.0, .scale = 0.40 },
+    .{ .kind = .rubble, .x = -47.11, .z = 66.86, .yaw = 0.4, .scale = 0.95 },
+    .{ .kind = .cobbles, .x = -47.10, .z = 65.73, .yaw = 1.0, .scale = 0.50 },
+    .{ .kind = .cobbles, .x = -47.55, .z = 65.05, .yaw = 2.0, .scale = 0.60 },
+    .{ .kind = .rubble, .x = -47.92, .z = 68.27, .yaw = 3.0, .scale = 0.85 },
+    .{ .kind = .rubble, .x = -47.90, .z = 67.72, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .rubble, .x = -47.25, .z = 67.92, .yaw = 5.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = -47.14, .z = 32.14, .yaw = 1.0, .scale = 0.90 },
+    .{ .kind = .brush, .x = -46.79, .z = 38.82, .yaw = 2.0, .scale = 0.90 },
+    .{ .kind = .brush, .x = -43.09, .z = 27.82, .yaw = 4.0, .scale = 1.00 },
+    .{ .kind = .rubble, .x = -48.59, .z = 44.94, .yaw = 2.0, .scale = 1.10 },
+    .{ .kind = .rubble, .x = -47.06, .z = 48.24, .yaw = 3.0, .scale = 1.10 },
+    .{ .kind = .rubble, .x = -45.93, .z = 51.83, .yaw = 4.0, .scale = 1.10 },
+    .{ .kind = .rubble, .x = -44.90, .z = 54.71, .yaw = 1.0, .scale = 1.10 },
+    .{ .kind = .brush, .x = -44.03, .z = 55.85, .yaw = 3.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = -16.36, .z = -1.04, .yaw = 1.0, .scale = 0.70 },
+    .{ .kind = .straw, .x = -16.53, .z = 1.84, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = -16.61, .z = 3.31, .yaw = 4.0, .scale = 0.70 },
+    .{ .kind = .brush, .x = -16.71, .z = -6.58, .yaw = 3.0, .scale = 0.50 },
+    .{ .kind = .straw, .x = -14.22, .z = -8.58, .yaw = 1.0, .scale = 0.60 },
+    .{ .kind = .cobbles, .x = -13.65, .z = 3.92, .yaw = 1.0, .scale = 0.28 },
+    .{ .kind = .rubble, .x = -16.20, .z = 0.89, .yaw = 1.0, .scale = 0.40 },
+    .{ .kind = .straw, .x = 38.86, .z = 10.19, .yaw = 3.0, .scale = 0.80 },
+    .{ .kind = .straw, .x = 50.93, .z = 10.06, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .brush, .x = 50.39, .z = 7.61, .yaw = 5.0, .scale = 0.60 },
+    .{ .kind = .straw, .x = 27.20, .z = -24.52, .yaw = 3.0, .scale = 0.50 },
+    .{ .kind = .reeds, .x = -70.90, .z = 55.40, .yaw = 0.4, .scale = 1.00 },
+    .{ .kind = .reeds, .x = -70.50, .z = 53.60, .yaw = 2.4, .scale = 0.85 },
+    .{ .kind = .reeds, .x = -70.20, .z = 52.00, .yaw = 4.0, .scale = 0.95 },
+    .{ .kind = .reeds, .x = -71.00, .z = 57.30, .yaw = 1.2, .scale = 0.75 },
+    .{ .kind = .reeds, .x = -69.30, .z = 49.60, .yaw = 3.0, .scale = 0.90 },
+    .{ .kind = .shrub, .x = -70.20, .z = 48.60, .yaw = 1.0, .scale = 1.00 },
+    .{ .kind = .brush, .x = -71.75, .z = 55.00, .yaw = 2.4, .scale = 0.68 },
+    .{ .kind = .straw, .x = -71.87, .z = 53.13, .yaw = 5.4, .scale = 0.61 },
+    .{ .kind = .brush, .x = -43.26, .z = 62.71, .yaw = 3.7, .scale = 0.82 },
+    .{ .kind = .straw, .x = -42.64, .z = 62.19, .yaw = 0.9, .scale = 0.70 },
+    .{ .kind = .brush, .x = -33.20, .z = -55.67, .yaw = 0.8, .scale = 0.80 },
+    .{ .kind = .straw, .x = -33.69, .z = -55.48, .yaw = 1.3, .scale = 0.56 },
+    .{ .kind = .brush, .x = -29.97, .z = -56.28, .yaw = 1.6, .scale = 1.02 },
+    .{ .kind = .brush, .x = -25.05, .z = -57.07, .yaw = 0.8, .scale = 0.60 },
+    .{ .kind = .shrub, .x = -63.00, .z = 45.50, .yaw = 3.0, .scale = 1.15 },
+    .{ .kind = .shrub, .x = -61.00, .z = 44.60, .yaw = 0.6, .scale = 1.30 },
+    .{ .kind = .shrub, .x = -58.70, .z = 45.10, .yaw = 4.0, .scale = 1.00 },
+    .{ .kind = .shrub, .x = -69.00, .z = 47.00, .yaw = 2.0, .scale = 0.90 },
+    .{ .kind = .willow, .x = -63.90, .z = 42.00, .yaw = 1.0, .scale = 0.62 },
+    .{ .kind = .shrub, .x = -56.30, .z = 45.60, .yaw = 2.0, .scale = 0.80 },
+    .{ .kind = .reeds, .x = -62.00, .z = 46.70, .yaw = 2.0, .scale = 0.90 },
+    .{ .kind = .reeds, .x = -59.60, .z = 46.60, .yaw = 5.0, .scale = 0.80 },
+    .{ .kind = .reeds, .x = -64.20, .z = 48.20, .yaw = 1.0, .scale = 0.70 },
+};
+
+const outcrops = [_]Touch{
+    .{ .kind = .boulder, .x = -55.20, .z = -62.00, .yaw = 0.6, .scale = 1.00 },
+    .{ .kind = .boulder, .x = -23.40, .z = -58.70, .yaw = 2.1, .scale = 1.00 },
+    .{ .kind = .boulder, .x = 0.20, .z = -63.40, .yaw = 3.6, .scale = 0.75 },
+    .{ .kind = .boulder, .x = 0.60, .z = -70.80, .yaw = 1.0, .scale = 0.80 },
+    .{ .kind = .rock_4, .x = -69.60, .z = -33.50, .yaw = 0.4, .scale = 1.00 },
+    .{ .kind = .rock_0, .x = -68.10, .z = -36.80, .yaw = 1.4, .scale = 0.75 },
+    .{ .kind = .cairn, .x = -45.80, .z = 45.40, .yaw = 0.5, .scale = 1.05 },
+    .{ .kind = .cairn, .x = -50.60, .z = 41.20, .yaw = 2.5, .scale = 0.80 },
+    .{ .kind = .barrel, .x = 25.10, .z = -33.45, .yaw = 0.3, .scale = 1.00 },
+    .{ .kind = .barrel, .x = 25.05, .z = -32.70, .yaw = 1.3, .scale = 0.94 },
+    .{ .kind = .barrel, .x = 10.70, .z = -34.10, .yaw = 0.8, .scale = 1.00 },
+    .{ .kind = .barrel, .x = 8.40, .z = -12.20, .yaw = 2.1, .scale = 1.00 },
+    .{ .kind = .crate, .x = 1.25, .z = -38.40, .yaw = 1.57, .scale = 0.80 },
+    .{ .kind = .crate, .x = -43.70, .z = -44.20, .yaw = 0.08, .scale = 0.72 },
+    .{ .kind = .crate, .x = 8.20, .z = -9.13, .yaw = 1.57, .scale = 0.85 },
+    .{ .kind = .barrel, .x = 8.33, .z = -2.65, .yaw = 1.40, .scale = 1.03 },
+    .{ .kind = .barrel, .x = 22.24, .z = 11.25, .yaw = 0.67, .scale = 0.86 },
+    .{ .kind = .crate, .x = 21.07, .z = 11.27, .yaw = 0.30, .scale = 0.73 },
+    .{ .kind = .fence, .x = 24.60, .z = 15.60, .yaw = 0, .scale = 1.00 },
+    .{ .kind = .fence, .x = 27.00, .z = 15.60, .yaw = 0, .scale = 1.00 },
+    .{ .kind = .fence, .x = -20.40, .z = -55.70, .yaw = -0.02, .scale = 1.00 },
+    .{ .kind = .fence, .x = -18.00, .z = -55.65, .yaw = -0.02, .scale = 1.00 },
+    .{ .kind = .fence, .x = -15.60, .z = -55.60, .yaw = -0.02, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 50.00, .yaw = 1.57, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 52.40, .yaw = 1.57, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 54.80, .yaw = 1.57, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 59.60, .yaw = 1.57, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 62.00, .yaw = 1.57, .scale = 1.00 },
+    .{ .kind = .fence, .x = -12.00, .z = 64.40, .yaw = 1.57, .scale = 1.00 },
+};
+
+fn furnish(b: *Builder) void {
+    for (outcrops) |t| {
+        const info = dk.table[@backingInt(t.kind)];
+        const low = lowest(t.x, t.z, if (info.group == .rock) 1.1 * t.scale else 0.3);
+
+        b.putAt(kit.of(t.kind), vec(t.x, low + 0.4, t.z), t.yaw, t.scale);
+    }
+
+    trestleBridge(b, -66, 45, 8, 2.2);
+    openShed(b, 14.5, -49.5, false);
+    openShed(b, -15.3, -12.3, true);
+
+    if (builtin.abi.isAndroid()) return;
+
+    for (touches) |t| garnish(b, t.kind, t.x, t.z, t.yaw, t.scale);
+
+    porches(b);
+    bankStones(b);
+    footings(b);
+    slopes(b);
+    windows(b);
+    fallen(b);
+}
+
+fn windows(b: *Builder) void {
+    for ([_]f32{ 5.70, -6.67 }) |z| {
+        fixture(b, .cornice, -17.40, 6.72, z, half_pi, 1);
+
+        for ([_]f32{ -2.9, 0, 2.9 }) |o| {
+            fixture(b, .casement, -17.41, 4.34, z + o, half_pi, 1);
+
+            if (o == 2.9 and z < 0) {
+                fixture(b, .portal, -17.41, 0.05, z + o, half_pi, 1);
+                continue;
+            }
+
+            fixture(b, .casement, -17.41, 1.05, z + o, half_pi, 1);
+            fixture(b, .pane, -17.41, 0.12, z + o, half_pi, 0.40);
+        }
+    }
+
+    for ([_]f32{ 18.51, 26.16, 39.81 }) |x| fixture(b, .pane, x - 2.55, 1.45, -36.83, 0, 0.92);
+}
+
+fn fixture(b: *Builder, kind: dk.K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
+    b.scenery.append(b.gpa, .{ .kind = kit.of(kind), .pos = vec(x, y, z), .yaw = yaw, .scale = scale }) catch return;
+}
+
+fn fallen(b: *Builder) void {
+    var r: Rng = .{ .state = 90217 };
+
+    for (0..150) |k| {
+        const t = r.range(-74, 74);
+        const out = r.range(76.6, 79.4);
+        const x = switch (k % 4) {
+            0 => -out,
+            1 => out,
+            else => t,
+        };
+        const z = switch (k % 4) {
+            2 => -out,
+            3 => out,
+            else => t,
+        };
+        const pick = r.next();
+        const spin = r.range(0, 6.283);
+        const size = r.range(0.35, 0.84);
+
+        if (terrain.roadDistance(x, z) < terrain.road_half + 2 or terrain.normal(x, z).y < 0.82) continue;
+        if (pick < 0.45 and (terrain.height(x, z) > 3.5 or terrain.normal(x, z).y < 0.91)) continue;
+
+        garnish(b, if (pick < 0.45) .boulder else if (pick < 0.75) .rubble else .cobbles, x, z, spin, if (pick < 0.45) size else size * 1.5);
+    }
+}
+
+fn garnish(b: *Builder, kind: dk.K, x: f32, z: f32, yaw: f32, scale: f32) void {
+    const radius: f32 = switch (kind) {
+        .rubble, .cobbles => 0.62,
+        .boulder => 0.94,
+        else => 0.35,
+    };
+
+    b.scenery.append(b.gpa, .{ .kind = kit.of(kind), .pos = vec(x, lowest(x, z, radius * scale) + 0.41, z), .yaw = yaw, .scale = scale }) catch return;
+}
+
+fn trestleBridge(b: *Builder, x: f32, z0: f32, comptime bays: usize, deck: f32) void {
+    const wide: f32 = 1.42;
+    const bay: f32 = 3;
+    const z1 = z0 + bay * bays;
+    const foot = deck - 0.75;
+
+    b.placed.append(b.gpa, .{ .kind = kit.of(.trestle_ramp), .pos = vec(x, deck, z0 - bay), .yaw = 0, .scale = 1 }) catch return;
+    b.solid(.{ .ramp = .{ .min = vec(x - wide, foot, z0 - bay), .max = vec(x + wide, deck, z0), .rise = .pos_z } });
+    b.solid(.{ .box = .{ .min = vec(x - wide, deck - 0.45, z0), .max = vec(x + wide, deck, z1) } });
+
+    for ([_]f32{ -1, 1 }) |side| {
+        const rail = x + side * (wide - 0.05);
+
+        b.solidAs(.{ .box = .{ .min = vec(rail - 0.07, deck, z0), .max = vec(rail + 0.07, deck + 1.15, z1) } }, .open);
+        b.solidAs(.{ .box = .{ .min = vec(rail - 0.07, foot, z0 - bay), .max = vec(rail + 0.07, deck + 0.75, z0) } }, .open);
+    }
+
+    for (0..bays) |k| {
+        const z = z0 + bay * @as(f32, @floatFromInt(k));
+
+        b.placed.append(b.gpa, .{ .kind = kit.of(.trestle), .pos = vec(x, deck, z), .yaw = 0, .scale = 1 }) catch return;
+        b.solid(.{ .box = .{ .min = vec(x - 1.57, deck - 0.80, z - 0.17), .max = vec(x + 1.57, deck - 0.45, z + 0.17) } });
+
+        for ([_]f32{ -1.12, 0, 1.12 }) |post| b.solid(.{ .box = .{ .min = vec(x + post - 0.17, deck - 4.6, z - 0.17), .max = vec(x + post + 0.17, deck - 0.80, z + 0.17) } });
+    }
+}
+
+fn openShed(b: *Builder, x: f32, z: f32, turned: bool) void {
+    const y = lowest(x, z, 1.7) + 0.45;
+    const long: f32 = 1.70;
+    const deep: f32 = 1.35;
+    const eave: f32 = 2.12;
+    const hx: f32 = if (turned) deep else long;
+    const hz: f32 = if (turned) long else deep;
+
+    b.placed.append(b.gpa, .{ .kind = kit.of(.shed), .pos = vec(x, y, z), .yaw = if (turned) half_pi else 0, .scale = 1 }) catch return;
+
+    for ([_]f32{ -1, 1 }) |sx| {
+        for ([_]f32{ -1, 1 }) |sz| b.solid(.{ .box = .{ .min = vec(x + sx * hx - 0.1, y - 0.4, z + sz * hz - 0.1), .max = vec(x + sx * hx + 0.1, y + 2.3, z + sz * hz + 0.1) } });
+    }
+
+    if (turned) {
+        b.solid(.{ .ramp = .{ .min = vec(x - 1.7, y + 2.22, z - eave), .max = vec(x + 1.7, y + 3.32, z), .rise = .pos_z } });
+        b.solid(.{ .ramp = .{ .min = vec(x - 1.7, y + 2.22, z), .max = vec(x + 1.7, y + 3.32, z + eave), .rise = .neg_z } });
+    } else {
+        b.solid(.{ .ramp = .{ .min = vec(x - eave, y + 2.22, z - 1.7), .max = vec(x, y + 3.32, z + 1.7), .rise = .pos_x } });
+        b.solid(.{ .ramp = .{ .min = vec(x, y + 2.22, z - 1.7), .max = vec(x + eave, y + 3.32, z + 1.7), .rise = .neg_x } });
+    }
+}
+
+fn porches(b: *Builder) void {
+    for (house_sites[0..site_count], 0..) |s, i| {
+        const kind = look(s.variant);
+        const porch = dk.porch(kind) orelse continue;
+        const y = lowest(s.x, s.z, @max(kit_houses[s.variant].w, kit_houses[s.variant].d) / 2 + 0.5) + 0.4;
+        const seat: f32 = switch (kind) {
+            .house_6 => -1.04,
+            .house_8 => -0.55,
+            .house_7 => -2.30,
+            .house_3 => -1.90,
+            else => 0,
+        };
+
+        if (seat != 0) {
+            const at = local(s, seat, porch.z[0] + 0.32);
+
+            b.scenery.append(b.gpa, .{ .kind = kit.of(.settle), .pos = vec(at[0], y + 0.1, at[1]), .yaw = s.yaw, .scale = 1 }) catch return;
+        }
+
+        if (kind == .house_6 and s.z < 0) {
+            const at = local(s, -2.29, 4.28);
+
+            b.scenery.append(b.gpa, .{ .kind = kit.of(.tub), .pos = vec(at[0], y + 0.672, at[1]), .yaw = s.yaw + 0.4, .scale = 0.89 }) catch return;
+        }
+
+        const tread = local(s, if (i % 2 == 0) @as(f32, 0.9) else -0.9, porch.z[1] + 0.22);
+
+        if (terrain.height(tread[0], tread[1]) < y - 0.15) garnish(b, .step, tread[0], tread[1], s.yaw, 1);
+    }
+}
+
+fn onBridge(x: f32, z: f32) bool {
+    return @abs(x + 66) < 2.1 and z > 40.5 and z < 70.5;
+}
+
+fn bankStones(b: *Builder) void {
+    var r: Rng = .{ .state = 60611 };
+
+    for (0..64) |k| {
+        const turn = (@as(f32, @floatFromInt(k)) + r.next()) * 6.283 / 64.0;
+        const out = r.range(0.1, 2.4);
+        const reach = offshore(terrain.oasis[0] + @cos(turn), terrain.oasis[1] + @sin(turn)) + 1 + out;
+        const x = terrain.oasis[0] + @cos(turn) * reach;
+        const z = terrain.oasis[1] + @sin(turn) * reach;
+        const pick = r.next();
+
+        if (onBridge(x, z) or covered(b, x, z, 0.3)) continue;
+
+        if (pick < 0.44) garnish(b, .cobbles, x, z, r.range(0, 6.283), r.range(0.55, 1.35)) else if (pick < 0.72) garnish(b, .rubble, x, z, r.range(0, 6.283), r.range(0.55, 1.15)) else if (pick < 0.90) garnish(b, .reeds, x, z, r.range(0, 6.283), r.range(0.6, 1.0)) else garnish(b, .brush, x, z, r.range(0, 6.283), r.range(0.5, 0.8));
+    }
+}
+
+fn padNear(x: f32, z: f32) bool {
+    for (jumppads.forMap(.desert)) |pad| {
+        if (@max(@abs(x - pad.x), @abs(z - pad.z)) < jumppads.half + pad_free) return true;
+    }
+
+    return false;
+}
+
+fn footings(b: *Builder) void {
+    var r: Rng = .{ .state = 73331 };
+
+    for (house_sites[0..site_count]) |s| {
+        const info = dk.table[@backingInt(look(s.variant))];
+
+        for (0..9) |k| {
+            const side = k % 3;
+            const out = r.range(0.15, 0.55);
+            const t = r.next();
+            const at = switch (side) {
+                0 => local(s, info.min[0] - out, std.math.lerp(info.min[2], info.max[2] - 2, t)),
+                1 => local(s, info.max[0] + out, std.math.lerp(info.min[2], info.max[2] - 2, t)),
+                else => local(s, std.math.lerp(info.min[0], info.max[0], t), info.min[2] - out),
+            };
+
+            if (insideHouse(at[0], at[1], 0.05) or padNear(at[0], at[1]) or !api.inArena(at[0], at[1], 0)) continue;
+
+            const pick = r.next();
+
+            if (pick < 0.38) garnish(b, .rubble, at[0], at[1], r.range(0, 6.283), r.range(0.28, 0.5)) else if (pick < 0.72) garnish(b, .straw, at[0], at[1], r.range(0, 6.283), r.range(0.4, 0.75)) else garnish(b, .brush, at[0], at[1], r.range(0, 6.283), r.range(0.35, 0.6));
+        }
+    }
+}
+
+const rockfalls = [_]Touch{
+    .{ .kind = .boulder, .x = -34.88, .z = -55.97, .yaw = 2.42, .scale = 0.51 },
+    .{ .kind = .rock_0, .x = -35.89, .z = -55.45, .yaw = 3.28, .scale = 0.23 },
+    .{ .kind = .rock_0, .x = -34.62, .z = -55.18, .yaw = 1.83, .scale = 0.15 },
+    .{ .kind = .brush, .x = -35.95, .z = -56.18, .yaw = 0.31, .scale = 0.76 },
+    .{ .kind = .straw, .x = -36.44, .z = -55.18, .yaw = 2.9, .scale = 0.66 },
+    .{ .kind = .straw, .x = -32.32, .z = -55.66, .yaw = 0.7, .scale = 0.62 },
+    .{ .kind = .brush, .x = -31.32, .z = -56.57, .yaw = 5.53, .scale = 0.92 },
+    .{ .kind = .rock_0, .x = -30.63, .z = -55.75, .yaw = 4.37, .scale = 0.37 },
+    .{ .kind = .straw, .x = -28.64, .z = -56.34, .yaw = 0.34, .scale = 0.95 },
+    .{ .kind = .rock_2, .x = -4.77, .z = -83.65, .yaw = 1.12, .scale = 1.13 },
+    .{ .kind = .rock_0, .x = -3.61, .z = -83.28, .yaw = 2.59, .scale = 0.79 },
+    .{ .kind = .boulder, .x = 4.36, .z = -76.39, .yaw = 1.62, .scale = 0.95 },
+    .{ .kind = .rock_1, .x = 4.85, .z = -77.86, .yaw = 4.02, .scale = 0.51 },
+    .{ .kind = .brush, .x = -6.18, .z = -79.52, .yaw = 1.81, .scale = 1.03 },
+    .{ .kind = .rock_0, .x = -9.27, .z = -80.91, .yaw = 2.75, .scale = 0.66 },
+    .{ .kind = .rock_0, .x = -8.96, .z = -78.18, .yaw = 3.05, .scale = 0.35 },
+    .{ .kind = .rock_0, .x = -7.45, .z = -76.14, .yaw = 0.89, .scale = 0.64 },
+    .{ .kind = .rock_2, .x = -6.2, .z = -81.84, .yaw = 4.86, .scale = 0.66 },
+    .{ .kind = .rock_0, .x = -5.57, .z = -81.07, .yaw = 3.3, .scale = 0.55 },
+    .{ .kind = .brush, .x = -4.49, .z = -77.97, .yaw = 2.67, .scale = 0.86 },
+    .{ .kind = .boulder, .x = -2.44, .z = -77.35, .yaw = 4.91, .scale = 0.74 },
+    .{ .kind = .rock_0, .x = -1.32, .z = -76.6, .yaw = 4.35, .scale = 0.44 },
+    .{ .kind = .rock_1, .x = -0.31, .z = -79.4, .yaw = 5.7, .scale = 0.68 },
+    .{ .kind = .rock_0, .x = 1.5, .z = -80.85, .yaw = 2.66, .scale = 0.94 },
+    .{ .kind = .rock_1, .x = 2.54, .z = -80.13, .yaw = 0.62, .scale = 0.65 },
+    .{ .kind = .brush, .x = 2.64, .z = -77.1, .yaw = 1.62, .scale = 1.04 },
+    .{ .kind = .rock_0, .x = 6.55, .z = -78.32, .yaw = 2.47, .scale = 1.1 },
+    .{ .kind = .rock_2, .x = 8.56, .z = -79.6, .yaw = 4.75, .scale = 0.94 },
+    .{ .kind = .rock_0, .x = 72.62, .z = 44.85, .yaw = 3.05, .scale = 0.24 },
+    .{ .kind = .straw, .x = 73.85, .z = 45.53, .yaw = 5.26, .scale = 0.68 },
+    .{ .kind = .rock_0, .x = 76.96, .z = 47.8, .yaw = 0.19, .scale = 0.71 },
+    .{ .kind = .rock_0, .x = 76.14, .z = 48.27, .yaw = 4.26, .scale = 0.32 },
+    .{ .kind = .brush, .x = 75.16, .z = 49.96, .yaw = 4.53, .scale = 0.76 },
+    .{ .kind = .straw, .x = 74.85, .z = 50.97, .yaw = 5.32, .scale = 0.83 },
+    .{ .kind = .rock_1, .x = 78.1, .z = 54.6, .yaw = 2.73, .scale = 0.87 },
+    .{ .kind = .rock_0, .x = 77.42, .z = 54.27, .yaw = 1.82, .scale = 0.52 },
+    .{ .kind = .rock_0, .x = 76.69, .z = 52.93, .yaw = 5.3, .scale = 0.27 },
+    .{ .kind = .brush, .x = 75.36, .z = 56.48, .yaw = 3.38, .scale = 0.83 },
+    .{ .kind = .boulder, .x = 77.63, .z = 62.25, .yaw = 5.55, .scale = 0.88 },
+    .{ .kind = .straw, .x = 76.21, .z = 60.95, .yaw = 4.5, .scale = 0.95 },
+    .{ .kind = .rock_0, .x = 76.86, .z = 63.71, .yaw = 2.77, .scale = 0.41 },
+    .{ .kind = .rock_1, .x = 77.23, .z = 67.39, .yaw = 2.9, .scale = 0.83 },
+    .{ .kind = .brush, .x = 76.93, .z = 68.24, .yaw = 5.22, .scale = 0.88 },
+    .{ .kind = .rock_0, .x = 69.47, .z = 77.25, .yaw = 3.45, .scale = 0.43 },
+    .{ .kind = .brush, .x = 68.43, .z = 76.73, .yaw = 1.98, .scale = 0.85 },
+    .{ .kind = .rock_0, .x = 66.51, .z = 78.45, .yaw = 5.31, .scale = 0.86 },
+    .{ .kind = .rock_0, .x = 65.75, .z = 77.43, .yaw = 2.22, .scale = 0.49 },
+};
+
+fn slopes(b: *Builder) void {
+    for (rockfalls) |t| {
+        const sink: f32 = switch (t.kind) {
+            .brush, .straw => 0.11,
+            .boulder => 0.47,
+            .rock_0 => 0.54,
+            .rock_1 => 0.87,
+            .rock_2 => 1.19,
+            else => unreachable,
+        };
+
+        fixture(b, t.kind, t.x, terrain.height(t.x, t.z) - sink * t.scale, t.z, t.yaw, t.scale);
+    }
+
+    var r: Rng = .{ .state = 40417 };
+    var grown: usize = 0;
+    var tries: usize = 0;
+
+    while (grown < 170 - rockfalls.len and tries < 2600) : (tries += 1) {
+        const x = r.range(-80, 80);
+        const z = r.range(-80, 80);
+        const steep = terrain.normal(x, z).y;
+
+        if (@max(@abs(x), @abs(z)) < 54 or steep < 0.74 or steep > 0.985 or offshore(x, z) > -1.5 or onBridge(x, z) or inStreet(x, z, 0.4) or insideHouse(x, z, 0.3) or terrain.roadDistance(x, z) < terrain.road_half + 1) continue;
+
+        const pick = r.next();
+
+        if (pick < 0.55) garnish(b, .brush, x, z, r.range(0, 6.283), r.range(0.45, 0.95)) else if (pick < 0.80) garnish(b, .straw, x, z, r.range(0, 6.283), r.range(0.6, 1.1)) else garnish(b, .rubble, x, z, r.range(0, 6.283), r.range(0.5, 1.2));
+
+        grown += 1;
+    }
 }
 
 fn fitButtes(b: *Builder) void {
@@ -483,7 +971,16 @@ fn seatMesas(b: *Builder) void {
 
         const info = dk.table[@backingInt(dk.K.mesa_0) + @as(usize, @backingInt(p.kind)) - @backingInt(Kind.kd_mesa_0)];
 
-        p.pos.y = terrain.height(p.pos.x, p.pos.z) - 1.5 * @max(info.max[0], info.max[2]) * p.scale / 8;
+        const wide = @max(info.max[0], info.max[2]) * p.scale;
+        var foot = terrain.height(p.pos.x, p.pos.z) - 1.5 * wide / 8;
+
+        for (0..12) |k| {
+            const turn = @as(f32, @floatFromInt(k)) * std.math.pi / 6.0;
+
+            foot = @min(foot, terrain.height(p.pos.x + @cos(turn) * wide * 0.8, p.pos.z + @sin(turn) * wide * 0.8) - 0.4);
+        }
+
+        p.pos.y = foot;
     }
 }
 
@@ -639,6 +1136,12 @@ fn dressTown(b: *Builder) void {
     }
 }
 
+fn scatter(a: f32, c: f32) f32 {
+    const v = @sin(a * 12.99 + c * 78.23) * 437.58;
+
+    return v - @floor(v);
+}
+
 fn kerbs(b: *Builder, r: *Rng, l: Street, a0: f32, a1: f32) void {
     var t = a0 - 4;
 
@@ -667,7 +1170,29 @@ fn kerbs(b: *Builder, r: *Rng, l: Street, a0: f32, a1: f32) void {
             if (pick < 0.72) {
                 b.putAt(.kd_patch_0, vec(x, terrain.height(x, z) - 0.03, z), yaw, r.range(0.8, 1.3));
             } else {
-                b.put(.kd_scrub, x, z, r.range(0, 6.28), r.range(0.8, 1.15));
+                const spin = r.range(0, 6.28);
+                const size = r.range(0.8, 1.15);
+                const u = scatter(x, z);
+                const v = scatter(z + 3.7, x);
+                const sx = if (l.along_x) x + (v - 0.7) * 9.0 else x + side * u * 7.0;
+                const sz = if (l.along_x) z + side * u * 7.0 else z + (v - 0.7) * 9.0;
+
+                if (v < 0.42 or !api.inArena(sx, sz, 2) or padNear(sx, sz) or inStreet(sx, sz, 0) or insideHouse(sx, sz, 0.3) or covered(b, sx, sz, 0.3)) continue;
+
+                b.put(.kd_scrub, sx, sz, spin, size * (0.55 + 0.75 * u));
+
+                if (builtin.abi.isAndroid()) continue;
+
+                for (0..3) |k| {
+                    const h = scatter(sx + @as(f32, @floatFromInt(k)) * 2.13, sz);
+                    const turn = spin + @as(f32, @floatFromInt(k)) * 2.2 + h;
+                    const tx = sx + @sin(turn) * (0.45 + 1.1 * h);
+                    const tz = sz + @cos(turn) * (0.45 + 1.1 * h);
+
+                    if (h < 0.3 or padNear(tx, tz) or inStreet(tx, tz, 0) or insideHouse(tx, tz, 0.3) or covered(b, tx, tz, 0.1)) continue;
+
+                    garnish(b, .straw, tx, tz, turn, 0.30 + 0.45 * h);
+                }
             }
         }
     }
@@ -798,6 +1323,41 @@ fn roadDist(x: f32, z: f32) f32 {
 
 fn flatMask(x: f32, z: f32) f32 {
     return 1 - terrain.smooth(terrain.road_half + 1, terrain.road_half + 10, terrain.roadDistance(x, z));
+}
+
+fn eased(x: f32, z: f32, land: f32) f32 {
+    var out = land;
+    const box = @max(@abs(x), @abs(z));
+
+    if (x > -75 and x < -41 and z < -47 and box < 74) {
+        const reach = @sqrt((x + 58) * (x + 58) + (z + 64) * (z + 64));
+        const near = (1 - terrain.smooth(9, 17, reach)) * (1 - terrain.smooth(69, 74, box));
+        const crest = @sqrt((x + 58.5) * (x + 58.5) + (z + 60.5) * (z + 60.5));
+        const mound = 1.35 + 1.5 * (1 - terrain.smooth(1, 12, crest));
+
+        out = std.math.lerp(out, @min(out, mound), near);
+    }
+
+    if (x > -49 and x < -8 and z > -62 and z < -44) {
+        const lane = z + 51.6 + 0.8 * @sin(x * 0.075 + 1.0);
+        const near = (1 - terrain.smooth(2.8, 8.4, @abs(lane))) * terrain.smooth(-49, -41, x) * (1 - terrain.smooth(-17, -8, x));
+
+        out = std.math.lerp(out, @min(out, 0.07 + 0.03 * @abs(lane)), near);
+    }
+
+    if (x > -55 and x < -26 and z > 44 and z < 74) {
+        const near = terrain.smooth(-55, -46, x) * (1 - terrain.smooth(-36, -26, x)) * terrain.smooth(44, 49, z) * (1 - terrain.smooth(64, 74, z));
+
+        out = std.math.lerp(out, @min(out, 0.28), near);
+    }
+
+    if (x < -69.5 and x > -80 and z > 38 and z < 71) {
+        const near = terrain.smooth(38, 44, z) * (1 - terrain.smooth(66, 71, z)) * (1 - terrain.smooth(76.5, 80, -x)) * terrain.smooth(69.5, 71.5, -x);
+
+        out = std.math.lerp(out, @min(out, 0.75 + 0.1 * @max(-x - 71, 0)), near);
+    }
+
+    return out;
 }
 
 const pool_y: f32 = -1.25;
@@ -956,7 +1516,7 @@ fn height(x: f32, z: f32) f32 {
     const inside = terrain.townMask(x, z);
     const wd2 = washDist(x, z);
     const bed = (1 - terrain.smooth(2.5, 7, wd2)) * 0.9;
-    const land = (dunes + @max(rolling, -0.15)) * (1 - flat) * open * (1 - inside) * (1 - bed * 0.7) + ridge - pool - bed * (1 - inside);
+    const land = eased(x, z, (dunes + @max(rolling, -0.15)) * (1 - flat) * open * (1 - inside) * (1 - bed * 0.7) + ridge - pool - bed * (1 - inside));
     const off = offshore(x, z);
 
     if (off > 0) return pool_y - 0.02 - 0.95 * terrain.smooth(0, 3.6, off);
@@ -1378,7 +1938,7 @@ fn cliffPaint(x: f32, z: f32, seat: [6]f32) CliffPaint {
     const gully = terrain.smooth(0.48, 0.64, terrain.fbm(along * 0.72 + 31, y * 0.035)) * (1 - terrain.smooth(7, 14, y));
     const pale: [3]f32 = if (noon) .{ 199, 160, 136 } else .{ 173, 138, 116 };
 
-    out.rock = if (noon) .{ 170, 111, 87 } else .{ 148, 97, 79 };
+    out.rock = if (noon) .{ 172, 122, 101 } else .{ 148, 97, 79 };
 
     const steep = std.math.hypot(terrain.height(x + 1.5, z) - terrain.height(x - 1.5, z), terrain.height(x, z + 1.5) - terrain.height(x, z - 1.5)) / 3;
     const drifted = 1 - terrain.smooth(0.95, 1.3, steep);
@@ -1436,7 +1996,7 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     const cliff = cliffPaint(x, z, seat);
 
-    for (&colour, [_]f32{ 211, 185, 165 }, [_]f32{ 154, 127, 117 }, cliff.rock, if (noon) [3]f32{ 188, 142, 117 } else [3]f32{ 155, 110, 91 }, [_]f32{ 161, 133, 124 }, [_]f32{ 75, 61, 57 }, if (noon) [3]f32{ 194, 155, 131 } else [3]f32{ 169, 129, 107 }) |*tone, blown, stone, rock, mesa, drift, damp, stain| {
+    for (&colour, [_]f32{ 211, 185, 165 }, [_]f32{ 154, 127, 117 }, cliff.rock, if (noon) [3]f32{ 184, 144, 122 } else [3]f32{ 155, 110, 91 }, [_]f32{ 161, 133, 124 }, [_]f32{ 75, 61, 57 }, if (noon) [3]f32{ 194, 155, 131 } else [3]f32{ 169, 129, 107 }) |*tone, blown, stone, rock, mesa, drift, damp, stain| {
         tone.* = std.math.lerp(tone.*, stain, cliff.stain);
         tone.* = std.math.lerp(tone.*, stone, rubble * 0.7);
         tone.* = std.math.lerp(tone.*, rock, seat[3] * 0.94);
@@ -1741,7 +2301,7 @@ fn wash(b: *Builder) void {
         .{ .x = -54, .z = -5, .turn = 4.1, .parts = &split },
         .{ .x = -72, .z = -22, .turn = 1.3, .parts = &ledge },
         .{ .x = -56, .z = -45, .turn = 5.0, .parts = &butte },
-        .{ .x = -68, .z = -60, .turn = 3.0, .parts = &snag },
+        .{ .x = -73.6, .z = -56, .turn = 2.5, .parts = &snag },
     };
 
     for (spots) |sp| group(b, sp.x, sp.z, sp.turn, sp.parts);
@@ -1783,9 +2343,8 @@ fn oasis(b: *Builder) void {
     for ([_][4]f32{
         .{ 1.45, 13.5, 2, 1.25 },
         .{ 1.75, 15.8, 2, 0.8 },
-        .{ 2.35, 14.6, 0, 1.1 },
-        .{ 3.05, 13.8, 2, 1.05 },
-        .{ 3.3, 16.4, 0, 0.8 },
+        .{ 2.3, 19.2, 0, 1.1 },
+        .{ 2.74, 17.2, 2, 1.05 },
         .{ 0.55, 15.5, 0, 0.9 },
     }) |t| {
         b.put(if (t[2] > 1) .kd_palm_2 else .kd_palm_0, ox + @cos(t[0]) * t[1], oz + @sin(t[0]) * t[1], t[0] * 2.3, t[3]);
@@ -1855,6 +2414,20 @@ fn ranchYard(b: *Builder) void {
     b.put(.kd_chest, wx + 2.2, wz + 2.6, 2.8, 1);
 }
 
+fn spire(b: *Builder, x: f32, z: f32) void {
+    const y = lowest(x, z, 2) + 0.4;
+
+    b.placed.append(b.gpa, .{ .kind = kit.of(.spire), .pos = vec(x, y, z), .yaw = 0, .scale = 1 }) catch return;
+
+    for ([_][6]f32{
+        .{ -1.80, -1.95, 1.95, 1.80, -1.2, 0.3 },
+        .{ -1.62, -1.68, 1.95, 1.52, 0.3, 3.6 },
+        .{ -1.48, -1.55, 1.72, 1.38, 3.6, 5.4 },
+        .{ -1.15, -1.40, 1.52, 1.28, 5.4, 7.2 },
+        .{ -0.75, -0.75, 0.95, 0.78, 7.2, 8.0 },
+    }) |f| b.solidAs(.{ .box = .{ .min = vec(x + f[0], y + f[4], z + f[1]), .max = vec(x + f[2], y + f[5], z + f[3]) } }, .rough);
+}
+
 fn compounds(b: *Builder) void {
     const c = terrain.play - 13;
     const sites = [_][4]f32{ .{ -c, -c, 0, 0.36 }, .{ c, -c, 1, 0.3 }, .{ c, c, 2, 0.34 } };
@@ -1866,6 +2439,11 @@ fn compounds(b: *Builder) void {
         const sz: f32 = if (o[1] > 0) 1 else -1;
         const ax = o[0] - sx * 2;
         const az = o[1] - sz * 2;
+
+        if (i == 0) {
+            spire(b, ax, az);
+            continue;
+        }
 
         b.putAt(kind, vec(ax, lowest(ax, az, 4) - 1.5, az), @as(f32, @floatFromInt(i)) * 2.2 + 0.7, o[3]);
     }

@@ -68,7 +68,7 @@ SAME_BAKE = {
         "fcb48e85580025b1c534068fcb17b2cdf7aa29e2cc33f8b3b39f3066756592d4",
 }
 MAPS = re.findall(r'pub const (\w+) = @import\("\1\.zig"\);', REGISTRY)
-UNBAKED = ("battle_", "airspace")
+UNBAKED = ("battle_", "airspace", "neon")
 MAPS = [name for name in MAPS if not name.startswith(UNBAKED)]
 
 

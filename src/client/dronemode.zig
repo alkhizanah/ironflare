@@ -440,6 +440,7 @@ pub fn update(g: *Game, real: f32) void {
     g.impacts.age(dt);
     g.shards.age(dt);
     g.explosions.age(dt);
+    @import("boom.zig").step(g, dt);
     g.ageMarks(dt);
     g.popups.age(dt);
     g.trails.age(dt);

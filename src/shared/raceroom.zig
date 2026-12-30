@@ -21,6 +21,7 @@ pub const lobby_wait_s: f32 = 40;
 pub const finish_grace_s: f32 = 45;
 pub const max_speed: f32 = 120;
 pub const move_slack: f32 = 6;
+pub const lead_s: f32 = 0.5;
 pub const human_timeout: f64 = 20;
 pub const human_ghost: f64 = 2;
 pub const roster_every: u64 = net.tick_hz / 2;
@@ -71,7 +72,7 @@ pub const Rules = struct {
     }
 
     pub fn fits(r: Rules, kind: u8) bool {
-        return kind < vehicle.count and vehicle.specs[kind].class == r.class();
+        return kind < vehicle.count and vehicle.specs[kind].open and vehicle.specs[kind].class == r.class();
     }
 
     pub fn firstKind(r: Rules) u8 {
@@ -747,11 +748,34 @@ pub fn millisOf(s: f32) u32 {
     return @intFromFloat(std.math.clamp(@round(s * 1000), 0, 4e9));
 }
 
-pub fn plausible(from: Vec3, to: Vec3, dt: f32) bool {
-    const reach = max_speed * std.math.clamp(dt, 0.01, 2) + move_slack;
-    const d = to.sub(from);
+pub const Lead = struct {
+    left: f32 = 0,
 
-    return d.flatLength() <= reach and @abs(d.y) <= reach;
+    pub fn allows(l: *Lead, from: Vec3, to: Vec3, dt: f32) bool {
+        const time = std.math.clamp(dt, 0, 2);
+        const d = to.sub(from);
+        const far = d.flatLength();
+
+        l.left = @min(l.left + max_speed * time, max_speed * @max(time, lead_s));
+
+        if (far > l.left + move_slack or @abs(d.y) > @max(l.left, 0) + move_slack) return false;
+
+        l.left -= far;
+
+        return true;
+    }
+};
+
+const best_pace = blk: {
+    var top: f32 = 0;
+
+    for (vehicle.race_setups) |s| top = @max(top, s.top);
+
+    break :blk top * vehicle.racephys.nitro_top[3] * (1 + rush.draft_top);
+};
+
+pub fn leastTime(length: f32, laps: u8) f32 {
+    return length * @as(f32, @floatFromInt(laps)) / best_pace;
 }
 
 pub fn inside(p: Vec3) bool {
@@ -1006,11 +1030,50 @@ test "input round trips its car" {
 
 test "moves past the top speed count as teleports" {
     const a: Vec3 = .{ .x = 0, .z = 0 };
+    const frame: f32 = 1.0 / 30.0;
 
-    try std.testing.expect(plausible(a, .{ .x = 4 }, 1.0 / 30.0));
-    try std.testing.expect(plausible(a, .{ .x = 9 }, 1.0 / 30.0));
-    try std.testing.expect(!plausible(a, .{ .x = 30 }, 1.0 / 30.0));
-    try std.testing.expect(!plausible(a, .{ .z = 400 }, 1));
+    for ([_]struct { to: Vec3, dt: f32, ok: bool }{
+        .{ .to = .{ .x = 4 }, .dt = frame, .ok = true },
+        .{ .to = .{ .x = 9 }, .dt = frame, .ok = true },
+        .{ .to = .{ .x = 30 }, .dt = frame, .ok = false },
+        .{ .to = .{ .z = 400 }, .dt = 1, .ok = false },
+    }) |case| {
+        var lead: Lead = .{};
+
+        try std.testing.expectEqual(case.ok, lead.allows(a, case.to, case.dt));
+    }
+
+    var fast: Lead = .{};
+    var gone: f32 = 0;
+
+    for (0..600) |_| {
+        while (fast.allows(.{ .x = gone }, .{ .x = gone + 5 }, 0)) gone += 5;
+
+        if (fast.allows(.{ .x = gone }, .{ .x = gone + 5 }, 1.0 / 60.0)) gone += 5;
+    }
+
+    try std.testing.expect(gone <= max_speed * 10 + move_slack);
+}
+
+test "moves held up on the way and delivered together are still believed" {
+    var lead: Lead = .{};
+    var x: f32 = 0;
+
+    for (0..60) |_| {
+        try std.testing.expect(lead.allows(.{ .x = x }, .{ .x = x + 1.4 }, 1.0 / 60.0));
+        x += 1.4;
+    }
+
+    try std.testing.expect(lead.allows(.{ .x = x }, .{ .x = x + 25 }, 0.02));
+    try std.testing.expect(!lead.allows(.{ .x = x }, .{ .x = x + 90 }, 0.02));
+}
+
+test "the least ranked time is quicker than any car can average" {
+    for (vehicle.race_setups) |s| {
+        for (vehicle.racephys.nitro_top) |boost| try std.testing.expect(leastTime(1000, 3) <= 3000 / (s.top * boost));
+    }
+
+    try std.testing.expect(leastTime(1000, 3) > 3000 / max_speed);
 }
 
 test "the local player always sits in the player slot" {
@@ -1068,7 +1131,13 @@ test "a room opens only on a map that is ready to play" {
         try std.testing.expectEqual(d != null and d.?.ready, maps.playable(@backingInt(m)));
     }
 
-    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .forest_race, .desert_race, .battle_island, .battle_fjord, .battle_volcano }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .neon, .forest_race, .desert_race, .neon_race, .battle_island, .battle_fjord, .battle_volcano }) |m| try std.testing.expect(maps.playable(@backingInt(m)));
+
+    try std.testing.expect(isRaceMapIndex(23));
+    try std.testing.expect(!isRaceMapIndex(@backingInt(terrain.Map.neon)));
+    const skyline = maps.get(.neon_race).?;
+    try std.testing.expectEqualStrings("Skyline Circuit", skyline.name);
+    try std.testing.expect(skyline.route != null);
 
     for ([_]terrain.Map{ .airspace, .retired_lab, .town }) |m| try std.testing.expect(!maps.playable(@backingInt(m)));
 

@@ -587,9 +587,6 @@ fn village(s: *Shop, kind: Fitting) void {
                         s.block(x, y, z, 0.16, 0.079, 0.164, iron);
                         if (s.high) s.block(x, y, z + side * 0.09, 0.042, 0.04, 0.036, zinc);
                     }
-                    if (i == 4) break;
-                    s.timber(v(x, 0.523, z), v(x + 1.575, 1.058, z), 0.053, 0.07, walnut);
-                    if (s.high) s.timber(v(x, 1.058, z), v(x + 1.575, 0.523, z), 0.046, 0.065, oak);
                 }
             }
         },

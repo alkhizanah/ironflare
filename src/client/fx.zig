@@ -8,6 +8,7 @@ const vehicleart = @import("vehicleart.zig");
 const waterfx = @import("waterfx.zig");
 const parry = @import("parry.zig");
 const courtfx = @import("courtfx.zig");
+const robofx = @import("robofx.zig");
 const strings = @import("strings.zig");
 const feel = @import("feel.zig");
 const render = @import("render.zig");
@@ -17,6 +18,7 @@ const speedfeel = @import("speedfeel.zig");
 const speedfx = @import("speedfx.zig");
 const dronecrash = @import("dronecrash.zig");
 const dronemodels = @import("dronemodels.zig");
+const boom = @import("boom.zig");
 const energy = @import("energy.zig");
 const surface = @import("surface.zig");
 
@@ -146,7 +148,7 @@ pub const Fx = struct {
         for (g.explosions.items) |raw| {
             const e = surfaced(raw);
 
-            if (!e.active or e.radius < 0.6 or e.waiting()) continue;
+            if (!e.active or e.radius < 0.6 or e.waiting() or boom.takes(e)) continue;
 
             if (energy.of(e.gun)) |style| if (style.shape != .slug) neonBody(blast, v, e, style);
 
@@ -174,6 +176,8 @@ pub const Fx = struct {
         }
 
         dust(fx, v, g);
+        robofx.sun = r.sun_dir;
+        robofx.solid(fx, v, g);
 
         staining = true;
 
@@ -183,6 +187,9 @@ pub const Fx = struct {
 
         streaming(fx, v, g);
         staining = false;
+
+        if (g.racing and !@import("assets.zig").mobile) breeze(fx, v, g.time);
+        @import("roost.zig").draw(fx, v, g);
 
         if (g.racing) launchSmoke(fx, v) else @import("wheelfx.zig").draw(fx, v, g);
 
@@ -194,6 +201,7 @@ pub const Fx = struct {
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
         marks(fx, v, g, true);
         courtfx.glow(fx, v, g);
+        robofx.glow(fx, v, g);
 
         for (g.explosions.items) |raw| {
             const e = surfaced(raw);
@@ -206,6 +214,8 @@ pub const Fx = struct {
                 continue;
             }
 
+            if (boom.takes(e)) continue;
+
             if (e.radius < 0.6) {
                 puff(fx, v, e);
 
@@ -216,13 +226,14 @@ pub const Fx = struct {
         }
 
         for (g.vehicles, 0..) |car, i| {
-            if (g.racing or !car.alive() or !(car.boosting or car.boost_start > 0)) continue;
+            if (g.racing or !car.alive() or !(car.boosting or car.boost_start > 0) or shared.longtravel.is(car.kind)) continue;
 
             if (!car.twoWheeled()) nitro(fx, v, g, car) else if (!g.racing or !brawlpose.attacking(i)) exhaust(fx, v, g, car);
         }
 
         if (!g.racing) {
             for (jets[0..jet_count]) |jet| plumeGlow(fx, v, jet);
+            @import("robotart.zig").flares(fx, v);
         }
 
         for (g.tracers.items) |t| {
@@ -928,6 +939,7 @@ pub fn dustColor() [3]f32 {
         .islands => .{ 195, 184, 160 },
         .forest, .forest_race, .japan => .{ 146, 138, 113 },
         .construction => .{ 172, 167, 153 },
+        .neon => .{ 120, 124, 138 },
         else => .{ 191, 164, 131 },
     };
 }
@@ -1298,6 +1310,8 @@ fn neon(blast: Fx, fx: Fx, v: View, e: game_mod.Explosion, style: energy.Style) 
     }
 }
 
+const chunk_fall: f32 = shared.weapons.grenade.gravity;
+
 fn debris(fx: Fx, v: View, e: game_mod.Explosion) void {
     if (e.fire or e.radius < 2) return;
 
@@ -1312,7 +1326,7 @@ fn debris(fx: Fx, v: View, e: game_mod.Explosion) void {
         const fk: f32 = @floatFromInt(k);
         const d = dir(seed, fk + 120);
         const speed = e.radius * (1.6 + hash(seed, fk + 7) * 2.4);
-        const at = e.pos.add(.{ .x = d.x * speed * secs, .y = (@abs(d.y) + 0.5) * speed * secs - 4.9 * secs * secs, .z = d.z * speed * secs });
+        const at = e.pos.add(.{ .x = d.x * speed * secs, .y = (@abs(d.y) + 0.5) * speed * secs - 0.5 * chunk_fall * secs * secs, .z = d.z * speed * secs });
         const shade = 34 + hash(seed, fk + 2) * 30;
 
         if (at.y < e.pos.y - 1.5) continue;
@@ -1790,8 +1804,8 @@ fn surge(fx: Fx, v: View, e: game_mod.Explosion, style: energy.Style) void {
 
             const pace = dir(seed, fi).scale(r * (1.5 + hash(seed, fi) * 2.6)).add(.{ .y = r * 0.35 });
             const slow = (1 - @exp(-secs * 2.4)) / 2.4;
-            const at = e.pos.add(pace.scale(slow)).add(.{ .y = -4.9 * secs * secs });
-            const speed = pace.scale(@exp(-secs * 2.4)).add(.{ .y = -9.8 * secs });
+            const at = e.pos.add(pace.scale(slow)).add(.{ .y = -0.5 * chunk_fall * secs * secs });
+            const speed = pace.scale(@exp(-secs * 2.4)).add(.{ .y = -chunk_fall * secs });
             const left = 1 - secs / life;
 
             if (at.y < floor) continue;
@@ -1917,7 +1931,7 @@ fn shatter(fx: Fx, v: View, sh: game_mod.Impact) void {
         const d = dir(seed, fi);
         const spread = Vec3{ .x = d.x * 2.2, .y = 0, .z = d.z * 2.2 };
         const start = Vec3{ .x = (hash(seed, fi + 3.1) - 0.5) * 3.6, .y = hash(seed, fi + 5.7) * 2.2 - 1.0, .z = (hash(seed, fi + 8.3) - 0.5) * 0.4 };
-        const at = sh.pos.add(start).add(spread.scale(secs)).add(.{ .y = d.y * 1.5 * secs - 4.9 * secs * secs });
+        const at = sh.pos.add(start).add(spread.scale(secs)).add(.{ .y = d.y * 1.5 * secs - 0.5 * chunk_fall * secs * secs });
         const glint = 0.6 + 0.4 * @sin(secs * 18 + fi);
 
         sprite(fx, v, at, 0.07 + hash(seed, fi + 1.9) * 0.12, .{ 210, 250, 248 }, (1 - t) * glint);
@@ -1989,6 +2003,109 @@ fn motes(fx: Fx, v: View, time: f32) void {
         const fade = std.math.clamp(1 - d / (box * 0.5), 0, 1) * std.math.clamp((d - 0.8) / 1.5, 0, 1);
 
         sprite(fx, v, at, 0.035 + hash(fi, 6) * 0.04, inAir(.{ 236, 218, 180 }), fade * 0.45);
+    }
+}
+
+const forest_banks = [_]f32{ 214, 262, 310, 1064, 1140, 1210, 1392, 2740, 2860, 2980, 3100, 3236, 3290 };
+
+fn breeze(fx: Fx, v: View, time: f32) void {
+    const woods = shared.terrain.current == .forest_race;
+
+    if (!woods and shared.terrain.current != .desert_race) return;
+
+    const def = shared.maps.current() orelse return;
+    const route = def.route orelse return;
+    const box: f32 = 46;
+    const wind: Vec3 = if (woods) .{ .x = 2.6, .y = -0.75, .z = 1.5 } else .{ .x = 7.5, .y = 0.1, .z = 3.4 };
+
+    if (dust_wet == 1) {
+        for (0..if (woods) 72 else 54) |i| {
+            const fi: f32 = @floatFromInt(i);
+            const drift = wind.scale(time * (0.6 + hash(fi, 4) * 0.8));
+            const swing = @sin(time * (1.3 + 1.8 * hash(fi, 5)) + fi);
+            const at = Vec3{
+                .x = @mod(hash(fi, 1) * box + drift.x + swing * 0.5 - v.eye.x, box) + v.eye.x - box / 2,
+                .y = v.eye.y - 1.7 + @mod(hash(fi, 2) * 7 + drift.y, 7) * (if (woods) @as(f32, 1) else 0.34),
+                .z = @mod(hash(fi, 3) * box + drift.z - v.eye.z, box) + v.eye.z - box / 2,
+            };
+            const away = at.sub(v.eye).length();
+            const fade = std.math.clamp(2.4 - 4.8 * away / box, 0, 1) * std.math.clamp((away - 2.2) / 2, 0, 1);
+
+            if (fade < 0.02) continue;
+
+            if (woods) {
+                const tone: [3]f32 = if (hash(fi, 7) < 0.55) .{ 158, 116, 52 } else if (hash(fi, 7) < 0.8) .{ 120, 104, 44 } else .{ 134, 74, 38 };
+                const flat = @abs(@sin(time * (2.2 + 3 * hash(fi, 8)) + fi * 2.1));
+
+                sprite(fx, v, at, (0.055 + 0.05 * hash(fi, 6)) * (0.45 + 0.55 * flat), inAir(tone), fade * 0.95);
+            } else {
+                sprite(fx, v, at, 0.03 + 0.03 * hash(fi, 6), inAir(.{ 224, 190, 146 }), fade * 0.5);
+            }
+        }
+    }
+
+    var cloud = fx;
+
+    cloud.soft = fx.billow;
+
+    const samples = route.samples;
+
+    if (woods and shared.maps.forest_race.night) {
+        const roadside = @import("forest_roadside.zig");
+
+        for (roadside.lanterns, 0..) |spot, k| {
+            const s = samples[@intFromFloat(spot[0] / route.spacing)];
+
+            if (@abs(s.x - v.eye.x) + @abs(s.z - v.eye.z) > 340) continue;
+
+            const head = roadside.lanternHead(route, k);
+            const away = head.sub(v.eye).length();
+            const fade = std.math.clamp((away - 2) / 6, 0, 1) * std.math.clamp((300 - away) / 90, 0, 1);
+
+            sprite(fx, v, head, 1.1 + away * 0.006, .{ 255, 226, 168 }, fade * 0.9);
+            sprite(fx, v, head, 5.2, .{ 255, 170, 82 }, fade * 0.30);
+            sprite(fx, v, head.add(.{ .y = -2.6 }), 11, .{ 255, 150, 66 }, fade * 0.13);
+        }
+    }
+
+    if (woods) {
+        for (forest_banks, 0..) |place, k| {
+            const s = samples[@as(usize, @intFromFloat(place / route.spacing)) % samples.len];
+            const gap = (Vec3{ .x = s.x - v.eye.x, .y = 0, .z = s.z - v.eye.z }).length();
+
+            if (gap > 230 or gap < 12) continue;
+
+            for (0..5) |i| {
+                const fi = @as(f32, @floatFromInt(i + k * 5));
+                const turn = hash(fi, 21) * std.math.tau;
+                const far = 11 + 16 * hash(fi, 22);
+                const roll = @sin(time * 0.13 + fi * 1.7) * 2.4;
+                const x = s.x + @cos(turn) * far + roll;
+                const z = s.z + @sin(turn) * far - roll * 0.6;
+                const at = Vec3{ .x = x, .y = @max(shared.terrain.height(x, z), shared.terrain.height(s.x, s.z) - 9) + 1.6 + 1.4 * hash(fi, 23), .z = z };
+                const away = at.sub(v.eye).length();
+                const fade = std.math.clamp((away - 14) / 26, 0, 1) * std.math.clamp((230 - away) / 80, 0, 1);
+
+                if (fade > 0.02) sprite(cloud, v, at, 7 + 5 * hash(fi, 24), inAir(.{ 206, 214, 222 }), fade * 0.17);
+            }
+        }
+
+        return;
+    }
+
+    if (dust_wet != 1) return;
+
+    for (0..9) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const cycle = @mod(time * 0.17 + hash(fi, 31), 1);
+        const lane = @floor(time * 0.17 + hash(fi, 31));
+        const x = @mod(150 * hash(fi + lane * 13, 32) + 34 * cycle - v.eye.x, 150) + v.eye.x - 75;
+        const z = @mod(150 * hash(fi + lane * 7, 33) + 16 * cycle - v.eye.z, 150) + v.eye.z - 75;
+        const at = Vec3{ .x = x, .y = shared.terrain.height(x, z) + 0.7, .z = z };
+        const away = at.sub(v.eye).length();
+        const fade = std.math.clamp((away - 12) / 18, 0, 1) * std.math.clamp((72 - away) / 16, 0, 1) * @sin(cycle * std.math.pi);
+
+        if (fade > 0.02) sprite(cloud, v, at, 3.4 + 4.5 * cycle, inAir(.{ 214, 178, 138 }), fade * 0.20);
     }
 }
 

@@ -62,6 +62,11 @@ pub fn step(dt: f32) void {
     rest = if (tumbling()) 0 else rest + dt;
 }
 
+pub fn hasten(dt: f32) void {
+    age += dt;
+    rest += dt;
+}
+
 pub fn busy() bool {
     return on and rest < (if (target == .ship) sink_time else show_time) and age < show_most;
 }

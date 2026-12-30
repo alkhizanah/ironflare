@@ -217,7 +217,7 @@ pub fn combat(g: *const Game, alert: battlehud.AirAlert) ?rl.Rectangle {
 
     const corner = v.sp(12);
 
-    kit.rounded(r, corner, kit.navy, 0.72);
+    kit.rounded(r, corner, kit.dusk, 0.84);
 
     const window = if (chart) |f| f else if (high) isleplan.whole() else if (isleplan.active()) isleplan.window(at) else null;
     const reach_x = if (window) |f| f.half else half;
@@ -225,7 +225,8 @@ pub fn combat(g: *const Game, alert: battlehud.AirAlert) ?rl.Rectangle {
 
     rlgl.rlSetTexture(if (window) |f| f.texture else plan.texture.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
-    rlgl.rlColor4ub(kit.cream.r, kit.cream.g, kit.cream.b, if (chart != null) 225 else 82);
+    const tint = if (window != null) rl.WHITE else kit.muted;
+    rlgl.rlColor4ub(tint.r, tint.g, tint.b, if (chart != null) 225 else if (window != null) 82 else 137);
 
     const edges = rim(r, corner);
 
@@ -274,7 +275,7 @@ pub fn combat(g: *const Game, alert: battlehud.AirAlert) ?rl.Rectangle {
 
     const tip = v.sp(12);
 
-    rl.DrawTriangle(.{ .x = cx, .y = cy - tip }, .{ .x = cx - tip * 0.7, .y = cy + tip * 0.6 }, .{ .x = cx + tip * 0.7, .y = cy + tip * 0.6 }, kit.cream);
+    rl.DrawTriangle(.{ .x = cx, .y = cy - tip }, .{ .x = cx - tip * 0.7, .y = cy + tip * 0.6 }, .{ .x = cx + tip * 0.7, .y = cy + tip * 0.6 }, if (window != null) kit.cream else kit.mint);
     return r;
 }
 
@@ -296,8 +297,8 @@ pub fn racing(g: *const Game, right: f32, top: f32) void {
     const r: rl.Rectangle = .{ .x = @round(right - size), .y = @round(top), .width = size, .height = size };
     const k = size / cells;
 
-    kit.rounded(r, v.sp(12), kit.navy, 0.66);
-    rl.DrawTexturePro(outline.texture, .{ .x = 0, .y = 0, .width = cells, .height = cells }, r, .{ .x = 0, .y = 0 }, 0, theme.fade(kit.cream, 0.55));
+    kit.rounded(r, v.sp(12), kit.dusk, 0.8);
+    rl.DrawTexturePro(outline.texture, .{ .x = 0, .y = 0, .width = cells, .height = cells }, r, .{ .x = 0, .y = 0 }, 0, theme.fade(kit.cream, 0.72));
 
     const start = race.route.track.samples[0];
     const line = onSheet(start.pos);
@@ -320,5 +321,5 @@ pub fn racing(g: *const Game, right: f32, top: f32) void {
     const me = onSheet(g.vehicles[race.player_slot].pos);
 
     square(r.x + me[0] * k, r.y + me[1] * k, v.sp(12), kit.dusk);
-    square(r.x + me[0] * k, r.y + me[1] * k, v.sp(8), kit.yellow);
+    square(r.x + me[0] * k, r.y + me[1] * k, v.sp(8), kit.mint);
 }

@@ -172,12 +172,12 @@ pub fn load() void {
     item_count = 0;
     fence_count = 0;
 
-    if (terrain.current == .desert_race or terrain.current == .forest_race) {
-        for ([_][]const world.Placement{ world.placements, world.scenery }) |set| {
-            for (set) |p| place(p);
-        }
+    if (registry.current()) |d| {
+        if (d.mode == .racing) {
+            for ([_][]const world.Placement{ world.placements, world.scenery }) |set| {
+                for (set) |p| place(p);
+            }
 
-        if (registry.current()) |d| {
             if (d.route) |r| {
                 if (terrain.current == .desert_race) frontier(r);
             }

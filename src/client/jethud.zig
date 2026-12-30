@@ -28,7 +28,7 @@ const plate: rl.Color = .{ .r = 18, .g = 21, .b = 27, .a = 225 };
 
 pub const names = [jetfight.seats][:0]const u8{ "You", "Flint", "Vapor", "Slate", "Cinder", "Onyx", "Drift", "Sable", "Comet", "Quartz", "Nomad", "Blitz", "Torch", "Rivet", "Echo", "Ember" };
 
-fn pilotName(i: usize) [:0]const u8 {
+pub fn pilotName(i: usize) [:0]const u8 {
     if (net.jet_room and !jetmode.fight.fighters[i].bot) {
         if (jetonline.name(i)) |n| return n;
     }
@@ -47,7 +47,7 @@ const keyboard = [_]hud.Key{
     .{ .k = "Mouse", .a = "Look round" },
 };
 
-const keyboard_mouse = keyboard[0 .. keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Steer" } };
+const keyboard_mouse = keyboard[0 .. keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Point to fly" } };
 
 const controller = [_]hud.Key{
     .{ .k = "LS", .a = "Fly" },            .{ .k = "RS", .a = "Look" },

@@ -16,7 +16,7 @@ pub const car_count = blk: {
     var n = 0;
 
     for (vehicle.specs) |spec| {
-        if (spec.class == .car) n += 1;
+        if (spec.open and spec.class == .car) n += 1;
     }
 
     break :blk n;
@@ -549,7 +549,7 @@ pub fn kindCount(class: vehicle.Class) usize {
     var n: usize = 0;
 
     for (vehicle.specs) |spec| {
-        if (spec.class == class) n += 1;
+        if (spec.open and spec.class == class) n += 1;
     }
 
     return n;
@@ -560,7 +560,7 @@ pub fn kindOf(class: vehicle.Class, index: usize) u8 {
     const wrap = index % @max(1, kindCount(class));
 
     for (vehicle.specs, 0..) |spec, i| {
-        if (spec.class != class) continue;
+        if (!spec.open or spec.class != class) continue;
         if (seen == wrap) return @intCast(i);
 
         seen += 1;
@@ -575,7 +575,7 @@ pub fn botKind(player_kind: u8, slot: usize) u8 {
     var mine: usize = 0;
 
     for (vehicle.specs[0..player_kind]) |spec| {
-        if (spec.class == class) mine += 1;
+        if (spec.open and spec.class == class) mine += 1;
     }
 
     return kindOf(class, mine + 1 + slot % others);
@@ -583,6 +583,8 @@ pub fn botKind(player_kind: u8, slot: usize) u8 {
 
 test "bots ride as many different models as the grid allows" {
     for (0..vehicle.count) |player| {
+        if (!vehicle.specs[player].open) continue;
+
         const class = vehicle.specs[player].class;
         var seen: [vehicle.count]bool = @splat(false);
         var distinct: usize = 0;
@@ -607,7 +609,7 @@ pub fn carKind(index: usize) u8 {
     var seen: usize = 0;
 
     for (vehicle.specs, 0..) |spec, i| {
-        if (spec.class != .car) continue;
+        if (!spec.open or spec.class != .car) continue;
         if (seen == index) return @intCast(i);
 
         seen += 1;
@@ -730,7 +732,9 @@ fn resetCar(racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
     var pos = racer.reset_pos.add(right.scale(offset));
 
     pos.y = terrain.height(pos.x, pos.z);
+    const crash_serial = car.smash.serial;
     car.* = vehicle.spawn(car.kind, pos, racer.reset_yaw);
+    car.smash.serial = crash_serial;
     car.occupied = occupied;
     car.racing = true;
     vehicle.settle(car, world.pieces);
@@ -1359,4 +1363,23 @@ test "a wrecked car is back on the road and moving within three seconds" {
     try std.testing.expect(car.speed > 15);
     try std.testing.expect(!car.smash.on());
     try std.testing.expectEqual(@as(u16, 1), state.racers[player_slot].crashes);
+    try std.testing.expectEqual(@as(u8, 1), car.smash.serial);
+
+    vehicle.wreckFrom(car, car.yaw + std.math.pi, 60);
+    try std.testing.expect(car.smash.on());
+    try std.testing.expectEqual(@as(u8, 2), car.smash.serial);
+}
+
+test "closed vehicle slots are never handed to a racer" {
+    for ([_]vehicle.Class{ .car, .bike }) |class| {
+        for (0..vehicle.count * 2) |i| try std.testing.expect(vehicle.specs[kindOf(class, i)].open);
+    }
+
+    for (0..car_count) |i| try std.testing.expect(vehicle.specs[carKind(i)].open);
+
+    for (vehicle.specs, 0..) |spec, kind| {
+        if (!spec.open) continue;
+
+        for (0..racer_count) |slot| try std.testing.expect(vehicle.specs[botKind(@intCast(kind), slot)].open);
+    }
 }

@@ -13,6 +13,7 @@ extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
 extern fn glTexParameteri(target: c_uint, name: c_uint, value: c_int) callconv(.c) void;
 extern fn glPixelStorei(name: c_uint, value: c_int) callconv(.c) void;
 extern fn glGetError() callconv(.c) c_uint;
+extern fn glTexImage2D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_int, border: c_int, format: c_uint, kind: c_uint, data: ?*const anyopaque) callconv(.c) void;
 
 const array: c_uint = 0x8C1A;
 const r8: c_uint = 0x8229;
@@ -26,7 +27,7 @@ const levels = std.math.log2_int(usize, side) + 1;
 const chain = span(false);
 const road_cracks = @embedFile("assets/textures/road_cracks.r8");
 const road_scan = "tracks/detail.png";
-const version = 6;
+const version = 7;
 
 fn levelSide(level: usize) usize {
     return side >> @intCast(level);
@@ -157,7 +158,7 @@ const Work = struct {
         const top = pixels[0 .. side * side];
 
         if (matlib.sources[l] == .art) {
-            const ok = decode(work.files[l], top);
+            const ok = decode(work.files[l], top, matlib.sources[l].art);
 
             if (!ok) @memset(top, 128);
 
@@ -185,7 +186,52 @@ const Work = struct {
     }
 };
 
-fn decode(data: []const u8, out: []u8) bool {
+const Steel = enum { metal, paintmetal, rustplate };
+
+fn speck(x: usize, y: usize) i32 {
+    const h = @as(u32, @intCast(x)) *% 374761393 +% @as(u32, @intCast(y)) *% 668265263;
+
+    return @as(i32, @intCast(((h ^ (h >> 13)) *% 1274126177) >> 28)) - 7;
+}
+
+fn finishSteel(kind: Steel, src: []const u8, out: []u8) void {
+    for (0..side) |y| {
+        const up = ((y + side - 2) % side) * side;
+        const down = ((y + 2) % side) * side;
+
+        for (0..side) |x| {
+            const i = y * side + x;
+            const left = (x + side - 2) % side;
+            const right = (x + 2) % side;
+            const tone: i32 = src[i];
+            const nw: i32 = src[up + left];
+            const se: i32 = src[down + right];
+            const edge = 4 * tone - nw - se - src[up + right] - src[down + left];
+            const slope = se - nw;
+            const grain = speck(x, y);
+            const relief = switch (kind) {
+                .metal => blk: {
+                    const u = (2 * x + y + (y & 1)) % side;
+                    const v = (2 * y + side - x + (x & 1)) % side;
+                    const zinc = speck(u / 8, v / 8);
+
+                    break :blk @divTrunc(edge, 4) + @divTrunc(slope, 2) + @divTrunc(3 * (grain + zinc - 1), 2);
+                },
+                .paintmetal => blk: {
+                    const chip = std.math.clamp((116 - tone) * 3, 0, 34);
+                    const lip = std.math.clamp((116 - nw) * 3, 0, 30);
+
+                    break :blk tone - 126 + @divTrunc(edge, 6) + @divTrunc(slope + grain, 2) + lip - chip;
+                },
+                .rustplate => @divTrunc(tone - 128, 4) + @divTrunc(edge, 10) + @divTrunc(slope, 3) + @divTrunc(grain, 2),
+            };
+
+            out[i] = @intCast(std.math.clamp(tone + relief, 60, 190));
+        }
+    }
+}
+
+fn decode(data: []const u8, out: []u8, name: []const u8) bool {
     if (data.len == 0) return false;
 
     var image = rl.LoadImageFromMemory(".jpg", data.ptr, @intCast(data.len));
@@ -200,7 +246,11 @@ fn decode(data: []const u8, out: []u8) bool {
 
     const gray: [*]const u8 = @ptrCast(image.data);
 
-    @memcpy(out, gray[0 .. side * side]);
+    if (std.meta.stringToEnum(Steel, name)) |kind| {
+        finishSteel(kind, gray[0 .. side * side], out);
+    } else {
+        @memcpy(out, gray[0 .. side * side]);
+    }
 
     return true;
 }
@@ -272,6 +322,73 @@ fn shrink(pixels: []u8, first: usize) void {
 
         at = next;
     }
+}
+
+const Road = enum { asphalt, chipseal };
+
+const streak_length = 36;
+const streak_gain = 2.13;
+var road_pixels: [2][chain]u8 = undefined;
+var road_kept = false;
+var streaks: [2]c_uint = @splat(0);
+
+fn keepRoads(pixels: []const u8) void {
+    for ([_]usize{ matlib.forest_asphalt_slice, matlib.frontier_chipseal_slice }, &road_pixels) |l, *out| @memcpy(out, pixels[l * chain ..][0..chain]);
+
+    road_kept = true;
+}
+
+pub fn streak(road: Road) c_uint {
+    const i = @backingInt(road);
+
+    if (streaks[i] != 0 or !road_kept) return streaks[i];
+
+    var line: [side]u8 = undefined;
+    var at: usize = 0;
+
+    for (0..levels) |level| {
+        const n = levelSide(level);
+        const pixels = road_pixels[i][at..][0 .. n * n];
+
+        at += n * n;
+
+        for (0..n) |y| {
+            const row = pixels[y * n ..][0..n];
+
+            for (0..n) |x| {
+                var sum: u32 = 0;
+
+                for (0..streak_length) |j| sum += @as(u32, row[(x + n * streak_length + j - streak_length / 2) % n]) + row[(x + n * streak_length + j + 1 - streak_length / 2) % n];
+
+                const mean = @as(f32, @floatFromInt(sum)) / (2 * streak_length);
+
+                line[x] = @intFromFloat(std.math.clamp(127.5 + (mean - 127.5) * streak_gain + 0.5, 0, 255));
+            }
+
+            @memcpy(row, line[0..n]);
+        }
+    }
+
+    glGenTextures(1, &streaks[i]);
+    glBindTexture(0x0DE1, streaks[i]);
+    glPixelStorei(0x0CF5, 1);
+    at = 0;
+
+    for (0..levels) |level| {
+        const n: c_int = @intCast(levelSide(level));
+
+        glTexImage2D(0x0DE1, @intCast(level), r8, n, n, 0, red, unsigned_byte, road_pixels[i][at..].ptr);
+        at += @intCast(n * n);
+    }
+
+    glPixelStorei(0x0CF5, 4);
+    glTexParameteri(0x0DE1, 0x2802, 0x2901);
+    glTexParameteri(0x0DE1, 0x2803, 0x2901);
+    glTexParameteri(0x0DE1, 0x2800, 0x2601);
+    glTexParameteri(0x0DE1, 0x2801, 0x2703);
+    glTexParameteri(0x0DE1, 0x813D, levels - 1);
+
+    return streaks[i];
 }
 
 fn compressed() bool {
@@ -351,6 +468,8 @@ pub fn load() c_uint {
     var store = Aside{ .pixels = pixels, .stamp = stamp, .reading = false };
 
     if (!hit and !broken) store.begin();
+
+    if (!assets.mobile and !small) keepRoads(pixels);
 
     const id = upload(pixels, small, &beat);
 

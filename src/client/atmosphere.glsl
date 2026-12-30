@@ -128,6 +128,10 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
 #ifdef WET_SNOW
     water *= 0.35;
 #endif
+#if defined(BIG_GROUND) && defined(CLEAN_ROAD)
+    float beach = (1.0 - smoothstep(3.6,6.2,worldPos.y)) * (1.0 - smoothstep(0.0,0.055,col.g - col.r));
+    water *= 1.0 - 0.88 * beach * (1.0 - road);
+#endif
     puddle = amount * water * (0.25 + 1.5*grit*grit);
     vec3 r = (2.0*nv)*normal - v;
     float shine = clamp(dot(r,sunDir) + (grit-0.5)*0.17,0.0,1.0);
@@ -157,6 +161,12 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
 #endif
 #ifdef WET_SNOW
     damp = mix(damp, 1.02 - 0.5*water, smoothstep(0.30,0.46,col.b));
+#endif
+#ifdef FOREST_GRANITE
+    // Reflect the overcast sky in the broken film between the aggregate.
+    // Keep the painted lines and the shaded strip under trees readable.
+    glint = mix(glint, fogColor, road * (0.22 + 0.28 * water) * slant);
+    fresnel = mix(fresnel, 0.84, road * (0.07 + 0.18 * water) * slant);
 #endif
     vec3 wet = col * mix(1.0, damp*(1.0-fresnel), amount) + glint * (amount*fresnel);
 #if !defined(FRONTIER_RECEIVER) || defined(FRONTIER_BAKED_DETAIL)

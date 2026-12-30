@@ -96,6 +96,11 @@ pub fn image3(internal: c_int, w: c_int, h: c_int, d: c_int, format: c_uint, dat
     call("glTexImage3D", .{ volume, 0, internal, w, h, d, 0, format, 0x1401, data }, fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void);
 }
 
+pub fn volumeLevel(level: c_int, internal: c_int, w: c_int, h: c_int, d: c_int, format: c_uint, data: ?*const anyopaque) void {
+    call("glPixelStorei", .{ 0x0cf5, 1 }, fn (c_uint, c_int) callconv(.c) void);
+    call("glTexImage3D", .{ volume, level, internal, w, h, d, 0, format, 0x1401, data }, fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void);
+}
+
 pub fn slab3(w: c_int, h: c_int, from: c_int, d: c_int, format: c_uint, data: *const anyopaque) void {
     call("glPixelStorei", .{ 0x0cf5, 1 }, fn (c_uint, c_int) callconv(.c) void);
     call("glTexSubImage3D", .{ volume, 0, 0, 0, from, w, h, d, format, 0x1401, data }, fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, *const anyopaque) callconv(.c) void);
@@ -313,6 +318,10 @@ pub fn drawInstanced(n: c_int, times: c_int) void {
 pub fn refill(id: Id, bytes: []const u8) void {
     bindBuffer(vertices, id);
     call("glBufferData", .{ vertices, @as(isize, @intCast(bytes.len)), bytes.ptr, 0x88e0 }, fn (c_uint, isize, ?*const anyopaque, c_uint) callconv(.c) void);
+}
+
+pub fn blendMode(from: c_uint, to: c_uint) void {
+    call("glBlendFunc", .{ from, to }, fn (c_uint, c_uint) callconv(.c) void);
 }
 
 pub fn blendAdd() void {

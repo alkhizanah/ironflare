@@ -18,7 +18,7 @@ const mix = theme.mix;
 pub const Action = enum { none, back, settings };
 
 const sorts = &stats.Sort.combat;
-const tab_names = [_][:0]const u8{ "Players", "Forest race", "Desert race" };
+const tab_names = [_][:0]const u8{ "Players", stats.Sort.forest_race.label(), stats.Sort.desert_race.label(), stats.Sort.neon_race.label() };
 
 var scroll: f32 = 0;
 var drag_y: ?f32 = null;
@@ -47,7 +47,7 @@ fn layout(v: View) Layout {
     const side = @round(56 * s);
     const high = @round(chrome.middle() - side / 2);
     const refresh: rl.Rectangle = .{ .x = @round(chrome.right() - side), .y = high, .width = side, .height = side };
-    const sort_w = @round(300 * s);
+    const sort_w = @round(238 * s);
     const tab_w = @round(168 * s);
     const tab_gap = @round(4 * s);
     var tabs: [tab_names.len]rl.Rectangle = undefined;
@@ -94,6 +94,7 @@ fn tabOf(s: stats.Sort) usize {
     return switch (s) {
         .forest_race => 1,
         .desert_race => 2,
+        .neon_race => 3,
         else => 0,
     };
 }
@@ -102,6 +103,7 @@ fn openTab(i: usize) void {
     pick(switch (i) {
         1 => .forest_race,
         2 => .desert_race,
+        3 => .neon_race,
         else => combat_sort,
     });
 }
@@ -211,7 +213,7 @@ fn tableHead(l: Layout, a: f32) void {
 }
 
 fn field(r: rl.Rectangle, s: f32, lit: bool, hover: bool, a: f32) void {
-    frame.framed(r, 8 * s, 2 * s, fade(if (lit) kit.yellow else mix(kit.navy, kit.line, 0.9), a), fade(tone(if (hover) 0.13 else 0.065), a));
+    frame.framed(r, 8 * s, 2 * s, fade(if (lit) kit.flare else mix(kit.navy, kit.line, 0.9), a), fade(tone(if (hover) 0.13 else 0.065), a));
 }
 
 fn header(l: Layout) Action {
@@ -260,7 +262,7 @@ fn header(l: Layout) Action {
     const mid = sf.y + sf.height / 2;
     const label = leaderboard.sort.label();
     const caret_x = sf.x + sf.width - 30 * s;
-    const value_room = 180 * s;
+    const value_room = sf.width - 118 * s;
 
     if (theme.press(theme.tag("lb-sort", 0), sort_hit)) menu_open = !menu_open;
 
@@ -303,7 +305,7 @@ fn dropdown(l: Layout) void {
         }
 
         if (on) {
-            frame.cut(r, 8 * s, mix(kit.navy, kit.yellow, 0.18));
+            frame.cut(r, 8 * s, mix(kit.navy, kit.flare, 0.18));
         } else if (kit.hovering(r)) {
             frame.cut(r, 8 * s, tone(0.13));
         }
@@ -472,9 +474,9 @@ fn allow(r: rl.Rectangle, s: f32, a: f32) bool {
     const box: rl.Rectangle = .{ .x = @round(r.x + (r.width - w) / 2), .y = @round(r.y + r.height / 2 + 96 * s), .width = w, .height = @round(66 * s) };
     const reach = kit.hit(box);
     const click = theme.press(theme.tag("lb-allow", 0), reach);
-    const edge = if (theme.pad_live) kit.yellow else mix(kit.yellow, kit.cream, 0.25);
+    const edge = if (theme.pad_live) kit.flare else mix(kit.flare, kit.cream, 0.25);
 
-    frame.button(box, s, netblock.action, .{ .face = kit.yellow, .ink = kit.navy, .edge = edge, .cap = 19, .hover = kit.hovering(reach) }, a);
+    frame.button(box, s, netblock.action, .{ .face = kit.flare, .ink = kit.dusk, .edge = edge, .cap = 19, .hover = kit.hovering(reach) }, a);
 
     return click;
 }

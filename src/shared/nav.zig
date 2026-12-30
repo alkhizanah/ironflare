@@ -37,6 +37,10 @@ var floor_y: []f32 = &.{};
 var pad_of: []u8 = &.{};
 var incoming: []u8 = &.{};
 var serial: u32 = 0;
+var linked: []bool = &.{};
+var link_queue: []u32 = &.{};
+var link_head: usize = 0;
+var link_tail: usize = 0;
 
 const Link = struct {
     land: ?usize = null,
@@ -52,6 +56,12 @@ fn release() void {
     gpa.free(floor_y);
     gpa.free(pad_of);
     gpa.free(incoming);
+    gpa.free(linked);
+    gpa.free(link_queue);
+    linked = &.{};
+    link_queue = &.{};
+    link_head = 0;
+    link_tail = 0;
     floor_y = &.{};
     pad_of = &.{};
     incoming = &.{};
@@ -301,6 +311,10 @@ fn incomingMask(at: usize) u8 {
 }
 
 fn nearestOpen(pos: Vec3, reach: i32) ?usize {
+    return nearestFloor(pos, reach, 2.5);
+}
+
+fn nearestFloor(pos: Vec3, reach: i32, tall: f32) ?usize {
     const cx: i32 = @intCast(cellOf(pos.x) orelse return null);
     const cz: i32 = @intCast(cellOf(pos.z) orelse return null);
     const n: i32 = @intCast(side);
@@ -320,7 +334,7 @@ fn nearestOpen(pos: Vec3, reach: i32) ?usize {
             const i: usize = @intCast(z * n + x);
             const d = dx * dx + dz * dz;
 
-            if (open(i) and @abs(floor_y[i] - pos.y) < 2.5 and d < best_d) {
+            if (open(i) and @abs(floor_y[i] - pos.y) < tall and d < best_d) {
                 best = i;
                 best_d = d;
             }
@@ -337,6 +351,67 @@ fn close(a: usize, b: usize) bool {
     const bz: i64 = @intCast(b / side);
 
     return @abs(ax - bx) < settle_cells and @abs(az - bz) < settle_cells;
+}
+
+pub fn readyFor(pieces: []const map.Piece) bool {
+    return ready() and @intFromPtr(pieces.ptr) == built_ptr and pieces.len == built_len and terrain.current == built_map;
+}
+
+pub fn stamp() u32 {
+    return serial;
+}
+
+pub fn spread(seeds: []const Vec3, budget: usize) bool {
+    if (!ready()) return false;
+
+    if (linked.len == 0) {
+        const n = side * side;
+
+        linked = gpa.alloc(bool, n) catch return true;
+        link_queue = gpa.alloc(u32, n) catch {
+            gpa.free(linked);
+            linked = &.{};
+
+            return true;
+        };
+        link_head = 0;
+        link_tail = 0;
+        @memset(linked, false);
+
+        for (seeds) |s| {
+            const at = nearestOpen(s, 1) orelse continue;
+
+            if (linked[at]) continue;
+
+            linked[at] = true;
+            link_queue[link_tail] = @intCast(at);
+            link_tail += 1;
+        }
+    }
+
+    var left = budget;
+
+    while (link_head < link_tail and left > 0) : (left -= 1) {
+        var out: [12]usize = undefined;
+
+        for (exits(link_queue[link_head], &out)) |to| {
+            if (linked[to]) continue;
+
+            linked[to] = true;
+            link_queue[link_tail] = @intCast(to);
+            link_tail += 1;
+        }
+
+        link_head += 1;
+    }
+
+    return link_head >= link_tail;
+}
+
+pub fn joined(pos: Vec3) bool {
+    if (linked.len == 0 or link_tail == 0) return true;
+
+    return linked[nearestOpen(pos, 1) orelse return false];
 }
 
 pub fn sideCells() usize {
@@ -473,6 +548,14 @@ pub fn floorAt(x: f32, z: f32) ?Vec3 {
 }
 
 pub fn goalFor(target: Vec3) Vec3 {
+    return resolveGoal(target, false);
+}
+
+pub fn robotGoal(target: Vec3) Vec3 {
+    return resolveGoal(target, true);
+}
+
+fn resolveGoal(target: Vec3, robot: bool) Vec3 {
     if (!ready() or nearestOpen(target, 3) != null) return target;
 
     var best = target;
@@ -491,7 +574,13 @@ pub fn goalFor(target: Vec3) Vec3 {
         }
     }
 
-    return best;
+    if (!robot or best_d < 12) return best;
+
+    for ([_]i32{ 6, 14, 30 }) |reach| {
+        if (nearestFloor(target, reach, 60)) |i| return spotOf(i);
+    }
+
+    return target;
 }
 
 pub const Field = struct {

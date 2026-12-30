@@ -2,6 +2,10 @@ const std = @import("std");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const gl = @import("skygl.zig");
+const rl = @import("raylib");
+const assets = @import("assets.zig");
+const etc = @import("etc.zig");
+const trail = @import("smoketrail.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
@@ -10,19 +14,63 @@ pub const Look = enum { missile, jet_missile, boost, coast, flare, black, damage
 
 pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3, sun: Vec3, project: [16]f32, size: [2]f32, far: f32 = 52000, light: [3]f32 = .{ 1, 1, 1 }, clouds: bool = true };
 
-pub const Cell = enum(u8) { puff_a, puff_b, puff_c, puff_d, glow, plume, streak, sheet, jet_envelope, jet_core, jet_nozzle };
+pub const Cell = enum(u8) { puff_a, puff_b, puff_c, puff_d, glow, plume, streak, sheet, jet_envelope, jet_core, jet_nozzle, splash, ring, shard_a, shard_b, shard_c };
+
+pub const Book = enum(u8) { none, burst_a, burst_b, burst_c, burn };
 
 pub const trail_count = 160;
 
 pub var own_trail: usize = trail_count;
+pub var lag: f32 = 0;
+pub var film = false;
+
+const Bend = struct { id: usize = trail_count, end: f32 = 0, span: f32 = 1, shift: Vec3 = .{} };
+
+var bent: Bend = .{};
+
+pub fn fed(id: usize) f32 {
+    return trails[id].fed;
+}
+
+pub fn stamp() f32 {
+    return clock;
+}
+
+pub fn rewind(end: f32, back: f32) void {
+    lag = @max(1e-4, clock - end + back);
+}
+
+pub fn bend(id: usize, end: f32, span: f32, shift: Vec3) void {
+    bent = .{ .id = id, .end = end, .span = @max(span, 0.01), .shift = shift };
+}
+
+pub fn eased(v: f32) f32 {
+    return smooth(0, 1, v);
+}
+
+fn seen() f32 {
+    return clock - lag;
+}
+
+fn curved(p: Point) Point {
+    var out = p;
+
+    out.at = p.at.add(bent.shift.scale(eased((p.born - bent.end + bent.span) / bent.span)));
+
+    return out;
+}
 
 const point_count = 128;
-const puff_count = 1536;
+const puff_count = if (lean) 1024 else 2048;
 const sprite_count = 6144;
 const bins = 256;
 const cell_px = 128;
 const atlas_w = cell_px * 4;
-const atlas_h = cell_px * 3;
+const atlas_h = cell_px * 4;
+const book_from = 32;
+pub const burst_frames = 32;
+pub const burn_frames = 32;
+pub const nowhere: f32 = -1e9;
 const cells = @typeInfo(Cell).@"enum".field_names.len;
 
 const Shape = struct {
@@ -46,7 +94,7 @@ const Shape = struct {
 
 pub var wind: Vec3 = .{};
 
-const lean = @import("assets.zig").mobile;
+const lean = assets.mobile;
 const fine: u32 = if (lean) 4 else 8;
 const corners = 8;
 const budget: f32 = 2;
@@ -80,7 +128,7 @@ const Trail = struct {
     broken: bool = true,
 };
 
-const Puff = struct {
+pub const Puff = struct {
     at: Vec3,
     vel: Vec3,
     drag: f32 = 1.5,
@@ -98,11 +146,23 @@ const Puff = struct {
     turn: f32 = 0,
     spin: f32 = 0,
     axial: f32 = 0,
+    stay: f32 = 0,
+    lamp: f32 = 0,
     blow: f32 = 0,
     glow: f32 = 0,
+    book: Book = .none,
+    first: f32 = 0,
+    last: f32 = 47,
+    pace: f32 = 0.69,
+    flip: bool = false,
+    floor: f32 = nowhere,
+    tilt: [2]f32 = .{ 0, 0 },
+    root: [2]f32 = .{ 0, 0 },
+    bounce: f32 = 0,
+    hold: f32 = 0.4,
 };
 
-const Sprite = extern struct { center: [4]f32, axis: [4]f32, tint: [4]u8, extra: [4]u8 };
+const Sprite = extern struct { center: [4]f32, axis: [4]f32, tint: [4]u8, extra: [4]u8, more: [4]u8 = .{ 0, 254, 128, 128 } };
 
 var trails: [trail_count]Trail = @splat(.{});
 var puffs: [puff_count]Puff = undefined;
@@ -121,6 +181,7 @@ var rims: [cells * corners / 2][4]f32 = undefined;
 var near_locs: [5]c_int = @splat(-1);
 var mask_program: gl.Id = 0;
 var atlas: gl.Id = 0;
+var book: gl.Id = 0;
 var array: gl.Id = 0;
 var stream: gl.Id = 0;
 var quads: gl.Id = 0;
@@ -159,7 +220,7 @@ const square_lib =
 ;
 
 const rim_lib =
-    \\uniform vec4 rims[44];
+    \\uniform vec4 rims[64];
     \\vec2 cornerOf(float cell) {
     \\    int i = int(cell) * 8 + gl_VertexID;
     \\    vec4 two = rims[i / 2];
@@ -173,31 +234,52 @@ const vs =
     \\layout(location = 1) in highp vec4 axis;
     \\layout(location = 2) in vec4 tint;
     \\layout(location = 3) in vec4 extra;
+    \\layout(location = 4) in vec4 more;
     \\uniform highp mat4 project;
     \\uniform highp vec4 view[4];
     \\out highp vec3 uvd;
+    \\#ifndef GL_ES
+    \\out highp vec2 later;
+    \\#endif
+    \\out float low;
     \\out vec4 ink;
     \\flat out vec4 look;
-    \\flat out vec2 turn;
+    \\flat out vec4 turn;
+    \\highp vec2 leaf(float n, highp vec2 at) {
+    \\    if (n < 96.0) return (vec2(mod(n, 8.0), floor(n / 8.0)) + at) * vec2(0.125, 1.0 / 14.0);
+    \\    n -= 96.0;
+    \\    return (vec2(mod(n, 16.0), 12.0 + floor(n / 16.0)) + at) * vec2(0.0625, 1.0 / 14.0);
+    \\}
     \\void main() {
     \\    highp vec3 p = center.xyz;
     \\    float cell = floor(extra.x * 255.0 + 0.5);
-    \\    vec2 c = cornerOf(cell);
+    \\    bool paged = cell > 31.5;
+    \\    vec2 c = paged ? vec2(gl_VertexID == 1 || gl_VertexID == 2 ? 1.0 : -1.0, gl_VertexID >= 2 ? 1.0 : -1.0) : cornerOf(cell);
+    \\    vec2 at = c * 0.5 + 0.5;
+    \\    float side = cell > 31.5 && extra.w > 0.5 ? -1.0 : 1.0;
+    \\    if (paged) c.x *= side * (cell > 127.5 ? 0.42 : 1.0);
     \\    vec2 spin = axis.w > 1000.0 ? vec2(1.0, 0.0) : vec2(cos(axis.w), sin(axis.w));
     \\    if (dot(axis.xyz, axis.xyz) > 0.0001) {
-    \\        highp vec3 side = normalize(cross(axis.xyz, p) + vec3(0.00001));
-    \\        if (axis.w > 1000.0) side = normalize(vec3(mod(axis.w, 256.0), mod(floor(axis.w / 256.0), 256.0), floor(axis.w / 65536.0)) - 127.5);
-    \\        p += axis.xyz * c.y + side * c.x * center.w;
+    \\        highp vec3 across = normalize(cross(axis.xyz, p) + vec3(0.00001));
+    \\        if (axis.w > 1000.0) across = normalize(vec3(mod(axis.w, 256.0), mod(floor(axis.w / 256.0), 256.0), floor(axis.w / 65536.0)) - 127.5);
+    \\        p += axis.xyz * c.y + across * c.x * center.w;
     \\        spin = vec2(1.0, 0.0);
     \\    } else {
     \\        vec2 q = vec2(c.x * spin.x - c.y * spin.y, c.x * spin.y + c.y * spin.x) * center.w;
     \\        p += view[0].xyz * q.x + view[1].xyz * q.y;
     \\    }
-    \\    vec2 at = c * 0.5 + 0.5;
-    \\    uvd = vec3((vec2(mod(cell, 4.0), floor(cell / 4.0)) + at) * vec2(0.25, 1.0 / 3.0), length(p));
+    \\    low = more.y > 0.99 ? 4.0 : (more.y * 2.0 - 1.0 + (p.y - center.y - dot(more.zw * 3.984375 - 2.0, p.xz - center.xz)) / center.w) * 5.0;
+    \\    uvd = vec3((vec2(mod(cell, 4.0), floor(cell / 4.0)) + at) * 0.25, length(p));
+    \\    if (paged) {
+    \\        at = vec2(at.x, 1.0 - at.y) * 0.985 + 0.0075;
+    \\        uvd.xy = leaf(cell - 32.0, at);
+    \\    }
+    \\#ifndef GL_ES
+    \\    later = paged ? leaf(cell == 159.0 ? 96.0 : cell == 63.0 || cell == 95.0 || cell == 127.0 ? cell - 32.0 : cell - 31.0, at) : uvd.xy;
+    \\#endif
     \\    ink = tint;
-    \\    look = extra;
-    \\    turn = spin;
+    \\    look = paged ? vec4(extra.xyz, 0.0) : extra;
+    \\    turn = vec4(spin, side, paged ? more.x : -1.0);
     \\    gl_Position = project * vec4(p, 1.0);
     \\}
     \\
@@ -205,24 +287,42 @@ const vs =
 
 const fs =
     \\in highp vec3 uvd;
+    \\#ifndef GL_ES
+    \\in highp vec2 later;
+    \\#endif
+    \\in float low;
     \\in vec4 ink;
     \\flat in vec4 look;
-    \\flat in vec2 turn;
+    \\flat in vec4 turn;
     \\layout(location = 0) out vec4 color;
     \\uniform sampler2D atlas;
+    \\uniform sampler2D book;
     \\uniform highp vec4 view[4];
     \\void main() {
-    \\    vec4 t = texture(atlas, uvd.xy);
-    \\    float a = t.a * ink.a;
-    \\    vec2 n = t.rg * 2.0 - 1.0;
+    \\    vec4 t;
+    \\    bool paged = turn.w > -0.5;
+    \\    if (paged) {
+    \\#ifndef GL_ES
+    \\        t = mix(texture(book, uvd.xy), texture(book, later), turn.w);
+    \\#else
+    \\        t = texture(book, uvd.xy);
+    \\#endif
+    \\    } else t = texture(atlas, uvd.xy);
+    \\    float a = t.a * ink.a * clamp(low * 0.5 - 0.7 * (1.0 - t.g), 0.0, 1.0);
+    \\    vec2 n = (t.rg * 2.0 - 1.0) * vec2(turn.z, 1.0);
     \\    n = vec2(n.x * turn.x - n.y * turn.y, n.x * turn.y + n.y * turn.x);
     \\    float lit = clamp(0.5 + 0.62 * dot(n, view[2].xy) + 0.22 * view[2].z, 0.0, 1.0);
-    \\    vec3 dim = mix(vec3(0.52, 0.58, 0.68), vec3(1.08, 1.05, 1.0), lit);
+    \\    vec3 dim = paged ? mix(vec3(0.17, 0.19, 0.24), vec3(1.6, 1.47, 1.3), clamp(0.18 + 0.94 * (0.84 * dot(n, view[2].xy) + sqrt(max(0.0, 1.0 - dot(n, n))) * view[2].z), 0.0, 1.0)) * (0.35 + 0.65 * min(1.0, t.b * 2.5)) : mix(vec3(0.52, 0.58, 0.68), vec3(1.08, 1.05, 1.0), lit);
     \\    vec3 c = ink.rgb * mix(vec3(1.0), dim, look.z) * mix(view[3].rgb, vec3(1.0), look.w);
-    \\    float h = clamp(look.y * (0.52 + 1.05 * t.b), 0.0, 1.0);
+    \\    float h = clamp(look.y * (paged ? 1.667 * t.b - 0.667 : 0.52 + 1.05 * t.b), 0.0, 1.0);
     \\    vec3 fire = vec3(1.0, 0.86, 0.6) * smoothstep(0.62, 1.0, h) + vec3(1.0, 0.42, 0.08) * smoothstep(0.12, 0.62, h) + vec3(0.42, 0.06, 0.01) * smoothstep(0.0, 0.25, h);
+    \\    if (paged) {
+    \\        float g = h * h;
+    \\        fire = vec3(min(1.0, 1.7 * h), 0.98 * g * sqrt(h), 0.82 * g * g * g * h);
+    \\        c += vec3(0.2, 0.045, 0.008) * look.y * look.y * (1.0 - min(0.8, 2.0 * t.b));
+    \\    }
     \\    float pure = step(0.99, look.w);
-    \\    c = mix(c, fire, max(smoothstep(0.02, 0.4, h), 0.0) * (1.0 - pure));
+    \\    c = mix(c, fire, smoothstep(paged ? 0.0 : 0.02, 0.41, h) * (1.0 - pure));
     \\    vec4 o = vec4(min(c, vec3(1.0)) * a, a * (1.0 - look.w));
     \\    vec4 over = cloudAt(uvd.z);
     \\    color = vec4(o.rgb * (1.0 - over.a), o.a * (1.0 - over.a));
@@ -269,8 +369,11 @@ fn refill(bytes: []const u8) void {
 pub fn load(gpa: std.mem.Allocator) void {
     if (ready) return;
 
+    trail.load(gpa);
+
     const corner_lib = if (lean) rim_lib else square_lib;
 
+    book = openBook();
     program = gl.program(&.{ corner_lib, vs }, &.{ over_lib, fs });
     near_program = if (lean) gl.program(&.{ corner_lib, vs }, &.{ open_lib, fs }) else 0;
     mask_program = gl.program(&.{mask_vs}, &.{ over_lib, mask_fs });
@@ -279,6 +382,7 @@ pub fn load(gpa: std.mem.Allocator) void {
 
     gl.use(program);
     gl.set1i(gl.locate(program, "atlas"), 0);
+    gl.set1i(gl.locate(program, "book"), 1);
     gl.set1i(gl.locate(program, "cover"), 2);
     gl.set1i(gl.locate(program, "reach"), 3);
 
@@ -290,6 +394,7 @@ pub fn load(gpa: std.mem.Allocator) void {
     if (near_program != 0) {
         gl.use(near_program);
         gl.set1i(gl.locate(near_program, "atlas"), 0);
+        gl.set1i(gl.locate(near_program, "book"), 1);
 
         for ([_][*:0]const u8{ "project", "view", "screen" }, 0..) |name, i| near_locs[i] = gl.locate(near_program, name);
     }
@@ -336,8 +441,9 @@ pub fn load(gpa: std.mem.Allocator) void {
     gl.attribute(1, 4, 0x1406, false, wide, 16);
     gl.attribute(2, 4, gl.byte, true, wide, 32);
     gl.attribute(3, 4, gl.byte, true, wide, 36);
+    gl.attribute(4, 4, gl.byte, true, wide, 40);
 
-    for (0..4) |i| gl.divisor(@intCast(i), 1);
+    for (0..5) |i| gl.divisor(@intCast(i), 1);
 
     quads = gl.buffer(gl.indices, std.mem.sliceAsBytes(&fan));
     gl.array(0);
@@ -347,9 +453,49 @@ pub fn load(gpa: std.mem.Allocator) void {
     reset();
 }
 
+fn openBook() gl.Id {
+    var name: [512]u8 = undefined;
+    var size: c_int = 0;
+    const raw = rl.LoadFileData(assets.file(&name, if (lean) "textures/blast.etc" else "textures/blast.bc7").ptr, &size) orelse return 0;
+
+    defer rl.UnloadFileData(raw);
+
+    const data = raw[0..@intCast(size)];
+    const head = etc.header(data) orelse return 0;
+    const fault = proc("glGetError", fn () callconv(.c) c_uint);
+    const send = proc("glCompressedTexImage2D", fn (c_uint, c_int, c_uint, c_int, c_int, c_int, c_int, ?*const anyopaque) callconv(.c) void);
+    var id = gl.genTexture();
+    var w: c_int = head.width;
+    var h: c_int = head.height;
+
+    for (0..8) |_| {
+        if (fault() == 0) break;
+    }
+
+    gl.bind(0, gl.flat, id);
+
+    for (0..head.mips) |k| {
+        const bytes = etc.level(data, k) orelse break;
+
+        send(gl.flat, @intCast(k), if (lean) 0x9278 else 0x8e8c, w, h, 0, @intCast(bytes.len), bytes.ptr);
+        w = @max(1, @divTrunc(w, 2));
+        h = @max(1, @divTrunc(h, 2));
+    }
+
+    gl.filter(gl.flat, true, false);
+    gl.param(gl.flat, 0x813d, head.mips - 1);
+    gl.bind(0, gl.flat, 0);
+
+    if (fault() != 0) gl.dropTexture(&id);
+
+    return id;
+}
+
 pub fn drop() void {
     ready = false;
+    trail.drop();
     gl.dropTexture(&atlas);
+    gl.dropTexture(&book);
     gl.dropProgram(&program);
     gl.dropProgram(&near_program);
     gl.dropProgram(&mask_program);
@@ -360,6 +506,8 @@ pub fn drop() void {
 }
 
 pub fn reset() void {
+    trail.reset();
+
     for (&trails) |*t| {
         t.len = 0;
         t.fed = -1;
@@ -369,6 +517,9 @@ pub fn reset() void {
     puff_live = 0;
     used = 0;
     clock = 0;
+    lag = 0;
+    film = false;
+    bent = .{};
     wind = .{};
 }
 
@@ -522,6 +673,36 @@ fn paintAtlas(out: []u8) void {
 
                     o.* = .{ 128, 128, byteOf(alpha), byteOf(alpha) };
                 },
+                11 => {
+                    const du = u + 0.5 * (layered((u + 1) * 1.5, (v + 1) * 1.5, 64, 603) - 0.5);
+                    const dv = v + 0.5 * (layered((u + 1) * 1.5, (v + 1) * 1.5, 64, 617) - 0.5);
+                    const away = @sqrt(du * du + dv * dv);
+                    const drops = layered((u + 1) * 12, (v + 1) * 9, 64, 641);
+                    const ropes = 1 - @abs(2 * layered((u + 1) * 5.5, (v + 1) * 3.2, 64, 691) - 1);
+                    const least = 0.44 + 0.36 * away;
+                    const wet = smooth(least, least + 0.24, 0.68 * drops + 0.32 * ropes) * (0.9 - 0.3 * away);
+                    const haze = 0.35 * drops * (1 - smooth(0, 0.8, away));
+
+                    o.* = .{ 128, 128, 0, byteOf((wet + haze) * (1 - smooth(0.8, 1, d))) };
+                },
+                12 => {
+                    const broken = layered((u + 1) * 5, (v + 1) * 5, 64, 733);
+                    const wall = smooth(0.52, 0.86, d) * (1 - smooth(0.88, 0.99, d));
+                    const alpha = wall * (0.45 + 0.9 * broken);
+
+                    o.* = .{ byteOf(0.5 + u * 0.4), byteOf(0.5 + v * 0.4), byteOf(alpha), byteOf(alpha) };
+                },
+                13...15 => {
+                    const seed: u32 = @intCast(cell * 31);
+                    const turn = std.math.atan2(v, u) / std.math.tau + 0.5;
+                    const k = turn * 7;
+                    const a = hash(seed +% @as(u32, @intFromFloat(@floor(k))) % 7);
+                    const b = hash(seed +% (@as(u32, @intFromFloat(@floor(k))) + 1) % 7);
+                    const reach = (0.34 + 0.6 * (a + (b - a) * (k - @floor(k)))) * (0.55 + 0.45 * @abs(@cos(turn * std.math.tau + hash(seed + 9) * 6)));
+                    const tone = 0.35 + 0.5 * hash(seed +% @as(u32, @intFromFloat(@floor(k))) % 7 + 40);
+
+                    o.* = .{ byteOf(tone), byteOf(0.4 + 0.3 * a), 128, byteOf(1 - smooth(reach * 0.88, reach, d)) };
+                },
                 else => o.* = .{ 128, 128, 0, 0 },
             }
         }
@@ -610,7 +791,11 @@ fn thin(m: *const [16]f32) void {
 
 pub var covered: f32 = 0;
 
-fn luck() f32 {
+pub fn now() f32 {
+    return clock;
+}
+
+pub fn luck() f32 {
     dice = dice *% 1664525 +% 1013904223;
 
     return @as(f32, @floatFromInt(dice >> 8)) / 16777216;
@@ -675,7 +860,48 @@ fn push(t: *Trail, p: Point) void {
     t.len = @min(t.len + 1, point_count);
 }
 
-pub fn puff(p: Puff) void {
+var ground: f32 = nowhere;
+pub var tilt: [2]f32 = .{ 0, 0 };
+
+fn steep(k: f32) u8 {
+    return @intFromFloat(std.math.clamp(128 + 64 * k, 0, 255));
+}
+
+fn sunk(p: Puff) f32 {
+    tilt = p.tilt;
+
+    if (p.floor == nowhere) return nowhere;
+
+    return p.floor + p.tilt[0] * (p.at.x - p.root[0]) + p.tilt[1] * (p.at.z - p.root[1]);
+}
+
+pub fn tiltAt(at: Vec3) [2]f32 {
+    const h = shared.terrain.height(at.x, at.z);
+
+    if ((shared.terrain.waterSurface(at.x, at.z) orelse nowhere) > h) return .{ 0, 0 };
+
+    return .{ std.math.clamp((shared.terrain.height(at.x + 1, at.z) - h), -1.9, 1.9), std.math.clamp((shared.terrain.height(at.x, at.z + 1) - h), -1.9, 1.9) };
+}
+
+pub fn floorAt(at: Vec3, reach: f32) f32 {
+    const floor = @max(shared.terrain.height(at.x, at.z), shared.terrain.waterSurface(at.x, at.z) orelse nowhere);
+
+    return if (at.y - floor > reach * 2 + 6 or at.y < floor - reach) nowhere else floor;
+}
+
+pub fn puff(given: Puff) void {
+    var p = given;
+
+    if (p.axial == 0 and p.bounce == 0) {
+        const floor = floorAt(p.at, p.to);
+
+        if (floor != nowhere) {
+            p.floor = floor;
+            p.tilt = tiltAt(p.at);
+            p.root = .{ p.at.x, p.at.z };
+        }
+    }
+
     if (puff_live == puff_count) {
         puffs[@intFromFloat(luck() * (puff_count - 1))] = p;
 
@@ -687,6 +913,8 @@ pub fn puff(p: Puff) void {
 }
 
 fn open(at: Vec3, age: f32) f32 {
+    if (film) return smooth(1.5, 9, at.sub(eye).length());
+
     return 1 - smooth(0.5, 1.7, age) * (1 - smooth(34, 95, at.sub(eye).length()));
 }
 
@@ -702,85 +930,13 @@ fn gust(at: Vec3) Vec3 {
 }
 
 pub fn flicker(seed: f32) f32 {
-    return 0.5 + 0.28 * @sin(clock * 71 + seed * 5.1) + 0.22 * @sin(clock * 117 + seed * 2.3);
-}
-
-pub fn motor(at: Vec3, back: Vec3, size: f32, power: f32, age: f32, seed: f32) void {
-    const d = at.sub(eye).length();
-    if (d > 14000 or !gfx.sphereVisible(at, @max(14, d * 0.004))) return;
-
-    const f = flicker(seed);
-    const flash = 1 - smooth(0.035, 0.24, age);
-    const long = size * power * (6.5 + 2.8 * f + 4.5 * flash);
-
-    if (d < 460) {
-        plume(at, back.scale(long), (0.57 + 0.32 * flash) * size, .{ 1, 0.48, 0.17 }, 0.77 * power);
-        plume(at, back.scale(0.54 * long), (0.23 + 0.16 * flash) * size, .{ 1, 0.96, 0.83 }, power);
-    }
-
-    const halo = @max(1.55 * size, d * 0.004);
-    light(at, halo * (1 + 1.45 * flash), .{ 1, 0.77, 0.43 }, (0.74 + 0.25 * flash) * power);
-}
-
-pub fn ignite(at: Vec3, back: Vec3, vel: Vec3, size: f32) void {
-    puff(.{ .at = at, .vel = vel, .life = 0.11, .from = 1.6 * size, .to = 3.4 * size, .tint = .{ 1, 0.88, 0.66 }, .late = .{ 1, 0.55, 0.2 }, .shade = 0, .cell = .glow });
-
-    for (0..12) |i| {
-        const out = back.scale(5 + 14 * luck()).add(anyWay().scale(3.2));
-
-        puff(.{ .at = at.add(back.scale(0.6 * luck())), .vel = vel.scale(0.55).add(out.scale(size)), .drag = 2.4, .life = 1.5 + 1.4 * luck(), .from = 0.35 * size, .to = (1.7 + 1.3 * luck()) * size, .tint = .{ 0.94, 0.92, 0.89 }, .late = .{ 0.58, 0.59, 0.62 }, .heat = if (i < 5) 0.8 else 0.1, .glow = 0.16, .shade = 0.7, .alpha = 0.7, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing(), .blow = 1 });
-    }
-
-    embers(at, back, vel, 10, 22 * size, @min(1, size));
-}
-
-fn embers(at: Vec3, way: Vec3, vel: Vec3, count: usize, pace: f32, size: f32) void {
-    for (0..count) |_| {
-        const out = way.add(anyWay().scale(0.7)).scale(pace * (0.35 + luck()));
-
-        puff(.{ .at = at, .vel = vel.add(out), .drag = 1.7, .lift = -14, .life = 0.3 + 0.55 * luck(), .from = 0.07 * size * size, .to = 0.025 * size, .tint = .{ 1, 0.84, 0.5 }, .late = .{ 1, 0.42, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.035 });
-    }
-}
-
-pub fn wash(at: Vec3, way: Vec3, vel: Vec3) void {
-    puff(.{ .at = at, .vel = vel, .life = 0.14, .from = 2.4, .to = 5.5, .tint = .{ 1, 0.88, 0.64 }, .late = .{ 1, 0.5, 0.18 }, .shade = 0, .cell = .glow });
-
-    for (0..26) |i| {
-        const out = way.add(anyWay().scale(0.55)).scale(5 + 17 * luck());
-
-        puff(.{ .at = at.add(way.scale(luck())), .vel = vel.add(out), .drag = 1.9, .lift = 0.5, .life = 3 + 2.6 * luck(), .from = 0.5, .to = 2.8 + 2.4 * luck(), .tint = .{ 0.93, 0.9, 0.86 }, .late = .{ 0.82, 0.83, 0.86 }, .heat = if (i < 9) 1 else 0.15, .glow = 0.3, .shade = 0.75, .alpha = 0.82, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 0.8, .blow = 1 });
-    }
-
-    embers(at, way, vel, 14, 26, 1);
-}
-
-pub fn hatch(at: Vec3, vel: Vec3, size: f32) void {
-    puff(.{ .at = at.add(.{ .y = 1.2 * size }), .vel = vel, .life = 0.2, .from = 6 * size, .to = 12 * size, .tint = .{ 1, 0.93, 0.76 }, .late = .{ 1, 0.6, 0.25 }, .shade = 0, .cell = .glow });
-    puff(.{ .at = at.add(.{ .y = 0.6 * size }), .vel = vel, .life = 0.75, .from = 4 * size, .to = 8 * size, .tint = .{ 1, 0.62, 0.28 }, .late = .{ 1, 0.36, 0.1 }, .alpha = 0.8, .shade = 0, .cell = .glow });
-
-    for (0..12) |i| {
-        const up = Vec3{ .x = swing() * 0.22, .y = 1, .z = swing() * 0.22 };
-
-        puff(.{ .at = at, .vel = vel.add(up.scale(size * (6 + 15 * luck()))), .drag = 2.3, .lift = 0.4, .life = 0.42 + 0.4 * luck(), .from = 0.5 * size, .to = (1.5 + luck()) * size, .tint = .{ 0.5, 0.36, 0.26 }, .late = .{ 0.72, 0.7, 0.68 }, .heat = 1, .glow = 0.26, .shade = 0.4, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 1.6 });
-    }
-
-    embers(at, .{ .y = 1 }, vel, 18, 24 * size, 1);
-}
-
-pub fn vent(at: Vec3, vel: Vec3, size: f32, left: f32) void {
-    for (0..2) |i| {
-        const turn = luck() * std.math.tau;
-        const out = Vec3{ .x = @cos(turn), .y = 0.12 + 0.3 * luck(), .z = @sin(turn) };
-        const hot = i == 0 and luck() < left;
-
-        puff(.{ .at = at.add(out.scale(0.7 * size * luck())), .vel = vel.scale(0.8).add(out.scale(size * (4 + 9 * luck() * (0.4 + left)))), .drag = 1.7, .lift = 0.35, .life = 3.4 + 3.4 * luck(), .from = 0.55 * size, .to = (2.6 + 2.6 * luck()) * size, .tint = .{ 0.95, 0.92, 0.88 }, .late = .{ 0.82, 0.84, 0.87 }, .heat = if (hot) 0.42 * left else 0, .glow = 0.15, .shade = 0.8, .alpha = 0.86, .cell = @fromBackingInt(@as(u8, @intFromFloat(luck() * 3.99))), .turn = luck() * 6, .spin = swing() * 0.7, .blow = 1 });
-    }
-
-    if (left > 0.35) puff(.{ .at = at, .vel = vel.add(.{ .x = swing() * 2, .y = size * (9 + 9 * luck()), .z = swing() * 2 }), .drag = 1.9, .life = 3 + 2.4 * luck(), .from = 0.45 * size, .to = (2.2 + 1.6 * luck()) * size, .tint = .{ 0.95, 0.92, 0.88 }, .late = .{ 0.83, 0.85, 0.88 }, .heat = 0.6 * left, .glow = 0.16, .shade = 0.8, .alpha = 0.84, .cell = @fromBackingInt(@as(u8, @intFromFloat(luck() * 3.99))), .turn = luck() * 6, .spin = swing() * 0.7, .blow = 1 });
+    return 0.5 + 0.28 * @sin(seen() * 71 + seed * 5.1) + 0.22 * @sin(seen() * 117 + seed * 2.3);
 }
 
 pub fn step(dt: f32) void {
     clock += dt;
+    trail.wind = wind;
+    trail.step(dt);
 
     const windy = wind.x != 0 or wind.z != 0;
 
@@ -807,6 +963,12 @@ pub fn step(dt: f32) void {
 
         p.age += dt;
 
+        if (p.age < 0) {
+            i += 1;
+
+            continue;
+        }
+
         if (p.age >= p.life) {
             puff_live -= 1;
             puffs[i] = puffs[puff_live];
@@ -818,32 +980,15 @@ pub fn step(dt: f32) void {
         p.vel.y += p.lift * dt;
         p.at = p.at.add(p.vel.scale(dt));
 
+        if (p.bounce > 0 and p.at.y < p.floor and p.vel.y < 0) {
+            p.at.y = p.floor;
+            p.vel = .{ .x = p.vel.x * 0.62, .y = -p.vel.y * p.bounce, .z = p.vel.z * 0.62 };
+        }
+
         if (p.blow > 0) p.at = p.at.add(gust(p.at).scale(p.blow * dt * @min(1, p.age * 0.8)));
 
         p.turn += p.spin * dt;
         i += 1;
-    }
-}
-
-pub fn blast(at: Vec3, vel: Vec3, size: f32) void {
-    puff(.{ .at = at, .vel = vel.scale(0.4), .life = 0.16, .from = size * 1.6, .to = size * 3, .tint = .{ 1, 0.86, 0.62 }, .late = .{ 1, 0.5, 0.2 }, .heat = 0, .shade = 0, .cell = .glow, .alpha = 1 });
-
-    for (0..11) |i| {
-        const out = anyWay();
-
-        puff(.{ .at = at.add(out.scale(size * 0.35 * luck())), .vel = vel.scale(0.45).add(out.scale(size * (1.2 + 2.6 * luck()))), .drag = 2.6, .life = 0.6 + 0.7 * luck(), .from = size * 0.4, .to = size * (0.9 + 0.5 * luck()), .tint = .{ 0.24, 0.19, 0.16 }, .late = .{ 0.16, 0.15, 0.15 }, .heat = 1, .shade = 0.6, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 1.4 });
-    }
-
-    for (0..9) |i| {
-        const out = anyWay();
-
-        puff(.{ .at = at.add(out.scale(size * 0.5)), .vel = vel.scale(0.35).add(out.scale(size * (0.7 + 1.3 * luck()))), .drag = 1.8, .lift = 1.2, .life = 2.6 + 2.4 * luck(), .from = size * 0.45, .to = size * (1.5 + 0.8 * luck()), .tint = .{ 0.13, 0.12, 0.12 }, .late = .{ 0.33, 0.33, 0.34 }, .heat = 0.1, .shade = 0.85, .alpha = 0.9, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6, .spin = swing() * 0.5 });
-    }
-
-    for (0..14) |_| {
-        const out = anyWay();
-
-        puff(.{ .at = at, .vel = vel.scale(0.6).add(out.scale(size * (9 + 16 * luck()))), .drag = 1.6, .lift = -22, .life = 0.4 + 0.6 * luck(), .from = 0.24, .to = 0.05, .tint = .{ 1, 0.8, 0.45 }, .late = .{ 1, 0.4, 0.12 }, .shade = 0, .cell = .streak, .axial = 0.045 });
     }
 }
 
@@ -859,16 +1004,25 @@ pub fn spark(at: Vec3, vel: Vec3) void {
     }
 }
 
-pub fn plunge(at: Vec3, size: f32) void {
-    for (0..12) |i| {
-        const a = luck() * std.math.tau;
-        const out = Vec3{ .x = @cos(a) * 0.35, .y = 1, .z = @sin(a) * 0.35 };
+pub var gaze: ?[2]Vec3 = null;
 
-        puff(.{ .at = at, .vel = out.scale(size * (2.4 + 3.4 * luck())), .drag = 0.9, .lift = -22, .life = 1.8 + luck(), .from = size * 0.3, .to = size * 1.1, .tint = .{ 0.95, 0.98, 1 }, .late = .{ 0.86, 0.92, 0.96 }, .alpha = 0.85, .shade = 0.5, .cell = @fromBackingInt(@as(u8, @intCast(i % 4))), .turn = luck() * 6 });
-    }
+pub fn parted(at: Vec3, r: f32) f32 {
+    const line = gaze orelse return 1;
+    const way = line[1].sub(line[0]);
+    const k = at.sub(line[0]).dot(way) / @max(0.01, way.dot(way));
+
+    if (k <= 0 or k >= 0.94) return 1;
+
+    return std.math.lerp(0.08, 1, smooth(r * 0.45, r * 1.4 + 1.5, at.distance(line[0].add(way.scale(k)))));
 }
 
 pub fn put(at: Vec3, whole: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell, heat: f32, shade: f32, glow: f32) void {
+    if (gaze == null or heat > 0) return lay(at, whole, axis, turn, tint, cell, heat, shade, glow);
+
+    lay(at, whole, axis, turn, .{ tint[0], tint[1], tint[2], tint[3] * parted(at, whole) }, cell, heat, shade, glow);
+}
+
+fn lay(at: Vec3, whole: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell, heat: f32, shade: f32, glow: f32) void {
     if (used == sprite_count or tint[3] <= 0.004) return;
 
     const size = whole + axis.length();
@@ -888,9 +1042,47 @@ pub fn put(at: Vec3, whole: f32, axis: Vec3, turn: f32, tint: [4]f32, cell: Cell
         .axis = .{ axis.x, axis.y, axis.z, turn },
         .tint = .{ byteOf(tint[0]), byteOf(tint[1]), byteOf(tint[2]), byteOf(tint[3] * near) },
         .extra = .{ @backingInt(cell), byteOf(heat), byteOf(shade), byteOf(@max(glow, 0.9 * heat * (1 - near))) },
+        .more = .{ 0, if (ground == nowhere) 254 else byteOf(math.clamp01(0.5 + 0.5 * (at.y - ground) / half)), steep(tilt[0]), steep(tilt[1]) },
     };
     keys[used] = @intFromFloat(std.math.clamp(@log2(@max(1, d)) * 18, 0, bins - 1));
     used += 1;
+}
+
+pub fn page(at: Vec3, whole: f32, turn: f32, tint: [4]f32, sheet_of: Book, frame: f32, heat: f32, shade: f32, flip: bool, floor: f32) void {
+    if (used == sprite_count or tint[3] <= 0.004 or !gfx.sphereVisible(at, whole * 1.2)) return;
+
+    if (book == 0) return put(at, whole * 0.8, .{}, turn, tint, .puff_a, heat * (if (sheet_of == .burn) 0.8 else math.clamp01(1 - frame / 20)), shade, 0);
+
+    const rel = at.sub(eye);
+    const d = rel.length();
+    const near = math.clamp01((d - whole * 0.35) / (whole * 0.5 + 1)) * (if (heat > 0) @as(f32, 1) else parted(at, whole));
+
+    if (near <= 0) return;
+
+    const spot = if (sheet_of == .burn) frame else 31 * std.math.pow(f32, math.clamp01(frame / 47), 0.625);
+    const leaf: f32 = @floor(spot);
+    const from: f32 = switch (sheet_of) {
+        .none, .burst_a => 0,
+        .burst_b => burst_frames,
+        .burst_c => burst_frames * 2,
+        .burn => burst_frames * 3,
+    };
+    const top: f32 = if (sheet_of == .burn) burn_frames - 1 else burst_frames - 1;
+    const rest = if (floor == nowhere) 1 else math.clamp01(0.5 + 0.5 * (at.y - floor) / whole);
+
+    sprites[used] = .{
+        .center = .{ rel.x, rel.y, rel.z, whole },
+        .axis = .{ 0, 0, 0, turn },
+        .tint = .{ byteOf(tint[0]), byteOf(tint[1]), byteOf(tint[2]), byteOf(tint[3] * near) },
+        .extra = .{ @intFromFloat(book_from + from + std.math.clamp(leaf, 0, top)), byteOf(heat), byteOf(shade), if (flip) 255 else 0 },
+        .more = .{ byteOf(spot - leaf), byteOf(rest), steep(tilt[0]), steep(tilt[1]) },
+    };
+    keys[used] = @intFromFloat(std.math.clamp(@log2(@max(1, d)) * 18, 0, bins - 1));
+    used += 1;
+}
+
+pub fn flatRing(at: Vec3, along: Vec3, across: Vec3, radius: f32, tint: [3]f32, alpha: f32) void {
+    put(at, radius, along.scale(radius), packedSide(across), .{ tint[0], tint[1], tint[2], alpha }, .ring, 0, 0.35, 0);
 }
 
 fn packedSide(side: Vec3) f32 {
@@ -907,8 +1099,18 @@ pub fn sheet(at: Vec3, axis: Vec3, side: Vec3, half: f32, tint: [3]f32, alpha: f
     put(at, half, axis, packedSide(side), .{ tint[0], tint[1], tint[2], alpha }, .sheet, 0, shade, 0);
 }
 
+pub fn lightOver(at: Vec3, size: f32, tint: [3]f32, alpha: f32, floor: f32) void {
+    ground = floor;
+    light(at, size, tint, alpha);
+    ground = nowhere;
+}
+
 pub fn light(at: Vec3, size: f32, tint: [3]f32, alpha: f32) void {
     put(at, size, .{}, 0, .{ tint[0], tint[1], tint[2], alpha }, .glow, 0, 0, 1);
+}
+
+pub fn pool(at: Vec3, span: f32, tint: [3]f32, alpha: f32) void {
+    put(at, span, .{ .x = span }, packedSide(.{ .z = 1 }), .{ tint[0], tint[1], tint[2], alpha }, .glow, 0, 0, 1);
 }
 
 pub fn streak(at: Vec3, axis: Vec3, half: f32, tint: [3]f32, alpha: f32) void {
@@ -940,10 +1142,30 @@ fn drawTrail(t: *const Trail, id: usize) void {
 
     const last = t.points[(t.next + point_count - 1) % point_count];
 
-    if (clock - t.fed < 0.05) segment(t, s, last, .{ .at = t.head, .born = clock, .strength = t.strength, .joined = true }, (t.next + point_count - 1) % point_count, id);
+    if (lag > 0 or clock - t.fed < 0.05) segment(t, s, last, .{ .at = t.head, .born = if (lag > 0) t.fed else clock, .strength = t.strength, .joined = true }, (t.next + point_count - 1) % point_count, id);
 }
 
-fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize) void {
+fn segment(t: *const Trail, s: Shape, from: Point, to: Point, index: u32, id: usize) void {
+    if (lag > 0 and from.born >= seen()) return;
+
+    var a = from;
+    var b = to;
+
+    if (lag > 0) {
+        if (id == bent.id) {
+            a = curved(a);
+            b = curved(b);
+        }
+
+        if (b.born > seen()) {
+            const k = (seen() - a.born) / @max(1e-4, b.born - a.born);
+
+            b.at = a.at.lerp(b.at, k);
+            b.strength = a.strength + (b.strength - a.strength) * k;
+            b.born = seen();
+        }
+    }
+
     const span = b.at.sub(a.at);
     const mid = a.at.add(span.scale(0.5));
     const d = mid.sub(eye).length();
@@ -951,7 +1173,7 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
     if (d > s.reach or !gfx.sphereVisible(mid, span.length() * 0.5 + s.to)) return;
 
     if (t.look == .tip) {
-        const age = clock - (a.born + b.born) * 0.5;
+        const age = seen() - (a.born + b.born) * 0.5;
         const k = math.clamp01(age / s.life);
         const alpha = s.alpha * (a.strength + b.strength) * 0.5 * (1 - k) * math.clamp01((s.reach - d) / 600);
         const half = @max(s.from + (s.to - s.from) * k, d * 0.0007);
@@ -983,7 +1205,7 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
 
         if (k > 1) break;
 
-        const age = clock - (a.born + (b.born - a.born) * k);
+        const age = seen() - (a.born + (b.born - a.born) * k);
 
         if (age > s.life) continue;
 
@@ -1006,9 +1228,18 @@ fn segment(t: *const Trail, s: Shape, a: Point, b: Point, index: u32, id: usize)
         const fresh = math.clamp01(age * 14);
         const tint = mixed(s.tint, s.late, math.clamp01(age / s.life * 1.6));
         const heat = if (s.heat_for > 0) s.heat * math.clamp01(1 - age / s.heat_for) else 0;
-        const clear = if (id == own_trail) smooth(45, 130, d) else room;
+        const clear = if (id == own_trail and !film) smooth(45, 130, d) else room;
         const alpha = s.alpha * strength * fade * far * clear * (0.35 + 0.65 * fresh);
         const cell: Cell = @fromBackingInt(@as(u8, @intFromFloat(r2 * 3.99)));
+
+        if (t.look == .black or t.look == .damage or t.look == .debris) {
+            const warm = if (s.heat_for > 0) math.clamp01(1 - age / (s.heat_for * 2.2)) else 0;
+            const frame = 34 - 28 * warm + 9 * age / s.life;
+
+            page(at, half * 1.2, r1 * std.math.tau, .{ tint[0], tint[1], tint[2], alpha }, @fromBackingInt(@as(u8, @intFromFloat(1 + r2 * 2.99))), frame, 0.95 * @sqrt(warm), 1, r0 < 0.5, nowhere);
+
+            continue;
+        }
 
         const joined = s.blow == 1 and half < stride * 1.05 and @abs(at.sub(eye).normalize().dot(along)) < 0.94;
         const axis = if (joined) along.scale(@max(half, stride * 1.15) * (if (r0 > 0.5) @as(f32, 1) else -1)) else Vec3{};
@@ -1023,24 +1254,44 @@ pub fn collect(from: Vec3) void {
 
     for (&trails, 0..) |*t, i| drawTrail(t, i);
 
-    for (puffs[0..puff_live]) |p| {
+    for (puffs[0..puff_live]) |live| {
+        if (live.age < lag) continue;
+
+        var p = live;
+
+        if (lag > 0) {
+            p.age -= lag;
+            p.at = p.at.sub(p.vel.scale(lag));
+        }
+
         const k = p.age / p.life;
-        const room = if (p.blow > 0) open(p.at, p.age) else 1;
+        const room = if (p.blow > 0) @max(p.stay, open(p.at, p.age)) else 1;
 
         if (room < 0.04) continue;
 
         const full = p.from + (p.to - p.from) * (1 - (1 - k) * (1 - k));
-        const size = if (p.blow > 0) snug(full, p.at.sub(eye).length(), room) else full;
-        const tint = mixed(p.tint, p.late, @min(1, k * 1.5));
+        const size = if (p.blow > 0) snug(full, p.at.sub(eye).length(), @max(room, @min(1, p.stay * 2))) else full;
+        const near = if (p.lamp > 0) math.clamp01(1 - p.age / p.lamp) else 0;
+        const tint = mixed(mixed(p.tint, p.late, @min(1, k * 1.5)), .{ 1, 0.88, 0.58 }, @min(1, near * 2.2));
         const lit = p.cell == .glow or p.cell == .streak;
-        const alpha = p.alpha * (if (lit) 1 - k else 1 - smooth(0.4, 1, k)) * room;
+        const alpha = p.alpha * (if (lit) 1 - k else 1 - smooth(p.hold, 1, k)) * room;
 
-        put(p.at, size, if (p.axial > 0) p.vel.scale(p.axial) else .{}, p.turn, .{ tint[0], tint[1], tint[2], alpha }, p.cell, p.heat * math.clamp01(1 - if (p.glow > 0) p.age / p.glow else k * 1.35), p.shade, if (lit) 1 else 0);
+        if (p.book != .none) {
+            const frame = if (p.book == .burn) @mod(p.first + p.age * 27, burn_frames) else p.first + (p.last - p.first) * std.math.pow(f32, k, p.pace);
+
+            page(p.at, size, p.turn, .{ tint[0], tint[1], tint[2], alpha * math.clamp01(0.4 + p.age * 12) }, p.book, frame, if (p.book == .burn) p.heat else @min(1, p.heat * (1 - smooth(0.2, 0.65, k)) * (1 + 0.2 * @exp(-p.age * 22))), p.shade, p.flip, sunk(p));
+
+            continue;
+        }
+
+        ground = if (p.axial > 0) nowhere else sunk(p);
+        put(p.at, size, if (p.axial > 0) p.vel.scale(p.axial) else .{}, p.turn, .{ tint[0], tint[1], tint[2], alpha }, p.cell, p.heat * math.clamp01(1 - if (p.glow > 0) p.age / p.glow else k * 1.35), p.shade * (1 - 0.8 * near), if (lit) 1 else 0.75 * near);
+        ground = nowhere;
     }
 }
 
 pub fn drawn() usize {
-    return used;
+    return used + trail.drawn();
 }
 
 fn frameOf(id: gl.Id, at: *const [5]c_int, v: View, last: [4]f32) void {
@@ -1082,7 +1333,9 @@ fn restore() void {
 }
 
 pub fn draw(v: View) void {
-    if (!ready or used == 0) return;
+    if (!ready or drawn() == 0) return;
+
+    const smoke = trail.View{ .project = v.project, .sun = v.sun, .light = v.light, .size = v.size, .far = v.far, .clouds = v.clouds };
 
     if (lean and !v.clouds) thin(&v.project);
 
@@ -1105,15 +1358,28 @@ pub fn draw(v: View) void {
     gl.depthTest(gl.less_equal);
     gl.depthWrites(false);
     blendOver(true);
+    trail.draw(smoke);
+
     if (near_program != 0 and !v.clouds)
         frameOf(near_program, &near_locs, v, .{ v.light[0], v.light[1], v.light[2], 0 })
     else
         frameOf(program, &locs, v, .{ v.light[0], v.light[1], v.light[2], 0 });
 
+    const lent = held(1);
+
+    gl.bind(1, gl.flat, book);
     gl.bind(0, gl.flat, atlas);
     gl.array(array);
     gl.drawInstanced(fan.len, @intCast(used));
+    trail.burn(smoke);
     restore();
+    gl.bind(1, gl.flat, lent);
     gl.bindBuffer(gl.vertices, 0);
     gl.bind(0, gl.flat, 0);
+}
+
+fn held(slot: c_uint) gl.Id {
+    proc("glActiveTexture", fn (c_uint) callconv(.c) void)(0x84c0 + slot);
+
+    return @intCast(gl.getInt(0x8069));
 }

@@ -156,7 +156,7 @@ fn tile(v: theme.View, s: f32, slot: rl.Rectangle, i: usize, a: f32) void {
     draw(i, theme.grow(face, -7 * s), a);
 
     if (chosen) {
-        frame.outline(path, 5 * s, theme.fade(kit.yellow, a));
+        frame.outline(path, 5 * s, theme.fade(kit.flare, a));
     } else {
         frame.outline(path, if (hover) 2.5 * s else 1.5 * s, theme.fade(theme.mix(kit.navy, kit.cream, if (hover) 0.6 else 0.18), a));
     }

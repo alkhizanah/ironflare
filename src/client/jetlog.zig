@@ -50,6 +50,9 @@ pub fn feed(g: *Game, dt: f32) void {
     if (!flight and (ships.seat == null or std.c.getenv("DF_SHIPLOG") == null)) return release();
 
     clock += dt;
+
+    if (ships.seat) |i| ships.ships[i].hp = ships.ships[i].spec().hp;
+
     if (flight) {
         place(g);
         if (std.c.getenv("DF_CHASE") != null) return chase(g);
@@ -220,7 +223,7 @@ pub fn write(cam: rl.Camera3D) void {
         const yaw = std.math.atan2(cam.target.x - cam.position.x, cam.target.z - cam.position.z);
         const deg = std.math.deg_per_rad;
 
-        std.debug.print("SL {d:.3} {d:.1} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2}\n", .{ clock, s.ahead * 3.6, s.rudder, s.spin * deg, s.heel * deg, s.yaw * deg, air.wrapped(yaw - s.yaw) * deg, cam.fovy });
+        std.debug.print("SL {d:.3} {d:.1} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.2} {d:.1} {d:.1} {d:.1} {d:.2} {d:.2}\n", .{ clock, s.ahead * 3.6, s.rudder, s.spin * deg, s.heel * deg, s.yaw * deg, air.wrapped(yaw - s.yaw) * deg, cam.fovy, s.trim * deg, s.pos.y - ships.levelAt(s.pos.x, s.pos.z), s.slam, s.pos.x, s.pos.z, cam.position.y, s.stuck, s.fuel });
         return;
     }
     if (!started() or std.c.getenv("DF_JETLOG") == null) return;

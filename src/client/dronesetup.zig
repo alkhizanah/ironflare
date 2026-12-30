@@ -122,16 +122,16 @@ fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {
 
 fn mapCard(m: Map, r: rl.Rectangle, l: Layout, on: bool, hover: bool, a: f32) void {
     const s = l.s;
-    const by = 10 * s;
-    const path = frame.chamfer(frame.box(r), @splat(by));
+    const by = 4 * s;
+    const path = frame.controlPath(r, s, on);
     const lift: f32 = if (on) 0.07 else if (hover) 0.035 else 0;
-    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift);
+    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.flare, lift);
     const image: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = r.width, .height = l.image };
     const name = if (shared.maps.get(m)) |d| d.name else @tagName(m);
 
-    slant.fill(path, .solid(theme.fade(face, a)));
+    slant.fillConvex(path, .solid(theme.fade(face, a)));
     mapselect.photo(m, image, .{ by, by, 0, 0 }, on, a);
-    frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, theme.fade(if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a));
+    if (on) frame.outline(path, @max(2, 3 * s), theme.fade(kit.flare, a));
     frame.text(theme.bold, name, r.x + 14 * s, image.y + image.height + 26 * s, 17 * s, r.width - 28 * s, theme.fade(kit.cream, a));
 }
 
@@ -142,11 +142,11 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
     if (on) {
         frame.selected(r, s, a);
     } else {
-        slant.fill(frame.chamfer(frame.box(r), .{ 12 * s, 4 * s, 18 * s, 4 * s }), .solid(theme.fade(kit.cream, (if (hover) @as(f32, 0.07) else 0.037) * a)));
+        slant.fillConvex(frame.controlPath(r, s, false), .solid(theme.fade(if (hover) kit.raised else kit.slab, a)));
     }
 
     theme.iconWeighted(m.icon, r.x + 36 * s, cy, @round(26 * s), 2.8 * s, theme.fade(ink, a));
-    frame.slanted(theme.bold, m.name, r.x + 66 * s, cy, 17 * s, r.width - 170 * s, theme.fade(ink, a));
+    frame.text(theme.bold, m.name, r.x + 66 * s, cy, 17 * s, r.width - 170 * s, theme.fade(ink, a));
 
     if (m.mode == .survival and dronemissions.bestWave() > 0) {
         var buf: [24]u8 = undefined;
@@ -203,7 +203,7 @@ fn missionRow(m: Map, r: rl.Rectangle, s: f32, a: f32) void {
     for (0..3) |k| {
         const on = k < got;
 
-        star(r.x + r.width - arrow * 2 - 56 * s + @as(f32, @floatFromInt(k)) * 18 * s, cy - 10 * s, 7 * s, theme.fade(if (on) kit.yellow else kit.line, a));
+        star(r.x + r.width - arrow * 2 - 56 * s + @as(f32, @floatFromInt(k)) * 18 * s, cy - 10 * s, 7 * s, theme.fade(if (on) kit.mint else kit.line, a));
     }
 
     theme.iconWeighted(.chevron, r.x + r.width - arrow, cy, @round(18 * s), 2.4 * s, theme.fade(kit.cream, 0.7 * a));

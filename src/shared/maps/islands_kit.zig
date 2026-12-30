@@ -62,6 +62,8 @@ pub const K = enum {
     tank,
     awning,
     crates,
+    steps,
+    rampart,
 };
 
 pub const kit = api.Kit(K);
@@ -128,7 +130,8 @@ pub const table = [_]api.Info{
     .{ .file = "islands/tank.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.200, 0.000, -0.720 }, .max = .{ 1.054, 2.600, 0.670 } },
     .{ .file = "islands/awning.glb", .scale = 1.00, .collide = .none, .group = .ground, .foliage = false, .min = .{ -0.780, 1.870, 0.000 }, .max = .{ 0.780, 2.700, 0.962 } },
     .{ .file = "islands/crates.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.235, 0.000, -0.502 }, .max = .{ 1.373, 0.840, 0.420 } },
+    .{ .file = "islands/steps.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -1.450, -0.300, -3.960 }, .max = .{ 1.450, 3.000, 4.000 } },
+    .{ .file = "islands/rampart.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -2.500, -0.300, -0.600 }, .max = .{ 2.500, 4.100, 0.600 } },
 };
 
-pub const buildings = [_]api.Building{
-};
+pub const buildings = [_]api.Building{};

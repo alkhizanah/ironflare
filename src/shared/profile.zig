@@ -138,12 +138,13 @@ pub const Sort = enum(u8) {
     streak,
     forest_race,
     desert_race,
+    neon_race,
 
     pub const combat = [_]Sort{ .xp, .kills, .kd, .headshots, .playtime, .streak };
 
     pub fn raceMap(s: Sort) ?[:0]const u8 {
         return switch (s) {
-            .forest_race, .desert_race => @tagName(s),
+            .forest_race, .desert_race, .neon_race => @tagName(s),
             else => null,
         };
     }
@@ -172,6 +173,7 @@ pub const Sort = enum(u8) {
             .streak => "Best streak",
             .forest_race => "Forest race",
             .desert_race => "Desert race",
+            .neon_race => "Skyline Circuit",
         };
     }
 
@@ -183,7 +185,7 @@ pub const Sort = enum(u8) {
             .headshots => "headshots",
             .playtime => "seconds",
             .streak => "best_streak",
-            .forest_race, .desert_race => "race_times.ms",
+            .forest_race, .desert_race, .neon_race => "race_times.ms",
         };
     }
 
@@ -195,7 +197,7 @@ pub const Sort = enum(u8) {
             .headshots => "headshots > 0",
             .playtime => "seconds > 0",
             .streak => "best_streak > 0",
-            inline .forest_race, .desert_race => |m| "race_times.map = '" ++ @tagName(m) ++ "'",
+            inline .forest_race, .desert_race, .neon_race => |m| "race_times.map = '" ++ @tagName(m) ++ "'",
         };
     }
 
@@ -203,7 +205,7 @@ pub const Sort = enum(u8) {
         return switch (s) {
             .kd => std.fmt.bufPrint(buf, "{d}.{d:0>2}", .{ value / 100, value % 100 }) catch "",
             .playtime => playtime(buf, value),
-            .forest_race, .desert_race => raceTime(buf, value),
+            .forest_race, .desert_race, .neon_race => raceTime(buf, value),
             else => grouped(buf, value),
         };
     }
@@ -466,6 +468,9 @@ test "sort values format" {
     try std.testing.expectEqualStrings("12,500", Sort.xp.format(&buf, 12500));
     try std.testing.expectEqualStrings("03:07.045", Sort.forest_race.format(&buf, 187045));
     try std.testing.expectEqual(Sort.desert_race, Sort.ofRace("desert_race").?);
+    try std.testing.expectEqual(Sort.neon_race, Sort.ofRace("neon_race").?);
+    try std.testing.expectEqual(Sort.desert_race, Sort.known(7).?);
+    try std.testing.expectEqual(Sort.neon_race, Sort.known(8).?);
     try std.testing.expect(Sort.ofRace("xp") == null);
     try std.testing.expect(Sort.known(200) == null);
     try std.testing.expectEqual(Sort.streak, Sort.known(5).?);

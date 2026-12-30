@@ -424,16 +424,16 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     const island = map();
 
-    ridgeline.look(eye);
-
     const shadow = r.phase == .shadow;
+
+    if (!shadow) ridgeline.look(eye);
+
     const whole = shadow and shade_span >= 2 * island.paint_half;
 
     isletown.draw(r, eye, whole);
 
     if (whole) return drawBake(r);
 
-    const trim = !shadow and (shared.terrain.current == .battle_island or shared.terrain.current == .battle_volcano);
     var selected: [base[level_n]]bool = @splat(false);
     var list: [420]Pick = undefined;
     var n: usize = 0;
@@ -503,7 +503,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         if (n == list.len) continue;
 
         const index = j * across(level) + i;
-        if (trim) selected[base[level] + index] = true;
+        if (!shadow) selected[base[level] + index] = true;
         list[n] = .{ .gap = gap, .node = node, .level = @intCast(level), .index = @intCast(index) };
         n += 1;
     }
@@ -528,7 +528,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         // Preserve the original mesh for shadows, bakes and later LOD choices.
         var mesh = p.node.mesh;
         const level: usize = p.level;
-        if (trim and @import("terrainseams.zig").surrounded(selected[base[level]..base[level + 1]], across(level), p.index)) {
+        if (@import("terrainseams.zig").surrounded(selected[base[level]..base[level + 1]], across(level), p.index)) {
             mesh.triangleCount = cells * cells * 2;
         }
         triangles += @intCast(mesh.triangleCount);
@@ -842,7 +842,7 @@ pub fn peak() f32 {
     return if (std.math.isFinite(high)) high else 0;
 }
 
-pub const Growth = enum(u8) { bare, stony, lawn, wood, worn, straw };
+pub const Growth = enum(u8) { bare, stony, lawn, wood, worn, straw, cinder };
 
 const growth_n = 2048;
 
@@ -904,7 +904,7 @@ fn growing(island: *const battle.Map, c: [3]u8, x: f32, z: f32) Growth {
     const b: f32 = @floatFromInt(c[2]);
     const sat = 1 - @min(r, @min(g, b)) / @max(1, @max(r, @max(g, b)));
 
-    if (sat < 0.17) return .stony;
+    if (sat < 0.17) return if (r + g + b < 262 and island.look.turf != null and island.look.turf.?.cinders) .cinder else .stony;
     const dry_below = if (island.look.turf) |t| t.dry_below else 0.985;
 
     if (g > r * dry_below) return if (island.wooded(x, z) > 0.3) .wood else .lawn;

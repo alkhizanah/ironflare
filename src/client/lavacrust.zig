@@ -73,14 +73,14 @@ const shape =
     \\    float mid = crustMid(q, kind.r);
     \\    highp vec2 run = crustRun(q);
     \\    vec4 still = crustTap(q.yx + vec2(3.7, 9.1), lod);
-    \\    vec4 moving = crustTap(run, lod);
+    \\    vec4 moving = crustTap(run * vec2(1.15, 0.42), lod);
     \\    float broad = textureLod(texture0, run * vec2(0.0171, 0.0113), 3.0).b + 0.6 * textureLod(texture0, run.yx * 0.0331 + 0.31, 3.0).b - 0.8;
     \\    vec4 s = mix(still, moving, mid);
     \\    float bank = smoothstep(0.0, 0.06, kind.r) * (1.0 - smoothstep(0.13, 0.27, kind.r));
     \\    float heap = crustTap(q.yx * 2.3 + 0.37, max(lod + 1.2, 0.0)).r;
     \\    s.r += bank * (heap * 1.14 - 0.46);
     \\    float shear = 1.0 - abs(mid * 2.0 - 1.0);
-    \\    float open = mid * (0.035 + 0.078 * kind.b + 0.18 * kind.g + 0.37 * kind.r * kind.r + broad * (0.36 + 0.20 * kind.b)) + shear * 0.077 + 0.004;
+    \\    float open = mid * (0.27 + 0.20 * kind.b + 0.20 * kind.g + 0.46 * kind.r * kind.r + broad * (0.36 + 0.20 * kind.b)) + shear * 0.077 + 0.004;
     \\    return vec4(s.r, s.g, s.b, max(open, 0.002 + 0.012 * mid));
     \\}
     \\float crustLift(vec4 s, vec3 kind) {
@@ -118,11 +118,12 @@ pub const fs = "#define CRUST_PIXEL\n" ++ shape ++
     \\    vec3 rock = mix(vec3(0.061, 0.061, 0.069), vec3(0.184, 0.165, 0.149), s.b * s.b) * (0.34 + 0.92 * min(s.r, 1.1));
     \\    vec3 c = rock * light * (0.50 + 0.95 * sun) + sunLight.rgb * sheen * 0.19 * (1.1 - 0.52 * s.b) + light * rim * 0.064;
     \\    float deep = 1.0 - smoothstep(0.0, s.a + 0.002, s.g);
-    \\    float hot = (1.0 - solid) * (0.50 + 0.34 * kind.b + 0.22 * kind.g + 0.24 * deep + 0.22 * kind.r) * (0.72 + 0.5 * s.b);
+    \\    float hot = (1.0 - solid) * (0.48 + 0.34 * kind.b + 0.22 * kind.g + 0.24 * deep + 0.22 * kind.r) * (0.72 + 0.5 * s.b);
     \\    hot *= smoothstep(0.0, 0.06, kind.r) * mix(0.62, 1.0, smoothstep(0.10, 0.3, kind.r));
     \\    float halo = exp(-max(s.g - s.a, 0.0) * 15.0) * smoothstep(0.004, 0.05, s.a) * (0.35 + 0.5 * kind.b) * solid;
     \\    vec3 fire = vec3(0.78, 0.048, 0.004) * smoothstep(0.10, 0.53, hot) + vec3(0.22, 0.36, 0.018) * smoothstep(0.45, 0.93, hot) + vec3(0.0, 0.40, 0.23) * smoothstep(0.90, 1.33, hot);
-    \\    c = mix(c, fire, 1.0 - solid) + vec3(0.52, 0.073, 0.008) * halo;
+    \\    fire *= mix(vec3(1.0), vec3(1.16, 0.66, 0.36), smoothstep(90.0, 340.0, dist));
+    \\    c = mix(c, fire, 1.0 - solid) + vec3(0.66, 0.105, 0.010) * halo;
     \\    finalColor = vec4(airFog(clamp(c, 0.0, 1.0), dist), 1.0);
     \\}
 ;
@@ -298,7 +299,7 @@ fn bendAt(arm: usize, run: f32) Bend {
         .side = .{ -dz / long, dx / long },
         .banks = margins(run),
         .steep = smooth(0.16, 0.75, fall),
-        .warm = (1 - 0.72 * smooth(120, 900, run)) * smooth(2, 60, nodes[nodes.len - 1].run - run),
+        .warm = (1 - 0.4 * smooth(300, 1150, run)) * smooth(2, 60, nodes[nodes.len - 1].run - run),
         .roofed = b.roofed and c.roofed,
     };
 }

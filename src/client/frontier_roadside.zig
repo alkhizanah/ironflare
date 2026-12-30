@@ -28,7 +28,7 @@ const pole_wood: Style = .{ .color = .{ 98, 77, 60 }, .layer = planks };
 const post_wood: Style = .{ .color = .{ 122, 102, 81 }, .layer = planks };
 const steel: Style = .{ .color = .{ 128, 130, 126 }, .layer = paint };
 const dark_steel: Style = .{ .color = .{ 62, 62, 60 }, .layer = metal };
-const cast: Style = .{ .color = .{ 164, 158, 146 }, .layer = concrete };
+const cast: Style = .{ .color = .{ 146, 142, 134 }, .layer = concrete };
 const cast_shade: Style = .{ .color = .{ 118, 113, 104 }, .layer = concrete };
 const stone: Style = .{ .color = .{ 176, 168, 152 }, .layer = concrete };
 const oxide: Style = .{ .color = .{ 112, 82, 64 }, .layer = rust };
@@ -985,9 +985,9 @@ fn station(b: *Builder, route: *const Route) void {
 
     use(b, cast, 0.86);
     b.box(f.deck(x, 0, base - 0.12), basis, vec(5.2, 0.2, 8.6));
-    use(b, .{ .color = .{ 172, 56, 36 }, .layer = paint }, 1);
+    use(b, .{ .color = .{ 206, 199, 184 }, .layer = paint }, 1);
     b.box(f.deck(x - s.side * 1.0, 0, base + 5.0), basis, vec(3.6, 0.42, 6.4));
-    use(b, .{ .color = .{ 215, 187, 141 }, .layer = paint }, 1);
+    use(b, .{ .color = .{ 164, 56, 40 }, .layer = paint }, 1);
     b.box(f.deck(x - s.side * 1.0, 0, base + 4.78), basis, vec(3.63, 0.061, 6.43));
     use(b, steel, 0.9);
 
@@ -1035,7 +1035,8 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
     defer b.grime = saved;
     const front: f32 = if (spec.across > 0) -1 else 1;
     const face = f.right.scale(front);
-    const wall: Style = .{ .color = spec.wall, .layer = if (spec.tin) corrugated else 30 };
+    const lime = settings.map_detail == 2 and (!spec.tin or spec.sample == 440);
+    const wall: Style = .{ .color = if (lime) .{ 196, 180, 154 } else spec.wall, .layer = if (lime) plaster else if (spec.tin) corrugated else 30 };
     const At = struct {
         o: Vec3,
         x: Vec3,
@@ -1046,7 +1047,7 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
         }
     };
     const g: At = .{ .o = at, .x = face, .z = f.along };
-    const drop: f32 = 1.6;
+    const drop: f32 = 3.6;
     const slope: f32 = if (spec.tin) h * 0.34 else 0;
 
     for ([_]f32{ -1, 1 }) |s| {
@@ -1077,6 +1078,25 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
         use(b, pole_wood, 1);
 
         for (0..5) |n| b.box(g.p3(hx + 0.15, h - 0.75, hz * (-0.8 + 0.4 * @as(f32, @floatFromInt(n)))), basis, vec(0.3, 0.09, 0.09));
+    }
+
+    if (lime) {
+        for ([_]f32{ -1, 1 }) |s| {
+            const out = f.along.scale(s);
+
+            for ([_]f32{ -0.46, 0.44 }) |k| {
+                const x = hx * k;
+                const z = s * (hz + 0.02);
+
+                b.style = .{ .layer = 10 };
+                b.shadedQuad(.{ g.p3(x - 0.55, 1.25, z), g.p3(x + 0.55, 1.25, z), g.p3(x + 0.55, 2.25, z), g.p3(x - 0.55, 2.25, z) }, @splat(out), .{ .{ 39, 40, 38 }, .{ 39, 40, 38 }, .{ 88, 108, 114 }, .{ 88, 108, 114 } }, out);
+                use(b, timber, 0.9);
+                b.box(g.p3(x, 1.2, s * (hz + 0.06)), basis, vec(0.7, 0.06, 0.1));
+                b.box(g.p3(x, 2.31, s * (hz + 0.05)), basis, vec(0.7, 0.07, 0.08));
+
+                for ([_]f32{ -0.58, 0, 0.58 }) |e| b.box(g.p3(x + e, 1.75, s * (hz + 0.04)), basis, vec(0.045, 0.52, 0.05));
+            }
+        }
     }
 
     for ([_]f32{ -0.58, 0.62 }) |z| {
@@ -1117,8 +1137,29 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
     if (settings.map_detail >= 1) {
         use(b, timber, 0.64);
         for ([_]f32{ -0.60, 0.60 }) |z| b.quad(g.p3(hx + 0.12, 0, z - 0.055), g.p3(hx + 0.12, 0, z + 0.055), g.p3(hx + 0.12, 2.19, z + 0.055), g.p3(hx + 0.12, 2.19, z - 0.055), face);
-        use(b, stone, 0.78);
-        b.box(g.p3(hx + 0.31, 0.06, 0), basis, vec(0.34, 0.105, 0.77));
+        const path = g.p3(hx + 2.2, 0, 0);
+        const rise = @max(0.17, at.y + 0.14 - t.height(path.x, path.z));
+        const count: usize = if (@import("assets.zig").mobile) 1 else @intFromFloat(std.math.clamp(@ceil(rise / 0.225), 1, 10));
+        const riser = rise / @as(f32, @floatFromInt(count));
+        const tread = @min(0.42, 2.2 / @as(f32, @floatFromInt(count)));
+
+        for (0..count) |i| {
+            const k: f32 = @floatFromInt(i);
+            const top = 0.14 - riser * k;
+            const inner = hx + tread * k;
+            const outer = inner + tread;
+            const low = if (i + 1 == count) @min(top - riser, -drop) else top - riser;
+
+            use(b, stone, 0.86 - 0.025 * k);
+            b.quad(g.p3(inner, top, -0.82), g.p3(inner, top, 0.82), g.p3(outer, top, 0.82), g.p3(outer, top, -0.82), up);
+            use(b, stone, 0.68 - 0.019 * k);
+            b.quad(g.p3(outer, low, -0.82), g.p3(outer, low, 0.82), g.p3(outer, top, 0.82), g.p3(outer, top, -0.82), face);
+            for ([_]f32{ -1, 1 }) |side| {
+                const z = side * 0.82;
+
+                b.quad(g.p3(inner, -drop, z), g.p3(outer, -drop, z), g.p3(outer, top, z), g.p3(inner, top, z), f.along.scale(side));
+            }
+        }
     }
     if (settings.map_detail == 2) {
         use(b, oxide, 0.8);
@@ -1131,7 +1172,12 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
     b.quad(g.p3(hx, 2.93, -hz * 0.9), g.p3(hx, 2.93, hz * 0.9), g.p3(hx + 2.3, 2.48, hz * 0.9), g.p3(hx + 2.3, 2.48, -hz * 0.9), up.neg());
     use(b, timber, 0.8);
 
-    for ([_]f32{ -0.88, 0, 0.88 }) |z| stake(b, g.p3(hx + 2.2, -0.4, hz * z), 2.9, 0.07, basis);
+    for ([_]f32{ -0.88, -0.26, 0.88 }) |z| {
+        const top = g.p3(hx + 2.2, 2.5, hz * z);
+        const foot = vec(top.x, @min(at.y - 0.1, t.height(top.x, top.z)), top.z);
+
+        stake(b, foot, top.y - foot.y, 0.07, basis);
+    }
 }
 
 fn brushCell(b: *Builder, gx: i32, gz: i32, cell: f32, near: bool) void {

@@ -10,7 +10,6 @@ pub const Path = slant.Path;
 const Paint = slant.Paint;
 const fade = theme.fade;
 const mix = theme.mix;
-const title_stretch = 1.2;
 
 pub fn at(x: f32, y: f32) Point {
     return .{ .x = x, .y = y };
@@ -76,46 +75,22 @@ pub fn slash(x: f32, top: f32, w: f32, h: f32, lean: f32, color: rl.Color) void 
     shape(&.{ at(x, top), at(x + w, top), at(x + w + lean, top + h), at(x + lean, top + h) }, color);
 }
 
-pub fn accent(x: f32, bottom: f32, s: f32, a: f32) void {
-    slash(x + 21 * s, bottom - 20 * s, 15 * s, 20 * s, -21 * s, fade(mix(kit.navy, kit.yellow, 0.82), a));
-    slash(x + 43 * s, bottom - 20 * s, 9 * s, 20 * s, -20 * s, fade(kit.yellow, a));
-}
-
 pub fn card(r: rl.Rectangle, s: f32, a: f32) void {
-    const left = r.x;
-    const right = r.x + r.width;
-    const bottom = r.y + r.height;
-    const path = chamfer(box(r), @splat(23 * s));
-    const sheen = Paint.down(bottom - 150 * s, bottom - 24 * s, fade(kit.cream, 0), fade(kit.cream, 0.04 * a));
-    const deep = fade(mix(kit.navy, kit.yellow, 0.72), a);
-    const hot = fade(mix(kit.navy, kit.yellow, 0.92), a);
-    const high = bottom - 46 * s;
+    const path = chamfer(box(r), .{ 6 * s, 6 * s, 15 * s, 6 * s });
+    const top = fade(mix(kit.navy, kit.slab, 0.67), 0.91 * a);
+    const base = fade(mix(kit.navy, kit.dusk, 0.7), 0.95 * a);
 
-    slant.fill(path, .solid(fade(kit.navy, 0.94 * a)));
-
-    for ([_]f32{ 8, 135 }, [_]f32{ 88, 104 }) |x, w| {
-        slant.fill(Path.from(&.{ at(left + (x + 126) * s, bottom - 150 * s), at(left + (x + w + 126) * s, bottom - 150 * s), at(left + (x + w) * s, bottom - 24 * s), at(left + x * s, bottom - 24 * s) }), sheen);
-    }
-
-    slant.fill(Path.from(&.{ at(right - 355 * s, bottom - 150 * s), at(right - 8 * s, bottom - 150 * s), at(right - 135 * s, bottom - 24 * s), at(right - 480 * s, bottom - 24 * s) }), sheen);
-
-    slash(left + 16 * s, high, 33 * s, 32 * s, 30 * s, deep);
-    slash(left + 57 * s, high, 18 * s, 32 * s, 31 * s, hot);
-    slash(right - 78 * s, high, 33 * s, 32 * s, -32 * s, hot);
-    slash(right - 35 * s, high, 17 * s, 32 * s, -33 * s, hot);
-
-    outline(path, @max(1, 1.5 * s), fade(kit.muted, 0.64 * a));
+    slant.fillConvex(path, Paint.down(r.y, r.y + r.height, top, base));
 }
 
 pub fn title(x: f32, cy: f32, s: f32, name: [:0]const u8, a: f32) f32 {
-    const cap = 34 * s;
-    const size = cap / theme.capRatio(theme.body);
-    const wide = theme.measure(theme.body, name, size) * title_stretch;
+    const cap = 31 * s;
+    const room = width(theme.body, name, 34 * s) * 1.2 + 45 * s;
+    const wide = @min(width(theme.heavy, name, cap), room);
 
-    slant.wide(theme.body, name, x, cy, size, title_stretch, 0.2, fade(kit.cream, a));
-    accent(x + wide + 13 * s, cy + 17 * s, s, a);
+    text(theme.heavy, name, x, cy, cap, room, fade(kit.cream, a));
 
-    return x + wide + 65 * s;
+    return x + wide + 20 * s;
 }
 
 pub const Chrome = struct {
@@ -165,11 +140,7 @@ pub fn headTab(c: Chrome, count: usize, i: usize, w: f32) rl.Rectangle {
 }
 
 pub fn dialog(r: rl.Rectangle, s: f32, a: f32) void {
-    const right = r.x + r.width;
-
     card(r, s, a);
-
-    for ([_]f32{ 118, 74 }) |in| slash(right - in * s, r.y + 3 * s, 30 * s, 24 * s, -22 * s, fade(kit.yellow, a));
 }
 
 pub fn scale() f32 {
@@ -224,50 +195,43 @@ pub const Slim = struct {
     list: bool = false,
 };
 
+pub fn controlPath(r: rl.Rectangle, s: f32, active: bool) Path {
+    const corner = @min(4 * s, @min(r.width, r.height) * 0.1);
+    const cutback = if (active) @min(14 * s, @min(r.width, r.height) * 0.3) else corner;
+
+    return chamfer(box(r), .{ corner, corner, cutback, corner });
+}
+
+pub fn controlFace(r: rl.Rectangle, s: f32, active: bool, hover: bool, a: f32) void {
+    const base = if (active) kit.flare else kit.raised;
+    const lit = mix(base, kit.cream, if (hover) 0.15 else 0);
+
+    slant.fillConvex(controlPath(r, s, active), .solid(fade(lit, a)));
+}
+
 pub fn slim(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Slim, a: f32) void {
-    const lean = 16 * s;
-    const path = chamfer(leaning(r, lean), @splat(6 * s));
-    const base = if (o.primary) kit.yellow else mix(kit.navy, kit.cream, 0.065);
     const cy = r.y + r.height / 2;
-    const bottom = r.y + r.height;
-    const end = r.x + r.width;
-    const color = fade(if (o.primary) kit.navy else kit.cream, a);
+    const color = fade(if (o.primary) kit.dusk else kit.cream, a);
     const cap = 18 * s;
-
-    slant.fill(path, .solid(fade(mix(base, kit.cream, if (o.hover) 0.13 else 0), a)));
-
-    if (o.primary) {
-        if (o.list) {
-            const edge = if (o.key.len > 0) end - 46 * s - keyWidth(o.key, s) else end - 36 * s;
-
-            for ([_]f32{ 50, 34, 18 }) |in| slash(edge - in * s, cy - 13 * s, 7 * s, 26 * s, -11 * s, fade(mix(kit.yellow, kit.navy, 0.34), a));
-        }
-    } else {
-        const rise = 20 * s;
-        const run = lean * rise / r.height;
-        const foot = end - lean - 5 * s;
-
-        shape(&.{ at(foot - 12 * s + run, bottom - rise - 2 * s), at(foot - 3 * s + run, bottom - rise - 2 * s), at(foot - 3 * s, bottom - 2 * s), at(foot - 12 * s, bottom - 2 * s) }, fade(kit.yellow, a));
-        outline(path, 2 * s, fade(mix(kit.navy, kit.cream, 0.5), a));
-    }
-
-    if (o.focus) outline(path, 3.5 * s, fade(kit.yellow, a));
-
     const mark: f32 = if (o.icon != null) 42 * s else 0;
     const chip_w: f32 = if (o.key.len > 0) keyWidth(o.key, s) else 0;
     const side: f32 = if (o.key.len > 0) chip_w + 14 * s else 0;
-    const room = r.width - mark - side - (if (o.list) @as(f32, 82) else 44) * s;
-    const word = @min(slantedWidth(theme.bold, label, cap), room);
-    const x = if (o.list) r.x + 34 * s else r.x + (r.width - mark - word - side) / 2;
+    const pad = if (o.list) 24 * s else 16 * s;
+    const room = r.width - mark - side - 2 * pad;
+    const word = @min(width(theme.bold, label, cap), room);
+    const x = if (o.list) r.x + pad else r.x + (r.width - mark - word - side) / 2;
 
+    controlFace(r, s, o.primary, o.hover, a);
+
+    if (o.focus) outline(controlPath(r, s, o.primary), @max(1, 2.5 * s), fade(if (o.primary) kit.cream else kit.flare, a));
     if (o.icon) |i| theme.iconWeighted(i, x + 14 * s, cy, @round(28 * s), 3 * s, color);
 
-    slanted(theme.bold, label, x + mark, cy, cap, room, color);
+    text(theme.bold, label, x + mark, cy, cap, room, color);
 
     if (o.key.len > 0) {
-        const kx = if (o.list) end - 38 * s - chip_w else x + mark + word + 14 * s;
+        const kx = if (o.list) r.x + r.width - pad - chip_w else x + mark + word + 14 * s;
 
-        _ = keyChip(kx, cy, s, o.key, if (o.primary) mix(kit.yellow, kit.navy, 0.5) else kit.line, a);
+        _ = keyChip(kx, cy, s, o.key, if (o.primary) kit.dusk else kit.navy, a);
     }
 }
 
@@ -351,7 +315,7 @@ pub fn slimWidth(s: f32, items: []const SlimItem) f32 {
 }
 
 pub fn slimGap(s: f32) f32 {
-    return @round(2 * unit() - 16 * s);
+    return @max(1, @round(9 * s));
 }
 
 pub fn slimRow(comptime n: usize, cx: f32, y: f32, s: f32, w: f32, h: f32) [n]rl.Rectangle {
@@ -435,8 +399,8 @@ pub fn button(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Button, a: f32) v
 }
 
 pub fn iconButton(r: rl.Rectangle, s: f32, icon: theme.Icon, hover: bool, a: f32) void {
-    framed(r, 10 * s, 2.2 * s, fade(kit.cream, a), fade(mix(kit.navy, kit.cream, if (hover) 0.14 else 0), a));
-    theme.iconWeighted(icon, r.x + r.width / 2, r.y + r.height / 2, @round(44 * s), 4.8 * s, fade(kit.cream, a));
+    controlFace(r, s, false, hover, a);
+    theme.iconWeighted(icon, r.x + r.width / 2, r.y + r.height / 2, @round(34 * s), 3.6 * s, fade(kit.cream, a));
 }
 
 pub const Tab = struct {
@@ -451,29 +415,14 @@ pub fn tabWidth(s: f32, name: [:0]const u8, icon: bool) f32 {
 }
 
 pub fn tab(r: rl.Rectangle, s: f32, name: [:0]const u8, o: Tab, a: f32) void {
-    const path = chamfer(leaning(r, 16 * s), @splat(6 * s));
-    const inner = if (o.on) mix(kit.navy, kit.yellow, 0.18) else mix(kit.navy, kit.cream, if (o.hover) 0.13 else 0.065);
-    const edge = if (o.on) kit.yellow else mix(kit.navy, kit.line, 0.9);
-
-    slant.fill(path, .solid(fade(inner, a)));
-
-    if (o.on) {
-        const bottom = r.y + r.height;
-        const split = r.x + r.width * 0.55;
-        const thick = 5 * s;
-
-        shape(&.{ at(split, r.y + s), at(r.x + r.width - 5 * s, r.y + s), at(r.x + r.width - 7 * s, r.y + thick), at(split + 7 * s, r.y + thick) }, fade(kit.yellow, a));
-        shape(&.{ at(r.x + 3 * s, bottom - thick), at(split - 7 * s, bottom - thick), at(split, bottom - s), at(r.x + 5 * s, bottom - s) }, fade(kit.yellow, a));
-    }
-
-    outline(path, 2.2 * s, fade(edge, a));
+    controlFace(r, s, o.on, o.hover, a);
 
     const k = s * o.fit;
     const cy = r.y + r.height / 2;
     const mark: f32 = if (o.icon != null) 50 * k else 0;
     const word = @min(width(theme.bold, name, 18 * k), r.width - mark - 20 * s);
     const x = r.x + (r.width - mark - word) / 2;
-    const color = fade(kit.cream, a);
+    const color = fade(if (o.on) kit.dusk else if (o.hover) kit.cream else kit.muted, a);
 
     if (o.icon) |i| theme.iconWeighted(i, x + 18 * k, cy, @round(36 * k), 2.6 * k, color);
 
@@ -485,49 +434,18 @@ pub fn divider(x: f32, cy: f32, h: f32, s: f32, a: f32) void {
 }
 
 pub fn rule(x: f32, end: f32, y: f32, s: f32, a: f32) void {
-    slash(x + 31 * s, y - 3 * s, 84 * s, 4 * s, -7 * s, fade(mix(kit.navy, kit.yellow, 0.7), a));
-    shape(&.{ at(x, y), at(end, y), at(end - 4 * s, y + 3 * s), at(x, y + 3 * s) }, fade(kit.yellow, a));
-    slash(x + 7 * s, y + 2 * s, 106 * s, 5.5 * s, -8 * s, fade(mix(kit.navy, kit.yellow, 0.88), a));
+    kit.fill(.{ .x = x, .y = y, .width = end - x, .height = @max(1, 1.5 * s) }, kit.muted, 0.32 * a);
 }
 
 pub fn stripe(r: rl.Rectangle, s: f32, a: f32) void {
-    slant.fill(chamfer(box(r), .{ 12 * s, 4 * s, 18 * s, 4 * s }), .solid(fade(kit.cream, 0.037 * a)));
+    slant.fillConvex(controlPath(r, s, false), .solid(fade(kit.cream, 0.055 * a)));
 }
 
 pub fn selected(r: rl.Rectangle, s: f32, a: f32) void {
-    const x0 = r.x;
-    const x1 = r.x + r.width;
-    const y0 = r.y;
-    const y1 = r.y + r.height;
-    const cy = y0 + r.height / 2;
-    const upper = x0 + r.width * 0.51;
-    const lower = x0 + r.width * 0.43;
-    const right = [_]Point{
-        at(x1 - 13 * s, y0),
-        at(x1 - s, y0 + 11 * s),
-        at(x1 - 6 * s, cy - 8 * s),
-        at(x1 - 14 * s, cy + s),
-        at(x1 - 6 * s, cy + 7 * s),
-        at(x1 - 11 * s, y1 - 12 * s),
-        at(x1 - 22 * s, y1),
-    };
-    const left = [_]Point{
-        at(x0 + 10 * s, y1),
-        at(x0, y1 - 8 * s),
-        at(x0 + 3 * s, cy + 7 * s),
-        at(x0 + 8 * s, cy),
-        at(x0 + 3 * s, cy - 3 * s),
-        at(x0 + 7 * s, y0 + 10 * s),
-        at(x0 + 17 * s, y0),
-    };
-    const warm = [_]Point{ at(upper, y0), at(lower, y1) } ++ left;
-    const cool = right ++ [_]Point{ at(lower, y1), at(upper, y0) };
-    const whole = right ++ left;
+    const path = controlPath(r, s, true);
 
-    shape(&warm, fade(mix(mix(kit.navy, kit.yellow, 0.18), kit.cream, 0.035), a));
-    shape(&cool, fade(mix(mix(kit.navy, kit.yellow, 0.06), kit.cream, 0.015), a));
-    shape(&.{ at(x0 + 10 * s, y1 - 4.5 * s), at(lower + 3 * s, y1 - 4.5 * s), at(lower, y1 - s), at(x0 + 10 * s, y1 - s) }, fade(kit.yellow, a));
-    outline(Path.from(&whole), 3 * s, fade(kit.yellow, a));
+    slant.fillConvex(path, .solid(fade(kit.raised, a)));
+    outline(path, @max(1, 2.5 * s), fade(kit.flare, a));
 }
 
 pub fn arrow(cx: f32, cy: f32, s: f32, forward: bool, hover: bool, a: f32) void {

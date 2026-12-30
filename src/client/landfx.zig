@@ -23,6 +23,7 @@ var dip_was: f32 = 0;
 var dip_speed: f32 = 0;
 
 pub fn reset() void {
+    @import("roost.zig").clear();
     seen = @splat(.{});
     dip_now = 0;
     dip_was = 0;

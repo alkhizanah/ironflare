@@ -21,6 +21,7 @@ const V = @Vector(3, f32);
 pub const Source = struct {
     model: rl.Model,
     values: []u8,
+    soft: bool = false,
     points: []V = &.{},
     normals: []V = &.{},
     keys: []u64 = &.{},
@@ -70,7 +71,7 @@ pub fn source(model: rl.Model, path: []const u8) ?Source {
         return null;
     }
 
-    return .{ .model = model, .values = values };
+    return .{ .model = model, .values = values, .soft = painted(path) };
 }
 
 pub fn shade(model: rl.Model, src: *const Source) void {
@@ -79,7 +80,7 @@ pub fn shade(model: rl.Model, src: *const Source) void {
     for (meshes(model)) |m| {
         const n: usize = @intCast(m.vertexCount);
 
-        for (0..n) |i| paint(m, i, src.values[at + i]);
+        for (0..n) |i| paint(m, i, src.values[at + i], src.soft);
 
         rl.UpdateMeshBuffer(m, 3, m.colors, @intCast(n * 4), 0);
         at += n;
@@ -119,18 +120,22 @@ pub fn transfer(model: rl.Model, base: ?*Source, path: []const u8) void {
         if (baking) |dir| save(std.mem.sliceTo(dir, 0), ao_path, values);
     }
 
-    shade(model, &.{ .model = model, .values = values });
+    shade(model, &.{ .model = model, .values = values, .soft = painted(path) });
 }
 
-fn paint(m: rl.Mesh, i: usize, value: u8) void {
+fn painted(path: []const u8) bool {
+    return std.mem.indexOf(u8, path, ".hd.") != null or std.mem.indexOf(u8, path, ".ph.") != null;
+}
+
+fn paint(m: rl.Mesh, i: usize, value: u8, soft: bool) void {
     const vis = @as(f32, @floatFromInt(value >> 4)) / 15;
     const lum = (@as(f32, @floatFromInt(m.colors[i * 4])) + @as(f32, @floatFromInt(m.colors[i * 4 + 1])) + @as(f32, @floatFromInt(m.colors[i * 4 + 2]))) / 765;
-    const grime = @as(f32, @floatFromInt(value & 15)) / 15 * grime_strength * (1 - 0.5 * lum);
-    const k = 1 - strength * (1 - vis);
+    const grime = @as(f32, @floatFromInt(value & 15)) / 15 * @as(f32, if (soft) 0.12 else grime_strength) * (1 - 0.5 * lum);
+    const k = 1 - @as(f32, if (soft) 0.3 else strength) * (1 - vis);
 
     for (0..3) |c| {
         const dirt = 1 + (grime_tint[c] - 1) * grime;
-        const v = @as(f32, @floatFromInt(m.colors[i * 4 + c])) * @max(k * dirt, floor);
+        const v = @as(f32, @floatFromInt(m.colors[i * 4 + c])) * @max(k * dirt, @as(f32, if (soft) 0.74 else floor));
 
         m.colors[i * 4 + c] = @intFromFloat(@round(@min(v, 255)));
     }

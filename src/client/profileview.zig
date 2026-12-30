@@ -186,8 +186,8 @@ fn paintBehind() void {
     const wide = r.width * 0.27;
     const lean = r.width * 0.56;
 
-    frame.slash(r.x + r.width * 0.62, r.y, wide, r.height, -lean, theme.mix(kit.navy, kit.yellow, 0.62));
-    frame.slash(r.x + r.width * 0.95, r.y + r.height * 0.2, 14 * s, foot - r.y - r.height * 0.2, -lean * 0.8, theme.mix(kit.navy, kit.yellow, 0.34));
+    frame.slash(r.x + r.width * 0.62, r.y, wide, r.height, -lean, theme.mix(kit.navy, kit.flare, 0.55));
+    frame.slash(r.x + r.width * 0.95, r.y + r.height * 0.2, 14 * s, foot - r.y - r.height * 0.2, -lean * 0.8, theme.mix(kit.navy, kit.flare, 0.28));
     frame.slash(r.x + r.width * 0.34, r.y, r.width * 0.16, r.height, -lean, face(0.045));
 }
 
@@ -509,9 +509,9 @@ fn partPanel(v: View, h: Shell, r: rl.Rectangle, p: usize, a: f32) void {
     const drop_hit = kit.hit(box);
     const lit = open_part == p or kit.hovering(drop_hit) or (focused and cur_col == 0);
 
-    plate(r, .{ 14 * s, 5 * s, 14 * s, 5 * s }, face(0.04), if (focused) kit.yellow else face(0.12), if (focused) 3 * s else 1.5 * s, a);
-    frame.text(theme.body, soldier.part_names[p], r.x + 24 * s, mid, 19 * s, box.x - r.x - 36 * s, theme.fade(if (focused) kit.yellow else kit.cream, a));
-    plate(box, @splat(8 * s), face(if (lit) 0.1 else 0.02), if (open_part == p or (focused and cur_col == 0)) kit.yellow else face(0.22), 1.5 * s, a);
+    plate(r, .{ 14 * s, 5 * s, 14 * s, 5 * s }, face(0.04), if (focused) kit.flare else face(0.12), if (focused) 3 * s else 1.5 * s, a);
+    frame.text(theme.body, soldier.part_names[p], r.x + 24 * s, mid, 19 * s, box.x - r.x - 36 * s, theme.fade(if (focused) kit.mint else kit.cream, a));
+    plate(box, @splat(8 * s), face(if (lit) 0.1 else 0.02), if (open_part == p or (focused and cur_col == 0)) kit.flare else face(0.22), 1.5 * s, a);
     frame.text(theme.bold, shadeName(chosen), box.x + 18 * s, mid, 17 * s, box.width - 64 * s, theme.fade(kit.cream, a));
     theme.icon(.down, box.x + box.width - 26 * s, mid, @round(28 * s), theme.fade(kit.cream, a));
 
@@ -540,7 +540,7 @@ fn partPanel(v: View, h: Shell, r: rl.Rectangle, p: usize, a: f32) void {
             pickSwatch(p, @intCast(k));
         }
 
-        if (chosen == k) frame.cut(theme.grow(tile, 4.5 * s), 9 * s, theme.fade(kit.yellow, a));
+        if (chosen == k) frame.cut(theme.grow(tile, 4.5 * s), 9 * s, theme.fade(kit.flare, a));
         if (chosen == k) frame.cut(theme.grow(tile, 1.5 * s), 7 * s, theme.fade(kit.navy, a));
 
         plate(tile, @splat(6 * s), shadeColor(k), face(0.28), 1.5 * s, a);
@@ -569,7 +569,7 @@ fn shadeList(h: Shell) void {
         const tile = rect(item.x + 16 * s, mid - 15 * s, 30 * s, 30 * s);
         const hover = kit.hovering(item);
 
-        if (chosen == k or hover) plate(theme.grow(item, -3 * s), @splat(8 * s), face(0.13), if (chosen == k) kit.yellow else face(0.22), 2 * s, 1);
+        if (chosen == k or hover) plate(theme.grow(item, -3 * s), @splat(8 * s), face(0.13), if (chosen == k) kit.flare else face(0.22), 2 * s, 1);
 
         if (k == 0) {
             plate(tile, @splat(6 * s), face(0.02), face(0.4), 1.5 * s, 1);
@@ -601,7 +601,7 @@ fn operators(v: View, h: Shell) void {
     const covered = if (open_part) |p| theme.pointer.over(listRect(h, p)) else false;
     const inside = theme.pointer.over(strip) and !covered;
 
-    frame.text(theme.body, "Operator", strip.x, strip.y - 22 * s + e.dy, 15 * s, strip.width, theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.muted, e.a));
+    frame.text(theme.body, "Operator", strip.x, strip.y - 22 * s + e.dy, 15 * s, strip.width, theme.fade(if (rowFocused(v, operator_row)) kit.flare else kit.muted, e.a));
 
     if (follow) {
         const at = (w + gap) * @as(f32, @floatFromInt(settings.character));
@@ -667,8 +667,8 @@ fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
     const lean = 16 * s;
     const path = frame.chamfer(frame.leaning(r, lean), @splat(9 * s));
     const hover = kit.hovering(r);
-    const inner = if (on) theme.mix(kit.navy, kit.yellow, 0.2) else face(if (hover) 0.1 else 0.045);
-    const edge = if (!on) face(0.16) else if (rowFocused(v, operator_row)) theme.mix(kit.yellow, kit.cream, 0.2) else kit.yellow;
+    const inner = if (on) theme.mix(kit.navy, kit.flare, 0.2) else face(if (hover) 0.1 else 0.045);
+    const edge = if (!on) face(0.16) else if (rowFocused(v, operator_row)) theme.mix(kit.flare, kit.cream, 0.2) else kit.flare;
     const cx = r.x + r.width / 2;
     const room = r.width - lean - 20 * s;
 
@@ -678,7 +678,7 @@ fn operatorCard(v: View, h: Shell, r: rl.Rectangle, i: usize, a: f32) void {
         const right = r.x + r.width;
         const foot = r.y + r.height;
 
-        frame.shape(&.{ frame.at(right - lean + 1 * s, foot - 32 * s), frame.at(right - lean - 9 * s, foot - 4 * s), frame.at(right - lean - 34 * s, foot - 4 * s) }, theme.fade(kit.yellow, a));
+        frame.shape(&.{ frame.at(right - lean + 1 * s, foot - 32 * s), frame.at(right - lean - 9 * s, foot - 4 * s), frame.at(right - lean - 34 * s, foot - 4 * s) }, theme.fade(kit.flare, a));
     }
 
     frame.outline(path, if (on) 3.5 * s else 1.5 * s, theme.fade(edge, a));
@@ -711,9 +711,9 @@ fn exitRect(h: Shell) rl.Rectangle {
 
 fn choiceButton(h: Shell, key: u32, r: rl.Rectangle, label: [:0]const u8, icon: ?theme.Icon, solid: bool, focused: bool, a: f32) bool {
     const click = theme.press(key, kit.hit(r));
-    const edge = if (focused) kit.yellow else if (solid) theme.mix(kit.yellow, kit.cream, 0.25) else kit.cream;
+    const edge = if (focused) kit.flare else if (solid) theme.mix(kit.flare, kit.cream, 0.25) else kit.cream;
 
-    frame.button(r, h.s, label, .{ .icon = icon, .face = if (solid) kit.yellow else kit.navy, .ink = if (solid) kit.navy else kit.cream, .edge = edge, .cap = 19, .hover = kit.hovering(kit.hit(r)) }, a);
+    frame.button(r, h.s, label, .{ .icon = icon, .face = if (solid) kit.flare else kit.navy, .ink = if (solid) kit.dusk else kit.cream, .edge = edge, .cap = 19, .hover = kit.hovering(kit.hit(r)) }, a);
 
     return click;
 }
@@ -783,7 +783,7 @@ pub fn tier(level: u32) rl.Color {
 
     if (level < 25) return theme.silver;
 
-    if (level < 50) return kit.yellow;
+    if (level < 50) return kit.mint;
 
     return kit.red;
 }
@@ -800,9 +800,9 @@ fn headlines() [3]kit.Stat {
     var g: [2][24]u8 = undefined;
 
     return .{
-        .{ .label = "Kills", .value = z(5, "{s}", .{stats.grouped(&g[0], t.kills)}), .icon = .crosshair, .color = kit.yellow },
+        .{ .label = "Kills", .value = z(5, "{s}", .{stats.grouped(&g[0], t.kills)}), .icon = .crosshair, .color = kit.mint },
         .{ .label = "K/D ratio", .value = z(6, "{d:.2}", .{t.kdr()}), .icon = .ratio, .color = kit.cream },
-        .{ .label = "Headshots", .value = z(7, "{s}", .{stats.grouped(&g[1], t.headshots)}), .icon = .target, .color = kit.yellow },
+        .{ .label = "Headshots", .value = z(7, "{s}", .{stats.grouped(&g[1], t.headshots)}), .icon = .target, .color = kit.mint },
     };
 }
 
@@ -815,10 +815,10 @@ fn details() [8]kit.Stat {
     return .{
         .{ .label = "Deaths", .value = z(8, "{s}", .{stats.grouped(&g[0], t.deaths)}), .icon = .heart, .color = kit.red },
         .{ .label = "Matches", .value = z(9, "{s}", .{stats.grouped(&g[1], t.matches)}), .icon = .flag, .color = kit.cream },
-        .{ .label = "Playtime", .value = z(10, "{s}", .{stats.playtime(&g[2], t.seconds)}), .icon = .clock, .color = kit.yellow },
-        .{ .label = "Best streak", .value = z(11, "{d}", .{t.best_streak}), .icon = .flame, .color = kit.yellow },
-        .{ .label = "Headshot rate", .value = z(12, "{d}%", .{rate}), .icon = .target, .color = kit.yellow },
-        .{ .label = "Total XP", .value = z(13, "{s}", .{stats.grouped(&g[3], t.xp())}), .icon = .star, .color = kit.yellow },
+        .{ .label = "Playtime", .value = z(10, "{s}", .{stats.playtime(&g[2], t.seconds)}), .icon = .clock, .color = kit.mint },
+        .{ .label = "Best streak", .value = z(11, "{d}", .{t.best_streak}), .icon = .flame, .color = kit.mint },
+        .{ .label = "Headshot rate", .value = z(12, "{d}%", .{rate}), .icon = .target, .color = kit.mint },
+        .{ .label = "Total XP", .value = z(13, "{s}", .{stats.grouped(&g[3], t.xp())}), .icon = .star, .color = kit.mint },
         .{ .label = "Logins", .value = z(14, "{s}", .{stats.grouped(&g[0], t.logins)}), .icon = .join, .color = kit.cream },
         .{ .label = "Last login", .value = z(15, "{s}", .{stats.ago(&g[4], c.now, t.last_login)}), .icon = .calendar, .color = kit.cream },
     };
@@ -863,9 +863,9 @@ fn avatar(h: Shell, r: rl.Rectangle, a: f32) void {
     const mark = 42 * s;
     const edit = rect(tile.x + tile.width - mark + 6 * s, tile.y + tile.height - mark + 6 * s, mark, mark);
 
-    plate(tile, @splat(12 * s), face(0.1), if (lit) kit.yellow else face(0.24), if (focused) 4 * s else 2 * s, a);
+    plate(tile, @splat(12 * s), face(0.1), if (lit) kit.flare else face(0.24), if (focused) 4 * s else 2 * s, a);
     portrait.draw(settings.portrait, theme.grow(tile, -7 * s), a);
-    plate(edit, @splat(8 * s), if (lit) face(0.14) else kit.navy, if (lit) kit.yellow else kit.cream, 2 * s, a);
+    plate(edit, @splat(8 * s), if (lit) face(0.14) else kit.navy, if (lit) kit.flare else kit.cream, 2 * s, a);
     theme.iconWeighted(.pencil, edit.x + edit.width / 2, edit.y + edit.height / 2, @round(28 * s), 2.8 * s, theme.fade(kit.cream, a));
 
     if (feel.click) portrait.show();
@@ -903,8 +903,8 @@ fn banner(h: Shell, r: rl.Rectangle, a: f32) void {
         const cap = 17 * s;
         const w = @round(frame.width(theme.bold, rank, cap)) + 30 * s;
 
-        frame.cut(rect(tx, chip_y, w, chip_h), 7 * s, theme.fade(kit.yellow, a));
-        frame.centred(theme.bold, rank, tx + w / 2, mid, cap, w, theme.fade(kit.navy, a));
+        frame.cut(rect(tx, chip_y, w, chip_h), 7 * s, theme.fade(kit.mint, a));
+        frame.centred(theme.bold, rank, tx + w / 2, mid, cap, w, theme.fade(kit.dusk, a));
         jx += w + 20 * s;
     }
 
@@ -918,7 +918,7 @@ fn banner(h: Shell, r: rl.Rectangle, a: f32) void {
     const bar = rect(tx, chip_y + chip_h + spread, room, bar_h);
 
     kit.pill(bar, face(0.16), a);
-    kit.pill(rect(bar.x, bar.y, @round(room * prog.fraction()), bar_h), kit.yellow, a);
+    kit.pill(rect(bar.x, bar.y, @round(room * prog.fraction()), bar_h), kit.mint, a);
 }
 
 fn headline(h: Shell, r: rl.Rectangle, item: kit.Stat, a: f32) void {

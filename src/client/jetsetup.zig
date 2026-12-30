@@ -40,15 +40,15 @@ fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {
 }
 
 fn jetCard(i: usize, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) void {
-    const path = frame.chamfer(frame.box(r), @splat(10 * s));
+    const path = frame.controlPath(r, s, on);
     const lift: f32 = if (on) 0.1 else if (hover) 0.05 else 0;
-    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift);
+    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.flare, lift);
     const pad = 8 * s;
 
-    slant.fill(path, .solid(theme.fade(face, a)));
+    slant.fillConvex(path, .solid(theme.fade(face, a)));
     jetpics.draw(i, .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - pad * 2, .height = r.height - pad - 30 * s }, a);
-    frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, theme.fade(if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a));
-    frame.centred(theme.bold, air.specs[i].name, r.x + r.width / 2, r.y + r.height - 17 * s, 16 * s, r.width - 12 * s, theme.fade(if (on) kit.yellow else kit.cream, a));
+    if (on) frame.outline(path, @max(2, 3 * s), theme.fade(kit.flare, a));
+    frame.centred(theme.bold, air.specs[i].name, r.x + r.width / 2, r.y + r.height - 17 * s, 16 * s, r.width - 12 * s, theme.fade(if (on) kit.mint else kit.cream, a));
 }
 
 fn figure(x: f32, cy: f32, w: f32, s: f32, name: [:0]const u8, value: [:0]const u8, part: f32, a: f32) void {

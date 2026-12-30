@@ -686,41 +686,39 @@ fn slopeAt(x: f32, z: f32, h: f32, gx: f32, gz: f32, grad: f32, high: f32) Slope
     return .{ .snow = snow, .rock = mix3(rock, ribs, sheet), .bare = @max(wall * (1 - pocket), sheet) };
 }
 
+fn ridgeLine(x: f32, z: f32, sharp: f32) f32 {
+    return @max(1 - @abs(t.fbm(x, z) - 0.47) * sharp, 0);
+}
+
 pub fn crag(x: f32, z: f32) f32 {
     const rim_at = rimEdge(x, z);
 
-    if (rim_at < def.play + 5) return 0;
+    if (rim_at < def.play + 6) return 0;
 
-    const h = t.height(x, z);
-    const gx = (t.height(x + 3, z) - t.height(x - 3, z)) / 6;
-    const gz = (t.height(x, z + 3) - t.height(x, z - 3)) / 6;
-    const grad = @sqrt(gx * gx + gz * gz);
-    const high = t.smooth(def.play + 6, def.play + 14, rim_at);
-    const climb = t.smooth(0.45, 1.3, grad) * high;
-
-    if (climb <= 0) return 0;
-
+    const high = t.smooth(def.play + 6, def.play + 15, rim_at);
     const out = @max(@abs(x), @abs(z));
-    const reach = 1 + 5 / @max(out, 1);
-    const crest = 1 - t.smooth(0.25, 0.75, (t.height(x * reach, z * reach) - h) / 5);
-    const cap = @max(t.smooth(def.half - 5, def.half - 1.5, out), crest);
-    const a = rimRun(x, z);
-    const wobble = t.fbm(x * 0.22 + 3, z * 0.22 - 9) - 0.47;
-    const block = cells(a * 0.15 + wobble * 0.8, h * 0.062 + wobble * 0.5 + 4);
-    const chunk = cells(a * 0.42 + wobble * 1.2 + 9, h * 0.17 + wobble - 3);
-    const grit = t.fbm(a * 1.3, h * 1.1 + 5) - 0.47;
-    const cluster = t.fbm(x * 0.027 + 11, z * 0.027 - 5) - 0.47 + 0.09 * bell(x, 15, 26) * t.smooth(90, 98, z);
-    const mass = 0.58 + cluster * 2.9 + climb * 0.55 * (1 - cap) + (block.id - 0.5) * 0.34 + (chunk.id - 0.5) * 0.24 + @min(block.gap, 0.4) * 0.35;
-    const fall = iceDome(x, z) * t.smooth(82, 88, z) * t.smooth(0.55, 0.78, grad);
-    const stone = t.smooth(0.62, 0.92, mass) * t.smooth(0.1, 0.4, climb) * (1 - fall);
-    const big = t.smooth(0.0, 0.3, block.gap);
-    const small = t.smooth(0.0, 0.24, chunk.gap);
-    const face = big * (1.0 + (block.id - 0.5) * 2.4 + block.u * 1.5 - block.v * 0.8) + small * (0.5 + (chunk.id - 0.5) * 1.3 + chunk.u * 0.8) + grit * 0.7 - 0.5;
-    const rib = cells(x * 0.62 + (t.fbm(x * 0.4, h * 0.16) - 0.47) * 1.6, h * 0.075 + 2);
-    const ice = t.smooth(0.0, 0.4, rib.gap) * (0.9 + rib.id) + t.fbm(x * 1.1 + 2, h * 0.5 - 5) * 0.5 - 0.6;
-    const drift = (folds(x, z) - folds(x + 5, z + 5)) * 0.5;
+    const far = std.math.atan2(z, x) * 95;
+    const a = far + (t.fbm(x * 0.045 + 2, z * 0.045 - 6) - 0.47) * 19;
+    const h = t.height(x, z);
+    const west = t.smooth(-81, -88, x) * (0.75 * t.smooth(-62, -46, z) * t.smooth(-14, -30, z) + t.smooth(-12, 2, z) * t.smooth(44, 26, z));
+    const loft_at = t.smooth(def.play + 9, def.play + 32, rim_at);
+    const peak = ridgeLine(a * 0.021 + 7, 0.4 + out * 0.008, 5);
+    const tooth = ridgeLine(a * 0.062 - 3, out * 0.026 + 5, 4.4);
+    const nick = ridgeLine(a * 0.21 + 9, out * 0.07, 4);
+    const lifted = loft_at * (9 * peak * @sqrt(peak) + 5.5 * tooth + 0.8 * nick) + west * (17 + 4 * tooth);
+    const total = h + lifted;
+    const warp = (t.fbm(a * 0.06 + 4, out * 0.06 - 8) - 0.47) * 24;
+    const band: f32 = 5.6;
+    const at = (total + warp) / band;
+    const part = at - @floor(at);
+    const stepped = (@floor(at) + t.smooth(0.34, 0.6, part) * 0.86 + part * 0.14) * band - warp;
+    const stony = std.math.clamp(0.42 + (t.fbm(x * 0.031 + 11, z * 0.031 - 5) - 0.47) * 2.4 + west, 0, 1) * (1 - t.smooth(0, 0.6, iceDome(x, z)));
+    const block = cells(a * 0.24 + warp * 0.05, total * 0.13 + 4);
+    const split = t.smooth(0, 0.22, block.gap);
+    const face = t.smooth(0.2, 0.4, part) * (1 - t.smooth(0.6, 0.85, part));
+    const grit = (t.fbm(a * 0.9, total * 0.8 + 5) - 0.47) * 1.5;
 
-    return high * (1 - 0.82 * cap) * (stone * face + fall * ice + (1 - stone) * (1 - fall) * climb * drift);
+    return high * (lifted + stony * 0.6 * (stepped - total) + stony * (face * (split * (0.3 + 1.7 * block.id) - 0.9) + grit) + grit * 0.4);
 }
 
 fn rockFoot(x: f32, z: f32) f32 {
@@ -1037,6 +1035,22 @@ fn row(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32)
     }
 }
 
+fn fenceRow(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = @sqrt(dx * dx + dz * dz);
+    const n: usize = @intFromFloat(@max(1, @round(len / 2)));
+    const yaw = std.math.atan2(-dz, dx);
+
+    for (0..n) |i| {
+        const u = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
+
+        put(b, .rails, x0 + dx * u, z0 + dz * u, yaw, 1);
+    }
+
+    put(b, .post, x1, z1, yaw, 1);
+}
+
 fn group(b: *Builder, x: f32, z: f32, yaw: f32, items: []const [5]f32) void {
     const c = @cos(yaw);
     const s = @sin(yaw);
@@ -1144,9 +1158,8 @@ fn village(b: *Builder) void {
     _ = house(b, .lookout, 52, -56, 0);
     _ = house(b, .lookout, 62, 50, 0);
 
-    row(b, .fence, 0, -67, 14, -67, 2.1, 1.0);
-    row(b, .fence, 33, -68, 47, -68, 2.1, 1.0);
-    row(b, .fence, -55, 37, -43, 40, 2.1, 1.0);
+    fenceRow(b, -2, -67, 16, -67);
+    fenceRow(b, 33, -68, 47, -68);
 }
 
 fn square(b: *Builder) void {
@@ -1197,9 +1210,9 @@ fn lake(b: *Builder) void {
 
     put(b, .bench, lx - 4, lz - r - 1.8, 0.1, 1.2);
     put(b, .toboggan, lx + 13.5, lz - 2, 1.1, 1.2);
-    put(b, .skis, lx - 1.5, lz + r + 2.4, 0.4, 1.2);
+    put(b, .skis, lx - 2.5, lz + r + 3.4, 1.9, 1.2);
 
-    for ([_][3]f32{ .{ 0.6, 3.2, 2.2 }, .{ 4.1, 3.4, 2.4 } }) |q| {
+    for ([_][3]f32{ .{ 0.6, 3.2, 2.2 }, .{ 4.1, 3.4, 1.4 } }) |q| {
         const x = lx + @cos(q[0]) * (r + q[1]);
         const z = lz + @sin(q[0]) * (r + q[1]);
 
@@ -1402,7 +1415,7 @@ fn grove(b: *Builder, cx: f32, cz: f32, i: usize) void {
 
         placed += 1;
 
-        if (e != .rowan) put(b, e, px, pz, yaw, s);
+        if (e != .rowan and @abs(px - 7.68) + @abs(pz + 75.66) > 1) put(b, e, px, pz, yaw, s);
     }
 
     if (placed > 3 and api.inArena(cx, cz, 4) and b.rng.next() < 0.3) {
@@ -1414,7 +1427,7 @@ fn grove(b: *Builder, cx: f32, cz: f32, i: usize) void {
 
 fn forest(b: *Builder) void {
     const reach = def.play + 8;
-    var spots: [9][2]f32 = undefined;
+    var spots: [7][2]f32 = undefined;
     var n: usize = 0;
     var tries: usize = 0;
 
@@ -1574,7 +1587,7 @@ fn dressHouses(b: *Builder) void {
                 local(b, f, .drum, fx - 1.1, fz + 0.2, 0.7, 0.95);
             },
             2 => {
-                local(b, f, .skirack, fx - 0.4, fz, 0, 1.0);
+                local(b, f, if (f.info.kind == kit.of(.chalet)) .bench else .skirack, fx - 0.4, fz, 0, 1.0);
                 local(b, f, .akja, fx - 2.8, fz + 0.6, hp - 0.25, 1.0);
             },
             else => {
@@ -1587,8 +1600,8 @@ fn dressHouses(b: *Builder) void {
 
 fn fieldStops(b: *Builder) void {
     const stops = [_][4]f32{
-        .{ -44, -16, 0.3, 0 }, .{ 32, -36, -0.2, 1 }, .{ -46, 18, 1.2, 1 },
-        .{ 4, 38, 0.5, 0 },    .{ 56, 32, -0.9, 1 },  .{ 22, 62, 2.6, 0 },
+        .{ -44, -16, 0.3, 0 }, .{ 41.6, -26.6, -0.2, 2 }, .{ -46, 18, 1.2, 1 },
+        .{ 4, 38, 0.5, 0 },    .{ 56, 32, -0.9, 1 },      .{ 22, 62, 2.6, 0 },
         .{ -64, -26, 0.8, 1 },
     };
 
@@ -1597,7 +1610,20 @@ fn fieldStops(b: *Builder) void {
 
         claim(q[0], q[1], 4);
 
-        if (q[3] < 0.5) {
+        if (q[3] > 1.5) {
+            for (0..5) |i| {
+                const a = @as(f32, @floatFromInt(i)) * 1.08 + 0.5;
+
+                put(b, .fort, q[0] + @cos(a) * 2.7, q[1] + @sin(a) * 2.7, hp - a, 1.12);
+            }
+        } else if (q[0] > 3 and q[0] < 5) {
+            group(b, q[0], q[1], -0.42, &.{
+                .{ ki(.cordwood), 1.2, 0, 0, 1.7 },
+                .{ ki(.cordwood), -2.1, 0.1, -0.05, 1.6 },
+                .{ ki(.logs), -1.2, 5.0, 0.25, 1.7 },
+                .{ ki(.trough), 4.2, 0.7, hp, 1.4 },
+            });
+        } else if (q[3] < 0.5) {
             group(b, q[0], q[1], q[2], &.{
                 .{ ki(.cordwood), 0, 0, 0, 1.3 },
                 .{ ki(.cordwood), 2.2, 0.1, 0.05, 1.2 },
@@ -1614,6 +1640,55 @@ fn fieldStops(b: *Builder) void {
             });
         }
     }
+}
+
+fn pictured(b: *Builder) void {
+    const firs = [_][3]f32{
+        .{ 8.6, -70.2, 1.45 }, .{ 3.2, -72.6, 1.75 }, .{ -65.4, 11.6, 1.7 }, .{ -67.6, 13.4, 2.0 },
+        .{ -44.2, 0.4, 1.8 },  .{ 12.2, 55.6, 2.1 },  .{ 17.6, 19.2, 2.1 },  .{ 14.8, -28.4, 1.5 },
+    };
+
+    for (firs, 0..) |f, i| put(b, if (i % 5 == 4) .pine else .spruce, f[0], f[1], f[0] * 1.7, if (i % 5 == 4) f[2] * 0.62 else f[2]);
+
+    const rocks = [_][5]f32{
+        .{ 0, -72.6, 45.2, 0.7, 3.4 }, .{ 1, -70.4, 49.4, 2.1, 1.7 }, .{ 1, -59.4, -4.8, 1.1, 2.0 }, .{ 0, 45.9, -17.3, 2.4, 0.62 },
+        .{ 0, 9.2, 49.4, 1.2, 2.3 },   .{ 1, 12.4, 47.0, 2.8, 1.5 },
+    };
+
+    for (rocks) |r| sink(b, if (r[0] > 0.5) .boulders else .outcrop, r[1], r[2], r[3], r[4], 0.3);
+
+    for ([_][3]f32{ .{ 1.9, 0.6, 0.5 }, .{ 1.2, 1.9, 1.4 }, .{ -1.4, 1.6, 2.4 }, .{ -2.0, 0.1, 0.2 }, .{ -1.1, -1.7, 1.1 } }) |s| put(b, .stool, -62 + s[0], 40 + s[1], s[2], 1);
+    for ([_][3]f32{ .{ 1.4, -1.9, 0.5 }, .{ -0.6, -2.3, 1.4 }, .{ -2.4, -1.0, 2.4 } }) |s| put(b, .stool, -6 + s[0], -13 + s[1], s[2], 1);
+    for ([_][3]f32{ .{ 2.0, 0.9, 0.5 }, .{ 0.7, -2.1, 1.4 } }) |s| put(b, .stool, 67 + s[0], 9 + s[1], s[2], 1);
+
+    fenceRow(b, -55.6, 5.4, -55.6, 11.4);
+    fenceRow(b, 23.4, 33.4, 28.6, 40.4);
+    fenceRow(b, -33.6, -37.0, -27.6, -41.0);
+    fenceRow(b, 57.4, 42.0, 57.4, 34.0);
+    fenceRow(b, -6.0, 45.6, 2.0, 45.6);
+
+    put(b, .lantern, 17.4, 5.6, 2.6, 1);
+    put(b, .lantern, -23.6, -31.6, 0.4, 1);
+    put(b, .lantern, 45.6, -56.4, 2.0, 1);
+    put(b, .lantern, -55.4, -58.0, 1.0, 1);
+    put(b, .kitbox, 52.2, 13.2, -0.3, 1);
+    put(b, .poles, 53.6, 8.0, 0.2, 1);
+    put(b, .poles, 51.9, 7.6, 0.7, 1);
+    put(b, .cone, 63.6, 13.6, 0, 1);
+    put(b, .cordwood, 62.2, 13.9, 0.1, 1.4);
+    put(b, .bench, 60.2, 11.4, 3.3, 1.2);
+
+    _ = house(b, .shed, 33.0, 3.0, hp);
+    put(b, .cordwood, 34.1, 2.5, hp, 1.35);
+    put(b, .kitbox, 33.6, 0.9, 1.9, 1);
+}
+
+pub fn roadGap(x: f32, z: f32) f32 {
+    return roadInfo(x, z).d - road_half;
+}
+
+pub fn openSnow(x: f32, z: f32, r: f32) bool {
+    return roadInfo(x, z).d > road_half + r and pondDist(x, z) > 1 + r and pathDist(x, z) > 1.4 + r * 0.5 and wallDist(x, z) > 0.8 + r;
 }
 
 fn build(b: *Builder) void {
@@ -1635,6 +1710,7 @@ fn build(b: *Builder) void {
     rimDressing(b);
     dressHouses(b);
     roadLights(b);
-    api.bed(b, &.{ kit.of(.fort), kit.of(.flood), kit.of(.logs), kit.of(.cordwood), kit.of(.trough), kit.of(.bench), kit.of(.drum), kit.of(.lookout), kit.of(.boulders), kit.of(.slab) }, 1);
+    pictured(b);
+    api.bed(b, &.{ kit.of(.rails), kit.of(.post), kit.of(.stool), kit.of(.kitbox), kit.of(.fort), kit.of(.flood), kit.of(.logs), kit.of(.cordwood), kit.of(.trough), kit.of(.bench), kit.of(.drum), kit.of(.lookout), kit.of(.boulders), kit.of(.slab) }, 1);
     shadeProps(b);
 }

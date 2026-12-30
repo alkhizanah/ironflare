@@ -497,7 +497,7 @@ fn init() void {
 
     if (terrain.current == .facility) conf.enabled = false;
 
-    pebbles.model = pebbleModel(.{ 122, 108, 86 });
+    pebbles.model = pebbleModel(if (forestCamp()) .{ 92, 86, 76 } else .{ 122, 108, 86 });
     stones.model = pebbleModel(.{ 96, 94, 90 });
     if (forestCamp()) {
         flowers[0].model = meadowModel(false);
@@ -580,11 +580,14 @@ fn cell(ix: i32, iz: i32, biome: ?[*]const u8) ?Item {
 
     switch (cls) {
         .grass => {
-            const flower_rate = conf.flowers * 0.16 * terrain.smooth(0.55, 0.75, patch);
+            if (terrain.current == .japan and shared.maps.japan.gravelLot(x, z)) return null;
+
+            const lawn = terrain.current == .japan and !assets.mobile;
+            const flower_rate = if (lawn) 0.34 * terrain.smooth(0.38, 0.56, patch) else conf.flowers * 0.16 * terrain.smooth(0.55, 0.75, patch);
             const litter_rate = conf.litter * (if (prop) @as(f32, 0.3) else 0.02);
 
             if (roll < flower_rate) {
-                set = if (pick > 0.5) 1 else 0;
+                set = if (pick > @as(f32, if (lawn) 0.12 else 0.5)) 1 else 0;
             } else if (roll < flower_rate + litter_rate) {
                 set = 4;
             }
@@ -631,8 +634,14 @@ fn streetGap(x: f32, z: f32) f32 {
 fn frontierSite(x: f32, z: f32) bool {
     if (@abs(x) > terrain.play or @abs(z) > terrain.play or blocked(x, z)) return false;
     const gap = streetGap(x, z);
-    if (gap < 0.32) return false;
-    if (gap > 3.8 and terrain.townMask(x, z) > 0.94 and !nearProp(x, z)) return false;
+    if (gap < 0.58) return false;
+    if (z < -46 and z > -57 and x > -52 and x < 14 and @abs(z + 51.6 + 0.8 * @sin(x * 0.075 + 1)) < 3.1) return false;
+    if (z > -46 and z < 24 and @abs(x + 5 + 1.5 * @sin(z * 0.09)) < 3.1) return false;
+    if (x > -18 and x < 15 and @abs(z + 2.6 - 0.256 * x + 0.9 * @sin(x * 0.21)) < 1.65) return false;
+    if (terrain.townMask(x, z) > 0.94 and !nearProp(x, z)) return false;
+    for (shared.jumppads.forMap(.desert)) |pad| {
+        if (@abs(x - pad.x) < 2.4 and @abs(z - pad.z) < 2.4) return false;
+    }
     if (terrain.sea()) |s| {
         if (s.offshore(x, z) > -0.8) return false;
     }
@@ -668,8 +677,10 @@ fn frontierPatch(list: *std.ArrayList(Item), ix: i32, iz: i32, it: Item) !void {
     // spiral for shelter at a wall or rock, leaving gaps in the open sand.
     const line = terrain.roadLine(it.z);
     const side: f32 = if (it.x < line) -1 else 1;
-    const shoulder = line + side * (terrain.road_half + 0.93 + 1.3 * hash(ix, iz, 17));
-    const base = if (@abs(it.x - line) < terrain.road_half + 0.8) shoulder else it.x;
+    const road = @abs(it.x - line) < terrain.road_half + 0.8;
+    if (road and terrain.townMask(it.x, it.z) > 0.5) return;
+    const shoulder = line + side * (terrain.road_half + 0.93 + 5.2 * hash(ix, iz, 17));
+    const base = if (road) shoulder else it.x;
     for (0..12) |i| {
         const fi: f32 = @floatFromInt(i);
         const a = angle + fi * 2.39996;
@@ -731,6 +742,7 @@ fn meadowModel(tall: bool) rl.Model {
 fn meadowPatch(list: *std.ArrayList(Item), ix: i32, iz: i32, it: Item, biome: ?[*]const u8) !void {
     const gpa = std.heap.page_allocator;
     const stones_here = it.set == 2 or it.set == 3;
+    if (@import("blades.zig").live()) return;
     if (stones_here or it.set == 4) try list.append(gpa, it);
     const faces: usize = if (stones_here) 30 else if (it.set == 4) 14 else 6;
     const fixed: usize = if (stones_here) 6 else if (it.set == 4) 2 else 0;

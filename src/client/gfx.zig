@@ -25,7 +25,10 @@ const bigground = @import("bigground.zig");
 const strain = @import("strain.zig");
 const lava = @import("lava.zig");
 const lavacrust = @import("lavacrust.zig");
+const snowbake = @import("snowbake.zig");
 const battlesea = @import("battlesea.zig");
+const deepwater = @import("deepwater.zig");
+const neoncity = @import("neoncity.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -118,6 +121,7 @@ pub var env_desat: f32 = 0.6;
 pub var sky_desat: f32 = 0.22;
 pub var speed_blur: f32 = 0;
 pub var road_run: [2]f32 = .{ 0, 0 };
+pub var road_anchor: [4]f32 = @splat(0);
 pub var amb_shape = [4]f32{ 1.0, 0.1, 0.9, 0.5 };
 const world_exposure: f32 = 0.95;
 const world_amb: f32 = 1.14;
@@ -169,7 +173,7 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
             .golden_hour => 1.4,
             .overcast => 1.3,
             .rainy => 1.4,
-            .moonlight => 0.63,
+            .moonlight => if (map == .battle_volcano) 0.95 else 0.63,
             .aurora => 0.82,
             .galaxy => 1.1,
         },
@@ -183,12 +187,12 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
             .golden_hour => switch (map) {
                 .construction => 1.55,
                 .japan => 1.85,
-                .forest => 3.4,
+                .forest => 2.6,
                 .forest_race => 1.55,
                 else => 2.1,
             },
             .overcast => 1.45,
-            .rainy => 2.45,
+            .rainy => if (map == .battle_volcano) 3.5 else 2.45,
             .moonlight => 1.14,
             .aurora => 1.35,
             .galaxy => 1.8,
@@ -198,9 +202,20 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
 
 fn weatherContrast(map: shared.terrain.Map, id: Environment.Id) [2]f32 {
     if (map == .alpine) return .{ 1, 1 };
+    if (id == .midday) return switch (map) {
+        .desert => .{ 1.17, 0.74 },
+        .construction => .{ 1.23, 0.72 },
+        .forest => .{ 1.32, 0.75 },
+        .japan => .{ 1.13, 0.84 },
+        .battle_island, .battle_volcano => .{ 1.4, 0.82 },
+        .forest_race => .{ 1.18, 0.87 },
+        .desert_race => .{ 1.16, 0.83 },
+        else => .{ 1, 1 },
+    };
+    if (id == .golden_hour and map == .desert_race) return .{ 0.96, 0.72 };
 
     return switch (id) {
-        .rainy => .{ 1.35, 0.82 },
+        .rainy => .{ 0.7, 1.04 },
         .moonlight => .{ 1.7, 0.84 },
         .aurora => .{ 1.9, 0.8 },
         .galaxy => .{ 2.3, 0.78 },
@@ -211,6 +226,15 @@ fn weatherContrast(map: shared.terrain.Map, id: Environment.Id) [2]f32 {
 const Daylight = struct { sun: f32 = 1, sky: f32 = 1, ground: f32 = 1, lobe: f32 = 1, sheen: f32 = 1, shade: [3]f32 = .{ 1, 1, 1 }, bounce: f32 = 0, open: f32 = 0, grey: f32 = 0 };
 
 const roof_shade: f32 = 0.65;
+
+fn wallGrain(map: shared.terrain.Map) [3]f32 {
+    return switch (map) {
+        .japan => .{ 0.22, 0.08, 0.76 },
+        .construction => .{ 0.6, 0.22, 0 },
+        .islands => .{ 0.46, 0.2, 0.64 },
+        else => .{ 1.6, 1.6, 0 },
+    };
+}
 
 fn attachSky(sh: rl.Shader) void {
     lightbake.attach(sh);
@@ -256,6 +280,12 @@ fn weatherLight(map: shared.terrain.Map, id: Environment.Id) Daylight {
         day.ground *= b.look.night.ground;
     };
 
+    if (map == .battle_volcano and id.definition().night > 0) {
+        day.sun *= 1.35;
+        day.sky *= 2.8;
+        day.ground *= 1.8;
+    }
+
     return day;
 }
 
@@ -266,23 +296,39 @@ fn middayLight(r: *const Renderer) Daylight {
     if (shared.maps.battle.current()) |b| return .{ .sun = b.look.noon.sun, .sky = b.look.noon.sky, .ground = b.look.noon.ground, .grey = b.look.noon.grey };
 
     return switch (shared.terrain.current) {
-        .forest => .{ .sun = 3.7, .sky = 2.15, .ground = 1.9, .lobe = 1.35 },
-        .alpine => .{ .sun = 0.98, .sky = 1.95, .ground = 4.4, .lobe = 0, .sheen = 0.2, .grey = 0.2, .shade = .{ 1.06, 1.0, 0.93 } },
-        .japan => .{ .sun = 1.94, .sky = 2.6, .ground = 1.25, .lobe = 0.78, .sheen = 0.18 },
-        .desert => .{ .sun = 1.06, .sky = 1.8, .ground = 2.4, .lobe = -0.4, .sheen = 0.3, .shade = .{ 1.07, 1.01, 0.88 } },
+        .forest => .{ .sun = 3.3, .sky = 2.75, .ground = 1.8, .lobe = 1.7, .shade = .{ 0.94, 0.99, 1.08 } },
+        .alpine => .{ .sun = 0.88, .sky = 1.5, .ground = 2.2, .lobe = -1.4, .sheen = 0.2, .shade = .{ 0.95, 1.0, 1.07 }, .grey = 0.1 },
+        .japan => .{ .sun = 1.57, .sky = 2.7, .ground = 0.9, .lobe = 0.9, .sheen = 0.25, .grey = 0.55 },
+        .desert => .{ .sun = 1.3, .sky = 2.2, .ground = 1.9, .lobe = -0.4, .sheen = 0.25, .grey = 0.5 },
         .desert_race => .{ .sun = 1.42, .sky = 0.57, .ground = 4.4, .lobe = 1.6, .sheen = 0.3 },
         .forest_race => .{ .sun = 1.78, .sky = 2.2, .ground = 1.4, .lobe = 1.2 },
-        .construction => .{ .sun = 1.95, .sky = 1.45, .ground = 1.8, .lobe = 0.4, .sheen = 0.3, .grey = 0.7, .shade = .{ 1.04, 1.0, 0.98 } },
-        .islands => .{ .sun = 1.0, .sky = 1.5, .ground = 1.2, .shade = .{ 1.08, 1.02, 0.95 } },
+        .construction => .{ .sun = 1.52, .sky = 2.4, .ground = 1.5, .lobe = 0.4, .sheen = 0.2, .grey = 0.9 },
+        .islands => .{ .sun = 1.08, .sky = 1.42, .ground = 1.0, .grey = 0.7 },
         .airspace => .{ .sun = 1.1, .sky = 1.45, .ground = 1.5, .grey = 0.6 },
         else => .{},
     };
 }
 
 fn mapGrade(map: shared.terrain.Map) [4]f32 {
+    if (!@inComptime()) if (std.c.getenv("DF_GRADE")) |spec| {
+        var out: [4]f32 = .{ 0, 1, 0, 0 };
+        var parts = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
+
+        for (&out) |*v| v.* = std.fmt.parseFloat(f32, parts.next() orelse break) catch v.*;
+
+        return out;
+    };
+
     return switch (map) {
-        .desert_race => .{ 0, 1, 0.03, 0 },
-        else => .{ 0, 1, 0.01, 0 },
+        .desert_race => .{ 0.41, 0.88, 0.026, 0.55 },
+        .forest_race => .{ 0.29, 0.90, 0.015, 0.45 },
+        .alpine => .{ 0.42, 0.98, 0.05, 0.35 },
+        .japan => .{ 0.32, 1.04, 0.05, 0.6 },
+        .construction => .{ 0.40, 1.01, 0.022, 0.5 },
+        .islands => .{ 0.2, 1.05, 0.01, 0.4 },
+        .forest => .{ 0.46, 1.02, 0.036, 0.6 },
+        .desert => .{ 0.44, 0.99, 0.018, 0.46 },
+        else => .{ 0.24, 1.06, 0.012, 0.35 },
     };
 }
 
@@ -314,8 +360,8 @@ const forest_dawn = blk: {
 const forest_golden_hour = blk: {
     var p = Environment.Id.golden_hour.definition().*;
     p.direct = .{ 1.8, 1.22, 0.84 };
-    p.fill = .{ 1.04, 1.06, 1.06 };
-    p.ambient = 0.35;
+    p.fill = .{ 1.0, 1.07, 1.18 };
+    p.ambient = 0.48;
     break :blk p;
 };
 const frontier_race_golden_hour = blk: {
@@ -398,7 +444,7 @@ const suburb_weather = blk: {
             for (&presets[k].direct, direct) |*v, gain| v.* *= gain;
         }
 
-        if (id == .midday) presets[k].fill = .{ 1.23, 1.27, 1.22 };
+        if (id == .midday) presets[k].fill = .{ 1.24, 1.26, 1.25 };
 
         if (id == .golden_hour) {
             presets[k].azimuth = 1.158;
@@ -435,8 +481,8 @@ const frontier_golden_hour = blk: {
 
 const alpine_midday = blk: {
     var p = Environment.Id.midday.definition().*;
-    p.direct = .{ 1.5, 1.44, 1.32 };
-    p.fill = .{ 1.13, 1.08, 1.03 };
+    p.direct = .{ 1.43, 1.42, 1.37 };
+    p.fill = .{ 1.11, 1.07, 1.03 };
     p.clouds = 0.2;
     break :blk p;
 };
@@ -496,24 +542,63 @@ const frontier_moonlight = frontierNight(.moonlight);
 const frontier_aurora = frontierNight(.aurora);
 const frontier_galaxy = frontierNight(.galaxy);
 
+fn neonNight(comptime from: Environment.Id, comptime label: [:0]const u8, comptime angle: f32, comptime top: [3]f32, comptime rim: [3]f32, comptime direct: [3]f32) Environment.Preset {
+    var p = from.definition().*;
+
+    p.label = label;
+    p.angle = angle;
+    p.azimuth = 0;
+    p.top = top;
+    p.rim = rim;
+    p.direct = direct;
+    p.lamps = 0;
+
+    return p;
+}
+
+const skyline_dusk = blk: {
+    var p = neonNight(.moonlight, "Harbour Lights", 0.67, .{ 0.012, 0.026, 0.074 }, .{ 0.147, 0.222, 0.33 }, .{ 0.47, 0.59, 0.80 });
+    p.fill = .{ 0.72, 0.82, 0.94 };
+    p.ambient = 0.52;
+    p.night = 0.84;
+    p.clouds = 0.22;
+    p.glow = .{ 0.02, 0.036, 0.055 };
+    break :blk p;
+};
+
+const neon_weather = std.enums.directEnumArray(Environment.Id, Environment.Preset, 0, .{
+    .midday = neonNight(.moonlight, "Neon Night", 0.85, .{ 0.010, 0.022, 0.075 }, .{ 0.085, 0.115, 0.235 }, .{ 0.52, 0.62, 0.86 }),
+    .golden_hour = neonNight(.golden_hour, "Evening", 0.32, .{ 0.10, 0.10, 0.26 }, .{ 0.52, 0.27, 0.34 }, .{ 1.0, 0.62, 0.46 }),
+    .overcast = neonNight(.moonlight, "Cloudy Night", 0.95, .{ 0.05, 0.06, 0.11 }, .{ 0.13, 0.145, 0.22 }, .{ 0.12, 0.14, 0.2 }),
+    .dawn = neonNight(.dawn, "Dawn", 0.3, .{ 0.13, 0.18, 0.36 }, .{ 0.50, 0.42, 0.52 }, .{ 0.84, 0.62, 0.6 }),
+    .rainy = neonNight(.rainy, "Rain", 0.8, .{ 0.03, 0.045, 0.085 }, .{ 0.10, 0.125, 0.195 }, .{ 0.14, 0.17, 0.25 }),
+    .moonlight = neonNight(.moonlight, "Late Night", 0.75, .{ 0.004, 0.012, 0.05 }, .{ 0.05, 0.08, 0.17 }, .{ 0.62, 0.72, 0.92 }),
+    .aurora = neonNight(.aurora, "Aurora", 0.8, .{ 0.0, 0.02, 0.08 }, .{ 0.03, 0.10, 0.19 }, .{ 0.36, 0.56, 0.72 }),
+    .galaxy = neonNight(.galaxy, "Galaxy", 0.8, .{ 0.02, 0.03, 0.09 }, .{ 0.09, 0.09, 0.22 }, .{ 0.46, 0.46, 0.74 }),
+});
+
 fn waterColor(map: shared.terrain.Map, id: Environment.Id) []const u8 {
     if (map == .japan and id == .midday) return "#define PARK_POND\n#define SEA_CALM 0.82\n" ++
         "#define SEA_A (mat2(0.16, 0.028, -0.037, 0.48) * p + t * vec2(0.021, 0.035))\n" ++
         "#define SEA_B (mat2(0.49, -0.17, 0.22, 1.26) * p + t * vec2(0.028, -0.061))\n";
-    if (map == .forest and id == .midday) return "#define FOREST_LAKE\n" ++
+    if (map == .forest and id == .midday) return "#define FOREST_LAKE\n#define SHELF 97.5\n#define SEA_CLEAR 1.9\n" ++
         "#define SEA_A (mat2(0.27, -0.24, 0.14, 0.46) * p + t * vec2(0.042, 0.009))\n" ++
         "#define SEA_B (mat2(-0.28, -0.82, 0.58, -0.39) * p + t * vec2(0.067, -0.016))\n";
+    if (map == .desert and !assets.mobile) return "#define CANYON_POOL\n#define SHELF 97.5\n#define SEA_CLEAR 1.15\n#define LAKE_SHOAL vec3(0.17, 0.235, 0.155)\n#define LAKE_BASIN vec3(0.045, 0.165, 0.130)\n#define SEA_CALM 0.55\n#define SEA_A (p * vec2(0.18, 0.52) + t * vec2(0.014, -0.047))\n#define SEA_B (mat2(0.46, -0.31, 0.26, 1.14) * p + t * vec2(-0.012, 0.065))\n";
     if (map == .desert and id == .midday) return "#define LAKE_SHOAL LAKE_BASIN\n#define SEA_CALM 0.64\n#define SEA_A (p * vec2(0.18, 0.52) + t * vec2(0.014, -0.047))\n#define SEA_B (mat2(0.46, -0.31, 0.26, 1.14) * p + t * vec2(-0.012, 0.065))\n#define LAKE_BASIN (mix(vec3(0.22, 0.38, 0.30), vec3(0.025, 0.255, 0.32), smoothstep(0.15, 5.5, off)) * (1.0 + 0.13 * sa))\n#define SEA_SKY mix(vec3(0.31, 0.225, 0.18) * lit, sky, smoothstep(0.06, 0.58, r.y + 0.07 * sb))\n";
     if (shared.maps.battle.get(map)) |b| return if (id == .midday) b.look.sea.noon else b.look.sea.dim;
     if (map == .islands) return if (id == .midday) "#define ISLAND_SWELL\n#define OPEN_SEA\n#define FAR_SEA\n" ++
-        "#define SEA_SKY mix(sky * vec3(0.62, 0.76, 0.92) * (0.9 + 0.4 * sb), vec3(0.27, 0.42, 0.60), FARSEA)\n" ++
+        "#define SEA_SKY mix(sky * vec3(0.62, 0.76, 0.92) * (0.9 + 0.4 * sb), vec3(0.175, 0.345, 0.485), FARSEA)\n" ++
         "#define SEA_DEEP mix(vec3(0.05, 0.27, 0.30) * (0.98 + 0.15 * sa) + vec3(0.14, 0.24, 0.20) * SEA_NET * (1.0 - smoothstep(6.0, 14.0, off)), vec3(0.045, 0.165, 0.30) * mix((vec3(0.80, 0.83, 0.86) + vec3(0.25, 0.26, 0.21) * smoothstep(-0.5, 0.6, sb + 0.4 * sa)), vec3(1.0), FARSEA), smoothstep(5.0, 16.0, off + 1.5 * sa))\n" else "#define ISLAND_SWELL\n#define SEA_GLITTER\n";
 
     return if (id == .midday) "" else "#define SEA_GLITTER\n";
 }
 
-fn mapEnvironment(own: shared.terrain.Map, id: Environment.Id) *const Environment.Preset {
+pub fn mapEnvironment(own: shared.terrain.Map, id: Environment.Id) *const Environment.Preset {
     const map = shared.maps.battle.kin(own);
+
+    if (map == .neon_race) return if (id == .midday) &skyline_dusk else &neon_weather[@backingInt(id)];
+    if (map == .neon) return &neon_weather[@backingInt(id)];
 
     if (map == .desert) return switch (id) {
         .moonlight => &frontier_moonlight,
@@ -559,8 +644,9 @@ fn mapEnvironment(own: shared.terrain.Map, id: Environment.Id) *const Environmen
 // Fog density multiplier, latest onset in metres and forward-scatter gain.
 fn depthLook(map: shared.terrain.Map) [3]f32 {
     return switch (map) {
-        .forest_race => .{ if (shared.maps.forest_race.noon) 0.72 else 0.8, 25, 0.095 },
-        .desert_race => .{ 1.9, 25, 0.35 },
+        .forest_race => if (assets.mobile) .{ if (shared.maps.forest_race.noon) 0.72 else 0.8, 25, 0.095 } else if (shared.maps.forest_race.noon) .{ 1.05, 34, 0.085 } else .{ 1.08, 34, 0.15 },
+        .neon_race => .{ 1.12, 42, 0.14 },
+        .desert_race => if (assets.mobile) .{ 1.9, 25, 0.35 } else .{ 1.74, 38, 0.18 },
         else => if (shared.maps.battle.get(map)) |b| b.look.depth else .{ 1.2, 1e9, 0 },
     };
 }
@@ -630,6 +716,7 @@ var cloud_tex: c_uint = 0;
 pub const layer_slot: c_int = 7;
 const ground_detail_slot: c_int = 5;
 const matlib_slot: c_int = 4;
+const streak_slot: c_int = 22;
 var matlib_tex: c_uint = 0;
 var frontier_contact_ready = false;
 pub const one_sided_material_param = 1;
@@ -1147,7 +1234,12 @@ const lit_inst_vs_tail =
     \\            // The shops atlas places opaque panels between the glazing and trim.
     \\            cell = uv.y >= 160.0 / 512.0 && uv.y < 256.0 / 512.0 ? 0 : 31;
     \\        }
-    \\        if (cell == pane) {
+    \\#ifndef GL_ES
+    \\        bool paneHit = pane == 31 ? (vertexColor.a > 0.97 && vertexColor.a < 0.975) : cell == pane;
+    \\#else
+    \\        bool paneHit = cell == pane;
+    \\#endif
+    \\        if (paneHit) {
     \\            float room = fract(dot(instanceTransform[3].xz,vec2(0.437,0.783)));
     \\#ifdef WALL_VERTEX
     \\            wallBrdf.z = smoothstep(0.22,0.69,room);
@@ -1227,7 +1319,8 @@ const depth_inst_vs =
     \\out vec2 uv;
     \\void main() {
     \\    uv = vertexTexCoord;
-    \\    gl_Position = mvp * instanceTransform * vec4(vertexPosition, 1.0);
+    \\    vec3 wp = mat3(instanceTransform) * vertexPosition + instanceTransform[3].xyz;
+    \\    gl_Position = mvp * vec4(wp, 1.0);
     \\}
 ;
 
@@ -1392,6 +1485,8 @@ const common_fs =
 
 const road_motion = if (assets.mobile) "" else
     \\uniform highp vec2 roadMotion;
+    \\uniform highp vec4 roadAnchor;
+    \\uniform sampler2D streakLib;
     \\float roadGrain(highp vec2 p, float scale, float slice) {
     \\    highp vec2 dx = dFdx(p);
     \\    highp vec2 dy = dFdy(p);
@@ -1400,17 +1495,13 @@ const road_motion = if (assets.mobile) "" else
     \\    if (run < 0.02) return still;
     \\    highp vec2 along = roadMotion / run;
     \\    highp vec2 side = vec2(-along.y, along.x);
-    \\    float thin = max(length(vec2(dot(side, dx), dot(side, dy))), 1e-5);
+    \\    highp float thin = max(length(vec2(dot(side, dx), dot(side, dy))), 1e-5);
     \\    float own = length(vec2(dot(along, dx), dot(along, dy)));
     \\    float reach = min(run, thin * 40.0);
     \\    if (reach < own) return still;
-    \\    highp vec2 step3 = along * reach * 0.333;
-    \\    highp vec2 g1 = along * max(own, min(reach * 0.4, thin * 14.0)) * scale;
-    \\    highp vec2 g2 = side * thin * scale;
-    \\    float sum = textureGrad(matLib, vec3(p * scale, slice), g1, g2).r;
-    \\    sum += textureGrad(matLib, vec3((p - step3) * scale, slice), g1, g2).r;
-    \\    sum += textureGrad(matLib, vec3((p + step3) * scale, slice), g1, g2).r;
-    \\    float streak = 0.5 + (sum / 3.0 - 0.5) * 2.1;
+    \\    highp vec2 q = p - roadAnchor.xy;
+    \\    highp vec2 at = (vec2(dot(along, q), dot(side, q)) + roadAnchor.zw) * scale;
+    \\    float streak = textureLod(streakLib, at, log2(thin * scale * 512.0)).r;
     \\    return mix(still, streak, smoothstep(0.15, 0.8, run) * 0.85);
     \\}
     \\
@@ -1521,6 +1612,10 @@ const lit_fs_head =
     \\#else
     \\const float gunMr = 0.0;
     \\#endif
+    \\#elif defined(PROP_FIXED)
+    \\uniform float glassAlpha;
+    \\const float sheen = 0.0;
+    \\const float gunMr = 0.0;
     \\#else
     \\uniform float glassAlpha;
     \\uniform float sheen;
@@ -1603,6 +1698,9 @@ const lit_fs_head =
     \\#elif defined(HAND_SKIN) || defined(ACTOR)
     \\const float skinned = 1.0;
     \\const float sway = 0.0;
+    \\#elif defined(PROP_FIXED)
+    \\const float skinned = 0.0;
+    \\uniform highp float sway;
     \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
@@ -1612,6 +1710,7 @@ const lit_fs_head =
     \\uniform float roughEnv;
     \\uniform float envDesat;
     \\uniform vec4 mapGrade;
+    \\uniform vec3 wallGrain;
     \\uniform float roadGloss;
     \\uniform vec4 skyResponse;
     \\#ifdef INDOOR_FLAG
@@ -1627,15 +1726,22 @@ const lit_fs_head =
     \\uniform vec4 reflectedAir;
     \\float roadSheen = 0.0;
     \\float matteAsphalt = 0.0;
+    \\float roadShade = 0.0;
     \\float wetRoad = 0.0;
     \\float asphaltReflectionCap = 0.90;
     \\#define ROAD_GREY 0.72
     \\float roadGrey = 0.0;
     \\float lampFace = 0.0;
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\vec3 roadGlow = vec3(0.0);
+    \\#endif
+    \\#ifndef GL_ES
+    \\vec3 paneSky = vec3(0.0);
+    \\#endif
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\uniform vec4 pbrLook;
-    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(HAND_SKIN) || defined(ACTOR)
+    \\#if defined(LIT_TERRAIN) || defined(LIT_SOLID) || defined(LIT_LEAF) || defined(LIT_PROP) || defined(HAND_SKIN) || defined(ACTOR) || defined(PROP_FIXED)
     \\const vec3 emissive = vec3(0.0);
     \\#else
     \\uniform vec3 emissive;
@@ -1645,7 +1751,7 @@ const lit_fs_head =
     \\uniform float envYaw;
     \\uniform sampler2D probeMap;
     \\uniform float probeOn;
-    \\#ifdef NO_PBR_VIEW
+    \\#if defined(NO_PBR_VIEW) || defined(PROP_FIXED)
     \\const int pbrView = 0;
     \\#else
     \\uniform int pbrView;
@@ -1674,7 +1780,10 @@ const light_functions =
     \\    c = clamp(c, 0.0, 1.0);
     \\    c = mix(c, c * c * (3.0 - 2.0 * c), mapGrade.x);
     \\    c = max(c - mapGrade.z, 0.0) / (1.0 - mapGrade.z);
-    \\    return c + mapGrade.w * vec3(1.0, 0.35, -0.7) * c * (1.0 - c);
+    \\    float vivid = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / (max(c.r, max(c.g, c.b)) + 0.02);
+    \\    float excess = max(vivid - 0.4, 0.0) / max(vivid, 0.01) * smoothstep(-0.02, 0.16, c.r - c.b) * mapGrade.w;
+    \\    c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), excess);
+    \\    return c;
     \\#endif
     \\}
     \\vec3 toneLinear(vec3 c, float toeSat) {
@@ -1713,6 +1822,19 @@ const light_functions =
     \\    return toDisplay(toneLinear(rgb, toeSat));
     \\#endif
     \\}
+    \\#ifdef GRADED_VOLUME
+    \\uniform highp sampler3D gradedLut;
+    \\uniform int gradedReady;
+    \\vec3 finish(vec3 rgb, float toeSat) {
+    \\    if (gradedReady == 0 || toeSat <= 0.0) return mapLook(displayTone(rgb, toeSat));
+    \\    vec3 c = clamp(rgb, 0.0, 250.0);
+    \\    return textureLod(gradedLut, c * inversesqrt(max(c * c + 4.0 * c, 6.2e-5)) * (127.0/128.0) + (0.5/128.0), 0.0).rgb;
+    \\}
+    \\#else
+    \\vec3 finish(vec3 rgb, float toeSat) {
+    \\    return mapLook(displayTone(rgb, toeSat));
+    \\}
+    \\#endif
     \\vec2 splitSum(float rough, float nv) {
     \\    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     \\    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
@@ -1872,6 +1994,9 @@ const light_functions =
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#else
     \\    float lit = staticShadow > 1.5 ? tentShadow(shadowMap, sp, staticSize) : texture(shadowMap, sp);
+    \\#if defined(MUD_GROUND) && !defined(GL_ES)
+    \\    lit = smoothstep(0.24, 0.76, lit);
+    \\#endif
     \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
     \\#endif
     \\#endif
@@ -1954,8 +2079,9 @@ const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
     \\    if (firingLight.w <= 0.0) return col;
     \\    highp vec3 to = firingLight.xyz - worldPos;
     \\    highp float rr = dot(to, to);
-    \\    if (rr >= 144.0) return col;
-    \\    float reach = 1.0 - rr * (1.0 / 144.0);
+    \\    highp float span = max(144.0, firingLight.w * 46.0);
+    \\    if (rr >= span) return col;
+    \\    float reach = 1.0 - rr / span;
     \\    vec3 n = normalize(worldNormal) * (gl_FrontFacing ? 1.0 : -1.0);
     \\    float face = max(dot(n, to) * inversesqrt(max(rr, 0.01)), 0.0);
     \\    float beam = firingLight.w * reach * reach * (0.12 + 0.88 * face) / (1.0 + 0.13 * rr);
@@ -2013,6 +2139,91 @@ const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
 ;
 
 const lit_fs_frontier_sediment =
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(RACE_RUBBLE)
+    \\#define RACE_RUBBLE
+    \\float chance(ivec2 i, uint salt) {
+    \\    uint h = uint(i.x) * 374761393u + uint(i.y) * 668265263u + salt * 2246822519u;
+    \\    h = (h ^ (h >> 13u)) * 1274126177u;
+    \\    return float((h ^ (h >> 16u)) & 1023u) / 1023.0;
+    \\}
+    \\float drift(highp vec2 p) {
+    \\    highp vec2 c = floor(p);
+    \\    vec2 f = p - c;
+    \\    ivec2 i = ivec2(c);
+    \\    f = f * f * (3.0 - 2.0 * f);
+    \\    return mix(mix(chance(i, 0u), chance(i + ivec2(1, 0), 0u), f.x), mix(chance(i + ivec2(0, 1), 0u), chance(i + ivec2(1, 1), 0u), f.x), f.y);
+    \\}
+    \\#ifdef FOREST_GRANITE
+    \\float joint(highp vec3 p, vec3 lay, float gap, float k, float wide, highp vec2 w, float wander) {
+    \\    highp float v = dot(p, lay) / gap + k;
+    \\    highp float cell = floor(v);
+    \\    float pick = chance(ivec2(int(cell), int(k)), 7u);
+    \\    float off = abs(v - cell - (0.22 + 0.56 * pick) + wander) * gap;
+    \\    if (off > wide) return 0.0;
+    \\    return smoothstep(0.56, 0.74, drift(w * 0.17 + vec2(cell * 3.7 + k * 5.0, cell * 1.9))) * (0.45 + 0.55 * pick) * (1.0 - smoothstep(wide * 0.2, wide, off));
+    \\}
+    \\#endif
+    \\vec3 rubble(highp vec2 p, float share, float px) {
+    \\    ivec2 c = ivec2(floor(p));
+    \\    vec2 f = p - floor(p);
+    \\    vec2 sun = normalize(sunDir.xz + vec2(0.0001));
+    \\    vec3 found = vec3(0.0, 1.0, 0.0);
+    \\    float top = 9.0;
+    \\    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    \\        ivec2 k = c + ivec2(x, y);
+    \\        if (chance(k, 1u) > share) continue;
+    \\        vec2 q = f - vec2(x, y) - 0.2 - 0.6 * vec2(chance(k, 2u), chance(k, 3u));
+    \\        float turn = chance(k, 4u) * 6.283;
+    \\        float ct = cos(turn);
+    \\        float st = sin(turn);
+    \\        float r = 0.15 + 0.26 * chance(k, 6u) * chance(k, 5u) + 0.08 * chance(k, 5u);
+    \\        vec2 e = vec2(q.x * ct - q.y * st, q.x * st + q.y * ct) / r;
+    \\        e.x *= 1.0 + 0.7 * chance(k, 8u);
+    \\        float d = mix(length(e), max(max(abs(e.x), abs(e.y)), abs(e.x + e.y) * 0.74), 0.62);
+    \\        float facing = dot(q, sun) / r;
+    \\        if (d < top) {
+    \\            top = d;
+    \\            float body = 1.0 - smoothstep(1.0 - px / r, 1.0 + px / r, d);
+    \\            float shade = 1.0 - 0.62 * (1.0 - smoothstep(0.9, 1.65, d)) * smoothstep(0.35, -0.5, facing);
+    \\            found = vec3(body, mix(shade, clamp(0.98 + 0.5 * facing, 0.5, 1.42), body), chance(k, 7u));
+    \\        }
+    \\    }
+    \\    return found;
+    \\}
+    \\vec3 desertFloor(vec3 painted, vec3 n, float dist, vec3 pigment) {
+    \\    float level = smoothstep(0.60, 0.84, n.y);
+    \\    if (level <= 0.0) return painted;
+    \\    highp vec2 p = worldPos.xz;
+    \\    float grit = texture(matLib, vec3(p * 0.72, 45.0)).r - 0.5;
+    \\    float silt = texture(matLib, vec3(p * 0.21, 44.0)).r - 0.5;
+    \\    float broad = drift(p * 0.11) * 0.6 + drift(p * 0.47 + 7.0) * 0.4;
+    \\    float stony = smoothstep(0.40, 0.68, broad + silt * 0.5);
+    \\    vec3 tan = mix(pigment, dot(pigment, vec3(0.3, 0.59, 0.11)) * vec3(1.075, 0.955, 0.825), 0.80);
+    \\    vec3 col = tan * (0.99 + silt * 0.42 + grit * mix(0.85, 1.6, stony) + (broad - 0.5) * 0.34);
+    \\    float litter = smoothstep(0.62, 0.80, drift(p * vec2(1.3, 2.1)) * 0.6 + broad * 0.5) * (1.0 - stony);
+    \\    col = mix(col, tan * vec3(1.10, 1.0, 0.74) * (0.94 + grit * 0.9), litter * 0.5);
+    \\    float px = length(fwidth(p)) * 0.7;
+    \\    float near = (1.0 - smoothstep(18.0, 46.0, dist)) * (1.0 - smoothstep(0.12, 0.38, px * 6.5));
+    \\    if (near > 0.0) {
+    \\        vec3 small = rubble(p * 6.5 + 1.6 * vec2(drift(p * 2.7), drift(p * 2.7 + 13.0)), 0.10 + 0.55 * stony, px * 6.5);
+    \\        vec3 pebble = mix(tan * vec3(1.08, 0.86, 0.72), tan * 1.14, small.z);
+    \\        col = mix(col * mix(1.0, small.y, near), pebble * small.y, small.x * near);
+    \\    }
+    \\    float mid = 1.0 - smoothstep(50.0, 110.0, dist);
+    \\    if (mid > 0.0) {
+    \\        vec3 big = rubble(p * 1.7 + 31.0, 0.05 + 0.30 * stony, px * 1.7);
+    \\        vec3 slab = mix(tan * vec3(0.94, 0.75, 0.62), tan * vec3(1.03, 0.95, 0.87), big.z);
+    \\        col = mix(col * mix(1.0, big.y, mid), slab * big.y * (1.0 + grit * 0.7), big.x * mid);
+    \\    }
+    \\    float away = smoothstep(48.0, 105.0, dist);
+    \\    if (away > 0.0) {
+    \\        vec3 bush = rubble(p * 0.42 + 5.0, 0.16 + 0.44 * smoothstep(0.38, 0.62, drift(p * 0.037 + 3.0)), min(px * 0.42, 0.12));
+    \\        vec3 sage = mix(vec3(0.38, 0.375, 0.27), vec3(0.52, 0.455, 0.31), bush.z);
+    \\        col = mix(col * mix(1.0, bush.y, away), sage * bush.y, bush.x * away * 0.85);
+    \\    }
+    \\    return mix(painted, col, level * 0.92);
+    \\}
+    \\#endif
     \\vec3 frontierStudyGround(highp vec3 pos, inout vec3 n, float dist, vec3 mineral, bool reliefNormal) {
     \\    highp vec2 p = pos.xz;
     \\    float ripple = texture(matLib, vec3(p * 0.17, 44.0)).r - 0.5;
@@ -2121,7 +2332,15 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\vec3 groundSurface(inout vec3 n, float dist) {
     \\    vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\#ifndef TERRAIN_PLAIN
+    \\#if defined(RACE_RUBBLE) && !defined(TERRAIN_BAKE)
+    \\    if (terrainEven.w > 0.5) {
+    \\        vec3 rise = n;
+    \\        vec3 painted = frontierGround(n, guv, dist);
+    \\        return desertFloor(painted, rise, dist, texture(groundMap, guv).rgb);
+    \\    }
+    \\#else
     \\    if (terrainEven.w > 0.5) return frontierGround(n, guv, dist);
+    \\#endif
     \\#endif
     \\    vec3 an = abs(n);
     \\    float ny0 = n.y;
@@ -2160,6 +2379,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    float greyW = (1.0 - smoothstep(0.1, 0.2, sat)) * (1.0 - snowW) * (1.0 - grassW);
     \\    float warm = max(1.0 - grassW - snowW - greyW, 0.0);
     \\    float sandW = warm * smoothstep(0.46, 0.56, lum);
+    \\#if defined(GRAZING_ROCK) && defined(TERRAIN_BAKE)
+    \\    if (worldPos.x > 600.0 && worldPos.x < 860.0 && worldPos.z > -640.0 && worldPos.z < -470.0 && g.r > g.g + 0.012 && g.g > g.b && n.y > 0.84) sandW = warm;
+    \\#endif
     \\    float dirtW = warm - sandW;
     \\#ifndef TERRAIN_LEAN
     \\    if (terrainEven.x > 0.0) {
@@ -2230,6 +2452,9 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\    if (rock > 0.5) mean4 = terrainMean[0];
     \\    if (scree > 0.5) mean4 = terrainPickMean[4];
     \\    highp vec2 tuv = puv * mix(terrainLook.y, terrainLook.x, rock);
+    \\#if defined(TALL_ROCK) && !defined(GL_ES)
+    \\    if (rock > 0.5) tuv *= mix(vec2(1.0), vec2(0.9, 0.9), side);
+    \\#endif
     \\    if (pbrView == 8) return n * 0.5 + 0.5;
     \\    if (pbrView == 9) return vec3(steep);
     \\    if (pbrView == 10) return vec3(rock, scree, 1.0 - rock - scree);
@@ -2371,7 +2596,180 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\
 ;
 
-const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib.water_slope_slice}) ++
+const lit_fs_relief =
+    \\#if !defined(MICRO_FN) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\#define MICRO_FN
+    \\vec3 swell(highp vec2 p) {
+    \\    highp vec2 c = floor(p);
+    \\    vec2 f = p - c;
+    \\    ivec2 i = ivec2(c);
+    \\    uvec4 k = uvec4(ivec4(i.x, i.x + 1, i.x, i.x + 1)) * 374761393u + uvec4(ivec4(i.y, i.y, i.y + 1, i.y + 1)) * 668265263u;
+    \\    k = (k ^ (k >> 13u)) * 1274126177u;
+    \\    vec4 h = vec4((k ^ (k >> 16u)) & 1023u) / 1023.0;
+    \\    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    \\    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    \\    float e = h.x - h.y - h.z + h.w;
+    \\    return vec3(h.x + (h.y - h.x) * u.x + (h.z - h.x) * u.y + e * u.x * u.y, du * vec2(h.y - h.x + e * u.y, h.z - h.x + e * u.x));
+    \\}
+    \\vec3 micro(highp vec2 p, float px, vec3 freq, vec3 amp) {
+    \\    vec3 total = vec3(0.0);
+    \\    for (int i = 0; i < 3; i++) {
+    \\        float seen = 1.0 - smoothstep(0.22, 0.62, freq[i] * px);
+    \\        if (seen > 0.0) {
+    \\            vec3 w = swell(p * freq[i] + float(i) * 17.3);
+    \\            total += vec3((w.x - 0.5) * 2.0, w.yz) * amp[i] * seen;
+    \\        }
+    \\    }
+    \\    return total;
+    \\}
+    \\vec3 fibres(highp vec2 p, float px, vec2 squash) {
+    \\    vec3 growth = swell(p * squash + 4.7);
+    \\    vec2 dir = squash / 22.0;
+    \\    float width = px * 22.0;
+    \\    float seen = 1.0 - smoothstep(0.22, 0.62, width);
+    \\    vec3 grain = vec3((growth.x - 0.5) * 0.24, growth.yz * dir * 0.085) * seen;
+    \\    float cut = 1.0 - smoothstep(0.22, 0.62, width * 3.1);
+    \\    if (cut > 0.0) {
+    \\        highp vec2 q = p * squash * 3.1 + dir * ((growth.x - 0.5) * 0.93);
+    \\        vec3 ridge = swell(q);
+    \\        float split = (1.0 - smoothstep(0.04, 0.23, ridge.x)) * smoothstep(0.35, 0.78, growth.x);
+    \\        grain += vec3((ridge.x - 0.5) * 0.32 - split * 0.14, ridge.yz * dir * 0.165) * cut;
+    \\        float fine = 1.0 - smoothstep(0.22, 0.62, width * 8.6);
+    \\        if (fine > 0.0) {
+    \\            vec3 pore = swell(q * 2.77 + 11.4);
+    \\            grain += vec3((pore.x - 0.5) * 0.24, pore.yz * dir * 0.13) * fine;
+    \\        }
+    \\    }
+    \\    return grain;
+    \\}
+    \\vec4 bedding(highp vec3 at, highp float along, float px) {
+    \\    float drift = swell(at.xz * 0.047).x - 0.5;
+    \\    float ragged = swell(vec2(along * 0.63, at.y * 0.9) + 4.7).x - 0.5;
+    \\    highp float h = at.y + drift * 2.6 + ragged * 0.36;
+    \\    vec3 bed = swell(vec2(3.7, h * 0.56));
+    \\    vec3 thin = swell(vec2(9.1, h * 2.2 + drift));
+    \\    float some = 1.0 - smoothstep(0.12, 0.4, px * 2.2);
+    \\    float fine = 1.0 - smoothstep(0.12, 0.4, px * 7.6);
+    \\    float leaf = fine > 0.0 ? swell(vec2(along * 0.09, h * 7.6)).x : 0.5;
+    \\    float k = 0.03 + px * 0.5;
+    \\    float level = bed.x + (thin.x - 0.5) * 0.24 * some;
+    \\    float pale = smoothstep(0.53 - k, 0.53 + k, level);
+    \\    vec3 c = mix(vec3(0.655, 0.400, 0.300), vec3(0.850, 0.700, 0.580), pale);
+    \\    c = mix(c, mix(vec3(0.735, 0.475, 0.365), vec3(0.790, 0.600, 0.480), pale), smoothstep(0.45, 0.62, swell(vec2(along * 0.17, h * 1.1) + 21.0).x) * 0.55);
+    \\    float form = 1.0 + (thin.x - 0.5) * 0.34 * some + (leaf - 0.5) * 0.30 * fine;
+    \\    float under = (1.0 - smoothstep(0.02, 0.11 + k, abs(level - 0.45))) * smoothstep(0.1, 0.7, bed.z);
+    \\    float lip = (1.0 - smoothstep(0.02, 0.10 + k, abs(level - 0.60))) * smoothstep(0.1, 0.7, bed.z);
+    \\    float notch = (1.0 - smoothstep(0.02, 0.12, abs(thin.x - 0.42))) * smoothstep(0.2, 0.9, thin.z) * some;
+    \\    form *= (1.0 - 0.46 * under) * (1.0 + 0.13 * lip) * (1.0 - 0.26 * notch);
+    \\    if (px < 0.12) {
+    \\        float row = floor(h * 0.56 * 2.0);
+    \\        float split = abs(swell(vec2(along * 0.72 + row * 13.7, h * 0.35)).x - 0.5);
+    \\        form *= 1.0 - 0.42 * (1.0 - smoothstep(0.008, 0.035 + px, split)) * (1.0 - smoothstep(0.03, 0.12, px));
+    \\    }
+    \\    form *= 1.0 + (swell(vec2(along * 0.45, h * 0.8) + 8.3).x - 0.5) * 0.24;
+    \\    return vec4(c, form);
+    \\}
+    \\float dice(float a, float b) {
+    \\    ivec2 i = ivec2(floor(vec2(a, b) + 0.5));
+    \\    uint h = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
+    \\    h = (h ^ (h >> 13u)) * 1274126177u;
+    \\    return float((h ^ (h >> 16u)) & 65535u) / 65535.0;
+    \\}
+    \\vec4 ledges(highp vec3 at, highp float along, float px) {
+    \\    highp float tile = along * 0.18 + (swell(vec2(along * 0.3, at.y * 0.45)).x - 0.5) * 0.55;
+    \\    float slab = floor(tile);
+    \\    highp float h = at.y + (swell(at.xz * 0.031 + 3.0).x - 0.5) * 1.5 + (swell(vec2(along * 0.9, at.y * 0.5 + 4.7)).x - 0.5) * 0.17 + (dice(slab, 17.0) - 0.5) * 0.30;
+    \\    highp float row = h * 0.46 + swell(vec2(3.7, h * 0.26)).x * 0.83;
+    \\    float id = floor(row);
+    \\    float seat = fract(row) + (swell(vec2(along * 1.7 + id * 9.1, id * 3.3)).x - 0.5) * 0.10;
+    \\    float wide = min(0.15, px * 0.35);
+    \\    float pale = smoothstep(0.40, 0.60, dice(id, 7.0) * 0.55 + mod(id, 2.0) * 0.36 + (swell(at.xz * 0.05 + id * 5.31).x - 0.5) * 0.35);
+    \\    vec3 c = mix(vec3(0.555, 0.407, 0.343), vec3(0.715, 0.570, 0.485), pale);
+    \\    float form = (1.0 - (0.34 + 0.20 * dice(id, 53.0)) * (1.0 - smoothstep(0.02, 0.20 + wide, seat))) * (1.0 + 0.21 * smoothstep(0.82 - wide, 0.94 - wide, seat) * (1.0 - smoothstep(0.97 - wide, 1.0, seat)));
+    \\    highp float fine = h * 1.85 + swell(vec2(along * 0.16, h * 0.7)).x * 0.7;
+    \\    float leaf = floor(fine);
+    \\    float seen = 1.0 - smoothstep(0.25, 0.60, px * 2.6);
+    \\    if (seen > 0.0) form *= 1.0 + seen * ((swell(vec2(leaf * 5.31 + 0.5, along * 0.10)).x - 0.5) * 0.34 - (1.0 - smoothstep(0.05, 0.34 + px * 2.6, fract(fine))) * smoothstep(0.35, 0.70, swell(vec2(leaf * 2.17 + 4.0, along * 0.33)).x) * 0.30);
+    \\    highp float u = along * 0.34 + dice(id, 31.0) * 9.0 + (swell(vec2(along * 0.7, h * 1.1)).x - 0.5) * 0.22;
+    \\    float post = floor(u);
+    \\    float joint = 0.15 + 0.7 * dice(post, id + 90.0);
+    \\    float split = fract(u);
+    \\    float crack = (1.0 - smoothstep(0.002, 0.014 + px * 0.32, abs(split - joint))) * smoothstep(0.35, 0.75, dice(post + 50.0, id)) * smoothstep(0.30, 0.55, swell(vec2(along * 0.9 + id * 5.0, h * 0.9)).x) * (1.0 - smoothstep(0.3, 0.7, px));
+    \\    form *= (1.0 - 0.61 * crack) * (1.0 + (dice(post + step(joint, split), id + 70.0) - 0.5) * 0.12);
+    \\    form *= 1.0 + (swell(vec2(along * 0.33 + id * 7.3, id * 3.1 + 0.5)).x - 0.5) * 0.26 + micro(vec2(along, at.y * 1.45), px, vec3(1.6, 5.7, 23.0), vec3(0.135, 0.155, 0.15)).x;
+    \\    return vec4(c, max(form * 1.04, 0.53));
+    \\}
+    \\vec4 fluting(highp vec3 at, highp float along, float px) {
+    \\    highp float q = along + (swell(vec2(along * 0.13, at.y * 0.10)).x - 0.5) * 2.2 + (swell(vec2(along * 0.7, at.y * 0.55)).x - 0.5) * 0.35;
+    \\    float form = 1.0;
+    \\    float low = 0.0;
+    \\    vec2 rate = vec2(0.47, 1.46);
+    \\    vec2 fall = vec2(0.18, 0.74);
+    \\    vec2 deep = vec2(0.19, 0.17);
+    \\    vec2 lean = vec2(0.18, 0.14);
+    \\    for (int k = 0; k < 2; k++) {
+    \\        float seen = 1.0 - smoothstep(0.22, 0.60, px * rate[k]);
+    \\        if (seen <= 0.0) break;
+    \\        vec3 rill = swell(vec2(q * rate[k] + float(k) * 7.7, at.y * fall[k] + float(k) * 3.1));
+    \\        float e = rill.x - 0.5;
+    \\        float cut = smoothstep(0.0, 1.0, 1.08 - sqrt(e * e + 0.0012) * 4.6);
+    \\        form *= (1.0 - seen * deep[k] * cut) * (1.0 + seen * lean[k] * clamp(rill.y * sign(e) * 0.6, -1.0, 1.0) * smoothstep(0.0, 0.12, abs(e)) * (1.0 - 0.5 * cut));
+    \\        low += 0.5 * cut;
+    \\    }
+    \\    vec3 c = mix(vec3(0.500, 0.325, 0.262), vec3(0.610, 0.430, 0.352), smoothstep(0.30, 0.70, swell(vec2(along * 0.23, at.y * 0.16 + 31.0)).x));
+    \\    c = mix(c, vec3(0.665, 0.515, 0.435), smoothstep(0.56, 0.80, swell(vec2(q * 0.55, at.y * 0.31 + 11.0)).x) * 0.38 * (1.0 - 0.6 * low));
+    \\    highp vec2 face = vec2(q * 1.16 + at.y * 0.19, at.y * 0.61 - along * 0.12);
+    \\    vec3 block = swell(face);
+    \\    float fracture = block.x - 0.49;
+    \\    float width = clamp(px * 0.68, 0.018, 0.14);
+    \\    float cutEdge = 1.0 - smoothstep(0.01, 0.038 + width, abs(fracture));
+    \\    float lightSide = clamp(block.y * 0.74 - block.z * 0.63, -1.0, 1.0);
+    \\    float facet = lightSide * smoothstep(-width, width, fracture) - 0.46 * lightSide;
+    \\    float show = 1.0 - smoothstep(0.18, 0.47, px);
+    \\    form *= 1.0 + show * (0.38 * facet - 0.34 * cutEdge + 0.17 * fracture);
+    \\    vec3 bedding = swell(vec2(along * 0.32 + 13.1, at.y * 0.48));
+    \\    vec3 chip = swell(vec2(q * 2.35, at.y * 3.15 + 2.3));
+    \\    highp float layer = at.y * 0.94 + 0.41 * bedding.x + 0.16 * block.x + 0.075 * chip.x;
+    \\    float seam = fract(layer);
+    \\    float aa = min(0.19, px * 0.95);
+    \\    float shelf = (1.0 - smoothstep(0.21, 0.47, px)) * smoothstep(0.16, 0.64, bedding.x + 0.35 * fracture);
+    \\    float under = 1.0 - smoothstep(0.015, 0.15 + aa, seam);
+    \\    float lip = smoothstep(0.83 - aa, 0.96 - aa, seam) * (1.0 - smoothstep(0.98 - aa, 1.0, seam));
+    \\    form *= 1.0 + shelf * (0.22 * lip - 0.46 * under) + show * (0.17 * (chip.x - 0.5) - 0.075 * chip.z);
+    \\    form *= 1.0 + micro(face, px, vec3(1.7, 5.4, 20.0), vec3(0.14, 0.15, 0.15)).x;
+    \\    c = c * vec3(1.03, 1.09, 1.13) + vec3(0.025, 0.034, 0.039);
+    \\    return vec4(c, clamp(form * 1.30, 0.49, 1.60));
+    \\}
+    \\vec4 faced(highp vec3 at, vec3 n, float px, float kind) {
+    \\    float turn = smoothstep(0.40, 0.60, abs(n.x) / max(abs(n.x) + abs(n.z), 0.001));
+    \\    vec4 a = turn < 1.0 ? (kind > 0.5 ? ledges(at, at.x, px) : fluting(at, at.x, px)) : vec4(0.0);
+    \\    vec4 b = turn > 0.0 ? (kind > 0.5 ? ledges(at, at.z, px) : fluting(at, at.z, px)) : vec4(0.0);
+    \\    return mix(a, b, turn);
+    \\}
+    \\vec3 stones(highp vec2 p, float crowd, vec3 sun) {
+    \\    highp vec2 c = floor(p);
+    \\    ivec2 i = ivec2(c);
+    \\    uint h = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
+    \\    h = (h ^ (h >> 13u)) * 1274126177u;
+    \\    h ^= h >> 16u;
+    \\    vec4 r = vec4(uvec4(h, h >> 8u, h >> 16u, h >> 24u) & 255u) / 255.0;
+    \\    if (r.x > crowd) return vec3(0.0, 1.0, r.y);
+    \\    float size = 0.15 + 0.21 * r.y * r.y;
+    \\    vec2 q = p - c - 0.36 - 0.28 * r.zw;
+    \\    float a = r.x / crowd * 6.283;
+    \\    vec2 t = vec2(cos(a) * q.x + sin(a) * q.y, cos(a) * q.y - sin(a) * q.x) * vec2(1.0, 1.2 + 0.6 * r.z);
+    \\    float m = mix(length(t), max(abs(t.x) * 0.87 + abs(t.y) * 0.5, abs(t.y)), 0.55) / size;
+    \\    float cover = 1.0 - smoothstep(0.84, 1.02, m);
+    \\    vec2 toward = sun.xz / max(length(sun.xz), 0.01);
+    \\    float dusk = 1.0 - smoothstep(0.75, 1.2, length(q + toward * size * 0.55) / size);
+    \\    float light = 1.0 + 0.30 * dot(q, toward) / size - 0.16 * smoothstep(0.55, 1.0, m);
+    \\    return vec3(cover, mix(1.0 - 0.45 * dusk, light, cover), fract(r.y * 7.3 + r.w));
+    \\}
+    \\#endif
+    \\
+;
+
+const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib.water_slope_slice}) ++ lit_fs_relief ++
     \\vec3 skyEnv(vec3 d, float lod) {
     \\    if (reflectedAir.w > 0.5) return skyTint(d);
     \\    vec2 euv = vec2((atan(d.z, d.x) - envYaw) * 0.159155 + 0.5, acos(clamp(d.y, 0.02, 1.0)) * 0.572916);
@@ -2380,10 +2778,12 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\vec3 waterLight() {
     \\    return pow(max(irradiance(vec3(0.0, 1.0, 0.0)) + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * max(sunDir.y, 0.0), vec3(1e-5)), vec3(0.4545));
     \\}
-    \\#ifdef ISLAND_SWELL
+    \\#if defined(ISLAND_SWELL) && !defined(SEA_A)
     \\#define SEA_DRIFT (p + 2.6 * sin(p.yx * 0.071 + vec2(0.0, 1.3)))
+    \\#ifndef SEA_A
     \\#define SEA_A (SEA_DRIFT * vec2(0.13, 0.17) + t * vec2(0.022, 0.004))
     \\#define SEA_B (vec2(dot(SEA_DRIFT, vec2(0.93, 0.36)), dot(SEA_DRIFT, vec2(-0.36, 0.93))) * vec2(0.42, 0.62) + t * vec2(0.045, -0.007))
+    \\#endif
     \\#endif
     \\#ifdef OPEN_SEA
     \\#define FARSEA smoothstep(12.0, 95.0, dist)
@@ -2426,14 +2826,9 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float e2 = e * e;
     \\    float fres = 0.02 + 0.98 * e2 * e2 * e;
     \\    float lane = smoothstep(-0.15, 0.8, max(dot(reflect(-v, wn), sunDir), 0.0));
-    \\    float crest = smoothstep(0.4, 0.85, sb + 0.5 * sa);
-    \\    float glint = lane * 0.03;
-    \\    if (crest > 0.0) {
-    \\        highp vec2 fleck = p * vec2(8.1, 6.7) + vec2(sa + sb, sb - sa) * 4.3 + 3.1 * sin(p.yx * vec2(0.83, 0.61) + 1.7 * sin(p * 0.31)) + t * vec2(1.7, -1.3);
-    \\        float spark = smoothstep(0.12, 0.92, sin(fleck.x) * sin(fleck.y));
-    \\        glint += lane * 2.4 * spark * crest * (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(p.x * 0.13 + 2.2 * sin(p.y * 0.09))));
-    \\    }
-    \\    vec3 water = mix(vec3(0.045, 0.165, 0.30) * lit, vec3(0.27, 0.42, 0.60), fres) + sunLight.rgb * glint;
+    \\    float breeze = sin(p.x * 0.017 + 1.9 * sin(p.y * 0.011 + t * 0.03));
+    \\    float glint = lane * lane * lane * lane * (0.05 + 0.22 * smoothstep(-0.1, 0.8, sb + 0.5 * sa));
+    \\    vec3 water = mix(vec3(0.040, 0.165, 0.275) * (1.0 + 0.16 * breeze) * lit, vec3(0.175, 0.345, 0.485) * (1.0 + 0.07 * breeze), fres) + sunLight.rgb * glint;
     \\    return vec4(airFog(water, dist), 1.0);
     \\}
     \\#endif
@@ -2515,6 +2910,13 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\#ifdef SEA_CALM
     \\    g *= SEA_CALM;
     \\#endif
+    \\#if defined(CANYON_POOL) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    {
+    \\        float close = 1.0 - smoothstep(14.0, 55.0, dist);
+    \\        vec3 chop = swell(p * vec2(2.1, 3.4) + t * vec2(0.22, 0.71)) + swell(p.yx * vec2(4.9, 3.1) + t * vec2(-0.63, 0.34) + 9.0) * 0.55;
+    \\        g += chop.yz * vec2(0.020, 0.034) * mix(0.35, 1.0, close);
+    \\    }
+    \\#endif
     \\#ifdef SHELF_TINT
     \\    highp vec3 roll = vec3(dot(p, vec2(0.094, 0.076)), dot(p, vec2(-0.071, 0.19)), dot(p, vec2(0.3, -0.217))) - t * vec3(1.09, 1.41, 1.9) + vec3(0.0, 1.3, 4.1);
     \\    vec3 lift = cos(roll) * vec3(0.3, 0.17, 0.08) * smoothstep(6.0, 40.0, off) * near * near;
@@ -2532,16 +2934,15 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float sd = max(dot(r, sunDir), 0.0);
     \\#ifdef FOREST_LAKE
     \\    float highlight = smoothstep(0.989, 1.0, sd);
-    \\    float glint = highlight * (0.10 + 0.82 * highlight * smoothstep(-0.21, 0.60, sb - sa)) * smoothstep(0.1, 1.8, off);
+    \\    float glint = highlight * highlight * 0.40 * smoothstep(0.22, 0.95, sb - sa) * smoothstep(0.1, 1.8, off);
     \\#elif defined(PARK_POND)
     \\    float glint = smoothstep(0.994, 1.0, sd) * (0.20 + 0.66 * smoothstep(-0.35, 0.5, sb));
     \\#elif defined(SEA_GLITTER)
     \\    float glint = exp2(log2(max(sd, 1e-4)) * mix(260.0, 1400.0, near)) * mix(1.6, 6.0, near) * (1.0 - 0.5 * pond);
     \\#else
-    \\    highp vec2 fleck = p * vec2(8.1, 6.7) + vec2(sa + sb, sb - sa) * 4.3 + 3.1 * sin(p.yx * vec2(0.83, 0.61) + 1.7 * sin(p * 0.31)) + t * vec2(1.7, -1.3);
-    \\    float spark = smoothstep(0.12, 0.92, sin(fleck.x) * sin(fleck.y));
+    \\    float spark = smoothstep(0.1, 0.8, sb + 0.5 * sa);
     \\#ifdef OPEN_SEA
-    \\    float glint = smoothstep(-0.15, 0.8, sd) * (0.03 + 2.4 * spark * smoothstep(0.4, 0.85, sb + 0.5 * sa) * (0.35 + 0.65 * smoothstep(-0.5, 0.6, sin(p.x * 0.13 + 2.2 * sin(p.y * 0.09)))));
+    \\    float glint = exp2(log2(max(sd, 1e-4)) * mix(24.0, 90.0, near)) * (0.08 + 0.75 * spark);
     \\#else
     \\    float beam = exp2(log2(max(sd, 1e-4)) * mix(200.0, 340.0, near));
     \\    float glint = beam * mix(0.24, 0.1 + SEA_GLINT * spark, 1.0 - smoothstep(14.0, 60.0, dist)) * (1.0 - 0.4 * pond) * (1.0 - 0.6 * RAIN_AMOUNT);
@@ -2576,16 +2977,26 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float reflectedHeight = r.y * reach;
     \\    vec3 trees = mix(vec3(0.105, 0.125, 0.094), vec3(0.19, 0.26, 0.157), smoothstep(-1.4, 1.8, canopy + 0.6 * sb)) * lit;
     \\    sky = mix(trees, sky * vec3(0.81, 0.93, 0.99), smoothstep(-0.85, 1.45, reflectedHeight - skyline));
-    \\    vec3 deep = mix(vec3(0.176, 0.232, 0.15), vec3(0.044, 0.112, 0.148), smoothstep(0.08, 1.45, depth));
+    \\    vec3 deep = mix(vec3(0.176, 0.232, 0.15), vec3(0.046, 0.106, 0.130), smoothstep(0.08, 1.45, depth));
     \\    deep *= 1.0 + 0.13 * (sa - sb);
     \\#elif defined(PARK_POND)
     \\    // Wind ripples break the low reflection of the trees and pale walls.
     \\    float cover = smoothstep(-0.28, 0.64, sa + 0.4 * sb);
     \\    vec3 bank = mix(vec3(0.13, 0.185, 0.083), vec3(0.49, 0.46, 0.39), cover) * lit;
     \\    sky = mix(bank, sky, smoothstep(0.05, 0.41, r.y + 0.08 * sb));
-    \\    vec3 deep = mix(vec3(0.17, 0.35, 0.30), vec3(0.025, 0.225, 0.225), smoothstep(0.03, 0.85, depth));
+    \\    vec3 deep = mix(vec3(0.12, 0.42, 0.39), vec3(0.022, 0.295, 0.290), smoothstep(0.03, 0.85, depth));
     \\    deep *= vec3(0.87,0.95,1.12);
     \\    deep += vec3(0.023, 0.035, 0.026) * (1.0 - smoothstep(0.01, 0.12, abs(sa + 0.55 * sb))) * (1.0 - smoothstep(0.22, 0.93, depth)) * cover;
+    \\#elif defined(CANYON_POOL) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    float climb = r.y / max(length(r.xz), 0.05);
+    \\    float bearing = atan(r.z, r.x);
+    \\    float ridge = 0.34 + 0.09 * sin(bearing * 3.0 + 0.7) + 0.06 * sin(bearing * 8.0) + 0.03 * sin(bearing * 19.0);
+    \\    float beds = smoothstep(0.42, 0.58, swell(vec2(2.3, climb * 34.0 + sin(bearing * 5.0))).x);
+    \\    vec3 cliffs = mix(vec3(0.55, 0.32, 0.235), vec3(0.80, 0.63, 0.51), beds * smoothstep(0.10, 0.17, climb));
+    \\    cliffs = mix(vec3(0.70, 0.57, 0.47), cliffs, smoothstep(0.03, 0.09, climb)) * lit * 0.8;
+    \\    sky = mix(cliffs, sky, smoothstep(ridge - 0.03, ridge + 0.05, climb));
+    \\    vec3 deep = mix(vec3(0.185, 0.245, 0.165), vec3(0.040, 0.235, 0.190), smoothstep(0.10, 0.95, depth));
+    \\    deep = mix(deep, vec3(0.018, 0.165, 0.150), smoothstep(0.8, 2.3, depth)) * (1.0 + 0.16 * (sa - sb) * near);
     \\#elif defined(OPEN_SEA)
     \\    vec3 deep = SEA_DEEP;
     \\#else
@@ -2600,7 +3011,7 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    }
     \\#endif
     \\#ifdef PARK_POND
-    \\    fres = min(0.94, fres + 0.12 * e + 0.07 * e2);
+    \\    fres = min(0.94, fres + 0.06 * e + 0.03 * e2);
     \\    alpha = fres + (1.0 - fres) * body;
     \\#endif
     \\#endif
@@ -2632,14 +3043,143 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    return vec4(airFog(c, dist), max(alpha, foam * 0.36) * smoothstep(0.0, 0.22, off));
     \\}
     \\#if defined(WET_SNOW) && !defined(TERRAIN_BAKE)
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD)
+    \\vec2 hash2(highp ivec2 i) {
+    \\    uint k = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
+    \\    k = (k ^ (k >> 13u)) * 1274126177u;
+    \\    k ^= k >> 16u;
+    \\    return vec2(uvec2(k, k >> 12u) & 4095u) / 4095.0;
+    \\}
+    \\uniform sampler2D snowGrain;
+    \\uniform sampler2D snowFoot;
+    \\uniform sampler2D snowRock;
+    \\uniform sampler2D snowMap;
+    \\uniform sampler2D snowRoad;
+    \\uniform sampler2D snowPond;
+    \\uniform sampler2D snowMirror;
+    \\const mat2 SPIN_A = mat2(0.7986, 0.6018, -0.6018, 0.7986);
+    \\const mat2 SPIN_B = mat2(0.2588, -0.9659, 0.9659, 0.2588);
+    \\float roadLat = 99.0;
+    \\float slushy = 0.0;
+    \\vec3 sunStain(vec3 baked) {
+    \\    float mean = max(dot(baked, vec3(0.3333)), 0.03);
+    \\    float warmth = (baked.r - baked.b) / mean;
+    \\    vec3 hue = sunLight.rgb / max(dot(sunLight.rgb, vec3(0.3333)), 0.01);
+    \\    float low = smoothstep(0.18, 0.55, 1.0 - sunLight.b / max(sunLight.r, 0.01));
+    \\    vec3 stain = mix(vec3(1.0), hue, low * smoothstep(0.12, 0.6, warmth / max(hue.r - hue.b, 0.1)));
+    \\    float night = smoothstep(0.0, 0.3, 1.0 - sunLight.r / max(sunLight.b, 0.01)) * smoothstep(4.4, 5.4, roadLat) * smoothstep(0.0, 0.1, warmth);
+    \\    return mix(stain, baked / mean, night);
+    \\}
+    \\vec3 packedSnow(vec3 col, vec3 baked, vec3 n, float dist) {
+    \\    highp vec2 lake = worldPos.xz - vec2(56.0, -6.0);
+    \\    if (dot(lake, lake) < 104.0) return col;
+    \\    float warmSun = smoothstep(0.16, 0.38, 1.0 - sunLight.b / max(sunLight.r, 0.01));
+    \\    float mean = max(dot(baked, vec3(0.3333)), 0.025);
+    \\    vec3 hue = baked / mean;
+    \\    vec3 stain = mix(sunStain(baked), hue, warmSun);
+    \\    baked /= max(stain, vec3(0.05));
+    \\    float pale = dot(baked, vec3(0.3333));
+    \\    float snow = smoothstep(0.3, 0.42, pale + 0.5 * max(baked.b - baked.r, 0.0)) * (1.0 - smoothstep(0.09, 0.17, baked.g - baked.r)) * (1.0 - smoothstep(0.03, 0.10, (baked.r - baked.b) / max(pale, 0.05))) * smoothstep(0.62, 0.8, n.y);
+    \\    snow = mix(snow, smoothstep(0.15, 0.32, mean) * smoothstep(0.62, 0.8, n.y), warmSun);
+    \\    if (snow < 0.01 || slushy > 0.99) return col;
+    \\    highp vec2 p = worldPos.xz;
+    \\    vec2 sun = sunDir.xz / max(length(sunDir.xz), 0.05);
+    \\    float rake = length(sunDir.xz) / max(sunDir.y, 0.35);
+    \\    vec4 low = texture(snowMap, (p + 88.0) * 0.0056818);
+    \\    vec4 g1 = texture(snowGrain, SPIN_A * p * 0.125, -0.6);
+    \\    vec4 g2 = texture(snowGrain, SPIN_B * p * 0.0463 + 0.31, -0.6);
+    \\    float amp = mix(0.42, 1.12, low.z);
+    \\    vec2 tilt = (low.xy - 0.5) * 1.35 + ((g1.xy - 0.5) * SPIN_A * 1.35 + (g2.xy - 0.5) * SPIN_B * 1.15) * amp;
+    \\    float hollow = ((g1.z - 0.5) * 0.50 + (g2.z - 0.5) * 0.36) * amp;
+    \\    float delta = -dot(tilt, sun) * rake * 0.70 - max(hollow, 0.0) * 0.45;
+    \\    float pit = 0.0;
+    \\    float near = 1.0 - smoothstep(24.0, 62.0, dist);
+    \\    if (near > 0.02) {
+    \\        vec4 f = textureLod(snowFoot, p * 0.125, log2(max(dist * 0.12, 1.0)));
+    \\        float here = near * (1.0 - smoothstep(0.0, 0.08, f.w - mix(0.22, 0.86, low.w)));
+    \\        delta -= dot(f.xy - 0.5, sun) * 2.7 * rake * 0.62 * here;
+    \\        pit = f.z * 0.09 * here;
+    \\    }
+    \\    float open = smoothstep(0.42, 0.62, pale);
+    \\    float light = mix(dot(col, vec3(0.3333)), pale, 0.88) * (0.925 + clamp(delta, -0.40, 0.24) * mix(0.42, 1.0, open)) * (1.0 - pit);
+    \\    light -= max(light - 0.80, 0.0) * 0.40;
+    \\    vec3 powder = light * mix(vec3(0.78, 0.95, 1.27), vec3(0.965, 0.992, 1.045), smoothstep(0.46, 0.86, light));
+    \\    if (dist < 16.0) {
+    \\        highp vec2 g = p * 58.0;
+    \\        vec2 h = hash2(ivec2(floor(g)));
+    \\        vec3 v = normalize(viewPos - worldPos);
+    \\        float tilt = fract(h.y * 7.0 + dot(v, vec3(9.0, 13.0, 11.0)));
+    \\        float flash = step(0.986, h.x) * smoothstep(0.86, 1.0, tilt) * (1.0 - smoothstep(0.15, 0.5, length(fract(g) - 0.5)));
+    \\        powder += flash * 0.42 * open * (1.0 - smoothstep(4.0, 16.0, dist)) * sunLight.rgb;
+    \\    }
+    \\    // The powder already carries blue skylight. Keep the sun colour on the lit side.
+    \\    vec3 evening = mix(vec3(1.0), hue, mix(0.12, 1.0, smoothstep(-0.25, 0.44, hue.r - hue.b)));
+    \\    powder *= mix(mix(vec3(1.0), vec3(stain.r, max(stain.g, 1.0), stain.b), 0.8), evening, warmSun);
+    \\    return mix(col, powder, snow * 0.94 * (1.0 - slushy));
+    \\}
+    \\#endif
     \\// Only Alpine's level pond. Use its blue-green mask to preserve the snow lip.
     \\vec3 frozenPond(vec3 col, float dist) {
     \\    highp vec2 p = worldPos.xz - vec2(56.0, -6.0);
     \\    float d2 = dot(p,p);
-    \\    if (d2 > 173.0 || worldNormal.y < 0.94) return col;
+    \\    if (d2 > 200.0 || worldNormal.y < 0.94) return col;
     \\    float film = (1.0 - smoothstep(118.0, 172.0, d2)) * smoothstep(0.065, 0.19, col.b - col.r);
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    if (roadLat < 98.0) film = mix(film, 1.0 - smoothstep(118.0, 172.0, d2), smoothstep(0.18, 0.55, 1.0 - sunLight.b / max(sunLight.r, 0.01)));
+    \\#endif
     \\    vec3 v = normalize(viewPos - worldPos);
     \\    float skim = clamp(1.0 - v.y, 0.0, 1.0);
+    \\    vec3 sheen = fogColor * vec3(0.82,0.91,0.97);
+    \\#if !defined(MOBILE_ENV) && (defined(GL_ES) || defined(WEAK_CARD))
+    \\    // The frozen lake and its walkable rim are inside the same probe cell.
+    \\    if (probeOn > 0.5) {
+    \\        vec3 ray = vec3(-v.x, v.y, -v.z);
+    \\        float stable = smoothstep(20.0,26.0,viewPos.x) * (1.0 - smoothstep(14.0,18.6,abs(viewPos.z)));
+    \\        float blur = 1.3;
+    \\        vec2 uv = vec2(atan(ray.z,ray.x) * 0.159155 + 0.5, acos(clamp(ray.y,0.0,1.0)) * 0.31831);
+    \\        sheen = mix(sheen, textureLod(probeMap, uv, blur).rgb, stable);
+    \\    }
+    \\#endif
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    float lum = dot(col, vec3(0.45));
+    \\    vec2 rub = (texture(snowGrain, p * 0.11).xy - 0.5) * 0.009 + (texture(snowGrain, p * vec2(0.62, 0.47), -0.5).xy - 0.5) * 0.021;
+    \\    vec3 ray = normalize(vec3(rub.x - v.x, max(v.y, 0.02), rub.y - v.z));
+    \\    vec3 far = vec3(p.x, 0.0, p.y);
+    \\    float slant = max(dot(ray.xz, ray.xz), 0.01);
+    \\    float along = dot(ray.xz, far.xz);
+    \\    float away = dot(far, far);
+    \\    float reach = 24.0;
+    \\    vec3 seen = vec3(0.0);
+    \\    float shown = 0.0;
+    \\    for (int k = 0; k < 2; k++) {
+    \\        vec3 to = far + ray * ((sqrt(max(along * along - slant * (away - reach * reach), 0.0)) - along) / slant);
+    \\        vec2 flat_ = abs(to.xz);
+    \\        float big = max(flat_.x, flat_.y);
+    \\        float cell = flat_.x > flat_.y ? (to.x < 0.0 ? 0.0 : 2.0) : (to.z < 0.0 ? 1.0 : 3.0);
+    \\        float side = cell < 0.5 ? -to.z : cell < 1.5 ? to.x : cell < 2.5 ? to.z : -to.x;
+    \\        float rise = to.y / big;
+    \\        vec4 hit = textureLod(snowMirror, vec2((cell + clamp(side / big * 0.5 + 0.5, 0.001, 0.999)) * 0.25, rise), 0.0);
+    \\        reach = max(hit.a * 128.0, 14.0);
+    \\        seen = hit.rgb;
+    \\        shown = 1.0 - smoothstep(0.82, 0.98, rise);
+    \\    }
+    \\    sheen = mix(sheen, seen, shown);
+    \\    vec4 ice = texture(snowPond, p / 36.0 + 0.5, -0.5);
+    \\    vec4 fleck = texture(snowGrain, p * 0.21, -0.5);
+    \\    float dust = ice.y * smoothstep(0.06, 0.54, ice.y + (fleck.z - 0.5) * 0.9 + (texture(snowGrain, p * 0.83, -0.5).w - 0.5) * 0.7);
+    \\    vec3 clearIce = mix(vec3(0.034, 0.215, 0.235), vec3(0.068, 0.345, 0.355), ice.z) * (0.50 + 0.85 * lum) * (0.90 + 0.22 * fleck.w);
+    \\    float mirror = (0.07 + 0.56 * skim * skim * skim) * (1.0 - min(dust, 0.8) * 0.8);
+    \\    clearIce = mix(clearIce, sheen * mix(vec3(0.60, 0.98, 0.90), vec3(0.94, 1.0, 0.98), skim * skim), min(mirror, 0.85));
+    \\    vec3 rimeTone = vec3(0.96, 0.93, 0.95) * (0.36 + 0.95 * lum);
+    \\    clearIce = mix(clearIce, rimeTone, min(dust, 0.78));
+    \\    clearIce = mix(clearIce, rimeTone * 1.05, min(ice.x, 0.60));
+    \\    float day = (1.0 - smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01)));
+    \\    float hem = smoothstep(112.0, 166.0, d2) * 0.95 + (ice.w - 0.5) * 0.7;
+    \\    clearIce = mix(clearIce, mix(col, vec3(0.80, 0.84, 0.90) * (0.42 + dot(col, vec3(0.38))), day), smoothstep(0.46, 0.76, hem) * 0.94);
+    \\    vec3 pond = mix(col, clearIce, film);
+    \\    float shore = day * smoothstep(125.0, 168.0, d2) * smoothstep(0.03, 0.09, pond.g - pond.r);
+    \\    return mix(pond, (0.12 + 0.95 * dot(pond, vec3(0.3333))) * vec3(0.96, 0.985, 1.06), shore);
+    \\#else
     \\    // A chipped, branching stress seam with flat sections between the kinks.
     \\    highp vec2 q = mat2(0.82,-0.57,0.57,0.82) * p;
     \\    float seam = q.y - 1.8 + 0.47 * abs(q.x + 2.1) - 0.55 * abs(q.x - 0.4)
@@ -2647,25 +3187,20 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float hair = min(abs(seam), abs(seam - 0.55 * (q.x + 2.1)) + max(0.0,-2.1-q.x));
     \\    float width = 0.011 + dist * 0.0009;
     \\    float split = (1.0 - smoothstep(0.0, width, hair)) * clamp(0.017 / width,0.0,1.0);
-    \\    vec3 sheen = fogColor * vec3(0.82,0.91,0.97);
-    \\#ifndef MOBILE_ENV
-    \\    // The frozen lake and its walkable rim are inside the same probe cell.
-    \\    if (probeOn > 0.5) {
-    \\        vec3 ray = vec3(-v.x, v.y, -v.z);
-    \\        vec2 uv = vec2(atan(ray.z,ray.x) * 0.159155 + 0.5, acos(clamp(ray.y,0.0,1.0)) * 0.31831);
-    \\        float stable = smoothstep(20.0,26.0,viewPos.x) * (1.0 - smoothstep(14.0,18.6,abs(viewPos.z)));
-    \\        sheen = mix(sheen, textureLod(probeMap, uv, 1.3).rgb, stable);
-    \\    }
-    \\#endif
-    \\    vec3 clearIce = col * vec3(0.74,0.92,0.88);
+    \\    vec3 clearIce = col * vec3(0.80,1.0,0.86);
     \\    clearIce = mix(clearIce, sheen, 0.055 + 0.37 * skim * skim * skim);
     \\    return mix(col, clearIce + vec3(0.43,0.39,0.32) * split, film);
+    \\#endif
     \\}
     \\#endif
     \\vec3 wetBank(vec3 land) {
     \\    highp vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    float enc = texture(groundMap, guv).a;
+    \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    float damp = smoothstep(0.285, 0.335, enc);
+    \\#else
     \\    float damp = smoothstep(0.195, 0.322, enc);
+    \\#endif
     \\    return land * mix(vec3(1.0), vec3(0.54, 0.67, 0.70), damp);
     \\}
     \\
@@ -2673,24 +3208,175 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
 
 const lit_fs_grain =
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && dist < 12.0) {
+    \\    if (abs(colDiffuse.a * 255.0 - 248.0) < 0.5 && dist < 18.0) {
+    \\        vec3 face = abs(worldNormal);
+    \\        vec2 plane = face.y > max(face.x, face.z) ? worldPos.xz : (face.x > face.z ? worldPos.zy : worldPos.xy);
+    \\        float coat = texture(matLib, vec3(plane * 0.73, 15.0)).r;
+    \\        float grain = texture(matLib, vec3(plane * mat2(1.51, -0.74, 0.74, 1.51), 27.0)).r - 0.5;
+    \\        float high = max(texel.r, max(texel.g, texel.b));
+    \\        float paint = smoothstep(0.06, 0.25, high - min(texel.r, min(texel.g, texel.b)));
+    \\        float wear = 1.0 - smoothstep(0.325, 0.424, coat + 0.36 * grain);
+    \\        float reach = (1.0 - smoothstep(8.0, 18.0, dist)) * smoothstep(0.08, 0.30, high);
+    \\        float tooth = (coat - 0.495) * 1.26 + grain * 1.38;
+    \\        vec3 exposed = mix(vec3(0.39, 0.21, 0.115), vec3(0.57, 0.55, 0.50), smoothstep(-0.035, 0.075, grain));
+    \\        base = mix(base, exposed * tint.rgb * colDiffuse.rgb, reach * wear * mix(0.32, 0.69, paint));
+    \\        base *= 1.0 + reach * clamp(tooth, -0.28, 0.32);
+    \\        vec3 dx = dFdx(worldPos), dy = dFdy(worldPos);
+    \\        vec3 slope = dx * dFdx(tooth) + dy * dFdy(tooth);
+    \\        n = normalize(n - slope * (reach * 0.64 * inversesqrt(max(dot(dx, dx) + dot(dy, dy), 1e-10))));
+    \\    }
+    \\    bool sandstone = colDiffuse.a > 252.5 / 255.0 && colDiffuse.a < 254.5 / 255.0;
+    \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && dist < 16.0) {
     \\        vec3 ga = abs(n);
-    \\        highp vec2 gp = ga.y > max(ga.x, ga.z) ? worldPos.xz : (ga.x > ga.z ? worldPos.zy : worldPos.xy);
-    \\        float warm = smoothstep(0.22, 0.42, (texel.r - texel.b) / max(texel.r, 0.05)) * smoothstep(0.42, 0.56, texel.g / max(texel.r, 0.05));
-    \\        float coarse = texture(matLib, vec3(gp * 3.1, 14.0)).r;
-    \\        float fine = texture(matLib, vec3(gp * 7.3 + 0.31, 1.0)).r;
-    \\        float fibre = texture(matLib, vec3(gp * 2.9, 11.0)).r;
-    \\        float grit = mix(0.55 * coarse + 0.45 * fine, 0.45 * fibre + 0.55 * fine, warm) * 2.0;
-    \\        float hold = 1.1 - 0.85 * smoothstep(0.4, 0.75, dot(texel.rgb, vec3(0.3333)));
-    \\        base *= clamp(1.0 + (grit - 1.0) * hold * (1.0 - smoothstep(4.0, 12.0, dist)), 0.6, 1.4);
+    \\        bool flatOn = ga.y > max(ga.x, ga.z);
+    \\        highp vec2 gp = flatOn ? worldPos.xz : (ga.x > ga.z ? worldPos.zy : worldPos.xy);
+    \\        vec3 axisA = flatOn || ga.x <= ga.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    \\        vec3 axisB = flatOn ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+    \\        float px = dist * 0.0013;
+    \\        float warm = sandstone ? 0.0 : smoothstep(0.2, 0.38, (texel.r - texel.b) / max(texel.r, 0.05)) * smoothstep(0.42, 0.56, texel.g / max(texel.r, 0.05)) * step(texel.g, texel.r);
+    \\        float pane = smoothstep(0.03, 0.12, texel.b - texel.r) * (1.0 - smoothstep(0.3, 0.45, texel.g));
+    \\        float paint = 0.0;
+    \\        float turn = 0.0;
+    \\        if (colDiffuse.a < 251.5 / 255.0) {
+    \\            float red = smoothstep(0.075, 0.16, texel.r - max(texel.g, texel.b)) * (1.0 - smoothstep(0.46, 0.65, texel.g / max(texel.r, 0.05)));
+    \\            float green = smoothstep(0.04, 0.085, texel.g - max(texel.r, texel.b));
+    \\            float blue = smoothstep(0.48, 0.58, texel.b) * smoothstep(0.06, 0.14, texel.b - texel.r);
+    \\            paint = max(red, max(green, blue));
+    \\            turn = red;
+    \\        }
+    \\        float wood = max(warm, paint);
+    \\        vec3 mineral = wood < 0.98 ? micro(gp, px, vec3(8.0, 27.0, 88.0), vec3(0.045, 0.075, 0.12)) : vec3(0.0);
+    \\        vec3 grown = vec3(0.0);
+    \\        highp vec2 px1 = dFdx(gp), px2 = dFdy(gp);
+    \\        highp vec2 uv1 = dFdx(uv), uv2 = dFdy(uv);
+    \\        if (warm > 0.02 && px * 85.0 < 0.62) {
+    \\            float dA = dot(textureLod(texture0, uv, 2.0).rgb, vec3(1.0));
+    \\            highp float det = px1.x * px2.y - px1.y * px2.x;
+    \\            highp vec2 ua = (uv1 * px2.y - uv2 * px1.y) / (abs(det) > 1e-12 ? det : 1e-12) * 0.02;
+    \\            highp vec2 ub = (uv2 * px1.x - uv1 * px2.x) / (abs(det) > 1e-12 ? det : 1e-12) * 0.02;
+    \\            float across = abs(dot(textureLod(texture0, uv + ua, 2.0).rgb, vec3(1.0)) - dA) + abs(dot(textureLod(texture0, uv - ua, 2.0).rgb, vec3(1.0)) - dA);
+    \\            float along = abs(dot(textureLod(texture0, uv + ub, 2.0).rgb, vec3(1.0)) - dA) + abs(dot(textureLod(texture0, uv - ub, 2.0).rgb, vec3(1.0)) - dA);
+    \\            float direction = smoothstep(0.4, 0.6, (across + 0.004) / (across + along + 0.008));
+    \\            turn = mix(turn, direction, 1.0 - smoothstep(0.30, 0.62, px * 85.0));
+    \\        }
+    \\        if (wood > 0.02) {
+    \\            vec2 footprint = max(vec2(px), max(abs(px1), abs(px2)));
+    \\            if (turn < 0.99) grown += fibres(gp, footprint.y, vec2(2.15, 22.0)) * (1.0 - turn);
+    \\            if (turn > 0.01) grown += fibres(gp, footprint.x, vec2(22.0, 2.15)) * turn;
+    \\        }
+    \\        vec3 grit = mix(mineral, grown, wood) * (1.0 - wallGrain.z) * (1.0 - pane) * (1.0 - smoothstep(9.0, 16.0, dist));
+    \\        float hold = 1.05 - 0.6 * smoothstep(0.45, 0.8, dot(texel.rgb, vec3(0.3333)));
+    \\        base *= clamp(1.0 + grit.x * hold, 0.62, 1.34);
+    \\        n = normalize(n - (axisA * grit.y + axisB * grit.z) * 0.85);
     \\    }
     \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && dist < 45.0 && abs(n.y) < 0.4) {
     \\        float pale = smoothstep(0.5, 0.68, texel.g) * (1.0 - smoothstep(0.16, 0.3, (texel.r - texel.b) / max(texel.r, 0.05)));
     \\        highp vec2 wp = abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy;
+    \\        highp vec2 wx = dFdx(wp) * 0.37;
+    \\        highp vec2 wy = dFdy(wp) * 0.37;
+    \\        if (pale > 0.0) {
     \\        vec2 rake = vec2(abs(n.x) > abs(n.z) ? sunDir.z : sunDir.x, sunDir.y) * 0.03;
-    \\        float trowel = texture(matLib, vec3(wp * 0.37, 1.0)).r - texture(matLib, vec3((wp + rake * 2.2) * 0.37, 1.0)).r;
-    \\        trowel += 0.7 * (texture(matLib, vec3(wp * 1.3 + 0.4, 1.0)).r - texture(matLib, vec3((wp + rake) * 1.3 + 0.4, 1.0)).r);
-    \\        base *= clamp(1.0 + trowel * 1.6 * pale * (1.0 - smoothstep(22.0, 45.0, dist)), 0.72, 1.18);
+    \\        float trowel = textureGrad(matLib, vec3(wp * 0.37, 1.0), wx, wy).r - textureGrad(matLib, vec3((wp + rake * 2.2) * 0.37, 1.0), wx, wy).r;
+    \\        trowel += 0.7 * (textureGrad(matLib, vec3(wp * 1.3 + 0.4, 1.0), wx * 3.513514, wy * 3.513514).r - textureGrad(matLib, vec3((wp + rake) * 1.3 + 0.4, 1.0), wx * 3.513514, wy * 3.513514).r);
+    \\        float raked = wallGrain.x;
+    \\        if (wallGrain.y < wallGrain.x) raked = mix(wallGrain.y, wallGrain.x, dot(normalize(worldNormal), sunDir) > 0.02 ? staticVary(dist) : 0.0);
+    \\        base *= clamp(1.0 + trowel * raked * pale * (1.0 - smoothstep(22.0, 45.0, dist)), 0.72, 1.18);
+    \\        }
+    \\    }
+    \\    if (abs(colDiffuse.a * 255.0 - 253.0) < 0.5) {
+    \\        highp float along = abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x;
+    \\        float reach = length(worldPos.xz);
+    \\        float bed = reach > 68.0 && max(abs(worldPos.x), abs(worldPos.z)) > 71.0 ? smoothstep(-1.45, 1.45, worldPos.y - 10.6 - 2.6 * sin(along * 0.043 + 0.8) + (swell(vec2(along * 0.4, worldPos.y * 0.5)).x - 0.5) * 2.0) : 1.0;
+    \\        vec4 rock = bed > 0.0 ? faced(worldPos, n, dist * 0.0011, 1.0) : vec4(0.0);
+    \\        if (bed < 1.0) rock = mix(faced(worldPos, n, dist * 0.0011, 0.0), rock, bed);
+    \\        float worn = 0.55 * dot(tint.rgb * colDiffuse.rgb, vec3(0.3, 0.59, 0.11));
+    \\        float side = 1.0 - smoothstep(0.60, 0.86, abs(n.y));
+    \\        vec3 cap = vec3(0.655, 0.535, 0.470) * (0.85 + 0.3 * swell(worldPos.xz * 1.1).x);
+    \\        float lone = 1.0 - smoothstep(6.0, 7.5, length(worldPos.xz - vec2(-60.0, -60.0)));
+    \\        if (lone > 0.0) {
+    \\            vec3 lump = micro(vec2(worldPos.x + worldPos.z * 0.65, worldPos.y - worldPos.z * 0.35), dist * 0.0011, vec3(0.75, 2.1, 6.3), vec3(0.20, 0.26, 0.20));
+    \\            vec3 body = vec3(0.504, 0.366, 0.303) * (1.0 + 0.50 * lump.x);
+    \\            rock = mix(rock, vec4(body, 1.0 + 0.16 * (rock.a - 1.0)), lone);
+    \\        }
+    \\        base = mix(cap, rock.rgb * rock.a, side) * clamp(0.60 + worn * 0.90, 0.60, 1.12);
+    \\    }
+    \\    if (sandstone && dist < 36.0) {
+    \\        float seen = 1.0 - smoothstep(17.0, 36.0, dist);
+    \\        highp vec2 bedrock = vec2(worldPos.x * 1.7 + worldPos.z * 0.84, worldPos.y * 2.3 - worldPos.z * 0.43);
+    \\        highp vec2 crosscut = vec2(worldPos.z * 2.1 - worldPos.x * 0.75, worldPos.y * 1.3 + worldPos.x * 0.38);
+    \\        vec3 jointA = swell(bedrock + 1.73);
+    \\        vec3 jointB = swell(crosscut - 2.91);
+    \\        vec3 chips = micro(vec2(worldPos.x - worldPos.z * 0.63, worldPos.y + worldPos.z * 0.47), dist * 0.0014, vec3(4.3, 11.1, 25.7), vec3(0.11, 0.095, 0.07));
+    \\        vec3 slopeA = vec3(1.07, 0.27, -0.74);
+    \\        vec3 slopeB = vec3(-0.31, 1.52, 0.56);
+    \\        vec2 cuts = fract(vec2(dot(worldPos, slopeA), dot(worldPos, slopeB)) + vec2(0.41, 0.34) * (vec2(jointB.x, jointA.x) - 0.5) + chips.x * 0.265) - 0.5;
+    \\        vec2 gates = smoothstep(vec2(0.34, 0.39), vec2(0.64, 0.71), vec2(jointA.x, jointB.x));
+    \\        float width = 0.015 + 0.0011 * dist;
+    \\        vec2 groove = 1.0 - smoothstep(vec2(0.0), vec2(width), abs(cuts));
+    \\        float openCut = max(groove.x * gates.x, groove.y * gates.y);
+    \\        vec2 bevel = gates * sign(cuts) * (1.0 - smoothstep(vec2(width * 0.5), vec2(width * 3.6), abs(cuts)));
+    \\        vec3 rake = slopeA * bevel.x + slopeB * bevel.y;
+    \\        rake -= n * dot(n, rake);
+    \\        n = normalize(n - seen * (0.29 * rake + vec3(chips.y, chips.z, -chips.y * 0.63 + chips.z * 0.47)));
+    \\        float rim = max(0.0, -dot(sunDir, rake));
+    \\        base *= 1.0 + seen * (chips.x - 0.49 * openCut + 0.17 * rim);
+    \\    }
+    \\    if (abs(colDiffuse.a * 255.0 - 251.0) < 0.5 && dist < 120.0) {
+    \\        vec3 far = textureLod(texture0, uv, 3.0).rgb;
+    \\        vec2 dim = vec2(max(texel.r, max(texel.g, texel.b)), max(far.r, max(far.g, far.b)));
+    \\        float glazed = (1.0 - smoothstep(0.36, 0.48, dim.x)) * (1.0 - smoothstep(0.34, 0.44, dim.y)) * smoothstep(0.03, 0.07, dim.x) * (1.0 - smoothstep(0.0, 0.035, texel.r - texel.b)) * (1.0 - smoothstep(0.0, 0.035, far.r - far.b)) * (1.0 - smoothstep(0.012, 0.04, texel.g - max(texel.r, texel.b))) * step(abs(n.y), 0.3);
+    \\        if (glazed > 0.0) {
+    \\            vec3 eye = (viewPos - worldPos) / max(dist, 0.001);
+    \\            vec3 plane = normalize(normalize(worldNormal) + vec3(0.012 * sin(worldPos.y * 5.0 + worldPos.x * 3.0), 0.02 * sin(worldPos.x * 4.0 + worldPos.z * 3.0), 0.012 * sin(worldPos.y * 4.0)));
+    \\            float edge = 1.0 - clamp(abs(dot(eye, plane)), 0.0, 1.0);
+    \\            vec3 seen = pow(max(min(reflectedSky(reflect(-eye, plane), 0.10), vec3(1.0)), vec3(0.0)), vec3(0.4545));
+    \\            paneSky = seen * glazed * mix(0.10, 0.43, edge * edge * edge) * (1.0 - smoothstep(60.0, 120.0, dist));
+    \\            base *= 1.0 - 0.35 * glazed * (1.0 - smoothstep(60.0, 120.0, dist));
+    \\        }
+    \\        float foot = (1.0 - smoothstep(0.05, 1.25, worldPos.y + (swell(vec2(worldPos.x + worldPos.z, worldPos.y * 0.7) * 1.3).x - 0.5) * 0.8)) * (1.0 - smoothstep(0.3, 0.6, abs(n.y))) * (1.0 - glazed);
+    \\        base = mix(base, vec3(0.62, 0.505, 0.42) * (0.72 + 0.6 * dot(base, vec3(0.3333))), foot * 0.42);
+    \\    }
+    \\    if (abs(colDiffuse.a * 255.0 - 250.0) < 0.5) {
+    \\        highp float along = abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x;
+    \\        float px = dist * 0.0011;
+    \\        float farBed = smoothstep(38.0, 86.0, dist);
+    \\        vec4 rock = farBed < 1.0 ? bedding(worldPos, along, px) : vec4(0.0);
+    \\        if (farBed > 0.0) {
+    \\            vec4 cliff = faced(worldPos * 0.82, n, px * 0.82, 1.0);
+    \\            cliff.rgb *= vec3(1.20, 1.14, 1.11);
+    \\            rock = mix(rock, cliff, farBed);
+    \\        }
+    \\        highp float h = worldPos.y + (swell(worldPos.xz * 0.047).x - 0.5) * 2.6 + (swell(vec2(along * 0.63, worldPos.y * 0.9) + 4.7).x - 0.5) * 0.36;
+    \\        float form = rock.a;
+    \\        for (int k = 0; k < 2; k++) {
+    \\            float rate = k == 0 ? 1.54 : 5.6;
+    \\            if (px * rate >= 0.55) break;
+    \\            // Erosion crosses the bedding. A continuous offset prevents horizontal seams.
+    \\            vec3 erosion = swell(vec2(along * 0.47, h * 0.23) * rate);
+    \\            highp float row = h * rate + erosion.x * 0.86;
+    \\            float seat = fract(row);
+    \\            float wide = px * rate;
+    \\            float seen = 1.0 - smoothstep(0.20, 0.55, wide);
+    \\            float tone = swell(vec2(floor(row) * 5.31 + 0.5, along * 0.13 + float(k) * 17.0)).x - 0.5;
+    \\            float groove = 1.0 - smoothstep(0.05, 0.16 + wide, seat);
+    \\            float edge = smoothstep(0.70, 0.92, seat) * (1.0 - smoothstep(0.96, 1.0, seat));
+    \\            float intact = smoothstep(0.30, 0.67, erosion.x);
+    \\            form *= 1.0 + seen * (tone * 0.23 + intact * (edge * 0.12 - groove * 0.29) + 0.10 * erosion.y);
+    \\        }
+    \\        float worn = clamp(0.70 + dot(base, vec3(0.3, 0.59, 0.11)) * 0.95, 0.80, 1.10);
+    \\        float side = 1.0 - smoothstep(0.80, 0.97, abs(n.y));
+    \\        vec3 grit = micro(abs(n.y) > 0.7 ? worldPos.xz : vec2(along, worldPos.y), px, vec3(3.1, 11.0, 37.0), vec3(0.13, 0.13, 0.12));
+    \\        vec3 bed = rock.rgb * vec3(0.677, 0.657, 0.691);
+    \\        // Use vertical erosion at the scale of the whole formation. Keep the
+    \\        // recesses legible beyond the distance at which small strata disappear.
+    \\        vec3 fold = swell(vec2(along * 0.225 + h * 0.034, h * 0.092));
+    \\        float channel = 1.0 - smoothstep(0.04, 0.23, abs(fold.x - 0.42));
+    \\        form *= 1.0 - channel * 0.24 + 0.14 * clamp(fold.y, -1.0, 1.0);
+    \\        vec3 tangent = abs(n.x) > abs(n.z) ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    \\        vec3 relief = tangent * (fold.y * 0.23 + grit.y * 0.27) + vec3(0.0, fold.z * 0.14 + grit.z * 0.27, 0.0);
+    \\        n = normalize(n + side * (relief - n * dot(relief, n)));
+    \\        vec3 cap = vec3(0.52, 0.415, 0.345) * (0.84 + 0.32 * swell(worldPos.xz * 1.1).x);
+    \\        base = mix(cap, bed * max(form, 0.36), side) * worn * (1.0 + grit.x) * 0.86;
     \\    }
     \\#endif
     \\
@@ -2736,6 +3422,14 @@ const lit_fs_deco =
     \\#else
     \\        float lay = floor(tint.a * 64.0 + 0.5);
     \\#endif
+    \\#if defined(NEON_ROAD) && !defined(RACE_SURFACE) && !defined(TERRAIN_BAKE)
+    \\        if (lay == 60.0) {
+    \\            float power = smoothstep(0.46, 0.95, max(max(tint.r, tint.g), tint.b));
+    \\            vec3 lit = finish(toLinear(tint.rgb) * (0.48 + 1.96 * power), 0.85);
+    \\            finalColor = vec4(airFog(lit, dist), 1.0);
+    \\            return;
+    \\        }
+    \\#endif
     \\#ifndef RACE_SURFACE
     \\        float sl = mod(lay, 2.0) > 0.5 ? 31.5 + lay * 0.5 : lay * 0.5;
     \\        vec3 an = abs(n);
@@ -2769,7 +3463,9 @@ const lit_fs_deco =
     \\#else
     \\        if (lay == 31.0 || lay == 35.0) {
     \\#endif
-    \\#ifdef ROAD_KIND
+    \\#ifdef NEON_ROAD
+    \\            const float frontier = 0.0;
+    \\#elif defined(ROAD_KIND)
     \\            const float frontier = ROAD_KIND;
     \\#else
     \\            float frontier = terrainEven.w;
@@ -2777,14 +3473,34 @@ const lit_fs_deco =
     \\
 ++ road_grain ++
     \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier)).r;
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(TERRAIN_BAKE)
+    \\            vec2 span = fwidth(uv) * vec2(512.0 * (1.0 + frontier), 512.0);
+    \\            float footprint = max(span.x, span.y);
+    \\            float blurred = smoothstep(0.85, 4.5, footprint);
+    \\            float resolved = 1.0 - smoothstep(2.5, 9.0, footprint);
+    \\            float onset = mix(0.70, 0.66, frontier) - 0.06 * blurred;
+    \\            float broken = smoothstep(mix(0.63, 0.59, frontier), onset + 0.05, wear) * resolved;
+    \\            float cracks = smoothstep(onset, onset + 0.16 - 0.05 * blurred, wear - aggregate * 0.18) * broken;
+    \\#else
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
     \\            float cracks = clamp(1.35 - (0.825 - wear) * hairline, 0.0, 1.0) * min(1.0, 0.06 * hairline);
+    \\#endif
+    \\            roadShade = 1.0;
     \\            float exposedStone = smoothstep(0.039, 0.17, aggregate);
     \\            float patchTone = clamp(wear - mix(0.59, 0.45, frontier), mix(-0.21, -0.26, frontier), 0.06);
     \\            float surface = max(0.43, 1.04 + aggregate * mix(2.37, 2.74, frontier) + patchTone * 1.32 + exposedStone * mix(0.20, 0.29, frontier));
     \\            float dust = frontier * clamp(abs(10.0 * uv.x - 5.0) + aggregate - 4.0, 0.0, 1.0);
     \\            vec3 dustyEdge = vec3(0.292, 0.222, 0.160);
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(TERRAIN_BAKE)
+    \\            float across = abs(uv.x - 0.5) * 17.2;
+    \\            float shoulder = smoothstep(7.95, 8.59, across - aggregate * 1.2 - patchTone * 1.5) * resolved;
+    \\            float scuff = smoothstep(0.035, 0.16, -patchTone) * resolved;
+    \\            float lip = (broken - cracks) * (1.0 - blurred);
+    \\            surface *= 1.0 - cracks * mix(0.48, 0.52, frontier) + lip * (0.035 + exposedStone * 0.24);
+    \\            surface *= 1.0 - scuff * 0.062 + shoulder * clamp(aggregate * 1.55 + exposedStone * 0.12 - 0.055, -0.25, 0.29);
+    \\#else
     \\            surface *= 1.0 - cracks * mix(0.285, 0.34, frontier);
+    \\#endif
     \\            if (lay == 35.0) {
     \\                lampFace = max(base.r - base.b - 0.012, 0.0) * step(abs(base.g - base.b), 0.002);
     \\                base.r -= lampFace;
@@ -2795,17 +3511,27 @@ const lit_fs_deco =
     \\#else
     \\                float edgePaint = smoothstep(0.04, 0.39, abs(uv.x - 0.5));
     \\#endif
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(TERRAIN_BAKE)
+    \\                float border = across < 1.0 ? min(across - 0.060, mix(0.205, 0.184, frontier) - across) :
+    \\                    across < 6.0 ? 0.08 - abs(across - 4.3) : mix(0.085, 0.070, frontier) - abs(across - mix(8.20, 8.44, frontier));
+    \\                float flake = (1.0 - smoothstep(0.002, 0.032, border)) * resolved;
+    \\                float chips = smoothstep(mix(0.032, 0.037, frontier), mix(0.142, 0.12, frontier), -aggregate + edgePaint * 0.018 + flake * 0.043 + scuff * 0.016);
+    \\#else
     \\                float chips = smoothstep(mix(0.032, 0.037, frontier), mix(0.142, 0.12, frontier), -aggregate + edgePaint * 0.018);
+    \\#endif
     \\                chips = max(chips, cracks);
     \\                vec3 asphalt = mix(vec3(0.124, 0.126, 0.13), vec3(0.143, 0.143, 0.142), frontier);
-    \\                asphalt = mix(asphalt * mix(1.65, 1.4, frontier), dustyEdge, dust) * surface;
+    \\                asphalt = mix(asphalt * mix(1.65, 1.95, frontier), dustyEdge, dust) * surface;
     \\                base = mix(base * (0.93 + aggregate * 0.78), asphalt, chips * 0.94);
     \\            } else {
+    \\#ifdef NEON_ROAD
+    \\                base.r = base.g * 0.925;
+    \\#endif
     \\                float spill = max(base.r - base.b - 0.012, 0.0);
     \\                base.r -= spill;
     \\                lampFace = spill * surface;
     \\                roadGrey = ROAD_GREY;
-    \\                base = mix(base * mix(1.65, 1.4, frontier), dustyEdge, dust) * surface;
+    \\                base = mix(base * mix(1.65, 1.95, frontier), dustyEdge, dust) * surface;
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
     \\                if (dist < 16.0) {
     \\                    highp vec2 cell = floor(worldPos.xz * 40.0);
@@ -2827,6 +3553,82 @@ const lit_fs_deco =
     \\                n = normalize(max(abs(det), 1e-6) * n - bump);
     \\#endif
     \\            }
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\            float stripe = step(34.0, lay);
+    \\            float height = max(viewPos.y - worldPos.y, 0.35);
+    \\            highp vec2 delta = worldPos.xz - viewPos.xz;
+    \\            float rim = clamp(1.0 - height / max(dist, 0.35), 0.0, 1.0);
+    \\            float film = clamp(0.62 - patchTone * 2.25 + aggregate * 1.9 - cracks * 0.54, 0.08, 1.0);
+    \\            float facing = max(0.0, dot(delta, sunDir.xz) / max(dist, 0.35));
+    \\            facing *= facing;
+    \\            facing *= facing;
+    \\            vec3 glint = vec3(0.032, 0.047, 0.085) + vec3(0.136, 0.066, 0.025) * (facing * facing);
+    \\            float tunnel = (1.0 - smoothstep(85.0, 96.0, abs(worldPos.z))) * (1.0 - smoothstep(10.0, 14.0, abs(worldPos.x - 330.0)));
+    \\#ifdef GL_ES
+    \\            highp vec2 reflected = worldPos.xz * 0.020 + delta * (8.7 / max(dist, 0.35));
+    \\            float block = abs(fract((abs(delta.x) > abs(delta.y) ? reflected.y : reflected.x) + aggregate) - 0.5);
+    \\            float light = clamp(1.0 - 8.0 * abs(block - 0.28), 0.0, 1.0) * clamp(rim * 5.0 - 3.0, 0.0, 1.0);
+    \\            glint += vec3(0.061, 0.145, 0.218) * light;
+    \\#else
+    \\            if (tunnel < 1.0) {
+    \\                highp vec2 bank = mix(vec2(-467.0, -466.0), vec2(480.0, 398.0), step(vec2(0.0), delta));
+    \\                highp vec2 meet = abs(bank - worldPos.xz) / max(abs(delta), vec2(0.01));
+    \\                highp float run = min(meet.x, meet.y);
+    \\                highp float along = meet.x < meet.y ? worldPos.z + delta.y * run : worldPos.x + delta.x * run;
+    \\                highp float block = (along + 49.0 * aggregate + 13.0 * patchTone) * 0.0215;
+    \\                float tower = fract(floor(block) * 0.618034 + (meet.x < meet.y ? 0.13 : 0.71));
+    \\                float edge = abs(fract(block) - 0.5);
+    \\                float rise = min(260.0, height * run) + 104.0 * aggregate;
+    \\                float roof = 91.0 + 79.0 * fract(tower * 3.71);
+    \\                float body = (1.0 - smoothstep(0.29, 0.49, edge)) * (1.0 - smoothstep(roof - 8.0, roof + 14.0, rise));
+    \\                vec3 glass = mix(vec3(0.21, 0.69, 1.0), vec3(1.0, 0.51, 0.18), smoothstep(0.49, 0.68, tower));
+    \\                float glow = 0.34 * (1.0 - smoothstep(0.015, 0.126, abs(edge - 0.275)));
+    \\                glow += 0.42 * (1.0 - smoothstep(1.0, 11.5, abs(rise - roof + 4.0)));
+    \\#if !defined(WEAK_CARD)
+    \\                vec2 office = vec2(fract(block) * 4.0, rise * 0.082);
+    \\                float pick = fract(dot(floor(office), vec2(0.427, 0.741)) + tower * 3.2);
+    \\                vec2 pane = abs(fract(office) - 0.5);
+    \\                glow += 0.39 * smoothstep(0.55, 0.83, pick) * (1.0 - smoothstep(0.14, 0.50, max(pane.x, pane.y)));
+    \\#endif
+    \\                glint = mix(glint + vec3(0.033, 0.058, 0.11), vec3(0.013, 0.028, 0.053) + glass * glow, body);
+    \\            }
+    \\#endif
+    \\            if (tunnel > 0.0) {
+    \\                highp vec2 lamps = worldPos.xz + delta * (8.155 / height);
+    \\                float run = abs(fract(lamps.y / 9.0) - 0.5) * 9.0;
+    \\                float row = abs(abs(lamps.x - 330.0) - 6.4 + aggregate * 3.8);
+    \\                float beam = (1.0 - smoothstep(0.24, 2.25, row)) * (1.0 - smoothstep(2.0, 4.45, run)) * (1.0 - smoothstep(86.0, 93.0, abs(lamps.y)));
+    \\                float pool = 1.0 - smoothstep(0.1, 6.3, abs(abs(worldPos.x - 330.0) - 6.4));
+    \\                vec3 amber = vec3(1.0, 0.60, 0.27) * (0.071 + pool * 0.12 + beam * 0.86);
+    \\                glint = mix(glint, amber, tunnel);
+    \\            }
+    \\            float quay = (1.0 - smoothstep(8.6, 10.0, abs(worldPos.z + 235.0))) * (1.0 - smoothstep(124.0, 135.0, abs(worldPos.x - 40.0)));
+    \\            float grit = clamp(1.0 + aggregate * 5.0 - cracks * 0.65, 0.18, 1.7);
+    \\            float lateral = (uv.x - 0.5) * 17.2;
+    \\            float pole = (tint.r * 255.0 - 128.0) / 127.0 * (1.0 - stripe);
+    \\            float pool = abs(pole) * smoothstep(-2.0, 7.8, lateral * sign(pole));
+    \\            glint += vec3(0.16, 0.22, 0.31) * pool * grit;
+    \\            if (quay > 0.0) {
+    \\                highp vec2 mirror = worldPos.xz + delta * (0.47 / height);
+    \\                float rail = abs(abs(mirror.y + 235.0) - 10.22 + aggregate * 3.4);
+    \\                float seam = 1.0 - smoothstep(0.1, 2.45, rail);
+    \\                float along = abs(worldPos.x - 40.0);
+    \\                float sockets = abs(fract((along - 22.0) * 0.09375 + 0.5) - 0.5);
+    \\                float stay = (1.0 - smoothstep(0.01, 0.36, sockets)) * smoothstep(18.0, 22.0, along) * smoothstep(1.4, 8.2, lateral);
+    \\                float pier = 1.0 - smoothstep(1.5, 8.0, abs(worldPos.x - mix(27.0, 36.0, step(0.0, lateral))));
+    \\                float flare = 0.65 * seam + 0.46 * stay + 0.43 * pier * smoothstep(0.8, 7.4, abs(lateral));
+    \\                glint += vec3(0.15, 0.72, 0.99) * (quay * flare * grit);
+    \\            }
+    \\            float contact = smoothstep(0.487, 0.50, abs(uv.x - 0.5));
+    \\            base *= 1.0 - 0.25 * contact;
+    \\            roadGlow = glint * (0.26 + 0.74 * rim * rim) * (film + stripe * 0.32) * (1.0 - 0.62 * contact);
+    \\            roadGlow += base * (vec3(0.32, 0.34, 0.38) * stripe + vec3(0.58, 0.42, 0.27) * tunnel + vec3(0.14, 0.19, 0.25) * pool);
+    \\            roadGrey = mix(0.73, 0.26 * step(0.5, tint.b), stripe);
+    \\            roadShade = 0.0;
+    \\            roadSheen = mix(0.52, 0.78, stripe) + 0.13 * film;
+    \\            matteAsphalt = 0.77 * (1.0 - stripe);
+    \\            asphaltReflectionCap = 0.96;
+    \\#endif
     \\#ifndef RACE_SURFACE
     \\        } else
     \\#endif
@@ -2836,10 +3638,45 @@ const lit_fs_deco =
     \\            float grit = texture(matLib, vec3(worldPos.xz * 0.72, 45.0)).r - 0.5;
     \\            vec3 ground = texture(groundMap, (worldPos.xz + groundXf.x) * groundXf.y).rgb;
     \\            float off = abs(uv.x * 2.0 - 1.0) - 1.0;
+    \\#ifdef RACE_RUBBLE
+    \\            {
+    \\                float south = terrainEven.w;
+    \\                highp vec2 p = worldPos.xz;
+    \\                vec3 land = groundXf.z > 0.0 ? ground : base;
+    \\                float metres = off * 7.0;
+    \\                float rough = drift(p * 1.1) * 0.58 + drift(p * 3.9) * 0.34 + drift(p * 12.0) * 0.08;
+    \\                float px = length(fwidth(p)) * 0.7;
+    \\                float brink = mix(0.03, 0.46, rough);
+    \\                float loose = smoothstep(brink - 0.05 - px, brink + 0.05 + px, metres);
+    \\                float outer = smoothstep(0.45, 1.25, metres + (rough - 0.5) * 1.3);
+    \\                land = mix(vec3(dot(land, vec3(0.3, 0.59, 0.11))) * vec3(1.06, 1.0, 0.86), land, 0.35 + 0.65 * south);
+    \\                vec3 dust = mix(vec3(0.272, 0.258, 0.232), dot(land, vec3(0.3, 0.59, 0.11)) * vec3(1.05, 0.94, 0.81), south);
+    \\                vec3 soil = mix(dust, mix(land, dust, 0.45 * south), outer * mix(0.85, 1.0, south));
+    \\                soil *= 1.0 + grit * mix(1.15, 0.85, outer) + (rough - 0.5) * 0.34;
+    \\                float close = (1.0 - smoothstep(16.0, 42.0, dist)) * (1.0 - smoothstep(0.10, 0.34, px * 13.0));
+    \\                if (close > 0.0) {
+    \\                    vec3 fine = rubble(p * 13.0 + 1.7 * vec2(drift(p * 5.3), drift(p * 5.3 + 19.0)), 0.52 - 0.24 * outer, px * 13.0);
+    \\                    vec3 chip = mix(mix(vec3(0.225, 0.22, 0.21), vec3(0.345, 0.335, 0.312), fine.z), dust * mix(vec3(0.98, 0.80, 0.68), vec3(1.2), fine.z), south);
+    \\                    soil = mix(soil * mix(1.0, fine.y, close), chip * fine.y, fine.x * close);
+    \\                }
+    \\                float mid = (1.0 - smoothstep(40.0, 85.0, dist)) * (1.0 - smoothstep(0.16, 0.45, px * 4.1));
+    \\                if (mid > 0.0) {
+    \\                    vec3 rock = rubble(p * 4.1 + 11.0 + 1.5 * vec2(drift(p * 1.7), drift(p * 1.7 + 23.0)), 0.13 + 0.12 * outer, px * 4.1);
+    \\                    vec3 chunk = mix(mix(vec3(0.25, 0.25, 0.245), vec3(0.335, 0.328, 0.31), rock.z), dust * mix(vec3(0.92, 0.64, 0.50), vec3(1.12, 1.0, 0.9), rock.z), south);
+    \\                    soil = mix(soil * mix(1.0, rock.y, mid), chunk * rock.y * (1.0 + grit * 0.6), rock.x * mid);
+    \\                }
+    \\                vec3 tarmac = mix(vec3(0.262, 0.262, 0.262), vec3(0.272, 0.262, 0.250), south) * (1.0 + grit * 1.1);
+    \\                tarmac = mix(tarmac, dust, 0.40 * smoothstep(0.25, 0.75, rough) * smoothstep(0.0, 0.35, metres));
+    \\                float lip = smoothstep(brink - 0.10, brink, metres) * (1.0 - loose);
+    \\                base = mix(tarmac * (1.0 - 0.35 * lip), soil * (0.72 + 0.28 * smoothstep(brink, brink + 0.09, metres)), loose);
+    \\                roadShade = 1.0;
+    \\            }
+    \\#else
     \\            float loose = smoothstep(mix(0.002, -0.014, terrainEven.w), 0.084, off + grit * 0.19);
     \\            float verge = smoothstep(0.061, 0.178, off + grit * 0.15) * groundXf.z;
     \\            vec3 gravel = base * max(0.5, 1.0 + grit * mix(2.14, 1.84, terrainEven.w));
-    \\            base = mix(mix(vec3(0.205, 0.204, 0.201), vec3(0.285, 0.235, 0.183), terrainEven.w) * (1.0 + grit * 1.46), mix(gravel, ground, verge), loose);
+    \\            base = mix(mix(vec3(0.205, 0.204, 0.201), vec3(0.36, 0.315, 0.265), terrainEven.w) * (1.0 + grit * 1.46), mix(gravel, mix(vec3(dot(ground, vec3(0.3, 0.55, 0.15))), ground, 0.55) * 0.82, verge), loose);
+    \\#endif
     \\#ifndef ROADSIDE
     \\        } else if (lay == 13.0) {
     \\            float wear = texture(matLib, vec3(uv, sl)).r - 0.5;
@@ -2889,16 +3726,62 @@ const lit_fs_deco =
     \\            float grain = texture(matLib, vec3(p * 0.66, 44.0)).r - 0.5;
     \\            float ripple = texture(matLib, vec3(p * 0.17, 44.0)).r - 0.5;
     \\            vec3 mineral = texture(groundMap, (p + groundXf.x) * groundXf.y).rgb;
+    \\#ifdef RACE_RUBBLE
+    \\            mineral = dot(mineral, vec3(0.3, 0.59, 0.11)) * vec3(1.05, 0.96, 0.86);
+    \\#endif
     \\            vec3 chip = mineral * 0.98 * (1.0 + chips * 2.0 + ripple * 0.34);
     \\            vec3 dirt = mineral * 0.94 * (1.0 + grain * 1.24 + ripple * 0.39);
     \\            vec3 sand = (mineral + vec3(0.053, 0.047, 0.042)) * (1.0 + grain * 1.15 + ripple * 0.24);
     \\            float offset = (abs(uv.x * 2.0 - 1.0) - 1.0) * 5.4;
+    \\#ifdef RACE_RUBBLE
+    \\            float ragged = 0.22 + chips * 0.16 + (drift(p * 1.1) * 0.58 + drift(p * 3.9) * 0.42 - 0.5) * 1.1;
+    \\#else
     \\            float ragged = chips * 0.98 + ripple * 1.87;
+    \\#endif
     \\            float loose = smoothstep(0.10, 0.80, offset + ragged);
     \\            float dust = smoothstep(0.52, 1.43, offset + ragged);
     \\            vec3 shoulder = mix(vec3(0.205, 0.197, 0.176), mix(chip, mix(dirt, sand, 0.26), dust * 0.76), loose);
     \\            float original = texture(matLib, vec3(wuv * layScale[int(lay)], sl)).r;
     \\            base = mix(base * mix(0.25, 2.5, original), shoulder, study);
+    \\#endif
+    \\#if defined(FOREST_GRANITE) && defined(RACE_RUBBLE) && !defined(TERRAIN_BAKE)
+    \\        } else if (lay == 20.0 && n.y > 0.85) {
+    \\            float ripple = texture(matLib, vec3(worldPos.xz * vec2(0.09, 0.17), 40.0)).r - 0.5;
+    \\            float wave = texture(matLib, vec3(worldPos.zx * vec2(0.061, 0.043), 40.0)).r - 0.5;
+    \\            base *= 1.0 + ripple * 0.95 + wave * 0.48;
+    \\            n = normalize(n + vec3(ripple, 0.0, wave) * 0.46);
+    \\        } else if (lay == 48.0) {
+    \\            bool facing = an.x > an.z;
+    \\            highp vec2 w = facing ? worldPos.zy : worldPos.xy + vec2(37.0, 11.0);
+    \\            highp vec3 rx = dFdx(worldPos);
+    \\            highp vec3 ry = dFdy(worldPos);
+    \\            vec2 gx = (facing ? rx.zy : rx.xy) * vec2(1.0, -1.0);
+    \\            vec2 gy = (facing ? ry.zy : ry.xy) * vec2(1.0, -1.0);
+    \\            w.y = -w.y;
+    \\            float near = 1.0 - smoothstep(18.0, 48.0, dist);
+    \\            vec3 big = textureGrad(terrainLib, vec3(w / 58.0, 10.0), gx / 58.0, gy / 58.0).rgb;
+    \\            vec3 small = textureGrad(terrainLib, vec3(w / 17.0 + 0.37, 11.0), gx / 17.0, gy / 17.0).rgb;
+    \\            vec3 fine = near > 0.0 ? textureGrad(terrainLib, vec3(w / 4.3 + 0.71, 11.0), gx / 4.3, gy / 4.3).rgb : vec3(0.5, 0.5, 0.44);
+    \\            vec2 tilt = (big.rg * 2.0 - 1.0) * 0.7 + (small.rg * 2.0 - 1.0) * 0.35 + (fine.rg * 2.0 - 1.0) * 0.16 * near;
+    \\            float held = clamp(dot(base, vec3(0.3, 0.59, 0.11)) / 0.062, 0.12, 1.50);
+    \\            float wander = (drift(w * 0.75 + 9.0) - 0.5) * 0.10 + (drift(w * 2.6 + 3.0) - 0.5) * 0.035;
+    \\            float wide = 0.015 + 0.19 * pow(drift(w * 0.55), 3.0) + dist * 0.0010;
+    \\            float crack = max(max(joint(worldPos, vec3(0.80, 0.28, 0.53), 6.1, 1.0, wide, w, wander), joint(worldPos, vec3(-0.50, 0.22, 0.84), 7.3, 2.0, wide, w, wander)), joint(worldPos, vec3(0.20, 0.93, -0.30), 4.7, 3.0, wide * 0.8, w, wander));
+    \\            crack *= 1.0 - 0.6 * smoothstep(40.0, 170.0, dist);
+    \\            if (dist < 75.0) crack = max(crack, 0.6 * (1.0 - smoothstep(30.0, 75.0, dist)) * max(joint(worldPos, vec3(0.62, 0.42, 0.66), 1.9, 4.0, wide * 0.6, w, wander), joint(worldPos, vec3(-0.60, 0.62, 0.50), 2.3, 5.0, wide * 0.6, w, wander)));
+    \\            float tone = mix(1.0, big.b / 0.44, 0.20) * mix(1.0, small.b / 0.44, 0.22) * mix(1.0, fine.b / 0.44, 0.45 * near);
+    \\            tone *= (1.0 - 0.24 * (1.0 - smoothstep(0.10, 0.30, big.b))) * (1.0 - mix(0.78, 0.46, smoothstep(0.75, 1.05, held)) * crack);
+    \\            float wash = drift(vec2(w.x * 0.95, w.y * 0.05)) * 0.6 + drift(vec2(w.x * 3.1 + 7.0, w.y * 0.12)) * 0.4;
+    \\            tone *= 1.0 - 0.24 * smoothstep(0.50, 0.76, wash) * (1.0 - smoothstep(0.45, 0.75, an.y));
+    \\            vec3 stone = mix(vec3(0.165, 0.159, 0.149), vec3(0.214, 0.207, 0.195), drift(w * 0.11 + 5.0));
+    \\            float rust = smoothstep(0.58, 0.76, drift(w * vec2(0.16, 0.07) + 41.0) * 0.7 + drift(w * 1.3 + 17.0) * 0.3);
+    \\            stone = mix(stone, vec3(0.262, 0.158, 0.088), 0.24 * rust);
+    \\            float crust = smoothstep(0.60, 0.70, drift(w * 0.42 + 21.0) * 0.5 + drift(w * 2.1 + 3.0) * 0.5);
+    \\            stone = mix(stone, mix(vec3(0.205, 0.215, 0.125), vec3(0.300, 0.300, 0.262), chance(ivec2(floor(w * 0.09)), 5u)), 0.36 * crust);
+    \\            vec3 turf = mix(vec3(0.062, 0.076, 0.032), vec3(0.128, 0.128, 0.058), drift(worldPos.xz * 1.7) * 0.6 + drift(worldPos.xz * 5.1) * 0.4);
+    \\            float grown = 0.85 * smoothstep(0.66, 0.90, n.y) * smoothstep(0.40, 0.62, drift(worldPos.xz * 0.43 + 9.0) * 0.6 + drift(worldPos.xz * 1.9) * 0.4) * smoothstep(0.75, 1.0, held);
+    \\            base = mix(stone * tone, turf * (0.7 + 0.7 * fine.b), grown) * held;
+    \\            n = normalize(n + (facing ? vec3(0.0, tilt.y, tilt.x) : vec3(tilt.x, tilt.y, 0.0)) * (1.0 - 0.6 * grown));
     \\#endif
     \\        } else {
     \\#endif
@@ -2983,7 +3866,7 @@ const lit_fs_tint =
     \\
 ;
 
-const lit_fs_start =
+const lit_fs_start = lit_fs_relief ++
     \\#if defined(SURFACE_CLASS) && !defined(NO_GLASS_SKY) && !defined(GL_ES)
     \\float paneCell(vec2 p) {
     \\    vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -3032,6 +3915,24 @@ const lit_fs_surface =
     \\#endif
     \\    float bakedOcc = 1.0;
     \\    float ambientFloor = 0.0;
+    \\#if defined(MICRO_FN) && !defined(FLORA) && (defined(LIT_LEAF) || defined(LIT_PROP) || defined(PROP_FIXED))
+    \\    if (sway > 0.0 && abs(tint.a * 255.0 - 251.0) < 0.45 && dist < 15.0) {
+    \\        float reach = 1.0 - smoothstep(5.0, 15.0, dist);
+    \\        float value = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
+    \\        highp vec2 grainAt = worldPos.xz * 29.0 + worldPos.y * vec2(2.4, -3.7);
+    \\        vec3 furrow = swell(grainAt + value * 0.48);
+    \\        float closeGrain = 1.0 - smoothstep(2.5, 6.0, dist);
+    \\        vec3 fleck = closeGrain > 0.0 ? swell(grainAt * 2.55 + worldPos.y * vec2(8.0, 17.0)) : vec3(0.5, 0.0, 0.0);
+    \\        float split = furrow.x + (fleck.x - 0.5) * (0.53 * closeGrain);
+    \\        float cavity = 1.0 - smoothstep(0.15, 0.36, split);
+    \\        float edge = smoothstep(0.65, 0.89, split);
+    \\        vec2 slope = furrow.yz * 0.32 + fleck.yz * (0.18 * closeGrain);
+    \\        n = normalize(n - vec3(slope.x, dot(slope, vec2(0.083, -0.128)), slope.y) * reach);
+    \\        vec3 fibre = base * (1.07 - 0.35 * cavity + 0.17 * edge);
+    \\        fibre += (vec3(0.037, 0.034, 0.028) + 0.16 * base) * edge;
+    \\        base = mix(base, fibre, reach);
+    \\    }
+    \\#endif
     \\
 ;
 
@@ -3076,7 +3977,12 @@ const lit_fs_normal =
     \\        highp vec3 p1 = cross(n, dp1);
     \\        highp vec3 tt = p2 * du1.x + p1 * du2.x;
     \\        highp vec3 bb = p2 * du1.y + p1 * du2.y;
-    \\        highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-12));
+    \\#if !defined(GL_ES) && !defined(LIT_LEAF) && !defined(FRONTIER_STATIC_ROCK) && (defined(PROP_FIXED) || defined(LIT_PROP))
+    \\        highp float basisFloor = matId == -3.0 && tint.a > 0.998 && propData.y == 0.0 ? 1e-24 : 1e-12;
+    \\#else
+    \\        const highp float basisFloor = 1e-12;
+    \\#endif
+    \\        highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), basisFloor));
     \\#endif
     \\        vec3 nm = nmt.xyz * 2.0 - 1.0;
     \\#ifdef GLOVE_ROUGH
@@ -3091,6 +3997,37 @@ const lit_fs_normal =
     \\        n = normalize(mix(pn, n, smoothstep(120.0, 220.0, dist)));
     \\#endif
     \\    }
+    \\#if !defined(GL_ES) && !defined(BAKED_PROPS) && !defined(LIT_LEAF) && !defined(VIEWMODEL_GUN) && !defined(HELD_SUN) && !defined(PACKED_VIEW) && !defined(CHUNK_LIT)
+    \\    else if (dist < 70.0) {
+    \\        ivec2 reliefSize = textureSize(texture0, 0);
+    \\        if (reliefSize.x > 200) {
+    \\            const vec3 weigh = vec3(0.3, 0.59, 0.11);
+    \\            vec2 px = 1.3 / vec2(reliefSize);
+    \\            float h0 = dot(texel.rgb, weigh);
+    \\            float hx = dot(texture(texture0, uv + vec2(px.x, 0.0)).rgb, weigh);
+    \\            float hy = dot(texture(texture0, uv + vec2(0.0, px.y)).rgb, weigh);
+    \\            highp vec3 rp1 = dFdx(worldPos);
+    \\            highp vec3 rp2 = dFdy(worldPos);
+    \\            highp vec2 ru1 = dFdx(uv);
+    \\            highp vec2 ru2 = dFdy(uv);
+    \\            highp vec3 q2 = cross(rp2, n);
+    \\            highp vec3 q1 = cross(n, rp1);
+    \\            highp vec3 rt = q2 * ru1.x + q1 * ru2.x;
+    \\            highp vec3 rb = q2 * ru1.y + q1 * ru2.y;
+    \\            highp float rm = inversesqrt(max(max(dot(rt, rt), dot(rb, rb)), 1e-12));
+    \\            vec2 slope = clamp(vec2(hx - h0, hy - h0) / (h0 + 0.4) * 2.6, -0.55, 0.55);
+    \\            n = normalize(n - (rt * slope.x + rb * slope.y) * rm * (1.0 - smoothstep(25.0, 70.0, dist)));
+    \\        }
+    \\    }
+    \\    if (dist < 16.0) {
+    \\        vec2 fineSize = vec2(textureSize(texture0, 0));
+    \\        if (fineSize.x > 200.0) {
+    \\            vec2 fineUv = uv * fineSize / 150.0;
+    \\            float fine = texture(matLib, vec3(fineUv, 45.0)).r + texture(matLib, vec3(fineUv.yx * 2.3 + 0.37, 14.0)).r - 1.0;
+    \\            base *= clamp(1.0 + fine * 0.55 * (1.0 - wallGrain.z * smoothstep(0.34, 0.5, texel.g)) * (1.0 - smoothstep(5.0, 16.0, dist)), 0.72, 1.3);
+    \\        }
+    \\    }
+    \\#endif
     \\#ifdef BAKED_PROPS
     \\    }
     \\#endif
@@ -3128,9 +4065,35 @@ const lit_fs_grounded =
     \\
 ;
 
-const lit_fs_light = lightbake.glsl_apply ++
+const lit_fs_light =
+    \\#if !defined(GL_ES) && !defined(LIT_LEAF) && !defined(FRONTIER_STATIC_ROCK) && (defined(LIT_PROP) || defined(PROP_FIXED))
+    \\    if (propData.x < 0.5 && n.y < 0.72 && groundXf.z > 0.5 && dist < 38.0) {
+    \\        vec2 plane = abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy;
+    \\        float grain = textureLod(matLib, vec3(plane * 0.81, 14.0), max(0.0, log2(max(dist * 0.26, 1.0)))).r - 0.5;
+    \\        float edge = 1.0 - smoothstep(0.01, 0.34, propData.x + 0.22 * grain);
+    \\        edge *= (1.0 - smoothstep(0.28, 0.72, n.y)) * (1.0 - smoothstep(23.0, 38.0, dist));
+    \\        vec3 pigment = textureLod(groundMap, (worldPos.xz + groundXf.x) * groundXf.y, 0.0).rgb;
+    \\        vec3 soil = pigment / max(dot(pigment, vec3(0.30, 0.59, 0.11)), 0.10);
+    \\        base *= mix(vec3(1.0), clamp(soil, 0.62, 1.38) * (0.75 + 0.18 * grain), 0.74 * edge);
+    \\    }
+    \\#endif
+    \\
+++ lightbake.glsl_apply ++
     \\    bakedOcc = max(bakedOcc, ambientFloor);
     \\    vec3 interior = lampFace * mix(vec3(1.0, 0.85, 0.64), vec3(1.0, 0.95, 0.84), lampFace);
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE) && !defined(RACE_SURFACE)
+    \\    if (roadSheen == 0.0 && abs(worldPos.x - 330.0) < 13.0 && abs(worldPos.z) < 94.0 && worldPos.y < 12.8) {
+    \\        float bay = abs(fract(worldPos.z / 9.0) - 0.5);
+    \\        float falloff = 1.0 - smoothstep(0.12, 0.52, bay);
+    \\        float overhead = 1.0 - smoothstep(0.25, 5.4, abs(abs(worldPos.x - 330.0) - 6.4));
+    \\        float lamp = 0.44 + falloff * (0.29 + 0.50 * overhead);
+    \\        float reach = (1.0 - smoothstep(86.0, 94.0, abs(worldPos.z))) * smoothstep(3.0, 5.1, worldPos.y);
+    \\        interior += base * vec3(0.97, 0.81, 0.65) * lamp * reach;
+    \\    }
+    \\#endif
+    \\#ifndef GL_ES
+    \\    interior += paneSky;
+    \\#endif
     \\#ifndef NO_WINDOW_LIGHT
     \\    bakedOcc = mix(bakedOcc, 1.0, lampGrid.w * 0.36);
     \\#if defined(BAKED_PROPS) || !defined(MOBILE_ENV)
@@ -3166,6 +4129,26 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    float vis = ndl <= 0.0 ? 1.0 : (heldSun <= 0.0 ? 0.0 : min(dynVary(), heldSun));
     \\#else
     \\    float vis = sunShadow(n, sway > 0.0 ? max(ndl0 + 0.15, 0.0) : ndl, dist);
+    \\#endif
+    \\#if defined(GRAZING_ROCK) && defined(TERRAIN_BAKE)
+    \\    float raked = (1.0 - smoothstep(0.62, 0.82, n.y)) * (1.0 - smoothstep(0.20, 0.55, ndl));
+    \\    ndl = mix(ndl, 0.16 + 0.35 * ndl, raked);
+    \\    ndl0 = mix(ndl0, ndl, raked);
+    \\    vis = mix(vis, 1.0, raked * 0.88);
+    \\#endif
+    \\#if defined(RACE_RUBBLE) && !defined(LATE_ROADSIDE_SHADOW)
+    \\    if (roadShade > 0.0 && vis < 1.0) {
+    \\        highp vec2 p = worldPos.xz;
+    \\        float gaps = 0.33;
+    \\        if (terrainEven.w < 0.5) {
+    \\            vec2 along = normalize(sunDir.xz + vec2(0.0001));
+    \\            highp vec2 q = vec2(dot(p, along) * 0.34, dot(p, vec2(-along.y, along.x)) * 0.62);
+    \\            float leaves = drift(q) * 0.42 + drift(q * 2.3 + 9.0) * 0.34 + drift(q * 5.3 + 3.0) * 0.24;
+    \\            float roofed = step(-335.0, p.x) * step(p.x, -172.0) * step(290.0, p.y) * step(p.y, 362.0);
+    \\            gaps = (0.17 + 0.62 * smoothstep(0.46, 0.68, leaves)) * (1.0 - roofed);
+    \\        }
+    \\        vis = min(mix(gaps, 1.0, staticVary(dist)), mix(0.06, 1.0, dynVary()));
+    \\    }
     \\#endif
     \\#ifdef FXSW
     \\    if (lightLook.y < 0.0) {
@@ -3288,6 +4271,9 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\#endif
     \\    amb *= bounceOcc;
+    \\#ifdef LIT_LEAF
+    \\    if (RAIN_AMOUNT > 0.0) amb *= mix(1.0, (0.35 + 0.65 * ao) * mix(0.42, 1.05, smoothstep(0.06, 0.34, dot(base, vec3(0.3, 0.59, 0.11)))) * (0.8 + 0.25 * n.y), step(0.001, sway));
+    \\#endif
     \\    float lift = 0.022 - 0.022 * matteAsphalt;
     \\#ifdef LATE_ROADSIDE_SHADOW
     \\    float vis = sunShadow(n, sway > 0.0 ? max(ndl0 + 0.15, 0.0) : ndl, dist);
@@ -3340,7 +4326,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\        float fms = fss * favg / (1.0 - missing * favg);
     \\        vec3 diffuse = amb * (fms * missing + lift + alb * (1.0 - fss)) + alb * min(sunL * key, vec3(8.0));
     \\        vec3 lin = diffuse + (spec + irrN * fss * max(lightLook.z, 0.0));
-    \\        vec3 col = mapLook(displayTone(lin, 0.85)) + interior;
+    \\        vec3 col = finish(lin, 0.85) + interior;
     \\#ifdef INDOOR_FLAG
     \\        if (indoor < 0.5)
     \\#endif
@@ -3370,7 +4356,7 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#else
     \\    wallLinear *= 1.0 - 0.4 * wallDamp;
     \\#endif
-    \\    vec3 wallColor = mapLook(displayTone(wallLinear, 0.85));
+    \\    vec3 wallColor = finish(wallLinear, 0.85);
     \\    finalColor = vec4(airFog(wallColor + interior,dist),1.0);
     \\    return;
     \\#endif
@@ -3427,7 +4413,12 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\        float fh = 1.0 - vh;
     \\        float fh2 = fh * fh;
+    \\#if defined(GL_ES) || defined(VIEWMODEL_GUN) || defined(HAND_SKIN) || defined(TERRAIN_BAKE)
     \\        vec3 fs = f0 + (1.0 - f0) * (fh2 * fh2 * fh);
+    \\#else
+    \\        float grazing = max(clamp((1.0 - rough) * 1.8, 0.0, 1.0), max(step(0.01, gunMr), actor));
+    \\        vec3 fs = f0 + max(vec3(grazing) - f0, 0.0) * (fh2 * fh2 * fh);
+    \\#endif
     \\#ifdef PACKED_VIEW
     \\        sunSpec = sunL * (fs * (min(ggxD(n, h, nh, a) * 1.570795 / denom, 201.06176) * (ndl * vis)));
     \\#else
@@ -3489,6 +4480,14 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\#endif
     \\#endif
     \\        vec3 mirror = reflectedSky(normalize(mix(r, n, a)), rough);
+    \\        // Narrow horizon reflections turn with the forged bevels. Use
+    \\        // the existing irradiance and the material's specular response.
+    \\        if (gunMr > 3.5) {
+    \\            float strip = 1.0 - smoothstep(0.018, 0.095 + a * 0.58, abs(r.y - 0.18 + 0.29 * r.x));
+    \\            float sky = smoothstep(-0.46 - a, 0.64 + a, r.y);
+    \\            vec3 bounce = vec3(0.045, 0.055, 0.073) + 0.56 * irrN;
+    \\            mirror += bounce * (0.52 + 1.73 * sky + 6.2 * strip) * (1.0 - 0.67 * rough);
+    \\        }
     \\#if defined(VIEWMODEL_GUN) || defined(HELD_LOOK)
     \\        mirror = mix(mirror, airHue * dot(mirror, luma), 0.8 * steel);
     \\#endif
@@ -3645,9 +4644,15 @@ const lit_fs_light = lightbake.glsl_apply ++
     \\    }
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
-    \\    vec3 col = mapLook(displayTone(lin, toeSat)) + interior;
+    \\    vec3 col = finish(lin, toeSat) + interior;
     \\#if defined(LIT_SOLID) && !defined(ROAD_LIGHT_BAKE) && !defined(FLAT_STRUCTURE) && !defined(COMBAT_NO_PAINT)
     \\    col = mix(col, vec3(dot(col, vec3(0.3, 0.59, 0.11))), roadGrey);
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\    col += roadGlow;
+    \\#endif
+    \\#ifdef FOREST_GRANITE
+    \\    col *= 1.0 + roadGrey * 0.44 * (1.0 - smoothstep(0.09, 0.32, col.g));
+    \\#endif
     \\#endif
     \\#if (defined(LIT_SOLID) || (defined(OPEN_ROAD) && !defined(HAND_SKIN)) || defined(LIT_TERRAIN)) && !defined(TERRAIN_BAKE)
     \\#ifdef INDOOR_FLAG
@@ -3727,6 +4732,9 @@ const actor_fs_surface =
     \\    n -= face * (2.0 * min(dot(n, face), 0.0) / max(dot(face, face), 1e-24));
     \\    float dist = length(viewPos - worldPos);
     \\    vec3 base = colDiffuse.rgb * texture(texture0, uv, actorLook.z).rgb;
+    \\    float vivid = max(base.r, max(base.g, base.b));
+    \\    vivid = (vivid - min(base.r, min(base.g, base.b))) / (vivid + 0.02);
+    \\    base = mix(base, vec3(dot(base, vec3(0.34, 0.5, 0.16)) + 0.02), actorLook.w * vivid);
     \\    float rough = tint.a;
     \\    float fold = 1.0;
     \\#ifdef ACTOR_RELIEF
@@ -3790,9 +4798,16 @@ const actor_fs_light =
     \\    vec3 around = mix(irrDown, irradiance(r), smoothstep(-0.04 - 0.3 * a, 0.04 + 0.3 * a, r.y)) * (1.0 - 0.5 * polish + glass * 1.1 * smoothstep(-0.02, 0.22, r.y));
     \\    float key = clamp((ndl0 + actorLook.x) / (1.0 + actorLook.x), 0.0, 1.0) * vis;
     \\    float side = smoothstep(-0.75, 0.85, dot(n, actorSide));
-    \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (irradiance(n) * (open * mix(actorForm.x, actorForm.y + 0.3 - 0.3 * vis, side) * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
+    \\#ifdef GL_ES
+    \\    const float hidden = 0.0;
+    \\    float brink = side;
+    \\#else
+    \\    float hidden = (1.0 - smoothstep(0.0, 0.40, key)) * (1.0 - smoothstep(0.055, 0.22, pale));
+    \\    float brink = max(side, hidden * smoothstep(-0.35, 0.8, n.y));
+    \\#endif
+    \\    vec3 diffuse = alb * (1.0 - fss) * (1.0 - 0.4 * glass) * (irradiance(n) * (open * mix(actorForm.x + 0.85 * hidden, actorForm.y + 0.3 - 0.3 * vis, side) * (1.0 + 0.35 * hidden) * (1.0 + 0.02 * mix(1.0, matte, damp) / (alb.g + 0.02))) * contact + actorKey * (key * mix(contact.g, 1.0, 0.12) * (1.0 - 0.45 * matte * smoothstep(0.1, 0.5, pale))));
     \\    float edge = 1.0 - nv;
-    \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, side) * (1.5 - 0.5 * vis) * (1.0 - 0.5 * damp));
+    \\    vec3 sheen = actorRim * mix(vec3(1.0), alb / (pale + 0.03), 0.65) * (0.35 + 0.65 * matte) * (edge * edge * edge * open * mix(actorForm.z, 1.0, brink) * (1.5 - 0.5 * vis + 1.6 * hidden) * (1.0 - 0.5 * damp));
     \\    vec3 reflected = (around * fss * (open * (1.0 - 0.4 * damp)) + actorKey * sunSpec * (actorForm.w * (1.0 - 0.8 * damp))) * contact.g;
     \\    vec3 lin = (diffuse * (1.0 - 0.3 * damp * matte) + reflected + sheen) * (1.0 - 0.22 * damp);
     \\#ifdef FXSW
@@ -3802,7 +4817,7 @@ const actor_fs_light =
     \\        return;
     \\    }
     \\#endif
-    \\    finalColor = vec4(airFog(mapLook(displayTone(lin, 0.85)), dist), 1.0);
+    \\    finalColor = vec4(airFog(finish(lin, 0.85), dist), 1.0);
     \\}
 ;
 
@@ -3818,7 +4833,7 @@ const lit_fs_body = lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ 
 const model_head = if (assets.mobile)
     "#version 330\n#define FIRING_LIGHT" ++ static_grade_define ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;")
 else
-    "#version 330\n#define FIRING_LIGHT\n#define HELD_LOOK" ++ lit_fs_head["#version 330".len..];
+    "#version 330\n#define FIRING_LIGHT\n#define HELD_LOOK" ++ replaceAll(lit_fs_head["#version 330".len..], "uniform highp float sway;", "const float sway = 0.0;");
 const lit_fs = model_head ++ lit_fs_body;
 const lit_fs_road =
     \\    if (detail > 6.5 && (tint.a < 0.994 || tint.a > 0.998)) {
@@ -3916,6 +4931,12 @@ const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID
     \\    vec3 shade = min(light, mix(roadSky, vec3(dot(roadSky, vec3(0.3, 0.59, 0.11))), roadGrey));
     \\    float vary = dynVary();
     \\    vec3 col = base * mix(shade, light, vary) + lampFace * vec3(0.94, 0.88, 0.80);
+    \\#ifdef NEON_ROAD
+    \\    col += roadGlow;
+    \\#endif
+    \\#ifdef FOREST_GRANITE
+    \\    col *= 1.0 + roadGrey * 0.44 * (1.0 - smoothstep(0.09, 0.32, col.g));
+    \\#endif
     \\#ifdef ROAD_GLINT
     \\    vec3 toward = sunDir + (viewPos - worldPos) / max(dist, 0.001);
     \\    float span = inversesqrt(max(dot(toward, toward), 0.0001));
@@ -3946,6 +4967,39 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\uniform vec4 codePick;
     \\uniform vec4 terrainInvMean[5];
+    \\#if defined(SOD) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\vec3 turfFloor(vec3 col, vec3 baked, vec3 n, highp vec2 p, float l, float dist) {
+    \\    float green = smoothstep(0.0, 0.045, baked.g - max(baked.r * 0.98, baked.b)) * smoothstep(0.62, 0.8, n.y);
+    \\    float lawn = step(abs(l - terrainPick.x), 0.5) * smoothstep(0.62, 0.8, n.y);
+    \\    float sod = SOD_WHOLE > 0.5 ? max(green, lawn) : green;
+    \\    if (SOD_WHOLE < 0.5 && lawn > 0.01 && green < 0.99) {
+    \\        vec3 dirt = texture(terrainLib, vec3(p * terrainLook.y, terrainPick.y)).rgb * terrainInvMean[int(terrainPick.y * 0.5)].rgb;
+    \\        col = mix(col, baked * mix(vec3(1.0), dirt, 0.85), lawn * (1.0 - green));
+    \\    }
+    \\    if (sod < 0.01) return col;
+    \\    float close = 1.0 - smoothstep(5.0, 26.0, dist);
+    \\    float feet = 1.0 - smoothstep(2.0, 9.0, dist);
+    \\    vec3 mean = terrainInvMean[int(terrainPick.x * 0.5)].rgb;
+    \\    highp vec2 q = vec2(dot(p, vec2(0.83, 0.56)), dot(p, vec2(-0.56, 0.83)));
+    \\    vec3 a = texture(terrainLib, vec3(q * 1.45, terrainPick.x)).rgb * mean;
+    \\    vec3 b = texture(terrainLib, vec3(q.yx * 0.93 + 0.4, terrainPick.x)).rgb * mean;
+    \\    float cover = swell(p * 0.9).x;
+    \\    float fine = dot(mix(a, b, smoothstep(0.35, 0.65, cover)), vec3(0.3, 0.59, 0.11)) - 1.0;
+    \\    float px = dist * 0.0011;
+    \\    vec3 tuft = micro(p, px, vec3(1.35, 3.9, 11.0), vec3(0.13, 0.15, 0.11));
+    \\    vec3 straw = feet > 0.0 ? fibres(q + 31.0, px, vec2(52.0, 12.0)) * feet : vec3(0.0);
+    \\    vec2 rake = vec2(dot(sunDir.xz, vec2(0.83, 0.56)), dot(sunDir.xz, vec2(-0.56, 0.83)));
+    \\    float crest = clamp(-dot(tuft.yz, sunDir.xz) * 0.46 - dot(straw.yz, rake) * 0.15, -0.23, 0.23);
+    \\    float grain = clamp(fine * mix(0.55, 0.39, feet) + tuft.x * 0.83 + straw.x * 0.17 + crest * close, -0.52, 0.57);
+    \\    vec3 turf = mix(baked, col, 0.32 * lawn * close) * (1.0 + grain * vec3(1.06, 1.0, 0.78));
+    \\    float dry = 0.52 * cover + 0.48 * swell(p * 3.7 + 3.0).x + 0.32 * tuft.x + 0.13 * straw.x;
+    \\    float worn = smoothstep(0.54, 0.82, dry);
+    \\    float value = dot(turf, vec3(0.3, 0.59, 0.11));
+    \\    turf = mix(turf, value * mix(vec3(0.80, 0.99, 0.65), vec3(1.23, 0.99, 0.63), worn), (0.22 + 0.44 * worn) * close);
+    \\    turf *= mix(vec3(1.0), SOD * mix(1.0, 0.68, close * close), SOD_WHOLE > 0.5 ? sod : green);
+    \\    return mix(col, turf, sod);
+    \\}
+    \\#endif
     \\#if defined(BIG_GROUND) && !defined(GL_ES)
     \\vec4 evenDetail(highp vec2 uv, float cells) {
     \\    highp vec2 at = uv * cells;
@@ -3970,6 +5024,17 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    vec2 f = smoothstep(0.0, 1.0, vec2(p - low));
     \\    return mix(mix(chips(low).x, chips(low + vec2(1.0, 0.0)).x, f.x), mix(chips(low + vec2(0.0, 1.0)).x, chips(low + 1.0).x, f.x), f.y);
     \\}
+    \\#if !defined(WEAK_CARD) && !defined(SNOWFIELD)
+    \\#define UNTILED
+    \\vec4 untile(highp vec2 uv, float slice, float pick) {
+    \\    float low = floor(pick);
+    \\    highp vec2 dx = dFdx(uv);
+    \\    highp vec2 dy = dFdy(uv);
+    \\    vec4 a = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * low), slice), dx, dy);
+    \\    vec4 b = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * (low + 1.0)), slice), dx, dy);
+    \\    return mix(a, b, smoothstep(0.2, 0.8, pick - low - 0.1 * dot(a.rgb - b.rgb, vec3(1.0))));
+    \\}
+    \\#endif
     \\vec3 gravelOn(vec3 under, vec3 other, highp vec2 at, float scale, float amount, float blur) {
     \\    highp vec2 q = at * scale;
     \\    highp vec2 c = floor(q);
@@ -3985,6 +5050,180 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float tone = dot(mix(under, other, 0.6), vec3(0.3, 0.59, 0.11));
     \\    vec3 stone = tone * mix(vec3(1.12, 1.02, 0.88), vec3(1.0, 1.0, 0.98), g.z) * (0.62 + 0.42 * g.w - 0.3 * dot(o, vec2(0.6, 0.8)) / size);
     \\    return mix(under * (1.0 - 0.42 * under_it), stone, on);
+    \\}
+    \\#endif
+    \\#if defined(WET_SNOW) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\vec3 slushRoad(vec3 col, vec3 baked, vec3 n, float dist) {
+    \\    highp vec2 p = worldPos.xz;
+    \\    highp vec2 lake = p - vec2(56.0, -6.0);
+    \\    if (max(abs(p.x), abs(p.y)) > 88.0) return col;
+    \\    roadLat = 90.0;
+    \\    if (dot(lake, lake) < 160.0) return col;
+    \\    vec4 road = texture(snowRoad, (p + 88.0) * 0.0056818);
+    \\    roadLat = abs(road.x);
+    \\    if (road.y < 0.02 || n.y < 0.8) return col;
+    \\    vec3 stain = sunStain(baked);
+    \\    baked /= max(stain, vec3(0.05));
+    \\    float mean = max(dot(baked, vec3(0.3333)), 0.04);
+    \\    float bright = max(mean, road.w);
+    \\    vec4 g1 = texture(snowGrain, SPIN_A * p * 0.25, -0.5);
+    \\    vec4 g2 = texture(snowGrain, SPIN_B * p * 0.111 + 0.17, -0.5);
+    \\    vec4 g3 = texture(snowGrain, p * 0.93, -0.5);
+    \\    float wide = texture(snowGrain, p * 0.0463 + 0.71).w;
+    \\    float rag = (g2.w - 0.5) * 0.62 + (g1.w - 0.5) * 0.52 * (1.0 - smoothstep(18.0, 60.0, dist));
+    \\    float reach = road.y + rag * 0.62 * smoothstep(0.02, 0.2, road.y);
+    \\    vec4 e = (road.x - vec4(-2.35, -0.85, 0.75, 2.3)) / vec4(0.24, 0.30, 0.28, 0.22);
+    \\    vec4 cut = exp(-e * e) * vec4(0.7, 1.0, 1.0, 0.75) * (0.45 + 1.1 * vec4(g2.w, wide, 1.0 - g2.w, 1.0 - wide)) * (1.0 - smoothstep(3.6, 4.8, abs(road.x)));
+    \\    vec3 track = vec3(vec2(road.z, sqrt(max(1.0 - road.z * road.z, 0.0))) * dot(e, cut) * 2.0, dot(cut, vec4(1.0)));
+    \\    float mud = smoothstep(0.46, 0.58, reach);
+    \\    slushy = smoothstep(0.10, 0.42, reach);
+    \\    if (slushy < 0.01) return col;
+    \\    vec2 sun = sunDir.xz / max(length(sunDir.xz), 0.05);
+    \\    vec3 clod = vec3((g1.xy - 0.5) * SPIN_A * 1.7 + (g2.xy - 0.5) * SPIN_B * 1.2, (g1.z - 0.5) * 0.62 + (g2.z - 0.5) * 0.42);
+    \\    float lit = clamp(1.0 - dot(clod.xy * 1.45 + track.xy * 0.16, sun) - clod.z * 1.0 - track.z * 0.10, 0.45, 1.45);
+    \\    float grit = (0.5 - g3.z) * 1.1;
+    \\    float rim = smoothstep(0.44, 0.56, reach) * (1.0 - smoothstep(0.60, 0.86, reach));
+    \\    float damp = clamp(smoothstep(0.42, 0.60, wide + (0.42 - mean) * 0.6) * 0.75 + track.z * 0.55 + rim * 0.5, 0.0, 1.0);
+    \\    float glow = mix(min(mean, bright * 0.62), bright * 0.52, 1.0 - smoothstep(0.5, 0.8, reach));
+    \\    vec3 earth = mix(vec3(0.60, 0.51, 0.445), vec3(0.42, 0.355, 0.31), damp) * (0.365 + 0.405 * glow) * lit * (1.0 + grit * 0.8) * mix(vec3(1.0), stain, 0.7);
+    \\    float low = track.z * 0.42 + (1.0 - wide) * 0.62 + g2.w * 0.16 + clod.z * 0.25;
+    \\    float pool = smoothstep(0.80, 0.86, low) * mud;
+    \\    vec3 v = normalize(viewPos - worldPos);
+    \\    float skim = 1.0 - clamp(v.y, 0.0, 1.0);
+    \\    vec3 above = mix(fogColor, skyTint(vec3(-v.x, max(v.y, 0.12), -v.z)), 0.7);
+    \\    earth = mix(earth, mix(earth * 0.52, above * (0.35 + 0.8 * mean), 0.22 + 0.62 * skim * skim), pool * 0.92);
+    \\    float light = bright * (0.92 + clamp(-dot(clod.xy, sun) * 0.8 - clod.z * 0.5, -0.25, 0.18));
+    \\    vec3 white = light * mix(vec3(0.80, 0.95, 1.25), vec3(0.985, 0.985, 1.035), smoothstep(0.44, 0.80, light)) * mix(vec3(1.0), vec3(stain.r, max(stain.g, 1.0), stain.b), 0.8);
+    \\    float scrap = (g1.w - 0.5) * 0.85 + (g3.w - 0.5) * 0.25;
+    \\    float crumb = smoothstep(0.03, 0.10, scrap * 0.9 + 0.12 - smoothstep(0.46, 0.98, reach) * 0.34) * mud * (1.0 - pool);
+    \\    vec3 slush = mix(white * vec3(0.80, 0.79, 0.78), earth * 1.25, 0.18 + 0.62 * smoothstep(0.20, 0.52, reach + scrap * 0.35));
+    \\    slush = mix(slush, above * (0.4 + 0.6 * bright), 0.10 + 0.30 * skim * skim * smoothstep(0.24, 0.44, reach));
+    \\    vec3 ground = mix(slush, earth, mud);
+    \\    ground = mix(ground, mix(white * 0.93, slush, 0.25), crumb * 0.85);
+    \\    return mix(col, ground, slushy);
+    \\}
+    \\vec3 stoneFace(vec3 col, vec3 n, float dist) {
+    \\    float rim = smoothstep(80.0, 86.0, max(abs(worldPos.x), abs(worldPos.z)));
+    \\    if (rim <= 0.0) return col;
+    \\    vec2 side = n.xz * n.xz;
+    \\    side *= side;
+    \\    float t = side.x / max(side.x + side.y, 1e-5);
+    \\    float gap = 0.0;
+    \\    float tone = 0.0;
+    \\    vec3 tip = vec3(0.0);
+    \\    for (int k = 0; k < 2; k++) {
+    \\        float w = k == 0 ? t : 1.0 - t;
+    \\        if (w < 0.03) continue;
+    \\        vec3 run = k == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    \\        highp vec2 p = vec2(k == 0 ? worldPos.z : worldPos.x + 7.3, worldPos.y * 0.56);
+    \\        vec4 r1 = texture(snowRock, SPIN_A * p * 0.0575, -0.4);
+    \\        vec4 r2 = texture(snowRock, SPIN_B * p * 0.0217 + 0.37, -0.4);
+    \\        vec2 lean = ((r1.xy - 0.5) * SPIN_A * 0.78 + (r2.xy - 0.5) * SPIN_B * 0.62) * 4.0;
+    \\        gap += w * (r1.z * 0.72 + r2.z * 0.42);
+    \\        vec3 tex = texture(terrainLib, vec3(p.yx * 0.105, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        vec3 wide = texture(terrainLib, vec3(p.yx * 0.031 + 0.37, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        tone += w * (dot(tex, vec3(0.3333)) * 0.75 + dot(wide, vec3(0.3333)) * 0.55 - 0.30);
+    \\        tip -= w * (run * lean.x + vec3(0.0, lean.y * 0.9, 0.0));
+    \\    }
+    \\    gap = clamp(gap, 0.0, 1.0);
+    \\    highp vec2 g = worldPos.xz;
+    \\    float up = worldPos.y;
+    \\    float broad = texture(snowGrain, g * 0.0069 + up * 0.004).w;
+    \\    vec4 mid = texture(snowGrain, vec2((g.x + g.y * 0.8) * 0.052, up * 0.017) + 0.4);
+    \\    float patchy = mid.w;
+    \\    float bits = mid.z * 0.6 + 0.2;
+    \\    vec3 rough = normalize(n + tip);
+    \\    float cap = smoothstep(17.0, 38.0, up + (broad - 0.5) * 20.0 + (patchy - 0.5) * 12.0);
+    \\    float cover = n.y * mix(0.70, 0.92, cap) + rough.y * mix(0.42, 0.16, cap) + (broad - 0.5) * 0.22 + (patchy - 0.5) * mix(0.46, 0.20, cap) + (bits - 0.5) * 0.08 * (1.0 - smoothstep(60.0, 180.0, dist)) + cap * 0.10 - 0.05;
+    \\    float snow = smoothstep(0.545, 0.605, cover);
+    \\    vec3 stone = mix(vec3(0.37, 0.345, 0.315), vec3(0.58, 0.55, 0.51), smoothstep(0.25, 0.75, patchy * 0.5 + broad * 0.5)) * clamp(mix(tone * 1.08 - 0.05, tone * 1.5 - 0.5, smoothstep(90.0, 190.0, dist)), 0.40, 1.7) * (1.0 - mix(0.42, 0.72, smoothstep(90.0, 190.0, dist)) * gap);
+    \\    float soft = 1.0 - smoothstep(40.0, 160.0, dist);
+    \\    vec2 roll = texture(snowGrain, g * 0.05).xy - 0.5;
+    \\    vec3 bank = normalize(n + tip * 0.22 - vec3(roll.x, 0.0, roll.y) * mix(0.25, 0.42, soft));
+    \\    vec3 face = normalize(mix(rough, bank, snow));
+    \\    vec3 skin = mix(stone, vec3(0.90, 0.905, 0.925), snow);
+    \\    float direct = max(dot(face, sunDir), 0.0) * smoothstep(-0.1, 0.15, dot(n, sunDir));
+    \\    float open = mix(mix(0.62, 1.0, clamp(rough.y * 0.5 + 0.6, 0.0, 1.0)) * (1.0 - 0.4 * gap), 1.0, snow);
+    \\    vec3 light = pow(max(irradiance(face) * open + toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * direct, vec3(1e-5)), vec3(0.4545));
+    \\    vec3 done = skin * light;
+    \\    done -= max(done - vec3(0.80), 0.0) * 0.55;
+    \\    return mix(col, done, rim);
+    \\}
+    \\#endif
+    \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\vec3 granite(vec3 turf, vec3 baked, vec3 face, float dist) {
+    \\    vec3 cut = cross(dFdx(worldPos), dFdy(worldPos));
+    \\    cut *= (cut.y < 0.0 ? -1.0 : 1.0) / max(length(cut), 1e-9);
+    \\    vec3 lay = normalize(face * 0.4 + cut);
+    \\    vec2 turn = abs(lay.xz);
+    \\    turn *= turn;
+    \\    turn *= turn;
+    \\    float t = turn.x / max(turn.x + turn.y, 1e-5);
+    \\    float close = 1.0 - smoothstep(9.0, 46.0, dist);
+    \\    highp float down = -worldPos.y;
+    \\    vec3 tone[2];
+    \\    vec3 lean[2];
+    \\    for (int i = 0; i < 2; i++) {
+    \\        highp vec2 p = vec2(down, (i == 0 ? worldPos.z : worldPos.x + 7.3) + down * 0.17);
+    \\        vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    \\        highp vec2 q = p * vec2(0.0195, 0.0335) + vec2(0.37, 0.11);
+    \\        vec3 fine = texture(terrainLib, vec3(p * 0.119, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        vec3 wide = texture(terrainLib, vec3(q, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        vec3 fineTilt = texture(terrainLib, vec3(p * 0.119, 1.0)).rgb;
+    \\        vec3 wideTilt = texture(terrainLib, vec3(q, 1.0)).rgb;
+    \\        vec2 tilt = (wideTilt.rg * 2.0 - 1.0) * 0.85 + (fineTilt.rg * 2.0 - 1.0) * 0.70 * close;
+    \\        tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86);
+    \\        lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
+    \\    }
+    \\    vec3 grain = mix(tone[1], tone[0], t);
+    \\    vec3 tip = mix(lean[1], lean[0], t);
+    \\    float flank = smoothstep(0.42, 0.62, lay.y);
+    \\    if (flank > 0.0) {
+    \\        highp vec2 p = worldPos.xz + vec2(3.1, 5.7);
+    \\        highp vec2 q = p * 0.0270 + vec2(0.17, 0.41);
+    \\        vec3 fine = texture(terrainLib, vec3(p * 0.119, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        vec3 wide = texture(terrainLib, vec3(q, 0.0)).rgb * terrainInvMean[0].rgb;
+    \\        vec2 tilt = (texture(terrainLib, vec3(q, 1.0)).rg * 2.0 - 1.0) * 0.85 + (texture(terrainLib, vec3(p * 0.119, 1.0)).rg * 2.0 - 1.0) * 0.70 * close;
+    \\        grain = mix(grain, mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86), flank);
+    \\        tip = mix(tip, vec3(tilt.x, 0.0, tilt.y), flank);
+    \\    }
+    \\    highp vec2 along = vec2(worldPos.x + worldPos.z * 0.83, worldPos.y);
+    \\    float broad = swell(along * vec2(0.031, 0.047)).x;
+    \\    float patchy = swell(along * vec2(0.21, 0.33) + 4.0).x;
+    \\    float speck = swell(along * vec2(1.7, 2.1) + 9.0).x;
+    \\    float foot = smoothstep(19.0, 5.0, worldPos.y + (broad - 0.5) * 16.0 + (patchy - 0.5) * 7.0);
+    \\    float stone = smoothstep(0.86 - 0.26 * foot, 0.74 - 0.28 * foot, face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10 + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
+    \\    highp vec2 spot = (worldPos.xz + groundXf.x) * groundXf.y;
+    \\    spot.y = 1.0 - spot.y;
+    \\    vec3 calm = textureLod(groundLit, spot, 3.5).rgb;
+    \\    float lum = dot(calm, vec3(0.3, 0.59, 0.11));
+    \\    float tuft = swell(along * vec2(0.9, 1.3) + 2.0).x * 0.5 + speck * 0.3 + swell(along * vec2(4.6, 5.3)).x * 0.2;
+    \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\    vec3 hour = mix(mix(vec3(1.0), vec3(0.60, 0.64, 0.70), clamp(RAIN_AMOUNT, 0.0, 1.0)), vec3(0.32, 0.42, 0.66), moonlit);
+    \\    float soft = min(lum, 0.24 + 0.25 * max(lum - 0.24, 0.0));
+    \\    vec3 brush = mix(calm * soft / max(lum, 0.001), soft * vec3(0.86, 1.08, 0.50), 0.6) * (0.42 + 1.05 * tuft) * (0.62 + 0.62 * smoothstep(0.30, 0.68, swell(worldPos.xz * 0.135 + 5.0).x)) * mix(vec3(1.0), hour, 0.55);
+    \\    float grass = smoothstep(-0.012, 0.04, baked.g - max(0.98 * baked.r, baked.b));
+    \\    float cover = mix(0.48 * grass * smoothstep(-0.65, 0.54, worldPos.y), 1.0, smoothstep(6.0, 16.0, worldPos.y));
+    \\    turf = mix(turf, brush, (1.0 - smoothstep(0.85, 0.93, face.y)) * cover);
+    \\    float bank = smoothstep(1.5, 4.5, worldPos.y) * (1.0 - smoothstep(0.84, 0.93, face.y));
+    \\    turf = mix(turf, brush, moonlit * bank);
+    \\    if (stone <= 0.0) return turf;
+    \\    float level = 0.080 + 0.72 * lum - 0.50 * max(lum - 0.36, 0.0);
+    \\    level *= smoothstep(0.0, 0.10, lum + 0.02);
+    \\    float before = max(dot(face, sunDir), 0.0);
+    \\    float after = max(dot(normalize(face + tip * 0.8), sunDir), 0.0);
+    \\    float relief = clamp((0.40 + after) / (0.40 + before), 0.58, 1.30);
+    \\    vec3 col = mix(vec3(0.94, 1.0, 1.06), vec3(1.0, 1.0, 0.98), smoothstep(0.35, 0.7, broad)) * level * grain * relief * (0.72 + 0.56 * broad);
+    \\    highp vec2 split = vec2(along.x + worldPos.y * 0.20, worldPos.y);
+    \\    float wind = swell(split * vec2(0.060, 0.034) + 21.0).x * 1.25;
+    \\    float seam = abs(fract(split.x * 0.092 + wind) - 0.5);
+    \\    float slit = abs(fract(split.x * 0.270 + wind * 1.7 + swell(split * vec2(0.21, 0.09) + 37.0).x * 0.5) - 0.5);
+    \\    float keep = swell(split * vec2(0.075, 0.050) + 51.0).x;
+    \\    col *= (1.0 - 0.50 * smoothstep(0.024, 0.005, seam) * smoothstep(0.36, 0.56, keep)) * (1.0 - 0.36 * smoothstep(0.050, 0.010, slit) * smoothstep(0.60, 0.42, keep));
+    \\    float shelf = smoothstep(0.42 - 0.16 * foot, 0.74 - 0.16 * foot, tip.y * 0.55 + face.y + (patchy - 0.5) * 0.7 + (speck - 0.5) * 0.25);
+    \\    vec3 moss = mix(vec3(0.64, 0.84, 0.33), vec3(0.94, 1.00, 0.42), patchy) * level * (0.40 + 0.40 * dot(grain, vec3(0.333)) + 0.55 * tuft);
+    \\    col = mix(col, moss, shelf * 0.8);
+    \\    return mix(turf, col * hour, stone);
     \\}
     \\#endif
     \\#if defined(CLIFFS) && !defined(GL_ES)
@@ -4064,28 +5303,471 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float stone = steep * smoothstep(0.80, 0.42, baked.g) * (1.0 - 0.9 * smoothstep(0.14, 0.26, baked.b - baked.r));
     \\    float tone = bed.g * 1.15 + bed.r * 1.0 + split.g * 1.0 + split.r * 0.5 + seam * 0.07 + slab * 0.10 - max(split.b - 0.06, 0.0) * 1.2;
     \\    float shelf = smoothstep(0.10, 0.42, seam * 0.22 + bed.g * 0.9 + slab * 0.10 + (face.y - 0.40) * 0.55 - split.g * 0.4) * smoothstep(8.0, 80.0, worldPos.y);
+    \\#ifdef CLIFF_ROCK
+    \\    shelf *= 0.12;
+    \\    tone = tone * 0.55 + 0.10;
+    \\#endif
     \\    baked *= 1.0 + clamp(tone, -0.55, 0.60) * stone * vec3(1.0, 0.98, 0.93);
     \\    return mix(baked, min(baked * vec3(2.25, 2.35, 2.5), vec3(0.76, 0.82, 0.90)), shelf * stone * 0.85);
     \\}
     \\#endif
     \\#if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\vec3 cinders(vec3 col, vec3 baked, highp vec2 at, float dist) {
+    \\vec3 cinders(vec3 col, vec3 baked, highp vec2 at, float dist, float level) {
     \\    float tone = dot(baked, vec3(0.3, 0.59, 0.11));
     \\    float hue = max(max(baked.r, baked.g), baked.b) - min(min(baked.r, baked.g), baked.b);
-    \\    float cinder = (1.0 - smoothstep(0.36, 0.52, tone)) * (1.0 - smoothstep(0.05, 0.13, hue)) * (1.0 - 0.7 * smoothstep(300.0, 1200.0, dist));
+    \\    float cinder = (1.0 - smoothstep(0.36, 0.52, tone)) * (1.0 - smoothstep(0.05, 0.13, hue)) * (1.0 - 0.7 * smoothstep(300.0, 1200.0, dist)) * smoothstep(0.52, 0.74, level);
     \\    if (cinder <= 0.0) return col;
     \\    const mat2 turn = mat2(0.81, 0.59, -0.59, 0.81);
-    \\    highp vec2 rope = at * 0.13;
+    \\    float away = smoothstep(18.0, 75.0, dist);
     \\    highp vec2 slab = turn * at * 0.0173 + 0.055 * vec2(sin(at.y * 0.083 + 1.3 * sin(at.x * 0.047)), sin(at.x * 0.071 + 1.7 * sin(at.y * 0.039)));
     \\    vec2 toSun = normalize(sunDir.xz);
     \\    vec2 toSlab = turn * toSun;
-    \\    float fold = texture(matLib, vec3(rope, 24.0)).r;
     \\    float lump = texture(matLib, vec3(slab, 24.0)).r;
-    \\    float crumb = texture(matLib, vec3(at.yx * 0.47, 24.0)).r - 0.5;
-    \\    float facing = (fold - texture(matLib, vec3(rope + toSun * 0.014, 24.0)).r) * 2.4 + (lump - texture(matLib, vec3(slab + toSlab * 0.007, 24.0)).r) * 2.2;
+    \\    float facing = (lump - texture(matLib, vec3(slab + toSlab * 0.007, 24.0)).r) * 2.2;
+    \\    float form = 0.94 + 0.50 * (lump - 0.5);
+    \\    if (away > 0.0) {
+    \\        highp vec2 rope = at * 0.13;
+    \\        float fold = texture(matLib, vec3(rope, 24.0)).r;
+    \\        float crumb = texture(matLib, vec3(at.yx * 0.47, 24.0)).r - 0.5;
+    \\        facing += (fold - texture(matLib, vec3(rope + toSun * 0.014, 24.0)).r) * 2.0 * away;
+    \\        form += (0.50 * (fold - 0.5) + 0.34 * crumb) * away;
+    \\    }
     \\    float body = dot(col, vec3(0.3, 0.59, 0.11));
-    \\    vec3 crust = mix(col, body * vec3(1.05, 0.995, 0.95), 0.75) * (0.20 + 0.62 * fold + 0.50 * lump + 0.42 * crumb);
-    \\    return mix(col, crust * clamp(1.0 + facing, 0.42, 1.75), cinder);
+    \\    vec3 crust = mix(col, body * vec3(1.02, 0.995, 0.99), mix(0.35, 0.7, away)) * form;
+    \\    crust *= clamp(1.0 + facing, 0.42, 1.75);
+    \\#ifndef FAR_GROUND
+    \\    float strewn = 1.0 - smoothstep(12.0, 30.0, dist);
+    \\    if (strewn > 0.0) {
+    \\        vec3 chip = gravelOn(crust, crust * 1.2, at, 2.7, 0.10, dist * 0.0011);
+    \\        chip = gravelOn(chip, crust * 1.1, at + 5.3, 7.3, 0.18, dist * 0.0011);
+    \\        crust = mix(crust, chip, strewn);
+    \\    }
+    \\#endif
+    \\    return mix(col, crust * mix(0.86, 1.0, away), cinder);
+    \\}
+    \\vec3 strip(vec3 baked, highp vec2 buv, float dist, out float paint) {
+    \\    paint = 0.0;
+    \\    highp vec2 at = worldPos.xz - vec2(20.0, -876.0);
+    \\    float across = abs(at.y);
+    \\    float ends = 360.0 - abs(at.x);
+    \\    vec2 px = max(fwidth(at), vec2(0.004));
+    \\    if (ends < -1.0 || across > 22.6) return baked;
+    \\    vec2 away = vec2(0.0);
+    \\    if (ends < 40.0 && across < 19.6) away.x = (ends - 44.0) * sign(at.x);
+    \\    else if (across > 17.0) away.y = (16.0 - across) * sign(at.y);
+    \\    else if (across < 2.4) away.y = (4.2 - across) * (at.y < 0.0 ? -1.0 : 1.0);
+    \\    if (away.x != 0.0 || away.y != 0.0) baked = textureLod(groundLit, buv + vec2(away.x, -away.y) * groundXf.y, 0.0).rgb;
+    \\    float edge = clamp((0.22 - abs(across - 12.0)) / px.y + 0.5, 0.0, 1.0) * min(1.0, 0.44 / px.y);
+    \\    float run = 5.0 - abs(mod(at.x, 22.0) - 5.0);
+    \\    float dash = clamp((0.24 - across) / px.y + 0.5, 0.0, 1.0) * min(1.0, 0.48 / px.y) * clamp(run / px.x + 0.5, 0.0, 1.0) * step(60.0, ends);
+    \\    float bar = clamp((0.6 - abs(mod(across - 1.4, 2.4) - 0.9)) / px.y + 0.5, 0.0, 1.0) * step(1.4, across) * step(across, 11.2) * clamp((13.0 - abs(ends - 21.0)) / px.x + 0.5, 0.0, 1.0);
+    \\    paint = max(max(edge, dash), bar);
+    \\    if (paint > 0.0) {
+    \\        float chip = swell(at * 0.7).x * 0.30 + mix(swell(at * 13.0).x * 0.5 + swell(at * 31.0 + 5.0).x * 0.5, 0.5, smoothstep(9.0, 30.0, dist)) * 0.70;
+    \\        paint *= mix(0.30, 0.94, smoothstep(0.26, 0.42, chip));
+    \\    }
+    \\    float grit = swell(at * 0.13).x * 0.6 + swell(at * 0.61 + 4.0).x * 0.4;
+    \\    float verge = smoothstep(14.5, 20.5, -at.y + (grit - 0.5) * 9.0);
+    \\    baked = mix(baked, vec3(0.235, 0.205, 0.172) * (0.62 + 0.75 * grit) * dot(baked, vec3(0.45, 0.75, 0.3)) * 2.6, verge * 0.92);
+    \\    baked *= vec3(0.98, 0.95, 0.90);
+    \\    return baked;
+    \\}
+    \\#ifndef FAR_GROUND
+    \\float fissure(highp vec2 p, float freq, float px) {
+    \\    p += vec2(swell(p * 1.3).x, swell(p * 1.3 + 9.0).x) * 0.24 + vec2(swell(p * 5.1).x, swell(p * 5.1 + 9.0).x) * 0.065;
+    \\    highp vec2 q = p * freq;
+    \\    highp vec2 c = floor(q);
+    \\    vec2 f = q - c;
+    \\    float best = 9.0;
+    \\    float second = 9.0;
+    \\    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    \\        vec2 o = vec2(x, y) + chips(c + vec2(x, y) + 71.0).xy - f;
+    \\        float d = dot(o, o);
+    \\        second = min(second, max(best, d));
+    \\        best = min(best, d);
+    \\    }
+    \\    float gap = 0.5 * (sqrt(second) - sqrt(best));
+    \\    float wide = 0.007 + 0.010 * crumbs(p * 9.0) + px;
+    \\    return (1.0 - smoothstep(0.3, 1.0, gap / freq / wide)) * min(1.0, 0.016 / wide);
+    \\}
+    \\vec3 tarmac(vec3 col, vec3 n, float dist) {
+    \\    highp vec2 p = worldPos.xz;
+    \\    float px = max(max(fwidth(p.x), fwidth(p.y)) * 0.55, dist * 0.0008);
+    \\    float near = 1.0 - smoothstep(18.0, 46.0, dist);
+    \\    if (near > 0.0) {
+    \\        float gate = smoothstep(0.50, 0.60, swell(p * 0.061 + 9.0).x);
+    \\        float tight = smoothstep(0.58, 0.66, swell(p * 0.083 + 21.0).x);
+    \\        col *= 1.0 - near * min(0.38, (gate > 0.0 ? 0.35 * gate * fissure(p, 0.21, px) : 0.0) + (tight > 0.0 ? 0.18 * tight * fissure(p + 40.0, 1.3, px) : 0.0));
+    \\    }
+    \\    if (abs(p.x - 20.0) < 361.0 && abs(p.y + 876.0) < 22.0) {
+    \\        highp vec2 slab = floor(vec2(p.x / 13.0, p.y / 5.5));
+    \\        vec4 h = chips(slab + 300.0);
+    \\        if (h.x > 0.87) col *= 0.80 + 0.1 * h.y;
+    \\        float lane = swell(vec2(p.x * 0.047 + 5.0, p.y * 1.9 + 0.7 * sin(p.x * 0.031))).x * 0.6 + swell(vec2(p.x * 0.11, p.y * 6.3)).x * 0.4;
+    \\        float worn = 1.0 - smoothstep(5.0, 11.0, abs(p.y + 876.0));
+    \\        col *= 1.0 - 0.16 * worn * smoothstep(0.54, 0.80, lane);
+    \\    }
+    \\    if (abs(p.x - 684.0) < 40.5 && abs(p.y + 330.0) < 112.5) {
+    \\        vec2 joint = 4.0 - abs(mod(p, 8.0) - 4.0);
+    \\        col *= 1.0 - 0.45 * near * (1.0 - smoothstep(0.02, 0.05 + px, min(joint.x, joint.y)));
+    \\        float stain = swell(p * 0.17 + 2.0).x * 0.6 + swell(p * 0.61 + 7.0).x * 0.4;
+    \\        col *= mix(1.22, 0.92, smoothstep(0.44, 0.66, stain));
+    \\        float lie = swell(p * 0.115 + 14.0).x * 0.62 + swell(p * 0.52 + 3.0).x * 0.30 + swell(p * 2.3).x * 0.08;
+    \\        float pool = smoothstep(0.665, 0.685, lie);
+    \\        float skim = 1.0 - max(dot(normalize(viewPos - worldPos), n), 0.0);
+    \\        vec3 sky = mix(fogColor, vec3(dot(fogColor, vec3(0.3333))), 0.55) * 0.62;
+    \\        col = mix(col, col * 0.42 + sky * (0.06 + 0.52 * skim * skim * skim), pool * 0.94);
+    \\    }
+    \\    return col;
+    \\}
+    \\#endif
+    \\#endif
+    \\#if defined(TREELINE) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\float lot(ivec2 i, uint salt) {
+    \\    uint h = uint(i.x) * 374761393u + uint(i.y) * 668265263u + salt * 2246822519u;
+    \\    h = (h ^ (h >> 13u)) * 1274126177u;
+    \\    return float((h ^ (h >> 16u)) & 1023u) / 1023.0;
+    \\}
+    \\vec3 lumps(highp vec2 p, float share, float px) {
+    \\    ivec2 c = ivec2(floor(p));
+    \\    vec2 f = p - floor(p);
+    \\    vec2 sun = normalize(sunDir.xz + vec2(0.0001));
+    \\    vec3 found = vec3(0.0, 1.0, 0.0);
+    \\    float top = 9.0;
+    \\    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    \\        ivec2 k = c + ivec2(x, y);
+    \\        if (lot(k, 1u) > share) continue;
+    \\        vec2 q = f - vec2(x, y) - 0.2 - 0.6 * vec2(lot(k, 2u), lot(k, 3u));
+    \\        float turn = lot(k, 4u) * 6.283;
+    \\        float ct = cos(turn);
+    \\        float st = sin(turn);
+    \\        float r = 0.16 + 0.24 * lot(k, 5u);
+    \\        vec2 e = vec2(q.x * ct - q.y * st, q.x * st + q.y * ct) / r;
+    \\        e.x *= 1.0 + 0.7 * lot(k, 8u);
+    \\        float d = mix(length(e), max(max(abs(e.x), abs(e.y)), abs(e.x + e.y) * 0.74), 0.5);
+    \\        float facing = dot(q, sun) / r;
+    \\        if (d < top) {
+    \\            top = d;
+    \\            float body = 1.0 - smoothstep(1.0 - px / r, 1.0 + px / r, d);
+    \\            float shade = 1.0 - 0.6 * (1.0 - smoothstep(0.9, 1.75, d)) * smoothstep(0.35, -0.5, facing);
+    \\            found = vec3(body, mix(shade, clamp(0.98 + 0.5 * facing, 0.45, 1.45), body), lot(k, 7u));
+    \\        }
+    \\    }
+    \\    return found;
+    \\}
+    \\const float FAR_ROCK = 10.0;
+    \\vec3 farRock(vec3 col, vec3 baked, vec3 n, float dist, float flank) {
+    \\    float seen = flank * mix(0.94, 1.0, smoothstep(80.0, 150.0, dist));
+    \\    highp vec3 dx = dFdx(worldPos);
+    \\    highp vec3 dy = dFdy(worldPos);
+    \\    if (seen <= 0.01) return col;
+    \\    bool facing = abs(n.x) > abs(n.z);
+    \\    highp vec2 w = facing ? worldPos.zy : worldPos.xy + vec2(37.0, 11.0);
+    \\    vec2 wx = facing ? dx.zy : dx.xy;
+    \\    vec2 wy = facing ? dy.zy : dy.xy;
+    \\    vec3 big = textureGrad(terrainLib, vec3(w * vec2(1.0, -1.0) / 96.0, FAR_ROCK), wx * vec2(1.0, -1.0) / 96.0, wy * vec2(1.0, -1.0) / 96.0).rgb;
+    \\    vec3 small = textureGrad(terrainLib, vec3(w * vec2(1.0, -1.0) / 31.0, FAR_ROCK + 1.0), wx * vec2(1.0, -1.0) / 31.0, wy * vec2(1.0, -1.0) / 31.0).rgb;
+    \\    float near = 1.0 - smoothstep(22.0, 64.0, dist);
+    \\    vec3 fine = near > 0.0 ? textureGrad(terrainLib, vec3(w * vec2(1.0, -1.0) / 7.3, FAR_ROCK + 1.0), wx * vec2(1.0, -1.0) / 7.3, wy * vec2(1.0, -1.0) / 7.3).rgb : vec3(0.5, 0.5, 0.44);
+    \\    vec2 tilt = (big.rg * 2.0 - 1.0) * 1.7 + (small.rg * 2.0 - 1.0) * 0.8 + (fine.rg * 2.0 - 1.0) * 0.35 * near;
+    \\    tilt *= mix(1.0, 0.55, near);
+    \\    vec3 m = normalize(n + (facing ? vec3(0.0, tilt.y, tilt.x) : vec3(tilt.x, tilt.y, 0.0)));
+    \\    float flat0 = max(dot(n, sunDir), 0.0);
+    \\    float lit = (0.42 + 1.1 * max(dot(m, sunDir), 0.0) + 0.16 * m.y) / (0.42 + 1.1 * flat0 + 0.16 * n.y);
+    \\    float tone = (big.b / 0.44) * mix(1.0, small.b / 0.44, 0.6) * mix(1.0, fine.b / 0.44, 0.45 * near);
+    \\    tone = mix(tone, pow(max(tone, 0.02), 0.5), near);
+    \\    float lum = dot(baked, vec3(0.3, 0.59, 0.11));
+    \\    vec3 hue = mix(vec3(1.0), sunLight.rgb / max(dot(sunLight.rgb, vec3(0.3, 0.59, 0.11)), 0.01), 0.35);
+    \\    vec3 stone = vec3(1.02, 0.975, 0.90) * hue * lum * mix(1.0, clamp(lit, 0.49, 1.38), 0.74) * mix(1.0, clamp(tone, 0.40, 1.40), 0.75);
+    \\    float grown = smoothstep(0.62, 0.80, m.y) * smoothstep(0.55, 0.75, n.y);
+    \\    stone = mix(stone, vec3(0.62, 0.74, 0.42) * lum * tone, grown * 0.7);
+    \\    return mix(col, stone, seen * 0.79);
+    \\}
+    \\vec3 heath(vec3 col, vec3 baked, vec3 n, float dist) {
+    \\    float open = smoothstep(0.42, 0.60, n.y);
+    \\    float flank = 1.0 - smoothstep(0.72, 0.88, n.y);
+    \\    col = farRock(col, baked, n, dist, flank);
+    \\    open *= 1.0 - flank * 0.85;
+    \\    if (open <= 0.0) return col;
+    \\    highp vec2 p = worldPos.xz;
+    \\    float px = max(length(dFdx(p)), length(dFdy(p))) * 0.7;
+    \\    float rise = 1.0 - n.y;
+    \\    float broad = swell(p * 0.021).x * 0.5 + swell(p * 0.073 + 4.0).x * 0.3 + swell(p * 0.24 + 9.0).x * 0.2;
+    \\    float tuft = micro(p, px, vec3(0.55, 1.7, 5.2), vec3(0.17, 0.18, 0.15)).x;
+    \\    float away = smoothstep(16.0, 60.0, dist);
+    \\    vec3 land = col * mix(vec3(0.84, 0.94, 0.80), vec3(1.16, 1.08, 0.90), smoothstep(0.38, 0.62, broad));
+    \\    land *= 1.0 + tuft * mix(0.55, 1.0, away);
+    \\    highp float level = worldPos.y * 0.40 + 3.0 * swell(p * 0.043 + 2.0).x + 0.9 * swell(p * 0.19 + 6.0).x;
+    \\    float band = swell(vec2(level, dot(p, vec2(0.031, -0.027)) + 3.0)).x;
+    \\    float bare = smoothstep(0.10, 0.34, rise + (broad - 0.5) * 0.5) * smoothstep(0.56, 0.70, band + tuft * 0.35);
+    \\    float seams = swell(vec2(level * 6.5, dot(p, vec2(0.23, -0.19)))).x;
+    \\    vec3 rock = vec3(0.45, 0.435, 0.405) * (0.58 + 0.74 * seams + tuft * 0.5);
+    \\    land = mix(land, rock, bare * 0.82);
+    \\    float grown = smoothstep(0.44, 0.62, swell(p * 0.031 + 3.0).x * 0.7 + swell(p * 0.13 + 8.0).x * 0.3);
+    \\    float cut = min(px * 0.40, 0.14);
+    \\    highp vec2 bent = p + 1.5 * vec2(swell(p * 0.9).x, swell(p * 0.9 + 17.0).x) + 0.5 * vec2(swell(p * 2.7 + 5.0).x, swell(p * 2.7 + 23.0).x);
+    \\    vec3 bush = lumps(bent * 0.40 + 5.0, 0.10 + 0.62 * grown, cut);
+    \\    vec3 shrub = mix(vec3(0.125, 0.155, 0.075), vec3(0.265, 0.275, 0.125), bush.z) * (1.0 + tuft * 1.2);
+    \\    land = mix(land * mix(1.0, bush.y, away), shrub * bush.y, bush.x * away * 0.88);
+    \\    float stony = smoothstep(0.50, 0.66, swell(p * 0.027 + 21.0).x * 0.65 + swell(p * 0.11 + 13.0).x * 0.35) * smoothstep(0.02, 0.14, rise);
+    \\    vec3 crag = lumps(bent * 0.31 + 17.0, 0.03 + 0.34 * stony, min(px * 0.31, 0.14));
+    \\    vec3 grey = mix(vec3(0.25, 0.245, 0.225), vec3(0.38, 0.365, 0.33), crag.z) * (1.0 + tuft * 1.6 + (swell(bent * vec2(0.7, 2.3)).x - 0.5) * 0.7);
+    \\    land = mix(land * mix(1.0, crag.y, away), grey * crag.y, crag.x * away * 0.92);
+    \\    float mid = 1.0 - smoothstep(60.0, 130.0, dist);
+    \\    if (mid > 0.0) {
+    \\        vec3 small = lumps(bent * 1.15 + 31.0, 0.03 + 0.28 * stony + 0.12 * bare, min(px * 1.15, 0.2));
+    \\        vec3 chip = mix(vec3(0.23, 0.225, 0.205), vec3(0.37, 0.355, 0.32), small.z) * (1.0 + tuft * 1.2);
+    \\        land = mix(land * mix(1.0, small.y, mid), chip * small.y, small.x * mid * 0.9);
+    \\    }
+    \\    float under = 1.0 - smoothstep(34.0, 70.0, dist);
+    \\    if (under > 0.0) {
+    \\        float needle = swell(vec2(dot(p, vec2(5.3, 2.1)), dot(p, vec2(-7.9, 19.0)))).x * 0.5 + swell(vec2(dot(p, vec2(-14.0, 11.0)), dot(p, vec2(3.7, 4.9)))).x * 0.5;
+    \\        float mossy = smoothstep(0.38, 0.56, swell(p * 0.21 + 14.0).x * 0.6 + swell(p * 0.83 + 2.0).x * 0.4);
+    \\        vec3 litter = mix(vec3(0.175, 0.138, 0.082), vec3(0.120, 0.165, 0.055), mossy) * (0.45 + 1.25 * needle);
+    \\        land = mix(land, litter, under * 0.55 * (1.0 - bare));
+    \\    }
+    \\    float green = smoothstep(-0.02, 0.05, land.g - land.r);
+    \\    // Keep the sun and canopy variation in the baked light on patches of litter.
+    \\    float exposure = clamp(dot(baked, vec3(0.30, 0.59, 0.11)) * 4.2, 0.54, 1.45);
+    \\    float straw = smoothstep(0.48, 0.68, broad + tuft * 0.34);
+    \\    vec3 pigment = mix(vec3(0.89, 1.01, 0.98), vec3(1.24, 1.04, 0.89), straw);
+    \\    land = mix(vec3(dot(land, vec3(0.3, 0.59, 0.11))), land, 0.90) * mix(vec3(1.0), pigment, green);
+    \\    land *= mix(1.0, exposure, 0.58 * under);
+    \\    return mix(col, land, open);
+    \\}
+    \\#endif
+    \\#if defined(MUD_GROUND) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\float tread(highp vec2 p, highp float across, highp float along, float px) {
+    \\    float band = 1.0 - smoothstep(0.19, 0.27, abs(across));
+    \\    if (band <= 0.0) return 0.0;
+    \\    float bars = abs(fract(along * 5.5 + abs(across) * 2.4) - 0.5);
+    \\    float cut = smoothstep(0.17, 0.27, bars) * (1.0 - smoothstep(0.05, 0.12, px));
+    \\    return band * (0.42 + 0.58 * cut);
+    \\}
+    \\float seam(highp float at, float half_wide, float px) {
+    \\    float wide = max(half_wide, px * 0.6);
+    \\    return (1.0 - smoothstep(wide * 0.6, wide * 1.4, abs(at))) * min(1.0, half_wide / wide + 0.12);
+    \\}
+    \\float blot(highp vec2 p, vec2 lean, float reach, float crowd) {
+    \\    highp vec2 c = floor(p + lean * reach);
+    \\    vec4 r = fract(vec4(c.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    \\    r += dot(r, r.wzxy + 33.33);
+    \\    r = fract((r.xxyz + r.yzzw) * r.zywx);
+    \\    if (r.x > crowd) return 0.0;
+    \\    float size = 0.12 + 0.17 * r.y * r.y;
+    \\    vec2 q = p - c - 0.32 - 0.36 * r.zw;
+    \\    float far = clamp(-dot(q, lean) / max(dot(lean, lean), 0.0001), 0.0, size * 0.85);
+    \\    q += lean * far;
+    \\    return 1.0 - smoothstep(size * 0.72, size, length(q));
+    \\}
+    \\vec4 dome(highp vec2 p, vec2 lean, float reach, float crowd, vec3 toward) {
+    \\    highp vec2 c = floor(p + lean * reach);
+    \\    vec4 r = fract(vec4(c.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    \\    r += dot(r, r.wzxy + 33.33);
+    \\    r = fract((r.xxyz + r.yzzw) * r.zywx);
+    \\    if (r.x > crowd) return vec4(0.0, 1.0, r.y, 0.0);
+    \\    float size = 0.13 + 0.20 * r.y * r.y;
+    \\    float turn = r.x / crowd * 6.283;
+    \\    vec2 axis = vec2(cos(turn), sin(turn));
+    \\    vec2 squash = vec2(1.0, 1.15 + 0.55 * r.z);
+    \\    float tall = 0.60 + 0.35 * r.w;
+    \\    vec2 q = p - c - 0.32 - 0.36 * r.zw;
+    \\    q = vec2(dot(q, axis), axis.x * q.y - axis.y * q.x) * squash;
+    \\    vec2 e = vec2(dot(lean, axis), axis.x * lean.y - axis.y * lean.x) * squash * tall;
+    \\    vec2 dir = q * inversesqrt(max(dot(q, q), 0.000001));
+    \\    float round = size * (1.0 + 0.11 * dir.x * (dir.x * dir.x - 3.0 * dir.y * dir.y) + 0.04 * dir.y);
+    \\    float a = dot(e, e) + 1.0;
+    \\    float b = dot(q, e);
+    \\    float disc = b * b - a * (dot(q, q) - round * round);
+    \\    if (disc <= 0.0) return vec4(0.0, 1.0, r.y, 0.0);
+    \\    float rise = (sqrt(disc) - b) / a;
+    \\    if (rise <= 0.0) return vec4(0.0, 1.0, r.y, 0.0);
+    \\    vec3 m = vec3(q + e * rise, rise) / round;
+    \\    vec3 facet = floor(m * 2.2 + r.yzw * 1.7) + 0.5 - r.yzw * 1.7;
+    \\    m = normalize(m + 0.30 * facet / 2.2);
+    \\    vec3 s = vec3(dot(toward.xy, axis), axis.x * toward.y - axis.y * toward.x, toward.z);
+    \\    vec3 out3 = normalize(vec3(m.xy * squash, m.z / tall));
+    \\    float light = (0.76 + 0.18 * m.z + 0.80 * max(dot(out3, s), 0.0)) / (0.86 + 0.80 * toward.z);
+    \\    light *= 0.62 + 0.38 * smoothstep(0.0, 0.45, rise / round);
+    \\    return vec4(smoothstep(0.0, 0.10, disc / (a * round * round)), light, fract(r.y * 7.3 + r.w), rise);
+    \\}
+    \\vec3 earthworks(vec3 col, vec3 baked, vec3 n, float l, float dist) {
+    \\    bool level = n.y > 0.66;
+    \\    bool facing = abs(n.x) > abs(n.z);
+    \\    highp vec2 p = level ? worldPos.xz : facing ? worldPos.zy : worldPos.xy;
+    \\    float dug = level ? step(worldPos.y, -0.02) * 0.46 : 0.0;
+    \\    vec2 downhill = facing ? vec2(-sign(n.x), 0.0) : vec2(0.0, -sign(n.z));
+    \\    p += downhill * dug * worldPos.y;
+    \\    vec3 sun = level ? sunDir : facing ? vec3(sunDir.z, 0.0, sunDir.y) : vec3(sunDir.x, 0.0, sunDir.y);
+    \\    highp vec2 g = worldPos.xz;
+    \\    float px = max(dist * 0.0009, 0.0006) / clamp(level ? 1.0 : 0.8, 0.3, 1.0);
+    \\    vec3 eyeward = normalize(viewPos - worldPos);
+    \\    float spread = px * mix(1.0, 2.2, 1.0 - clamp(dot(eyeward, n) * 2.0, 0.0, 1.0));
+    \\    float open = clamp(dot(eyeward, n), 0.0, 1.0);
+    \\    vec3 along = eyeward - n * open;
+    \\    vec2 tilt = level ? along.xz + downhill * dug * along.y : facing ? along.zy : along.xy;
+    \\    tilt /= max(open, 0.16);
+    \\    float flatten = mix(0.40, 1.0, smoothstep(0.05, 0.42, open));
+    \\    float day = 1.0 - smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\    float lum = dot(baked, vec3(0.3333));
+    \\    float edge = max(abs(g.x), abs(g.y));
+    \\    float broad = swell(g * 0.085).x * 0.6 + swell(g * 0.31 + 6.0).x * 0.4;
+    \\    if (edge > 74.0) {
+    \\        float turf = smoothstep(-0.03, 0.03, baked.g - baked.r) * smoothstep(74.0, 78.0, edge);
+    \\        float wide = swell(g * 0.024 + 3.0).x * 0.55 + swell(g * 0.071 + 8.0).x * 0.45;
+    \\        float tuft = micro(g, spread, vec3(0.62, 2.1, 6.3), vec3(0.16, 0.18, 0.18)).x;
+    \\        vec3 grass = col * mix(vec3(0.62, 0.78, 0.66), vec3(0.96, 1.02, 0.86), smoothstep(0.36, 0.64, wide + tuft * 0.14));
+    \\        grass = mix(grass, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(1.12, 1.00, 0.70), smoothstep(0.56, 0.70, broad + tuft * 0.2) * 0.4);
+    \\        return mix(col, grass * (1.0 + tuft * 0.75), smoothstep(74.0, 78.0, edge));
+    \\    }
+    \\    float rim = min(min(g.x + 36.0, 40.0 - g.x), min(g.y + 16.0, 37.0 - g.y));
+    \\    rim = max(rim, min(min(g.x + 72.0, -42.0 - g.x), min(g.y - 42.0, 70.0 - g.y)));
+    \\    rim = max(rim, min(min(g.x - 34.0, 68.0 - g.x), min(g.y - 42.0, 62.8 - g.y)));
+    \\    if (worldPos.y < -0.3) rim = worldPos.y < -6.5 ? min(min(g.x - 20.4, 53.6 - g.x), min(g.y + 55.6, -20.2 - g.y)) : -9.0;
+    \\    float stock = max(min(min(g.x + 72.0, -48.0 - g.x), min(g.y + 36.0, 34.0 - g.y)), min(min(g.x + 72.0, -44.0 - g.x), min(g.y + 72.0, -50.0 - g.y)));
+    \\    rim += (swell(g * 0.9).x - 0.5) * 0.42 + (swell(g * 4.7 + 3.0).x - 0.5) * 0.26 + (swell(g * 15.0 + 8.0).x - 0.5) * 0.16;
+    \\    float paved = max(step(0.0, rim), step(13.5, l) * step(0.0, stock)) * step(0.93, n.y);
+    \\    vec3 clod = micro(p, spread, vec3(1.3, 4.9, 17.0), level ? vec3(0.17, 0.20, 0.19) : vec3(0.20, 0.24, 0.22));
+    \\    float rake = clamp(clod.x * 0.45 - dot(clod.yz, sun.xz) * 0.62, -0.52, 0.5) * flatten * 0.62;
+    \\    if (paved > 0.5) {
+    \\        float even = mix(lum, 0.575, 0.68 * smoothstep(0.17, 0.36, lum) * day);
+    \\        vec3 slab = mix(col, vec3(dot(col, vec3(0.3333))) * vec3(1.035, 1.0, 0.945), 0.8) * (even / max(lum, 0.05));
+    \\        slab = mix(slab, even * vec3(1.035, 1.0, 0.945), 0.72);
+    \\        float grain = micro(g, spread, vec3(9.0, 34.0, 88.0), vec3(0.030, 0.050, 0.075)).x;
+    \\        slab *= 1.0 + grain;
+    \\        float dusty = smoothstep(0.50, 0.66, swell(g * 0.21 + 14.0).x * 0.6 + swell(g * 0.83).x * 0.4);
+    \\        slab = mix(slab, slab * vec3(1.13, 1.08, 1.0), dusty * 0.7);
+    \\        float moist = smoothstep(0.60, 0.70, swell(g * 0.16 + 31.0).x * 0.65 + swell(g * 0.9 + 3.0).x * 0.35);
+    \\        slab *= 1.0 - 0.17 * moist * vec3(0.9, 0.98, 1.05);
+    \\        vec3 pits = stones(g / 0.075, 0.16, sun);
+    \\        slab *= 1.0 - 0.30 * pits.x * (1.0 - smoothstep(0.004, 0.014, spread));
+    \\        highp float bay = g.x - 1.1905;
+    \\        bay -= round(bay / 4.7619) * 4.7619;
+    \\        highp float pour = g.y - round(g.y / 5.5) * 5.5;
+    \\        float cuts = max(seam(bay, 0.008, spread), seam(pour, 0.008, spread));
+    \\        slab *= 1.0 - 0.40 * cuts;
+    \\        vec3 vein = swell(g * 0.62 + vec2(swell(g * 2.1).x, swell(g * 2.1 + 9.0).x) * 0.42);
+    \\        float hair = seam((vein.x - 0.5) / max(length(vein.yz) * 0.62, 0.25), 0.005, spread) * smoothstep(0.55, 0.68, swell(g * 0.12 + 40.0).x);
+    \\        slab *= 1.0 - 0.55 * hair;
+    \\        float soiled = 1.0 - smoothstep(0.0, 0.7, rim + (swell(g * 0.7 + 2.0).x - 0.3) * 2.2 + (swell(g * 2.9).x - 0.5) * 0.9);
+    \\        soiled = max(soiled, smoothstep(0.66, 0.74, swell(g * 0.33 + 51.0).x * 0.6 + swell(g * 1.9 + 7.0).x * 0.4) * 0.7);
+    \\        vec3 crust = dot(slab, vec3(0.3333)) * vec3(0.92, 0.77, 0.63) * (1.0 + rake);
+    \\        slab = mix(slab, crust, soiled * 0.85);
+    \\        float verge = 1.0 - smoothstep(0.0, 0.55, rim + (swell(g * 6.1 + 12.0).x - 0.5) * 0.7);
+    \\        slab = mix(slab, vec3(0.470, 0.396, 0.334) * mix(1.0, slab.g / 0.55, 0.6) * (1.0 + rake), verge * 0.9 * day * step(-0.3, worldPos.y));
+    \\        for (int k = 0; k < 2; k++) {
+    \\            float cell = k == 0 ? 0.16 : 0.055;
+    \\            float seen = 1.0 - smoothstep(0.14, 0.42, spread / cell);
+    \\            if (seen <= 0.0) break;
+    \\            vec3 chip = stones(g / cell + float(k) * 9.1, 0.012 + 0.34 * soiled, sun);
+    \\            vec3 tone = mix(vec3(0.62, 0.55, 0.48), vec3(1.02, 0.97, 0.90), chip.z);
+    \\            slab = mix(slab, mix(slab * chip.y, dot(slab, vec3(0.3333)) * tone * chip.y, chip.x), seen);
+    \\        }
+    \\        col = slab;
+    \\    } else {
+    \\        float steep = 1.0 - smoothstep(0.82, 0.96, n.y);
+    \\        float kept = smoothstep(0.12, 0.30, lum);
+    \\        float target = mix(lum, 0.445 + (lum - 0.445) * 0.42, day * 0.85 * kept);
+    \\        float press = mix(1.0, clamp(dot(col, vec3(0.3333)) / max(lum, 0.03), 0.55, 1.6), 0.34 * (1.0 - steep) * flatten);
+    \\        float fade = max(log2(spread * 1024.0 * terrainLook.y), 0.0);
+    \\        highp vec2 turned = vec2(dot(p, vec2(0.79, 0.61)), dot(p, vec2(-0.61, 0.79)));
+    \\        float crumb = dot(textureLod(terrainLib, vec3(turned * terrainLook.y, l), fade).rgb * terrainInvMean[int(l * 0.5)].rgb, vec3(0.3333));
+    \\        float chaff = dot(textureLod(terrainLib, vec3(p * terrainLook.y * 1.9 + 0.31, terrainPick.w), fade + 0.93).rgb * terrainInvMean[int(terrainPick.w * 0.5)].rgb, vec3(0.3333));
+    \\        press *= 1.0 + clamp((crumb - 1.0) * mix(0.45, 0.8, steep) + (chaff - 1.0) * 1.1, -0.5, 0.6) * flatten;
+    \\        vec3 soil = mix(baked / max(lum, 0.03), vec3(1.15, 0.995, 0.855), 0.72) * target * press;
+    \\        float moist = smoothstep(0.52, 0.68, broad + clod.x * 0.12);
+    \\        soil *= mix(vec3(1.05, 1.04, 1.03), vec3(0.78, 0.76, 0.75), moist * 0.85);
+    \\        soil *= 1.0 + rake;
+    \\        vec3 lumpy = micro(p + 40.0, spread, vec3(2.4, 9.0, 34.0), vec3(0.10, 0.15, 0.17));
+    \\        soil *= 1.0 + clamp(lumpy.x * 0.5 - dot(lumpy.yz, sun.xz) * 0.5, -0.4, 0.4) * (0.42 + 0.30 * steep) * flatten;
+    \\        soil *= mix(vec3(0.93, 0.925, 0.92), vec3(1.07, 1.06, 1.05), smoothstep(0.3, 0.7, swell(p * 0.55 + 9.0).x * 0.6 + swell(p * 1.7 + 23.0).x * 0.4));
+    \\        float track = 0.0;
+    \\        if (level && steep < 0.6) {
+    \\            vec3 way = swell(g * 0.052 + 11.0);
+    \\            float bend = length(way.yz) * 0.052;
+    \\            highp float off = (way.x - 0.5) / max(bend, 0.028);
+    \\            highp float run = abs(way.y) > abs(way.z) ? g.y : g.x;
+    \\            track = max(tread(g, off - 0.95, run, spread), tread(g, off + 0.95, run, spread)) * smoothstep(0.35, 0.5, swell(g * 0.09 + 27.0).x);
+    \\            highp float sway = (swell(vec2(g.x * 0.045, 3.0)).x - 0.5) * 1.5;
+    \\            highp float haul = g.y - 40.0 + sway;
+    \\            float busy = 1.0 - smoothstep(66.0, 71.0, abs(g.x));
+    \\            track = max(track, busy * max(max(tread(g, haul - 1.3, g.x, spread), tread(g, haul - 3.3, g.x + 0.07, spread)), max(tread(g, haul + 1.4, g.x + 0.1, spread), tread(g, haul + 3.4, g.x, spread))));
+    \\            track *= mix(0.45, 0.94, smoothstep(0.28, 0.69, broad + clod.x * 0.1));
+    \\            soil *= 1.0 - 0.34 * track;
+    \\        }
+    \\        float gravelly = smoothstep(0.42, 0.62, swell(g * 0.17 + 4.0).x * 0.6 + swell(g * 0.74 + 8.0).x * 0.4);
+    \\        float loose = clamp(max(gravelly * 0.8, steep) * (1.0 - track * 0.8), 0.0, 1.0);
+    \\        float bright = dot(soil, vec3(0.3333));
+    \\        float still = 1.0 - track * 0.85;
+    \\        vec3 local = vec3(sun.x, sun.z, max(dot(sunDir, n), 0.12));
+    \\        vec2 thrown = local.xy / local.z;
+    \\        thrown *= min(1.0, 1.0 / max(length(thrown), 0.01));
+    \\        float patches = swell(p * 0.8 + 5.7).x;
+    \\        float wide = 0.65 + 0.65 / max(open, 0.28);
+    \\        for (int k = 3; k >= 0; k--) {
+    \\            float cell = k == 0 ? 0.62 : k == 1 ? 0.27 : k == 2 ? 0.125 : 0.055;
+    \\            float seen = 1.0 - smoothstep(0.17, 0.42, px * wide / cell);
+    \\            if (seen <= 0.0) continue;
+    \\            float drift = smoothstep(0.34, 0.68, (k & 1) == 0 ? patches : 1.0 - patches);
+    \\            float crowd = (k == 0 ? 0.015 + 0.05 * loose : k == 1 ? 0.09 + 0.18 * loose : k == 2 ? 0.28 + 0.34 * loose : 0.50 + 0.30 * loose) * mix(0.45, 1.5, drift) * still;
+    \\            float spin = float(k) * 1.31 + 0.49;
+    \\            mat2 way = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
+    \\            highp vec2 at = way * p / cell + float(k) * 7.3;
+    \\            if (k >= 2) {
+    \\                vec3 chip = stones(at, crowd, vec3(way * sun.xz, sun.y).xzy);
+    \\                vec3 tint = mix(vec3(1.0, 0.9, 0.78), vec3(1.34, 1.24, 1.12), chip.z);
+    \\                soil = mix(soil, mix(soil, bright * tint, chip.x) * chip.y, seen);
+    \\                continue;
+    \\            }
+    \\            vec2 lean = way * tilt;
+    \\            vec2 fall = way * thrown;
+    \\            vec3 toward = vec3(way * local.xy, local.z);
+    \\            vec4 rock = dome(at, lean, 0.0, crowd, toward);
+    \\            vec2 home = floor(at);
+    \\            vec4 near = vec4(0.0);
+    \\            if (floor(at + lean * 0.09) != home) near = dome(at, lean, 0.09, crowd, toward);
+    \\            if (near.w > rock.w) rock = near;
+    \\            if (k == 0 && floor(at + lean * 0.19) != home) {
+    \\                near = dome(at, lean, 0.19, crowd, toward);
+    \\                if (near.w > rock.w) rock = near;
+    \\            }
+    \\            float under = 0.0;
+    \\            if (rock.x < 0.99) {
+    \\                under = blot(at, fall, 0.07, crowd);
+    \\                if (k < 1) under = max(under, blot(at, fall, 0.17, crowd));
+    \\            }
+    \\            vec3 tone = rock.z < 0.30 ? vec3(1.18, 1.03, 0.89) : rock.z < 0.66 ? vec3(1.46, 1.32, 1.16) : rock.z < 0.90 ? vec3(1.32, 1.26, 1.18) : vec3(1.02, 0.95, 0.88);
+    \\            float skin = 1.0 + clod.x * 0.4;
+    \\            soil = mix(soil, mix(soil * (1.0 - 0.52 * under), bright * tone * rock.y * skin, rock.x), seen);
+    \\        }
+    \\        col = soil;
+    \\    }
+    \\    if (n.y > 0.975) {
+    \\        const vec4 pools[12] = vec4[12](
+    \\            vec4(-14.0, 41.6, 1.5, 0.62), vec4(-27.0, 38.9, 1.1, 0.5), vec4(4.0, 38.4, 1.3, 0.55), vec4(21.0, 41.9, 1.2, 0.6),
+    \\            vec4(-39.6, 3.4, 1.0, 1.7), vec4(-41.2, -9.5, 0.8, 1.3), vec4(41.0, -46.6, 1.5, 0.7), vec4(46.5, -52.8, 1.1, 0.6),
+    \\            vec4(49.0, -44.6, 1.4, 0.8), vec4(30.4, 58.2, 1.2, 0.6), vec4(12.5, 46.6, 0.9, 0.55), vec4(26.0, -46.0, 0.9, 0.7));
+    \\        float pool = -1.0;
+    \\        for (int k = 0; k < 12; k++) {
+    \\            highp vec2 away = g - pools[k].xy;
+    \\            if (abs(away.x) > 6.0 || abs(away.y) > 6.0) continue;
+    \\            pool = max(pool, 1.0 - length(away * vec2(1.0, 1.0 / pools[k].w)) / pools[k].z);
+    \\        }
+    \\        float hollow = swell(g * 0.19 + 60.0).x * 0.62 + swell(g * 0.61 + 17.0).x * 0.38;
+    \\        pool = max(pool, paved > 0.5 ? -1.0 : (hollow - 0.872) * 5.0);
+    \\        if (pool > -0.6) {
+    \\            float ragged = pool + (swell(g * 1.35 + 5.0).x - 0.5) * 0.75 + (swell(g * 4.3).x - 0.5) * 0.26;
+    \\            float soaked = smoothstep(-0.22, 0.06, ragged);
+    \\            float sheet = smoothstep(0.07, 0.07 + max(spread * 1.6, 0.035), ragged);
+    \\            col *= mix(vec3(1.0), vec3(0.66, 0.655, 0.665), soaked);
+    \\            float graze = 1.0 - clamp(eyeward.y, 0.0, 1.0);
+    \\            float mirror = (0.16 + 0.52 * graze * graze) * smoothstep(0.05, 0.42, ragged);
+    \\            float cloud = smoothstep(0.42, 0.60, swell(g * 0.55 + 70.0).x);
+    \\            vec3 above = mix(mix(fogColor * vec3(0.98, 1.0, 1.03), fogColor * vec3(0.56, 0.76, 1.04), clamp(eyeward.y * 2.0, 0.0, 1.0)), fogColor * 1.06, cloud * 0.6);
+    \\            col = mix(col, mix(col * vec3(0.72, 0.70, 0.68), above, mirror), sheet * 0.94);
+    \\        }
+    \\    }
+    \\    return col;
     \\}
     \\#endif
     \\void main() {
@@ -4116,7 +5798,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        baked *= 1.0 + dot(grain, vec4(0.34, 0.26, 0.30, 0.22)) * smoothstep(18.0, 70.0, dist) * (1.0 - 0.6 * smoothstep(300.0, 1100.0, dist)) * (1.0 - 0.8 * smoothstep(0.92, 0.985, lit.a));
     \\    }
     \\#if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (texelFetch(groundLit, ivec2(buv * vec2(textureSize(groundLit, 0))), 0).a < 0.86) baked = cinders(baked, baked, worldPos.xz, dist);
+    \\    if (texelFetch(groundLit, ivec2(buv * vec2(textureSize(groundLit, 0))), 0).a < 0.86) baked = cinders(baked, baked, worldPos.xz, dist, normalize(worldNormal).y);
     \\#endif
     \\#endif
     \\#elif !defined(BIG_GROUND)
@@ -4135,6 +5817,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\#endif
     \\    #ifdef FAR_GROUND
+    \\    #if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\        float marked;
+    \\        baked = strip(baked, buv, dist, marked);
+    \\        baked = mix(baked, baked * vec3(2.1, 2.07, 1.98), marked);
+    \\    #endif
     \\        vec3 plain = wetSurface(baked, normalize(worldNormal), dist, 0.0, 1.0);
     \\    #ifndef MAP_DRY
     \\        if (sea.x > 0.5 && worldPos.y < sea.z) plain = wetBank(plain);
@@ -4173,9 +5860,19 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    vec4 sway = evenDetail(puv * 0.051, 32.0);
     \\    vec4 torn = mix(evenDetail(puv * 0.27, 32.0), evenDetail(puv * 0.27, 8.0), smoothstep(14.0, 50.0, dist));
-    \\    highp vec2 spot = buv * room - 0.5 + (sway.rg + sway.ba) * (1.0 - smoothstep(45.0, 86.0, dist));
+    \\    float loosen = 1.0 - smoothstep(45.0, 86.0, dist);
+    \\#if defined(CLEAN_ROAD) && defined(RUNTIME_GROUND)
+    \\    float tarred = 0.0;
+    \\    for (int k = 0; k < 4; k++) tarred = max(tarred, texelFetch(groundLit, clamp(ivec2(floor(buv * room - 0.5)) + ivec2(k & 1, k >> 1), ivec2(0), ivec2(room) - 1), 0).a);
+    \\    tarred = step(0.875, tarred);
+    \\    loosen *= 1.0 - 0.88 * tarred;
+    \\#endif
+    \\    highp vec2 spot = buv * room - 0.5 + (sway.rg + sway.ba) * loosen;
     \\    highp vec2 corner = floor(spot);
     \\    vec2 part = smoothstep(0.0, 1.0, vec2(spot - corner));
+    \\#if defined(CLEAN_ROAD) && defined(RUNTIME_GROUND)
+    \\    part = mix(part, vec2(spot - corner), tarred);
+    \\#endif
     \\    vec4 share = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
     \\    vec4 kinds;
     \\    vec4 codes;
@@ -4200,6 +5897,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float slabs = dot(slab, vec4(1.0));
     \\    bool sawn = slabs > 0.5 && max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5;
     \\    float ragged = sawn ? 0.14 : max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
+    \\#ifdef CLEAN_ROAD
+    \\    if (max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5) ragged = 0.16;
+    \\#endif
     \\    float best = -9.0;
     \\    float next = -9.0;
     \\    vec4 mine = vec4(0.0);
@@ -4235,6 +5935,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\            float cloud = crumbs(puv * 2.3) * 0.45 + crumbs(puv * 7.1) * 0.35 + crumbs(puv * 19.0) * 0.2;
     \\            float rough = 0.03 + dist * 0.004;
     \\            float spill = smoothstep(0.52 - rough, 0.52 + rough, cloud * 0.9 + border * 0.55 - 0.48) * close;
+    \\#ifdef CLEAN_ROAD
+    \\            if (max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5) spill *= 0.3;
+    \\#endif
     \\            if (spill > 0.5) {
     \\                picked = dot(theirs, codes);
     \\                lit.a = picked / 255.0;
@@ -4345,38 +6048,155 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        l = 0.0;
     \\        w = 1.0;
     \\    }
+    \\    bool jagged = abs(l - terrainPick.w) < 0.5 || (l < 0.5 && (n.y > 0.5 || worldPos.y > 64.0 || worldPos.z < -640.0));
+    \\    if (jagged) l = 0.0;
+    \\    else if (l < 0.5) l = terrainPick.w;
     \\#endif
     \\#ifdef BIG_GROUND
     \\    w *= l < 13.5 && abs(l - terrainPick.z) < 0.5 ? 1.0 - smoothstep(6.0, 38.0, dist) : 1.0 - smoothstep(38.0, 89.0, dist);
     \\#endif
     \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    highp vec2 stepX = dFdx(worldPos.xz);
+    \\    highp vec2 stepY = dFdy(worldPos.xz);
+    \\    float px = max(dist * 0.0011, 0.0005);
+    \\    float spread = sqrt(max(length(stepX), px) * max(length(stepY), px));
+    \\    float day = 1.0 - smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\    float dry = day * (1.0 - RAIN_AMOUNT);
+    \\    float scarp = 0.0;
+    \\    float scree = 0.0;
+    \\    float strand = 0.0;
+    \\    float ridge = 0.0;
+    \\    {
+    \\        highp vec2 reach = vec2(2.3, 0.9) * groundXf.y;
+    \\        highp vec2 pool = worldPos.xz - vec2(-58.0, 57.0);
+    \\        highp float turn = atan(pool.y, pool.x);
+    \\        highp float away = length(pool);
+    \\        float rim = away - 10.5 - 1.8 * sin(2.0 * turn + 0.6) - 1.1 * sin(3.0 * turn - 1.0);
+    \\        strand = (1.0 - smoothstep(2.6, 6.0, rim)) * smoothstep(-7.0, -2.0, rim);
+    \\        if (strand > 0.0) {
+    \\            highp vec2 out2 = pool / max(away, 0.1) * groundXf.y;
+    \\            vec3 bank = 0.5 * (textureLod(groundLit, buv + out2 * (6.5 - min(rim, 3.0)), 0.0).rgb + textureLod(groundLit, buv + out2 * (9.0 - min(rim, 3.0)), 0.0).rgb);
+    \\            baked = mix(baked, max(baked, bank * 0.97), strand);
+    \\        }
+    \\        float lum = dot(baked, vec3(0.3, 0.59, 0.11));
+    \\        scarp = smoothstep(mix(0.70, 0.80, smoothstep(4.0, 7.0, worldPos.y)), mix(0.56, 0.69, smoothstep(4.0, 7.0, worldPos.y)), n.y);
+    \\        scree = smoothstep(0.93, 0.84, n.y) * (1.0 - scarp);
+    \\        float rusty = smoothstep(0.04, 0.16, baked.r - baked.b * 0.95) ;
+    \\        if (scarp + scree > 0.0) {
+    \\            vec3 calm = 0.25 * (textureLod(groundLit, buv + reach, 0.0).rgb + textureLod(groundLit, buv - reach, 0.0).rgb + textureLod(groundLit, buv + vec2(-reach.y, reach.x), 0.0).rgb + textureLod(groundLit, buv + vec2(reach.y, -reach.x), 0.0).rgb);
+    \\            float even = mix(lum, dot(calm, vec3(0.3, 0.59, 0.11)), 0.42);
+    \\            vec3 warmth = calm / max(dot(calm, vec3(0.3, 0.59, 0.11)), 0.02);
+    \\            warmth = mix(vec3(1.0), warmth / vec3(1.23, 0.955, 0.75), 0.75);
+    \\            if (scarp > 0.0) {
+    \\                highp float along = atan(worldPos.z, worldPos.x) * 82.0;
+    \\                float brink = worldPos.y - 8.6 - 2.6 * sin(along * 0.043 + 0.8) - 1.3 * sin(along * 0.149);
+    \\                float ledge = smoothstep(-1.65, 1.65, brink + (swell(vec2(along * 0.4, worldPos.y * 0.5)).x - 0.5) * 2.0);
+    \\                vec4 rock = ledge < 1.0 ? faced(vec3(worldPos.x, worldPos.y + 0.12 * max(abs(worldPos.x), abs(worldPos.z)), worldPos.z), n, px, 0.0) : vec4(0.0);
+    \\                if (ledge > 0.0) rock = mix(rock, faced(worldPos, n, px, 1.0) * vec4(1.05, 1.05, 1.05, 1.0), ledge);
+    \\                baked = mix(baked, rock.rgb * warmth * rock.a * even * 1.62, scarp);
+    \\            }
+    \\            vec3 talus = mix(vec3(0.700, 0.575, 0.490), vec3(0.765, 0.655, 0.575), swell(worldPos.xz * 0.31).x) * (0.86 + 0.28 * swell(worldPos.xz * vec2(1.3, 1.7)).x);
+    \\            baked = mix(baked, talus * vec3(1.07, 1.01, 0.96) * warmth * even * 1.55, scree * 0.85);
+    \\            w *= 1.0 - 0.85 * max(scarp, scree);
+    \\        }
+    \\        float level = 1.0 - max(scarp, scree);
+    \\        lum = dot(baked, vec3(0.3, 0.59, 0.11));
+    \\        float shade = (1.0 - smoothstep(0.40, 0.56, lum)) * dry * level * smoothstep(0.08, 0.16, lum);
+    \\        baked *= mix(1.0, (0.415 + (lum - 0.40) * 0.82) / max(lum, 0.08), shade);
+    \\        baked = mix(baked, dot(baked, vec3(0.3, 0.59, 0.11)) * vec3(1.23, 0.955, 0.75), 0.62 * dry * level);
+    \\        baked *= mix(vec3(1.0), mix(vec3(0.945, 0.950, 0.988), vec3(0.955, 1.02, 1.07), shade), dry * level);
+    \\        float broad = (swell(worldPos.xz * 0.13).x - 0.5) * 0.085 + (swell(worldPos.xz * 0.47 + 5.0).x - 0.5) * 0.084 + (swell(worldPos.xz * 1.7 + 2.0).x - 0.5) * 0.072 * (1.0 - smoothstep(30.0, 80.0, dist));
+    \\        baked *= 1.0 + broad * level * vec3(0.95, 1.0, 1.08);
+    \\        if (dist < 70.0) {
+    \\            bool street = worldPos.z < -46.0;
+    \\            bool yard = !street && worldPos.x > -14.0 && worldPos.x < 4.0 && worldPos.z < 25.0;
+    \\            if ((street && worldPos.z > -57.0 && worldPos.x > -52.0 && worldPos.x < 14.0) || yard) {
+    \\                highp vec2 run = street ? worldPos.xz : worldPos.zx;
+    \\                float lane = street ? run.y + 51.6 + 0.8 * sin(run.x * 0.075 + 1.0) : run.y + 5.0 + 1.5 * sin(run.x * 0.09);
+    \\                lane += (swell(worldPos.xz * 0.6).x - 0.5) * 0.22;
+    \\                float rut = min(abs(abs(lane + 1.25) - 0.78), abs(abs(lane - 1.35) - 0.78)) + (swell(worldPos.xz * 0.9 + 7.0).x - 0.5) * 0.10 + (swell(worldPos.xz * 6.1).x - 0.5) * 0.09;
+    \\                float worn = (street ? smoothstep(-52.0, -45.0, run.x) * (1.0 - smoothstep(4.0, 14.0, run.x)) : 0.8 * smoothstep(-46.0, -40.0, run.x) * (1.0 - smoothstep(14.0, 24.0, run.x))) * (1.0 - smoothstep(35.0, 70.0, dist)) * level;
+    \\                float torn = 0.25 + 0.75 * smoothstep(0.25, 0.65, swell(run * vec2(0.37, 1.3) + 2.0).x);
+    \\                float soft = 0.11 + spread * 1.2;
+    \\                float crumb = 0.35 + 1.3 * swell(worldPos.xz * 13.0).x;
+    \\                ridge = worn * smoothstep(0.08, 0.15, rut) * (1.0 - smoothstep(0.19, 0.33, rut));
+    \\                baked *= 1.0 + worn * (0.035 * (1.0 - smoothstep(0.22, 0.42, rut)) + torn * crumb * (0.07 * (1.0 - smoothstep(0.015, soft + 0.06, abs(rut - 0.18))) - 0.23 * (1.0 - smoothstep(0.015, soft, rut))));
+    \\            }
+    \\            if (!street && worldPos.x > -18.0 && worldPos.x < 15.0 && abs(worldPos.z) < 14.0) {
+    \\                float path = abs(worldPos.z + 2.6 - 0.256 * worldPos.x + 0.9 * sin(worldPos.x * 0.21) + (swell(worldPos.xz * 0.8 + 9.0).x - 0.5) * 0.7);
+    \\                float trod = smoothstep(-18.0, -14.0, worldPos.x) * (1.0 - smoothstep(10.0, 15.0, worldPos.x)) * level;
+    \\                baked *= 1.0 + trod * (0.045 * (1.0 - smoothstep(0.30, 0.62, path)) - 0.075 * smoothstep(0.45, 0.68, path) * (1.0 - smoothstep(0.75, 1.5, path)) * (0.5 + swell(worldPos.xz * 5.0).x));
+    \\                ridge = max(ridge, 0.6 * trod * smoothstep(0.55, 0.75, path) * (1.0 - smoothstep(0.85, 1.5, path)));
+    \\            }
+    \\        }
+    \\        w *= mix(0.43, 0.0, smoothstep(13.0, 48.0, dist));
+    \\        puv = worldPos.xz + worldPos.xz / max(length(worldPos.xz), 1.0) * worldPos.y * 0.5;
+    \\    }
+    \\#endif
+    \\#if defined(STRATA) && !defined(GL_ES) && defined(WEAK_CARD)
     \\    float scarp = smoothstep(0.88, 0.66, n.y);
     \\    if (scarp > 0.0) {
-    \\        highp float along = atan(worldPos.z, worldPos.x) * 100.0;
+    \\        highp float along = atan(worldPos.z, worldPos.x) * 82.0;
     \\        highp float high = worldPos.y;
-    \\        float grit = texture(matLib, vec3(along * 0.200535, high * 0.07, 24.0)).r - 0.5;
-    \\        highp float bend = 0.5 * sin(along * 0.11 + high * 0.05) + 0.36 * sin(along * 0.23 - high * 0.09 + 1.7) + 0.24 * sin(along * 0.47 + high * 0.17 + 4.1) + 0.13 * sin(along * 1.03 - high * 0.31 + 2.0);
-    \\        float wave = 0.6 * sin(high * 0.9 + along * 0.6) + 0.4 * sin(high * 1.9 - along * 1.1 + 1.0);
-    \\        float bed = 0.09 * sin(high * 0.62 + bend * 0.7) + 0.06 * sin(high * 1.45 + bend);
-    \\        float vein = sin(along * 0.37 + bend * 1.6 + 0.7) * sin(along * 0.17 - high * 0.03 + 2.0);
-    \\        highp float fold = along * 1.15 + bend * 2.0 + wave * 0.13;
-    \\        highp float rib = along * 3.1 + bend * 3.4 + wave * 0.3;
-    \\        float near = 1.0 - smoothstep(35.0, 110.0, dist);
-    \\        float big = abs(sin(fold));
-    \\        float small = abs(sin(rib));
+    \\        float near = 1.0 - smoothstep(5.0, 24.0, dist);
+    \\        float drift = sin(along * 0.052 + 0.8) + 0.6 * sin(along * 0.131 + high * 0.09);
+    \\        highp vec2 face = vec2(along + drift * 1.1 + high * 0.12, -high * 0.86 + drift * 0.8);
+    \\        float brink = high - 9.5 - 2.6 * sin(along * 0.043 + 0.8) - 1.3 * sin(along * 0.149);
+    \\        float rockA = texture(matLib, vec3(face * 0.074, 53.0)).r;
+    \\        float paleA = texture(matLib, vec3(face * 0.074, 53.0 + 1.0)).r;
+    \\        float ledge = smoothstep(-0.25, 0.25, brink + (rockA - 0.5) * 2.2);
+    \\        float rockB = texture(matLib, vec3(face * 0.083, 53.0 + 2.0)).r;
+    \\        float paleB = texture(matLib, vec3(face * 0.083, 53.0 + 3.0)).r;
+    \\        float grit = texture(matLib, vec3(face * 0.31, 53.0 + 2.0 * ledge)).r - 0.5;
+    \\        float dust = texture(matLib, vec3(face * 1.05, 24.0)).r - 0.5;
+    \\        float form = mix(rockA, rockB, ledge) * 2.0;
+    \\        float pale = mix(paleA, paleB, ledge);
+    \\        float patchy = 0.5 + 0.5 * sin(along * 0.081 + 1.9) * sin(along * 0.033 + high * 0.05);
     \\        highp vec2 reach = vec2(2.3, 0.9) * groundXf.y;
     \\        vec3 calm = 0.25 * (textureLod(groundLit, buv + reach, 0.0).rgb + textureLod(groundLit, buv - reach, 0.0).rgb + textureLod(groundLit, buv + vec2(-reach.y, reach.x), 0.0).rgb + textureLod(groundLit, buv + vec2(reach.y, -reach.x), 0.0).rgb);
     \\        baked = mix(baked, calm, scarp * 0.85);
     \\        w = mix(w, 0.35, scarp);
     \\        float wall = scarp * smoothstep(0.06, 0.2, baked.r - baked.b * 0.9);
-    \\        float relief = cos(fold) * sign(sin(fold)) * 0.2 + cos(rib) * sign(sin(rib)) * 0.09 * near + grit * 0.4 * near + bed;
-    \\        baked = mix(baked, dot(baked, vec3(0.3, 0.59, 0.11)) * vec3(1.42, 0.91, 0.73), wall * 0.6);
-    \\        baked *= 1.0 + relief * wall;
-    \\        baked *= 1.0 - (0.5 * (1.0 - smoothstep(0.02, 0.34, big)) + 0.18 * near * (1.0 - smoothstep(0.0, 0.3, small))) * wall;
-    \\        baked *= mix(vec3(1.0), vec3(1.17, 1.30, 1.38), smoothstep(0.2, 0.75, vein) * big * wall * 0.95);
+    \\        baked = mix(baked, dot(baked, vec3(0.3, 0.59, 0.11)) * vec3(1.36, 0.93, 0.78), wall * 0.7) * (1.0 - 0.38 * RAIN_AMOUNT * wall);
+    \\        form = mix(1.0, max(form, 0.02), 0.72) * (1.0 + grit * 0.3 * near + dust * 0.12 * near);
+    \\        baked *= mix(vec3(1.0), form * mix(vec3(1.06, 0.98, 0.95), vec3(1.10, 1.19, 1.24), pale * (0.35 + 0.65 * patchy)), wall);
+    \\        baked = mix(baked, baked - max(baked - vec3(0.60, 0.46, 0.39), 0.0) * 0.6, wall);
+    \\    }
+    \\#endif
+    \\#if defined(STRATA) && !defined(GL_ES) && defined(WEAK_CARD)
+    \\    {
+    \\        float lum = dot(baked, vec3(0.3, 0.59, 0.11));
+    \\        float dim = (1.0 - smoothstep(0.30, 0.52, lum)) * smoothstep(0.7, 0.88, n.y);
+    \\        baked *= mix(vec3(1.0), vec3(1.23, 1.25, 1.22), dim);
+    \\        float soot = (1.0 - smoothstep(0.12, 0.25, lum)) * smoothstep(0.55, 0.8, n.y);
+    \\        baked = mix(baked, vec3(0.285, 0.225, 0.19) * (0.72 + 1.6 * lum), soot * 0.72);
+    \\    }
+    \\#endif
+    \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    {
+    \\        float lum = dot(baked, vec3(0.3, 0.59, 0.11));
+    \\        float steep = smoothstep(0.84, 0.62, n.y);
+    \\        baked *= mix(vec3(1.0), vec3(1.30, 1.27, 1.26), steep * (1.0 - smoothstep(0.12, 0.34, lum)));
+    \\        float sward = smoothstep(0.02, 0.08, baked.g - max(baked.r, baked.b)) * (1.0 - steep);
+    \\        if (sward > 0.01) {
+    \\            float meadow = swell(worldPos.xz * 0.085).x * 0.6 + swell(worldPos.xz * 0.43 + 9.1).x * 0.4;
+    \\            baked *= mix(vec3(1.0), mix(vec3(0.97, 0.98, 0.95), vec3(1.12, 1.07, 0.96), smoothstep(0.32, 0.68, meadow)), sward);
+    \\        }
     \\    }
     \\#endif
     \\    highp vec2 tuv = puv * (l < 0.5 ? terrainLook.x : terrainLook.y);
+    \\#ifdef CLIFF_ROCK
+    \\    if (abs(l - terrainPick.y) < 0.5) tuv = puv * 0.2;
+    \\    if (jagged) tuv = puv * 0.083;
+    \\    if (abs(l - terrainPick.w) < 0.5) tuv = puv * terrainLook.x;
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(FAR_GROUND)
+    \\    float marked;
+    \\    baked = strip(baked, buv, dist, marked);
+    \\#endif
+    \\#endif
+    \\#if defined(TALL_ROCK) && !defined(GL_ES)
+    \\    if (l < 0.5) tuv *= mix(vec2(1.0), vec2(0.9, 0.9), side);
+    \\#endif
     \\    vec3 col;
     \\#ifndef NO_PAVEMENT
     \\    if (l > 13.5) {
@@ -4394,7 +6214,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\        float pd = mix(dot(surface.ga, vec2(0.24, 0.65)), surface.b * 1.06, 15.0 - l);
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
-    \\#if defined(CITY_ROAD) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\#if (defined(CITY_ROAD) || defined(CLEAN_ROAD)) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\        if (l > 14.5) {
     \\            float wear = texture(matLib, vec3(worldPos.xz * vec2(0.0581, 0.0238), 48.0)).r;
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
@@ -4454,6 +6274,20 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
+    \\#ifdef UNTILED
+    \\        bool loose = l > 0.5 && side < 0.5;
+    \\        float shuffle = loose ? crumbs(puv * 0.23) * 6.0 : 0.0;
+    \\#ifdef SWEPT
+    \\        if (loose) alb = mix(untile(tuv, l, shuffle).rgb, alb, rush);
+    \\#else
+    \\        if (loose) alb = untile(tuv, l, shuffle).rgb;
+    \\#endif
+    \\#endif
+    \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\        highp vec2 other = vec2(dot(tuv, vec2(0.52, 0.61)), dot(tuv, vec2(-0.61, 0.52))) + 0.37;
+    \\        float swap = smoothstep(0.40, 0.60, swell(puv * 0.43 + 3.0).x);
+    \\        alb = mix(alb, texture(terrainLib, vec3(other, l)).rgb, swap);
+    \\#endif
     \\        vec4 invMean = terrainInvMean[int(l * 0.5)];
     \\        float e = w * min(1.0, 4.78 - 4.5 * baked.g);
     \\#ifdef CRAG
@@ -4464,12 +6298,29 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        col = baked * mix(vec3(1.0), alb * invMean.rgb, e * invMean.w * (1.0 - keep));
     \\#if !defined(MOBILE_ENV) || !defined(RUNTIME_GROUND) || defined(NO_RAIN)
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
+    \\#ifdef UNTILED
+    \\#ifdef SWEPT
+    \\        if (loose) nt = mix(untile(tuv, l + 1.0, shuffle).rgb, nt, rush);
+    \\#else
+    \\        if (loose) nt = untile(tuv, l + 1.0, shuffle).rgb;
+    \\#endif
+    \\#endif
     \\        vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rocky) * e;
     \\        vec3 lean = side < 0.5 ? vec3(nm.x, 0.0, -nm.y) : sideX > 0.5 ? vec3(0.0, -nm.x, nm.y * sign(n.x)) : vec3(-nm.y * sign(n.z), -nm.x, 0.0);
     \\        float lit0 = dot(n, sunDir);
     \\        float lit1 = dot(normalize(n + lean), sunDir);
     \\        float shade = 1.0 + clamp((lit1 - lit0) * 0.8, -clamp(lit0, 0.0, 0.5), 0.5);
     \\        col *= mix(1.0, nt.b, 0.5 * e) * shade;
+    \\#if defined(CITY_ROAD) && !defined(SOD) && !defined(GL_ES) && !defined(WEAK_CARD) && !defined(TERRAIN_BAKE) && !defined(PLAIN_SURFACE) && !defined(FAR_GROUND)
+    \\        if (abs(l - terrainPick.x) < 0.5 && dist < 42.0) {
+    \\            float lawn = smoothstep(0.0, 0.045, baked.g - max(baked.r * 0.98, baked.b)) * smoothstep(0.62, 0.8, n.y) * (1.0 - smoothstep(12.0, 42.0, dist));
+    \\            vec3 stems = alb * invMean.rgb;
+    \\            float straw = smoothstep(0.06, 0.48, stems.r - stems.g + 0.42 * (stems.g - 1.0));
+    \\            float value = dot(col, vec3(0.3, 0.59, 0.11));
+    \\            vec3 grass = mix(col * vec3(0.91, 0.94, 1.05), value * mix(vec3(0.84, 0.99, 0.65), vec3(1.23, 1.01, 0.60), straw), 0.24 + 0.47 * straw);
+    \\            col = mix(col, grass * clamp(1.0 + (shade - 1.0) * 0.36 + (nt.b - 1.0) * 0.27, 0.77, 1.13), lawn);
+    \\        }
+    \\#endif
     \\#endif
     \\#ifndef BAKED_NO_PEBBLES
     \\        if (terrainEven.y > 0.0) {
@@ -4479,11 +6330,121 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        }
     \\#endif
     \\    }
+    \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    if (l < 13.5 && n.y < 0.93) col = granite(col, baked, n, dist);
+    \\#endif
     \\#if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (l < 13.5) col = cinders(col, baked, puv, dist);
+    \\    if (l < 13.5) col = cinders(col, baked, puv, dist, side > 0.5 ? 0.68 : 1.0);
+    \\#ifndef FAR_GROUND
+    \\    else col = tarmac(col, n, dist);
+    \\    if (marked > 0.0) col = mix(col, baked * vec3(2.1, 2.07, 1.98) * (0.72 + 0.28 * clamp(col.g / max(baked.g, 0.02), 0.0, 1.6)), marked);
+    \\#endif
+    \\#endif
+    \\#if defined(WET_SNOW) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD) && !defined(FAR_GROUND)
+    \\    if (l < 0.5) {
+    \\        float grey = dot(col, vec3(0.3333));
+    \\        col = mix(vec3(grey), col, 0.8) * mix(0.66, 1.0, smoothstep(0.56, 0.72, grey)) * vec3(1.02, 1.0, 0.97);
+    \\    }
+    \\    float mud = smoothstep(0.035, 0.09, (baked.r - baked.b) / max(dot(baked, vec3(0.3333)), 0.05)) * (1.0 - smoothstep(0.4, 0.52, dot(baked, vec3(0.3333)))) * step(0.5, l);
+    \\    col *= mix(vec3(1.0), vec3(0.96, 0.85, 0.76), mud);
+    \\    {
+    \\        float dim = dot(baked, vec3(0.3333));
+    \\        highp vec2 pondward = worldPos.xz - vec2(56.0, -6.0);
+    \\        float day = (1.0 - smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01)));
+    \\        float soil = (1.0 - smoothstep(0.19, 0.35, dim)) * step(190.0, dot(pondward, pondward)) * step(0.5, l) * day * smoothstep(0.7, 0.86, n.y);
+    \\        float clods = clamp(dot(col, vec3(0.3333)) / max(dim, 0.03), 0.5, 1.7);
+    \\        col = mix(col, (0.11 + 0.62 * dim) * clods * vec3(1.08, 0.985, 0.93), soil * 0.9);
+    \\        float glacier = day * smoothstep(0.09, 0.17, baked.g - baked.r) * smoothstep(58.0, 70.0, worldPos.z) * (1.0 - smoothstep(46.0, 56.0, abs(worldPos.x - 1.0))) * (1.0 - smoothstep(0.72, 0.88, n.y));
+    \\        if (glacier > 0.01) {
+    \\            highp vec2 wall = vec2(abs(n.x) > abs(n.z) ? worldPos.z : worldPos.x, worldPos.y);
+    \\            float slab = swell(wall * vec2(0.16, 0.045)).x * 0.5 + swell(wall * vec2(0.47, 0.13) + 5.3).x * 0.3 + swell(wall * vec2(1.6, 0.5) + 2.1).x * 0.2;
+    \\            vec3 stone = vec3(0.40, 0.395, 0.39) * (0.6 + 0.8 * swell(wall * vec2(2.6, 0.7) + 8.8).x);
+    \\            vec3 cap = mix(vec3(0.60, 0.68, 0.82), vec3(0.80, 0.85, 0.93), swell(wall * vec2(0.8, 0.22) + 3.0).x);
+    \\            col = mix(col, mix(stone, cap, smoothstep(0.43, 0.55, slab)) * (0.62 + 0.7 * dim), glacier);
+    \\        }
+    \\    }
+    \\    col = slushRoad(col, baked, n, dist);
+    \\    col = packedSnow(col, baked, n, dist);
+    \\    col = stoneFace(col, n, dist);
+    \\#endif
+    \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    if (scarp < 0.99 && dist < 90.0) {
+    \\        float loose = max(scree, strand);
+    \\        vec3 bed = max(col, baked * 0.7);
+    \\        highp vec2 rise = mix(worldPos.xz / max(length(worldPos.xz), 1.0), (worldPos.xz - vec2(-58.0, 57.0)) / max(length(worldPos.xz - vec2(-58.0, 57.0)), 1.0), strand);
+    \\        highp vec2 lay = worldPos.xz + rise * worldPos.y * 0.5;
+    \\        float herd = max(smoothstep(0.52, 0.76, swell(lay * 0.19 + 11.0).x * 0.6 + swell(lay * 0.71 + 4.0).x * 0.4), ridge * 1.3);
+    \\        col *= 1.0 + (1.0 - scarp) * (micro(lay, spread, vec3(3.0, 17.0, 47.0), vec3(0.042, 0.064, 0.083)).x + micro(lay + 31.0, spread, vec3(29.0, 71.0, 113.0), vec3(0.055, 0.085, 0.09)).x);
+    \\        for (int k = 0; k < 4; k++) {
+    \\            float cell = k == 0 ? 1.15 : k == 1 ? 0.42 : k == 2 ? 0.155 : 0.058;
+    \\            float crowd = k == 0 ? 0.12 * loose + 0.004 + 0.022 * herd : k == 1 ? mix(0.018 + 0.11 * herd, 0.24, loose) : k == 2 ? mix(0.055 + 0.23 * herd, 0.36, loose) : 0.13 + 0.24 * herd;
+    \\            float seen = (1.0 - smoothstep(0.16, 0.46, spread / cell)) * (1.0 - scarp);
+    \\            if (seen <= 0.0) break;
+    \\            highp vec2 at = mat2(0.88, 0.47, -0.47, 0.88) * lay / cell + float(k) * 7.3;
+    \\            vec3 rock = stones(at, crowd, vec3(mat2(0.88, 0.47, -0.47, 0.88) * sunDir.xz, sunDir.y).xzy);
+    \\            rock.y = min(mix(1.0, rock.y, 1.0 - 0.6 * loose), 1.12);
+    \\            vec3 tone = rock.z < 0.3 ? vec3(0.84, 0.77, 0.71) : rock.z < 0.60 ? vec3(1.08, 1.05, 1.01) : rock.z < 0.86 ? vec3(1.19, 1.18, 1.16) : vec3(0.92, 0.91, 0.91);
+    \\            float shadow = mix(1.0, rock.y, 0.52 + 0.34 * smoothstep(0.35, 0.6, dot(baked, vec3(0.3333))));
+    \\            col = mix(col, mix(col * shadow, bed * tone * rock.y, rock.x), seen);
+    \\        }
+    \\    }
+    \\#endif
+    \\#if defined(SOD) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    if (l < 13.5) col = turfFloor(col, baked, n, worldPos.xz, l, dist);
+    \\#ifdef TALL_ROCK
+    \\    if (sunLight.b > 1.09 * sunLight.r) {
+    \\        float moon = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\        float green = smoothstep(-0.01, 0.04, col.g - max(col.r, col.b));
+    \\        vec3 cool = dot(col, vec3(0.30, 0.59, 0.11)) * vec3(0.68, 0.82, 1.0);
+    \\        col = mix(col, cool, 0.75 * green * moon);
+    \\    }
+    \\#endif
+    \\#endif
+    \\#if !defined(TERRAIN_BAKE) && !defined(WET_SNOW) && !defined(GL_ES) && !defined(WEAK_CARD) && !defined(PLAIN_SURFACE) && !defined(FAR_GROUND)
+    \\#ifdef BIG_GROUND
+    \\    float turf = smoothstep(0.0, 0.05, baked.g - max(baked.r * 0.99, baked.b)) * smoothstep(0.7, 0.85, n.y) * (1.0 - smoothstep(140.0, 260.0, dist));
+    \\    if (l < 13.5 && turf > 0.01) {
+    \\        float meadow = swell(worldPos.xz * 0.09).x;
+    \\        float clump = swell(worldPos.xz * 0.47 + 9.1).x;
+    \\        float tuft = mix(swell(worldPos.xz * 2.3 + 3.7).x, 0.5, smoothstep(30.0, 90.0, dist));
+    \\        float grain = clamp(dot(col - baked, vec3(0.30, 0.59, 0.11)) * 2.7, -0.32, 0.32);
+    \\        float rich = smoothstep(0.32, 0.68, meadow * 0.45 + clump * 0.35 + tuft * 0.2);
+    \\        float worn = smoothstep(0.50, 0.80, clump * 0.55 + tuft * 0.3 + (1.0 - meadow) * 0.15 + grain * 0.48);
+    \\        vec3 grass = col * mix(vec3(1.08, 1.02, 1.04), vec3(0.74, 0.85, 0.89), rich);
+    \\        vec3 tint = mix(vec3(0.83, 1.04, 0.64), vec3(1.20, 0.98, 0.66), worn);
+    \\        grass = mix(grass, dot(grass, vec3(0.3, 0.59, 0.11)) * tint, 0.21 + 0.55 * worn);
+    \\        col = mix(col, grass * (1.0 + 0.26 * grain), turf);
+    \\    }
+    \\#endif
+    \\    if (dist < 18.0) {
+    \\        float bare = 1.0 - smoothstep(0.0, 0.05, baked.g - max(baked.r * 0.99, baked.b));
+    \\        if (bare > 0.01) {
+    \\            bool level = n.y > 0.6;
+    \\            highp vec2 mp = level ? worldPos.xz : (abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy);
+    \\            vec3 grit = micro(mp, dist * 0.0013, vec3(5.5, 21.0, 74.0), vec3(0.09, 0.13, 0.17));
+    \\            #if defined(STRATA) && !defined(WEAK_CARD)
+    \\            grit *= 0.30;
+    \\            #endif
+    \\            vec2 rake = level ? sunDir.xz : vec2(abs(n.x) > abs(n.z) ? sunDir.z : sunDir.x, sunDir.y);
+    \\            col *= 1.0 + clamp(grit.x * 0.7 - dot(grit.yz, rake) * 0.55, -0.4, 0.34) * bare * (1.0 - smoothstep(10.0, 18.0, dist));
+    \\        }
+    \\    }
+    \\#endif
+    \\#if defined(TREELINE) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    col = heath(col, baked, n, dist);
+    \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\    col = mix(col, mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(0.74, 0.88, 1.06), 0.62) * 0.86, moonlit);
+    \\#endif
+    \\#if defined(MUD_GROUND) && !defined(TERRAIN_BAKE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    col = earthworks(col, baked, n, l, dist);
     \\#endif
     \\#ifndef NO_CAST
     \\    col *= castShade(n, dist);
+    \\#endif
+    \\#if defined(BIG_GROUND) && !defined(TERRAIN_BAKE) && !defined(GL_ES)
+    \\    float tinge = abs(sunLight.r - sunLight.b) / max(max(sunLight.r, sunLight.b), 0.01);
+    \\    float calm = step(13.5, l) * 0.55 * smoothstep(0.22, 0.42, tinge);
+    \\    col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), calm);
     \\#endif
     \\    // Rain and shoreline darkening affect the bed below the water sheet.
     \\    col = wetSurface(col, n, dist, step(13.5, l) * w, 1.0);
@@ -4601,7 +6562,7 @@ const lit_fs_terrain_baked = if (assets.mobile) lit_fs_terrain_plain else blk: {
     break :blk text ++ "";
 };
 
-const lit_fs_open_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
+const lit_fs_falls =
     \\#ifdef FALLS
     \\vec4 fallingWater(float dist, vec3 lit) {
     \\    lit = mix(lit, vec3(dot(lit, vec3(0.3333))), 0.5);
@@ -4618,6 +6579,12 @@ const lit_fs_open_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    return vec4(airFog(c, dist), body * mix(0.62, 0.97, white) * clamp((fade - 1.0) * 0.5, 0.0, 1.0));
     \\}
     \\#endif
+    \\
+;
+
+const lit_fs_deep_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++ lit_fs_falls ++ deepwater.fs;
+
+const lit_fs_open_sea = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++ lit_fs_falls ++
     \\void main() {
     \\#ifdef FALLS
     \\    if (worldNormal.y < 0.5) {
@@ -4647,7 +6614,7 @@ const lit_fs_molten = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++
     \\    float plate = mix(crustAt(qa * 0.075), crustAt(qb * 0.075), turn);
     \\    float broad = mix(texture(matLib, vec3(qa * 0.019, 24.0)).r, texture(matLib, vec3(qb * 0.019, 24.0)).r, turn) - 0.5;
     \\    float crack = mix(1.0 - smoothstep(0.29, 0.435, plate + broad * 0.31), 0.17, smoothstep(50.0, 220.0, dist));
-    \\    float skin = smoothstep(0.22, 0.66, 0.74 - core * 0.52 + broad * 2.2 - steep * 0.34);
+    \\    float skin = smoothstep(0.22, 0.66, 0.56 - core * 0.52 + broad * 2.2 - steep * 0.34);
     \\    float hot = mix(0.60 + 0.26 * core + broad * 0.9 + crack * 0.24 - (plate - 0.45) * 0.5, crack * (0.4 + 0.55 * core), skin);
     \\    hot *= smoothstep(0.0, 0.12, core);
     \\    vec3 crust = vec3(0.087, 0.082, 0.083) * waterLight() * (0.30 + 1.4 * plate + broad);
@@ -4712,12 +6679,22 @@ fn terrainShader(index: usize, defines: []const u8) rl.Shader {
     var buffer: [1024]u8 = undefined;
     const mud = switch (shared.terrain.current) {
         .construction => "#define MUD_GROUND\n#define PIT_SLOPES\n",
-        .desert => "#define MUD_GROUND\n",
+        .desert => "",
         .alpine => "#define WET_SNOW\n",
+        .forest => "#define TALL_ROCK\n",
+        .forest_race => "#define TREELINE\n",
+        .battle_volcano => "#define GRAZING_ROCK\n",
         else => "",
     };
     const firing = if (shared.maps.battle.current() != null) "#define FIRING_LIGHT\n" else "";
-    const flags = std.fmt.bufPrint(&buffer, "{s}{s}{s}{s}", .{ defines, mud, firing, terrain_variants[index] }) catch unreachable;
+    const sod = if (assets.mobile or (shared.terrain.current != .forest and std.c.getenv("DF_SWARD") == null)) "" else switch (shared.terrain.current) {
+        .forest => "#define SOD vec3(0.90, 0.89, 0.98)\n#define SOD_WHOLE 0.0\n",
+        .japan => "#define SOD vec3(0.86, 0.87, 0.98)\n#define SOD_WHOLE 0.0\n",
+        .islands => "#define SOD vec3(0.96, 0.95, 0.96)\n#define SOD_WHOLE 1.0\n",
+        .construction, .battle_island, .battle_volcano => "#define SOD vec3(0.92, 0.92, 0.98)\n#define SOD_WHOLE 0.0\n",
+        else => "",
+    };
+    const flags = std.fmt.bufPrint(&buffer, "{s}{s}{s}{s}{s}", .{ defines, mud, firing, sod, terrain_variants[index] }) catch unreachable;
     if (index == baked_terrain or index == dry_baked_terrain) return mapShader(lit_rigid_vs, lit_fs_terrain_baked, flags);
     return mapShader(lit_rigid_vs, lit_fs_terrain, flags);
 }
@@ -4852,12 +6829,13 @@ fn contactSource(comptime baked: bool) []const u8 {
     ;
 }
 
-const lit_fs_plain = "#version 330\n#define PROP_SURFACE" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ contactSource(false) ++ lit_fs_light;
-const lit_fs_plain_eq = lit_fs_prop_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const prop_fixed = if (assets.mobile) "#version 330" else "#version 330\n#define PROP_FIXED";
+const lit_fs_plain = prop_fixed ++ "\n#define PROP_SURFACE" ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_frontier_sediment ++ lit_fs_contact_sample ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ contactSource(false) ++ lit_fs_light;
+const lit_fs_plain_eq = prop_fixed ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_prop_cut =
     \\    if (texel.a * colDiffuse.a < 0.45 || !covered()) discard;
 ;
-const lit_fs_plain_cut = lit_fs_prop_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_plain_cut = prop_fixed ++ lit_fs_prop_head["#version 330".len..] ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 const lit_fs_leaf_head = "#version 330\n#define LIT_LEAF\n#define HARD_STATIC" ++ static_grade_define ++ lit_fs_prop_head["#version 330".len..];
 const lit_fs_leaf_layer =
     \\    if (layered > 0.5 && tint.a < 0.97) {
@@ -4927,7 +6905,9 @@ const lean_leaf_main =
     \\    c = clamp(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, mapGrade.y), 0.0, 1.0);
     \\    c = mix(c, c * c * (3.0 - 2.0 * c), mapGrade.x);
     \\    c = max(c - mapGrade.z, 0.0) / (1.0 - mapGrade.z);
-    \\    c += mapGrade.w * vec3(1.0, 0.35, -0.7) * c * (1.0 - c);
+    \\    float vivid = (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / (max(c.r, max(c.g, c.b)) + 0.02);
+    \\    float excess = max(vivid - 0.4, 0.0) / max(vivid, 0.01) * smoothstep(-0.02, 0.16, c.r - c.b) * mapGrade.w;
+    \\    c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), excess);
     \\#ifndef NO_AIR_FOG
     \\    c = mix(c, leafAir.rgb, leafAir.a);
     \\#endif
@@ -5050,8 +7030,10 @@ const flora_vs_tint =
     \\    }
     \\#elif defined(FLORA_BARK)
     \\    tint = vec4(vertexColor.rgb * (0.84 + 0.32 * floraSeed.y), vertexColor.a);
+    \\    if (vertexColor.r > 0.99) floraSeed.w = -1.0;
     \\#else
     \\    tint = vec4(mix(vec3(0.88, 0.94, 0.90), vec3(0.99, 1.01, 0.82), floraSeed.x * floraSeed.x) * (0.82 + 0.28 * floraSeed.y), vertexColor.r);
+    \\    if (instanceTransform[2].w < 0.0) tint.rgb *= mix(vec3(0.72, 0.88, 1.02), vec3(1.30, 1.24, 0.82), -instanceTransform[2].w);
     \\#ifndef FLORA_CARD
     \\    tint.rgb *= 0.68 + 0.64 * vertexColor.a;
     \\#endif
@@ -5062,11 +7044,193 @@ const flora_vs_tint =
 ;
 const flora_vs_body = replaceAll(replaceAll(replaceAll(lit_inst_vs, "void main() {\n", flora_vs_decl), "#ifndef WALL_VERTEX\n    if (sway > 0.0) {\n", flora_vs_move ++ "#ifndef WALL_VERTEX\n    if (sway > 0.0) {\n"), "    tint = vertexColor;\n", flora_vs_tint) ++ "";
 const flora_vs = "#version 330\n#define LIT_LEAF\n#define FLORA" ++ flora_vs_body["#version 330".len..];
-const flora_blade_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_BLADE" ++ flora_vs_body["#version 330".len..];
+const flora_blade_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec3 vertexNormal;
+    \\in vec4 vertexColor;
+    \\in vec2 vertexTexCoord;
+    \\in mat4 instanceTransform;
+    \\uniform mat4 mvp;
+    \\uniform vec3 viewPos;
+    \\uniform float swayTime;
+    \\uniform mat4 lightVP;
+    \\uniform vec4 shadowBias;
+    \\uniform mat4 dynVP;
+    \\uniform vec4 dynBias;
+    \\uniform vec4 dynRect;
+    \\uniform vec4 shadowAtlas;
+    \\uniform vec3 sunDir;
+    \\uniform vec4 sunLight;
+    \\uniform float fogDensity;
+    \\uniform vec3 fogColor;
+    \\uniform vec4 aerial;
+    \\uniform vec4 skyResponse;
+    \\uniform vec3 groundXf;
+    \\uniform vec3 groundShade;
+    \\uniform float staticShadow;
+    \\uniform sampler2D texture0;
+    \\uniform sampler2DShadow shadowMap;
+    \\uniform sampler2DShadow dynMap;
+    \\uniform vec4 bladePick;
+    \\uniform vec4 bladeKeep;
+    \\uniform vec4 bladeLook;
+    \\uniform vec3 bladeTone;
+    \\out vec3 hue;
+    \\out vec2 across;
+    \\out vec4 air;
+    \\float lump(vec2 p) {
+    \\    vec2 c = floor(p);
+    \\    vec2 f = p - c;
+    \\    ivec2 i = ivec2(c);
+    \\    uvec4 k = uvec4(ivec4(i.x, i.x + 1, i.x, i.x + 1)) * 374761393u + uvec4(ivec4(i.y, i.y, i.y + 1, i.y + 1)) * 668265263u;
+    \\    k = (k ^ (k >> 13u)) * 1274126177u;
+    \\    vec4 h = vec4((k ^ (k >> 16u)) & 1023u) / 1023.0;
+    \\    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    \\    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+    \\}
+    \\float sunAt(vec3 p) {
+    \\    float s = 1.0;
+    \\    if (staticShadow > 0.5) {
+    \\        vec3 q = (lightVP * vec4(p + vec3(0.0, shadowBias.x, 0.0), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, shadowBias.z);
+    \\        vec2 rim = min(q.xy, 1.0 - q.xy);
+    \\        if (min(rim.x, rim.y) > 0.0 && q.z < 1.0) s = mix(1.0, textureLod(shadowMap, q, 0.0), smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\    }
+    \\    return s;
+    \\}
+    \\float castAt(vec3 p) {
+    \\    if (dynBias.w < 0.5) return 1.0;
+    \\    vec3 q = (dynVP * vec4(p + vec3(0.0, dynBias.x, 0.0), 1.0)).xyz * 0.5 + 0.5 - vec3(0.0, 0.0, dynBias.z);
+    \\    vec2 rim = min(q.xy - dynRect.xy, dynRect.zw - q.xy);
+    \\    if (min(rim.x, rim.y) <= 0.0 || q.z >= 1.0) return 1.0;
+    \\    return textureLod(dynMap, vec3(q.x * shadowAtlas.x, q.y, q.z), 0.0);
+    \\}
+    \\void main() {
+    \\    vec3 root = instanceTransform[0].xyz * vertexPosition.x + instanceTransform[2].xyz * vertexPosition.z + instanceTransform[3].xyz;
+    \\    ivec2 spot = ivec2(clamp(floor((root.xz - instanceTransform[3].xz) * bladeLook.x + 2.0), 0.0, 3.0));
+    \\    float far = distance(viewPos, root);
+    \\    float keep = clamp(pow(bladeKeep.x / max(far, 0.1), bladeKeep.y), 0.0, 1.0);
+    \\    float order = vertexColor.r;
+    \\    float kind = vertexNormal.y;
+    \\    float grown = clamp((keep * 1.15 - order) / (0.15 * keep), 0.0, 1.0) * smoothstep(bladeKeep.z, bladeKeep.z * 0.62, far + 5.0 * vertexColor.g);
+    \\    if (((int(instanceTransform[2].w) >> (spot.y * 4 + spot.x)) & 1) == 0) grown = 0.0;
+    \\    if (kind < 0.25 && vertexColor.g > instanceTransform[1].z) grown = 0.0;
+    \\    if (kind > 0.25 && vertexColor.g > (kind > 0.6 ? instanceTransform[0].w : instanceTransform[1].x)) grown = 0.0;
+    \\    grown *= smoothstep(0.10, 0.40, far);
+    \\    if (grown <= 0.002) {
+    \\        hue = vec3(0.0);
+    \\        across = vec2(0.0);
+    \\        air = vec4(0.0);
+    \\        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    \\        return;
+    \\    }
+    \\    float away = smoothstep(9.0, 30.0, far);
+    \\    float t = kind > 0.75 ? 1.0 : vertexTexCoord.y;
+    \\    float tall = instanceTransform[1].y * vertexPosition.y * grown;
+    \\    vec2 facing = normalize(instanceTransform[0].xz * vertexNormal.x + instanceTransform[2].xz * vertexNormal.z);
+    \\    float gust = 0.35 + 0.65 * sin(swayTime * 1.1 + root.x * 0.21 + root.z * 0.17) * sin(swayTime * 0.63 + root.x * 0.07 - root.z * 0.11);
+    \\    vec2 push = vec2(0.20, 0.13) * gust + 0.05 * vec2(sin(swayTime * 3.7 + vertexColor.g * 6.28), cos(swayTime * 3.1 + vertexColor.b * 6.28));
+    \\    float lean = vertexColor.a * (kind > 0.25 ? 0.3 : 1.0);
+    \\    float straighten = smoothstep(6.2, 7.4, far);
+    \\    float arch = mix(t * t, t, straighten);
+    \\    float curl = lean * (0.48 + 0.23 * vertexColor.b);
+    \\    vec2 sweep = vec2(-facing.y, facing.x) * (vertexColor.b - 0.5);
+    \\    vec2 bend = ((facing * lean + push) * arch + sweep * (0.82 * t * (t - arch))) * tall;
+    \\    vec3 at = root + vec3(bend.x, tall * (t - curl * arch * t), bend.y);
+    \\    vec2 look = normalize(root.xz - viewPos.xz + vec2(1e-4));
+    \\    vec2 flat2 = vec2(-look.y, look.x);
+    \\    vec2 side = vec2(-facing.y, facing.x);
+    \\    if (dot(side, flat2) < 0.0) side = -side;
+    \\    side = normalize(mix(side, flat2, mix(0.35, 0.95, away)));
+    \\    float wide = (1.0 + 0.07 * straighten) * min(pow(keep, -bladeKeep.w), 5.2) * smoothstep(0.0, 0.25, grown) * (1.0 + 0.9 * smoothstep(0.45, 1.0, (viewPos.y - root.y) / max(far, 0.1)));
+    \\    vec2 uv = (root.xz + groundXf.x) * groundXf.y;
+    \\    vec3 soil = textureLod(texture0, vec2(uv.x, 1.0 - uv.y), 0.0).rgb;
+    \\    soil = mix(soil, dot(soil, vec3(1.0 / 3.0)) * vec3(1.0 + bladePick.z, 1.0, 1.0 - bladePick.z), bladePick.y);
+    \\    float bright = dot(soil, vec3(0.3, 0.59, 0.11));
+    \\    float meadow = lump(root.xz * 0.085) * 0.6 + lump(root.xz * 0.43 + 9.1) * 0.4;
+    \\    if (bladeLook.w < 0.5) {
+    \\        float value = dot(soil, vec3(0.3, 0.59, 0.11));
+    \\        soil = mix(soil, value * vec3(0.88, 1.16, 0.56), 1.0 - smoothstep(-0.02, 0.025, soil.g - soil.r));
+    \\        soil *= mix(vec3(0.95, 1.00, 0.94), vec3(1.14, 1.10, 0.92), smoothstep(0.32, 0.68, meadow));
+    \\    } else if (bladeLook.w < 1.5) {
+    \\        float wide2 = lump(root.xz * 0.09);
+    \\        float heap = lump(root.xz * 0.47 + 9.1);
+    \\        float tuft = lump(root.xz * 2.3 + 3.7);
+    \\        soil *= mix(vec3(1.18, 1.10, 0.97), vec3(0.80, 0.90, 0.74), smoothstep(0.32, 0.68, wide2 * 0.45 + heap * 0.35 + tuft * 0.2));
+    \\        float worn = smoothstep(0.60, 0.70, heap * 0.55 + tuft * 0.3 + (1.0 - wide2) * 0.15);
+    \\        soil = mix(soil, dot(soil, vec3(0.3, 0.59, 0.11)) * vec3(1.42, 1.18, 0.82), worn * 0.55);
+    \\    }
+    \\    soil *= bladeTone;
+    \\    float rich = smoothstep(0.40, 0.72, lump(root.xz * 1.35 + 4.7));
+    \\    float sun = sunAt(root + vec3(0.0, 0.06 + 0.5 * tall * t, 0.0));
+    \\    float veil = castAt(root + vec3(0.0, 0.05, 0.0));
+    \\    vec3 dir = (root - viewPos) / max(far, 0.01);
+    \\    if (kind > 0.75) {
+    \\        vec3 eye = -dir;
+    \\        vec3 face = normalize(vec3(eye.x * 0.7, 0.9, eye.z * 0.7));
+    \\        vec3 right = normalize(cross(face, vec3(0.31, 0.2, 0.93)));
+    \\        float head = 1.0 + 1.1 * smoothstep(6.0, 26.0, far);
+    \\        at += (right * vertexTexCoord.x + cross(right, face) * (vertexTexCoord.y - 1.0)) * head * smoothstep(0.0, 0.5, grown);
+    \\        if (kind > 1.25) at += face * 0.0008;
+    \\        float level = clamp(bright / max(instanceTransform[1].w, 0.05), 0.12, 1.15);
+    \\        vec3 petal = vertexColor.b > 0.82 ? vec3(0.98, 0.74, 0.13) : vec3(0.92, 0.91, 0.83);
+    \\        hue = (kind > 1.25 ? vec3(0.97, 0.53, 0.065) : petal) * level * (0.72 + 0.22 * sun);
+    \\        across = vec2(0.0);
+    \\    } else {
+    \\        at.xz += side * vertexTexCoord.x * wide * (1.0 - 0.86 * straighten * t);
+    \\        float tilt = t * lean;
+    \\        vec3 leaf = normalize(vec3(-facing.x, 0.13, -facing.y) * (1.0 - 2.35 * curl * arch) + vec3(0.0, 1.95 * tilt + 0.08, 0.0));
+    \\        float hit = abs(dot(leaf, sunDir));
+    \\        float light = mix(1.0, 0.74 + 0.52 * hit, sun * (1.0 - 0.6 * away));
+    \\        float deep = mix(bladeLook.y + 0.12 * straighten, bladeLook.z, smoothstep(0.0, 0.85, t));
+    \\        deep = mix(deep, 1.0, 0.75 * away);
+    \\        vec3 paint = soil * mix(vec3(0.72, 0.84, 0.90), vec3(1.02, 0.95, 1.04), vertexColor.b) * mix(1.0, 0.80, rich) * (0.84 + 0.32 * fract(vertexColor.g * 7.3 + vertexColor.b * 3.1));
+    \\        vec3 base = mix(vec3(0.74, 0.90, 1.00), vec3(0.93, 0.93, 0.76), vertexColor.b);
+    \\        vec3 crown = mix(vec3(1.04, 1.20, 0.95), vec3(1.38, 1.19, 0.81), vertexColor.b);
+    \\        paint *= mix(mix(base, crown, t), vec3(1.0), away);
+    \\        float dry = kind > 0.25 ? float(kind < 0.6) : step(fract(vertexColor.g * 13.7 + vertexColor.a * 5.3), instanceTransform[1].x);
+    \\        vec3 straw = mix(vec3(0.84, 0.88, 0.51), vec3(1.65, 1.37, 0.80), t);
+    \\        paint = mix(paint, bright * straw * (0.82 + 0.38 * vertexColor.b), dry * 0.87);
+    \\        float back = max(dot(dir, sunDir), 0.0);
+    \\        back *= back;
+    \\        paint += soil * vec3(0.85, 1.0, 0.40) * (back * sun * t * 0.45 * (1.0 - 0.5 * away));
+    \\        hue = paint * deep * light;
+    \\        float gloss = dot(leaf, normalize(sunDir - dir));
+    \\        gloss *= gloss;
+    \\        gloss *= gloss;
+    \\        hue += bright * vec3(0.86, 0.96, 0.65) * (gloss * gloss * sun * t * (1.0 - away) * 0.62);
+    \\        across = vec2(sign(vertexTexCoord.x), (1.0 - away) * (0.38 + 0.62 * sun) * dot(side, sunDir.xz));
+    \\    }
+    \\    float wet = skyResponse.w;
+    \\    hue *= mix(1.0, 0.80, wet);
+    \\    hue += fogColor * (wet * 0.10 * t * (1.0 - abs(dir.y)));
+    \\    hue *= mix(groundShade, vec3(1.0), mix(1.0, veil, sun));
+    \\    if (sunLight.b > 1.09 * sunLight.r) {
+    \\        float moon = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
+    \\        float green = smoothstep(-0.01, 0.04, hue.g - max(hue.r, hue.b));
+    \\        vec3 cool = dot(hue, vec3(0.30, 0.59, 0.11)) * vec3(0.68, 0.82, 1.0);
+    \\        hue = mix(hue, cool, 0.75 * green * moon);
+    \\    }
+    \\    air = vec4(fogColor, 0.0);
+    \\    if (far > sunLight.w) {
+    \\        float h = 0.5 * (at.y + viewPos.y) - aerial.x;
+    \\        float dens = fogDensity * 0.55;
+    \\        if (aerial.w > 0.5) {
+    \\            dens *= 0.55 + 1.6 * exp(-max(h, 0.0) * aerial.y);
+    \\            float s = max(dot(dir, sunDir), 0.0);
+    \\            s *= s;
+    \\            air.rgb += sunLight.rgb * (s * s) * aerial.z;
+    \\        }
+    \\        air.a = min(1.0 - exp(-(far - sunLight.w) * dens), 0.95);
+    \\    }
+    \\    gl_Position = mvp * vec4(at, 1.0);
+    \\}
+;
 const flora_bark_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_BARK" ++ flora_vs_body["#version 330".len..];
 const flora_card_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_CARD" ++ flora_vs_body["#version 330".len..];
 const flora_fs_decl =
     \\uniform float floraLay;
+    \\uniform float floraZoom;
     \\flat in vec4 floraSeed;
     \\flat in highp float floraFoot;
     \\#ifdef FLORA_BARK
@@ -5153,7 +7317,7 @@ const flora_fs_normal =
     \\#else
     \\    vec3 nmt = texture(normalMap, uv).xyz;
     \\    bakedOcc = tint.a * (0.25 + 0.75 * nmt.z);
-    \\    if (dist < 60.0) {
+    \\    if (dist * floraZoom < 60.0) {
     \\        highp vec3 dp1 = dFdx(worldPos);
     \\        highp vec3 dp2 = dFdy(worldPos);
     \\        highp vec2 du1 = dFdx(uv);
@@ -5163,7 +7327,7 @@ const flora_fs_normal =
     \\        highp vec3 tt = p2 * du1.x + p1 * du2.x;
     \\        highp vec3 bb = p2 * du1.y + p1 * du2.y;
     \\        highp float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-12));
-    \\        vec2 nm = (nmt.xy * 2.0 - 1.0) * (1.0 - smoothstep(30.0, 60.0, dist));
+    \\        vec2 nm = (nmt.xy * 2.0 - 1.0) * (1.0 - smoothstep(30.0, 60.0, dist * floraZoom));
     \\        n = normalize((tt * nm.x + bb * nm.y) * im * FLORA_BUMP + n * sqrt(max(1.0 - 0.64 * dot(nm, nm), 0.05)));
     \\    }
     \\#endif
@@ -5186,8 +7350,11 @@ const flora_fs_normal =
     \\        float ridge = dot(texel.rgb, vec3(0.30, 0.59, 0.11));
     \\        float wide = dot(textureLod(texture0, uv * 0.19 + floraSeed.xy, 3.0).rgb, vec3(0.30, 0.59, 0.11)) - 0.34;
     \\        float broad = dot(textureLod(texture0, uv * 0.61 + floraSeed.yz, 2.0).rgb, vec3(0.30, 0.59, 0.11)) - 0.34;
-    \\        base *= mix(1.0, smoothstep(0.02, 0.55, ridge) * 1.25 + 0.12, 1.0 - smoothstep(18.0, 45.0, dist));
-    \\        base *= 1.0 - 0.22 * shy;
+    \\        base *= mix(1.0, smoothstep(0.02, 0.55, ridge) * 1.25 + 0.12, 1.0 - smoothstep(18.0, 45.0, dist * floraZoom));
+    \\        float fissure = smoothstep(0.16, 0.45, ridge);
+    \\        float scuff = (nmt.z - 0.62) * 0.24 + (fissure - 0.5) * 0.14;
+    \\        float woodNear = (1.0 - smoothstep(6.0, 20.0, dist * floraZoom)) * step(0.0, floraSeed.w);
+    \\        base *= (1.0 - 0.22 * shy) + woodNear * (0.05 + 0.10 * shy + scuff);
     \\        float damp = 0.62 * shy + 0.30 * (1.0 - smoothstep(0.1, 2.6, rise)) + 0.35 * (floraSeed.z - 0.5) + 3.2 * wide + 2.2 * broad + 1.1 * (0.40 - ridge);
     \\        float moss = smoothstep(0.62, 1.05, damp) * (1.0 - smoothstep(2.2, 4.6, rise)) * (1.0 - abs(floraSeed.w));
     \\        base = mix(base, vec3(0.245, 0.265, 0.130) * (0.35 + 1.9 * ridge), moss * 0.62);
@@ -5227,7 +7394,17 @@ const flora_fs_surface = replaceAll(lit_fs_surface, "    if (!gl_FrontFacing) n 
 const flora_fs_body = lit_fs_leaf_head["#version 330".len..] ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ flora_fs_decl ++ flora_fs_start ++ flora_fs_surface ++ flora_fs_normal ++ flora_fs_light;
 const flora_leaf_fs = flora_define ++ flora_fs_body;
 const flora_card_fs = flora_card_define ++ flora_fs_body;
-const flora_blade_fs = flora_blade_define ++ flora_fs_body;
+const flora_blade_fs = flora_blade_define ++ "\n" ++
+    \\in vec3 hue;
+    \\in vec2 across;
+    \\in vec4 air;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    float rib = max(0.0, 1.0 - 5.0 * abs(across.x));
+    \\    vec3 c = hue * (1.0 + 0.32 * across.y * across.x + 0.15 * abs(across.y) * rib);
+    \\    finalColor = vec4(mix(clamp(c, 0.0, 1.0), air.rgb, air.a), 1.0);
+    \\}
+;
 const flora_bark_fs = flora_bark_define ++ flora_fs_body;
 const flora_sources = [_][:0]const u8{ lit_fs_leaf_cut, lit_fs_leaf_eq, flora_leaf_fs, flora_card_fs, flora_blade_fs, flora_bark_fs };
 const leaf_table = if (assets.mobile) leaf_sources else flora_sources;
@@ -5360,11 +7537,13 @@ const lean_veil_shade =
     \\    float vis = sunShadow(worldNormal, veilSun.w, dist);
     \\    vec3 sunL = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
     \\    vec3 amb = veilSky.rgb * max(kd * veilOpen.x + veilOpen.y, vec3(veilOpen.z));
+    \\    float wetLeaf = mix(1.0, mix(0.3, 1.0, smoothstep(0.004, 0.075, dot(kd, vec3(0.3, 0.59, 0.11)))), step(0.001, veilKind.x * veilOpen.w));
+    \\    amb *= wetLeaf;
     \\    vec3 lin = amb * (veilSky.w + kd * veilGlow.w) + kd * min(sunL * (max(veilSun.x, 0.0) * vis), vec3(8.0));
     \\    vec3 shine = sunL * (veilSun.y * vis);
     \\    if (veilKind.x > 0.0) {
     \\        vec3 hue = kd / max(max(kd.r, kd.g), max(kd.b, 1e-4));
-    \\        shine = (min(shine, lin * (0.4 + 0.6 * veilOpen.w)) + veilGlow.rgb) * (0.15 + 0.85 * hue);
+    \\        shine = (min(shine, lin * (0.4 + 0.6 * veilOpen.w)) + veilGlow.rgb * wetLeaf * wetLeaf) * (0.15 + 0.85 * hue);
     \\        lin = lin * (1.0 - 0.2 * veilOpen.w) + shine + kd * hue * sunL * (vis * veilSun.z);
     \\    } else {
     \\        shine += veilGlow.rgb;
@@ -5522,7 +7701,7 @@ const Scenery = struct {
         const race = kind == 4 or kind == 5;
         const half = shadow_variants == 1 or (i >= leaf_variants) == self.soft;
 
-        return !self.leaf_done[i] and half and (!race or shared.terrain.current == .forest_race or bigground.active()) and (kind < leaf_lean or bigground.active());
+        return !self.leaf_done[i] and half and (!race or (!assets.mobile and kind == 4) or shared.terrain.current == .forest_race or bigground.active()) and (kind < leaf_lean or bigground.active());
     }
 
     fn wantsProp(self: *const Scenery, i: usize) bool {
@@ -5665,7 +7844,7 @@ fn instProgram(shader_in: rl.Shader) InstProgram {
 
 const inst_names = [_][:0]const u8{ "sway", "swayTime", "matId", "layered", "uvScale", "layerContrast", "detail", "glassAlpha", "roughness", "metallic", "layerMacro" };
 
-const lit_fs_car_head =
+const lit_fs_car_head = @import("livery.zig").shader ++
     \\uniform sampler2D texture1;
     \\uniform sampler2D texture2;
     \\#ifdef WHEEL_BATCH
@@ -5799,7 +7978,7 @@ const lit_fs_car_light =
     \\        return;
     \\    }
     \\    vec3 mk = texture(texture1, maskUv).rgb;
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    float crease = clamp(tint.a * 1.3333 - 0.3333, 0.0, 1.0);
     \\    float gloss = (1.0 - mk.r) * (1.0 - mk.r);
     \\    float ndl = max(dot(n, sunDir), 0.0);
@@ -5853,7 +8032,7 @@ const lit_fs_car_light =
     \\#else
     \\    float shade = carShadow(worldPos);
     \\#endif
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    vec3 alb = toLinear(base);
     \\    alb = max(mix(vec3(dot(alb, vec3(0.2126, 0.7152, 0.0722))), alb, 1.14), 0.0) * 0.9;
     \\    alb *= 1.0 - 0.62 * smoothstep(0.25, 0.8, dot(alb, vec3(0.3333)));
@@ -5878,8 +8057,12 @@ const lit_fs_car_light =
     \\#endif
     \\    float crease = clamp(tint.a * 1.3333 - 0.3333, 0.0, 1.0);
     \\    float open = mix(1.0, crease * mk.b, 0.92);
+    \\#ifdef WHEEL_BATCH
+    \\    const float ground = 0.0;
+    \\#else
     \\    float lift = dot(worldPos - matModel[3].xyz, normalize(matModel[1].xyz));
     \\    float ground = (1.0 - onWheel) * smoothstep(0.62, 0.05, lift);
+    \\#endif
     \\    float occ = open * skyVis(n) * (1.0 - 0.45 * ground);
     \\    float nv = max(dot(n, v), 0.001);
     \\    float nvg = max(dot(g, v), 0.001);
@@ -5956,7 +8139,7 @@ const lit_fs_car_light =
     \\        finalColor = vec4(smoked, 0.99);
     \\        return;
     \\    }
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    float glass = 1.0 - step(0.98, colDiffuse.a);
     \\    float paint = 1.0 - smoothstep(0.16, 0.3, mk.r);
     \\    base *= mix(1.0, carTune.z, glass);
@@ -6028,7 +8211,7 @@ const lit_fs_car_light =
     \\}
 ;
 
-const classic_car_head =
+const classic_car_head = @import("livery.zig").shader ++
     \\uniform sampler2D texture1;
     \\uniform sampler2D texture2;
     \\#ifdef WHEEL_BATCH
@@ -6134,7 +8317,7 @@ const classic_car_light =
     \\        return;
     \\    }
     \\    vec3 mk = texture(texture1, maskUv).rgb;
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    float gloss = (1.0 - mk.r) * (1.0 - mk.r);
     \\    float ndl = max(dot(n, sunDir), 0.0);
     \\#ifdef CAR_WORLD_SHADOWS
@@ -6189,7 +8372,7 @@ const classic_car_light =
     \\    float shade = carShadow(worldPos);
     \\#endif
     \\    float direct = ndl * shade;
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    vec3 alb = toLinear(base);
     \\    float onWheel = step(1.5, carShine.w);
     \\    float carFlake = carShine.w - 2.0 * onWheel;
@@ -6314,7 +8497,7 @@ const classic_car_light =
     \\        finalColor = vec4(smoked, 0.99);
     \\        return;
     \\    }
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv);
     \\    float glass = 1.0 - step(0.98, colDiffuse.a);
     \\    float paint = 1.0 - smoothstep(0.16, 0.3, mk.r);
     \\    base *= mix(1.0, carTune.z, glass);
@@ -6485,6 +8668,10 @@ const sky_body =
     \\#ifdef FLAT_PHOTO_SKY
     \\        vec3 sky = gradeMapped(ph);
     \\#else
+    \\#ifndef GL_ES
+    \\        float bright = dot(ph, vec3(0.2126, 0.7152, 0.0722));
+    \\        ph *= 1.0 - 0.42 * max(bright - 0.46, 0.0) / max(bright, 0.01);
+    \\#endif
     \\        vec3 sky = postFx <= 0.5 && exposure >= 0.01 ? gradeMapped(ph) : grade(panoramaRadiance(ph));
     \\#endif
     \\        sky = mix(sky, hazeCol, (1.0 - smoothstep(-0.01, 0.075, d.y)) * step(1.5, skyMode));
@@ -6656,6 +8843,7 @@ fn carMap(dir: []const u8, name: []const u8, part: []const u8, kind: []const u8)
 }
 
 const CarShader = struct {
+    wrap: c_int = -1,
     shader: rl.Shader,
     locs: Locs,
     sky: c_int,
@@ -6697,14 +8885,15 @@ fn paintFragment(comptime family: usize, comptime classic: bool) [:0]const u8 {
 const wheel_offset = 8;
 const classic_offset = if (assets.mobile) 2 * wheel_offset else 1;
 const car_program_count = 2 * classic_offset;
-const wheel_vs = "#version 330\n#define WHEEL_BATCH" ++ lit_rigid_vs["#version 330".len..];
+const car_vs = "#version 330\nout highp vec3 wrapPoint;\n" ++ replaceAll(lit_rigid_vs["#version 330".len..], "void main() {", "void main() {\n    wrapPoint = vertexPosition;") ++ "\n";
+const wheel_vs = "#version 330\n#define WHEEL_BATCH" ++ car_vs["#version 330".len..];
 
 fn carProgram(comptime fragment: [:0]const u8, wheels: bool, mode: SceneryMode) rl.Shader {
     if (assets.mobile and wheels) {
         const wheel_fs = "#version 330\n#define WHEEL_BATCH" ++ fragment["#version 330".len..];
         return sceneShader(wheel_vs, wheel_fs, mode);
     }
-    return sceneShader(lit_rigid_vs, fragment, mode);
+    return sceneShader(car_vs, fragment, mode);
 }
 pub var race_car_paint = assets.mobile;
 
@@ -6838,6 +9027,7 @@ const ActorProgram = struct {
     mean: c_int,
     tinted: c_int,
     ready: bool = false,
+    burst: [2][3]f32 = @splat(@splat(0)),
 
     fn init(comptime fragment: [:0]const u8, mode: SceneryMode) ?ActorProgram {
         const sh = sceneShader(actor_vs, fragment, mode);
@@ -7010,6 +9200,8 @@ const Locs = struct {
     rough_env: c_int,
     env_desat: c_int,
     map_grade: c_int,
+    graded_ready: c_int,
+    wall_grain: c_int,
     road_gloss: c_int,
     aerial: c_int,
     has_normal_map: c_int,
@@ -7028,6 +9220,7 @@ const Locs = struct {
     terrain_pave: c_int,
     terrain_even: c_int,
     road_motion: c_int,
+    road_anchor: c_int,
     terrain_scree: c_int,
     mat_on: c_int,
     mat_id: c_int,
@@ -7042,6 +9235,7 @@ fn locsFor(sh: rl.Shader) Locs {
             .{ "envMap", env_slot },
             .{ "specVolume", env_slot },
             .{ "displayLut", cloud_slot },
+            .{ "gradedLut", cloud_slot },
             .{ "shadowMap", shadow_slot },
             .{ "groundLit", ground_lit_slot },
             .{ "groundCode", ground_code_slot },
@@ -7051,6 +9245,7 @@ fn locsFor(sh: rl.Shader) Locs {
             .{ "groundMap", ground_map_slot },
             .{ "aoMap", ground_map_slot },
             .{ "matLib", matlib_slot },
+            .{ "streakLib", streak_slot },
             .{ "frontierBank", part_slot },
             .{ "terrainLib", terrain_slot },
             .{ "mtex3", layer_slot },
@@ -7059,6 +9254,15 @@ fn locsFor(sh: rl.Shader) Locs {
             const unit: c_int = binding[1];
 
             if (location >= 0) rlgl.rlSetUniform(location, &unit, rl.SHADER_UNIFORM_INT, 1);
+        }
+
+        if (!assets.mobile and !strain.weak) {
+            for (snowbake.names, 0..) |name, i| {
+                const location = rl.GetShaderLocation(sh, name);
+                const unit = snowbake.first_unit + @as(c_int, @intCast(i));
+
+                if (location >= 0) rlgl.rlSetUniform(location, &unit, rl.SHADER_UNIFORM_INT, 1);
+            }
         }
 
         const normal = rl.GetShaderLocation(sh, "normalMap");
@@ -7120,6 +9324,8 @@ fn locsFor(sh: rl.Shader) Locs {
         .rough_env = rl.GetShaderLocation(sh, "roughEnv"),
         .env_desat = rl.GetShaderLocation(sh, "envDesat"),
         .map_grade = rl.GetShaderLocation(sh, "mapGrade"),
+        .graded_ready = if (assets.mobile) -1 else rl.GetShaderLocation(sh, "gradedReady"),
+        .wall_grain = rl.GetShaderLocation(sh, "wallGrain"),
         .road_gloss = rl.GetShaderLocation(sh, "roadGloss"),
         .aerial = rl.GetShaderLocation(sh, "aerial"),
         .has_normal_map = rl.GetShaderLocation(sh, "hasNormalMap"),
@@ -7138,6 +9344,7 @@ fn locsFor(sh: rl.Shader) Locs {
         .terrain_pave = rl.GetShaderLocation(sh, "terrainPave"),
         .terrain_even = rl.GetShaderLocation(sh, "terrainEven"),
         .road_motion = rl.GetShaderLocation(sh, "roadMotion"),
+        .road_anchor = rl.GetShaderLocation(sh, "roadAnchor"),
         .terrain_scree = rl.GetShaderLocation(sh, "terrainScree"),
         .mat_on = rl.GetShaderLocation(sh, "matOn"),
         .mat_id = rl.GetShaderLocation(sh, "matId"),
@@ -7169,6 +9376,7 @@ const SkyLocs = struct {
 
 const skycache = @import("skycache.zig");
 const aurora = @import("aurora.zig");
+const peaks = @import("peaks.zig");
 var cached_sky_programs: ?skycache.Programs = null;
 var force_cached_photo: ?bool = null;
 var tried_cached_photo = false;
@@ -7250,7 +9458,7 @@ const photo = struct {
 
         var sub: [96]u8 = undefined;
         var buf: [512]u8 = undefined;
-        const rel = std.fmt.bufPrint(&sub, "sky/{s}.{s}", .{ file, if (assets.mobile) "etc" else "jpg" }) catch return;
+        const rel = if (peaks.skyFile(file)) |own| std.fmt.bufPrint(&sub, "{s}.jpg", .{own}) catch return else std.fmt.bufPrint(&sub, "sky/{s}.{s}", .{ file, if (assets.mobile) "etc" else "jpg" }) catch return;
         const path = assets.file(&buf, rel);
 
         if (assets.mobile) {
@@ -7408,9 +9616,9 @@ pub const PreviewPaint = struct {
 
     pub fn init(mesh_normals: bool) PreviewPaint {
         const sh = if (mesh_normals)
-            fastShader(lit_rigid_vs, "#version 330\n#define CAR_MESH_NORMALS" ++ lit_fs_car_lab["#version 330".len..])
+            fastShader(car_vs, "#version 330\n#define CAR_MESH_NORMALS" ++ lit_fs_car_lab["#version 330".len..])
         else
-            fastShader(lit_rigid_vs, lit_fs_car_lab);
+            fastShader(car_vs, lit_fs_car_lab);
         // Garage lighting has no world sky or rain to populate this uniform.
         const clear_sky = [4]f32{ 1, 1, 1, 0 };
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "skyResponse"), &clear_sky, rl.SHADER_UNIFORM_VEC4);
@@ -7461,6 +9669,18 @@ pub const Phase = enum { shadow, main };
 pub fn viewProjectionGl() rlgl.Matrix {
     return asMat(rlgl.Matrix, rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixModelview()), asMat(rm.Matrix, rlgl.rlGetMatrixProjection())));
 }
+
+pub fn eyeProjection(eye: Vec3) [16]f32 {
+    var m = viewProjectionGl();
+
+    m.m12 += m.m0 * eye.x + m.m4 * eye.y + m.m8 * eye.z;
+    m.m13 += m.m1 * eye.x + m.m5 * eye.y + m.m9 * eye.z;
+    m.m14 += m.m2 * eye.x + m.m6 * eye.y + m.m10 * eye.z;
+    m.m15 += m.m3 * eye.x + m.m7 * eye.y + m.m11 * eye.z;
+
+    return flatMatrix(asMat(rl.Matrix, m));
+}
+
 pub var clock: ?f32 = null;
 pub var sky_rate: f32 = 1;
 pub var sway_boost: f32 = 1;
@@ -8104,6 +10324,33 @@ const DisplayVolume = struct {
     const size = 128;
     values: *const [size]f32,
     data: []u32,
+    grade: [4]f32,
+
+    const V = @Vector(3, f32);
+
+    fn mix(a: V, b: V, t: f32) V {
+        return a + (b - a) * @as(V, @splat(t));
+    }
+
+    fn encode(rgb: V, g: [4]f32) u32 {
+        const luma = V{ 0.2126, 0.7152, 0.0722 };
+        const zero: V = @splat(0);
+        const one: V = @splat(1);
+        var c = @min(@max(mix(@splat(@reduce(.Add, rgb * luma)), rgb, g[1]), zero), one);
+
+        c = mix(c, c * c * (@as(V, @splat(3)) - c - c), g[0]);
+        c = @max(c - @as(V, @splat(g[2])), zero) / @as(V, @splat(1 - g[2]));
+
+        const high = @reduce(.Max, c);
+        const vivid = (high - @reduce(.Min, c)) / (high + 0.02);
+        const s = std.math.clamp((c[0] - c[2] + 0.02) / 0.18, 0, 1);
+
+        c = mix(c, @splat(@reduce(.Add, c * luma)), @max(vivid - 0.4, 0) / @max(vivid, 0.01) * s * s * (3 - 2 * s) * g[3]);
+
+        const e = @min(@max(c, zero), one) * @as(V, @splat(1023)) + @as(V, @splat(0.5));
+
+        return @as(u32, @intFromFloat(e[0])) | (@as(u32, @intFromFloat(e[1])) << 10) | (@as(u32, @intFromFloat(e[2])) << 20);
+    }
 
     fn fill(volume: *DisplayVolume, index: usize) void {
         const high = size - 1 - index;
@@ -8119,14 +10366,14 @@ const DisplayVolume = struct {
             const top = 1 - 0.0576 / (peak - 0.52);
             const weight = 1 / (1 + display_desat * (peak - top));
 
-            var encoded: [size]u32 = undefined;
+            var encoded: [size]if (assets.mobile) u32 else f32 = undefined;
             for (low..high + 1) |mid| {
                 const value = volume.values[mid];
                 const c = (value * (1 + ko * ih) - (off + ko)) * (top / peak);
                 const mapped = std.math.clamp(top + (c - top) * weight, 0, 1);
                 const display = std.math.pow(f32, mapped, 0.4545);
 
-                encoded[mid] = @intFromFloat(display * 1023 + 0.5);
+                encoded[mid] = if (assets.mobile) @intFromFloat(display * 1023 + 0.5) else display;
             }
             for (low..high + 1) |mid| {
                 const indices = [3]usize{ low, mid, high };
@@ -8134,14 +10381,37 @@ const DisplayVolume = struct {
                     const r = indices[order[0]];
                     const g = indices[order[1]];
                     const b = indices[order[2]];
-                    volume.data[(b * size + g) * size + r] = encoded[r] | (encoded[g] << 10) | (encoded[b] << 20);
+                    volume.data[(b * size + g) * size + r] = if (assets.mobile)
+                        encoded[r] | (encoded[g] << 10) | (encoded[b] << 20)
+                    else
+                        encode(.{ encoded[r], encoded[g], encoded[b] }, volume.grade);
                 }
             }
         }
     }
 };
 
-fn makeDisplayLut() c_uint {
+var graded_for: ?[4]f32 = null;
+
+pub fn prepareGrade() void {
+    if (assets.mobile or tone_desat != display_desat or std.c.getenv("DF_DESAT") != null) return;
+
+    const grade = mapGrade(shared.terrain.current);
+
+    if (graded_for) |g| if (std.mem.eql(f32, &g, &grade)) return;
+    if (display_lut != 0) rlgl.rlUnloadTexture(display_lut);
+    display_lut = 0;
+    graded_for = null;
+
+    for (grade) |v| if (!std.math.isFinite(v)) return;
+    if (grade[2] >= 1) return;
+
+    display_lut = makeDisplayLut(grade);
+    glBindTexture(gl_texture_3d, 0);
+    if (display_lut != 0) graded_for = grade;
+}
+
+fn makeDisplayLut(grade: [4]f32) c_uint {
     const side = DisplayVolume.size;
     // Cache toDisplay(toneLinear(rgb, 0.85)) once. The rational grid
     // concentrates precision in dark colors. The shader applies the inverse
@@ -8153,7 +10423,7 @@ fn makeDisplayLut() c_uint {
         const t = @as(f32, @floatFromInt(i)) / (side - 1);
         v.* = if (i == side - 1) 65504 else 4 * t * t / (1 - t * t);
     }
-    var volume = DisplayVolume{ .values = &values, .data = data };
+    var volume = DisplayVolume{ .values = &values, .data = data, .grade = grade };
     jobs.each(side, &volume, DisplayVolume.fill);
     var id: c_uint = 0;
     _ = glGetError(); // Only an error during this upload should select the fallback.
@@ -8237,7 +10507,7 @@ fn flatMatrix(m: rl.Matrix) [16]f32 {
 // alpha against a cleared display would darken those pixels a second time.
 pub fn combatMap() bool {
     return switch (shared.terrain.current) {
-        .alpine, .construction, .desert, .forest, .islands, .japan => true,
+        .alpine, .construction, .desert, .forest, .islands, .japan, .neon => true,
         else => bigground.active(),
     };
 }
@@ -8521,16 +10791,23 @@ pub const Renderer = struct {
     flora: bool = false,
     flora_card: ?[4]f32 = null,
     flora_blade: bool = false,
+    blade_pick: [4]f32 = @splat(0),
+    blade_keep: [4]f32 = @splat(1),
+    blade_look: [4]f32 = @splat(1),
+    blade_tone: [3]f32 = @splat(1),
     flora_lay: f32 = 0,
+    flora_zoom: f32 = 1,
     world_params: ?LightingParams = null,
     inst_lighting: ?InstanceLighting = null,
     veil: ?Veil = null,
     prop_bound: [prop_program_count]?[inst_names.len]f32 = @splat(null),
     surface: ?Surface = null,
     gun_mr: bool = false,
+    forged_metal: bool = false,
     drawing_viewmodel: bool = false,
 
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
+    actor_burst: [2][3]f32 = @splat(@splat(0)),
     car_look_bound: [car_program_count]?[5]f32 = @splat(null),
     lit_solid: rl.Shader,
     solid_locs: Locs,
@@ -8569,6 +10846,7 @@ pub const Renderer = struct {
     car_on: bool = false,
     inst_locs: Locs,
     inst_sediment: bool = false,
+    surface_fine: bool = true,
     sky: rl.Shader,
     lit_material: rl.Material,
     depth_material: rl.Material,
@@ -8642,9 +10920,12 @@ pub const Renderer = struct {
     light_vp: rl.Matrix = .{},
     phase: Phase = .main,
     skip: bool = false,
+    here: ?[9][3]f32 = null,
+    here_at: Vec3 = .{},
     keep_color: bool = false,
     stage: ?Stage = null,
     fill_gain: f32 = 1,
+    rim_gain: f32 = 0.28,
     world_batch: WorldBatch = .{},
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
@@ -8787,6 +11068,7 @@ pub const Renderer = struct {
 
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
+            .surface_fine = !strain.plain,
             .frontier_bake_on = frontier_bake_on,
             .lit_inst_cut = lit_inst_cut,
             .prepass_inst = prepass_inst,
@@ -8991,6 +11273,7 @@ pub const Renderer = struct {
         r.rain_film = .{};
         r.lamps.release();
         aurora.release();
+        if (!assets.mobile) peaks.release();
         if (r.night_field.id != 0) rl.UnloadTexture(r.night_field);
         r.night_field = .{};
     }
@@ -9002,8 +11285,9 @@ pub const Renderer = struct {
         // The clear panorama has only a handful of clouds at the horizon.
         // Preserve the existing cloud banks in the other daytime photographs.
         r.day_clouds = if (id == .midday and std.mem.eql(u8, skyName(), "alpine_day")) r.environment.clouds else 0;
+        neoncity.mood = id;
         r.releaseEnvironment();
-        r.night_field = loadNightField(id);
+        r.night_field = loadNightField(r.environment.id);
         if (r.environment.curtain > 0) aurora.load();
         if (id == .galaxy and r.night_field.id == 0)
             r.environment = mapEnvironment(shared.terrain.current, .moonlight);
@@ -9050,7 +11334,7 @@ pub const Renderer = struct {
         var lighting = r.environment.*;
         // Keep the circuit sunset aligned with the track. Rotating its
         // shadow frustum pulls extra rows of roadside trees into the pass.
-        if (id == .golden_hour and !combatMap()) {
+        if (id == .golden_hour and !combatMap() and shared.terrain.current != .neon_race) {
             lighting.angle = -0.22;
             lighting.azimuth = 0;
         }
@@ -9072,6 +11356,14 @@ pub const Renderer = struct {
         r.ground_fill = light.ground;
         r.fog_color = light.horizon;
         r.zenith = light.zenith;
+        if (shared.terrain.current == .forest_race and id == .rainy) {
+            // Keep the braking zone clear. Low cloud fills the hollows
+            // between the pine stands, thinning rapidly above the valley.
+            r.fog = 0.0076;
+            r.fog_start = 16;
+            r.fog_color = .{ 0.665, 0.700, 0.715 };
+        }
+        if (!assets.mobile) peaks.load(r);
     }
 
     pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3, casters: ?[]const Vec3) void {
@@ -9501,7 +11793,7 @@ pub const Renderer = struct {
         // The clear basin uses the colour of the distant mesas below the
         // panorama. Its fog and aerial terms remain zero.
         const photo_haze = if (photo.sky) |s| s.haze else null;
-        r.haze_color = if (r.environment.id != .midday) r.fog_color else if (photo_haze) |haze| haze else if (shared.terrain.current == .desert_race) .{ 0.565, 0.545, 0.535 } else hazeColor(r, cam);
+        r.haze_color = if (r.environment.id != .midday) r.fog_color else if (photo_haze) |haze| haze else if (shared.terrain.current == .desert_race) .{ 0.596, 0.594, 0.593 } else hazeColor(r, cam);
 
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else r.env.id);
@@ -9509,7 +11801,7 @@ pub const Renderer = struct {
         // Texture creation unbinds GL_TEXTURE_2D on the active unit.
         // Keep the panorama bound for the very first cubemap bake.
         rlgl.rlActiveTextureSlot(cloud_slot);
-        if (assets.mobile and display_lut != 0) glBindTexture(gl_texture_3d, display_lut);
+        if (display_lut != 0) glBindTexture(gl_texture_3d, display_lut);
         if (cloud_tex == 0) cloud_tex = makeClouds();
 
         rlgl.rlEnableTexture(if (r.environment.id == .midday and photo.tex.id != 0 and r.day_clouds == 0) photo.tex.id else cloud_tex);
@@ -9519,6 +11811,10 @@ pub const Renderer = struct {
         rlgl.rlActiveTextureSlot(matlib_slot);
         glBindTexture(0x8C1A, matlib_tex);
         if (shared.terrain.current == .desert_race and r.ground_xf[2] > 0) uploadFrontierHeights();
+        if (!assets.mobile) {
+            rlgl.rlActiveTextureSlot(streak_slot);
+            glBindTexture(0x0DE1, materials.streak(if (shared.terrain.current == .desert_race) .chipseal else .asphalt));
+        }
         if (r.frontier_bank.id != 0) {
             rlgl.rlActiveTextureSlot(part_slot);
             rlgl.rlEnableTexture(r.frontier_bank.id);
@@ -9594,7 +11890,7 @@ pub const Renderer = struct {
         const open_wet = openTerrain(wet);
 
         for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
-            if (!(k == open_sea and bigground.active()) and !(k == molten and lava.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail) continue;
+            if (!(k == open_sea and (bigground.active() or deepwater.on())) and !(k == molten and lava.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail) continue;
 
             r.setLit(sh, l, view, sun, texel, &lighting);
             litUniform(l.detail, &terrain_detail, rl.SHADER_UNIFORM_FLOAT);
@@ -9606,6 +11902,8 @@ pub const Renderer = struct {
         r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, &lighting);
         r.setLit(r.lit_inst_eq, r.eq_locs, view, sun, texel, &lighting);
         r.inst_lighting = .{ .view = view, .sun = sun, .texel = texel, .params = lighting };
+        r.here = null;
+        r.standAt(.{ .x = view[0], .y = view[1], .z = view[2] });
         r.relightActors(1);
         r.setSurface(.{});
 
@@ -9619,7 +11917,9 @@ pub const Renderer = struct {
         const soft = if (day_sky) |s| s.haze != null else false;
         const sky_mode: f32 = if (r.environment.id != .midday) -1 else if (photo.tex.id == 0) 0 else if (r.clear_horizon and !soft and shared.terrain.current != .alpine) 1 else 2;
         const island_noon = r.environment.id == .midday and shared.terrain.current == .islands;
-        const sky_tint = if (day_sky) |s| s.tint orelse r.grade_tint else if (island_noon) islands_sky_tint else r.grade_tint;
+        const bright_isle = r.environment.id == .midday and shared.terrain.current == .battle_island;
+        const sky_tint: [3]f32 = if (bright_isle) .{ 0.98, 1.06, 0.99 } else if (day_sky) |s| s.tint orelse r.grade_tint else if (island_noon) islands_sky_tint else if (shared.terrain.current == .battle_volcano and r.environment.id == .midday) .{ 0.80, 0.93, 1.02 } else r.grade_tint;
+        const sky_sat: f32 = if (bright_isle) 1.02 else r.grade_sat;
         const photo_yaw = photo.yaw(r.sun_dir);
         const prism_on: f32 = if (shared.terrain.current == .prism) 1 else 0;
 
@@ -9651,7 +11951,7 @@ pub const Renderer = struct {
                         const params = skycache.Params{
                             .photo = photo.tex.id,
                             .tint = sky_tint,
-                            .saturation = r.grade_sat,
+                            .saturation = sky_sat,
                             .clouds = r.day_clouds,
                             .bake_yaw = if (r.day_clouds > 0) photo_yaw else 0,
                         };
@@ -9668,7 +11968,7 @@ pub const Renderer = struct {
                     litUniform(sky.mode, &sky_mode, rl.SHADER_UNIFORM_FLOAT);
                     litUniform(sky.haze, &r.haze_color, rl.SHADER_UNIFORM_VEC3);
                     litUniform(sky.tint, &sky_tint, rl.SHADER_UNIFORM_VEC3);
-                    litUniform(sky.saturation, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
+                    litUniform(sky.saturation, &sky_sat, rl.SHADER_UNIFORM_FLOAT);
                     return;
                 }
             }
@@ -9681,7 +11981,7 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.sky, r.sky_locs.env_scale, &r.env_scale, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.exposure, &r.exposure, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.grade_tint, &sky_tint, rl.SHADER_UNIFORM_VEC3);
-        rl.SetShaderValue(r.sky, r.sky_locs.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.sky, r.sky_locs.grade_sat, &sky_sat, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.sun_dir, &sun, rl.SHADER_UNIFORM_VEC3);
         const p = r.environment;
         const weather = [4]f32{ if (sky_mode < 0) p.clouds else r.day_clouds, p.night, p.curtain, p.rain };
@@ -10064,7 +12364,9 @@ pub const Renderer = struct {
         litUniform(l.exposure, &r.exposure, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
-        const aerial: [4]f32 = if (battlesea.murk) |m| m.aerial else if (r.aerial[3] > 0.5 or depth[2] == 0) r.aerial else .{ view[1] - 4, 0.025, depth[2], 1 };
+        const aerial: [4]f32 = if (battlesea.murk) |m| m.aerial else if (shared.terrain.current == .forest_race and r.environment.id == .rainy)
+            .{ view[1] - 2, 0.040, 0.028, 1 }
+        else if (r.aerial[3] > 0.5 or depth[2] == 0) r.aerial else .{ view[1] - 4, 0.025, depth[2], 1 };
 
         litUniform(l.aerial, &aerial, rl.SHADER_UNIFORM_VEC4);
 
@@ -10091,6 +12393,12 @@ pub const Renderer = struct {
         litUniform(l.rough_env, &rough_env, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.env_desat, &env_desat, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.map_grade, &lighting.grade, rl.SHADER_UNIFORM_VEC4);
+        if (!assets.mobile and l.graded_ready >= 0) {
+            const ready: c_int = @intFromBool(display_lut != 0 and graded_for != null and std.mem.eql(f32, &graded_for.?, &lighting.grade));
+            litUniform(l.graded_ready, &ready, rl.SHADER_UNIFORM_INT);
+        }
+        const grain = wallGrain(shared.terrain.current);
+        litUniform(l.wall_grain, &grain, rl.SHADER_UNIFORM_VEC3);
         const gloss: f32 = 0;
         litUniform(l.road_gloss, &gloss, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.pbr_view, &pbr_view, rl.SHADER_UNIFORM_INT);
@@ -10123,6 +12431,7 @@ pub const Renderer = struct {
 
         litUniform(l.post, &post_on, rl.SHADER_UNIFORM_FLOAT);
         litUniform(l.road_motion, &road_run, rl.SHADER_UNIFORM_VEC2);
+        litUniform(l.road_anchor, &road_anchor, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.fog_color, if (battlesea.air(r.environment.id)) |c| c else if (hazy or photo.sky != null) &r.haze_color else &r.fog_color, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.detail, &no_detail, rl.SHADER_UNIFORM_FLOAT);
 
@@ -10376,6 +12685,45 @@ pub const Renderer = struct {
         return true;
     }
 
+    pub fn refine(r: *Renderer) void {
+        const fine = !strain.plain;
+
+        if (assets.mobile or r.surface_fine == fine) return;
+
+        const old = &tuned_sets[@intFromBool(r.surface_fine)];
+        const new = &tuned_sets[@intFromBool(fine)];
+
+        if (old[0] == null) old.* = .{
+            .{ .shader = r.lit_inst, .locs = r.inst_locs, .inst = instProgram(r.lit_inst).locs },
+            .{ .shader = r.lit_inst_cut, .locs = r.cut_locs, .inst = r.cut_inst_locs },
+            .{ .shader = r.lit_inst_eq, .locs = r.eq_locs, .inst = r.eq_inst_locs },
+            .{ .shader = r.scenery.prop_programs[0].shader, .locs = r.scenery.prop_locs[0], .inst = r.scenery.prop_programs[0].locs },
+        };
+
+        for (new, 0..) |*slot, k| {
+            if (slot.* == null) slot.* = Tuned.make(k);
+        }
+
+        r.lit_inst = new[0].?.shader;
+        r.inst_locs = new[0].?.locs;
+        r.lit_inst_cut = new[1].?.shader;
+        r.cut_locs = new[1].?.locs;
+        r.cut_inst_locs = new[1].?.inst;
+        r.lit_inst_eq = new[2].?.shader;
+        r.eq_locs = new[2].?.locs;
+        r.eq_inst_locs = new[2].?.inst;
+        r.scenery.prop_programs[0] = .{ .shader = new[3].?.shader, .locs = new[3].?.inst };
+        r.scenery.prop_locs[0] = new[3].?.locs;
+
+        r.inst_sent = @splat(null);
+        r.inst_sediment = false;
+        r.surface_fine = fine;
+        r.surface = null;
+        r.terrain_uniforms_bound = false;
+        sway_loc = -2;
+        layered_loc = -2;
+    }
+
     pub fn useMapPrograms(r: *Renderer, on: bool) void {
         r.solid_material.maps[ground_lit_slot].texture = .{};
         r.useSolid(r.solid_generic);
@@ -10424,7 +12772,7 @@ pub const Renderer = struct {
         const film: []const u8 = if (r.rain_film.id != 0) "#define RAIN_FILM 1\n" else "";
         r.solid_material.maps[ground_lit_slot].texture = r.rain_film;
         var film_buf: [832]u8 = undefined;
-        const highway = if (assets.mobile and shared.terrain.current == .desert_race) "#define FRONTIER_HIGHWAY\n" else "";
+        const highway = if (shared.terrain.current == .neon_race) "#define NEON_ROAD\n" else if (assets.mobile and shared.terrain.current == .desert_race) "#define FRONTIER_HIGHWAY\n" else if (!assets.mobile and shared.terrain.current == .forest_race) "#define FOREST_GRANITE\n" else "";
         const fixed = std.fmt.bufPrint(&film_buf, "{s}{s}{s}{s}{s}", .{ film, highway, if (bigground.active()) "#define INDOOR_FLAG\n" else "", if (if (shared.maps.battle.current()) |b| b.look.panes else false) "#define WARM_PANES\n" else "", defines }) catch unreachable;
         var solid_buf: [4096]u8 = undefined;
         const water = waterColor(shared.terrain.current, r.environment.id);
@@ -10436,8 +12784,13 @@ pub const Renderer = struct {
             std.fmt.bufPrint(&solid_buf, "{s}{s}", .{ fixed, water }) catch unreachable;
         r.useSolid(mapShader(lit_rigid_vs, lit_fs_opaque, solid_flags));
         if (bigground.active()) {
-            r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_open_sea, solid_flags));
+            if (!deepwater.on()) r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_open_sea, solid_flags));
             if (!assets.mobile and !strain.weak) r.loadTierFade(solid_flags);
+        }
+        if (deepwater.on()) {
+            var deep_buf: [4096]u8 = undefined;
+
+            r.useTerrain(open_sea, mapShader(lit_rigid_vs, lit_fs_deep_sea, std.fmt.bufPrint(&deep_buf, "{s}{s}#define WATER_PLACE {d}\n#define WATER_DULL {d:.2}\n", .{ fixed, water, deepwater.place(), deepwater.dull(r.environment.id) }) catch unreachable));
         }
         if (lava.active()) r.useTerrain(molten, if (assets.mobile) mapShader(lit_rigid_vs, lit_fs_molten, solid_flags) else mapShader(crust_vs, lit_fs_crust, solid_flags));
 
@@ -10462,7 +12815,7 @@ pub const Renderer = struct {
             }
         }
 
-        if (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race) {
+        if (shared.terrain.current == .desert_race or shared.terrain.current == .forest_race or shared.terrain.current == .neon_race) {
             const generate = std.c.getenv("DF_GROUNDGEN") != null;
             // The asphalt and lane markings have a separate surface draw.
             // Keep fog, gravel, material detail and both shadow comparisons.
@@ -10493,7 +12846,12 @@ pub const Renderer = struct {
             const lightmap_ok = sh.id != 0 and (runtime or lightmap != null);
 
             if (lightmap != null and !lightmap_ok) rl.UnloadTexture(lightmap.?);
-            if (sh.id == 0 and !generate and (assets.mobile or std.c.getenv("DF_LITFILE") != null)) sh = mapShader(lit_rigid_vs, lit_fs_race_surface, fixed);
+            const soft_road = soft and !assets.mobile;
+            if (sh.id == 0 and !generate and (assets.mobile or strain.weak or std.c.getenv("DF_LITFILE") != null)) {
+                var plain_buf: [896]u8 = undefined;
+                const plain_flags = std.fmt.bufPrint(&plain_buf, "{s}{s}", .{ fixed, if (soft_road) "#define SOFT_STATIC\n" else "" }) catch unreachable;
+                sh = mapShader(lit_rigid_vs, lit_fs_race_surface, plain_flags);
+            }
             if (sh.id != 0) {
                 attachSky(sh);
                 if (lightmap_ok) {
@@ -10507,7 +12865,7 @@ pub const Renderer = struct {
                     }
                     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "roadSky"), &fill, rl.SHADER_UNIFORM_VEC3);
                 }
-                r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .lightmap = if (lightmap_ok) lightmap orelse .{} else .{}, .baking = generate, .runtime = runtime and lightmap_ok };
+                r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .soft = soft_road and !lightmap_ok and !generate, .lightmap = if (lightmap_ok) lightmap orelse .{} else .{}, .baking = generate, .runtime = runtime and lightmap_ok };
             }
         }
 
@@ -10547,7 +12905,7 @@ pub const Renderer = struct {
                 // Only midday can load a separate classifier or expanded chroma.
                 if (r.environment.id != .midday or bigground.active()) (if (bigground.active()) (if (lava.active()) "#define RUNTIME_GROUND\n#define BIG_GROUND\n#define CLIFF_ROCK\n" else "#define RUNTIME_GROUND\n#define BIG_GROUND\n") else "#define RUNTIME_GROUND\n") else "",
                 if (terrainlib.even[1] <= 0) "#define BAKED_NO_PEBBLES\n" else "",
-                if (shared.terrain.current == .desert) "#define NO_PAVEMENT\n#define STRATA\n" else if (terrainlib.normal[2] >= 1) "#define NO_PAVEMENT\n" else if (shared.terrain.current == .japan) "#define CITY_ROAD\n" else "",
+                if (shared.terrain.current == .desert) "#define NO_PAVEMENT\n#define STRATA\n" else if (terrainlib.normal[2] >= 1) "#define NO_PAVEMENT\n" else if (shared.terrain.current == .japan) "#define CITY_ROAD\n" else if (shared.terrain.current == .battle_island) "#define CLEAN_ROAD\n" else "",
                 if (frayedGround() and (@import("walkcam.zig").setting("DF_GROUNDFRAY", "debug.df.groundfray") orelse 1) > 0) "#define GROUND_FRAY\n" else if (shared.terrain.current == .alpine) "#define SNOW_GROUND\n" else "",
                 if (groundbake.warmth() > 0) "#define WARM_CHROMA\n" else "",
             }) catch unreachable;
@@ -10782,6 +13140,20 @@ pub const Renderer = struct {
         glEnable(0x809E);
     }
 
+    pub fn testBlade(r: *Renderer, dir: []const u8) void {
+        var a: [512]u8 = undefined;
+        var b: [512]u8 = undefined;
+        const v = std.fmt.bufPrintSentinel(&a, "{s}/grass.vs", .{dir}, 0) catch return;
+        const f = std.fmt.bufPrintSentinel(&b, "{s}/grass.fs", .{dir}, 0) catch return;
+        const sh = rl.LoadShader(v, f);
+
+        if (sh.id == rlgl.rlGetShaderIdDefault()) return;
+
+        r.scenery.leaf_programs[4] = instProgram(sh);
+        r.scenery.leaf_locs[4] = locsFor(r.scenery.leaf_programs[4].shader);
+        r.leaf_bound[4] = null;
+    }
+
     pub fn floraOff(r: *Renderer) void {
         r.flora = false;
         r.flora_card = null;
@@ -10809,7 +13181,19 @@ pub const Renderer = struct {
         for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
         cache.* = v;
 
+        if (r.flora_blade) {
+            litUniform(rl.GetShaderLocation(sh, "bladePick"), &r.blade_pick, rl.SHADER_UNIFORM_VEC4);
+            litUniform(rl.GetShaderLocation(sh, "bladeKeep"), &r.blade_keep, rl.SHADER_UNIFORM_VEC4);
+            litUniform(rl.GetShaderLocation(sh, "bladeLook"), &r.blade_look, rl.SHADER_UNIFORM_VEC4);
+            litUniform(rl.GetShaderLocation(sh, "bladeTone"), &r.blade_tone, rl.SHADER_UNIFORM_VEC3);
+
+            return sh;
+        }
+
+        const near = 1 / r.flora_zoom;
+
         litUniform(rl.GetShaderLocation(sh, "floraLay"), &r.flora_lay, rl.SHADER_UNIFORM_FLOAT);
+        litUniform(rl.GetShaderLocation(sh, "floraZoom"), &near, rl.SHADER_UNIFORM_FLOAT);
 
         if (r.flora_card) |span| {
             const frames: f32 = 8;
@@ -11260,6 +13644,7 @@ pub const Renderer = struct {
 
         r.ground_color = color;
         r.ground_code = code;
+        r.blade_pick = pick;
         if (!assets.mobile and color.id != 0) rl.SetTextureFilter(color, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
         if (terrainlib.even[3] > 0.5) {
             for ([_]usize{ frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
@@ -11278,9 +13663,11 @@ pub const Renderer = struct {
         }
 
         r.ground_bake = .baked;
+        if (shared.terrain.current == .alpine and !assets.mobile and !strain.weak and color.id != 0) snowbake.make(color.id, r.ground_xf, r.sun_light) else snowbake.drop();
     }
 
     pub fn dropGround(r: *Renderer) void {
+        if (!assets.mobile) snowbake.drop();
         // Runtime bakes store the classifier in the color texture's alpha.
         if (r.ground_code.id != 0 and r.ground_code.id != r.ground_color.id) rl.UnloadTexture(r.ground_code);
         if (r.ground_color.id != 0) rl.UnloadTexture(r.ground_color);
@@ -11331,6 +13718,7 @@ pub const Renderer = struct {
         if (r.lit_terrain[open_sea].id == r.terrain_generic[open_sea].id) return r.draw(m, transform, false);
 
         if (r.seaUniform(true)) |v| rl.SetShaderValue(r.lit_terrain[open_sea], r.terrain_locs[open_sea].sea, &v, rl.SHADER_UNIFORM_VEC4);
+        if (deepwater.on()) deepwater.send(r.lit_terrain[open_sea], viewProjectionGl());
 
         tally(m, 1);
         rl.DrawMesh(m, r.terrain_material[open_sea], transform);
@@ -11429,6 +13817,7 @@ pub const Renderer = struct {
         rl.DrawMesh(r.sky_mesh, r.sky_material, r.sky_at);
         albedo.* = saved;
         if (r.environment.curtain > 0) aurora.draw(r.sky_at, r.sky_sun, r.sky_clock);
+        if (!assets.mobile) peaks.draw();
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();
     }
@@ -11616,6 +14005,46 @@ pub const Renderer = struct {
         }
     }
 
+    pub fn spotlight(r: *Renderer, on: bool) void {
+        const night = r.environment.night > 0;
+        const rim: f32 = if (!on) 0.28 else if (night) 0.84 else 0.56;
+
+        if (r.rim_gain == rim) return;
+
+        r.rim_gain = rim;
+        r.relightActors(if (!on) 1 else if (night) 1.34 else 1.09);
+    }
+
+    pub fn standAt(r: *Renderer, at: Vec3) void {
+        if (r.phase != .main or !neoncity.active()) return;
+
+        const lighting = if (r.inst_lighting) |*l| l else return;
+
+        if (r.here != null and r.here_at.sub(at).length() < 0.35) return;
+
+        rlgl.rlDrawRenderBatchActive();
+
+        const irr = neoncity.stand(at);
+        const down = irrDown(irr);
+
+        r.here = irr;
+        r.here_at = at;
+        r.irr_last = irr;
+        lighting.params.irradiance = irr;
+        lighting.params.irradiance_down = down;
+        r.relightActors(r.fill_gain);
+        car_dirty = @splat(true);
+
+        for (&r.scenery.gun_programs) |*slot| {
+            if (slot.*) |*prog| prog.ready = false;
+        }
+
+        for ([2]rl.Shader{ r.lit, r.lit_open }, [2]Locs{ r.locs, r.open_locs }) |sh, l| {
+            if (l.irr_sh >= 0) rl.SetShaderValueV(sh, l.irr_sh, &irr, rl.SHADER_UNIFORM_VEC3, 9);
+            if (l.irr_down >= 0) rl.SetShaderValue(sh, l.irr_down, &down, rl.SHADER_UNIFORM_VEC3);
+        }
+    }
+
     fn actorSpan(r: *const Renderer, transform: rl.Matrix) f32 {
         const eye = r.inst_lighting.?.view;
         const x = transform.m12 - eye[0];
@@ -11652,10 +14081,15 @@ pub const Renderer = struct {
             r.setInstanceLighting(prog.shader, prog.locs);
             r.actorLight(prog);
             prog.ready = true;
+            prog.burst = r.actor_burst;
+        } else if (!std.meta.eql(prog.burst, r.actor_burst)) {
+            r.actorLight(prog);
+            prog.burst = r.actor_burst;
         }
 
         const count: usize = @intCast(model.skeleton.boneCount);
-        const look = [4]f32{ if (r.stage) |s| s.wrap else 0, strength, albedo_bias, 0 };
+        const calm = if (model.materialCount > 1) std.math.clamp(model.materials[1].maps[0].value, 0, 1) else 0;
+        const look = [4]f32{ if (r.stage) |s| s.wrap else 0, strength, albedo_bias, calm };
         const tinted: f32 = if (actor_parts != null) 1 else 0;
         var flat: [56][16]f32 = undefined;
 
@@ -11680,6 +14114,7 @@ pub const Renderer = struct {
             var material = model.materials[@intCast(index)];
 
             material.shader = prog.shader;
+            if (tinted > 0 and index == @import("outfit.zig").slot) litUniform(prog.tinted, &@as(f32, 0), rl.SHADER_UNIFORM_FLOAT);
             tally(part, 1);
             rl.DrawMesh(part, material, transform);
         }
@@ -11797,7 +14232,7 @@ pub const Renderer = struct {
             for (row) |*v| v.* *= r.fill_gain;
         }
 
-        for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * 0.28;
+        for (&rim, 0..) |*v, c| v.* = @max(irr[0][c] + irr[2][c] + 2 * irr[7][c], 0) * r.rim_gain;
 
         if (r.stage) |s| {
             const dir = [3]f32{ s.dir.x, s.dir.y, s.dir.z };
@@ -11808,6 +14243,13 @@ pub const Renderer = struct {
             key = s.key;
             rim = s.rim;
             litUniform(prog.locs.sun_dir, &dir, rl.SHADER_UNIFORM_VEC3);
+        }
+
+        for (0..3) |c| {
+            const extra = r.actor_burst[1][c];
+
+            irr[0][c] += extra * 0.24;
+            for (irr[1..4], r.actor_burst[0]) |*row, axis| row[c] += extra * 0.5 * axis;
         }
 
         const down = irrDown(irr);
@@ -11885,6 +14327,7 @@ pub const Renderer = struct {
 
     fn drawModelSurface(r: *Renderer, model: rl.Model, transform: rl.Matrix, comptime authored: bool) void {
         if (r.skip) return;
+        if (!r.drawing_viewmodel) r.standAt(.{ .x = transform.m12, .y = transform.m13 + 0.9, .z = transform.m14 });
         if (!authored and r.drawActor(model, transform)) return;
 
         const previous = r.surface orelse Surface{};
@@ -12081,8 +14524,20 @@ pub const Renderer = struct {
     // mesh at any point in a race. Link those programs during vehicle
     // warm-up, even if the grid initially needs only one paint family.
     pub fn warmRacePaint(r: *Renderer, classic: bool) void {
+        if (bigground.active() and !car_lab and r.scene_light != null) {
+            for ([_]usize{ 0, classic_offset }) |family| {
+                for (0..if (assets.mobile) 2 else 1) |kind| {
+                    _ = r.carShader(family + kind);
+
+                    if (assets.mobile) _ = r.carShader(family + kind + wheel_offset);
+                }
+            }
+
+            return;
+        }
+
         if (!assets.mobile or !race_car_paint or car_lab or r.scene_light == null) return;
-        if (shared.terrain.current != .forest_race and shared.terrain.current != .desert_race) return;
+        if (shared.terrain.current != .forest_race and shared.terrain.current != .desert_race and shared.terrain.current != .neon_race) return;
         for (2..wheel_offset) |kind| {
             _ = r.carShader(kind);
             _ = r.carShader(kind + wheel_offset);
@@ -12095,7 +14550,7 @@ pub const Renderer = struct {
     }
 
     fn carDusk(r: *const Renderer) f32 {
-        const track = shared.terrain.current == .forest_race or shared.terrain.current == .desert_race;
+        const track = shared.terrain.current == .forest_race or shared.terrain.current == .desert_race or shared.terrain.current == .neon_race;
 
         return if (track) r.environment.night else 0;
     }
@@ -12118,7 +14573,7 @@ pub const Renderer = struct {
             const classic = kind >= classic_offset;
             const wheels = kind % classic_offset >= wheel_offset;
             const wanted = if (phonePaint()) 2 else kind % classic_offset % wheel_offset;
-            const sh = if (car_lab) fastShader(lit_rigid_vs, lit_fs_car_lab) else switch (wanted) {
+            const sh = if (car_lab) fastShader(car_vs, lit_fs_car_lab) else switch (wanted) {
                 inline 0...paint_defines.len - 1 => |family| if (classic) carProgram(paintFragment(family, true), wheels, mode) else carProgram(paintFragment(family, false), wheels, mode),
                 else => unreachable,
             };
@@ -12143,6 +14598,7 @@ pub const Renderer = struct {
                 .range = rl.GetShaderLocation(sh, "carRange"),
                 .normal = rl.GetShaderLocation(sh, "texture2"),
                 .nrm_ts = rl.GetShaderLocation(sh, "carNrmTs"),
+                .wrap = rl.GetShaderLocation(sh, "wrapFit"),
                 .coat = rl.GetShaderLocation(sh, "carCoat"),
                 .probe = rl.GetShaderLocation(sh, "probeMap"),
                 .probe_on = rl.GetShaderLocation(sh, "probeOn"),
@@ -12198,6 +14654,12 @@ pub const Renderer = struct {
             for (&lighting.irradiance_down) |*v| v.* *= lift;
         }
 
+        if (r.here) |h| {
+            lighting.irradiance = h;
+            lighting.irradiance_down = irrDown(h);
+            r.irr_last = h;
+        }
+
         if (combatMap()) r.raise(&lighting, 2.8, 0.9);
 
         r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, &lighting);
@@ -12235,11 +14697,11 @@ pub const Renderer = struct {
     }
 
     pub fn drawCar(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: *const CarMaps) void {
-        r.drawCarLayer(model, &.{transform}, maps, false);
+        r.drawCarLayer(model, &.{transform}, maps, false, .{});
     }
 
     pub fn drawCarCopies(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, maps: *const CarMaps) void {
-        r.drawCarLayer(model, transforms, maps, false);
+        r.drawCarLayer(model, transforms, maps, false, .{});
     }
 
     pub fn drawCarGlass(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
@@ -12256,14 +14718,14 @@ pub const Renderer = struct {
 
         r.blend(true);
         rlgl.rlDisableDepthMask();
-        r.drawCarLayer(model, &.{transform}, &glass_maps.?, true);
+        r.drawCarLayer(model, &.{transform}, &glass_maps.?, true, .{});
         r.blend(false);
         rlgl.rlEnableDepthMask();
     }
 
     // Gameplay car paint samples the albedo and packed material mask. Bind the
     // program once for the body or axle and upload its matrices once per pose.
-    fn drawCarMeshes(batched: bool, sh: rl.Shader, nrm_ts: c_int, coat_loc: c_int, model: rl.Model, transforms: []const rl.Matrix, maps: *const CarMaps, glass: bool) void {
+    fn drawCarMeshes(batched: bool, sh: rl.Shader, nrm_ts: c_int, coat_loc: c_int, model: rl.Model, transforms: []const rl.Matrix, maps: *const CarMaps, glass: bool, finish: @import("livery.zig").Finish, wrap_loc: c_int) void {
         const view = asMat(rm.Matrix, rlgl.rlGetMatrixModelview());
         const projection = asMat(rm.Matrix, rlgl.rlGetMatrixProjection());
         const parent = asMat(rm.Matrix, rlgl.rlGetMatrixTransform());
@@ -12293,6 +14755,10 @@ pub const Renderer = struct {
             for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
                 const index = model.meshMaterial[i];
 
+                if (finish.skin != 0 and wrap_loc >= 0 and last_index != index) {
+                    const fit = finish.value(index);
+                    rlgl.rlSetUniform(wrap_loc, &fit, rl.SHADER_UNIFORM_VEC4, 1);
+                }
                 if (coat_loc >= 0 and last_index != index) {
                     const coat = maps.coatFor(index);
 
@@ -12369,7 +14835,11 @@ pub const Renderer = struct {
         return true;
     }
 
-    fn drawCarLayer(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, maps: *const CarMaps, glass: bool) void {
+    pub fn drawCarBody(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: *const CarMaps, finish: @import("livery.zig").Finish) void {
+        r.drawCarLayer(model, &.{transform}, maps, false, finish);
+    }
+
+    fn drawCarLayer(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, maps: *const CarMaps, glass: bool, finish: @import("livery.zig").Finish) void {
         if (r.skip) return;
 
         if (r.phase != .main) {
@@ -12378,7 +14848,7 @@ pub const Renderer = struct {
         }
 
         const cheap = assets.mobile and !car_lab and race_car_paint and race_vehicle and
-            (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race);
+            (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race or shared.terrain.current == .neon_race);
         const opaque_kind: usize = @intFromBool(assets.mobile and !car_lab and if (glass) !cheap else carMaterialsOpaque(model));
         // Only per-material normal overrides use a tangent frame. The
         // default normal texture still gets the full normal matrix.
@@ -12391,6 +14861,7 @@ pub const Renderer = struct {
         const plain: usize = if (car_classic) classic_offset else 0;
         const kind = plain + family + @as(usize, if (batch) wheel_offset else 0);
         const cs = r.carShader(kind);
+        defer if (finish.skin != 0 and cs.wrap >= 0) rl.SetShaderValue(cs.shader, cs.wrap, &[4]f32{ 0, 0, 0, 0 }, rl.SHADER_UNIFORM_VEC4);
         const linked = cs.shader.id == r.carPrograms()[kind].?.shader.id;
         const bound = &r.car_look_bound[if (linked) kind else plain];
         const folded = cheap or phonePaint();
@@ -12441,7 +14912,7 @@ pub const Renderer = struct {
         };
 
         if (fast) {
-            drawCarMeshes(batch and linked, cs.shader, cs.nrm_ts, cs.coat, model, transforms, maps, glass);
+            drawCarMeshes(batch and linked, cs.shader, cs.nrm_ts, cs.coat, model, transforms, maps, glass, finish, cs.wrap);
             return;
         }
 
@@ -12459,6 +14930,10 @@ pub const Renderer = struct {
 
                 if (cs.nrm_ts >= 0) rl.SetShaderValue(cs.shader, cs.nrm_ts, &ts, rl.SHADER_UNIFORM_FLOAT);
 
+                if (finish.skin != 0 and cs.wrap >= 0) {
+                    const fit = finish.value(model.meshMaterial[i]);
+                    rl.SetShaderValue(cs.shader, cs.wrap, &fit, rl.SHADER_UNIFORM_VEC4);
+                }
                 const coat = maps.coatFor(model.meshMaterial[i]);
 
                 if (cs.coat >= 0) rl.SetShaderValue(cs.shader, cs.coat, &coat, rl.SHADER_UNIFORM_VEC3);
@@ -12553,7 +15028,7 @@ pub const Renderer = struct {
     }
 
     fn gunMrMode(r: *Renderer, texture: c_uint, ao_in_r: bool) void {
-        const on: f32 = if (texture == 0) 0 else if (gun_albedo >= 1) 2 else if (ao_in_r) 1 else 3;
+        const on: f32 = if (texture == 0) 0 else if (gun_albedo >= 1) 2 else if (r.forged_metal) 4 else if (ao_in_r) 1 else 3;
         const unit: c_int = part_slot;
 
         if (texture != 0) {
@@ -12843,7 +15318,7 @@ pub fn mediumShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8) rl.Sha
 }
 
 fn fastSource(comptime fs: [:0]const u8) [:0]const u8 {
-    const defines = (if (assets.mobile) "\n#define SINGLE_DYNAMIC_TAP\n#define NO_PBR_VIEW\n#define MOBILE_ENV" else "") ++
+    const defines = (if (assets.mobile) "\n#define SINGLE_DYNAMIC_TAP\n#define NO_PBR_VIEW\n#define MOBILE_ENV" else "\n#define GRADED_VOLUME") ++
         (if (@import("build_info").fx_switches) "\n#define FXSW" else "");
     return "#version 330" ++ defines ++ fs["#version 330".len..];
 }
@@ -12862,7 +15337,7 @@ fn mapShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8, defines: []co
         std.mem.indexOf(u8, defines, "#define NO_RAIN") != null);
     if (use_volume and !display_attempted and tone_desat == display_desat) {
         display_attempted = true;
-        display_lut = makeDisplayLut();
+        display_lut = makeDisplayLut(.{ 0, 1, 0, 0 });
         glBindTexture(gl_texture_3d, 0);
     }
     var buf: [4096]u8 = undefined;
@@ -12870,8 +15345,7 @@ fn mapShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8, defines: []co
         std.fmt.bufPrint(&buf, "#define ANALYTIC_TONE\n{s}", .{defines}) catch return std.mem.zeroes(rl.Shader)
     else
         defines;
-    var weak_buf: [4608]u8 = undefined;
-    const sh = linkShader(v, f, if (strain.weak) std.fmt.bufPrint(&weak_buf, "#define WEAK_CARD\n{s}", .{flags}) catch flags else flags);
+    const sh = linkShader(v, f, flags);
 
     if (sh.id == rlgl.rlGetShaderIdDefault()) return std.mem.zeroes(rl.Shader);
 
@@ -12940,13 +15414,47 @@ fn surfaceDefines(lit: bool) []const u8 {
 
 // The lighting library has no stage-dependent precision substitutions. Insert
 // its single shared copy at link time, after the per-program declarations.
-fn linkShader(v: [:0]const u8, f: [:0]const u8, defines: []const u8) rl.Shader {
+fn testTurf(f: [:0]const u8) ?[:0]u8 {
+    const path = std.c.getenv("DF_TURF") orelse return null;
+    const a = std.mem.indexOf(u8, f, "vec3 turfFloor(") orelse return null;
+    const z = std.mem.indexOfPos(u8, f, a, "\n}\n") orelse return null;
+    const text = rl.LoadFileText(path) orelse return null;
+
+    defer rl.UnloadFileText(text);
+
+    return std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..a], std.mem.span(@as([*:0]const u8, @ptrCast(text))), f[z + 3 ..] }, 0) catch null;
+}
+
+const Tuned = struct {
+    shader: rl.Shader,
+    locs: Locs,
+    inst: [inst_names.len]c_int,
+
+    fn make(k: usize) Tuned {
+        const program = instProgram(switch (k) {
+            0 => fastShader(lit_inst_vs, lit_fs_plain),
+            1 => fastShader(lit_inst_vs, lit_fs_plain_cut),
+            2 => fastShader(lit_inst_vs, lit_fs_plain_eq),
+            else => sceneryShader(prop_sources[0..prop_variants], 0, false, .weather),
+        });
+
+        attachSky(program.shader);
+
+        return .{ .shader = program.shader, .locs = locsFor(program.shader), .inst = program.locs };
+    }
+};
+
+var tuned_sets: [2][4]?Tuned = @splat(@splat(null));
+
+fn linkShader(v: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Shader {
+    const f: [:0]const u8 = testTurf(f_in) orelse f_in;
     const at = std.mem.indexOf(u8, f, library_marker);
-    if (at == null and defines.len == 0) return loadProgram(v, f);
+    const plain = if (strain.plain and std.mem.indexOf(u8, defines, "#define WATER_PLACE") == null and std.mem.indexOf(u8, f, "WEAK_CARD") != null) (if (std.mem.indexOf(u8, defines, "#define STRATA") != null) "#define PLAIN_SURFACE\n" else "#define WEAK_CARD\n") else "";
+    if (at == null and defines.len == 0 and plain.len == 0) return loadProgram(v, f);
     const cut = (std.mem.indexOfScalar(u8, f, '\n') orelse return std.mem.zeroes(rl.Shader)) + 1;
     const end = at orelse f.len;
     const tail = if (at) |offset| f[offset + library_marker.len ..] else "";
-    const src = std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..cut], surfaceDefines(at != null), defines, f[cut..end], if (at != null) light_library else "", tail }, 0) catch return std.mem.zeroes(rl.Shader);
+    const src = std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..cut], plain, surfaceDefines(at != null), defines, f[cut..end], if (at != null) light_library else "", tail }, 0) catch return std.mem.zeroes(rl.Shader);
     defer std.heap.c_allocator.free(src);
     return loadProgram(v, src);
 }

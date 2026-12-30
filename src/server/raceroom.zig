@@ -23,7 +23,7 @@ extern "c" fn send(fd: c_int, buf: [*]const u8, len: usize, flags: c_int) isize;
 
 const room_idle: f64 = 300;
 const parked_y: f32 = -100;
-const skip_reach: f32 = 25;
+const skip_reach: f32 = 5;
 const skip_limit: u8 = 30;
 
 const Seat = struct {
@@ -56,6 +56,7 @@ const Seat = struct {
     issued_guns: u64 = 0,
     skips: u8 = 0,
     spoiled: bool = false,
+    lead: rr.Lead = .{},
 };
 
 pub const Room = struct {
@@ -245,6 +246,7 @@ pub const Room = struct {
             s.leaning = false;
             s.skips = 0;
             s.spoiled = false;
+            s.lead = .{};
 
             if (s.used and !s.watching) r.placeOnGrid(i) else r.park(i);
         }
@@ -267,9 +269,7 @@ pub const Room = struct {
 
         if (!r.rules.ranked or !s.used or s.bot or s.watching or s.spoiled or s.acct == 0 or racer.finish_place == 0) return null;
 
-        const least = race.route.track.length * @as(f32, @floatFromInt(r.rules.laps)) / rr.max_speed;
-
-        return if (racer.finish_time < least) null else rr.millisOf(racer.finish_time);
+        return if (racer.finish_time < rr.leastTime(race.route.track.length, r.rules.laps)) null else rr.millisOf(racer.finish_time);
     }
 
     fn endRanked(r: *Room) void {
@@ -475,7 +475,7 @@ pub const Room = struct {
 
                 const car = &r.cars[slot];
 
-                if (!rr.plausible(car.pos, m.pos, dt)) {
+                if (!s.lead.allows(car.pos, m.pos, dt)) {
                     s.teleports += 1;
 
                     if (r.skipsAhead(slot, m.pos)) {
@@ -487,6 +487,7 @@ pub const Room = struct {
                     }
 
                     car.prev = m.pos;
+                    s.lead = .{};
                 } else s.skips = 0;
 
                 car.pos = m.pos;
@@ -1596,6 +1597,25 @@ test "a ranked race room keeps no time after a lost connection or a quit" {
     try std.testing.expectEqual(rr.Phase.results, r.phase);
 
     for (0..rr.slots) |i| try std.testing.expect(r.rankedMillis(i) == null);
+}
+
+test "a race room counts a gate passed while the connection stuttered" {
+    var now: f64 = 1;
+    const r = try rankedStart(&now);
+
+    defer dropRoom(r);
+
+    const slot = r.host;
+    const s = &r.seats[slot];
+    const g = race.route.track.gates[0];
+
+    drive(r, slot, g.pos.sub(g.tangent.scale(9)), &now);
+    now += 0.03;
+    r.onInput(slot, s.addr, .{ .time = s.last_time + 250, .kind = s.kind, .motion = .{ .pos = g.pos.add(g.tangent.scale(9)), .speed = 72 } }, now);
+    r.step(now);
+
+    try std.testing.expectEqual(@as(u8, 1), r.state.racers[slot].next_gate);
+    try std.testing.expect(!s.spoiled);
 }
 
 test "a ranked race room refuses jumps ahead and times that are too fast" {

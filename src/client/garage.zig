@@ -5,6 +5,7 @@ const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const icons = @import("icons.zig");
 const vehicleart = @import("vehicleart.zig");
+const buggy = @import("buggy.zig");
 const assets = @import("assets.zig");
 const theme = @import("theme.zig");
 const mips = @import("mips.zig");
@@ -86,7 +87,7 @@ pub const Warmup = struct {
         const class = vehicle.specs[w.kind].class;
         var warmed: usize = 0;
         for (vehicle.specs, 0..) |spec, i| {
-            if (spec.class != class) continue;
+            if (!spec.open or spec.class != class) continue;
             if (warmed == 15) break;
             warmed += 1;
 
@@ -398,7 +399,14 @@ fn scene(kind: usize, to: rl.RenderTexture2D, shot: Shot, floor: bool) void {
     }
 
     if (painted) paint.?.begin(eye, h.dir);
-    part(ha.body, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), ha.shine);
+    {
+        const skin = if (painted) @import("livery.zig").current() else 0;
+        const swap = @import("zondawrap.zig").begin(ha.body, kind, skin);
+        defer swap.end();
+        if (paint) |*program| program.finish = .{ .kind = kind, .skin = if (swap.active()) 0 else skin };
+        part(ha.body, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), ha.shine);
+        if (paint) |*program| program.finish = .{};
+    }
 
     if (ha.fork) |f| {
         const head = h.head orelse h.front;
@@ -422,6 +430,12 @@ fn scene(kind: usize, to: rl.RenderTexture2D, shot: Shot, floor: bool) void {
                 part(model, mesh.transform(vec(base.x * side, base.y - h.ground, base.z), basis, h.scale), if (ha.shared_wheels) ha.shine else if (axle == 1 and ha.rear != null) ha.rear_shine else ha.wheel_shine);
             }
         }
+    }
+
+    if (ha.rig) |*rig| {
+        var pen: Pen = .{ .maps = ha.shine };
+
+        buggy.draw(rig, kind, 0, .{}, mesh.Basis.world, buggy.parked(kind), 0, 0, !assets.mobile, &pen, &Pen.draw);
     }
 
     if (ha.glass) |g| {
@@ -456,6 +470,16 @@ fn overlay(model: rl.Model, transform: rl.Matrix, lit: bool) void {
         rl.DrawMesh(model.meshes[i], material, transform);
     }
 }
+
+const Pen = struct {
+    maps: ?gfx.CarMaps,
+
+    fn draw(context: *anyopaque, model: rl.Model, copies: []const rl.Matrix) void {
+        const p: *Pen = @ptrCast(@alignCast(context));
+
+        for (copies) |m| part(model, m, p.maps);
+    }
+};
 
 fn part(model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
     for (0..@intCast(model.meshCount)) |k| {

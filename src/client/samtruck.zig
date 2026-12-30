@@ -10,11 +10,13 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
+const blasts = @import("boom.zig");
+const wreckparts = @import("wreckparts.zig");
 const aimcam = @import("aimcam.zig");
 const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const haptics = @import("haptics.zig");
-const fx = @import("guidedfx.zig");
+const launchfx = @import("launchfx.zig");
 const game_mod = @import("game.zig");
 
 const rules = shared.samtruck;
@@ -36,11 +38,6 @@ const Part = enum { hull, turret, weapon, wheel };
 const part_count = std.enums.values(Part).len;
 
 const Look = struct { lods: [3]?rl.Model = .{ null, null, null } };
-
-const Flash = struct {
-    at: Vec3 = .{},
-    left: f32 = 0,
-};
 
 const Mount = struct { turret: Vec3, weapon: Vec3 };
 const mounts = [2]Mount{
@@ -64,7 +61,8 @@ pub var place: u8 = 0;
 
 var homes: [count]struct { pos: Vec3, yaw: f32 } = @splat(.{ .pos = .{}, .yaw = 0 });
 var looks: [2][part_count]Look = @splat(@splat(.{}));
-var flashes: [count]Flash = @splat(.{});
+var rock: [count][2]f32 = @splat(@splat(0));
+var rock_rate: [count][2]f32 = @splat(@splat(0));
 var loaded = false;
 var cam_offset: Vec3 = .{};
 var cam_focus: Vec3 = .{};
@@ -195,6 +193,77 @@ pub fn put(index: usize, pos: Vec3, yaw: f32) void {
     trucks[index].kind = rules.kindOf(index);
     rules.settle(&trucks[index], world.pieces);
     homes[index] = .{ .pos = pos, .yaw = yaw };
+    tosses[index] = .{};
+}
+
+const Toss = struct { on: bool = false, pos: Vec3 = .{}, prev: Vec3 = .{}, vel: Vec3 = .{}, basis: Basis = undefined, axis: Vec3 = .{ .x = 1 }, spin: f32 = 0, rest: f32 = 0 };
+
+var tosses: [count]Toss = @splat(.{});
+
+fn pop(g: *Game, i: usize) void {
+    const t = trucks[i];
+    const b = basisOf(t, 1);
+    const turn = g.rand() * std.math.tau;
+    const out = vec(@cos(turn), 0, @sin(turn));
+
+    tosses[i] = .{ .on = true, .pos = arms.placed(t.pos, b, mounts[@backingInt(t.kind)].turret), .vel = out.scale(3 + 2 * g.rand()).add(.{ .y = 12 + 4 * g.rand() }), .basis = arms.turned(b, t.turret), .axis = vec(out.z, 0.25, -out.x).normalize(), .spin = 1.7 + 1.3 * g.rand() };
+    tosses[i].prev = tosses[i].pos;
+
+    for ([_]f32{ 0.9, 2.2, 3.8, 6 }) |wait| blasts.after(t.center().add(vec((g.rand() - 0.5) * 2, 0.8, (g.rand() - 0.5) * 3)), 1.4 + 1.8 * g.rand(), wait + g.rand());
+}
+
+fn tumble(g: *Game, i: usize, dt: f32) void {
+    const t = trucks[i];
+    const o = &tosses[i];
+    const age = rules.wreck_time - t.wreck;
+
+    if (age < 1.7 and g.rand() < dt * (if (assets.mobile) @as(f32, 22) else 55)) {
+        const b = basisOf(t, 1);
+
+        blasts.gush(arms.placed(t.pos, b, mounts[@backingInt(t.kind)].turret), b.y, 1.15 - 0.5 * age / 1.7);
+    }
+
+    if (!o.on) return;
+
+    o.prev = o.pos;
+
+    const n = shared.terrain.normal(o.pos.x, o.pos.z);
+    const soil = arms.floorOf(o.pos);
+
+    if (o.rest > 0) {
+        o.rest += dt;
+
+        const up = o.basis.y.scale(if (o.basis.y.dot(n) < 0) -1 else 1);
+        const turn = up.cross(n);
+        const off = turn.length();
+
+        if (off > 0.12) o.basis = wreckparts.spun(o.basis, turn.scale(1 / off), dt * @min(3, o.rest * 6));
+
+        o.pos.y = math.approach(o.pos.y, soil + (if (o.basis.y.dot(n) < 0) @as(f32, 0.85) else 0.05), dt * 2);
+
+        return;
+    }
+
+    o.vel.y -= 13 * dt;
+    o.pos = o.pos.add(o.vel.scale(dt));
+    o.basis = wreckparts.spun(o.basis, o.axis, o.spin * dt);
+
+    if (age < 2.6 and g.rand() < dt * (if (assets.mobile) @as(f32, 10) else 26)) blasts.lick(o.pos, o.vel, 0.7);
+
+    if (o.pos.y > soil + 0.55 or o.vel.y > 0) return;
+
+    blasts.scuff(vec(o.pos.x, soil, o.pos.z), 1.5);
+    g.blastShake(o.pos, 1.5);
+    o.pos.y = soil + 0.55;
+
+    if (o.vel.y > -4) {
+        o.rest = 0.01;
+
+        return;
+    }
+
+    o.vel = vec(o.vel.x * 0.5, -o.vel.y * 0.22, o.vel.z * 0.5);
+    o.spin *= 0.35;
 }
 
 pub fn reset(i: usize) void {
@@ -205,7 +274,8 @@ pub fn park(g: *Game) void {
     _ = g;
 
     trucks = @splat(.{});
-    flashes = @splat(.{});
+    rock = @splat(@splat(0));
+    rock_rate = @splat(@splat(0));
     seat = null;
     place = 0;
 }
@@ -222,13 +292,21 @@ pub fn engine() f32 {
 
 fn basisOf(t: rules.Truck, alpha: f32) Basis {
     const yaw = t.prev_yaw + rules.wrap(t.yaw - t.prev_yaw) * alpha;
-    var b = arms.tipped(Basis.yawed(yaw), t.pitch);
+    var b = arms.tipped(Basis.yawed(yaw), t.pitch + t.nod);
     const c = @cos(t.roll);
     const s = @sin(t.roll);
 
     b = .{ .x = b.x.scale(c).add(b.y.scale(s)), .y = b.y.scale(c).sub(b.x.scale(s)), .z = b.z };
 
     return b;
+}
+
+fn rocked(b: Basis, lean: [2]f32) Basis {
+    const up = arms.tipped(b, lean[0]);
+    const c = @cos(lean[1]);
+    const s = @sin(lean[1]);
+
+    return .{ .x = up.x.scale(c).add(up.y.scale(s)), .y = up.y.scale(c).sub(up.x.scale(s)), .z = up.z };
 }
 
 fn boxOf(t: rules.Truck) arms.Box {
@@ -358,7 +436,12 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
 
     nope_left = @max(0, nope_left - dt);
 
-    for (&flashes) |*flash| flash.left = @max(0, flash.left - dt);
+    for (&rock, &rock_rate) |*lean, *rate| {
+        for (lean, rate) |*x, *v| {
+            v.* += (-52 * x.* - 5.2 * v.*) * dt;
+            x.* += v.* * dt;
+        }
+    }
 
     for (&trucks, 0..) |*t, i| {
         if (!t.active) continue;
@@ -381,8 +464,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         }
 
         t.wreck -= dt;
+        tumble(g, i, dt);
 
-        if (g.rand() < dt * 9) arms.burn(g, t.pos.add(vec((g.rand() - 0.5) * 1.6, 1.9 + g.rand() * 0.6, 0)).add(t.forward().scale((g.rand() - 0.6) * 4)), math.clamp01(t.wreck / rules.wreck_time * 1.5 - 0.2));
+        if (g.rand() < dt * 9) arms.burn(t.pos.add(vec((g.rand() - 0.5) * 1.6, 1.9 + g.rand() * 0.6, 0)).add(t.forward().scale((g.rand() - 0.6) * 4)), math.clamp01(t.wreck / rules.wreck_time * 1.5 - 0.2));
 
         if (t.wreck <= 0) put(i, homes[i].pos, homes[i].yaw);
     }
@@ -458,34 +542,6 @@ pub fn launchFor(g: *Game, i: usize, owner: u8) void {
     shoot(g, i, owner);
 }
 
-fn flashTime(kind: rules.Kind) f32 {
-    return if (kind == .battle_tank) 0.13 else 0.22;
-}
-
-pub fn firingLight(eye: Vec3) [4]f32 {
-    var light: [4]f32 = @splat(0);
-    var best: f32 = 0;
-
-    // Use the strongest nearby flash so terrain lighting stays bounded.
-    for (flashes, &trucks) |flash, *t| {
-        if (flash.left <= 0) continue;
-
-        const delta = flash.at.sub(eye);
-        const away = delta.dot(delta);
-        if (away >= 85 * 85) continue;
-
-        const end = flash.left / flashTime(t.kind);
-        const intensity = (if (t.kind == .battle_tank) @as(f32, 4.2) else 3.5) * end * end;
-        const score = intensity / (1 + 0.0008 * away);
-        if (score <= best) continue;
-
-        best = score;
-        light = .{ flash.at.x, flash.at.y, flash.at.z, intensity };
-    }
-
-    return light;
-}
-
 fn shoot(g: *Game, i: usize, owner: u8) void {
     const t = &trucks[i];
 
@@ -499,9 +555,9 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
         @import("jetarms.zig").roundPowered(g, muzzle.at, muzzle.dir, 680, null, 5);
         t.gap = rules.cannon_reload;
         t.recoil = 1;
-        flashes[i] = .{ .at = muzzle.at.add(muzzle.dir.scale(0.45)), .left = flashTime(t.kind) };
-        fx.puff(.{ .at = muzzle.at.add(muzzle.dir.scale(0.45)), .vel = muzzle.dir.scale(8), .life = 0.13, .from = 1.55, .to = 3.7, .tint = .{ 1, 0.89, 0.62 }, .late = .{ 1, 0.48, 0.18 }, .shade = 0, .cell = .glow });
-        fx.puff(.{ .at = muzzle.at, .vel = muzzle.dir.scale(5), .life = 0.9, .from = 0.65, .to = 2.5, .tint = .{ 0.44, 0.41, 0.35 }, .late = .{ 0.68, 0.67, 0.66 }, .alpha = 0.62 });
+        launchfx.gun(muzzle.at.add(muzzle.dir.scale(0.2)), muzzle.dir);
+        rock_rate[i][0] += 0.42 * @cos(t.turret);
+        rock_rate[i][1] -= 0.42 * @sin(t.turret);
         @import("audio.zig").cue(.gun_boomer, muzzle.at, 0.86, 0.78);
 
         if (owner == game_mod.you) {
@@ -518,7 +574,7 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
     const back = muzzleOf(t.*, tube, true);
     const m = rules.fire(t, front.at, front.dir, owner, place == 1 or owner != game_mod.you) orelse return;
 
-    const shot = arms.launchAs(m, rules.damage, .none) orelse {
+    const shot = arms.launchAs(m, rules.damage, arms.truckTarget(i)) orelse {
         t.rounds += 1;
         t.gap = 0;
         return;
@@ -531,34 +587,13 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
         g.shots +%= 1;
     }
 
-    fx.wash(back.at, front.dir.neg(), .{});
-    fx.ignite(front.at, front.dir.neg(), .{}, 0.7);
+    arms.loose(shot, .strela, front.at, back.at, front.dir, .{}, false);
     t.recoil = 1;
 
-    // The first dust hangs by the truck while the powered trail moves away.
-    const behind = front.dir.mul(vec(-1, 0, -1)).normalize();
-    const side = behind.cross(math.up);
-    for ([_]f32{ -1, 1 }, 0..) |way, edge| {
-        for ([_]f32{ 0.7, 2.1 }, 0..) |reach, row| {
-            const at = vec(back.at.x, t.pos.y + 0.3, back.at.z).add(behind.scale(reach)).add(side.scale(way * (1 + reach * 0.5)));
-            fx.puff(.{
-                .at = at,
-                .vel = behind.scale(3.5 + reach).add(side.scale(way * 3)),
-                .drag = 2,
-                .lift = 0.28,
-                .life = 1.25 + reach * 0.24,
-                .from = 0.65,
-                .to = 2.15 + 0.4 * reach,
-                .tint = .{ 0.61, 0.55, 0.46 },
-                .late = .{ 0.46, 0.43, 0.40 },
-                .shade = 0.72,
-                .alpha = 0.68,
-                .cell = @fromBackingInt(@as(u8, @intCast(edge * 2 + row))),
-            });
-        }
-    }
+    const swing = @sin(t.turret);
 
-    flashes[i] = .{ .at = back.at.sub(front.dir.scale(0.55)), .left = flashTime(t.kind) };
+    rock_rate[i][0] += 0.34 * @cos(t.turret);
+    rock_rate[i][1] -= 0.3 * swing;
 }
 
 pub fn middle(i: usize) ?Vec3 {
@@ -598,8 +633,10 @@ pub fn damage(g: *Game, i: usize, amount: f32, from: Vec3) void {
         @import("battle.zig").wrecked(g, from);
     } else crews.downed(g, .truck, i);
 
-    arms.fireball(g, t.center().add(.{ .y = 1 }), .{ .y = 9 }, 6);
     g.explode(t.center(), 7, 110, 14);
+    arms.shrink(g, t.center());
+    arms.groundBlast(g, t.center().add(.{ .y = 1 }), 6);
+    pop(g, i);
 }
 
 pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
@@ -753,7 +790,7 @@ fn drawPart(r: *gfx.Renderer, parts: *const [part_count]Look, p: Part, lod: usiz
 pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     const shadow = r.phase == .shadow;
 
-    for (trucks) |t| {
+    for (trucks, 0..) |t, which| {
         if (!t.active) continue;
 
         const pos = t.prev.lerp(t.pos, alpha);
@@ -763,13 +800,15 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
 
         if (!shadow and !gfx.sphereVisible(pos.add(.{ .y = 2 }), size)) continue;
 
-        const lod: usize = if (shadow) 2 else if (d < lod_reach[0]) 0 else if (d < lod_reach[1]) 1 else 2;
-        const b = basisOf(t, alpha);
+        const lod: usize = if (shadow) 2 else if (d < lod_reach[0] or @import("killcam.zig").starring(pos)) 0 else if (d < lod_reach[1]) 1 else 2;
+        const b = rocked(basisOf(t, alpha), rock[which]);
         const burnt = !t.alive();
-        const ring = arms.turned(b, t.turret);
+        const toss = &tosses[which];
+        const loose = burnt and toss.on;
+        const ring = if (loose) toss.basis else arms.turned(b, t.turret);
         const weapon = arms.tipped(ring, t.lift);
         const mount = mounts[@backingInt(t.kind)];
-        const turret = arms.placed(pos, b, mount.turret);
+        const turret = if (loose) toss.prev.lerp(toss.pos, alpha) else arms.placed(pos, b, mount.turret);
         const kick = weapon.z.scale(t.recoil * t.recoil * (if (t.kind == .battle_tank) @as(f32, 0.44) else 0.1));
         const parts = &looks[@backingInt(t.kind)];
         const authored = !shadow and !burnt and t.kind == .battle_tank and lod < 2;

@@ -456,5 +456,59 @@ evened out and crossfaded into loops:
     https://freesound.org/s/636911/
   drone_field: "wind open field" by Globofonia, https://freesound.org/s/553733/
 
+Sword mode, all recorded and released CC0 1.0 on freesound.org. Cut, some slowed or mixed together:
+  sword_clash: "Sword Espada" and "heavy sword against sword or shield" by marchelonia,
+    https://freesound.org/s/587436/ https://freesound.org/s/588278/, "Kitana vs big crobar" by Hanbaal,
+    https://freesound.org/s/181938/, "Sword clash 1" by spycrah, https://freesound.org/s/471095/
+  sword_ring: "Sword Espada" and "heavy sword against sword or shield" by marchelonia
+  sword_swing: "Sword Swings" by SamsterBirdies, https://freesound.org/s/353708/, "Swing Whoosh" by
+    yutface, https://freesound.org/s/257015/
+  sword_heave: "Several low fast swooshes" by Danjocross, https://freesound.org/s/507470/, "swing" by
+    GaussTheWizard, https://freesound.org/s/367182/
+  sword_draw: "Unsheathed blade" by deleted_user_2906614, https://freesound.org/s/320521/
+  sword_body: "Body_Hit_Coat_Against_Wall" by jcdecha, https://freesound.org/s/235451/
+  sword_cloth: "Foley_Cloth_Movement_Jacket_96khz" by Nox_Sound, https://freesound.org/s/555307/,
+    "Shirt Clothing Movement" by leonelmail, https://freesound.org/s/429080/
+  shield_hit: "Shield / sword hits" by PixelsphereStudios, https://freesound.org/s/182112/, "Iron Hits"
+    by Mrthenoronha, https://freesound.org/s/371353/
+  shield_break: "Shield / sword hits" by PixelsphereStudios, "wood breaking" by SoundCollectah,
+    https://freesound.org/s/109359/, "Smash" by egomassive, https://freesound.org/s/536777/
+
+Buggy engines, real engines held at steady revs, from freesound.org. Cut, filtered, evened out and
+crossfaded into loops:
+  engine_24: "S07-14 VW dune buggy starts & drives around" by craigsmith, CC0 1.0
+    https://freesound.org/s/675200/
+  engine_25: "080316 Dodge truck revving in driveway" by BoilingSand, CC BY 3.0
+    https://freesound.org/s/49988/ , https://creativecommons.org/licenses/by/3.0/
+  engine_26: "Jeep-CJ5-1965-final" by deleted_user_1995570, CC0 1.0
+    https://freesound.org/s/234902/
+
+Cinnabar engine, a real engine held at steady revs, from Wikimedia Commons. Cut, evened out and
+crossfaded into a loop:
+  engine_23: "Ferrari 458 Italia with Fi Exhaust - engine and exhaust sound" by FiExhaust, CC BY 3.0
+    https://commons.wikimedia.org/wiki/File:Ferrari_458_Italia_with_Fi_Exhaust_-_engine_and_exhaust_sound_(YouTube_bGvBhSWv1dw).opus
+    https://creativecommons.org/licenses/by/3.0/
+
+Robots in Survival, all recorded in the field and released CC0 1.0 on freesound.org. Cut, filtered,
+pitched and layered:
+  robot_step, robot_stomp: "Stomping on FireEscape.wav" by RossBell, https://freesound.org/s/389433/
+  motor in robot_step, robot_servo, robot_charge, robot_down: "Servo motor working" by D31V228,
+    https://freesound.org/s/723999/
+  motor in robot_stomp: "Car Windows Down, Up" by microman502, https://freesound.org/s/818301/
+  robot_hit: "Hitting a Metal Can" by danlucaz, https://freesound.org/s/500029/
+  low layer of robot_stomp, robot_hit, robot_break: "Debris Falling on Tank 1.wav" by Richard27,
+    https://freesound.org/s/530209/
+  robot_spark, crackle in robot_charge and robot_down: "Welding_Electric Sparks.wav" by weaveofkev,
+    https://freesound.org/s/396240/
+  robot_break: "Fall debris (crash)" by xkeril, https://freesound.org/s/703248/
+
+Missile motor in flight (missile_loop)
+  "Launching Anti-Tank Missiles" by qubodup, CC0 1.0, cut from a public domain U.S. Government
+  video. Evened out and crossfaded into a loop. https://freesound.org/s/184274/
+
 Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
 Mono Ogg Vorbis, 44.1 kHz for guns, blades and reloads, 22.05 kHz for the rest.
+
+Vesper engine, a real engine held at steady revs. Cut, evened out and crossfaded into a loop:
+  engine_22: "ferrari355underhood4.mp3" by enginemusic, CC BY 3.0
+    https://freesound.org/s/43484/ , https://creativecommons.org/licenses/by/3.0/

@@ -63,7 +63,7 @@ fn count(class: Class) usize {
         .car, .bike => blk: {
             var n: usize = 0;
 
-            for (vehicle.specs) |s| n += @intFromBool((s.class == .bike) == (class == .bike));
+            for (vehicle.specs) |s| n += @intFromBool(s.open and (s.class == .bike) == (class == .bike));
 
             break :blk n;
         },
@@ -79,7 +79,7 @@ fn kindOf(class: Class, index: usize) u8 {
             var n: usize = 0;
 
             for (vehicle.specs, 0..) |s, i| {
-                if ((s.class == .bike) != (class == .bike)) continue;
+                if (!s.open or (s.class == .bike) != (class == .bike)) continue;
                 if (n == index) return @intCast(i);
 
                 n += 1;
@@ -124,7 +124,7 @@ fn facts(class: Class, kind: u8) Facts {
         .car => .{ .speed = vehicle.openTop(kind) * @import("hud.zig").race_dial, .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "2 missiles" } },
         .bike => .{ .speed = vehicle.openTop(kind) * @import("hud.zig").race_dial, .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "1 missile" } },
         .jet => .{ .speed = air.specs[kind].top, .hp = air.specs[kind].hp, .arms = .{ "Cannon and bombs", "Missiles, flares" } },
-        .ship => .{ .speed = shared.ship.specs[kind].top, .hp = shared.ship.specs[kind].hp, .arms = .{ if (kind == 0) "Deck gun" else "2 heavy guns", if (kind == 0) "2 missiles" else "6 missiles" } },
+        .ship => .{ .speed = shared.ship.specs[kind].top * @import("hud.zig").race_dial, .hp = shared.ship.specs[kind].hp, .arms = .{ if (kind == 0) "Deck gun" else "2 heavy guns", if (kind == 0) "2 missiles" else "6 missiles" } },
         .truck => .{
             .speed = 16,
             .hp = shared.samtruck.max_hp,
@@ -241,15 +241,15 @@ pub fn draw(dt: f32) bool {
         const r: rl.Rectangle = .{ .x = left + (card_w + gap) * @as(f32, @floatFromInt(i % across)), .y = top + (card_h + gap) * @as(f32, @floatFromInt(i / across)), .width = card_w, .height = card_h };
         const feel = theme.touched(theme.tag("ride-card", tab * 32 + i), kit.hit(r), kit.hovering(r));
         const on = i == sel[tab];
-        const path = frame.chamfer(frame.box(r), @splat(10 * s));
+        const path = frame.controlPath(r, s, on);
         const lift: f32 = if (on) 0.1 else if (feel.lit > 0.15) 0.05 else 0;
 
         if (feel.click) sel[tab] = i;
 
-        slant.fill(path, .solid(theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift)));
+        slant.fill(path, .solid(theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.flare, lift)));
         picture(class, kind, .{ .x = r.x + 10 * s, .y = r.y + 10 * s, .width = r.width - 20 * s, .height = r.height - 48 * s }, a);
-        frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95));
-        frame.centred(theme.bold, label(class, kind), r.x + r.width / 2, r.y + r.height - 20 * s, 17 * s, r.width - 12 * s, if (on) kit.yellow else kit.cream);
+        if (on) frame.outline(path, @max(2, 3 * s), kit.flare);
+        frame.centred(theme.bold, label(class, kind), r.x + r.width / 2, r.y + r.height - 20 * s, 17 * s, r.width - 12 * s, if (on) kit.mint else kit.cream);
     }
 
     const kind = kindOf(class, sel[tab]);

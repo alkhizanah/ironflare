@@ -18,7 +18,7 @@ const gpa = std.heap.page_allocator;
 const dt: f32 = 1.0 / 60.0;
 const people = shared.net.max_slots;
 const you: usize = game_mod.you;
-const maps = [_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest };
+const maps = [_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .neon };
 
 const Watch = struct {
     alive: bool = false,

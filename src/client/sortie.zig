@@ -159,7 +159,7 @@ fn enlistCar(g: *Game, bot: u8, class: Class) bool {
         const i = (from + n) % vehicle.count;
         const v = g.vehicles[i];
 
-        if ((vehicle.specs[i].class == .bike) != (class == .bike) or crews.pilotOf(.car, i) != null or driving.seat == i) continue;
+        if (!vehicle.specs[i].open or (vehicle.specs[i].class == .bike) != (class == .bike) or crews.pilotOf(.car, i) != null or driving.seat == i) continue;
 
         if (v.wreck < 1e8 and near(g, v.pos, 200) and v.alive()) continue;
 
@@ -332,7 +332,33 @@ fn putShip(g: *const Game, i: usize, mine: bool) void {
         }
     }
 
-    if (best) |b| ships.stationAt(i, b.pos, b.yaw);
+    if (best) |b| ships.stationAt(i, b.pos, if (mine) openWater(i, b) else b.yaw);
+}
+
+fn openWater(i: usize, from: shared.maps.battle.Spot) f32 {
+    const floor = ships.ships[i].spec().draft + 3;
+    var best = from.yaw;
+    var most: f32 = 0;
+
+    for ([_]f32{ 0.6, -0.6, 0.9, -0.9, 1.2, -1.2, 1.5, -1.5 }) |turn| {
+        const way = math.flatDir(from.yaw + turn);
+        var run: f32 = 0;
+
+        while (run < 1200) : (run += 40) {
+            const p = from.pos.add(way.scale(run));
+
+            if (ships.levelAt(p.x, p.z) - terrain.height(p.x, p.z) < floor) break;
+        }
+
+        const score = run - 160 * @abs(turn);
+
+        if (score <= most) continue;
+
+        most = score;
+        best = from.yaw + turn;
+    }
+
+    return best;
 }
 
 fn clearSea(i: usize, at: Vec3, yaw: f32) bool {

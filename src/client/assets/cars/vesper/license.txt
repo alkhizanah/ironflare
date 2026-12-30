@@ -1,0 +1,13 @@
+Model Information:
+* title:	Prototype Hypercar
+* source:	https://sketchfab.com/3d-models/prototype-hypercar-d9f0e0852a544b088a286b4de6274006
+* author:	Capocchixxx (https://sketchfab.com/Capocchixxx)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Prototype Hypercar" (https://sketchfab.com/3d-models/prototype-hypercar-d9f0e0852a544b088a286b4de6274006) by Capocchixxx (https://sketchfab.com/Capocchixxx) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Changes: reduced triangle count, removed hidden faces, lettering, lamp covers, brake shields and two intake sheets, split wheels and smoothed tyre normals.

@@ -159,7 +159,7 @@ void main() {
     float rough = look.x < 0.0 ? mk.r : mix(mk.r, look.x, paint);
     rough = clamp(rough, 0.05, 1.0);
     float metal = clamp(mk.g * mix(1.0, look.w, paint), 0.0, 1.0);
-    vec3 alb = pow(tint.rgb * colDiffuse.rgb * texel.rgb, vec3(2.2));
+    vec3 alb = pow(wrapColor(tint.rgb * colDiffuse.rgb * texel.rgb, mk, tint, uv), vec3(2.2));
     vec3 f0 = mix(vec3(0.04), alb, metal);
     float down = max(-g.y, 0.0);
     float occ = mk.b * mix(0.62, 1.0, ground) * mix(1.0, mix(0.35, 0.8, ground), down);

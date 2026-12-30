@@ -4,12 +4,13 @@ const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const fx = @import("fx.zig");
+const assets = @import("assets.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
 
-const wide = 128;
-const tall = 256;
+const wide = if (assets.mobile) 128 else 256;
+const tall = wide * 2;
 
 pub const Side = struct { left: Vec3, right: Vec3, along: f32, alpha: f32 };
 
@@ -51,6 +52,23 @@ fn cells(u: f32, v: f32, across: i32, down: i32, seed: u32) f32 {
     return b - a;
 }
 
+fn noise(u: f32, v: f32, across: i32, down: i32, seed: u32) f32 {
+    const x = u * @as(f32, @floatFromInt(across));
+    const y = v * @as(f32, @floatFromInt(down));
+    const ix: i32 = @intFromFloat(@floor(x));
+    const iy: i32 = @intFromFloat(@floor(y));
+    const kx = soft(0, 1, x - @floor(x));
+    const ky = soft(0, 1, y - @floor(y));
+    const left = @mod(ix, across);
+    const right = @mod(ix + 1, across);
+    const low = @mod(iy, down);
+    const high = @mod(iy + 1, down);
+    const a = dice(left, low, seed) * (1 - kx) + dice(right, low, seed) * kx;
+    const b = dice(left, high, seed) * (1 - kx) + dice(right, high, seed) * kx;
+
+    return a * (1 - ky) + b * ky - 0.5;
+}
+
 fn soft(from: f32, to: f32, v: f32) f32 {
     const k = math.clamp01((v - from) / (to - from));
 
@@ -65,15 +83,17 @@ pub fn load() void {
     for (&pixels, 0..) |*p, i| {
         const u = (@as(f32, @floatFromInt(i % wide)) + 0.5) / wide;
         const v = (@as(f32, @floatFromInt(i / wide)) + 0.5) / tall;
-        const bend = 0.05 * @sin(v * std.math.tau * 2 + u * 5) + 0.03 * @sin(v * std.math.tau * 5 - u * 9);
-        const coarse = 1 - soft(0.02, 0.5, cells(u + bend * 1.6, v + bend * 0.5, 9, 18, 1));
-        const fine = 1 - soft(0, 0.55, cells(u - bend * 1.3, v, 21, 42, 2));
-        const patch = soft(0.3, 0.75, 0.5 + 0.28 * @sin(v * std.math.tau * 3 + u * 11) + 0.24 * @sin(v * std.math.tau * 7 - u * 17 + 2));
+        const x = u + noise(u, v, 5, 10, 11) * 0.22 + noise(u, v, 13, 26, 12) * 0.09 + noise(u, v, 31, 62, 14) * 0.03;
+        const y = v + noise(u, v, 5, 10, 15) * 0.12 + noise(u, v, 13, 26, 16) * 0.05 + noise(u, v, 31, 62, 17) * 0.016;
+        const coarse = 1 - soft(0, 0.42, cells(x, y, 8, 14, 1));
+        const fine = 1 - soft(0, 0.5, cells(u - (x - u) * 0.8, y, 19, 36, 2));
+        const grain = 1 - soft(0, 0.6, cells(u + y - v, v - (x - u) * 0.4, 43, 84, 3));
+        const patch = soft(0.32, 0.68, 0.5 + noise(x, y, 4, 9, 21) * 0.6 + noise(u, v, 11, 24, 22) * 0.4);
         const off = @abs(u * 2 - 1);
-        const edge = 1 - soft(0.62 + 0.3 * patch * fine, 1, off);
-        const churn = soft(0.95, 0.1, off) * (0.45 + 0.55 * patch);
-        const holes = 0.35 + 0.65 * soft(0.2, 0.62, 0.5 + 0.3 * @sin(v * std.math.tau * 5 + u * 7 + 3 * bend) + 0.26 * @sin(v * std.math.tau * 9 - u * 13));
-        const a = edge * holes * math.clamp01(coarse * (0.4 + 0.5 * fine) + churn * (0.4 + 0.55 * fine));
+        const edge = 1 - soft(0.5 + 0.4 * patch * fine + 0.1 * grain, 1, off);
+        const churn = soft(1, 0.15, off) * (0.25 + 0.75 * patch);
+        const lace = coarse * (0.25 + 0.45 * fine + 0.3 * grain) * (0.35 + 0.65 * patch);
+        const a = edge * math.clamp01(1.15 * (lace + churn * (0.3 + 0.4 * fine + 0.3 * grain) * (0.55 + 0.45 * grain)));
         const shade: u8 = @intFromFloat(218 + 37 * math.clamp01(fine * 0.6 + coarse * 0.5));
 
         p.* = .{ .r = shade, .g = shade, .b = 255, .a = @intFromFloat(255 * a) };

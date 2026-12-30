@@ -262,7 +262,7 @@ fn mapCard(e: Entry, r: rl.Rectangle, l: Layout, solo: bool, on: bool, accent: r
 
     slant.fill(path, .solid(theme.fade(face, a)));
     photo(e.map, image, .{ by, by, 0, 0 }, on, a);
-    frame.outline(path, if (on) @max(2, 3.5 * s) else 1.5 * s, theme.fade(if (on) accent else theme.mix(kit.navy, kit.line, 0.95), a));
+    if (on) frame.outline(path, @max(2, 3.5 * s), theme.fade(accent, a));
 
     const k = l.ink;
     const x = r.x + @as(f32, if (solo) 26 else 15) * k;
@@ -286,8 +286,8 @@ fn mapCard(e: Entry, r: rl.Rectangle, l: Layout, solo: bool, on: bool, accent: r
         const cx = badge.x + badge.width / 2;
         const cy = badge.y + badge.height / 2;
 
-        frame.cut(badge, 9 * big, theme.fade(kit.yellow, a));
-        frame.shape(&.{ frame.at(cx - 7 * big, cy - 10 * big), frame.at(cx + 11 * big, cy), frame.at(cx - 7 * big, cy + 10 * big) }, theme.fade(kit.navy, a));
+        frame.cut(badge, 9 * big, theme.fade(kit.flare, a));
+        frame.shape(&.{ frame.at(cx - 7 * big, cy - 10 * big), frame.at(cx + 11 * big, cy), frame.at(cx - 7 * big, cy + 10 * big) }, theme.fade(kit.dusk, a));
     }
 }
 
@@ -319,8 +319,8 @@ fn difficultyRow(c: frame.Chrome, v: theme.View, selected: *usize, change: i32) 
         if (feel.click) selected.* = i;
         const on = selected.* == i;
         frame.button(r, s, label, .{
-            .edge = if (on) kit.yellow else kit.line,
-            .face = if (on) theme.mix(kit.navy, kit.yellow, 0.19) else kit.navy,
+            .edge = if (on) kit.flare else kit.line,
+            .face = if (on) theme.mix(kit.navy, kit.flare, 0.19) else kit.navy,
             .hover = feel.lit > 0.15,
         }, a);
         r.x += w + gap;
@@ -335,6 +335,15 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
     if (entries.len == 0) return null;
 
     var sel: usize = @min(picked, entries.len - 1);
+
+    if (mode == .racing) {
+        const last = @import("settings.zig").home_maps[2];
+        sel = 0;
+
+        for (entries, 0..) |entry, i| {
+            if (@backingInt(entry.map) == last) sel = i;
+        }
+    }
 
     rl.EnableCursor();
 
@@ -398,7 +407,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         const fr: f32 = @floatFromInt(rows);
         const gx = @round(l.area.x + (l.area.width - l.w * fc - l.gap * (fc - 1)) / 2);
         const gy = @round(l.area.y + (l.area.height - ch * fr - l.gap * (fr - 1)) / 2);
-        const accent = kit.yellow;
+        const accent = kit.flare;
 
         kit.fill(.{ .x = 0, .y = 0, .width = screen.w, .height = screen.h }, kit.dusk, 1);
         const c = frame.chrome();
@@ -406,7 +415,7 @@ pub fn pick(mode: shared.maps.Mode, warmup: ?garage.Warmup, difficulty: ?*usize)
         frame.openPage(c, 1);
 
         if (header(c)) back = true;
-        sky.draw(c);
+        sky.drawFor(c, entries[sel].map);
         if (difficulty) |value| difficultyRow(c, v, value, diff);
 
         for (entries, 0..) |e, i| {
@@ -477,7 +486,7 @@ pub fn spinner(cx: f32, cy: f32, radius: f32, a: f32) void {
 }
 
 fn spinnerAt(cx: f32, cy: f32, radius: f32, a: f32, turn: f32) void {
-    const colors = [_]rl.Color{ kit.yellow, theme.mix(kit.navy, kit.yellow, 0.6), kit.cream, kit.cream };
+    const colors = [_]rl.Color{ kit.flare, theme.mix(kit.navy, kit.flare, 0.6), kit.cream, kit.cream };
 
     for (colors, 0..) |color, i| {
         const from = turn + @as(f32, @floatFromInt(i)) * 90;
@@ -493,9 +502,9 @@ fn logo(cx: f32, top: f32, s: f32) void {
     for ([_][:0]const u8{ "IRONFLARE", "BATTLE" }, [_]f32{ 84, 34 }, [_]f32{ top + 50 * s, band.y + band.height / 2 }, 0..) |word, cap, cy, i| {
         const size = cap * s / theme.capRatio(theme.body);
 
-        if (i == 1) frame.shape(&frame.leaning(band, 18 * s), kit.yellow);
+        if (i == 1) frame.shape(&frame.leaning(band, 18 * s), kit.flare);
 
-        slant.italic(theme.body, word, cx - theme.measure(theme.body, word, size) / 2, cy, size, 0.2, if (i == 1) kit.navy else kit.cream);
+        slant.italic(theme.body, word, cx - theme.measure(theme.body, word, size) / 2, cy, size, 0.2, if (i == 1) kit.dusk else kit.cream);
     }
 }
 
@@ -539,7 +548,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
 
     kit.pill(.{ .x = x, .y = bar_y, .width = bar_w, .height = bar_h }, kit.line, 1);
 
-    if (p > 0) kit.pill(.{ .x = x, .y = bar_y, .width = @max(bar_h, @round(bar_w * p)), .height = bar_h }, kit.yellow, 1);
+    if (p > 0) kit.pill(.{ .x = x, .y = bar_y, .width = @max(bar_h, @round(bar_w * p)), .height = bar_h }, kit.mint, 1);
 
     frame.text(theme.body, line, x, bar_y + bar_h + 28 * s, 17 * s, bar_w, kit.cream);
     spinner(x + iw - 28 * s, bar_y + bar_h / 2 + 10 * s, 28 * s, 1);

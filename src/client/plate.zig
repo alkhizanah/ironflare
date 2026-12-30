@@ -9,13 +9,14 @@ const diorama = @import("diorama.zig");
 pub const Shot = struct {
     anchor: rl.Vector2,
     pitch: f32,
+    ratio: f32 = aspect,
 
     pub fn footAngle(shot: Shot) f32 {
         return std.math.atan((shot.anchor.y - 0.5) / focal) + shot.pitch;
     }
 };
 
-pub const yard: Shot = .{ .anchor = .{ .x = 0.42, .y = 0.945 }, .pitch = 0.03 };
+pub const yard: Shot = .{ .anchor = .{ .x = 0.415, .y = 0.734375 }, .pitch = 0.03, .ratio = 16.0 / 9.0 };
 pub const street: Shot = .{ .anchor = .{ .x = 0.301, .y = 0.7 }, .pitch = 0.06 };
 
 const aspect: f32 = 2.4;
@@ -69,7 +70,7 @@ pub fn drop() void {
 pub fn unload() void {
     drop();
 
-    for ([_]*?rl.Texture2D{ &soft_texture, &modes_texture }, [_]*bool{ &soft_tried, &modes_tried }) |t, tried| {
+    for ([_]*?rl.Texture2D{ &soft_texture, &modes_texture, &duel_texture }, [_]*bool{ &soft_tried, &modes_tried, &duel_tried }) |t, tried| {
         if (t.*) |held| rl.UnloadTexture(held);
 
         t.* = null;
@@ -81,12 +82,12 @@ pub fn unload() void {
 
 pub fn place(w: f32, h: f32, feet: rl.Vector2, shot: Shot) rl.Rectangle {
     const anchor = shot.anchor;
-    var tall = @max(h, feet.x / (anchor.x * aspect));
+    var tall = @max(h, feet.x / (anchor.x * shot.ratio));
 
-    tall = @max(tall, (w - feet.x) / ((1 - anchor.x) * aspect));
+    tall = @max(tall, (w - feet.x) / ((1 - anchor.x) * shot.ratio));
     tall = @max(tall, @max(feet.y / anchor.y, (h - feet.y) / (1 - anchor.y)));
 
-    return .{ .x = feet.x - anchor.x * aspect * tall, .y = feet.y - anchor.y * tall, .width = aspect * tall, .height = tall };
+    return .{ .x = feet.x - anchor.x * shot.ratio * tall, .y = feet.y - anchor.y * tall, .width = shot.ratio * tall, .height = tall };
 }
 
 pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32, shot: Shot) rl.Rectangle {
@@ -130,6 +131,13 @@ fn extra(slot: *?rl.Texture2D, tried: *bool, name: [:0]const u8) ?rl.Texture2D {
 
 pub fn soft() ?rl.Texture2D {
     return extra(&soft_texture, &soft_tried, "ui/menu/home_soft.jpg");
+}
+
+var duel_texture: ?rl.Texture2D = null;
+var duel_tried = false;
+
+pub fn duel() ?rl.Texture2D {
+    return extra(&duel_texture, &duel_tried, "ui/menu/sword.jpg");
 }
 
 pub fn modes() ?rl.Texture2D {

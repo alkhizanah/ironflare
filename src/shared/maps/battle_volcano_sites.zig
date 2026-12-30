@@ -43,6 +43,163 @@ fn number(i: usize) f32 {
     return @floatFromInt(i);
 }
 
+fn band(a: api.Vec3, b: api.Vec3, half: f32, color: [3]f32, upright: bool) void {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const long = @max(@sqrt(dx * dx + dz * dz), 0.01);
+    const r = if (upright) api.vec(0, half, 0) else api.vec(-dz / long * half, 0, dx / long * half);
+    const n: [3]i8 = if (upright) .{ @intFromFloat(-dz / long * 126), 0, @intFromFloat(dx / long * 126) } else .{ 0, 127, 0 };
+    const q = [4]api.Vec3{ a.add(r), b.add(r), b.sub(r), a.sub(r) };
+    var c: [4][3]u8 = undefined;
+
+    for (q, &c) |p, *out| {
+        const worn = 0.62 + 0.62 * api.terrain.fbm(p.x * 0.9 + 3, p.z * 0.9);
+
+        for (color, out) |v, *o| o.* = @intFromFloat(std.math.clamp(v * worn, 0, 255));
+    }
+
+    parts.cover(.{ .q = q, .n = @splat(n), .c = c, .layer = 5, .fine = true, .near = true, .far = false });
+}
+
+fn rope(a: api.Vec3, b: api.Vec3, sag: f32) void {
+    var last = a;
+
+    for (1..9) |i| {
+        const t = number(i) / 8;
+        const next = api.vec(std.math.lerp(a.x, b.x, t), std.math.lerp(a.y, b.y, t) - sag * 4 * t * (1 - t), std.math.lerp(a.z, b.z, t));
+
+        band(last, next, 0.055, look.rope, true);
+        band(last, next, 0.055, look.rope, false);
+        last = next;
+    }
+}
+
+fn kerb(pts: []const api.Vec3, t: f32, off: f32) api.Vec3 {
+    const i: usize = @min(@as(usize, @intFromFloat(t)), pts.len - 2);
+    const f = t - number(i);
+    const a = pts[i -| 1];
+    const p = pts[i];
+    const q = pts[i + 1];
+    const d = pts[@min(i + 2, pts.len - 1)];
+    const dx = std.math.lerp(q.x - a.x, d.x - p.x, f);
+    const dz = std.math.lerp(q.z - a.z, d.z - p.z, f);
+    const long = @max(@sqrt(dx * dx + dz * dz), 0.01);
+    const x = std.math.lerp(p.x, q.x, f) - dz / long * off;
+    const z = std.math.lerp(p.z, q.z, f) + dx / long * off;
+
+    return api.vec(x, land.height(x, z) + 0.05, z);
+}
+
+fn roadEdges() void {
+    const pad = land.apron_pad;
+
+    for (roads.roads) |*road| {
+        if (!road.paved) continue;
+
+        const pts = road.points();
+
+        if (pts.len < 4) continue;
+
+        parts.owner += 1;
+
+        for (0..(pts.len - 1) * 2) |i| {
+            const t = number(i) / 2;
+
+            for ([_]f32{ -1, 1 }) |k| {
+                const a = kerb(pts, t, k * 3.6);
+                const b = kerb(pts, t + 0.5, k * 3.6);
+                const out = kerb(pts, t + 0.25, k * 5.1);
+
+                if (roads.distance(out.x, out.z) < 4.5 or land.paved(a.x, a.z) > 0.02 or land.lava.at(a.x, a.z).gap < 5) continue;
+                if (@abs(a.x - pad.x) < pad.hx + 4 and @abs(a.z - pad.z) < pad.hz + 2) continue;
+                if (api.terrain.fbm(a.x * 0.31, a.z * 0.31) < 0.24) continue;
+
+                band(a, b, 0.09, look.lane, false);
+            }
+        }
+    }
+}
+
+fn pillbox(x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const f = Frame{ .x = 0, .z = 0, .y = @min(land.height(x0, z0), land.height(x1, z1)) };
+
+    parts.owner += 1;
+    f.put(.{ x0, -0.3, z0 }, .{ x1, 0.94, z1 }, .concrete, look.block, .{});
+    f.put(.{ x0 + 0.07, 0.94, z0 + 0.07 }, .{ x1 - 0.07, 1.02, z1 - 0.07 }, .concrete, look.block, parts.deco);
+    f.put(.{ x0, 0, z0 }, .{ x1, 1, z1 }, .concrete, look.block, parts.distant);
+}
+
+fn hangarDoor(x: f32, z: f32) void {
+    const f = Frame{ .x = x, .z = z, .y = houses.lie(x, z, 2, 32, 22).high + 0.08, .q = 2 };
+    const dark = look.iron;
+    const loose: parts.How = .{ .solid = false, .fine = true };
+
+    parts.owner += 1;
+    f.put(.{ 8.8, 0.16, 10.28 }, .{ 11.9, 7.35, 10.4 }, .corrugated, look.zinc, .{});
+    f.put(.{ 11.9, 0.16, 10.28 }, .{ 15.4, 7.35, 10.4 }, .corrugated, look.zinc, .{ .solid = false });
+    f.put(.{ 8.14, 0.04, 11.02 }, .{ 15.4, 7.5, 11.08 }, .corrugated, look.zinc, .{ .solid = false });
+    f.put(.{ -12, 6.95, 10.6 }, .{ 12, 7.55, 11.05 }, .metal, look.girder, .{ .solid = false });
+    f.put(.{ 7.78, 0.04, 10.62 }, .{ 8.14, 7.5, 10.68 }, .metal, look.girder, .{});
+    f.put(.{ 7.78, 0.04, 10.94 }, .{ 8.14, 7.5, 11.0 }, .metal, look.girder, .{});
+    f.put(.{ 7.94, 0.04, 10.68 }, .{ 7.98, 7.5, 10.94 }, .metal, look.girder, .{});
+    f.put(.{ 7.62, 0.04, 10.5 }, .{ 8.3, 0.08, 11.12 }, .metal, dark, loose);
+
+    for ([_][2]f32{ .{ 7.7, 10.56 }, .{ 8.2, 10.56 }, .{ 7.7, 11.04 }, .{ 8.2, 11.04 } }) |b| f.put(.{ b[0] - 0.03, 0.08, b[1] - 0.03 }, .{ b[0] + 0.03, 0.15, b[1] + 0.03 }, .metal, look.rust, loose);
+
+    for ([_]f32{ 1.35, 2.75, 4.3 }) |y| f.put(.{ 8.14, y, 10.72 }, .{ 12, y + 0.12, 10.8 }, .metal, look.girder, loose);
+
+    f.put(.{ 8.14, 2.87, 10.74 }, .{ 9.5, 4.2, 10.8 }, .metal, look.girder, .{ .shape = .slope, .rise = .neg_x, .solid = false, .fine = true });
+    f.put(.{ 8.14, 1.47, 10.74 }, .{ 9.5, 2.75, 10.8 }, .metal, look.girder, .{ .shape = .slope, .rise = .pos_x, .solid = false, .fine = true });
+
+    f.put(.{ -12, 0.02, 10.17 }, .{ 12.4, 0.05, 10.2 }, .metal, look.rust, loose);
+    f.put(.{ -12, 0.02, 10.06 }, .{ 12.4, 0.05, 10.09 }, .metal, look.rust, loose);
+    f.put(.{ -12, 0.02, 10.09 }, .{ 12.4, 0.024, 10.17 }, .dark, look.gloom, loose);
+    f.put(.{ -12, 0.03, 10.27 }, .{ 12, 0.055, 10.31 }, .metal, look.rust, loose);
+    f.put(.{ -12, 0.03, 10.37 }, .{ 12, 0.055, 10.41 }, .metal, look.rust, loose);
+    f.put(.{ -13, -0.4, 11 }, .{ 13, 0.02, 14.2 }, .concrete, look.slab, .{ .solid = false });
+
+    for ([_]f32{ -6.5, 0, 6.5 }) |j| f.put(.{ j - 0.05, 0.02, 11 }, .{ j + 0.05, 0.026, 14.2 }, .dark, look.gloom, loose);
+
+    for (0..13) |i| band(f.at(-13 + number(i) * 2, 0.034, 11.9), f.at(-11 + number(i) * 2, 0.034, 11.9), 0.11, look.lane, false);
+    for (0..5) |i| {
+        const u = -14.6 + number(i) * 0.96;
+
+        f.put(.{ u, 0.04, -10.6 }, .{ u + 0.9, 1.95, -10.05 }, .metal, .{ 92, 108, 104 }, .{ .inside = true });
+    }
+
+    f.put(.{ -8.5, 0.82, -10.6 }, .{ -3.5, 0.92, -9.7 }, .planks, look.timber, .{ .inside = true });
+    for ([_]f32{ -8.4, -3.7 }) |u| f.put(.{ u, 0.04, -10.5 }, .{ u + 0.12, 0.82, -9.8 }, .wood, look.timber, .{ .inside = true });
+}
+
+fn arbour(x: f32, z: f32) void {
+    const f = Frame{ .x = x, .z = z, .y = land.height(x, z) };
+
+    parts.owner += 1;
+
+    for ([_]f32{ -3, 0, 3 }) |a| {
+        for ([_]f32{ -2, 2 }) |c| f.put(.{ a - 0.1, -0.4, c - 0.1 }, .{ a + 0.1, 2.9, c + 0.1 }, .wood, look.timber, .{});
+        f.put(.{ a - 0.07, 3.05, -2.5 }, .{ a + 0.07, 3.2, 2.5 }, .wood, look.timber, .{ .solid = false });
+    }
+
+    for ([_]f32{ -2, 2 }) |c| f.put(.{ -3.6, 2.9, c - 0.08 }, .{ 3.6, 3.06, c + 0.08 }, .wood, look.timber, .{ .solid = false });
+}
+
+fn canopy(x: f32, z: f32) void {
+    const f = Frame{ .x = x, .z = z, .y = land.quay_pad.y };
+
+    parts.owner += 1;
+
+    for ([_]f32{ -3.4, 3.4 }) |a| {
+        for ([_]f32{ -1.8, 1.8 }) |c| f.put(.{ a - 0.07, 0, c - 0.07 }, .{ a + 0.07, 2.9, c + 0.07 }, .metal, look.iron, .{});
+        f.put(.{ a - 0.05, 2.78, -1.8 }, .{ a + 0.05, 2.9, 1.8 }, .metal, look.iron, .{ .solid = false });
+    }
+
+    f.put(.{ -3.8, 2.9, -2.2 }, .{ 3.8, 3.02, 2.2 }, .corrugated, look.zinc, .{});
+    f.put(.{ -3.4, 1.0, 1.76 }, .{ 3.4, 1.08, 1.84 }, .metal, look.iron, .{ .solid = false, .fine = true });
+    f.put(.{ -2.4, 0.02, -0.9 }, .{ -0.8, 1.35, 0.7 }, .metal, look.zinc, .{});
+    f.put(.{ 0.4, 0.02, -0.7 }, .{ 1.5, 1.1, 0.4 }, .metal, .{ 52, 84, 116 }, .{});
+}
+
 fn harbour() void {
     const edge = land.quay_pad.x + land.quay_pad.hx;
     const z0 = land.quay_pad.z - land.quay_pad.hz;
@@ -50,19 +207,61 @@ fn harbour() void {
 
     for (0..10) |i| {
         const a = z0 + number(i) * 22.4;
-        const block = look.quay(edge, a + 11.2);
+        const block = look.pour(edge, a + 11.2);
 
         parts.owner += 1;
-        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, block, .{});
-        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 3.0, a + 22.4 }, .stone, block, parts.distant);
-        sea.put(.{ edge - 0.6, 3.0, a + 11 }, .{ edge - 0.1, 3.6, a + 11.5 }, .metal, look.iron, .{});
+        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 2.72, a + 22.4 }, .concrete, block, .{});
+        sea.put(.{ edge - 2, -12, a }, .{ edge + 1, 2.72, a + 22.4 }, .concrete, block, parts.distant);
+        sea.put(.{ edge - 5.4, 2.2, a + 0.03 }, .{ edge - 2, 2.67, a + 22.37 }, .concrete, block, .{ .solid = false });
+        sea.put(.{ edge + 0.7, 2.72, a + 0.03 }, .{ edge + 1.02, 2.86, a + 22.37 }, .concrete, look.slab, parts.deco);
+
+        for ([_]f32{ 1.6, 11.4 }) |o| sea.put(.{ edge + 1, 0.2, a + o }, .{ edge + 1.42, 2.45, a + o + 0.55 }, .dark, look.rubber, .{ .solid = false });
+        for (0..11) |k| band(api.vec(edge - 1.2, 2.738, a + number(k) * 2.04), api.vec(edge - 1.2, 2.738, a + number(k + 1) * 2.04), 0.1, look.lane, false);
+
         sea.put(.{ edge + 1, -1.2, a + 5 }, .{ edge + 1.35, 2.9, a + 5.4 }, .wood, look.timber, .{ .solid = false });
     }
 
     hall(664, -396, 1, .{ .w = 34, .d = 19, .h = 6.6, .rise = 2.4, .open = 4, .mat = .corrugated, .color = look.shed, .roof = look.tin, .place = 1, .drops = 4 });
     hall(664, -286, 1, .{ .w = 30, .d = 18, .h = 6.2, .rise = 2.2, .open = 3.6, .mat = .plaster, .color = look.depot, .roof = look.tiles[0], .place = 1, .drops = 4 });
-    works.crane(708, -352, look.crane);
-    works.crane(708, -286, look.crane);
+    for ([_]f32{ -352, -286 }) |z| {
+        works.crane(708, z, look.crane);
+
+        const crane = Frame{ .x = 708, .y = land.quay_pad.y + 0.08, .z = z };
+
+        for ([_]f32{ -2.61, 2.61 }) |side| {
+            for ([_]f32{ -14.9, -13.1, -11.3 }) |x| {
+                crane.put(.{ x, 22.44, side - 0.04 }, .{ x + 1.55, 23.59, side + 0.04 }, .dark, look.iron, parts.deco);
+            }
+            crane.put(.{ -15.65, 24.28, side - 0.14 }, .{ -8.85, 24.48, side + 0.14 }, .metal, look.crane, parts.deco);
+        }
+
+        crane.put(.{ -8.99, 22.44, -2.26 }, .{ -8.94, 23.59, 2.26 }, .dark, look.iron, parts.deco);
+        crane.put(.{ -8.93, 22.44, -0.08 }, .{ -8.90, 23.59, 0.08 }, .metal, look.unit, parts.deco);
+
+        for ([_]f32{ -6, 6 }) |a| {
+            for ([_]f32{ -4.6, 4.6 }) |c| {
+                for (0..4) |s| {
+                    const from = z + c - 1.34 + number(s) * 0.67;
+
+                    sea.put(.{ 708 + a - 0.84, 2.6, from }, .{ 708 + a + 0.84, 3.68, from + 0.67 }, .metal, if (s % 2 == 0) look.hazard else look.rubber, parts.deco);
+                }
+            }
+        }
+    }
+
+    canopy(687, -338);
+    canopy(690, -232);
+
+    rope(api.vec(729.6, 4.6, -330), api.vec(723, 3.3, -346.8), 0.8);
+    rope(api.vec(728.2, 3.9, -288), api.vec(723, 3.3, -279.6), 0.4);
+
+    parts.owner += 1;
+    sea.put(.{ edge + 1, 2.05, -440.4 }, .{ edge + 30, 2.3, -437.2 }, .planks, look.pier, .{});
+    sea.put(.{ edge + 1, 2.05, -440.4 }, .{ edge + 30, 2.3, -437.2 }, .planks, look.pier, parts.distant);
+
+    for (0..7) |i| {
+        for ([_]f32{ -440.2, -437.4 }) |z| sea.put(.{ edge + 3 + number(i) * 4.4, -16, z - 0.16 }, .{ edge + 3.32 + number(i) * 4.4, 2.75, z + 0.16 }, .wood, look.timber, .{});
+    }
 
     var r: Rng = .{ .state = 0x4a_7b0 };
 
@@ -91,9 +290,15 @@ fn airstrip() void {
     works.watchtower(-104, -846, 1, 5, 2);
 
     for ([_]f32{ 8, 52 }) |x| {
-        works.sandbags(x - 0.6, -838, x + 0.6, -824);
-        works.sandbags(x - 6, -818, x + 6, -816.8);
+        pillbox(x - 0.55, -838, x + 0.55, -831.6);
+        pillbox(x - 0.55, -830.4, x + 0.55, -824);
+        pillbox(x - 6, -818, x - 0.4, -816.9);
+        pillbox(x + 0.4, -818, x + 6, -816.9);
     }
+
+    pillbox(-41, -844, -34.4, -842.9);
+    hangarDoor(-36, -803);
+    arbour(165, -806);
 
     works.tent(20, -800, 0, 2);
     works.tent(30, -800, 0, 2);
@@ -282,4 +487,5 @@ pub fn all() void {
     springs();
     grove();
     bridges();
+    roadEdges();
 }

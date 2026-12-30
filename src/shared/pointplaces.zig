@@ -12,7 +12,7 @@ const points = @import("points.zig");
 const Vec3 = math.Vec3;
 const Zone = points.Zone;
 
-pub const maps = [_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest };
+pub const maps = [_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest, .neon };
 pub const squad = 5;
 pub const pen: f32 = 7;
 
@@ -74,6 +74,14 @@ const forest: Layout = .{
     .defend = .{ .{ 8, -12 }, .{ -20, 33 }, .{ 7, 63 } },
 };
 
+const neon: Layout = .{
+    .hill = .{ 1, 20 },
+    .corners = .{ .{ -44, 25 }, .{ 37, 37 } },
+    .points = .{ .{ 42, 28 }, .{ 2, 21 }, .{ -38, -4 } },
+    .attack = .{ .{ 46, -18.5 }, .{ 37, 11.5 }, .{ -14, 22 } },
+    .defend = .{ .{ 7, 38.5 }, .{ -39.5, 25 }, .{ -11, -42.5 } },
+};
+
 const hill_radius: f32 = 7;
 const push_radius: f32 = 6.5;
 
@@ -84,6 +92,7 @@ fn layout() Layout {
         .construction => construction,
         .japan => japan,
         .forest => forest,
+        .neon => neon,
         else => desert,
     };
 }
@@ -315,7 +324,7 @@ test "points and spawns sit on open, dry, walkable ground on every combat map" {
 }
 
 test "points move both homes forward with every capture and keep the hill corners fixed" {
-    for ([_]terrain.Map{ .desert, .islands, .alpine, .construction, .japan, .forest }) |m| {
+    for (maps) |m| {
         terrain.current = m;
 
         for (0..2) |stage| {

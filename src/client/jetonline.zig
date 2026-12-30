@@ -18,8 +18,10 @@ var correction: [jf.seats]Vec3 = @splat(.{});
 var command: jr.Input = .{};
 var until_send: f32 = 0;
 var gap: f32 = 0;
+var waiting: ?jr.State = null;
 
 pub fn reset() void {
+    waiting = null;
     have = false;
     changed = false;
     played = null;
@@ -61,6 +63,33 @@ pub fn onState(rd: *shared.net.Reader, now: f64) void {
     changed = true;
     have = true;
     gap = 0;
+}
+
+fn felled(s: *const jr.State) ?u8 {
+    if (played != s.round or !mode.me().alive) return null;
+
+    var blow: ?u8 = null;
+
+    for (s.events[0..s.count], 0..) |e, i| {
+        const id = s.tail -% s.count +% @as(u16, @intCast(i + 1));
+
+        if (!shared.net.newer(id, tail) or e.who != jf.you) continue;
+
+        switch (e.what) {
+            .blast => blow = e.slot,
+            .kill => return if (e.gun or e.crashed) null else blow,
+            else => {},
+        }
+    }
+
+    return null;
+}
+
+pub fn release(g: *Game) void {
+    const s = waiting orelse return;
+
+    waiting = null;
+    apply(g, &mode.fight, &s);
 }
 
 fn apply(g: *Game, f: *jf.Fight, s: *const jr.State) void {
@@ -122,8 +151,15 @@ pub fn tick(g: *Game) f32 {
     if (order.next) command.taps ^= 4;
     if (order.missile or order.flare or order.next) until_send = 0;
     if (changed) {
-        apply(g, f, &states[newest]);
         changed = false;
+
+        if (felled(&states[newest])) |slot| if (@import("killcam.zig").gripOnline(g, slot)) {
+            waiting = states[newest];
+
+            return 0;
+        };
+
+        apply(g, f, &states[newest]);
     }
     if (!have or gap > 0.3) return 0;
     gap += jf.tick;

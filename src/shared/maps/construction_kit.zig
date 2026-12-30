@@ -59,6 +59,16 @@ pub const K = enum {
     city_slab,
     city_prewar,
     sand,
+    netting,
+    lanepost,
+    peg,
+    cable,
+    weight,
+    stone_a,
+    stone_b,
+    roofpour,
+    tubes,
+    wraptubes,
 };
 
 pub const kit = api.Kit(K);
@@ -122,10 +132,19 @@ pub const table = [_]api.Info{
     .{ .file = "construction/city_slab.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -8.310, 0.000, -6.233 }, .max = .{ 8.310, 52.000, 6.233 } },
     .{ .file = "construction/city_prewar.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -7.793, 0.000, -5.845 }, .max = .{ 7.793, 40.000, 5.845 } },
     .{ .file = "construction/sand.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -1.700, 0.000, -1.610 }, .max = .{ 1.710, 1.600, 1.650 } },
+    .{ .file = "construction/netting.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -11.540, 1.018, -8.540 }, .max = .{ 11.540, 10.771, 8.540 } },
+    .{ .file = "construction/lanepost.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.210, 0.000, -0.210 }, .max = .{ 0.210, 1.135, 0.210 } },
+    .{ .file = "construction/peg.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.024, -0.100, -0.039 }, .max = .{ 0.280, 0.780, 0.039 } },
+    .{ .file = "construction/cable.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.442, 0.000, -0.471 }, .max = .{ 2.407, 0.097, 0.770 } },
+    .{ .file = "construction/weight.glb", .scale = 1.00, .collide = .none, .group = .street, .foliage = false, .min = .{ -0.360, 0.000, -0.360 }, .max = .{ 0.360, 0.730, 0.360 } },
+    .{ .file = "construction/stone_a.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -0.320, 0.000, -0.260 }, .max = .{ 0.320, 0.470, 0.260 } },
+    .{ .file = "construction/stone_b.glb", .scale = 1.00, .collide = .none, .group = .rock, .foliage = false, .min = .{ -0.460, 0.000, -0.290 }, .max = .{ 0.460, 0.500, 0.290 } },
+    .{ .file = "construction/roofpour.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ 1.960, -0.050, -9.000 }, .max = .{ 12.000, 1.170, 5.210 } },
+    .{ .file = "construction/tubes.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -14.675, 0.000, -10.660 }, .max = .{ 13.080, 17.620, -9.050 } },
+    .{ .file = "construction/wraptubes.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -6.720, 0.000, -6.520 }, .max = .{ 10.182, 15.900, 8.182 } },
 };
 
-pub const buildings = [_]api.Building{
-};
+pub const buildings = [_]api.Building{};
 
 pub const solids = struct {
     pub const tower = [_][7]f32{
@@ -636,12 +655,8 @@ pub const solids = struct {
         .{ 0.000, -0.800, 0.000, -0.800, 0.800, 0.450, 0.800 },
         .{ 0.000, -0.300, 0.450, -0.300, 0.300, 2.600, 0.300 },
     };
-    pub const rebarmat = [_][7]f32{
-    };
-    pub const tracks = [_][7]f32{
-    };
-    pub const puddle = [_][7]f32{
-    };
-    pub const gravel = [_][7]f32{
-    };
+    pub const rebarmat = [_][7]f32{};
+    pub const tracks = [_][7]f32{};
+    pub const puddle = [_][7]f32{};
+    pub const gravel = [_][7]f32{};
 };

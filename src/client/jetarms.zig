@@ -31,8 +31,8 @@ const lock_cone: f32 = 0.9;
 const keep_cone: f32 = 0.9;
 const help_cone: f32 = 0.11;
 const help_bend: f32 = 0.08;
-const at_ground: guided.Make = .{ .top = 380, .push = 260, .turn = 1.5, .fuel = 8, .view = 1.3, .reach = 3, .drop = 0.26 };
-const at_jets: guided.Make = .{ .top = 460, .push = 320, .turn = 1.05, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
+pub const at_ground: guided.Make = .{ .top = 380, .push = 260, .turn = 1.5, .fuel = 8, .view = 1.3, .reach = 3, .drop = 0.26 };
+pub const at_jets: guided.Make = .{ .top = 460, .push = 320, .turn = 1.05, .fuel = 6, .view = 1.1, .reach = 6, .drop = 0.26 };
 const missile_damage: f32 = 1100;
 pub const flare_loads: u8 = 3;
 const flare_burst = 5;
@@ -150,6 +150,8 @@ fn launch(g: *const Game, i: usize) void {
     const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, push, game_mod.you, target);
 
     fired = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return;
+    arms.shots[fired.?].kind = .air;
+    arms.shots[fired.?].met = true;
     railDust(a.*, from);
     arms.kick(0.5);
 
@@ -240,7 +242,10 @@ pub fn loose(i: usize, by: u8, at: guided.Target) bool {
     const from = a.center().sub(b.y.scale(1.1)).add(b.x.scale(side * a.spec().radius * 0.3));
     const m = guided.launchMade(if (jet) .air else .surface, if (jet) at_jets else at_ground, from, a.vel.add(b.z.scale(25)).sub(b.y.scale(5)), by, at);
 
-    if (arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) == null) return false;
+    const k = arms.launchAs(m, missile_damage, .{ .jet = @intCast(i) }) orelse return false;
+
+    arms.shots[k].kind = .air;
+    arms.shots[k].met = true;
 
     if (from.distance(air.view_eye) < 650) railDust(a.*, from);
     side = -side;

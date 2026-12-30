@@ -42,6 +42,7 @@ const air = @import("air.zig");
 const arms = @import("arms.zig");
 const dronemode = @import("dronemode.zig");
 const jetmode = @import("jetmode.zig");
+const swordmode = @import("swordmode.zig");
 const jethud = @import("jethud.zig");
 const dronematch = @import("dronematch.zig");
 const dronehud = @import("dronehud.zig");
@@ -77,6 +78,7 @@ const pads = @import("pads.zig");
 const gyro = @import("gyro.zig");
 const pvs = @import("pvs.zig");
 const gputime = @import("gputime.zig");
+const gpuparts = @import("gpuparts.zig");
 const net = @import("net.zig");
 const bench = @import("bench.zig");
 const jobs = @import("jobs.zig");
@@ -87,6 +89,7 @@ const kit_ui = @import("kit.zig");
 const walkcam = @import("walkcam.zig");
 const menuscene = @import("menuscene.zig");
 const cliprec = @import("cliprec.zig");
+const killcam = @import("killcam.zig");
 const crash = @import("crash.zig");
 const parry = @import("parry.zig");
 const keyrepeat = @import("keyrepeat.zig");
@@ -432,7 +435,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .quick_swap = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or (knife_button and knife_active),
             .zoom_step = zoom_step,
             .steady = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-            .boost = (@import("arms.zig").sailing() and p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB)) or in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
+            .boost = (@import("arms.zig").sailing() and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN) or p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1))) or in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
             .shock = racing and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
             .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
@@ -440,6 +443,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usa
             .parry = enter and !riding and !usable,
             .shots = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), fire, p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
             .dash = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
+            .third = @import("tennis.zig").active() and p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
             .reset = reset,
             .horn = driver and p.down(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .camera = driver and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP),
@@ -606,10 +610,7 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
         propart.Props.shadow_bush = area.span * 0.4;
         propart.Props.shadow_tree = isleforest.near_cast;
         r.beginStatic(area.focus, area.span);
-        bigground.caster_clip = switch (shared.terrain.current) {
-            .battle_island, .battle_volcano => r.light_vp,
-            else => null,
-        };
+        bigground.caster_clip = r.light_vp;
         defer bigground.caster_clip = null;
         render.statics(r, set, scenery, now);
         isleforest.cast(r, scenery, now.eye, isleforest.near_cast, area.span * 0.75);
@@ -943,6 +944,16 @@ fn raceLoadoutWanted(pad: ?c_int) bool {
     }
 
     return pausePressed(menu_mod.raceLoadoutRect());
+}
+
+fn courtCameraWanted(pad: ?c_int) bool {
+    if (rl.IsKeyPressed(rl.KEY_V)) return true;
+
+    if (pad) |id| {
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) return true;
+    }
+
+    return pausePressed(menu_mod.pauseSlot(0));
 }
 
 fn raceRestartWanted(pad: ?c_int) bool {
@@ -1517,6 +1528,28 @@ fn droneWarp() f32 {
     return std.math.clamp(std.fmt.parseFloat(f32, std.mem.sliceTo(raw, 0)) catch 1, 1, 8);
 }
 
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+var shot_list: usize = 0;
+
+fn nextShot() bool {
+    const spec = std.mem.sliceTo(std.c.getenv("DF_SHOTS") orelse return false, 0);
+    var it = std.mem.tokenizeAny(u8, spec[@min(shot_list, spec.len)..], "; ");
+    const cam = it.next() orelse return false;
+    const file = it.next() orelse return false;
+    var cam_buf: [128]u8 = undefined;
+    var file_buf: [512]u8 = undefined;
+
+    shot_list += it.index;
+
+    _ = setenv("DF_CAM", std.fmt.bufPrintSentinel(&cam_buf, "{s}", .{cam}, 0) catch return false, 1);
+    _ = setenv("DF_SHOT", std.fmt.bufPrintSentinel(&file_buf, "{s}", .{file}, 0) catch return false, 1);
+
+    shot_frames = shotFrame() -| 70;
+
+    return true;
+}
+
 fn shotFrame() u32 {
     const at = std.c.getenv("DF_SHOTAT") orelse return 120;
 
@@ -1854,7 +1887,7 @@ pub fn main() void {
         settings.load();
         scale_override = walkcam.setting("DF_SCALE", "debug.df.scale") orelse 0;
     } else {
-        settings.setMapDetailDefault(@import("strain.zig").weakHardware());
+        bench.scale = walkcam.setting("DF_BENCH_SCALE", "") orelse bench.scale;
     }
 
     @import("net.zig").restoreLogin();
@@ -2031,7 +2064,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
 
     shared.terrain.configure();
-    if (!assets.mobile and (shared.maps.battle.current() != null or shared.terrain.current == .japan or shared.terrain.current == .construction)) @import("strain.zig").probe();
+    if (!assets.mobile) @import("strain.zig").configure();
     buildWorldAnimated();
     if (!assets.mobile) @import("flora.zig").prepare();
     memlog.at("world built");
@@ -2089,7 +2122,7 @@ fn session(ui_dir: []const u8) bool {
     const selected = if (net.active) net.environment else if (std.c.getenv("DF_TOD")) |name|
         Environment.named(std.mem.span(name)) orelse .midday
     else
-        Environment.fromByte(settings.environment);
+        @import("environmentpicker.zig").Picker.current();
     shared.maps.forest_race.noon = selected == .midday;
     shared.maps.forest_race.dusk = selected == .golden_hour;
     shared.maps.forest_race.dawn = selected == .dawn;
@@ -2163,6 +2196,8 @@ fn session(ui_dir: []const u8) bool {
 
     if (reused == null) renderer.loadGround(assets.dir(&ground_buf, "textures"));
 
+    renderer.refine();
+    if (!assets.mobile) gfx.prepareGrade();
     renderer_tag.end();
 
     const pristine = renderer;
@@ -2347,6 +2382,12 @@ fn session(ui_dir: []const u8) bool {
 
     if (kept_rig == null) kept_rig = soldier.Rig.load(char_path) else kept_rig.?.finishLooks(char_path);
 
+    const robot_lineup = if (std.c.getenv("DF_LINEUP")) |line| line[0] != 0 and !parading() else false;
+
+    const needs_robots = survival.on or net.survival_live or std.c.getenv("DF_SURVIVAL") != null or robot_lineup;
+
+    if (needs_robots) kept_rig.?.loadRobots();
+
     var rig = kept_rig.?;
 
     memlog.at("rig");
@@ -2382,7 +2423,7 @@ fn session(ui_dir: []const u8) bool {
     if (!vehicle_art) driving.stress_cars = false;
 
     if (!net.active) {
-        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_BATTLE") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_POINTS") != null or std.c.getenv("DF_ONLY") != null)) {
+        if (std.c.getenv("DF_MAP") != null and (std.c.getenv("DF_SURVIVAL") != null or std.c.getenv("DF_BATTLE") != null or std.c.getenv("DF_TENNIS") != null or std.c.getenv("DF_POINTS") != null or std.c.getenv("DF_SWORD") != null or std.c.getenv("DF_ONLY") != null)) {
             matchsetup.env();
             matchsetup.apply();
         }
@@ -2579,6 +2620,8 @@ fn session(ui_dir: []const u8) bool {
     const hands_tag = readahead.tag("hands", .{});
 
     if (!game.racing) vmhands.warm();
+    if (swordmode.active()) @import("swordfx.zig").warm();
+    audio.warmMode(swordmode.active(), needs_robots);
 
     hands_tag.end();
 
@@ -2750,6 +2793,7 @@ fn session(ui_dir: []const u8) bool {
     }
 
     lightbake.loadProbes();
+    if (!assets.mobile) @import("snowbake.zig").mirror(&renderer, models, scenery);
 
     if (std.c.getenv("DF_PROBEBAKE")) |dir| {
         propart.capturing = true;
@@ -2873,7 +2917,7 @@ fn session(ui_dir: []const u8) bool {
         }
 
         const run_over = playing and (survival.active() or (battle.active() and !net.active)) and !game.racing and !dronemode.active and net.over();
-        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over();
+        const showing_results = run_over or (game.racing and game.race.phase == .results) or (dronemode.active and dronehud.covering()) or jetmode.over() or (swordmode.active() and swordmode.over());
         const race_lobby = game.racing and raceonline.lobbyUp();
         var choosing = battle.picking() and !showing_results;
         const free_cursor = showing_results or race_lobby or choosing;
@@ -2951,6 +2995,7 @@ fn session(ui_dir: []const u8) bool {
         }
 
         const confirm_was = confirm.what != null;
+        const on_court = @import("tennis.zig").active();
 
         if (confirm_was) {
             if (confirm.update(frame_dt, pad.id) == .leave) {
@@ -2958,7 +3003,9 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !choosing and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (on_court and !playing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !choosing and courtCameraWanted(pad.id)) {
+            settings.badminton_third = !settings.badminton_third;
+        } else if (!on_court and !game.racing and !dronemode.active and !jetmode.active and !loadout_busy and !menu_was_open and !menu.open and !choosing and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
@@ -3210,7 +3257,10 @@ fn session(ui_dir: []const u8) bool {
             cars.follow(cars_dir, &want_cars);
         }
 
-        if (round_over or frozen_now) controls = .{};
+        killcam.sun = renderer.sun_dir;
+        killcam.frame(&game, if (frozen_now) 0 else frame_dt);
+
+        if (round_over or frozen_now or killcam.held()) controls = .{};
 
         driveKeys(&game, &controls, frame_dt);
         pressKeys(&controls, frame_dt);
@@ -3227,6 +3277,11 @@ fn session(ui_dir: []const u8) bool {
             controls = .{};
         }
 
+        if (swordmode.active()) {
+            swordmode.read(&game, controls, captured, if (playing and pad.active and !round_over and !frozen_now) pad.id else null, frame_dt);
+            controls = .{};
+        }
+
         const sim_start = rl.GetTime();
 
         const sim_dt: f32 = if (frozen_now) 0 else if (bench.screen) 0 else if (bench.active and !bench.bazooka_round) bench.step else freeze.dtAfter(frame_dt, resumed_now);
@@ -3239,7 +3294,7 @@ fn session(ui_dir: []const u8) bool {
 
         bench.hold = game.racing and game.race.phase == .countdown;
 
-        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) * crash.timeScale(&game) else if (dronemode.active and !net.active) sim_dt * droneWarp() else parry.slowed(&game, sim_dt);
+        const step_dt: f32 = killcam.pace(&game, if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) * crash.timeScale(&game) else if (dronemode.active and !net.active) sim_dt * droneWarp() else parry.slowed(&game, sim_dt), sim_dt);
 
         game.simulate(step_dt, controls);
 
@@ -3279,6 +3334,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (!frozen_now) {
             audio.update(&game, frame_dt);
+            @import("robofx.zig").update(&game, frame_dt);
             if (shared.terrain.sea() != null) @import("waterfx.zig").update(&game, frame_dt);
         }
 
@@ -3289,7 +3345,7 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const player_view = game.renderView();
-        const scene_view = cliprec.view(@import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt));
+        const scene_view = cliprec.view(killcam.take(&game, @import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt)));
         const now = walkcam.reviewView(scene_view);
         driveLog(&game, now, frame_dt);
 
@@ -3309,6 +3365,9 @@ fn session(ui_dir: []const u8) bool {
 
         if (jetmode.active) jetmode.shade(&renderer);
 
+        gpuparts.cut(.start);
+        gpuparts.hold = true;
+
         if (jetmode.active) renderer.dyn_on = false else if (dynamicWanted()) {
             const eye = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
             const ahead = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
@@ -3317,7 +3376,7 @@ fn session(ui_dir: []const u8) bool {
             const tris_from = gfx.draw_tris;
 
             const map = shared.terrain.current;
-            const bodies = assets.mobile and game.racing and (map == .forest_race or (map == .desert_race and race_body_shadows));
+            const bodies = assets.mobile and game.racing and (map == .forest_race or map == .neon_race or (map == .desert_race and race_body_shadows));
             const spots = render.racerSpots(&game);
 
             renderer.beginDynamic(eye, ahead, if (bodies) &spots else null);
@@ -3345,6 +3404,9 @@ fn session(ui_dir: []const u8) bool {
             shadow_tris = gfx.draw_tris - tris_from;
         }
 
+        gpuparts.hold = false;
+        gpuparts.cut(.dynamic);
+
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
         if (staticWanted() or bigground.shadeDue(now.eye)) {
@@ -3352,7 +3414,9 @@ fn session(ui_dir: []const u8) bool {
             render.bakeGround(&renderer);
         }
 
+        gpuparts.cut(.statics);
         lightbake.loadProbes();
+        if (!assets.mobile) @import("snowbake.zig").mirror(&renderer, models, scenery);
 
         if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility or jetmode.active) renderer.static_shadow = false;
 
@@ -3383,6 +3447,7 @@ fn session(ui_dir: []const u8) bool {
             dropDepth(false);
             rl.EndTextureMode();
             gputime.mark(1);
+            gpuparts.cut(.held);
             stat_scene += @floatCast(rl.GetTime() - scene_start);
             bench.split = .{ @floatCast((sim_start - frame_start) * 1000), @as(f32, @floatCast((scene_start - sim_start) * 1000)) - sim_took * 1000, @floatCast((rl.GetTime() - scene_start) * 1000) };
 
@@ -3441,12 +3506,14 @@ fn session(ui_dir: []const u8) bool {
 
         if (parading()) paradelabels.draw(&game, cam);
 
-        if (!render.clean_shot) {
+        killcam.undress(&game);
+
+        if (killcam.covers() and !showing_results) killcam.draw(&game) else if (!render.clean_shot) {
             choosing = choosing or (battle.picking() and !showing_results);
 
             const uncovered = playing and !net.dialogUp() and !bench.screen and !choosing;
 
-            if (render.skip & 128 == 0 and uncovered and !@import("tennis.zig").active()) tags.draw(&game, cam, frame_dt);
+            if (render.skip & 128 == 0 and uncovered and !@import("tennis.zig").active() and !swordmode.active()) tags.draw(&game, cam, frame_dt);
 
             if (!game.racing and uncovered) render.overlay(&game, now, cam, font);
             if (!showing_results and uncovered and !dronemode.active) hud.vehicleStatus(&game, font, pad.active and pad.id != null);
@@ -3454,6 +3521,7 @@ fn session(ui_dir: []const u8) bool {
 
             if (uncovered) arms.hud(&game, font, cam);
             if (render.skip & (128 | 262144) == 0 and !bench.screen and !(choosing and playing)) hud.draw(&game, player_view, font, &icons, playing, pad.active and pad.id != null);
+            if (render.skip & (128 | 262144) == 0 and uncovered and swordmode.active()) @import("swordhud.zig").draw(&game, cam, pad.active and pad.id != null);
             if (aimdebug.on) {
                 aimdebug.frame(loop_frames, mouse, mouse_ready and !round_over and game.dead <= 0, game.yaw, game.pitch, game.ads, now.eye, cam);
                 aimdebug.draw(cam);
@@ -3474,6 +3542,17 @@ fn session(ui_dir: []const u8) bool {
                     .none => {},
                     .again => {
                         game.match_left = 0;
+                        skip_click = true;
+                        settle = 3;
+                        touch = .{};
+                    },
+                    .menu => go_home = true,
+                }
+            } else if (showing_results and swordmode.active()) {
+                switch (@import("swordhud.zig").results(pad.active and pad.id != null)) {
+                    .none => {},
+                    .again => {
+                        swordmode.restart();
                         skip_click = true;
                         settle = 3;
                         touch = .{};
@@ -3510,7 +3589,7 @@ fn session(ui_dir: []const u8) bool {
             }
         }
 
-        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !net.dialogUp() and net.board_dialog == null and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
+        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !killcam.covers() and !net.dialogUp() and net.board_dialog == null and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 
         if (!playing and !hud.asking) menu.drawGear(pad.active and pad.id != null);
 
@@ -3524,6 +3603,8 @@ fn session(ui_dir: []const u8) bool {
                     menu_mod.pauseButton(5, .volume, "HORN", "H", menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
+            } else if (on_court) {
+                if (!showing_results and !menu.open) menu_mod.pauseButton(0, .camera, if (settings.badminton_third) "FIRST PERSON" else "THIRD PERSON", if (pad.active and pad.id != null) "LB" else "V", menu.t);
             } else if (!dronemode.active and !jetmode.active) {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);
             }
@@ -3571,7 +3652,8 @@ fn session(ui_dir: []const u8) bool {
                 rlgl.rlDrawRenderBatchActive();
                 if (track.active()) std.debug.print("track chunks {d} tris {d} lods {any} draws {d} all_tris {d}\n", .{ track.visible_chunks, track.visible_tris, track.lod_hist, gfx.draw_calls, gfx.draw_tris });
                 theme.screenshot(shot_path);
-                std.c.exit(0);
+
+                if (!nextShot()) std.c.exit(0);
             }
         }
 
@@ -3584,9 +3666,11 @@ fn session(ui_dir: []const u8) bool {
         }
 
         gputime.mark(2);
+        gpuparts.cut(.final);
         dropDepth(true);
         rl.EndDrawing();
         gputime.endFrame();
+        gpuparts.endFrame();
         renderer.dyn_on = false;
         renderer.car_on = false;
 

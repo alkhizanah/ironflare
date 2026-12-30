@@ -2,6 +2,7 @@ const std = @import("std");
 const shared = @import("shared");
 const rl = @import("raylib");
 const assets = @import("assets.zig");
+const vishash = @import("vishash.zig");
 
 const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
@@ -53,34 +54,6 @@ fn center(i: usize) [2]f32 {
 
 fn ground(x: f32, z: f32) f32 {
     return terrain.height(x, z);
-}
-
-fn worldHash() u64 {
-    var h = std.hash.Wyhash.init(7);
-
-    for (world.pieces) |p| {
-        const b = p.shape.bounds();
-
-        h.update(std.mem.asBytes(&b));
-    }
-
-    const scan = if (shared.maps.current()) |d| d.scan else false;
-
-    if (scan) {
-        const half = terrain.half;
-
-        for (0..65) |i| {
-            for (0..65) |j| {
-                const x = -half + half * 2 * @as(f32, @floatFromInt(i)) / 64;
-                const z = -half + half * 2 * @as(f32, @floatFromInt(j)) / 64;
-                const y = @round(terrain.height(x, z) * 4);
-
-                h.update(std.mem.asBytes(&y));
-            }
-        }
-    }
-
-    return h.final();
 }
 
 fn clear(a: Vec3, b: Vec3) bool {
@@ -183,7 +156,7 @@ pub fn generate(out_dir: []const u8, map_name: []const u8) void {
 
     if (!compute()) return;
 
-    const head = Header{ .magic = magic, .n = @intCast(n), .origin = origin_x, .pieces = @intCast(world.pieces.len), .hash = worldHash() };
+    const head = Header{ .magic = magic, .n = @intCast(n), .origin = origin_x, .pieces = @intCast(world.pieces.len), .hash = vishash.pieces() };
     var path_buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.bin", .{ out_dir, map_name }, 0) catch return;
     const total = @sizeOf(Header) + bits.len * 8;
@@ -230,7 +203,11 @@ pub fn load(map_name: []const u8) void {
 
     layout();
 
-    if (head.magic != magic or head.n != n or head.pieces != world.pieces.len or head.hash != worldHash()) return;
+    if (head.magic != magic or head.n != n or head.pieces != world.pieces.len or head.hash != vishash.pieces()) {
+        rl.TraceLog(rl.LOG_WARNING, "%s is out of date, nothing behind walls is skipped: run tools/pvs.sh", path.ptr);
+
+        return;
+    }
 
     if (len != @sizeOf(Header) + n * n * words * 8) return;
 

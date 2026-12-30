@@ -142,8 +142,8 @@ const frontier_afternoon: Sky = blk: {
     sky.name = "mesa_cumulus";
     sky.sun_u = lab_partly.sun_u;
     sky.sun_tint = .{ 1.055, 1.0, 0.925 };
-    sky.tint = .{ 0.84, 0.92, 0.86 };
-    sky.haze = .{ 0.60, 0.66, 0.67 };
+    sky.tint = .{ 0.93, 1.055, 1.25 };
+    sky.haze = .{ 0.655, 0.62, 0.585 };
     break :blk sky;
 };
 

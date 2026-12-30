@@ -394,7 +394,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, solid: bool, raining: bool) void {
     for (cells.items) |*c| {
         const gap = town.reachTo(c.box, eye, c.top);
 
-        if (gap[0] >= reach(grades - 1) or !gfx.boxVisible(c.box)) continue;
+        if (gap[0] >= reach(grades - 1) or !gfx.boxVisible(c.box) or @import("ridgeline.zig").hides(c.box)) continue;
 
         for (&c.grade, 0..) |*g, k| {
             const edge = span(c, k);

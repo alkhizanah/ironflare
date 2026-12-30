@@ -868,6 +868,7 @@ test "a flight at full boost through a real map never ends inside a solid" {
     defer {
         terrain.current = kept;
         terrain.configure();
+        world.reset(std.heap.page_allocator);
     }
 
     terrain.current = .construction;

@@ -99,7 +99,7 @@ pub const Motion = struct {
         const retreat = @max(-dir.forward, 0);
         m.jog = lerp(m.jog, ease((speed - 1.65) / 2.1), response);
         m.sprint = lerp(m.sprint, ease((speed - 6) / 1.8), response);
-        m.lean = lerp(m.lean, dir.forward * (0.045 + 0.065 * m.jog + 0.13 * m.sprint), response);
+        m.lean = lerp(m.lean, dir.forward * (0.055 + 0.105 * m.jog + 0.11 * m.sprint), response);
         m.bank = lerp(m.bank, -dir.lateral * (0.05 + 0.085 * m.jog), response);
 
         // A cycle includes a left and right step. Cadence follows distance

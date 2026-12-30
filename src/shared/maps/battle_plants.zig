@@ -18,10 +18,13 @@ const trunks = [_]Trunk{
     .{ .file = "islands/cypress.glb", .radius = 0.125, .at = .{ 0, 0.02 } },
     .{ .file = "islands/olive.glb", .radius = 0.13, .at = .{ 0, -0.02 } },
     .{ .file = "islands/lemon.glb", .radius = 0.155, .at = .{ 0.03, 0.01 } },
-    .{ .file = "battle/palm.glb", .radius = 0.21, .at = .{ 0, -0.04 } },
+    .{ .file = "battle/palm.glb", .radius = 0.16, .at = .{ 0, 0 } },
+    .{ .file = "battle/broad.glb", .radius = 0.18, .at = .{ 0, 0 } },
+    .{ .file = "battle/slender.glb", .radius = 0.15, .at = .{ 0.03, 0 } },
     .{ .file = "alpine/spruce.glb", .radius = 0.125, .at = .{ -0.27, -0.15 } },
     .{ .file = "alpine/pine.glb", .radius = 0.12, .at = .{ -0.09, -0.04 } },
     .{ .file = "forest/dead.glb", .radius = 0.13, .at = .{ 0, 0.04 } },
+    .{ .file = "battle/elder.glb", .radius = 0.30, .at = .{ 0.08, 0.02 } },
 };
 
 pub const Cell = struct { ix: i32, iz: i32, x: f32, z: f32 };
@@ -30,7 +33,18 @@ pub var list: std.ArrayList(Plant) = .empty;
 
 var busy: [side * side / 64 + 1]u64 = @splat(0);
 
+pub var lawns: []const [4]f32 = &.{};
+
+pub fn onLawn(x: f32, z: f32) bool {
+    for (lawns) |r| {
+        if (x > r[0] and z > r[1] and x < r[2] and z < r[3]) return true;
+    }
+
+    return false;
+}
+
 pub fn reset() void {
+    lawns = &.{};
     list.clearRetainingCapacity();
     @memset(&busy, 0);
 }
@@ -263,7 +277,16 @@ fn lane(comptime vehicle: type, pieces: anytype, kind: u8, x: f32, z: f32, yaw: 
         if (stop > 0 and @abs(far) < stop) continue;
         if (stop > 0 and far > 0) return true;
         if (@abs(tr.height(x, at) - tr.height(x, z)) > 0.9 or @abs(tr.height(x, at + 0.4) - tr.height(x, at)) > 0.1) return false;
-        if (!vehicle.fits(vehicle.spawn(kind, .{ .x = x, .y = tr.height(x, at) + 0.1, .z = at }, yaw), pieces)) return false;
+        for ([_]f32{ -0.15, 0, 0.15 }) |off| {
+            const from = x + if (stop > 0) off else 0;
+            var rider = vehicle.spawn(kind, .{ .x = from, .y = tr.height(from, at) + 0.1, .z = at }, yaw);
+
+            if (!vehicle.fits(rider, pieces)) return false;
+
+            vehicle.settle(&rider, pieces);
+
+            if (stop > 0 and !vehicle.fits(rider, pieces)) return false;
+        }
     }
 
     return true;

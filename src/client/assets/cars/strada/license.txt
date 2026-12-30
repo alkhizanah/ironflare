@@ -1,0 +1,1 @@
+Strada is based on "Generic Sport Coupé Car" (https://sketchfab.com/3d-models/generic-sport-coupe-car-820a13c4831c41959ce75e6c2014e882) by Márcio Meireles (https://sketchfab.com/marciomeireles), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/). Reduced triangles, split the wheels and glazing for gameplay and baked contact shading.

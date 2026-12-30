@@ -93,9 +93,14 @@ const japan = [_]Pad{
 };
 const forest = [_]Pad{
     .{ .x = -33, .y = 0.53, .z = 41, .up = 18.48, .land = .{ -38, 6.09, 35.5 } },
-    .{ .x = -17, .y = 0.72, .z = 65, .up = 16.9, .land = .{ -5, 5.01, 56.5 } },
+    .{ .x = -17, .y = 0.72, .z = 65, .up = 16.9, .land = .{ -3.5, 4.28, 56 } },
     .{ .x = -1, .y = 0.3, .z = -9, .up = 16.4, .land = .{ -17, 0.69, 8.5 } },
     .{ .x = -13, .y = 0.45, .z = 17, .up = 16.19, .land = .{ -14, 0.57, -6.5 } },
+};
+const neon = [_]Pad{
+    .{ .x = -29.5, .y = 0, .z = 21.6, .up = 15.5, .land = .{ -14, 3.2, 29 } },
+    .{ .x = 20.2, .y = 0, .z = 26, .up = 18, .land = .{ 27.8, 3.2, 22.8 } },
+    .{ .x = 49.1, .y = 0, .z = 23.6, .up = 18, .land = .{ 47.4, 3.2, 16 } },
 };
 pub fn forMap(m: terrain.Map) []const Pad {
     return switch (m) {
@@ -105,6 +110,7 @@ pub fn forMap(m: terrain.Map) []const Pad {
         .construction => &construction,
         .japan => &japan,
         .forest => &forest,
+        .neon => &neon,
         else => &.{},
     };
 }

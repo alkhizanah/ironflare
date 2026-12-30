@@ -4,6 +4,11 @@ const Clip = @import("soldier.zig").Clip;
 
 const Vec3 = shared.math.Vec3;
 const Motion = @import("locomotion.zig").Motion;
+const posture = @import("stance.zig");
+const Self = posture.Self;
+const Sway = posture.Sway;
+const Hold = posture.Hold;
+const Fall = @import("fall.zig").Fall;
 const smoothing: f32 = 0.05;
 const start_speed: f32 = 0.6;
 const stop_speed: f32 = 0.35;
@@ -53,6 +58,7 @@ pub const Sight = struct {
     flying: bool = false,
     low: bool = false,
     slide: bool = false,
+    seed: f32 = 0,
 };
 
 pub const Lengths = [std.enums.values(Clip).len]f32;
@@ -90,6 +96,52 @@ pub const Gait = struct {
     top: Layer = .{},
     old_top: Layer = .{},
     top_blend: f32 = 1,
+    stand: f32 = 0,
+    self: Self = .{},
+    sway: Sway = .{},
+    fall: Fall = .{},
+    flash: f32 = 0,
+    load: f32 = 0,
+    footing: [2]f32 = @splat(0),
+    footing_goal: [2]f32 = @splat(0),
+    drop: f32 = 0,
+    hold: Hold = .{},
+    probed: Vec3 = .{ .y = -1e6 },
+
+    pub fn feetAt(g: *const Gait) [2]Vec3 {
+        const w = g.motion.weight;
+        const facing = g.yaw + g.face;
+        const sn = @sin(facing);
+        const cs = @cos(facing);
+        var out: [2]Vec3 = undefined;
+
+        for (&out, g.motion.feet, [2][2]f32{ .{ 0.13, 0.16 }, .{ -0.14, -0.14 } }) |*o, foot, rest| {
+            const x = rest[0] + (foot.x - rest[0]) * w;
+            const z = rest[1] + (foot.z - rest[1]) * w;
+
+            o.* = g.pos.add(.{ .x = cs * x + sn * z, .z = cs * z - sn * x });
+        }
+
+        return out;
+    }
+
+    pub fn takeStance(g: *Gait, class: shared.weapons.Class, dt: f32) void {
+        g.hold.update(posture.form(class, g.relaxed(), g.self), g.motion.weight > 0.5 or !g.grounded, dt);
+    }
+
+    pub fn lifts(g: *const Gait) [2]f32 {
+        const step = g.hold.lift();
+
+        return .{ @max(g.feet_lift[0], step[0]), @max(g.feet_lift[1], step[1]) };
+    }
+
+    pub fn stepFooting(g: *Gait, dt: f32) void {
+        const k = 1 - @exp(-dt * 20);
+
+        for (&g.footing, g.footing_goal) |*now, goal| now.* += (goal - now.*) * k;
+
+        g.drop += (@max(0, -@min(g.footing_goal[0], g.footing_goal[1])) - g.drop) * (1 - @exp(-dt * 14));
+    }
 
     fn speed(g: Gait) f32 {
         return @sqrt(g.vx * g.vx + g.vz * g.vz);
@@ -98,12 +150,17 @@ pub const Gait = struct {
     pub fn update(g: *Gait, s: Sight, lengths: *const Lengths, dt: f32) void {
         if (dt <= 0) return;
 
+        g.self.seed = s.seed;
+        g.self.clock += dt;
+
+        g.load = if (s.reloading and !s.dead) g.load + dt else 0;
+
         const moved = s.pos.sub(g.pos);
 
         if (!g.live or moved.flatLength() > teleport) {
             const clip: Clip = if (s.dead) .death else if (s.grounded) .idle else .jump_loop;
 
-            g.* = .{ .live = true, .pos = s.pos, .yaw = s.yaw, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
+            g.* = .{ .live = true, .stand = if (s.dead or !s.grounded) 0 else 1, .low_ready = if (s.gun and !s.alert and !s.shooting) 1 else 0, .self = g.self, .fall = if (s.dead) g.fall else .{}, .pos = s.pos, .yaw = s.yaw, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
 
             return;
         }
@@ -111,8 +168,13 @@ pub const Gait = struct {
         const k = 1 - @exp(-dt / smoothing);
 
         g.pos = s.pos;
+        const was = [2]f32{ g.vx, g.vz };
+
         g.vx += (moved.x / dt - g.vx) * k;
         g.vz += (moved.z / dt - g.vz) * k;
+        g.sway.update(if (s.dead) 0 else (g.vx - was[0]) / dt, if (s.dead) 0 else (g.vz - was[1]) / dt, dt);
+
+        if (!s.dead) g.fall.phase = .up;
 
         const settle_low = 1 - @exp(-dt * low_rate);
 
@@ -139,9 +201,13 @@ pub const Gait = struct {
 
         g.settle(pace, s.dead, dt);
 
+        const firm: f32 = if (g.move == .stand and s.grounded and !s.dead and !s.flying) 1 else 0;
+
+        g.stand += (firm - g.stand) * (1 - @exp(-dt * @as(f32, if (firm > 0) 9 else 14)));
+
         const looking = if (g.move == .stand) 0 else std.math.atan2(g.vx, g.vz) - s.yaw;
 
-        if (s.local) g.turnBody(s, looking, dt) else g.face = 0;
+        g.turnBody(s, looking, dt);
 
         g.yaw = s.yaw;
 
@@ -164,13 +230,13 @@ pub const Gait = struct {
         const sprint_hold: f32 = if (legs == .sprint and (s.local_weapon or !g.sideways)) hold else 0;
         const blend_carry = 1 - @exp(-dt * carry_rate);
 
-        if (s.local_weapon) {
+        if (s.gun and !s.dead) {
             const low: f32 = if (act == .idle) 1 else 0;
-            const blend_rate: f32 = if (low > g.low_ready) 12 else 28;
+            const blend_rate: f32 = if (low > g.low_ready) @as(f32, if (s.local) 12 else 7) else if (s.shooting or s.local) 28 else 14;
             g.low_ready += (low - g.low_ready) * (1 - @exp(-dt * blend_rate));
         }
 
-        if (s.shooting and !s.local_weapon) {
+        if (s.dead) {} else if (s.shooting and !s.local_weapon) {
             g.carry = 0;
             g.sprint_carry = 0;
         } else {
@@ -231,7 +297,7 @@ pub const Gait = struct {
         g.retreating = @abs(h) > if (g.retreating) backpedal_out else backpedal_in;
 
         const travel = if (g.move == .stand) g.face else if (g.retreating) wrap(h - std.math.pi) else h;
-        const target = if (loose) travel else 0;
+        const target = if (loose and s.local) travel else 0;
 
         g.face += (target - g.face) * (1 - @exp(-face_rate * dt));
     }

@@ -36,7 +36,7 @@ fn smooth(a: f32, b: f32, x: f32) f32 {
 }
 
 fn grain(x: usize, y: usize) f32 {
-    var n: u32 = @intCast(x * 73856093 ^ y * 19349663);
+    var n: u32 = @truncate(x * 73856093 ^ y * 19349663);
 
     n = (n ^ (n >> 13)) *% 1274126177;
     n ^= n >> 16;

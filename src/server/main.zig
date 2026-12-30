@@ -230,7 +230,7 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
 
     if (go.intent == .create) {
         const rules = go.bots | (if (go.sniper_only) net.sniper_only_bit else 0) | shared.team.bits(go.mode) | (if (go.drone) net.drone_bit else 0);
-        if (go.play_byte > shared.survival.play_byte or
+        if ((go.play_byte > shared.survival.play_byte and (shared.swordnet.modeOf(go.play_byte) == null or !room_mod.allowsSword(go.map, rules))) or
             (shared.badminton.Mode.fromByte(go.play_byte) != null and !room_mod.allowsBadminton(go.map, rules)))
             return reject(addr, 0, .bad_map, go.nonce);
         w.u8v(go.minutes);

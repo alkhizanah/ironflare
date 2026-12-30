@@ -56,12 +56,14 @@ const gameplay = [_]Item{
     .{ .label = "Mouse sensitivity", .kind = .{ .slider = .{ .ptr = &settings.mouse_sens, .min = 0.2, .max = 3, .step = 0.05, .fmt = .times } } },
     .{ .label = "Aim sensitivity", .kind = .{ .slider = .{ .ptr = &settings.ads_sens, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } } },
     .{ .label = "Invert look", .kind = .{ .toggle = &settings.invert_y } },
-    .{ .label = "Mouse steers jet", .kind = .{ .toggle = &settings.mouse_jet } },
+    .{ .label = "Jet follows the mouse", .kind = .{ .toggle = &settings.mouse_jet } },
+    .{ .label = "Manual dogfight controls", .kind = .{ .toggle = &settings.expert_jet } },
     .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },
     .{ .label = "Crosshair", .kind = .{ .choice = .{ .ptr = &settings.crosshair_style, .names = &settings.crosshair_styles } } },
     .{ .label = "Crosshair colour", .kind = .{ .choice = .{ .ptr = &settings.crosshair_color, .names = &settings.crosshair_names, .swatch = true } } },
     .{ .label = "Crosshair size", .kind = .{ .slider = .{ .ptr = &settings.crosshair_size, .min = 0.6, .max = 1.6, .step = 0.05, .fmt = .times } } },
     .{ .label = "Head bob", .kind = .{ .toggle = &settings.head_bob } },
+    .{ .label = "Missile death camera", .kind = .{ .toggle = &settings.missile_cam } },
     .{ .label = "Jetpack third-person camera", .kind = .{ .toggle = &settings.jetpack_third } },
     .{ .label = "Show FPS", .kind = .{ .toggle = &settings.show_fps } },
     .{ .label = "Minimap", .kind = .{ .toggle = &settings.minimap } },
@@ -102,10 +104,17 @@ const map_detail = Item{
     .note = "Applies on next map load",
 };
 
+const surface_detail = Item{
+    .label = "Surface detail",
+    .kind = .{ .toggle = &settings.surface_detail },
+    .note = "Applies on next map load",
+};
+
 const graphics_desktop = [_]Item{
     .{ .label = "Quality", .kind = .preset },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
     map_detail,
+    surface_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Effects", .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .custom = true },
@@ -500,7 +509,7 @@ pub const Menu = struct {
                 var track: rl.Rectangle = .{ .x = l.update.x + 11 * s, .y = l.update.y + l.update.height - 6 * s, .width = l.update.width - 22 * s, .height = @max(1, 2.5 * s) };
                 kit.pill(track, kit.line, e);
                 track.width *= fraction;
-                if (track.width > 0) kit.pill(track, kit.yellow, e);
+                if (track.width > 0) kit.pill(track, kit.mint, e);
             }
         }
 
@@ -1182,8 +1191,8 @@ pub const Confirm = struct {
         _ = frame.title(l.left + frame.unit(), l.title_cy + lift, s, title, e);
         frame.rule(l.left, l.right, l.rule_y + lift, s, e);
 
-        frame.slim(shift(l.stay, lift), s, "CANCEL", .{ .icon = .close, .focus = !c.yes, .hover = kit.hovering(kit.hit(l.stay)) }, e);
-        frame.slim(shift(l.leave, lift), s, accept, .{ .icon = .exit, .primary = true, .focus = c.yes, .hover = kit.hovering(kit.hit(l.leave)) }, e);
+        frame.slim(shift(l.stay, lift), s, "CANCEL", .{ .icon = .close, .primary = !c.yes, .focus = !c.yes, .hover = kit.hovering(kit.hit(l.stay)) }, e);
+        frame.slim(shift(l.leave, lift), s, accept, .{ .icon = .exit, .primary = c.yes, .focus = c.yes, .hover = kit.hovering(kit.hit(l.leave)) }, e);
 
         if (!v.keyed()) return;
 

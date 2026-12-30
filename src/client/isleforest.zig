@@ -71,8 +71,12 @@ fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: us
         part.h *= fit;
         part.reach *= lobe.size;
         part.top = c.base + (c.top - c.base) * (1 - lobe.y);
-        part.x = lobe.x * c.reach;
-        part.z = lobe.z * c.reach;
+        if (blended() and (!trunk or c.base <= 1.5) and k == 0) {
+            const rim = rings[rings.len - 1].y;
+            part.base = @min(part.base, (0.16 - part.top * rim) / (1 - rim));
+        }
+        part.x = c.x + lobe.x * c.reach;
+        part.z = c.z + lobe.z * c.reach;
         dome(&b, part, rings, seed + k * 41);
     }
 
@@ -217,27 +221,34 @@ fn bare(c: Crown, arms: usize, seed: usize) rl.Model {
 }
 
 fn stem(b: *mesh.Builder, c: Crown) void {
-    const tip: Vec3 = .{ .y = c.base + 1.2 };
+    const island = blended();
+    const tip: Vec3 = .{ .x = c.x * 0.8, .y = if (island) c.base + (c.top - c.base) * 0.83 else c.base + 1.2 };
+    const radius: f32 = if (island) 0.52 else 0.24;
+    const foot: f32 = if (island) -0.35 else 0;
 
     for (0..3) |i| {
         const a = @as(f32, @floatFromInt(i)) * 2.0944;
         const e = a + 2.0944;
-        const p: Vec3 = .{ .x = @cos(a) * 0.24, .z = @sin(a) * 0.24 };
-        const q: Vec3 = .{ .x = @cos(e) * 0.24, .z = @sin(e) * 0.24 };
-        const n = p.add(q).normalize();
+        const p: Vec3 = .{ .x = @cos(a) * radius, .y = foot, .z = @sin(a) * radius };
+        const q: Vec3 = .{ .x = @cos(e) * radius, .y = foot, .z = @sin(e) * radius };
+        const n = p.add(q).sub(.{ .y = 2 * foot }).normalize();
 
-        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(.{ 206, 138, 116 }), @splat(.{ c.u, c.v }));
+        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(if (shared.terrain.current == .battle_fjord) .{ 206, 138, 116 } else .{ 150, 104, 140 }), @splat(.{ c.u, c.v }));
     }
 }
 
 fn star(fronds: usize, segs: usize) rl.Model {
     var b: mesh.Builder = .{};
-    const crown: Vec3 = .{ .x = 0.85, .y = 7.4, .z = 0.1 };
+    const crown: Vec3 = .{ .x = 1.65, .y = 8.45, .z = 0.03 };
 
-    for (0..fronds) |i| {
+    const island = blended();
+    const count = if (island) fronds - 1 else fronds;
+
+    for (0..count) |i| {
         const turn = 2.39996 * @as(f32, @floatFromInt(i));
         const out: Vec3 = .{ .x = @cos(turn), .z = @sin(turn) };
-        const side: Vec3 = .{ .x = -out.z * 0.62, .z = out.x * 0.62 };
+        const frond_width: f32 = if (island) 0.79 else 0.62;
+        const side: Vec3 = .{ .x = -out.z * frond_width, .z = out.x * frond_width };
         const rise = ([3]f32{ 1.3, 0.75, 0.15 })[i % 3];
 
         for (0..segs) |j| {
@@ -246,23 +257,38 @@ fn star(fronds: usize, segs: usize) rl.Model {
             var v: [2]f32 = undefined;
 
             for (ends, 0..) |t, e| {
-                p[e] = crown.add(out.scale(2.8 * t)).add(.{ .y = rise * t * 1.6 - 1.9 * t * t });
-                v[e] = (497 - 141 * t) / 512;
+                const arch = if (island) rise * 2.15 else rise * 1.6;
+
+                p[e] = crown.add(out.scale(2.8 * t)).add(.{ .y = arch * t - 1.9 * t * t });
+                // The fine fern cutout vanishes in the mips seen from offshore.
+                // Use the dense leaf centre on the two tropical battle maps.
+                v[e] = if (island) (418 - 42 * t) / 512 else (497 - 141 * t) / 512;
             }
 
             const n = out.scale(0.4).add(.{ .y = 1 }).normalize();
-            const l: f32 = 94.5 / 512.0;
-            const r: f32 = 153.5 / 512.0;
+            const l: f32 = if (island) 184.5 / 512.0 else 94.5 / 512.0;
+            const r: f32 = if (island) 215.5 / 512.0 else 153.5 / 512.0;
 
-            b.smoothUvTri(.{ p[0].sub(side), p[0].add(side), p[1].add(side) }, @splat(n), @splat(.{ 206, 204, 172 }), .{ .{ l, v[0] }, .{ r, v[0] }, .{ r, v[1] } });
-            b.smoothUvTri(.{ p[0].sub(side), p[1].add(side), p[1].sub(side) }, @splat(n), @splat(.{ 206, 204, 172 }), .{ .{ l, v[0] }, .{ r, v[1] }, .{ l, v[1] } });
+            b.smoothUvTri(.{ p[0].sub(side), p[0].add(side), p[1].add(side) }, @splat(n), @splat(.{ 166, 192, 172 }), .{ .{ l, v[0] }, .{ r, v[0] }, .{ r, v[1] } });
+            b.smoothUvTri(.{ p[0].sub(side), p[1].add(side), p[1].sub(side) }, @splat(n), @splat(.{ 166, 192, 172 }), .{ .{ l, v[0] }, .{ r, v[1] }, .{ l, v[1] } });
         }
     }
 
     for ([_]Vec3{ .{ .x = 0.17 }, .{ .z = 0.17 } }) |half| {
         const n: Vec3 = .{ .x = half.z, .y = 0.4, .z = half.x };
 
-        b.smoothUvTri(.{ half, half.scale(-1), crown }, @splat(n.normalize()), @splat(.{ 235, 225, 200 }), .{ .{ 0.75, 0.86 }, .{ 0.8, 0.86 }, .{ 0.78, 0.7 } });
+        if (island) {
+            const base = half.scale(if (segs == 2) 1.85 else 2.6);
+            const high = base.scale(0.8);
+            const foot = Vec3{ .y = -0.36 };
+            const normal = n.normalize();
+            const tint = [3]u8{ 158, 150, 140 };
+
+            b.smoothUvTri(.{ foot.add(base), foot.sub(base), crown.sub(high) }, @splat(normal), @splat(tint), .{ .{ 0.75, 0.85 }, .{ 0.8, 0.85 }, .{ 0.8, 0.72 } });
+            b.smoothUvTri(.{ foot.add(base), crown.sub(high), crown.add(high) }, @splat(normal), @splat(tint), .{ .{ 0.75, 0.85 }, .{ 0.8, 0.72 }, .{ 0.75, 0.72 } });
+        } else {
+            b.smoothUvTri(.{ half, half.scale(-1), crown }, @splat(n.normalize()), @splat(.{ 158, 150, 140 }), .{ .{ 0.75, 0.86 }, .{ 0.8, 0.86 }, .{ 0.78, 0.7 } });
+        }
     }
 
     const model = rl.LoadModelFromMesh(b.finishIndexed());
@@ -405,6 +431,7 @@ fn load(scenery: *const propart.Props) void {
         const wide = trees[k].crown.reach * p.scale;
 
         stems[g.start + g.count] = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, 1 };
+        if (blended()) shadeOf(&stems[g.start + g.count]);
         g.count += 1;
         g.scale = @max(g.scale, p.scale);
         g.low = .{ .x = @min(g.low.x, p.pos.x - wide), .y = @min(g.low.y, p.pos.y), .z = @min(g.low.z, p.pos.z - wide) };
@@ -447,12 +474,14 @@ fn load(scenery: *const propart.Props) void {
         const slim = tree.form == .slim;
         const cone = tree.form == .cone;
         const bushy: []const Lobe = if (cone) &.{ .{}, .{ .y = 0.34, .size = 1.12 } } else if (slim) &.{.{}} else &.{ .{ .x = -0.3, .z = 0.18, .size = 0.78 }, .{ .x = 0.36, .z = 0.3, .y = 0.17, .size = 0.68 }, .{ .x = 0.08, .z = -0.38, .y = 0.27, .size = 0.7 } };
-        const full = [_]Ring{ .{ .n = 6, .r = 0.66, .y = 0.84, .tone = 0.88 }, .{ .n = 6, .r = 1, .y = 0.4, .tone = 0.46 } };
-        const low = [_]Ring{ .{ .n = 5, .r = 0.68, .y = 0.86, .tone = 0.88 }, .{ .n = 5, .r = 0.98, .y = 0.4, .tone = 0.46 } };
+        const crest: f32 = if (blended()) 0.97 else 0.88;
+        const under: f32 = if (blended()) 0.62 else 0.46;
+        const full = [_]Ring{ .{ .n = 6, .r = 0.66, .y = 0.84, .tone = crest }, .{ .n = 6, .r = 1, .y = 0.4, .tone = under } };
+        const low = [_]Ring{ .{ .n = 5, .r = 0.68, .y = 0.86, .tone = crest }, .{ .n = 5, .r = 0.98, .y = 0.4, .tone = under } };
 
         const spire = [_]Ring{ .{ .n = 6, .r = 0.34, .y = 0.60, .tone = 0.95 }, .{ .n = 7, .r = 1, .y = 0.03, .tone = 0.52 } };
         const plain = [_]Ring{.{ .n = 5, .r = 0.98, .y = 0.04, .tone = 0.62 }};
-        const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = 0.56 }};
+        const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = if (blended()) 0.80 else 0.56 }};
         const near: []const Ring = if (cone) &spire else &full;
         const far: []const Ring = if (cone) &plain else &low;
 
@@ -614,11 +643,25 @@ pub fn cast(r: *gfx.Renderer, scenery: *const propart.Props, eye: Vec3, inner: f
     }
 }
 
-fn dayHue(file: []const u8) rl.Color {
-    if (shared.terrain.current != .battle_volcano) return rl.WHITE;
-    if (std.mem.eql(u8, file, "forest/oak.glb")) return .{ .r = 118, .g = 136, .b = 104, .a = 255 };
+pub fn blended() bool {
+    return shared.terrain.current == .battle_island or shared.terrain.current == .battle_volcano;
+}
 
-    return .{ .r = 158, .g = 176, .b = 160, .a = 255 };
+pub fn shadeOf(m: *[16]f32) void {
+    const stand = shared.terrain.fbm(m[12] * 0.013 + 61, m[14] * 0.013 + 27) - 0.47;
+    const own = plants.hash(@intFromFloat(@round(m[12] * 4)), @intFromFloat(@round(m[14] * 4)), 171) - 0.5;
+
+    m[3] = std.math.clamp(stand * 0.4 + own * 0.34 - 0.04, -0.22, 0.09);
+    m[7] = 2147483648;
+    m[11] = -1;
+}
+
+fn dayHue() rl.Color {
+    return switch (shared.terrain.current) {
+        .battle_island => .{ .r = 214, .g = 206, .b = 192, .a = 255 },
+        .battle_volcano => .{ .r = 192, .g = 184, .b = 172, .a = 255 },
+        else => rl.WHITE,
+    };
 }
 
 fn moonlit(scenery: *const propart.Props, night: bool) void {
@@ -627,7 +670,7 @@ fn moonlit(scenery: *const propart.Props, night: bool) void {
     dark = night;
 
     for (bigground.map().trees, 0..) |tree, k| {
-        const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else dayHue(shared.props.info(tree.prop).file);
+        const hue: rl.Color = if (night) .{ .r = 138, .g = 158, .b = 205, .a = 255 } else dayHue();
 
         scenery.leafHue(@backingInt(tree.prop), hue);
 

@@ -26,9 +26,9 @@ pub const def: api.Def = .{
     .scatter = .{ .pebbles = 0.93 },
     .palette = .{
         .sun_dir = .{ -0.57, 0.57, -0.59 },
-        .sun_tint = .{ 1.06, 1.0, 0.95 },
+        .sun_tint = .{ 1.06, 1.01, 0.95 },
         .grade_tint = .{ 0.91, 0.885, 0.94 },
-        .grade_sat = 0.98,
+        .grade_sat = 1.07,
         .fog = 0.0032,
         .fog_color = .{ 0.71, 0.72, 0.73 },
         .amb_sky = .{ 0.9, 0.98, 1.16 },
@@ -36,8 +36,8 @@ pub const def: api.Def = .{
         .shade_tint = .{ 0.94, 0.98, 1.04 },
         .zenith = .{ 0.10, 0.33, 0.53 },
         .ao = 0.85,
-        .sun_light = .{ 0.83, 0.78, 0.73 },
-        .sky_fill = .{ 0.62, 0.68, 0.75 },
+        .sun_light = .{ 0.86, 0.80, 0.73 },
+        .sky_fill = .{ 0.66, 0.68, 0.71 },
         .ground_fill = .{ 0.51, 0.48, 0.44 },
         .haze = 0.49,
         .fog_start = 36,
@@ -142,9 +142,9 @@ fn worked(under: [3]f32, x: f32, z: f32, fine: f32, grit: f32) [3]f32 {
 
     const damp_patch = t.smooth(0.47, 0.6, t.fbm(x * 0.5 + 3, z * 0.5 - 12) + (grit - 0.5) * 0.3);
     const dry_patch = t.smooth(0.5, 0.64, t.fbm(x * 0.31 - 27, z * 0.31 + 41) + (grit - 0.5) * 0.35);
-    var c = [3]f32{ under[0] * 0.86, under[1] * 0.86, under[2] * 0.87 };
+    var c = [3]f32{ under[0] * 0.95, under[1] * 0.95, under[2] * 0.95 };
 
-    c = mixc(c, .{ 78, 66, 55 }, damp_patch * 0.5);
+    c = mixc(c, .{ 98, 84, 70 }, damp_patch * 0.45);
     c = mixc(c, .{ 166, 149, 126 }, dry_patch * (0.3 + fine * 0.2));
 
     return c;
@@ -212,8 +212,8 @@ fn turns(x: f32, z: f32, patch: f32) f32 {
 
 fn zoneColor(x: f32, z: f32, fine: f32, grit: f32) [3]f32 {
     const wet = t.smooth(0.44, 0.6, t.fbm(x * 0.021 + 3, z * 0.021 - 6));
-    const packed_dirt = mixc(.{ 160, 145, 125 }, .{ 147, 132, 113 }, fine);
-    const loose = mixc(.{ 146, 130, 111 }, .{ 131, 116, 98 }, grit);
+    const packed_dirt = mixc(.{ 142, 123, 105 }, .{ 127, 109, 92 }, fine);
+    const loose = mixc(.{ 128, 109, 91 }, .{ 111, 94, 78 }, grit);
     const trodden = t.smooth(0.45, 0.58, t.fbm(x * 0.05 - 17, z * 0.05 + 4) + (fine - 0.5) * 0.2);
 
     return mixc(loose, packed_dirt, trodden * (1 - wet * 0.72));
@@ -251,7 +251,7 @@ const Mound = struct { x: f32, z: f32, r: f32, h: f32, tone: u8 };
 
 const mounds = [_]Mound{
     .{ .x = 60, .z = 2, .r = 9, .h = 3.6, .tone = 1 },
-    .{ .x = -8, .z = 62, .r = 7, .h = 2.6, .tone = 2 },
+    .{ .x = -7.38, .z = 62.72, .r = 7.85, .h = 3.68, .tone = 2 },
     .{ .x = -22, .z = -58, .r = 7, .h = 2.8, .tone = 0 },
 };
 
@@ -262,8 +262,12 @@ fn moundAt(x: f32, z: f32) struct { h: f32, tone: u8 } {
     for (mounds) |m| {
         const dx = x - m.x;
         const dz = z - m.z;
-        const d = @sqrt(dx * dx + dz * dz) / (m.r * (0.85 + t.fbm(x * 0.15 + m.x, z * 0.15) * 0.3));
-        const h = m.h * (1 - t.smooth(0.15, 1.0, d));
+        if (@abs(dx) > m.r * 1.15 or @abs(dz) > m.r * 1.15) continue;
+
+        const rough = t.fbm(x * 0.15 + m.x, z * 0.15);
+        const d = @sqrt(dx * dx + dz * dz) / (m.r * (0.85 + rough * 0.3));
+        const profile = if (m.tone == 2) (1 - t.smooth(0, 1, d)) * (0.94 + rough * 0.14) else 1 - t.smooth(-0.1, 1.0, @sqrt(d * d + 0.022));
+        const h = m.h * profile;
 
         if (h > best) {
             best = h;
@@ -276,7 +280,9 @@ fn moundAt(x: f32, z: f32) struct { h: f32, tone: u8 } {
 
 fn height(x: f32, z: f32) f32 {
     const box = @max(@abs(x), @abs(z));
-    const bund = t.smooth(t.play, t.half, box) * (6 + t.fbm(x * 0.05, z * 0.05) * 5);
+    // Keep the distant ridge visible from the roof. Leave the yard and its approaches level.
+    const ridge = t.smooth(-32, 28, z) * (1 - t.smooth(10, 96, x));
+    const bund = t.smooth(t.play, t.half, box) * (6 + t.fbm(x * 0.05, z * 0.05) * 5 + ridge * (6.8 + t.fbm(x * 0.035, z * 0.04) * 7));
     const dig = @min(pitDepth(x, z), rampDepth(x, z));
 
     if (dig < -0.01) return dig;
@@ -299,9 +305,9 @@ fn pad(x: f32, z: f32, fine: f32) [3]f32 {
     const stain = t.smooth(0.5, 0.7, t.fbm(x * 0.07 + 3, z * 0.07));
     const spill = t.smooth(0.58, 0.68, t.fbm(x * 0.26 - 12, z * 0.26 + 5));
     const cast = mixc(.{ 142, 141, 139 }, .{ 128, 128, 127 }, fine);
-    const concrete = mixc(.{ cast[0] * tone, cast[1] * tone, cast[2] * tone }, .{ 111, 109, 106 }, stain * 0.7);
+    const concrete = mixc(.{ cast[0] * tone, cast[1] * tone, cast[2] * tone }, .{ 111, 109, 106 }, stain * 0.28);
 
-    var c = mixc(concrete, .{ 96, 95, 93 }, spill * 0.55);
+    var c = mixc(concrete, .{ 96, 95, 93 }, spill * 0.14);
 
     if (noon) {
         const across = (x * 0.42 - 0.5) * 0.5;
@@ -309,9 +315,9 @@ fn pad(x: f32, z: f32, fine: f32) [3]f32 {
         const joint = @min(@abs(across - @round(across)) * 4.76, @abs(down - @round(down)) * 11);
         const scuff = t.smooth(0.5, 0.62, t.fbm(x * 0.42 + 50, z * 0.42 - 31));
 
-        c = mixc(c, .{ 158, 153, 144 }, scuff * 0.4);
+        c = mixc(c, .{ 158, 153, 144 }, scuff * 0.2);
         c = mixc(c, .{ 84, 80, 75 }, (1 - t.smooth(0.05, 0.3, joint)) * 0.38);
-        c = scaled(.{ c[0] * 1.06, c[1] * 1.045, c[2] * 1.015 }, 1 + (hash2(@intFromFloat(@floor(x / 0.48)), @intFromFloat(@floor(z / 0.48))) - 0.5) * 0.13);
+        c = scaled(.{ c[0] * 1.06, c[1] * 1.045, c[2] * 1.015 }, 1 + (hash2(@intFromFloat(@floor(x / 0.48)), @intFromFloat(@floor(z / 0.48))) - 0.5) * 0.045);
     }
 
     return c;
@@ -671,10 +677,10 @@ fn hills(x: f32, z: f32) api.Rgb {
 
 fn standingWater(under: [3]f32, low: f32, fine: f32, grit: f32) [3]f32 {
     const margin = low + (fine - 0.47) * 0.09 + (grit - 0.47) * 0.046;
-    const silt = mixc(.{ 136, 129, 120 }, .{ 105, 106, 109 }, t.smooth(0.61, 0.73, margin));
-    const soaked = mixc(under, .{ under[0] * 0.63, under[1] * 0.66, under[2] * 0.72 }, t.smooth(0.525, 0.608, margin));
+    const silt = mixc(.{ 104, 89, 75 }, .{ 86, 75, 65 }, t.smooth(0.65, 0.77, margin));
+    const soaked = mixc(under, .{ under[0] * 0.63, under[1] * 0.66, under[2] * 0.72 }, t.smooth(0.565, 0.648, margin));
 
-    return mixc(soaked, silt, t.smooth(0.603, 0.627, margin));
+    return mixc(soaked, silt, t.smooth(0.643, 0.667, margin));
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
@@ -693,7 +699,7 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     c = mixc(c, .{ 126, 108, 90 }, t.smooth(0.52, 0.7, blot) * 0.35);
     c = mixc(c, .{ 120, 103, 85 }, t.smooth(0.55, 0.72, grit) * 0.3);
-    c = mixc(c, .{ 168, 153, 134 }, t.smooth(0.6, 0.75, crumb) * 0.3);
+    c = mixc(c, .{ 152, 132, 113 }, t.smooth(0.6, 0.75, crumb) * 0.3);
 
     const pooled = t.fbm(x * 0.06 + 70, z * 0.06 - 30);
 
@@ -703,16 +709,16 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     if (road < 6.5) {
         const drift = (t.fbm(x * 0.09 + 24, z * 0.09 - 11) - 0.5) * 1.1;
-        const compacted = mixc(.{ 162, 150, 135 }, .{ 145, 133, 118 }, fine);
+        const compacted = mixc(.{ 150, 131, 113 }, .{ 134, 116, 99 }, fine);
         const crown = t.smooth(0.5, 0.7, crumb) * 0.35;
 
         c = mixc(c, compacted, (1 - t.smooth(4.3, 6.5, road)) * 0.85);
-        c = mixc(c, .{ 164, 151, 134 }, (1 - t.smooth(0.2, 0.9, road + drift * 0.4)) * crown);
+        c = mixc(c, .{ 153, 134, 115 }, (1 - t.smooth(0.2, 0.9, road + drift * 0.4)) * crown);
         const offset = road - 2.35 + drift;
         const furrow = wheel(offset, 1.05);
         const rim = wheel(offset, 1.05 + (grit - 0.47) * 0.45) - furrow;
         c = mixc(c, mixc(.{ 107, 91, 74 }, .{ 73, 64, 56 }, grit), furrow * (0.24 + fine * 0.12 + tyres(x, z) * 0.85));
-        c = mixc(c, .{ 174, 153, 125 }, @max(0, rim));
+        c = mixc(c, .{ 154, 134, 113 }, @max(0, rim));
     }
 
     for (haul) |r| {
@@ -771,7 +777,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     const md = moundAt(x, z);
 
     if (md.h > 0.15) {
-        const tones = [3][3]f32{ .{ 129, 106, 88 }, .{ 197, 173, 136 }, .{ 152, 144, 132 } };
+        const tones = [3][3]f32{ .{ 129, 106, 88 }, .{ 176, 154, 124 }, .{ 112, 93, 76 } };
         const grain = 0.86 + fine * 0.29 + if (noon) std.math.clamp(relief(x, z) * 0.3, -0.2, 0.2) else 0;
         const toe = 1 - t.smooth(0.35, 1.45, md.h + (grit - 0.47) * 0.66);
         const scree = stones(scaled(tones[md.tone], grain), x, z, 0.06 + 0.19 * toe);
@@ -808,7 +814,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     }
 
     const earthy = t.smooth(0.08, 0.16, 1 - c[2] / @max(c[0], 1));
-    const lift = if (noon) mixc(.{ 0.98, 0.985, 1.03 }, .{ 0.91, 0.87, 0.86 }, earthy) else [3]f32{ 1, 1, 1 };
+    const lift = if (noon) mixc(.{ 0.985, 0.985, 1.015 }, .{ 1.13, 1.09, 1.08 }, earthy) else [3]f32{ 1, 1, 1 };
 
     return api.shade(.{ c[0] * lift[0], c[1] * lift[1], c[2] * lift[2] }, 0.84 * vary * occ * (1 + n.x * 0.05 - n.z * 0.03));
 }
@@ -953,7 +959,7 @@ fn perimeter(b: *Builder) void {
     while (x < e - 1) : (x += 4) {
         if (!(x > gate_x - 10 and x < gate_x + 10)) put(b, if (@mod(x + 200, 56) < 20) .fence else .hoarding, x, -e, 0);
 
-        put(b, if (@mod(x + 200, 64) < 16) .fence else .hoarding, x, e, pi);
+        put(b, .hoarding, x, e, pi);
         put(b, if (@mod(x + 212, 40) < 16) .fence else .hoarding, -e, x, half_pi);
         put(b, .hoarding, e, x, -half_pi);
     }
@@ -976,10 +982,11 @@ fn core(b: *Builder) void {
     structure(b, .tower, &S.tower, tx, 0, tz, 0);
     structure(b, .crane, &S.crane, 26, 0, -6, 0.8);
 
+    at(b, .netting, tx, 3.6, tz, 0);
+
     at(b, .pallet, tx - 6, F[0], tz + 6, 0);
     at(b, .pallet, tx - 4.6, F[0], tz + 6, 0.1);
     at(b, .mixer, tx + 1.5, F[0], tz - 6.5, 1.2);
-    at(b, .scafstack, tx - 6, F[0], tz + 1.5, 0);
     at(b, .pallet, tx - 9, F[1], tz + 6.5, 0);
     at(b, .genset, tx - 6, F[1], tz - 1, half_pi);
     at(b, .timber, tx + 1, F[1], tz + 1.5, 0);
@@ -987,21 +994,28 @@ fn core(b: *Builder) void {
     at(b, .drums, tx + 3, F[2], tz - 6.5, 0);
     at(b, .scafstack, tx + 0.5, F[3], tz + 2.5, half_pi);
     at(b, .bag, tx - 1, F[3], tz - 7.5, 0);
-    at(b, .rebar, tx - 7, F[4], tz + 4, 0);
-    at(b, .formwork, tx - 6, F[4], tz - 2, 0);
-    at(b, .timber, tx + 7, F[4], tz - 5, 0);
+    at(b, .rebar, tx - 8.4, F[4], tz - 5.2, 0);
+    at(b, .formwork, tx - 3, F[4], tz + 5, 0.12);
+    at(b, .roofpour, tx, F[4] - 0.05, tz, 0);
+    b.scenery.append(b.gpa, .{ .kind = kit.of(.tubes), .pos = vec(tx, 0, tz), .yaw = 0, .scale = 1 }) catch return;
+    b.solid(.{ .box = .{ .min = vec(tx + 2, F[4] - 0.1, tz - 9), .max = vec(tx + 12, F[4] + 0.09, tz - 2.74) } });
+    b.solid(.{ .box = .{ .min = vec(tx + 2.3, F[4], tz - 8.76), .max = vec(tx + 8.2, F[4] + 1.12, tz - 8.64) } });
 
     put(b, .genset, tx + 20, tz + 14, half_pi);
     put(b, .lamp, tx + 15, tz + 2, 0);
     put(b, .lamp, tx - 20, tz - 14, 0.4);
     put(b, .silo, tx + 30, tz - 4, 0);
 
-    put(b, .precast, tx - 24, tz - 4, half_pi);
-    put(b, .precast, tx - 24.3, tz - 1.6, half_pi + 0.06);
-    put(b, .scafstack, tx - 28, tz + 1.2, half_pi);
+    put(b, .precast, -19.5, 30, 0);
+    put(b, .precast, -19.4, 27.7, 0.05);
+    put(b, .scafstack, -25, 26.6, 0);
+    put(b, .timber, -33.2, 31.5, 0);
+    put(b, .scafstack, -50.5, 19.5, 0.04);
 
-    put(b, .rebar, tx + 24, tz + 4, 0);
-    put(b, .rebar, tx + 26.5, tz + 4, 0.1);
+    put(b, .rebar, -24.6, 55.4, 0.05);
+
+    put(b, .precast, -19.8, 55.2, 0);
+
     put(b, .skip, tx - 8, tz - 14, 0);
     put(b, .bag, tx - 4, tz - 13, 0);
     put(b, .pipes, tx + 8, tz - 16, 0);
@@ -1077,7 +1091,7 @@ fn frameSite(b: *Builder) void {
     structure(b, .frame, &S.frame, fx, 0, fz, 0);
     at(b, .pallet, fx + 6, 3.6, fz + 1, 0);
     at(b, .scafstack, fx + 10, 3.6, fz + 6, half_pi);
-    at(b, .vault, fx + 2, 3.6, fz + 6, 0);
+    b.putAt(kit.of(.vault), vec(fx + 4.4, 3.6, fz + 8.2), 0, 1.25);
     at(b, .pallet, fx + 6, 7.2, fz + 5, 0.3);
     at(b, .genset, fx + 9, 0, fz + 5, 0);
     at(b, .precast, fx + 4, 0, fz + 9, 0);
@@ -1085,7 +1099,7 @@ fn frameSite(b: *Builder) void {
     put(b, .rebar, fx + 24, fz + 4, half_pi);
     put(b, .precast, fx + 6, fz - 12, half_pi);
     put(b, .precast, fx + 16, fz - 9, 0);
-    put(b, .timber, fx - 6, fz + 14, half_pi);
+    put(b, .ibc, fx - 5.6, fz + 6.2, 0.35);
 }
 
 fn tower2Site(b: *Builder) void {
@@ -1094,9 +1108,9 @@ fn tower2Site(b: *Builder) void {
     const F = [_]f32{ 0.3, 3.9, 7.5, 11.1 };
 
     structure(b, .tower2, &S.tower2, tx, 0, tz, 0);
+    b.scenery.append(b.gpa, .{ .kind = kit.of(.wraptubes), .pos = vec(tx, 0, tz), .yaw = 0, .scale = 1 }) catch return;
     at(b, .pallet, tx + 3, F[0], tz + 3, 0);
     at(b, .drums, tx - 2, F[0], tz - 1, 0);
-    at(b, .scafstack, tx + 3, F[1], tz - 3, 0);
     at(b, .timber, tx + 4, F[2], tz + 2, half_pi);
     at(b, .mixer, tx - 5, F[2], tz - 2, 0.6);
     at(b, .rebar, tx - 5, F[3], tz + 3, 0);
@@ -1123,7 +1137,6 @@ fn plantYard(b: *Builder) void {
     put(b, .genset, 52, 24, pi);
     put(b, .rebar, 58, 24.4, pi + 0.1);
     put(b, .drums, 50, 14, half_pi);
-    put(b, .lamp, 50, -4, 1);
 }
 
 fn roadside(b: *Builder) void {
@@ -1569,6 +1582,65 @@ fn detail(b: *Builder) void {
     craneFeet(b);
     frameDressing(b);
     yardDressing(b);
+    put(b, .scafstack, 37.5, -54.2, 0.1);
+    put(b, .rebar, 49.5, -22.8, 0);
+    put(b, .lamp, 8.5, 50.2, -1.0);
+    clutter(b);
+}
+
+fn strew(b: *Builder, kind: K, x: f32, z: f32, yaw: f32, s: f32, sink: f32) void {
+    b.scenery.append(b.gpa, .{ .kind = kit.of(kind), .pos = vec(x, t.height(x, z) - sink, z), .yaw = yaw, .scale = s }) catch return;
+}
+
+const Rubble = struct { r: Rect, n: i32, top: f32, mixed: bool = false };
+
+const rubble_fields = [_]Rubble{
+    .{ .r = .{ .x0 = 14, .z0 = -64, .x1 = 61, .z1 = -55.5 }, .n = 74, .top = 1.5 },
+    .{ .r = .{ .x0 = 53.5, .z0 = -62, .x1 = 62, .z1 = -20 }, .n = 58, .top = 1.6 },
+    .{ .r = .{ .x0 = -18, .z0 = -47.5, .x1 = 14, .z1 = -43 }, .n = 24, .top = 1.0 },
+    .{ .r = .{ .x0 = -18, .z0 = -33, .x1 = 14, .z1 = -28.5 }, .n = 24, .top = 1.0 },
+    .{ .r = .{ .x0 = -14, .z0 = 56.5, .x1 = -2, .z1 = 67.5 }, .n = 34, .top = 0.7 },
+    .{ .r = .{ .x0 = -16, .z0 = 48, .x1 = 6, .z1 = 57 }, .n = 13, .top = 0.75 },
+    .{ .r = .{ .x0 = -43, .z0 = -14, .x1 = -36.6, .z1 = 14 }, .n = 14, .top = 0.55 },
+    .{ .r = .{ .x0 = 22, .z0 = 57, .x1 = 39, .z1 = 70 }, .n = 12, .top = 0.6 },
+    .{ .r = .{ .x0 = -36, .z0 = 41, .x1 = 30, .z1 = 50 }, .n = 18, .top = 0.45 },
+    .{ .r = .{ .x0 = 19, .z0 = -58, .x1 = 54, .z1 = -54.4 }, .n = 90, .top = 1.0, .mixed = true },
+    .{ .r = .{ .x0 = 51.8, .z0 = -57, .x1 = 56, .z1 = -20 }, .n = 90, .top = 1.0, .mixed = true },
+    .{ .r = .{ .x0 = 56, .z0 = -60, .x1 = 61.5, .z1 = -24 }, .n = 46, .top = 0.9, .mixed = true },
+    .{ .r = .{ .x0 = -16.5, .z0 = 54.5, .x1 = 0.5, .z1 = 69.5 }, .n = 115, .top = 0.75, .mixed = true },
+    .{ .r = .{ .x0 = -22, .z0 = 57, .x1 = -14, .z1 = 67 }, .n = 26, .top = 0.5, .mixed = true },
+    .{ .r = .{ .x0 = -43.5, .z0 = -4, .x1 = -36.5, .z1 = 10 }, .n = 30, .top = 0.3, .mixed = true },
+    .{ .r = .{ .x0 = -20, .z0 = 47, .x1 = 0, .z1 = 56 }, .n = 34, .top = 0.55, .mixed = true },
+    .{ .r = .{ .x0 = 24, .z0 = 60, .x1 = 40, .z1 = 69 }, .n = 34, .top = 0.35, .mixed = true },
+};
+
+fn clutter(b: *Builder) void {
+    for ([_]f32{ -30.5, -22, -13, -4, 5, 14, 23, 32 }) |x| strew(b, .lanepost, x, 44.5, x * 0.7, 1, 0);
+
+    for ([_]f32{ -15, -6, 3, 12, 21 }) |x| strew(b, .lanepost, x, 35.4, x * 0.9, 1, 0);
+
+    for ([_][3]f32{ .{ 20, -59.5, 0.3 }, .{ 27, -60.6, 1.9 }, .{ 34, -58.8, -0.5 }, .{ 41, -60.4, 0.8 }, .{ 47, -58.4, 0.1 }, .{ 53, -57.6, 1.2 }, .{ 56.6, -50, -0.3 }, .{ 57.2, -40, 0.9 }, .{ 56.2, -31, 0.4 } }) |q| strew(b, .peg, q[0], q[1], q[2], 1.15, 0.04);
+
+    for ([_][3]f32{ .{ 50.3, -49.2, 2.6 }, .{ 17, 11.2, 0.4 }, .{ -17.9, -4.9, 0.2 }, .{ 6.4, 50.2, 2.9 }, .{ 22.6, 23.4, 1.1 } }) |q| strew(b, .cable, q[0], q[1], q[2], 1, 0);
+
+    for ([_][2]f32{ .{ -31, 50.7 }, .{ -14.5, 50.9 }, .{ 16.2, 50.8 }, .{ 30.6, 50.7 } }) |q| strew(b, .weight, q[0], q[1], q[0], 1, 0.02);
+
+    for (rubble_fields, 0..) |f, k| {
+        const seed: i32 = @intCast(k * 977 + 13);
+        var i: i32 = 0;
+
+        while (i < f.n) : (i += 1) {
+            const x = f.r.x0 + (f.r.x1 - f.r.x0) * hash2(i + seed, 3);
+            const z = f.r.z0 + (f.r.z1 - f.r.z0) * hash2(i + seed, 11);
+            const pick = hash2(i + seed, 29);
+            const s = if (!f.mixed) 0.2 + f.top * pick * pick * pick else if (pick < 0.62) 0.16 + pick * 0.18 else if (pick < 0.92) f.top * (0.36 + (pick - 0.62) * 0.8) else f.top * (0.8 + (pick - 0.92) * 5);
+
+            const up = t.normal(x, z).y;
+            const lean = @sqrt(@max(0, 1 - up * up)) / @max(up, 0.3);
+
+            strew(b, if (hash2(i + seed, 37) < 0.55) .stone_a else .stone_b, x, z, pick * 61, s, s * (0.10 + 0.22 * lean));
+        }
+    }
 }
 
 fn build(b: *Builder) void {

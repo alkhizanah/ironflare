@@ -8,6 +8,8 @@ pub const alpine = @import("alpine.zig");
 pub const islands = @import("islands.zig");
 pub const japan = @import("japan.zig");
 pub const forest = @import("forest.zig");
+pub const neon = @import("neon.zig");
+pub const neon_race = @import("neon_race.zig");
 pub const forest_race = @import("forest_race.zig");
 pub const airspace_clouds = @import("airspace_clouds.zig");
 pub const airspace = @import("airspace.zig");
@@ -42,6 +44,8 @@ const all = struct {
     pub const battle_island = @import("battle_island.zig");
     pub const battle_fjord = @import("battle_fjord.zig");
     pub const battle_volcano = @import("battle_volcano.zig");
+    pub const neon = @import("neon.zig");
+    pub const neon_race = @import("neon_race.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

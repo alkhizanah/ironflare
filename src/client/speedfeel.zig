@@ -34,6 +34,8 @@ var show: f32 = 0;
 var clock: f32 = 0;
 var ready = false;
 
+const road_repeat = 12.5;
+
 pub fn reset() void {
     ready = false;
     accel = 0;
@@ -96,6 +98,23 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     const moved = v.forward().scale(v.speed / 60);
 
     gfx.road_run = .{ moved.x, moved.z };
+    roll(v);
+}
+
+fn roll(v: vehicle.Vehicle) void {
+    const run = @sqrt(gfx.road_run[0] * gfx.road_run[0] + gfx.road_run[1] * gfx.road_run[1]);
+    const from = gfx.road_anchor;
+
+    gfx.road_anchor[0] = v.pos.x;
+    gfx.road_anchor[1] = v.pos.z;
+
+    if (run < 0.02) return;
+
+    const x = (v.pos.x - from[0]) / run;
+    const z = (v.pos.z - from[1]) / run;
+
+    gfx.road_anchor[2] = @mod(from[2] + gfx.road_run[0] * x + gfx.road_run[1] * z, road_repeat);
+    gfx.road_anchor[3] = @mod(from[3] + gfx.road_run[0] * z - gfx.road_run[1] * x, road_repeat);
 }
 
 pub fn blur() f32 {

@@ -10,6 +10,8 @@ const mesh = @import("mesh.zig");
 const mips = @import("mips.zig");
 const settings = @import("settings.zig");
 const bigground = @import("bigground.zig");
+const campwoods = @import("campwoods.zig");
+const render = @import("render.zig");
 
 const battle = shared.maps.battle;
 const plants = shared.maps.battle_plants;
@@ -33,9 +35,129 @@ const Species = struct {
     wood: [3]u8 = .{ 118, 113, 105 },
     grain: f32 = 0.62,
     old: f32 = 0,
+    needled: bool = false,
+    vary: f32 = 0,
 };
 
 const all_species = [_]Species{
+    .{
+        .file = "camp/tall",
+        .stem = "camptall",
+        .shapes = 3,
+        .leaf = "needle_leaf",
+        .bark = "oak_bark",
+        .roots = @splat(0.5),
+        .centre = .{ .y = 6.4 },
+        .radius = 6.9,
+        .only = "forest",
+        .wood = .{ 96, 98, 104 },
+        .needled = true,
+        .vary = 1,
+        .tint = .{ 142, 126, 98 },
+    },
+    .{
+        .file = "camp/loose",
+        .stem = "camploose",
+        .shapes = 2,
+        .leaf = "hazel_leaf",
+        .bark = "oak_bark",
+        .roots = @splat(0.5),
+        .centre = .{ .y = 4.2 },
+        .radius = 4.9,
+        .only = "forest",
+        .wood = .{ 108, 102, 98 },
+        .vary = 0.5,
+        .tint = .{ 142, 134, 104 },
+    },
+    .{
+        .file = "camp/fir",
+        .stem = "campfir",
+        .shapes = 4,
+        .leaf = "needle_leaf",
+        .bark = "oak_bark",
+        .roots = @splat(0.5),
+        .centre = .{ .y = 4.55 },
+        .radius = 4.85,
+        .only = "forest",
+        .wood = .{ 78, 80, 86 },
+        .needled = true,
+        .vary = 1,
+        .tint = .{ 112, 106, 108 },
+    },
+    .{
+        .file = "camp/pine",
+        .stem = "camppine",
+        .shapes = 3,
+        .leaf = "needle_leaf",
+        .bark = "oak_bark",
+        .roots = @splat(0.5),
+        .centre = .{ .y = 4.95 },
+        .radius = 5.25,
+        .only = "forest",
+        .wood = .{ 90, 92, 98 },
+        .needled = true,
+        .vary = 1,
+        .tint = .{ 146, 128, 100 },
+    },
+    .{
+        .file = "camp/sapling",
+        .stem = "campsap",
+        .shapes = 2,
+        .leaf = "needle_leaf",
+        .bark = "oak_bark",
+        .roots = @splat(0.5),
+        .centre = .{ .y = 1.5 },
+        .radius = 1.75,
+        .only = "forest",
+        .wood = .{ 78, 80, 86 },
+        .needled = true,
+        .vary = 1,
+        .tint = .{ 112, 106, 108 },
+    },
+    .{
+        .file = "forest/birch.glb",
+        .stem = "campbirch",
+        .shapes = 3,
+        .leaf = "birch_leaf",
+        .bark = "birch_bark",
+        .roots = .{ 0.524, 0.501, 0.51, 0.472, 0.495, 0.465, 0.492, 0.485 },
+        .centre = .{ .y = 3.5 },
+        .radius = 3.85,
+        .only = "forest",
+        .wood = .{ 214, 210, 202 },
+        .vary = 0.6,
+        .tint = .{ 116, 108, 94 },
+    },
+    .{
+        .file = "forest/maple.glb",
+        .stem = "campalder",
+        .shapes = 3,
+        .leaf = "hazel_leaf",
+        .bark = "olive_bark",
+        .roots = .{ 0.540, 0.457, 0.544, 0.414, 0.442, 0.518, 0.549, 0.431 },
+        .centre = .{ .y = 3.0 },
+        .radius = 3.35,
+        .only = "forest",
+        .wood = .{ 132, 130, 124 },
+        .vary = 0.8,
+        .tint = .{ 128, 116, 104 },
+    },
+    .{
+        .file = "forest/oak.glb",
+        .stem = "oak",
+        .shapes = 6,
+        .leaf = "quercus_leaf",
+        .bark = "olive_bark",
+        .roots = .{ 0.418, 0.496, 0.516, 0.485, 0.459, 0.440, 0.481, 0.559 },
+        .centre = .{ .y = 3.35 },
+        .radius = 3.75,
+        .only = "forest",
+        .grain = 1.1,
+        .old = 0.14,
+        .wood = .{ 122, 124, 122 },
+        .vary = 0.7,
+        .tint = .{ 150, 146, 116 },
+    },
     .{
         .file = "forest/oak.glb",
         .stem = "oak",
@@ -110,12 +232,24 @@ const all_species = [_]Species{
         .stem = "maple",
         .shapes = 3,
         .leaf = "maple_leaf",
-        .bark = "olive_bark",
-        .roots = .{ 0.522, 0.554, 0.505, 0.52, 0.526, 0.38, 0.512, 0.482 },
+        .bark = "oak_bark",
+        .roots = .{ 0.515, 0.542, 0.479, 0.533, 0.498, 0.504, 0.469, 0.503 },
+        .centre = .{ .y = 3.4 },
+        .radius = 3.8,
+        .tint = .{ 171, 151, 161 },
+        .wood = .{ 150, 140, 130 },
+    },
+    .{
+        .file = "japan/tree.glb",
+        .stem = "acer",
+        .shapes = 3,
+        .leaf = "acer_leaf",
+        .bark = "oak_bark",
+        .roots = .{ 0.545, 0.5, 0.532, 0.49, 0.516, 0.523, 0.525, 0.492 },
         .centre = .{ .y = 3.55 },
-        .radius = 3.45,
-        .tint = .{ 164, 148, 168 },
-        .wood = .{ 104, 96, 90 },
+        .radius = 4.8,
+        .tint = .{ 148, 159, 132 },
+        .wood = .{ 162, 148, 132 },
     },
     .{
         .file = "japan/cherry.glb",
@@ -125,8 +259,9 @@ const all_species = [_]Species{
         .bark = "oak_bark",
         .roots = .{ 0.548, 0.571, 0.519, 0.596, 0.508, 0.587, 0.559, 0.599 },
         .centre = .{ .y = 3.4 },
-        .radius = 3.45,
-        .wood = .{ 84, 78, 78 },
+        .radius = 4.1,
+        .tint = .{ 215, 198, 207 },
+        .wood = .{ 104, 94, 90 },
     },
     .{
         .file = "forest/bush.glb",
@@ -227,7 +362,7 @@ const edges = [mesh_levels]f32{ 15, 38, 85, 200 };
 const fade_share: f32 = 0.16;
 const reach: f32 = 2600;
 
-const Detail = struct { share: f32, grow: f32, long: usize, wide: usize, twig: f32, round: f32 = 0.6, sag: f32 = 0.2, sides: [4]usize, skip: usize, open: bool = false };
+const Detail = struct { share: f32, grow: f32, long: usize, wide: usize, twig: f32, round: f32 = 0.6, sag: f32 = 0.2, sides: [4]usize, skip: usize, open: bool = false, stem: bool = false };
 
 const details = [mesh_levels]Detail{
     .{ .share = 1, .grow = 1, .long = 3, .wide = 2, .twig = 0, .sides = .{ 18, 12, 7, 4 }, .skip = 1 },
@@ -237,6 +372,13 @@ const details = [mesh_levels]Detail{
 };
 
 const shade_look: Detail = .{ .share = 0.55, .grow = 1.3, .long = 1, .wide = 1, .round = 0.9, .twig = 0.022, .sides = .{ 7, 5, 3, 3 }, .skip = 2, .open = true };
+
+const needle_details = [mesh_levels]Detail{
+    .{ .share = 1, .grow = 1, .long = 2, .wide = 2, .twig = 0, .round = 0.8, .sag = 0.16, .sides = .{ 14, 9, 5, 3 }, .skip = 1 },
+    .{ .share = 0.90, .grow = 1.05, .long = 1, .wide = 1, .twig = 0.008, .round = 0.9, .sides = .{ 9, 7, 4, 3 }, .skip = 1 },
+    .{ .share = 0.56, .grow = 1.27, .long = 1, .wide = 1, .round = 1.1, .twig = 0.018, .sides = .{ 6, 5, 3, 3 }, .skip = 2 },
+    .{ .share = 0.30, .grow = 1.62, .long = 1, .wide = 1, .round = 1.5, .twig = 0.04, .sides = .{ 5, 4, 3, 3 }, .skip = 3 },
+};
 
 const frond_details = [mesh_levels]Detail{
     .{ .share = 1, .grow = 1, .long = 6, .wide = 4, .twig = 0, .sides = .{ 20, 20, 20, 20 }, .skip = 1 },
@@ -277,10 +419,10 @@ var broken = false;
 var asked = false;
 
 pub fn off() bool {
-    if (!on or (shared.terrain.current != .battle_island and shared.terrain.current != .japan)) return true;
+    if (!on or (shared.terrain.current != .battle_island and !gardens())) return true;
     // Keep the unbounded botanical study available to artists. Normal play
     // uses the budgeted GLBs, including their authored distance LODs.
-    if (!asked and (strain.weak or std.c.getenv("DF_PHONEMODELS") != null or (std.c.getenv("DF_RICHFLORA") == null and shared.terrain.current != .japan))) broken = true;
+    if (!asked and ((strain.weak and shared.terrain.current != .forest) or std.c.getenv("DF_PHONEMODELS") != null or (std.c.getenv("DF_RICHFLORA") == null and !gardens()))) broken = true;
 
     asked = true;
 
@@ -304,11 +446,69 @@ fn speciesOf(file: []const u8) ?usize {
 }
 
 pub fn gardens() bool {
-    return shared.terrain.current == .japan;
+    return shared.terrain.current == .japan or shared.terrain.current == .forest;
 }
 
 pub fn owns(info: shared.props.Info) bool {
-    return !off() and (battle.current() != null or gardens()) and speciesOf(info.file) != null;
+    return !off() and (battle.current() != null or gardens()) and (speciesOf(info.file) != null or camped(info.file) != null);
+}
+
+const Mix = struct { fir: f32 = 0, pine: f32 = 0, sapling: bool = false, trio: bool = false };
+
+fn camped(file: []const u8) ?Mix {
+    if (shared.terrain.current != .forest) return null;
+    if (std.mem.eql(u8, file, "forest/pine.glb")) return .{ .fir = 0.62, .pine = 0.38 };
+    if (std.mem.eql(u8, file, "forest/pines.glb")) return .{ .fir = 0.55, .pine = 0.45, .trio = true };
+    if (std.mem.eql(u8, file, "forest/young.glb")) return .{ .sapling = true };
+
+    return null;
+}
+
+fn campRoots(out: *std.ArrayList(Root), mix: Mix, m: rl.Matrix) !void {
+    if (mix.sapling) return out.append(gpa, rooted(m, speciesOf("camp/sapling").?));
+
+    const lofty = campwoods.pinery(m.m12, m.m14);
+    const loose = !mix.trio and @abs(m.m12 + 32) < 0.5 and @abs(m.m14 - 52) < 0.5;
+    const fir = speciesOf("camp/fir").?;
+    const pine = speciesOf(if (loose) "camp/loose" else if (lofty or jitter(m.m12, m.m14, 8) < 0.4) "camp/tall" else "camp/pine").?;
+    const share = if (m.m13 > 18) 0 else if (loose) 1 else if (lofty) 0.85 else mix.pine;
+    const spots = [3][3]f32{ .{ 0, 0.03, 1 }, .{ -1.35, 0.75, 0.80 }, .{ 1.15, -0.85, 0.64 } };
+
+    for (spots[0..if (mix.trio) 3 else 1], 0..) |s, k| {
+        var one = m;
+
+        one.m12 += (m.m0 * s[0] + m.m8 * s[1]);
+        one.m14 += (m.m2 * s[0] + m.m10 * s[1]);
+
+        if (k > 0) {
+            const old = @sqrt(m.m0 * m.m0 + m.m1 * m.m1 + m.m2 * m.m2);
+
+            one.m13 = @min(one.m13, shared.terrain.height(one.m12, one.m14) - 0.05 * old);
+        }
+
+        inline for (.{ "m0", "m1", "m2", "m4", "m5", "m6", "m8", "m9", "m10" }) |f| @field(one, f) *= s[2];
+
+        try out.append(gpa, rooted(one, if (jitter(one.m12, one.m14, 7) < share) pine else fir));
+    }
+}
+
+fn standing(m: rl.Matrix) ?rl.Matrix {
+    if (shared.terrain.current != .forest or @max(@abs(m.m12), @abs(m.m14)) < 76) return m;
+
+    const size = @sqrt(m.m0 * m.m0 + m.m1 * m.m1 + m.m2 * m.m2);
+    const at = campwoods.settle(m.m12, m.m14, size) orelse return null;
+    const p = campwoods.treeFoot(at[0], at[1]);
+    var moved = m;
+
+    moved.m12 = p.x;
+    moved.m13 = p.y - 0.3 * size;
+    moved.m14 = p.z;
+
+    return moved;
+}
+
+fn camper(p: campwoods.Plant) ?Root {
+    return rooted(mesh.transform(.{ .x = p.x, .y = p.y, .z = p.z }, mesh.Basis.yawed(p.yaw), p.scale), speciesOf(p.file) orelse return null);
 }
 
 fn jitter(x: f32, z: f32, salt: u32) f32 {
@@ -491,7 +691,7 @@ fn wood(nodes: []align(1) const Node, look: Detail, tone: [3]u8, weft: f32, reli
             const p = place(node.p);
             const ao = @as(f32, @floatFromInt(node.ao)) / 255;
             const ahead = next[at];
-            const last = ahead == 0 or radiusOf(nodes[ahead]) < look.twig;
+            const last = ahead == 0 or (radiusOf(nodes[ahead]) < look.twig and !(trunk and look.stem));
             const away = p.sub(origin).length();
 
             step += 1;
@@ -791,6 +991,12 @@ pub fn prepare() void {
 
     for (shared.world.placements) |p| used[speciesOf(shared.props.info(p.kind).file) orelse continue] = true;
 
+    if (shared.terrain.current == .forest) {
+        for (all_species, 0..) |s, i| {
+            if (std.mem.eql(u8, s.only, "forest")) used[i] = true;
+        }
+    }
+
     draftAll(used);
 
     if (battle.current() != null) {
@@ -859,8 +1065,11 @@ fn sketch(d: *Draft) !void {
 
     const relief: ?[]const u8 = if (height) |image| @as([*]const u8, @ptrCast(image.data))[0 .. relief_side * relief_side] else null;
 
-    for ((if (s.whole) frond_details else details) ++ [_]Detail{if (s.whole) frond_details[1] else shade_look}, 0..) |look, level| {
-        d.parts[level] = .{ try wood(plant.nodes, look, s.wood, s.grain, relief), try leaves(plant.cards, look, s.roots) };
+    for ((if (s.whole) frond_details else if (s.needled) needle_details else details) ++ [_]Detail{if (s.whole) frond_details[1] else shade_look}, 0..) |look, level| {
+        var tall = look;
+
+        tall.stem = s.vary > 0;
+        d.parts[level] = .{ try wood(plant.nodes, tall, s.wood, s.grain, relief), try leaves(plant.cards, look, s.roots) };
         d.looks = level + 1;
     }
 }
@@ -1308,7 +1517,7 @@ fn shapeAt(kind: usize, roll: f32, scale: f32) u8 {
 const Root = struct { m: [16]f32, kind: u8 };
 
 fn rooted(m: rl.Matrix, kind: usize) Root {
-    return .{ .m = .{ m.m0, m.m1, m.m2, all_species[kind].snow, m.m4, m.m5, m.m6, 0.02 + 0.96 * jitter(m.m12, m.m14, 1), m.m8, m.m9, m.m10, 0, m.m12, m.m13, m.m14, 1 }, .kind = @intCast(kind) };
+    return .{ .m = .{ m.m0, m.m1, m.m2, all_species[kind].snow, m.m4, m.m5, m.m6, 0.02 + 0.96 * jitter(m.m12, m.m14, 1), m.m8, m.m9, m.m10, if (all_species[kind].vary == 0) 0 else -all_species[kind].vary * (0.01 + 0.99 * jitter(m.m12, m.m14, 6)), m.m12, m.m13, m.m14, 1 }, .kind = @intCast(kind) };
 }
 
 fn gatherRoots(scenery: ?*const propart.Props) std.ArrayList(Root) {
@@ -1320,9 +1529,25 @@ fn gatherRoots(scenery: ?*const propart.Props) std.ArrayList(Root) {
         for (&p.slots, 0..) |*slot, i| {
             if (slot.count == 0) continue;
 
-            const kind = speciesOf(shared.props.info(@fromBackingInt(@intCast(i))).file) orelse continue;
+            const file = shared.props.info(@fromBackingInt(@intCast(i))).file;
 
-            for (slot.all[0..slot.count]) |m| out.append(gpa, rooted(m, kind)) catch return out;
+            if (camped(file)) |mix| {
+                for (slot.all[0..slot.count]) |m| campRoots(&out, mix, standing(m) orelse continue) catch return out;
+
+                continue;
+            }
+
+            const kind = speciesOf(file) orelse continue;
+
+            for (slot.all[0..slot.count]) |m| out.append(gpa, rooted(standing(m) orelse continue, kind)) catch return out;
+        }
+
+        if (shared.terrain.current == .forest) {
+            const more = campwoods.gather(gpa);
+
+            defer gpa.free(more);
+
+            for (more) |plant| out.append(gpa, camper(plant) orelse continue) catch return out;
         }
 
         return out;
@@ -1457,8 +1682,14 @@ pub fn unload() void {
 
 const Pick = struct { level: u8, blend: f32 };
 
-fn pick(gap: f32, size: f32) Pick {
-    const d = gap / size;
+fn zoomOf(fovy: f32) f32 {
+    const wide = @tan(render.base_fov * std.math.pi / 360) / @tan(fovy * std.math.pi / 360);
+
+    return 1 + std.math.clamp(wide - 1, 0, 3) * smooth(1.3, 2, wide);
+}
+
+fn pick(gap: f32, size: f32, zoom: f32) Pick {
+    const d = gap / (size * zoom);
 
     for (edges, 0..) |edge, level| {
         if (d >= edge) continue;
@@ -1506,6 +1737,8 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     std.mem.sort(Order, seen[0..seen_n], {}, nearer);
 
+    const lean: f32 = if (strain.weak) 0.5 else 1;
+    const zoom = if (shared.terrain.current == .forest) zoomOf(r.cam_fovy) else 1;
     var bins: [bin_n]Bin = @splat(.{});
     var placed: [bin_n]u32 = @splat(0);
 
@@ -1521,9 +1754,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
                 if (gap > reach or !gfx.sphereVisible(middle, s.radius * scale)) continue;
 
-                const want = pick(gap - 0.5 * s.radius * scale, std.math.clamp(s.radius * scale / 8.6, 0.3, 1.25) * settings.view_dist);
+                const want = pick(gap - 0.5 * s.radius * scale, std.math.clamp(s.radius * scale / 8.6, 0.3, 1.25) * settings.view_dist * lean, zoom);
                 const near = binOf(tree, want.level);
-                const tiny = 1 - smooth(gap * 0.0022, gap * 0.0034, s.radius * scale);
+                const tiny = 1 - smooth(gap * 0.0022 / zoom, gap * 0.0034 / zoom, s.radius * scale);
 
                 if (tiny >= 1) continue;
 
@@ -1574,6 +1807,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     r.setSway(1);
     r.setMatId(-1);
     r.setLayered(0);
+    r.flora_zoom = zoom;
     r.floraOn();
 
     const saved = gfx.clock;
@@ -1641,6 +1875,8 @@ fn drawCard(r: *gfx.Renderer, kind: usize, shape: *const Shape, b: Bin) void {
 const lots = all_species.len * max_shapes;
 
 fn casts(tree: *const Tree, eye: Vec3, outer: f32) bool {
+    if (shared.terrain.current == .forest and @max(@abs(tree.m[12]), @abs(tree.m[14])) > 104) return false;
+
     const dx = tree.m[12] - eye.x;
     const dz = tree.m[14] - eye.z;
 

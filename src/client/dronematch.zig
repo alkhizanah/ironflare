@@ -2,6 +2,7 @@ const std = @import("std");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
+const boom = @import("boom.zig");
 const haptics = @import("haptics.zig");
 const audio = @import("audio.zig");
 const dronemodels = @import("dronemodels.zig");
@@ -372,12 +373,6 @@ pub fn beginOnline(want: room.Mode) void {
 pub fn blast(g: *Game, at: Vec3) void {
     g.explosions.spawn(.{ .pos = at, .radius = 1.8, .life = 0.9, .total = 0.9, .fire = true });
     audio.cue(.boom_big, at, 1.2, 1.1 + rand() * 0.15);
-
-    for (0..4) |k| {
-        const a = @as(f32, @floatFromInt(k)) * 1.57 + rand();
-
-        g.puffs.spawn(.{ .pos = at, .vel = .{ .x = @cos(a) * 1.5, .y = 1.2, .z = @sin(a) * 1.5 }, .life = 1.6, .total = 1.6, .size = 0.4, .grow = 3, .shade = 70 });
-    }
 }
 
 pub fn bigBlast(g: *Game, at: Vec3, radius: f32) void {
@@ -385,13 +380,6 @@ pub fn bigBlast(g: *Game, at: Vec3, radius: f32) void {
     g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 1.2, .total = 1.2, .fire = true });
     audio.cue(.boom_big, at, 1.5, 0.85 + rand() * 0.1);
     audio.cue(.fire_blast, at, 1.0, 1);
-
-    for (0..9) |k| {
-        const a = @as(f32, @floatFromInt(k)) * 0.7 + rand();
-        const up = 1.5 + rand() * 2.5;
-
-        g.puffs.spawn(.{ .pos = at.add(.{ .y = 0.5 }), .vel = .{ .x = @cos(a) * radius * 0.6, .y = up, .z = @sin(a) * radius * 0.6 }, .life = 2.6, .total = 2.6, .size = radius * 0.3, .grow = 2.5, .shade = 55, .rise = 0.6 });
-    }
 
     const me = stateOf(0).pos.sub(at).length();
 
@@ -1029,6 +1017,9 @@ pub fn groundEvent(g: *Game, e: strike.Event) void {
             const t = &field.targets[e.target];
 
             bigBlast(g, e.from, @max(2.5, e.radius));
+
+            for ([_]f32{ 0.7, 2.1, 4 }) |wait| boom.after(e.from.add(.{ .x = (rand() - 0.5) * 2, .y = 0.6, .z = (rand() - 0.5) * 2 }), 1 + rand(), wait + rand());
+
             noteWreck(e.by, t.kind);
             dronereplay.note(.{ .what = .wreck, .pos = e.from, .by = @intCast(@min(e.by, 255)) });
 
@@ -1060,12 +1051,9 @@ fn smoke(g: *Game, dt: f32) void {
         if (t.pos.sub(me).length() > smoke_reach) continue;
 
         const r = strike.spec(t.kind).radius;
-        const at = t.center().add(.{ .x = (rand() - 0.5) * r, .y = r * 0.3, .z = (rand() - 0.5) * r });
-        const fresh = t.dead and t.burn < 14;
+        boom.flame(t.center(), if (t.dead) r * 0.75 else r * 0.3, if (t.dead) math.clamp01(1.25 - t.burn / strike.burn_time) else 0.45, 1);
 
-        g.puffs.spawn(.{ .pos = at, .vel = .{ .x = (rand() - 0.5) * 0.6, .y = 2 + rand(), .z = (rand() - 0.5) * 0.6 }, .life = 4, .total = 4, .size = r * 0.35, .grow = 3.2, .shade = if (t.dead) 38 else 90, .rise = 0.8 });
-
-        if (fresh and rand() < 0.5) g.puffs.spawn(.{ .pos = at.sub(.{ .y = r * 0.2 }), .vel = .{ .y = 1.2 }, .life = 0.6, .total = 0.6, .size = r * 0.25, .grow = 1.2, .shade = 255, .rise = 0.4, .hot = true });
+        if (t.dead and t.burn < 1.5 and t.kind == .tank) boom.gush(t.pos.add(.{ .y = 1.7 }), math.up, 1.1);
     }
 
     for (field.shells) |sh| {

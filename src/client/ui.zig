@@ -7,7 +7,7 @@ pub fn rgba(r: u8, g: u8, b: u8, a: u8) rl.Color {
 
 pub const white = kit.cream;
 pub const ink = kit.dusk;
-pub const panel = rgba(kit.navy.r, kit.navy.g, kit.navy.b, 190);
+pub const panel = rgba(kit.navy.r, kit.navy.g, kit.navy.b, 209);
 pub const edge = rgba(kit.cream.r, kit.cream.g, kit.cream.b, 28);
 pub const dim = kit.muted;
 pub const red = kit.red;
@@ -17,7 +17,7 @@ pub const orange = rgba(244, 152, 70, 255);
 pub const yellow = kit.yellow;
 pub const purple = rgba(176, 128, 248, 255);
 pub const gray = rgba(186, 192, 208, 255);
-pub const accent = yellow;
+pub const accent = kit.mint;
 
 pub const rarity = [_]rl.Color{ gray, green, blue, purple, yellow };
 
@@ -69,7 +69,6 @@ pub fn card(x: f32, y: f32, w: f32, h: f32, alpha: f32) void {
     const rect: rl.Rectangle = .{ .x = x, .y = y, .width = w, .height = h };
 
     rl.DrawRectangleRounded(rect, r, 8, fade(panel, alpha));
-    rl.DrawRectangleRoundedLinesEx(rect, r, 8, 1, fade(edge, alpha));
 }
 
 pub fn flat(r: rl.Rectangle, radius: f32) void {

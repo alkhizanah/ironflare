@@ -72,15 +72,15 @@ pub fn close() void {
 
 pub fn draw(i: usize, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) void {
     const kind = order[i];
-    const path = frame.chamfer(frame.box(r), @splat(10 * s));
+    const path = frame.controlPath(r, s, on);
     const lift: f32 = if (on) 0.07 else if (hover) 0.035 else 0;
-    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift);
+    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.flare, lift);
     const foot = 58 * s;
     const pad = 12 * s;
 
-    slant.fill(path, .solid(theme.fade(face, a)));
+    slant.fillConvex(path, .solid(theme.fade(face, a)));
     picture(i, .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - pad * 2, .height = r.height - foot - pad }, a);
-    frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, theme.fade(if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a));
+    if (on) frame.outline(path, @max(2, 3 * s), theme.fade(kit.flare, a));
     frame.text(theme.bold, dronemodels.label(kind), r.x + 14 * s, r.y + r.height - 38 * s, 17 * s, r.width - 28 * s, theme.fade(kit.cream, a));
     frame.text(theme.body, note(kind), r.x + 14 * s, r.y + r.height - 18 * s, 12 * s, r.width - 28 * s, theme.fade(kit.muted, a));
 }

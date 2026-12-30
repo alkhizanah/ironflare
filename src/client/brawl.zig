@@ -109,7 +109,7 @@ pub const Tumble = struct {
 
 pub var tumbles: [rules.slots]Tumble = @splat(.{});
 
-const fall_gravity: f32 = 13;
+const fall_gravity: f32 = shared.movement.gravity;
 const lie_height: f32 = 0.17;
 
 var mind: brawlbot.Mind = .{};
@@ -397,7 +397,7 @@ pub fn setRemoteLean(slot: usize, leaning: bool, dt: f32) void {
 }
 
 pub fn fighter(slot: usize) rules.Fighter {
-    return field.fighters[slot];
+    return field.fighter(slot);
 }
 
 pub fn bikeAimPoint(g: *const Game) Vec3 {
@@ -472,7 +472,7 @@ fn beyond(g: *const Game, slot: usize, at: Vec3) f32 {
 fn throwRider(g: *Game, slot: usize, away: Vec3) void {
     const car = g.vehicles[slot];
     const from = car.pos.add(.{ .y = car.spec().seat + 0.25 });
-    const vel = car.forward().scale(car.speed * 0.65).add(away.scale(3.4)).add(.{ .y = 3.8 });
+    const vel = car.forward().scale(car.speed * 0.65).add(away.scale(3.4)).add(.{ .y = 5 });
     const height = @max(0, from.y - terrain.height(from.x, from.z) - lie_height);
     const flight = (vel.y + @sqrt(vel.y * vel.y + 2 * fall_gravity * height)) / fall_gravity;
 
@@ -881,6 +881,7 @@ fn pop(at: Vec3, amount: f32, mine: bool) void {
 pub fn update(g: *Game, dt: f32) void {
     g.tracers.age(dt);
     g.explosions.age(dt);
+    @import("boom.zig").step(g, dt);
     g.ageMarks(dt);
     dealt = @max(0, dealt - dt);
     cam_kick *= @exp(-dt * 9);

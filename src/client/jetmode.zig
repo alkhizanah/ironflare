@@ -15,11 +15,15 @@ const theme = @import("theme.zig");
 const touch = @import("touch.zig");
 const settings = @import("settings.zig");
 const render = @import("render.zig");
+const boom = @import("boom.zig");
 const fx = @import("guidedfx.zig");
+const launchfx = @import("launchfx.zig");
+const smoketrail = @import("smoketrail.zig");
 const jetart = @import("jetart.zig");
 const jetparts = @import("jetparts.zig");
 const jetrush = @import("jetrush.zig");
 const jetpaint = @import("jetpaint.zig");
+const missileart = @import("missileart.zig");
 const net = @import("net.zig");
 const jetonline = @import("jetonline.zig");
 
@@ -43,7 +47,11 @@ pub const Tell = struct { killer: ?u8, dead: u8, left: f32 = 0, gun: bool = fals
 
 const aim_most: f32 = 1.15;
 const lens: f32 = 65;
-const speed_lens: f32 = 9;
+const speed_lens: f32 = 12;
+const low_lens: f32 = 4;
+const surge_lens: f32 = 8;
+const fall_back: f32 = 5.5;
+const sound_speed: f32 = 340;
 const look_rest: f32 = 1;
 const wreck_trail = jetfight.missile_cap;
 const jet_trail = wreck_trail + jetfight.seats;
@@ -88,6 +96,10 @@ var cam_up: Vec3 = .{ .y = 1 };
 var cam_far: f32 = 22;
 var widen: f32 = 0;
 var surge: f32 = 0;
+var aid: shared.jetaid.Memory = .{};
+pub var low_rush: f32 = 0;
+var kick: f32 = 0;
+var boom_wait: f32 = 0;
 var ground: f32 = 0;
 var heave: f32 = 0;
 var rough: f32 = 0;
@@ -155,6 +167,7 @@ pub fn start(g: *Game, r: *gfx.Renderer) void {
     g.ads = 0;
     r.clearCombatAir();
     fx.load(std.heap.page_allocator);
+    missileart.load();
 
     if (!airsea.load(std.heap.page_allocator, r.environment.id, r.sun_dir)) std.log.err("jet mode has no sky", .{});
 
@@ -172,6 +185,9 @@ pub fn begin(g: *Game, setup: jetfight.Setup) void {
     fight.begin(s);
     fight.setup = s;
     fx.reset();
+    @import("killcam.zig").reset();
+    boom.reset();
+    launchfx.reset();
     fx.own_trail = jet_trail + jetfight.you;
     debris = @splat(.{});
     notes = @splat(.{});
@@ -203,6 +219,7 @@ pub fn restart(g: *Game) void {
 pub fn stop() void {
     if (active) {
         airsea.drop();
+        missileart.unload();
         fx.drop();
     }
 
@@ -230,6 +247,10 @@ pub fn level() f32 {
 pub fn snapCamera() void {
     fresh = true;
     surge = 0;
+    kick = 0;
+    boom_wait = 0;
+    low_rush = 0;
+    aid = .{};
     glance = .{ 0, 0 };
     idle = 9;
     held_for = .{ 0, 0 };
@@ -427,6 +448,8 @@ fn trigger(id: c_int, axis: c_int) f32 {
 }
 
 pub fn tick(g: *Game) void {
+    if (@import("killcam.zig").held()) return;
+
     const p = me();
 
     if (p.alive) {
@@ -446,12 +469,24 @@ pub fn tick(g: *Game) void {
             for (&stick, &held_for) |*x, *t| x.* = jetflight.keyAxis(t, x.*, movement.dt);
         } else held_for = .{ 0, 0 };
 
-        var in = if (scheme == .stick) jetflight.stick(p.fly, stick[0], stick[1]) else jetflight.toward(p.fly, aim, 1.1);
+        const pointing = scheme == .mouse;
+        var in: jetflight.Input = .{};
 
-        if (barrel != 0) in.roll = barrel;
+        if (settings.expert_jet) {
+            in = if (pointing) jetflight.toward(p.fly, aim, 1.1) else jetflight.stick(p.fly, stick[0], stick[1]);
 
-        in.push = gas - brake;
-        in.hard = held.in.hard;
+            if (barrel != 0) in.roll = barrel;
+
+            in.push = gas - brake;
+            in.hard = held.in.hard;
+            aid = .{};
+        } else {
+            const help = shared.jetaid.fly(&fight, jetfight.you, .{ .side = stick[0], .pull = stick[1], .pointing = pointing, .aim = aim, .gas = gas, .brake = brake, .roll = barrel, .hard = held.in.hard }, &aid);
+            in = help.in;
+
+            if (pointing) aim = swung(aim, help.aim, ease(3.5, movement.dt)).normalize();
+        }
+
         p.order = .{ .in = in, .gun = held.gun, .missile = tapped.missile, .flare = tapped.flare, .next = tapped.next };
     }
 
@@ -478,6 +513,17 @@ pub fn tick(g: *Game) void {
     surge += (push - surge) * ease(if (@abs(push) > @abs(surge)) 8 else 4, movement.dt);
     if (p.alive and !alive) snapCamera();
 
+    boom_wait = @max(0, boom_wait - movement.dt);
+    kick *= @exp(-movement.dt * 3.4);
+    if (alive and p.alive and speed < sound_speed and p.fly.speed >= sound_speed and boom_wait <= 0) {
+        boom_wait = 8;
+        kick = 1;
+        audio.cue(.boom_big, null, 0.5, 0.62);
+        haptics.play(.blast, 0.35);
+    }
+
+    low_rush = if (alive and p.alive) (1 - shared.terrain.smooth(40, 170, clearance)) * math.clamp01((p.fly.speed - 90) / 160) else 0;
+
     if (p.hp < hp) {
         g.hurt_flash = 0.3;
         haptics.play(.hurt, 0.35 + (hp - p.hp) / 80);
@@ -488,6 +534,8 @@ pub fn tick(g: *Game) void {
     drift(movement.dt);
     feedTrails();
     fx.step(movement.dt);
+    boom.advance(movement.dt);
+    launchfx.step(movement.dt);
     rough = math.approach(rough, if (p.alive) math.clamp01(cloudAt(p.fly.pos) * 1.4) else 0, movement.dt * 1.6);
     g.player.pos = p.fly.pos;
     g.player.vel = p.fly.vel();
@@ -508,7 +556,7 @@ fn drift(dt: f32) void {
         d.up = turn(d.up, d.axis, d.spin * dt).normalize();
 
         if (d.age > d.life or d.at.y < 0) {
-            if (d.at.y < 0 and d.part != null) fx.plunge(d.at, 5);
+            if (d.at.y < 0 and d.part != null) boom.drench(d.at, 12);
 
             d.live = false;
         }
@@ -542,7 +590,7 @@ fn shaken(i: usize, pose: jetart.Pose, alpha: f32) jetart.Pose {
     return .{ .kind = pose.kind, .pos = pose.pos.add(pose.basis.y.scale(lift)), .basis = basisOf(fwd, turn(pose.basis.y, pose.basis.z, rock)) };
 }
 
-const missile_scale: f32 = 3.4;
+const missile_scale: f32 = 0.8;
 const ignition_delay: f32 = 0.037;
 
 fn missileAt(m: guided.Missile, alpha: f32) Vec3 {
@@ -550,16 +598,34 @@ fn missileAt(m: guided.Missile, alpha: f32) Vec3 {
 }
 
 fn missileNozzle(at: Vec3, forward: Vec3) Vec3 {
-    return at.sub(forward.scale(0.31 * missile_scale));
+    return at.sub(forward.scale(missileart.missile_tail * missile_scale));
 }
 
 fn feedTrails() void {
     for (fight.missiles, 0..) |m, i| {
-        if (!m.active or !m.burning() or m.lived < ignition_delay) continue;
+        if (!m.active or m.lived < ignition_delay) continue;
 
         const at = missileNozzle(m.pos, m.vel.normalize());
-        const power = math.clamp01((m.lived - ignition_delay) / 0.09);
-        fx.feed(i, .jet_missile, at, .{}, power);
+
+        if (m.lived - ignition_delay < movement.dt) {
+            smoketrail.cut(i);
+            launchfx.kick(.jet, at, m.vel.normalize().neg(), m.vel, 1, m.owner == jetfight.you);
+        }
+
+        if (!m.burning()) {
+            const left = @exp(m.fuel * 2.2);
+
+            smoketrail.feed(i, .jet, at, m.vel, 0.12 + 0.5 * left, 0.3 + 0.45 * left, 1);
+
+            continue;
+        }
+
+        const end = math.clamp01(m.fuel / 0.5);
+        const early = 1 - math.clamp01((m.lived - 1.1) / 0.8);
+
+        smoketrail.feed(i, .jet, at, m.vel, (0.35 + 0.65 * end) * (0.84 + 0.16 * early), (0.55 + 0.45 * end) * (0.86 + 0.34 * early), 1);
+        launchfx.shed(.jet, at, m.vel, 1.2, end, movement.dt);
+        launchfx.hum(.jet, at, m.vel, 0.4 + 0.6 * end);
     }
 
     for (&fight.fighters, 0..) |*p, i| {
@@ -677,7 +743,7 @@ fn happen(g: *Game, e: jetfight.Event) void {
             if (mine) audio.cue(.hit_metal, null, 0.8, 0.8);
         },
         .blast => {
-            fx.blast(e.at, e.vel, 6);
+            boom.go(e.at, e.vel.scale(0.5), 6);
             hear(.boom_big, e.at, 1, 700, 1.05);
 
             for (0..4) |_| throwOff(e.at, e.vel.scale(0.8), 0, null, .{ .z = 1 }, .{ .y = 1 }, 70);
@@ -688,7 +754,7 @@ fn happen(g: *Game, e: jetfight.Event) void {
             fx.puff(.{ .at = e.at, .vel = .{}, .life = 0.7, .from = 1.6, .to = 6, .tint = .{ 0.9, 0.9, 0.9 }, .late = .{ 0.8, 0.8, 0.82 }, .heat = 0.7, .alpha = 0.7 });
         },
         .kill => {
-            fx.blast(e.at, e.vel, 11);
+            boom.go(e.at, e.vel.scale(0.5), 12);
             hear(.boom_big, e.at, 1, 1100, 0.78);
 
             for (0..7) |_| throwOff(e.at, e.vel.scale(0.85), 0, null, .{ .z = 1 }, .{ .y = 1 }, 95);
@@ -706,14 +772,14 @@ fn happen(g: *Game, e: jetfight.Event) void {
         .tear => {
             const w = fight.wrecks[e.who];
 
-            fx.blast(e.at, e.vel, 9);
+            boom.go(e.at, e.vel.scale(0.5), 9);
             hear(.boom_big, e.at, 0.9, 900, 0.9);
 
             for (0..jetparts.count) |i| throwOff(w.pos, w.vel, w.kind, @intCast(i), w.fwd, w.up, if (i == 3) 14 else 34);
         },
         .flare => hear(.fireball, e.at, 0.5, 200, 1.5),
         .splash => {
-            fx.plunge(vec(e.at.x, 1, e.at.z), 16);
+            boom.drench(vec(e.at.x, 1, e.at.z), 34);
             hear(.boom_big, e.at, 0.7, 600, 0.6);
         },
         .respawn => {
@@ -795,7 +861,7 @@ pub fn update(g: *Game, dt: f32) void {
             const t = fight.threat(jetfight.you).?;
 
             alarm = std.math.clamp(t.seconds * 0.16, 0.12, 0.5);
-            audio.cue(.ui_error, null, 0.55, 1.25);
+            audio.cue(.ui_error, null, 0.42 + 0.16 * (1 - math.clamp01(t.seconds / 3.5)), 1 + 0.5 * (1 - math.clamp01(t.seconds / 3.5)));
         }
 
         if (talk_wait <= 0 and fight.setup.per_side > 1) {
@@ -897,7 +963,7 @@ pub fn smooth(raw: View, dt: f32) View {
     const far_want = size * (1.69 + 0.32 * math.clamp01(felt_alpha * 1.6)) + 5.9 + (if (lost) @as(f32, 34) else 0);
     const flight = p.jet().flight;
     const pace = (p.fly.speed - flight.cruise) / (flight.burn - flight.cruise);
-    const lens_want = speed_lens * std.math.clamp(pace, -0.22, 1) + 6 * @max(0, surge) + 3 * @min(0, surge);
+    const lens_want = speed_lens * std.math.clamp(pace, -0.22, 1) + low_lens * low_rush + surge_lens * @max(0, surge) + 4 * @min(0, surge) + 3 * kick;
 
     cam_far = if (reset) far_want else std.math.lerp(cam_far, far_want, ease(3.5, dt));
     widen = if (reset) lens_want else std.math.lerp(widen, lens_want, ease(4, dt));
@@ -946,13 +1012,13 @@ pub fn smooth(raw: View, dt: f32) View {
     up = right.cross(look);
     var out = raw;
 
-    const pullback = 2.4 * @max(0, surge) + 1.15 * @min(0, surge);
+    const pullback = fall_back * @max(0, surge) + 1.8 * @min(0, surge) + 1.6 * kick;
     out.eye = pose.pos.sub(back.scale(cam_far + pullback * chase)).add(up.scale(size * (0.5 + skim * chase * 0.14)));
 
     if (gone < 0.001 and !watching and calm > 0) {
         const plain = out.eye;
 
-        out.eye = out.eye.sub(pose.basis.y.scale(size * 0.16 * heave));
+        out.eye = out.eye.sub(pose.basis.y.scale(size * 0.22 * heave));
 
         const to = pose.pos.sub(out.eye);
         const depth = @max(1, to.dot(look));
@@ -1091,7 +1157,7 @@ pub fn shade(r: *gfx.Renderer) void {
     jetpaint.cast(r, near[0..n]);
 }
 
-pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game) void {
+pub fn scene(r: *gfx.Renderer, _: *const models_mod.Models, g: *const Game) void {
     if (r.phase != .main) return;
 
     const alpha = math.clamp01(g.accumulator / movement.dt);
@@ -1151,7 +1217,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
 
         const at = missileAt(m, alpha);
 
-        if (at.distance(from) < 700 and gfx.sphereVisible(at, 4)) r.draw(models.rocket, mesh.transform(at, Basis.facing(m.vel), missile_scale), false);
+        if (at.distance(from) < 700 and gfx.sphereVisible(at, 4)) missileart.fly(r, .{ .shape = .air, .pos = at, .along = m.vel.normalize(), .turn = m.lived * 0.7, .scale = missile_scale, .burn = if (m.burning()) 1 else 0 }, from);
     }
 
     rlgl.rlDrawRenderBatchActive();
@@ -1159,6 +1225,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
 
     const v: fx.View = .{ .eye = from, .forward = shown.forward, .right = shown.right, .up = shown.up, .sun = r.sun_dir, .project = project, .size = size, .far = clouds.far, .light = airsea.smokeLight() };
 
+    launchfx.night = r.environment.id.definition().night;
     clouds.bindCover();
     fx.veil(v, spots[0..hidden]);
     collect(alpha, from);
@@ -1187,6 +1254,7 @@ pub fn scene(r: *gfx.Renderer, models: *const models_mod.Models, g: *const Game)
 
 fn collect(alpha: f32, from: Vec3) void {
     fx.collect(from);
+    boom.collect(from);
 
     const own = me();
 
@@ -1219,6 +1287,14 @@ fn collect(alpha: f32, from: Vec3) void {
         fx.streak(at, b.vel.scale(0.0065), 0.13, .{ 1, 0.84, 0.5 }, 0.95);
     }
 
+    for (fight.missiles, 0..) |m, k| {
+        if (!m.active or !m.burning() or m.lived - movement.dt * (1 - alpha) < ignition_delay) continue;
+
+        smoketrail.headAt(k, missileNozzle(missileAt(m, alpha), m.vel.normalize()));
+    }
+
+    smoketrail.collect(from, smoketrail.trail_count);
+
     for (fight.missiles) |m| {
         if (!m.active or !m.burning()) continue;
 
@@ -1230,8 +1306,10 @@ fn collect(alpha: f32, from: Vec3) void {
         const burning = age - ignition_delay;
         const power = math.clamp01(burning / 0.06);
 
-        fx.motor(at, axis.neg(), 1.02, power, burning, @floatFromInt(m.owner));
+        launchfx.motor(.jet, at, axis.neg(), missileart.diameter(.air, missile_scale), power * (0.25 + 0.75 * math.clamp01(m.fuel / 0.5)), burning, @floatFromInt(m.owner), from);
     }
+
+    launchfx.show(from);
 
     for (fight.flares) |f| {
         if (!f.active) continue;

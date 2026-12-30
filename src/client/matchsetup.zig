@@ -12,6 +12,7 @@ const game_mod = @import("game.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
 const points = @import("points.zig");
 const settings = @import("settings.zig");
 
@@ -31,7 +32,7 @@ const modes = [_]Choice{
     .{ .name = "FREE FOR ALL", .note = "Every soldier alone", .icon = .crosshair },
     .{ .name = "TEAM 3V3", .note = "First team to 20 kills", .digits = "3v3" },
     .{ .name = "TEAM 5V5", .note = "First team to 30 kills", .digits = "5v5" },
-    .{ .name = "SURVIVAL", .note = "Enemies never stop coming", .icon = .shield },
+    .{ .name = "SURVIVAL", .note = "Waves of robots, one life", .icon = .shield },
     .{ .name = "KING OF THE HILL", .note = "Hold the point longest", .icon = .flag },
     .{ .name = "CONTROL POINTS", .note = "Attack or defend A, B, C", .icon = .target },
 };
@@ -51,7 +52,18 @@ const parties = [_]Choice{
     .{ .name = "TEAMS OF 3", .note = "First team to 40 kills", .digits = "3" },
 };
 
-pub const Kind = enum { fight, tennis, battle };
+const sword_sizes = [_]Choice{
+    .{ .name = "DUEL", .note = "First to 3 rounds", .digits = "1v1" },
+    .{ .name = "FREE FOR ALL", .note = "Eight fighters, first to 10 kills", .icon = .crosshair },
+};
+
+const sword_kits = shared.swordroom.Arsenal.names;
+
+pub const Kind = enum { fight, tennis, battle, sword };
+
+fn mapSlot(k: Kind) usize {
+    return if (k == .sword) 4 else @backingInt(k);
+}
 
 const levels = [_][:0]const u8{ "Easy", "Normal", "Hard" };
 
@@ -101,11 +113,12 @@ fn moveMap(sel: usize, dx: i32, dy: i32, cols: usize, n: usize) usize {
 
 pub fn place(want: Kind) ?mapselect.Entry {
     const drops = mapselect.collect(.battle).len > 0;
-    const last = if (want == .battle) settings.unset_map else settings.home_maps[@backingInt(want)];
+    const last = if (want == .battle) settings.unset_map else settings.home_maps[mapSlot(want)];
     var first: ?mapselect.Entry = null;
 
     for (mapselect.collect(if (want == .battle and drops) .battle else .combat)) |e| {
         if (want == .tennis and e.map == .islands) continue;
+        if (want == .sword and !shared.swordarena.allowed(e.map)) continue;
         if (@backingInt(e.map) == last) return e;
         if (first == null) first = e;
     }
@@ -120,6 +133,7 @@ pub fn ruleName(want: Kind, team: usize) [:0]const u8 {
 
     kind = want;
 
+    if (want == .sword) return if (settings.sword_brawl) "Sword fight, eight fighters" else "Sword duel, first to 3 rounds";
     if (want == .battle) return if (squad == 1) "Vehicle fight, teams of 3" else "Vehicle fight, first to 15 kills";
 
     return rowsOf()[rowNow(team)].name;
@@ -138,6 +152,7 @@ pub fn clear() void {
     survival.on = false;
     battle.on = false;
     tennis.on = false;
+    swordmode.on = false;
     points.on = false;
     game_mod.only_weapon = null;
 }
@@ -146,13 +161,16 @@ pub fn apply() void {
     survival.on = kind == .fight and special == survival_row;
     battle.on = kind == .battle;
     tennis.on = kind == .tennis;
+    swordmode.on = kind == .sword;
+    if (swordmode.on) swordmode.choose();
     points.on = kind == .fight and (special == hill_row or special == push_row);
     points.mode = if (special == push_row) .push else .hill;
     game_mod.only_weapon = if (tennis.on) null else only;
 
     if (survival.on or battle.on) game_mod.team_mode = .ffa;
     battle.teams = squad == 1;
-    if (battle.on) game_mod.only_weapon = null;
+    if (battle.on or swordmode.on) game_mod.only_weapon = null;
+    if (swordmode.on) game_mod.team_mode = .ffa;
     if (tennis.on) game_mod.team_mode = .tdm3;
     if (points.on) game_mod.team_mode = .tdm5;
 }
@@ -176,7 +194,7 @@ fn weaponRow(r: rl.Rectangle, s: f32, key: [:0]const u8, picture: Picture, hover
     var buf: [40]u8 = undefined;
     var x = r.x + 20 * s;
 
-    frame.framed(r, 9 * s, (if (only != null) @as(f32, 2.5) else 1.5) * s, theme.fade(if (only != null) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a), theme.fade(theme.mix(kit.navy, kit.cream, if (hover) 0.1 else 0.045), a));
+    frame.framed(r, 9 * s, (if (only != null) @as(f32, 2.5) else 1.5) * s, theme.fade(if (only != null) kit.flare else theme.mix(kit.navy, kit.line, 0.95), a), theme.fade(theme.mix(kit.navy, kit.cream, if (hover) 0.1 else 0.045), a));
 
     if (only) |w| {
         if (picture(w, false)) |tex| gun(tex, r.x + 66 * s, cy, 100 * s, a);
@@ -226,7 +244,7 @@ fn weaponPage(c: frame.Chrome, keyed: bool, picture: Picture, dx: i32, dy: i32, 
         if (theme.pointer.moved and theme.pointer.over(r)) cell_sel = i;
         if (feel.click) chosen = i;
 
-        frame.framed(r, 10 * s, (if (current or at) @as(f32, 2.5) else 1.5) * s, theme.fade(if (current) kit.yellow else if (at) kit.cream else theme.mix(kit.navy, kit.line, 0.95), e.a), theme.fade(theme.mix(kit.navy, if (current) kit.yellow else kit.cream, if (lit) 0.11 else 0.05), e.a));
+        frame.framed(r, 10 * s, (if (current or at) @as(f32, 2.5) else 1.5) * s, theme.fade(if (current) kit.flare else if (at) kit.cream else theme.mix(kit.navy, kit.line, 0.95), e.a), theme.fade(theme.mix(kit.navy, if (current) kit.flare else kit.cream, if (lit) 0.11 else 0.05), e.a));
 
         if (h < 88 * s) {
             const image = @min(w * 0.46, (h - 8 * s) * 2);
@@ -320,7 +338,7 @@ fn layout(c: frame.Chrome, keyed: bool, count: usize) Layout {
     const nc: f32 = @floatFromInt(cols);
     const nr: f32 = @floatFromInt(rows);
     const w = @floor((grid.width - gap * (nc - 1)) / nc);
-    const h = @floor(@min((grid.height - gap * (nr - 1)) / nr, w * 0.7 + text_h));
+    const h = @floor(@min((grid.height - gap * (nr - 1)) / nr, w * 0.91 + text_h));
 
     return .{ .s = s, .grid = grid, .list = list, .cols = cols, .rows = rows, .card_w = w, .card_h = h, .image = h - text_h, .gap = gap };
 }
@@ -331,17 +349,17 @@ fn section(x: f32, y: f32, s: f32, name: [:0]const u8, a: f32) void {
 
 fn mapCard(e: mapselect.Entry, r: rl.Rectangle, l: Layout, on: bool, hover: bool, a: f32) void {
     const s = l.s;
-    const by = 10 * s;
-    const path = frame.chamfer(frame.box(r), @splat(by));
+    const by = 4 * s;
+    const path = frame.controlPath(r, s, on);
     const lift: f32 = if (on) 0.07 else if (hover) 0.035 else 0;
-    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.yellow, lift);
+    const face = theme.mix(theme.mix(kit.navy, kit.cream, 0.055), kit.flare, lift);
     const image: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = r.width, .height = l.image };
     const top = image.y + image.height;
     const room = r.width - 28 * s;
 
-    slant.fill(path, .solid(theme.fade(face, a)));
+    slant.fillConvex(path, .solid(theme.fade(face, a)));
     mapselect.photo(e.map, image, .{ by, by, 0, 0 }, on, a);
-    frame.outline(path, if (on) @max(2, 3 * s) else 1.5 * s, theme.fade(if (on) kit.yellow else theme.mix(kit.navy, kit.line, 0.95), a));
+    if (on) frame.outline(path, @max(2, 3 * s), theme.fade(kit.flare, a));
     frame.text(theme.bold, e.name, r.x + 14 * s, top + 23 * s, 17 * s, room, theme.fade(kit.cream, a));
     frame.text(theme.body, e.note, r.x + 14 * s, top + 46 * s, 13 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
 }
@@ -357,7 +375,7 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
     if (on) {
         frame.selected(r, s, a);
     } else {
-        slant.fill(frame.chamfer(frame.box(r), .{ 12 * s, 4 * s, 18 * s, 4 * s }), .solid(theme.fade(kit.cream, (if (hover) @as(f32, 0.07) else 0.037) * a)));
+        slant.fillConvex(frame.controlPath(r, s, false), .solid(theme.fade(if (hover) kit.raised else kit.slab, a)));
     }
 
     if (m.icon) |icon| {
@@ -368,8 +386,26 @@ fn modeRow(m: Choice, r: rl.Rectangle, s: f32, on: bool, hover: bool, a: f32) vo
         slant.italic(theme.body, m.digits, mark - theme.measure(theme.body, m.digits, size) / 2, cy, size, 0.2, ink);
     }
 
-    frame.slanted(theme.bold, m.name, text, cy - 12.5 * s, 17 * s, room, ink);
+    frame.text(theme.bold, m.name, text, cy - 12.5 * s, 17 * s, room, ink);
     frame.text(theme.body, m.note, text + 2 * s, cy + 11 * s, 13 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.45), a));
+}
+
+fn launchButton(r: rl.Rectangle, s: f32, label: [:0]const u8, mode: [:0]const u8, map_name: [:0]const u8, key: [:0]const u8, hover: bool, a: f32) void {
+    const cy = r.y + r.height / 2;
+    const x = r.x + 66 * s;
+    const kx = r.x + r.width - 20 * s - if (key.len > 0) frame.keyWidth(key, s) else 0;
+    const room = kx - x - 12 * s;
+    const ink = theme.fade(kit.dusk, a);
+    const k = @min(s, r.height / 68);
+    var line: [112]u8 = undefined;
+    const detail = std.fmt.bufPrintSentinel(&line, "{s}  /  {s}", .{ mode, map_name }, 0) catch map_name;
+
+    frame.controlFace(r, s, true, hover, a);
+    theme.iconWeighted(.play, r.x + 34 * s, cy, @round(32 * s), 3.2 * s, ink);
+    frame.text(theme.heavy, label, x, cy - 10 * k, 19 * k, room, ink);
+    frame.text(theme.bold, detail, x, cy + 13 * k, 13 * k, room, ink);
+
+    if (key.len > 0) _ = frame.keyChip(kx, cy, s, key, kit.dusk, a);
 }
 
 fn shoot() void {
@@ -397,6 +433,7 @@ pub fn env() void {
 
     if (std.c.getenv("DF_SURVIVAL") != null) special = survival_row;
     if (std.c.getenv("DF_BATTLE") != null) kind = .battle;
+    if (std.c.getenv("DF_SWORD") != null) kind = .sword;
     if (std.c.getenv("DF_BATTLETEAMS") != null) squad = 1;
 
     if (std.c.getenv("DF_POINTS")) |name| special = if (std.mem.eql(u8, std.mem.sliceTo(name, 0), "push")) push_row else hill_row;
@@ -407,6 +444,7 @@ pub fn env() void {
     }
 
     tennis.auto = std.c.getenv("DF_TENNISAUTO") != null;
+    swordmode.env();
     if (std.c.getenv("DF_TENNISFP") != null) @import("settings.zig").badminton_third = false;
     battle.auto = std.c.getenv("DF_BATTLEAUTO") != null;
     points.auto = std.c.getenv("DF_POINTSAUTO") != null;
@@ -421,6 +459,7 @@ fn header(c: frame.Chrome) bool {
         .fight => frame.heading(c, c.titleX(), "PLAY OFFLINE", "Against bots", 600 * c.s, e),
         .battle => frame.heading(c, c.titleX(), "BATTLE", if (squad == 1) "Pick a vehicle, first team to 40 kills" else "Pick a vehicle, first to 15 kills", 600 * c.s, e),
         .tennis => frame.heading(c, c.titleX(), "GRENADE BADMINTON", "Keep it off your floor, first to 7", 600 * c.s, e),
+        .sword => frame.heading(c, c.titleX(), "SWORD MODE", if (settings.sword_brawl) "Everyone alone, first to 10 kills" else "One against one, first to 3 rounds", 600 * c.s, e),
     }
 
     return clicked;
@@ -431,6 +470,7 @@ fn rowsOf() []const Choice {
         .fight => &modes,
         .tennis => &sizes,
         .battle => &parties,
+        .sword => &sword_sizes,
     };
 }
 
@@ -442,6 +482,7 @@ fn rowNow(team: usize) usize {
     return switch (kind) {
         .tennis => @intFromBool(!tennis.duel),
         .battle => squad,
+        .sword => @intFromBool(settings.sword_brawl),
         .fight => combatRow(team),
     };
 }
@@ -449,6 +490,12 @@ fn rowNow(team: usize) usize {
 fn pickRow(row: usize, team: *usize) void {
     if (kind == .tennis) {
         tennis.duel = row == 0;
+
+        return;
+    }
+
+    if (kind == .sword) {
+        settings.sword_brawl = row == 1;
 
         return;
     }
@@ -480,8 +527,22 @@ pub fn roomTeams() bool {
     return switch (kind) {
         .battle => squad == 1,
         .tennis => !tennis.duel,
+        .sword => settings.sword_brawl,
         .fight => unreachable,
     };
+}
+
+fn arenas(out: *[16]mapselect.Entry) []const mapselect.Entry {
+    var n: usize = 0;
+
+    for (mapselect.collect(.combat)) |e| {
+        if (n == out.len or !shared.swordarena.allowed(e.map)) continue;
+
+        out[n] = e;
+        n += 1;
+    }
+
+    return out[0..n];
 }
 
 pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, online: bool) ?Map {
@@ -493,10 +554,13 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
     drop_n = @min(drops.len, drop_buf.len);
     @memcpy(drop_buf[0..drop_n], drops[0..drop_n]);
 
-    const all = mapselect.collect(.combat);
+    var fields: [16]mapselect.Entry = undefined;
+    const all = if (kind == .sword) arenas(&fields) else mapselect.collect(.combat);
     var entries = placesNow(all);
     var cool: f32 = 0;
     var sky = @import("environmentpicker.zig").Picker.init();
+
+    var lit: ?Map = null;
 
     if (entries.len == 0) return null;
 
@@ -599,8 +663,13 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
 
         frame.openPage(c, 1);
 
+        if (kind == .sword and lit != entries[map_sel].map) {
+            lit = entries[map_sel].map;
+            sky.choice = shared.swordarena.light(entries[map_sel].map);
+        }
+
         if (header(c)) back = true;
-        sky.draw(c);
+        sky.drawFor(c, entries[map_sel].map);
 
         const lead = theme.reveal(1).a;
 
@@ -658,7 +727,8 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
         };
 
         const armed = kind == .fight;
-        const gun_y = if (armed) level_y + tab_h + 50 * s else level_y;
+        const bladed = kind == .sword;
+        const gun_y = if (bladed and online) level_y else if (armed or bladed) level_y + tab_h + 50 * s else level_y;
         const gun_h = if (armed) 58 * s else tab_h;
         const gun_in = theme.reveal(3.5);
         const gun_r = gun_in.move(.{ .x = l.list.x, .y = gun_y, .width = l.list.width, .height = gun_h });
@@ -675,7 +745,27 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
             }
         }
 
-        const play_h = 54 * s;
+        if (bladed) {
+            if (settings.sword_kit >= sword_kits.len) settings.sword_kit = 0;
+            section(l.list.x, gun_y, s, "WEAPON", gun_in.a);
+            const arrow = @min(56 * s, gun_r.width * 0.16);
+            const width = gun_r.width - 2 * (arrow + tab_gap);
+            var delta: i32 = @intFromBool(guns);
+            for ([_][:0]const u8{ "<", sword_kits[settings.sword_kit], ">" }, 0..) |name, i| {
+                const x = switch (i) {
+                    0 => gun_r.x,
+                    1 => gun_r.x + arrow + tab_gap,
+                    else => gun_r.x + gun_r.width - arrow,
+                };
+                const r = rl.Rectangle{ .x = x, .y = gun_r.y, .width = if (i == 1) width else arrow, .height = tab_h };
+                const feel = theme.touched(theme.tag("match-kit", i), kit.hit(r), kit.hovering(r));
+                if (feel.click) delta = if (i == 0) -1 else 1;
+                frame.tab(r, s, name, .{ .on = i == 1, .hover = feel.lit > 0.15 }, gun_in.a);
+            }
+            settings.sword_kit = @intCast(@mod(@as(i32, settings.sword_kit) + delta, @as(i32, sword_kits.len)));
+        }
+
+        const play_h = std.math.clamp(l.list.y + l.list.height - gun_y - gun_h - 20 * s, 54 * s, 74 * s);
         const grid_end = l.grid.y + l.card_h * @as(f32, @floatFromInt(l.rows)) + l.gap * @as(f32, @floatFromInt(l.rows - 1));
         const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(gun_y + gun_h + 20 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
         const play_in = theme.reveal(4);
@@ -684,7 +774,8 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
 
         if (play_feel.click) choose = true;
 
-        frame.slim(play_r, s, if (online) "CREATE ROOM" else "PLAY", .{ .primary = true, .icon = .play, .key = if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", .hover = play_feel.lit > 0.15, .list = true }, play_in.a);
+        const selected_mode = rows[@min(rowNow(team.*), rows.len - 1)].name;
+        launchButton(play_r, s, if (online) "CREATE ROOM" else "PLAY", selected_mode, entries[map_sel].name, if (v.keyed()) (if (theme.pad_live) "A" else "Enter") else "", play_feel.lit > 0.15, play_in.a);
 
         if (v.keyed()) {
             var keys = [_]theme.Hint{
@@ -695,6 +786,8 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
                 .{ .key = if (theme.pad_live) "A" else "Enter", .label = "Play" },
                 .{ .key = if (theme.pad_live) "B" else "Esc", .label = "Back" },
             };
+
+            if (bladed) keys[0] = .{ .key = if (theme.pad_live) "X" else "G", .label = "Weapon" };
 
             if (online) {
                 keys[3] = .{ .key = keys[4].key, .label = "Create room" };
@@ -709,11 +802,12 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
         if (back) return null;
 
         if (choose) {
-            sky.accept();
+            if (kind == .sword) sky.lend() else sky.accept();
+
             rl.DisableCursor();
 
             if (kind != .battle) {
-                settings.home_maps[@backingInt(kind)] = @backingInt(entries[map_sel].map);
+                settings.home_maps[mapSlot(kind)] = @backingInt(entries[map_sel].map);
                 settings.save();
             }
 

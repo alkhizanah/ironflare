@@ -1,6 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
+const assets = @import("assets.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
 const mesh = @import("mesh.zig");
@@ -230,7 +231,7 @@ const boards_each = 3;
 const aim_back = 22;
 
 fn signed(bend: bends.Bend) bool {
-    return bend.posted() and @intFromEnum(bend.grade) >= @intFromEnum(bends.Grade.sharp);
+    return bend.posted() and @backingInt(bend.grade) >= @backingInt(bends.Grade.sharp);
 }
 
 pub fn posted(c: *const bends.Course, i: usize, side: f32) bool {
@@ -336,7 +337,7 @@ fn board(b: *Builder, route: *const Route, i: usize, right: bool) void {
     const tilt: f32 = if (dusk) 0.3 else if (shared.maps.forest_race.night) 0.2 else 0.45;
     const light = front.scale(tilt).add(vec(0, 1, 0)).normalize();
 
-    b.style = .{ .color = .{ 26, 28, 32 }, .layer = 15 };
+    b.style = .{ .color = if (assets.mobile) .{ 26, 28, 32 } else .{ 15, 16, 18 }, .layer = if (assets.mobile) 15 else 11 };
     panel(b, .{ point(at, across, -board_half, low), point(at, across, board_half, low), point(at, across, board_half, high), point(at, across, -board_half, high) }, light, front);
     b.style = .{ .color = .{ 92, 94, 92 }, .layer = 15 };
     b.quad(point(at, across, board_half, low), point(at, across, -board_half, low), point(at, across, -board_half, high), point(at, across, board_half, high), front.neg());

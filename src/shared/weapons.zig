@@ -233,6 +233,14 @@ const raw_specs = [_]Spec{
 
 pub const count = specs.len;
 
+pub const longest = blk: {
+    var far: f32 = 0;
+
+    for (specs) |s| far = @max(far, s.range);
+
+    break :blk far;
+};
+
 const first_scifi = indexOf("Prism");
 
 pub fn scifi(gun: usize) bool {

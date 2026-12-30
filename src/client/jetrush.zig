@@ -48,7 +48,10 @@ pub fn passing(eye: Vec3, vel: Vec3, rush: f32, ground: f32, place: Place) void 
     const mist = terrain.smooth(place.low, place.low + place.size * 4, clearance);
     const mist_slots = mist * @as(f32, @floatFromInt(wisp_count));
     const wisps: u32 = @intFromFloat(mist_slots);
-    const count = pass_count - wisps;
+    const flecks: u32 = if (assets.mobile or speed < 60) 0 else @intFromFloat(18 * (1 - terrain.smooth(75, 150, clearance)));
+    const count = pass_count - wisps - flecks;
+
+    if (flecks > 0) skimming(eye, vel, clearance, strength, flecks);
     const dir = vel.scale(1 / speed);
     const half = dir.scale(std.math.lerp(1.0, 5.6, math.clamp01(speed / 570)));
     const skim = 1 - terrain.smooth(60, 230, clearance);
@@ -65,11 +68,11 @@ pub fn passing(eye: Vec3, vel: Vec3, rush: f32, ground: f32, place: Place) void 
 
         if (at.y < ground + place.low or d > room * 0.48) continue;
 
-        const size = place.size * (0.7 + 0.65 * part(seed + 7));
+        const size = place.size * (if (assets.mobile) 0.7 + 0.65 * part(seed + 7) else 1.4 + 1.1 * part(seed + 7));
         const clear = math.clamp01((d * 0.96 - rel.dot(dir)) / @max(1, d * 0.12));
         const fade = math.clamp01((room * 0.48 - d) / (room * 0.15)) * math.clamp01((d - size) / (size * 2));
         const fill = math.clamp01((mist_slots - @as(f32, @floatFromInt(n))) / 2);
-        const alpha = 0.26 * strength * mist * clear * fade * fill;
+        const alpha = (if (assets.mobile) @as(f32, 0.26) else 0.15) * strength * mist * clear * fade * fill;
         const turn = part(seed + 11) * std.math.tau;
 
         fx.put(at, size, .{}, turn, .{ 1, 1, 1, alpha }, @fromBackingInt(@as(u8, @intCast(n % 4))), 0, 0.35, 0);
@@ -91,7 +94,34 @@ fn lines(eye: Vec3, dir: Vec3, half: Vec3, strength: f32, skim: f32, ground: f32
         const low = 1 - terrain.smooth(5, 32, rel.y);
         const fade = edge * away * std.math.lerp(1, 0.4 + 0.6 * low, skim);
 
-        fx.put(at, @max(0.018, d * 0.00175), half.scale(0.67 + 0.5 * part(seed + 13)), 0, .{ 1, 1, 1, 0.51 * strength * fade }, .streak, 0, 0, 0);
+        fx.put(at, @max(0.022, d * 0.0026), half.scale(0.67 + 0.5 * part(seed + 13)), 0, .{ 1, 1, 1, 0.74 * strength * fade }, .streak, 0, 0, 0);
+    }
+}
+
+fn skimming(eye: Vec3, vel: Vec3, high: f32, strength: f32, fleck_count: u32) void {
+    const speed = vel.length();
+    const near = 1 - terrain.smooth(35, 150, high);
+
+    if (speed < 60 or near * strength <= 0.02) return;
+
+    const dir = vec(vel.x, 0, vel.z).normalize();
+    const mid = eye.add(dir.scale(75));
+    const room: f32 = 230;
+    const c = worldfx.inAir(worldfx.dustColor());
+    const long = std.math.clamp(speed * 0.018, 1.5, 9);
+
+    for (0..fleck_count) |n| {
+        const seed: u32 = @intCast(n * 23 + 4001);
+        const rel = around(vec(mid.x, 0, mid.z), seed, room);
+        const x = mid.x + rel.x;
+        const z = mid.z + rel.z;
+        const surface = floorAt(vec(x, 0, z));
+        const wet = surface.wet;
+        const at = vec(x, surface.level + 0.6 + 3.5 * part(seed + 9), z);
+        const edge = math.clamp01((room * 0.5 - @max(@abs(rel.x), @abs(rel.z))) / 24);
+        const tint: [3]f32 = if (wet) .{ 0.95, 0.98, 1 } else .{ c[0] / 255, c[1] / 255, c[2] / 255 };
+
+        fx.put(at, 0.07 + 0.0019 * at.sub(eye).length(), dir.scale(long * (0.6 + 0.8 * part(seed + 5))), 0, .{ tint[0], tint[1], tint[2], 0.72 * near * strength * edge }, .streak, 0, 0, 0);
     }
 }
 
@@ -120,7 +150,7 @@ pub fn kickUp(moved: *f32, pos: Vec3, vel: Vec3, side: Vec3, floor: f32, wet: bo
             const at = vec(back.x, floor + (if (wet) 0.3 else 1.1 + 0.8 * r) * size, back.z).add(side.scale(way * span * (0.22 + 0.3 * r)));
             const rise = if (wet) 7 + 7 * r else 5 + 5 * r;
 
-            fx.puff(.{ .at = at, .vel = side.scale(way * (6 + 8 * r) * size).add(vec(vel.x * 0.72, rise * size, vel.z * 0.72)), .drag = 1.1, .lift = if (wet) -12 * size else 0.6, .life = if (wet) 0.8 + 0.5 * r else 1.3 + 0.8 * r, .from = (if (wet) @as(f32, 1) else 1.5) * size, .to = (if (wet) 3 + 1.8 * r else 5 + 3 * r) * size, .tint = tint, .late = tint, .alpha = strength * (if (wet) @as(f32, 0.5) else 0.55), .shade = 0.5, .cell = @fromBackingInt(@as(u8, @intCast(roll % 4))), .turn = r * std.math.tau });
+            fx.puff(.{ .at = at, .vel = side.scale(way * (6 + 8 * r) * size).add(vec(vel.x * 0.72, rise * size, vel.z * 0.72)), .drag = 1.1, .lift = if (wet) -12 * size else 0.6, .life = if (wet) 0.8 + 0.5 * r else 1.3 + 0.8 * r, .from = (if (wet) @as(f32, 1.5) else 1.8) * size, .to = (if (wet) 6 + 3 * r else 7 + 4 * r) * size, .tint = tint, .late = tint, .alpha = strength * (if (wet) @as(f32, 0.56) else 0.34), .shade = if (wet) 0 else 0.5, .cell = if (wet) .splash else @fromBackingInt(@as(u8, @intCast(roll % 4))), .turn = if (wet) 1.4 * (r - 0.5) else r * std.math.tau });
         }
     }
 }
@@ -181,5 +211,10 @@ pub fn draw(eye: Vec3, alpha: f32) void {
 
     const a = air.current() orelse return;
 
-    if (!a.grounded) passing(eye, a.vel, (a.speed / air.topOf(a) - 0.45) * 1.1 + 0.3 * a.burn, floorAt(eye).level, .{});
+    if (a.grounded) return;
+
+    const floor = floorAt(eye).level;
+    const quick = a.speed / air.topOf(a);
+
+    passing(eye, a.vel, (quick - 0.3) * 1.2 + 0.35 * a.burn, floor, .{});
 }

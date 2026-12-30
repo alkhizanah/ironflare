@@ -58,6 +58,12 @@ const mounts = [vehicle.count]Mount{
     .{ .y = 1.05, .z = -0.6, .x = 0.3 },
     .{ .y = 0.92, .z = -0.62, .x = 0.31 },
     .{ .y = 0.85, .z = -0.62, .x = 0.33 },
+    .{ .y = 1.355, .z = -0.28 },
+    .{ .y = 1.02, .z = 0.1 },
+    .{ .y = 1.13, .z = -0.25 },
+    .{ .y = 1.615, .z = -0.2 },
+    .{ .y = 2.05, .z = -0.26, .x = -0.24 },
+    .{ .y = 1.665, .z = -0.2 },
 };
 
 const seat_lift: f32 = 0.055;
@@ -180,10 +186,9 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 
     _ = rules.fire(&racks[i]);
     rules.aim(&racks[i], way);
-    const size: f32 = if (v.twoWheeled()) 0.42 else 0.55;
 
-    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (owner == you) 0.22 else size);
-    arms.shots[k].size = size;
+    arms.loose(k, if (v.twoWheeled()) .bike else .car, root.add(way.scale(long)), root.sub(way.scale(0.48)), way, speed, owner == you);
+    arms.shots[k].size = if (v.twoWheeled()) 0.42 else 0.55;
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = owner == you, .at = root });
 
@@ -216,10 +221,9 @@ pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
 
     _ = rules.shoot(&racks[i]);
     rules.aim(&racks[i], way);
-    arms.loose(k, root.sub(way.scale(0.48)), way.neg(), speed, if (own) 0.3 else 0.6);
+    arms.loose(k, .shell, mouth, root.sub(way.scale(0.48)), way, speed, own);
     arms.shots[k].size = 0.45;
     arms.shots[k].rocket = true;
-    fx.puff(.{ .at = mouth, .vel = speed.add(way.scale(5)), .life = 0.09, .from = 0.9, .to = 2.1, .tint = .{ 1, 0.88, 0.6 }, .late = .{ 1, 0.5, 0.18 }, .shade = 0, .cell = .glow });
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = own, .at = root });
 

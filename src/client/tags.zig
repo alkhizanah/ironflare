@@ -95,6 +95,12 @@ fn spotOf(g: *const Game, b: game_mod.Bot) Spot {
         }
     }
 
+    if (shared.robots.kindOf(b.look)) |kind| {
+        const top = shared.robots.of(kind).top.y;
+
+        return .{ .anchor = pos.add(.{ .y = top + 0.5 }), .head = pos.add(.{ .y = top }), .body = pos.add(.{ .y = shared.robots.of(kind).torso.y }) };
+    }
+
     return .{ .anchor = pos.add(.{ .y = 2.12 }), .head = pos.add(.{ .y = 1.68 }), .body = pos.add(.{ .y = 1.1 }) };
 }
 
@@ -310,7 +316,7 @@ fn stack(g: *const Game, marks: []Mark, dt: f32) void {
 }
 
 fn label(b: game_mod.Bot, slot: usize, buf: *[24]u8) [:0]const u8 {
-    const named = if (net.active or battle.active() or game_mod.team_mode.active()) net.slotName(slot) else "";
+    const named = if (net.active or net.local or battle.active() or game_mod.team_mode.active()) net.slotName(slot) else "";
     const raw = if (named.len > 0) named else soldier.nameOf(b, slot);
     const len = @min(raw.len, buf.len - 1);
 
@@ -395,7 +401,7 @@ fn paint(b: game_mod.Bot, slot: usize, r: rl.Rectangle, t: Tag, blocked: ?touch.
     const middle = r.y + cap / 2;
 
     theme.write(theme.heavy, name, left + line, middle + line, size, shade);
-    theme.write(theme.heavy, name, left, middle, size, theme.fade(kit.cream, a));
+    theme.write(theme.heavy, name, left, middle, size, theme.fade(if (b.charging and !friend) hostile else kit.cream, a));
 
     const track: rl.Rectangle = .{ .x = left + line, .y = r.y + side - bar_h - line, .width = column - line * 2, .height = bar_h };
     const frac = std.math.clamp(b.hp / @max(1, b.max_hp), 0, 1);

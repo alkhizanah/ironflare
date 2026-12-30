@@ -9,8 +9,6 @@ pub const Preset = enum { low, medium, high, custom };
 const tuning_level: u8 = 3;
 const max_map_detail: u8 = map_detail_names.len - 1;
 const initial_map_detail: u8 = if (assets.mobile) 0 else max_map_detail;
-var default_map_detail = initial_map_detail;
-var loaded_map_detail = false;
 
 pub var environment: u8 = 0;
 pub var master: f32 = 1;
@@ -20,7 +18,8 @@ pub var ui: f32 = 0.8;
 pub var mouse_sens: f32 = 1;
 pub var ads_sens: f32 = 0.95;
 pub var invert_y = false;
-pub var mouse_jet = false;
+pub var mouse_jet = true;
+pub var expert_jet = false;
 pub var fov: f32 = 80;
 pub var tuning: u8 = tuning_level;
 pub var crosshair_style: u8 = 0;
@@ -44,13 +43,16 @@ pub var progressive_aim = true;
 pub var vibration = true;
 pub var vibration_strength: f32 = 1;
 pub var head_bob = false;
+pub var missile_cam = true;
 pub var third_person = false;
 pub var badminton_third = true;
+pub var sword_first = false;
 pub var jetpack_third = true;
 
 pub var preset: Preset = .high;
 pub var effects: u8 = if (assets.mobile) 0 else 1;
 pub var soft_shadows = !assets.mobile;
+pub var surface_detail = true;
 pub var msaa = true;
 pub var render_scale: f32 = 1;
 pub var map_detail: u8 = initial_map_detail;
@@ -84,6 +86,7 @@ pub var known_name: [16]u8 = @splat(0);
 pub var known_level: u16 = 0;
 pub var offline_podiums: u16 = 0;
 pub var equipped_skins: u16 = 0;
+pub var car_skin: u8 = 0;
 
 pub fn offlineLevelPoints() u32 {
     return @as(u32, offline_podiums) * shared.economy.offline_top_three;
@@ -94,7 +97,9 @@ pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub var home_mode: u8 = 0;
 pub const unset_map = 255;
-pub var home_maps: [4]u8 = @splat(unset_map);
+pub var home_maps: [5]u8 = @splat(unset_map);
+pub var sword_kit: u8 = 0;
+pub var sword_brawl = false;
 pub const portrait_count = 25;
 
 pub fn outfit() u16 {
@@ -150,12 +155,6 @@ pub fn applyPreset(p: Preset) void {
     }
 }
 
-// Desktop GPU timing is available after window creation, once settings have loaded.
-pub fn setMapDetailDefault(weak_gpu: bool) void {
-    default_map_detail = if (assets.mobile or weak_gpu) 0 else max_map_detail;
-    if (!loaded_map_detail) map_detail = default_map_detail;
-}
-
 pub fn level(name: []const u8) u32 {
     return if (std.ascii.eqlIgnoreCase(std.mem.sliceTo(&known_name, 0), name)) @max(known_level, 1) else 1;
 }
@@ -176,7 +175,8 @@ pub fn reset() void {
     mouse_sens = 1;
     ads_sens = 0.95;
     invert_y = false;
-    mouse_jet = false;
+    mouse_jet = true;
+    expert_jet = false;
     fov = 80;
     tuning = tuning_level;
     crosshair_style = 0;
@@ -199,11 +199,14 @@ pub fn reset() void {
     vibration = true;
     vibration_strength = 1;
     head_bob = false;
+    missile_cam = true;
     third_person = false;
     badminton_third = true;
+    sword_first = false;
     jetpack_third = true;
     msaa = true;
-    map_detail = default_map_detail;
+    surface_detail = true;
+    map_detail = initial_map_detail;
     vsync = true;
     fullscreen = false;
     touch_size = 1;
@@ -277,7 +280,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [76 + character_count]Field {
+fn fields() [84 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -287,6 +290,7 @@ fn fields() [76 + character_count]Field {
         .{ .name = "ads_sens", .ptr = .{ .f = &ads_sens } },
         .{ .name = "invert_y", .ptr = .{ .b = &invert_y } },
         .{ .name = "mouse_jet", .ptr = .{ .b = &mouse_jet } },
+        .{ .name = "expert_jet", .ptr = .{ .b = &expert_jet } },
         .{ .name = "fov", .ptr = .{ .f = &fov } },
         .{ .name = "crosshair_style", .ptr = .{ .u = &crosshair_style } },
         .{ .name = "crosshair_color", .ptr = .{ .u = &crosshair_color } },
@@ -307,12 +311,14 @@ fn fields() [76 + character_count]Field {
         .{ .name = "vibration", .ptr = .{ .b = &vibration } },
         .{ .name = "vibration_strength", .ptr = .{ .f = &vibration_strength } },
         .{ .name = "head_bob", .ptr = .{ .b = &head_bob } },
+        .{ .name = "missile_cam", .ptr = .{ .b = &missile_cam } },
         .{ .name = "third_person", .ptr = .{ .b = &third_person } },
         .{ .name = "badminton_third", .ptr = .{ .b = &badminton_third } },
         .{ .name = "jetpack_third", .ptr = .{ .b = &jetpack_third } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
         .{ .name = "soft_shadows", .ptr = .{ .b = &soft_shadows } },
         .{ .name = "msaa", .ptr = .{ .b = &msaa } },
+        .{ .name = "surface_detail", .ptr = .{ .b = &surface_detail } },
         .{ .name = "render_scale", .ptr = .{ .f = &render_scale } },
         .{ .name = "view_dist", .ptr = .{ .f = &view_dist } },
         .{ .name = "vsync", .ptr = .{ .b = &vsync } },
@@ -347,6 +353,7 @@ fn fields() [76 + character_count]Field {
         .{ .name = "known_level", .ptr = .{ .w = &known_level } },
         .{ .name = "offline_podiums", .ptr = .{ .w = &offline_podiums } },
         .{ .name = "equipped_skins", .ptr = .{ .w = &equipped_skins } },
+        .{ .name = "car_skin", .ptr = .{ .u = &car_skin } },
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
         .{ .name = "character", .ptr = .{ .u = &character } },
         .{ .name = "portrait", .ptr = .{ .u = &portrait } },
@@ -355,6 +362,10 @@ fn fields() [76 + character_count]Field {
         .{ .name = "home_map_badminton", .ptr = .{ .u = &home_maps[1] } },
         .{ .name = "home_map_race", .ptr = .{ .u = &home_maps[2] } },
         .{ .name = "home_map_drone", .ptr = .{ .u = &home_maps[3] } },
+        .{ .name = "home_map_sword", .ptr = .{ .u = &home_maps[4] } },
+        .{ .name = "sword_first", .ptr = .{ .b = &sword_first } },
+        .{ .name = "sword_kit", .ptr = .{ .u = &sword_kit } },
+        .{ .name = "sword_brawl", .ptr = .{ .b = &sword_brawl } },
         .{ .name = "colors_mint_cyclist", .ptr = .{ .w = &colors[0] } },
         .{ .name = "colors_olive_sentinel", .ptr = .{ .w = &colors[1] } },
         .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[2] } },
@@ -374,7 +385,7 @@ pub fn load() void {
     }
     reset();
     environment = 0;
-    loaded_map_detail = false;
+    car_skin = 0;
 
     const path = readPath() orelse return;
 
@@ -410,7 +421,6 @@ pub fn load() void {
                 error.Overflow => if (val[0] == '-') std.math.minInt(i64) else std.math.maxInt(i64),
             };
             map_detail = @intCast(std.math.clamp(detail, 0, max_map_detail));
-            loaded_map_detail = true;
             continue;
         }
 

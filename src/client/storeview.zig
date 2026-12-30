@@ -12,6 +12,7 @@ const mesh = @import("mesh.zig");
 const rlgl = @import("rlgl");
 const gunart = @import("gunart.zig");
 const kit = @import("kit.zig");
+const skinpicker = @import("skinpicker.zig");
 
 const economy = shared.economy;
 const Vec3 = shared.math.Vec3;
@@ -22,8 +23,13 @@ var selected: usize = 0;
 var confirm = false;
 var shader: ?rl.Shader = null;
 
-pub fn open() void {
+var cars = false;
+var ride: usize = 0;
+
+pub fn open(kind: usize) void {
     confirm = false;
+    ride = if (skinpicker.eligible(kind)) kind else 0;
+    cars = if (std.c.getenv("DF_STORE")) |page| std.mem.eql(u8, std.mem.span(page), "cars") else false;
     profile.fetch();
 }
 
@@ -72,7 +78,7 @@ fn paintPreview(r: rl.Rectangle, finish: economy.Skin) void {
     rl.EndMode3D();
 }
 
-pub fn draw(delta: i32, accept: bool, back: bool) Action {
+pub fn draw(dx: i32, dy: i32, accept: bool, back: bool) Action {
     const c = frame.chrome();
     const s = c.s;
     const a = theme.reveal(0).a;
@@ -104,18 +110,49 @@ pub fn draw(delta: i32, accept: bool, back: bool) Action {
         "Balance unavailable"
     else
         "Log in to view balance";
-    theme.writeInkRight(theme.bold, balance, right, c.middle(), 23 * s, theme.fade(if (online) amber else kit.muted, a));
     settingsart.sectionLine(x, right, c.card.y + 91 * s, s, a);
     const tab: rl.Rectangle = .{ .x = x, .y = top, .width = rail_w, .height = lh };
-    settingsart.tab(tab, s, "Gun Skins", .{ .icon = .blaster, .on = true }, a);
+    var paints = tab;
+    paints.y += lh + 8 * s;
+    const pad = @import("pads.zig").find();
+    const swap = if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else false;
+    const was_cars = cars;
+    if (swap or rl.IsKeyPressed(rl.KEY_Q) or rl.IsKeyPressed(rl.KEY_E) or rl.IsKeyPressed(rl.KEY_TAB)) cars = !cars;
+    if (theme.press(theme.tag("store-tab", 0), tab)) cars = false;
+    if (theme.press(theme.tag("store-tab", 1), paints)) cars = true;
+    if (cars != was_cars) confirm = false;
+    if (cars) {
+        theme.writeInkRight(theme.bold, "Included", right, c.middle(), 23 * s, theme.fade(kit.mint, a));
+    } else {
+        theme.writeInkRight(theme.bold, balance, right, c.middle(), 23 * s, theme.fade(if (online) amber else kit.muted, a));
+    }
+    settingsart.tab(tab, s, "Gun Skins", .{ .icon = .blaster, .on = !cars, .hover = kit.hovering(tab) }, a);
+    settingsart.tab(paints, s, "Car Skins", .{ .icon = .car, .on = cars, .hover = kit.hovering(paints) }, a);
+    if (theme.view().keyed()) {
+        const mid = x + rail_w / 2;
+        const first = paints.y + lh + 30 * s;
+        const hint = theme.fade(kit.muted, a);
+        frame.centred(theme.body, if (theme.pad_live) "LB / RB   Category" else "Q / E   Category", mid, first, 15 * s, rail_w, hint);
+        if (cars) {
+            frame.centred(theme.body, "Up / Down   Skin", mid, first + 34 * s, 15 * s, rail_w, hint);
+            frame.centred(theme.body, "Left / Right   Car", mid, first + 68 * s, 15 * s, rail_w, hint);
+        }
+    }
 
+    var row: rl.Rectangle = .{ .x = tab.x + tab.width + gap, .y = top, .width = list_w, .height = lh };
+    if (cars) {
+        const left = row.x + row.width + gap;
+        skinpicker.shop(row, .{ .x = left, .y = top, .width = right - left, .height = bottom - top }, &ride, dx, dy, s, a);
+        return .none;
+    }
+
+    const delta = if (dy != 0) dy else dx;
     if (delta != 0) {
         const n: i32 = @intCast(economy.skins.len);
         selected = @intCast(@mod(@as(i32, @intCast(selected)) + delta, n));
         confirm = false;
     }
 
-    var row: rl.Rectangle = .{ .x = tab.x + tab.width + gap, .y = top, .width = list_w, .height = lh };
     for (economy.skins, 0..) |entry, id| {
         const feel = theme.touched(theme.tag("store-skin", id), row, false);
         if (feel.click and selected != id) {

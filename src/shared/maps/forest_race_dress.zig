@@ -3,6 +3,8 @@ const api = @import("api.zig");
 const woodland = @import("woodland.zig");
 const forest = @import("forest_kit.zig").kit;
 
+pub const rootY = woodland.rootY;
+
 pub const Prop = enum { fir, scotch, stand, wall, scrub };
 
 pub const props = [_]api.Info{
@@ -108,7 +110,7 @@ const feet = [_][2]f32{
     .{ -4.7, 0.5 },  .{ -1.6, -0.6 }, .{ 1.9, 0.1 }, .{ 4.1, -5.25 }, .{ 7.9, 0.1 },
 };
 
-fn footing(root: f32, x: f32, z: f32, yaw: f32, size: f32) f32 {
+pub fn footing(root: f32, x: f32, z: f32, yaw: f32, size: f32) f32 {
     const c = @cos(yaw) * size;
     const s = @sin(yaw) * size;
     var drop: f32 = 0;

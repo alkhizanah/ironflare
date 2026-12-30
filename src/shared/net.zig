@@ -3,6 +3,7 @@ const math = @import("math.zig");
 const team = @import("team.zig");
 const points = @import("points.zig");
 const court = @import("badminton_match.zig");
+const swordnet = @import("swordnet.zig");
 
 const Vec3 = math.Vec3;
 
@@ -556,6 +557,7 @@ pub const Input = struct {
     colors: u16 = 0,
 
     badminton: ?court.Press = null,
+    sword: ?swordnet.Keys = null,
 
     pub fn write(in: Input, w: *Writer) void {
         w.u32v(in.time);
@@ -584,6 +586,10 @@ pub const Input = struct {
         if (in.badminton) |p| {
             w.u8v(court.tag);
             p.write(w);
+        }
+        if (in.sword) |k| {
+            w.u8v(swordnet.tag);
+            k.write(w);
         }
     }
 
@@ -614,6 +620,10 @@ pub const Input = struct {
         if (r.ok and r.at < r.data.len and r.data[r.at] == court.tag) {
             r.at += 1;
             in.badminton = court.Press.read(r);
+        }
+        if (r.ok and r.at < r.data.len and r.data[r.at] == swordnet.tag) {
+            r.at += 1;
+            in.sword = swordnet.Keys.read(r);
         }
 
         return in;
@@ -725,6 +735,7 @@ pub const Snapshot = struct {
     event_count: u8 = 0,
     flight_velocity: bool = false,
     badminton: ?court.Update = null,
+    sword: ?swordnet.Update = null,
 
     pub fn write(s: Snapshot, w: *Writer) void {
         w.u32v(s.time);
@@ -775,6 +786,10 @@ pub const Snapshot = struct {
             w.u8v(court.tag);
             update.write(w);
         }
+        if (s.sword) |*update| {
+            w.u8v(swordnet.tag);
+            update.write(w);
+        }
     }
 
     pub fn read(r: *Reader) Snapshot {
@@ -813,6 +828,10 @@ pub const Snapshot = struct {
         if (r.ok and r.at < r.data.len and r.data[r.at] == court.tag) {
             r.at += 1;
             s.badminton = court.Update.read(r);
+        }
+        if (r.ok and r.at < r.data.len and r.data[r.at] == swordnet.tag) {
+            r.at += 1;
+            s.sword = swordnet.Update.read(r);
         }
 
         return s;

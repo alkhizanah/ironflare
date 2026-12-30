@@ -4,7 +4,7 @@ const land = @import("battle_volcano_land.zig");
 const look = @import("battle_volcano_look.zig");
 const maps = @import("battle_maps.zig");
 const places_map = @import("battle_volcano_places.zig");
-const roads_map = @import("battle_volcano_roads.zig");
+pub const roads_map = @import("battle_volcano_roads.zig");
 pub const lava = @import("battle_volcano_lava.zig");
 
 const tr = api.terrain;
@@ -60,15 +60,18 @@ pub const battle: maps.Map = .{
     .look = .{
         .like = .islands,
         .ground = .{
-            .look = .{ 1.0 / 11.0, 1.0 / 3.2, 0.09, 0.12 },
+            .look = .{ 1.0 / 11.0, 1.0 / 2.1, 0.09, 0.12 },
             .normal = .{ 1, 1, 0, 0.45 },
             .pave = .{ 0.085, 0.125, 0, 0 },
             .grass_contrast = 0.8,
         },
         .noon = .{ .sun = 1.42, .sky = 1.5, .ground = 1.4, .grey = 0.3 },
         .turf = .{
-            .straw = .{ .low = .{ 86, 78, 62 }, .high = .{ 184, 162, 121 } },
-            .blade = .{ .low = .{ 52, 75, 41 }, .high = .{ 146, 156, 84 } },
+            .straw = .{ .low = .{ 92, 90, 76 }, .high = .{ 176, 172, 142 } },
+            .blade = .{ .low = .{ 98, 104, 88 }, .high = .{ 144, 146, 120 } },
+            .herb = .{ .low = .{ 66, 74, 62 }, .high = .{ 130, 134, 112 } },
+            .daisies = true,
+            .cinders = true,
             .fern = .{ .low = .{ 63, 79, 49 }, .high = .{ 134, 158, 105 } },
             .pebble = .{ 0.5, 0.5, 0.54 },
         },
@@ -76,7 +79,7 @@ pub const battle: maps.Map = .{
         .depth = .{ 0.44, 90, 0.07 },
         .haze = 0.00054,
         .sea = .{
-            .noon = shelf ++ "#define OPEN_SEA\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.22, 0.42, 0.61) * (1.0 + 0.16 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(seaPaint * (0.9 + 0.35 * sa) + vec3(0.10, 0.18, 0.16) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.052, 0.165, 0.262) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
+            .noon = shelf ++ "#define OPEN_SEA\n#define SEA_BROAD (p + 7.0 * sin(p.yx * 0.023))\n#define SEA_A (SEA_BROAD * vec2(0.061, 0.094) + t * vec2(0.017, 0.003))\n#define SEA_B (vec2(dot(SEA_BROAD, vec2(0.6, 0.8)), dot(SEA_BROAD, vec2(-0.8, 0.6))) * vec2(0.31, 0.19) + t * vec2(0.036, -0.005))\n#define WIDE_SEA 330.0\n#define SEA_SKY mix(sky * vec3(0.58, 0.76, 0.94) * (0.9 + 0.4 * sb), vec3(0.135, 0.275, 0.400) * (1.0 + 0.24 * sa), FARSEA)\n#define SEA_DEEP SHELF_TINT(seaPaint * (0.9 + 0.35 * sa) + vec3(0.05, 0.10, 0.09) * mix(SEA_NET, 0.3, FARSEA) * smoothstep(26.0, 8.0, off), vec3(0.052, 0.165, 0.262) * mix(vec3(0.75, 0.74, 0.82) + vec3(0.3, 0.34, 0.3) * smoothstep(-0.6, 0.6, sb + 0.4 * sa), vec3(1.0), FARSEA))\n",
             .dim = shelf ++ "#define SEA_GLITTER\n#define SEA_DEEP SHELF_TINT(seaPaint * 0.72, vec3(0.022, 0.13, 0.24))\n",
             .shoal = .{ 0.05, 0.28, 0.32 },
             .abyss = .{ 0.012, 0.09, 0.17 },
@@ -154,8 +157,9 @@ fn rockface(x: f32, z: f32, h: f32, n: Noise) [3]f32 {
     const i: i32 = @intFromFloat(@floor(k));
     const f = k - @floor(k);
     const count: i32 = paint.strata.len;
-    const a = paint.strata[@intCast(@mod(i, count))];
-    const c = paint.strata[@intCast(@mod(i + 1, count))];
+    const south = smooth(-560, -420, z + n.broad * 120);
+    const a = mix3(paint.strata[@intCast(@mod(i, count))], paint.dusk[@intCast(@mod(i, count))], south);
+    const c = mix3(paint.strata[@intCast(@mod(i + 1, count))], paint.dusk[@intCast(@mod(i + 1, count))], south);
     const layered = smooth(-0.05, 0.12, tr.fbm(x * 0.004 + 9, z * 0.004 + 3) - 0.47);
     const dark = mix3(paint.basalt, paint.cinder, smooth(-0.15, 0.2, n.patch));
 
@@ -168,10 +172,11 @@ fn conePaint(x: f32, z: f32, r: f32, h: f32, slope: f32, n: Noise) [3]f32 {
     const gully = 1 - smooth(0.05, 0.42, spur + n.fine * 0.5);
     var c = mix3(paint.basalt, paint.cinder, smooth(-0.12, 0.14, n.patch + n.fine * 0.4));
 
-    c = mix3(c, paint.ash, gully * smooth(110, 200, r) * (1 - smooth(420, 640, r)) * 0.62);
+    c = mix3(c, paint.ash, gully * smooth(110, 200, r) * (1 - smooth(420, 640, r)) * (1 - 0.75 * smooth(0.45, 0.9, slope)) * 0.62);
     c = mix3(c, paint.rust, smooth(0.0, 0.22, n.broad + n.patch * 0.7 + 0.24 * (1 - smooth(110, 260, r))) * (1 - smooth(230, 430, r)) * (1 - 0.8 * smooth(0.5, 0.95, slope + n.fine * 0.6)) * 0.6);
     c = mix3(c, paint.ochre, smooth(0.10, 0.24, n.patch + n.fine * 0.5) * (1 - smooth(110, 180, r)) * 0.55);
 
+    c = mix3(c, paint.sulphur, smooth(0.02, 0.18, n.fine + n.patch * 0.6) * (1 - smooth(112, 168, r)) * smooth(60, 92, r) * 0.62);
     c = mix3(c, paint.ash, smooth(0.08, 0.2, n.fine + n.patch * 0.4) * 0.25 * smooth(20, 120, h));
 
     const scar = smooth(0.02, 0.16, n.patch - n.fine * 0.6);
@@ -252,7 +257,7 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
     const along = x - run.x;
     const across = @abs(z - run.z);
     const past = @max(@abs(along) - hx, across - wide);
-    const apron = @max(@abs(x - land.apron_pad.x) - 150, @abs(z - land.apron_pad.z) - 30);
+    const apron = @max(@abs(x - land.apron_pad.x) - 150, @abs(z - land.apron_pad.z) - 44);
     const link = @max(@min(@abs(x + 40) - 9, @abs(x - 160) - 9), @abs(z + 846) - 14);
     var c = mix3(base, paint.yard, (1 - smooth(-1, 2, @min(apron, link) + fine * 4)) * (0.88 + patch));
 
@@ -276,7 +281,7 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
         const tread = @abs(across - 3.1 + patch * 1.6 + fine * 0.7);
         const marks = (1 - smooth(0.36, 2.9, tread)) * (0.14 + 0.30 * smooth(-0.16, 0.18, fine + patch));
 
-        c = mix3(c, paint.basalt, landing * marks);
+        c = mix3(c, .{ 72, 71, 70 }, landing * marks);
     }
 
     const lines = @abs(across - wide + 1.8) < 0.7;
@@ -284,6 +289,34 @@ fn strip(base: [3]f32, x: f32, z: f32, patch: f32, fine: f32) [3]f32 {
     const bars = from_end > 8 and from_end < 34 and across > 2 and across < 18.5 and @mod(across, 3.6) < 1.8;
 
     return if (past < 0 and (lines or dashes or bars)) mix3(c, paint.line, chipped) else c;
+}
+
+fn daylit(c: [3]f32) [3]f32 {
+    return .{ @min(c[0] * 1.38, 230), @min(c[1] * 1.30, 230), @min(c[2] * 1.22, 230) };
+}
+
+fn footpath(x: f32, z: f32) f32 {
+    if (x < 600 or x > 860 or z < -640 or z > -470) return 100;
+
+    const via = [_][2]f32{ .{ 634, -520 }, .{ 668, -546 }, .{ 706, -540 }, .{ 736, -522 }, .{ 758, -520 }, .{ 762, -512 }, .{ 754, -502 }, .{ 747, -493 }, .{ 746, -488 }, .{ 743, -484 }, .{ 744, -479 } };
+    var best: f32 = 100;
+
+    for (via[0 .. via.len - 1], via[1..]) |a, b| {
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const t = std.math.clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz), 0, 1);
+
+        best = @min(best, hypot(a[0] + dx * t - x, a[1] + dz * t - z));
+    }
+
+    return best;
+}
+
+fn hardstand(x: f32, z: f32) bool {
+    const run = land.runway_pad;
+    const pad = land.apron_pad;
+
+    return @max(@abs(x - run.x) - run.hx + 12, @abs(z - run.z) - 22) < 2 or @max(@abs(x - pad.x) - 150, @abs(z - pad.z) - 44) < 2 or @max(@min(@abs(x + 40) - 9, @abs(x - 160) - 9), @abs(z + 846) - 14) < 2;
 }
 
 fn underwater(base: [3]f32, x: f32, z: f32, h: f32, n: Noise) [3]f32 {
@@ -328,7 +361,7 @@ fn weatherRock(base: Rgb, x: f32, z: f32, h: f32, slope: f32, n: Noise, heat: f3
     const reach: f32 = 13;
     const rim = land.height(x - reach, z) + land.height(x + reach, z) +
         land.height(x, z - reach) + land.height(x, z + reach);
-    const relief = (h - rim * 0.25) / (1 + slope);
+    const relief = (h - rim * 0.25) / (1 + slope) * (1 - 0.92 * smooth(0.38, 0.8, slope));
     const channel = smooth(0.10, 2.1, -relief + n.fine * 1.4);
     const spur = smooth(0.16, 2.4, relief + n.patch * 1.5);
     const dust = smooth(-0.12, 0.2, n.broad * 0.6 + n.patch + n.fine * 0.65);
@@ -349,7 +382,7 @@ fn weatherRock(base: Rgb, x: f32, z: f32, h: f32, slope: f32, n: Noise, heat: f3
     const strata = @abs(@mod(h * 0.38 + n.broad * 3.9 + n.patch * 1.8 + n.fine * 0.85, 1) - 0.5);
     const seam = (1 - smooth(0.015, 0.145, strata)) * smooth(0.12, 0.74, slope);
     const oxide = smooth(-0.08, 0.16, n.patch - n.fine + 0.5 * n.broad);
-    c = mix3(c, .{ 88, 78, 75 }, seam * oxide * 0.62);
+    c = mix3(c, .{ 76, 68, 65 }, seam * oxide * 0.62);
     const result = api.shade(mix3(original, c, amount), 1 + (n.fine * 0.54 + n.patch * 0.24 - seam * 0.19) * amount);
 
     return if (isStone(result)) result else base;
@@ -361,10 +394,13 @@ pub fn ground(x: f32, z: f32) Rgb {
     const dx = land.height(x + e, z) - land.height(x - e, z);
     const dz = land.height(x, z + e) - land.height(x, z - e);
     const slope = hypot(dx, dz) / (2 * e);
+    const lift = smooth(0.35, 0.9, slope) * h;
+    const u = x + lift * 0.74;
+    const v = z + lift * 0.83;
     const n: Noise = .{
         .broad = tr.fbm(x * 0.006 + 71, z * 0.006 - 23) - 0.47,
-        .patch = tr.fbm(x * 0.0243 - z * 0.0139 - 9, z * 0.0243 + x * 0.0139 + 41) - 0.47,
-        .fine = tr.fbm(x * 0.0508 + z * 0.0366 + 5, z * 0.0508 - x * 0.0366 + 2) - 0.47,
+        .patch = tr.fbm(u * 0.0243 - v * 0.0139 - 9, v * 0.0243 + u * 0.0139 + 41) - 0.47,
+        .fine = tr.fbm(u * 0.0508 + v * 0.0366 + 5, v * 0.0508 - u * 0.0366 + 2) - 0.47,
     };
     const paint = look.paint;
 
@@ -373,10 +409,11 @@ pub fn ground(x: f32, z: f32) Rgb {
     const r = hypot(x - land.cone.x, z - land.cone.z);
     const green = land.lush(x, z);
     var c = conePaint(x, z, r, h, slope, n);
-    const mossy = smooth(0.10, 0.42, green + n.patch * 0.8 + n.fine * 0.5);
-    const rich = smooth(0.42, 0.85, green + n.patch * 0.6 + n.fine * 0.25);
+    const torn = if (green > 0.01 and green < 0.95) (tr.fbm(x * 0.21 + 14, z * 0.21 - 6) - 0.47) * 1.1 else 0;
+    const mossy = smooth(0.14, 0.38, green + n.patch * 0.8 + n.fine * 0.5 + torn);
+    const rich = smooth(0.42, 0.85, green + n.patch * 0.6 + n.fine * 0.25 + torn * 0.5);
 
-    c = mix3(c, paint.moss, mossy * 0.9);
+    c = mix3(c, paint.moss, @max(mossy, land.shoulders(x, z)) * 0.9);
     c = mix3(c, mix3(paint.lush, paint.moss, smooth(-0.02, 0.2, n.broad + n.patch * 0.6) * 0.6), rich);
     c = mix3(c, paint.soil, smooth(0.17, 0.27, n.patch * 0.7 + n.fine * 0.7) * 0.5 * rich);
     c = mix3(c, paint.wood, land.forest(x, z) * 0.85);
@@ -407,9 +444,19 @@ pub fn ground(x: f32, z: f32) Rgb {
 
     const steep = smooth(0.66, 1.0, slope + n.fine * 0.5 + n.patch * 0.3);
 
-    c = mix3(c, rockface(x, z, h, n), steep * (1 - 0.65 * smooth(60, 160, h)));
+    c = mix3(c, daylit(rockface(x, z, h, n)), steep * (1 - 0.65 * smooth(60, 160, h)));
+    c = mix3(c, paint.scoria, steep * (1 - smooth(34, 62, h)) * smooth(-620, -560, z) * 0.74);
+    const track = footpath(x, z);
 
-    const beach = (1 - smooth(2.6, 4.8, h + n.patch * 3 + n.fine * 1.4)) * (1 - smooth(0.42, 0.62, slope));
+    if (track < 2.5 and slope < 0.62) {
+        const dust = mix3(paint.clay, paint.sinter, 0.18 + 0.32 * n.patch);
+        const path = (1 - smooth(0.26, 1.02, track + n.fine * 1.3)) * (1 - smooth(0.36, 0.62, slope));
+        c = mix3(c, dust, path);
+    }
+
+    const beach = (1 - smooth(2.6, 4.8, h + n.patch * 3 + n.fine * 1.4)) * (1 - smooth(0.42, 0.62, slope)) * smooth(44, 64, std.math.hypot(x - 325, z - 965));
+
+    c = mix3(c, mix3(paint.basalt, paint.scoria, smooth(0.04, 0.16, n.patch + n.fine * 0.5) * 0.45), 1 - smooth(40, 56, std.math.hypot(x - 325, z - 965)));
 
     c = mix3(c, mix3(paint.sand, paint.drift, smooth(0.02, 0.24, n.patch + n.fine * 0.7) * 0.7), beach);
 
@@ -484,7 +531,7 @@ pub fn ground(x: f32, z: f32) Rgb {
 
     const base = api.shade(c, 1 + n.fine * 0.24 + n.patch * 0.16);
     const rock = @max(smooth(0.04, 0.24, slope), smooth(0, 0.3, heat), old * 0.75, fallen * 0.72);
-    const exposure = rock * (1 - settled) * smooth(0, 1.8, h) * smooth(bend, bend + 4, road);
+    const exposure = if (hardstand(x, z)) 0 else rock * (1 - settled) * smooth(0, 1.8, h) * smooth(bend, bend + 4, road);
 
     return weatherRock(base, x, z, h, slope, n, heat, exposure);
 }

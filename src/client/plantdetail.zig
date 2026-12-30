@@ -35,9 +35,9 @@ const trees = [_]Tree{
     .{ .file = "islands/shrub.glb", .radius = 0.031 },
     .{ .file = "islands/olive.glb", .radius = 0.15 },
     .{ .file = "islands/cypress.glb", .z = 0.02, .radius = 0.13 },
-    .{ .file = "japan/tree.glb", .x = 0.05, .z = 0.05, .radius = 0.15, .atlas = true },
-    .{ .file = "japan/maple.glb", .x = 0.04, .radius = 0.12, .atlas = true },
-    .{ .file = "japan/cherry.glb", .x = -0.21, .z = -0.03, .radius = 0.18, .atlas = true },
+    .{ .file = "japan/tree.glb", .radius = 0.15, .atlas = true },
+    .{ .file = "japan/maple.glb", .radius = 0.12, .atlas = true },
+    .{ .file = "japan/cherry.glb", .radius = 0.18, .atlas = true },
 };
 
 fn treeFor(file: []const u8) ?Tree {

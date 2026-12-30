@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const boom = @import("boom.zig");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
@@ -169,11 +170,17 @@ const bike_pipes = [_]struct { dir: []const u8, at: Vec3 }{
 };
 
 const outlets = [_]Outlet{
+    .{ .dir = "dune", .x = 0.21, .y = 1.13, .z = -1.83, .rise = 0.5, .lamp = .{ 0.24, 0.965 } },
+    .{ .dir = "ridgeback", .x = 0.34, .y = 0.9, .z = -1.62, .lamp = .{ 0.36, 0.935 } },
+    .{ .dir = "sandviper", .x = 0.445, .y = 0.8, .z = -1.97, .rise = 0.1, .lamp = .{ 0.3, 0.955 } },
     .{ .dir = "trevita", .x = 0, .y = 0.22, .lamp = .{ 0.7, 0.73 }, .wing = 0.84 },
+    .{ .dir = "vesper", .x = 0.11, .y = 0.51, .lamp = .{ 0.6, 0.66 } },
+    .{ .dir = "strada", .x = 0.61, .y = 0.33, .z = -2.14, .lamp = .{ 0.72, 0.94 } },
     .{ .dir = "vayanne", .x = 0.34, .y = 0.3, .lamp = .{ 0.66, 0.76 } },
     .{ .dir = "supercargt", .x = 0.075, .y = 0.32, .lamp = .{ 0.62, 0.63 } },
     .{ .dir = "zerouno", .x = 0.25, .y = 0.35, .lamp = .{ 0.8, 0.76 } },
     .{ .dir = "veneno", .x = 0, .y = 0.25, .lamp = .{ 0.75, 0.72 } },
+    .{ .dir = "cinnabar", .x = 0.11, .y = 0.41, .lamp = .{ 0.80, 0.66 } },
     .{ .dir = "zonda", .x = 0.045, .y = 0.47, .lamp = .{ 0.72, 0.62 } },
     .{ .dir = "p918", .x = 0.32, .y = 0.97, .z = -1.06, .rise = -0.1, .splay = 0.12, .lamp = .{ 0.7, 0.72 } },
     .{ .dir = "chiron", .x = 0.1, .y = 0.27, .lamp = .{ 0.72, 0.66 } },
@@ -567,6 +574,7 @@ pub fn event(g: *const Game, e: rush.Event) void {
 
 fn finishWreck(g: *const Game, e: rush.Event) void {
     wreckBlast(e.at, e.vel);
+    boom.go(e.at.add(.{ .y = 0.5 }), e.vel.scale(0.8), if (g.vehicles[e.to].twoWheeled()) 2.2 else 3.6);
     shatter(g, e);
     nitro.wreckFeedback(g, e);
 }
@@ -1290,7 +1298,7 @@ pub fn update(g: *Game, dt: f32) void {
 
         for (w.pieces[0..w.count], 0..) |*p, i| {
             if (!p.resting) {
-                p.vel.y -= 19 * dt;
+                p.vel.y -= movement.gravity * dt;
                 p.pos = p.pos.add(p.vel.scale(dt));
                 p.angle += p.rate * dt;
 

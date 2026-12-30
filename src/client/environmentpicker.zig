@@ -9,18 +9,34 @@ const pads = @import("pads.zig");
 pub const Picker = struct {
     choice: shared.environment.Id,
 
+    pub var borrowed: ?shared.environment.Id = null;
+
+    pub fn current() shared.environment.Id {
+        return borrowed orelse shared.environment.Id.fromByte(settings.environment);
+    }
+
+    pub fn lend(p: Picker) void {
+        borrowed = p.choice;
+    }
+
     pub fn init() Picker {
         return .{ .choice = shared.environment.Id.fromByte(settings.environment) };
     }
 
     // Keep the edit local until the map is accepted. Back cancels it.
     pub fn accept(p: Picker) void {
+        borrowed = null;
+
         if (settings.environment == @backingInt(p.choice)) return;
         settings.environment = @backingInt(p.choice);
         settings.save();
     }
 
     pub fn draw(p: *Picker, c: frame.Chrome) void {
+        p.drawFor(c, null);
+    }
+
+    pub fn drawFor(p: *Picker, c: frame.Chrome, map: ?shared.terrain.Map) void {
         const v = theme.view();
         const s = c.s;
         const reveal = theme.reveal(0);
@@ -49,6 +65,7 @@ pub const Picker = struct {
         const label = rl.Rectangle{ .x = x + h, .y = cy - h / 2, .width = width, .height = h };
         const feel = theme.touched(theme.tag("environment", 2), label, kit.hovering(label));
         if (feel.click) p.choice = p.choice.step(true);
-        frame.centred(theme.bold, p.choice.definition().label, label.x + width / 2, cy, 20 * s, width - 12 * s, theme.fade(if (feel.lit > 0.15) kit.cream else kit.yellow, a));
+        const preset = if (map) |m| @import("gfx.zig").mapEnvironment(m, p.choice) else p.choice.definition();
+        frame.centred(theme.bold, preset.label, label.x + width / 2, cy, 20 * s, width - 12 * s, theme.fade(if (feel.lit > 0.15) kit.cream else kit.mint, a));
     }
 };

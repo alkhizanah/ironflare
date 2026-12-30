@@ -7,6 +7,7 @@ const net = @import("net.zig");
 const netblock = @import("netblock.zig");
 const mapselect = @import("mapselect.zig");
 const garage = @import("garage.zig");
+const skinpicker = @import("skinpicker.zig");
 const game_mod = @import("game.zig");
 const audio = @import("audio.zig");
 const theme = @import("theme.zig");
@@ -72,7 +73,7 @@ const mode_options = [_]Option{
     .{ .name = "Free for all", .note = "Every soldier alone", .art = .{ .icon = .crosshair } },
     .{ .name = "Team 3v3", .note = "First team to 20 kills", .art = .{ .digits = "3v3" } },
     .{ .name = "Team 5v5", .note = "First team to 30 kills", .art = .{ .digits = "5v5" } },
-    .{ .name = "Survival", .note = "One life against endless bots", .art = .{ .icon = .shield } },
+    .{ .name = "Survival", .note = "One life against waves of robots", .art = .{ .icon = .shield } },
     .{ .name = "King of the Hill", .note = "Hold the point longest", .art = .{ .icon = .flag } },
     .{ .name = "Control Points", .note = "Attack or defend A, B, C", .art = .{ .icon = .target } },
 };
@@ -425,7 +426,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
     const c = frame.chrome();
     const s = c.s;
     const e = theme.reveal(0);
-    const w = 176 * s;
+    const w = 152 * s;
     var chosen: ?OnlineMode = null;
 
     for (std.enums.values(OnlineMode), 0..) |option, i| {
@@ -436,6 +437,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
             .jet => "Jets",
             .badminton => "Badminton",
             .drone => "Drones",
+            .sword => "Sword",
         };
         const icon: theme.Icon = switch (option) {
             .combat => .crosshair,
@@ -444,6 +446,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
             .jet => .jet,
             .badminton => .target,
             .drone => .drone,
+            .sword => .flame,
         };
         const r = frame.headTab(c, std.enums.values(OnlineMode).len, i, w);
 
@@ -453,7 +456,7 @@ fn onlineModes(mode: OnlineMode, focused: bool) ?OnlineMode {
         const shown = e.move(r);
         frame.tab(shown, s, label, .{ .icon = icon, .on = active, .hover = kit.hovering(r) }, e.a);
         if (active and focused) {
-            frame.outline(frame.chamfer(frame.leaning(shown, 16 * s), @splat(6 * s)), 2.5 * s, theme.fade(kit.yellow, e.a));
+            frame.outline(frame.controlPath(shown, s, true), 2.5 * s, theme.fade(kit.cream, e.a));
         }
     }
 
@@ -470,10 +473,10 @@ fn pageHints(v: View) void {
 
 fn leanCard(r: rl.Rectangle, s: f32, lean: f32, chosen: bool, a: f32) void {
     const path = frame.chamfer(frame.leaning(r, lean), @splat(12 * s));
-    const inner = if (chosen) theme.mix(kit.navy, kit.yellow, 0.14) else theme.mix(kit.navy, kit.cream, 0.045);
+    const inner = if (chosen) theme.mix(kit.navy, kit.flare, 0.14) else theme.mix(kit.navy, kit.cream, 0.045);
 
     slant.fill(path, .solid(theme.fade(inner, a)));
-    frame.outline(path, (if (chosen) @as(f32, 3.5) else 1.5) * s, theme.fade(if (chosen) kit.yellow else kit.line, a));
+    frame.outline(path, (if (chosen) @as(f32, 3.5) else 1.5) * s, theme.fade(if (chosen) kit.flare else kit.line, a));
 }
 
 const Grid = struct {
@@ -594,7 +597,7 @@ fn rosterCount(class: Class) usize {
     var n: usize = 0;
 
     for (shared.vehicle.specs) |spec| {
-        if (spec.class == class) n += 1;
+        if (spec.open and spec.class == class) n += 1;
     }
 
     return n;
@@ -604,7 +607,7 @@ fn rosterKind(class: Class, index: usize) usize {
     var seen: usize = 0;
 
     for (shared.vehicle.specs, 0..) |spec, kind| {
-        if (spec.class != class) continue;
+        if (!spec.open or spec.class != class) continue;
         if (seen == index) return kind;
 
         seen += 1;
@@ -617,7 +620,7 @@ fn rosterIndex(kind: usize) usize {
     var seen: usize = 0;
 
     for (shared.vehicle.specs[0..kind]) |spec| {
-        if (spec.class == shared.vehicle.specs[kind].class) seen += 1;
+        if (spec.open and spec.class == shared.vehicle.specs[kind].class) seen += 1;
     }
 
     return seen;
@@ -712,7 +715,7 @@ fn racePlate(r: rl.Rectangle, s: f32, inner: rl.Color, a: f32) void {
 }
 
 fn racePicked(r: rl.Rectangle, s: f32, thick: f32, a: f32) void {
-    frame.framed(r, 5 * s, thick * s, theme.fade(kit.yellow, a), theme.fade(theme.mix(kit.slab, kit.yellow, 0.07), a));
+    frame.framed(r, 5 * s, thick * s, theme.fade(kit.flare, a), theme.fade(theme.mix(kit.slab, kit.flare, 0.07), a));
 }
 
 fn raceFace(r: rl.Rectangle, s: f32, focused: bool, a: f32) void {
@@ -780,8 +783,8 @@ fn raceStepper(key: u32, r: rl.Rectangle, g: Grid, s: f32, label: [:0]const u8, 
     const cream = theme.fade(kit.cream, a);
 
     raceFace(r, s, focused, a);
-    theme.iconWeighted(.back, r.x + g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(less)) kit.yellow else kit.cream, a));
-    theme.iconWeighted(.chevron, r.x + r.width - g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(.{ .x = r.x + r.width - cut, .y = r.y, .width = cut, .height = r.height })) kit.yellow else kit.cream, a));
+    theme.iconWeighted(.back, r.x + g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(less)) kit.flare else kit.cream, a));
+    theme.iconWeighted(.chevron, r.x + r.width - g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(.{ .x = r.x + r.width - cut, .y = r.y, .width = cut, .height = r.height })) kit.flare else kit.cream, a));
 
     const cap = 12 * s;
     const between = g.n(2);
@@ -801,7 +804,7 @@ fn rankedStart(r: rl.Rectangle, k: f32, focused: bool, e: theme.Reveal) bool {
 
     frame.button(shown, s, "Ranked race", .{ .icon = .trophy, .cap = 21, .hover = kit.hovering(shown) }, e.a);
 
-    if (focused) frame.outline(frame.chamfer(frame.box(shown), @splat(8 * s)), 2.6 * k, theme.fade(kit.yellow, e.a));
+    if (focused) frame.outline(frame.chamfer(frame.box(shown), @splat(8 * s)), 2.6 * k, theme.fade(kit.flare, e.a));
 
     return theme.press(theme.tag("racestart", 1), kit.hit(shown));
 }
@@ -811,9 +814,9 @@ fn raceStart(l: Setup, focused: bool, e: theme.Reveal) bool {
     const click = theme.press(theme.tag("racestart", 0), kit.hit(r));
     const s = 0.66 * l.s;
 
-    frame.button(r, s, if (setup_online) "Create room" else "Start race", .{ .icon = .play, .edge = kit.yellow, .face = kit.yellow, .ink = kit.navy, .cap = 21, .hover = kit.hovering(r) }, e.a);
+    frame.button(r, s, if (setup_online) "Create room" else "Start race", .{ .icon = .play, .edge = kit.flare, .face = kit.flare, .ink = kit.dusk, .cap = 21, .hover = kit.hovering(r) }, e.a);
 
-    if (focused) frame.outline(frame.chamfer(frame.box(r), @splat(8 * s)), 2.6 * l.s, theme.fade(kit.yellow, e.a));
+    if (focused) frame.outline(frame.chamfer(frame.box(r), @splat(8 * s)), 2.6 * l.s, theme.fade(kit.flare, e.a));
 
     return click;
 }
@@ -852,7 +855,7 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32, ranked: bool) void {
     frame.shape(&.{ frame.at(right - s, bottom - 62 * s), frame.at(right - s, bottom - 10 * s), frame.at(right - 10 * s, bottom - s), frame.at(right - 62 * s, bottom - s) }, sheen);
     garage.preview(ride, racePreviewArea(l), rl.GetFrameTime(), turn, theme.reveal(1.5).a);
 
-    const hot = theme.fade(kit.yellow, a);
+    const hot = theme.fade(kit.flare, a);
     frame.slash(right - pad - 33 * s, r.y + pad, 13 * s, 18 * s, -21 * s, hot);
     frame.slash(right - pad - 13 * s, r.y + pad, 13 * s, 18 * s, -20 * s, hot);
 
@@ -965,7 +968,6 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
     if (frame.back(c, head) or in.back) return .back;
 
-    frame.heading(c, c.titleX(), if (setup_online) "RACE ROOM" else "RACE SETUP", route, l.tabs.x - c.titleX() - 12 * s, head);
     routePreview(l, race_map);
 
     const classes = [_]Class{ .car, .bike };
@@ -977,7 +979,17 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     const class = shared.vehicle.specs[ride.*].class;
+    const cars = skinpicker.eligible(ride.*);
     const gap = @round(l.g.n(setup_gap_u));
+    const title: [:0]const u8 = if (setup_online) "RACE ROOM" else "RACE SETUP";
+    const end = l.tabs.x - gap;
+    const free = end - c.titleX() - frame.width(theme.heavy, title, 31 * c.s) - gap;
+    const width = if (cars) @min(422 * c.s, free) else 0;
+    frame.heading(c, c.titleX(), title, route, end - width - c.titleX() - gap, head);
+    if (cars) {
+        const box: rl.Rectangle = .{ .x = end - width, .y = l.tabs.y, .width = width, .height = l.tabs.height };
+        skinpicker.bar(box, c.s, in.shift or rl.IsKeyPressed(rl.KEY_C), head.a);
+    }
     const card = @floor((l.grid.width - gap * (car_cols - 1)) / car_cols);
     const rows = (rosterCount(class) + car_cols - 1) / car_cols;
     const tall = garageRow(card, gap, rows, l.grid.height);
@@ -1098,10 +1110,11 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     if (v.keyed()) {
-        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q / E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } };
-        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB / RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } };
+        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q / E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" }, .{ .key = "C", .label = "Car skin" } };
+        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB / RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" }, .{ .key = "Y", .label = "Car skin" } };
+        const help = if (theme.pad_live) &buttons else &keys;
 
-        frame.footer(c, if (theme.pad_live) &buttons else &keys, theme.reveal(4).a);
+        frame.footer(c, help[0..if (cars) help.len else help.len - 1], theme.reveal(4).a);
     }
 
     if (ranked and rankable) {
@@ -1143,9 +1156,9 @@ fn sniperRow(r: rl.Rectangle, g: Grid, focused: bool, knob: f32, a: f32) bool {
     const x = r.x + g.n(3);
     const right = r.x + r.width - g.n(3);
     const mid = r.y + r.height / 2;
-    const inner = if (focused) theme.mix(kit.navy, kit.yellow, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
+    const inner = if (focused) theme.mix(kit.navy, kit.flare, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
 
-    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.yellow else kit.line, a), theme.fade(inner, a));
+    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.flare else kit.line, a), theme.fade(inner, a));
     frame.text(theme.bold, "Sniper only", x, mid, 20 * s, right - x - 90 * s, theme.fade(kit.cream, a));
     sart.toggle(right, mid, knob, s, a);
 
@@ -1175,9 +1188,9 @@ fn botsRow(r: rl.Rectangle, g: Grid, focused: bool, drag: *bool, count: u8, a: f
         next = @intFromFloat(@round(f * most));
     }
 
-    const inner = if (focused) theme.mix(kit.navy, kit.yellow, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
+    const inner = if (focused) theme.mix(kit.navy, kit.flare, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
 
-    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.yellow else kit.line, a), theme.fade(inner, a));
+    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.flare else kit.line, a), theme.fade(inner, a));
 
     var buf: [8]u8 = undefined;
     const text: [:0]const u8 = if (next == 0) "Off" else std.fmt.bufPrintSentinel(&buf, "{d}", .{next}, 0) catch "";
@@ -1205,9 +1218,9 @@ const KeyLook = struct {
 
 fn keyFace(r: rl.Rectangle, s: f32, label: [:0]const u8, cap: f32, o: KeyLook, a: f32) void {
     const dark = theme.mix(kit.navy, kit.cream, if (o.hover) 0.17 else if (o.focused) 0.13 else 0.07);
-    const hot = if (o.off) theme.mix(kit.navy, kit.yellow, 0.4) else theme.mix(kit.yellow, kit.cream, if (o.hover) 0.12 else 0);
+    const hot = if (o.off) theme.mix(kit.navy, kit.flare, 0.4) else theme.mix(kit.flare, kit.cream, if (o.hover) 0.12 else 0);
     const inner = if (o.lit) kit.cream else if (o.primary) hot else dark;
-    const ink = if (o.lit or (o.primary and !o.off)) kit.navy else if (o.off) theme.mix(kit.yellow, kit.cream, 0.5) else kit.cream;
+    const ink = if (o.lit or (o.primary and !o.off)) kit.dusk else if (o.off) theme.mix(kit.flare, kit.cream, 0.5) else kit.cream;
     const path = frame.chamfer(frame.box(r), @splat(9 * s));
 
     slant.fill(path, .solid(theme.fade(inner, a)));
@@ -1406,7 +1419,7 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
         const r = in.move(.{ .x = bx + (k + gap) * @as(f32, @floatFromInt(i)), .y = by, .width = k, .height = k });
         const on = i == typed;
 
-        frame.framed(r, g.u, (if (on) @as(f32, 3.5) else 1.5) * s, theme.fade(if (on) kit.yellow else kit.line, in.a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), in.a));
+        frame.framed(r, g.u, (if (on) @as(f32, 3.5) else 1.5) * s, theme.fade(if (on) kit.flare else kit.line, in.a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), in.a));
 
         if (i < typed) {
             var one = [2:0]u8{ '0' + digits[i], 0 };
@@ -1459,36 +1472,21 @@ fn slantText(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, cap: f32, room: 
 
 fn slantButton(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, primary: bool, icon: ?theme.Icon, a: f32) bool {
     const hover = kit.hovering(kit.hit(r));
-    const path = frame.chamfer(frame.leaning(r, 22 * s), @splat(7 * s));
-    const base = if (primary) kit.yellow else theme.mix(kit.navy, kit.cream, 0.07);
-    const color = theme.fade(if (primary) kit.navy else kit.cream, a);
-    const cap = 23 * s;
-    const cy = r.y + r.height / 2;
-    const mark: f32 = if (icon != null) 48 * s else 0;
-    const room = r.width - mark - 60 * s;
-    const x = r.x + (r.width - mark - @min(slantWidth(theme.bold, label, cap), room)) / 2;
-
-    slant.fill(path, .solid(theme.fade(theme.mix(base, kit.cream, if (hover) 0.12 else 0), a)));
-
-    if (!primary) frame.outline(path, 2 * s, theme.fade(theme.mix(kit.navy, kit.cream, 0.55), a));
-
-    if (icon) |i| theme.iconWeighted(i, x + 15 * s, cy, @round(36 * s), 3.8 * s, color);
-
-    slantText(theme.bold, label, x + mark, cy, cap, room, color);
+    frame.slim(r, s, label, .{ .icon = icon, .primary = primary, .hover = hover }, a);
 
     return theme.press(key, kit.hit(r));
 }
 
 fn roomButton(key: u32, r: rl.Rectangle, s: f32, cut: f32, label: [:0]const u8, a: f32) bool {
     const hover = kit.hovering(kit.hit(r));
-    const color = theme.fade(kit.navy, a);
+    const color = theme.fade(kit.dusk, a);
     const cap = 23 * s;
     const cy = r.y + r.height / 2;
     const mark = 48 * s;
     const room = r.width - mark - 60 * s;
     const x = r.x + (r.width - mark - @min(frame.width(theme.bold, label, cap), room)) / 2;
 
-    frame.cut(r, cut, theme.fade(theme.mix(kit.yellow, kit.cream, if (hover) 0.12 else 0), a));
+    frame.cut(r, cut, theme.fade(theme.mix(kit.flare, kit.cream, if (hover) 0.12 else 0), a));
     theme.iconWeighted(.play, x + 15 * s, cy, @round(36 * s), 3.8 * s, color);
     frame.text(theme.bold, label, x + mark, cy, cap, room, color);
 
@@ -1577,7 +1575,7 @@ fn roomClockBase(buf: []u8) [:0]const u8 {
         const setup = jetmode.pending orelse return "Fighter jets";
         return std.fmt.bufPrintSentinel(buf, "{d}v{d} jets, first to {d} kills", .{ setup.per_side, setup.per_side, setup.goal }, 0) catch "";
     }
-    if (net.survival_live) return "Co-op survival, one life each";
+    if (net.survival_live) return "Co-op against robots, one life each";
     if (tennis.on) return if (tennis.duel) "Badminton 1v1, first to 7" else "Badminton 3v3, first to 7";
 
     if (@import("points.zig").roomLine()) |line| return line;
@@ -1601,7 +1599,7 @@ fn foundText() [:0]const u8 {
     }
 
     if (net.jet_room) return "Choose your jet before joining";
-    if (net.survival_live) return "Survive together against waves of enemies";
+    if (net.survival_live) return "Hold out together against waves of robots";
     if (tennis.on) return "Keep the grenade off your side of the court";
     if (net.clockKnown() and net.clock.phase == .waiting) return "The round starts when the first player enters";
 
@@ -1665,8 +1663,8 @@ fn codeScreen(v: View, joining: bool, dx: i32) Code {
 
         if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2 - 15 * s, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
         var label: [48]u8 = undefined;
-        const detail = std.fmt.bufPrintSentinel(&label, "Environment   {s}", .{net.environment.definition().label}, 0) catch unreachable;
-        frame.text(theme.bold, detail, map_r.x + pad, shot.y + shot.height + strip / 2 + title_cap * s / 2 + 4 * s, 15 * s, left_w - 2 * pad, theme.fade(kit.yellow, e.a));
+        const detail = std.fmt.bufPrintSentinel(&label, "Environment   {s}", .{@import("gfx.zig").mapEnvironment(m, net.environment).label}, 0) catch unreachable;
+        frame.text(theme.bold, detail, map_r.x + pad, shot.y + shot.height + strip / 2 + title_cap * s / 2 + 4 * s, 15 * s, left_w - 2 * pad, theme.fade(kit.flare, e.a));
     }
 
     frame.outline(frame.chamfer(frame.box(map_r), @splat(by)), 1.5 * s, edge);
@@ -1755,6 +1753,7 @@ fn fightKind(m: homeview.Mode) matchsetup.Kind {
     return switch (m) {
         .battle => .battle,
         .badminton => .tennis,
+        .sword => .sword,
         else => .fight,
     };
 }
@@ -1772,7 +1771,7 @@ fn sentence(name: []const u8) [:0]const u8 {
 fn homeCard(team: usize, ride: usize, laps: usize) void {
     const m = homeview.mode();
     const map: ?Map = switch (m) {
-        .combat, .battle, .badminton => if (matchsetup.place(fightKind(m))) |e| e.map else null,
+        .combat, .battle, .badminton, .sword => if (matchsetup.place(fightKind(m))) |e| e.map else null,
         .racing => blk: {
             for (mapselect.collect(.racing)) |e| {
                 if (@backingInt(e.map) == settings.home_maps[2]) race_map = e.map;
@@ -1789,7 +1788,7 @@ fn homeCard(team: usize, ride: usize, laps: usize) void {
         .map = map,
         .name = if (map) |at| (if (shared.maps.get(at)) |d| d.name else "") else "",
         .note = switch (m) {
-            .combat, .battle, .badminton => sentence(matchsetup.ruleName(fightKind(m), @min(team, 2))),
+            .combat, .battle, .badminton, .sword => sentence(matchsetup.ruleName(fightKind(m), @min(team, 2))),
             .racing => std.fmt.bufPrintSentinel(&note_buf, "{s}, {d} {s}", .{ shared.vehicle.specs[ride].name, home_laps[laps], if (laps == 0) "lap" else "laps" }, 0) catch "",
             .drone => sentence(dronesetup.ruleName()),
             .jet => @import("jetsetup.zig").ruleName(&note_buf),
@@ -1876,6 +1875,7 @@ fn resetRoomOptions() void {
     net.drone_want = false;
     net.jet_want = null;
     net.badminton_want = null;
+    net.sword_want = null;
     net.survival_want = false;
     net.play_want = null;
     net.mode_want = .ffa;
@@ -1909,6 +1909,10 @@ fn setRoomTeams(kind: matchsetup.Kind, teams: bool) void {
         .tennis => {
             net.badminton_want = if (teams) .squad else .duel;
             net.mode_want = .tdm3;
+        },
+        .sword => {
+            net.sword_want = if (teams) .brawl else .duel;
+            net.mode_want = .ffa;
         },
         .fight => unreachable,
     }
@@ -2025,7 +2029,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         }
 
         if (screen == .leaderboard) leaderboardview.open();
-        if (screen == .store) storeview.open();
+        if (screen == .store) storeview.open(ride_sel);
     }
 
     if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
@@ -2074,7 +2078,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             } else |_| {}
 
             if (screen == .leaderboard) leaderboardview.open();
-            if (screen == .store) storeview.open();
+            if (screen == .store) storeview.open(ride_sel);
             if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
         }
 
@@ -2089,6 +2093,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var pick_jet = jets_first;
         var pick_tennis = tennis_first;
         var pick_battle = battle_first;
+        var pick_sword = false;
 
         maps_first = false;
         tennis_first = false;
@@ -2162,10 +2167,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     if (c == .play or c == .map) settings.save();
 
                     switch (c) {
-                        .offline, .battle, .tennis, .drone, .jet, .racing => {},
+                        .offline, .battle, .tennis, .drone, .jet, .racing, .sword => {},
                         .map => switch (homeview.mode()) {
                             .combat => pick = true,
                             .badminton => pick_tennis = true,
+                            .sword => pick_sword = true,
                             .battle => pick_battle = true,
                             .drone => pick_drone = true,
                             .jet => pick_jet = true,
@@ -2189,7 +2195,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         },
                         .play => {
                             switch (homeview.mode()) {
-                                .combat, .badminton, .battle => {
+                                .combat, .badminton, .battle, .sword => {
                                     launch = matchsetup.quick(fightKind(homeview.mode()));
 
                                     if (launch != null) {
@@ -2243,7 +2249,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         },
                         .store, .coins => {
                             next = .store;
-                            storeview.open();
+                            storeview.open(ride_sel);
                         },
                         .loadout => {
                             openLoadout();
@@ -2262,7 +2268,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 if (!gear.open and gear.t <= 0) next = .home;
             },
-            .store => switch (storeview.draw(if (in.dy != 0) in.dy else in.dx, in.ok, in.back)) {
+            .store => switch (storeview.draw(in.dx, in.dy, in.ok, in.back)) {
                 .none => {},
                 .back => next = .home,
                 .sign_in => {
@@ -2377,6 +2383,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         .jet => pick_jet = true,
                         .battle => pick_battle = true,
                         .badminton => pick_tennis = true,
+                        .sword => pick_sword = true,
                     }
                 }
             },
@@ -2795,13 +2802,13 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             continue;
         }
 
-        if (pick or pick_tennis or pick_battle) {
+        if (pick or pick_tennis or pick_battle or pick_sword) {
             menustage.visible = false;
             menustage.scenic = false;
 
-            if (pick_tennis or pick_battle or (screen != .online and screen != .length and screen != .mode)) {
+            if (pick_tennis or pick_battle or pick_sword or (screen != .online and screen != .length and screen != .mode)) {
                 const online_pick = screen == .online;
-                const kind: matchsetup.Kind = if (pick_battle) .battle else if (pick_tennis) .tennis else .fight;
+                const kind: matchsetup.Kind = if (pick_battle) .battle else if (pick_sword) .sword else if (pick_tennis) .tennis else .fight;
                 const local = matchsetup.run(kind, &diff_sel, &mode_sel, gunPicture, online_pick) orelse {
                     if (rl.WindowShouldClose()) return null;
 
@@ -2851,13 +2858,18 @@ fn shotFake() void {
     c.rank = 71;
     c.ranked = 71;
     profile.state = .ready;
-    lb.sort = .xp;
+    lb.sort = leaderboard_data.sort;
+    const timed = lb.sort.raceMap() != null;
     lb.total = 71;
     lb.you_rank = 71;
-    lb.you = .{ .name = c.name, .value = 151220, .xp = 151220 };
+    lb.you = .{ .name = c.name, .value = if (timed) 190220 else 151220, .xp = 151220 };
     lb.len = names.len;
 
-    for (names, 0..) |n, i| lb.rows[i] = .{ .name = net_shared.nameOf(n), .value = 448230 - @as(u32, @intCast(i)) * 3110, .xp = 448230 - @as(u32, @intCast(i)) * 3110 };
+    for (names, 0..) |n, i| {
+        const rank: u32 = @intCast(i);
+        const xp = 448230 - rank * 3110;
+        lb.rows[i] = .{ .name = net_shared.nameOf(n), .value = if (timed) 155345 + rank * 1013 else xp, .xp = xp };
+    }
 
     leaderboard_data.state = .ready;
 }
@@ -2902,7 +2914,10 @@ fn auto(spec: []const u8) ?Map {
             resetRoomOptions();
             setRoomTeams(.battle, std.c.getenv("DF_BATTLETEAMS") != null);
         } else if (!net.drone_want and !net.race_want) {
-            if (std.c.getenv("DF_TENNIS")) |size| {
+            if (std.c.getenv("DF_SWORD")) |size| {
+                resetRoomOptions();
+                setRoomTeams(.sword, std.mem.eql(u8, std.mem.span(size), "brawl"));
+            } else if (std.c.getenv("DF_TENNIS")) |size| {
                 resetRoomOptions();
                 setRoomTeams(.tennis, !std.mem.eql(u8, std.mem.span(size), "1v1"));
             } else if (std.c.getenv("DF_SURVIVAL") != null) {

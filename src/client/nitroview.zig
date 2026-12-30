@@ -39,13 +39,13 @@ var baked_violet = false;
 
 pub fn reset() void {
     grading.dropRaceLut();
-    baked_grade = @import("assets.zig").mobile and (@import("walkcam.zig").setting("DF_RACELUT", "debug.df.racelut") orelse 1) > 0 and grading.bakeRaceLut(grading.uniforms());
+    baked_grade = (@import("walkcam.zig").setting("DF_RACELUT", "debug.df.racelut") orelse 1) > 0 and grading.bakeRaceLut(grading.uniforms());
     if (baked_grade) {
         _ = passer(.plain, .whole, .day);
         _ = passer(.smear, .whole, .day);
     }
 
-    baked_violet = baked_grade and grading.bakeVioletLut(grading.uniforms());
+    baked_violet = @import("assets.zig").mobile and baked_grade and grading.bakeVioletLut(grading.uniforms());
 
     if (@import("assets.zig").mobile) {
         // A boost can reach all four
@@ -492,7 +492,7 @@ fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
         \\    float wn = 1.0;
         \\    float wf = 0.0;
         \\    highp vec2 span = dd * vec2(textureSize(texture0, 0));
-        \\    float taps = clamp(floor(length(span) * 0.5), 4.0, 11.0);
+        \\    float taps = clamp(ceil(length(span) * 0.5), 2.0, 11.0);
         \\    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         \\    for (int i = 1; i < 12; i++) {
         \\        if (float(i) > taps) break;
@@ -806,11 +806,13 @@ fn node(f: Field, x: f32, y: f32) Node {
     const inner = calm_inner + (smear_inner - calm_inner) * f.share;
     const outside = calm_outer + (smear_outer - calm_outer) * f.share;
     const u = @max(0, (d - inner) / (outside - inner));
-    const ground = 1 - 0.65 * (1 - f.share) * smoothstep(f.focus[1] - 0.02, f.focus[1] + 0.12, y);
+    const road_hold: f32 = if (@import("assets.zig").mobile) 0.65 else 0.46;
+    const ground = 1 - road_hold * (1 - f.share) * smoothstep(f.focus[1] - 0.02, f.focus[1] + 0.12, y);
     const below = smoothstep(f.focus[1] - 0.01, f.focus[1] + 0.08, y);
     const flank = smoothstep(0.2, 0.4, @abs(x - f.focus[0])) * (1 - smoothstep(f.focus[1] - 0.25, f.focus[1] - 0.45, y)) * (0.45 + 0.55 * smoothstep(f.focus[1], f.focus[1] + 0.12, y));
     const depth = @max(0.07 + 0.08 * smoothstep(f.focus[1] - 0.12, f.focus[1] - 0.02, y) + 0.85 * below, flank);
-    const reach = f.level * @min(if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1, 1.25) * ground * depth * smear_pull * (1 - 0.45 * f.share);
+    const radial = f.level * @min(if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1, 1.25) * ground * depth * smear_pull * (1 - 0.45 * f.share);
+    const reach = if (@import("assets.zig").mobile) radial else radial * keep * (1 - (1 - f.share) * 0.78 * (1 - below) * (1 - flank));
     const outer = smoothstep(0.3, 0.8, d);
     const rim = smoothstep(0.2, 0.78, d);
     const band = smoothstep(f.front - 0.34, f.front - 0.04, d) * (1 - smoothstep(f.front + 0.02, f.front + 0.16, d));

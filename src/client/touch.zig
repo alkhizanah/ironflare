@@ -21,6 +21,7 @@ const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
 const parry = @import("parry.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
 const dronecfg = @import("dronecfg.zig");
 
 const Controls = game_mod.Controls;
@@ -60,6 +61,8 @@ const State = struct {
     weapons: u8 = 1,
     drone: bool = false,
     court: bool = false,
+    sword: bool = false,
+    rivals: bool = false,
     sortie: bool = false,
 
     fn flying(s: State) bool {
@@ -67,7 +70,7 @@ const State = struct {
     }
 
     fn armed(s: State) bool {
-        return (s.mode == .foot and !s.court) or (s.mode == .ride and !arms.riding());
+        return (s.mode == .foot and !s.court and !s.sword) or (s.mode == .ride and !arms.riding());
     }
 
     fn toggles(s: State) bool {
@@ -191,6 +194,10 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
         state.mode = .ride;
     } else if (driving.current(g) != null) {
         state.mode = if (driving.driver()) .car else .ride;
+    } else if (swordmode.active()) {
+        state.sword = true;
+        state.rivals = swordmode.brawl;
+        state.usable = false;
     } else if (tennis.active()) {
         state.court = true;
         state.usable = false;
@@ -526,7 +533,7 @@ fn edgeEase(d: f32) f32 {
 
 pub var thumbs: [2]Thumb = .{ .{ .rest_x = left_in, .rest_y = left_up, .pivot_y = left_up - 22 }, .{} };
 
-pub const Place = enum { foot, ride, jet, car, racecar, racebike, autocar, autoracecar, autobike, drone, court };
+pub const Place = enum { foot, ride, jet, car, racecar, racebike, autocar, autoracecar, autobike, drone, court, sword };
 
 pub const Tweak = struct { dx: f32 = 0, dy: f32 = 0, size: f32 = 1, alpha: f32 = 1 };
 
@@ -537,12 +544,12 @@ var stick_alpha: f32 = 1;
 pub fn preview(place: Place) void {
     editing = place;
     state = .{ .usable = true, .gun = true, .mode = switch (place) {
-        .foot, .court => .foot,
+        .foot, .court, .sword => .foot,
         .ride => .ride,
         .jet, .drone => .jet,
         .car, .autocar => .car,
         else => .race,
-    }, .bike = place == .racebike or place == .autobike, .court = place == .court, .auto = place == .autocar or place == .autoracecar or place == .autobike };
+    }, .bike = place == .racebike or place == .autobike, .court = place == .court, .sword = place == .sword, .rivals = place == .sword, .auto = place == .autocar or place == .autoracecar or place == .autobike };
 }
 
 pub fn stickBase(l: Layout) f32 {
@@ -595,6 +602,7 @@ fn plan(place: Place) Plan {
         .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .left = .{ .stick = true, .list = &.{.spin} }, .aims = true },
         .drone => .{ .right = .{ .stick = true }, .aims = true },
         .court => .{ .right = .{ .core = .smash, .list = &.{ .drive, .clear, .drop, .jump, .dash } }, .aims = true },
+        .sword => .{ .right = .{ .core = .fire, .list = &.{ .block, .dash, .jump, .kick, .target } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
         .racecar => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .fire, .aim, .jump, .spin } }, .race = true },
         .racebike => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .right, .kick, .jump, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .block, .grab, .target } }, .race = true },
@@ -809,16 +817,25 @@ const court_spots = [_]FootSpot{
     .{ .b = .dash, .x = court_x + court_column, .y = court_y - court_row, .d = court_btn },
 };
 
-fn courtPlan(t: *Table, scale: f32, side: [2]f32, below: f32) void {
-    const into = &t.spots[@backingInt(Place.court)];
+const sword_spots = [_]FootSpot{
+    .{ .b = .fire, .x = court_x, .y = court_y, .d = court_main },
+    .{ .b = .block, .x = court_x + court_ring, .y = court_y, .d = court_btn },
+    .{ .b = .kick, .x = court_x + court_column, .y = court_y + court_row, .d = court_btn },
+    .{ .b = .target, .x = court_x - court_column, .y = court_y + court_row, .d = court_btn },
+    .{ .b = .jump, .x = court_x - court_ring, .y = court_y, .d = court_btn },
+    .{ .b = .dash, .x = court_x + court_column, .y = court_y - court_row, .d = court_btn },
+};
+
+fn courtPlan(t: *Table, place: Place, scale: f32, side: [2]f32, below: f32) void {
+    const into = &t.spots[@backingInt(place)];
     const right = [2]f32{ (thumbs[1].rest_x - right_in) / scale, (thumbs[1].rest_y - right_up) / scale };
     const left = [2]f32{ (thumbs[0].rest_x - left_in) / scale, (thumbs[0].rest_y - left_up) / scale };
 
     into.* = @splat(null);
 
-    for (court_spots) |s| seat(into, s.b, @max(s.d / 2 + 0.5, s.x + right[0] - side[1]), @max(s.d / 2 + 0.5, s.y + right[1] - below), s.d, s.anchor);
+    for (if (place == .sword) &sword_spots else &court_spots) |s| seat(into, s.b, @max(s.d / 2 + 0.5, s.x + right[0] - side[1]), @max(s.d / 2 + 0.5, s.y + right[1] - below), s.d, s.anchor);
 
-    t.sticks[@backingInt(Place.court)] = .{ .x = @max(foot_base / 2, foot_stick[0] + left[0] - side[0]), .y = foot_stick[1] + left[1] - below };
+    t.sticks[@backingInt(place)] = .{ .x = @max(foot_base / 2, foot_stick[0] + left[0] - side[0]), .y = foot_stick[1] + left[1] - below };
 }
 
 fn sortiePlan(into: *[buttons.len]?Spot, thumb: Thumb, wide: f32, high: f32, scale: f32) void {
@@ -870,7 +887,7 @@ fn piloting() bool {
 }
 
 fn footed() bool {
-    return current() == .court or (current() == .foot and !legacy_foot);
+    return current() == .court or current() == .sword or (current() == .foot and !legacy_foot);
 }
 
 fn table(w: f32, h: f32, u: f32) *const Table {
@@ -912,7 +929,7 @@ fn table(w: f32, h: f32, u: f32) *const Table {
 
     dronePlan(&t, high);
 
-    courtPlan(&t, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
+    for ([_]Place{ .court, .sword }) |place| courtPlan(&t, place, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
     sortiePlan(&t.sortie, thumbs[1], wide, high, scale);
 
     if (!legacy_foot) footPlan(&t, scale, .{ edge[0] / u, edge[1] / u }, (h - floor) / u);
@@ -926,7 +943,7 @@ fn current() Place {
     if (editing) |place| return place;
 
     return switch (state.mode) {
-        .foot => if (state.court) .court else .foot,
+        .foot => if (state.sword) .sword else if (state.court) .court else .foot,
         .ride => if (arms.sailing()) .jet else .ride,
         .jet => if (state.drone) .drone else .jet,
         .car => if (state.auto) .autocar else .car,
@@ -948,7 +965,7 @@ fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
 
     const laid = table(w, h, u);
 
-    return if (state.sortie) laid.sortie[@backingInt(b)] else laid.spots[@backingInt(current())][@backingInt(b)];
+    return if (state.sortie or (editing == null and arms.sailing())) laid.sortie[@backingInt(b)] else laid.spots[@backingInt(current())][@backingInt(b)];
 }
 
 fn carArmed() bool {
@@ -1003,13 +1020,19 @@ fn armsSpot(b: Button) Button {
 }
 
 fn crouches() bool {
-    return state.mode == .foot and !state.jetpack and !state.sortie and !state.drone and !state.court;
+    return state.mode == .foot and !state.jetpack and !state.sortie and !state.drone and !state.court and !state.sword;
 }
 
 fn offered(b: Button) bool {
     if (state.sortie) return true;
 
     if (armsOffers(b)) |yes| return yes;
+
+    if (state.sword) return switch (b) {
+        .fire, .block, .dash, .jump, .kick, .pause => true,
+        .target => state.rivals,
+        else => false,
+    };
 
     if (state.court) return switch (b) {
         .drive, .smash, .drop, .clear, .dash, .jump, .pause => true,
@@ -1150,7 +1173,7 @@ fn nearest(l: Layout, p: rl.Vector2) ?Button {
 
     for (buttons) |b| {
         const c = l.buttons[@backingInt(b)] orelse continue;
-        const slop: f32 = if (state.sortie and b != .pause) 1.2 else if (b == .pause or c.r > big_r * l.unit) 2.2 else 1.4;
+        const slop: f32 = if ((state.sortie or arms.sailing()) and b != .pause) 1.2 else if (b == .pause or c.r > big_r * l.unit) 2.2 else 1.4;
         const distance = std.math.hypot(p.x - c.x, p.y - c.y) - c.r;
 
         if (distance <= slop * l.unit and (best == null or distance < edge)) {
@@ -1465,7 +1488,9 @@ pub const Touch = struct {
                         out.controls.fire_pressed = true;
                     },
                     .right => out.controls.strike[1] = true,
-                    .block => out.controls.block = true,
+                    .block => if (!state.sword) {
+                        out.controls.block = true;
+                    },
                     .target => out.controls.next_target = true,
                     .aim => if (state.mode == .race) {
                         out.controls.aim = true;
@@ -1559,7 +1584,17 @@ pub const Touch = struct {
                         .smash => out.controls.shots[1] = true,
                         .drop => out.controls.shots[2] = true,
                         .clear => out.controls.shots[3] = true,
-                        .dash => out.controls.dash = true,
+                        .dash => if (state.sword) {
+                            out.controls.sprint = true;
+                        } else {
+                            out.controls.dash = true;
+                        },
+                        .block => if (state.sword) {
+                            out.controls.aim = true;
+                        },
+                        .kick => if (state.sword) {
+                            out.controls.turret = true;
+                        },
                         .gas => out.controls.gas = 1,
                         .brake => out.controls.brake_pedal = 1,
                         .horn => if (carArmed()) {
@@ -1611,7 +1646,7 @@ pub const Touch = struct {
             out.controls.right = if (state.mode == .race) std.math.sign(dx) * across else side * strength;
             out.controls.steer_from = .touch;
             out.controls.forward = if (state.mode == .car or state.mode == .race) 0 else ahead * strength;
-            t.arming = state.mode == .foot and !state.court and tilt >= 1.2 and ahead > 0.85;
+            t.arming = state.mode == .foot and !state.court and !state.sword and tilt >= 1.2 and ahead > 0.85;
             t.thumb = .{ .x = t.origin.x + dx * k, .y = t.origin.y + dy * k };
         } else if (t.locked and state.mode == .foot) {
             out.controls.forward = 1;
@@ -1636,7 +1671,7 @@ pub const Touch = struct {
 
         out.controls.jetpack = out.controls.jet_ascend and !state.jetpack;
 
-        if (state.dead or state.jetpack or state.court) {
+        if (state.dead or state.jetpack or state.court or state.sword) {
             t.locked = false;
             t.arming = false;
         }
@@ -1968,7 +2003,7 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
     var x = c.x;
     var y = c.y;
 
-    if (state.sortie) {
+    if (state.sortie or arms.sailing()) {
         // Match the visible ink across the 192 px atlas cells, including the
         // off-centre gun and missile silhouettes.
         const bounds: struct { span: f32, dx: f32 = 0, dy: f32 = 0 } = switch (look.icon) {
@@ -1992,10 +2027,10 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire => if (carArmed()) .rocket_up else if (arms.riding() and !arms.sailing() and !@import("samtruck.zig").cannonSelected()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
+        .fire => if (state.sword) .knife else if (carArmed()) .rocket_up else if (arms.riding() and !arms.sailing() and !@import("samtruck.zig").cannonSelected()) .missile else if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed() and !carArmed()) .knife else .fire,
         .fire2 => if (state.blade and state.armed()) .knife else .fire,
         .right => .hit_right,
-        .kick => .kick,
+        .kick => if (state.sword) .hit_left else .kick,
         .grab => if (state.gun) .fire else .grab,
         .block => .block,
         .target => .target,
@@ -2061,6 +2096,7 @@ fn weaponName(b: Button) ?[:0]const u8 {
         .fire => "GUNS",
         .aim => "MISSILE",
         .jet_ascend => "ANTI-AIR",
+        .boost => "BOOST",
         else => null,
     };
 
@@ -2086,6 +2122,16 @@ fn weaponName(b: Button) ?[:0]const u8 {
 
 fn labelFor(b: Button) ?[:0]const u8 {
     if (weaponName(b)) |name| return name;
+
+    if (state.sword) return switch (b) {
+        .fire => "CUT",
+        .block => "BLOCK",
+        .dash => "DODGE",
+        .kick => "BASH",
+        .jump => "JUMP",
+        .target => "NEXT",
+        else => null,
+    };
 
     if (!state.court) return null;
 

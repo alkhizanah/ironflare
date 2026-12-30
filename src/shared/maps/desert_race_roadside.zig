@@ -53,7 +53,7 @@ pub const Billboard = struct {
 
 pub const billboards = [_]Billboard{
     .{ .sample = 44, .side = -1, .offset = 8.4, .ridge = .{ 122, 92, 78 }, .torn = true },
-    .{ .sample = 64, .side = 1, .offset = 9.2, .half_width = 3.9, .ridge = .{ 92, 104, 108 } },
+    .{ .sample = 64, .side = 1, .offset = 6.8, .half_width = 3.9, .ridge = .{ 92, 104, 108 } },
     .{ .sample = 330, .side = -1, .offset = 10, .ridge = .{ 104, 98, 82 }, .torn = true },
 };
 

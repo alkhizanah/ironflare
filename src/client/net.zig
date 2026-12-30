@@ -7,6 +7,7 @@ const survival = @import("survival.zig");
 const battle = @import("battle.zig");
 const battleonline = @import("battleonline.zig");
 const tennis = @import("tennis.zig");
+const swordmode = @import("swordmode.zig");
 const points = @import("points.zig");
 const ui = @import("ui.zig");
 const theme = @import("theme.zig");
@@ -134,8 +135,9 @@ pub var mode_want: shared.team.Mode = .ffa;
 pub var play_want: ?shared.points.Mode = null;
 pub var survival_want = false;
 pub var survival_live = false;
-var survival_level: u16 = 0;
+pub var survival_level: u16 = 0;
 pub var badminton_want: ?shared.badminton.Mode = null;
+pub var sword_want: ?shared.swordroom.Mode = null;
 pub var clock: net.Clock = .{};
 pub var race_room = false;
 pub var race_rules: u8 = 0;
@@ -396,6 +398,7 @@ pub fn logout() void {
 fn wantedPlay() u8 {
     if (survival_want) return shared.survival.play_byte;
     if (badminton_want) |mode| return @backingInt(mode);
+    if (sword_want) |mode| return shared.swordnet.playOf(mode);
     return net.playByte(play_want);
 }
 
@@ -448,7 +451,7 @@ fn onChallenge(r: *net.Reader) void {
         race_rules
     else
         net.matchMinutes(length);
-    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else shared.environment.Id.fromByte(settings.environment), .minutes = minutes, .pass_len = @intCast(pass_len) };
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .environment = if (active) environment else @import("environmentpicker.zig").Picker.current(), .minutes = minutes, .pass_len = @intCast(pass_len) };
 
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
@@ -581,7 +584,9 @@ pub fn reset() void {
     survival_want = false;
     survival_live = false;
     badminton_want = null;
+    sword_want = null;
     tennis.leave();
+    swordmode.leave();
     jet_room = false;
     jet_want = null;
     raceonline.reset();
@@ -746,11 +751,13 @@ pub fn localTick(dt: f32) void {
 }
 
 pub fn over() bool {
+    if (swordmode.active() and !swordmode.hosted) return false;
+
     if (local and !active) return clock_known and (clock.phase == .results or (clock.phase == .live and timeLeft() <= 0));
 
     if (!active or status != .joined or !clock_known or lost) return false;
 
-    return clock.phase == .results or (!survival_live and !tennis.active() and clock.phase == .live and timeLeft() <= 0);
+    return clock.phase == .results or (!survival_live and !tennis.active() and !swordmode.active() and clock.phase == .live and timeLeft() <= 0);
 }
 
 pub fn dialogUp() bool {
@@ -808,6 +815,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     points.enter(net.playOf(play_byte));
     survival_live = play_byte == shared.survival.play_byte;
     tennis.enter(shared.badminton.Mode.fromByte(play_byte));
+    swordmode.enter(shared.swordnet.modeOf(play_byte));
 
     if (drone_room) {
         drone_mode = shared.droneroom.joinMode(race_byte);
@@ -1627,7 +1635,7 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
     if (me.deaths != my_deaths or (survival_live and me.flags & net.EntFlag.alive == 0 and g.dead <= 0)) {
         my_deaths = me.deaths;
         feedKill(me.attacker, slot);
-        if (battle.online()) battleonline.down(g);
+        if (battle.online() and !@import("killcam.zig").fell(g, me.attacker)) battleonline.down(g);
 
         if (g.dead <= 0) {
             g.hp = 0;
@@ -1760,26 +1768,38 @@ fn applyOthers(g: *Game, dt: f32) void {
 
         b.active = true;
         b.remote = true;
-        b.body.pos = pos;
-        b.prev = pos;
-        b.body.vel = .{ .x = a.vel.x + (z.vel.x - a.vel.x) * span.k, .z = a.vel.z + (z.vel.z - a.vel.z) * span.k };
-        if (flight and have_flight_velocity) {
+        const limp = b.dead >= 0 and !b.riding and a.flags & net.EntFlag.alive == 0;
+
+        if (!limp) {
+            b.body.pos = pos;
+            b.prev = pos;
+            b.body.vel = .{ .x = a.vel.x + (z.vel.x - a.vel.x) * span.k, .z = a.vel.z + (z.vel.z - a.vel.z) * span.k };
+        }
+
+        if (limp) {} else if (flight and have_flight_velocity) {
             b.body.vel.y = std.math.lerp(a.vel.y, z.vel.y, span.k);
         } else if (flight and seconds > 0) {
             b.body.vel.y = std.math.clamp((z.pos.y - a.pos.y) / seconds, -32, 32);
         }
-        b.body.grounded = a.flags & net.EntFlag.grounded != 0;
-        b.body.jetpack = jetpack and !b.riding;
+        if (!limp) b.body.grounded = a.flags & net.EntFlag.grounded != 0;
+
+        b.body.jetpack = jetpack and !b.riding and !limp;
         b.body.low = a.flags & net.EntFlag.low != 0 and !b.riding;
         b.body.slide = b.body.low and a.flags & net.EntFlag.slide != 0;
         b.human = a.flags & net.EntFlag.bot == 0;
-        b.look = looks[i];
+        b.seen = if (a.flags & net.EntFlag.aiming != 0) 1 else 0;
+        b.attacker = if (now_e.attacker == slot) game_mod.you else now_e.attacker;
+        const robot = if (survival_live and !b.human) shared.robots.slotKind(i) else null;
+
+        b.look = if (robot) |kind| shared.robots.lookOf(kind) else looks[i];
+        b.charging = robot != null and !b.body.low and a.flags & net.EntFlag.slide != 0 and a.flags & net.EntFlag.alive != 0;
+
         b.colors = outfits[i];
         b.yaw = lerpAngle(a.yaw, z.yaw, span.k);
         b.pitch = a.pitch + (z.pitch - a.pitch) * span.k;
         b.weapon = if (a.weapon < shared.weapons.specs.len) a.weapon else 0;
         b.hp = @floatFromInt(a.hp);
-        b.max_hp = if (survival_live and !b.human) 100 * survival.health(survival.levelAt(crewKills(latest))) else 100;
+        b.max_hp = if (robot) |kind| 100 * shared.robots.health(kind, survival.levelAt(crewKills(latest))) else 100;
         b.anim += dt;
         b.flash = @max(0, b.flash - dt);
         b.wind(dt);
@@ -1899,7 +1919,7 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     if (newest()) |latest| {
-        if (findEnt(latest, slot)) |me| applySelf(g, me, latest);
+        if (!swordmode.hosted) if (findEnt(latest, slot)) |me| applySelf(g, me, latest);
     }
 
     deliver(g);
@@ -1914,6 +1934,7 @@ pub fn frame(g: *Game, dt: f32) void {
     if (battle.online()) battleonline.frame(g, dt, newest(), ownRide(g));
     points.pass(g, dt);
     if (newest()) |latest| tennis.sync(g, latest, dt);
+    if (newest()) |latest| swordmode.sync(g, latest);
 
     if (t - send_at < send_every) return;
 
@@ -1940,6 +1961,7 @@ pub fn frame(g: *Game, dt: f32) void {
     in.look = settings.character;
     in.colors = settings.outfit();
     in.badminton = tennis.net_press;
+    if (swordmode.hosted) in.sword = swordmode.net_keys;
 
     in.ride = ownRide(g);
     if (battle.online()) {
@@ -2380,7 +2402,7 @@ pub fn draw(g: *const Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: 
 
     if ((!active and !local) or paused) return;
 
-    if (race_room or drone_room or jet_room) {
+    if (race_room or drone_room or jet_room or (swordmode.active() and !over())) {
         if (lost) drawLost();
 
         return;
@@ -2513,11 +2535,12 @@ fn drawResults(pad: ?c_int) void {
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
     const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
     const winner = if (survival_live) print(buf[48..96], "SURVIVAL   LEVEL {d}", .{survival.levelAt(crewKills(newest().?))}) else if (points.verdict()) |text_won| print(buf[48..96], "{s}", .{text_won}) else if (tdm) (if (sc.ally == sc.foe) print(buf[48..96], "DRAW", .{}) else if (sc.ally > sc.foe) print(buf[48..96], "BLUE TEAM WINS", .{}) else print(buf[48..96], "RED TEAM WINS", .{})) else if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
-    const score = if (survival_live) print(buf[96..128], "{d} team kills", .{crewKills(newest().?)}) else if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
+    const score = if (survival_live) print(buf[96..128], "{d} team kills", .{crewKills(newest().?)}) else if (tdm) print(buf[96..112], "{d} - {d}", .{ sc.ally, sc.foe }) else print(buf[96..112], "{d} {s}", .{ top.kills, if (swordmode.active() and !swordmode.brawl) (if (top.kills == 1) "round" else "rounds") else if (top.kills == 1) "kill" else "kills" });
     var room_buf: [48]u8 = undefined;
     const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";
     const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";
 
+    matchboard.count_word = if (swordmode.active() and !swordmode.brawl) "ROUNDS" else "KILLS";
     matchboard.roundOver(boardRows(order[0..n], &text, &list), .{ .winner = winner, .score = score, .next = next, .room = room, .key = key });
 }
 

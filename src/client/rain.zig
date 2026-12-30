@@ -57,6 +57,9 @@ fn random(seed: *u32) f32 {
 // need no triangle geometry or depth copy, even on the direct GLES path.
 pub fn draw(eye: Vec3, time: f32) void {
     const view = pvs.fromEye(eye);
+    const woodland = shared.terrain.current == .forest_race;
+    const opacity: f32 = if (woodland) 0.44 else 1;
+    const shutter: f32 = if (woodland) 0.54 else 1;
     const start_x = @as(i32, @intFromFloat(@floor(eye.x / 2))) - side / 2;
     const start_z = @as(i32, @intFromFloat(@floor(eye.z / 2))) - side / 2;
     rlgl.rlDrawRenderBatchActive();
@@ -81,8 +84,8 @@ pub fn draw(eye: Vec3, time: f32) void {
             const top = cell.top;
             if (top > eye.y + 10) continue;
             // Limit near-camera streaks and blend distant cells out before culling.
-            const reach = @min(1, 0.43 + d2 * 0.032);
-            const fade = @min(1, (324 - d2) * 0.006) * (1 - d2 * 0.0011);
+            const reach = shutter * @min(1, 0.43 + d2 * 0.032);
+            const fade = opacity * @min(1, (324 - d2) * 0.006) * (1 - d2 * 0.0011);
             for (&cell.drops) |drop| {
                 const size = drop.size;
                 const t = drop.phase - time * (8 + 4 * size);

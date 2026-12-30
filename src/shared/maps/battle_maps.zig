@@ -54,6 +54,9 @@ pub const Turf = struct {
     fern: Tint = .{ .low = .{ 120, 124, 96 }, .high = .{ 236, 240, 206 } },
     leaf: Tint = .{ .low = .{ 128, 132, 104 }, .high = .{ 240, 244, 214 } },
     pebble: [3]f32 = .{ 1, 1, 1 },
+    herb: Tint = .{ .low = .{ 150, 150, 120 }, .high = .{ 250, 240, 205 } },
+    daisies: bool = false,
+    cinders: bool = false,
     flowers: f32 = 0.34,
     dry_below: f32 = 0.985,
 };

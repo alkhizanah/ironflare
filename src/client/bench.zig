@@ -27,7 +27,7 @@ const list = blk: {
         const def = shared.maps.get(map) orelse continue;
         if (def.ready) entries = entries ++ [_]Entry{.{
             .map = map,
-            .name = if (def.mode == .racing) def.name ++ " Racing" else def.name,
+            .name = if (def.mode == .racing and map != .neon_race) def.name ++ " Racing" else def.name,
         }};
     }
 
@@ -496,6 +496,8 @@ pub fn sample(s: Sample, bots: usize, race_finished: bool) void {
         rl.TraceLog(rl.LOG_INFO, "%s", slow.ptr);
     }
 
+    const seen_tris = render.part_tris;
+
     render.part_tris = @splat(0);
     render.car_tris = 0;
     render.rider_tris = 0;
@@ -510,6 +512,8 @@ pub fn sample(s: Sample, bots: usize, race_finished: bool) void {
             const file = std.fmt.bufPrintSentinel(&name, "at_{d}.png", .{frame}, 0) catch "at.png";
 
             theme.screenshot(file.ptr);
+            std.debug.print("bench at {d} parts {any}\n", .{ frame, seen_tris });
+            @import("propart.zig").dumpTris();
         }
     }
 
