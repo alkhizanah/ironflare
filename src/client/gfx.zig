@@ -2467,12 +2467,28 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
     \\#if defined(TALL_ROCK) && !defined(GL_ES)
     \\    if (rock > 0.5) tuv *= mix(vec2(1.0), vec2(0.9, 0.9), side);
     \\#endif
+    \\#ifdef GRAZING_ROCK
+    \\    float basalt = 1.0 - step(0.5, abs(l - terrainPick.y));
+    \\    highp vec2 flow = puv * mat2(0.078, -0.041, 0.041, 0.078);
+    \\    highp vec2 fault = sin(flow + 1.8 * sin(flow.yx * vec2(0.51, 0.72)));
+    \\    tuv += basalt * (fault * 0.63 + sin(puv.yx * vec2(0.58, 0.34)) * 0.12);
+    \\#endif
     \\    if (pbrView == 8) return n * 0.5 + 0.5;
     \\    if (pbrView == 9) return vec3(steep);
     \\    if (pbrView == 10) return vec3(rock, scree, 1.0 - rock - scree);
     \\    if (pbrView == 11) return vec3(fract(tuv), side);
     \\    vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\    vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
+    \\#if defined(GRAZING_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\    if (basalt > 0.5) {
+    \\        highp vec2 strata = mat2(0.31, 0.24, -0.24, 0.31) * tuv + fault.yx * 0.15;
+    \\        float seams = smoothstep(-0.7, 0.8, fault.y + 0.54 * fault.x + 1.6 * jit);
+    \\        float deposit = (0.42 + 0.52 * seams) * smoothstep(6.0, 42.0, dist);
+    \\        vec3 bed = texture(terrainLib, vec3(strata, 0.0)).rgb / max(terrainMean[0].rgb, vec3(0.03));
+    \\        alb = mix(alb, mean4.rgb * bed, deposit);
+    \\        nt = mix(nt, vec3(0.5, 0.5, 0.82), 0.74 * deposit);
+    \\    }
+    \\#endif
     \\    vec3 mean = max(mean4.rgb, vec3(0.03));
     \\    // Keep the painted geology visible through the forest rock scan.
     \\    float rockTint = mix(0.9 - 0.31 * terrainNormal.z * (1.0 - terrainSnow.w), terrainLook.w, terrainEven.w);
@@ -3230,7 +3246,14 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
 
 const lit_fs_grain =
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (abs(colDiffuse.a * 255.0 - 248.0) < 0.5 && dist < 18.0) {
+    \\    float grainDist = dist;
+    \\    if (colDiffuse.a > 247.5 / 255.0 && colDiffuse.a < 254.5 / 255.0) {
+    \\        highp vec3 dX = dFdx(worldPos), dY = dFdy(worldPos);
+    \\        highp vec3 sight = (viewPos - worldPos) / max(dist, 0.001);
+    \\        float span = sqrt(abs(dot(cross(dX, dY), sight)));
+    \\        grainDist = clamp(span / 0.0013, dist * 0.30, dist);
+    \\    }
+    \\    if (abs(colDiffuse.a * 255.0 - 248.0) < 0.5 && grainDist < 18.0) {
     \\        vec3 face = abs(worldNormal);
     \\        vec2 plane = face.y > max(face.x, face.z) ? worldPos.xz : (face.x > face.z ? worldPos.zy : worldPos.xy);
     \\        float coat = texture(matLib, vec3(plane * 0.73, 15.0)).r;
@@ -3238,7 +3261,7 @@ const lit_fs_grain =
     \\        float high = max(texel.r, max(texel.g, texel.b));
     \\        float paint = smoothstep(0.06, 0.25, high - min(texel.r, min(texel.g, texel.b)));
     \\        float wear = 1.0 - smoothstep(0.325, 0.424, coat + 0.36 * grain);
-    \\        float reach = (1.0 - smoothstep(8.0, 18.0, dist)) * smoothstep(0.08, 0.30, high);
+    \\        float reach = (1.0 - smoothstep(8.0, 18.0, grainDist)) * smoothstep(0.08, 0.30, high);
     \\        float tooth = (coat - 0.495) * 1.26 + grain * 1.38;
     \\        vec3 exposed = mix(vec3(0.39, 0.21, 0.115), vec3(0.57, 0.55, 0.50), smoothstep(-0.035, 0.075, grain));
     \\        base = mix(base, exposed * tint.rgb * colDiffuse.rgb, reach * wear * mix(0.32, 0.69, paint));
@@ -3247,19 +3270,20 @@ const lit_fs_grain =
     \\        vec3 slope = dx * dFdx(tooth) + dy * dFdy(tooth);
     \\        n = normalize(n - slope * (reach * 0.64 * inversesqrt(max(dot(dx, dx) + dot(dy, dy), 1e-10))));
     \\    }
+    \\    bool deck = abs(colDiffuse.a * 255.0 - 249.0) < 0.5;
     \\    bool sandstone = colDiffuse.a > 252.5 / 255.0 && colDiffuse.a < 254.5 / 255.0;
-    \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && dist < 16.0) {
-    \\        vec3 ga = abs(n);
+    \\    if ((deck || (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0)) && grainDist < 16.0) {
+    \\        vec3 ga = abs(worldNormal);
     \\        bool flatOn = ga.y > max(ga.x, ga.z);
     \\        highp vec2 gp = flatOn ? worldPos.xz : (ga.x > ga.z ? worldPos.zy : worldPos.xy);
     \\        vec3 axisA = flatOn || ga.x <= ga.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
     \\        vec3 axisB = flatOn ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-    \\        float px = dist * 0.0013;
+    \\        float px = grainDist * 0.0013;
     \\        float warm = sandstone ? 0.0 : smoothstep(0.2, 0.38, (texel.r - texel.b) / max(texel.r, 0.05)) * smoothstep(0.42, 0.56, texel.g / max(texel.r, 0.05)) * step(texel.g, texel.r);
     \\        float pane = smoothstep(0.03, 0.12, texel.b - texel.r) * (1.0 - smoothstep(0.3, 0.45, texel.g));
     \\        float paint = 0.0;
     \\        float turn = 0.0;
-    \\        if (colDiffuse.a < 251.5 / 255.0) {
+    \\        if (!deck && colDiffuse.a < 251.5 / 255.0) {
     \\            float red = smoothstep(0.075, 0.16, texel.r - max(texel.g, texel.b)) * (1.0 - smoothstep(0.46, 0.65, texel.g / max(texel.r, 0.05)));
     \\            float green = smoothstep(0.04, 0.085, texel.g - max(texel.r, texel.b));
     \\            float blue = smoothstep(0.48, 0.58, texel.b) * smoothstep(0.06, 0.14, texel.b - texel.r);
@@ -3271,7 +3295,9 @@ const lit_fs_grain =
     \\        vec3 grown = vec3(0.0);
     \\        highp vec2 px1 = dFdx(gp), px2 = dFdy(gp);
     \\        highp vec2 uv1 = dFdx(uv), uv2 = dFdy(uv);
-    \\        if (warm > 0.02 && px * 85.0 < 0.62) {
+    \\        float board = deck && flatOn ? smoothstep(0.24, 0.4, texel.b / max(texel.g, 0.05)) * warm : 0.0;
+    \\        if (board > 0.0) gp.y += board * 0.002 * sin(gp.x * 4.0 + gp.y * 14.0);
+    \\        if (warm > 0.02 && board < 0.99 && px * 85.0 < 0.62) {
     \\            float dA = dot(textureLod(texture0, uv, 2.0).rgb, vec3(1.0));
     \\            highp float det = px1.x * px2.y - px1.y * px2.x;
     \\            highp vec2 ua = (uv1 * px2.y - uv2 * px1.y) / (abs(det) > 1e-12 ? det : 1e-12) * 0.02;
@@ -3279,15 +3305,20 @@ const lit_fs_grain =
     \\            float across = abs(dot(textureLod(texture0, uv + ua, 2.0).rgb, vec3(1.0)) - dA) + abs(dot(textureLod(texture0, uv - ua, 2.0).rgb, vec3(1.0)) - dA);
     \\            float along = abs(dot(textureLod(texture0, uv + ub, 2.0).rgb, vec3(1.0)) - dA) + abs(dot(textureLod(texture0, uv - ub, 2.0).rgb, vec3(1.0)) - dA);
     \\            float direction = smoothstep(0.4, 0.6, (across + 0.004) / (across + along + 0.008));
-    \\            turn = mix(turn, direction, 1.0 - smoothstep(0.30, 0.62, px * 85.0));
+    \\            turn = mix(turn, direction, (1.0 - board) * (1.0 - smoothstep(0.30, 0.62, px * 85.0)));
     \\        }
     \\        if (wood > 0.02) {
     \\            vec2 footprint = max(vec2(px), max(abs(px1), abs(px2)));
     \\            if (turn < 0.99) grown += fibres(gp, footprint.y, vec2(2.15, 22.0)) * (1.0 - turn);
     \\            if (turn > 0.01) grown += fibres(gp, footprint.x, vec2(22.0, 2.15)) * turn;
     \\        }
-    \\        vec3 grit = mix(mineral, grown, wood) * (1.0 - wallGrain.z) * (1.0 - pane) * (1.0 - smoothstep(9.0, 16.0, dist));
+    \\        vec3 grit = mix(mineral, grown, wood) * (1.0 - wallGrain.z) * (1.0 - pane) * (1.0 - smoothstep(9.0, 16.0, grainDist));
     \\        float hold = 1.05 - 0.6 * smoothstep(0.45, 0.8, dot(texel.rgb, vec3(0.3333)));
+    \\        if (board > 0.0) {
+    \\            float timber = (1.0 - smoothstep(9.0, 16.0, grainDist)) * board;
+    \\            base *= mix(vec3(1.0), vec3(0.90, 0.92, 0.94), timber);
+    \\            hold = mix(hold, 1.05, board);
+    \\        }
     \\        base *= clamp(1.0 + grit.x * hold, 0.62, 1.34);
     \\        n = normalize(n - (axisA * grit.y + axisB * grit.z) * 0.85);
     \\    }

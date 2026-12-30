@@ -3729,7 +3729,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool, painted: bool) void {
         const frontier = shared.terrain.current == .desert;
         const facade = frontier and (std.mem.startsWith(u8, info.file, "frontier/house_") or namedModel(info.file, &.{ "frontier/casement.glb", "frontier/pane.glb", "frontier/portal.glb", "frontier/cornice.glb" }));
         const sandstone = frontier and (std.mem.startsWith(u8, info.file, "frontier/rock_") or namedModel(info.file, &.{ "frontier/boulder.glb", "frontier/cairn.glb", "frontier/pillar.glb" }));
-        const surface: u8 = if (assets.mobile or leafy) 255 else if (steelFittings(info.file)) 248 else if (shared.terrain.current == .desert_race and (info.group == .rock or race_mesa)) 250 else if (frontier and std.mem.indexOf(u8, info.file, "mesa") != null) 253 else if (sandstone) 254 else if (facade) 251 else 252;
+        const surface: u8 = if (assets.mobile or leafy) 255 else if (steelFittings(info.file)) 248 else if (namedModel(info.file, &.{ "construction/tower.glb", "construction/tower2.glb" })) 249 else if (shared.terrain.current == .desert_race and (info.group == .rock or race_mesa)) 250 else if (frontier and std.mem.indexOf(u8, info.file, "mesa") != null) 253 else if (sandstone) 254 else if (facade) 251 else 252;
 
         const last: usize = @intCast(model.materialCount - 1);
         const barked = info.group == .tree and last > 1 and wash[1] > @as(u16, wash[0]) + 6;

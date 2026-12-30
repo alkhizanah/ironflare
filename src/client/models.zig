@@ -2500,6 +2500,60 @@ fn streetPlanter(b: *Builder, lo: Vec3, hi: Vec3) void {
     b.quad(earth[0], earth[1], earth[2], earth[3], up);
 }
 
+fn shopFace(b: *Builder, x: f32, y0: f32, y1: f32, z0: f32, z1: f32, bottom: palette.Rgb, top: palette.Rgb) void {
+    const a = vec(x, y0, z0);
+    const c = vec(x, y1, z1);
+    const n: [3]Vec3 = @splat(.{ .x = -1 });
+
+    b.rawTri(.{ a, vec(x, y0, z1), c }, n, .{ bottom, bottom, top });
+    b.rawTri(.{ a, c, vec(x, y1, z0) }, n, .{ bottom, top, top });
+}
+
+fn shopDoor(b: *Builder, st: shared.world.Structure) void {
+    const lo = st.min;
+    const hi = st.max;
+    const oak = palette.Rgb{ 128, 82, 48 };
+    const end = palette.Rgb{ 73, 43, 29 };
+
+    b.style.layer = 17;
+    if (st.tone == .frame) {
+        shopFace(b, lo.x, lo.y, hi.y, lo.z, hi.z, .{ 94, 58, 34 }, oak);
+        b.style.color = end;
+        for ([_]f32{ lo.z, hi.z }, [_]f32{ -1, 1 }) |z, sign| {
+            b.quad(vec(lo.x, lo.y, z), vec(lo.x, hi.y, z), vec(hi.x, hi.y, z), vec(hi.x, lo.y, z), .{ .z = sign });
+        }
+        for ([_]f32{ lo.y, hi.y }, [_]f32{ -1, 1 }) |y, sign| {
+            b.quad(vec(lo.x, y, lo.z), vec(lo.x, y, hi.z), vec(hi.x, y, hi.z), vec(hi.x, y, lo.z), .{ .y = sign });
+        }
+
+        return;
+    }
+
+    const glass = st.tone == .f_screen;
+    if (glass) {
+        const middle = lo.y + (hi.y - lo.y) * 0.58;
+        const street = palette.Rgb{ 63, 78, 78 };
+        const sky = palette.Rgb{ 106, 128, 135 };
+        b.style.layer = null;
+        shopFace(b, hi.x - 0.002, lo.y, middle, lo.z, hi.z, .{ 87, 94, 88 }, street);
+        shopFace(b, hi.x - 0.002, middle, middle + 0.15, lo.z, hi.z, street, sky);
+        shopFace(b, hi.x - 0.002, middle + 0.15, hi.y, lo.z, hi.z, sky, .{ 64, 88, 98 });
+        b.style.layer = 15;
+    } else {
+        shopFace(b, hi.x - 0.002, lo.y, hi.y, lo.z, hi.z, oak, end);
+    }
+
+    for ([_]f32{ 1.0 / 3.0, 2.0 / 3.0 }) |t| {
+        const z = lo.z + (hi.z - lo.z) * t;
+        if (glass) shopFace(b, lo.x + 0.003, lo.y, hi.y, z - 0.023, z + 0.017, .{ 28, 24, 21 }, end);
+        shopFace(b, lo.x, lo.y, hi.y, z - 0.014, z + 0.014, end, .{ 157, 108, 64 });
+    }
+    b.style.layer = 4;
+    const bar = if (glass) hi.y - 0.29 else lo.y;
+    shopFace(b, lo.x - 0.002, bar, bar + 0.032, lo.z, hi.z, end, oak);
+    if (!glass) shopFace(b, lo.x - 0.002, hi.y - 0.024, hi.y, lo.z, hi.z, oak, end);
+}
+
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     if (st.tone == .tarmac and shared.terrain.current == .japan) return;
 
@@ -2526,7 +2580,11 @@ fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     b.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
     defer b.grime = null;
 
-    if (shared.terrain.current == .japan and st.tone == .pot) return streetPlanter(b, st.min, st.max);
+    if (shared.terrain.current == .japan) switch (st.tone) {
+        .pot => return streetPlanter(b, st.min, st.max),
+        .frame, .beam, .f_screen => return shopDoor(b, st),
+        else => {},
+    };
 
     if (shared.terrain.current == .japan and size.y < 0.05 and st.min.y < 0.02) {
         const y = st.max.y;
