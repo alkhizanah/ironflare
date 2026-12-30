@@ -3472,16 +3472,18 @@ const lit_fs_deco =
     \\#endif
     \\
 ++ road_grain ++
-    \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier)).r;
     \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(TERRAIN_BAKE)
+    \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier), -0.45).r;
     \\            vec2 span = fwidth(uv) * vec2(512.0 * (1.0 + frontier), 512.0);
     \\            float footprint = max(span.x, span.y);
     \\            float blurred = smoothstep(0.85, 4.5, footprint);
     \\            float resolved = 1.0 - smoothstep(2.5, 9.0, footprint);
-    \\            float onset = mix(0.70, 0.66, frontier) - 0.06 * blurred;
-    \\            float broken = smoothstep(mix(0.63, 0.59, frontier), onset + 0.05, wear) * resolved;
-    \\            float cracks = smoothstep(onset, onset + 0.16 - 0.05 * blurred, wear - aggregate * 0.18) * broken;
+    \\            float onset = mix(0.763, 0.732, frontier) - 0.070 * blurred;
+    \\            float edgeWidth = clamp(0.48 * fwidth(wear), 0.028, 0.100);
+    \\            float broken = smoothstep(mix(0.63, 0.59, frontier), onset + 0.035, wear) * resolved;
+    \\            float cracks = smoothstep(onset - edgeWidth, onset + edgeWidth, wear - aggregate * 0.12) * broken;
     \\#else
+    \\            float wear = texture(matLib, vec3(uv.x * (1.0 + frontier), uv.y, 48.0 + frontier)).r;
     \\            float hairline = 1.0 / max(0.0105, fwidth(wear) * 0.7);
     \\            float cracks = clamp(1.35 - (0.825 - wear) * hairline, 0.0, 1.0) * min(1.0, 0.06 * hairline);
     \\#endif
@@ -14007,12 +14009,13 @@ pub const Renderer = struct {
 
     pub fn spotlight(r: *Renderer, on: bool) void {
         const night = r.environment.night > 0;
-        const rim: f32 = if (!on) 0.28 else if (night) 0.84 else 0.56;
+        const rim: f32 = if (!on) 0.28 else if (night or neoncity.active()) 0.46 else 0.56;
+        const fill: f32 = if (!on) 1 else if (night or neoncity.active()) 1.24 else 1.09;
 
-        if (r.rim_gain == rim) return;
+        if (r.rim_gain == rim and r.fill_gain == fill) return;
 
         r.rim_gain = rim;
-        r.relightActors(if (!on) 1 else if (night) 1.34 else 1.09);
+        r.relightActors(fill);
     }
 
     pub fn standAt(r: *Renderer, at: Vec3) void {
@@ -14226,6 +14229,25 @@ pub const Renderer = struct {
             }
 
             form[3] = 0.9;
+        }
+
+        if (r.stage == null and (night or neoncity.active())) {
+            const city = neoncity.active();
+            const sky = @max(luminance(irr[0]), 0);
+            const bounce = @max(0, 0.18 - sky) * 0.86;
+            const grey = luminance(key);
+            const lift = std.math.clamp(0.48 / @max(grey, 0.001), 1, 1.45);
+            for (&key, &irr[0], [3]f32{ 0.85, 0.94, 1.0 }) |*direct, *ambient, tint| {
+                direct.* = std.math.lerp(direct.*, grey, 0.22) * lift;
+                ambient.* = std.math.lerp(ambient.*, sky, if (city) @as(f32, 0.12) else 0.24) + bounce * tint;
+            }
+            if (city) {
+                var axis = Vec3{ .x = luminance(irr[1]), .y = luminance(irr[2]), .z = luminance(irr[3]) };
+                axis = axis.add(.{ .y = 0.065 });
+                const dir = axis.scale(1 / @max(axis.length(), 0.06));
+                side = .{ dir.x, dir.y, dir.z };
+            }
+            form = .{ 0.36, 1.54, 0.16, 1.14 };
         }
 
         for (&irr) |*row| {

@@ -1091,7 +1091,7 @@ pub fn view(g: *const Game) ?View {
     const settle: f32 = if (chase) speedfeel.cruise() * (1 - out) else 0;
     const lens: f32 = if (chase) 1 else 0.5;
     fov_widen = if (driver_view) speedfeel.fov() * lens * (1 - out) * @min(1, 85 / render.base_fov) else 0;
-    gfx.speed_blur = if ((g.racing or battle.active()) and driver_view) speedfeel.blur() * (1 - out) else 0;
+    gfx.speed_blur = if ((g.racing or battle.active()) and driver_view) speedfeel.blur() * (1 - out) * (if (g.racing) @as(f32, 0.68) else 1.0) else 0;
 
     // Compensate only part of the wider lens so the scenery opens up while
     // the car stays readable. Apply inertia before the existing collision tests.

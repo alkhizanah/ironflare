@@ -17,7 +17,7 @@ const sides = 128;
 const rows = 4;
 
 const Range = struct { file: []const u8, suns: [3]f32, mute: f32 = 0 };
-const Mood = struct { sun: Rgb, fill: Rgb, haze: Rgb, near: f32, far: f32 };
+const Mood = struct { sun: Rgb, fill: Rgb, haze: Rgb, near: f32, far: f32, valley: bool = false };
 
 fn rangeOf() ?Range {
     return switch (shared.terrain.current) {
@@ -34,6 +34,14 @@ pub fn skyFile(name: []const u8) ?[]const u8 {
 }
 
 fn moodOf(r: *const gfx.Renderer) Mood {
+    if (r.environment.id == .rainy and shared.terrain.current == .forest_race) return .{
+        .sun = .{ 0.20, 0.21, 0.24 },
+        .fill = .{ 0.24, 0.27, 0.31 },
+        .haze = r.fog_color,
+        .near = 0.43,
+        .far = 0.33,
+        .valley = true,
+    };
     return switch (r.environment.id) {
         .midday => if (shared.terrain.current == .desert_race) .{ .sun = .{ 2.35, 2.12, 1.80 }, .fill = .{ 0.44, 0.47, 0.54 }, .haze = .{ 0.655, 0.63, 0.61 }, .near = 0.265, .far = 0.47 } else .{ .sun = .{ 2.3, 2.12, 1.86 }, .fill = .{ 0.40, 0.49, 0.62 }, .haze = .{ 0.56, 0.66, 0.79 }, .near = 0.17, .far = 0.48 },
         .golden_hour => if (shared.terrain.current == .desert_race) .{ .sun = .{ 3.7, 1.95, 0.95 }, .fill = .{ 0.46, 0.33, 0.36 }, .haze = .{ 0.86, 0.50, 0.38 }, .near = 0.23, .far = 0.46 } else .{ .sun = .{ 2.6, 1.5, 0.76 }, .fill = .{ 0.26, 0.31, 0.44 }, .haze = .{ 0.80, 0.60, 0.47 }, .near = 0.12, .far = 0.37 },
@@ -174,7 +182,7 @@ fn light(range: Range, mood: Mood, sun: Vec3) ?rl.Texture2D {
 
     for (0..h) |y| {
         const tilt = high - (high - low) * (@as(f32, @floatFromInt(y)) + 0.5) / h;
-        const fog = mood.near + 0.45 * between(1.2, -1.4, tilt);
+        const fog = mood.near + if (mood.valley) 0.57 * between(11, 0.5, tilt) else 0.45 * between(1.2, -1.4, tilt);
 
         for (directions, 0..) |dir, x| {
             const paint = from[(y * w + x) * 3 ..][0..3];

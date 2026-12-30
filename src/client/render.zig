@@ -1441,8 +1441,11 @@ fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     // Parallel transport the wrist instead of projecting a fixed pole.
     // Projecting it through the blade direction flips the forearm on a cut.
     const swing = axis.add(v.up).scale(1 / (1 + axis.dot(v.up)));
-    const back = v.forward.neg().add(v.right.scale(0.38));
-    const out = back.sub(swing.scale(back.dot(axis))).normalize();
+    const back = v.forward.neg().add(v.right.scale(0.24));
+    const extension = easeInOut(math.clamp01((axis.dot(v.forward) - 0.22) / 0.78));
+    const across = easeInOut(math.clamp01((-axis.dot(v.right) - 0.25) / 0.7));
+    const roll = std.math.lerp(1.32 * extension, -0.72, across);
+    const out = rotate(back.sub(swing.scale(back.dot(axis))).normalize(), axis, roll);
     const y = out.scale(wrist.y).add(z.cross(out).scale(wrist.x)).normalize();
     const basis: Basis = .{ .x = y.cross(z), .y = y, .z = z };
     r.setSurface(.{ .roughness = 0.9 });
@@ -1451,7 +1454,11 @@ fn swordHands(r: *gfx.Renderer, g: *const Game, v: View) void {
     const depth = @import("glproc.zig").depthRange;
     depth(0, 0.94);
     defer depth(0, 1);
-    _ = viewHand(r, v, .fist_r, b.hilt, basis);
+    const rake = 0.315 + 0.15 * extension;
+    const grip = rotateBasis(basis, out.cross(z).normalize(), rake);
+    const elbow = fromView(v, .{ .x = 0.38, .y = -1, .z = 0.06 });
+    const shoulder = v.eye.add(fromView(v, .{ .x = 0.25, .y = -0.34, .z = -0.065 }));
+    _ = vmhands.draw(r, .fist_r, mesh.transform(b.hilt, grip, 1), basisPoint(grip, shoulder.sub(b.hilt)), basisPoint(grip, elbow), 0, 0.45);
     if (b.shield == null) {
         const hand = b.hilt.sub(axis.scale(0.13));
         const palm = v.forward.add(v.right.scale(0.92));

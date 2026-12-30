@@ -1003,8 +1003,8 @@ pub fn clearSweep(slot: u8) void {
 // Local camera coordinates. The server and both fighters' contact poses
 // keep using the full skeleton. Use the same attack windows for the wrists.
 const Grip = struct {
-    at: Vec3 = .{ .x = 0.235, .y = -0.187, .z = 0.446 },
-    axis: Vec3 = .{ .x = -0.11, .y = 0.83, .z = 0.53 },
+    at: Vec3 = .{ .x = 0.268, .y = -0.256, .z = 0.515 },
+    axis: Vec3 = .{ .x = -0.105, .y = 0.975, .z = 0.18 },
     shield: f32 = 0,
 
     fn blend(a: Grip, b: Grip, t: f32) Grip {
@@ -1016,8 +1016,8 @@ fn gripAt(kit: room.Kit, act: room.Act, t: f32) Grip {
     const rest: Grip = .{};
     if (act.guards() or act == .bash) {
         const lunge: f32 = if (act == .bash) @sin(math.clamp01(t / 0.36) * std.math.pi) else 0;
-        if (kit == .shield) return .{ .at = vec(0.29, -0.13, 0.48), .shield = 1 + 0.39 * lunge };
-        return .{ .at = vec(0.265, 0.04, 0.56 + 0.1 * lunge), .axis = vec(-0.85, -0.29, 0.44) };
+        if (kit == .shield) return .{ .at = vec(0.29, -0.18, 0.51), .shield = 1 + 0.39 * lunge };
+        return .{ .at = vec(0.225, -0.084, 0.54 + 0.1 * lunge), .axis = vec(-0.94, 0.225, 0.235) };
     }
     const overhead = act == .heavy or act == .jumpcut or act == .charge;
     const raised: Grip = .{ .at = vec(0.305, 0.135, 0.48), .axis = vec(0.32, 0.9, 0.34) };
