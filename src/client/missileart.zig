@@ -359,8 +359,8 @@ pub fn load() void {
 
             const t = rl.LoadTextureFromImage(image);
 
-            rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
-            rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+            @import("mips.zig").surface(t);
+            if (assets.mobile) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
             rl.UnloadImage(image);
             looks[i / sheets.len].sheets[i % sheets.len] = t;
             gl.rest();

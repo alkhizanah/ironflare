@@ -128,7 +128,7 @@ fn bake() void {
 
     sheet = rl.LoadTextureFromImage(.{ .data = pixels.ptr, .width = width, .height = cell, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA });
     rl.GenTextureMipmaps(&sheet);
-    rl.SetTextureFilter(sheet, rl.TEXTURE_FILTER_TRILINEAR);
+    @import("mips.zig").surface(sheet);
     rl.SetTextureWrap(sheet, rl.TEXTURE_WRAP_CLAMP);
 }
 

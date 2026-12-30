@@ -190,7 +190,9 @@ fn loadPart(dir: []const u8, name: []const u8, base: []const u8) Part {
     for (1..@as(usize, @intCast(full.materialCount))) |j| {
         const t = full.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture;
 
-        if (t.id > 0) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        if (t.id > 0) {
+            if (assets.mobile) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else @import("mips.zig").surface(t);
+        }
     }
 
     p.lods[0] = full;

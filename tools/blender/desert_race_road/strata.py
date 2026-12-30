@@ -245,7 +245,9 @@ if __name__ == "__main__":
     save(finish(light, pigment, (120, 80, 64), 214, 4), out / "frontier_rock.jpg")
     grey = (pigment @ LUMA)[..., None]
     chalk = np.full(3, 200.0) + (pigment - grey) * 0.10 + (grey - grey.mean()) * 0.8
-    save(finish(light, chalk, (146, 147.5, 147.7), 236, 4), out / "frontier_rock_pale.jpg", 512)
+    pale = finish(light, chalk, (146, 147.5, 147.7), 236, 4)
+    save(pale, out / "frontier_rock_pale.jpg", 512)
+    save(pale, out / "frontier_rock_pale.pc.jpg", 1024)
     if "--outcrops-only" in sys.argv:
         sys.exit(0)
     light, pigment = bake(918, 13, 4, 0.20)

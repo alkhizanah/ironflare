@@ -513,8 +513,8 @@ fn paint() ?rl.Texture2D {
 
     const tex: rl.Texture2D = .{ .id = id, .width = page_wide, .height = page_tall, .mipmaps = page_levels, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    @import("mips.zig").surface(tex);
+    if (assets.mobile) rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
     rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
 
     return tex;

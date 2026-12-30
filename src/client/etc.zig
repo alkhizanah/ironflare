@@ -15,7 +15,6 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     if (!std.mem.endsWith(u8, path, ".glb")) return;
 
     const stem = path[0 .. path.len - 4];
-    const scenery = !assets.mobile and (std.mem.startsWith(u8, stem, "props/") or std.mem.indexOf(u8, stem, "/props/") != null);
     const sandstone_scan = std.mem.indexOf(u8, stem, "/frontier_study/") != null or
         std.mem.indexOf(u8, stem, "/frontier_sections/") != null;
 
@@ -45,10 +44,6 @@ pub fn apply(model: rl.Model, path: []const u8) void {
             if (needles and map.texture.mipmaps <= 1) @import("mips.zig").cutout(&map.texture, 0.45);
 
             filtered(&map.texture);
-
-            if (pictured and (scenery or sandstone_scan or needles)) {
-                rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
-            }
         }
 
         if (std.mem.indexOf(u8, stem, "guns/") != null or std.mem.indexOf(u8, stem, "/drone_") != null) emission(&model.materials[j].maps[rl.MATERIAL_MAP_EMISSION], stem, j);
@@ -74,7 +69,7 @@ fn filtered(texture: *allowzero rl.Texture2D) void {
 
     if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
 
-    rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
+    @import("mips.zig").surface(texture.*);
 }
 
 pub const Header = struct {

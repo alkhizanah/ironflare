@@ -118,7 +118,7 @@ pub fn load() void {
 
     const skin = (looks[@backingInt(Part.head)] orelse return).materials[1].maps[0].texture;
 
-    rl.SetTextureFilter(skin, if (assets.mobile) rl.TEXTURE_FILTER_ANISOTROPIC_4X else rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    if (assets.mobile) rl.SetTextureFilter(skin, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else @import("mips.zig").surface(skin);
 
     for (looks) |m| if (m) |model| {
         for (1..@intCast(model.materialCount)) |k| model.materials[k].maps[0].texture = skin;

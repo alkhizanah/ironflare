@@ -144,7 +144,7 @@ fn loadTexture(tag: []const u8, k: usize) rl.Texture2D {
     const sub = std.fmt.bufPrint(&name, "tracks/{s}/t{d}.jpg", .{ tag, k }) catch return std.mem.zeroes(rl.Texture2D);
     const tex = mips.load(assets.file(&buf, sub).ptr);
 
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+    mips.surface(tex);
 
     return tex;
 }
@@ -269,7 +269,7 @@ fn parse(tag: []const u8) !void {
         detail = mips.load(assets.file(&dbuf, "tracks/detail.png").ptr);
 
         if (detail.id != 0) {
-            rl.SetTextureFilter(detail, rl.TEXTURE_FILTER_TRILINEAR);
+            mips.surface(detail);
             rl.SetTextureWrap(detail, rl.TEXTURE_WRAP_REPEAT);
         }
     }

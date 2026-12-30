@@ -215,7 +215,7 @@ pub fn load(map: shared.terrain.Map) void {
     glTexParameteri(tex_array, 0x2800, 0x2601);
     glTexParameteri(tex_array, 0x2802, 0x2901);
     glTexParameteri(tex_array, 0x2803, 0x2901);
-    glTexParameteri(tex_array, 0x84FE, if (assets.mobile) 4 else 16);
+    if (assets.mobile) glTexParameteri(tex_array, 0x84FE, 4) else @import("glproc.zig").surfaceAnisotropy(tex_array);
     glBindTexture(tex_array, 0);
 
     while (glGetError() != 0) {}

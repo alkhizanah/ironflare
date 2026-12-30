@@ -487,8 +487,6 @@ fn loadStripped(dir: []const u8, name: []const u8, part: []const u8, wheels_of: 
 
     const merged = if (model.materialCount > 2) model else mesh.mergeFlat(model);
 
-    if (!assets.mobile) crisp(merged, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
-
     if (salvage) |hook| hook(path, merged);
 
     if (!retain_vertices and (!keep_cpu or model.materialCount <= 2)) mesh.dropCpu(merged);
@@ -500,7 +498,8 @@ pub fn crisp(model: rl.Model, filter: c_int) void {
     for (0..@intCast(model.materialCount)) |i| {
         const texture = model.materials[i].maps[rl.MATERIAL_MAP_ALBEDO].texture;
 
-        if (@import("mips.zig").pictured(texture.id)) rl.SetTextureFilter(texture, filter);
+        if (!@import("mips.zig").pictured(texture.id)) continue;
+        if (assets.mobile) rl.SetTextureFilter(texture, filter) else @import("mips.zig").surface(texture);
     }
 }
 

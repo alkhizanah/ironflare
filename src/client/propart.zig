@@ -1284,7 +1284,8 @@ pub fn nearDetail() u8 {
 }
 
 fn paintedStem(buf: []u8, dir: []const u8, plain: []const u8) ?[]const u8 {
-    const full = !assets.mobile and nearDetail() == 2;
+    const shared_uv = std.mem.eql(u8, plain, "japan/boughs") and std.c.getenv("DF_PHONEMODELS") == null;
+    const full = !assets.mobile and (nearDetail() == 2 or shared_uv);
 
     for ([_][]const u8{ if (full) ".hd" else ".ph", ".ph" }) |suffix| {
         var path_buf: [512]u8 = undefined;
@@ -1530,7 +1531,7 @@ fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
         var path: [512]u8 = undefined;
         var name_buf: [96]u8 = undefined;
         const extension = if (assets.mobile) "etc" else if (cutoutAtlas(atlas)) "png" else "jpg";
-        const sheet = if (atlas == .frontier_rock and !shared.maps.forest_race.noon) "frontier_rock_pale" else @tagName(atlas);
+        const sheet = if (atlas == .frontier_rock and !shared.maps.forest_race.noon) (if (assets.mobile) "frontier_rock_pale" else "frontier_rock_pale.pc") else @tagName(atlas);
         const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ sheet, extension }) catch return;
         if (assets.mobile) {
             texture.* = etc.load(assets.file(&path, name)) orelse return;
@@ -1539,10 +1540,8 @@ fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
             if (texture.id == 0) return;
             if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
         }
-        rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
-        if (atlas == .frontier_rock or (!assets.mobile and !cutoutAtlas(atlas))) {
-            rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
-        }
+        @import("mips.zig").surface(texture.*);
+        if (assets.mobile and atlas == .frontier_rock) rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
         if (atlas == .japan_shops) @import("mips.zig").limit(texture.*, 5);
         rl.SetTextureWrap(texture.*, if (atlas == .frontier_rock) rl.TEXTURE_WRAP_REPEAT else rl.TEXTURE_WRAP_CLAMP);
     }

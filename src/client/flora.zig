@@ -948,7 +948,7 @@ fn picture(name: []const u8, tail: []const u8) rl.Texture2D {
             p.texture = rl.LoadTextureFromImage(p.image);
             rl.UnloadImage(p.image);
             p.image = std.mem.zeroes(rl.Image);
-            rl.SetTextureFilter(p.texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+            if (assets.mobile) rl.SetTextureFilter(p.texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X) else mips.surface(p.texture);
             if (p.sheet()) mips.limit(p.texture, 5);
             rl.SetTextureWrap(p.texture, if (p.sheet()) rl.TEXTURE_WRAP_CLAMP else rl.TEXTURE_WRAP_REPEAT);
         }
@@ -1352,7 +1352,7 @@ fn bakeCards(list: []const Draft) void {
         const t = rl.LoadTextureFromImage(cut.image);
 
         rl.UnloadImage(cut.image);
-        rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+        mips.surface(t);
         rl.SetTextureWrap(t, rl.TEXTURE_WRAP_CLAMP);
         mips.limit(t, 4);
         stands[d.species].shapes[d.shape].albedo = t;
@@ -1456,7 +1456,7 @@ fn bakeCard(big: rl.RenderTexture, s: Species, shape: *Shape) rl.RenderTexture {
             var form = small.texture;
 
             rl.GenTextureMipmaps(&form);
-            rl.SetTextureFilter(form, rl.TEXTURE_FILTER_TRILINEAR);
+            mips.surface(form);
             rl.SetTextureWrap(form, rl.TEXTURE_WRAP_CLAMP);
             mips.limit(form, 4);
             rlgl.rlUnloadFramebuffer(small.id);

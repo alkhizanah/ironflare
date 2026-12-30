@@ -287,7 +287,7 @@ fn stackOf(colour: []const u8, glowing: ?[]const u8) gl.Id {
     gl.rest();
     gl.mipmaps(gl.stack);
     gl.filter(gl.stack, true, true);
-    gl.param(gl.stack, 0x84fe, if (strain.weak) 2 else 8);
+    @import("glproc.zig").surfaceAnisotropy(gl.stack);
     gl.bind(0, gl.stack, 0);
     gl.rest();
 
@@ -363,7 +363,7 @@ fn loadStore() void {
     gl.image2(gl.flat, gl.rgba8, image.width, image.height, gl.rgba, gl.byte, image.data);
     gl.mipmaps(gl.flat);
     gl.filter(gl.flat, true, false);
-    gl.param(gl.flat, 0x84fe, if (strain.weak) 2 else 8);
+    @import("glproc.zig").surfaceAnisotropy(gl.flat);
     gl.bind(0, gl.flat, 0);
 }
 

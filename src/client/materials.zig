@@ -27,7 +27,7 @@ const levels = std.math.log2_int(usize, side) + 1;
 const chain = span(false);
 const road_cracks = @embedFile("assets/textures/road_cracks.r8");
 const road_scan = "tracks/detail.png";
-const version = 8;
+const version = if (assets.mobile) 8 else 9;
 
 fn levelSide(level: usize) usize {
     return side >> @intCast(level);
@@ -177,12 +177,12 @@ const Work = struct {
 
         matlib.paint(l, half);
 
-        const ok = l != matlib.asphalt_layer or aggregate(half, work.scan);
+        const race = l == matlib.forest_asphalt_slice or l == matlib.frontier_chipseal_slice;
+        const paved = l == matlib.asphalt_layer;
+        const ok = !paved or aggregate(half, top, work.scan);
 
-        widen(half, top);
-        // The unfiltered 256px scan has higher contrast than the bilinear
-        // top level. Derive its first mip from the displayed road surface.
-        shrink(pixels, if (l == matlib.forest_asphalt_slice or l == matlib.frontier_chipseal_slice) 1 else 2);
+        if (race and !assets.mobile) scanCubic(half, top) else widen(half, top, !assets.mobile and paved and ok);
+        shrink(pixels, if (race) 1 else 2);
 
         return ok;
     }
@@ -257,7 +257,32 @@ fn decode(data: []const u8, out: []u8, name: []const u8) bool {
     return true;
 }
 
-fn aggregate(pixels: []u8, source: []const u8) bool {
+fn grainBand(rgba: [*]const u8, top: []u8) void {
+    const row = side * 2 * 4;
+
+    for (0..size * size) |i| {
+        const p = (i / size) * 4 * row + (i % size) * 16;
+        const start = (i / size) * 2 * side + (i % size) * 2;
+        var sample: [4]i32 = undefined;
+        var total: i32 = 0;
+
+        for (&sample, 0..) |*dst, j| {
+            const at = p + (j / 2) * 2 * row + (j % 2) * 8;
+            const sum = @as(i32, rgba[at]) + rgba[at + 4] + rgba[at + row] + rgba[at + row + 4];
+
+            dst.* = @divTrunc(sum + 2, 4);
+            total += dst.*;
+        }
+
+        const mean = @divTrunc(total + 2, 4);
+
+        for (sample, 0..) |value, j| {
+            top[start + (j / 2) * side + j % 2] = @intCast(128 + @divTrunc(value - mean, 2));
+        }
+    }
+}
+
+fn aggregate(pixels: []u8, top: []u8, source: []const u8) bool {
     if (source.len == 0) return false;
 
     var image = rl.LoadImageFromMemory(".png", source.ptr, @intCast(source.len));
@@ -267,6 +292,15 @@ fn aggregate(pixels: []u8, source: []const u8) bool {
     defer rl.UnloadImage(image);
 
     rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+
+    if (image.data == null or image.format != rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) return false;
+
+    if (!assets.mobile and image.width == side * 2 and image.height == side * 2) {
+        grainBand(@ptrCast(image.data), top);
+    } else if (!assets.mobile) {
+        @memset(top, 128);
+    }
+
     rl.ImageResize(&image, size, size);
 
     if (image.data == null or image.width != size or image.height != size) return false;
@@ -285,7 +319,36 @@ fn aggregate(pixels: []u8, source: []const u8) bool {
     return true;
 }
 
-fn widen(source: []const u8, out: []u8) void {
+fn scanTaps(i: usize) [4]usize {
+    const mid = i / 2;
+    const step = if (i % 2 == 0) size - 1 else 1;
+
+    return .{ (mid + size - step) % size, mid, (mid + step) % size, (mid + 2 * step) % size };
+}
+
+fn scanCubic(source: []const u8, top: []u8) void {
+    const weights = [_]i32{ -9, 111, 29, -3 };
+
+    for (0..side) |y| {
+        const rows = scanTaps(y);
+
+        for (0..side) |x| {
+            const cols = scanTaps(x);
+            var sum: i32 = 0;
+
+            for (rows, weights) |row, wy| {
+                var part: i32 = 0;
+
+                for (cols, weights) |col, wx| part += wx * @as(i32, source[row * size + col]);
+                sum += wy * part;
+            }
+
+            top[y * side + x] = @intCast(std.math.clamp(@divTrunc(sum + 8192, 16384), 0, 255));
+        }
+    }
+}
+
+fn widen(source: []const u8, out: []u8, grain: bool) void {
     for (0..side) |y| {
         const near_y = y / 2;
         const far_y = (near_y + (if (y % 2 == 0) size - 1 else 1)) % size;
@@ -296,7 +359,11 @@ fn widen(source: []const u8, out: []u8) void {
             const near = @as(u32, source[near_y * size + near_x]) * 3 + source[near_y * size + far_x];
             const far = @as(u32, source[far_y * size + near_x]) * 3 + source[far_y * size + far_x];
 
-            out[y * side + x] = @intCast((near * 3 + far + 8) / 16);
+            const i = y * side + x;
+            const value: i32 = @intCast((near * 3 + far + 8) / 16);
+            const delta = if (grain) @as(i32, out[i]) - 128 else 0;
+
+            out[i] = @intCast(std.math.clamp(value + delta, 0, 255));
         }
     }
 }
@@ -334,8 +401,11 @@ var road_pixels: [2][chain]u8 = undefined;
 var road_kept = false;
 var streaks: [2]c_uint = @splat(0);
 
-fn keepRoads(pixels: []const u8) void {
-    for ([_]usize{ matlib.forest_asphalt_slice, matlib.frontier_chipseal_slice }, &road_pixels) |l, *out| @memcpy(out, pixels[l * chain ..][0..chain]);
+fn keepRoads(pixels: []const u8, small: bool) void {
+    for ([_]usize{ matlib.forest_asphalt_slice, matlib.frontier_chipseal_slice }, &road_pixels) |l, *out| {
+        const top = out[0 .. side * side];
+        if (small) scanCubic(matlib.sources[l].scan, top) else @memcpy(top, pixels[l * chain ..][0 .. side * side]);
+    }
 
     road_kept = true;
 }
@@ -463,7 +533,7 @@ pub fn load() c_uint {
 
     if (!hit and !broken) store.begin();
 
-    if (!assets.mobile and !small) keepRoads(pixels);
+    if (!assets.mobile) keepRoads(pixels, small);
 
     const id = upload(pixels, small, &beat);
 
@@ -533,7 +603,7 @@ fn upload(pixels: []const u8, small: bool, beat: *Beat) c_uint {
 
     if (failed == 0) failed = glGetError();
 
-    glTexParameteri(array, 0x84FE, if (assets.mobile) 4 else 16);
+    if (assets.mobile) glTexParameteri(array, 0x84FE, 4) else @import("glproc.zig").surfaceAnisotropy(array);
     _ = glGetError();
     glPixelStorei(0x0CF5, 4);
     glBindTexture(array, 0);
@@ -566,7 +636,7 @@ pub fn putTop(l: usize, source: *const [size * size]u8) void {
 
     defer std.heap.page_allocator.free(pixels);
 
-    widen(source, pixels);
+    widen(source, pixels, false);
 
     if (!compressed()) {
         glproc.texSubImage3D(array, 0, 0, 0, @intCast(l), side, side, 1, red, unsigned_byte, pixels.ptr);

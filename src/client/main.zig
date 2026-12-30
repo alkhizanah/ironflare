@@ -8,6 +8,7 @@ const nitro = @import("nitro.zig");
 const nitroview = @import("nitroview.zig");
 const carlab = @import("carlab.zig");
 const cameratune = @import("cameratune.zig");
+const surfaceaudit = @import("surfaceaudit.zig");
 const vmhands = @import("vmhands.zig");
 const nitrofx = @import("nitrofx.zig");
 const builtin = @import("builtin");
@@ -855,7 +856,9 @@ fn applyLive() void {
         if (vsync_on) rl.SetWindowState(rl.FLAG_VSYNC_HINT) else rl.ClearWindowState(rl.FLAG_VSYNC_HINT);
     }
 
-    if (settings.fullscreen != rl.IsWindowFullscreen()) rl.ToggleFullscreen();
+    const toggle = settings.fullscreen != rl.IsWindowFullscreen();
+    if (toggle) rl.ToggleFullscreen();
+    if (toggle or rl.IsWindowResized()) theme.syncDpi();
 }
 
 var prism_glow: gfx.Glow = .{};
@@ -1628,8 +1631,11 @@ fn bufferNativeScene() bool {
 fn sceneTarget() ?rl.RenderTexture2D {
     if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene() and !fpvcam.wanted() and !dronereplay.split()) return null;
 
-    const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
-    const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
+    const width = if (assets.mobile) rl.GetScreenWidth() else rl.GetRenderWidth();
+    const height = if (assets.mobile) rl.GetScreenHeight() else rl.GetRenderHeight();
+    const scale = sceneScale();
+    const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(width)) * scale));
+    const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(height)) * scale));
 
     const slot = &scene_targets[scene_target_index];
     scene_target_index = (scene_target_index + 1) % scene_targets.len;
@@ -1814,6 +1820,7 @@ fn releaseHeap() void {
 }
 
 pub fn main() void {
+    if (!assets.mobile) surfaceaudit.init();
     carlab.init();
     memlog.at("main");
     walkcam.lodSwitch();
@@ -2189,7 +2196,6 @@ fn session(ui_dir: []const u8) bool {
             @import("mips.zig").load(path.ptr);
         renderer.useGround(texture);
         if (snowfield) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
-        if (snowfield and !assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
         break :blk texture;
     } else .{};
     defer if (detail_texture.id != 0) rl.UnloadTexture(detail_texture);
@@ -3330,6 +3336,11 @@ fn session(ui_dir: []const u8) bool {
         sense.update(&game, feeling);
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
+        if (driving.seat == null or driving.place != 0) {
+            gfx.road_run = .{ 0, 0 };
+            gfx.speed_blur = 0;
+        }
+
         const player_view = game.renderView();
         const scene_view = cliprec.view(killcam.take(&game, @import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt)));
         const now = walkcam.reviewView(@import("battlescope.zig").view(&game, scene_view));
@@ -3424,11 +3435,12 @@ fn session(ui_dir: []const u8) bool {
 
         const boxed = playing and !render.clean_shot and !net.dialogUp() and !bench.screen and render.skip & (128 | 262144) == 0 and hud.scopeFilled(&game);
 
+        if (!assets.mobile and surfaceaudit.enabled) surfaceaudit.arm();
         if (target) |rt| {
             const scene_start = rl.GetTime();
 
             gputime.mark(0);
-            nitrofx.pass = if (!assets.mobile and rt.texture.width < rl.GetScreenWidth() and game.racing and nitroview.heroWanted() and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
+            nitrofx.pass = if (!assets.mobile and rt.texture.width < rl.GetRenderWidth() and game.racing and nitroview.heroWanted() and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rt.texture.width, rt.texture.height);
@@ -3613,6 +3625,7 @@ fn session(ui_dir: []const u8) bool {
         }
         if (bench.screen) bench.results() else if (bench.active) bench.overlay();
         cameratune.draw(game.arsenal.current().weapon, font);
+        if (!assets.mobile and surfaceaudit.enabled) surfaceaudit.draw(font);
 
         const cpu_end = rl.GetTime();
 

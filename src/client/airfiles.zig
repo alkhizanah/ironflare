@@ -75,7 +75,7 @@ pub fn ground(name: []const u8) gl.Id {
     if (texture.id == 0) return 0;
     if (texture.mipmaps <= 1) rl.GenTextureMipmaps(&texture);
 
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    mips.surface(texture);
     rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_REPEAT);
 
     return texture.id;
@@ -113,7 +113,7 @@ pub fn skins(stem: []const u8, out: []gl.Id) void {
         if (colour.mipmaps <= 1) mips.cutout(colour, 0.45);
         if (colour.mipmaps <= 1) rl.GenTextureMipmaps(colour);
 
-        rl.SetTextureFilter(colour.*, rl.TEXTURE_FILTER_TRILINEAR);
+        mips.surface(colour.*);
         out[k - 1] = colour.id;
     }
 }

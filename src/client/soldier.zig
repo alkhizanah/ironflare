@@ -549,10 +549,9 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
 
     if (!assets.mobile and own.texture.id != 0 and own.texture.mipmaps <= 1) {
         rl.GenTextureMipmaps(&own.texture);
-        rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_TRILINEAR);
     }
 
-    if (!assets.mobile) rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    if (!assets.mobile) mips.surface(own.texture);
 
     for (look.lods[1..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
 
@@ -589,8 +588,8 @@ fn loadRelief(dir: []const u8, name: []const u8) ?rl.Texture2D {
     if (texture.id == 0) return null;
 
     rl.GenTextureMipmaps(&texture);
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    mips.surface(texture);
+    if (assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
 
     return texture;
 }
@@ -612,7 +611,7 @@ pub fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
 
     if (texture.id == 0) return null;
 
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    mips.surface(texture);
 
     return texture;
 }
@@ -678,7 +677,7 @@ fn loadCard(dir: []const u8, name: []const u8) ?Card {
 
     if (texture.id == 0) return null;
 
-    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    if (!assets.mobile) mips.surface(texture);
 
     const stem = std.fmt.bufPrint(&buf, "{s}.card", .{name}) catch return null;
     var card: Card = .{

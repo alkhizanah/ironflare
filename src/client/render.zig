@@ -974,6 +974,10 @@ fn drawBareArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
     const transform = mesh.transform(origin, basis, s);
 
     if (lod orelse art.bare orelse art.body) |body| {
+        const maps = !assets.mobile and r.phase == .main and !r.gun_mr and near and size >= gunart.near_pixels and !weapons.isMelee(weapons.specs[weapon]);
+        if (maps) r.gunMaps(true);
+        defer if (maps) r.gunMaps(false);
+
         if (!drawTurning(r, art, body, weapon, origin, basis, s)) r.drawAuthoredModel(body, transform);
     } else r.draw(models.guns[weapon], transform, true);
 

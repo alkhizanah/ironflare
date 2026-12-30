@@ -331,7 +331,7 @@ fn drawAtlas() ?rl.Texture2D {
 
     const tex: rl.Texture2D = .{ .id = id, .width = @intCast(page), .height = @intCast(page * 2), .mipmaps = levels, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
-    rl.SetTextureFilter(tex, if (assets.mobile) rl.TEXTURE_FILTER_TRILINEAR else rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    if (assets.mobile) rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR) else mips.surface(tex);
     rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_REPEAT);
     mips.limit(tex, levels - 1);
 

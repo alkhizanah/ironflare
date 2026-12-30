@@ -166,13 +166,13 @@ pub fn show(path: [:0]const u8, mode: []const u8) void {
         const albedo = &mat.maps[rl.MATERIAL_MAP_ALBEDO].texture;
 
         if (albedo.id > 1 and albedo.mipmaps <= 1 and albedo.format < rl.PIXELFORMAT_COMPRESSED_DXT1_RGB) rl.GenTextureMipmaps(albedo);
-        if (albedo.id > 1) rl.SetTextureFilter(albedo.*, rl.TEXTURE_FILTER_TRILINEAR);
+        if (albedo.id > 1) @import("mips.zig").surface(albedo.*);
 
         for (channels) |channel| {
             const tex = &mat.maps[@intCast(channel.slot)].texture;
             if (tex.id <= 1) continue;
             if (tex.mipmaps <= 1) rl.GenTextureMipmaps(tex);
-            rl.SetTextureFilter(tex.*, rl.TEXTURE_FILTER_TRILINEAR);
+            @import("mips.zig").surface(tex.*);
         }
     }
 

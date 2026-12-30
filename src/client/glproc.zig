@@ -8,6 +8,54 @@ fn proc(comptime name: []const u8, comptime T: type) *const T {
     return @extern(*const T, .{ .name = name });
 }
 
+var max_anisotropy: ?c_int = null;
+
+fn queryAnisotropy() c_int {
+    const get = proc("glGetIntegerv", fn (c_uint, *c_int) callconv(.c) void);
+    const ext = proc("glGetStringi", fn (c_uint, c_uint) callconv(.c) ?[*:0]const u8);
+    const mem = @import("std").mem;
+    var count: c_int = 0;
+    get(0x821d, &count);
+    for (0..@intCast(@max(count, 0))) |i| {
+        const name = mem.span(ext(0x1f03, @intCast(i)) orelse continue);
+        if (mem.eql(u8, name, "GL_EXT_texture_filter_anisotropic") or mem.eql(u8, name, "GL_ARB_texture_filter_anisotropic")) {
+            var limit: c_int = 1;
+            get(0x84ff, &limit);
+            return @min(16, limit);
+        }
+    }
+    return 1;
+}
+
+pub fn surfaceAnisotropy(target: c_uint) void {
+    if (builtin.abi.isAndroid()) return;
+    if (max_anisotropy == null) max_anisotropy = queryAnisotropy();
+    if (max_anisotropy.? > 1) proc("glTexParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(target, 0x84fe, max_anisotropy.?);
+}
+
+pub const MipQuery = enum { extension, core, estimate };
+var mip_query: ?MipQuery = null;
+
+pub fn mipQuery() MipQuery {
+    if (mip_query) |known| return known;
+    const get = proc("glGetIntegerv", fn (c_uint, *c_int) callconv(.c) void);
+    const ext = proc("glGetStringi", fn (c_uint, c_uint) callconv(.c) ?[*:0]const u8);
+    const mem = @import("std").mem;
+    var count: c_int = 0;
+    get(0x821d, &count);
+    for (0..@intCast(@max(count, 0))) |i| {
+        const name = mem.span(ext(0x1f03, @intCast(i)) orelse continue);
+        if (mem.eql(u8, name, "GL_ARB_texture_query_lod")) {
+            mip_query = .extension;
+            return .extension;
+        }
+    }
+    var major: c_int = 0;
+    get(0x821b, &major);
+    mip_query = if (major >= 4) .core else .estimate;
+    return mip_query.?;
+}
+
 pub fn genQueries(n: c_int, ids: [*]c_uint) void {
     proc("glGenQueries", fn (c_int, [*]c_uint) callconv(.c) void)(n, ids);
 }

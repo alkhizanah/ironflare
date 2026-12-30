@@ -82,7 +82,7 @@ pub fn filtered(texture: *allowzero rl.Texture2D) void {
 
     if (texture.mipmaps <= 1 and texture.format < rl.PIXELFORMAT_COMPRESSED_DXT1_RGB) rl.GenTextureMipmaps(texture);
 
-    rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
+    @import("mips.zig").surface(texture.*);
 }
 
 fn channel(im: ?rl.Image, x: c_int, y: c_int, w: c_int, h: c_int, c: usize) f32 {

@@ -100,8 +100,8 @@ fn picture(dir: []const u8, name: []const u8) ?rl.Texture2D {
     if (texture.id == 0) return null;
 
     rl.GenTextureMipmaps(&texture);
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    @import("mips.zig").surface(texture);
+    if (assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
 
     return texture;
 }

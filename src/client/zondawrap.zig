@@ -20,9 +20,8 @@ fn load() ?rl.Texture2D {
     if (image.id == 0) return null;
     if (!assets.mobile) {
         if (image.mipmaps < 2) rl.GenTextureMipmaps(&image);
-        rl.SetTextureFilter(image, rl.TEXTURE_FILTER_TRILINEAR);
     }
-    rl.SetTextureFilter(image, if (assets.mobile) rl.TEXTURE_FILTER_ANISOTROPIC_4X else rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    if (assets.mobile) rl.SetTextureFilter(image, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else @import("mips.zig").surface(image);
     return image;
 }
 

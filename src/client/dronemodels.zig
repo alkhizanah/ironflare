@@ -217,7 +217,9 @@ pub fn load(kind: Kind) void {
     for (1..@as(usize, @intCast(body.materialCount))) |j| {
         const t = body.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture;
 
-        if (t.id > 0) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+        if (t.id > 0) {
+            if (assets.mobile) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else @import("mips.zig").surface(t);
+        }
     }
 
     a.radius = @max(@max(box.max.x - box.min.x, box.max.z - box.min.z), box.max.y - box.min.y) * 0.5;

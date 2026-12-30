@@ -1088,7 +1088,7 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
         _ = passer(kind, .late, .none);
     }
 
-    if (!fieldMoving(field) or scene.width >= rl.GetScreenWidth()) {
+    if (!fieldMoving(field) or scene.width >= rl.GetRenderWidth()) {
         pending = field;
 
         return;

@@ -635,7 +635,7 @@ fn buildSkin(gpa: std.mem.Allocator) !void {
     gl.imageStack(gl.rgba8, side, side, layers, gl.rgba, pixels.ptr);
     gl.filter(gl.stack, true, true);
     gl.mipmaps(gl.stack);
-    gl.param(gl.stack, 0x84fe, if (gl.mobile) 2 else 8);
+    if (gl.mobile) gl.param(gl.stack, 0x84fe, 2) else @import("glproc.zig").surfaceAnisotropy(gl.stack);
     gl.bind(0, gl.stack, 0);
 }
 

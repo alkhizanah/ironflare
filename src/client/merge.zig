@@ -16,6 +16,7 @@ const Layout = struct {
     cols: usize = 1,
     rows: usize = 1,
     texel: f32 = 0,
+    inset: [2]f32 = .{ 0, 0 },
 };
 
 fn textured(m: rl.Material) bool {
@@ -109,8 +110,11 @@ fn desktopAtlas(model: rl.Model, layout: Layout) ?rl.Texture2D {
     const first = model.materials[layout.owner[0]].maps[0].texture;
     const tile_w: usize = @intCast(first.width);
     const tile_h: usize = @intCast(first.height);
-    const width = tile_w * layout.cols;
-    const atlas = rl.GenImageColor(@intCast(width), @intCast(tile_h * layout.rows), rl.WHITE);
+    const pad: usize = if (@min(tile_w, tile_h) >= 128) 4 else 1;
+    const stride = tile_w + pad * 2;
+    const height = tile_h + pad * 2;
+    const width = stride * layout.cols;
+    const atlas = rl.GenImageColor(@intCast(width), @intCast(height * layout.rows), rl.WHITE);
 
     defer rl.UnloadImage(atlas);
 
@@ -132,11 +136,18 @@ fn desktopAtlas(model: rl.Model, layout: Layout) ?rl.Texture2D {
         rl.ImageFormat(&image, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 
         const src: [*]const u8 = @ptrCast(image.data);
-        const x0 = (s % layout.cols) * tile_w;
-        const y0 = (s / layout.cols) * tile_h;
+        const x0 = (s % layout.cols) * stride;
+        const y0 = (s / layout.cols) * height;
 
-        for (0..tile_h) |y| {
-            @memcpy(out[((y0 + y) * width + x0) * 4 ..][0 .. tile_w * 4], src[y * tile_w * 4 ..][0 .. tile_w * 4]);
+        for (0..height) |y| {
+            const sy = @min(y -| pad, tile_h - 1);
+            const row = out[((y0 + y) * width + x0) * 4 ..][0 .. stride * 4];
+            const pixels = src[sy * tile_w * 4 ..][0 .. tile_w * 4];
+            @memcpy(row[pad * 4 ..][0 .. tile_w * 4], pixels);
+            for (0..pad) |x| {
+                @memcpy(row[x * 4 ..][0..4], pixels[0..4]);
+                @memcpy(row[(stride - 1 - x) * 4 ..][0..4], pixels[pixels.len - 4 ..]);
+            }
         }
     }
 
@@ -144,7 +155,7 @@ fn desktopAtlas(model: rl.Model, layout: Layout) ?rl.Texture2D {
 
     if (texture.id == 0) return null;
 
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    mips.surface(texture);
     rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_CLAMP);
 
     return texture;
@@ -155,6 +166,10 @@ fn tileUv(layout: Layout, slot: usize, u: f32, v: f32) [2]f32 {
     const row: f32 = @floatFromInt(slot / layout.cols);
     const cols: f32 = @floatFromInt(layout.cols);
     const rows: f32 = @floatFromInt(layout.rows);
+    if (!assets.mobile) {
+        const x, const y = layout.inset;
+        return .{ (col + x + std.math.clamp(u, 0, 1) * (1 - 2 * x)) / cols, (row + y + std.math.clamp(v, 0, 1) * (1 - 2 * y)) / rows };
+    }
     const edge = layout.texel * 0.5;
 
     return .{ (col + std.math.clamp(u, edge, 1 - edge)) / cols, (row + std.math.clamp(v, edge, 1 - edge)) / rows };
@@ -243,7 +258,15 @@ pub fn one(model: rl.Model, stem: []const u8) rl.Model {
 
     var tiled = layout;
 
-    if (atlas) |a| tiled.texel = @as(f32, @floatFromInt(layout.cols)) / @as(f32, @floatFromInt(a.width));
+    if (atlas) |a| {
+        tiled.texel = @as(f32, @floatFromInt(layout.cols)) / @as(f32, @floatFromInt(a.width));
+        if (!assets.mobile) {
+            const first = model.materials[layout.owner[0]].maps[0].texture;
+            const u = @as(f32, @floatFromInt(first.width)) * tiled.texel;
+            const v = @as(f32, @floatFromInt(first.height * @as(c_int, @intCast(layout.rows)))) / @as(f32, @floatFromInt(a.height));
+            tiled.inset = .{ (1 - u) * 0.5, (1 - v) * 0.5 };
+        }
+    }
 
     const merged = build(model, tiled, atlas != null) orelse {
         if (atlas) |a| rl.UnloadTexture(a);

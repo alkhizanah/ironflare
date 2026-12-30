@@ -235,7 +235,7 @@ fn bake() void {
     var t = texture();
 
     rl.GenTextureMipmaps(&t);
-    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    if (@import("assets.zig").mobile) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X) else @import("mips.zig").surface(t);
     rl.SetTextureWrap(t, rl.TEXTURE_WRAP_REPEAT);
 }
 

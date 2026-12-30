@@ -7,6 +7,7 @@ const shared = @import("shared");
 const occlude = @import("occlude.zig");
 const programcache = @import("programcache.zig");
 const essl = @import("essl.zig");
+const surfaceaudit = @import("surfaceaudit.zig");
 const assets = @import("assets.zig");
 const groundbake = @import("groundbake.zig");
 const materials = @import("materials.zig");
@@ -33,7 +34,7 @@ const neoncity = @import("neoncity.zig");
 const Vec3 = shared.math.Vec3;
 
 pub const near_plane: f32 = 0.08;
-pub var sharpen_amount: f32 = 0.22;
+pub var sharpen_amount: f32 = 0;
 pub var vm_near: f32 = 0.02;
 pub var vm_hip: f32 = 0;
 pub const vm_hip_fovy_default: f32 = 54;
@@ -4223,6 +4224,8 @@ const lit_fs_normal =
     \\        highp vec3 bb = p2 * du1.y + p1 * du2.y;
     \\#if !defined(GL_ES) && !defined(LIT_LEAF) && !defined(FRONTIER_STATIC_ROCK) && (defined(PROP_FIXED) || defined(LIT_PROP))
     \\        highp float basisFloor = matId == -3.0 && tint.a >= 0.976 && propData.y == 0.0 ? 1e-24 : 1e-12;
+    \\#elif defined(GLOVE_ROUGH)
+    \\        highp float basisFloor = gunMr > 0.2 && gl_DepthRange.far < 0.1 ? 1e-20 : 1e-12;
     \\#else
     \\        const highp float basisFloor = 1e-12;
     \\#endif
@@ -4268,17 +4271,29 @@ const lit_fs_normal =
     \\        if (fineSize.x > 200.0) {
     \\            vec2 fineUv = uv * fineSize / 150.0;
     \\            float nearWeight = 1.0 - smoothstep(3.5, 14.0, dist);
+    \\#if defined(PROP_FIXED) || defined(LIT_PROP)
+    \\            vec3 surfaceNormal = abs(worldNormal);
+    \\            vec2 surfacePos = surfaceNormal.y > max(surfaceNormal.x, surfaceNormal.z) ? worldPos.xz : (surfaceNormal.x > surfaceNormal.z ? worldPos.zy : worldPos.xy);
+    \\            float tag = floor((1.0 - tint.a) * 255.0 + 0.5);
+    \\            bool timber = tag == 5.0 || tag == 4.0 || (tag == 0.0 && surfaceNormal.y < 0.25 && texel.r > texel.g * 1.10 && texel.g > texel.b * 1.15);
+    \\            vec2 texX = dFdx(uv) * fineSize, texY = dFdy(uv) * fineSize;
+    \\            float footprint = abs(texX.x * texY.y - texX.y * texY.x);
+    \\            float resolve = 1.0 - smoothstep(0.23, 1.6, footprint);
+    \\            vec2 tile = mat2(0.83, 0.56, -0.56, 0.83) * surfacePos;
+    \\            vec2 grainPos = timber ? surfacePos.yx * vec2(0.94, 2.1) : tile * 0.88;
+    \\            float detailLayer = timber ? 11.0 : 14.0;
+    \\            float tooth = texture(matLib, vec3(grainPos, detailLayer)).r - 0.5;
+    \\            float pores = texture(matLib, vec3(tile.yx * 1.47 + 0.37, 45.0)).r - 0.5;
+    \\            float patina = texture(matLib, vec3(fineUv, 45.0)).r - 0.5;
+    \\            float solid = smoothstep(0.025, 0.14, max(max(texel.r, texel.g), texel.b)) * (tag == 7.0 ? 0.0 : 1.0);
+    \\            float strength = (0.68 + 0.32 * resolve) * nearWeight * solid;
+    \\            float relief = tooth * (timber ? 1.6 : 0.87) + pores * (timber ? 0.34 : 0.74);
+    \\            base *= 1.0 + clamp(relief + patina * 0.71, -0.25, 0.25) * strength;
+    \\#else
     \\            float fine = texture(matLib, vec3(fineUv, 45.0)).r + texture(matLib, vec3(fineUv.yx * 2.3 + 0.37, 14.0)).r - 1.0;
     \\            float strength = (0.55 + 0.32 * nearWeight) * (1.0 - wallGrain.z * smoothstep(0.34, 0.5, texel.g));
     \\            base *= clamp(1.0 + fine * strength * (1.0 - smoothstep(5.0, 16.0, dist)), 0.72, 1.3);
-    \\            vec2 footprint = fwidth(uv) * fineSize;
-    \\            float magnified = nearWeight * (1.0 - smoothstep(0.8, 2.0, max(footprint.x, footprint.y)));
-    \\            if (magnified > 0.0) {
-    \\                const vec3 luma = vec3(0.299, 0.587, 0.114);
-    \\                float value = dot(texel.rgb, luma);
-    \\                float broad = dot(textureLod(texture0, uv, 1.35).rgb, luma);
-    \\                base *= 1.0 + magnified * clamp(0.52 * (value - broad) / (value + 0.14), -0.16, 0.16);
-    \\            }
+    \\#endif
     \\        }
     \\    }
     \\#endif
@@ -5329,7 +5344,8 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    vec2 rake = vec2(dot(sunDir.xz, vec2(0.83, 0.56)), dot(sunDir.xz, vec2(-0.56, 0.83)));
     \\    float crest = clamp(-dot(tuft.yz, sunDir.xz) * 0.46 - dot(straw.yz, rake) * 0.15, -0.23, 0.23);
     \\    float grain = clamp(fine * mix(0.55, 0.39, feet) + tuft.x * 0.83 + straw.x * 0.17 + crest * close, -0.52, 0.57);
-    \\    vec3 turf = mix(baked, col, 0.32 * lawn * close) * (1.0 + grain * vec3(1.06, 1.0, 0.78));
+    \\    float keepSurface = lawn * mix(0.62, 0.40, close);
+    \\    vec3 turf = mix(baked, col, keepSurface) * (1.0 + grain * vec3(1.06, 1.0, 0.78));
     \\    float dry = 0.52 * cover + 0.48 * swell(p * 3.7 + 3.0).x + 0.32 * tuft.x + 0.13 * straw.x;
     \\    float worn = smoothstep(0.54, 0.82, dry);
     \\    float value = dot(turf, vec3(0.3, 0.59, 0.11));
@@ -5497,7 +5513,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    turn *= turn;
     \\    turn *= turn;
     \\    float t = turn.x / max(turn.x + turn.y, 1e-5);
-    \\    float close = 1.0 - smoothstep(9.0, 46.0, dist);
+    \\    float close = 1.0 - smoothstep(12.0, 84.0, dist);
     \\    highp float down = -worldPos.y;
     \\    vec3 tone[2];
     \\    vec3 lean[2];
@@ -5533,7 +5549,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float stone = smoothstep(0.86 - 0.26 * foot, 0.74 - 0.28 * foot, face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10 + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
     \\    highp vec2 spot = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    spot.y = 1.0 - spot.y;
-    \\    vec3 calm = textureLod(groundLit, spot, 3.5).rgb;
+    \\    vec3 calm = textureLod(groundLit, spot, mix(1.6, 3.5, smoothstep(12.0, 72.0, dist))).rgb;
     \\    float lum = dot(calm, vec3(0.3, 0.59, 0.11));
     \\    float tuft = swell(along * vec2(0.9, 1.3) + 2.0).x * 0.5 + speck * 0.3 + swell(along * vec2(4.6, 5.3)).x * 0.2;
     \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
@@ -5542,6 +5558,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    vec3 brush = mix(calm * soft / max(lum, 0.001), soft * vec3(0.86, 1.08, 0.50), 0.6) * (0.42 + 1.05 * tuft) * (0.62 + 0.62 * smoothstep(0.30, 0.68, swell(worldPos.xz * 0.135 + 5.0).x)) * mix(vec3(1.0), hour, 0.55);
     \\    float grass = smoothstep(-0.012, 0.04, baked.g - max(0.98 * baked.r, baked.b));
     \\    float cover = mix(0.48 * grass * smoothstep(-0.65, 0.54, worldPos.y), 1.0, smoothstep(6.0, 16.0, worldPos.y));
+    \\    vec2 slopeUv = mat2(0.87, 0.49, -0.49, 0.87) * worldPos.xz + worldPos.y * vec2(-0.31, 0.47);
+    \\    vec3 mossBed = texture(terrainLib, vec3(slopeUv * 0.21, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
+    \\    brush *= clamp(1.0 + dot(mossBed - 1.0, vec3(0.17, 0.31, 0.06)), 0.76, 1.24);
     \\    turf = mix(turf, brush, (1.0 - smoothstep(0.85, 0.93, face.y)) * cover);
     \\    float bank = smoothstep(1.5, 4.5, worldPos.y) * (1.0 - smoothstep(0.84, 0.93, face.y));
     \\    turf = mix(turf, brush, moonlit * bank);
@@ -6605,6 +6624,13 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        vec4 surface = texture(groundDetail, worldPos.xz * 0.42) - 0.5;
     \\#endif
     \\        float pd = mix(dot(surface.ga, vec2(0.24, 0.65)), surface.b * 1.06, 15.0 - l);
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(FAR_GROUND) && !defined(TERRAIN_BAKE)
+    \\        if (dist < 19.0) {
+    \\            vec2 paving = mat2(0.62, 0.35, -0.35, 0.62) * worldPos.xz;
+    \\            float aggregate = texture(matLib, vec3(paving, 47.0)).r - 0.5;
+    \\            pd += (aggregate * (l > 14.5 ? 0.88 : 0.42) - 0.18 * pd) * (1.0 - smoothstep(5.0, 19.0, dist));
+    \\        }
+    \\#endif
     \\        col = baked * (1.0 + pd * w * mix(0.95, 0.52, smoothstep(20.0, 140.0, dist)));
     \\#if (defined(CITY_ROAD) || defined(CLEAN_ROAD)) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\        if (l > 14.5) {
@@ -6763,7 +6789,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    if (dist < 7.0) {
     \\        vec2 gritUv = mat2(1.54, -0.62, 0.62, 1.54) * worldPos.xz;
     \\        float grit = texture(matLib, vec3(gritUv, 45.0)).r - 0.5;
-    \\        col *= 1.0 + clamp(grit * 0.50, -0.14, 0.14) * (1.0 - smoothstep(2.0, 7.0, dist));
+    \\        float fleck = texture(matLib, vec3(gritUv.yx * 0.44 + 0.23, 42.0)).r - 0.5;
+    \\        float detailMix = l > 13.5 ? 1.0 : 0.52;
+    \\        col *= 1.0 + clamp(grit * 0.78 + fleck * detailMix, -0.21, 0.21) * (1.0 - smoothstep(2.0, 7.0, dist));
     \\    }
     \\#endif
     \\#if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
@@ -9316,8 +9344,7 @@ fn carMap(dir: []const u8, name: []const u8, part: []const u8, kind: []const u8)
     if (tex.id == 0) return null;
 
     rl.GenTextureMipmaps(&tex);
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+    mips.surface(tex);
 
     return tex;
 }
@@ -12877,6 +12904,7 @@ pub const Renderer = struct {
 
     fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, lighting: *const LightingParams) void {
         rlgl.rlEnableShader(sh.id);
+        if (!assets.mobile and surfaceaudit.enabled) surfaceaudit.bind(sh);
         const held = r.world_params != null;
 
         if (l.light_vp >= 0) rlgl.rlSetUniformMatrix(l.light_vp, asMat(rlgl.Matrix, if (held) shadeAt(r.light_vp, view) else r.light_vp));
@@ -13006,6 +13034,7 @@ pub const Renderer = struct {
         const xf: [3]f32 = if (r.ground_detail.id != 0 and r.ground_map.id != 0) r.ground_xf else .{ 0, 0, 0 };
 
         litUniform(l.ground_xf, &xf, rl.SHADER_UNIFORM_VEC3);
+        if (!assets.mobile and surfaceaudit.enabled and r.flora_blade) surfaceaudit.bladeSource(r.ground_color, xf[1]);
 
         const ao_xf: [4]f32 = if (xf[2] > 0.5 and !lightbake.off) .{ xf[0], xf[1], r.ground_ao[0], r.ground_ao[1] } else .{ 0, 0, 0, 1 };
 
@@ -13080,7 +13109,7 @@ pub const Renderer = struct {
     pub fn useGround(r: *Renderer, t: rl.Texture2D) void {
         if (t.id == 0) return;
 
-        rl.SetTextureFilter(t, if (assets.mobile) rl.TEXTURE_FILTER_TRILINEAR else rl.TEXTURE_FILTER_ANISOTROPIC_16X);
+        mips.surface(t);
         rl.SetTextureWrap(t, rl.TEXTURE_WRAP_REPEAT);
         r.ground_detail = t;
     }
@@ -13130,7 +13159,7 @@ pub const Renderer = struct {
         rlgl.rlUnloadFramebuffer(tile.id);
         var film = tile.texture;
         rl.GenTextureMipmaps(&film);
-        rl.SetTextureFilter(film, rl.TEXTURE_FILTER_TRILINEAR);
+        mips.surface(film);
         rl.SetTextureWrap(film, rl.TEXTURE_WRAP_REPEAT);
         return film;
     }
@@ -13172,7 +13201,7 @@ pub const Renderer = struct {
         rlgl.rlUnloadFramebuffer(bank.id);
         r.frontier_bank = bank.texture;
         rl.GenTextureMipmaps(&r.frontier_bank);
-        rl.SetTextureFilter(r.frontier_bank, rl.TEXTURE_FILTER_TRILINEAR);
+        mips.surface(r.frontier_bank);
         rl.SetTextureWrap(r.frontier_bank, rl.TEXTURE_WRAP_CLAMP);
     }
 
@@ -13531,7 +13560,7 @@ pub const Renderer = struct {
 
             if (t.id == 0) return;
 
-            rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+            mips.surface(t);
             rl.SetTextureWrap(t, rl.TEXTURE_WRAP_REPEAT);
             m.* = t;
         }
@@ -14206,7 +14235,7 @@ pub const Renderer = struct {
         r.ground_color = color;
         r.ground_code = code;
         r.blade_pick = pick;
-        if (!assets.mobile and color.id != 0) rl.SetTextureFilter(color, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+        if (!assets.mobile and color.mipmaps > 1) mips.surface(color);
         if (terrainlib.even[3] > 0.5) {
             for ([_]usize{ frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
                 r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
@@ -15766,13 +15795,17 @@ pub const Renderer = struct {
         rlgl.rlActiveTextureSlot(0);
         rl.EndMode3D();
 
-        if (!r.in_post) return;
+        if (!r.in_post) {
+            if (!assets.mobile and surfaceaudit.enabled) surfaceaudit.capture(null);
+            return;
+        }
 
         if (!r.fx.resolve()) {
             r.in_post = false;
             speed_blur = 0;
             return;
         }
+        if (!assets.mobile and surfaceaudit.enabled) surfaceaudit.capture(r.fx.scene_fbo);
         rlgl.rlDisableFramebuffer();
 
         // Sky and material shaders already applied the weather grade.
@@ -16059,12 +16092,25 @@ fn linkShader(v: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Shade
     const f: [:0]const u8 = testTurf(f_in) orelse f_in;
     const at = std.mem.indexOf(u8, f, library_marker);
     const plain = if (strain.plain and std.mem.indexOf(u8, defines, "#define WATER_PLACE") == null and std.mem.indexOf(u8, f, "WEAK_CARD") != null) (if (std.mem.indexOf(u8, defines, "#define STRATA") != null) "#define PLAIN_SURFACE\n" else "#define WEAK_CARD\n") else "";
-    if (at == null and defines.len == 0 and plain.len == 0) return loadProgram(v, f);
+    if (at == null and defines.len == 0 and plain.len == 0) {
+        if (!assets.mobile and surfaceaudit.enabled and std.mem.indexOf(u8, f, "#define FLORA_BLADE") != null) {
+            const measured = surfaceaudit.bladeShader(f) catch return loadProgram(v, f);
+            defer std.heap.c_allocator.free(measured);
+            return loadProgram(v, measured);
+        }
+        return loadProgram(v, f);
+    }
     const cut = (std.mem.indexOfScalar(u8, f, '\n') orelse return std.mem.zeroes(rl.Shader)) + 1;
     const end = at orelse f.len;
     const tail = if (at) |offset| f[offset + library_marker.len ..] else "";
     const src = std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..cut], plain, surfaceDefines(at != null), defines, f[cut..end], if (at != null) light_library else "", tail }, 0) catch return std.mem.zeroes(rl.Shader);
     defer std.heap.c_allocator.free(src);
+    if (!assets.mobile and surfaceaudit.enabled) {
+        if (surfaceaudit.instrument(src) catch null) |measured| {
+            defer std.heap.c_allocator.free(measured);
+            return loadProgram(v, measured);
+        }
+    }
     return loadProgram(v, src);
 }
 

@@ -140,12 +140,12 @@ pub fn applyPreset(p: Preset) void {
     switch (p) {
         .low => {
             effects = 0;
-            render_scale = 0.7;
+            render_scale = if (assets.mobile) 0.7 else 1;
             view_dist = 0.6;
         },
         .medium => {
             effects = if (assets.mobile) 0 else 1;
-            render_scale = 0.85;
+            render_scale = if (assets.mobile) 0.85 else 1;
             view_dist = 0.8;
         },
         .high => {
@@ -454,6 +454,7 @@ pub fn load() void {
         }
     }
 
+    if (!assets.mobile and preset != .custom) render_scale = 1;
     if (!assets.mobile and preset == .high) applyPreset(.high);
     if (preset != .custom) soft_shadows = preset == .high;
     environment = @backingInt(shared.environment.Id.fromByte(environment));

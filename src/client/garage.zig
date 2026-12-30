@@ -136,7 +136,7 @@ pub fn thumb(kind: usize) ?rl.Texture2D {
 
     const border = rl.GetImageAlphaBorder(image, 0.04);
 
-    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+    mips.surface(tex);
     rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
     thumbs[kind] = tex;
     crops[kind] = if (border.width > 0 and border.height > 0) border else .{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = @floatFromInt(tex.height) };

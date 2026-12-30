@@ -957,9 +957,7 @@ fn uploadImage(decoded: rl.Image) ?rl.Texture2D {
     if (texture.id == 0) return null;
 
     rl.GenTextureMipmaps(&texture);
-    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
-
-    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    @import("mips.zig").surface(texture);
 
     return texture;
 }
@@ -1703,7 +1701,7 @@ fn loadSharp(stem: []const u8, tag: []const u8) ?rl.Texture2D {
     if (t.id == 0) return null;
 
     rl.GenTextureMipmaps(&t);
-    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+    @import("mips.zig").surface(t);
 
     return t;
 }

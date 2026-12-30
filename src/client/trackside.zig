@@ -439,7 +439,7 @@ fn loadTextures() bool {
         glTexParameteri(tex_array, 0x2803, wrap);
         glTexParameteri(tex_array, 0x2800, 0x2601);
         glTexParameteri(tex_array, 0x2801, 0x2703);
-        glTexParameteri(tex_array, 0x84FE, if (!assets.mobile) 16 else if (set == @backingInt(Set.ground)) 4 else 2);
+        if (assets.mobile) glTexParameteri(tex_array, 0x84FE, if (set == @backingInt(Set.ground)) 4 else 2) else @import("glproc.zig").surfaceAnisotropy(tex_array);
         glBindTexture(tex_array, 0);
     }
 

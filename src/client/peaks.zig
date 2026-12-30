@@ -222,7 +222,7 @@ fn light(range: Range, mood: Mood, sun: Vec3) ?rl.Texture2D {
     if (made.id == 0) return null;
 
     rl.GenTextureMipmaps(&made);
-    rl.SetTextureFilter(made, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    if (assets.mobile) rl.SetTextureFilter(made, rl.TEXTURE_FILTER_ANISOTROPIC_8X) else @import("mips.zig").surface(made);
     rlgl.rlTextureParameters(made.id, rlgl.RL_TEXTURE_WRAP_S, rlgl.RL_TEXTURE_WRAP_REPEAT);
     rlgl.rlTextureParameters(made.id, rlgl.RL_TEXTURE_WRAP_T, rlgl.RL_TEXTURE_WRAP_CLAMP);
 

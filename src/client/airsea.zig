@@ -334,7 +334,7 @@ fn buildWaves(gpa: std.mem.Allocator) bool {
     gl.filter(gl.flat, true, true);
     gl.mipmaps(gl.flat);
 
-    if (!gl.mobile) gl.param(gl.flat, 0x84fe, 8);
+    @import("glproc.zig").surfaceAnisotropy(gl.flat);
 
     gl.bind(0, gl.flat, 0);
 

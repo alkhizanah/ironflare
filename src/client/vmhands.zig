@@ -377,8 +377,8 @@ fn loadTexture(comptime stem: []const u8) ?rl.Texture2D {
     if (t.id == 0) return null;
 
     rl.GenTextureMipmaps(&t);
-    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
-    rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+    @import("mips.zig").surface(t);
+    if (assets.mobile) rl.SetTextureFilter(t, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
 
     return t;
 }

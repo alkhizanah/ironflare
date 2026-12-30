@@ -105,7 +105,8 @@ pub fn main() !void {
     r.loadGround(assets.dir(&buf, "textures"));
     r.refine();
     gfx.prepareGrade();
-    const surface: ?[:0]const u8 = switch (map) {
+    const snowfield = if (shared.maps.battle.current()) |b| b.look.snowfield else false;
+    const surface: ?[:0]const u8 = if (snowfield) "textures/fjord_ground.png" else switch (shared.maps.battle.kin(map)) {
         .desert => "textures/frontier_ground.png",
         .alpine => "textures/alpine_ground.png",
         .construction => "textures/construction_ground.png",

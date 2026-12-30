@@ -483,7 +483,7 @@ fn loadScan(index: usize) void {
 
             if (slot == rl.MATERIAL_MAP_ALBEDO and texture.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) mips.cutout(texture, 0.45) else rl.GenTextureMipmaps(texture);
 
-            rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_8X);
+            if (assets.mobile) rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_8X) else mips.surface(texture.*);
         }
 
         const tint: [3]u8 = if (terrain.current == .desert_race)
