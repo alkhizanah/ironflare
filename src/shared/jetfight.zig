@@ -252,7 +252,6 @@ pub const Fight = struct {
     cloud: *const fn (at: Vec3) f32 = clear,
     trees: ?*const fn (at: Vec3) bool = null,
     grip: ?*const fn (slot: u8) bool = null,
-    due: ?u8 = null,
 
     pub fn begin(f: *Fight, setup: Setup) void {
         const ground = f.ground;
@@ -725,14 +724,6 @@ pub const Fight = struct {
         for (&f.missiles, 0..) |*m, slot| {
             if (!m.active) continue;
 
-            if (f.due == @as(u8, @intCast(slot))) {
-                f.due = null;
-                f.connect(m, @intCast(slot), you);
-
-                continue;
-            }
-
-            const was = m.*;
             var at: ?Vec3 = null;
             var moving: Vec3 = .{};
 
@@ -778,11 +769,9 @@ pub const Fight = struct {
 
                 if (!guided.struck(m.*, o.fly.pos, o.fly.vel(), missile_size, dt)) continue;
 
-                if (k == you and !f.over and !o.safe() and o.hp <= missile_hurt) if (f.grip) |grip| if (grip(@intCast(slot))) {
-                    m.* = was;
-
-                    return;
-                };
+                if (k == you and !f.over and !o.safe() and o.hp <= missile_hurt) {
+                    if (f.grip) |grip| _ = grip(@intCast(slot));
+                }
 
                 f.connect(m, @intCast(slot), k);
 
@@ -1055,18 +1044,19 @@ test "only a player's jet close to the ground is stopped by trees" {
     }
 }
 
-test "a held killing missile does no harm until it is let go, then lands once" {
+test "a missile replay cannot delay or repeat a lethal hit" {
     const Hand = struct {
         var asked: u32 = 0;
 
-        fn hold(_: u8) bool {
+        fn hold(slot: u8) bool {
+            std.debug.assert(slot == 2);
             asked += 1;
 
             return true;
         }
     };
 
-    for ([_]f32{ 40, 100 }) |hp| {
+    for ([_]f32{ 40, missile_hurt, 100 }) |hp| {
         var f = Fight{ .grip = Hand.hold };
 
         f.begin(.{ .per_side = 1, .seed = 3 });
@@ -1082,7 +1072,13 @@ test "a held killing missile does no harm until it is let go, then lands once" {
         f.missiles[2] = guided.launch(.air, spot, p.fly.vel().normalize().scale(700), you + 1, .{ .jet = you });
         f.missiles[2].lived = 0.5;
 
-        for (0..12) |_| f.chase(1.0 / 60.0);
+        for (0..12) |_| {
+            f.chase(tick);
+            if (Hand.asked != 0 or !f.missiles[2].active) break;
+        }
+
+        try std.testing.expect(!f.missiles[2].active);
+        try std.testing.expect(f.event_count > 0 and f.events[0].what == .blast);
 
         if (hp > missile_hurt) {
             try std.testing.expect(Hand.asked == 0 and p.alive and p.hp == hp - missile_hurt);
@@ -1090,12 +1086,10 @@ test "a held killing missile does no harm until it is let go, then lands once" {
             continue;
         }
 
-        try std.testing.expect(Hand.asked > 0 and p.alive and p.hp == hp and f.missiles[2].active);
-
-        f.due = 2;
-        f.chase(1.0 / 60.0);
-
-        try std.testing.expect(!p.alive and !f.missiles[2].active and f.due == null and p.deaths == 1);
+        try std.testing.expect(!p.alive and p.hp == 0 and p.deaths == 1 and f.wrecks[you].active);
+        try std.testing.expect(f.event_count == 2 and f.events[1].what == .kill);
+        for (0..12) |_| f.chase(tick);
+        try std.testing.expect(Hand.asked == 1 and p.deaths == 1 and f.fighters[you + 1].kills == 1 and f.score[1] == 1);
     }
 }
 

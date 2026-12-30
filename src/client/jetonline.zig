@@ -18,10 +18,8 @@ var correction: [jf.seats]Vec3 = @splat(.{});
 var command: jr.Input = .{};
 var until_send: f32 = 0;
 var gap: f32 = 0;
-var waiting: ?jr.State = null;
 
 pub fn reset() void {
-    waiting = null;
     have = false;
     changed = false;
     played = null;
@@ -66,7 +64,7 @@ pub fn onState(rd: *shared.net.Reader, now: f64) void {
 }
 
 fn felled(s: *const jr.State) ?u8 {
-    if (played != s.round or !mode.me().alive) return null;
+    if (played != s.round or !mode.me().alive or s.pilots[jf.you].alive) return null;
 
     var blow: ?u8 = null;
 
@@ -83,13 +81,6 @@ fn felled(s: *const jr.State) ?u8 {
     }
 
     return null;
-}
-
-pub fn release(g: *Game) void {
-    const s = waiting orelse return;
-
-    waiting = null;
-    apply(g, &mode.fight, &s);
 }
 
 fn apply(g: *Game, f: *jf.Fight, s: *const jr.State) void {
@@ -153,12 +144,7 @@ pub fn tick(g: *Game) f32 {
     if (changed) {
         changed = false;
 
-        if (felled(&states[newest])) |slot| if (@import("killcam.zig").gripOnline(g, slot)) {
-            waiting = states[newest];
-
-            return 0;
-        };
-
+        if (felled(&states[newest])) |slot| _ = @import("killcam.zig").gripOnline(g, slot);
         apply(g, f, &states[newest]);
     }
     if (!have or gap > 0.3) return 0;

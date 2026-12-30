@@ -5,6 +5,7 @@ const ui = @import("ui.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const battle = @import("battle.zig");
+const battlescope = @import("battlescope.zig");
 const bombs = @import("bombs.zig");
 const carguns = @import("carguns.zig");
 const game_mod = @import("game.zig");
@@ -133,11 +134,19 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
     const high: f32 = 32 * u;
     const total = each * @as(f32, @floatFromInt(list.len)) + gap * @as(f32, @floatFromInt(list.len - 1));
     const y = if (mobile) @max(h * 0.135, touch.besidePause(w, h).y * 1.5 + gap) else h - 65 * u - high;
-    var x = (w - total) / 2;
+    const scope = if (mobile or theme.pad_live) null else battlescope.hint(g);
+    const scope_width = 202 * u;
+    var x = if (scope != null) @max(376 * u, (w - total - gap - scope_width) / 2) else (w - total) / 2;
 
     for (list, 0..) |k, n| {
         tile(font, x, y, each, high, u, k, loadOf(g, n), mobile);
         x += each + gap;
+    }
+
+    if (scope) |label| {
+        ui.card(x, y, scope_width, high, 1);
+        const key = ui.keycap(font, "N / Middle click", x + 10 * u, y + 5 * u, 15 * u, 1);
+        ui.text(font, label, x + key + 18 * u, y + 7 * u, 18 * u, if (battlescope.active()) amber else ui.white);
     }
 
     if (line_left <= 0) return;

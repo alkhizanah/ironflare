@@ -1529,7 +1529,7 @@ fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
             if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
         }
         rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
-        if (atlas == .frontier_rock) {
+        if (atlas == .frontier_rock or (!assets.mobile and !cutoutAtlas(atlas))) {
             rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
         }
         if (atlas == .japan_shops) @import("mips.zig").limit(texture.*, 5);

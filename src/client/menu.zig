@@ -100,12 +100,14 @@ const sticks = [_]Item{
 
 const map_detail = Item{
     .label = "Map detail",
+    .custom = !assets.mobile,
     .kind = .{ .choice = .{ .ptr = &settings.map_detail, .names = &settings.map_detail_names } },
     .note = "Applies on next map load",
 };
 
 const surface_detail = Item{
     .label = "Surface detail",
+    .custom = true,
     .kind = .{ .toggle = &settings.surface_detail },
     .note = "Applies on next map load",
 };

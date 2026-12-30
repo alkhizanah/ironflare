@@ -5,7 +5,6 @@ const air = @import("air.zig");
 const arms = @import("arms.zig");
 const audio = @import("audio.zig");
 const battle = @import("battle.zig");
-const battleonline = @import("battleonline.zig");
 const bench = @import("bench.zig");
 const captains = @import("captains.zig");
 const downcam = @import("downcam.zig");
@@ -15,7 +14,6 @@ const smoketrail = @import("smoketrail.zig");
 const haptics = @import("haptics.zig");
 const jethud = @import("jethud.zig");
 const jetmode = @import("jetmode.zig");
-const jetonline = @import("jetonline.zig");
 const kit = @import("kit.zig");
 const link = @import("net.zig");
 const render = @import("render.zig");
@@ -59,7 +57,8 @@ const Ground = struct { cars: Cars, jets: Jets, ships: Fleet, trucks: Trucks, sh
 const Sky = struct { pilots: [jetfight.seats]Pilot, missiles: [jetfight.missile_cap]guided.Missile };
 const Frame = struct { t: f32, time: f32, smoke: f32, world: [@max(@sizeOf(Ground), @sizeOf(Sky))]u8 align(@max(@alignOf(Ground), @alignOf(Sky))) };
 
-const Phase = enum { off, replay, after, back };
+const Phase = enum { off, impact, replay, after, back };
+const impact_time: f32 = 0.85;
 const Move = enum { ride, flank, shoulder, pass };
 const Pose = struct { eye: Vec3, at: Vec3, lens: f32 };
 
@@ -77,7 +76,6 @@ var move: Move = .ride;
 var last_move: usize = 3;
 var hand: f32 = 1;
 var replay_shot: ?usize = null;
-var online = false;
 var target: guided.Target = .none;
 var from: f32 = 0;
 var to: f32 = 0;
@@ -110,7 +108,7 @@ pub fn on() bool {
 }
 
 pub fn covers() bool {
-    return phase == .replay or phase == .after;
+    return phase == .impact or phase == .replay or phase == .after;
 }
 
 pub fn held() bool {
@@ -123,7 +121,6 @@ fn wanted() bool {
 
 pub fn reset() void {
     phase = .off;
-    online = false;
     len = 0;
     next = 0;
     replay_shot = null;
@@ -467,14 +464,18 @@ fn begin(g: *Game, i: usize, m: guided.Missile, who: guided.Target, spot: Vec3, 
     shown = from;
     haste = length() / show_for;
     owed = 0;
+    phase = .impact;
+    laid = if (jetmode.active) smokeAt(to) else smoketrail.fed(i);
+    return true;
+}
+
+fn playReplay() void {
     phase = .replay;
+    real = 0;
     fx.film = true;
     smoketrail.film = true;
-    laid = if (jetmode.active) smokeAt(to) else smoketrail.fed(i);
-    smoketrail.bend(i, laid, (to - from) * 0.5, shift);
+    smoketrail.bend(replay_shot.?, laid, (to - from) * 0.5, shift);
     audio.cue(.low_thump, null, 0.7, 0.8);
-
-    return true;
 }
 
 fn ownerAt(g: *const Game, owner: u8) ?Vec3 {
@@ -760,7 +761,7 @@ pub fn watch(g: *Game, who: guided.Target) bool {
 
 pub fn fatal(g: *Game, i: usize, who: guided.Target, spot: Vec3) void {
     if (g.dead <= 0 or phase != .off) return;
-    if (begin(g, i, arms.shots[i].m, who, spot, now)) online = false;
+    _ = begin(g, i, arms.shots[i].m, who, spot, now);
 }
 
 pub fn grazed(g: *Game, i: usize, before: Vec3) bool {
@@ -782,18 +783,14 @@ fn strengthOf(m: guided.Missile) f32 {
 }
 
 pub fn fell(g: *Game, by: u8) bool {
-    if (!wanted() or phase != .off) return false;
+    if (g.dead <= 0 or !wanted() or phase != .off) return false;
 
     const own = mine orelse return false;
 
     if (graze) |z| {
         graze = null;
 
-        if (z.m.owner == by and begin(g, z.shot, z.m, own, z.spot, z.end)) {
-            online = true;
-
-            return true;
-        }
+        if (z.m.owner == by and begin(g, z.shot, z.m, own, z.spot, z.end)) return true;
     }
 
     var best: ?usize = null;
@@ -814,11 +811,7 @@ pub fn fell(g: *Game, by: u8) bool {
 
     note(g);
 
-    if (!begin(g, i, arms.shots[i].m, own, middleOf(g, own), now)) return false;
-
-    online = true;
-
-    return true;
+    return begin(g, i, arms.shots[i].m, own, middleOf(g, own), now);
 }
 
 fn grip(slot: u8) bool {
@@ -840,11 +833,7 @@ pub fn gripOnline(g: *Game, slot: u8) bool {
 
     note(g);
 
-    if (!begin(g, slot, m, .{ .jet = jetfight.you }, jetmode.me().fly.pos, now)) return false;
-
-    online = true;
-
-    return true;
+    return begin(g, slot, m, .{ .jet = jetfight.you }, jetmode.me().fly.pos, now);
 }
 
 pub fn pace(g: *Game, dt: f32, live: f32) f32 {
@@ -888,17 +877,19 @@ fn skipped() bool {
 fn skip(g: *Game) void {
     if (phase == .replay) {
         shown = to;
-        land(g);
+        land();
     }
     phase = .off;
+    replay_shot = null;
     len = 0;
     if (!jetmode.active and battle.active() and g.dead > 0) {
         downcam.reset();
         battle.state.picking = !battle.auto;
+        battle.state.go = battle.auto;
     }
 }
 
-fn land(g: *Game) void {
+fn land() void {
     calm();
     last = poseOf(move, hand, to);
     hulk = preyAt(to);
@@ -908,44 +899,7 @@ fn land(g: *Game) void {
     owed += real;
     real = 0;
 
-    if (jetmode.active) {
-        if (online) jetonline.release(g) else jetmode.fight.due = @intCast(replay_shot.?);
-
-        online = false;
-        replay_shot = null;
-
-        return;
-    }
-
     replay_shot = null;
-    if (!online) return;
-
-    online = false;
-
-    const f = groundOf(at(find(to).a));
-
-    switch (target) {
-        .jet => |k| air.crafts[k] = keep(air.crafts[k], f.jets[k]),
-        .ship => |k| ships.ships[k] = keep(ships.ships[k], f.ships[k]),
-        .vehicle => |k| if (k >= arms.truck_base) {
-            samtruck.trucks[k - arms.truck_base] = keep(samtruck.trucks[k - arms.truck_base], f.trucks[k - arms.truck_base]);
-        } else {
-            g.vehicles[k] = keep(g.vehicles[k], f.cars[k]);
-        },
-        else => {},
-    }
-
-    battleonline.down(g);
-    arms.fireball(g, goal, drift.scale(0.3), 4);
-    battle.state.picking = false;
-}
-
-fn keep(live: anytype, old: @TypeOf(live)) @TypeOf(live) {
-    var out = old;
-
-    out.hp = @max(1, live.hp);
-
-    return out;
 }
 
 fn wreckAt(g: *const Game) Vec3 {
@@ -962,7 +916,10 @@ fn wreckAt(g: *const Game) Vec3 {
 }
 
 fn finish() void {
-    if (battle.online() and battle.me().stage == .out) battle.state.picking = !battle.auto;
+    if (battle.online() and battle.me().stage == .out) {
+        battle.state.picking = !battle.auto;
+        battle.state.go = battle.auto;
+    }
 
     phase = .back;
     real = 0;
@@ -992,16 +949,16 @@ pub fn frame(g: *Game, dt: f32) void {
 
     if (!jetmode.active and !battle.active()) return reset();
 
-    real += dt;
+    real += if (phase == .impact) @min(dt, 0.1) else dt;
 
-    if (phase != .replay and alive(g)) {
-        phase = .off;
-        len = 0;
-
-        return;
-    }
+    const dead = if (jetmode.active) !jetmode.me().alive else g.dead > 0;
+    if (!dead) return reset();
 
     switch (phase) {
+        .impact => {
+            if (dt > 0 and skipped()) return skip(g);
+            if (real >= impact_time) playReplay();
+        },
         .replay => {
             if (dt > 0 and skipped()) return skip(g);
 
@@ -1012,7 +969,7 @@ pub fn frame(g: *Game, dt: f32) void {
                 audio.cue(.whizz, null, 0.95, 0.62);
             }
 
-            if (shown >= to - 1e-4) land(g);
+            if (shown >= to - 1e-4) land();
         },
         .after => {
             if (dt > 0 and skipped()) return skip(g);
@@ -1050,12 +1007,6 @@ fn blastOf() f32 {
 
 fn roomOf() f32 {
     return std.math.clamp(blastOf() * 2 - last.eye.distance(goal), 3, 34);
-}
-
-fn alive(g: *const Game) bool {
-    if (jetmode.active) return jetmode.me().alive and replay_shot == null and jetmode.fight.due == null;
-
-    return replay_shot == null and g.dead <= 0 and myRide() != null and real > 0.1;
 }
 
 fn repay() void {
@@ -1132,7 +1083,7 @@ var held_view: View = undefined;
 pub fn take(g: *Game, raw: View) View {
     part();
 
-    if (phase == .off) return raw;
+    if (phase == .off or phase == .impact) return raw;
 
     var out = raw;
 
@@ -1158,7 +1109,7 @@ pub fn take(g: *Game, raw: View) View {
             out.shoulder_fov = std.math.lerp(held_view.shoulder_fov, raw.shoulder_fov, k);
             out.flight_camera = true;
         },
-        .off => {},
+        .off, .impact => {},
     }
 
     if (jetmode.active) {
@@ -1304,7 +1255,7 @@ pub fn draw(_: *const Game) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const s = @min(h / 1080, w / 1500);
-    const open = if (phase == .after) 1 - fx.eased((real - settle + 0.35) / 0.35) else fx.eased(real / 0.22);
+    const open = if (phase == .after) 1 - fx.eased((real - settle + 0.35) / 0.35) else if (phase == .impact) 1 else fx.eased(real / 0.12);
     const band = h * 0.085 * open;
     var buf: [96]u8 = undefined;
 
@@ -1316,6 +1267,7 @@ pub fn draw(_: *const Game) void {
     const x = 56 * s;
     const mid = h - h * 0.085 / 2;
 
+    words(theme.bold, if (phase == .impact) "ELIMINATED" else "MISSILE REPLAY", x, h * 0.0425 - 12 * s, 24 * s, kit.yellow, open);
     words(theme.bold, who, x, mid - 14 * s, 28 * s, kit.cream, open);
 
     var second: [96]u8 = undefined;

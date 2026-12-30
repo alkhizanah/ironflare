@@ -258,7 +258,7 @@ fn pushOut(p: *Player, piece: map.Piece, along_x: bool, delta: f32) void {
     }
 }
 
-fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f32) void {
+fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f32, avoid_water: bool) void {
     if (delta == 0) return;
 
     const from = p.pos;
@@ -282,15 +282,10 @@ fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f
         if (along_x) p.vel.x = 0 else p.vel.z = 0;
 
         if (blockedBy(pieces, from, p.tall())) |piece| eject(p, pieces, piece);
-
-        return;
+    } else if (avoid_water and !p.jetpack and adrift(pieces, p.pos) and !adrift(pieces, from)) {
+        p.pos = from;
+        if (along_x) p.vel.x = 0 else p.vel.z = 0;
     }
-
-    if (p.jetpack or !adrift(pieces, p.pos) or adrift(pieces, from)) return;
-
-    p.pos = from;
-
-    if (along_x) p.vel.x = 0 else p.vel.z = 0;
 }
 
 pub fn approachFlat(vel: Vec3, target: Vec3, max_delta: f32) Vec3 {
@@ -305,7 +300,7 @@ pub fn approachFlat(vel: Vec3, target: Vec3, max_delta: f32) Vec3 {
     return .{ .x = vel.x + dx * k, .y = vel.y, .z = vel.z + dz * k };
 }
 
-fn keepJetpackInside(p: *Player) void {
+fn keepInside(p: *Player) void {
     const edge = terrain.half - radius - skin;
     const x = std.math.clamp(p.pos.x, -edge, edge);
     const z = std.math.clamp(p.pos.z, -edge, edge);
@@ -315,6 +310,17 @@ fn keepJetpackInside(p: *Player) void {
 
     p.pos.x = x;
     p.pos.z = z;
+}
+
+fn waterSupport(p: *const Player, pieces: []const map.Piece, stand: f32) f32 {
+    const sea = terrain.sea() orelse return -std.math.inf(f32);
+    const surface = sea.level - (if (p.low) low_eye else eye_height) + 0.38;
+    if (stand >= surface or p.pos.y > surface + max_fall * dt or sea.offshore(p.pos.x, p.pos.z) <= 0) return -std.math.inf(f32);
+    if (surface > p.pos.y) {
+        const ceiling = ceilingAbove(pieces, p.pos, p.tall());
+        return @min(surface, ceiling - p.tall() - skin);
+    }
+    return surface;
 }
 
 fn stance(p: *Player, input: Input, pieces: []const map.Piece) void {
@@ -440,7 +446,15 @@ fn airborne(p: *Player, wish: Vec3, target: Vec3, speed: f32) void {
     p.vel.z = pushed.z * @min(1, keep);
 }
 
+pub fn stepBot(p: *Player, input: Input, pieces: []const map.Piece) void {
+    advance(p, input, pieces, true);
+}
+
 pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
+    advance(p, input, pieces, false);
+}
+
+fn advance(p: *Player, input: Input, pieces: []const map.Piece, avoid_water: bool) void {
     const was_low = p.low;
 
     p.wall_jumped = false;
@@ -473,7 +487,7 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
         p.boost = false;
         p.coyote = 0;
         p.vel = approachFlat(p.vel, target, jetpack_steer_accel * dt);
-        keepJetpackInside(p);
+        keepInside(p);
     } else if (p.boost and !p.grounded) {
         p.vel.x += wish.x * jumppads.steer * dt;
         p.vel.z += wish.z * jumppads.steer * dt;
@@ -506,11 +520,13 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
 
     p.grounded = false;
 
-    moveHorizontal(p, pieces, true, p.vel.x * dt);
-    moveHorizontal(p, pieces, false, p.vel.z * dt);
-    if (p.jetpack or p.walls > 0) keepJetpackInside(p);
+    moveHorizontal(p, pieces, true, p.vel.x * dt, avoid_water);
+    moveHorizontal(p, pieces, false, p.vel.z * dt, avoid_water);
+    if (p.jetpack or p.walls > 0 or (@max(@abs(p.pos.x), @abs(p.pos.z)) >= terrain.half - radius - skin and terrain.sea() != null)) keepInside(p);
 
-    const stand = groundUnder(pieces, p.pos, p.pos.y + step_height);
+    const floor = groundUnder(pieces, p.pos, p.pos.y + step_height);
+    const support = waterSupport(p, pieces, floor);
+    const stand = @max(floor, support);
 
     if (stand > p.pos.y) {
         const lifted: Vec3 = .{ .x = p.pos.x, .y = stand, .z = p.pos.z };
@@ -549,7 +565,7 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
             p.vel.y = 0;
         }
     } else {
-        const ground = groundUnder(pieces, p.pos, p.pos.y + skin);
+        const ground = @max(groundUnder(pieces, p.pos, p.pos.y + skin), support);
         const next = p.pos.y + dy;
 
         if (next <= ground) {
@@ -599,8 +615,8 @@ pub fn limp(p: *Player, pieces: []const map.Piece) void {
     p.vel.y = @max(p.vel.y - gravity * dt, -max_fall);
     p.grounded = false;
 
-    moveHorizontal(p, pieces, true, p.vel.x * dt);
-    moveHorizontal(p, pieces, false, p.vel.z * dt);
+    moveHorizontal(p, pieces, true, p.vel.x * dt, false);
+    moveHorizontal(p, pieces, false, p.vel.z * dt, false);
 
     const ground = groundUnder(pieces, p.pos, p.pos.y + step_height);
     const next = p.pos.y + p.vel.y * dt;
@@ -740,6 +756,36 @@ test "flat approach never overshoots and keeps vertical speed" {
     const done = approachFlat(.{ .x = 0.1 }, .{ .x = 0.2 }, 1);
 
     try std.testing.expectEqual(@as(f32, 0.2), done.x);
+}
+
+test "players can cross the shoreline and walk back out" {
+    const previous = terrain.current;
+    defer {
+        terrain.current = previous;
+        terrain.configure();
+    }
+    const Site = struct { level: terrain.Map, x: f32, z: f32, ticks: usize };
+    for ([_]Site{
+        .{ .level = .desert, .x = -58, .z = 42, .ticks = 158 },
+        .{ .level = .japan, .x = -24.25, .z = -40, .ticks = 116 },
+        .{ .level = .islands, .x = 0, .z = 66, .ticks = 125 },
+    }) |site| {
+        terrain.current = site.level;
+        terrain.configure();
+        var p = Player.spawn(.{ .x = site.x, .z = site.z, .y = terrain.height(site.x, site.z) });
+        try std.testing.expect(terrain.waterSurface(p.pos.x, p.pos.z) == null);
+        var bot = p;
+        for (0..site.ticks) |_| stepBot(&bot, .{ .forward = 1 }, &.{});
+        try std.testing.expect(!adrift(&.{}, bot.pos));
+        for (0..site.ticks) |_| step(&p, .{ .forward = 1 }, &.{});
+        const level = terrain.waterSurface(p.pos.x, p.pos.z) orelse return error.MissedShore;
+        try std.testing.expect(p.pos.y < level - 0.5 and p.eye().y > level);
+        try std.testing.expect(adrift(&.{}, p.pos));
+        step(&p, .{ .agile = true, .crouch = true }, &.{});
+        try std.testing.expect(p.eye().y > level);
+        for (0..site.ticks + 10) |_| step(&p, .{ .forward = -1 }, &.{});
+        try std.testing.expect(terrain.waterSurface(p.pos.x, p.pos.z) == null);
+    }
 }
 
 test "jetpack eases into a steered climb and falls after cutoff" {

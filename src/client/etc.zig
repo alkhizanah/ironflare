@@ -15,6 +15,7 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     if (!std.mem.endsWith(u8, path, ".glb")) return;
 
     const stem = path[0 .. path.len - 4];
+    const scenery = !assets.mobile and (std.mem.startsWith(u8, stem, "props/") or std.mem.indexOf(u8, stem, "/props/") != null);
     const sandstone_scan = std.mem.indexOf(u8, stem, "/frontier_study/") != null or
         std.mem.indexOf(u8, stem, "/frontier_sections/") != null;
 
@@ -45,8 +46,7 @@ pub fn apply(model: rl.Model, path: []const u8) void {
 
             filtered(&map.texture);
 
-            if (needles) rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
-            if (sandstone_scan and pictured) {
+            if (pictured and (scenery or sandstone_scan or needles)) {
                 rl.SetTextureFilter(map.texture, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
             }
         }

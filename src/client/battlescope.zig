@@ -8,7 +8,7 @@ const truck = @import("samtruck.zig");
 const ui = @import("ui.zig");
 
 const Mount = struct {
-    cannon: bool,
+    kind: enum { car, cannon, launcher },
     seat: usize,
 };
 
@@ -18,12 +18,22 @@ var blend: f32 = 0;
 
 fn selected(g: *const game.Game) ?Mount {
     if (!battle.playing(g) or g.dead > 0 or battle.watching() or battle.picking() or @import("missilecam.zig").riding() or @import("killcam.zig").covers()) return null;
-    if (truck.cannonSelected()) return .{ .cannon = true, .seat = truck.seat.? };
-    return .{ .cannon = false, .seat = @import("carguns.zig").armed(g) orelse return null };
+    if (truck.seat) |i| {
+        const t = truck.trucks[i];
+        if (!t.active or t.hp <= 0) return null;
+        return .{ .kind = if (t.kind == .battle_tank) .cannon else .launcher, .seat = i };
+    }
+    return .{ .kind = .car, .seat = @import("carguns.zig").armed(g) orelse return null };
 }
 
 pub fn available(g: *const game.Game) bool {
     return selected(g) != null;
+}
+
+pub fn hint(g: *const game.Game) ?[:0]const u8 {
+    const m = selected(g) orelse return null;
+    if (engaged and mount != null and std.meta.eql(mount.?, m)) return "ZOOM OUT";
+    return if (m.kind == .car) "2x SCOPE" else "3x SCOPE";
 }
 
 pub fn active() bool {
@@ -40,18 +50,18 @@ fn weight() f32 {
 
 fn power() f32 {
     const m = mount orelse return 1;
-    return 1 + weight() * (if (m.cannon) @as(f32, 2) else 1);
+    return 1 + weight() * (if (m.kind == .car) @as(f32, 1) else 2);
+}
+
+fn selectMount(next: ?Mount) void {
+    if (std.meta.eql(mount, next)) return;
+    mount = next;
+    engaged = false;
+    blend = 0;
 }
 
 pub fn update(g: *const game.Game, dt: f32, live: bool, captured: bool) f32 {
-    const next = if (live) selected(g) else null;
-
-    if (!std.meta.eql(mount, next)) {
-        mount = next;
-        engaged = false;
-        blend = 0;
-    }
-
+    selectMount(if (live) selected(g) else null);
     if (mount == null) return 1;
     if (captured and (rl.IsKeyPressed(rl.KEY_N) or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_MIDDLE))) toggle();
 
@@ -65,7 +75,11 @@ fn current(g: *const game.Game) ?Mount {
 }
 
 fn pitch(g: *const game.Game, m: Mount) f32 {
-    return if (m.cannon) std.math.clamp(g.pitch, -1.25, 1.25) else aimcam.aimed(g.pitch);
+    return switch (m.kind) {
+        .car => aimcam.aimed(g.pitch),
+        .cannon => std.math.clamp(g.pitch, -1.25, 1.25),
+        .launcher => std.math.clamp(g.pitch, -0.55, 1.25),
+    };
 }
 
 pub fn view(g: *const game.Game, raw: game.View) game.View {
@@ -116,7 +130,7 @@ pub fn draw(g: *const game.Game, cam: rl.Camera3D, font: rl.Font) void {
         line(ui.v2(at.x + 7 * step, at.y + 8 * u), at, thick, k);
     }
     line(ui.v2(at.x, at.y - 80 * u), ui.v2(at.x, at.y - 34 * u), thick, k);
-    const label: [:0]const u8 = if (m.cannon) "3x" else "2x";
+    const label: [:0]const u8 = if (m.kind == .car) "2x" else "3x";
     ui.outlined(font, label, at.x + 102 * u, at.y + 13 * u, 18 * u, ui.fade(ui.yellow, k));
 }
 
@@ -128,4 +142,27 @@ test "vehicle optics preserve image magnification across base FOVs" {
             try std.testing.expectApproxEqAbs(zoom, before / after, 0.00001);
         }
     }
+}
+
+test "scope holds on the same vehicle and resets when changing mounts or leaving" {
+    defer selectMount(null);
+    const car: Mount = .{ .kind = .car, .seat = 0 };
+    selectMount(car);
+    toggle();
+    blend = 1;
+    selectMount(car);
+    try std.testing.expect(active());
+    try std.testing.expectEqual(@as(f32, 2), power());
+    for ([_]Mount{ .{ .kind = .car, .seat = 1 }, .{ .kind = .cannon, .seat = 1 }, .{ .kind = .launcher, .seat = 1 } }) |next| {
+        selectMount(next);
+        try std.testing.expect(!active());
+        try std.testing.expectEqual(@as(f32, 1), power());
+        toggle();
+        blend = 1;
+        try std.testing.expectEqual(if (next.kind == .car) @as(f32, 2) else 3, power());
+    }
+    selectMount(null);
+    toggle();
+    try std.testing.expect(!active());
+    try std.testing.expectEqual(@as(f32, 1), power());
 }

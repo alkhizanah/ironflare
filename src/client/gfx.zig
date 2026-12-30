@@ -231,7 +231,7 @@ fn wallGrain(map: shared.terrain.Map) [3]f32 {
     return switch (map) {
         .japan => .{ 0.22, 0.08, 0.76 },
         .construction => .{ 0.6, 0.22, 0 },
-        .islands => .{ 0.46, 0.2, 0.64 },
+        .islands => .{ 0.52, 0.24, 0.3 },
         else => .{ 1.6, 1.6, 0 },
     };
 }
@@ -4094,8 +4094,18 @@ const lit_fs_normal =
     \\        vec2 fineSize = vec2(textureSize(texture0, 0));
     \\        if (fineSize.x > 200.0) {
     \\            vec2 fineUv = uv * fineSize / 150.0;
+    \\            float nearWeight = 1.0 - smoothstep(3.5, 14.0, dist);
     \\            float fine = texture(matLib, vec3(fineUv, 45.0)).r + texture(matLib, vec3(fineUv.yx * 2.3 + 0.37, 14.0)).r - 1.0;
-    \\            base *= clamp(1.0 + fine * 0.55 * (1.0 - wallGrain.z * smoothstep(0.34, 0.5, texel.g)) * (1.0 - smoothstep(5.0, 16.0, dist)), 0.72, 1.3);
+    \\            float strength = (0.55 + 0.32 * nearWeight) * (1.0 - wallGrain.z * smoothstep(0.34, 0.5, texel.g));
+    \\            base *= clamp(1.0 + fine * strength * (1.0 - smoothstep(5.0, 16.0, dist)), 0.72, 1.3);
+    \\            vec2 footprint = fwidth(uv) * fineSize;
+    \\            float magnified = nearWeight * (1.0 - smoothstep(0.8, 2.0, max(footprint.x, footprint.y)));
+    \\            if (magnified > 0.0) {
+    \\                const vec3 luma = vec3(0.299, 0.587, 0.114);
+    \\                float value = dot(texel.rgb, luma);
+    \\                float broad = dot(textureLod(texture0, uv, 1.35).rgb, luma);
+    \\                base *= 1.0 + magnified * clamp(0.52 * (value - broad) / (value + 0.14), -0.16, 0.16);
+    \\            }
     \\        }
     \\    }
     \\#endif
@@ -6476,6 +6486,13 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    }
     \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\    if (l < 13.5 && n.y < 0.93) col = granite(col, baked, n, dist);
+    \\#endif
+    \\#if !defined(GL_ES) && !defined(WEAK_CARD) && !defined(FAR_GROUND)
+    \\    if (dist < 7.0) {
+    \\        vec2 gritUv = mat2(1.54, -0.62, 0.62, 1.54) * worldPos.xz;
+    \\        float grit = texture(matLib, vec3(gritUv, 45.0)).r - 0.5;
+    \\        col *= 1.0 + clamp(grit * 0.50, -0.14, 0.14) * (1.0 - smoothstep(2.0, 7.0, dist));
+    \\    }
     \\#endif
     \\#if defined(CLIFF_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\    if (l < 13.5) col = cinders(col, baked, puv, dist, side > 0.5 ? 0.68 : 1.0);
@@ -10721,7 +10738,7 @@ const DrawRun = struct {
     stands: [512]Stand = @splat(.{}),
     vao: c_uint = 0,
     skin: ?c_uint = null,
-    bump: c_uint = 0,
+    bump: ?c_uint = null,
 
     fn program(d: *DrawRun, id: c_uint) ?*Program {
         for (d.programs[0..d.count]) |*p| {
@@ -10760,7 +10777,7 @@ pub fn beginDrawRun() void {
     draw_run.count = 0;
     draw_run.vao = 0;
     draw_run.skin = null;
-    draw_run.bump = 0;
+    draw_run.bump = null;
 }
 
 pub fn endDrawRun() void {
@@ -10768,7 +10785,7 @@ pub fn endDrawRun() void {
 
     if (draw_run.depth > 0) return;
 
-    if (draw_run.bump > 0) {
+    if ((draw_run.bump orelse 0) > 0) {
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
         rlgl.rlDisableTexture();
     }
@@ -10837,14 +10854,12 @@ fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize
         draw_run.skin = 0;
     }
 
-    const bump = if (sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] >= 0) material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id else 0;
-
-    if (bump > 0 and (!running or draw_run.bump != bump)) {
+    const samples_normal = sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] >= 0;
+    const bump = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id;
+    if (samples_normal and (!running or draw_run.bump != bump)) {
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
-        rlgl.rlEnableTexture(bump);
-    } else if (bump == 0 and running and draw_run.bump > 0) {
-        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
-        rlgl.rlDisableTexture();
+        if (bump != 0) rlgl.rlEnableTexture(bump) else rlgl.rlDisableTexture();
+        if (running) draw_run.bump = bump;
     }
 
     if (!running or draw_run.vao != mesh.vaoId) _ = rlgl.rlEnableVertexArray(mesh.vaoId);
@@ -10877,12 +10892,10 @@ fn drawFromStream(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize
 
     if (running) {
         draw_run.vao = mesh.vaoId;
-        draw_run.bump = bump;
-
         return;
     }
 
-    if (bump > 0) {
+    if (samples_normal and bump > 0) {
         rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
         rlgl.rlDisableTexture();
     }
@@ -15389,6 +15402,10 @@ pub const Renderer = struct {
         }
         r.fx.finish(.{
             .water_tint = tint,
+            .daylight = switch (r.environment.id) {
+                .midday, .overcast, .golden_hour, .dawn => shared.terrain.current != .neon and shared.terrain.current != .neon_race,
+                else => false,
+            },
             .bloom = if (r.bloom) r.bloom_strength * bloom_k else 0,
             .ao = if (r.ssao) r.ao_strength else 0,
             .vm_mask = r.vm_pass,
@@ -16006,6 +16023,7 @@ const Target = struct {
 
 pub const Finish = struct {
     water_tint: [3]f32,
+    daylight: bool,
     bloom: f32,
     ao: f32,
     vm_mask: bool,
@@ -16206,7 +16224,7 @@ pub const Post = struct {
                 sampler(p.down_sh, "src", src_tex);
                 vec2(p.down_sh, "texel", .{ 1 / @as(f32, @floatFromInt(src_w)), 1 / @as(f32, @floatFromInt(src_h)) });
                 float(p.down_sh, "prefilter", if (i == 0) 1 else 0);
-                float(p.down_sh, "threshold", if (p.reflect_road) 0.54 * bloom_threshold else 0.82 * bloom_threshold);
+                float(p.down_sh, "threshold", if (p.reflect_road) 0.54 * bloom_threshold else if (f.daylight) 1.14 * bloom_threshold else 0.82 * bloom_threshold);
                 quad();
                 src_tex = t.tex;
                 src_w = t.w;
@@ -16241,7 +16259,7 @@ pub const Post = struct {
         vec3(p.comp_sh, "waterTint", f.water_tint);
         vec2(p.comp_sh, "roadProj", if (p.reflect_road) p.road_proj else .{ 0, 0 });
         if (p.reflect_road) vec3(p.comp_sh, "roadUp", p.road_up);
-        float(p.comp_sh, "bloomStrength", if (p.reflect_road) 3.6 * f.bloom else 1.65 * f.bloom);
+        float(p.comp_sh, "bloomStrength", if (p.reflect_road) 3.6 * f.bloom else if (f.daylight) f.bloom else 1.65 * f.bloom);
         float(p.comp_sh, "aoStrength", f.ao);
         vec3(p.comp_sh, "contactParams", .{ @max(0.02, ao_radius * 0.43), p.focal_pixels, ao_gain });
         float(p.comp_sh, "rawOut", if (gun_albedo >= 2) 1 else 0);
@@ -16266,6 +16284,11 @@ pub const Post = struct {
         }
 
         done();
+        for (1..3) |slot| {
+            rlgl.rlActiveTextureSlot(@intCast(slot));
+            rlgl.rlDisableTexture();
+        }
+        rlgl.rlActiveTextureSlot(0);
         rlgl.rlDisableFramebuffer();
         rlgl.rlViewport(0, 0, p.sw, p.sh);
     }

@@ -36,7 +36,10 @@ fn capture(r: *gfx.Renderer, set: models.Scenery, spec: []const u8, path: [:0]co
     const x, const y, const z, const yaw, const pitch = values;
     const eye: Vec3 = .{ .x = x, .y = @max(y, shared.terrain.height(x, z)) + shared.movement.eye_height, .z = z };
     const v = view(eye, shared.math.lookDir(yaw, pitch));
-    const cam: rl.Camera3D = .{ .position = vector(eye), .target = vector(eye.add(v.forward)), .up = vector(v.up), .fovy = 65, .projection = rl.CAMERA_PERSPECTIVE };
+    const fov = if (env("DF_FOV")) |s| try std.fmt.parseFloat(f32, s) else 65;
+    if (!(fov > 0 and fov < 180)) return error.InvalidFov;
+    const cam: rl.Camera3D = .{ .position = vector(eye), .target = vector(eye.add(v.forward)), .up = vector(v.up), .fovy = fov, .projection = rl.CAMERA_PERSPECTIVE };
+    r.fxaa = false;
     for (0..3) |_| {
         rl.BeginDrawing();
         r.begin(cam, 0);

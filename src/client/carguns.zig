@@ -159,7 +159,7 @@ pub fn armed(g: *const Game) ?usize {
 pub fn busy() bool {
     const i = riding orelse return false;
 
-    return recent < 1.6 or racks[i].lock.held > 0.15;
+    return @import("battlescope.zig").active() or recent < 1.6 or racks[i].lock.held > 0.15;
 }
 
 pub fn ready(i: usize) bool {

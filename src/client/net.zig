@@ -1635,7 +1635,6 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
     if (me.deaths != my_deaths or (survival_live and me.flags & net.EntFlag.alive == 0 and g.dead <= 0)) {
         my_deaths = me.deaths;
         feedKill(me.attacker, slot);
-        if (battle.online() and !@import("killcam.zig").fell(g, me.attacker)) battleonline.down(g);
 
         if (g.dead <= 0) {
             g.hp = 0;
@@ -1647,6 +1646,15 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
             g.banner = g.dead;
             g.banner_kind = .erased;
             haptics.play(.death, 1);
+        }
+
+        if (battle.online()) {
+            const replay = @import("killcam.zig").fell(g, me.attacker);
+            battleonline.down(g);
+            if (replay) {
+                battle.state.picking = false;
+                battle.state.go = false;
+            }
         }
 
         return;

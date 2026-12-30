@@ -1379,7 +1379,7 @@ pub const Game = struct {
 
         if (b.dead >= 0) {
             if (!b.riding) movement.limp(&b.body, pieces);
-        } else if (!b.remote) movement.step(&b.body, b.input, pieces);
+        } else if (!b.remote) movement.stepBot(&b.body, b.input, pieces);
 
         tennis.guide(i, &b.body);
     }

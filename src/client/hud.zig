@@ -1389,7 +1389,9 @@ const ship_pad = [_]Key{
     .{ .k = "A", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
 };
 
-const truck_keys = [_]Key{
+const scope_key = [_]Key{.{ .k = "N / Middle click", .a = "Scope" }};
+
+const truck_keys = scope_key ++ [_]Key{
     .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "F", .a = "Exit" },
 };
 
@@ -1397,8 +1399,7 @@ const truck_pad = [_]Key{
     .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "Y", .a = "Exit" },
 };
 
-const armed_keys = [_]Key{
-    .{ .k = "N / MMB", .a = "Scope" },
+const armed_keys = scope_key ++ [_]Key{
     .{ .k = "W", .a = "Gas" },
     .{ .k = "S", .a = "Brake" },
     .{ .k = "Shift", .a = "Boost" },
@@ -1414,8 +1415,7 @@ const armed_pad = [_]Key{
     .{ .k = "Y", .a = "Exit" },
 };
 
-const cannon_keys = [_]Key{
-    .{ .k = "N / MMB", .a = "Scope" },
+const cannon_keys = scope_key ++ [_]Key{
     .{ .k = "WASD", .a = "Drive" },
     .{ .k = "Mouse", .a = "Aim" },
     .{ .k = "F", .a = "Exit" },
@@ -1433,23 +1433,24 @@ const foot_pad = [_]Key{
     .{ .k = "Y", .a = "Get in" },
 };
 
-pub fn armedKeys(pad: bool) ?[]const Key {
+fn armedKeys(pad: bool, help: bool) ?[]const Key {
     const armed = @import("arms.zig");
 
     if (!armed.live()) return null;
 
     if (@import("air.zig").flying()) return if (pad) &jet_pad else if (@import("settings.zig").mouse_jet) &jet_mouse_keys else &jet_keys;
 
-    if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else &armed_keys) else null;
+    const start: usize = if (help) 0 else scope_key.len;
+    if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else armed_keys[start..]) else null;
 
     if (armed.sailing()) return if (pad) &ship_pad else &ship_keys;
-    if (@import("samtruck.zig").cannonSelected()) return if (pad) &cannon_pad else &cannon_keys;
+    if (@import("samtruck.zig").cannonSelected()) return if (pad) &cannon_pad else cannon_keys[start..];
 
-    return if (pad) &truck_pad else &truck_keys;
+    return if (pad) &truck_pad else truck_keys[start..];
 }
 
 pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
-    const keys = armedKeys(pad) orelse if (pad) @as([]const Key, &foot_pad) else &foot_keys;
+    const keys = armedKeys(pad, false) orelse if (pad) @as([]const Key, &foot_pad) else &foot_keys;
 
     keyStrip(font, u, cx - stripWidth(font, u, keys) / 2, y, keys);
 }
@@ -1504,7 +1505,7 @@ const ride_keys = [_]Key{ .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "
 const ride_pad = [_]Key{ .{ .k = "R3", .a = "Seat" }, .{ .k = "Y", .a = "Exit" } };
 
 fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool, ride: Ride) void {
-    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) armedKeys(pad) orelse (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) armedKeys(pad, false) orelse (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
     const total = stripWidth(font, u, keys);
     const margin = @as(f32, if (ride != .none) 40 else 22) * u;
 
@@ -1609,7 +1610,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
     if (touching) return tapList(area, s, tapRows(ride));
 
-    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (swordmode.active()) (if (pad) &sword_pad else &sword_keys) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (armedKeys(pad)) |list| list else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
+    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (swordmode.active()) (if (pad) &sword_pad else &sword_keys) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (armedKeys(pad, true)) |list| list else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
     const cols: usize = if (binds.len > 15) 4 else 3;
     const rows = (binds.len + cols - 1) / cols;
     const between = 20 * s;
@@ -1681,7 +1682,7 @@ const ship_taps = [_]Tap{
     tapButton(.use, .exit, "Get out"),
 };
 
-const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.use, .exit, "Get out") };
+const truck_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim at a jet"), tapButton(.fire, .missile, "Missile"), tapButton(.reload, .aim, "Scope"), tapButton(.use, .exit, "Get out") };
 
 const cannon_taps = [_]Tap{ tapStick("Drive"), tapSwipe("Aim"), tapButton(.fire, .fire, "Cannon"), tapButton(.reload, .aim, "Scope"), tapButton(.use, .exit, "Get out") };
 

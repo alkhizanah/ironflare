@@ -444,7 +444,7 @@ pub const Room = struct {
         const b = &r.ents[slot];
 
         b.stagger -= dt;
-        movement.step(&b.body, .{ .yaw = b.yaw }, world.pieces);
+        movement.stepBot(&b.body, .{ .yaw = b.yaw }, world.pieces);
         b.pos = b.body.pos;
         b.vel = b.body.vel;
         b.grounded = b.body.grounded;
@@ -1636,7 +1636,7 @@ pub const Room = struct {
             b.mind.cover = false;
         }
 
-        movement.step(&b.body, input, world.pieces);
+        movement.stepBot(&b.body, input, world.pieces);
         b.pos = b.body.pos;
         b.vel = b.body.vel;
         b.grounded = b.body.grounded;

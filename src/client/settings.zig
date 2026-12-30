@@ -147,6 +147,10 @@ pub fn applyPreset(p: Preset) void {
             view_dist = 0.8;
         },
         .high => {
+            if (!assets.mobile) {
+                map_detail = max_map_detail;
+                surface_detail = true;
+            }
             effects = if (assets.mobile) 0 else 1;
             render_scale = 1;
             view_dist = 1;
@@ -448,6 +452,7 @@ pub fn load() void {
         }
     }
 
+    if (!assets.mobile and preset == .high) applyPreset(.high);
     if (preset != .custom) soft_shadows = preset == .high;
     environment = @backingInt(shared.environment.Id.fromByte(environment));
     if (tuning < tuning_level) retune();
