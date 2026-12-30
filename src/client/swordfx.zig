@@ -80,6 +80,7 @@ const Spark = struct {
     warm: f32 = 0,
     long: f32 = 1,
     fall: f32 = 11.5,
+    filing: enum { none, gold, silver } = .none,
 };
 
 const Puff = struct {
@@ -376,6 +377,30 @@ fn fan(at: Vec3, way: Vec3, count: f32, speed: f32, wide: f32, hot: f32) void {
     }
 }
 
+fn filings(at: Vec3, along: Vec3, count: f32, speed: f32, silver: bool) void {
+    const floor = groundAt(at.x, at.z, at.y);
+    const side = sideOf(along);
+    const up = along.cross(side);
+    const n = few(count);
+
+    for (0..n) |i| {
+        const spread_at = (@as(f32, @floatFromInt(i)) + rand()) / @as(f32, @floatFromInt(n)) - 0.5;
+        const path = along.add(side.scale(spread_at * 0.84)).add(up.scale(spread(0.23))).normalize();
+        const fast = i % 3 == 0;
+        spark(.{
+            .at = at,
+            .vel = path.scale(speed * (if (fast) within(0.91, 1.09) else within(0.44, 0.83))),
+            .floor = floor,
+            .life = if (fast) within(0.18, 0.30) else within(0.095, 0.19),
+            .wide = if (fast) within(0.004, 0.0054) else within(0.0023, 0.0035),
+            .long = if (fast) within(1.35, 1.84) else within(0.84, 1.26),
+            .drag = if (fast) within(3.8, 5.4) else within(5.5, 9.5),
+            .fall = within(9, 14),
+            .filing = if (silver) .silver else .gold,
+        });
+    }
+}
+
 fn embers(at: Vec3, k: f32) void {
     const floor = groundAt(at.x, at.z, at.y);
     const grey = fx_mod.inAir(.{ 0.6, 0.59, 0.58 });
@@ -418,7 +443,8 @@ fn slideOf(to: u8, way: Vec3) Vec3 {
 fn contact(at: Vec3, slide: Vec3, k: f32, tint: Rgb) void {
     const size = 0.17 + 0.17 * k;
 
-    tear(at, slide, size, 0.084, mix3(tint, .{ 1, 0.97, 0.9 }, 0.8));
+    flash(.{ .at = at, .way = slide, .size = size * 0.76, .life = 0.073, .turn = 0.5, .tint = tint });
+    line(.{ .at = at, .way = slide, .reach = size * 1.14, .wide = 0.010 + 0.006 * k, .open = 0.018, .life = 0.084 + 0.024 * k, .tint = tint, .hot = 0.92, .front = 0.027 });
     glow(.{ .at = at, .tint = mix3(tint, hot_white, 0.32), .power = 0.42 + 0.78 * k, .reach = 1.7 + k, .life = 0.12 + 0.045 * k, .hold = 0.018 });
 }
 
@@ -495,8 +521,8 @@ fn ground(at: Vec3, way: Vec3, k: f32, count: f32) void {
 fn cloth(at: Vec3, way: Vec3, k: f32) void {
     const tint = fx_mod.inAir(.{ 0.66, 0.6, 0.52 });
 
-    for (0..few(5 + 5 * k)) |_| {
-        puff(.{ .at = at.add(ball().scale(0.06)), .vel = way.scale(within(0.6, 2.6)).add(ball().scale(0.5)), .life = within(0.2, 0.42), .from = 0.05, .to = within(0.22, 0.42) * (0.8 + 0.5 * k), .tint = tint, .alpha = within(0.2, 0.42), .turn = rand() * 6, .spin = spread(2), .cell = @intFromFloat(rand() * 3.99) });
+    for (0..few(4 + 3 * k)) |_| {
+        puff(.{ .at = at.add(ball().scale(0.035)), .vel = way.scale(within(0.55, 1.7)).add(ball().scale(0.4)), .life = within(0.14, 0.29), .from = 0.035, .to = within(0.13, 0.23) * (0.8 + 0.4 * k), .tint = tint, .alpha = within(0.16, 0.29), .turn = rand() * 6, .spin = spread(2), .cell = @intFromFloat(rand() * 3.99) });
     }
 
     for (0..few(7 + 9 * k)) |_| {
@@ -739,8 +765,11 @@ pub fn event(g: *Game, e: room.Event) void {
             const point = visibleSteel(g, e);
 
             contact(point, slide, 0.55 + 0.4 * k, gold);
-            fan(point, slide, 62 + 25 * k, 12.8, 0.66, 0);
-            fan(point, slide.neg().add(.{ .y = 0.35 }).normalize(), 28, 7.7, 0.85, 0.1);
+            const reverse = slide.neg().add(.{ .y = 0.32 }).normalize();
+            filings(point, slide, 10 + 6 * k, 11.8, false);
+            filings(point, reverse, 6, 7.6, false);
+            fan(point, slide, 34 + 17 * k, 9.2, 0.54, 0.02);
+            fan(point, reverse, 16, 6.4, 0.67, 0.11);
             embers(point, k);
             kicked(way, 0.8 * felt);
             halt(0.09);
@@ -750,16 +779,22 @@ pub fn event(g: *Game, e: room.Event) void {
             const slide = slideOf(e.by, way);
             const front = visibleSteel(g, e).add(face.scale(0.025));
 
-            contact(front, slide, 1.15, gold);
-            fan(front, slide, 96, 10.5, 1, 0);
-            fan(front, slide.scale(0.45).add(face.scale(0.6)).add(.{ .y = 0.7 }).normalize(), 40, 8, 0.5, 0.05);
-            fan(front, slide.neg().add(.{ .y = 0.3 }).normalize(), 26, 6, 0.9, 0.1);
+            const across = seen.forward.cross(slide).normalize();
+            const deflect = slide.scale(0.32).add(across.scale(if (across.y < 0) -0.82 else 0.82)).add(face.scale(0.22)).normalize();
+            const frost: Rgb = .{ 0.23, 0.78, 1 };
+            contact(front, slide, 1.05, frost);
+            line(.{ .at = front, .way = deflect, .reach = 0.29, .wide = 0.012, .open = 0.025, .life = 0.135, .tint = frost, .hot = 0.76, .front = 0.026 });
+            filings(front, deflect, 14, 11.7, true);
+            filings(front, slide, 12, 10.3, false);
+            filings(front, slide.neg(), 8, 8.1, true);
+            fan(front, slide, 42, 9.4, 0.58, 0);
+            fan(front, slide.neg().add(.{ .y = 0.3 }).normalize(), 20, 6, 0.72, 0.1);
             embers(front, 1);
             dent(e.by, e.at, way, 1);
             kicked(way, 1.1 * felt);
             halt(0.11);
             slow = @max(slow, 0.33);
-            glow(.{ .at = e.at, .tint = gold, .power = 0.4, .reach = 4.2, .life = 0.5, .hold = 0.1 });
+            glow(.{ .at = e.at, .tint = frost, .power = 0.34, .reach = 2.6, .life = 0.26, .hold = 0.042 });
 
             if (near) {
                 zoom_left = 0.36;
@@ -777,7 +812,8 @@ pub fn event(g: *Game, e: room.Event) void {
             const slide = slideOf(e.by, way);
 
             contact(front, slide, 0.3 + 0.45 * k, gold);
-            fan(front, slide, 28 + 24 * k, 7.2, 0.75, 0.04);
+            filings(front, slide, 6, 7.9, false);
+            fan(front, slide, 18 + 17 * k, 7.2, 0.65, 0.04);
             fan(front, slide.neg().add(.{ .y = -0.38 }).normalize(), 12, 4.2, 0.94, 0.13);
             if (on_shield) dent(e.by, e.at, way, k);
             kicked(way, 0.6 * felt);
@@ -786,7 +822,10 @@ pub fn event(g: *Game, e: room.Event) void {
         },
         .hit => {
             const foe = facing(e.to, e.by, way);
-            const at = e.at.add(foe.scale(0.1));
+            const at = e.at.add(foe.scale(0.068));
+            const cut = way.sub(seen.forward.scale(way.dot(seen.forward)));
+            const axis = if (cut.length() > 0.13) cut.normalize() else seen.up;
+            line(.{ .at = at, .way = axis, .reach = 0.088 + 0.12 * k, .wide = 0.011, .open = 0.012, .life = 0.074, .tint = .{ 1, 0.47, 0.18 }, .hot = 0.63, .front = 0.018 });
             cloth(at, way.add(foe.scale(0.4)).normalize(), 0.5 + 0.65 * k);
             kicked(way, (0.5 + 0.4 * k) * felt);
             halt(0.062);
@@ -957,10 +996,11 @@ pub fn update(g: *Game, dt: f32) void {
         s.age += spark_step;
         if (s.age < 0) continue;
 
-        s.since += spark_step;
-        s.vel = s.vel.scale(@exp(-s.drag * spark_step));
-        s.vel.y -= s.fall * spark_step;
-        s.at = s.at.add(s.vel.scale(spark_step));
+        const elapsed = @min(s.age, spark_step);
+        s.since += elapsed;
+        s.vel = s.vel.scale(@exp(-s.drag * elapsed));
+        s.vel.y -= s.fall * elapsed;
+        s.at = s.at.add(s.vel.scale(elapsed));
 
         if (s.at.y < s.floor + 0.012 and s.vel.y < 0) {
             s.at.y = s.floor + 0.012;
@@ -1154,10 +1194,9 @@ fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
         };
         if (id == 3 or id == 4 or id == 5) t.wide *= 0.43;
         if (id == 6) t.wide *= 0.65;
-        t.stay *= 0.88;
-    } else t.live = false;
+    } else t.live = t.live and t.n > 0 and t.contact.age < 0.061 and t.contact.strength > 0;
 
-    for (t.points[0..t.n]) |*p| p.born += step;
+    for (t.points[0..t.n]) |*p| p.born += if (t.live) step else real;
 
     while (t.n > 0 and t.points[t.n - 1].born > t.stay) t.n -= 1;
 
@@ -1388,7 +1427,10 @@ fn drawSparks() void {
         const heat = math.clamp01(k * 0.9 + s.warm);
         const fast = s.vel.length();
         const shutter = @min(0.015 * s.long, @min(s.since, s.age));
-        const ago = @min(shutter, 0.156 / @max(fast, 0.01));
+        const projected = s.at.sub(seen.eye).dot(seen.forward);
+        if (projected < 0.12) continue;
+        const limit = @min(0.12 * projected, if (s.filing == .none) @as(f32, 0.156) else 0.23);
+        const ago = @min(shutter, limit / @max(fast, 0.01));
         const span = fast * ago;
         const back = s.at.sub(s.vel.scale(ago)).sub(.{ .y = 0.5 * s.fall * ago * ago });
         const away = s.at.distance(seen.eye);
@@ -1404,9 +1446,17 @@ fn drawSparks() void {
             quad(cells.core, .{ c.add(.{ .x = -r, .z = -r }), c.add(.{ .x = r, .z = -r }), c.add(.{ .x = r, .z = r }), c.add(.{ .x = -r, .z = r }) }, .{ .tint = amber, .gain = g });
         }
 
-        const tint = heatOf(heat);
+        const silver = s.filing == .silver;
+        const tint = if (silver) mix3(.{ 0.48, 0.9, 1 }, .{ 0.09, 0.28, 0.58 }, heat) else heatOf(heat);
         const glow_head = a * (1 - smooth(0.16, 0.77, heat));
-        if (span > half) ribbon(cells.spark, back, s.at, half, .{ .tint = tint, .gain = a, .hot = glow_head * 0.45 });
+        if (span > half) {
+            const axis = s.vel.cross(s.at.sub(seen.eye)).normalize();
+            const tail = axis.scale(half * 0.47);
+            const head = axis.scale(half);
+            const hot = if (s.filing == .none) @as(f32, 0.54) else 0.95;
+            const cooled: Rgb = if (silver) .{ 0.05, 0.4, 1 } else .{ 1, 0.19, 0.012 };
+            mixed(cells.spark, .{ back.sub(tail), s.at.sub(head), s.at.add(head), back.add(tail) }, .{ 0, 0, 1, 1 }, .{ .tint = cooled, .gain = a * 0.48, .cover = a * 0.22 }, .{ .tint = tint, .gain = a, .hot = glow_head * hot, .cover = a * 0.46 });
+        }
         if (span <= half or s.wide >= 0.0034) facingQuad(cells.core, s.at, half * 1.48, 0, .{ .tint = tint, .gain = a, .hot = glow_head });
     }
 }
@@ -1439,7 +1489,7 @@ fn drawFlashes() void {
         const long = f.way.scale(f.size * grow);
         const white = a * (1 - smooth(0.15, 0.90, k));
         facingQuad(cells.core, at, f.size * (0.21 + 0.13 * k), 0, .{ .tint = hot_white, .gain = white, .hot = white, .cover = 0.27 * white });
-        facingQuad(cells.soft, at, f.size * (0.54 + 0.58 * k), 0, .{ .tint = amber, .gain = 0.46 * a });
+        facingQuad(cells.soft, at, f.size * (0.48 + 0.36 * k), 0, .{ .tint = f.tint, .gain = 0.39 * a });
 
         ribbon(cells.rip, at.sub(long.scale(0.4 + 0.2 * f.turn)), at.add(long.scale(0.8 - 0.2 * f.turn)), f.size * (0.4 - 0.16 * k), .{ .tint = f.tint, .gain = a, .hot = a, .cover = a * 0.85 });
     }
@@ -1458,23 +1508,23 @@ fn drawTrail(t: *const Trail, held: bool) void {
     const head = t.points[0];
     const blade = head.tip.distance(head.hilt);
     const depth = head.tip.sub(seen.eye).dot(seen.forward);
-    const reach = @min(blade, depth * @as(f32, if (held) 0.62 else 0.48));
+    const reach = @min(blade * @as(f32, if (held) 1 else 1.55), depth * @as(f32, if (held) 0.62 else 0.66));
     if (reach < 0.04) return;
 
     var distance: [trail_points]f32 = undefined;
     distance[0] = 0;
     var end: usize = 0;
-    var quads: usize = 0;
     while (end + 1 < t.n and distance[end] < reach) {
         const delta = t.points[end].tip.distance(t.points[end + 1].tip);
-        quads += @intFromFloat(std.math.clamp(delta / (if (lean) @as(f32, 0.14) else 0.07), 1, 10));
         distance[end + 1] = distance[end] + delta;
         end += 1;
     }
     const span = @min(reach, distance[end]);
     if (span < 0.004) return;
-    const veil = smooth(12, 20, @floatFromInt(quads));
-    const count = @min(if (lean) @as(usize, 10) else 18, if (veil > 0) (quads - 1) / 2 else @max(1, quads - 1));
+    const sweep = span / @max(0.1, blade);
+    const veil = smooth(0.11, 0.56, sweep) * 0.95;
+    const segments: f32 = if (lean) 10 else 18;
+    const count: usize = @intFromFloat(@ceil(std.math.clamp(sweep * segments, 2, segments)));
     var i: usize = 0;
     var last: [2]Vec3 = undefined;
     var fringe: [2]Vec3 = undefined;
@@ -1502,15 +1552,16 @@ fn drawTrail(t: *const Trail, held: bool) void {
         const speed = std.math.lerp(p1.speed, p2.speed, f);
         const a = visible * fade * (0.94 * speed + (1 - 0.87 * speed) * pulse);
         const edge = tip.lerp(hilt, 0.022 + 0.048 * long * long);
-        const p = [2]Vec3{ edge, tip.lerp(hilt, wide) };
-        const tone = mix3(t.tint, hot_white, 0.42 * pulse);
-        const ink: Ink = .{ .tint = tone, .gain = veil * a * 0.84, .hot = veil * a * 0.23, .cover = veil * a * t.thick, .held = held };
+        const p = [2]Vec3{ edge, edge.lerp(hilt, wide) };
+        const tone = mix3(t.tint, hot_white, 0.24 * pulse);
+        const rays = veil * a * (0.86 + 0.42 * pulse);
+        const ink: Ink = .{ .tint = tone, .gain = rays, .hot = rays * (0.34 + 0.18 * pulse), .cover = rays * t.thick, .held = held };
         const tangent = p2.tip.sub(p0.tip).lerp(p3.tip.sub(p1.tip), f);
         const radial = edge.sub(seen.eye);
         const half = @max(0.045, radial.length() * 0.013) * (1 - 0.87 * long);
         const axis = tangent.cross(radial).normalize().scale(half);
         const strip = [2]Vec3{ edge.sub(axis), edge.add(axis) };
-        const strength = a * (0.72 + 0.28 * pulse);
+        const strength = a * (0.89 + 0.24 * pulse);
         const light: Ink = .{ .tint = tone, .gain = strength, .hot = strength * t.hot, .cover = strength * 0.58, .held = held };
         if (j > 0) {
             if (veil > 0) mixed(if (pulse > 0.05) cells.current else cells.trail, .{ last[0], p[0], p[1], last[1] }, .{ last_u, 0, long, 1 }, last_ink, ink);
@@ -1856,7 +1907,7 @@ fn bell(x: f32, w: f32) f32 {
 
 fn sparkShape(u: f32, v: f32, _: f32) [3]f32 {
     const y = v * 2 - 1;
-    const body = std.math.pow(f32, u, 1.45) * (1 - smooth(0.93, 1, u));
+    const body = std.math.pow(f32, u, 0.78) * (1 - smooth(0.91, 1, u));
     const w = 0.055 + 0.26 * u;
     const line_ = bell(y, w) * body;
     const halo = bell(y, w * 1.9) * (1 - smooth(0.75, 1, @abs(y))) * body;
@@ -1882,25 +1933,30 @@ fn filamentShape(u: f32, v: f32, _: f32) [3]f32 {
     return .{ core, 0.49 * halo + 0.48 * core + 0.35 * echo, 0.72 * core + 0.23 * halo };
 }
 
+fn sweepShape(u: f32, v: f32, impact: bool) [3]f32 {
+    const curl = 4 * u * (1 - u);
+    const grain = noise(8 * u, 2.4, 64) - 0.5;
+    const d = v + 0.011 * grain * u;
+    const w = 1 - 0.41 * u;
+    const rim = bell(d - 0.065, 0.022 * w);
+    const split = d - (0.206 + 0.082 * curl - 0.092 * u);
+    const inside = d - (0.44 + 0.14 * curl - 0.18 * u);
+    const thread = bell(split, 0.019 * w) * (1 - smooth(0.52, 0.94, u));
+    const fine = bell(inside, 0.017 * w) * (1 - smooth(0.26, 0.76, u));
+    const outer = if (impact) 0.78 * bell(d - 0.73 + 0.19 * u, 0.018 * w) * (1 - smooth(0.18, 0.62, u)) else 0;
+    const cuts = rim + 0.91 * thread + 0.71 * fine + outer;
+    const glow_band = 0.33 * bell(d - 0.065, 0.062) + 0.18 * bell(split, 0.052) + 0.12 * bell(inside, 0.045);
+    const mist = 0.065 * bell(d - 0.18, 0.35) * (0.6 + noise(3 * u, 28 * v, 64));
+    const fade = smooth(0, 0.035, v) * (1 - smooth(0.78, 1, v));
+    return .{ fade * cuts, fade * (cuts + glow_band + mist), fade * (0.58 * cuts + 0.31 * glow_band) };
+}
+
 fn currentShape(u: f32, v: f32, _: f32) [3]f32 {
-    const bend = u * (0.035 * @sin(7 * u) + 0.025 * (noise(8 * u, v * 4, 64) - 0.5));
-    const d = v + bend;
-    const core = bell(d - 0.086, 0.031);
-    const cut = bell(d - 0.255 + 0.045 * u, 0.019) + 0.65 * bell(d - 0.64 - 0.11 * u, 0.037);
-    const grain = 0.22 + noise(2 * u, 34 * v, 64);
-    const haze = bell(d - 0.18, 0.32) * grain;
-    const trim = smooth(0, 0.042, v) * (1 - smooth(0.69, 1, v));
-    return .{ trim * (core + 0.45 * cut), trim * (0.97 * core + 0.94 * cut + 0.91 * haze), trim * (0.51 * core + 0.37 * haze) };
+    return sweepShape(u, v, true);
 }
 
 fn trailShape(u: f32, v: f32, _: f32) [3]f32 {
-    const drawn = 0.5 * noise(u * 1.5, v * 11, 64) + 0.3 * noise(u * 2.5 + 9, v * 27, 64) + 0.2 * noise(u * 4 + 21, v * 55, 64);
-    const outer = smooth(0, 0.05, v) * std.math.pow(f32, math.clamp01(1 - v), 1.5);
-    const veil = outer * (0.36 + 1.9 * drawn * drawn);
-    const rim = bell(v - 0.052, 0.022) * (0.82 + 0.18 * drawn);
-    const halo = bell(v - 0.082, 0.12) * smooth(0, 0.045, v);
-    const wisp = bell(v - 0.18 + 0.11 * u, 0.019) + 0.54 * bell(v - 0.36 + 0.16 * u, 0.025);
-    return .{ rim, @min(1, veil * 0.49 + rim * 0.43 + halo * 0.31 + wisp * 0.37), @min(1, veil * 0.54 + rim * 0.36) };
+    return sweepShape(u, v, false);
 }
 
 fn scratchShape(u: f32, v: f32, _: f32) [3]f32 {
