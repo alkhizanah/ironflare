@@ -85,7 +85,7 @@ pub fn hit(slot: usize, at: Vec3, velocity: Vec3) void {
     if (style.trace) std.debug.print("court hit {d:.4} {s} {s} {d} at {d:.3} {d:.3} {d:.3}\n", .{ now, @tagName(id), @tagName(st.shot), slot, at.x, at.y, at.z });
     silk.start(at, id, now);
     stringfx.hit(slot, at, velocity, id, strokeSeed(), now);
-    audio.hit(at, id);
+    audio.hit(at);
 }
 pub fn finish(at: Vec3, velocity: Vec3) void {
     const st = &tennis.state;
@@ -99,7 +99,7 @@ pub fn finish(at: Vec3, velocity: Vec3) void {
     if (style.trace) std.debug.print("court land {d:.4} {s} at {d:.3} {d:.3} {d:.3}\n", .{ now, @tagName(id), pos.x, pos.y, pos.z });
     proxy = .{ .at = pos, .start = now, .id = id };
     downwash.land(pos, velocity, id, strokeSeed(), now);
-    audio.land(pos, id);
+    audio.land(pos);
 }
 pub fn deinit() void {
     loaded = false;

@@ -4,7 +4,6 @@ const Vec3 = @import("shared").math.Vec3;
 const audio = @import("audio.zig");
 const settings = @import("settings.zig");
 const soundrec = @import("soundrec.zig");
-const Id = @import("courtstyle.zig").Id;
 
 const Cue = enum { hit, land };
 const rate = 48000;
@@ -51,18 +50,17 @@ const Voice = struct {
     }
 };
 
+// Ball color is cosmetic. Keep a single voice for each kind of contact.
 const clips = blk: {
-    var set: [std.enums.values(Id).len][2][]const u8 = undefined;
-    for (std.enums.values(Id), &set) |id, *pair| {
-        for (std.enums.values(Cue), pair) |cue, *clip| {
-            const wav = @embedFile("courtdata/sfx/" ++ @tagName(id) ++ "_" ++ @tagName(cue) ++ ".wav");
-            if (!std.mem.eql(u8, wav[0..4], "RIFF") or !std.mem.eql(u8, wav[8..16], "WAVEfmt ") or
-                std.mem.readInt(u16, wav[20..22], .little) != 1 or std.mem.readInt(u16, wav[22..24], .little) != 1 or
-                std.mem.readInt(u32, wav[24..28], .little) != rate or std.mem.readInt(u16, wav[34..36], .little) != 16 or
-                !std.mem.eql(u8, wav[36..40], "data") or std.mem.readInt(u32, wav[40..44], .little) != wav.len - 44)
-                @compileError("Badminton cues must be canonical 48 kHz mono PCM16 WAVs");
-            clip.* = wav[44..];
-        }
+    var set: [std.enums.values(Cue).len][]const u8 = undefined;
+    for (std.enums.values(Cue), &set) |cue, *clip| {
+        const wav = @embedFile("courtdata/sfx/glacier_" ++ @tagName(cue) ++ ".wav");
+        if (!std.mem.eql(u8, wav[0..4], "RIFF") or !std.mem.eql(u8, wav[8..16], "WAVEfmt ") or
+            std.mem.readInt(u16, wav[20..22], .little) != 1 or std.mem.readInt(u16, wav[22..24], .little) != 1 or
+            std.mem.readInt(u32, wav[24..28], .little) != rate or std.mem.readInt(u16, wav[34..36], .little) != 16 or
+            !std.mem.eql(u8, wav[36..40], "data") or std.mem.readInt(u32, wav[40..44], .little) != wav.len - 44)
+            @compileError("Badminton cues must be canonical 48 kHz mono PCM16 WAVs");
+        clip.* = wav[44..];
     }
     break :blk set;
 };
@@ -88,12 +86,12 @@ pub fn active() bool {
 
 pub fn init() void {
     if (active() or !audio.waitForDevice()) return;
-    for (clips) |pair| for (pair) |pcm| {
+    for (clips) |pcm| {
         const data: [*]const volatile u8 = pcm.ptr;
         var i: usize = 0;
         while (i < pcm.len) : (i += 4096) _ = data[i];
         _ = data[pcm.len - 1];
-    };
+    }
     inline for (&voices, 0..) |*voice, i| {
         const stream = rl.LoadAudioStream(rate, 16, 1);
         if (!rl.IsAudioStreamValid(stream)) {
@@ -134,7 +132,7 @@ pub fn update(pos: Vec3, ear: Vec3) void {
     }
 }
 
-fn play(at: Vec3, id: Id, cue: Cue) void {
+fn play(at: Vec3, cue: Cue) void {
     if (!active()) return;
     const slot = &next[@backingInt(cue)];
     const v = &voices[slot.* + if (cue == .land) @as(usize, hits) else 0];
@@ -143,23 +141,23 @@ fn play(at: Vec3, id: Id, cue: Cue) void {
     v.at = at;
     v.gain = if (cue == .land) 1.12 else 0.93;
     v.spatial();
-    v.remaining = clips[@backingInt(id)][@backingInt(cue)];
+    v.remaining = clips[@backingInt(cue)];
     v.done.store(false, .release);
     v.active = true;
     rl.PlayAudioStream(v.stream);
-    if (soundrec.on) std.debug.print("VOICE t={d:.3} {s}_{s} vol={d:.3} pan={d:.2}\n", .{ soundrec.now(), @tagName(id), @tagName(cue), v.level, v.pan });
+    if (soundrec.on) std.debug.print("VOICE t={d:.3} glacier_{s} vol={d:.3} pan={d:.2}\n", .{ soundrec.now(), @tagName(cue), v.level, v.pan });
 }
 
-pub fn hit(at: Vec3, id: Id) void {
-    play(at, id, .hit);
+pub fn hit(at: Vec3) void {
+    play(at, .hit);
 }
 
-pub fn land(at: Vec3, id: Id) void {
-    play(at, id, .land);
+pub fn land(at: Vec3) void {
+    play(at, .land);
 }
 
 test "court cues retain PCM samples, zero-fill partial buffers and end once" {
-    for (clips) |pair| for (pair) |pcm| {
+    for (clips) |pcm| {
         try std.testing.expect(pcm.len > 2 * rate);
         var voice = Voice{ .stream = undefined, .remaining = pcm };
         var buffer: [1024]u8 = undefined;
@@ -174,5 +172,5 @@ test "court cues retain PCM samples, zero-fill partial buffers and end once" {
         try std.testing.expectEqual(pcm.len, offset);
         voice.read(&buffer);
         try std.testing.expect(std.mem.allEqual(u8, &buffer, 0));
-    };
+    }
 }
