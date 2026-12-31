@@ -3493,7 +3493,7 @@ fn session(ui_dir: []const u8) bool {
         gpuparts.cut(.statics);
         lightbake.loadProbes();
         if (!assets.mobile) @import("snowbake.zig").mirror(&renderer, models, scenery);
-        if (!assets.mobile and !jetmode.active) @import("groundpages.zig").update(&renderer, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z }, if (@import("groundpages.zig").usable) 1 << 20 else 64 << 20);
+        if (!assets.mobile and !jetmode.active) @import("groundpages.zig").update(&renderer, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z }, if (@import("groundpages.zig").usable) 1 << 19 else 64 << 20);
 
         if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility or jetmode.active) renderer.static_shadow = false;
 

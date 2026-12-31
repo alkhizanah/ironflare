@@ -6074,7 +6074,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float px = max(dist * 0.0009, 0.0006) / clamp(level ? 1.0 : 0.8, 0.3, 1.0);
     \\    vec3 eyeward = normalize(viewPos - worldPos);
     \\#ifdef GROUND_PAGE
-    \\    float open = min(1.0, 1.2 / dist);
+    \\    float open = min(1.0, 1.65 / dist);
     \\    float spread = px * mix(1.0, 2.2, 1.0 - min(open * 2.0, 1.0));
     \\#else
     \\    float spread = px * mix(1.0, 2.2, 1.0 - clamp(dot(eyeward, n) * 2.0, 0.0, 1.0));
@@ -6154,7 +6154,8 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        float press = mix(1.0, clamp(dot(col, vec3(0.3333)) / max(lum, 0.03), 0.55, 1.6), 0.34 * (1.0 - steep) * flatten);
     \\        float fade = max(log2(spread * 1024.0 * terrainLook.y), 0.0);
     \\        highp vec2 turned = vec2(dot(p, vec2(0.79, 0.61)), dot(p, vec2(-0.61, 0.79)));
-    \\        float crumb = dot(textureLod(terrainLib, vec3(turned * terrainLook.y, l), fade).rgb * terrainInvMean[int(l * 0.5)].rgb, vec3(0.3333));
+    \\        float bed = l < 9.5 ? l : terrainPick.w;
+    \\        float crumb = dot(textureLod(terrainLib, vec3(turned * terrainLook.y, bed), fade).rgb * terrainInvMean[int(bed * 0.5)].rgb, vec3(0.3333));
     \\        float chaff = dot(textureLod(terrainLib, vec3(p * terrainLook.y * 1.9 + 0.31, terrainPick.w), fade + 0.93).rgb * terrainInvMean[int(terrainPick.w * 0.5)].rgb, vec3(0.3333));
     \\        press *= 1.0 + clamp((crumb - 1.0) * mix(0.45, 0.8, steep) + (chaff - 1.0) * 1.1, -0.5, 0.6) * flatten;
     \\        vec3 soil = mix(baked / max(lum, 0.03), vec3(1.15, 0.995, 0.855), 0.72) * target * press;
@@ -6332,6 +6333,13 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\uniform sampler2DArray groundPages;
     \\uniform highp vec4 pageSpan;
     \\uniform highp vec4 pageAt[5];
+    \\#ifdef MUD_GROUND
+    \\const float pageSlope = 0.93;
+    \\const float pageStretch = 0.6;
+    \\#else
+    \\const float pageSlope = 0.8;
+    \\const float pageStretch = 0.1;
+    \\#endif
     \\vec4 pageRead(int k, highp vec2 dx, highp vec2 dy) {
     \\    highp float s = pageAt[k].w;
     \\    return textureGrad(groundPages, vec3(worldPos.xz * s, float(k)), dx * s, dy * s);
@@ -6340,22 +6348,40 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    highp vec2 dx = dFdx(worldPos.xz);
     \\    highp vec2 dy = dFdy(worldPos.xz);
     \\    highp float wide = sqrt(max(max(dot(dx, dx), dot(dy, dy)), 1e-12));
-    \\    highp float thin = max(abs(dx.x * dy.y - dx.y * dy.x) / wide, wide * pageSpan.w);
+    \\    highp float thin = max(abs(dx.x * dy.y - dx.y * dy.x) / wide, wide * 0.125);
     \\    vec2 mid = 0.5 - mod(floor(gl_FragCoord.xy), 2.0);
-    \\    if (up.y + dFdx(up.y) * mid.x + dFdy(up.y) * mid.y < 0.8) return false;
+    \\    if (up.y + dFdx(up.y) * mid.x + dFdy(up.y) * mid.y < pageSlope) return false;
     \\    highp vec2 away = abs(worldPos.xz + dx * mid.x + dy * mid.y - pageAt[0].xy);
     \\    float reach = log2(max(max(away.x, away.y) / pageAt[0].z, 1e-3));
     \\    if (reach > pageSpan.z) return false;
     \\    float ring = ceil(reach);
     \\    float need = log2(thin / pageSpan.x);
-    \\    if (need < ring - 0.1) return false;
+    \\    if (need < ring - pageStretch) return false;
     \\    float lod = max(need + 0.2, max(ring + smoothstep(-0.25, 0.0, reach - ring), 0.0));
-    \\    if (lod < pageSpan.y) return false;
+    \\    if (lod < pageSpan.y || (lod < pageSpan.y + 1.0 && max(away.x, away.y) > pageSpan.w)) return false;
     \\    lod = min(lod, pageSpan.z);
     \\    int low = int(lod);
     \\    float blend = lod - float(low);
     \\    page = pageRead(low, dx, dy);
     \\    if (blend > 0.01) page = mix(page, pageRead(min(low + 1, int(pageSpan.z)), dx, dy), blend);
+    \\#if defined(WET_SNOW) || defined(MUD_GROUND)
+    \\    float tag = page.a + dFdx(page.a) * mid.x + dFdy(page.a) * mid.y;
+    \\#endif
+    \\#ifdef WET_SNOW
+    \\    if (tag < 0.47) return false;
+    \\#endif
+    \\#ifdef MUD_GROUND
+    \\    highp vec3 sight = viewPos - worldPos;
+    \\    float span = length(sight);
+    \\    float here = span * (0.65 + 0.65 / max(dot(sight, up) / span, 0.28)) * 0.0009;
+    \\    vec2 held = pageSpan.x / 0.00178 * exp2(vec2(float(low), float(min(low + 1, int(pageSpan.z)))));
+    \\    vec2 grit = held * (0.65 + 0.65 / clamp(1.65 / held, 0.28, 1.0)) * 0.0009;
+    \\    vec2 fine = smoothstep(0.17, 0.42, grit / 0.055);
+    \\    vec2 mean = smoothstep(0.17, 0.42, grit / 0.125);
+    \\    float lost = max(mix(fine.x, fine.y, blend) - smoothstep(0.17, 0.42, here / 0.055), mix(mean.x, mean.y, blend) - smoothstep(0.17, 0.42, here / 0.125));
+    \\    lost += dFdx(lost) * mid.x + dFdy(lost) * mid.y;
+    \\    if (tag < 0.69 && lost > 0.12) return false;
+    \\#endif
     \\    return true;
     \\}
     \\#endif
@@ -7209,6 +7235,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float mark = step(13.5, l) * w;
     \\#ifdef MUD_GROUND
     \\    mark = pageMark < 0.4 ? pageMark : 0.4 + 0.6 * mark;
+    \\#endif
+    \\#if defined(WET_SNOW) && !defined(WEAK_CARD)
+    \\    if (slushy > 0.0) mark = -slushy;
     \\#endif
     \\    finalColor = vec4(clamp(col, 0.0, 1.0), 0.5 + 0.5 * mark);
     \\    return;

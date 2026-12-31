@@ -14,15 +14,39 @@ const side = 3584;
 const unit: c_int = 22;
 const array: c_uint = 0x8C1A;
 const finest: f32 = 0.0024;
-const pixel: f32 = 0.00155;
+const pixel: f32 = 0.00178;
 const stride = 32;
-const slab = 128;
+const half: i32 = side / 2;
+const refill: i64 = 240 * 1024;
 const top: f32 = 600;
 
+const Rect = struct {
+    x0: i32 = 0,
+    y0: i32 = 0,
+    x1: i32 = 0,
+    y1: i32 = 0,
+
+    fn eql(a: Rect, b: Rect) bool {
+        return a.x0 == b.x0 and a.y0 == b.y0 and a.x1 == b.x1 and a.y1 == b.y1;
+    }
+
+    fn within(a: Rect, b: Rect) Rect {
+        return .{ .x0 = @max(a.x0, b.x0), .y0 = @max(a.y0, b.y0), .x1 = @min(a.x1, b.x1), .y1 = @min(a.y1, b.y1) };
+    }
+
+    fn empty(a: Rect) bool {
+        return a.x1 <= a.x0 or a.y1 <= a.y0;
+    }
+
+    fn area(a: Rect) i64 {
+        return if (a.empty()) 0 else @as(i64, a.x1 - a.x0) * (a.y1 - a.y0);
+    }
+};
+
 const Level = struct {
-    at: [2]i32 = .{ 0, 0 },
-    ready: bool = false,
-    rows: i32 = 0,
+    kept: Rect = .{},
+    full: bool = false,
+    rest: bool = false,
 };
 
 pub var painting = false;
@@ -33,12 +57,25 @@ var depth: c_uint = 0;
 var frame: c_uint = 0;
 var set: [levels]Level = @splat(.{});
 var seen: Vec3 = .{};
+var pace: f32 = 0;
 
-fn behind(k: usize) f32 {
+fn tooFast(k: usize) bool {
+    const speed = pace / texel(k);
+    const limit: f32 = 130;
+
+    return speed > if (set[k].rest) limit * 0.7 else limit;
+}
+
+fn extent(k: usize) f32 {
     const t = texel(k);
-    const l = set[k];
+    const b = set[k].kept;
 
-    return @max(@abs(@as(f32, @floatFromInt(l.at[0])) * t - seen.x), @abs(@as(f32, @floatFromInt(l.at[1])) * t - seen.z)) / t;
+    if (b.empty()) return 0;
+
+    const x = seen.x / t;
+    const z = seen.z / t;
+
+    return @min(@min(x - @as(f32, @floatFromInt(b.x0)), @as(f32, @floatFromInt(b.x1)) - x), @min(z - @as(f32, @floatFromInt(b.y0)), @as(f32, @floatFromInt(b.y1)) - z));
 }
 
 extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
@@ -135,44 +172,46 @@ pub fn send(sh: rl.Shader) void {
 
     if (at < 0) return;
 
+    const whole: f32 = half - stride * 4;
     var centres: [levels][4]f32 = undefined;
     var first: f32 = levels;
+    var room: f32 = half;
+    var near: f32 = 1e6;
 
     for (0..levels) |i| {
         const k = levels - 1 - i;
+        const reach = extent(k);
 
-        if (!set[k].ready or behind(k) > stride * 3) break;
+        if (reach < stride * 2) break;
 
         first = @floatFromInt(k);
-    }
 
-    var slack: f32 = 0;
+        if (reach < whole) {
+            near = (reach - stride) * texel(k);
 
-    for (set, 0..) |l, k| {
-        const t = texel(k);
+            break;
+        }
 
-        if (@as(f32, @floatFromInt(k)) < first) continue;
-
-        for (0..2, [2]f32{ seen.x, seen.z }) |axis, v| slack = @max(slack, @abs(@as(f32, @floatFromInt(l.at[axis])) * t - v) / t);
+        room = @min(room, reach);
     }
 
     for (&centres, 0..) |*c, k| {
         const t = texel(k);
 
-        c.* = .{ seen.x, seen.z, (side / 2 - 8 - slack) * t, 1 / (side * t) };
+        c.* = .{ seen.x, seen.z, (room - 8) * t, 1 / (side * t) };
     }
 
     if (first >= levels) centres[0][2] = 1e-6;
 
-    const span = [4]f32{ finest, first, levels - 1, 0.125 };
+    const span = [4]f32{ finest, first, levels - 1, near };
 
     rl.SetShaderValueV(sh, at, &centres, rl.SHADER_UNIFORM_VEC4, levels);
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "pageSpan"), &span, rl.SHADER_UNIFORM_VEC4);
 }
 
-const Rect = struct { x0: i32, y0: i32, x1: i32, y1: i32 };
-
 fn paint(r: *gfx.Renderer, k: usize, rect: Rect) void {
+    if (rect.empty()) return;
+
     var ty = @divFloor(rect.y0, side);
 
     while (ty * side < rect.y1) : (ty += 1) {
@@ -241,6 +280,9 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
 
     if (!make()) return;
 
+    const moved = @min(@max(@abs(eye.x - seen.x), @abs(eye.z - seen.z)), 1);
+
+    pace += (moved - pace) * 0.12;
     seen = eye;
 
     var left: i64 = @intCast(budget);
@@ -254,12 +296,41 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
         const k = levels - 1 - i;
         const l = &set[k];
         const t = texel(k);
-        const next = [2]i32{ snap(eye.x, t), snap(eye.z, t) };
-        const dx = next[0] - l.at[0];
-        const dy = next[1] - l.at[1];
 
-        if (l.ready and dx == 0 and dy == 0) continue;
+        if (usable and k + 1 < levels and tooFast(k)) {
+            l.* = .{ .rest = true };
+
+            continue;
+        }
+
+        l.rest = false;
+
+        const at = [2]i32{ snap(eye.x, t), snap(eye.z, t) };
+        const window = Rect{ .x0 = at[0] - half, .y0 = at[1] - half, .x1 = at[0] + half, .y1 = at[1] + half };
+
+        if (l.full and l.kept.eql(window)) continue;
         if (left <= 0) break;
+
+        var kept = l.kept.within(window);
+
+        var close = @min(@min(at[0] - kept.x0, kept.x1 - at[0]), @min(at[1] - kept.y0, kept.y1 - at[1]));
+
+        if (kept.empty() or close <= 0) {
+            kept = .{ .x0 = at[0], .y0 = at[1], .x1 = at[0], .y1 = at[1] };
+            close = 0;
+            l.full = false;
+        }
+
+        var goal = window;
+
+        if (usable and !l.full) {
+            close = @divFloor(close, stride) * stride;
+
+            const grow: i32 = @intCast(@max(@divFloor(@divFloor(refill, @max(close, stride * 4) * 8), stride), 1) * stride);
+            const h = close + grow;
+
+            goal = (Rect{ .x0 = @min(kept.x0, at[0] - h), .y0 = @min(kept.y0, at[1] - h), .x1 = @max(kept.x1, at[0] + h), .y1 = @max(kept.y1, at[1] + h) }).within(window);
+        }
 
         if (!open) {
             open = true;
@@ -274,34 +345,24 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
             rlgl.rlDisableBackfaceCulling();
         }
 
-        if (!l.ready or @abs(dx) >= side / 2 or @abs(dy) >= side / 2) {
-            if (l.ready or l.rows == 0) l.* = .{ .at = next };
-
-            while (l.rows < side and left > 0) : (l.rows += slab) {
-                const y = l.at[1] - side / 2 + l.rows;
-
-                paint(r, k, .{ .x0 = l.at[0] - side / 2, .y0 = y, .x1 = l.at[0] + side / 2, .y1 = y + slab });
-                left -= side * slab;
-            }
-
-            l.ready = l.rows >= side;
-
-            continue;
+        if (kept.empty()) {
+            paint(r, k, goal);
+        } else {
+            paint(r, k, .{ .x0 = goal.x0, .y0 = kept.y0, .x1 = kept.x0, .y1 = kept.y1 });
+            paint(r, k, .{ .x0 = kept.x1, .y0 = kept.y0, .x1 = goal.x1, .y1 = kept.y1 });
+            paint(r, k, .{ .x0 = goal.x0, .y0 = goal.y0, .x1 = goal.x1, .y1 = kept.y0 });
+            paint(r, k, .{ .x0 = goal.x0, .y0 = kept.y1, .x1 = goal.x1, .y1 = goal.y1 });
         }
 
-        const box = Rect{ .x0 = next[0] - side / 2, .y0 = next[1] - side / 2, .x1 = next[0] + side / 2, .y1 = next[1] + side / 2 };
+        left -= goal.area() - kept.area();
+        l.kept = goal;
+        l.full = goal.eql(window);
 
-        if (dx > 0) paint(r, k, .{ .x0 = box.x1 - dx, .y0 = box.y0, .x1 = box.x1, .y1 = box.y1 });
-        if (dx < 0) paint(r, k, .{ .x0 = box.x0, .y0 = box.y0, .x1 = box.x0 - dx, .y1 = box.y1 });
-        if (dy > 0) paint(r, k, .{ .x0 = box.x0, .y0 = box.y1 - dy, .x1 = box.x1, .y1 = box.y1 });
-        if (dy < 0) paint(r, k, .{ .x0 = box.x0, .y0 = box.y0, .x1 = box.x1, .y1 = box.y0 - dy });
-
-        left -= side * @as(i64, @intCast(@abs(dx) + @abs(dy)));
-        l.at = next;
+        if (!l.full) break;
     }
 
     painting = false;
-    usable = set[levels - 1].ready;
+    usable = usable or set[levels - 1].full;
 
     if (!open) return;
 
