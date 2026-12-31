@@ -41,6 +41,8 @@ pub fn event(e: rules.Event) void {
     if (e.strength <= 0) return;
     const root = anim.anchor(e.to, 0) orelse return;
     const attacker = anim.stand(e.by).pos;
+    const cut = @import("bladesweep.zig").velocity(e.by);
+    const direction = if (cut.length() > 0.8) cut.normalize() else e.dir;
     const towards = attacker.sub(root.pos);
     var front = (Vec3{ .x = towards.x, .z = towards.z }).normalize();
     if (front.length() < 0.5) front = root.basis.z;
@@ -66,11 +68,11 @@ pub fn event(e: rules.Event) void {
         best = score;
         var normal = delta.normalize();
         if (delta.length() < 0.035 or normal.dot(front) < -0.25) normal = front;
-        var axis = e.dir.sub(normal.scale(e.dir.dot(normal)));
+        var axis = direction.sub(normal.scale(direction.dot(normal)));
         if (axis.length() < 0.15) axis = (Vec3{ .y = 1 }).cross(normal);
         if (axis.length() < 0.15) axis = (Vec3{ .x = 1 }).cross(normal);
         at = q.add(normal.scale(seg.radius));
-        picked = .{ .age = 0, .bone = seg.start, .center = local(a.basis, at.sub(a.pos)), .along = local(a.basis, axis.normalize()), .out = local(a.basis, normal), .span = @min(0.165, seg.radius * 1.25) * (0.72 + 0.28 * e.strength) };
+        picked = .{ .age = 0, .bone = seg.start, .center = local(a.basis, at.sub(a.pos)), .along = local(a.basis, axis.normalize()), .out = local(a.basis, normal), .span = @min(0.195, seg.radius * 1.58) * (0.84 + 0.16 * e.strength) };
     }
     if (picked) |mark| {
         marks[e.to] = mark;

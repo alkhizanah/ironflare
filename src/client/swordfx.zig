@@ -131,7 +131,7 @@ const Line = struct {
     front: f32 = 0.04,
 };
 
-const Flash = struct { at: Vec3 = .{}, size: f32 = 1, age: f32 = 0, life: f32 = 0, turn: f32 = 0, tint: Rgb = gold, way: Vec3 = .{} };
+const Flash = struct { steel: bool = false, at: Vec3 = .{}, size: f32 = 1, age: f32 = 0, life: f32 = 0, turn: f32 = 0, tint: Rgb = gold, way: Vec3 = .{} };
 const Glow = struct { at: Vec3 = .{}, tint: Rgb = gold, power: f32 = 0, reach: f32 = 3, age: f32 = 0, life: f32 = 0, hold: f32 = 0.05 };
 const Mark = struct { at: Vec3 = .{}, normal: Vec3 = .{}, way: Vec3 = .{}, long: f32 = 0.4, age: f32 = 0, life: f32 = 0, hot: f32 = 0 };
 const Dent = struct { x: f32 = 0, y: f32 = 0, turn: f32 = 0, long: f32 = 0.2, age: f32 = 1e9, hard: f32 = 0 };
@@ -140,6 +140,27 @@ const Contact = struct { at: Vec3 = .{}, age: f32 = 1, strength: f32 = 0 };
 var contacts: [slots]Contact = @splat(.{});
 const Parry = struct { e: room.Event, wait: f32 = 0 };
 var parries: [slots * 2]?Parry = @splat(null);
+const Stamp = struct { serial: u8, kind: room.Kind, at: f32, final: bool };
+var recent: [slots][slots]?Stamp = @splat(@splat(null));
+pub var disabled = false;
+
+// Confirmations may repeat a predicted event. Distinct victims of the same
+// stroke and both authored finisher beats must still produce their own effects.
+pub fn accept(e: room.Event) bool {
+    if (disabled) return false;
+    switch (e.kind) {
+        .clash, .block, .perfect, .hit, .finisher => {},
+        else => return true,
+    }
+    if (e.by >= slots or e.to >= slots) return false;
+    const stamp = &recent[e.by][e.to];
+    const final = e.kind == .finisher and e.strength > 0.85;
+    if (stamp.*) |old| {
+        if (old.kind == e.kind and old.serial == e.serial and old.final == final and clock - old.at < 0.7) return false;
+    }
+    stamp.* = .{ .serial = e.serial, .kind = e.kind, .at = clock, .final = final };
+    return true;
+}
 
 const gold: Rgb = .{ 1, 0.62, 0.22 };
 const amber: Rgb = .{ 1, 0.5, 0.12 };
@@ -279,6 +300,7 @@ pub fn reset() void {
     warnings = @splat(.{});
     contacts = @splat(.{});
     parries = @splat(null);
+    recent = @splat(@splat(null));
     dents = @splat(@splat(.{}));
     drifting = false;
 }
@@ -713,17 +735,29 @@ fn strike(g: *Game, e: room.Event, allow_wait: bool) bool {
     } else if (swordmode.firstPerson() and (e.by == swordmode.you or e.to == swordmode.you)) {
         point = visibleSteel(g, e);
     } else point = steelContact(e);
-    const slide = slideOf(if (e.kind == .clash) e.to else e.by, way);
-    const strength: f32 = if (e.kind == .perfect) 1 else if (e.kind == .clash) 0.81 else 0.50 + 0.17 * k;
+    const tangent = slideOf(if (e.kind == .clash) e.to else e.by, way);
+    const relative = if (e.kind == .clash) blades.velocity(e.by).sub(blades.velocity(e.to)) else blades.velocity(e.to);
+    const slide = if (relative.length() > 0.85) relative.normalize().scale(0.70).add(tangent.scale(0.30)).normalize() else tangent;
+    const strong = e.act == .heavy or e.act == .jumpcut or e.act == .counter or e.act == .light4;
+    const strength: f32 = if (e.kind == .perfect) 1 else if (e.kind == .clash) (if (strong) @as(f32, 0.90) else 0.74) else if (shield) 0.42 + 0.17 * k else 0.55 + 0.18 * k;
     if (e.to < slots) contacts[e.to] = .{ .at = point, .age = 0, .strength = strength };
     if (e.by < slots and !shield) contacts[e.by] = .{ .at = point, .age = 0, .strength = strength };
     if (shield) dent(e.by, point, way, k);
     const opposite = slide.neg().add(.{ .y = 0.38 }).normalize();
     // A short contact flash reads at gameplay distance even when the
     // blade stops on the guard and the metallic fragments have separated.
-    flash(.{ .at = point, .way = slide, .size = 0.120 + 0.098 * strength, .life = 0.102, .turn = 0.5, .tint = .{ 1.0, 0.865, 0.63 } });
-    filings(point, slide, 9 + 9 * strength, 4.2 + 3.2 * strength, true);
-    filings(point, opposite, 5 + 6 * strength, 5.2, false);
+    flash(.{ .steel = true, .at = point, .way = slide, .size = 0.125 + 0.165 * strength, .life = 0.16, .tint = .{ 1.0, 0.81, 0.52 } });
+    filings(point, slide, 5 + 9 * strength, 4.6 + 3.3 * strength, false);
+    filings(point, opposite, 3 + 4 * strength, 5.3, true);
+    // A sparse second fan crosses the main spray in the contact plane.
+    const normal = if (plate) |f| f.z else way;
+    const radial = slide.cross(normal);
+    const axis = if (radial.length() > 0.1) radial.normalize() else sideOf(slide);
+    for (0..few(4 + 6 * strength)) |i| {
+        const outward = if (i % 2 == 0) axis else axis.neg();
+        const path = outward.add(slide.scale(spread(1.3))).add(ball().scale(0.5)).normalize();
+        spark(.{ .at = point, .vel = path.scale(within(1.6, 5.6)), .filing = .gold, .life = within(0.09, 0.235), .wide = within(0.002, 0.004), .long = within(0.6, 1.5), .drag = 4.5, .fall = 8.0 });
+    }
     line(.{ .at = point, .way = slide, .reach = 0.047 + 0.044 * strength, .wide = 0.005, .open = 0.009, .life = 0.064, .tint = .{ 0.94, 0.91, 0.82 }, .hot = 0.55, .front = 0.006 });
     return true;
 }
@@ -790,6 +824,7 @@ pub fn kick(_: *const Game) Kick {
 }
 
 pub fn lit(at: Vec3) ?[2]Rgb {
+    if (disabled) return null;
     var way: Vec3 = .{};
     var sum: Rgb = .{ 0, 0, 0 };
 
@@ -827,14 +862,7 @@ fn lampPower(b: Glow) f32 {
 
 pub fn update(g: *Game, dt: f32) void {
     const real = @min(dt, 0.05);
-    for (&parries) |*entry| {
-        if (entry.*) |*p| {
-            // Bound corrections to the existing visible hold on a shield.
-            p.wait += dt;
-            if (strike(g, p.e, p.wait <= 0.04)) entry.* = null;
-        }
-    }
-
+    if (disabled) return;
     clock += real;
     const step = real;
     const spark_step = real;
@@ -905,6 +933,15 @@ pub fn update(g: *Game, dt: f32) void {
     }
 
     for (0..slots) |i| follow(g, @intCast(i), dt);
+
+    // Resolve after sampling the final posed edges and aging existing particles.
+    for (&parries) |*entry| {
+        if (entry.*) |*p| {
+            // Bound corrections to the existing visible hold on a shield.
+            p.wait += dt;
+            if (strike(g, p.e, p.wait <= 0.04)) entry.* = null;
+        }
+    }
 
     drift(step);
 }
@@ -1301,6 +1338,23 @@ fn drawLines() void {
     }
 }
 
+fn drawCuts() void {
+    for (0..slots) |i| {
+        const projection = @import("swordcloth.zig").project(@intCast(i));
+        const fade = smooth(0.09, 0.27, projection[0][3]);
+        if (fade <= 0) continue;
+        const at = vec(projection[0][0], projection[0][1], projection[0][2]);
+        const n = vec(projection[2][0], projection[2][1], projection[2][2]);
+        const eye = seen.eye.sub(at).normalize();
+        if (n.dot(eye) < -0.15) continue;
+        const span = vec(projection[1][0], projection[1][1], projection[1][2]).scale(projection[1][3]);
+        const center = at.add(eye.scale(0.021));
+        const width = @min(0.034, 0.017 + seen.eye.distance(at) * 0.002);
+        ribbon(cells.ray, center.sub(span), center.add(span), width * 1.9, .{ .tint = .{ 0.757, 0.357, 0.408 }, .gain = fade * 0.54, .cover = fade * 0.46 });
+        ribbon(cells.ray, center.sub(span), center.add(span), width, .{ .tint = .{ 0.89, 0.94, 1 }, .gain = fade, .hot = fade * 0.72, .cover = fade * 0.70 });
+    }
+}
+
 fn drawFlashes() void {
     for (flashes) |f| {
         if (f.age >= f.life) continue;
@@ -1308,6 +1362,25 @@ fn drawFlashes() void {
         const k = f.age / f.life;
         const a = 1 - smooth(0.25, 1, k);
         const at = towardEye(f.at, 0.05);
+        if (f.steel) {
+            const core = 1 - smooth(0.008, 0.046, f.age);
+            const beam = 1 - smooth(0.012, 0.092, f.age);
+            // World anchor remains fixed. Orient just the narrow star in
+            // the view plane so the glint also reads along the cutting axis.
+            const x = f.way.dot(seen.right);
+            const y = f.way.dot(seen.up);
+            const dir = if (x * x + y * y > 0.02) seen.right.scale(x).add(seen.up.scale(y)).normalize() else seen.right;
+            const up = seen.forward.cross(dir);
+            facingQuad(cells.soft, at, f.size * 1.18, 0, .{ .tint = f.tint, .gain = a * 0.53 });
+            if (beam > 0) {
+                const glint = Ink{ .tint = f.tint, .gain = beam, .hot = 0.72 * beam, .cover = 0.36 * beam };
+                const length = f.size * (0.58 + 0.56 * beam);
+                ribbon(cells.ray, at.sub(dir.scale(length)), at.add(dir.scale(length)), length * 0.103, glint);
+                ribbon(cells.ray, at.sub(up.scale(length * 0.58)), at.add(up.scale(length * 0.58)), length * 0.071, glint);
+            }
+            if (core > 0) facingQuad(cells.core, at, f.size * 0.33, 0, .{ .tint = hot_white, .gain = core, .hot = core, .cover = 0.43 * core });
+            continue;
+        }
         const grow = 0.72 + 0.28 * smooth(0, 0.25, k);
 
         const long = f.way.scale(f.size * grow);
@@ -1431,7 +1504,7 @@ pub fn drawSword(r: *gfx.Renderer, slot: u8, hilt: Vec3, tip: Vec3, edge: Vec3) 
 }
 
 pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
-    if (!ready or r.phase != .main or !swordmode.active()) return;
+    if (disabled or !ready or r.phase != .main or !swordmode.active()) return;
 
     seen = view;
     seen.night = r.environment.night;
@@ -1452,6 +1525,7 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
     const swept = blades.prepare(view.eye);
     drawEdges(g, first);
     drawWarnings();
+    drawCuts();
     drawFlashes();
     drawLines();
     drawSparks();
@@ -1801,4 +1875,22 @@ test "sweep: both long sword sockets stop at the tip without moving the guard" {
         try std.testing.expectApproxEqAbs(guard, edge.base.distance(start), 0.0001);
         try std.testing.expectApproxEqAbs(@as(f32, 0), edge.tip.distance(end), 0.0001);
     }
+}
+
+test "sword contact: suppress confirmations without losing separate targets or finisher beats" {
+    reset();
+    defer reset();
+    var e = room.Event{ .by = 1, .to = 0, .serial = 4, .kind = .clash };
+    try std.testing.expect(accept(e));
+    try std.testing.expect(!accept(e));
+    e.to = 2;
+    try std.testing.expect(accept(e));
+    e.kind = .finisher;
+    e.strength = 0.48;
+    try std.testing.expect(accept(e));
+    e.strength = 1;
+    try std.testing.expect(accept(e));
+    try std.testing.expect(!accept(e));
+    e.serial += 1;
+    try std.testing.expect(accept(e));
 }

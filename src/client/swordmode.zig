@@ -139,7 +139,19 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot) void {
             const was = guess.match;
 
             guess.you = @min(latest.you, slots - 1);
+            const confirmed = if (guess.live) guess.read else u.match.total;
             guess.accept(u, world.pieces);
+            // Prediction drives the same sounds and poses as before. Steel
+            // bursts require an accepted server event, even after resimulation.
+            if (guess.read != confirmed) {
+                var cursor = guess.read -% @min(guess.read -% confirmed, u.received_events);
+                while (cursor != guess.read) : (cursor +%= 1) {
+                    var e = u.match.events[cursor % rules.event_ring];
+                    if (!steelEvent(e.kind) or !swordfx.accept(e)) continue;
+                    if (e.kind == .block or e.kind == .perfect) e.at = swordfx.guardPoint(e.by, e.at);
+                    swordfx.event(g, e);
+                }
+            }
 
             for (&guess.match.fighters, &was.fighters, 0..) |*f, *o, i| {
                 const jump = o.body.pos.sub(f.body.pos);
@@ -175,6 +187,10 @@ fn tell(g: *Game) void {
     guess.fresh_count = 0;
 }
 
+fn steelEvent(kind: rules.Kind) bool {
+    return kind == .clash or kind == .block or kind == .perfect;
+}
+
 fn play(g: *Game, recorded: rules.Event) void {
     var e = recorded;
 
@@ -182,8 +198,10 @@ fn play(g: *Game, recorded: rules.Event) void {
 
     heard(e);
     swordanim.event(e);
-    swordfx.event(g, e);
-    swordcloth.event(e);
+    if ((!hosted or !steelEvent(e.kind)) and swordfx.accept(e)) {
+        swordfx.event(g, e);
+        swordcloth.event(e);
+    }
     swordaudio.event(e);
     if (trace_contacts) std.debug.print("duel {d:.4} {s} {d}->{d} {s} {d:.2} at {d:.2} {d:.2} {d:.2}\n", .{ g.time, @tagName(e.kind), e.by, e.to, @tagName(e.act), e.strength, e.at.x, e.at.y, e.at.z });
 }
@@ -784,6 +802,7 @@ pub fn env() void {
     const raw = std.c.getenv("DF_SWORD") orelse return;
 
     staged = true;
+    swordfx.disabled = std.c.getenv("DF_TEST") != null and std.c.getenv("DF_SWORD_NOFX") != null;
     trace_contacts = std.c.getenv("DF_SWORDTRACE") != null;
     brawl = std.mem.eql(u8, std.mem.sliceTo(raw, 0), "brawl");
     auto = std.c.getenv("DF_SWORDAUTO") != null;
