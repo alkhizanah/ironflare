@@ -130,6 +130,10 @@ def process(path):
         quality = 60
     if path.suffix == ".glb":
         result = model(data, quality)
+    elif path.name == "finish.png" or path.name.endswith(".mask.png"):
+        # Independent ORM channels and character dye masks need full chroma
+        # resolution. Subsampling spreads metal and tint across UV seams.
+        result = encode(data, 75, True)
     else:
         packed = any(k in path.name for k in ("_n.", ".n", ".k", "_normal", "relief", ".mat"))
         if folder == "textures" and path.suffix == ".png":

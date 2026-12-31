@@ -4344,6 +4344,14 @@ const lit_fs_normal =
     \\#ifdef BAKED_PROPS
     \\    }
     \\#endif
+    \\#if !defined(GL_ES) && (defined(PROP_FIXED) || defined(LIT_PROP) || defined(PROP_SURFACE)) && !defined(LIT_LEAF) && !defined(WALL_VERTEX)
+    \\    // Painted windows share relief with timber trim. Keep the pane
+    \\    // nearly planar so the trim's grain cannot sparkle across it.
+    \\    if (sway == 0.0 && tint.a >= 0.9706 && tint.a < 0.9745) {
+    \\        vec3 pane = normalize(worldNormal);
+    \\        n = normalize(mix(gl_FrontFacing ? pane : -pane, n, 0.22));
+    \\    }
+    \\#endif
     \\
 ;
 

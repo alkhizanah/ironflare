@@ -1,10 +1,10 @@
 const std = @import("std");
 const rl = @import("raylib");
-const rlgl = @import("rlgl");
 const shared = @import("shared");
 const ui = @import("ui.zig");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
+const mips = @import("mips.zig");
 const etc = @import("etc.zig");
 const assets = @import("assets.zig");
 const air = @import("air.zig");
@@ -98,7 +98,7 @@ const ray_gap: f32 = 0.05;
 const amber = ui.rgba(255, 196, 90, 255);
 
 const Part = enum { seat, yoke, head, arm, single, pair, round, foot, tube, loaded_left, loaded_right, bracket_left, bracket_right, far_left, far_right, rail_round, rail_pair, rail_roll };
-const Pose = struct { base: Vec3, body: Basis, deck: Vec3, lift: [2]f32, root: Vec3, head: Basis };
+const Pose = struct { base: Vec3, body: Basis, deck: Vec3, post: f32, root: Vec3, head: Basis };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
 
@@ -116,6 +116,14 @@ var ray_far: f32 = 400;
 var seen: ?guided.Target = null;
 var recent: f32 = 9;
 var riding: ?usize = null;
+
+fn sheet(comptime name: []const u8) rl.Texture2D {
+    var buf: [512]u8 = undefined;
+    const path = assets.file(&buf, "cars/launcher/" ++ name ++ ".png");
+    const t = mips.load(path.ptr);
+    mips.surface(t);
+    return t;
+}
 
 pub fn load() void {
     if (loaded) return;
@@ -139,19 +147,30 @@ pub fn load() void {
     }
 
     const skin = (looks[@backingInt(Part.head)] orelse return).materials[1].maps[0].texture;
+    const normal = sheet("relief");
+    const orm = sheet("finish");
+    if (assets.mobile) rl.SetTextureFilter(skin, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else mips.surface(skin);
 
-    if (assets.mobile) rl.SetTextureFilter(skin, rl.TEXTURE_FILTER_ANISOTROPIC_4X) else @import("mips.zig").surface(skin);
-
-    for (looks) |m| if (m) |model| {
-        for (1..@intCast(model.materialCount)) |k| model.materials[k].maps[0].texture = skin;
+    // Every state uses the same UVs, including the round sliding off the rail.
+    // The head owns one copy of each sheet. The distant silhouettes only need colour.
+    for (looks, 0..) |m, i| if (m) |model| {
+        const part: Part = @fromBackingInt(@intCast(i));
+        for (1..@intCast(model.materialCount)) |k| {
+            const maps = model.materials[k].maps;
+            maps[0].texture = skin;
+            if (part == .far_left or part == .far_right or part == .tube) continue;
+            maps[rl.MATERIAL_MAP_NORMAL].texture = normal;
+            maps[rl.MATERIAL_MAP_ROUGHNESS].texture = orm;
+        }
     };
 }
 
 pub fn unload() void {
     if (looks[@backingInt(Part.head)]) |m| {
-        const t = m.materials[1].maps[0].texture;
-
-        if (t.id > 0 and t.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(t);
+        for ([_]usize{ 0, rl.MATERIAL_MAP_NORMAL, rl.MATERIAL_MAP_ROUGHNESS }) |slot| {
+            const t = m.materials[1].maps[slot].texture;
+            if (mips.pictured(t.id)) rl.UnloadTexture(t);
+        }
     }
 
     for (&looks) |*m| {
@@ -265,7 +284,7 @@ fn release(k: usize, original: Vec3, motion: Vec3, pose: Pose, i: usize, right: 
 
 // Resolve against the same interpolated suspension and turret as draw().
 // At speed even one tick of extrapolation can skip the entire launch rail.
-pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) ?struct { tail: Vec3, dir: Vec3 } {
+pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) ?struct { tail: Vec3, dir: Vec3, up: Vec3, inward: f32 } {
     if (i >= g.vehicles.len) return null;
     const v = g.vehicles[i];
     if (!v.alive()) return null;
@@ -273,7 +292,7 @@ pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) 
     const bike = v.twoWheeled();
     const local = if (!bike) rails.bore(right, shell) else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rules.railHeight(1), 0);
     const at = arms.placed(if (bike) p.root else carrier(p, right), p.head, local);
-    return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else rails.tail)), .dir = p.head.z };
+    return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else rails.tail)), .dir = p.head.z, .up = p.body.y, .inward = -rails.sign(right) * p.head.z.dot(p.body.x) };
 }
 
 pub fn releaseAir(g: *const Game, i: usize, k: usize, n: u8, bank: u8) void {
@@ -329,7 +348,7 @@ pub fn primed(i: usize) bool {
 }
 
 fn carrier(p: Pose, right: bool) Vec3 {
-    return arms.placed(p.deck, p.body, vec(rails.spread * rails.sign(right), p.lift[@intFromBool(right)], 0));
+    return arms.placed(p.deck, p.body, vec(rails.spread * rails.sign(right), p.post, 0));
 }
 
 fn barrel(p: Pose, bike: bool, right: bool) Vec3 {
@@ -488,12 +507,12 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
     const bike = raw.twoWheeled();
     const base = arms.placed(shell.pos, shell.basis, vec(m.x, m.y + (if (bike) @as(f32, 0) else seat_lift), m.z));
     const ring = arms.turned(shell.basis, if (bike) std.math.clamp(r.turn, -0.12, 0.12) else r.turn);
-    const head = arms.tipped(ring, r.lift);
+    const head = arms.tipped(ring, if (bike) r.lift else @min(r.lift, rails.max_elevation));
     const root = if (bike) base else arms.placed(base, ring, head_at);
 
     const deck = arms.placed(shell.pos, shell.basis, vec(0, deck_height[raw.kind], if (cage(raw.kind)) -0.255 else -1.341));
-    const lift = rails.heights(ring.z.dot(shell.basis.x), head.z.dot(shell.basis.y), m.y - deck_height[raw.kind]);
-    return .{ .base = base, .body = shell.basis, .deck = deck, .lift = lift, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
+    const post = rails.postHeight(m.y - deck_height[raw.kind]);
+    return .{ .base = base, .body = shell.basis, .deck = deck, .post = post, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
 }
 
 pub fn clock(i: usize, k: rules.Kind, dt: f32) void {
@@ -670,17 +689,23 @@ fn sight(g: *const Game, i: usize, eye: Vec3, look: Vec3, from: Vec3) ?guided.Ta
 }
 
 fn show(r: *gfx.Renderer, p: Part, at: Vec3, b: Basis) void {
-    if (looks[@backingInt(p)]) |m| r.drawModelLit(m, mesh.transform(at, b, 1));
+    const m = looks[@backingInt(p)] orelse return;
+    const transform = mesh.transform(at, b, 1);
+    if (r.phase == .main and r.gun_mr) return r.drawAuthoredModel(m, transform);
+    r.drawModelLit(m, transform);
 }
 
-// The same projectile is used on the rack and during ejection. Keep the
-// combined pair mesh for the steady state, including distant vehicles.
-pub fn departing(r: *gfx.Renderer, tail: Vec3, dir: Vec3, wide: bool) bool {
+// The combined pair and the flying round use the same mesh and roll angle.
+pub fn departing(r: *gfx.Renderer, tail: Vec3, dir: Vec3, wide: bool, right: bool, eye: Vec3) bool {
     const part: Part = if (wide) .rail_round else .round;
     if (looks[@backingInt(part)] == null) return false;
     const center = tail.add(dir.scale(if (wide) rails.tail else 0.596));
     // The rack GLB points along local +Z. Basis.facing uses -Z as forward.
-    show(r, part, center, Basis.facing(dir.neg()));
+    const maps = !r.gun_mr and center.distance(eye) <= near_reach;
+    if (maps) r.gunMaps(true);
+    defer if (maps) r.gunMaps(false);
+    const basis = Basis.facing(dir.neg());
+    show(r, part, center, if (wide) rolled(basis, rails.sign(right) * rails.cant) else basis);
     return true;
 }
 
@@ -690,7 +715,9 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
     const p = poseOf(raw, i, alpha);
     const far = r.phase == .shadow or dist > near_reach;
 
-    r.setSurface(.{ .roughness = 0.46, .metallic = 0.3 });
+    const maps = !far and !r.gun_mr;
+    if (maps) r.gunMaps(true);
+    defer if (maps) r.gunMaps(false);
     defer r.setSurface(.{ .roughness = 0.5 });
 
     if (raw.twoWheeled()) {
@@ -710,7 +737,7 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         const right = side != 0;
         const at = carrier(p, right);
         var post = p.body;
-        post.y = post.y.scale(p.lift[side]);
+        post.y = post.y.scale(p.post);
         show(r, .foot, at.sub(post.y), post);
         if (far or wing.idle()) {
             const part: Part = if (far) (if (right) .far_right else .far_left) else (if (right) .loaded_right else .loaded_left);
@@ -723,17 +750,20 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
     }
 }
 
+fn rolled(head: Basis, angle: f32) Basis {
+    const c = @cos(angle);
+    const s = @sin(angle);
+    return .{
+        .x = head.x.scale(c).add(head.y.scale(s)),
+        .y = head.y.scale(c).sub(head.x.scale(s)),
+        .z = head.z,
+    };
+}
+
 fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: rails.Drum, reload: f32) void {
     const sign = rails.sign(right);
     const at = arms.placed(carrier(p, right), p.head, rails.pivot(right, shell));
-    const angle = sign * (rails.cant + drum.rotation(shell));
-    const c = @cos(angle);
-    const s = @sin(angle);
-    const b = Basis{
-        .x = p.head.x.scale(c).add(p.head.y.scale(s)),
-        .y = p.head.y.scale(c).sub(p.head.x.scale(s)),
-        .z = p.head.z,
-    };
+    const b = rolled(p.head, sign * (rails.cant + drum.rotation(shell)));
     if (drum.empty == 0 and drum.remaining == 0) return show(r, .rail_pair, at, b);
 
     show(r, .rail_roll, at, b);

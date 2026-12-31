@@ -6,6 +6,8 @@ JoltPhysics MotorcycleController. Copyright 2021 Jorrit Rouwe. MIT License.
 Slip-angle grip shape follows the JoltPhysics WheeledVehicleController tyre curve.
 The landing regrip window follows SergeyMakeev ArcadeCarPhysics. Copyright (c) 2018 Sergey Makeev. MIT License.
 
+The Battle car and motorcycle missiles are adapted from "AGM Maverick" (https://sketchfab.com/3d-models/agm-maverick-f68e897f7f5b45c2860f52313b9598a9) by Wilbruh (https://sketchfab.com/mirz1911), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Rebuilt the mesh and fins for the racks, repacked the surface maps and baked the lens into the shared atlas.
+
 This work is based on "Fps arms" (https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412) by DJMaesen (https://sketchfab.com/bumstrum) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
 This work is based on "Tube Red Dot Sight | Game Asset" (https://sketchfab.com/3d-models/tube-red-dot-sight-game-asset-3972824cffae435cb1f0c9e4f03dfa51) by Jayst Games (https://sketchfab.com/JaystGames) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/) Changes: new coated lenses, fewer triangles.

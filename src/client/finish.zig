@@ -114,15 +114,102 @@ fn cellClass(atlas: Atlas, u: f32, v: f32) Class {
     return .matte;
 }
 
+// Each Frontier house has a separate painted atlas. These bounds follow
+// the UV islands of the actual painted sheets, independent of texture size.
+// Leave blank space, hardware, signs and small shared islands unclassified.
+fn region(x0: f32, y0: f32, x1: f32, y1: f32, class: Class) Cell {
+    return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0, .class = class };
+}
+
+const house_charts = std.StaticStringMap([]const Cell).initComptime(.{
+    .{ "frontier/house_0.glb", &.{
+        region(0, 0, 2, 0.63, .stone),
+        region(0.01, 0.64, 0.17, 0.85, .wood),
+        region(0.39, 0.64, 0.48, 0.77, .glass),
+        region(0.48, 0.64, 0.66, 0.77, .painted_wood),
+        region(0.67, 0.64, 0.83, 0.77, .glass),
+    } },
+    .{ "frontier/house_1.glb", &.{
+        region(0, 0, 0.29, 0.28, .rust),
+        region(0, 0.28, 0.78, 0.52, .painted_wood),
+        region(0.79, 0.20, 0.99, 0.35, .glass),
+        region(0, 0.65, 0.54, 0.76, .wood),
+        region(0, 0.76, 0.49, 0.86, .painted_wood),
+        region(0, 0.86, 0.69, 1, .wood),
+    } },
+    .{ "frontier/house_3.glb", &.{
+        region(0, 0, 0.32, 0.30, .rust),
+        region(0, 0.30, 0.90, 0.565, .painted_wood),
+        region(0.14, 0.57, 0.41, 0.72, .glass),
+        region(0.42, 0.57, 1, 0.69, .wood),
+        region(0, 0.85, 0.79, 1, .wood),
+    } },
+    .{ "frontier/house_4.glb", &.{
+        region(0, 0, 1, 0.27, .stone),
+        region(0, 0.27, 0.15, 0.53, .wood),
+        region(0.20, 0.48, 0.35, 0.63, .glass),
+        region(0.36, 0.48, 0.82, 0.62, .rust),
+        region(0.84, 0.48, 0.94, 0.59, .glass),
+        region(0.36, 0.62, 0.74, 0.73, .stone),
+        region(0, 0.74, 0.92, 0.79, .stone),
+        region(0, 0.80, 0.97, 0.89, .wood),
+    } },
+    .{ "frontier/house_6.glb", &.{
+        region(0, 0, 0.81, 0.24, .painted_wood),
+        region(0, 0.24, 0.92, 0.45, .wood),
+        region(0.27, 0.45, 0.76, 0.63, .painted_wood),
+        region(0.77, 0.46, 0.86, 0.59, .glass),
+        region(0.77, 0.60, 0.95, 0.73, .glass),
+        region(0, 0.66, 0.20, 0.76, .stone),
+        region(0, 0.86, 0.70, 1, .wood),
+    } },
+    .{ "frontier/house_7.glb", &.{
+        region(0, 0, 0.79, 0.28, .painted_wood),
+        region(0, 0.29, 0.80, 0.48, .wood),
+        region(0.81, 0.26, 0.96, 0.42, .glass),
+        region(0, 0.49, 0.12, 0.62, .glass),
+        region(0.13, 0.49, 0.70, 0.62, .wood),
+        region(0, 0.70, 0.73, 0.85, .wood),
+    } },
+    .{ "frontier/house_8.glb", &.{
+        region(0, 0, 0.17, 0.31, .stone),
+        region(0.18, 0, 0.74, 0.31, .painted_wood),
+        region(0.18, 0.32, 0.55, 0.58, .rust),
+        region(0.67, 0.46, 0.79, 0.57, .glass),
+        region(0, 0.59, 0.49, 0.73, .rust),
+        region(0, 0.83, 0.62, 0.91, .wood),
+    } },
+    .{ "frontier/house_10.glb", &.{
+        region(0, 0, 0.71, 0.34, .wood),
+        region(0, 0.35, 0.95, 0.60, .wood),
+        region(0, 0.61, 0.28, 0.83, .painted_wood),
+        region(0.40, 0.61, 0.51, 0.73, .glass),
+        region(0.58, 0.61, 0.66, 0.71, .glass),
+        region(0, 0.85, 0.80, 1, .wood),
+    } },
+    .{ "frontier/house_11.glb", &.{
+        region(0, 0, 0.51, 0.38, .painted_wood),
+        region(0.52, 0, 0.94, 0.27, .rust),
+        region(0.65, 0.28, 0.75, 0.38, .glass),
+        region(0.84, 0.28, 0.94, 0.37, .glass),
+        region(0, 0.53, 0.51, 0.66, .wood),
+        region(0, 0.68, 0.55, 0.78, .painted_wood),
+        region(0, 0.79, 0.44, 0.86, .stone),
+        region(0, 0.87, 0.58, 1, .wood),
+    } },
+});
+
 // Painted props have their own UV charts. Only classify known surfaces,
 // never infer a finish from a position on one of the legacy atlases.
 const painted_finishes = std.StaticStringMap(Class).initComptime(.{
     .{ "alpine/boulders.glb", .stone },
+    .{ "alpine/cairn.glb", .stone },
     .{ "alpine/cordwood.glb", .wood },
     .{ "alpine/logs.glb", .wood },
     .{ "alpine/outcrop.glb", .stone },
     .{ "alpine/rope.glb", .metal },
     .{ "alpine/slab.glb", .stone },
+    .{ "construction/barrier.glb", .painted_metal },
     .{ "construction/blocks.glb", .stone },
     .{ "construction/box_blue.glb", .painted_metal },
     .{ "construction/box_green.glb", .painted_metal },
@@ -191,6 +278,9 @@ const painted_finishes = std.StaticStringMap(Class).initComptime(.{
 });
 
 pub fn assignPainted(model: rl.Model, file: []const u8) void {
+    if (house_charts.get(file)) |cells| {
+        return fill(model, .{ .prefix = file, .size = .{ 1, 1 }, .cells = cells });
+    }
     const class = painted_finishes.get(file) orelse return;
     const alpine = std.mem.startsWith(u8, file, "alpine/");
     for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {

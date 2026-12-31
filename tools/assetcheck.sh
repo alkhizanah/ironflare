@@ -101,6 +101,14 @@ def model(rel, why):
     if not doc.get("meshes"):
         errors.append(f"no meshes in {rel} ({why})")
 
+    # samtruck.tankFinish reuses the RGB occlusion image as packed ORM.
+    if rel in ("cars/battle_tank/hull.glb", "cars/battle_tank/turret.glb"):
+        for material in doc.get("materials") or [{}]:
+            ao = material.get("occlusionTexture", {})
+            mr = material.get("pbrMetallicRoughness", {}).get("metallicRoughnessTexture", {})
+            if "index" not in ao or ao.get("index") != mr.get("index") or ao.get("texCoord", 0) or mr.get("texCoord", 0):
+                errors.append(f"{rel}: expected one packed occlusion/roughness/metalness texture on UV0")
+
     for item in doc.get("buffers", []) + doc.get("images", []):
         uri = item.get("uri", "")
 
@@ -225,6 +233,20 @@ for rel in sorted(air_skins):
 
 for rel in re.findall(r'"(props/neon/[\w.]+)"', source("neoncity.zig")):
     want(rel, "neon")
+
+# These shared textures are bound by the renderer, outside the GLB files.
+for folder, height in (("launcher", 256), ("strela", 512)):
+    for sheet in ("finish", "relief"):
+        rel = f"cars/{folder}/{sheet}.png"
+        want(rel, "Battle vehicle materials")
+        if has(rel):
+            with open(asset_path(rel), "rb") as f:
+                header = f.read(26)
+            if header[16:26] != struct.pack(">IIBB", 512, height, 8, 2):
+                errors.append(f"{rel}: expected a 512x{height} RGB8 material sheet")
+
+for part in ("hull", "turret"):
+    model(f"cars/battle_tank/{part}.glb", "Battle tank")
 
 fleet = source("fleet.zig")
 heroes = re.findall(r'\.dir = "(\w+)".*?\.split = (true|false)', fleet)

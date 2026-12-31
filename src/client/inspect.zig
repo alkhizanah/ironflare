@@ -425,7 +425,7 @@ const Scene = struct {
         const facing: Basis = .{ .x = into(basis, held.x), .y = into(basis, held.y), .z = into(basis, held.z) };
         const art = s.arts[s.weapon];
 
-        if (art.bare orelse art.body) |model| s.r.drawModel(model, mesh.transform(into(basis, at), facing, 1));
+        if (art.bare orelse art.body) |model| render.drawEquipment(s.r, model, mesh.transform(into(basis, at), facing, 1), true);
     }
 
     fn card(s: Scene, basis: Basis, eye: Vec3) void {

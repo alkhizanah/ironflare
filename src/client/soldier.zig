@@ -2232,6 +2232,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                     continue;
                 }
 
+                // Combat uses the same steel response as the duel blades.
+                // Keep it local to the blade, after the racket branch above.
+                const forged = r.forged_metal;
+                r.forged_metal = true;
+                defer r.forged_metal = forged;
                 render.drawGunBare(r, models, arts, b.weapon, hand, parry.wielded(g, i, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw + walk.face)))), 1, level == 0);
 
                 continue;
@@ -2298,7 +2303,7 @@ pub fn drawStill(r: *gfx.Renderer, rig: *Rig, kit: Kit, arts: *const [shared.wea
 
     const art = arts[weapon];
 
-    if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(hand.sub(aim.scale(render.gripDepth(arts, weapon))), Basis.facing(aim), 1));
+    if (art.bare orelse art.body) |gun| render.drawEquipment(r, gun, mesh.transform(hand.sub(aim.scale(render.gripDepth(arts, weapon))), Basis.facing(aim), 1), true);
 
     return head;
 }

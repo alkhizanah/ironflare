@@ -443,6 +443,10 @@ fn flightPose(g: *const Game, s: *const Shot, alpha: f32) FlightPose {
         if (carguns.liveRail(g, s.from.vehicle, alpha, s.right_rail, s.rocket)) |mount| {
             rail = mount.dir;
             tail = mount.tail;
+            if (s.staggered) {
+                const lift = @import("rails.zig").clearance(mount.inward, rail.dot(mount.up), s.rocket, travel);
+                tail = tail.add(mount.up.scale(lift));
+            }
         }
     }
     const start = tail.add(rail.scale(missileart.missile_tail * s.size + travel));
@@ -617,9 +621,9 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, eye: Vec3, alpha: f32) void {
         if (!s.m.active) continue;
         const pose = flightPose(g, &s, alpha);
         if (!gfx.sphereVisible(pose.at, 3) or pose.at.distance(eye) > missile_seen) continue;
-        if (s.rail != null and s.m.lived < (if (s.rocket) @as(f32, 0.145) else 0.195)) {
-            if (carguns.departing(r, pose.exhaust(s.size), pose.dir, s.staggered)) continue;
-        }
+        // A rail round used to turn into the much larger generic missile
+        // mid-flight. Keep its own body and nozzle through to impact.
+        if (s.rail != null and carguns.departing(r, pose.exhaust(s.size), pose.dir, s.staggered, s.right_rail, eye)) continue;
         missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }

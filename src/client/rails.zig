@@ -27,29 +27,37 @@ pub fn bore(right: bool, shell: bool) Vec3 {
     return pivot(right, shell).sub(vec(sign(right) * offset * @cos(cant), offset * @sin(cant), 0));
 }
 
-// Follow the roofline on angled shots. Near broadside only the trailing
-// carrier needs the extra vertical separation to fire across the leading one.
-pub fn heights(side: f32, pitch: f32, roof: f32) [2]f32 {
-    const cross = @abs(side);
-    const rise = @max(0, roof + 0.08) * smooth(0.06, 0.62, cross);
-    const height = 0.235 + rise + 0.51 * @abs(pitch);
-    var lift = [2]f32{ height, height };
-    const gap = @max(0, 0.48 - 2 * spread * pitch);
-    lift[@intFromBool(side < 0)] += gap * smooth(0.55, 0.82, cross);
-    return lift;
+// Both feet are fixed to the deck. Only the trunnion rotates. A low
+// elevation stop keeps the 0.47 m tail clear even on the shallowest shoe.
+pub fn postHeight(roof: f32) f32 {
+    return @max(0.315, roof + 0.085);
 }
 
-test "Staggered rails: clear the opposite carrier when firing across the car" {
-    for ([_]f32{ -1, 1 }) |side| {
-        for ([_]f32{ -0.24, 0, 0.25, 0.7 }) |pitch| {
-            const lift = heights(side, pitch, 0.25);
-            const trailing = @intFromBool(side < 0);
-            const delta = lift[trailing] - lift[1 - trailing] + 2 * spread * pitch;
-            try std.testing.expect(delta >= 0.479);
+pub const max_elevation = 0.21;
+
+// An inboard shot can cross the other rack. Give the round clearance
+// during its launch animation, leaving the two mounts stationary.
+pub fn clearance(inward: f32, pitch: f32, shell: bool, travel: f32) f32 {
+    if (inward < 0.66) return 0;
+    const rise = @max(0, (if (shell) @as(f32, 0.25) else 0.42) - 2 * spread * pitch);
+    return rise * smooth(0.66, 0.88, inward) * smooth(0.12, 0.88, travel);
+}
+
+test "Staggered rails: fixed shoes clear the deck and crossing shots clear the other rack" {
+    for ([_]f32{ -0.22, 0.18, 0.32 }) |roof| {
+        const height = postHeight(roof);
+        try std.testing.expect(height - 0.085 - offset * @abs(@sin(cant)) - 0.088 - (tail - 0.078) * @sin(@as(f32, max_elevation)) > 0.02);
+        try std.testing.expect(height > roof);
+    }
+    for ([_]f32{ -0.09, 0, max_elevation }) |pitch| {
+        for ([_]bool{ false, true }) |shell| {
+            const up = @sin(pitch);
+            try std.testing.expectEqual(@as(f32, 0), clearance(-1, up, shell, 1));
+            try std.testing.expectEqual(@as(f32, 0), clearance(1, up, shell, 0));
+            const y = bore(true, shell).y + 2 * spread * up + clearance(1, up, shell, 1);
+            try std.testing.expect(y > 0.32);
         }
     }
-    const still = heights(0, 0, 0.25);
-    try std.testing.expectEqual(still[0], still[1]);
     try std.testing.expect(pivot(true, true).distance(pivot(true, false)) > 2 * (offset + 0.088));
 }
 

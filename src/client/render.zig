@@ -738,12 +738,28 @@ pub fn reloadPalm(arts: *const [weapons.count]gunart.Art, weapon: u8, held: Held
     };
 }
 
+// Keep a separate magazine, rocket or preview weapon on the same material
+// path as the gun it belongs to. Nested calls share the active texture state.
+fn beginEquipment(r: *gfx.Renderer, near: bool) bool {
+    if (!near or r.phase != .main or r.gun_mr) return false;
+    r.gunMaps(true);
+    return true;
+}
+
+pub fn drawEquipment(r: *gfx.Renderer, model: rl.Model, transform: rl.Matrix, near: bool) void {
+    const maps = beginEquipment(r, near);
+    defer if (maps) r.gunMaps(false);
+    r.drawAuthoredModel(model, transform);
+}
+
 pub fn drawReloadGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, weapon: u8, held: Held, kind: reload.Kind, p: reload.Pose, near: bool) void {
     const art = arts[weapon];
     const size = raceScale(weapon);
 
     if (!near) return drawGunBare(r, models, arts, weapon, held.origin, held.basis, size, false);
 
+    const maps = beginEquipment(r, true);
+    defer if (maps) r.gunMaps(false);
     const pose: Pose = .{ .origin = held.origin, .basis = held.basis };
     const split = if (kind == .single) art.bolt else if (kind == .mag or kind == .pistol or kind == .rocket) art.mag else null;
     const seated = kind == .rocket and reload.rocketSeated(p);
@@ -755,7 +771,7 @@ pub fn drawReloadGun(r: *gfx.Renderer, models: *const Models, arts: *const [weap
 
         drawArt(r, models, art, part.frame, weapon, held.origin, held.basis, size);
 
-        if (kind != .rocket or p.hand > 0.35) r.drawModel(part.part, mesh.transform(local(pose, moved_by.scale(size)), held.basis, size));
+        if (kind != .rocket or p.hand > 0.35) r.drawAuthoredModel(part.part, mesh.transform(local(pose, moved_by.scale(size)), held.basis, size));
     }
 
     const item = reloadSpot(arts, weapon, held, kind, p);
@@ -770,7 +786,7 @@ pub fn drawReloadGun(r: *gfx.Renderer, models: *const Models, arts: *const [weap
 pub fn drawLoaded(r: *gfx.Renderer, arts: *const [weapons.count]gunart.Art, weapon: u8, origin: Vec3, basis: Basis, s: f32) void {
     if (weapons.specs[weapon].fire != .rocket) return;
 
-    if (arts[weapon].mag) |m| r.drawModel(m.part, mesh.transform(origin, basis, s));
+    if (arts[weapon].mag) |m| drawEquipment(r, m.part, mesh.transform(origin, basis, s), gfx.pixelSize(origin, s) >= gunart.near_pixels);
 }
 
 pub fn shownScale(weapon: u8) f32 {
@@ -975,8 +991,10 @@ fn drawBareArt(r: *gfx.Renderer, models: *const Models, art: gunart.Art, weapon:
     const transform = mesh.transform(origin, basis, s);
 
     if (lod orelse art.bare orelse art.body) |body| {
-        const maps = !assets.mobile and r.phase == .main and !r.gun_mr and near and size >= gunart.near_pixels and !weapons.isMelee(weapons.specs[weapon]);
-        if (maps) r.gunMaps(true);
+        // Rackets and blades also carry packed surface maps. A close racket
+        // uses the shared sheet even when its moving insert uses the mid LOD.
+        const close = size >= gunart.near_pixels or (near and weapons.isMelee(weapons.specs[weapon]) and size >= gunart.middle_pixels);
+        const maps = beginEquipment(r, close and (near or !assets.mobile));
         defer if (maps) r.gunMaps(false);
 
         if (!drawTurning(r, art, body, weapon, origin, basis, s)) r.drawAuthoredModel(body, transform);
@@ -1230,6 +1248,8 @@ pub fn drawGun(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.co
     const size = gfx.pixelSize(origin, length * s);
     const lod = if (size >= gunart.near_pixels * 2) null else art.lods[if (size >= gunart.middle_pixels) 0 else 1];
 
+    const maps = beginEquipment(r, size >= gunart.near_pixels);
+    defer if (maps) r.gunMaps(false);
     drawArt(r, models, art, lod orelse art.bare orelse art.body, weapon, origin, basis, s);
 }
 
@@ -1279,7 +1299,7 @@ fn drawGrenade(r: *gfx.Renderer, models: *const Models, at: Vec3, basis: Basis, 
     const model = (if (near) gunart.grenade[0] else gunart.grenade[1] orelse gunart.grenade[0]) orelse return r.draw(models.grenade, mesh.transform(at, basis, 1), true);
     const seated = at.sub(.{ .y = 0.12 - 0.045 * scale });
 
-    r.drawModel(model, mesh.transform(seated, basis, scale));
+    r.drawAuthoredModel(model, mesh.transform(seated, basis, scale));
 }
 
 fn drawRocket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, p: game_mod.Projectile) void {
@@ -1295,7 +1315,7 @@ pub fn drawRocketAt(r: *gfx.Renderer, models: *const Models, arts: *const [weapo
 
     if (!gfx.sphereVisible(at, 0.6)) return;
 
-    r.drawModel(mag.part, mesh.transform(head, basis, 1));
+    drawEquipment(r, mag.part, mesh.transform(head, basis, 1), gfx.pixelSize(at, 0.6) >= gunart.middle_pixels);
     r.draw(models.rocket_motor, mesh.transform(at, basis, 1), false);
 }
 

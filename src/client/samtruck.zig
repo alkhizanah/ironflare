@@ -8,6 +8,7 @@ const ui = @import("ui.zig");
 const touch = @import("touch.zig");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
+const mips = @import("mips.zig");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const blasts = @import("boom.zig");
@@ -92,18 +93,47 @@ fn loadPart(kind: rules.Kind, part: Part, suffix: []const u8) ?rl.Model {
 
     etc.apply(m, path);
 
-    if (kind == .battle_tank) {
-        // The generic vehicle shader uses scalar roughness and metalness.
-        // Approximate the imported paint here and keep its normal and lamp maps.
-        for (m.materials[1..@intCast(m.materialCount)]) |material| {
-            material.maps[rl.MATERIAL_MAP_ROUGHNESS].value = 0.39;
-            material.maps[rl.MATERIAL_MAP_METALNESS].value = 0.04;
+    if (ownsTextures(kind, part) and suffix.len == 0) {
+        if (kind == .battle_tank) {
+            for (m.materials[1..@intCast(m.materialCount)]) |material| tankFinish(material);
+        } else {
+            const maps = m.materials[@intCast(m.meshMaterial[0])].maps;
+            maps[rl.MATERIAL_MAP_ROUGHNESS].texture = strelaSheet("finish");
+            maps[rl.MATERIAL_MAP_NORMAL].texture = strelaSheet("relief");
+            maps[rl.MATERIAL_MAP_ROUGHNESS].value = 0.54;
+            maps[rl.MATERIAL_MAP_METALNESS].value = 0.04;
         }
     }
 
     mesh.dropCpu(m);
 
     return m;
+}
+
+fn strelaSheet(comptime name: []const u8) rl.Texture2D {
+    var buf: [512]u8 = undefined;
+    const t = mips.load(assets.file(&buf, "cars/strela/" ++ name ++ ".png").ptr);
+    mips.surface(t);
+    return t;
+}
+
+// Both tank atlases use the same RGB image for occlusion and metallic-roughness.
+// Raylib keeps that image intact in the AO slot, alongside two split copies.
+fn tankFinish(material: rl.Material) void {
+    const maps = material.maps;
+    const orm = &maps[rl.MATERIAL_MAP_OCCLUSION].texture;
+    // Scalar fallback for distant, burnt and incomplete models.
+    maps[rl.MATERIAL_MAP_ROUGHNESS].value = 0.39;
+    maps[rl.MATERIAL_MAP_METALNESS].value = 0.04;
+    if (!mips.pictured(orm.id) or orm.format == rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) return;
+    @import("pbrmat.zig").filtered(orm);
+    const rough = maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
+    const metal = maps[rl.MATERIAL_MAP_METALNESS].texture;
+    if (mips.pictured(rough.id) and rough.id != orm.id) rl.UnloadTexture(rough);
+    if (mips.pictured(metal.id) and metal.id != orm.id and metal.id != rough.id) rl.UnloadTexture(metal);
+    maps[rl.MATERIAL_MAP_ROUGHNESS].texture = orm.*;
+    maps[rl.MATERIAL_MAP_METALNESS].texture = std.mem.zeroes(rl.Texture2D);
+    orm.* = std.mem.zeroes(rl.Texture2D);
 }
 
 fn ownsTextures(kind: rules.Kind, part: Part) bool {
@@ -829,11 +859,14 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         const turret = if (loose) toss.prev.lerp(toss.pos, alpha) else arms.placed(pos, b, mount.turret);
         const kick = weapon.z.scale(t.recoil * t.recoil * (if (t.kind == .battle_tank) @as(f32, 0.44) else 0.1));
         const parts = &looks[@backingInt(t.kind)];
-        const authored = !shadow and !burnt and t.kind == .battle_tank and lod < 2;
+        const authored = r.phase == .main and !burnt and lod < 2;
+        const enable_maps = authored and !r.gun_mr;
+        if (enable_maps) r.gunMaps(true);
+        defer if (enable_maps) r.gunMaps(false);
 
         drawPart(r, parts, .hull, lod, pos, b, burnt, authored);
-        drawPart(r, parts, .turret, lod, turret, ring, burnt, false);
-        drawPart(r, parts, .weapon, lod, arms.placed(turret, ring, mount.weapon).sub(kick), weapon, burnt, false);
+        drawPart(r, parts, .turret, lod, turret, ring, burnt, authored);
+        drawPart(r, parts, .weapon, lod, arms.placed(turret, ring, mount.weapon).sub(kick), weapon, burnt, authored);
 
         if (t.kind != .strela or (shadow and d > 24)) continue;
 
@@ -845,7 +878,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
                 const at = arms.placed(pos, b, vec(side * t.kind.wheelSide(), rules.wheel_radius, z));
                 const hidden = eye.sub(at).dot(b.x) * side < 0;
 
-                drawPart(r, parts, .wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -t.rolled * side), burnt, false);
+                drawPart(r, parts, .wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -t.rolled * side), burnt, authored and (!hidden or lod == 0));
             }
         }
     }
