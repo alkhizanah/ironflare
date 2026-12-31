@@ -618,7 +618,7 @@ test "a fresh start ends with the bazooka and stops enemy rockets" {
     try std.testing.expect(!battle.protected(game_mod.you));
 }
 
-test "a fresh start vehicle fires a single air volley only at an airborne enemy" {
+test "a fresh start vehicle fires one simultaneous volley at a hostile jet or ship" {
     const aa = @import("battleaa.zig");
     jobs.enabled = false;
     battle.on = true;
@@ -665,10 +665,26 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     var input: game_mod.Controls = .{};
     for (0..32) |_| aa.route(g, dt, &input);
     try std.testing.expect(aa.tracking());
-    for (0..50) |_| {
+    for (arms.shots[3..]) |*shot| shot.m.active = true;
+    input = .{ .fire_pressed = true };
+    aa.route(g, dt, &input);
+    try std.testing.expect(rack.rounds == rounds and !arms.shots[0].m.active);
+    arms.shots = @splat(.{});
+    input = .{};
+    aa.route(g, dt, &input);
+    for (0..50) |frame| {
         input = .{ .fire_down = true, .aim = true };
         aa.route(g, dt, &input);
         try std.testing.expect(!input.fire_down and !input.aim);
+        if (frame == 0) {
+            try std.testing.expect(rack.salvo);
+            for (arms.shots[0..shared.carguns.ground_count], 0..) |shot, n| {
+                try std.testing.expect(shot.m.active and shot.m.lived == 0 and shot.rail != null);
+                try std.testing.expectEqual(n % 2 == 1, shot.right_rail);
+                try std.testing.expectEqual(n >= 2, shot.reserve_rail);
+                for (arms.shots[0..n]) |other| try std.testing.expect(shot.root.distance(other.root) > 0.1);
+            }
+        }
     }
     var count: usize = 0;
     var damage: f32 = 0;
@@ -678,7 +694,7 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
         count += 1;
         damage += s.damage;
     }
-    try std.testing.expectEqual(@as(usize, 2), count);
+    try std.testing.expectEqual(@as(usize, shared.carguns.ground_count), count);
     try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(shared.carguns.damage, damage, 0.001);
     try std.testing.expectEqual(rounds - 1, rack.rounds);
@@ -731,6 +747,31 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     g.vehicles[i] = shared.vehicle.spawn(bike, pos, 0);
     rack.* = shared.carguns.full(bike);
     try testAirTrigger(g, &rack.rounds, shared.carguns.damage);
+    try std.testing.expect(rack.salvo and rack.rounds == 0);
+    carguns.clock(i, shared.carguns.bike, 5.7);
+    const wait = rack.missileWait(shared.carguns.bike);
+    try std.testing.expect(rails.feed(wait, false) > rails.feed(wait, true) and rails.feed(wait, true) > 0);
+    carguns.clock(i, shared.carguns.bike, 0.31);
+    try std.testing.expect(!rack.salvo and rack.ready());
+    arms.shots = @splat(.{});
+    ships.ships[0] = shared.ship.spawn(.patrol, pos.add(.{ .z = 200 }), 0);
+    @import("captains.zig").board(g, 0, 0);
+    battle.fired(0);
+    aa.reset();
+    g.pitch = 0;
+    for (0..40) |_| {
+        input = .{ .aim = true };
+        aa.route(g, dt, &input);
+    }
+    try std.testing.expect(aa.locked());
+    g.pitch = 0.3;
+    for (arms.shots[0..4], 0..) |shot, n| {
+        try std.testing.expect(shot.m.active and shot.m.target == .ship and shot.kind == .bike);
+        try std.testing.expectEqual(n >= 2, shot.reserve_rail);
+        for (arms.shots[0..n]) |other| try std.testing.expect(shot.root.distance(other.root) > 0.1);
+    }
+    try std.testing.expect(!arms.shots[4].m.active);
+    ships.ships[0] = .{};
     driving.seat = null;
 
     samtruck.seat = 0;
@@ -877,7 +918,7 @@ fn testAirTrigger(g: *Game, ammo: *const u8, damage: f32) !void {
         total += s.damage;
         active += 1;
     }
-    const expected = if (driving.seat != null) shared.carguns.pair_count else shared.carguns.air_count;
+    const expected = if (driving.seat != null or @import("samtruck.zig").seat != null) shared.carguns.ground_count else shared.carguns.air_count;
     try std.testing.expectEqual(@as(usize, expected), active);
     if (driving.seat != null) try std.testing.expectApproxEqAbs(@as(f32, 0.96), arms.shots[0].m.pos.distance(arms.shots[1].m.pos), 0.001);
     try std.testing.expectApproxEqAbs(damage, total, 0.001);

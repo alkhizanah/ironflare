@@ -47,15 +47,14 @@ const Mount = struct {
         return if (m.kind == .fighter) 0.7 else rules.air_lock;
     }
 
-    fn count(m: Mount) u8 {
-        return if (m.kind == .car) rules.pair_count else rules.air_count;
+    fn ground(m: Mount) bool {
+        return m.kind == .car or m.kind == .truck;
     }
 };
 
 var mount: ?Mount = null;
 var sight: guided.Lock = .{};
 var volley: rules.Volley = .{};
-var bank: u8 = 0;
 var trigger: enum { free, waiting, fired } = .free;
 
 pub fn reset() void {
@@ -66,7 +65,7 @@ pub fn reset() void {
 }
 
 pub fn tracking() bool {
-    return sight.target == .jet;
+    return sight.target == .jet or sight.target == .ship;
 }
 
 pub fn locked() bool {
@@ -92,7 +91,7 @@ pub fn hostile(j: u8) bool {
 fn acquire(g: *const game.Game, m: Mount) ?guided.Target {
     const from = m.origin(g);
     const look = if (m.kind == .fighter) air.crafts[m.i].forward() else shared.math.lookDir(g.yaw, g.pitch);
-    var best: ?u8 = null;
+    var best: ?guided.Target = null;
     var least: f32 = 1e9;
     for (air.crafts, 0..) |a, index| {
         const j: u8 = @intCast(index);
@@ -104,19 +103,32 @@ fn acquire(g: *const game.Game, m: Mount) ?guided.Target {
             if (len < 12 or len > 1900 or to.dot(look) < 0.9 * len) continue;
             break :blk guided.angle(look, to);
         } else rules.seesJet(from, look, at) orelse continue;
-        const score = error_angle - if (tracking() and sight.target.jet == j) @as(f32, 0.025) else 0;
+        const score = error_angle - if (sight.target == .jet and sight.target.jet == j) @as(f32, 0.025) else 0;
         if (score >= least) continue;
         least = score;
-        best = j;
+        best = .{ .jet = j };
     }
-    const j = best orelse return null;
-    return if (arms.sees(from, air.crafts[j].center())) .{ .jet = j } else null;
+    if (m.ground()) {
+        for (0..ships.count) |i| {
+            const at = ships.middle(i) orelse continue;
+            const target: guided.Target = .{ .ship = @intCast(i) };
+            const pilot = @import("captains.zig").pilotOf(target) orelse continue;
+            if (battle.protected(pilot) or !game.hostileSlot(game.you, pilot)) continue;
+            const angle = rules.sees(from, look, at, rules.reach) orelse continue;
+            const score = angle - if (guided.same(sight.target, target)) @as(f32, 0.025) else 0;
+            if (score >= least) continue;
+            least = score;
+            best = target;
+        }
+    }
+    const target = best orelse return null;
+    return if (arms.sees(from, arms.targetPos(g, target) orelse return null)) target else null;
 }
 
 fn take(m: Mount) bool {
     const row = @import("weaponrow.zig");
     switch (m.kind) {
-        .car => return rules.fire(&carguns.racks[m.i]),
+        .car => unreachable,
         .truck => {
             const t = &trucks.trucks[m.i];
             if (t.kind == .battle_tank) return shared.samtruck.fireTankVolley(t);
@@ -146,11 +158,28 @@ fn take(m: Mount) bool {
     }
 }
 
+// Reserve all four slots before spending ammo. One event describes the
+// complete fan, so peers see the same launch even on a slow connection.
+pub fn launchGround(g: *game.Game, source: guided.Target, owner: u8, target: guided.Target, from: Vec3, way: Vec3, damage: f32) void {
+    if (battle.online() and owner == game.you) @import("net.zig").groundSalvo(target, from, way.scale(55));
+    for (rules.groundBurst(from, way, owner, target), 0..) |shot, n| {
+        const k = arms.launchGround(shot, damage / rules.ground_count, source);
+        if (source.vehicle < arms.truck_base)
+            carguns.releaseSalvo(g, source.vehicle, k, n, false)
+        else
+            trucks.releaseSalvo(source.vehicle - arms.truck_base, k, n);
+    }
+    if (owner == game.you) {
+        arms.kick(0.45);
+        @import("haptics.zig").play(.rocket, 0.8);
+        g.shots +%= 1;
+    }
+}
+
 fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
     const i = m.i;
     const from = switch (m.kind) {
-        .car => carguns.airMuzzle(g, i, n, bank),
-        .truck => trucks.airMuzzle(i, n),
+        .car, .truck => unreachable,
         .ship => ships.airMuzzle(i, n),
         .fighter => blk: {
             const a = air.crafts[i];
@@ -160,8 +189,7 @@ fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
         },
     };
     const damage: f32 = switch (m.kind) {
-        .car => rules.paired_damage,
-        .truck => rules.airDamage(if (trucks.trucks[i].kind == .battle_tank) rules.shell_jet else shared.samtruck.damage),
+        .car, .truck => unreachable,
         .ship => rules.airDamage(shared.ship.missile_damage),
         .fighter => rules.airDamage(1100),
     };
@@ -169,9 +197,6 @@ fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
     const speed: f32 = if (m.kind == .fighter) @max(55, air.crafts[i].speed + 12) else 55;
     const shot = guided.launchMade(.air, rules.air_make, from, rules.airVelocity(from, a.center(), n, speed), game.you, .{ .jet = j });
     const slot = arms.launchVolley(shot, damage, m.source(), n) orelse return false;
-    if (m.kind == .car) {
-        carguns.releaseAir(g, i, slot, n, bank);
-    }
     if (m.kind == .fighter) {
         @import("jetarms.zig").railDust(air.crafts[i], from);
         arms.shots[slot].kind = .air;
@@ -199,7 +224,7 @@ pub fn route(g: *game.Game, dt: f32, c: *game.Controls) void {
     guided.lockStep(&sight, seen, m.dwell(), dt);
     if (volley.remaining > 0) {
         if (!hostile(volley.jet)) volley.cancel() else if (volley.step(dt)) |j| {
-            if (!fire(g, m, j, m.count() - 1 - volley.remaining)) volley.cancel();
+            if (!fire(g, m, j, rules.air_count - 1 - volley.remaining)) volley.cancel();
         }
     }
 
@@ -212,34 +237,41 @@ pub fn route(g: *game.Game, dt: f32, c: *game.Controls) void {
     trigger = .fired;
     const wait = m.groundWait(g);
     if (wait > 0) return @import("weaponrow.zig").reloading(wait);
-    const count = m.count();
-    if (!carguns.roomFor(if (m.kind == .car) count else 1)) return;
-    if (m.kind == .car) bank = carguns.racks[m.i].rounds;
-    if (!take(m)) return;
-    if (fire(g, m, sight.target.jet, 0)) volley.startCount(sight.target.jet, count);
+    if (m.kind == .car) {
+        _ = carguns.groundVolley(g, m.i, game.you, sight.target);
+        return;
+    }
+    if (!carguns.roomFor(if (m.ground()) rules.ground_count else 1)) return;
+    if (m.kind == .truck) {
+        const at = arms.targetPos(g, sight.target) orelse return;
+        const from = trucks.volleyOrigin(m.i);
+        if (!take(m)) return;
+        const damage = if (trucks.trucks[m.i].kind == .battle_tank) rules.shell_jet else shared.samtruck.damage;
+        launchGround(g, m.source(), game.you, sight.target, from, at.sub(from).normalize(), damage);
+        return;
+    }
+    if (take(m) and fire(g, m, sight.target.jet, 0)) volley.start(sight.target.jet);
 }
 
 pub fn hud(g: *const game.Game, font: rl.Font, cam: rl.Camera3D) void {
     const m = mount orelse return;
-    if (!tracking() or !hostile(sight.target.jet)) return;
-    const a = air.crafts[sight.target.jet];
+    if (!tracking()) return;
+    const p = arms.targetPos(g, sight.target) orelse return;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
-    const p = a.center();
     const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
     const progress = shared.math.clamp01(sight.held / m.dwell());
     const radius = (42 - 14 * progress) * u;
     const wait = m.groundWait(g);
     const ink = if (sight.full and wait <= 0) ui.red else ui.yellow;
-    const pair = m.kind == .car;
     var buf: [40]u8 = undefined;
     const label: [:0]const u8 = if (volley.remaining != 0)
-        (if (pair) "FIRING x2" else "FIRING x3")
+        "FIRING x3"
     else if (wait > 0)
         std.fmt.bufPrintSentinel(&buf, "RELOADING  {d:.1} s", .{@max(0.1, wait)}, 0) catch return
     else if (sight.full)
-        (if (pair) "JET LOCK   FIRE x2" else "JET LOCK   FIRE x3")
+        (if (sight.target == .ship) "SHIP LOCK   FIRE x4" else if (m.ground()) "JET LOCK   FIRE x4" else "JET LOCK   FIRE x3")
     else
         "LOCKING";
     @import("jetarms.zig").corners(at, radius, 2.5 * u, ink);

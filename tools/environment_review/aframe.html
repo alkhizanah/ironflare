@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@ · Ironflare</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#141919;color:#f1f2ed;font:15px/1.45 system-ui,sans-serif;max-width:1680px;padding:18px clamp(12px,3vw,48px) 32px}a{color:#d5e9ba;text-decoration:none}a:hover{text-decoration:underline}nav,header,.row,.bar{display:flex;align-items:center;flex-wrap:wrap;gap:12px}nav,header,.bar{justify-content:space-between}nav{font-size:13px;color:#b3bfbc;border-bottom:1px solid #39403e;padding:0 0 15px}nav b{font-size:12px;letter-spacing:.16em;color:#c2dda9}h1,h2,p,figure{margin:0}h1{font-size:clamp(25px,3vw,36px);font-weight:650;letter-spacing:-.045em}h2{font-size:16px;font-weight:600}header{margin:19px 0 15px}small,p,figcaption,output{font-size:13px;color:#b8c0bd}button,select{color:inherit;font:inherit;background:#293231;border:1px solid #454f4d;border-radius:7px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#bbd99e}button[aria-pressed=true]{background:#c5e1ad;color:#142013;border-color:#c5e1ad}.row{gap:7px}.pair{display:grid;grid-template-columns:1.15fr 1fr;gap:16px}.stage,.ref,.cut{overflow:hidden;border-radius:10px;position:relative;background:#d5d7da}.stage,.ref{height:clamp(340px,37vw,590px)}canvas,img{display:block;width:100%;height:100%;object-fit:contain}.crop{overflow:hidden}.ref img{object-fit:contain}.stage canvas{touch-action:none;cursor:grab}.stage canvas:active{cursor:grabbing}#loading{position:absolute;inset:0;display:grid;place-items:center;color:#363f3c;pointer-events:none}#loading:empty{display:none}.overlay{position:absolute;top:12px;left:12px;background:#182222df;border-radius:6px;padding:5px 9px;font-size:12px;color:white;pointer-events:none}.bar{margin:10px 0}.downloads{display:flex;gap:16px;font-size:14px}.compare{display:grid;gap:16px;grid-template-columns:1fr 1fr}.cut{aspect-ratio:5/4}.cut img,.cut .crop,.cut .past{position:absolute;inset:0;width:100%;height:100%}.past{clip-path:inset(0 calc(100% - var(--split,50%)) 0 0);background:#d4d5da;overflow:hidden}.past .crop{position:absolute;inset:0;margin:auto}.past .crop img{width:200%;height:200%;max-width:none;inset:auto}.cut input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:ew-resize}.rule{position:absolute;left:var(--split,50%);top:0;height:100%;width:2px;background:#fff;box-shadow:0 0 3px #27282166;pointer-events:none}.rule:after{content:'↔';position:absolute;top:48%;left:-15px;border-radius:50%;background:white;color:#293230;width:32px;line-height:32px;text-align:center;font-size:19px}.legend{display:flex;justify-content:space-between;color:#d5ded9;margin:7px 0;font-size:13px}.rulebar{margin-top:23px;padding-top:16px;border-top:1px solid #39403e}#reset{font-size:13px}footer{margin-top:18px}#poster{position:absolute;inset:0;pointer-events:none}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f4bb79}
+@media(max-width:800px){.pair,.compare{grid-template-columns:1fr}.stage{height:clamp(320px,85vw,520px)}.ref{height:auto;aspect-ratio:1.5}.pair,.compare{gap:8px}.row{gap:5px}button,select{font-size:13px;padding:7px 8px}header{margin:12px 0}.overlay{font-size:11px}.ref .overlay{display:none}#method{max-width:42vw}.downloads{font-size:13px}}
+</style>
+<script type="importmap">{"imports":{"three":"/realism/view/lib/three.module.min.js","three/addons/":"/realism/view/lib/jsm/"}}</script>
+<nav><a href="/real/"><b>IRONFLARE</b> &nbsp; / &nbsp; Prop studies</a><span>@ASSET@ &nbsp; / &nbsp; #@ID@</span></nav>
+<header><div><h1>@TITLE@</h1><output id="stats"></output></div><div class="row"><select id="method" aria-label="Modeling method"></select><div class="row" id="tiers"></div></div></header>
+<div class="pair">
+ <figure><div class="stage" id="stage"><img id="poster" alt="Model preview"><div id="loading"></div><span class="overlay" id="badge">3D model</span></div>
+ <figcaption class="bar"><span>Drag to orbit · Scroll or pinch to zoom</span><button id="reset">Reset view</button></figcaption></figure>
+ <figure><a class="ref" style="display:block" href="../references/@SHEET@.png" target="_blank"><img alt="Generated four-view reference" decoding="async" src="../references/@SHEET@.webp"><span class="overlay">Design reference ↗</span></a><figcaption class="bar"><span>Generated sheet · <a target="_blank" href="../references/@SHEET@-original.webp">Original crop ↗</a> · <a target="_blank" href="../references/@SHEET@-prompt.txt">Prompt ↗</a></span></figcaption></figure>
+</div>
+<div class="bar"><span class="downloads"><a id="glb" download>Download GLB</a><a id="blend" download>Blender file</a></span><a id="still" target="_blank">Full ¾ render ↗</a></div>
+<section id="comparisons">
+<div class="bar rulebar"><h2>Compare the renders</h2><div id="angles" class="row"></div></div>
+<div class="compare">
+<figure><div class="legend"><span>Original game model · Low</span><span class="label"></span></div><div class="cut"><img class="new" alt="New render"><div class="past"><img id="prior" alt="Previous model"></div><i class="rule"></i><input type="range" aria-label="Previous and new model" value="50"></div></figure>
+<figure><div class="legend"><span>Design reference</span><span class="label"></span></div><div class="cut"><img class="new" alt="New render"><div class="past"><div class="crop"><img id="design" decoding="async" src="../references/@SHEET@.webp" alt="Reference elevation"></div></div><i class="rule"></i><input type="range" aria-label="Reference and new model" value="50"></div></figure>
+</div></section>
+<footer><p>Studio study only. The sliders use Blender renders. The 3D viewer uses the exported GLB under browser lighting. @NOTE@</p></footer>
+<script type="module">
+const records=/*DATA*/{};
+const $=id=>document.getElementById(id);
+let [method,tier,view]=location.hash.slice(1).split('/');
+if(!Object.hasOwn(records,method))method=Object.keys(records)[0];
+if(!Object.hasOwn(records[method].tiers,tier))tier='high';
+const config=/*CONFIG*/{};
+const views=config.views;
+let directed=Object.hasOwn(views,view);
+if(!Object.hasOwn(views,view))view=Object.keys(views)[0];
+let viewer, revision=0;
+const methodSelect=$('method');
+for(const [k,v] of Object.entries(records))methodSelect.add(new Option(v.name,k));
+methodSelect.value=method;
+methodSelect.onchange=()=>{method=methodSelect.value;update()};
+const row=(name,options,selected,fn)=>{
+ $(name).replaceChildren();
+ for(const [value,label] of Object.entries(options)){
+  const button=document.createElement('button');button.textContent=label;button.dataset.id=value;
+  button.setAttribute('aria-pressed',selected===value);
+  button.onclick=()=>fn(value);$(name).append(button);
+ }
+};
+for(const input of document.querySelectorAll('input'))input.oninput=()=>input.parentNode.style.setProperty('--split',input.value+'%');
+function compare(){
+ const record=records[method].tiers[tier];
+ history.replaceState(null,'','#'+[method,tier,view].join('/'));
+ $('comparisons').hidden=!record.images[view];
+ if($('comparisons').hidden)return;
+ row('angles',Object.fromEntries(Object.entries(views).map(([k,v])=>[k,v[0]])),view,id=>{view=id;directed=true;compare();viewer?.reset();if(!viewer)$('poster').src=record.images[view]});
+ $('prior').src=record.before[view];
+ for(const el of document.querySelectorAll('.new'))el.src=record.images[view];
+ for(const el of document.querySelectorAll('.label'))el.textContent=records[method].name+' · '+tier;
+ const [,x,y]=views[view],design=$('design'),crop=design.parentNode;
+ // Keep unequal rows intact. The two elevations on a row can have
+ // different subject sizes, but the photo keeps its original aspect ratio.
+ const split=({'004':.525,'032':.586,'040':.534,'047':442/1024,
+               '048':442/1024,'049':441/1024,'068':551/1254,'106':438/1024})[config.id]??.5;
+ const offset=y?split:0,height=y?1-split:split;
+ const ratio=config.ratio*.5/height;
+ const fit=config.align?.[view]?.[0]??({'001':{entry:.91,back:.91},'002':{front:.78,rear:.78,left:.96,roof:.99},
+             '005':{left:1.12,right:1.12},'031':{entry:1.027,back:1.024,left:1.01,right:1.01},
+             '106':{entry:.87,back:.87,left:.96,roof:.96}})[config.id]?.[view]??1;
+ const shift=config.align?.[view]?.slice(1)??({'001':{entry:[0,6],back:[0,6]},'031':{entry:[-1.5,4],back:[1,2.5],left:[0,3],right:[0,3]},
+               '106':{roof:[0,2]}})[config.id]?.[view]??[0,0];
+ const w=fit*Math.min(100,80*ratio),h=fit*Math.min(100,125/ratio);
+ Object.assign(crop.style,{width:w+'%',height:h+'%',margin:'0',left:((100-w)/2+shift[0])+'%',top:((100-h)/2+shift[1])+'%'});
+ Object.assign(design.style,{left:-100*x+'%',top:(-100*offset/height)+'%',width:'200%',height:(100/height)+'%'});
+ $('still').href=record.images.front
+}
+async function update(){
+ const token=++revision;
+ const model=records[method].tiers[tier];
+ row('tiers',{low:'Low',medium:'Medium',high:'High'},tier,id=>{if(tier!==id){tier=id;update()}});
+ $('stats').textContent=model.triangles.toLocaleString('en-US')+' / '+model.cap.toLocaleString('en-US')+' triangles · '+model.size+' MB GLB';
+ $('glb').href=model.glb;$('blend').href=model.blend;$('still').href=model.images.front;
+ compare();
+ const showPoster=()=>{
+  $('poster').src=directed?model.images[view]:model.images.front;
+  $('poster').style.display='block';
+  $('badge').textContent='Blender render';
+ };
+ if(!viewer){showPoster();return}
+ try{
+  if(viewer.source!==records[method].viewer)$('badge').textContent='Loading 3D…';
+  await viewer.load(records[method].viewer,tier,token);
+ }catch(err){
+  if(token!==revision)return;
+  showPoster();console.error(err);$('badge').textContent='Blender render · GLB available below';
+ }
+}
+update();
+async function setup(){
+ const [T,{GLTFLoader},{OrbitControls}]=await Promise.all([
+  import('three'),import('three/addons/loaders/GLTFLoader.js'),import('three/addons/controls/OrbitControls.js')
+ ]);
+ const el=$('stage'),scene=new T.Scene(),cam=new T.PerspectiveCamera(33,1,.02,300);
+ // Convert the measured Z-up game envelope to glTF. Normalize the whole
+ // preview once so lighting, shadow accuracy and zoom work at every scale.
+ const {lo,hi,id}=config,base=['032','068'].includes(id)?lo[2]:Math.max(0,lo[2]);
+ const size=new T.Vector3(hi[0]-lo[0],hi[2]-base,hi[1]-lo[1]);
+ const center=new T.Vector3((hi[0]+lo[0])/2,0,-(lo[1]+hi[1])/2);
+ const scale=10/Math.max(size.x,size.y,size.z);
+ size.multiplyScalar(scale);
+ const r=new T.WebGLRenderer({antialias:true,alpha:false});
+ el.prepend(r.domElement);
+ r.setPixelRatio(Math.min(devicePixelRatio,2));
+ r.shadowMap.enabled=true;
+ const islandHouse=id==='213';
+ r.shadowMap.type=islandHouse?T.PCFShadowMap:T.BasicShadowMap;
+ // Camera motion leaves the lights, caster and receiver fixed in world space.
+ r.shadowMap.autoUpdate=false;
+ // Keep the same studio exposure across methods, tiers and views.
+ // Dark container enamel loses its folded profile under the default curve.
+ const enamel=['047','048','049','054','056','058'].includes(id);
+ r.toneMapping=islandHouse?T.AgXToneMapping:T.ACESFilmicToneMapping;
+ r.toneMappingExposure=islandHouse?1.56:enamel?1.78:1.12;
+ // Keep the lower tones of weathered timber and shaded granite readable
+ // under the same neutral display curve as the Cycles comparisons.
+ if(['020','024','028','038'].includes(id)){
+  r.toneMapping=T.AgXToneMapping;
+  r.toneMappingExposure=1.64;
+ }
+ if(['012','021','026','040','041','042'].includes(id)){
+  r.toneMappingExposure=id==='040'?1.82:1.44;
+ }
+ // Preserve the saturation of safety orange and yellow under the studio lights.
+ if(['045','059','064','065','067','074','076'].includes(id)){
+  r.toneMapping=T.LinearToneMapping;
+  r.toneMappingExposure=id==='067'?1.53:1.25;
+ }
+ scene.background=new T.Color(0xd4d7dd);scene.fog=new T.Fog(0xd4d7dd,34,90);
+ const ground=new T.Mesh(new T.PlaneGeometry(300,300),new T.MeshLambertMaterial({color:id==='067'?0x999ba0:0xcdd0d5}));
+ ground.rotation.x=-Math.PI/2;
+ ground.position.y=['005','007','012','015','021','034','038','060','068'].includes(id)?(lo[2]-.00005)*scale:-.006;
+ if(id==='032')ground.position.y=-4*scale;
+ ground.receiveShadow=id!=='032';scene.add(ground);
+ // The house turnaround is lit from the upper right. A grazing key on
+ // the opposite side obscures the depth of the shutters and lantern.
+ scene.add(new T.HemisphereLight(0xeaf2ff,0xf6e5d6,islandHouse?1.41:1.76));
+ const sun=new T.DirectionalLight(islandHouse?0xfff5ea:0xfff1df,islandHouse?2:2.35);
+ sun.position.fromArray(islandHouse?[9,16,9]:[-14,20,4]);sun.castShadow=true;
+ Object.assign(sun.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:1,far:45});
+ sun.shadow.camera.updateProjectionMatrix();sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.012;sun.shadow.bias=-.00015;scene.add(sun);
+ const fill=new T.DirectionalLight(0xddebff,islandHouse ? .48 : .88);
+ fill.position.fromArray(islandHouse?[-7,6,6]:[5,7,9]);scene.add(fill);
+ const ctrl=new OrbitControls(cam,r.domElement);ctrl.maxPolarAngle=Math.PI*.5;ctrl.minDistance=1;ctrl.maxDistance=42;
+ let current,source,activeTier,pending,frame=0,notify=0;
+ function draw(){
+  if(!current||frame)return;
+  frame=requestAnimationFrame(()=>{
+   frame=0;
+   const d=cam.position.distanceTo(ctrl.target);
+   // Keep precision at long focal lengths so panel seams remain continuous.
+   const near=Math.max(.02,d-10);
+   if(cam.near!==near){cam.near=near;cam.updateProjectionMatrix()}
+   scene.fog.near=d+9;scene.fog.far=d+33;
+   r.render(scene,cam);
+   if(notify && notify===revision){
+    $('poster').style.display='none';
+    $('badge').textContent='Interactive 3D';
+    el.dataset.ready=notify;
+    notify=0;
+   }
+  });
+ }
+ function reset(){
+  const initial=id==='002'?[-62,22]:id==='106'?[-28,21]:id==='016'?[-16,21]:id==='018'?[-21,19]:id==='032'?[-51,20]:id==='040'?[-33,22]:islandHouse?[-14,7]:[-28,13];
+  const match=directed && config.headings?.[view];
+  if(id==='032' && match && ['entry','back'].includes(view)){
+   const sign=view==='entry'?1:-1;
+   const angle=(Math.atan2(5.3,10.4-6.01526)+Math.atan2(5.3,10.4+6.01526))/2;
+   cam.fov=2*Math.atan(14.4/42*Math.max(1,1.25/cam.aspect))*180/Math.PI;
+   cam.updateProjectionMatrix();
+   ctrl.target.set(0,0,sign*(10.4-5.3/Math.tan(angle))*scale);
+   cam.position.set(0,5.3*scale,sign*10.4*scale);
+   ctrl.update();draw();return;
+  }
+  const [yaw,tilt]=islandHouse&&match?[match[0],1]:match||initial;
+  // Use a long lens for matched elevations. Keep perspective orbit available.
+  cam.fov=match && ['entry','back','left','right','roof'].includes(view)?7:33;
+  if(id==='038' && match && ['entry','back'].includes(view)){
+   cam.fov=2*Math.atan(14.4/99*Math.max(1,1.25/cam.aspect))*180/Math.PI;
+  }
+  cam.updateProjectionMatrix();
+  const rad=Math.PI/180, a=yaw*rad,b=tilt*rad;
+  const dir=new T.Vector3(Math.sin(a)*Math.cos(b),Math.sin(b),Math.cos(a)*Math.cos(b));
+  const side=new T.Vector3(Math.cos(a),0,-Math.sin(a)),up=dir.clone().cross(side);
+  const tan=Math.tan(cam.fov*rad/2);
+  let distance=0;
+  for(const i of [-.5,.5])for(const j of [-.5,.5])for(const k of [-.5,.5]){
+   const v=new T.Vector3(i*size.x,j*size.y,k*size.z);
+   distance=Math.max(distance,dir.dot(v)+1.10*Math.max(Math.abs(side.dot(v))/cam.aspect,Math.abs(up.dot(v)))/tan);
+  }
+  ctrl.maxDistance=Math.max(42,distance*2.2);
+  cam.far=Math.max(300,ctrl.maxDistance+20);cam.updateProjectionMatrix();
+  ctrl.target.set(0,size.y/2+base*scale,0);
+  cam.position.copy(ctrl.target).addScaledVector(dir,distance);ctrl.update();draw();
+ }
+ $('reset').onclick=()=>{directed=false;reset()};ctrl.addEventListener('change',draw);
+ let width,height;
+ function resize(){
+  if(width===el.clientWidth&&height===el.clientHeight)return;
+  width=el.clientWidth;height=el.clientHeight;
+  if(!width||!height)return;
+  cam.aspect=width/height;cam.updateProjectionMatrix();r.setSize(width,height,false);if(directed)reset();else draw();
+ }
+ new ResizeObserver(resize).observe(el);resize();reset();
+ r.domElement.addEventListener('webglcontextrestored',()=>{r.shadowMap.needsUpdate=true;draw()});
+ function release(obj){
+  obj.removeFromParent();
+  const resources=new Set();
+  obj.traverse(o=>{if(!o.isMesh)return;resources.add(o.geometry);for(const m of [o.material].flat()){resources.add(m);for(const value of Object.values(m))if(value?.isTexture)resources.add(value)}});
+  for(const res of resources){res.image?.close?.();res.dispose()}
+ }
+ const loader=new GLTFLoader();
+ async function fetchModel(url,signal){
+  const response=await fetch(url,{signal,priority:'high'});
+  if(!response.ok)throw Error('GLB request failed '+response.status);
+  const {scene:obj}=await loader.parseAsync(await response.arrayBuffer(),'');
+  if(signal.aborted){release(obj);return}
+  obj.scale.setScalar(scale);obj.position.copy(center).multiplyScalar(-scale);
+  obj.traverse(o=>{
+   if(!o.isMesh)return;
+   o.castShadow=o.receiveShadow=true;
+   for(const m of [o.material].flat())if(m.map)m.map.anisotropy=4;
+  });
+  return obj;
+ }
+ return {reset,get source(){return source}, async load(url,quality,token){
+  // Tier changes share an in-flight request. Cancel only on method changes.
+  if(pending&&pending.url!==url){pending.controller.abort();pending=null}
+  if(source!==url){
+   if(!pending){
+    const controller=new AbortController();
+    pending={url,controller,model:fetchModel(url,controller.signal)};
+   }
+   const job=pending;
+   let model;
+   try{model=await job.model}
+   finally{if(pending===job)pending=null}
+   if(!model||token!==revision)return;
+   if(current)release(current);
+   current=model;source=url;activeTier=null;scene.add(current);
+  }
+  if(activeTier!==quality){
+   for(const child of current.children)child.visible=child.name===quality;
+   activeTier=quality;
+   r.shadowMap.needsUpdate=true;
+  }
+  notify=token;
+  draw();
+ }}
+}
+try{viewer=await setup();await update()}catch(err){console.error(err);$('reset').hidden=true;$('badge').textContent='Blender render · 3D requires WebGL'}
+</script></html>

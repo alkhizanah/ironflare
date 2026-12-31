@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ironflare · Environment review</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#101416;color:#f4f5ee;font:16px/1.45 system-ui;max-width:2200px;padding:clamp(14px,3vw,44px)}header{display:flex;justify-content:space-between;align-items:center;gap:1em;flex-wrap:wrap}h1{font-size:clamp(26px,4vw,48px);letter-spacing:-.05em;margin:.2em 0 .3em}nav{display:flex;gap:1em;flex-wrap:wrap}a{color:#b1dfc5;text-decoration:none}a:hover{text-decoration:underline}
+#bar{background:#101416;display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;top:0;padding:14px 0;z-index:4;border-bottom:1px solid #36413f}
+button,input,select{color:inherit;border:1px solid #454f51;background:#202628;font:inherit;padding:8px 12px;border-radius:7px;cursor:pointer}button[aria-pressed=true]{background:#b5e6c6;color:#10251c;border-color:transparent}select,input{max-width:100%;min-width:0;flex:1;cursor:auto}#count{color:#9aaca9;font-variant-numeric:tabular-nums}article{margin:24px 0 42px;scroll-margin-top:130px}h2{font-size:clamp(16px,2vw,22px);margin:0;letter-spacing:-.02em;font-weight:560}article time{color:#a4c1ad;display:block;font-size:13px;margin-bottom:4px}article header{margin-bottom:10px;gap:8px}article select{max-width:210px;font-size:14px;flex:0 1 auto}
+.cmp{aspect-ratio:16/9;overflow:hidden;position:relative;--p:43%;background:#222a2b;border-radius:7px}.cmp img{position:absolute;width:100%;height:100%;object-fit:contain;inset:0;background:#33404b}.cmp img+img{clip-path:inset(0 calc(100% - var(--p)) 0 0)}.cut{position:absolute;left:var(--p);height:100%;border-left:2px solid white;pointer-events:none;box-shadow:0 0 5px #0007}.cut:before{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);background:white;color:#121816;line-height:36px;width:36px;border-radius:50%;text-align:center;font-size:21px}.cmp input{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}.cmp:focus-within{outline:2px solid #a4ddba}.cmp span{position:absolute;top:10px;background:#101416cf;border-radius:4px;font-size:12px;padding:4px 9px;pointer-events:none}.before{left:10px}.after{right:10px}#next{display:block;margin:10px auto 60px}#next[hidden]{display:none}
+@media(max-width:630px){#bar{font-size:14px}#bar input{flex-basis:65%}#map{max-width:55%}article{margin:15px 0 26px}nav{font-size:14px}button,input,select{padding:7px 9px}}
+.compare-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(8px,1.2vw,22px)}
+.compare-row section{min-width:0}
+.meta{display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;font-size:14px;margin-top:8px;color:#a6b7b5}
+.meta a{cursor:zoom-in}.meta a:hover{color:#fff}
+.meta button{padding:3px 9px;font-size:13px}
+.cmp span{font-weight:600;letter-spacing:.01em}
+.cmp input{border:0;border-radius:0}
+@media(max-width:720px){.compare-row{grid-template-columns:1fr;gap:12px}.cmp span{font-size:11px;top:6px}.before{left:6px}.after{right:6px}.meta{font-size:12px;margin-top:5px}#bar{position:static}}
+</style></head><body>
+<header><h1>Ironflare</h1><nav><a href="forest_race.mp4">Forest jump</a><a href="desert_race.mp4">Frontier jump</a><a href="Ironflare-After.html" download>Download After HTML</a></nav></header>
+<div id="bar"><button id="maps">Maps</button><button id="props">Props</button><select id="map" aria-label="Map"><option value="">All maps</option></select><select id="order" aria-label="Sort comparisons" style="max-width:160px"><option value="latest">Newest first</option><option value="original">Gallery order</option></select><input id="search" type="search" placeholder="Find a view, prop or ID" aria-label="Search"><span id="count"></span></div>
+<main id="cards"></main><button id="next" hidden>Load more</button>
+<template id="card"><article><header><h2><a></a></h2><select aria-label="Camera or detail level"><option>In game · A</option><option>In game · B</option><option>Studio · Low</option><option>Studio · Medium</option><option>Studio · High</option></select></header><div class="compare-row"><section><div class="cmp"><img loading="lazy" decoding="async" alt="After"><img loading="lazy" decoding="async" alt="Before"><div class="cut"></div><span class="before">Before</span><span class="after">After</span><input aria-label="Compare before and after" type="range" min="0" max="100" value="43"></div><div class="meta"><a class="open-b" target="_blank" rel="noopener">Before</a><a class="open-a" target="_blank" rel="noopener">After</a></div></section>
+<section><div class="cmp" style="--p:50%"><img loading="lazy" decoding="async" alt="After"><img loading="lazy" decoding="async" alt="Reference"><div class="cut"></div><span class="before">Reference</span><span class="after">After</span><input aria-label="Compare reference and after" type="range" min="0" max="100" value="50"></div><div class="meta"><a class="ref-link" target="_blank" rel="noopener"></a><a class="source" target="_blank" rel="noopener">Original PNG ↗</a></div></section></div></article></template>
+<script type="module">
+const $=id=>document.getElementById(id)
+const all=await (await fetch('pairs.json')).json()
+const mapName=x=>x.title.split(' · ')[x.shots?1:0]
+let prop=!new URLSearchParams(location.search).has('maps'),rows,shown
+const stamp=new Intl.DateTimeFormat(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+const version=(url,x)=>x.updated?url+'?v='+x.updated:url
+for(const m of [...new Set(all.map(mapName))].sort())$('map').add(new Option(m,m))
+function make(x){
+ const el=$('card').content.firstElementChild.cloneNode(true),a=el.querySelector('a'),s=el.querySelector('select'),[left,right]=el.querySelectorAll('.cmp'),[after,before,after2,reference]=el.querySelectorAll('img')
+ el.id=x.id;a.href=(x.shots?'?props':'?maps')+'#'+x.id;a.textContent=x.title
+ if(x.updated){
+  const time=document.createElement('time')
+  time.dateTime=new Date(x.updated).toISOString()
+  time.textContent='Updated '+stamp.format(x.updated)
+  el.prepend(time)
+ }
+ reference.src=x.ref;reference.alt='Reference · '+x.label
+ const refLink=el.querySelector('.ref-link')
+ refLink.href=x.full;refLink.textContent=x.label+' ↗'
+ el.querySelector('.source').href=x.source
+ const view=()=>{let n=s.selectedIndex
+ const [b,c]=!x.shots?[x.b,x.a]:n<2?x.shots[n]:[x.old,x.tiers[n-2]]
+ after.src=version(c,x);after2.src=after.src;before.src=b
+ const old=el.querySelector('.open-b'),current=el.querySelector('.open-a')
+ old.href=b;current.href=after.src
+ old.textContent=(n>=2?'Original High':'Before')+' ↗'
+ current.textContent=(n>=2?s.options[n].text:'After')+' ↗'
+ right.querySelector('.after').textContent=n>=2?'After · '+s.options[n].text.split(' · ')[1]:'After'
+ el.querySelector('.before').textContent=n>=2?'Original High':'Before'
+ el.querySelector('.after').textContent=n>=2?s.options[n].text.split(' · ')[1]:'After'}
+ if(!x.shots)s.hidden=true
+ else if(['prop-100','prop-108','prop-170','prop-178','prop-248','prop-270','prop-289'].includes(x.id))s.selectedIndex=1
+ s.onchange=view;view()
+ for(const cmp of [left,right])cmp.querySelector('input').oninput=e=>cmp.style.setProperty('--p',e.target.value+'%')
+ $('cards').append(el)
+}
+function more(){rows.slice(shown,shown+8).forEach(make);shown+=8;$('next').hidden=shown>=rows.length}
+function filter(){
+ $('maps').setAttribute('aria-pressed',String(!prop));$('props').setAttribute('aria-pressed',String(prop))
+ const q=$('search').value.trim().toLowerCase()
+ rows=all.filter(x=>!!x.shots===prop&&(!$('map').value||mapName(x)===$('map').value)&&(x.title+' '+x.id+' '+x.label).toLowerCase().includes(q))
+ if($('order').value==='latest')rows.sort((a,b)=>b.updated-a.updated)
+ $('cards').replaceChildren();$('count').textContent=rows.length+' / '+(prop?323:175);shown=0;more()
+}
+function tab(p){prop=p;$('search').value='';history.replaceState({},'',prop?'?props':'?maps');filter();window.scrollTo(0,0)}
+$('maps').onclick=()=>tab(false);$('props').onclick=()=>tab(true)
+$('order').onchange=$('map').onchange=$('search').oninput=()=>{filter();window.scrollTo(0,0)}
+$('next').onclick=more
+const target=all.find(x=>x.id===location.hash.slice(1))
+if(target){prop=!!target.shots;$('search').value=target.id}
+filter()
+</script></body></html>

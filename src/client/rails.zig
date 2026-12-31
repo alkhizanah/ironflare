@@ -24,7 +24,21 @@ pub fn pivot(right: bool, shell: bool) Vec3 {
 }
 
 pub fn bore(right: bool, shell: bool) Vec3 {
-    return pivot(right, shell).sub(vec(sign(right) * offset * @cos(cant), offset * @sin(cant), 0));
+    return socket(right, shell, false);
+}
+
+pub fn socket(right: bool, shell: bool, reserve: bool) Vec3 {
+    const x = sign(reserve) * offset;
+    return pivot(right, shell).add(vec(sign(right) * x * @cos(cant), x * @sin(cant), 0));
+}
+
+pub fn bikeHeight(reserve: bool) f32 {
+    return if (reserve) 0.235 else 0.025;
+}
+
+pub fn feed(wait: f32, reserve: bool) f32 {
+    const delay: f32 = if (reserve) 0 else 0.12;
+    return 1 - smooth(delay, delay + 0.56, wait);
 }
 
 // Both feet are fixed to the deck. Only the trunnion rotates. A low
@@ -90,10 +104,10 @@ pub const Drum = struct {
         return std.math.pi * smooth(start, total - 0.075, total - d.remaining);
     }
 
-    pub fn feeding(d: Drum, shell: bool, reload: f32) f32 {
+    pub fn feeding(d: Drum, shell: bool, wait: f32) f32 {
         if (d.empty == 0) return 0;
         if (shell) return 1 - smooth(0, 0.115, d.remaining);
-        return smooth(rules.car.reload - 0.20, rules.car.reload, reload);
+        return feed(wait, true);
     }
 };
 

@@ -300,6 +300,12 @@ pub fn tick(g: *Game, c: Controls) void {
     for (&g.vehicles, 0..) |*v, i| {
         if (!v.alive()) continue;
 
+        if (battle.active() and !drives(i) and !v.remote and v.rush.tier != .off) {
+            v.rush.tier = .off;
+            v.rush.held = false;
+            v.boosting = false;
+            v.boost_start = 0;
+        }
         if (drives(i)) {
             const auto: f32 = if (autodrive) 0.7 else 0;
 
@@ -332,7 +338,11 @@ pub fn tick(g: *Game, c: Controls) void {
                 steer_smooth = math.approach(steer_smooth, curved, dt * (if (centering) @as(f32, 9) else 4.5));
             }
 
-            vehicle.step(v, .{ .throttle = push + auto, .steer = steer_smooth + auto * 0.4, .brake = cc.jump, .boost = cc.boost or autoboost }, world.pieces, dt);
+            const tiered = battle.active();
+            const serial = v.rush.serial;
+            const boost = if (tiered and !vtest) nitro.takeBoost() else cc.boost;
+            vehicle.step(v, .{ .throttle = push + auto, .steer = steer_smooth + auto * 0.4, .brake = cc.jump, .boost = boost or autoboost, .battle_nitro = tiered }, world.pieces, dt);
+            if (tiered and serial != v.rush.serial) nitro.boostFeedback(v.rush.tier, null, 1);
 
             boost_view = v.boosting;
             speedfeel.tick(v.*, dt);
@@ -340,6 +350,10 @@ pub fn tick(g: *Game, c: Controls) void {
             const skim = afloat * math.clamp01(@abs(v.speed) / 35);
             roll_want = std.math.clamp(v.roll * 0.18, -0.024, 0.024) * skim;
             speed_fov = 1.7 * skim;
+            if (tiered and v.boosting) {
+                if (v.rush.tier == .shock) speed_fov += nitro.punch(v.rush.since) * (if (camera == .chase) @as(f32, 24) else 6);
+                cam_shake = @max(cam_shake, nitro.shake(v.*));
+            }
             // Smooth only the chase target. Aiming and the weapon transform stay
             // tied to the actual player pose, including through a water landing.
             if (afloat == 0 or !cam_ready) float_y = v.pos.y;
@@ -1012,6 +1026,7 @@ pub fn set(g: *Game, i: usize, at: Vec3, yaw: f32) bool {
 }
 
 fn board(g: *Game, i: usize, slot: u8) void {
+    nitro.resetBoost();
     seat = i;
     place = slot;
     pilot = .{};

@@ -296,7 +296,7 @@ fn spanBridge(s: Site, tile: Tile) void {
             const fraction = f(i) / 9.0;
             const saddle = base.lerp(tip, 0.406 + 0.535 * fraction);
             const socket = s.p(12.16, 0.87, direction * (22 + fraction * 96));
-            s.b.style = .{ .color = .{ 178, 203, 212 }, .layer = paint };
+            s.b.style = .{ .color = if (i % 3 == 0) .{ 255, 96, 51 } else .{ 96, 152, 235 }, .layer = lamp };
             const pieces = 1 + i / 3;
             for (0..pieces) |j| {
                 const middle = socket.lerp(saddle, (f(j) + 0.5) / f(pieces));
@@ -356,10 +356,10 @@ fn boulevard(s: Site, side: f32, color: Rgb) void {
     s.b.cylinder(foot, elbow, 0.105, if (mobile) 4 else 6, false);
     beam(s.b, elbow, tip, s.along, 0.187, 0.234, steel);
     if (!mobile) s.box(paint, ink, side * 11.38, 0.6, 0, 0.36, 1.29, 0.36);
-    s.box(paint, .{ 65, 88, 108 }, side * 7.95, 8.13, 0, 1.56, 0.19, 0.54);
-    const a = s.p(side * 7.27, 8.025, -0.213);
-    const c = s.p(side * 8.44, 8.025, -0.213);
-    const depth = s.along.scale(0.426);
+    s.box(metal, steel, side * 7.95, 8.17, 0, 1.56, 0.12, 0.54);
+    const a = s.p(side * 7.27, 8.098, -0.24);
+    const c = s.p(side * 8.44, 8.098, -0.24);
+    const depth = s.along.scale(0.48);
     face(s.b, lamp, color, .{ a, c, c.add(depth), a.add(depth) }, up.neg());
 }
 
@@ -511,7 +511,7 @@ fn kiosk(s: Site, side: f32, kind: usize) void {
     s.box(panel, wall, x + side * 5.6, 0.5 * height, 0, 11.2, height, 24);
     s.box(paint, ink, x + side * 4.44, 4.93, 0, 13.82, 0.5, 24.58);
     s.box(metal, steel, x + side * 4.44, 5.27, 0, 13.89, 0.18, 24.68);
-    s.flank(lamp, tint, tint, x - 2.522 * side, 4.99, if (busy) -4.11 else 4.11, 0.073, if (busy) 13.84 else 5.49);
+    s.flank(lamp, tint, tint, x - 2.522 * side, 4.99, if (busy) -4.11 else 4.11, 0.155, if (busy) 13.84 else 5.49);
     const facing = s.right.scale(-side);
     wash(s, s.p(x - side * 2.488, 4.96, if (busy) -4.11 else 4.11), s.along.scale(if (busy) 7.96 else 5.48), up.scale(0.23), facing, spill[id], dim);
     if (busy) {
@@ -533,7 +533,7 @@ fn kiosk(s: Site, side: f32, kind: usize) void {
                 s.flank(lamp, .{ 24, 25, 39 }, glow, x - side * 0.049, 2.33, z, 1.12, 5.02);
                 s.flank(lamp, dim, if (warm) .{ 64, 45, 42 } else .{ 28, 51, 66 }, x - side * 0.048, 1.16, z, 1.05, 5.02);
             }
-            s.flank(lamp, if (warm) .{ 113, 68, 43 } else .{ 21, 45, 63 }, if (warm) .{ 208, 140, 80 } else .{ 34, 94, 111 }, x - side * 0.055, 3.45, z, 1.08, 5.02);
+            s.flank(lamp, if (warm) .{ 113, 68, 43 } else .{ 21, 45, 63 }, if (warm) .{ 208, 140, 80 } else tint, x - side * 0.055, 3.45, z, 1.08, 5.02);
             s.flank(metal, ink, ink, x - side * 0.082, 2.53, z - 0.62, 3.94, 0.13);
             s.flank(metal, ink, steel, x - side * 0.084, 1.76, z, 0.16, 5.35);
             if (!mobile) {
@@ -712,7 +712,7 @@ pub fn build(b: *B, route: *const Route, x0: f32, z0: f32, x1: f32, z1: f32) voi
             const side: f32 = if (water or i % 32 == 4) -1 else 1;
             const warmth = shared.terrain.smooth(-110, 12, sample.z);
             const lens = shared.maps.api.mix3(.{ 117, 179, 255 }, .{ 255, 148, 69 }, warmth);
-            boulevard(s, side, if (water) ice else shared.maps.api.shade(lens, 1));
+            boulevard(s, side, if (water) ice else shared.maps.api.shade(lens, 1.22));
         }
         if (i % 8 == 0 and !water) {
             const change = Site.on(b, route, (i + 10) % n).along.dot(s.right);

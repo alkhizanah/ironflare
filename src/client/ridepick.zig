@@ -121,8 +121,8 @@ const Facts = struct { speed: f32, hp: f32, arms: [2][:0]const u8 };
 
 fn facts(class: Class, kind: u8) Facts {
     return switch (class) {
-        .car => .{ .speed = vehicle.openTop(kind), .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "2 missile pairs" } },
-        .bike => .{ .speed = vehicle.openTop(kind), .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "1 missile pair" } },
+        .car => .{ .speed = vehicle.openTop(kind), .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "4-missile salvo" } },
+        .bike => .{ .speed = vehicle.openTop(kind), .hp = vehicle.specs[kind].hp, .arms = .{ "Bazooka, machine gun", "4-missile salvo" } },
         .jet => .{ .speed = air.specs[kind].top, .hp = air.specs[kind].hp, .arms = .{ "Cannon and bombs", "Missiles, flares" } },
         .ship => .{ .speed = shared.ship.specs[kind].top, .hp = shared.ship.specs[kind].hp, .arms = .{ if (kind == 0) "Deck gun" else "2 heavy guns", if (kind == 0) "2 missiles" else "6 missiles" } },
         .truck => .{

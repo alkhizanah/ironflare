@@ -227,7 +227,9 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 
     const v = g.vehicles[i];
     const source: guided.Target = .{ .vehicle = @intCast(i) };
-    if (!roomFor(rules.pair_count) or guided.same(source, at)) return false;
+    if (guided.same(source, at)) return false;
+    if (battle.active() and (at == .ship or (at == .jet and at.jet < air.crafts.len and !air.crafts[at.jet].grounded))) return groundVolley(g, i, owner, at);
+    if (!roomFor(rules.pair_count)) return false;
     const send_pair = owner == you and battle.online();
     if (send_pair and !@import("net.zig").roomForPair()) return false;
 
@@ -284,22 +286,55 @@ fn release(k: usize, original: Vec3, motion: Vec3, pose: Pose, i: usize, right: 
 
 // Resolve against the same interpolated suspension and turret as draw().
 // At speed even one tick of extrapolation can skip the entire launch rail.
-pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) ?struct { tail: Vec3, dir: Vec3, up: Vec3, inward: f32 } {
+const Socket = struct { tail: Vec3, dir: Vec3, up: Vec3, inward: f32 };
+
+pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) ?Socket {
+    return liveSocket(g, i, alpha, right, shell, false);
+}
+
+pub fn liveSocket(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool, reserve: bool) ?Socket {
     if (i >= g.vehicles.len) return null;
     const v = g.vehicles[i];
     if (!v.alive()) return null;
     const p = poseOf(v, i, alpha);
     const bike = v.twoWheeled();
-    const local = if (!bike) rails.bore(right, shell) else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rules.railHeight(1), 0);
+    const local = if (!bike) rails.socket(right, shell, reserve) else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rails.bikeHeight(reserve), 0);
     const at = arms.placed(if (bike) p.root else carrier(p, right), p.head, local);
     return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else rails.tail)), .dir = p.head.z, .up = p.body.y, .inward = -rails.sign(right) * p.head.z.dot(p.body.x) };
 }
 
-pub fn releaseAir(g: *const Game, i: usize, k: usize, n: u8, bank: u8) void {
+pub fn groundVolley(g: *Game, i: usize, owner: u8, target: guided.Target) bool {
+    if (!roomFor(rules.ground_count)) return false;
+    const at = arms.targetPos(g, target) orelse return false;
+    const p = poseOf(g.vehicles[i], i, 1);
+    const way = at.sub(p.root).normalize();
+    const from = p.root.add(way.scale(1.1));
+    if (!rules.fire(&racks[i])) return false;
+    rules.aim(&racks[i], way);
+    @import("battleaa.zig").launchGround(g, .{ .vehicle = @intCast(i) }, owner, target, from, way, rules.damage);
+    cue(.{ .missile = true, .own = owner == you, .at = from });
+    if (owner == you) driving.jolt(0.5);
+    return true;
+}
+
+pub fn releaseSalvo(g: *const Game, i: usize, k: usize, n: usize, remote: bool) void {
+    if (i >= g.vehicles.len or !g.vehicles[i].alive()) return;
     const v = g.vehicles[i];
-    const p = poseOf(v, i, 1);
-    const root = arms.placed(p.root, p.head, vec(if (n == 0) -tube_x else tube_x, rules.railHeight(bank), 0));
-    release(k, root, v.forward().scale(v.speed), p, i, n != 0, v.twoWheeled(), false, true);
+    const right = n % 2 != 0;
+    const reserve = n >= 2;
+    const mount = liveSocket(g, i, 1, right, false, reserve) orelse return;
+    if (n == 0) {
+        if (remote and racks[i].ready()) _ = rules.fire(&racks[i]);
+        racks[i].salvo = true;
+        for (&wings[i]) |*wing| wing.outer = .{};
+    }
+    const shot = &arms.shots[k];
+    shot.size = 0.55;
+    shot.right_rail = right;
+    shot.reserve_rail = reserve;
+    shot.staggered = !v.twoWheeled();
+    const length: f32 = if (shot.staggered) rails.tail + rails.nose else 1.256;
+    arms.loose(k, if (shot.staggered) .car else .bike, mount.tail.add(mount.dir.scale(length)), mount.tail, mount.dir, v.forward().scale(v.speed), !remote and shot.m.owner == you);
 }
 
 // The relay carries the physics spawn, not the render pose. Recover the
@@ -334,13 +369,6 @@ pub fn remoteRelease(g: *const Game, i: usize, k: usize, ordinal: u8) void {
     var visual = p;
     if (v.twoWheeled()) visual.head.z = axis;
     release(k, origin, motion, visual, i, right, v.twoWheeled(), shell, false);
-}
-
-pub fn airMuzzle(g: *const Game, i: usize, n: u8, rounds: u8) Vec3 {
-    const v = g.vehicles[i];
-    const pose = poseOf(v, i, 1);
-    const tube: f32 = if (n == 0) -tube_x else tube_x;
-    return arms.placed(pose.root, pose.head, vec(tube, rules.railHeight(rounds), 1.1));
 }
 
 pub fn primed(i: usize) bool {
@@ -519,7 +547,10 @@ pub fn clock(i: usize, k: rules.Kind, dt: f32) void {
     const rack = &racks[i];
     const prior = rack.rounds;
     rules.clock(rack, k, dt);
-    for (&wings[i]) |*wing| wing.tick(dt, rack.rounds > prior);
+    // A Battle charge can also be spent on a four-shot lock. Feed the
+    // second row before the next trigger, even after a ground pair.
+    const refilled = if (battle.active()) rack.ready() else rack.rounds > prior;
+    for (&wings[i]) |*wing| wing.tick(dt, refilled);
 }
 
 pub fn update(g: *Game, dt: f32, c: Controls) void {
@@ -720,13 +751,22 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
     defer if (maps) r.gunMaps(false);
     defer r.setSurface(.{ .roughness = 0.5 });
 
+    const rack = racks[i];
+    const wait = rack.missileWait(rules.kindOf(raw.kind));
     if (raw.twoWheeled()) {
-        if (far) return show(r, .tube, p.root, p.head);
+        if (far) {
+            if (rack.rounds > 0) show(r, .tube, p.root, p.head);
+            return;
+        }
 
         show(r, .arm, p.base, p.body);
         show(r, .single, p.root, p.head);
 
-        if (racks[i].rounds > 0) show(r, .pair, arms.placed(p.root, p.head, vec(0, rules.railHeight(1), 0)), p.head);
+        for ([_]bool{ false, true }) |reserve| {
+            const at = arms.placed(p.root, p.head, vec(0, rails.bikeHeight(reserve), 0));
+            const fill: f32 = if (rack.rounds > 0 or (reserve and !rack.salvo)) 1 else rails.feed(wait, reserve);
+            reloadRound(r, .pair, at, p.head, fill);
+        }
 
         return;
     }
@@ -739,15 +779,38 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         var post = p.body;
         post.y = post.y.scale(p.post);
         show(r, .foot, at.sub(post.y), post);
-        if (far or wing.idle()) {
+        if (rack.salvo and far) {
+            show(r, if (right) .bracket_right else .bracket_left, at, p.head);
+            continue;
+        }
+        if (far or (wing.idle() and !rack.salvo)) {
             const part: Part = if (far) (if (right) .far_right else .far_left) else (if (right) .loaded_right else .loaded_left);
             show(r, part, at, p.head);
             continue;
         }
         show(r, if (right) .bracket_right else .bracket_left, at, p.head);
         drawDrum(r, p, right, true, wing.inner, 0);
-        drawDrum(r, p, right, false, wing.outer, racks[i].reload);
+        if (rack.salvo) {
+            const b = rolled(p.head, rails.sign(right) * rails.cant);
+            show(r, .rail_roll, arms.placed(at, p.head, rails.pivot(right, false)), b);
+            for ([_]bool{ false, true }) |reserve| {
+                reloadRound(r, .rail_round, arms.placed(at, p.head, rails.socket(right, false, reserve)), b, rails.feed(wait, reserve));
+            }
+        } else drawDrum(r, p, right, false, wing.outer, if (battle.active()) wait else rules.car.reload - rack.reload);
     }
+}
+
+// Use the existing translucent mesh path only during the short feed.
+fn reloadRound(r: *gfx.Renderer, part: Part, at: Vec3, b: Basis, fill: f32) void {
+    if (fill <= 0) return;
+    if (fill >= 1) return show(r, part, at, b);
+    const m = looks[@backingInt(part)] orelse return;
+    const pos = at.sub(b.z.scale(0.58 * (1 - fill))).sub(b.y.scale(0.095 * (1 - fill)));
+    const color = &m.materials[@intCast(m.meshMaterial[0])].maps[0].color;
+    const prior = color.a;
+    defer color.a = prior;
+    color.a = @intFromFloat(255 * shared.terrain.smooth(0, 0.83, fill));
+    r.drawModelLit(m, mesh.transform(pos, b, 1));
 }
 
 fn rolled(head: Basis, angle: f32) Basis {
@@ -760,7 +823,7 @@ fn rolled(head: Basis, angle: f32) Basis {
     };
 }
 
-fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: rails.Drum, reload: f32) void {
+fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: rails.Drum, wait: f32) void {
     const sign = rails.sign(right);
     const at = arms.placed(carrier(p, right), p.head, rails.pivot(right, shell));
     const b = rolled(p.head, sign * (rails.cant + drum.rotation(shell)));
@@ -772,13 +835,13 @@ fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: rails.Dru
     const turning = drum.remaining > 0;
     const reserve = b.x.scale(if (turning) sign * rails.offset else -sign * rails.offset);
     if (drum.empty < 2) show(r, .rail_round, at.add(reserve), b);
-    const feed = if (drum.empty == 0) @as(f32, 1) else drum.feeding(shell, reload);
+    const feed = if (drum.empty == 0) @as(f32, 1) else drum.feeding(shell, wait);
     if (feed > 0) {
         const socket = if (drum.empty == 2) at.add(reserve) else at.sub(reserve);
         // Lift from below, then seat the last 28 mm along the rail.
         const lift = p.head.y.scale(0.145 * (1 - feed));
         const seat = b.z.scale(0.028 * (1 - feed * feed));
-        show(r, .rail_round, socket.sub(lift).sub(seat), b);
+        reloadRound(r, .rail_round, socket.sub(lift).sub(seat), b, feed);
     }
 }
 

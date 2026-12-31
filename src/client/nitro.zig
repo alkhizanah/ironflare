@@ -60,9 +60,7 @@ pub fn start(g: *Game) void {
 
     if (!extras or skip & 128 != 0) field.bottle_count = 0;
     cursor = field.head;
-    boost_was = false;
-    queued = 0;
-    sent = false;
+    resetBoost();
     trick_latch = false;
     shock_latch = false;
     pinch_view = 0;
@@ -121,6 +119,18 @@ pub fn collect(c: Controls) void {
     if (c.shock) shock_latch = true;
 }
 
+pub fn resetBoost() void {
+    boost_was = false;
+    sent = false;
+    queued = 0;
+}
+
+pub fn takeBoost() bool {
+    sent = !sent and queued > 0;
+    if (sent) queued -= 1;
+    return sent;
+}
+
 pub fn playerInput(g: *Game, input: *vehicle.Input) void {
     if (!g.race.canDrive(race.player_slot)) {
         queued = 0;
@@ -134,11 +144,7 @@ pub fn playerInput(g: *Game, input: *vehicle.Input) void {
         return;
     }
 
-    sent = !sent and queued > 0;
-
-    if (sent) queued -= 1;
-
-    input.boost = sent;
+    input.boost = takeBoost();
     input.trick = trick_latch;
     input.shock = shock_latch;
     trick_latch = false;
@@ -231,6 +237,35 @@ pub fn tick(g: *Game, dt: f32) void {
     }
 }
 
+pub fn boostFeedback(tier: rush.Tier, at: ?Vec3, level: f32) void {
+    switch (tier) {
+        .off, .yellow => {},
+        .blue => {
+            audio.cue(.nitro, at, level, 1.35);
+            audio.cue(.charge, at, level * 0.8, 1.5);
+        },
+        .orange => {
+            audio.cue(.nitro, at, level, 0.85);
+            audio.cue(.fire_blast, at, level * 0.55, 1.3);
+        },
+        .shock => {
+            audio.cue(.boom_big, at, level * 0.8, 1.45);
+            audio.cue(.fire_blast, at, level, 0.75);
+            audio.cue(.nitro, at, level, 0.65);
+        },
+    }
+
+    if (at == null) {
+        switch (tier) {
+            .off => {},
+            .yellow => haptics.play(.nitro_yellow, 1),
+            .blue => haptics.play(.nitro_blue, 1),
+            .orange => haptics.play(.nitro_orange, 1),
+            .shock => haptics.play(.nitro_shock, 1),
+        }
+    }
+}
+
 fn drain(g: *Game) void {
     const me = race.player_slot;
 
@@ -247,35 +282,11 @@ fn drain(g: *Game) void {
                 const at: ?Vec3 = if (mine) null else e.at;
                 const level: f32 = if (mine) 1 else 0.6;
 
-                switch (e.tier) {
-                    .off, .yellow => {},
-                    .blue => {
-                        audio.cue(.nitro, at, level, 1.35);
-                        audio.cue(.charge, at, level * 0.8, 1.5);
-                    },
-                    .orange => {
-                        audio.cue(.nitro, at, level, 0.85);
-                        audio.cue(.fire_blast, at, level * 0.55, 1.3);
-                    },
-                    .shock => {
-                        audio.cue(.boom_big, at, level * 0.8, 1.45);
-                        audio.cue(.fire_blast, at, level, 0.75);
-                        audio.cue(.nitro, at, level, 0.65);
-                    },
-                }
-
+                boostFeedback(e.tier, at, level);
                 if (mine) {
                     nitroview.activated(e.tier);
 
                     if (e.tier != .yellow and e.tier != .shock) kick = @max(kick, 0.5);
-
-                    switch (e.tier) {
-                        .off => {},
-                        .yellow => haptics.play(.nitro_yellow, 1),
-                        .blue => haptics.play(.nitro_blue, 1),
-                        .orange => haptics.play(.nitro_orange, 1),
-                        .shock => haptics.play(.nitro_shock, 1),
-                    }
                 } else if (e.tier == .shock) {
                     const to = e.at.sub(g.vehicles[me].pos);
                     const near = 1 - to.flatLength() / 30;

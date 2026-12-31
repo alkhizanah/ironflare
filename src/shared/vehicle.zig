@@ -452,6 +452,7 @@ pub const Input = struct {
     steer: f32 = 0,
     brake: bool = false,
     boost: bool = false,
+    battle_nitro: bool = false,
     trick: bool = false,
     shock: bool = false,
     assist: f32 = 0,
@@ -657,7 +658,7 @@ pub const Vehicle = struct {
         const grip = surfaceGrip(v.paved) * gravity * h.grip * limp(v).grip;
         const tilt: f32 = if (v.racing and v.twoWheeled()) @max(racephys.lean_turn_floor, @tan(v.spec().tilt) / @tan(lean_cap)) else 1;
 
-        const turn: f32 = if (v.racing) rush.tune(v.rush.tier).turn else 1;
+        const turn = rush.tune(v.rush.tier).turn;
 
         return @min(pace * @tan(h.steer) / h.wheelbase, grip * h.turn_cap * tilt / @max(turn_pace, 1)) * turn;
     }
@@ -1926,6 +1927,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         rush.control(v, input, dt);
 
         if (v.rush.wrecked()) v.speed = math.approach(v.speed, 0, 16 * dt);
+    } else if (input.battle_nitro) {
+        rush.battleControl(v, input, dt);
     } else {
         const was = v.boosting;
 
@@ -1954,9 +1957,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const mu = std.math.lerp(surfaceGrip(v.paved), @as(f32, 1), water);
     const soft = 1 - mu;
     const surface = if (h.offroad_top) |k| (if (v.paved) @as(f32, 1) else k) else 1 - soft * 0.5;
-    const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
+    const tiered = v.racing or input.battle_nitro;
+    const boost_top: f32 = if (tiered) rush.tune(v.rush.tier).top else 1.35;
     const ease = math.clamp01(v.rush.since / 0.18);
-    const swell: f32 = (if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1) * driftThrust(v.*);
+    const swell: f32 = (if (tiered and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1) * driftThrust(v.*);
     const draft: f32 = if (v.racing) v.rush.draft else 0;
     const slope = if (ramps.under(v.pos.x, v.pos.z)) 0 else @sin(v.ground_pitch) * (1 - water);
     const top = (if (v.boosting) h.top * boost_top else h.top) * surface * (1 + rush.draft_top * draft) * (1 + stick.downhill * @max(0, -slope));
@@ -1978,7 +1982,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const ratio = math.clamp01(v.speed / top);
         const curve = std.math.pow(f32, 1 - ratio, 0.7);
 
-        if (v.boosting and v.racing) {
+        if (v.boosting and tiered) {
             v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
         } else if (v.boosting) {
             v.speed += (if (openRoads()) nitroDrive(v.speed, top, open_push, 0.35 - v.boost_start) else h.accel * 1.6 * curve) * dt;
@@ -2022,10 +2026,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
             v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
         }
-    } else if (v.racing and v.speed > 0) {
+    } else if (tiered and v.speed > 0) {
         if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force * setup.nitro, v.rush.since) * swell * dt;
 
-        if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface, setup) * dt;
+        if (v.racing and throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface, setup) * dt;
     }
 
     const spin_slip = if (two and v.grounded and v.rush.spinning()) @abs(@sin(v.rush.spin * 0.5)) else 0;
@@ -2046,7 +2050,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     const handbrake = input.brake and !whirling and h.drift and @abs(v.speed) > 4;
     const hurt = limp(v.*);
-    const lat_max = mu * gravity * h.grip * hurt.grip * (if (v.drift_dir == 0) stick.grip(v.load) else 1) * (if (v.racing) rush.tune(v.rush.tier).grip else 1);
+    const lat_max = mu * gravity * h.grip * hurt.grip * (if (v.drift_dir == 0) stick.grip(v.load) else 1) * (if (tiered) rush.tune(v.rush.tier).grip else 1);
     var target_rate: f32 = 0;
     var drift_grip: ?f32 = null;
 

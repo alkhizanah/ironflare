@@ -465,9 +465,26 @@ fn muzzleOf(t: rules.Truck, tube: usize, rear: bool) struct { at: Vec3, dir: Vec
     return .{ .at = arms.placed(base, weapon, nozzle), .dir = weapon.z };
 }
 
-pub fn airMuzzle(i: usize, n: u8) Vec3 {
-    const muzzle = muzzleOf(trucks[i], n % tubes.len, false);
-    return muzzle.at.add(muzzle.dir.scale(0.6));
+pub fn volleyOrigin(i: usize) Vec3 {
+    const t = trucks[i];
+    const muzzle = muzzleOf(t, 0, false);
+    const center = if (t.kind == .battle_tank) muzzle.at else muzzle.at.add(muzzleOf(t, 1, false).at).scale(0.5);
+    return center.add(muzzle.dir.scale(0.6));
+}
+
+pub fn releaseSalvo(i: usize, k: usize, n: usize) void {
+    if (i >= trucks.len or !trucks[i].alive() or trucks[i].kind != .strela) return;
+    // Match the inner pair, then the outer pair, to the four tubes.
+    const tube = ([_]usize{ 3, 2, 1, 0 })[n];
+    const front = muzzleOf(trucks[i], tube, false);
+    const rear = muzzleOf(trucks[i], tube, true);
+    const shot = &arms.shots[k];
+    shot.kind = .strela;
+    shot.met = true;
+    shot.rail = front.dir;
+    shot.root = rear.at;
+    shot.root_vel = velocity(i);
+    launchfx.fire(.strela, front.at, rear.at, front.dir, shot.root_vel, 1, seat == i);
 }
 
 pub fn update(g: *Game, dt: f32, c: Controls) bool {
@@ -617,6 +634,16 @@ fn shoot(g: *Game, i: usize, owner: u8) void {
         return;
     }
 
+    if (@import("battle.zig").active() and (t.lock.target == .jet or t.lock.target == .ship)) {
+        if (!@import("carguns.zig").roomFor(shared.carguns.ground_count)) return;
+        const at = arms.targetPos(g, t.lock.target) orelse return;
+        const from = volleyOrigin(i);
+        const dir = at.sub(from).normalize();
+        _ = rules.fire(t, from, dir, owner, place == 1 or owner != game_mod.you) orelse return;
+        @import("battleaa.zig").launchGround(g, arms.truckTarget(i), owner, t.lock.target, from, dir, rules.damage);
+        t.recoil = 1;
+        return;
+    }
     const tube = @min(tubes.len - 1, rules.max_rounds - t.rounds);
     const front = muzzleOf(t.*, tube, false);
     const back = muzzleOf(t.*, tube, true);

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ironflare · Prop comparison</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#111614;color:#eef2ec;font:15px/1.45 system-ui,sans-serif;--mint:#bcdfaa;--muted:#adb9b3;--line:#39423e}
+body{max-width:1960px;margin:auto;padding:22px clamp(12px,3vw,48px)}header,.bar,.row,.seg,.info{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.bar,.row{justify-content:space-between}
+header{padding-bottom:16px;border-bottom:1px solid var(--line)}b.brand{font-size:12px;letter-spacing:.17em;color:var(--mint)}button,a{font:inherit;color:inherit}button{border:0;cursor:pointer;background:none;padding:8px 13px;border-radius:7px}button:hover{background:#303c36}button:focus-visible,a:focus-visible{outline:3px solid var(--mint);outline-offset:2px}a{color:var(--mint);text-underline-offset:3px}nav{display:flex;flex-wrap:wrap;overflow:auto;gap:2px;max-width:100%}nav button,.seg button{white-space:nowrap;font-size:14px;font-weight:550}button[aria-pressed=true]{background:var(--mint);color:#102314}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2vw,32px);letter-spacing:-.035em}small,.intro,p{font-size:13px;color:var(--muted)}.bar{margin:18px 0 14px}.seg{background:#222a26;padding:3px;gap:0;border-radius:9px}.seg button{padding:6px 16px}
+#grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.tile{background:#202824;text-align:left;display:flex;flex-direction:column;overflow:hidden;border:1px solid #35413a;border-radius:10px;padding:0}.tile:hover{border-color:var(--mint)}.tile img,.waiting{display:block;width:100%;height:auto;aspect-ratio:1.36;object-fit:contain;background:#161c19}.tall .tile img,.tall .waiting{aspect-ratio:.84}
+.tile.ref img{object-fit:cover}.tile.ref{border-color:#81947a}.tile strong{font-size:14px;line-height:1.25}.tile span{padding:11px 12px 10px;display:grid;gap:5px}.tile small{font-size:12px;font-variant-numeric:tabular-nums}.tile .waiting{display:grid;place-items:center;color:var(--muted)}
+footer{padding:18px 0 10px;display:grid;gap:8px}details{font-size:13px;color:var(--muted)}summary{cursor:pointer;color:var(--mint)}li{margin:7px 0}dialog{width:min(96vw,1520px);padding:18px;background:#171e1a;border:1px solid #57625c;border-radius:13px;max-height:96dvh}dialog::backdrop{background:#050806e0}dialog h2{font-size:20px}dialog .row{margin-bottom:12px}#close{background:#323d36}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}.single{grid-template-columns:1fr}.pair section{min-width:0}.legend{display:flex;justify-content:space-between;gap:7px;padding-bottom:6px;font-size:13px;color:var(--mint)}.cut{position:relative;height:min(60vh,34vw);overflow:hidden;background:#0c100e;--split:50%}.tall .cut{height:min(69vh,56vw)}.cut img{height:100%;width:100%;object-fit:contain;position:absolute;inset:0}.cut .before{clip-path:inset(0 calc(100% - var(--split)) 0 0);background:#0c100e}.cut .line{position:absolute;left:var(--split);width:2px;top:0;bottom:0;background:white;box-shadow:0 0 5px #000}.line::after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);background:white;color:#111;padding:2px 7px;border-radius:18px;font-weight:bold}.cut input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;touch-action:pan-y}.cut:focus-within{outline:2px solid var(--mint)}#detail{padding-top:12px}.full{display:block;max-width:100%;max-height:72dvh;margin:auto}.note{color:#e8c48e}
+@media(max-width:1120px){#grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:720px){body{padding:14px 10px}#grid{grid-template-columns:1fr 1fr;gap:8px}.tile span{padding:8px}.tile strong{font-size:13px}.tile small{font-size:11px}.pair{grid-template-columns:1fr}.cut{height:min(33vh,62vw)}.tall .cut{height:33vh}dialog{padding:10px}dialog h2{font-size:16px}.legend{font-size:11px}.intro{font-size:12px}nav button{padding:7px 10px}.bar{margin:12px 0}.seg button{font-size:13px;padding:5px 12px}header{padding-bottom:10px}}
+
+select{background:#25332d;color:#eef2ec;border:1px solid #4b5c54;border-radius:6px;padding:7px;font:inherit;font-size:13px;max-width:52vw}
+.cut .source{position:absolute;inset:0;overflow:hidden}
+.lookout .source img{object-fit:cover;transform:translateY(10%) scale(1.28)}
+.lookout .cut{max-width:min(100%,65vh);margin:auto}
+.lookout .tile.ref img{object-position:50% 17%}
+@media(max-width:720px){nav{flex-wrap:wrap;gap:0}nav button{padding:6px 9px;font-size:13px}.info{gap:5px}.info button{padding:7px;font-size:13px}#viewer .row{gap:5px}.legend{min-height:21px}.lookout .cut{max-width:35vh}}
+#choice{margin:0 0 14px}#choice a,.tile.pick strong{color:var(--mint)}.tile.pick{border-color:var(--mint)}
+</style>
+<header><b class="brand">IRONFLARE &nbsp; / &nbsp; PROP STUDY</b><nav id="subjects" aria-label="Subject"></nav></header>
+<main><div class="bar"><div><h1 id="title"></h1><p id="meta"></p></div><div class="seg" id="views" aria-label="Camera"><button data-view="front">Front</button><button data-view="rear">Rear</button><button data-view="detail" id="crown" hidden>Branches</button><button data-view="macro" id="macro" hidden>Close-up</button></div></div>
+<p id="choice"></p>
+<div id="grid"></div>
+<footer><p id="hint"></p><p>Choose a render, then select any other model to compare alongside the source photo. The rear view keeps the original photo for context.</p>
+<details><summary>How the models were made</summary>
+<p>Each rebuild follows a different toolset or modeling guide, adapted for local Blender scripting. Each build uses custom modeling scripts. The game mesh is a baseline. The hidden sides and backs are inferred from the references. This tests these particular builds, not automatic conversions or a ranking of the tools. Front and rear use shared cameras, light and ground. Cherry close-ups use the same 6.8× magnification, framed on a different flower cluster for each mesh. Counts include all evaluated mesh triangles. Texture sizes and cutout overdraw can vary.</p><ul id="methods"></ul></details></footer></main>
+<dialog id="viewer"><div class="row"><h2 id="caption"></h2><div class="info"><select id="other" aria-label="Compare against"></select><button id="flip"></button><button id="close">Close &nbsp;×</button></div></div><div id="compare"></div><p id="detail"></p></dialog>
+<script>
+const data=/*TRIALS*/{};
+const methods={
+custom:['In-game mesh · Low','Existing Low meshes captured from the game and rendered in Blender with their textures.'],
+dfkit:['Ironflare · new build','Fresh geometry made with dfkit, Ironflare’s own Blender toolkit.'],
+mif:['MifBlender + Rebuild','MifBlender built the mesh. Rebuild refers to the separate image-to-3d-rebuild guide for working from reference images.','mifsopo1/MifBlender','undeadpickle/image-to-3d-rebuild'],
+ibl:['Image2Blender','Staged blockout, structure, shape and material passes with scripted Blender previews.','tyohnn/image2blender'],
+model:['Claude Modeling Skills','Reference measurements and scripted construction using the modeling guides.','colinurbs/claude-modeling-skills'],
+studio:['Blender Studio','Local Blender Studio operations executed in background Blender.','just-rice/blender-studio'],
+asset:['Blender Asset Studio','Asset Studio’s staged modeling and review workflow adapted for Blender scripts.','new-experement/blender-asset-studio'],
+games:['Blender Game Skills','Game asset workflow with geometry checks and front and rear review.','majidmanzarpour/blender-game-skills'],
+sculpt:['Image to Sculpt','Inflated hand-traced masks with estimated depth and decimation. For the Opus shrub and cherry tree, the sculpted wood carries separately authored foliage. Other subjects use solid hulls.','gokayfem/image-to-sculpt']};
+const $=s=>document.getElementById(s),num=n=>n.toLocaleString('en-US');
+let key='cherry',side='front',active='',baseline='custom';
+const pic=(url,label,cls='')=>'<img decoding="async" class="'+cls+'" src="'+(url.full||url)+'" alt="'+label+'">';
+const observer='IntersectionObserver' in window ? new IntersectionObserver(entries=>{
+ for(const {isIntersecting,target} of entries)if(isIntersecting&&target.isConnected){
+  target.src=target.dataset.src;observer.unobserve(target);
+ }
+},{rootMargin:'100px 0px'}):null;
+function tile(url,label){
+ if(!url.preview)return pic(url,label);
+ if(!observer)return pic(url.preview,label);
+ return '<img decoding="async" data-src="'+url.preview+'" alt="'+label+'">';
+}
+$('methods').innerHTML=Object.values(methods).map(([name,desc,...repos])=>'<li><b>'+name+'</b> · '+desc+' '+repos.map(r=>'<a target="_blank" rel="noreferrer" href="https://github.com/'+r+'">'+r+'</a>').join(' · ')+'</li>').join('');
+$('subjects').innerHTML=Object.entries(data).map(([k,v])=>'<button data-key="'+k+'">'+v.name+'</button>').join('');
+function closeView(view){return view==='detail'||view==='macro'}
+function source(s){return s.park&&!closeView(side)?s.park:s.ref}
+function tabRoute(){return side==='front'?key:key+'//'+side}
+function nextView(){
+ if(side==='front')return 'rear';
+ if(key==='cherry'&&side==='rear')return 'detail';
+ if(key==='cherry'&&side==='detail')return 'macro';
+ return 'front';
+}
+function show(){
+ $('crown').hidden=$('macro').hidden=key!=='cherry';
+ if(key!=='cherry'&&closeView(side))side='front';
+ const s=data[key],tall=['tower','pine','flowers'].includes(key)||(key==='cherry'&&!closeView(side));
+ document.body.classList.toggle('tall',tall);document.body.classList.toggle('lookout',key==='tower');
+ const pick=s.pick&&s.results[s.pick]?s.pick:null;
+ $('choice').innerHTML=pick?'<a href="#'+[key,pick,'custom',side].join('/')+'">Studio pick · '+methods[pick][0]+'</a> — '+s.note:'Needs a new build · '+s.note;
+ $('title').textContent=s.name+' · #'+s.prop;
+ $('meta').textContent='Low budget · '+num(s.cap)+' triangles per model · '+(side==='macro'?'6.8× blossom close-up':'Blender studio renders');
+ $('hint').textContent=key==='opus'?'Opus · 0:06.08 on the left shoulder of the downhill road. The coastal shrub uses the islands/bush budget. The surrounding trees and dry grass are outside the model.':key==='cherry'?'Suburb · japan/cherry. Close-up uses 6.8× magnification on a flower cluster from each tree and the original blossom reference.':key==='grass'?'The current Low mesh is forest/fern, the existing #106 ground cover. The rebuilds target the woodland grass in the photo.':key==='pine'?'The photo shows a forest stand. Each render isolates a single tree.':key==='flowers'?'Each render shows one wildflower clump from the meadow study.':'';
+ document.querySelectorAll('button[data-key]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===key));
+ document.querySelectorAll('button[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===side));
+ observer?.disconnect();
+ $('grid').innerHTML='<button class="tile ref" data-id="ref">'+tile(source(s),s.name+' reference')+'<span><strong>Reference</strong><small>View reference ↗</small></span></button>'+Object.entries(methods).map(([id,[name]])=>{
+ const r=s.results[id];return '<button class="tile" data-id="'+id+'" '+(r?'':'disabled')+'>'+(r?tile(r[side],name+' · '+s.name+' '+side):'<div class="waiting">In progress</div>')+'<span><strong>'+name+(id==='custom'&&key==='grass'?' · fern':'')+'</strong><small>'+(r?num(r.tris)+' triangles · Compare ↗':'Awaiting both views')+'</small></span></button>'}).join('');
+ if(pick)$('grid').querySelector('[data-id="'+pick+'"]').classList.add('pick');
+ $('grid').querySelectorAll('img[data-src]').forEach(img=>observer.observe(img));
+}
+function inspect(id){
+ active=id;
+ const s=data[key],ref=id==='ref',r=s.results[id],name=ref?'Reference':methods[id][0];
+ $('caption').textContent=s.name+' / '+name;
+ $('flip').hidden=ref;$('flip').textContent=({front:'Show front',rear:'Show rear',detail:'Show branches',macro:'Show close-up'})[nextView()];
+ const other=$('other');
+ other.hidden=ref;
+ const opts=Object.keys(s.results).filter(m=>m!==id);
+ const matched=opts.includes(baseline)?baseline:opts.includes('custom')?'custom':opts[0];
+ other.innerHTML=opts.map(m=>'<option value="'+m+'">vs '+methods[m][0]+'</option>').join('');
+ other.value=matched;
+ const cut=(label,left,photo=false)=>'<section><div class="legend"><span>'+label+'</span><span>'+name+'</span></div><div class="cut">'+pic(r[side],name)+(photo?'<div class="source before">'+pic(left,label)+'</div>':pic(left,label,'before'))+'<i class="line"></i><input type="range" min="0" max="100" value="50" aria-label="'+label+' versus '+name+'"></div></section>';
+ $('compare').innerHTML=ref?pic(source(s),s.name,'full'):'<div class="pair">'+cut(methods[matched][0],s.results[matched][side])+cut(key==='opus'?'Opus · 0:06.08':'Source photo',source(s),true)+'</div>';
+ $('detail').textContent=ref?'Original reference · for visual comparison only':num(r.tris)+' / '+num(s.cap)+' triangles · '+side+' view. '+methods[id][1]+ ' Drag either divider to compare.';
+ if(!$('viewer').open)$('viewer').showModal();
+ remember(ref?key+'/ref//'+side:[key,id,matched,side].join('/'));
+}
+$('compare').oninput=e=>e.target.parentElement.style.setProperty('--split',e.target.value+'%');
+$('other').onchange=e=>{baseline=e.target.value;inspect(active)};
+function remember(route){if(location.hash!=='#'+route)history.replaceState(null,'','#'+route)}
+$('close').onclick=()=>$('viewer').close();
+$('viewer').onclose=()=>{if(!$('viewer').open){$('compare').replaceChildren();remember(tabRoute())}};
+$('flip').onclick=()=>{side=nextView();show();inspect(active)};
+$('grid').onclick=e=>{const b=e.target.closest('button');if(b)inspect(b.dataset.id)};
+$('views').onclick=e=>{if(e.target.dataset.view){side=e.target.dataset.view;remember(tabRoute());show()}};
+$('subjects').onclick=e=>{if(e.target.dataset.key)location.hash=e.target.dataset.key};
+function route(){
+ const [subject,selected,against,angle]=location.hash.slice(1).split('/');
+ key=Object.hasOwn(data,subject)?subject:'cherry';
+ const available=data[key].results;
+ if(Object.hasOwn(available,against))baseline=against;
+ const requested=selected?angle:against;
+ side=requested==='rear'||(key==='cherry'&&closeView(requested))?requested:'front';
+ $('viewer').close();show();
+ if(selected==='ref'||Object.hasOwn(available,selected))inspect(selected);
+}
+window.onhashchange=route;route();
+</script></html>

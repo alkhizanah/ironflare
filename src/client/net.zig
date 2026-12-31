@@ -1245,6 +1245,11 @@ fn writeEvents(in: *net.Input) bool {
     return pending;
 }
 
+pub fn groundSalvo(target: shared.guided.Target, pos: Vec3, vel: Vec3) void {
+    const ship = target == .ship;
+    queue(.{ .kind = .salvo, .what = @backingInt(if (ship) shared.guided.Kind.surface else shared.guided.Kind.air), .id = if (ship) target.ship else target.jet, .pos = pos, .vel = vel, .radius = shared.carguns.ground_event });
+}
+
 pub fn airSalvo(id: u16, pos: Vec3, vel: Vec3, ordinal: u8) void {
     if (ordinal >= shared.carguns.air_count) return;
     queue(.{ .kind = .salvo, .what = @backingInt(shared.guided.Kind.air), .id = id, .pos = pos, .vel = vel, .radius = @floatFromInt(ordinal + 1) });
@@ -1385,6 +1390,7 @@ fn applyRide(g: *Game, d: net.Ride, first: ?net.Ride, last: ?net.Ride, k: f32, d
             v.steer = d.steer;
             v.occupied = d.flags & net.RideFlag.occupied != 0;
             v.boosting = d.flags & net.RideFlag.boosting != 0;
+            if (battle.active()) v.rush.tier = if (v.boosting and d.drives()) @fromBackingInt(1 + ((d.flags & net.RideFlag.seat_bits) >> 5)) else .off;
             v.grounded = d.flags & net.RideFlag.grounded != 0;
             driving.honking[d.index] = d.flags & net.RideFlag.horn != 0;
             v.vy = if (v.grounded) 0 else v.vy + (rate - v.vy) * 0.4;
@@ -1536,6 +1542,10 @@ fn ownRide(g: *Game) net.Ride {
         if (driving.drives(i) and driving.honking[i]) d.flags |= net.RideFlag.horn;
 
         d.sitIn(driving.place);
+        // Drivers have no passenger index. Use its two bits for the four
+        // active tiers while keeping the boosting flag and packet size.
+        const tier = g.vehicles[i].rush.tier;
+        if (battle.active() and driving.place == 0 and tier != .off) d.flags |= (@backingInt(tier) - 1) << 5;
     } else if (air.seat) |i| {
         d = airRide(i);
         d.flags |= net.RideFlag.occupied;

@@ -308,6 +308,34 @@ pub fn receive(g: *game.Game, e: net.Event) void {
         return;
     }
     if (e.what > @backingInt(shared.guided.Kind.torpedo)) return;
+    if (e.radius == shared.carguns.ground_event) {
+        const source = seatOf(rides[e.slot]);
+        if (source != .vehicle) return;
+        const at: shared.guided.Target = if (e.what == @backingInt(shared.guided.Kind.surface) and e.id < ships.count)
+            .{ .ship = @intCast(e.id) }
+        else if (e.what == @backingInt(shared.guided.Kind.air) and e.id < air.crafts.len)
+            .{ .jet = @intCast(e.id) }
+        else
+            return;
+        var slots: [shared.carguns.ground_count]usize = undefined;
+        var free: usize = 0;
+        for (arms.shots.len / 2..arms.shots.len) |i| {
+            if (arms.shots[i].m.active) continue;
+            slots[free] = i;
+            free += 1;
+            if (free == slots.len) break;
+        }
+        if (free != slots.len) return;
+        for (shared.carguns.groundBurst(e.pos, e.vel, e.slot, at), slots, 0..) |m, i, n| {
+            arms.shots[i] = .{ .m = m, .from = source, .air_salvo = true };
+            @import("smoketrail.zig").cut(i);
+            if (source.vehicle < arms.truck_base)
+                @import("carguns.zig").releaseSalvo(g, source.vehicle, i, n, true)
+            else
+                samtruck.releaseSalvo(source.vehicle - arms.truck_base, i, n);
+        }
+        return;
+    }
     const volley = e.what == @backingInt(shared.guided.Kind.air) and e.radius >= 1 and e.radius <= shared.carguns.air_count;
     if (volley and e.id >= air.crafts.len) return;
     const target: shared.guided.Target = if (e.id < arms.target_count) arms.targetAt(e.id) else .none;

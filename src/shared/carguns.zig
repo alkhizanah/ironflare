@@ -23,6 +23,26 @@ pub const gun_spread: f32 = 0.011;
 pub const gap: f32 = 2;
 pub const make: guided.Make = .{ .top = 185, .push = 190, .turn = 1.5, .fuel = 5, .view = 1.3, .reach = 2.5 };
 
+// A single ground lock is one charge and one wire event. Fan the two
+// sides apart immediately, then let each seeker converge independently.
+pub const ground_count = 4;
+pub const ground_event: f32 = ground_count;
+
+pub fn groundBurst(origin: Vec3, velocity: Vec3, owner: u8, target: guided.Target) [ground_count]guided.Missile {
+    const axis = velocity.normalize();
+    const side = if (@abs(axis.y) < 0.99) math.up.cross(axis).normalize() else vec(1, 0, 0);
+    const up = axis.cross(side);
+    var shots: [ground_count]guided.Missile = undefined;
+    for (&shots, 0..) |*shot, i| {
+        const sign: f32 = if (i % 2 == 0) -1 else 1;
+        const outer = i >= 2;
+        const pos = origin.add(side.scale(sign * (if (outer) @as(f32, 0.69) else 0.48))).add(up.scale(if (outer) 0.21 else 0));
+        const dir = axis.add(side.scale(sign * (if (outer) @as(f32, 0.25) else 0.083))).add(up.scale(if (outer) 0.14 else 0.035));
+        shot.* = guided.launchMade(.air, air_make, pos, dir.normalize().scale(55), owner, target);
+    }
+    return shots;
+}
+
 pub const air_count: u8 = 3;
 pub const air_gap: f32 = 0.16;
 pub const air_lock: f32 = 0.45;
@@ -139,6 +159,7 @@ pub fn kindOf(index: usize) Kind {
 
 pub const Rack = struct {
     rounds: u8 = 2,
+    salvo: bool = false,
     right_barrel: bool = false,
     shell_wait: f32 = 0,
     reload: f32 = 0,
@@ -185,6 +206,7 @@ pub fn shellDelay(wait: f32, dt: f32) f32 {
 
 pub fn clock(r: *Rack, k: Kind, dt: f32) void {
     r.wait = @max(0, r.wait - dt);
+    if (r.ready()) r.salvo = false;
     r.gun_wait = @max(0, r.gun_wait - dt);
     r.punch = @max(0, r.punch - dt * 5);
     r.heat = @max(0, r.heat - heat_loss * dt);
@@ -207,6 +229,7 @@ pub fn clock(r: *Rack, k: Kind, dt: f32) void {
 
     r.reload = 0;
     r.rounds += 1;
+    if (r.ready()) r.salvo = false;
 }
 
 pub fn aim(r: *Rack, dir: Vec3) void {

@@ -30,19 +30,19 @@ const city_vs =
     \\    float top = smoothstep(0.0, 200.0, position.y);
     \\    bool cliffs = paint.a > 0.99;
     \\    bool light = !cliffs && paint.a > 0.80;
-    \\    float fog = (0.018 + 0.96 * smoothstep(18.0, 664.0, d)) * (1.0 - 0.22 * top);
+    \\    float fog = (0.008 + 0.91 * smoothstep(36.0, 720.0, d)) * (1.0 - 0.22 * top);
     \\    vec3 air = mix(dusk.rgb, vec3(0.54,0.346,0.345), west * (0.54 - 0.27 * top) * dusk.w);
     \\#ifndef GL_ES
     \\    // Street-level mist carries the coloured sky between successive blocks.
     \\    float veil = smoothstep(14.0, 240.0, d) * (1.0 - smoothstep(8.0, 118.0, position.y));
-    \\    air += mix(vec3(0.014,0.126,0.19),vec3(0.36,0.062,0.074),west) * veil;
-    \\    fog += (1.0 - fog) * 0.50 * veil;
+    \\    air += mix(vec3(0.085,0.048,0.18),vec3(0.47,0.095,0.045),west) * veil;
+    \\    fog += (1.0 - fog) * 0.39 * veil;
     \\#endif
     \\    float glass = light || cliffs ? 0.0 : paint.a;
     \\    float base = smoothstep(1.0, 42.0, position.y);
     \\    vec3 c = paint.rgb * (1.0 + glass * (0.41 * top - 0.47 * (1.0 - base)));
     \\    c += glass * (0.034 * top + 0.012 * base) * vec3(0.58,0.80,1.0);
-    \\    if (!light) c *= mix(vec3(0.28,0.32,0.43), vec3(0.43,0.51,0.61), dusk.w);
+    \\    if (!light) c *= mix(vec3(0.28,0.32,0.43), vec3(0.32,0.36,0.46), dusk.w);
     \\#ifndef GL_ES
     \\    // Approximate the reflected horizon using the pane orientation and viewing angle.
     \\    vec2 ray = delta.xz / d;
@@ -51,14 +51,14 @@ const city_vs =
     \\    vec2 mirror = reflect(ray, n);
     \\    float rim = 1.0 - min(abs(dot(n,ray)),1.0);
     \\    float sunset = smoothstep(0.58, 1.0, dot(mirror, vec2(-0.80,0.60))) * dusk.w;
-    \\    vec3 reflected = mix(vec3(0.064,0.158,0.258), vec3(0.38,0.176,0.121), sunset);
+    \\    vec3 reflected = mix(vec3(0.05,0.106,0.194), vec3(0.38,0.176,0.121), sunset);
     \\    c += glass * reflected * (0.13 + 0.32 * base + 0.54 * rim * rim);
     \\#endif
-    \\    face = mix(c, air, fog * (light ? 0.85 : 1.0));
+    \\    face = mix(light ? c * 1.56 : c, air, fog * (light ? 0.73 : 1.0));
     \\    if (cliffs) face = mix(c + west * dusk.w * vec3(0.043,0.016,0.035), air, 0.93 - 0.56 * top);
     \\    // Tag the ground projection in the unused first gain component.
     \\    bool spill = abs(paint.a * 255.0 - 220.0) < 0.5;
-    \\    gain = spill ? vec2(-1.0, 1.0 - fog) : vec2(glass, (1.0 - fog) * glass);
+    \\    gain = spill ? vec2(-1.0, 1.0 - fog) : vec2(glass, (1.0 - 0.83 * fog) * glass);
     \\    uv = chart;
     \\    vec4 p = mvp * vec4(position, 1.0);
     \\    if (p.w > 440.0) p.z = p.w * (1.0 - 0.00016365 / (1.0 + (p.w - 440.0) * 0.0068));
@@ -89,7 +89,7 @@ const city_fs =
     \\    vec2 sampleUV = uv.x > 0.75 ? uv : (texel + (smoothstep(0.10, 0.90, blend) - blend) * (1.0 - sharpen)) / 512.0;
     \\    vec4 room = textureGrad(facade, sampleUV, dFdx(uv), dFdy(uv));
     \\#endif
-    \\    vec3 c = face * (1.0 + (room.a - 0.53) * 2.13 * gain.y) + room.rgb * (2.48 * gain.y);
+    \\    vec3 c = face * (1.0 + (room.a - 0.53) * 2.13 * gain.y) + room.rgb * (3.06 * gain.y);
     \\    // The last quarter of the atlas holds the rotated shop rows.
     \\    // A bay spans 5/64 of this page on both desktop and phone.
     \\    vec2 bay = (uv.yx - vec2(0.0, 0.75)) * 12.8;
@@ -337,7 +337,7 @@ fn texture(bytes: []const u8, w: c_int, h: c_int) gl.Id {
 const office_size = if (gl.mobile) 256 else 512;
 const room_step: f32 = 16.0 / f(office_size);
 
-const shop_lamps = [_]Tint{ .{ 255, 79, 58 }, .{ 45, 215, 234 }, .{ 250, 69, 147 } };
+const shop_lamps = [_]Tint{ .{ 255, 70, 32 }, .{ 20, 175, 255 }, .{ 254, 34, 147 } };
 // Rotate storefronts into a dedicated strip. Towers can wrap vertically
 // without ever picking up a shopfront or poster on an office floor.
 const shop_size = office_size * 5 / 64;
@@ -398,9 +398,20 @@ fn shopAtlas(pixels: [][4]u8) void {
                     1 => @abs(radius - 21) < 6 or @abs(y - 0.62 * x) < 0.61,
                     else => @abs(@abs(x) + @abs(0.67 * y) - 5.4) < 0.74 or radius < 6,
                 };
-                const wave = @abs(y + 8 + x * 0.52) < 0.75 or @abs(y + 11 + x * 0.52) < 0.49;
+                // A luminous wordmark below each pictogram, baked into the
+                // same poster tile as the edge tube and reflected glow.
+                const word = [_][3][5]u8{
+                    .{ .{ 7, 4, 7, 1, 7 }, .{ 5, 5, 5, 5, 7 }, .{ 5, 7, 7, 7, 5 } }, // SUN
+                    .{ .{ 7, 2, 2, 2, 7 }, .{ 7, 5, 5, 5, 7 }, .{ 5, 7, 7, 7, 5 } }, // ION
+                    .{ .{ 7, 5, 5, 5, 7 }, .{ 5, 5, 2, 5, 5 }, .{ 7, 2, 2, 2, 7 } }, // OXI
+                };
+                const col: usize = @intFromFloat(@max(0, x + 5.5));
+                const row: usize = @intFromFloat(@max(0, @floor(-y - 7)));
+                const letter = y <= -7 and row < 5 and x >= -5.5 and col < 11 and
+                    col % 4 < 3 and word[id][col / 4][row] & (@as(u8, 4) >> @intCast(col % 4)) != 0;
+                const wave = @abs(y + 14.5) < 0.55 or @abs(@abs(x) - 6.45) < 0.34 or @abs(y - 9.55) < 0.44;
                 const rim = @abs(x) > 7.2 or y < -17.6 or y > 11.6;
-                const c = if (rim) shadow else if (disk) blend(pearl, amber, 0.11 + 0.29 * f(v) / shop_size) else if (wave) shade(neon, 0.83) else shade(neon, 0.04 + 0.47 / (1.0 + radius * 0.023));
+                const c = if (rim) shadow else if (letter) pearl else if (disk) blend(pearl, amber, 0.11 + 0.29 * f(v) / shop_size) else if (wave) shade(neon, 0.83) else shade(neon, 0.056 + 0.46 / (1.0 + radius * 0.038));
                 pixels[((shop_count * shop_size) + v) * office_size + start + u] = .{ c[0], c[1], c[2], 108 };
             }
         }
@@ -419,22 +430,25 @@ fn offices() !gl.Id {
         const v = y % 16;
         const floor = y / 16;
         const col = x / 16;
-        const group = hash(117 + floor * 67 + col / 3);
+        // Mix individual apartments with long office floors. Keep the
+        // light temperature coherent across each occupied suite.
+        const suite = if (floor % 5 < 2) col else col / 3;
+        const group = hash(117 + floor * 67 + suite);
         const room = hash(329 + floor * 137 + col);
         const gleam = hash(col * 151 + 28) % 41;
         const lintel = u == 0 or v < 4;
         const mullion = u == 8 and group % 4 != 1;
         const panel: u8 = if (v == 0 or u == 0) 46 else if (v == 3) 176 else if (lintel) 87 else if (mullion) 62 else @intCast(74 + gleam + room % 49 + v * 2 + (if (u == 1) @as(usize, 35) else 0));
-        const lamp: Tint = if (group % 10 < 3) .{ 255, 163, 78 } else if (group % 10 < 7) .{ 52, 195, 247 } else .{ 173, 207, 232 };
+        const lamp: Tint = if (group % 10 < 4) .{ 255, 154, 68 } else if (group % 10 < 6) .{ 78, 162, 255 } else .{ 198, 216, 237 };
         const closed = floor % 11 == 6 or floor % 17 == 2;
         const busy = hash(floor + 347 + 29 * (col / 8)) % 7 < 2;
-        const occupied = !closed and ((busy and group % 7 < 5 and room % 8 != 0) or (group % 17 < 3 and room % 7 != 0) or room % 39 == 0);
+        const occupied = !closed and ((busy and group % 7 < 4 and room % 8 != 0) or (group % 17 < 2 and room % 7 != 0) or room % 39 == 0);
         const blind = v >= 15 - room % 8 and room % 3 == 0;
         const desk = v < 7 and u >= 2 + room % 5 and u <= 8 + room % 6;
         const shade_value: f32 = if (mullion or desk) 0.14 else if (blind) (if (v % 2 == 0) 0.64 else 0.34) else if (v == 14 and u >= 3 and u <= 13) 1.42 else if (v == 15 or v == 4 or u == 1) 0.36 else 0.56 + 0.028 * f(v);
         const jamb = if (u == 1 or u == 15) @as(f32, 0.33) else 1.0;
         const strip = if (v == 13 and u > 2 and u < 13 and group % 3 == 1) @as(f32, 0.48) else 0;
-        const radiant = if (lintel or !occupied) 0 else (0.25 + f(group % 71) * 0.012) * (shade_value * jamb + strip);
+        const radiant = if (lintel or !occupied) 0 else (0.21 + f(room % 61) * 0.017) * (shade_value * jamb + strip);
         const rgb = if (lintel or occupied or mullion) shade(lamp, radiant) else shade(.{ 9, 15, 24 }, (0.16 + f(room % 12) * 0.035) * (f(v) / 16));
         px.* = .{ rgb[0], rgb[1], rgb[2], panel };
     }
@@ -498,7 +512,8 @@ const Builder = struct {
         const u = (1 + @mod(@floor(p[0].x * 1.3 + p[0].z * 0.6), columns + 1 - bays)) * room_step;
         const v = @floor(p[0].x * 0.3 + p[0].y * 0.25) * room_step;
         const du = bays * room_step;
-        const dv = @max(1, @round((p[3].y - p[0].y) / 3.05)) * room_step;
+        const floor_height: f32 = if (kind == 167) 3.55 else if (kind < 120) 2.85 else 3.15;
+        const dv = @max(1, @round((p[3].y - p[0].y) / floor_height)) * room_step;
         const axis = p[1].sub(p[0]).normalize();
         const normal = if (gl.mobile) [0]u8{} else [2]u8{ byte(128 + 127 * axis.z), byte(128 - 127 * axis.x) };
         for (p, 0..) |pt, i| {
@@ -680,7 +695,7 @@ fn cityBlock(b: *Builder, site: Site, width: f32, depth: f32, height: f32, index
         const face = if (kind == 0) shade(source, 0.46) else blend(glass, source, 0.12);
         const low = shade(face, facing * (0.48 + 0.44 * floor));
         const high = shade(face, facing * (1.33 + 0.28 * floor));
-        const light = shade(source, 0.55 + 0.38 * roll(seed + 31));
+        const light = blend(source, lamps[hash(seed + 31) % lamps.len], 0.68);
         if (kind == luminous) {
             b.panel(pts, light, luminous);
         } else if (kind == 0 and pts[1].distance(pts[0]) > 8 and @abs(pts[3].y - pts[0].y) >= 10) {
@@ -1018,7 +1033,7 @@ fn arcade(b: *Builder, lot: [6]f32, seed: usize) void {
     b.display(.{ s.at(-w, 3.0, -0.09), s.at(w, 3.0, -0.09), s.at(w, canopy, -0.09), s.at(-w, canopy, -0.09) }, id, false, @min(shop_count, @round(w * 0.5)));
     b.quad(.{ left, right, s.at(w, canopy, 0), s.at(-w, canopy, 0) }, shadow, underside, 0, 1);
     b.rail(left, right, 0.68, blend(marine, neon, 0.24), 0);
-    b.rail(s.at(-w, canopy + 0.68, edge), s.at(w, canopy + 0.68, edge), 0.16, .{ 143, 162, 182 }, 0);
+    b.rail(s.at(-w, canopy + 0.68, edge), s.at(w, canopy + 0.68, edge), 0.14, shade(neon, 0.81), luminous);
     const entrance = (roll(seed + 6) - 0.5) * w;
     const span = w * (0.105 + 0.245 * roll(seed + 981));
     b.rail(s.at(entrance - span, canopy + 0.09, edge - 0.04), s.at(entrance + span, canopy + 0.09, edge - 0.04), 0.19, neon, luminous);
@@ -1046,7 +1061,7 @@ fn arcade(b: *Builder, lot: [6]f32, seed: usize) void {
     if (seed % 3 == 0) return;
     const fin = if (seed % 2 == 0) w - 1.7 else -w + 1.7;
     const lower = canopy + 0.86;
-    const rise = @min(h - lower - 0.47, 7.3);
+    const rise = @min(h - lower - 0.47, 9.4);
     // Both approaches see the illuminated face. Keep the 2:1 artwork
     // undistorted even when a low parapet shortens the sign.
     const tip = -0.04 - 0.5 * (rise - 0.16);

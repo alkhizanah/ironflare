@@ -47,6 +47,13 @@ fn airborne(e: *const Ent) bool {
     return e.used and e.alive and e.spawned and e.ride.kind == Ride.fighter and e.ride.drives() and e.ride.valid() and e.ride.flags & (net.RideFlag.grounded | net.RideFlag.wrecked) == 0;
 }
 
+fn lockable(e: *const Ent, ships: bool) ?guided.Target {
+    if (airborne(e)) return .{ .jet = e.ride.index };
+    if (ships and e.used and e.alive and e.spawned and e.ride.kind == Ride.ship and e.ride.drives() and e.ride.valid() and e.ride.flags & net.RideFlag.wrecked == 0)
+        return .{ .ship = e.ride.index };
+    return null;
+}
+
 fn center(d: net.Ride) Vec3 {
     const height: f32 = switch (d.kind) {
         Ride.ship => shared.ship.specs[d.index % 2].top_side * 0.6,
@@ -161,11 +168,13 @@ pub const Control = struct {
         var least: f32 = std.math.inf(f32);
         const rewind = e.view != 0 and r.time() -| e.view <= 350;
         for (&r.ents, 0..) |*t, j| {
-            if (!airborne(t) or !shared.team.hostile(r.mode, @intCast(i), @intCast(j))) continue;
+            const candidate = lockable(t, d.kind == Ride.ground or d.kind == Ride.truck) orelse continue;
+            if (!shared.team.hostile(r.mode, @intCast(i), @intCast(j))) continue;
             const at = center(t.ride);
             const prior = if (rewind) r.rewind(j, e.view).add(at.sub(t.ride.pos)) else at;
             const angle = errorAngle(nose, from, look, prior) orelse errorAngle(nose, from, look, at) orelse continue;
-            const same = c.lock.target == .jet and c.lock.target.jet == t.ride.index;
+            if (candidate == .ship and @min(from.distance(at), from.distance(prior)) > guns.reach) continue;
+            const same = guided.same(c.lock.target, candidate);
             const score = if (same) angle - 0.025 else angle;
             if (score >= least) continue;
             least = score;
@@ -176,7 +185,7 @@ pub const Control = struct {
             if (t.token != c.lock_token) c.lock = .{};
             c.lock_token = t.token;
             if (!clear(from, center(t.ride))) break :blk null;
-            break :blk .{ .jet = t.ride.index };
+            break :blk lockable(t, true);
         } else null;
         guided.lockStep(&c.lock, seen, if (nose) 0.7 else guns.air_lock, dt);
     }
@@ -233,8 +242,8 @@ pub const Pool = struct {
         const m = &f.missile;
         const shooter = &r.ents[m.owner];
         const t = &r.ents[f.victim];
-        if (!shooter.used or shooter.token != f.shooter_token or !airborne(t) or
-            t.token != f.victim_token or t.deaths != f.deaths or t.ride.index != m.target.jet) return false;
+        if (!shooter.used or shooter.token != f.shooter_token or t.token != f.victim_token or t.deaths != f.deaths or
+            !guided.same(lockable(t, true) orelse return false, m.target)) return false;
         const at = center(t.ride);
         const moving = velocity(t.ride);
         if (t.control.decoy.divert(m, at, moving)) return false;
@@ -242,14 +251,19 @@ pub const Pool = struct {
         guided.step(m, at, moving, dt);
         if (!m.active or !clear(before, m.pos)) return false;
         if (!guided.struck(m.*, at, moving, 3, dt)) return true;
-        r.damage(f.victim, f.damage * 100 / shared.hangar.hull_hp[t.ride.model], m.owner, false);
+        const hp = if (m.target == .ship) shared.ship.specs[t.ride.index % 2].hp else shared.hangar.hull_hp[t.ride.model];
+        r.damage(f.victim, f.damage * 100 / hp, m.owner, false);
         return false;
     }
 };
 
 pub fn relay(r: *Room, i: usize, ev: net.Event) void {
     if (!accept(r, i, ev)) return;
-    const vel = if (ev.radius != 0) r.salvos.shots[r.salvos.count - 1].missile.vel else ev.vel;
+    const vel = if (ev.radius == 0) ev.vel else blk: {
+        const last = r.salvos.shots[r.salvos.count - 1];
+        if (ev.radius == guns.ground_event) break :blk center(r.ents[last.victim].ride).sub(ev.pos).normalize().scale(55);
+        break :blk last.missile.vel;
+    };
     r.pushEvent(.{ .slot = @intCast(i), .kind = .salvo, .what = ev.what, .id = ev.id, .pos = ev.pos, .vel = vel, .radius = ev.radius });
 }
 
@@ -286,14 +300,23 @@ fn accept(r: *Room, i: usize, ev: net.Event) bool {
         if (ev.what <= @backingInt(guided.Kind.surface)) _ = ammo.spend(r.tick, k);
         return true;
     }
-    const count = if (d.kind == Ride.ground) guns.pair_count else guns.air_count;
-    if (ev.what != @backingInt(guided.Kind.air) or ev.id >= net.max_air or
-        ev.radius < 1 or ev.radius > @as(f32, @floatFromInt(count)) or ev.radius != @floor(ev.radius)) return false;
+    const burst = ev.radius == guns.ground_event;
+    const ship = ev.what == @backingInt(guided.Kind.surface);
+    if (burst) {
+        if (d.kind != Ride.ground and d.kind != Ride.truck) return false;
+        if (!ship and ev.what != @backingInt(guided.Kind.air)) return false;
+    } else {
+        const count = if (d.kind == Ride.ground) guns.pair_count else guns.air_count;
+        if (ev.what != @backingInt(guided.Kind.air) or ev.radius < 1 or ev.radius > @as(f32, @floatFromInt(count)) or ev.radius != @floor(ev.radius)) return false;
+    }
+    if (ev.id >= (if (ship) @as(usize, shared.maps.battle.most_berths) else net.max_air)) return false;
+    const wanted: guided.Target = if (ship) .{ .ship = @intCast(ev.id) } else .{ .jet = @intCast(ev.id) };
     const j = for (&r.ents, 0..) |*other, slot| {
-        if (airborne(other) and other.ride.index == ev.id) break slot;
+        if (guided.same(lockable(other, ship) orelse continue, wanted)) break slot;
     } else return false;
     const target = &r.ents[j];
-    if (!shared.team.hostile(r.mode, @intCast(i), @intCast(j)) or r.salvos.count == r.salvos.shots.len) return false;
+    const needed: usize = if (burst) guns.ground_count else 1;
+    if (!shared.team.hostile(r.mode, @intCast(i), @intCast(j)) or r.salvos.count + needed > r.salvos.shots.len) return false;
     const at = center(target.ride);
     const speed = ev.vel.length();
     const slack = @min(34, @abs(d.speed) * 0.12);
@@ -305,13 +328,28 @@ fn accept(r: *Room, i: usize, ev: net.Event) bool {
     if (ev.pos.distance(d.pos) > muzzle_reach + slack or
         speed < 53 or speed > (if (fighter) @min(310, @max(58, d.speed + 32)) else @as(f32, 57)) or ev.vel.dot(at.sub(ev.pos)) <= 0) return false;
     if (!clear(center(d), ev.pos)) return false;
-    const n: u8 = @as(u8, @intFromFloat(ev.radius)) - 1;
+    const n: u8 = if (burst) 0 else @as(u8, @intFromFloat(ev.radius)) - 1;
     const bit = @as(u8, 1) << @intCast(n);
     if (n == 0) {
         const dwell: f32 = if (fighter) 0.7 else guns.air_lock;
-        if (c.lock.target != .jet or c.lock.target.jet != ev.id or c.lock_token != target.token or c.lock.held + 2 * dt < dwell) return false;
+        if (!guided.same(c.lock.target, wanted) or c.lock_token != target.token or c.lock.held + 2 * dt < dwell) return false;
         if (d.kind == Ride.truck and sam.kindOf(d.index) == .strela and c.parked +| 2 < ticks(0.5)) return false;
         if (!clear(ev.pos, at) or !ammo.spend(r.tick, k)) return false;
+        if (burst) {
+            c.burst = .{};
+            for (guns.groundBurst(ev.pos, at.sub(ev.pos), @intCast(i), wanted)) |m| {
+                r.salvos.shots[r.salvos.count] = .{
+                    .missile = m,
+                    .victim = @intCast(j),
+                    .victim_token = target.token,
+                    .deaths = target.deaths,
+                    .shooter_token = e.token,
+                    .damage = k.damage / guns.ground_count,
+                };
+                r.salvos.count += 1;
+            }
+            return true;
+        }
         c.burst = .{ .token = target.token, .victim = @intCast(j), .jet = @intCast(ev.id), .started = r.tick };
     } else {
         const expected = c.burst.started + ticks(@as(f32, @floatFromInt(n)) * guns.air_gap);
@@ -336,6 +374,12 @@ fn accept(r: *Room, i: usize, ev: net.Event) bool {
 pub fn clientImpact(d: net.Ride, amount: f32) bool {
     if (amount > guns.shell_jet) return false;
     const k = rack(d) orelse return true;
+    if (d.kind == Ride.ground or d.kind == Ride.truck) {
+        for (1..guns.ground_count + 1) |n| {
+            const multiple = @as(f32, @floatFromInt(n)) * k.damage / guns.ground_count;
+            if (@abs(amount - multiple) <= 0.11 and amount != guns.shell_jet) return false;
+        }
+    }
     const part = k.airDamage(d);
     return @abs(amount - part) > 0.11 and @abs(amount - 2 * part) > 0.11;
 }
@@ -383,7 +427,7 @@ const Fixture = struct {
             .kind = .salvo,
             .seq = f.seq,
             .id = r.ents[1].ride.index,
-            .what = @backingInt(guided.Kind.air),
+            .what = @backingInt(if (r.ents[1].ride.kind == Ride.ship) guided.Kind.surface else guided.Kind.air),
             .pos = center(e.ride),
             .vel = .{ .z = 55 },
             .radius = @floatFromInt(order),
@@ -783,4 +827,36 @@ test "ground missile pair fires both bike rails and waits six seconds for a two-
     try std.testing.expectEqual(1, mag.used);
     try std.testing.expectEqual(guns.damage, r.salvos.shots[0].damage + r.salvos.shots[1].damage);
     try std.testing.expect(!driver.control.impact(driver.ride, r.tick, guns.paired_damage));
+}
+
+test "Battle ground locks launch four independent missiles atomically for jets and ships" {
+    for ([_]bool{ false, true }) |ship| {
+        var f = try Fixture.init(.{ .kind = Ride.ground });
+        const r = f.room;
+        defer std.testing.allocator.destroy(r);
+        const t = &r.ents[1];
+        if (ship) {
+            t.ride.kind = Ride.ship;
+            t.ride.index = 0;
+        }
+        try f.fire(guns.ground_count);
+        try std.testing.expectEqual(0, r.salvos.count);
+        f.advance(48);
+        r.salvos.count = r.salvos.shots.len - 3;
+        try f.fire(guns.ground_count);
+        try std.testing.expectEqual(0, r.salvos.ground[0].used);
+        r.salvos.count = 0;
+        try f.fire(guns.ground_count);
+        try f.fire(guns.ground_count);
+        try std.testing.expectEqual(1, r.event_total);
+        try std.testing.expectEqual(1, r.salvos.ground[0].used);
+        try std.testing.expectEqual(guns.ground_count, r.salvos.count);
+        for (r.salvos.shots[0..r.salvos.count], 0..) |shot, i| {
+            try std.testing.expectEqual(ship, shot.missile.target == .ship);
+            try std.testing.expectEqual(guns.damage / guns.ground_count, shot.damage);
+            for (r.salvos.shots[0..i]) |prev| try std.testing.expect(shot.missile.pos.distance(prev.missile.pos) > 0.1);
+        }
+        f.advance(100);
+        try std.testing.expect(t.hp < 100);
+    }
 }

@@ -1341,6 +1341,8 @@ pub const Game = struct {
             brawl.collect(race_c);
             brawl.feedLean(race_c.aim);
             nitro.collect(race_c);
+        } else if (battle.active() and driving.seat != null and driving.place == 0) {
+            nitro.collect(.{ .boost = c.boost });
         }
 
         while (g.accumulator >= movement.dt) {

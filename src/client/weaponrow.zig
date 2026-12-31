@@ -24,7 +24,7 @@ const Load = struct { left: ?u8 = null, most: u8 = 0, wait: f32 = 0, fill: f32 =
 
 const car = [_]Key{
     .{ .key = "Left click", .pad = "RB", .name = "BAZOOKA" },
-    .{ .key = "Right click", .pad = "LB", .name = "MISSILE PAIR" },
+    .{ .key = "Right click", .pad = "LB", .name = "SALVOS" },
     .{ .key = "Hold G", .pad = "X", .name = "MACHINE GUN" },
 };
 

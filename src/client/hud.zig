@@ -1408,7 +1408,7 @@ const truck_pad = [_]Key{
 const armed_keys = scope_key ++ [_]Key{
     .{ .k = "W", .a = "Gas" },
     .{ .k = "S", .a = "Brake" },
-    .{ .k = "Shift", .a = "Boost" },
+    .{ .k = "Shift", .a = "Tap Nitro" },
     .{ .k = "Space", .a = "Handbrake" },
     .{ .k = "C", .a = "Camera" },
     .{ .k = "R", .a = "Reset" },
@@ -1416,7 +1416,7 @@ const armed_keys = scope_key ++ [_]Key{
 };
 
 const armed_pad = [_]Key{
-    .{ .k = "RT", .a = "Gas" },      .{ .k = "LT", .a = "Brake" },  .{ .k = "B", .a = "Boost" },
+    .{ .k = "RT", .a = "Gas" },      .{ .k = "LT", .a = "Brake" },  .{ .k = "B", .a = "Tap Nitro" },
     .{ .k = "A", .a = "Handbrake" }, .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" },
     .{ .k = "Y", .a = "Exit" },
 };
@@ -2043,14 +2043,19 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
         const ny = bar_y + 13 * u;
         const nh = 6 * u;
         const glow = if (v.boosting) 0.5 + 0.5 * @sin(@as(f32, @floatCast(rl.GetTime())) * 30) else 0;
-        const blue = ui.rgba(90, 190, 255, 255);
+        const blue = if (battle.active()) tierInk(if (v.boosting) v.rush.tier else if (v.nitro >= shared.rush.shock_need) .shock else .yellow) else ui.rgba(90, 190, 255, 255);
 
         rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w, .height = nh }, 1, 6, ui.fade(ui.ink, 0.45));
 
-        if (v.nitro > 0.01) rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w * math01(v.nitro), .height = nh }, 1, 6, if (v.nitro >= 0.999) ui.rgba(150, 220, 255, 255) else blue);
+        if (v.nitro > 0.01) rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w * math01(v.nitro), .height = nh }, 1, 6, if (!battle.active() and v.nitro >= 0.999) ui.rgba(150, 220, 255, 255) else blue);
 
         if (v.boosting) rl.DrawRectangleRounded(.{ .x = bar_x - 2 * u, .y = ny - 2 * u, .width = bar_w * math01(v.nitro) + 4 * u, .height = nh + 4 * u }, 1, 6, ui.fade(blue, 0.25 * glow));
 
+        if (battle.active() and v.rush.tier == .yellow) {
+            const lo = v.rush.zone_lo;
+            const hi = @min(v.nitro, v.rush.zone_hi);
+            if (hi > lo) rl.DrawRectangleRec(.{ .x = bar_x + lo * bar_w, .y = ny - u, .width = (hi - lo) * bar_w, .height = nh + 2 * u }, tierInk(.blue));
+        }
         ui.text(font, "NITRO", bar_x + bar_w + 8 * u, ny - 3 * u, 12 * u, ui.fade(blue, if (v.nitro >= 0.999) 1 else 0.7));
 
         if (v.boosting) speedLines(w, h, u, @abs(v.speed) / @max(v.topSpeed(), 1));

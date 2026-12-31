@@ -489,16 +489,32 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
         return;
     }
 
-    const tapped = input.boost and !s.held;
     const pair = s.paired(v, input, dt);
     const tricked = pair or (input.trick and !s.trick_held);
     const whirling = s.spinning() and !v.twoWheeled();
     const handbrake = input.brake and !whirling and v.drift_dir == 0 and (@abs(input.steer) <= vehicle.racephys.drift_steer or v.speed < vehicle.racephys.drift_entry);
     const braking = handbrake or input.throttle < -0.3;
 
-    s.held = input.boost;
     s.trick_held = input.trick;
 
+    boostControl(v, input, braking, dt);
+    if (tricked) s.trick(v, input.steer);
+}
+
+// Battle shares the tap windows, burn curves and recharge, but its
+// handbrake must never trigger the racing stunt controller.
+pub fn battleControl(v: *Vehicle, input: vehicle.Input, dt: f32) void {
+    v.rush.tap_age += dt;
+    v.rush.since += dt;
+    v.boost_start = @max(0, v.boost_start - dt);
+    boostControl(v, input, input.brake or input.throttle < -0.3, dt);
+    v.nitro = @min(1, v.nitro + dt * slideCharge(v.*));
+}
+
+fn boostControl(v: *Vehicle, input: vehicle.Input, braking: bool, dt: f32) void {
+    const s = &v.rush;
+    const tapped = input.boost and !s.held;
+    s.held = input.boost;
     const barred = braking or s.dry > 0;
 
     if (tapped and barred) s.denied +%= 1;
@@ -525,8 +541,6 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
 
     v.nitro_idle = s.idle;
     v.boosting = s.tier != .off;
-
-    if (tricked) s.trick(v, input.steer);
 }
 
 pub fn slideCharge(v: Vehicle) f32 {
@@ -2276,5 +2290,26 @@ test "nitro contact alone cannot knock out rivals" {
         try std.testing.expectEqual(@as(u16, 0), field.knockdowns[0]);
         try std.testing.expectEqual(@as(f32, 0.5), cars[0].nitro);
         try std.testing.expect(field.event(&cursor) == null);
+    }
+}
+
+test "Battle drivers share racing boost timing without handbrake stunts" {
+    for ([_]u8{ 0, 11 }) |kind| {
+        for ([_]f32{ 1, 0.73 }) |fill| {
+            var v = vehicle.spawn(kind, .{}, 0);
+            v.nitro = fill;
+            v.speed = 28;
+            var racer = v;
+            racer.racing = true;
+            for (0..180) |frame| {
+                const input: vehicle.Input = .{ .boost = frame == 0 or frame == 8, .brake = frame == 51 };
+                battleControl(&v, input, 1.0 / 60.0);
+                control(&racer, input, 1.0 / 60.0);
+                try std.testing.expectEqual(racer.rush.tier, v.rush.tier);
+                try std.testing.expectEqual(racer.nitro, v.nitro);
+                if (frame == 8) try std.testing.expectEqual(if (fill == 1) Tier.shock else Tier.orange, v.rush.tier);
+            }
+            try std.testing.expect(!v.boosting and !v.racing and !v.rush.spinning());
+        }
     }
 }

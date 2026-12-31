@@ -194,8 +194,12 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
         state.mode = .jet;
     } else if (arms.riding()) {
         state.mode = .ride;
-    } else if (driving.current(g) != null) {
+    } else if (driving.current(g)) |car| {
         state.mode = if (driving.driver()) .car else .ride;
+        if (battle.active()) {
+            state.surge = car.nitro >= shared.rush.shock_need and car.rush.tier == .off;
+            state.perfect = car.rush.perfectReady(car.nitro);
+        }
     } else if (swordmode.active()) {
         state.sword = true;
         state.rivals = swordmode.brawl;
@@ -1961,7 +1965,7 @@ fn whole(look: Look, u: f32, press: f32) void {
     if (look.pad) return padFace(look, u);
 
     const grow = swell(look.level);
-    const nitro = state.mode == .race and look.icon == .boost and look.word == null;
+    const nitro = (state.mode == .race or (state.mode == .car and battle.active())) and look.icon == .boost and look.word == null;
 
     plate(look.spot, idleOf(look, u), look.on, sunk(press) * grow, look.level);
 

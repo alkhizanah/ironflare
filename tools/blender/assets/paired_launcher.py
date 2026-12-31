@@ -308,7 +308,7 @@ def rocket(m, x, y, bike=False, low=False):
     shoulder = tail + length * 0.865
     if low:
         m.profile(x, y, [(tail, 0, soot, 0, 0), (tail, radius, soot, 0, 0),
-                         (shoulder, radius, None, 0.904, 0), (tip, 0, None, 1, 0.8)], 6 if bike else 7)
+                         (shoulder, radius, None, 0.904, 0), (tip, 0, None, 1, 0.8)], 4 if bike else 7)
         return
     count = len(m.faces)
     m.profile(x, y, [
@@ -318,13 +318,13 @@ def rocket(m, x, y, bike=False, low=False):
         (shoulder, radius, None, 0.904, 0.035),
         (tip - length * 0.022, radius * 0.73, None, 1, 0.43),
         (tip, 0, glass_cap, 1, 0),
-    ], 16 if bike else 12)
+    ], 8 if bike else 12)
     # The two sets of swept fins fit diagonally between adjacent rounds.
     # Draw both faces so the back remains visible with normal culling.
     for i in range(4):
         angle = (i + 0.5) * math.pi / 2
         dx, dy = math.cos(angle), math.sin(angle)
-        reach = 0.149 if bike else 0.116
+        reach = 0.122 if bike else 0.116
         for outline in (
             ((0.043, radius * 0.96), (0.055, reach), (0.117, reach), (0.133, radius * 0.96)),
             ((0.147, radius * 0.96), (0.149, reach), (0.675, radius * 0.96)),
@@ -397,37 +397,43 @@ def saddle(arm, rack, low):
     arm.beam((-0.382, -0.018, 0), (0.382, -0.018, 0), 0.056, 0.076, black, 6, True)
     for s in (-1, 1):
         x = s * 0.48
-        arm.beam((s * 0.115, -0.138, 0), (s * 0.332, -0.024, 0), 0.035, 0.05, steel)
-        arm.beam((s * 0.12, -0.04, -0.144), (s * 0.12, -0.04, 0.148), 0.051, 0.08, rail, cap=True)
+        if not low:
+            arm.beam((s * 0.115, -0.138, 0), (s * 0.332, -0.024, 0), 0.035, 0.05, steel)
+            arm.beam((s * 0.12, -0.04, -0.144), (s * 0.12, -0.04, 0.148), 0.051, 0.08, rail, cap=True)
         rack.beam((x, -0.066, -0.338), (x, -0.066, 0.312), 0.085, 0.023, black, cap=True)
         rack.beam((s * 0.35, -0.025, 0), (x, -0.066, 0), 0.084, 0.037, steel)
         if low:
             rocket(rack, x, 0.025, bike=True, low=True)
+            rocket(rack, x, 0.235, bike=True, low=True)
             continue
-        arm.beam((s * 0.27, -0.045, 0), (s * 0.365, -0.045, 0), 0.083, 0.083, brass, 8, True)
+        arm.beam((s * 0.27, -0.045, 0), (s * 0.365, -0.045, 0), 0.083, 0.083, brass, 4, True)
         for z in (-0.172, 0.178):
             rack.beam((s * 0.347, -0.022, 0), (x, -0.061, z), 0.032, 0.032, rail)
             rack.beam((s * 0.382, -0.065, z), (s * 0.538, -0.065, z), 0.051, 0.035, steel, cap=True)
-            rack.beam((s * 0.382, -0.07, z), (s * 0.382, 0.038, z), 0.029, 0.036, black, cap=True)
-            rack.beam((s * 0.382, 0.025, z), (s * 0.414, 0.025, z), 0.04, 0.04, brass, 6)
+            rack.beam((s * 0.382, -0.07, z), (s * 0.382, 0.256, z), 0.029, 0.036, black, cap=True)
+            rack.beam((s * 0.382, 0.13, z), (s * 0.526, 0.13, z), 0.036, 0.03, brass, 4)
 
 
-def build(directory, source):
+def bike_rack(directory):
     directory.mkdir(parents=True, exist_ok=True)
     arm, rack, tube = Mesh(), Mesh(), Mesh()
     saddle(arm, rack, False)
     saddle(tube, tube, True)
-    rails(directory, source)
     pair = Mesh()
     single = Mesh()
     rocket(single, 0, 0, bike=True)
     single.export(directory / "round.glb")
     for x in (-0.48, 0.48):
         rocket(pair, x, 0, bike=True)
-    print("bike", len(arm.faces) + len(rack.faces) + len(pair.faces), "far", len(tube.faces))
-    assert len(arm.faces) + len(rack.faces) + len(pair.faces) <= 700 and len(tube.faces) <= 148
+    print("bike", len(arm.faces) + len(rack.faces) + 2 * len(pair.faces), "far", len(tube.faces))
+    assert len(arm.faces) + len(rack.faces) + 2 * len(pair.faces) <= 636 and len(tube.faces) <= 148
     for key, obj in (("arm", arm), ("single", rack), ("tube", tube), ("pair", pair)):
         obj.export(directory / (key + ".glb"))
+
+
+def build(directory, source):
+    bike_rack(directory)
+    rails(directory, source)
 
 
 if __name__ == "__main__":

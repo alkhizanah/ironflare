@@ -1013,8 +1013,11 @@ pub fn release() void {
 // Battle loads the same shells without enabling the race damage splitter.
 // Record the sockets while the body vertices are still resident on the CPU.
 pub fn locatePipes(name: []const u8, model: rl.Model) void {
+    // Warm only the exhaust resources here, without the race skin or FX atlas.
+    _ = flameNoise();
+    nitroflame.warm();
     for (vehicleart.heroes) |h| {
-        if (!std.mem.eql(u8, name, h.dir) or vehicle.specs[h.kind].class == .bike) continue;
+        if (!std.mem.eql(u8, name, h.dir)) continue;
         pipes[h.kind] = exhaustSpot(h.kind, model.meshes[0..@intCast(model.meshCount)]);
         return;
     }
@@ -1024,6 +1027,12 @@ pub const Socket = struct { tip: Vec3, way: Vec3 };
 
 pub fn battleSocket(kind: usize, i: usize, pos: Vec3, basis: Basis) ?Socket {
     const h = vehicleart.heroes[kind];
+    if (vehicle.specs[kind].class == .bike) {
+        if (i != 0) return null;
+        // Bike pipes are signed and follow the rider's lean and suspension.
+        const p = pipes[kind] orelse exhaustSpot(kind, &.{}) orelse return null;
+        return .{ .tip = place(.{ .pos = pos, .basis = basis }, p.x, p.y, p.z - 0.04), .way = basis.z.neg() };
+    }
     const side: f32 = if (i % 2 == 0) -1 else 1;
     const outlet = outletFor(kind);
     const four = std.mem.eql(u8, h.dir, "veloce");
@@ -1280,7 +1289,7 @@ pub fn update(g: *Game, dt: f32) void {
                 const flank: f32 = if (rand() < 0.5) -1 else 1;
                 const at = f.pos.add(f.basis.x.scale(flank * car.spec().width * (0.2 + rand() * 0.28))).sub(f.basis.z.scale(car.spec().length * 0.48)).add(.{ .y = 0.08 });
                 const life = 0.16 + rand() * 0.22;
-                const sheath = burnOf(i).sheath;
+                const sheath = burnOf(auras[i].tier).sheath;
 
                 spark(.{ .pos = at, .vel = speed.scale(0.55 + rand() * 0.25).add(f.basis.x.scale(flank * (0.6 + rand() * 2.6))).add(.{ .y = 0.5 + rand() * 1.8 }), .life = life, .total = life, .size = 0.012 + rand() * 0.014, .color = mix(sheath, .{ 255, 255, 255 }, 0.35 + rand() * 0.4), .tail = 0.02 });
             }
@@ -1743,16 +1752,19 @@ fn buildNoise() rl.Texture2D {
     return texture;
 }
 
+fn flameNoise() rl.Texture2D {
+    if (noise == null) noise = buildNoise();
+    return noise.?;
+}
+
 fn wrapper() Wrap {
     if (wrap_state) |w| return w;
 
     const shader = gfx.mediumShader(wrap_vs, wrap_fs);
     var material = rl.LoadMaterialDefault();
 
-    if (noise == null) noise = buildNoise();
-
     material.shader = shader;
-    material.maps[0].texture = noise.?;
+    material.maps[0].texture = flameNoise();
     wrap_state = .{
         .shader = shader,
         .material = material,
@@ -2242,8 +2254,8 @@ const Burn = struct { sheath: Rgb, tail: Rgb, reach: f32, half: f32, bloom: f32 
 
 const twin_gap: f32 = 0.2;
 
-fn burnOf(slot: usize) Burn {
-    return switch (auras[slot].tier) {
+fn burnOf(tier: Tier) Burn {
+    return switch (tier) {
         .shock => .{ .sheath = .{ 255, 40, 200 }, .tail = .{ 205, 40, 255 }, .reach = 6.4, .half = 0.44, .bloom = 0.9 },
         .blue => .{ .sheath = .{ 30, 130, 255 }, .tail = .{ 60, 80, 255 }, .reach = 5.6, .half = 0.46, .bloom = 0.9 },
         .orange => .{ .sheath = .{ 255, 128, 24 }, .tail = .{ 255, 70, 16 }, .reach = 4.6, .half = 0.44, .bloom = 0.75 },
@@ -2251,8 +2263,8 @@ fn burnOf(slot: usize) Burn {
     };
 }
 
-fn kick(car: vehicle.Vehicle) f32 {
-    return @exp(-car.rush.since * 9) * smooth(0, 0.03, car.rush.since);
+fn kick(age: f32) f32 {
+    return @exp(-age * 9) * smooth(0, 0.03, age);
 }
 
 fn beat(slot: usize) f32 {
@@ -2446,12 +2458,81 @@ fn bumper(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, lit: f32) void {
     sprite(v, .glow, pipe.sub(f.basis.z.scale(cw * 0.45)).sub(f.basis.y.scale(h * 0.15)), cw * 1.9, .{ 200, 80, 220 }, 0.08 * lit);
 }
 
+fn flameReach(car: vehicle.Vehicle, burn: Burn, push: f32) f32 {
+    return burn.reach * (if (car.twoWheeled()) @as(f32, 0.75) else 1) * (0.6 + 0.4 * cruise(car)) * (1 + 0.2 * push);
+}
+
+const Flame = struct {
+    burn: Burn,
+    level: f32,
+    push: f32,
+    reach: f32,
+    width: f32,
+    time: f32,
+    slot: usize,
+
+    fn beam(self: Flame, kind: usize, f: Frame, from: Vec3, side: f32, k: usize) nitroflame.Beam {
+        const ph = side * 1.7 + @as(f32, @floatFromInt(self.slot)) * 2.3 + @as(f32, @floatFromInt(k / 2)) * 2.71;
+        const long = self.reach * (0.96 + 0.05 * @sin(self.time * 53 + ph));
+        return .{
+            .path = beamPath(kind, f, from, side, long, ph, self.time),
+            .half = self.burn.half * self.width * (0.96 + 0.05 * @sin(self.time * 61 + ph) + 0.16 * self.push),
+            .color = .{ self.burn.sheath, self.burn.tail },
+            .level = self.level,
+            .seed = @floatFromInt(self.slot * 2 + k),
+        };
+    }
+};
+
+// Battle has no race auras. Use its own heat envelope and clock, and queue
+// every visible pipe for one shader pass after the additive socket glows.
+pub fn battleFlames(fx: fxlib.Fx, v: fxlib.View, g: *const Game) void {
+    var beams: [vehicle.count * 4]nitroflame.Beam = undefined;
+    var count: usize = 0;
+    for (g.vehicles, 0..) |car, slot| {
+        if (!car.alive()) continue;
+        const bike = car.twoWheeled();
+        const level: f32 = if (bike) @floatFromInt(@intFromBool(car.boosting)) else car.exhaust_heat;
+        if (level <= 0.01) continue;
+        const gap = car.pos.distance(v.eye);
+        if (gap > 115 or (gap > 6 and ((!gfx.sphereVisible(car.pos, 6) and gfx.matchesCullEye(v.eye)) or !pvs.visible(v.eye, car.pos, 4)))) continue;
+
+        const burn = burnOf(if (car.rush.tier == .off) .blue else car.rush.tier);
+        const shell = vehicleart.shellPose(car, g.accumulator / movement.dt);
+        const f = Frame{ .pos = shell.pos, .basis = shell.basis };
+        const first = battleSocket(car.kind, 0, f.pos, f.basis) orelse continue;
+        const pipe = @abs(first.tip.sub(f.pos).dot(f.basis.x));
+        const four = std.mem.eql(u8, vehicleart.heroes[car.kind].dir, "veloce");
+        // Keep tightly grouped outlets distinct without moving their roots.
+        const width: f32 = if (four) 0.27 else if (bike) 0.66 * 0.78 else if (pipe > 0.001 and pipe < 0.25) 0.5 else 0.78;
+        const push = if (car.boost_start > 0) kick(0.35 - car.boost_start) else 0;
+        const jet = Flame{ .burn = burn, .level = level, .push = push, .reach = flameReach(car, burn, push), .width = width, .time = g.time, .slot = slot };
+
+        for (0..4) |k| {
+            const socket = if (k == 0) first else battleSocket(car.kind, k, f.pos, f.basis) orelse break;
+            const side: f32 = if (bike or k % 2 == 1) 1 else -1;
+            beams[count] = jet.beam(car.kind, f, socket.tip, side, k);
+            count += 1;
+            if (gap >= 28) continue;
+            const at = socket.tip.add(socket.way.scale(0.12));
+            fxlib.sprite(fx, v, at, (1.1 + 0.55 * push) * burn.bloom * width, burn.sheath, 0.52 * level);
+            fxlib.sprite(fx, v, at, (0.44 + 0.25 * push) * burn.bloom * width, mix(burn.sheath, .{ 255, 255, 255 }, 0.8), level);
+        }
+    }
+
+    if (count == 0) return;
+    const film = flameNoise();
+    nitroflame.begin(g.time, film);
+    for (beams[0..count]) |beam| nitroflame.beam(v.eye, film, beam);
+    nitroflame.end();
+}
+
 fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void {
     const level = auras[slot].level * (if (auras[slot].tier == .shock) 0.35 + 0.65 * ebbing(car.nitro) else 1);
 
     if (level <= 0.01) return;
 
-    const burn = burnOf(slot);
+    const burn = burnOf(auras[slot].tier);
     const s = car.spec();
     const bike = car.twoWheeled();
     const pipe = @abs(nozzle(car, f.pos, f.basis, 1).sub(f.pos).dot(f.basis.x));
@@ -2461,9 +2542,9 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const wide: f32 = if (twin) 0.62 else if (snug) 0.5 else 0.78;
     const count: usize = if (bike) 1 else 2;
     const own = slot == driving.seat and f.basis.z.dot(v.forward) > 0.2;
-    const push = kick(car);
+    const push = kick(car.rush.since);
     const size: f32 = if (bike) 0.66 else 1;
-    const reach = burn.reach * (if (bike) @as(f32, 0.75) else 1) * (0.6 + 0.4 * cruise(car)) * (1 + 0.2 * push);
+    const reach = flameReach(car, burn, push);
     const bloom = burn.bloom * size;
 
     if (near and car.grounded) {
@@ -2478,17 +2559,16 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
         rlgl.rlDisableDepthTest();
     }
 
-    const film = noise orelse wrapper().material.maps[0].texture;
+    const film = flameNoise();
+    const jet = Flame{ .burn = burn, .level = level, .push = push, .reach = reach, .width = size * wide, .time = clock, .slot = slot };
 
     nitroflame.begin(clock, film);
 
     for (0..count) |k| {
         const side: f32 = if (count == 1) 1 else if (k == 0) -1 else 1;
-        const ph = side * 1.7 + @as(f32, @floatFromInt(slot)) * 2.3;
-        const long = reach * (0.96 + 0.05 * @sin(clock * 53 + ph));
         const from = nozzle(car, f.pos, f.basis, side).add(f.basis.x.scale(side * spread_out));
 
-        nitroflame.beam(v.eye, film, .{ .path = beamPath(car, f, from, side, long, ph), .half = burn.half * size * wide * (0.96 + 0.05 * @sin(clock * 61 + ph) + 0.16 * push), .color = .{ burn.sheath, burn.tail }, .level = level, .seed = @floatFromInt(slot * 2 + k) });
+        nitroflame.beam(v.eye, film, jet.beam(car.kind, f, from, side, k));
     }
 
     nitroflame.end();
@@ -2570,8 +2650,8 @@ fn lightUp(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) voi
     }
 }
 
-fn beamPath(car: vehicle.Vehicle, f: Frame, from: Vec3, side: f32, long: f32, ph: f32) [nitroflame.beam_steps]Vec3 {
-    const o = outletFor(car.kind);
+fn beamPath(kind: usize, f: Frame, from: Vec3, side: f32, long: f32, ph: f32, time: f32) [nitroflame.beam_steps]Vec3 {
+    const o = outletFor(kind);
     const splay: f32 = if (o) |p| p.splay else 0;
     const rise: f32 = if (o) |p| p.rise else 0;
     const top = from.sub(f.pos).dot(f.basis.y);
@@ -2581,7 +2661,7 @@ fn beamPath(car: vehicle.Vehicle, f: Frame, from: Vec3, side: f32, long: f32, ph
         const u = nitroflame.run(i);
         const s = u * long;
         const ease = 1 - @exp(-s * 1.4);
-        const sway = 0.05 * @sin(clock * 19 - s * 1.6 + ph) * u;
+        const sway = 0.05 * @sin(time * 19 - s * 1.6 + ph) * u;
 
         p.* = from.sub(f.basis.z.scale(s)).add(f.basis.x.scale(side * splay * ease * 0.9 + sway)).add(f.basis.y.scale(rise * ease * 0.5 - (top - 0.22) * smooth(0.25, 3.6, s)));
     }
@@ -2951,11 +3031,11 @@ fn coat(s: Shine, slot: usize, car: vehicle.Vehicle) nitroskin.Paint {
     }
 
     if (a.level > 0.01) {
-        const burn = burnOf(slot);
+        const burn = burnOf(auras[slot].tier);
 
         paint.heat = .{ burn.sheath[0] / 255, burn.sheath[1] / 255, burn.sheath[2] / 255, 3.2 };
 
-        if (pipes[car.kind]) |p| paint.pipe = .{ @abs(p.x), p.y + vehicleart.heroes[car.kind].ground, p.z, a.level * beat(slot) * (0.55 + 0.6 * kick(car)) };
+        if (pipes[car.kind]) |p| paint.pipe = .{ @abs(p.x), p.y + vehicleart.heroes[car.kind].ground, p.z, a.level * beat(slot) * (0.55 + 0.6 * kick(car.rush.since)) };
     }
 
     return paint;

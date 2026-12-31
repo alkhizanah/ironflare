@@ -621,11 +621,11 @@ fn neonNight(comptime from: Environment.Id, comptime label: [:0]const u8, compti
 }
 
 const skyline_dusk = blk: {
-    var p = neonNight(.moonlight, "Harbour Lights", 0.67, .{ 0.012, 0.026, 0.074 }, .{ 0.214, 0.238, 0.339 }, .{ 0.61, 0.68, 0.86 });
+    var p = neonNight(.moonlight, "Harbour Lights", 0.67, .{ 0.009, 0.017, 0.054 }, .{ 0.157, 0.166, 0.311 }, .{ 0.70, 0.75, 0.95 });
     p.fill = .{ 0.81, 0.85, 0.94 };
-    p.ambient = 0.52;
+    p.ambient = 0.58;
     p.night = 0.84;
-    p.clouds = 0.22;
+    p.clouds = 0.46;
     p.glow = .{ 0.053, 0.039, 0.059 };
     break :blk p;
 };
@@ -3679,7 +3679,7 @@ const lit_fs_deco =
     \\#if defined(NEON_ROAD) && !defined(RACE_SURFACE) && !defined(TERRAIN_BAKE)
     \\        if (lay == 60.0) {
     \\            float power = smoothstep(0.46, 0.95, max(max(tint.r, tint.g), tint.b));
-    \\            vec3 lit = finish(toLinear(tint.rgb) * (0.48 + 1.96 * power), 0.85);
+    \\            vec3 lit = finish(toLinear(tint.rgb) * (0.72 + 2.96 * power), 0.85);
     \\            finalColor = vec4(airFog(lit, dist), 1.0);
     \\            return;
     \\        }
@@ -3824,7 +3824,7 @@ const lit_fs_deco =
     \\            highp vec2 delta = worldPos.xz - viewPos.xz;
     \\            float rim = clamp(1.0 - height / max(dist, 0.35), 0.0, 1.0);
     \\            float polish = smoothstep(0.018, 0.128, -patchTone + aggregate * 0.24);
-    \\            float film = clamp(0.19 + 0.41 * polish + 0.32 * sealed + 0.23 * RAIN_AMOUNT - 1.82 * aggregate - 0.5 * cracks, 0.06, 1.0);
+    \\            float film = clamp(0.14 + 0.22 * polish + 0.16 * sealed + 0.28 * RAIN_AMOUNT - 1.32 * aggregate - 0.5 * cracks, 0.04, 0.85);
     \\            base *= (1.13 - 0.24 * polish - 0.18 * film);
     \\            float facing = max(0.0, dot(delta, sunDir.xz) / max(dist, 0.35));
     \\            facing *= facing;
@@ -3866,8 +3866,7 @@ const lit_fs_deco =
     \\                glint = mix(glint + vec3(0.033, 0.058, 0.11), vec3(0.013, 0.028, 0.053) + glass * glow, body);
     \\            }
     \\#else
-    \\            // The desktop pass reflects real buildings. Only supply a cool
-    \\            // sky floor on misses, without a second set of imaginary windows.
+    \\            // Diffuse skylight remains visible between pools of lamp light.
     \\            glint += vec3(0.024, 0.043, 0.067) * rim;
     \\#endif
     \\#endif
@@ -3876,22 +3875,22 @@ const lit_fs_deco =
     \\                float row = abs(abs(lamps.x - 330.0) - 6.4 + aggregate * 3.8);
     \\                float beam = (1.0 - smoothstep(0.24, 2.25, row)) * (1.0 - smoothstep(2.0, 4.45, run));
     \\                float pool = 1.0 - smoothstep(0.1, 6.3, abs(abs(worldPos.x - 330.0) - 6.4));
-    \\                vec3 amber = vec3(1.0, 0.60, 0.27) * (0.071 + pool * 0.12 + beam * 0.86);
+    \\                vec3 amber = vec3(1.0, 0.60, 0.27) * (0.071 + pool * 0.12 + beam * 0.56);
     \\                glint = mix(glint, amber, tunnel);
     \\            }
     \\            float quay = (1.0 - smoothstep(8.6, 10.0, abs(worldPos.z + 235.0))) * (1.0 - smoothstep(124.0, 135.0, abs(worldPos.x - 40.0)));
     \\            float grit = clamp(1.0 + aggregate * 5.0 - cracks * 0.65, 0.18, 1.7);
     \\            float lateral = (uv.x - 0.5) * 17.2;
     \\            float pole = (tint.r * 255.0 - 128.0) / 127.0 * (1.0 - stripe);
-    \\            float pool = abs(pole) * smoothstep(-2.0, 7.8, lateral * sign(pole));
-    \\            vec3 lampHue = mix(vec3(0.46,0.70,1.0), vec3(1.0,0.58,0.27), smoothstep(-110.0, 12.0, worldPos.z));
-    \\            glint += lampHue * (0.49 * pool * grit);
+    \\            float pool = abs(pole) * smoothstep(-4.6, 6.6, lateral * sign(pole));
+    \\            vec3 lampHue = mix(vec3(0.49,0.65,1.0), vec3(1.0,0.51,0.18), smoothstep(-110.0, 12.0, worldPos.z));
+    \\            glint += lampHue * (0.68 * pool * grit);
     \\            // Low signs spill beyond the screen-space reflection, even when
     \\            // the shop that casts them has just passed out of view.
     \\            float shop = (tint.b * 255.0 - 128.0) / 127.0;
     \\            float sheen = smoothstep(0.45, 7.9, abs(lateral)) * (1.0 - stripe);
     \\            vec3 shopLight = max(shop, 0.0) * vec3(1.0, 0.13, 0.33) + max(-shop, 0.0) * vec3(0.06, 0.78, 1.0);
-    \\            glint += shopLight * (1.34 * sheen * grit * (1.0 - tunnel));
+    \\            glint += shopLight * (2.35 * sheen * grit * (1.0 - tunnel));
     \\            if (quay > 0.0) {
     \\                highp vec2 mirror = worldPos.xz + delta * (0.47 / height);
     \\                float rail = abs(abs(mirror.y + 235.0) - 10.22 + aggregate * 3.4);
@@ -3901,13 +3900,13 @@ const lit_fs_deco =
     \\                float stay = (1.0 - smoothstep(0.01, 0.36, sockets)) * smoothstep(18.0, 22.0, along) * smoothstep(1.4, 8.2, lateral);
     \\                float pier = 1.0 - smoothstep(1.5, 8.0, abs(worldPos.x - mix(27.0, 36.0, step(0.0, lateral))));
     \\                float flare = 0.65 * seam + 0.46 * stay + 0.43 * pier * smoothstep(0.8, 7.4, abs(lateral));
-    \\                glint += vec3(0.15, 0.72, 0.99) * (quay * flare * grit);
+    \\                glint += vec3(0.18, 0.56, 1.0) * (quay * flare * grit);
     \\            }
     \\            float contact = smoothstep(0.487, 0.50, abs(uv.x - 0.5));
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
     \\            // Only opaque wet road writes above unity into the floating point target.
-    \\            roadFilm = film * (1.0 - 0.68 * stripe) * (1.0 - contact) * (1.0 - tunnel);
-    \\            glint *= 0.62;
+    \\            roadFilm = RAIN_AMOUNT * film * film * (1.0 - 0.68 * stripe) * (1.0 - contact) * (1.0 - tunnel);
+    \\            glint *= 0.84;
     \\#endif
     \\            base *= 1.0 - 0.25 * contact;
     \\            roadGlow = glint * (0.26 + 0.74 * rim * rim) * (film + stripe * 0.32) * (1.0 - 0.62 * contact);
@@ -12704,7 +12703,8 @@ pub const Renderer = struct {
         rl.BeginMode3D(cam);
         if (!assets.mobile and r.in_post) {
             r.fx.planes = planes;
-            r.fx.reflect_road = shared.terrain.current == .neon_race and !strain.plain;
+            r.fx.skyline = shared.terrain.current == .neon_race and !strain.plain;
+            r.fx.reflect_road = r.fx.skyline and r.environment.rain > 0;
             const proj = rlgl.rlGetMatrixProjection();
             r.fx.focal_pixels = 0.5 * proj.m5 * @as(f32, @floatFromInt(r.fx.h));
             r.fx.motion_axis = .{ 0, 0, 0 };
@@ -15753,7 +15753,8 @@ pub const Renderer = struct {
             break :made v;
         } else 0;
 
-        return 1 + car_night.fill * r.carDusk() + day;
+        const fill: f32 = if (shared.terrain.current == .neon_race) 0.94 else car_night.fill;
+        return 1 + fill * r.carDusk() + day;
     }
 
     fn carShader(r: *Renderer, kind: usize) CarShader {
@@ -16842,6 +16843,7 @@ const composite_fs =
     \\uniform sampler2D depthTex;
     \\uniform vec3 contactParams;
     \\uniform sampler2D bloomTex;
+    \\uniform sampler2D streetGlow;
     \\uniform vec3 waterTint;
     \\uniform float bloomStrength;
     \\uniform float aoStrength;
@@ -16859,8 +16861,6 @@ const composite_fs =
     \\    float z = d * 2.0 - 1.0;
     \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - z * (clip.y - clip.x));
     \\}
-    \\// The ray is linear in screen position and reciprocal depth. Stop at
-    \\// the first visible surface, leaving the environment on misses.
     \\vec3 streetReflection(float film) {
     \\    float z = lin(texture(depthTex, uv).r);
     \\    vec3 incident = vec3((uv * 2.0 - 1.0) * roadProj, 1.0);
@@ -16868,45 +16868,19 @@ const composite_fs =
     \\    if (z > 68.0 || ray.z < 0.05) return vec3(0.0);
     \\    vec2 end = 0.5 + 0.5 * ray.xy / (ray.z * roadProj);
     \\    vec2 stepUV = end - uv;
-    \\    float last = 0.0;
-    \\    for (int k = 1; k <= 9; ++k) {
-    \\        float t = float(k) * 0.105;
+    \\    // Integrate a broad band around the horizon. A single ray hit would
+    \\    // stamp the silhouettes of signs and pickups into the asphalt.
+    \\    vec3 light = vec3(0.0);
+    \\    for (int k = -2; k <= 2; ++k) {
+    \\        float t = 0.51 + float(k) * 0.093;
     \\        vec2 q = uv + stepUV * t;
-    \\        if (any(greaterThan(abs(q - 0.5), vec2(0.5)))) break;
-    \\        float scene = lin(texture(depthTex, q).r);
-    \\        if (scene > z + 0.10 && scene * (1.0 - t) < z) {
-    \\            // A facade is locally vertical. Reproject its depth to put
-    \\            // the reflected sill against the same curb as the original.
-    \\            float hit = clamp(1.0 - z / scene, last, t);
-    \\            q = uv + stepUV * hit;
-    \\            float delta = lin(texture(depthTex, q).r);
-    \\            float valid = 1.0 - smoothstep(0.07, 0.32, abs(delta / scene - 1.0));
-    \\            float border = 0.5 - max(abs(q.x - 0.5), abs(q.y - 0.5));
-    \\            // Fade a depth discontinuity before a coarse march step
-    \\            // runs off the projected facade and catches a foreground curb.
-    \\            float reprojection = abs(1.0 - z / max(delta, 0.1) - hit);
-    \\            valid *= 1.0 - smoothstep(0.018, 0.093, reprojection);
-    \\            float distanceFade = smoothstep(4.0, 35.0, scene - z);
-    \\            vec2 spread = stepUV * (0.015 + 0.046 * (1.0 - film) + 0.025 * distanceFade);
-    \\            float fringe = max(abs(lin(texture(depthTex, q + spread).r) - scene), abs(lin(texture(depthTex, q - spread).r) - scene));
-    \\            valid *= 1.0 - (0.32 + 0.42 * distanceFade) * smoothstep(0.06, 0.32, fringe / scene);
-    \\            q += spread * ((film - 0.6) * 1.45);
-    \\            // Average radiance, not encoded colour. A thin neon strip should
-    \\            // still cast light when the neighbouring samples see a dark wall.
-    \\            vec3 core = max(texture(texture0, q).rgb - 0.046, 0.0);
-    \\            vec3 upper = max(texture(texture0, q + spread).rgb - 0.046, 0.0);
-    \\            vec3 lower = max(texture(texture0, q - spread).rgb - 0.046, 0.0);
-    \\            vec3 lamp = core * core * 0.46 + (upper * upper + lower * lower) * 0.27;
-    \\            float weight = smoothstep(0.0, 0.055, border) * valid * (1.0 - smoothstep(38.0, 68.0, z));
-    \\            // Fresnel falloff softens the near end of the reflection, where
-    \\            // a steep ray runs out of visible facade above the screen.
-    \\            float incidence = abs(dot(roadUp, normalize(incident)));
-    \\            weight *= (1.0 - smoothstep(0.23, 0.64, incidence)) * (1.0 - smoothstep(0.78, 0.946, hit));
-    \\            return lamp * (weight * film * 0.82);
-    \\        }
-    \\        last = t;
+    \\        float border = 0.5 - max(abs(q.x - 0.5), abs(q.y - 0.5));
+    \\        float weight = (3.0 - abs(float(k))) * smoothstep(0.0, 0.055, border);
+    \\        light += texture(streetGlow, q).rgb * weight;
     \\    }
-    \\    return vec3(0.0);
+    \\    float incidence = abs(dot(roadUp, normalize(incident)));
+    \\    float fade = (1.0 - smoothstep(0.18, 0.55, incidence)) * (1.0 - smoothstep(38.0, 68.0, z));
+    \\    return light * (film * fade * (0.74 / 9.0));
     \\}
     \\// A depth ramp on a flat wall cancels between opposite taps. Only
     \\// nearby concavities shade the receiver. Never sample across the gun.
@@ -17078,6 +17052,7 @@ pub const Post = struct {
     motion_axis: [3]f32 = .{ 0, 0, 0 },
     car_flow: [12][4]f32 = @splat(@splat(0)),
     flow_next: usize = 3,
+    skyline: bool = false,
     reflect_road: bool = false,
     road_up: [3]f32 = .{ 0, 1, 0 },
     road_proj: [2]f32 = .{ 0, 0 },
@@ -17263,7 +17238,7 @@ pub const Post = struct {
                 sampler(p.down_sh, "src", src_tex);
                 vec2(p.down_sh, "texel", .{ 1 / @as(f32, @floatFromInt(src_w)), 1 / @as(f32, @floatFromInt(src_h)) });
                 float(p.down_sh, "prefilter", if (i == 0) 1 else 0);
-                float(p.down_sh, "threshold", if (p.reflect_road) 0.54 * bloom_threshold else if (f.daylight) 1.14 * bloom_threshold else 0.82 * bloom_threshold);
+                float(p.down_sh, "threshold", if (p.skyline) 0.44 * bloom_threshold else if (f.daylight) 1.14 * bloom_threshold else 0.82 * bloom_threshold);
                 quad();
                 src_tex = t.tex;
                 src_w = t.w;
@@ -17296,9 +17271,11 @@ pub const Post = struct {
         sampler(p.comp_sh, "depthTex", p.scene_depth);
         sampler(p.comp_sh, "bloomTex", p.blooms[0].tex);
         vec3(p.comp_sh, "waterTint", f.water_tint);
-        vec2(p.comp_sh, "roadProj", if (p.reflect_road) p.road_proj else .{ 0, 0 });
+        const wet_road = p.reflect_road and f.bloom > 0;
+        if (wet_road) sampler(p.comp_sh, "streetGlow", p.blooms[3].tex);
+        vec2(p.comp_sh, "roadProj", if (wet_road) p.road_proj else .{ 0, 0 });
         if (p.reflect_road) vec3(p.comp_sh, "roadUp", p.road_up);
-        float(p.comp_sh, "bloomStrength", if (p.reflect_road) 3.6 * f.bloom else if (f.daylight) f.bloom else 1.65 * f.bloom);
+        float(p.comp_sh, "bloomStrength", if (p.skyline) 5.0 * f.bloom else if (f.daylight) f.bloom else 1.65 * f.bloom);
         float(p.comp_sh, "aoStrength", f.ao);
         vec3(p.comp_sh, "contactParams", .{ @max(0.02, ao_radius * 0.43), p.focal_pixels, ao_gain });
         float(p.comp_sh, "rawOut", if (gun_albedo >= 2) 1 else 0);

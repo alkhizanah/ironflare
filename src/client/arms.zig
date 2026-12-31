@@ -54,6 +54,7 @@ const Shot = struct {
     rail: ?Vec3 = null,
     staggered: bool = false,
     right_rail: bool = false,
+    reserve_rail: bool = false,
     lit: bool = false,
     rocket: bool = false,
     air_salvo: bool = false,
@@ -440,7 +441,7 @@ fn flightPose(g: *const Game, s: *const Shot, alpha: f32) FlightPose {
     const travel = length * (if (along < 1) along * along else 1 + 2 * (along - 1));
     var tail = s.root.add(s.root_vel.scale(s.m.lived));
     if (s.from == .vehicle) {
-        if (carguns.liveRail(g, s.from.vehicle, alpha, s.right_rail, s.rocket)) |mount| {
+        if (carguns.liveSocket(g, s.from.vehicle, alpha, s.right_rail, s.rocket, s.reserve_rail)) |mount| {
             rail = mount.dir;
             tail = mount.tail;
             if (s.staggered) {
@@ -623,7 +624,7 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, eye: Vec3, alpha: f32) void {
         if (!gfx.sphereVisible(pose.at, 3) or pose.at.distance(eye) > missile_seen) continue;
         // A rail round used to turn into the much larger generic missile
         // mid-flight. Keep its own body and nozzle through to impact.
-        if (s.rail != null and carguns.departing(r, pose.exhaust(s.size), pose.dir, s.staggered, s.right_rail, eye)) continue;
+        if (s.rail != null and s.kind != .strela and carguns.departing(r, pose.exhaust(s.size), pose.dir, s.staggered, s.right_rail, eye)) continue;
         missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }
@@ -828,23 +829,31 @@ pub fn launch(m: guided.Missile, amount: f32) bool {
 }
 
 pub fn launchAs(m: guided.Missile, amount: f32, from: guided.Target) ?usize {
-    return insert(m, amount, from, null);
+    return insert(m, amount, from, .ordinary);
 }
 
 pub fn launchVolley(m: guided.Missile, amount: f32, from: guided.Target, ordinal: u8) ?usize {
-    return insert(m, amount, from, ordinal);
+    return insert(m, amount, from, .{ .staggered = ordinal });
 }
 
-fn insert(m: guided.Missile, amount: f32, from: guided.Target, ordinal: ?u8) ?usize {
+pub fn launchGround(m: guided.Missile, amount: f32, from: guided.Target) usize {
+    return insert(m, amount, from, .ground) orelse unreachable;
+}
+
+const Launch = union(enum) { ordinary, staggered: u8, ground };
+
+fn insert(m: guided.Missile, amount: f32, from: guided.Target, mode: Launch) ?usize {
     @import("battle.zig").fired(m.owner);
 
     for (&shots, 0..) |*s, i| {
         if (s.m.active) continue;
 
-        s.* = .{ .m = m, .damage = amount, .from = from, .air_salvo = ordinal != null };
-        if (battle.online() and m.owner == game_mod.you) {
-            if (ordinal) |n| @import("net.zig").airSalvo(m.target.jet, m.pos, m.vel, n) else @import("battleonline.zig").launch(m);
-        }
+        s.* = .{ .m = m, .damage = amount, .from = from, .air_salvo = mode != .ordinary };
+        if (battle.online() and m.owner == game_mod.you) switch (mode) {
+            .ordinary => @import("battleonline.zig").launch(m),
+            .staggered => |n| @import("net.zig").airSalvo(m.target.jet, m.pos, m.vel, n),
+            .ground => {},
+        };
         smoketrail.cut(i);
 
         return i;
@@ -1042,7 +1051,7 @@ fn fly(g: *Game, dt: f32) void {
             if (!m.active or blocked or lost or met or m.pos.y <= floorOf(m.pos)) {
                 const hit = met and !lost and !m.fooled;
                 const kept = hit and m.owner != game_mod.you and killcam.grazed(g, i, before);
-                if (hit and !battle.online() and m.target == .jet) strike(g, m.target, s.damage, m.pos);
+                if (hit and !battle.online() and (m.target == .jet or m.target == .ship)) strike(g, m.target, s.damage, m.pos);
 
                 m.active = false;
 
