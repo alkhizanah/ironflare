@@ -703,7 +703,11 @@ fn battleBurn(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehi
     if (distance > 115 or !v.visible(car.pos, 5)) return;
 
     const shell = vehicleart.shellPose(car, g.accumulator / shared.movement.dt);
+    // Keep the stock boost plume on the road, but anchor both effects to
+    // the sprung body and the real outlets throughout the transition.
+    const water = shared.math.clamp01(car.marine.progress);
     const heat = car.exhaust_heat;
+    const quad = @import("nitrofx.zig").battleSocket(car.kind, 2, shell.pos, shell.basis) != null;
     const length = (0.43 + 0.56 * shared.math.clamp01(@abs(car.speed) / 57)) * heat;
     const close = distance < 28;
     const blue = [3]f32{ 32, 93, 255 };
@@ -714,19 +718,31 @@ fn battleBurn(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehi
         const tip = socket.tip;
         const phase = @as(f32, @floatFromInt(i)) * 2.71;
         const pulse = 0.94 + 0.058 * @sin(g.time * 41 + phase) + 0.039 * @sin(g.time * 73 - phase);
-        const tail = tip.add(socket.way.scale(length * pulse)).add(shell.basis.y.scale(0.021 * heat * @sin(g.time * 24 + phase)));
-        sprite(fx, v, tip, 0.127, ice, heat * 0.87);
-        ribbon(fx, v, tip, tail, 0.155, 0.014, blue, heat * 0.81, 0);
+        // A chain of point sprites separates into dots on narrow four-pipe
+        // exhausts. Stretch the soft texture along the outlet axis instead.
+        const road = 1 - water;
+        const size = std.math.lerp(if (quad) @as(f32, 0.35) else 0.65, 0.37, water);
+        const road_len = (0.8 + @min(1.6, @abs(car.speed) / 25)) * 1.1 * size * heat;
+        const span = std.math.lerp(road_len, length, water);
+        const tail = tip.add(socket.way.scale(span * pulse)).add(shell.basis.y.scale(0.021 * heat * @sin(g.time * 24 + phase)));
+        sprite(fx, v, tip, 0.34 * size, ice, heat * 0.87);
+        ribbon(fx, v, tip, tail, (0.42 + road * 0.25) * size, 0.014, mix3(blue, .{ 70, 140, 255 }, road), heat * 0.81, 0);
         if (!close) continue;
 
-        sprite(fx, v, tip, 0.30, blue, 0.25 * heat);
-        sprite(fx, v, tip.add(socket.way.scale(0.025)), 0.087, .{ 245, 253, 255 }, heat);
-        ribbon(fx, v, tip, tip.lerp(tail, 0.75), 0.084, 0.012, ice, 0.78 * heat, 0);
-        ribbon(fx, v, tip, tip.lerp(tail, 0.44), 0.042, 0.005, .{ 235, 251, 255 }, heat * 0.75, 0);
+        sprite(fx, v, tip.add(socket.way.scale(0.2 * road * size)), (0.81 + 0.79 * road) * size, blue, 0.25 * heat);
+        sprite(fx, v, tip.add(socket.way.scale(0.025)), 0.235 * size, .{ 245, 253, 255 }, heat);
+        ribbon(fx, v, tip, tip.lerp(tail, 0.75), (0.227 + 0.18 * road) * size, 0.012, ice, 0.78 * heat, 0);
+        ribbon(fx, v, tip, tip.lerp(tail, 0.44), 0.114 * size, 0.005, .{ 235, 251, 255 }, heat * 0.75, 0);
+        if (road > 0 and car.boost_start > 0) {
+            const b = car.boost_start / 0.35;
+            sprite(fx, v, tip.add(socket.way.scale(0.3 * size)), ((1 - b) * 2.6 + 0.6) * size, .{ 120, 190, 255 }, b * 0.8 * road * heat);
+            sprite(fx, v, tip, ((1 - b) * 1.2 + 0.4) * size, .{ 240, 248, 255 }, b * road * heat);
+        }
+        if (water == 0) continue;
         const age = @mod(g.time * 3.6 + phase, 1.0);
         if (age > 0.38) {
             const mote = tip.lerp(tail, 0.47 + age).add(shell.basis.x.scale(0.055 * @sin(phase + age))).add(shell.basis.y.scale(0.11 * age * age));
-            sprite(fx, v, mote, 0.027, ice, heat * (1 - age));
+            sprite(fx, v, mote, 0.027, ice, heat * water * (1 - age));
         }
     }
 }

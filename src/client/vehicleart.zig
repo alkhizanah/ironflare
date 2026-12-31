@@ -2705,12 +2705,15 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
 
         soften(base, ground, s.width * 0.6 * spread, s.length * 0.55 * spread, strength, false);
     } else {
-        soften(base, ground, s.width * 0.7, s.length * 0.68, 215 * fade, false);
+        // The directional shadow already darkens the same sand and road.
+        // Keep the extra occlusion inside the sill and fade it on flotation.
+        soften(base, ground, s.width * 0.62, s.length * 0.57, 104 * fade * (1 - v.marine.support), false);
     }
 
     for ([_]Vec3{ h.front, h.rear }) |axle| {
         for ([_]f32{ 1, -1 }) |side| {
-            soften(base.add(ground.x.scale(axle.x * side * 0.96)).add(ground.z.scale(axle.z)), ground, 0.4, 0.58, 185 * fade * (if (v.racing) fade * fade * fade else 1), true);
+            const strength = if (v.racing) 185 * fade * fade * fade else 126 * (1 - v.marine.support);
+            soften(base.add(ground.x.scale(axle.x * side * 0.96)).add(ground.z.scale(axle.z)), ground, 0.4, 0.58, strength * fade, true);
         }
     }
 }

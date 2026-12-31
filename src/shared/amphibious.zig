@@ -10,12 +10,11 @@ const Vec3 = math.Vec3;
 const Vehicle = vehicle.Vehicle;
 const smooth = terrain.smooth;
 
-// Vehicle origin above mean water when fully deployed. The folded Veloce
-// tread spans -0.262..+0.028 m, so even the leading tyre should cut the
-// water under power without burying the face of the rim at rest.
-pub const idle_height: f32 = 0.060;
-const plane_rise: f32 = 0.048;
-const nitro_rise: f32 = 0.012;
+// Folded tread tops are 28 mm above the chassis datum. Leave a narrow
+// shoulder visible above the mean surface, even when planing.
+pub const idle_height: f32 = -0.028;
+const plane_rise: f32 = 0.021;
+const nitro_rise: f32 = 0.004;
 
 pub const Phase = enum(u2) { road, entering_water, water, exiting_water };
 
@@ -169,7 +168,7 @@ pub fn update(v: *Vehicle, stand: f32, dt: f32) Ride {
         displacement += p.wave;
     }
 
-    const launching = !v.grounded and v.vy > 1.5 and m.hull > 0.9 and v.pos.y > level + 0.05;
+    const launching = !v.grounded and v.vy > 1.5 and m.hull > 0.9 and (m.crest_wait > 2.6 or v.pos.y > level + 0.05);
     const in_range = !launching and v.pos.y + fall <= level + 0.41 and stand < level + 0.08;
     if (!in_range) m.contact = 0;
     const arriving = in_range and (m.contact != 0 or keel[1].wet or m.phase != .road);
@@ -235,7 +234,9 @@ pub fn update(v: *Vehicle, stand: f32, dt: f32) Ride {
     const plane = smooth(3, 37, @abs(v.speed));
     const boost: f32 = if (v.boosting) nitro_rise * plane else 0;
     const deployed = idle_height + plane_rise * plane + boost;
-    const rest = level + displacement / 7 + std.math.lerp(@as(f32, -0.115), deployed, m.hull);
+    // The rendered sea is flat. Keep the wave gradient for launching but
+    // limit common-mode heave so a crest doesn't expose the whole axle.
+    const rest = level + displacement / 7 * (1 - 0.66 * m.hull) + std.math.lerp(@as(f32, -0.115), deployed, m.hull);
     if (stand >= rest or keel[1].depth < 0.1) return ride;
 
     const swell_pitch = (keel[0].wave - keel[2].wave) / (2 * bow);
@@ -245,7 +246,9 @@ pub fn update(v: *Vehicle, stand: f32, dt: f32) Ride {
     if (m.phase == .water and m.crest_wait == 0 and v.boosting and v.speed > 52 and
         depth > 5 and rise > 2.6 and keel[1].wave > 0.005 and v.pos.y > level + deployed - 0.105)
     {
-        v.vy = @min(6.5, rise * 1.75);
+        // Preserve the jump apex from the lower planing position (v² + 2gh).
+        const launch_speed = rise * 1.75;
+        v.vy = @min(6.8, @sqrt(launch_speed * launch_speed + 2 * 22 * (0.12 - deployed)));
         m.crest_wait = 2.8;
         m.support = 0;
         m.contact = 0;
@@ -271,7 +274,7 @@ pub fn update(v: *Vehicle, stand: f32, dt: f32) Ride {
     ride.afloat = true;
     const swell_roll = (wheels[0].wave + wheels[2].wave - wheels[1].wave - wheels[3].wave) / (4 * @abs(axles[0].x));
     const bank = std.math.clamp(v.yaw_rate * v.speed * 0.0028, -0.077, 0.077);
-    ride.pitch = swell_pitch + std.math.sign(v.speed) * (0.028 * plane + 0.5 * boost) - @min(0.065, m.impact * 0.004);
+    ride.pitch = swell_pitch + std.math.sign(v.speed) * (0.014 * plane + 0.5 * boost) - @min(0.065, m.impact * 0.004);
     ride.roll = swell_roll + bank;
     return ride;
 }
@@ -543,14 +546,14 @@ test "amphibious replica angles survive driver takeover without snapping back to
     try std.testing.expect(@abs(v.marine.front - 0.5) < 0.06 and @abs(v.marine.rear - 0.3) < 0.06);
 }
 
-test "amphibious Veloce treads stay immersed under power while the rims clear the surface" {
+test "amphibious Veloce shows only a narrow tyre shoulder when planing" {
     const saved = TestMap.use(.battle_island);
     defer saved.restore();
     var v = vehicle.spawn(27, math.vec(1330, 0, -340), east);
     v.grounded = false;
     for (0..150) |_| advance(&v, .{}, tick);
     const at_rest = v.pos.y;
-    try std.testing.expect(at_rest > -0.025 and at_rest < 0.14);
+    try std.testing.expect(@abs(at_rest - idle_height) < 0.03);
     // Force straight, sustained planing below the crest launch speed.
     for (0..120) |i| {
         v.speed = 43;
@@ -559,7 +562,8 @@ test "amphibious Veloce treads stay immersed under power while the rims clear th
         try std.testing.expect(v.marine.phase == .water and v.marine.contact == 15);
         for (vehicle.axles[v.kind]) |axle| {
             const y = v.pos.y + @sin(v.pitch) * axle.z;
-            try std.testing.expect(y - 0.262 < 0 and y + 0.028 > 0);
+            const exposed = y + 0.028;
+            try std.testing.expect(exposed < 0.075 and exposed > -0.065);
         }
     }
 }

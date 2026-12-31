@@ -391,6 +391,13 @@ vec4 deepWater(float dist, vec3 lit) {
 #if WATER_PLACE <= 3
     float hiddenBed = smoothstep(3.4, 5.4, depth);
     through *= (1.0 - hiddenBed) * (1.0 - chartFade);
+#if WATER_PLACE <= 2
+    // Submerged hulls are much closer than the mapped seabed. The water
+    // around them is aerated, so fade the refracted silhouette within a
+    // few centimetres while retaining the original clear shallows.
+    float hull = smoothstep(0.45, 1.8, mapped - depth) * (1.0 - smoothstep(0.45, 1.4, depth));
+    through *= 1.0 - hull * smoothstep(0.0, 0.052, depth);
+#endif
 #elif WATER_PLACE == 4
     through *= 1.0 - smoothstep(4.5, 11.0, off);
 #endif

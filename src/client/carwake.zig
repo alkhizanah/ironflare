@@ -364,7 +364,7 @@ fn crest(w: *const Trail, b: Bow, eye: Vec3, view: pvs.View) void {
         var prev: foam.Side = undefined;
         for ([_]f32{ -1, -0.7, 0, 0.7, 1 }, 0..) |along, i| {
             const center = b.at.add(b.forward.scale(along * b.length * 0.54)).add(.{ .y = 0.016 + d * 0.00065 });
-            var patch = band(center, b.right, b.width * (0.77 - 0.21 * along * along), 0.3 + 0.15 * along, 0.68 * b.keel * (1 - along * along));
+            var patch = band(center, b.right, b.width * (0.63 - 0.21 * along * along), 0.3 + 0.15 * along, 0.26 * b.keel * (1 - along * along) * (1 - smooth(spray_reach * 0.7, spray_reach, d)));
             patch.tint = .{ 8, 31, 46 };
             if (i > 0) foam.strip(prev, patch);
             prev = patch;
