@@ -3,7 +3,7 @@ const shared = @import("shared");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const carguns = @import("carguns.zig");
-const sweep = @import("sweep.zig");
+const rails = @import("rails.zig");
 const battle = @import("battle.zig");
 const game_mod = @import("game.zig");
 const jobs = @import("jobs.zig");
@@ -721,8 +721,8 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
             try std.testing.expect(!carguns.rocketFor(g, i, game_mod.you, vehicle.forward()));
             try std.testing.expect(arms.shots[0].rocket and !arms.shots[1].m.active);
             if (n == 0) first = arms.shots[0].m.pos;
-            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else 2 * sweep.bore(true, true).x;
-            try std.testing.expectEqual(kind != bike, arms.shots[0].sweep);
+            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else 2 * (rails.spread + rails.bore(true, true).x);
+            try std.testing.expectEqual(kind != bike, arms.shots[0].staggered);
             try std.testing.expectApproxEqAbs(offset, first.distance(arms.shots[0].m.pos), 0.001);
             carguns.clock(i, shared.carguns.kindOf(kind), shared.carguns.shell_gap);
             try std.testing.expectEqual(@as(u8, 0), rack.rounds);
@@ -775,13 +775,34 @@ fn testCarMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, carguns.converged(muzzle, ship, look)));
             const shot = arms.shots[0];
             try std.testing.expect(shot.m.vel.normalize().cross(ship.sub(shot.m.pos)).length() < 0.002);
-            try std.testing.expect(shot.sweep);
-            try std.testing.expect(shot.root.add(shot.rail.?.scale(sweep.tail)).distance(muzzle) < 0.001);
+            try std.testing.expect(shot.staggered);
+            try std.testing.expect(shot.root.add(shot.rail.?.scale(rails.tail)).distance(muzzle) < 0.001);
             try std.testing.expectEqual(side == 0, rack.right_barrel);
             carguns.clock(i, guns.car, guns.shell_gap);
         }
     }
     g.vehicles[i] = car;
+    // A spectator must see the same physical rail as the driver, even
+    // when the turret axis no longer separates the left and right fenders.
+    for ([_]f32{ -1.57, 1.57 }) |turn| {
+        for ([_]bool{ false, true }) |right| {
+            rack.* = guns.full(car.kind);
+            rack.turn = turn;
+            rack.right_barrel = right;
+            const muzzle = carguns.bazookaBore(car, i);
+            arms.shots = @splat(.{});
+            const dir = carguns.liveRail(g, i, 1, right, true).?.dir;
+            try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, dir));
+            rack.* = guns.full(car.kind);
+            rack.turn = turn;
+            arms.shots[0].right_rail = !right;
+            carguns.remoteRelease(g, i, 0, 0);
+            const s = arms.shots[0];
+            try std.testing.expectEqual(right, s.right_rail);
+            try std.testing.expect(s.root.add(s.rail.?.scale(rails.tail)).distance(muzzle) < 0.001);
+            g.vehicles[i] = car;
+        }
+    }
     rack.* = guns.full(car.kind);
     arms.shots = @splat(.{});
     try std.testing.expect(!carguns.fireFor(g, i, game_mod.you, from, way));
@@ -806,8 +827,8 @@ fn testCarMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(s.kind == .car and s.met);
         }
         try std.testing.expectEqual(a.m.vel, b.m.vel);
-        try std.testing.expect(a.sweep and b.sweep);
-        try std.testing.expectApproxEqAbs(2 * sweep.bore(true, false).x, a.root.distance(b.root), 0.001);
+        try std.testing.expect(a.staggered and b.staggered);
+        try std.testing.expectApproxEqAbs(2 * (rails.spread + rails.bore(true, false).x), a.root.distance(b.root), 0.001);
         try std.testing.expectApproxEqAbs(@as(f32, 0.96), a.m.pos.distance(b.m.pos), 0.001);
         try std.testing.expectEqual(guns.damage, a.damage + b.damage);
         try std.testing.expectEqual(@as(f32, 1), a.blast_scale + b.blast_scale);

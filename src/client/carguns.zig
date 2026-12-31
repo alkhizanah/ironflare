@@ -27,7 +27,7 @@ const guided = shared.guided;
 const movement = shared.movement;
 const vehicle = shared.vehicle;
 const rules = shared.carguns;
-const sweep = @import("sweep.zig");
+const rails = @import("rails.zig");
 const Vec3 = math.Vec3;
 const vec = math.vec;
 const Basis = mesh.Basis;
@@ -70,6 +70,18 @@ const mounts = [vehicle.count]Mount{
     .{ .y = 0.89, .z = -1.145 },
 };
 
+// Rear axle hardpoints, sampled on the body meshes at x = +/-0.711.
+// The open-wheel frames carry the same shoes on a roll-cage crossmember.
+const deck_height = [vehicle.count]f32{
+    0.895, 0.95, 0.933, 0.935, 0.856, 0.872, 0.904, 1.045, 0.91, 0.975, 0.93,
+    0,     0,    0,     0,     0,     0,     0,     0,     0,    0,     1.12,
+    0.82,  0.92, 1.676, 2.27,  1.71,  0.938, 0.964, 0.98,
+};
+
+fn cage(kind: usize) bool {
+    return kind >= 24 and kind <= 26;
+}
+
 const seat_lift: f32 = 0.055;
 const head_at = vec(0, 0.215, 0);
 const tube_x: f32 = rules.missile_span * 0.5;
@@ -85,8 +97,8 @@ const look_gap: f32 = 0.1;
 const ray_gap: f32 = 0.05;
 const amber = ui.rgba(255, 196, 90, 255);
 
-const Part = enum { seat, yoke, head, arm, single, pair, round, foot, tubes, tube, sweep_loaded, sweep_round, sweep_pair, sweep_roll };
-const Pose = struct { base: Vec3, body: Basis, ring: Basis, root: Vec3, head: Basis };
+const Part = enum { seat, yoke, head, arm, single, pair, round, foot, tube, loaded_left, loaded_right, bracket_left, bracket_right, far_left, far_right, rail_round, rail_pair, rail_roll };
+const Pose = struct { base: Vec3, body: Basis, deck: Vec3, lift: [2]f32, root: Vec3, head: Basis };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
 
@@ -94,7 +106,7 @@ pub var cues: [16]Cue = @splat(.{});
 pub var cue_count: u32 = 0;
 
 pub var racks: [vehicle.count]rules.Rack = @splat(.{});
-var wings: [vehicle.count][2]sweep.Wing = @splat(@splat(.{}));
+var wings: [vehicle.count][2]rails.Wing = @splat(@splat(.{}));
 var looks: [std.enums.values(Part).len]?rl.Model = @splat(null);
 var loaded = false;
 var held_aim = false;
@@ -233,7 +245,7 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 }
 
 // Keep server-validated projectile spacing and aim separate from the
-// visual feed. Only an accepted launch empties a physical Sweep socket.
+// visual feed. Only an accepted launch empties a physical rail socket.
 fn release(k: usize, original: Vec3, motion: Vec3, pose: Pose, i: usize, right: bool, bike: bool, shell: bool, own: bool) void {
     const shot = &arms.shots[k];
     shot.size = if (shell) 0.45 else 0.55;
@@ -243,11 +255,11 @@ fn release(k: usize, original: Vec3, motion: Vec3, pose: Pose, i: usize, right: 
     shot.right_rail = right;
     if (!bike) {
         wings[i][@intFromBool(right)].drum(shell).launch(shell);
-        root = arms.placed(pose.root, pose.head, sweep.bore(right, shell));
-        shot.sweep = true;
+        root = arms.placed(carrier(pose, right), pose.head, rails.bore(right, shell));
+        shot.staggered = true;
     }
-    const front = root.add(axis.scale(if (bike) 0.66 else sweep.nose));
-    const rear = root.sub(axis.scale(if (bike) 0.596 else sweep.tail));
+    const front = root.add(axis.scale(if (bike) 0.66 else rails.nose));
+    const rear = root.sub(axis.scale(if (bike) 0.596 else rails.tail));
     arms.loose(k, if (shell) .shell else if (bike) .bike else .car, front, rear, axis, motion, own);
 }
 
@@ -259,9 +271,9 @@ pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool) 
     if (!v.alive()) return null;
     const p = poseOf(v, i, alpha);
     const bike = v.twoWheeled();
-    const local = if (!bike) sweep.bore(right, shell) else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rules.railHeight(1), 0);
-    const at = arms.placed(p.root, p.head, local);
-    return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else sweep.tail)), .dir = p.head.z };
+    const local = if (!bike) rails.bore(right, shell) else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rules.railHeight(1), 0);
+    const at = arms.placed(if (bike) p.root else carrier(p, right), p.head, local);
+    return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else rails.tail)), .dir = p.head.z };
 }
 
 pub fn releaseAir(g: *const Game, i: usize, k: usize, n: u8, bank: u8) void {
@@ -292,7 +304,14 @@ pub fn remoteRelease(g: *const Game, i: usize, k: usize, ordinal: u8) void {
     const axis = if (ordinal != 0) p.head.z else way;
     const clearance: f32 = if (shell) (if (v.twoWheeled()) 1 else 1.1) else if (ordinal != 0) 1.1 else 1.06;
     const origin = m.pos.sub(axis.scale(clearance));
-    const right = if (ordinal > 0) ordinal == 2 else origin.sub(p.root).dot(p.head.x) > 0;
+    // A broadside shot can put both fenders on the same side of the
+    // sight line. Compare the two physical muzzles for single car shots.
+    const right = if (ordinal > 0)
+        ordinal == 2
+    else if (shell and !v.twoWheeled())
+        origin.distance(barrel(p, false, true)) < origin.distance(barrel(p, false, false))
+    else
+        origin.sub(p.root).dot(p.head.x) > 0;
     var visual = p;
     if (v.twoWheeled()) visual.head.z = axis;
     release(k, origin, motion, visual, i, right, v.twoWheeled(), shell, false);
@@ -309,8 +328,12 @@ pub fn primed(i: usize) bool {
     return arms.live() and i < racks.len and racks[i].loaded();
 }
 
+fn carrier(p: Pose, right: bool) Vec3 {
+    return arms.placed(p.deck, p.body, vec(rails.spread * rails.sign(right), p.lift[@intFromBool(right)], 0));
+}
+
 fn barrel(p: Pose, bike: bool, right: bool) Vec3 {
-    return arms.placed(p.root, p.head, if (bike) vec(0, 0.01, 0) else sweep.bore(right, true));
+    return arms.placed(if (bike) p.root else carrier(p, right), p.head, if (bike) vec(0, 0.01, 0) else rails.bore(right, true));
 }
 pub fn bazookaBore(v: vehicle.Vehicle, i: usize) Vec3 {
     return barrel(poseOf(v, i, 1), v.twoWheeled(), racks[i].right_barrel);
@@ -468,7 +491,9 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
     const head = arms.tipped(ring, r.lift);
     const root = if (bike) base else arms.placed(base, ring, head_at);
 
-    return .{ .base = base, .body = shell.basis, .ring = ring, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
+    const deck = arms.placed(shell.pos, shell.basis, vec(0, deck_height[raw.kind], if (cage(raw.kind)) -0.255 else -1.341));
+    const lift = rails.heights(ring.z.dot(shell.basis.x), head.z.dot(shell.basis.y), m.y - deck_height[raw.kind]);
+    return .{ .base = base, .body = shell.basis, .deck = deck, .lift = lift, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
 }
 
 pub fn clock(i: usize, k: rules.Kind, dt: f32) void {
@@ -651,9 +676,9 @@ fn show(r: *gfx.Renderer, p: Part, at: Vec3, b: Basis) void {
 // The same projectile is used on the rack and during ejection. Keep the
 // combined pair mesh for the steady state, including distant vehicles.
 pub fn departing(r: *gfx.Renderer, tail: Vec3, dir: Vec3, wide: bool) bool {
-    const part: Part = if (wide) .sweep_round else .round;
+    const part: Part = if (wide) .rail_round else .round;
     if (looks[@backingInt(part)] == null) return false;
-    const center = tail.add(dir.scale(if (wide) sweep.tail else 0.596));
+    const center = tail.add(dir.scale(if (wide) rails.tail else 0.596));
     // The rack GLB points along local +Z. Basis.facing uses -Z as forward.
     show(r, part, center, Basis.facing(dir.neg()));
     return true;
@@ -679,27 +704,29 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         return;
     }
 
-    if (far) {
-        show(r, .foot, p.base, p.body);
-
-        return show(r, .tubes, p.root, p.head);
-    }
-
-    show(r, .seat, p.base, p.body);
-    show(r, .yoke, p.base, p.ring);
-    if (wings[i][0].idle() and wings[i][1].idle()) return show(r, .sweep_loaded, p.root, p.head);
-    show(r, .head, p.root, p.head);
+    if (cage(raw.kind)) show(r, .yoke, p.deck, p.body);
+    if (!far) show(r, .seat, p.deck, p.body);
     for (wings[i], 0..) |wing, side| {
         const right = side != 0;
+        const at = carrier(p, right);
+        var post = p.body;
+        post.y = post.y.scale(p.lift[side]);
+        show(r, .foot, at.sub(post.y), post);
+        if (far or wing.idle()) {
+            const part: Part = if (far) (if (right) .far_right else .far_left) else (if (right) .loaded_right else .loaded_left);
+            show(r, part, at, p.head);
+            continue;
+        }
+        show(r, if (right) .bracket_right else .bracket_left, at, p.head);
         drawDrum(r, p, right, true, wing.inner, 0);
         drawDrum(r, p, right, false, wing.outer, racks[i].reload);
     }
 }
 
-fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: sweep.Drum, reload: f32) void {
-    const sign = sweep.sign(right);
-    const at = arms.placed(p.root, p.head, sweep.pivot(right, shell));
-    const angle = sign * (sweep.cant + drum.rotation(shell));
+fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: rails.Drum, reload: f32) void {
+    const sign = rails.sign(right);
+    const at = arms.placed(carrier(p, right), p.head, rails.pivot(right, shell));
+    const angle = sign * (rails.cant + drum.rotation(shell));
     const c = @cos(angle);
     const s = @sin(angle);
     const b = Basis{
@@ -707,21 +734,21 @@ fn drawDrum(r: *gfx.Renderer, p: Pose, right: bool, shell: bool, drum: sweep.Dru
         .y = p.head.y.scale(c).sub(p.head.x.scale(s)),
         .z = p.head.z,
     };
-    if (drum.empty == 0 and drum.remaining == 0) return show(r, .sweep_pair, at, b);
+    if (drum.empty == 0 and drum.remaining == 0) return show(r, .rail_pair, at, b);
 
-    show(r, .sweep_roll, at, b);
+    show(r, .rail_roll, at, b);
     // Positive X in the rotating frame starts outside and finishes in
     // the firing slot. At rest the same slot is on the inside again.
     const turning = drum.remaining > 0;
-    const reserve = b.x.scale(if (turning) sign * sweep.offset else -sign * sweep.offset);
-    if (drum.empty < 2) show(r, .sweep_round, at.add(reserve), b);
+    const reserve = b.x.scale(if (turning) sign * rails.offset else -sign * rails.offset);
+    if (drum.empty < 2) show(r, .rail_round, at.add(reserve), b);
     const feed = if (drum.empty == 0) @as(f32, 1) else drum.feeding(shell, reload);
     if (feed > 0) {
         const socket = if (drum.empty == 2) at.add(reserve) else at.sub(reserve);
         // Lift from below, then seat the last 28 mm along the rail.
         const lift = p.head.y.scale(0.145 * (1 - feed));
         const seat = b.z.scale(0.028 * (1 - feed * feed));
-        show(r, .sweep_round, socket.sub(lift).sub(seat), b);
+        show(r, .rail_round, socket.sub(lift).sub(seat), b);
     }
 }
 

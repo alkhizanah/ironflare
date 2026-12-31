@@ -48,7 +48,7 @@ def atlas():
         x = i * 64
         pen.rectangle((x, 128, x + 63, 255), fill=color)
         if i == optic:
-            # Sweep case wrap. Bike UVs remain untouched.
+            # Rail case wrap. Bike UVs remain untouched.
             for y, color in [(128, "#252a34"), (148, "#9c9da2"), (151, "#323946"),
                              (167, "#151c26"), (176, "#343d4e"), (189, "#171f2a"),
                              (192, "#dd8428"), (196, "#2c323b"), (201, "#ced3d7"),
@@ -216,22 +216,7 @@ def rocket(m, x, y, low=False):
         m.face(pts[::-1], fin)
 
 
-def base(m, mount, low):
-    m.beam((0, -0.025, 0), (0, 0.045, 0), 0.39, 0.39, steel, 10, True)
-    for s in (-1, 1):
-        m.beam((0.288 * s, -0.066, -0.23), (0.288 * s, -0.066, 0.23), 0.078, 0.054, black, cap=True)
-        for z in (-0.168, 0.168):
-            m.beam((0, -0.004, z), (0.296 * s, -0.067, z), 0.052, 0.064, steel)
-        mount.beam((s * 0.115, 0.04, 0), (s * 0.115, 0.24, 0), 0.042, 0.114, rail, cap=True)
-        mount.beam((s * 0.141, 0.056, -0.122), (s * 0.167, 0.204, -0.023), 0.032, 0.032, brass, 5)
-        if not low:
-            mount.beam((s * 0.141, 0.056, 0.122), (s * 0.167, 0.204, 0.023), 0.032, 0.032, brass, 5)
-            for z in (-0.17, 0.17):
-                m.beam((s * 0.287, -0.05, z), (s * 0.287, -0.025, z), 0.03, 0.03, rim, 5, True)
-    mount.beam((0, 0.037, 0), (0, 0.082, 0), 0.315, 0.315, black, 8, True)
-
-
-# Local +Z points down the rail. These pivots match src/client/sweep.zig.
+# Local +Z points down the rail. These pivots match src/client/rails.zig.
 def attach(dst, src, at=(0, 0, 0), angle=0):
     c, s = math.cos(angle), math.sin(angle)
     rotate = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
@@ -241,37 +226,58 @@ def attach(dst, src, at=(0, 0, 0), angle=0):
     dst.faces.extend(tuple(start + i for i in f) for f in src.faces)
 
 
-def sweep(directory):
-    head, loaded, far, roll, pair, dart = [Mesh() for _ in range(6)]
-    # A wide case and dark recessed nozzle. The circumferential bands
-    # and the silver tip are painted into the existing launcher atlas.
-    dart.profile(0, 0, [(-0.273, 0, soot), (-0.32, 0.069, soot), (-0.32, 0.09, rim),
-                        (0.38, 0.09, None), (0.535, 0.067, None), (0.635, 0, None)], 16)
+def rails(directory):
+    # The two independent shoes leave the entire rear window clear.
+    seat, bridge, post, head, roll, pair, dart = [Mesh() for _ in range(7)]
+    for x in (-0.69, 0.69):
+        seat.beam((x, -0.024, -0.33), (x, -0.024, 0.28), 0.28, 0.115, black, 8, True)
+        seat.beam((x, 0.019, -0.215), (x, 0.019, 0.188), 0.225, 0.044, steel, cap=True)
+    # A travel sleeve and two braces keep the raised broadside position
+    # visually connected to the full length of the axle shoe.
+    post.beam((0, 0, 0), (0, 1, 0), 0.136, 0.158, steel, 6)
+    post.beam((0, 0, 0), (0, 0.56, 0), 0.185, 0.228, black, cap=True)
+    for sign in (-1, 1):
+        post.beam((0, 0, sign * 0.24), (0, 0.81, sign * 0.058), 0.087, 0.044, rail)
+    bridge.beam((-0.78, -0.033, 0), (0.78, -0.033, 0), 0.098, 0.215, black, 6, True)
+    head.beam((0, -0.105, 0), (0, 0, 0), 0.161, 0.183, black, 6, True)
+    # The recessed graphite nozzle and the metal lip face the chase camera.
+    dart.profile(0, 0, [(-0.423, 0, soot), (-0.47, 0.068, soot), (-0.47, 0.088, rim),
+                        (0.354, 0.088, None), (0.385, 0.082, None), (0.505, 0, None)], 15)
     for i, (*vertex, u, v) in enumerate(dart.vertices):
         if v < 0.5:
-            dart.vertices[i] = (*vertex, (326 + 52 * v * 2) / 512, (135 + (vertex[2] + 0.32) * 92) / 256)
+            dart.vertices[i] = (*vertex, (326 + 52 * v * 2) / 512, (135 + (vertex[2] + 0.47) * 70) / 256)
     for side in (-1, 1):
-        y = side * 0.091
-        roll.beam((-0.146, y, 0), (0.146, y, 0), 0.037, 0.151, rim, cap=True)
-        attach(pair, dart, (side * 0.099, 0, 0))
-    roll.beam((0, -0.09, 0), (0, 0.09, 0), 0.03, 0.107, black)
+        y = side * 0.095
+        roll.beam((-0.158, y, -0.147), (0.158, y, -0.147), 0.028, 0.104, rim, cap=True)
+        roll.beam((-0.116, y * 1.16, -0.147), (0.116, y * 1.16, -0.147), 0.006, 0.038, brass)
+        attach(pair, dart, (side * 0.095, 0, 0))
+    roll.beam((0, -0.096, -0.147), (0, 0.096, -0.147), 0.013, 0.10, black)
+    roll.beam((0, 0, -0.15), (0, 0, 0.18), 0.012, 0.012, steel)
     attach(pair, roll)
-    for m in (head, far):
-        m.beam((0, 0, -0.197), (0, 0, 0.196), 0.174, 0.136, black, 6, True)
-    for sign in (-1, 1):
-        a = 0.19 * sign
-        head.beam((0, 0.033, 0), (sign * 0.827, 0.19, 0), 0.052, 0.067, black, cap=True)
-        for arm, z in ((0.194, 0.067), (0.598, -0.067)):
-            center = (0.055 * sign + arm * sign * math.cos(a), 0.042 + arm * math.sin(0.19), z)
+    for sign, suffix in ((-1, "left"), (1, "right")):
+        loaded, far, bracket = Mesh(), Mesh(), Mesh()
+        attach(loaded, head)
+        a = -0.275 * sign
+        for x, y, z in ((-0.17, 0.085, -0.078), (0.17, -0.085, 0.078)):
+            center = (sign * x, y, z)
             attach(loaded, pair, center, a)
-            for dx in (-0.099, 0.099):
-                far.profile(center[0] + dx * math.cos(a), center[1] + dx * math.sin(a),
-                            [(z - 0.32, 0, soot), (z - 0.32, 0.09, soot),
-                             (z + 0.4, 0.09, None), (z + 0.635, 0, None)], 6)
-    attach(loaded, head)
-    for name, m in [('sweep_loaded', loaded), ('sweep_roll', roll), ('sweep_pair', pair), ('sweep_round', dart)]:
-        m.export(directory / (name + '.glb'))
-    return head, loaded, far
+            bracket.beam((0, -0.045, 0), center, 0.04, 0.045, black)
+            for dx in (-0.095, 0.095):
+                far.profile(center[0] + dx * math.cos(a), y + dx * math.sin(a),
+                            [(z - 0.47, 0, soot), (z - 0.47, 0.088, soot),
+                             (z + 0.354, 0.088, None), (z + 0.505, 0, None)], 7)
+        attach(loaded, bracket)
+        attach(far, bracket)
+        attach(bracket, head)
+        for key, part in (("loaded", loaded), ("far", far), ("bracket", bracket)):
+            part.export(directory / f"{key}_{suffix}.glb")
+    for key, obj in (("seat", seat), ("yoke", bridge), ("foot", post), ("head", head),
+                     ("rail_roll", roll), ("rail_pair", pair), ("rail_round", dart)):
+        obj.export(directory / (key + ".glb"), atlas() if obj is head else None)
+    near = len(seat.faces) + len(bridge.faces) + 2 * (len(loaded.faces) + len(post.faces))
+    distant = len(bridge.faces) + 2 * (len(far.faces) + len(post.faces))
+    print("staggered rails", near, "far", distant)
+    assert near <= 1444 and distant <= 376
 
 
 def saddle(arm, rack, low):
@@ -298,25 +304,17 @@ def build(directory):
     arm, rack, tube = Mesh(), Mesh(), Mesh()
     saddle(arm, rack, False)
     saddle(tube, tube, True)
-    seat, yoke, pair, foot = [Mesh() for _ in range(4)]
-    base(seat, yoke, False)
-    base(foot, foot, True)
-    head, loaded, far = sweep(directory)
+    rails(directory)
+    pair = Mesh()
     single = Mesh()
     rocket(single, 0, 0)
     single.export(directory / "round.glb")
     for x in (-0.48, 0.48):
         rocket(pair, x, 0)
-    count = sum(len(m.faces) for m in (seat, yoke, loaded))
-    print("near", count, "far", len(foot.faces) + len(far.faces))
-    assert count <= 1444 and len(foot.faces) + len(far.faces) <= 519
     print("bike", len(arm.faces) + len(rack.faces) + len(pair.faces), "far", len(tube.faces))
     assert len(arm.faces) + len(rack.faces) + len(pair.faces) <= 820 and len(tube.faces) <= 219
-    for key, obj in (("arm", arm), ("single", rack), ("tube", tube)):
+    for key, obj in (("arm", arm), ("single", rack), ("tube", tube), ("pair", pair)):
         obj.export(directory / (key + ".glb"))
-    for key, obj in zip(("seat", "yoke", "head", "pair", "foot", "tubes"), (seat, yoke, head, pair, foot, far)):
-        print(key, len(obj.faces))
-        obj.export(directory / (key + ".glb"), atlas() if obj is head else None)
 
 
 if __name__ == "__main__":
