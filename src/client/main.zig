@@ -225,7 +225,10 @@ const Frame = struct {
     pad_used: bool = false,
 };
 
-fn readKeyboard(captured: bool, zooming: bool) Controls {
+var wheel_up: f32 = 0;
+var wheel_down: f32 = 0;
+
+fn readKeyboard(captured: bool, zooming: bool, game: *Game) Controls {
     if (!captured) return .{};
 
     const keys = [_]c_int{ rl.KEY_ONE, rl.KEY_TWO, rl.KEY_THREE, rl.KEY_FOUR, rl.KEY_FIVE };
@@ -242,7 +245,29 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
         if (!ctrl or !(driving.driving() or air.flying() or battle.active())) select = @intCast(i);
     }
 
-    const wheel = rl.GetMouseWheelMove();
+    var wheel = rl.GetMouseWheelMove();
+    if (game.parkourEnabled()) {
+        const q = &game.move_taps;
+        if (rl.IsKeyPressed(rl.KEY_F3)) game.move_debug = !game.move_debug;
+        if (rl.IsKeyPressed(rl.KEY_SPACE)) q.jump = true;
+        if (rl.IsKeyPressed(rl.KEY_LEFT_CONTROL)) q.crouch = true;
+        for ([_]c_int{ rl.KEY_W, rl.KEY_S, rl.KEY_A, rl.KEY_D }, 0..) |key, i| {
+            if (rl.IsKeyPressed(key)) q.add(@fromBackingInt(@intCast(i)), game.yaw);
+        }
+        if (!zooming and settings.parkour_wheel and wheel != 0) {
+            if (wheel > 0) {
+                wheel_up += wheel;
+                const count: usize = @intFromFloat(@min(5, @floor(wheel_up)));
+                for (0..count) |_| q.add(.wheel, game.yaw);
+                wheel_up -= @floor(wheel_up);
+            } else {
+                wheel_down -= wheel;
+                if (wheel_down >= 1) q.jump = true;
+                wheel_down -= @floor(wheel_down);
+            }
+            wheel = 0;
+        }
+    }
     const bike = brawl.riding_bike;
     const left = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
     const right = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT);
@@ -2731,6 +2756,8 @@ fn session(ui_dir: []const u8) bool {
     parry.stage.init();
 
     if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
+    const trace_parkour = std.c.getenv("DF_TEST") != null and std.c.getenv("DF_PARKOUR_TRACE") != null;
+    if (trace_parkour) game.move_debug = true;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
     pad_log = std.c.getenv("DF_PADLOG") != null;
 
@@ -3140,7 +3167,7 @@ fn session(ui_dir: []const u8) bool {
 
         const rmb = captured and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT);
         const wheel_zoom = !game.flightAimLimited() and (game.zooming() or (rmb and game.hasScope() and game.magnified()));
-        var controls = merge(readKeyboard(captured, wheel_zoom), pad_frame.controls);
+        var controls = merge(readKeyboard(captured, wheel_zoom, &game), pad_frame.controls);
 
         if (combat_mouse) {
             mouse_aim = .{};
@@ -3331,6 +3358,10 @@ fn session(ui_dir: []const u8) bool {
         const step_dt: f32 = killcam.pace(&game, if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) * crash.timeScale(&game) else if (dronemode.active and !net.active) sim_dt * droneWarp() else parry.slowed(&game, sim_dt), sim_dt);
 
         game.simulate(step_dt, controls);
+        if (trace_parkour) {
+            const p = &game.player;
+            std.debug.print("MOVE {d:.3} {s} {d:.3} {d:.3} {d:.3} {d:.3} {d:.3} {d:.3}\n", .{ press_clock, @tagName(p.parkour.mode), p.pos.x, p.pos.y, p.pos.z, p.vel.flatLength(), p.vel.y, p.parkour.glide });
+        }
 
         if (bench.active and !bench.badminton and !game.racing) bench.place(&game);
 

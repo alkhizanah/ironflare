@@ -18,6 +18,8 @@ pub var ui: f32 = 0.8;
 pub var mouse_sens: f32 = 1;
 pub var ads_sens: f32 = 0.95;
 pub var invert_y = false;
+pub var parkour = true;
+pub var parkour_wheel = true;
 pub var mouse_jet = true;
 pub var expert_jet = false;
 pub var fov: f32 = 80;
@@ -189,6 +191,8 @@ pub fn reset() void {
     mouse_sens = 1;
     ads_sens = 0.95;
     invert_y = false;
+    parkour = true;
+    parkour_wheel = true;
     mouse_jet = true;
     expert_jet = false;
     fov = 80;
@@ -295,7 +299,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [85 + character_count]Field {
+fn fields() [87 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -303,6 +307,8 @@ fn fields() [85 + character_count]Field {
         .{ .name = "ui", .ptr = .{ .f = &ui } },
         .{ .name = "mouse_sens", .ptr = .{ .f = &mouse_sens } },
         .{ .name = "ads_sens", .ptr = .{ .f = &ads_sens } },
+        .{ .name = "parkour", .ptr = .{ .b = &parkour } },
+        .{ .name = "parkour_wheel", .ptr = .{ .b = &parkour_wheel } },
         .{ .name = "invert_y", .ptr = .{ .b = &invert_y } },
         .{ .name = "mouse_jet", .ptr = .{ .b = &mouse_jet } },
         .{ .name = "expert_jet", .ptr = .{ .b = &expert_jet } },

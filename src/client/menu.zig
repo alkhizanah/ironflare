@@ -56,6 +56,8 @@ const gameplay = [_]Item{
     .{ .label = "Mouse sensitivity", .kind = .{ .slider = .{ .ptr = &settings.mouse_sens, .min = 0.2, .max = 3, .step = 0.05, .fmt = .times } } },
     .{ .label = "Aim sensitivity", .kind = .{ .slider = .{ .ptr = &settings.ads_sens, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } } },
     .{ .label = "Invert look", .kind = .{ .toggle = &settings.invert_y } },
+    .{ .label = "Parkour movement", .kind = .{ .toggle = &settings.parkour } },
+    .{ .label = "Wheel jump and strafe", .kind = .{ .toggle = &settings.parkour_wheel } },
     .{ .label = "Jet follows the mouse", .kind = .{ .toggle = &settings.mouse_jet } },
     .{ .label = "Manual dogfight controls", .kind = .{ .toggle = &settings.expert_jet } },
     .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },

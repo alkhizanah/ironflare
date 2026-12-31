@@ -995,6 +995,9 @@ pub const Game = struct {
     crouched: bool = false,
     sprint_was: bool = false,
     jump_latch: bool = false,
+    move_taps: movement.parkour.Taps = .{},
+    move_debug: bool = false,
+    move_fov: f32 = 0,
     jetpack_latch: bool = false,
     yaw: f32,
     pitch: f32 = 0,
@@ -1233,6 +1236,22 @@ pub const Game = struct {
         return !g.racing and g.dead <= 0 and !air.flying() and !driving.driving() and !battle.active() and !tennis.active();
     }
 
+    pub fn parkourEnabled(g: *const Game) bool {
+        return settings.parkour and !g.racing and !tennis.active() and !swordmode.active() and
+            !(points.playing(g) and points.m.state.held(points.mine())) and
+            !dronemode.active and !@import("jetmode.zig").active and g.dead <= 0 and !g.player.jetpack and
+            !driving.driving() and !air.flying() and !battle.airborne() and !arms.riding();
+    }
+
+    pub fn resetTraversal(g: *Game) void {
+        g.player.parkour = .{};
+        g.player.gripping = false;
+        g.player.buffer = 0;
+        g.move_taps = .{};
+        g.move_fov = 0;
+        g.jump_latch = false;
+    }
+
     pub fn simulate(g: *Game, frame_dt: f32, given: Controls) void {
         if (swordmode.active()) return swordmode.simulate(g, frame_dt);
 
@@ -1253,20 +1272,28 @@ pub const Game = struct {
         }
 
         const agile = !tennis.active();
+        const v4 = g.parkourEnabled();
+        if (!v4) {
+            g.move_taps = .{};
+            if (g.player.parkour.attached()) g.resetTraversal();
+        }
 
         if (c.crouch_tap) g.crouched = !g.crouched;
-        if (!alive or !agile or c.jump or c.jetpack or g.player.jetpack or (c.sprint and !g.sprint_was)) g.crouched = false;
+        if (!alive or !agile or (!v4 and c.jump) or c.jetpack or g.player.jetpack or (!v4 and c.sprint and !g.sprint_was)) g.crouched = false;
 
         g.sprint_was = c.sprint;
 
         var input: movement.Input = .{
             .agile = agile,
+            .traversal = v4,
+            .walk = c.steady, // Shift or L3, independent of touch auto-sprint.
+            .taps = if (v4) &g.move_taps else null,
             .crouch = alive and (c.crouch or g.crouched),
             .grip = alive and (c.grip or c.jump),
             .forward = if (alive) c.forward * guard else 0,
             .right = if (alive) c.right * guard else 0,
             .walk_pace = movement.combat_walk_speed,
-            .jump = g.jump_latch,
+            .jump = g.jump_latch or (v4 and c.grip),
             .jet_ascend = alive and c.jet_ascend,
             .jet_descend = alive and c.jet_descend,
             .aiming = g.ads > 0.5,
@@ -1345,7 +1372,9 @@ pub const Game = struct {
 
                 if (battle.active()) battle.step(g);
 
-                input.jump = alive and c.jump;
+                input.jump = alive and (c.jump or (v4 and c.grip));
+                input.taps = null;
+                g.move_taps = .{};
                 g.jump_latch = false;
 
                 if (!air.flying()) air.tick(g, .{});
@@ -1579,7 +1608,14 @@ pub const Game = struct {
         const sink = -g.player.vel.y;
         const sliding = g.player.slide;
 
+        const tucked = g.player.parkour.tucked;
         movement.step(&g.player, input, pieces);
+        if (tucked != g.player.parkour.tucked and !g.player.grounded) {
+            // Keep the eye in place while the feet tuck up in midair.
+            const delta = (movement.height - movement.low_height) * (if (tucked) @as(f32, -1) else 1);
+            g.prev_pos.y += delta;
+            g.stoop += delta;
+        }
         tennis.guide(you, &g.player);
 
         if (!was and g.player.grounded) haptics.landing(sink);
@@ -1688,7 +1724,7 @@ pub const Game = struct {
             .steady = steady,
             .shoulder = shoulder,
             .shoulder_distance = shoulder_distance,
-            .shoulder_fov = shoulder_fov,
+            .shoulder_fov = shoulder_fov + g.move_fov * (1 - g.ads),
             .shoulder_frame = shoulder_frame,
             .shoulder_width = thirdcam.normal.width,
             .shoulder_wide = g.tps_motion.wide,
@@ -1740,6 +1776,9 @@ pub const Game = struct {
         g.recoil *= @exp(-dt * 6);
         g.recoil_yaw *= @exp(-dt * 6);
         g.step_offset *= @exp(-dt * 14);
+        const glide = g.player.parkour.glide > 0;
+        const target_fov: f32 = if (!g.parkourEnabled() or g.player.boost) 0 else if (glide) 10 else 10 * @max(if (g.player.slide) @as(f32, 0.42) else 0, math.clamp01((g.player.vel.flatLength() - 7) / 5.4));
+        g.move_fov += (target_fov - g.move_fov) * (1 - @exp(-dt * 14));
         g.stoop += ((if (g.player.low) @as(f32, movement.eye_height - movement.low_eye) else 0) - g.stoop) * (1 - @exp(-dt * 13));
 
         g.scald(dt);
@@ -5041,7 +5080,7 @@ pub const Game = struct {
         g.step_offset = 0;
         g.stoop = 0;
         g.crouched = false;
-        g.jump_latch = false;
+        g.resetTraversal();
         g.jetpack_latch = false;
         g.yaw = if (tennis.active()) tennis.facing(team.of(you)) else if (points.active()) g.spawnYaw(mine, g.player.pos) else openView(g.player.eye(), world.spawn_yaws[best]);
         g.pitch = 0;

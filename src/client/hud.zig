@@ -124,6 +124,13 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
     }
     if (net.dialogUp()) return;
 
+    if (g.move_debug and g.parkourEnabled()) {
+        const p = &g.player;
+        const state = &p.parkour;
+        const label = if (state.glide > 0) "superglide" else @tagName(state.mode);
+        const cells = [_]kit.Cell{.{ .text = print(&buf, "{s}   {d:.1} m/s   vertical {d:.1}   lurch {d:.2}s   fatigue {d:.2}s   pull {d:.2}s", .{ label, p.vel.flatLength(), p.vel.y, state.lurch, @max(0, 0.8 - state.recovery), if (state.mode == .mantle) @max(0, 0.32 - state.elapsed) else 0 }) }};
+        kit.infoBar(22 * u, 94 * u, u, &cells);
+    }
     if (scopeFilled(g)) {
         crosshair(g, view, cx, cy, u);
 
@@ -1631,6 +1638,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
     frame.text(theme.bold, controlHeading(), area.x + 10 * s, area.y + 12 * s, 14 * s, area.width, kit.muted);
 
+    const parkour = g.parkourEnabled();
     for (binds, 0..) |b, i| {
         const col = i % cols;
         const row = i / cols;
@@ -1642,7 +1650,8 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
         if (row % 2 == 0) frame.stripe(cell, s, 1);
 
         cutKey(chip_x, mid, chips[col], s, b.k);
-        frame.text(theme.bold, b.a, label_x, mid, 16 * s, cell.x + col_w - label_x - 8 * s, kit.cream);
+        const action = if (parkour and (std.mem.eql(u8, b.a, "Run") or std.mem.eql(u8, b.a, "Sprint"))) "Walk" else b.a;
+        frame.text(theme.bold, action, label_x, mid, 16 * s, cell.x + col_w - label_x - 8 * s, kit.cream);
     }
 }
 

@@ -1676,6 +1676,7 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
             g.player.pos = me.pos;
             g.prev_pos = me.pos;
             g.player.vel = .{};
+            g.resetTraversal();
             faceSpawn(g, me.pos);
         }
     }
@@ -1685,6 +1686,7 @@ fn applySelf(g: *Game, me: net.Ent, latest: *const net.Snapshot) void {
         g.player.pos = me.pos;
         g.prev_pos = me.pos;
         g.player.vel = .{};
+        g.resetTraversal();
         points.land(me.pos);
 
         if (points.playing(g) and points.m.state.phase == .prepare) g.yaw = points.facing(me.pos);
