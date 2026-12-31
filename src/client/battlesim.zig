@@ -3,7 +3,7 @@ const shared = @import("shared");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const carguns = @import("carguns.zig");
-const drums = @import("drums.zig");
+const sweep = @import("sweep.zig");
 const battle = @import("battle.zig");
 const game_mod = @import("game.zig");
 const jobs = @import("jobs.zig");
@@ -721,8 +721,8 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
             try std.testing.expect(!carguns.rocketFor(g, i, game_mod.you, vehicle.forward()));
             try std.testing.expect(arms.shots[0].rocket and !arms.shots[1].m.active);
             if (n == 0) first = arms.shots[0].m.pos;
-            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else 2 * drums.bore(true, true).x;
-            try std.testing.expectEqual(kind != bike, arms.shots[0].drum);
+            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else 2 * sweep.bore(true, true).x;
+            try std.testing.expectEqual(kind != bike, arms.shots[0].sweep);
             try std.testing.expectApproxEqAbs(offset, first.distance(arms.shots[0].m.pos), 0.001);
             carguns.clock(i, shared.carguns.kindOf(kind), shared.carguns.shell_gap);
             try std.testing.expectEqual(@as(u8, 0), rack.rounds);
@@ -775,8 +775,8 @@ fn testCarMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, carguns.converged(muzzle, ship, look)));
             const shot = arms.shots[0];
             try std.testing.expect(shot.m.vel.normalize().cross(ship.sub(shot.m.pos)).length() < 0.002);
-            try std.testing.expect(shot.drum);
-            try std.testing.expect(shot.root.add(shot.rail.?.scale(drums.tail)).distance(muzzle) < 0.001);
+            try std.testing.expect(shot.sweep);
+            try std.testing.expect(shot.root.add(shot.rail.?.scale(sweep.tail)).distance(muzzle) < 0.001);
             try std.testing.expectEqual(side == 0, rack.right_barrel);
             carguns.clock(i, guns.car, guns.shell_gap);
         }
@@ -806,8 +806,8 @@ fn testCarMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(s.kind == .car and s.met);
         }
         try std.testing.expectEqual(a.m.vel, b.m.vel);
-        try std.testing.expect(a.drum and b.drum);
-        try std.testing.expectApproxEqAbs(2 * drums.bore(true, false).x, a.root.distance(b.root), 0.001);
+        try std.testing.expect(a.sweep and b.sweep);
+        try std.testing.expectApproxEqAbs(2 * sweep.bore(true, false).x, a.root.distance(b.root), 0.001);
         try std.testing.expectApproxEqAbs(@as(f32, 0.96), a.m.pos.distance(b.m.pos), 0.001);
         try std.testing.expectEqual(guns.damage, a.damage + b.damage);
         try std.testing.expectEqual(@as(f32, 1), a.blast_scale + b.blast_scale);

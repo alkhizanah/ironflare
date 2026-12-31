@@ -52,8 +52,7 @@ const Shot = struct {
     root: Vec3 = .{},
     root_vel: Vec3 = .{},
     rail: ?Vec3 = null,
-    drum: bool = false,
-    socket: Vec3 = .{},
+    sweep: bool = false,
     right_rail: bool = false,
     lit: bool = false,
     rocket: bool = false,
@@ -437,11 +436,11 @@ fn flightPose(g: *const Game, s: *const Shot, alpha: f32) FlightPose {
     const t = math.clamp01((s.m.lived - slide) / (duration - slide));
     const u = t * t * (3 - 2 * t);
     const along = s.m.lived / slide;
-    const length: f32 = if (s.drum) @import("drums.zig").nose + @import("drums.zig").tail else 1.256;
+    const length: f32 = if (s.sweep) @import("sweep.zig").nose + @import("sweep.zig").tail else 1.256;
     const travel = length * (if (along < 1) along * along else 1 + 2 * (along - 1));
     var tail = s.root.add(s.root_vel.scale(s.m.lived));
     if (s.from == .vehicle) {
-        if (carguns.liveRail(g, s.from.vehicle, alpha, s.right_rail, s.rocket, s.socket)) |mount| {
+        if (carguns.liveRail(g, s.from.vehicle, alpha, s.right_rail, s.rocket)) |mount| {
             rail = mount.dir;
             tail = mount.tail;
         }
@@ -450,7 +449,7 @@ fn flightPose(g: *const Game, s: *const Shot, alpha: f32) FlightPose {
     return .{ .at = start.lerp(current_pose.at, u), .dir = rail.lerp(current_pose.dir, u).normalize() };
 }
 
-test "twin drums: ejection follows the visible rack even above 200 km/h" {
+test "Sweep launcher: ejection follows the visible rack even above 200 km/h" {
     const g = try std.testing.allocator.create(Game);
     defer std.testing.allocator.destroy(g);
     const saved = carguns.racks[0];
@@ -461,17 +460,16 @@ test "twin drums: ejection follows the visible rack even above 200 km/h" {
     car.speed = 66;
     car.prev = car.pos.sub(car.forward().scale(car.speed * movement.dt));
     for ([_]bool{ true, false }) |rocket| {
-        var s = Shot{ .from = .{ .vehicle = 0 }, .rail = car.forward(), .rocket = rocket, .drum = true };
+        var s = Shot{ .from = .{ .vehicle = 0 }, .rail = car.forward(), .rocket = rocket, .sweep = true };
         s.m.vel = car.forward().scale(130);
         s.m.pos = car.pos.add(car.forward().scale(20));
         s.root_vel = car.forward().scale(car.speed);
-        s.socket = @import("drums.zig").Drum.offset(.{}, false, rocket);
-        s.root = carguns.liveRail(g, 0, 1, false, rocket, s.socket).?.tail;
+        s.root = carguns.liveRail(g, 0, 1, false, rocket).?.tail;
         s.m.lived = movement.dt;
         const slide: f32 = if (rocket) 0.110 else 0.140;
-        const distance = (@import("drums.zig").nose + @import("drums.zig").tail) * (movement.dt / slide) * (movement.dt / slide);
+        const distance = 0.955 * (movement.dt / slide) * (movement.dt / slide);
         for ([_]f32{ 0, 0.5, 1 }) |alpha| {
-            const mount = carguns.liveRail(g, 0, alpha, false, rocket, s.socket).?;
+            const mount = carguns.liveRail(g, 0, alpha, false, rocket).?;
             const at = flightPose(g, &s, alpha).exhaust(s.size);
             try std.testing.expect(at.distance(mount.tail.add(mount.dir.scale(distance))) < 0.001);
         }
@@ -620,7 +618,7 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, eye: Vec3, alpha: f32) void {
         const pose = flightPose(g, &s, alpha);
         if (!gfx.sphereVisible(pose.at, 3) or pose.at.distance(eye) > missile_seen) continue;
         if (s.rail != null and s.m.lived < (if (s.rocket) @as(f32, 0.145) else 0.195)) {
-            if (carguns.departing(r, pose.exhaust(s.size), pose.dir, s.drum)) continue;
+            if (carguns.departing(r, pose.exhaust(s.size), pose.dir, s.sweep)) continue;
         }
         missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
