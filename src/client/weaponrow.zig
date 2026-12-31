@@ -124,7 +124,10 @@ fn loadOf(g: *const Game, k: usize) Load {
     const kind = shared.carguns.kindOf(g.vehicles[i].kind);
 
     return switch (k) {
-        0 => .{ .fill = shared.math.clamp01(1 - r.shell_wait / shared.carguns.shell_gap) },
+        0 => .{
+            .wait = if (r.shell_wait > 0) @max(0.1, r.shell_wait) else 0,
+            .fill = shared.math.clamp01(1 - r.shell_wait / shared.carguns.shell_gap),
+        },
         1 => missiles(r.rounds, kind.tubes, r.missileWait(kind), kind.reload),
         else => .{ .fill = 1 - r.heat, .hot = r.hot },
     };

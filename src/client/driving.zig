@@ -1100,16 +1100,21 @@ pub fn view(g: *const Game) ?View {
     const aim = if (gunner) aimcam.aimed(g.pitch) else std.math.clamp(g.pitch + g.recoil + dive - whirl_tilt * above, -0.7 - (aim_limit - 0.7) * out, 0.6 + (aim_limit - 0.6) * out);
     const high = gunner and camera == .chase;
     const pitch = if (high) aimcam.orbit(aim - 0.08) + 0.08 else aim;
-    const dir = if (gunner) math.lookDir(g.yaw, if (high) aimcam.tilt(aim) else aim) else math.lookDir(g.yaw + g.recoil_yaw, aim);
+    const roof_view = high and !v.twoWheeled() and battle.active();
+    // Pitch the framing down slightly to keep the rear bumper in view.
+    // The HUD and weapon convergence continue to project the same aim ray.
+    const framing: f32 = if (roof_view) 0.074 * (1 - math.clamp01(@abs(aim))) else 0;
+    const dir = if (gunner) math.lookDir(g.yaw, if (high) aimcam.tilt(aim) - framing else aim) else math.lookDir(g.yaw + g.recoil_yaw, aim);
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3)).sub(.{ .y = landfx.dip(alpha) });
 
     if (gunner) target.y += if (v.twoWheeled()) 0.6 else 0.62;
+    if (roof_view) target.y = @max(target.y, pos.y + @import("carguns.zig").rackTop(v.kind) + 0.13);
 
     if (v.marine.progress > 0 and camera == .chase and place == 0) {
         const wet = v.marine.progress;
         const ahead = math.clamp01(v.speed / 42) * math.clamp01(dir.dot(v.forward()));
         // Leave space below the transom for the folded wheels and spray.
-        const drop: f32 = if (high) 0.48 else 0.12;
+        const drop: f32 = if (roof_view) 0 else 0.12;
         target.y += wet * (std.math.clamp(float_y - pos.y, -0.18, 0.18) - drop);
         target = target.add(v.forward().scale(0.19 * wet * ahead));
     }

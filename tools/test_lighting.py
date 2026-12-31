@@ -75,7 +75,7 @@ class LightingCacheTest(unittest.TestCase):
         for name in maps:
             self.write(f"src/shared/maps/{name}.zig")
         original = dict(lighting.keys(maps))
-        for rel in ("hud.zig", "render.zig", "main.zig", "gfx.zig", "settings.zig", "soldier.zig", "baked/aurora.jpg",
+        for rel in ("hud.zig", "main.zig", "settings.zig", "soldier.zig", "baked/aurora.jpg",
                     "assets/pvs/forest.bin"):
             self.write(f"src/client/{rel}")
         self.write("build.zig")
@@ -88,9 +88,12 @@ class LightingCacheTest(unittest.TestCase):
         self.assertNotEqual(original["forest"], changed["forest"])
         self.assertNotEqual(original["forest_race"], changed["forest_race"])
 
-        self.write("src/client/lightbake.zig")
-        for name, key in lighting.keys(maps):
-            self.assertNotEqual(changed[name], key)
+        # All three modules contribute to static scene rendering.
+        for module in ("render", "gfx", "lightbake"):
+            before = dict(lighting.keys(maps))
+            self.write(f"src/client/{module}.zig")
+            for name, key in lighting.keys(maps):
+                self.assertNotEqual(before[name], key, module)
 
         raised = dict(lighting.keys(maps))
         with patch.object(lighting, "VERSION", lighting.VERSION + 1):

@@ -48,10 +48,12 @@ def atlas():
         x = i * 64
         pen.rectangle((x, 128, x + 63, 255), fill=color)
         if i == optic:
-            for r in range(29, 1, -1):
-                pen.ellipse((x + 32 - r, 192 - r, x + 32 + r, 192 + r), fill=(10 + r, 14 + r * 2, 27 + 3 * r))
-            pen.ellipse((x + 13, 171, x + 30, 179), fill="#86c1e3")
-            pen.ellipse((x + 20, 172, x + 25, 176), fill="#e0e8ff")
+            # Launcher case wrap. Bike UVs remain untouched.
+            for y, color in [(128, "#252a34"), (148, "#9c9da2"), (151, "#323946"),
+                             (167, "#151c26"), (176, "#343d4e"), (189, "#171f2a"),
+                             (192, "#dd8428"), (196, "#2c323b"), (201, "#ced3d7"),
+                             (216, "#555865"), (220, "#171920")]:
+                pen.rectangle((320, y, 383, 255), fill=color)
         elif i != soot:
             pen.rectangle((x + 6, 134, x + 57, 249), outline="#282a30", width=2)
             pen.line((x + 7, 137, x + 56, 137), fill="#aba8a0")
@@ -144,8 +146,6 @@ class Mesh:
                     ns.append(unit(np.array((a * (end - z), b * (end - z), dr))))
                     if color is None:
                         uv.append(((d + 0.57) / 1.23, k / sides))
-                    elif color == optic:
-                        uv.append((0.5 + 0.49 * a * rad / radius, 0.5 + 0.24 * b * rad / radius))
                     else:
                         uv.append((0.28 + 0.44 * (d == end), 0.35 + 0.3 * k / sides))
                 self.face(pts, color, ns, uv)
@@ -216,54 +216,51 @@ def rocket(m, x, y, low=False):
         m.face(pts[::-1], fin)
 
 
-def base(m, mount, low):
-    m.beam((0, -0.025, 0), (0, 0.045, 0), 0.39, 0.39, steel, 10, True)
-    for s in (-1, 1):
-        m.beam((0.288 * s, -0.066, -0.23), (0.288 * s, -0.066, 0.23), 0.078, 0.054, black, cap=True)
-        for z in (-0.168, 0.168):
-            m.beam((0, -0.004, z), (0.296 * s, -0.067, z), 0.052, 0.064, steel)
-        mount.beam((s * 0.115, 0.04, 0), (s * 0.115, 0.24, 0), 0.042, 0.114, rail, cap=True)
-        mount.beam((s * 0.141, 0.056, -0.122), (s * 0.167, 0.204, -0.023), 0.032, 0.032, brass, 5)
-        if not low:
-            mount.beam((s * 0.141, 0.056, 0.122), (s * 0.167, 0.204, 0.023), 0.032, 0.032, brass, 5)
-            for z in (-0.17, 0.17):
-                m.beam((s * 0.287, -0.05, z), (s * 0.287, -0.025, z), 0.03, 0.03, rim, 5, True)
-    mount.beam((0, 0.037, 0), (0, 0.082, 0), 0.315, 0.315, black, 8, True)
+# Local +Z points down the rail. These pivots match src/client/drums.zig.
+def attach(dst, src, at=(0, 0, 0), angle=0):
+    c, s = math.cos(angle), math.sin(angle)
+    rotate = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    start = len(dst.vertices)
+    for v in src.vertices:
+        dst.vertices.append((*(rotate @ v[:3] + at), *(rotate @ v[3:6]), *v[6:]))
+    dst.faces.extend(tuple(start + i for i in f) for f in src.faces)
 
 
-def core(m, low):
-    m.beam((0, 0, -0.14), (0, 0, 0.142), 0.203, 0.22, black, 8, True)
-    m.beam((-0.36, 0, 0), (0.36, 0, 0), 0.088, 0.088, steel, 6)
-    for s in (-1, 1):
-        x = s * 0.48
-        m.beam((s * 0.225, 0, 0), (s * 0.423, 0.209, 0), 0.028, 0.052, steel)
-        m.beam((s * 0.376, -0.032, 0), (s * 0.376, 0.25, 0), 0.043, 0.067, rail)
-        for y in (0.025, 0.24):
-            if low:
-                rocket(m, x, y, True)
-            else:
-                m.beam((x, y - 0.086, -0.339), (x, y - 0.086, 0.316), 0.082, 0.024, black, cap=True)
-                for z in (-0.176, 0.186):
-                    m.beam((s * 0.369, y - 0.088, z), (s * 0.52, y - 0.088, z), 0.049, 0.031, steel)
-                    m.beam((s * 0.37, y - 0.086, z), (s * 0.37, y + 0.022, z), 0.032, 0.051, black)
-        if not low:
-            for z in (-0.19, 0.19):
-                m.beam((s * 0.239, 0.02, 0), (s * 0.37, 0.18, z), 0.025, 0.028, rail)
-                m.beam((s * 0.239, 0, 0), (s * 0.37, -0.054, z), 0.026, 0.026, black)
-            m.beam((s * 0.136, 0, 0), (s * 0.212, 0, 0), 0.113, 0.113, rim, 8, True)
-            cable = [(0.088, -0.051, -0.13), (0.178, -0.11, -0.16), (0.27, -0.107, -0.122), (0.314, -0.015, -0.031)]
-            for a, b in zip(cable, cable[1:]):
-                m.beam((s * a[0], a[1], a[2]), (s * b[0], b[1], b[2]), 0.013, 0.013, soot)
-    if not low:
-        m.profile(
-            -0.025,
-            0.03,
-            [(0.136, 0.052, black), (0.179, 0.052, rail), (0.179, 0.041, rim), (0.17, 0.036, black), (0.17, 0, optic)],
-            10,
-        )
-        m.profile(0.044, -0.04, [(0.139, 0.025, black), (0.16, 0.025, rim), (0.16, 0, optic)], 7)
-        m.profile(0.046, 0.038, [(0.14, 0.018, black), (0.15, 0.018, brass), (0.15, 0, optic)], 6)
-        m.beam((0, -0.031, -0.14), (0, -0.031, -0.16), 0.122, 0.072, steel, cap=True)
+def drums(directory):
+    # One module per fender. The rounds sit proud of the dark end plates,
+    # leaving the exhaust lips readable even in the normal chase camera.
+    shoe, bridge, cage, loaded, far, dart = [Mesh() for _ in range(6)]
+    for x in (-0.711, 0.711):
+        shoe.beam((x, -0.024, -0.33), (x, -0.024, 0.28), 0.115, 0.28, black, 8, True)
+        shoe.beam((x, 0.019, -0.215), (x, 0.019, 0.188), 0.044, 0.225, rim, cap=True)
+        shoe.beam((x, 0, 0), (x, 0.105, 0), 0.145, 0.192, steel, 6, True)
+    post = Mesh()
+    post.beam((0, 0, 0), (0, 1, 0), 0.121, 0.146, rail, 6)
+    post.export(directory / "foot.glb")
+    bridge.beam((-0.78, -0.033, 0), (0.78, -0.033, 0), 0.098, 0.215, black, 6, True)
+    dart.profile(0, 0, [(-0.415, 0, soot), (-0.47, 0.067, soot), (-0.47, 0.092, rim),
+                        (0.354, 0.092, steel), (0.385, 0.085, brass), (0.505, 0, fin)], 12)
+    cage.profile(0, 0, [(-0.398, 0, soot), (-0.398, 0.243, soot), (-0.363, 0.254, rim),
+                        (-0.237, 0.254, black), (-0.219, 0.254, brass), (0.186, 0.254, rail),
+                        (0.31, 0.241, steel), (0.336, 0.231, rim), (0.336, 0, soot)], 12)
+    cage.profile(0, 0, [(-0.432, 0, brass), (-0.432, 0.032, rim), (-0.408, 0.041, steel),
+                        (0.345, 0.041, black), (0.345, 0, brass)], 6)
+    far.profile(0, 0, [(-0.39, 0, soot), (-0.39, 0.245, soot), (-0.35, 0.254, rim),
+                       (0.31, 0.254, rail), (0.33, 0, black)], 10)
+    attach(loaded, cage)
+    for j in range(4):
+        a = j * math.pi / 2
+        x, y = math.cos(a) * 0.149, math.sin(a) * 0.149
+        attach(loaded, dart, (x, y, 0))
+        far.profile(x, y, [(-0.47, 0, soot), (-0.47, 0.071, soot), (-0.47, 0.092, rim),
+                           (0.354, 0.092, steel), (0.505, 0, fin)], 6)
+    for key, obj in (("seat", shoe), ("yoke", bridge), ("head", cage), ("drum", loaded),
+                     ("tubes", far), ("cartridge", dart)):
+        obj.export(directory / (key + ".glb"), atlas() if obj is cage else None)
+    near = 2 * len(post.faces) + len(shoe.faces) + len(bridge.faces) + 2 * len(loaded.faces)
+    distant = 2 * len(post.faces) + len(bridge.faces) + 2 * len(far.faces)
+    print("twin drums", near, "far", distant)
+    assert near <= 1444 and distant <= 519
 
 
 def saddle(arm, rack, low):
@@ -290,23 +287,18 @@ def build(directory):
     arm, rack, tube = Mesh(), Mesh(), Mesh()
     saddle(arm, rack, False)
     saddle(tube, tube, True)
-    seat, yoke, head, pair, foot, far = [Mesh() for _ in range(6)]
-    base(seat, yoke, False)
-    base(foot, foot, True)
-    core(head, False)
-    core(far, True)
+    drums(directory)
+    pair = Mesh()
+    single = Mesh()
+    rocket(single, 0, 0)
+    single.export(directory / "round.glb")
     for x in (-0.48, 0.48):
         rocket(pair, x, 0)
-    count = sum(len(m.faces) for m in (seat, yoke, head, pair, pair))
-    print("near", count, "far", len(foot.faces) + len(far.faces))
-    assert count <= 1523 and len(foot.faces) + len(far.faces) <= 519
+    pair.export(directory / "pair.glb")
     print("bike", len(arm.faces) + len(rack.faces) + len(pair.faces), "far", len(tube.faces))
     assert len(arm.faces) + len(rack.faces) + len(pair.faces) <= 820 and len(tube.faces) <= 219
     for key, obj in (("arm", arm), ("single", rack), ("tube", tube)):
         obj.export(directory / (key + ".glb"))
-    for key, obj in zip(("seat", "yoke", "head", "pair", "foot", "tubes"), (seat, yoke, head, pair, foot, far)):
-        print(key, len(obj.faces))
-        obj.export(directory / (key + ".glb"), atlas() if obj is head else None)
 
 
 if __name__ == "__main__":

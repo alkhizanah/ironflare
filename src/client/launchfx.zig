@@ -221,11 +221,11 @@ pub fn fire(kind: Kind, front: Vec3, rear: Vec3, dir: Vec3, vel: Vec3, size: f32
         const exhaust = dir.neg();
         flash(rear, vel, 2.3 * flare, 0.16);
         glare(rear, vel, 0.29 * flare, 0.085);
-        // Short, localized ignition at the forward lip and a separate rear vent.
-        glare(front, vel, 0.16 * flare, 0.060);
-        gas(front, dir, vel, 2, 3.8, 0.09, 0.11 * flare, 0.24, 0.21);
-        gas(rear, exhaust, vel, if (own) 3 else 6, 6, 0.23, 0.19 * flare, 0.44, 0.82);
-        embers(rear, exhaust, vel, 6, 7.5, 0.32, 0.42 * flare);
+        // Open rails have no forward muzzle. Exhaust leaves the tail and
+        // quickly loses the vehicle's velocity instead of flying ahead.
+        const drift = vel.scale(0.24);
+        gas(rear.sub(drift.scale(tick)), exhaust, drift, if (own) 3 else 6, 6, 0.23, 0.19 * flare, 0.44, 0.82);
+        embers(rear, exhaust, drift, 6, 7.5, 0.32, 0.42 * flare);
         return;
     }
     const back = dir.neg();

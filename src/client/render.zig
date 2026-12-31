@@ -2711,7 +2711,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     air.draw(r, models, g.accumulator / movement.dt);
     parachute.draw(r, g, v.eye);
-    arms_mod.draw(r, v.eye, g.accumulator / movement.dt);
+    arms_mod.draw(r, g, v.eye, g.accumulator / movement.dt);
     r.setSheen(0);
 
     if (driving.current(g)) |raw| {
@@ -2848,7 +2848,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         @import("swing.zig").swept(game_mod.you, held.origin, racket.bladeOf(held.basis), g.time);
     }
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
-    arms_mod.effects(r, v);
+    arms_mod.effects(r, g, v, g.accumulator / movement.dt);
 
     if (r.phase == .main) if (own_muzzle) |at| fx_state.?.bodyFlash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = at }, g);
 

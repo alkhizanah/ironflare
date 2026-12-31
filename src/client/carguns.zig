@@ -27,6 +27,7 @@ const guided = shared.guided;
 const movement = shared.movement;
 const vehicle = shared.vehicle;
 const rules = shared.carguns;
+const drums = @import("drums.zig");
 const Vec3 = math.Vec3;
 const vec = math.vec;
 const Basis = mesh.Basis;
@@ -69,9 +70,26 @@ const mounts = [vehicle.count]Mount{
     .{ .y = 0.89, .z = -1.145 },
 };
 
+// Rear axle hardpoints, sampled on the body meshes at x = +/-0.711.
+// The open-wheel frames carry the same shoes on a roll-cage crossmember.
+const deck_height = [vehicle.count]f32{
+    0.895, 0.95, 0.933, 0.935, 0.856, 0.872, 0.904, 1.045, 0.91, 0.975, 0.93,
+    0,     0,    0,     0,     0,     0,     0,     0,     0,    0,     1.12,
+    0.82,  0.92, 1.676, 2.27,  1.71,  0.938, 0.964, 0.98,
+};
+
+fn cage(kind: usize) bool {
+    return kind >= 24 and kind <= 26;
+}
+
 const seat_lift: f32 = 0.055;
 const head_at = vec(0, 0.215, 0);
 const tube_x: f32 = rules.missile_span * 0.5;
+
+// Reserve both rows even when a round leaves so firing cannot move the camera.
+pub fn rackTop(kind: usize) f32 {
+    return mounts[kind].y + seat_lift + head_at.y + rules.railHeight(2) + 0.106;
+}
 const near_reach: f32 = if (assets.mobile) 14 else 32;
 const draw_reach: f32 = 220;
 const parked_cone: f32 = 0.05;
@@ -79,8 +97,8 @@ const look_gap: f32 = 0.1;
 const ray_gap: f32 = 0.05;
 const amber = ui.rgba(255, 196, 90, 255);
 
-const Part = enum { seat, yoke, head, arm, single, pair, foot, tubes, tube };
-const Pose = struct { base: Vec3, body: Basis, ring: Basis, root: Vec3, head: Basis };
+const Part = enum { seat, yoke, head, arm, single, pair, round, foot, tubes, tube, drum, cartridge };
+const Pose = struct { base: Vec3, body: Basis, deck: Vec3, lift: [2]f32, root: Vec3, head: Basis };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
 
@@ -88,6 +106,7 @@ pub var cues: [16]Cue = @splat(.{});
 pub var cue_count: u32 = 0;
 
 pub var racks: [vehicle.count]rules.Rack = @splat(.{});
+var banks: [vehicle.count][2]drums.Drum = @splat(@splat(.{}));
 var looks: [std.enums.values(Part).len]?rl.Model = @splat(null);
 var loaded = false;
 var held_aim = false;
@@ -145,6 +164,7 @@ pub fn unload() void {
 }
 
 pub fn park(g: *const Game) void {
+    banks = @splat(@splat(.{}));
     for (&racks, g.vehicles) |*r, v| r.* = rules.full(v.kind);
 
     held_aim = false;
@@ -207,7 +227,7 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
         const root = center.add(pose.head.x.scale(x));
         const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48 + @max(0, speed.dot(way))), owner, at);
         const k = arms.launchAs(m, rules.paired_damage, source) orelse unreachable;
-        release(k, root, pose.head.z, speed, bike, false, owner == you);
+        release(k, root, speed, pose, i, x > 0, bike, false, owner == you);
 
         arms.shots[k].blast_scale = 0.5;
     }
@@ -224,19 +244,45 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     return true;
 }
 
-// pair.glb spans -0.596..+0.660 along the launcher. Fly the missile
-// from that socket, independently of the server's collision-safe spawn.
-fn release(k: usize, root: Vec3, axis: Vec3, motion: Vec3, bike: bool, shell: bool, own: bool) void {
+// Keep server-validated projectile spacing and aim separate from the
+// visual feed. Only an accepted launch empties a physical drum socket.
+fn release(k: usize, original: Vec3, motion: Vec3, pose: Pose, i: usize, right: bool, bike: bool, shell: bool, own: bool) void {
     const shot = &arms.shots[k];
     shot.size = if (shell) 0.45 else 0.55;
     shot.rocket = shell;
-    arms.loose(k, if (shell) .shell else if (bike) .bike else .car, root.add(axis.scale(0.66)), root.sub(axis.scale(0.596)), axis, motion, own);
+    const axis = pose.head.z;
+    var root = original;
+    shot.right_rail = right;
+    if (!bike) {
+        const drum = &banks[i][@intFromBool(right)];
+        shot.socket = drum.offset(right, shell);
+        root = arms.placed(pivot(pose, right), pose.head, shot.socket);
+        drum.launch(shell);
+        shot.drum = true;
+    }
+    const front = root.add(axis.scale(if (bike) 0.66 else drums.nose));
+    const rear = root.sub(axis.scale(if (bike) 0.596 else drums.tail));
+    arms.loose(k, if (shell) .shell else if (bike) .bike else .car, front, rear, axis, motion, own);
 }
+
+// Resolve against the same interpolated suspension and turret as draw().
+// At speed even one tick of extrapolation can skip the entire launch rail.
+pub fn liveRail(g: *const Game, i: usize, alpha: f32, right: bool, shell: bool, socket: Vec3) ?struct { tail: Vec3, dir: Vec3 } {
+    if (i >= g.vehicles.len) return null;
+    const v = g.vehicles[i];
+    if (!v.alive()) return null;
+    const p = poseOf(v, i, alpha);
+    const bike = v.twoWheeled();
+    const local = if (!bike) socket else if (shell) vec(0, 0.01, 0) else vec(if (right) tube_x else -tube_x, rules.railHeight(1), 0);
+    const at = arms.placed(if (bike) p.root else pivot(p, right), p.head, local);
+    return .{ .tail = at.sub(p.head.z.scale(if (bike) 0.596 else drums.tail)), .dir = p.head.z };
+}
+
 pub fn releaseAir(g: *const Game, i: usize, k: usize, n: u8, bank: u8) void {
     const v = g.vehicles[i];
     const p = poseOf(v, i, 1);
     const root = arms.placed(p.root, p.head, vec(if (n == 0) -tube_x else tube_x, rules.railHeight(bank), 0));
-    release(k, root, p.head.z, v.forward().scale(v.speed), v.twoWheeled(), false, true);
+    release(k, root, v.forward().scale(v.speed), p, i, n != 0, v.twoWheeled(), false, true);
 }
 
 // The relay carries the physics spawn, not the render pose. Recover the
@@ -259,7 +305,11 @@ pub fn remoteRelease(g: *const Game, i: usize, k: usize, ordinal: u8) void {
     const p = poseOf(v, i, 1);
     const axis = if (ordinal != 0) p.head.z else way;
     const clearance: f32 = if (shell) (if (v.twoWheeled()) 1 else 1.1) else if (ordinal != 0) 1.1 else 1.06;
-    release(k, m.pos.sub(axis.scale(clearance)), axis, motion, v.twoWheeled(), shell, false);
+    const origin = m.pos.sub(axis.scale(clearance));
+    const right = if (ordinal > 0) ordinal == 2 else if (shell and !v.twoWheeled()) origin.sub(p.deck).dot(p.body.x) > 0 else origin.sub(p.root).dot(p.head.x) > 0;
+    var visual = p;
+    if (v.twoWheeled()) visual.head.z = axis;
+    release(k, origin, motion, visual, i, right, v.twoWheeled(), shell, false);
 }
 
 pub fn airMuzzle(g: *const Game, i: usize, n: u8, rounds: u8) Vec3 {
@@ -273,12 +323,16 @@ pub fn primed(i: usize) bool {
     return arms.live() and i < racks.len and racks[i].loaded();
 }
 
-fn barrel(p: Pose, bike: bool, right: bool) Vec3 {
-    const x: f32 = if (bike) 0 else if (right) tube_x else -tube_x;
-    return arms.placed(p.root, p.head, vec(x, 0.01, 0));
+fn pivot(p: Pose, right: bool) Vec3 {
+    return arms.placed(p.deck, p.body, vec(drums.spread * drums.sign(right), p.lift[@intFromBool(right)], 0));
+}
+
+fn barrel(p: Pose, i: usize, bike: bool, right: bool) Vec3 {
+    if (bike) return arms.placed(p.root, p.head, vec(0, 0.01, 0));
+    return arms.placed(pivot(p, right), p.head, banks[i][@intFromBool(right)].offset(right, true));
 }
 pub fn bazookaBore(v: vehicle.Vehicle, i: usize) Vec3 {
-    return barrel(poseOf(v, i, 1), v.twoWheeled(), racks[i].right_barrel);
+    return barrel(poseOf(v, i, 1), i, v.twoWheeled(), racks[i].right_barrel);
 }
 
 pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
@@ -286,7 +340,7 @@ pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
 
     const v = g.vehicles[i];
     const pose = poseOf(v, i, 1);
-    const root = barrel(pose, v.twoWheeled(), racks[i].right_barrel);
+    const root = barrel(pose, i, v.twoWheeled(), racks[i].right_barrel);
     const way = dir.normalize();
     const mouth = root.add(way.scale(if (v.twoWheeled()) 1 else 1.1));
     const speed = v.forward().scale(v.speed);
@@ -297,7 +351,7 @@ pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
 
     _ = rules.shoot(&racks[i]);
     rules.aim(&racks[i], way);
-    release(k, root, pose.head.z, speed, v.twoWheeled(), true, own);
+    release(k, root, speed, pose, i, !racks[i].right_barrel, v.twoWheeled(), true, own);
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = own, .at = root });
 
@@ -433,7 +487,27 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
     const head = arms.tipped(ring, r.lift);
     const root = if (bike) base else arms.placed(base, ring, head_at);
 
-    return .{ .base = base, .body = shell.basis, .ring = ring, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
+    const deck = arms.placed(shell.pos, shell.basis, vec(0, deck_height[raw.kind], if (cage(raw.kind)) -0.255 else -1.364));
+    // The pivots stay on their own fenders when aiming across the car.
+    // Extend the posts as the drum tails swing down or in over the canopy.
+    const side = ring.z.dot(shell.basis.x);
+    const pitch = head.z.dot(shell.basis.y);
+    const cross = @abs(side);
+    const rise = @max(0, mounts[raw.kind].y - deck_height[raw.kind] + 0.04);
+    const height = 0.267 + rise * shared.terrain.smooth(0.07, 0.65, cross) + 0.38 * @abs(pitch);
+    var lift = [2]f32{ height, height };
+    // At broadside the inboard tube fires over its opposite number. Allow
+    // for the outermost socket, casing, and the downward limit of the sight.
+    const gap = @max(0, 0.55 - 2 * drums.spread * pitch);
+    lift[@intFromBool(side < 0)] += gap * shared.terrain.smooth(0.795, 0.936, cross);
+    return .{ .base = base, .body = shell.basis, .deck = deck, .lift = lift, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
+}
+
+pub fn clock(i: usize, k: rules.Kind, dt: f32) void {
+    const rack = &racks[i];
+    const prior = rack.rounds;
+    rules.clock(rack, k, dt);
+    for (&banks[i]) |*drum| drum.tick(dt, rack.rounds > prior);
 }
 
 pub fn update(g: *Game, dt: f32, c: Controls) void {
@@ -456,8 +530,9 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
     held_aim = c.aim;
 
-    for (&racks, g.vehicles) |*r, v| {
+    for (&racks, g.vehicles, 0..) |*r, v, i| {
         if (!v.alive()) {
+            banks[i] = @splat(.{});
             r.* = rules.full(v.kind);
 
             continue;
@@ -465,7 +540,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
         const k = rules.kindOf(v.kind);
 
-        rules.clock(r, k, dt);
+        clock(i, k, dt);
 
         if (r.aimed <= 0 and @abs(r.turn) < 0.002 and @abs(r.lift) < 0.002) continue;
 
@@ -513,7 +588,7 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
         recent = 0;
 
         if (r.loaded()) {
-            const bore = barrel(pose, v.twoWheeled(), r.right_barrel);
+            const bore = barrel(pose, i, v.twoWheeled(), r.right_barrel);
             const shot = converged(bore, target, look);
             if (!rocketFor(g, i, you, shot)) weaponrow.say("Bazooka jammed, fire again", .{});
             if (std.c.getenv("DF_RAILTRACE") != null) std.debug.print("BAZOOKA {d:.3} speed {d:.2} bank {d:.2} target {d:.2} error {d:.5}m\n", .{ g.time, v.speed, v.bank(), ray_far, shot.cross(target.sub(bore)).length() });
@@ -605,6 +680,17 @@ fn show(r: *gfx.Renderer, p: Part, at: Vec3, b: Basis) void {
     if (looks[@backingInt(p)]) |m| r.drawModelLit(m, mesh.transform(at, b, 1));
 }
 
+// The same projectile is used on the rack and during ejection. Keep the
+// combined drum mesh for the steady state, including distant vehicles.
+pub fn departing(r: *gfx.Renderer, tail: Vec3, dir: Vec3, wide: bool) bool {
+    const part: Part = if (wide) .cartridge else .round;
+    if (looks[@backingInt(part)] == null) return false;
+    const center = tail.add(dir.scale(if (wide) drums.tail else 0.596));
+    // The rack GLB points along local +Z. Basis.facing uses -Z as forward.
+    show(r, part, center, Basis.facing(dir.neg()));
+    return true;
+}
+
 pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: f32) void {
     if (!loaded or !arms.live() or raw.racing or !raw.alive() or dist > draw_reach) return;
 
@@ -625,17 +711,37 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         return;
     }
 
-    if (far) {
-        show(r, .foot, p.base, p.body);
-
-        return show(r, .tubes, p.root, p.head);
+    if (cage(raw.kind)) show(r, .yoke, p.deck, p.body);
+    if (!far) show(r, .seat, p.deck, p.body);
+    for (banks[i], 0..) |drum, side| {
+        const right = side != 0;
+        const at = pivot(p, right);
+        if (p.lift[side] > 0.30) {
+            var post = p.body;
+            post.y = post.y.scale(p.lift[side] - 0.21);
+            show(r, .foot, at.sub(p.body.y.scale(p.lift[side])), post);
+        }
+        const angle = drums.sign(right) * (if (far) drums.cant else drum.angle());
+        const c = @cos(angle);
+        const s = @sin(angle);
+        const basis = Basis{
+            .x = p.head.x.scale(c).add(p.head.y.scale(s)),
+            .y = p.head.y.scale(c).sub(p.head.x.scale(s)),
+            .z = p.head.z,
+        };
+        if (far or drum.idle()) {
+            show(r, if (far) .tubes else .drum, at, basis);
+            continue;
+        }
+        show(r, .head, at, basis);
+        for (0..4) |slot| {
+            const feed = drum.loaded(@intCast(slot), racks[i].reload);
+            if (feed == 0) continue;
+            const local = drums.socket(right, @as(f32, @floatFromInt(slot)) * (std.math.pi / 2.0));
+            const seated = arms.placed(at, basis, local);
+            show(r, .cartridge, seated.sub(p.head.z.scale(0.19 * (1 - feed))), basis);
+        }
     }
-
-    show(r, .seat, p.base, p.body);
-    show(r, .yoke, p.base, p.ring);
-    show(r, .head, p.root, p.head);
-
-    for (0..racks[i].rounds) |n| show(r, .pair, arms.placed(p.root, p.head, vec(0, rules.railHeight(@intCast(n + 1)), 0)), p.head);
 }
 
 pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
@@ -648,8 +754,16 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const look = Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z };
 
-    rl.DrawCircleLinesV(mid, 26 * u, ui.fade(ui.white, 0.8));
-    rl.DrawCircleV(mid, 2.4 * u, ui.white);
+    // Leave the projectile and its target visible through the centre.
+    const gap = @max(5, 7 * u);
+    const outer = gap + @max(4, 6 * u);
+    const ink_width = @max(1, 1.45 * u);
+    for ([_]rl.Vector2{ .{ .x = -1, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = -1 }, .{ .x = 0, .y = 1 } }) |axis| {
+        const a = rl.Vector2{ .x = mid.x + gap * axis.x, .y = mid.y + gap * axis.y };
+        const b = rl.Vector2{ .x = mid.x + outer * axis.x, .y = mid.y + outer * axis.y };
+        rl.DrawLineEx(a, b, ink_width + 1.5, ui.fade(rl.BLACK, 0.42));
+        rl.DrawLineEx(a, b, ink_width, ui.fade(ui.white, 0.91));
+    }
 
     if (!@import("battleaa.zig").tracking() and r.lock.target != .none) if (arms.targetPos(g, r.lock.target)) |p| if (p.sub(eye).dot(look) > 0) {
         const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
@@ -667,4 +781,21 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     const middle = g.vehicles[i].center();
 
     if (arms.threatTo(.{ .vehicle = @intCast(i) }, middle)) |danger| jetarms.warn(font, cam, middle, danger, w, h, u);
+}
+
+test "twin drums: both broadside launch paths clear the opposite housing" {
+    const saved = racks[0];
+    defer racks[0] = saved;
+    const car = vehicle.spawn(27, vec(0, 0, 0), 0);
+    for ([_]bool{ false, true }) |right| {
+        for ([_]f32{ -0.09, 0, 0.21, 0.55 }) |pitch| {
+            racks[0] = rules.full(car.kind);
+            racks[0].turn = drums.sign(right) * (std.math.pi / 2.0);
+            racks[0].lift = pitch;
+            const p = poseOf(car, 0, 1);
+            const along = pivot(p, right).sub(pivot(p, !right));
+            // 0.254 housing + 0.149 socket orbit + 0.092 rocket.
+            try std.testing.expect(along.cross(p.head.z).length() > 0.495);
+        }
+    }
 }

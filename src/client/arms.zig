@@ -52,6 +52,9 @@ const Shot = struct {
     root: Vec3 = .{},
     root_vel: Vec3 = .{},
     rail: ?Vec3 = null,
+    drum: bool = false,
+    socket: Vec3 = .{},
+    right_rail: bool = false,
     lit: bool = false,
     rocket: bool = false,
     air_salvo: bool = false,
@@ -422,21 +425,59 @@ const FlightPose = struct {
     }
 };
 
-fn flightPose(s: *const Shot) FlightPose {
+fn flightPose(g: *const Game, s: *const Shot, alpha: f32) FlightPose {
     const current_pose = FlightPose{ .at = s.m.pos, .dir = s.m.vel.normalize() };
-    const rail = s.rail orelse return current_pose;
+    var rail = s.rail orelse return current_pose;
     // A short powered slide along the actual bore, then blend continuously
     // onto the authoritative trajectory. Trail and nozzle use this same pose.
-    const duration: f32 = if (s.rocket) 0.132 else 0.184;
+    const duration: f32 = if (s.rocket) 0.232 else 0.305;
     if (s.m.lived >= duration) return current_pose;
 
-    const slide: f32 = if (s.rocket) 0.042 else 0.060;
+    const slide: f32 = if (s.rocket) 0.110 else 0.140;
     const t = math.clamp01((s.m.lived - slide) / (duration - slide));
     const u = t * t * (3 - 2 * t);
     const along = s.m.lived / slide;
-    const travel = if (along < 1) 1.25 * along * along else 1.25 + 2.5 * (along - 1);
-    const start = s.root.add(s.root_vel.scale(s.m.lived)).add(rail.scale(missileart.missile_tail * s.size + travel));
+    const length: f32 = if (s.drum) @import("drums.zig").nose + @import("drums.zig").tail else 1.256;
+    const travel = length * (if (along < 1) along * along else 1 + 2 * (along - 1));
+    var tail = s.root.add(s.root_vel.scale(s.m.lived));
+    if (s.from == .vehicle) {
+        if (carguns.liveRail(g, s.from.vehicle, alpha, s.right_rail, s.rocket, s.socket)) |mount| {
+            rail = mount.dir;
+            tail = mount.tail;
+        }
+    }
+    const start = tail.add(rail.scale(missileart.missile_tail * s.size + travel));
     return .{ .at = start.lerp(current_pose.at, u), .dir = rail.lerp(current_pose.dir, u).normalize() };
+}
+
+test "twin drums: ejection follows the visible rack even above 200 km/h" {
+    const g = try std.testing.allocator.create(Game);
+    defer std.testing.allocator.destroy(g);
+    const saved = carguns.racks[0];
+    defer carguns.racks[0] = saved;
+    carguns.racks[0] = shared.carguns.full(0);
+    const car = &g.vehicles[0];
+    car.* = shared.vehicle.spawn(0, math.vec(10, 3, 40), 0);
+    car.speed = 66;
+    car.prev = car.pos.sub(car.forward().scale(car.speed * movement.dt));
+    for ([_]bool{ true, false }) |rocket| {
+        var s = Shot{ .from = .{ .vehicle = 0 }, .rail = car.forward(), .rocket = rocket, .drum = true };
+        s.m.vel = car.forward().scale(130);
+        s.m.pos = car.pos.add(car.forward().scale(20));
+        s.root_vel = car.forward().scale(car.speed);
+        s.socket = @import("drums.zig").Drum.offset(.{}, false, rocket);
+        s.root = carguns.liveRail(g, 0, 1, false, rocket, s.socket).?.tail;
+        s.m.lived = movement.dt;
+        const slide: f32 = if (rocket) 0.110 else 0.140;
+        const distance = (@import("drums.zig").nose + @import("drums.zig").tail) * (movement.dt / slide) * (movement.dt / slide);
+        for ([_]f32{ 0, 0.5, 1 }) |alpha| {
+            const mount = carguns.liveRail(g, 0, alpha, false, rocket, s.socket).?;
+            const at = flightPose(g, &s, alpha).exhaust(s.size);
+            try std.testing.expect(at.distance(mount.tail.add(mount.dir.scale(distance))) < 0.001);
+        }
+        s.m.lived = 0.32;
+        try std.testing.expectEqual(s.m.pos, flightPose(g, &s, 0).at);
+    }
 }
 
 pub fn heatOf(s: Shot) f32 {
@@ -457,7 +498,7 @@ fn blaze(g: *const Game, s: *Shot, i: usize, own: bool, thick: f32, dt: f32) voi
     const kind = kindOf(g, s);
     const style = smoketrail.styleOf(kind);
     const wait = @max(m.made().drop, launchfx.delayOf(kind));
-    const pose = flightPose(s);
+    const pose = flightPose(g, s, 1);
     const back = pose.dir.neg();
     const tail = pose.exhaust(s.size);
     const lit = m.burning() and m.lived >= wait;
@@ -551,7 +592,7 @@ pub fn shade(r: *gfx.Renderer, eye: Vec3) void {
     air.shade(r, eye);
 }
 
-pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
+pub fn draw(r: *gfx.Renderer, g: *const Game, eye: Vec3, alpha: f32) void {
     ships.horizon(r, eye);
 
     if (!live()) return;
@@ -576,13 +617,16 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
 
     for (shots) |s| {
         if (!s.m.active) continue;
-        const pose = flightPose(&s);
+        const pose = flightPose(g, &s, alpha);
         if (!gfx.sphereVisible(pose.at, 3) or pose.at.distance(eye) > missile_seen) continue;
+        if (s.rail != null and s.m.lived < (if (s.rocket) @as(f32, 0.145) else 0.195)) {
+            if (carguns.departing(r, pose.exhaust(s.size), pose.dir, s.drum)) continue;
+        }
         missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }
 
-pub fn effects(r: *gfx.Renderer, v: View) void {
+pub fn effects(r: *gfx.Renderer, g: *const Game, v: View, alpha: f32) void {
     if (clear == 0 or r.phase != .main) return;
 
     ships.surface(v.eye);
@@ -599,13 +643,13 @@ pub fn effects(r: *gfx.Renderer, v: View) void {
 
         if (!s.m.active or !s.m.burning()) continue;
 
-        const pose = flightPose(&s);
+        const pose = flightPose(g, &s, alpha);
         const back = pose.dir.neg();
         const at = pose.exhaust(s.size);
-        if (s.rail != null and s.m.lived < 0.34 and at.distance(v.eye) > 1.2) {
-            const ignition = math.clamp01(s.m.lived / 0.065);
-            const fade = math.clamp01((0.34 - s.m.lived) / 0.18);
-            const scale = s.size * (0.62 + 0.38 * ignition);
+        if (s.rail != null and s.m.lived < 0.48 and at.distance(v.eye) > 1.2) {
+            const ignition = math.clamp01(s.m.lived / 0.045);
+            const fade = math.clamp01((0.48 - s.m.lived) / 0.24);
+            const scale = @max(s.size, @min(1.25, at.distance(v.eye) * 0.035)) * (0.72 + 0.5 * ignition);
             fx.plume(at, back.scale((0.44 + 1.7 * ignition) * scale), 0.17 * scale, .{ 1, 0.69, 0.28 }, fade);
             fx.light(at, 0.21 * scale, .{ 1, 0.94, 0.74 }, fade);
             fx.light(at, 0.64 * scale, .{ 1, 0.32, 0.055 }, 0.46 * fade);

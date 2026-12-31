@@ -3,6 +3,7 @@ const shared = @import("shared");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
 const carguns = @import("carguns.zig");
+const drums = @import("drums.zig");
 const battle = @import("battle.zig");
 const game_mod = @import("game.zig");
 const jobs = @import("jobs.zig");
@@ -705,7 +706,9 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     const bike: u8 = for (shared.vehicle.specs, 0..) |spec, k| {
         if (spec.class == .bike) break @intCast(k);
     } else unreachable;
-    try testRoofMissiles(g, i, bike);
+    carguns.park(g);
+    try testCarMissiles(g, i, bike);
+    carguns.park(g);
     for ([_]u8{ 0, bike }) |kind| {
         const vehicle = shared.vehicle.spawn(kind, pos, 0);
         rack.* = shared.carguns.full(kind);
@@ -718,9 +721,10 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
             try std.testing.expect(!carguns.rocketFor(g, i, game_mod.you, vehicle.forward()));
             try std.testing.expect(arms.shots[0].rocket and !arms.shots[1].m.active);
             if (n == 0) first = arms.shots[0].m.pos;
-            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else shared.carguns.missile_span;
+            const offset: f32 = if (kind == bike or n % 2 == 0) 0 else 2 * drums.bore(true, true).x;
+            try std.testing.expectEqual(kind != bike, arms.shots[0].drum);
             try std.testing.expectApproxEqAbs(offset, first.distance(arms.shots[0].m.pos), 0.001);
-            shared.carguns.clock(rack, shared.carguns.kindOf(kind), shared.carguns.shell_gap);
+            carguns.clock(i, shared.carguns.kindOf(kind), shared.carguns.shell_gap);
             try std.testing.expectEqual(@as(u8, 0), rack.rounds);
         }
     }
@@ -750,7 +754,7 @@ test "a fresh start vehicle fires a single air volley only at an airborne enemy"
     try testAirTrigger(g, &air.crafts[1].missiles, 1100);
 }
 
-fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
+fn testCarMissiles(g: *Game, i: usize, bike: u8) !void {
     const guns = shared.carguns;
     const rack = &carguns.racks[i];
     const car = shared.vehicle.spawn(0, g.vehicles[i].pos, 0);
@@ -771,9 +775,10 @@ fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, carguns.converged(muzzle, ship, look)));
             const shot = arms.shots[0];
             try std.testing.expect(shot.m.vel.normalize().cross(ship.sub(shot.m.pos)).length() < 0.002);
-            try std.testing.expect(shot.root.add(shot.rail.?.scale(0.596)).distance(muzzle) < 0.001);
+            try std.testing.expect(shot.drum);
+            try std.testing.expect(shot.root.add(shot.rail.?.scale(drums.tail)).distance(muzzle) < 0.001);
             try std.testing.expectEqual(side == 0, rack.right_barrel);
-            guns.clock(rack, guns.car, guns.shell_gap);
+            carguns.clock(i, guns.car, guns.shell_gap);
         }
     }
     g.vehicles[i] = car;
@@ -801,6 +806,8 @@ fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
             try std.testing.expect(s.kind == .car and s.met);
         }
         try std.testing.expectEqual(a.m.vel, b.m.vel);
+        try std.testing.expect(a.drum and b.drum);
+        try std.testing.expectApproxEqAbs(2 * drums.bore(true, false).x, a.root.distance(b.root), 0.001);
         try std.testing.expectApproxEqAbs(@as(f32, 0.96), a.m.pos.distance(b.m.pos), 0.001);
         try std.testing.expectEqual(guns.damage, a.damage + b.damage);
         try std.testing.expectEqual(@as(f32, 1), a.blast_scale + b.blast_scale);
@@ -809,7 +816,7 @@ fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
         try std.testing.expect(arms.shots[0].m.active and arms.shots[1].m.active);
         try std.testing.expectEqual(car.hp, g.vehicles[i].hp);
         arms.shots = @splat(.{});
-        guns.clock(rack, guns.car, guns.gap);
+        carguns.clock(i, guns.car, guns.gap);
     }
 
     g.vehicles[i] = shared.vehicle.spawn(bike, car.pos, 0);

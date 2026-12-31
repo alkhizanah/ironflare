@@ -19,6 +19,24 @@ REGISTRY = (ROOT / "src/shared/maps/registry.zig").read_text().partition("const 
 # Version 3 applies sky visibility to the broad specular lobe in the ground bake.
 VERSION = 3
 SAME_BAKE = {
+    # Passing vehicle interpolation to live Battle missiles only changes scene().
+    # Static geometry, ground lighting and probe rendering are unchanged.
+    "886e0398ebb20e12be963c796f5385c6eecdc9e6e324cc873800f1a5bcf40f78":
+        "c0944bd1ed16371271cd1ad572e32363511c0e0ec8d3391edefa160ed60ec42b",
+    "ba1304b9300fedafca571ae8215fe43ea752346a3d984219c9eb707be74e03e8":
+        "aa498d523b4946d22e2842a83aca61dcca7333253f1e62ff5cb4d78973afcafc",
+    "1e885d8d2c84bd34dc446f76bd0062f1f84b5733ad7fe95e2ffa394187be171f":
+        "2a059ec624f6a5c4a3b3148187a7fc5f498048a87b2e540d6bbeb72c917dcad0",
+    "47e27d2a431a2377be5d256d62d360be9342191c6ee2c711a0a8ab4109dba409":
+        "5a9b37a36d6026e0dda092d34aaedafc76cefb40b5143b834948f1fcaeac4e9f",
+    "45f9230b6b9a0e10db8d1522a3ffbd23221719b9fd194569b28d355f4266b031":
+        "6c0cf6de927129fd1fee9df7379b0eb361ea726e040629302636767ddaa7b7ad",
+    "5944152194300c18aff9c66f553215ead4b410cf1fb2dc87ba3a5b009b51f971":
+        "9b31552ede860985126a2459e958def914baf6439c243ee852b36f59a56328ae",
+    "e5e5e3d4b33b7bb4706f3ae38a1ec43479ca7c1f358789a402f13fbdb8444fe0":
+        "cd25cbc324083fd88aef7f50c01d6c5195d26d6280a1135ee466a9681a2dca8b",
+    "e727266123d3f675b020add5cfa84aaec00c4f211ff1aed8c7aa27bc11f591ba":
+        "96c494b3e406d3d4aab44c5c44c4d532803d881ce4462ccffc00a0ef1a0f5075",
     "dcb473faee68c4a2568c4268033a0fc1a940f89c2681fb9a2aae92bdb0e68e5a":
         "6dfca7b639118f83e3462f375df55bb46910546df666443c53e57140950ce1e4",
     "671075e47291b470186fdb4c1d85d2aef9831f7ee09ce97973ccdb4079f906d3":
